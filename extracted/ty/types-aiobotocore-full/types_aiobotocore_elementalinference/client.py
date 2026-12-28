@@ -29,7 +29,15 @@ from botocore.client import ClientMeta
 from botocore.errorfactory import BaseClientExceptions
 from botocore.exceptions import ClientError as BotocoreClientError
 
-from .paginator import ListDictionariesPaginator, ListFeedsPaginator, SearchFixturesPaginator
+from .paginator import (
+    ListDictionariesPaginator,
+    ListFeedsPaginator,
+    ListFunctionsPaginator,
+    ListQuestionSetsPaginator,
+    ListQuestionSetVersionsPaginator,
+    ListScheduleActionsPaginator,
+    SearchFixturesPaginator,
+)
 from .type_defs import (
     AssociateFeedRequestTypeDef,
     AssociateFeedResponseTypeDef,
@@ -37,11 +45,26 @@ from .type_defs import (
     CreateDictionaryResponseTypeDef,
     CreateFeedRequestTypeDef,
     CreateFeedResponseTypeDef,
+    CreateFunctionRequestTypeDef,
+    CreateFunctionResponseTypeDef,
+    CreateQuestionSetRequestTypeDef,
+    CreateQuestionSetResponseTypeDef,
+    CreateQuestionSetVersionRequestTypeDef,
+    CreateQuestionSetVersionResponseTypeDef,
+    CreateScheduleActionRequestTypeDef,
+    CreateScheduleActionResponseTypeDef,
     DeleteDictionaryRequestTypeDef,
     DeleteDictionaryResponseTypeDef,
     DeleteFeedPolicyRequestTypeDef,
     DeleteFeedRequestTypeDef,
     DeleteFeedResponseTypeDef,
+    DeleteFunctionRequestTypeDef,
+    DeleteFunctionResponseTypeDef,
+    DeleteQuestionSetRequestTypeDef,
+    DeleteQuestionSetResponseTypeDef,
+    DeleteQuestionSetVersionRequestTypeDef,
+    DeleteScheduleActionRequestTypeDef,
+    DeleteScheduleActionResponseTypeDef,
     DisassociateFeedRequestTypeDef,
     DisassociateFeedResponseTypeDef,
     EmptyResponseMetadataTypeDef,
@@ -55,10 +78,22 @@ from .type_defs import (
     GetFeedResponseTypeDef,
     GetFixtureRequestTypeDef,
     GetFixtureResponseTypeDef,
+    GetFunctionRequestTypeDef,
+    GetFunctionResponseTypeDef,
+    GetQuestionSetRequestTypeDef,
+    GetQuestionSetResponseTypeDef,
     ListDictionariesRequestTypeDef,
     ListDictionariesResponseTypeDef,
     ListFeedsRequestTypeDef,
     ListFeedsResponseTypeDef,
+    ListFunctionsRequestTypeDef,
+    ListFunctionsResponseTypeDef,
+    ListQuestionSetsRequestTypeDef,
+    ListQuestionSetsResponseTypeDef,
+    ListQuestionSetVersionsRequestTypeDef,
+    ListQuestionSetVersionsResponseTypeDef,
+    ListScheduleActionsRequestTypeDef,
+    ListScheduleActionsResponseTypeDef,
     ListTagsForResourceRequestTypeDef,
     ListTagsForResourceResponseTypeDef,
     PutFeedPolicyRequestTypeDef,
@@ -70,6 +105,10 @@ from .type_defs import (
     UpdateDictionaryResponseTypeDef,
     UpdateFeedRequestTypeDef,
     UpdateFeedResponseTypeDef,
+    UpdateFunctionRequestTypeDef,
+    UpdateFunctionResponseTypeDef,
+    UpdateQuestionSetRequestTypeDef,
+    UpdateQuestionSetResponseTypeDef,
 )
 from .waiter import FeedDeletedWaiter
 
@@ -160,6 +199,46 @@ class ElementalInferenceClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_elementalinference/client/#create_feed)
         """
 
+    async def create_function(
+        self, **kwargs: Unpack[CreateFunctionRequestTypeDef]
+    ) -> CreateFunctionResponseTypeDef:
+        """
+        Creates a function.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/elementalinference/client/create_function.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_elementalinference/client/#create_function)
+        """
+
+    async def create_question_set(
+        self, **kwargs: Unpack[CreateQuestionSetRequestTypeDef]
+    ) -> CreateQuestionSetResponseTypeDef:
+        """
+        Creates a question set.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/elementalinference/client/create_question_set.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_elementalinference/client/#create_question_set)
+        """
+
+    async def create_question_set_version(
+        self, **kwargs: Unpack[CreateQuestionSetVersionRequestTypeDef]
+    ) -> CreateQuestionSetVersionResponseTypeDef:
+        """
+        Publishes the DRAFT version of the specified question set as a new version.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/elementalinference/client/create_question_set_version.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_elementalinference/client/#create_question_set_version)
+        """
+
+    async def create_schedule_action(
+        self, **kwargs: Unpack[CreateScheduleActionRequestTypeDef]
+    ) -> CreateScheduleActionResponseTypeDef:
+        """
+        Creates a schedule action on a feed.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/elementalinference/client/create_schedule_action.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_elementalinference/client/#create_schedule_action)
+        """
+
     async def delete_dictionary(
         self, **kwargs: Unpack[DeleteDictionaryRequestTypeDef]
     ) -> DeleteDictionaryResponseTypeDef:
@@ -188,6 +267,47 @@ class ElementalInferenceClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/elementalinference/client/delete_feed_policy.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_elementalinference/client/#delete_feed_policy)
+        """
+
+    async def delete_function(
+        self, **kwargs: Unpack[DeleteFunctionRequestTypeDef]
+    ) -> DeleteFunctionResponseTypeDef:
+        """
+        Deletes a function.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/elementalinference/client/delete_function.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_elementalinference/client/#delete_function)
+        """
+
+    async def delete_question_set(
+        self, **kwargs: Unpack[DeleteQuestionSetRequestTypeDef]
+    ) -> DeleteQuestionSetResponseTypeDef:
+        """
+        Deletes the specified question set, including its DRAFT version and all its
+        published versions.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/elementalinference/client/delete_question_set.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_elementalinference/client/#delete_question_set)
+        """
+
+    async def delete_question_set_version(
+        self, **kwargs: Unpack[DeleteQuestionSetVersionRequestTypeDef]
+    ) -> dict[str, Any]:
+        """
+        Deletes a published version of the specified question set.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/elementalinference/client/delete_question_set_version.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_elementalinference/client/#delete_question_set_version)
+        """
+
+    async def delete_schedule_action(
+        self, **kwargs: Unpack[DeleteScheduleActionRequestTypeDef]
+    ) -> DeleteScheduleActionResponseTypeDef:
+        """
+        Deletes a schedule action from a feed.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/elementalinference/client/delete_schedule_action.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_elementalinference/client/#delete_schedule_action)
         """
 
     async def disassociate_feed(
@@ -249,6 +369,28 @@ class ElementalInferenceClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_elementalinference/client/#get_fixture)
         """
 
+    async def get_function(
+        self, **kwargs: Unpack[GetFunctionRequestTypeDef]
+    ) -> GetFunctionResponseTypeDef:
+        """
+        Retrieves the details of a function, including its expressions, the media
+        context that Elemental Inference derived from the request expression, and the
+        feeds that currently reference it.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/elementalinference/client/get_function.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_elementalinference/client/#get_function)
+        """
+
+    async def get_question_set(
+        self, **kwargs: Unpack[GetQuestionSetRequestTypeDef]
+    ) -> GetQuestionSetResponseTypeDef:
+        """
+        Retrieves information about the specified question set at one version.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/elementalinference/client/get_question_set.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_elementalinference/client/#get_question_set)
+        """
+
     async def list_dictionaries(
         self, **kwargs: Unpack[ListDictionariesRequestTypeDef]
     ) -> ListDictionariesResponseTypeDef:
@@ -267,6 +409,47 @@ class ElementalInferenceClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/elementalinference/client/list_feeds.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_elementalinference/client/#list_feeds)
+        """
+
+    async def list_functions(
+        self, **kwargs: Unpack[ListFunctionsRequestTypeDef]
+    ) -> ListFunctionsResponseTypeDef:
+        """
+        Lists the functions in this account, in this Region.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/elementalinference/client/list_functions.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_elementalinference/client/#list_functions)
+        """
+
+    async def list_question_set_versions(
+        self, **kwargs: Unpack[ListQuestionSetVersionsRequestTypeDef]
+    ) -> ListQuestionSetVersionsResponseTypeDef:
+        """
+        Lists the versions of the specified question set.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/elementalinference/client/list_question_set_versions.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_elementalinference/client/#list_question_set_versions)
+        """
+
+    async def list_question_sets(
+        self, **kwargs: Unpack[ListQuestionSetsRequestTypeDef]
+    ) -> ListQuestionSetsResponseTypeDef:
+        """
+        Lists the question sets in your account.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/elementalinference/client/list_question_sets.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_elementalinference/client/#list_question_sets)
+        """
+
+    async def list_schedule_actions(
+        self, **kwargs: Unpack[ListScheduleActionsRequestTypeDef]
+    ) -> ListScheduleActionsResponseTypeDef:
+        """
+        Displays a list of the schedule actions on a feed, including the status of each
+        action and, for a failed action, information about why it failed.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/elementalinference/client/list_schedule_actions.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_elementalinference/client/#list_schedule_actions)
         """
 
     async def list_tags_for_resource(
@@ -341,6 +524,26 @@ class ElementalInferenceClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_elementalinference/client/#update_feed)
         """
 
+    async def update_function(
+        self, **kwargs: Unpack[UpdateFunctionRequestTypeDef]
+    ) -> UpdateFunctionResponseTypeDef:
+        """
+        Updates a function.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/elementalinference/client/update_function.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_elementalinference/client/#update_function)
+        """
+
+    async def update_question_set(
+        self, **kwargs: Unpack[UpdateQuestionSetRequestTypeDef]
+    ) -> UpdateQuestionSetResponseTypeDef:
+        """
+        Updates the DRAFT version of the specified question set.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/elementalinference/client/update_question_set.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_elementalinference/client/#update_question_set)
+        """
+
     @overload  # type: ignore[override]
     def get_paginator(  # type: ignore[override]
         self, operation_name: Literal["list_dictionaries"]
@@ -356,6 +559,50 @@ class ElementalInferenceClient(AioBaseClient):
     def get_paginator(  # type: ignore[override]
         self, operation_name: Literal["list_feeds"]
     ) -> ListFeedsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/elementalinference/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_elementalinference/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_functions"]
+    ) -> ListFunctionsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/elementalinference/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_elementalinference/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_question_set_versions"]
+    ) -> ListQuestionSetVersionsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/elementalinference/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_elementalinference/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_question_sets"]
+    ) -> ListQuestionSetsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/elementalinference/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_elementalinference/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_schedule_actions"]
+    ) -> ListScheduleActionsPaginator:
         """
         Create a paginator for an operation.
 

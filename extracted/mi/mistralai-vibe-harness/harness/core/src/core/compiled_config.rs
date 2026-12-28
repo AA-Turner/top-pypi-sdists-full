@@ -31,7 +31,7 @@ impl CompiledConfig {
             hook_binding_index,
         };
         compiled.validate_compaction_budget()?;
-        skills::validate(compiled.config.skills())
+        skills::validate(compiled.config.all_skills())
             .map_err(|detail| CoreError::invalid_configuration("skills", detail))?;
         capabilities::validate(&compiled.config)
             .map_err(|detail| CoreError::invalid_configuration("capabilities", detail))?;

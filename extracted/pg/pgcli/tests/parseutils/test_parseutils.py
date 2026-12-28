@@ -1,9 +1,10 @@
 import pytest
+
 from pgcli.packages.parseutils import (
+    ALL_KEYWORDS,
+    BASE_KEYWORDS,
     is_destructive,
     parse_destructive_warning,
-    BASE_KEYWORDS,
-    ALL_KEYWORDS,
 )
 from pgcli.packages.parseutils.tables import extract_tables
 from pgcli.packages.parseutils.utils import find_prev_keyword, is_open_quote
@@ -106,7 +107,6 @@ def test_simple_insert_single_table():
     assert tables == ((None, "abc", "abc", False),)
 
 
-@pytest.mark.xfail
 def test_simple_insert_single_table_schema_qualified():
     tables = extract_tables('insert into abc.def (id, name) values (1, "def")')
     assert tables == (("abc", "def", None, False),)

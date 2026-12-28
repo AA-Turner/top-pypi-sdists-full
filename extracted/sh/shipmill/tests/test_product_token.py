@@ -4,6 +4,7 @@ cache, the gate's check of the App on every listed repo, and a repo never naming
 (S-038-3, S-038-5 to S-038-9), and a component's --product kept off the coordinator's path
 (S-065-6, S-065-7). No test reaches the network: GitHub is ProductApi"""
 
+import base64
 import datetime as dt
 import json
 import os
@@ -16,26 +17,16 @@ from pathlib import Path
 import pytest
 
 from shipmill.agent_marker import PAIR
-from shipmill.agents import AgentsConfig, ProductConfig
-from shipmill.app import (
-    CACHE,
-    HELPERS,
-    PERMISSIONS,
-    PRODUCT_PERMISSIONS,
-    Answer,
-    Api,
-    app_check,
-    load_product_token,
-    product_cache,
-    with_home,
-    write_helpers,
-)
-from shipmill.autonomy import Hold
-from shipmill.domain.gate.gate_records import Action
+from shipmill.domain.gate.app_permissions import PERMISSIONS, PRODUCT_PERMISSIONS
+from shipmill.domain.gate.app_tokens import CACHE, HELPERS, product_cache, with_home
 from shipmill.errors import ReleaseError
+from shipmill.forge.app_api import Answer, Api
+from shipmill.forge.app_installation import app_check
 from shipmill.forge.gh_product import product_refusal
 from shipmill.forge.gh_run import run_gh
 from shipmill.host.git import Git, state_dir
+from shipmill.store.app_files import load_product_token
+from shipmill.store.session_helpers import write_helpers
 
 from .conftest import guarded_home
 from .gate_wiring import wiring
@@ -44,8 +35,7 @@ from .test_agent_marker import AGENTS, Current, sent
 from .test_app import APP_ID, BOT, BOT_ID, BOT_PATH, GRANTED, REPO, FakeSigner, key_file
 from .test_app_gh import WITH_APP, Host, Runner, checkout
 from .test_app_token import FAKE_GH, FAKE_PYTHON, MintApi, executable
-from .test_gate import ISSUES, NO_PRUNE, NOW, FakeClaude, bg
-from .tick_cases import gate
+from .test_gate import NOW
 
 HOUR = dt.timedelta(hours=1)
 LISTED = ("romamo/api", "romamo/web", "other-org/sdk")
@@ -62,6 +52,7 @@ class ProductApi:
     hour from now. Its answer's repositories and permissions echo the request unless set"""
 
     installs: dict[str, int] = field(default_factory=lambda: dict(INSTALLS))
+    configs: dict[str, str | None] = field(default_factory=dict)  # a repo's shipmill.toml, None where it has none
     granted: dict[str, dict[str, str]] = field(default_factory=dict)  # a repo's installation permissions
     repositories: list[str] | None = None  # the answer's, instead of the asked ones
     permissions: dict[str, str] | None = None  # the answer's, instead of the asked ones
@@ -82,6 +73,15 @@ class ProductApi:
                 return Answer(200, json.dumps({"id": number, "permissions": self.granted.get(repo, default)}))
         if path.startswith("/repos/") and path.endswith("/installation"):
             return Answer(404, '{"message": "Not Found"}')
+        for repo, config in self.configs.items():
+            if path == f"/repos/{repo}/contents/.github/shipmill.toml":
+                assert token is not None
+                read = self.posts[int(token.removeprefix("token-")) - 1][1]["repositories"]
+                assert read == [repo.partition("/")[2]]  # the read token over the home alone
+                if config is None:
+                    return Answer(404, '{"message": "Not Found"}')
+                content = base64.b64encode(config.encode()).decode()
+                return Answer(200, json.dumps({"type": "file", "encoding": "base64", "content": content}))
         raise AssertionError(f"unexpected GET {path}")
 
     def post(self, path: str, token: str, body: Mapping[str, object]) -> Answer:
@@ -152,28 +152,6 @@ def test_s038_3_gh_and_app_token_product_exit_2_when_the_config_names_the_checko
             token(root, tmp_path, "romamo/api", api, host)
     assert (api.calls, api.posts, runner.calls) == ([], [], [])
     assert capsys.readouterr().out == ""
-
-
-@pytest.mark.parametrize("table", [*SELF, SELF_HOME])
-def test_s038_3_the_gate_exits_2_when_the_config_names_its_repo(tmp_path: Path, table: str) -> None:
-    root = checkout(tmp_path, WITH_APP + table)
-    assert AgentsConfig.load(root).app_id == APP_ID  # no repo to compare: the parse alone passes
-    api = ProductApi()
-    claude = FakeClaude([bg("old", "idle", "done")])
-    check = app_check(REPO, key_file(tmp_path), tmp_path, FakeSigner(), api)
-    with pytest.raises(ReleaseError, match="a repo never names itself"):
-        gate(
-            Git(root),
-            REPO,
-            lambda: AgentsConfig.load(root, REPO),
-            claude,
-            lambda _: [ISSUES],
-            NOW,
-            Hold,
-            NO_PRUNE,
-            app=check,
-        )
-    assert (api.calls, claude.launched, claude.stopped) == ([], [], [])
 
 
 # -- S-038-5 ---------------------------------------------------------------------------------
@@ -313,32 +291,6 @@ def test_s038_7_app_token_product_names_the_repo_the_app_misses(
         token(root, tmp_path, "romamo/api", github, host)
     assert (github.posts, capsys.readouterr().out) == ([], "")
     assert not product_cache_of(root).exists()
-
-
-@pytest.mark.parametrize(("api", "message"), [(_not_installed, NOT_INSTALLED), (_lacking, LACKS)])
-def test_s038_7_the_home_repos_gate_starts_no_session_without_the_coordinators_access(
-    tmp_path: Path, api: type[ProductApi], message: str
-) -> None:
-    root = checkout(tmp_path, HOME)
-    github = api()
-    claude = FakeClaude([bg("old", "idle", "done")])
-    product = ProductConfig.load(root)
-    assert product is not None
-    check = app_check(REPO, key_file(tmp_path), tmp_path, FakeSigner(), github, lambda: product.repos)
-    decision, *_ = gate(
-        Git(root),
-        REPO,
-        lambda: AgentsConfig.load(root, REPO),
-        claude,
-        lambda _: [ISSUES],
-        NOW,
-        Hold,
-        NO_PRUNE,
-        app=check,
-    )
-    # spec 048: the failed App check reads GITHUB_AUTH, naming the listed repo
-    assert decision.action is Action.GITHUB_AUTH and decision.reason.startswith(f"{message}: no session starts")
-    assert (claude.launched, claude.stopped, github.posts) == ([], [], [])
 
 
 def test_s038_7_the_gate_checks_every_listed_repo_with_one_jwt(tmp_path: Path) -> None:
@@ -589,7 +541,7 @@ def test_s038_9_gh_product_in_the_coordinators_session_skips_the_sessions_gh_hel
     root = checkout(tmp_path, HOME)
     python = executable(host.fakes / "python", FAKE_PYTHON)
     helpers = write_helpers(
-        state_dir(Git(root)) / HELPERS, python, root, REPO, APP_ID, key_file(tmp_path), host.env()["PATH"]
+        state_dir(Git(root)) / HELPERS, python, root, REPO, APP_ID, key_file(tmp_path), Path(host.gh)
     )
     environ = host.env(PATH=os.pathsep.join([str(helpers.folder), host.env()["PATH"]]))
     argv = ["--repo", str(root), "gh", "--app-key", str(key_file(tmp_path)), "--product", "romamo/api", "issue", "list"]

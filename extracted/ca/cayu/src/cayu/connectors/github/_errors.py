@@ -72,6 +72,15 @@ class GitHubConflict(GitHubError):
     whose expected head moved, or a label that already exists (see ``codes``)."""
 
 
+class GitHubHeadMoved(GitHubConflict):
+    """A pull request's branch isn't at the commit a change was made for, and doesn't hold the
+    change: nothing was pushed. ``head`` is where the branch is now; None when it is gone."""
+
+    def __init__(self, message: str, *, head: str | None, **kwargs: Any) -> None:
+        super().__init__(message, **kwargs)
+        self.head = head
+
+
 class GitHubUnavailable(GitHubError):
     """A 5xx, no answer from GitHub or the connection, or a success whose body isn't JSON (cut
     off); ``ambiguous`` for a write."""
@@ -119,6 +128,11 @@ class GitHubAppNotInstalled(GitHubError):
 class GitHubLookupIncomplete(GitHubError):
     """A write-once lookup that stopped at its page limit without finding its marker: nothing
     was written, as the marker may be on a page not read."""
+
+
+class GitHubCheckoutRefused(GitHubError):
+    """A commit that can't be made into a checkout, or a checkout a merge can't start from,
+    however often it is tried."""
 
 
 def response_error(

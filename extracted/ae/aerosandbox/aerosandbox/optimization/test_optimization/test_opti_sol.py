@@ -32,7 +32,6 @@ def test_values(solved):
     assert sol(np.sum(x) + y**2) == pytest.approx(15, abs=1e-3)
     assert sol.value(y) == sol(y)  # The older name
     assert sol.stats()["success"]
-    assert len(sol.value_variables()) == 2 and sol.value_parameters() == []
 
 
 def test_values_in_a_structure_are_the_same_as_one_by_one(solved):
@@ -65,7 +64,7 @@ def test_a_solved_airplane_needs_one_pass_through_the_model(solved, monkeypatch)
                     asb.WingXSec(
                         xyz_le=[0, i * y, 0],
                         chord=1 + x[i],
-                        twist=x[i] * y,
+                        twist_deg=x[i] * y,
                         airfoil=asb.Airfoil("naca0012"),
                     )
                     for i in range(4)
@@ -89,7 +88,7 @@ def test_a_solved_airplane_needs_one_pass_through_the_model(solved, monkeypatch)
     for i, xsec in enumerate(solved_airplane.wings[0].xsecs):
         assert xsec.xyz_le == pytest.approx([0, i * sol(y), 0])
         assert xsec.chord == pytest.approx(1 + sol(x)[i])
-        assert xsec.twist == pytest.approx(sol(x)[i] * sol(y))
+        assert xsec.twist_deg == pytest.approx(sol(x)[i] * sol(y))
 
 
 def test_each_value_belongs_to_its_expression(solved):

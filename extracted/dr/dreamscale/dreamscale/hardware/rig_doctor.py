@@ -9,7 +9,7 @@ from __future__ import annotations
 import subprocess
 import sys
 
-from dreamscale.doctor import CheckResult
+from dreamscale.doctor import CheckResult, doctor_step
 
 from .camera_sources import (
     USB3_MBPS,
@@ -89,7 +89,8 @@ def camera_checks(config, roles, *, model=None, readers_factory=None,
     specs = {role: config.camera(role) for role in roles}
     label = {role: f"{role.replace('_', ' ')} camera" for role in specs}
     try:
-        import_check(RigFile(cameras=list(specs.values())))
+        with doctor_step("Checking camera libraries…"):
+            import_check(RigFile(cameras=list(specs.values())))
     except Exception as exc:
         return [CheckResult("cameras", "fail", str(exc))]
     readers, results = None, []
@@ -99,30 +100,31 @@ def camera_checks(config, roles, *, model=None, readers_factory=None,
         live = getattr(readers, "specs", None) or {}
         return {role: link_speed(live.get(spec.id, spec)) for role, spec in specs.items()}
 
-    try:
-        readers = readers_factory(list(specs.values()))
-        readers.open()
-        frames = wait_for_frames(
-            readers, {role: spec.id for role, spec in specs.items()},
-            timeout_s=ready_timeout_s, max_age_s=1.0,
-        )
-        speeds = link_speeds()
-    except Exception as exc:
-        speeds = link_speeds()
-        for role, spec in specs.items():
-            if _slow_link(spec, speeds[role]):
-                results.append(CheckResult(label[role], "fail", (
-                    f"{spec.backend} {spec.id} is linked at USB 2 ({speeds[role]} Mb/s) and "
-                    f"can't stream {spec.width}x{spec.height} at {spec.fps} fps. " + USB_FIX
-                )))
-        results.append(CheckResult("cameras", "fail", camera_error_text(exc)))
-        frames = None
-    finally:
-        if readers is not None:
-            try:
-                readers.close()
-            except Exception as exc:
-                results.append(CheckResult("camera cleanup", "fail", str(exc)))
+    with doctor_step("Opening cameras and waiting for frames…"):
+        try:
+            readers = readers_factory(list(specs.values()))
+            readers.open()
+            frames = wait_for_frames(
+                readers, {role: spec.id for role, spec in specs.items()},
+                timeout_s=ready_timeout_s, max_age_s=1.0,
+            )
+            speeds = link_speeds()
+        except Exception as exc:
+            speeds = link_speeds()
+            for role, spec in specs.items():
+                if _slow_link(spec, speeds[role]):
+                    results.append(CheckResult(label[role], "fail", (
+                        f"{spec.backend} {spec.id} is linked at USB 2 ({speeds[role]} Mb/s) and "
+                        f"can't stream {spec.width}x{spec.height} at {spec.fps} fps. " + USB_FIX
+                    )))
+            results.append(CheckResult("cameras", "fail", camera_error_text(exc)))
+            frames = None
+        finally:
+            if readers is not None:
+                try:
+                    readers.close()
+                except Exception as exc:
+                    results.append(CheckResult("camera cleanup", "fail", str(exc)))
     if frames is None:
         return results
     name = public_model(model) if model else "this model"

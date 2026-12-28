@@ -345,6 +345,8 @@ class FinanceInboxWatcher:
         """Scan the finance inbox and ingest each receipt. Returns list of
         successfully drafted filenames (excluding deduplicated).
         """
+        if getattr(self._ingest, "privacy_withheld", False) is True:
+            return []  # leave every inbox file in place, including unsupported ones
         if self.is_paused():
             log.debug("Finance watcher: paused via Settings, skipping cycle")
             return []
@@ -361,6 +363,10 @@ class FinanceInboxWatcher:
                 return await self._do_check_and_ingest()
         finally:
             self._ingesting = False
+
+    async def _private_receipt(self, path: Path) -> bool:
+        check = getattr(type(self._ingest), "private_receipt", None)
+        return check is not None and await self._ingest.private_receipt(f"finance/inbox/{path.name}") is True
 
     async def _do_check_and_ingest(self) -> list[str]:
         """Internal cycle body — caller holds the concurrency lock."""
@@ -382,6 +388,8 @@ class FinanceInboxWatcher:
         quarantined_count = 0
         try:
             for path in files:
+                if await self._private_receipt(path):
+                    continue
                 fpath = str(path)
                 # Skip files that already burned through retries — they'll
                 # be quarantined below if the file is still here.
@@ -400,6 +408,8 @@ class FinanceInboxWatcher:
                     path,
                     source_logical_path=f"finance/inbox/{path.name}",
                 )
+                if result.error == "strictly_private":
+                    continue
                 if result.error:
                     failed_count += 1
                     # A non-retryable provider rejection cannot change on
@@ -567,6 +577,8 @@ class FinanceInboxWatcher:
         except OSError:
             return []
         for f in entries:
+            if await self._private_receipt(f):
+                continue
             if not f.is_file():
                 continue
             if f.name == ".gitkeep" or f.name.startswith("."):

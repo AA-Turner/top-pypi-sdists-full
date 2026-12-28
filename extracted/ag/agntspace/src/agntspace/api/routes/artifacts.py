@@ -58,6 +58,8 @@ async def download(request: Request, project: str, filename: str) -> FileRespons
             raise FileNotFoundError("Artifact not found")
     except (ValueError, FileNotFoundError) as exc:
         raise HTTPException(404, t("artifacts.missing")) from exc
+    from agntspace.api.private_access import require_visible_file
+    require_visible_file(request, path)
     # Never serve untrusted HTML as a same-origin executable document.
     return FileResponse(path, filename=filename, media_type="application/octet-stream",
                         headers={"X-Content-Type-Options": "nosniff"})

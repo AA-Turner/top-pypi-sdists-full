@@ -94,8 +94,9 @@ def sync_detailed(
     """List the Cloudflare zones a customer's API token reaches.
 
      ZDQ-06b. Gated on `hosting.deploy.manage`. The customer's own Cloudflare API token (Zone Read + DNS
-    Edit) is sent in the body, used for this request only and never stored, logged or echoed. Active
-    zones first.
+    Edit) is sent in the body, used for this request only and never stored, logged or echoed. Or send
+    `connection_id` for a Cloudflare account the organization already connected (needs
+    `connections.manage` too). Active zones first.
 
     Args:
         app_id (UUID):
@@ -130,8 +131,9 @@ def sync(
     """List the Cloudflare zones a customer's API token reaches.
 
      ZDQ-06b. Gated on `hosting.deploy.manage`. The customer's own Cloudflare API token (Zone Read + DNS
-    Edit) is sent in the body, used for this request only and never stored, logged or echoed. Active
-    zones first.
+    Edit) is sent in the body, used for this request only and never stored, logged or echoed. Or send
+    `connection_id` for a Cloudflare account the organization already connected (needs
+    `connections.manage` too). Active zones first.
 
     Args:
         app_id (UUID):
@@ -161,8 +163,9 @@ async def asyncio_detailed(
     """List the Cloudflare zones a customer's API token reaches.
 
      ZDQ-06b. Gated on `hosting.deploy.manage`. The customer's own Cloudflare API token (Zone Read + DNS
-    Edit) is sent in the body, used for this request only and never stored, logged or echoed. Active
-    zones first.
+    Edit) is sent in the body, used for this request only and never stored, logged or echoed. Or send
+    `connection_id` for a Cloudflare account the organization already connected (needs
+    `connections.manage` too). Active zones first.
 
     Args:
         app_id (UUID):
@@ -195,8 +198,9 @@ async def asyncio(
     """List the Cloudflare zones a customer's API token reaches.
 
      ZDQ-06b. Gated on `hosting.deploy.manage`. The customer's own Cloudflare API token (Zone Read + DNS
-    Edit) is sent in the body, used for this request only and never stored, logged or echoed. Active
-    zones first.
+    Edit) is sent in the body, used for this request only and never stored, logged or echoed. Or send
+    `connection_id` for a Cloudflare account the organization already connected (needs
+    `connections.manage` too). Active zones first.
 
     Args:
         app_id (UUID):

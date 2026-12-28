@@ -11,6 +11,7 @@ import time
 from typing import *
 
 import pytest  # type: ignore
+import typing_extensions
 
 import crosshair
 from crosshair import core_and_libs, type_repo
@@ -33,11 +34,12 @@ from crosshair.core_and_libs import (
 )
 from crosshair.fnutil import FunctionInfo, walk_qualname
 from crosshair.libimpl.builtinslib import (
-    LazyIntSymbolicStr,
     ModelingDirector,
     RealBasedSymbolicFloat,
+    SymbolicBool,
     SymbolicInt,
 )
+from crosshair.libimpl.builtinslib.strings import AnySymbolicStr
 from crosshair.options import DEFAULT_OPTIONS, AnalysisOptionSet
 from crosshair.statespace import (
     CANNOT_CONFIRM,
@@ -45,6 +47,7 @@ from crosshair.statespace import (
     EXEC_ERR,
     POST_ERR,
     POST_FAIL,
+    StateSpaceCounter,
     optional_context_statespace,
 )
 from crosshair.test_util import check_exec_err, check_messages, check_states
@@ -341,6 +344,25 @@ def test_proxy_alone() -> None:
     check_states(f, CONFIRMED)
 
 
+@pytest.mark.parametrize("allow_premature_realization", [True, False])
+def test_proxy_for_type_premature_realization(space, allow_premature_realization):
+    def realization_heavy_stats():
+        names = [f"x{i}" for i in range(20)]
+        return StateSpaceCounter(), StateSpaceCounter(
+            {f"realize_{n}": 1000 for n in names}
+        )
+
+    space.stats_lookahead = realization_heavy_stats
+    proxies = [
+        proxy_for_type(
+            int, f"x{i}", allow_premature_realization=allow_premature_realization
+        )
+        for i in range(20)
+    ]
+    any_realized = any(type(p) is int for p in proxies)
+    assert any_realized == allow_premature_realization
+
+
 def test_proxy_in_list() -> None:
     def f(pokeables: List[Pokeable]) -> None:
         """
@@ -353,14 +375,12 @@ def test_proxy_in_list() -> None:
     check_states(f, CONFIRMED)
 
 
-def test_class_with_explicit_signature() -> None:
-    def f(c: ClassWithExplicitSignature) -> int:
-        """post: _ != 42"""
-        return c.x
-
+def test_class_with_explicit_signature(space) -> None:
     # pydantic sets __signature__ on the class, so we look for that as well as on
     # __init__ (see https://github.com/samuelcolvin/pydantic/pull/1034)
-    check_states(f, POST_FAIL)
+    c = proxy_for_type(ClassWithExplicitSignature, "c")
+    with ResumedTracing():
+        assert space.is_possible(c.x == 42)
 
 
 def test_preconditioned_init():
@@ -406,6 +426,24 @@ def test_exc_handling_doesnt_catch_crosshair_timeout():
         CANNOT_CONFIRM,
         AnalysisOptionSet(per_condition_timeout=0.5, per_path_timeout=0.5),
     )
+
+
+def test_timeout_during_long_nonbranching_computation():
+    def identity(x):
+        return x
+
+    def f(x: int):
+        """post: True"""
+        for i in range(10**9):
+            identity(i)
+
+    start = time.monotonic()
+    check_states(
+        f,
+        CANNOT_CONFIRM,
+        AnalysisOptionSet(per_condition_timeout=0.5, per_path_timeout=0.5),
+    )
+    assert time.monotonic() - start < 10
 
 
 def test_obj_member_fail() -> None:
@@ -681,54 +719,28 @@ def test_pep316_contract_on_decorated_method_is_checked():
     assert actual == expected
 
 
-def test_methods_directly() -> None:
+@pytest.mark.parametrize(
+    "method_name", ["a_regular_method", "a_class_method", "a_static_method"]
+)
+def test_methods_directly(method_name) -> None:
     # Running analysis on individual methods directly works a little
     # differently, especially for staticmethod/classmethod. Confirm these
     # don't explode:
-    messages = analyze_any(
-        walk_qualname(Person, "a_regular_method"),
-        AnalysisOptionSet(),
-    )
+    messages = analyze_any(walk_qualname(Person, method_name), AnalysisOptionSet())
     actual, expected = check_messages(messages, state=MessageType.CONFIRMED)
     assert actual == expected
 
 
-def test_class_method() -> None:
-    messages = analyze_any(
-        walk_qualname(Person, "a_class_method"),
-        AnalysisOptionSet(),
-    )
-    actual, expected = check_messages(messages, state=MessageType.CONFIRMED)
-    assert actual == expected
+def test_extend_namedtuple(space) -> None:
+    p = proxy_for_type(PersonTuple, "p")
+    with ResumedTracing():
+        assert space.is_possible(PersonTuple(p.name, p.age + 1).age == 222)
 
 
-def test_static_method() -> None:
-    messages = analyze_any(
-        walk_qualname(Person, "a_static_method"),
-        AnalysisOptionSet(),
-    )
-    actual, expected = check_messages(messages, state=MessageType.CONFIRMED)
-    assert actual == expected
-
-
-def test_extend_namedtuple() -> None:
-    def f(p: PersonTuple) -> PersonTuple:
-        """
-        post: _.age != 222
-        """
-        return PersonTuple(p.name, p.age + 1)
-
-    check_states(f, POST_FAIL)
-
-
-def test_without_typed_attributes() -> None:
-    def f(p: PersonWithoutAttributes) -> PersonWithoutAttributes:
-        """
-        post: _.age != 222
-        """
-        return PersonTuple(p.name, p.age + 1)  # type: ignore
-
-    check_states(f, POST_FAIL)
+def test_without_typed_attributes(space) -> None:
+    p = proxy_for_type(PersonWithoutAttributes, "p")
+    with ResumedTracing():
+        assert space.is_possible(p.age == 221)
 
 
 def test_property() -> None:
@@ -909,43 +921,18 @@ def test_check_parent_conditions():
     assert actual == expected
 
 
-def test_final_with_concrete_proxy():
+def test_final_with_concrete_proxy(space):
     from typing import Final
 
     class FinalCat:
         legs: Final[int] = 4
 
-        def __repr__(self):
-            return f"FinalCat with {self.legs} legs"
-
-    def f(cat: FinalCat, strides: int) -> int:
-        """
-        pre: strides > 0
-        post: __return__ >= 4
-        """
-        return strides * cat.legs
-
-    check_states(f, CONFIRMED)
+    cat = proxy_for_type(FinalCat, "cat")
+    with ResumedTracing():
+        assert not space.is_possible(cat.legs != 4)
 
 
 # TODO: precondition strengthening check
-def TODO_test_cannot_strengthen_inherited_preconditions():
-    class PowerHungrySmokeDetector(SmokeDetector):
-        _battery_power: int
-
-        def signaling_alarm(self, air_samples: List[int]) -> bool:
-            """
-            pre: self._is_plugged_in
-            pre: self._battery_power > 0
-            """
-            return AirSample.SMOKE in air_samples
-
-    actual, expected = check_messages(
-        analyze_class(PowerHungrySmokeDetector), state=MessageType.PRE_UNSAT
-    )
-    assert actual == expected
-
-
 def test_newtype() -> None:
     T = TypeVar("T")
     Number = NewType("Number", int)
@@ -1035,7 +1022,7 @@ def test_parameterized_type_statement() -> None:
     Pair = env["Pair"]
     with standalone_statespace:
         x = proxy_for_type(Pair[int, str], "x")
-    assert isinstance(x[0], LazyIntSymbolicStr)
+    assert isinstance(x[0], AnySymbolicStr)
     assert isinstance(x[1], SymbolicInt)
 
 
@@ -1052,6 +1039,131 @@ def test_type_statement_of_annotated() -> None:
     with standalone_statespace:
         x = proxy_for_type(env["Positive"], "x")
     assert isinstance(x, SymbolicInt)
+
+
+@pytest.mark.parametrize(
+    "annotation,symbolic_type",
+    [
+        (typing_extensions.LiteralString, AnySymbolicStr),
+        (typing_extensions.TypeGuard[str], SymbolicBool),
+        (dataclasses.InitVar[int], SymbolicInt),
+        (Final[int], SymbolicInt),
+    ],
+)
+def test_special_form_parameter(annotation, symbolic_type) -> None:
+    with standalone_statespace:
+        x = proxy_for_type(annotation, "x")
+    assert isinstance(x, symbolic_type)
+
+
+_UserId = NewType("_UserId", int)
+
+
+def test_newtype_in_container(space) -> None:
+    ids = proxy_for_type(List[_UserId], "ids")
+    with ResumedTracing():
+        space.add(len(ids) == 1)
+        assert space.is_possible(ids[0] == 7)
+
+
+class _Tally:
+    def __init__(self, count: int):
+        self.count = count
+
+    def plus(self, other: typing_extensions.Self) -> int:
+        """
+        post: _ != 7
+        """
+        return self.count + other.count
+
+
+def test_self_parameter() -> None:
+    actual, expected = check_messages(
+        analyze_class(_Tally), state=MessageType.POST_FAIL
+    )
+    assert actual == expected
+
+
+def test_dataclass_with_initvar(space) -> None:
+    @dataclasses.dataclass
+    class Scaled:
+        value: int
+        scale: dataclasses.InitVar[int]
+
+        def __post_init__(self, scale: int) -> None:
+            self.value *= scale
+
+    s = proxy_for_type(Scaled, "s")
+    with ResumedTracing():
+        assert space.is_possible(s.value == 6)
+
+
+class _Options(TypedDict):
+    retries: int
+
+
+def test_unpacked_typeddict_kwargs() -> None:
+    def f(**kwargs: typing_extensions.Unpack[_Options]) -> int:
+        """
+        post: _ != 3
+        """
+        return kwargs["retries"]
+
+    check_states(f, POST_FAIL)
+
+
+def test_unpacked_tuple_varargs() -> None:
+    def f(*args: typing_extensions.Unpack[Tuple[int, str]]) -> int:
+        """
+        post: _ != 3
+        """
+        return args[0] + len(args[1])
+
+    check_states(f, POST_FAIL)
+
+
+class _Shape(abc.ABC):
+    @abc.abstractmethod
+    def area(self) -> float: ...
+
+
+def test_uncreatable_parameter_is_reported() -> None:
+    def f(y: int, shape: _Shape) -> float:
+        """
+        post: True
+        """
+        return shape.area()
+
+    messages = run_checkables(analyze_function(f))
+    assert [(m.state, m.message) for m in messages] == [
+        (
+            MessageType.PRE_UNSAT,
+            'Unable to create inputs (cannot create "shape": no concrete subtype'
+            f" of {_Shape!r}).",
+        )
+    ]
+
+
+def test_uncreatable_parameter_is_reported_instead_of_preconditions() -> None:
+    def f(shape: _Shape) -> float:
+        """
+        pre: shape.area() > 0
+        post: True
+        """
+        return shape.area()
+
+    messages = run_checkables(analyze_function(f))
+    assert [m.message[:24] for m in messages] == ["Unable to create inputs "]
+
+
+def test_uncreatable_branch_does_not_block_confirmation() -> None:
+    def f(shape: Optional[_Shape]) -> Optional[_Shape]:
+        """
+        post: _ is None
+        """
+        return shape
+
+    check_states(f, CONFIRMED)
 
 
 def test_container_typevar() -> None:
@@ -1111,7 +1223,7 @@ def test_proxy_for_multi_typevar_generic() -> None:
         with NoTracing():
             obj = proxy_for_class(Pair[int, str], "x")
     assert isinstance(obj.first, SymbolicInt)
-    assert isinstance(obj.second, LazyIntSymbolicStr)
+    assert isinstance(obj.second, AnySymbolicStr)
 
 
 def test_proxy_for_class_with_unresolvable_forward_ref() -> None:
@@ -1145,8 +1257,8 @@ def test_meeting_class_preconditions() -> None:
         pokeable.safe_pokeby(-1)
         return pokeable.x
 
-    analyze_function(f)
-    # TODO: this doesn't test anything?
+    actual, expected = check_exec_err(f, "PreconditionFailed")
+    assert actual == expected
 
 
 def test_enforced_fn_preconditions() -> None:
@@ -1346,15 +1458,12 @@ def test_optional_can_be_none_fail() -> None:
     check_states(f, POST_FAIL)
 
 
-def test_implicit_heapref_conversions() -> None:
-    def f(foo: List[List]) -> None:
-        """
-        pre: len(foo) > 0
-        post: True
-        """
+def test_implicit_heapref_conversions(space) -> None:
+    foo = proxy_for_type(List[List], "foo")
+    with ResumedTracing():
+        space.add(len(foo) > 0)
         foo[0].append(42)
-
-    check_states(f, CONFIRMED)
+        assert foo[0][-1] == 42
 
 
 def test_nonuniform_list_types_1() -> None:
@@ -1457,6 +1566,18 @@ def test_short_circuiting() -> None:
     check_states(f, CONFIRMED)
 
 
+def test_short_circuiting_does_not_hide_counterexamples() -> None:
+    def stringify(x: int) -> str:
+        """post[]: True"""
+        return str(x)
+
+    def f(x: int) -> str:
+        """post: _ != '1234'"""
+        return stringify(x)
+
+    check_states(f, POST_FAIL)
+
+
 def test_error_message_in_unrelated_method() -> None:
     messages = analyze_class(OverloadedContainer)
     line = ShippingContainer.total_weight.__code__.co_firstlineno + 1
@@ -1499,12 +1620,11 @@ def test_mutation_through_aliased_argument_elements() -> None:
     check_states(f, POST_FAIL)
 
 
-def test_nonatomic_comparison() -> None:
-    def f(x: int, ls: List[str]) -> bool:
-        """post: not _"""
-        return ls == x
-
-    check_states(f, CONFIRMED)
+def test_nonatomic_comparison(space) -> None:
+    x = proxy_for_type(int, "x")
+    ls = proxy_for_type(List[str], "ls")
+    with ResumedTracing():
+        assert not space.is_possible(ls == x)
 
 
 def test_difficult_equality() -> None:
@@ -1565,15 +1685,12 @@ def test_unrelated_regex() -> None:
     check_states(f, CANNOT_CONFIRM)
 
 
-def test_new_style_type_hints():
-    def f(ls: list[int]) -> List[int]:
-        """
-        pre: len(ls) == 1
-        post: _[0] != 'a'
-        """
-        return ls
-
-    check_states(f, CONFIRMED)
+def test_new_style_type_hints(space):
+    ls = proxy_for_type(list[int], "ls")
+    with ResumedTracing():
+        space.add(len(ls) == 1)
+        assert space.is_possible(ls[0] == 5)
+        assert space.is_possible(ls[0] != 5)
 
 
 def test_nondeterministic_detected_via_condition() -> None:
@@ -1926,34 +2043,6 @@ def test_max_iterations_zero_does_not_crash():
     msgs = run_checkables(analyze_function(f, opts))
     states = {m.state for m in msgs}
     assert EXEC_ERR not in states
-
-
-def profile():
-    # This is a scratch area to run quick profiles.
-    def f(x: int) -> int:
-        """
-        post: _ != 123456
-        """
-        return hash(x)
-
-    check_states(f, AnalysisOptionSet(max_iterations=20)) == {
-        MessageType.CANNOT_CONFIRM
-    }
-
-
-if __name__ == "__main__":
-    if ("-v" in sys.argv) or ("--verbose" in sys.argv):
-        set_debug(True)
-    if "-p" in sys.argv:
-        import time
-
-        t0 = time.time()
-        profile()
-        print("check seconds:", time.time() - t0)
-    elif "-t" in sys.argv:
-        import cProfile
-
-        cProfile.run("profile()", "out.pprof")
 
 
 def test_unreproducible_float_counterexample_is_not_reported() -> None:

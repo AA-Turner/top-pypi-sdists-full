@@ -1,11 +1,12 @@
 //! `soldr install <github-url|path>` — prebuilt-first tool install
-//! (soldr#2310, Phase 1).
+//! (soldr#2310, soldr#3697).
 //!
 //! Analog of `pip install .` / `cargo install --git`: install a Rust tool
-//! from a GitHub URL or a local path. Phase 1 implements the source-build
-//! lanes (local path, codeload zip, `git clone --depth 1` fallback) that
-//! ride soldr's compile cache; prebuilt release assets and run-artifact
-//! installs are Phase 2/3.
+//! from a GitHub URL or a local path. Resolves matching prebuilt release
+//! assets first on github.com releases, falling back to source-build lanes
+//! (local path, codeload zip, `git clone --depth 1`) that ride soldr's
+//! compile cache. Run-artifact (`/actions/runs/<id>`) installs are not yet
+//! wired.
 //!
 //! Flow: classify TARGET → resolve ref/release to a commit sha → build the
 //! acquisition + resolution plan → (`--dry-run`? print : acquire → build →
@@ -31,6 +32,7 @@ use target::InstallTarget;
 /// surface lives beside the install logic and the hot `cli_args.rs` /
 /// dispatch arm stay tiny (soldr#2310 + soldr#1966 LOC ratchet).
 #[derive(clap::Args, Debug, Clone)]
+#[expect(clippy::struct_excessive_bools, reason = "baseline, soldr#5136")]
 pub struct InstallArgs {
     /// Install target: a remote git URL (`https://…`, `git@…`, `ssh://…`)
     /// or a local path (`.`, `./crates/foo`, `/abs`, `~/x`). If it is not
@@ -87,7 +89,7 @@ pub struct InstallArgs {
     pub features: Vec<String>,
     /// Target triple to build/install for. Defaults to the host triple.
     #[arg(long, value_name = "TRIPLE")]
-    pub target_triple: Option<String>,
+    pub target_triple: Option<TargetTriple>,
 
     // ---- OTHER ----
     /// Install root override (the PATH bin dir). Defaults to
@@ -100,7 +102,7 @@ pub struct InstallArgs {
     /// Print the resolution plan and exit without fetching/building.
     #[arg(long)]
     pub dry_run: bool,
-    /// Record a trust-on-first-use sha256 pin (Phase 3 honors it fully).
+    /// Forward `--locked` when building from source via `cargo install`.
     #[arg(long)]
     pub locked: bool,
 }
@@ -176,6 +178,7 @@ pub(crate) async fn run_with_paths(
 /// Only consulted when a release was selected on github.com and `--build`
 /// was not given. Under the default form a lookup failure falls back to a
 /// source build with a note; under `--prebuilt` it is an error.
+#[expect(clippy::wildcard_enum_match_arm, reason = "baseline, soldr#5136")]
 async fn lookup_prebuilt(
     resolved: &ResolvedInstall,
 ) -> Result<Option<crate::fetch::install_api::release::ReleaseAsset>, SoldrError> {
@@ -218,8 +221,8 @@ async fn lookup_prebuilt(
 #[expect(clippy::too_many_lines, reason = "baseline, zackees/ci.yml#229")]
 async fn resolve(args: &InstallArgs, paths: &SoldrPaths) -> Result<ResolvedInstall, SoldrError> {
     let target = target::classify(&args.target)?;
-    let triple = match &args.target_triple {
-        Some(t) => TargetTriple::from_triple(t)?.triple(),
+    let triple = match args.target_triple {
+        Some(t) => t.triple(),
         None => TargetTriple::detect()?.triple(),
     };
     let form = if args.prebuilt {
@@ -332,7 +335,8 @@ async fn resolve(args: &InstallArgs, paths: &SoldrPaths) -> Result<ResolvedInsta
             } else {
                 // soldr#3691: non-GitHub host — resolve with `git ls-remote`
                 // so the cache key and the printed sha are the real commit.
-                remote_ref::resolve_remote_sha(&acquire::clone_url(host, owner, repo), &git_ref)?
+                remote_ref::resolve_remote_sha(&acquire::clone_url(host, owner, repo), &git_ref)
+                    .await?
             };
 
             Ok(ResolvedInstall {

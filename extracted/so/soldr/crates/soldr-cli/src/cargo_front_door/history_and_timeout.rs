@@ -78,8 +78,9 @@ fn append_cargo_abort_log(request: CargoAbortLogRequest<'_>) -> Result<PathBuf, 
 fn cargo_timeout_retry_allowed(cache_enabled_for_cargo: bool, args: &[String]) -> bool {
     // A library timeout must fail through the managed route rather than
     // silently recompiling its entire dependency graph with caching disabled.
-    if !cache_enabled_for_cargo || env_flag_truthy(CARGO_TIMEOUT_RETRY_DISABLE_ENV_VAR)
-        || env_flag_truthy(crate::dylint_library_cache::BUILDING_LIBRARIES)
+    if !cache_enabled_for_cargo
+        || env_flag_truthy(CARGO_TIMEOUT_RETRY_DISABLE_ENV_VAR)
+        || crate::dylint_library_cache::is_nested_library_build(args)
     {
         return false;
     }
@@ -246,7 +247,7 @@ fn persist_build_log_history_inner(
     let offline_owner = match crate::daemon::client::attach_build_log_history(&sock, update) {
         Ok(()) => None,
         Err(error) => {
-            let owner = crate::daemon::lifecycle::RootOwnershipGuard::try_acquire(paths)
+            let owner = crate::daemon::lifecycle::OfflineRootGuard::try_acquire(paths)
                 .map_err(|acquire_error| {
                     SoldrError::Other(format!(
                         "acquire offline build-history ownership after daemon error {error:?}: {acquire_error}"
@@ -257,13 +258,15 @@ fn persist_build_log_history_inner(
                     event = "build_log_history_daemon_unavailable",
                     session_id = build_session_id,
                     error = ?error,
-                    "skipping build-history update because the daemon still owns this root"
+                    "skipping build-history update because this root is owned or a daemon is waiting for it"
                 );
             }
             owner
         }
     };
-    if let Some(owner) = offline_owner.as_ref() {
+    // Consumed here: the root is released before the archive is published.
+    let merged_offline = offline_owner.is_some();
+    if let Some(owner) = offline_owner {
         let proof = owner.state_db_proof();
         // Daemon unreachable — do the merge locally. Safe precisely because
         // `owner` holds `root-owner.lock` excluding any daemon from this root.
@@ -312,20 +315,16 @@ fn persist_build_log_history_inner(
         .map_err(|e| SoldrError::Other(format!("publish build history: {e}")))?;
     // Enforce the hard 1 GiB cap immediately after publication.  The daemon's
     // daily pass remains the owner of age retention and the one-time removal
-    // of pre-redaction archives.
-    if let Some(owner) = offline_owner.as_ref() {
+    // of pre-redaction archives.  This walks every archive under the root
+    // lock, so it stops as soon as a daemon wants the root (soldr#5310).
+    if merged_offline {
         let retention = crate::daemon::history_gc::HistoryGcOptions {
             now: std::time::SystemTime::now(),
             max_age: std::time::Duration::MAX,
             max_bytes: crate::daemon::history_gc::DEFAULT_MAX_BYTES,
             migrate_pre_redaction: false,
         };
-        let _ = crate::daemon::offline_state_db::history_gc_sweep(
-            owner.state_db_proof(),
-            paths,
-            &builds_db,
-            &retention,
-        );
+        let _ = crate::daemon::offline_state_db::enforce_history_cap(paths, &builds_db, &retention);
     }
     Ok(log_paths)
 }
@@ -348,7 +347,10 @@ fn embedded_compile_journal_path(paths: &SoldrPaths) -> PathBuf {
 /// `cache_plan.zccache_session()` being `Some`, so every managed build
 /// (cache enabled or disabled, success or failure) gets a log entry.
 /// Best-effort: a write failure is a warning, never a build failure.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "always-on build log writer records independent command, timing, and cache fields"
+)]
 fn write_always_on_build_log(
     paths: &SoldrPaths,
     session_id: u64,
@@ -586,6 +588,8 @@ fn count_complete_compile_journal_tail_entries(path: &Path, start_offset: u64) -
     Some(
         tail.split_inclusive('\n')
             .filter(|line| line.ends_with('\n') && !line.trim().is_empty())
+            // soldr#5211: a session event is not one of the awaited compiles.
+            .filter(|line| !line.contains("\"event\":\"session_fresh_units\""))
             .count() as u64,
     )
 }
@@ -875,7 +879,11 @@ fn cargo_timeout_error(
         )),
         Err(err) => message.push_str(&format!("; reap after kill failed: {err}")),
     }
-    SoldrError::Other(message)
+    SoldrError::CargoTimedOut {
+        timeout_secs,
+        env_var: CARGO_WAIT_TIMEOUT_ENV_VAR,
+        message,
+    }
 }
 
 /// Escalate straight to SIGKILL on Unix after `forward_child_termination` +

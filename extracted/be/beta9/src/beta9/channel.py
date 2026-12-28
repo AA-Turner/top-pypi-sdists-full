@@ -104,7 +104,8 @@ def transient_error(error):
         if error.code() == grpc.StatusCode.UNKNOWN:
             return error.details() == "Stream removed"
         if error.code() == grpc.StatusCode.INTERNAL:
-            return error.details().startswith("Received RST_STREAM")
+            # gRPC versions word this differently around it.
+            return "Received RST_STREAM" in (error.details() or "")
         return error.code() in (grpc.StatusCode.UNAVAILABLE, grpc.StatusCode.DEADLINE_EXCEEDED)
     if isinstance(error, GatewayHTTPError):
         return error.status == 0 or error.status >= 500
@@ -379,7 +380,7 @@ def handle_grpc_error(error: grpc.RpcError):
     elif code == grpc.StatusCode.UNKNOWN:
         terminal.error(f"Error {details}")
     else:
-        terminal.error(f"Unhandled GRPC error: {code}")
+        terminal.error(f"Unhandled GRPC error: {code} {details or ''}".rstrip())
 
 
 def with_grpc_error_handling(func: Callable) -> Callable:

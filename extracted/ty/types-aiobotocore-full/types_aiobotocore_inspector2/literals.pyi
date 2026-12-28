@@ -26,6 +26,9 @@ __all__ = (
     "AggregationFindingTypeType",
     "AggregationResourceTypeType",
     "AggregationTypeType",
+    "AmiConfigurationStatusType",
+    "AmiScanDurationType",
+    "AmiScanModeType",
     "AmiSortByType",
     "ArchitectureType",
     "AssociationResultStatusCodeType",
@@ -124,9 +127,14 @@ __all__ = (
     "ListFindingAggregationsPaginatorName",
     "ListFindingsPaginatorName",
     "ListMembersPaginatorName",
+    "ListOnDemandScansPaginatorName",
     "ListUsageTotalsPaginatorName",
+    "MachineImagePlatformType",
     "MapComparisonType",
     "NetworkProtocolType",
+    "OnDemandResourceTypeType",
+    "OnDemandScanStatusReasonType",
+    "OnDemandScanStatusType",
     "OperationType",
     "PackageManagerType",
     "PackageSortByType",
@@ -136,6 +144,7 @@ __all__ = (
     "ProjectSelectionScopeType",
     "ProviderComparisonType",
     "ProviderType",
+    "PurlQualifierKeyType",
     "RegionName",
     "RelationshipStatusType",
     "ReportFormatType",
@@ -147,9 +156,13 @@ __all__ = (
     "ResourceStringComparisonType",
     "ResourceTypeType",
     "RuleSetCategoryType",
+    "RuntimeReachabilityComparisonType",
+    "RuntimeReachabilityReasonType",
+    "RuntimeReachabilityType",
     "RuntimeType",
     "SbomReportFormatType",
     "ScanModeType",
+    "ScanSourceType",
     "ScanStatusCodeType",
     "ScanStatusReasonType",
     "ScanTypeType",
@@ -187,6 +200,9 @@ AggregationResourceTypeType = Literal[
     "Microsoft.Compute/virtualMachines",
     "Microsoft.ContainerRegistry/registry/containerImage",
     "Microsoft.Web/sites",
+    "artifactregistry.googleapis.com/DockerImage",
+    "cloudfunctions.googleapis.com/Function",
+    "compute.googleapis.com/Instance",
 ]
 AggregationTypeType = Literal[
     "ACCOUNT",
@@ -205,6 +221,9 @@ AggregationTypeType = Literal[
     "TITLE",
     "VM_INSTANCE",
 ]
+AmiConfigurationStatusType = Literal["FAILED", "PENDING", "SUCCESS"]
+AmiScanDurationType = Literal["DAYS_14", "DAYS_180", "DAYS_30", "DAYS_60", "DAYS_7", "DAYS_90"]
+AmiScanModeType = Literal["SCAN_ALL", "TARGET_SCANNING"]
 AmiSortByType = Literal["AFFECTED_INSTANCES", "ALL", "CRITICAL", "HIGH"]
 ArchitectureType = Literal["ARM64", "X86_64"]
 AssociationResultStatusCodeType = Literal[
@@ -248,7 +267,7 @@ CisStringComparisonType = Literal["EQUALS", "NOT_EQUALS", "PREFIX"]
 CisTargetStatusComparisonType = Literal["EQUALS"]
 CisTargetStatusReasonType = Literal["SCAN_IN_PROGRESS", "SSM_UNMANAGED", "UNSUPPORTED_OS"]
 CisTargetStatusType = Literal["CANCELLED", "COMPLETED", "TIMED_OUT"]
-CloudProviderType = Literal["AWS", "AZURE", "NOT_APPLICABLE"]
+CloudProviderType = Literal["AWS", "AZURE", "GCP", "NOT_APPLICABLE"]
 CodeRepositoryProviderTypeType = Literal["GITHUB", "GITLAB_SELF_MANAGED"]
 CodeRepositorySortByType = Literal["ALL", "CRITICAL", "HIGH"]
 CodeScanStatusType = Literal["FAILED", "IN_PROGRESS", "SKIPPED", "SUCCESSFUL"]
@@ -257,7 +276,7 @@ CodeSnippetErrorCodeType = Literal[
 ]
 ConfigurationLevelType = Literal["ACCOUNT", "ORGANIZATION"]
 ConnectorArnComparisonType = Literal["EQUALS"]
-ConnectorCloudProviderType = Literal["AZURE"]
+ConnectorCloudProviderType = Literal["AZURE", "GCP"]
 ConnectorConnectedWaiterName = Literal["connector_connected"]
 ConnectorDeletedWaiterName = Literal["connector_deleted"]
 ConnectorEnabledWaiterName = Literal["connector_enabled"]
@@ -286,11 +305,16 @@ CoverageResourceTypeType = Literal[
     "AWS_ECR_REPOSITORY",
     "AWS_LAMBDA_FUNCTION",
     "CODE_REPOSITORY",
+    "MACHINE_IMAGE",
     "Microsoft.Compute/virtualMachines",
     "Microsoft.ContainerRegistry/registries",
     "Microsoft.ContainerRegistry/registry/containerImage",
     "Microsoft.ContainerRegistry/registry/containerRepository",
     "Microsoft.Web/sites",
+    "artifactregistry.googleapis.com/DockerImage",
+    "artifactregistry.googleapis.com/Repository",
+    "cloudfunctions.googleapis.com/Function",
+    "compute.googleapis.com/Instance",
 ]
 CoverageStringComparisonType = Literal["EQUALS", "NOT_EQUALS"]
 CurrencyType = Literal["USD"]
@@ -358,6 +382,7 @@ FreeTrialTypeType = Literal[
     "ECR",
     "LAMBDA",
     "LAMBDA_CODE",
+    "MACHINE_IMAGE",
     "SERVERLESS_FUNCTION",
     "VM",
 ]
@@ -376,8 +401,20 @@ GroupKeyType = Literal[
 ]
 ImageLayerSortByType = Literal["ALL", "CRITICAL", "HIGH"]
 InheritanceModeType = Literal["INHERIT_FROM_ADMIN"]
-IntegrationStatusType = Literal["ACTIVE", "DISABLING", "INACTIVE", "IN_PROGRESS", "PENDING"]
-IntegrationTypeType = Literal["GITHUB", "GITLAB_SELF_MANAGED"]
+IntegrationStatusType = Literal[
+    "ACTIVE",
+    "DELETE_FAILED",
+    "DELETE_IN_PROGRESS",
+    "DISABLING",
+    "ESTABLISHING_CONNECTION_COMPLETED",
+    "ESTABLISHING_CONNECTION_FAILED",
+    "ESTABLISHING_CONNECTION_IN_PROGRESS",
+    "INACTIVE",
+    "IN_PROGRESS",
+    "PENDING",
+    "PENDING_MANIFEST_CODE",
+]
+IntegrationTypeType = Literal["GITHUB", "GITHUB_ENTERPRISE_SERVER", "GITLAB_SELF_MANAGED"]
 LambdaFunctionSortByType = Literal["ALL", "CRITICAL", "HIGH"]
 LambdaLayerSortByType = Literal["ALL", "CRITICAL", "HIGH"]
 ListAccountPermissionsPaginatorName = Literal["list_account_permissions"]
@@ -400,9 +437,21 @@ ListFiltersPaginatorName = Literal["list_filters"]
 ListFindingAggregationsPaginatorName = Literal["list_finding_aggregations"]
 ListFindingsPaginatorName = Literal["list_findings"]
 ListMembersPaginatorName = Literal["list_members"]
+ListOnDemandScansPaginatorName = Literal["list_on_demand_scans"]
 ListUsageTotalsPaginatorName = Literal["list_usage_totals"]
+MachineImagePlatformType = Literal["LINUX", "UNKNOWN", "WINDOWS"]
 MapComparisonType = Literal["EQUALS"]
 NetworkProtocolType = Literal["TCP", "UDP"]
+OnDemandResourceTypeType = Literal["AMI"]
+OnDemandScanStatusReasonType = Literal[
+    "ACCESS_DENIED",
+    "EXTRACTION_COLLECTION_TIME_LIMIT_EXCEEDED",
+    "INTERNAL_ERROR",
+    "RESOURCE_TERMINATED",
+    "STORAGE_LIMIT_EXCEEDED",
+    "UNSUPPORTED_OS",
+]
+OnDemandScanStatusType = Literal["FAILED", "IN_PROGRESS", "SUCCESSFUL"]
 OperationType = Literal[
     "DISABLE_REPOSITORY", "DISABLE_SCANNING", "ENABLE_REPOSITORY", "ENABLE_SCANNING"
 ]
@@ -431,7 +480,25 @@ PackageTypeType = Literal["IMAGE", "ZIP"]
 PeriodicScanFrequencyType = Literal["MONTHLY", "NEVER", "WEEKLY"]
 ProjectSelectionScopeType = Literal["ALL"]
 ProviderComparisonType = Literal["EQUALS"]
-ProviderType = Literal["AWS", "AZURE"]
+ProviderType = Literal["AWS", "AZURE", "GCP"]
+PurlQualifierKeyType = Literal[
+    "arch",
+    "collector",
+    "dev_dependency",
+    "distro",
+    "epoch",
+    "go_toolchain",
+    "hardened",
+    "private",
+    "rust_toolchain",
+    "scope",
+    "skip_chromium_download",
+    "source",
+    "stream",
+    "transitive_dependency",
+    "unresolved",
+    "vendor",
+]
 RelationshipStatusType = Literal[
     "ACCOUNT_SUSPENDED",
     "CANNOT_CREATE_DETECTOR_IN_ORG_MASTER",
@@ -465,11 +532,23 @@ ResourceTypeType = Literal[
     "AWS_ECR_REPOSITORY",
     "AWS_LAMBDA_FUNCTION",
     "CODE_REPOSITORY",
+    "MACHINE_IMAGE",
     "Microsoft.Compute/virtualMachines",
     "Microsoft.ContainerRegistry/registry/containerImage",
     "Microsoft.Web/sites",
+    "artifactregistry.googleapis.com/DockerImage",
+    "cloudfunctions.googleapis.com/Function",
+    "compute.googleapis.com/Instance",
 ]
 RuleSetCategoryType = Literal["IAC", "SAST", "SCA"]
+RuntimeReachabilityComparisonType = Literal["EQUALS", "NOT_EQUALS"]
+RuntimeReachabilityReasonType = Literal[
+    "PACKAGE_IN_DOCKERFILE_WORKLOAD_PATH",
+    "PACKAGE_NOT_IN_DOCKERFILE_WORKLOAD_PATH",
+    "PROCESS_NOT_OBSERVED_IN_EC2_RUNTIME",
+    "PROCESS_OBSERVED_IN_EC2_RUNTIME",
+]
+RuntimeReachabilityType = Literal["NOT_REACHABLE", "REACHABLE", "UNKNOWN"]
 RuntimeType = Literal[
     "DOTNETCORE_3_1",
     "DOTNET_10",
@@ -491,6 +570,7 @@ RuntimeType = Literal[
     "NODEJS_20_X",
     "NODEJS_22_X",
     "NODEJS_24_X",
+    "NODEJS_26_X",
     "PYTHON_3_10",
     "PYTHON_3_11",
     "PYTHON_3_12",
@@ -508,6 +588,7 @@ SbomReportFormatType = Literal["CYCLONEDX_1_4", "SPDX_2_3"]
 ScanModeType = Literal[
     "EC2_AGENTLESS", "EC2_INSPECTOR_AGENT_BASED", "EC2_SSM_AGENT_BASED", "VM_INSPECTOR_AGENT_BASED"
 ]
+ScanSourceType = Literal["INSTANCE_SCAN", "MACHINE_IMAGE_SCAN"]
 ScanStatusCodeType = Literal["ACTIVE", "INACTIVE"]
 ScanStatusReasonType = Literal[
     "ACCESS_DENIED",
@@ -520,10 +601,12 @@ ScanStatusReasonType = Literal[
     "DEEP_INSPECTION_PACKAGE_COLLECTION_LIMIT_EXCEEDED",
     "EC2_INSTANCE_STOPPED",
     "EXCLUDED_BY_TAG",
+    "EXTRACTION_COLLECTION_TIME_LIMIT_EXCEEDED",
     "IMAGE_ARCHIVED",
     "IMAGE_SIZE_EXCEEDED",
     "INTEGRATION_CONNECTION_LOST",
     "INTERNAL_ERROR",
+    "INVALID_ARTIFACT",
     "NO_INVENTORY",
     "NO_RESOURCES_FOUND",
     "NO_SCAN_CONFIGURATION_ASSOCIATED",
@@ -538,6 +621,7 @@ ScanStatusReasonType = Literal[
     "SCAN_FREQUENCY_SCAN_ON_PUSH",
     "SCAN_IN_PROGRESS",
     "STALE_INVENTORY",
+    "STORAGE_LIMIT_EXCEEDED",
     "SUCCESSFUL",
     "UNMANAGED_EC2_INSTANCE",
     "UNSUPPORTED_CODE_ARTIFACTS",
@@ -549,7 +633,7 @@ ScanStatusReasonType = Literal[
 ]
 ScanTypeType = Literal["CODE", "NETWORK", "PACKAGE"]
 ScopeStateType = Literal["ACTIVE", "DISABLED", "ERROR", "PENDING"]
-ScopeTypeType = Literal["SUBSCRIPTION", "TENANT"]
+ScopeTypeType = Literal["ORGANIZATION", "PROJECT", "SUBSCRIPTION", "TENANT"]
 SearchVulnerabilitiesPaginatorName = Literal["search_vulnerabilities"]
 ServerlessFunctionSortByType = Literal["ALL", "CRITICAL", "HIGH"]
 ServiceType = Literal["EC2", "ECR", "LAMBDA"]
@@ -588,9 +672,15 @@ UsageTypeType = Literal[
     "CODE_REPOSITORY_SAST",
     "CODE_REPOSITORY_SCA",
     "EC2_AGENTLESS_INSTANCE_HOURS",
+    "EC2_AMI_HOURS",
+    "EC2_AMI_ONE_SHOT_SCAN",
     "EC2_INSTANCE_HOURS",
     "ECR_INITIAL_SCAN",
     "ECR_RESCAN",
+    "GCP_CLOUD_RUN_HOURS",
+    "GCP_CONTAINER_IMAGE_INITIAL_SCAN",
+    "GCP_CONTAINER_IMAGE_RESCAN",
+    "GCP_VM_AGENT_BASED_INSTANCE_HOURS",
     "LAMBDA_FUNCTION_CODE_HOURS",
     "LAMBDA_FUNCTION_HOURS",
 ]
@@ -600,22 +690,28 @@ VmPlatformType = Literal["LINUX", "UNKNOWN", "WINDOWS"]
 VulnerabilitySourceType = Literal["NVD"]
 Inspector2ServiceName = Literal["inspector2"]
 ServiceName = Literal[
+    "abuse-signal",
     "accessanalyzer",
     "account",
     "account-access",
+    "account-access-runtime",
     "acm",
     "acm-pca",
+    "agent-discovery",
     "agent-registry",
     "agent-registry-control",
     "aiops",
     "amp",
     "amplify",
     "amplifybackend",
+    "amplifygen3",
     "amplifyuibuilder",
     "apigateway",
     "apigatewaymanagementapi",
     "apigatewayv2",
+    "apiportal",
     "appconfig",
+    "appconfigcloudextension",
     "appconfigdata",
     "appfabric",
     "appflow",
@@ -625,18 +721,21 @@ ServiceName = Literal[
     "application-signals",
     "applicationcostprofiler",
     "appmesh",
+    "appmonetization",
     "apprunner",
     "appstream",
     "appsync",
     "arc-region-switch",
     "arc-zonal-shift",
     "artifact",
+    "assurance",
     "athena",
     "auditmanager",
     "autoscaling",
     "autoscaling-plans",
     "b2bi",
     "backup",
+    "backup-external",
     "backup-gateway",
     "backupsearch",
     "batch",
@@ -669,6 +768,7 @@ ServiceName = Literal[
     "cloud9",
     "cloudcontrol",
     "clouddirectory",
+    "cloudextensions",
     "cloudformation",
     "cloudfront",
     "cloudfront-keyvaluestore",
@@ -707,9 +807,14 @@ ServiceName = Literal[
     "connectcases",
     "connecthealth",
     "connectparticipant",
+    "connectscheduling",
+    "context",
+    "continuum",
     "controlcatalog",
     "controltower",
     "cost-optimization-hub",
+    "credentialbroker",
+    "credentialbroker-control",
     "cur",
     "customer-profiles",
     "databrew",
@@ -747,6 +852,7 @@ ServiceName = Literal[
     "elasticache",
     "elasticbeanstalk",
     "elb",
+    "elb-proxy",
     "elbv2",
     "elementalinference",
     "emr",
@@ -890,17 +996,21 @@ ServiceName = Literal[
     "odb",
     "omics",
     "opensearch",
+    "opensearchmemory",
     "opensearchserverless",
     "organizations",
     "osis",
     "outposts",
     "partnercentral-account",
+    "partnercentral-analytics",
     "partnercentral-benefits",
     "partnercentral-channel",
+    "partnercentral-marketing",
     "partnercentral-revenue-measurement",
     "partnercentral-selling",
     "payment-cryptography",
     "payment-cryptography-data",
+    "payments",
     "pca-connector-ad",
     "pca-connector-scep",
     "pcs",
@@ -956,7 +1066,9 @@ ServiceName = Literal[
     "sagemaker-a2i-runtime",
     "sagemaker-edge",
     "sagemaker-featurestore-runtime",
+    "sagemaker-gateway-runtime",
     "sagemaker-geospatial",
+    "sagemaker-inference-router-runtime",
     "sagemaker-metrics",
     "sagemaker-runtime",
     "sagemakerjobruntime",
@@ -996,6 +1108,7 @@ ServiceName = Literal[
     "sso",
     "sso-admin",
     "sso-oidc",
+    "startups",
     "stepfunctions",
     "storagegateway",
     "sts",
@@ -1054,6 +1167,7 @@ PaginatorName = Literal[
     "list_finding_aggregations",
     "list_findings",
     "list_members",
+    "list_on_demand_scans",
     "list_usage_totals",
     "search_vulnerabilities",
 ]

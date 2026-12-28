@@ -656,6 +656,8 @@ class _RuntimeCheckpointSessionStore:
     ) -> ProfiledSessionForkResult:
         if kwargs.get("operation_initializer") is None:
             kwargs.pop("operation_initializer", None)
+        if kwargs.get("max_controller_forks") is None:
+            kwargs.pop("max_controller_forks", None)
 
         def decode_profile_authority(
             checkpoint: dict[str, Any] | None,
@@ -738,9 +740,26 @@ class _RuntimeCheckpointSessionStore:
         self,
         session_id: str,
         *,
-        checkpoint_transform: CheckpointTransform,
+        checkpoint_transform: CheckpointTransform | None = None,
+        store_time_checkpoint_transform: StoreTimeCheckpointTransform | None = None,
         **kwargs: Any,
     ) -> Session:
+        if (checkpoint_transform is None) == (store_time_checkpoint_transform is None):
+            raise TypeError("Exactly one checkpoint transform is required.")
+        if store_time_checkpoint_transform is not None:
+            # Only a store on terminal interaction publication version 2 takes it.
+            return await self._store.publish_checkpoint_and_events(
+                session_id,
+                store_time_checkpoint_transform=(
+                    checkpoint_transforms._versioned_store_time_checkpoint_transform(
+                        session_id,
+                        store_time_checkpoint_transform,
+                        preserve_completion_result_publications=True,
+                    )
+                ),
+                **kwargs,
+            )
+        assert checkpoint_transform is not None
         return await self._store.publish_checkpoint_and_events(
             session_id,
             checkpoint_transform=checkpoint_transforms._versioned_checkpoint_transform(

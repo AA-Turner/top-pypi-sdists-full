@@ -1,4 +1,4 @@
-#!/usr/bin/env -S abxpkg run --script --deps-from=./config.json:required_binaries python3
+#!/usr/bin/env -S abxpkg run --script python3
 # /// script
 # requires-python = ">=3.12"
 # ///
@@ -7,7 +7,7 @@
 import re
 from html import unescape
 from abx_plugins.plugins.base.public_api import capture
-from abx_plugins.plugins.base.social import _post, _counter
+from abx_plugins.plugins.jsonld.social import _post, _counter
 
 
 def message(data):

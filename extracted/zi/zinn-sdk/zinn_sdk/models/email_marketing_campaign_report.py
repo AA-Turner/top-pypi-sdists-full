@@ -30,6 +30,8 @@ class EmailMarketingCampaignReport:
         recipients (int):
         by_status (EmailMarketingCampaignReportByStatus):
         sent (int):
+        refused (int): Messages the mail service clearly refused; not sent.
+        unconfirmed (int): Messages without an answer; they may have arrived and are never sent again.
         delivered (int):
         bounced (int):
         complained (int):
@@ -55,6 +57,8 @@ class EmailMarketingCampaignReport:
     recipients: int
     by_status: EmailMarketingCampaignReportByStatus
     sent: int
+    refused: int
+    unconfirmed: int
     delivered: int
     bounced: int
     complained: int
@@ -83,6 +87,10 @@ class EmailMarketingCampaignReport:
         by_status = self.by_status.to_dict()
 
         sent = self.sent
+
+        refused = self.refused
+
+        unconfirmed = self.unconfirmed
 
         delivered = self.delivered
 
@@ -136,6 +144,8 @@ class EmailMarketingCampaignReport:
                 "recipients": recipients,
                 "by_status": by_status,
                 "sent": sent,
+                "refused": refused,
+                "unconfirmed": unconfirmed,
                 "delivered": delivered,
                 "bounced": bounced,
                 "complained": complained,
@@ -177,6 +187,10 @@ class EmailMarketingCampaignReport:
         by_status = EmailMarketingCampaignReportByStatus.from_dict(d.pop("by_status"))
 
         sent = d.pop("sent")
+
+        refused = d.pop("refused")
+
+        unconfirmed = d.pop("unconfirmed")
 
         delivered = d.pop("delivered")
 
@@ -244,6 +258,8 @@ class EmailMarketingCampaignReport:
             recipients=recipients,
             by_status=by_status,
             sent=sent,
+            refused=refused,
+            unconfirmed=unconfirmed,
             delivered=delivered,
             bounced=bounced,
             complained=complained,

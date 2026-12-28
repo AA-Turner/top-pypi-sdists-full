@@ -16,7 +16,7 @@ class SellingAccounts(Client):
     body is a valid request.
     """
 
-    @sp_endpoint('/adsApi/v1/query/sellingAccounts', method='POST')
+    @sp_endpoint('/adsApi/v1/query/sellingAccounts', method='POST', headers=[])
     def query_selling_accounts(self, **kwargs) -> ApiResponse:
         r"""
         query_selling_accounts(body: dict) -> ApiResponse
@@ -41,6 +41,9 @@ class SellingAccounts(Client):
 
         maxResults starts at 10, so a smaller value is a rejected body rather
         than a shorter page.
+
+        Headers
+            | **Amazon-Ads-ClientId** (string) : [required] The identifier of a client associated with a 'Login with Amazon' account.
         """
         schema_version = 'application/json'
         headers = {"Accept": schema_version, "Content-Type": schema_version}

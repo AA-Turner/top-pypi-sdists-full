@@ -61,8 +61,9 @@ def sync_detailed(
 ) -> Response[Error | ListSeoLocalListingsResponse200]:
     """The organisation's Local Listings jobs, newest first.
 
-     One row per Local Listings pack bought (25 or 50 directories): the business details, where the order
-    stands and each directory listing with its live profile link.
+     One row per Local Listings pack bought (25 or 50 directories), and one for the listings an SEO
+    Autopilot plan includes for a site: the business details, where the order stands and each directory
+    listing with its live profile link.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -87,8 +88,9 @@ def sync(
 ) -> Error | ListSeoLocalListingsResponse200 | None:
     """The organisation's Local Listings jobs, newest first.
 
-     One row per Local Listings pack bought (25 or 50 directories): the business details, where the order
-    stands and each directory listing with its live profile link.
+     One row per Local Listings pack bought (25 or 50 directories), and one for the listings an SEO
+    Autopilot plan includes for a site: the business details, where the order stands and each directory
+    listing with its live profile link.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -109,8 +111,9 @@ async def asyncio_detailed(
 ) -> Response[Error | ListSeoLocalListingsResponse200]:
     """The organisation's Local Listings jobs, newest first.
 
-     One row per Local Listings pack bought (25 or 50 directories): the business details, where the order
-    stands and each directory listing with its live profile link.
+     One row per Local Listings pack bought (25 or 50 directories), and one for the listings an SEO
+    Autopilot plan includes for a site: the business details, where the order stands and each directory
+    listing with its live profile link.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -133,8 +136,9 @@ async def asyncio(
 ) -> Error | ListSeoLocalListingsResponse200 | None:
     """The organisation's Local Listings jobs, newest first.
 
-     One row per Local Listings pack bought (25 or 50 directories): the business details, where the order
-    stands and each directory listing with its live profile link.
+     One row per Local Listings pack bought (25 or 50 directories), and one for the listings an SEO
+    Autopilot plan includes for a site: the business details, where the order stands and each directory
+    listing with its live profile link.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

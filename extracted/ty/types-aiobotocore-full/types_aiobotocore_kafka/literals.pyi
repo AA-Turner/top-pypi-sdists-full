@@ -8,9 +8,9 @@ Copyright 2026 Vlad Emelianov
 Usage::
 
     ```python
-    from types_aiobotocore_kafka.literals import BrokerAZDistributionType
+    from types_aiobotocore_kafka.literals import AssessmentStatusType
 
-    data: BrokerAZDistributionType = "DEFAULT"
+    data: AssessmentStatusType = "COMPLETE"
     ```
 """
 
@@ -22,7 +22,10 @@ else:
     from typing_extensions import Literal
 
 __all__ = (
+    "AssessmentStatusType",
+    "AssessmentTypeType",
     "BrokerAZDistributionType",
+    "BrokerNodeTypeType",
     "ChannelDestinationTypeType",
     "ChannelStatusType",
     "ClientBrokerType",
@@ -33,12 +36,16 @@ __all__ = (
     "CustomerActionStatusType",
     "DescribeTopicPartitionsPaginatorName",
     "EnhancedMonitoringType",
+    "FindingCategoryType",
+    "FindingSeverityType",
     "IcebergCompressionTypeType",
     "JwtSigningAlgorithmType",
     "KafkaClusterEncryptionInTransitTypeType",
     "KafkaClusterSaslScramMechanismType",
     "KafkaServiceName",
     "KafkaVersionStatusType",
+    "ListAssessmentFindingsPaginatorName",
+    "ListAssessmentsPaginatorName",
     "ListClientVpcConnectionsPaginatorName",
     "ListClusterOperationsPaginatorName",
     "ListClusterOperationsV2PaginatorName",
@@ -50,6 +57,7 @@ __all__ = (
     "ListNodesPaginatorName",
     "ListReplicatorsPaginatorName",
     "ListScramSecretsPaginatorName",
+    "ListTopicReassignmentsPaginatorName",
     "ListTopicsPaginatorName",
     "ListVpcConnectionsPaginatorName",
     "NetworkTypeType",
@@ -68,13 +76,19 @@ __all__ = (
     "StorageModeType",
     "TargetCompressionTypeType",
     "TokenEndpointAuthenticationMethodType",
+    "TopicReassignmentModeType",
+    "TopicReassignmentStatusType",
+    "TopicReassignmentType",
     "TopicStateType",
     "UserIdentityTypeType",
     "ValueConverterType",
     "VpcConnectionStateType",
 )
 
+AssessmentStatusType = Literal["COMPLETE", "DELETING", "FAILED", "IN_PROGRESS"]
+AssessmentTypeType = Literal["UPDATE_BROKER_TYPE"]
 BrokerAZDistributionType = Literal["DEFAULT"]
+BrokerNodeTypeType = Literal["EXPRESS", "STANDARD"]
 ChannelDestinationTypeType = Literal["ICEBERG", "S3"]
 ChannelStatusType = Literal[
     "ACTIVE", "CREATING", "DELETING", "FAILED", "SUSPENDED", "SUSPENDING", "UPDATING"
@@ -98,11 +112,17 @@ DescribeTopicPartitionsPaginatorName = Literal["describe_topic_partitions"]
 EnhancedMonitoringType = Literal[
     "DEFAULT", "PER_BROKER", "PER_TOPIC_PER_BROKER", "PER_TOPIC_PER_PARTITION"
 ]
+FindingCategoryType = Literal[
+    "BROKER_CONFIGURATION", "CAPACITY", "HEALTH", "INFRASTRUCTURE", "TOPIC_CONFIGURATION"
+]
+FindingSeverityType = Literal["ERROR", "INFO", "WARNING"]
 IcebergCompressionTypeType = Literal["SNAPPY", "ZSTD"]
 JwtSigningAlgorithmType = Literal["ES384", "RS256"]
 KafkaClusterEncryptionInTransitTypeType = Literal["TLS"]
 KafkaClusterSaslScramMechanismType = Literal["SHA256", "SHA512"]
 KafkaVersionStatusType = Literal["ACTIVE", "DEPRECATED"]
+ListAssessmentFindingsPaginatorName = Literal["list_assessment_findings"]
+ListAssessmentsPaginatorName = Literal["list_assessments"]
 ListClientVpcConnectionsPaginatorName = Literal["list_client_vpc_connections"]
 ListClusterOperationsPaginatorName = Literal["list_cluster_operations"]
 ListClusterOperationsV2PaginatorName = Literal["list_cluster_operations_v2"]
@@ -114,6 +134,7 @@ ListKafkaVersionsPaginatorName = Literal["list_kafka_versions"]
 ListNodesPaginatorName = Literal["list_nodes"]
 ListReplicatorsPaginatorName = Literal["list_replicators"]
 ListScramSecretsPaginatorName = Literal["list_scram_secrets"]
+ListTopicReassignmentsPaginatorName = Literal["list_topic_reassignments"]
 ListTopicsPaginatorName = Literal["list_topics"]
 ListVpcConnectionsPaginatorName = Literal["list_vpc_connections"]
 NetworkTypeType = Literal["DUAL", "IPV4"]
@@ -130,6 +151,11 @@ S3StorageClassType = Literal["GLACIER_IR", "INTELLIGENT_TIERING", "STANDARD"]
 StorageModeType = Literal["LOCAL", "TIERED"]
 TargetCompressionTypeType = Literal["GZIP", "LZ4", "NONE", "SNAPPY", "ZSTD"]
 TokenEndpointAuthenticationMethodType = Literal["BASIC", "NONE", "POST"]
+TopicReassignmentModeType = Literal["AUTO", "MANUAL"]
+TopicReassignmentStatusType = Literal[
+    "COMPLETE", "FAILED", "IN_PROGRESS", "PENDING", "STOPPED", "STOPPING"
+]
+TopicReassignmentType = Literal["AUTO", "MANUAL"]
 TopicStateType = Literal["ACTIVE", "CREATING", "DELETING", "UPDATING"]
 UserIdentityTypeType = Literal["AWSACCOUNT", "AWSSERVICE"]
 ValueConverterType = Literal["BYTE_ARRAY", "JSON", "JSON_SCHEMA_GSR", "STRING"]
@@ -145,22 +171,28 @@ VpcConnectionStateType = Literal[
 ]
 KafkaServiceName = Literal["kafka"]
 ServiceName = Literal[
+    "abuse-signal",
     "accessanalyzer",
     "account",
     "account-access",
+    "account-access-runtime",
     "acm",
     "acm-pca",
+    "agent-discovery",
     "agent-registry",
     "agent-registry-control",
     "aiops",
     "amp",
     "amplify",
     "amplifybackend",
+    "amplifygen3",
     "amplifyuibuilder",
     "apigateway",
     "apigatewaymanagementapi",
     "apigatewayv2",
+    "apiportal",
     "appconfig",
+    "appconfigcloudextension",
     "appconfigdata",
     "appfabric",
     "appflow",
@@ -170,18 +202,21 @@ ServiceName = Literal[
     "application-signals",
     "applicationcostprofiler",
     "appmesh",
+    "appmonetization",
     "apprunner",
     "appstream",
     "appsync",
     "arc-region-switch",
     "arc-zonal-shift",
     "artifact",
+    "assurance",
     "athena",
     "auditmanager",
     "autoscaling",
     "autoscaling-plans",
     "b2bi",
     "backup",
+    "backup-external",
     "backup-gateway",
     "backupsearch",
     "batch",
@@ -214,6 +249,7 @@ ServiceName = Literal[
     "cloud9",
     "cloudcontrol",
     "clouddirectory",
+    "cloudextensions",
     "cloudformation",
     "cloudfront",
     "cloudfront-keyvaluestore",
@@ -252,9 +288,14 @@ ServiceName = Literal[
     "connectcases",
     "connecthealth",
     "connectparticipant",
+    "connectscheduling",
+    "context",
+    "continuum",
     "controlcatalog",
     "controltower",
     "cost-optimization-hub",
+    "credentialbroker",
+    "credentialbroker-control",
     "cur",
     "customer-profiles",
     "databrew",
@@ -292,6 +333,7 @@ ServiceName = Literal[
     "elasticache",
     "elasticbeanstalk",
     "elb",
+    "elb-proxy",
     "elbv2",
     "elementalinference",
     "emr",
@@ -435,17 +477,21 @@ ServiceName = Literal[
     "odb",
     "omics",
     "opensearch",
+    "opensearchmemory",
     "opensearchserverless",
     "organizations",
     "osis",
     "outposts",
     "partnercentral-account",
+    "partnercentral-analytics",
     "partnercentral-benefits",
     "partnercentral-channel",
+    "partnercentral-marketing",
     "partnercentral-revenue-measurement",
     "partnercentral-selling",
     "payment-cryptography",
     "payment-cryptography-data",
+    "payments",
     "pca-connector-ad",
     "pca-connector-scep",
     "pcs",
@@ -501,7 +547,9 @@ ServiceName = Literal[
     "sagemaker-a2i-runtime",
     "sagemaker-edge",
     "sagemaker-featurestore-runtime",
+    "sagemaker-gateway-runtime",
     "sagemaker-geospatial",
+    "sagemaker-inference-router-runtime",
     "sagemaker-metrics",
     "sagemaker-runtime",
     "sagemakerjobruntime",
@@ -541,6 +589,7 @@ ServiceName = Literal[
     "sso",
     "sso-admin",
     "sso-oidc",
+    "startups",
     "stepfunctions",
     "storagegateway",
     "sts",
@@ -584,6 +633,8 @@ ResourceServiceName = Literal[
 ]
 PaginatorName = Literal[
     "describe_topic_partitions",
+    "list_assessment_findings",
+    "list_assessments",
     "list_client_vpc_connections",
     "list_cluster_operations",
     "list_cluster_operations_v2",
@@ -595,6 +646,7 @@ PaginatorName = Literal[
     "list_nodes",
     "list_replicators",
     "list_scram_secrets",
+    "list_topic_reassignments",
     "list_topics",
     "list_vpc_connections",
 ]

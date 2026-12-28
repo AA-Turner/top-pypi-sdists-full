@@ -144,7 +144,12 @@ def is_past_retry_life(op: dict, now: float) -> bool:
 
 def _get_first_refused_at(op: dict, now: float) -> float | None:
     """``op``'s `FIRST_REFUSED_KEY`, or None for none: missing, not a time, or written under a clock that has since
-    stepped back (further ahead than a look ever waits), which is stamped again from now, never waited for."""
+    stepped back (further ahead than a look ever waits), which is stamped again from now, never waited for. None too
+    for one an older CLI parked for a team switch (`SETTING_REFUSAL_KEY`): its 7 days start when it is sent again."""
+    from probe.sdk.delivery.ops.ops import SETTING_REFUSAL_KEY
+
+    if op.get(SETTING_REFUSAL_KEY):
+        return None
     try:
         first = float(op[FIRST_REFUSED_KEY])
     except (KeyError, TypeError, ValueError, OverflowError):
@@ -160,7 +165,7 @@ def _get_scheduled_at(op: dict, version: str, now: float) -> float | None:
     from probe.sdk.delivery.journal.failures.discards import is_final_letter
     from probe.sdk.delivery.ops.dataset_refs import get_registered_dataset
     from probe.sdk.delivery.ops.ops import (CREATE_DISCARDED_KEY, KEY_EXPIRED_KEY, NOTE_CHANGE, NOTE_REFUSAL_KEY,
-                                            PAGE_REFUSAL_KEY, REFUSED_STATUS_KEY, RUN_TOKEN_ENDED_KEY, SETTING_REFUSAL_KEY,
+                                            PAGE_REFUSAL_KEY, REFUSED_STATUS_KEY, RUN_TOKEN_ENDED_KEY,
                                             SHAPE_REFUSAL_KEY,
                                             SUB_NOTE_CHANGE, TAG_CHANGE, TAKEOVER_HOLD_KEY, is_unfinished_rename)
 
@@ -171,8 +176,6 @@ def _get_scheduled_at(op: dict, version: str, now: float) -> float | None:
         # A refused note or tag change waits for the person (`NOTE_REFUSAL_KEY`); never `is_final_letter`,
         # which the rescuer discards unasked: its change is kept for `probe outbox retry`.
         or (op.get("kind") in (NOTE_CHANGE, SUB_NOTE_CHANGE, TAG_CHANGE) and op.get(NOTE_REFUSAL_KEY))
-        # Refused for a team setting only an admin changes (`decisions_off`): the same 403 until then.
-        or op.get(SETTING_REFUSAL_KEY)
         # A page write whose text the page rules refused: the same text is refused again.
         or op.get(PAGE_REFUSAL_KEY)
         # Refused for its shape (D8): the stored body is resent unchanged, so no retry or newer CLI can fix it.
@@ -492,9 +495,10 @@ def _move_letter_back(queue, path: Path, now: float, version: str, uncounted: se
     stamp_first_refusal(op, now)  # an older CLI's letter: its 7 days start at its first retry here
     # Back in line it waits for nothing (L-e): a takeover hold or an older drain putting it back in failed/ must
     # not leave a stale mark that a run's landing would requeue it by.
-    from probe.sdk.delivery.ops.ops import WAITS_FOR_RUN_KEY
+    from probe.sdk.delivery.ops.ops import WAITS_FOR_RUN_KEY, forget_setting_refusal
 
     op.pop(WAITS_FOR_RUN_KEY, None)
+    forget_setting_refusal(op)
     write_text_atomic(path, json.dumps(op, indent=2) + "\n", mode=0o600)
     os.replace(path, queue.ops_dir / path.name)
     return True
@@ -605,18 +609,6 @@ def describe_set_aside(letters: list) -> dict | None:
                    "skips them: check each is not there, then `probe outbox retry <op id>` sends it, or "
                    "`probe outbox discard <op id>` drops it"),
     }
-
-
-def describe_setting_refusals(letters: list) -> dict | None:
-    """`probe outbox status`'s entry for the dead letters Probe refused for a team setting (`setting_refusal`,
-    `decisions_off`). None are re-sent by themselves."""
-    from probe.sdk.delivery.ops.ops import SETTING_REFUSAL_KEY
-
-    return _describe_held_refusals(
-        letters, SETTING_REFUSAL_KEY,
-        lambda codes: (f"Probe refused these for a team setting ({codes}), so they are not re-sent by themselves: once "
-                       "an admin turns it on, `probe outbox retry` sends them, or `probe outbox discard <op id>` drops "
-                       "one"))
 
 
 def describe_page_refusals(letters: list) -> dict | None:

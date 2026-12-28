@@ -186,7 +186,7 @@ def bench_create(
     else:
         table = bf.get_node("/" + recsize + "/create_best")
 
-    (rowsw, irows, rowsz, time1, time2, tcpu1, tcpu2, size1, size2) = (
+    rowsw, irows, rowsz, time1, time2, tcpu1, tcpu2, size1, size2 = (
         create_file(file, nrows, filters, index, heavy, noise, verbose)
     )
     # Collect data
@@ -208,7 +208,7 @@ def bench_create(
     table.row["rowsecf"] = rowsecf
     print(f"Total file size: {(size1 + size2) / 1024 / 1024:.3f} MB", end=" ")
     print(f", Write KB/s (pure data): {rowsw * rowsz / (time1 * 1024):.0f}")
-    print(f"Rows indexed: {irows} (IMRows): {irows / 10 ** 6}")
+    print(f"Rows indexed: {irows} (IMRows): {irows / 10**6}")
     print(
         f"Time indexing rows: {time2:.3f} s (real) "
         f"{tcpu2:.3f} s (cpu)  {tcpu2 / time2:.0%}"
@@ -233,7 +233,8 @@ def read_file(filename, atom, riter, indexmode, dselect, verbose):
         else:
             warnings.warn(
                 "Not indexed table or empty index. Defaulting to in-kernel "
-                "selection"
+                "selection",
+                stacklevel=2,
             )
             indexmode = "inkernel"
             where = table._whereInRange
@@ -261,7 +262,7 @@ def read_file(filename, atom, riter, indexmode, dselect, verbose):
     random.seed(19)
     np.random.seed(19)
     for i in range(riter):
-        # The interval for look values at. This is aproximately equivalent to
+        # The interval for look values at. This is approximately equivalent to
         # the number of elements to select
         rnd = np.random.randint(table.nrows)
         cpu1 = cpuclock()
@@ -294,7 +295,7 @@ def read_file(filename, atom, riter, indexmode, dselect, verbose):
                     if float(rnd) <= p["var3"] < float(val)
                 ]
         else:
-            raise ValueError("Value for atom '%s' not supported." % atom)
+            raise ValueError(f"Value for atom '{atom}' not supported.")
         rowselected += len(results)
         # print "selected values-->", results
         if i == 0:
@@ -320,7 +321,7 @@ def read_file(filename, atom, riter, indexmode, dselect, verbose):
         time2 = time2 / (riter - correction)
         tcpu2 = tcpu2 / (riter - correction)
     if verbose and 1:
-        print("Values that fullfill the conditions:")
+        print("Values that fulfill the conditions:")
         print(results)
 
     # rowsread = table.nrows * riter
@@ -355,7 +356,7 @@ def bench_search(
     for atom in atomlist:
         tablepath = tableparent + atom
         table = bf.get_node(tablepath)
-        (rowsr, rowsel, rowssz, time1, time2, tcpu1, tcpu2) = read_file(
+        rowsr, rowsel, _, time1, time2, tcpu1, tcpu2 = read_file(
             file, atom, riter, indexmode, dselect, verbose
         )
         row = table.row
@@ -388,11 +389,11 @@ def bench_search(
             )
         rowsec1 = rowsr / treadrows
         row["rowsec1"] = rowsec1
-        print(f"Read Mrows/sec: {rowsec1 / 10 ** 6:.6f} (first time)", end=" ")
+        print(f"Read Mrows/sec: {rowsec1 / 10**6:.6f} (first time)", end=" ")
         if riter > 1:
             rowsec2 = rowsr / treadrows2
             row["rowsec2"] = rowsec2
-            print(f"{rowsec2 / 10 ** 6:.6f} (cache time)")
+            print(f"{rowsec2 / 10**6:.6f} (cache time)")
         else:
             print()
         # Append the info to the table
@@ -412,8 +413,7 @@ if __name__ == "__main__":
     except Exception:
         psyco_imported = 0
 
-    usage = (
-        """usage: %s [-v] [-p] [-R] [-r] [-w] [-c level] [-l complib] [-S] [-F] [-n nrows] [-x] [-b file] [-t] [-h] [-k riter] [-m indexmode] [-N range] [-d range] datafile
+    usage = f"""usage: {sys.argv[0]} [-v] [-p] [-R] [-r] [-w] [-c level] [-l complib] [-S] [-F] [-n nrows] [-x] [-b file] [-t] [-h] [-k riter] [-m indexmode] [-N range] [-d range] datafile
             -v verbose
             -p use "psyco" if available
             -R use Random values for filling
@@ -432,8 +432,6 @@ if __name__ == "__main__":
             -N introduce (uniform) noise within range into the values
             -d the interval for look values (int, float) at. Default is 3.
             -k number of iterations for reading\n"""
-        % sys.argv[0]
-    )
 
     try:
         opts, pargs = getopt.getopt(
@@ -500,8 +498,8 @@ if __name__ == "__main__":
             indexmode = option[1]
             if indexmode not in supported_imodes:
                 raise ValueError(
-                    "Indexmode should be any of '%s' and you passed '%s'"
-                    % (supported_imodes, indexmode)
+                    f"Indexmode should be any of '{supported_imodes}' and "
+                    f"you passed '{indexmode}'"
                 )
         elif option[0] == "-n":
             nrows = int(float(option[1]) * 1000)

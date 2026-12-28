@@ -37,11 +37,18 @@ Example:
     >>> stream.close()
 """
 
-from typing import Iterator, Optional
+from typing import Iterator, Optional, Union
 
 # Import Rust-backed implementations
 import zerobus._zerobus_core as _core
-from zerobus.sdk.shared.auth import FederatedToken, PersonalAccessToken
+from zerobus.sdk.shared.auth import (
+    FederatedToken,
+    OAuthCredentials,
+    PersonalAccessToken,
+    _require_non_empty_token,
+)
+from zerobus.sdk.shared.config import UnaryClientOptions
+from zerobus.sdk.shared.oauth import OAuthToken, _from_native
 from zerobus.sdk.shared.persistent import _PersistentStreamBuilderBase
 
 # Import base Rust SDK classes
@@ -266,13 +273,15 @@ class PersistentStreamBuilder(_PersistentStreamBuilderBase):
         return self._sdk.open_persistent_stream(table_properties, settings)
 
     def resume(self, stream_id: str) -> PersistentStream:
-        """Reconnect to an existing persistent stream by its ``stream_id``.
+        """Open an existing persistent stream by its ``stream_id``.
 
+        This is a first open governed by ``create_retries``, not an automatic reconnect.
         The table and record format must match those the stream was created with. New
         records get offsets that start after ``resume_watermark``.
 
         Raises:
             ValueError: If the table, authentication, or record format is not set.
+            NonRetriableException: If ``offset_id_seed`` was set, even to 0.
         """
         table_properties, settings = self._native_args()
         return self._sdk.open_persistent_stream(table_properties, settings, self._check_stream_id(stream_id))
@@ -287,6 +296,9 @@ class ZerobusSdk:
         unity_catalog_url: str,
         application_name: Optional[str] = None,
         connection_per_stream: bool = True,
+        *,
+        producer_id: Optional[str] = None,
+        _no_tls: bool = False,
     ):
         """
         Create a Zerobus SDK instance.
@@ -301,8 +313,32 @@ class ZerobusSdk:
             connection_per_stream: Whether each JSON/protobuf stream gets a
                 dedicated gRPC connection. Defaults to True. Set to False to
                 share one connection across streams.
+            producer_id: Optional producer id: the name of the application or
+                component that writes the data. Unlike application_name, which names the
+                client software and its version (for example "my-app/1.0"), the producer id
+                is a stable name for the writer, with no version. The SDK sends it as a
+                "producer/<id>" token in the user-agent header, after the SDK
+                prefix and before the application name. The SDK value is
+                zerobus-sdk-py/<version>[ producer/<id>][ <application_name>].
+                Surrounding whitespace is
+                trimmed and a blank value means no producer id. After trimming it must be at most
+                128 bytes of ASCII letters, digits and !#$%&'*+-.^_`|~/; otherwise
+                NonRetriableException is raised.
+                NonRetriableException is also raised if a producer id is set and the
+                application name is not ASCII.
+                A user-agent from a headers provider must be ASCII: the SDK does not
+                check it, and the server drops a non-ASCII user-agent.
+                If it holds a producer/ token, the server uses that token, not the
+                one set with producer_id.
+                A user-agent returned by a headers provider is sent before the
+                SDK value in the same header.
+            _no_tls: TESTING ONLY. Connect over plaintext (``http://``) without TLS.
+                Requires a wheel built with ``--features testing``; raises
+                ``ValueError`` otherwise.
         """
-        self._inner = _RustZerobusSdk(host, unity_catalog_url, application_name, connection_per_stream)
+        self._inner = _RustZerobusSdk(
+            host, unity_catalog_url, application_name, connection_per_stream, _no_tls, producer_id
+        )
 
     def create_arrow_stream(
         self, table_name: str, schema, client_id: str, client_secret: str, options=None
@@ -372,6 +408,7 @@ class ZerobusSdk:
         headers_provider=None,
         *,
         auth=None,
+        _no_auth: bool = False,
     ):
         """
         Create a stream with OAuth, external-IdP federation, a personal access token,
@@ -386,7 +423,22 @@ class ZerobusSdk:
             auth: Optional FederatedToken for external-IdP (e.g. Entra ID) federation,
                 or PersonalAccessToken for a Databricks personal access token (Private
                 Preview); when set, client_id/client_secret are not required.
+            _no_auth: TESTING ONLY. Send no authentication headers. Requires a wheel
+                built with ``--features testing``; cannot be combined with other auth args.
         """
+        if _no_auth:
+            if client_id is not None or client_secret is not None or auth is not None or headers_provider is not None:
+                raise ValueError(
+                    "_no_auth=True cannot be combined with client_id/client_secret, auth=, or headers_provider="
+                )
+            if table_properties is None:
+                raise ValueError("table_properties is required")
+            from zerobus.sdk.shared.avro import make_encoder
+
+            avro_encoder = make_encoder(table_properties.avro_schema)
+            rust_stream = self._inner.create_stream_no_auth(table_properties, options)
+            return ZerobusStream(rust_stream, avro_encoder=avro_encoder)
+
         if auth is not None and (client_id is not None or client_secret is not None):
             raise ValueError(
                 "client_id/client_secret cannot be combined with auth=; "
@@ -428,14 +480,69 @@ class ZerobusSdk:
             rust_stream = self._inner.create_stream(client_id, client_secret, table_properties, options)
         return ZerobusStream(rust_stream, avro_encoder=avro_encoder)
 
+    def create_unary_client(
+        self,
+        table_name: str,
+        auth: Union[OAuthCredentials, PersonalAccessToken, FederatedToken, _core.HeadersProvider],
+        options: Optional[UnaryClientOptions] = None,
+    ) -> "UnaryClient":
+        """
+        Create a unary client that ingests JSON records into one table without
+        opening a stream.
+
+        Each ``ingest_records`` call sends its batch in one request and returns once
+        the server confirms the records are durable. Creating the client sends
+        nothing; the connection opens on the first call.
+
+        Args:
+            table_name: Fully qualified table name (catalog.schema.table).
+            auth: How the client authenticates; required. One of
+                :class:`OAuthCredentials`, :class:`PersonalAccessToken` (Private
+                Preview), :class:`FederatedToken`, or a :class:`HeadersProvider`
+                instance, whose ``get_headers()`` is called before every call attempt.
+                An exception raised by ``get_headers()`` is not retried; the call
+                raises ``NonRetriableException``.
+            options: Optional :class:`UnaryClientOptions`.
+
+        Returns:
+            A :class:`UnaryClient`.
+
+        Raises:
+            ValueError: ``table_name`` is not a string or is empty or whitespace-only,
+                ``auth`` is not one of the types above, or an option is out of range
+                (see :class:`UnaryClientOptions`).
+            NonRetriableException: The endpoint cannot be parsed. Credentials are
+                first used on the first call.
+        """
+        _require_non_empty_token(table_name, name="table_name")
+        if isinstance(auth, OAuthCredentials):
+            return self._inner.create_unary_client(
+                table_name, options, client_id=auth.client_id, client_secret=auth.client_secret
+            )
+        if isinstance(auth, PersonalAccessToken):
+            return self._inner.create_unary_client(table_name, options, personal_access_token=auth.token)
+        if isinstance(auth, FederatedToken):
+            # A fresh native supplier per client, as in create_stream; the client keeps
+            # the strong reference to its callback holder.
+            native_supplier = _core.IdpSupplier(auth.idp_token_supplier, False, auth._cache_identity)
+            return self._inner.create_unary_client(
+                table_name, options, idp_supplier=native_supplier, databricks_client_id=auth.databricks_client_id
+            )
+        if isinstance(auth, _core.HeadersProvider):
+            return self._inner.create_unary_client(table_name, options, headers_provider=auth)
+        raise ValueError(
+            "auth must be an OAuthCredentials, PersonalAccessToken, FederatedToken or HeadersProvider instance"
+        )
+
     def persistent_stream_builder(self) -> PersistentStreamBuilder:
         """
         Start building a persistent (Eos) stream.
 
         A persistent stream records its identity and committed offset on the server, so
-        ``PersistentStreamBuilder.resume()`` can reconnect to it after a restart with
-        exactly-once delivery. It supports JSON and protobuf records, with OAuth, a personal
-        access token, or a custom headers provider.
+        ``PersistentStreamBuilder.resume()`` can open it after a restart with exactly-once
+        delivery. Resume is a first open governed by ``create_retries``. It supports JSON
+        and protobuf records, with OAuth, a personal access token, or a custom headers
+        provider.
         """
         return PersistentStreamBuilder(self._inner)
 
@@ -445,8 +552,28 @@ class ZerobusSdk:
         return ZerobusStream(rust_stream, avro_encoder=old_stream._avro)
 
 
+def get_token(
+    workspace_url: str,
+    table_name: str,
+    client_id: str,
+    client_secret: str,
+    workspace_id: str,
+) -> OAuthToken:
+    """
+    Fetch the table-scoped OAuth token the SDK uses for its streams, e.g. for a
+    Kafka producer's SASL/OAUTHBEARER callback. Every call mints a new token.
+
+    Raises:
+        NonRetriableException: Invalid input, or the request was rejected.
+        ZerobusException: The token endpoint failed or timed out (retryable).
+    """
+    return _from_native(_core.get_token(workspace_url, table_name, client_id, client_secret, workspace_id))
+
+
 # Direct re-exports
 RecordAcknowledgment = _core.sync.RecordAcknowledgment
+UnaryClient = _core.sync.UnaryClient
+UnaryIngestResult = _core.UnaryIngestResult
 
 # Re-export common types for convenience
 HeadersProvider = _core.HeadersProvider
@@ -466,9 +593,14 @@ __all__ = [
     "RecordAcknowledgment",
     "TableProperties",
     "StreamConfigurationOptions",
+    "UnaryClient",
+    "UnaryClientOptions",
+    "UnaryIngestResult",
     "RecordType",
     "AckCallback",
     "HeadersProvider",
+    "OAuthToken",
+    "get_token",
     "ZerobusException",
     "NonRetriableException",
 ]

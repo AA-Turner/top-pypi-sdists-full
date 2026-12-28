@@ -188,7 +188,23 @@ pub use crate::linker_project::{
     ProjectLinkerSelection, ReldCargoConfig,
 };
 
+#[cfg_attr(dylint_lib = "soldr_dylints", allow(ban_raw_target_triple_string_ops))]
 pub(crate) fn target_kind(target: &str) -> TargetKind {
+    if let Ok(parsed) = crate::core::TargetTriple::parse_ignoring_glibc_floor(target) {
+        if parsed.is_windows_msvc() {
+            return TargetKind::WindowsMsvc;
+        }
+        if parsed.is_windows_gnu() {
+            return TargetKind::WindowsGnu;
+        }
+        if parsed.is_darwin() {
+            return TargetKind::Apple;
+        }
+        if parsed.is_linux() {
+            return TargetKind::Linux;
+        }
+    }
+    // Edge fallback for non-canonical triples (e.g. 32-bit, iOS, armv7).
     if target.contains("-windows-msvc") {
         TargetKind::WindowsMsvc
     } else if target.contains("-windows-gnu") {
@@ -226,6 +242,7 @@ pub fn resolve_for_target(
 
 /// Same as [`resolve_for_target`] but with the reld-on-PATH probe injected so
 /// tests can exercise both branches of `fast`.
+#[expect(clippy::wildcard_enum_match_arm, reason = "baseline, soldr#5136")]
 pub fn resolve_for_target_with_probe(
     choice: LinkerChoice,
     target: &str,
@@ -494,6 +511,7 @@ fn target_config_value_in_root(root: &Path, target: &str, key: &str) -> Option<S
 /// cfg expressions (`cfg(unix)`, …) are still not evaluated: soldr has no
 /// cfg matcher, and a wrong guess would suppress — or fail to suppress —
 /// the automatic default for an unrelated project build.
+#[expect(clippy::wildcard_enum_match_arm, reason = "baseline, soldr#5136")]
 pub(crate) fn target_config_value_in_files(
     config_files: &[PathBuf],
     target: &str,
@@ -538,14 +556,17 @@ fn pep517_fallback_key(target: &str, injection: &LinkerInjection) -> Option<Stri
     let rustc = crate::core::EnvKey::Rustc
         .get_os()
         .unwrap_or_else(|| OsStr::new("rustc").to_os_string());
-    let rustc_identity = crate::platform::wait::output_for(
-        Command::new(&rustc).arg("-vV"),
-        crate::platform::wait::PROBE,
-    )
-    .ok()?;
-    if !rustc_identity.status.success() {
+    let mut command = crate::core::tools::rustc::Rustc::from_os_str(&rustc)
+        .render_request(crate::core::tools::rustc::Request::VerboseVersion);
+    let rustc_output =
+        crate::platform::wait::output_for(&mut command, crate::platform::wait::PROBE).ok()?;
+    if !rustc_output.status.success() {
         return None;
     }
+    let rustc_identity = crate::core::tools::rustc::RustcVerboseVersion::parse(
+        &String::from_utf8_lossy(&rustc_output.stdout),
+    )
+    .ok()?;
 
     let mut hasher = Sha256Hasher::new();
     hash_field(&mut hasher, b"schema", b"pep517-linker-fallback-v1");
@@ -560,7 +581,7 @@ fn pep517_fallback_key(target: &str, injection: &LinkerInjection) -> Option<Stri
         b"linker-identity",
         &linker_candidate_identity(injection),
     );
-    hash_field(&mut hasher, b"rustc", &rustc_identity.stdout);
+    hash_field(&mut hasher, b"rustc", rustc_identity.raw.as_bytes());
     use crate::core::EnvKey;
     for key in [
         EnvKey::CargoBuildTarget,
@@ -764,7 +785,10 @@ fn effective_target(args: &[String], host: &str) -> String {
 /// elsewhere, and stripping it there would silently forfeit the fast linker
 /// for every derive crate.
 pub fn strip_fast_linker_for_proc_macro<'a>(args: &'a [String], host: &str) -> Cow<'a, [String]> {
-    if !builds_a_proc_macro(args) || !effective_target(args, host).ends_with("-pc-windows-msvc") {
+    if !builds_a_proc_macro(args)
+        || !crate::core::TargetTriple::from_triple(&effective_target(args, host))
+            .is_ok_and(crate::core::TargetTriple::is_windows_msvc)
+    {
         return Cow::Borrowed(args);
     }
     let mut out: Vec<String> = Vec::with_capacity(args.len());

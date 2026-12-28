@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -19,6 +20,7 @@ from pydantic import (
     StrictInt,
     StrictStr,
     StringConstraints,
+    ValidatorFunctionWrapHandler,
     field_validator,
     model_validator,
 )
@@ -213,6 +215,12 @@ from cayu.server.sse import (
     SseErrorKind,
 )
 from cayu.session_metadata import MAX_SESSION_SUMMARY_LENGTH, MAX_SESSION_TITLE_LENGTH, SummaryTone
+from cayu.sessions._environment_evidence import (
+    AllocationDisposal,
+    AllocationDisposalProof,
+    CopyBackOutcome,
+    Settlement,
+)
 from cayu.sessions._execution_profile_checkpoint import SessionExecutionProfiles
 from cayu.sessions._rollup import SessionTiming
 from cayu.sessions.execution import SessionExecutionState
@@ -3570,6 +3578,48 @@ class SessionTimingResponse(SessionTiming):
     session_id: str
 
 
+class ApiEnvironmentAllocation(ApiBaseModel):
+    """An `EnvironmentAllocationEvidence` without its private allocation id and what the
+    provider calls the sandbox; ``resource_named`` says whether the store has the latter."""
+
+    environment_name: str | None
+    factory_type: str | None
+    provider: str | None
+    adapter_generation: str | None
+    resource_named: StrictBool
+    prepared_at: datetime | None
+    acknowledged_at: datetime | None
+    disposal: AllocationDisposal
+    disposal_proof: AllocationDisposalProof | None
+    ended_at: datetime | None
+
+
+class ApiEnvironmentBinding(ApiBaseModel):
+    """An `EnvironmentBindingEvidence` without its private generation id."""
+
+    environment_name: str | None
+    binding_type: str | None
+    bind: Settlement
+    outcome: str | None
+    finalization: Settlement
+    copy_back: CopyBackOutcome
+    copied_files: int | None
+    copied_bytes: int | None
+    deleted_files: int | None
+    allocation_action: str | None
+    started_at: datetime | None
+    finalized_at: datetime | None
+
+
+class SessionEnvironmentsResponse(ApiBaseModel):
+    """`cayu session environments` for one session; see `SessionEnvironmentEvidence`."""
+
+    session_id: str
+    session_start_stored: StrictBool
+    allocations: list[ApiEnvironmentAllocation]
+    bindings: list[ApiEnvironmentBinding]
+
+
 class ApiRuntimeTimingCall(ApiBaseModel):
     """One tool call of a timed round, named by its public `tool_call_correlation_id`."""
 
@@ -3929,7 +3979,8 @@ class ApiReviewedKnowledgeEntry(ApiKnowledgeEntryBase):
     #: The reason the keep or drop recorded, redacted; null when none was recorded.
     reason: str | None = None
     #: Keeping a correction a knowledge check proposed: the proposal's id. The entry is
-    #: then the one it corrected, at the revision the correction became.
+    #: then the one it corrected, at the revision the correction became; archived when the
+    #: proposal asked to retire it.
     kept_correction: str | None = None
 
 
@@ -4032,6 +4083,27 @@ class PruneExpiredKnowledgeResponse(ApiBaseModel):
 ADD_KNOWLEDGE_TEXT_MAX_BYTES = 512 * 1024
 
 
+#: Why each knowledge date refuses a number; the server answers these messages as they are.
+KNOWLEDGE_DATE_ERRORS = {
+    name: f"{name} must be an ISO 8601 time with a timezone."
+    for name in ("valid_until", "observed_at")
+}
+
+
+def _written_time(
+    value: object, read: ValidatorFunctionWrapHandler, field_name: str
+) -> datetime | None:
+    """``value`` as Pydantic reads it, unless it read a number as seconds since 1970."""
+
+    parsed = read(value)
+    # Pydantic reads text as a date only when it starts like one, and else as a number.
+    if isinstance(value, int | float) or (
+        isinstance(value, str) and re.match(r"[0-9]{4}-[0-9]{2}-", value) is None
+    ):
+        raise ValueError(KNOWLEDGE_DATE_ERRORS[field_name])
+    return parsed
+
+
 class ApiKnowledgeBasisItem(ApiBaseModel):
     """One thing a knowledge entry rests on, as it was when observed."""
 
@@ -4053,6 +4125,13 @@ class ApiKnowledgeBasisItem(ApiBaseModel):
             "it is added."
         ),
     )
+
+    @field_validator("observed_at", mode="wrap")
+    @classmethod
+    def refuse_number_as_observed_at(
+        cls, value: object, read: ValidatorFunctionWrapHandler
+    ) -> datetime | None:
+        return _written_time(value, read, "observed_at")
 
     @field_validator("observed_at")
     @classmethod
@@ -4100,6 +4179,13 @@ class AddKnowledgeRequest(ApiBaseModel):
         if len(value.encode("utf-8")) > ADD_KNOWLEDGE_TEXT_MAX_BYTES:
             raise ValueError(f"text must be at most {ADD_KNOWLEDGE_TEXT_MAX_BYTES} UTF-8 bytes")
         return value
+
+    @field_validator("valid_until", mode="wrap")
+    @classmethod
+    def refuse_number_as_valid_until(
+        cls, value: object, read: ValidatorFunctionWrapHandler
+    ) -> datetime | None:
+        return _written_time(value, read, "valid_until")
 
 
 class AddKnowledgeResponse(ApiKnowledgeEntryBase):
@@ -4185,6 +4271,33 @@ class ApiKnowledgeConfirmer(ApiBaseModel):
     )
 
 
+class ApiKnowledgeEvidence(ApiBaseModel):
+    """One record of what speaks for or against a knowledge revision."""
+
+    role: Literal["contradicting", "supporting", "origin"]
+    source_type: StrictStr
+    source_id: StrictStr | None = Field(
+        description="Null, with source_uri and source_revision, when the source is a session."
+    )
+    source_uri: StrictStr | None
+    source_revision: StrictStr | None
+    disposition: Literal["live", "detached", "retained"]
+    created_at: StrictStr
+
+
+class ApiKnowledgeEarlierDrop(ApiBaseModel):
+    """The reviewed drop of an entry that was proposed again since."""
+
+    revision: StrictInt = Field(ge=1, description="The archived revision that records it.")
+    decided_by: str | None = Field(
+        description="Null where only that reviewer or a full-access caller may know."
+    )
+    decided_at: str
+    reason: str | None = Field(
+        description="The reviewer's reason, redacted; null for none or where it's withheld."
+    )
+
+
 class PendingKnowledgeDetailResponse(ApiKnowledgeEntryBase):
     content_redacted: Literal[True]
     text: str
@@ -4207,6 +4320,20 @@ class PendingKnowledgeDetailResponse(ApiKnowledgeEntryBase):
         description=(
             "Who or what made the confirmation last_confirmed_at comes from; null when that "
             "time was written with the revision or the confirmation names no one."
+        ),
+    )
+    evidence: list[ApiKnowledgeEvidence] | None = Field(
+        default=None,
+        description=(
+            "The revision's evidence the caller may see, what contradicts it first; null when "
+            "the store can't say."
+        ),
+    )
+    dropped_before: ApiKnowledgeEarlierDrop | None = Field(
+        default=None,
+        description=(
+            "For a pending entry: set when a reviewer dropped the same entry and it was "
+            "proposed again."
         ),
     )
     chunks: list[ApiKnowledgeChunk]

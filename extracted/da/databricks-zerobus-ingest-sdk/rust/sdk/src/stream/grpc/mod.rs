@@ -23,7 +23,7 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use tokio::sync::RwLock;
 use tokio_util::sync::CancellationToken;
@@ -31,6 +31,7 @@ use tracing::instrument;
 
 use crate::grpc_channel::GrpcChannelSource;
 use crate::landing_zone::LandingZone;
+use crate::stream_stats::{ServerErrorSender, StreamStats, StreamStatsReader, StreamStatsState};
 use crate::{
     DynamicRecord, HeadersProvider, MessageDescriptor, OffsetId, OffsetIdGenerator,
     StreamConfigurationOptions, StreamType, TableProperties, ZerobusError, ZerobusResult,
@@ -46,10 +47,23 @@ mod receiver;
 mod sender;
 mod supervisor;
 mod transport;
-mod types;
+pub(crate) mod types;
 
 use transport::GrpcConnectionMode;
 use types::{IngestRequest, OneshotMap, RecordLandingZone};
+
+#[cfg(feature = "test-hooks")]
+#[derive(Clone)]
+struct TestBarrier {
+    reached: Arc<tokio::sync::Notify>,
+    proceed: Arc<tokio::sync::Notify>,
+}
+
+#[cfg(feature = "test-hooks")]
+#[derive(Default)]
+struct TestHooks {
+    wait_timeout: tokio::sync::Mutex<Option<TestBarrier>>,
+}
 
 #[cfg(feature = "testing")]
 pub use callback_handler::CallbackHandlerHarness;
@@ -100,9 +114,9 @@ pub struct ZerobusStream {
     pub stream_type: StreamType,
     /// For a persistent (Eos) stream resumed from a prior session, the offset
     /// the server had durably committed at resume time (`last_committed_offset`
-    /// from the resume response). `None` for ephemeral streams and for a
-    /// freshly created persistent stream (nothing committed yet). Only read
-    /// through the `eos`-gated accessor.
+    /// from the resume response); for one created with a seed above 0,
+    /// `seed - 1`. `None` for ephemeral streams and for a persistent stream
+    /// created without a seed. Only read through the `eos`-gated accessor.
     // Used by the feature-gated public API introduced in the downstream PR.
     #[allow(dead_code)]
     pub(crate) last_committed_offset: Option<OffsetId>,
@@ -135,12 +149,22 @@ pub struct ZerobusStream {
     failed_records: Arc<RwLock<Vec<crate::EncodedBatch>>>,
     /// Flag indicating if the stream has been closed.
     is_closed: Arc<AtomicBool>,
+    /// Set when the caller starts closing the stream.
+    user_closed: AtomicBool,
+    /// Wakes capacity waiters when user close starts.
+    user_close_token: CancellationToken,
     /// Sync mutex to ensure that offset generation and record ingestion happen atomically.
     sync_mutex: Arc<tokio::sync::Mutex<()>>,
     /// Persistent signal that wakes capacity waiters when the stream becomes terminal.
     terminal_token: CancellationToken,
     /// Watch channel for last error received from the server.
     server_error_rx: tokio::sync::watch::Receiver<Option<ZerobusError>>,
+    /// Final supervisor error, protected from later transient watch updates.
+    terminal_error: Arc<OnceLock<ZerobusError>>,
+    /// Counters returned by `stats()`, updated by the ingest, ack and recovery paths.
+    stream_stats: Arc<StreamStatsState>,
+    #[cfg(feature = "test-hooks")]
+    teardown_hooks: sender::TeardownHooks,
     /// Cancellation token to signal receiver and sender tasks to abort. It is sent either when stream is closed or dropped.
     cancellation_token: CancellationToken,
     /// Callback handler task that executes callbacks in a separate thread.
@@ -151,6 +175,13 @@ pub struct ZerobusStream {
     /// Resolved message descriptor for building dynamic-proto records, supplied by
     /// the builder. `None` for JSON and compiled-proto streams.
     dynamic_message_descriptor: Option<MessageDescriptor>,
+    /// Orders admission of asynchronous FFI calls, not Rust SDK calls.
+    #[cfg(feature = "internal-arrow-c-data")]
+    ffi_admission: Arc<crate::internal::ffi_admission::Queue>,
+    #[cfg(feature = "test-hooks")]
+    receiver_teardown: Arc<tokio::sync::Notify>,
+    #[cfg(feature = "test-hooks")]
+    test_hooks: Arc<TestHooks>,
 }
 
 /// Owns tasks spawned while a stream is opening. If the constructor future is
@@ -223,7 +254,8 @@ impl ZerobusStream {
     /// Creates or resumes a persistent (Eos) stream.
     ///
     /// With `resume_stream_id = None` the server mints a new stream and its id
-    /// is available via [`stream_id`](Self::stream_id). With `Some(id)` the SDK
+    /// is available via [`stream_id`](Self::stream_id); its first record gets
+    /// `offset_id_seed`, or 0 when unset. With `Some(id)` the SDK
     /// reconnects to an existing persistent stream, reseeds its offset generator
     /// to continue after the server's committed offset, and re-sends only the
     /// records the server has not yet durably stored.
@@ -236,6 +268,7 @@ impl ZerobusStream {
         headers_provider: Arc<dyn HeadersProvider>,
         options: StreamConfigurationOptions,
         resume_stream_id: Option<String>,
+        offset_id_seed: Option<OffsetId>,
     ) -> ZerobusResult<Self> {
         Self::new_with_kind(
             channel,
@@ -243,15 +276,18 @@ impl ZerobusStream {
             headers_provider,
             options,
             StreamType::Persistent,
-            GrpcConnectionMode::Persistent { resume_stream_id },
+            GrpcConnectionMode::Persistent {
+                resume_stream_id,
+                offset_id_seed,
+            },
         )
         .await
     }
 
     /// Shared constructor for both stream kinds. Wires the supervisor + IO
     /// tasks, waits for the first open to complete, and — for a persistent
-    /// resume — reseeds the logical offset generator so records ingested after
-    /// resume continue past the server's committed offset.
+    /// resume or seeded create — reseeds the logical offset generator so records
+    /// ingested next continue past the open's watermark.
     async fn new_with_kind(
         channel: Arc<GrpcChannelSource>,
         table_properties: TableProperties,
@@ -260,14 +296,20 @@ impl ZerobusStream {
         stream_type: StreamType,
         kind: GrpcConnectionMode,
     ) -> ZerobusResult<Self> {
+        // The landing zone reserves this many slots (32 bytes each), and a huge
+        // value panics `Semaphore::new`. Reject before allocating, on every path
+        // that builds a landing zone (builder, multiplexed lanes, persistent
+        // streams, recreate).
+        crate::stream_options::check_max_inflight_requests(options.max_inflight_requests as u64)?;
+
         let (stream_init_result_tx, stream_init_result_rx) =
             tokio::sync::oneshot::channel::<ZerobusResult<supervisor::StreamInitInfo>>();
 
         let (logical_last_received_offset_id_tx, _logical_last_received_offset_id_rx) =
             tokio::sync::watch::channel(None);
-        let landing_zone = Arc::new(LandingZone::<Box<IngestRequest>>::new(
+        let landing_zone = Arc::new(LandingZone::<Box<IngestRequest>>::try_new(
             options.max_inflight_requests,
-        ));
+        )?);
 
         let oneshot_map = Arc::new(tokio::sync::Mutex::new(HashMap::new()));
         let is_closed = Arc::new(AtomicBool::new(false));
@@ -276,6 +318,9 @@ impl ZerobusStream {
         let logical_offset_id_generator = OffsetIdGenerator::default();
 
         let (server_error_tx, server_error_rx) = tokio::sync::watch::channel(None);
+        let terminal_error = Arc::new(OnceLock::new());
+        let stream_stats = Arc::new(StreamStatsState::default());
+        let server_error_tx = ServerErrorSender::new(server_error_tx, Arc::clone(&stream_stats));
         let cancellation_token = CancellationToken::new();
         let terminal_token = CancellationToken::new();
         let callback_cancellation_token = CancellationToken::new();
@@ -292,6 +337,11 @@ impl ZerobusStream {
             (None, None)
         };
 
+        #[cfg(feature = "test-hooks")]
+        let receiver_teardown = Arc::new(tokio::sync::Notify::new());
+        let sender_hooks: sender::TeardownHooks = Default::default();
+        #[cfg(feature = "test-hooks")]
+        let teardown_hooks = Arc::clone(&sender_hooks);
         let supervisor_task = tokio::task::spawn(Self::supervisor_task(
             channel,
             table_properties.clone(),
@@ -304,11 +354,16 @@ impl ZerobusStream {
             Arc::clone(&is_closed),
             Arc::clone(&sync_mutex),
             terminal_token.clone(),
+            Arc::clone(&terminal_error),
             Arc::clone(&failed_records),
             stream_init_result_tx,
             server_error_tx,
             cancellation_token.clone(),
             callback_tx.clone(),
+            Arc::clone(&stream_stats),
+            sender_hooks,
+            #[cfg(feature = "test-hooks")]
+            Arc::clone(&receiver_teardown),
         ));
         let initialization_guard = StreamInitializationGuard::new(
             cancellation_token.clone(),
@@ -323,9 +378,10 @@ impl ZerobusStream {
         let (supervisor_task, callback_handler_task) = initialization_guard.disarm();
 
         // On a persistent resume, continue offset generation past the server's
-        // committed offset so newly ingested records get the next durable
-        // offsets rather than restarting at 0. Also seed the last-received-offset
-        // watch to the watermark: everything up to it is already durable, so a
+        // committed offset (for a seeded create, past `seed - 1`) so newly
+        // ingested records get the next durable offsets rather than restarting
+        // at 0. Also seed the last-received-offset watch to the watermark:
+        // everything up to it is already durable, so a
         // `flush()` / `wait_for_offset()` targeting an already-committed offset
         // must resolve immediately. Without this the watch stays `None` and, on a
         // fresh-process resume with no new ingests, `flush()` (and the `close()`
@@ -363,16 +419,91 @@ impl ZerobusStream {
             _logical_last_received_offset_id_rx,
             failed_records,
             is_closed,
+            user_closed: AtomicBool::new(false),
+            user_close_token: CancellationToken::new(),
             sync_mutex,
             terminal_token,
             server_error_rx,
+            terminal_error,
+            stream_stats,
+            #[cfg(feature = "test-hooks")]
+            teardown_hooks,
             cancellation_token,
             callback_handler_task,
             callback_cancellation_token,
             dynamic_message_descriptor,
+            #[cfg(feature = "internal-arrow-c-data")]
+            ffi_admission: Arc::default(),
+            #[cfg(feature = "test-hooks")]
+            receiver_teardown,
+            #[cfg(feature = "test-hooks")]
+            test_hooks: Arc::new(TestHooks::default()),
         };
 
         Ok(stream)
+    }
+
+    /// Test-only: observes receiver teardown before it drains final acknowledgments.
+    #[cfg(feature = "test-hooks")]
+    #[doc(hidden)]
+    pub fn receiver_teardown_notify(&self) -> Arc<tokio::sync::Notify> {
+        Arc::clone(&self.receiver_teardown)
+    }
+
+    /// Returns a snapshot of this stream's counters.
+    ///
+    /// Reads atomics and does not wait on the stream's tasks. Multiplexed streams do not
+    /// expose these counters.
+    pub fn stats(&self) -> StreamStats {
+        self.stream_stats.snapshot()
+    }
+
+    /// Test-only: pauses the sender on cancellation before it half-closes the request.
+    /// Returns `(reached, proceed)`: the sender notifies `reached`, then waits on `proceed`.
+    #[cfg(feature = "test-hooks")]
+    #[doc(hidden)]
+    pub async fn arm_before_half_close_barrier(
+        &self,
+    ) -> (Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>) {
+        self.teardown_hooks.arm_before_half_close().await
+    }
+
+    /// Test-only: pauses the sender after it half-closes its request on cancellation.
+    /// Returns `(reached, proceed)` as `arm_before_half_close_barrier` does.
+    #[cfg(feature = "test-hooks")]
+    #[doc(hidden)]
+    pub async fn arm_after_half_close_barrier(
+        &self,
+    ) -> (Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>) {
+        self.teardown_hooks.arm_after_half_close().await
+    }
+
+    /// Test-only: pauses the receiver after the request is half-closed, before it drains the
+    /// final acks. Returns `(reached, proceed)` as the other teardown barriers do.
+    #[cfg(feature = "test-hooks")]
+    #[doc(hidden)]
+    pub async fn arm_before_drain_barrier(
+        &self,
+    ) -> (Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>) {
+        self.teardown_hooks.arm_before_drain().await
+    }
+
+    /// Test-only: pauses the next admitted batch before it is handed to the sender.
+    /// Returns `(reached, proceed)`: the hook notifies `reached`, then waits on `proceed`.
+    #[cfg(feature = "test-hooks")]
+    #[doc(hidden)]
+    pub async fn arm_pre_enqueue_barrier(
+        &self,
+    ) -> (Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>) {
+        self.teardown_hooks.arm_pre_enqueue().await
+    }
+
+    /// Returns a handle that reads this stream's counters without borrowing the stream.
+    ///
+    /// The handle stays valid after the stream is closed or dropped and reports the
+    /// last values. Use it to read statistics from a thread that cannot hold the stream.
+    pub fn stats_reader(&self) -> StreamStatsReader {
+        self.stream_stats.reader()
     }
 
     /// The [`MessageDescriptor`] for this stream's schema, for building records
@@ -398,11 +529,23 @@ impl ZerobusStream {
     pub fn new_record(&self) -> ZerobusResult<DynamicRecord> {
         Ok(DynamicRecord::new(self.message_descriptor()?))
     }
+
+    /// Reserves the next FFI admission turn. Called when an async call is made.
+    #[cfg(feature = "internal-arrow-c-data")]
+    pub(crate) fn ffi_admission_ticket(&self) -> crate::internal::ffi_admission::Ticket {
+        crate::internal::ffi_admission::Ticket::issue(&self.ffi_admission)
+    }
+
+    /// Reserves a timed FFI admission turn. Its deadline counts from the call.
+    #[cfg(feature = "internal-arrow-c-data")]
+    pub(crate) fn ffi_admission_ticket_timed(&self) -> crate::internal::ffi_admission::TimedTicket {
+        crate::internal::ffi_admission::TimedTicket::issue(&self.ffi_admission)
+    }
 }
 
 impl Drop for ZerobusStream {
     fn drop(&mut self) {
-        self.is_closed.store(true, Ordering::Relaxed);
+        self.is_closed.store(true, Ordering::Release);
         self.terminal_token.cancel();
         self.cancellation_token.cancel();
         self.supervisor_task.abort();

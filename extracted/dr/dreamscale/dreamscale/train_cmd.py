@@ -220,6 +220,8 @@ def run_create(
     base: str | None = None,
     steps: int | None = None,
     max_usd: Any = None,
+    training_mode: str | None = None,
+    compute_tier: str | None = None,
     rtc: bool | None = None,
     name: str | None = None,
     notes: str | None = None,
@@ -329,7 +331,9 @@ def run_create(
         parse_datasets(dataset if isinstance(dataset, list) else [dataset]), client_factory
     )
     body = run_settings(
-        base=base, steps=steps, max_usd=max_usd, rtc=rtc, name=name, notes=notes,
+        base=base, steps=steps, max_usd=max_usd,
+        training_mode=training_mode, compute_tier=compute_tier,
+        rtc=rtc, name=name, notes=notes,
         learning_rate=learning_rate, prompt=prompt, hardware_check=hardware_check,
         trim_idle=trim_idle, allow_high_drop_rate=allow_high_drop_rate,
         mapping=mapping, eval_fraction=eval_fraction,
@@ -627,9 +631,15 @@ def describe(run: dict) -> list[str]:
         note = (dataset["check"].get("normalization") or {}).get("note")
         if note:
             lines.append(f"            {note}")
+    mode_val = (
+        run.get("training_mode") or settings.get("training_mode") or quote.get("training_mode")
+    )
+    tier_val = run.get("compute_tier") or settings.get("compute_tier") or quote.get("compute_tier")
+    mode_tag = " · Fast (LoRA)" if mode_val == "fast" else ""
+    tier_tag = " · Standard tier" if tier_val == "standard" else ""
     lines += [
         f"  length:   {int(quote.get('steps') or 0):,} steps · {quote.get('samples', 0):,} "
-        f"samples · RTC {'on' if settings.get('rtc', True) else 'off'}",
+        f"samples · RTC {'on' if settings.get('rtc', True) else 'off'}{mode_tag}{tier_tag}",
         f"  cost:     {usd(cost.get('held_usd', 0))} taken · {usd(cost.get('charged_usd', 0))} "
         f"charged" + (f" · {usd(cost['refunded_usd'])} refunded"
                       if float(cost.get("refunded_usd") or 0) else ""),
@@ -1045,6 +1055,8 @@ def run_extend(
     base_step: int | None = None,
     learning_rate: float | None = None,
     normalization: str | None = None,
+    training_mode: str | None = None,
+    compute_tier: str | None = None,
     name: str | None = None,
     auto_deploy: bool = False,
     auto_pause_on_guardrail: bool = False,
@@ -1074,6 +1086,10 @@ def run_extend(
         est_payload["learning_rate"] = learning_rate
     if normalization is not None:
         est_payload["normalization"] = normalization
+    if training_mode is not None:
+        est_payload["training_mode"] = training_mode
+    if compute_tier is not None:
+        est_payload["compute_tier"] = compute_tier
 
     estimate = call(client_factory, "extend_estimate_training", run_id, est_payload)
     if not (quote_only and estimate.get("quote")):
@@ -1098,7 +1114,11 @@ def run_extend(
         if estimate.get("balance_usd") is not None
         else ""
     )
-    out(f"  Quote: {usd(quote.get('usd'))} · ~{duration(quote.get('eta_seconds'))}{bal}")
+    tags = "".join([
+        " · Fast (LoRA)" if quote.get("training_mode") == "fast" else "",
+        " · Standard tier" if quote.get("compute_tier") == "standard" else "",
+    ])
+    out(f"  Quote: {usd(quote.get('usd'))} · ~{duration(quote.get('eta_seconds'))}{tags}{bal}")
     if quote_only:
         out("Quote only: nothing started.")
         if json_output:

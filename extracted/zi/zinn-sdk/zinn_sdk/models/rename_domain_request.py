@@ -18,14 +18,15 @@ class RenameDomainRequest:
         new_domain (str): A fully-qualified DNS hostname, lowercase, no trailing dot. Its ending must be a real top-
             level domain (a public suffix such as com or co.uk; the reserved example, test and invalid are also accepted).
             Example: acme.example.com.
-        keep_old_as_alias (bool | Unset): Keep serving the old domain as an alias of the site after the flip. Forced
-            true when the old and new names share one registrable zone (`example.com` to `www.example.com`, or two names
-            under one zone): dropping the old name there would tear down the zone the site has just moved into. Default:
-            False.
+        keep_old_as_alias (bool | Unset): Keep serving the old domain as an alias of the site after the flip. Left out,
+            the old domain is kept; send `false` to stop it serving the site and remove the DNS and CDN zones we made for
+            it. Forced true when the old and new names share one registrable zone (`example.com` to `www.example.com`, or
+            two names under one zone): dropping the old name there would tear down the zone the site has just moved into.
+            Default: True.
     """
 
     new_domain: str
-    keep_old_as_alias: bool | Unset = False
+    keep_old_as_alias: bool | Unset = True
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

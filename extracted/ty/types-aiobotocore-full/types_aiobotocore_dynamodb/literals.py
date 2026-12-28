@@ -30,6 +30,10 @@ __all__ = (
     "BackupTypeType",
     "BatchStatementErrorCodeEnumType",
     "BillingModeType",
+    "BulkOperationCompletedWaiterName",
+    "BulkOperationInputFormatType",
+    "BulkOperationPerformanceTierType",
+    "BulkOperationStatusType",
     "ComparisonOperatorType",
     "ConditionalOperatorType",
     "ContinuousBackupsStatusType",
@@ -55,9 +59,11 @@ __all__ = (
     "KeyTypeType",
     "KinesisStreamingDestinationActiveWaiterName",
     "ListBackupsPaginatorName",
+    "ListBulkOperationsPaginatorName",
     "ListTablesPaginatorName",
     "ListTagsOfResourcePaginatorName",
     "MultiRegionConsistencyType",
+    "OutputTypeEnumType",
     "PaginatorName",
     "PointInTimeRecoveryStatusType",
     "ProjectionTypeType",
@@ -108,6 +114,12 @@ BatchStatementErrorCodeEnumType = Literal[
     "ValidationError",
 ]
 BillingModeType = Literal["PAY_PER_REQUEST", "PROVISIONED"]
+BulkOperationCompletedWaiterName = Literal["bulk_operation_completed"]
+BulkOperationInputFormatType = Literal["DYNAMODB_JSON", "ION"]
+BulkOperationPerformanceTierType = Literal["ACCELERATED", "STANDARD"]
+BulkOperationStatusType = Literal[
+    "CANCELLED", "CANCELLING", "COMPLETED", "COMPLETED_WITH_ERRORS", "FAILED", "IN_PROGRESS"
+]
 ComparisonOperatorType = Literal[
     "BEGINS_WITH",
     "BETWEEN",
@@ -148,9 +160,11 @@ InputFormatType = Literal["CSV", "DYNAMODB_JSON", "ION"]
 KeyTypeType = Literal["HASH", "RANGE"]
 KinesisStreamingDestinationActiveWaiterName = Literal["kinesis_streaming_destination_active"]
 ListBackupsPaginatorName = Literal["list_backups"]
+ListBulkOperationsPaginatorName = Literal["list_bulk_operations"]
 ListTablesPaginatorName = Literal["list_tables"]
 ListTagsOfResourcePaginatorName = Literal["list_tags_of_resource"]
 MultiRegionConsistencyType = Literal["EVENTUAL", "STRONG"]
+OutputTypeEnumType = Literal["CONDITION_CHECK_FAILURE", "ERROR"]
 PointInTimeRecoveryStatusType = Literal["DISABLED", "ENABLED"]
 ProjectionTypeType = Literal["ALL", "INCLUDE", "KEYS_ONLY"]
 QueryPaginatorName = Literal["query"]
@@ -196,22 +210,28 @@ VectorDistanceFunctionType = Literal["COSINE", "DOT_PRODUCT", "EUCLIDEAN"]
 WitnessStatusType = Literal["ACTIVE", "CREATING", "DELETING"]
 DynamoDBServiceName = Literal["dynamodb"]
 ServiceName = Literal[
+    "abuse-signal",
     "accessanalyzer",
     "account",
     "account-access",
+    "account-access-runtime",
     "acm",
     "acm-pca",
+    "agent-discovery",
     "agent-registry",
     "agent-registry-control",
     "aiops",
     "amp",
     "amplify",
     "amplifybackend",
+    "amplifygen3",
     "amplifyuibuilder",
     "apigateway",
     "apigatewaymanagementapi",
     "apigatewayv2",
+    "apiportal",
     "appconfig",
+    "appconfigcloudextension",
     "appconfigdata",
     "appfabric",
     "appflow",
@@ -221,18 +241,21 @@ ServiceName = Literal[
     "application-signals",
     "applicationcostprofiler",
     "appmesh",
+    "appmonetization",
     "apprunner",
     "appstream",
     "appsync",
     "arc-region-switch",
     "arc-zonal-shift",
     "artifact",
+    "assurance",
     "athena",
     "auditmanager",
     "autoscaling",
     "autoscaling-plans",
     "b2bi",
     "backup",
+    "backup-external",
     "backup-gateway",
     "backupsearch",
     "batch",
@@ -265,6 +288,7 @@ ServiceName = Literal[
     "cloud9",
     "cloudcontrol",
     "clouddirectory",
+    "cloudextensions",
     "cloudformation",
     "cloudfront",
     "cloudfront-keyvaluestore",
@@ -303,9 +327,14 @@ ServiceName = Literal[
     "connectcases",
     "connecthealth",
     "connectparticipant",
+    "connectscheduling",
+    "context",
+    "continuum",
     "controlcatalog",
     "controltower",
     "cost-optimization-hub",
+    "credentialbroker",
+    "credentialbroker-control",
     "cur",
     "customer-profiles",
     "databrew",
@@ -343,6 +372,7 @@ ServiceName = Literal[
     "elasticache",
     "elasticbeanstalk",
     "elb",
+    "elb-proxy",
     "elbv2",
     "elementalinference",
     "emr",
@@ -486,17 +516,21 @@ ServiceName = Literal[
     "odb",
     "omics",
     "opensearch",
+    "opensearchmemory",
     "opensearchserverless",
     "organizations",
     "osis",
     "outposts",
     "partnercentral-account",
+    "partnercentral-analytics",
     "partnercentral-benefits",
     "partnercentral-channel",
+    "partnercentral-marketing",
     "partnercentral-revenue-measurement",
     "partnercentral-selling",
     "payment-cryptography",
     "payment-cryptography-data",
+    "payments",
     "pca-connector-ad",
     "pca-connector-scep",
     "pcs",
@@ -552,7 +586,9 @@ ServiceName = Literal[
     "sagemaker-a2i-runtime",
     "sagemaker-edge",
     "sagemaker-featurestore-runtime",
+    "sagemaker-gateway-runtime",
     "sagemaker-geospatial",
+    "sagemaker-inference-router-runtime",
     "sagemaker-metrics",
     "sagemaker-runtime",
     "sagemakerjobruntime",
@@ -592,6 +628,7 @@ ServiceName = Literal[
     "sso",
     "sso-admin",
     "sso-oidc",
+    "startups",
     "stepfunctions",
     "storagegateway",
     "sts",
@@ -633,8 +670,11 @@ ServiceName = Literal[
 ResourceServiceName = Literal[
     "cloudformation", "cloudwatch", "dynamodb", "ec2", "glacier", "iam", "s3", "sns", "sqs"
 ]
-PaginatorName = Literal["list_backups", "list_tables", "list_tags_of_resource", "query", "scan"]
+PaginatorName = Literal[
+    "list_backups", "list_bulk_operations", "list_tables", "list_tags_of_resource", "query", "scan"
+]
 WaiterName = Literal[
+    "bulk_operation_completed",
     "contributor_insights_enabled",
     "export_completed",
     "import_completed",
@@ -673,6 +713,7 @@ RegionName = Literal[
     "me-south-1",
     "mx-central-1",
     "sa-east-1",
+    "sa-west-1",
     "us-east-1",
     "us-east-2",
     "us-west-1",

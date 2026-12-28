@@ -156,6 +156,12 @@ class BackgroundProcessToolHandler(BuiltinToolHandler):
     def gateway(self) -> BackgroundProcessGateway:
         return self._gateway
 
+    def use_gateway(self, gateway: BackgroundProcessGateway) -> None:
+        """Run later operations through ``gateway``: the gateway of the folder the Session
+        moved to, which starts new processes in that folder. It must reach the processes this
+        handler already records, as one built over the Session's same process state does."""
+        self._gateway = gateway
+
     @property
     def limit(self) -> int:
         return self._limit

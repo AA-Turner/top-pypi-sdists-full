@@ -38,6 +38,7 @@ __all__ = (
     "IpAddressTypeType",
     "ListAccessSourcesPaginatorName",
     "ListAccessTokensPaginatorName",
+    "ListCoreNetworkEndpointsPaginatorName",
     "ListDNSViewsPaginatorName",
     "ListFirewallDomainListsPaginatorName",
     "ListFirewallDomainsPaginatorName",
@@ -48,10 +49,13 @@ __all__ = (
     "ListSharedDNSViewsPaginatorName",
     "PaginatorName",
     "ProfileResourceStatusType",
+    "PublicIpStatusType",
+    "RegionScopeTypeType",
     "ResourceServiceName",
     "Route53GlobalResolverServiceName",
     "ServiceName",
     "TokenStatusType",
+    "UpdateIpAddressOperationType",
 )
 
 
@@ -67,9 +71,10 @@ FirewallRuleActionType = Literal["ALERT", "ALLOW", "BLOCK"]
 FirewallRulesFailOpenTypeType = Literal["DISABLED", "ENABLED"]
 GlobalResolverIpAddressTypeType = Literal["DUAL_STACK", "IPV4"]
 HostedZoneAssociationStatusType = Literal["CREATING", "DELETING", "OPERATIONAL"]
-IpAddressTypeType = Literal["IPV4", "IPV6"]
+IpAddressTypeType = Literal["IPV4", "IPV6", "NONE"]
 ListAccessSourcesPaginatorName = Literal["list_access_sources"]
 ListAccessTokensPaginatorName = Literal["list_access_tokens"]
+ListCoreNetworkEndpointsPaginatorName = Literal["list_core_network_endpoints"]
 ListDNSViewsPaginatorName = Literal["list_dns_views"]
 ListFirewallDomainListsPaginatorName = Literal["list_firewall_domain_lists"]
 ListFirewallDomainsPaginatorName = Literal["list_firewall_domains"]
@@ -81,25 +86,34 @@ ListSharedDNSViewsPaginatorName = Literal["list_shared_dns_views"]
 ProfileResourceStatusType = Literal[
     "CREATING", "DELETING", "DISABLED", "DISABLING", "ENABLING", "OPERATIONAL", "UPDATING"
 ]
+PublicIpStatusType = Literal["DISABLED_RELEASED", "DISABLED_RESERVED", "ENABLED_RESERVED"]
+RegionScopeTypeType = Literal["ALL", "REGIONAL"]
 TokenStatusType = Literal["CREATING", "DELETING", "OPERATIONAL"]
+UpdateIpAddressOperationType = Literal["ADD", "REMOVE", "UPDATE"]
 Route53GlobalResolverServiceName = Literal["route53globalresolver"]
 ServiceName = Literal[
+    "abuse-signal",
     "accessanalyzer",
     "account",
     "account-access",
+    "account-access-runtime",
     "acm",
     "acm-pca",
+    "agent-discovery",
     "agent-registry",
     "agent-registry-control",
     "aiops",
     "amp",
     "amplify",
     "amplifybackend",
+    "amplifygen3",
     "amplifyuibuilder",
     "apigateway",
     "apigatewaymanagementapi",
     "apigatewayv2",
+    "apiportal",
     "appconfig",
+    "appconfigcloudextension",
     "appconfigdata",
     "appfabric",
     "appflow",
@@ -109,18 +123,21 @@ ServiceName = Literal[
     "application-signals",
     "applicationcostprofiler",
     "appmesh",
+    "appmonetization",
     "apprunner",
     "appstream",
     "appsync",
     "arc-region-switch",
     "arc-zonal-shift",
     "artifact",
+    "assurance",
     "athena",
     "auditmanager",
     "autoscaling",
     "autoscaling-plans",
     "b2bi",
     "backup",
+    "backup-external",
     "backup-gateway",
     "backupsearch",
     "batch",
@@ -153,6 +170,7 @@ ServiceName = Literal[
     "cloud9",
     "cloudcontrol",
     "clouddirectory",
+    "cloudextensions",
     "cloudformation",
     "cloudfront",
     "cloudfront-keyvaluestore",
@@ -191,9 +209,14 @@ ServiceName = Literal[
     "connectcases",
     "connecthealth",
     "connectparticipant",
+    "connectscheduling",
+    "context",
+    "continuum",
     "controlcatalog",
     "controltower",
     "cost-optimization-hub",
+    "credentialbroker",
+    "credentialbroker-control",
     "cur",
     "customer-profiles",
     "databrew",
@@ -231,6 +254,7 @@ ServiceName = Literal[
     "elasticache",
     "elasticbeanstalk",
     "elb",
+    "elb-proxy",
     "elbv2",
     "elementalinference",
     "emr",
@@ -374,17 +398,21 @@ ServiceName = Literal[
     "odb",
     "omics",
     "opensearch",
+    "opensearchmemory",
     "opensearchserverless",
     "organizations",
     "osis",
     "outposts",
     "partnercentral-account",
+    "partnercentral-analytics",
     "partnercentral-benefits",
     "partnercentral-channel",
+    "partnercentral-marketing",
     "partnercentral-revenue-measurement",
     "partnercentral-selling",
     "payment-cryptography",
     "payment-cryptography-data",
+    "payments",
     "pca-connector-ad",
     "pca-connector-scep",
     "pcs",
@@ -440,7 +468,9 @@ ServiceName = Literal[
     "sagemaker-a2i-runtime",
     "sagemaker-edge",
     "sagemaker-featurestore-runtime",
+    "sagemaker-gateway-runtime",
     "sagemaker-geospatial",
+    "sagemaker-inference-router-runtime",
     "sagemaker-metrics",
     "sagemaker-runtime",
     "sagemakerjobruntime",
@@ -480,6 +510,7 @@ ServiceName = Literal[
     "sso",
     "sso-admin",
     "sso-oidc",
+    "startups",
     "stepfunctions",
     "storagegateway",
     "sts",
@@ -524,6 +555,7 @@ ResourceServiceName = Literal[
 PaginatorName = Literal[
     "list_access_sources",
     "list_access_tokens",
+    "list_core_network_endpoints",
     "list_dns_views",
     "list_firewall_domain_lists",
     "list_firewall_domains",

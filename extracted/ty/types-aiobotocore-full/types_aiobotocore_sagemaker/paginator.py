@@ -13,7 +13,9 @@ Usage::
     from types_aiobotocore_sagemaker.client import SageMakerClient
     from types_aiobotocore_sagemaker.paginator import (
         CreateHubContentPresignedUrlsPaginator,
+        DescribeResourceAssociationsPaginator,
         DescribeTrainingPlanExtensionHistoryPaginator,
+        GetCapacityReservationUsagePaginator,
         ListAIBenchmarkJobsPaginator,
         ListAIRecommendationJobsPaginator,
         ListAIWorkloadConfigsPaginator,
@@ -26,8 +28,13 @@ Usage::
         ListAssociationsPaginator,
         ListAutoMLJobsPaginator,
         ListCandidatesForAutoMLJobPaginator,
+        ListCandidatesPaginator,
+        ListCapacityReservationsPaginator,
         ListClusterEventsPaginator,
+        ListClusterExtensionVersionsPaginator,
+        ListClusterExtensionsPaginator,
         ListClusterNodesPaginator,
+        ListClusterOperationsPaginator,
         ListClusterSchedulerConfigsPaginator,
         ListClustersPaginator,
         ListCodeRepositoriesPaginator,
@@ -45,18 +52,22 @@ Usage::
         ListExperimentsPaginator,
         ListFeatureGroupsPaginator,
         ListFlowDefinitionsPaginator,
+        ListGlobalInferenceGatewaysPaginator,
         ListHumanTaskUisPaginator,
         ListHyperParameterTuningJobsPaginator,
         ListImageVersionsPaginator,
         ListImagesPaginator,
         ListInferenceComponentsPaginator,
         ListInferenceExperimentsPaginator,
+        ListInferenceGatewaysPaginator,
         ListInferenceRecommendationsJobStepsPaginator,
         ListInferenceRecommendationsJobsPaginator,
+        ListInferenceRoutersPaginator,
         ListJobSchemaVersionsPaginator,
         ListJobsPaginator,
         ListLabelingJobsForWorkteamPaginator,
         ListLabelingJobsPaginator,
+        ListLeaderboardsPaginator,
         ListLineageGroupsPaginator,
         ListMlflowAppsPaginator,
         ListMlflowTrackingServersPaginator,
@@ -66,6 +77,8 @@ Usage::
         ListModelCardsPaginator,
         ListModelExplainabilityJobDefinitionsPaginator,
         ListModelMetadataPaginator,
+        ListModelMonitorConfigsPaginator,
+        ListModelMonitorExecutionsPaginator,
         ListModelPackageGroupsPaginator,
         ListModelPackagesPaginator,
         ListModelQualityJobDefinitionsPaginator,
@@ -84,6 +97,7 @@ Usage::
         ListPipelineVersionsPaginator,
         ListPipelinesPaginator,
         ListProcessingJobsPaginator,
+        ListProjectsPaginator,
         ListResourceCatalogsPaginator,
         ListSpacesPaginator,
         ListStageDevicesPaginator,
@@ -109,7 +123,9 @@ Usage::
         client: SageMakerClient
 
         create_hub_content_presigned_urls_paginator: CreateHubContentPresignedUrlsPaginator = client.get_paginator("create_hub_content_presigned_urls")
+        describe_resource_associations_paginator: DescribeResourceAssociationsPaginator = client.get_paginator("describe_resource_associations")
         describe_training_plan_extension_history_paginator: DescribeTrainingPlanExtensionHistoryPaginator = client.get_paginator("describe_training_plan_extension_history")
+        get_capacity_reservation_usage_paginator: GetCapacityReservationUsagePaginator = client.get_paginator("get_capacity_reservation_usage")
         list_ai_benchmark_jobs_paginator: ListAIBenchmarkJobsPaginator = client.get_paginator("list_ai_benchmark_jobs")
         list_ai_recommendation_jobs_paginator: ListAIRecommendationJobsPaginator = client.get_paginator("list_ai_recommendation_jobs")
         list_ai_workload_configs_paginator: ListAIWorkloadConfigsPaginator = client.get_paginator("list_ai_workload_configs")
@@ -122,8 +138,13 @@ Usage::
         list_associations_paginator: ListAssociationsPaginator = client.get_paginator("list_associations")
         list_auto_ml_jobs_paginator: ListAutoMLJobsPaginator = client.get_paginator("list_auto_ml_jobs")
         list_candidates_for_auto_ml_job_paginator: ListCandidatesForAutoMLJobPaginator = client.get_paginator("list_candidates_for_auto_ml_job")
+        list_candidates_paginator: ListCandidatesPaginator = client.get_paginator("list_candidates")
+        list_capacity_reservations_paginator: ListCapacityReservationsPaginator = client.get_paginator("list_capacity_reservations")
         list_cluster_events_paginator: ListClusterEventsPaginator = client.get_paginator("list_cluster_events")
+        list_cluster_extension_versions_paginator: ListClusterExtensionVersionsPaginator = client.get_paginator("list_cluster_extension_versions")
+        list_cluster_extensions_paginator: ListClusterExtensionsPaginator = client.get_paginator("list_cluster_extensions")
         list_cluster_nodes_paginator: ListClusterNodesPaginator = client.get_paginator("list_cluster_nodes")
+        list_cluster_operations_paginator: ListClusterOperationsPaginator = client.get_paginator("list_cluster_operations")
         list_cluster_scheduler_configs_paginator: ListClusterSchedulerConfigsPaginator = client.get_paginator("list_cluster_scheduler_configs")
         list_clusters_paginator: ListClustersPaginator = client.get_paginator("list_clusters")
         list_code_repositories_paginator: ListCodeRepositoriesPaginator = client.get_paginator("list_code_repositories")
@@ -141,18 +162,22 @@ Usage::
         list_experiments_paginator: ListExperimentsPaginator = client.get_paginator("list_experiments")
         list_feature_groups_paginator: ListFeatureGroupsPaginator = client.get_paginator("list_feature_groups")
         list_flow_definitions_paginator: ListFlowDefinitionsPaginator = client.get_paginator("list_flow_definitions")
+        list_global_inference_gateways_paginator: ListGlobalInferenceGatewaysPaginator = client.get_paginator("list_global_inference_gateways")
         list_human_task_uis_paginator: ListHumanTaskUisPaginator = client.get_paginator("list_human_task_uis")
         list_hyper_parameter_tuning_jobs_paginator: ListHyperParameterTuningJobsPaginator = client.get_paginator("list_hyper_parameter_tuning_jobs")
         list_image_versions_paginator: ListImageVersionsPaginator = client.get_paginator("list_image_versions")
         list_images_paginator: ListImagesPaginator = client.get_paginator("list_images")
         list_inference_components_paginator: ListInferenceComponentsPaginator = client.get_paginator("list_inference_components")
         list_inference_experiments_paginator: ListInferenceExperimentsPaginator = client.get_paginator("list_inference_experiments")
+        list_inference_gateways_paginator: ListInferenceGatewaysPaginator = client.get_paginator("list_inference_gateways")
         list_inference_recommendations_job_steps_paginator: ListInferenceRecommendationsJobStepsPaginator = client.get_paginator("list_inference_recommendations_job_steps")
         list_inference_recommendations_jobs_paginator: ListInferenceRecommendationsJobsPaginator = client.get_paginator("list_inference_recommendations_jobs")
+        list_inference_routers_paginator: ListInferenceRoutersPaginator = client.get_paginator("list_inference_routers")
         list_job_schema_versions_paginator: ListJobSchemaVersionsPaginator = client.get_paginator("list_job_schema_versions")
         list_jobs_paginator: ListJobsPaginator = client.get_paginator("list_jobs")
         list_labeling_jobs_for_workteam_paginator: ListLabelingJobsForWorkteamPaginator = client.get_paginator("list_labeling_jobs_for_workteam")
         list_labeling_jobs_paginator: ListLabelingJobsPaginator = client.get_paginator("list_labeling_jobs")
+        list_leaderboards_paginator: ListLeaderboardsPaginator = client.get_paginator("list_leaderboards")
         list_lineage_groups_paginator: ListLineageGroupsPaginator = client.get_paginator("list_lineage_groups")
         list_mlflow_apps_paginator: ListMlflowAppsPaginator = client.get_paginator("list_mlflow_apps")
         list_mlflow_tracking_servers_paginator: ListMlflowTrackingServersPaginator = client.get_paginator("list_mlflow_tracking_servers")
@@ -162,6 +187,8 @@ Usage::
         list_model_cards_paginator: ListModelCardsPaginator = client.get_paginator("list_model_cards")
         list_model_explainability_job_definitions_paginator: ListModelExplainabilityJobDefinitionsPaginator = client.get_paginator("list_model_explainability_job_definitions")
         list_model_metadata_paginator: ListModelMetadataPaginator = client.get_paginator("list_model_metadata")
+        list_model_monitor_configs_paginator: ListModelMonitorConfigsPaginator = client.get_paginator("list_model_monitor_configs")
+        list_model_monitor_executions_paginator: ListModelMonitorExecutionsPaginator = client.get_paginator("list_model_monitor_executions")
         list_model_package_groups_paginator: ListModelPackageGroupsPaginator = client.get_paginator("list_model_package_groups")
         list_model_packages_paginator: ListModelPackagesPaginator = client.get_paginator("list_model_packages")
         list_model_quality_job_definitions_paginator: ListModelQualityJobDefinitionsPaginator = client.get_paginator("list_model_quality_job_definitions")
@@ -180,6 +207,7 @@ Usage::
         list_pipeline_versions_paginator: ListPipelineVersionsPaginator = client.get_paginator("list_pipeline_versions")
         list_pipelines_paginator: ListPipelinesPaginator = client.get_paginator("list_pipelines")
         list_processing_jobs_paginator: ListProcessingJobsPaginator = client.get_paginator("list_processing_jobs")
+        list_projects_paginator: ListProjectsPaginator = client.get_paginator("list_projects")
         list_resource_catalogs_paginator: ListResourceCatalogsPaginator = client.get_paginator("list_resource_catalogs")
         list_spaces_paginator: ListSpacesPaginator = client.get_paginator("list_spaces")
         list_stage_devices_paginator: ListStageDevicesPaginator = client.get_paginator("list_stage_devices")
@@ -211,8 +239,12 @@ from aiobotocore.paginate import AioPageIterator, AioPaginator
 from .type_defs import (
     CreateHubContentPresignedUrlsRequestPaginateTypeDef,
     CreateHubContentPresignedUrlsResponseTypeDef,
+    DescribeResourceAssociationsRequestPaginateTypeDef,
+    DescribeResourceAssociationsResponseTypeDef,
     DescribeTrainingPlanExtensionHistoryRequestPaginateTypeDef,
     DescribeTrainingPlanExtensionHistoryResponseTypeDef,
+    GetCapacityReservationUsageRequestPaginateTypeDef,
+    GetCapacityReservationUsageResponseTypeDef,
     ListActionsRequestPaginateTypeDef,
     ListActionsResponseTypeDef,
     ListAIBenchmarkJobsRequestPaginateTypeDef,
@@ -237,10 +269,20 @@ from .type_defs import (
     ListAutoMLJobsResponseTypeDef,
     ListCandidatesForAutoMLJobRequestPaginateTypeDef,
     ListCandidatesForAutoMLJobResponseTypeDef,
+    ListCandidatesRequestPaginateTypeDef,
+    ListCandidatesResponseTypeDef,
+    ListCapacityReservationsRequestPaginateTypeDef,
+    ListCapacityReservationsResponseTypeDef,
     ListClusterEventsRequestPaginateTypeDef,
     ListClusterEventsResponseTypeDef,
+    ListClusterExtensionsRequestPaginateTypeDef,
+    ListClusterExtensionsResponseTypeDef,
+    ListClusterExtensionVersionsRequestPaginateTypeDef,
+    ListClusterExtensionVersionsResponseTypeDef,
     ListClusterNodesRequestPaginateTypeDef,
     ListClusterNodesResponseTypeDef,
+    ListClusterOperationsRequestPaginateTypeDef,
+    ListClusterOperationsResponseTypeDef,
     ListClusterSchedulerConfigsRequestPaginateTypeDef,
     ListClusterSchedulerConfigsResponseTypeDef,
     ListClustersRequestPaginateTypeDef,
@@ -275,6 +317,8 @@ from .type_defs import (
     ListFeatureGroupsResponseTypeDef,
     ListFlowDefinitionsRequestPaginateTypeDef,
     ListFlowDefinitionsResponseTypeDef,
+    ListGlobalInferenceGatewaysRequestPaginateTypeDef,
+    ListGlobalInferenceGatewaysResponseTypeDef,
     ListHumanTaskUisRequestPaginateTypeDef,
     ListHumanTaskUisResponseTypeDef,
     ListHyperParameterTuningJobsRequestPaginateTypeDef,
@@ -287,10 +331,14 @@ from .type_defs import (
     ListInferenceComponentsOutputTypeDef,
     ListInferenceExperimentsRequestPaginateTypeDef,
     ListInferenceExperimentsResponseTypeDef,
+    ListInferenceGatewaysRequestPaginateTypeDef,
+    ListInferenceGatewaysResponseTypeDef,
     ListInferenceRecommendationsJobsRequestPaginateTypeDef,
     ListInferenceRecommendationsJobsResponseTypeDef,
     ListInferenceRecommendationsJobStepsRequestPaginateTypeDef,
     ListInferenceRecommendationsJobStepsResponseTypeDef,
+    ListInferenceRoutersInputPaginateTypeDef,
+    ListInferenceRoutersOutputTypeDef,
     ListJobSchemaVersionsRequestPaginateTypeDef,
     ListJobSchemaVersionsResponseTypeDef,
     ListJobsRequestPaginateTypeDef,
@@ -299,6 +347,8 @@ from .type_defs import (
     ListLabelingJobsForWorkteamResponseTypeDef,
     ListLabelingJobsRequestPaginateTypeDef,
     ListLabelingJobsResponseTypeDef,
+    ListLeaderboardsRequestPaginateTypeDef,
+    ListLeaderboardsResponseTypeDef,
     ListLineageGroupsRequestPaginateTypeDef,
     ListLineageGroupsResponseTypeDef,
     ListMlflowAppsRequestPaginateTypeDef,
@@ -317,6 +367,10 @@ from .type_defs import (
     ListModelExplainabilityJobDefinitionsResponseTypeDef,
     ListModelMetadataRequestPaginateTypeDef,
     ListModelMetadataResponseTypeDef,
+    ListModelMonitorConfigsRequestPaginateTypeDef,
+    ListModelMonitorConfigsResponseTypeDef,
+    ListModelMonitorExecutionsRequestPaginateTypeDef,
+    ListModelMonitorExecutionsResponseTypeDef,
     ListModelPackageGroupsInputPaginateTypeDef,
     ListModelPackageGroupsOutputTypeDef,
     ListModelPackagesInputPaginateTypeDef,
@@ -353,6 +407,8 @@ from .type_defs import (
     ListPipelineVersionsResponseTypeDef,
     ListProcessingJobsRequestPaginateTypeDef,
     ListProcessingJobsResponseTypeDef,
+    ListProjectsInputPaginateTypeDef,
+    ListProjectsOutputTypeDef,
     ListResourceCatalogsRequestPaginateTypeDef,
     ListResourceCatalogsResponseTypeDef,
     ListSpacesRequestPaginateTypeDef,
@@ -399,7 +455,9 @@ else:
 
 __all__ = (
     "CreateHubContentPresignedUrlsPaginator",
+    "DescribeResourceAssociationsPaginator",
     "DescribeTrainingPlanExtensionHistoryPaginator",
+    "GetCapacityReservationUsagePaginator",
     "ListAIBenchmarkJobsPaginator",
     "ListAIRecommendationJobsPaginator",
     "ListAIWorkloadConfigsPaginator",
@@ -412,8 +470,13 @@ __all__ = (
     "ListAssociationsPaginator",
     "ListAutoMLJobsPaginator",
     "ListCandidatesForAutoMLJobPaginator",
+    "ListCandidatesPaginator",
+    "ListCapacityReservationsPaginator",
     "ListClusterEventsPaginator",
+    "ListClusterExtensionVersionsPaginator",
+    "ListClusterExtensionsPaginator",
     "ListClusterNodesPaginator",
+    "ListClusterOperationsPaginator",
     "ListClusterSchedulerConfigsPaginator",
     "ListClustersPaginator",
     "ListCodeRepositoriesPaginator",
@@ -431,18 +494,22 @@ __all__ = (
     "ListExperimentsPaginator",
     "ListFeatureGroupsPaginator",
     "ListFlowDefinitionsPaginator",
+    "ListGlobalInferenceGatewaysPaginator",
     "ListHumanTaskUisPaginator",
     "ListHyperParameterTuningJobsPaginator",
     "ListImageVersionsPaginator",
     "ListImagesPaginator",
     "ListInferenceComponentsPaginator",
     "ListInferenceExperimentsPaginator",
+    "ListInferenceGatewaysPaginator",
     "ListInferenceRecommendationsJobStepsPaginator",
     "ListInferenceRecommendationsJobsPaginator",
+    "ListInferenceRoutersPaginator",
     "ListJobSchemaVersionsPaginator",
     "ListJobsPaginator",
     "ListLabelingJobsForWorkteamPaginator",
     "ListLabelingJobsPaginator",
+    "ListLeaderboardsPaginator",
     "ListLineageGroupsPaginator",
     "ListMlflowAppsPaginator",
     "ListMlflowTrackingServersPaginator",
@@ -452,6 +519,8 @@ __all__ = (
     "ListModelCardsPaginator",
     "ListModelExplainabilityJobDefinitionsPaginator",
     "ListModelMetadataPaginator",
+    "ListModelMonitorConfigsPaginator",
+    "ListModelMonitorExecutionsPaginator",
     "ListModelPackageGroupsPaginator",
     "ListModelPackagesPaginator",
     "ListModelQualityJobDefinitionsPaginator",
@@ -470,6 +539,7 @@ __all__ = (
     "ListPipelineVersionsPaginator",
     "ListPipelinesPaginator",
     "ListProcessingJobsPaginator",
+    "ListProjectsPaginator",
     "ListResourceCatalogsPaginator",
     "ListSpacesPaginator",
     "ListStageDevicesPaginator",
@@ -515,6 +585,29 @@ class CreateHubContentPresignedUrlsPaginator(_CreateHubContentPresignedUrlsPagin
 
 
 if TYPE_CHECKING:
+    _DescribeResourceAssociationsPaginatorBase = AioPaginator[
+        DescribeResourceAssociationsResponseTypeDef
+    ]
+else:
+    _DescribeResourceAssociationsPaginatorBase = AioPaginator  # type: ignore[assignment]
+
+
+class DescribeResourceAssociationsPaginator(_DescribeResourceAssociationsPaginatorBase):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/paginator/DescribeResourceAssociations.html#SageMaker.Paginator.DescribeResourceAssociations)
+    [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/paginators/#describeresourceassociationspaginator)
+    """
+
+    def paginate(  # type: ignore[override]
+        self, **kwargs: Unpack[DescribeResourceAssociationsRequestPaginateTypeDef]
+    ) -> AioPageIterator[DescribeResourceAssociationsResponseTypeDef]:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/paginator/DescribeResourceAssociations.html#SageMaker.Paginator.DescribeResourceAssociations.paginate)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/paginators/#describeresourceassociationspaginator)
+        """
+
+
+if TYPE_CHECKING:
     _DescribeTrainingPlanExtensionHistoryPaginatorBase = AioPaginator[
         DescribeTrainingPlanExtensionHistoryResponseTypeDef
     ]
@@ -536,6 +629,29 @@ class DescribeTrainingPlanExtensionHistoryPaginator(
         """
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/paginator/DescribeTrainingPlanExtensionHistory.html#SageMaker.Paginator.DescribeTrainingPlanExtensionHistory.paginate)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/paginators/#describetrainingplanextensionhistorypaginator)
+        """
+
+
+if TYPE_CHECKING:
+    _GetCapacityReservationUsagePaginatorBase = AioPaginator[
+        GetCapacityReservationUsageResponseTypeDef
+    ]
+else:
+    _GetCapacityReservationUsagePaginatorBase = AioPaginator  # type: ignore[assignment]
+
+
+class GetCapacityReservationUsagePaginator(_GetCapacityReservationUsagePaginatorBase):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/paginator/GetCapacityReservationUsage.html#SageMaker.Paginator.GetCapacityReservationUsage)
+    [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/paginators/#getcapacityreservationusagepaginator)
+    """
+
+    def paginate(  # type: ignore[override]
+        self, **kwargs: Unpack[GetCapacityReservationUsageRequestPaginateTypeDef]
+    ) -> AioPageIterator[GetCapacityReservationUsageResponseTypeDef]:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/paginator/GetCapacityReservationUsage.html#SageMaker.Paginator.GetCapacityReservationUsage.paginate)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/paginators/#getcapacityreservationusagepaginator)
         """
 
 
@@ -794,6 +910,48 @@ class ListCandidatesForAutoMLJobPaginator(_ListCandidatesForAutoMLJobPaginatorBa
 
 
 if TYPE_CHECKING:
+    _ListCandidatesPaginatorBase = AioPaginator[ListCandidatesResponseTypeDef]
+else:
+    _ListCandidatesPaginatorBase = AioPaginator  # type: ignore[assignment]
+
+
+class ListCandidatesPaginator(_ListCandidatesPaginatorBase):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/paginator/ListCandidates.html#SageMaker.Paginator.ListCandidates)
+    [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/paginators/#listcandidatespaginator)
+    """
+
+    def paginate(  # type: ignore[override]
+        self, **kwargs: Unpack[ListCandidatesRequestPaginateTypeDef]
+    ) -> AioPageIterator[ListCandidatesResponseTypeDef]:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/paginator/ListCandidates.html#SageMaker.Paginator.ListCandidates.paginate)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/paginators/#listcandidatespaginator)
+        """
+
+
+if TYPE_CHECKING:
+    _ListCapacityReservationsPaginatorBase = AioPaginator[ListCapacityReservationsResponseTypeDef]
+else:
+    _ListCapacityReservationsPaginatorBase = AioPaginator  # type: ignore[assignment]
+
+
+class ListCapacityReservationsPaginator(_ListCapacityReservationsPaginatorBase):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/paginator/ListCapacityReservations.html#SageMaker.Paginator.ListCapacityReservations)
+    [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/paginators/#listcapacityreservationspaginator)
+    """
+
+    def paginate(  # type: ignore[override]
+        self, **kwargs: Unpack[ListCapacityReservationsRequestPaginateTypeDef]
+    ) -> AioPageIterator[ListCapacityReservationsResponseTypeDef]:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/paginator/ListCapacityReservations.html#SageMaker.Paginator.ListCapacityReservations.paginate)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/paginators/#listcapacityreservationspaginator)
+        """
+
+
+if TYPE_CHECKING:
     _ListClusterEventsPaginatorBase = AioPaginator[ListClusterEventsResponseTypeDef]
 else:
     _ListClusterEventsPaginatorBase = AioPaginator  # type: ignore[assignment]
@@ -815,6 +973,50 @@ class ListClusterEventsPaginator(_ListClusterEventsPaginatorBase):
 
 
 if TYPE_CHECKING:
+    _ListClusterExtensionVersionsPaginatorBase = AioPaginator[
+        ListClusterExtensionVersionsResponseTypeDef
+    ]
+else:
+    _ListClusterExtensionVersionsPaginatorBase = AioPaginator  # type: ignore[assignment]
+
+
+class ListClusterExtensionVersionsPaginator(_ListClusterExtensionVersionsPaginatorBase):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/paginator/ListClusterExtensionVersions.html#SageMaker.Paginator.ListClusterExtensionVersions)
+    [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/paginators/#listclusterextensionversionspaginator)
+    """
+
+    def paginate(  # type: ignore[override]
+        self, **kwargs: Unpack[ListClusterExtensionVersionsRequestPaginateTypeDef]
+    ) -> AioPageIterator[ListClusterExtensionVersionsResponseTypeDef]:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/paginator/ListClusterExtensionVersions.html#SageMaker.Paginator.ListClusterExtensionVersions.paginate)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/paginators/#listclusterextensionversionspaginator)
+        """
+
+
+if TYPE_CHECKING:
+    _ListClusterExtensionsPaginatorBase = AioPaginator[ListClusterExtensionsResponseTypeDef]
+else:
+    _ListClusterExtensionsPaginatorBase = AioPaginator  # type: ignore[assignment]
+
+
+class ListClusterExtensionsPaginator(_ListClusterExtensionsPaginatorBase):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/paginator/ListClusterExtensions.html#SageMaker.Paginator.ListClusterExtensions)
+    [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/paginators/#listclusterextensionspaginator)
+    """
+
+    def paginate(  # type: ignore[override]
+        self, **kwargs: Unpack[ListClusterExtensionsRequestPaginateTypeDef]
+    ) -> AioPageIterator[ListClusterExtensionsResponseTypeDef]:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/paginator/ListClusterExtensions.html#SageMaker.Paginator.ListClusterExtensions.paginate)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/paginators/#listclusterextensionspaginator)
+        """
+
+
+if TYPE_CHECKING:
     _ListClusterNodesPaginatorBase = AioPaginator[ListClusterNodesResponseTypeDef]
 else:
     _ListClusterNodesPaginatorBase = AioPaginator  # type: ignore[assignment]
@@ -832,6 +1034,27 @@ class ListClusterNodesPaginator(_ListClusterNodesPaginatorBase):
         """
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/paginator/ListClusterNodes.html#SageMaker.Paginator.ListClusterNodes.paginate)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/paginators/#listclusternodespaginator)
+        """
+
+
+if TYPE_CHECKING:
+    _ListClusterOperationsPaginatorBase = AioPaginator[ListClusterOperationsResponseTypeDef]
+else:
+    _ListClusterOperationsPaginatorBase = AioPaginator  # type: ignore[assignment]
+
+
+class ListClusterOperationsPaginator(_ListClusterOperationsPaginatorBase):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/paginator/ListClusterOperations.html#SageMaker.Paginator.ListClusterOperations)
+    [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/paginators/#listclusteroperationspaginator)
+    """
+
+    def paginate(  # type: ignore[override]
+        self, **kwargs: Unpack[ListClusterOperationsRequestPaginateTypeDef]
+    ) -> AioPageIterator[ListClusterOperationsResponseTypeDef]:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/paginator/ListClusterOperations.html#SageMaker.Paginator.ListClusterOperations.paginate)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/paginators/#listclusteroperationspaginator)
         """
 
 
@@ -1197,6 +1420,29 @@ class ListFlowDefinitionsPaginator(_ListFlowDefinitionsPaginatorBase):
 
 
 if TYPE_CHECKING:
+    _ListGlobalInferenceGatewaysPaginatorBase = AioPaginator[
+        ListGlobalInferenceGatewaysResponseTypeDef
+    ]
+else:
+    _ListGlobalInferenceGatewaysPaginatorBase = AioPaginator  # type: ignore[assignment]
+
+
+class ListGlobalInferenceGatewaysPaginator(_ListGlobalInferenceGatewaysPaginatorBase):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/paginator/ListGlobalInferenceGateways.html#SageMaker.Paginator.ListGlobalInferenceGateways)
+    [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/paginators/#listglobalinferencegatewayspaginator)
+    """
+
+    def paginate(  # type: ignore[override]
+        self, **kwargs: Unpack[ListGlobalInferenceGatewaysRequestPaginateTypeDef]
+    ) -> AioPageIterator[ListGlobalInferenceGatewaysResponseTypeDef]:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/paginator/ListGlobalInferenceGateways.html#SageMaker.Paginator.ListGlobalInferenceGateways.paginate)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/paginators/#listglobalinferencegatewayspaginator)
+        """
+
+
+if TYPE_CHECKING:
     _ListHumanTaskUisPaginatorBase = AioPaginator[ListHumanTaskUisResponseTypeDef]
 else:
     _ListHumanTaskUisPaginatorBase = AioPaginator  # type: ignore[assignment]
@@ -1325,6 +1571,27 @@ class ListInferenceExperimentsPaginator(_ListInferenceExperimentsPaginatorBase):
 
 
 if TYPE_CHECKING:
+    _ListInferenceGatewaysPaginatorBase = AioPaginator[ListInferenceGatewaysResponseTypeDef]
+else:
+    _ListInferenceGatewaysPaginatorBase = AioPaginator  # type: ignore[assignment]
+
+
+class ListInferenceGatewaysPaginator(_ListInferenceGatewaysPaginatorBase):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/paginator/ListInferenceGateways.html#SageMaker.Paginator.ListInferenceGateways)
+    [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/paginators/#listinferencegatewayspaginator)
+    """
+
+    def paginate(  # type: ignore[override]
+        self, **kwargs: Unpack[ListInferenceGatewaysRequestPaginateTypeDef]
+    ) -> AioPageIterator[ListInferenceGatewaysResponseTypeDef]:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/paginator/ListInferenceGateways.html#SageMaker.Paginator.ListInferenceGateways.paginate)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/paginators/#listinferencegatewayspaginator)
+        """
+
+
+if TYPE_CHECKING:
     _ListInferenceRecommendationsJobStepsPaginatorBase = AioPaginator[
         ListInferenceRecommendationsJobStepsResponseTypeDef
     ]
@@ -1369,6 +1636,27 @@ class ListInferenceRecommendationsJobsPaginator(_ListInferenceRecommendationsJob
         """
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/paginator/ListInferenceRecommendationsJobs.html#SageMaker.Paginator.ListInferenceRecommendationsJobs.paginate)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/paginators/#listinferencerecommendationsjobspaginator)
+        """
+
+
+if TYPE_CHECKING:
+    _ListInferenceRoutersPaginatorBase = AioPaginator[ListInferenceRoutersOutputTypeDef]
+else:
+    _ListInferenceRoutersPaginatorBase = AioPaginator  # type: ignore[assignment]
+
+
+class ListInferenceRoutersPaginator(_ListInferenceRoutersPaginatorBase):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/paginator/ListInferenceRouters.html#SageMaker.Paginator.ListInferenceRouters)
+    [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/paginators/#listinferencerouterspaginator)
+    """
+
+    def paginate(  # type: ignore[override]
+        self, **kwargs: Unpack[ListInferenceRoutersInputPaginateTypeDef]
+    ) -> AioPageIterator[ListInferenceRoutersOutputTypeDef]:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/paginator/ListInferenceRouters.html#SageMaker.Paginator.ListInferenceRouters.paginate)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/paginators/#listinferencerouterspaginator)
         """
 
 
@@ -1455,6 +1743,27 @@ class ListLabelingJobsPaginator(_ListLabelingJobsPaginatorBase):
         """
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/paginator/ListLabelingJobs.html#SageMaker.Paginator.ListLabelingJobs.paginate)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/paginators/#listlabelingjobspaginator)
+        """
+
+
+if TYPE_CHECKING:
+    _ListLeaderboardsPaginatorBase = AioPaginator[ListLeaderboardsResponseTypeDef]
+else:
+    _ListLeaderboardsPaginatorBase = AioPaginator  # type: ignore[assignment]
+
+
+class ListLeaderboardsPaginator(_ListLeaderboardsPaginatorBase):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/paginator/ListLeaderboards.html#SageMaker.Paginator.ListLeaderboards)
+    [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/paginators/#listleaderboardspaginator)
+    """
+
+    def paginate(  # type: ignore[override]
+        self, **kwargs: Unpack[ListLeaderboardsRequestPaginateTypeDef]
+    ) -> AioPageIterator[ListLeaderboardsResponseTypeDef]:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/paginator/ListLeaderboards.html#SageMaker.Paginator.ListLeaderboards.paginate)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/paginators/#listleaderboardspaginator)
         """
 
 
@@ -1650,6 +1959,50 @@ class ListModelMetadataPaginator(_ListModelMetadataPaginatorBase):
         """
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/paginator/ListModelMetadata.html#SageMaker.Paginator.ListModelMetadata.paginate)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/paginators/#listmodelmetadatapaginator)
+        """
+
+
+if TYPE_CHECKING:
+    _ListModelMonitorConfigsPaginatorBase = AioPaginator[ListModelMonitorConfigsResponseTypeDef]
+else:
+    _ListModelMonitorConfigsPaginatorBase = AioPaginator  # type: ignore[assignment]
+
+
+class ListModelMonitorConfigsPaginator(_ListModelMonitorConfigsPaginatorBase):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/paginator/ListModelMonitorConfigs.html#SageMaker.Paginator.ListModelMonitorConfigs)
+    [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/paginators/#listmodelmonitorconfigspaginator)
+    """
+
+    def paginate(  # type: ignore[override]
+        self, **kwargs: Unpack[ListModelMonitorConfigsRequestPaginateTypeDef]
+    ) -> AioPageIterator[ListModelMonitorConfigsResponseTypeDef]:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/paginator/ListModelMonitorConfigs.html#SageMaker.Paginator.ListModelMonitorConfigs.paginate)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/paginators/#listmodelmonitorconfigspaginator)
+        """
+
+
+if TYPE_CHECKING:
+    _ListModelMonitorExecutionsPaginatorBase = AioPaginator[
+        ListModelMonitorExecutionsResponseTypeDef
+    ]
+else:
+    _ListModelMonitorExecutionsPaginatorBase = AioPaginator  # type: ignore[assignment]
+
+
+class ListModelMonitorExecutionsPaginator(_ListModelMonitorExecutionsPaginatorBase):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/paginator/ListModelMonitorExecutions.html#SageMaker.Paginator.ListModelMonitorExecutions)
+    [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/paginators/#listmodelmonitorexecutionspaginator)
+    """
+
+    def paginate(  # type: ignore[override]
+        self, **kwargs: Unpack[ListModelMonitorExecutionsRequestPaginateTypeDef]
+    ) -> AioPageIterator[ListModelMonitorExecutionsResponseTypeDef]:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/paginator/ListModelMonitorExecutions.html#SageMaker.Paginator.ListModelMonitorExecutions.paginate)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/paginators/#listmodelmonitorexecutionspaginator)
         """
 
 
@@ -2040,6 +2393,27 @@ class ListProcessingJobsPaginator(_ListProcessingJobsPaginatorBase):
         """
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/paginator/ListProcessingJobs.html#SageMaker.Paginator.ListProcessingJobs.paginate)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/paginators/#listprocessingjobspaginator)
+        """
+
+
+if TYPE_CHECKING:
+    _ListProjectsPaginatorBase = AioPaginator[ListProjectsOutputTypeDef]
+else:
+    _ListProjectsPaginatorBase = AioPaginator  # type: ignore[assignment]
+
+
+class ListProjectsPaginator(_ListProjectsPaginatorBase):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/paginator/ListProjects.html#SageMaker.Paginator.ListProjects)
+    [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/paginators/#listprojectspaginator)
+    """
+
+    def paginate(  # type: ignore[override]
+        self, **kwargs: Unpack[ListProjectsInputPaginateTypeDef]
+    ) -> AioPageIterator[ListProjectsOutputTypeDef]:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/paginator/ListProjects.html#SageMaker.Paginator.ListProjects.paginate)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/paginators/#listprojectspaginator)
         """
 
 

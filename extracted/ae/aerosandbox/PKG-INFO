@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: AeroSandbox
-Version: 4.5.0
+Version: 4.6.1
 Summary: AeroSandbox is a Python package that helps you design and optimize aircraft and other engineered systems.
 Project-URL: Homepage, https://peterdsharpe.github.io/AeroSandbox/
 Project-URL: Documentation, https://peterdsharpe.github.io/AeroSandbox/get-started/installation.html
@@ -15,10 +15,10 @@ Classifier: Intended Audience :: Science/Research
 Classifier: Programming Language :: Python :: 3
 Classifier: Topic :: Scientific/Engineering :: Physics
 Requires-Python: >=3.11
-Requires-Dist: casadi>=3.7.2
+Requires-Dist: casadi>=3.8.1
 Requires-Dist: dill>=0.3.6
 Requires-Dist: matplotlib>=3.8.4
-Requires-Dist: neuralfoil>=0.4.2
+Requires-Dist: neuralfoil>=0.4.8
 Requires-Dist: numpy>=2.0.0
 Requires-Dist: pandas>=2.2.2
 Requires-Dist: scipy>=1.15.0
@@ -287,7 +287,7 @@ There are only two exceptions to this SI-everywhere rule:
    * `aircraft_endurance` → Seconds
    * `aircraft_endurance_hours` → Hours
 
-2. Angles in geometry (e.g., twist, sweep, and control surface deflections), angle of attack (`alpha`, α), and sideslip angle (`beta`, β) are given in degrees, due to long-standing aerospace convention. Angular rates, and the angles that are states of the `Dynamics` classes (e.g., flight path angle and Euler angles), use radians.
+2. Angles in geometry (e.g., twist, sweep, and control surface deflections), angle of attack (`alpha_deg`, α), and sideslip angle (`beta_deg`, β) are given in degrees, due to long-standing aerospace convention. Angular rates, and the angles that are states of the `Dynamics` classes (e.g., flight path angle and Euler angles), use radians.
  
 Also, in case of any confusion on the units of a function's inputs and outputs, units are listed on all function docstrings.
 

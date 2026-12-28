@@ -378,6 +378,7 @@ pub fn implicit_search_walk_exceeds_ceiling(
     paths: &[String],
     max_depth: Option<usize>,
     no_ignore: bool,
+    no_ignore_vcs: bool, // the Git rules only, not `.ignore`
     hidden: bool,
     ceiling: usize,
 ) -> bool {
@@ -402,10 +403,12 @@ pub fn implicit_search_walk_exceeds_ceiling(
     builder.hidden(!hidden);
     if no_ignore {
         builder.ignore(false);
+        builder.parents(false);
+    }
+    if no_ignore || no_ignore_vcs {
         builder.git_ignore(false);
         builder.git_global(false);
         builder.git_exclude(false);
-        builder.parents(false);
     }
 
     let mut file_count = 0usize;
@@ -475,6 +478,7 @@ fn check_implicit_walk_ceiling(args: &RipgrepSearchArgs) -> Option<String> {
         probe_roots,
         args.max_depth,
         args.no_ignore,
+        args.no_ignore_vcs,
         args.hidden,
         IMPLICIT_SEARCH_WALK_FILE_CEILING,
     ) {
@@ -649,9 +653,6 @@ pub fn execute_ripgrep_search(args: &RipgrepSearchArgs) -> anyhow::Result<i32> {
     if args.no_multiline_dotall {
         command.arg("--no-multiline-dotall");
     }
-    if args.no_ignore_vcs {
-        command.arg("--no-ignore-vcs");
-    }
     if args.require_git {
         command.arg("--require-git");
     }
@@ -717,6 +718,10 @@ pub fn execute_ripgrep_search(args: &RipgrepSearchArgs) -> anyhow::Result<i32> {
     }
     if args.no_ignore_parent {
         command.arg("--no-ignore-parent");
+    }
+    // After `--ignore`, which would undo it.
+    if args.no_ignore_vcs {
+        command.arg("--no-ignore-vcs");
     }
     if args.no_config {
         command.arg("--no-config");

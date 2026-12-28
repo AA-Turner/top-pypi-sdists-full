@@ -104,19 +104,48 @@ class StreamConfigurationOptions:
     """
 
     max_inflight_records: int
-    """Maximum number of records that can be sent to the server before waiting for acknowledgment (default: 1000000)"""
+    """Maximum number of records that can be sent to the server before waiting for acknowledgment (default: 1000000).
+
+    On 32-bit targets, a value above 268,435,455 makes stream creation raise a non-retryable
+    error. On any target, so does a value whose memory cannot be reserved. On Linux, the OS
+    can still kill the process later if it overcommits memory.
+    """
 
     recovery: bool
-    """Whether to enable automatic recovery of the stream in case of failure (default: True)"""
+    """Enable reconnects after an established stream is lost. When create_retries is None,
+    this also determines whether the first open is retried (default: True)."""
 
     recovery_timeout_ms: int
     """Timeout for stream recovery in milliseconds for one attempt (default: 15000)"""
 
     recovery_backoff_ms: int
-    """Backoff time in milliseconds between recovery attempts (default: 2000)"""
+    """Base backoff in milliseconds between stream creation and recovery retries (default: 2000).
+
+    Each wait is this value plus random jitter of up to the same amount, so it lies
+    between this value and twice this value. A longer server RetryInfo delay, or a token
+    endpoint's Retry-After after a 408 or 429 (honored up to 60 s), takes the place of
+    this value in both, so a 60 s delay waits 60 to 120 s. A value of 0 retries
+    immediately unless the server sends such a delay.
+    """
 
     recovery_retries: int
-    """Number of retries for stream recovery (default: 4)"""
+    """Maximum reconnect attempts after an established stream is lost. While create_retries is None, also bounds first-open retries when recovery is enabled (default: 4)"""
+
+    create_retries: Optional[int]
+    """Maximum retries for a first open, or None to follow recovery_retries (default: None).
+
+    First opens include stream creation and recreate_stream(). The corresponding builder
+    and Arrow options apply to persistent build() and resume(), create_arrow_stream(),
+    and recreate_arrow_stream(). None: the first open is retried up to recovery_retries
+    times when recovery is True, and not at all when recovery is False. An integer n from
+    0 to 4294967295 retries the first open up to n times regardless of recovery; other
+    non-retryable errors are not retried. While the first open has at least one retry,
+    one auth rejection is retried once after the credential is refreshed (not with a
+    personal access token, which can't be refreshed), and that retry uses one of the
+    retries; with 0 an auth rejection is not retried. Reconnects still
+    follow recovery and recovery_retries. A non-integer value, including bool, raises
+    TypeError; an integer outside that range raises ValueError.
+    """
 
     server_lack_of_ack_timeout_ms: int
     """Number of ms in which, if we do not receive an acknowledgement, the server is considered unresponsive (default: 60000)"""
@@ -149,26 +178,74 @@ class StreamConfigurationOptions:
         stream_paused_max_wait_time_ms: Optional[int] = None,
         callback_max_wait_time_ms: Optional[int] = 5000,
         ack_callback: Optional[AckCallback] = None,
+        create_retries: Optional[int] = None,
     ) -> None:
         """
         Create stream configuration options.
 
         Args:
-            max_inflight_records: Maximum number of unacknowledged records (default: 1000000)
-            recovery: Enable automatic stream recovery (default: True)
+            max_inflight_records: Maximum number of unacknowledged records (default: 1000000; on 32-bit targets, a value above 268,435,455 makes stream creation raise a non-retryable error)
+            recovery: Enable automatic stream recovery of established streams; with recovery off and create_retries unset, a refused first open is not retried (default: True)
             recovery_timeout_ms: Recovery operation timeout in ms (default: 15000)
-            recovery_backoff_ms: Delay between recovery attempts in ms (default: 2000)
-            recovery_retries: Maximum number of recovery attempts (default: 4)
+            recovery_backoff_ms: Base delay between retry attempts in ms; plus random
+            jitter of up to the same amount; a server RetryInfo delay or a token
+            endpoint's Retry-After after a 408 or 429 (honored up to 60 s), when sent, is
+            a minimum. (default: 2000)
+            recovery_retries: Maximum number of reconnect attempts; while create_retries is None, also bounds first-open retries when recovery is enabled (default: 4)
             server_lack_of_ack_timeout_ms: Server acknowledgment timeout in ms (default: 60000)
             flush_timeout_ms: Flush operation timeout in ms (default: 300000)
             record_type: Optional record format; must match the format inferred from TableProperties when not UNSPECIFIED (default: RecordType.UNSPECIFIED)
             stream_paused_max_wait_time_ms: Max wait time during graceful close in ms (default: None)
             callback_max_wait_time_ms: Max wait time for callbacks after close in ms (default: 5000)
             ack_callback: Callback invoked once per successfully queued ingest submission that later acknowledges or fails (default: None)
+            create_retries: Retries for the first open, 0 to 4294967295, or None to follow recovery_retries (default: None). See the create_retries attribute.
         """
         ...
 
     def __repr__(self) -> str: ...
+
+class UnaryClientOptions:
+    """Options for a unary client; the defaults are the Rust core's.
+
+    Creating the client raises ``ValueError`` for an out-of-range value. An integer
+    option outside the 64-bit range raises ``ValueError`` and one given a ``bool``
+    raises ``TypeError``, both at once.
+    """
+
+    recovery: bool
+    """Whether a call that failed with a retryable error is sent again (default: True)"""
+
+    recovery_retries: int
+    """Maximum number of retries of a failed call, 0 to 4294967295 (default: 4)"""
+
+    recovery_backoff_ms: int
+    """Base backoff in ms between retries, 0 or more, plus random jitter of up to the same amount (default: 2000)"""
+
+    server_lack_of_ack_timeout_ms: int
+    """Timeout in ms for each call attempt; must be greater than 0 (default: 60000)"""
+
+    max_ingest_payload_bytes: int
+    """Maximum request body size in bytes per call; must be greater than 0 (default: 10420224)"""
+
+    record_type: RecordType
+    """UNSPECIFIED or JSON (both mean JSON); PROTO and AVRO raise ValueError (default: RecordType.UNSPECIFIED)"""
+
+    def __init__(
+        self,
+        *,
+        recovery: bool = True,
+        recovery_retries: int = 4,
+        recovery_backoff_ms: int = 2000,
+        server_lack_of_ack_timeout_ms: int = 60000,
+        max_ingest_payload_bytes: int = 10420224,
+        record_type: RecordType = ...,
+    ) -> None: ...
+    def __repr__(self) -> str: ...
+
+class UnaryIngestResult:
+    """The result of a successful unary ingest call. It has no fields."""
+
+    ...
 
 class PersistentStreamSettings:
     """Settings collected by ``PersistentStreamBuilder``. Internal; not for direct use."""
@@ -183,6 +260,7 @@ class PersistentStreamSettings:
         recovery_timeout_ms: Optional[int] = None,
         recovery_backoff_ms: Optional[int] = None,
         recovery_retries: Optional[int] = None,
+        create_retries: Optional[int] = None,
         server_lack_of_ack_timeout_ms: Optional[int] = None,
         flush_timeout_ms: Optional[int] = None,
         max_inflight_requests: Optional[int] = None,
@@ -190,6 +268,7 @@ class PersistentStreamSettings:
         ack_callback: Optional[AckCallback] = None,
         callback_max_wait_time_ms_set: bool = False,
         callback_max_wait_time_ms: Optional[int] = None,
+        offset_id_seed: Optional[int] = None,
     ) -> None: ...
 
 # =============================================================================
@@ -217,6 +296,12 @@ class HeadersProvider:
     """
     Base class for custom authentication headers (subclassable from Python).
 
+    A user-agent value returned by a HeadersProvider is sent before the SDK value
+    in the same header. A user-agent from a headers provider must be ASCII: the
+    SDK does not check it, and the server drops a non-ASCII user-agent.
+    If it holds a producer/ token, the server uses that token, not the one set
+    with producer_id.
+
     For custom authentication, subclass this and implement get_headers().
     For standard OAuth 2.0, use the client_id/client_secret parameters
     in create_stream() - OAuth is handled internally by the Rust SDK.
@@ -227,9 +312,15 @@ class HeadersProvider:
         """
         Return authentication headers as a list of (key, value) tuples.
 
-        Must include:
-        - ("authorization", "Bearer <token>")
-        - ("x-databricks-zerobus-table-name", "<table_name>")
+        The SDK uses the returned headers and adds no "authorization" header of its
+        own; include the headers your endpoint needs to authenticate the request,
+        usually ("authorization", "Bearer <token>"). The SDK also does not add
+        "x-databricks-zerobus-table-name" on gRPC streams, so include it when the
+        endpoint needs it, as the built-in providers do for the Databricks endpoint.
+        Headers must be valid gRPC metadata; a "-bin" name is decoded from its
+        standard base64 value and sent as binary metadata. On Arrow Flight streams,
+        created with create_arrow_stream_with_headers_provider(), the SDK sets the
+        table-name header itself and ignores the provider's value.
         """
         ...
 
@@ -260,6 +351,16 @@ class IdpSupplier:
         cache_identity: str,
     ) -> None: ...
 
+def get_token(
+    workspace_url: str,
+    table_name: str,
+    client_id: str,
+    client_secret: str,
+    workspace_id: str,
+) -> Tuple[str, Optional[int]]:
+    """Backs ``zerobus.get_token``; returns ``(access_token, expires_at_unix_ms)``."""
+    ...
+
 # =============================================================================
 # SYNC SDK
 # =============================================================================
@@ -287,6 +388,56 @@ class sync:
 
         def is_done(self) -> bool:
             """Check if the acknowledgment is done."""
+            ...
+
+    class UnaryClient:
+        """Ingests JSON records into one table without opening a stream.
+
+        One unary client can be shared across threads. Calls release the GIL while
+        sending and can run in parallel; record conversion happens under the GIL.
+        This thread-safety guarantee does not apply to synchronous streams.
+        An exception raised by HeadersProvider.get_headers() is not retried; the
+        call raises NonRetriableException.
+        """
+
+        def ingest_records(self, records: List[str] | List[Any]) -> UnaryIngestResult:
+            """
+            Send the records in one call and return once they are durable.
+
+            Each record is JSON text or a JSON-serializable value. A retried batch can
+            be written more than once (at-least-once); see UnaryClientOptions.recovery.
+            An empty list sends nothing.
+
+            Args:
+                records: A list of records
+
+            Raises:
+                ValueError: A value has a circular reference (from json.dumps)
+                TypeError: A value is not JSON-serializable, or the batch is a single
+                    string, bytes-like value, or mapping, or is not iterable
+                NonRetriableException: A record is not exactly one JSON object, the
+                    batch is larger than max_ingest_payload_bytes, or the server gives
+                    a terminal rejection, such as INVALID_ARGUMENT, NOT_FOUND, or
+                    PERMISSION_DENIED
+                ZerobusException: A retryable error remains after retries
+            """
+            ...
+
+        def ingest_record(self, record: str | Any) -> UnaryIngestResult:
+            """
+            Send one record and return once it is durable. Each call waits for the server.
+
+            Args:
+                record: JSON text or a JSON-serializable value
+
+            Raises:
+                ValueError: The value has a circular reference (from json.dumps)
+                TypeError: The value is not JSON-serializable
+                NonRetriableException: The record is not exactly one JSON object, it
+                    exceeds max_ingest_payload_bytes, or the server gives a terminal
+                    rejection
+                ZerobusException: A retryable error remains after retries
+            """
             ...
 
     class ZerobusStream:
@@ -388,7 +539,8 @@ class sync:
         @property
         def resume_watermark(self) -> Optional[int]:
             """The offset the server had committed when the stream opened, or ``None`` if nothing
-            was committed yet (always ``None`` for a new stream)."""
+            was committed yet. A new stream created with ``offset_id_seed`` above 0 reports
+            ``offset_id_seed - 1``, and so does a resume before its first commit."""
             ...
 
         @property
@@ -434,6 +586,8 @@ class sync:
             unity_catalog_url: str,
             application_name: Optional[str] = None,
             connection_per_stream: bool = True,
+            no_tls: bool = False,  # TESTING ONLY; requires the `testing` build feature
+            producer_id: Optional[str] = None,
         ) -> None:
             """
             Create a synchronous Zerobus SDK instance.
@@ -446,6 +600,25 @@ class sync:
                     gRPC requests toward the Zerobus server.
                 connection_per_stream: Whether each JSON/protobuf stream gets a
                     dedicated gRPC connection. Defaults to True.
+                producer_id: Optional producer id: the name of the application or
+                    component that writes the data. Unlike application_name, which names the
+                    client software and its version (for example "my-app/1.0"), the producer id
+                    is a stable name for the writer, with no version. The SDK sends it as a
+                    "producer/<id>" token in the user-agent header, after the SDK
+                    prefix and before the application name. The SDK value is
+                    zerobus-sdk-py/<version>[ producer/<id>][ <application_name>].
+                    Surrounding whitespace is
+                    trimmed and a blank value means no producer id. After trimming it must be at most
+                    128 bytes of ASCII letters, digits and !#$%&'*+-.^_`|~/; otherwise
+                    NonRetriableException is raised.
+                    NonRetriableException is also raised if a producer id is set and the
+                    application name is not ASCII.
+                    A user-agent from a headers provider must be ASCII: the SDK does not
+                    check it, and the server drops a non-ASCII user-agent.
+                    If it holds a producer/ token, the server uses that token, not the
+                    one set with producer_id.
+                    A user-agent returned by a headers provider is sent before the
+                    SDK value in the same header.
             """
             ...
 
@@ -515,7 +688,29 @@ class sync:
             Args:
                 table_properties: Table properties
                 token: Personal access token created with the ``zerobus`` API scope
-                    in the workspace the Zerobus endpoint belongs to; must be non-empty
+                    in the workspace the Zerobus endpoint belongs to; must not be empty or
+                    whitespace-only
+                options: Optional configuration options
+
+            Returns:
+                A new ZerobusStream
+            """
+            ...
+
+        def create_stream_no_auth(
+            self,
+            table_properties: TableProperties,
+            options: Optional[StreamConfigurationOptions] = None,
+        ) -> "ZerobusStream":
+            """
+            TESTING ONLY: create a new stream that sends no authentication headers.
+
+            For the conformance harness against a local mock; never use it against a
+            real endpoint. Raises ``ValueError`` unless the wheel was built with
+            ``--features testing``.
+
+            Args:
+                table_properties: Table properties
                 options: Optional configuration options
 
             Returns:
@@ -551,6 +746,33 @@ class sync:
             """
             ...
 
+        def create_unary_client(
+            self,
+            table_name: str,
+            options: Optional[UnaryClientOptions] = None,
+            *,
+            client_id: Optional[str] = None,
+            client_secret: Optional[str] = None,
+            headers_provider: Optional[HeadersProvider] = None,
+            personal_access_token: Optional[str] = None,
+            idp_supplier: Optional[IdpSupplier] = None,
+            databricks_client_id: Optional[str] = None,
+        ) -> "UnaryClient":
+            """
+            Create a unary client. Give exactly one authentication mode: client_id with
+            client_secret, headers_provider (called before every call attempt),
+            personal_access_token, or idp_supplier (with databricks_client_id for
+            workload identity federation).
+
+            Args:
+                table_name: Fully qualified table name
+                options: Optional unary client options
+
+            Returns:
+                A new UnaryClient
+            """
+            ...
+
         def recreate_stream(self, old_stream: "ZerobusStream") -> "ZerobusStream":
             """
             Recreate a closed stream with the same configuration.
@@ -569,6 +791,56 @@ class sync:
 
 class aio:
     """Asynchronous Zerobus SDK."""
+
+    class UnaryClient:
+        """Ingests JSON records into one table without opening a stream (async).
+
+        One client can be shared by many tasks; concurrent calls run in parallel.
+        An exception raised by HeadersProvider.get_headers() is not retried; the
+        call raises NonRetriableException.
+        """
+
+        def ingest_records(self, records: List[str] | List[Any]) -> Awaitable[UnaryIngestResult]:
+            """
+            Send the records in one call and return once they are durable.
+
+            Each record is JSON text or a JSON-serializable value. A retried batch can
+            be written more than once (at-least-once); see UnaryClientOptions.recovery.
+            An empty list sends nothing.
+            This native method converts records when called. The public async wrapper
+            converts records when its coroutine runs.
+
+            Args:
+                records: A list of records
+
+            Raises:
+                ValueError: A value has a circular reference (from json.dumps)
+                TypeError: A value is not JSON-serializable, or the batch is a single
+                    string, bytes-like value, or mapping, or is not iterable
+                NonRetriableException: A record is not exactly one JSON object, the
+                    batch is larger than max_ingest_payload_bytes, or the server gives
+                    a terminal rejection, such as INVALID_ARGUMENT, NOT_FOUND, or
+                    PERMISSION_DENIED
+                ZerobusException: A retryable error remains after retries
+            """
+            ...
+
+        def ingest_record(self, record: str | Any) -> Awaitable[UnaryIngestResult]:
+            """
+            Send one record and return once it is durable. Each call waits for the server.
+
+            Args:
+                record: JSON text or a JSON-serializable value
+
+            Raises:
+                ValueError: The value has a circular reference (from json.dumps)
+                TypeError: The value is not JSON-serializable
+                NonRetriableException: The record is not exactly one JSON object, it
+                    exceeds max_ingest_payload_bytes, or the server gives a terminal
+                    rejection
+                ZerobusException: A retryable error remains after retries
+            """
+            ...
 
     class ZerobusStream:
         """Manages a single, stateful stream for ingesting records (async)."""
@@ -652,7 +924,8 @@ class aio:
         @property
         def resume_watermark(self) -> Optional[int]:
             """The offset the server had committed when the stream opened, or ``None`` if nothing
-            was committed yet (always ``None`` for a new stream)."""
+            was committed yet. A new stream created with ``offset_id_seed`` above 0 reports
+            ``offset_id_seed - 1``, and so does a resume before its first commit."""
             ...
 
         @property
@@ -698,6 +971,7 @@ class aio:
             unity_catalog_url: str,
             application_name: Optional[str] = None,
             connection_per_stream: bool = True,
+            producer_id: Optional[str] = None,
         ) -> None:
             """
             Create an asynchronous Zerobus SDK instance.
@@ -710,6 +984,25 @@ class aio:
                     gRPC requests toward the Zerobus server.
                 connection_per_stream: Whether each JSON/protobuf stream gets a
                     dedicated gRPC connection. Defaults to True.
+                producer_id: Optional producer id: the name of the application or
+                    component that writes the data. Unlike application_name, which names the
+                    client software and its version (for example "my-app/1.0"), the producer id
+                    is a stable name for the writer, with no version. The SDK sends it as a
+                    "producer/<id>" token in the user-agent header, after the SDK
+                    prefix and before the application name. The SDK value is
+                    zerobus-sdk-py/<version>[ producer/<id>][ <application_name>].
+                    Surrounding whitespace is
+                    trimmed and a blank value means no producer id. After trimming it must be at most
+                    128 bytes of ASCII letters, digits and !#$%&'*+-.^_`|~/; otherwise
+                    NonRetriableException is raised.
+                    NonRetriableException is also raised if a producer id is set and the
+                    application name is not ASCII.
+                    A user-agent from a headers provider must be ASCII: the SDK does not
+                    check it, and the server drops a non-ASCII user-agent.
+                    If it holds a producer/ token, the server uses that token, not the
+                    one set with producer_id.
+                    A user-agent returned by a headers provider is sent before the
+                    SDK value in the same header.
             """
             ...
 
@@ -779,7 +1072,8 @@ class aio:
             Args:
                 table_properties: Table properties
                 token: Personal access token created with the ``zerobus`` API scope
-                    in the workspace the Zerobus endpoint belongs to; must be non-empty
+                    in the workspace the Zerobus endpoint belongs to; must not be empty or
+                    whitespace-only
                 options: Optional configuration options
 
             Returns:
@@ -815,6 +1109,33 @@ class aio:
             """
             ...
 
+        async def create_unary_client(
+            self,
+            table_name: str,
+            options: Optional[UnaryClientOptions] = None,
+            *,
+            client_id: Optional[str] = None,
+            client_secret: Optional[str] = None,
+            headers_provider: Optional[HeadersProvider] = None,
+            personal_access_token: Optional[str] = None,
+            idp_supplier: Optional[IdpSupplier] = None,
+            databricks_client_id: Optional[str] = None,
+        ) -> "UnaryClient":
+            """
+            Create a unary client. Give exactly one authentication mode: client_id with
+            client_secret, headers_provider (called before every call attempt),
+            personal_access_token, or idp_supplier (with databricks_client_id for
+            workload identity federation).
+
+            Args:
+                table_name: Fully qualified table name
+                options: Optional unary client options
+
+            Returns:
+                A new UnaryClient
+            """
+            ...
+
         async def recreate_stream(self, old_stream: "ZerobusStream") -> "ZerobusStream":
             """
             Recreate a closed stream with the same configuration.
@@ -826,6 +1147,17 @@ class aio:
                 A new ZerobusStream
             """
             ...
+
+    @staticmethod
+    async def get_token(
+        workspace_url: str,
+        table_name: str,
+        client_id: str,
+        client_secret: str,
+        workspace_id: str,
+    ) -> Tuple[str, Optional[int]]:
+        """Backs ``zerobus.sdk.aio.get_token``; returns ``(access_token, expires_at_unix_ms)``."""
+        ...
 
 # Arrow Flight
 
@@ -848,19 +1180,51 @@ class arrow:
         """Configuration options for Arrow Flight streams."""
 
         max_inflight_batches: int
-        """Maximum number of batches in-flight (pending acknowledgment). Default: 1000"""
+        """Maximum number of batches in-flight (pending acknowledgment). Default: 1000.
+
+        On 32-bit targets, a value above 536,870,911 makes stream creation raise a non-retryable
+        error.
+        """
 
         recovery: bool
-        """Enable automatic stream recovery on retryable failures. Default: True"""
+        """Enable reconnects after an established stream is lost. When create_retries is
+        None, this also determines whether the first open is retried. Default: True"""
 
         recovery_timeout_ms: int
         """Timeout per recovery attempt in milliseconds. Default: 15000"""
 
         recovery_backoff_ms: int
-        """Backoff between recovery attempts in milliseconds. Default: 2000"""
+        """Base backoff between stream creation and recovery retries in milliseconds.
+
+        Each wait is this value plus random jitter of up to the same amount, so it lies
+        between this value and twice this value. A longer server RetryInfo delay, or a
+        token endpoint's Retry-After after a 408 or 429 (honored up to 60 s), takes the
+        place of this value in both, so a 60 s delay waits 60 to 120 s. A value of 0
+        retries immediately unless the server sends such a delay. A
+        server-initiated stream rotation is not a failure: its reconnect waits only a
+        random 0 to 250 ms, at most this value.
+        Default: 2000
+        """
 
         recovery_retries: int
-        """Maximum recovery retry attempts. Default: 4"""
+        """Maximum reconnect attempts after an established stream is lost. While create_retries is None, also bounds first-open retries when recovery is enabled. Default: 4"""
+
+        create_retries: Optional[int]
+        """Maximum retries for a first open, or None to follow recovery_retries.
+
+        First opens include create_arrow_stream() and recreate_arrow_stream(). The
+        corresponding regular stream and builder options apply to stream creation and
+        recreation and persistent build() and resume(). None: the first open is retried up
+        to recovery_retries times when recovery is True, and not at all when recovery is
+        False. An integer n from 0 to 4294967295 retries the first open up to n times
+        regardless of recovery; other non-retryable errors are not retried. While the
+        first open has at least one retry, one auth rejection is retried once after the
+        credential is refreshed (not with a personal access token, which can't be
+        refreshed), and that retry uses one of the retries; with 0 an auth rejection is
+        not retried. Reconnects still follow recovery and recovery_retries.
+        A non-integer value, including bool, raises TypeError; an integer outside that
+        range raises ValueError. Default: None
+        """
 
         server_lack_of_ack_timeout_ms: int
         """Server acknowledgment timeout in milliseconds. Default: 60000"""
@@ -894,6 +1258,7 @@ class arrow:
             connection_timeout_ms: int = 30000,
             ipc_compression: "arrow.IPCCompression" = ...,
             stream_paused_max_wait_time_ms: Optional[int] = None,
+            create_retries: Optional[int] = None,
         ) -> None: ...
         def __repr__(self) -> str: ...
 

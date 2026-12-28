@@ -8,9 +8,9 @@ Copyright 2026 Vlad Emelianov
 Usage::
 
     ```python
-    from types_aiobotocore_s3tables.literals import IcebergCompactionStrategyType
+    from types_aiobotocore_s3tables.literals import ChannelErrorCodeType
 
-    data: IcebergCompactionStrategyType = "auto"
+    data: ChannelErrorCodeType = "kms_access_denied"
     ```
 """
 
@@ -22,16 +22,33 @@ else:
     from typing_extensions import Literal
 
 __all__ = (
+    "ChannelErrorCodeType",
+    "ChannelStateType",
+    "ChecksumAlgorithmType",
+    "CompressionCodecType",
+    "DataFileFormatType",
+    "FindingCategoryType",
     "IcebergCompactionStrategyType",
     "IcebergNullOrderType",
     "IcebergSortDirectionType",
+    "IncompatibleValuesPolicyType",
     "JobStatusType",
     "ListNamespacesPaginatorName",
+    "ListStorageLensConfigurationsPaginatorName",
     "ListTableBucketsPaginatorName",
+    "ListTableMigrationsPaginatorName",
     "ListTablesPaginatorName",
     "MaintenanceStatusType",
+    "MigrationFailureCodeType",
+    "MigrationRequestedStateType",
+    "MigrationSourceTypeType",
+    "MigrationStateType",
+    "MigrationTypeType",
     "OpenTableFormatType",
     "PaginatorName",
+    "PartitionDateSourceType",
+    "PayloadFormatType",
+    "ReplicationMetricsStatusType",
     "ReplicationStatusType",
     "ResourceServiceName",
     "S3TablesServiceName",
@@ -39,6 +56,9 @@ __all__ = (
     "SchemaV2FieldTypeType",
     "ServiceName",
     "StorageClassType",
+    "StorageLensMetricsCategoryTypeType",
+    "StorageLensOutputFormatType",
+    "StorageLensOutputSchemaVersionType",
     "TableBucketMaintenanceTypeType",
     "TableBucketTypeType",
     "TableMaintenanceJobTypeType",
@@ -46,21 +66,65 @@ __all__ = (
     "TableRecordExpirationJobStatusType",
     "TableRecordExpirationStatusType",
     "TableTypeType",
+    "UnmatchedSourceFieldsPolicyType",
 )
 
+ChannelErrorCodeType = Literal["kms_access_denied", "kms_key_disabled", "kms_key_not_found"]
+ChannelStateType = Literal["active", "failing"]
+ChecksumAlgorithmType = Literal["CRC32", "CRC32C", "CRC64NVME", "SHA1", "SHA256"]
+CompressionCodecType = Literal["gzip", "snappy", "uncompressed", "zstd"]
+DataFileFormatType = Literal["parquet"]
+FindingCategoryType = Literal["access", "data", "internal", "metadata"]
 IcebergCompactionStrategyType = Literal["auto", "binpack", "sort", "z-order"]
 IcebergNullOrderType = Literal["nulls-first", "nulls-last"]
 IcebergSortDirectionType = Literal["asc", "desc"]
+IncompatibleValuesPolicyType = Literal["fail", "setNull"]
 JobStatusType = Literal["Disabled", "Failed", "Not_Yet_Run", "Successful"]
 ListNamespacesPaginatorName = Literal["list_namespaces"]
+ListStorageLensConfigurationsPaginatorName = Literal["list_storage_lens_configurations"]
 ListTableBucketsPaginatorName = Literal["list_table_buckets"]
+ListTableMigrationsPaginatorName = Literal["list_table_migrations"]
 ListTablesPaginatorName = Literal["list_tables"]
 MaintenanceStatusType = Literal["disabled", "enabled"]
+MigrationFailureCodeType = Literal[
+    "destinationPermissions",
+    "internalError",
+    "objectCompatibilityReport",
+    "objectMigrationReport",
+    "reportBucketNotSupported",
+    "resourceNotFound",
+    "rolePermissions",
+    "sourceNotSupported",
+    "sourcePermissions",
+    "tableCompatibilityReport",
+]
+MigrationRequestedStateType = Literal["cancelled", "queued"]
+MigrationSourceTypeType = Literal["glueTable"]
+MigrationStateType = Literal[
+    "cancelled",
+    "cancelling",
+    "failed",
+    "migrating",
+    "new",
+    "pendingReview",
+    "planning",
+    "queued",
+    "succeeded",
+]
+MigrationTypeType = Literal["start", "sync"]
 OpenTableFormatType = Literal["ICEBERG"]
+PartitionDateSourceType = Literal["DeliveryTime", "EventTime"]
+PayloadFormatType = Literal["AVRO", "JSON"]
+ReplicationMetricsStatusType = Literal["disabled", "enabled"]
 ReplicationStatusType = Literal["completed", "failed", "pending"]
 SSEAlgorithmType = Literal["AES256", "aws:kms"]
 SchemaV2FieldTypeType = Literal["struct"]
 StorageClassType = Literal["INTELLIGENT_TIERING", "STANDARD"]
+StorageLensMetricsCategoryTypeType = Literal[
+    "ActivityMetrics", "MaintenanceMetrics", "StorageMetrics"
+]
+StorageLensOutputFormatType = Literal["CSV", "Parquet"]
+StorageLensOutputSchemaVersionType = Literal["V_1"]
 TableBucketMaintenanceTypeType = Literal["icebergUnreferencedFileRemoval"]
 TableBucketTypeType = Literal["aws", "customer"]
 TableMaintenanceJobTypeType = Literal[
@@ -70,24 +134,31 @@ TableMaintenanceTypeType = Literal["icebergCompaction", "icebergSnapshotManageme
 TableRecordExpirationJobStatusType = Literal["Disabled", "Failed", "NotYetRun", "Successful"]
 TableRecordExpirationStatusType = Literal["disabled", "enabled"]
 TableTypeType = Literal["aws", "customer"]
+UnmatchedSourceFieldsPolicyType = Literal["drop", "fail"]
 S3TablesServiceName = Literal["s3tables"]
 ServiceName = Literal[
+    "abuse-signal",
     "accessanalyzer",
     "account",
     "account-access",
+    "account-access-runtime",
     "acm",
     "acm-pca",
+    "agent-discovery",
     "agent-registry",
     "agent-registry-control",
     "aiops",
     "amp",
     "amplify",
     "amplifybackend",
+    "amplifygen3",
     "amplifyuibuilder",
     "apigateway",
     "apigatewaymanagementapi",
     "apigatewayv2",
+    "apiportal",
     "appconfig",
+    "appconfigcloudextension",
     "appconfigdata",
     "appfabric",
     "appflow",
@@ -97,18 +168,21 @@ ServiceName = Literal[
     "application-signals",
     "applicationcostprofiler",
     "appmesh",
+    "appmonetization",
     "apprunner",
     "appstream",
     "appsync",
     "arc-region-switch",
     "arc-zonal-shift",
     "artifact",
+    "assurance",
     "athena",
     "auditmanager",
     "autoscaling",
     "autoscaling-plans",
     "b2bi",
     "backup",
+    "backup-external",
     "backup-gateway",
     "backupsearch",
     "batch",
@@ -141,6 +215,7 @@ ServiceName = Literal[
     "cloud9",
     "cloudcontrol",
     "clouddirectory",
+    "cloudextensions",
     "cloudformation",
     "cloudfront",
     "cloudfront-keyvaluestore",
@@ -179,9 +254,14 @@ ServiceName = Literal[
     "connectcases",
     "connecthealth",
     "connectparticipant",
+    "connectscheduling",
+    "context",
+    "continuum",
     "controlcatalog",
     "controltower",
     "cost-optimization-hub",
+    "credentialbroker",
+    "credentialbroker-control",
     "cur",
     "customer-profiles",
     "databrew",
@@ -219,6 +299,7 @@ ServiceName = Literal[
     "elasticache",
     "elasticbeanstalk",
     "elb",
+    "elb-proxy",
     "elbv2",
     "elementalinference",
     "emr",
@@ -362,17 +443,21 @@ ServiceName = Literal[
     "odb",
     "omics",
     "opensearch",
+    "opensearchmemory",
     "opensearchserverless",
     "organizations",
     "osis",
     "outposts",
     "partnercentral-account",
+    "partnercentral-analytics",
     "partnercentral-benefits",
     "partnercentral-channel",
+    "partnercentral-marketing",
     "partnercentral-revenue-measurement",
     "partnercentral-selling",
     "payment-cryptography",
     "payment-cryptography-data",
+    "payments",
     "pca-connector-ad",
     "pca-connector-scep",
     "pcs",
@@ -428,7 +513,9 @@ ServiceName = Literal[
     "sagemaker-a2i-runtime",
     "sagemaker-edge",
     "sagemaker-featurestore-runtime",
+    "sagemaker-gateway-runtime",
     "sagemaker-geospatial",
+    "sagemaker-inference-router-runtime",
     "sagemaker-metrics",
     "sagemaker-runtime",
     "sagemakerjobruntime",
@@ -468,6 +555,7 @@ ServiceName = Literal[
     "sso",
     "sso-admin",
     "sso-oidc",
+    "startups",
     "stepfunctions",
     "storagegateway",
     "sts",
@@ -509,4 +597,10 @@ ServiceName = Literal[
 ResourceServiceName = Literal[
     "cloudformation", "cloudwatch", "dynamodb", "ec2", "glacier", "iam", "s3", "sns", "sqs"
 ]
-PaginatorName = Literal["list_namespaces", "list_table_buckets", "list_tables"]
+PaginatorName = Literal[
+    "list_namespaces",
+    "list_storage_lens_configurations",
+    "list_table_buckets",
+    "list_table_migrations",
+    "list_tables",
+]

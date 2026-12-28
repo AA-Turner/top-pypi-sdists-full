@@ -3,20 +3,25 @@
 from __future__ import annotations
 
 import re
-import pickle
 import warnings
-from typing import Any, Literal, TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, Literal
 from collections.abc import Callable
 
 import numpy as np
 
+from . import ptpickle as pickle
 from . import hdf5extension
-from .path import check_attribute_name
+from .path import isreservedname, check_attribute_name
 from .utils import SizeType
 from .filters import Filters
 from .registry import class_name_dict
 from .undoredo import attr_to_shadow
-from .exceptions import ClosedNodeError, FiltersWarning, PerformanceWarning
+from .exceptions import (
+    FiltersWarning,
+    ClosedNodeError,
+    PerformanceWarning,
+    PickleNotAllowedError,
+)
 
 if TYPE_CHECKING:
     from .node import Node
@@ -38,6 +43,7 @@ SYS_ATTRS = [
     "NODE_TYPE",
     "NODE_TYPE_VERSION",
     "PSEUDOATOM",
+    "DATETIME_UNIT",
 ]
 # Prefixes of other system attributes
 SYS_ATTRS_PREFIXES = ["FIELD_"]
@@ -60,6 +66,7 @@ SYS_ATTRS_NOTTOBECOPIED = [
     "PYTABLES_FORMAT_VERSION",
     "FILTERS",
     "ENCODING",
+    "DATETIME_UNIT",
 ]
 # Attributes forced to be copied during node copies
 FORCE_COPY_CLASS = ["CLASS", "VERSION"]
@@ -69,6 +76,11 @@ _field_fill_re = re.compile("^FIELD_[0-9]+_FILL$")
 _old_filters_re = re.compile(rb"\(([ic])tables\.Leaf\n")
 # Fixed version of the previous string.
 _new_filters_sub = rb"(\1tables.filters\n"
+_UNPICKLE_FATAL_ERRORS = (
+    PickleNotAllowedError,
+    MemoryError,
+    RecursionError,
+)
 
 
 def issysattrname(name: str) -> bool:
@@ -120,11 +132,13 @@ class AttributeSet(hdf5extension.AttributeSet):
     objects* (for example, numpy.int64(1) or numpy.array([1, 2, 3],
     dtype='int16')).
 
-    One more advice: because of the various potential difficulties in
-    restoring a Python object stored in an attribute, you may end up
-    getting a pickle string where a Python object is expected. If this
-    is the case, you may wish to run pickle.loads() on that string to
-    get an idea of where things went wrong, as shown in this example::
+    Serializing a non-native value issues :exc:`PickleSecurityWarning`, since
+    reading the resulting attribute later requires unpickling.
+
+    Automatic unpickling remains enabled by default in PyTables 3.12 for
+    compatibility.  Loading pickle data can execute arbitrary code, so open
+    untrusted files with ``allow_pickle=False``.  Disabled files return
+    pickled attributes as raw bytes, as shown in this example::
 
         >>> import os, tempfile
         >>> import tables as tb
@@ -134,24 +148,16 @@ class AttributeSet(hdf5extension.AttributeSet):
         ...
         >>> myObject = MyClass()  # save object of custom class in HDF5 attr
         >>> h5fname = tempfile.mktemp(suffix='.h5')
-        >>> h5f = tb.open_file(h5fname, 'w')
-        >>> h5f.root._v_attrs.obj = myObject  # store the object
-        >>> print(h5f.root._v_attrs.obj.foo)  # retrieve it
-        bar
-        >>> h5f.close()
-        >>>
-        >>> del MyClass, myObject  # delete class of object and reopen file
-        >>> h5f = tb.open_file(h5fname, 'r')
-        >>> print(repr(h5f.root._v_attrs.obj))
-        b'ccopy_reg\\n_reconstructor...
-        >>> import pickle  # let's unpickle that to see what went wrong
-        >>> pickle.loads(h5f.root._v_attrs.obj)
-        Traceback (most recent call last):
+        >>> with tb.open_file(h5fname, 'w') as h5f:
+        ...     h5f.root._v_attrs.obj = myObject
         ...
-        AttributeError: Can't get attribute 'MyClass' ...
-        >>> # So the problem was not in the stored object,
-        ... # but in the *environment* where it was restored.
-        ... h5f.close()
+        >>> with tb.open_file(h5fname, 'r', allow_pickle=False) as h5f:
+        ...     print(repr(h5f.root._v_attrs.obj))
+        b'ccopy_reg\\n_reconstructor...
+        >>> with tb.open_file(h5fname, 'r') as h5f:
+        ...     print(h5f.root._v_attrs.obj.foo)
+        bar
+        >>>
         >>> os.remove(h5fname)
 
 
@@ -162,7 +168,7 @@ class AttributeSet(hdf5extension.AttributeSet):
     read, assign or delete attributes on disk by just using the next
     constructs::
 
-        leaf.attrs.myattr = 'str attr'    # set a string (native support)
+        leaf.attrs.myattr = "str attr"    # set a string (native support)
         leaf.attrs.myattr2 = 3            # set an integer (native support)
         leaf.attrs.myattr3 = [3, (1, 2)]  # a generic object (Pickled)
         attrib = leaf.attrs.myattr        # get the attribute ``myattr``
@@ -173,7 +179,7 @@ class AttributeSet(hdf5extension.AttributeSet):
     this::
 
         for name in node._v_attrs._f_list():
-            print("name: %s, value: %s" % (name, node._v_attrs[name]))
+            print(f"name: {name}, value: {node._v_attrs[name]}")
 
     Use whatever idiom you prefer to access the attributes.
 
@@ -287,10 +293,11 @@ class AttributeSet(hdf5extension.AttributeSet):
         """
         if attrset == "user":
             return self._v_attrnamesuser[:]
-        elif attrset == "sys":
+        if attrset == "sys":
             return self._v_attrnamessys[:]
-        elif attrset == "all":
+        if attrset == "all":
             return self._v_attrnames[:]
+        raise ValueError(f"Invalid 'attrset' parameter: {attrset}.")
 
     def __dir__(self) -> list[str]:
         """Autocomplete only children named as valid python identifiers.
@@ -329,10 +336,13 @@ class AttributeSet(hdf5extension.AttributeSet):
             and value.itemsize > 0
             and value.endswith(b".")
         )
+        allow_pickle = self._v__nodefile.params["ALLOW_PICKLE"]
 
         if maybe_pickled and value in [b"0", b"0."]:
             # Workaround for a bug in many versions of Python (starting
             # somewhere after Python 2.6.1).  See ticket #253.
+            retval = value
+        elif maybe_pickled and not allow_pickle:
             retval = value
         elif (
             maybe_pickled
@@ -342,7 +352,7 @@ class AttributeSet(hdf5extension.AttributeSet):
             # This format was used during the first 1.2 releases, just
             # for string defaults.
             try:
-                retval = pickle.loads(value)
+                retval = pickle.loads(value, allow_pickle=allow_pickle)
                 retval = np.array(retval)
             except ImportError:
                 retval = None  # signal error avoiding exception
@@ -355,10 +365,12 @@ class AttributeSet(hdf5extension.AttributeSet):
             # This is a big hack, but we don't have other way to recognize
             # pickled filters of PyTables 1.x files.
             value = _old_filters_re.sub(_new_filters_sub, value, 1)
-            retval = pickle.loads(value)  # pass unpickling errors through
+            retval = pickle.loads(
+                value, allow_pickle=allow_pickle
+            )  # pass unpickling errors through
         elif maybe_pickled:
             try:
-                retval = pickle.loads(value)
+                retval = pickle.loads(value, allow_pickle=allow_pickle)
             # except cPickle.UnpicklingError:
             # It seems that pickle may raise other errors than UnpicklingError
             # Perhaps it would be better just an "except:" clause?
@@ -368,17 +380,31 @@ class AttributeSet(hdf5extension.AttributeSet):
                 # Object maybe pickled on python 2 and unpickled on python 3.
                 # encoding='bytes' was added in python 3.4 to resolve this.
                 # However 'bytes' mangles class attributes as they are
-                # unplicked as bytestrings. Hence try 'latin1' first.
+                # unpickled as bytestrings. Hence try 'latin1' first.
                 # Ref: http://bugs.python.org/issue6784
                 try:
-                    retval = pickle.loads(value, encoding="latin1")
+                    retval = pickle.loads(
+                        value,
+                        encoding="latin1",
+                        allow_pickle=allow_pickle,
+                    )
                 except TypeError:
                     try:
-                        retval = pickle.loads(value, encoding="bytes")
+                        retval = pickle.loads(
+                            value,
+                            encoding="bytes",
+                            allow_pickle=allow_pickle,
+                        )
+                    except _UNPICKLE_FATAL_ERRORS:
+                        raise
                     except Exception:
                         retval = value
+                except _UNPICKLE_FATAL_ERRORS:
+                    raise
                 except Exception:
                     retval = value
+            except _UNPICKLE_FATAL_ERRORS:
+                raise
             except Exception:
                 # catch other unpickling errors:
                 # ivb (2005-09-07): It is too hard to tell
@@ -401,7 +427,9 @@ class AttributeSet(hdf5extension.AttributeSet):
             try:
                 retval = Filters._unpack(value)
             except ValueError:
-                warnings.warn(FiltersWarning("Failed parsing FILTERS key"))
+                warnings.warn(
+                    FiltersWarning("Failed parsing FILTERS key"), stacklevel=2
+                )
                 retval = None
         elif name == "TITLE" and not isinstance(value, str):
             retval = value.decode("utf-8")
@@ -417,8 +445,12 @@ class AttributeSet(hdf5extension.AttributeSet):
         else:
             retval = value
 
-        # Put this value in local directory
-        self.__dict__[name] = retval
+        # Put this value in local directory.  The instance dictionary also
+        # holds the state of the attribute set itself (``_v__nodepath``,
+        # ``_v_attrnames``, ...), and attribute names come from the file, so
+        # a reserved name must not be cached there.
+        if not isreservedname(name):
+            self.__dict__[name] = retval
         return retval
 
     def _g__setattr(self, name: str, value: Any) -> None:
@@ -470,8 +502,10 @@ class AttributeSet(hdf5extension.AttributeSet):
         self._g_setattr(self._v_node, name, stvalue)
 
         # New attribute or value. Introduce it into the local
-        # directory
-        self.__dict__[name] = value
+        # directory, unless the name is reserved (``_g_copy()`` forwards
+        # names read from a file here, bypassing ``__setattr__()``)
+        if not isreservedname(name):
+            self.__dict__[name] = value
 
         # Finally, add this attribute to the list if not present
         attrnames = self._v_attrnames
@@ -513,11 +547,12 @@ class AttributeSet(hdf5extension.AttributeSet):
         max_node_attrs = nodefile.params["MAX_NODE_ATTRS"]
         if len(attrnames) >= max_node_attrs:
             warnings.warn(
-                """\
-node ``%s`` is exceeding the recommended maximum number of attributes (%d);\
-be ready to see PyTables asking for *lots* of memory and possibly slow I/O"""
-                % (self._v__nodepath, max_node_attrs),
+                f"node ``{self._v__nodepath}`` is exceeding the recommended "
+                f"maximum number of attributes ({max_node_attrs}); "
+                "be ready to see PyTables asking for *lots* of memory and "
+                "possibly slow I/O",
                 PerformanceWarning,
+                stacklevel=2,
             )
 
         undo_enabled = nodefile.is_undo_enabled()
@@ -562,7 +597,8 @@ be ready to see PyTables asking for *lots* of memory and possibly slow I/O"""
 
         # Delete the attribute from the local directory
         # closes (#1049285)
-        del self.__dict__[name]
+        if not isreservedname(name):
+            del self.__dict__[name]
 
     def __delattr__(self, name: str) -> None:
         """Delete a PyTables attribute.
@@ -577,8 +613,8 @@ be ready to see PyTables asking for *lots* of memory and possibly slow I/O"""
         # Check if attribute exists
         if name not in self._v_attrnames:
             raise AttributeError(
-                "Attribute ('%s') does not exist in node '%s'"
-                % (name, self._v__nodepath)
+                f"Attribute ('{name}') does not exist in "
+                f"node '{self._v__nodepath}'"
             )
 
         nodefile._check_writable()
@@ -593,12 +629,12 @@ be ready to see PyTables asking for *lots* of memory and possibly slow I/O"""
         """Implement a dictionary like interface for `__getattr__()`."""
         try:
             return self.__getattr__(name)
-        except AttributeError:
+        except AttributeError as exc:
             # Capture the AttributeError and re-raise a KeyError one
             raise KeyError(
-                "Attribute ('%s') does not exist in node '%s'"
-                % (name, self._v__nodepath)
-            )
+                f"Attribute ('{name}') does not exist in "
+                f"node '{self._v__nodepath}'"
+            ) from exc
 
     def __setitem__(self, name: str, value: Any) -> None:
         """Implement a dictionary like interface for `__setattr__()`."""
@@ -608,12 +644,12 @@ be ready to see PyTables asking for *lots* of memory and possibly slow I/O"""
         """Implement a dictionary like interface for `__delattr__()`."""
         try:
             self.__delattr__(name)
-        except AttributeError:
+        except AttributeError as exc:
             # Capture the AttributeError and re-raise a KeyError one
             raise KeyError(
-                "Attribute ('%s') does not exist in node '%s'"
-                % (name, self._v__nodepath)
-            )
+                f"Attribute ('{name}') does not exist in "
+                f"node '{self._v__nodepath}'"
+            ) from exc
 
     def __contains__(self, name: str) -> bool:
         """Return True if the set contains an attribute with the specified name.
@@ -669,9 +705,12 @@ be ready to see PyTables asking for *lots* of memory and possibly slow I/O"""
             set_attr = newset._g__setattr
 
         for attrname in self._v_attrnamesuser:
-            # Do not copy the unimplemented attributes.
-            if attrname not in self._v_unimplemented:
-                set_attr(attrname, getattr(self, attrname))
+            # Do not copy the unimplemented attributes, nor the ones whose
+            # name is reserved: for those ``getattr()`` returns the state of
+            # this set instead of the value stored in the file.
+            if attrname in self._v_unimplemented or isreservedname(attrname):
+                continue
+            set_attr(attrname, getattr(self, attrname))
         # Copy the system attributes that we are allowed to.
         if copysysattrs:
             for attrname in self._v_attrnamessys:
@@ -726,12 +765,11 @@ be ready to see PyTables asking for *lots* of memory and possibly slow I/O"""
         if attrnames:
             rep = [f"{attr} := {getattr(self, attr)!r}" for attr in attrnames]
             return f"{self!s}:\n   [" + ",\n    ".join(rep) + "]"
-        else:
-            return str(self)
+        return str(self)
 
 
 class NotLoggedAttributeSet(AttributeSet):
-    """Attribut set without automatic logging."""
+    """Attribute set without automatic logging."""
 
     def _g_log_add(self, name: str) -> None:
         pass

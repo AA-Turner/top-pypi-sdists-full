@@ -72,6 +72,8 @@ pub(crate) struct ModelContext {
     revision: u64,
     replacement_revision: u64,
     change: ContextChange,
+    /// Fields a newer build wrote on the context object, written back as they were (ADR 0044).
+    unknown: crate::core::wire::message::UnknownFields,
 }
 
 impl PartialEq for ModelContext {
@@ -102,6 +104,7 @@ impl ModelContext {
             messages,
             turn_input: None,
             waiting_context: 0,
+            unknown: Default::default(),
             revision: 0,
             replacement_revision: 0,
             change: if normalized {
@@ -115,6 +118,20 @@ impl ModelContext {
     /// Older checkpoints carry messages without a Turn group; restoring assigns them one.
     pub(crate) fn restored(messages: Vec<StoredMessage>) -> Self {
         Self::new(messages)
+    }
+
+    /// The fields a newer build wrote on the context object, as a checkpoint keeps them.
+    pub(crate) fn unknown_fields(&self) -> &crate::core::wire::message::UnknownFields {
+        &self.unknown
+    }
+
+    /// Sets the fields a newer build wrote on the context object, as a checkpoint restore does.
+    pub(crate) fn with_unknown_fields(
+        mut self,
+        unknown: crate::core::wire::message::UnknownFields,
+    ) -> Self {
+        self.unknown = unknown;
+        self
     }
 
     pub(crate) fn push(&mut self, mut message: StoredMessage) {
@@ -261,6 +278,7 @@ impl ModelContext {
         let replaced = &mut self.messages[input];
         replaced.message = Message::context(vec![ContentBlock::text(note)]);
         replaced.source = StoredMessageSource::Injection;
+        replaced.unknown.clear();
         self.turn_input = None;
         self.mark_replaced();
         true
@@ -526,7 +544,7 @@ impl ModelContext {
             .filter(|message| !message.is_generated_system())
             .take_while(|message| message.turn_index == turn_index)
             .find_map(|message| match &message.message {
-                Message::Assistant { content } => Some(content),
+                Message::Assistant { content, .. } => Some(content),
                 _ => None,
             })
             .map(|content| {
@@ -733,14 +751,16 @@ const REJECTED_IMAGE_NOTE: &str =
 fn omit_images(message: &mut StoredMessage) -> bool {
     let mut changed = false;
     for_each_block(&mut message.message, |block| {
-        let uri = match block {
-            ContentBlock::Image(_) => {
+        let uri = match block.block() {
+            rmcp::model::ContentBlock::Image(_) => {
                 ImageSource::of(block).map(|ImageSource::Uri(uri)| uri.to_string())
             }
-            ContentBlock::Resource(resource) => match embedded_image(&resource.resource) {
-                Some((uri, _, _)) => Some(uri.to_string()),
-                None => return,
-            },
+            rmcp::model::ContentBlock::Resource(resource) => {
+                match embedded_image(&resource.resource) {
+                    Some((uri, _, _)) => Some(uri.to_string()),
+                    None => return,
+                }
+            }
             _ => return,
         };
         *block = omitted_image_note(REJECTED_IMAGE_NOTE, uri.as_deref());
@@ -751,10 +771,10 @@ fn omit_images(message: &mut StoredMessage) -> bool {
 
 fn for_each_block(message: &mut Message, mut visit: impl FnMut(&mut ContentBlock)) {
     match message {
-        Message::System { content }
+        Message::System { content, .. }
         | Message::User { content, .. }
         | Message::Tool { content, .. } => content.iter_mut().for_each(visit),
-        Message::Assistant { content } => {
+        Message::Assistant { content, .. } => {
             for part in content {
                 if let AssistantPart::Content(block) = part {
                     visit(block);
@@ -771,9 +791,9 @@ fn normalized_image_block(block: &ContentBlock) -> Option<ContentBlock> {
     if is_source_image(block) {
         return None;
     }
-    let (data, uri) = match block {
-        ContentBlock::Image(image) => (image.data.as_str(), None),
-        ContentBlock::Resource(resource) => {
+    let (data, uri) = match block.block() {
+        rmcp::model::ContentBlock::Image(image) => (image.data.as_str(), None),
+        rmcp::model::ContentBlock::Resource(resource) => {
             let (uri, blob, _) = embedded_image(&resource.resource)?;
             (blob, Some(uri))
         }
@@ -783,12 +803,12 @@ fn normalized_image_block(block: &ContentBlock) -> Option<ContentBlock> {
         NormalizedImage::Unchanged => None,
         NormalizedImage::Replaced { data, mime_type } => {
             let mut normalized = block.clone();
-            match &mut normalized {
-                ContentBlock::Image(image) => {
+            match normalized.block_mut() {
+                rmcp::model::ContentBlock::Image(image) => {
                     image.data = data;
                     image.mime_type = mime_type.to_string();
                 }
-                ContentBlock::Resource(resource) => {
+                rmcp::model::ContentBlock::Resource(resource) => {
                     if let ResourceContents::BlobResourceContents {
                         blob,
                         mime_type: resource_mime_type,
@@ -883,7 +903,13 @@ mod tests {
     }
 
     fn note(key: &str) -> StoredMessage {
-        StoredMessage::instructions(InstructionsNote::Upsert { key: key.into() }, key.into())
+        StoredMessage::instructions(
+            InstructionsNote::Upsert {
+                key: key.into(),
+                unknown: Default::default(),
+            },
+            key.into(),
+        )
     }
 
     fn keys(context: &ModelContext) -> Vec<Option<&str>> {
@@ -940,5 +966,41 @@ mod tests {
 
         // Assert
         assert_eq!(keys(&context), [None, Some("first"), Some("second"), None]);
+    }
+
+    /// *Prepare*: A running turn whose input message carries unknown checkpoint fields.
+    /// *Do*: Replace the rejected turn input with a synthetic context note.
+    /// *Assert*: The replacement message starts with no unknown fields carried over from the
+    /// rejected input (ADR 0044 rule 7).
+    #[test]
+    fn replacing_a_rejected_turn_input_clears_unknown_fields() {
+        // Prepare
+        let mut context = ModelContext::new(vec![StoredMessage::generated_system(
+            Message::system_text("system"),
+        )]);
+        let mut input = StoredMessage::visible(Message::user_text("rejected input"));
+        input
+            .unknown
+            .insert("future_field".to_string(), serde_json::json!(1));
+        context
+            .extend_new_turn("turn-1", Vec::new(), Some(input))
+            .expect("the turn starts");
+
+        // Do
+        let replaced = context.replace_rejected_turn_input("input was rejected");
+
+        // Assert
+        assert!(replaced);
+        let stored = &context.messages()[1];
+        assert_eq!(stored.source, StoredMessageSource::Injection);
+        assert_eq!(
+            stored.message,
+            Message::context(vec![ContentBlock::text("input was rejected")])
+        );
+        assert!(
+            stored.unknown.is_empty(),
+            "synthetic replacement kept stale unknown fields: {:?}",
+            stored.unknown
+        );
     }
 }

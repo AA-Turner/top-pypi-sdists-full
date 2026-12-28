@@ -23,9 +23,16 @@ from typing import Any, Union
 
 from .literals import (
     ActorTokenContentTypeType,
+    AgentInsightStoreEnablementStatusType,
+    AgentInsightStoreEncryptionModeType,
+    AgentInsightStoreStatusType,
     AgentManagedRuntimeTypeType,
+    AgentRuntimeArchitectureType,
     AgentRuntimeEndpointStatusType,
+    AgentRuntimeQuarantineStatusType,
     AgentRuntimeStatusType,
+    AmazonPayEnvironmentTypeType,
+    AmazonPayRegionTypeType,
     ApiKeyCredentialLocationType,
     AuthorizerTypeType,
     BrowserEnterprisePolicyTypeType,
@@ -35,6 +42,7 @@ from .literals import (
     CapacityProviderStatusCodeType,
     CapacityProviderStatusType,
     CapacityReservationPreferenceType,
+    CircuitBreakerModeType,
     ClaimMatchOperatorTypeType,
     ClientAuthenticationMethodTypeType,
     ClusteringFrequencyType,
@@ -56,7 +64,9 @@ from .literals import (
     EvaluatorLevelType,
     EvaluatorStatusType,
     EvaluatorTypeType,
+    ExampleFieldType,
     ExtractionTypeType,
+    FallbackErrorType,
     FilterOperatorType,
     FindingTypeType,
     GatewayInterceptionPointType,
@@ -76,12 +86,14 @@ from .literals import (
     IncludedDataType,
     KeyTypeType,
     ListingModeType,
+    MatchOperatorType,
     MemoryStatusType,
     MemoryStrategyStatusType,
     MemoryStrategyTypeType,
     MemoryViewType,
     MetadataValueTypeType,
     MonitoringType,
+    NestedVirtualizationType,
     NetworkModeType,
     OAuthGrantTypeType,
     OnBehalfOfTokenExchangeGrantTypeTypeType,
@@ -96,18 +108,22 @@ from .literals import (
     PaymentCredentialProviderVendorTypeType,
     PaymentManagerStatusType,
     PaymentsAuthorizerTypeType,
+    PayPalEnvironmentTypeType,
     PeriodType,
     PolicyEngineStatusType,
     PolicyGenerationStatusType,
+    PolicyInformationProviderParameterTypeNameType,
     PolicyStatusType,
     PolicyValidationModeType,
     PrincipalMatchOperatorType,
+    PrivilegeModeType,
     ProviderType,
     RegistryAuthorizerTypeType,
     RegistryRecordCredentialProviderTypeType,
     RegistryRecordStatusType,
     RegistryStatusType,
     ResourceTypeType,
+    ResponseInterceptionModeType,
     RestApiMethodType,
     ResultDestinationType,
     SchemaTypeType,
@@ -116,6 +132,7 @@ from .literals import (
     SigningAlgorithmType,
     StaticQueryParameterConflictResolutionType,
     StatusType,
+    SvidSigningAlgorithmType,
     TargetProtocolTypeType,
     TargetStatusType,
     TargetTypeType,
@@ -136,6 +153,8 @@ __all__ = (
     "AddDatasetExamplesRequestTypeDef",
     "AddDatasetExamplesResponseTypeDef",
     "AgentCardDefinitionTypeDef",
+    "AgentInsightStoreEncryptionConfigurationTypeDef",
+    "AgentInsightStoreSummaryTypeDef",
     "AgentRuntimeArtifactOutputTypeDef",
     "AgentRuntimeArtifactTypeDef",
     "AgentRuntimeArtifactUnionTypeDef",
@@ -143,9 +162,12 @@ __all__ = (
     "AgentRuntimeTypeDef",
     "AgentRuntimeVersionSummaryTypeDef",
     "AgentSkillsDescriptorTypeDef",
+    "AllowedPortTypeDef",
     "AllowedWorkloadConfigurationOutputTypeDef",
     "AllowedWorkloadConfigurationTypeDef",
     "AllowedWorkloadConfigurationUnionTypeDef",
+    "AmazonPayConfigurationInputTypeDef",
+    "AmazonPayConfigurationOutputTypeDef",
     "ApiGatewayTargetConfigurationOutputTypeDef",
     "ApiGatewayTargetConfigurationTypeDef",
     "ApiGatewayToolConfigurationOutputTypeDef",
@@ -166,6 +188,7 @@ __all__ = (
     "AuthorizingClaimMatchValueTypeOutputTypeDef",
     "AuthorizingClaimMatchValueTypeTypeDef",
     "AuthorizingClaimMatchValueTypeUnionTypeDef",
+    "AwsBillingConnectorConfigurationTypeDef",
     "BatchPutGatewayRateLimitsRequestTypeDef",
     "BatchPutGatewayRateLimitsResponseTypeDef",
     "BatchPutLimitEntryTypeDef",
@@ -179,6 +202,7 @@ __all__ = (
     "BrowserSigningConfigInputTypeDef",
     "BrowserSigningConfigOutputTypeDef",
     "BrowserSummaryTypeDef",
+    "BuildLifecycleHooksTypeDef",
     "CapacityProviderConfigurationTypeDef",
     "CapacityProviderSummaryTypeDef",
     "CapacityProviderVolumeConfigurationTypeDef",
@@ -189,6 +213,7 @@ __all__ = (
     "CertificateConfigurationTypeDef",
     "CertificateLocationTypeDef",
     "CertificateTypeDef",
+    "CircuitBreakerConfigurationTypeDef",
     "ClaimMatchValueTypeOutputTypeDef",
     "ClaimMatchValueTypeTypeDef",
     "ClaimMatchValueTypeUnionTypeDef",
@@ -239,6 +264,8 @@ __all__ = (
     "ContainerConfigurationTypeDef",
     "ContentConfigurationTypeDef",
     "ContentTypeDef",
+    "CpuConfigurationTypeDef",
+    "CpuOptionsTypeDef",
     "CreateAgentRuntimeEndpointRequestTypeDef",
     "CreateAgentRuntimeEndpointResponseTypeDef",
     "CreateAgentRuntimeRequestTypeDef",
@@ -289,6 +316,7 @@ __all__ = (
     "CreatePaymentManagerResponseTypeDef",
     "CreatePolicyEngineRequestTypeDef",
     "CreatePolicyEngineResponseTypeDef",
+    "CreatePolicyInformationProviderConfigurationTypeDef",
     "CreatePolicyRequestTypeDef",
     "CreatePolicyResponseTypeDef",
     "CreateRegistryRecordRequestTypeDef",
@@ -386,6 +414,11 @@ __all__ = (
     "DerivedEvaluatorConfigOutputTypeDef",
     "DerivedEvaluatorConfigTypeDef",
     "DescriptorsTypeDef",
+    "DimensionRatingScaleOutputTypeDef",
+    "DimensionRatingScaleTypeDef",
+    "DomainOverrideOutputTypeDef",
+    "DomainOverrideTypeDef",
+    "DomainOverrideUnionTypeDef",
     "EbsVolumeConfigurationTypeDef",
     "Ec2ConfigurationOutputTypeDef",
     "Ec2ConfigurationTypeDef",
@@ -403,6 +436,8 @@ __all__ = (
     "EpisodicReflectionConfigurationInputTypeDef",
     "EpisodicReflectionConfigurationTypeDef",
     "EpisodicReflectionOverrideTypeDef",
+    "EvaluationDimensionOutputTypeDef",
+    "EvaluationDimensionTypeDef",
     "EvaluatorConfigOutputTypeDef",
     "EvaluatorConfigTypeDef",
     "EvaluatorConfigUnionTypeDef",
@@ -410,10 +445,22 @@ __all__ = (
     "EvaluatorModelConfigTypeDef",
     "EvaluatorReferenceTypeDef",
     "EvaluatorSummaryTypeDef",
+    "ExampleCountByFieldConditionTypeDef",
+    "ExampleCountByFieldTypeDef",
+    "ExampleFieldConditionTypeDef",
     "ExtractionConfigOutputTypeDef",
     "ExtractionConfigTypeDef",
     "ExtractionConfigUnionTypeDef",
     "ExtractionConfigurationTypeDef",
+    "FallbackOutputTypeDef",
+    "FallbackTargetOutputTypeDef",
+    "FallbackTargetTypeDef",
+    "FallbackTargetUnionTypeDef",
+    "FallbackTriggersOutputTypeDef",
+    "FallbackTriggersTypeDef",
+    "FallbackTriggersUnionTypeDef",
+    "FallbackTypeDef",
+    "FallbackUnionTypeDef",
     "FilesystemConfigurationTypeDef",
     "FilterTypeDef",
     "FilterValueTypeDef",
@@ -432,6 +479,8 @@ __all__ = (
     "GatewayRuleDetailTypeDef",
     "GatewaySummaryTypeDef",
     "GatewayTargetTypeDef",
+    "GetAgentInsightStoreRequestTypeDef",
+    "GetAgentInsightStoreResponseTypeDef",
     "GetAgentRuntimeEndpointRequestTypeDef",
     "GetAgentRuntimeEndpointResponseTypeDef",
     "GetAgentRuntimeRequestTypeDef",
@@ -562,6 +611,9 @@ __all__ = (
     "HarnessRemoteMcpConfigOutputTypeDef",
     "HarnessRemoteMcpConfigTypeDef",
     "HarnessRemoteMcpConfigUnionTypeDef",
+    "HarnessRemoteMcpOutboundAuthOutputTypeDef",
+    "HarnessRemoteMcpOutboundAuthTypeDef",
+    "HarnessRemoteMcpOutboundAuthUnionTypeDef",
     "HarnessSkillAwsSkillsSourceOutputTypeDef",
     "HarnessSkillAwsSkillsSourceTypeDef",
     "HarnessSkillAwsSkillsSourceUnionTypeDef",
@@ -590,6 +642,7 @@ __all__ = (
     "HttpConnectorSourceTypeDef",
     "HttpConnectorTargetConfigurationOutputTypeDef",
     "HttpConnectorTargetConfigurationTypeDef",
+    "HttpPostLifecycleHookActionTypeDef",
     "HttpTargetConfigurationOutputTypeDef",
     "HttpTargetConfigurationTypeDef",
     "IamCredentialProviderTypeDef",
@@ -635,11 +688,17 @@ __all__ = (
     "LaunchTemplateSourceTypeDef",
     "LicenseSpecificationTypeDef",
     "LifecycleConfigurationTypeDef",
+    "LifecycleHookActionTypeDef",
+    "LifecycleHookTypeDef",
     "LimitEntryOutputTypeDef",
     "LimitEntryTypeDef",
     "LimitEntryUnionTypeDef",
     "LinkedinOauth2ProviderConfigInputTypeDef",
     "LinkedinOauth2ProviderConfigOutputTypeDef",
+    "LinuxOperatingSystemConfigurationTypeDef",
+    "ListAgentInsightStoresRequestPaginateTypeDef",
+    "ListAgentInsightStoresRequestTypeDef",
+    "ListAgentInsightStoresResponseTypeDef",
     "ListAgentRuntimeEndpointsRequestPaginateTypeDef",
     "ListAgentRuntimeEndpointsRequestTypeDef",
     "ListAgentRuntimeEndpointsResponseTypeDef",
@@ -676,12 +735,15 @@ __all__ = (
     "ListConsentPortalsRequestPaginateTypeDef",
     "ListConsentPortalsRequestTypeDef",
     "ListConsentPortalsResponseTypeDef",
+    "ListDatasetExamplesFilterTypeDef",
     "ListDatasetExamplesRequestPaginateTypeDef",
     "ListDatasetExamplesRequestTypeDef",
     "ListDatasetExamplesResponseTypeDef",
+    "ListDatasetVersionsFilterTypeDef",
     "ListDatasetVersionsRequestPaginateTypeDef",
     "ListDatasetVersionsRequestTypeDef",
     "ListDatasetVersionsResponseTypeDef",
+    "ListDatasetsFilterTypeDef",
     "ListDatasetsRequestPaginateTypeDef",
     "ListDatasetsRequestTypeDef",
     "ListDatasetsResponseTypeDef",
@@ -735,6 +797,7 @@ __all__ = (
     "ListPolicyEngineSummariesResponseTypeDef",
     "ListPolicyEnginesRequestPaginateTypeDef",
     "ListPolicyEnginesRequestTypeDef",
+    "ListPolicyEnginesResponsePaginatorTypeDef",
     "ListPolicyEnginesResponseTypeDef",
     "ListPolicyGenerationAssetsRequestPaginateTypeDef",
     "ListPolicyGenerationAssetsRequestTypeDef",
@@ -770,6 +833,10 @@ __all__ = (
     "ManagedVpcResourceOutputTypeDef",
     "ManagedVpcResourceTypeDef",
     "ManagedVpcResourceUnionTypeDef",
+    "MatchModelEntryTypeDef",
+    "MatchModelsOutputTypeDef",
+    "MatchModelsTypeDef",
+    "MatchModelsUnionTypeDef",
     "MatchPathsOutputTypeDef",
     "MatchPathsTypeDef",
     "MatchPathsUnionTypeDef",
@@ -835,15 +902,19 @@ __all__ = (
     "Oauth2DiscoveryUnionTypeDef",
     "Oauth2ProviderConfigInputTypeDef",
     "Oauth2ProviderConfigOutputTypeDef",
+    "OnBehalfOfAuthenticationConfigTypeDef",
     "OnBehalfOfTokenExchangeConfigTypeOutputTypeDef",
     "OnBehalfOfTokenExchangeConfigTypeTypeDef",
     "OnBehalfOfTokenExchangeConfigTypeUnionTypeDef",
     "OnlineEvaluationConfigSummaryTypeDef",
     "OpenResponsesEvaluatorModelConfigTypeDef",
+    "OperatingSystemConfigurationTypeDef",
     "OutputConfigTypeDef",
     "PaginatorConfigTypeDef",
     "PassthroughTargetConfigurationOutputTypeDef",
     "PassthroughTargetConfigurationTypeDef",
+    "PayPalConfigurationInputTypeDef",
+    "PayPalConfigurationOutputTypeDef",
     "PaymentConnectorSummaryTypeDef",
     "PaymentCredentialProviderConfigurationTypeDef",
     "PaymentCredentialProviderItemTypeDef",
@@ -852,15 +923,29 @@ __all__ = (
     "PaymentProviderConfigurationOutputTypeDef",
     "PermissionsConfigurationTypeDef",
     "PolicyDefinitionTypeDef",
+    "PolicyEnginePaginatorTypeDef",
     "PolicyEngineSummaryTypeDef",
     "PolicyEngineTypeDef",
     "PolicyGenerationAssetTypeDef",
     "PolicyGenerationDetailsTypeDef",
     "PolicyGenerationSummaryTypeDef",
     "PolicyGenerationTypeDef",
+    "PolicyInformationProviderApiKeyCredentialProviderTypeDef",
+    "PolicyInformationProviderCapabilityPaginatorTypeDef",
+    "PolicyInformationProviderCapabilityTypeDef",
+    "PolicyInformationProviderConfigurationPaginatorTypeDef",
+    "PolicyInformationProviderConfigurationTypeDef",
+    "PolicyInformationProviderCredentialProviderOutputTypeDef",
+    "PolicyInformationProviderCredentialProviderTypeDef",
+    "PolicyInformationProviderCredentialProviderUnionTypeDef",
+    "PolicyInformationProviderMethodPaginatorTypeDef",
+    "PolicyInformationProviderMethodTypeDef",
+    "PolicyInformationProviderParameterTypePaginatorTypeDef",
+    "PolicyInformationProviderParameterTypeTypeDef",
     "PolicyStatementTypeDef",
     "PolicySummaryTypeDef",
     "PolicyTypeDef",
+    "PortRangeTypeDef",
     "PrivateEndpointOutputTypeDef",
     "PrivateEndpointOverrideOutputTypeDef",
     "PrivateEndpointOverrideTypeDef",
@@ -897,9 +982,13 @@ __all__ = (
     "RequestHeaderConfigurationOutputTypeDef",
     "RequestHeaderConfigurationTypeDef",
     "RequestHeaderConfigurationUnionTypeDef",
+    "ResetTokenVaultKeyMaterialRequestTypeDef",
+    "ResetTokenVaultKeyMaterialResponseTypeDef",
+    "ResourceConfigurationTypeDef",
     "ResourceLocationTypeDef",
     "ResourceTypeDef",
     "ResponseMetadataTypeDef",
+    "ResponseStreamingConfigurationTypeDef",
     "RootVolumeConfigurationTypeDef",
     "RotatePaymentConnectorCredentialsRequestTypeDef",
     "RotatePaymentConnectorCredentialsResponseTypeDef",
@@ -909,8 +998,10 @@ __all__ = (
     "RuleOutputTypeDef",
     "RuleTypeDef",
     "RuleUnionTypeDef",
+    "RuntimeHooksConfigurationTypeDef",
     "RuntimeMetadataConfigurationTypeDef",
     "RuntimeTargetConfigurationTypeDef",
+    "S3BucketMountConfigurationTypeDef",
     "S3CertificateConfigurationTypeDef",
     "S3ConfigurationTypeDef",
     "S3FilesAccessPointConfigurationTypeDef",
@@ -948,7 +1039,9 @@ __all__ = (
     "StartPolicyGenerationRequestTypeDef",
     "StartPolicyGenerationResponseTypeDef",
     "StaticOverrideTypeDef",
+    "StaticRouteOutputTypeDef",
     "StaticRouteTypeDef",
+    "StaticRouteUnionTypeDef",
     "StickinessConfigurationOutputTypeDef",
     "StickinessConfigurationTypeDef",
     "StrategyConfigurationTypeDef",
@@ -964,6 +1057,8 @@ __all__ = (
     "StringValidationOutputTypeDef",
     "StringValidationTypeDef",
     "StringValidationUnionTypeDef",
+    "StripeConfigurationInputTypeDef",
+    "StripeConfigurationOutputTypeDef",
     "StripePrivyConfigurationInputTypeDef",
     "StripePrivyConfigurationOutputTypeDef",
     "SubmitRegistryRecordForApprovalRequestTypeDef",
@@ -972,6 +1067,9 @@ __all__ = (
     "SummaryMemoryStrategyInputTypeDef",
     "SummaryOverrideConfigurationInputTypeDef",
     "SummaryOverrideConsolidationConfigurationInputTypeDef",
+    "SvidCredentialProviderOutputTypeDef",
+    "SvidCredentialProviderTypeDef",
+    "SvidCredentialProviderUnionTypeDef",
     "SynchronizationConfigurationOutputTypeDef",
     "SynchronizationConfigurationTypeDef",
     "SynchronizationConfigurationUnionTypeDef",
@@ -1005,6 +1103,8 @@ __all__ = (
     "TriggerConditionInputTypeDef",
     "TriggerConditionTypeDef",
     "UntagResourceRequestTypeDef",
+    "UpdateAgentInsightStoreRequestTypeDef",
+    "UpdateAgentInsightStoreResponseTypeDef",
     "UpdateAgentRuntimeEndpointRequestTypeDef",
     "UpdateAgentRuntimeEndpointResponseTypeDef",
     "UpdateAgentRuntimeRequestTypeDef",
@@ -1049,6 +1149,7 @@ __all__ = (
     "UpdatePaymentManagerResponseTypeDef",
     "UpdatePolicyEngineRequestTypeDef",
     "UpdatePolicyEngineResponseTypeDef",
+    "UpdatePolicyInformationProviderConfigurationTypeDef",
     "UpdatePolicyRequestTypeDef",
     "UpdatePolicyResponseTypeDef",
     "UpdateRegistryRecordRequestTypeDef",
@@ -1072,6 +1173,8 @@ __all__ = (
     "UpdatedHarnessMemoryConfigurationTypeDef",
     "UpdatedMcpDescriptorFieldsTypeDef",
     "UpdatedMcpDescriptorTypeDef",
+    "UpdatedPolicyInformationProviderConfigurationTypeDef",
+    "UpdatedPolicyInformationProviderUrlTypeDef",
     "UpdatedServerDefinitionTypeDef",
     "UpdatedSkillDefinitionTypeDef",
     "UpdatedSkillMdDefinitionTypeDef",
@@ -1122,6 +1225,11 @@ class ResponseMetadataTypeDef(TypedDict):
     HostId: NotRequired[str]
 
 
+class AgentInsightStoreEncryptionConfigurationTypeDef(TypedDict):
+    mode: AgentInsightStoreEncryptionModeType
+    kmsKeyArn: NotRequired[str]
+
+
 class ContainerConfigurationTypeDef(TypedDict):
     containerUri: str
 
@@ -1168,8 +1276,26 @@ class SkillMdDefinitionTypeDef(TypedDict):
     inlineContent: NotRequired[str]
 
 
+PortRangeTypeDef = TypedDict(
+    "PortRangeTypeDef",
+    {
+        "from": int,
+        "to": int,
+    },
+)
+
+
 class HostingEnvironmentTypeDef(TypedDict):
     arn: str
+
+
+class SecretReferenceTypeDef(TypedDict):
+    secretId: str
+    jsonKey: str
+
+
+class SecretTypeDef(TypedDict):
+    secretArn: str
 
 
 class ApiGatewayToolFilterOutputTypeDef(TypedDict):
@@ -1212,11 +1338,6 @@ class ApprovalConfigurationTypeDef(TypedDict):
     autoApproval: NotRequired[bool]
 
 
-class SecretReferenceTypeDef(TypedDict):
-    secretId: str
-    jsonKey: str
-
-
 class OAuth2AuthorizationDataTypeDef(TypedDict):
     authorizationUrl: str
     userId: NotRequired[str]
@@ -1225,6 +1346,10 @@ class OAuth2AuthorizationDataTypeDef(TypedDict):
 class ClaimMatchValueTypeOutputTypeDef(TypedDict):
     matchValueString: NotRequired[str]
     matchValueStringList: NotRequired[list[str]]
+
+
+class AwsBillingConnectorConfigurationTypeDef(TypedDict):
+    iamRoleArn: str
 
 
 class InferenceConfigurationOutputTypeDef(TypedDict):
@@ -1284,10 +1409,6 @@ class BrowserSummaryTypeDef(TypedDict):
     lastUpdatedAt: NotRequired[datetime]
 
 
-class CapacityProviderConfigurationTypeDef(TypedDict):
-    capacityProviderArn: str
-
-
 class CapacityProviderSummaryTypeDef(TypedDict):
     capacityProviderId: str
     capacityProviderArn: str
@@ -1326,6 +1447,10 @@ class SecretsManagerCertificateConfigurationTypeDef(TypedDict):
 
 class SecretsManagerLocationTypeDef(TypedDict):
     secretArn: str
+
+
+class CircuitBreakerConfigurationTypeDef(TypedDict):
+    mode: NotRequired[CircuitBreakerModeType]
 
 
 class ClaimMatchValueTypeTypeDef(TypedDict):
@@ -1378,10 +1503,6 @@ class S3LocationTypeDef(TypedDict):
     bucket: str
     prefix: str
     versionId: NotRequired[str]
-
-
-class SecretTypeDef(TypedDict):
-    secretArn: str
 
 
 class CoinbaseCdpRotationTargetsTypeDef(TypedDict):
@@ -1461,6 +1582,14 @@ class ContentTypeDef(TypedDict):
     rawText: NotRequired[str]
 
 
+class CpuConfigurationTypeDef(TypedDict):
+    architecture: AgentRuntimeArchitectureType
+
+
+class CpuOptionsTypeDef(TypedDict):
+    nestedVirtualization: NotRequired[NestedVirtualizationType]
+
+
 class CreateAgentRuntimeEndpointRequestTypeDef(TypedDict):
     agentRuntimeId: str
     name: str
@@ -1477,6 +1606,12 @@ class LifecycleConfigurationTypeDef(TypedDict):
 
 class ProtocolConfigurationTypeDef(TypedDict):
     serverProtocol: ServerProtocolType
+    port: NotRequired[int]
+    path: NotRequired[str]
+
+
+class ResourceConfigurationTypeDef(TypedDict):
+    minimumMemoryInMiB: int
 
 
 class WorkloadIdentityDetailsTypeDef(TypedDict):
@@ -1507,6 +1642,11 @@ class CreateDatasetVersionRequestTypeDef(TypedDict):
 class GatewayPolicyEngineConfigurationTypeDef(TypedDict):
     arn: str
     mode: GatewayPolicyEngineModeType
+
+
+class DomainOverrideOutputTypeDef(TypedDict):
+    defaultDomain: str
+    alternateDomains: NotRequired[list[str]]
 
 
 class WafConfigurationTypeDef(TypedDict):
@@ -1573,14 +1713,6 @@ class InsightTypeDef(TypedDict):
     insightId: str
 
 
-class CreatePolicyEngineRequestTypeDef(TypedDict):
-    name: str
-    description: NotRequired[str]
-    clientToken: NotRequired[str]
-    encryptionKeyArn: NotRequired[str]
-    tags: NotRequired[Mapping[str, str]]
-
-
 class CreateWorkloadIdentityRequestTypeDef(TypedDict):
     name: str
     allowedResourceOauth2ReturnUrls: NotRequired[Sequence[str]]
@@ -1598,6 +1730,11 @@ class OAuthCredentialProviderOutputTypeDef(TypedDict):
     customParameters: NotRequired[dict[str, str]]
     grantType: NotRequired[OAuthGrantTypeType]
     defaultReturnUrl: NotRequired[str]
+
+
+class SvidCredentialProviderOutputTypeDef(TypedDict):
+    audiences: NotRequired[list[str]]
+    signingAlgorithm: NotRequired[SvidSigningAlgorithmType]
 
 
 class PaymentCredentialProviderConfigurationTypeDef(TypedDict):
@@ -1695,23 +1832,14 @@ class S3SourceTypeDef(TypedDict):
     s3Uri: str
 
 
-class DatasetSummaryTypeDef(TypedDict):
-    datasetArn: str
-    datasetId: str
-    datasetName: str
-    status: DatasetStatusType
-    schemaType: DatasetSchemaTypeType
-    exampleCount: int
-    createdAt: datetime
-    updatedAt: datetime
-    description: NotRequired[str]
-    draftStatus: NotRequired[DraftStatusType]
-
-
-class DatasetVersionSummaryTypeDef(TypedDict):
-    datasetVersion: str
-    exampleCount: int
-    createdAt: datetime
+ExampleCountByFieldTypeDef = TypedDict(
+    "ExampleCountByFieldTypeDef",
+    {
+        "turns": int,
+        "input": int,
+        "actorProfile": int,
+    },
+)
 
 
 class DeleteAgentRuntimeEndpointRequestTypeDef(TypedDict):
@@ -1862,6 +1990,17 @@ class DeleteWorkloadIdentityRequestTypeDef(TypedDict):
     name: str
 
 
+class NumericalScaleDefinitionTypeDef(TypedDict):
+    definition: str
+    value: float
+    label: str
+
+
+class DomainOverrideTypeDef(TypedDict):
+    defaultDomain: str
+    alternateDomains: NotRequired[Sequence[str]]
+
+
 class EbsVolumeConfigurationTypeDef(TypedDict):
     name: str
     sizeGiB: int
@@ -1935,6 +2074,38 @@ class EvaluatorSummaryTypeDef(TypedDict):
     kmsKeyArn: NotRequired[str]
 
 
+ExampleCountByFieldConditionTypeDef = TypedDict(
+    "ExampleCountByFieldConditionTypeDef",
+    {
+        "anyOf": NotRequired[Sequence[ExampleFieldType]],
+        "min": NotRequired[int],
+        "max": NotRequired[int],
+    },
+)
+
+
+class ExampleFieldConditionTypeDef(TypedDict):
+    anyOf: NotRequired[Sequence[ExampleFieldType]]
+
+
+class FallbackTriggersOutputTypeDef(TypedDict):
+    statusCodes: NotRequired[list[str]]
+    errors: NotRequired[list[FallbackErrorType]]
+
+
+class FallbackTriggersTypeDef(TypedDict):
+    statusCodes: NotRequired[Sequence[str]]
+    errors: NotRequired[Sequence[FallbackErrorType]]
+
+
+class S3BucketMountConfigurationTypeDef(TypedDict):
+    bucket: str
+    mountPath: str
+    prefix: NotRequired[str]
+    s3BucketOwner: NotRequired[str]
+    s3BucketRegion: NotRequired[str]
+
+
 class S3FilesAccessPointConfigurationTypeDef(TypedDict):
     accessPointArn: str
     mountPath: str
@@ -1959,6 +2130,10 @@ FindingTypeDef = TypedDict(
 )
 
 
+class ResponseStreamingConfigurationTypeDef(TypedDict):
+    maxEventsPerInvocation: NotRequired[int]
+
+
 class GatewaySummaryTypeDef(TypedDict):
     gatewayId: str
     name: str
@@ -1968,6 +2143,11 @@ class GatewaySummaryTypeDef(TypedDict):
     authorizerType: AuthorizerTypeType
     description: NotRequired[str]
     protocolType: NotRequired[Literal["MCP"]]
+    workloadIdentityTemplateArn: NotRequired[str]
+
+
+class GetAgentInsightStoreRequestTypeDef(TypedDict):
+    agentInsightStoreId: str
 
 
 class GetAgentRuntimeEndpointRequestTypeDef(TypedDict):
@@ -2282,16 +2462,6 @@ class HarnessOpenAiModelConfigTypeDef(TypedDict):
     additionalParams: NotRequired[Mapping[str, Any]]
 
 
-class HarnessRemoteMcpConfigOutputTypeDef(TypedDict):
-    url: str
-    headers: NotRequired[dict[str, str]]
-
-
-class HarnessRemoteMcpConfigTypeDef(TypedDict):
-    url: str
-    headers: NotRequired[Mapping[str, str]]
-
-
 class HarnessSkillAwsSkillsSourceOutputTypeDef(TypedDict):
     paths: NotRequired[list[str]]
 
@@ -2342,6 +2512,11 @@ class HarnessVersionSummaryTypeDef(TypedDict):
 
 class HttpConnectorSourceTypeDef(TypedDict):
     connectorId: str
+
+
+class HttpPostLifecycleHookActionTypeDef(TypedDict):
+    path: str
+    port: NotRequired[int]
 
 
 IamPrincipalTypeDef = TypedDict(
@@ -2400,10 +2575,19 @@ class RateConfigTypeDef(TypedDict):
     period: PeriodType
 
 
+class LinuxOperatingSystemConfigurationTypeDef(TypedDict):
+    privilegeMode: NotRequired[PrivilegeModeType]
+
+
 class PaginatorConfigTypeDef(TypedDict):
     MaxItems: NotRequired[int]
     PageSize: NotRequired[int]
     StartingToken: NotRequired[str]
+
+
+class ListAgentInsightStoresRequestTypeDef(TypedDict):
+    nextToken: NotRequired[str]
+    maxResults: NotRequired[int]
 
 
 class ListAgentRuntimeEndpointsRequestTypeDef(TypedDict):
@@ -2479,24 +2663,6 @@ class ListConfigurationBundlesRequestTypeDef(TypedDict):
 class ListConsentPortalsRequestTypeDef(TypedDict):
     maxResults: NotRequired[int]
     nextToken: NotRequired[str]
-
-
-class ListDatasetExamplesRequestTypeDef(TypedDict):
-    datasetId: str
-    datasetVersion: NotRequired[str]
-    maxResults: NotRequired[int]
-    nextToken: NotRequired[str]
-
-
-class ListDatasetVersionsRequestTypeDef(TypedDict):
-    datasetId: str
-    nextToken: NotRequired[str]
-    maxResults: NotRequired[int]
-
-
-class ListDatasetsRequestTypeDef(TypedDict):
-    nextToken: NotRequired[str]
-    maxResults: NotRequired[int]
 
 
 class ListEvaluatorsRequestTypeDef(TypedDict):
@@ -2657,18 +2823,6 @@ class ListPolicyEnginesRequestTypeDef(TypedDict):
     maxResults: NotRequired[int]
 
 
-class PolicyEngineTypeDef(TypedDict):
-    policyEngineId: str
-    name: str
-    createdAt: datetime
-    updatedAt: datetime
-    policyEngineArn: str
-    status: PolicyEngineStatusType
-    statusReasons: list[str]
-    encryptionKeyArn: NotRequired[str]
-    description: NotRequired[str]
-
-
 class ListPolicyGenerationAssetsRequestTypeDef(TypedDict):
     policyGenerationId: str
     policyEngineId: str
@@ -2787,6 +2941,15 @@ class ManagedVpcResourceTypeDef(TypedDict):
     routingDomain: NotRequired[str]
 
 
+MatchModelEntryTypeDef = TypedDict(
+    "MatchModelEntryTypeDef",
+    {
+        "value": str,
+        "operator": NotRequired[MatchOperatorType],
+    },
+)
+
+
 class MatchPathsTypeDef(TypedDict):
     anyOf: Sequence[str]
 
@@ -2840,12 +3003,6 @@ class NumberValidationTypeDef(TypedDict):
     maxValue: NotRequired[float]
 
 
-class NumericalScaleDefinitionTypeDef(TypedDict):
-    definition: str
-    value: float
-    label: str
-
-
 class OAuthCredentialProviderTypeDef(TypedDict):
     providerArn: str
     scopes: Sequence[str]
@@ -2868,6 +3025,10 @@ class Oauth2AuthorizationServerMetadataTypeDef(TypedDict):
     tokenEndpoint: str
     responseTypes: NotRequired[Sequence[str]]
     tokenEndpointAuthMethods: NotRequired[Sequence[str]]
+
+
+class OnBehalfOfAuthenticationConfigTypeDef(TypedDict):
+    clientAuthenticationMethod: Literal["NO_CLIENT"]
 
 
 class TokenExchangeGrantTypeConfigTypeOutputTypeDef(TypedDict):
@@ -2898,6 +3059,24 @@ class PolicyGenerationDetailsTypeDef(TypedDict):
 
 class PolicyStatementTypeDef(TypedDict):
     statement: str
+
+
+class PolicyInformationProviderApiKeyCredentialProviderTypeDef(TypedDict):
+    arn: str
+
+
+class PolicyInformationProviderParameterTypePaginatorTypeDef(TypedDict):
+    parameterType: PolicyInformationProviderParameterTypeNameType
+    items: NotRequired[dict[str, Any]]
+    fields: NotRequired[dict[str, dict[str, Any]]]
+    required: NotRequired[list[str]]
+
+
+class PolicyInformationProviderParameterTypeTypeDef(TypedDict):
+    parameterType: PolicyInformationProviderParameterTypeNameType
+    items: NotRequired[dict[str, Any]]
+    fields: NotRequired[dict[str, dict[str, Any]]]
+    required: NotRequired[list[str]]
 
 
 class SelfManagedLatticeResourceTypeDef(TypedDict):
@@ -2933,8 +3112,8 @@ class RequestHeaderConfigurationTypeDef(TypedDict):
     requestHeaderAllowlist: NotRequired[Sequence[str]]
 
 
-class StaticRouteTypeDef(TypedDict):
-    targetName: str
+class ResetTokenVaultKeyMaterialRequestTypeDef(TypedDict):
+    tokenVaultId: str
 
 
 class SamplingConfigTypeDef(TypedDict):
@@ -2996,6 +3175,11 @@ class SubmitRegistryRecordForApprovalRequestTypeDef(TypedDict):
     recordId: str
 
 
+class SvidCredentialProviderTypeDef(TypedDict):
+    audiences: NotRequired[Sequence[str]]
+    signingAlgorithm: NotRequired[SvidSigningAlgorithmType]
+
+
 class SynchronizeGatewayTargetsRequestTypeDef(TypedDict):
     gatewayIdentifier: str
     targetIdList: Sequence[str]
@@ -3004,22 +3188,6 @@ class SynchronizeGatewayTargetsRequestTypeDef(TypedDict):
 class TagResourceRequestTypeDef(TypedDict):
     resourceArn: str
     tags: Mapping[str, str]
-
-
-class TargetTrafficSplitEntryOutputTypeDef(TypedDict):
-    name: str
-    weight: int
-    targetName: str
-    description: NotRequired[str]
-    metadata: NotRequired[dict[str, str]]
-
-
-class TargetTrafficSplitEntryTypeDef(TypedDict):
-    name: str
-    weight: int
-    targetName: str
-    description: NotRequired[str]
-    metadata: NotRequired[Mapping[str, str]]
 
 
 class TimeBasedTriggerInputTypeDef(TypedDict):
@@ -3078,6 +3246,10 @@ class UpdateHarnessEndpointRequestTypeDef(TypedDict):
     targetVersion: NotRequired[str]
     description: NotRequired[str]
     clientToken: NotRequired[str]
+
+
+class UpdatedPolicyInformationProviderUrlTypeDef(TypedDict):
+    optionalValue: NotRequired[str]
 
 
 class UpdatedSynchronizationTypeTypeDef(TypedDict):
@@ -3183,19 +3355,6 @@ class CreateEvaluatorResponseTypeDef(TypedDict):
     evaluatorId: str
     createdAt: datetime
     status: EvaluatorStatusType
-    ResponseMetadata: ResponseMetadataTypeDef
-
-
-class CreatePolicyEngineResponseTypeDef(TypedDict):
-    policyEngineId: str
-    name: str
-    createdAt: datetime
-    updatedAt: datetime
-    policyEngineArn: str
-    status: PolicyEngineStatusType
-    encryptionKeyArn: str
-    description: str
-    statusReasons: list[str]
     ResponseMetadata: ResponseMetadataTypeDef
 
 
@@ -3344,19 +3503,6 @@ class DeletePaymentManagerResponseTypeDef(TypedDict):
     ResponseMetadata: ResponseMetadataTypeDef
 
 
-class DeletePolicyEngineResponseTypeDef(TypedDict):
-    policyEngineId: str
-    name: str
-    createdAt: datetime
-    updatedAt: datetime
-    policyEngineArn: str
-    status: PolicyEngineStatusType
-    encryptionKeyArn: str
-    description: str
-    statusReasons: list[str]
-    ResponseMetadata: ResponseMetadataTypeDef
-
-
 class DeleteRegistryResponseTypeDef(TypedDict):
     status: RegistryStatusType
     ResponseMetadata: ResponseMetadataTypeDef
@@ -3376,6 +3522,7 @@ GetAgentRuntimeEndpointResponseTypeDef = TypedDict(
         "failureReason": str,
         "name": str,
         "id": str,
+        "quarantineStatus": AgentRuntimeQuarantineStatusType,
         "ResponseMetadata": ResponseMetadataTypeDef,
     },
 )
@@ -3392,39 +3539,6 @@ class GetBrowserProfileResponseTypeDef(TypedDict):
     lastSavedAt: datetime
     lastSavedBrowserSessionId: str
     lastSavedBrowserId: str
-    ResponseMetadata: ResponseMetadataTypeDef
-
-
-class GetDatasetResponseTypeDef(TypedDict):
-    datasetArn: str
-    datasetId: str
-    datasetVersion: str
-    datasetName: str
-    description: str
-    status: DatasetStatusType
-    draftStatus: DraftStatusType
-    failureReason: str
-    schemaType: DatasetSchemaTypeType
-    kmsKeyArn: str
-    exampleCount: int
-    downloadUrl: str
-    downloadUrlExpiresAt: datetime
-    createdAt: datetime
-    updatedAt: datetime
-    tags: dict[str, str]
-    ResponseMetadata: ResponseMetadataTypeDef
-
-
-class GetPolicyEngineResponseTypeDef(TypedDict):
-    policyEngineId: str
-    name: str
-    createdAt: datetime
-    updatedAt: datetime
-    policyEngineArn: str
-    status: PolicyEngineStatusType
-    encryptionKeyArn: str
-    description: str
-    statusReasons: list[str]
     ResponseMetadata: ResponseMetadataTypeDef
 
 
@@ -3501,6 +3615,16 @@ class SubmitRegistryRecordForApprovalResponseTypeDef(TypedDict):
     ResponseMetadata: ResponseMetadataTypeDef
 
 
+class UpdateAgentInsightStoreResponseTypeDef(TypedDict):
+    agentInsightStoreArn: str
+    agentInsightStoreId: str
+    status: AgentInsightStoreStatusType
+    enablementStatus: AgentInsightStoreEnablementStatusType
+    updatedAt: datetime
+    failureReason: str
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
 class UpdateAgentRuntimeEndpointResponseTypeDef(TypedDict):
     liveVersion: str
     targetVersion: str
@@ -3564,19 +3688,6 @@ class UpdateOnlineEvaluationConfigResponseTypeDef(TypedDict):
     ResponseMetadata: ResponseMetadataTypeDef
 
 
-class UpdatePolicyEngineResponseTypeDef(TypedDict):
-    policyEngineId: str
-    name: str
-    createdAt: datetime
-    updatedAt: datetime
-    policyEngineArn: str
-    status: PolicyEngineStatusType
-    encryptionKeyArn: str
-    description: str
-    statusReasons: list[str]
-    ResponseMetadata: ResponseMetadataTypeDef
-
-
 class UpdateRegistryRecordStatusResponseTypeDef(TypedDict):
     registryArn: str
     recordArn: str
@@ -3594,6 +3705,35 @@ class UpdateWorkloadIdentityResponseTypeDef(TypedDict):
     createdTime: datetime
     lastUpdatedTime: datetime
     ResponseMetadata: ResponseMetadataTypeDef
+
+
+class AgentInsightStoreSummaryTypeDef(TypedDict):
+    agentInsightStoreArn: str
+    agentInsightStoreId: str
+    status: AgentInsightStoreStatusType
+    enablementStatus: AgentInsightStoreEnablementStatusType
+    encryptionConfiguration: AgentInsightStoreEncryptionConfigurationTypeDef
+    createdAt: datetime
+    updatedAt: datetime
+
+
+class GetAgentInsightStoreResponseTypeDef(TypedDict):
+    agentInsightStoreArn: str
+    agentInsightStoreId: str
+    status: AgentInsightStoreStatusType
+    enablementStatus: AgentInsightStoreEnablementStatusType
+    encryptionConfiguration: AgentInsightStoreEncryptionConfigurationTypeDef
+    createdAt: datetime
+    updatedAt: datetime
+    failureReason: str
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class UpdateAgentInsightStoreRequestTypeDef(TypedDict):
+    agentInsightStoreId: str
+    clientToken: NotRequired[str]
+    enablementStatus: NotRequired[AgentInsightStoreEnablementStatusType]
+    encryptionConfiguration: NotRequired[AgentInsightStoreEncryptionConfigurationTypeDef]
 
 
 class HarnessEnvironmentArtifactTypeDef(TypedDict):
@@ -3637,6 +3777,11 @@ class UpdatedSkillMdDefinitionTypeDef(TypedDict):
     optionalValue: NotRequired[SkillMdDefinitionTypeDef]
 
 
+class AllowedPortTypeDef(TypedDict):
+    port: NotRequired[int]
+    portRange: NotRequired[PortRangeTypeDef]
+
+
 class AllowedWorkloadConfigurationOutputTypeDef(TypedDict):
     hostingEnvironments: NotRequired[list[HostingEnvironmentTypeDef]]
     workloadIdentities: NotRequired[list[str]]
@@ -3647,34 +3792,14 @@ class AllowedWorkloadConfigurationTypeDef(TypedDict):
     workloadIdentities: NotRequired[Sequence[str]]
 
 
-class ApiGatewayToolConfigurationOutputTypeDef(TypedDict):
-    toolFilters: list[ApiGatewayToolFilterOutputTypeDef]
-    toolOverrides: NotRequired[list[ApiGatewayToolOverrideTypeDef]]
-
-
-class ApiGatewayToolConfigurationTypeDef(TypedDict):
-    toolFilters: Sequence[ApiGatewayToolFilterTypeDef]
-    toolOverrides: NotRequired[Sequence[ApiGatewayToolOverrideTypeDef]]
-
-
-class ListApiKeyCredentialProvidersResponseTypeDef(TypedDict):
-    credentialProviders: list[ApiKeyCredentialProviderItemTypeDef]
-    ResponseMetadata: ResponseMetadataTypeDef
-    nextToken: NotRequired[str]
-
-
-class ApiSchemaConfigurationTypeDef(TypedDict):
-    s3: NotRequired[S3ConfigurationTypeDef]
-    inlinePayload: NotRequired[str]
-
-
-class McpToolSchemaConfigurationTypeDef(TypedDict):
-    s3: NotRequired[S3ConfigurationTypeDef]
-    inlinePayload: NotRequired[str]
-
-
-class UpdatedApprovalConfigurationTypeDef(TypedDict):
-    optionalValue: NotRequired[ApprovalConfigurationTypeDef]
+class AmazonPayConfigurationInputTypeDef(TypedDict):
+    merchantId: str
+    storeId: str
+    environment: AmazonPayEnvironmentTypeType
+    amazonPayRegion: AmazonPayRegionTypeType
+    authorizationToken: NotRequired[str]
+    authorizationTokenSource: NotRequired[SecretSourceTypeType]
+    authorizationTokenConfig: NotRequired[SecretReferenceTypeDef]
 
 
 class AtlassianOauth2ProviderConfigInputTypeDef(TypedDict):
@@ -3741,6 +3866,14 @@ class MicrosoftOauth2ProviderConfigInputTypeDef(TypedDict):
     tenantId: NotRequired[str]
 
 
+class PayPalConfigurationInputTypeDef(TypedDict):
+    clientId: str
+    environment: PayPalEnvironmentTypeType
+    clientSecret: NotRequired[str]
+    clientSecretSource: NotRequired[SecretSourceTypeType]
+    clientSecretConfig: NotRequired[SecretReferenceTypeDef]
+
+
 class SalesforceOauth2ProviderConfigInputTypeDef(TypedDict):
     clientId: str
     clientSecret: NotRequired[str]
@@ -3753,6 +3886,13 @@ class SlackOauth2ProviderConfigInputTypeDef(TypedDict):
     clientSecret: NotRequired[str]
     clientSecretConfig: NotRequired[SecretReferenceTypeDef]
     clientSecretSource: NotRequired[SecretSourceTypeType]
+
+
+class StripeConfigurationInputTypeDef(TypedDict):
+    restrictedKey: NotRequired[str]
+    restrictedKeySource: NotRequired[SecretSourceTypeType]
+    restrictedKeyConfig: NotRequired[SecretReferenceTypeDef]
+    publishableKey: NotRequired[str]
 
 
 class StripePrivyConfigurationInputTypeDef(TypedDict):
@@ -3771,6 +3911,114 @@ class UpdateApiKeyCredentialProviderRequestTypeDef(TypedDict):
     apiKey: NotRequired[str]
     apiKeySecretConfig: NotRequired[SecretReferenceTypeDef]
     apiKeySecretSource: NotRequired[SecretSourceTypeType]
+
+
+class AmazonPayConfigurationOutputTypeDef(TypedDict):
+    merchantId: str
+    storeId: str
+    authorizationTokenArn: SecretTypeDef
+    environment: AmazonPayEnvironmentTypeType
+    authorizationTokenJsonKey: NotRequired[str]
+    authorizationTokenSource: NotRequired[SecretSourceTypeType]
+    amazonPayRegion: NotRequired[AmazonPayRegionTypeType]
+
+
+class CoinbaseCdpConfigurationOutputTypeDef(TypedDict):
+    apiKeyId: str
+    apiKeySecretArn: SecretTypeDef
+    walletSecretArn: SecretTypeDef
+    apiKeySecretJsonKey: NotRequired[str]
+    apiKeySecretSource: NotRequired[SecretSourceTypeType]
+    walletSecretJsonKey: NotRequired[str]
+    walletSecretSource: NotRequired[SecretSourceTypeType]
+
+
+class CreateApiKeyCredentialProviderResponseTypeDef(TypedDict):
+    apiKeySecretArn: SecretTypeDef
+    apiKeySecretJsonKey: str
+    apiKeySecretSource: SecretSourceTypeType
+    name: str
+    credentialProviderArn: str
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class GetApiKeyCredentialProviderResponseTypeDef(TypedDict):
+    apiKeySecretArn: SecretTypeDef
+    apiKeySecretJsonKey: str
+    apiKeySecretSource: SecretSourceTypeType
+    name: str
+    credentialProviderArn: str
+    createdTime: datetime
+    lastUpdatedTime: datetime
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class PayPalConfigurationOutputTypeDef(TypedDict):
+    clientId: str
+    clientSecretArn: SecretTypeDef
+    environment: PayPalEnvironmentTypeType
+    clientSecretJsonKey: NotRequired[str]
+    clientSecretSource: NotRequired[SecretSourceTypeType]
+
+
+class StripeConfigurationOutputTypeDef(TypedDict):
+    restrictedKeyArn: SecretTypeDef
+    restrictedKeyJsonKey: NotRequired[str]
+    restrictedKeySource: NotRequired[SecretSourceTypeType]
+    connectedAccountId: NotRequired[str]
+    publishableKey: NotRequired[str]
+
+
+class StripePrivyConfigurationOutputTypeDef(TypedDict):
+    appId: str
+    appSecretArn: SecretTypeDef
+    authorizationPrivateKeyArn: SecretTypeDef
+    authorizationId: str
+    appSecretJsonKey: NotRequired[str]
+    appSecretSource: NotRequired[SecretSourceTypeType]
+    authorizationPrivateKeyJsonKey: NotRequired[str]
+    authorizationPrivateKeySource: NotRequired[SecretSourceTypeType]
+
+
+class UpdateApiKeyCredentialProviderResponseTypeDef(TypedDict):
+    apiKeySecretArn: SecretTypeDef
+    apiKeySecretJsonKey: str
+    apiKeySecretSource: SecretSourceTypeType
+    name: str
+    credentialProviderArn: str
+    createdTime: datetime
+    lastUpdatedTime: datetime
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class ApiGatewayToolConfigurationOutputTypeDef(TypedDict):
+    toolFilters: list[ApiGatewayToolFilterOutputTypeDef]
+    toolOverrides: NotRequired[list[ApiGatewayToolOverrideTypeDef]]
+
+
+class ApiGatewayToolConfigurationTypeDef(TypedDict):
+    toolFilters: Sequence[ApiGatewayToolFilterTypeDef]
+    toolOverrides: NotRequired[Sequence[ApiGatewayToolOverrideTypeDef]]
+
+
+class ListApiKeyCredentialProvidersResponseTypeDef(TypedDict):
+    credentialProviders: list[ApiKeyCredentialProviderItemTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    nextToken: NotRequired[str]
+
+
+class ApiSchemaConfigurationTypeDef(TypedDict):
+    s3: NotRequired[S3ConfigurationTypeDef]
+    inlinePayload: NotRequired[str]
+
+
+class McpToolSchemaConfigurationTypeDef(TypedDict):
+    s3: NotRequired[S3ConfigurationTypeDef]
+    inlinePayload: NotRequired[str]
+
+
+class UpdatedApprovalConfigurationTypeDef(TypedDict):
+    optionalValue: NotRequired[ApprovalConfigurationTypeDef]
 
 
 class AuthorizationDataTypeDef(TypedDict):
@@ -3897,58 +4145,6 @@ class ResourceLocationTypeDef(TypedDict):
     s3: NotRequired[S3LocationTypeDef]
 
 
-class CoinbaseCdpConfigurationOutputTypeDef(TypedDict):
-    apiKeyId: str
-    apiKeySecretArn: SecretTypeDef
-    walletSecretArn: SecretTypeDef
-    apiKeySecretJsonKey: NotRequired[str]
-    apiKeySecretSource: NotRequired[SecretSourceTypeType]
-    walletSecretJsonKey: NotRequired[str]
-    walletSecretSource: NotRequired[SecretSourceTypeType]
-
-
-class CreateApiKeyCredentialProviderResponseTypeDef(TypedDict):
-    apiKeySecretArn: SecretTypeDef
-    apiKeySecretJsonKey: str
-    apiKeySecretSource: SecretSourceTypeType
-    name: str
-    credentialProviderArn: str
-    ResponseMetadata: ResponseMetadataTypeDef
-
-
-class GetApiKeyCredentialProviderResponseTypeDef(TypedDict):
-    apiKeySecretArn: SecretTypeDef
-    apiKeySecretJsonKey: str
-    apiKeySecretSource: SecretSourceTypeType
-    name: str
-    credentialProviderArn: str
-    createdTime: datetime
-    lastUpdatedTime: datetime
-    ResponseMetadata: ResponseMetadataTypeDef
-
-
-class StripePrivyConfigurationOutputTypeDef(TypedDict):
-    appId: str
-    appSecretArn: SecretTypeDef
-    authorizationPrivateKeyArn: SecretTypeDef
-    authorizationId: str
-    appSecretJsonKey: NotRequired[str]
-    appSecretSource: NotRequired[SecretSourceTypeType]
-    authorizationPrivateKeyJsonKey: NotRequired[str]
-    authorizationPrivateKeySource: NotRequired[SecretSourceTypeType]
-
-
-class UpdateApiKeyCredentialProviderResponseTypeDef(TypedDict):
-    apiKeySecretArn: SecretTypeDef
-    apiKeySecretJsonKey: str
-    apiKeySecretSource: SecretSourceTypeType
-    name: str
-    credentialProviderArn: str
-    createdTime: datetime
-    lastUpdatedTime: datetime
-    ResponseMetadata: ResponseMetadataTypeDef
-
-
 class CredentialRotationConfigTypeDef(TypedDict):
     coinbaseCDP: NotRequired[CoinbaseCdpRotationTargetsTypeDef]
 
@@ -4072,6 +4268,7 @@ class KinesisResourceTypeDef(TypedDict):
 class CreateAgentRuntimeResponseTypeDef(TypedDict):
     agentRuntimeArn: str
     workloadIdentityDetails: WorkloadIdentityDetailsTypeDef
+    workloadIdentityTemplateArn: str
     agentRuntimeId: str
     agentRuntimeVersion: str
     createdAt: datetime
@@ -4083,6 +4280,7 @@ class UpdateAgentRuntimeResponseTypeDef(TypedDict):
     agentRuntimeArn: str
     agentRuntimeId: str
     workloadIdentityDetails: WorkloadIdentityDetailsTypeDef
+    workloadIdentityTemplateArn: str
     agentRuntimeVersion: str
     createdAt: datetime
     lastUpdatedAt: datetime
@@ -4150,10 +4348,14 @@ class OnlineEvaluationConfigSummaryTypeDef(TypedDict):
     clusteringConfig: NotRequired[ClusteringConfigOutputTypeDef]
 
 
-class CredentialProviderOutputTypeDef(TypedDict):
-    oauthCredentialProvider: NotRequired[OAuthCredentialProviderOutputTypeDef]
-    apiKeyCredentialProvider: NotRequired[ApiKeyCredentialProviderTypeDef]
-    iamCredentialProvider: NotRequired[IamCredentialProviderTypeDef]
+class HarnessRemoteMcpOutboundAuthOutputTypeDef(TypedDict):
+    awsIam: NotRequired[IamCredentialProviderTypeDef]
+    none: NotRequired[dict[str, Any]]
+
+
+class HarnessRemoteMcpOutboundAuthTypeDef(TypedDict):
+    awsIam: NotRequired[IamCredentialProviderTypeDef]
+    none: NotRequired[Mapping[str, Any]]
 
 
 class HarnessGatewayOutboundAuthOutputTypeDef(TypedDict):
@@ -4162,9 +4364,20 @@ class HarnessGatewayOutboundAuthOutputTypeDef(TypedDict):
     oauth: NotRequired[OAuthCredentialProviderOutputTypeDef]
 
 
+class CredentialProviderOutputTypeDef(TypedDict):
+    oauthCredentialProvider: NotRequired[OAuthCredentialProviderOutputTypeDef]
+    apiKeyCredentialProvider: NotRequired[ApiKeyCredentialProviderTypeDef]
+    iamCredentialProvider: NotRequired[IamCredentialProviderTypeDef]
+    svidCredentialProvider: NotRequired[SvidCredentialProviderOutputTypeDef]
+
+
 class CredentialsProviderConfigurationTypeDef(TypedDict):
     coinbaseCDP: NotRequired[PaymentCredentialProviderConfigurationTypeDef]
     stripePrivy: NotRequired[PaymentCredentialProviderConfigurationTypeDef]
+    stripe: NotRequired[PaymentCredentialProviderConfigurationTypeDef]
+    payPal: NotRequired[PaymentCredentialProviderConfigurationTypeDef]
+    amazonPay: NotRequired[PaymentCredentialProviderConfigurationTypeDef]
+    awsBilling: NotRequired[AwsBillingConnectorConfigurationTypeDef]
 
 
 class SummaryOverrideConfigurationInputTypeDef(TypedDict):
@@ -4232,16 +4445,59 @@ class DataSourceTypeTypeDef(TypedDict):
     s3Source: NotRequired[S3SourceTypeDef]
 
 
-class ListDatasetsResponseTypeDef(TypedDict):
-    datasets: list[DatasetSummaryTypeDef]
-    ResponseMetadata: ResponseMetadataTypeDef
-    nextToken: NotRequired[str]
+class DatasetSummaryTypeDef(TypedDict):
+    datasetArn: str
+    datasetId: str
+    datasetName: str
+    status: DatasetStatusType
+    exampleCount: int
+    createdAt: datetime
+    updatedAt: datetime
+    description: NotRequired[str]
+    draftStatus: NotRequired[DraftStatusType]
+    schemaType: NotRequired[DatasetSchemaTypeType]
+    exampleCountByField: NotRequired[ExampleCountByFieldTypeDef]
 
 
-class ListDatasetVersionsResponseTypeDef(TypedDict):
-    versions: list[DatasetVersionSummaryTypeDef]
+class DatasetVersionSummaryTypeDef(TypedDict):
+    datasetVersion: str
+    exampleCount: int
+    createdAt: datetime
+    exampleCountByField: NotRequired[ExampleCountByFieldTypeDef]
+
+
+class GetDatasetResponseTypeDef(TypedDict):
+    datasetArn: str
+    datasetId: str
+    datasetVersion: str
+    datasetName: str
+    description: str
+    status: DatasetStatusType
+    draftStatus: DraftStatusType
+    failureReason: str
+    schemaType: DatasetSchemaTypeType
+    kmsKeyArn: str
+    exampleCount: int
+    exampleCountByField: ExampleCountByFieldTypeDef
+    downloadUrl: str
+    downloadUrlExpiresAt: datetime
+    createdAt: datetime
+    updatedAt: datetime
+    tags: dict[str, str]
     ResponseMetadata: ResponseMetadataTypeDef
-    nextToken: NotRequired[str]
+
+
+class DimensionRatingScaleOutputTypeDef(TypedDict):
+    numerical: NotRequired[list[NumericalScaleDefinitionTypeDef]]
+    categorical: NotRequired[list[CategoricalScaleDefinitionTypeDef]]
+
+
+class DimensionRatingScaleTypeDef(TypedDict):
+    numerical: NotRequired[Sequence[NumericalScaleDefinitionTypeDef]]
+    categorical: NotRequired[Sequence[CategoricalScaleDefinitionTypeDef]]
+
+
+DomainOverrideUnionTypeDef = Union[DomainOverrideTypeDef, DomainOverrideOutputTypeDef]
 
 
 class VolumeConfigurationTypeDef(TypedDict):
@@ -4260,11 +4516,35 @@ class ListEvaluatorsResponseTypeDef(TypedDict):
     nextToken: NotRequired[str]
 
 
+class ListDatasetVersionsFilterTypeDef(TypedDict):
+    exampleCountByField: NotRequired[Sequence[ExampleCountByFieldConditionTypeDef]]
+
+
+class ListDatasetsFilterTypeDef(TypedDict):
+    exampleCountByField: NotRequired[Sequence[ExampleCountByFieldConditionTypeDef]]
+
+
+class ListDatasetExamplesFilterTypeDef(TypedDict):
+    generationIds: NotRequired[Sequence[str]]
+    exampleFields: NotRequired[Sequence[ExampleFieldConditionTypeDef]]
+
+
+class FallbackTargetOutputTypeDef(TypedDict):
+    targetName: str
+    model: NotRequired[str]
+    triggerOn: NotRequired[FallbackTriggersOutputTypeDef]
+    firstByteTimeoutMilliseconds: NotRequired[int]
+
+
+FallbackTriggersUnionTypeDef = Union[FallbackTriggersTypeDef, FallbackTriggersOutputTypeDef]
+
+
 class FilesystemConfigurationTypeDef(TypedDict):
     sessionStorage: NotRequired[SessionStorageConfigurationTypeDef]
     s3FilesAccessPoint: NotRequired[S3FilesAccessPointConfigurationTypeDef]
     efsAccessPoint: NotRequired[EfsAccessPointConfigurationTypeDef]
     capacityProviderVolume: NotRequired[CapacityProviderVolumeConfigurationTypeDef]
+    s3BucketMount: NotRequired[S3BucketMountConfigurationTypeDef]
 
 
 FilterTypeDef = TypedDict(
@@ -4398,6 +4678,13 @@ class GetTokenVaultResponseTypeDef(TypedDict):
     ResponseMetadata: ResponseMetadataTypeDef
 
 
+class ResetTokenVaultKeyMaterialResponseTypeDef(TypedDict):
+    tokenVaultId: str
+    kmsConfiguration: KmsConfigurationTypeDef
+    lastModifiedDate: datetime
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
 class SetTokenVaultCMKRequestTypeDef(TypedDict):
     kmsConfiguration: KmsConfigurationTypeDef
     tokenVaultId: NotRequired[str]
@@ -4454,9 +4741,6 @@ class HarnessModelConfigurationTypeDef(TypedDict):
     liteLlmModelConfig: NotRequired[HarnessLiteLlmModelConfigTypeDef]
 
 
-HarnessRemoteMcpConfigUnionTypeDef = Union[
-    HarnessRemoteMcpConfigTypeDef, HarnessRemoteMcpConfigOutputTypeDef
-]
 HarnessSkillAwsSkillsSourceUnionTypeDef = Union[
     HarnessSkillAwsSkillsSourceTypeDef, HarnessSkillAwsSkillsSourceOutputTypeDef
 ]
@@ -4493,6 +4777,10 @@ class HttpConnectorTargetConfigurationOutputTypeDef(TypedDict):
 class HttpConnectorTargetConfigurationTypeDef(TypedDict):
     source: HttpConnectorSourceTypeDef
     parameters: NotRequired[Mapping[str, str]]
+
+
+class LifecycleHookActionTypeDef(TypedDict):
+    httpPost: NotRequired[HttpPostLifecycleHookActionTypeDef]
 
 
 class MatchPrincipalEntryTypeDef(TypedDict):
@@ -4547,6 +4835,14 @@ class LimitEntryTypeDef(TypedDict):
     requests: NotRequired[Sequence[RateConfigTypeDef]]
     tokens: NotRequired[Sequence[RateConfigTypeDef]]
     connections: NotRequired[Sequence[RateConfigTypeDef]]
+
+
+class OperatingSystemConfigurationTypeDef(TypedDict):
+    linux: NotRequired[LinuxOperatingSystemConfigurationTypeDef]
+
+
+class ListAgentInsightStoresRequestPaginateTypeDef(TypedDict):
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
 
 
 class ListAgentRuntimeEndpointsRequestPaginateTypeDef(TypedDict):
@@ -4604,21 +4900,6 @@ class ListConfigurationBundlesRequestPaginateTypeDef(TypedDict):
 
 
 class ListConsentPortalsRequestPaginateTypeDef(TypedDict):
-    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
-
-
-class ListDatasetExamplesRequestPaginateTypeDef(TypedDict):
-    datasetId: str
-    datasetVersion: NotRequired[str]
-    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
-
-
-class ListDatasetVersionsRequestPaginateTypeDef(TypedDict):
-    datasetId: str
-    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
-
-
-class ListDatasetsRequestPaginateTypeDef(TypedDict):
     PaginationConfig: NotRequired[PaginatorConfigTypeDef]
 
 
@@ -4793,12 +5074,6 @@ class ListPolicyEngineSummariesResponseTypeDef(TypedDict):
     nextToken: NotRequired[str]
 
 
-class ListPolicyEnginesResponseTypeDef(TypedDict):
-    policyEngines: list[PolicyEngineTypeDef]
-    ResponseMetadata: ResponseMetadataTypeDef
-    nextToken: NotRequired[str]
-
-
 class ListPolicySummariesResponseTypeDef(TypedDict):
     policies: list[PolicySummaryTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
@@ -4842,6 +5117,16 @@ class MCPGatewayConfigurationTypeDef(TypedDict):
 
 
 ManagedVpcResourceUnionTypeDef = Union[ManagedVpcResourceTypeDef, ManagedVpcResourceOutputTypeDef]
+
+
+class MatchModelsOutputTypeDef(TypedDict):
+    anyOf: list[MatchModelEntryTypeDef]
+
+
+class MatchModelsTypeDef(TypedDict):
+    anyOf: Sequence[MatchModelEntryTypeDef]
+
+
 MatchPathsUnionTypeDef = Union[MatchPathsTypeDef, MatchPathsOutputTypeDef]
 
 
@@ -4875,18 +5160,6 @@ class NamespaceKeyEntryOutputTypeDef(TypedDict):
 NamespaceKeyValidationUnionTypeDef = Union[
     NamespaceKeyValidationTypeDef, NamespaceKeyValidationOutputTypeDef
 ]
-
-
-class RatingScaleOutputTypeDef(TypedDict):
-    numerical: NotRequired[list[NumericalScaleDefinitionTypeDef]]
-    categorical: NotRequired[list[CategoricalScaleDefinitionTypeDef]]
-
-
-class RatingScaleTypeDef(TypedDict):
-    numerical: NotRequired[Sequence[NumericalScaleDefinitionTypeDef]]
-    categorical: NotRequired[Sequence[CategoricalScaleDefinitionTypeDef]]
-
-
 OAuthCredentialProviderUnionTypeDef = Union[
     OAuthCredentialProviderTypeDef, OAuthCredentialProviderOutputTypeDef
 ]
@@ -4905,6 +5178,7 @@ Oauth2AuthorizationServerMetadataUnionTypeDef = Union[
 class OnBehalfOfTokenExchangeConfigTypeOutputTypeDef(TypedDict):
     grantType: OnBehalfOfTokenExchangeGrantTypeTypeType
     tokenExchangeGrantTypeConfig: NotRequired[TokenExchangeGrantTypeConfigTypeOutputTypeDef]
+    onBehalfOfAuthenticationConfig: NotRequired[OnBehalfOfAuthenticationConfigTypeDef]
 
 
 class OpenResponsesEvaluatorModelConfigTypeDef(TypedDict):
@@ -4919,6 +5193,28 @@ class PolicyDefinitionTypeDef(TypedDict):
     cedar: NotRequired[CedarPolicyTypeDef]
     policyGeneration: NotRequired[PolicyGenerationDetailsTypeDef]
     policy: NotRequired[PolicyStatementTypeDef]
+
+
+class PolicyInformationProviderCredentialProviderOutputTypeDef(TypedDict):
+    apiKey: NotRequired[PolicyInformationProviderApiKeyCredentialProviderTypeDef]
+    iam: NotRequired[dict[str, Any]]
+
+
+class PolicyInformationProviderCredentialProviderTypeDef(TypedDict):
+    apiKey: NotRequired[PolicyInformationProviderApiKeyCredentialProviderTypeDef]
+    iam: NotRequired[Mapping[str, Any]]
+
+
+class PolicyInformationProviderMethodPaginatorTypeDef(TypedDict):
+    inputType: PolicyInformationProviderParameterTypePaginatorTypeDef
+    argumentTypes: list[PolicyInformationProviderParameterTypePaginatorTypeDef]
+    outputType: PolicyInformationProviderParameterTypePaginatorTypeDef
+
+
+class PolicyInformationProviderMethodTypeDef(TypedDict):
+    inputType: PolicyInformationProviderParameterTypeTypeDef
+    argumentTypes: list[PolicyInformationProviderParameterTypeTypeDef]
+    outputType: PolicyInformationProviderParameterTypeTypeDef
 
 
 class PrivateEndpointOutputTypeDef(TypedDict):
@@ -4970,14 +5266,8 @@ class ValidationOutputTypeDef(TypedDict):
 
 
 StringValidationUnionTypeDef = Union[StringValidationTypeDef, StringValidationOutputTypeDef]
-
-
-class WeightedRouteOutputTypeDef(TypedDict):
-    trafficSplit: list[TargetTrafficSplitEntryOutputTypeDef]
-
-
-TargetTrafficSplitEntryUnionTypeDef = Union[
-    TargetTrafficSplitEntryTypeDef, TargetTrafficSplitEntryOutputTypeDef
+SvidCredentialProviderUnionTypeDef = Union[
+    SvidCredentialProviderTypeDef, SvidCredentialProviderOutputTypeDef
 ]
 
 
@@ -5004,13 +5294,14 @@ class UpdateCapacityProviderInputTypeDef(TypedDict):
     clientToken: NotRequired[str]
 
 
-class UpdatePolicyEngineRequestTypeDef(TypedDict):
-    policyEngineId: str
-    description: NotRequired[UpdatedDescriptionTypeDef]
-
-
 class UpdatedA2aDescriptorTypeDef(TypedDict):
     optionalValue: NotRequired[A2aDescriptorTypeDef]
+
+
+class ListAgentInsightStoresResponseTypeDef(TypedDict):
+    agentInsightStores: list[AgentInsightStoreSummaryTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    nextToken: NotRequired[str]
 
 
 class UpdatedHarnessEnvironmentArtifactTypeDef(TypedDict):
@@ -5025,6 +5316,22 @@ class UpdatedAgentSkillsDescriptorFieldsTypeDef(TypedDict):
 AllowedWorkloadConfigurationUnionTypeDef = Union[
     AllowedWorkloadConfigurationTypeDef, AllowedWorkloadConfigurationOutputTypeDef
 ]
+
+
+class PaymentProviderConfigurationInputTypeDef(TypedDict):
+    coinbaseCdpConfiguration: NotRequired[CoinbaseCdpConfigurationInputTypeDef]
+    stripePrivyConfiguration: NotRequired[StripePrivyConfigurationInputTypeDef]
+    stripeConfiguration: NotRequired[StripeConfigurationInputTypeDef]
+    payPalConfiguration: NotRequired[PayPalConfigurationInputTypeDef]
+    amazonPayConfiguration: NotRequired[AmazonPayConfigurationInputTypeDef]
+
+
+class PaymentProviderConfigurationOutputTypeDef(TypedDict):
+    coinbaseCdpConfiguration: NotRequired[CoinbaseCdpConfigurationOutputTypeDef]
+    stripePrivyConfiguration: NotRequired[StripePrivyConfigurationOutputTypeDef]
+    stripeConfiguration: NotRequired[StripeConfigurationOutputTypeDef]
+    payPalConfiguration: NotRequired[PayPalConfigurationOutputTypeDef]
+    amazonPayConfiguration: NotRequired[AmazonPayConfigurationOutputTypeDef]
 
 
 class ApiGatewayTargetConfigurationOutputTypeDef(TypedDict):
@@ -5048,11 +5355,6 @@ class McpServerTargetConfigurationTypeDef(TypedDict):
     mcpToolSchema: NotRequired[McpToolSchemaConfigurationTypeDef]
     listingMode: NotRequired[ListingModeType]
     resourcePriority: NotRequired[int]
-
-
-class PaymentProviderConfigurationInputTypeDef(TypedDict):
-    coinbaseCdpConfiguration: NotRequired[CoinbaseCdpConfigurationInputTypeDef]
-    stripePrivyConfiguration: NotRequired[StripePrivyConfigurationInputTypeDef]
 
 
 class TargetSummaryTypeDef(TypedDict):
@@ -5130,11 +5432,6 @@ BrowserEnterprisePolicyTypeDef = TypedDict(
         "type": NotRequired[BrowserEnterprisePolicyTypeType],
     },
 )
-
-
-class PaymentProviderConfigurationOutputTypeDef(TypedDict):
-    coinbaseCdpConfiguration: NotRequired[CoinbaseCdpConfigurationOutputTypeDef]
-    stripePrivyConfiguration: NotRequired[StripePrivyConfigurationOutputTypeDef]
 
 
 class RotatePaymentConnectorCredentialsRequestTypeDef(TypedDict):
@@ -5260,14 +5557,25 @@ class ListOnlineEvaluationConfigsResponseTypeDef(TypedDict):
     nextToken: NotRequired[str]
 
 
-class CredentialProviderConfigurationOutputTypeDef(TypedDict):
-    credentialProviderType: CredentialProviderTypeType
-    credentialProvider: NotRequired[CredentialProviderOutputTypeDef]
+class HarnessRemoteMcpConfigOutputTypeDef(TypedDict):
+    url: str
+    headers: NotRequired[dict[str, str]]
+    outboundAuth: NotRequired[HarnessRemoteMcpOutboundAuthOutputTypeDef]
+
+
+HarnessRemoteMcpOutboundAuthUnionTypeDef = Union[
+    HarnessRemoteMcpOutboundAuthTypeDef, HarnessRemoteMcpOutboundAuthOutputTypeDef
+]
 
 
 class HarnessAgentCoreGatewayConfigOutputTypeDef(TypedDict):
     gatewayArn: str
     outboundAuth: NotRequired[HarnessGatewayOutboundAuthOutputTypeDef]
+
+
+class CredentialProviderConfigurationOutputTypeDef(TypedDict):
+    credentialProviderType: CredentialProviderTypeType
+    credentialProvider: NotRequired[CredentialProviderOutputTypeDef]
 
 
 CreatePaymentConnectorRequestTypeDef = TypedDict(
@@ -5276,8 +5584,10 @@ CreatePaymentConnectorRequestTypeDef = TypedDict(
         "paymentManagerId": str,
         "name": str,
         "type": PaymentConnectorTypeType,
-        "credentialProviderConfigurations": Sequence[CredentialsProviderConfigurationTypeDef],
         "description": NotRequired[str],
+        "credentialProviderConfigurations": NotRequired[
+            Sequence[CredentialsProviderConfigurationTypeDef]
+        ],
         "provisionMode": NotRequired[PaymentConnectorProvisionModeType],
         "clientToken": NotRequired[str],
     },
@@ -5366,12 +5676,36 @@ class AddDatasetExamplesRequestTypeDef(TypedDict):
 
 class CreateDatasetRequestTypeDef(TypedDict):
     datasetName: str
-    source: DataSourceTypeTypeDef
-    schemaType: DatasetSchemaTypeType
     clientToken: NotRequired[str]
     description: NotRequired[str]
+    source: NotRequired[DataSourceTypeTypeDef]
+    schemaType: NotRequired[DatasetSchemaTypeType]
     kmsKeyArn: NotRequired[str]
     tags: NotRequired[Mapping[str, str]]
+
+
+class ListDatasetsResponseTypeDef(TypedDict):
+    datasets: list[DatasetSummaryTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    nextToken: NotRequired[str]
+
+
+class ListDatasetVersionsResponseTypeDef(TypedDict):
+    versions: list[DatasetVersionSummaryTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    nextToken: NotRequired[str]
+
+
+class EvaluationDimensionOutputTypeDef(TypedDict):
+    dimensionName: str
+    dimensionInstruction: str
+    dimensionRatingScale: DimensionRatingScaleOutputTypeDef
+
+
+class EvaluationDimensionTypeDef(TypedDict):
+    dimensionName: str
+    dimensionInstruction: str
+    dimensionRatingScale: DimensionRatingScaleTypeDef
 
 
 class LaunchParametersOutputTypeDef(TypedDict):
@@ -5384,6 +5718,7 @@ class LaunchParametersOutputTypeDef(TypedDict):
     sshKeyName: NotRequired[str]
     instanceProfileArn: NotRequired[str]
     propagatedTags: NotRequired[dict[str, str]]
+    cpuOptions: NotRequired[CpuOptionsTypeDef]
 
 
 class LaunchParametersTypeDef(TypedDict):
@@ -5396,6 +5731,74 @@ class LaunchParametersTypeDef(TypedDict):
     sshKeyName: NotRequired[str]
     instanceProfileArn: NotRequired[str]
     propagatedTags: NotRequired[Mapping[str, str]]
+    cpuOptions: NotRequired[CpuOptionsTypeDef]
+
+
+ListDatasetVersionsRequestPaginateTypeDef = TypedDict(
+    "ListDatasetVersionsRequestPaginateTypeDef",
+    {
+        "datasetId": str,
+        "filter": NotRequired[ListDatasetVersionsFilterTypeDef],
+        "PaginationConfig": NotRequired[PaginatorConfigTypeDef],
+    },
+)
+ListDatasetVersionsRequestTypeDef = TypedDict(
+    "ListDatasetVersionsRequestTypeDef",
+    {
+        "datasetId": str,
+        "filter": NotRequired[ListDatasetVersionsFilterTypeDef],
+        "nextToken": NotRequired[str],
+        "maxResults": NotRequired[int],
+    },
+)
+ListDatasetsRequestPaginateTypeDef = TypedDict(
+    "ListDatasetsRequestPaginateTypeDef",
+    {
+        "filter": NotRequired[ListDatasetsFilterTypeDef],
+        "PaginationConfig": NotRequired[PaginatorConfigTypeDef],
+    },
+)
+ListDatasetsRequestTypeDef = TypedDict(
+    "ListDatasetsRequestTypeDef",
+    {
+        "filter": NotRequired[ListDatasetsFilterTypeDef],
+        "nextToken": NotRequired[str],
+        "maxResults": NotRequired[int],
+    },
+)
+ListDatasetExamplesRequestPaginateTypeDef = TypedDict(
+    "ListDatasetExamplesRequestPaginateTypeDef",
+    {
+        "datasetId": str,
+        "datasetVersion": NotRequired[str],
+        "filter": NotRequired[ListDatasetExamplesFilterTypeDef],
+        "PaginationConfig": NotRequired[PaginatorConfigTypeDef],
+    },
+)
+ListDatasetExamplesRequestTypeDef = TypedDict(
+    "ListDatasetExamplesRequestTypeDef",
+    {
+        "datasetId": str,
+        "datasetVersion": NotRequired[str],
+        "filter": NotRequired[ListDatasetExamplesFilterTypeDef],
+        "maxResults": NotRequired[int],
+        "nextToken": NotRequired[str],
+    },
+)
+
+
+class FallbackOutputTypeDef(TypedDict):
+    targetFallback: list[FallbackTargetOutputTypeDef]
+    triggerOn: NotRequired[FallbackTriggersOutputTypeDef]
+    firstByteTimeoutMilliseconds: NotRequired[int]
+    circuitBreaker: NotRequired[CircuitBreakerConfigurationTypeDef]
+
+
+class FallbackTargetTypeDef(TypedDict):
+    targetName: str
+    model: NotRequired[str]
+    triggerOn: NotRequired[FallbackTriggersUnionTypeDef]
+    firstByteTimeoutMilliseconds: NotRequired[int]
 
 
 class HarnessAgentCoreRuntimeEnvironmentTypeDef(TypedDict):
@@ -5486,6 +5889,10 @@ class HarnessTruncationConfigurationTypeDef(TypedDict):
     config: NotRequired[HarnessTruncationStrategyConfigurationTypeDef]
 
 
+class LifecycleHookTypeDef(TypedDict):
+    action: LifecycleHookActionTypeDef
+
+
 class MatchPrincipalsOutputTypeDef(TypedDict):
     anyOf: list[MatchPrincipalEntryTypeDef]
 
@@ -5568,6 +5975,11 @@ class UpdateGatewayRateLimitResponseTypeDef(TypedDict):
 LimitEntryUnionTypeDef = Union[LimitEntryTypeDef, LimitEntryOutputTypeDef]
 
 
+class CapacityProviderConfigurationTypeDef(TypedDict):
+    capacityProviderArn: str
+    operatingSystemConfiguration: NotRequired[OperatingSystemConfigurationTypeDef]
+
+
 class GatewayProtocolConfigurationOutputTypeDef(TypedDict):
     mcp: NotRequired[MCPGatewayConfigurationOutputTypeDef]
 
@@ -5579,6 +5991,9 @@ class GatewayProtocolConfigurationTypeDef(TypedDict):
 class PrivateEndpointTypeDef(TypedDict):
     selfManagedLatticeResource: NotRequired[SelfManagedLatticeResourceTypeDef]
     managedVpcResource: NotRequired[ManagedVpcResourceUnionTypeDef]
+
+
+MatchModelsUnionTypeDef = Union[MatchModelsTypeDef, MatchModelsOutputTypeDef]
 
 
 class DescriptorsTypeDef(TypedDict):
@@ -5608,12 +6023,6 @@ class InferenceProviderTargetConfigurationTypeDef(TypedDict):
 class NamespaceKeyEntryTypeDef(TypedDict):
     key: str
     validation: NotRequired[NamespaceKeyValidationUnionTypeDef]
-
-
-class CredentialProviderTypeDef(TypedDict):
-    oauthCredentialProvider: NotRequired[OAuthCredentialProviderUnionTypeDef]
-    apiKeyCredentialProvider: NotRequired[ApiKeyCredentialProviderTypeDef]
-    iamCredentialProvider: NotRequired[IamCredentialProviderTypeDef]
 
 
 class HarnessGatewayOutboundAuthTypeDef(TypedDict):
@@ -5777,6 +6186,24 @@ class UpdatePolicyResponseTypeDef(TypedDict):
     ResponseMetadata: ResponseMetadataTypeDef
 
 
+PolicyInformationProviderCredentialProviderUnionTypeDef = Union[
+    PolicyInformationProviderCredentialProviderTypeDef,
+    PolicyInformationProviderCredentialProviderOutputTypeDef,
+]
+
+
+class PolicyInformationProviderCapabilityPaginatorTypeDef(TypedDict):
+    argumentTypes: list[PolicyInformationProviderParameterTypePaginatorTypeDef]
+    outputType: PolicyInformationProviderParameterTypePaginatorTypeDef
+    availableMethods: NotRequired[dict[str, PolicyInformationProviderMethodPaginatorTypeDef]]
+
+
+class PolicyInformationProviderCapabilityTypeDef(TypedDict):
+    argumentTypes: list[PolicyInformationProviderParameterTypeTypeDef]
+    outputType: PolicyInformationProviderParameterTypeTypeDef
+    availableMethods: NotRequired[dict[str, PolicyInformationProviderMethodTypeDef]]
+
+
 class PrivateEndpointOverrideOutputTypeDef(TypedDict):
     domain: str
     privateEndpoint: PrivateEndpointOutputTypeDef
@@ -5814,13 +6241,11 @@ class ValidationTypeDef(TypedDict):
     numberValidation: NotRequired[NumberValidationTypeDef]
 
 
-class RouteToTargetActionOutputTypeDef(TypedDict):
-    staticRoute: NotRequired[StaticRouteTypeDef]
-    weightedRoute: NotRequired[WeightedRouteOutputTypeDef]
-
-
-class WeightedRouteTypeDef(TypedDict):
-    trafficSplit: Sequence[TargetTrafficSplitEntryUnionTypeDef]
+class CredentialProviderTypeDef(TypedDict):
+    oauthCredentialProvider: NotRequired[OAuthCredentialProviderUnionTypeDef]
+    apiKeyCredentialProvider: NotRequired[ApiKeyCredentialProviderTypeDef]
+    iamCredentialProvider: NotRequired[IamCredentialProviderTypeDef]
+    svidCredentialProvider: NotRequired[SvidCredentialProviderUnionTypeDef]
 
 
 class ModifySelfManagedConfigurationTypeDef(TypedDict):
@@ -5844,10 +6269,53 @@ class SelfManagedConfigurationTypeDef(TypedDict):
 class OnBehalfOfTokenExchangeConfigTypeTypeDef(TypedDict):
     grantType: OnBehalfOfTokenExchangeGrantTypeTypeType
     tokenExchangeGrantTypeConfig: NotRequired[TokenExchangeGrantTypeConfigTypeUnionTypeDef]
+    onBehalfOfAuthenticationConfig: NotRequired[OnBehalfOfAuthenticationConfigTypeDef]
 
 
 class UpdatedAgentSkillsDescriptorTypeDef(TypedDict):
     optionalValue: NotRequired[UpdatedAgentSkillsDescriptorFieldsTypeDef]
+
+
+class CreatePaymentCredentialProviderRequestTypeDef(TypedDict):
+    name: str
+    credentialProviderVendor: PaymentCredentialProviderVendorTypeType
+    providerConfigurationInput: PaymentProviderConfigurationInputTypeDef
+    tags: NotRequired[Mapping[str, str]]
+
+
+class UpdatePaymentCredentialProviderRequestTypeDef(TypedDict):
+    name: str
+    credentialProviderVendor: PaymentCredentialProviderVendorTypeType
+    providerConfigurationInput: PaymentProviderConfigurationInputTypeDef
+
+
+class CreatePaymentCredentialProviderResponseTypeDef(TypedDict):
+    name: str
+    credentialProviderVendor: PaymentCredentialProviderVendorTypeType
+    credentialProviderArn: str
+    providerConfigurationOutput: PaymentProviderConfigurationOutputTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class GetPaymentCredentialProviderResponseTypeDef(TypedDict):
+    name: str
+    credentialProviderArn: str
+    credentialProviderVendor: PaymentCredentialProviderVendorTypeType
+    providerConfigurationOutput: PaymentProviderConfigurationOutputTypeDef
+    createdTime: datetime
+    lastUpdatedTime: datetime
+    tags: dict[str, str]
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class UpdatePaymentCredentialProviderResponseTypeDef(TypedDict):
+    name: str
+    credentialProviderVendor: PaymentCredentialProviderVendorTypeType
+    credentialProviderArn: str
+    providerConfigurationOutput: PaymentProviderConfigurationOutputTypeDef
+    createdTime: datetime
+    lastUpdatedTime: datetime
+    ResponseMetadata: ResponseMetadataTypeDef
 
 
 class PassthroughTargetConfigurationOutputTypeDef(TypedDict):
@@ -5872,19 +6340,6 @@ class RuntimeTargetConfigurationTypeDef(TypedDict):
     arn: str
     qualifier: NotRequired[str]
     schema: NotRequired[HttpApiSchemaConfigurationTypeDef]
-
-
-class CreatePaymentCredentialProviderRequestTypeDef(TypedDict):
-    name: str
-    credentialProviderVendor: PaymentCredentialProviderVendorTypeType
-    providerConfigurationInput: PaymentProviderConfigurationInputTypeDef
-    tags: NotRequired[Mapping[str, str]]
-
-
-class UpdatePaymentCredentialProviderRequestTypeDef(TypedDict):
-    name: str
-    credentialProviderVendor: PaymentCredentialProviderVendorTypeType
-    providerConfigurationInput: PaymentProviderConfigurationInputTypeDef
 
 
 class ListGatewayTargetsResponseTypeDef(TypedDict):
@@ -5973,35 +6428,6 @@ class GetBrowserResponseTypeDef(TypedDict):
     ResponseMetadata: ResponseMetadataTypeDef
 
 
-class CreatePaymentCredentialProviderResponseTypeDef(TypedDict):
-    name: str
-    credentialProviderVendor: PaymentCredentialProviderVendorTypeType
-    credentialProviderArn: str
-    providerConfigurationOutput: PaymentProviderConfigurationOutputTypeDef
-    ResponseMetadata: ResponseMetadataTypeDef
-
-
-class GetPaymentCredentialProviderResponseTypeDef(TypedDict):
-    name: str
-    credentialProviderArn: str
-    credentialProviderVendor: PaymentCredentialProviderVendorTypeType
-    providerConfigurationOutput: PaymentProviderConfigurationOutputTypeDef
-    createdTime: datetime
-    lastUpdatedTime: datetime
-    tags: dict[str, str]
-    ResponseMetadata: ResponseMetadataTypeDef
-
-
-class UpdatePaymentCredentialProviderResponseTypeDef(TypedDict):
-    name: str
-    credentialProviderVendor: PaymentCredentialProviderVendorTypeType
-    credentialProviderArn: str
-    providerConfigurationOutput: PaymentProviderConfigurationOutputTypeDef
-    createdTime: datetime
-    lastUpdatedTime: datetime
-    ResponseMetadata: ResponseMetadataTypeDef
-
-
 class ConfigurationBundleActionOutputTypeDef(TypedDict):
     staticOverride: NotRequired[StaticOverrideTypeDef]
     weightedOverride: NotRequired[WeightedOverrideOutputTypeDef]
@@ -6025,6 +6451,12 @@ class ListConfigurationBundleVersionsResponseTypeDef(TypedDict):
     nextToken: NotRequired[str]
 
 
+class HarnessRemoteMcpConfigTypeDef(TypedDict):
+    url: str
+    headers: NotRequired[Mapping[str, str]]
+    outboundAuth: NotRequired[HarnessRemoteMcpOutboundAuthUnionTypeDef]
+
+
 class HarnessToolConfigurationOutputTypeDef(TypedDict):
     remoteMcp: NotRequired[HarnessRemoteMcpConfigOutputTypeDef]
     agentCoreBrowser: NotRequired[HarnessAgentCoreBrowserConfigTypeDef]
@@ -6033,12 +6465,43 @@ class HarnessToolConfigurationOutputTypeDef(TypedDict):
     agentCoreCodeInterpreter: NotRequired[HarnessAgentCoreCodeInterpreterConfigTypeDef]
 
 
+class RatingScaleOutputTypeDef(TypedDict):
+    numerical: NotRequired[list[NumericalScaleDefinitionTypeDef]]
+    categorical: NotRequired[list[CategoricalScaleDefinitionTypeDef]]
+    multiDimensional: NotRequired[list[EvaluationDimensionOutputTypeDef]]
+
+
+class RatingScaleTypeDef(TypedDict):
+    numerical: NotRequired[Sequence[NumericalScaleDefinitionTypeDef]]
+    categorical: NotRequired[Sequence[CategoricalScaleDefinitionTypeDef]]
+    multiDimensional: NotRequired[Sequence[EvaluationDimensionTypeDef]]
+
+
 class LaunchTemplateSourceOutputTypeDef(TypedDict):
     launchParameters: NotRequired[LaunchParametersOutputTypeDef]
 
 
 class LaunchTemplateSourceTypeDef(TypedDict):
     launchParameters: NotRequired[LaunchParametersTypeDef]
+
+
+class StaticRouteOutputTypeDef(TypedDict):
+    targetName: str
+    model: NotRequired[str]
+    fallback: NotRequired[FallbackOutputTypeDef]
+
+
+class TargetTrafficSplitEntryOutputTypeDef(TypedDict):
+    targetName: str
+    name: str
+    weight: int
+    model: NotRequired[str]
+    fallback: NotRequired[FallbackOutputTypeDef]
+    description: NotRequired[str]
+    metadata: NotRequired[dict[str, str]]
+
+
+FallbackTargetUnionTypeDef = Union[FallbackTargetTypeDef, FallbackTargetOutputTypeDef]
 
 
 class HarnessEnvironmentProviderTypeDef(TypedDict):
@@ -6084,9 +6547,14 @@ class HarnessHookTypeDef(TypedDict):
 HarnessSkillUnionTypeDef = Union[HarnessSkillTypeDef, HarnessSkillOutputTypeDef]
 
 
+class BuildLifecycleHooksTypeDef(TypedDict):
+    warmup: NotRequired[LifecycleHookTypeDef]
+
+
 class ConditionOutputTypeDef(TypedDict):
     matchPrincipals: NotRequired[MatchPrincipalsOutputTypeDef]
     matchPaths: NotRequired[MatchPathsOutputTypeDef]
+    matchModels: NotRequired[MatchModelsOutputTypeDef]
 
 
 MatchPrincipalsUnionTypeDef = Union[MatchPrincipalsTypeDef, MatchPrincipalsOutputTypeDef]
@@ -6096,6 +6564,8 @@ class GatewayInterceptorConfigurationOutputTypeDef(TypedDict):
     interceptor: InterceptorConfigurationTypeDef
     interceptionPoints: list[GatewayInterceptionPointType]
     inputConfiguration: NotRequired[InterceptorInputConfigurationOutputTypeDef]
+    responseInterceptionMode: NotRequired[ResponseInterceptionModeType]
+    responseStreamingConfiguration: NotRequired[ResponseStreamingConfigurationTypeDef]
 
 
 class InterceptorInputConfigurationTypeDef(TypedDict):
@@ -6163,7 +6633,6 @@ class InferenceTargetConfigurationTypeDef(TypedDict):
 
 
 NamespaceKeyEntryUnionTypeDef = Union[NamespaceKeyEntryTypeDef, NamespaceKeyEntryOutputTypeDef]
-CredentialProviderUnionTypeDef = Union[CredentialProviderTypeDef, CredentialProviderOutputTypeDef]
 HarnessGatewayOutboundAuthUnionTypeDef = Union[
     HarnessGatewayOutboundAuthTypeDef, HarnessGatewayOutboundAuthOutputTypeDef
 ]
@@ -6175,20 +6644,8 @@ class DerivedEvaluatorConfigOutputTypeDef(TypedDict):
     modelConfig: EvaluatorModelConfigOutputTypeDef
 
 
-class LlmAsAJudgeEvaluatorConfigOutputTypeDef(TypedDict):
-    instructions: str
-    ratingScale: RatingScaleOutputTypeDef
-    modelConfig: EvaluatorModelConfigOutputTypeDef
-
-
 class DerivedEvaluatorConfigTypeDef(TypedDict):
     baseEvaluatorId: str
-    modelConfig: EvaluatorModelConfigTypeDef
-
-
-class LlmAsAJudgeEvaluatorConfigTypeDef(TypedDict):
-    instructions: str
-    ratingScale: RatingScaleTypeDef
     modelConfig: EvaluatorModelConfigTypeDef
 
 
@@ -6204,6 +6661,30 @@ class ListPoliciesResponseTypeDef(TypedDict):
     nextToken: NotRequired[str]
 
 
+class CreatePolicyInformationProviderConfigurationTypeDef(TypedDict):
+    credentialProvider: PolicyInformationProviderCredentialProviderUnionTypeDef
+    url: NotRequired[str]
+
+
+class UpdatePolicyInformationProviderConfigurationTypeDef(TypedDict):
+    credentialProvider: NotRequired[PolicyInformationProviderCredentialProviderUnionTypeDef]
+    url: NotRequired[UpdatedPolicyInformationProviderUrlTypeDef]
+
+
+class PolicyInformationProviderConfigurationPaginatorTypeDef(TypedDict):
+    credentialProvider: PolicyInformationProviderCredentialProviderOutputTypeDef
+    url: str
+    settings: dict[str, dict[str, Any]]
+    providerCapabilities: dict[str, PolicyInformationProviderCapabilityPaginatorTypeDef]
+
+
+class PolicyInformationProviderConfigurationTypeDef(TypedDict):
+    credentialProvider: PolicyInformationProviderCredentialProviderOutputTypeDef
+    url: str
+    settings: dict[str, dict[str, Any]]
+    providerCapabilities: dict[str, PolicyInformationProviderCapabilityTypeDef]
+
+
 class CustomJWTAuthorizerConfigurationOutputTypeDef(TypedDict):
     discoveryUrl: str
     allowedAudience: NotRequired[list[str]]
@@ -6213,6 +6694,7 @@ class CustomJWTAuthorizerConfigurationOutputTypeDef(TypedDict):
     customClaims: NotRequired[list[CustomClaimValidationTypeOutputTypeDef]]
     privateEndpoint: NotRequired[PrivateEndpointOutputTypeDef]
     privateEndpointOverrides: NotRequired[list[PrivateEndpointOverrideOutputTypeDef]]
+    certificateConfigurations: NotRequired[list[CertificateConfigurationTypeDef]]
     allowedWorkloadConfiguration: NotRequired[AllowedWorkloadConfigurationOutputTypeDef]
 
 
@@ -6223,6 +6705,7 @@ class CustomOauth2ProviderConfigOutputTypeDef(TypedDict):
     clientAuthenticationMethod: NotRequired[ClientAuthenticationMethodTypeType]
     privateEndpoint: NotRequired[PrivateEndpointOutputTypeDef]
     privateEndpointOverrides: NotRequired[list[PrivateEndpointOverrideOutputTypeDef]]
+    certificateConfigurations: NotRequired[list[CertificateConfigurationTypeDef]]
     privateKeyJwtConfig: NotRequired[PrivateKeyJwtConfigOutputTypeDef]
 
 
@@ -6253,7 +6736,7 @@ class ExtractionConfigOutputTypeDef(TypedDict):
 
 
 ValidationUnionTypeDef = Union[ValidationTypeDef, ValidationOutputTypeDef]
-WeightedRouteUnionTypeDef = Union[WeightedRouteTypeDef, WeightedRouteOutputTypeDef]
+CredentialProviderUnionTypeDef = Union[CredentialProviderTypeDef, CredentialProviderOutputTypeDef]
 OnBehalfOfTokenExchangeConfigTypeUnionTypeDef = Union[
     OnBehalfOfTokenExchangeConfigTypeTypeDef, OnBehalfOfTokenExchangeConfigTypeOutputTypeDef
 ]
@@ -6286,16 +6769,12 @@ class CustomClaimValidationTypeTypeDef(TypedDict):
 AgentRuntimeArtifactUnionTypeDef = Union[
     AgentRuntimeArtifactTypeDef, AgentRuntimeArtifactOutputTypeDef
 ]
-
-
-class ActionOutputTypeDef(TypedDict):
-    configurationBundle: NotRequired[ConfigurationBundleActionOutputTypeDef]
-    routeToTarget: NotRequired[RouteToTargetActionOutputTypeDef]
-
-
 WeightedOverrideUnionTypeDef = Union[WeightedOverrideTypeDef, WeightedOverrideOutputTypeDef]
 StreamDeliveryResourcesUnionTypeDef = Union[
     StreamDeliveryResourcesTypeDef, StreamDeliveryResourcesOutputTypeDef
+]
+HarnessRemoteMcpConfigUnionTypeDef = Union[
+    HarnessRemoteMcpConfigTypeDef, HarnessRemoteMcpConfigOutputTypeDef
 ]
 HarnessToolOutputTypeDef = TypedDict(
     "HarnessToolOutputTypeDef",
@@ -6305,6 +6784,18 @@ HarnessToolOutputTypeDef = TypedDict(
         "config": NotRequired[HarnessToolConfigurationOutputTypeDef],
     },
 )
+
+
+class LlmAsAJudgeEvaluatorConfigOutputTypeDef(TypedDict):
+    instructions: str
+    ratingScale: RatingScaleOutputTypeDef
+    modelConfig: EvaluatorModelConfigOutputTypeDef
+
+
+class LlmAsAJudgeEvaluatorConfigTypeDef(TypedDict):
+    instructions: str
+    ratingScale: RatingScaleTypeDef
+    modelConfig: EvaluatorModelConfigTypeDef
 
 
 class Ec2ConfigurationOutputTypeDef(TypedDict):
@@ -6321,6 +6812,17 @@ class Ec2ConfigurationTypeDef(TypedDict):
     volumes: NotRequired[Sequence[VolumeConfigurationTypeDef]]
     lifecycleConfiguration: NotRequired[InstanceLifecycleConfigurationTypeDef]
     rootVolume: NotRequired[RootVolumeConfigurationTypeDef]
+
+
+class WeightedRouteOutputTypeDef(TypedDict):
+    trafficSplit: list[TargetTrafficSplitEntryOutputTypeDef]
+
+
+class FallbackTypeDef(TypedDict):
+    targetFallback: Sequence[FallbackTargetUnionTypeDef]
+    triggerOn: NotRequired[FallbackTriggersUnionTypeDef]
+    firstByteTimeoutMilliseconds: NotRequired[int]
+    circuitBreaker: NotRequired[CircuitBreakerConfigurationTypeDef]
 
 
 class CreateOnlineEvaluationConfigRequestTypeDef(TypedDict):
@@ -6357,9 +6859,14 @@ HarnessMemoryConfigurationUnionTypeDef = Union[
 ]
 
 
+class RuntimeHooksConfigurationTypeDef(TypedDict):
+    build: NotRequired[BuildLifecycleHooksTypeDef]
+
+
 class ConditionTypeDef(TypedDict):
     matchPrincipals: NotRequired[MatchPrincipalsUnionTypeDef]
     matchPaths: NotRequired[MatchPathsUnionTypeDef]
+    matchModels: NotRequired[MatchModelsUnionTypeDef]
 
 
 InterceptorInputConfigurationUnionTypeDef = Union[
@@ -6385,26 +6892,110 @@ class UpdatedDescriptorsUnionTypeDef(TypedDict):
     agentSkills: NotRequired[UpdatedAgentSkillsDescriptorTypeDef]
 
 
-class CredentialProviderConfigurationTypeDef(TypedDict):
-    credentialProviderType: CredentialProviderTypeType
-    credentialProvider: NotRequired[CredentialProviderUnionTypeDef]
-
-
 class HarnessAgentCoreGatewayConfigTypeDef(TypedDict):
     gatewayArn: str
     outboundAuth: NotRequired[HarnessGatewayOutboundAuthUnionTypeDef]
 
 
-class EvaluatorConfigOutputTypeDef(TypedDict):
-    llmAsAJudge: NotRequired[LlmAsAJudgeEvaluatorConfigOutputTypeDef]
-    codeBased: NotRequired[CodeBasedEvaluatorConfigTypeDef]
-    derived: NotRequired[DerivedEvaluatorConfigOutputTypeDef]
+class CreatePolicyEngineRequestTypeDef(TypedDict):
+    name: str
+    description: NotRequired[str]
+    clientToken: NotRequired[str]
+    encryptionKeyArn: NotRequired[str]
+    tags: NotRequired[Mapping[str, str]]
+    policyInformationProviderConfiguration: NotRequired[
+        Mapping[str, CreatePolicyInformationProviderConfigurationTypeDef]
+    ]
 
 
-class EvaluatorConfigTypeDef(TypedDict):
-    llmAsAJudge: NotRequired[LlmAsAJudgeEvaluatorConfigTypeDef]
-    codeBased: NotRequired[CodeBasedEvaluatorConfigTypeDef]
-    derived: NotRequired[DerivedEvaluatorConfigTypeDef]
+class UpdatedPolicyInformationProviderConfigurationTypeDef(TypedDict):
+    providerConfiguration: NotRequired[UpdatePolicyInformationProviderConfigurationTypeDef]
+
+
+class PolicyEnginePaginatorTypeDef(TypedDict):
+    policyEngineId: str
+    name: str
+    createdAt: datetime
+    updatedAt: datetime
+    policyEngineArn: str
+    status: PolicyEngineStatusType
+    statusReasons: list[str]
+    encryptionKeyArn: NotRequired[str]
+    description: NotRequired[str]
+    policyInformationProviderConfiguration: NotRequired[
+        dict[str, PolicyInformationProviderConfigurationPaginatorTypeDef]
+    ]
+
+
+class CreatePolicyEngineResponseTypeDef(TypedDict):
+    policyEngineId: str
+    name: str
+    createdAt: datetime
+    updatedAt: datetime
+    policyEngineArn: str
+    status: PolicyEngineStatusType
+    encryptionKeyArn: str
+    description: str
+    statusReasons: list[str]
+    policyInformationProviderConfiguration: dict[str, PolicyInformationProviderConfigurationTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class DeletePolicyEngineResponseTypeDef(TypedDict):
+    policyEngineId: str
+    name: str
+    createdAt: datetime
+    updatedAt: datetime
+    policyEngineArn: str
+    status: PolicyEngineStatusType
+    encryptionKeyArn: str
+    description: str
+    statusReasons: list[str]
+    policyInformationProviderConfiguration: dict[str, PolicyInformationProviderConfigurationTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class GetPolicyEngineResponseTypeDef(TypedDict):
+    policyEngineId: str
+    name: str
+    createdAt: datetime
+    updatedAt: datetime
+    policyEngineArn: str
+    status: PolicyEngineStatusType
+    encryptionKeyArn: str
+    description: str
+    statusReasons: list[str]
+    policyInformationProviderConfiguration: dict[str, PolicyInformationProviderConfigurationTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class PolicyEngineTypeDef(TypedDict):
+    policyEngineId: str
+    name: str
+    createdAt: datetime
+    updatedAt: datetime
+    policyEngineArn: str
+    status: PolicyEngineStatusType
+    statusReasons: list[str]
+    encryptionKeyArn: NotRequired[str]
+    description: NotRequired[str]
+    policyInformationProviderConfiguration: NotRequired[
+        dict[str, PolicyInformationProviderConfigurationTypeDef]
+    ]
+
+
+class UpdatePolicyEngineResponseTypeDef(TypedDict):
+    policyEngineId: str
+    name: str
+    createdAt: datetime
+    updatedAt: datetime
+    policyEngineArn: str
+    status: PolicyEngineStatusType
+    encryptionKeyArn: str
+    description: str
+    statusReasons: list[str]
+    policyInformationProviderConfiguration: dict[str, PolicyInformationProviderConfigurationTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
 
 
 class AuthorizerConfigurationOutputTypeDef(TypedDict):
@@ -6471,9 +7062,9 @@ class LlmExtractionConfigTypeDef(TypedDict):
     validation: NotRequired[ValidationUnionTypeDef]
 
 
-class RouteToTargetActionTypeDef(TypedDict):
-    staticRoute: NotRequired[StaticRouteTypeDef]
-    weightedRoute: NotRequired[WeightedRouteUnionTypeDef]
+class CredentialProviderConfigurationTypeDef(TypedDict):
+    credentialProviderType: CredentialProviderTypeType
+    credentialProvider: NotRequired[CredentialProviderUnionTypeDef]
 
 
 class HarnessEnvironmentProviderRequestTypeDef(TypedDict):
@@ -6485,63 +7076,21 @@ CustomClaimValidationTypeUnionTypeDef = Union[
 ]
 
 
-class CreateGatewayRuleResponseTypeDef(TypedDict):
-    ruleId: str
-    gatewayArn: str
-    priority: int
-    conditions: list[ConditionOutputTypeDef]
-    actions: list[ActionOutputTypeDef]
-    description: str
-    createdAt: datetime
-    status: GatewayRuleStatusType
-    system: SystemManagedBlockTypeDef
-    ResponseMetadata: ResponseMetadataTypeDef
-
-
-class GatewayRuleDetailTypeDef(TypedDict):
-    ruleId: str
-    gatewayArn: str
-    priority: int
-    actions: list[ActionOutputTypeDef]
-    createdAt: datetime
-    status: GatewayRuleStatusType
-    conditions: NotRequired[list[ConditionOutputTypeDef]]
-    description: NotRequired[str]
-    system: NotRequired[SystemManagedBlockTypeDef]
-    updatedAt: NotRequired[datetime]
-
-
-class GetGatewayRuleResponseTypeDef(TypedDict):
-    ruleId: str
-    gatewayArn: str
-    priority: int
-    conditions: list[ConditionOutputTypeDef]
-    actions: list[ActionOutputTypeDef]
-    description: str
-    createdAt: datetime
-    status: GatewayRuleStatusType
-    system: SystemManagedBlockTypeDef
-    updatedAt: datetime
-    ResponseMetadata: ResponseMetadataTypeDef
-
-
-class UpdateGatewayRuleResponseTypeDef(TypedDict):
-    ruleId: str
-    gatewayArn: str
-    priority: int
-    conditions: list[ConditionOutputTypeDef]
-    actions: list[ActionOutputTypeDef]
-    description: str
-    createdAt: datetime
-    status: GatewayRuleStatusType
-    system: SystemManagedBlockTypeDef
-    updatedAt: datetime
-    ResponseMetadata: ResponseMetadataTypeDef
-
-
 class ConfigurationBundleActionTypeDef(TypedDict):
     staticOverride: NotRequired[StaticOverrideTypeDef]
     weightedOverride: NotRequired[WeightedOverrideUnionTypeDef]
+
+
+class EvaluatorConfigOutputTypeDef(TypedDict):
+    llmAsAJudge: NotRequired[LlmAsAJudgeEvaluatorConfigOutputTypeDef]
+    codeBased: NotRequired[CodeBasedEvaluatorConfigTypeDef]
+    derived: NotRequired[DerivedEvaluatorConfigOutputTypeDef]
+
+
+class EvaluatorConfigTypeDef(TypedDict):
+    llmAsAJudge: NotRequired[LlmAsAJudgeEvaluatorConfigTypeDef]
+    codeBased: NotRequired[CodeBasedEvaluatorConfigTypeDef]
+    derived: NotRequired[DerivedEvaluatorConfigTypeDef]
 
 
 class ComputeConfigurationOutputTypeDef(TypedDict):
@@ -6550,6 +7099,14 @@ class ComputeConfigurationOutputTypeDef(TypedDict):
 
 class ComputeConfigurationTypeDef(TypedDict):
     ec2Configuration: NotRequired[Ec2ConfigurationTypeDef]
+
+
+class RouteToTargetActionOutputTypeDef(TypedDict):
+    staticRoute: NotRequired[StaticRouteOutputTypeDef]
+    weightedRoute: NotRequired[WeightedRouteOutputTypeDef]
+
+
+FallbackUnionTypeDef = Union[FallbackTypeDef, FallbackOutputTypeDef]
 
 
 class UpdatedHarnessMemoryConfigurationTypeDef(TypedDict):
@@ -6563,6 +7120,8 @@ class GatewayInterceptorConfigurationTypeDef(TypedDict):
     interceptor: InterceptorConfigurationTypeDef
     interceptionPoints: Sequence[GatewayInterceptionPointType]
     inputConfiguration: NotRequired[InterceptorInputConfigurationUnionTypeDef]
+    responseInterceptionMode: NotRequired[ResponseInterceptionModeType]
+    responseStreamingConfiguration: NotRequired[ResponseStreamingConfigurationTypeDef]
 
 
 PrivateEndpointOverrideUnionTypeDef = Union[
@@ -6574,32 +7133,29 @@ class UpdatedDescriptorsTypeDef(TypedDict):
     optionalValue: NotRequired[UpdatedDescriptorsUnionTypeDef]
 
 
-CredentialProviderConfigurationUnionTypeDef = Union[
-    CredentialProviderConfigurationTypeDef, CredentialProviderConfigurationOutputTypeDef
-]
 HarnessAgentCoreGatewayConfigUnionTypeDef = Union[
     HarnessAgentCoreGatewayConfigTypeDef, HarnessAgentCoreGatewayConfigOutputTypeDef
 ]
 
 
-class GetEvaluatorResponseTypeDef(TypedDict):
-    evaluatorArn: str
-    evaluatorId: str
-    evaluatorName: str
-    description: str
-    evaluatorConfig: EvaluatorConfigOutputTypeDef
-    evaluatorType: EvaluatorTypeType
-    provider: ProviderType
-    level: EvaluatorLevelType
-    status: EvaluatorStatusType
-    createdAt: datetime
-    updatedAt: datetime
-    lockedForModification: bool
-    kmsKeyArn: str
+class UpdatePolicyEngineRequestTypeDef(TypedDict):
+    policyEngineId: str
+    description: NotRequired[UpdatedDescriptionTypeDef]
+    policyInformationProviderConfiguration: NotRequired[
+        Mapping[str, UpdatedPolicyInformationProviderConfigurationTypeDef]
+    ]
+
+
+class ListPolicyEnginesResponsePaginatorTypeDef(TypedDict):
+    policyEngines: list[PolicyEnginePaginatorTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
+    nextToken: NotRequired[str]
 
 
-EvaluatorConfigUnionTypeDef = Union[EvaluatorConfigTypeDef, EvaluatorConfigOutputTypeDef]
+class ListPolicyEnginesResponseTypeDef(TypedDict):
+    policyEngines: list[PolicyEngineTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    nextToken: NotRequired[str]
 
 
 class CreateGatewayResponseTypeDef(TypedDict):
@@ -6625,6 +7181,8 @@ class CreateGatewayResponseTypeDef(TypedDict):
     exceptionLevel: Literal["DEBUG"]
     webAclArn: str
     wafConfiguration: WafConfigurationTypeDef
+    domainOverride: DomainOverrideOutputTypeDef
+    workloadIdentityTemplateArn: str
     ResponseMetadata: ResponseMetadataTypeDef
 
 
@@ -6654,9 +7212,11 @@ class GetAgentRuntimeResponseTypeDef(TypedDict):
     networkConfiguration: NetworkConfigurationOutputTypeDef
     status: AgentRuntimeStatusType
     lifecycleConfiguration: LifecycleConfigurationTypeDef
+    hooksConfiguration: RuntimeHooksConfigurationTypeDef
     failureReason: str
     description: str
     workloadIdentityDetails: WorkloadIdentityDetailsTypeDef
+    workloadIdentityTemplateArn: str
     agentRuntimeArtifact: AgentRuntimeArtifactOutputTypeDef
     protocolConfiguration: ProtocolConfigurationTypeDef
     environmentVariables: dict[str, str]
@@ -6666,6 +7226,10 @@ class GetAgentRuntimeResponseTypeDef(TypedDict):
     filesystemConfigurations: list[FilesystemConfigurationTypeDef]
     capacityProviderConfiguration: CapacityProviderConfigurationTypeDef
     platformVersion: str
+    allowedPorts: list[AllowedPortTypeDef]
+    resourceConfigurations: list[ResourceConfigurationTypeDef]
+    cpuConfigurations: list[CpuConfigurationTypeDef]
+    quarantineStatus: AgentRuntimeQuarantineStatusType
     ResponseMetadata: ResponseMetadataTypeDef
 
 
@@ -6692,6 +7256,8 @@ class GetGatewayResponseTypeDef(TypedDict):
     exceptionLevel: Literal["DEBUG"]
     webAclArn: str
     wafConfiguration: WafConfigurationTypeDef
+    domainOverride: DomainOverrideOutputTypeDef
+    workloadIdentityTemplateArn: str
     ResponseMetadata: ResponseMetadataTypeDef
 
 
@@ -6777,6 +7343,8 @@ class UpdateGatewayResponseTypeDef(TypedDict):
     exceptionLevel: Literal["DEBUG"]
     webAclArn: str
     wafConfiguration: WafConfigurationTypeDef
+    domainOverride: DomainOverrideOutputTypeDef
+    workloadIdentityTemplateArn: str
     ResponseMetadata: ResponseMetadataTypeDef
 
 
@@ -6899,20 +7467,32 @@ class MemoryRecordSchemaOutputTypeDef(TypedDict):
 LlmExtractionConfigUnionTypeDef = Union[
     LlmExtractionConfigTypeDef, LlmExtractionConfigOutputTypeDef
 ]
-RouteToTargetActionUnionTypeDef = Union[
-    RouteToTargetActionTypeDef, RouteToTargetActionOutputTypeDef
+CredentialProviderConfigurationUnionTypeDef = Union[
+    CredentialProviderConfigurationTypeDef, CredentialProviderConfigurationOutputTypeDef
 ]
-
-
-class ListGatewayRulesResponseTypeDef(TypedDict):
-    gatewayRules: list[GatewayRuleDetailTypeDef]
-    ResponseMetadata: ResponseMetadataTypeDef
-    nextToken: NotRequired[str]
-
-
 ConfigurationBundleActionUnionTypeDef = Union[
     ConfigurationBundleActionTypeDef, ConfigurationBundleActionOutputTypeDef
 ]
+
+
+class GetEvaluatorResponseTypeDef(TypedDict):
+    evaluatorArn: str
+    evaluatorId: str
+    evaluatorName: str
+    description: str
+    evaluatorConfig: EvaluatorConfigOutputTypeDef
+    evaluatorType: EvaluatorTypeType
+    provider: ProviderType
+    level: EvaluatorLevelType
+    status: EvaluatorStatusType
+    createdAt: datetime
+    updatedAt: datetime
+    lockedForModification: bool
+    kmsKeyArn: str
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+EvaluatorConfigUnionTypeDef = Union[EvaluatorConfigTypeDef, EvaluatorConfigOutputTypeDef]
 
 
 class GetCapacityProviderOutputTypeDef(TypedDict):
@@ -6933,6 +7513,29 @@ class GetCapacityProviderOutputTypeDef(TypedDict):
 ComputeConfigurationUnionTypeDef = Union[
     ComputeConfigurationTypeDef, ComputeConfigurationOutputTypeDef
 ]
+
+
+class ActionOutputTypeDef(TypedDict):
+    configurationBundle: NotRequired[ConfigurationBundleActionOutputTypeDef]
+    routeToTarget: NotRequired[RouteToTargetActionOutputTypeDef]
+
+
+class StaticRouteTypeDef(TypedDict):
+    targetName: str
+    model: NotRequired[str]
+    fallback: NotRequired[FallbackUnionTypeDef]
+
+
+class TargetTrafficSplitEntryTypeDef(TypedDict):
+    targetName: str
+    name: str
+    weight: int
+    model: NotRequired[str]
+    fallback: NotRequired[FallbackUnionTypeDef]
+    description: NotRequired[str]
+    metadata: NotRequired[Mapping[str, str]]
+
+
 GatewayInterceptorConfigurationUnionTypeDef = Union[
     GatewayInterceptorConfigurationTypeDef, GatewayInterceptorConfigurationOutputTypeDef
 ]
@@ -6947,6 +7550,7 @@ class CustomJWTAuthorizerConfigurationTypeDef(TypedDict):
     customClaims: NotRequired[Sequence[CustomClaimValidationTypeUnionTypeDef]]
     privateEndpoint: NotRequired[PrivateEndpointUnionTypeDef]
     privateEndpointOverrides: NotRequired[Sequence[PrivateEndpointOverrideUnionTypeDef]]
+    certificateConfigurations: NotRequired[Sequence[CertificateConfigurationTypeDef]]
     allowedWorkloadConfiguration: NotRequired[AllowedWorkloadConfigurationUnionTypeDef]
 
 
@@ -6961,6 +7565,7 @@ class CustomOauth2ProviderConfigInputTypeDef(TypedDict):
     privateKeyJwtConfig: NotRequired[PrivateKeyJwtConfigUnionTypeDef]
     privateEndpoint: NotRequired[PrivateEndpointUnionTypeDef]
     privateEndpointOverrides: NotRequired[Sequence[PrivateEndpointOverrideUnionTypeDef]]
+    certificateConfigurations: NotRequired[Sequence[CertificateConfigurationTypeDef]]
 
 
 class HarnessToolConfigurationTypeDef(TypedDict):
@@ -6969,25 +7574,6 @@ class HarnessToolConfigurationTypeDef(TypedDict):
     agentCoreGateway: NotRequired[HarnessAgentCoreGatewayConfigUnionTypeDef]
     inlineFunction: NotRequired[HarnessInlineFunctionConfigUnionTypeDef]
     agentCoreCodeInterpreter: NotRequired[HarnessAgentCoreCodeInterpreterConfigTypeDef]
-
-
-class CreateEvaluatorRequestTypeDef(TypedDict):
-    evaluatorName: str
-    evaluatorConfig: EvaluatorConfigUnionTypeDef
-    level: EvaluatorLevelType
-    clientToken: NotRequired[str]
-    description: NotRequired[str]
-    kmsKeyArn: NotRequired[str]
-    tags: NotRequired[Mapping[str, str]]
-
-
-class UpdateEvaluatorRequestTypeDef(TypedDict):
-    evaluatorId: str
-    clientToken: NotRequired[str]
-    description: NotRequired[str]
-    evaluatorConfig: NotRequired[EvaluatorConfigUnionTypeDef]
-    level: NotRequired[EvaluatorLevelType]
-    kmsKeyArn: NotRequired[str]
 
 
 class CreateHarnessResponseTypeDef(TypedDict):
@@ -7123,9 +7709,23 @@ class ExtractionConfigTypeDef(TypedDict):
     llmExtractionConfig: NotRequired[LlmExtractionConfigUnionTypeDef]
 
 
-class ActionTypeDef(TypedDict):
-    configurationBundle: NotRequired[ConfigurationBundleActionUnionTypeDef]
-    routeToTarget: NotRequired[RouteToTargetActionUnionTypeDef]
+class CreateEvaluatorRequestTypeDef(TypedDict):
+    evaluatorName: str
+    evaluatorConfig: EvaluatorConfigUnionTypeDef
+    level: EvaluatorLevelType
+    clientToken: NotRequired[str]
+    description: NotRequired[str]
+    kmsKeyArn: NotRequired[str]
+    tags: NotRequired[Mapping[str, str]]
+
+
+class UpdateEvaluatorRequestTypeDef(TypedDict):
+    evaluatorId: str
+    clientToken: NotRequired[str]
+    description: NotRequired[str]
+    evaluatorConfig: NotRequired[EvaluatorConfigUnionTypeDef]
+    level: NotRequired[EvaluatorLevelType]
+    kmsKeyArn: NotRequired[str]
 
 
 class CreateCapacityProviderInputTypeDef(TypedDict):
@@ -7137,6 +7737,64 @@ class CreateCapacityProviderInputTypeDef(TypedDict):
     tags: NotRequired[Mapping[str, str]]
 
 
+class CreateGatewayRuleResponseTypeDef(TypedDict):
+    ruleId: str
+    gatewayArn: str
+    priority: int
+    conditions: list[ConditionOutputTypeDef]
+    actions: list[ActionOutputTypeDef]
+    description: str
+    createdAt: datetime
+    status: GatewayRuleStatusType
+    system: SystemManagedBlockTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class GatewayRuleDetailTypeDef(TypedDict):
+    ruleId: str
+    gatewayArn: str
+    priority: int
+    actions: list[ActionOutputTypeDef]
+    createdAt: datetime
+    status: GatewayRuleStatusType
+    conditions: NotRequired[list[ConditionOutputTypeDef]]
+    description: NotRequired[str]
+    system: NotRequired[SystemManagedBlockTypeDef]
+    updatedAt: NotRequired[datetime]
+
+
+class GetGatewayRuleResponseTypeDef(TypedDict):
+    ruleId: str
+    gatewayArn: str
+    priority: int
+    conditions: list[ConditionOutputTypeDef]
+    actions: list[ActionOutputTypeDef]
+    description: str
+    createdAt: datetime
+    status: GatewayRuleStatusType
+    system: SystemManagedBlockTypeDef
+    updatedAt: datetime
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class UpdateGatewayRuleResponseTypeDef(TypedDict):
+    ruleId: str
+    gatewayArn: str
+    priority: int
+    conditions: list[ConditionOutputTypeDef]
+    actions: list[ActionOutputTypeDef]
+    description: str
+    createdAt: datetime
+    status: GatewayRuleStatusType
+    system: SystemManagedBlockTypeDef
+    updatedAt: datetime
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+StaticRouteUnionTypeDef = Union[StaticRouteTypeDef, StaticRouteOutputTypeDef]
+TargetTrafficSplitEntryUnionTypeDef = Union[
+    TargetTrafficSplitEntryTypeDef, TargetTrafficSplitEntryOutputTypeDef
+]
 CustomJWTAuthorizerConfigurationUnionTypeDef = Union[
     CustomJWTAuthorizerConfigurationTypeDef, CustomJWTAuthorizerConfigurationOutputTypeDef
 ]
@@ -7200,7 +7858,16 @@ class CustomReflectionConfigurationTypeDef(TypedDict):
 
 
 ExtractionConfigUnionTypeDef = Union[ExtractionConfigTypeDef, ExtractionConfigOutputTypeDef]
-ActionUnionTypeDef = Union[ActionTypeDef, ActionOutputTypeDef]
+
+
+class ListGatewayRulesResponseTypeDef(TypedDict):
+    gatewayRules: list[GatewayRuleDetailTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    nextToken: NotRequired[str]
+
+
+class WeightedRouteTypeDef(TypedDict):
+    trafficSplit: Sequence[TargetTrafficSplitEntryUnionTypeDef]
 
 
 class AuthorizerConfigurationTypeDef(TypedDict):
@@ -7248,26 +7915,7 @@ MetadataSchemaEntryTypeDef = TypedDict(
         "extractionConfig": NotRequired[ExtractionConfigUnionTypeDef],
     },
 )
-
-
-class CreateGatewayRuleRequestTypeDef(TypedDict):
-    gatewayIdentifier: str
-    priority: int
-    actions: Sequence[ActionUnionTypeDef]
-    clientToken: NotRequired[str]
-    conditions: NotRequired[Sequence[ConditionUnionTypeDef]]
-    description: NotRequired[str]
-
-
-class UpdateGatewayRuleRequestTypeDef(TypedDict):
-    gatewayIdentifier: str
-    ruleId: str
-    priority: NotRequired[int]
-    conditions: NotRequired[Sequence[ConditionUnionTypeDef]]
-    actions: NotRequired[Sequence[ActionUnionTypeDef]]
-    description: NotRequired[str]
-
-
+WeightedRouteUnionTypeDef = Union[WeightedRouteTypeDef, WeightedRouteOutputTypeDef]
 AuthorizerConfigurationUnionTypeDef = Union[
     AuthorizerConfigurationTypeDef, AuthorizerConfigurationOutputTypeDef
 ]
@@ -7290,6 +7938,11 @@ MetadataSchemaEntryUnionTypeDef = Union[
 ]
 
 
+class RouteToTargetActionTypeDef(TypedDict):
+    staticRoute: NotRequired[StaticRouteUnionTypeDef]
+    weightedRoute: NotRequired[WeightedRouteUnionTypeDef]
+
+
 class CreateAgentRuntimeRequestTypeDef(TypedDict):
     agentRuntimeName: str
     agentRuntimeArtifact: AgentRuntimeArtifactUnionTypeDef
@@ -7301,11 +7954,16 @@ class CreateAgentRuntimeRequestTypeDef(TypedDict):
     requestHeaderConfiguration: NotRequired[RequestHeaderConfigurationUnionTypeDef]
     protocolConfiguration: NotRequired[ProtocolConfigurationTypeDef]
     lifecycleConfiguration: NotRequired[LifecycleConfigurationTypeDef]
+    hooksConfiguration: NotRequired[RuntimeHooksConfigurationTypeDef]
     environmentVariables: NotRequired[Mapping[str, str]]
     filesystemConfigurations: NotRequired[Sequence[FilesystemConfigurationTypeDef]]
     capacityProviderConfiguration: NotRequired[CapacityProviderConfigurationTypeDef]
+    cpuConfigurations: NotRequired[Sequence[CpuConfigurationTypeDef]]
     tags: NotRequired[Mapping[str, str]]
     platformVersion: NotRequired[str]
+    allowedPorts: NotRequired[Sequence[AllowedPortTypeDef]]
+    resourceConfigurations: NotRequired[Sequence[ResourceConfigurationTypeDef]]
+    workloadIdentityTemplateArn: NotRequired[str]
 
 
 class CreateGatewayRequestTypeDef(TypedDict):
@@ -7322,6 +7980,8 @@ class CreateGatewayRequestTypeDef(TypedDict):
     policyEngineConfiguration: NotRequired[GatewayPolicyEngineConfigurationTypeDef]
     exceptionLevel: NotRequired[Literal["DEBUG"]]
     tags: NotRequired[Mapping[str, str]]
+    domainOverride: NotRequired[DomainOverrideUnionTypeDef]
+    workloadIdentityTemplateArn: NotRequired[str]
 
 
 class CreatePaymentManagerRequestTypeDef(TypedDict):
@@ -7354,12 +8014,17 @@ class UpdateAgentRuntimeRequestTypeDef(TypedDict):
     requestHeaderConfiguration: NotRequired[RequestHeaderConfigurationUnionTypeDef]
     protocolConfiguration: NotRequired[ProtocolConfigurationTypeDef]
     lifecycleConfiguration: NotRequired[LifecycleConfigurationTypeDef]
+    hooksConfiguration: NotRequired[RuntimeHooksConfigurationTypeDef]
     metadataConfiguration: NotRequired[RuntimeMetadataConfigurationTypeDef]
     environmentVariables: NotRequired[Mapping[str, str]]
     filesystemConfigurations: NotRequired[Sequence[FilesystemConfigurationTypeDef]]
     capacityProviderConfiguration: NotRequired[CapacityProviderConfigurationTypeDef]
     platformVersion: NotRequired[str]
+    allowedPorts: NotRequired[Sequence[AllowedPortTypeDef]]
+    resourceConfigurations: NotRequired[Sequence[ResourceConfigurationTypeDef]]
     clientToken: NotRequired[str]
+    cpuConfigurations: NotRequired[Sequence[CpuConfigurationTypeDef]]
+    workloadIdentityTemplateArn: NotRequired[str]
 
 
 class UpdateGatewayRequestTypeDef(TypedDict):
@@ -7377,6 +8042,8 @@ class UpdateGatewayRequestTypeDef(TypedDict):
     policyEngineConfiguration: NotRequired[GatewayPolicyEngineConfigurationTypeDef]
     exceptionLevel: NotRequired[Literal["DEBUG"]]
     wafConfiguration: NotRequired[WafConfigurationTypeDef]
+    domainOverride: NotRequired[DomainOverrideUnionTypeDef]
+    workloadIdentityTemplateArn: NotRequired[str]
 
 
 class UpdatePaymentManagerRequestTypeDef(TypedDict):
@@ -7454,6 +8121,11 @@ class MemoryRecordSchemaTypeDef(TypedDict):
     metadataSchema: NotRequired[Sequence[MetadataSchemaEntryUnionTypeDef]]
 
 
+RouteToTargetActionUnionTypeDef = Union[
+    RouteToTargetActionTypeDef, RouteToTargetActionOutputTypeDef
+]
+
+
 class UpdateHarnessRequestTypeDef(TypedDict):
     harnessId: str
     clientToken: NotRequired[str]
@@ -7520,6 +8192,11 @@ MemoryTypeDef = TypedDict(
 MemoryRecordSchemaUnionTypeDef = Union[MemoryRecordSchemaTypeDef, MemoryRecordSchemaOutputTypeDef]
 
 
+class ActionTypeDef(TypedDict):
+    configurationBundle: NotRequired[ConfigurationBundleActionUnionTypeDef]
+    routeToTarget: NotRequired[RouteToTargetActionUnionTypeDef]
+
+
 class CreateMemoryOutputTypeDef(TypedDict):
     memory: MemoryTypeDef
     ResponseMetadata: ResponseMetadataTypeDef
@@ -7576,6 +8253,9 @@ class UserPreferenceMemoryStrategyInputTypeDef(TypedDict):
     recordExpirySpecification: NotRequired[RecordExpirySpecificationTypeDef]
 
 
+ActionUnionTypeDef = Union[ActionTypeDef, ActionOutputTypeDef]
+
+
 class CustomReflectionConfigurationInputTypeDef(TypedDict):
     episodicReflectionOverride: NotRequired[EpisodicOverrideReflectionConfigurationInputTypeDef]
 
@@ -7594,6 +8274,24 @@ class EpisodicMemoryStrategyInputTypeDef(TypedDict):
     reflectionConfiguration: NotRequired[EpisodicReflectionConfigurationInputTypeDef]
     memoryRecordSchema: NotRequired[MemoryRecordSchemaUnionTypeDef]
     recordExpirySpecification: NotRequired[RecordExpirySpecificationTypeDef]
+
+
+class CreateGatewayRuleRequestTypeDef(TypedDict):
+    gatewayIdentifier: str
+    priority: int
+    actions: Sequence[ActionUnionTypeDef]
+    clientToken: NotRequired[str]
+    conditions: NotRequired[Sequence[ConditionUnionTypeDef]]
+    description: NotRequired[str]
+
+
+class UpdateGatewayRuleRequestTypeDef(TypedDict):
+    gatewayIdentifier: str
+    ruleId: str
+    priority: NotRequired[int]
+    conditions: NotRequired[Sequence[ConditionUnionTypeDef]]
+    actions: NotRequired[Sequence[ActionUnionTypeDef]]
+    description: NotRequired[str]
 
 
 class ModifyReflectionConfigurationTypeDef(TypedDict):

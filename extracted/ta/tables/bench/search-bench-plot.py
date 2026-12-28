@@ -50,12 +50,10 @@ def show_plot(plots, yaxis, legends, gtitle):
 
 
 if __name__ == "__main__":
-
     import sys
     import getopt
 
-    usage = (
-        """usage: %s [-o file] [-t title] [--insert] [--table-size] [--query] [--query-cache] [--MB-units] files
+    usage = f"""usage: {sys.argv[0]} [-o file] [-t title] [--insert] [--table-size] [--query] [--query-cache] [--MB-units] files
  -o filename for output (only .png and .jpg extensions supported)
  -t title of the plot
  --insert -- Insert time for table
@@ -64,8 +62,6 @@ if __name__ == "__main__":
  --query-cache -- Time for querying the integer (cached)
  --MB-units -- Express speed in MB/s instead of MRows/s
  \n"""
-        % sys.argv[0]
-    )
 
     try:
         opts, pargs = getopt.getopt(
@@ -116,8 +112,7 @@ if __name__ == "__main__":
             table_size = 1
             yaxis = "Bytes/row"
             gtitle = (
-                "Disk space taken by a record (original record size: "
-                "16 bytes)"
+                "Disk space taken by a record (original record size: 16 bytes)"
             )
         elif option[0] == "--query":
             query = 1
@@ -130,8 +125,7 @@ if __name__ == "__main__":
             query_cache = 1
             yaxis = "MRows/s"
             gtitle = (
-                "Selecting with small (16 bytes) record size (file in "
-                "cache)"
+                "Selecting with small (16 bytes) record size (file in cache)"
             )
         elif option[0] == "--MB-units":
             mb_units = 1

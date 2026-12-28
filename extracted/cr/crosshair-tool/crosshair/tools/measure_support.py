@@ -29,7 +29,7 @@ The catalog is huge (~22k ops) but a weighted treemap only draws the few hundred
 whose usage clears its ``--min-weight``.  Pass the same usage JSON to skip the
 long tail up front and measure only what will be shown:
     python -m crosshair.tools.measure_support measure \\
-        --weights usage.json --min-weight 10 --json out.json
+        --weights usage.json --json out.json
 """
 
 import argparse
@@ -86,11 +86,11 @@ from crosshair.inputgen import (  # shared surface + valid-input generation
     call_expr,
     catalog,
     func_call,
+    func_expr,
     inputs_for,
     is_deterministic,
     op_call,
     receiver_name,
-    render_args,
     surface,
     tuple_strategy,
 )
@@ -601,9 +601,8 @@ def _synth_candidates(
     header = "" if module == "builtins" else f"import {module}\n"
     cands = []
     for shape in _candidate_sigs(typ, method, module):
-        argnames = list(shape.arg_names)
-        recv = receiver_name(argnames)
-        expr = call_expr(method, argnames, recv, [kw for _n, kw in shape.key])
+        recv = receiver_name(shape.arg_names)
+        expr = call_expr(method, shape.variants[0], recv)
         if expr is None:  # operator form needs an arg the sig doesn't supply
             continue
         recv_param = (recv, recv_ann, _ann(recv_ann))
@@ -617,8 +616,7 @@ def _func_candidates(module: str, func: str) -> List[Tuple[Any, str]]:
     ``params`` as in :func:`_synth_candidates` (no receiver)."""
     cands = []
     for shape in _func_candidate_sigs(module, func):
-        keywords = [kw for _n, kw in shape.key]
-        expr = f"{module}.{func}({render_args(shape.arg_names, keywords)})"
+        expr = func_expr(module, func, f"{module}.{func}", shape.variants[0])
         for params in _variant_params(shape, module, func):
             cands.append((params, expr))
     return cands
@@ -640,6 +638,7 @@ def _variant_params(
                         _resolve_arg(a.name, a.annotation, a.literals, module, name),
                     )
                     for a in variant
+                    if a.fixed_callable is None
                 ]
             )
         except Exception:
@@ -1315,10 +1314,10 @@ def main() -> None:
     m.add_argument(
         "--min-weight",
         type=float,
-        default=1.0,
+        default=10.0,
         dest="min_weight",
-        help="with --weights, drop ops whose usage is below this (default 1.0 = "
-        "<1 package); must match generate_treemap's --min-weight",
+        help="with --weights, drop ops whose usage is below this (default 10.0); "
+        "must match generate_treemap's --min-weight",
     )
     m.add_argument("--json", dest="json_path")
     m.add_argument(

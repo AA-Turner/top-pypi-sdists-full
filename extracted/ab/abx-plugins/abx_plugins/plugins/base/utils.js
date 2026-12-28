@@ -18,8 +18,6 @@ const { isDeepStrictEqual } = require("node:util");
 const BASE_CONFIG_PATH = path.join(__dirname, "config.json");
 const PROCESS_EXIT_SKIPPED = 10;
 const configCache = new Map();
-const contextKeys = ["ACTIVE_PERSONA", "PERSONAS_DIR", "DATA_DIR", "CRAWL_DIR", "SNAP_DIR"];
-let configContext;
 
 function writeFdFully(fd, text) {
   const buffer = Buffer.from(text, "utf8");
@@ -354,19 +352,13 @@ function loadConfig(configPath = null, { hydrateUserAgent: hydrateIdentity = tru
   const pluginConfigPath = resolveConfigPath(configPath);
   const pluginMtime = fs.statSync(pluginConfigPath).mtimeMs;
   const baseMtime = fs.statSync(BASE_CONFIG_PATH).mtimeMs;
-  // Long-lived callers can switch profiles without changing either schema.
-  // Drop all resolved values together so helper and plugin lookups cannot
-  // disagree about the current persona, even after switching back.
-  if (!configContext || contextKeys.some(key => process.env[key] !== configContext[key])) {
-    configCache.clear();
-    configContext = Object.fromEntries(contextKeys.map(key => [key, process.env[key]]));
-  }
   const cacheKey = pluginConfigPath;
   const cached = configCache.get(cacheKey);
   if (
     cached &&
     cached.pluginMtime === pluginMtime &&
-    cached.baseMtime === baseMtime
+    cached.baseMtime === baseMtime &&
+    cached.environment.every(([key, value]) => process.env[key] === value)
   ) {
     return hydrateIdentity ? hydrateUserAgent({ ...cached.config }, cached.properties) : { ...cached.config };
   }
@@ -388,14 +380,24 @@ function loadConfig(configPath = null, { hydrateUserAgent: hydrateIdentity = tru
 
   const config = {};
   const explicitConfigKeys = new Set();
+  // A long-lived hook can change settings without changing persona or files.
+  // Include absent keys too: adding one can override an alias or fallback.
+  // Chrome and the default personas path also depend on non-schema inputs.
+  const envKeys = new Set(["IN_DOCKER", "HOME", "USERPROFILE", "APPDATA", "XDG_CONFIG_HOME"]);
   // Only templates and fallback chains depend on previous passes. Resolve
   // environment aliases and parse JSON (including ABX_INSTALL_CACHE) once.
   const inputs = Object.entries(properties).map(([name, prop]) => {
     const fallback = prop["x-fallback"];
     const choices = [name, ...(prop["x-aliases"] || [])];
     if (fallback) choices.push(fallback);
+    for (const choice of choices) envKeys.add(choice);
     const key = choices.find((choice) => Object.hasOwn(process.env, choice));
     const raw = key === undefined ? undefined : process.env[key];
+    // The static schema default would otherwise look like an explicit true
+    // to direct Chrome hooks. A headless host can still use the sandbox.
+    if (name === "CHROME_SANDBOX" && raw === undefined) {
+      return [name, !parseConfigValue(process.env.IN_DOCKER, { type: "boolean" }), false];
+    }
     if (raw !== undefined) explicitConfigKeys.add(name);
     return [name, parseConfigValue(raw, prop), raw === undefined && fallback];
   });
@@ -428,8 +430,10 @@ function loadConfig(configPath = null, { hydrateUserAgent: hydrateIdentity = tru
     config.PERSONAS_DIR = path.join(getPlatformUserConfigDir(), "personas");
   }
   configCache.set(cacheKey, {
+    environment: Array.from(envKeys, key => [key, process.env[key]]),
     config,
     properties,
+    pluginSchema,
     pluginMtime,
     baseMtime,
   });
@@ -760,7 +764,36 @@ function mergeExtraContext(record) {
   return { ...extraContext, ...record };
 }
 
+function emitProcessReady(outputStr = "") {
+  const record = { type: "Process", status: "ready" };
+  if (outputStr) record.output_str = outputStr;
+  writeFdFully(1, `${JSON.stringify(record)}\n`);
+}
+
 function emitArchiveResultRecord(status, outputStr, extra = {}) {
+  // Use the emitting hook's own schema. Dependency settings and JSON-LD
+  // embedded by the archived site must never register local outputs.
+  const script = process.argv[1] || "";
+  if (status === "succeeded" && path.basename(script).startsWith("on_Snapshot__") && !extra.output_json) {
+    const dir = path.dirname(path.resolve(script));
+    const configPath = path.join(dir, "config.json");
+    const schema = configCache.get(configPath)?.pluginSchema ??
+      (fs.existsSync(configPath) ? JSON.parse(fs.readFileSync(configPath, "utf8")) : null);
+    if (schema?.canonical_outputs) {
+      const prefix = path.basename(dir) + "/";
+      const file = schema.output_str_type === "text" ? schema.default_output_path :
+        outputStr.startsWith(prefix) ? outputStr.slice(prefix.length) : outputStr;
+      const graph = [];
+      for (const node of schema.canonical_outputs) {
+        const contentUrl = node.contentUrl || file;
+        if (!contentUrl || (node.encodingFormat === "text/html" && !/\.(html?|xhtml)$/i.test(contentUrl))) continue;
+        // A successful hook may report a count instead of a saved file.
+        if (!fs.existsSync(contentUrl)) continue;
+        graph.push({...node, contentUrl});
+      }
+      if (graph.length) extra = {...extra, output_json: {"@context": "https://schema.org", "@graph": graph}};
+    }
+  }
   writeFdFully(
     1,
     `${JSON.stringify(
@@ -907,6 +940,7 @@ module.exports = {
   ensureNodeModuleResolution,
   parseArgs,
   normalizeUrl,
+  emitProcessReady,
   emitArchiveResultRecord,
   emitSnapshotRecord,
   writeFileAtomic,

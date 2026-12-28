@@ -16,8 +16,10 @@ Functions:
 
 from __future__ import annotations
 
+import io
 import re
-from typing import Any, TYPE_CHECKING
+import tokenize
+from typing import TYPE_CHECKING, Any
 from collections.abc import Callable, Iterable
 
 import numpy as np
@@ -42,7 +44,7 @@ def _unsupported_operation_error(exception: Exception) -> Exception:
     """
     message = exception.args[0]
     op, types = _no_matching_opcode.search(message).groups()
-    newmessage = "unsupported operand types for *%s*: " % op
+    newmessage = f"unsupported operand types for *{op}*: "
     newmessage += ", ".join(
         ne.necompiler.typecode_to_kind[t] for t in types[1:]
     )
@@ -73,9 +75,9 @@ def _check_indexable_cmp(
                 ne.necompiler.typeCompileAst(
                     ne.necompiler.expressionToAST(exprnode)
                 )
-            except NotImplementedError as nie:
+            except NotImplementedError as exc:
                 # Try to make this Numexpr error less cryptic.
-                raise _unsupported_operation_error(nie)
+                raise _unsupported_operation_error(exc) from exc
         return result
 
     newfunc.__name__ = getidxcmp.__name__
@@ -176,7 +178,7 @@ def _equiv_expr_node(
         y, ne.expressions.ExpressionNode
     ):
         return x == y
-    elif (
+    if (
         type(x) is not type(y)
         or not isinstance(x, ne.expressions.ExpressionNode)
         or not isinstance(y, ne.expressions.ExpressionNode)
@@ -185,7 +187,7 @@ def _equiv_expr_node(
         or len(x.children) != len(y.children)
     ):
         return False
-    for xchild, ychild in zip(x.children, y.children):
+    for xchild, ychild in zip(x.children, y.children, strict=False):
         if not _equiv_expr_node(xchild, ychild):
             return False
     return True
@@ -194,31 +196,19 @@ def _equiv_expr_node(
 def _get_idx_expr_recurse(
     exprnode: ne.expressions.ExpressionNode,
     indexedcols: frozenset[str],
-    idxexprs: list,
-    strexpr: list[str],
-) -> (
-    list[tuple[Any, tuple[str], tuple[Any]]]
-    | list[
-        tuple[ne.expressions.ExpressionNode, tuple[str, str], tuple[Any, Any]]
-    ]
-    | tuple[list, list[str]]
-):
+    offset: int,
+) -> tuple[list[tuple[Any, tuple[str, ...], tuple[Any, ...]]], str]:
     """Actual implementation of the `get_idx_expr()` wrapper.
 
-    'idxexprs' is a list of expressions in the form ``(var, (ops),
-    (limits))``. 'strexpr' is the indexable expression in string format.
-    These parameters will be received empty (i.e. [], ['']) for the
-    first time and populated during the different recursive calls.
-    Finally, they are returned in the last level to the original
-    wrapper.  If 'exprnode' is not indexable, it will return the tuple
-    ([], ['']) so as to signal this.
+    Return this subtree's index expressions and their boolean combination.
+    References in the string start at ``e{offset}``, after the preceding
+    subtree's expressions.  An unindexable subtree returns ``([], "")``.
 
     """
-    not_indexable = ([], [""])
+    not_indexable = ([], "")
     op_conv = {
         "and": "&",
         "or": "|",
-        "not": "~",
     }
     negcmp = {
         "lt": "ge",
@@ -251,16 +241,20 @@ def _get_idx_expr_recurse(
     if idxcmp[0]:
         if invert:
             var, op, value = idxcmp
-            if op == "eq" and value in [True, False]:
+            kinds = {child.astKind for child in exprnode.children}
+            if op == "eq" and kinds == {"bool"} and isinstance(value, bool):
                 # ``var`` must be a boolean index.  Flip its value.
                 value ^= True
-            else:
+            elif op in negcmp and not kinds & {"float", "double"}:
                 op = negcmp[op]
+            else:
+                # NaNs make ``~(x < v)`` differ from ``x >= v``.
+                return not_indexable
             expr = (var, (op,), (value,))
             invert = False
         else:
             expr = (idxcmp[0], (idxcmp[1],), (idxcmp[2],))
-        return [expr]
+        return [expr], f"e{offset}"
 
     # For now negations of complex expressions will be not supported as
     # forming part of an indexable condition.  This might be supported in
@@ -291,39 +285,21 @@ def _get_idx_expr_recurse(
     ):
         if lop in ["gt", "ge"] and rop in ["lt", "le"]:  # l <= x <= r
             expr = (lcolvar, (lop, rop), (llim, rlim))
-            return [expr]
+            return [expr], f"e{offset}"
         if lop in ["lt", "le"] and rop in ["gt", "ge"]:  # l >= x >= r
             expr = (rcolvar, (rop, lop), (rlim, llim))
-            return [expr]
+            return [expr], f"e{offset}"
 
     # Recursively get the expressions at the left and the right
-    lexpr = _get_idx_expr_recurse(left, indexedcols, idxexprs, strexpr)
-    rexpr = _get_idx_expr_recurse(right, indexedcols, idxexprs, strexpr)
+    lidx, lstr = _get_idx_expr_recurse(left, indexedcols, offset)
+    ridx, rstr = _get_idx_expr_recurse(right, indexedcols, offset + len(lidx))
 
-    def add_expr(expr, idxexprs: list, strexpr: list[str]) -> None:
-        """Add a single expression to the list."""
-        if isinstance(expr, list):
-            # expr is a single expression
-            idxexprs.append(expr[0])
-            lenexprs = len(idxexprs)
-            # Mutate the strexpr string
-            if lenexprs == 1:
-                strexpr[:] = ["e0"]
-            else:
-                strexpr[:] = [
-                    "(%s %s e%d)" % (strexpr[0], op_conv[op], lenexprs - 1)
-                ]
-
-    # Add expressions to the indexable list when they are and'ed, or
-    # they are both indexable.
-    if lexpr != not_indexable and (op == "and" or rexpr != not_indexable):
-        add_expr(lexpr, idxexprs, strexpr)
-        if rexpr != not_indexable:
-            add_expr(rexpr, idxexprs, strexpr)
-        return (idxexprs, strexpr)
-    if rexpr != not_indexable and op == "and":
-        add_expr(rexpr, idxexprs, strexpr)
-        return (idxexprs, strexpr)
+    if lstr and rstr:
+        return lidx + ridx, f"({lstr} {op_conv[op]} {rstr})"
+    # A conjunction can use either child's indexes. A disjunction needs
+    # both, or it could discard rows matching the unindexable child.
+    if op == "and":
+        return (lidx, lstr) if lstr else (ridx, rstr)
 
     # Can not use indexed column.
     return not_indexable
@@ -332,7 +308,7 @@ def _get_idx_expr_recurse(
 def _get_idx_expr(
     expr: ne.expressions.ExpressionNode,
     indexedcols: frozenset[str],
-) -> tuple[list[tuple[Any, tuple[str], tuple[Any]]], list[str]]:
+) -> tuple[list[tuple[Any, tuple[str, ...], tuple[Any, ...]]], str]:
     """Extract an indexable expression out of `exprnode`.
 
     Looks for variable-constant comparisons in the expression node
@@ -360,7 +336,7 @@ def _get_idx_expr(
     * ``~((a > 0) & (c_bool))``
 
     """
-    return _get_idx_expr_recurse(expr, indexedcols, [], [""])
+    return _get_idx_expr_recurse(expr, indexedcols, 0)
 
 
 class CompiledCondition:
@@ -423,14 +399,13 @@ idxvars: {self.index_variables}"""
             var, ops, _ = expr
             exprs2.append((var, ops, tuple(limit_values)))
         # Create a new container for the converted values
-        newcc = CompiledCondition(
+        return CompiledCondition(
             self.function,
             self.parameters,
             exprs2,
             self.string_expression,
             **self.kwargs,
         )
-        return newcc
 
 
 def _get_variable_names(
@@ -446,6 +421,35 @@ def _get_variable_names(
         elif hasattr(node, "children"):
             stack.extend(node.children)
     return list(set(names))  # remove repeated names
+
+
+def _alias_function_names(
+    condition: str, names: frozenset[str]
+) -> tuple[str, dict[str, str]]:
+    """Rename the variables of `condition` that are named like a function.
+
+    Numexpr turns the names of its functions (e.g. ``where`` or ``abs``)
+    into those functions, so a column with such a name cannot be used as
+    is.  The occurrences of `names` that are not function calls get an
+    alias.  The new condition and a mapping from aliases to names are
+    returned.
+
+    """
+    tokens = list(tokenize.generate_tokens(io.StringIO(condition).readline))
+    aliases = {}
+    for i, token in enumerate(tokens):
+        if token.type != tokenize.NAME or token.string not in names:
+            continue
+        following = [t for t in tokens[i + 1 :] if t.type != tokenize.NL]
+        if following and following[0].string == "(":
+            continue  # a function call
+        alias = f"__pt_var_{token.string}"
+        aliases[alias] = token.string
+        tokens[i] = token._replace(string=alias)
+    if not aliases:
+        return condition, aliases
+    condition = tokenize.untokenize((t.type, t.string) for t in tokens)
+    return condition.strip(), aliases
 
 
 def compile_condition(
@@ -465,22 +469,22 @@ def compile_condition(
     indicates the order of its parameters.
 
     """
+    # Give the variables named like a Numexpr function an alias.
+    condition, aliases = _alias_function_names(
+        condition, frozenset(typemap).intersection(ne.expressions.functions)
+    )
+    if aliases:
+        names = {name: alias for alias, name in aliases.items()}
+        typemap = {names.get(var, var): typ for var, typ in typemap.items()}
+        indexedcols = frozenset(names.get(col, col) for col in indexedcols)
+
     # Get the expression tree and extract index conditions.
     expr = ne.necompiler.stringToExpression(condition, typemap, {})
     if expr.astKind != "bool":
         raise TypeError(
-            "condition ``%s`` does not have a boolean type" % condition
+            f"condition ``{condition}`` does not have a boolean type"
         )
-    idxexprs = _get_idx_expr(expr, indexedcols)
-    # Post-process the answer
-    if isinstance(idxexprs, list):
-        # Simple expression
-        strexpr = ["e0"]
-    else:
-        # Complex expression
-        idxexprs, strexpr = idxexprs
-    # Get rid of the unnecessary list wrapper for strexpr
-    strexpr = strexpr[0]
+    idxexprs, strexpr = _get_idx_expr(expr, indexedcols)
 
     # Get the variable names used in the condition.
     # At the same time, build its signature.
@@ -491,14 +495,26 @@ def compile_condition(
         # reasons of inserting copy operators for unaligned,
         # *unidimensional* arrays.
         func = ne.necompiler.NumExpr(expr, signature)
-    except NotImplementedError as nie:
+    except NotImplementedError as exc:
         # Try to make this Numexpr error less cryptic.
-        raise _unsupported_operation_error(nie)
+        raise _unsupported_operation_error(exc) from exc
 
     _, ex_uses_vml = ne.necompiler.getExprNames(condition, {})
     kwargs = {"ex_uses_vml": ex_uses_vml}
 
     params = varnames
+    if aliases:
+        # Use the original names again.
+        orig = aliases.get
+        params = [orig(var, var) for var in params]
+        renamed = []
+        for var, ops, limits in idxexprs:
+            limits = tuple(
+                (orig(lim[0], lim[0]),) if isinstance(lim, tuple) else lim
+                for lim in limits
+            )
+            renamed.append((orig(var, var), ops, limits))
+        idxexprs = renamed
     # This is more comfortable to handle about than a tuple.
     return CompiledCondition(func, params, idxexprs, strexpr, **kwargs)
 

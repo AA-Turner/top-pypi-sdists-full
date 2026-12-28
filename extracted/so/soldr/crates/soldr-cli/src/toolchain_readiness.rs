@@ -1,44 +1,24 @@
-//! soldr#2618 — explicit pinned-toolchain provisioning for the blessed
-//! build path.
+//! Explicit pinned-toolchain provisioning for the blessed build path.
 //!
-//! Nothing on the blessed `soldr build --target <T>` path installed the
-//! pinned toolchain explicitly: `bootstrap_rustup` runs rustup-init with
-//! `--default-toolchain none`, so on a fresh root the toolchain was
-//! installed implicitly by whichever child process first invoked a rustup
-//! proxy — usually the soldr#1543 dependency prefetch, spawned
-//! concurrently with SDK preparation. `rustup target add` (which does not
-//! auto-install) then raced that in-flight install and failed with
-//! `Missing manifest in toolchain`, soldr exited, and the prefetch child
-//! was reaped mid-extraction via `kill_on_drop` — leaving a toolchain
-//! directory with some component manifests but no rustc and no channel
-//! manifest. rustup proxies treat directory-exists as installed, so every
-//! later run kept failing the same way: a permanent wedge.
+//! [`ensure_pinned_toolchain_installed`] installs the pinned toolchain
+//! sequentially before `rustup target add` or concurrent prefetch work runs,
+//! preventing races with implicit rustup-proxy installs that can leave a
+//! partial directory wedged without `rustc` or its channel manifest. The probe,
+//! install, and [`crate::prepare_cmd::rustup_add_target`] all pin the same
+//! `RUSTUP_HOME` (caller env if set, soldr-managed otherwise).
 //!
-//! This module makes the install explicit and sequential
-//! ([`ensure_pinned_toolchain_installed`]), and recovers a wedged partial
-//! state only in Soldr-managed private homes. Caller-selected shared homes
-//! fail closed with explicit recovery guidance instead of automatic removal.
-//! The probe, the install, and
-//! [`crate::prepare_cmd::rustup_add_target`] all force the same
-//! `RUSTUP_HOME` (caller env if set, soldr-managed otherwise), so the
-//! toolchain the probe inspects is the toolchain the install writes and
-//! the target add mutates.
+//! ## Shared filesystem contract
 //!
-//! ## Shared filesystem contract (soldr#2977)
-//!
-//! All callers classify a selected directory with the same evidence: `Missing`
-//! means the directory is absent; `Ready` requires
-//! `lib/rustlib/multirust-channel-manifest.toml`, native `bin/rustc` and, for a
-//! directory named for this host, its `libcore`/`libstd` files (soldr#3376); and
-//! `Partial` means the directory exists but either or both files are absent.
-//! Cargo's preparation memo additionally requires and fingerprints its
-//! `lib/rustlib/components` manifest. A caller-selected `RUSTUP_HOME` is never
-//! destructively repaired automatically: the error names the exact directory
-//! and explicit recovery command.
+//! Callers classify a toolchain directory uniformly: `Missing` = directory
+//! absent; `Ready` = `lib/rustlib/multirust-channel-manifest.toml`, native
+//! `bin/rustc`, and (for a host-named directory) `libcore`/`libstd` all exist;
+//! `Partial` = directory exists with required files absent. Cargo's preparation
+//! memo additionally fingerprints `lib/rustlib/components`. Partial state is
+//! auto-repaired only inside Soldr-managed private homes; caller-selected
+//! `RUSTUP_HOME` fails closed with the directory path and recovery command.
 
 use crate::core::toolchain_homes::{RustupHomeSearch, ToolchainEnv, ToolchainHomes};
 use crate::core::toolchain_verify::{verify_toolchain_dir, ToolchainDefect, VerifyDepth};
-use crate::core::CommandEnvExt as _;
 use crate::core::{
     run_installer_command_with_stderr_tail, InstallerWatchdogConfig, SoldrError, SoldrPaths,
 };
@@ -47,6 +27,7 @@ use std::path::{Path, PathBuf};
 pub(crate) const TOOLCHAIN_CHANNEL_MANIFEST: &str = "lib/rustlib/multirust-channel-manifest.toml";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[expect(clippy::struct_excessive_bools, reason = "baseline, soldr#5136")]
 pub(crate) struct MissingToolchainEvidence {
     pub(crate) channel_manifest: bool,
     pub(crate) native_rustc: bool,
@@ -103,19 +84,28 @@ pub(crate) fn toolchain_dir_name(channel: &str, host: &str) -> String {
     }
 }
 
-pub(crate) fn classify(
-    dir_exists: bool,
-    channel_manifest_exists: bool,
-    rustc_exists: bool,
-    host_std_exists: bool,
-) -> ToolchainReadiness {
-    if !dir_exists {
+/// Named filesystem probe inputs for [`classify`] (replaces 4 positional
+/// booleans, soldr#5136).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "pure 4-probe classification input"
+)]
+pub(crate) struct ToolchainDirProbes {
+    pub(crate) dir_exists: bool,
+    pub(crate) channel_manifest_exists: bool,
+    pub(crate) rustc_exists: bool,
+    pub(crate) host_std_exists: bool,
+}
+
+pub(crate) fn classify(probes: ToolchainDirProbes) -> ToolchainReadiness {
+    if !probes.dir_exists {
         return ToolchainReadiness::Missing;
     }
     let missing = MissingToolchainEvidence {
-        channel_manifest: !channel_manifest_exists,
-        native_rustc: !rustc_exists,
-        host_std: !host_std_exists,
+        channel_manifest: !probes.channel_manifest_exists,
+        native_rustc: !probes.rustc_exists,
+        host_std: !probes.host_std_exists,
         component_state: false,
     };
     if missing.channel_manifest || missing.native_rustc || missing.host_std {
@@ -155,6 +145,7 @@ fn has_component_defect(defects: &[ToolchainDefect]) -> bool {
 
 /// [`classify_toolchain_dir`] at a chosen depth: shallow on the `soldr cargo`
 /// path, deep where a toolchain is being prepared (soldr#4840).
+#[expect(clippy::wildcard_enum_match_arm, reason = "baseline, soldr#5136")]
 pub(crate) fn classify_toolchain_dir_at(
     toolchain_dir: &Path,
     depth: VerifyDepth,
@@ -170,12 +161,12 @@ pub(crate) fn classify_toolchain_dir_at(
     .is_none_or(|host| {
         crate::toolchain_std_libs::missing_std_triples(toolchain_dir, Some(&host), &[]).is_empty()
     });
-    let base = classify(
-        toolchain_dir.is_dir(),
-        channel_manifest.is_file(),
-        rustc.is_file(),
+    let base = classify(ToolchainDirProbes {
+        dir_exists: toolchain_dir.is_dir(),
+        channel_manifest_exists: channel_manifest.is_file(),
+        rustc_exists: rustc.is_file(),
         host_std_exists,
-    );
+    });
     if base == ToolchainReadiness::Missing
         || !has_component_defect(&verify_toolchain_dir(toolchain_dir, depth))
     {
@@ -225,13 +216,25 @@ fn pinned_channel() -> Result<Option<String>, SoldrError> {
     Ok(crate::core::read_rust_toolchain_manifest_from_ancestors(&workspace_root)?.channel)
 }
 
-/// Ensure the pinned toolchain (from `rust-toolchain.toml`) is fully
-/// installed in the effective `RUSTUP_HOME` before any rustup subcommand
-/// that requires it runs. No-op when no channel is pinned or the
-/// toolchain is already usable; installs sequentially otherwise; heals a
-/// partial toolchain by uninstalling the corrupt directory first.
+/// Resolve the active rustup channel following rustup's own precedence:
+/// a non-empty `RUSTUP_TOOLCHAIN` override takes precedence over the
+/// channel pinned in `rust-toolchain.toml`.
+pub(crate) fn resolve_effective_channel(
+    env: &ToolchainEnv,
+    pinned_channel: Option<String>,
+) -> Option<String> {
+    env.explicit_toolchain().or(pinned_channel)
+}
+
+/// Ensure the active toolchain (`RUSTUP_TOOLCHAIN` when set, else the pinned
+/// channel from `rust-toolchain.toml`) is fully installed in the effective
+/// `RUSTUP_HOME` before any rustup subcommand that requires it runs. No-op
+/// when no channel is configured or the toolchain is already usable; installs
+/// sequentially otherwise; heals a partial toolchain by uninstalling the
+/// corrupt directory first.
 pub(crate) fn ensure_pinned_toolchain_installed() -> Result<(), SoldrError> {
-    let Some(channel) = pinned_channel()? else {
+    let env = ToolchainEnv::from_process();
+    let Some(channel) = resolve_effective_channel(&env, pinned_channel()?) else {
         return Ok(());
     };
     ensure_toolchain_in_search(
@@ -339,11 +342,16 @@ fn ensure_toolchain_installed_at(
     crate::toolchain_funnel::with_home_lock_at(
         rustup_home,
         &format!("install the pinned toolchain {channel}"),
-        |_guard| install_or_heal_pinned(rustup_home, channel, host),
+        |guard| install_or_heal_pinned(guard, channel, host),
     )
 }
 
-fn install_or_heal_pinned(rustup_home: &Path, channel: &str, host: &str) -> Result<(), SoldrError> {
+fn install_or_heal_pinned(
+    guard: &crate::core::rustup_home_lock::RustupHomeGuard,
+    channel: &str,
+    host: &str,
+) -> Result<(), SoldrError> {
+    let rustup_home = guard.home();
     match probe_toolchain_state_at(rustup_home, channel, host, VerifyDepth::Deep) {
         ToolchainReadiness::Ready => Ok(()),
         ToolchainReadiness::Missing => {
@@ -353,9 +361,21 @@ fn install_or_heal_pinned(rustup_home: &Path, channel: &str, host: &str) -> Resu
                      installing it before continuing (soldr#2618)"
                 );
             }
+            let selector =
+                crate::core::tools::rustup::ToolchainSelector::parse(channel).map_err(|e| {
+                    SoldrError::InvalidConfiguration {
+                        message: format!("invalid toolchain channel `{channel}`: {e}"),
+                    }
+                })?;
             run_pinned_rustup(
-                rustup_home,
-                &["toolchain", "install", channel],
+                guard,
+                crate::core::tools::rustup::MutationRequest::ToolchainInstall {
+                    channel: selector,
+                    profile: crate::core::tools::rustup::RustupProfile::Minimal,
+                    components: &[],
+                    targets: &[],
+                    no_self_update: true,
+                },
                 "toolchain-install",
             )
         }
@@ -377,17 +397,33 @@ fn install_or_heal_pinned(rustup_home: &Path, channel: &str, host: &str) -> Resu
                 directory.display(),
                 describe_defects(&directory, missing),
             );
+            let selector =
+                crate::core::tools::rustup::ToolchainSelector::parse(channel).map_err(|e| {
+                    SoldrError::InvalidConfiguration {
+                        message: format!("invalid toolchain channel `{channel}`: {e}"),
+                    }
+                })?;
             // Best-effort cleanup: the partial directory is unusable, and
             // leaving it makes rustup skip the reinstall.
             let _ = run_pinned_rustup(
-                rustup_home,
-                &["toolchain", "uninstall", channel],
+                guard,
+                crate::core::tools::rustup::MutationRequest::ToolchainUninstall {
+                    toolchain: selector,
+                },
                 "toolchain-repair",
             );
-            let declared = declared_install_args();
-            let mut install = vec!["toolchain", "install", channel];
-            install.extend(declared.iter().map(String::as_str));
-            run_pinned_rustup(rustup_home, &install, "toolchain-install")?;
+            let (declared_components, declared_targets) = declared_install_requirements();
+            run_pinned_rustup(
+                guard,
+                crate::core::tools::rustup::MutationRequest::ToolchainInstall {
+                    channel: selector,
+                    profile: crate::core::tools::rustup::RustupProfile::Minimal,
+                    components: &declared_components,
+                    targets: &declared_targets,
+                    no_self_update: true,
+                },
+                "toolchain-install",
+            )?;
             match probe_toolchain_state_at(rustup_home, channel, host, VerifyDepth::Deep) {
                 ToolchainReadiness::Ready => Ok(()),
                 ToolchainReadiness::Missing => Err(SoldrError::Other(format!(
@@ -405,25 +441,19 @@ fn install_or_heal_pinned(rustup_home: &Path, channel: &str, host: &str) -> Resu
     }
 }
 
-/// `--component` / `--target` flags for everything the project's
-/// `rust-toolchain.toml` declares, so a repair reinstall restores them.
-fn declared_install_args() -> Vec<String> {
+/// Components and targets declared in the project's `rust-toolchain.toml`,
+/// so a repair reinstall restores them.
+fn declared_install_requirements() -> (Vec<String>, Vec<String>) {
     let manifest = std::env::current_dir()
         .ok()
         .and_then(|cwd| crate::core::read_rust_toolchain_manifest_from_ancestors(&cwd).ok());
     let Some(manifest) = manifest else {
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     };
-    let flagged = |flag: &str, values: Option<Vec<String>>| {
-        values
-            .unwrap_or_default()
-            .into_iter()
-            .flat_map(move |value| [flag.to_owned(), value])
-            .collect::<Vec<_>>()
-    };
-    let mut args = flagged("--component", manifest.components);
-    args.extend(flagged("--target", manifest.targets));
-    args
+    (
+        manifest.components.unwrap_or_default(),
+        manifest.targets.unwrap_or_default(),
+    )
 }
 
 /// The named defects of `directory`, for messages: the verifier's list, or
@@ -538,27 +568,37 @@ pub(crate) fn listed_toolchain_needs_reinstall(
 /// partial tree in soldr's managed home is uninstalled so the caller installs
 /// it again; one in a caller-selected `RUSTUP_HOME` is reported, not removed.
 pub(crate) fn discard_partial_listed(
+    guard: &crate::core::rustup_home_lock::RustupHomeGuard,
     installed_name: Option<String>,
 ) -> Result<Option<String>, SoldrError> {
     let Some(name) = installed_name else {
         return Ok(None);
     };
-    let Some(rustup_home) = crate::toolchain::effective_rustup_home() else {
-        return Ok(Some(name));
-    };
+    let rustup_home = guard.home();
     let caller_selected = ToolchainEnv::from_process().rustup_home_is_caller_selected();
-    if !listed_toolchain_needs_reinstall(&rustup_home, &name, caller_selected)? {
+    if !listed_toolchain_needs_reinstall(rustup_home, &name, caller_selected)? {
         return Ok(Some(name));
     }
     eprintln!(
         "soldr: toolchain {name} is partially installed (an earlier install was \
          interrupted); reinstalling it"
     );
-    let mut command = std::process::Command::new(crate::rustup_binary());
-    command.args(["toolchain", "uninstall", &name]);
+    let rustup = crate::rustup_binary();
+    let selector = crate::core::tools::rustup::ToolchainSelector::parse(&name).map_err(|e| {
+        SoldrError::InvalidConfiguration {
+            message: format!("invalid toolchain `{name}`: {e}"),
+        }
+    })?;
+    let mut command = crate::core::tools::rustup::Rustup::new(&rustup).render_mutation(
+        guard,
+        None,
+        crate::core::tools::rustup::MutationRequest::ToolchainUninstall {
+            toolchain: selector,
+        },
+    );
     crate::apply_implicit_toolchain_homes(&mut command);
-    crate::core::suppress_windows_console_window(&mut command);
-    crate::toolchain_funnel::run_mutation(
+    crate::toolchain_funnel::run_mutation_locked(
+        guard,
         &mut command,
         &format!("rustup toolchain uninstall {name}"),
     )?;
@@ -585,25 +625,25 @@ fn shared_home_partial_toolchain_error(
 /// Run a rustup subcommand under the same forced homes as
 /// [`crate::prepare_cmd::rustup_add_target`], so probe, install, and
 /// target add all act on one toolchain store.
-fn run_pinned_rustup(rustup_home: &Path, args: &[&str], kind: &str) -> Result<(), SoldrError> {
-    if args.first() == Some(&"toolchain") && args.get(1) == Some(&"install") {
+fn run_pinned_rustup(
+    guard: &crate::core::rustup_home_lock::RustupHomeGuard,
+    request: crate::core::tools::rustup::MutationRequest<'_>,
+    kind: &str,
+) -> Result<(), SoldrError> {
+    if let crate::core::tools::rustup::MutationRequest::ToolchainInstall { channel, .. } = request {
         // soldr#3195: an install under test would download a toolchain.
-        crate::core::forbid_toolchain_install_tripwire(&format!("rustup {}", args.join(" ")))?;
-    }
-    let paths = SoldrPaths::new()?;
-    let rustup = crate::binaries::rustup_binary();
-    let mut command = std::process::Command::new(rustup);
-    let mut full_args: Vec<&str> = args.to_vec();
-    if args.first() == Some(&"toolchain") && args.get(1) == Some(&"install") {
-        full_args.extend(["--profile", "minimal", "--no-self-update"]);
+        crate::core::forbid_toolchain_install_tripwire(&format!(
+            "rustup toolchain install {}",
+            channel.as_str()
+        ))?;
         // soldr#4853: fetch the archives ahead of rustup, under the lock
         // the caller holds. Best effort.
-        if let Some(channel) = args.get(2) {
+        if let Ok(host) = crate::core::TargetSpec::parse(crate::pyo3_detect::host_triple()) {
             crate::toolchain_preseed::preseed(
-                rustup_home,
+                guard,
                 crate::fetch::rustup_plan::PlanRequest {
-                    channel: (*channel).to_string(),
-                    host: crate::pyo3_detect::host_triple().to_string(),
+                    channel: channel.as_str().to_string(),
+                    host,
                     profile: None,
                     components: Vec::new(),
                     targets: Vec::new(),
@@ -611,17 +651,22 @@ fn run_pinned_rustup(rustup_home: &Path, args: &[&str], kind: &str) -> Result<()
             );
         }
     }
-    command.args(&full_args);
-    command.env_key(
-        crate::core::EnvKey::CargoHome,
-        ToolchainHomes::provision(&ToolchainEnv::from_process(), &paths)
-            .cargo_home
-            .value,
+    let paths = SoldrPaths::new()?;
+    let cargo_home = ToolchainHomes::provision(&ToolchainEnv::from_process(), &paths)
+        .cargo_home
+        .value;
+    let rustup = crate::binaries::rustup_binary();
+    let mut command = crate::core::tools::rustup::Rustup::new(&rustup).render_mutation(
+        guard,
+        Some(&cargo_home),
+        request,
     );
-    // The probed and locked home, never a second derivation (soldr#4835).
-    command.env_key(crate::core::EnvKey::RustupHome, rustup_home);
-    crate::core::suppress_windows_console_window(&mut command);
-    let context = format!("rustup {}", full_args.join(" "));
+    crate::rustup_origin::route(&mut command);
+    let rendered: Vec<String> = command
+        .get_args()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
+    let context = format!("rustup {}", rendered.join(" "));
     let mut run = || {
         run_installer_command_with_stderr_tail(
             &mut command,

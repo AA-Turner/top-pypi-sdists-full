@@ -3,8 +3,10 @@
 
 use jiter::JsonValue;
 use pyo3::basic::CompareOp;
+use pyo3::intern;
 use pyo3::prelude::*;
-use pyo3::types::{PyFloat, PyInt, PyString};
+use pyo3::sync::MutexExt;
+use pyo3::types::{PyBool, PyBytes, PyFloat, PyInt, PyString};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::borrow::Cow;
 use std::cell::RefCell;
@@ -15,7 +17,7 @@ use valgebra_core::{Constraint, DefIx, Field, MapClause, OperandIx, Schema, SeqK
 use super::memo::{self, MemoPlan, for_each_child};
 use super::pattern::{Regex, compile_pattern};
 use crate::input::Value;
-use crate::oracle::{is_stdlib_class, kind_beneath};
+use crate::oracle::{is_the_decimal_class, kind_beneath};
 
 pub(crate) struct RecordPlan {
     pub(crate) by_name: FxHashMap<Arc<str>, usize>,
@@ -177,10 +179,10 @@ pub(crate) type AttrsIndex = FxHashMap<usize, AttrsPlan>;
 /// schema, so an entry always refers to the same live node.
 pub(crate) type RecordIndex = FxHashMap<usize, RecordPlan>;
 
-/// A precomputed decision table for one union whose members are all literals: the
-/// `int`-typed literal values that fit a machine integer, and the `str`-typed
-/// literal values. An exact `int`/`str` value's membership is then a single set
-/// lookup instead of a scan of every branch.
+/// A precomputed decision table for one union whose members are all literals, or
+/// `None` and literals: the `int`-typed literal values that fit a machine integer,
+/// and the `str`-typed literal values. An exact `int`/`str` value's membership is
+/// then a single set lookup instead of a scan of every branch.
 ///
 /// And the addresses of the pooled constants behind those values, so the
 /// constant itself -- an interned string, a cached small integer, which is what
@@ -188,11 +190,22 @@ pub(crate) type RecordIndex = FxHashMap<usize, RecordPlan>;
 /// address, without decoding or hashing its text. The pool holds each constant
 /// for as long as the validator lives, so no other object can have its address
 /// meanwhile, and an exact `int` or `str` is equal to itself: an address found
-/// here is a value the set beside it holds.
+/// here is a value the set beside it holds. So are `None`, a `bool` and an exact
+/// `bytes`, which are found by their address alone.
 pub(crate) struct UnionPlan {
     ints: FxHashSet<i64>,
     strs: FxHashSet<Box<str>>,
     pooled: Pooled,
+    /// Whether the union holds `None`, `True` and `False`, asked of a parsed value,
+    /// which has no address.
+    null: bool,
+    truth: bool,
+    falsity: bool,
+    /// The addresses of the constants of any other class whose `==` is `object`'s,
+    /// `str`'s or `int`'s ([`compares_without_python`]): the members of an
+    /// enumeration. One found here is asked its own `==`, which a program may have
+    /// put on the class since.
+    compared: FxHashSet<usize>,
     /// The levels a member's own walk opens, which the table answers in place of:
     /// a literal's one, and where a pattern is among them its refinement's and its
     /// base's ([`Ctx::room_for`](crate::check::ctx::Ctx::room_for)).
@@ -270,10 +283,12 @@ impl UnionPlan {
     /// covers, else `None` to defer to the linear scan. Only an exact `int`
     /// matches `int` literals and only an exact `str` matches `str` literals
     /// (Python's cross-type equality is excluded by the same-type literal rule),
-    /// so the set lookup is authoritative for those two types. A boolean,
-    /// float, `None`, bytes, big integer, subclass instance, or JSON value
-    /// returns `None` and is scanned linearly, matching `literal_matches`
-    /// exactly; a parsed value is asked of [`UnionPlan::decide_parsed`] apart.
+    /// so the set lookup is authoritative for those two types. `None`, a boolean,
+    /// a `bytes` and an enumeration's member are answered where they are a constant
+    /// the plan holds. Any of them that is none, a float, a big integer, another
+    /// subclass instance, or a JSON value returns `None` and is scanned linearly,
+    /// matching `literal_matches` exactly; a parsed value is asked of
+    /// [`UnionPlan::decide_parsed`] apart.
     pub(crate) fn decide(&self, value: &Value<'_, '_>) -> Option<bool> {
         let Value::Py(v) = value else { return None };
         self.decide_object(v)
@@ -284,11 +299,25 @@ impl UnionPlan {
     /// builds of it, so the two sets answer for it as they answer for that
     /// object: its text is valid UTF-8, so no literal the `str` set leaves out --
     /// one holding a lone surrogate -- equals it, and no big-integer literal
-    /// equals a machine word. Any other parsed value is scanned.
+    /// equals a machine word. A `null` and a boolean are the one object of their
+    /// value. Any other parsed value is scanned.
+    #[inline]
     pub(crate) fn decide_parsed(&self, json: &JsonValue<'_>) -> Option<bool> {
         match json {
             JsonValue::Str(text) => Some(self.strs.contains(text.as_ref())),
             JsonValue::Int(number) => Some(self.ints.contains(number)),
+            _ => self.decide_parsed_singleton(json),
+        }
+    }
+
+    /// [`UnionPlan::decide_parsed`] for a `null` or a boolean. Out of line, so an array
+    /// of strings or integers reads the two sets in place.
+    #[inline(never)]
+    fn decide_parsed_singleton(&self, json: &JsonValue<'_>) -> Option<bool> {
+        match json {
+            JsonValue::Null => Some(self.null),
+            JsonValue::Bool(true) => Some(self.truth),
+            JsonValue::Bool(false) => Some(self.falsity),
             _ => None,
         }
     }
@@ -297,7 +326,7 @@ impl UnionPlan {
     /// asks without making a [`Value`] of it.
     pub(crate) fn decide_object(&self, v: &Bound<'_, PyAny>) -> Option<bool> {
         // Asked before the type: the object at a pooled address is the
-        // constant, an exact `int` or `str` equal to itself.
+        // constant, of a builtin type whose every object equals itself.
         if self.pooled.holds(v.as_ptr() as usize) {
             return Some(true);
         }
@@ -311,8 +340,57 @@ impl UnionPlan {
             let s = v.cast::<PyString>().ok()?.to_str().ok()?;
             return Some(self.strs.contains(s));
         }
-        None
+        self.is_a_compared_constant(v).then_some(true)
     }
+
+    /// Whether `v` is a constant the plan asks its own `==` and equals itself, as the
+    /// branch of that constant admits it. An error is no answer, and the scan meets it
+    /// again. Out of line: a list of strings or integers is read through
+    /// [`UnionPlan::decide_object`] and pays nothing for it.
+    #[inline(never)]
+    fn is_a_compared_constant(&self, v: &Bound<'_, PyAny>) -> bool {
+        self.compared.contains(&(v.as_ptr() as usize)) && v.eq(v).is_ok_and(|equal| equal)
+    }
+}
+
+/// Whether `value` is the pooled `literal` object itself, of a builtin type
+/// whose equality holds of every object and runs no Python: an exact `str`,
+/// `int`, `bool` or `bytes`, or `None`.
+///
+/// Such a value has the literal's type and equals it, so `literal_matches`
+/// holds of it, and asking costs two type reads and a rich comparison that
+/// answer what the pointer already did. A literal a program spells in its own
+/// source is usually the very object it validates -- a string constant is
+/// interned, a small integer is cached -- so this is the common case, not a
+/// curiosity. A float is not among the types: the same `nan` is not equal to
+/// itself, so `Literal[nan]` refuses the object it names. Nor is any class with
+/// an `__eq__` of its own, whose answer is its own and whose running is a call.
+pub(crate) fn is_the_constant(value: &Bound<'_, PyAny>, literal: &Bound<'_, PyAny>) -> bool {
+    value.is(literal)
+        && (value.is_exact_instance_of::<PyString>()
+            || value.is_exact_instance_of::<PyInt>()
+            || value.is_exact_instance_of::<PyBool>()
+            || value.is_exact_instance_of::<PyBytes>()
+            || value.is_none())
+}
+
+/// Whether `==` between two objects of the class of `constant` runs no Python: the
+/// class takes it from `object`, which compares by identity, or from `str` or `int`,
+/// as an enumeration of either does. So which constant is asked first is nothing a
+/// program can see.
+fn compares_without_python(constant: &Bound<'_, PyAny>) -> bool {
+    let py = constant.py();
+    let name = intern!(py, "__eq__");
+    let bases = [
+        py.get_type::<PyAny>(),
+        py.get_type::<PyString>(),
+        py.get_type::<PyInt>(),
+    ];
+    constant.get_type().getattr(name).is_ok_and(|own| {
+        bases
+            .iter()
+            .any(|base| base.getattr(name).is_ok_and(|held| own.is(&held)))
+    })
 }
 
 /// The union index for a whole validator: each all-literal union's members-buffer
@@ -570,41 +648,14 @@ impl Leaf {
             Schema::Str => Leaf::Kind(Exact::Str),
             Schema::Bytes => Leaf::Kind(Exact::Bytes),
             Schema::Refine { base, constraints } => match **base {
-                Schema::Int => {
-                    let word = |index: OperandIx| {
-                        let operand = operand(index)?;
-                        if !operand.is_exact_instance_of::<PyInt>() {
-                            return None;
-                        }
-                        operand.extract::<i64>().ok()
-                    };
-                    let (mut least, mut most) = (i64::MIN, i64::MAX);
-                    for constraint in constraints.iter() {
-                        match constraint {
-                            Constraint::Ge(i) => least = least.max(word(*i)?),
-                            Constraint::Gt(i) => least = least.max(word(*i)?.checked_add(1)?),
-                            Constraint::Le(i) => most = most.min(word(*i)?),
-                            Constraint::Lt(i) => most = most.min(word(*i)?.checked_sub(1)?),
-                            _ => return None,
-                        }
-                    }
-                    Leaf::Ints(least, most)
-                }
-                Schema::Float => Leaf::Floats(
-                    constraints
-                        .iter()
-                        .map(|constraint| {
-                            let (index, test): (_, fn(f64) -> FloatTest) = match constraint {
-                                Constraint::Ge(i) => (i, |f| FloatTest::Order(CompareOp::Ge, f)),
-                                Constraint::Gt(i) => (i, |f| FloatTest::Order(CompareOp::Gt, f)),
-                                Constraint::Le(i) => (i, |f| FloatTest::Order(CompareOp::Le, f)),
-                                Constraint::Lt(i) => (i, |f| FloatTest::Order(CompareOp::Lt, f)),
-                                Constraint::MultipleOf(i) => (i, FloatTest::Step),
-                                _ => return None,
-                            };
-                            Some(test(float_operand(operand(*index)?)?))
-                        })
-                        .collect::<Option<_>>()?,
+                Schema::Int => Leaf::ints(constraints, operand)?,
+                Schema::Float => Leaf::floats(constraints, operand)?,
+                Schema::Anything(_) => Leaf::Any(
+                    [
+                        Leaf::ints(constraints, operand)?,
+                        Leaf::floats(constraints, operand)?,
+                    ]
+                    .into(),
                 ),
                 _ => return None,
             },
@@ -620,6 +671,52 @@ impl Leaf {
             }
             _ => return None,
         })
+    }
+
+    /// A refinement of `int` by `constraints`, or `None` where one is no order
+    /// bound whose `operand` is an exact `int` a machine word holds.
+    fn ints<'p>(
+        constraints: &[Constraint],
+        operand: impl Fn(OperandIx) -> Option<&'p Bound<'p, PyAny>>,
+    ) -> Option<Leaf> {
+        let word = |index: OperandIx| {
+            let operand = operand(index)?;
+            if !operand.is_exact_instance_of::<PyInt>() {
+                return None;
+            }
+            operand.extract::<i64>().ok()
+        };
+        let (mut least, mut most) = (i64::MIN, i64::MAX);
+        for constraint in constraints {
+            match constraint {
+                Constraint::Ge(i) => least = least.max(word(*i)?),
+                Constraint::Gt(i) => least = least.max(word(*i)?.checked_add(1)?),
+                Constraint::Le(i) => most = most.min(word(*i)?),
+                Constraint::Lt(i) => most = most.min(word(*i)?.checked_sub(1)?),
+                _ => return None,
+            }
+        }
+        Some(Leaf::Ints(least, most))
+    }
+
+    /// A refinement of `float` by `constraints`, or `None` where one is no order
+    /// bound or step whose `operand` a float holds.
+    fn floats<'p>(
+        constraints: &[Constraint],
+        operand: impl Fn(OperandIx) -> Option<&'p Bound<'p, PyAny>>,
+    ) -> Option<Leaf> {
+        let tests = constraints.iter().map(|constraint| {
+            let (index, test): (_, fn(f64) -> FloatTest) = match constraint {
+                Constraint::Ge(i) => (i, |f| FloatTest::Order(CompareOp::Ge, f)),
+                Constraint::Gt(i) => (i, |f| FloatTest::Order(CompareOp::Gt, f)),
+                Constraint::Le(i) => (i, |f| FloatTest::Order(CompareOp::Le, f)),
+                Constraint::Lt(i) => (i, |f| FloatTest::Order(CompareOp::Lt, f)),
+                Constraint::MultipleOf(i) => (i, FloatTest::Step),
+                _ => return None,
+            };
+            Some(test(float_operand(operand(*index)?)?))
+        });
+        Some(Leaf::Floats(tests.collect::<Option<_>>()?))
     }
 
     /// Each of `members` as a leaf, or `None` where one is none.
@@ -1182,6 +1279,55 @@ pub(crate) fn unindexed_held() -> usize {
 /// within an address space of 1 GiB.
 pub(crate) const PATTERNS_HELD: usize = 256 << 20;
 
+/// The bytes of the texts a validator keeps to refuse by ([`RefusalTexts`]), together: 1 MiB.
+///
+/// A text repeats what the schema holds, a pattern whole among it, and a union inside another
+/// is named in both, so the texts together may be longer than the schema. Past the figure a
+/// text is written at each refusal, as one the caller's code names is.
+pub(crate) const REFUSAL_TEXTS_HELD: usize = 1 << 20;
+
+/// The text each union and each pattern that refused a value is named by, keyed by the address
+/// of the union's members, as [`ValidatorIndex::unions`] is, or of the pattern's text, as
+/// [`ValidatorIndex::regexes`] is.
+///
+/// Filled as the validator refuses, since most schemas refuse little and a text no one reads
+/// costs its build. The lock is held for a lookup and a copy, and nothing of the caller's runs
+/// under it: the text is written before it is taken.
+#[derive(Default)]
+pub(crate) struct RefusalTexts(Mutex<KeptTexts>);
+
+#[derive(Default)]
+struct KeptTexts {
+    texts: FxHashMap<usize, Box<str>>,
+    /// The bytes of the texts together.
+    held: usize,
+}
+
+impl RefusalTexts {
+    /// The text the union or the pattern whose buffer is at `node` is named by, where one is
+    /// kept.
+    pub(crate) fn held(&self, node: usize, py: Python<'_>) -> Option<String> {
+        let kept = self.0.lock_py_attached(py).ok()?;
+        kept.texts.get(&node).map(|text| String::from(&**text))
+    }
+
+    /// Keep `text` for the buffer at `node`, unless the texts together would pass
+    /// [`REFUSAL_TEXTS_HELD`]. Two threads may write one text at once, and the first is kept.
+    pub(crate) fn keep(&self, node: usize, text: &str, py: Python<'_>) {
+        let Ok(mut kept) = self.0.lock_py_attached(py) else {
+            return;
+        };
+        let KeptTexts { texts, held } = &mut *kept;
+        let together = *held + text.len();
+        if together <= REFUSAL_TEXTS_HELD
+            && let Entry::Vacant(free) = texts.entry(node)
+        {
+            free.insert(Box::from(text));
+            *held = together;
+        }
+    }
+}
+
 /// The per-validator precompute: record-field lookups, literal-union decision
 /// tables, and compiled string patterns, all built once from the finished schema
 /// and reused across calls.
@@ -1217,6 +1363,8 @@ pub(crate) struct ValidatorIndex {
     /// text in the schema; the refinement walk reads it for a `Regex(...)`
     /// constraint instead of recompiling.
     pub(crate) regexes: RegexIndex,
+    /// What each union and each pattern that refused a value is named by ([`RefusalTexts`]).
+    pub(crate) texts: RefusalTexts,
     /// Which definitions a walk may remember at a value, and which nodes arm
     /// the memo ([`MemoPlan`]). Empty for a schema with no definitions.
     pub(crate) memo: MemoPlan,
@@ -1378,9 +1526,7 @@ impl ValidatorIndex {
         let float = float_operand(operand);
         let held_as = if kind_beneath(operand).is_some() {
             BoundOperand::Derived
-        } else if float.is_none()
-            && is_stdlib_class(&operand.get_type(), "decimal", "Decimal").unwrap_or(false)
-        {
+        } else if float.is_none() && is_the_decimal_class(&operand.get_type()).unwrap_or(false) {
             BoundOperand::Decimal
         } else {
             BoundOperand::Plain
@@ -1832,7 +1978,7 @@ fn words_of(schema: &Schema) -> Option<Vec<Box<str>>> {
     }
 }
 
-/// Build a [`UnionPlan`] when every union member is a literal or a pattern
+/// Build a [`UnionPlan`] when every union member is `None`, a literal or a pattern
 /// listing its words ([`words_of`]), bucketing the `int` and `str` literal values
 /// and the words; returns `None` (so the union stays a linear scan) when any
 /// member is neither. A big-integer or other-typed literal is not bucketed —
@@ -1842,10 +1988,20 @@ fn literal_union_plan(py: Python<'_>, members: &[Schema], pool: &[Py<PyAny>]) ->
     let mut ints = FxHashSet::default();
     let mut strs = FxHashSet::default();
     let mut pooled = Vec::new();
+    let mut compared = FxHashSet::default();
+    let (mut null, mut truth, mut falsity) = (false, false, false);
     for member in members {
-        let Schema::Literal(idx) = member else {
-            strs.extend(words_of(member)?);
-            continue;
+        let idx = match member {
+            Schema::Literal(idx) => idx,
+            Schema::NoneType => {
+                null = true;
+                pooled.push(py.None().as_ptr() as usize);
+                continue;
+            }
+            _ => {
+                strs.extend(words_of(member)?);
+                continue;
+            }
         };
         // Bounds-check rather than index directly: a corrupt pool index abandons
         // the precompute (no fast path) instead of panicking across the FFI
@@ -1872,14 +2028,29 @@ fn literal_union_plan(py: Python<'_>, members: &[Schema], pool: &[Py<PyAny>]) ->
             }
             strs.insert(s.into());
             pooled.push(constant.as_ptr() as usize);
+        } else if is_the_constant(constant, constant) {
+            null |= constant.is_none();
+            if let Ok(boolean) = constant.cast::<PyBool>() {
+                truth |= boolean.is_true();
+                falsity |= !boolean.is_true();
+            }
+            pooled.push(constant.as_ptr() as usize);
+        } else if compares_without_python(constant) {
+            compared.insert(constant.as_ptr() as usize);
         }
     }
-    let holds_a_pattern = !members.iter().all(|one| matches!(one, Schema::Literal(_)));
+    let holds_a_pattern = members
+        .iter()
+        .any(|one| matches!(one, Schema::Refine { .. }));
     Some(UnionPlan {
         levels: 1 + usize::from(holds_a_pattern),
         ints,
         strs,
         pooled: Pooled::of(&pooled),
+        null,
+        truth,
+        falsity,
+        compared,
     })
 }
 

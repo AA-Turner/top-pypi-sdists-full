@@ -25,10 +25,13 @@ from aiobotocore.eventstream import AioEventStream
 from aiobotocore.response import StreamingBody
 
 from .literals import (
+    AgentSpaceRelationshipTypeType,
     ApprovalActionTypeType,
     ApprovalStatusType,
     AuthFlowType,
+    AwsSourceModeType,
     CapabilityTypeType,
+    ChatArchiveStatusType,
     DayOfWeekType,
     ExecutionStatusType,
     GithubRepoOwnerTypeType,
@@ -40,6 +43,7 @@ from .literals import (
     MCPServerAuthorizationMethodType,
     NewRelicRegionType,
     OrderTypeType,
+    OrgSourceAccountReasonCodeType,
     PostRegisterServiceSupportedServiceType,
     PriorityType,
     PrivateConnectionStatusType,
@@ -70,6 +74,8 @@ __all__ = (
     "AWSConfigurationTypeDef",
     "AdditionalServiceDetailsTypeDef",
     "AdditionalServiceRegistrationStepTypeDef",
+    "AgentSpaceConfigurationTypeDef",
+    "AgentSpaceServiceDetailsTypeDef",
     "AgentSpaceTypeDef",
     "ApprovalActionTypeDef",
     "ApprovalPatternTypeDef",
@@ -150,6 +156,8 @@ __all__ = (
     "GetAssociationOutputTypeDef",
     "GetBacklogTaskRequestTypeDef",
     "GetBacklogTaskResponseTypeDef",
+    "GetChatRequestTypeDef",
+    "GetChatResponseTypeDef",
     "GetOperatorAppInputTypeDef",
     "GetOperatorAppOutputTypeDef",
     "GetRecommendationRequestTypeDef",
@@ -237,6 +245,7 @@ __all__ = (
     "MCPServerSigV4ConfigurationTypeDef",
     "MCPServerSigV4ServiceDetailsTypeDef",
     "MCPToolDetailTypeDef",
+    "MSTeamsBidirectionalConfigurationTypeDef",
     "MSTeamsChannelTypeDef",
     "MSTeamsConfigurationTypeDef",
     "MSTeamsTransmissionTargetTypeDef",
@@ -247,6 +256,10 @@ __all__ = (
     "NewRelicServiceAuthorizationConfigTypeDef",
     "NewRelicServiceDetailsTypeDef",
     "OAuthAdditionalStepDetailsTypeDef",
+    "OrgSourceDeploymentStateOutputTypeDef",
+    "OrgSourceDeploymentStateTypeDef",
+    "OrgSourceIssueOutputTypeDef",
+    "OrgSourceIssueTypeDef",
     "PagerDutyAuthorizationConfigTypeDef",
     "PagerDutyConfigurationOutputTypeDef",
     "PagerDutyConfigurationTypeDef",
@@ -268,6 +281,7 @@ __all__ = (
     "ReferenceOutputTypeDef",
     "RegisterServiceInputTypeDef",
     "RegisterServiceOutputTypeDef",
+    "RegisteredAgentSpaceServiceDetailsTypeDef",
     "RegisteredAzureDevOpsServiceDetailsTypeDef",
     "RegisteredAzureIdentityDetailsOutputTypeDef",
     "RegisteredAzureIdentityDetailsTypeDef",
@@ -329,6 +343,10 @@ __all__ = (
     "SlackConfigurationTypeDef",
     "SlackTransmissionTargetTypeDef",
     "SourceAwsConfigurationTypeDef",
+    "SourceAwsOrgConfigurationOutputTypeDef",
+    "SourceAwsOrgConfigurationTypeDef",
+    "SourceAwsOrgUnitOutputTypeDef",
+    "SourceAwsOrgUnitTypeDef",
     "TagResourceRequestTypeDef",
     "TaskFilterTypeDef",
     "TaskTypeDef",
@@ -355,6 +373,8 @@ __all__ = (
     "UpdateAssociationOutputTypeDef",
     "UpdateBacklogTaskRequestTypeDef",
     "UpdateBacklogTaskResponseTypeDef",
+    "UpdateChatRequestTypeDef",
+    "UpdateChatResponseTypeDef",
     "UpdateGoalRequestTypeDef",
     "UpdateGoalResponseTypeDef",
     "UpdateOperatorAppIdpConfigInputTypeDef",
@@ -379,6 +399,10 @@ class AWSConfigurationTypeDef(TypedDict):
     accountType: Literal["monitor"]
     agentElevatedRoleArn: NotRequired[str]
     agentElevatedRoleArnStatus: NotRequired[ValidationStatusType]
+    serviceManagementRoleArn: NotRequired[str]
+
+class RegisteredAgentSpaceServiceDetailsTypeDef(TypedDict):
+    assumableRoleArn: str
 
 class RegisteredAzureDevOpsServiceDetailsTypeDef(TypedDict):
     organizationName: str
@@ -454,6 +478,15 @@ class RegisteredSlackServiceDetailsTypeDef(TypedDict):
 class OAuthAdditionalStepDetailsTypeDef(TypedDict):
     authorizationUrl: str
 
+class AgentSpaceConfigurationTypeDef(TypedDict):
+    targetAgentSpaceArn: str
+    relationshipType: AgentSpaceRelationshipTypeType
+    targetAgentSpaceName: NotRequired[str]
+    targetAgentSpaceDescription: NotRequired[str]
+
+class AgentSpaceServiceDetailsTypeDef(TypedDict):
+    assumableRoleArn: str
+
 class AgentSpaceTypeDef(TypedDict):
     name: str
     createdAt: datetime
@@ -463,6 +496,7 @@ class AgentSpaceTypeDef(TypedDict):
     locale: NotRequired[str]
     kmsKeyArn: NotRequired[str]
     preferences: NotRequired[dict[Literal["elevatedActionsEnabled"], bool]]
+    awsSourceMode: NotRequired[AwsSourceModeType]
 
 class ApprovalActionTypeDef(TypedDict):
     toolUseId: NotRequired[str]
@@ -545,6 +579,7 @@ class ChatExecutionTypeDef(TypedDict):
     createdAt: datetime
     updatedAt: NotRequired[datetime]
     summary: NotRequired[str]
+    archiveStatus: NotRequired[ChatArchiveStatusType]
 
 class CreateAgentSpaceInputTypeDef(TypedDict):
     name: str
@@ -554,6 +589,7 @@ class CreateAgentSpaceInputTypeDef(TypedDict):
     clientToken: NotRequired[str]
     tags: NotRequired[Mapping[str, str]]
     preferences: NotRequired[Mapping[Literal["elevatedActionsEnabled"], bool]]
+    awsSourceMode: NotRequired[AwsSourceModeType]
 
 class ReferenceInputTypeDef(TypedDict):
     system: str
@@ -700,6 +736,10 @@ class GetBacklogTaskRequestTypeDef(TypedDict):
     agentSpaceId: str
     taskId: str
 
+class GetChatRequestTypeDef(TypedDict):
+    agentSpaceId: str
+    executionId: str
+
 class GetOperatorAppInputTypeDef(TypedDict):
     agentSpaceId: str
 
@@ -792,6 +832,7 @@ class ListChatsRequestTypeDef(TypedDict):
     userId: NotRequired[str]
     maxResults: NotRequired[int]
     nextToken: NotRequired[str]
+    archiveStatus: NotRequired[ChatArchiveStatusType]
 
 class ListExecutionsRequestTypeDef(TypedDict):
     agentSpaceId: str
@@ -913,6 +954,10 @@ class MCPServerSigV4AuthorizationConfigTypeDef(TypedDict):
     mcpRoleArn: NotRequired[str]
     customHeaders: NotRequired[Mapping[str, str]]
 
+class MSTeamsBidirectionalConfigurationTypeDef(TypedDict):
+    roleArn: str
+    enabled: NotRequired[bool]
+
 class MSTeamsChannelTypeDef(TypedDict):
     channelName: str
     channelId: str
@@ -935,6 +980,18 @@ class NewRelicApiKeyConfigTypeDef(TypedDict):
     applicationIds: NotRequired[Sequence[str]]
     entityGuids: NotRequired[Sequence[str]]
     alertPolicyIds: NotRequired[Sequence[str]]
+
+class OrgSourceIssueOutputTypeDef(TypedDict):
+    reasonCode: OrgSourceAccountReasonCodeType
+    accountCount: int
+    accountIds: list[str]
+    message: NotRequired[str]
+
+class OrgSourceIssueTypeDef(TypedDict):
+    reasonCode: OrgSourceAccountReasonCodeType
+    accountCount: int
+    accountIds: Sequence[str]
+    message: NotRequired[str]
 
 class PagerDutyOAuthClientCredentialsConfigTypeDef(TypedDict):
     clientId: str
@@ -1094,6 +1151,14 @@ class SlackChannelTypeDef(TypedDict):
     channelId: str
     channelName: NotRequired[str]
 
+class SourceAwsOrgUnitOutputTypeDef(TypedDict):
+    organizationalUnitId: str
+    accountIds: NotRequired[list[str]]
+
+class SourceAwsOrgUnitTypeDef(TypedDict):
+    organizationalUnitId: str
+    accountIds: NotRequired[Sequence[str]]
+
 class TagResourceRequestTypeDef(TypedDict):
     resourceArn: str
     tags: Mapping[str, str]
@@ -1108,11 +1173,19 @@ class UpdateAgentSpaceInputTypeDef(TypedDict):
     description: NotRequired[str]
     locale: NotRequired[str]
     preferences: NotRequired[Mapping[Literal["elevatedActionsEnabled"], bool]]
+    awsSourceMode: NotRequired[AwsSourceModeType]
 
 class UpdateBacklogTaskRequestTypeDef(TypedDict):
     agentSpaceId: str
     taskId: str
     taskStatus: NotRequired[TaskStatusType]
+    clientToken: NotRequired[str]
+
+class UpdateChatRequestTypeDef(TypedDict):
+    agentSpaceId: str
+    executionId: str
+    summary: NotRequired[str]
+    archiveStatus: NotRequired[ChatArchiveStatusType]
     clientToken: NotRequired[str]
 
 class UpdateOperatorAppIdpConfigInputTypeDef(TypedDict):
@@ -1155,6 +1228,7 @@ class AdditionalServiceDetailsTypeDef(TypedDict):
     mcpserversigv4: NotRequired[RegisteredMCPServerSigV4DetailsTypeDef]
     remoteagent: NotRequired[RegisteredRemoteAgentDetailsTypeDef]
     remoteagentsigv4: NotRequired[RegisteredRemoteAgentSigV4DetailsTypeDef]
+    agentspace: NotRequired[RegisteredAgentSpaceServiceDetailsTypeDef]
 
 class AdditionalServiceRegistrationStepTypeDef(TypedDict):
     oauth: NotRequired[OAuthAdditionalStepDetailsTypeDef]
@@ -1265,6 +1339,14 @@ class GetAssetResponseTypeDef(TypedDict):
     asset: AssetTypeDef
     ResponseMetadata: ResponseMetadataTypeDef
 
+class GetChatResponseTypeDef(TypedDict):
+    executionId: str
+    summary: str
+    createdAt: datetime
+    updatedAt: datetime
+    archiveStatus: ChatArchiveStatusType
+    ResponseMetadata: ResponseMetadataTypeDef
+
 class ListAgentSpacesOutputTypeDef(TypedDict):
     agentSpaces: list[AgentSpaceTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
@@ -1306,6 +1388,13 @@ class UpdateApprovalActionResponseTypeDef(TypedDict):
 
 class UpdateAssetResponseTypeDef(TypedDict):
     asset: AssetTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class UpdateChatResponseTypeDef(TypedDict):
+    executionId: str
+    summary: str
+    updatedAt: datetime
+    archiveStatus: ChatArchiveStatusType
     ResponseMetadata: ResponseMetadataTypeDef
 
 UpdatePrivateConnectionCertificateOutputTypeDef = TypedDict(
@@ -1553,6 +1642,16 @@ class NetworkAccessConfigurationTypeDef(TypedDict):
 class NewRelicServiceAuthorizationConfigTypeDef(TypedDict):
     apiKey: NotRequired[NewRelicApiKeyConfigTypeDef]
 
+class OrgSourceDeploymentStateOutputTypeDef(TypedDict):
+    deployedAccountCount: NotRequired[int]
+    issues: NotRequired[list[OrgSourceIssueOutputTypeDef]]
+    lastEvaluatedAt: NotRequired[datetime]
+
+class OrgSourceDeploymentStateTypeDef(TypedDict):
+    deployedAccountCount: NotRequired[int]
+    issues: NotRequired[Sequence[OrgSourceIssueTypeDef]]
+    lastEvaluatedAt: NotRequired[TimestampTypeDef]
+
 class PagerDutyAuthorizationConfigTypeDef(TypedDict):
     oAuthClientCredentials: NotRequired[PagerDutyOAuthClientCredentialsConfigTypeDef]
 
@@ -1747,6 +1846,7 @@ class MSTeamsConfigurationTypeDef(TypedDict):
     teamId: str
     teamName: str
     transmissionTarget: MSTeamsTransmissionTargetTypeDef
+    bidirectional: NotRequired[MSTeamsBidirectionalConfigurationTypeDef]
 
 class PendingMessageTypeDef(TypedDict):
     messageId: str
@@ -1758,6 +1858,16 @@ class ReleaseManagementConfigurationTypeDef(TypedDict):
 
 class NewRelicServiceDetailsTypeDef(TypedDict):
     authorizationConfig: NewRelicServiceAuthorizationConfigTypeDef
+
+class SourceAwsOrgConfigurationOutputTypeDef(TypedDict):
+    accountType: Literal["source"]
+    organizationalUnit: SourceAwsOrgUnitOutputTypeDef
+    deploymentState: NotRequired[OrgSourceDeploymentStateOutputTypeDef]
+
+class SourceAwsOrgConfigurationTypeDef(TypedDict):
+    accountType: Literal["source"]
+    organizationalUnit: SourceAwsOrgUnitTypeDef
+    deploymentState: NotRequired[OrgSourceDeploymentStateTypeDef]
 
 class PagerDutyDetailsTypeDef(TypedDict):
     scopes: Sequence[str]
@@ -1911,9 +2021,11 @@ class ServiceDetailsTypeDef(TypedDict):
     mcpserversigv4: NotRequired[MCPServerSigV4ServiceDetailsTypeDef]
     remoteagent: NotRequired[RemoteAgentServiceDetailsTypeDef]
     remoteagentsigv4: NotRequired[RemoteAgentSigV4ServiceDetailsTypeDef]
+    agentspace: NotRequired[AgentSpaceServiceDetailsTypeDef]
 
 class ServiceConfigurationOutputTypeDef(TypedDict):
     sourceAws: NotRequired[SourceAwsConfigurationTypeDef]
+    sourceAwsOrg: NotRequired[SourceAwsOrgConfigurationOutputTypeDef]
     aws: NotRequired[AWSConfigurationTypeDef]
     github: NotRequired[GitHubConfigurationTypeDef]
     slack: NotRequired[SlackConfigurationTypeDef]
@@ -1933,10 +2045,12 @@ class ServiceConfigurationOutputTypeDef(TypedDict):
     remoteagent: NotRequired[dict[str, Any]]
     remoteagentsigv4: NotRequired[dict[str, Any]]
     msteams: NotRequired[MSTeamsConfigurationTypeDef]
+    agentspace: NotRequired[AgentSpaceConfigurationTypeDef]
     releaseManagement: NotRequired[ReleaseManagementConfigurationTypeDef]
 
 class ServiceConfigurationTypeDef(TypedDict):
     sourceAws: NotRequired[SourceAwsConfigurationTypeDef]
+    sourceAwsOrg: NotRequired[SourceAwsOrgConfigurationTypeDef]
     aws: NotRequired[AWSConfigurationTypeDef]
     github: NotRequired[GitHubConfigurationTypeDef]
     slack: NotRequired[SlackConfigurationTypeDef]
@@ -1956,6 +2070,7 @@ class ServiceConfigurationTypeDef(TypedDict):
     remoteagent: NotRequired[Mapping[str, Any]]
     remoteagentsigv4: NotRequired[Mapping[str, Any]]
     msteams: NotRequired[MSTeamsConfigurationTypeDef]
+    agentspace: NotRequired[AgentSpaceConfigurationTypeDef]
     releaseManagement: NotRequired[ReleaseManagementConfigurationTypeDef]
 
 AssetContentTypeDef = TypedDict(

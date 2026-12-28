@@ -62,49 +62,93 @@ std::string role_prefix(const TqDecodeMeta& m, int role)
     case kTqAttendHeadpack:
         return kernel("tq_decode_headpack_splitk_kernel", rp);
     case kTqReduceWarpLse:
+        if (m.abi >= 11)
+            return kernel("tq_splitk_reduce_kernel_warp",
+                          tint(hd) + tint(hd / 32) + tint(m.warp_reduce_max_splits));
         return kernel("tq_splitk_reduce_kernel_warp",
                       tint(hd) + tbool(true) + tint(hd / 32) + tint(m.warp_reduce_max_splits));
     case kTqReduceWarpChunkedLse:
+        if (m.abi >= 11)
+            return kernel("tq_splitk_reduce_kernel_warp",
+                          tint(hd) + tint(hd / 32 / m.reduce_nchunk)
+                              + tint(m.warp_reduce_max_splits));
         return kernel("tq_splitk_reduce_kernel_warp",
                       tint(hd) + tbool(true) + tint(hd / 32 / m.reduce_nchunk)
                           + tint(m.warp_reduce_max_splits));
     case kTqReduceSplitLse:
+        if (m.abi >= 11)
+            return kernel("tq_splitk_reduce_kernel_split", tint(hd) + tint(1) + tbool(false));
         return kernel("tq_splitk_reduce_kernel_split", tint(hd) + tbool(true) + tint(1) + tbool(false));
     case kTqReduceSplitChunkedLse:
+        if (m.abi >= 11)
+            return kernel("tq_splitk_reduce_kernel_split",
+                          tint(hd) + tint(m.reduce_nchunk) + tbool(false));
         return kernel("tq_splitk_reduce_kernel_split",
                       tint(hd) + tbool(true) + tint(m.reduce_nchunk) + tbool(false));
     case kTqReduceMlaRoundedFloatLse:
+        if (m.abi >= 11)
+            return kernel("tq_splitk_reduce_kernel_split",
+                          tint(hd) + tint(m.reduce_nchunk) + tint(kTqRoundedFloatStore));
         return kernel("tq_splitk_reduce_kernel_split",
                       tint(hd) + tbool(true) + tint(m.reduce_nchunk) + tint(kTqRoundedFloatStore));
     case kTqMtpReduceLse:
+        if (m.abi >= 11)
+            return kernel("tq_splitk_reduce_kernel_split_mtp", tint(hd));
         return kernel("tq_splitk_reduce_kernel_split_mtp",
                       tint(hd) + tint(m.abi >= 9 ? 1 : m.reduce_nwarps) + tbool(true));
     case kTqMtpReduce4:
+        if (m.abi >= 11)
+            return kernel("tq_splitk_reduce_kernel_split_mtp", tint(hd));
         return kernel("tq_splitk_reduce_kernel_split_mtp", tint(hd) + tint(4) + tbool(false));
     case kTqMtpReduce4Lse:
+        if (m.abi >= 11)
+            return kernel("tq_splitk_reduce_kernel_split_mtp", tint(hd));
         return kernel("tq_splitk_reduce_kernel_split_mtp", tint(hd) + tint(4) + tbool(true));
     case kTqMtpReduce8:
+        if (m.abi >= 11)
+            return kernel("tq_splitk_reduce_kernel_split_mtp", tint(hd));
         return kernel("tq_splitk_reduce_kernel_split_mtp", tint(hd) + tint(8) + tbool(false));
     case kTqMtpReduce8Lse:
+        if (m.abi >= 11)
+            return kernel("tq_splitk_reduce_kernel_split_mtp", tint(hd));
         return kernel("tq_splitk_reduce_kernel_split_mtp", tint(hd) + tint(8) + tbool(true));
     case kTqReduceWarp:
+        if (m.abi >= 11)
+            return kernel("tq_splitk_reduce_kernel_warp",
+                          tint(hd) + tint(hd / 32) + tint(m.warp_reduce_max_splits));
         return kernel("tq_splitk_reduce_kernel_warp",
                       tint(hd) + tbool(lse) + tint(hd / 32) + tint(m.warp_reduce_max_splits));
     case kTqReduceWarpChunked:
+        if (m.abi >= 11)
+            return kernel("tq_splitk_reduce_kernel_warp",
+                          tint(hd) + tint(hd / 32 / m.reduce_nchunk)
+                              + tint(m.warp_reduce_max_splits));
         return kernel("tq_splitk_reduce_kernel_warp",
                       tint(hd) + tbool(lse) + tint(hd / 32 / m.reduce_nchunk)
                           + tint(m.warp_reduce_max_splits));
     case kTqReduceSplit:
+        if (m.abi >= 11)
+            return kernel("tq_splitk_reduce_kernel_split", tint(hd) + tint(1) + tbool(false));
         return kernel("tq_splitk_reduce_kernel_split", tint(hd) + tbool(lse) + tint(1) + tbool(false));
     case kTqReduceSplitChunked:
+        if (m.abi >= 11)
+            return kernel("tq_splitk_reduce_kernel_split",
+                          tint(hd) + tint(m.reduce_nchunk) + tbool(false));
         return kernel("tq_splitk_reduce_kernel_split",
                       tint(hd) + tbool(lse) + tint(m.reduce_nchunk) + tbool(false));
     case kTqReduceSplitRot:
+        if (m.abi >= 11)
+            return kernel("tq_splitk_reduce_rot_kernel", tint(hd));
         return kernel("tq_splitk_reduce_rot_kernel", tint(hd) + tbool(lse));
     case kTqReduceMlaRoundedFloat:
+        if (m.abi >= 11)
+            return kernel("tq_splitk_reduce_kernel_split",
+                          tint(hd) + tint(m.reduce_nchunk) + tint(kTqRoundedFloatStore));
         return kernel("tq_splitk_reduce_kernel_split",
                       tint(hd) + tbool(lse) + tint(m.reduce_nchunk) + tint(kTqRoundedFloatStore));
     case kTqReduceGroup:
+        if (m.abi >= 11)
+            return kernel("tq_splitk_reduce_kernel_split", tint(hd) + tint(1) + tbool(true));
         return kernel("tq_splitk_reduce_kernel_split", tint(hd) + tbool(false) + tint(1) + tbool(true));
     case kTqOscarRows:
         return kernel("tq_oscar_rotate_rows_kernel", tint(hd));
@@ -131,6 +175,8 @@ std::string role_prefix(const TqDecodeMeta& m, int role)
     case kTqMtpAgingSumSwa:
         return kernel("tq_verify_wide_aging_sum", ident("RangePolicy_SWA") + tint(m.block_m));
     case kTqMtpReduce:
+        if (m.abi >= 11)
+            return kernel("tq_splitk_reduce_kernel_split_mtp", tint(hd));
         return kernel("tq_splitk_reduce_kernel_split_mtp",
                       tint(hd) + tint(m.abi >= 9 ? 1 : m.reduce_nwarps) + tbool(lse));
     case kTqAttendMla:

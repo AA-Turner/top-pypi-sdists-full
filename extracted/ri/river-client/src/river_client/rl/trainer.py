@@ -37,11 +37,12 @@ from .advantages import (
     _rollout_counts,
     _training_rewards,
     accumulation_scale,
+    normalization_scale,
 )
 from river_client import _native_request
 
 from ._native import native_data as _native_data
-from .batch import TrainingBatch, _Build, _Item, admission_window
+from .batch import TrainingBatch, _Build, _Item, admission_window, scale_batch
 from .spill import Spill, resolve_spill
 from .checkpoint import (
     Checkpointing,
@@ -1337,6 +1338,39 @@ class AsyncTrainer:
         if cancelled is not None:
             raise cancelled
 
+    def _supports_gradient_scale(self) -> bool:
+        capabilities = self.engine.server_capabilities
+        return capabilities is not None and "gradient_scale_v1" in capabilities.features
+
+    def _defer_non_overlap_normalization(self) -> bool:
+        """Defer batch normalization to optim_step(gradient_scale=...) when safe.
+
+        Built-in losses are positively homogeneous of degree one in advantages,
+        so keeping per-token advantages unscaled during forward_backward and
+        applying the global factor at optim_step preserves the objective while
+        avoiding tiny backward cotangents on large batches. Requires affirmative
+        gradient_scale_v1 support; endpoints without it (and custom adapters
+        without capability discovery) keep pre-divided advantages.
+        """
+        return (
+            not self._loss_binding.is_custom
+            and self._loss_binding.normalize != "sum"
+            and self._supports_gradient_scale()
+        )
+
+    def _fold_replay_gradient_scale(self, data, optimizer_kwargs, chunks):
+        """Fold a non-overlapped journal's gradient_scale into advantages on legacy endpoints."""
+        if (
+            chunks is not None
+            or self._loss_binding.is_custom
+            or "gradient_scale" not in optimizer_kwargs
+            or self._supports_gradient_scale()
+        ):
+            return data, optimizer_kwargs
+        optimizer_kwargs = dict(optimizer_kwargs)
+        scale = optimizer_kwargs.pop("gradient_scale")
+        return scale_batch(data, scale), optimizer_kwargs
+
     async def _refresh_policy(self):
         if self.engine.server_capabilities is not None:
             self.engine.server_capabilities.require("policy_versions_v1")
@@ -2346,6 +2380,9 @@ class AsyncTrainer:
     async def _update(self, data, optimizer_kwargs, *, chunks=None, recovering=False):
         if recovering:
             self._committed_step = self.engine.model.step
+            data, optimizer_kwargs = self._fold_replay_gradient_scale(
+                data, optimizer_kwargs, chunks
+            )
             # Journal data is restored even when its original trajectories were
             # fresh. Reuse captures where possible, with admission-time fallback.
             if chunks is None:
@@ -3761,6 +3798,10 @@ class AsyncTrainer:
                                 ]
                                 await self._load_restamped(trajectories)
                                 self._apply_policy_provenance(trajectories)
+                                defer_normalization = (
+                                    not self._overlap
+                                    and self._defer_non_overlap_normalization()
+                                )
                                 data, metrics = await call(
                                     _build_batch,
                                     [g.trajectories for g in backward_groups],
@@ -3774,6 +3815,7 @@ class AsyncTrainer:
                                         if self.stale_policy == "mask_span"
                                         else None
                                     ),
+                                    defer_normalization=defer_normalization,
                                     include_loss_mask=self._loss_binding.is_custom,
                                     loss=self._loss_binding,
                                 )
@@ -3833,9 +3875,29 @@ class AsyncTrainer:
                                             await self._admit_available(rows)
                                     self._updating = True
                                     if not self._overlap:
+                                        scale = (
+                                            normalization_scale(
+                                                self._loss_binding.normalize, metrics
+                                            )
+                                            if defer_normalization
+                                            else 1.0
+                                        )
+                                        if defer_normalization and scale != 1.0:
+                                            optimizer_kwargs["gradient_scale"] = scale
                                         fb, optim = await self._update(
                                             data, optimizer_kwargs
                                         )
+                                        if defer_normalization:
+                                            if scale != 1.0 and "loss" in fb.metrics:
+                                                fb = dataclasses.replace(
+                                                    fb,
+                                                    metrics={
+                                                        **fb.metrics,
+                                                        "loss": fb.metrics["loss"]
+                                                        * scale,
+                                                    },
+                                                )
+                                            metrics["train/gradient_scale"] = scale
                                         update = {
                                             "data": data,
                                             "optimizer": optimizer_kwargs,

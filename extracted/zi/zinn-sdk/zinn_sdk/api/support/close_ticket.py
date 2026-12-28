@@ -47,6 +47,11 @@ def _parse_response(*, client: AuthenticatedClient | Client, response: httpx.Res
 
         return response_404
 
+    if response.status_code == 409:
+        response_409 = Error.from_dict(response.json())
+
+        return response_409
+
     if response.status_code == 429:
         response_429 = Error.from_dict(response.json())
 
@@ -77,7 +82,8 @@ def sync_detailed(
     """Close a support ticket.
 
      Closes the ticket. Idempotent — closing an already-closed ticket returns it unchanged rather than
-    erroring. Requires `tickets.reply`.
+    erroring. Through an AI connection, a ticket opened in the last hour that has no answer yet stays
+    open (`409`). Requires `tickets.reply`.
 
     Args:
         ticket_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -110,7 +116,8 @@ def sync(
     """Close a support ticket.
 
      Closes the ticket. Idempotent — closing an already-closed ticket returns it unchanged rather than
-    erroring. Requires `tickets.reply`.
+    erroring. Through an AI connection, a ticket opened in the last hour that has no answer yet stays
+    open (`409`). Requires `tickets.reply`.
 
     Args:
         ticket_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -138,7 +145,8 @@ async def asyncio_detailed(
     """Close a support ticket.
 
      Closes the ticket. Idempotent — closing an already-closed ticket returns it unchanged rather than
-    erroring. Requires `tickets.reply`.
+    erroring. Through an AI connection, a ticket opened in the last hour that has no answer yet stays
+    open (`409`). Requires `tickets.reply`.
 
     Args:
         ticket_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -169,7 +177,8 @@ async def asyncio(
     """Close a support ticket.
 
      Closes the ticket. Idempotent — closing an already-closed ticket returns it unchanged rather than
-    erroring. Requires `tickets.reply`.
+    erroring. Through an AI connection, a ticket opened in the last hour that has no answer yet stays
+    open (`409`). Requires `tickets.reply`.
 
     Args:
         ticket_id (UUID): UUIDv7 identifier — sortable by creation time. Example:

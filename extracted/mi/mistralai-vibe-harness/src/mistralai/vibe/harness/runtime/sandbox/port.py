@@ -25,6 +25,7 @@ from typing import Annotated, Literal, Protocol
 from pydantic import Field, JsonValue, field_validator, model_validator
 
 from ... import sandbox_helpers
+from ...app_server.session.models.configuration import LARGE_OUTPUT_MAX_BASH_OUTPUT_BYTES
 from ...core import protocol as core_protocol
 from ...sandbox_helpers import installed as installed_helper
 from ...sandbox_helpers import running_calls
@@ -94,7 +95,7 @@ class SandboxTransportSettings(RuntimeModel):
 
     transport_reserve_seconds: Annotated[int, Field(ge=1, le=MAX_TRANSPORT_RESERVE_SECONDS)] = 5
     recovery: SandboxRecoverySettings = Field(default_factory=SandboxRecoverySettings)
-    max_bash_output_bytes: Annotated[int, Field(ge=1, le=sandbox_helpers.MAX_BASH_OUTPUT_BYTES)] = (
+    max_bash_output_bytes: Annotated[int, Field(ge=1, le=LARGE_OUTPUT_MAX_BASH_OUTPUT_BYTES)] = (
         sandbox_helpers.MAX_BASH_OUTPUT_BYTES
     )
     """How much of each of a bash command's stdout and stderr the helper keeps, in bytes: the
@@ -102,11 +103,15 @@ class SandboxTransportSettings(RuntimeModel):
     the Harness under its own truncation policy, such as a reinforcement-learning environment,
     states that policy here instead of taking the helper's default.
 
-    The ceiling is that default, so the setting only lowers what a bash result carries. A result
-    therefore never grows past what the Harness already sends today, and the sizes the Workflow
-    host and the events API must carry are unchanged. Raising it would need the measurement
-    `MAX_BASH_OUTPUT_BYTES` itself rests on: at 64,000 bytes a stream, worst-case JSON escaping
-    of both streams stays under the saved-file and Temporal payload limits."""
+    The default, `MAX_BASH_OUTPUT_BYTES`, rests on a measurement: at 64,000 bytes a stream,
+    worst-case JSON escaping of both streams stays under the saved-file and Temporal payload
+    limits. The ceiling is the Vibe CLI's own limit, 512 KiB, which an agent that saves large
+    results to files may ask for (`AgentConfig.large_output.max_bash_output_bytes`, see
+    `agent_sandbox_transport`). Above the default, a result of plain text still fits those
+    limits, but one whose two streams are both near the ceiling, or full of characters that JSON
+    escapes, may not: its file save then fails, and the model reads Core's inline excerpt
+    instead. The helper keeps each stream short enough to carry once JSON-encoded twice, so such
+    output keeps less than this limit and the result stays under Temporal's payload limit."""
 
 
 class SandboxExecuteRequest(RuntimeModel):
@@ -203,14 +208,25 @@ class WorkflowSandboxLostError(WorkflowSandboxUnavailableError):
     the Sandbox also deletes it, destroy hooks first, and a resource that borrows it leaves it to
     the owner. An activity carries it out in its failure's details
     (``SANDBOX_CANNOT_START_COMMANDS_DETAIL``), so the failure keeps this error's type.
+
+    ``cannot_start_reason``, when its host knows it, says why no command can start, and implies
+    ``cannot_start_commands``: ``"full"``, its memory or process table is full, so stopping the
+    processes its commands started may let commands start again; ``"stopped"``, the Sandbox
+    stopped, and nothing starts in it again. An activity carries it in one more detail
+    (``SANDBOX_CANNOT_START_REASON_DETAIL``).
     """
 
     def __init__(
-        self, *args: object, before_start: bool = False, cannot_start_commands: bool = False
+        self,
+        *args: object,
+        before_start: bool = False,
+        cannot_start_commands: bool = False,
+        cannot_start_reason: Literal["full", "stopped"] | None = None,
     ) -> None:
         super().__init__(*args)
         self.before_start = before_start
-        self.cannot_start_commands = cannot_start_commands
+        self.cannot_start_commands = cannot_start_commands or cannot_start_reason is not None
+        self.cannot_start_reason = cannot_start_reason
 
 
 class WorkflowSandboxCommandPreparationError(RuntimeError):
@@ -1517,7 +1533,8 @@ def build_helper_run_command() -> str:
     runs the first helper whose `BUNDLE_DIGEST` is this host's, the same sources, in this order:
 
     - The one in the interpreter's own packages, when the interpreter is one a sandbox names
-      for the helper, as the local host names the worker's (see `helper_command_on`). The
+      for the helper. The local host names the worker's with the directory its harness is in,
+      so it stops here and never reaches the places below (see `helper_command_on`). The
       image's `python3` loads no packages of its own.
     - The one the image installed in `IMAGE_HARNESS_DIRECTORY`.
     - Otherwise the copy this host installed in the sandbox's temporary directory. Nothing
@@ -1526,7 +1543,9 @@ def build_helper_run_command() -> str:
       sandbox's job (see `_HELPER_HOME`).
 
     A sandbox with neither, or with a copy that lost a file the call loads, exits with
-    `installed_helper.NOT_INSTALLED_EXIT_CODE` before the operation starts.
+    `installed_helper.NOT_INSTALLED_EXIT_CODE` before the operation starts; the local host's
+    run of the worker's own copy exits 126 instead and says to restart the worker (see
+    `helper_command_on`).
     """
 
     return _python_command(_helper_home_script() + _run_helper_script())
@@ -1955,17 +1974,73 @@ def _compact(script: str) -> str:
     return "\n".join(lines)
 
 
-def helper_command_on(python: str, command: str) -> str:
+def helper_command_on(python: str, command: str, *, harness_directory: str | None = None) -> str:
     """Return ``command`` run on the interpreter ``python`` in place of the image's `python3`,
     when the host built it to install or run the helper, to stage a request or to reset processes.
 
     ``python`` is one the sandbox names for the helper, such as the worker's own, so the
-    helper in its own packages runs. Any other command comes back unchanged.
+    helper in its own packages runs. With ``harness_directory``, the directory that holds this
+    harness's `mistralai` package, a helper run runs the helper only from there: `-I` leaves
+    out a user site and `PYTHONPATH`, where the harness may be. When that directory no longer
+    holds this helper version, as after an upgrade while the worker runs, or lost a module the
+    run checks for, the run fails and says to restart the worker; it never reaches the
+    helper's other places. The install, the request staging and the process reset import only
+    the standard library, so they run without that check. Any other command comes back unchanged.
     """
 
     if not is_helper_command(command):
         return command
-    return f"{shlex.quote(python)} -I -c {command.removeprefix(HELPER_COMMAND_PREFIX)}"
+    script = command.removeprefix(HELPER_COMMAND_PREFIX)
+    if harness_directory is None or not command.startswith(f"{build_helper_run_command()} "):
+        return f"{shlex.quote(python)} -I -c {script}"
+    return f"{shlex.quote(python)} -I -c {shlex.quote(_helper_loader(harness_directory))} {script}"
+
+
+def _helper_loader(harness_directory: str) -> str:
+    """The script that imports this helper version from ``harness_directory``, then runs the
+    script that follows it with its arguments, so `sys.argv` is what `-c script` gives.
+
+    The script then finds the helper already imported, so it never looks in another place.
+    Where the directory is already on the path, as site-packages is for an installed wheel, it
+    keeps its place after the standard library, as in the worker. Otherwise, as for a user
+    site that `-I` leaves out, it goes after the standard library and before the first
+    site-packages, where the worker has a user site, so its modules never shadow the standard
+    library's. When the directory no longer holds this helper version, or lost a module that
+    `installed.run` checks for before the operation, the helper fails as one that did not
+    start, so the host neither installs it nor retries it.
+    """
+
+    # ASCII Python literals: JSON writes a character outside the Basic Multilingual Plane, such
+    # as an emoji in a path, as two escapes that Python reads as two lone surrogates, and a raw
+    # non-ASCII character can change on its way to the interpreter (a Windows code page, a
+    # login shell's locale).
+    directory = ascii(harness_directory)
+    failure = ascii(
+        f"could not load this worker's sandbox helper ({sandbox_helpers.BUNDLE_DIGEST})"
+        f" from {harness_directory}: restart the worker"
+    )
+    return f"""
+import site, sys
+if {directory} not in sys.path:
+    sites = set(site.getsitepackages())
+    at = next((i for i, p in enumerate(sys.path) if p in sites), len(sys.path))
+    sys.path.insert(at, {directory})
+    del sites, at
+try:
+    from mistralai.vibe.harness.sandbox_helpers import BUNDLE_DIGEST, installed
+except Exception as error:
+    BUNDLE_DIGEST = repr(error)
+if BUNDLE_DIGEST != {sandbox_helpers.BUNDLE_DIGEST!r}:
+    sys.stderr.write({failure} + f": found {{BUNDLE_DIGEST}}\\n")
+    raise SystemExit({_HELPER_NOT_STARTED_EXIT_CODE})
+try:
+    exec(sys.argv.pop(1))
+except SystemExit as stop:
+    if stop.code != {installed_helper.NOT_INSTALLED_EXIT_CODE}:
+        raise
+    sys.stderr.write({failure} + "\\n")
+    raise SystemExit({_HELPER_NOT_STARTED_EXIT_CODE})
+"""
 
 
 def is_helper_command(command: str) -> bool:
@@ -2018,7 +2093,10 @@ def build_helper_command(
     return f"{helper_command} {shlex.quote(operation)} --request-base64 {shlex.quote(encoded)}"
 
 
-_HELPER_NOT_STARTED_EXIT_CODES = frozenset({126, 127})
+# A shell's exit code for a command it found but could not run. The local host's helper loader
+# also exits with it when the worker's harness changed on disk (see `_helper_loader`).
+_HELPER_NOT_STARTED_EXIT_CODE = 126
+_HELPER_NOT_STARTED_EXIT_CODES = frozenset({_HELPER_NOT_STARTED_EXIT_CODE, 127})
 # The exit code a host reports when its own limit for a command stopped it, as `timeout(1)` does:
 # the local host and Local Docker sandboxes report it.
 _HOST_LIMIT_EXIT_CODE = 124

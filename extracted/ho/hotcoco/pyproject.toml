@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "hotcoco"
-version = "1.7.0"
+version = "1.8.0"
 description = "Perception evaluation in pure Rust — pycocotools-compatible detection metrics up to 160× faster, plus panoptic, semantic segmentation, and tracking metrics"
 requires-python = ">=3.10"
 license = "MIT"
@@ -101,6 +101,9 @@ select = ["E", "F", "I"]
 split-on-trailing-comma = false
 
 [tool.ruff.format]
+# Ruff 0.17 formats the code blocks in Markdown files too. The examples in the
+# docs are laid out by hand, so only Python files are formatted.
+exclude = ["*.md"]
 quote-style = "double"
 skip-magic-trailing-comma = true
 
@@ -169,7 +172,7 @@ torchmetrics = [
     "torchmetrics[detection]>=1.8.2",
     # The torchvision release paired with the torch the lock holds; a newer one
     # requires a newer torch and moves it for the `torch` extra too.
-    "torchvision<0.26",
+    "torchvision<0.30",
 ]
 
 [tool.uv]

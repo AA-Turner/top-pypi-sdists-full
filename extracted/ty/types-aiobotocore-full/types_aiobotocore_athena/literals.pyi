@@ -28,9 +28,12 @@ __all__ = (
     "CapacityAllocationStatusType",
     "CapacityReservationStatusType",
     "ColumnNullableType",
+    "CompatibilityConfidenceType",
+    "CompatibilityStatusType",
     "ConnectionTypeType",
     "DataCatalogStatusType",
     "DataCatalogTypeType",
+    "DatabaseAttributesType",
     "EncryptionOptionType",
     "ExecutorStateType",
     "ExecutorTypeType",
@@ -39,6 +42,7 @@ __all__ = (
     "ListDatabasesPaginatorName",
     "ListNamedQueriesPaginatorName",
     "ListQueryExecutionsPaginatorName",
+    "ListSystemTableStatusesPaginatorName",
     "ListTableMetadataPaginatorName",
     "ListTagsForResourcePaginatorName",
     "NotebookTypeType",
@@ -51,6 +55,9 @@ __all__ = (
     "ServiceName",
     "SessionStateType",
     "StatementTypeType",
+    "SystemTableNameType",
+    "SystemTableTypeType",
+    "TableAttributesType",
     "WorkGroupStateType",
 )
 
@@ -63,6 +70,10 @@ CapacityReservationStatusType = Literal[
     "ACTIVE", "CANCELLED", "CANCELLING", "FAILED", "PENDING", "UPDATE_PENDING"
 ]
 ColumnNullableType = Literal["NOT_NULL", "NULLABLE", "UNKNOWN"]
+CompatibilityConfidenceType = Literal[
+    "NO_TRANSLATION_NEEDED", "TRANSLATED_TO_TARGET_DIALECT", "TRANSLATION_NEEDS_HUMAN_REVIEW"
+]
+CompatibilityStatusType = Literal["FAILED", "SUCCEEDED"]
 ConnectionTypeType = Literal[
     "BIGQUERY",
     "CMDB",
@@ -97,6 +108,7 @@ DataCatalogStatusType = Literal[
     "DELETE_IN_PROGRESS",
 ]
 DataCatalogTypeType = Literal["FEDERATED", "GLUE", "HIVE", "LAMBDA"]
+DatabaseAttributesType = Literal["NAME"]
 EncryptionOptionType = Literal["CSE_KMS", "SSE_KMS", "SSE_S3"]
 ExecutorStateType = Literal[
     "CREATED", "CREATING", "FAILED", "REGISTERED", "TERMINATED", "TERMINATING"
@@ -107,6 +119,7 @@ ListDataCatalogsPaginatorName = Literal["list_data_catalogs"]
 ListDatabasesPaginatorName = Literal["list_databases"]
 ListNamedQueriesPaginatorName = Literal["list_named_queries"]
 ListQueryExecutionsPaginatorName = Literal["list_query_executions"]
+ListSystemTableStatusesPaginatorName = Literal["list_system_table_statuses"]
 ListTableMetadataPaginatorName = Literal["list_table_metadata"]
 ListTagsForResourcePaginatorName = Literal["list_tags_for_resource"]
 NotebookTypeType = Literal["IPYNB"]
@@ -117,25 +130,34 @@ SessionStateType = Literal[
     "BUSY", "CREATED", "CREATING", "DEGRADED", "FAILED", "IDLE", "TERMINATED", "TERMINATING"
 ]
 StatementTypeType = Literal["DDL", "DML", "UTILITY"]
+SystemTableNameType = Literal["ALL"]
+SystemTableTypeType = Literal["QUERY_EXECUTIONS"]
+TableAttributesType = Literal["NAME", "TABLE_TYPE"]
 WorkGroupStateType = Literal["DISABLED", "ENABLED"]
 AthenaServiceName = Literal["athena"]
 ServiceName = Literal[
+    "abuse-signal",
     "accessanalyzer",
     "account",
     "account-access",
+    "account-access-runtime",
     "acm",
     "acm-pca",
+    "agent-discovery",
     "agent-registry",
     "agent-registry-control",
     "aiops",
     "amp",
     "amplify",
     "amplifybackend",
+    "amplifygen3",
     "amplifyuibuilder",
     "apigateway",
     "apigatewaymanagementapi",
     "apigatewayv2",
+    "apiportal",
     "appconfig",
+    "appconfigcloudextension",
     "appconfigdata",
     "appfabric",
     "appflow",
@@ -145,18 +167,21 @@ ServiceName = Literal[
     "application-signals",
     "applicationcostprofiler",
     "appmesh",
+    "appmonetization",
     "apprunner",
     "appstream",
     "appsync",
     "arc-region-switch",
     "arc-zonal-shift",
     "artifact",
+    "assurance",
     "athena",
     "auditmanager",
     "autoscaling",
     "autoscaling-plans",
     "b2bi",
     "backup",
+    "backup-external",
     "backup-gateway",
     "backupsearch",
     "batch",
@@ -189,6 +214,7 @@ ServiceName = Literal[
     "cloud9",
     "cloudcontrol",
     "clouddirectory",
+    "cloudextensions",
     "cloudformation",
     "cloudfront",
     "cloudfront-keyvaluestore",
@@ -227,9 +253,14 @@ ServiceName = Literal[
     "connectcases",
     "connecthealth",
     "connectparticipant",
+    "connectscheduling",
+    "context",
+    "continuum",
     "controlcatalog",
     "controltower",
     "cost-optimization-hub",
+    "credentialbroker",
+    "credentialbroker-control",
     "cur",
     "customer-profiles",
     "databrew",
@@ -267,6 +298,7 @@ ServiceName = Literal[
     "elasticache",
     "elasticbeanstalk",
     "elb",
+    "elb-proxy",
     "elbv2",
     "elementalinference",
     "emr",
@@ -410,17 +442,21 @@ ServiceName = Literal[
     "odb",
     "omics",
     "opensearch",
+    "opensearchmemory",
     "opensearchserverless",
     "organizations",
     "osis",
     "outposts",
     "partnercentral-account",
+    "partnercentral-analytics",
     "partnercentral-benefits",
     "partnercentral-channel",
+    "partnercentral-marketing",
     "partnercentral-revenue-measurement",
     "partnercentral-selling",
     "payment-cryptography",
     "payment-cryptography-data",
+    "payments",
     "pca-connector-ad",
     "pca-connector-scep",
     "pcs",
@@ -476,7 +512,9 @@ ServiceName = Literal[
     "sagemaker-a2i-runtime",
     "sagemaker-edge",
     "sagemaker-featurestore-runtime",
+    "sagemaker-gateway-runtime",
     "sagemaker-geospatial",
+    "sagemaker-inference-router-runtime",
     "sagemaker-metrics",
     "sagemaker-runtime",
     "sagemakerjobruntime",
@@ -516,6 +554,7 @@ ServiceName = Literal[
     "sso",
     "sso-admin",
     "sso-oidc",
+    "startups",
     "stepfunctions",
     "storagegateway",
     "sts",
@@ -563,6 +602,7 @@ PaginatorName = Literal[
     "list_databases",
     "list_named_queries",
     "list_query_executions",
+    "list_system_table_statuses",
     "list_table_metadata",
     "list_tags_for_resource",
 ]

@@ -66,6 +66,7 @@ from ...configuration import (
     resolve_session_id,
     resolve_stream_idle_seconds,
     restored_stream_idle_seconds,
+    validate_agent_large_output,
     validate_permission_policy_tools,
     validate_session_input_declarations,
     validate_session_input_schema_isolation,
@@ -80,6 +81,7 @@ from ...observability import (
     observe_session_start,
 )
 from ...process_transport import validate_background_process_configuration
+from ...processes import BackgroundProcessGateway
 from ...session.callbacks import (
     ApprovalTargetResolver,
     SessionEventCapabilityCallbackPort,
@@ -124,9 +126,12 @@ if TYPE_CHECKING:
     from ...sandbox import SandboxResource
 
 type MovedTools = tuple[
-    Mapping[core_protocol.RuntimeBuiltinToolName, BuiltinToolHandler], FilesystemHandler | None
+    Mapping[core_protocol.RuntimeBuiltinToolName, BuiltinToolHandler],
+    FilesystemHandler | None,
+    BackgroundProcessGateway | None,
 ]
-"""The built-in tools and file system of the folder a Session moves to during a Turn."""
+"""The built-in tools, file system and background-process gateway of the folder a Session
+moves to during a Turn."""
 
 
 class LocalSessionHost:
@@ -161,6 +166,7 @@ class LocalSessionHost:
         plugin_catalog: PluginCatalog | None = None,
         command_environment: core_protocol.CommandEnvironment | None = None,
         large_output: core_protocol.LargeOutputPolicy | None = None,
+        bash: core_protocol.BashSettings | None = None,
         filesystem: FilesystemHandler | None = None,
         sink: ObservabilitySink | None = None,
         completion_observation_context: CompletionObservationContext | None = None,
@@ -221,6 +227,7 @@ class LocalSessionHost:
             command_environment or core_protocol.DisabledCommandEnvironment()
         )
         self._large_output = large_output or core_protocol.DisabledLargeOutputPolicy()
+        self._bash = bash
         self._filesystem = filesystem
         self._turn_times = TurnTimes(self._determinism.time_unix_ms)
         # The Harness always records its API metrics next to the Host's own sink.
@@ -362,6 +369,10 @@ class LocalSessionHost:
         )
         validate_session_input_schema_isolation(agent_config)
         validate_permission_policy_tools(agent_config, is_subagent=self._opens_subagent_sessions)
+        if restored_state is None:
+            validate_agent_large_output(
+                agent_config, self._large_output, is_subagent=self._opens_subagent_sessions
+            )
         builtin_tool_policy = self._resolve_builtin_tool_policy(agent_config)
         stream_idle_seconds = (
             resolve_stream_idle_seconds(agent_config, self._completion_policy)
@@ -382,12 +393,14 @@ class LocalSessionHost:
             session_id=session_id,
             command_environment=self._command_environment,
             large_output=self._large_output,
+            bash=self._bash,
             builtin_policy=builtin_tool_policy,
             warnings=self._warnings,
             catalogue=catalogue.entry() if catalogue is not None else None,
             compaction_catalogue=(
                 compaction_route.catalogue_entry() if compaction_route is not None else None
             ),
+            refused_image_limit=catalogue.refused_max_images if catalogue is not None else None,
         )
         callback_port = self._build_callback_port(harness_config.task_id)
         capability_binder = self._build_capability_binder(
@@ -436,6 +449,10 @@ class LocalSessionHost:
             completion_config=completion_config,
             completion_budget=self._completion_budget,
             session_id=harness_config.task_id,
+        )
+        executor._bind_elapsed_session(
+            session_id
+            or (str(self._agents.topology.session_id) if self._agents is not None else None)
         )
         # A move during a Turn stages the new folder's tools on it (`_stage_tools`).
         self._executor = weakref.ref(executor)
@@ -534,11 +551,14 @@ class LocalSessionHost:
             BuiltinToolHandler,
         ],
         filesystem: FilesystemHandler | None,
+        process_gateway: BackgroundProcessGateway | None,
     ) -> None:
         """Run the opened Session's built-in tools and file system from another folder's
         handlers, from its next model call; see `DirectActionExecutor.stage_tools`.
 
-        Only the tools this Host was given are replaced; the others stay.
+        Only the tools this Host was given are replaced; the others stay. Its background
+        processes keep their handler, which holds their records, and start from then on through
+        `process_gateway`, as the bash tool runs in that folder.
         """
         executor = None if self._executor is None else self._executor()
         if executor is None:
@@ -547,7 +567,16 @@ class LocalSessionHost:
             name: runtime_builtin_tools.get(name, handler)
             for name, handler in self._runtime_builtin_tools.items()
         }
-        executor.stage_tools(tools, filesystem)
+        handler = self._background_process_handler
+        executor.stage_tools(
+            tools,
+            filesystem,
+            on_taken=(
+                None
+                if handler is None or process_gateway is None
+                else functools.partial(handler.use_gateway, process_gateway)
+            ),
+        )
         self._runtime_builtin_tools = tools
         self._filesystem = filesystem
 
@@ -566,8 +595,9 @@ class LocalSessionHost:
         """Refresh a local Session from AgentConfig through the Host boundary.
 
         With `relocation`, the refresh also records the move in history. With `moved_tools`,
-        the opened Session runs those built-in tools and that file system from its next model
-        call (`_stage_tools`), staged with the commit, so no model call starts in between.
+        the opened Session runs those built-in tools, that file system and that process gateway
+        from its next model call (`_stage_tools`), staged with the commit, so no model call
+        starts in between.
         `context_messages` are steered with the commit too, for the same next model call.
         Healthy `http` and `stdio` MCP sources whose listing inputs match the active revision
         reuse their saved listings instead of listing again.
@@ -596,10 +626,7 @@ class LocalSessionHost:
         """List the named MCP sources (and optionally connectors) again and install any change."""
 
         with session_log_ids(runtime.state.session_id):
-            return await runtime._relist_capability_sources(
-                source_ids,
-                connectors=connectors,
-            )
+            return await runtime.refresh_tools(source_ids, connector_catalog=connectors)
 
     async def _refresh_session(
         self,
@@ -644,6 +671,17 @@ class LocalSessionHost:
             agent_config.compaction_completion,
             self._catalogue_snapshot,
         )
+
+        def install() -> None:
+            # Runtime binds agents at commit, before it can dispatch the next Action.
+            executor = None if self._executor is None else self._executor()
+            if executor is not None and runtime._agents is not None:
+                executor._bind_elapsed_session(
+                    str(runtime._agents.topology.session_id), overwrite=False
+                )
+            if moved_tools is not None:
+                self._stage_tools(*moved_tools)
+
         refresh = await runtime._refresh_from_host(
             build_capability_configuration_from_agent_config(agent_config),
             base_config=build_harness_config_from_agent_config(
@@ -651,11 +689,15 @@ class LocalSessionHost:
                 session_id=state.base_config.task_id,
                 command_environment=self._command_environment,
                 large_output=self._large_output,
+                bash=self._bash,
                 builtin_policy=self._resolve_builtin_tool_policy(agent_config),
                 warnings=self._warnings,
                 catalogue=catalogue.entry() if catalogue is not None else None,
                 compaction_catalogue=(
                     compaction_route.catalogue_entry() if compaction_route is not None else None
+                ),
+                refused_image_limit=(
+                    catalogue.refused_max_images if catalogue is not None else None
                 ),
             ),
             capability_manager=CapabilityManager(
@@ -672,9 +714,7 @@ class LocalSessionHost:
             completion_config=completion_config,
             compaction_route=compaction_route,
             relocation=relocation,
-            on_install=(
-                None if moved_tools is None else functools.partial(self._stage_tools, *moved_tools)
-            ),
+            on_install=install if agents is not None or moved_tools is not None else None,
             context_messages=context_messages,
             agents=agents,
             reuse_listings=reuse_listings,

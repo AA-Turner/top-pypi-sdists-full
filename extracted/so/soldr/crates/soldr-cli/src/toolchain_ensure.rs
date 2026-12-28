@@ -1,11 +1,10 @@
 //! `soldr toolchain ensure` — auto-bootstrap rustup if missing, run the
 //! `prepare` pipeline, then smoke-verify the resolved toolchain by
-//! spawning `cargo --version` and `rustc --version`. With `--json`,
-//! emits a stable machine-facing payload (`schema_version: 1`) that
-//! `setup-soldr#133` consumes to delegate its TS toolchain logic.
+//! spawning `cargo --version` and `rustc --version`.
 //!
-//! Phase 2 of #407. The JSON schema is frozen at version 1 — bumping it
-//! requires a coordinated version bump in the consumer.
+//! With `--json`, emits a stable `schema_version: 1` payload consumed by
+//! downstream wrappers (such as `setup-soldr`). Bumping the schema version
+//! requires a coordinated bump in consumers.
 
 use serde::Serialize;
 use std::io::Write;
@@ -182,12 +181,21 @@ pub(crate) fn plan_request(
     manifest: &RustToolchainManifest,
     host: &str,
 ) -> Option<crate::fetch::rustup_plan::PlanRequest> {
+    let host = crate::core::TargetSpec::parse(host).ok()?;
+    let targets = manifest
+        .targets
+        .as_deref()
+        .unwrap_or_default()
+        .iter()
+        .map(|raw| crate::core::TargetSpec::parse(raw))
+        .collect::<Result<Vec<_>, _>>()
+        .ok()?;
     Some(crate::fetch::rustup_plan::PlanRequest {
         channel: manifest.channel.clone()?,
-        host: host.to_string(),
+        host,
         profile: manifest.profile.clone(),
         components: manifest.components.clone().unwrap_or_default(),
-        targets: manifest.targets.clone().unwrap_or_default(),
+        targets,
     })
 }
 
@@ -528,7 +536,7 @@ mod tests {
         assert_eq!(request.channel, "nightly-2026-08-15");
         assert_eq!(request.profile, None);
         assert_eq!(request.components, vec!["clippy".to_string()]);
-        assert_eq!(request.targets, vec!["wasm32-unknown-unknown".to_string()]);
+        assert_eq!(request.targets, vec!["wasm32-unknown-unknown"]);
     }
 
     /// soldr#4845: command-line overrides on top of the manifest.

@@ -7,16 +7,21 @@ This module provides high-performance synchronous ingestion backed by a Rust cor
 from zerobus.sdk.sync.zerobus_sdk import (
     HeadersProvider,
     NonRetriableException,
+    OAuthToken,
     PersistentStream,
     PersistentStreamBuilder,
     RecordAcknowledgment,
     RecordType,
     StreamConfigurationOptions,
     TableProperties,
+    UnaryClient,
+    UnaryClientOptions,
+    UnaryIngestResult,
     ZerobusArrowStream,
     ZerobusException,
     ZerobusSdk,
     ZerobusStream,
+    get_token,
 )
 
 __all__ = [
@@ -28,8 +33,13 @@ __all__ = [
     "RecordAcknowledgment",
     "TableProperties",
     "StreamConfigurationOptions",
+    "UnaryClient",
+    "UnaryClientOptions",
+    "UnaryIngestResult",
     "RecordType",
     "HeadersProvider",
+    "OAuthToken",
+    "get_token",
     "ZerobusException",
     "NonRetriableException",
 ]

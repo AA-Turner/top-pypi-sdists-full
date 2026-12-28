@@ -8,11 +8,11 @@ from collections.abc import Callable, Collection, Mapping, Sequence
 from pathlib import Path
 from typing import Protocol
 
-from shipmill.app import APP_KEY
+from shipmill.domain.gate.app_identity import APP_KEY
 from shipmill.host.git import Git
+from shipmill.host.plugin import session_project
 from shipmill.host.sandbox import Sandbox, Unconfined, Where, confinement, editable, launch, widening
 from shipmill.host.sandbox_grant import Grant, GrantReads, granted
-from shipmill.plugin import session_project
 from shipmill.policy.sandbox import GrantKind, SandboxConfig
 from shipmill.policy.table import CONFIG_PATH, loads
 

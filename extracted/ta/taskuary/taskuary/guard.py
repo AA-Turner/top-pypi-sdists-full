@@ -173,7 +173,6 @@ AGENT_READS = (
 # door is a decision, not something that inherits whatever the table happened to say.
 OWNER_ONLY = (
     (r'POST', r'^/api/tasks/\d+/replay$', 'a replay is a video its owner makes to share: his press, from his page (sharing.replay_video)'),
-    (r'POST', r'^/api/tasks/\d+/yolo$', "Only the owner may change Run without asking for a task"),
     # his presses on a turn and a post card (2026-11-22): Try again under a turn that stopped, and a post put up through the agent's browser
     (r'POST', r'^/api/tasks/\d+/again$', "Try again under a turn - his press, never an agent's"),
     (r'POST', r'^/api/github/route$', "Which GitHub connection a repository uses (Connections) - his choice, never an agent's"),
@@ -212,8 +211,6 @@ OWNER_ONLY = (
     (r'POST', r'^/api/messages/\d+/unsubscribe$', "leaving a mailing list is the owner's press - a newsletter's words never reach it (unsubscribe.py)"),
     (r'POST', r'^/api/messages/\d+/calendar$',"answering an invite or drafting one is the owner's - drafted for their Send (calwrite)"),
     (r'POST', r'^/api/meetings$', "a meeting set up from New is the owner's - drafted for their Send (calwrite.draft_new)"),
-    (r'POST', r'^/api/concierge/chats/\d+/continue$', "continuing an earlier Assistant chat is the owner's own conversation"),
-    (r'POST', r'^/api/concierge/chat-ai$', "which AI answers one Assistant chat is the owner's choice for their own conversation"),
     (r'PATCH', r'^/api/tasks/\d+/checklist/[^/]+/note$', "a note on one of a task's to-dos is the owner's (the agent writes through its own task tools)"),
     (r'POST', r'^/api/launch-key$', "a launch key opens a page that carries the owner token (launchkey.py, R29)"),
     (r'POST', r'^/api/window$', "bringing the app's window to the front is Taskuary started again by the owner (desktop.show_running)"),
@@ -239,7 +236,7 @@ OWNER_ONLY = (
      "a pending reply - its words, recipients and attachments - is the owner's; an agent drafts through --reply"),
     (r'POST', r'^/api/concierge/[a-z/]+$', "the owner's chat with the assistant"),
     (r'POST', r'^/api/walk/(start|next|back|open|leave)$', "the walk's moves are the owner's presses, as /api/concierge/next was - a leave closes the row"),
-    (r'POST', r'^/api/assistant/(dock(/new)?|doorways(/listens|/test)?|ideas/[^/]+/[^/]+)$', "the assistant's dock, doorways and ideas"),
+    (r'POST', r'^/api/assistant/(dock|doorways(/listens|/test)?|ideas/[^/]+/[^/]+)$', "the assistant's dock, doorways and ideas"),
     (r'POST|PATCH', r'^/api/tasks(/purge-dropped|/\d+)?$', 'making, editing and purging tasks'),
     (r'POST|PUT|PATCH', r'^/api/tasks/\d+/(agent/(stop|cancel)|assistant/(browser|cancel|messages|session|stream)|checklist(/\d+)?'
                         r'|batch/\d+|batch-combine|code|comments|continue|continue-work|discussion|dispatch|merge|not-a-task|not-coding|pause|remind|repo'

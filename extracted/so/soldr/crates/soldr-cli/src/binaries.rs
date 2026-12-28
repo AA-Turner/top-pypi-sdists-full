@@ -3,8 +3,8 @@
 
 use crate::core::CommandEnvExt as _;
 use crate::core::{
-    command_output_with_timeout, run_installer_command_output, suppress_windows_console_window,
-    InstallerWatchdogConfig, SoldrError, SoldrPaths, TargetTriple,
+    command_output_with_timeout, run_installer_command_output, InstallerWatchdogConfig, SoldrError,
+    SoldrPaths, TargetTriple,
 };
 use crate::fetch::VersionSpec;
 use crate::platform::sync::Mutex;
@@ -19,19 +19,13 @@ pub(crate) use cargo_home::build_cargo_home;
 #[path = "binaries_shims.rs"]
 mod shims;
 pub(crate) use shims::{
-    current_soldr_binary, dylint_wrapper_shim_binary, ensure_daemon_executable_handoff,
-    rustc_wrapper_shim_binary, soldr_agent_binary, soldr_daemon_binary, zccache_soldr_shim_binary,
+    current_soldr_binary, dylint_wrapper_shim_binary, rustc_wrapper_shim_binary,
+    soldr_agent_binary, soldr_daemon_binary, tool_shim_binary, zccache_soldr_shim_binary,
 };
-#[allow(unused_imports)]
-use shims::{
-    materialize_runtime_alias, runtime_alias_targets, sibling_binary, zccache_soldr_shim_binary_at,
-    zccache_soldr_shim_target,
-};
-
-/// Escape hatch: `SOLDR_TOOLCHAIN_BIN_CACHE=off` disables both the
-/// in-process memo and the on-disk cache for channel-scoped
-/// `rustup which` resolution (see [`resolve_toolchain_binary_for_channel`]).
-pub(crate) const TOOLCHAIN_BIN_CACHE_ENV_VAR: &str = "SOLDR_TOOLCHAIN_BIN_CACHE";
+#[cfg(test)]
+use shims::{runtime_alias_targets, zccache_soldr_shim_binary_at, zccache_soldr_shim_target};
+#[cfg(feature = "ui")]
+pub(crate) use shims::{ui_cli_binary, ui_shim_binary};
 
 pub(crate) fn resolve_toolchain_binary(tool: &str) -> Result<std::path::PathBuf, SoldrError> {
     if let Some(dir) = crate::toolchain_dir_name::absolute_toolchain_path(None) {
@@ -114,7 +108,7 @@ fn toolchain_bin_cache_disabled() -> bool {
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct ToolchainBinCacheScope {
     rustup_home: PathBuf,
-    host_triple: String,
+    host_triple: TargetTriple,
 }
 
 impl ToolchainBinCacheScope {
@@ -126,12 +120,12 @@ impl ToolchainBinCacheScope {
     fn current() -> Option<Self> {
         Self::from_home(
             crate::toolchain::effective_rustup_home()?,
-            TargetTriple::host().ok()?.triple().to_string(),
+            TargetTriple::host().ok()?,
             &std::env::current_dir().ok()?,
         )
     }
 
-    fn from_home(rustup_home: PathBuf, host_triple: String, cwd: &Path) -> Option<Self> {
+    fn from_home(rustup_home: PathBuf, host_triple: TargetTriple, cwd: &Path) -> Option<Self> {
         let absolute = if rustup_home.is_absolute() {
             rustup_home
         } else {
@@ -148,7 +142,7 @@ impl ToolchainBinCacheScope {
         let mut hasher = Sha256Hasher::new();
         hasher.update(self.rustup_home.to_string_lossy().as_bytes());
         hasher.update([0]);
-        hasher.update(self.host_triple.as_bytes());
+        hasher.update(self.host_triple.as_str().as_bytes());
         hasher.finalize().to_hex()
     }
 }
@@ -285,14 +279,25 @@ fn resolve_toolchain_binary_with_optional_channel(
     channel: Option<&str>,
     fallback_start_dir: Option<&std::path::Path>,
 ) -> Result<std::path::PathBuf, SoldrError> {
-    let mut command = std::process::Command::new(rustup_binary());
-    command.arg("which");
-    if let Some(channel) = channel {
-        command.args(["--toolchain", channel]);
-    }
-    command.arg(tool);
+    let rustup = rustup_binary();
+    let tool_arg = crate::core::tools::rustup::ToolchainTool::parse(tool).map_err(|err| {
+        SoldrError::InvalidConfiguration {
+            message: format!("invalid toolchain binary `{tool}`: {err}"),
+        }
+    })?;
+    let selector = channel
+        .map(crate::core::tools::rustup::ToolchainSelector::parse)
+        .transpose()
+        .map_err(|err| SoldrError::InvalidConfiguration {
+            message: format!("invalid toolchain channel: {err}"),
+        })?;
+    let mut command = crate::core::tools::rustup::Rustup::new(&rustup).render_request(
+        crate::core::tools::rustup::Request::Which {
+            tool: tool_arg,
+            toolchain: selector,
+        },
+    );
     apply_implicit_toolchain_homes(&mut command);
-    suppress_windows_console_window(&mut command);
     let context = match channel {
         Some(channel) => format!("rustup which --toolchain {channel} {tool}"),
         None => format!("rustup which {tool}"),

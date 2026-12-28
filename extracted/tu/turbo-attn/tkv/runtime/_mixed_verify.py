@@ -12,7 +12,7 @@ from tkv.kernels.verify_shape import (
     mixed_verify_oscar_outs,
     pick_num_seqs,
 )
-from tkv.runtime._decode_rows import _new_view
+from tkv.runtime._decode_rows import _new_view, rows_stand_apart
 
 __all__ = ["MIXED_VERIFY_MAX_WIDTH", "attend_mixed_verify", "mixed_verify_oscar_outs"]
 
@@ -33,13 +33,9 @@ def attend_mixed_verify(core, raw_q, rotated_q, key, value, cache, meta, out, de
         and all(n == width for n in q_lens[:rows])
         and sum(q_lens) == rotated_q.shape[0]
         and min(q_lens[rows:]) > 0
-        and core._head_size == core._d_pad
         and not torch.cuda.is_current_stream_capturing()
+        and rows_stand_apart(core)
     ):
-        return False
-    impl = getattr(core._decode_attend, "_impl", None)
-    sink = getattr(impl, "_attn_sink", None)
-    if getattr(impl, "_rel_bias", None) is not None or (sink is not None and sink.dim() == 2):
         return False
 
     # The engine owns the declaration for one step. Each layer can reuse both

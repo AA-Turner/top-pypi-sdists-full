@@ -4,25 +4,32 @@ from __future__ import annotations
 
 import sys
 import operator
-from typing import Any, NoReturn, TYPE_CHECKING
+import warnings
+from typing import TYPE_CHECKING, Any, NoReturn
 from collections.abc import Sequence
 
 import numpy as np
 import numpy.typing as npt
 
 from . import hdf5extension
-from .atom import ObjectAtom, VLStringAtom, VLUnicodeAtom
+from .atom import (
+    ObjectAtom,
+    VLStringAtom,
+    VLUnicodeAtom,
+    _allow_object_unpickling,
+)
 from .leaf import Leaf, calc_chunksize
 from .utils import (
-    convert_to_np_atom,
-    convert_to_np_atom2,
-    idx2long,
-    correct_byteorder,
     SizeType,
     is_idx,
+    idx2long,
     lazyattr,
+    correct_byteorder,
+    convert_to_np_atom,
+    convert_to_np_atom2,
 )
 from .flavor import internal_to_flavor
+from .exceptions import PickleNotAllowedError
 
 if TYPE_CHECKING:
     from .atom import Atom, Enum
@@ -35,11 +42,12 @@ if TYPE_CHECKING:
 # obversion = "1.1"    # This adds support for time datatypes.
 # obversion = "1.2"    # This adds support for enumerated datatypes.
 # obversion = "1.3"     # Introduced 'PSEUDOATOM' attribute.
-obversion = "1.4"  # Numeric and numarray flavors are gone.
+# obversion = "1.4"    # Numeric and numarray flavors are gone.
+obversion = "1.5"  # This adds support for datetime64 datatypes.
 
 
 class VLArray(hdf5extension.VLArray, Leaf):
-    """This class represents variable length (ragged) arrays in an HDF5 file.
+    """Class that represent variable length (ragged) arrays in an HDF5 file.
 
     Instances of this class represent array objects in the object tree
     with the property that their rows can have a *variable* number of
@@ -64,10 +72,6 @@ class VLArray(hdf5extension.VLArray, Leaf):
           the HDF5 to take references of the location of the variable
           length data. Data itself (the raw data) are not compressed
           or filtered.
-
-          Please refer to the `VLTypes Technical Note
-          <https://support.hdfgroup.org/HDF5/doc/TechNotes/VLTypes.html>`_
-          for more details on the topic.
 
     Parameters
     ----------
@@ -130,13 +134,14 @@ class VLArray(hdf5extension.VLArray, Leaf):
         import tables as tb
 
         # Create a VLArray:
-        fileh = tb.open_file('vlarray1.h5', mode='w')
+        fileh = tb.open_file("vlarray1.h5", mode="w")
         vlarray = fileh.create_vlarray(
             fileh.root,
-            'vlarray1',
+            "vlarray1",
             tb.Int32Atom(shape=()),
             "ragged array of ints",
-            filters=tb.Filters(1))
+            filters=tb.Filters(1),
+        )
 
         # Append some (variable length) rows:
         vlarray.append(np.array([5, 6]))
@@ -144,28 +149,29 @@ class VLArray(hdf5extension.VLArray, Leaf):
         vlarray.append([5, 6, 9, 8])
 
         # Now, read it through an iterator:
-        print('-->', vlarray.title)
+        print("-->", vlarray.title)
         for x in vlarray:
-            print('%s[%d]--> %s' % (vlarray.name, vlarray.nrow, x))
+            print(f"{vlarray.name}[{vlarray.nrow}]--> {x}")
 
         # Now, do the same with native Python strings.
         vlarray2 = fileh.create_vlarray(
             fileh.root,
-            'vlarray2',
+            "vlarray2",
             tb.StringAtom(itemsize=2),
             "ragged array of strings",
-            filters=tb.Filters(1))
-        vlarray2.flavor = 'python'
+            filters=tb.Filters(1),
+        )
+        vlarray2.flavor = "python"
 
         # Append some (variable length) rows:
-        print('-->', vlarray2.title)
-        vlarray2.append(['5', '66'])
-        vlarray2.append(['5', '6', '77'])
-        vlarray2.append(['5', '6', '9', '88'])
+        print("-->", vlarray2.title)
+        vlarray2.append(["5", "66"])
+        vlarray2.append(["5", "6", "77"])
+        vlarray2.append(["5", "6", "9", "88"])
 
         # Now, read it through an iterator:
         for x in vlarray2:
-            print('%s[%d]--> %s' % (vlarray2.name, vlarray2.nrow, x))
+            print(f"{vlarray2.name}[{vlarray2.nrow}]--> {x}")
 
         # Close the file.
         fileh.close()
@@ -205,7 +211,8 @@ class VLArray(hdf5extension.VLArray, Leaf):
 
     .. attribute:: nrow
 
-        On iterators, this is the index of the current row.
+        Index of the current row of the iterator created by ``iter(array)``.
+        For explicit ranges, use the iterator's own ``nrow`` attribute.
 
     .. attribute:: nrows
 
@@ -250,10 +257,7 @@ class VLArray(hdf5extension.VLArray, Leaf):
             it is first serialized using pickle, and then converted to
             a NumPy array suitable for storage in an HDF5 file.
             This attribute will return the size of that NumPy
-            representation.  If you wish to know the size of the Python
-            objects after they are loaded from disk, you can use this
-            `ActiveState recipe
-            <http://code.activestate.com/recipes/577504/>`_.
+            representation.
         """
         return self._get_memory_size()
 
@@ -295,33 +299,7 @@ class VLArray(hdf5extension.VLArray, Leaf):
         self._v_chunkshape: tuple[int, ...] | None = None
         """Private storage for the `chunkshape` property of Leaf."""
 
-        # Miscellaneous iteration rubbish.
-        self._start: int | None = None
-        """Starting row for the current iteration."""
-
-        self._stop: int | None = None
-        """Stopping row for the current iteration."""
-
-        self._step: int | None = None
-        """Step size for the current iteration."""
-
-        self._nrowsread: int | None = None
-        """Number of rows read up to the current state of iteration."""
-
-        self._startb: int | None = None
-        """Starting row for current buffer."""
-
-        self._stopb: int | None = None
-        """Stopping row for current buffer. """
-
-        self._row: int | None = None
-        """Current row in iterators (sentinel)."""
-
-        self._init = False
-        """Whether we are in the middle of an iteration or not (sentinel)."""
-
-        self.listarr: npt.ArrayLike | None = None
-        """Current buffer in iterators."""
+        self._row_iterator: _VLArrayIterator | None = None
 
         # Documented (*public*) attributes.
         self.atom = atom
@@ -331,8 +309,6 @@ class VLArray(hdf5extension.VLArray, Leaf):
         use a *pseudo-atom* for storing a serialized object or
         variable length string per row.
         """
-        self.nrow: int | None = None
-        """On iterators, this is the index of the current row."""
 
         self.nrows: int | None = None
         """The current number of rows in the array."""
@@ -346,11 +322,11 @@ class VLArray(hdf5extension.VLArray, Leaf):
                 chunkshape = (chunkshape,)
             try:
                 chunkshape = tuple(chunkshape)
-            except TypeError:
+            except TypeError as exc:
                 raise TypeError(
                     "`chunkshape` parameter must be an integer or sequence "
-                    "and you passed a %s" % type(chunkshape)
-                )
+                    f"and you passed a {type(chunkshape)}"
+                ) from exc
             if len(chunkshape) != 1:
                 raise ValueError(
                     f"`chunkshape` rank (length) must be 1: {chunkshape!r}"
@@ -364,6 +340,10 @@ class VLArray(hdf5extension.VLArray, Leaf):
     def _g_post_init_hook(self) -> None:
         super()._g_post_init_hook()
         self.nrowsinbuf = 100  # maybe enough for most applications
+        self._g_sync_datetime_unit()
+        if self.atom.kind == "datetime":
+            self._atomicdtype = self.atom.dtype
+            self._atomictype = self.atom.type
 
     # This is too specific for moving it into Leaf
     def _calc_chunkshape(self, expectedrows: int) -> tuple[int]:
@@ -378,7 +358,7 @@ class VLArray(hdf5extension.VLArray, Leaf):
         elemsize = self._basesize
 
         # AV 2013-05-03
-        # This is just a quick workaround tha allows to change the API for
+        # This is just a quick workaround that allows to change the API for
         # PyTables 3.0 release and remove the expected_mb parameter.
         # The algorithm for computing the chunkshape should be rewritten as
         # requested by gh-35.
@@ -442,6 +422,7 @@ class VLArray(hdf5extension.VLArray, Leaf):
         self._v_objectid, self.nrows, self._v_chunkshape, atom = (
             self._open_array()
         )
+        stored_atom = atom
 
         # Check if the atom can be a PseudoAtom
         if "PSEUDOATOM" in self.attrs:
@@ -453,13 +434,25 @@ class VLArray(hdf5extension.VLArray, Leaf):
             elif kind == "object":
                 atom = ObjectAtom()
             else:
-                raise ValueError("pseudo-atom name ``%s`` not known." % kind)
+                raise ValueError(f"pseudo-atom name ``{kind}`` not known.")
         elif self._v_file.format_version[:1] == "1":
             flavor1x = self.attrs.FLAVOR
             if flavor1x == "VLString":
                 atom = VLStringAtom()
             elif flavor1x == "Object":
                 atom = ObjectAtom()
+
+        # A pseudo-atom is chosen by an attribute, but appends write its base
+        # elements with the on-disk type.  If the stored atom is wider, HDF5
+        # reads past the row buffer and saves the extra bytes in the file.
+        if not hasattr(atom, "size") and (
+            stored_atom.type != atom.base.type or stored_atom.shape != ()
+        ):
+            raise ValueError(
+                f"pseudo-atom ``{atom.kind}`` does not match the stored "
+                f"atom of type ``{stored_atom.type}`` and shape "
+                f"``{stored_atom.shape}``"
+            )
 
         self.atom = atom
         return self._v_objectid
@@ -496,9 +489,9 @@ class VLArray(hdf5extension.VLArray, Leaf):
             nobjects = shape[0]
         else:
             raise ValueError(
-                "The object '%s' is composed of elements with "
-                "shape '%s', which is not compatible with the "
-                "atom shape ('%s')." % (nparr, shape, atom_shape)
+                f"The object '{nparr}' is composed of elements with "
+                f"shape '{shape}', which is not compatible with the "
+                f"atom shape ('{atom_shape}')."
             )
         return nobjects
 
@@ -512,7 +505,7 @@ class VLArray(hdf5extension.VLArray, Leaf):
         """
         if self.atom.kind != "enum":
             raise TypeError(
-                "array ``%s`` is not of an enumerated type" % self._v_pathname
+                f"array ``{self._v_pathname}`` is not of an enumerated type"
             )
 
         return self.atom.enum
@@ -538,8 +531,8 @@ class VLArray(hdf5extension.VLArray, Leaf):
         else:
             try:  # fastest check in most cases
                 len(sequence)
-            except TypeError:
-                raise TypeError("argument is not a sequence")
+            except TypeError as exc:
+                raise TypeError("argument is not a sequence") from exc
             statom = atom
 
         if len(sequence) > 0:
@@ -554,16 +547,33 @@ class VLArray(hdf5extension.VLArray, Leaf):
         self._append(nparr, nobjects)
         self.nrows += 1
 
+    @property
+    def nrow(self) -> int | None:
+        """Current row of the default iterator, or None before iteration."""
+        if self._row_iterator is None:
+            return None
+        return self._row_iterator.nrow
+
+    @property
+    def listarr(self) -> None:
+        """Deprecated compatibility attribute for the former row buffer."""
+        warnings.warn(
+            "VLArray.listarr is deprecated and always returns None.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+
     def iterrows(
         self,
         start: int | None = None,
         stop: int | None = None,
         step: int | None = None,
-    ) -> VLArray:
+    ) -> _VLArrayIterator:
         """Iterate over the rows of the array.
 
         This method returns an iterator yielding an object of the current
-        flavor for each selected row in the array.
+        flavor for each selected row in the array. Each call returns an
+        independent iterator whose ``nrow`` attribute tracks the current row.
 
         If a range is not supplied, *all the rows* in the array are iterated
         upon. You can also use the :meth:`VLArray.__iter__` special method for
@@ -574,8 +584,9 @@ class VLArray(hdf5extension.VLArray, Leaf):
         --------
         ::
 
-            for row in vlarray.iterrows(step=4):
-                print('%s[%d]--> %s' % (vlarray.name, vlarray.nrow, row))
+            rows = vlarray.iterrows(step=4)
+            for row in rows:
+                print(f"{vlarray.name}[{rows.nrow}]--> {row}")
 
         .. versionchanged:: 3.0
            If the *start* parameter is provided and *stop* is None then the
@@ -583,13 +594,11 @@ class VLArray(hdf5extension.VLArray, Leaf):
            In PyTables < 3.0 only one element was returned.
 
         """
-        self._start, self._stop, self._step = self._process_range(
-            start, stop, step
-        )
-        self._init_loop()
-        return self
+        self._g_check_open()
+        start, stop, step = self._process_range(start, stop, step)
+        return _VLArrayIterator(self, start, stop, step)
 
-    def __iter__(self) -> VLArray:
+    def __iter__(self) -> _VLArrayIterator:
         """Iterate over the rows of the array.
 
         This is equivalent to calling :meth:`VLArray.iterrows` with default
@@ -606,45 +615,21 @@ class VLArray(hdf5extension.VLArray, Leaf):
             result = [row for row in vlarray.iterrows()]
 
         """
-        if not self._init:
-            # If the iterator is called directly, assign default variables
-            self._start = 0
-            self._stop = self.nrows
-            self._step = 1
-            # and initialize the loop
-            self._init_loop()
+        self._row_iterator = self.iterrows()
+        return self._row_iterator
 
-        return self
-
-    def _init_loop(self) -> None:
-        """Initialize the __iter__ iterator."""
-        self._nrowsread = self._start
-        self._startb = self._start
-        self._row = -1  # Sentinel
-        self._init = True  # Sentinel
-        self.nrow = SizeType(self._start - self._step)  # row number
-
-    def __next__(self) -> list | np.ndarray:
-        """Get the next element of the array during an iteration.
-
-        The element is returned as a list of objects of the current
-        flavor.
-
-        """
-        if self._nrowsread >= self._stop:
-            self._init = False
-            raise StopIteration  # end of iteration
-        else:
-            # Read a chunk of rows
-            if self._row + 1 >= self.nrowsinbuf or self._row < 0:
-                self._stopb = self._startb + self._step * self.nrowsinbuf
-                self.listarr = self.read(self._startb, self._stopb, self._step)
-                self._row = -1
-                self._startb = self._stopb
-            self._row += 1
-            self.nrow += self._step
-            self._nrowsread += self._step
-            return self.listarr[self._row]
+    def __next__(self) -> Any:
+        """Get the next row from the default iterator (deprecated)."""
+        warnings.warn(
+            "Calling next() on a VLArray is deprecated. "
+            "Call next() on the iterator returned by iter(array) instead.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        self._g_check_open()
+        if self._row_iterator is None:
+            self._row_iterator = self.iterrows()
+        return next(self._row_iterator)
 
     def __getitem__(
         self, key: int | slice | Sequence[int] | np.ndarray
@@ -669,9 +654,9 @@ class VLArray(hdf5extension.VLArray, Leaf):
 
             a_row = vlarray[4]
             a_list = vlarray[4:1000:2]
-            a_list2 = vlarray[[0,2]]   # get list of coords
-            a_list3 = vlarray[[0,-2]]  # negative values accepted
-            a_list4 = vlarray[np.array([True,...,False])]  # array of bools
+            a_list2 = vlarray[[0, 2]]  # get list of coords
+            a_list3 = vlarray[[0, -2]]  # negative values accepted
+            a_list4 = vlarray[np.array([True, ..., False])]  # array of bools
 
         """
         self._g_check_open()
@@ -679,29 +664,28 @@ class VLArray(hdf5extension.VLArray, Leaf):
             key = operator.index(key)
 
             # Index out of range protection
-            if key >= self.nrows:
+            if key >= self.nrows or key < -self.nrows:
                 raise IndexError("Index out of range")
             if key < 0:
                 # To support negative values
                 key += self.nrows
             start, stop, step = self._process_range(key, key + 1, 1)
             return self.read(start, stop, step)[0]
-        elif isinstance(key, slice):
+        if isinstance(key, slice):
             start, stop, step = self._process_range(
                 key.start, key.stop, key.step
             )
             return self.read(start, stop, step)
         # Try with a boolean or point selection
-        elif type(key) in (list, tuple) or isinstance(key, np.ndarray):
+        if type(key) in (list, tuple) or isinstance(key, np.ndarray):
             coords = self._point_selection(key)
             return self._read_coordinates(coords)
-        else:
-            raise IndexError(f"Invalid index or slice: {key!r}")
+        raise IndexError(f"Invalid index or slice: {key!r}")
 
     def _assign_values(self, coords: Sequence[int], values: Sequence) -> None:
         """Assign the `values` to the positions stated in `coords`."""
-        for nrow, value in zip(coords, values):
-            if nrow >= self.nrows:
+        for nrow, value in zip(coords, values, strict=False):
+            if nrow >= self.nrows or nrow < -self.nrows:
                 raise IndexError("First index out of range")
             if nrow < 0:
                 # To support negative values
@@ -723,18 +707,17 @@ class VLArray(hdf5extension.VLArray, Leaf):
             nobjects = len(nparr)
             if len(value) > nobjects:
                 raise ValueError(
-                    "Length of value (%s) is larger than number "
-                    "of elements in row (%s)" % (len(value), nobjects)
+                    f"Length of value ({len(value)}) is larger than number "
+                    f"of elements in row ({nobjects})"
                 )
             try:
                 nparr[:] = value
-            except Exception as exc:  # XXX
+            except Exception as exc:
                 raise ValueError(
-                    "Value parameter:\n'%r'\n"
+                    f"Value parameter:\n'{value!r}'\n"
                     "cannot be converted into an array object "
-                    "compliant vlarray[%s] row: \n'%r'\n"
-                    "The error was: <%s>" % (value, nrow, nparr[:], exc)
-                )
+                    f"compliant vlarray[{nrow}] row: \n'{nparr[:]!r}'\n"
+                ) from exc
 
             if nparr.size > 0:
                 self._modify(nrow, nparr, nobjects)
@@ -782,7 +765,7 @@ class VLArray(hdf5extension.VLArray, Leaf):
             # Negative values for the index are supported.
             vlarray[-99] = vlarray[5] * 2 + 3
             vlarray[1:30:2] = list_of_rows
-            vlarray[[1,3]] = new_1_and_3_rows
+            vlarray[[1, 3]] = new_1_and_3_rows
 
         """
         self._g_check_open()
@@ -836,7 +819,22 @@ class VLArray(hdf5extension.VLArray, Leaf):
             listarr = self._read_array(start, stop, step)
 
         atom = self.atom
-        if not hasattr(atom, "size"):  # it is a pseudo-atom
+        if isinstance(atom, ObjectAtom):
+            allow_pickle = self._v_file.params["ALLOW_PICKLE"]
+            if not listarr:
+                outlistarr = []
+            elif not allow_pickle:
+                raise PickleNotAllowedError(
+                    "automatic unpickling is disabled; reopen the file with "
+                    "allow_pickle=True only if the file is trusted"
+                )
+            else:
+                # Preserve the historical ``fromarray(array)`` call shape for
+                # custom ObjectAtom subclasses.  The context also allows an
+                # old override to delegate to ``super().fromarray(array)``.
+                with _allow_object_unpickling():
+                    outlistarr = [atom.fromarray(arr) for arr in listarr]
+        elif not hasattr(atom, "size"):  # it is a pseudo-atom
             outlistarr = [atom.fromarray(arr) for arr in listarr]
         else:
             # Convert the list to the right flavor
@@ -878,12 +876,12 @@ class VLArray(hdf5extension.VLArray, Leaf):
         )
 
         # Now, fill the new vlarray with values from the old one
-        # This is not buffered because we cannot forsee the length
+        # This is not buffered because we cannot foresee the length
         # of each record. So, the safest would be a copy row by row.
         # In the future, some analysis can be done in order to buffer
         # the copy process.
         nrowsinbuf = 1
-        start, stop, step = self._process_range_read(start, stop, step)
+        start, stop, step = self._process_range(start, stop, step)
         # Optimized version (no conversions, no type and shape checks, etc...)
         nrowscopied = SizeType(0)
         nbytes = 0
@@ -894,8 +892,7 @@ class VLArray(hdf5extension.VLArray, Leaf):
         for start2 in range(start, stop, step * nrowsinbuf):
             # Save the records on disk
             stop2 = start2 + step * nrowsinbuf
-            if stop2 > stop:
-                stop2 = stop
+            stop2 = min(stop2, stop)
             nparr = self._read_array(start=start2, stop=stop2, step=step)[0]
             nobjects = nparr.shape[0]
             obj._append(nparr, nobjects)
@@ -914,3 +911,40 @@ class VLArray(hdf5extension.VLArray, Leaf):
   byteorder = {self.byteorder!r}
   nrows = {self.nrows}
   flavor = {self.flavor!r}"""
+
+
+class _VLArrayIterator:
+    """An independent range and read buffer for a VLArray."""
+
+    def __init__(
+        self, array: VLArray, start: int, stop: int, step: int
+    ) -> None:
+        self._array = array
+        self._next = start
+        self._stop = stop
+        self._step = step
+        self._buffer = []
+        self._row = 0
+        self.nrow = SizeType(start - step)
+
+    def __iter__(self) -> _VLArrayIterator:
+        return self
+
+    def __next__(self) -> Any:
+        if self._next >= self._stop:
+            self._buffer = []
+            self._array = None
+            raise StopIteration
+
+        array = self._array
+        array._g_check_open()
+        if self._row == len(self._buffer):
+            stop = min(self._next + self._step * array.nrowsinbuf, self._stop)
+            self._buffer = array.read(self._next, stop, self._step)
+            self._row = 0
+
+        row = self._buffer[self._row]
+        self._row += 1
+        self.nrow = SizeType(self._next)
+        self._next += self._step
+        return row

@@ -1,12 +1,20 @@
+import warnings
+
 import pytest
 
 import aerosandbox as asb
 import aerosandbox.numpy as np
-from aerosandbox.aerodynamics.aero_3D.linear_potential_flow import LinearPotentialFlow
+from aerosandbox._version5 import AeroSandboxFutureWarning
+
+with warnings.catch_warnings():  # That this module is gone in AeroSandbox 5.0
+    warnings.simplefilter("ignore", AeroSandboxFutureWarning)
+    from aerosandbox.aerodynamics.aero_3D.linear_potential_flow import (
+        LinearPotentialFlow,
+    )
 
 pytestmark = pytest.mark.filterwarnings("ignore:LinearPotentialFlow is under active")
 
-op_point = asb.OperatingPoint(velocity=10, alpha=4, beta=5)
+op_point = asb.OperatingPoint(velocity=10, alpha_deg=4, beta_deg=5)
 
 
 @pytest.fixture

@@ -1,11 +1,9 @@
 import copy
 import datetime as dt
-import os
 import shutil
 import subprocess
-import sys
 import tempfile
-from collections.abc import Callable, Generator, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Concatenate
@@ -37,7 +35,6 @@ from shipmill.github import (
     WorkflowRun,
 )
 from shipmill.host.git import Git
-from shipmill.label_waits import LabelWaits
 from shipmill.leaks import PRIVATE_FILE
 from shipmill.model import Labels
 from shipmill.policy import Policy
@@ -204,9 +201,6 @@ class FakeGitHub:
     described_error: str = ""  # when set, described_labels fails with it, as gh would
     labelled: dict[str, tuple[int, ...]] = field(default_factory=dict)  # open items by label, as open_labelled reads
     labelled_reads: list[str] = field(default_factory=list)  # the label of each open_labelled call
-    waits: LabelWaits = field(default_factory=lambda: LabelWaits("o/demo"))  # label_waits' answer (spec 126)
-    waits_reads: int = 0  # label_waits calls
-    waits_login: str | None = None  # the bot_login of the last label_waits call (D-62)
     shipped: list[ShippedPull] = field(default_factory=list)  # merged pull requests shipped_pulls reads
     shipped_reads: list[dt.datetime] = field(default_factory=list)  # the since of each shipped_pulls call
     shipped_error: str = ""  # when set, reading the shipped pull requests fails with it
@@ -344,11 +338,6 @@ class FakeGitHub:
     def label_names(self) -> frozenset[str]:
         self.label_reads += 1
         return frozenset(self.repo_labels)
-
-    def label_waits(self, bot_login: str | None = None) -> LabelWaits:
-        self.waits_reads += 1
-        self.waits_login = bot_login
-        return self.waits
 
     def described_labels(self) -> tuple[RepoLabel, ...]:
         self.described_reads += 1
@@ -666,17 +655,6 @@ def pytest_addoption(parser: pytest.Parser) -> None:
 def pytest_configure(config: pytest.Config) -> None:
     testmap.configure(config)  # records the test map under --test-map-build alone (spec 164)
     selection.configure(config)  # keeps the tests a diff can reach under --test-map-select alone, before --shard
-
-
-@pytest.hookimpl(wrapper=True)
-def pytest_runtest_call(item: pytest.Item) -> Generator[None]:
-    """A test whose module calls the gate through tests/tick_cases.py is one of its cases (spec 173)"""
-    cases = sys.modules.get(f"{__package__}.tick_cases")
-    if cases is None or TEMPLATES.root is None:
-        return (yield)
-    record = bool(os.environ.get(cases.RECORD))
-    with cases.running(cases.Case(item.nodeid, TEMPLATES.root.parent, record=record)):
-        return (yield)
 
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:

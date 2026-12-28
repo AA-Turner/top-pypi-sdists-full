@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar, cast
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
@@ -18,9 +18,17 @@ class EmailMarketingColdSequenceList:
     """
     Attributes:
         data (list[EmailMarketingColdSequence]):
+        next_cursor (None | str): Pass it back as `cursor` for the next page; null when there is none.
+        total (int): All sequences of the organisation.
+        active (int): Sequences that are sending now.
+        launched (int): Sequences that were ever launched.
     """
 
     data: list[EmailMarketingColdSequence]
+    next_cursor: None | str
+    total: int
+    active: int
+    launched: int
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -29,11 +37,24 @@ class EmailMarketingColdSequenceList:
             data_item = data_item_data.to_dict()
             data.append(data_item)
 
+        next_cursor: None | str
+        next_cursor = self.next_cursor
+
+        total = self.total
+
+        active = self.active
+
+        launched = self.launched
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
             {
                 "data": data,
+                "next_cursor": next_cursor,
+                "total": total,
+                "active": active,
+                "launched": launched,
             }
         )
 
@@ -51,8 +72,25 @@ class EmailMarketingColdSequenceList:
 
             data.append(data_item)
 
+        def _parse_next_cursor(data: object) -> None | str:
+            if data is None:
+                return data
+            return cast(None | str, data)
+
+        next_cursor = _parse_next_cursor(d.pop("next_cursor"))
+
+        total = d.pop("total")
+
+        active = d.pop("active")
+
+        launched = d.pop("launched")
+
         email_marketing_cold_sequence_list = cls(
             data=data,
+            next_cursor=next_cursor,
+            total=total,
+            active=active,
+            launched=launched,
         )
 
         email_marketing_cold_sequence_list.additional_properties = d

@@ -1,37 +1,40 @@
+from collections import OrderedDict, defaultdict, namedtuple
+from itertools import chain, count
 import json
 import logging
-import re
-from itertools import count, chain
 import operator
-from collections import namedtuple, defaultdict, OrderedDict
+import re
+
 from cli_helpers.tabular_output import TabularOutputFormatter
+from pgspecial.main import parse_special_command
 from pgspecial.namedqueries import NamedQueries
 from prompt_toolkit.completion import Completer, Completion, PathCompleter
 from prompt_toolkit.document import Document
-from .packages.sqlcompletion import (
-    FromClauseItem,
-    suggest_type,
-    Special,
-    Database,
-    Schema,
-    Table,
-    TableFormat,
-    Function,
-    Column,
-    View,
-    Keyword,
-    NamedQuery,
-    Datatype,
-    Alias,
-    Path,
-    JoinCondition,
-    Join,
-)
+
 from .packages.parseutils.meta import ColumnMetadata, ForeignKey
-from .packages.parseutils.utils import last_word
 from .packages.parseutils.tables import TableReference
+from .packages.parseutils.utils import last_word
 from .packages.pgliterals.main import get_literals
 from .packages.prioritization import PrevalenceCounter
+from .packages.sqlcompletion import (
+    Alias,
+    Column,
+    Database,
+    Datatype,
+    FromClauseItem,
+    Function,
+    Join,
+    JoinCondition,
+    Keyword,
+    NamedQuery,
+    Path,
+    Schema,
+    Special,
+    Table,
+    TableFormat,
+    View,
+    suggest_type,
+)
 
 _logger = logging.getLogger(__name__)
 
@@ -83,7 +86,9 @@ class InvalidMapFile(ValueError):
 
 def load_alias_map_file(path):
     try:
-        with open(path) as fo:
+        # Read bytes so that json detects the encoding (UTF-8, with or without
+        # a BOM) instead of using the locale encoding (e.g. cp932 on Windows).
+        with open(path, "rb") as fo:
             alias_map = json.load(fo)
     except FileNotFoundError as err:
         raise InvalidMapFile(f"Cannot read alias_map_file - {err.filename} does not exist")
@@ -484,7 +489,8 @@ class PGCompleter(Completer):
             # Map suggestion type to method
             # e.g. 'table' -> self.get_table_matches
             matcher = self.suggestion_matchers[suggestion_type]
-            matches.extend(matcher(self, suggestion, word_before_cursor))
+            completion_text = document.text_before_cursor if suggestion_type is Path else word_before_cursor
+            matches.extend(matcher(self, suggestion, completion_text))
 
         # Sort matches so highest priorities are first
         matches = sorted(matches, key=operator.attrgetter("priority"), reverse=True)
@@ -840,9 +846,10 @@ class PGCompleter(Completer):
 
         return self.find_matches(word_before_cursor, keywords, mode="strict", meta="keyword")
 
-    def get_path_matches(self, _, word_before_cursor):
-        completer = PathCompleter(expanduser=True)
-        document = Document(text=word_before_cursor, cursor_position=len(word_before_cursor))
+    def get_path_matches(self, suggestion, text_before_cursor):
+        _, _, path = parse_special_command(text_before_cursor.lstrip())
+        completer = PathCompleter(expanduser=True, only_directories=suggestion.only_directories)
+        document = Document(text=path, cursor_position=len(path))
         for c in completer.get_completions(document, None):
             yield Match(completion=c, priority=(0,))
 

@@ -10,11 +10,12 @@ const TOOL: &str = "rustc-codegen-forge";
 /// The plugin's file name inside a bundle, as the host's dynamic loader
 /// names it (soldr-toolchain#257, soldr#5161).
 fn lib(host: &str) -> Option<&'static str> {
-    if host.ends_with("-linux-gnu") {
+    let parsed = TargetTriple::from_triple(host).ok()?;
+    if parsed.is_linux_gnu() {
         Some("librustc_codegen_forge.so")
-    } else if host.ends_with("-apple-darwin") {
+    } else if parsed.is_darwin() {
         Some("librustc_codegen_forge.dylib")
-    } else if host.ends_with("-windows-msvc") {
+    } else if parsed.is_windows_msvc() {
         Some("rustc_codegen_forge.dll")
     } else {
         None
@@ -150,7 +151,7 @@ mod tests {
     fn pins_name_one_release_for_every_host_and_compiler() {
         let pins: Vec<Pin> = serde_json::from_str(PINS).unwrap();
         let version = &pins[0].version;
-        assert_eq!(version, "v0.2.2");
+        assert_eq!(version, "v0.2.3");
         let hosts = [
             "x86_64-unknown-linux-gnu",
             "aarch64-unknown-linux-gnu",

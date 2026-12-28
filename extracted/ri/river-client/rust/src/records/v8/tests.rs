@@ -288,6 +288,134 @@ fn a_linked_adoption_refuses_a_file_it_cannot_link() {
 }
 
 #[test]
+fn an_adopted_file_is_adopted_again_after_its_source_is_removed() {
+    let worker_dir = tempfile::tempdir().unwrap();
+    let run = tempfile::tempdir().unwrap();
+    let worker = store(worker_dir.path());
+    let r = worker.write(Some("g"), &[b"one", b"two"]).unwrap();
+    let (name, _) = worker.sync().unwrap()[0].clone();
+    let path = worker_dir.path().join(segment_file(&name));
+    let trainer = store(run.path());
+    let file = trainer.adopt_linked(&path).unwrap();
+    // The worker exits and removes its directory; a reference it sent before
+    // is received after.
+    fs::remove_file(&path).unwrap();
+    let since = trainer.begin();
+    assert_eq!(trainer.adopt_linked(&path).unwrap(), file);
+    // Adopted again, the file is touched: a collection whose pins were taken
+    // before spares it.
+    assert!(trainer.collect_since(&no_pins(), since).unwrap().is_empty());
+    let second = (file, r[1].1, r[1].2);
+    assert_eq!(trainer.read(&[second]).unwrap(), vec![b"two".to_vec()]);
+    // Collected here too, the bytes are nowhere: adopting it fails rather
+    // than naming a file that is gone.
+    assert_eq!(trainer.collect(&no_pins()).unwrap(), vec![name]);
+    let gone = trainer.adopt_linked(&path);
+    assert!(
+        matches!(&gone, Err(Error::Io(error)) if error.kind() == std::io::ErrorKind::NotFound),
+        "{gone:?}"
+    );
+    assert!(trainer.read(&[second]).is_err());
+}
+
+#[test]
+fn a_copy_is_not_adopted_again_after_its_source_is_removed() {
+    // A copy is filled from its source as bytes become durable: without the
+    // source it may lack bytes a reference names.
+    let worker_dir = tempfile::tempdir().unwrap();
+    let run = tempfile::tempdir().unwrap();
+    let worker = store(worker_dir.path());
+    let first = worker.write(Some("g"), &[b"first"]).unwrap();
+    let (name, len) = worker.sync().unwrap()[0].clone();
+    let path = worker_dir.path().join(segment_file(&name));
+    let trainer = store(run.path());
+    super::LINKS_CROSS_FILE_SYSTEMS.with(|cross| cross.set(true));
+    let file = trainer.adopt(&path, len).unwrap();
+    super::LINKS_CROSS_FILE_SYSTEMS.with(|cross| cross.set(false));
+    trainer
+        .commit(
+            vec![head("x", "g", vec![(file, first[0].1, first[0].2)], vec![])],
+            &[],
+            b"{}",
+            &[],
+            &[],
+            &no_pins(),
+        )
+        .unwrap();
+    // More is copied by a read, never committed.
+    let second = worker.write(Some("g"), &[b"second"]).unwrap();
+    let second = (file, second[0].1, second[0].2);
+    assert_eq!(trainer.read(&[second]).unwrap(), vec![b"second".to_vec()]);
+    drop(trainer);
+    // Restored, the copy is a file like any other in the directory, and a
+    // read past its committed bytes takes it for another store's.
+    let trainer = store(run.path());
+    trainer.restore().unwrap().unwrap();
+    assert_eq!(trainer.read(&[second]).unwrap(), vec![b"second".to_vec()]);
+    worker.write(Some("g"), &[b"third"]).unwrap();
+    fs::remove_file(&path).unwrap();
+    // It lacks what its source held last: not adopted without the source.
+    for adopted in [trainer.adopt_linked(&path), trainer.adopt(&path, 16)] {
+        assert!(
+            matches!(&adopted, Err(Error::Io(error)) if error.kind() == std::io::ErrorKind::NotFound),
+            "{adopted:?}"
+        );
+    }
+}
+
+#[test]
+fn a_copy_made_now_is_not_adopted_again_after_its_source_is_removed() {
+    let worker_dir = tempfile::tempdir().unwrap();
+    let run = tempfile::tempdir().unwrap();
+    let worker = store(worker_dir.path());
+    worker.write(Some("g"), &[b"turn-one"]).unwrap();
+    let (name, len) = worker.sync().unwrap()[0].clone();
+    let path = worker_dir.path().join(segment_file(&name));
+    let trainer = store(run.path());
+    super::LINKS_CROSS_FILE_SYSTEMS.with(|cross| cross.set(true));
+    trainer.adopt(&path, len).unwrap();
+    super::LINKS_CROSS_FILE_SYSTEMS.with(|cross| cross.set(false));
+    fs::remove_file(&path).unwrap();
+    assert!(matches!(trainer.adopt(&path, len), Err(Error::Io(_))));
+}
+
+#[test]
+fn a_link_is_adopted_without_a_source_only_from_where_it_was_linked() {
+    // The same name in two directories, one file a copy of the other's
+    // first bytes: a link to the copy does not stand for the other.
+    for found_a_copy in [false, true] {
+        let writer_dir = tempfile::tempdir().unwrap();
+        let copy_dir = tempfile::tempdir().unwrap();
+        let run = tempfile::tempdir().unwrap();
+        let writer = store(writer_dir.path());
+        writer.write(Some("g"), &[b"first"]).unwrap();
+        let (name, len) = writer.sync().unwrap()[0].clone();
+        let source = writer_dir.path().join(segment_file(&name));
+        let copy = copy_dir.path().join(segment_file(&name));
+        fs::copy(&source, &copy).unwrap();
+        let trainer = store(run.path());
+        let file = trainer.adopt_linked(&copy).unwrap();
+        writer.write(Some("g"), &[b"second"]).unwrap();
+        if found_a_copy {
+            // Adopted from the writer too while its file is there: a copy
+            // of that, and no longer a link once it is gone.
+            trainer.adopt(&source, len).unwrap();
+        }
+        fs::remove_file(&source).unwrap();
+        assert!(matches!(trainer.adopt_linked(&source), Err(Error::Io(_))));
+        assert!(matches!(trainer.adopt(&source, len), Err(Error::Io(_))));
+        fs::remove_file(&copy).unwrap();
+        let again = trainer.adopt_linked(&copy);
+        if found_a_copy {
+            assert!(matches!(again, Err(Error::Io(_))));
+        } else {
+            // From where it was linked, it is adopted again.
+            assert_eq!(again.unwrap(), file);
+        }
+    }
+}
+
+#[test]
 fn restore_refuses_damage() {
     let dir = tempfile::tempdir().unwrap();
     let s = store(dir.path());

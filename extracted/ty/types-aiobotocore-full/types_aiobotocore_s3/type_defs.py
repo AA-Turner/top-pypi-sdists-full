@@ -32,6 +32,7 @@ from .literals import (
     BucketAbacStatusType,
     BucketAccelerateStatusType,
     BucketCannedACLType,
+    BucketDefaultStorageClassType,
     BucketLocationConstraintType,
     BucketLogsPermissionType,
     BucketNamespaceType,
@@ -61,6 +62,7 @@ from .literals import (
     MetricsStatusType,
     MFADeleteStatusType,
     MFADeleteType,
+    MultipartUploadStatusType,
     ObjectAttributesType,
     ObjectCannedACLType,
     ObjectLockEventHoldType,
@@ -89,6 +91,7 @@ from .literals import (
     TransitionDefaultMinimumObjectSizeType,
     TransitionStorageClassType,
     TypeType,
+    UseSourceMultiRegionKeyStatusType,
 )
 
 try:
@@ -180,6 +183,7 @@ __all__ = (
     "CreateSessionOutputTypeDef",
     "CreateSessionRequestTypeDef",
     "DefaultRetentionTypeDef",
+    "DefaultStorageClassConfigurationTypeDef",
     "DeleteBucketAnalyticsConfigurationRequestTypeDef",
     "DeleteBucketCorsRequestBucketCorsDeleteTypeDef",
     "DeleteBucketCorsRequestTypeDef",
@@ -241,6 +245,8 @@ __all__ = (
     "GetBucketAnalyticsConfigurationRequestTypeDef",
     "GetBucketCorsOutputTypeDef",
     "GetBucketCorsRequestTypeDef",
+    "GetBucketDefaultStorageClassOutputTypeDef",
+    "GetBucketDefaultStorageClassRequestTypeDef",
     "GetBucketEncryptionOutputTypeDef",
     "GetBucketEncryptionRequestTypeDef",
     "GetBucketIntelligentTieringConfigurationOutputTypeDef",
@@ -303,6 +309,8 @@ __all__ = (
     "GetObjectTaggingRequestTypeDef",
     "GetObjectTorrentOutputTypeDef",
     "GetObjectTorrentRequestTypeDef",
+    "GetPartOutputTypeDef",
+    "GetPartRequestTypeDef",
     "GetPublicAccessBlockOutputTypeDef",
     "GetPublicAccessBlockRequestTypeDef",
     "GlacierJobParametersTypeDef",
@@ -459,6 +467,7 @@ __all__ = (
     "PutBucketAnalyticsConfigurationRequestTypeDef",
     "PutBucketCorsRequestBucketCorsPutTypeDef",
     "PutBucketCorsRequestTypeDef",
+    "PutBucketDefaultStorageClassRequestTypeDef",
     "PutBucketEncryptionRequestTypeDef",
     "PutBucketIntelligentTieringConfigurationRequestTypeDef",
     "PutBucketInventoryConfigurationRequestTypeDef",
@@ -525,6 +534,10 @@ __all__ = (
     "ReplicationRuleAndOperatorTypeDef",
     "ReplicationRuleFilterOutputTypeDef",
     "ReplicationRuleFilterTypeDef",
+    "ReplicationRuleNotOperatorOutputTypeDef",
+    "ReplicationRuleNotOperatorTypeDef",
+    "ReplicationRuleOrOperatorOutputTypeDef",
+    "ReplicationRuleOrOperatorTypeDef",
     "ReplicationRuleOutputTypeDef",
     "ReplicationRuleTypeDef",
     "ReplicationTimeTypeDef",
@@ -596,6 +609,7 @@ __all__ = (
     "UploadPartOutputTypeDef",
     "UploadPartRequestMultipartUploadPartUploadTypeDef",
     "UploadPartRequestTypeDef",
+    "UseSourceMultiRegionKeyTypeDef",
     "VersioningConfigurationTypeDef",
     "WaiterConfigTypeDef",
     "WebsiteConfigurationTypeDef",
@@ -893,6 +907,10 @@ class EventHoldDurationTypeDef(TypedDict):
     Years: NotRequired[int]
 
 
+class DefaultStorageClassConfigurationTypeDef(TypedDict):
+    DefaultStorageClass: BucketDefaultStorageClassType
+
+
 class DeleteBucketAnalyticsConfigurationRequestTypeDef(TypedDict):
     Bucket: str
     Id: str
@@ -1046,8 +1064,8 @@ class DestinationResultTypeDef(TypedDict):
     TableNamespace: NotRequired[str]
 
 
-class EncryptionConfigurationTypeDef(TypedDict):
-    ReplicaKmsKeyID: NotRequired[str]
+class UseSourceMultiRegionKeyTypeDef(TypedDict):
+    Status: UseSourceMultiRegionKeyStatusType
 
 
 class EncryptionTypeDef(TypedDict):
@@ -1092,6 +1110,11 @@ class GetBucketAnalyticsConfigurationRequestTypeDef(TypedDict):
 
 
 class GetBucketCorsRequestTypeDef(TypedDict):
+    Bucket: str
+    ExpectedBucketOwner: NotRequired[str]
+
+
+class GetBucketDefaultStorageClassRequestTypeDef(TypedDict):
     Bucket: str
     ExpectedBucketOwner: NotRequired[str]
 
@@ -1300,6 +1323,17 @@ class GetObjectTorrentRequestTypeDef(TypedDict):
     Key: str
     RequestPayer: NotRequired[Literal["requester"]]
     ExpectedBucketOwner: NotRequired[str]
+
+
+class GetPartRequestTypeDef(TypedDict):
+    Bucket: str
+    Key: str
+    UploadId: str
+    PartNumber: int
+    Range: NotRequired[str]
+    RequestPayer: NotRequired[Literal["requester"]]
+    ExpectedBucketOwner: NotRequired[str]
+    ChecksumMode: NotRequired[Literal["ENABLED"]]
 
 
 class PublicAccessBlockConfigurationTypeDef(TypedDict):
@@ -1712,6 +1746,7 @@ class PutBucketAbacRequestTypeDef(TypedDict):
 
 class AbortMultipartUploadOutputTypeDef(TypedDict):
     RequestCharged: Literal["requester"]
+    VersionId: str
     ResponseMetadata: ResponseMetadataTypeDef
 
 
@@ -1761,6 +1796,7 @@ class CreateMultipartUploadOutputTypeDef(TypedDict):
     RequestCharged: Literal["requester"]
     ChecksumAlgorithm: ChecksumAlgorithmType
     ChecksumType: ChecksumTypeType
+    VersionId: str
     ResponseMetadata: ResponseMetadataTypeDef
 
 
@@ -1893,6 +1929,32 @@ class GetObjectOutputTypeDef(TypedDict):
 
 class GetObjectTorrentOutputTypeDef(TypedDict):
     Body: StreamingBody
+    RequestCharged: Literal["requester"]
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class GetPartOutputTypeDef(TypedDict):
+    Body: StreamingBody
+    AcceptRanges: str
+    ContentLength: int
+    ETag: str
+    MultipartUploadStatus: MultipartUploadStatusType
+    ChecksumCRC32: str
+    ChecksumCRC32C: str
+    ChecksumCRC64NVME: str
+    ChecksumSHA1: str
+    ChecksumSHA256: str
+    ChecksumSHA512: str
+    ChecksumMD5: str
+    ChecksumXXHASH64: str
+    ChecksumXXHASH3: str
+    ChecksumXXHASH128: str
+    VersionId: str
+    ContentRange: str
+    ServerSideEncryption: ServerSideEncryptionType
+    SSEKMSKeyId: str
+    BucketKeyEnabled: bool
+    StorageClass: StorageClassType
     RequestCharged: Literal["requester"]
     ResponseMetadata: ResponseMetadataTypeDef
 
@@ -2062,6 +2124,7 @@ class UploadPartOutputTypeDef(TypedDict):
     SSEKMSKeyId: str
     BucketKeyEnabled: bool
     RequestCharged: Literal["requester"]
+    VersionId: str
     ResponseMetadata: ResponseMetadataTypeDef
 
 
@@ -2464,13 +2527,13 @@ class MetricsAndOperatorTypeDef(TypedDict):
     AccessPointArn: NotRequired[str]
 
 
-class ReplicationRuleAndOperatorOutputTypeDef(TypedDict):
-    Prefix: NotRequired[str]
+class ReplicationRuleOrOperatorOutputTypeDef(TypedDict):
+    Prefixes: NotRequired[list[str]]
     Tags: NotRequired[list[TagTypeDef]]
 
 
-class ReplicationRuleAndOperatorTypeDef(TypedDict):
-    Prefix: NotRequired[str]
+class ReplicationRuleOrOperatorTypeDef(TypedDict):
+    Prefixes: NotRequired[Sequence[str]]
     Tags: NotRequired[Sequence[TagTypeDef]]
 
 
@@ -2982,6 +3045,7 @@ class UploadPartCopyOutputTypeDef(TypedDict):
     SSEKMSKeyId: str
     BucketKeyEnabled: bool
     RequestCharged: Literal["requester"]
+    VersionId: str
     ResponseMetadata: ResponseMetadataTypeDef
 
 
@@ -3022,11 +3086,29 @@ class ObjectLockRetentionTypeDef(TypedDict):
     EventHoldDuration: NotRequired[EventHoldDurationTypeDef]
 
 
+class GetBucketDefaultStorageClassOutputTypeDef(TypedDict):
+    DefaultStorageClassConfiguration: DefaultStorageClassConfigurationTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class PutBucketDefaultStorageClassRequestTypeDef(TypedDict):
+    Bucket: str
+    DefaultStorageClassConfiguration: DefaultStorageClassConfigurationTypeDef
+    ContentMD5: NotRequired[str]
+    ChecksumAlgorithm: NotRequired[ChecksumAlgorithmType]
+    ExpectedBucketOwner: NotRequired[str]
+
+
 class DeleteObjectsOutputTypeDef(TypedDict):
     Deleted: list[DeletedObjectTypeDef]
     RequestCharged: Literal["requester"]
     Errors: list[ErrorTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
+
+
+class EncryptionConfigurationTypeDef(TypedDict):
+    ReplicaKmsKeyID: NotRequired[str]
+    UseSourceMultiRegionKey: NotRequired[UseSourceMultiRegionKeyTypeDef]
 
 
 class S3KeyFilterOutputTypeDef(TypedDict):
@@ -3159,6 +3241,7 @@ class MultipartUploadTypeDef(TypedDict):
     Initiator: NotRequired[InitiatorTypeDef]
     ChecksumAlgorithm: NotRequired[ChecksumAlgorithmType]
     ChecksumType: NotRequired[ChecksumTypeType]
+    VersionId: NotRequired[str]
 
 
 class InputSerializationTypeDef(TypedDict):
@@ -3304,6 +3387,7 @@ class ListPartsOutputTypeDef(TypedDict):
     RequestCharged: Literal["requester"]
     ChecksumAlgorithm: ChecksumAlgorithmType
     ChecksumType: ChecksumTypeType
+    VersionId: str
     ResponseMetadata: ResponseMetadataTypeDef
 
 
@@ -3510,16 +3594,16 @@ class MetricsFilterTypeDef(TypedDict):
     And: NotRequired[MetricsAndOperatorTypeDef]
 
 
-class ReplicationRuleFilterOutputTypeDef(TypedDict):
+class ReplicationRuleNotOperatorOutputTypeDef(TypedDict):
     Prefix: NotRequired[str]
     Tag: NotRequired[TagTypeDef]
-    And: NotRequired[ReplicationRuleAndOperatorOutputTypeDef]
+    Or: NotRequired[ReplicationRuleOrOperatorOutputTypeDef]
 
 
-class ReplicationRuleFilterTypeDef(TypedDict):
+class ReplicationRuleNotOperatorTypeDef(TypedDict):
     Prefix: NotRequired[str]
     Tag: NotRequired[TagTypeDef]
-    And: NotRequired[ReplicationRuleAndOperatorTypeDef]
+    Or: NotRequired[ReplicationRuleOrOperatorTypeDef]
 
 
 class PutBucketTaggingRequestBucketTaggingPutTypeDef(TypedDict):
@@ -4194,6 +4278,18 @@ class MetricsConfigurationTypeDef(TypedDict):
     Filter: NotRequired[MetricsFilterTypeDef]
 
 
+class ReplicationRuleAndOperatorOutputTypeDef(TypedDict):
+    Prefix: NotRequired[str]
+    Tags: NotRequired[list[TagTypeDef]]
+    Not: NotRequired[ReplicationRuleNotOperatorOutputTypeDef]
+
+
+class ReplicationRuleAndOperatorTypeDef(TypedDict):
+    Prefix: NotRequired[str]
+    Tags: NotRequired[Sequence[TagTypeDef]]
+    Not: NotRequired[ReplicationRuleNotOperatorTypeDef]
+
+
 class StorageClassAnalysisTypeDef(TypedDict):
     DataExport: NotRequired[StorageClassAnalysisDataExportTypeDef]
 
@@ -4338,30 +4434,6 @@ class GetBucketMetadataTableConfigurationOutputTypeDef(TypedDict):
     ResponseMetadata: ResponseMetadataTypeDef
 
 
-class ReplicationRuleOutputTypeDef(TypedDict):
-    Status: ReplicationRuleStatusType
-    Destination: DestinationTypeDef
-    ID: NotRequired[str]
-    Priority: NotRequired[int]
-    Prefix: NotRequired[str]
-    Filter: NotRequired[ReplicationRuleFilterOutputTypeDef]
-    SourceSelectionCriteria: NotRequired[SourceSelectionCriteriaTypeDef]
-    ExistingObjectReplication: NotRequired[ExistingObjectReplicationTypeDef]
-    DeleteMarkerReplication: NotRequired[DeleteMarkerReplicationTypeDef]
-
-
-class ReplicationRuleTypeDef(TypedDict):
-    Status: ReplicationRuleStatusType
-    Destination: DestinationTypeDef
-    ID: NotRequired[str]
-    Priority: NotRequired[int]
-    Prefix: NotRequired[str]
-    Filter: NotRequired[ReplicationRuleFilterTypeDef]
-    SourceSelectionCriteria: NotRequired[SourceSelectionCriteriaTypeDef]
-    ExistingObjectReplication: NotRequired[ExistingObjectReplicationTypeDef]
-    DeleteMarkerReplication: NotRequired[DeleteMarkerReplicationTypeDef]
-
-
 class PutBucketOwnershipControlsRequestTypeDef(TypedDict):
     Bucket: str
     OwnershipControls: OwnershipControlsUnionTypeDef
@@ -4467,6 +4539,20 @@ MetricsConfigurationUnionTypeDef = Union[
 ]
 
 
+class ReplicationRuleFilterOutputTypeDef(TypedDict):
+    Prefix: NotRequired[str]
+    Tag: NotRequired[TagTypeDef]
+    And: NotRequired[ReplicationRuleAndOperatorOutputTypeDef]
+    Not: NotRequired[ReplicationRuleNotOperatorOutputTypeDef]
+
+
+class ReplicationRuleFilterTypeDef(TypedDict):
+    Prefix: NotRequired[str]
+    Tag: NotRequired[TagTypeDef]
+    And: NotRequired[ReplicationRuleAndOperatorTypeDef]
+    Not: NotRequired[ReplicationRuleNotOperatorTypeDef]
+
+
 class AnalyticsConfigurationOutputTypeDef(TypedDict):
     Id: str
     StorageClassAnalysis: StorageClassAnalysisTypeDef
@@ -4544,16 +4630,6 @@ class GetBucketMetadataConfigurationOutputTypeDef(TypedDict):
     ResponseMetadata: ResponseMetadataTypeDef
 
 
-class ReplicationConfigurationOutputTypeDef(TypedDict):
-    Role: str
-    Rules: list[ReplicationRuleOutputTypeDef]
-
-
-class ReplicationConfigurationTypeDef(TypedDict):
-    Role: str
-    Rules: Sequence[ReplicationRuleTypeDef]
-
-
 LoggingEnabledUnionTypeDef = Union[LoggingEnabledTypeDef, LoggingEnabledOutputTypeDef]
 
 
@@ -4593,6 +4669,30 @@ class PutBucketMetricsConfigurationRequestTypeDef(TypedDict):
     Id: str
     MetricsConfiguration: MetricsConfigurationUnionTypeDef
     ExpectedBucketOwner: NotRequired[str]
+
+
+class ReplicationRuleOutputTypeDef(TypedDict):
+    Status: ReplicationRuleStatusType
+    Destination: DestinationTypeDef
+    ID: NotRequired[str]
+    Priority: NotRequired[int]
+    Prefix: NotRequired[str]
+    Filter: NotRequired[ReplicationRuleFilterOutputTypeDef]
+    SourceSelectionCriteria: NotRequired[SourceSelectionCriteriaTypeDef]
+    ExistingObjectReplication: NotRequired[ExistingObjectReplicationTypeDef]
+    DeleteMarkerReplication: NotRequired[DeleteMarkerReplicationTypeDef]
+
+
+class ReplicationRuleTypeDef(TypedDict):
+    Status: ReplicationRuleStatusType
+    Destination: DestinationTypeDef
+    ID: NotRequired[str]
+    Priority: NotRequired[int]
+    Prefix: NotRequired[str]
+    Filter: NotRequired[ReplicationRuleFilterTypeDef]
+    SourceSelectionCriteria: NotRequired[SourceSelectionCriteriaTypeDef]
+    ExistingObjectReplication: NotRequired[ExistingObjectReplicationTypeDef]
+    DeleteMarkerReplication: NotRequired[DeleteMarkerReplicationTypeDef]
 
 
 class GetBucketAnalyticsConfigurationOutputTypeDef(TypedDict):
@@ -4678,16 +4778,6 @@ InventoryConfigurationUnionTypeDef = Union[
 ]
 
 
-class GetBucketReplicationOutputTypeDef(TypedDict):
-    ReplicationConfiguration: ReplicationConfigurationOutputTypeDef
-    ResponseMetadata: ResponseMetadataTypeDef
-
-
-ReplicationConfigurationUnionTypeDef = Union[
-    ReplicationConfigurationTypeDef, ReplicationConfigurationOutputTypeDef
-]
-
-
 class BucketLoggingStatusTypeDef(TypedDict):
     LoggingEnabled: NotRequired[LoggingEnabledUnionTypeDef]
 
@@ -4706,6 +4796,16 @@ class PutBucketLifecycleRequestTypeDef(TypedDict):
 
 
 LifecycleRuleUnionTypeDef = Union[LifecycleRuleTypeDef, LifecycleRuleOutputTypeDef]
+
+
+class ReplicationConfigurationOutputTypeDef(TypedDict):
+    Role: str
+    Rules: list[ReplicationRuleOutputTypeDef]
+
+
+class ReplicationConfigurationTypeDef(TypedDict):
+    Role: str
+    Rules: Sequence[ReplicationRuleTypeDef]
 
 
 class PutBucketAnalyticsConfigurationRequestTypeDef(TypedDict):
@@ -4729,14 +4829,6 @@ class PutBucketInventoryConfigurationRequestTypeDef(TypedDict):
     ExpectedBucketOwner: NotRequired[str]
 
 
-class PutBucketReplicationRequestTypeDef(TypedDict):
-    Bucket: str
-    ReplicationConfiguration: ReplicationConfigurationUnionTypeDef
-    ChecksumAlgorithm: NotRequired[ChecksumAlgorithmType]
-    Token: NotRequired[str]
-    ExpectedBucketOwner: NotRequired[str]
-
-
 class PutBucketLoggingRequestBucketLoggingPutTypeDef(TypedDict):
     BucketLoggingStatus: BucketLoggingStatusTypeDef
     ChecksumAlgorithm: NotRequired[ChecksumAlgorithmType]
@@ -4752,6 +4844,16 @@ class PutBucketLoggingRequestTypeDef(TypedDict):
 
 class BucketLifecycleConfigurationTypeDef(TypedDict):
     Rules: Sequence[LifecycleRuleUnionTypeDef]
+
+
+class GetBucketReplicationOutputTypeDef(TypedDict):
+    ReplicationConfiguration: ReplicationConfigurationOutputTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+ReplicationConfigurationUnionTypeDef = Union[
+    ReplicationConfigurationTypeDef, ReplicationConfigurationOutputTypeDef
+]
 
 
 class NotificationConfigurationTypeDef(TypedDict):
@@ -4774,6 +4876,14 @@ class PutBucketLifecycleConfigurationRequestTypeDef(TypedDict):
     LifecycleConfiguration: NotRequired[BucketLifecycleConfigurationTypeDef]
     ExpectedBucketOwner: NotRequired[str]
     TransitionDefaultMinimumObjectSize: NotRequired[TransitionDefaultMinimumObjectSizeType]
+
+
+class PutBucketReplicationRequestTypeDef(TypedDict):
+    Bucket: str
+    ReplicationConfiguration: ReplicationConfigurationUnionTypeDef
+    ChecksumAlgorithm: NotRequired[ChecksumAlgorithmType]
+    Token: NotRequired[str]
+    ExpectedBucketOwner: NotRequired[str]
 
 
 class PutBucketNotificationConfigurationRequestBucketNotificationPutTypeDef(TypedDict):

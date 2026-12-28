@@ -1,5 +1,3 @@
-#![allow(unused_imports)]
-
 use crate::common::*;
 use soldr_cli::core::CommandEnvExt as _;
 use std::{
@@ -115,6 +113,7 @@ fn lint_deps_runs_all_tools_without_compiler_cache() {
 
     let output = isolated_soldr_command()
         .args(["lint", "deps"])
+        .current_dir(&root)
         .env_key(soldr_cli::core::EnvKey::SoldrCacheDir, root.join("cache"))
         .env_key(soldr_cli::core::EnvKey::SoldrTestCargoBin, cargo)
         .env_key(soldr_cli::core::EnvKey::Path, prepend_to_path(&tools))
@@ -242,20 +241,22 @@ fn concurrent_fake_cargo_writers_each_land_one_line() {
     }
 }
 
-#[test]
-fn lint_rust_uses_canonical_commands_without_a_redundant_check() {
-    let root = unique_temp_dir("lint-rust");
-    let log = root.join("cargo.log");
-    let cargo = install_logging_fake_cargo(&log);
-    let tools = root.join("tools");
-    fs::create_dir_all(&tools).expect("create fake tool dir");
-    let dylint = fake_script_path(&tools, "cargo-dylint");
-    let dylint_link = fake_script_path(&tools, "dylint-link");
+fn build_lint_rust_command(
+    root: &Path,
+    workspace: &Path,
+    log: &Path,
+    tools: &Path,
+) -> std::process::Command {
+    let cargo = install_logging_fake_cargo(log);
+    fs::create_dir_all(tools).expect("create fake tool dir");
+    let dylint = fake_script_path(tools, "cargo-dylint");
+    let dylint_link = fake_script_path(tools, "dylint-link");
     write_fake_script(&dylint_link, successful_tool_script());
-    let dylint_channel = format!(
-        "nightly-2026-05-26-{}",
-        soldr_cli::pyo3_detect::host_triple()
-    );
+    let dylint_nightly = soldr_cli::fetch::known_tools::DYLINT_DRIVER_NIGHTLY;
+    let dylint_date = dylint_nightly
+        .strip_prefix("nightly-")
+        .expect("DYLINT_DRIVER_NIGHTLY must be a dated nightly channel");
+    let dylint_channel = format!("{dylint_nightly}-{}", soldr_cli::pyo3_detect::host_triple());
     let dylint_release = "1.89.0-nightly";
     let dylint_commit = "0123456789abcdef0123456789abcdef01234567";
     let dylint_identity = format!("{dylint_channel}|{dylint_release}|{dylint_commit}");
@@ -263,24 +264,28 @@ fn lint_rust_uses_canonical_commands_without_a_redundant_check() {
     let driver = fake_script_path(&driver_root.join(&dylint_channel), "dylint-driver");
     fs::create_dir_all(driver.parent().expect("driver parent"))
         .expect("create prebuilt driver dir");
+    let dylint_version = soldr_cli::fetch::known_tools::lookup_by_crate("cargo-dylint")
+        .and_then(|spec| spec.pinned_version)
+        .expect("cargo-dylint must have a registry pin");
     let driver_script = if matches!(
         soldr_platform::host::facts::os(),
         soldr_platform::host::facts::HostOs::Windows
     ) {
-        "@echo off\necho dylint-driver 6.6.0\nexit /b 0\n"
+        format!("@echo off\necho dylint-driver {dylint_version}\nexit /b 0\n")
     } else {
-        "#!/bin/sh\nprintf 'dylint-driver 6.6.0\\n'\n"
+        format!("#!/bin/sh\nprintf 'dylint-driver {dylint_version}\\n'\n")
     };
-    write_fake_script(&driver, driver_script);
+    write_fake_script(&driver, &driver_script);
     write_fake_script(
         &dylint,
         &driver_script.replace("dylint-driver", "cargo-dylint"),
     );
-    let rustc = install_versioned_fake_rustc(
-        "rustc 1.89.0-nightly (0123456789abcdef0123456789abcdef01234567 2026-05-26)",
-    );
+    let rustc = install_versioned_fake_rustc(&format!(
+        "rustc {dylint_release} ({dylint_commit} {dylint_date})"
+    ));
 
-    let output = isolated_soldr_command()
+    let mut command = isolated_soldr_command();
+    command
         .args([
             "--no-cache",
             "lint",
@@ -289,6 +294,7 @@ fn lint_rust_uses_canonical_commands_without_a_redundant_check() {
             "--package",
             "soldr-cli",
         ])
+        .current_dir(workspace)
         .env_key(soldr_cli::core::EnvKey::SoldrCacheDir, root.join("cache"))
         // soldr#3203: a no-cache run prepares the target directory Cargo will
         // use, which from this crate is the repository's own `target/` -- the
@@ -313,15 +319,96 @@ fn lint_rust_uses_canonical_commands_without_a_redundant_check() {
             dylint_identity,
         )
         .env_key(soldr_cli::core::EnvKey::DylintDriverPath, driver_root)
-        .env_key(soldr_cli::core::EnvKey::Path, prepend_to_path(&tools))
+        .env_key(soldr_cli::core::EnvKey::Path, prepend_to_path(tools));
+    command
+}
+
+#[test]
+fn lint_rust_uses_canonical_commands_without_a_redundant_check() {
+    let root = unique_temp_dir("lint-rust");
+    let workspace = root.join("workspace");
+    fs::create_dir_all(&workspace).expect("create isolated fixture workspace");
+    fs::write(workspace.join("Cargo.toml"), "[workspace]\nmembers = []\n")
+        .expect("write minimal workspace manifest");
+    let log = root.join("cargo.log");
+    let tools = root.join("tools");
+
+    let started = Instant::now();
+    let output = build_lint_rust_command(&root, &workspace, &log, &tools)
         .output()
         .expect("run soldr lint rust");
+    let elapsed = started.elapsed();
 
     assert!(
         output.status.success(),
         "lint rust failed\nstdout:\n{}\nstderr:\n{}",
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr),
+    );
+    assert!(
+        elapsed < Duration::from_secs(5),
+        "isolated `soldr lint rust` took {elapsed:?}; expected < 5s (soldr#5484)"
+    );
+    assert_lint_rust_invocations(&log);
+}
+
+/// forge-ci/soldr#5484: when a parent/ambient directory contains a `.git`
+/// marker and unrelated `.sh` files (or even when the workspace itself has
+/// `.sh` files), `soldr lint rust` must ignore them, never invoke `uv` /
+/// `shellcheck`, and finish in < 5s.
+#[test]
+fn lint_rust_ignores_ambient_parent_shell_scripts_and_never_invokes_shellcheck() {
+    let parent = unique_temp_dir("lint-rust-ambient-sh");
+    fs::create_dir_all(parent.join(".git")).expect("create ambient parent .git");
+    fs::create_dir_all(parent.join("ambient_scripts")).expect("create ambient scripts dir");
+    for index in 0..8 {
+        fs::write(
+            parent
+                .join("ambient_scripts")
+                .join(format!("unrelated_{index}.sh")),
+            "#!/bin/sh\necho $UNQUOTED_AMBIENT_VAR\n",
+        )
+        .expect("write ambient shell script");
+    }
+    let workspace = parent.join("workspace");
+    fs::create_dir_all(&workspace).expect("create workspace dir");
+    fs::write(workspace.join("Cargo.toml"), "[workspace]\nmembers = []\n")
+        .expect("write workspace manifest");
+    fs::write(
+        workspace.join("workspace_script.sh"),
+        "#!/bin/sh\necho $UNQUOTED_WORKSPACE_VAR\n",
+    )
+    .expect("write workspace shell script");
+
+    let log = parent.join("cargo.log");
+    let tools = parent.join("tools");
+    fs::create_dir_all(&tools).expect("create fake tool dir");
+    let trap_uv = fake_script_path(&tools, "uv");
+    let trap_uv_script = if matches!(
+        soldr_platform::host::facts::os(),
+        soldr_platform::host::facts::HostOs::Windows
+    ) {
+        "@echo off\necho unexpected uv/shellcheck invocation: %* 1>&2\nexit /b 99\n"
+    } else {
+        "#!/bin/sh\nprintf 'unexpected uv/shellcheck invocation: %s\\n' \"$*\" >&2\nexit 99\n"
+    };
+    write_fake_script(&trap_uv, trap_uv_script);
+
+    let started = Instant::now();
+    let output = build_lint_rust_command(&parent, &workspace, &log, &tools)
+        .output()
+        .expect("run soldr lint rust with ambient shell scripts");
+    let elapsed = started.elapsed();
+
+    assert!(
+        output.status.success(),
+        "soldr lint rust must never invoke uv/shellcheck or walk ambient shell scripts\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    );
+    assert!(
+        elapsed < Duration::from_secs(5),
+        "`soldr lint rust` with ambient shell scripts took {elapsed:?}; expected < 5s (soldr#5484)"
     );
     assert_lint_rust_invocations(&log);
 }
@@ -388,6 +475,7 @@ fn dependency_failure_cancels_sibling_lint_children() {
 
     let mut child = isolated_soldr_command()
         .args(["lint", "deps"])
+        .current_dir(&root)
         .env_key(soldr_cli::core::EnvKey::SoldrCacheDir, root.join("cache"))
         .env_key(soldr_cli::core::EnvKey::SoldrTestCargoBin, cargo)
         .env_key(soldr_cli::core::EnvKey::Path, prepend_to_path(&tools))
@@ -714,6 +802,83 @@ fn python_lint_checks_and_repairs_real_fixtures() {
         "import os\nimport sys\n\nprint(os.name, sys.platform)\n",
     );
     assert!(lint(&[]).status.success());
+}
+
+#[test]
+fn python_lint_passes_basedpyright_with_deps_from_pyproject() {
+    let root = kernal_api::fs::TemporaryDirectory::new().expect("fixture root");
+    fs::create_dir_all(root.path().join(".git")).expect("Git worktree marker");
+    fs::write(
+        root.path().join("test_fixture.py"),
+        "import pytest\nimport yaml\n\n\ndef test_ok() -> None:\n    assert pytest is not None\n    assert yaml.safe_load(\"a: 1\") == {\"a\": 1}\n",
+    )
+    .expect("source");
+    let log_path = root.path().join("uv.log");
+    let uv = fake_script_path(root.path(), "uv");
+    let script = if matches!(
+        soldr_platform::host::facts::os(),
+        soldr_platform::host::facts::HostOs::Windows
+    ) {
+        format!(
+            "@echo off\necho %*>> \"{}\"\nexit /b 0\n",
+            log_path.display()
+        )
+    } else {
+        format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\nexit 0\n",
+            log_path.display()
+        )
+    };
+    write_fake_script(&uv, &script);
+
+    let run_python_lint = || {
+        let _ = fs::remove_file(&log_path);
+        let output = isolated_soldr_command()
+            .args(["--no-cache", "lint", "python"])
+            .current_dir(root.path())
+            .env_remove_key(soldr_cli::core::EnvKey::Ci)
+            .env_key(soldr_cli::core::EnvKey::Path, prepend_to_path(root.path()))
+            .output()
+            .expect("run Python lint");
+        assert!(output.status.success(), "{output:?}");
+        fs::read_to_string(&log_path).expect("uv log")
+    };
+
+    // Case 1: explicit `[tool.soldr.lint.basedpyright].with` propagates every `--with` dep.
+    fs::write(
+        root.path().join("pyproject.toml"),
+        "[tool.ruff]\nline-length = 88\n\
+         [tool.basedpyright]\ntypeCheckingMode = \"basic\"\n\
+         [tool.soldr.lint.basedpyright]\nwith = [\"pytest>=8.0\", \"PyYAML\", \"types-PyYAML\"]\n",
+    )
+    .expect("pyproject with explicit basedpyright deps");
+    let explicit_log = run_python_lint();
+    assert!(
+        explicit_log.contains(
+            "tool run --isolated --from basedpyright==1.40.0 --with pytest>=8.0 --with PyYAML --with types-PyYAML basedpyright --threads"
+        ),
+        "expected explicit basedpyright --with deps in uv log:\n{explicit_log}"
+    );
+
+    // Case 2: fallback extracts lightweight typing/test deps from `[dependency-groups]`
+    // while omitting heavy packages like `matplotlib` or `soldr-maturin`.
+    fs::write(
+        root.path().join("pyproject.toml"),
+        "[dependency-groups]\ndev = [\"soldr-maturin==1.14.1.post1\", \"pytest>=8.0\", \"types-PyYAML>=6.0,<7\", \"matplotlib>=3.10\"]\n\
+         [tool.basedpyright]\ntypeCheckingMode = \"basic\"\n",
+    )
+    .expect("pyproject with dependency-groups fallback");
+    let fallback_log = run_python_lint();
+    assert!(
+        fallback_log.contains(
+            "tool run --isolated --from basedpyright==1.40.0 --with pytest>=8.0 --with types-PyYAML>=6.0,<7 basedpyright --threads"
+        ),
+        "expected fallback basedpyright --with deps in uv log:\n{fallback_log}"
+    );
+    assert!(
+        !fallback_log.contains("matplotlib") && !fallback_log.contains("soldr-maturin"),
+        "heavy dev dependencies must not be passed to isolated basedpyright:\n{fallback_log}"
+    );
 }
 
 #[test]

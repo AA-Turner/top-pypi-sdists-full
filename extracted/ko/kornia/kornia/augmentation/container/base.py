@@ -36,6 +36,7 @@ from kornia.augmentation.base import _AugmentationBase
 from kornia.augmentation.utils.helpers import (
     _IMAGE_SHAPES,
     _VOLUME_SHAPES,
+    _detach_graph_tensors,
     _detach_recorded_graph_tensors,
     _raise_input_rank_error,
 )
@@ -146,7 +147,8 @@ class BasicSequentialBase(nn.Sequential):
         Yields:
             ``(name, module)`` pairs matching ``indices`` order.
         """
-        modules = list(self.named_children())
+        # Execution follows positions, as nn.Sequential does. named_children() drops repeated instances.
+        modules = list(self._modules.items())
         for idx in indices:
             yield modules[idx]
 
@@ -159,10 +161,10 @@ class BasicSequentialBase(nn.Sequential):
         Yields:
             ``(name, module)`` pairs matching ``params`` order.
         """
-        modules = list(self.named_children())
+        modules = list(self._modules.items())
         # TODO: Wrong params passed here when nested ImageSequential
         for param in params:
-            yield modules[list(dict(self.named_children()).keys()).index(param.name)]
+            yield modules[list(self._modules).index(param.name)]
 
     def get_params_by_module(self, named_modules: Iterator[Tuple[str, nn.Module]]) -> Iterator[ParamItem]:
         """Create placeholder params for a module iterator.
@@ -338,15 +340,18 @@ class ImageSequentialBase(SequentialBase):
         """
         extra_args = _validate_extra_args(self, extra_args, params)
         if not is_exporting():
-            self._sequence_matrices: List[Optional[torch.Tensor]] = []
+            self._sequence_matrices: List[_MatrixPair] = []
         for param in params:
             module = self.get_submodule(param.name)
             input = InputSequentialOps.transform(input, module=module, param=param, extra_args=extra_args)
             if not is_exporting():
-                if isinstance(module, K.AugmentationSequential):
+                if isinstance(module, TransformMatrixMinIn):
                     # A repeated child can replace or mutate its matrix on the next invocation.
-                    matrix = module.transform_matrix
-                    self._sequence_matrices.append(None if matrix is None else matrix.clone())
+                    matrix, replay_matrix = module.transform_matrix, module._replay_matrix()
+                    snapshot = None if matrix is None else matrix.clone()
+                    if replay_matrix is not None:
+                        replay_matrix = snapshot if replay_matrix is matrix else replay_matrix.clone()
+                    self._sequence_matrices.append((snapshot, replay_matrix))
                 elif type(module) is K.ImageSequential:
                     self._sequence_matrices.extend(module._sequence_matrices)
         return input
@@ -528,6 +533,46 @@ class ImageSequentialBase(SequentialBase):
         return input
 
 
+class _DeferredMatrix:
+    """The matrix of one call of a child whose matrix is built lazily, built when the container's matrix is read.
+
+    Holds the child and the ``_lazy_matrix_args`` of that call, so a later call of the same child, e.g. a child that
+    appears twice in the sequence, cannot change it. Reading ``.transform_matrix`` on every child call made the
+    container build the matrices that the children defer, on every forward, even when nothing reads them.
+    """
+
+    __slots__ = ("args", "grad_enabled", "module")
+
+    def __init__(self, module: Any, args: Any, grad_enabled: Optional[bool] = None) -> None:
+        self.module = module
+        self.args = args
+        # The gradient mode of the call, which the matrix would have been built in before deferral.
+        self.grad_enabled = torch.is_grad_enabled() if grad_enabled is None else grad_enabled
+
+    def __reduce__(self) -> Tuple[Any, Tuple[Any, Any, bool]]:
+        # With a learnable range the recorded params are part of the call's graph; a copy or pickle keeps their
+        # values, detached, as the containers' ``__getstate__`` does for the rest of the recorded state.
+        return _DeferredMatrix, (self.module, _detach_graph_tensors(self.args, {}), self.grad_enabled)
+
+    def materialize(self) -> torch.Tensor:
+        module = self.module
+        with torch.set_grad_enabled(self.grad_enabled):
+            if module._transform_matrix is None and module._lazy_matrix_args is self.args:
+                # Still the child's latest call: build it through the child, which keeps it for its own reads.
+                return module.transform_matrix
+            matrix_input, params, flags = self.args
+            in_tensor = matrix_input.materialize() if hasattr(matrix_input, "materialize") else matrix_input
+            return module.generate_transformation_matrix(in_tensor, params, flags)
+
+
+def _materialize_matrix(matrix: Any) -> Optional[torch.Tensor]:
+    return matrix.materialize() if isinstance(matrix, _DeferredMatrix) else matrix
+
+
+# The matrix of a child in an image call, and the one a replay of that call with no image reports for it.
+_MatrixPair = Tuple[Optional[torch.Tensor], Optional[torch.Tensor]]
+
+
 class TransformMatrixMinIn:
     """Enables computation matrix computation."""
 
@@ -553,10 +598,19 @@ class TransformMatrixMinIn:
         # In AugmentationSequential, the parent class is accessed first.
         # So that it was None in the beginning. We hereby use lazy computation here.
         if self._transform_matrix is None and len(self._transform_matrices) != 0:
-            self._transform_matrix = self._transform_matrices[0]
-            for mat in self._transform_matrices[1:]:
+            matrices = [_materialize_matrix(mat) for mat in self._transform_matrices]
+            if any(mat is None for mat in matrices):
+                # A step without a matrix, such as an elastic warp in a policy, leaves the chain undefined. Chaining
+                # ``None`` raised instead, and a container reads a policy's matrix on every image call.
+                return None
+            self._transform_matrix = matrices[0]
+            for mat in matrices[1:]:
                 self._update_transform_matrix(mat)
         return self._transform_matrix
+
+    def _replay_matrix(self) -> Optional[torch.Tensor]:
+        """Get what a replay with no image reports for the last image call: nothing for an auto-augment policy."""
+        return None
 
     def _update_transform_matrix_for_valid_op(self, module: nn.Module) -> None:
         raise NotImplementedError(module)

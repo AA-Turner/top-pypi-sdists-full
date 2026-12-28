@@ -20,14 +20,21 @@
 A 2D box is four ``(x, y)`` corners in clockwise order, top-left, top-right, bottom-right, bottom-left, so one box per
 image is ``(B, 4, 2)``. A 3D box is those four corners at the front followed by the same four at the back, ``(B, 8, 3)``
 with ``(x, y, z)`` corners. Corners are inclusive pixel centres: a box covering pixels ``0..9`` has corners at ``0`` and
-``9`` and width ``x_max - x_min + 1 = 10``, unlike the exclusive boxes of torchvision, COCO and albumentations
-(`#3934 <https://github.com/kornia/kornia/issues/3934>`_). The generators and the shape and mask functions share this
-convention; :func:`nms` takes exclusive ``(N, 4)`` ``xyxy`` boxes instead
-(`#4008 <https://github.com/kornia/kornia/issues/4008>`_), and :func:`transform_bbox` takes ``xyxy`` or ``xywh`` boxes,
-or corners, and adds no ``+1``. From an unbatched :class:`~kornia.geometry.boxes.Boxes`, pass its
-``to_tensor('vertices_plus')`` export; the ``'vertices'`` export reads one pixel larger
-(`#4009 <https://github.com/kornia/kornia/issues/4009>`_). See
-:doc:`Conventions & Pitfalls </get-started/conventions>` for the box formats of the rest of kornia.
+``9`` and width ``x_max - x_min + 1 = 10``. These are pixel-index windows, first to last pixel, the model of the crop
+functions and of a homography between pixel grids, not annotation boxes: the exclusive boxes of torchvision, COCO,
+albumentations and :class:`~kornia.geometry.boxes.Boxes` are regions, ``x_max - x_min`` wide
+(`#6710 <https://github.com/kornia/kornia/issues/6710>`_). The generators, shape helpers and mask helpers use inclusive
+pixel-index corners. For the 2D shape and mask helpers, pass ``to_tensor('vertices_plus')`` from an unbatched
+:class:`~kornia.geometry.boxes.Boxes`. Passing its ``'vertices'`` export to :func:`infer_bbox_shape` gives an extent one
+pixel larger per axis.
+
+For annotation boxes, :func:`nms` takes exclusive ``(N, 4)`` ``xyxy`` boxes, such as ``to_tensor('xyxy')`` from an
+unbatched :class:`~kornia.geometry.boxes.Boxes`. :func:`transform_bbox` takes ``xyxy`` or ``xywh`` boxes, or corners,
+adds no ``+1`` and applies the matrix to the coordinates as given. The image matrices of kornia act on pixel centres;
+for exclusive boxes under such a matrix use :meth:`~kornia.geometry.boxes.Boxes.transform_boxes`, which converts the
+frame: the matrix of a ``2x`` resize with ``align_corners=False`` maps ``[0, 0, 2, 2]`` to ``[0, 0, 4, 4]`` there and
+to ``[0.5, 0.5, 4.5, 4.5]`` in :func:`transform_bbox`. See :doc:`Conventions & Pitfalls </get-started/conventions>`
+for other box formats in Kornia.
 
 Which function to use:
 
@@ -263,8 +270,9 @@ def infer_bbox_shape(boxes: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         :meth:`kornia.geometry.boxes.Boxes.get_boxes_shape` is reduction based.
 
     .. warning::
-        The inclusive ``+1`` arithmetic differs from torchvision, COCO and albumentations, which are exclusive:
-        `#3934 <https://github.com/kornia/kornia/issues/3934>`_.
+        The ``+1`` counts pixels, first to last, and differs from the exclusive ``xmax - xmin`` of torchvision, COCO,
+        albumentations and :class:`~kornia.geometry.boxes.Boxes` by one per axis. For the size of an annotation box
+        use :meth:`~kornia.geometry.boxes.Boxes.get_boxes_shape`.
 
     Args:
         boxes: a tensor containing the coordinates of the bounding boxes to be extracted. The tensor must have shape
@@ -280,7 +288,7 @@ def infer_bbox_shape(boxes: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
 
     See Also:
         - :func:`infer_bbox_shape3d`: the depths, heights and widths of ``(B, 8, 3)`` corners, which it validates first.
-        - :meth:`~kornia.geometry.boxes.Boxes.get_boxes_shape`: the inclusive size of the axis-aligned bounds of the
+        - :meth:`~kornia.geometry.boxes.Boxes.get_boxes_shape`: the exclusive size of the axis-aligned bounds of the
           boxes in a container, for corners in any order.
         - :func:`bbox_generator`: the inverse, corners from a start corner and this height and width.
 
@@ -327,9 +335,7 @@ def infer_bbox_shape3d(boxes: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor,
         ``(B, N, 8, 3)`` input raises :class:`~kornia.core.exceptions.ShapeError`; flatten it first.
 
     .. warning::
-        The ``+1`` is `#3934 <https://github.com/kornia/kornia/issues/3934>`_ and the exclusive-export trap
-        `#4009 <https://github.com/kornia/kornia/issues/4009>`_. An invalid box, including a non-finite
-        coordinate, raises ``AssertionError`` rather than being reported:
+        An invalid box, including a non-finite coordinate, raises ``AssertionError`` rather than being reported:
         `#4013 <https://github.com/kornia/kornia/issues/4013>`_.
 
     Args:
@@ -411,14 +417,16 @@ def bbox_to_mask(
         The size is ``size=(height, width)``, as for :func:`bbox_to_mask3d` and
         :meth:`~kornia.geometry.boxes.Boxes.to_mask`; the deprecated ``width, height`` arguments come in the
         opposite order. Only vertices 0 (top-left) and 2 (bottom-right) are read. Pass the ``'vertices_plus'`` export
-        of :class:`~kornia.geometry.boxes.Boxes`. ``(B, N, 4, 2)`` raises :class:`~kornia.core.exceptions.ShapeError`.
+        of :class:`~kornia.geometry.boxes.Boxes`. Its ``'vertices'`` export can fill an extra row and column where
+        those pixels fall within the output.
+        ``(B, N, 4, 2)`` raises :class:`~kornia.core.exceptions.ShapeError`.
 
     .. warning::
         The ``(width, height)`` form is deprecated in favour of ``size=(height, width)``:
         `#4014 <https://github.com/kornia/kornia/issues/4014>`_. For fractional
-        coordinates the raw comparison differs from the rounding of :meth:`~kornia.geometry.boxes.Boxes.to_mask`
-        and the truncation of :func:`bbox_to_mask3d`: `#4015 <https://github.com/kornia/kornia/issues/4015>`_.
-        The exclusive-export trap is `#4009 <https://github.com/kornia/kornia/issues/4009>`_.
+        coordinates the raw comparison can differ from the centre inclusion rule of
+        :meth:`~kornia.geometry.boxes.Boxes.to_mask` and the truncation of :func:`bbox_to_mask3d`
+        (`#4015 <https://github.com/kornia/kornia/issues/4015>`_).
 
     Args:
         boxes: a tensor containing the coordinates of the bounding boxes to be extracted. The tensor must have the shape
@@ -538,7 +546,8 @@ def bbox_to_mask3d(boxes: torch.Tensor, size: tuple[int, int, int]) -> torch.Ten
 
     .. warning::
         For fractional coordinates the truncation differs from :func:`bbox_to_mask` and
-        :meth:`~kornia.geometry.boxes.Boxes3D.to_mask`: `#4015 <https://github.com/kornia/kornia/issues/4015>`_.
+        the centre inclusion rule of :meth:`~kornia.geometry.boxes.Boxes3D.to_mask`
+        (`#4015 <https://github.com/kornia/kornia/issues/4015>`_).
         An invalid box, including a non-finite coordinate, raises ``AssertionError``:
         `#4013 <https://github.com/kornia/kornia/issues/4013>`_.
 
@@ -635,9 +644,10 @@ def bbox_generator(
 
     ``boxes = bbox_generator(x_start, y_start, width, height)`` takes ``(B,)`` or scalar tensors and returns
     ``(B, 4, 2)`` corners in clockwise order from the top-left one, with the far corner at ``start + size - 1``, in
-    the dtype of the inputs and with a gradient path to them. These are the corners
-    :meth:`~kornia.geometry.boxes.Boxes.from_tensor` stores for the same boxes in ``'xywh'`` mode, which also
-    validates them and wraps them in a container; to crop the boxes from images, pass the result to
+    the dtype of the inputs and with a gradient path to them. These are the inclusive corners that
+    :class:`~kornia.geometry.boxes.Boxes` exports as ``to_tensor('vertices_plus')`` for the same boxes imported in
+    ``'xywh'`` mode; it stores them exclusive, one pixel further at the far corner. To crop the boxes from images,
+    pass the result to
     :func:`~kornia.geometry.transform.crop_and_resize`. For 3D boxes, use :func:`bbox_generator3d`.
 
     Convention:
@@ -661,8 +671,8 @@ def bbox_generator(
     See Also:
         - :func:`bbox_generator3d`: the 3D form, ``(B, 8, 3)`` corners from a start corner and three sizes.
         - :func:`infer_bbox_shape`: the inverse, the height and width of the corners.
-        - :meth:`~kornia.geometry.boxes.Boxes.from_tensor`: the same corners from ``'xywh'`` boxes, validated and kept
-          in a container with format conversions.
+        - :meth:`~kornia.geometry.boxes.Boxes.from_tensor`: the same boxes from ``'xywh'`` input, validated and kept
+          in a container with format conversions; its ``'vertices_plus'`` export is these corners.
         - :func:`~kornia.geometry.transform.crop_and_resize`: crops one such box per image and resizes it.
 
     Examples:
@@ -729,8 +739,9 @@ def bbox_generator3d(
     ``boxes = bbox_generator3d(x_start, y_start, z_start, width, height, depth)`` takes ``(B,)`` or scalar tensors
     and returns ``(B, 8, 3)`` corners: four at the front, at ``z_start``, in clockwise order from the top-left one,
     then the same four at the back, at ``z_start + depth - 1``. They are in the dtype of the inputs, with a gradient
-    path to them. These are the corners :meth:`~kornia.geometry.boxes.Boxes3D.from_tensor` stores for the same boxes
-    in ``'xyzwhd'`` mode. For 2D boxes, use :func:`bbox_generator`.
+    path to them. These are the inclusive corners that :class:`~kornia.geometry.boxes.Boxes3D` exports as
+    ``to_tensor('vertices_plus')`` for the same boxes imported in ``'xyzwhd'`` mode. For 2D boxes, use
+    :func:`bbox_generator`.
 
     Convention:
         The four front vertices precede the four back vertices. Scalar inputs give a batch of one, and scalar sizes
@@ -757,8 +768,8 @@ def bbox_generator3d(
     See Also:
         - :func:`bbox_generator`: the 2D form, ``(B, 4, 2)`` corners from a start corner, a width and a height.
         - :func:`infer_bbox_shape3d`: the inverse, the depth, height and width of the corners.
-        - :meth:`~kornia.geometry.boxes.Boxes3D.from_tensor`: the same corners from ``'xyzwhd'`` boxes, validated and
-          kept in a container with format conversions.
+        - :meth:`~kornia.geometry.boxes.Boxes3D.from_tensor`: the same boxes from ``'xyzwhd'`` input, validated and
+          kept in a container with format conversions; its ``'vertices_plus'`` export is these corners.
         - :func:`~kornia.geometry.transform.crop_and_resize3d`: crops one such box per volume and resizes it; pass
           ``align_corners=True`` there.
 
@@ -843,6 +854,8 @@ def transform_bbox(
         restoration sorts their endpoints after a flip; polygon vertices retain their
         transformed cyclic order. ``'xywh'`` boxes are converted with ``xmax = xmin + width``, without the
         inclusive ``+1`` of the corner functions of this module. ``boxes`` is not modified.
+        The matrix is applied to the coordinates as given, with no frame conversion. For exclusive boxes under an
+        image matrix of kornia, which acts on pixel centres, use :meth:`~kornia.geometry.boxes.Boxes.transform_boxes`.
 
     Args:
         trans_mat: The transformation matrix to be applied, with supported shape ``(B, 3, 3)``.
@@ -913,9 +926,9 @@ def nms(boxes: torch.Tensor, scores: torch.Tensor, iou_threshold: float) -> torc
     :func:`~kornia.geometry.subpix.nms2d`.
 
     Convention:
-        Boxes use exclusive ``xyxy`` coordinates. IoU area is
-        ``(x_2 - x_1) * (y_2 - y_1)`` and the result contains kept indices rather
-        than a boolean mask.
+        Boxes use exclusive ``xyxy`` coordinates, as :class:`~kornia.geometry.boxes.Boxes` does, not the inclusive
+        corners of the vertex helpers of this module. IoU area is ``(x_2 - x_1) * (y_2 - y_1)`` and the result contains
+        kept indices rather than a boolean mask.
 
     Args:
         boxes: tensor containing exclusive ``xyxy`` bounding boxes with shape
@@ -948,11 +961,6 @@ def nms(boxes: torch.Tensor, scores: torch.Tensor, iou_threshold: float) -> torc
         Two boxes whose union is empty, such as two zero-width boxes, have an IoU of ``0``, so at an ``iou_threshold``
         of at least ``0`` neither suppresses the other, as in ``torchvision.ops.nms``. With a negative threshold the
         lower-scored one is dropped, where torchvision, whose IoU for them is NaN, keeps both.
-
-    .. warning::
-        This differs from the inclusive coordinate arithmetic used by several other
-        :mod:`kornia.geometry.bbox` operations and is documented in
-        `#4008 <https://github.com/kornia/kornia/issues/4008>`_.
 
     See Also:
         - :func:`~kornia.geometry.subpix.nms2d`: keeps the strict local maxima of a ``(B, C, H, W)`` response map, not

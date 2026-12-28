@@ -24,8 +24,15 @@ from cayu.runtime._cost_accounting import CostAccountingSnapshot
 from cayu.runtime._usage_accounting import UsageAccountingSnapshot
 from cayu.session_metadata import SummaryTone, summary_metadata
 from cayu.sessions import _deadline_replacement as deadline_replacement
+from cayu.sessions import _numbered_ids, _run_attempt_ids, creation_fence
 from cayu.sessions import _page_reads as page_reads
-from cayu.sessions import creation_fence
+from cayu.sessions._abandonment_checkpoint import (
+    ClosingAt,
+    SessionPosition,
+    abandonment_checkpoint_publication,
+    refused_by_status,
+    require_not_closed,
+)
 from cayu.sessions._access_rules import runtime_session_mutation, runtime_session_query
 from cayu.sessions._closure_records import (
     CLOSURE_INVENTORY_SUMMARY,
@@ -46,6 +53,8 @@ from cayu.sessions._external_content import (
     closure_row,
     require_content_read,
 )
+from cayu.sessions._fork_evidence import FORK_EVIDENCE_EVENT_SUFFIXES
+from cayu.sessions._unreturned_claims import give_back_unreturned_claims
 from cayu.sessions.event_delivery import (
     PersistedEventSideEffectHealth,
     PersistedEventSideEffectPage,
@@ -99,6 +108,7 @@ from cayu.storage._event_chain_heads import (
     EventChainHeadPage,
 )
 from cayu.storage._event_chain_schema import EVENT_CHAIN_REVISION
+from cayu.storage._event_watcher_schema import EVENT_WATCHER_QUERY_REVISION
 from cayu.storage._external_content_schema import EXTERNAL_CONTENT_REVISION
 from cayu.storage._external_wait_sqlite import SQLiteExternalWaitMixin
 from cayu.storage._phase_timing import TimedStoreLock, TimedStoreReadQueue
@@ -283,8 +293,8 @@ from cayu.sessions._operation_records import (
 from cayu.sessions._paired_writes import (
     OWED_OUTCOME_STATUSES,
     checkpoint_settling_owed_decision,
+    require_ending_may_change,
     require_owed_decision_authority,
-    require_owed_outcome_kept,
     unsettled_owed_decision,
 )
 from cayu.sessions._provider_operation_cancellation_claim import (
@@ -386,6 +396,7 @@ from cayu.sessions.records import (
     RunnerObservedEventIdentity,
     Session,
     SessionIdentity,
+    SessionIdRetired,
     SessionInvocationSnapshot,
     SessionLineage,
     SessionRuntimeIdentity,
@@ -405,6 +416,8 @@ from cayu.sessions.recovery import (
     _require_live_incomplete_recovery_claim_for_run_epoch_transfer,
 )
 from cayu.sessions.requests import (
+    KEYED_EVENT_ID_PREFIX,
+    KEYED_RESUME_EVENT_ID_PREFIX,
     RunRequest,
     _copy_optional_tool_capability_ceiling,
 )
@@ -487,6 +500,7 @@ _SQLITE_SESSION_MIN_REQUIRED_REVISION = max(
     SESSION_SUMMARY_REVISION,
     HOSTED_SEARCH_BILLING_REVISION,
     EXTERNAL_CONTENT_REVISION,
+    EVENT_WATCHER_QUERY_REVISION,
 )
 _T = TypeVar("_T")
 # Read-only connections per file-backed session store. Interactive reads (one
@@ -1109,6 +1123,67 @@ _SESSION_MESSAGE_EVENT_RETENTION_SQL = """
 """
 
 
+# A repeated fork request replays the fork from its evidence, so that evidence stays with it.
+_FORK_EVENT_ID_SQL = f"""json_extract(fork.metadata_json, '$."{FORK_EXECUTION_PROFILE_METADATA_KEY}".fork_event_id')"""
+_FORK_EVIDENCE_RETENTION_SQL = f"""
+    AND NOT EXISTS (
+        SELECT 1 FROM cayu_sessions AS fork
+        WHERE fork.id = cayu_events.session_id
+          AND cayu_events.event_id IN (
+              json_extract(
+                  fork.metadata_json,
+                  '$."{FORK_EXECUTION_PROFILE_METADATA_KEY}".decision.event_id'
+              ),
+              {_FORK_EVENT_ID_SQL},
+              {", ".join(f"{_FORK_EVENT_ID_SQL} || '{x}'" for x in FORK_EVIDENCE_EVENT_SUFFIXES)}
+          )
+    )
+"""
+
+
+# A second call with the same key returns the event itself, so its key alone wouldn't do.
+_KEYED_EVENT_RETENTION_SQL = f"""
+    AND cayu_events.event_id NOT GLOB '{KEYED_EVENT_ID_PREFIX}*'
+"""
+
+
+def _keep_pruned_resume_keys(connection: sqlite3.Connection, pruned: Sequence[sqlite3.Row]) -> None:
+    """Record the idempotency keys whose start events were pruned, in the same transaction.
+
+    The start event is what refuses a used key a second run. It goes with the rest of its
+    interaction, so no reader sees a turn that started and never ended.
+    """
+
+    connection.executemany(
+        "INSERT OR IGNORE INTO cayu_session_operations "
+        "(session_id, idempotency_key, record_json, updated_at) VALUES (?, ?, ?, ?)",
+        [
+            (
+                row["session_id"],
+                row["event_id"],
+                sqlite_records.json_dumps({"status": "admitted", "admitted_at": row["timestamp"]}),
+                row["timestamp"],
+            )
+            for row in pruned
+            if row["event_type"] == EventType.INTERACTION_STARTED
+            and row["event_id"].startswith(KEYED_RESUME_EVENT_ID_PREFIX)
+        ],
+    )
+
+
+def _refuse_pruned_resume_key(connection: sqlite3.Connection, event: Event) -> None:
+    """Refuse a start event whose id was used and pruned, as its own row would have."""
+
+    if (
+        event.id.startswith(KEYED_RESUME_EVENT_ID_PREFIX)
+        and connection.execute(
+            "SELECT 1 FROM cayu_session_operations WHERE session_id = ? AND idempotency_key = ?",
+            (event.session_id, event.id),
+        ).fetchone()
+    ):
+        raise ValueError(f"Event already exists for session {event.session_id}: {event.id}")
+
+
 @model_store_surface("sessions")
 class SQLiteSessionStore(
     SQLiteExternalWaitMixin,
@@ -1188,6 +1263,7 @@ class SQLiteSessionStore(
         return await self._run_read(snapshot)
 
     supports_session_titles: ClassVar[bool] = True
+    supports_queued_dispatch_receipt_sessions: ClassVar[bool] = True
     supports_artifact_index: ClassVar[bool] = True
     supports_environment_activity: ClassVar[bool] = True
     supports_usage_series: ClassVar[bool] = True
@@ -1201,6 +1277,7 @@ class SQLiteSessionStore(
     supports_session_lineage: ClassVar[bool] = True
     supports_supervision_events: ClassVar[bool] = True
     supports_fork_controller_reads: ClassVar[bool] = True
+    supports_controller_fork_limit: ClassVar[bool] = True
     child_session_notification_version: ClassVar[int | None] = 1
     supports_incremental_terminal_evidence: ClassVar[bool] = True
     supports_terminal_session_evidence: ClassVar[bool] = True
@@ -1209,7 +1286,7 @@ class SQLiteSessionStore(
     model_failover_stage_version: ClassVar[int] = 1
     supports_active_invocation_execution_profiles: ClassVar[bool] = True
     invocation_lifecycle_command_version: ClassVar[int | None] = 1
-    terminal_interaction_publication_version: ClassVar[int | None] = 1
+    terminal_interaction_publication_version: ClassVar[int | None] = 2
     durable_model_terminalization_version: ClassVar[int | None] = 1
     queued_interaction_profile_handoff_version: ClassVar[int | None] = 1
     session_message_lifecycle_version: ClassVar[int | None] = 1
@@ -2021,6 +2098,7 @@ class SQLiteSessionStore(
             target=target,
             lock=self._lock,
             store_now=self._ownership_clock,
+            closure_owners=self._closure_lineage_owners_unlocked,
         )
 
     async def lookup_context_view_selection(self, selection_key):
@@ -2182,6 +2260,7 @@ class SQLiteSessionStore(
         transcript_validator: ForkTranscriptValidator | None = None,
         checkpoint_authority_decoder: ForkCheckpointAuthorityDecoder | None = None,
         operation_initializer: SessionOperationInitializer | None = None,
+        max_controller_forks: int | None = None,
     ) -> ProfiledSessionForkResult:
         relationship, copied_events = _copy_profiled_fork_authority(
             fork=fork,
@@ -2201,6 +2280,7 @@ class SQLiteSessionStore(
             events=copied_events,
             checkpoint_authority_decoder=checkpoint_authority_decoder,
             operation_initializer=operation_initializer,
+            max_controller_forks=max_controller_forks,
         )
         return ProfiledSessionForkResult(session=created, events=tuple(copied_events))
 
@@ -2219,6 +2299,7 @@ class SQLiteSessionStore(
         events: list[Event] | None = None,
         checkpoint_authority_decoder: ForkCheckpointAuthorityDecoder | None = None,
         operation_initializer: SessionOperationInitializer | None = None,
+        max_controller_forks: int | None = None,
     ) -> Session:
         return await creation_ops.create_fork(
             self._connection,
@@ -2234,6 +2315,7 @@ class SQLiteSessionStore(
             events=events,
             checkpoint_authority_decoder=checkpoint_authority_decoder,
             operation_initializer=operation_initializer,
+            max_controller_forks=max_controller_forks,
             lock=self._lock,
             store_now=self._ownership_clock,
             require_authority_configuration=partial(
@@ -2272,6 +2354,37 @@ class SQLiteSessionStore(
         return await self._run_read(
             lambda connection: page_read_ops.load_sessions(connection, page)
         )
+
+    async def _last_numbered_session_id(self, prefix: str, after: str, before: str) -> str | None:
+        return await self._run_read(
+            lambda connection: page_read_ops.last_numbered_session_id(
+                connection, prefix, after, before
+            )
+        )
+
+    async def is_session_id_retired(self, session_id: str) -> bool:
+        return await self._run_read(
+            lambda connection: page_read_ops.session_id_retired(connection, session_id)
+        )
+
+    async def last_retired_session_number(self, prefix: str) -> int | None:
+        bounds = _numbered_ids.bounds(prefix, None)
+        found = await self._run_read(
+            lambda connection: page_read_ops.last_numbered_session_id(
+                connection, prefix, *bounds, retired=True
+            )
+        )
+        return None if found is None else _numbered_ids.session_number(prefix, found)
+
+    async def last_run_once_attempt(self, session_id: str) -> tuple[int, bool] | None:
+        found = await self._run_read(
+            lambda connection: page_read_ops.last_run_once_attempt(connection, session_id)
+        )
+        if found is None:
+            return None
+        number = _run_attempt_ids.attempt_number(session_id, found[0])
+        assert number is not None
+        return number, found[1]
 
     async def load_session_lineages(self, session_ids: Sequence[str]) -> dict[str, SessionLineage]:
         page = page_reads.page_session_ids(session_ids)
@@ -2778,16 +2891,11 @@ class SQLiteSessionStore(
                 raise
 
     def _require_available_closure_identity_unlocked(self, session_id: str) -> None:
+        # First: a finished closure leaves its progress record beside the receipt.
+        if page_read_ops.session_id_retired(self._connection, session_id):
+            raise SessionIdRetired(session_id)
         for owner in self._closure_lineage_owners_unlocked((session_id,)):
             _check_closure_lineage_owner(owner, (session_id,))
-        if (
-            self._connection.execute(
-                "SELECT 1 FROM cayu_session_closure_receipts WHERE session_id = ? LIMIT 1",
-                (session_id,),
-            ).fetchone()
-            is not None
-        ):
-            raise ValueError("Session identity was retired by closure.")
 
     async def load_session_closure_tombstones(
         self, root_session_id: str, plan_id: str
@@ -3690,7 +3798,7 @@ class SQLiteSessionStore(
                 current = self._load_unlocked(session_id)
                 admission_source = current if to_status is SessionStatus.RUNNING else None
                 if current is not None and current.status in OWED_OUTCOME_STATUSES:
-                    require_owed_outcome_kept(
+                    require_ending_may_change(
                         current.status, to_status, self._load_checkpoint_unlocked(session_id)
                     )
                 placeholders = ", ".join("?" for _ in allowed_statuses)
@@ -3724,8 +3832,9 @@ class SQLiteSessionStore(
                             f"Session run epoch no longer owns {session_id}: expected "
                             f"{expected_run_epoch}, current {loaded.run_epoch}."
                         )
-                    raise SessionStatusConflict(
-                        f"Session status transition not allowed: {loaded.status} -> {to_status}"
+                    raise refused_by_status(
+                        self._load_checkpoint_unlocked(session_id),
+                        f"Session status transition not allowed: {loaded.status} -> {to_status}",
                     )
                 if to_status is SessionStatus.RUNNING:
                     if admission_source is None:
@@ -3769,6 +3878,7 @@ class SQLiteSessionStore(
         require_no_active_model_completion_dispatch: bool = False,
         temporary_service_admission: TemporaryServiceAdmission | None = None,
         deadline_admission: deadline_replacement.ExecutionDeadlineAdmission | None = None,
+        materialize_deferred_input: bool = False,
     ) -> Session:
         from cayu.sessions._temporary_continuation_scope import prepare_temporary_transition
         from cayu.sessions.pending_actions import pending_action_event_storage_values
@@ -3840,11 +3950,12 @@ class SQLiteSessionStore(
                 for owner in self._closure_lineage_owners_unlocked((session_id,)):
                     _check_closure_lineage_owner(owner, (session_id,))
                 if loaded.status not in allowed_statuses:
-                    raise SessionStatusConflict(
-                        f"Session status transition not allowed: {loaded.status} -> {to_status}"
+                    raise refused_by_status(
+                        self._load_checkpoint_unlocked(session_id),
+                        f"Session status transition not allowed: {loaded.status} -> {to_status}",
                     )
                 if loaded.status in OWED_OUTCOME_STATUSES:
-                    require_owed_outcome_kept(
+                    require_ending_may_change(
                         loaded.status, to_status, self._load_checkpoint_unlocked(session_id)
                     )
                 if to_status is SessionStatus.RUNNING:
@@ -3878,24 +3989,12 @@ class SQLiteSessionStore(
                     expected_latest_interaction_event_id = (
                         standing.grant.previous.completion_event_id
                     )
-                if expected_latest_interaction_event_id is not None:
-                    latest_interaction_row = self._connection.execute(
-                        "SELECT event.latest_event_sequence, retained.event_id "
-                        "FROM cayu_interaction_latest_events AS event "
-                        "JOIN cayu_events AS retained "
-                        "ON retained.sequence = event.latest_event_sequence "
-                        "WHERE event.session_id = ? "
-                        "ORDER BY event.latest_event_sequence DESC LIMIT 1",
-                        (session_id,),
-                    ).fetchone()
-                    if (
-                        latest_interaction_row is None
-                        or latest_interaction_row["event_id"]
-                        != expected_latest_interaction_event_id
-                    ):
-                        raise SessionRunFenced(
-                            "Session latest interaction changed before the status transition."
-                        )
+                publication_ops.require_latest_interaction(
+                    self._connection,
+                    session_id,
+                    expected_latest_interaction_event_id,
+                    write="status transition",
+                )
                 if require_no_active_model_completion_dispatch:
                     active_row = self._connection.execute(
                         "SELECT record_json FROM cayu_session_operations "
@@ -4259,6 +4358,8 @@ class SQLiteSessionStore(
                             self._connection, session_id, transformed_checkpoint, updated_at
                         ),
                     )
+                if admission is None and materialize_deferred_input:
+                    transcript_ops.append_deferred_input(self._connection, session_id)
                 if admission is not None:
                     started_event = admission.started_event
                     interaction_id = admission.interaction_id
@@ -4279,6 +4380,7 @@ class SQLiteSessionStore(
                     if prepared_model_transition is not None:
                         admission_events.append(prepared_model_transition.event)
                     if started_event is not None:
+                        _refuse_pruned_resume_key(self._connection, started_event)
                         admission_events.append(started_event)
                     admission_hashes = event_chain.sqlite_chain_hashes(
                         self._connection, session_id, admission_events
@@ -4687,7 +4789,10 @@ class SQLiteSessionStore(
                 if loaded is None:
                     raise KeyError(f"Session not found: {session_id}")
                 if loaded.status not in allowed_statuses:
-                    raise SessionStatusConflict(f"Session status cannot be fenced: {loaded.status}")
+                    raise refused_by_status(
+                        self._load_checkpoint_unlocked(session_id),
+                        f"Session status cannot be fenced: {loaded.status}",
+                    )
                 for owner in self._closure_lineage_owners_unlocked((session_id,)):
                     _check_closure_lineage_owner(owner, (session_id,))
                 current_checkpoint = self._load_checkpoint_unlocked(session_id)
@@ -4806,6 +4911,8 @@ class SQLiteSessionStore(
                     )
                 for owner in self._closure_lineage_owners_unlocked((session_id,)):
                     _check_closure_lineage_owner(owner, (session_id,))
+                if to_status is SessionStatus.RUNNING:
+                    require_not_closed(self._load_checkpoint_unlocked(session_id))
                 pending = self._connection.execute(
                     "SELECT 1 FROM cayu_session_message_queue "
                     "WHERE session_id = ? AND status = 'queued' LIMIT 1",
@@ -5088,6 +5195,8 @@ class SQLiteSessionStore(
                     raise SessionStatusConflict(
                         f"Session status transition not allowed: {loaded.status} -> {target_status}"
                     )
+                if target_status is SessionStatus.RUNNING:
+                    require_not_closed(current_checkpoint)
                 require_owed_decision_authority(
                     to_status=target_status,
                     checkpoint_mutation=checkpoint_mutation_request,
@@ -5878,9 +5987,13 @@ class SQLiteSessionStore(
     async def claim_first_persisted_event_side_effect(
         self, expected: PersistedEventSideEffectDelivery
     ) -> PersistedEventSideEffectClaim | None:
-        return await event_delivery_ops.claim_first_persisted_event_side_effect(
-            self._run_write, expected, ownership_clock=self._ownership_clock
-        )
+        async with give_back_unreturned_claims(self.defer_persisted_event_side_effect) as leased:
+            return await event_delivery_ops.claim_first_persisted_event_side_effect(
+                self._run_write,
+                expected,
+                ownership_clock=self._ownership_clock,
+                leased=leased,
+            )
 
     async def claim_persisted_event_side_effect(
         self,
@@ -5889,13 +6002,15 @@ class SQLiteSessionStore(
         event_id: str | None = None,
         lease_seconds: float = 300.0,
     ) -> PersistedEventSideEffectClaim | None:
-        return await event_delivery_ops.claim_persisted_event_side_effect(
-            self._run_write,
-            session_id=session_id,
-            event_id=event_id,
-            lease_seconds=lease_seconds,
-            ownership_clock=self._ownership_clock,
-        )
+        async with give_back_unreturned_claims(self.defer_persisted_event_side_effect) as leased:
+            return await event_delivery_ops.claim_persisted_event_side_effect(
+                self._run_write,
+                session_id=session_id,
+                event_id=event_id,
+                lease_seconds=lease_seconds,
+                ownership_clock=self._ownership_clock,
+                leased=leased,
+            )
 
     async def get_persisted_event_side_effect_delivery(
         self, *, session_id: str, event_id: str
@@ -6097,15 +6212,18 @@ class SQLiteSessionStore(
         self,
         session_id: str,
         *,
-        checkpoint_transform: CheckpointTransform,
+        checkpoint_transform: CheckpointTransform | None = None,
+        store_time_checkpoint_transform: StoreTimeCheckpointTransform | None = None,
         events: list[Event],
         expected_statuses: set[SessionStatus] | None = None,
         expected_run_epoch: int | None = None,
         expected_transcript_cursor: int | None = None,
+        expected_latest_interaction_event_id: str | None = None,
     ) -> Session:
         return await self._publish_checkpoint_and_events(
             session_id,
             checkpoint_transform=checkpoint_transform,
+            store_time_checkpoint_transform=store_time_checkpoint_transform,
             operation_idempotency_key=None,
             operation_transform=None,
             store_time_operation_transform=None,
@@ -6115,6 +6233,7 @@ class SQLiteSessionStore(
             expected_statuses=expected_statuses,
             expected_run_epoch=expected_run_epoch,
             expected_transcript_cursor=expected_transcript_cursor,
+            expected_latest_interaction_event_id=expected_latest_interaction_event_id,
             preserve_completion_result_publications=True,
         )
 
@@ -6531,6 +6650,7 @@ class SQLiteSessionStore(
         expected_statuses: set[SessionStatus] | None,
         expected_run_epoch: int | None,
         expected_transcript_cursor: int | None,
+        expected_latest_interaction_event_id: str | None = None,
         context_view_compaction_cursor: int | None = None,
         preserve_completion_result_publications: bool = True,
     ) -> Session:
@@ -6547,6 +6667,7 @@ class SQLiteSessionStore(
             expected_statuses=expected_statuses,
             expected_run_epoch=expected_run_epoch,
             expected_transcript_cursor=expected_transcript_cursor,
+            expected_latest_interaction_event_id=expected_latest_interaction_event_id,
             context_view_compaction_cursor=context_view_compaction_cursor,
             preserve_completion_result_publications=preserve_completion_result_publications,
             run_write=self._run_write,
@@ -7106,6 +7227,7 @@ class SQLiteSessionStore(
         fork_lineage_owner: str | None = None,
         without_reservation_for: str | None = None,
         reserved_for: str | None = None,
+        reported_charges: bool = False,
     ) -> CostAccountingSnapshot:
         return await session_queries.read_cost_accounting(
             self._run_read,
@@ -7121,6 +7243,7 @@ class SQLiteSessionStore(
             fork_lineage_owner=fork_lineage_owner,
             without_reservation_for=without_reservation_for,
             reserved_for=reserved_for,
+            reported_charges=reported_charges,
         )
 
     async def event_exists(self, query: EventQuery) -> bool:
@@ -7377,11 +7500,14 @@ class SQLiteSessionStore(
         model-completion stage, pending tool round, or immutable
         runtime-publication receipt, or unacknowledged queued-dispatch terminal
         receipt are retained because deleting their evidence would make exact
-        recovery or receipt replay impossible. Immutable profiled-fork decision
-        and fork events are likewise retained while their child relationship
-        exists. Targeted-grant issuance, accepted-consumption, revocation, and
+        recovery or receipt replay impossible. The events that prove a profiled fork
+        (``sessions._fork_evidence``) are likewise retained while their child
+        relationship exists. Targeted-grant issuance, accepted-consumption, revocation, and
         fork-reset evidence is retained because the durable grant state uses it
         to validate exact retry and negative inheritance authority.
+        A resume's idempotency key outlives its pruned start event as a session
+        operation, which goes on refusing that key a second run.
+        A custom event that was emitted with an idempotency key is retained.
         Queue lifecycle events and their sequence/side-effect records are retained
         while the event-owned session and queue identity still name a queue row,
         including terminal rows. Queue JSON is not parsed to establish this pin.
@@ -7405,6 +7531,8 @@ class SQLiteSessionStore(
                         WHERE timestamp < ?
                           AND event_type NOT IN (?, ?, ?, ?)
                           {_SESSION_MESSAGE_EVENT_RETENTION_SQL}
+                          {_FORK_EVIDENCE_RETENTION_SQL}
+                          {_KEYED_EVENT_RETENTION_SQL}
                           AND NOT EXISTS (
                               SELECT 1
                               FROM cayu_persisted_event_side_effects AS delivery
@@ -7457,21 +7585,6 @@ class SQLiteSessionStore(
                           )
                           AND NOT EXISTS (
                               SELECT 1
-                              FROM cayu_sessions AS profiled_fork
-                              WHERE profiled_fork.id = cayu_events.session_id
-                                AND (
-                                    json_extract(
-                                        profiled_fork.metadata_json,
-                                        ?
-                                    ) = cayu_events.event_id
-                                    OR json_extract(
-                                        profiled_fork.metadata_json,
-                                        ?
-                                    ) = cayu_events.event_id
-                                )
-                          )
-                          AND NOT EXISTS (
-                              SELECT 1
                               FROM cayu_interaction_latest_events AS latest
                               JOIN cayu_events AS latest_event
                                 ON latest_event.sequence = latest.latest_event_sequence
@@ -7495,7 +7608,8 @@ class SQLiteSessionStore(
                                     'interaction.interrupted'
                                 )
                           )
-                        RETURNING session_id, sequence, chain_hash
+                        RETURNING
+                            session_id, sequence, chain_hash, event_id, event_type, timestamp
                         """,
                         (
                             cutoff,
@@ -7505,8 +7619,6 @@ class SQLiteSessionStore(
                             str(EventType.TARGETED_TOOL_GRANT_FORK_RESET),
                             publication_key_pattern,
                             MODEL_COMPLETION_ACTIVE_STAGE_STORAGE_KEY,
-                            f'$."{FORK_EXECUTION_PROFILE_METADATA_KEY}".fork_event_id',
-                            f'$."{FORK_EXECUTION_PROFILE_METADATA_KEY}".decision.event_id',
                         ),
                     )
                 else:
@@ -7516,6 +7628,8 @@ class SQLiteSessionStore(
                         WHERE session_id = ? AND timestamp < ?
                           AND event_type NOT IN (?, ?, ?, ?)
                           {_SESSION_MESSAGE_EVENT_RETENTION_SQL}
+                          {_FORK_EVIDENCE_RETENTION_SQL}
+                          {_KEYED_EVENT_RETENTION_SQL}
                           AND NOT EXISTS (
                               SELECT 1
                               FROM cayu_persisted_event_side_effects AS delivery
@@ -7568,21 +7682,6 @@ class SQLiteSessionStore(
                           )
                           AND NOT EXISTS (
                               SELECT 1
-                              FROM cayu_sessions AS profiled_fork
-                              WHERE profiled_fork.id = cayu_events.session_id
-                                AND (
-                                    json_extract(
-                                        profiled_fork.metadata_json,
-                                        ?
-                                    ) = cayu_events.event_id
-                                    OR json_extract(
-                                        profiled_fork.metadata_json,
-                                        ?
-                                    ) = cayu_events.event_id
-                                )
-                          )
-                          AND NOT EXISTS (
-                              SELECT 1
                               FROM cayu_interaction_latest_events AS latest
                               JOIN cayu_events AS latest_event
                                 ON latest_event.sequence = latest.latest_event_sequence
@@ -7606,7 +7705,8 @@ class SQLiteSessionStore(
                                     'interaction.interrupted'
                                 )
                           )
-                        RETURNING session_id, sequence, chain_hash
+                        RETURNING
+                            session_id, sequence, chain_hash, event_id, event_type, timestamp
                         """,
                         (
                             session_id,
@@ -7617,13 +7717,15 @@ class SQLiteSessionStore(
                             str(EventType.TARGETED_TOOL_GRANT_FORK_RESET),
                             publication_key_pattern,
                             MODEL_COMPLETION_ACTIVE_STAGE_STORAGE_KEY,
-                            f'$."{FORK_EXECUTION_PROFILE_METADATA_KEY}".fork_event_id',
-                            f'$."{FORK_EXECUTION_PROFILE_METADATA_KEY}".decision.event_id',
                         ),
                     )
                 # A pruned event's chain hash becomes the start of what is kept.
                 pruned = cursor.fetchall()
-                event_chain.sqlite_restart_pruned_chains(connection, pruned)
+                event_chain.sqlite_restart_pruned_chains(
+                    connection,
+                    ((row["session_id"], row["sequence"], row["chain_hash"]) for row in pruned),
+                )
+                _keep_pruned_resume_keys(connection, pruned)
             return len(pruned)
 
         return await self._run_write(statement)
@@ -7871,12 +7973,17 @@ class SQLiteSessionStore(
             )
         else:
             query = QueuedDispatchTerminalReceiptQuery(
+                session_ids=query.session_ids,
                 after_session_id=query.after_session_id,
                 after_operation_id=query.after_operation_id,
                 limit=query.limit,
             )
         cursor_sql = ""
+        sessions_sql = ""
         params: list[Any] = []
+        if query.session_ids is not None:
+            sessions_sql = "AND checkpoint.session_id IN (SELECT value FROM json_each(?))"
+            params.extend([json.dumps(query.session_ids)] * 2)
         if query.after_session_id is not None:
             assert query.after_operation_id is not None
             cursor_sql = "WHERE session_id > ? OR (session_id = ? AND operation_id > ?)"
@@ -7918,6 +8025,7 @@ class SQLiteSessionStore(
                         checkpoint.state_json,
                         '$.session_run_operation.queue_task_id'
                     ) IS NOT NULL
+                    {sessions_sql}
 
                     UNION
 
@@ -7938,6 +8046,7 @@ class SQLiteSessionStore(
                         checkpoint.state_json,
                         '$.queued_dispatch_terminal_receipts.receipts'
                     ) IS NOT NULL
+                    {sessions_sql}
                 )
                 SELECT session_id, queue_task_id, operation_id, terminal_event_id
                 FROM queued_dispatch_receipts
@@ -9286,6 +9395,22 @@ class SQLiteSessionStore(
                 raise
 
         await self._run_write(statement)
+
+    async def close_ended_session(
+        self, session_id: str, *, position: SessionPosition, record: dict[str, Any]
+    ) -> bool:
+        closing = ClosingAt(position, record)
+
+        def close(session: Session, checkpoint: dict[str, Any] | None) -> dict[str, Any] | None:
+            # On the transaction's own connection, which no other writer passes.
+            [last] = self._connection.execute(
+                "SELECT MAX(sequence) FROM cayu_events WHERE session_id = ?", (session_id,)
+            ).fetchone()
+            return closing(session, checkpoint, last)
+
+        with abandonment_checkpoint_publication():
+            await self.transform_checkpoint(session_id, close)
+        return closing.closed
 
     async def transform_checkpoint(
         self,

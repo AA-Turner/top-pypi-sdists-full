@@ -1,6 +1,4 @@
-//! Integration tests for the in-target subtree GC kinds (#323 slice 4).
-
-#![allow(unused_imports)]
+//! Integration tests for the in-target subtree GC kinds (#323).
 
 use crate::common;
 use soldr_cli::core::CommandEnvExt as _;

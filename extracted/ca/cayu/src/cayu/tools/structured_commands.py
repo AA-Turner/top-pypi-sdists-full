@@ -15,6 +15,10 @@ from pydantic import ValidationError
 from cayu._command_diagnostics import CommandDenialCode, CommandValidationError
 from cayu._validation import canonical_durable_json_bytes, copy_json_value
 from cayu.artifacts.base import ArtifactMetadata, ArtifactScope
+from cayu.environments._dependency_install import (
+    dependency_failure_status,
+    prepare_toolchain_dependencies,
+)
 from cayu.environments.admission import ExecutionAdmissionCandidate
 from cayu.environments.coding_toolchains import (
     CodingCommandAuthority,
@@ -22,7 +26,6 @@ from cayu.environments.coding_toolchains import (
     CodingToolchainProfile,
     ensure_coding_toolchain_runner_admission,
     owned_coding_toolchain_profile,
-    verify_coding_toolchain_dependencies,
 )
 from cayu.environments.docker_toolchains import (
     DockerCodingToolchainProfile,
@@ -31,6 +34,7 @@ from cayu.runners.base import (
     CommandEndedBy,
     ExecCommand,
     ExecResult,
+    Runner,
     RunnerExecutionError,
     runner_workspace_mutation_settlement,
 )
@@ -40,6 +44,7 @@ from cayu.tools._terminal_bounds import (
     DEFAULT_RECORD_TOOL_TERMINAL_PAYLOAD_BYTES,
     TERMINAL_PAYLOAD_FIT_MARGIN_BYTES,
     bounded_terminal_result,
+    call_payload_bound,
     tool_terminal_payload_bound,
 )
 from cayu.tools.base import (
@@ -75,6 +80,7 @@ from cayu.tools.policy import (
     ToolPolicyResult,
 )
 from cayu.workspaces.base import (
+    Workspace,
     WorkspaceContentManifest,
     WorkspaceGitEntry,
     WorkspaceGitEntryListResult,
@@ -502,6 +508,7 @@ def _resolve_structured_command_request(
 class RunCommandTool(Tool):
     """Run one bounded structured command selected from an admitted toolchain profile."""
 
+    runs_in_place = True
     spec = ToolSpec(
         display=ToolDisplay(verb="Ran", noun="command"),
         name="run_command",
@@ -655,8 +662,10 @@ class RunCommandTool(Tool):
         after a restart fits the declared bound exactly as the live one did.
         """
 
+        return self._publication_ceiling_within(self.spec.max_terminal_payload_bytes)
+
+    def _publication_ceiling_within(self, bound: int | None) -> int:
         ceiling = self._profile.result_publication_max_bytes
-        bound = self.spec.max_terminal_payload_bytes
         if bound is None:
             return ceiling
         return min(ceiling, bound - TERMINAL_PAYLOAD_FIT_MARGIN_BYTES)
@@ -717,17 +726,19 @@ class RunCommandTool(Tool):
             )
         if authority.dependency_sensitive:
             try:
-                await verify_coding_toolchain_dependencies(
+                await prepare_toolchain_dependencies(
                     self._profile,
-                    ctx.workspace,
+                    cast("Workspace", ctx.workspace),
+                    cast("Runner", ctx.runner),
                 )
             except CodingToolchainError as exc:
                 return self._error_result(
                     authority,
                     status=(
-                        "stale_toolchain"
-                        if exc.code == "dependency_inputs_changed"
-                        else "unavailable"
+                        "unavailable"
+                        if (status := dependency_failure_status(exc.code))
+                        == "toolchain_unavailable"
+                        else status
                     ),
                     error=exc.code,
                     content=str(exc),
@@ -1266,7 +1277,7 @@ class RunCommandTool(Tool):
         ended_by = structured.get("ended_by")
         if type(ended_by) is dict:
             projected["ended_by"] = copy_json_value(ended_by, "ended_by")
-        publication_ceiling = self._result_publication_ceiling
+        publication_ceiling = self._publication_ceiling_within(call_payload_bound(self, ctx))
         if durable_evidence is not None:
             for field, value in durable_evidence.items():
                 projected.setdefault(field, value)
@@ -1693,7 +1704,7 @@ async def _start_command_journal(
     tool_name: str = "run_command",
 ) -> _StructuredCommandJournal | None:
     runtime_authority = _runtime_tool_invocation_authority(ctx)
-    if runtime_authority is None:
+    if runtime_authority is None or not runtime_authority.journals:
         return None
     if (
         runtime_authority.tool_name != tool_name

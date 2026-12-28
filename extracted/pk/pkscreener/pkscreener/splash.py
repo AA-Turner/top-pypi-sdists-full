@@ -38,6 +38,13 @@ def disabled(environ=None):
     environ = os.environ if environ is None else environ
     return bool(str(environ.get("PKSCREENER_NO_SPLASH", "")).strip().lower() in ("1", "true", "yes", "on"))
 
+def _bannerEnabled() -> bool:
+    """The ``showBanner`` config flag (default off). Imported lazily to avoid circular imports."""
+    try:
+        from pkscreener.classes import ConfigManager
+        return bool(getattr(ConfigManager.tools(), "showBanner", False))
+    except Exception:
+        return False
 
 def _is_main_process():
     """Worker processes of a multiprocessing pool re-run this module: they must stay silent."""
@@ -75,6 +82,8 @@ def _enable_windows_vt(stream):
 
 def render(version="", ansi=True):
     """The console splash as text (pure function; also what the tests look at)."""
+    if not _bannerEnabled():
+        return ""
     green, dim, off = ("\x1b[92m", "\x1b[90m", "\x1b[0m") if ansi else ("", "", "")
     head = f"{green}{LOGO}{off}"
     ver = f"  v{version}" if version else ""

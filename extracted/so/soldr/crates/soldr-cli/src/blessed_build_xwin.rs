@@ -44,8 +44,8 @@ fn install_clang_shim_with_ops(
 /// against catalogue-shape drift (e.g. a future xwin-cache that
 /// stops shipping the winrt include tree shouldn't make the whole
 /// CFLAGS injection error out).
-fn xwin_msvc_cflags(cache_dir: &std::path::Path) -> String {
-    let existing = xwin_include_dirs(cache_dir);
+fn xwin_msvc_cflags(xwin: &crate::core::BundleLocation) -> String {
+    let existing = xwin_include_dirs(xwin.as_path());
     let mut flags = existing
         .iter()
         // No space between `/imsvc` and the path. clang-cl accepts
@@ -63,7 +63,7 @@ fn xwin_msvc_cflags(cache_dir: &std::path::Path) -> String {
     // case-insensitive clang overlay resolves any spelling; anything it does not
     // list falls through to the real file system. Best-effort: without it the
     // include trees still work for their stored and aliased casings.
-    if let Some(overlay) = xwin_case_overlay(cache_dir, &existing) {
+    if let Some(overlay) = xwin_case_overlay(xwin, &existing) {
         flags.push_str(&format!(" -vfsoverlay {}", overlay.display()));
     }
     flags
@@ -71,10 +71,15 @@ fn xwin_msvc_cflags(cache_dir: &std::path::Path) -> String {
 
 /// Keep the Cargo/cc-rs route's intrinsic headers in the same order as the
 /// standalone driver. The composed resource tree includes the matching builtins.
-fn xwin_msvc_resource_cflags(cache_dir: &std::path::Path, resource: &std::path::Path) -> String {
+fn xwin_msvc_resource_cflags(
+    xwin: &crate::core::BundleLocation,
+    resource: &std::path::Path,
+) -> String {
     format!(
         "/clang:-resource-dir={} /imsvc{} {}",
-        resource.display(), resource.join("include").display(), xwin_msvc_cflags(cache_dir)
+        resource.display(),
+        resource.join("include").display(),
+        xwin_msvc_cflags(xwin)
     )
 }
 
@@ -99,10 +104,10 @@ pub(crate) fn xwin_include_dirs(cache_dir: &std::path::Path) -> Vec<std::path::P
 /// libraries), or `None` when it is not needed or could not be written
 /// (best-effort).
 pub(crate) fn xwin_case_overlay(
-    cache_dir: &std::path::Path,
+    xwin: &crate::core::BundleLocation,
     include_dirs: &[std::path::PathBuf],
 ) -> Option<std::path::PathBuf> {
-    match crate::fetch::xwin_case_overlay::ensure_case_overlay(cache_dir, include_dirs) {
+    match crate::fetch::xwin_case_overlay::ensure_case_overlay(xwin, include_dirs) {
         Ok(overlay) => overlay,
         Err(error) => {
             eprintln!(
@@ -121,12 +126,15 @@ pub(crate) fn xwin_lib_dirs(
     cache_dir: &std::path::Path,
     target_triple: &str,
 ) -> Vec<std::path::PathBuf> {
-    if !target_triple.ends_with("-pc-windows-msvc") {
+    let Ok(parsed) = crate::core::TargetTriple::from_triple(target_triple) else {
+        return Vec::new();
+    };
+    if !parsed.is_windows_msvc() {
         return Vec::new();
     }
-    let arch_dirs: &[&str] = if target_triple.starts_with("aarch64-") {
+    let arch_dirs: &[&str] = if parsed.is_aarch64() {
         &["arm64", "aarch64"]
-    } else if target_triple.starts_with("x86_64-") {
+    } else if parsed.is_x86_64() {
         &["x64", "x86_64"]
     } else {
         return Vec::new();
@@ -165,19 +173,19 @@ pub(crate) fn xwin_lib_dirs(
 /// (`x64`, `arm64`) — matching xwin's `--preserve-ms-arch-notation`
 /// flag in the upstream recipe.
 fn xwin_msvc_link_args(
-    cache_dir: &std::path::Path,
+    xwin: &crate::core::BundleLocation,
     target_triple: &str,
     linkage: CrtLinkage,
 ) -> Result<String, crate::core::SoldrError> {
-    if !target_triple.ends_with("-pc-windows-msvc")
-        || !(target_triple.starts_with("aarch64-") || target_triple.starts_with("x86_64-"))
+    if !crate::core::TargetTriple::from_triple(target_triple)
+        .is_ok_and(|t| t.is_windows_msvc() && (t.is_aarch64() || t.is_x86_64()))
     {
         return Ok(String::new());
     }
-    let lib_dirs = xwin_lib_dirs(cache_dir, target_triple);
+    let lib_dirs = xwin_lib_dirs(xwin.as_path(), target_triple);
     // soldr#4886: best-effort like the include overlay; a read-only SDK must
     // never fail env preparation (a `cargo check` never even links).
-    let overlay = xwin_case_overlay(cache_dir, &lib_dirs);
+    let overlay = xwin_case_overlay(xwin, &lib_dirs);
     // Exclude the CRT we are not using and name the one we are, for both the
     // UCRT and the VCRuntime. Naming without excluding is not enough: the
     // unwanted archive still arrives via another object's default-lib

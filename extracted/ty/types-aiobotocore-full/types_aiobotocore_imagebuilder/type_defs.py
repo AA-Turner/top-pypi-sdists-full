@@ -28,6 +28,7 @@ from .literals import (
     DiskImageFormatType,
     EbsVolumeTypeType,
     ImageConfigurationStepType,
+    ImageScanningTypeType,
     ImageScanStatusType,
     ImageSourceType,
     ImageStatusType,
@@ -41,6 +42,7 @@ from .literals import (
     LifecyclePolicyStatusType,
     LifecyclePolicyTimeUnitType,
     MarketplaceResourceTypeType,
+    MaximumSeverityLabelType,
     OnWorkflowFailureType,
     OwnershipType,
     PipelineExecutionStartConditionType,
@@ -167,6 +169,7 @@ __all__ = (
     "GetImageRecipeRequestTypeDef",
     "GetImageRecipeResponseTypeDef",
     "GetImageRequestTypeDef",
+    "GetImageRequestWaitTypeDef",
     "GetImageResponseTypeDef",
     "GetInfrastructureConfigurationRequestTypeDef",
     "GetInfrastructureConfigurationResponseTypeDef",
@@ -340,6 +343,7 @@ __all__ = (
     "RetryImageResponseTypeDef",
     "S3ExportConfigurationTypeDef",
     "S3LogsTypeDef",
+    "ScanResultConditionTypeDef",
     "ScheduleTypeDef",
     "SendWorkflowStepActionRequestTypeDef",
     "SendWorkflowStepActionResponseTypeDef",
@@ -364,6 +368,7 @@ __all__ = (
     "UpdateLifecyclePolicyResponseTypeDef",
     "VulnerabilityIdAggregationTypeDef",
     "VulnerablePackageTypeDef",
+    "WaiterConfigTypeDef",
     "WindowsConfigurationTypeDef",
     "WorkflowConfigurationOutputTypeDef",
     "WorkflowConfigurationTypeDef",
@@ -718,6 +723,11 @@ class GetImageRequestTypeDef(TypedDict):
     imageBuildVersionArn: str
 
 
+class WaiterConfigTypeDef(TypedDict):
+    Delay: NotRequired[int]
+    MaxAttempts: NotRequired[int]
+
+
 class GetInfrastructureConfigurationRequestTypeDef(TypedDict):
     infrastructureConfigurationArn: str
 
@@ -771,6 +781,11 @@ class ImageScanFindingsFilterTypeDef(TypedDict):
 class ImageScanStateTypeDef(TypedDict):
     status: NotRequired[ImageScanStatusType]
     reason: NotRequired[str]
+
+
+class ScanResultConditionTypeDef(TypedDict):
+    maximumSeverityLabel: MaximumSeverityLabelType
+    fixAvailable: NotRequired[bool]
 
 
 ImageVersionTypeDef = TypedDict(
@@ -1617,16 +1632,6 @@ class InstanceBlockDeviceMappingTypeDef(TypedDict):
     noDevice: NotRequired[str]
 
 
-class ImageScanningConfigurationOutputTypeDef(TypedDict):
-    imageScanningEnabled: NotRequired[bool]
-    ecrConfiguration: NotRequired[EcrConfigurationOutputTypeDef]
-
-
-class ImageScanningConfigurationTypeDef(TypedDict):
-    imageScanningEnabled: NotRequired[bool]
-    ecrConfiguration: NotRequired[EcrConfigurationTypeDef]
-
-
 class FastLaunchConfigurationTypeDef(TypedDict):
     enabled: bool
     snapshotConfiguration: NotRequired[FastLaunchSnapshotConfigurationTypeDef]
@@ -1721,6 +1726,11 @@ class ListWorkflowsRequestTypeDef(TypedDict):
     nextToken: NotRequired[str]
 
 
+class GetImageRequestWaitTypeDef(TypedDict):
+    imageBuildVersionArn: str
+    WaiterConfig: NotRequired[WaiterConfigTypeDef]
+
+
 class ListImagePackagesResponseTypeDef(TypedDict):
     requestId: str
     imagePackageList: list[ImagePackageTypeDef]
@@ -1739,6 +1749,20 @@ class ListImageScanFindingsRequestTypeDef(TypedDict):
     filters: NotRequired[Sequence[ImageScanFindingsFilterTypeDef]]
     maxResults: NotRequired[int]
     nextToken: NotRequired[str]
+
+
+class ImageScanningConfigurationOutputTypeDef(TypedDict):
+    imageScanningEnabled: NotRequired[bool]
+    ecrConfiguration: NotRequired[EcrConfigurationOutputTypeDef]
+    imageScanningTypes: NotRequired[list[ImageScanningTypeType]]
+    scanResultCondition: NotRequired[ScanResultConditionTypeDef]
+
+
+class ImageScanningConfigurationTypeDef(TypedDict):
+    imageScanningEnabled: NotRequired[bool]
+    ecrConfiguration: NotRequired[EcrConfigurationTypeDef]
+    imageScanningTypes: NotRequired[Sequence[ImageScanningTypeType]]
+    scanResultCondition: NotRequired[ScanResultConditionTypeDef]
 
 
 class ListImagesResponseTypeDef(TypedDict):
@@ -2132,11 +2156,6 @@ class InstanceConfigurationTypeDef(TypedDict):
     blockDeviceMappings: NotRequired[Sequence[InstanceBlockDeviceMappingTypeDef]]
 
 
-ImageScanningConfigurationUnionTypeDef = Union[
-    ImageScanningConfigurationTypeDef, ImageScanningConfigurationOutputTypeDef
-]
-
-
 class DistributionOutputTypeDef(TypedDict):
     region: str
     amiDistributionConfiguration: NotRequired[AmiDistributionConfigurationOutputTypeDef]
@@ -2146,6 +2165,11 @@ class DistributionOutputTypeDef(TypedDict):
     s3ExportConfiguration: NotRequired[S3ExportConfigurationTypeDef]
     fastLaunchConfigurations: NotRequired[list[FastLaunchConfigurationTypeDef]]
     ssmParameterConfigurations: NotRequired[list[SsmParameterConfigurationTypeDef]]
+
+
+ImageScanningConfigurationUnionTypeDef = Union[
+    ImageScanningConfigurationTypeDef, ImageScanningConfigurationOutputTypeDef
+]
 
 
 class AmiDistributionConfigurationTypeDef(TypedDict):

@@ -5,11 +5,13 @@ __all__ = ["Spotify", "SpotifyException"]
 import json
 import logging
 import re
+import urllib.parse
 import warnings
 from collections import defaultdict
 
 import requests
 
+from spotipy._redact import redact
 from spotipy.exceptions import SpotifyException
 from spotipy.util import REQUESTS_SESSION, Retry
 
@@ -222,6 +224,7 @@ class Spotify:
             read=False,
             allowed_methods=frozenset(['GET', 'POST', 'PUT', 'DELETE']),
             status=self.status_retries,
+            raise_on_status=False,  # Let raise_for_status handle the final response.
             backoff_factor=self.backoff_factor,
             status_forcelist=self.status_forcelist)
 
@@ -260,7 +263,8 @@ class Spotify:
             headers["Accept-Language"] = self.language
 
         logger.debug(f"Sending {method} to {url} with Params: "
-                     f"{args.get('params')} Headers: {headers} and Body: {args.get('data')!r}")
+                     f"{args.get('params')} Headers: {redact(headers)} "
+                     f"and Body: {args.get('data')!r}")
 
         try:
             response = self._session.request(
@@ -400,7 +404,7 @@ class Spotify:
         return self._get("artists/?ids=" + ",".join(tlist))
 
     def artist_albums(
-        self, artist_id, album_type=None, include_groups=None, country=None, limit=20, offset=0
+        self, artist_id, album_type=None, include_groups=None, country=None, limit=10, offset=0
     ):
         """ Get Spotify catalog information about an artist's albums
 
@@ -413,7 +417,7 @@ class Spotify:
                 - include_groups - the types of items to return. One or more of 'album', 'single',
                                    'appears_on', 'compilation'. If multiple types are desired,
                                    pass in a comma separated string; e.g., 'album,single'.
-                - country - limit the response to one particular country.
+                - country - an ISO 3166-1 alpha-2 country code; sent to Spotify as ``market``.
                 - limit  - the number of albums to return
                 - offset - the index of the first album to return
         """
@@ -428,10 +432,11 @@ class Spotify:
             include_groups = include_groups or album_type
 
         trid = self._get_id("artist", artist_id)
+        # Spotify only knows `market`; `country` was silently ignored.
         return self._get(
             "artists/" + trid + "/albums",
             include_groups=include_groups,
-            country=country,
+            market=country,
             limit=limit,
             offset=offset,
         )
@@ -442,7 +447,7 @@ class Spotify:
 
             Parameters:
                 - artist_id - the artist ID, URI or URL
-                - country - limit the response to one particular country.
+                - country - an ISO 3166-1 alpha-2 country code; sent to Spotify as ``market``.
         """
 
         warnings.warn(
@@ -451,7 +456,7 @@ class Spotify:
             DeprecationWarning,
         )
         trid = self._get_id("artist", artist_id)
-        return self._get("artists/" + trid + "/top-tracks", country=country)
+        return self._get("artists/" + trid + "/top-tracks", market=country)
 
     def artist_related_artists(self, artist_id):
         """ Get Spotify catalog information about artists similar to an
@@ -657,7 +662,7 @@ class Spotify:
             "which is marked as deprecated by Spotify.",
             DeprecationWarning,
         )
-        return self._get("users/" + user)
+        return self._get("users/" + self._get_user_id(user))
 
     def current_user_playlists(self, limit=50, offset=0):
         """ Get current user playlists without required getting his profile
@@ -790,7 +795,7 @@ class Spotify:
         )
 
         if playlist_id is None:
-            return self._get(f"users/{user}/starred")
+            return self._get(f"users/{self._get_user_id(user)}/starred")
         return self.playlist(playlist_id, fields=fields, market=market)
 
     def user_playlist_tracks(
@@ -843,7 +848,7 @@ class Spotify:
             DeprecationWarning,
         )
         return self._get(
-            f"users/{user}/playlists", limit=limit, offset=offset
+            f"users/{self._get_user_id(user)}/playlists", limit=limit, offset=offset
         )
 
     def user_playlist_create(self, user, name, public=True, collaborative=False, description=""):
@@ -869,7 +874,9 @@ class Spotify:
             "description": description
         }
 
-        return self._post(f"users/{user}/playlists", payload=data)
+        return self._post(
+            f"users/{self._get_user_id(user)}/playlists", payload=data
+        )
 
     def current_user_playlist_create(self, name, public=True, collaborative=False, description=""):
         """ Creates a playlist for the current user
@@ -1110,7 +1117,8 @@ class Spotify:
         if snapshot_id:
             payload["snapshot_id"] = snapshot_id
         return self._delete(
-            f"users/{user}/playlists/{plid}/tracks", payload=payload
+            f"users/{self._get_user_id(user)}/playlists/{plid}/tracks",
+            payload=payload,
         )
 
     def user_playlist_follow_playlist(self, playlist_owner_id, playlist_id):
@@ -1337,9 +1345,11 @@ class Spotify:
         """
         warnings.warn(
             "You're using `playlist_is_following(..., user_ids=...)`, "
-            "which is marked as deprecated by Spotify. Use ",
-            "current_user_follow_playlist(...) instead.",
+            "which is marked as deprecated by Spotify. To check whether the "
+            "current user follows a playlist, use "
+            "`current_user_saved_items(['spotify:playlist:<id>'])` instead.",
             DeprecationWarning,
+            stacklevel=2,
         )
 
         endpoint = f"playlists/{playlist_id}/followers/contains?ids={','.join(user_ids)}"
@@ -2211,6 +2221,16 @@ class Spotify:
 
         # TODO change to a ValueError in v3
         raise SpotifyException(400, -1, "Unsupported URL / URI.")
+
+    def _get_user_id(self, user):
+        """Return a user id that is safe to put in a URL path.
+
+        User ids are encoded as a single path segment, so "/", "?" and "#"
+        can't change which endpoint is called, and "." and ".." are refused.
+        """
+        if user in ("", ".", ".."):
+            raise SpotifyException(400, -1, f"Invalid user id: {user!r}")
+        return urllib.parse.quote(user, safe="")
 
     def _get_uri(self, type, id):
         if self._is_uri(id):

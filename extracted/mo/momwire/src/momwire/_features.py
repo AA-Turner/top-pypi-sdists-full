@@ -72,6 +72,7 @@ import warnings
 from dataclasses import dataclass
 from types import MappingProxyType
 
+from . import _served
 from ._basis_names import canonical_engine
 
 __all__ = [
@@ -431,6 +432,15 @@ class Feature:
     # basis, and the answer is the off answer bit for bit. feed_break on bs1:
     # a degree-1 spline is C0 at every knot already.
     inert: tuple[str, ...] = ()
+    # Line 2 names this feature only where a solve since the last header
+    # recorded it acting (`_served.record_feature`, `_served.acted`), not
+    # wherever it was tried: a feature that acts or not by the deck itself,
+    # and whose not acting is the off answer bit for bit, as `inert` is per
+    # basis. feed_break (momwire#2407): a port the guard declines, a run of
+    # ports, or the NEC-5 seam's knot feeds (already node gaps) break
+    # nothing. Outside a drop-in's record (`_served.scope`) nothing is known
+    # and it is named as tried.
+    stamp_acted: bool = False
 
     @property
     def stable(self) -> bool:
@@ -549,6 +559,7 @@ FEATURES: dict[str, Feature] = {
                 "tests/test_sin_pair_reuse_keys_1982.py",
                 "tests/test_cross_triple_reuse_2237.py",
                 "tests/test_cross_triple_reuse_cxx_2237.py",
+                "tests/test_feed_break_reuse_2407.py",
                 "tests/fixtures/bs2_buried_cross_reuse_2237/*",
             ),
             label="pair reuse",
@@ -616,6 +627,15 @@ FEATURES: dict[str, Feature] = {
                 # sandwich declines (an asymmetric field, a deck printed to 6
                 # decimals: the same-edge Toeplitz form alone). It was
                 # declared 3e-10 as its own switch; 2e-9 holds it.
+                #
+                # THE NEAR KEY and THE TIER TAG (momwire#2407: a near pair of
+                # two edges keyed on its invariants' exact bits, a tier tie on
+                # its own tier) stay inside it: pair_reuse on against off, the
+                # cost rule off, flag off and feed_break on, Haswell avx2: a
+                # 5-element stepped-taper Yagi (373 segments) 6.6e-13 .. 7.7e-13,
+                # rotated 0.3 rad 4.8e-13 .. 5.5e-13, a 16-dipole row (656 / 672
+                # segments) 5.4e-15 .. 9.7e-14 at the axis, off it and
+                # rotated; the plan before them, 4.4e-14 .. 7.7e-13.
                 FamilyReach("bspline", reach=9, kind="python", drift=2e-9),
                 # razor: reach 8, every Python route and the nec5 executables
                 # (levels 6 to 8; nec5-razor2p's route). Not 9 or 10: the
@@ -1182,11 +1202,26 @@ FEATURES: dict[str, Feature] = {
         # `bspline_crossing_cheb`), so the two write the same bits. A fill
         # whose extents need more boxes than a table holds, or (Python) a
         # restricted fill or one the C++ route does not take as the fill's,
-        # takes the shipped cross terms. Reach 8, as crossing_anchors: the
-        # Python routes and the nec5 executables (nec5-razor2p and nec5-bs2);
-        # the nec42-bs2 executable is level 9: it refuses it asked, and runs
-        # without it by default (so on a deck over the scope it is the
-        # Python NEC-4.2 drop-in's answer within `drift`, not its bytes).
+        # takes the shipped cross terms. Reach 9: every level whose engine
+        # carries the route, the Python routes, the nec5 executables
+        # (nec5-razor2p and nec5-bs2) and the nec42-bs2 executable. Not 10 or
+        # 11: those executables are sinusoidal, which carries no route for it.
+        #
+        # Reach history. Reach 8 (2026-12-08), as crossing_anchors: the
+        # Python routes and the nec5 executables; the nec42-bs2 executable
+        # (level 9) refused it asked and ran without it by default, so on a
+        # deck over the scope it gave the Python NEC-4.2 drop-in's answer
+        # within `drift`, not its bytes -- the one exception to "fully
+        # promoted before the flip" (Steve, 2026-12-26). Reach 9 (2026-12-27,
+        # Steve: "3, start"; momwire#2513): certified on nec42-bs2 by a
+        # certification build (MW_EXE_CERTIFY=crossing_cheb) asked on, held
+        # to `momwire-nec42` under the time mask on the invented decks of
+        # tests/data/crossing_cheb_1173 over the scope (hub3, hub8,
+        # hub8_deep, hub8_one, rod2r_field): every byte but line 2's
+        # certification stamp, the table built with the drop-in's own row
+        # counts (table and column-twin rows equal, deck by deck). Since then
+        # nec42-bs2 runs it by default, as the drop-in does, and leaves the
+        # certification build.
         #
         # On by default since 2026-12-09 (Steve, "turn crossing_cheb on by
         # default with a size threshold"), within a SIZE SCOPE: a fill takes
@@ -1203,7 +1238,7 @@ FEATURES: dict[str, Feature] = {
         # place a deck the same way.
         Feature(
             name="crossing_cheb",
-            reach=8,
+            reach=9,
             env="MOMWIRE_X_CROSSING_CHEB",
             solvers=("bspline", "razor"),
             kind="native",
@@ -1644,6 +1679,19 @@ FEATURES: dict[str, Feature] = {
         # centre is solved as off with a FeedBreakDeclined warning; the break
         # never acts on the segment or smoothed feed models, or at degree 1
         # (already C0, so bs1 is `inert` and line 2 does not name it there).
+        # The guard (`FEED_BREAK_MIN_H_OVER_A`, a break between segments
+        # under 4 radii) holds only where the exact ring kernel does not run
+        # on the deck as broken (2026-12-23): with the kernel a ladder past
+        # it continues its curve, without it the reduced kernel's excess on
+        # the break's segments grows. "auto" asks a break's segments for its
+        # gap estimate only under 20 radii above ground
+        # (`EXACT_KERNEL_AUTO_BREAK_H_OVER_A`, 2026-12-23; buried ones always):
+        # above it the kernel's move at a break is a tenth or less of the
+        # rung's own mesh error, so an ordinary mesh keeps the sector route
+        # and the reduced-kernel cost. Line 2 names the feature only where a
+        # solve broke the basis (`stamp_acted`): a declined break, a run of
+        # ports and the NEC-5 seam's knot feeds print the off printout,
+        # line 2 included (tests/test_feed_break_guard_kernel_2407.py).
         # Steps 2 and 3a of the promotion path (every route gives the dense
         # broken answer): the H-matrix and array-block routes carry the break
         # (they fill the same basis; the array-block operator cache keys it,
@@ -1705,14 +1753,15 @@ FEATURES: dict[str, Feature] = {
         # arrays to the bit, in every lane (tests/test_feed_break_cxx_2407.py).
         # Its EXE_FEATURES row (reach 9, off by default) lets nec5-bs2 and
         # nec42-bs2 run MOMWIRE_X_FEED_BREAK=1 as their launchers do, line 2
-        # naming `+feed_break` with no "uncertified" note; nec5-razor2p
+        # naming `+feed_break` where it acts, with no "uncertified" note
+        # (`served::line2_marker`); nec5-razor2p
         # takes the variable and ignores it (EXE_IGNORED), as Python's razor2p
         # does; nec42-sinusoidal and nec2c-sinusoidal (levels 10, 11) refuse
         # it on. tests/test_standalone_nopython.py (nec5-bs2 and nec5-razor2p,
         # Linux, Windows, macOS) and tests/test_standalone_nec42.py
         # (nec42-bs2) hold each executable to its launcher. On the NEC-5
         # dialect it never acts: the seam already cuts a knot feed into a node
-        # gap, so only line 2 moves.
+        # gap, so nothing moves, line 2 included.
         Feature(
             name="feed_break",
             reach=9,
@@ -1745,6 +1794,174 @@ FEATURES: dict[str, Feature] = {
             offer=True,
             corrects=2407,
             inert=("bs1",),
+            stamp_acted=True,
+        ),
+        # razor2p's exact ring kernel on the near NON-coaxial pairs, the bent
+        # neighbour (momwire#2494, `_bend_exact_kernel`): an observer near a
+        # source's axis and ends takes the ring kernel at NEC-2 Theory Manual
+        # p. 30's surface point, rho' = sqrt(rho^2 + a0^2) (a0 the observer's
+        # radius), instead of the extended-kernel series evaluated at R ~ a.
+        # Its rho -> 0 limit is the coaxial correction's kernel, so Z is
+        # continuous through a bend angle of zero, where the off route jumps
+        # (3.8e-5 of Zin at h/a 2; on, 5.9e-7). The region blends: weight 1
+        # inside a radius of the axis, C1 to 0 by two, the radius shrinking
+        # as (4a/gap)^2 past four radii and the pair dropped at sixteen
+        # (`region_weight`: a hard edge at rho = a would be a 9 to 24 % jump
+        # in the pair's kernel). It acts where the coaxial exact-kernel
+        # correction acts, and steps aside, named, elsewhere (buried decks,
+        # the sector route, exact_kernel off, which "auto" is on a deck with
+        # no segment under 3a). Python-kind, its pair moments in C++
+        # (`_accel_bend_exact_kernel.cpp`, the point TU's inline text; the
+        # numpy reference where unbuilt): the module's C++ front and
+        # prototype routes decline it to the Python route. The executables
+        # carry both halves, bs2's solve on the two bs2 executables
+        # (`_bend_bs2_core.h`) and razor2p's front fill on nec5-razor2p
+        # (`_razor_bend_core.h`, the same pair loop, Python's bytes on the
+        # seam gate). Its EXE_FEATURES row (reach 9, on by default) has
+        # nec5-bs2, nec42-bs2 and nec5-razor2p run it as their launchers do,
+        # unless MOMWIRE_X_BEND_EXACT_KERNEL is set off; line 2 names it in
+        # neither case (`default_requested` seeds the C++ routes). Both
+        # families honour it, so no executable ignores it. nec42-sinusoidal
+        # and nec2c-sinusoidal (levels 10, 11) refuse it on and withdraw the
+        # default: past its reach, and the sinusoidal family does not honour
+        # it.
+        # tests/test_standalone_nopython.py (nec5-bs2 and nec5-razor2p,
+        # Linux, Windows, macOS) and tests/test_standalone_nec42.py
+        # (nec42-bs2) hold each executable to its launcher.
+        #
+        # A correction (Steve 12-23: "a modification to the kernels for
+        # faceted abutments"; 12-24: start the build). |dZin|/|Zin| against
+        # NEC-5 (licensed, a black box) on invented decks
+        # (tests/data/bend_exact_kernel_2494), off -> on, Rocketlake:
+        #   GA loop N 36/108/324 (h/a 2.8 .. 0.31): .074/.536/1.107 % ->
+        #     .083/.046/.042 %
+        #   n10 helix, 1 cm wire, m 1/9/27: .045/3.00/5.72 % -> .018/.100/.070 %
+        #   open 270-degree arc N 100/300/600: 1.67/7.15/3.01 % -> .19/.18/.14 %
+        #   rounded L N 20/60/180: 1.27/4.18/3.18 % -> .044/.045/.077 %
+        #   GA loop R 0.25 N 180/540/1080: .133/.259/.373 % -> .017/.017/.018 %
+        # with the straight-dipole ladder bit for bit and the 12-gon ladder no
+        # worse. Every target is under 0.2 %. So `drift` is the off route's
+        # worst measured error, with margin: past DEFAULT_DRIFT_MAX by
+        # design, never a seed.
+        #
+        # The default-flip census (2026-12-27, Rocketlake) measured more. The
+        # release executables of main and of the flip, unset, on the 1186
+        # decks under tests/fixtures and tests/data: 72 move on nec5-bs2 and
+        # nec5-razor2p (avx2 and sse2 alike), 54 on nec42-bs2 (its slot
+        # refuses the GA-360 loops), every one with bent fat pairs. The
+        # largest |dZin|/|Zin|, on against off: razor2p 0.401
+        # (bs2_bend_exact_kernel_2497/D_a0.01_n432, the 90-degree V) and
+        # 0.175 (D_a0.01_n144); bs2 0.256 on nec42-bs2 (arc_600), 0.146 on
+        # nec5-bs2 (arc_100), up to 0.21 on the fat GH fixtures of
+        # nec2_ga_gh_1651. On against off stands in for the off route's
+        # error because on is within 0.2 % of NEC-5 on the feature's own
+        # ladders. The worked case, D_a0.01_n432 on razor2p: off 59.4 +
+        # 9.0j is ~43 % from NEC-5's 55.8 - 15.7j, on 56.5 - 14.9j ~2 %.
+        # Hence `drift` 0.45 (razor2p's 0.401 with margin) and the bspline
+        # row's 0.3 (0.256 with margin); before the census both read 8e-2,
+        # from razor2p's targets alone (the arc, 7.15 %).
+        #
+        # Promoted through all the levels first (Steve 12-25), then the
+        # default flipped once (Steve 12-26: only once its reach covers every
+        # level whose engine carries the route, the executables included).
+        #
+        # Reach history. Reach 1 (2026-12-24), the hosted app. Reach 5
+        # (2026-12-26, momwire#2494): every Python and drop-in level, Linux
+        # avx2 and sse2, Windows, the drop-in on Linux and Windows (all three
+        # dialects), macOS. Not 6 on: the executables carried no route for it yet.
+        # Certified by: the feature's suites in the Linux lane (level 1) and
+        # test-macos (5); the same suites run on Rocketlake with
+        # MOMWIRE_FORCE_VARIANT=sse2 (2: 128 passed; the Skylake nightly's
+        # sse2 cells run the corpus at the defaults, so not the feature);
+        # scripts/smoke_wheel.py's bend check on the Windows and macOS wheels
+        # (3, 5: C++ against the numpy reference, pairs taken, Zin moved
+        # within the drift); scripts/eznec_freeze/smoke.py's gate 16 on the
+        # avx2 and win7 bundles (4: each NEC-5 launcher and NEC-4.2's bs2
+        # answer a bent fat deck as the module does under the variable).
+        # Reach 9 (2026-12-26, momwire#2494): every level its routes run on,
+        # the executables included, once both halves were carried into them
+        # (#2514: bs2 on nec5-bs2 and nec42-bs2; #2515: razor2p on
+        # nec5-razor2p) and held to their launchers by a certification build.
+        # Levels 6 to 9: nec5-bs2 and nec5-razor2p on Windows (MSVC, MinGW),
+        # Linux and macOS, and nec42-bs2. Not 10 or 11: those executables are
+        # sinusoidal, which carries no route for it. The executables leave
+        # the certification build (MW_EXE_CERTIFY) with this reach.
+        #
+        # On by default since 2026-12-27 (Steve: "2, default"), with reach 9
+        # covering every level whose engine carries the route. The bent fat
+        # decks above are its evidence; a deck with no near non-coaxial fat
+        # pair is unchanged bit for bit, since nothing is planned there.
+        # MOMWIRE_X_BEND_EXACT_KERNEL=0, or the keyword False, is the route
+        # before it, bit for bit. Still a correction (`corrects`): never a
+        # seed and never a pragma.
+        #
+        # The promotion record. razor2p (PR #2495): ga_324 72.319 against
+        # NEC-5's 72.364, arc_600 333.41 against 332.58. bs2 (PR #2500): loop
+        # B, a = 1 cm, Aitken 0.004 % where off is 13-17 % off; the tapered
+        # helix's -1.97j goes to 0.02j. Known costs: the first fill, up to
+        # 1.28x (bs2, N 972) and 1.22x (razor2p, ga_324); razor2p's C++ front
+        # route declines where the deck has bent pairs; bs2 decks fed at a
+        # corner or on segment 1 are slightly worse (the seam's segment-1
+        # feed, momwire#2496).
+        #
+        # BendExactKernelDeclined warns only where there is something to lose,
+        # bent fat pairs a route does not correct (antennaknobs passes every
+        # served keyword, AK#2317); elsewhere stepping aside is silent. Since
+        # the default flip it warns only when asked for (the keyword True or
+        # the variable on): on by its default, a route stepping aside is
+        # silent, as a declined default-on feature is elsewhere.
+        Feature(
+            name="bend_exact_kernel",
+            reach=9,
+            env="MOMWIRE_X_BEND_EXACT_KERNEL",
+            solvers=("razor", "bspline"),
+            kind="python",
+            issue=2494,
+            since="2026-12-24",
+            kwarg="bend_exact_kernel",
+            paths=(
+                "src/momwire/_bend_exact_kernel.py",
+                "src/momwire/_accel_bend_exact_kernel.cpp",
+                "tests/test_bend_exact_kernel_2494.py",
+                "tests/test_bend_exact_kernel_edge_2494.py",
+                "tests/test_bend_exact_kernel_routes_2494.py",
+                "tests/data/bend_exact_kernel_2494/*",
+                "src/momwire/_bend_exact_kernel_inline.h",
+                "src/momwire/_razor_bend_core.*",
+                "tests/test_razor_bend_exact_kernel_exe_2494.py",
+                "tests/data/razor_bend_exact_kernel_exe_2494/*",
+                "src/momwire/_bend_exact_kernel_bs2.py",
+                "src/momwire/_accel_bend_bs2.cpp",
+                "tests/test_bs2_bend_exact_kernel_2497.py",
+                "tests/test_bs2_bend_exact_kernel_routes_2497.py",
+                "tests/test_bs2_bend_reciprocity_2503.py",
+                "tests/data/bs2_bend_exact_kernel_2497/*",
+            ),
+            label="exact kernel at bends",
+            summary=(
+                "Gives segment pairs that meet at a bend, where one segment's "
+                "centre sits inside its fat neighbour, the exact kernel of the "
+                "wire's surface instead of the thin-wire series, as straight "
+                "neighbours already get (razor2p and bs2). Moves the answer "
+                "toward the converged one on curved wire meshed in short "
+                "segments (loops, arcs, helices of thick wire); a straight wire "
+                "is unchanged. It acts where the exact kernel does. On by "
+                "default; turning it off gives the older answer."
+            ),
+            drift=0.45,
+            offer=True,
+            default=True,
+            corrects=2494,
+            families=(
+                # bspline (momwire#2497): the same kernel, region and pair
+                # search, through bs2's Galerkin moments
+                # (`_bend_exact_kernel_bs2`). Python, at the feature's reach
+                # (9) as razor2p's row: the Python routes and drop-ins and
+                # the two bs2 executables, whose C++ solve carries it
+                # (`_bend_bs2_core.h`). Drift: see the comment above the
+                # entry.
+                FamilyReach("bspline", reach=9, kind="python", drift=0.3),
+            ),
         ),
     )
 }
@@ -2396,7 +2613,9 @@ def stamped(
     (None: every one on), less those inert on `basis` (`Feature.inert`;
     None: none is). Line 2 names a feature TRIED, never one served; the
     printout's served notes (`momwire._served`) say which served. A feature
-    that cannot act on the basis is not tried there."""
+    that cannot act on the basis is not tried there, and one that acts or not
+    by the deck (`Feature.stamp_acted`) is named only where a solve since the
+    last header recorded it acting (`_served.acted`)."""
     context = _CONTEXT.get() if context is None else context
     canon = None if basis is None else canonical_engine(basis, warn=False)
     return [
@@ -2405,6 +2624,7 @@ def stamped(
         if not default_on(n, context)
         and (solver is None or _runs_on(n, solver, context))
         and canon not in FEATURES[n].inert
+        and not (FEATURES[n].stamp_acted and _served.acted(n) is False)
     ]
 
 

@@ -15,6 +15,7 @@ import warnings
 from datetime import date, datetime
 from logging import getLogger, LoggerAdapter
 from operator import itemgetter
+from time import monotonic
 from typing import Iterable, List, Optional, Union
 
 from . import exceptions, imap4, response_lexer, tls
@@ -22,7 +23,7 @@ from .datetime_util import datetime_to_INTERNALDATE, format_criteria_date
 from .imap_utf7 import decode as decode_utf7
 from .imap_utf7 import encode as encode_utf7
 from .response_parser import parse_fetch_response, parse_message_list, parse_response
-from .util import assert_imap_protocol, chunk, to_bytes, to_ints, to_unicode
+from .util import assert_imap_protocol, chunk, SequenceSet, to_bytes, to_unicode
 
 if hasattr(select, "poll"):
     POLL_SUPPORT = True
@@ -42,6 +43,12 @@ __all__ = [
     "FLAGGED",
     "DRAFT",
     "RECENT",
+    "ALL",
+    "ARCHIVE",
+    "DRAFTS",
+    "JUNK",
+    "SENT",
+    "TRASH",
     "literal",
 ]
 
@@ -76,6 +83,10 @@ if "ENABLE" not in imaplib.Commands:
 # .. and MOVE for RFC6851.
 if "MOVE" not in imaplib.Commands:
     imaplib.Commands["MOVE"] = ("AUTH", "SELECTED")
+
+# ...and NOTIFY
+if "NOTIFY" not in imaplib.Commands:
+    imaplib.Commands["NOTIFY"] = ("AUTH", "SELECTED")
 
 # System flags
 DELETED = rb"\Deleted"
@@ -348,7 +359,11 @@ class IMAPClient:
 
     def _set_read_timeout(self):
         if self._timeout is not None:
-            self.socket().settimeout(self._timeout.read)
+            sock = self.socket()
+            # A stream connection talks to a subprocess through pipes, so
+            # there is no socket to set a timeout on.
+            if sock is not None:
+                sock.settimeout(self._timeout.read)
 
     @property
     def _sock(self):
@@ -909,6 +924,22 @@ class IMAPClient:
         tag = self._imap._command("NOOP")
         return self._consume_until_tagged_response(tag, "NOOP")
 
+    @require_capability("NOTIFY")
+    def notify(self, *args):
+        """Set up kinds of messages available through IDLE.
+
+        ``args`` are passed without processing to the server. It is
+        usually something like::
+
+            "set (selected-delayed (MessageNew MessageExpunge FlagChange)) "
+            "(personal (MessageNew MessageExpunge FlagChange "
+            "MailboxName SubscriptionChange))"
+
+        See :rfc:`5465` for more information about the NOTIFY extension.
+        """
+        tag = self._imap._command("NOTIFY", *args)
+        return self._consume_until_tagged_response(tag, "NOTIFY")
+
     @require_capability("IDLE")
     def idle(self):
         """Put the server into IDLE mode.
@@ -961,6 +992,8 @@ class IMAPClient:
         received. If *timeout* is provided, the call will block for at
         most this many seconds while waiting for an IDLE response.
 
+        Raise ``AbortError`` if the server closes the connection.
+
         The return value is a list of received IDLE responses. These
         will be parsed with values converted to appropriate types. For
         example::
@@ -983,19 +1016,38 @@ class IMAPClient:
 
         try:
             resps = []
-            events = poll_func(sock, timeout)
-            if events:
+            deadline = (
+                monotonic() + timeout if timeout is not None and timeout > 0 else None
+            )
+            # The IDLE continuation (or another blocking read before it) can
+            # prefetch unsolicited responses. Socket readiness alone cannot
+            # tell us whether the IMAP or TLS reader already holds data.
+            ready = bool(poll_func(sock, 0))
+            if not ready:
+                ready = self._imap._has_buffered_response()
+            if not ready and timeout != 0:
+                remaining = (
+                    timeout if deadline is None else max(0, deadline - monotonic())
+                )
+                ready = bool(poll_func(sock, remaining))
+            if ready:
                 while True:
                     try:
                         line = self._imap._get_line()
+                    except ConnectionError as err:
+                        raise IMAPClient.AbortError("socket error: EOF") from err
                     except (socket.timeout, socket.error):
                         break
-                    except IMAPClient.AbortError:
-                        # An imaplib.IMAP4.abort with "EOF" is raised
-                        # under Python 3
-                        err = sys.exc_info()[1]
-                        if "EOF" in err.args[0]:
-                            break
+                    except IMAPClient.AbortError as err:
+                        if "EOF" in err.args[0] and not isinstance(
+                            sock, ssl_lib.SSLSocket
+                        ):
+                            # A buffered reader can report EOF when no data is ready.
+                            try:
+                                if sock.recv(1, socket.MSG_PEEK):
+                                    break
+                            except BlockingIOError:
+                                break
                         raise
                     else:
                         resps.append(_parse_untagged_response(line))
@@ -1404,6 +1456,7 @@ class IMAPClient:
         value may include fields not matching the original data query.
         It is up to the caller to handle that gracefully.
         """
+        messages = _reusable_message_ids(messages)
         if not messages:
             return {}
 
@@ -1420,13 +1473,10 @@ class IMAPClient:
         typ, data = self._imap._command_complete("FETCH", tag)
         self._checkok("fetch", typ, data)
         typ, data = self._imap._untagged_response(typ, data, "FETCH")
-        response = parse_fetch_response(data, self.normalise_times, self.use_uid)
-        # Drop unsolicited responses for other messages
-        return {
-            message_id: response[message_id]
-            for message_id in to_ints(messages)
-            if message_id in response
-        }
+        response = parse_fetch_response(
+            data, self.normalise_times, self.use_uid, skip_missing_uid=self.use_uid
+        )
+        return _without_unsolicited(response, messages)
 
     def append(self, folder, msg, flags=(), msg_time=None):
         """Append a message to *folder*.
@@ -1451,9 +1501,7 @@ class IMAPClient:
         ]
         if msg_time:
             args.append(to_bytes('"%s"' % datetime_to_INTERNALDATE(msg_time)))
-        # Match imaplib's APPEND newline normalization. The message must always
-        # be a literal, even when it contains only ASCII characters.
-        args.append(literal(imaplib.MapCRLF.sub(b"\r\n", to_bytes(msg))))
+        args.append(_message_literal(msg))
         typ, data = self._raw_command(b"APPEND", args, uid=False)
         self._checkok("append", typ, data)
         return data[0]
@@ -1478,17 +1526,19 @@ class IMAPClient:
                         yield to_bytes(seq_to_parenstr(m["flags"]))
                     if "date" in m:
                         yield to_bytes('"%s"' % datetime_to_INTERNALDATE(m["date"]))
-                    yield literal(to_bytes(m["msg"]))
+                    yield _message_literal(m["msg"])
                 else:
-                    yield literal(to_bytes(m))
+                    yield _message_literal(m)
 
         msgs = list(chunks())
 
-        return self._raw_command(
+        typ, data = self._raw_command(
             b"APPEND",
-            [self._normalise_folder(folder)] + msgs,
+            [to_bytes(self._normalise_folder(folder))] + msgs,
             uid=False,
         )
+        self._checkok("append", typ, data)
+        return typ, data
 
     def copy(self, messages, folder):
         """Copy one or more messages from the current folder to
@@ -1512,13 +1562,13 @@ class IMAPClient:
         :param messages: List of message UIDs to move.
         :param folder: The destination folder name.
         """
-        return self._command_and_check(
-            "move",
-            join_message_ids(messages),
-            self._normalise_folder(folder),
-            uid=True,
-            unpack=True,
-        )
+        args = (join_message_ids(messages), self._normalise_folder(folder))
+        if self.use_uid:
+            return self._command_and_check("move", *args, uid=True, unpack=True)
+        _check_wire_args(args)
+        typ, data = self._imap._simple_command("MOVE", *args)
+        self._checkok("MOVE", typ, data)
+        return data[0]
 
     def expunge(self, messages=None):
         """Use of the *messages* argument is discouraged.
@@ -1590,8 +1640,9 @@ class IMAPClient:
         Set *what* to an empty string to remove an ACL. Returns the
         server response string.
         """
+        # imaplib would send nothing for an empty argument, so quote it.
         return self._command_and_check(
-            "setacl", self._normalise_folder(folder), who, what, unpack=True
+            "setacl", self._normalise_folder(folder), who, what or '""', unpack=True
         )
 
     @require_capability("QUOTA")
@@ -1625,13 +1676,26 @@ class IMAPClient:
 
         Return a tuple of MailboxQuotaRoots and list of Quota associated
         """
+        # 8-bit bytes can't go through _normalise_folder(). They are left as
+        # they are and _raw_command() sends them as a literal.
+        if not isinstance(mailbox, bytes) or mailbox.isascii():
+            mailbox = to_bytes(self._normalise_folder(mailbox))
+
         quota_root_rep = self._raw_command_untagged(
-            b"GETQUOTAROOT", to_bytes(mailbox), uid=False, response_name="QUOTAROOT"
+            b"GETQUOTAROOT", mailbox, uid=False, response_name="QUOTAROOT"
         )
         quota_rep = self._imap.untagged_responses.pop("QUOTA", [])
         quota_root_rep = parse_response(quota_root_rep)
+
+        name = quota_root_rep[0]
+        if isinstance(name, int):
+            # An unquoted all-digit mailbox name is parsed as an int.
+            name = str(name)
+        elif self.folder_encode:
+            name = decode_utf7(name)
+
         quota_root = MailboxQuotaRoots(
-            to_unicode(quota_root_rep[0]), [to_unicode(q) for q in quota_root_rep[1:]]
+            to_unicode(name), [to_unicode(q) for q in quota_root_rep[1:]]
         )
         return quota_root, _parse_quota(quota_rep)
 
@@ -1813,6 +1877,7 @@ class IMAPClient:
 
         *cmd* is the STORE command to use (eg. '+FLAGS').
         """
+        messages = _reusable_message_ids(messages)
         if not messages:
             return {}
         if silent:
@@ -1823,17 +1888,17 @@ class IMAPClient:
         )
         if silent:
             return None
-        response = parse_fetch_response(data, uid_is_key=self.use_uid)
-        # Drop unsolicited responses for other messages
-        without_unsolicited = {
-            message_id: response[message_id]
-            for message_id in to_ints(messages)
-            if message_id in response
-        }
-        return self._filter_fetch_dict(without_unsolicited, fetch_key)
+        response = parse_fetch_response(
+            data, uid_is_key=self.use_uid, skip_missing_uid=self.use_uid
+        )
+        return self._filter_fetch_dict(
+            _without_unsolicited(response, messages), fetch_key
+        )
 
     def _filter_fetch_dict(self, fetch_dict, key):
-        return dict((msgid, data[key]) for msgid, data in fetch_dict.items())
+        return dict(
+            (msgid, data[key]) for msgid, data in fetch_dict.items() if key in data
+        )
 
     def _normalise_folder(self, folder_name):
         if isinstance(folder_name, bytes):
@@ -1854,6 +1919,12 @@ class IMAPClient:
             return self._imap.welcome
         except AttributeError:
             pass
+
+
+def _message_literal(msg):
+    # Match imaplib's APPEND newline normalization. The message must
+    # always be a literal, even when it contains only ASCII characters.
+    return literal(imaplib.MapCRLF.sub(b"\r\n", to_bytes(msg)))
 
 
 def _quote(arg):
@@ -1913,6 +1984,12 @@ class literal(bytes):
 _literal = literal  # old private name, kept for callers that imported it
 
 
+# Space, control characters and the atom-specials that can't appear in
+# a search key or argument without quoting. An unquoted "{n}" at the end
+# of a value is read by the server as a literal it must wait for.
+_needs_quoting = re.compile(rb"[\x00-\x20\x7f(){]").search
+
+
 class _quoted(bytes):
     """
     This class holds a quoted bytes value which provides access to the
@@ -1926,6 +2003,9 @@ class _quoted(bytes):
         """Maybe quote a bytes value.
 
         If the input requires no quoting it is returned unchanged.
+        Quoting is required for an empty value and for one containing
+        a space, a control character, "(", ")", "{", '"' or "\\".
+        ("*" and "%" are left alone as "*" is used in sequence sets.)
 
         If quoting is required a *_quoted* instance is returned. This
         holds the quoted version of the input while also providing
@@ -1933,7 +2013,7 @@ class _quoted(bytes):
         """
         quoted = original.replace(b"\\", b"\\\\")
         quoted = quoted.replace(b'"', b'\\"')
-        if quoted != original or b" " in quoted or not quoted:
+        if quoted != original or not quoted or _needs_quoting(quoted):
             out = cls(b'"' + quoted + b'"')
             out.original = original
             return out
@@ -1963,6 +2043,30 @@ def _normalise_text_list(items):
     if isinstance(items, (str, bytes)):
         items = (items,)
     return (to_unicode(c) for c in items)
+
+
+def _without_unsolicited(response, messages):
+    """Drop unsolicited FETCH responses for messages outside *messages*."""
+    message_ids = list(response)
+    if not message_ids:
+        return {}
+    # Every response is for an existing message, and the server must include
+    # the message that * refers to, so * is the highest ID in the response.
+    sequence_set = SequenceSet(messages, highest_id=max(message_ids))
+    return {
+        message_id: response[message_id]
+        for message_id in message_ids
+        if message_id in sequence_set
+    }
+
+
+def _reusable_message_ids(messages):
+    """Turn a one-shot iterable of message ids into a list, so it can be read
+    both to build a command and to filter the responses.
+    """
+    if isinstance(messages, (str, bytes, int)):
+        return messages
+    return list(messages)
 
 
 def join_message_ids(messages):
@@ -2099,7 +2203,8 @@ def debug_trunc(v, maxlen):
 
 
 def utf7_decode_sequence(seq):
-    return [decode_utf7(s) for s in seq]
+    # The parser returns an unquoted string of digits as an int.
+    return [str(s) if isinstance(s, int) else decode_utf7(s) for s in seq]
 
 
 def _parse_quota(quota_rep):

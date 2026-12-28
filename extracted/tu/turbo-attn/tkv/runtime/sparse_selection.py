@@ -61,6 +61,40 @@ def sparse_topk_ids(
             return torch.full((rows, k), -1, dtype=torch.int64, device=scores.device)
         return out.fill_(-1)
     if scores.is_cuda:
+        from tkv.libtkv import get_qsa_mod, load_capi
+
+        capi, qmod = load_capi(), get_qsa_mod()
+        if capi is not None and qmod is not None:
+            sc = scores.contiguous() if scores.stride(1) != 1 else scores
+            vv = (
+                valid.contiguous()
+                if (valid is not None and valid.stride(1) != 1 and width > 1)
+                else valid
+            )
+            lv = live.contiguous() if live is not None else None
+            o = (
+                out
+                if out is not None
+                else torch.empty((rows, k), dtype=torch.int64, device=scores.device)
+            )
+            capi.qsa_sparse_topk_ids(
+                qmod,
+                sc,
+                vv,
+                lv,
+                o,
+                rows,
+                width,
+                sc.stride(0),
+                vv.stride(0) if vv is not None else 0,
+                o.stride(0),
+                int(k),
+                int(base),
+                1 if order == "index" else 0,
+                1 if (lv is not None and lv.dtype == torch.int64) else 0,
+                torch.cuda.current_stream(sc.device).cuda_stream,
+            )
+            return o
         from tkv.kernels.cuda_sparse_topk import tq_sparse_topk_ids
 
         return tq_sparse_topk_ids(

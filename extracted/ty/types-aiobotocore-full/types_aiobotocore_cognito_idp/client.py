@@ -32,6 +32,8 @@ from botocore.exceptions import ClientError as BotocoreClientError
 from .paginator import (
     AdminListGroupsForUserPaginator,
     AdminListUserAuthEventsPaginator,
+    ListCIMDPoliciesPaginator,
+    ListClientMetadataURLsPaginator,
     ListGroupsPaginator,
     ListIdentityProvidersPaginator,
     ListResourceServersPaginator,
@@ -70,10 +72,13 @@ from .type_defs import (
     AdminListGroupsForUserResponseTypeDef,
     AdminListUserAuthEventsRequestTypeDef,
     AdminListUserAuthEventsResponseTypeDef,
+    AdminListUserSessionsRequestTypeDef,
+    AdminListUserSessionsResponseTypeDef,
     AdminRemoveUserFromGroupRequestTypeDef,
     AdminResetUserPasswordRequestTypeDef,
     AdminRespondToAuthChallengeRequestTypeDef,
     AdminRespondToAuthChallengeResponseTypeDef,
+    AdminRevokeUserSessionRequestTypeDef,
     AdminSetUserMFAPreferenceRequestTypeDef,
     AdminSetUserPasswordRequestTypeDef,
     AdminSetUserSettingsRequestTypeDef,
@@ -83,6 +88,8 @@ from .type_defs import (
     AdminUserGlobalSignOutRequestTypeDef,
     AssociateSoftwareTokenRequestTypeDef,
     AssociateSoftwareTokenResponseTypeDef,
+    CancelPointInTimeRecoveryRequestTypeDef,
+    CancelPointInTimeRecoveryResponseTypeDef,
     ChangePasswordRequestTypeDef,
     CompleteWebAuthnRegistrationRequestTypeDef,
     ConfirmDeviceRequestTypeDef,
@@ -90,6 +97,8 @@ from .type_defs import (
     ConfirmForgotPasswordRequestTypeDef,
     ConfirmSignUpRequestTypeDef,
     ConfirmSignUpResponseTypeDef,
+    CreateCIMDPolicyRequestTypeDef,
+    CreateCIMDPolicyResponseTypeDef,
     CreateGroupRequestTypeDef,
     CreateGroupResponseTypeDef,
     CreateIdentityProviderRequestTypeDef,
@@ -110,6 +119,7 @@ from .type_defs import (
     CreateUserPoolReplicaResponseTypeDef,
     CreateUserPoolRequestTypeDef,
     CreateUserPoolResponseTypeDef,
+    DeleteCIMDPolicyRequestTypeDef,
     DeleteGroupRequestTypeDef,
     DeleteIdentityProviderRequestTypeDef,
     DeleteManagedLoginBrandingRequestTypeDef,
@@ -124,12 +134,16 @@ from .type_defs import (
     DeleteUserPoolRequestTypeDef,
     DeleteUserRequestTypeDef,
     DeleteWebAuthnCredentialRequestTypeDef,
+    DescribeCIMDPolicyRequestTypeDef,
+    DescribeCIMDPolicyResponseTypeDef,
     DescribeIdentityProviderRequestTypeDef,
     DescribeIdentityProviderResponseTypeDef,
     DescribeManagedLoginBrandingByClientRequestTypeDef,
     DescribeManagedLoginBrandingByClientResponseTypeDef,
     DescribeManagedLoginBrandingRequestTypeDef,
     DescribeManagedLoginBrandingResponseTypeDef,
+    DescribePointInTimeRecoveryRequestTypeDef,
+    DescribePointInTimeRecoveryResponseTypeDef,
     DescribeResourceServerRequestTypeDef,
     DescribeResourceServerResponseTypeDef,
     DescribeRiskConfigurationRequestTypeDef,
@@ -154,6 +168,8 @@ from .type_defs import (
     GetClientTokenResponseTypeDef,
     GetCSVHeaderRequestTypeDef,
     GetCSVHeaderResponseTypeDef,
+    GetDerivedTokenRequestTypeDef,
+    GetDerivedTokenResponseTypeDef,
     GetDeviceRequestTypeDef,
     GetDeviceResponseTypeDef,
     GetGroupRequestTypeDef,
@@ -174,19 +190,31 @@ from .type_defs import (
     GetUserAttributeVerificationCodeResponseTypeDef,
     GetUserAuthFactorsRequestTypeDef,
     GetUserAuthFactorsResponseTypeDef,
+    GetUserPoolClientSessionConfigurationRequestTypeDef,
+    GetUserPoolClientSessionConfigurationResponseTypeDef,
     GetUserPoolMfaConfigRequestTypeDef,
     GetUserPoolMfaConfigResponseTypeDef,
+    GetUserPoolSessionConfigurationRequestTypeDef,
+    GetUserPoolSessionConfigurationResponseTypeDef,
     GetUserRequestTypeDef,
     GetUserResponseTypeDef,
     GlobalSignOutRequestTypeDef,
     InitiateAuthRequestTypeDef,
     InitiateAuthResponseTypeDef,
+    InitiatePointInTimeRecoveryRequestTypeDef,
+    InitiatePointInTimeRecoveryResponseTypeDef,
+    ListCIMDPoliciesRequestTypeDef,
+    ListCIMDPoliciesResponseTypeDef,
+    ListClientMetadataURLsRequestTypeDef,
+    ListClientMetadataURLsResponseTypeDef,
     ListDevicesRequestTypeDef,
     ListDevicesResponseTypeDef,
     ListGroupsRequestTypeDef,
     ListGroupsResponseTypeDef,
     ListIdentityProvidersRequestTypeDef,
     ListIdentityProvidersResponseTypeDef,
+    ListPointInTimeRecoveriesRequestTypeDef,
+    ListPointInTimeRecoveriesResponseTypeDef,
     ListResourceServersRequestTypeDef,
     ListResourceServersResponseTypeDef,
     ListTagsForResourceRequestTypeDef,
@@ -203,6 +231,8 @@ from .type_defs import (
     ListUserPoolReplicasResponseTypeDef,
     ListUserPoolsRequestTypeDef,
     ListUserPoolsResponseTypeDef,
+    ListUserSessionsRequestTypeDef,
+    ListUserSessionsResponseTypeDef,
     ListUsersInGroupRequestTypeDef,
     ListUsersInGroupResponseTypeDef,
     ListUsersRequestTypeDef,
@@ -214,6 +244,7 @@ from .type_defs import (
     RespondToAuthChallengeRequestTypeDef,
     RespondToAuthChallengeResponseTypeDef,
     RevokeTokenRequestTypeDef,
+    RevokeUserSessionRequestTypeDef,
     SetLogDeliveryConfigurationRequestTypeDef,
     SetLogDeliveryConfigurationResponseTypeDef,
     SetRiskConfigurationRequestTypeDef,
@@ -221,11 +252,17 @@ from .type_defs import (
     SetUICustomizationRequestTypeDef,
     SetUICustomizationResponseTypeDef,
     SetUserMFAPreferenceRequestTypeDef,
+    SetUserPoolClientSessionConfigurationRequestTypeDef,
+    SetUserPoolClientSessionConfigurationResponseTypeDef,
     SetUserPoolMfaConfigRequestTypeDef,
     SetUserPoolMfaConfigResponseTypeDef,
+    SetUserPoolSessionConfigurationRequestTypeDef,
+    SetUserPoolSessionConfigurationResponseTypeDef,
     SetUserSettingsRequestTypeDef,
     SignUpRequestTypeDef,
     SignUpResponseTypeDef,
+    StartPointInTimeRecoveryRequestTypeDef,
+    StartPointInTimeRecoveryResponseTypeDef,
     StartUserImportJobRequestTypeDef,
     StartUserImportJobResponseTypeDef,
     StartWebAuthnRegistrationRequestTypeDef,
@@ -235,6 +272,9 @@ from .type_defs import (
     TagResourceRequestTypeDef,
     UntagResourceRequestTypeDef,
     UpdateAuthEventFeedbackRequestTypeDef,
+    UpdateCIMDPolicyRequestTypeDef,
+    UpdateCIMDPolicyResponseTypeDef,
+    UpdateClientMetadataURLStateRequestTypeDef,
     UpdateDeviceStatusRequestTypeDef,
     UpdateGroupRequestTypeDef,
     UpdateGroupResponseTypeDef,
@@ -274,6 +314,7 @@ __all__ = ("CognitoIdentityProviderClient",)
 class Exceptions(BaseClientExceptions):
     AccessDeniedException: type[BotocoreClientError]
     AliasExistsException: type[BotocoreClientError]
+    CachedCIMDURLDoesNotExistException: type[BotocoreClientError]
     ClientError: type[BotocoreClientError]
     CodeDeliveryFailureException: type[BotocoreClientError]
     CodeMismatchException: type[BotocoreClientError]
@@ -576,6 +617,16 @@ class CognitoIdentityProviderClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_cognito_idp/client/#admin_list_user_auth_events)
         """
 
+    async def admin_list_user_sessions(
+        self, **kwargs: Unpack[AdminListUserSessionsRequestTypeDef]
+    ) -> AdminListUserSessionsResponseTypeDef:
+        """
+        Lists the active sessions for a specified user as an administrator.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cognito-idp/client/admin_list_user_sessions.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_cognito_idp/client/#admin_list_user_sessions)
+        """
+
     async def admin_remove_user_from_group(
         self, **kwargs: Unpack[AdminRemoveUserFromGroupRequestTypeDef]
     ) -> EmptyResponseMetadataTypeDef:
@@ -606,6 +657,16 @@ class CognitoIdentityProviderClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cognito-idp/client/admin_respond_to_auth_challenge.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_cognito_idp/client/#admin_respond_to_auth_challenge)
+        """
+
+    async def admin_revoke_user_session(
+        self, **kwargs: Unpack[AdminRevokeUserSessionRequestTypeDef]
+    ) -> dict[str, Any]:
+        """
+        Revokes a specific user session as an administrator.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cognito-idp/client/admin_revoke_user_session.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_cognito_idp/client/#admin_revoke_user_session)
         """
 
     async def admin_set_user_mfa_preference(
@@ -695,6 +756,17 @@ class CognitoIdentityProviderClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_cognito_idp/client/#associate_software_token)
         """
 
+    async def cancel_point_in_time_recovery(
+        self, **kwargs: Unpack[CancelPointInTimeRecoveryRequestTypeDef]
+    ) -> CancelPointInTimeRecoveryResponseTypeDef:
+        """
+        Cancels a point-in-time recovery of a user pool before Amazon Cognito applies
+        any changes.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cognito-idp/client/cancel_point_in_time_recovery.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_cognito_idp/client/#cancel_point_in_time_recovery)
+        """
+
     async def change_password(
         self, **kwargs: Unpack[ChangePasswordRequestTypeDef]
     ) -> dict[str, Any]:
@@ -745,6 +817,16 @@ class CognitoIdentityProviderClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cognito-idp/client/confirm_sign_up.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_cognito_idp/client/#confirm_sign_up)
+        """
+
+    async def create_cimd_policy(
+        self, **kwargs: Unpack[CreateCIMDPolicyRequestTypeDef]
+    ) -> CreateCIMDPolicyResponseTypeDef:
+        """
+        Creates a Client ID Metadata Document (CIMD) policy for an app client.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cognito-idp/client/create_cimd_policy.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_cognito_idp/client/#create_cimd_policy)
         """
 
     async def create_group(
@@ -849,6 +931,16 @@ class CognitoIdentityProviderClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cognito-idp/client/create_user_pool_replica.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_cognito_idp/client/#create_user_pool_replica)
+        """
+
+    async def delete_cimd_policy(
+        self, **kwargs: Unpack[DeleteCIMDPolicyRequestTypeDef]
+    ) -> dict[str, Any]:
+        """
+        Deletes a Client ID Metadata Document (CIMD) policy.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cognito-idp/client/delete_cimd_policy.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_cognito_idp/client/#delete_cimd_policy)
         """
 
     async def delete_group(
@@ -982,6 +1074,16 @@ class CognitoIdentityProviderClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_cognito_idp/client/#delete_web_authn_credential)
         """
 
+    async def describe_cimd_policy(
+        self, **kwargs: Unpack[DescribeCIMDPolicyRequestTypeDef]
+    ) -> DescribeCIMDPolicyResponseTypeDef:
+        """
+        Returns the configuration of a Client ID Metadata Document (CIMD) policy.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cognito-idp/client/describe_cimd_policy.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_cognito_idp/client/#describe_cimd_policy)
+        """
+
     async def describe_identity_provider(
         self, **kwargs: Unpack[DescribeIdentityProviderRequestTypeDef]
     ) -> DescribeIdentityProviderResponseTypeDef:
@@ -1013,6 +1115,17 @@ class CognitoIdentityProviderClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cognito-idp/client/describe_managed_login_branding_by_client.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_cognito_idp/client/#describe_managed_login_branding_by_client)
+        """
+
+    async def describe_point_in_time_recovery(
+        self, **kwargs: Unpack[DescribePointInTimeRecoveryRequestTypeDef]
+    ) -> DescribePointInTimeRecoveryResponseTypeDef:
+        """
+        Returns details about a point-in-time recovery of a user pool, including its
+        status and the point in time that it restores the user pool to.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cognito-idp/client/describe_point_in_time_recovery.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_cognito_idp/client/#describe_point_in_time_recovery)
         """
 
     async def describe_resource_server(
@@ -1140,6 +1253,18 @@ class CognitoIdentityProviderClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_cognito_idp/client/#get_client_token)
         """
 
+    async def get_derived_token(
+        self, **kwargs: Unpack[GetDerivedTokenRequestTypeDef]
+    ) -> GetDerivedTokenResponseTypeDef:
+        """
+        Exchanges an existing token for a new token that is scoped and audience-bound
+        for a specific downstream service, following the OAuth 2.0 Token Exchange grant
+        type.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cognito-idp/client/get_derived_token.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_cognito_idp/client/#get_derived_token)
+        """
+
     async def get_device(
         self, **kwargs: Unpack[GetDeviceRequestTypeDef]
     ) -> GetDeviceResponseTypeDef:
@@ -1252,6 +1377,16 @@ class CognitoIdentityProviderClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_cognito_idp/client/#get_user_auth_factors)
         """
 
+    async def get_user_pool_client_session_configuration(
+        self, **kwargs: Unpack[GetUserPoolClientSessionConfigurationRequestTypeDef]
+    ) -> GetUserPoolClientSessionConfigurationResponseTypeDef:
+        """
+        Retrieves the session configuration for a user pool app client.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cognito-idp/client/get_user_pool_client_session_configuration.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_cognito_idp/client/#get_user_pool_client_session_configuration)
+        """
+
     async def get_user_pool_mfa_config(
         self, **kwargs: Unpack[GetUserPoolMfaConfigRequestTypeDef]
     ) -> GetUserPoolMfaConfigResponseTypeDef:
@@ -1261,6 +1396,18 @@ class CognitoIdentityProviderClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cognito-idp/client/get_user_pool_mfa_config.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_cognito_idp/client/#get_user_pool_mfa_config)
+        """
+
+    async def get_user_pool_session_configuration(
+        self, **kwargs: Unpack[GetUserPoolSessionConfigurationRequestTypeDef]
+    ) -> GetUserPoolSessionConfigurationResponseTypeDef:
+        """
+        Retrieves the session tracking configuration for a user pool, including whether
+        session tracking is enabled and the pool-wide maximum number of active token
+        sessions for each user.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cognito-idp/client/get_user_pool_session_configuration.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_cognito_idp/client/#get_user_pool_session_configuration)
         """
 
     async def global_sign_out(
@@ -1283,6 +1430,38 @@ class CognitoIdentityProviderClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cognito-idp/client/initiate_auth.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_cognito_idp/client/#initiate_auth)
+        """
+
+    async def initiate_point_in_time_recovery(
+        self, **kwargs: Unpack[InitiatePointInTimeRecoveryRequestTypeDef]
+    ) -> InitiatePointInTimeRecoveryResponseTypeDef:
+        """
+        Initiates a point-in-time recovery of a user pool to a time in the past that
+        you specify.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cognito-idp/client/initiate_point_in_time_recovery.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_cognito_idp/client/#initiate_point_in_time_recovery)
+        """
+
+    async def list_cimd_policies(
+        self, **kwargs: Unpack[ListCIMDPoliciesRequestTypeDef]
+    ) -> ListCIMDPoliciesResponseTypeDef:
+        """
+        Lists the Client ID Metadata Document (CIMD) policies in a user pool.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cognito-idp/client/list_cimd_policies.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_cognito_idp/client/#list_cimd_policies)
+        """
+
+    async def list_client_metadata_urls(
+        self, **kwargs: Unpack[ListClientMetadataURLsRequestTypeDef]
+    ) -> ListClientMetadataURLsResponseTypeDef:
+        """
+        Lists the client ID metadata document URLs that Amazon Cognito has received for
+        a Client ID Metadata Document (CIMD) policy, with the cache state of each URL.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cognito-idp/client/list_client_metadata_urls.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_cognito_idp/client/#list_client_metadata_urls)
         """
 
     async def list_devices(
@@ -1315,6 +1494,17 @@ class CognitoIdentityProviderClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cognito-idp/client/list_identity_providers.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_cognito_idp/client/#list_identity_providers)
+        """
+
+    async def list_point_in_time_recoveries(
+        self, **kwargs: Unpack[ListPointInTimeRecoveriesRequestTypeDef]
+    ) -> ListPointInTimeRecoveriesResponseTypeDef:
+        """
+        Lists the point-in-time recoveries of a user pool, including the active
+        recovery and past recoveries.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cognito-idp/client/list_point_in_time_recoveries.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_cognito_idp/client/#list_point_in_time_recoveries)
         """
 
     async def list_resource_servers(
@@ -1398,6 +1588,16 @@ class CognitoIdentityProviderClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_cognito_idp/client/#list_user_pools)
         """
 
+    async def list_user_sessions(
+        self, **kwargs: Unpack[ListUserSessionsRequestTypeDef]
+    ) -> ListUserSessionsResponseTypeDef:
+        """
+        Lists the active sessions for the currently signed-in user.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cognito-idp/client/list_user_sessions.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_cognito_idp/client/#list_user_sessions)
+        """
+
     async def list_users(
         self, **kwargs: Unpack[ListUsersRequestTypeDef]
     ) -> ListUsersResponseTypeDef:
@@ -1462,6 +1662,16 @@ class CognitoIdentityProviderClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_cognito_idp/client/#revoke_token)
         """
 
+    async def revoke_user_session(
+        self, **kwargs: Unpack[RevokeUserSessionRequestTypeDef]
+    ) -> dict[str, Any]:
+        """
+        Revokes a specific session for the currently signed-in user.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cognito-idp/client/revoke_user_session.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_cognito_idp/client/#revoke_user_session)
+        """
+
     async def set_log_delivery_configuration(
         self, **kwargs: Unpack[SetLogDeliveryConfigurationRequestTypeDef]
     ) -> SetLogDeliveryConfigurationResponseTypeDef:
@@ -1504,6 +1714,16 @@ class CognitoIdentityProviderClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_cognito_idp/client/#set_user_mfa_preference)
         """
 
+    async def set_user_pool_client_session_configuration(
+        self, **kwargs: Unpack[SetUserPoolClientSessionConfigurationRequestTypeDef]
+    ) -> SetUserPoolClientSessionConfigurationResponseTypeDef:
+        """
+        Sets the session configuration for a user pool app client.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cognito-idp/client/set_user_pool_client_session_configuration.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_cognito_idp/client/#set_user_pool_client_session_configuration)
+        """
+
     async def set_user_pool_mfa_config(
         self, **kwargs: Unpack[SetUserPoolMfaConfigRequestTypeDef]
     ) -> SetUserPoolMfaConfigResponseTypeDef:
@@ -1512,6 +1732,17 @@ class CognitoIdentityProviderClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cognito-idp/client/set_user_pool_mfa_config.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_cognito_idp/client/#set_user_pool_mfa_config)
+        """
+
+    async def set_user_pool_session_configuration(
+        self, **kwargs: Unpack[SetUserPoolSessionConfigurationRequestTypeDef]
+    ) -> SetUserPoolSessionConfigurationResponseTypeDef:
+        """
+        Enables or disables session tracking for a user pool, and sets the pool-wide
+        maximum number of active token sessions that each user can have.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cognito-idp/client/set_user_pool_session_configuration.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_cognito_idp/client/#set_user_pool_session_configuration)
         """
 
     async def set_user_settings(
@@ -1532,6 +1763,16 @@ class CognitoIdentityProviderClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cognito-idp/client/sign_up.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_cognito_idp/client/#sign_up)
+        """
+
+    async def start_point_in_time_recovery(
+        self, **kwargs: Unpack[StartPointInTimeRecoveryRequestTypeDef]
+    ) -> StartPointInTimeRecoveryResponseTypeDef:
+        """
+        Applies a point-in-time recovery to a user pool.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cognito-idp/client/start_point_in_time_recovery.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_cognito_idp/client/#start_point_in_time_recovery)
         """
 
     async def start_user_import_job(
@@ -1592,6 +1833,27 @@ class CognitoIdentityProviderClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cognito-idp/client/update_auth_event_feedback.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_cognito_idp/client/#update_auth_event_feedback)
+        """
+
+    async def update_cimd_policy(
+        self, **kwargs: Unpack[UpdateCIMDPolicyRequestTypeDef]
+    ) -> UpdateCIMDPolicyResponseTypeDef:
+        """
+        Updates the configuration of a Client ID Metadata Document (CIMD) policy.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cognito-idp/client/update_cimd_policy.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_cognito_idp/client/#update_cimd_policy)
+        """
+
+    async def update_client_metadata_url_state(
+        self, **kwargs: Unpack[UpdateClientMetadataURLStateRequestTypeDef]
+    ) -> dict[str, Any]:
+        """
+        Changes the cache state of a client metadata document URL for a client ID
+        metadata document (CIMD) policy.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cognito-idp/client/update_client_metadata_url_state.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_cognito_idp/client/#update_client_metadata_url_state)
         """
 
     async def update_device_status(
@@ -1757,6 +2019,28 @@ class CognitoIdentityProviderClient(AioBaseClient):
     def get_paginator(  # type: ignore[override]
         self, operation_name: Literal["admin_list_user_auth_events"]
     ) -> AdminListUserAuthEventsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cognito-idp/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_cognito_idp/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_cimd_policies"]
+    ) -> ListCIMDPoliciesPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cognito-idp/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_cognito_idp/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_client_metadata_urls"]
+    ) -> ListClientMetadataURLsPaginator:
         """
         Create a paginator for an operation.
 

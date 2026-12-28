@@ -36,7 +36,11 @@ the testing and expansion functions being the same), and Z(R_0, T), which the
 same fill does compute, measures what the transpose costs on every solve
 (`stats["transpose_spread"]`). That is the one place this route reads Z
 through an identity the dense fill does not use; the harmonic route already
-reads Z(R_s, R_t) through the rotation in the same way.
+reads Z(R_s, R_t) through the rotation in the same way. bs2's bend
+correction (`bend_exact_kernel`) is reciprocal by construction
+(momwire#2503, `_bend_exact_kernel_bs2`), so it needs nothing here; a fill
+term that is not would show in `transpose_spread`, which the route tests
+hold at rounding with it on.
 
 That identity holds only pair by pair. The fill regularises each OBSERVER
 row with its own wire's conductor radius, and a jacket enters per observer
@@ -509,10 +513,10 @@ def factor(Zc, row_of, sectors, tdofs, stats, solver=None):
     # distance from the transpose is the price of that identity.
     direct = Zc[np.ix_(r0, tdofs)]
     scale = max(float(np.max(np.abs(direct))) if direct.size else 0.0, 1e-300)
-    stats["transpose_spread"] = (
-        float(np.max(np.abs(direct - Ztr[0].T))) / scale if direct.size else 0.0
-    )
     Zrt = np.transpose(Ztr, (0, 2, 1))
+    stats["transpose_spread"] = (
+        float(np.max(np.abs(direct - Zrt[0]))) / scale if direct.size else 0.0
+    )
     # Z_hat(R, T)_h = (1/sqrt N) sum_t exp(-2 pi j h t / N) Z(R_t, T)
     zrt_hat = np.fft.fft(Zrt, axis=0) / sq
     # W_h = (1/sqrt N) sum_t exp(+2 pi j h t / N) Z(T, R_t)

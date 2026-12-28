@@ -24,7 +24,7 @@ class BrandStoreEditions(Client):
     the 1-based range the other families use.
     """
 
-    @sp_endpoint('/adsApi/v1/brandStoreEditions', method='GET')
+    @sp_endpoint('/adsApi/v1/brandStoreEditions', method='GET', headers=['Amazon-Advertising-API-Scope'])
     def list_brand_store_editions(self, brandStoreId, **kwargs) -> ApiResponse:
         r"""
         list_brand_store_editions(brandStoreId, **kwargs) -> ApiResponse
@@ -44,6 +44,10 @@ class BrandStoreEditions(Client):
             ``storeId`` and ``storeEditionSchedule``.
 
             The ``editionId`` is what BrandStoreEditionPublishVersions filters on.
+
+        Headers
+            | **Amazon-Ads-ClientId** (string) : [required] The identifier of a client associated with a 'Login with Amazon' account.
+            | **Amazon-Advertising-API-Scope** (string) : [required] The identifier of a profile associated with the advertiser account. Use GET method on Profiles resource to list profiles associated with the access token passed in the HTTP Authorization header and choose profile id profileId from the response to pass it as input.
         """
         path = kwargs.pop('path')
         # method must stay in params: _request reads it with params.pop('method')

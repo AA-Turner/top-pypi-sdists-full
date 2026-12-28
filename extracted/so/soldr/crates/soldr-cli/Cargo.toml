@@ -35,6 +35,7 @@ soldr-daemon = { path = "../soldr-daemon" }
 soldr-core = { path = "../soldr-core" }
 soldr-fetch = { path = "../soldr-fetch" }
 soldr-platform = { path = "../soldr-platform" }
+soldr-ui = { path = "../soldr-ui", optional = true }
 clap = { workspace = true }
 prost = { workspace = true }
 rayon = { workspace = true }
@@ -61,12 +62,19 @@ toml_edit = { workspace = true }
 zccache = { workspace = true, features = ["formatter", "mimalloc-allocator"] }
 
 [dev-dependencies]
-soldr-platform = { path = "../soldr-platform" }
-serde_json = { workspace = true }
-# `start_paused = true` for cook_watchdog's non-real-time async tests.
-kernal-api = { workspace = true, features = ["rt-test-util"] }
+# soldr#5472: enable `tokio/test-util` directly for `start_paused = true` tests
+# instead of toggling `kernal-api/rt-test-util`, which splits `kernal-api`'s
+# Cargo feature hash between binary and test builds.
+tokio = { version = "=1.53.3", default-features = false, features = ["test-util"] }
+
+[package.metadata.cargo-machete]
+# Tests access Tokio through `kernal_api::rt::tokio`; this dev-dep exists solely
+# to activate `tokio/test-util` without mutating `kernal-api`'s feature set.
+ignored = ["tokio"]
 
 [features]
+default = ["ui"]
+ui = ["dep:soldr-ui"]
 # Opt-in tokio-console support for the soldr daemon and embedded zccache
 # service. Requires a `--cfg tokio_unstable` build to produce useful Tokio
 # task instrumentation.
@@ -75,12 +83,10 @@ tokio-console = ["soldr-daemon/tokio-console"]
 [lints]
 workspace = true
 
-# Thin library entry that re-exports the modules consumed by integration
-# tests under `tests/`. Production code goes through the `[[bin]]` target
-# below; lib.rs only exists so `tests/toolchain_env/save_roundtrip.rs` & co. can keep
-# `use soldr_cli::cache_lib::save::*`-style imports after the four-crate
-# collapse landed.
+# Library crate owning CLI modules and re-exporting the extracted internal
+# crates; `src/main.rs` delegates straight into `soldr_cli::run()`.
 [lib]
+doctest = false
 name = "soldr_cli"
 path = "src/lib.rs"
 

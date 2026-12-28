@@ -19,7 +19,11 @@ from .epitope_io import (
     normalize_hla_allele, read_lens_report, read_pvacseq_report, save_predictions,
 )
 from .external_report import ExternalRecord
-from .epitope_dataset import EpitopeDataset, read_epitope_report
+from .epitope_dataset import (
+    EpitopeDataset,
+    filter_epitopes_to_representatives,
+    read_epitope_report,
+)
 from .file_digest import file_sha256
 from .input_scope import (
     InputProvenance, SHARED_FIELDS, SPECIES_FIELDS, combine_scopes, normalize_alleles, provenance_columns,
@@ -346,11 +350,9 @@ def external_input_specs(args):
                 fusion_opts['min_supporting_reads'] = int(args.min_fusion_reads)
             if getattr(args, 'fusion_padding', None) is not None:
                 fusion_opts['padding_around_junction'] = int(args.fusion_padding)
-            stem = Path(path).stem
             patient_id = getattr(args, 'output_patient_id', None) or 'patient'
             declarations = dict(
                 patient_id=patient_id,
-                sample_id=stem,
                 **({'fusions': fusion_opts} if fusion_opts else {}),
             )
         specs.append((fmt, path, with_species_declarations(declarations, species_scope, path)))
@@ -509,7 +511,12 @@ def _predict_selected_occurrences(epitopes, models, alleles, *, use_flanks=True)
         if dependent and (not alleles or configured != alleles):
             raise ValueError("Predictor allele coverage must match the explicit patient genotype")
         predicted = predict_peptide_occurrences(requests, model, use_flanks=use_flanks)
-        for row in predicted.to_dict('records'):
+        pred_cols = list(predicted.columns)
+        pred_records = [
+            dict(zip(pred_cols, vals))
+            for vals in zip(*(predicted[col].tolist() for col in pred_cols))
+        ]
+        for row in pred_records:
             request_index = int(row['prediction_id'])
             index, comparator = owners[request_index]
             values = {key: value for key, value in row.items() if key in prediction_fields}
@@ -525,14 +532,16 @@ def _predict_selected_occurrences(epitopes, models, alleles, *, use_flanks=True)
                 # canonical table value without fabricating a native unit.
                 values['value'] = None
             leaves[(index, comparator)].append(Prediction.from_dict(values))
-        primary = predicted.loc[[owners[int(identity)][1] is None for identity in predicted.prediction_id]].copy()
+        primary_mask = [owners[int(identity)][1] is None for identity in predicted.prediction_id]
+        primary = predicted.loc[primary_mask].copy()
         def match_key(row):
             return (owners[int(row['prediction_id'])][0], row['kind'], row['prediction_method_name'],
                     row.get('predictor_version'), prediction_mhc_scope(row['allele'],
                         dependence=row['prediction_mhc_dependence'], allele_set=row['allele_set']))
-        wildtypes = {match_key(row): row for row in predicted.to_dict('records')
+        wildtypes = {match_key(row): row for row in pred_records
                      if owners[int(row['prediction_id'])][1] == 'wt'}
-        matches = [wildtypes.get(match_key(row), {}) for row in primary.to_dict('records')]
+        primary_records = [row for row, keep in zip(pred_records, primary_mask) if keep]
+        matches = [wildtypes.get(match_key(row), {}) for row in primary_records]
         for field in ('value', 'score', 'affinity', 'percentile_rank', 'prediction_method_name',
                       'predictor_version', 'allele', 'allele_set', 'measurement_context'):
             if wildtypes:
@@ -562,13 +571,20 @@ def _predict_selected_occurrences(epitopes, models, alleles, *, use_flanks=True)
 def _fresh_report_frame(report, epitopes):
     """Display fresh values separately from each unchanged original row."""
     originals = defaultdict(dict)
-    for row in report.report_df.to_dict('records'):
+    report_cols = list(report.report_df.columns)
+    for values in zip(*(report.report_df[col].tolist() for col in report_cols)):
+        row = dict(zip(report_cols, values))
         originals[row['Prediction identity']][row['Allele']] = row
     rows = []
     for epitope in epitopes:
         original_by_allele = originals[epitope.prediction_id]
         metadata = next(iter(original_by_allele.values()))
-        for allele in epitope.patient_alleles:
+        iter_alleles = (
+            epitope.patient_alleles
+            if epitope.patient_alleles
+            else (('',) if epitope.predictions_flat() else ())
+        )
+        for allele in iter_alleles:
             row = {key: metadata[key] for key in (
                 'Prediction identity', 'Peptide offset', 'Source sequence name',
                 'Input source', 'Input file', 'Input format', 'Gene name',
@@ -1242,7 +1258,15 @@ def prepare_reports(inputs, epitope_config=None, *, mode='input', models=(),
                 catalogs[identity] = records
     if catalogs:
         dataset.selection['antigen_inputs'] = catalogs
-    source_evidence = {}
+    def _merge_evidence_entry(target: dict, incoming: dict, identity: str) -> None:
+        for ev_key, ev_val in incoming.items():
+            if ev_key in target and target[ev_key] != ev_val:
+                raise ValueError(
+                    f'Conflicting retained source evidence key {ev_key!r} for {identity}'
+                )
+            target[ev_key] = ev_val
+
+    source_evidence: dict[str, dict] = {}
     for report in updated:
         if report.dataset is None:
             continue
@@ -1254,11 +1278,9 @@ def prepare_reports(inputs, epitope_config=None, *, mode='input', models=(),
         if evidence:
             provenance = report.dataset.provenance
             identity = provenance[0].input_id if len(provenance) == 1 else report.input_provenance.input_id
-            retained[identity] = evidence
+            _merge_evidence_entry(retained.setdefault(identity, {}), evidence, identity)
         for identity, evidence in retained.items():
-            if identity in source_evidence and source_evidence[identity] != evidence:
-                raise ValueError('Conflicting retained source evidence for ' + identity)
-            source_evidence[identity] = evidence
+            _merge_evidence_entry(source_evidence.setdefault(identity, {}), evidence, identity)
     for identity, captured in hitlist_captures.items():
         retained = source_evidence.setdefault(identity, {})
         retained['hitlist_local_queries'] = [
@@ -1570,12 +1592,11 @@ def load_unified_run(args, epitope_config, options, genome, *, state=None, direc
             for key in ('duplicates', 'representatives'):
                 if key in dataset.selection:
                     report.dataset.selection[key] = dataset.selection[key]
-        ranking_candidates = epitopes_for_ranking(report.epitopes, epitope_config)
-        if selected is not None:
-            ranking_candidates = [replace(e, per_allele_scores={
-                a: score for a, score in e.per_allele_scores.items()
-                if e.prediction_group_source not in generalized_ids or (e.prediction_group_source, a) in selected})
-                for e in ranking_candidates]
+        ranking_candidates = filter_epitopes_to_representatives(
+            epitopes_for_ranking(report.epitopes, epitope_config),
+            selected,
+            generalized_ids,
+        )
         outcomes.append(ranker(report, ranking_candidates,
                                genome=genome, options=options))
     # A discovery in two tables is not two variants or twice the RNA support.

@@ -15,9 +15,10 @@ import warnings
 from collections import namedtuple
 from itertools import islice, zip_longest
 from math import ceil
+from numbers import Integral
 from os.path import getmtime
 from tempfile import TemporaryFile
-from threading import Lock
+from threading import RLock
 
 try:
     from importlib.metadata import version
@@ -33,6 +34,7 @@ except ImportError:
 
 __version__ = version("pyfaidx")
 
+_NON_ACGT = bytes(i for i in range(128) if i not in b'ACGT')
 dna_bases = re.compile(r'([ACTGNactgnYRWSKMDVHBXyrwskmdvhbx]+)')
 
 class KeyFunctionError(ValueError):
@@ -179,7 +181,8 @@ class Sequence(object):
                     end = self_start + slice_stop + correction_factor
             return self.__class__(self.name, self.seq[n], start, end,
                                   self.comp)
-        elif isinstance(n, int):
+        elif isinstance(n, Integral):
+            n = int(n)
             if n < 0:
                 n = len(self) + n
             if not 0 <= n < len(self):
@@ -285,6 +288,8 @@ class Sequence(object):
         >>> x.orientation
         -1
         """
+        if self.start is None or self.end is None:
+            return None
         if self.start < self.end and not self.comp:
             return 1
         elif self.start > self.end and self.comp:
@@ -314,24 +319,23 @@ class Sequence(object):
         >>> y == 0.33
         True
         """
-        trimSeq = re.sub(r'[^ACGT]', '', self.seq.upper())
-        gc = sum(trimSeq.count(i) for i in ['G','C'])
-        return gc / len(trimSeq)
+        seq = self.seq.upper().encode('ascii', 'ignore')
+        bases = seq.translate(None, _NON_ACGT)
+        return (bases.count(b'G') + bases.count(b'C')) / len(bases)
 
     @property
     def gc_iupac(self):
         """ Return the GC content of seq as a float, accounting for IUPAC ambiguity 
         >>> x = Sequence(name='chr1', seq='NMRATCGTA')
         >>> y = round(x.gc_iupac, 2)
-        >>> y == 0.36
+        >>> y == 0.39
         True
         """
         trimSeq = re.sub(r'[^ACGTMRWSYKVHDBN]', '', self.seq.upper())
-        gc =  sum(trimSeq.count(i) for i in ['S','C','G']) 
-        gc += sum(trimSeq.count(i) for i in ['B','V']) * 0.67
-        gc += sum(trimSeq.count(i) for i in ['M','R','Y','K']) * 0.5
-        gc += sum(trimSeq.count(i) for i in ['H','D']) * 0.33
-        gc += trimSeq.count('N') * 0.25
+        gc = sum(trimSeq.count(i) for i in 'SCG')
+        gc += sum(trimSeq.count(i) for i in 'BV') * (2 / 3)
+        gc += sum(trimSeq.count(i) for i in 'MRYKN') * 0.5
+        gc += sum(trimSeq.count(i) for i in 'HD') / 3
         return gc / len(trimSeq)
 
 
@@ -576,7 +580,7 @@ class Faidx(object):
         self.one_based_attributes = one_based_attributes
         self.sequence_always_upper = sequence_always_upper
         self.index = OrderedDict()
-        self.lock = Lock()
+        self.lock = RLock()
         self.buffer = dict((('seq', None), ('name', None), ('start', None),
                             ('end', None)))
         if not read_ahead or isinstance(read_ahead, int):
@@ -613,7 +617,7 @@ class Faidx(object):
                     gzi_exists = self._gzi_fs.exists(self.gzi_indexname)
             else:
                 gzi_exists = False
-            if self._bgzf and not gzi_exists:
+            if self._bgzf and build_index and not gzi_exists:
                 # Always rebuild .fai if .gzi is missing for BGZF
                 try:
                     self.build_index()
@@ -650,12 +654,16 @@ class Faidx(object):
                                     and gzi_mtime < f_mtime)
                 if gzi_exists and not gzi_is_stale:
                     self.read_gzi()
-                elif gzi_exists and not rebuild:
+                elif gzi_exists and (not build_index or not rebuild):
                     warnings.warn("BGZF Index file {0} is older than FASTA file {1}.".format(self.gzi_indexname, self.filename), RuntimeWarning)
                     self.read_gzi()
-                else:
+                elif build_index:
                     self.build_gzi()
                     self.write_gzi()
+                else:
+                    self.file.close()
+                    raise IndexNotFoundError(
+                        "Could not read BGZF index file %s" % self.gzi_indexname)
 
             try:
                 self.read_fai()
@@ -799,17 +807,21 @@ class Faidx(object):
                             offset += line_blen
                             thisoffset = offset
                         else:  # check line and advance offset
+                            full_blen = line_blen
                             if not blen:
                                 blen = line_blen
+                            # count the newline that an unterminated line lacks
+                            elif line_clen and not line.endswith('\n'):
+                                full_blen = line_clen + blen - clen
                             if not clen:
                                 clen = line_clen
                             # only one short line should be allowed
                             # before we hit the next header, and it
                             # should be the last line in the entry
-                            if line_blen != blen or line_blen == 1:
+                            if full_blen != blen or line_blen == 1:
                                 recorded_blen = (
                                     1 if line_clen == 0 and line_blen == 2
-                                    else line_blen)
+                                    else full_blen)
                                 bad_lines.append((i, recorded_blen))
                             offset += line_blen
                             rlen += line_clen
@@ -915,26 +927,30 @@ class Faidx(object):
     def from_buffer(self, start, end):
         i_start = start - self.buffer['start']  # want [0, 1) coordinates from [1, 1] coordinates
         i_end = end - self.buffer['start'] + 1
-        return self.buffer['seq'][i_start:i_end]
+        # a negative stop would count from the end of the buffer
+        return self.buffer['seq'][i_start:max(i_start, i_end)]
 
     def fill_buffer(self, name, start, end):
-        try:
-            seq = self.from_file(name, start, end)
-            self.buffer['seq'] = seq
-            self.buffer['start'] = start
-            self.buffer['end'] = end
-            self.buffer['name'] = name
-        except FetchError:
-            pass
+        with self.lock:
+            try:
+                seq = self.from_file(name, start, end)
+                self.buffer['seq'] = seq
+                self.buffer['start'] = start
+                self.buffer['end'] = end
+                self.buffer['name'] = name
+            except FetchError:
+                pass
 
     def fetch(self, name, start, end):
-        if self.read_ahead and not (name, start, end) in self:
-            self.fill_buffer(name, start, end + self.read_ahead)
+        # Keep the cache lookup, refill and slice in the same critical section.
+        with self.lock:
+            if self.read_ahead and not (name, start, end) in self:
+                self.fill_buffer(name, start, end + self.read_ahead)
 
-        if (name, start, end) in self:
-            seq = self.from_buffer(start, end)
-        else:
-            seq = self.from_file(name, start, end)
+            if (name, start, end) in self:
+                seq = self.from_buffer(start, end)
+            else:
+                seq = self.from_file(name, start, end)
 
         return self.format_seq(seq, name, start, end)
 
@@ -1032,6 +1048,8 @@ class Faidx(object):
             raise NotImplementedError(
                 "Writing to mutable instances is not implemented for fsspec objects."
             )
+        if isinstance(seq, Sequence):
+            seq = str(seq)
         file_seq, internals = self.from_file(rname, start, end, internals=True)
 
         with self.lock:
@@ -1066,9 +1084,9 @@ class Faidx(object):
     def get_long_name(self, rname):
         """ Return the full sequence defline and description. External method using the self.index """
         index_record = self.index[rname]
-        if self._bgzf:
-            return self._long_name_from_bgzf(index_record)
-        else:
+        with self.lock:
+            if self._bgzf:
+                return self._long_name_from_bgzf(index_record)
             return self._long_name_from_index_record(index_record)
 
     def _long_name_from_index_record(self, index_record):
@@ -1138,7 +1156,8 @@ class FastaRecord(object):
                     start = len(self) + start
                 return self._fa.get_seq(self.name, start + 1, stop)[::step]
 
-            elif isinstance(n, int):
+            elif isinstance(n, Integral):
+                n = int(n)
                 if n < 0:
                     n = len(self) + n
                 return self._fa.get_seq(self.name, n + 1, n + 1)
@@ -1161,6 +1180,9 @@ class FastaRecord(object):
     def __reversed__(self):
         """ Reverse line-based generator """
         line_len = self._fa.faidx.index[self.name].lenc
+        if line_len == 0:  # empty record, yield what __iter__ yields
+            yield self[:]
+            return
         # have to determine last line length
         last_line = len(self) % line_len
         if last_line == 0:
@@ -1192,33 +1214,15 @@ class FastaRecord(object):
         https://github.com/Illumina/hap.py/blob/master/src/c%2B%2B/lib/tools/Fasta.cpp#L284
         """
         length = len(self)
-        if length == 0:
-            return 0
-        stop = False
-        for line in iter(self):
-            if stop:
-                break
-            if isinstance(line, Sequence):
-                line = line.seq
-            for base in line.upper():
-                if base == 'N':
-                    length -= 1
-                else:
-                    stop = True
-                    break
-        if length == 0:
-            return 0
-        stop = False
-        for line in reversed(self):
-            if stop:
-                break
-            if isinstance(line, Sequence):
-                line = line.seq
-            for base in line.upper():
-                if base == 'N':
-                    length -= 1
-                else:
-                    stop = True
+        # Both iterators yield lines starting at the end being trimmed.
+        for lines in (iter(self), reversed(self)):
+            if length == 0:
+                return 0
+            for line in lines:
+                seq = str(line)
+                trimmed = seq.lstrip('Nn')
+                length -= len(seq) - len(trimmed)
+                if trimmed:
                     break
         return length
 
@@ -1276,7 +1280,8 @@ class MutableFastaRecord(FastaRecord):
                     start = len(self) + start
                 self._fa.faidx.to_file(self.name, start + 1, stop, value)
 
-            elif isinstance(n, int):
+            elif isinstance(n, Integral):
+                n = int(n)
                 if n < 0:
                     n = len(self) + n
                 return self._fa.faidx.to_file(self.name, n + 1, n + 1, value)
@@ -1341,11 +1346,14 @@ class Fasta(object):
     def __getitem__(self, rname):
         """Return a chromosome by its name, or its numerical index."""
         if isinstance(rname, int):
-            try:
-                rname = next(islice(self.records.keys(), rname, None))
-            except StopIteration:
+            num_records = len(self.records)
+            if rname < -num_records or rname >= num_records:
                 raise IndexError("Index {0} out of range for {1}.".format(
                     rname, self.filename))
+            keys, position = self.records.keys(), rname
+            if rname < 0:
+                keys, position = reversed(keys), -rname - 1
+            rname = next(islice(keys, position, None))
         if not isinstance(rname, str):
             raise TypeError("Record name must be a string, not {0}.".format(
                 type(rname).__name__))
@@ -1386,11 +1394,14 @@ class Fasta(object):
         Coordinates are 1-based, end-exclusive.
         If rc is set, reverse complement will be returned.
         """
+        if name not in self.faidx.index:
+            raise FetchError("Requested rname {0} does not exist! "
+                             "Please check your FASTA file.".format(name))
         # Get sequence for all intervals
         chunks = [self.get_seq(name, s, e) for s, e in intervals]
-        start = chunks[0].start
-        end = chunks[-1].end
-
+        if self.faidx.as_raw:
+            seq = "".join(chunks)
+            return complement(seq[::-1]) if rc else seq
         # reverce complement
         if rc:
             seq = "".join([(-chunk).seq for chunk in chunks[::-1]])
@@ -1448,7 +1459,11 @@ class FastaVariant(Fasta):
             assert all([x in self.expr for x in list(expr)])
             assert all([x in string.ascii_uppercase for x in list(key)])
             assert all([x in string.printable for x in list(value)])
-            self.filter = "sample['{key}'] {expr} {value}".format(**locals())
+            self.filter = "self._call_value(sample, '{key}') {expr} {value}".format(**locals())
+            if '<' in expr or '>' in expr:
+                # None can't be ordered, so a missing value doesn't pass.
+                self.filter = "self._call_value(sample, '{key}') is not None and {filter}".format(
+                    key=key, filter=self.filter)
         else:
             self.filter = 'True'
         self._has_filter = call_filter is not None
@@ -1480,6 +1495,14 @@ class FastaVariant(Fasta):
                                                       self.vcf.filename,
                                                       str(self.gt_type))
 
+    def _call_value(self, sample, key):
+        """Return a FORMAT value, or None if it is missing for this call.
+
+        A record can leave out fields that the VCF header defines."""
+        if not hasattr(sample.data, key) and key in self.vcf.formats:
+            return None
+        return sample[key]
+
     @staticmethod
     def _called_alt_index(sample):
         # Prefer the first ALT in VCF order among those called in GT.
@@ -1502,6 +1525,25 @@ class FastaVariant(Fasta):
             return False
         return alt_upper.startswith(ref_upper) or ref_upper.startswith(alt_upper)
 
+    def _has_called_snp_with_symbolic_alt(self, record):
+        """Can ignoring angle-bracket ALTs recover a called SNP at this site?"""
+        if len(record.REF) != 1 or len(record.ALT) < 2:
+            return False
+        from vcf.model import _SV
+
+        literals = [alt for alt in record.ALT if not isinstance(alt, _SV)]
+        if not literals or len(literals) == len(record.ALT):
+            return False
+        # PyVCF accepts uppercase bases and '*' in an ordinary SNP record.
+        bases = ('A', 'C', 'G', 'T', 'N')
+        if any(alt not in bases and alt != '*' for alt in literals):
+            return False
+        sample = record.genotype(self.sample)
+        if sample.gt_type not in self.gt_type:
+            return False
+        index = self._called_alt_index(sample)
+        return 0 < index <= len(record.ALT) and record.ALT[index - 1] in bases
+
     def _snp_variants(self, name, start, end):
         """Yield 1-based SNP positions and alleles for a 0-based VCF query."""
         try:
@@ -1512,7 +1554,7 @@ class FastaVariant(Fasta):
             raise
 
         for record in variants:
-            if not record.is_snp:
+            if not record.is_snp and not self._has_called_snp_with_symbolic_alt(record):
                 continue
             sample = record.genotype(self.sample)
             if sample.gt_type in self.gt_type and (
@@ -1554,11 +1596,15 @@ class FastaVariant(Fasta):
             seq.seq = final
             return seq
 
-    def get_seq(self, name, start, end):
+    def get_seq(self, name, start, end, rc=False):
         """Return a sequence by record name and interval [start, end].
         Replace positions with polymorphism with variant.
         Coordinates are 1-based, closed interval.
+        If rc is set, reverse complement will be returned.
         """
+        if rc:
+            seq = self.get_seq(name, start, end)
+            return complement(seq[::-1]) if self.faidx.as_raw else -seq
         if not self.indels:
             return self._get_seq_snps(name, start, end)
         seq = self.faidx.fetch(name, start, end)
@@ -1669,6 +1715,14 @@ def _defline_from_chunk(chunk):
 
 
 def wrap_sequence(n, sequence, fillvalue='', newline='\n'):
+    # An unwrapped FASTA record can have a line width of millions of bases.
+    # Slicing avoids one iterator slot per base, but costs more for tiny lines.
+    if (type(sequence) is str and type(n) is int and n > 2
+            and type(fillvalue) is str and not fillvalue):
+        for start in range(0, len(sequence), n):
+            yield sequence[start:start + n] + newline
+        return
+
     args = [iter(sequence)] * n
     for line in zip_longest(fillvalue=fillvalue, *args):
         yield ''.join(line) + newline
@@ -1711,7 +1765,7 @@ def getmtime_fsspec(path, fs):
             mtime = f_info['created']
         else:
             return None
-    if isinstance(mtime, float):
+    if isinstance(mtime, (int, float)):
         return mtime
     elif isinstance(mtime, str):
         return datetime.datetime.fromisoformat(mtime.replace("Z", "+00:00")).timestamp()
@@ -1774,15 +1828,18 @@ def bed_split(bed_entry):
 
 def ucsc_split(region):
     try:
-        rname, interval = region.split(':')
+        rname, interval = region.rsplit(':', 1)
     except ValueError:
         rname = region
         interval = None
     try:
-        start, end = interval.split('-')
+        # accept thousands separators (chr1:1,000-2,000) like samtools and UCSC
+        start, end = interval.replace(',', '').split('-')
         start, end = (int(start) - 1, int(end))
     except (AttributeError, ValueError):
         start, end = (None, None)
+        if ':' in rname:
+            rname = region
     return (rname, start, end)
 
 
@@ -1814,7 +1871,7 @@ def check_bad_lines(rname, bad_lines, i, blen=None):
         if bad_lines[0][0] == i:  # must not be last line
             return False
         elif (bad_lines[1][0] == i
-              and bad_lines[1][1] in (1, 2)):  # blank last line
+              and bad_lines[1][1] == 1):  # blank last line
             if bad_lines[0][0] + 1 == i:
                 if blen is None:
                     if bad_lines[0][1] > 1:

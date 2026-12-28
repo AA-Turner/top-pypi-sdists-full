@@ -110,7 +110,6 @@ def create_file(filename, totalrows, recsize, verbose):
                 d["float1"] = arr
                 arr2[0] = 2.2
                 d["float2"] = arr2
-                pass
             else:
                 d["float1"] = float(i)
                 d["float2"] = float(i)
@@ -200,13 +199,10 @@ if __name__ == "__main__":
     import getopt
     from time import perf_counter as clock
 
-    usage = (
-        """usage: %s [-v] [-s recsize] [-i iterations] file
+    usage = f"""usage: {sys.argv[0]} [-v] [-s recsize] [-i iterations] file
             -v verbose
             -s use [big] record, [medium] or [small]
             -i sets the number of rows in each table\n"""
-        % sys.argv[0]
-    )
 
     try:
         opts, pargs = getopt.getopt(sys.argv[1:], "s:vi:")
@@ -241,7 +237,7 @@ if __name__ == "__main__":
 
     t1 = clock()
     psyco.bind(create_file)
-    (rowsw, rowsz) = create_file(file, iterations, recsize, verbose)
+    rowsw, rowsz = create_file(file, iterations, recsize, verbose)
     t2 = clock()
     tapprows = t2 - t1
 

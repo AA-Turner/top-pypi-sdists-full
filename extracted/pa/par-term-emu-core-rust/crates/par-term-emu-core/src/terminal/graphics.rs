@@ -4,7 +4,9 @@
 //! Supports Sixel, iTerm2, and Kitty graphics protocols via unified GraphicsStore.
 
 use crate::debug;
-use crate::graphics::{GraphicsStore, TerminalGraphic};
+use crate::graphics::{
+    GraphicsStore, ImageDimension, ImageSizeUnit, TerminalGraphic, MAX_IMAGE_DIMENSION,
+};
 use crate::grid::Grid;
 use crate::terminal::Terminal;
 
@@ -161,7 +163,9 @@ impl Terminal {
     /// can never be left at its default.
     pub(crate) fn add_placement(&mut self, mut graphic: TerminalGraphic) {
         graphic.placement.buffer = self.placement_buffer();
+        let id = graphic.id;
         self.graphics.graphics_store.add_graphic(graphic);
+        self.graphics.graphics_store.settle_children_of(id);
     }
 
     /// Get immutable access to graphics store
@@ -195,6 +199,7 @@ impl Terminal {
     /// Supports:
     /// - Single-sequence: `File=name=<b64>;size=<bytes>;inline=1:<base64 data>`
     /// - Multi-part: `MultipartFile=...` followed by `FilePart=<chunk>` sequences
+    ///   and `FileEnd`
     /// - File downloads (inline=0 or absent): tracked via FileTransferManager
     pub(crate) fn handle_iterm_image(&mut self, data: &str) {
         // Handle MultipartFile (start of chunked transfer)
@@ -209,8 +214,96 @@ impl Terminal {
             return;
         }
 
+        // FileEnd closes the open transfer. A sized one finishes as it reaches
+        // its size, so one still open here fell short of it.
+        if data == "FileEnd" {
+            let short = self
+                .graphics
+                .iterm_multipart_buffer
+                .as_ref()
+                .and_then(|state| {
+                    let declared = state.total_size?;
+                    (state.accumulated_size < declared)
+                        .then_some((state.accumulated_size, declared))
+                });
+            match short {
+                Some((received, declared)) => self.fail_multipart_transfer(format!(
+                    "FileEnd after {received} of the declared {declared} bytes"
+                )),
+                None => self.finalize_multipart_transfer(),
+            }
+            return;
+        }
+
         // Handle single-sequence File= transfer
         self.handle_single_file_transfer(data);
+    }
+
+    /// Report an inline image dropped by the OSC length limit. `params` hold
+    /// the sequence's head; what the limit cut off is gone.
+    pub(crate) fn report_oversize_iterm_image(&mut self, params: &[&[u8]]) {
+        let [b"1337", head, ..] = params else {
+            return;
+        };
+        let Some(key) = ["File", "MultipartFile", "FilePart"]
+            .into_iter()
+            .find(|key| {
+                head.strip_prefix(key.as_bytes())
+                    .is_some_and(|rest| rest.starts_with(b"="))
+            })
+        else {
+            return;
+        };
+        if crate::terminal::sequences::osc::is_insecure_osc(&self.security_state, "1337") {
+            return;
+        }
+
+        let reason = format!(
+            "{key}= dropped: the sequence is over the {}-byte OSC length limit",
+            self.security_state.max_osc_data_length
+        );
+        self.events
+            .push(crate::terminal::TerminalEvent::InlineImageDropped {
+                reason: reason.clone(),
+            });
+
+        // A lost part ends its transfer, as its other failures do.
+        if key == "FilePart" {
+            let download = self
+                .graphics
+                .iterm_multipart_buffer
+                .as_ref()
+                .and_then(|state| state.transfer_id);
+            if let Some(id) = download {
+                let _ = self
+                    .graphics
+                    .file_transfer_manager
+                    .fail_transfer(id, reason.clone());
+                self.events
+                    .push(crate::terminal::TerminalEvent::FileTransferFailed { id, reason });
+            }
+            self.clear_multipart_buffer();
+        }
+    }
+
+    /// End the open multipart transfer as failed: a download as
+    /// `FileTransferFailed`, an inline image as `InlineImageDropped`.
+    fn fail_multipart_transfer(&mut self, reason: String) {
+        let Some(state) = self.graphics.iterm_multipart_buffer.as_ref() else {
+            return;
+        };
+        let event = match state.transfer_id {
+            Some(id) => {
+                let _ = self
+                    .graphics
+                    .file_transfer_manager
+                    .fail_transfer(id, reason.clone());
+                crate::terminal::TerminalEvent::FileTransferFailed { id, reason }
+            }
+            None => crate::terminal::TerminalEvent::InlineImageDropped { reason },
+        };
+        self.events.push(event);
+        self.clear_multipart_buffer();
     }
 
     /// Release a multipart buffer's aggregate-budget reservation and clear
@@ -233,11 +326,7 @@ impl Terminal {
         params
             .get("name")
             .and_then(|encoded| {
-                base64::Engine::decode(
-                    &base64::engine::general_purpose::STANDARD,
-                    encoded.as_bytes(),
-                )
-                .ok()
+                base64::Engine::decode(&crate::graphics::IMAGE_BASE64, encoded.as_bytes()).ok()
             })
             .and_then(|bytes| String::from_utf8(bytes).ok())
             .unwrap_or_default()
@@ -401,36 +490,34 @@ impl Terminal {
         };
 
         // Decode the chunk
-        let decoded = match base64::Engine::decode(
-            &base64::engine::general_purpose::STANDARD,
-            base64_chunk.as_bytes(),
-        ) {
-            Ok(d) => d,
-            Err(e) => {
-                crate::debug_log!("ITERM", "FilePart base64 decode failed: {}", e);
-                // If this is a file transfer, emit failure event
-                if state.is_file_transfer {
-                    if let Some(transfer_id) = state.transfer_id {
-                        let _ = self
-                            .graphics
-                            .file_transfer_manager
-                            .fail_transfer(transfer_id, format!("base64 decode error: {}", e));
+        let decoded =
+            match base64::Engine::decode(&crate::graphics::IMAGE_BASE64, base64_chunk.as_bytes()) {
+                Ok(d) => d,
+                Err(e) => {
+                    crate::debug_log!("ITERM", "FilePart base64 decode failed: {}", e);
+                    // If this is a file transfer, emit failure event
+                    if state.is_file_transfer {
+                        if let Some(transfer_id) = state.transfer_id {
+                            let _ = self
+                                .graphics
+                                .file_transfer_manager
+                                .fail_transfer(transfer_id, format!("base64 decode error: {}", e));
+                            self.events
+                                .push(crate::terminal::TerminalEvent::FileTransferFailed {
+                                    id: transfer_id,
+                                    reason: format!("base64 decode error: {}", e),
+                                });
+                        }
+                    } else {
                         self.events
-                            .push(crate::terminal::TerminalEvent::FileTransferFailed {
-                                id: transfer_id,
-                                reason: format!("base64 decode error: {}", e),
+                            .push(crate::terminal::TerminalEvent::InlineImageDropped {
+                                reason: format!("FilePart base64 decode failed: {}", e),
                             });
                     }
-                } else {
-                    self.events
-                        .push(crate::terminal::TerminalEvent::InlineImageDropped {
-                            reason: format!("FilePart base64 decode failed: {}", e),
-                        });
+                    self.clear_multipart_buffer();
+                    return;
                 }
-                self.clear_multipart_buffer();
-                return;
-            }
-        };
+            };
         let decoded_size = decoded.len();
 
         // Aggregate gate (ENH-062): refuse chunks that would push the
@@ -501,25 +588,27 @@ impl Terminal {
         // Check if adding this chunk would exceed size limit (inline images only)
         let new_accumulated = state.accumulated_size + decoded_size;
         if !state.is_file_transfer {
-            if let Some(expected_size) = state.total_size {
-                if new_accumulated > expected_size {
-                    crate::debug_log!(
-                        "ITERM",
-                        "FilePart rejected: accumulated {} + chunk {} > expected {}",
-                        state.accumulated_size,
-                        decoded_size,
-                        expected_size
-                    );
-                    self.events
-                        .push(crate::terminal::TerminalEvent::InlineImageDropped {
-                            reason: format!(
-                                "FilePart rejected: accumulated {} + chunk {} > expected {}",
-                                state.accumulated_size, decoded_size, expected_size
-                            ),
-                        });
-                    self.clear_multipart_buffer();
-                    return;
-                }
+            // An unsized transfer is bounded by what the store could hold.
+            let expected_size = state
+                .total_size
+                .unwrap_or_else(|| self.graphics.graphics_store.limits().max_total_memory);
+            if new_accumulated > expected_size {
+                crate::debug_log!(
+                    "ITERM",
+                    "FilePart rejected: accumulated {} + chunk {} > expected {}",
+                    state.accumulated_size,
+                    decoded_size,
+                    expected_size
+                );
+                self.events
+                    .push(crate::terminal::TerminalEvent::InlineImageDropped {
+                        reason: format!(
+                            "FilePart rejected: accumulated {} + chunk {} > expected {}",
+                            state.accumulated_size, decoded_size, expected_size
+                        ),
+                    });
+                self.clear_multipart_buffer();
+                return;
             }
         }
 
@@ -535,42 +624,11 @@ impl Terminal {
         }
         state.accumulated_size = new_accumulated;
 
-        // Check if transfer is complete
-        let is_complete = if let Some(expected_size) = state.total_size {
-            state.accumulated_size >= expected_size
-        } else {
-            // Without size parameter, we can't determine completion automatically
-            debug::log(
-                debug::DebugLevel::Debug,
-                "ITERM",
-                "MultipartFile missing size parameter - cannot determine completion",
-            );
-            // If file transfer, fail it
-            if state.is_file_transfer {
-                if let Some(transfer_id) = state.transfer_id {
-                    let _ = self
-                        .graphics
-                        .file_transfer_manager
-                        .fail_transfer(transfer_id, "missing size parameter".to_string());
-                    self.events
-                        .push(crate::terminal::TerminalEvent::FileTransferFailed {
-                            id: transfer_id,
-                            reason: "missing size parameter".to_string(),
-                        });
-                }
-            } else {
-                self.events
-                    .push(crate::terminal::TerminalEvent::InlineImageDropped {
-                        reason:
-                            "MultipartFile missing size parameter - cannot determine completion"
-                                .to_string(),
-                    });
-            }
-            self.clear_multipart_buffer();
-            return;
-        };
-
-        if is_complete {
+        // Without size= only FileEnd completes the transfer.
+        if state
+            .total_size
+            .is_some_and(|expected| state.accumulated_size >= expected)
+        {
             self.finalize_multipart_transfer();
         }
     }
@@ -647,6 +705,42 @@ impl Terminal {
         }
     }
 
+    /// Turn an image's `width=` and `height=` into the cells it covers. With
+    /// one of them the other follows the aspect ratio (`cell_span`); with both
+    /// the image is fitted inside the box unless `preserveAspectRatio=0`.
+    fn apply_requested_size(&self, graphic: &mut TerminalGraphic) {
+        let (cell_w, cell_h) = self.graphics.cell_dimensions;
+        let (cell_w, cell_h) = (f64::from(cell_w.max(1)), f64::from(cell_h.max(1)));
+        let (grid_cols, grid_rows) = self.size();
+        // `None` is "auto", which a value that is not above zero also means.
+        let pixels = |requested: ImageDimension, cell: f64, grid: usize| {
+            let pixels = match requested.unit {
+                ImageSizeUnit::Auto => return None,
+                ImageSizeUnit::Cells => requested.value * cell,
+                ImageSizeUnit::Pixels => requested.value,
+                ImageSizeUnit::Percent => requested.value / 100.0 * grid as f64 * cell,
+            };
+            (pixels > 0.0).then(|| pixels.min(MAX_IMAGE_DIMENSION as f64 * cell))
+        };
+        let width = pixels(graphic.placement.requested_width, cell_w, grid_cols);
+        let height = pixels(graphic.placement.requested_height, cell_h, grid_rows);
+        let cells = |pixels: f64, cell: f64| ((pixels / cell).ceil() as u32).max(1);
+
+        let mut columns = width.map(|w| cells(w, cell_w));
+        let mut rows = height.map(|h| cells(h, cell_h));
+        if let (Some(w), Some(h)) = (width, height) {
+            if graphic.placement.preserve_aspect_ratio {
+                let (src_w, src_h) = (graphic.width.max(1) as f64, graphic.height.max(1) as f64);
+                let scale = (w / src_w).min(h / src_h);
+                // The box bounds the fit: rounding error must not add a cell.
+                columns = columns.map(|c| c.min(cells(src_w * scale, cell_w)));
+                rows = rows.map(|r| r.min(cells(src_h * scale, cell_h)));
+            }
+        }
+        graphic.placement.columns = columns;
+        graphic.placement.rows = rows;
+    }
+
     /// Handle single-sequence File= transfer
     ///
     /// Routes to either inline image display (inline=1) or file download
@@ -704,14 +798,15 @@ impl Terminal {
             let position = (self.cursor.col, self.cursor.row);
 
             // Decode and create graphic
-            match parser.decode_image(position) {
+            match parser.decode_image_charged(position, Some(&self.output_budget.budget)) {
                 Ok(mut graphic) => {
                     // Set cell dimensions
                     let (cell_w, cell_h) = self.graphics.cell_dimensions;
                     graphic.set_cell_dimensions(cell_w, cell_h);
+                    self.apply_requested_size(&mut graphic);
 
                     // The cursor goes to the line below the image.
-                    let graphic_height_in_rows = graphic.height.div_ceil(cell_h as usize);
+                    let graphic_height_in_rows = graphic.cell_span(cell_w, cell_h).1;
                     let id = graphic.id;
                     let (width, height) = (graphic.width, graphic.height);
 
@@ -748,13 +843,20 @@ impl Terminal {
                     debug::log(debug::DebugLevel::Debug, "ITERM", &reason);
                     self.events
                         .push(crate::terminal::TerminalEvent::InlineImageDropped { reason });
+                    if let crate::graphics::GraphicsError::ImageTooLarge(pixels, _) = e {
+                        self.output_budget.report_exceeded(
+                            &mut self.events,
+                            crate::graphics::budget::BudgetStore::Graphics,
+                            pixels.saturating_mul(4),
+                        );
+                    }
                 }
             }
         } else {
             // ===== File download path =====
             // Decode the base64 data
             let decoded = match base64::Engine::decode(
-                &base64::engine::general_purpose::STANDARD,
+                &crate::graphics::IMAGE_BASE64,
                 image_data.as_bytes(),
             ) {
                 Ok(d) => d,
@@ -1479,18 +1581,59 @@ mod tests {
     }
 
     #[test]
-    fn test_file_part_missing_size_clears_state() {
+    fn test_file_part_missing_size_keeps_collecting() {
         let mut term = create_test_terminal();
         // inline=1 with NO size param
         term.handle_iterm_image("MultipartFile=inline=1");
-        assert!(term.graphics.iterm_multipart_buffer.is_some());
-
-        // Without a size parameter, completion can't be determined -> cleared
         term.handle_iterm_image("FilePart=AAAA");
-        assert!(
-            term.graphics.iterm_multipart_buffer.is_none(),
-            "Missing size param must clear state after a FilePart"
-        );
+        // Without a size parameter only FileEnd completes the transfer.
+        assert!(term.graphics.iterm_multipart_buffer.is_some());
+        term.handle_iterm_image("FileEnd");
+        assert!(term.graphics.iterm_multipart_buffer.is_none());
+    }
+
+    /// FileEnd short of the declared size= is a failure that names both
+    /// numbers, not a completion with fewer bytes.
+    #[test]
+    fn test_file_end_before_the_declared_size_fails_the_transfer() {
+        let mut term = create_test_terminal();
+        term.handle_iterm_image("MultipartFile=name=aGV5LnR4dA==;size=10");
+        term.handle_iterm_image("FilePart=QUJD");
+        term.handle_iterm_image("FileEnd");
+        // The failed download keeps its bytes, as every ended transfer does.
+        let used = term.output_budget.budget.used();
+        term.handle_iterm_image("MultipartFile=inline=1;size=10");
+        term.handle_iterm_image("FilePart=QUJD");
+        term.handle_iterm_image("FileEnd");
+
+        let events = &term.events.terminal_events;
+        let reason = "FileEnd after 3 of the declared 10 bytes";
+        assert!(events.iter().any(
+            |e| matches!(e, TerminalEvent::FileTransferFailed { reason: r, .. } if r == reason)
+        ));
+        assert!(events
+            .iter()
+            .any(|e| matches!(e, TerminalEvent::InlineImageDropped { reason: r } if r == reason)));
+        assert!(!events
+            .iter()
+            .any(|e| matches!(e, TerminalEvent::FileTransferCompleted { .. })));
+        assert!(term.graphics.iterm_multipart_buffer.is_none());
+        assert_eq!(term.graphics_count(), 0);
+        // The dropped image holds nothing.
+        assert_eq!(term.output_budget.budget.used(), used);
+    }
+
+    #[test]
+    fn test_file_end_completes_an_unsized_download() {
+        let mut term = create_test_terminal();
+        term.handle_iterm_image("MultipartFile=name=aGV5LnR4dA==");
+        term.handle_iterm_image("FilePart=QUJD");
+        term.handle_iterm_image("FileEnd");
+        assert!(term
+            .events
+            .terminal_events
+            .iter()
+            .any(|e| matches!(e, TerminalEvent::FileTransferCompleted { size: 3, .. })));
     }
 
     // ====================================================================

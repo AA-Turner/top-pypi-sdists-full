@@ -5,7 +5,7 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from collections.abc import Mapping, Sequence
 from datetime import datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, ClassVar
 
 from cayu.knowledge.activation_contracts import (
     KnowledgeActivationAuthority,
@@ -16,6 +16,7 @@ from cayu.knowledge.changes import (
     KnowledgeChangeBatch,
     KnowledgeChangeClaim,
     KnowledgeChangeConsumerState,
+    KnowledgeRemoval,
 )
 from cayu.knowledge.indexing import (
     DEFAULT_KNOWLEDGE_EMBEDDING_WORK_RECORD_LIMIT,
@@ -32,6 +33,8 @@ from cayu.knowledge.maintenance_contracts import (
     KnowledgeMaintenanceDecisionReceipt,
     KnowledgeMaintenanceProposal,
 )
+from cayu.knowledge.maintenance_erasure import KnowledgeMaintenanceErasure
+from cayu.knowledge.note_rules import KnowledgeNoteRules
 from cayu.knowledge.publication_contracts import KnowledgePublicationReceipt
 from cayu.knowledge.records import (
     DEFAULT_KNOWLEDGE_LIMIT,
@@ -104,6 +107,10 @@ def _entry_existence_hidden() -> bool:
 class KnowledgeStore(ABC):
     """Searchable knowledge contract."""
 
+    #: Whether the bytes of a hard-deleted entry can outlive it outside the store's rows: in
+    #: freed space of a database file, or in its log.
+    leaves_erased_bytes: ClassVar[bool] = True
+
     async def inspect_closure_sources(self, query: KnowledgeClosureQuery) -> dict[str, object]:
         """Inventory retained evidence and projections for exact source identities.
 
@@ -135,6 +142,25 @@ class KnowledgeStore(ABC):
         direct write) answers to the one rule."""
 
         require_knowledge_basis(self._basis_requirement, entry, previous=previous)
+
+    #: Whether ``publish_entry_revision`` checks ``note_rules`` in the transaction that
+    #: writes. A caller with rules writes nothing through a store that doesn't say so. A
+    #: subclass that overrides ``publish_entry_revision`` says so again itself: the value it
+    #: inherits is about the method it replaced.
+    enforces_note_rules: ClassVar[bool] = False
+
+    async def _note_rules_scope(
+        self, access_scope: KnowledgeAccessScope | None
+    ) -> KnowledgeAccessScope:
+        """What the caller of a write may read, which its note is measured against: the
+        scope a read with ``access_scope`` gets here, wider than what it may change."""
+
+        from cayu.knowledge.access import resolve_read_scope
+
+        scope = await resolve_read_scope(self._presented_access_scope(access_scope))
+        if scope is None:
+            raise KnowledgeAccessDenied("publish_entry_revision")
+        return scope
 
     async def read_store_identity(self) -> str:
         """This store's identity: 32 lowercase hex digits, chosen once when its storage was
@@ -277,6 +303,21 @@ class KnowledgeStore(ABC):
     ) -> KnowledgeEntry | None:
         """Load one revision, optionally refusing its content before copying it."""
 
+    async def load_revision_before_proposal(
+        self,
+        proposal: KnowledgeEntry,
+        *,
+        access_scope: KnowledgeAccessScope | None = None,
+    ) -> KnowledgeEntry | None:
+        """The newest revision before ``proposal`` that wasn't pending: what the entry was
+        when this proposal of it began, however often the proposal changed since.
+
+        None when every earlier revision was pending, or it is out of scope. Read as
+        ``get_entry`` reads an exact revision. Unsupported stores raise NotImplementedError.
+        """
+
+        raise NotImplementedError("This KnowledgeStore does not look up a proposal's origin.")
+
     async def search_revisions(
         self,
         query: KnowledgeQuery,
@@ -350,13 +391,46 @@ class KnowledgeStore(ABC):
         expected_revision: int,
         access_scope: KnowledgeAccessScope | None = None,
         hard: bool = False,
+        erased_by: str | None = None,
+        reason: str | None = None,
+        merge_index: bool = True,
     ) -> KnowledgeEntry | None:
         """Append a tombstone by default, or physically erase after a CAS check.
 
         Hard deletion also erases governed activation history retained after
         expiration pruning. In that case the canonical entry is already absent,
         so a successful, idempotent audit purge returns ``None``.
+
+        A maintenance proposal, its plan, its governance route and its decision repeat the
+        text of the replacement they are about, so hard deletion of the replacement erases
+        them with it, whether it was decided or not. ``read_maintenance_erasures`` says that
+        it existed, and a retry of it is refused with ``proposal_erased``. What an approval
+        did to the sources stays. A decided proposal can outlive a replacement that was
+        pruned as expired; hard deletion of the revision that was pruned erases it too, for
+        a scope that sees both the proposal and that revision.
+
+        ``erased_by`` and ``reason``, allowed with ``hard`` only, are kept for
+        ``read_removals``; the change feed doesn't carry them. Flags about the entry are in
+        the notice store: ``cayu.knowledge.erasure.erase_knowledge_entry`` erases both.
+
+        On SQLite a hard deletion also overwrites the text in the file and merges the
+        full-text index, which would otherwise keep it. The merge rewrites the index while
+        other writers wait, seconds for a large one. When erasing several entries, pass
+        ``merge_index=False`` for all but the last: that merge covers them all, and until
+        then the index still holds their text. Other stores have nothing to merge.
         """
+
+    async def read_removals(
+        self, entry_id: str, *, access_scope: KnowledgeAccessScope | None = None
+    ) -> list[KnowledgeRemoval]:
+        """When the entry was hard deleted or pruned as expired, oldest first, with who
+        erased it and why. An id can be used again, so there may be several.
+
+        ``access_scope`` sees the removals its change feed shows. The feed leaves out who and
+        why, so a caller that shows these to people decides who may read them.
+        """
+
+        raise NotImplementedError("This KnowledgeStore does not record removals.")
 
     async def publish_entry_revision(
         self,
@@ -368,6 +442,7 @@ class KnowledgeStore(ABC):
         operation_id: str,
         expected_revision: int | None = None,
         activation_authority: KnowledgeActivationAuthority | None = None,
+        note_rules: KnowledgeNoteRules | None = None,
     ) -> KnowledgePublicationReceipt:
         """Publish one create/append exactly once with immutable replay evidence.
 
@@ -376,6 +451,12 @@ class KnowledgeStore(ABC):
         creates revision 1; a positive value appends exactly its successor.
         Use :func:`prepare_knowledge_publication` to copy and bind the canonical
         authority tuple before entering the store transaction.
+
+        ``note_rules`` refuses the revision with ``KnowledgeNoteRefused``
+        (``cayu.knowledge.note_rules``). A store that sets ``enforces_note_rules`` checks
+        them in the same transaction, once it knows that ``operation_id`` has no receipt
+        and ``expected_revision`` is current, so a replay is never refused. Two writers
+        whose notes one rule groups together must not both read before either commits.
         """
 
         raise NotImplementedError(
@@ -645,6 +726,23 @@ class KnowledgeStore(ABC):
         access_scope: KnowledgeAccessScope | None = None,
     ) -> KnowledgeMaintenanceDecisionReceipt | None:
         """Load immutable maintenance application evidence in scope."""
+
+        raise NotImplementedError(
+            "This KnowledgeStore does not support reviewed knowledge maintenance."
+        )
+
+    async def read_maintenance_erasures(
+        self,
+        *,
+        entry_id: str | None = None,
+        proposal_id: str | None = None,
+        access_scope: KnowledgeAccessScope | None = None,
+    ) -> list[KnowledgeMaintenanceErasure]:
+        """What is kept of the maintenance proposals that were erased with their
+        replacement ``entry_id``, or of the one that was ``proposal_id``, oldest first.
+
+        ``access_scope`` sees those whose replacement and sources it could see.
+        """
 
         raise NotImplementedError(
             "This KnowledgeStore does not support reviewed knowledge maintenance."

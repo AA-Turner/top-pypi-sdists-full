@@ -464,11 +464,29 @@ class ProcessStore:
 
         if changed:
             self.save()
+        elif records and self._completed_without_output(records):
+            return
         for process_id in list(records):
             with contextlib.suppress(OSError, ProcessProtocolError):
                 self._bound_legacy_output(process_id)
         with contextlib.suppress(OSError, ProcessProtocolError):
             self.prune_terminal_output(())
+
+    def _completed_without_output(self, records: JsonObject) -> bool:
+        # Only the server writes output. It records completion after draining the last byte.
+        # For interrupted writers, or when the directory cannot be listed, keep probing each
+        # path. Never carry this observation beyond this recovery.
+        if not all(
+            isinstance(item, dict) and item.get("status") == "completed"
+            for item in records.values()
+        ):
+            return False
+        try:
+            with os.scandir(self.directory) as entries:
+                # Segments and legacy single files have the same prefix.
+                return not any(entry.name.casefold().startswith("output-") for entry in entries)
+        except OSError:
+            return False
 
     def _bound_legacy_output(self, process_id: str) -> None:
         """Keep at most the per-process output limit of an older server's single log."""

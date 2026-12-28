@@ -3,8 +3,6 @@
 //! Exercises the cross-repo workspace walker, JSON output shape, and
 //! `--purge --yes` deletion path through the real soldr binary.
 
-#![allow(unused_imports)]
-
 use crate::common;
 
 use serde_json::Value;
@@ -13,7 +11,6 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn soldr_bin() -> std::path::PathBuf {
-    // soldr#1039 phase 1.
     common::soldr_bin()
 }
 

@@ -133,6 +133,7 @@ py::object bind(const std::string& path)
         [mod](int64_t device) { return ni8_host::ctas_per_sm(mod->ready(), (int)device); });
     // The variant's constants, for tests and diagnostics (loads the module).
     attrs["preload"] = tkv_devmod::preload_entry(mod);
+    attrs["_module"] = mod;  // for _prefill_bind.h
     attrs["meta"] = py::cpp_function([mod]() {
         const ni8_host::Variant& v = mod->ready();
         py::dict d;
@@ -148,10 +149,14 @@ py::object bind(const std::string& path)
 
 }  // namespace tkv_prefill_adapter
 
+#include "_prefill_bind.h"
+
 // Registered in the one launch module of a torch build (_tkv_launch_adapter.cpp).
 inline void tkv_register_prefill(py::module_ m)
 {
     m.attr("META_ABI") = NI8_META_ABI;
+    py::class_<tkv_prefill_adapter::Module, std::shared_ptr<tkv_prefill_adapter::Module>>(m, "Module");
+    tkv_prefill_adapter::register_planned(m);
     m.def("bind", &tkv_prefill_adapter::bind, "An int8 prefill device module's entry point (loaded on first call).",
           py::arg("path"));
 }

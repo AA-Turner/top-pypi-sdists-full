@@ -5,7 +5,7 @@ import errno
 import os
 import stat
 from bisect import insort
-from collections.abc import Callable, Generator, Iterable, Iterator, Sequence
+from collections.abc import Callable, Collection, Generator, Iterable, Iterator, Sequence
 from contextlib import closing
 from hashlib import sha256
 from os import PathLike
@@ -19,6 +19,7 @@ from cayu.workspaces._local_guard import (
     create_regular,
     delete_regular,
     delete_regular_if_revision,
+    find_write_obstacle,
     move_regular_if_revision,
     open_regular_for_read,
     prune_empty_directories,
@@ -54,6 +55,7 @@ from cayu.workspaces.base import (
     WorkspaceListResult,
     WorkspaceMoveResult,
     WorkspaceMutationResult,
+    WorkspacePathExcludedError,
     WorkspaceReadOffsetError,
     WorkspaceReadResult,
     _local_resource_key,
@@ -499,6 +501,31 @@ class LocalWorkspace(Workspace, WorkspaceGitModeMutator, WorkspaceDirectoryPrune
         self._require_path_allowed(relative_path)
         await asyncio.to_thread(_require_file_absent, self.root, relative_path)
 
+    async def find_write_obstacle(
+        self, paths: tuple[str, ...], *, removed: Collection[str] = ()
+    ) -> tuple[str | None, tuple[str, ...]]:
+        relative_paths = tuple(_validate_workspace_relative_path(path) for path in paths)
+        relative_removed = frozenset(_validate_workspace_relative_path(path) for path in removed)
+        for path in sorted({*relative_paths, *relative_removed}):
+            try:
+                self._require_path_allowed(path)
+            except WorkspacePathExcludedError:
+                return path, ()
+
+        def look() -> tuple[str | None, tuple[str, ...]]:
+            with workspace_source_lock(self.root, exclusive=False):
+                # As the writes open it: a folder that can't be listed can still take files.
+                root_fd = os.open(self.root, _LIST_SEARCH_FLAGS)
+                try:
+                    obstacle, directories = find_write_obstacle(
+                        root_fd, relative_paths, relative_removed, self._require_path_allowed
+                    )
+                finally:
+                    os.close(root_fd)
+            return obstacle, tuple(directories)
+
+        return await asyncio.to_thread(look)
+
     async def move_if_revision(
         self,
         source_path: str,
@@ -618,9 +645,9 @@ class LocalWorkspace(Workspace, WorkspaceGitModeMutator, WorkspaceDirectoryPrune
 
     def _require_path_allowed(self, relative_path: str) -> None:
         if _path_has_excluded_directory(relative_path, self._excluded_directory_keys):
-            raise ValueError("Workspace path is inside an excluded directory.")
+            raise WorkspacePathExcludedError("Workspace path is inside an excluded directory.")
         if _path_matches_excluded_pattern(relative_path, self._excluded_path_pattern_keys):
-            raise ValueError("Workspace path matches an excluded path pattern.")
+            raise WorkspacePathExcludedError("Workspace path matches an excluded path pattern.")
 
     @property
     def _has_path_exclusions(self) -> bool:

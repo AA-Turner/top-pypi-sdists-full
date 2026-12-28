@@ -36,8 +36,8 @@ class BackendCorpus(StrEnum):
     # added HERE, so `search_in` could not scope to it (the "SDK-regen tail" in CONTRACT.md); paid off
     # with the notes rider.
     DIGESTS = "digests"
-    # Papers (research-os 0170), the THIRD time this tail was paid: the corpus shipped with
-    # `index_paper_customers` and never reached this enum. ADDITIVE. The one corpus the backend cannot
+    # Papers (research-os 0170), the THIRD time this tail was paid: the corpus shipped and
+    # never reached this enum. ADDITIVE. The one corpus the backend cannot
     # separate by source_key (papers sit under the EXPERIMENTS key, told apart by document-id prefix
     # after retrieval): /v1/search's business, a plain corpus value from here.
     PAPERS = "papers"

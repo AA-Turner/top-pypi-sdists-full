@@ -1,4 +1,6 @@
+import re
 import sys
+import warnings
 import xml.etree.ElementTree as ET
 
 import matplotlib.pyplot as plt
@@ -6,6 +8,7 @@ import pytest
 
 import aerosandbox as asb
 import aerosandbox.numpy as np
+from aerosandbox._version5 import AeroSandboxFutureWarning
 from aerosandbox.geometry import (
     Airfoil,
     Airplane,
@@ -67,7 +70,114 @@ def test_reference_values():
     airplane = Airplane(wings=[wing])
     assert airplane.name == "Untitled"
     assert np.all(airplane.xyz_ref == 0) and len(airplane.xyz_ref) == 3
-    assert airplane.fuselages == airplane.propulsors == []
+    assert list(airplane.fuselages) == list(airplane.propulsors) == []
+
+
+def test_reference_values_warn_if_the_geometry_changed(tmp_path):
+    """In AeroSandbox 5.0, they follow the geometry, unless they are set. Here, they keep their values."""
+    op_point = asb.OperatingPoint(velocity=10, alpha_deg=5)
+
+    def CL(airplane):
+        return asb.AeroBuildup(airplane, op_point).run()["CL"]
+
+    def made(**kwargs):
+        wing = make_wing(half_span=2, chord=1, symmetric=True)
+        return Airplane(wings=[wing], **kwargs)
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", AeroSandboxFutureWarning)
+        airplane, given = made(), made(s_ref=4, c_ref=1, b_ref=4)  # The same values
+        assert CL(airplane) == CL(given)
+        for a in (airplane, given):  # Another area and chord, with the same span
+            a.wings[0].xsecs[0].chord = 3
+        expected = CL(given)  # Set by the user
+        airplane.save(tmp_path / "airplane.asb")
+        # From a file, as in AeroSandbox 5.0
+        assert CL(asb.load(tmp_path / "airplane.asb")) == expected
+    with pytest.warns(AeroSandboxFutureWarning, match="`s_ref`, `c_ref` came from") as caught:
+        assert CL(airplane.copy()) == expected  # As before
+    assert caught[0].filename == __file__
+    airplane.s_ref = airplane.s_ref  # Set now, as in AeroSandbox 5.0
+    with pytest.warns(AeroSandboxFutureWarning, match="`c_ref` came from"):
+        CL(airplane)
+    airplane.c_ref = 2
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", AeroSandboxFutureWarning)
+        CL(airplane)
+
+
+def test_lists_of_parts_warn_where_version_5_raises(tmp_path):
+    """In AeroSandbox 5.0, `airplane.wings` and the others are tuples: changing them raises. Here, it warns."""
+    import copy
+    import pickle
+
+    wing, tail = make_wing(2, 1, symmetric=True), make_wing(1, 0.5)
+    fuselage = Fuselage(
+        xsecs=[FuselageXSec(xyz_c=[x, 0, 0], radius=0.1) for x in (0, 1)]
+    )
+    given = [wing]
+    airplane = Airplane(wings=given, fuselages=[fuselage])
+    given.append(tail)  # The airplane keeps its own list, as in AeroSandbox 5.0
+    assert len(airplane.wings) == 1
+    assert Airplane(wings=airplane.wings).wings is not airplane.wings  # Also of another
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", AeroSandboxFutureWarning)
+        # Reading, and setting a new list, as in AeroSandbox 5.0
+        assert airplane.wings[0] is wing and len(airplane.wings[:]) == 1
+        assert list(airplane.wings + airplane.fuselages) == [wing, fuselage]
+        assert wing in airplane.wings and list(airplane.propulsors) == []
+        assert np.array(airplane.wings).shape == (1,)
+        assert airplane.wings == airplane.deepcopy().wings
+        for copied in (copy.copy(airplane.wings), copy.deepcopy(airplane.wings)):
+            assert type(copied) is list
+        assert airplane.copy().wings is airplane.wings  # A shallow copy, as before
+        airplane.wings = [*airplane.wings, tail]
+        airplane.save(tmp_path / "airplane.asb")
+        opti = asb.Opti()
+        opti.minimize(opti.variable(init_guess=1) ** 2)
+        sol = opti.solve(verbose=False)
+        for loaded in (
+            pickle.loads(pickle.dumps(airplane)),
+            airplane.deepcopy(),
+            sol(airplane),
+            asb.load(tmp_path / "airplane.asb"),  # Written as before AeroSandbox 4.6
+        ):
+            assert loaded == airplane and type(loaded.wings) is type(airplane.wings)
+    # Pickles and files hold plain lists, as before AeroSandbox 4.6
+    assert b"_PartsList" not in pickle.dumps(airplane)
+    assert type(pickle.loads(pickle.dumps(airplane.wings))) is list
+
+    changes = {
+        "`.append()`": lambda parts: parts.append(tail),
+        "`.extend()`": lambda parts: parts.extend([tail]),
+        "`.insert()`": lambda parts: parts.insert(0, tail),
+        "`.pop()`": lambda parts: parts.pop(),
+        "`.remove()`": lambda parts: parts.remove(wing),
+        "`.clear()`": lambda parts: parts.clear(),
+        "`.sort()`": lambda parts: parts.sort(key=id),
+        "`.reverse()`": lambda parts: parts.reverse(),
+        "`[i] = ...`": lambda parts: parts.__setitem__(0, tail),
+        "`del [i]`": lambda parts: parts.__delitem__(0),
+        "`+=`": lambda parts: parts.__iadd__([tail]),
+        "`*=`": lambda parts: parts.__imul__(2),
+        "`+` of": lambda parts: parts + [tail],
+        "`==` (or `!=`)": lambda parts: parts == [wing, tail],
+        "`airplane.wings.copy()`": lambda parts: parts.copy(),
+    }
+    for shown, change in changes.items():
+        with pytest.warns(AeroSandboxFutureWarning, match=re.escape(shown)) as caught:
+            change(airplane.deepcopy().wings)
+        assert caught[0].filename == __file__
+    for kind in ("fuselages", "propulsors"):
+        with pytest.warns(AeroSandboxFutureWarning, match="`.clear\\(\\)`"):
+            getattr(airplane.deepcopy(), kind).clear()
+    with pytest.warns(AeroSandboxFutureWarning, match="`airplane.wings = \\[\\*airplane.wings"):
+        airplane.wings += [tail]  # Also an error in AeroSandbox 5.0
+    with pytest.warns(AeroSandboxFutureWarning, match="`\\+` of"):  # By `_PartsList.__radd__`
+        assert type([tail] + airplane.wings) is list
+    with pytest.warns(AeroSandboxFutureWarning, match="`==`"):
+        assert [wing] != airplane.wings  # By `_PartsList.__ne__`
 
 
 @pytest.mark.parametrize(
@@ -201,7 +311,7 @@ def test_XFLR5_export_geometry(tmp_path, twin_fins):
     def make_tapered_wing(*xsecs, **kwargs):
         return Wing(
             xsecs=[
-                WingXSec(xyz_le=xyz_le, chord=chord, twist=twist, airfoil=airfoil)
+                WingXSec(xyz_le=xyz_le, chord=chord, twist_deg=twist, airfoil=airfoil)
                 for xyz_le, chord, twist in xsecs
             ],
             **kwargs,
@@ -256,8 +366,8 @@ def test_XFLR5_export_of_a_vertical_wing_with_twist(tmp_path):
         return asb.Wing(
             name=name,
             xsecs=[
-                asb.WingXSec([0, 0, 0], twist=1),
-                asb.WingXSec([0, *xyz_tip], twist=1),
+                asb.WingXSec([0, 0, 0], twist_deg=1),
+                asb.WingXSec([0, *xyz_tip], twist_deg=1),
             ],
             **kwargs,
         )
@@ -518,15 +628,15 @@ def test_draw_shows_control_surface_deflections():
 
     assert min(get_lowest_points(airplane)) > -0.065  # Half the airfoil thickness
 
-    deflected_airplane = airplane.with_control_deflections({"flap": 30})
+    deflected_airplane = airplane.with_control_deflections(deflections_deg={"flap": 30})
     assert get_lowest_points(deflected_airplane) == pytest.approx(
         [-0.3 * np.sind(30)] * 3, abs=0.01
     )
     for thing in (airplane, deflected_airplane):  # The original stays as it is
         (surface,) = thing.wings[0].xsecs[0].control_surfaces
-        assert surface.deflection == (30 if thing is deflected_airplane else 0)
+        assert surface.deflection_deg == (30 if thing is deflected_airplane else 0)
     with pytest.warns(UserWarning, match="no control surface with the name 'flpa'"):
-        same_airplane = airplane.with_control_deflections({"flpa": 30})
+        same_airplane = airplane.with_control_deflections(deflections_deg={"flpa": 30})
     assert same_airplane == airplane
 
 

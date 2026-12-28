@@ -38,6 +38,7 @@ from .app_server.session.models import (
     MessageRole,
     NoticeKind,
     NoticeLevel,
+    Outcome,
     PromptSuggestion,
     ProtocolError,
     ResourceLinkContentBlock,
@@ -94,6 +95,8 @@ class WorkflowMessageHistoryEntry(WorkflowHistoryEntryBase):
     type: Literal["message"] = "message"
     role: MessageRole
     content: list[ContentBlock] = Field(default_factory=list)
+    # Set on a user message no model call read, as `MessageHistoryEntry.outcome`.
+    outcome: Outcome | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class WorkflowAgentContextMessageHistoryEntry(WorkflowHistoryEntryBase, AgentContextMessage):
@@ -192,6 +195,7 @@ class WorkflowEncryptedHistoryEntry(WorkflowHistoryEntryMetadata):
     )
     tool_call_id: ToolCallId | None = Field(default=None, exclude_if=lambda value: value is None)
     name: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    outcome: Outcome | None = Field(default=None, exclude_if=lambda value: value is None)
     encrypted: EncryptedValue
 
 

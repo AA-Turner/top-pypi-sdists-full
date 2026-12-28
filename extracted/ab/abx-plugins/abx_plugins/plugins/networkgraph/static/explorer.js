@@ -1,24 +1,4 @@
 "use strict";
-const $ = (id) => document.getElementById(id),
-  el = (p, tag, cls = "", text = null) => {
-    const n = document.createElement(tag);
-    n.className = cls;
-    if (text != null) n.textContent = text;
-    p.append(n);
-    return n;
-  },
-  btn = (p, text, fn, cls = "") => {
-    const b = el(p, "button", cls, text);
-    b.onclick = fn;
-    return b;
-  },
-  num = (n) => n.toLocaleString("en-US"),
-  inc = (m, k, n = 1) => m.set(k, (m.get(k) || 0) + n),
-  push = (m, k, v) => {
-    if (!m.has(k)) m.set(k, []);
-    m.get(k).push(v);
-  },
-  short = (v, n) => (v.length > n ? v.slice(0, n - 1) + "…" : v);
 const dialog = document.querySelector("dialog"),
   input = dialog.querySelector("input"),
   main = document.querySelector("main");
@@ -42,7 +22,7 @@ const byID = new Map(),
 const url = (i) => (actualHosts[i] || hosts[rows[i][1]]) + rows[i][7],
   name = (i) => rows[i][5] || url(i),
   formatSize = (n) =>
-    n >= 1e9 ? (n / 1e9).toFixed(1) + " GB" : n >= 1e6 ? (n / 1e6).toFixed(1) + " MB" : Math.round(n / 1e3) + " KB";
+    n >= 1e9 ? (n / 1e9).toFixed(1) + " GB" : n >= 1e6 ? Math.round(n / 1e6) + " MB" : Math.round(n / 1e3) + " KB";
 // Count distinct pages before zooming in, so recaptures stay together
 // and a page keeps its label as the surrounding community narrows.
 function distinguishPages(nodes) {
@@ -301,7 +281,7 @@ function scopeName() {
   const labels = [];
   let filtered = false;
   for (const [key, value] of listParams) {
-    if (!value || ["view", "o", "p", "page", "sidebar", "sidebar_sort", "search_mode"].includes(key)) continue;
+    if (!value || ["viewer", "o", "p", "page", "sidebar", "sidebar_sort", "search_mode"].includes(key)) continue;
     if (key.endsWith("_label")) {
       if (listParams.has(key.slice(0, -6))) labels.push(value);
     } else filtered = true;
@@ -419,6 +399,9 @@ let returnMap,
   reading = false;
 async function render(zooming = false) {
   const id = ++renderID;
+  updateActions(null);
+  $("caption").textContent = "";
+  $("pages").replaceChildren();
   discovery = null;
   if ($("pause")) clearTimeout(expandTimer);
   $("pause").hidden = true;
@@ -563,7 +546,7 @@ function rebuild(sync = true, zooming = false) {
     dy = layout.h / 2 - domainView.y * zo;
     $("points").replaceChildren();
     $("empty").hidden = true;
-    caption([], "");
+    caption("");
     prepareZoom();
     breadcrumbs();
     expandDomain(domainView.d, requestNumber).catch(reportReadError);
@@ -679,18 +662,10 @@ function metrics(entries) {
     e.append(" " + (n === 1 ? name.replace(/s$/, "") : name));
   }
 }
-function caption(legend, summary, more) {
-  const e = $("caption");
-  e.replaceChildren();
-  e.classList.remove("inspecting");
+function caption(summary, more) {
   $("commands").replaceChildren();
-  for (const [type, label] of legend) {
-    const s = el(e, "span");
-    el(s, "em", type);
-    s.append(label);
-  }
-  el(e, "div", "spacer");
-  el(e, "span", "", summary);
+  $("pages").replaceChildren();
+  $("caption").textContent = summary;
   if (more) btn($("commands"), more[0], more[1]);
 }
 function summary() {
@@ -740,7 +715,7 @@ function draw() {
     w = map.clientWidth,
     h = map.clientHeight;
   if (w < 10 || h < 10) return;
-  if (domainView && layout) {
+  if ((domainView || openingDomain) && layout) {
     // The iframe changes size when the library sidebars open or close.
     // Preserve the camera center in the new plot.
     dx += (w - layout.w) / 2;
@@ -835,6 +810,9 @@ async function overview(refresh = false) {
     source.weight += Math.log2(1 + l.strength);
     target.weight += Math.log2(1 + l.strength);
   }
+  // A domain without recorded edges still needs a landing point when returning from a page.
+  const center = hostIndex.get(options().get("center"));
+  if (scope.byHost.has(center)) ensure(center);
   let partition = null;
   if (graphEdges.length) {
     // Recompute communities from the selected graph as the stream grows.
@@ -1002,4 +980,51 @@ function bind() {
       draw();
     }
   }).observe($("plot"));
+}
+
+// Only the collection explorer has routes and domain navigation. Keep these
+// actions out of the zoom code embedded in standalone paper previews.
+function resetZoom(zooming = false) {
+  if (!zooming) cancelZoom();
+  requestNumber++;
+  openingDomain = false;
+  $("plot").removeAttribute("aria-busy");
+  clearTimeout(panTimer);
+  stopMotion();
+  domainView = null;
+  zo = 1;
+  dx = dy = 0;
+  $("detail").replaceChildren();
+  sprites.clear();
+  $("morePages").hidden = true;
+  $("detail").hidden = true;
+  $("plot").classList.remove("closeup");
+}
+function prepareZoom() {
+  initDrag();
+  $("resetNodes").hidden = !pins().size;
+  if (inDetail()) {
+    paint();
+    return;
+  }
+  layout.back = $("back").disabled;
+  paint();
+}
+function restorePosition(scene) {
+  if (layout !== scene) return;
+  const opts = options();
+  const host = opts.get("zoom");
+  const d = hostIndex.get(host);
+  if (!inDetail() && d != null && scope.byHost.has(d)) {
+    return zoomDomain(d, opts);
+  }
+  if (opts.has("center") || opts.has("map") || opts.has("x") || opts.has("y")) {
+    zo = clamp(Number(opts.get("map")) || 1, inDetail() ? 0.65 : 1, inDetail() ? 3 : 40);
+    const center = hostIndex.get(opts.get("center"));
+    const anchor = inDetail() ? null : mapPoint(center);
+    if (anchor && scene.graph) scene.graph.focused = scene.graph.nodes.get(center);
+    dx = scene.w * (0.5 + clamp(Number(opts.get("x")) || 0, -zo / 2, zo / 2)) - (anchor?.x ?? scene.w / 2) * zo;
+    dy = scene.h * (0.5 + clamp(Number(opts.get("y")) || 0, -zo / 2, zo / 2)) - (anchor?.y ?? scene.h / 2) * zo;
+    paint();
+  }
 }

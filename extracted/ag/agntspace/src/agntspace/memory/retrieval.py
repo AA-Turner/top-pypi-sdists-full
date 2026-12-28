@@ -893,9 +893,11 @@ def _collect_graph_candidates(
     name path, but DOES resolve by content. Used only when the exact path
     misses, so queries that already resolve are unchanged.
     """
+    withhold = getattr(knowledge_graph, "gated_facts_withheld", lambda: False)() is True
+    options = {"exclude_gated": True} if withhold else {}
     graph_result = None
     try:
-        graph_result = knowledge_graph.query_entity(query)
+        graph_result = knowledge_graph.query_entity(query, **options)
     except Exception:
         log.debug("retrieval: query_entity failed", exc_info=True)
 
@@ -948,7 +950,7 @@ def _collect_graph_candidates(
             continue
         seen_mentions.add(key)
         try:
-            res = knowledge_graph.query_entity(mention)
+            res = knowledge_graph.query_entity(mention, **options)
         except Exception:
             log.debug("retrieval: query_entity(mention) failed", exc_info=True)
             continue
@@ -981,7 +983,7 @@ def _collect_graph_candidates(
                 continue
             seen_slugs.add(slug)
             try:
-                res = knowledge_graph.query_entity(slug)
+                res = knowledge_graph.query_entity(slug, **options)
             except Exception:
                 log.debug("retrieval: query_entity(slug) failed", exc_info=True)
                 continue
@@ -999,7 +1001,8 @@ def _collect_graph_candidates(
     # Last resort — fuzzy name matches as weak candidates.
     fuzzy = []
     try:
-        fuzzy = knowledge_graph.search_entities(query) or []
+        fuzzy = (knowledge_graph.search_entities_ungated(query) if withhold else
+                 knowledge_graph.search_entities(query)) or []
     except Exception:
         log.debug("retrieval: search_entities failed", exc_info=True)
     if fuzzy:

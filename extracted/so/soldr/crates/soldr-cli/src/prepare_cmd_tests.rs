@@ -2,8 +2,10 @@
 //! production-source ceiling.
 
 use super::*;
+use crate::fetch::xwin_cache::ensure_xwin_case_aliases;
+use crate::prepare_github_env::append_env;
 use crate::TEST_PROCESS_ENV_LOCK as ENV_LOCK;
-use std::ffi::{OsStr, OsString};
+use std::time::Duration;
 
 fn reld_selection(
     choice: crate::linker::LinkerChoice,
@@ -110,6 +112,23 @@ fn scrub_flag_globals() -> Vec<EnvVarGuard> {
     .collect()
 }
 
+/// The MSVC target's variables, unset for the guards' lifetime.
+#[must_use]
+fn scrub_msvc_target_env() -> Vec<EnvVarGuard> {
+    use crate::core::EnvFamily;
+    [
+        EnvFamily::Cc.with_segment("x86_64_pc_windows_msvc"),
+        EnvFamily::Cxx.with_segment("x86_64_pc_windows_msvc"),
+        EnvFamily::Ar.with_segment("x86_64_pc_windows_msvc"),
+        EnvFamily::CargoTargetLinker.with_segment("X86_64_PC_WINDOWS_MSVC"),
+        EnvFamily::CargoTargetRustflags.with_segment("X86_64_PC_WINDOWS_MSVC"),
+    ]
+    .into_iter()
+    .map(EnvVarGuard::remove)
+    .chain([EnvVarGuard::remove(crate::core::EnvKey::XwinCacheDir)])
+    .collect()
+}
+
 // soldr#1663 follow-up: one shared cwd guard at the crate root, for the
 // same reason there is one shared env barrier -- a per-module copy makes
 // each site look correct while leaving the global state unprotected.
@@ -162,8 +181,12 @@ fn apply_blessed_prep_env_exports_mingw_and_syslib_env() {
         ],
         ..Default::default()
     };
-    apply_blessed_prep_env(Some(&github_env), &prep, "x86_64-pc-windows-gnu")
-        .expect("apply prep env");
+    apply_blessed_prep_env(
+        Some(&github_env),
+        &prep,
+        &TargetScope::for_current_host("x86_64-pc-windows-gnu"),
+    )
+    .expect("apply prep env");
     assert_eq!(
         crate::core::EnvKey::MingwW64GccRoot
             .var()
@@ -186,22 +209,12 @@ fn apply_blessed_prep_env_exports_mingw_and_syslib_env() {
 
 #[test]
 fn apply_blessed_prep_env_exports_msvc_target_env() {
+    if crate::test_search_path::rerun_with_search_path("") {
+        return;
+    }
     let _lock = ENV_LOCK.lock();
     let _flag_globals = scrub_flag_globals();
-    let _cc =
-        EnvVarGuard::remove(crate::core::EnvFamily::Cc.with_segment("x86_64_pc_windows_msvc"));
-    let _cxx =
-        EnvVarGuard::remove(crate::core::EnvFamily::Cxx.with_segment("x86_64_pc_windows_msvc"));
-    let _ar =
-        EnvVarGuard::remove(crate::core::EnvFamily::Ar.with_segment("x86_64_pc_windows_msvc"));
-    let _linker = EnvVarGuard::remove(
-        crate::core::EnvFamily::CargoTargetLinker.with_segment("X86_64_PC_WINDOWS_MSVC"),
-    );
-    let _rustflags = EnvVarGuard::remove(
-        crate::core::EnvFamily::CargoTargetRustflags.with_segment("X86_64_PC_WINDOWS_MSVC"),
-    );
-    let _xwin = EnvVarGuard::remove(crate::core::EnvKey::XwinCacheDir);
-    let _path = EnvVarGuard::set(crate::core::EnvKey::Path, "");
+    let _msvc = scrub_msvc_target_env();
 
     let tmp = kernal_api::fs::TemporaryDirectory::new().expect("tmpdir");
     let github_env = tmp.path().join("github-env");
@@ -238,8 +251,12 @@ fn apply_blessed_prep_env_exports_msvc_target_env() {
         ],
         ..Default::default()
     };
-    apply_blessed_prep_env(Some(&github_env), &prep, "x86_64-pc-windows-msvc")
-        .expect("apply prep env");
+    apply_blessed_prep_env(
+        Some(&github_env),
+        &prep,
+        &TargetScope::for_current_host("x86_64-pc-windows-msvc"),
+    )
+    .expect("apply prep env");
     assert_eq!(
         crate::core::EnvFamily::Cc
             .target("x86_64_pc_windows_msvc")
@@ -423,7 +440,8 @@ fn xwin_cache_case_aliases_mixed_case_sdk_files() {
     let case_insensitive = tmp.path().join("caseprobe").exists();
     std::fs::remove_file(&probe).ok();
 
-    let created = ensure_xwin_case_aliases(&xwin).expect("aliases");
+    let writable_xwin = crate::core::WritableManagedDir::new(xwin);
+    let created = ensure_xwin_case_aliases(&writable_xwin).expect("aliases");
     let expected_created = if crate::platform::host::facts::os()
         == crate::platform::host::facts::HostOs::Windows
         || case_insensitive
@@ -440,7 +458,7 @@ fn xwin_cache_case_aliases_mixed_case_sdk_files() {
     assert!(lib.join("userenv.lib").is_file());
     assert!(include.join("windows.h").is_file());
 
-    let created_again = ensure_xwin_case_aliases(&xwin).expect("aliases are idempotent");
+    let created_again = ensure_xwin_case_aliases(&writable_xwin).expect("aliases are idempotent");
     assert_eq!(created_again, 0);
 }
 
@@ -570,6 +588,7 @@ fn rustup_add_target_scopes_to_pinned_toolchain_channel() {
         crate::core::EnvKey::RustupHome,
         fake_rustup.with_file_name("rustup-home"),
     );
+    let _rt = EnvVarGuard::remove(crate::core::EnvKey::RustupToolchain);
     let _root = EnvVarGuard::set(crate::core::EnvKey::SoldrCacheDir, &soldr_root);
     let _log = EnvVarGuard::set(crate::core::EnvKey::SoldrRustupLog, &log);
 
@@ -579,6 +598,59 @@ fn rustup_add_target_scopes_to_pinned_toolchain_channel() {
     assert!(
         body.contains("args=target add x86_64-pc-windows-gnu --toolchain 1.94.1"),
         "fake rustup should receive pinned toolchain args, got: {body}"
+    );
+}
+
+#[test]
+fn rustup_add_target_prefers_rustup_toolchain_env_over_pinned_manifest() {
+    let _lock = ENV_LOCK.lock();
+    let tmp = kernal_api::fs::TemporaryDirectory::new().expect("tmpdir");
+    let soldr_root = tmp.path().join("soldr-root");
+    let project = tmp.path().join("project");
+    std::fs::create_dir_all(&project).expect("project dir");
+    std::fs::write(
+        project.join("rust-toolchain.toml"),
+        "[toolchain]\nchannel = \"1.94.1\"\n",
+    )
+    .expect("write toolchain");
+    let log = tmp.path().join("rustup.log");
+    let fake_rustup = tmp.path().join(
+        if crate::platform::host::facts::os() == crate::platform::host::facts::HostOs::Windows {
+            "rustup.cmd"
+        } else {
+            "rustup"
+        },
+    );
+    write_host_script(
+        &fake_rustup,
+        "@echo off\r\necho args=%* >> \"%SOLDR_RUSTUP_LOG%\"\r\n",
+        "#!/bin/sh\nprintf 'args=%s\\n' \"$*\" >> \"$SOLDR_RUSTUP_LOG\"\n",
+    );
+    // Pre-populate the pinned channel's target std so the buggy precedence
+    // either false-hits the fast path or passes `--toolchain 1.94.1`.
+    let rustup_home = tmp.path().join("rustup-home");
+    let host = crate::pyo3_detect::host_triple();
+    let pinned_std_dir = rustup_home
+        .join("toolchains")
+        .join(format!("1.94.1-{host}"))
+        .join("lib/rustlib/x86_64-pc-windows-gnu/lib");
+    std::fs::create_dir_all(&pinned_std_dir).expect("pinned std dir");
+    std::fs::write(pinned_std_dir.join("libcore-test.rlib"), b"rlib").expect("libcore");
+
+    let _cwd_guard = CwdGuard::enter(&project);
+    let _rustup = EnvVarGuard::set(crate::core::EnvKey::SoldrTestRustupBin, &fake_rustup);
+    let _rh = EnvVarGuard::set(crate::core::EnvKey::RustupHome, &rustup_home);
+    let _rt = EnvVarGuard::set(crate::core::EnvKey::RustupToolchain, "1.99.0");
+    let _root = EnvVarGuard::set(crate::core::EnvKey::SoldrCacheDir, &soldr_root);
+    let _log = EnvVarGuard::set(crate::core::EnvKey::SoldrRustupLog, &log);
+
+    rustup_add_target("x86_64-pc-windows-gnu").expect("rustup target add");
+
+    let body = std::fs::read_to_string(&log)
+        .expect("RUSTUP_TOOLCHAIN override must not false-hit pinned channel std");
+    assert!(
+        body.contains("args=target add x86_64-pc-windows-gnu --toolchain 1.99.0"),
+        "RUSTUP_TOOLCHAIN must override rust-toolchain.toml, got: {body}"
     );
 }
 
@@ -619,6 +691,7 @@ fn rustup_add_target_skips_spawn_when_std_libcore_already_present() {
     let _cwd_guard = CwdGuard::enter(&project);
     let _rustup = EnvVarGuard::set(crate::core::EnvKey::SoldrTestRustupBin, &fake_rustup);
     let _rh = EnvVarGuard::set(crate::core::EnvKey::RustupHome, &rustup_home);
+    let _rt = EnvVarGuard::remove(crate::core::EnvKey::RustupToolchain);
     let _root = EnvVarGuard::set(crate::core::EnvKey::SoldrCacheDir, &soldr_root);
     let _log = EnvVarGuard::set(crate::core::EnvKey::SoldrRustupLog, &log);
 
@@ -659,6 +732,7 @@ fn rustup_add_targets_batches_missing_triples_into_single_invocation() {
     let _cwd_guard = CwdGuard::enter(&project);
     let _rustup = EnvVarGuard::set(crate::core::EnvKey::SoldrTestRustupBin, &fake_rustup);
     let _rh = EnvVarGuard::set(crate::core::EnvKey::RustupHome, &rustup_home);
+    let _rt = EnvVarGuard::remove(crate::core::EnvKey::RustupToolchain);
     let _root = EnvVarGuard::set(crate::core::EnvKey::SoldrCacheDir, &soldr_root);
     let _log = EnvVarGuard::set(crate::core::EnvKey::SoldrRustupLog, &log);
 
@@ -738,6 +812,7 @@ fn lint_provisions_the_pin_and_all_targets_once_before_fanout() {
     let _cwd_guard = CwdGuard::enter(&project);
     let _rustup = EnvVarGuard::set(crate::core::EnvKey::SoldrTestRustupBin, &fake_rustup);
     let _rh = EnvVarGuard::set(crate::core::EnvKey::RustupHome, &rustup_home);
+    let _rt = EnvVarGuard::remove(crate::core::EnvKey::RustupToolchain);
     let _root = EnvVarGuard::set(
         crate::core::EnvKey::SoldrCacheDir,
         tmp.path().join("soldr-root"),
@@ -1085,8 +1160,8 @@ fn soldr_workspace_metadata_dogfood() {
 // For each triple we assert:
 //   - If it's in soldr's supported subset ({x86_64, aarch64} ×
 //     {pc-windows-msvc, apple-darwin, unknown-linux-gnu,
-//     unknown-linux-musl}) → classify_target returns Ok with the
-//     expected attrs.
+//     unknown-linux-musl}, plus x86_64-pc-windows-gnu) →
+//     classify_target returns Ok with the expected attrs.
 //   - Otherwise → returns Err. This protects against the fuzzy
 //     matcher silently routing some `wasm32-...` or
 //     `riscv64gc-...` to one of the supported arms.

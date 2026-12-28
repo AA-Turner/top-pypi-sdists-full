@@ -30,6 +30,7 @@ import aiosqlite
 import httpx
 
 from agntspace.llm.ollama_discovery import OLLAMA_BASE
+from agntspace.security.vault_privacy import private_result
 from agntspace.vault.message_docs import (
     MESSAGE_DOC_PREFIX,
     chunked,
@@ -574,6 +575,8 @@ class VaultEmbeddings:
             else:
                 relative = str(file_path.relative_to(self._vault.vault_dir)).replace("\\", "/")
 
+            if relative.casefold().endswith("contract.md"):
+                continue  # policy paths must never be embedded or indexed
             if any(relative.startswith(f"{d}/") for d in self._exclude_dirs):
                 continue
 
@@ -687,6 +690,8 @@ class VaultEmbeddings:
         caps a single pass; future windowing (recency/salience) hooks here.
         Returns the count of newly-embedded messages.
         """
+        if private_result(self._vault, "messages:"):
+            return 0
         if not self._store_available():
             log.warning(
                 "embeddings.index_messages: no vault_search.db attached — "
@@ -823,7 +828,7 @@ class VaultEmbeddings:
         is synchronous with an 8s timeout, so running it inline would stall the
         event loop, and every concurrent chat stream with it, for that long.
         """
-        if not message_id or not self._store_available():
+        if not message_id or not self._store_available() or private_result(self._vault, "messages:"):
             return False
         try:
             cur = await self._db.execute(
@@ -1129,7 +1134,7 @@ class VaultEmbeddings:
             await cur.close()
             results = [
                 {"path": r[0], "chunk_index": r[1], "text": r[3] or "", "score": 1.0 - r[2]}
-                for r in rows
+                for r in rows if not private_result(self._vault, r[0])
             ]
             # chunk_text rides in vec_chunks (CHUNK-level).
             # _enrich_hybrid_text only backfills doc-level text for rows written
@@ -1215,6 +1220,8 @@ class VaultEmbeddings:
                 )
                 rows = list(await cur.fetchall())
 
+            # Recheck both the FTS and vector halves before merging stale rows.
+            rows = [r for r in rows if not private_result(self._vault, r[1])]
             # ── Blend ──
             vec_rows = [r for r in rows if r[0] == "vec"]
             fts_rows = [r for r in rows if r[0] == "fts"]

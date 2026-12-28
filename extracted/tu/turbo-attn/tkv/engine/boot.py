@@ -581,6 +581,46 @@ def _reserve_int8_scratch(plan: BootPlan, bits: tuple[int, int], *, bf16_slab: b
     return int(nbytes)
 
 
+def _plan_stored_prefill(
+    plan: BootPlan, bits: tuple[int, int], pairs: tuple[bool, bool]
+) -> dict[str, int]:
+    """Book and hold what the bf16 prefill over stored keys takes: keys decoded once, and partials.
+
+    What the budget does not hold is not taken. The launches then decode in their groups or stay whole."""
+    import torch
+
+    from tkv.kernels.cuda.prefill import stored_scratch
+
+    s = plan.adapter.shape()
+    device = torch.device("cuda", torch.cuda.current_device())
+    limit = stored_scratch.partials_limit(
+        stored_scratch.predec_scratch_keys_for_deployment(s.max_model_len, None, s.max_num_seqs),
+        num_kv_heads=s.num_kv_heads, head_dim=s.head_dim,
+    )  # fmt: skip
+    need = stored_scratch.demand_for_deployment(
+        device=device, limit=limit, k_bits=bits[0], v_bits=bits[1], k_pairs=pairs[0], v_pairs=pairs[1],
+        max_num_batched_tokens=s.max_num_batched_tokens, max_model_len=s.max_model_len,
+        max_num_seqs=s.max_num_seqs, num_q_heads=s.num_q_heads, num_kv_heads=s.num_kv_heads, head_dim=s.head_dim,
+    )  # fmt: skip
+    items = {}
+    for label, nbytes in (
+        ("prefill_decoded_keys", need.decoded_keys),
+        ("prefill_partials", need.partials),
+    ):
+        if nbytes and _pay(plan, nbytes, label) is not None:
+            items[label] = nbytes
+        elif nbytes:
+            logger.warning(
+                "TKV bf16 prefill: %s (%.1f MiB) exceeds the token budget.", label, nbytes / 2**20
+            )
+    partials = "prefill_partials" in items
+    stored_scratch.reserve(
+        device, decoded_keys=items.get("prefill_decoded_keys", 0),
+        o_elems=need.o_elems * partials, lse_elems=need.lse_elems * partials, limit=limit,
+    )  # fmt: skip
+    return items
+
+
 def _pay(plan: BootPlan, nbytes: int, label: str) -> int | None:
     """Book ``nbytes`` with the engine; None when it cannot."""
     try:
@@ -600,6 +640,8 @@ def plan_memory(
     int8_bits: tuple[int, int] = (8, 8),
     int8_prefill: bool | None = None,
     bf16_slab: bool = False,
+    stored_prefill: bool = False,
+    code_pairs: tuple[bool, bool] = (False, False),
 ) -> MemoryReport:
     "Plan, reserve, and book memory held outside the KV pool."
     plan._legal("plan_memory", Phase.MODEL_LOADED)
@@ -608,6 +650,10 @@ def plan_memory(
     int8 = int8_prefill_requested() if int8_prefill is None else int8_prefill
     if bf16_slab:
         int8 = True
+    if stored_prefill and not bf16_slab:
+        int8 = False
+        items |= _plan_stored_prefill(plan, int8_bits, code_pairs)
+        paid += sum(items.values())
     if int8:
         scratch = _reserve_int8_scratch(plan, int8_bits, bf16_slab=bf16_slab)
         booked = _pay(plan, scratch, "int8_prefill_scratch") if scratch else 0

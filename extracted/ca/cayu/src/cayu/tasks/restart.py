@@ -3,14 +3,21 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator
 
 from cayu._clock import normalize_utc_datetime
 from cayu._validation import require_clean_nonblank
 from cayu.tasks._cancellation import _task_cancellation_terminalization_request
-from cayu.tasks.cancellation import _task_cancellation_requested, _task_retry_cancellation_requested
+from cayu.tasks.cancellation import (
+    _TASK_CANCELLATION_FENCE_STATUSES,
+    _TASK_CANCELLATION_REQUESTED_REASON,
+    _TASK_RETRY_CANCELLATION_REQUESTED_REASON,
+    _task_cancellation_requested,
+    _task_retry_cancellation_requested,
+)
+from cayu.tasks.handler_cancellation import TaskStopRequest
 from cayu.tasks.records import (
     TASK_MAX_RESTARTS_LIMIT,
     Task,
@@ -36,6 +43,18 @@ DEFAULT_MAX_ABANDONED_RESTARTS = 2
 #: going away) and was gone before it could hand the task back. Kept in the evidence id, which
 #: every release reads, rather than as a new kind of record, which an older one would refuse.
 PLANNED_STOP_EVIDENCE_PREFIX = "planned-stop:"
+
+#: Begins the evidence of a cancellation because the task had used its restarts.
+RESTART_LIMIT_EVIDENCE_PREFIX = "restart-limit-reached:"
+
+
+def require_application_evidence_id(evidence_id: str) -> str:
+    """``evidence_id``, refused when it begins as one Runtime adds and reads as its own."""
+
+    for prefix in (PLANNED_STOP_EVIDENCE_PREFIX, RESTART_LIMIT_EVIDENCE_PREFIX):
+        if evidence_id.startswith(prefix):
+            raise ValueError(f"evidence_id must not begin with {prefix!r}, which Cayu adds itself.")
+    return evidence_id
 
 
 class TaskRestartLimitReached(Exception):
@@ -169,16 +188,44 @@ def fenced_by_worker_loss(task: Task) -> bool:
     the fence's error is the task's ``error``, so the answer stays the same afterwards.
     """
 
-    payload = task.status_payload if type(task.status_payload) is dict else {}
+    return _worker_loss_left_fence(task.status, task.status_payload, task.error)
+
+
+def _worker_loss_left_fence(
+    status: TaskStatus,
+    status_payload: dict[str, Any] | None,
+    task_error: dict[str, Any] | None,
+) -> bool:
+    payload = status_payload if type(status_payload) is dict else {}
     error = payload.get("error")
     if (
         error is None
-        and task.status is TaskStatus.CANCELLED
+        and status is TaskStatus.CANCELLED
         and "cancellation_reconciliation" in payload
     ):
-        error = task.error
+        error = task_error
     code = error.get("code") if type(error) is dict else None
     return type(code) is str and code in WORKER_LOSS_FENCE_CODES
+
+
+def _task_stop_request(
+    status: TaskStatus,
+    status_reason: str | None,
+    status_payload: dict[str, Any] | None,
+    error: dict[str, Any] | None,
+) -> TaskStopRequest | None:
+    """What a task's stored state says about stopping its handler."""
+
+    asked = status is TaskStatus.CANCELLED or (
+        status in _TASK_CANCELLATION_FENCE_STATUSES
+        and status_reason
+        in {_TASK_CANCELLATION_REQUESTED_REASON, _TASK_RETRY_CANCELLATION_REQUESTED_REASON}
+    )
+    if not asked:
+        return None
+    if _worker_loss_left_fence(status, status_payload, error):
+        return TaskStopRequest.WORKER_LOST
+    return TaskStopRequest.CANCELLED
 
 
 def _same_evidence(record: TaskRestartRecord, request: AbandonedTaskRestartRequest) -> bool:
@@ -387,6 +434,7 @@ async def restart_abandoned_task(
         ("evidence_id", evidence_id),
     ):
         require_clean_nonblank(value, name)
+    require_application_evidence_id(evidence_id)
     current = await task_store.load_task(task_id)
     if current is None:
         raise TaskTerminalizationConflict("Abandoned task restart lost its task.")
@@ -409,9 +457,22 @@ async def restart_abandoned_task(
         evidence_id=planned_stop_evidence(evidence_id) if stopped else evidence_id,
         max_restarts=max_restarts,
     )
-    if stopped:
+    if stopped and left_by_restart(current, restarted):
         await forget_task_worker_stop(task_store, task_id)
     return restarted
+
+
+def left_by_restart(observed: Task, restarted: Task) -> bool:
+    """Whether ``restarted`` is still as the restart of ``observed``'s lost claim left it.
+
+    A store answers a repeated restart with the task as it is now, which another worker may
+    have claimed or ended since. Every claim and release advances the claim generation.
+    """
+
+    return (
+        restarted.status is TaskStatus.PENDING
+        and restarted.claim_generation <= observed.claim_generation + 1
+    )
 
 
 async def restart_observed_abandoned_task(

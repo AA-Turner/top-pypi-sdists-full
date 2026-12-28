@@ -6,15 +6,17 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 import base64
-from collections.abc import Generator, Iterable, Iterator
-from dataclasses import dataclass
-from datetime import datetime, timezone
+from collections.abc import Callable, Generator, Iterable, Iterator
+from dataclasses import dataclass, replace
+from datetime import date, datetime, timedelta, timezone
+from datetime import time as dt_time
 import logging
 import os
 import time
 from typing import TYPE_CHECKING, Any, cast
 from unittest.mock import Mock
 from urllib.parse import urlencode
+import uuid
 
 if TYPE_CHECKING:
     from .shared_streams import PhotoStreamLibrary
@@ -33,6 +35,7 @@ from pyicloud.common.cloudkit import (
 )
 from pyicloud.const import CONTENT_TYPE, CONTENT_TYPE_TEXT
 from pyicloud.exceptions import (
+    HTTP_GONE,
     PyiCloudException,
     PyiCloudServiceNotActivatedException,
     PyiCloudServiceUnavailable,
@@ -57,6 +60,7 @@ from .exceptions import (
     PhotosApiError,
     PhotosRateLimited,
     PhotosServiceException,
+    PhotosSharedAlbumCopyError,
     PhotosZoneNotFoundError,
 )
 from .mappers import (
@@ -73,6 +77,7 @@ from .mappers import record_change_tag as _record_change_tag
 from .models import (
     PhotoChangeEvent,
     PhotoResource,
+    PhotosCopyJobStatus,
     PhotosPutAssetResult,
     PhotosUploadResponse,
     SmartAlbumSpec,
@@ -92,6 +97,10 @@ from .sync import PhotoSyncOptions, PhotoSyncResult, run_photo_sync, watch_photo
 LOGGER = logging.getLogger(__name__)
 
 SHARED_LIBRARY_ZONE_PREFIX = "SharedSync-"
+SHARED_ALBUM_ZONE_PREFIX = "SharedCollection-"
+ZONE_SHARE_RECORD_NAME = "cloudkit.zoneshare"
+SHARED_ALBUM_COPY_TIMEOUT = 120.0
+SHARED_ALBUM_COPY_INTERVAL = 1.0
 
 
 def _new_album_position() -> int:
@@ -234,6 +243,10 @@ def _can_use_typed_cloudkit(session: Any) -> bool:
 
 def _is_shared_library_zone_name(zone_name: str | None) -> bool:
     return bool(zone_name and zone_name.startswith(SHARED_LIBRARY_ZONE_PREFIX))
+
+
+def _is_shared_album_zone_name(zone_name: str | None) -> bool:
+    return bool(zone_name and zone_name.startswith(SHARED_ALBUM_ZONE_PREFIX))
 
 
 def _check_modify_response(
@@ -391,6 +404,7 @@ class BasePhotoLibrary(ABC):
         self._upload_hydration_timeout = upload_hydration_timeout
         self._upload_hydration_interval = upload_hydration_interval
         self.scope = scope
+        self._title: str | None = None
         self._indexing_state: str | None = None
         self._current_sync_token: str | None = None
         self.url = (
@@ -797,6 +811,15 @@ class PhotoLibrary(BasePhotoLibrary):
                 (smart_album, self.SMART_ALBUMS[smart_album])
                 for smart_album in SUPPORTED_SHARED_LIBRARY_SMART_ALBUMS
             )
+        elif self.scope == "shared-album":
+            # A shared album zone holds one flat list of photos: no smart albums
+            # beyond All Photos and no user albums to query.
+            smart_albums = (
+                (
+                    SmartAlbumEnum.ALL_PHOTOS,
+                    self.SMART_ALBUMS[SmartAlbumEnum.ALL_PHOTOS],
+                ),
+            )
         for smart_album, meta in smart_albums:
             direction = meta.direction
             if (
@@ -816,7 +839,7 @@ class PhotoLibrary(BasePhotoLibrary):
                     query_filters=list(meta.query_filters) or None,
                 )
             )
-        if self.scope == "shared-library":
+        if self.scope in ("shared-library", "shared-album"):
             return albums
         for record in self._fetch_album_records():
             album = self._convert_record_to_album(record)
@@ -1207,6 +1230,290 @@ class PhotoLibrary(BasePhotoLibrary):
         return self._asset_from_uploaded_records(upload_payload.records)
 
     @property
+    def title(self) -> str | None:
+        """Return a shared album's title, read from its zone share record.
+
+        Other libraries have no title and return ``None``.
+        """
+
+        if self.scope != "shared-album":
+            return None
+        if self._title is None:
+            client = self._require_typed_client("Shared album titles")
+            response = client.lookup(
+                record_names=[ZONE_SHARE_RECORD_NAME],
+                zone_id=CKZoneIDReq(**self.zone_id),
+            )
+            for record in response.records:
+                if isinstance(record, CKRecord):
+                    title = record.fields.get_value("cloudkit.title")
+                    if isinstance(title, str):
+                        self._title = title
+        return self._title
+
+    def owned_zone_id(self) -> dict[str, str]:
+        """Return this library's zone ID with its owner.
+
+        The private library is addressed without an owner, which queries accept
+        but ``records/copy/start`` answers with an HTTP 500: read the owner from
+        the zone list when it is missing.
+        """
+
+        zone_id = dict(self.zone_id)
+        if zone_id.get("ownerRecordName"):
+            return zone_id
+        client = self._require_typed_client("Zone owners")
+        for zone in client.zones_list().zones:
+            owner = zone.zoneID.ownerRecordName
+            if zone.zoneID.zoneName == zone_id["zoneName"] and owner:
+                return {**zone_id, "ownerRecordName": owner}
+        raise PhotosApiError(f"No owner found for zone {zone_id['zoneName']}")
+
+    def _require_typed_client(self, feature: str) -> PhotosCloudKitClient:
+        client = self._client
+        if client is None or not _can_use_typed_cloudkit(self.service.session):
+            raise PhotosServiceException(f"{feature} require typed CloudKit transport")
+        return client
+
+    def add_photos(
+        self,
+        photos: Iterable[PhotoAsset],
+        *,
+        timeout: float = SHARED_ALBUM_COPY_TIMEOUT,
+        interval: float = SHARED_ALBUM_COPY_INTERVAL,
+        batch_id: str | None = None,
+    ) -> list[PhotosCopyJobStatus]:
+        """Add photos that are already in iCloud Photos to this shared album.
+
+        iCloud copies the assets server-side, as the iCloud Photos web client
+        does, so nothing is uploaded again. The photos are grouped by the
+        library they come from, one copy job per library, and all of them are
+        posted to the album as one batch. Waits up to ``timeout`` seconds for
+        the jobs and raises ``PhotosApiError`` (usually
+        ``PhotosSharedAlbumCopyError``) if one does not finish, or fails
+        without its photos reaching the album. The timeout is shared across the
+        whole batch, not per job.
+
+        ``batch_id`` lets a caller retry a partially applied batch without
+        starting a second copy or posting twice: pass the ``batch_id`` from a
+        raised ``PhotosSharedAlbumCopyError``. Asset ids already present in the
+        album for that batch are skipped. The raised error carries the
+        ``batch_id``, the completed job ``statuses`` and the ``copied`` asset
+        ids so callers can resume or report what happened.
+        """
+
+        if self.scope != "shared-album":
+            raise PhotosServiceException(
+                "Photos can only be added this way to a shared album library"
+            )
+        client = self._require_typed_client("Shared album writes")
+        by_zone = self._group_photos_by_zone(photos, self.service)
+        if not by_zone:
+            return []
+        wanted = [name for _, names in by_zone.values() for name in names]
+
+        resuming = batch_id is not None
+        batch_id = batch_id if batch_id is not None else str(uuid.uuid4()).upper()
+        if resuming:
+            already = self._copied_in_batch(client, wanted, batch_id)
+            by_zone = self._drop_copied_zones(by_zone, already)
+        statuses: list[PhotosCopyJobStatus] = []
+        try:
+            if by_zone:
+                job_ids = self._start_copy_jobs(client, by_zone, batch_id)
+                deadline = time.monotonic() + max(timeout, 0.0)
+                self._run_copy_jobs(client, job_ids, deadline, interval, statuses)
+                self._check_copy_jobs(client, statuses, wanted, batch_id)
+            self._create_post(client, batch_id)
+        except PhotosServiceException as exc:
+            raise self._partial_failure(
+                exc, client, batch_id, wanted, statuses
+            ) from exc
+        return statuses
+
+    def _group_photos_by_zone(
+        self,
+        photos: Iterable[PhotoAsset],
+        service: Any,
+    ) -> dict[str, tuple[dict[str, str], list[str]]]:
+        """Group photos by source zone, validating their origin."""
+        by_zone: dict[str, tuple[dict[str, str], list[str]]] = {}
+        for photo in photos:
+            source = photo._library  # pylint: disable=protected-access
+            if source is None or photo._service is not service:  # pylint: disable=protected-access
+                raise PhotosServiceException(
+                    f"Photo {photo.id} does not come from this account's libraries"
+                )
+            zone_name = source.zone_id["zoneName"]
+            if zone_name not in by_zone:
+                by_zone[zone_name] = (source.owned_zone_id(), [])
+            names = by_zone[zone_name][1]
+            if photo.id not in names:
+                names.append(photo.id)
+        return by_zone
+
+    @staticmethod
+    def _drop_copied_zones(
+        by_zone: dict[str, tuple[dict[str, str], list[str]]],
+        already: set[str],
+    ) -> dict[str, tuple[dict[str, str], list[str]]]:
+        """Drop zones whose photos all reached the album in an earlier batch."""
+        result: dict[str, tuple[dict[str, str], list[str]]] = {}
+        for zone_name, (zone, names) in by_zone.items():
+            remaining = [name for name in names if name not in already]
+            if remaining:
+                result[zone_name] = (zone, remaining)
+        return result
+
+    def _start_copy_jobs(
+        self,
+        client: PhotosCloudKitClient,
+        by_zone: dict[str, tuple[dict[str, str], list[str]]],
+        batch_id: str,
+    ) -> list[str]:
+        """Start one copy job per source zone, sharing ``batch_id``."""
+        job_ids: list[str] = []
+        for zone_name, (source_zone, record_names) in by_zone.items():
+            payload: dict[str, Any] = {
+                "sourceZoneID": source_zone,
+                "targetZoneID": dict(self.zone_id),
+                "targetShareName": ZONE_SHARE_RECORD_NAME,
+                "batchId": batch_id,
+                "includeRecords": record_names,
+            }
+            if _is_shared_library_zone_name(zone_name):
+                payload["sourceShareName"] = ZONE_SHARE_RECORD_NAME
+            job_ids.append(client.start_copy_records(payload))
+        return job_ids
+
+    def _run_copy_jobs(
+        self,
+        client: PhotosCloudKitClient,
+        job_ids: list[str],
+        deadline: float,
+        interval: float,
+        statuses: list[PhotosCopyJobStatus],
+    ) -> None:
+        """Wait for every copy job, appending statuses and raising on failure."""
+        for job_id in job_ids:
+            statuses.append(
+                self._wait_for_copy_job(
+                    client, job_id, deadline=deadline, interval=interval
+                )
+            )
+
+    def _check_copy_jobs(
+        self,
+        client: PhotosCloudKitClient,
+        statuses: list[PhotosCopyJobStatus],
+        wanted: list[str],
+        batch_id: str,
+    ) -> None:
+        """Raise if a job failed without its photos reaching the album."""
+        failed = next((status for status in statuses if not status.is_success), None)
+        if failed is None:
+            return
+        if self._copied_in_batch(client, wanted, batch_id) != set(wanted):
+            raise PhotosApiError(
+                f"Photos copy job {failed.jobID} ended {failed.status}: "
+                f"{failed.serverErrorCode or failed.reason or 'no reason'}",
+                payload=failed.model_dump(mode="json"),
+            )
+
+    def _partial_failure(
+        self,
+        cause: PhotosServiceException,
+        client: PhotosCloudKitClient,
+        batch_id: str,
+        wanted: list[str],
+        statuses: list[PhotosCopyJobStatus],
+    ) -> PhotosSharedAlbumCopyError:
+        """Build a partial-failure error carrying the batch's state.
+
+        The album is read back on a best-effort basis: failing to read it must
+        not hide the batch id the caller needs to resume.
+        """
+        try:
+            confirmed = self._copied_in_batch(client, wanted, batch_id)
+        except PhotosServiceException:
+            LOGGER.debug("Could not read back batch %s", batch_id, exc_info=True)
+            confirmed = set()
+        return PhotosSharedAlbumCopyError(
+            str(cause),
+            batch_id=batch_id,
+            statuses=list(statuses),
+            copied=[name for name in wanted if name in confirmed],
+            payload=getattr(cause, "payload", None),
+            status=getattr(cause, "status", None),
+        )
+
+    def _copied_in_batch(
+        self, client: PhotosCloudKitClient, record_names: list[str], batch_id: str
+    ) -> set[str]:
+        """Return the assets of ``record_names`` this batch put in the album."""
+        response = client.lookup(
+            record_names=record_names, zone_id=CKZoneIDReq(**self.zone_id)
+        )
+        return {
+            record.recordName
+            for record in response.records
+            if isinstance(record, CKRecord)
+            and record.recordType == "CPLAsset"
+            and record_field_value(record, "assetBatchId") == batch_id
+            and record_field_value(record, "isDeleted") != 1
+        }
+
+    @staticmethod
+    def _wait_for_copy_job(
+        client: PhotosCloudKitClient,
+        job_id: str,
+        *,
+        deadline: float,
+        interval: float,
+    ) -> PhotosCopyJobStatus:
+        while True:
+            status = client.copy_records_status(job_id)
+            if status.is_finished:
+                return status
+            if time.monotonic() >= deadline:
+                raise PhotosApiError(
+                    f"Photos copy job {job_id} did not finish in time",
+                    payload=status.model_dump(mode="json"),
+                )
+            time.sleep(interval)
+
+    def _create_post(self, client: PhotosCloudKitClient, batch_id: str) -> None:
+        """Record the batch as one post in the album's activity, as iCloud does.
+
+        Idempotent: if a ``CPLPost`` for ``batch_id`` already exists in the
+        album (e.g. a previous attempt created it before a transport error),
+        nothing is created again.
+        """
+        lookup = client.lookup(
+            record_names=[batch_id], zone_id=CKZoneIDReq(**self.zone_id)
+        )
+        if any(
+            isinstance(record, CKRecord) and record.recordType == "CPLPost"
+            for record in lookup.records
+        ):
+            return
+        operation = CKModifyOperation(
+            operationType="create",
+            record=CKWriteRecord(
+                recordName=batch_id,
+                recordType="CPLPost",
+                fields={
+                    "postTimestamp": {
+                        "type": "TIMESTAMP",
+                        "value": int(time.time() * 1000),
+                    }
+                },
+            ),
+        )
+        if not _modify_succeeded(client, operation, CKZoneIDReq(**self.zone_id)):
+            raise PhotosApiError(f"Shared album post {batch_id} was rejected")
+
+    @property
     def all(self) -> PhotoAlbum:
         """Return the All Photos album for the library."""
         return cast(PhotoAlbum, self.albums[SmartAlbumEnum.ALL_PHOTOS.value])
@@ -1223,6 +1530,57 @@ class PhotoLibrary(BasePhotoLibrary):
             client=self._client,
             zone_id=self.zone_id,
         )
+
+
+_ASSET_DATE_LIST_TYPES = frozenset({
+    ListTypeEnum.DEFAULT,
+    ListTypeEnum.HIDDEN,
+    ListTypeEnum.SMART_ALBUM,
+    ListTypeEnum.STACK,
+    ListTypeEnum.CONTAINER_ASSET_DATE,
+})
+
+
+def _date_bound_utc(value: date | datetime | None) -> datetime | None:
+    """Return a range bound as an aware UTC datetime, reading naive values as local."""
+
+    if value is None:
+        return None
+    if not isinstance(value, datetime):
+        value = datetime.combine(value, dt_time.min)
+    if value.tzinfo is None:
+        value = value.astimezone()
+    try:
+        return value.astimezone(timezone.utc)
+    except OverflowError:
+        # A bound outside the representable UTC range can be clamped safely.
+        offset = value.utcoffset() or timedelta(0)
+        limit = datetime.max if offset < timedelta(0) else datetime.min
+        return limit.replace(tzinfo=timezone.utc)
+
+
+def _range_predicates(
+    newest_first: bool, lower: datetime | None, upper: datetime | None
+) -> tuple[Callable[[PhotoAsset], bool], Callable[[PhotoAsset], bool]]:
+    """Return predicates for ranks ahead of and past the requested range."""
+
+    if newest_first:
+        return (
+            lambda photo: upper is not None and photo.asset_date >= upper,
+            lambda photo: lower is not None and photo.asset_date < lower,
+        )
+    return (
+        lambda photo: lower is not None and photo.asset_date < lower,
+        lambda photo: upper is not None and photo.asset_date >= upper,
+    )
+
+
+def _in_date_range(
+    value: datetime, lower: datetime | None, upper: datetime | None
+) -> bool:
+    """Return whether ``value`` falls in the half-open range ``[lower, upper)``."""
+
+    return (lower is None or value >= lower) and (upper is None or value < upper)
 
 
 class BasePhotoAlbum(Iterable["PhotoAsset"], ABC):
@@ -1359,6 +1717,8 @@ class BasePhotoAlbum(Iterable["PhotoAsset"], ABC):
                 photo_id,
             )
         client = cast(PhotosCloudKitClient, self._client)
+        if self._is_library_wide():
+            return self._lookup_library_photo(client, photo_id)
         response = client.query(
             query=query,
             zone_id=CKZoneIDReq(**self._library.zone_id),
@@ -1370,6 +1730,65 @@ class BasePhotoAlbum(Iterable["PhotoAsset"], ABC):
         return self._photo_by_id(
             self._process_photo_list_response(response.records),
             photo_id,
+        )
+
+    def _is_library_wide(self) -> bool:
+        """Return True for an album listing every visible asset of its zone."""
+        return (
+            self._list_type == ListTypeEnum.DEFAULT
+            and getattr(self, "_obj_type", None) == ObjectTypeEnum.ALL
+            and not self._query_filters(offset=0, direction=DirectionEnum.ASCENDING)
+        )
+
+    def _lookup_library_photo(
+        self, client: PhotosCloudKitClient, photo_id: str
+    ) -> PhotoAsset:
+        """Read one asset and its master by record name.
+
+        The list index does not honour a ``recordName`` filter in every zone
+        (a Shared Library returns other assets), which used to fall back to
+        paging the whole library. A direct lookup answers in two requests,
+        and is authoritative for an album that lists the whole zone.
+        """
+        zone_id = CKZoneIDReq(**self._library.zone_id)
+        asset = next(
+            (
+                record
+                for record in client.lookup(
+                    record_names=[photo_id], zone_id=zone_id
+                ).records
+                if isinstance(record, CKRecord)
+                and record.recordName == photo_id
+                and record.recordType == "CPLAsset"
+            ),
+            None,
+        )
+        if asset is None or any(
+            record_field_value(asset, name) == 1
+            for name in ("isDeleted", "isExpunged", "isHidden")
+        ):
+            raise KeyError(f"Photo does not exist: {photo_id}")
+        master_ref = asset.fields.get_value("masterRef")
+        master_name = getattr(master_ref, "recordName", None)
+        master = next(
+            (
+                record
+                for record in client.lookup(
+                    record_names=[master_name], zone_id=zone_id
+                ).records
+                if isinstance(record, CKRecord) and record.recordName == master_name
+            )
+            if isinstance(master_name, str)
+            else iter(()),
+            None,
+        )
+        if master is None:
+            raise KeyError(f"Photo does not exist: {photo_id}")
+        return self._library.asset_type(
+            self.service,
+            master,
+            asset,
+            library=cast(PhotoLibrary | None, self._library),
         )
 
     def _photo_by_id(
@@ -1485,6 +1904,100 @@ class BasePhotoAlbum(Iterable["PhotoAsset"], ABC):
     def photo(self, index: int) -> PhotoAsset:
         """Return the photo at the given positional index."""
         return next(self._get_photos_at(index, self._direction, 1))
+
+    def photos_between(
+        self,
+        start: date | datetime | None = None,
+        end: date | datetime | None = None,
+    ) -> Generator[PhotoAsset]:
+        """Yield the photos captured from ``start`` (inclusive) to ``end`` (exclusive).
+
+        Either bound may be omitted. A ``date`` means local midnight and a naive
+        ``datetime`` is read as local time. Albums whose index is sorted by
+        capture date locate the range with a binary search over index ranks, so
+        a narrow range in a large library costs a few requests rather than a
+        full scan. Photos come in index order; other albums are scanned and
+        filtered in their usual order.
+        """
+
+        lower = _date_bound_utc(start)
+        upper = _date_bound_utc(end)
+        if lower is not None and upper is not None and lower >= upper:
+            return
+        if self._list_type not in _ASSET_DATE_LIST_TYPES:
+            yield from self._scanned_photos_between(lower, upper)
+            return
+        yield from self._ranked_photos_between(lower, upper)
+
+    def _scanned_photos_between(
+        self, lower: datetime | None, upper: datetime | None
+    ) -> Generator[PhotoAsset]:
+        for photo in self.photos:
+            if _in_date_range(photo.asset_date, lower, upper):
+                yield photo
+
+    def _photo_at_rank(self, rank: int) -> PhotoAsset | None:
+        return next(self._get_photos_at(rank, DirectionEnum.ASCENDING, 1), None)
+
+    def _find_range_start(
+        self, count: int, before_range: Callable[[PhotoAsset], bool]
+    ) -> int:
+        """Binary-search the first rank that is not ahead of the range."""
+
+        low, high = 0, count
+        while low < high:
+            middle = (low + high) // 2
+            photo = self._photo_at_rank(middle)
+            if photo is not None and before_range(photo):
+                low = middle + 1
+            else:
+                high = middle
+        return low
+
+    def _scan_range(
+        self,
+        start: int,
+        count: int,
+        before_range: Callable[[PhotoAsset], bool],
+        past_range: Callable[[PhotoAsset], bool],
+    ) -> Generator[PhotoAsset]:
+        """Yield in-range photos from rank ``start`` until the range ends."""
+
+        seen: set[str] = set()
+        offset = start
+        while offset < count:
+            num_results = 0
+            for photo in self._get_photos_at(
+                offset, DirectionEnum.ASCENDING, self.page_size
+            ):
+                num_results += 1
+                if photo.id in seen or before_range(photo):
+                    continue
+                if past_range(photo):
+                    return
+                seen.add(photo.id)
+                yield photo
+            if num_results == 0:
+                return
+            offset += num_results
+
+    def _ranked_photos_between(
+        self, lower: datetime | None, upper: datetime | None
+    ) -> Generator[PhotoAsset]:
+        """Binary-search the capture-date index, then scan the matching ranks."""
+
+        count = len(self)
+        first = self._photo_at_rank(0) if count > 0 else None
+        last = self._photo_at_rank(count - 1) if count > 1 else first
+        if first is None or last is None:
+            # Without a usable count the rank bounds are unknown: scan instead.
+            yield from self._scanned_photos_between(lower, upper)
+            return
+        before_range, past_range = _range_predicates(
+            first.asset_date >= last.asset_date, lower, upper
+        )
+        start = self._find_range_start(count, before_range)
+        yield from self._scan_range(start, count, before_range, past_range)
 
     def rename(self, value: str) -> None:
         """Rename the album to the given value."""
@@ -2275,6 +2788,7 @@ class PhotoAsset:
         self._master_record = master_record
         self._asset_record = asset_record
         self._resources: dict[str, PhotoResource] | None = None
+        self._download_refreshes = 0
         self._library: PhotoLibrary | None = library
 
     @property
@@ -2435,9 +2949,128 @@ class PhotoAsset:
         if hasattr(self._service, "private_client") and _can_use_typed_cloudkit(
             getattr(self._service, "session", None)
         ):
-            return self._service.private_client.download_asset_bytes(url)
+            client = self._service.private_client
+            try:
+                return client.download_asset_bytes(url)
+            except PhotosApiError as exc:
+                library = self._library
+                if exc.status != HTTP_GONE or not isinstance(library, PhotoLibrary):
+                    raise
+                return self._retry_expired_download(version, url, client, library)
         response = self._service.session.get(url, stream=True, **kwargs)
         return response.raw.read()
+
+    def _retry_expired_download(
+        self,
+        version: str,
+        url: str,
+        client: PhotosCloudKitClient,
+        library: PhotoLibrary,
+    ) -> bytes:
+        """Refresh an expired CloudKit CDN URL and retry at most once."""
+        fresh_url = self._refresh_download_url(version, url, library)
+        if fresh_url is None:
+            raise PhotosApiError(
+                "Photo download URL is no longer available and could not be refreshed.",
+                status=HTTP_GONE,
+            ) from None
+        try:
+            return client.download_asset_bytes(fresh_url)
+        except PhotosApiError as exc:
+            if exc.status != HTTP_GONE:
+                raise
+            raise PhotosApiError(
+                "Photo download URL is still unavailable after refreshing it.",
+                status=HTTP_GONE,
+            ) from None
+
+    def _refresh_download_url(
+        self, version: str, url: str, library: PhotoLibrary
+    ) -> str | None:
+        """Look up the original record pair in its own library before retrying."""
+        client = library._client  # pylint: disable=protected-access
+        if client is None:
+            return None
+        zone = CKZoneIDReq(**library.zone_id)
+        response = client.lookup(
+            record_names=[self.master_id, self.asset_id],
+            zone_id=zone,
+            desired_keys=PHOTO_DESIRED_KEYS,
+        )
+        pair = self._download_record_pair(response.records, zone)
+        if pair is None:
+            return None
+        master, asset = pair
+        candidate = PhotoAsset(self._service, master, asset, library=library)
+        fresh_url = candidate.download_url(version)
+        requested = self.resources.get(version)
+        fresh_requested = candidate.resources.get(version)
+        if (
+            requested is None
+            or fresh_requested is None
+            or not fresh_url
+            or fresh_url == url
+            or replace(requested, url=fresh_url) != fresh_requested
+        ):
+            return None
+        # Leave the mutation records untouched so writes retain the verified
+        # zone. Renew matching resource URLs with a usable URL, including
+        # renditions that become usable, while preserving cached metadata for
+        # missing, changed, or newly unavailable ones.
+        # Sync uses _download_refreshes to defer deletion when this changes the
+        # selection after its downloads were chosen.
+        resources = dict(self.resources)
+        for key, resource in resources.items():
+            fresh = candidate.resources.get(key)
+            if (
+                fresh is not None
+                and fresh.url
+                and replace(resource, url=fresh.url) == fresh
+            ):
+                resources[key] = fresh
+        self._resources = resources
+        self._download_refreshes += 1
+        return fresh_url
+
+    def _download_record_pair(
+        self,
+        records: list[CKRecord | CKTombstoneRecord | CKErrorItem],
+        zone: CKZoneIDReq,
+    ) -> tuple[CKRecord, CKRecord] | None:
+        """Reject errors, duplicates, and records outside the requested pair."""
+        if len(records) != 2:
+            return None
+        by_name: dict[str, CKRecord] = {}
+        for record in records:
+            if (
+                not isinstance(record, CKRecord)
+                or record.deleted
+                or not record.fields
+                or getattr(record, "serverErrorCode", None)
+            ):
+                return None
+            record_zone_id = record.zoneID
+            if record_zone_id is not None and (
+                record_zone_id.zoneName != zone.zoneName
+                or (
+                    zone.ownerRecordName is not None
+                    and record_zone_id.ownerRecordName != zone.ownerRecordName
+                )
+            ):
+                return None
+            by_name[record.recordName] = record
+        master = by_name.get(self.master_id)
+        asset = by_name.get(self.asset_id)
+        if (
+            master is None
+            or master.recordType != "CPLMaster"
+            or asset is None
+            or asset.recordType != "CPLAsset"
+            or getattr(asset.fields.get_value("masterRef"), "recordName", None)
+            != master.recordName
+        ):
+            return None
+        return master, asset
 
     def _replace_asset_record(
         self,
@@ -2490,6 +3123,7 @@ class PhotoAsset:
             return False
         self._master_record = refreshed.master_record
         self._asset_record = refreshed.asset_record
+        self._resources = None
         return True
 
     @staticmethod
@@ -2876,7 +3510,9 @@ class PhotosService(BaseService):
                 self._get_root_library().current_sync_token = zone.syncToken
                 continue
             key = zone_name
-            scope = "private"
+            scope = (
+                "shared-album" if _is_shared_album_zone_name(zone_name) else "private"
+            )
             if _is_shared_library_zone_name(zone_name):
                 key = f"shared:{zone_name}"
                 scope = "shared-library"
@@ -2912,7 +3548,11 @@ class PhotosService(BaseService):
                     client=self._shared_client,
                     upload_hydration_timeout=self._upload_hydration_timeout,
                     upload_hydration_interval=self._upload_hydration_interval,
-                    scope="shared-library",
+                    scope=(
+                        "shared-album"
+                        if _is_shared_album_zone_name(zone_name)
+                        else "shared-library"
+                    ),
                 )
         except PyiCloudException:  # pylint: disable=broad-exception-caught
             LOGGER.debug("Shared CloudKit photos zones unavailable", exc_info=True)
@@ -2938,7 +3578,9 @@ class PhotosService(BaseService):
                 self._get_root_library().current_sync_token = zone.get("syncToken")
                 continue
             key = zone_name
-            scope = "private"
+            scope = (
+                "shared-album" if _is_shared_album_zone_name(zone_name) else "private"
+            )
             if _is_shared_library_zone_name(zone_name):
                 key = f"shared:{zone_name}"
                 scope = "shared-library"

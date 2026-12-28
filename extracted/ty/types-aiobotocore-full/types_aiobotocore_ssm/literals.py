@@ -40,6 +40,7 @@ __all__ = (
     "AutomationTypeType",
     "CalendarStateType",
     "CloudConnectorFilterKeyType",
+    "CloudProviderType",
     "CommandExecutedWaiterName",
     "CommandFilterKeyType",
     "CommandInvocationStatusType",
@@ -50,6 +51,7 @@ __all__ = (
     "ComplianceStatusType",
     "ComplianceUploadTypeType",
     "ConnectionStatusType",
+    "DHMCPermissionModelType",
     "DeletionModeType",
     "DescribeActivationsFilterKeysType",
     "DescribeActivationsPaginatorName",
@@ -164,6 +166,7 @@ __all__ = (
     "PatchSetType",
     "PingStatusType",
     "PlatformTypeType",
+    "ProviderType",
     "RebootOptionType",
     "RegionName",
     "ResourceDataSyncS3FormatType",
@@ -247,7 +250,8 @@ AutomationExecutionStatusType = Literal[
 AutomationSubtypeType = Literal["AccessRequest", "ChangeRequest"]
 AutomationTypeType = Literal["CrossAccount", "Local"]
 CalendarStateType = Literal["CLOSED", "OPEN"]
-CloudConnectorFilterKeyType = Literal["SubscriptionId", "TenantId"]
+CloudConnectorFilterKeyType = Literal["OrganizationId", "ProjectId", "SubscriptionId", "TenantId"]
+CloudProviderType = Literal["AWS", "Azure", "GCP"]
 CommandExecutedWaiterName = Literal["command_executed"]
 CommandFilterKeyType = Literal[
     "DocumentName", "ExecutionStage", "InvokedAfter", "InvokedBefore", "Status"
@@ -270,6 +274,7 @@ ComplianceSeverityType = Literal[
 ComplianceStatusType = Literal["COMPLIANT", "NON_COMPLIANT"]
 ComplianceUploadTypeType = Literal["COMPLETE", "PARTIAL"]
 ConnectionStatusType = Literal["connected", "notconnected"]
+DHMCPermissionModelType = Literal["SELF_MANAGED", "SERVICE_MANAGED"]
 DeletionModeType = Literal["RemoveSharing", "RollbackMigration"]
 DescribeActivationsFilterKeysType = Literal["ActivationIds", "DefaultInstanceName", "IamRole"]
 DescribeActivationsPaginatorName = Literal["describe_activations"]
@@ -587,6 +592,7 @@ PatchPropertyType = Literal[
 PatchSetType = Literal["APPLICATION", "OS"]
 PingStatusType = Literal["ConnectionLost", "Inactive", "Online"]
 PlatformTypeType = Literal["Linux", "MacOS", "Windows"]
+ProviderType = Literal["Azure", "GCP"]
 RebootOptionType = Literal["NoReboot", "RebootIfNeeded"]
 ResourceDataSyncS3FormatType = Literal["JsonSerDe"]
 ResourceTypeForTaggingType = Literal[
@@ -616,6 +622,7 @@ SourceTypeType = Literal[
     "AWS::IoT::Thing",
     "AWS::SSM::ManagedInstance",
     "Microsoft.Compute/virtualMachines",
+    "compute.googleapis.com/Instance",
 ]
 StepExecutionFilterKeyType = Literal[
     "Action",
@@ -635,32 +642,42 @@ ValidationFindingCodeType = Literal[
     "OutboundWebIdentityFederationDisabled",
     "ProviderCredentialCreationFailed",
     "SubscriptionAccessible",
+    "TargetApiDisabled",
     "TargetInaccessible",
+    "TargetMissingPermissions",
     "TargetStateWarning",
     "TargetUnusable",
     "TenantSummary",
     "WebIdentityTokenFailed",
 ]
-ValidationFindingScopeTypeType = Literal["azure:subscription", "azure:tenant"]
+ValidationFindingScopeTypeType = Literal[
+    "azure:subscription", "azure:tenant", "gcp:organization", "gcp:project"
+]
 ValidationFindingTypeType = Literal["ERROR", "INFO", "WARN"]
 SSMServiceName = Literal["ssm"]
 ServiceName = Literal[
+    "abuse-signal",
     "accessanalyzer",
     "account",
     "account-access",
+    "account-access-runtime",
     "acm",
     "acm-pca",
+    "agent-discovery",
     "agent-registry",
     "agent-registry-control",
     "aiops",
     "amp",
     "amplify",
     "amplifybackend",
+    "amplifygen3",
     "amplifyuibuilder",
     "apigateway",
     "apigatewaymanagementapi",
     "apigatewayv2",
+    "apiportal",
     "appconfig",
+    "appconfigcloudextension",
     "appconfigdata",
     "appfabric",
     "appflow",
@@ -670,18 +687,21 @@ ServiceName = Literal[
     "application-signals",
     "applicationcostprofiler",
     "appmesh",
+    "appmonetization",
     "apprunner",
     "appstream",
     "appsync",
     "arc-region-switch",
     "arc-zonal-shift",
     "artifact",
+    "assurance",
     "athena",
     "auditmanager",
     "autoscaling",
     "autoscaling-plans",
     "b2bi",
     "backup",
+    "backup-external",
     "backup-gateway",
     "backupsearch",
     "batch",
@@ -714,6 +734,7 @@ ServiceName = Literal[
     "cloud9",
     "cloudcontrol",
     "clouddirectory",
+    "cloudextensions",
     "cloudformation",
     "cloudfront",
     "cloudfront-keyvaluestore",
@@ -752,9 +773,14 @@ ServiceName = Literal[
     "connectcases",
     "connecthealth",
     "connectparticipant",
+    "connectscheduling",
+    "context",
+    "continuum",
     "controlcatalog",
     "controltower",
     "cost-optimization-hub",
+    "credentialbroker",
+    "credentialbroker-control",
     "cur",
     "customer-profiles",
     "databrew",
@@ -792,6 +818,7 @@ ServiceName = Literal[
     "elasticache",
     "elasticbeanstalk",
     "elb",
+    "elb-proxy",
     "elbv2",
     "elementalinference",
     "emr",
@@ -935,17 +962,21 @@ ServiceName = Literal[
     "odb",
     "omics",
     "opensearch",
+    "opensearchmemory",
     "opensearchserverless",
     "organizations",
     "osis",
     "outposts",
     "partnercentral-account",
+    "partnercentral-analytics",
     "partnercentral-benefits",
     "partnercentral-channel",
+    "partnercentral-marketing",
     "partnercentral-revenue-measurement",
     "partnercentral-selling",
     "payment-cryptography",
     "payment-cryptography-data",
+    "payments",
     "pca-connector-ad",
     "pca-connector-scep",
     "pcs",
@@ -1001,7 +1032,9 @@ ServiceName = Literal[
     "sagemaker-a2i-runtime",
     "sagemaker-edge",
     "sagemaker-featurestore-runtime",
+    "sagemaker-gateway-runtime",
     "sagemaker-geospatial",
+    "sagemaker-inference-router-runtime",
     "sagemaker-metrics",
     "sagemaker-runtime",
     "sagemakerjobruntime",
@@ -1041,6 +1074,7 @@ ServiceName = Literal[
     "sso",
     "sso-admin",
     "sso-oidc",
+    "startups",
     "stepfunctions",
     "storagegateway",
     "sts",
@@ -1168,6 +1202,7 @@ RegionName = Literal[
     "me-south-1",
     "mx-central-1",
     "sa-east-1",
+    "sa-west-1",
     "us-east-1",
     "us-east-2",
     "us-west-1",

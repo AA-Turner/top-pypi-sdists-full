@@ -5,12 +5,12 @@ members = [
     "crates/bench_harness",
     "crates/keccak256",
     "crates/isa",
-    "crates/zkdsl_compiler",
     "crates/lean_xmss",
     "crates/lean_sphincs",
     "crates/lean_vrf",
     "crates/lean_da",
     "crates/claims",
+    "crates/lean_pcs",
     "crates/aggregation",
     "crates/lean_vm",
     "crates/prover/*",
@@ -41,11 +41,11 @@ verifier = { path = "crates/verifier" }
 keccak256 = { path = "crates/keccak256" }
 fiat_shamir_prover = { path = "crates/prover/fiat_shamir_prover" }
 isa = { path = "crates/isa" }
-zkdsl_compiler = { path = "crates/zkdsl_compiler" }
 lean_xmss = { path = "crates/lean_xmss" }
 lean_sphincs = { path = "crates/lean_sphincs" }
 lean_vrf = { path = "crates/lean_vrf" }
 lean_da = { path = "crates/lean_da" }
+lean_pcs = { path = "crates/lean_pcs" }
 claims = { path = "crates/claims" }
 aggregation = { path = "crates/aggregation" }
 parallel = { path = "crates/prover/parallel" }
@@ -59,7 +59,8 @@ rand = "0.9"
 sha3 = "0.11"
 tikv-jemalloc-sys = "0.7"
 tikv-jemallocator = "0.7"
-tracing = "0.1.26"
+# Without `attributes`: `#[instrument]` is a procedural macro, and brings `syn` and its dependencies into every build.
+tracing = { version = "0.1.26", default-features = false, features = ["std"] }
 tracing-forest = { version = "0.3.0", features = ["ansi", "smallvec"] }
 tracing-subscriber = { version = "0.3.23", features = ["std", "env-filter"] }
 

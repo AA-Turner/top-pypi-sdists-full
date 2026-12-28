@@ -1,8 +1,8 @@
 Metadata-Version: 2.5
 Name: cmpnd
-Version: 0.191.0
+Version: 0.191.2
 Summary: DSPy observability and deployment SDK for cmpnd
-Project-URL: Source Commit, https://github.com/cmpnd-ai/cmpnd-platform/commit/f7b484aed7d4718af24beebc13b415102855deac
+Project-URL: Source Commit, https://github.com/cmpnd-ai/cmpnd-platform/commit/8b9c1c63079109633690f97dde54f2ead3d60124
 Project-URL: Homepage, https://cmpnd.ai
 Author-email: cmpnd <hello@cmpnd.ai>
 License: MIT
@@ -408,10 +408,10 @@ These rules keep the program file portable:
 - **Never write a key into the file, and never read it as
   `os.environ["NAME"]` at module scope.** The deploy refuses the first. The
   second raises `KeyError` hosted, where the environment holds no key.
-- **Seal the credential at the address your laptop LM reaches.** A program
-  that sets `api_base="https://gw.lunaroute.com/v1"` needs a credential sealed
-  there, with `--preset lunaroute` or `--api-base`. Hosted calls go to the
-  credential's address and ignore the LM's `api_base`. The deploy prints the
+- **Add the provider at the address your laptop LM reaches.** A program that
+  sets `api_base="https://gw.lunaroute.com/v1"` needs a provider configured
+  there, with `--type lunaroute` or `--base-url`. Hosted calls go to the
+  provider's address and ignore the LM's `api_base`. The deploy prints the
   address it chose, so you can compare the two.
 - **Wrap a model you hand the hosted optimization in `cmpnd.HostedLM`.** The
   entry point builds `reflection_lm=` and each `lms=` entry, so those LMs may
@@ -537,9 +537,10 @@ DSPy's own `TypeError`. GEPA writes each new instruction from the textual
 feedback the metric returns. A metric that returns a bare score runs, and GEPA
 reads DSPy's feedback for it, "This trajectory got a score of X."
 
-`gepa` is the default and the only optimizer the platform runs.
-`optimize_deployment()` raises `ValueError` for the retired `bootstrap_fewshot`
-and `random_search` before any network call, and the platform answers them with
+`gepa` is the default hosted optimizer; the platform also runs `reanchor` and
+`side_questions`. `optimize_deployment()` raises `ValueError` for the retired
+`bootstrap_fewshot` and `random_search` before any network call, and the
+platform answers them with
 a 404 that names gepa.
 
 ### A metric with its own model
@@ -585,31 +586,39 @@ The `lms` parameter passes the metric check when it has a default, since
 `dspy.GEPA` binds only the five arguments. A metric without `lms` never
 receives it.
 
-### Options
+### Options (GEPA)
 
 ```python
 sdk.optimize_deployment(
     deployed,                # required: a DeployedProgram or a deployment ID
-    optimizer="gepa",        # optional: the only optimizer the platform runs
+    optimizer="gepa",        # default: "gepa" (also supports "reanchor" and "side_questions")
     trainset=train,          # required: training examples
-    valset=val,              # required: validation examples
-    metric=metric,           # required: the metric, arity-checked
+    valset=val,              # required for GEPA: validation examples
+    metric=metric,           # required: 5-argument feedback metric for GEPA
     config=None,             # optional: optimizer config, allow-listed by the platform
-    reflection_lm=None,      # required: a dspy.LM, a bare model name or a cmpnd.HostedLM
+    reflection_lm=None,      # required for GEPA: a dspy.LM, bare model name or cmpnd.HostedLM
     lms=None,                # optional: name -> dspy.LM, cmpnd.HostedLM or cmpnd.SystemOne
-    provider=None,         # the cmpnd.Provider every other binding spends, else the org's default, if one is set
-    max_metric_calls=None,   # budget: the metric-call ceiling for the run
-    auto=None,               # budget: "light", "medium" or "heavy"
-    may_author_code=None,    # optional: False keeps each dspy.Flex at its deployed source
-    seed=0,                  # optional: the search's random seed
+    provider=None,           # the cmpnd.Provider every other binding spends, else the org's default, if one is set
+    max_metric_calls=None,   # GEPA budget: the metric-call ceiling for the run
+    auto=None,               # GEPA budget: "light", "medium" or "heavy"
+    may_author_code=None,    # GEPA optional: False keeps each dspy.Flex at its deployed source
+    seed=0,                  # optional: the search's random seed (not used by reanchor)
     poll_interval=3.0,       # optional: seconds between status checks
     timeout=600.0,           # optional: seconds to wait for the run
 )
 ```
 
-Pass exactly one budget: `max_metric_calls`, `auto` or
-`config["max_full_evals"]`. The SDK raises before any network call when the
-budget is missing.
+For `gepa`, pass exactly one budget: `max_metric_calls`, `auto`,
+`max_proposals` or `config["max_full_evals"]` (or `max_proposals` with
+`max_metric_calls`). The SDK raises `ValueError` before any network call when
+the budget is missing.
+
+The DSPy 3.5 decision optimizers (`reanchor` and `side_questions`) have their
+own options and reject GEPA's `max_metric_calls`, `auto`, `may_author_code`
+and `config["max_full_evals"]` with `ValueError`. Both allow an omitted
+`valset` and a two-argument scalar metric. `reanchor` takes no budget,
+proposer, reflection model or seed. `side_questions` requires a `proposer` or
+`reflection_lm` and defaults to `max_proposals=3`.
 
 `optimize_deployment()` raises `cmpnd.OptimizeError` when the platform answers a step's
 initiation with a 4xx, such as a 409 for missing data or a metric mismatch. It
@@ -658,7 +667,7 @@ describes one:
 
 ```
 usage: cmpnd [-h] [--version] [--api-key API_KEY] [--endpoint ENDPOINT]
-             {auth,login,logout,org,credentials,tool-servers,optimizations,programs,traces,evals,datasets,deployments,ps,status,logs,inspect,schema,sample,run,deploy,optimize}
+             {auth,login,logout,org,billing,providers,credentials,tool-servers,skill,optimizations,programs,traces,labels,evals,datasets,deployments,notices,models,kernel-lines,assessments,valsets,shares,ps,status,logs,inspect,schema,sample,run,checkout,deploy,optimize,feedback}
              ...
 
 CMPND platform CLI — deploy, run, and inspect DSPy programs.

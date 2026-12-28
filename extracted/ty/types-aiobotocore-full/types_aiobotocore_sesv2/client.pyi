@@ -167,6 +167,7 @@ from .type_defs import (
     ListTenantsRequestTypeDef,
     ListTenantsResponseTypeDef,
     PutAccountDedicatedIpWarmupAttributesRequestTypeDef,
+    PutAccountDeliveryAttributesRequestTypeDef,
     PutAccountDetailsRequestTypeDef,
     PutAccountPricingAttributesRequestTypeDef,
     PutAccountSendingAttributesRequestTypeDef,
@@ -1079,6 +1080,17 @@ class SESV2Client(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sesv2/client/put_account_dedicated_ip_warmup_attributes.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sesv2/client/#put_account_dedicated_ip_warmup_attributes)
+        """
+
+    async def put_account_delivery_attributes(
+        self, **kwargs: Unpack[PutAccountDeliveryAttributesRequestTypeDef]
+    ) -> dict[str, Any]:
+        """
+        Set the shared pool delivery mode for your Amazon SES account in the current
+        Amazon Web Services Region.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sesv2/client/put_account_delivery_attributes.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sesv2/client/#put_account_delivery_attributes)
         """
 
     async def put_account_details(

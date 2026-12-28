@@ -830,6 +830,7 @@ impl WindowSession {
             }
             Err(err) => self.chrome.flash(format!("reload failed: {err}")),
         }
+        self.report_colors(conn, self.overrides_colors());
         let _ = conn.send_forget("reload-config");
     }
 
@@ -846,7 +847,7 @@ impl WindowSession {
         let Ok(file) = self.load_client_file() else {
             return;
         };
-        if file.client == self.applied_client {
+        if file.client == self.applied_client && file.themes == self.applied_themes {
             return;
         }
         let text = self.apply_client_file(&file, "config re-applied");
@@ -880,6 +881,7 @@ impl WindowSession {
         // an unrelated reload must preserve that client's local width.
         let width_changed = file.client.sidebar_width != self.applied_client.sidebar_width;
         self.applied_client = file.client.clone();
+        self.applied_themes = file.themes.clone();
         match crate::mux::config::reload_client_chords(
             file,
             &crate::mux::config::Chords {
@@ -915,8 +917,10 @@ impl WindowSession {
                 notify_states: self.notify.states.clone(),
                 sound: self.notify.sound.clone(),
                 theme: self.theme.theme.clone(),
+                background_color: String::new(),
                 theme_dark: self.theme.dark.clone(),
                 theme_light: self.theme.light.clone(),
+                themes: Default::default(),
                 popups: self.modals.popups.clone(),
                 tab_width_min: self.chrome.tab_strip.bounds.min,
                 tab_width_max: self.chrome.tab_strip.bounds.max,

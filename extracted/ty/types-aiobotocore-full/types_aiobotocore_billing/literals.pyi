@@ -23,6 +23,7 @@ else:
 
 __all__ = (
     "ApplicationTypeType",
+    "AssociationStatusType",
     "BillingDomainType",
     "BillingFeatureFilterNameType",
     "BillingFeatureType",
@@ -30,16 +31,25 @@ __all__ = (
     "BillingViewStatusReasonType",
     "BillingViewStatusType",
     "BillingViewTypeType",
+    "ContractRestrictionType",
+    "ContractTypeType",
     "CreditSharingTypeType",
     "CreditStatusType",
     "DimensionType",
     "GetCreditAllocationHistoryPaginatorName",
+    "InvestmentAttestationStatusType",
+    "InvestmentTypeType",
     "ListBillingViewSegmentsPaginatorName",
     "ListBillingViewsPaginatorName",
     "ListBusinessSupportAccountChargesPaginatorName",
     "ListBusinessSupportSubscriptionHistoryPaginatorName",
+    "ListContractsPaginatorName",
+    "ListContractualInvestmentAttestationsPaginatorName",
+    "ListContractualInvestmentSummariesPaginatorName",
+    "ListContractualInvestmentsPaginatorName",
     "ListEnterpriseSupportLinkedAccountChargesPaginatorName",
     "ListSourceViewsForBillingViewPaginatorName",
+    "MultiplierTypeType",
     "PaginatorName",
     "PreferenceValueType",
     "ResourceServiceName",
@@ -48,9 +58,11 @@ __all__ = (
 )
 
 ApplicationTypeType = Literal["AFTER_DISCOUNTS", "BEFORE_CROSS_SERVICE_DISCOUNTS"]
+AssociationStatusType = Literal["ASSOCIATED", "NOT_ASSOCIATED"]
 BillingDomainType = Literal["BILLABLE", "PRO_FORMA"]
 BillingFeatureFilterNameType = Literal["PREFERENCE_KEY"]
 BillingFeatureType = Literal[
+    "BENEFIT_LEVEL_SHARING",
     "BILLING_ALERTS",
     "CREDIT_LEVEL_SHARING",
     "CREDIT_PREFERENCE_OPTIONS",
@@ -73,40 +85,64 @@ BillingViewStatusType = Literal["CREATING", "HEALTHY", "UNHEALTHY", "UPDATING"]
 BillingViewTypeType = Literal[
     "BILLING_GROUP", "BILLING_TRANSFER", "BILLING_TRANSFER_SHOWBACK", "CUSTOM", "PRIMARY"
 ]
+ContractRestrictionType = Literal["ATTESTATION_SELF_SERVICE_BLOCKED"]
+ContractTypeType = Literal["Cross-Service", "Other", "Service-Specific"]
 CreditSharingTypeType = Literal["COST_CATEGORY_RULE", "CUSTOM", "DEFAULT", "DISABLED"]
 CreditStatusType = Literal["DISABLED", "ENABLED"]
 DimensionType = Literal["LINKED_ACCOUNT"]
 GetCreditAllocationHistoryPaginatorName = Literal["get_credit_allocation_history"]
+InvestmentAttestationStatusType = Literal[
+    "CANCELLED",
+    "DISBURSED",
+    "PENDING_CANCELLATION",
+    "PENDING_C_LEVEL_APPROVAL",
+    "PENDING_REVIEW",
+    "REJECTED",
+]
+InvestmentTypeType = Literal["MILESTONE_BASED", "OUTCOME_BASED"]
 ListBillingViewSegmentsPaginatorName = Literal["list_billing_view_segments"]
 ListBillingViewsPaginatorName = Literal["list_billing_views"]
 ListBusinessSupportAccountChargesPaginatorName = Literal["list_business_support_account_charges"]
 ListBusinessSupportSubscriptionHistoryPaginatorName = Literal[
     "list_business_support_subscription_history"
 ]
+ListContractsPaginatorName = Literal["list_contracts"]
+ListContractualInvestmentAttestationsPaginatorName = Literal[
+    "list_contractual_investment_attestations"
+]
+ListContractualInvestmentSummariesPaginatorName = Literal["list_contractual_investment_summaries"]
+ListContractualInvestmentsPaginatorName = Literal["list_contractual_investments"]
 ListEnterpriseSupportLinkedAccountChargesPaginatorName = Literal[
     "list_enterprise_support_linked_account_charges"
 ]
 ListSourceViewsForBillingViewPaginatorName = Literal["list_source_views_for_billing_view"]
+MultiplierTypeType = Literal["CURRENCY_AMOUNT", "PERCENTAGE"]
 PreferenceValueType = Literal["DISABLED", "ENABLED"]
 SearchOptionType = Literal["STARTS_WITH"]
 BillingServiceName = Literal["billing"]
 ServiceName = Literal[
+    "abuse-signal",
     "accessanalyzer",
     "account",
     "account-access",
+    "account-access-runtime",
     "acm",
     "acm-pca",
+    "agent-discovery",
     "agent-registry",
     "agent-registry-control",
     "aiops",
     "amp",
     "amplify",
     "amplifybackend",
+    "amplifygen3",
     "amplifyuibuilder",
     "apigateway",
     "apigatewaymanagementapi",
     "apigatewayv2",
+    "apiportal",
     "appconfig",
+    "appconfigcloudextension",
     "appconfigdata",
     "appfabric",
     "appflow",
@@ -116,18 +152,21 @@ ServiceName = Literal[
     "application-signals",
     "applicationcostprofiler",
     "appmesh",
+    "appmonetization",
     "apprunner",
     "appstream",
     "appsync",
     "arc-region-switch",
     "arc-zonal-shift",
     "artifact",
+    "assurance",
     "athena",
     "auditmanager",
     "autoscaling",
     "autoscaling-plans",
     "b2bi",
     "backup",
+    "backup-external",
     "backup-gateway",
     "backupsearch",
     "batch",
@@ -160,6 +199,7 @@ ServiceName = Literal[
     "cloud9",
     "cloudcontrol",
     "clouddirectory",
+    "cloudextensions",
     "cloudformation",
     "cloudfront",
     "cloudfront-keyvaluestore",
@@ -198,9 +238,14 @@ ServiceName = Literal[
     "connectcases",
     "connecthealth",
     "connectparticipant",
+    "connectscheduling",
+    "context",
+    "continuum",
     "controlcatalog",
     "controltower",
     "cost-optimization-hub",
+    "credentialbroker",
+    "credentialbroker-control",
     "cur",
     "customer-profiles",
     "databrew",
@@ -238,6 +283,7 @@ ServiceName = Literal[
     "elasticache",
     "elasticbeanstalk",
     "elb",
+    "elb-proxy",
     "elbv2",
     "elementalinference",
     "emr",
@@ -381,17 +427,21 @@ ServiceName = Literal[
     "odb",
     "omics",
     "opensearch",
+    "opensearchmemory",
     "opensearchserverless",
     "organizations",
     "osis",
     "outposts",
     "partnercentral-account",
+    "partnercentral-analytics",
     "partnercentral-benefits",
     "partnercentral-channel",
+    "partnercentral-marketing",
     "partnercentral-revenue-measurement",
     "partnercentral-selling",
     "payment-cryptography",
     "payment-cryptography-data",
+    "payments",
     "pca-connector-ad",
     "pca-connector-scep",
     "pcs",
@@ -447,7 +497,9 @@ ServiceName = Literal[
     "sagemaker-a2i-runtime",
     "sagemaker-edge",
     "sagemaker-featurestore-runtime",
+    "sagemaker-gateway-runtime",
     "sagemaker-geospatial",
+    "sagemaker-inference-router-runtime",
     "sagemaker-metrics",
     "sagemaker-runtime",
     "sagemakerjobruntime",
@@ -487,6 +539,7 @@ ServiceName = Literal[
     "sso",
     "sso-admin",
     "sso-oidc",
+    "startups",
     "stepfunctions",
     "storagegateway",
     "sts",
@@ -534,6 +587,10 @@ PaginatorName = Literal[
     "list_billing_views",
     "list_business_support_account_charges",
     "list_business_support_subscription_history",
+    "list_contracts",
+    "list_contractual_investment_attestations",
+    "list_contractual_investment_summaries",
+    "list_contractual_investments",
     "list_enterprise_support_linked_account_charges",
     "list_source_views_for_billing_view",
 ]

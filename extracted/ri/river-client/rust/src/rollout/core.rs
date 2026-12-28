@@ -371,6 +371,7 @@ fn encode(shared: &Shared, requests: &[Request], key: &str) -> Result<Bytes, Err
                     seed: request.seed,
                     ids,
                     routing_chunk: request.routing_chunk,
+                    routing_key: &request.kv_group,
                 })
                 .collect();
             wire::encode_submission(&native.source, &native.template, &header, &prompts)

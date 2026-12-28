@@ -9,6 +9,7 @@ HPGL vector part, and 4096 zero bytes of trailing padding.
 """
 
 import json
+import re
 
 import numpy as np
 import pytest
@@ -22,6 +23,7 @@ from raygeo.ops.assembly.raster import RasterSpec
 from raygeo.ops.convert import EncodeOutput, Encoder, EpilogSpec
 from raygeo.ops.part import Part
 from raygeo.ops.state import AirAssistMode, PowerMode
+from raygeo.ops.types import RasterMode, SectionType
 from raygeo.pipeline.execute import clear_cache, execute_stages
 from raygeo.pipeline.request import NodeRequest
 from raygeo.pipeline.stage import StageSpec
@@ -492,22 +494,61 @@ def test_raster_part_sets_its_own_start_after_compression():
     assert payload.find(b"\x1b*r1A", setup) == start
 
 
-def test_raster_row_length_is_padded_to_eight_bytes():
-    """*b#W is the transfer length rounded up to a multiple of 8, and
-    the row is padded with 0x80 fill bytes."""
-    spec = RasterSpec(mode="dither", line_interval_mm=1.0, step_power=0.5)
-    out = _encode_part(_raster_part(255), spec)
-    payload = bytes(_payload(out))
-    after_start = payload.find(b"\x1b*r1A")
-    marker = payload.find(b"\x1b*b", after_start)
-    # Skip the direction (*b#A) parameter and read the count (*b#W).
-    marker = payload.find(b"\x1b*b", marker + len(b"\x1b*b"))
-    end = payload.index(b"W", marker)
-    count = int(payload[marker + len(b"\x1b*b") : end])
-    assert count % 8 == 0
-    data = payload[end + 1 : end + 1 + count]
-    # A 100-dot row is 13 packed bytes, padded to 16 with 0x80 fills.
-    assert data[13:] == b"\x80" * 3
+def _dither_rows(bits, dpi=600, model="helix"):
+    """Send the same dots in both directions through the public encoder."""
+    ops = Ops()
+    ops.set_power(0.5)
+    mode = RasterMode.DITHER
+    ops.ops_section_start(SectionType.RASTER_FILL, "r", raster_mode=mode)
+    mm = 25.4 / dpi
+    left, right = 10 * mm, (10 + len(bits)) * mm
+    ops.move_to(left, mm)
+    ops.scan_to(right, mm, power_values=bits)
+    ops.move_to(right, 2 * mm)
+    ops.scan_to(left, 2 * mm, power_values=bits[::-1])
+    ops.ops_section_end(SectionType.RASTER_FILL, raster_mode=mode)
+    ctx = _ctx(resolution=dpi, model=model)
+    payload = bytes(_payload(ops.encode(Encoder(EpilogSpec(ctx)))))
+    header = re.compile(
+        rb"\x1b\*p(\d+)X\x1b\*p(\d+)Y\x1b\*b(-?\d+)A\x1b\*b(\d+)W"
+    )
+    pos = payload.index(b"\x1b*r1A") + len(b"\x1b*r1A")
+    rows = []
+    while not payload.startswith(b"\x1b*rC", pos):
+        match = header.match(payload, pos)
+        assert match
+        x, y, count, size = map(int, match.groups())
+        assert size % 8 == 0
+        pos = match.end() + size
+        rows.append((x, y, count, payload[match.end() : pos]))
+    return rows
+
+
+@pytest.mark.parametrize(("dpi", "model"), [(600, "helix"), (500, "zing")])
+def test_packbits_direction_and_padding(dpi, model):
+    # Three solid bytes and one partial byte. Trim blank edge pixels
+    # before packing. Reverse the bytes, never the bits within a byte.
+    bits = bytes([0, 1] + [1] * 23 + [1, 0, 1, 0, 0])
+    pad = b"\x80" * 4
+    assert _dither_rows(bits, dpi, model) == [
+        (11, 1, 4, b"\xfe\xff\x00\xa0" + pad),
+        (11, 2, -4, b"\x00\xa0\xfe\xff" + pad),
+    ]
+
+
+def test_packbits_run_limit():
+    rows = _dither_rows(b"\xff" * (129 * 8))
+    assert rows[0] == (10, 1, 129, b"\x81\xff\x00\xff" + b"\x80" * 4)
+
+
+def test_packbits_literal_limit():
+    # A literal 0x80 is data inside a packet and a no-op between packets.
+    raw = bytes(range(128, 256)) + b"\x81"
+    bits = np.unpackbits(np.frombuffer(raw, dtype=np.uint8)).tobytes()
+    for row, data in zip(_dither_rows(bits), [raw, raw[::-1]], strict=True):
+        assert (
+            row[3] == b"\x7f" + data[:128] + b"\x00" + data[128:] + b"\x80" * 5
+        )
 
 
 def test_3d_rows_scale_dots_by_power():

@@ -3669,6 +3669,74 @@ bool SNLDesignModeling::isPowerGroundTerm(const SNLDesign* design, const std::st
   return getPowerGroundTerms(design).contains(name);
 }
 
+std::optional<SNLDesignModeling::AdderCell>
+SNLDesignModeling::getAdderCell(const SNLDesign* design) {
+  if (!design || isSequential(design)) return std::nullopt;
+  std::vector<SNLBitTerm*> inputs, outputs;
+  std::vector<size_t> inputIDs;
+  for (auto* term : design->getBitTerms()) {
+    if (term->getDirection() == SNLTerm::Direction::Input) {
+      inputs.push_back(term);
+      inputIDs.push_back(term->getOrderID());
+    } else if (term->getDirection() == SNLTerm::Direction::Output &&
+               dynamic_cast<SNLScalarTerm*>(term)) {
+      outputs.push_back(term);
+    } else {
+      return std::nullopt;
+    }
+  }
+  if ((inputs.size() != 2 && inputs.size() != 3) || outputs.size() != 2 ||
+      getTruthTableCount(design) != 2) return std::nullopt;
+  uint64_t masks[2] = {};
+  try {
+    for (size_t i = 0; i < outputs.size(); ++i) {
+      const auto id = outputs[i]->getOrderID();
+      if (hasTruthTableFromParameter(design, id)) return std::nullopt;
+      auto table = getTruthTable(design, id);
+      if (!table.isInitialized() || table.size() != inputs.size() ||
+          NLBitDependencies::decodeBits(table.getDependencies()) != inputIDs) return std::nullopt;
+      if (table.isGeneric()) {
+        // Basic generic gates have the same local row order as explicit tables.
+        // Other generic families cannot encode a two/three-input adder output.
+        using Gate = SNLTruthTable::GenericType;
+        if (table.getGenericType() < Gate::OR || table.getGenericType() > Gate::XNOR) return std::nullopt;
+        table = SNLTruthTable(inputs.size(), table.getGenericType(), SNLTruthTable::fullDependencies(inputs.size()));
+        for (size_t row = 0; row < (size_t{1} << inputs.size()); ++row) {
+          SNLTruthTable::ConstantInputs constants;
+          for (size_t bit = 0; bit < inputs.size(); ++bit) constants.emplace_back(bit, (row >> bit) & 1);
+          if (table.getReducedWithConstants(constants).bits().bit(0)) masks[i] |= uint64_t{1} << row;
+        }
+      } else {
+        masks[i] = static_cast<uint64_t>(table.bits());
+      }
+      // Metadata alone is insufficient: both functions must actually use each pin.
+      for (size_t bit = 0; bit < inputs.size(); ++bit) {
+        bool depends = false;
+        for (size_t row = 0; row < (size_t{1} << inputs.size()); ++row)
+          depends |= ((masks[i] >> row) & 1) != ((masks[i] >> (row ^ (size_t{1} << bit))) & 1);
+        if (!depends) return std::nullopt;
+      }
+    }
+  } catch (const NLException&) {
+    return std::nullopt;
+  }
+  const uint64_t parity = inputs.size() == 2 ? 0x6 : 0x96;
+  const uint64_t carry = inputs.size() == 2 ? 0x8 : 0xe8;
+  const uint64_t allRows = inputs.size() == 2 ? 0xf : 0xff;
+  for (size_t sum = 0; sum < 2; ++sum) {
+    const size_t co = 1 - sum;
+    const bool sumInverted = masks[sum] == (parity ^ allRows);
+    const bool carryInverted = masks[co] == (carry ^ allRows);
+    if ((masks[sum] == parity || sumInverted) && (masks[co] == carry || carryInverted)) {
+      return AdderCell{inputs.size() == 2 ? AdderCell::Kind::HalfAdder : AdderCell::Kind::FullAdder,
+          inputs, outputs[sum], sumInverted, outputs[co], carryInverted};
+    }
+  }
+  // Extending recognition to input bubbles requires one shared input-inversion
+  // mask for both outputs, and an explicit input-polarity field in AdderCell.
+  return std::nullopt;
+}
+
 std::optional<SNLDesignModeling::GatePolarity>
 SNLDesignModeling::getGatePolarity(const SNLDesign* design) {
   if (auto gate = getInvertedInputGate(design)) return gate;
@@ -3776,8 +3844,55 @@ bool SNLDesignModeling::isXnor(const SNLDesign* design) {
 }
 
 bool SNLDesignModeling::isMux(const SNLDesign* design) {
-  return NLDB0::isMux2(design) ||
-         isTruthTableFamily(design, &SNLTruthTable::isMux);
+  return NLDB0::isMux2(design) || getMuxInputs(design).has_value();
+}
+
+std::optional<SNLDesignModeling::MuxInputs>
+SNLDesignModeling::getMuxInputs(const SNLDesign* design) {
+  if (!design) return std::nullopt;
+  if (NLDB0::isMux2(design)) {
+    const auto a = NLDB0::getMux2InputA(design)->getBits();
+    const auto b = NLDB0::getMux2InputB(design)->getBits();
+    return MuxInputs{NLDB0::getMux2Select(design),
+                     {a.begin(), a.end()}, {b.begin(), b.end()}};
+  }
+  SNLTruthTable table;
+  try {
+    table = getTruthTable(design);
+  } catch (const NLException&) {
+    return std::nullopt;
+  }
+  const auto indices = table.getMuxInputIndices();
+  if (!indices) return std::nullopt;
+
+  // Row bits enumerate dependencies, which can skip outputs and unused pins.
+  const auto dependencies = NLBitDependencies::decodeBits(table.getDependencies());
+  if (dependencies.size() != 3) return std::nullopt;
+  std::vector<SNLBitTerm*> inputs;
+  size_t outputs = 0;
+  for (auto* term : design->getBitTerms()) {
+    if (term->getDirection() == SNLTerm::Direction::Output) ++outputs;
+    if (inputs.size() < dependencies.size() &&
+        term->getOrderID() == dependencies[inputs.size()]) {
+      if (term->getDirection() != SNLTerm::Direction::Input) return std::nullopt;
+      inputs.push_back(term);
+    }
+  }
+  if (outputs != 1 || inputs.size() != dependencies.size()) return std::nullopt;
+  return MuxInputs{inputs[indices->select],
+                   {inputs[indices->data0]}, {inputs[indices->data1]}};
+}
+
+bool SNLDesignModeling::isMuxSelect(const SNLBitTerm* term) {
+  if (!term || term->getDirection() != SNLTerm::Direction::Input) return false;
+  const auto* design = term->getDesign();
+  if (NLDB0::isMux2(design)) return term == NLDB0::getMux2Select(design);
+  const auto inputs = getMuxInputs(design);
+  return inputs && term == inputs->select;
+}
+
+bool SNLDesignModeling::isMuxSelect(const SNLInstTerm* term) {
+  return term && isMuxSelect(term->getBitTerm());
 }
 
 }  // namespace naja::NL

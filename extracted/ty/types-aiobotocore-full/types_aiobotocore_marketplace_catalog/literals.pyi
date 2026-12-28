@@ -28,6 +28,7 @@ __all__ = (
     "ChangeStatusType",
     "ContainerProductSortByType",
     "ContainerProductVisibilityStringType",
+    "ContentRecommendationStatusType",
     "ControlAssessmentResultType",
     "DataProductSortByType",
     "DataProductVisibilityStringType",
@@ -39,6 +40,8 @@ __all__ = (
     "ListAssessmentsPaginatorName",
     "ListChangeSetsPaginatorName",
     "ListEntitiesPaginatorName",
+    "ListingFindingStatusType",
+    "ListingQualityTierType",
     "MachineLearningProductSortByType",
     "MachineLearningProductVisibilityStringType",
     "MarketplaceCatalogServiceName",
@@ -51,6 +54,9 @@ __all__ = (
     "OfferTargetingStringType",
     "OwnershipTypeType",
     "PaginatorName",
+    "RecommendationSeverityType",
+    "RecommendedFeatureIdType",
+    "RecommendedFeatureStatusType",
     "RegionName",
     "ResaleAuthorizationResellerRoleStringType",
     "ResaleAuthorizationSortByType",
@@ -60,6 +66,9 @@ __all__ = (
     "SaaSProductVisibilityStringType",
     "ServiceName",
     "SortOrderType",
+    "SubsidiaryAuthorizationSortByType",
+    "SubsidiaryAuthorizationStatusStringType",
+    "VerificationSourceType",
 )
 
 AmiProductSortByType = Literal["EntityId", "LastModifiedDate", "ProductTitle", "Visibility"]
@@ -70,6 +79,7 @@ ContainerProductSortByType = Literal[
     "CompatibleAWSServices", "EntityId", "LastModifiedDate", "ProductTitle", "Visibility"
 ]
 ContainerProductVisibilityStringType = Literal["Draft", "Limited", "Public", "Restricted"]
+ContentRecommendationStatusType = Literal["GENERATED", "INSUFFICIENT_CONTEXT"]
 ControlAssessmentResultType = Literal["EXEMPTION_PASS", "FAIL", "NOT_EXECUTED", "PASS"]
 DataProductSortByType = Literal["EntityId", "LastModifiedDate", "ProductTitle", "Visibility"]
 DataProductVisibilityStringType = Literal["Draft", "Limited", "Public", "Restricted", "Unavailable"]
@@ -83,6 +93,8 @@ IntentType = Literal["APPLY", "VALIDATE"]
 ListAssessmentsPaginatorName = Literal["list_assessments"]
 ListChangeSetsPaginatorName = Literal["list_change_sets"]
 ListEntitiesPaginatorName = Literal["list_entities"]
+ListingFindingStatusType = Literal["FAIL", "PASS"]
+ListingQualityTierType = Literal["BASIC", "EXCELLENT", "NEEDS_IMPROVEMENT", "STRONG"]
 MachineLearningProductSortByType = Literal[
     "EntityId", "LastModifiedDate", "ProductTitle", "Visibility"
 ]
@@ -104,14 +116,20 @@ OfferSortByType = Literal[
     "ReleaseDate",
     "ResaleAuthorizationId",
     "State",
+    "SubsidiaryAuthorizationId",
     "TargetAgreementId",
     "TargetAgreementIntent",
     "Targeting",
 ]
 OfferStateStringType = Literal["Draft", "Released"]
-OfferTargetAgreementIntentStringType = Literal["Renew"]
+OfferTargetAgreementIntentStringType = Literal["Amend", "Renew"]
 OfferTargetingStringType = Literal["BuyerAccounts", "CountryCodes", "None", "ParticipatingPrograms"]
 OwnershipTypeType = Literal["SELF", "SHARED"]
+RecommendationSeverityType = Literal["ADVISORY", "BLOCKING"]
+RecommendedFeatureIdType = Literal[
+    "FREE_TRIAL", "PROMOTIONAL_MEDIA", "QUICK_LAUNCH", "REQUEST_A_DEMO", "REQUEST_PRIVATE_OFFER"
+]
+RecommendedFeatureStatusType = Literal["FAIL", "PASS"]
 ResaleAuthorizationResellerRoleStringType = Literal["ChannelPartner", "Distributor"]
 ResaleAuthorizationSortByType = Literal[
     "AvailabilityEndDate",
@@ -137,24 +155,35 @@ SaaSProductSortByType = Literal[
 ]
 SaaSProductVisibilityStringType = Literal["Draft", "Limited", "Public", "Restricted"]
 SortOrderType = Literal["ASCENDING", "DESCENDING"]
+SubsidiaryAuthorizationSortByType = Literal[
+    "CreatedDate", "EntityId", "LastModifiedDate", "ResourceId", "Status", "SubsidiaryAccountId"
+]
+SubsidiaryAuthorizationStatusStringType = Literal["Active", "Draft", "Restricted"]
+VerificationSourceType = Literal["AWS_VERIFIED", "SELF_ATTESTED"]
 MarketplaceCatalogServiceName = Literal["marketplace-catalog"]
 ServiceName = Literal[
+    "abuse-signal",
     "accessanalyzer",
     "account",
     "account-access",
+    "account-access-runtime",
     "acm",
     "acm-pca",
+    "agent-discovery",
     "agent-registry",
     "agent-registry-control",
     "aiops",
     "amp",
     "amplify",
     "amplifybackend",
+    "amplifygen3",
     "amplifyuibuilder",
     "apigateway",
     "apigatewaymanagementapi",
     "apigatewayv2",
+    "apiportal",
     "appconfig",
+    "appconfigcloudextension",
     "appconfigdata",
     "appfabric",
     "appflow",
@@ -164,18 +193,21 @@ ServiceName = Literal[
     "application-signals",
     "applicationcostprofiler",
     "appmesh",
+    "appmonetization",
     "apprunner",
     "appstream",
     "appsync",
     "arc-region-switch",
     "arc-zonal-shift",
     "artifact",
+    "assurance",
     "athena",
     "auditmanager",
     "autoscaling",
     "autoscaling-plans",
     "b2bi",
     "backup",
+    "backup-external",
     "backup-gateway",
     "backupsearch",
     "batch",
@@ -208,6 +240,7 @@ ServiceName = Literal[
     "cloud9",
     "cloudcontrol",
     "clouddirectory",
+    "cloudextensions",
     "cloudformation",
     "cloudfront",
     "cloudfront-keyvaluestore",
@@ -246,9 +279,14 @@ ServiceName = Literal[
     "connectcases",
     "connecthealth",
     "connectparticipant",
+    "connectscheduling",
+    "context",
+    "continuum",
     "controlcatalog",
     "controltower",
     "cost-optimization-hub",
+    "credentialbroker",
+    "credentialbroker-control",
     "cur",
     "customer-profiles",
     "databrew",
@@ -286,6 +324,7 @@ ServiceName = Literal[
     "elasticache",
     "elasticbeanstalk",
     "elb",
+    "elb-proxy",
     "elbv2",
     "elementalinference",
     "emr",
@@ -429,17 +468,21 @@ ServiceName = Literal[
     "odb",
     "omics",
     "opensearch",
+    "opensearchmemory",
     "opensearchserverless",
     "organizations",
     "osis",
     "outposts",
     "partnercentral-account",
+    "partnercentral-analytics",
     "partnercentral-benefits",
     "partnercentral-channel",
+    "partnercentral-marketing",
     "partnercentral-revenue-measurement",
     "partnercentral-selling",
     "payment-cryptography",
     "payment-cryptography-data",
+    "payments",
     "pca-connector-ad",
     "pca-connector-scep",
     "pcs",
@@ -495,7 +538,9 @@ ServiceName = Literal[
     "sagemaker-a2i-runtime",
     "sagemaker-edge",
     "sagemaker-featurestore-runtime",
+    "sagemaker-gateway-runtime",
     "sagemaker-geospatial",
+    "sagemaker-inference-router-runtime",
     "sagemaker-metrics",
     "sagemaker-runtime",
     "sagemakerjobruntime",
@@ -535,6 +580,7 @@ ServiceName = Literal[
     "sso",
     "sso-admin",
     "sso-oidc",
+    "startups",
     "stepfunctions",
     "storagegateway",
     "sts",

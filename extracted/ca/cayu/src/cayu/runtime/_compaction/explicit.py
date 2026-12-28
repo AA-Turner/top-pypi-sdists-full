@@ -179,6 +179,7 @@ from cayu.sessions.requests import (
 )
 from cayu.sessions.store import SessionStore
 from cayu.tasks.contracts import TaskCompletionDecisionRequired
+from cayu.tasks.handler_cancellation import refuse_model_call_after_task_cancellation
 from cayu.tasks.store import TaskStore
 from cayu.vaults.redaction import SecretRedactor
 
@@ -2095,6 +2096,7 @@ class SessionCompaction:
                 max_dispatch_attempts: int,
                 model_attempt_identity: ModelAttemptIdentity,
             ) -> None:
+                await refuse_model_call_after_task_cancellation()
                 detached_request = _detach_model_request(model_request)
                 if self._request_footprint.enabled:
                     footprint = analyze_request_footprint(
@@ -2510,6 +2512,8 @@ class SessionCompaction:
                     reservations=budget_reservations,
                     events=attempt_events,
                     billing_identity=billing_identity,
+                    may_repeat_requests=provider.may_repeat_requests,
+                    reports_request_charge=provider.reports_request_charge,
                     reservation_identity_guard=reservation_identity_guard,
                     execution_profile_fingerprint=(compaction_execution_profile.fingerprint),
                 )
@@ -3029,15 +3033,14 @@ class SessionCompaction:
                 )
                 raise heartbeat_failure
             if heartbeat_blocker is not None:
-                heartbeat_failure = SessionCompactionAttemptSuperseded(
-                    "Session compaction operation heartbeat could not stop before "
-                    "terminal publication."
-                )
-                _attach_context_build_termination_diagnostics(
-                    heartbeat_failure,
-                    compaction_telemetry=result.compaction_telemetry,
-                )
-                raise heartbeat_failure
+                # A renewal is still on its way to the store. That says nothing
+                # about who holds the claim, so publish now: the publication
+                # checks the claim against the store's time in its own
+                # transaction, behind a renewal that holds the store. Waiting
+                # here would use up the lease that the publication itself may
+                # need in full. A renewal that lands later finds the operation
+                # completed and is refused.
+                self._track_detached_session_operation_task(heartbeat_blocker, report_failure=False)
             terminal_claim_expires_at: datetime | None = None
 
             def capture_terminal_claim_expiry(expires_at: datetime) -> None:
@@ -4515,6 +4518,8 @@ class SessionCompaction:
         events: list[Event],
         reservation_identity_guard: BudgetReservationIdentityGuard,
         billing_identity: BillingIdentity | None = None,
+        may_repeat_requests: bool = False,
+        reports_request_charge: bool | None = None,
         execution_profile_fingerprint: str | None = None,
     ) -> BudgetReservationResult | None:
         model_attempt_identity = copy_model_attempt_identity(model_attempt_identity)
@@ -4526,6 +4531,8 @@ class SessionCompaction:
             provider_name=provider_name,
             model=model,
             model_attempt_identity=model_attempt_identity,
+            may_repeat_requests=may_repeat_requests,
+            reports_request_charge=reports_request_charge,
             environment_name=environment_name,
             settlement_event_payload=self._event_writer.prepare_budget_settlement_template(
                 Event(

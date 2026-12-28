@@ -8,7 +8,7 @@ from collections.abc import Callable, Collection, Mapping, Sequence
 from datetime import datetime
 from pathlib import Path
 from types import FunctionType, MethodType
-from typing import TYPE_CHECKING, Any, ClassVar, Literal, cast, overload
+from typing import TYPE_CHECKING, Any, ClassVar, Literal, TypeVar, cast, overload
 
 from cayu.session_metadata import SummaryTone
 
@@ -65,6 +65,7 @@ from cayu.sessions import _checkpoint_preservation as checkpoint_preservation
 from cayu.sessions import _interaction_receipts as interaction_receipts
 from cayu.sessions import _invocation_scope as invocation_scope
 from cayu.sessions import _model_stage_rules as model_stage_rules
+from cayu.sessions import _numbered_ids
 from cayu.sessions import _page_reads as page_reads
 from cayu.sessions import _runtime_publication as publication_contracts
 from cayu.sessions import _runtime_publication_rules as publication_rules
@@ -72,6 +73,10 @@ from cayu.sessions import _tool_round_publication_rules as tool_publication_rule
 from cayu.sessions import authority as session_authority_rules
 from cayu.sessions import event_delivery as session_event_rules
 from cayu.sessions import inspection as session_inspection_rules
+from cayu.sessions._abandonment_checkpoint import (
+    SessionPosition,
+    require_not_closed,
+)
 from cayu.sessions._execution_profile_checkpoint import (
     ActiveInvocationExecutionProfile,
     active_invocation_execution_profile_from_checkpoint,
@@ -186,7 +191,6 @@ from cayu.sessions.records import (
     SessionRuntimeIdentity,
     SessionStateSnapshot,
     SessionStatus,
-    SessionStatusConflict,
     StoreTimeCheckpointTransform,
     TranscriptRecord,
 )
@@ -450,6 +454,9 @@ def _continuation_writer_was_released(
     )
 
 
+_Answer = TypeVar("_Answer")
+
+
 class SessionStore(ABC):
     """Persistent store for sessions and append-only events.
 
@@ -503,6 +510,9 @@ class SessionStore(ABC):
     external_wait_version: ClassVar[int] = 0
     _producer_attachment_version: ClassVar[int] = 0
     supports_session_titles: ClassVar[bool] = False
+    # Whether QueuedDispatchTerminalReceiptQuery.session_ids is applied. A store written
+    # before that field ignores it and returns other sessions' receipts too.
+    supports_queued_dispatch_receipt_sessions: ClassVar[bool] = False
     supports_artifact_index: ClassVar[bool] = False
     supports_environment_activity: ClassVar[bool] = False
     supports_usage_series: ClassVar[bool] = False
@@ -516,6 +526,7 @@ class SessionStore(ABC):
     # Fork-controller reads evaluate _ForkControllerReadBounds on every read path.
     # Declared on the class itself: a subclass that overrides a read must redeclare it.
     supports_fork_controller_reads: ClassVar[bool] = False
+    supports_controller_fork_limit: ClassVar[bool] = False
     child_session_notification_version: ClassVar[int | None] = None
     supports_public_authority_aliases: ClassVar[bool] = False
     supports_targeted_tool_grants: ClassVar[bool] = False
@@ -679,6 +690,12 @@ class SessionStore(ABC):
     async def select_context_view(
         self, request: _ContextViewSelectionRequest
     ) -> _ContextViewSelectionReceipt:
+        """Pin one published view of a source session.
+
+        Refuse a new pin on a source that an unfinished closure has claimed, in the
+        selection's own transaction. An earlier selection is still returned as it is.
+        """
+
         raise NotImplementedError("This SessionStore does not support context-view selection.")
 
     async def _exclude_context_view_selection(self, request, *, authority):
@@ -1081,8 +1098,15 @@ class SessionStore(ABC):
         transcript_validator: ForkTranscriptValidator | None = None,
         checkpoint_authority_decoder: ForkCheckpointAuthorityDecoder | None = None,
         operation_initializer: SessionOperationInitializer | None = None,
+        max_controller_forks: int | None = None,
     ) -> ProfiledSessionForkResult:
-        """Atomically create a child and its immutable profile evidence."""
+        """Atomically create a child and its immutable profile evidence.
+
+        ``max_controller_forks`` refuses the child, in the same transaction, when
+        the controller its overlay names already has that many fork sessions
+        (``ForkRefusalReason.MAX_FORKS_REACHED``). It is passed only to a store
+        that declares ``supports_controller_fork_limit``.
+        """
 
         raise NotImplementedError(
             "This SessionStore does not support atomic profiled session forks."
@@ -1184,8 +1208,14 @@ class SessionStore(ABC):
         require_no_active_model_completion_dispatch: bool = False,
         temporary_service_admission: TemporaryServiceAdmission | None = None,
         deadline_admission: ExecutionDeadlineAdmission | None = None,
+        materialize_deferred_input: bool = False,
     ) -> Session:
         """Atomically persist status, checkpoint, interaction, target, and profile admission.
+
+        ``materialize_deferred_input`` moves the deferred interaction input, if any,
+        into the transcript in the same transaction, under the interaction it was
+        admitted with. A stop passes it when this write retires the tool round that
+        the input was held behind.
 
         Entering ``RUNNING`` must reject an incomplete-recovery claim whose
         lease has expired at the store's authoritative transaction time.
@@ -1284,10 +1314,7 @@ class SessionStore(ABC):
             checkpoint: dict[str, Any] | None,
             now: datetime | None = None,
         ) -> dict[str, Any]:
-            from cayu.sessions._abandonment_checkpoint import ABANDONED_SESSION_CHECKPOINT_KEY
-
-            if checkpoint is not None and ABANDONED_SESSION_CHECKPOINT_KEY in checkpoint:
-                raise SessionStatusConflict("An abandoned session cannot be continued.")
+            require_not_closed(checkpoint)
             current_active_profile = active_invocation_execution_profile_from_checkpoint(checkpoint)
             if current_active_profile is not None and not (
                 active_invocation_execution_profile_is_released(
@@ -1526,7 +1553,7 @@ class SessionStore(ABC):
         store_type = type(self)
         mro = type.__getattribute__(store_type, "__mro__")
         concrete_declarations = type.__getattribute__(store_type, "__dict__")
-        if concrete_declarations.get("terminal_interaction_publication_version") != 1:
+        if concrete_declarations.get("terminal_interaction_publication_version") not in (1, 2):
             return False
 
         getattribute_owner = next(
@@ -1568,7 +1595,7 @@ class SessionStore(ABC):
             if type(implementation) is not FunctionType:
                 return False
             if owner is not SessionStore and (
-                declarations.get("terminal_interaction_publication_version") != 1
+                declarations.get("terminal_interaction_publication_version") not in (1, 2)
             ):
                 return False
             resolved = object.__getattribute__(self, method_name)
@@ -1579,6 +1606,14 @@ class SessionStore(ABC):
             ):
                 return False
         return True
+
+    def _fences_checkpoint_publication_on_latest_interaction(self) -> bool:
+        """Whether the class that publishes checkpoint events takes version 2's argument."""
+
+        owner = next(
+            owner for owner in type(self).__mro__ if "publish_checkpoint_and_events" in vars(owner)
+        )
+        return vars(owner).get("terminal_interaction_publication_version") == 2
 
     async def reject_execution_profile_resume(
         self,
@@ -2382,13 +2417,24 @@ class SessionStore(ABC):
         self,
         session_id: str,
         *,
-        checkpoint_transform: CheckpointTransform,
+        checkpoint_transform: CheckpointTransform | None = None,
+        store_time_checkpoint_transform: StoreTimeCheckpointTransform | None = None,
         events: list[Event],
         expected_statuses: set[SessionStatus] | None = None,
         expected_run_epoch: int | None = None,
         expected_transcript_cursor: int | None = None,
+        expected_latest_interaction_event_id: str | None = None,
     ) -> Session:
-        """Atomically transform a checkpoint and append its causal event batch."""
+        """Atomically transform a checkpoint and append its causal event batch.
+
+        Exactly one transform is given. The store-time one also receives the
+        transaction's authoritative time, for a lease comparison.
+        ``expected_latest_interaction_event_id`` names the session's latest
+        interaction lifecycle event. The store compares it inside the same
+        transaction and raises ``SessionRunFenced`` when another one followed. Only a
+        class that declares ``terminal_interaction_publication_version = 2`` receives
+        either of these two arguments.
+        """
 
     async def publish_checkpoint_and_events_with_store_time(
         self,
@@ -3012,11 +3058,14 @@ class SessionStore(ABC):
         retained = TemporaryServiceTarget.model_validate(raw)
         if target_reference(retained) != reference:
             raise ContinuationUnavailable("Side-session target changed during indexed readback.")
+        # The source is reserved with the acknowledged permit before the target admits, and
+        # a target excluded first never holds it. Both sides then agree on the preparation.
         observed = retained.service.admission
-        if isinstance(observed, TemporaryServiceAdmission) and not isinstance(
-            expected, TemporaryServiceAdmission
-        ):
-            observed = observed.preparation
+        if isinstance(observed, TemporaryServiceAdmission):
+            if not isinstance(expected, TemporaryServiceAdmission):
+                observed = observed.preparation
+        elif isinstance(expected, TemporaryServiceAdmission):
+            expected = expected.preparation
         if observed != expected:
             raise ContinuationConflict("Side-session target conflicts with the expected operation.")
         return retained
@@ -3110,9 +3159,13 @@ class SessionStore(ABC):
             raise ContinuationUnavailable(
                 "Temporary service has no source responsibility to reconcile."
             )
+        settled = previous.state in {"returned", "excluded"}
+        # Read before the target, which a service that finishes in between only advances: a
+        # target read first could be older than the outcome it is compared with.
+        observed = None if settled else await self._read_temporary_continuation_outcome(expected)
         target_record = None
         if expected.dispatch.intent.mode == "side_session":
-            if previous.state in {"returned", "excluded"}:
+            if settled:
                 target = expected.dispatch.intent.target
                 target_session = await self.load(target.object_id)
                 if target_session is None or target_session.instance_id != target.incarnation:
@@ -3125,7 +3178,7 @@ class SessionStore(ABC):
             target_record = await self._load_temporary_service_target(expected)
             if target_record is None:
                 raise ContinuationUnavailable("Side-session receiving fence is unavailable.")
-        if previous.state in {"returned", "excluded"}:
+        if settled:
             if target_record is not None:
                 from cayu.sessions._temporary_service_target import acknowledge_side_target
 
@@ -3134,7 +3187,6 @@ class SessionStore(ABC):
                     proposed=acknowledge_side_target(target_record, previous),
                 )
             return previous
-        observed = await self._read_temporary_continuation_outcome(expected)
         if observed is None:
             if previous.state == "admitted":
                 raise ContinuationUnavailable(
@@ -3150,17 +3202,17 @@ class SessionStore(ABC):
             )
         if observed == previous:
             return previous
-        settled = await self._publish_temporary_continuation_service(
+        reconciled = await self._publish_temporary_continuation_service(
             previous=previous, proposed=observed
         )
-        if target_record is not None and settled.state == "returned":
+        if target_record is not None and reconciled.state == "returned":
             from cayu.sessions._temporary_service_target import acknowledge_side_target
 
             await self._publish_temporary_service_target(
                 previous=target_record,
-                proposed=acknowledge_side_target(target_record, settled),
+                proposed=acknowledge_side_target(target_record, reconciled),
             )
-        return settled
+        return reconciled
 
     async def _initialize_continuation_namespace(
         self, namespace: ContinuationNamespace
@@ -5033,6 +5085,7 @@ class SessionStore(ABC):
         fork_lineage_owner: str | None = None,
         without_reservation_for: str | None = None,
         reserved_for: str | None = None,
+        reported_charges: bool = False,
     ) -> CostAccountingSnapshot:
         """Price a stable snapshot with bounded working memory plus requested output.
 
@@ -5046,6 +5099,8 @@ class SessionStore(ABC):
         only model attempts that have one, also takes no ``additional_events``,
         and can't be combined with ``without_reservation_for``. A filtered read
         ignores ``previous`` and returns no refresh cursor.
+        ``reported_charges`` counts a completion at the charge its provider reported
+        in ``currency``, and at ``pricing`` where it has none.
         """
         raise NotImplementedError("This SessionStore does not support bounded cost accounting.")
 
@@ -5573,6 +5628,79 @@ class SessionStore(ABC):
 
         return await page_reads.load_sessions_one_by_one(self, session_ids)
 
+    async def load_last_numbered_session(
+        self, prefix: str, *, before: int | None = None
+    ) -> Session | None:
+        """The session with the greatest number under ``prefix``, or ``None``.
+
+        Reads only IDs of the form ``{prefix}n{digits}{number}``, where ``digits`` counts the
+        number's digits: ``job-n19`` is 9 and ``job-n210`` is 10. Any other ID is passed
+        over, so every store gives the same answer whatever its collation. ``before``
+        leaves out that number and those above it. ``prefix`` is ASCII letters, digits and
+        hyphens, and ends in a hyphen.
+
+        Under scoped data access a session the caller may not read raises
+        ``SessionAccessDenied``: skipping it would present an older session as the last.
+        """
+
+        bounds = _numbered_ids.bounds(prefix, before)
+        while (session_id := await self._last_numbered_session_id(prefix, *bounds)) is not None:
+            session = await self.load(session_id)
+            if session is not None:
+                return session
+            if await page_reads.page_reads_are_bounded():
+                from cayu.sessions.access import SessionAccessDenied
+
+                raise SessionAccessDenied()
+            # It was deleted since its ID was read.
+        return None
+
+    async def _last_numbered_session_id(self, prefix: str, after: str, before: str) -> str | None:
+        raise NotImplementedError(
+            f"{type(self).__name__} can't look up the last numbered session. "
+            "Implement load_last_numbered_session."
+        )
+
+    async def is_session_id_retired(self, session_id: str) -> bool:
+        """Whether a deletion's receipt says that a deleted session had this ID.
+
+        The ID can't name another session then. Read it after ``load`` found none: the
+        receipt is written with the deletion. A store without closure receipts has nothing
+        that says so, and answers ``False``.
+        """
+
+        return self._no_receipts("is_session_id_retired", False)
+
+    async def last_retired_session_number(self, prefix: str) -> int | None:
+        """The greatest number that ``is_session_id_retired`` holds for under ``prefix``.
+
+        Numbers and ``prefix`` are those of ``load_last_numbered_session``.
+        """
+
+        _numbered_ids.require_prefix(prefix)
+        return self._no_receipts("last_retired_session_number", None)
+
+    async def last_run_once_attempt(self, session_id: str) -> tuple[int, bool] | None:
+        """The last ``run_once`` attempt at ``session_id`` that the store knows of, or ``None``.
+
+        Its number, and whether a deletion's receipt is all that is left of it. Attempts are
+        numbered as ``run_once_attempt_id`` names them. The answer is one consistent read of
+        the sessions and the receipts, whatever is missing before that attempt.
+        """
+
+        raise NotImplementedError(
+            f"{type(self).__name__} can't look up the attempts at a piece of work, which "
+            "run_once needs for more than one. Implement last_run_once_attempt."
+        )
+
+    def _no_receipts(self, method: str, answer: _Answer) -> _Answer:
+        if self.supports_session_closure_receipts:
+            raise NotImplementedError(
+                f"{type(self).__name__} keeps closure receipts but can't look one up by its "
+                f"session ID. Implement {method}."
+            )
+        return answer
+
     async def load_session_lineages(self, session_ids: Sequence[str]) -> dict[str, SessionLineage]:
         """Which session each session runs under, without the rest of its row.
 
@@ -5925,6 +6053,11 @@ class SessionStore(ABC):
         the storage layer where possible, and avoid per-session history queries.
         A supplied root guard runs on bounded opaque evidence in the same read
         snapshot before any pending state is interpreted.
+
+        An action leaves a waiting call's arguments out (``arguments`` is ``None``). To show
+        a person what they approve, give the app a human review policy such as
+        ``ToolArgumentReview`` and call ``CayuApp.inspect_human_review``;
+        ``cayu guide long-running`` has a whole approval queue.
         """
 
     async def validate_session_closure_admission(self, session_id: str) -> None:
@@ -6516,6 +6649,18 @@ class SessionStore(ABC):
         execute it on a worker thread. Returning ``None`` leaves the checkpoint
         unchanged.
         """
+
+    async def close_ended_session(
+        self, session_id: str, *, position: SessionPosition, record: dict[str, Any]
+    ) -> bool:
+        """Close an ended session for good if it is still at ``position``, in one write.
+
+        ``record`` is its abandonment record. The status stays as it is, and no event is
+        written. Returns whether the session was there; one that already has a record keeps
+        it. Without this method ``run_once`` never starts a further attempt.
+        """
+
+        raise NotImplementedError("This SessionStore can't close an ended session.")
 
     @abstractmethod
     async def transform_checkpoint_with_store_time(

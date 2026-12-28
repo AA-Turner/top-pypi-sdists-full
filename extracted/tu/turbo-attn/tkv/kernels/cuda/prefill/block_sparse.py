@@ -126,27 +126,14 @@ def choose_sparse_splits(
     at ``s = 3, T = 4096`` on RTX 5090) exceeds the wave-quantization gain
     (measured +154 us at 4k, +108 us at 8k), so ``s = 1`` stays faster.
     """
-    if sms <= 0 or total_q <= 0 or num_kv_heads <= 0 or num_q_heads <= 0:
-        return 1
-    if int(k_bound) > 0 and int(k_bound) <= 8192:
-        return 1
-    gqa = max(1, int(num_q_heads) // int(num_kv_heads))
-    m_blocks = -(-int(total_q) * gqa // int(tile_m))
-    base_ctas = m_blocks * int(num_kv_heads)
-    slots = max(1, int(sms) * max(1, int(ctas_per_sm)))
-    if int(walk_keys) < 4 * int(tile_n):
-        return 1
-    best_s = 1
-    base_w = -(-base_ctas // slots)
-    best_cost = float(base_w)
-    cap = min(max(1, int(max_splits)), max(1, int(walk_keys) // (2 * int(tile_n))))
-    for s in range(2, cap + 1):
-        w = -(-(base_ctas * s) // slots)
-        cost = w / float(s) + 0.035 * base_w * (s - 1)
-        if cost < best_cost:
-            best_cost = cost
-            best_s = s
-    return best_s if best_cost < float(base_w) * 0.96 else 1
+    from tkv.kernels.cuda.prefill import choice
+
+    return choice.library().sparse_splits(
+        choice.SparseAsk(
+            int(total_q), int(num_q_heads), int(num_kv_heads), int(walk_keys), int(sms),
+            int(tile_m), int(tile_n), int(ctas_per_sm), int(max_splits), int(k_bound),
+        )
+    )  # fmt: skip
 
 
 def sparse_tile(tile: dict | None, walk_keys: int = 0) -> dict:

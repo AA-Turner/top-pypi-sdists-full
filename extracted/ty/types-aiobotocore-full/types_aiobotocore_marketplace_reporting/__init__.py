@@ -11,6 +11,7 @@ Usage::
     from aiobotocore.session import get_session
     from types_aiobotocore_marketplace_reporting import (
         Client,
+        ListDataSubscriptionsPaginator,
         MarketplaceReportingServiceClient,
     )
 
@@ -19,12 +20,15 @@ Usage::
         client: MarketplaceReportingServiceClient
         ...
 
+
+    list_data_subscriptions_paginator: ListDataSubscriptionsPaginator = client.get_paginator("list_data_subscriptions")
     ```
 """
 
 from .client import MarketplaceReportingServiceClient
+from .paginator import ListDataSubscriptionsPaginator
 
 Client = MarketplaceReportingServiceClient
 
 
-__all__ = ("Client", "MarketplaceReportingServiceClient")
+__all__ = ("Client", "ListDataSubscriptionsPaginator", "MarketplaceReportingServiceClient")

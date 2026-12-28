@@ -36,6 +36,7 @@ from ...runtime.session.replay_cursor import (
 )
 from ...runtime.task_ownership import wait_for_owned_task
 from ...session_values import CancelledTermination, FailedTermination, ProtocolError
+from .caller_policy import SessionCaller, SessionKind, may_call_kind, procedure_kind
 from .cold_history import ColdHistory, ColdHistoryRetiredError
 from .local_store import (
     LocalSessionFiles,
@@ -84,9 +85,9 @@ from .procedures.session import (
     SessionTurnsListParams,
     SessionTurnsListResponse,
 )
-from .state_reducer import holds_history_entry, reduce_session_event, with_turn
+from .state_reducer import holds_history_entry, reduce_session_event
 from .transport import (
-    CHILD_SESSION_OWN_PROCEDURES,
+    CHILD_SESSION_COMMAND_REFUSED,
     ChildSessionProcedureRefusedError,
     SessionBackgroundProcessError,
     SessionCallbackRejectedError,
@@ -99,6 +100,7 @@ from .transport import (
     SessionRewindPendingError,
     SessionRewindRejectedError,
     SessionTerminatedError,
+    SessionToolCallRejectedError,
     SessionTurnActiveError,
     SessionTurnConflictError,
 )
@@ -125,18 +127,6 @@ RETAINED_RECORD_PROCEDURES = frozenset(
 SAVED_READ_PROCEDURES = RETAINED_RECORD_PROCEDURES - {
     "app_server/catalog/rename",
     "app_server/catalog/archive",
-}
-# What a public client may call on a subagent's Session. The agents controller refuses the same
-# commands (`child_session_command_refused`); it serves no background process for any Session, so
-# only this list names the two `backgroundProcess` procedures. A child finds only the processes in
-# its own records, never its parent's or a sibling's.
-_PUBLIC_CHILD_PROCEDURES = RETAINED_RECORD_PROCEDURES | {
-    "app_server/info",
-    "app_server/session/turn/interrupt",
-    "app_server/session/callback/result",
-    "app_server/session/callbacks/tree",
-    "app_server/session/backgroundProcess/output",
-    "app_server/session/backgroundProcess/stop",
 }
 
 
@@ -248,6 +238,22 @@ class LocalSessionPageCursorError(LocalSessionProcedureError):
         return type(self), (self.cursor,)
 
 
+class LocalCallingSessionRefusedError(LocalSessionProcedureError):
+    """A call from the Session's own Hooks or tools that a fact of the calling Session refuses.
+
+    ``code`` is the refusal's wire code, the one a deployed host answers for the same call, and
+    ``reason`` the fact.
+    """
+
+    def __init__(self, code: str, reason: str) -> None:
+        super().__init__(f"{code}: {reason}")
+        self.code = code
+        self.reason = reason
+
+    def __reduce__(self) -> tuple[type[Self], tuple[str, str]]:
+        return type(self), (self.code, self.reason)
+
+
 class LocalSessionClosedError(LocalSessionProcedureError, SessionTerminatedError):
     """The local Session transport is closed."""
 
@@ -262,6 +268,10 @@ class LocalSessionConfigRejectedError(LocalSessionProcedureError, SessionConfigR
 
 class LocalSessionForkRejectedError(LocalSessionProcedureError, SessionForkRejectedError):
     """The local Session refused to be forked and created nothing."""
+
+
+class LocalSessionToolCallRejectedError(LocalSessionProcedureError, SessionToolCallRejectedError):
+    """The local Session refused an app's tool call, and the tool did not run."""
 
 
 class LocalSessionInstructionsRejectedError(
@@ -565,7 +575,7 @@ class LocalSessionRecord:
     receipts: LocalSessionReceipts = field(default_factory=LocalSessionReceipts)
     # Spans the message receipt lookup, Runtime commit, and receipt store.
     send_message_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
-    # The same span for context without a message, which never waits on a busy Session.
+    # The same span for context without a message, so it never queues behind a message.
     send_context_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     # Spans the interrupted Turn lookup, Runtime commit, and append, so a concurrent retry finds
     # the entry.
@@ -574,6 +584,8 @@ class LocalSessionRecord:
     # The termination reason the Session ends with. A cancelled Session ends with none, as a
     # served one does.
     end_reason: str | None = "Session closed"
+    # Set on a root when its whole tree ends, and saved with its end (``LocalSessionSnapshot``).
+    tree_ended: bool = False
     # Set when the Runtime failed on its own, not as part of a close: the Session then ends
     # failed with this error instead of cancelled.
     end_error: ProtocolError | None = None
@@ -583,8 +595,8 @@ class LocalSessionRecord:
     tree_changes: LocalChangeSignal = field(default_factory=LocalChangeSignal)
     # Each committed batch goes to the log before memory takes it.
     event_log: SessionEventLog | None = None
-    # Set for a saved Session (a root with a JSON-file journal, and its children when the
-    # manager saves them) while this process holds its lock: each change of the read model is
+    # Set for a saved Session (a root or a child with a JSON-file journal) while this process
+    # holds its lock: each change of the read model is
     # saved before memory takes it, so a new process can reopen the Session.
     files: LocalSessionFiles | None = None
     # Unknown fields a newer build saved on the read model snapshot or its lineage (ADR 0050).
@@ -645,6 +657,7 @@ class LocalSessionRecord:
             # A closing process unloads its Sessions without ending them, so a saved end came
             # from a disposal or a cancel: the Session serves reads and refuses commands.
             closed=snapshot.state.session.status == "terminated",
+            tree_ended=snapshot.tree_ended,
             receipts=snapshot.receipts.model_copy(deep=True),
             saved_snapshot_unknown_fields=saved_unknown_fields(snapshot),
             saved_lineage_unknown_fields=saved_unknown_fields(lineage),
@@ -767,17 +780,26 @@ class LocalSessionRecord:
         )
 
     def validate_public_procedure(self, method: str, *, own_session: bool = False) -> None:
-        """Reject unsupported child authority before loading execution resources.
+        """Refuse what `may_call` refuses before loading execution resources.
 
-        ``own_session`` is a call from one of the Session's own Hooks.
+        ``own_session`` is a call from one of the Session's own Hooks or tools: the calling Session.
+        A fact of the Session Tree raises `ChildSessionProcedureRefusedError` with the fact; a fact
+        of the calling Session raises `LocalCallingSessionRefusedError` with its code.
         """
-        if (
-            self.parent_session_id is not None
-            and self.state is not None
-            and method not in _PUBLIC_CHILD_PROCEDURES
-            and not (own_session and method in CHILD_SESSION_OWN_PROCEDURES)
-        ):
-            raise ChildSessionProcedureRefusedError(method=method, backend="local")
+        if self.state is None:
+            return
+        refused = may_call_kind(
+            procedure_kind(method),
+            SessionCaller.CALLING_SESSION if own_session else SessionCaller.CLIENT,
+            SessionKind.ROOT if self.parent_session_id is None else SessionKind.CHILD,
+        )
+        if refused is None:
+            return
+        if refused.code == CHILD_SESSION_COMMAND_REFUSED:
+            raise ChildSessionProcedureRefusedError(
+                method=method, backend="local", reason=refused.reason
+            )
+        raise LocalCallingSessionRefusedError(refused.code, refused.reason)
 
     def release_files(self) -> None:
         """End this process's write access; later changes stay in memory only."""
@@ -927,26 +949,6 @@ class LocalSessionRecord:
             await self._commit(batch.batch_id, state, staged_events)
         if state.active_callbacks != open_callbacks:
             self.tree_changes.notify()
-
-    async def list_accepted_turn(self, turn_id: str) -> TurnState:
-        """Return a Turn the Runtime accepted, listed as running until the Runtime publishes it.
-
-        The Runtime publishes a Turn only once its `pre_agent_turn` Hook has decided, so a read
-        during the Hook would not find a Turn whose start was already acknowledged. The Runtime's
-        own Turn events replace this entry. It records no event: the event stream is unchanged.
-        """
-
-        async with self.condition:
-            published = await self.find_turn(turn_id)
-            if published is not None:
-                return published
-            state = self._require_state()
-            turn = TurnState(id=turn_id, status="running")
-            state = with_turn(state, turn, turn_id, "running", int(time.time() * 1000))
-            # A process that stops during the Hook must still list the Turn after a reopen.
-            await self._save(state)
-            self.state = state
-            return turn.model_copy()
 
     async def find_turn(self, turn_id: str) -> TurnState | None:
         """A copy of the Turn the record lists with this ID, also one left on disk."""
@@ -1276,6 +1278,7 @@ class LocalSessionRecord:
             last_durable_event_number=self.last_durable_event_number,
             event_log_gap_through_event_number=self._effective_event_log_gap_through(),
             receipts=self.receipts.model_copy(deep=True),
+            tree_ended=self.tree_ended,
         )
         restore_unknown_fields(snapshot, self.saved_snapshot_unknown_fields)
         await self.files.save(snapshot, cold=self.cold, events=events)

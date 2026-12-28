@@ -3,6 +3,8 @@
 #include <chrono>
 #include "_nec5_bspline_printout_core.h"
 
+#include "_bend_bs2_core.h"
+
 #if defined(_MSC_VER)
 #pragma float_control(precise, on)
 #pragma fp_contract(off)
@@ -81,6 +83,26 @@ void add_close_pairs(std::vector<cd> &Z, const BSplineFront &fr, const bspline::
                                    fr.basis.degree, fp.k, fp.n_qp_pair, fp.extended_kernel, fr.omega, BSPLINE_EPS,
                                    BSPLINE_MU, rows, cols, vals);
     bspline::close_pairs::scatter(Z.data(), fr.basis.n_basis, rows, cols, vals);
+}
+
+// `BSplineSolver._add_bend_exact_kernel` (momwire#2497): Z += the Galerkin
+// assembly of (exact - base) moments over the near non-coaxial pairs, on the
+// plan of `_bend_exact_kernel_bs2` (`_bend_bs2_core.h`). The plan is
+// geometry and basis only and comes from the process-wide store
+// (`bend_bs2::plan_for`): each FR step is its own run with its own front,
+// so the store is what lets a sweep build it once. The moments are per
+// wavenumber.
+void add_bend_exact_kernel(std::vector<cd> &Z, const BSplineFront &fr) {
+    const bspline::Geometry &g = fr.geom;
+    std::vector<double> seg_a;  // `_seg_radius`
+    for (size_t w = 0; w < g.per_wire.size(); w++)
+        seg_a.insert(seg_a.end(), static_cast<size_t>(g.per_wire[w].n_total), fr.radii[w]);
+    const std::shared_ptr<const bend_bs2::Plan> plan =
+        bend_bs2::plan_for(g.seg_l.data(), g.seg_r.data(), g.tangents.data(), seg_a.data(), g.n_segs_total,
+                           fr.basis.supp_seg.data(), fr.basis.polys.data(), fr.basis.n_basis, fr.basis.degree + 1, 0);
+    if (plan->n_pairs == 0) return;
+    const std::vector<cd> dN = bend_bs2::moment_difference(*plan, fr.k, fr.extended_kernel, 0);
+    bend_bs2::apply(*plan, dN, fr.omega, BSPLINE_EPS, BSPLINE_MU, Z.data());
 }
 
 // Each segment's edge label and radius, as `add_close_pairs` reads them.
@@ -273,6 +295,14 @@ Solved bspline_solve_front(const BSplineFront &fr, const razor::Lapack &lapack, 
     // `_add_exact_kernel_correction` (after the fill, before the loading)
     if (fr.exact_kernel && !fr.buried)
         bspline::add_exact_correction(Z, fr.geom, fr.basis, fr.radii, fp, fr.omega, BSPLINE_EPS, BSPLINE_MU, 256.0);
+    // `_bend_exact_kernel_fill` (momwire#2497): on exactly the fills the
+    // coaxial correction acts on, after it, on the free-space block (an image
+    // pair keeps the fill's kernel). Python steps aside on a buried deck and
+    // where the kernel is off; there this copy adds nothing either, and
+    // writes no BendExactKernelDeclined advisory (as feed_break's declined
+    // port, `BSplineSeamEngine::build`).
+    if (fr.exact_kernel && !fr.buried && ni_eval::requested_features().bend_exact_kernel)
+        add_bend_exact_kernel(Z, fr);
     // the ground's image term (`_accumulate_Z_image_chunked`)
     if (fr.has_ground && !fr.buried) {
         bspline::ImageGround gr;

@@ -108,6 +108,7 @@ fn render_session_inner(
     session.settings_path = crate::mux::config::config_file_path();
     session.modals.socket = Some(path.clone());
     session.applied_client = client.file.client.clone();
+    session.applied_themes = client.file.themes.clone();
     // `sidebar-on-launch`: the panel width lands on the renderer BEFORE
     // the seed, so the seed's first `refresh-client -C` already reports
     // the reduced grid and the daemon's first division reserves it.
@@ -120,16 +121,14 @@ fn render_session_inner(
             chords.border_lines
         );
     }
-    for warning in crate::mux::config::display_option_warnings(chords) {
-        eprintln!("par-mux: {warning}");
-    }
+    report_config_warnings(&mut session, chords);
 
     // The host probe: OSC 11 background + XTWINOPS CSI 16 t cell pixels,
     // run with raw mode up and before the pump's stdin reader starts, so
     // the probe is briefly the tty's only reader. The probed bg fills
-    // every frame cell; a probe FAILURE leaves the fill terminal-default
-    // (no assumed color). A corrected set-client-colors rides the probe
-    // so the daemon's theme record follows the host, and probed cell
+    // every frame cell unless `background-color` overrides it; a probe
+    // FAILURE leaves the fill terminal-default (no assumed color). The
+    // colour in force is reported after the probe, and probed cell
     // pixels follow as their own `refresh-client -C … -p …` — the
     // handshake already reported the 10x20 construction default and the
     // daemon's client cell-size record is latest-report-wins.
@@ -153,10 +152,8 @@ fn render_session_inner(
     }
     if let Some((r, g, b)) = probe.background {
         session.observe_host_background((r, g, b));
-        let _ = conn.send_checked(&format!(
-            "set-client-colors -f ffffff -b {r:02x}{g:02x}{b:02x}"
-        ));
     }
+    session.report_colors(&mut conn, false);
     if let Some((cw, ch)) = probe.cell_pixels {
         let (cols, rows) = crate::mux::attach::conn::terminal_grid();
         let _ = conn.send_checked(&format!("refresh-client -C {cols}x{rows} -p {cw}x{ch}"));
@@ -254,6 +251,21 @@ impl Drop for RenderScreenGuard {
         if self.active && !crate::mux::attach::lifecycle::suspended() {
             Self::write_exit();
         }
+    }
+}
+
+/// Print the launch's config warnings, and flash the first: the alternate
+/// screen paints over what was printed.
+pub(super) fn report_config_warnings(
+    session: &mut super::WindowSession,
+    chords: &crate::mux::config::Chords,
+) {
+    let warnings = crate::mux::config::display_option_warnings(chords);
+    for warning in &warnings {
+        eprintln!("par-mux: {warning}");
+    }
+    if let Some(first) = warnings.into_iter().next() {
+        session.chrome.flash(first);
     }
 }
 

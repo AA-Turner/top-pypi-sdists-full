@@ -27,10 +27,12 @@ from cayu.events import (
     EventType,
     copy_event,
     event_nested_payload_authority_is_runtime_generated,
+    event_payload_authority_is_runtime_generated,
     event_with_runtime_nested_payload_authority,
     validate_event_envelope,
 )
 from cayu.execution_profiles import (
+    EXECUTION_PROFILE_FINGERPRINT_FIELD,
     ExecutionProfileIdentity,
     event_with_execution_profile_authority,
 )
@@ -293,6 +295,37 @@ def terminal_result_payload_bytes(result: ToolResult) -> int:
     """A result's size as the terminal payload limit measures it (canonical durable JSON)."""
 
     return _durable_payload_utf8_size(result.model_dump(mode="json"))
+
+
+def published_without_a_hook(
+    planned_event: Event,
+    planned: runtime_records.ToolCallOutcome,
+    event: Event,
+    published: runtime_records.ToolCallOutcome,
+) -> bool:
+    """Whether ``published`` is ``planned`` as publishing alone leaves it.
+
+    Publishing may move a long text into an artifact, or replace a result that is over a
+    size limit. Either leaves its record on the event, where a hook cannot write.
+    """
+
+    if published == planned:
+        return True
+    if published.call != planned.call or event.payload.get("result") != published.result.model_dump(
+        mode="json"
+    ):
+        return False
+    added = event.payload.keys() - planned_event.payload.keys()
+    if "durable_value_error_code" in added:
+        return event.payload.get("terminal_outcome") == "invalid_tool_output"
+    record = event.payload.get("tool_result_projection")
+    return (
+        "tool_result_projection" in added
+        and type(record) is dict
+        and record.get("original_bytes") == len(planned.result.content.encode("utf-8"))
+        and published.result.structured == planned.result.structured
+        and published.result.is_error == planned.result.is_error
+    )
 
 
 class ToolTerminalPublisher:
@@ -564,6 +597,19 @@ class ToolTerminalPublisher:
             limit_error = extract_durable_value_error(exc)
             if limit_error is None or limit_error.dimension is None:
                 raise
+            if type(event.payload.get("places")) is list:
+                # What ran in other places never costs the call its result.
+                return await self.prepare_bounded_result(
+                    event=event.model_copy(
+                        update={"payload": {**event.payload, "places": {"omitted": True}}}
+                    ),
+                    result=result,
+                    registered_tool=registered_tool,
+                    session=session,
+                    registered_environment=registered_environment,
+                    tool_call=tool_call,
+                    redactor=redactor,
+                )
         cancellation: asyncio.CancelledError | None = None
         if projecting:
             assert request is not None
@@ -681,6 +727,7 @@ class ToolTerminalPublisher:
         invocation_context: InvocationContext | None = None,
         executed_runtime_tool: object | None = None,
         approved_arguments_notice: bool = False,
+        tool_wrote_result: bool = True,
     ) -> AsyncGenerator[tuple[Event, runtime_records.ToolCallOutcome | None], None]:
         if invocation_context is not None and (
             invocation_context.binding.session_id != session.id
@@ -719,6 +766,8 @@ class ToolTerminalPublisher:
             )
             event, result = _with_approved_arguments_notice(event, result)
         registered_tool = registered_agent.executable_tool(tool_call.name)
+        # What a tool declares about its output says nothing about the runtime's own text.
+        limited_tool = registered_tool if tool_wrote_result else None
         quarantine_hook_output = (
             registered_tool is not None and not registered_tool.publish_arguments
         )
@@ -757,7 +806,11 @@ class ToolTerminalPublisher:
         event_payload.update(resolved_argument_projection.payload_fields())
         event = event.model_copy(update={"payload": event_payload})
         event = _event_with_targeted_tool_invocation_authority(event, tool_call)
-        event = event_with_execution_profile_authority(event, execution_profile)
+        ran_under = event.payload.get(EXECUTION_PROFILE_FINGERPRINT_FIELD)
+        if type(ran_under) is not str or not event_payload_authority_is_runtime_generated(
+            event, field_name=EXECUTION_PROFILE_FINGERPRINT_FIELD, value=ran_under
+        ):  # A stage from before the round adopted this profile keeps the one it ran under.
+            event = event_with_execution_profile_authority(event, execution_profile)
         hook_tool_call = _project_tool_call_for_hook(
             tool_call,
             argument_projection=resolved_hook_argument_projection,
@@ -883,7 +936,7 @@ class ToolTerminalPublisher:
         event, result, result_limit_failed = await self._enforce_terminal_result_payload_limit(
             event=event,
             result=result,
-            registered_tool=registered_tool,
+            registered_tool=limited_tool,
             redactor=resolved_redactor,
         )
         if result_limit_failed:
@@ -1077,7 +1130,7 @@ class ToolTerminalPublisher:
         ) = await self._enforce_terminal_result_payload_limit(
             event=event,
             result=final_result,
-            registered_tool=registered_tool,
+            registered_tool=limited_tool,
             redactor=resolved_redactor,
         )
         event = _restore_targeted_tool_invocation_event_authority(

@@ -8,9 +8,9 @@ Copyright 2026 Vlad Emelianov
 Usage::
 
     ```python
-    from types_aiobotocore_dsql.type_defs import ClusterSummaryTypeDef
+    from types_aiobotocore_dsql.type_defs import PointInTimeSourceDetailsTypeDef
 
-    data: ClusterSummaryTypeDef = ...
+    data: PointInTimeSourceDetailsTypeDef = ...
     ```
 """
 
@@ -22,6 +22,7 @@ from datetime import datetime
 from typing import Union
 
 from .literals import (
+    ClusterStatusReasonCodeType,
     ClusterStatusType,
     EncryptionStatusType,
     EncryptionTypeType,
@@ -36,6 +37,9 @@ else:
 
 
 __all__ = (
+    "ClusterSourceDetailsTypeDef",
+    "ClusterSourceTypeDef",
+    "ClusterStatusReasonTypeDef",
     "ClusterSummaryTypeDef",
     "CreateClusterInputTypeDef",
     "CreateClusterOutputTypeDef",
@@ -70,17 +74,25 @@ __all__ = (
     "ListStreamsOutputTypeDef",
     "ListTagsForResourceInputTypeDef",
     "ListTagsForResourceOutputTypeDef",
+    "MetricGroupRequestTypeDef",
+    "MetricGroupResponseTypeDef",
     "MultiRegionPropertiesOutputTypeDef",
     "MultiRegionPropertiesTypeDef",
     "MultiRegionPropertiesUnionTypeDef",
     "PaginatorConfigTypeDef",
+    "PointInTimeSourceDetailsTypeDef",
+    "PointInTimeSourceTypeDef",
+    "PointInTimeTargetTypeDef",
     "PutClusterPolicyInputTypeDef",
     "PutClusterPolicyOutputTypeDef",
+    "RecoveryDetailsTypeDef",
     "ResponseMetadataTypeDef",
     "StatusReasonTypeDef",
     "StreamSummaryTypeDef",
     "TagResourceInputTypeDef",
     "TargetDefinitionTypeDef",
+    "TimespecTypeDef",
+    "TimestampTypeDef",
     "UntagResourceInputTypeDef",
     "UpdateClusterInputTypeDef",
     "UpdateClusterOutputTypeDef",
@@ -88,9 +100,21 @@ __all__ = (
 )
 
 
+class PointInTimeSourceDetailsTypeDef(TypedDict):
+    sourceClusterArn: str
+
+
+class ClusterStatusReasonTypeDef(TypedDict):
+    error: ClusterStatusReasonCodeType
+
+
 class ClusterSummaryTypeDef(TypedDict):
     identifier: str
     arn: str
+
+
+class MetricGroupRequestTypeDef(TypedDict):
+    metricGroup: Literal["STATEMENT_STATISTICS"]
 
 
 class EncryptionDetailsTypeDef(TypedDict):
@@ -99,9 +123,19 @@ class EncryptionDetailsTypeDef(TypedDict):
     kmsKeyArn: NotRequired[str]
 
 
+class MetricGroupResponseTypeDef(TypedDict):
+    metricGroup: Literal["STATEMENT_STATISTICS"]
+
+
 class MultiRegionPropertiesOutputTypeDef(TypedDict):
     witnessRegion: NotRequired[str]
     clusters: NotRequired[list[str]]
+
+
+class RecoveryDetailsTypeDef(TypedDict):
+    recoveryPeriodInDays: int
+    earliestRecoverableTime: NotRequired[datetime]
+    recoverableUntil: NotRequired[datetime]
 
 
 class ResponseMetadataTypeDef(TypedDict):
@@ -131,6 +165,7 @@ class DeleteStreamInputTypeDef(TypedDict):
 
 class GetClusterInputTypeDef(TypedDict):
     identifier: str
+    includeDeleted: NotRequired[bool]
 
 
 class WaiterConfigTypeDef(TypedDict):
@@ -170,6 +205,7 @@ class PaginatorConfigTypeDef(TypedDict):
 class ListClustersInputTypeDef(TypedDict):
     maxResults: NotRequired[int]
     nextToken: NotRequired[str]
+    includeDeleted: NotRequired[bool]
 
 
 class ListStreamsInputTypeDef(TypedDict):
@@ -195,6 +231,14 @@ class MultiRegionPropertiesTypeDef(TypedDict):
     clusters: NotRequired[Sequence[str]]
 
 
+class TimespecTypeDef(TypedDict):
+    seconds: int
+    nanoseconds: NotRequired[int]
+
+
+TimestampTypeDef = Union[datetime, str]
+
+
 class PutClusterPolicyInputTypeDef(TypedDict):
     identifier: str
     policy: str
@@ -213,16 +257,8 @@ class UntagResourceInputTypeDef(TypedDict):
     tagKeys: Sequence[str]
 
 
-class CreateClusterOutputTypeDef(TypedDict):
-    identifier: str
-    arn: str
-    status: ClusterStatusType
-    creationTime: datetime
-    multiRegionProperties: MultiRegionPropertiesOutputTypeDef
-    encryptionDetails: EncryptionDetailsTypeDef
-    deletionProtectionEnabled: bool
-    endpoint: str
-    ResponseMetadata: ResponseMetadataTypeDef
+class ClusterSourceDetailsTypeDef(TypedDict):
+    pointInTime: NotRequired[PointInTimeSourceDetailsTypeDef]
 
 
 CreateStreamOutputTypeDef = TypedDict(
@@ -266,19 +302,6 @@ class EmptyResponseMetadataTypeDef(TypedDict):
     ResponseMetadata: ResponseMetadataTypeDef
 
 
-class GetClusterOutputTypeDef(TypedDict):
-    identifier: str
-    arn: str
-    status: ClusterStatusType
-    creationTime: datetime
-    deletionProtectionEnabled: bool
-    multiRegionProperties: MultiRegionPropertiesOutputTypeDef
-    tags: dict[str, str]
-    encryptionDetails: EncryptionDetailsTypeDef
-    endpoint: str
-    ResponseMetadata: ResponseMetadataTypeDef
-
-
 class GetClusterPolicyOutputTypeDef(TypedDict):
     policy: str
     policyVersion: str
@@ -317,11 +340,13 @@ class UpdateClusterOutputTypeDef(TypedDict):
 
 class GetClusterInputWaitExtraTypeDef(TypedDict):
     identifier: str
+    includeDeleted: NotRequired[bool]
     WaiterConfig: NotRequired[WaiterConfigTypeDef]
 
 
 class GetClusterInputWaitTypeDef(TypedDict):
     identifier: str
+    includeDeleted: NotRequired[bool]
     WaiterConfig: NotRequired[WaiterConfigTypeDef]
 
 
@@ -342,6 +367,7 @@ class TargetDefinitionTypeDef(TypedDict):
 
 
 class ListClustersInputPaginateTypeDef(TypedDict):
+    includeDeleted: NotRequired[bool]
     PaginationConfig: NotRequired[PaginatorConfigTypeDef]
 
 
@@ -359,6 +385,47 @@ class ListStreamsOutputTypeDef(TypedDict):
 MultiRegionPropertiesUnionTypeDef = Union[
     MultiRegionPropertiesTypeDef, MultiRegionPropertiesOutputTypeDef
 ]
+
+
+class PointInTimeTargetTypeDef(TypedDict):
+    timestamp: NotRequired[TimestampTypeDef]
+    timespec: NotRequired[TimespecTypeDef]
+
+
+class CreateClusterOutputTypeDef(TypedDict):
+    identifier: str
+    arn: str
+    status: ClusterStatusType
+    creationTime: datetime
+    multiRegionProperties: MultiRegionPropertiesOutputTypeDef
+    encryptionDetails: EncryptionDetailsTypeDef
+    deletionProtectionEnabled: bool
+    endpoint: str
+    recoveryDetails: RecoveryDetailsTypeDef
+    source: ClusterSourceDetailsTypeDef
+    metricGroups: list[MetricGroupResponseTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class GetClusterOutputTypeDef(TypedDict):
+    identifier: str
+    arn: str
+    status: ClusterStatusType
+    creationTime: datetime
+    deletionProtectionEnabled: bool
+    deletionTime: datetime
+    multiRegionProperties: MultiRegionPropertiesOutputTypeDef
+    tags: dict[str, str]
+    encryptionDetails: EncryptionDetailsTypeDef
+    endpoint: str
+    recoveryDetails: RecoveryDetailsTypeDef
+    source: ClusterSourceDetailsTypeDef
+    creationProgressPercent: int
+    statusReason: ClusterStatusReasonTypeDef
+    metricGroups: list[MetricGroupResponseTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
 CreateStreamInputTypeDef = TypedDict(
     "CreateStreamInputTypeDef",
     {
@@ -388,6 +455,25 @@ GetStreamOutputTypeDef = TypedDict(
 )
 
 
+class UpdateClusterInputTypeDef(TypedDict):
+    identifier: str
+    deletionProtectionEnabled: NotRequired[bool]
+    kmsEncryptionKey: NotRequired[str]
+    clientToken: NotRequired[str]
+    multiRegionProperties: NotRequired[MultiRegionPropertiesUnionTypeDef]
+    recoveryPeriodInDays: NotRequired[int]
+    metricGroups: NotRequired[Sequence[MetricGroupRequestTypeDef]]
+
+
+class PointInTimeSourceTypeDef(TypedDict):
+    sourceClusterIdentifier: str
+    target: PointInTimeTargetTypeDef
+
+
+class ClusterSourceTypeDef(TypedDict):
+    pointInTime: NotRequired[PointInTimeSourceTypeDef]
+
+
 class CreateClusterInputTypeDef(TypedDict):
     deletionProtectionEnabled: NotRequired[bool]
     kmsEncryptionKey: NotRequired[str]
@@ -395,12 +481,7 @@ class CreateClusterInputTypeDef(TypedDict):
     clientToken: NotRequired[str]
     multiRegionProperties: NotRequired[MultiRegionPropertiesUnionTypeDef]
     policy: NotRequired[str]
+    recoveryPeriodInDays: NotRequired[int]
+    source: NotRequired[ClusterSourceTypeDef]
+    metricGroups: NotRequired[Sequence[MetricGroupRequestTypeDef]]
     bypassPolicyLockoutSafetyCheck: NotRequired[bool]
-
-
-class UpdateClusterInputTypeDef(TypedDict):
-    identifier: str
-    deletionProtectionEnabled: NotRequired[bool]
-    kmsEncryptionKey: NotRequired[str]
-    clientToken: NotRequired[str]
-    multiRegionProperties: NotRequired[MultiRegionPropertiesUnionTypeDef]

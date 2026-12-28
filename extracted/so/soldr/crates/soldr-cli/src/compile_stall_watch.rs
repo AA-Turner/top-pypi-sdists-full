@@ -10,7 +10,6 @@
 use std::future::Future;
 use std::time::Duration;
 
-pub(crate) const STALL_DUMP_ENV: &str = "SOLDR_COMPILE_STALL_DUMP_SECS";
 const DEFAULT_STALL_DUMP: Duration = Duration::from_secs(300);
 
 /// Dump interval from the env value; `None` disables (`0`). An unparsable
@@ -57,7 +56,10 @@ where
 
 /// Await a compile reply with admission-aware daemon liveness checks.
 #[cfg(test)]
-#[allow(dead_code)]
+#[expect(
+    dead_code,
+    reason = "test helper convenience wrapper for await_compile_reply_inner"
+)]
 pub(crate) async fn await_compile_reply<F: Future>(work: F) -> std::io::Result<F::Output> {
     await_compile_reply_inner(None, None, work).await
 }
@@ -241,6 +243,7 @@ pub(crate) fn daemon_progress() -> std::io::Result<crate::daemon::protocol::Stat
 /// means this process cannot observe the daemon the compile is routed to
 /// (broker/session routes use another root): "no information", never "daemon
 /// dead". It becomes `ErrorKind::NotFound`, which the stall loop ignores.
+#[expect(clippy::wildcard_enum_match_arm, reason = "baseline, soldr#5136")]
 fn probe_error(error: crate::daemon::client::ClientError) -> std::io::Error {
     match error {
         crate::daemon::client::ClientError::NotRunning => std::io::Error::new(
@@ -330,7 +333,7 @@ mod tests {
             uptime_secs: 0,
             request_count: 0,
             cook_stats: None,
-            compile_backend: "embedded".into(),
+            compile_backend: crate::daemon::protocol::CompileBackend::Embedded,
             compile_jobs: 1,
             compile_jobs_source: "test".into(),
             in_flight_compiles: Some(3),
@@ -347,6 +350,9 @@ mod tests {
                 }],
                 ..Default::default()
             }),
+            package_version: None,
+            active_resident_leases: Some(0),
+            has_active_build_lease: Some(false),
         }
     }
     #[test]

@@ -461,8 +461,7 @@ fn cache_only_archive_skips_mtime_replay() {
     assert_eq!(r.mtimes_applied, 0);
 }
 
-// ---- mtimes-only mode (setup-soldr's preserve-source-mtimes feature
-// promoted into the soldr CLI; see plan PR 2). ----
+// ---- mtimes-only mode ----
 
 #[test]
 fn mtimes_only_save_and_load_roundtrip() {
@@ -1010,7 +1009,7 @@ fn parallel_extract_surfaces_worker_errors() {
 /// the load report and file contents must match what a normal load
 /// would produce. We can't easily assert the exact stderr line in this
 /// test runner (cargo captures it), but we can assert load() doesn't
-/// panic / error / corrupt output when the flag is on. (#575 phase 2)
+/// panic / error / corrupt output when the flag is on (#575).
 #[test]
 fn profile_extract_flag_does_not_break_load() {
     let tmp = kernal_api::fs::TemporaryDirectory::new().unwrap();

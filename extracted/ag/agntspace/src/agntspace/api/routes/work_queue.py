@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 
 from fastapi import APIRouter, HTTPException, Request
@@ -18,6 +19,16 @@ router = APIRouter(prefix="/work-queue", tags=["work-queue"])
 _PAYLOAD_SIGNAL_KEYS = ("reason_code", "retry_reason", "reason", "skip_reason")  # arch:deterministic — enqueue payload key contract, mirrors remediation._DEFAULT_SIGNAL_KEYS
 
 
+def _reported_reason(result: object) -> str:
+    """The reason code in a finished job's stored report, or ""."""
+    if isinstance(result, str):
+        try:
+            result = json.loads(result)
+        except ValueError:
+            return ""
+    return str(result.get("reason") or "") if isinstance(result, dict) else ""
+
+
 def _annotate_jobs(rows: list, request: Request) -> list:
     """Give every job row a cause + remedies (Rule 26).
 
@@ -30,7 +41,10 @@ def _annotate_jobs(rows: list, request: Request) -> list:
     catalog = getattr(request.app.state, "remediation_catalog", None)
     if catalog is None:
         return rows
-    for row in rows:
+    # A finished job may still carry the reason it was queued for (a retry that
+    # then worked); that is not a failure to explain.
+    failing = [row for row in rows if not (isinstance(row, dict) and row.get("status") == "completed")]
+    for row in failing:
         if not isinstance(row, dict) or row.get("reason"):
             continue
         payload = row.get("payload")
@@ -39,7 +53,12 @@ def _annotate_jobs(rows: list, request: Request) -> list:
                 if payload.get(key):
                     row["reason"] = str(payload[key])
                     break
-    return annotate_remediation(rows, catalog)
+        # A job that gave up says why in its own report (work_queue.JobFailed).
+        # That is about THIS attempt, so it wins over why it was enqueued.
+        if row.get("status") == "dead_letter":
+            row["reason"] = _reported_reason(row.get("result")) or row.get("reason") or ""
+    annotate_remediation(failing, catalog)
+    return rows
 
 
 @router.get("")

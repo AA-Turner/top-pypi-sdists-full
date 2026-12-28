@@ -7,6 +7,7 @@ asks questions a person answers, and proposes changes a person approves or rejec
 `changes pull` records a kept change on a branch of a local git checkout
 (`_cloud_compound_pull`). Writes
 take `--idempotency-key` (`_cloud_writes`).
+`obstacles` prints a table instead, and its JSON document with `--json`.
 """
 
 from __future__ import annotations
@@ -17,17 +18,24 @@ import re
 import shlex
 import sys
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, cast
 from urllib.parse import quote
 
 from cayu.cli._cloud_api import CloudApiClient, CloudApiError
-from cayu.cli._cloud_compass import _invalid_here
+from cayu.cli._cloud_compass import _invalid_here, _query
 from cayu.cli._cloud_compass_findings import DIMENSIONS
-from cayu.cli._cloud_compound_pull import pull_change
+from cayu.cli._cloud_compound_pull import pull_change, review_rule_note
+from cayu.cli._cloud_compound_review import acknowledge_review, show_review
+from cayu.cli._cloud_eval_isolated import _duration
 from cayu.cli._cloud_features import _reworded
+from cayu.cli._cloud_gateway import _page_query, _route_missing
+from cayu.cli._cloud_gateway_amounts import nano_to_dollars
 from cayu.cli._cloud_mission_cost import MISSION_COST_NOTE
+from cayu.cli._cloud_releases import _when, add_output_argument
+from cayu.cli._cloud_service_logs import log_time
+from cayu.cli._cloud_settings import _cell, _table
 from cayu.cli._cloud_writes import (
     CloudWriteError,
     add_idempotency_key_argument,
@@ -42,10 +50,8 @@ WATCH_DEFAULT_POLL_SECONDS = 15.0
 WATCH_DEFAULT_WAIT_SECONDS = 6 * 60 * 60.0
 # A hosted mission's statuses once it has ended for good.
 _HOSTED_ENDED = frozenset({"completed", "failed", "stopped"})
-# Root turns failed in a row after which `watch` takes the mission as needing a person: as
-# many as the CLI rides out brief API outages for, and as many as Compound's default watchdog
-# lets fail with one error before it restarts the root.
-ROOT_FAILURES_NEED_A_PERSON = 5
+# Match the service's repeated-failure warning when an older response only gives a count.
+ROOT_FAILURES_NEED_A_PERSON = 3
 # The kinds of requirement a brief holds, as Compound's brief model names them: an improvement
 # is judged by the Release's existing evals and its objectives, and a must-do cites confirmed
 # Arena case ids in evidence.cases (only installs where readiness reports must_do_requirements
@@ -69,6 +75,7 @@ def add_compound_parser(
             "Run Compound missions on an Agent: start one on a Release, approve its plan, "
             "answer what it asks, and approve or reject the changes it keeps. Every command "
             "prints one JSON document."
+            " obstacles prints a table unless given --json."
         ),
     )
     actions = compound.add_subparsers(dest="compound_command", required=True)
@@ -257,6 +264,40 @@ def add_compound_parser(
         ),
     )
     glance.add_argument("--application", help="Only this Agent's missions.")
+    obstacles = actions.add_parser(
+        "obstacles",
+        help="What got in the way of your Organization's missions.",
+        description=(
+            "What got in the way of your Organization's missions, grouped by kind, component "
+            "and error class, the one met last first: how often and in how many missions, the "
+            "time and evaluation cost it took, and whether the work went on after it."
+        ),
+    )
+    obstacles.add_argument("--application", help="Only this Agent's missions.")
+    obstacles.add_argument("--mission", metavar="MISSION_ID", help="Only this mission.")
+    obstacles.add_argument(
+        "--since",
+        type=log_time,
+        metavar="TIME",
+        help="Met at or after this time: a span back from now (90m, 12h, 2d) or ISO 8601.",
+    )
+    obstacles.add_argument(
+        "--until",
+        type=log_time,
+        metavar="TIME",
+        help="Met before this time: a span back from now or an ISO 8601 time.",
+    )
+    obstacles.add_argument(
+        "--limit", type=_positive, metavar="N", help="List at most N (default: every one)."
+    )
+    obstacles.add_argument(
+        "--cursor",
+        help=(
+            "Go on after an earlier listing, from its next_cursor, with the same options. Give "
+            "--since and --until as the times it printed, since a span moves with the clock."
+        ),
+    )
+    add_output_argument(obstacles, render_obstacles)
     actions.add_parser(
         "status",
         help="One mission.",
@@ -274,7 +315,7 @@ def add_compound_parser(
         help="Wait until a mission completes or waits on a person.",
         description=(
             "Wait on a mission until it ends, or with --until waiting (the default) until it "
-            "waits on a person: an open request, an unreviewed change, a pause, or a root "
+            "needs attention for a request, change, pause, closed replies, overdue work or a root "
             f"whose last {ROOT_FAILURES_NEED_A_PERSON} turns failed. Says on standard error "
             "when the root starts failing and when it works again. Prints the mission as it "
             "is then."
@@ -362,7 +403,11 @@ def add_compound_parser(
     change_actions.add_parser("list", description="The mission's kept changes.").add_argument(
         "mission_id"
     )
-    change_show = change_actions.add_parser("show", description="One kept change.")
+    change_show = change_actions.add_parser(
+        "show",
+        description="Show a kept change. For unverified rules, sign in as a person "
+        "to see the full diff on standard error. Showing it records no decision.",
+    )
     change_show.add_argument("mission_id")
     change_show.add_argument("change_id")
     change_approve = change_actions.add_parser(
@@ -375,7 +420,14 @@ def add_compound_parser(
         type=_positive,
         help="How long the candidate Release can be promoted (default 7 days).",
     )
-    change_approve.add_argument(
+    consent = change_approve.add_mutually_exclusive_group()
+    consent.add_argument(
+        "--acknowledge-unverified",
+        action="store_true",
+        help="Review the full diff and confirm the risk of bypassing mandatory review. "
+        "Requires a signed-in person at a terminal.",
+    )
+    consent.add_argument(
         "--approve-controls",
         type=_control_fingerprint,
         metavar="FINGERPRINT",
@@ -493,13 +545,17 @@ def compound_command(
         path = "/v1/compound/missions" if action == "list" else "/v1/compound/at-a-glance"
         query = None if application_id is None else {"application_id": application_id}
         return _answer(action, client.request("GET", path, query=query))
+    if action == "obstacles":
+        return _obstacles(client, arguments, application_id)
     mission = _mission(arguments.mission_id)
     if action == "status":
         detail = client.request("GET", mission)
         _show_case_capacity(detail)
         _warn_plan_controls(detail)
+        for notice in _notices(detail):
+            print(notice, file=sys.stderr)
         failure = root_failure(detail)
-        if failure is not None:
+        if failure is not None and not _root_warning(detail):
             print(_root_failure_line(arguments.mission_id, failure), file=sys.stderr)
         listing = evaluations_command(detail, recovery_arguments)
         if listing is None:
@@ -584,7 +640,11 @@ def compound_command(
     change = f"{mission}/changes/{quote(arguments.change_id, safe='')}"
     if arguments.changes_command == "show":
         review = client.request("GET", change)
-        _warn_control_changes(review)
+        evidence = _object(review.get("control_review"))
+        if client.signed_in_person and evidence.get("status") == "unverified":
+            show_review(client, change, arguments.mission_id, arguments.change_id, evidence)
+        else:
+            _warn_control_changes(review)
         return _answer(operation, review)
     if arguments.changes_command == "pull":
         return _answer(
@@ -599,7 +659,12 @@ def compound_command(
         )
     if arguments.changes_command == "approve":
         approval: dict[str, object] = {}
-        if arguments.approve_controls is not None:
+        if arguments.acknowledge_unverified:
+            approval["control_approval"] = acknowledge_review(
+                client, change, arguments.mission_id, arguments.change_id
+            )
+            approval["acknowledge_unverified"] = True
+        elif arguments.approve_controls is not None:
             approval["control_approval"] = arguments.approve_controls
         if arguments.expires_in_seconds is not None:
             approval["expires_in_seconds"] = arguments.expires_in_seconds
@@ -607,6 +672,104 @@ def compound_command(
     return _answer(
         operation,
         client.request("POST", f"{change}/reject", payload={"reason": arguments.reason}),
+    )
+
+
+def _obstacles(
+    client: CloudApiClient, arguments: argparse.Namespace, application_id: str | None
+) -> dict[str, Any]:
+    window = {
+        name: moment.isoformat()
+        for name in ("since", "until")
+        if (moment := getattr(arguments, name)) is not None
+    }
+    query = _query(
+        application_id=application_id,
+        mission=arguments.mission,
+        **window,
+        **_page_query(arguments),
+    )
+    try:
+        result = client.request("GET", "/v1/compound/obstacles", query=query)
+    except CloudApiError as exc:
+        raise _obstacles_unavailable(exc) or _invalid_here(exc) or exc from None
+    items = result.get("items")
+    if not isinstance(items, list) or not all(isinstance(item, dict) for item in items):
+        raise CloudApiError("api_response_invalid", "Cayu Cloud's list of obstacles is invalid.")
+    answer = _answer("obstacles", result)
+    if window and isinstance(result.get("next_cursor"), str):
+        # The instants sent: the next page takes the same window, and a span moves.
+        answer["window"] = window
+    return answer
+
+
+def _obstacles_unavailable(exc: CloudApiError) -> CloudApiError | None:
+    """A Cloud from before the obstacles route, in words; None for any other refusal.
+
+    Such a Cloud takes `obstacles` for the name of one of its older lists, so it refuses the
+    path's own `resource`, which this command never sends and the route itself doesn't have."""
+
+    older = exc.status_code == 422 and any(
+        field == "path.resource" for field, _ in exc.rejected_fields
+    )
+    if not older and not _route_missing(exc):
+        return None
+    message = "This Cayu Cloud can't list what got in the way of missions yet."
+    return _reworded(exc, message, category="compound_obstacles_unavailable")
+
+
+def render_obstacles(output: Mapping[str, Any]) -> str:
+    """What `obstacles` prints without `--json`."""
+
+    result = output["result"]
+    items = result["items"]
+    lines = ["No obstacles to show."]
+    if items:
+        lines = _table(
+            (
+                *("KIND", "COMPONENT", "ERROR CLASS", "COUNT", "MISSIONS", "TIME LOST"),
+                *("EVAL COST", "WENT ON", "DID NOT", "UNDECIDED", "LAST MET", "REPORTED BY"),
+            ),
+            [_obstacle_row(item) for item in items],
+        )
+        total = result.get("total")
+        shown = f"{len(items)} of {total}" if type(total) is int else str(len(items))
+        lines.extend(["", f"Obstacles shown: {shown}."])
+    if withheld := _count(result.get("withheld")):
+        lines.append(
+            f"Left out of this page: {withheld}, for naming a mission Cayu Cloud doesn't show in "
+            "this scope."
+        )
+    unread = result.get("unread_missions")
+    if isinstance(unread, list) and unread:
+        names = ", ".join(_cell(mission) for mission in unread)
+        lines.append(f"Missions whose records could not be read: {names}.")
+    cursor = result.get("next_cursor")
+    if isinstance(cursor, str):
+        window = output.get("window", {})
+        again = "".join(f" --{name} {moment}" for name, moment in window.items())
+        same = "the same other options" if window else "the same options"
+        lines.append(
+            f"More obstacles follow: pass --cursor {terminal_safe(cursor)}{again} with {same}."
+        )
+    return "\n".join(lines)
+
+
+def _obstacle_row(item: Mapping[str, Any]) -> tuple[str, ...]:
+    missions, seconds = item.get("missions"), item.get("wall_seconds")
+    cost = item.get("cost_microunits")
+    known = isinstance(seconds, (int, float))
+    # Absent or null from a Cloud that doesn't say.
+    reporter = item.get("reported_by")
+    return (
+        *(_cell(item.get(name)) for name in ("kind", "component", "error_class", "count")),
+        str(len(missions)) if isinstance(missions, list) else "-",
+        (_duration(round(seconds * 1000)) if known else None) or "-",
+        # Millionths of a dollar, in the nano-dollars the CLI's amounts are counted in.
+        nano_to_dollars(cost * 1000 if type(cost) is int else None),
+        *(_cell(item.get(name)) for name in ("went_on", "did_not_go_on", "undecided")),
+        _when(item.get("last_at")),
+        "" if reporter is None else _cell(reporter),
     )
 
 
@@ -724,8 +887,8 @@ def _warn_control_changes(review: dict[str, Any]) -> None:
         elif review.get("state") == "rejected":
             message = "Mandatory review rules could not be verified. This change was rejected."
         else:
-            message = "Mandatory review rules could not be verified. Review the full diff and approve or reject this change in the portal."
-        print(f"Warning: {message}", file=sys.stderr)
+            message = "Mandatory review rules could not be verified. Sign in as a person to see the full diff, or approve or reject this change in the portal."
+        print(f"Warning: {message}{review_rule_note(evidence)}", file=sys.stderr)
         return
     changes = evidence.get("changes")
     fingerprint = evidence.get("fingerprint")
@@ -759,6 +922,45 @@ def _warn_control_changes(review: dict[str, Any]) -> None:
     )
 
 
+def _root_warning(detail: dict[str, Any]) -> bool:
+    return _object(detail.get("stuck")).get("kind") == "root_failing"
+
+
+def _notices(detail: dict[str, Any]) -> tuple[str, ...]:
+    """Only service guidance is display text. Keep host reports in the structured result."""
+    guidance = _object(detail.get("guidance"))
+    lines = []
+    message = guidance.get("message")
+    if isinstance(message, str) and message.strip():
+        lines.append(terminal_safe(message))
+    elif (
+        detail.get("mission_ended") is True
+        and _statuses(detail)[0] != "completed"
+        and _statuses(detail)[1] not in _HOSTED_ENDED
+    ):
+        lines.append("Replies are closed. Check the mission status for its ending.")
+    stuck = _object(detail.get("stuck"))
+    if _root_warning(detail):
+        summary = stuck.get("summary")
+        lines.append(
+            terminal_safe(summary)
+            if isinstance(summary, str) and summary.strip()
+            else "The root keeps failing. Wait for recovery or stop the mission."
+        )
+    elif stuck.get("request_id"):
+        lines.append(
+            "A question expired unanswered. Steer the mission with what it needs, or stop it."
+        )
+    elif (
+        _object(_object(detail.get("hosted")).get("confirmed_case_check")).get("state") == "expired"
+        and not lines
+    ):
+        lines.append(
+            "The confirmed-case check expired. Check the mission results before continuing."
+        )
+    return tuple(lines)
+
+
 def watch_satisfied(detail: dict[str, Any], until: str) -> bool:
     """Whether a mission's detail meets ``--until``: ended, or waiting on a person."""
 
@@ -767,10 +969,18 @@ def watch_satisfied(detail: dict[str, Any], until: str) -> bool:
         return True
     if until == "completed":
         return False
+    guidance = _object(detail.get("guidance"))
+    check = _object(_object(detail.get("hosted")).get("confirmed_case_check"))
     waiting = detail.get("waiting_on_person")
     counts = waiting.values() if isinstance(waiting, dict) else ()
     return (
         status == "paused"
+        or detail.get("mission_ended") is True
+        or guidance.get("kind")
+        in ("closed", "paused", "progress_overdue", "check_failed", "spending_limit", "unavailable")
+        or guidance.get("action") == "review_results"
+        or check.get("state") == "expired"
+        or bool(_object(detail.get("stuck")).get("request_id"))
         or root_failing_too_long(detail)
         or any(_count(value) > 0 for value in counts)
     )
@@ -785,10 +995,10 @@ def root_failure(detail: dict[str, Any]) -> dict[str, Any] | None:
 
 
 def root_failing_too_long(detail: dict[str, Any]) -> bool:
-    """Whether the mission's root has failed `ROOT_FAILURES_NEED_A_PERSON` turns in a row."""
+    """Whether the service flags a failing root or consecutive failures reach the threshold."""
 
     failure = root_failure(detail)
-    return (
+    return _root_warning(detail) or (
         failure is not None
         and _count(failure.get("consecutive_failures")) >= ROOT_FAILURES_NEED_A_PERSON
     )
@@ -809,6 +1019,7 @@ def _watch(
     failures = 0
     polls = 0
     said: str | None = None
+    notices: tuple[str, ...] = ()
     root_failing = False
     while True:
         try:
@@ -823,21 +1034,35 @@ def _watch(
             failures = 0
             polls += 1
             failure = root_failure(detail)
-            if failure is not None and not root_failing:
+            warned = _root_warning(detail)
+            status, hosted_status = _statuses(detail)
+            current = _notices(detail)
+            for notice in current:
+                if notice not in notices:
+                    print(notice, file=sys.stderr)
+            notices = current
+            if failure is not None and not root_failing and not warned:
                 print(_root_failure_line(arguments.mission_id, failure), file=sys.stderr)
             # Compound clears root_failure when a turn succeeds, and for a mission that
             # stopped running, whose status line says so instead.
-            elif failure is None and root_failing and _statuses(detail)[1] == "running":
+            elif (
+                failure is None
+                and not warned
+                and root_failing
+                and detail.get("mission_ended") is not True
+                and status not in ("paused", "completed")
+                and hosted_status == "running"
+            ):
                 print(
                     f"cayu cloud: mission {terminal_safe(arguments.mission_id)}'s root "
                     "works again: its last turn succeeded.",
                     file=sys.stderr,
                 )
-            root_failing = failure is not None
+            root_failing = failure is not None or warned
             if watch_satisfied(detail, arguments.until):
                 # Whether the root failing this long is (among) what the mission waits on.
                 needs_person = arguments.until == "waiting" and root_failing_too_long(detail)
-                if needs_person:
+                if needs_person and not warned:
                     print(
                         f"cayu cloud: mission {terminal_safe(arguments.mission_id)}'s root has "
                         f"failed {ROOT_FAILURES_NEED_A_PERSON} or more turns in a row; it needs "
@@ -852,7 +1077,9 @@ def _watch(
                     "until": arguments.until,
                 }
             status = _status_line(detail)
-            if status != said:
+            if notices:
+                said = None
+            elif status != said:
                 print(
                     f"cayu cloud: waiting for mission {terminal_safe(arguments.mission_id)} "
                     f"({'to end' if arguments.until == 'completed' else 'to need a person'}); "
@@ -908,9 +1135,6 @@ def _root_failure_line(mission_id: str, failure: dict[str, Any]) -> str:
         where = f" at stage {terminal_safe(stage)}" if isinstance(stage, str) else ""
         line += f"; provider protocol error {terminal_safe(reason)}{where}"
     line += "."
-    error = failure.get("error")
-    if isinstance(error, str) and error:
-        line += f" Last error: {terminal_safe(error)}"
     return line
 
 

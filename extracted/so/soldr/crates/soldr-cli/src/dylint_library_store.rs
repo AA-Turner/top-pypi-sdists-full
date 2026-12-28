@@ -171,11 +171,20 @@ fn hash_input(hasher: &mut Sha256Hasher, name: &[u8], bytes: &[u8]) {
     hasher.update(bytes);
 }
 
+/// Portable cache-key path hasher: accepts ONLY [`crate::core::WorkspaceRelPath`]
+/// so checkout-absolute paths cannot leak into shared store keys (soldr#4238,
+/// soldr#5135).
+fn hash_workspace_rel_path(hasher: &mut Sha256Hasher, rel: &crate::core::WorkspaceRelPath) {
+    hasher.update(b"\0lib\0");
+    hasher.update(rel.to_portable_string().as_bytes());
+}
+
 /// Files whose content decides what a lint library's build tree contains.
 const KEY_FILES: &[&str] = &["Cargo.toml", "rust-toolchain", "rust-toolchain.toml"];
 
 /// The store directory for `workspace_root`'s declared libraries under
 /// `channel`, or `None` when the workspace declares no path libraries.
+#[cfg(test)]
 pub(crate) fn store_dir(
     store_root: &Path,
     workspace_root: &Path,
@@ -189,6 +198,7 @@ pub(crate) fn store_dir(
     )
 }
 
+#[cfg(test)]
 fn store_dir_for_target(
     store_root: &Path,
     workspace_root: &Path,
@@ -209,6 +219,7 @@ struct StoreInputs {
 }
 
 impl StoreInputs {
+    #[cfg(test)]
     fn resolve(workspace_root: &Path) -> Option<Self> {
         let libraries = crate::dylint_libraries::library_directories(workspace_root).ok()?;
         if libraries.is_empty() {
@@ -268,15 +279,20 @@ impl StoreInputs {
         hasher.update(triple.as_bytes());
         hasher.update(closure.as_bytes());
         for library in libraries {
-            // The key names the library by its directory name, not by its path
-            // inside this checkout: a subtree worker roots the repository one
-            // level down (`sub/dylints/one` instead of `dylints/one`), and the
-            // bytes are identical, so keying on the path made it rebuild the
-            // whole 350 MB tree for a layout difference alone. Two libraries in
-            // one workspace can never share a directory name.
+            // The key names the library by its portable relative directory name
+            // via `WorkspaceRelPath`, never by its checkout-absolute path: a
+            // subtree worker roots the repository one level down (`sub/dylints/one`
+            // instead of `dylints/one`), and the bytes are identical, so keying
+            // on an absolute path made it rebuild the whole 350 MB tree for a
+            // layout difference alone. Two libraries in one workspace can never
+            // share a directory name.
             let name = library.file_name().unwrap_or_else(|| library.as_os_str());
-            hasher.update(b"\0lib\0");
-            hasher.update(name.to_string_lossy().replace('\\', "/").as_bytes());
+            if let Ok(rel) = crate::core::WorkspaceRelPath::parse(name) {
+                hash_workspace_rel_path(&mut hasher, &rel);
+            } else {
+                hasher.update(b"\0lib\0");
+                hasher.update(name.to_string_lossy().replace('\\', "/").as_bytes());
+            }
             for name in KEY_FILES {
                 hasher.update(b"\0file\0");
                 hasher.update(name.as_bytes());
@@ -300,6 +316,9 @@ impl StoreInputs {
 /// pollute a keyed shared store (soldr#4938).
 pub(crate) fn link_libraries_dir(target_dir: &Path, store: &Path) -> std::io::Result<()> {
     let link = target_dir.join("dylint").join("libraries");
+    // Different store keys can publish to the same link. Serialize with cleanup
+    // by destination, always taking this lock after any store lock.
+    let _publication = gc::lock_key(&link)?;
     // soldr#4308: the link target is relative, so compare what it resolves to.
     let resolves_to_store = std::fs::read_link(&link).is_ok_and(|current| {
         current == store
@@ -341,12 +360,16 @@ pub(crate) fn link_libraries_dir(target_dir: &Path, store: &Path) -> std::io::Re
 /// Active per-key coordination lease for a shared Dylint library store entry
 /// (soldr#4488).
 ///
-/// Held across the `cargo-dylint` run so publication (including Cargo's build,
-/// Soldr's atomic suffixed-library pre-placement, and upstream's post-build
-/// `copy_library` check) and library loading stay coordinated per key while
-/// unrelated keys run independently.
+/// Held while `cargo-dylint` publishes (Cargo's build, Soldr's atomic
+/// suffixed-library pre-placement, and upstream's post-build `copy_library`
+/// check) and until the check loads its own copies of the libraries
+/// ([`LeaseHandoff`], soldr#5338). Unrelated keys run independently.
 pub(crate) struct LibraryStoreKeyLease {
     _lock: gc::LockFile,
+    /// How many lint libraries this store entry is published for.
+    libraries: usize,
+    /// True for publishers (exclusive lock); false for `--no-build` readers.
+    exclusive: bool,
     store: PathBuf,
 }
 
@@ -365,6 +388,376 @@ pub(crate) fn dylint_args_skip_library_build(args: &[String]) -> bool {
         None => args,
     };
     before_sep.iter().any(|arg| arg == "--no-build")
+}
+
+static RETIRING_VARIANT_NONCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Prepare `--target-dir` arguments, per-store locks, and post-build freshness
+/// stamps for a nested `cargo` invocation inside an active Dylint scope
+/// (soldr#5202, soldr#5243, soldr#5642, soldr#5667).
+///
+/// Acquires the per-store lock (`gc::lock_key`) around aliasing,
+/// `reconcile_nested_build`, and the Cargo build itself unless the parent
+/// `soldr cargo dylint` already holds an exclusive lease on that store.
+pub(crate) fn prepare_nested_library_build(
+    paths: &crate::core::SoldrPaths,
+    args: &[String],
+    in_dylint_scope: bool,
+) -> Option<(Vec<String>, NestedLibraryBuildGuard)> {
+    let building_libraries = crate::dylint_library_cache::explicit_building_libraries_env();
+    if !crate::dylint_library_cache::is_nested_library_build_with_scope(args, in_dylint_scope) {
+        return building_libraries.then(|| {
+            (
+                crate::dylint_library_cache::canonical_target_args(args),
+                NestedLibraryBuildGuard::new(Vec::new(), Vec::new()),
+            )
+        });
+    }
+
+    let mut rewritten = args.to_vec();
+    let mut changed = false;
+    let mut locked_stores: Vec<PathBuf> = Vec::new();
+    let mut store_locks: Vec<gc::LockFile> = Vec::new();
+    let mut stamps: Vec<freshness::PendingFreshnessStamp> = Vec::new();
+    let mut index = 0;
+    while index < rewritten.len() {
+        if rewritten[index] == "--" {
+            break;
+        }
+        if rewritten[index] == "--target-dir" {
+            if let Some(value) = rewritten.get_mut(index + 1) {
+                if let Some((aliased, stamp)) = alias_variant_target_dir(
+                    paths,
+                    value,
+                    args,
+                    &mut locked_stores,
+                    &mut store_locks,
+                ) {
+                    *value = aliased;
+                    changed = true;
+                    stamps.extend(stamp);
+                }
+            }
+            index += 2;
+        } else if let Some(value) = rewritten[index].strip_prefix("--target-dir=") {
+            if let Some((aliased, stamp)) =
+                alias_variant_target_dir(paths, value, args, &mut locked_stores, &mut store_locks)
+            {
+                rewritten[index] = format!("--target-dir={aliased}");
+                changed = true;
+                stamps.extend(stamp);
+            }
+            index += 1;
+        } else {
+            index += 1;
+        }
+    }
+
+    let guard = NestedLibraryBuildGuard::new(stamps, store_locks);
+    if building_libraries {
+        Some((
+            crate::dylint_library_cache::canonical_target_args(&rewritten),
+            guard,
+        ))
+    } else if changed {
+        Some((rewritten, guard))
+    } else {
+        None
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn prepare_nested_library_target_args(
+    paths: &crate::core::SoldrPaths,
+    args: &[String],
+    in_dylint_scope: bool,
+) -> Option<Vec<String>> {
+    prepare_nested_library_build(paths, args, in_dylint_scope).map(|(args, _)| args)
+}
+
+fn alias_variant_target_dir(
+    paths: &crate::core::SoldrPaths,
+    raw_target: &str,
+    args: &[String],
+    locked_stores: &mut Vec<PathBuf>,
+    store_locks: &mut Vec<gc::LockFile>,
+) -> Option<(String, Option<freshness::PendingFreshnessStamp>)> {
+    let target_path = Path::new(raw_target);
+    let entry_name = target_path.file_name()?.to_str()?;
+    let crate_name = crate::cache_lib::dylint_libraries_gc::variant_crate_name(entry_name)?;
+    let parent = target_path.parent()?;
+    let canonical_parent = parent.canonicalize().ok()?;
+    let canonical_store_root = paths
+        .root
+        .join("dylint")
+        .join("libraries")
+        .canonicalize()
+        .ok()?;
+    if canonical_parent.parent() != Some(canonical_store_root.as_path())
+        || !canonical_parent.join(".soldr-libraries").is_dir()
+    {
+        return None;
+    }
+
+    let already_locked = locked_stores.contains(&canonical_parent)
+        || handoff::parent_holds_exclusive_store_lock(&canonical_parent);
+    let acquired_lock = if already_locked {
+        None
+    } else {
+        Some(gc::lock_key(&canonical_parent).ok()?)
+    };
+
+    let variant_path = canonical_parent.join(entry_name);
+    let canonical_dir = canonical_parent.join(crate_name);
+    if !sanitize_canonical_dir(&canonical_parent, &canonical_dir) {
+        return None;
+    }
+
+    let aliased = match std::fs::symlink_metadata(&variant_path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            create_variant_alias(&canonical_parent, &variant_path, &canonical_dir, crate_name)
+        }
+        Ok(meta) if crate::platform::fs::links::is_link_or_reparse(&meta) => {
+            verify_existing_variant_alias(
+                &canonical_parent,
+                &variant_path,
+                &canonical_dir,
+                crate_name,
+            )
+        }
+        Ok(meta) if meta.is_dir() => migrate_real_variant_dir(
+            &canonical_parent,
+            &variant_path,
+            &canonical_dir,
+            entry_name,
+            crate_name,
+        ),
+        Ok(_) | Err(_) => None,
+    }?;
+    let (_, stamp) = freshness::reconcile_nested_build(Path::new(&aliased), args);
+    if let Some(lock) = acquired_lock {
+        locked_stores.push(canonical_parent);
+        store_locks.push(lock);
+    }
+    Some((aliased, stamp))
+}
+
+/// Ensure `<closure>/<crate>` is either absent or a real directory inside
+/// `canonical_parent`. Escaping symlinks (including multi-hop escaping or
+/// looping chains) and non-directory files are rejected untouched. Broken or
+/// strictly-internal relative symlinks whose entire chain stays inside
+/// `canonical_parent` are unlinked (link-only) so the canonical directory can
+/// be created cleanly.
+fn sanitize_canonical_dir(canonical_parent: &Path, canonical_dir: &Path) -> bool {
+    match std::fs::symlink_metadata(canonical_dir) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => true,
+        Err(_) => false,
+        Ok(meta) if meta.is_dir() && !crate::platform::fs::links::is_link_or_reparse(&meta) => true,
+        Ok(meta) if crate::platform::fs::links::is_link_or_reparse(&meta) => {
+            // soldr#5286: a promotion that died before its exchange leaves a
+            // link to itself here.
+            let self_link = std::fs::read_link(canonical_dir)
+                .is_ok_and(|target| canonical_dir.file_name() == Some(target.as_os_str()));
+            if !self_link && !swap::is_strictly_internal_link_chain(canonical_parent, canonical_dir)
+            {
+                return false;
+            }
+            crate::platform::fs::links::remove(canonical_dir).is_ok()
+        }
+        Ok(_) => false,
+    }
+}
+
+fn create_variant_alias(
+    canonical_parent: &Path,
+    variant_path: &Path,
+    canonical_dir: &Path,
+    crate_name: &str,
+) -> Option<String> {
+    let created_canonical = !canonical_dir.exists();
+    std::fs::create_dir_all(canonical_dir).ok()?;
+    match crate::platform::fs::links::create(crate_name, variant_path, true) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+            return verify_existing_variant_alias(
+                canonical_parent,
+                variant_path,
+                canonical_dir,
+                crate_name,
+            );
+        }
+        Err(_) => {
+            if created_canonical {
+                let _ = std::fs::remove_dir(canonical_dir);
+            }
+            return None;
+        }
+    }
+    let resolved_canonical = canonical_dir.canonicalize().ok()?;
+    if resolved_canonical.parent() != Some(canonical_parent)
+        || variant_path.canonicalize().ok().as_ref() != Some(&resolved_canonical)
+    {
+        let _ = crate::platform::fs::links::remove(variant_path);
+        if created_canonical {
+            let _ = std::fs::remove_dir(canonical_dir);
+        }
+        return None;
+    }
+    Some(resolved_canonical.to_string_lossy().into_owned())
+}
+
+fn migrate_real_variant_dir(
+    canonical_parent: &Path,
+    variant_path: &Path,
+    canonical_dir: &Path,
+    entry_name: &str,
+    crate_name: &str,
+) -> Option<String> {
+    if !matches!(
+        crate::cache_lib::cargo_lock::probe(variant_path),
+        Ok(crate::cache_lib::cargo_lock::CargoLockProbe::Idle(_))
+    ) {
+        return None;
+    }
+    if !canonical_dir.exists() {
+        promote_real_variant_dir(canonical_parent, variant_path, canonical_dir, crate_name)
+    } else {
+        retire_duplicate_real_variant_dir(
+            canonical_parent,
+            variant_path,
+            canonical_dir,
+            entry_name,
+            crate_name,
+        )
+    }
+}
+
+fn promote_real_variant_dir(
+    canonical_parent: &Path,
+    variant_path: &Path,
+    canonical_dir: &Path,
+    crate_name: &str,
+) -> Option<String> {
+    swap::park_variant(variant_path, canonical_dir, crate_name).ok()?;
+    let resolved_canonical = canonical_dir.canonicalize().ok();
+    let valid = resolved_canonical.as_ref().is_some_and(|resolved| {
+        resolved.parent() == Some(canonical_parent)
+            && variant_path.canonicalize().ok().as_ref() == Some(resolved)
+    });
+    if !valid {
+        swap::restore_variant(variant_path, canonical_dir);
+        return None;
+    }
+    scrub_promoted_build_script_fingerprints(canonical_dir);
+    resolved_canonical.map(|resolved| resolved.to_string_lossy().into_owned())
+}
+
+fn retire_duplicate_real_variant_dir(
+    canonical_parent: &Path,
+    variant_path: &Path,
+    canonical_dir: &Path,
+    entry_name: &str,
+    crate_name: &str,
+) -> Option<String> {
+    if !matches!(
+        crate::cache_lib::cargo_lock::probe(canonical_dir),
+        Ok(crate::cache_lib::cargo_lock::CargoLockProbe::Idle(_))
+    ) {
+        return None;
+    }
+    let nonce = RETIRING_VARIANT_NONCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let retired = canonical_parent.join(format!(
+        "{}{entry_name}-{}-{nonce}",
+        crate::cache_lib::dylint_libraries_gc::RETIRING_VARIANT_PREFIX,
+        std::process::id(),
+    ));
+    swap::park_variant(variant_path, &retired, crate_name).ok()?;
+    let resolved_canonical = canonical_dir.canonicalize().ok();
+    let valid = resolved_canonical.as_ref().is_some_and(|resolved| {
+        resolved.parent() == Some(canonical_parent)
+            && variant_path.canonicalize().ok().as_ref() == Some(resolved)
+    });
+    if !valid {
+        swap::restore_variant(variant_path, &retired);
+        return None;
+    }
+    let _ = std::fs::remove_dir_all(&retired);
+    resolved_canonical.map(|resolved| resolved.to_string_lossy().into_owned())
+}
+
+/// Remove `run-build-script-*` fingerprint entries from a promoted build tree
+/// so Cargo re-executes build scripts against the new canonical target path
+/// instead of reusing cached absolute donor paths (mirrors
+/// `dylint_library_store_seed`). Never follows symlinks or NTFS reparse points.
+fn scrub_promoted_build_script_fingerprints(canonical_dir: &Path) {
+    let release_dir = canonical_dir.join("release");
+    if !freshness::is_real_dir(&release_dir) {
+        return;
+    }
+    let fingerprint_root = release_dir.join(".fingerprint");
+    if !freshness::is_real_dir(&fingerprint_root) {
+        return;
+    }
+    let Ok(packages) = std::fs::read_dir(&fingerprint_root) else {
+        return;
+    };
+    for pkg in packages.flatten() {
+        let pkg_path = pkg.path();
+        if !freshness::is_real_dir(&pkg_path) {
+            continue;
+        }
+        let Ok(entries) = std::fs::read_dir(&pkg_path) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            if entry
+                .file_name()
+                .to_str()
+                .is_some_and(|name| name.starts_with("run-build-script-"))
+            {
+                let path = entry.path();
+                let Ok(meta) = std::fs::symlink_metadata(&path) else {
+                    continue;
+                };
+                let _ = if crate::platform::fs::links::is_link_or_reparse(&meta) {
+                    crate::platform::fs::links::remove(&path)
+                } else if meta.is_dir() {
+                    std::fs::remove_dir_all(&path)
+                } else {
+                    std::fs::remove_file(&path)
+                };
+            }
+        }
+    }
+}
+
+fn verify_existing_variant_alias(
+    canonical_parent: &Path,
+    variant_path: &Path,
+    canonical_dir: &Path,
+    crate_name: &str,
+) -> Option<String> {
+    let meta = std::fs::symlink_metadata(variant_path).ok()?;
+    if !crate::platform::fs::links::is_link_or_reparse(&meta) {
+        return None;
+    }
+    if std::fs::read_link(variant_path).ok().as_deref() == Some(Path::new(crate_name))
+        && !canonical_dir.is_dir()
+    {
+        std::fs::create_dir_all(canonical_dir).ok()?;
+    }
+    let canonical_meta = std::fs::symlink_metadata(canonical_dir).ok()?;
+    if !canonical_meta.is_dir() || crate::platform::fs::links::is_link_or_reparse(&canonical_meta) {
+        return None;
+    }
+    let resolved_canonical = canonical_dir.canonicalize().ok()?;
+    if resolved_canonical.parent() == Some(canonical_parent)
+        && variant_path.canonicalize().ok().as_ref() == Some(&resolved_canonical)
+    {
+        Some(resolved_canonical.to_string_lossy().into_owned())
+    } else {
+        None
+    }
 }
 
 /// Front-door entry point: share the library build tree for this run and return
@@ -399,9 +792,9 @@ pub(crate) fn share_library_build(
         let store = inputs.store_dir(&store_root, channel, host_triple);
         // Per-key lock (soldr#4318, soldr#4488): other keys proceed in
         // parallel, and contention waits rather than falling back to a local
-        // rebuild. Retain the lock across `cargo-dylint` (shared for
-        // `--no-build` readers, exclusive for publishers) so the upstream
-        // post-build `copy_library` step and driver loading stay coordinated.
+        // rebuild. The caller keeps the lock (shared for `--no-build` readers,
+        // exclusive for publishers) past the upstream post-build
+        // `copy_library` step, until the check has its own library copies.
         let key_lock = gc::lock_key(&store)?;
         let link_targets: Vec<PathBuf> = std::iter::once(target_dir.to_path_buf())
             .chain(targets.into_iter().map(|triple| target_dir.join(triple)))
@@ -427,26 +820,51 @@ pub(crate) fn share_library_build(
         if let Err(error) = seed::record_libraries(&store, &inputs.libraries) {
             eprintln!("soldr: could not record Dylint library inventory ({error})");
         }
-        // Opportunistic: skipped when another prune holds the store lock.
-        gc::prune(&store_root, 4, false)?;
-        let retained_lock = if dylint_args_skip_library_build(args) {
+        // Opportunistic: skipped when another prune holds the store lock, and
+        // a failure to prune never abandons sharing (soldr#5296).
+        if let Err(error) = gc::prune(&store_root, 4, false) {
+            eprintln!("soldr: could not prune the Dylint library store ({error})");
+        }
+        let skip_build = dylint_args_skip_library_build(args);
+        let retained_lock = if skip_build {
             drop(key_lock);
             gc::lock_key_shared(&store)?
         } else {
+            freshness::reconcile_store_libraries(&store, &inputs.libraries, channel, host_triple);
             key_lock
         };
         Ok(Some(LibraryStoreKeyLease {
             _lock: retained_lock,
+            libraries: inputs.libraries.len(),
+            exclusive: !skip_build,
             store,
         }))
     })();
-    match result {
+    let lease = match result {
         Ok(lease) => lease,
         Err(error) => {
             eprintln!(
                 "soldr: could not share Dylint library builds ({error}); building locally instead"
             );
             None
+        }
+    };
+    if lease.is_none() {
+        remove_dangling_library_links(workspace_root, target_dir, args);
+    }
+    lease
+}
+
+/// soldr#5296: the local build cannot create `dylint/libraries` over a link to
+/// a removed store. Links that still resolve are left alone.
+fn remove_dangling_library_links(workspace_root: &Path, target_dir: &Path, args: &[String]) {
+    let targets = invocation_targets(workspace_root, args).unwrap_or_default();
+    for target in std::iter::once(target_dir.to_path_buf())
+        .chain(targets.iter().map(|triple| target_dir.join(triple)))
+    {
+        let link = target.join("dylint").join("libraries");
+        if let Err(error) = gc::remove_dangling_link(&link) {
+            eprintln!("soldr: could not clean up {}: {error}", link.display());
         }
     }
 }
@@ -500,13 +918,21 @@ fn invocation_targets(
     Ok(Vec::new())
 }
 
+#[path = "dylint_library_store_freshness.rs"]
+mod freshness;
 #[path = "dylint_library_store_gc.rs"]
 mod gc;
+#[path = "dylint_library_store_handoff.rs"]
+mod handoff;
 #[path = "dylint_library_store_metadata.rs"]
 mod metadata;
 #[path = "dylint_library_store_seed.rs"]
 mod seed;
+#[path = "dylint_library_store_swap.rs"]
+mod swap;
+pub(crate) use freshness::NestedLibraryBuildGuard;
 pub(crate) use gc::run;
+pub(crate) use handoff::{take_over, LeaseHandoff, PublishedLibraries};
 
 #[cfg(test)]
 #[path = "dylint_library_store_tests.rs"]

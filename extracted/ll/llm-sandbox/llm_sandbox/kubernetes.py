@@ -1,3 +1,4 @@
+import base64
 import io
 import logging
 import shlex
@@ -5,10 +6,11 @@ import tarfile
 import time
 import uuid
 from collections.abc import Callable
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from kubernetes import client as k8s_client
+from kubernetes import config as k8s_config
 from kubernetes.client import CoreV1Api
 from kubernetes.client.exceptions import ApiException
 from kubernetes.stream import stream
@@ -150,7 +152,7 @@ class KubernetesContainerAPI:
             msg = f"Source path {src} does not exist or is not accessible"
             raise FileNotFoundError(msg)
 
-        dest_dir = str(Path(dest).parent)
+        dest_dir = str(PurePosixPath(dest).parent)
         container_name = kwargs.get("container_name")  # Get the specific container name
 
         # Create destination directory
@@ -278,7 +280,7 @@ class KubernetesContainerAPI:
             mtime = 0
             file_name = src
 
-        src_path = Path(src)
+        src_path = PurePosixPath(src)
         parent_dir = src_path.parent
         target_name = src_path.name
         base64_command = f"tar -C {shlex.quote(str(parent_dir))} -cf - {shlex.quote(target_name)} | base64 -w 0"
@@ -307,8 +309,6 @@ class KubernetesContainerAPI:
             return b"", {"size": 0}
 
         try:
-            import base64
-
             tar_data = base64.b64decode(stdout_output.strip())
         except Exception:  # noqa: BLE001
             return b"", {"size": 0}
@@ -394,8 +394,6 @@ class SandboxKubernetesSession(BaseSession):
 
         if not client:
             self._log("Using local Kubernetes context since client is not provided.")
-            from kubernetes import config as k8s_config
-
             k8s_config.load_kube_config()
             self.client = CoreV1Api()
         else:
@@ -708,7 +706,7 @@ class SandboxKubernetesSession(BaseSession):
         if self.verbose:
             self.logger.info("Copying %s to %s", src, dest)
 
-        dest_dir = str(Path(dest).parent)
+        dest_dir = str(PurePosixPath(dest).parent)
         if dest_dir:
             self._ensure_directory_exists(dest_dir)
 
@@ -723,8 +721,8 @@ class SandboxKubernetesSession(BaseSession):
         if self.verbose:
             self.logger.info("Copying %s to %s", src, dest)
 
-        bits, stat = self.container_api.copy_from_container(self.container, src, container_name=self.container_name)
-        if stat.get("size", 0) == 0:
+        bits, _ = self.container_api.copy_from_container(self.container, src, container_name=self.container_name)
+        if not bits:
             msg = f"File {src} not found in container"
             raise FileNotFoundError(msg)
 

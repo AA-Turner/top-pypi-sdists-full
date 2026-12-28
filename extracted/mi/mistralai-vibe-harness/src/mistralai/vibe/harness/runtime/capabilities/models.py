@@ -26,10 +26,11 @@ from ...app_server.session.models.configuration import (
 )
 from ...app_server.session.models.history import NoticeLevel
 from ...core import protocol as core_protocol
-from ...session_values import UnknownValue
+from ...session_values import PositiveFiniteSeconds, UnknownValue
 from ..content import to_core_content
 from ..logging import get_logger
 from ..model import RuntimeModel
+from .file_pointers import FileInputPointer
 from .skills import SkillSnapshot, SkillSourceConfiguration
 
 logger = get_logger(__name__)
@@ -86,6 +87,9 @@ class ProvidedToolDefinition(RuntimeModel):
         default_factory=lambda: ProvidedToolNamespaceOwner(type="direct", key="client")
     )
     required_session_input_ids: list[str] = Field(default_factory=list)
+    file_input: FileInputPointer | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
     @property
     def direct_function_name(self) -> str:
@@ -138,8 +142,8 @@ class McpHttpSourceConfiguration(RuntimeModel):
     )
     """Tool name to the model access of that tool, over `model_access`. Left out when empty, so
     every source reads as before."""
-    startup_timeout_seconds: Annotated[float, Field(gt=0)] = 30.0
-    tool_timeout_seconds: Annotated[float, Field(gt=0)] = 300.0
+    startup_timeout_seconds: PositiveFiniteSeconds = 30.0
+    tool_timeout_seconds: PositiveFiniteSeconds = 300.0
 
     @property
     def namespace_owner_key(self) -> str:
@@ -196,8 +200,8 @@ class McpHostSourceConfiguration(RuntimeModel):
     tools its `connectors.json` declares. Left out when unset, so every source reads as before."""
     mcp_app_connector_id: Annotated[str | None, Field(min_length=1)] = None
     integration: McpIntegrationMetadata | None = None
-    startup_timeout_seconds: Annotated[float, Field(gt=0)] = 30.0
-    tool_timeout_seconds: Annotated[float, Field(gt=0)] = 300.0
+    startup_timeout_seconds: PositiveFiniteSeconds = 30.0
+    tool_timeout_seconds: PositiveFiniteSeconds = 300.0
 
     @property
     def namespace_owner_key(self) -> str:
@@ -279,8 +283,8 @@ class McpStdioSourceConfiguration(RuntimeModel):
     )
     """Tool name to the model access of that tool, over `model_access`. Left out when empty, so
     every source reads as before."""
-    startup_timeout_seconds: Annotated[float, Field(gt=0, allow_inf_nan=False)] = 30.0
-    tool_timeout_seconds: Annotated[float, Field(gt=0, allow_inf_nan=False)] = 300.0
+    startup_timeout_seconds: PositiveFiniteSeconds = 30.0
+    tool_timeout_seconds: PositiveFiniteSeconds = 300.0
     # The plugin whose server this is: the Host mounts it before it starts the process. Left
     # out when unset, so a source without it keeps the shape an older reader accepts.
     plugin: PluginMountTarget | None = Field(default=None, exclude_if=lambda value: value is None)
@@ -878,6 +882,9 @@ class ProvidedToolExecutionRoute(RuntimeModel):
     """The hints as the tool's definition holds them, saved as released builds save them.
     Approvals and Hooks read ``declared_annotations``."""
     required_session_input_ids: list[str] = Field(default_factory=list)
+    file_input: FileInputPointer | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
     @property
     def declared_annotations(self) -> ToolAnnotations | None:
@@ -971,6 +978,10 @@ class ProvidedToolInvocation(RuntimeModel):
     tool: ProvidedToolKey
     arguments: dict[str, JsonValue] = Field(default_factory=dict)
     injected_session_inputs: dict[str, JsonValue] = Field(default_factory=dict)
+    invocation_key: str | None = Field(default=None, exclude_if=lambda key: key is None)
+    """A key the host drew once for this invocation and keeps for each run of it, such as an
+    activity it runs again or a Workflow it replays: the callable keys the requests it sends on
+    it. Omitted by a host that runs each invocation once."""
 
 
 class CapabilityAbandonment(RuntimeModel):
@@ -1000,6 +1011,10 @@ class HookInvocationBase(RuntimeModel):
     """The ID of the capability binding that runs the Hook."""
     injected_session_inputs: dict[str, JsonValue] = Field(default_factory=dict)
     """The JSON values of the Session inputs the Hook declares, by input ID."""
+    invocation_key: str | None = Field(default=None, exclude_if=lambda key: key is None)
+    """A key the host drew once for this invocation and keeps for each run of it, such as an
+    activity it runs again or a Workflow it replays: the callable keys the requests it sends on
+    it. Omitted by a host that runs each invocation once."""
 
 
 class PreAgentTurnHookInvocation(HookInvocationBase):

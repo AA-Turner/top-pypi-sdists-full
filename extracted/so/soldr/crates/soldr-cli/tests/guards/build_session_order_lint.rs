@@ -1,40 +1,14 @@
-//! Regression guard for soldr#1667: the build session must not start
-//! until every fallible pre-cargo preparation step has succeeded.
+//! Regression guard for soldr#1667: the build session must not start until
+//! every fallible pre-cargo preparation step has succeeded.
 //!
-//! ## What went wrong
+//! Calling `begin_build_activity_lease` before a step that returns `Err` leaves
+//! an unfinished session and `build_active` flag in the daemon, suppressing
+//! daemon maintenance until another session or idle timeout clears it.
 //!
-//! The cargo front door used to call `begin_build_activity_lease` — which
-//! acquires the build-activity lease, sets the process-wide
-//! `build_active` flag, and sends `BuildSessionStart` to the daemon —
-//! *before* several preparation steps that can fail: PyO3 compatibility
-//! materialization, linker override setup, cache-plan finalization and
-//! application, artifact restoration, and the no-cache ownership
-//! detachment.
-//!
-//! Any of those returning `Err` exited the function before the paired
-//! end path, so the daemon kept an unfinished session record and an
-//! active flag until another session or its idle timeout cleared it.
-//! Daemon maintenance is suppressed while a build is active, so a
-//! single rejected preflight could park maintenance indefinitely.
-//!
-//! ## Why a source-order lint
-//!
-//! The fix is an *ordering* invariant, and ordering is what regresses:
-//! someone adds a new fallible setup step and reaches for the nearest
-//! spot, which may be below the session start. That is invisible to a
-//! behavioural test unless it injects a failure into each individual
-//! step — six separate seams through an `async` function that spawns
-//! cargo, for a property that is checkable directly.
-//!
-//! So this asserts the invariant where it actually lives: every known
-//! fallible pre-spawn step appears above the session start. If you add
-//! a fallible step, put it above `begin_build_activity_lease` and add it
-//! to [`FALLIBLE_PRE_SPAWN_STEPS`]. If a step genuinely must run after
-//! the session starts, it has to carry its own cleanup on the error
-//! path, and you should say so here.
-//!
-//! The complementary half — that both post-cargo exit arms clear the
-//! flag and emit a terminal record — is asserted below too.
+//! Enforces statically that every entry in [`FALLIBLE_PRE_SPAWN_STEPS`] appears
+//! before `begin_build_activity_lease` (add new fallible preflight steps there,
+//! or give post-start steps explicit error cleanup), and that both post-cargo
+//! exit arms clear the active flag and emit a terminal record.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -50,7 +24,7 @@ const SESSION_START: &str = "begin_build_activity_lease(paths, session_id";
 ///
 /// Each entry is `(needle, what it is)`. The needles are deliberately
 /// specific call fragments rather than bare function names, so an
-/// unrelated mention in a comment does not satisfy the check.
+/// unrelated mention in a comment or `use` item does not satisfy the check.
 const FALLIBLE_PRE_SPAWN_STEPS: &[(&str, &str)] = &[
     (
         "pyo3_plan.materialize_compatibility(spec.paths).await?",
@@ -60,6 +34,23 @@ const FALLIBLE_PRE_SPAWN_STEPS: &[(&str, &str)] = &[
     // through it (rustfmt one-arg-per-line), so the needle matches the
     // call opener rather than its first two arguments.
     ("target::apply_linker_override(", "linker override setup"),
+    // Extracted into `run_prepare_checks.rs` in soldr#5503; the call sites
+    // below stay above `SESSION_START` in `run_prepare.rs` and their bodies
+    // are checked in `RUN_PREPARE_CHECK_STEPS`.
+    (
+        "let cache_plan = finalize_child_cache_plan(",
+        "cache-plan finalization and application",
+    ),
+    (
+        "let capture_cargo_artifacts = run_pre_spawn_checks(",
+        "pre-spawn checks including no-cache ownership detachment",
+    ),
+];
+
+/// Fallible steps delegated to `cargo_front_door/run_prepare_checks.rs`
+/// (called from `run_prepare.rs` via `finalize_child_cache_plan` and
+/// `run_pre_spawn_checks` before [`SESSION_START`]).
+const RUN_PREPARE_CHECK_STEPS: &[(&str, &str)] = &[
     (
         "CargoCachePlan::finalize(cache_enabled_for_cargo",
         "cache-plan finalization",
@@ -67,6 +58,10 @@ const FALLIBLE_PRE_SPAWN_STEPS: &[(&str, &str)] = &[
     (
         "cache_plan.apply_to_command(command",
         "cache-plan application",
+    ),
+    (
+        "detach_target_for_unmediated_build(",
+        "pre-spawn no-cache detach call",
     ),
     (
         "no_cache_detach::prepare_target_for_unmediated_build(",
@@ -174,6 +169,28 @@ fn build_session_starts_after_every_fallible_setup_step() {
                     file!(),
                 ));
             }
+        }
+    }
+
+    let checks_path = path
+        .parent()
+        .expect("cargo_front_door/mod.rs has a parent")
+        .join("run_prepare_checks.rs");
+    match fs::read_to_string(&checks_path) {
+        Ok(checks_text) => {
+            for (needle, description) in RUN_PREPARE_CHECK_STEPS {
+                if line_of(&checks_text, needle).is_none() {
+                    violations.push(format!(
+                        "  {description} in {}: needle {needle:?} no longer appears — \
+                         update {} rather than deleting the entry",
+                        checks_path.display(),
+                        file!(),
+                    ));
+                }
+            }
+        }
+        Err(err) => {
+            violations.push(format!("  failed to read {}: {err}", checks_path.display()));
         }
     }
 

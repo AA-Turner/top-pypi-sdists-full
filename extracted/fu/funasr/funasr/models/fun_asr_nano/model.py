@@ -7,6 +7,7 @@ import time
 import traceback
 from typing import Union
 
+import numpy as np
 import torch
 import torch.nn as nn
 
@@ -502,6 +503,7 @@ class FunASRNano(nn.Module):
                 break
             if len(input_ids) > kwargs.get("max_token_length", 1500):
                 break
+            audio = None
             if isinstance(user_prompt, (list, tuple)):
                 user_prompt, audio = user_prompt
             if i == 0:
@@ -544,18 +546,36 @@ class FunASRNano(nn.Module):
                     )
                     if sub_str.startswith("!"):
                         sub_str = sub_str[1:]
-                        if sub_str.startswith("!"):  # !!: audio sample point
+                        if sub_str == "!" and audio is not None:  # !!: in-memory audio
                             sub_str = audio
                         try:
                             time1 = time.perf_counter()
                             data_src = load_audio_text_image_video(
-                                sub_str, **{**kwargs, "fs": frontend.fs}
+                                sub_str,
+                                # `fs` of generate() is the sample rate of the input array.
+                                **{"audio_fs": kwargs.get("fs", 16000), **kwargs, "fs": frontend.fs},
                             )
                             time2 = time.perf_counter()
                             meta_data["load_data"] = f"{time2 - time1:0.3f}"
                         except Exception as e:
                             logging.error(f"Loading wav failed! {str(e)}, {traceback.format_exc()}")
                             raise
+
+                        # An unused call channel can be entirely zero. Check the waveform
+                        # before feature extraction, without an energy threshold.
+                        if (
+                            len(user) == 1
+                            and source_input.count("<|startofspeech|>") == 1
+                            and not kwargs.get("teacherforcing")
+                            and not kwargs.get("prev_text")
+                            and "audio_embedding" not in kwargs
+                            and kwargs.get("data_type") in (None, "sound")
+                            and isinstance(data_src, torch.Tensor)
+                            and data_src.ndim == 1
+                            and data_src.numel() > 0
+                            and not torch.any(data_src)
+                        ):
+                            meta_data["digital_silence"] = True
 
                         speech, speech_lengths = extract_fbank(
                             data_src,
@@ -751,7 +771,7 @@ class FunASRNano(nn.Module):
             prompt += "，不进行文本规整"
         return prompt + "："
 
-    def generate_chatml(self, prompt: str, data: Union[str, torch.Tensor]):
+    def generate_chatml(self, prompt: str, data: Union[str, np.ndarray, torch.Tensor]):
         """Generate chatml.
         
             Args:
@@ -764,7 +784,7 @@ class FunASRNano(nn.Module):
                 {"role": "user", "content": f"{prompt}<|startofspeech|>!{data}<|endofspeech|>"},
                 {"role": "assistant", "content": "null"},
             ]
-        elif isinstance(data, torch.Tensor):
+        elif isinstance(data, (np.ndarray, torch.Tensor)):
             return [
                 {"role": "system", "content": "You are a helpful assistant."},
                 {
@@ -827,14 +847,20 @@ class FunASRNano(nn.Module):
         if key is not None and len(key) > 0 and isinstance(key[0], (list, tuple)):
             key = list(key[0])
         embs = []
-        keys = []
+        results = []
+        active = []
         for i, d in enumerate(data_in):
             k_i = [key[i]] if key is not None and i < len(key) else None
-            emb_i, _c, _b, _s, _m = self.inference_prepare(
+            emb_i, _c, _b, _s, meta = self.inference_prepare(
                 [d], data_lengths, k_i, tokenizer, frontend, **kwargs
             )
-            embs.append(emb_i)
-            keys.append(key[i] if key is not None and i < len(key) else f"rand_{i}")
+            name = key[i] if key is not None and i < len(key) else f"rand_{i}"
+            results.append({"key": name, "text": "", "text_tn": ""})
+            if not meta.get("digital_silence"):
+                active.append(i)
+                embs.append(emb_i)
+        if not embs:
+            return results, {}
 
         llm_dtype = kwargs.get("llm_dtype", "fp32")
         if llm_dtype == "fp32":
@@ -879,16 +905,10 @@ class FunASRNano(nn.Module):
         texts = tokenizer.batch_decode(
             generated_ids, skip_special_tokens=kwargs.get("skip_special_tokens", True)
         )
-        results = []
-        for i, t in enumerate(texts):
+        for i, t in zip(active, texts):
             t = kwargs.get("prev_text", "") + t
-            results.append(
-                {
-                    "key": keys[i],
-                    "text": re.sub(r"\s+", " ", t.replace("/sil", " ")),
-                    "text_tn": re.sub(r"[^\w\s\u3000\u4e00-\u9fff]+", "", t),
-                }
-            )
+            results[i]["text"] = re.sub(r"\s+", " ", t.replace("/sil", " "))
+            results[i]["text_tn"] = re.sub(r"[^\w\s\u3000\u4e00-\u9fff]+", "", t)
         return results, {}
 
     @staticmethod
@@ -969,16 +989,17 @@ class FunASRNano(nn.Module):
             data_in, data_lengths, key, tokenizer, frontend, **kwargs
         )
 
+        silent = meta_data.pop("digital_silence", False)
         ctc_results = []
-        if self.ctc_decoder is not None:
+        if self.ctc_decoder is not None and isinstance(key[0], (list, tuple)):
+            key = key[0]
+        if self.ctc_decoder is not None and not silent:
             encoder_out = meta_data["encoder_out"]
             encoder_out_lens = meta_data["encoder_out_lens"]
             decoder_out, decoder_out_lens = self.ctc_decoder(encoder_out, encoder_out_lens)
             ctc_logits = self.ctc.log_softmax(decoder_out)
 
             b, n, d = encoder_out.size()
-            if isinstance(key[0], (list, tuple)):
-                key = key[0]
             if len(key) < b:
                 key = key * b
             for i in range(b):
@@ -1006,7 +1027,9 @@ class FunASRNano(nn.Module):
             self.llm = self.llm.to(dtype_map[llm_dtype])
             inputs_embeds = inputs_embeds.to(dtype_map[llm_dtype])
             llm_kwargs = kwargs.get("llm_kwargs", {})
-            if not kwargs.get("teacherforcing", False):
+            if silent:
+                response, loss = "", None
+            elif not kwargs.get("teacherforcing", False):
                 attention_mask = batch.get("attention_mask", None)
                 generated_ids = self.llm.generate(
                     inputs_embeds=inputs_embeds,
@@ -1057,6 +1080,8 @@ class FunASRNano(nn.Module):
             "text_tn": response_clean,
             "label": label,
         }
+        if silent and self.ctc_decoder is not None:
+            result_i.update(ctc_text="", ctc_timestamps=[], timestamps=[])
         if loss is not None:
             result_i["loss"] = loss
         results.append(result_i)

@@ -8,7 +8,7 @@ from collections.abc import Sequence
 import numpy as np
 import numpy.typing as npt
 
-from .utils import convert_to_np_atom2, SizeType
+from .utils import SizeType, convert_to_np_atom2
 from .carray import CArray
 
 if TYPE_CHECKING:
@@ -21,11 +21,12 @@ if TYPE_CHECKING:
 # obversion = "1.1"    # support for complex datatypes
 # obversion = "1.2"    # This adds support for time datatypes.
 # obversion = "1.3"    # This adds support for enumerated datatypes.
-obversion = "1.4"  # Numeric and numarray flavors are gone.
+# obversion = "1.4"    # Numeric and numarray flavors are gone.
+obversion = "1.5"  # This adds support for datetime64 datatypes.
 
 
 class EArray(CArray):
-    r"""This class represents extendable, homogeneous datasets in an HDF5 file.
+    r"""Class that represent extendable, homogeneous datasets in an HDF5 file.
 
     The main difference between an EArray and a CArray (see
     :ref:`CArrayClassDescr`), from which it inherits, is that the former
@@ -119,7 +120,7 @@ class EArray(CArray):
 
         # Read the string ``EArray`` we have created on disk.
         for s in array_c:
-            print('array_c[%s] => %r' % (array_c.nrow, s))
+            print(f"array_c[{array_c.nrow}] => {s!r}")
         # Close the file.
         fileh.close()
 
@@ -180,7 +181,7 @@ class EArray(CArray):
                 self.extdim = list(self.shape).index(0)
             else:
                 raise NotImplementedError(
-                    "Multiple enlargeable (0-)dimensions are not " "supported."
+                    "Multiple enlargeable (0-)dimensions are not supported."
                 )
         else:
             raise ValueError(
@@ -198,21 +199,15 @@ class EArray(CArray):
         narank = len(nparr.shape) - len(self.atom.shape)
         if myrank != narank:
             raise ValueError(
-                (
-                    "the ranks of the appended object (%d) and the "
-                    "``%s`` EArray (%d) differ"
-                )
-                % (narank, self._v_pathname, myrank)
+                f"the ranks of the appended object ({narank}) and the "
+                f"``{self._v_pathname}`` EArray ({myrank}) differ"
             )
         for i in range(myrank):
             if i != self.extdim and self.shape[i] != nparr.shape[i]:
                 raise ValueError(
-                    (
-                        "the shapes of the appended object and the "
-                        "``%s`` EArray differ in non-enlargeable "
-                        "dimension %d"
-                    )
-                    % (self._v_pathname, i)
+                    "the shapes of the appended object and the "
+                    f"``{self._v_pathname}`` EArray differ in non-enlargeable "
+                    f"dimension {i}"
                 )
 
     def append(self, sequence: npt.ArrayLike) -> None:
@@ -251,7 +246,7 @@ class EArray(CArray):
         **kwargs,
     ) -> tuple[EArray, int]:
         """Private part of Leaf.copy() for each kind of leaf."""
-        start, stop, step = self._process_range_read(start, stop, step)
+        start, stop, step = self._process_range(start, stop, step)
         # Build the new EArray object
         maindim = self.maindim
         shape = list(self.shape)
@@ -274,20 +269,21 @@ class EArray(CArray):
         nrowsinbuf = self.nrowsinbuf
         # The slices parameter for self.__getitem__
         slices = [slice(0, dim, 1) for dim in self.shape]
-        # This is a hack to prevent doing unnecessary conversions
-        # when copying buffers
+        # Avoid unnecessary flavor conversions when copying buffers.
+        convert = self._v_convert
         self._v_convert = False
-        # Start the copy itself
-        for start2 in range(start, stop, step * nrowsinbuf):
-            # Save the records on disk
-            stop2 = start2 + step * nrowsinbuf
-            if stop2 > stop:
-                stop2 = stop
-            # Set the proper slice in the extensible dimension
-            slices[maindim] = slice(start2, stop2, step)
-            obj._append(self.__getitem__(tuple(slices)))
-        # Active the conversion again (default)
-        self._v_convert = True
+        try:
+            # Start the copy itself
+            for start2 in range(start, stop, step * nrowsinbuf):
+                # Save the records on disk
+                stop2 = start2 + step * nrowsinbuf
+                stop2 = min(stop2, stop)
+
+                # Set the proper slice in the extensible dimension
+                slices[maindim] = slice(start2, stop2, step)
+                obj._append(self.__getitem__(tuple(slices)))
+        finally:
+            self._v_convert = convert
         nbytes = np.prod(self.shape, dtype=SizeType) * self.atom.itemsize
 
         return (obj, nbytes)

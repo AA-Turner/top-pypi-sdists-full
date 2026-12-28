@@ -16,9 +16,13 @@ from .port import SandboxFileNotFoundError
 # with O_SEARCH, which needs only search permission, as a path lookup does; O_NOFOLLOW_ANY makes a
 # link there fail with ELOOP rather than ENOTDIR. Other hosts open folders as the file, so each
 # folder needs read permission.
-if sys.platform == "linux":
-    _LOCATE_FLAGS = os.O_PATH | os.O_NOFOLLOW | os.O_CLOEXEC
-    _LOCATE_FOLDER_FLAGS = _LOCATE_FLAGS
+_O_PATH: int | None = getattr(os, "O_PATH", None)
+# Require both O_PATH and /proc/self/fd, and keep one module-level decision for locating and
+# reading so a later sys.platform change cannot mismatch O_PATH flags with os.fdopen or /proc.
+_USE_O_PATH = sys.platform == "linux" and _O_PATH is not None and os.path.isdir("/proc/self/fd")
+if _USE_O_PATH and _O_PATH is not None:
+    _LOCATE_FLAGS: int = _O_PATH | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+    _LOCATE_FOLDER_FLAGS: int = _LOCATE_FLAGS
 else:
     _LOCATE_FLAGS = (
         os.O_RDONLY
@@ -29,9 +33,10 @@ else:
     )
     _LOCATE_FOLDER_FLAGS = _LOCATE_FLAGS
     # typeshed has no O_SEARCH for macOS, which Python does define there.
-    _O_SEARCH = getattr(os, "O_SEARCH", None)
-    if _O_SEARCH is not None and hasattr(os, "O_NOFOLLOW_ANY"):
-        _LOCATE_FOLDER_FLAGS = _O_SEARCH | os.O_NOFOLLOW_ANY | os.O_CLOEXEC
+    _O_SEARCH: int | None = getattr(os, "O_SEARCH", None)
+    _O_NOFOLLOW_ANY: int | None = getattr(os, "O_NOFOLLOW_ANY", None)
+    if _O_SEARCH is not None and _O_NOFOLLOW_ANY is not None:
+        _LOCATE_FOLDER_FLAGS = _O_SEARCH | _O_NOFOLLOW_ANY | getattr(os, "O_CLOEXEC", 0)
 
 
 def new_local_sandbox_id(
@@ -109,7 +114,7 @@ def read_host_workspace_file(
     try:
         if not stat.S_ISREG(os.fstat(located).st_mode):
             raise RuntimeError(f"Path is not a file: {requested_path}")
-        if sys.platform == "linux":
+        if _USE_O_PATH:
             # Opening the located file through its descriptor opens that same file.
             with open(f"/proc/self/fd/{located}", "rb") as file:
                 return _read(file, max_bytes, tail)

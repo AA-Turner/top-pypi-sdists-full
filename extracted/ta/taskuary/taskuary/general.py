@@ -315,7 +315,11 @@ def retry_turn(store, tid: int) -> bool:
     return True
 def let_go_retry(store, tid: int) -> None:
     "A turn answered, or failed some other way: the queued start is no longer owed."
-    if (store.get_dispatch(tid) or {}).get('Turn') == SETUP_TURN: store.clear_dispatch(tid)
+    q = store.get_dispatch(tid) or {}
+    if q.get('Turn') != SETUP_TURN and q.get('State') != 'failed': return
+    from . import events
+    if q.get('Brief'): events.note(store, tid, q['Brief'])
+    store.clear_dispatch(tid)
 def retry_said(why: str, at) -> str:
     "One line, every surface: what is wrong and when it is tried again."
     from datetime import datetime
@@ -515,7 +519,8 @@ DOCK_REPLY_TOKENS = 3_000       # a one-item walkthrough should answer quickly, 
 # NO WAIT LIMIT ON A TURN BEHIND A TURN (the owner, 2026-11-05: talking to the agent while it works, several messages at once): a message
 # waited 240 s behind a long turn and then failed "something is stuck". It queues until the turn ahead ends, the session ends, or Stop
 WAIT_TURN = None
-_IMAGE_PATH = re.compile(r'(?P<path>(?:[A-Za-z]:\\|/)[^\r\n<>|"?*]+?\.(?:png|jpe?g|gif|webp))', re.I)
+# ...never inside a web address: a link and then a picture's name read as one file on a server that is not there, and the turn died on it
+_IMAGE_PATH = re.compile(r'(?P<path>(?:[A-Za-z]:\\|(?<![\w:/.-])/)[^\r\n<>|"?*]+?\.(?:png|jpe?g|gif|webp))', re.I)
 
 # The conversation IS the teaching surface. An assistant that quietly guesses at a customised
 # ERP is worse than one that says "I do not know this number yet, let us prove it" - so the
@@ -976,7 +981,7 @@ PRESSES = {'remind': lambda d: f"set a reminder for {clock_of(d.get('to'))} - pu
            # ...who does it, changed to an agent (server.update_task): the change wrote no row of its own, and the task said only what the
            # change taught - "You routing learned." (the owner, 2026-11-11)
            'ai_switched': lambda d: f"handed this to {d.get('to') or 'another AI'}",     # the AI picked at the task's head (server._take_ai)
-           # ...and his switch of it (yolo.turn), a line where he made it as the AI's is (the owner, 2026-12-27: "like when you switch models it should hit the canvas no?")
+           # ...and his switch of how it asks, gone since 2026-12-28: a chat that has the line keeps it (locked rule 10)
            'yolo_on': lambda d: 'switched this task to Runs without asking', 'yolo_off': lambda d: 'switched this task to Asks first',
            'handed_to_agent': lambda d: f"handed it to {_kinds.worker(d.get('to')) or 'an agent'}",
            'priority': lambda d: f"changed its priority from {d.get('from')} to {d.get('to')}",
@@ -1102,7 +1107,7 @@ def press_lines(store, tid: int) -> list:
     # in its turn, pressed, so its press is no line besides. Its agent hears it as before (events.audited)
     from . import landing
     carded = {r['Id'] for r in store._rows("SELECT Id FROM audit WHERE EntityType='task' AND EntityId=? AND Action='landed'", (tid,))} if landing.shown(store, tid) else set()
-    # ...his switch of how it asks (yolo.turn) settles no card: the one that waits still holds what comes under it (chatlog.waits_from)
+    # ...his switch of how it asked settles no card: the one that waits still holds what comes under it (chatlog.waits_from)
     stay = {r['Id'] for r in store._rows("SELECT Id FROM audit WHERE EntityType='task' AND EntityId=? AND Action IN ('yolo_on','yolo_off')", (tid,))}
     own = [{'id': f'press-{i}', 'role': 'user', 'press': True, 'content': [{'type': 'text', 'text': f'You {what}.'}], 'createdAt': at, **({'stay': True} if i in stay else {})}
            for i, at, what, *x in presses(store, tid) if not x and i not in carded]
@@ -1148,7 +1153,7 @@ def follow_up(store, tid, actor: str = 'owner', said: str = '', heard=None, cut:
     if not last: return False
     with _WAKE_LOCK:
         if int(tid) in _STARTING: _STARTING[int(tid)].append((said, heard)); return True
-        _STARTING[int(tid)] = [(said or FOLLOW_UP, heard)]
+        _STARTING[int(tid)] = [(said, heard)]
     @_own_context
     def go():
         from . import origin
@@ -1156,21 +1161,26 @@ def follow_up(store, tid, actor: str = 'owner', said: str = '', heard=None, cut:
         got = None
         try:
             ses = start_session(store, int(tid), actor=actor)
-            with _WAKE_LOCK: got = _STARTING.pop(int(tid), None) or [(said or FOLLOW_UP, heard)]
-            ses.send_prompt('\n\n'.join(w for w, _h in got if w), as_owner=False, echo=False, **({'brief': True} if brief else {}))
+            with _WAKE_LOCK: got = _STARTING.pop(int(tid), None) or [(said, heard)]
+            # ...HEARD AS ITS AI IS ASKED, once: send_prompt is the whole turn, and a post pressed for the browser read "Handing it over" until it ended
+            marks = [h for _w, h in got if h]
+            def began():
+                while marks:
+                    try: marks.pop(0)()
+                    except Exception as e: logger.warning(f'task {tid}: the follow-up began, its mark was not kept - {e}')
+            words = [got[0][0] or FOLLOW_UP, *(w for w, _h in got[1:] if w)]
+            ses.send_prompt('\n\n'.join(words), as_owner=False, echo=False, on_ask=began, **({'brief': True} if brief else {}))
+            began()                       # ...with nothing left to say, a turn had told it already
         # ...a wake that never started woke nobody: the owner's next press on that answer starts it (it was once per answer even so, and
         # every later press was silent - the spine audit, 2026-11-09)
         except Exception as e:
-            # Once collected, any queue here belongs to the next wake.
+            # Preserve every prompt joined to this start, even if it failed before taking the queue.
             if got is None:
-                with _WAKE_LOCK: _STARTING.pop(int(tid), None)
+                with _WAKE_LOCK: got = _STARTING.pop(int(tid), [(said, heard)])
             logger.warning(f'task {tid}: the follow-up after a press did not start - {e}')
+            for words, _ in got: _through(store, tid, words); untold(store, tid, words, e)
             if failed and not isinstance(e, Stopped): failed(e)
             return
-        else:
-            for _w, h in got:
-                try: h and h()
-                except Exception as e: logger.warning(f'task {tid}: the follow-up began, its mark was not kept - {e}')
         finally: turnend.unstart(store, tid, handed=True)
     # ...AT WORK FROM HERE, on its turn's row, before its session is up (rule 4: never a beat where a turn is owed and nothing shows it)
     # Each prompt holds its own handoff while the next worker can already be starting.
@@ -1227,7 +1237,7 @@ def to_agent(store, tid: int, said: str, actor: str = 'owner', heard=None, *, fr
         if not wake: return waitroom.add(store, tid, said, 'owner', owner=owner, files=files)
         return take_line(store, tid, said, files, actor, **line)
     if frm == 'sender': return waitroom.add(store, tid, said, waitroom.TEAMMATE, files=files)
-    from . import events, origin
+    from . import blackboard, events, origin
     t, sess = store.get_task(tid), ws._live(tid)
     # ...TASKUARY'S WORDS ARE AN EVENT ON THE TASK (events.note), and the turn they wake is told the events since its cursor - a press says
     # itself there, by its card's event: `said` '' wakes the agent on what happened alone
@@ -1258,9 +1268,7 @@ def to_agent(store, tid: int, said: str, actor: str = 'owner', heard=None, *, fr
             if not _owe(store, tid, brief=brief): return ''
             # ...A TURN THAT ENDED BETWEEN THE LOOK AT IT AND THE ROW drained a queue the row was not in yet (the review, 2026-12-10): its end
             # is past, so the row is run as that end would have run it
-            if sess.busy is not True:
-                from . import blackboard
-                blackboard.freed(store, tid)
+            if sess.busy is not True: blackboard.freed(store, tid)
             return 'queued'
         chatlog.woke(store, tid, woke)
         _next_turn(store, tid, sess, brief, line.get('wait'), pressed=pressed, **({'brief': True} if brief else {}))
@@ -1281,15 +1289,25 @@ def to_agent(store, tid: int, said: str, actor: str = 'owner', heard=None, *, fr
         finally: turnend.unstart(store, tid, handed=True)
         if heard: heard('told')
         return 'told'
+    fail = lambda e: blackboard.record_failure(store, tid, e, 'assistant', label='The assistant')      # ...a start that failed is said, whatever it was to tell - once
     if event and wake and t and handles(t):
         # ...A MESSAGE OR A CHECK-BACK CARRIES A RESTING CHAT ON, that event's turn and never his (a stranger's words stay held): queued in a
         # full house; a start that failed is the queue's to say and count (blackboard.record_failure)
-        from . import blackboard, ingest
+        from . import ingest
         if not ingest.has_room(store): return _owe(store, tid, ingest.busy_words(store), brief)
-        fail = lambda e: blackboard.record_failure(store, tid, e, 'assistant', label='The assistant')
         chatlog.woke(store, tid, woke)
-        if follow_up(store, tid, actor, brief, heard and (lambda: heard('woke')), cut=True, his=pressed, failed=fail, brief=bool(brief), wait=bool(line.get('wait'))): return 'woke'
-    elif wake and t and handles(t) and follow_up(store, tid, actor, heard=heard and (lambda: heard('woke')), cut=start): return 'woke'
+        # ...ITS ROW STORED FIRST, GONE AS THE TURN BEGINS (the loop audit, 2026-12-27): the app closed while the agent came up, and a check's
+        # verdict was in no queue and no event - nothing anywhere still owed it. At work from before the row, so the drain leaves it to this wake
+        upto = events.top(store, tid)
+        def began():
+            _through(store, tid, brief, upto)
+            if heard: heard('woke')
+        turnend.start(store, tid, handed=True)
+        try:
+            if not (q := store.get_dispatch(tid)) or q.get('Turn') == TURN_OWED and q.get('State') != 'failed': _owe(store, tid, brief=brief)
+            if follow_up(store, tid, actor, brief, began, cut=True, his=pressed, failed=fail, brief=bool(brief), wait=bool(line.get('wait'))): return 'woke'
+        finally: turnend.unstart(store, tid, handed=True)
+    elif wake and t and handles(t) and follow_up(store, tid, actor, heard=heard and (lambda: heard('woke')), cut=start, failed=lambda e: getattr(e, 'filed', False) or fail(e)): return 'woke'
     # ...AND WHERE NO AGENT EVER WORKED IT, ITS AGENT IS STARTED ON THEM (a join of the same work): kept nowhere, they vanished (rule 4)
     if start and t and not starting(store, tid):
         from . import kinds
@@ -1332,6 +1350,17 @@ def _merge_owed(store, tid, why, brief):
         was = AND_THEN.join((was, brief)) if was else brief
     store.enqueue_dispatch(tid, None, '', why or None, brief=was or None, turn=TURN_OWED)
     return 'queued'
+def _through(store, tid: int, said: str = '', upto: int = None) -> None:
+    """THE TURN OWED WITH `said` HAS BEGUN, told the events up to `upto` - or failed under it (none): that batch is owed no more, and the row goes
+    with it, but for what joined since - words of its own, or a message that came in after. A failed start's row is his Retry's."""
+    with store.lock:
+        q = store.get_dispatch(tid) or {}; was = q.get('Brief') or ''
+        if q.get('Turn') != TURN_OWED or q.get('State') == 'failed': return
+        left = (AND_THEN + was + AND_THEN).replace(AND_THEN + said + AND_THEN, AND_THEN, 1)[len(AND_THEN):-len(AND_THEN)] if said else was
+        if left and left == was: return
+        store.clear_dispatch(tid)
+        if left or upto is not None and _unheard(store, tid, after=upto):
+            store.enqueue_dispatch(tid, None, '', None, brief=left or None, turn=TURN_OWED)
 def waits_room(q) -> bool:
     "Is queue row `q` a start that waits for room, said on its task - not a turn owed behind its own agent's turn, which is no start at all?"
     return bool(q) and not (q.get('Turn') == TURN_OWED and not q.get('Reason'))
@@ -1346,7 +1375,7 @@ def run_owed(store, tid: int) -> str:
         if not q.get('Turn') or q['Turn'] == SETUP_TURN: return ''        # ...a row an older build queued (`replan`) is owed the same way
         said = q.get('Brief') or ''
         how = ingest.queued_turn(store, tid, said)
-        if how in ('queued', 'failed'): return how
+        if how in ('queued', 'failed') or how == 'woke' and q['Turn'] == TURN_OWED: return how      # ...woken, its row goes as the turn begins (_through)
         with store.lock:
             current = store.get_dispatch(tid)
             if current == q:
@@ -1360,7 +1389,7 @@ def run_owed(store, tid: int) -> str:
 def _unheard(store, tid: int, after: int = 0) -> bool:
     "Is a message on the task still handed to no turn (past the cursor, not told to the turn at work)?"
     from . import events
-    return any(e['kind'] == 'message' and e['id'] > after for e in events.pending(store, tid))
+    return any(e['kind'] in ('message', 'said') and e['id'] > after for e in events.pending(store, tid))
 def _asking(store, sess) -> bool:
     """Is this live run waiting on an answer of its own (an open request)? Its answer is the waiting room's to bind (waitroom._deliver). A step
     handed to the owner on its page is not one: Taskuary's words go in as its next turn and the step stays his (workerstate.page_step)."""
@@ -1374,6 +1403,20 @@ def _deliver_soon(store, tid: int):
         try: waitroom.deliver(store, tid)
         except Exception as e: logger.warning(f'task {tid}: what waited for the turn did not go in - {e}')
     threading.Thread(target=go, daemon=True, name=f'deliver-{tid}').start()
+def nobody(store, tid: int, said: str, actor: str, why: str) -> None:
+    "What came in reached no agent and none could start: said on the task, and the task back in front of him (rule 4)."
+    store.add_comment(tid, actor, 'agent', said)
+    reopen(store, tid, actor, 'reopen', {'why': why}, also=('waiting', 'in_progress'))
+def untold(store, tid: int, said: str, e) -> None:
+    "An event's own words whose turn failed under them are an event its next turn hears - never lost with the turn that was to say them."
+    from . import events
+    if said and not isinstance(e, Stopped) and said not in str((store.get_dispatch(tid) or {}).get('Brief') or ''): events.note(store, tid, said)
+def told_live(store, tid: int, sess, said: str, **kw):
+    "Words for live session `sess`, as its next turn - and where it ended under them (the turn ahead failed, it idled out), the fresh one's, as his own line's are (say_line)."
+    try: return sess.send_prompt(said, **kw)
+    except Ended:
+        if getattr(sess, 'closing', False) or (store.get_task(tid) or {}).get('Status') in ('done', 'dropped'): raise          # ...he ended it: nothing starts again
+        return say_line(store, tid, said, actor='router', **kw)[1]
 def _next_turn(store, tid: int, sess, said: str, wait=None, pressed: bool = False, **kw):
     """Taskuary's words as a live chat's next turn, AT ONCE: on their own thread - the chat's send_prompt is its whole next turn, so a press
     sat on "running..." for minutes (2026-10-25) - queued on the turn at work, never on the waiting room's clock. The task is at work from
@@ -1383,11 +1426,12 @@ def _next_turn(store, tid: int, sess, said: str, wait=None, pressed: bool = Fals
     def go():
         from . import origin
         origin.OWNER_SPEAKS.set(pressed)              # ...his press, a turn of his (send_prompt) - on this thread alone
-        try: sess.send_prompt(said, as_owner=False, **kw)
+        try: told_live(store, tid, sess, said, as_owner=False, **kw)
         except Exception as e:
             from .say import said as said_                 # a failure written to the chat is said in his words (say.py)
             logger.warning(f'task {tid}: the agent was not told - {e}')
-            store.add_comment(tid, 'taskuary', 'agent', f'The agent could not be told: {said_(e)} - open the task and tell it.')
+            untold(store, tid, said, e)
+            if not getattr(e, 'filed', False) and not isinstance(e, Stopped): store.add_comment(tid, 'taskuary', 'agent', f'The agent could not be told: {said_(e)} - open the task and tell it.')
         finally: turnend.unstart(store, tid, handed=True)
     th = threading.Thread(target=go, daemon=True, name=f'told-{tid}'); th.start()
     if wait: th.join(30)
@@ -2475,6 +2519,10 @@ PICKED_HEAD = 'WHAT HE PICKED IN THE BOX (each one named in his words above)'
 _PICKED = re.compile(r'\n\n' + re.escape(PICKED_HEAD) + r'\n.*?(?=\n\n[A-Z][A-Z ]+[A-Z] \(|\Z)', re.S)
 def with_picked(text: str = '', facts: str = '') -> str:
     return (text or '') + (f'\n\n{PICKED_HEAD}\n{facts.strip()}' if str(facts or '').strip() else '')
+def _real(p) -> str:
+    "A path as this computer names it, '' for one it cannot read - words that only look like a path never end a turn."
+    try: return str(Path(p).resolve())
+    except (OSError, ValueError): return ''
 def prompt_files(prompt: str) -> list:
     "The files a PROMPT already names in its blocks (each block a paragraph of its own) - never a path met in prose; never read off a stored row."
     return [x.strip() for part in str(prompt or '').split('\n\n') if (m := _FILES.search('\n\n' + part)) for x in m.group(1).splitlines() if x.strip()]
@@ -2725,10 +2773,10 @@ class GeneralSession(Session):
         except Exception as e: logger.debug(f'task {self.task_id}: the AI it moved to was not said - {e}')
 
     def _why(self, e, since: float):
-        "A failed turn's cause: on an AI card's harness CLI the relay's record of the card's last call since `since` (relay.failure), else `e`."
+        "A failed turn's cause: on an AI card's harness CLI the relay's record of this task's last call since `since` (relay.failure), else `e`."
         from . import harness, relay
         cid = harness.card_id(self.road())
-        return (relay.failure(cid, since) if cid is not None else None) or e
+        return (relay.failure(cid, since, self.task_id) if cid is not None else None) or e
 
     def asks(self, connector_id=None, model=None, pick=None) -> tuple:
         "(pick, provider, model) a line or press asks this session for: the model it names only where it is his (his_model), else what it holds on its AI."
@@ -2774,7 +2822,7 @@ class GeneralSession(Session):
     def files(self):
         "What it has changed in that checkout so far, counted as a pane's is (Term.files): dirty now, less what was dirty as its first turn began."
         return self._files[0][:20] if self.cwd and self.dirty0 is not None else []
-    def turn_mark(self): return self.last if self.alive and self.busy else None      # its turn's start (send_prompt's t0) while one is at work (turn_of)
+    def turn_mark(self): return self.last if self.alive and self.busy and not getattr(self, 'answering', False) else None      # its turn's start (send_prompt's t0) while one is at work (turn_of)
     # ...and a session OPENED for a turn that has not taken yet is not waiting either (turnend.starting): the header read "answered / waiting on
     # you" eight seconds into a start, while the run was only about to begin (email walk 2026-10-29)
     # ...nor one an input is handed to (a mail's hand-over, a saved sign-in typed: a start like any other) - the task is at work by general.working,
@@ -2862,7 +2910,7 @@ class GeneralSession(Session):
                 got = take_kept(self.store, self.task_id, ids=peeked if shown is not None else None, sid=self.sid, **handover)
                 rows = [e for e in new() if shown is None or e['kind'] == 'said' or e['id'] in shown]
                 if not rows and not got: self.trace = [e for e in self.trace if e is not mark]; return ''
-                events.commit(self.store, self.task_id, ids=[e['id'] for e in rows])
+                events.commit(self.store, self.task_id, ids=(ids := [e['id'] for e in rows])); self.joined = [*getattr(self, 'joined', ()), *ids]
             else:
                 waiting = [r for r in self.store.list_comments(self.task_id, internal=True) if r.get('ActorType') == WAITING_TYPE]
                 peeked[:] = [r['CommentId'] for r in waiting]
@@ -2956,7 +3004,7 @@ class GeneralSession(Session):
         if not getattr(self, 'pair', None):
             return self._send_prompt(text, *args, **kw)
         from . import debate
-        exchange = {'next': None}
+        exchange = {'next': debate.handed(self, text)}
         try:
             return debate.exchange(self, exchange, text, *args, **kw)
         finally:
@@ -2966,7 +3014,7 @@ class GeneralSession(Session):
     def _send_prompt(self, text: str, attachments=None, connector_id=None, model=None, echo=True,
                     pick=None, trace=None, cancel=None, as_owner=True,
                     delivery_instructions: str = None, kept: bool = False, brief: bool = False, waiting: int = None, line_id: str = None, mails=(),
-                    since: float = None, exchange=None) -> str:
+                    since: float = None, exchange=None, on_ask=None) -> str:
         """`as_owner=False` is an instruction to the assistant that the OWNER did not say - used to
         make it open a conversation (the walk, a setup). It is not written to the history and
         not echoed, because putting words in the owner's mouth in their own transcript is a lie the
@@ -3012,7 +3060,7 @@ class GeneralSession(Session):
             # ...and A WAKE WITH NO WORDS WHOSE EVENTS A TURN TOOK ALREADY has nothing to say: two presses, one turn
             from . import events
             # ...but the other agent's answer on a shared task is its to hear: its own cursor is put back with its turn (debate.select)
-            if not text and not as_owner and not exchange and not events.take(self.store, self.task_id)[0] and not waiting_lines(self.store, self.task_id): return ''
+            if not text and not as_owner and not exchange and not (events.take(self.store, self.task_id)[0] and events.wakes(self.store, self.task_id)) and not waiting_lines(self.store, self.task_id): return ''
             # ONE HAND-OVER TAKES EVERYTHING THAT WAITS (the owner, 2026-11-11: "if the agent hears 40 of them at what time, it shows up there"):
             # whoever gets the turn - his line, a message passed in, Taskuary's own wake - takes every line kept for the agent with it, each with
             # the files sent with it, filed as his at the time it was typed; the turn's start hears what came in and was pressed since (hear).
@@ -3037,7 +3085,7 @@ class GeneralSession(Session):
             self.busy, self.last = True, t0
             started = True
         finally:
-            if not started: self._lock.release()
+            if not started: self._let_go()
         try: carried_on(self.store, self.task_id)
         except Exception as e: logger.debug(f'task {self.task_id}: its cut turn still says type - {e}')
         # ...ONE hand-over, written once (take_kept -> conversation.hear): his lines, what came in and was pressed since the last turn, and the
@@ -3045,7 +3093,7 @@ class GeneralSession(Session):
         try: took, err = [{**r, **line_said(r)} for r in take_kept(self.store, self.task_id, turn=True, sid=self.sid, own=(as_owner and not brief) or pressed)], None
         except Exception as e: took, err = None, e
         if err or (mine and not took):          # ...taken back in that instant (a cancelled wait drops its line): nothing to say
-            self.busy, (self.trace, self.trace_revision, self.last) = False, was; turnend.floor(self.store, self.task_id); self._lock.release()
+            self.busy, (self.trace, self.trace_revision, self.last) = False, was; turnend.floor(self.store, self.task_id); self._let_go()
             if err: raise err
             return ''
         if took: attachments = list(dict.fromkeys([*(() if mine else attachments or ()), *(p for r in took for p in r['files'])]))
@@ -3061,6 +3109,7 @@ class GeneralSession(Session):
         try: sessionrecord.keep_live(self.task_id, self.trace)
         except OSError as e: logger.debug(f'task {self.task_id}: the turn now beginning was not kept on disk - {e}')
         t0 = self.last                       # the turn's own time, kept with its record (sessionrecord.record sums them)
+        self.joined = []                     # ...what is steered into it from here (steer): its own only once it has answered
         self._cancel = cancel if cancel is not None else threading.Event()
         cancel = self._cancel
         if exchange:
@@ -3337,11 +3386,15 @@ class GeneralSession(Session):
             # times. Carried means in a block (prompt_files: each block stands as a paragraph of its own), never a path met in prose - "compare
             # /d/a.pdf.bak with it" names no /d/a.pdf
             def files(u):
-                named = {str(Path(f).resolve()) for f in prompt_files(u)}
-                return with_files('', rest) if (rest := [r for p in paths if (r := str(Path(p).resolve())) not in named]) else ''
+                named = {'', *map(_real, prompt_files(u))}
+                return with_files('', rest) if (rest := [r for p in paths if (r := _real(p)) not in named]) else ''
             limit = DOCK_REPLY_TOKENS if is_dock(self.store.get_task(self.task_id)) else MAX_REPLY_TOKENS
             def ask(brain, user):
-                with llm_mod.watching(visible): return str(brain(system, user, max_tokens=limit, images=_images(paths)) or '').strip()
+                self.answering = False
+                if on_ask: on_ask()
+                try:
+                    with llm_mod.watching(visible): return str(brain(system, user, max_tokens=limit, images=_images(paths)) or '').strip()
+                finally: self.answering = True            # ...its agent has stopped: a call left open is over, while its words are filed (turn_mark)
             try: reply = ask(brain, user + files(user)); events.commit(self.store, self.task_id, upto)
             except Exception as e:
                 # the CLI could not pick that conversation back up (it was restarted, its history
@@ -3401,6 +3454,8 @@ class GeneralSession(Session):
             # ...AND WHY IT FAILED IS WHAT ITS AI'S CALL CAME BACK AS, not the harness's words for it (walk 27: Codex said "high demand" over a call
             # the relay had failed to send, and over a budget used up): on an AI card's harness the relay's record of its last call (relay.failure)
             cause = e if stopped or timed is not None else self._why(e, t0)
+            # ...WHAT CAME IN UNDER IT DIED WITH IT: untold again, and owed a turn of its own as it is where words wait for the turn's end
+            if self.joined and not stopped and timed is None: events.untell(self.store, self.task_id, self.joined); _owe(self.store, self.task_id)
             # ...a turn that ran out of time says so in words, not as "Codex exit 1: timed out after 1500s." (2026-11-04)
             said = timed_out_line(e) if timed is not None else (unreached_line(cause, self.provider) or refused_line(cause, self.provider) or str(cause))
             # ...and A TURN TASKUARY STOPPED IS NOT A CLI THAT DIED (the real-CLI walk, 2026-11-11): its process is killed under it by the
@@ -3480,7 +3535,7 @@ class GeneralSession(Session):
                 self._end_soon(learn=False, report=False)
             raise
         finally:
-            self.busy, self.last, self.spoke = False, time.time(), True
+            self.busy, self.last, self.spoke, self.answering = False, time.time(), True, False
             turnend.floor(self.store, self.task_id)
             if exchange: exchange['at'] = self.last
             self._cancel = None
@@ -3493,15 +3548,20 @@ class GeneralSession(Session):
                 from . import sessionrecord
                 sessionrecord.drop_live(self.task_id)
             self._out('\x1b[1;34myou>\x1b[0m ')
-            self._lock.release()
             origin.OWNER_SPEAKS.reset(own_tok)
-            # ...and the slot it held is free: what waits in the queue starts (blackboard.freed) - unless a line of its own takes the turn next
-            if not getattr(self, 'waiting_turns', 0):
-                from . import blackboard
-                blackboard.freed(self.store, self.task_id)
-                # ...AND WHAT WAITED FOR THIS TURN'S END GOES IN NOW (one road into the agent, #10): a note kept while it worked - a press, a
-                # teammate's line - waited up to the waiting room's next look (10 s) with the chat at rest; an ACP session's end does the same
-                if self.alive and self.store.waiting_notes(self.task_id): _deliver_soon(self.store, self.task_id)
+            self._let_go()
+
+
+    def _let_go(self):
+        "Its place in line given back - by a turn over, or one that had nothing left to say."
+        self._lock.release()
+        # ...and the slot it held is free: what waits in the queue starts (blackboard.freed) - unless a line of its own takes the turn next
+        if not getattr(self, 'waiting_turns', 0):
+            from . import blackboard
+            blackboard.freed(self.store, self.task_id)
+            # ...AND WHAT WAITED FOR THIS TURN'S END GOES IN NOW (one road into the agent, #10): a note kept while it worked - a press, a
+            # teammate's line - waited up to the waiting room's next look (10 s) with the chat at rest; an ACP session's end does the same
+            if self.alive and self.store.waiting_notes(self.task_id): _deliver_soon(self.store, self.task_id)
 
 
     def _end_soon(self, **kw):

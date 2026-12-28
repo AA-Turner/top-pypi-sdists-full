@@ -1,7 +1,7 @@
 """Operating-system boundary for the background-process server."""
 
 import sys
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Protocol
 
 from .protocol import (
@@ -60,6 +60,11 @@ class ProcessBackend(Protocol):
         ...
 
     def lock_file(self, descriptor: int, *, blocking: bool) -> None: ...
+
+    def watch_parent(self, parent_pid: int) -> Callable[[], bool]:
+        """Return a check that tells whether `parent_pid`, the process that started this one,
+        has ended. Call it in the server process, right after it starts."""
+        ...
 
     def start_process(
         self,

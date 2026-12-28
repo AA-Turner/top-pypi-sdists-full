@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import ctypes
 import functools
 import logging
 import math
@@ -12,6 +13,7 @@ from dataclasses import dataclass, field
 
 import torch
 
+from tkv.kernels.cuda.prefill import choice
 from tkv.version import get as tkv_version
 
 logger = logging.getLogger(__name__)
@@ -38,10 +40,8 @@ class SplitCosts:
     measure_ms: float = field(default=0.0, compare=False)  # wall time of the measurement
 
     def time(self, splits: int, base_ctas: int, key_tiles: int, rows: int, sms: int) -> float:
-        waves = math.ceil(base_ctas * splits / sms)
-        walk = self.per_cta + self.per_tile * math.ceil(key_tiles / splits)
-        combine = self.per_partial_row * splits * rows if splits > 1 else 0.0
-        return self.per_launch + self.per_launch_tile * key_tiles + waves * walk + combine
+        grid = choice.Grid(int(base_ctas), int(key_tiles), int(rows), int(sms))
+        return choice.library().time(choice.costs(self), int(splits), grid)
 
 
 def choose_splits(
@@ -69,29 +69,18 @@ def choose_splits(
 
 def _split_floor(costs: SplitCosts, base: int, tiles: int, sms: int) -> float:
     "Return the cost component independent of the split count."
-    return costs.per_launch + costs.per_launch_tile * tiles + costs.per_tile * base * tiles / sms
-
-
-def _split_grow(costs: SplitCosts, base: int, rows: int, sms: int) -> float:
-    """The part of the lower bound that grows with each added split."""
-    return costs.per_cta * base / sms + costs.per_partial_row * rows
+    return choice.library().floor(choice.costs(costs), choice.Grid(base, tiles, 0, sms))
 
 
 @functools.lru_cache(maxsize=4096)
 def _argmin(
     costs: SplitCosts, base: int, s_max: int, tiles: int, rows: int, sms: int, unsplit: SplitCosts
 ) -> tuple[int, float, float]:
-    t1 = unsplit.time(1, base, tiles, rows, sms)
-    best, best_t = 1, t1
-    work = _split_floor(costs, base, tiles, sms)
-    grow = _split_grow(costs, base, rows, sms)
-    for s in range(2, s_max + 1):
-        if work + s * grow >= best_t:
-            break
-        t = costs.time(s, base, tiles, rows, sms)
-        if t < best_t:
-            best, best_t = s, t
-    return best, best_t, t1
+    us = (ctypes.c_double * 2)()
+    best = choice.library().fastest_splits(
+        choice.costs(costs), choice.Grid(base, tiles, rows, sms), choice.costs(unsplit), s_max, us
+    )
+    return best, us[0], us[1]
 
 
 def fidelity_splits(
@@ -105,24 +94,10 @@ def fidelity_splits(
     max_splits: int = 0,
 ) -> int:
     "Choose the largest split count within the time budget of the optimum."
-    tiles = max(1, int(key_tiles))
-    base = max(1, int(base_ctas))
-    sms = max(1, int(sms))
-    s_speed, meta = choose_splits(costs, base, tiles, rows, sms, unsplit, max_splits)
-    if budget <= 0:
-        return s_speed
-    cap = (1.0 + float(budget)) * meta["predicted_us"]
-    best = s_speed
-    # The launch plus the grid's total work over every SM, plus the terms
-    # that only grow with S: once that passes the cap, no larger S fits.
-    floor, grow = _split_floor(costs, base, tiles, sms), _split_grow(costs, base, rows, sms)
-    s_max = min(tiles, int(max_splits)) if max_splits and int(max_splits) > 0 else tiles
-    for s in range(s_speed + 1, s_max + 1):
-        if floor + s * grow > cap:
-            break
-        if costs.time(s, base, tiles, rows, sms) <= cap:
-            best = s
-    return best
+    grid = choice.Grid(int(base_ctas), int(key_tiles), int(rows), int(sms))
+    return choice.library().fidelity_splits(
+        choice.costs(costs), grid, float(budget), choice.costs(unsplit or costs), int(max_splits)
+    )
 
 
 def split_rows_upper_bound(
@@ -638,12 +613,14 @@ def export_split_costs() -> dict:
         }
         records.append(rec)
     from tkv.kernels.cuda.prefill.split_build import export_crossovers
+    from tkv.kernels.cuda.prefill.stored_prices import export_prices
 
     return {
         "format": EXPORT_FORMAT,
         "tkv_version": tkv_version(),
         "records": records,
         "split_build": export_crossovers(),
+        "stored_prefill": export_prices(),
     }
 
 
@@ -717,8 +694,10 @@ def import_split_costs(records) -> int:
                 )
                 return 0
             from tkv.kernels.cuda.prefill.split_build import import_crossovers
+            from tkv.kernels.cuda.prefill.stored_prices import import_prices
 
             import_crossovers(records.get("split_build"))
+            import_prices(records.get("stored_prefill"))
             records = records.get("records")
         if not isinstance(records, list | tuple):
             logger.warning(

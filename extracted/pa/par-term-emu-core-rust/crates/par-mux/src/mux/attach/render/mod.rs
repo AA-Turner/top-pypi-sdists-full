@@ -47,6 +47,7 @@ mod modal_picker;
 mod modal_prompt;
 mod modal_settings;
 mod modal_stack;
+mod modal_theme;
 mod navigate;
 mod notify;
 mod overlay;
@@ -61,6 +62,7 @@ mod row_text;
 mod scrollback_edit;
 mod selection;
 mod session;
+use session::Backgrounds;
 mod sidebar;
 mod sidebar_state;
 mod sink;
@@ -181,6 +183,8 @@ pub struct PaneRenderer {
     /// the theme; black only ever appears when the probe SUCCEEDED with
     /// black.
     bg: Option<RtColor>,
+    /// The colour default text is painted with ([`Self::set_text`]).
+    text: Option<RtColor>,
     /// The divider currently dragged (orientation + pane ids), drawn
     /// reversed so the edge being moved stands out.
     drag_divider: Option<(bool, u32, u32)>,
@@ -421,6 +425,8 @@ struct WindowSession {
     /// `%config-changed` whose re-read file states the same section is
     /// a no-op — the client whose own reload caused the broadcast.
     applied_client: crate::mux::config::ClientSection,
+    /// The `[themes]` last applied, compared the same way.
+    applied_themes: std::collections::BTreeMap<String, crate::mux::theme::ThemeEntry>,
     /// When the roster was last re-queried for a missing project.
     project_poll: std::time::Instant,
     /// The divider drag in flight, if any.
@@ -503,6 +509,9 @@ struct WindowSession {
     /// `theme`/`theme-dark`/`theme-light`; the OSC 11 background and
     /// mode-2031 reports feed the appearance).
     theme: crate::mux::theme::ThemeSelection,
+    /// The configured and the host's background; [`Self::theme`] and these
+    /// decide the one in force.
+    background: Backgrounds,
     /// A mouse path (the command menu's `detach` row) asked to end the
     /// view; the pump takes it after the mouse token and exits the same
     /// way prefix `d` does.
@@ -823,6 +832,7 @@ impl WindowSession {
             settings_path: None,
             editor_lookup: scrollback_edit::env_editor_lookup,
             applied_client: crate::mux::config::ClientSection::default(),
+            applied_themes: Default::default(),
             drag: None,
             text_drag: None,
             render_opts: RenderOptions::default(),
@@ -842,6 +852,7 @@ impl WindowSession {
             kitty: kitty::HostGraphics::default(),
             borders: cell_borders::HostBorders::default(),
             theme: crate::mux::theme::ThemeSelection::default(),
+            background: Backgrounds::default(),
             project_poll: std::time::Instant::now(),
             detach_requested: false,
             frame_hold_since: None,
@@ -1311,6 +1322,7 @@ impl WindowSession {
         // `grid_refit`, which the block below then performs this pass.
         if std::mem::take(&mut self.pending.config_changed) {
             self.on_config_changed();
+            self.report_colors(conn, self.overrides_colors());
         }
         if std::mem::take(&mut self.pending.grid_refit) {
             // The toggle that parked this moved the status bar or the
@@ -1756,6 +1768,15 @@ impl WindowSession {
             self.on_host_report(conn, report);
         }
         for token in tokens {
+            // A paste already under way keeps its pane, whatever owns the
+            // input now.
+            if let Token::Paste { body, first, last } = &token {
+                if *first {
+                    self.chords.input_route.open_paste = None;
+                } else if self.continue_paste(conn, body, *last) {
+                    continue;
+                }
+            }
             // An open popup owns every input (herdr's session-modal
             // popup); its own router handles the prefix chords.
             if self.modals.popup_active() {
@@ -1766,7 +1787,7 @@ impl WindowSession {
                         }
                     }
                     Token::Key(ev) => self.popup_route_key(conn, &ev),
-                    Token::Paste(body) => self.popup_route_paste(conn, &body),
+                    Token::Paste { body, last, .. } => self.popup_route_paste(conn, &body, last),
                     Token::Mouse(_) => {}
                     // An overlay owns the pointer: a drop moves nothing
                     // (the route_mouse-style consumers get nothing).
@@ -1787,7 +1808,7 @@ impl WindowSession {
                         return true;
                     }
                 }
-                Token::Paste(body) => self.route_paste(conn, &body),
+                Token::Paste { body, last, .. } => self.route_paste(conn, &body, last),
                 Token::Drop { col, row } => self.pane_drop_report(conn, col, row),
             }
         }

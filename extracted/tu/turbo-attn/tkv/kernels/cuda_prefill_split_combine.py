@@ -46,15 +46,26 @@ def combine_threads(num_rows: int, sm_count: int) -> int:
 
 _CPP_HEADER = r"""
 #include <torch/extension.h>
+#include "_tkv_aux_host.h"
+void tkv_split_combine_inproc(TkvCombineMeta* m, const void** k);
 void tq_prefill_split_combine(
     torch::Tensor o_accum, torch::Tensor lse_accum, torch::Tensor out,
-    c10::optional<torch::Tensor> lse_out, bool consume);
+    c10::optional<torch::Tensor> lse_out, bool consume, c10::optional<torch::Tensor> sink) {
+    static const tkv_aux::CombineVariant* v = [] {
+        auto* c = new tkv_aux::CombineVariant;
+        tkv_split_combine_inproc(&c->m, c->k);
+        c->stubs = true;
+        c->file = "tkv_prefill_split_combine (in process)";
+        return c;
+    }();
+    tkv_aux::prefill_split_combine(*v, o_accum, lse_accum, out, lse_out, consume, sink);
+}
 """.strip()
 
 
 def combine_cache_name(*, threads: int) -> str:
     """On-disk module name for one build of the combine kernel."""
-    return f"tkv_prefill_split_combine_t{int(threads)}_v1"
+    return f"tkv_prefill_split_combine_t{int(threads)}_v2"
 
 
 def combine_defines(*, threads: int) -> dict:
@@ -94,16 +105,20 @@ def _get_module(
 def prefill_split_combine(
     o_accum: torch.Tensor,  # (S, T, H, D) fp32
     lse_accum: torch.Tensor,  # (S, T, H)    fp32
-    out: torch.Tensor,  # (T, H, D)    bf16
+    out: torch.Tensor,  # (T, H, D)    bf16, or fp32 for a partial again
     *,
     lse_out: torch.Tensor | None = None,  # (T, H) fp32
     threads: int | None = None,
     consume: bool = False,
+    sink: torch.Tensor | None = None,  # (H,) or (T, H) fp32
 ) -> torch.Tensor:
-    "Merges per-split attention partials into `out`. If `consume` is true, `o_accum` must be disposable scratch; its contents become undefined after the merge."
+    "Merges per-split attention partials into `out`, with a learnable `sink` as one more split that has no value. If `consume` is true, `o_accum` must be disposable scratch; its contents become undefined after the merge."
     if threads is None:
         threads = combine_threads(int(out.shape[0]) * int(out.shape[1]), _sm_count(out.device))
     _get_module(threads=threads).tq_prefill_split_combine(
-        o_accum, lse_accum, out, lse_out, bool(consume)
+        o_accum, lse_accum, out, lse_out, bool(consume), sink
     )
     return out
+
+
+get_module = _get_module

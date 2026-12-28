@@ -10,8 +10,9 @@ from pathlib import Path
 import pytest
 
 from shipmill import item_list, model
-from shipmill.app import Openssl, UrllibApi
 from shipmill.errors import ReleaseError
+from shipmill.forge.app_api import UrllibApi
+from shipmill.host.app_key import Openssl
 from shipmill.model import AS_IS, GateRecord
 from shipmill.ops import item_answer
 from shipmill.store.answers import ANSWER_AGE, StoredReads
@@ -181,10 +182,10 @@ def test_s161_34_a_kept_listing_reads_back_as_it_was_listed(tmp_path: Path, cloc
     blocker = item_list.Blocker(REPO, 3, True, NOW, item_list.Source.LINE)
     forge.put(issue(ISSUE, labels=HOLD), blockers=(blocker,))
     forge.put(pull(PULL))
-    first = Cache(tmp_path / "s", forge, clock)
+    first = Cache(tmp_path / "s", forge, clock, listed_mounts=LOCAL)
     listed = first.listing(REPO, AS_IS)
     first.close()
-    again = Cache(tmp_path / "s", forge, clock)
+    again = Cache(tmp_path / "s", forge, clock, listed_mounts=LOCAL)
     assert again.listing(REPO, AS_IS) == listed and forge.list_reads == [REPO]
     assert again.listed_head(REPO) == listed.default
     again.close()
@@ -222,7 +223,7 @@ def test_s161_34_with_no_kept_listing_a_failed_list_read_fails_closed(tmp_path: 
 
     gone = Unlisted(REPO.casefold())
     gone.put(issue(ISSUE))
-    broken = Cache(tmp_path / "s", gone, clock)
+    broken = Cache(tmp_path / "s", gone, clock, listed_mounts=LOCAL)
     broken.read([ref(ISSUE)], max_age=AS_IS)  # N's row kept, its repo never listed
     try:
         with pytest.raises(ReleaseError, match="the list read of acme/widget failed"):
@@ -297,7 +298,7 @@ def test_3172_an_empty_cache_with_agents_set_answers_n(
         def __getattr__(self, name: str) -> object:
             return getattr(forge, name)
 
-        def listing(self, repo: str) -> item_list.Listing:
+        def listing(self, repo: str, recorded: object = None) -> item_list.Listing:
             logins.append(self._bot_login())
             return forge.listing(repo)
 
@@ -319,7 +320,7 @@ def test_3195_a_fresh_list_read_before_the_rules_asks_the_app_login_of_no_one_el
     """#3195: the list read keeps what it shows with no login asked of the cache, so under
     --fresh, while the rules are being set, the App's login (GET /app) is read by the list read
     alone, and never inside keep's transaction, where keeping its answer opened a second one"""
-    from shipmill.app import default_key
+    from shipmill.domain.gate.app_identity import default_key
 
     from .test_app import APP_ID, FakeApi, FakeSigner
 

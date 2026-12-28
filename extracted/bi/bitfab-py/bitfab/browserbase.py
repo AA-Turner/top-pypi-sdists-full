@@ -73,6 +73,7 @@ from bitfab.redact_text import (
     takes_two,
 )
 from bitfab.serialize import deserialize_value, serialize_value
+from bitfab.service_calls import ServiceCallHeldBackError, refuse
 from bitfab.warn_once import warn_once
 
 INSTRUMENTATION = "browserbase"
@@ -1099,6 +1100,21 @@ def _refuse_unreached(
     )
 
 
+async def _check_still_blocked(replay: ReplayBrowser, session_id: str) -> None:
+    await replay.check()
+    if replay.lost is None:
+        return
+    raise refuse(
+        ServiceCallHeldBackError(
+            f"The connection that keeps Browserbase session {session_id} on its "
+            f"recording {replay.lost}, so its page may have been able to reach the "
+            "live site. Bitfab asked Browserbase to release the session at once and "
+            "failed this replay. Check for anything the page could have changed on "
+            "the live site, then run the replay again."
+        )
+    )
+
+
 def _attached_or_refused(attached: bool | None, starts: _ReplayStarts) -> bool:
     if attached is False:
         _refuse_unattached(starts.session_id, "so the step was not run.")
@@ -1588,28 +1604,48 @@ class BitfabBrowserbaseIntegration:
         async def run_step(step: str, arguments: dict[str, Any]) -> Any:
             web_data = integration._recorded_web_data()
             redact = integration._replay_redact(step, arguments, web_data)
-            session = await integration._create_session(web_data, create_session)
-            try:
-                replay = await asyncio.wrap_future(
-                    _open_replay(
-                        web_data,
-                        await integration._url_of(session),
-                        redact,
-                        *integration._replay_body_key(web_data),
-                        integration._redact_for(_UNKEYED_HASH_CONTEXT),
-                    )
+            here = asyncio.get_running_loop()
+
+            def release_now(_what_happened: str) -> None:
+                asyncio.run_coroutine_threadsafe(
+                    integration._end_session(session), here
                 )
 
+            replay = integration._replay_browser(web_data, redact, release_now)
+            session = await integration._create_session(web_data, create_session)
+            session_id = _field(session, *_SESSION_ID_NAMES)
+
+            async def check() -> None:
+                await asyncio.wrap_future(
+                    on_browser_loop(_check_still_blocked(replay, session_id))
+                )
+
+            try:
+                url = await integration._url_of(session)
+                await asyncio.wrap_future(_open_replay(replay, url))
+
                 async def run_on(browser: Any, starts: _ReplayStarts) -> Any:
+                    try:
+                        return await run_blocked(browser, starts)
+                    finally:
+                        replay.expect_close()
+
+                async def run_blocked(browser: Any, starts: _ReplayStarts) -> Any:
                     attached = await _check_attached(browser, replay, starts)
-                    result = await _awaited(
-                        _run_recorded_step(
-                            browser,
-                            step,
-                            _for_session(arguments, web_data, session),
-                            session,
+                    await check()
+                    try:
+                        result = await _awaited(
+                            _run_recorded_step(
+                                browser,
+                                step,
+                                _for_session(arguments, web_data, session),
+                                session,
+                            )
                         )
-                    )
+                    except Exception:
+                        await check()
+                        raise
+                    await check()
                     if not attached and not await asyncio.wrap_future(
                         on_browser_loop(replay.was_reached())
                     ):
@@ -1629,26 +1665,53 @@ class BitfabBrowserbaseIntegration:
                         return await run_on(await _awaited(built), starts)
                 finally:
                     _label_replay(replay)
-                    await asyncio.wrap_future(on_browser_loop(replay.close()))
             finally:
+                replay.expect_close()
                 await integration._end_session(session)
+                await asyncio.wrap_future(on_browser_loop(replay.close()))
 
         def run_step_sync(step: str, arguments: dict[str, Any]) -> Any:
             web_data = integration._recorded_web_data()
             redact = integration._replay_redact(step, arguments, web_data)
             sessions = integration._browserbase().sessions
+
+            def release_now(_what_happened: str) -> None:
+                on_browser_loop(
+                    asyncio.to_thread(integration._end_session_sync, session)
+                )
+
+            replay = integration._replay_browser(web_data, redact, release_now)
             session = integration._create_session_sync(web_data, create_session)
+            session_id = _field(session, *_SESSION_ID_NAMES)
+
+            def check() -> None:
+                on_browser_loop(_check_still_blocked(replay, session_id)).result()
+
+            def run_blocked(browser: Any, starts: _ReplayStarts) -> Any:
+                attached = _check_attached_sync(browser, replay, starts)
+                check()
+                try:
+                    result = _sync_answer(
+                        _run_recorded_step(
+                            browser,
+                            step,
+                            _for_session(arguments, web_data, session),
+                            session,
+                        )
+                    )
+                except Exception:
+                    check()
+                    raise
+                check()
+                if not attached and not on_browser_loop(replay.was_reached()).result():
+                    _refuse_unreached(starts.session_id, result, redact)
+                return _without_browser_objects(result)
+
             try:
                 connect_url = _field(session, *_CONNECT_URL_NAMES) or _connect_url(
                     _sync_answer(sessions.retrieve(_field(session, *_SESSION_ID_NAMES)))
                 )
-                replay = _open_replay(
-                    web_data,
-                    connect_url,
-                    redact,
-                    *integration._replay_body_key(web_data),
-                    integration._redact_for(_UNKEYED_HASH_CONTEXT),
-                ).result()
+                _open_replay(replay, connect_url).result()
                 try:
                     with _noting_starts(session) as starts, _running_a_step():
                         built = _built(
@@ -1662,26 +1725,16 @@ class BitfabBrowserbaseIntegration:
                             else contextlib.nullcontext(built)
                         )
                         with opened as browser:
-                            attached = _check_attached_sync(browser, replay, starts)
-                            result = _sync_answer(
-                                _run_recorded_step(
-                                    browser,
-                                    step,
-                                    _for_session(arguments, web_data, session),
-                                    session,
-                                )
-                            )
-                            if (
-                                not attached
-                                and not on_browser_loop(replay.was_reached()).result()
-                            ):
-                                _refuse_unreached(starts.session_id, result, redact)
-                            return _without_browser_objects(result)
+                            try:
+                                return run_blocked(browser, starts)
+                            finally:
+                                replay.expect_close()
                 finally:
                     _label_replay(replay)
-                    on_browser_loop(replay.close()).result()
             finally:
+                replay.expect_close()
                 integration._end_session_sync(session)
+                on_browser_loop(replay.close()).result()
 
         entry: Callable[[str, dict[str, Any]], Any] = (
             run_step if _is_async_builder(build_browser) else run_step_sync
@@ -2103,6 +2156,22 @@ class BitfabBrowserbaseIntegration:
         )
         return key, True
 
+    def _replay_browser(
+        self,
+        web_data: dict[str, Any],
+        redact: Callable[[str], str],
+        on_lost: Callable[[str], None],
+    ) -> ReplayBrowser:
+        key, ignores_hashes = self._replay_body_key(web_data)
+        return ReplayBrowser(
+            web_data,
+            redact,
+            key,
+            self._redact_for(_UNKEYED_HASH_CONTEXT),
+            ignores_hashes,
+            on_lost=on_lost,
+        )
+
     def _recorded_replay_context(self) -> dict[str, Any] | None:
         fixtures = (_replay_context.get() or {}).get(INTEGRATION_FIXTURES_KEY) or {}
         found = fixtures.get(replay_context_fixture_name(self._trace_function_key))
@@ -2418,25 +2487,11 @@ def _session_options(web_data: dict[str, Any]) -> dict[str, Any]:
 
 
 def _open_replay(
-    web_data: dict[str, Any],
-    connect_url: str,
-    redact: Callable[[str], str],
-    body_key: bytes | None,
-    ignores_hashes: bool,
-    unkeyed_hash_redact: Callable[[str], str],
-) -> concurrent.futures.Future[ReplayBrowser]:
-    async def opened() -> ReplayBrowser:
-        replay = ReplayBrowser(
-            web_data, redact, body_key, unkeyed_hash_redact, ignores_hashes
-        )
-        try:
-            await asyncio.wait_for(replay.open(connect_url), REPLAY_OPEN_SECONDS)
-        except BaseException:
-            await replay.close()
-            raise
-        return replay
-
-    return on_browser_loop(opened())
+    replay: ReplayBrowser, connect_url: str
+) -> concurrent.futures.Future[None]:
+    return on_browser_loop(
+        asyncio.wait_for(replay.open(connect_url), REPLAY_OPEN_SECONDS)
+    )
 
 
 def _for_session(

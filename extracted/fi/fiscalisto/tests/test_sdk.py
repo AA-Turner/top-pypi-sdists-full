@@ -7,6 +7,7 @@ import os
 import unittest
 from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qsl, urlsplit
 
 from fiscalisto import (
     API_VERSION,
@@ -30,6 +31,12 @@ VECTOR = fixture("webhook.json")
 def answer(status: int, body: Any, **headers: str) -> HttpResponse:
     data = body if isinstance(body, bytes) else json.dumps(body).encode()
     return HttpResponse(status, {k.replace("_", "-"): v for k, v in headers.items()}, data)
+
+
+def page(ids: list[str], more: bool, **extra: str) -> HttpResponse:
+    return answer(
+        200, {"object": "list", "data": [{"id": i} for i in ids], "has_more": more, **extra}
+    )
 
 
 class Fake:
@@ -264,9 +271,6 @@ class RequestTest(unittest.TestCase):
         self.assertTrue(fake.requests[0].url.endswith("?include_archived=true&limit=5"))
 
     def test_lists_walk_every_page(self) -> None:
-        page = lambda ids, more: answer(  # noqa: E731
-            200, {"object": "list", "data": [{"id": i} for i in ids], "has_more": more}
-        )
         fake = Fake(page(["cus_1", "cus_2"], True), page(["cus_3"], False))
         f, _ = client(fake)
         listing = f.customers.list({"limit": 2})
@@ -276,6 +280,40 @@ class RequestTest(unittest.TestCase):
         fake = Fake(page(["cus_1", "cus_2"], True))
         f, _ = client(fake)
         self.assertEqual(len(f.customers.list().to_list(max=1)), 1)
+
+    def test_drafts_resume_with_cursor_and_filters(self) -> None:
+        cursor = "opaque+/="
+        fake = Fake(
+            page(["inv_2"], True, next_cursor=cursor),
+            page(["inv_1"], False, next_cursor="unused"),
+        )
+        f, _ = client(fake)
+        drafts = f.invoices.list({"status": "draft", "customer_search": "Ana López", "limit": 1})
+        self.assertEqual(drafts.next_cursor, cursor)
+        self.assertEqual([draft["id"] for draft in drafts], ["inv_2", "inv_1"])
+        filters = {"status": "draft", "customer_search": "Ana López", "limit": "1"}
+        self.assertEqual(
+            [dict(parse_qsl(urlsplit(r.url).query)) for r in fake.requests],
+            [filters, {**filters, "starting_after": cursor}],
+        )
+
+    def test_empty_cursor_uses_last_id_and_empty_page_stops(self) -> None:
+        fake = Fake(
+            page(["cus_2", "cus_1"], True, next_cursor=""),
+            page([], True, next_cursor="unused"),
+        )
+        f, _ = client(fake)
+        customers = f.customers.list()
+        self.assertIsNone(customers.next_cursor)
+        self.assertEqual(len(customers.to_list()), 2)
+        self.assertTrue(fake.requests[1].url.endswith("?starting_after=cus_1"))
+
+    def test_ending_before_advances_with_the_newest_event_id(self) -> None:
+        fake = Fake(page(["evt_2", "evt_1"], True, next_cursor="unused"), page(["evt_3"], False))
+        f, _ = client(fake)
+        events = f.events.list({"ending_before": "evt_0"})
+        self.assertEqual([event["id"] for event in events], ["evt_1", "evt_2", "evt_3"])
+        self.assertTrue(fake.requests[1].url.endswith("?ending_before=evt_2"))
 
 
 class RoutesTest(unittest.TestCase):

@@ -997,7 +997,9 @@ def _seed_parser(registry: ReplayRegistry) -> argparse.ArgumentParser:
             "and seeding the file again updates the same scenarios by their id "
             "instead of adding more. "
             "With --cases, save each case as a scenario instead of running it. "
-            'Each case is an object with a "description", plus optional '
+            'Each case is an object with a "description" (only the situation '
+            "the run starts in, never what the agent did or should do), plus "
+            "optional "
             '"name", "input" array, "kwargs", "sandboxes" (each sandbox\'s '
             'starting state, by sandbox name), "trigger", "data", and '
             '"categoryIds", and "externalId" (your own stable name for the '

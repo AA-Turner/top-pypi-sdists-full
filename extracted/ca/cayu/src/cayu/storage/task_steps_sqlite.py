@@ -12,18 +12,25 @@ from cayu.storage import _sqlite_support as sqlite_support
 from cayu.storage import migrations as schema
 from cayu.storage._phase_timing import TimedStoreLock
 from cayu.storage._sqlite_connection import _run_off_thread_with_connection_ownership
-from cayu.storage._task_step_schema import TASK_STEPS_REVISION, TASK_STEPS_TABLE
+from cayu.storage._task_step_schema import (
+    TASK_STEPS_REVISION,
+    TASK_STEPS_TABLE,
+    sqlite_task_step_sizes_query,
+)
 from cayu.storage.targets import require_sqlite_store_allowed
 from cayu.tasks.steps import (
     TaskStepRecord,
+    TaskStepResultTooLarge,
+    TaskStepSize,
     TaskStepStore,
-    encode_task_step_result,
     optional_task_step_key,
+    prepare_task_step_result,
     task_step_ids,
     task_step_key,
     task_step_list_limit,
     task_step_record,
     task_step_saved_at_ms,
+    task_step_size,
 )
 
 _T = TypeVar("_T")
@@ -63,6 +70,10 @@ class SQLiteTaskStepStore(TaskStepStore):
             sqlite_support.reconcile_schema(
                 self._connection, schema_mode, app_min_supported=TASK_STEPS_REVISION
             )
+            # Fixed once a database has a table. SQLite measures text in this encoding,
+            # and a step's size is that of its result in UTF-8.
+            (encoding,) = self._connection.execute("PRAGMA encoding").fetchone()
+            self._measures_utf8 = encoding == "UTF-8"
         except BaseException:
             self._connection.close()
             raise
@@ -96,7 +107,7 @@ class SQLiteTaskStepStore(TaskStepStore):
 
     async def save_step(self, task_id: str, step: str, result: Any) -> TaskStepRecord:
         key = task_step_ids(task_id, step)
-        encoded = encode_task_step_result(result)
+        encoded, size = await prepare_task_step_result(result)
 
         def save(connection: sqlite3.Connection) -> TaskStepRecord:
             with sqlite_connection._transaction(connection):
@@ -110,7 +121,18 @@ class SQLiteTaskStepStore(TaskStepStore):
                 ).fetchone()
             return task_step_record(*row)
 
-        return await self._run(save)
+        try:
+            return await self._run(save)
+        except sqlite3.DataError as exc:
+            if exc.sqlite_errorcode != sqlite3.SQLITE_TOOBIG:
+                raise
+            raise TaskStepResultTooLarge(
+                task_id=key[0],
+                step=key[1],
+                result_bytes=size,
+                limit_owner="this SQLite database",
+                limit_bytes=self._connection.getlimit(sqlite3.SQLITE_LIMIT_LENGTH),
+            ) from exc
 
     async def list_steps(
         self, task_id: str, *, after: str | None = None, limit: int = 100
@@ -127,6 +149,24 @@ class SQLiteTaskStepStore(TaskStepStore):
                     (task_id, after, after, limit),
                 ).fetchall()
             return [task_step_record(*row) for row in rows]
+
+        return await self._run(list_rows)
+
+    async def list_step_sizes(
+        self, task_id: str, *, after: str | None = None, limit: int = 100
+    ) -> list[TaskStepSize]:
+        if not self._measures_utf8:
+            return await super().list_step_sizes(task_id, after=after, limit=limit)
+        task_id = task_step_key(task_id, "task_id")
+        after = optional_task_step_key(after, "after")
+        limit = task_step_list_limit(limit)
+
+        def list_rows(connection: sqlite3.Connection) -> list[TaskStepSize]:
+            with sqlite_connection._transaction(connection, begin_immediate=False):
+                rows = connection.execute(
+                    sqlite_task_step_sizes_query(), (task_id, after, after, limit)
+                ).fetchall()
+            return [task_step_size(*row) for row in rows]
 
         return await self._run(list_rows)
 

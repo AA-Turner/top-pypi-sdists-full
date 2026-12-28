@@ -42,6 +42,8 @@ from .paginator import (
 from .type_defs import (
     AddLFTagsToResourceRequestTypeDef,
     AddLFTagsToResourceResponseTypeDef,
+    AnalyzeAccessRequestTypeDef,
+    AnalyzeAccessResponseTypeDef,
     AssumeDecoratedRoleWithSAMLRequestTypeDef,
     AssumeDecoratedRoleWithSAMLResponseTypeDef,
     AttachRLSPolicyRequestTypeDef,
@@ -82,6 +84,8 @@ from .type_defs import (
     GetDataLakeSettingsResponseTypeDef,
     GetEffectivePermissionsForPathRequestTypeDef,
     GetEffectivePermissionsForPathResponseTypeDef,
+    GetGlueFunctionSessionContextRequestTypeDef,
+    GetGlueFunctionSessionContextResponseTypeDef,
     GetLFTagExpressionRequestTypeDef,
     GetLFTagExpressionResponseTypeDef,
     GetLFTagRequestTypeDef,
@@ -98,6 +102,8 @@ from .type_defs import (
     GetTableObjectsResponseTypeDef,
     GetTemporaryDataLocationCredentialsRequestTypeDef,
     GetTemporaryDataLocationCredentialsResponseTypeDef,
+    GetTemporaryGlueFunctionCredentialsRequestTypeDef,
+    GetTemporaryGlueFunctionCredentialsResponseTypeDef,
     GetTemporaryGluePartitionCredentialsRequestTypeDef,
     GetTemporaryGluePartitionCredentialsResponseTypeDef,
     GetTemporaryGlueTableCredentialsRequestTypeDef,
@@ -166,6 +172,8 @@ class Exceptions(BaseClientExceptions):
     ConflictException: type[BotocoreClientError]
     EntityNotFoundException: type[BotocoreClientError]
     ExpiredException: type[BotocoreClientError]
+    FederationSourceException: type[BotocoreClientError]
+    FederationSourceRetryableException: type[BotocoreClientError]
     GlueEncryptionException: type[BotocoreClientError]
     InternalServiceException: type[BotocoreClientError]
     InvalidInputException: type[BotocoreClientError]
@@ -223,6 +231,17 @@ class LakeFormationClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/lakeformation/client/add_lf_tags_to_resource.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_lakeformation/client/#add_lf_tags_to_resource)
+        """
+
+    async def analyze_access(
+        self, **kwargs: Unpack[AnalyzeAccessRequestTypeDef]
+    ) -> AnalyzeAccessResponseTypeDef:
+        """
+        Returns the effective access of a principal on a resource, and the Lake
+        Formation permissions and row-level security policies that contributed to it.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/lakeformation/client/analyze_access.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_lakeformation/client/#analyze_access)
         """
 
     async def assume_decorated_role_with_saml(
@@ -521,6 +540,17 @@ class LakeFormationClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_lakeformation/client/#get_effective_permissions_for_path)
         """
 
+    async def get_glue_function_session_context(
+        self, **kwargs: Unpack[GetGlueFunctionSessionContextRequestTypeDef]
+    ) -> GetGlueFunctionSessionContextResponseTypeDef:
+        """
+        Returns a session context for one or more user-defined functions that an
+        integrated analytics engine runs together in a job.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/lakeformation/client/get_glue_function_session_context.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_lakeformation/client/#get_glue_function_session_context)
+        """
+
     async def get_lf_tag(self, **kwargs: Unpack[GetLFTagRequestTypeDef]) -> GetLFTagResponseTypeDef:
         """
         Returns an LF-tag definition.
@@ -601,6 +631,18 @@ class LakeFormationClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/lakeformation/client/get_temporary_data_location_credentials.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_lakeformation/client/#get_temporary_data_location_credentials)
+        """
+
+    async def get_temporary_glue_function_credentials(
+        self, **kwargs: Unpack[GetTemporaryGlueFunctionCredentialsRequestTypeDef]
+    ) -> GetTemporaryGlueFunctionCredentialsResponseTypeDef:
+        """
+        Returns temporary credentials that you can use to download the artifacts of a
+        user-defined function whose <code>GovernanceMode</code> is
+        <code>LAKE_FORMATION</code>.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/lakeformation/client/get_temporary_glue_function_credentials.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_lakeformation/client/#get_temporary_glue_function_credentials)
         """
 
     async def get_temporary_glue_partition_credentials(

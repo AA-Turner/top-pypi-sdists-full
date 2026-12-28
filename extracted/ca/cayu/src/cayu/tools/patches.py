@@ -34,6 +34,7 @@ from cayu.tools._terminal_bounds import (
     MAX_TOOL_TERMINAL_PAYLOAD_BYTES,
     TERMINAL_PAYLOAD_FIT_MARGIN_BYTES,
     bounded_terminal_result,
+    call_payload_bound,
     json_string_body_bytes,
     spec_with_terminal_payload_bound,
     tool_result_fits,
@@ -56,6 +57,7 @@ from cayu.workspaces.base import (
     WorkspaceMoveResult,
     WorkspaceMoveUnsupportedError,
     WorkspaceMutationResult,
+    WorkspacePathExcludedError,
     WorkspacePreconditionUnsupportedError,
     WorkspaceReadResult,
     WorkspaceRevisionMismatchError,
@@ -316,6 +318,7 @@ def _apply_patch_tool_spec(*, max_operations: int) -> ToolSpec:
 class ApplyPatchTool(Tool):
     """Apply one fully preflighted, bounded multi-file patch."""
 
+    runs_in_place = True
     spec = _apply_patch_tool_spec(max_operations=MAX_PATCH_OPERATIONS)
 
     def __init__(
@@ -639,6 +642,12 @@ class ApplyPatchTool(Tool):
                     operation_index=intent.index,
                     path=intent.destination_path,
                 ) from exc
+            except WorkspacePathExcludedError as exc:
+                raise _PatchPreflightError(
+                    "path_excluded",
+                    operation_index=intent.index,
+                    path=intent.destination_path,
+                ) from exc
             except WorkspacePreconditionUnsupportedError as exc:
                 raise _PatchPreflightError(
                     "absence_precondition_unsupported",
@@ -914,7 +923,7 @@ class ApplyPatchTool(Tool):
         # structured), so it may use a quarter of the room, and structured
         # evidence uses what the content leaves.
         result_limit = MAX_PATCH_RESULT_BYTES
-        terminal_bound = self.spec.max_terminal_payload_bytes
+        terminal_bound = call_payload_bound(self, ctx)
         if terminal_bound is not None:
             result_limit = (
                 terminal_bound - TERMINAL_PAYLOAD_FIT_MARGIN_BYTES - _PATCH_ENVELOPE_BYTES
@@ -1184,7 +1193,7 @@ async def _start_patch_journal(
     behavior_profile_id: str,
 ) -> _PatchDurableJournal | None:
     authority = _runtime_tool_invocation_authority(ctx)
-    if authority is None:
+    if authority is None or not authority.journals:
         return None
     if authority.tool_name != "apply_patch" or ctx.idempotency_key != authority.idempotency_key:
         raise _PatchJournalError("Patch durable authority does not match the invocation.")
@@ -1356,6 +1365,7 @@ def _journal_failure_result(*, mutated: bool) -> ToolResult:
             "failure_category": "durable_journal_unavailable",
             "workspace_may_have_changed": mutated,
             "requires_fresh_read": mutated,
+            **({} if mutated else {"mutated": False}),
         },
         is_error=True,
     )
@@ -2185,6 +2195,12 @@ async def _read_preflight_source(
     except FileNotFoundError as exc:
         raise _PatchPreflightError(
             "source_not_found",
+            operation_index=intent.index,
+            path=intent.source_path,
+        ) from exc
+    except WorkspacePathExcludedError as exc:
+        raise _PatchPreflightError(
+            "path_excluded",
             operation_index=intent.index,
             path=intent.source_path,
         ) from exc

@@ -14,6 +14,7 @@ from ...session_values import EXPERIMENTAL
 from ..model import RuntimeModel
 from .image_refusal import ImageRefusal
 from .profile import RequestReasoning
+from .profile.bounds import MAXIMUM_IMAGE_LIMIT
 
 type CompletionPurpose = Literal["agent", "compaction"]
 type CompletionFinishReason = Literal["stop", "tool_call", "length", "content_filter", "other"]
@@ -398,10 +399,16 @@ class CompletionFailure(RuntimeModel):
     details: JsonValue = None
     status_code: int | None = None
     """The HTTP status the model provider answered with, when it answered with one."""
+    # Omitted when unset, so a result without it reads as before.
+    image_limit: int | None = Field(
+        default=None, gt=0, le=MAXIMUM_IMAGE_LIMIT, exclude_if=lambda value: value is None
+    )
+    """The route's image limit, when the provider refused the request for holding more
+    images: the Session lowers its own limit to it, so its next requests fit."""
     # In-process only: never serialized, so no activity result or Workflow history carries it.
     image_refusal: ImageRefusal | None = Field(default=None, exclude=True)
     """What the provider's 400, 413 or 422 says about the request's images, for the logs
-    (`image_refusal_telemetry`). Nothing else reads it."""
+    (`image_refusal_telemetry`). The Mistral provider sets `image_limit` from it."""
 
     @model_validator(mode="after")
     def validate_status_code(self) -> Self:

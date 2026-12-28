@@ -753,7 +753,7 @@ class RawCredentialsClient:
         pod_id: PodId,
         credential_id: CredentialId,
         *,
-        request: RotateCredentialRequest,
+        request: typing.Optional[RotateCredentialRequest] = None,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> HttpResponse[Credential]:
         """
@@ -763,7 +763,7 @@ class RawCredentialsClient:
 
         credential_id : CredentialId
 
-        request : RotateCredentialRequest
+        request : typing.Optional[RotateCredentialRequest]
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -1927,7 +1927,7 @@ class AsyncRawCredentialsClient:
         pod_id: PodId,
         credential_id: CredentialId,
         *,
-        request: RotateCredentialRequest,
+        request: typing.Optional[RotateCredentialRequest] = None,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> AsyncHttpResponse[Credential]:
         """
@@ -1937,7 +1937,7 @@ class AsyncRawCredentialsClient:
 
         credential_id : CredentialId
 
-        request : RotateCredentialRequest
+        request : typing.Optional[RotateCredentialRequest]
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.

@@ -8,6 +8,7 @@ from uuid import UUID
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.ai_move_mail_follows_switch import AiMoveMailFollowsSwitch
 from ..models.ai_move_needs import AiMoveNeeds
 from ..models.ai_move_stage import AiMoveStage
 from ..types import UNSET, Unset
@@ -68,6 +69,10 @@ class AiMove:
         existing_site (AiMoveExistingSiteType0 | None | Unset): When `needs` is `replace_existing`: the site in this
             organisation that already holds the domain.
         preview_url (str | Unset): The preview address, while waiting to switch over.
+        mail_follows_switch (AiMoveMailFollowsSwitch | Unset): While waiting for the GO: whether the domain's email
+            moves with it, because the domain publishes no MX record. `copied` = new email then arrives in the mailboxes
+            copied here; `not_copied` = it stops arriving at the old server and no mailboxes were copied; empty = the GO
+            does not touch email.
         extra_purchase_id (None | Unset | UUID):
         started_by_staff (bool | Unset):
         updated_at (datetime.datetime | None | Unset):
@@ -109,6 +114,7 @@ class AiMove:
     needs: AiMoveNeeds | Unset = UNSET
     existing_site: AiMoveExistingSiteType0 | None | Unset = UNSET
     preview_url: str | Unset = UNSET
+    mail_follows_switch: AiMoveMailFollowsSwitch | Unset = UNSET
     extra_purchase_id: None | Unset | UUID = UNSET
     started_by_staff: bool | Unset = UNSET
     updated_at: datetime.datetime | None | Unset = UNSET
@@ -231,6 +237,10 @@ class AiMove:
 
         preview_url = self.preview_url
 
+        mail_follows_switch: str | Unset = UNSET
+        if not isinstance(self.mail_follows_switch, Unset):
+            mail_follows_switch = self.mail_follows_switch.value
+
         extra_purchase_id: None | str | Unset
         if isinstance(self.extra_purchase_id, Unset):
             extra_purchase_id = UNSET
@@ -324,6 +334,8 @@ class AiMove:
             field_dict["existing_site"] = existing_site
         if preview_url is not UNSET:
             field_dict["preview_url"] = preview_url
+        if mail_follows_switch is not UNSET:
+            field_dict["mail_follows_switch"] = mail_follows_switch
         if extra_purchase_id is not UNSET:
             field_dict["extra_purchase_id"] = extra_purchase_id
         if started_by_staff is not UNSET:
@@ -538,6 +550,13 @@ class AiMove:
 
         preview_url = d.pop("preview_url", UNSET)
 
+        _mail_follows_switch = d.pop("mail_follows_switch", UNSET)
+        mail_follows_switch: AiMoveMailFollowsSwitch | Unset
+        if isinstance(_mail_follows_switch, Unset):
+            mail_follows_switch = UNSET
+        else:
+            mail_follows_switch = AiMoveMailFollowsSwitch(_mail_follows_switch)
+
         def _parse_extra_purchase_id(data: object) -> None | Unset | UUID:
             if data is None:
                 return data
@@ -647,6 +666,7 @@ class AiMove:
             needs=needs,
             existing_site=existing_site,
             preview_url=preview_url,
+            mail_follows_switch=mail_follows_switch,
             extra_purchase_id=extra_purchase_id,
             started_by_staff=started_by_staff,
             updated_at=updated_at,

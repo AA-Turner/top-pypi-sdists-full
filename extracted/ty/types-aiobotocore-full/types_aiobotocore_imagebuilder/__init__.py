@@ -11,6 +11,7 @@ Usage::
     from aiobotocore.session import get_session
     from types_aiobotocore_imagebuilder import (
         Client,
+        ImageAvailableWaiter,
         ImagebuilderClient,
         ListComponentBuildVersionsPaginator,
         ListComponentsPaginator,
@@ -40,6 +41,8 @@ Usage::
         client: ImagebuilderClient
         ...
 
+
+    image_available_waiter: ImageAvailableWaiter = client.get_waiter("image_available")
 
     list_component_build_versions_paginator: ListComponentBuildVersionsPaginator = client.get_paginator("list_component_build_versions")
     list_components_paginator: ListComponentsPaginator = client.get_paginator("list_components")
@@ -89,12 +92,14 @@ from .paginator import (
     ListWorkflowsPaginator,
     ListWorkflowStepExecutionsPaginator,
 )
+from .waiter import ImageAvailableWaiter
 
 Client = ImagebuilderClient
 
 
 __all__ = (
     "Client",
+    "ImageAvailableWaiter",
     "ImagebuilderClient",
     "ListComponentBuildVersionsPaginator",
     "ListComponentsPaginator",

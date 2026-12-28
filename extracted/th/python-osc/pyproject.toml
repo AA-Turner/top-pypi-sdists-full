@@ -4,9 +4,9 @@ build-backend = "uv_build"
 
 [project]
 name = "python-osc"
-version = "2.0.1"
+version = "2.3.0"
 description = "Open Sound Control server and client implementations in pure Python"
-readme = "README.rst"
+readme = "README.md"
 requires-python = ">=3.11"
 keywords = [
     "osc",
@@ -38,6 +38,8 @@ email = "tmusoft@gmail.com"
 
 [project.urls]
 Repository = "https://github.com/attwad/python-osc"
+Documentation = "https://python-osc.readthedocs.io/"
+Changelog = "https://github.com/attwad/python-osc/releases"
 
 [dependency-groups]
 dev = [
@@ -46,11 +48,15 @@ dev = [
     "ruff",
     "pytest-cov",
     "pre-commit",
+    "hypothesis",
 ]
 
 [tool.uv.build-backend]
 module-name = "pythonosc"
 module-root = "."
+
+[tool.pytest.ini_options]
+filterwarnings = ["error"]
 
 [tool.ruff]
 target-version = "py311"
@@ -64,9 +70,12 @@ select = [
     "B",
     "I",
     "UP",
+    "RUF",
+    "SIM",
 ]
 
 [tool.mypy]
+disallow_any_generics = true
 disallow_subclassing_any = true
 disallow_incomplete_defs = true
 check_untyped_defs = true
@@ -75,6 +84,20 @@ no_implicit_optional = true
 warn_redundant_casts = true
 warn_unused_ignores = true
 show_error_codes = true
+warn_return_any = true
+warn_unreachable = true
+strict_equality = true
 scripts_are_modules = true
 warn_unused_configs = true
 enable_error_code = "ignore-without-code"
+
+[[tool.mypy.overrides]]
+module = [
+    "pythonosc",
+    "pythonosc.*",
+]
+disallow_untyped_defs = true
+
+[[tool.mypy.overrides]]
+module = ["pythonosc.test.*"]
+disallow_untyped_defs = false

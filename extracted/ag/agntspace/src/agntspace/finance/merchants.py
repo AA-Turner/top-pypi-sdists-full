@@ -135,6 +135,11 @@ class MerchantResolver:
         # maintained on upsert_merchant / add_alias.
         self._alias_index: dict[str, str] = {}
 
+    def bind_privacy(self, privacy):
+        from agntspace.finance.privacy import ScopedConnection
+        if self._db is not None:
+            self._db = ScopedConnection(privacy.writer, privacy)
+
     async def initialize(self) -> None:
         """Build the alias index from the existing merchants table.
 
@@ -358,6 +363,10 @@ class MerchantResolver:
             return ""
 
         target_slug, existing = await self._target_slug(slug, canonical_name)
+        privacy = getattr(self._db, "privacy", None)
+        if getattr(privacy, "mixed", False) is True and target_slug in (await privacy.visible()).merchants:
+            # An upsert must never overwrite an invisible existing identity.
+            raise PermissionError("Merchant is unavailable")
 
         merged_aliases: list[str] = []
         seen: set[str] = set()

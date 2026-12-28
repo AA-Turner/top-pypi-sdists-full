@@ -17,13 +17,14 @@ Misc variables:
 
 from __future__ import annotations
 
-from typing import Any, Literal, NoReturn, TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, Literal, NoReturn
 from pathlib import Path
 
 import tables as tb
 
 from . import linkextension
 from .node import Node
+from .path import check_name_validity
 from .utils import lazyattr
 from .attributeset import AttributeSet
 
@@ -72,13 +73,13 @@ class Link(Node):
             def __getattr__(self, name: str) -> NoReturn:
                 raise KeyError(
                     "you cannot get attributes from this "
-                    "`%s` instance" % self.__class__.__name__
+                    f"`{self.__class__.__name__}` instance"
                 )
 
             def __setattr__(self, name: str, value: Any) -> NoReturn:
                 raise KeyError(
                     "you cannot set attributes to this "
-                    "`%s` instance" % self.__class__.__name__
+                    f"`{self.__class__.__name__}` instance"
                 )
 
             def _g_close(self) -> None:
@@ -114,15 +115,15 @@ class Link(Node):
         child nodes.
 
         """
-        newnode = self._f_copy(
+        if newname is not None:
+            check_name_validity(newname)
+            self._g_check_name(newname)
+        return self._f_copy(
             newparent=newparent,
             newname=newname,
             overwrite=overwrite,
             createparents=createparents,
         )
-        # Insert references to a `newnode` via `newname`
-        newnode._v_parent._g_refnode(newnode, newname, True)
-        return newnode
 
     def move(
         self,
@@ -238,11 +239,11 @@ class SoftLink(linkextension.SoftLink, Link):
         --------
         ::
 
-            >>> f = tb.open_file('tables/tests/slink.h5')
+            >>> f = tb.open_file('tests/data/slink.h5')
             >>> f.root.arr2
             /arr2 (SoftLink) -> /arr
             >>> print(f.root.arr2())
-            /arr (Array(2,)) ''
+            /arr (Array(np.int64(2),)) ''
             >>> f.close()
 
         """
@@ -256,8 +257,7 @@ class SoftLink(linkextension.SoftLink, Link):
             if not self.target.startswith("/"):
                 target = self._v_parent._g_join(self.target)
             return self._v_file._get_node(target)
-        else:
-            return None
+        return None
 
     def __getattribute__(self, attrname: str) -> Any:
 
@@ -269,10 +269,10 @@ class SoftLink(linkextension.SoftLink, Link):
             return object.__getattribute__(self, attrname)
 
         # get attribute of the target node
-        elif not self._v_isopen:
+        if not self._v_isopen:
             raise tb.ClosedNodeError("the node object is closed")
-        elif self.is_dangling():
-            return None
+        if self.is_dangling():
+            raise tb.NoSuchNodeError("softlink target does not exist")
         else:
             target_node = self.dereference()
             try:
@@ -295,7 +295,7 @@ class SoftLink(linkextension.SoftLink, Link):
         elif not self._v_isopen:
             raise tb.ClosedNodeError("the node object is closed")
         elif self.is_dangling():
-            raise ValueError("softlink target does not exist")
+            raise tb.NoSuchNodeError("softlink target does not exist")
         else:
             self.dereference().__setattr__(attrname, value)
 
@@ -307,10 +307,9 @@ class SoftLink(linkextension.SoftLink, Link):
         """
         if not self._v_isopen:
             raise tb.ClosedNodeError("the node object is closed")
-        elif self.is_dangling():
-            raise ValueError("softlink target does not exist")
-        else:
-            return self.dereference().__getitem__(key)
+        if self.is_dangling():
+            raise tb.NoSuchNodeError("softlink target does not exist")
+        return self.dereference().__getitem__(key)
 
     def __setitem__(self, key: str, value: Any) -> None:
         """Setitem magic method.
@@ -320,14 +319,17 @@ class SoftLink(linkextension.SoftLink, Link):
         """
         if not self._v_isopen:
             raise tb.ClosedNodeError("the node object is closed")
-        elif self.is_dangling():
-            raise ValueError("softlink target does not exist")
-        else:
-            self.dereference().__setitem__(key, value)
+        if self.is_dangling():
+            raise tb.NoSuchNodeError("softlink target does not exist")
+        self.dereference().__setitem__(key, value)
 
     def is_dangling(self) -> bool:
         """Return True if the link is dangling."""
-        return not (self.dereference() in self._v_file)
+        target = self.target
+        # Check for relative pathnames
+        if not target.startswith("/"):
+            target = self._v_parent._g_join(target)
+        return target not in self._v_file
 
     def __str__(self) -> str:
         """Return a short string representation of the link.
@@ -336,7 +338,7 @@ class SoftLink(linkextension.SoftLink, Link):
         --------
         ::
 
-            >>> f = tb.open_file('tables/tests/slink.h5')
+            >>> f = tb.open_file('tests/data/slink.h5')
             >>> f.root.arr2
             /arr2 (SoftLink) -> /arr
             >>> f.close()
@@ -401,32 +403,58 @@ class ExternalLink(linkextension.ExternalLink, Link):
         function (except filename, of course) so as to open the referenced
         external file.
 
+        The external filename is stored in the file containing the link, so
+        it is not trusted.  A link whose filename resolves outside the
+        directory of that file raises a :exc:`ValueError`, unless the file
+        was opened with ``allow_external_data=True``.
+
         Examples
         --------
         ::
 
-            >>> f = tb.open_file('tables/tests/elink.h5')
+            >>> f = tb.open_file('tests/data/elink.h5')
             >>> f.root.pep.pep2
             /pep/pep2 (ExternalLink) -> elink2.h5:/pep
             >>> pep2 = f.root.pep.pep2(mode='r')  # open in 'r'ead mode
             >>> print(pep2)
             /pep (Group) ''
             >>> pep2._v_file.filename       # belongs to referenced file
-            'tables/tests/elink2.h5'
+            'tests/data/elink2.h5'
             >>> f.close()
 
         """
         filename, target = self._get_filename_node()
 
-        if not Path(filename).is_absolute():
-            # Resolve the external link with respect to this
-            # file's directory.  See #306.
-            filename = str(Path(self._v_file.filename).parent / filename)
+        # The external filename is stored in this file, so resolve it with
+        # respect to this file's directory (see #306) and do not let a
+        # crafted file read HDF5 files outside that directory.
+        base = Path(self._v_file.filename).parent
+        if Path(filename).is_absolute():
+            path = Path(filename)
+        else:
+            path = base / filename
+        resolved = path.resolve()
+        if (
+            not self._v_file.params.get("ALLOW_EXTERNAL_DATA", False)
+            and base.resolve() not in resolved.parents
+        ):
+            raise ValueError(
+                f"external link target {str(resolved)!r} is outside the "
+                f"directory {str(base)!r} of the file containing the link; "
+                "open that file with allow_external_data=True to allow it"
+            )
+        filename = str(path)
+
+        # The link target comes from this file, so do not open it with
+        # unpickling enabled when this file has it disabled.
+        if not self._v_file.params["ALLOW_PICKLE"] and not any(
+            k.upper() == "ALLOW_PICKLE" for k in kwargs
+        ):
+            kwargs["allow_pickle"] = False
 
         if self.extfile is None or not self.extfile.isopen:
             self.extfile = tb.open_file(filename, **kwargs)
         else:
-            # XXX: implement better consistency checks
             assert self.extfile.filename == filename
             assert self.extfile.mode == kwargs.get("mode", "r")
 
@@ -452,13 +480,12 @@ class ExternalLink(linkextension.ExternalLink, Link):
         --------
         ::
 
-            >>> f = tb.open_file('tables/tests/elink.h5')
+            >>> f = tb.open_file('tests/data/elink.h5')
             >>> f.root.pep.pep2
             /pep/pep2 (ExternalLink) -> elink2.h5:/pep
             >>> f.close()
 
         """
         return (
-            f"{self._v_pathname} ({self.__class__.__name__}) -> "
-            f"{self.target}"
+            f"{self._v_pathname} ({self.__class__.__name__}) -> {self.target}"
         )

@@ -7,7 +7,7 @@
 
 use crate::cache::print_json;
 use crate::core::{SoldrError, SoldrPaths};
-use crate::{GcCargoArgs, GcSweepArgs, JSON_SCHEMA_VERSION, SOLDR_GC_CARGO_TOOLCHAIN_ENV_VAR};
+use crate::{GcCargoArgs, GcSweepArgs, JSON_SCHEMA_VERSION};
 use serde::Serialize;
 
 use super::purge::{resolve_gc_dev_roots, run_gc_purge_candidates};
@@ -172,7 +172,7 @@ pub(crate) fn run_gc_cargo_command(args: GcCargoArgs) -> Result<(), SoldrError> 
         ));
     }
     if outcome.exit_code != 0 {
-        drop(soldr_platform::durability::FlushGuard::default());
+        soldr_platform::durability::flush_before_process_exit();
         std::process::exit(outcome.exit_code);
     }
     Ok(())
@@ -182,7 +182,6 @@ pub(crate) fn run_gc_cargo_command(args: GcCargoArgs) -> Result<(), SoldrError> 
 /// `gc sweep`. When `skip_when_missing` is true (sweep), a missing
 /// nightly toolchain returns a `skipped = true` outcome with
 /// `exit_code = 0` so the orchestrator can continue.
-#[expect(clippy::too_many_lines, reason = "baseline, zackees/ci.yml#229")]
 pub(super) fn invoke_cargo_native_gc(
     args: &GcCargoArgs,
     skip_when_missing: bool,
@@ -190,61 +189,8 @@ pub(super) fn invoke_cargo_native_gc(
 ) -> Result<GcCargoOutput, SoldrError> {
     let toolchain = resolve_gc_cargo_toolchain(args.toolchain.as_deref());
 
-    let mut forwarded: Vec<String> = Vec::new();
-    push_optional_flag(&mut forwarded, "--max-src-age", args.max_src_age.as_deref());
-    push_optional_flag(
-        &mut forwarded,
-        "--max-crate-age",
-        args.max_crate_age.as_deref(),
-    );
-    push_optional_flag(
-        &mut forwarded,
-        "--max-index-age",
-        args.max_index_age.as_deref(),
-    );
-    push_optional_flag(
-        &mut forwarded,
-        "--max-git-co-age",
-        args.max_git_co_age.as_deref(),
-    );
-    push_optional_flag(
-        &mut forwarded,
-        "--max-git-db-age",
-        args.max_git_db_age.as_deref(),
-    );
-    push_optional_flag(
-        &mut forwarded,
-        "--max-download-age",
-        args.max_download_age.as_deref(),
-    );
-    push_optional_flag(
-        &mut forwarded,
-        "--max-src-size",
-        args.max_src_size.as_deref(),
-    );
-    push_optional_flag(
-        &mut forwarded,
-        "--max-crate-size",
-        args.max_crate_size.as_deref(),
-    );
-    push_optional_flag(
-        &mut forwarded,
-        "--max-git-size",
-        args.max_git_size.as_deref(),
-    );
-    push_optional_flag(
-        &mut forwarded,
-        "--max-download-size",
-        args.max_download_size.as_deref(),
-    );
-    if args.dry_run {
-        forwarded.push("--dry-run".to_string());
-    }
-
-    // Final `cargo` argv: -Zgc clean gc [forwarded...]
-    let mut cargo_argv: Vec<String> =
-        vec!["-Zgc".to_string(), "clean".to_string(), "gc".to_string()];
-    cargo_argv.extend(forwarded.iter().cloned());
+    let gc_request = build_cargo_gc_request(args);
+    let cargo_argv = gc_request.rendered_args();
 
     // soldr#4209: single-flight per canonical CARGO_HOME plus non-blocking
     // probe of Cargo's package-cache locks before spawning `cargo -Zgc`.
@@ -303,10 +249,18 @@ pub(super) fn invoke_cargo_native_gc(
         )));
     }
 
-    let mut command = std::process::Command::new("rustup");
-    command.arg("run").arg(&toolchain).arg("cargo");
-    command.args(&cargo_argv);
-    crate::core::suppress_windows_console_window(&mut command);
+    let selector =
+        crate::core::tools::rustup::ToolchainSelector::parse(&toolchain).map_err(|e| {
+            SoldrError::InvalidConfiguration {
+                message: format!("invalid rustup toolchain `{toolchain}`: {e}"),
+            }
+        })?;
+    let mut command = crate::core::tools::rustup::Rustup::ambient().render_request(
+        crate::core::tools::rustup::Request::RunCargoGc {
+            toolchain: selector,
+            request: &gc_request,
+        },
+    );
 
     eprintln!(
         "soldr gc cargo: rustup run {toolchain} cargo {}",
@@ -339,9 +293,19 @@ pub(super) fn invoke_cargo_native_gc(
     })
 }
 
-fn push_optional_flag(out: &mut Vec<String>, flag: &str, value: Option<&str>) {
-    if let Some(v) = value {
-        out.push(format!("{flag}={v}"));
+fn build_cargo_gc_request(args: &GcCargoArgs) -> crate::core::tools::cargo::CargoGcCleanRequest {
+    crate::core::tools::cargo::CargoGcCleanRequest {
+        max_src_age: args.max_src_age.clone(),
+        max_crate_age: args.max_crate_age.clone(),
+        max_index_age: args.max_index_age.clone(),
+        max_git_co_age: args.max_git_co_age.clone(),
+        max_git_db_age: args.max_git_db_age.clone(),
+        max_download_age: args.max_download_age.clone(),
+        max_src_size: args.max_src_size.clone(),
+        max_crate_size: args.max_crate_size.clone(),
+        max_git_size: args.max_git_size.clone(),
+        max_download_size: args.max_download_size.clone(),
+        dry_run: args.dry_run,
     }
 }
 
@@ -363,21 +327,18 @@ fn resolve_gc_cargo_toolchain(flag: Option<&str>) -> String {
 /// `rustup run <missing> cargo --version` will install on demand,
 /// which we don't want for a probe.
 fn rustup_run_available_for(toolchain: &str) -> bool {
-    let mut command = std::process::Command::new("rustup");
-    command.args(["toolchain", "list"]);
-    crate::core::suppress_windows_console_window(&mut command);
-    let output = match crate::platform::wait::output_for(&mut command, crate::platform::wait::PROBE)
-    {
-        Ok(o) => o,
-        Err(_) => return false,
+    let mut command = crate::core::tools::rustup::Rustup::ambient()
+        .render_request(crate::core::tools::rustup::Request::ToolchainList);
+    let Ok(output) = crate::platform::wait::output_for(&mut command, crate::platform::wait::PROBE)
+    else {
+        return false;
     };
     if !output.status.success() {
         return false;
     }
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    stdout
-        .lines()
-        .any(|line| line.trim().starts_with(toolchain))
+    crate::core::tools::rustup::parse_toolchain_list(&String::from_utf8_lossy(&output.stdout))
+        .iter()
+        .any(|tc| tc.matches_channel(toolchain))
 }
 
 /// `soldr gc locations` — read-only enumeration of every cache dir
@@ -482,11 +443,12 @@ fn enumerate_cache_locations(paths: &SoldrPaths) -> Vec<GcLocationOutput> {
 }
 
 fn push_soldr_cache_locations(paths: &SoldrPaths, entries: &mut Vec<GcLocationOutput>) {
+    use crate::core::SoldrStorageKind;
     let fixed: [(&'static str, std::path::PathBuf, &'static str); 12] = [
         ("soldr_cache", paths.cache.clone(), "regenerable"),
         (
             "zccache_embedded_store",
-            paths.cache.join("zccache").join("daemon-state"),
+            paths.storage_dir(SoldrStorageKind::ZccacheDaemonState),
             "regenerable",
         ),
         (
@@ -494,23 +456,35 @@ fn push_soldr_cache_locations(paths: &SoldrPaths, entries: &mut Vec<GcLocationOu
             paths.root.join("state.sqlite3"),
             "user_action",
         ),
-        ("soldr_rustup", paths.managed_rustup_home(), "regenerable"),
-        ("soldr_bin", paths.bin.clone(), "regenerable"),
+        (
+            "soldr_rustup",
+            paths.storage_dir(SoldrStorageKind::RustupHome),
+            "regenerable",
+        ),
+        (
+            "soldr_bin",
+            paths.storage_dir(SoldrStorageKind::Bin),
+            "regenerable",
+        ),
         (
             "soldr_sdk",
-            paths.shared_tools_root.join("sdk"),
+            paths.storage_dir(SoldrStorageKind::SharedToolsSdk),
             "regenerable",
         ),
         (
             "soldr_toolchain_store",
-            paths.toolchain_store.clone(),
+            paths.storage_dir(SoldrStorageKind::Toolchains),
             "regenerable",
         ),
-        ("soldr_dylint", paths.root.join("dylint"), "regenerable"),
+        (
+            "soldr_dylint",
+            paths.storage_dir(SoldrStorageKind::Dylint),
+            "regenerable",
+        ),
         ("soldr_proxy", paths.root.join("proxy"), "regenerable"),
         (
             "soldr_cargo_target",
-            paths.root.join("cargo-target"),
+            paths.storage_dir(SoldrStorageKind::CargoTarget),
             "regenerable",
         ),
         ("soldr_cargo", paths.managed_cargo_home(), "regenerable"),
@@ -749,6 +723,53 @@ mod tests {
         assert_eq!(args.max_src_age.as_deref(), Some("604800 seconds"));
         assert_eq!(args.max_crate_age.as_deref(), Some("1209600 seconds"));
         assert_eq!(args.max_git_co_age.as_deref(), Some("604800 seconds"));
+
+        let rendered = build_cargo_gc_request(&args).rendered_args();
+        assert_eq!(
+            rendered,
+            vec![
+                "-Zgc",
+                "clean",
+                "gc",
+                "--max-src-age=604800 seconds",
+                "--max-crate-age=1209600 seconds",
+                "--max-git-co-age=604800 seconds",
+                "--dry-run",
+            ]
+        );
+    }
+
+    #[test]
+    fn invoke_cargo_native_gc_preserves_max_src_and_crate_age_in_rendered_args() {
+        let mut args = aggressive_cargo_args(false, true, 0);
+        args.toolchain = Some("soldr-nonexistent-gc-test-toolchain".to_string());
+        let outcome =
+            invoke_cargo_native_gc(&args, true, std::time::Duration::from_secs(5)).unwrap();
+        assert!(outcome.skipped);
+        assert!(
+            outcome
+                .args
+                .iter()
+                .any(|arg| arg == "--max-src-age=604800 seconds"),
+            "missing --max-src-age in {:?}",
+            outcome.args
+        );
+        assert!(
+            outcome
+                .args
+                .iter()
+                .any(|arg| arg == "--max-crate-age=1209600 seconds"),
+            "missing --max-crate-age in {:?}",
+            outcome.args
+        );
+        assert!(
+            outcome
+                .args
+                .iter()
+                .any(|arg| arg == "--max-git-co-age=604800 seconds"),
+            "missing --max-git-co-age in {:?}",
+            outcome.args
+        );
     }
 
     /// soldr#4209: a running `cargo build` holds a shared lock on

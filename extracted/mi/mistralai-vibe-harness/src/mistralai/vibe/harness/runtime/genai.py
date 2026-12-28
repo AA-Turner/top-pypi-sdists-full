@@ -34,7 +34,8 @@ type ToolApprovalOutcome = Literal[
 """How the Runtime resolved the permission policy's approval of one tool call that ran.
 
 A denied or timed-out approval has no value here: Core completes it without a tool call
-Action, so no `tool.finished` follows it. A pre-tool-call hook's own approval, as the
+Action, so no `tool.finished` follows it, only a `tool.not_run` when its Turn is traced. A
+pre-tool-call hook's own approval, as the
 Session Protocol shows a client hook, is not counted: a call only such a hook asked about
 reads "not_required".
 """
@@ -297,6 +298,15 @@ def derive_span_id(*parts: str) -> str:
     return f"{int.from_bytes(digest, 'big') or 1:016x}"
 
 
+def tool_call_identity(
+    call: core_protocol.RuntimeBuiltinToolCall | core_protocol.ProvidedToolCall,
+) -> tuple[str, ToolCategory]:
+    """The name and category a tool call's operation reports."""
+    if isinstance(call, core_protocol.RuntimeBuiltinToolCall):
+        return call.name, "runtime_builtin"
+    return f"{call.group_name}.{call.tool_name}", "provided"
+
+
 class AgentOperationStarted(RuntimeModel):
     type: Literal["agent.started"] = "agent.started"
     session_id: str
@@ -448,7 +458,8 @@ class ToolOperationFinished(RuntimeModel):
     A Host-run call finishes when its result is committed, or is cancelled when
     Core abandons its Action. A call Core runs itself (`executed_by_core`, such as
     `run_typescript`) is reported only when its Turn is traced; no Action carries
-    it, so its call id stands in for the Action id.
+    it, so its call id stands in for the Action id. A call Core settles without
+    running it is a `ToolOperationNotRun` instead.
     """
 
     type: Literal["tool.finished"] = "tool.finished"
@@ -487,6 +498,33 @@ class ToolOperationFinished(RuntimeModel):
         if self.duration_seconds is None and not isinstance(self.outcome, ToolOperationCancelled):
             raise ValueError("only a cancelled tool call may have no duration")
         return self
+
+
+class ToolOperationNotRun(RuntimeModel):
+    """A traced Turn's tool call that Core settled without running it, emitted once.
+
+    Core commits such a call's result itself: a pre-tool Hook skipped it or failed, an
+    approval refused it, or a program's call never started. Or the Turn stops while the
+    call's pre-tool Hook or approval is pending, and the call is cancelled. No host ran it, so
+    it is no `tool.finished`, which counts the calls that ran: it is reported only for its
+    span, when its Turn is traced. `duration_seconds` runs from the start of the call's
+    pre-tool Hook, when that Hook settled it or was pending when the Turn stopped, so the
+    Hook's span sits inside the call's; otherwise the call takes no time.
+
+    `action_id` is the Action id Core gave the call's committed result or pre-tool Hook: the
+    id its tool call Action would have had, though no Action ran it. An approval names no
+    such id, so a call stopped at its approval has its call id there instead.
+    """
+
+    type: Literal["tool.not_run"] = "tool.not_run"
+    action_id: str
+    turn_id: str
+    call_id: str
+    tool_name: str
+    category: ToolCategory
+    outcome: ToolOperationOutcome
+    operation: GenAIToolOperation
+    duration_seconds: float = Field(ge=0, default=0)
 
 
 class ToolRunCancelled(RuntimeModel):
@@ -555,6 +593,7 @@ __all__ = [
     "ToolOperationFailed",
     "ToolOperationFinished",
     "ToolOperationOutcome",
+    "ToolOperationNotRun",
     "ToolOperationStarted",
     "ToolApprovalOutcome",
     "ToolCategory",

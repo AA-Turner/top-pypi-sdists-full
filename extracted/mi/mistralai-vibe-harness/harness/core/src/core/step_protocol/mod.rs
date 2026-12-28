@@ -15,7 +15,8 @@ pub(crate) use determinism::DeterminismContext;
 pub(crate) use observation::AcceptedToolResult;
 pub(crate) use observation::{
     ActionAbandonedCause, CandidateDiscardCause, Observation, Outcome, ToolDiscoveryKind,
-    ToolDiscoverySummary, Transition, TurnStopReason, WarningCode,
+    ToolDiscoverySummary, Transition, TurnInputDiscardCause, TurnInputOutcome, TurnStopReason,
+    WarningCode,
 };
 
 use crate::core::capabilities::HarnessCapabilitySet;
@@ -214,6 +215,8 @@ pub(crate) enum HarnessCommand {
         turn_id: String,
         message: crate::core::helpers::AgentMessageContext,
         mode: UserMessageMode,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        message_id: Option<String>,
     },
     UserMessage {
         turn_id: String,

@@ -11,6 +11,7 @@ __all__ = [
     "GcodeDialectSpec",
     "GcodeSpec",
     "GlueScript",
+    "HpglSpec",
     "LayerConfig",
     "PythonEncoder",
     "RuidaSpec",
@@ -103,8 +104,8 @@ class Encoder:
     Construct as ``Encoder(spec)`` where `spec` is an encoder spec:
     one of the classes under `raygeo.ops.convert` (e.g.
     :class:`~raygeo.ops.convert.VertexSpec`), a machine-code spec
-    (`GcodeSpec`, `EpilogSpec`, `RuidaSpec`). Callers that drive the
-    `Encoder` trait hold an
+    (`GcodeSpec`, `EpilogSpec`, `HpglSpec`, `RuidaSpec`). Callers that
+    drive the `Encoder` trait hold an
     `Encoder` instance.
     """
     @property
@@ -287,6 +288,19 @@ class GlueScript:
         r"""
         Compile the job, or replay a transcript and compile it.
         """
+
+@typing.final
+class HpglSpec:
+    r"""
+    Parameters for the HPGL plotter/cutter encoder.
+    
+    `context_json` is a JSON-serialised HPGL job context: plotter units
+    per millimetre, origin offsets, speed calibration, head/tool mapping
+    and optional pen/force profiles.
+    """
+    @property
+    def context_json(self) -> builtins.str: ...
+    def __new__(cls, context_json: builtins.str) -> HpglSpec: ...
 
 @typing.final
 class LayerConfig:

@@ -43,14 +43,22 @@ from .type_defs import (
     GetAccessKeyInfoRequestTypeDef,
     GetAccessKeyInfoResponseTypeDef,
     GetCallerIdentityResponseTypeDef,
+    GetCertificateRequestTypeDef,
+    GetCertificateResponseTypeDef,
     GetDelegatedAccessTokenRequestTypeDef,
     GetDelegatedAccessTokenResponseTypeDef,
     GetFederationTokenRequestTypeDef,
     GetFederationTokenResponseTypeDef,
+    GetScopedCredentialsRequestTypeDef,
+    GetScopedCredentialsResponseTypeDef,
     GetSessionTokenRequestTypeDef,
     GetSessionTokenResponseTypeDef,
+    GetTrustBundlesRequestTypeDef,
+    GetTrustBundlesResponseTypeDef,
     GetWebIdentityTokenRequestTypeDef,
     GetWebIdentityTokenResponseTypeDef,
+    IssueWorkloadIdentityContextRequestTypeDef,
+    IssueWorkloadIdentityContextResponseTypeDef,
 )
 
 if sys.version_info >= (3, 12):
@@ -68,14 +76,23 @@ class Exceptions(BaseClientExceptions):
     ExpiredTradeInTokenException: type[BotocoreClientError]
     IDPCommunicationErrorException: type[BotocoreClientError]
     IDPRejectedClaimException: type[BotocoreClientError]
+    InsufficientSessionLifetimeException: type[BotocoreClientError]
+    InvalidAttestationDocumentException: type[BotocoreClientError]
     InvalidAuthorizationMessageException: type[BotocoreClientError]
+    InvalidContextAssertionException: type[BotocoreClientError]
     InvalidIdentityTokenException: type[BotocoreClientError]
+    InvalidSubjectCredentialsException: type[BotocoreClientError]
+    InvalidWorkloadIdentityConfigurationException: type[BotocoreClientError]
     JWTPayloadSizeExceededException: type[BotocoreClientError]
+    MalformedCertificateSigningRequestException: type[BotocoreClientError]
     MalformedPolicyDocumentException: type[BotocoreClientError]
     OutboundWebIdentityFederationDisabledException: type[BotocoreClientError]
     PackedPolicyTooLargeException: type[BotocoreClientError]
     RegionDisabledException: type[BotocoreClientError]
+    RegionalSignerUnavailableException: type[BotocoreClientError]
+    ResourceNotFoundException: type[BotocoreClientError]
     SessionDurationEscalationException: type[BotocoreClientError]
+    SignerNotConfiguredException: type[BotocoreClientError]
 
 
 class STSClient(AioBaseClient):
@@ -187,6 +204,17 @@ class STSClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sts/client/#get_caller_identity)
         """
 
+    async def get_certificate(
+        self, **kwargs: Unpack[GetCertificateRequestTypeDef]
+    ) -> GetCertificateResponseTypeDef:
+        """
+        Returns an X.509 SPIFFE Verifiable Identity Document (X509-SVID) for the
+        workload identity of the calling session.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sts/client/get_certificate.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sts/client/#get_certificate)
+        """
+
     async def get_delegated_access_token(
         self, **kwargs: Unpack[GetDelegatedAccessTokenRequestTypeDef]
     ) -> GetDelegatedAccessTokenResponseTypeDef:
@@ -209,6 +237,17 @@ class STSClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sts/client/#get_federation_token)
         """
 
+    async def get_scoped_credentials(
+        self, **kwargs: Unpack[GetScopedCredentialsRequestTypeDef]
+    ) -> GetScopedCredentialsResponseTypeDef:
+        """
+        Returns a set of temporary security credentials that are scoped down from the
+        caller's existing temporary security credentials.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sts/client/get_scoped_credentials.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sts/client/#get_scoped_credentials)
+        """
+
     async def get_session_token(
         self, **kwargs: Unpack[GetSessionTokenRequestTypeDef]
     ) -> GetSessionTokenResponseTypeDef:
@@ -220,15 +259,38 @@ class STSClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sts/client/#get_session_token)
         """
 
+    async def get_trust_bundles(
+        self, **kwargs: Unpack[GetTrustBundlesRequestTypeDef]
+    ) -> GetTrustBundlesResponseTypeDef:
+        """
+        Returns the trust bundles for a workload identity provider.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sts/client/get_trust_bundles.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sts/client/#get_trust_bundles)
+        """
+
     async def get_web_identity_token(
         self, **kwargs: Unpack[GetWebIdentityTokenRequestTypeDef]
     ) -> GetWebIdentityTokenResponseTypeDef:
         """
         Returns a signed JSON Web Token (JWT) that represents the calling Amazon Web
-        Services identity.
+        Services identity or, if you set <code>SubjectMode</code> to
+        <code>OriginIdentity</code>, the human user or workload on whose behalf the
+        calling session acts.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sts/client/get_web_identity_token.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sts/client/#get_web_identity_token)
+        """
+
+    async def issue_workload_identity_context(
+        self, **kwargs: Unpack[IssueWorkloadIdentityContextRequestTypeDef]
+    ) -> IssueWorkloadIdentityContextResponseTypeDef:
+        """
+        Issues a workload identity context for a workload that an Amazon Web Services
+        service runs for you.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sts/client/issue_workload_identity_context.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sts/client/#issue_workload_identity_context)
         """
 
     async def __aenter__(self) -> Self:

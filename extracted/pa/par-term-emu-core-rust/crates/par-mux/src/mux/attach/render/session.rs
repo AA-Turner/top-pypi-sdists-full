@@ -12,6 +12,7 @@ use crate::mux::attach::targets::{
     active_window_row, cascade_landing, initial_attach_session, window_named, wire_target,
 };
 use crate::mux::attach::{layout, status};
+use crate::mux::theme::Palette;
 use par_term_emu_core::cursor::CursorStyle;
 use par_term_emu_core::tmux_control::TmuxNotification;
 use ratatui::buffer::Cell as RtCell;
@@ -131,6 +132,15 @@ pub(super) fn marked_pane_of(
         .and_then(|l| l.split_whitespace().next())
         .map(str::to_string)
         .ok_or_else(|| format!("no panes under {window}"))
+}
+
+/// Where a render client's background can come from.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) struct Backgrounds {
+    /// Config `background-color`.
+    pub(super) setting: Option<(u8, u8, u8)>,
+    /// The host's last OSC 11 reply, kept while something overrides it.
+    pub(super) host: Option<(u8, u8, u8)>,
 }
 
 impl WindowSession {
@@ -382,10 +392,17 @@ impl WindowSession {
             crate::mux::config::parse_hex_color(&eff.scrollbar_thumb_color)
                 .map(|(r, g, b)| RtColor::Rgb(r, g, b)),
         );
+        self.background.setting = crate::mux::config::parse_hex_color(&chords.background_color);
+        self.theme.configured = self
+            .background
+            .setting
+            .map(crate::mux::theme::appearance_of);
+        self.theme.custom = chords.themes.clone();
         self.theme.theme = chords.theme.clone();
         self.theme.dark = chords.theme_dark.clone();
         self.theme.light = chords.theme_light.clone();
         self.apply_theme();
+        self.apply_colors();
         // The tab strip's width bounds: a change re-lays-out per frame,
         // but only a fresh paint flushes it — invalidate alone waits for
         // the next periodic status repaint before the change shows.
@@ -405,7 +422,7 @@ impl WindowSession {
     /// renderer, the tab strip, the status row. A change dirties the
     /// frame and repaints both chrome rows whole.
     pub(super) fn apply_theme(&mut self) {
-        let palette = crate::mux::theme::palette(self.theme.effective());
+        let palette = self.theme_preview().or_else(|| self.theme.palette());
         if self.renderer.palette() == palette && self.chrome.tab_strip.palette == palette {
             return;
         }
@@ -417,15 +434,73 @@ impl WindowSession {
         self.chrome.session_strip.invalidate();
         self.chrome.tab_strip.invalidate();
         self.draw_strips();
+        self.apply_colors();
+    }
+
+    /// The background in force: `background-color`, then the theme's, then
+    /// the host's answer. `None` leaves the terminal's own.
+    fn background_in_force(&self, palette: Option<Palette>) -> Option<(u8, u8, u8)> {
+        self.background
+            .setting
+            .or_else(|| palette.map(|p| p.bg))
+            .or(self.background.host)
+    }
+
+    /// The default text colour in force: the theme's while its background,
+    /// or one of the same brightness, is painted; black or white on any
+    /// other `background-color`. `None` leaves the terminal's own.
+    fn text_in_force(&self, palette: Option<Palette>) -> Option<(u8, u8, u8)> {
+        use crate::mux::theme::{appearance_of, Appearance};
+        let Some(bg) = self.background.setting else {
+            return palette.map(|p| p.text);
+        };
+        Some(match palette {
+            Some(p) if appearance_of(p.bg) == appearance_of(bg) => p.text,
+            _ if appearance_of(bg) == Appearance::Light => (0, 0, 0),
+            _ => (255, 255, 255),
+        })
+    }
+
+    /// Paint the colours in force.
+    fn apply_colors(&mut self) {
+        let rt = |(r, g, b)| RtColor::Rgb(r, g, b);
+        let painted = self.renderer.palette();
+        let bg = self.background_in_force(painted);
+        self.set_background(bg.map(rt));
+        let text = self.text_in_force(painted);
+        self.renderer.set_text(text.map(rt));
+    }
+
+    /// Whether the config, not the host, decides a colour: a reload then
+    /// reports it again, since another client's report may have replaced it.
+    pub(super) fn overrides_colors(&self) -> bool {
+        self.background.setting.is_some() || self.theme.palette().is_some()
+    }
+
+    /// Tell the daemon the colours in force, when they differ from what this
+    /// connection was told, or whatever it was told with `again`.
+    pub(super) fn report_colors(
+        &mut self,
+        conn: &mut crate::mux::attach::conn::AttachConn,
+        again: bool,
+    ) {
+        // The saved theme's colours, never an editor's preview.
+        let saved = self.theme.palette();
+        let (fg, bg) = (self.text_in_force(saved), self.background_in_force(saved));
+        if let Some(report) = conn.color_report(fg, bg, again) {
+            let _ = conn.send_forget(&report);
+        }
     }
 
     /// A host background report (the launch probe, or a later OSC 11
-    /// reply): the fill follows it and an `auto` theme re-picks.
-    pub(super) fn observe_host_background(&mut self, (r, g, b): (u8, u8, u8)) {
-        self.set_background(Some(RtColor::Rgb(r, g, b)));
-        if self.theme.observe_background((r, g, b)) {
+    /// reply): remembered whatever overrides it, and an `auto` theme
+    /// re-picks.
+    pub(super) fn observe_host_background(&mut self, bg: (u8, u8, u8)) {
+        self.background.host = Some(bg);
+        if self.theme.observe_background(bg) {
             self.apply_theme();
         }
+        self.apply_colors();
     }
 
     /// A host report the stdin parser consumed. A late background reply
@@ -441,12 +516,11 @@ impl WindowSession {
         match report {
             HostReport::Background((r, g, b)) => {
                 self.observe_host_background((r, g, b));
-                let _ = conn.send_forget(&format!(
-                    "set-client-colors -f ffffff -b {r:02x}{g:02x}{b:02x}"
-                ));
+                self.report_colors(conn, false);
             }
             HostReport::Appearance(appearance) => {
                 self.observe_host_appearance(appearance);
+                self.report_colors(conn, false);
                 // DA1 after it says when the reply is in.
                 self.notify
                     .outbox

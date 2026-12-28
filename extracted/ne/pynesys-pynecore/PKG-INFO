@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: pynesys-pynecore
-Version: 6.18.1
+Version: 6.18.2
 Summary: Pine Script-compatible Python runtime for indicators and strategies, validated against TradingView
 Author-email: PYNESYS LLC <hello@pynesys.com>
 License: Apache-2.0

@@ -12,6 +12,7 @@ use std::process::Command;
 use crate::core::{suppress_windows_console_window, SoldrError, SoldrPaths};
 
 #[derive(Debug, Clone, clap::Args)]
+#[expect(clippy::struct_excessive_bools, reason = "baseline, soldr#5136")]
 pub(crate) struct CcArgs {
     /// Compilation target (friendly alias or Rust triple, optionally `.2.17`)
     #[arg(long, default_value = "host", value_name = "TARGET")]
@@ -49,6 +50,17 @@ pub(crate) struct CcArgs {
     #[arg(long, group = "print_tool")]
     pub(crate) print_runtime_dlls: bool,
 
+    /// Print the IDL compiler (Wine's `widl`, `win-*` targets) that stands in
+    /// for `midl.exe` on a Linux host instead of invoking the compiler
+    #[arg(long, group = "print_tool")]
+    pub(crate) print_widl: bool,
+
+    /// Print the directory with `mkfs.hfsplus`, `hfsplus` and `dmg` (`mac-*`
+    /// targets), which make a disk image on a Linux host, instead of invoking
+    /// the compiler
+    #[arg(long, group = "print_tool")]
+    pub(crate) print_dmg_tools: bool,
+
     /// Use the managed LLVM clang (and `ld.lld`) instead of the catalogue GCC
     /// (soldr#4127). On the host Linux target the driver links against the
     /// host libraries: no conda sysroot or `-L` flags are injected.
@@ -57,8 +69,8 @@ pub(crate) struct CcArgs {
     pub(crate) clang: bool,
 
     /// Select the MSVC-compatible frontend (MSVC targets only).
-    #[arg(long, value_parser = ["gcc", "cl"])]
-    pub(crate) driver_mode: Option<String>,
+    #[arg(long)]
+    pub(crate) driver_mode: Option<crate::core::DriverMode>,
 
     /// Arguments forwarded verbatim to the selected compiler
     #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
@@ -97,13 +109,20 @@ pub(crate) async fn run(args: CcArgs, language: Language) -> Result<i32, SoldrEr
     }
 
     let paths = SoldrPaths::new()?;
+    if args.print_widl || args.print_dmg_tools {
+        println!(
+            "{}",
+            cross_tool_path(&paths, &args, language).await?.display()
+        );
+        return Ok(0);
+    }
     let (rust_triple, mut tools) = if args.clang {
         prepare_clang_for_target(&paths, &args.target, language).await?
     } else {
         prepare_for_target(&paths, &args.target, language).await?
     };
     let resolved_triple = rust_triple.as_str();
-    if args.driver_mode.as_deref() == Some("cl") {
+    if args.driver_mode == Some(crate::core::DriverMode::Cl) {
         apply_cl_driver_mode(&mut tools, resolved_triple)?;
     }
 
@@ -179,6 +198,40 @@ fn requests_print(args: &CcArgs) -> bool {
         || args.print_sysroot
         || args.print_rc
         || args.print_runtime_dlls
+        || args.print_widl
+        || args.print_dmg_tools
+}
+
+/// `--print-widl` / `--print-dmg-tools` (soldr#5299). These programs need no
+/// compiler, so nothing else is prepared for the target.
+async fn cross_tool_path(
+    paths: &SoldrPaths,
+    args: &CcArgs,
+    language: Language,
+) -> Result<PathBuf, SoldrError> {
+    use crate::core::TargetTriple;
+    use crate::fetch::cross_tools;
+
+    let target = normalize_driver_target(&args.target);
+    let resolved = crate::target_alias::resolve_soldr_target(&target)
+        .map_err(|error| error.into_soldr_error(language.target_surface()))?;
+    let known = resolved.rust_triple.as_known().copied();
+    if args.print_widl && known.is_some_and(TargetTriple::is_windows) {
+        cross_tools::ensure_widl(paths).await
+    } else if args.print_dmg_tools && known.is_some_and(TargetTriple::is_darwin) {
+        cross_tools::ensure_dmg_tools(paths).await
+    } else {
+        let (flag, system) = if args.print_widl {
+            ("--print-widl", "Windows")
+        } else {
+            ("--print-dmg-tools", "Apple macOS")
+        };
+        Err(SoldrError::UnsupportedPlatform(format!(
+            "soldr {}: {flag} is for {system} targets, not {}",
+            language.command_name(),
+            resolved.rust_triple
+        )))
+    }
 }
 
 /// Resolve a user-facing `--target` spelling and prepare the compiler
@@ -193,7 +246,7 @@ pub(crate) async fn prepare_for_target(
     let resolved = crate::target_alias::resolve_soldr_target(&target)
         .map_err(|error| error.into_soldr_error(language.target_surface()))?;
     let tools = prepare_native_toolchain(paths, &resolved.rust_triple).await?;
-    Ok((resolved.rust_triple, tools))
+    Ok((resolved.rust_triple.triple(), tools))
 }
 
 /// `soldr cc --clang` / `soldr clang` (soldr#4127): the managed LLVM bundle
@@ -211,7 +264,7 @@ pub(crate) async fn prepare_clang_for_target(
     let triple = resolved.rust_triple;
     if crate::cc_clang_cross::handles_target(&triple) {
         let tools = prepare_native_toolchain(paths, &triple).await?;
-        return Ok((triple, tools));
+        return Ok((triple.triple(), tools));
     }
     if !clang_host_target(&triple, crate::platform::host::facts::triple()) {
         return Err(SoldrError::UnsupportedPlatform(format!(
@@ -221,13 +274,15 @@ pub(crate) async fn prepare_clang_for_target(
         )));
     }
     let bin_dir = crate::fetch::ensure_llvm_toolchain(paths).await?;
-    Ok((triple, host_clang_toolchain(&bin_dir)))
+    Ok((triple.triple(), host_clang_toolchain(&bin_dir)))
 }
 
 /// Clang mode drives the host linker environment, so only the host's own
 /// GNU/Linux triple qualifies.
 fn clang_host_target(triple: &str, host: &str) -> bool {
-    triple.ends_with("-unknown-linux-gnu") && triple == host
+    crate::core::TargetTriple::from_triple(triple)
+        .is_ok_and(crate::core::TargetTriple::is_linux_gnu)
+        && triple == host
 }
 
 fn host_clang_toolchain(bin_dir: &Path) -> NativeToolchain {
@@ -282,7 +337,9 @@ pub(crate) async fn prepare_native_toolchain(
     paths: &SoldrPaths,
     target: &str,
 ) -> Result<NativeToolchain, SoldrError> {
-    if target.ends_with("-unknown-linux-gnu") {
+    if crate::core::TargetTriple::from_triple(target)
+        .is_ok_and(crate::core::TargetTriple::is_linux_gnu)
+    {
         if crate::platform::host::facts::os() != crate::platform::host::facts::HostOs::Linux {
             return Err(unsupported_host(target));
         }
@@ -300,7 +357,9 @@ pub(crate) async fn prepare_native_toolchain(
         });
     }
 
-    if target.ends_with("-unknown-linux-musl") {
+    if crate::core::TargetTriple::from_triple(target)
+        .is_ok_and(crate::core::TargetTriple::is_linux_musl)
+    {
         if crate::platform::host::facts::os() != crate::platform::host::facts::HostOs::Linux {
             return Err(unsupported_host(target));
         }
@@ -414,7 +473,9 @@ fn normalize_driver_target(input: &str) -> String {
 /// `--driver-mode=cl`: the clang-cl driver compiles; the printed linker is
 /// the sibling content-addressed shim the compiler's own directory holds.
 fn apply_cl_driver_mode(tools: &mut NativeToolchain, triple: &str) -> Result<(), SoldrError> {
-    if !triple.ends_with("-pc-windows-msvc") {
+    if !crate::core::TargetTriple::from_triple(triple)
+        .is_ok_and(crate::core::TargetTriple::is_windows_msvc)
+    {
         return Err(SoldrError::Other(
             "--driver-mode=cl requires a Windows MSVC target".into(),
         ));
@@ -480,6 +541,8 @@ mod tests {
             print_sysroot: false,
             print_rc: false,
             print_runtime_dlls: false,
+            print_widl: false,
+            print_dmg_tools: false,
             clang: false,
             driver_mode: None,
             args: Vec::new(),
@@ -549,6 +612,8 @@ mod tests {
             print_sysroot: false,
             print_rc: false,
             print_runtime_dlls: false,
+            print_widl: false,
+            print_dmg_tools: false,
             clang: false,
             driver_mode: None,
             args: vec!["hello.c".to_string()],

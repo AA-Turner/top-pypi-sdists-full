@@ -1,4 +1,4 @@
-#!/usr/bin/env -S abxpkg run --script --deps-from=../chrome/config.json:required_binaries,./config.json:required_binaries node
+#!/usr/bin/env -S abxpkg run --script --deps-from=../chrome/config.json:required_binaries node
 // /// script
 // ///
 /**
@@ -35,6 +35,7 @@ const {
   parseArgs,
   emitArchiveResultRecord,
   writeFileAtomic,
+  emitProcessReady,
 } = require("../base/utils.js");
 ensureNodeModuleResolution(module);
 
@@ -683,7 +684,7 @@ async function main() {
     // first successful main-document response.
     const connection = await setupStaticFileListener();
     pendingMainResponse = connection.mainResponseHandled;
-    console.log("staticfile listener attached");
+    emitProcessReady("staticfile listener attached");
     console.error("waiting for initial response...");
     const result = await connection.mainResponseHandled;
     await connection.originalPdfResponses?.close();

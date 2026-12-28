@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: pybind11-stubgen
-Version: 3.0.0
+Version: 3.1.0
 Summary: PEP 561 type stubs generator for pybind11 modules
 Author-email: Sergei Izmailov <sergei.a.izmailov@gmail.com>
 Maintainer: Axel Huebl, Skarn, Dustin Spicuzza
@@ -47,6 +47,7 @@ pybind11-stubgen [-h]
                   --numpy-array-use-type-var|
                   --numpy-array-remove-parameters]
                  [--print-invalid-expressions-as-is]
+                 [--omit-attribute-values REGEX]
                  [--print-value-comments]
                  [--print-safe-value-reprs REGEX]
                  [--exit-code]
@@ -54,22 +55,25 @@ pybind11-stubgen [-h]
                  MODULE_NAME [MODULE_NAMES ...]
 ```
 
+To keep build metadata out of stub diffs, match module-level attribute names
+with a regular expression:
+
+```shell
+pybind11-stubgen mymodule --omit-attribute-values '^(changeset|built)$'
+```
+
+This generates `built: str` instead of `built: str = '2024-01-01 00:00'`.
+Use `'.*'` to omit all module-level attribute values except `__all__`.
+Class attributes and function defaults are unchanged.
+
 Contributing
 ------------
 
-During development, you may need to update the reference stubs in tests/stubs. This can be done locally using a convenience tox configuration. Ensure that all Python interpreters required by the test suite are available in your environment. For example, you can install them via uv:
-```shell
-uv python install 3.10 3.11 3.12 3.13
-```
+See [the testing guide](tests/README.md) for running checks and updating shared
+reference snapshots. Normal checks do not modify or stage reference files.
+
 To enable the repository hooks locally:
 ```shell
 uv sync
 uv run pre-commit install
-```
-To regenerate the reference stubs run:
-```shell
-uv venv
-source .venv/bin/activate
-uv tool install tox --with tox-uv
-uv run tox
 ```

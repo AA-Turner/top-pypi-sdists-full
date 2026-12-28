@@ -8,8 +8,9 @@ from aerosandbox.aerodynamics.aero_3D.horseshoe_loads import (
     _get_single_operating_point,
 )
 from aerosandbox.aerodynamics.aero_3D.vortex_lattice_method import VortexLatticeMethod
-from aerosandbox.common import AeroSandboxObject, ImplicitAnalysis
+from aerosandbox.common import _Results, AeroSandboxObject, ImplicitAnalysis
 from aerosandbox.geometry import Airplane, Wing
+from aerosandbox.geometry.wing import _warned_upside_down
 from aerosandbox.numpy.typing import ArrayLike, Scalar
 from aerosandbox.performance import OperatingPoint
 from aerosandbox.weights import MassProperties
@@ -99,14 +100,14 @@ class _Shape(AeroSandboxObject):
     turns, middle_turns : list[np.ndarray]
         The matrices that turn the undeformed wing to the deformed one, at the stations and at the
         middle of the elements.
-    twist : np.ndarray
+    twist_deg : np.ndarray
         The change of the twist angle at each station [degrees].
     """
 
     points: list[np.ndarray]
     turns: list[np.ndarray]
     middle_turns: list[np.ndarray]
-    twist: np.ndarray
+    twist_deg: np.ndarray
 
 
 class AeroelasticAnalysis(ImplicitAnalysis):
@@ -134,6 +135,10 @@ class AeroelasticAnalysis(ImplicitAnalysis):
     - "Up" is the upper side of the airfoils, and "nose-up" is about an axis from the root to the tip.
       So for a wing that is not symmetric and runs from its root to the left, the signs flip.
     - The lift has no stall. See `VortexLatticeMethod.get_spanwise_loads(include_stall_margin=True)`.
+    - The lift and the pitching moment are inviscid. At Reynolds numbers below about 100,000, the
+      boundary layer takes away much of a cambered airfoil's pitching moment, so the twist comes out
+      too large: for a 4.8% cambered airfoil at 30,000, by 2 to 2.5 times (NeuralFoil and XFoil agree
+      on the airfoil's moment there).
 
     Examples
     --------
@@ -145,7 +150,7 @@ class AeroelasticAnalysis(ImplicitAnalysis):
     >>> )
     >>> analysis = asb.AeroelasticAnalysis(
     >>>     airplane=airplane,
-    >>>     op_point=asb.OperatingPoint(velocity=20, alpha=4),
+    >>>     op_point=asb.OperatingPoint(velocity=20, alpha_deg=4),
     >>>     EI=spar.EI,
     >>>     GJ=spar.GJ,
     >>>     axis_x_over_c=0.3,
@@ -153,7 +158,7 @@ class AeroelasticAnalysis(ImplicitAnalysis):
     >>>     mass_x_over_c=0.4,
     >>> )
     >>> aero = analysis.run()
-    >>> aero["CL"], aero["CD"], aero["heave"][-1], aero["twist"][-1], aero["bending_moment"][0]
+    >>> aero["CL"], aero["CD"], aero["heave"][-1], aero["twist_deg"][-1], aero["bending_moment"][0]
     >>> analysis.get_divergence_speed(), analysis.get_flutter_speed()
 
     To trim the airplane, with the wing in its deformed shape:
@@ -169,6 +174,11 @@ class AeroelasticAnalysis(ImplicitAnalysis):
     >>>     ),
     >>> )
     """
+
+    # For analyses that were saved before AeroSandbox 4.6, which do not have these
+    n_crit = 9.0
+    xtr_upper = 1.0
+    xtr_lower = 1.0
 
     @ImplicitAnalysis.initialize
     def __init__(
@@ -190,6 +200,9 @@ class AeroelasticAnalysis(ImplicitAnalysis):
         chordwise_resolution: int = 8,
         include_profile_drag: bool = False,
         g: float = 9.81,
+        n_crit: Scalar = 9.0,
+        xtr_upper: Scalar = 1.0,
+        xtr_lower: Scalar = 1.0,
     ):
         """
         Initialize an AeroelasticAnalysis.
@@ -248,6 +261,15 @@ class AeroelasticAnalysis(ImplicitAnalysis):
             If True, adds the friction and pressure drag of the wings; see `VortexLatticeMethod`.
         g : float
             Gravitational acceleration [m/s^2].
+        n_crit : Scalar
+            The e^N criterion of transition of the boundary layer, for the profile drag; see
+            `VortexLatticeMethod`.
+        xtr_upper : Scalar
+            Where transition is forced on the upper surface of the airfoils, as a fraction of the chord. 1 means
+            free transition.
+        xtr_lower : Scalar
+            Where transition is forced on the lower surface of the airfoils, as a fraction of the chord. 1 means
+            free transition.
         opti
             An asb.Opti environment.
 
@@ -277,6 +299,9 @@ class AeroelasticAnalysis(ImplicitAnalysis):
         self.chordwise_resolution = chordwise_resolution
         self.include_profile_drag = include_profile_drag
         self.g = g
+        self.n_crit = n_crit
+        self.xtr_upper = xtr_upper
+        self.xtr_lower = xtr_lower
 
         self._beam = self._make_beam()
         self._undeformed_vlm = None
@@ -386,7 +411,7 @@ class AeroelasticAnalysis(ImplicitAnalysis):
             s = along_span(location)
             # It may hang below the root or stand above the tip, which with dihedral is a bit beyond them
             margin = np.linalg.norm(span_direction) * wing.xsecs[0].chord
-            if not np.is_casadi_type([s, margin], recursive=True) and (
+            if not np._is_symbolic([s, margin], recursive=True) and (
                 not -margin <= s <= along_span(points[-1]) + margin
                 or (wing.symmetric and location[1] < 0)
             ):
@@ -463,7 +488,7 @@ class AeroelasticAnalysis(ImplicitAnalysis):
             points=points,
             turns=turns,
             middle_turns=middle_turns,
-            twist=np.array(twist),
+            twist_deg=np.array(twist),
         )
 
     def _make_vlm(self, shape: _Shape | None = None) -> VortexLatticeMethod:
@@ -473,10 +498,13 @@ class AeroelasticAnalysis(ImplicitAnalysis):
             displacements = [b - a for a, b in zip(self._beam.points, shape.points)]
             wings[self.wing] = wings[self.wing].deform(
                 [np.array([d[i] for d in displacements]) for i in range(3)],
-                twist=shape.twist,
+                twist_deg=shape.twist_deg,
                 axis_x_over_c=self.axis_x_over_c,
             )
-        airplane = self.airplane.copy()
+            # It warns as the wing that was given, without the twist of the deformation, see `Wing._warn_if_upside_down()`
+            _warned_upside_down[id(wings[self.wing])] = wings[self.wing]
+        # The coefficients keep the reference values of the shape without loads
+        airplane = self.airplane._with_fixed_references()
         airplane.wings = wings
         return VortexLatticeMethod(
             airplane=airplane,
@@ -485,6 +513,9 @@ class AeroelasticAnalysis(ImplicitAnalysis):
             spanwise_resolution=1,  # The strips are the elements of the beam
             chordwise_resolution=self.chordwise_resolution,
             include_profile_drag=self.include_profile_drag,
+            n_crit=self.n_crit,
+            xtr_upper=self.xtr_upper,
+            xtr_lower=self.xtr_lower,
         )
 
     def _compute_internal_loads(
@@ -646,7 +677,7 @@ class AeroelasticAnalysis(ImplicitAnalysis):
             *[mass.mass for mass in self._beam.masses],
             self.load_factor,
         ]
-        if any(np.is_casadi_type(x, recursive=True) for x in inputs):
+        if any(np._is_symbolic(x, recursive=True) for x in inputs):
             raise ValueError(
                 "The inputs contain optimization variables, so pass `opti` too: "
                 "`asb.AeroelasticAnalysis(..., opti=opti)`."
@@ -668,7 +699,7 @@ class AeroelasticAnalysis(ImplicitAnalysis):
             - 'x', 'y', 'z' : the points on the elastic axis, before the wing deforms, in geometry
               axes [m]
             - 'heave' : how far these move up (in the z direction) [m]
-            - 'twist' : the change of the twist angle, positive nose-up [degrees]
+            - 'twist_deg' : the change of the twist angle, positive nose-up [degrees]
             - 'shear' : the shear force inside the wing, from all loads outboard [N]. Positive if they
               pull up.
             - 'bending_moment' : the moment in up-and-down bending [Nm]. Positive if it bends the tip
@@ -751,19 +782,21 @@ class AeroelasticAnalysis(ImplicitAnalysis):
             )
 
         x, y, z = [np.array([beam.points[i][j] for i in beam.xsecs]) for j in range(3)]
-        return {
-            **aero,
-            "x": x,
-            "y": y,
-            "z": z,
-            "heave": np.array([shape.points[i][2] for i in beam.xsecs]) - z,
-            "twist": shape.twist[beam.xsecs],
-            "shear": get_local(forces, 2),
-            "bending_moment": get_local(moments, 0),
-            "chordwise_bending_moment": -get_local(moments, 2),
-            "torque": get_local(moments, 1),
-            "deformed_airplane": vlm.airplane,
-        }
+        return _Results(
+            {
+                **aero,
+                "x": x,
+                "y": y,
+                "z": z,
+                "heave": np.array([shape.points[i][2] for i in beam.xsecs]) - z,
+                "twist_deg": shape.twist_deg[beam.xsecs],
+                "shear": get_local(forces, 2),
+                "bending_moment": get_local(moments, 0),
+                "chordwise_bending_moment": -get_local(moments, 2),
+                "torque": get_local(moments, 1),
+                "deformed_airplane": vlm.airplane,
+            }
+        )
 
     def get_divergence_speed(self) -> float:
         """

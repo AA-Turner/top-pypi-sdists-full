@@ -100,9 +100,12 @@ from .paginator import (
     DescribeMacHostsPaginator,
     DescribeMacModificationTasksPaginator,
     DescribeManagedPrefixListsPaginator,
+    DescribeMetricCategoriesPaginator,
     DescribeMovingAddressesPaginator,
     DescribeNatGatewaysPaginator,
     DescribeNetworkAclsPaginator,
+    DescribeNetworkingFlexCostAllocationPoliciesPaginator,
+    DescribeNetworkingFlexCostAllocationPolicyAssociationsPaginator,
     DescribeNetworkInsightsAccessScopeAnalysesPaginator,
     DescribeNetworkInsightsAccessScopesPaginator,
     DescribeNetworkInsightsAnalysesPaginator,
@@ -122,6 +125,9 @@ from .paginator import (
     DescribeScheduledInstanceAvailabilityPaginator,
     DescribeScheduledInstancesPaginator,
     DescribeSecondaryInterfacesPaginator,
+    DescribeSecondaryNetworkAclAssociationsPaginator,
+    DescribeSecondaryNetworkAclEntriesPaginator,
+    DescribeSecondaryNetworkAclsPaginator,
     DescribeSecondaryNetworksPaginator,
     DescribeSecondarySubnetsPaginator,
     DescribeSecurityGroupRulesPaginator,
@@ -156,6 +162,14 @@ from .paginator import (
     DescribeVerifiedAccessInstanceLoggingConfigurationsPaginator,
     DescribeVerifiedAccessInstancesPaginator,
     DescribeVerifiedAccessTrustProvidersPaginator,
+    DescribeVirtualEdgeNetworkGatewayAllowedAdvertisementsPaginator,
+    DescribeVirtualEdgeNetworkGatewayRoutesPaginator,
+    DescribeVirtualEdgeNetworkGatewayRouteTableAssociationsPaginator,
+    DescribeVirtualEdgeNetworkGatewayRouteTableFibPaginator,
+    DescribeVirtualEdgeNetworkGatewayRouteTableRibPaginator,
+    DescribeVirtualEdgeNetworkGatewayRouteTablesPaginator,
+    DescribeVirtualEdgeNetworkGatewaysPaginator,
+    DescribeVirtualEdgeNetworkRouteServerPeersPaginator,
     DescribeVolumesModificationsPaginator,
     DescribeVolumesPaginator,
     DescribeVolumeStatusPaginator,
@@ -175,6 +189,7 @@ from .paginator import (
     GetCapacityManagerMetricDimensionsPaginator,
     GetCapacityManagerMonitoredTagKeysPaginator,
     GetGroupsForCapacityReservationPaginator,
+    GetImageFindingsPaginator,
     GetInstanceTypesFromInstanceRequirementsPaginator,
     GetIpamAddressHistoryPaginator,
     GetIpamDiscoveredAccountsPaginator,
@@ -217,6 +232,8 @@ from .type_defs import (
     AcceptTransitGatewayMulticastDomainAssociationsResultTypeDef,
     AcceptTransitGatewayPeeringAttachmentRequestTypeDef,
     AcceptTransitGatewayPeeringAttachmentResultTypeDef,
+    AcceptTransitGatewaySseConnectAttachmentRequestTypeDef,
+    AcceptTransitGatewaySseConnectAttachmentResultTypeDef,
     AcceptTransitGatewayVpcAttachmentRequestTypeDef,
     AcceptTransitGatewayVpcAttachmentResultTypeDef,
     AcceptVpcEndpointConnectionsRequestTypeDef,
@@ -258,8 +275,12 @@ from .type_defs import (
     AssociateIpamByoasnResultTypeDef,
     AssociateIpamResourceDiscoveryRequestTypeDef,
     AssociateIpamResourceDiscoveryResultTypeDef,
+    AssociateKmsKeyIdRequestTypeDef,
+    AssociateKmsKeyIdResultTypeDef,
     AssociateNatGatewayAddressRequestTypeDef,
     AssociateNatGatewayAddressResultTypeDef,
+    AssociateNetworkingFlexCostAllocationPolicyRequestTypeDef,
+    AssociateNetworkingFlexCostAllocationPolicyResultTypeDef,
     AssociateRouteServerRequestTypeDef,
     AssociateRouteServerResultTypeDef,
     AssociateRouteTableRequestTypeDef,
@@ -429,11 +450,15 @@ from .type_defs import (
     CreateMacSystemIntegrityProtectionModificationTaskResultTypeDef,
     CreateManagedPrefixListRequestTypeDef,
     CreateManagedPrefixListResultTypeDef,
+    CreateMetricCategoryRequestTypeDef,
+    CreateMetricCategoryResultTypeDef,
     CreateNatGatewayRequestTypeDef,
     CreateNatGatewayResultTypeDef,
     CreateNetworkAclEntryRequestTypeDef,
     CreateNetworkAclRequestTypeDef,
     CreateNetworkAclResultTypeDef,
+    CreateNetworkingFlexCostAllocationPolicyRequestTypeDef,
+    CreateNetworkingFlexCostAllocationPolicyResultTypeDef,
     CreateNetworkInsightsAccessScopeRequestTypeDef,
     CreateNetworkInsightsAccessScopeResultTypeDef,
     CreateNetworkInsightsPathRequestTypeDef,
@@ -462,6 +487,12 @@ from .type_defs import (
     CreateRouteServerResultTypeDef,
     CreateRouteTableRequestTypeDef,
     CreateRouteTableResultTypeDef,
+    CreateSecondaryNetworkAclAssociationRequestTypeDef,
+    CreateSecondaryNetworkAclAssociationResultTypeDef,
+    CreateSecondaryNetworkAclEntriesRequestTypeDef,
+    CreateSecondaryNetworkAclEntriesResultTypeDef,
+    CreateSecondaryNetworkAclRequestTypeDef,
+    CreateSecondaryNetworkAclResultTypeDef,
     CreateSecondaryNetworkRequestTypeDef,
     CreateSecondaryNetworkResultTypeDef,
     CreateSecondarySubnetRequestTypeDef,
@@ -497,6 +528,8 @@ from .type_defs import (
     CreateTransitGatewayMeteringPolicyResultTypeDef,
     CreateTransitGatewayMulticastDomainRequestTypeDef,
     CreateTransitGatewayMulticastDomainResultTypeDef,
+    CreateTransitGatewayNetworkFunctionAttachmentRequestTypeDef,
+    CreateTransitGatewayNetworkFunctionAttachmentResultTypeDef,
     CreateTransitGatewayPeeringAttachmentRequestTypeDef,
     CreateTransitGatewayPeeringAttachmentResultTypeDef,
     CreateTransitGatewayPolicyTableEntryRequestTypeDef,
@@ -523,6 +556,18 @@ from .type_defs import (
     CreateVerifiedAccessInstanceResultTypeDef,
     CreateVerifiedAccessTrustProviderRequestTypeDef,
     CreateVerifiedAccessTrustProviderResultTypeDef,
+    CreateVirtualEdgeNetworkGatewayAllowedAdvertisementRequestTypeDef,
+    CreateVirtualEdgeNetworkGatewayAllowedAdvertisementResultTypeDef,
+    CreateVirtualEdgeNetworkGatewayRequestTypeDef,
+    CreateVirtualEdgeNetworkGatewayResultTypeDef,
+    CreateVirtualEdgeNetworkGatewayRoutesRequestTypeDef,
+    CreateVirtualEdgeNetworkGatewayRoutesResultTypeDef,
+    CreateVirtualEdgeNetworkGatewayRouteTableAssociationRequestTypeDef,
+    CreateVirtualEdgeNetworkGatewayRouteTableAssociationResultTypeDef,
+    CreateVirtualEdgeNetworkGatewayRouteTableRequestTypeDef,
+    CreateVirtualEdgeNetworkGatewayRouteTableResultTypeDef,
+    CreateVirtualEdgeNetworkRouteServerPeerRequestTypeDef,
+    CreateVirtualEdgeNetworkRouteServerPeerResultTypeDef,
     CreateVolumeRequestTypeDef,
     CreateVpcBlockPublicAccessExclusionRequestTypeDef,
     CreateVpcBlockPublicAccessExclusionResultTypeDef,
@@ -618,10 +663,14 @@ from .type_defs import (
     DeleteLocalGatewayVirtualInterfaceResultTypeDef,
     DeleteManagedPrefixListRequestTypeDef,
     DeleteManagedPrefixListResultTypeDef,
+    DeleteMetricCategoryRequestTypeDef,
+    DeleteMetricCategoryResultTypeDef,
     DeleteNatGatewayRequestTypeDef,
     DeleteNatGatewayResultTypeDef,
     DeleteNetworkAclEntryRequestTypeDef,
     DeleteNetworkAclRequestTypeDef,
+    DeleteNetworkingFlexCostAllocationPoliciesRequestTypeDef,
+    DeleteNetworkingFlexCostAllocationPoliciesResultTypeDef,
     DeleteNetworkInsightsAccessScopeAnalysisRequestTypeDef,
     DeleteNetworkInsightsAccessScopeAnalysisResultTypeDef,
     DeleteNetworkInsightsAccessScopeRequestTypeDef,
@@ -646,6 +695,12 @@ from .type_defs import (
     DeleteRouteServerRequestTypeDef,
     DeleteRouteServerResultTypeDef,
     DeleteRouteTableRequestTypeDef,
+    DeleteSecondaryNetworkAclAssociationRequestTypeDef,
+    DeleteSecondaryNetworkAclAssociationResultTypeDef,
+    DeleteSecondaryNetworkAclEntriesRequestTypeDef,
+    DeleteSecondaryNetworkAclEntriesResultTypeDef,
+    DeleteSecondaryNetworkAclRequestTypeDef,
+    DeleteSecondaryNetworkAclResultTypeDef,
     DeleteSecondaryNetworkRequestTypeDef,
     DeleteSecondaryNetworkResultTypeDef,
     DeleteSecondarySubnetRequestTypeDef,
@@ -677,6 +732,8 @@ from .type_defs import (
     DeleteTransitGatewayMeteringPolicyResultTypeDef,
     DeleteTransitGatewayMulticastDomainRequestTypeDef,
     DeleteTransitGatewayMulticastDomainResultTypeDef,
+    DeleteTransitGatewayNetworkFunctionAttachmentRequestTypeDef,
+    DeleteTransitGatewayNetworkFunctionAttachmentResultTypeDef,
     DeleteTransitGatewayPeeringAttachmentRequestTypeDef,
     DeleteTransitGatewayPeeringAttachmentResultTypeDef,
     DeleteTransitGatewayPolicyTableEntryRequestTypeDef,
@@ -703,6 +760,18 @@ from .type_defs import (
     DeleteVerifiedAccessInstanceResultTypeDef,
     DeleteVerifiedAccessTrustProviderRequestTypeDef,
     DeleteVerifiedAccessTrustProviderResultTypeDef,
+    DeleteVirtualEdgeNetworkGatewayAllowedAdvertisementRequestTypeDef,
+    DeleteVirtualEdgeNetworkGatewayAllowedAdvertisementResultTypeDef,
+    DeleteVirtualEdgeNetworkGatewayRequestTypeDef,
+    DeleteVirtualEdgeNetworkGatewayResultTypeDef,
+    DeleteVirtualEdgeNetworkGatewayRoutesRequestTypeDef,
+    DeleteVirtualEdgeNetworkGatewayRoutesResultTypeDef,
+    DeleteVirtualEdgeNetworkGatewayRouteTableAssociationRequestTypeDef,
+    DeleteVirtualEdgeNetworkGatewayRouteTableAssociationResultTypeDef,
+    DeleteVirtualEdgeNetworkGatewayRouteTableRequestTypeDef,
+    DeleteVirtualEdgeNetworkGatewayRouteTableResultTypeDef,
+    DeleteVirtualEdgeNetworkRouteServerPeerRequestTypeDef,
+    DeleteVirtualEdgeNetworkRouteServerPeerResultTypeDef,
     DeleteVolumeRequestTypeDef,
     DeleteVpcBlockPublicAccessExclusionRequestTypeDef,
     DeleteVpcBlockPublicAccessExclusionResultTypeDef,
@@ -940,12 +1009,18 @@ from .type_defs import (
     DescribeMacModificationTasksResultTypeDef,
     DescribeManagedPrefixListsRequestTypeDef,
     DescribeManagedPrefixListsResultTypeDef,
+    DescribeMetricCategoriesRequestTypeDef,
+    DescribeMetricCategoriesResultTypeDef,
     DescribeMovingAddressesRequestTypeDef,
     DescribeMovingAddressesResultTypeDef,
     DescribeNatGatewaysRequestTypeDef,
     DescribeNatGatewaysResultTypeDef,
     DescribeNetworkAclsRequestTypeDef,
     DescribeNetworkAclsResultTypeDef,
+    DescribeNetworkingFlexCostAllocationPoliciesRequestTypeDef,
+    DescribeNetworkingFlexCostAllocationPoliciesResultTypeDef,
+    DescribeNetworkingFlexCostAllocationPolicyAssociationsRequestTypeDef,
+    DescribeNetworkingFlexCostAllocationPolicyAssociationsResultTypeDef,
     DescribeNetworkInsightsAccessScopeAnalysesRequestTypeDef,
     DescribeNetworkInsightsAccessScopeAnalysesResultTypeDef,
     DescribeNetworkInsightsAccessScopesRequestTypeDef,
@@ -996,6 +1071,12 @@ from .type_defs import (
     DescribeScheduledInstancesResultTypeDef,
     DescribeSecondaryInterfacesRequestTypeDef,
     DescribeSecondaryInterfacesResultTypeDef,
+    DescribeSecondaryNetworkAclAssociationsRequestTypeDef,
+    DescribeSecondaryNetworkAclAssociationsResultTypeDef,
+    DescribeSecondaryNetworkAclEntriesRequestTypeDef,
+    DescribeSecondaryNetworkAclEntriesResultTypeDef,
+    DescribeSecondaryNetworkAclsRequestTypeDef,
+    DescribeSecondaryNetworkAclsResultTypeDef,
     DescribeSecondaryNetworksRequestTypeDef,
     DescribeSecondaryNetworksResultTypeDef,
     DescribeSecondarySubnetsRequestTypeDef,
@@ -1054,6 +1135,8 @@ from .type_defs import (
     DescribeTransitGatewayMeteringPoliciesResultTypeDef,
     DescribeTransitGatewayMulticastDomainsRequestTypeDef,
     DescribeTransitGatewayMulticastDomainsResultTypeDef,
+    DescribeTransitGatewayNetworkFunctionAttachmentsRequestTypeDef,
+    DescribeTransitGatewayNetworkFunctionAttachmentsResultTypeDef,
     DescribeTransitGatewayPeeringAttachmentsRequestTypeDef,
     DescribeTransitGatewayPeeringAttachmentsResultTypeDef,
     DescribeTransitGatewayPolicyTablesRequestTypeDef,
@@ -1078,6 +1161,22 @@ from .type_defs import (
     DescribeVerifiedAccessInstancesResultTypeDef,
     DescribeVerifiedAccessTrustProvidersRequestTypeDef,
     DescribeVerifiedAccessTrustProvidersResultTypeDef,
+    DescribeVirtualEdgeNetworkGatewayAllowedAdvertisementsRequestTypeDef,
+    DescribeVirtualEdgeNetworkGatewayAllowedAdvertisementsResultTypeDef,
+    DescribeVirtualEdgeNetworkGatewayRoutesRequestTypeDef,
+    DescribeVirtualEdgeNetworkGatewayRoutesResultTypeDef,
+    DescribeVirtualEdgeNetworkGatewayRouteTableAssociationsRequestTypeDef,
+    DescribeVirtualEdgeNetworkGatewayRouteTableAssociationsResultTypeDef,
+    DescribeVirtualEdgeNetworkGatewayRouteTableFibRequestTypeDef,
+    DescribeVirtualEdgeNetworkGatewayRouteTableFibResultTypeDef,
+    DescribeVirtualEdgeNetworkGatewayRouteTableRibRequestTypeDef,
+    DescribeVirtualEdgeNetworkGatewayRouteTableRibResultTypeDef,
+    DescribeVirtualEdgeNetworkGatewayRouteTablesRequestTypeDef,
+    DescribeVirtualEdgeNetworkGatewayRouteTablesResultTypeDef,
+    DescribeVirtualEdgeNetworkGatewaysRequestTypeDef,
+    DescribeVirtualEdgeNetworkGatewaysResultTypeDef,
+    DescribeVirtualEdgeNetworkRouteServerPeersRequestTypeDef,
+    DescribeVirtualEdgeNetworkRouteServerPeersResultTypeDef,
     DescribeVolumeAttributeRequestTypeDef,
     DescribeVolumeAttributeResultTypeDef,
     DescribeVolumesModificationsRequestTypeDef,
@@ -1140,6 +1239,10 @@ from .type_defs import (
     DisableApplicationStatusCheckSuppressionResultTypeDef,
     DisableAwsNetworkPerformanceMetricSubscriptionRequestTypeDef,
     DisableAwsNetworkPerformanceMetricSubscriptionResultTypeDef,
+    DisableAwsOrganizationsFeatureRequestTypeDef,
+    DisableAwsOrganizationsFeatureResultTypeDef,
+    DisableAwsOrganizationsManagementRequestTypeDef,
+    DisableAwsOrganizationsManagementResultTypeDef,
     DisableCapacityManagerRequestTypeDef,
     DisableCapacityManagerResultTypeDef,
     DisableEbsEncryptionByDefaultRequestTypeDef,
@@ -1192,8 +1295,12 @@ from .type_defs import (
     DisassociateIpamByoasnResultTypeDef,
     DisassociateIpamResourceDiscoveryRequestTypeDef,
     DisassociateIpamResourceDiscoveryResultTypeDef,
+    DisassociateKmsKeyIdRequestTypeDef,
+    DisassociateKmsKeyIdResultTypeDef,
     DisassociateNatGatewayAddressRequestTypeDef,
     DisassociateNatGatewayAddressResultTypeDef,
+    DisassociateNetworkingFlexCostAllocationPolicyRequestTypeDef,
+    DisassociateNetworkingFlexCostAllocationPolicyResultTypeDef,
     DisassociateRouteServerRequestTypeDef,
     DisassociateRouteServerResultTypeDef,
     DisassociateRouteTableRequestTypeDef,
@@ -1220,6 +1327,10 @@ from .type_defs import (
     EnableApplicationStatusCheckSuppressionResultTypeDef,
     EnableAwsNetworkPerformanceMetricSubscriptionRequestTypeDef,
     EnableAwsNetworkPerformanceMetricSubscriptionResultTypeDef,
+    EnableAwsOrganizationsFeatureRequestTypeDef,
+    EnableAwsOrganizationsFeatureResultTypeDef,
+    EnableAwsOrganizationsManagementRequestTypeDef,
+    EnableAwsOrganizationsManagementResultTypeDef,
     EnableCapacityManagerRequestTypeDef,
     EnableCapacityManagerResultTypeDef,
     EnableEbsEncryptionByDefaultRequestTypeDef,
@@ -1270,6 +1381,8 @@ from .type_defs import (
     ExportTransitGatewayRoutesResultTypeDef,
     ExportVerifiedAccessInstanceClientConfigurationRequestTypeDef,
     ExportVerifiedAccessInstanceClientConfigurationResultTypeDef,
+    FailoverVolumesRequestTypeDef,
+    FailoverVolumesResultTypeDef,
     GetActiveVpnTunnelStatusRequestTypeDef,
     GetActiveVpnTunnelStatusResultTypeDef,
     GetAllowedImagesSettingsRequestTypeDef,
@@ -1280,6 +1393,8 @@ from .type_defs import (
     GetAssociatedIpv6PoolCidrsResultTypeDef,
     GetAwsNetworkPerformanceDataRequestTypeDef,
     GetAwsNetworkPerformanceDataResultTypeDef,
+    GetAwsOrganizationsFeatureStateRequestTypeDef,
+    GetAwsOrganizationsFeatureStateResultTypeDef,
     GetCapacityManagerAttributesRequestTypeDef,
     GetCapacityManagerAttributesResultTypeDef,
     GetCapacityManagerMetricDataRequestTypeDef,
@@ -1288,6 +1403,8 @@ from .type_defs import (
     GetCapacityManagerMetricDimensionsResultTypeDef,
     GetCapacityManagerMonitoredTagKeysRequestTypeDef,
     GetCapacityManagerMonitoredTagKeysResultTypeDef,
+    GetCapacityManagerSupportabilityScoresRequestTypeDef,
+    GetCapacityManagerSupportabilityScoresResultTypeDef,
     GetCapacityReservationUsageRequestTypeDef,
     GetCapacityReservationUsageResultTypeDef,
     GetClientVpnEndpointAuthorizationPolicyRequestTypeDef,
@@ -1318,6 +1435,8 @@ from .type_defs import (
     GetImageAncestryResultTypeDef,
     GetImageBlockPublicAccessStateRequestTypeDef,
     GetImageBlockPublicAccessStateResultTypeDef,
+    GetImageFindingsRequestTypeDef,
+    GetImageFindingsResultTypeDef,
     GetInstanceMetadataDefaultsRequestTypeDef,
     GetInstanceMetadataDefaultsResultTypeDef,
     GetInstanceTpmEkPubRequestTypeDef,
@@ -1372,6 +1491,8 @@ from .type_defs import (
     GetManagedPrefixListEntriesResultTypeDef,
     GetManagedResourceVisibilityRequestTypeDef,
     GetManagedResourceVisibilityResultTypeDef,
+    GetNetworkingFlexCostAllocationPolicyVersionsRequestTypeDef,
+    GetNetworkingFlexCostAllocationPolicyVersionsResultTypeDef,
     GetNetworkInsightsAccessScopeAnalysisFindingsRequestTypeDef,
     GetNetworkInsightsAccessScopeAnalysisFindingsResultTypeDef,
     GetNetworkInsightsAccessScopeContentRequestTypeDef,
@@ -1396,6 +1517,8 @@ from .type_defs import (
     GetSpotPlacementScoresResultTypeDef,
     GetSubnetCidrReservationsRequestTypeDef,
     GetSubnetCidrReservationsResultTypeDef,
+    GetTransitGatewayAttachmentNatConfigurationRequestTypeDef,
+    GetTransitGatewayAttachmentNatConfigurationResultTypeDef,
     GetTransitGatewayAttachmentPropagationsRequestTypeDef,
     GetTransitGatewayAttachmentPropagationsResultTypeDef,
     GetTransitGatewayMeteringPolicyEntriesRequestTypeDef,
@@ -1529,6 +1652,10 @@ from .type_defs import (
     ModifyManagedPrefixListResultTypeDef,
     ModifyManagedResourceVisibilityRequestTypeDef,
     ModifyManagedResourceVisibilityResultTypeDef,
+    ModifyMetricCategoryRequestTypeDef,
+    ModifyMetricCategoryResultTypeDef,
+    ModifyNetworkingFlexCostAllocationPolicyRequestTypeDef,
+    ModifyNetworkingFlexCostAllocationPolicyResultTypeDef,
     ModifyNetworkInterfaceAttributeRequestTypeDef,
     ModifyPrivateDnsNameOptionsRequestTypeDef,
     ModifyPrivateDnsNameOptionsResultTypeDef,
@@ -1552,8 +1679,14 @@ from .type_defs import (
     ModifyTrafficMirrorFilterRuleResultTypeDef,
     ModifyTrafficMirrorSessionRequestTypeDef,
     ModifyTrafficMirrorSessionResultTypeDef,
+    ModifyTransitGatewayAttachmentNatConfigurationRequestTypeDef,
+    ModifyTransitGatewayAttachmentNatConfigurationResultTypeDef,
     ModifyTransitGatewayMeteringPolicyRequestTypeDef,
     ModifyTransitGatewayMeteringPolicyResultTypeDef,
+    ModifyTransitGatewayNetworkFunctionAttachmentRequestTypeDef,
+    ModifyTransitGatewayNetworkFunctionAttachmentResultTypeDef,
+    ModifyTransitGatewayPeeringAttachmentRequestTypeDef,
+    ModifyTransitGatewayPeeringAttachmentResultTypeDef,
     ModifyTransitGatewayPolicyTableEntryRequestTypeDef,
     ModifyTransitGatewayPolicyTableEntryResultTypeDef,
     ModifyTransitGatewayPrefixListReferenceRequestTypeDef,
@@ -1653,6 +1786,8 @@ from .type_defs import (
     RejectTransitGatewayMulticastDomainAssociationsResultTypeDef,
     RejectTransitGatewayPeeringAttachmentRequestTypeDef,
     RejectTransitGatewayPeeringAttachmentResultTypeDef,
+    RejectTransitGatewaySseConnectAttachmentRequestTypeDef,
+    RejectTransitGatewaySseConnectAttachmentResultTypeDef,
     RejectTransitGatewayVpcAttachmentRequestTypeDef,
     RejectTransitGatewayVpcAttachmentResultTypeDef,
     RejectVpcEndpointConnectionsRequestTypeDef,
@@ -1789,6 +1924,10 @@ from .waiter import (
     NatGatewayDeletedWaiter,
     NetworkInterfaceAvailableWaiter,
     PasswordDataAvailableWaiter,
+    SecondaryNetworkAclAssociationCreateCompleteWaiter,
+    SecondaryNetworkAclAssociationDeleteCompleteWaiter,
+    SecondaryNetworkAclCreateCompleteWaiter,
+    SecondaryNetworkAclDeleteCompleteWaiter,
     SecondaryNetworkCreateCompleteWaiter,
     SecondaryNetworkDeleteCompleteWaiter,
     SecondarySubnetCreateCompleteWaiter,
@@ -1802,6 +1941,14 @@ from .waiter import (
     StoreImageTaskCompleteWaiter,
     SubnetAvailableWaiter,
     SystemStatusOkWaiter,
+    VirtualEdgeNetworkGatewayCreateCompleteWaiter,
+    VirtualEdgeNetworkGatewayDeleteCompleteWaiter,
+    VirtualEdgeNetworkGatewayRouteTableAssociationCreateCompleteWaiter,
+    VirtualEdgeNetworkGatewayRouteTableAssociationDeleteCompleteWaiter,
+    VirtualEdgeNetworkGatewayRouteTableCreateCompleteWaiter,
+    VirtualEdgeNetworkGatewayRouteTableDeleteCompleteWaiter,
+    VirtualEdgeNetworkRouteServerPeerCreateCompleteWaiter,
+    VirtualEdgeNetworkRouteServerPeerDeleteCompleteWaiter,
     VolumeAvailableWaiter,
     VolumeDeletedWaiter,
     VolumeInUseWaiter,
@@ -1921,6 +2068,16 @@ class EC2Client(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/accept_transit_gateway_peering_attachment.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#accept_transit_gateway_peering_attachment)
+        """
+
+    async def accept_transit_gateway_sse_connect_attachment(
+        self, **kwargs: Unpack[AcceptTransitGatewaySseConnectAttachmentRequestTypeDef]
+    ) -> AcceptTransitGatewaySseConnectAttachmentResultTypeDef:
+        """
+        Accepts an SSE Connect attachment to a transit gateway.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/accept_transit_gateway_sse_connect_attachment.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#accept_transit_gateway_sse_connect_attachment)
         """
 
     async def accept_transit_gateway_vpc_attachment(
@@ -2143,6 +2300,16 @@ class EC2Client(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#associate_ipam_resource_discovery)
         """
 
+    async def associate_kms_key_id(
+        self, **kwargs: Unpack[AssociateKmsKeyIdRequestTypeDef]
+    ) -> AssociateKmsKeyIdResultTypeDef:
+        """
+        Associates an additional KMS key with an encrypted Amazon EBS snapshot.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/associate_kms_key_id.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#associate_kms_key_id)
+        """
+
     async def associate_nat_gateway_address(
         self, **kwargs: Unpack[AssociateNatGatewayAddressRequestTypeDef]
     ) -> AssociateNatGatewayAddressResultTypeDef:
@@ -2152,6 +2319,16 @@ class EC2Client(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/associate_nat_gateway_address.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#associate_nat_gateway_address)
+        """
+
+    async def associate_networking_flex_cost_allocation_policy(
+        self, **kwargs: Unpack[AssociateNetworkingFlexCostAllocationPolicyRequestTypeDef]
+    ) -> AssociateNetworkingFlexCostAllocationPolicyResultTypeDef:
+        """
+        Associates a flex cost allocation policy with one or more network resources.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/associate_networking_flex_cost_allocation_policy.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#associate_networking_flex_cost_allocation_policy)
         """
 
     async def associate_route_server(
@@ -3043,6 +3220,16 @@ class EC2Client(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#create_managed_prefix_list)
         """
 
+    async def create_metric_category(
+        self, **kwargs: Unpack[CreateMetricCategoryRequestTypeDef]
+    ) -> CreateMetricCategoryResultTypeDef:
+        """
+        Creates a metric category.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/create_metric_category.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#create_metric_category)
+        """
+
     async def create_nat_gateway(
         self, **kwargs: Unpack[CreateNatGatewayRequestTypeDef]
     ) -> CreateNatGatewayResultTypeDef:
@@ -3112,6 +3299,17 @@ class EC2Client(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/create_network_interface_permission.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#create_network_interface_permission)
+        """
+
+    async def create_networking_flex_cost_allocation_policy(
+        self, **kwargs: Unpack[CreateNetworkingFlexCostAllocationPolicyRequestTypeDef]
+    ) -> CreateNetworkingFlexCostAllocationPolicyResultTypeDef:
+        """
+        Creates a flex cost allocation policy for Networking Flexible Cost Allocation
+        (FCA), a feature of Amazon Virtual Private Cloud (Amazon VPC).
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/create_networking_flex_cost_allocation_policy.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#create_networking_flex_cost_allocation_policy)
         """
 
     async def create_placement_group(
@@ -3228,6 +3426,36 @@ class EC2Client(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/create_secondary_network.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#create_secondary_network)
+        """
+
+    async def create_secondary_network_acl(
+        self, **kwargs: Unpack[CreateSecondaryNetworkAclRequestTypeDef]
+    ) -> CreateSecondaryNetworkAclResultTypeDef:
+        """
+        Creates a secondary network ACL in a secondary network.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/create_secondary_network_acl.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#create_secondary_network_acl)
+        """
+
+    async def create_secondary_network_acl_association(
+        self, **kwargs: Unpack[CreateSecondaryNetworkAclAssociationRequestTypeDef]
+    ) -> CreateSecondaryNetworkAclAssociationResultTypeDef:
+        """
+        Associates a secondary network ACL with a secondary subnet.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/create_secondary_network_acl_association.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#create_secondary_network_acl_association)
+        """
+
+    async def create_secondary_network_acl_entries(
+        self, **kwargs: Unpack[CreateSecondaryNetworkAclEntriesRequestTypeDef]
+    ) -> CreateSecondaryNetworkAclEntriesResultTypeDef:
+        """
+        Creates one or more entries in a secondary network ACL.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/create_secondary_network_acl_entries.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#create_secondary_network_acl_entries)
         """
 
     async def create_secondary_subnet(
@@ -3424,6 +3652,17 @@ class EC2Client(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#create_transit_gateway_multicast_domain)
         """
 
+    async def create_transit_gateway_network_function_attachment(
+        self, **kwargs: Unpack[CreateTransitGatewayNetworkFunctionAttachmentRequestTypeDef]
+    ) -> CreateTransitGatewayNetworkFunctionAttachmentResultTypeDef:
+        """
+        Creates a network function attachment that connects the specified transit
+        gateway to a Gateway Load Balancer endpoint service.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/create_transit_gateway_network_function_attachment.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#create_transit_gateway_network_function_attachment)
+        """
+
     async def create_transit_gateway_peering_attachment(
         self, **kwargs: Unpack[CreateTransitGatewayPeeringAttachmentRequestTypeDef]
     ) -> CreateTransitGatewayPeeringAttachmentResultTypeDef:
@@ -3551,6 +3790,66 @@ class EC2Client(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/create_verified_access_trust_provider.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#create_verified_access_trust_provider)
+        """
+
+    async def create_virtual_edge_network_gateway(
+        self, **kwargs: Unpack[CreateVirtualEdgeNetworkGatewayRequestTypeDef]
+    ) -> CreateVirtualEdgeNetworkGatewayResultTypeDef:
+        """
+        Creates a virtual edge network gateway in a secondary network.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/create_virtual_edge_network_gateway.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#create_virtual_edge_network_gateway)
+        """
+
+    async def create_virtual_edge_network_gateway_allowed_advertisement(
+        self, **kwargs: Unpack[CreateVirtualEdgeNetworkGatewayAllowedAdvertisementRequestTypeDef]
+    ) -> CreateVirtualEdgeNetworkGatewayAllowedAdvertisementResultTypeDef:
+        """
+        Creates an allowed advertisement for a virtual edge network gateway.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/create_virtual_edge_network_gateway_allowed_advertisement.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#create_virtual_edge_network_gateway_allowed_advertisement)
+        """
+
+    async def create_virtual_edge_network_gateway_route_table(
+        self, **kwargs: Unpack[CreateVirtualEdgeNetworkGatewayRouteTableRequestTypeDef]
+    ) -> CreateVirtualEdgeNetworkGatewayRouteTableResultTypeDef:
+        """
+        Creates a route table for a virtual edge network gateway.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/create_virtual_edge_network_gateway_route_table.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#create_virtual_edge_network_gateway_route_table)
+        """
+
+    async def create_virtual_edge_network_gateway_route_table_association(
+        self, **kwargs: Unpack[CreateVirtualEdgeNetworkGatewayRouteTableAssociationRequestTypeDef]
+    ) -> CreateVirtualEdgeNetworkGatewayRouteTableAssociationResultTypeDef:
+        """
+        Associates a virtual edge network gateway route table with a secondary subnet.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/create_virtual_edge_network_gateway_route_table_association.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#create_virtual_edge_network_gateway_route_table_association)
+        """
+
+    async def create_virtual_edge_network_gateway_routes(
+        self, **kwargs: Unpack[CreateVirtualEdgeNetworkGatewayRoutesRequestTypeDef]
+    ) -> CreateVirtualEdgeNetworkGatewayRoutesResultTypeDef:
+        """
+        Creates one or more static routes in a virtual edge network gateway route table.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/create_virtual_edge_network_gateway_routes.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#create_virtual_edge_network_gateway_routes)
+        """
+
+    async def create_virtual_edge_network_route_server_peer(
+        self, **kwargs: Unpack[CreateVirtualEdgeNetworkRouteServerPeerRequestTypeDef]
+    ) -> CreateVirtualEdgeNetworkRouteServerPeerResultTypeDef:
+        """
+        Creates a virtual edge network route server peer in a secondary subnet.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/create_virtual_edge_network_route_server_peer.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#create_virtual_edge_network_route_server_peer)
         """
 
     async def create_volume(
@@ -4061,6 +4360,16 @@ class EC2Client(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#delete_managed_prefix_list)
         """
 
+    async def delete_metric_category(
+        self, **kwargs: Unpack[DeleteMetricCategoryRequestTypeDef]
+    ) -> DeleteMetricCategoryResultTypeDef:
+        """
+        Deletes the specified metric category.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/delete_metric_category.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#delete_metric_category)
+        """
+
     async def delete_nat_gateway(
         self, **kwargs: Unpack[DeleteNatGatewayRequestTypeDef]
     ) -> DeleteNatGatewayResultTypeDef:
@@ -4152,6 +4461,16 @@ class EC2Client(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#delete_network_interface_permission)
         """
 
+    async def delete_networking_flex_cost_allocation_policies(
+        self, **kwargs: Unpack[DeleteNetworkingFlexCostAllocationPoliciesRequestTypeDef]
+    ) -> DeleteNetworkingFlexCostAllocationPoliciesResultTypeDef:
+        """
+        Deletes one or more flex cost allocation policies.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/delete_networking_flex_cost_allocation_policies.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#delete_networking_flex_cost_allocation_policies)
+        """
+
     async def delete_placement_group(
         self, **kwargs: Unpack[DeletePlacementGroupRequestTypeDef]
     ) -> EmptyResponseMetadataTypeDef:
@@ -4240,6 +4559,36 @@ class EC2Client(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/delete_secondary_network.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#delete_secondary_network)
+        """
+
+    async def delete_secondary_network_acl(
+        self, **kwargs: Unpack[DeleteSecondaryNetworkAclRequestTypeDef]
+    ) -> DeleteSecondaryNetworkAclResultTypeDef:
+        """
+        Deletes a secondary network ACL.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/delete_secondary_network_acl.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#delete_secondary_network_acl)
+        """
+
+    async def delete_secondary_network_acl_association(
+        self, **kwargs: Unpack[DeleteSecondaryNetworkAclAssociationRequestTypeDef]
+    ) -> DeleteSecondaryNetworkAclAssociationResultTypeDef:
+        """
+        Deletes an association between a secondary network ACL and a secondary subnet.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/delete_secondary_network_acl_association.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#delete_secondary_network_acl_association)
+        """
+
+    async def delete_secondary_network_acl_entries(
+        self, **kwargs: Unpack[DeleteSecondaryNetworkAclEntriesRequestTypeDef]
+    ) -> DeleteSecondaryNetworkAclEntriesResultTypeDef:
+        """
+        Deletes one or more entries from a secondary network ACL.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/delete_secondary_network_acl_entries.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#delete_secondary_network_acl_entries)
         """
 
     async def delete_secondary_subnet(
@@ -4420,6 +4769,16 @@ class EC2Client(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#delete_transit_gateway_multicast_domain)
         """
 
+    async def delete_transit_gateway_network_function_attachment(
+        self, **kwargs: Unpack[DeleteTransitGatewayNetworkFunctionAttachmentRequestTypeDef]
+    ) -> DeleteTransitGatewayNetworkFunctionAttachmentResultTypeDef:
+        """
+        Deletes the specified network function attachment.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/delete_transit_gateway_network_function_attachment.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#delete_transit_gateway_network_function_attachment)
+        """
+
     async def delete_transit_gateway_peering_attachment(
         self, **kwargs: Unpack[DeleteTransitGatewayPeeringAttachmentRequestTypeDef]
     ) -> DeleteTransitGatewayPeeringAttachmentResultTypeDef:
@@ -4539,6 +4898,68 @@ class EC2Client(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/delete_verified_access_trust_provider.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#delete_verified_access_trust_provider)
+        """
+
+    async def delete_virtual_edge_network_gateway(
+        self, **kwargs: Unpack[DeleteVirtualEdgeNetworkGatewayRequestTypeDef]
+    ) -> DeleteVirtualEdgeNetworkGatewayResultTypeDef:
+        """
+        Deletes a virtual edge network gateway.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/delete_virtual_edge_network_gateway.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#delete_virtual_edge_network_gateway)
+        """
+
+    async def delete_virtual_edge_network_gateway_allowed_advertisement(
+        self, **kwargs: Unpack[DeleteVirtualEdgeNetworkGatewayAllowedAdvertisementRequestTypeDef]
+    ) -> DeleteVirtualEdgeNetworkGatewayAllowedAdvertisementResultTypeDef:
+        """
+        Deletes an allowed advertisement from a virtual edge network gateway.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/delete_virtual_edge_network_gateway_allowed_advertisement.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#delete_virtual_edge_network_gateway_allowed_advertisement)
+        """
+
+    async def delete_virtual_edge_network_gateway_route_table(
+        self, **kwargs: Unpack[DeleteVirtualEdgeNetworkGatewayRouteTableRequestTypeDef]
+    ) -> DeleteVirtualEdgeNetworkGatewayRouteTableResultTypeDef:
+        """
+        Deletes a virtual edge network gateway route table.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/delete_virtual_edge_network_gateway_route_table.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#delete_virtual_edge_network_gateway_route_table)
+        """
+
+    async def delete_virtual_edge_network_gateway_route_table_association(
+        self, **kwargs: Unpack[DeleteVirtualEdgeNetworkGatewayRouteTableAssociationRequestTypeDef]
+    ) -> DeleteVirtualEdgeNetworkGatewayRouteTableAssociationResultTypeDef:
+        """
+        Deletes an association between a virtual edge network gateway route table and a
+        secondary subnet.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/delete_virtual_edge_network_gateway_route_table_association.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#delete_virtual_edge_network_gateway_route_table_association)
+        """
+
+    async def delete_virtual_edge_network_gateway_routes(
+        self, **kwargs: Unpack[DeleteVirtualEdgeNetworkGatewayRoutesRequestTypeDef]
+    ) -> DeleteVirtualEdgeNetworkGatewayRoutesResultTypeDef:
+        """
+        Deletes one or more static routes from a virtual edge network gateway route
+        table.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/delete_virtual_edge_network_gateway_routes.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#delete_virtual_edge_network_gateway_routes)
+        """
+
+    async def delete_virtual_edge_network_route_server_peer(
+        self, **kwargs: Unpack[DeleteVirtualEdgeNetworkRouteServerPeerRequestTypeDef]
+    ) -> DeleteVirtualEdgeNetworkRouteServerPeerResultTypeDef:
+        """
+        Deletes a virtual edge network route server peer.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/delete_virtual_edge_network_route_server_peer.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#delete_virtual_edge_network_route_server_peer)
         """
 
     async def delete_volume(
@@ -5813,6 +6234,16 @@ class EC2Client(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#describe_managed_prefix_lists)
         """
 
+    async def describe_metric_categories(
+        self, **kwargs: Unpack[DescribeMetricCategoriesRequestTypeDef]
+    ) -> DescribeMetricCategoriesResultTypeDef:
+        """
+        Describes the specified metric categories, or all of your metric categories.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/describe_metric_categories.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#describe_metric_categories)
+        """
+
     async def describe_moving_addresses(
         self, **kwargs: Unpack[DescribeMovingAddressesRequestTypeDef]
     ) -> DescribeMovingAddressesResultTypeDef:
@@ -5911,6 +6342,27 @@ class EC2Client(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/describe_network_interfaces.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#describe_network_interfaces)
+        """
+
+    async def describe_networking_flex_cost_allocation_policies(
+        self, **kwargs: Unpack[DescribeNetworkingFlexCostAllocationPoliciesRequestTypeDef]
+    ) -> DescribeNetworkingFlexCostAllocationPoliciesResultTypeDef:
+        """
+        Describes one or more of your flex cost allocation policies.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/describe_networking_flex_cost_allocation_policies.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#describe_networking_flex_cost_allocation_policies)
+        """
+
+    async def describe_networking_flex_cost_allocation_policy_associations(
+        self, **kwargs: Unpack[DescribeNetworkingFlexCostAllocationPolicyAssociationsRequestTypeDef]
+    ) -> DescribeNetworkingFlexCostAllocationPolicyAssociationsResultTypeDef:
+        """
+        Describes the associations between your flex cost allocation policies and
+        network resources.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/describe_networking_flex_cost_allocation_policy_associations.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#describe_networking_flex_cost_allocation_policy_associations)
         """
 
     async def describe_outpost_lags(
@@ -6095,6 +6547,36 @@ class EC2Client(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/describe_secondary_interfaces.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#describe_secondary_interfaces)
+        """
+
+    async def describe_secondary_network_acl_associations(
+        self, **kwargs: Unpack[DescribeSecondaryNetworkAclAssociationsRequestTypeDef]
+    ) -> DescribeSecondaryNetworkAclAssociationsResultTypeDef:
+        """
+        Describes one or more secondary network ACL associations.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/describe_secondary_network_acl_associations.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#describe_secondary_network_acl_associations)
+        """
+
+    async def describe_secondary_network_acl_entries(
+        self, **kwargs: Unpack[DescribeSecondaryNetworkAclEntriesRequestTypeDef]
+    ) -> DescribeSecondaryNetworkAclEntriesResultTypeDef:
+        """
+        Describes the entries in your secondary network ACLs.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/describe_secondary_network_acl_entries.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#describe_secondary_network_acl_entries)
+        """
+
+    async def describe_secondary_network_acls(
+        self, **kwargs: Unpack[DescribeSecondaryNetworkAclsRequestTypeDef]
+    ) -> DescribeSecondaryNetworkAclsResultTypeDef:
+        """
+        Describes one or more secondary network ACLs.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/describe_secondary_network_acls.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#describe_secondary_network_acls)
         """
 
     async def describe_secondary_networks(
@@ -6394,6 +6876,16 @@ class EC2Client(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#describe_transit_gateway_multicast_domains)
         """
 
+    async def describe_transit_gateway_network_function_attachments(
+        self, **kwargs: Unpack[DescribeTransitGatewayNetworkFunctionAttachmentsRequestTypeDef]
+    ) -> DescribeTransitGatewayNetworkFunctionAttachmentsResultTypeDef:
+        """
+        Describes one or more network function attachments.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/describe_transit_gateway_network_function_attachments.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#describe_transit_gateway_network_function_attachments)
+        """
+
     async def describe_transit_gateway_peering_attachments(
         self, **kwargs: Unpack[DescribeTransitGatewayPeeringAttachmentsRequestTypeDef]
     ) -> DescribeTransitGatewayPeeringAttachmentsResultTypeDef:
@@ -6512,6 +7004,89 @@ class EC2Client(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/describe_verified_access_trust_providers.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#describe_verified_access_trust_providers)
+        """
+
+    async def describe_virtual_edge_network_gateway_allowed_advertisements(
+        self, **kwargs: Unpack[DescribeVirtualEdgeNetworkGatewayAllowedAdvertisementsRequestTypeDef]
+    ) -> DescribeVirtualEdgeNetworkGatewayAllowedAdvertisementsResultTypeDef:
+        """
+        Describes the allowed advertisements for your virtual edge network gateways.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/describe_virtual_edge_network_gateway_allowed_advertisements.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#describe_virtual_edge_network_gateway_allowed_advertisements)
+        """
+
+    async def describe_virtual_edge_network_gateway_route_table_associations(
+        self,
+        **kwargs: Unpack[DescribeVirtualEdgeNetworkGatewayRouteTableAssociationsRequestTypeDef],
+    ) -> DescribeVirtualEdgeNetworkGatewayRouteTableAssociationsResultTypeDef:
+        """
+        Describes one or more virtual edge network gateway route table associations.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/describe_virtual_edge_network_gateway_route_table_associations.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#describe_virtual_edge_network_gateway_route_table_associations)
+        """
+
+    async def describe_virtual_edge_network_gateway_route_table_fib(
+        self, **kwargs: Unpack[DescribeVirtualEdgeNetworkGatewayRouteTableFibRequestTypeDef]
+    ) -> DescribeVirtualEdgeNetworkGatewayRouteTableFibResultTypeDef:
+        """
+        Describes the forwarding information base (FIB) of a virtual edge network
+        gateway route table.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/describe_virtual_edge_network_gateway_route_table_fib.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#describe_virtual_edge_network_gateway_route_table_fib)
+        """
+
+    async def describe_virtual_edge_network_gateway_route_table_rib(
+        self, **kwargs: Unpack[DescribeVirtualEdgeNetworkGatewayRouteTableRibRequestTypeDef]
+    ) -> DescribeVirtualEdgeNetworkGatewayRouteTableRibResultTypeDef:
+        """
+        Describes the routing information base (RIB) of a virtual edge network gateway
+        route table.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/describe_virtual_edge_network_gateway_route_table_rib.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#describe_virtual_edge_network_gateway_route_table_rib)
+        """
+
+    async def describe_virtual_edge_network_gateway_route_tables(
+        self, **kwargs: Unpack[DescribeVirtualEdgeNetworkGatewayRouteTablesRequestTypeDef]
+    ) -> DescribeVirtualEdgeNetworkGatewayRouteTablesResultTypeDef:
+        """
+        Describes one or more virtual edge network gateway route tables.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/describe_virtual_edge_network_gateway_route_tables.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#describe_virtual_edge_network_gateway_route_tables)
+        """
+
+    async def describe_virtual_edge_network_gateway_routes(
+        self, **kwargs: Unpack[DescribeVirtualEdgeNetworkGatewayRoutesRequestTypeDef]
+    ) -> DescribeVirtualEdgeNetworkGatewayRoutesResultTypeDef:
+        """
+        Describes the static routes in your virtual edge network gateway route tables.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/describe_virtual_edge_network_gateway_routes.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#describe_virtual_edge_network_gateway_routes)
+        """
+
+    async def describe_virtual_edge_network_gateways(
+        self, **kwargs: Unpack[DescribeVirtualEdgeNetworkGatewaysRequestTypeDef]
+    ) -> DescribeVirtualEdgeNetworkGatewaysResultTypeDef:
+        """
+        Describes one or more virtual edge network gateways.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/describe_virtual_edge_network_gateways.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#describe_virtual_edge_network_gateways)
+        """
+
+    async def describe_virtual_edge_network_route_server_peers(
+        self, **kwargs: Unpack[DescribeVirtualEdgeNetworkRouteServerPeersRequestTypeDef]
+    ) -> DescribeVirtualEdgeNetworkRouteServerPeersResultTypeDef:
+        """
+        Describes one or more virtual edge network route server peers.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/describe_virtual_edge_network_route_server_peers.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#describe_virtual_edge_network_route_server_peers)
         """
 
     async def describe_volume_attribute(
@@ -6853,6 +7428,29 @@ class EC2Client(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#disable_aws_network_performance_metric_subscription)
         """
 
+    async def disable_aws_organizations_feature(
+        self, **kwargs: Unpack[DisableAwsOrganizationsFeatureRequestTypeDef]
+    ) -> DisableAwsOrganizationsFeatureResultTypeDef:
+        """
+        Disables the specified feature of the Amazon EC2 integration with Amazon Web
+        Services Organizations for your organization in the specified Amazon Web
+        Services Region.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/disable_aws_organizations_feature.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#disable_aws_organizations_feature)
+        """
+
+    async def disable_aws_organizations_management(
+        self, **kwargs: Unpack[DisableAwsOrganizationsManagementRequestTypeDef]
+    ) -> DisableAwsOrganizationsManagementResultTypeDef:
+        """
+        Disables the Amazon EC2 integration with Amazon Web Services Organizations for
+        your organization in the specified Amazon Web Services Region.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/disable_aws_organizations_management.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#disable_aws_organizations_management)
+        """
+
     async def disable_capacity_manager(
         self, **kwargs: Unpack[DisableCapacityManagerRequestTypeDef]
     ) -> DisableCapacityManagerResultTypeDef:
@@ -7136,6 +7734,16 @@ class EC2Client(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#disassociate_ipam_resource_discovery)
         """
 
+    async def disassociate_kms_key_id(
+        self, **kwargs: Unpack[DisassociateKmsKeyIdRequestTypeDef]
+    ) -> DisassociateKmsKeyIdResultTypeDef:
+        """
+        Removes an associated KMS key from an Amazon EBS snapshot.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/disassociate_kms_key_id.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#disassociate_kms_key_id)
+        """
+
     async def disassociate_nat_gateway_address(
         self, **kwargs: Unpack[DisassociateNatGatewayAddressRequestTypeDef]
     ) -> DisassociateNatGatewayAddressResultTypeDef:
@@ -7144,6 +7752,16 @@ class EC2Client(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/disassociate_nat_gateway_address.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#disassociate_nat_gateway_address)
+        """
+
+    async def disassociate_networking_flex_cost_allocation_policy(
+        self, **kwargs: Unpack[DisassociateNetworkingFlexCostAllocationPolicyRequestTypeDef]
+    ) -> DisassociateNetworkingFlexCostAllocationPolicyResultTypeDef:
+        """
+        Disassociates a flex cost allocation policy from one or more network resources.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/disassociate_networking_flex_cost_allocation_policy.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#disassociate_networking_flex_cost_allocation_policy)
         """
 
     async def disassociate_route_server(
@@ -7276,6 +7894,29 @@ class EC2Client(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/enable_aws_network_performance_metric_subscription.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#enable_aws_network_performance_metric_subscription)
+        """
+
+    async def enable_aws_organizations_feature(
+        self, **kwargs: Unpack[EnableAwsOrganizationsFeatureRequestTypeDef]
+    ) -> EnableAwsOrganizationsFeatureResultTypeDef:
+        """
+        Enables the specified feature of the Amazon EC2 integration with Amazon Web
+        Services Organizations for your organization in the specified Amazon Web
+        Services Region.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/enable_aws_organizations_feature.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#enable_aws_organizations_feature)
+        """
+
+    async def enable_aws_organizations_management(
+        self, **kwargs: Unpack[EnableAwsOrganizationsManagementRequestTypeDef]
+    ) -> EnableAwsOrganizationsManagementResultTypeDef:
+        """
+        Enables the Amazon EC2 integration with Amazon Web Services Organizations for
+        your organization in the specified Amazon Web Services Region.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/enable_aws_organizations_management.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#enable_aws_organizations_management)
         """
 
     async def enable_capacity_manager(
@@ -7552,6 +8193,18 @@ class EC2Client(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#export_verified_access_instance_client_configuration)
         """
 
+    async def failover_volumes(
+        self, **kwargs: Unpack[FailoverVolumesRequestTypeDef]
+    ) -> FailoverVolumesResultTypeDef:
+        """
+        Initiates a failover for a single Multi-Availability Zone (Multi-AZ) EBS
+        volume, or fails over all Multi-AZ volumes that are attached to an instance and
+        have their active replica in the instance's Availability Zone.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/failover_volumes.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#failover_volumes)
+        """
+
     async def get_active_vpn_tunnel_status(
         self, **kwargs: Unpack[GetActiveVpnTunnelStatusRequestTypeDef]
     ) -> GetActiveVpnTunnelStatusResultTypeDef:
@@ -7607,6 +8260,18 @@ class EC2Client(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#get_aws_network_performance_data)
         """
 
+    async def get_aws_organizations_feature_state(
+        self, **kwargs: Unpack[GetAwsOrganizationsFeatureStateRequestTypeDef]
+    ) -> GetAwsOrganizationsFeatureStateResultTypeDef:
+        """
+        Gets the state of the specified feature of the Amazon EC2 integration with
+        Amazon Web Services Organizations for your organization in the specified Amazon
+        Web Services Region.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/get_aws_organizations_feature_state.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#get_aws_organizations_feature_state)
+        """
+
     async def get_capacity_manager_attributes(
         self, **kwargs: Unpack[GetCapacityManagerAttributesRequestTypeDef]
     ) -> GetCapacityManagerAttributesResultTypeDef:
@@ -7649,6 +8314,17 @@ class EC2Client(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/get_capacity_manager_monitored_tag_keys.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#get_capacity_manager_monitored_tag_keys)
+        """
+
+    async def get_capacity_manager_supportability_scores(
+        self, **kwargs: Unpack[GetCapacityManagerSupportabilityScoresRequestTypeDef]
+    ) -> GetCapacityManagerSupportabilityScoresResultTypeDef:
+        """
+        Scores how well each instance type and Availability Zone combination can
+        support a capacity request, based on current Amazon EC2 capacity.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/get_capacity_manager_supportability_scores.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#get_capacity_manager_supportability_scores)
         """
 
     async def get_capacity_reservation_usage(
@@ -7807,6 +8483,16 @@ class EC2Client(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/get_image_block_public_access_state.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#get_image_block_public_access_state)
+        """
+
+    async def get_image_findings(
+        self, **kwargs: Unpack[GetImageFindingsRequestTypeDef]
+    ) -> GetImageFindingsResultTypeDef:
+        """
+        Describes the Amazon Inspector vulnerability findings for the specified AMI.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/get_image_findings.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#get_image_findings)
         """
 
     async def get_instance_metadata_defaults(
@@ -8109,6 +8795,16 @@ class EC2Client(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#get_network_insights_access_scope_content)
         """
 
+    async def get_networking_flex_cost_allocation_policy_versions(
+        self, **kwargs: Unpack[GetNetworkingFlexCostAllocationPolicyVersionsRequestTypeDef]
+    ) -> GetNetworkingFlexCostAllocationPolicyVersionsResultTypeDef:
+        """
+        Retrieves the versions of a flex cost allocation policy.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/get_networking_flex_cost_allocation_policy_versions.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#get_networking_flex_cost_allocation_policy_versions)
+        """
+
     async def get_password_data(
         self, **kwargs: Unpack[GetPasswordDataRequestTypeDef]
     ) -> GetPasswordDataResultTypeDef:
@@ -8212,6 +8908,16 @@ class EC2Client(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/get_subnet_cidr_reservations.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#get_subnet_cidr_reservations)
+        """
+
+    async def get_transit_gateway_attachment_nat_configuration(
+        self, **kwargs: Unpack[GetTransitGatewayAttachmentNatConfigurationRequestTypeDef]
+    ) -> GetTransitGatewayAttachmentNatConfigurationResultTypeDef:
+        """
+        Describes the NAT configuration for the specified transit gateway attachment.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/get_transit_gateway_attachment_nat_configuration.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#get_transit_gateway_attachment_nat_configuration)
         """
 
     async def get_transit_gateway_attachment_propagations(
@@ -8913,6 +9619,16 @@ class EC2Client(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#modify_managed_resource_visibility)
         """
 
+    async def modify_metric_category(
+        self, **kwargs: Unpack[ModifyMetricCategoryRequestTypeDef]
+    ) -> ModifyMetricCategoryResultTypeDef:
+        """
+        Modifies the metrics in the specified metric category.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/modify_metric_category.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#modify_metric_category)
+        """
+
     async def modify_network_interface_attribute(
         self, **kwargs: Unpack[ModifyNetworkInterfaceAttributeRequestTypeDef]
     ) -> EmptyResponseMetadataTypeDef:
@@ -8921,6 +9637,16 @@ class EC2Client(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/modify_network_interface_attribute.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#modify_network_interface_attribute)
+        """
+
+    async def modify_networking_flex_cost_allocation_policy(
+        self, **kwargs: Unpack[ModifyNetworkingFlexCostAllocationPolicyRequestTypeDef]
+    ) -> ModifyNetworkingFlexCostAllocationPolicyResultTypeDef:
+        """
+        Modifies a flex cost allocation policy.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/modify_networking_flex_cost_allocation_policy.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#modify_networking_flex_cost_allocation_policy)
         """
 
     async def modify_private_dns_name_options(
@@ -9054,6 +9780,16 @@ class EC2Client(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#modify_transit_gateway)
         """
 
+    async def modify_transit_gateway_attachment_nat_configuration(
+        self, **kwargs: Unpack[ModifyTransitGatewayAttachmentNatConfigurationRequestTypeDef]
+    ) -> ModifyTransitGatewayAttachmentNatConfigurationResultTypeDef:
+        """
+        Modifies the NAT configuration for the specified transit gateway attachment.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/modify_transit_gateway_attachment_nat_configuration.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#modify_transit_gateway_attachment_nat_configuration)
+        """
+
     async def modify_transit_gateway_metering_policy(
         self, **kwargs: Unpack[ModifyTransitGatewayMeteringPolicyRequestTypeDef]
     ) -> ModifyTransitGatewayMeteringPolicyResultTypeDef:
@@ -9062,6 +9798,27 @@ class EC2Client(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/modify_transit_gateway_metering_policy.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#modify_transit_gateway_metering_policy)
+        """
+
+    async def modify_transit_gateway_network_function_attachment(
+        self, **kwargs: Unpack[ModifyTransitGatewayNetworkFunctionAttachmentRequestTypeDef]
+    ) -> ModifyTransitGatewayNetworkFunctionAttachmentResultTypeDef:
+        """
+        Adds Availability Zones to or removes Availability Zones from the specified
+        network function attachment.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/modify_transit_gateway_network_function_attachment.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#modify_transit_gateway_network_function_attachment)
+        """
+
+    async def modify_transit_gateway_peering_attachment(
+        self, **kwargs: Unpack[ModifyTransitGatewayPeeringAttachmentRequestTypeDef]
+    ) -> ModifyTransitGatewayPeeringAttachmentResultTypeDef:
+        """
+        Modifies the options for a transit gateway peering attachment.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/modify_transit_gateway_peering_attachment.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#modify_transit_gateway_peering_attachment)
         """
 
     async def modify_transit_gateway_policy_table_entry(
@@ -9580,6 +10337,16 @@ class EC2Client(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/reject_transit_gateway_peering_attachment.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#reject_transit_gateway_peering_attachment)
+        """
+
+    async def reject_transit_gateway_sse_connect_attachment(
+        self, **kwargs: Unpack[RejectTransitGatewaySseConnectAttachmentRequestTypeDef]
+    ) -> RejectTransitGatewaySseConnectAttachmentResultTypeDef:
+        """
+        Rejects an SSE Connect attachment to a transit gateway.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/reject_transit_gateway_sse_connect_attachment.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#reject_transit_gateway_sse_connect_attachment)
         """
 
     async def reject_transit_gateway_vpc_attachment(
@@ -10974,6 +11741,17 @@ class EC2Client(AioBaseClient):
 
     @overload  # type: ignore[override]
     def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["describe_metric_categories"]
+    ) -> DescribeMetricCategoriesPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
         self, operation_name: Literal["describe_moving_addresses"]
     ) -> DescribeMovingAddressesPaginator:
         """
@@ -11064,6 +11842,29 @@ class EC2Client(AioBaseClient):
     def get_paginator(  # type: ignore[override]
         self, operation_name: Literal["describe_network_interfaces"]
     ) -> DescribeNetworkInterfacesPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["describe_networking_flex_cost_allocation_policies"]
+    ) -> DescribeNetworkingFlexCostAllocationPoliciesPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self,
+        operation_name: Literal["describe_networking_flex_cost_allocation_policy_associations"],
+    ) -> DescribeNetworkingFlexCostAllocationPolicyAssociationsPaginator:
         """
         Create a paginator for an operation.
 
@@ -11207,6 +12008,39 @@ class EC2Client(AioBaseClient):
     def get_paginator(  # type: ignore[override]
         self, operation_name: Literal["describe_secondary_interfaces"]
     ) -> DescribeSecondaryInterfacesPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["describe_secondary_network_acl_associations"]
+    ) -> DescribeSecondaryNetworkAclAssociationsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["describe_secondary_network_acl_entries"]
+    ) -> DescribeSecondaryNetworkAclEntriesPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["describe_secondary_network_acls"]
+    ) -> DescribeSecondaryNetworkAclsPaginator:
         """
         Create a paginator for an operation.
 
@@ -11590,6 +12424,96 @@ class EC2Client(AioBaseClient):
 
     @overload  # type: ignore[override]
     def get_paginator(  # type: ignore[override]
+        self,
+        operation_name: Literal["describe_virtual_edge_network_gateway_allowed_advertisements"],
+    ) -> DescribeVirtualEdgeNetworkGatewayAllowedAdvertisementsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self,
+        operation_name: Literal["describe_virtual_edge_network_gateway_route_table_associations"],
+    ) -> DescribeVirtualEdgeNetworkGatewayRouteTableAssociationsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["describe_virtual_edge_network_gateway_route_table_fib"]
+    ) -> DescribeVirtualEdgeNetworkGatewayRouteTableFibPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["describe_virtual_edge_network_gateway_route_table_rib"]
+    ) -> DescribeVirtualEdgeNetworkGatewayRouteTableRibPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["describe_virtual_edge_network_gateway_route_tables"]
+    ) -> DescribeVirtualEdgeNetworkGatewayRouteTablesPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["describe_virtual_edge_network_gateway_routes"]
+    ) -> DescribeVirtualEdgeNetworkGatewayRoutesPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["describe_virtual_edge_network_gateways"]
+    ) -> DescribeVirtualEdgeNetworkGatewaysPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["describe_virtual_edge_network_route_server_peers"]
+    ) -> DescribeVirtualEdgeNetworkRouteServerPeersPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
         self, operation_name: Literal["describe_volume_status"]
     ) -> DescribeVolumeStatusPaginator:
         """
@@ -11790,6 +12714,17 @@ class EC2Client(AioBaseClient):
     def get_paginator(  # type: ignore[override]
         self, operation_name: Literal["get_groups_for_capacity_reservation"]
     ) -> GetGroupsForCapacityReservationPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["get_image_findings"]
+    ) -> GetImageFindingsPaginator:
         """
         Create a paginator for an operation.
 
@@ -12338,6 +13273,50 @@ class EC2Client(AioBaseClient):
 
     @overload  # type: ignore[override]
     def get_waiter(  # type: ignore[override]
+        self, waiter_name: Literal["secondary_network_acl_association_create_complete"]
+    ) -> SecondaryNetworkAclAssociationCreateCompleteWaiter:
+        """
+        Returns an object that can wait for some condition.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/get_waiter.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#get_waiter)
+        """
+
+    @overload  # type: ignore[override]
+    def get_waiter(  # type: ignore[override]
+        self, waiter_name: Literal["secondary_network_acl_association_delete_complete"]
+    ) -> SecondaryNetworkAclAssociationDeleteCompleteWaiter:
+        """
+        Returns an object that can wait for some condition.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/get_waiter.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#get_waiter)
+        """
+
+    @overload  # type: ignore[override]
+    def get_waiter(  # type: ignore[override]
+        self, waiter_name: Literal["secondary_network_acl_create_complete"]
+    ) -> SecondaryNetworkAclCreateCompleteWaiter:
+        """
+        Returns an object that can wait for some condition.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/get_waiter.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#get_waiter)
+        """
+
+    @overload  # type: ignore[override]
+    def get_waiter(  # type: ignore[override]
+        self, waiter_name: Literal["secondary_network_acl_delete_complete"]
+    ) -> SecondaryNetworkAclDeleteCompleteWaiter:
+        """
+        Returns an object that can wait for some condition.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/get_waiter.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#get_waiter)
+        """
+
+    @overload  # type: ignore[override]
+    def get_waiter(  # type: ignore[override]
         self, waiter_name: Literal["secondary_network_create_complete"]
     ) -> SecondaryNetworkCreateCompleteWaiter:
         """
@@ -12472,6 +13451,100 @@ class EC2Client(AioBaseClient):
     def get_waiter(  # type: ignore[override]
         self, waiter_name: Literal["system_status_ok"]
     ) -> SystemStatusOkWaiter:
+        """
+        Returns an object that can wait for some condition.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/get_waiter.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#get_waiter)
+        """
+
+    @overload  # type: ignore[override]
+    def get_waiter(  # type: ignore[override]
+        self, waiter_name: Literal["virtual_edge_network_gateway_create_complete"]
+    ) -> VirtualEdgeNetworkGatewayCreateCompleteWaiter:
+        """
+        Returns an object that can wait for some condition.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/get_waiter.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#get_waiter)
+        """
+
+    @overload  # type: ignore[override]
+    def get_waiter(  # type: ignore[override]
+        self, waiter_name: Literal["virtual_edge_network_gateway_delete_complete"]
+    ) -> VirtualEdgeNetworkGatewayDeleteCompleteWaiter:
+        """
+        Returns an object that can wait for some condition.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/get_waiter.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#get_waiter)
+        """
+
+    @overload  # type: ignore[override]
+    def get_waiter(  # type: ignore[override]
+        self,
+        waiter_name: Literal[
+            "virtual_edge_network_gateway_route_table_association_create_complete"
+        ],
+    ) -> VirtualEdgeNetworkGatewayRouteTableAssociationCreateCompleteWaiter:
+        """
+        Returns an object that can wait for some condition.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/get_waiter.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#get_waiter)
+        """
+
+    @overload  # type: ignore[override]
+    def get_waiter(  # type: ignore[override]
+        self,
+        waiter_name: Literal[
+            "virtual_edge_network_gateway_route_table_association_delete_complete"
+        ],
+    ) -> VirtualEdgeNetworkGatewayRouteTableAssociationDeleteCompleteWaiter:
+        """
+        Returns an object that can wait for some condition.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/get_waiter.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#get_waiter)
+        """
+
+    @overload  # type: ignore[override]
+    def get_waiter(  # type: ignore[override]
+        self, waiter_name: Literal["virtual_edge_network_gateway_route_table_create_complete"]
+    ) -> VirtualEdgeNetworkGatewayRouteTableCreateCompleteWaiter:
+        """
+        Returns an object that can wait for some condition.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/get_waiter.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#get_waiter)
+        """
+
+    @overload  # type: ignore[override]
+    def get_waiter(  # type: ignore[override]
+        self, waiter_name: Literal["virtual_edge_network_gateway_route_table_delete_complete"]
+    ) -> VirtualEdgeNetworkGatewayRouteTableDeleteCompleteWaiter:
+        """
+        Returns an object that can wait for some condition.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/get_waiter.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#get_waiter)
+        """
+
+    @overload  # type: ignore[override]
+    def get_waiter(  # type: ignore[override]
+        self, waiter_name: Literal["virtual_edge_network_route_server_peer_create_complete"]
+    ) -> VirtualEdgeNetworkRouteServerPeerCreateCompleteWaiter:
+        """
+        Returns an object that can wait for some condition.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/client/get_waiter.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/client/#get_waiter)
+        """
+
+    @overload  # type: ignore[override]
+    def get_waiter(  # type: ignore[override]
+        self, waiter_name: Literal["virtual_edge_network_route_server_peer_delete_complete"]
+    ) -> VirtualEdgeNetworkRouteServerPeerDeleteCompleteWaiter:
         """
         Returns an object that can wait for some condition.
 

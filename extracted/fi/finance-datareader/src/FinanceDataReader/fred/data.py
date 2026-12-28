@@ -29,7 +29,7 @@ class FredReader:
         url = f'https://fred.stlouisfed.org/graph/fredgraph.csv?id={self.symbol}&cosd={start_str}&coed={end_str}'
         r = requests.get(url)
         if 'content-disposition' not in r.headers:
-            print(f'"symbol {self.symbol}" not found')
+            print(f'FRED symbol "{self.symbol}" not found (HTTP {r.status_code})')
             return None
         
         fname = re.findall(r'filename="(.+)"', r.headers['content-disposition'])[0]
@@ -49,7 +49,7 @@ class FredReader:
             return merged
 
         elif fname.endswith('.csv'):
-            df = pd.read_csv(url, parse_dates=['observation_date'], na_values='.')
+            df = pd.read_csv(BytesIO(r.content), parse_dates=['observation_date'], na_values='.')
             df = df.set_index('observation_date')
             df.index = df.index.rename('DATE')
             df = df.replace('.', '')

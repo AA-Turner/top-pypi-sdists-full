@@ -115,13 +115,60 @@ pub(crate) fn spawn_guarded(command: &mut Command) -> std::io::Result<Child> {
 }
 
 pub(crate) fn extra_command(extra: &ExtraCommand) -> Command {
-    let mut command = Command::new(&extra.program);
+    let mut command =
+        crate::core::ManagedCommand::new(&extra.program, crate::core::ChildEnvPolicy::Probe)
+            .into_command();
     command.args(&extra.args).current_dir(&extra.cwd);
-    // Repository lint extras may delegate their Cargo work through Soldr;
-    // scrub porcelain mode so child `soldr cargo` runs emit plain output (soldr#5114).
-    porcelain_lint::scrub_child_env(&mut command);
     command.env_key(crate::core::EnvKey::SoldrInternalLintExtra, "1");
     command
+}
+
+/// Admit an external lint tool, leaving a slot for any wrapped compiler it
+/// may start. Dropping the lease releases capacity on every exit.
+pub(crate) fn acquire_external_lint_capacity(
+    cache_enabled: bool,
+) -> Result<Option<crate::daemon::client::ResidentCapacityLease>, SoldrError> {
+    if !cache_enabled || shares_resident_capacity() {
+        return Ok(None);
+    }
+    let sock = crate::daemon::client::default_sock_path(&SoldrPaths::new()?);
+    crate::rustfmt_admission::acquire_starting_daemon(
+        || crate::daemon::client::acquire_lint_capacity(&sock, 1),
+        || {
+            crate::soldr_main::start_daemon_route(crate::soldr_main::DAEMON_START_ROUTE_BUDGET)
+                .map_err(|error| error.to_string())
+        },
+    )
+    .map(Some)
+    .map_err(|error| SoldrError::Other(format!("lint: external tool admission failed: {error}")))
+}
+
+pub(crate) fn shares_resident_capacity() -> bool {
+    matches_capacity_root(crate::core::EnvKey::SoldrResidentCapacityRoot)
+}
+
+pub(crate) fn matches_capacity_root(key: crate::core::EnvKey) -> bool {
+    key.var().is_ok_and(|root| {
+        SoldrPaths::new().is_ok_and(|paths| {
+            crate::core::lint_priority::root_marker(&paths.root).is_ok_and(|marker| marker == root)
+        })
+    })
+}
+
+/// Children share the outer resident lease (for example a linter invoking
+/// Soldr's own formatter or toolchain preparation).
+pub(crate) fn mark_resident_child(
+    command: &mut Command,
+    lease: Option<&crate::daemon::client::ResidentCapacityLease>,
+) {
+    if !lease.is_some_and(|lease| lease.permits() > 0) {
+        return;
+    }
+    if let Ok(marker) = SoldrPaths::new().and_then(|paths| {
+        crate::core::lint_priority::root_marker(&paths.root).map_err(SoldrError::from)
+    }) {
+        command.env_key(crate::core::EnvKey::SoldrResidentCapacityRoot, marker);
+    }
 }
 
 /// Run a whole plan under porcelain: one log, one summary line. Stops at the
@@ -130,8 +177,7 @@ pub(crate) fn extra_command(extra: &ExtraCommand) -> Command {
 /// parallelism and disjoint cross-target directories (soldr#4519).
 pub(crate) fn run_porcelain(
     steps: Vec<PlannedStep>,
-    cache_enabled: bool,
-    trust_inherited_soldr_env: bool,
+    policy: crate::front_door_policy::FrontDoorPolicy,
 ) -> Result<i32, SoldrError> {
     let cwd = std::env::current_dir()
         .map_err(|e| SoldrError::Other(format!("lint: cannot resolve current directory: {e}")))?;
@@ -153,8 +199,7 @@ pub(crate) fn run_porcelain(
                     &soldr,
                     &cwd,
                     host_triple,
-                    cache_enabled,
-                    trust_inherited_soldr_env,
+                    policy,
                     &mut evidence,
                     &mut outcomes,
                 )? {
@@ -183,13 +228,8 @@ pub(crate) fn run_porcelain(
         }
         let step = &steps[index];
         index += 1;
-        let (exit_code, duration_ms, mark) = run_porcelain_single_step(
-            &mut log,
-            step,
-            &soldr,
-            cache_enabled,
-            trust_inherited_soldr_env,
-        )?;
+        let (exit_code, duration_ms, mark) =
+            run_porcelain_single_step(&mut log, step, &soldr, policy)?;
         record_step_evidence(&mut evidence, step, host_triple, exit_code, duration_ms);
         outcomes.push(StepOutcome {
             name: step.label().to_string(),
@@ -213,13 +253,12 @@ fn run_porcelain_single_step(
     log: &mut LintLog,
     step: &PlannedStep,
     soldr: &Path,
-    cache_enabled: bool,
-    trust_inherited_soldr_env: bool,
+    policy: crate::front_door_policy::FrontDoorPolicy,
 ) -> Result<(i32, u64, porcelain_lint::StepMark), SoldrError> {
     let mut command = match step {
         PlannedStep::Cargo { args, .. } => {
             prepare_cargo_step(args)?;
-            cargo_step_command(soldr, args, cache_enabled, trust_inherited_soldr_env)
+            cargo_step_command(soldr, args, policy)
         }
         PlannedStep::Extra(extra) | PlannedStep::Python(extra) => extra_command(extra),
         PlannedStep::Check(check) => extra_command(&check.command),
@@ -229,12 +268,24 @@ fn run_porcelain_single_step(
     command.stdin(Stdio::null());
     let started = Instant::now();
     let exit_code = match step {
-        PlannedStep::Extra(extra) | PlannedStep::Python(extra) => {
-            crate::lint_extra::run(extra, command, Some(sink.stderr))?
-        }
-        PlannedStep::Check(check) => {
-            crate::lint_extra::run(&check.command, command, Some(sink.stderr))?
-        }
+        PlannedStep::Extra(extra) => crate::lint_extra::run(
+            extra,
+            command,
+            Some(sink.stderr),
+            crate::lint_extra::ExternalAdmission::DaemonCapacity,
+        )?,
+        PlannedStep::Python(extra) => crate::lint_extra::run(
+            extra,
+            command,
+            Some(sink.stderr),
+            crate::lint_extra::ExternalAdmission::None,
+        )?,
+        PlannedStep::Check(check) => crate::lint_extra::run(
+            &check.command,
+            command,
+            Some(sink.stderr),
+            crate::lint_extra::ExternalAdmission::DaemonCapacity,
+        )?,
         PlannedStep::Cargo { .. } => {
             command.stdout(sink.stdout).stderr(sink.stderr);
             crate::exit_guard::mark_spoke();
@@ -267,27 +318,33 @@ fn run_porcelain_single_step(
 pub(crate) fn cargo_step_command(
     soldr: &Path,
     args: &[String],
-    cache_enabled: bool,
-    trust_inherited_soldr_env: bool,
+    policy: crate::front_door_policy::FrontDoorPolicy,
 ) -> Command {
-    let mut command = Command::new(soldr);
-    if !cache_enabled {
-        command.arg("--no-cache");
-    }
-    if trust_inherited_soldr_env {
-        command.arg("--trust-inherited-soldr-env");
-    }
-    command.arg("cargo").args(args);
-    cargo_front_door::configure_cargo_child_for_timeout(&mut command);
-    command.env_key(crate::core::EnvKey::SoldrInternalInheritProcessGroup, "1");
-    porcelain_lint::scrub_child_env(&mut command);
+    use soldr_cli_build::tools::soldr::{
+        CacheMode, EnvTrust, SoldrOptions, SoldrRequest, SoldrTool, WrapperPolicy,
+    };
     // soldr#4537: never let an ambient/inherited Dylint scope hijack non-Dylint
     // lint steps (`fmt`, `clippy`) onto nightly.
-    if cargo_front_door::first_cargo_subcommand(args) != Some("dylint") {
-        command.env_remove_key(crate::core::EnvKey::SoldrDylintToolchain);
-        command.env_remove_key(crate::core::EnvKey::SoldrDylintPreparedIdentity);
-        command.env_remove_key(crate::core::EnvKey::SoldrDylintCacheIdentity);
-    }
+    let preserve_dylint_scope = cargo_front_door::first_cargo_subcommand(args) == Some("dylint");
+    let options = SoldrOptions::new(soldr)
+        .with_cache(if policy.cache_enabled() {
+            CacheMode::Enabled
+        } else {
+            CacheMode::Disabled
+        })
+        .with_env_trust(if policy.trust_inherited_env() {
+            EnvTrust::TrustInherited
+        } else {
+            EnvTrust::Isolated
+        });
+    let mut command = SoldrTool::new(options).plan_command(SoldrRequest::CargoStep {
+        args,
+        preserve_dylint_scope,
+        inherit_process_group: false,
+        wrapper: WrapperPolicy::Inherit,
+    });
+    cargo_front_door::configure_cargo_child_for_timeout(&mut command);
+    command.env_key(crate::core::EnvKey::SoldrInternalInheritProcessGroup, "1");
     command
 }
 
@@ -301,12 +358,11 @@ pub(crate) fn describe_command(command: &Command) -> String {
 
 pub(crate) async fn run_compile_steps(
     steps: Vec<Vec<String>>,
-    cache_enabled: bool,
-    trust_inherited_soldr_env: bool,
+    policy: crate::front_door_policy::FrontDoorPolicy,
 ) -> Result<i32, SoldrError> {
     prepare_arg_targets(&steps)?;
     for args in steps {
-        let code = run_cargo_step(&args, cache_enabled, trust_inherited_soldr_env).await?;
+        let code = run_cargo_step(&args, policy).await?;
         if code != 0 {
             return Ok(code);
         }
@@ -320,8 +376,7 @@ pub(crate) async fn run_compile_steps(
 /// cross-target directories (soldr#4519).
 pub(crate) async fn run_planned_steps(
     steps: Vec<PlannedStep>,
-    cache_enabled: bool,
-    trust_inherited_soldr_env: bool,
+    policy: crate::front_door_policy::FrontDoorPolicy,
 ) -> Result<i32, SoldrError> {
     let soldr = current_soldr_binary()?;
     let cwd = std::env::current_dir()
@@ -338,8 +393,7 @@ pub(crate) async fn run_planned_steps(
                     &soldr,
                     &cwd,
                     host_triple,
-                    cache_enabled,
-                    trust_inherited_soldr_env,
+                    policy,
                     &mut evidence,
                 )? {
                     record_missing_tail(&mut evidence, &steps[end..], host_triple);
@@ -369,15 +423,25 @@ pub(crate) async fn run_planned_steps(
         index += 1;
         let started = Instant::now();
         let code = match step {
-            PlannedStep::Cargo { args, .. } => {
-                run_cargo_step(args, cache_enabled, trust_inherited_soldr_env).await?
-            }
-            PlannedStep::Extra(extra) | PlannedStep::Python(extra) => {
-                crate::lint_extra::run(extra, extra_command(extra), None)?
-            }
-            PlannedStep::Check(check) => {
-                crate::lint_extra::run(&check.command, extra_command(&check.command), None)?
-            }
+            PlannedStep::Cargo { args, .. } => run_cargo_step(args, policy).await?,
+            PlannedStep::Extra(extra) => crate::lint_extra::run(
+                extra,
+                extra_command(extra),
+                None,
+                crate::lint_extra::ExternalAdmission::DaemonCapacity,
+            )?,
+            PlannedStep::Python(extra) => crate::lint_extra::run(
+                extra,
+                extra_command(extra),
+                None,
+                crate::lint_extra::ExternalAdmission::None,
+            )?,
+            PlannedStep::Check(check) => crate::lint_extra::run(
+                &check.command,
+                extra_command(&check.command),
+                None,
+                crate::lint_extra::ExternalAdmission::DaemonCapacity,
+            )?,
         };
         let duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
         record_step_evidence(&mut evidence, step, host_triple, code, duration_ms);
@@ -399,28 +463,32 @@ fn parallel_wave_end(steps: &[PlannedStep], start: usize) -> usize {
     end
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "parallel porcelain wave runner threads log, targets, and execution flags"
+)]
 fn run_porcelain_parallel_wave(
     log: &mut LintLog,
     wave_steps: &[PlannedStep],
     soldr: &Path,
     cwd: &Path,
     host_triple: &str,
-    cache_enabled: bool,
-    trust_inherited_soldr_env: bool,
+    policy: crate::front_door_policy::FrontDoorPolicy,
     evidence: &mut Vec<crate::remote_build::attestation_v2::StepEvidence>,
     outcomes: &mut Vec<StepOutcome>,
 ) -> Result<Option<porcelain_lint::StepMark>, SoldrError> {
     let wave: Vec<&PlannedStep> = wave_steps.iter().collect();
-    let concurrency = crate::lint_steps_parallel::resolve_lint_parallelism(wave.len());
+    let plan = crate::lint_memory::resolve_lint_plan(wave.len(), cwd)?;
+    log.note(&plan.note)?;
     let wave_outcome = crate::lint_steps_parallel::run_parallel_wave(
         &wave,
         soldr,
         cwd,
-        cache_enabled,
-        trust_inherited_soldr_env,
-        concurrency,
-        crate::lint_steps_parallel::WaveMode::Standard(false),
+        policy,
+        &plan,
+        crate::lint_steps_parallel::WaveMode::Standard(
+            crate::front_door_policy::ProgressVerbosity::Quiet,
+        ),
     )?;
     let mut failed_mark = None;
     for (result_pos, result) in wave_outcome.results.into_iter().enumerate() {
@@ -444,26 +512,26 @@ fn run_porcelain_parallel_wave(
     Ok(failed_mark)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn run_planned_parallel_wave(
     wave_steps: &[PlannedStep],
     soldr: &Path,
     cwd: &Path,
     host_triple: &str,
-    cache_enabled: bool,
-    trust_inherited_soldr_env: bool,
+    policy: crate::front_door_policy::FrontDoorPolicy,
     evidence: &mut Vec<crate::remote_build::attestation_v2::StepEvidence>,
 ) -> Result<Option<i32>, SoldrError> {
     let wave: Vec<&PlannedStep> = wave_steps.iter().collect();
-    let concurrency = crate::lint_steps_parallel::resolve_lint_parallelism(wave.len());
+    let plan = crate::lint_memory::resolve_lint_plan(wave.len(), cwd)?;
+    eprintln!("{}", plan.note);
     let wave_outcome = crate::lint_steps_parallel::run_parallel_wave(
         &wave,
         soldr,
         cwd,
-        cache_enabled,
-        trust_inherited_soldr_env,
-        concurrency,
-        crate::lint_steps_parallel::WaveMode::Standard(true),
+        policy,
+        &plan,
+        crate::lint_steps_parallel::WaveMode::Standard(
+            crate::front_door_policy::ProgressVerbosity::Verbose,
+        ),
     )?;
     let mut stderr = std::io::stderr().lock();
     for result in &wave_outcome.results {
@@ -507,6 +575,7 @@ fn check_wave_end(steps: &[PlannedStep], start: usize) -> usize {
     end
 }
 
+#[expect(clippy::wildcard_enum_match_arm, reason = "baseline, soldr#5136")]
 fn check_refs(steps: &[PlannedStep]) -> Vec<&crate::lint_checks::DeclaredCheck> {
     steps
         .iter()
@@ -588,14 +657,16 @@ fn record_step_evidence(
     exit_code: i32,
     duration_ms: u64,
 ) {
-    use crate::remote_build::attestation_v2::{step_evidence_from_cargo, StepEvidence, StepStatus};
+    use crate::remote_build::attestation_v2::{
+        step_evidences_from_cargo, StepEvidence, StepStatus,
+    };
     let status = if exit_code == 0 {
         StepStatus::Passed
     } else {
         StepStatus::Failed
     };
     match step {
-        PlannedStep::Cargo { label, args } => out.push(step_evidence_from_cargo(
+        PlannedStep::Cargo { label, args } => out.extend(step_evidences_from_cargo(
             label,
             args,
             host_triple,
@@ -643,10 +714,12 @@ fn record_missing_tail(
     remaining: &[PlannedStep],
     host_triple: &str,
 ) {
-    use crate::remote_build::attestation_v2::{step_evidence_from_cargo, StepEvidence, StepStatus};
+    use crate::remote_build::attestation_v2::{
+        step_evidences_from_cargo, StepEvidence, StepStatus,
+    };
     for step in remaining {
         match step {
-            PlannedStep::Cargo { label, args } => out.push(step_evidence_from_cargo(
+            PlannedStep::Cargo { label, args } => out.extend(step_evidences_from_cargo(
                 label,
                 args,
                 host_triple,
@@ -706,15 +779,17 @@ pub(crate) fn provision_before_fanout<'a>(
     let mut cross = false;
     let mut targets = Vec::new();
     for args in steps {
-        let Some(target) = target_arg_value(args).filter(|target| target != host) else {
-            continue;
-        };
-        cross = true;
-        // Dylint targets belong to the lint library's toolchain, not the pin.
-        if cargo_front_door::first_cargo_subcommand(args) != Some("dylint")
-            && !targets.contains(&target)
-        {
-            targets.push(target);
+        let parsed = soldr_core::cargo_args::ParsedCargoInvocation::parse(args);
+        let is_dylint = cargo_front_door::first_cargo_subcommand(args) == Some("dylint");
+        for target in parsed.effective_targets() {
+            if target == host {
+                continue;
+            }
+            cross = true;
+            // Dylint targets belong to the lint library's toolchain, not the pin.
+            if !is_dylint && !targets.iter().any(|t| t == target) {
+                targets.push(target.clone());
+            }
         }
     }
     if !cross {
@@ -730,11 +805,6 @@ pub(crate) fn cargo_step_args(step: &PlannedStep) -> Option<&[String]> {
         PlannedStep::Cargo { args, .. } => Some(args),
         PlannedStep::Extra(_) | PlannedStep::Python(_) | PlannedStep::Check(_) => None,
     }
-}
-
-/// [`provision_before_fanout`] for planned steps (the attestation pre-pass).
-pub(crate) fn prepare_plan_targets(steps: &[PlannedStep]) -> Result<(), SoldrError> {
-    provision_before_fanout(steps.iter().filter_map(cargo_step_args))
 }
 
 fn prepare_arg_targets(steps: &[Vec<String>]) -> Result<(), SoldrError> {
@@ -762,16 +832,10 @@ pub(crate) fn prepare_cargo_step(args: &[String]) -> Result<(), SoldrError> {
 
 async fn run_cargo_step(
     args: &[String],
-    cache_enabled: bool,
-    trust_inherited_soldr_env: bool,
+    policy: crate::front_door_policy::FrontDoorPolicy,
 ) -> Result<i32, SoldrError> {
     prepare_cargo_step(args)?;
-    let mut command = cargo_step_command(
-        &current_soldr_binary()?,
-        args,
-        cache_enabled,
-        trust_inherited_soldr_env,
-    );
+    let mut command = cargo_step_command(&current_soldr_binary()?, args, policy);
     crate::exit_guard::mark_spoke();
     let code = spawn_guarded(&mut command)
         .and_then(|mut child| {
@@ -856,7 +920,11 @@ mod tests {
             "--target".into(),
             "x86_64-pc-windows-msvc".into(),
         ];
-        let command = cargo_step_command(Path::new("/bin/soldr"), &args, true, false);
+        let command = cargo_step_command(
+            Path::new("/bin/soldr"),
+            &args,
+            crate::front_door_policy::FrontDoorPolicy::default(),
+        );
         let argv: Vec<String> = command
             .get_args()
             .map(|a| a.to_string_lossy().into_owned())
@@ -873,8 +941,7 @@ mod tests {
         let clippy = cargo_step_command(
             Path::new("/bin/soldr"),
             &["clippy".to_string(), "--workspace".into()],
-            true,
-            false,
+            crate::front_door_policy::FrontDoorPolicy::default(),
         );
         let clippy_envs: std::collections::HashMap<_, _> = clippy.get_envs().collect();
         for key in [
@@ -892,8 +959,7 @@ mod tests {
         let dylint = cargo_step_command(
             Path::new("/bin/soldr"),
             &["dylint".to_string(), "--all".into()],
-            true,
-            false,
+            crate::front_door_policy::FrontDoorPolicy::default(),
         );
         let dylint_envs: std::collections::HashMap<_, _> = dylint.get_envs().collect();
         assert!(

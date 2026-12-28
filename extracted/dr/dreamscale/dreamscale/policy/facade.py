@@ -806,6 +806,7 @@ class AsyncPolicy:
         self.queue_eta_s: int | None = None
         # (session id, chunk id, receipt time.time_ns()) of the last predict() chunk.
         self._predict_receipt: tuple[str, int, int] | None = None
+        self._reset_gen = 0
         # Test-time RTC's delay estimate for predict(committed_actions=): the session shape it
         # counts in (chunk, rate), the estimate, and the session whose calibration seeded it.
         self._guided_delays: tuple[Any, RtcDelayEstimator, str | None] | None = None
@@ -1312,8 +1313,39 @@ class AsyncPolicy:
     def state(self) -> str:
         return self._machine.state.value
 
+    @property
+    def deployment_id(self) -> str | None:
+        inner = self._inner
+        dep_id = getattr(inner, "deployment_id", None) if inner is not None else None
+        if isinstance(dep_id, str) and dep_id.strip():
+            return dep_id.strip()
+        return None
+
     # Forwarded, undocumented session API. Using any of these pins the session: no idle
     # release and no transparent reopen, today's semantics.
+
+    async def reset(self) -> None:
+        """Flush queued actions, smoothing history, pacer timing, and in-flight requests
+        immediately without reconnecting.
+
+        In ``released``, ``opening``, ``queued``, or ``reconnecting`` states, this is a pure
+        local flush and never opens a compute session.
+        """
+        self._guard()
+        self._reset_gen += 1
+        self._pacer.next_due = None
+        self._predict_receipt = None
+        inner = self._inner
+        # Cancel any active prediction BEFORE awaiting controller.reset() so a concurrent
+        # next_action() holding the controller lock while waiting on inference unwinds at once.
+        if inner is not None and hasattr(inner, "cancel_inflight"):
+            inner.cancel_inflight()
+        controller = self._controller
+        if controller is not None:
+            await controller.reset()
+        if inner is not None and self._machine.state is State.READY:
+            async with self._call(), self._frames_as_errors():
+                await inner.reset()
 
     async def prepare(self, *, instruction: str, timeout_s: float | None = None) -> None:
         """For the pinned run API (``run``, ``begin_episode``/``step``) on models that prepare
@@ -1350,6 +1382,12 @@ class AsyncPolicy:
         if kwargs.get("strategy") is None:
             # No strategy given: the policy's mode and Savitzky-Golay setting.
             kwargs["strategy"] = RunStrategy(mode=self.mode, savgol=self._savgol)
+        if (
+            kwargs.get("teleop") is not None
+            or kwargs.get("recorder") is not None
+            or kwargs.get("monitor") is not None
+        ):
+            kwargs.setdefault("reset_policy", self.reset)
         async with self._call(), self._frames_as_errors():
             return await inner.run(**kwargs)
 
@@ -2184,6 +2222,10 @@ class Policy:
         return self._facade.state
 
     @property
+    def deployment_id(self) -> str | None:
+        return self._facade.deployment_id
+
+    @property
     def contract(self) -> PolicyContract:
         return self._facade.contract
 
@@ -2251,6 +2293,11 @@ class Policy:
         self._guard()
         self._runner.run(self._facade.prefetch(observation, instruction, timeout_s=timeout_s))
 
+    def reset(self) -> None:
+        """See ``AsyncPolicy.reset``."""
+        self._guard()
+        self._runner.run(self._facade.reset())
+
     def prepare(self, *, instruction: str, timeout_s: float | None = None) -> None:
         """See ``AsyncPolicy.prepare`` (the pinned run API; ``prefetch`` for next_action)."""
         self._guard()
@@ -2262,6 +2309,8 @@ class Policy:
         self._guard()
         require_run_hold(self._facade.runtime_contract)
         self._runner.run(self._facade._pin())
+        if kwargs.get("teleop") is not None or kwargs.get("recorder") is not None:
+            kwargs.setdefault("reset_policy", self._facade.reset)
         return _sync_run(self, **kwargs)
 
     @property

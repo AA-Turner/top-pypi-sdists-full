@@ -86,6 +86,8 @@ from .type_defs import (
     ResendContactReachabilityEmailRequestTypeDef,
     ResendContactReachabilityEmailResponseTypeDef,
     ResendOperationAuthorizationRequestTypeDef,
+    RestoreDomainRequestTypeDef,
+    RestoreDomainResponseTypeDef,
     RetrieveDomainAuthCodeRequestTypeDef,
     RetrieveDomainAuthCodeResponseTypeDef,
     TransferDomainRequestTypeDef,
@@ -444,6 +446,17 @@ class Route53DomainsClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/route53domains/client/resend_operation_authorization.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_route53domains/client/#resend_operation_authorization)
+        """
+
+    async def restore_domain(
+        self, **kwargs: Unpack[RestoreDomainRequestTypeDef]
+    ) -> RestoreDomainResponseTypeDef:
+        """
+        Restores a domain that has expired, or was deleted, before it becomes available
+        for others to register.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/route53domains/client/restore_domain.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_route53domains/client/#restore_domain)
         """
 
     async def retrieve_domain_auth_code(

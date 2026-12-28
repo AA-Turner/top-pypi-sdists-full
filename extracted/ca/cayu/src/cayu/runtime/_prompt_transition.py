@@ -169,6 +169,9 @@ class _PromptTransitionIntentLedger(BaseModel):
             raise ValueError("Prompt-anatomy transition intent ledger is malformed.") from exc
 
     def store_in(self, checkpoint: dict[str, Any]) -> None:
+        if not self.records:
+            checkpoint.pop(_PROMPT_ANATOMY_TRANSITION_INTENTS_CHECKPOINT_KEY, None)
+            return
         checkpoint[_PROMPT_ANATOMY_TRANSITION_INTENTS_CHECKPOINT_KEY] = self.model_dump(mode="json")
 
     def require_exact(self, candidate: _PromptTransitionIntent) -> _PromptTransitionIntent:
@@ -205,6 +208,19 @@ class _PromptTransitionIntentLedger(BaseModel):
             raise RuntimeError("Prompt-transition intent ledger has no bounded capacity.")
         self.records[candidate.transition_id] = candidate
 
+    def withdraw(self, candidate: _PromptTransitionIntent) -> bool:
+        """Drop the exact prepared intent of a request that created no descendant."""
+
+        existing = self.records.get(candidate.transition_id)
+        if (
+            existing is None
+            or existing.status is not _PromptTransitionIntentStatus.PREPARED
+            or not existing.same_identity(candidate)
+        ):
+            return False
+        del self.records[candidate.transition_id]
+        return True
+
     def complete(
         self,
         candidate: _PromptTransitionIntent,
@@ -212,6 +228,9 @@ class _PromptTransitionIntentLedger(BaseModel):
         descendant_created_at: datetime,
         completed_at: datetime,
     ) -> None:
+        # An identical request that was refused may have withdrawn the shared intent after
+        # this one's descendant was created; the descendant is the proof either way.
+        self.prepare(candidate)
         existing = self.require_exact(candidate)
         if (
             existing.status is _PromptTransitionIntentStatus.COMPLETED
@@ -274,6 +293,27 @@ class _PromptTransitionIntentLedger(BaseModel):
         )
 
 
+def _give_up_prepared_prompt_transition_intents(checkpoint: dict[str, Any] | None) -> None:
+    """Drop, from the checkpoint a resume is admitted with, the intents of unfinished forks.
+
+    Only for the transaction that also advances the session's run epoch. Creating a
+    descendant reads the intent and the epoch in its own transaction, so either the resume
+    commits first and that fork is refused, or the descendant exists and the resume only
+    drops a record that ``complete_effect`` writes again from it.
+    """
+
+    if checkpoint is None:
+        return
+    ledger = _PromptTransitionIntentLedger.from_checkpoint(checkpoint, required=False)
+    if ledger.has_prepared_intent():
+        ledger.records = {
+            key: record
+            for key, record in ledger.records.items()
+            if record.status is not _PromptTransitionIntentStatus.PREPARED
+        }
+        ledger.store_in(checkpoint)
+
+
 def _reject_prepared_prompt_transition_intent(
     checkpoint: dict[str, Any] | None,
 ) -> None:
@@ -283,8 +323,9 @@ def _reject_prepared_prompt_transition_intent(
     )
     if ledger.has_prepared_intent():
         raise RuntimeError(
-            "Session has a prepared prompt-anatomy succession intent. Retry the exact "
-            "fork request before continuing or compacting the source session."
+            "Session has a prepared prompt-anatomy succession intent: a fork of it was "
+            "started and did not finish. Resume the session to give that fork up, or send "
+            "the exact fork request again to finish it."
         )
 
 

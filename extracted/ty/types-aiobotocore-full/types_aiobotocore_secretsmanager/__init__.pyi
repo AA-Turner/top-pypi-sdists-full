@@ -11,6 +11,7 @@ Usage::
     from aiobotocore.session import get_session
     from types_aiobotocore_secretsmanager import (
         Client,
+        ListResourcePoliciesPaginator,
         ListSecretsPaginator,
         SecretsManagerClient,
     )
@@ -21,13 +22,19 @@ Usage::
         ...
 
 
+    list_resource_policies_paginator: ListResourcePoliciesPaginator = client.get_paginator("list_resource_policies")
     list_secrets_paginator: ListSecretsPaginator = client.get_paginator("list_secrets")
     ```
 """
 
 from .client import SecretsManagerClient
-from .paginator import ListSecretsPaginator
+from .paginator import ListResourcePoliciesPaginator, ListSecretsPaginator
 
 Client = SecretsManagerClient
 
-__all__ = ("Client", "ListSecretsPaginator", "SecretsManagerClient")
+__all__ = (
+    "Client",
+    "ListResourcePoliciesPaginator",
+    "ListSecretsPaginator",
+    "SecretsManagerClient",
+)

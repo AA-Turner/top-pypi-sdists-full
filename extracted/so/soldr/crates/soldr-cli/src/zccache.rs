@@ -3,7 +3,7 @@
 
 use crate::core::CommandEnvExt as _;
 use crate::core::{SoldrError, SoldrPaths};
-use crate::{non_empty_env_path, RUSTC_WRAPPER_OVERRIDE_ENV_VAR};
+use crate::non_empty_env_path;
 use std::ffi::OsStr;
 
 pub(crate) use crate::build_cache_session::BuildCacheSession;
@@ -11,16 +11,6 @@ pub(crate) use crate::build_cache_session::BuildCacheSession;
 pub(crate) const SOLDR_CACHE_LIFECYCLE_ENV_VAR: &str = "SOLDR_CACHE_LIFECYCLE";
 pub(crate) const SOLDR_CACHE_SHUTDOWN_TIMEOUT_SECS_ENV_VAR: &str =
     "SOLDR_CACHE_SHUTDOWN_TIMEOUT_SECS";
-pub(crate) const SOLDR_ZCCACHE_SESSION_DIR_ENV_VAR: &str = "SOLDR_ZCCACHE_SESSION_DIR";
-
-/// Opt-in: when set to a truthy value (`1`, `true`, `yes`, `on`), route
-/// per-command session artifacts, rust-plan/native-cache state, and the
-/// default `soldr save`/`soldr load --cache-dir` to `<cwd>/.zccache`.
-///
-/// Rust compiler artifacts still live in soldr-daemon's isolated embedded
-/// cache root; this compatibility flag does not relocate the daemon's live
-/// artifact index. Issue #802.
-pub(crate) const SOLDR_ZCCACHE_PRIVATE_ENV_VAR: &str = "SOLDR_ZCCACHE_PRIVATE";
 
 /// Directory name used under the cwd when `SOLDR_ZCCACHE_PRIVATE` is on.
 pub(crate) const PRIVATE_SESSION_CACHE_DIR_NAME: &str = ".zccache";
@@ -196,13 +186,7 @@ pub(crate) fn resolve_worktree_root_env(
 }
 
 pub(crate) fn find_git_worktree_root(cwd: &std::path::Path) -> Option<std::path::PathBuf> {
-    for candidate in cwd.ancestors() {
-        let dot_git = candidate.join(".git");
-        if dot_git.is_dir() || dot_git.is_file() {
-            return Some(candidate.to_path_buf());
-        }
-    }
-    None
+    crate::core::git::find_git_worktree_root(cwd)
 }
 
 /// [`soldr_platform::platform::fs::delivery_probe::DeliveryCapability`] ->
@@ -245,7 +229,7 @@ pub(crate) struct ZccacheChildEnv {
     /// `LINK` (soldr#4219) -- instead of the chain zccache's own `AUTO` no longer runs.
     /// An explicit user `LINK`/`COPY`/`REFLINK`/`REFLINK_OR_LINK_OR_COPY`
     /// still reaches the embedded service unaided and is never rewritten.
-    pub(crate) materialization_mode: Option<&'static str>,
+    pub(crate) materialization_mode: Option<crate::core::materialization_mode::ZccacheMode>,
     /// `ZCCACHE_FRONTEND_JOBS` soldr seeds on the child (soldr#4778): the
     /// parallel rustc frontend width the embedded service may add to nightly
     /// compiles at spawn time. `None` when the caller already chose a value
@@ -273,6 +257,7 @@ pub(crate) fn resolve_frontend_jobs_env(
 pub(crate) const MAX_SEEDED_FRONTEND_JOBS: usize = 8;
 
 /// Child-cargo variable carrying the parallel frontend width (soldr#4778).
+#[cfg(test)]
 pub(crate) const ZCCACHE_FRONTEND_JOBS_ENV_VAR: &str = "ZCCACHE_FRONTEND_JOBS";
 
 /// The target dir the delivery probe measures (soldr#4382): the canonical
@@ -356,7 +341,7 @@ impl ZccacheChildEnv {
         Self {
             path_remap,
             worktree_root,
-            materialization_mode: crate::core::materialization_mode::child_env_value_for(
+            materialization_mode: crate::core::materialization_mode::child_env_mode_for(
                 mode, probe,
             ),
             frontend_jobs: None,
@@ -371,7 +356,7 @@ impl ZccacheChildEnv {
             cargo.env_key(crate::core::EnvKey::ZccacheWorktreeRoot, root);
         }
         if let Some(mode) = self.materialization_mode {
-            cargo.env_key(crate::core::EnvKey::ZccacheMode, mode);
+            cargo.env_key(crate::core::EnvKey::ZccacheMode, mode.as_str());
         }
         if let Some(jobs) = self.frontend_jobs {
             cargo.env_key(crate::core::EnvKey::ZccacheFrontendJobs, jobs.to_string());
@@ -384,12 +369,10 @@ impl ZccacheChildEnv {
 
 #[derive(Debug, Clone)]
 pub(crate) struct ManagedZccacheWrapperPlan {
-    /// Parent-side build session carrier (soldr#1368). It no longer
-    /// tracks an external zccache daemon — rustc compiles are cached by
-    /// the soldr-daemon embedded service — but it still carries the
-    /// zccache cache dir + per-build paths that the in-process rust-plan
-    /// save/restore (rust_plan.rs) and native-C caching (native_cc.rs)
-    /// need. `wrapper_path` is a compiler-named soldr multicall shim so the
+    /// Parent-side build session carrier (soldr#1368). Carries the shared
+    /// zccache cache dir plus per-build session log, journal, and stats
+    /// paths for the embedded cache service hosted by `soldr-daemon`.
+    /// `wrapper_path` is a compiler-named soldr multicall shim so the
     /// wrapper contract cannot be confused with a different multicall verb.
     pub(crate) session: BuildCacheSession,
     pub(crate) child_env: ZccacheChildEnv,
@@ -397,6 +380,14 @@ pub(crate) struct ManagedZccacheWrapperPlan {
     /// Canonically named daemon image inherited by compiler shims. A wrapper's
     /// own executable is named `rustc`/`clang`; launching that image directly
     /// would make the PID safety gate correctly reject the daemon.
+    #[expect(
+        clippy::allow_attributes,
+        reason = "read in Debug formatting and cfg(test) route assertions"
+    )]
+    #[allow(
+        dead_code,
+        reason = "canonically named daemon image retained on plan for diagnostics and tests"
+    )]
     pub(crate) daemon_path: std::path::PathBuf,
     /// Route registered by the front door for the broker. Compiler shims carry
     /// only this opaque identity; they never place or spawn the daemon.
@@ -442,10 +433,7 @@ impl RustcWrapperPlan {
                     plan.wrapper_path.as_os_str(),
                     crate::wrapper_identity::WrapperOrigin::SoldrManaged,
                 );
-                cargo.env_key(
-                    crate::core::EnvKey::SoldrBrokerService,
-                    &plan.broker_service_name,
-                );
+                crate::broker_route_version::apply_route_env(cargo, &plan.broker_service_name);
                 cargo.env_remove_key(crate::core::EnvKey::SoldrInternalDaemonExe);
                 remove_managed_zccache_env(cargo);
                 cargo.env_remove_key(crate::core::EnvKey::SoldrZccacheSessionDir);
@@ -541,6 +529,13 @@ pub(crate) fn is_sccache_wrapper(wrapper: &std::ffi::OsStr) -> bool {
 
 /// Which kind of wrapper plan a front door is finalising, for the pre-warm gate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "models every wrapper plan kind for pure should_prewarm unit tests"
+    )
+)]
 pub(crate) enum PrewarmPlanKind {
     /// Managed embedded zccache (including a custom wrapper that is this soldr).
     Managed,
@@ -551,9 +546,6 @@ pub(crate) enum PrewarmPlanKind {
     /// `--no-cache`: the build must not touch the daemon.
     NoCache,
 }
-
-/// Opt-out env var for the daemon-route pre-warm (soldr#3800). Default on.
-pub(crate) const BROKER_PREWARM_ENV_VAR: &str = "SOLDR_BROKER_PREWARM";
 
 /// Pure gate for the pre-warm: only managed-zccache plans, and only when
 /// `SOLDR_BROKER_PREWARM` is not explicitly off. Uses the canonical
@@ -610,30 +602,12 @@ async fn prepare_zccache_build(
     // zccache daemon. It still builds a lightweight build *session*
     // carrier so the in-process rust-plan save/restore and native-C
     // caching keep working against the shared zccache cache dir.
-    let zccache_base_dir = managed_zccache_cache_dir(paths)?;
     let child_env = ZccacheChildEnv::from_current_process(cargo_args)?;
 
-    // Session/auxiliary cache-dir resolution mirrors the pre-#1368 logic: an
-    // explicit ZCCACHE_CACHE_DIR wins; otherwise `SOLDR_ZCCACHE_PRIVATE`
-    // selects `<cwd>/.zccache`; otherwise use the shared Soldr-owned zccache
-    // directory. The embedded daemon's Rust artifact root is configured
-    // independently in `zccache_embedded.rs`.
-    let inherited_soldr_managed_dir =
-        non_empty_env_path(crate::core::EnvKey::SoldrManagedZccacheCacheDir)
-            .map(|path| normalize_path_for_compare(&path))
-            .transpose()?;
-    let explicit_zccache_cache_dir = non_empty_env_path(crate::core::EnvKey::ZccacheCacheDir)
-        .map(|path| normalize_path_for_compare(&path))
-        .transpose()?
-        .filter(|path| inherited_soldr_managed_dir.as_ref() != Some(path));
-    let private_override = if explicit_zccache_cache_dir.is_none() && private_session_requested() {
-        Some(normalize_path_for_compare(&private_session_cache_dir()?)?)
-    } else {
-        None
-    };
-    let zccache_dir = explicit_zccache_cache_dir
-        .or(private_override)
-        .unwrap_or(zccache_base_dir);
+    // The front door's `FreshSoldrWorkspaceEnvGuard` already hid an
+    // inherited ZCCACHE_CACHE_DIR this build must not use, so whatever is
+    // still visible here is the caller's choice.
+    let zccache_dir = resolve_session_cache_dir(paths, true)?;
     std::fs::create_dir_all(&zccache_dir)?;
     std::fs::create_dir_all(zccache_dir.join("logs"))?;
 
@@ -643,6 +617,7 @@ async fn prepare_zccache_build(
         session_id: synthetic_build_session_id(),
         session_log_path: crate::cache_lib::session_log_path(&zccache_dir),
         journal_path: crate::cache_lib::session_journal_path(&zccache_dir),
+        fresh_units: Default::default(),
         final_stats: Default::default(),
         session_stats_path: crate::cache_lib::session_stats_path(&zccache_dir),
     };
@@ -679,9 +654,24 @@ pub(crate) fn register_broker_daemon_service() -> Result<(std::path::PathBuf, St
                 crate::foreign_generation_owner::ForeignRouteResolution::UseOwn => {}
                 crate::foreign_generation_owner::ForeignRouteResolution::AdoptForeign {
                     owner,
+                    wanted_version,
                     ..
                 } => {
-                    return Ok((owner.exe, owner.generation));
+                    // soldr#5210: every dial of the owner's route, here and in
+                    // the compiler re-entries this front door spawns
+                    // (`broker_route_version::apply_route_env`), asks for the
+                    // owner's version, the only one that route admits.
+                    let generation = owner.generation().to_string();
+                    crate::broker_route_version::remember_adopted_route(
+                        &generation,
+                        &wanted_version,
+                    );
+                    // The front door's own control calls (BuildSessionStart/
+                    // End, compile stats) resolve the route from the process
+                    // environment; without this they dial this soldr's own,
+                    // never-started route and report `NotRunning`.
+                    crate::broker_route_version::set_process_route_env(&generation);
+                    return Ok((owner.exe.into_path_buf(), generation));
                 }
                 crate::foreign_generation_owner::ForeignRouteResolution::IncompatibleForeign {
                     owner,
@@ -712,10 +702,9 @@ pub(crate) fn register_broker_daemon_service() -> Result<(std::path::PathBuf, St
     Ok((daemon_path, installed.definition.service_name))
 }
 
-/// Generate a short, unique-enough id for a front-door build session
-/// (soldr#1368). It is no longer a real zccache daemon session id — it's
-/// a cosmetic correlation handle — so a blake3 of (pid, monotonic nanos)
-/// is plenty and avoids a `uuid` dependency.
+/// Generate a short correlation handle for a front-door build session.
+/// A blake3 digest of `(pid, unix nanos)` is sufficient and avoids a `uuid`
+/// dependency.
 fn synthetic_build_session_id() -> String {
     use std::time::{SystemTime, UNIX_EPOCH};
     let nanos = SystemTime::now()
@@ -726,6 +715,48 @@ fn synthetic_build_session_id() -> String {
     hasher.update(&std::process::id().to_le_bytes());
     hasher.update(&nanos.to_le_bytes());
     hasher.finalize().to_hex()[..24].to_string()
+}
+
+/// The directory whose `logs/` holds the last build session's stats, log and
+/// journal, for commands that read or finalize a session outside a build
+/// (`cache report`, `cache shutdown`, `session start`/`end`, `status`).
+///
+/// soldr#5220: these used to read the Soldr-owned directory while the build
+/// wrote under `ZCCACHE_CACHE_DIR`. The report then showed no session, or a
+/// stale one that `cache shutdown` had written to the wrong root.
+pub(crate) fn session_cache_dir(paths: &SoldrPaths) -> Result<std::path::PathBuf, SoldrError> {
+    // The same condition under which `FreshSoldrWorkspaceEnvGuard` leaves the
+    // variable visible to a build.
+    let honoured = crate::cache_lib::forge_node_zccache_dir().is_some()
+        || crate::core::flag(crate::TRUST_INHERITED_SOLDR_ENV_VAR);
+    resolve_session_cache_dir(paths, honoured)
+}
+
+/// Resolution order: the caller's `ZCCACHE_CACHE_DIR` when
+/// `caller_dir_honoured`, then `SOLDR_ZCCACHE_PRIVATE`'s `<cwd>/.zccache`,
+/// then the shared Soldr-owned directory. A value Soldr injected for its own
+/// children is not a caller's choice. The embedded daemon's artifact root is
+/// resolved separately, in `zccache_embedded_node_cache.rs`.
+fn resolve_session_cache_dir(
+    paths: &SoldrPaths,
+    caller_dir_honoured: bool,
+) -> Result<std::path::PathBuf, SoldrError> {
+    if caller_dir_honoured {
+        let injected = non_empty_env_path(crate::core::EnvKey::SoldrManagedZccacheCacheDir)
+            .map(|path| normalize_path_for_compare(&path))
+            .transpose()?;
+        let caller = non_empty_env_path(crate::core::EnvKey::ZccacheCacheDir)
+            .map(|path| normalize_path_for_compare(&path))
+            .transpose()?
+            .filter(|path| injected.as_ref() != Some(path));
+        if let Some(caller) = caller {
+            return Ok(caller);
+        }
+    }
+    if private_session_requested() {
+        return normalize_path_for_compare(&private_session_cache_dir()?);
+    }
+    managed_zccache_cache_dir(paths)
 }
 
 pub(crate) fn managed_zccache_cache_dir(

@@ -22,6 +22,7 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, BinaryIO, Literal, cast
 from uuid import uuid4
 
@@ -30,6 +31,7 @@ from cayu._validation import (
     require_clean_nonblank,
     require_durable_clean_nonblank,
 )
+from cayu._work_areas import HostFolder, WorkArea, container_area
 from cayu.capabilities import CapabilityDetail
 from cayu.credentials import CredentialMode, CredentialModeInput, normalize_credential_mode
 from cayu.immutable_inputs import DockerImmutableInputMount
@@ -127,6 +129,13 @@ _DOCKER_LIFECYCLE_DIAGNOSTIC_MAX_BYTES = 300
 DOCKER_PROCESS_LOCAL_OWNER_LABEL = "io.cayu.process-local-owner"
 # Bounds the one blocking `docker rm -f` an interpreter-exit hook may run.
 _DOCKER_EXIT_REMOVE_TIMEOUT_S = 15.0
+# What closing waits for, by close action. Both end with the daemon unmounting the
+# container's filesystem. On overlay storage that first writes out everything unwritten
+# on the daemon's disk, whoever wrote it, so a busy disk makes either one slow.
+_DOCKER_CLOSE_STEPS = {
+    "remove": "`docker rm -f` (slow while the Docker daemon's disk is busy)",
+    "stop": "`docker stop` (slow while the Docker daemon's disk is busy)",
+}
 _DOCKER_CONTAINER_ID_PATTERN = re.compile(r"^[0-9a-f]{64}$")
 _DOCKER_IMAGE_ID_PATTERN = re.compile(r"^sha256:[0-9a-f]{64}$")
 _DOCKER_EGRESS_CUTOVER_FENCE_SCRIPT = r"""
@@ -402,6 +411,12 @@ def _validate_mount_path(mount_path: str) -> str:
     if not os.path.isdir(value):
         raise ValueError(f"DockerRunner mount_path must be an existing directory: {value!r}")
     return value
+
+
+def docker_host_mount(mount_path: str | None, *, read_only: bool = False) -> tuple[HostFolder, ...]:
+    """The host folder a container was made with, as a work area."""
+
+    return () if mount_path is None else (HostFolder(Path(mount_path), writable=not read_only),)
 
 
 def _validate_ca_mount(ca_mount: tuple[str, str]) -> tuple[str, str]:
@@ -2287,6 +2302,19 @@ class DockerRunner(Runner, RunnerBinaryStreamCapability, DurableCommandRunner):
     def resource_key(self) -> tuple[object, ...]:
         return ("docker", self.container_id or self.name)
 
+    def _work_areas(self) -> tuple[WorkArea, ...]:
+        container = container_area(self.container_id or self.name, self.name)
+        inputs = self._strict_immutable_input_mounts
+        if self._host_mount is not None:
+            return (container, *self._host_mount)
+        if self._runtime_evidence is not None:
+            # Such a container was checked to have no other folder of the host.
+            return (
+                container,
+                *(HostFolder(Path(item.source_path), writable=False) for item in inputs),
+            )
+        return (container, HostFolder(None))
+
     def workspace_capability(
         self,
         capability_type: type[RunnerWorkspaceCapabilityT],
@@ -2397,8 +2425,12 @@ class DockerRunner(Runner, RunnerBinaryStreamCapability, DurableCommandRunner):
         _strict_immutable_input_mounts: Sequence[DockerImmutableInputMount] = (),
         _workload_restrictions: DockerWorkloadRestrictions | None = None,
         _execution_environment_authority: ExecutionEnvironmentAuthority | None = None,
+        _host_mount: tuple[HostFolder, ...] | None = None,
     ) -> None:
         self.name = require_clean_nonblank(name, "name")
+        # The host folder mounted in the container: empty for none, None when a container
+        # made elsewhere may have any.
+        self._host_mount = _host_mount
         self._supervisor_python_path: str | None = None
         self._container_removed = False
         self.default_cwd = _validate_guest_cwd(default_cwd)
@@ -3054,6 +3086,11 @@ class DockerRunner(Runner, RunnerBinaryStreamCapability, DurableCommandRunner):
             _strict_immutable_input_mounts=immutable_mounts,
             _workload_restrictions=owned_restrictions,
             _execution_environment_authority=_execution_environment_authority,
+            _host_mount=(
+                None
+                if runtime_evidence is not None
+                else docker_host_mount(mount_path, read_only=mount_read_only)
+            ),
         )
 
     @classmethod
@@ -4408,7 +4445,10 @@ class DockerRunner(Runner, RunnerBinaryStreamCapability, DurableCommandRunner):
     async def close(self) -> None:
         action = self.close_action
         await self._settle_terminal_lifecycle(
-            lambda: self._close_owned(action), action=action, timeout_s=self.cancel_timeout_s
+            lambda: self._close_owned(action),
+            action=action,
+            timeout_s=self.cancel_timeout_s,
+            waiting_for=_DOCKER_CLOSE_STEPS.get(action),
         )
 
     @classmethod
@@ -4490,7 +4530,10 @@ class DockerRunner(Runner, RunnerBinaryStreamCapability, DurableCommandRunner):
         """Remove the Docker container for shared runner cleanup diagnostics."""
 
         await self._settle_terminal_lifecycle(
-            self._remove_container, action="remove", timeout_s=self.cancel_timeout_s
+            self._remove_container,
+            action="remove",
+            timeout_s=self.cancel_timeout_s,
+            waiting_for=_DOCKER_CLOSE_STEPS["remove"],
         )
         if self._container_removed:
             # Command cleanup, not session finalization, removed the sandbox.

@@ -13,6 +13,7 @@ Usage::
     from types_aiobotocore_dynamodb.client import DynamoDBClient
     from types_aiobotocore_dynamodb.paginator import (
         ListBackupsPaginator,
+        ListBulkOperationsPaginator,
         ListTablesPaginator,
         ListTagsOfResourcePaginator,
         QueryPaginator,
@@ -24,6 +25,7 @@ Usage::
         client: DynamoDBClient
 
         list_backups_paginator: ListBackupsPaginator = client.get_paginator("list_backups")
+        list_bulk_operations_paginator: ListBulkOperationsPaginator = client.get_paginator("list_bulk_operations")
         list_tables_paginator: ListTablesPaginator = client.get_paginator("list_tables")
         list_tags_of_resource_paginator: ListTagsOfResourcePaginator = client.get_paginator("list_tags_of_resource")
         query_paginator: QueryPaginator = client.get_paginator("query")
@@ -41,6 +43,8 @@ from aiobotocore.paginate import AioPageIterator, AioPaginator
 from .type_defs import (
     ListBackupsInputPaginateTypeDef,
     ListBackupsOutputTypeDef,
+    ListBulkOperationsInputPaginateTypeDef,
+    ListBulkOperationsOutputTypeDef,
     ListTablesInputPaginateTypeDef,
     ListTablesOutputTypeDef,
     ListTagsOfResourceInputPaginateTypeDef,
@@ -58,6 +62,7 @@ else:
 
 __all__ = (
     "ListBackupsPaginator",
+    "ListBulkOperationsPaginator",
     "ListTablesPaginator",
     "ListTagsOfResourcePaginator",
     "QueryPaginator",
@@ -80,6 +85,24 @@ class ListBackupsPaginator(_ListBackupsPaginatorBase):
         """
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/dynamodb/paginator/ListBackups.html#DynamoDB.Paginator.ListBackups.paginate)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_dynamodb/paginators/#listbackupspaginator)
+        """
+
+if TYPE_CHECKING:
+    _ListBulkOperationsPaginatorBase = AioPaginator[ListBulkOperationsOutputTypeDef]
+else:
+    _ListBulkOperationsPaginatorBase = AioPaginator  # type: ignore[assignment]
+
+class ListBulkOperationsPaginator(_ListBulkOperationsPaginatorBase):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/dynamodb/paginator/ListBulkOperations.html#DynamoDB.Paginator.ListBulkOperations)
+    [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_dynamodb/paginators/#listbulkoperationspaginator)
+    """
+    def paginate(  # type: ignore[override]
+        self, **kwargs: Unpack[ListBulkOperationsInputPaginateTypeDef]
+    ) -> AioPageIterator[ListBulkOperationsOutputTypeDef]:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/dynamodb/paginator/ListBulkOperations.html#DynamoDB.Paginator.ListBulkOperations.paginate)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_dynamodb/paginators/#listbulkoperationspaginator)
         """
 
 if TYPE_CHECKING:

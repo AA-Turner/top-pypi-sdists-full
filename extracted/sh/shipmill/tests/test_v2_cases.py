@@ -97,18 +97,37 @@ def untested(text: str, root: Path) -> list[str]:
 
 
 PAGES = sorted(path for path in CASES.glob("*.md") if path.stem != "README")
+NO_LIST = {
+    *("ruleset", "script_release__ready"),
+    *(f"script_changelog__guard_{form}" for form in ("check", "move", "union")),
+    *("downstream_start", "downstream_collect"),
+    *("notes", "sync"),
+    *("state_setup", "plugin__clean"),
+    *(f"script_decisions_{form}" for form in ("add", "check", "find")),
+    *(f"script_specs_{form}" for form in ("check", "contradictions", "coverage", "criteria", "find", "new")),
+    *("script_specs_same__approval", "script_specs_split"),
+    *("script_failed__tests", "script_suite__lock", "script_test__proof"),
+    *(f"product_{form}" for form in ("add", "check", "drop", "edit", "goal", "held", "measure", "met", "retire")),
+    "product_serves",
+    *(f"review_{form}" for form in ("add__rule", "check", "protect", "retire", "set__cap", "show")),
+    *("upgrade", "merge__checks"),
+    *("app__login", "app__logout", "app__token"),
+}
+"""The commands of phases 4.4 and 4.5, which keep no list of old cases (specs 174 section 4 and 175 section 2)"""
 
 
 def test_s169_8_each_moved_command_has_a_case_list() -> None:
     """S-169-8, spec 169 section 7: one list per moved command, named as its module; a page with a
     hyphen in its name, which no module has, is a shared reader's. `gate`'s list comes before its
-    command moves (S-173-3); spec 173's switch puts it in MOVED and drops it here"""
-    assert {path.stem for path in PAGES if "-" not in path.stem} == {*commands.MOVED.values(), "gate"}
+    command moved (S-173-3)"""
+    assert {path.stem for path in PAGES if "-" not in path.stem} == {*commands.MOVED.values()} - NO_LIST
 
 
+# proves: S-173-3, S-173-21
 @pytest.mark.parametrize("path", PAGES, ids=lambda path: path.stem)
 def test_s169_8_each_case_names_a_test_that_exists_or_a_reason(path: Path) -> None:
-    """S-169-8: the lists on disk break no rule"""
+    """S-169-8: the lists on disk break no rule. `gate.md`'s hold the whole-tick cases and the fixes of the old gate
+    (S-173-3, S-173-21, S-173-37)"""
     check = untested if "-" in path.stem else broken
     assert check(path.read_text(encoding="utf-8"), ROOT) == []
 

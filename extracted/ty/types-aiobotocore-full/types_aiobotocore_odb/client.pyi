@@ -34,6 +34,7 @@ from .paginator import (
     ListAutonomousDatabaseCharacterSetsPaginator,
     ListAutonomousDatabaseClonesPaginator,
     ListAutonomousDatabasePeersPaginator,
+    ListAutonomousDatabaseRefreshableClonesPaginator,
     ListAutonomousDatabasesPaginator,
     ListAutonomousDatabaseVersionsPaginator,
     ListAutonomousVirtualMachinesPaginator,
@@ -55,6 +56,8 @@ from .paginator import (
 from .type_defs import (
     AcceptMarketplaceRegistrationInputTypeDef,
     AssociateIamRoleToResourceInputTypeDef,
+    AssociateVirtualMachinesToCloudVmClusterInputTypeDef,
+    AssociateVirtualMachinesToCloudVmClusterOutputTypeDef,
     AssociateVirtualMachinesToExadbVmClusterInputTypeDef,
     AssociateVirtualMachinesToExadbVmClusterOutputTypeDef,
     CreateAutonomousDatabaseBackupInputTypeDef,
@@ -87,6 +90,8 @@ from .type_defs import (
     DeleteOdbNetworkInputTypeDef,
     DeleteOdbPeeringConnectionInputTypeDef,
     DisassociateIamRoleFromResourceInputTypeDef,
+    DisassociateVirtualMachinesFromCloudVmClusterInputTypeDef,
+    DisassociateVirtualMachinesFromCloudVmClusterOutputTypeDef,
     DisassociateVirtualMachinesFromExadbVmClusterInputTypeDef,
     DisassociateVirtualMachinesFromExadbVmClusterOutputTypeDef,
     FailoverAutonomousDatabaseInputTypeDef,
@@ -127,6 +132,8 @@ from .type_defs import (
     ListAutonomousDatabaseClonesOutputTypeDef,
     ListAutonomousDatabasePeersInputTypeDef,
     ListAutonomousDatabasePeersOutputTypeDef,
+    ListAutonomousDatabaseRefreshableClonesInputTypeDef,
+    ListAutonomousDatabaseRefreshableClonesOutputTypeDef,
     ListAutonomousDatabasesInputTypeDef,
     ListAutonomousDatabasesOutputTypeDef,
     ListAutonomousDatabaseVersionsInputTypeDef,
@@ -173,6 +180,8 @@ from .type_defs import (
     ShrinkAutonomousDatabaseOutputTypeDef,
     StartAutonomousDatabaseInputTypeDef,
     StartAutonomousDatabaseOutputTypeDef,
+    StartAutonomousDatabaseRefreshInputTypeDef,
+    StartAutonomousDatabaseRefreshOutputTypeDef,
     StartDbNodeInputTypeDef,
     StartDbNodeOutputTypeDef,
     StopAutonomousDatabaseInputTypeDef,
@@ -187,10 +196,18 @@ from .type_defs import (
     UpdateAutonomousDatabaseBackupOutputTypeDef,
     UpdateAutonomousDatabaseInputTypeDef,
     UpdateAutonomousDatabaseOutputTypeDef,
+    UpdateCloudAutonomousVmClusterInputTypeDef,
+    UpdateCloudAutonomousVmClusterOutputTypeDef,
     UpdateCloudExadataInfrastructureInputTypeDef,
     UpdateCloudExadataInfrastructureOutputTypeDef,
+    UpdateCloudExadataInfrastructureStorageCapacityInputTypeDef,
+    UpdateCloudExadataInfrastructureStorageCapacityOutputTypeDef,
+    UpdateCloudVmClusterInputTypeDef,
+    UpdateCloudVmClusterOutputTypeDef,
     UpdateExadbVmClusterInputTypeDef,
     UpdateExadbVmClusterOutputTypeDef,
+    UpdateExascaleCloudExadataInfrastructureInputTypeDef,
+    UpdateExascaleCloudExadataInfrastructureOutputTypeDef,
     UpdateExascaleDbStorageVaultInputTypeDef,
     UpdateExascaleDbStorageVaultOutputTypeDef,
     UpdateOdbNetworkInputTypeDef,
@@ -273,6 +290,16 @@ class OdbClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/odb/client/associate_iam_role_to_resource.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_odb/client/#associate_iam_role_to_resource)
+        """
+
+    async def associate_virtual_machines_to_cloud_vm_cluster(
+        self, **kwargs: Unpack[AssociateVirtualMachinesToCloudVmClusterInputTypeDef]
+    ) -> AssociateVirtualMachinesToCloudVmClusterOutputTypeDef:
+        """
+        Adds virtual machines to the specified VM cluster.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/odb/client/associate_virtual_machines_to_cloud_vm_cluster.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_odb/client/#associate_virtual_machines_to_cloud_vm_cluster)
         """
 
     async def associate_virtual_machines_to_exadb_vm_cluster(
@@ -487,6 +514,16 @@ class OdbClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_odb/client/#disassociate_iam_role_from_resource)
         """
 
+    async def disassociate_virtual_machines_from_cloud_vm_cluster(
+        self, **kwargs: Unpack[DisassociateVirtualMachinesFromCloudVmClusterInputTypeDef]
+    ) -> DisassociateVirtualMachinesFromCloudVmClusterOutputTypeDef:
+        """
+        Removes virtual machines from the specified VM cluster.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/odb/client/disassociate_virtual_machines_from_cloud_vm_cluster.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_odb/client/#disassociate_virtual_machines_from_cloud_vm_cluster)
+        """
+
     async def disassociate_virtual_machines_from_exadb_vm_cluster(
         self, **kwargs: Unpack[DisassociateVirtualMachinesFromExadbVmClusterInputTypeDef]
     ) -> DisassociateVirtualMachinesFromExadbVmClusterOutputTypeDef:
@@ -694,6 +731,16 @@ class OdbClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/odb/client/list_autonomous_database_peers.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_odb/client/#list_autonomous_database_peers)
+        """
+
+    async def list_autonomous_database_refreshable_clones(
+        self, **kwargs: Unpack[ListAutonomousDatabaseRefreshableClonesInputTypeDef]
+    ) -> ListAutonomousDatabaseRefreshableClonesOutputTypeDef:
+        """
+        Lists the refreshable clones of the specified Autonomous Database.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/odb/client/list_autonomous_database_refreshable_clones.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_odb/client/#list_autonomous_database_refreshable_clones)
         """
 
     async def list_autonomous_database_versions(
@@ -940,6 +987,17 @@ class OdbClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_odb/client/#start_autonomous_database)
         """
 
+    async def start_autonomous_database_refresh(
+        self, **kwargs: Unpack[StartAutonomousDatabaseRefreshInputTypeDef]
+    ) -> StartAutonomousDatabaseRefreshOutputTypeDef:
+        """
+        Starts a refresh of the specified refreshable clone Autonomous Database with
+        data from its source database.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/odb/client/start_autonomous_database_refresh.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_odb/client/#start_autonomous_database_refresh)
+        """
+
     async def start_db_node(
         self, **kwargs: Unpack[StartDbNodeInputTypeDef]
     ) -> StartDbNodeOutputTypeDef:
@@ -1017,6 +1075,16 @@ class OdbClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_odb/client/#update_autonomous_database_backup)
         """
 
+    async def update_cloud_autonomous_vm_cluster(
+        self, **kwargs: Unpack[UpdateCloudAutonomousVmClusterInputTypeDef]
+    ) -> UpdateCloudAutonomousVmClusterOutputTypeDef:
+        """
+        Updates the properties of the specified Autonomous VM cluster.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/odb/client/update_cloud_autonomous_vm_cluster.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_odb/client/#update_cloud_autonomous_vm_cluster)
+        """
+
     async def update_cloud_exadata_infrastructure(
         self, **kwargs: Unpack[UpdateCloudExadataInfrastructureInputTypeDef]
     ) -> UpdateCloudExadataInfrastructureOutputTypeDef:
@@ -1027,6 +1095,26 @@ class OdbClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_odb/client/#update_cloud_exadata_infrastructure)
         """
 
+    async def update_cloud_exadata_infrastructure_storage_capacity(
+        self, **kwargs: Unpack[UpdateCloudExadataInfrastructureStorageCapacityInputTypeDef]
+    ) -> UpdateCloudExadataInfrastructureStorageCapacityOutputTypeDef:
+        """
+        Adds storage capacity to the specified Exadata infrastructure.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/odb/client/update_cloud_exadata_infrastructure_storage_capacity.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_odb/client/#update_cloud_exadata_infrastructure_storage_capacity)
+        """
+
+    async def update_cloud_vm_cluster(
+        self, **kwargs: Unpack[UpdateCloudVmClusterInputTypeDef]
+    ) -> UpdateCloudVmClusterOutputTypeDef:
+        """
+        Updates the properties of the specified VM cluster.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/odb/client/update_cloud_vm_cluster.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_odb/client/#update_cloud_vm_cluster)
+        """
+
     async def update_exadb_vm_cluster(
         self, **kwargs: Unpack[UpdateExadbVmClusterInputTypeDef]
     ) -> UpdateExadbVmClusterOutputTypeDef:
@@ -1035,6 +1123,16 @@ class OdbClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/odb/client/update_exadb_vm_cluster.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_odb/client/#update_exadb_vm_cluster)
+        """
+
+    async def update_exascale_cloud_exadata_infrastructure(
+        self, **kwargs: Unpack[UpdateExascaleCloudExadataInfrastructureInputTypeDef]
+    ) -> UpdateExascaleCloudExadataInfrastructureOutputTypeDef:
+        """
+        Configures or updates the Exascale storage on an Exadata infrastructure.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/odb/client/update_exascale_cloud_exadata_infrastructure.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_odb/client/#update_exascale_cloud_exadata_infrastructure)
         """
 
     async def update_exascale_db_storage_vault(
@@ -1105,6 +1203,17 @@ class OdbClient(AioBaseClient):
     def get_paginator(  # type: ignore[override]
         self, operation_name: Literal["list_autonomous_database_peers"]
     ) -> ListAutonomousDatabasePeersPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/odb/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_odb/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_autonomous_database_refreshable_clones"]
+    ) -> ListAutonomousDatabaseRefreshableClonesPaginator:
         """
         Create a paginator for an operation.
 

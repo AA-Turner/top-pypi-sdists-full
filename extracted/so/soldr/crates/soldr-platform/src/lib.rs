@@ -2,7 +2,7 @@
 //!
 //! Every other production crate aliases this crate as `crate::platform`
 //! and calls only the neutral capability facades (`process`, `fs`, `ipc`,
-//! `executable`, `host`). No other production source file may choose the
+//! `executable`, `host`, `sync`, `wait`). No other production source file may choose the
 //! host with `#[cfg]`, `#[cfg_attr]`, or `cfg!()`, and no other crate may
 //! name the concrete implementation trees.
 //!
@@ -20,10 +20,13 @@
 
 use std::cfg_select;
 
-#[allow(dead_code)] // The bootstrap module expands every registered key.
+#[expect(
+    dead_code,
+    reason = "bootstrap module expands every registered env key across crates"
+)]
 mod bootstrap_env;
 mod platform;
-pub use platform::{executable, fs, host, ipc, process, sync, wait};
+pub use platform::{executable, fs, host, ipc, ops, process, sync, wait};
 
 cfg_select! {
     target_os = "windows" => {

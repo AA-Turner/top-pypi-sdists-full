@@ -33,9 +33,9 @@ personas = Path(os.environ["PERSONAS_DIR"])
 crawl = Path(os.environ["CRAWL_DIR"])
 source = manifest_path.parent
 version = json.loads(manifest_path.read_text())["version"]
-if version != "0.17.4":
-    raise RuntimeError("ArchiveWeb.page service-worker patch requires release 0.17.4")
-destination = personas / ".archivewebpage" / f"{version}-service-workers10"
+if version != "0.17.5":
+    raise RuntimeError("ArchiveWeb.page service-worker patch requires release 0.17.5")
+destination = personas / ".archivewebpage" / f"{version}-service-workers12"
 # The provider pins the release ZIP. Check its original worker and the
 # exact patched output so a warm crawl can verify both files without
 # rebuilding the multi-megabyte script. Keep the full patch checks for
@@ -48,16 +48,21 @@ with (source / "bg.js").open("rb") as worker:
 
 def prepare_extension() -> str:
     script = (source / "bg.js").read_text()
-    # ArchiveWeb.page 0.17.4 normalizes sha-256: to sha256: before looking
+    # ArchiveWeb.page 0.17.5 normalizes sha-256: to sha256: before looking
     # up deduplicated bodies in IndexedDB. Store them under that same key
     # or WACZ export silently drops responses larger than 1024 bytes.
-    # The third argument sets the label while Web Crypto still uses SHA-256.
-    old_digest = '(0,vt.Yl)(e.payload,"sha-256")'
+    # Inline responses otherwise get a different CDX label (sha-256:) at
+    # export than their WARC-Payload-Digest (sha256:). Set the digest here
+    # without changing the later size check for separate payload storage.
+    old_digest = 'e.payload&&e.payload.length>this.minDedupSize&&(e.digest||(e.digest=await(0,vt.Yl)(e.payload,"sha-256")))'
     if script.count(old_digest) != 1:
         raise RuntimeError(
             "ArchiveWeb.page payload digest patch does not match pinned release",
         )
-    script = script.replace(old_digest, '(0,vt.Yl)(e.payload,"sha-256","sha256")')
+    script = script.replace(
+        old_digest,
+        'e.payload&&(e.digest||(e.digest=await(0,vt.Yl)(e.payload,"sha-256","sha256")))',
+    )
     # V8's crawl seed deliberately repeats Math.random() after a worker restart.
     # AWP uses that RNG for persistent collection IDs: a restarted worker can
     # overwrite an existing collection instead of creating a new one. Storage
@@ -140,6 +145,11 @@ def prepare_extension() -> str:
     # closing either helper can strand the other handshake. Subscribe every live
     # popup independently; moving or disconnecting a popup removes only that port.
     popup_patches = (
+        # Only the two packaged extension documents may own a recorder port.
+        (
+            't.sender.url!==chrome.runtime.getURL("popup.html")',
+            't.sender.url!==chrome.runtime.getURL("popup.html")&&t.sender.url!==chrome.runtime.getURL("helper.html")',
+        ),
         # startUpdates can precede recorder creation. Another popup or an inherited
         # tab recorder can appear before startRecording, whose existing-recorder
         # branch otherwise ignores the requesting port and never acknowledges it.
@@ -246,6 +256,11 @@ def prepare_extension() -> str:
             staging = Path(temporary) / "extension"
             shutil.copytree(source, staging)
             (staging / "bg.js").write_text(script)
+            # The automation port needs extension APIs, not the popup UI.
+            # Avoid loading its bundle and subscribing to the foreground tab.
+            (staging / "helper.html").write_text(
+                "<!doctype html><title>ArchiveWeb.page</title>",
+            )
             try:
                 staging.rename(destination)
             except OSError as error:
@@ -265,7 +280,7 @@ if pinned:
         prepare_extension()
     with (destination / "bg.js").open("rb") as worker:
         matches = hashlib.file_digest(worker, "sha256").hexdigest() == (
-            "e6e6672d7ecf0d9d968f85d3db0cfc8009adabd86836f959ad3ff32fa0e318fc"
+            "d68e7cd4ba1aae64c94bb9d281e9afc5636749fafbb740ab5e8719e100647e17"
         )
 else:
     expected = prepare_extension()

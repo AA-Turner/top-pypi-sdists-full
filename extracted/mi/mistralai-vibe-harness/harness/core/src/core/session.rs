@@ -1,10 +1,8 @@
-use std::time::Instant;
-
 use crate::core::checkpoint::Checkpoint;
 use crate::core::config::{ContextSettings, HarnessConfig};
 use crate::core::conversation::ConversationSeed;
 use crate::core::error::{CoreError, RestoreError};
-use crate::core::features::programmatic_tool_calling::{ApplyClock, HostStepClock};
+use crate::core::features::programmatic_tool_calling::{ApplyClock, HostStepClock, RoundClock};
 use crate::core::features::usage::CommittedTokenUsage;
 use crate::core::state::{ActivePhase, ActiveTurn, HarnessState, StateInspection, TurnState};
 use crate::core::step_protocol::Action;
@@ -31,6 +29,9 @@ pub(crate) struct HarnessSession {
     /// it refuses) starts that step's deadline afresh, so the step's rounds can
     /// run for up to one more limit per rebuild.
     host_step: HostStepClock,
+    /// The clock program round deadlines are measured on: the system's clock
+    /// (in Core's own tests, a manual clock no one advances).
+    round_clock: RoundClock,
 }
 
 impl HarnessSession {
@@ -104,7 +105,7 @@ impl HarnessSession {
     ) -> Result<ConversationSeed, String> {
         let finished_results = match &self.state.turn {
             TurnState::Active(ActiveTurn {
-                phase: ActivePhase::AwaitingToolBatch { batch },
+                phase: ActivePhase::AwaitingToolBatch { batch, .. },
                 ..
             }) => batch.completed_messages(),
             _ => Vec::new(),
@@ -132,7 +133,7 @@ impl HarnessSession {
     ) -> Result<(), String> {
         if !matches!(
             self.state.turn,
-            TurnState::Idle | TurnState::Terminal { .. }
+            TurnState::Idle { .. } | TurnState::Terminal { .. }
         ) || !self.state.pending_input.is_empty()
         {
             return Err("Core rewinds only an idle conversation".to_string());
@@ -145,7 +146,7 @@ impl HarnessSession {
         }
         self.state.context.replace_messages(messages);
         // The Turn that ended is gone with the conversation it ended.
-        self.state.turn = TurnState::Idle;
+        self.state.turn.become_idle();
         // Both describe the longer conversation the rewind removed.
         self.state.last_reported_context_tokens = None;
         self.state.exact_request_tokens = None;
@@ -186,6 +187,7 @@ impl HarnessSession {
             state: checkpoint.restore_moved_from(config, moved_from)?,
             delivery: StepDelivery::resumed(resume_input_id)?,
             host_step: HostStepClock::default(),
+            round_clock: RoundClock::default(),
         })
     }
 
@@ -194,7 +196,15 @@ impl HarnessSession {
             state,
             delivery: StepDelivery::default(),
             host_step: HostStepClock::default(),
+            round_clock: RoundClock::default(),
         }
+    }
+
+    /// Measures this Session's program round deadlines on `clock`, so a test
+    /// decides when they pass.
+    #[cfg(test)]
+    pub(crate) fn use_round_clock(&mut self, clock: RoundClock) {
+        self.round_clock = clock;
     }
 
     /// Applies one input, all or nothing.
@@ -209,9 +219,10 @@ impl HarnessSession {
     /// Without a round limit, rounds do not read the step's start: each gets
     /// the default limit from when it starts.
     pub(crate) fn apply(&mut self, input: HarnessInput) -> HarnessApplyResult {
+        let now = self.round_clock.now();
         let _clock = ApplyClock::start_at(
-            self.host_step
-                .start(input.determinism.time_unix_ms, Instant::now()),
+            self.host_step.start(input.determinism.time_unix_ms, now),
+            self.round_clock.clone(),
         );
         let mut candidate = self.clone();
         match candidate.apply_accepted(input) {

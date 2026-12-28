@@ -4,10 +4,13 @@
 from __future__ import annotations
 
 import logging
+import threading
 
 import torch
 
 from tkv.config import tkv_flags
+from tkv.runtime._autotune_dispatch import mtp_verify_most_splits
+from tkv.runtime._autotune_sweep import _AUTOTUNE_SEQ_LEN_BUCKETS
 from tkv.runtime.attend._decode_memo import (
     cached_fingerprint,
     cached_picks,
@@ -33,6 +36,8 @@ from tkv.runtime.page_metadata import run_page_metadata_once
 
 logger = logging.getLogger(__name__)
 
+_STATE_LOCK = threading.Lock()
+
 #: Sliding windows already warned about: a sliding-window layer served by the
 #: full-range kernel, once per window size.
 _SWA_FULL_RANGE_WARNED: set[int] = set()
@@ -43,11 +48,12 @@ _MTP_GATE_BLOCK_M_MAX: int | None = None
 def _mtp_gate_block_m_max() -> int:
     "Return the kernel's maximum supported verify width."
     global _MTP_GATE_BLOCK_M_MAX
-    if _MTP_GATE_BLOCK_M_MAX is None:
-        from tkv.kernels.turbo_attn_decode import mtp_block_m_ceiling
+    with _STATE_LOCK:
+        if _MTP_GATE_BLOCK_M_MAX is None:
+            from tkv.kernels.turbo_attn_decode import mtp_block_m_ceiling
 
-        _MTP_GATE_BLOCK_M_MAX = int(mtp_block_m_ceiling())
-    return _MTP_GATE_BLOCK_M_MAX
+            _MTP_GATE_BLOCK_M_MAX = int(mtp_block_m_ceiling())
+        return _MTP_GATE_BLOCK_M_MAX
 
 
 def _invariance_pins_verify() -> bool:
@@ -61,10 +67,10 @@ _INVARIANCE_UNSERVED_WARNED: set[int] = set()
 
 
 def _warn_invariance_unserved(block_m: int) -> None:
-
-    if block_m in _INVARIANCE_UNSERVED_WARNED:
-        return
-    _INVARIANCE_UNSERVED_WARNED.add(block_m)
+    with _STATE_LOCK:
+        if block_m in _INVARIANCE_UNSERVED_WARNED:
+            return
+        _INVARIANCE_UNSERVED_WARNED.add(block_m)
     logger.warning(
         "TKV: a decode/verify invariance mode is on, but a verify block of %d rows is "
         "past the split-K verify kernel's ceiling of %d. It runs on the prefill kernel, "
@@ -91,9 +97,10 @@ def _log_verify_route(core, block_m: int, keep: bool, why: str) -> None:
     """Name a verify geometry's route and its reason, once per process."""
     gqa = core._num_heads // core._num_kv_heads
     key = (core._d_pad, gqa, core._k_bw, core._v_bw, block_m, keep, why)
-    if key in _VERIFY_ROUTES_LOGGED:
-        return
-    _VERIFY_ROUTES_LOGGED.add(key)
+    with _STATE_LOCK:
+        if key in _VERIFY_ROUTES_LOGGED:
+            return
+        _VERIFY_ROUTES_LOGGED.add(key)
     route = "split-K tensor-core verify" if keep else "Turbo prefill route"
     logger.info(
         "[tkv verify-route] head_dim=%d gqa=%d k%dv%d block_m=%d (k=%d) -> %s: %s",
@@ -188,6 +195,37 @@ class DecodeAttend:
         self._vq_mode_v = bool(getattr(ops, "vq_mode_v", False))
         self._vq_mode = self._vq_mode_k or self._vq_mode_v
         self._ensure_codec_tables(kv_cache_device)
+
+    def capture_splits(self, kv_cache: torch.Tensor, batch: int) -> list[tuple[int, int]]:
+        "``(sequences, splits)`` of every captured decode step of up to ``batch`` sequences."
+        self._ensure_init(kv_cache.device)
+        core, table = self._core, {}
+        heads = int(core._num_kv_heads)
+        if tkv_flags().autotune_splits:
+            fp = cached_fingerprint(self, kv_cache, _autotune_fingerprint)
+            table = _AUTOTUNE_TABLES.get(fp) or _load_cached_table(fp) or {}
+        return [
+            (b, max(1, int(ns)))
+            for b in range(1, batch + 1)
+            for length in _AUTOTUNE_SEQ_LEN_BUCKETS
+            for _, ns, *_ in [
+                cached_picks(
+                    table,
+                    b,
+                    b * heads,
+                    self._num_sms,
+                    length,
+                    H_kv=heads,
+                    k_bw=int(core._k_bw),
+                    v_bw=int(core._v_bw),
+                )
+            ]
+        ]
+
+    def verify_splits(self, batch: int) -> list[tuple[int, int]]:
+        "``(sequences, splits)`` of every verify step of up to ``batch`` sequences."
+        heads = int(self._core._num_kv_heads)
+        return [(b, mtp_verify_most_splits(b, heads, self._num_sms)) for b in range(1, batch + 1)]
 
     def _ensure_codec_tables(self, device) -> None:
         "Stage this layer's codec tables on the device, restaging after refresh."
@@ -517,9 +555,6 @@ class DecodeAttend:
                             # (TKV_AUTOTUNE_MAX_BATCH) here too — the
                             # scratch and the sweep grid both shrink to
                             # what the engine can actually serve.
-                            from tkv.runtime._autotune_sweep import (
-                                _AUTOTUNE_SEQ_LEN_BUCKETS,
-                            )
                             from tkv.runtime._autotune_warm import (
                                 _legal_cfgs,
                                 _resolve_warm_seq_len_buckets,
@@ -646,15 +681,19 @@ class DecodeAttend:
         # capture puts that sequence on the step's critical path. The table
         # row is served as measured.
 
-        if sw > 0 and kind != _VARIANT_SWA_SPLITK and sw not in _SWA_FULL_RANGE_WARNED:
-            _SWA_FULL_RANGE_WARNED.add(sw)
-            logger.warning(
-                "[TKV decode] sliding_window=%d layer takes the full-range masked decode "
-                "kernel (no autotune table for it: TKV_AUTOTUNE_SPLITS=0, a first decode "
-                "inside graph capture, or an unswept shape); only a table selects the "
-                "SWA-aware kernel.",
-                sw,
-            )
+        if sw > 0 and kind != _VARIANT_SWA_SPLITK:
+            with _STATE_LOCK:
+                first_warn = sw not in _SWA_FULL_RANGE_WARNED
+                if first_warn:
+                    _SWA_FULL_RANGE_WARNED.add(sw)
+            if first_warn:
+                logger.warning(
+                    "[TKV decode] sliding_window=%d layer takes the full-range masked decode "
+                    "kernel (no autotune table for it: TKV_AUTOTUNE_SPLITS=0, a first decode "
+                    "inside graph capture, or an unswept shape); only a table selects the "
+                    "SWA-aware kernel.",
+                    sw,
+                )
         # Attention sinks (gpt-oss / StreamingLLM): lazy-move to device on
         # first call (once per layer). ``None`` is a no-op in the kernel
         # — produces output byte-identical to pre-sink behaviour.

@@ -30,11 +30,14 @@ from botocore.errorfactory import BaseClientExceptions
 from botocore.exceptions import ClientError as BotocoreClientError
 
 from .paginator import (
+    ListAvailableModulesPaginator,
+    ListAvailableModuleVersionsPaginator,
     ListCertificateAssociationsPaginator,
     ListLinkRoutingRulesPaginator,
     ListLinksPaginator,
     ListRequesterGatewaysPaginator,
     ListResponderGatewaysPaginator,
+    ListUpdatesPaginator,
 )
 from .type_defs import (
     AcceptLinkRequestTypeDef,
@@ -67,6 +70,10 @@ from .type_defs import (
     DeleteResponderGatewayResponseTypeDef,
     DisassociateCertificateRequestTypeDef,
     DisassociateCertificateResponseTypeDef,
+    GetAvailableModuleRequestTypeDef,
+    GetAvailableModuleResponseTypeDef,
+    GetAvailableModuleVersionRequestTypeDef,
+    GetAvailableModuleVersionResponseTypeDef,
     GetCertificateAssociationRequestTypeDef,
     GetCertificateAssociationResponseTypeDef,
     GetInboundExternalLinkRequestTypeDef,
@@ -81,6 +88,12 @@ from .type_defs import (
     GetRequesterGatewayResponseTypeDef,
     GetResponderGatewayRequestTypeDef,
     GetResponderGatewayResponseTypeDef,
+    GetUpdateRequestTypeDef,
+    GetUpdateResponseTypeDef,
+    ListAvailableModulesRequestTypeDef,
+    ListAvailableModulesResponseTypeDef,
+    ListAvailableModuleVersionsRequestTypeDef,
+    ListAvailableModuleVersionsResponseTypeDef,
     ListCertificateAssociationsRequestTypeDef,
     ListCertificateAssociationsResponseTypeDef,
     ListLinkRoutingRulesRequestTypeDef,
@@ -93,6 +106,10 @@ from .type_defs import (
     ListResponderGatewaysResponseTypeDef,
     ListTagsForResourceRequestTypeDef,
     ListTagsForResourceResponseTypeDef,
+    ListUpdatesRequestTypeDef,
+    ListUpdatesResponseTypeDef,
+    PutLinkFlowsRequestTypeDef,
+    PutLinkFlowsResponseTypeDef,
     RejectLinkRequestTypeDef,
     RejectLinkResponseTypeDef,
     TagResourceRequestTypeDef,
@@ -328,6 +345,26 @@ class RTBFabricClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_rtbfabric/client/#disassociate_certificate)
         """
 
+    async def get_available_module(
+        self, **kwargs: Unpack[GetAvailableModuleRequestTypeDef]
+    ) -> GetAvailableModuleResponseTypeDef:
+        """
+        Returns a module that you can attach.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/rtbfabric/client/get_available_module.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_rtbfabric/client/#get_available_module)
+        """
+
+    async def get_available_module_version(
+        self, **kwargs: Unpack[GetAvailableModuleVersionRequestTypeDef]
+    ) -> GetAvailableModuleVersionResponseTypeDef:
+        """
+        Returns an ACTIVE or DEPRECATED version of a module that you can attach.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/rtbfabric/client/get_available_module_version.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_rtbfabric/client/#get_available_module_version)
+        """
+
     async def get_certificate_association(
         self, **kwargs: Unpack[GetCertificateAssociationRequestTypeDef]
     ) -> GetCertificateAssociationResponseTypeDef:
@@ -396,6 +433,38 @@ class RTBFabricClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_rtbfabric/client/#get_responder_gateway)
         """
 
+    async def get_update(
+        self, **kwargs: Unpack[GetUpdateRequestTypeDef]
+    ) -> GetUpdateResponseTypeDef:
+        """
+        Returns ResourceNotFoundException for an updateId past the 90-day retention
+        window, indistinguishable in the response from an id that never existed.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/rtbfabric/client/get_update.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_rtbfabric/client/#get_update)
+        """
+
+    async def list_available_module_versions(
+        self, **kwargs: Unpack[ListAvailableModuleVersionsRequestTypeDef]
+    ) -> ListAvailableModuleVersionsResponseTypeDef:
+        """
+        Lists the ACTIVE and DEPRECATED versions of a module that you can attach,
+        highest version first (numerically by MAJOR, then MINOR, then PATCH).
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/rtbfabric/client/list_available_module_versions.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_rtbfabric/client/#list_available_module_versions)
+        """
+
+    async def list_available_modules(
+        self, **kwargs: Unpack[ListAvailableModulesRequestTypeDef]
+    ) -> ListAvailableModulesResponseTypeDef:
+        """
+        Lists the modules that you can attach, newest first by <code>createdAt</code>.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/rtbfabric/client/list_available_modules.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_rtbfabric/client/#list_available_modules)
+        """
+
     async def list_certificate_associations(
         self, **kwargs: Unpack[ListCertificateAssociationsRequestTypeDef]
     ) -> ListCertificateAssociationsResponseTypeDef:
@@ -454,6 +523,26 @@ class RTBFabricClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/rtbfabric/client/list_tags_for_resource.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_rtbfabric/client/#list_tags_for_resource)
+        """
+
+    async def list_updates(
+        self, **kwargs: Unpack[ListUpdatesRequestTypeDef]
+    ) -> ListUpdatesResponseTypeDef:
+        """
+        Lists the updates on a gateway.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/rtbfabric/client/list_updates.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_rtbfabric/client/#list_updates)
+        """
+
+    async def put_link_flows(
+        self, **kwargs: Unpack[PutLinkFlowsRequestTypeDef]
+    ) -> PutLinkFlowsResponseTypeDef:
+        """
+        Replaces a link's flow configuration.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/rtbfabric/client/put_link_flows.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_rtbfabric/client/#put_link_flows)
         """
 
     async def reject_link(
@@ -535,6 +624,28 @@ class RTBFabricClient(AioBaseClient):
 
     @overload  # type: ignore[override]
     def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_available_module_versions"]
+    ) -> ListAvailableModuleVersionsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/rtbfabric/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_rtbfabric/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_available_modules"]
+    ) -> ListAvailableModulesPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/rtbfabric/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_rtbfabric/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
         self, operation_name: Literal["list_certificate_associations"]
     ) -> ListCertificateAssociationsPaginator:
         """
@@ -581,6 +692,17 @@ class RTBFabricClient(AioBaseClient):
     def get_paginator(  # type: ignore[override]
         self, operation_name: Literal["list_responder_gateways"]
     ) -> ListResponderGatewaysPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/rtbfabric/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_rtbfabric/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_updates"]
+    ) -> ListUpdatesPaginator:
         """
         Create a paginator for an operation.
 

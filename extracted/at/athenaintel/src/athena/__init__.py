@@ -382,6 +382,7 @@ if typing.TYPE_CHECKING:
     from .client import AsyncAthena, Athena
     from .databases import InsertDataRequestData
     from .environment import AthenaEnvironment
+    from .lakehouse_namespaces import LakehouseNamespaceSqlRequestInDialect
     from .meetings import (
         ClipMeetingsRequestMedia,
         DownloadMeetingsRequestArtifact,
@@ -609,6 +610,7 @@ _dynamic_imports: typing.Dict[str, str] = {
     "InsertDataRequestData": ".databases",
     "InternalServerError": ".errors",
     "LakehouseNamespaceSqlColumnOut": ".types",
+    "LakehouseNamespaceSqlRequestInDialect": ".lakehouse_namespaces",
     "LakehouseNamespaceSqlResponseOut": ".types",
     "ListMeetingsRequestDomainMatch": ".meetings",
     "ListMeetingsRequestParticipantMatch": ".meetings",
@@ -1025,6 +1027,7 @@ __all__ = [
     "InsertDataRequestData",
     "InternalServerError",
     "LakehouseNamespaceSqlColumnOut",
+    "LakehouseNamespaceSqlRequestInDialect",
     "LakehouseNamespaceSqlResponseOut",
     "ListMeetingsRequestDomainMatch",
     "ListMeetingsRequestParticipantMatch",

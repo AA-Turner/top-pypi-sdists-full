@@ -704,6 +704,30 @@ class SessionStatusConflict(ValueError):
     """
 
 
+class SessionIdRetired(ValueError):
+    """A new session was refused because a deleted session had its id.
+
+    Deletion through ``CayuApp.delete_session`` or ``CayuApp.erase_session_closure`` keeps a
+    receipt, and the id can't name another session while the store has it.
+    """
+
+    def __init__(self, session_id: str) -> None:
+        super().__init__(
+            f"Session identity was retired by closure: a session with the id {session_id!r} was "
+            "deleted. Use a new session id."
+        )
+        self.session_id = session_id
+
+
+class SessionClosedConflict(SessionStatusConflict):
+    """The session was closed or abandoned for good, so nothing continues it any more.
+
+    A plain ``SessionStatusConflict`` may pass, such as one for a session that another
+    worker is running. This one never does. A fork of the session starts without the
+    closing.
+    """
+
+
 class SessionApprovalCheckpointPending(RuntimeError):
     """Admission was blocked by a retained ``pending_tool_approval`` checkpoint.
 
@@ -738,6 +762,25 @@ class SessionWakeCheckpointPending(RuntimeError):
     inspect ``query_pending_actions`` for the session's current wait and treat
     missing, changed, or ambiguous evidence as unresolved.
     """
+
+
+class SessionToolEffectPending(RuntimeError):
+    """A new message was refused because a tool call's outside effect is unknown.
+
+    The call may have happened, so its round stays open and nothing runs it again.
+    ``tool_name`` and ``tool_call_id`` name it. The message was not stored: the caller
+    still has it, even if recovering an abandoned run updated the session first.
+    """
+
+    def __init__(self, *, tool_name: str, tool_call_id: str) -> None:
+        super().__init__(
+            f"Tool call {tool_call_id} ({tool_name}) may have taken effect, and its outcome is "
+            "unknown, so the session can't take a new message. Settle the call first with "
+            "reconcile_tool_effect(...) or `cayu inbox recover`. To keep the message for the "
+            "next turn, queue it with EnqueueSessionMessageRequest(admit_idle=True)."
+        )
+        self.tool_name = tool_name
+        self.tool_call_id = tool_call_id
 
 
 CheckpointTransform = Callable[

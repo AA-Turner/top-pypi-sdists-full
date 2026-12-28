@@ -24,6 +24,7 @@ class AffiliateStats:
         first_touches (int):
         signups (int):
         paying_customers (int):
+        orders (int): Payments that earned commission in the window.
         conversion_bps (int): Sign-ups per click, in basis points.
         series (list[AffiliateStatsSeriesItem]):
     """
@@ -34,6 +35,7 @@ class AffiliateStats:
     first_touches: int
     signups: int
     paying_customers: int
+    orders: int
     conversion_bps: int
     series: list[AffiliateStatsSeriesItem]
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -50,6 +52,8 @@ class AffiliateStats:
         signups = self.signups
 
         paying_customers = self.paying_customers
+
+        orders = self.orders
 
         conversion_bps = self.conversion_bps
 
@@ -68,6 +72,7 @@ class AffiliateStats:
                 "first_touches": first_touches,
                 "signups": signups,
                 "paying_customers": paying_customers,
+                "orders": orders,
                 "conversion_bps": conversion_bps,
                 "series": series,
             }
@@ -92,6 +97,8 @@ class AffiliateStats:
 
         paying_customers = d.pop("paying_customers")
 
+        orders = d.pop("orders")
+
         conversion_bps = d.pop("conversion_bps")
 
         series = []
@@ -108,6 +115,7 @@ class AffiliateStats:
             first_touches=first_touches,
             signups=signups,
             paying_customers=paying_customers,
+            orders=orders,
             conversion_bps=conversion_bps,
             series=series,
         )

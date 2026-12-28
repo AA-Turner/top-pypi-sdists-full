@@ -237,14 +237,16 @@ impl<'a> StreamBuilder<'a> {
     /// The PAT must be created with the `zerobus` API scope in the workspace that
     /// the Zerobus endpoint belongs to. The SDK sends it as a bearer token and
     /// cannot refresh it: once it expires or is revoked, creating or recovering a
-    /// stream fails with an authentication error. An empty token is rejected by
-    /// [`validate`](Self::validate) and the build methods.
+    /// stream fails with an authentication error. An empty or whitespace-only token
+    /// is rejected by [`validate`](Self::validate) and the build methods. The SDK
+    /// does not trim the token.
     ///
-    /// Not available for Arrow Flight streams (`build_arrow()`) yet: the server does
-    /// not accept a PAT there, so use [`oauth`](Self::oauth) or
+    /// Not available for Arrow Flight streams yet: `build_arrow()` rejects a PAT with
+    /// [`ZerobusError::InvalidArgument`] before connecting, so use
+    /// [`oauth`](Self::oauth), [`federated_auth`](Self::federated_auth), or
     /// [`headers_provider`](Self::headers_provider) for those. Because the token
-    /// cannot be refreshed, an authentication rejection while creating the stream is
-    /// not retried, unlike the one-shot refresh retry OAuth credentials get.
+    /// cannot be refreshed, an authentication rejection while creating the stream
+    /// is not retried, unlike the one-shot refresh retry OAuth credentials get.
     ///
     /// Of this, [`oauth`](Self::oauth), [`federated_auth`](Self::federated_auth),
     /// and [`headers_provider`](Self::headers_provider), the last call wins.
@@ -316,6 +318,10 @@ impl<'a> StreamBuilder<'a> {
     }
 
     /// Enable or disable automatic stream recovery.
+    ///
+    /// With `false`, a stream that was lost is not reconnected. While
+    /// [`create_retries`](Self::create_retries) is unset, `false` also means the first
+    /// open makes a single attempt; an explicit `create_retries` applies either way.
     pub fn recovery(mut self, enabled: bool) -> Self {
         self.core.recovery = enabled;
         self
@@ -333,15 +339,41 @@ impl<'a> StreamBuilder<'a> {
         self
     }
 
-    /// Set the backoff time in milliseconds between recovery retries.
+    /// Set the base backoff time in milliseconds between stream creation and
+    /// recovery retries. Each wait is jittered; see
+    /// [`StreamConfigurationOptions::recovery_backoff_ms`](crate::StreamConfigurationOptions::recovery_backoff_ms).
     pub fn recovery_backoff_ms(mut self, ms: u64) -> Self {
         self.core.recovery_backoff_ms = ms;
         self
     }
 
     /// Set the maximum number of recovery retry attempts.
+    ///
+    /// Reconnects after an established stream is lost use this value. The first open
+    /// uses it too while [`create_retries`](Self::create_retries) is unset and
+    /// [`recovery`](Self::recovery) is on.
     pub fn recovery_retries(mut self, n: u32) -> Self {
         self.core.recovery_retries = n;
+        self
+    }
+
+    /// Set the maximum number of retries of the first open of the stream.
+    ///
+    /// The first open is the creation that `build()` (or `build_arrow()`) performs.
+    /// `ZerobusSdk::recreate_stream` and `recreate_arrow_stream` open their new stream
+    /// the same way, so this count applies to them too. An explicit value retries the
+    /// first open up to `n` times even when [`recovery`](Self::recovery) is off.
+    /// Reconnects after an established stream is lost still follow `recovery` and
+    /// [`recovery_retries`](Self::recovery_retries), so `recovery(false)` still means no
+    /// reconnect. With `0`, a retryable error on the first open fails the build at once,
+    /// and so does an auth rejection, even when the headers provider can refresh its
+    /// credential: the rejected credential is still invalidated, but not retried.
+    ///
+    /// Default: unset, so the first open uses `recovery_retries` when `recovery` is on
+    /// and makes a single attempt when it is off.
+    /// See [`StreamConfigurationOptions::create_retries`](crate::StreamConfigurationOptions::create_retries).
+    pub fn create_retries(mut self, n: u32) -> Self {
+        self.core.create_retries = Some(n);
         self
     }
 
@@ -362,6 +394,13 @@ impl<'a> StreamBuilder<'a> {
     /// For a multiplexed stream, this is a mux-wide budget. Each sub-stream
     /// receives `n / stream_count` capacity; any remainder is unused. The
     /// budget must be at least the number of sub-streams.
+    ///
+    /// The maximum is 576,460,752,303,423,487 on 64-bit targets and lower on
+    /// 32-bit targets. A larger value fails with a non-retryable error when
+    /// the stream is built, and so does a value below the maximum whose memory
+    /// cannot be reserved: the landing zone reserves about 32 bytes per
+    /// in-flight request. On Linux, the OS can still kill the process later if
+    /// it overcommits memory.
     pub fn max_inflight_requests(mut self, n: usize) -> Self {
         self.settings.max_inflight_requests = n;
         self
@@ -433,6 +472,12 @@ impl<'a> StreamBuilder<'a> {
     /// Set the maximum number of in-flight Arrow batches (Arrow streams only).
     /// For a mux, each lane receives `n / stream_count` slots; any remainder is
     /// unused. The budget must be at least the lane count.
+    ///
+    /// The maximum is 2,305,843,009,213,693,951 on 64-bit targets and lower on
+    /// 32-bit targets. A larger value fails with a non-retryable error when
+    /// the stream is built. For a mux, the maximum applies to each lane's
+    /// share. In-flight batches allocate nothing up front, so a huge value
+    /// below the maximum does not reserve memory.
     #[cfg(feature = "arrow-flight")]
     pub fn max_inflight_batches(mut self, n: usize) -> Self {
         self.settings.max_inflight_batches = n;
@@ -493,6 +538,7 @@ impl<'a> StreamBuilder<'a> {
             record_type,
             recovery: core.recovery,
             recovery_retries: core.recovery_retries,
+            create_retries: core.create_retries,
             recovery_backoff_ms: core.recovery_backoff_ms,
             server_lack_of_ack_timeout_ms: core.server_lack_of_ack_timeout_ms,
             max_ingest_payload_bytes: core.max_ingest_payload_bytes,
@@ -514,6 +560,7 @@ impl<'a> StreamBuilder<'a> {
         ArrowStreamConfigurationOptions {
             recovery: core.recovery,
             recovery_retries: core.recovery_retries,
+            create_retries: core.create_retries,
             recovery_backoff_ms: core.recovery_backoff_ms,
             server_lack_of_ack_timeout_ms: core.server_lack_of_ack_timeout_ms,
             recovery_timeout_ms: s.recovery_timeout_ms,
@@ -563,6 +610,21 @@ impl<'a> StreamBuilder<'a> {
             return Err(ZerobusError::InvalidArgument(
                 "record format is required: call .json(), .compiled_proto(), .dynamic_proto(), .avro(), or .arrow()".into(),
             ));
+        }
+        // gRPC streams reserve the landing zone from `max_inflight_requests`
+        // at build; reject a value above the maximum in validate(), before any
+        // setup work. Arrow streams use `max_inflight_batches` instead:
+        // `validate_arrow` rejects 0, and `build_arrow` and each stream check the
+        // maximum (a mux checks each lane's share in its `validate`).
+        #[cfg(not(feature = "arrow-flight"))]
+        crate::stream_options::check_max_inflight_requests(
+            self.settings.max_inflight_requests as u64,
+        )?;
+        #[cfg(feature = "arrow-flight")]
+        if !matches!(self.core.format, Some(FormatConfig::Arrow(_))) {
+            crate::stream_options::check_max_inflight_requests(
+                self.settings.max_inflight_requests as u64,
+            )?;
         }
         #[cfg(feature = "arrow-flight")]
         if self.stats_exporter.is_some()
@@ -627,14 +689,20 @@ impl<'a> StreamBuilder<'a> {
     /// Build and open an Arrow Flight ingestion stream.
     ///
     /// Returns an error if table name, authentication, or format has not been set,
-    /// if a non-Arrow format was selected (use `build()` instead), or if
+    /// if a non-Arrow format was selected (use `build()` instead), if
     /// [`ack_callback`](Self::ack_callback) or
     /// [`multiplexed_ack_callback`](Self::multiplexed_ack_callback) was
-    /// configured (callbacks are unsupported for Arrow Flight streams).
+    /// configured (callbacks are unsupported for Arrow Flight streams), or, with
+    /// `pat-auth`, if authentication is a personal access token, which Arrow Flight
+    /// does not accept yet.
     #[cfg(feature = "arrow-flight")]
     pub async fn build_arrow(self) -> ZerobusResult<ZerobusArrowStream> {
         self.validate_common()?;
         let schema = self.validate_arrow()?;
+        // A huge bound panics the bounded channel and the semaphore.
+        crate::stream_options::check_max_inflight_batches(
+            self.settings.max_inflight_batches as u64,
+        )?;
         self.warn_arrow_ignored_options();
 
         let headers_provider = self.resolve_headers_provider()?;
@@ -679,6 +747,9 @@ impl<'a> StreamBuilder<'a> {
     fn validate_arrow(&self) -> ZerobusResult<Arc<ArrowSchema>> {
         let schema = Arc::clone(self.arrow_schema()?);
 
+        #[cfg(feature = "pat-auth")]
+        self.core.reject_pat_for_arrow()?;
+
         if self.settings.ack_callback.is_some() || self.multiplexed_callback.is_some() {
             return Err(ZerobusError::InvalidArgument(
                 "ack_callback and multiplexed_ack_callback are not supported for Arrow Flight streams"
@@ -686,8 +757,11 @@ impl<'a> StreamBuilder<'a> {
             ));
         }
 
-        // Arrow-only: a zero bound deadlocks ingest / panics the channel. Not in the
-        // shared validate() since it's irrelevant to JSON/proto build().
+        // Arrow-only: a zero bound deadlocks ingest / panics the channel. Not in
+        // the shared validate() since it is irrelevant to JSON/proto build().
+        // The upper bound is checked per stream: a multiplexed stream divides
+        // this budget across its lanes and checks each lane's share before any
+        // lane opens.
         if self.settings.max_inflight_batches == 0 {
             return Err(ZerobusError::InvalidArgument(
                 "max_inflight_batches must be greater than 0".into(),

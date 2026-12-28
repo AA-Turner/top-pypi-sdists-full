@@ -38,6 +38,7 @@ from .paginator import (
     ListDetectorsPaginator,
     ListFiltersPaginator,
     ListFindingsPaginator,
+    ListInvestigationRecordsPaginator,
     ListInvestigationsPaginator,
     ListInvitationsPaginator,
     ListIPSetsPaginator,
@@ -167,6 +168,8 @@ from .type_defs import (
     ListFiltersResponseTypeDef,
     ListFindingsRequestTypeDef,
     ListFindingsResponseTypeDef,
+    ListInvestigationRecordsRequestTypeDef,
+    ListInvestigationRecordsResponseTypeDef,
     ListInvestigationsRequestTypeDef,
     ListInvestigationsResponseTypeDef,
     ListInvitationsRequestTypeDef,
@@ -990,6 +993,16 @@ class GuardDutyClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_guardduty/client/#list_ip_sets)
         """
 
+    async def list_investigation_records(
+        self, **kwargs: Unpack[ListInvestigationRecordsRequestTypeDef]
+    ) -> ListInvestigationRecordsResponseTypeDef:
+        """
+        This API is currently available as a preview.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/guardduty/client/list_investigation_records.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_guardduty/client/#list_investigation_records)
+        """
+
     async def list_investigations(
         self, **kwargs: Unpack[ListInvestigationsRequestTypeDef]
     ) -> ListInvestigationsResponseTypeDef:
@@ -1406,6 +1419,17 @@ class GuardDutyClient(AioBaseClient):
     def get_paginator(  # type: ignore[override]
         self, operation_name: Literal["list_ip_sets"]
     ) -> ListIPSetsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/guardduty/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_guardduty/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_investigation_records"]
+    ) -> ListInvestigationRecordsPaginator:
         """
         Create a paginator for an operation.
 

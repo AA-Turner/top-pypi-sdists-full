@@ -119,8 +119,11 @@ def pool_arena_splits(splits: int, *, num_seqs: int, num_kv_heads: int, device) 
     splits = max(1, int(splits))
     if splits == 1 or int(num_seqs) <= 1 or not tkv_flags().mtp_prefill_split_pool:
         return splits
-    one_wave = sm_count(device) // max(1, int(num_kv_heads))
-    return max(splits, min(splits * int(num_seqs), one_wave, MTP_PREFILL_SPLITS_MAX))
+    from tkv.kernels.cuda.prefill import choice
+
+    return choice.library().pooled_partials(
+        splits, int(num_seqs), int(num_kv_heads), sm_count(device)
+    )
 
 
 def _pool_fit(live: list[int], cap: int, arena: int) -> int:

@@ -11,8 +11,11 @@ from ..models import (
     ToolCall,
     ToolOutput,
 )
+from .renamed_keyword import accepts_old_keyword
 
 TOOL_NAME_ATTR = "tool.name"
+# Set on the attributes of a call that a UiPath span reports with an id, never on a span.
+_NAMED_BY_ID_OR_NAME = "uipath.eval.named_by_id_or_name"
 
 # Mirrors uipath_langchain.agent.tools.utils.sanitize_tool_name; pinned by TestSanitizedNameMatch.
 _TOOL_NAME_DISALLOWED = re.compile(r"[^a-zA-Z0-9_-]")
@@ -91,20 +94,58 @@ def _pair_with_framework_spans(
     return pairs
 
 
-def _match_key(actual_name: str, actual_id: str | None, expected_key: str) -> bool:
-    """Strict per-call kind: id-only when actual has one, sanitised-name otherwise — never cross-kind."""
-    if actual_id is not None:
+def _tool_call_attributes(
+    spans: Sequence[ReadableSpan],
+) -> list[Mapping[str, Any]]:
+    """Return the attributes of each tool call, one entry per call.
+
+    The two spans of a low-code agent's call become one entry, with the id and
+    the named arguments of the UiPath span and the output of the framework span.
+    A call that UiPath answers without the framework has only the UiPath span.
+    Criteria can name either call by id or by name, so both are marked for that.
+    """
+    tool_spans = [s for s in spans if _unsynthesized_tool_attrs(s) is not None]
+    pairs = _pair_with_framework_spans(tool_spans)
+    reported_by_framework = {id(span) for span, _ in pairs}
+    uipath_span_of = {id(other): span for span, other in pairs}
+
+    calls: list[Mapping[str, Any]] = []
+    for span in tool_spans:
+        if id(span) in reported_by_framework:
+            continue
+        attrs = dict(span.attributes or {})
+        if (uipath_span := uipath_span_of.get(id(span))) is not None:
+            uipath_attrs = uipath_span.attributes or {}
+            if uipath_attrs.get("input"):
+                attrs["input.value"] = uipath_attrs["input"]
+            tool_id = _tool_id_from(uipath_attrs)
+            if tool_id is not None:
+                attrs["tool.id"] = tool_id
+                attrs[_NAMED_BY_ID_OR_NAME] = True
+        elif attrs.get("uipath.custom_instrumentation") and _tool_id_from(attrs):
+            attrs[_NAMED_BY_ID_OR_NAME] = True
+        calls.append(attrs)
+    return calls
+
+
+def _match_key(
+    actual_name: str,
+    actual_id: str | None,
+    expected_key: str,
+    id_or_name: bool = False,
+) -> bool:
+    """Id-only when actual has one, sanitised-name otherwise. With `id_or_name`, either one."""
+    if actual_id is not None and (expected_key == actual_id or not id_or_name):
         return expected_key == actual_id
     return _sanitize_tool_name(expected_key) == _sanitize_tool_name(actual_name)
 
 
 def _calls_match(actual, expected) -> bool:
-    """Strict per-call kind: id-only when actual has one, sanitised-name otherwise — never cross-kind."""
-    if actual.id is not None:
-        # Picker stores the id under `expected.name` when an id was chosen — honour either field.
-        expected_key = expected.id if expected.id is not None else expected.name
-        return actual.id == expected_key
-    return _sanitize_tool_name(actual.name) == _sanitize_tool_name(expected.name)
+    """By id when both have one. By name when the trace has no id for the call."""
+    if expected.id is not None and actual.id is not None:
+        return actual.id == expected.id
+    # Picker stores the id under `expected.name` when an id was chosen.
+    return _match_key(actual.name, actual.id, expected.name, actual._id_or_name)
 
 
 def _parse_tool_args(input_value: Any) -> dict[str, Any]:
@@ -137,23 +178,28 @@ def _tool_id_from(attrs: Mapping[str, Any]) -> str | None:
     return str(tool_id) if tool_id is not None else None
 
 
-def _build_tool_call(span: ReadableSpan, include_args: bool) -> ToolCall | None:
-    """Build a ToolCall from a span, or None for synthesized / non-tool spans."""
-    attrs = _unsynthesized_tool_attrs(span)
-    if attrs is None:
-        return None
-    tool_name = str(attrs[TOOL_NAME_ATTR])
-    tool_id = _tool_id_from(attrs)
-    args = _parse_tool_args(attrs.get("input.value", {})) if include_args else {}
-    return ToolCall(name=tool_name, args=args, id=tool_id)
+def _build_tool_call(attrs: Mapping[str, Any], include_args: bool) -> ToolCall:
+    """Build a ToolCall from the attributes of a tool call."""
+    # UiPath's own spans name the arguments without ".value".
+    raw_args = attrs.get("input.value", attrs.get("input", {}))
+    call = ToolCall(
+        name=str(attrs[TOOL_NAME_ATTR]),
+        args=_parse_tool_args(raw_args) if include_args else {},
+        id=_tool_id_from(attrs),
+    )
+    call._id_or_name = _NAMED_BY_ID_OR_NAME in attrs
+    return call
 
 
 def count_tool_calls_by_name_and_id(tool_calls: Sequence[ToolCall]) -> dict[str, int]:
-    """Bucket each call under its id when present, else its name — strict per-call kind, no cross-kind matching."""
+    """Bucket each call under its id when present, else its name. A call that criteria can name by either is under both."""
     counts: dict[str, int] = {}
     for c in tool_calls:
-        key = c.id if c.id is not None else c.name
-        counts[key] = counts.get(key, 0) + 1
+        keys = {c.id if c.id is not None else c.name}
+        if c._id_or_name:
+            keys.add(c.name)
+        for key in keys:
+            counts[key] = counts.get(key, 0) + 1
     return counts
 
 
@@ -166,13 +212,7 @@ def extract_tool_calls_names(spans: Sequence[ReadableSpan]) -> list[str]:
     Returns:
         List of tool names in the order they were called.
     """
-    tool_calls_names = []
-
-    for span in spans:
-        if (attrs := _unsynthesized_tool_attrs(span)) is not None:
-            tool_calls_names.append(str(attrs[TOOL_NAME_ATTR]))
-
-    return tool_calls_names
+    return [str(attrs[TOOL_NAME_ATTR]) for attrs in _tool_call_attributes(spans)]
 
 
 def extract_tool_calls(
@@ -191,7 +231,29 @@ def extract_tool_calls(
     Returns:
         List of tool calls with their arguments.
     """
-    return [c for s in spans if (c := _build_tool_call(s, include_args)) is not None]
+    return [
+        _build_tool_call(attrs, include_args) for attrs in _tool_call_attributes(spans)
+    ]
+
+
+def _framework_tool_output(output: Any) -> Any:
+    """Return the result of a tool from the `output.value` of a framework span.
+
+    An object holds the result in `content`, at the top level or, in a serialized
+    LangChain message, under `data`. Any other value is the result itself.
+    """
+    parsed = output
+    if isinstance(output, str):
+        try:
+            parsed = json.loads(output)
+        except ValueError:  # JSONDecodeError is a ValueError
+            return output
+    if not isinstance(parsed, dict):
+        return output
+    if "content" in parsed:
+        return parsed["content"]
+    message = parsed.get("data")
+    return message.get("content", "") if isinstance(message, dict) else ""
 
 
 def extract_tool_calls_outputs(spans: Sequence[ReadableSpan]) -> list[ToolOutput]:
@@ -203,49 +265,23 @@ def extract_tool_calls_outputs(spans: Sequence[ReadableSpan]) -> list[ToolOutput
     Returns:
         List of tool calls outputs.
     """
-    # After span normalization, the output.value should always be a dict with a content field
-    # We keep this list of potential output keys for extensibility purposes (e.g. frameworks without span normalization)
-    potential_output_keys = ["content"]
     tool_calls_outputs = []
-    for span in spans:
-        if (attrs := _unsynthesized_tool_attrs(span)) is not None:
-            tool_name = str(attrs[TOOL_NAME_ATTR])
-            tool_id = _tool_id_from(attrs)
-            output = attrs.get("output.value", "")
-            final_output = ""
+    for attrs in _tool_call_attributes(spans):
+        tool_name = str(attrs[TOOL_NAME_ATTR])
+        tool_id = _tool_id_from(attrs)
+        if "output.value" in attrs:
+            final_output = _framework_tool_output(attrs["output.value"])
+        else:
+            # UiPath's own spans hold the plain result, without ".value".
+            final_output = attrs.get("output", "")
 
-            # Handle different output formats
-            if isinstance(output, str):
-                try:
-                    # Try to parse as JSON and extract content field
-                    parsed_output = json.loads(output)
-                    if isinstance(parsed_output, dict):
-                        for key in potential_output_keys:
-                            if key in parsed_output:
-                                final_output = parsed_output[key]
-                                break
-                    else:
-                        # If parsed JSON is not a dict, use the original string
-                        final_output = output
-                except (json.JSONDecodeError, ValueError):
-                    # If parsing fails, use the string as-is
-                    final_output = output
-            elif isinstance(output, dict):
-                # If output is already a dict, extract content field
-                for key in potential_output_keys:
-                    if key in output:
-                        final_output = output.get(key, "")
-                        break
-            else:
-                final_output = str(output)
-
-            tool_calls_outputs.append(
-                ToolOutput(
-                    name=tool_name,
-                    output=str(final_output) if final_output else "",
-                    id=tool_id,
-                )
-            )
+        tool_output = ToolOutput(
+            name=tool_name,
+            output=str(final_output) if final_output else "",
+            id=tool_id,
+        )
+        tool_output._id_or_name = _NAMED_BY_ID_OR_NAME in attrs
+        tool_calls_outputs.append(tool_output)
     return tool_calls_outputs
 
 
@@ -320,6 +356,11 @@ def tool_calls_order_score(
     return lcs_length / n, justification
 
 
+def _call_matches_key(call: ToolCall, expected_key: str) -> bool:
+    """`_match_key` for a tool call."""
+    return _match_key(call.name, call.id, expected_key, call._id_or_name)
+
+
 def _strict_order_score(
     actual: Sequence[ToolCall],
     expected: Sequence[str],
@@ -329,7 +370,7 @@ def _strict_order_score(
     if len(actual) != len(expected):
         return 0.0, justification
     for i, key in enumerate(expected):
-        if not _match_key(actual[i].name, actual[i].id, key):
+        if not _call_matches_key(actual[i], key):
             return 0.0, justification
     justification["lcs"] = list(expected)
     return 1.0, justification
@@ -343,7 +384,7 @@ def _build_lcs_dp(
     dp = [[0] * (n + 1) for _ in range(m + 1)]
     for i in range(1, m + 1):
         for j in range(1, n + 1):
-            if _match_key(actual[i - 1].name, actual[i - 1].id, expected[j - 1]):
+            if _call_matches_key(actual[i - 1], expected[j - 1]):
                 dp[i][j] = dp[i - 1][j - 1] + 1
             else:
                 dp[i][j] = max(dp[i - 1][j], dp[i][j - 1])
@@ -359,7 +400,7 @@ def _reconstruct_lcs(
     lcs: list[str] = []
     i, j = len(actual), len(expected)
     while i > 0 and j > 0:
-        if _match_key(actual[i - 1].name, actual[i - 1].id, expected[j - 1]):
+        if _call_matches_key(actual[i - 1], expected[j - 1]):
             lcs.append(expected[j - 1])
             i -= 1
             j -= 1
@@ -391,11 +432,15 @@ def tool_calls_order_score_with_ids(
 
     Returns:
         Same shape as `tool_calls_order_score`. The "actual" justification
-        renders the resolved match-key sequence (id when available, else name)
-        so the LCS reconstruction reads clearly.
+        shows each call by its id, or by its name when it has no id or when it
+        can be named by either and the criteria do not contain its id. "lcs"
+        uses the keys from the criteria, so it can show a call differently.
     """
     actual_keys: list[str] = [
-        (c.id if c.id is not None else c.name) for c in actual_tool_calls
+        c.name
+        if c.id is None or (c._id_or_name and c.id not in expected_tool_calls_keys)
+        else c.id
+        for c in actual_tool_calls
     ]
     justification: dict[str, Any] = {
         "actual": str(list(actual_keys)),
@@ -668,6 +713,7 @@ def _format_workload_output(workload_output: dict[str, Any] | str) -> str:
         return str(workload_output)
 
 
+@accepts_old_keyword
 def trace_to_str(
     workload_trace: Sequence[ReadableSpan],
     workload_output: dict[str, Any] | str | None = None,

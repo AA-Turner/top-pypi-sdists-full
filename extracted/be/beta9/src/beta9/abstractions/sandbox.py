@@ -50,7 +50,11 @@ from ..clients.pod import (
     PodSandboxListProcessesResponse,
     PodSandboxListUrlsRequest,
     PodSandboxListUrlsResponse,
+    PodSandboxPauseRequest,
+    PodSandboxPauseResponse,
     PodSandboxReplaceInFilesRequest,
+    PodSandboxResumeRequest,
+    PodSandboxResumeResponse,
     PodSandboxSnapshotMemoryRequest,
     PodSandboxSnapshotMemoryResponse,
     PodSandboxStatFileRequest,
@@ -347,6 +351,9 @@ class Sandbox(Pod):
     def connect(self, id: str) -> "SandboxInstance":
         """
         Connect to an existing sandbox instance by ID.
+
+        Connecting to a paused sandbox does not start it: call `resume()` on the
+        instance that is returned.
 
         Parameters:
             id (str): The container ID of the existing sandbox instance.
@@ -646,6 +653,66 @@ class SandboxInstance(BaseAbstraction):
             raise SandboxProcessError(res.error_msg)
 
         return res.checkpoint_id
+
+    def pause(self) -> str:
+        """
+        Pause the sandbox.
+
+        Saves the sandbox's running processes, memory and filesystem, then stops its
+        container, so a paused sandbox uses no CPU, memory or GPU. `resume()` starts
+        it again with the same sandbox ID. A paused sandbox can be resumed for 7 days,
+        and `terminate()` discards it.
+
+        While a sandbox is paused its status is "paused", and running commands,
+        reading files and its URLs fail until it is resumed.
+
+        Returns:
+            str: The ID of the memory snapshot the sandbox was saved as.
+
+        Example:
+            ```python
+            instance.fs.write_text("/workspace/notes.txt", "still here")
+            instance.pause()
+
+            # Later, from this process or another one
+            instance = Sandbox().connect(sandbox_id)
+            instance.resume()
+            print(instance.fs.read_text("/workspace/notes.txt"))
+            ```
+        """
+        res: "PodSandboxPauseResponse" = self.stub.sandbox_pause(
+            PodSandboxPauseRequest(container_id=self.container_id)
+        )
+
+        if not res.ok:
+            raise SandboxProcessError(res.error_msg)
+
+        return res.checkpoint_id
+
+    def resume(self) -> None:
+        """
+        Resume a paused sandbox.
+
+        Starts the sandbox again from where `pause()` saved it, with its processes
+        running and the same sandbox ID, and returns once it takes commands.
+        Resuming a sandbox that is already running does nothing.
+
+        Raises:
+            SandboxConnectionError: If the sandbox is not paused, or cannot be started.
+
+        Example:
+            ```python
+            instance.pause()
+            instance.resume()
+            instance.process.exec("echo", "back").wait()
+            ```
+        """
+        res: "PodSandboxResumeResponse" = self.stub.sandbox_resume(
+            PodSandboxResumeRequest(container_id=self.container_id)
+        )
+
+        if not res.ok:
+            raise SandboxConnectionError(res.error_msg)
 
     def sandbox_id(self) -> str:
         """
@@ -4339,6 +4406,21 @@ class AsyncSandboxInstance:
             str: The checkpoint ID.
         """
         return await asyncio.to_thread(self._sync.snapshot_memory)
+
+    async def pause(self) -> str:
+        """
+        Pause the sandbox asynchronously.
+
+        Returns:
+            str: The ID of the memory snapshot the sandbox was saved as.
+        """
+        return await asyncio.to_thread(self._sync.pause)
+
+    async def resume(self) -> None:
+        """
+        Resume a paused sandbox asynchronously.
+        """
+        return await asyncio.to_thread(self._sync.resume)
 
     def sandbox_id(self) -> str:
         """

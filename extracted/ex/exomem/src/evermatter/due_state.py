@@ -96,6 +96,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from . import (
+    access,
     call_spans,
     collection_profiles,
     context_refs,
@@ -872,7 +873,15 @@ def _entry(vault_root: Path, finding: Any, refs: dict[str, str]) -> dict[str, An
             if finding.category in ("collection_candidate", NAME_DRIFT)
             else {}
         ),
+        # The rules that this count of the whole vault left closed folders out by (`_counts_closed_pages`).
+        **({"access": access.policy_fingerprint(vault_root)} if finding.category == NAME_DRIFT else {}),
     }
+
+
+def _counts_closed_pages(vault_root: Path, entry: Mapping[str, Any]) -> bool:
+    """Whether a count of the whole vault can hold a page whose folder was closed after the count."""
+    fingerprint, opened = access.indexable_filter(vault_root)
+    return opened is not None and entry.get("access") != fingerprint
 
 
 def entry_for(vault_root: Path, finding: Any) -> dict[str, Any] | None:
@@ -1548,7 +1557,8 @@ def _apply_manifest_row(vault_root: Path, path: str, row: dict[str, Any], *, ret
 
 @canonical_read
 def _recompute_claims(
-    vault_root: Path, *, authorize_path: Any = None
+    vault_root: Path, *, authorize_path: Any = None,
+    candidate: Callable[[CollectionManifest], bool] | None = None,
 ) -> dict[str, dict[str, Any]]:
     """Rebuild a claims census, filtering supports before an audience-scoped read."""
     from . import record_formats
@@ -1562,6 +1572,7 @@ def _recompute_claims(
     for manifest in discovered:
         if (
             manifest.semantic_profile != "records"
+            or (candidate is not None and not candidate(manifest))
             or (authorize_path is not None and not authorize_path(manifest.path))
             # A collection in the store has no source file to release, bound or not.
             or (selected_writer(vault_root, manifest) is None and authorize_path is not None
@@ -1694,7 +1705,7 @@ def routing_visibility(
                 return writer._operation.allows_file(path)
 
         return allowed
-    keep = authorize_path or egress_module.release_walk_filter(root, principal=principal, purpose=purpose)
+    keep = authorize_path or egress_module.stored_row_filter(root, principal=principal, purpose=purpose)
     return keep if keep is not None else (lambda _path: True)
 
 
@@ -1729,10 +1740,19 @@ def routing_targets(
     from .collection_store import ownership
 
     root = Path(vault_root)
+    observed = collection_claims.normalize_match(page_facets) if page_facets is not None else None
+
+    def candidate(manifest: CollectionManifest) -> bool:
+        return observed is None or bool(collection_claims.held_predicates(
+            collection_claims.normalize_match(manifest.claim_match), observed
+        ))
+
     bound = bound_writer(root) is not None
     state = None if bound and not projected else payload or _load_shared(root)
     if bound and not isinstance((state or {}).get("claims"), Mapping):
-        state = {"claims": _recompute_claims(root)}
+        # Test each current declaration before loading its rows. Even a collection absent
+        # from the projection can compete with the winner of a previous comparison.
+        state = {"claims": _recompute_claims(root, candidate=candidate)}
     rows = (state or {}).get("claims")
     if not isinstance(rows, Mapping):
         return []
@@ -1758,12 +1778,8 @@ def routing_targets(
             if require_visible_claims and keep(manifest_path) and (root / manifest_path).exists():
                 raise
             continue
-    if page_facets is not None:
-        observed = collection_claims.normalize_match(page_facets)
-        manifests = {
-            path: manifest for path, manifest in manifests.items()
-            if collection_claims.held_predicates(collection_claims.normalize_match(manifest.claim_match), observed)
-        }
+    if observed is not None:
+        manifests = {path: manifest for path, manifest in manifests.items() if candidate(manifest)}
     # Naming the pages lets the store decide every store-owned one in one request, not one per page.
     # Only a page under a collection placement can be store-owned, and routing each other page costs time.
     named: list[str] = []
@@ -1864,7 +1880,7 @@ def visible_claim_items(vault_root: Path, manifest_path: str) -> list[dict[str, 
     if not isinstance(row, Mapping) or not isinstance(row.get("items"), list):
         return []
     try:
-        keep = egress_module.release_walk_filter(root)
+        keep = egress_module.stored_row_filter(root)
     except Exception:  # noqa: BLE001 -- disclosure failure costs the comparison
         return []
     if keep is not None and not keep(manifest_path):
@@ -1898,9 +1914,33 @@ def _store_claim_items(root: Path, writer: Any, manifest_path: str) -> list[dict
     return _claim_projection_row(manifest, snapshot)["items"]
 
 
+def _observation_facets(entries: Mapping[str, list[dict[str, Any]]]) -> dict[str, set[str]] | None:
+    """Keep every target that could hold even one predicate of any page in this comparison.
+
+    Each page still ranks those targets on its own facets. A legacy or malformed shape
+    that cannot be combined leaves the full set of targets in play.
+    """
+    combined: dict[str, set[str]] = {}
+    for group in entries.values():
+        for entry in group:
+            component = entry["component"]
+            # A backfill names its collection directly, so it never needs a page route.
+            if component.get("kind") == BACKFILL_KIND:
+                continue
+            facets = component.get("facets") or {}
+            if not isinstance(facets, Mapping):
+                return None
+            for key, values in facets.items():
+                if not isinstance(values, list) or not all(isinstance(value, str) for value in values):
+                    return None
+                combined.setdefault(key, set()).update(values)
+    return combined
+
+
 def _routing_snapshot(
     vault_root: Path, payload: dict[str, Any], keep: Any, *,
     manifests: Mapping[str, Any] | None = None,
+    observations: Mapping[str, list[dict[str, Any]]] | None = None,
 ) -> Callable[[], Any]:
     """Reuse routing only within one projection read and its audience.
 
@@ -1918,7 +1958,10 @@ def _routing_snapshot(
             # Reloading the whole projection for every finding multiplies
             # carrier latency by the number of collection candidates.
             corpus = collection_claims.RoutingCorpus.of(
-                routing_targets(vault_root, payload=payload, authorize_path=keep, manifests=manifests)
+                routing_targets(
+                    vault_root, payload=payload, authorize_path=keep, manifests=manifests,
+                    page_facets=_observation_facets(observations) if observations is not None else None,
+                )
             )
         return corpus
 
@@ -1972,8 +2015,8 @@ def _collection_observation_coverages(
     keep = _decided_once(authorize_path)
     # Routing stays canonical, not projected: an inspection must not count an observation as unreflected after
     # an update removed its support and before the projection catches up. It reuses the caller's manifests.
-    routing = _routing_snapshot(vault_root, payload, keep, manifests=manifests)
     entries = _observation_entries_by_collection(payload, frozenset(paths))
+    routing = _routing_snapshot(vault_root, payload, keep, manifests=manifests, observations=entries)
     page_exists = _page_exists_memo(Path(vault_root))
     coverages: dict[str, dict[str, Any]] = {}
     for path in paths:
@@ -2001,15 +2044,17 @@ class _OutOfTime(Exception):
 
 @canonical_read
 def standing_ids(vault_root: Path, payload: Mapping[str, Any], family: str) -> set[str]:
-    """The review ids of one family's stored entries, before any audience filter.
+    """The review ids of one family's stored entries, before any audience filter. A page of an `excluded` folder has none.
 
     An observation entry outlives the route that made it until the next
     recompute, so each one is checked as a serve checks it.
     """
     root = Path(vault_root)
     pages = (payload.get("categories") or {}).get(family)
+    opened = access.indexable_filter(root)[1]
     entries = [
-        entry for bucket in (pages.values() if isinstance(pages, Mapping) else ()) for entry in _unbucket(bucket)
+        entry for path, bucket in (pages.items() if isinstance(pages, Mapping) else ())
+        if opened is None or opened(str(path)) for entry in _unbucket(bucket)
     ]
     if family == _OBSERVATION_FAMILY:
         def keep(_path: str) -> bool:
@@ -2396,8 +2441,8 @@ def _refresh_name_drift(root: Path) -> None:
 def name_drift_reading(vault_root: Path) -> dict[str, Any] | None:
     """The stored name-drift row's meta: `{}` when the row holds no drift, None when none is stored.
 
-    No audit. A projection written before the row kept its meta also answers None, so the caller
-    scans as before until the next rebuild.
+    No audit. A projection written before the row kept its meta also answers None, and so does a count
+    from before a folder was closed. The caller then scans as before until the next rebuild.
     """
     payload = _load_shared(Path(vault_root))
     rows = ((payload or {}).get("categories") or {}).get(NAME_DRIFT)
@@ -2406,7 +2451,8 @@ def name_drift_reading(vault_root: Path) -> dict[str, Any] | None:
     for bucket in rows.values():
         for entry in _unbucket(bucket):
             meta = entry.get("meta")
-            return dict(meta) if isinstance(meta, Mapping) else None
+            stale = _counts_closed_pages(Path(vault_root), entry)
+            return dict(meta) if isinstance(meta, Mapping) and not stale else None
     return {}
 
 
@@ -2582,19 +2628,40 @@ def apply_write_delta(
     )
 
 
-def refresh_after_writes(vault_root: Path, writes: Iterable[PageWrite]) -> None:
+def refresh_after_writes(vault_root: Path, writes: Iterable[PageWrite], *, count_write: bool = True) -> None:
     """Apply the projection delta of writes that have committed, best effort.
 
     A fault here costs the projection a refresh that the next reconcile performs,
-    never the write that already committed.
+    never the write that already committed. `count_write` is as in `apply_write_deltas`.
     """
     writes = list(writes)
     if not writes:
         return
     try:
-        apply_write_deltas(vault_root, writes)
+        apply_write_deltas(vault_root, writes, count_write=count_write)
     except Exception:  # noqa: BLE001 - a projection delta never breaks a committed write
         log.debug("due-state delta failed for %d written page(s)", len(writes), exc_info=True)
+
+
+def refresh_rewritten_pages(vault_root: Path, paths: Iterable[Path]) -> None:
+    """Refresh what is due for pages that a machine-owned write changed after their save, best effort.
+
+    The save's delta described the text before, so without this the page's due item and its
+    artifact-role row name a text that is gone, and a dismissal of the page as it now reads
+    matches no item. No person made the write, so it counts no save.
+
+    Only where a projection queue serves the vault: there the item applies in commit order and
+    shares the queue's next save. Elsewhere a refresh would save the whole projection for each
+    page, so the rows wait for the next reconcile.
+    """
+    from . import due_state_queue
+
+    if not due_state_queue.serves(vault_root):
+        return
+    base = Path(vault_root).absolute()
+    written = (path.absolute() for path in paths if path.suffix.lower() == ".md")
+    pages = [path.relative_to(base).as_posix() for path in written if path.is_relative_to(base)]
+    refresh_after_writes(vault_root, [PageWrite(page) for page in pages], count_write=False)
 
 
 class _ResolverUnavailable(Exception):
@@ -2798,6 +2865,7 @@ def apply_write_deltas(
     writes: Iterable[PageWrite],
     *,
     today: dt.date | None = None,
+    count_write: bool = True,
 ) -> dict[str, Any] | None:
     """Recompute the entries of a batch of written pages with one load and one save.
 
@@ -2805,6 +2873,11 @@ def apply_write_deltas(
     reason: a missing projection is recovered by a read surface. One batch shares one
     wikilink snapshot, one review-ref lookup and one save of the projection, so a
     bulk import pays for the projection once per batch rather than once per page.
+
+    `count_write` is False for a machine-owned rewrite of pages that a save already
+    counted (`refresh_rewritten_pages`): it refreshes the same entries and artifact roles and
+    leaves the ledger alone. A hidden part page of a long extraction gets no entries: the
+    full pass reads none either.
 
     The page-local half always runs here and the returned projection carries it. The
     Source half, which resolves the pages' `sources:` claims, needs the wikilink
@@ -2830,10 +2903,15 @@ def apply_write_deltas(
         )
         for write in writes
     ]
+    counted = len(writes) if count_write else 0
     page_of: dict[str, Any] = {}
     for write in writes:
+        page = find_module._CACHE.get(vault_root / write.path, vault_root)
+        if page is not None and page.part_of is not None:
+            continue
         _track_batch_path(vault_root, write.path)
-        page_of[write.path] = find_module._CACHE.get(vault_root / write.path, vault_root)
+        page_of[write.path] = page
+    writes = [write for write in writes if write.path in page_of]
     pages = [page for page in page_of.values() if page is not None]
 
     # The suite asks for background work inline, so there the walk may happen here.
@@ -2932,7 +3010,11 @@ def apply_write_deltas(
             # "more automatic" claim is measured against, and it has to be
             # persisted because the emission governor above it is per-process
             # memory no projector can read.
-            "emission": _bump_ledger(vault_root, current, writes=len(writes)),
+            "emission": (
+                _bump_ledger(vault_root, current, writes=counted)
+                if counted
+                else _ledger_section(vault_root, current)
+            ),
             # Carried, not rebuilt. A page write learns nothing about bindings
             # and must not drop the index the structured deltas depend on --
             # losing it here would silently send every later plan write back to
@@ -4089,7 +4171,7 @@ def recurrence_advisory(
     # principal may not read is neither named nor ranked, and a joined group it
     # cannot read produces no advisory at all. The release filter the write
     # carrier's served rows already answer to.
-    keep = egress_module.release_walk_filter(Path(vault_root)) or (lambda _path: True)
+    keep = egress_module.stored_row_filter(Path(vault_root)) or (lambda _path: True)
     if mine.groups:
         joined = next(
             (
@@ -4696,7 +4778,11 @@ def _served_rows(
         bool(getattr(who, "resolved", True)),
         purpose,
         today.isoformat(),
-        projection_token,
+        access.policy_fingerprint(vault_root),
+        # Two apps of one owner share an audience, and only one of them may see the owner's queues. No path stands
+        # for that decision, so no verdict asked again would tell the two apart.
+        egress_module.owner_only_aggregate(vault_root, principal=who) is None,
+        projection_token,  # a refresh and a build replace these last two
         review_token,
     )
     monotonic = time.monotonic()
@@ -4721,7 +4807,7 @@ def _served_rows(
     ):
         with call_spans.span("recall.due_state.verdicts", {"paths": len(hit["asked"])}):
             try:
-                keep = egress_module.release_walk_filter(
+                keep = egress_module.due_list_filter(
                     Path(vault_root), principal=who, purpose=purpose
                 )
             except Exception:  # noqa: BLE001
@@ -4772,13 +4858,13 @@ def _served_rows(
 
 
 def _serve_slot(key: tuple[Any, ...]) -> tuple[Any, ...]:
-    """What a served build may be reused for: vault, audience, resolution and purpose.
+    """What a served build may be reused for: vault, audience, resolution, purpose, access rules and the owner's queues.
 
     The authorization session, the day and the two content tokens are left out.
     A build reused under another session is safe because a reuse re-asks the
     release plane every verdict the build asked, as the requesting principal.
     """
-    return key[0], key[1], key[3], key[4]
+    return key[0], key[1], key[3], key[4], key[6], key[7]
 
 
 def _newest_served_build(key: tuple[Any, ...]) -> dict[str, Any] | None:
@@ -5238,7 +5324,7 @@ def _served_entries_uncached(
         writer = bound_writer(vault_root)
         keep = (role_state.keep if role_state is not None else
                 writer._operation.allows_file if writer is not None else
-                egress_module.release_walk_filter(
+                egress_module.due_list_filter(
                     Path(vault_root), principal=principal, purpose=purpose
                 ))
     except Exception:  # noqa: BLE001
@@ -5348,6 +5434,8 @@ def _served_entries_uncached(
             for bucket_key, date_key in (("open", "due_since"), ("pending", "due_on")):
                 for entry in entries.get(bucket_key) or []:
                     if not isinstance(entry, dict):
+                        continue
+                    if category == NAME_DRIFT and _counts_closed_pages(vault_root, entry):
                         continue
                     due = _date(entry.get(date_key))
                     due_at = _datetime(entry.get("due_at"))
@@ -5818,7 +5906,7 @@ def block_for_write(
     parse, four page-local predicates, one small JSON replace. It never recomputes.
 
     The serve runs inside its OWN disclosure boundary. Counting is an egress
-    decision per page, and on a governed vault `release_walk_filter` records one
+    decision per page, and for a restricted reader `due_list_filter` records one
     outcome per due item — joining the mutation's collector would hand the caller
     a governance receipt for a write listing N pages the write never touched.
     Those decisions are real and are collected; they just belong to this advisory

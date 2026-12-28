@@ -9,13 +9,13 @@ use super::control::{
 use super::lifecycle::{debug_log_active_workspace, query_active_workspace_pane};
 use super::stream::{chunk_for, forward, send_chunk};
 use crate::mux::{connect_local_stream, LocalStream};
-use crate::streaming::apply_inline_image;
-use crate::streaming::protocol::{ServerMessage, MAX_INLINE_IMAGE_BYTES};
+use crate::streaming::protocol::{InlineImageFrame, ServerMessage, MAX_INLINE_IMAGE_BYTES};
 use crate::streaming::server::StreamingServer;
 use crate::streaming::session::{
     default_tab_stops, screen_frame_budget, trim_history, OutputChunk, StreamSessionState,
     RESIZE_UNIT,
 };
+use crate::streaming::{apply_inline_image, inline_image_frame_struct};
 use crate::terminal::Terminal;
 use interprocess::TryClone as _;
 use parking_lot::{Mutex, RwLock};
@@ -171,6 +171,13 @@ pub(super) struct MirrorLink {
     /// unfenced re-seed) feeds as always. Every re-seed re-arms it from
     /// the new seed reply, exactly the attach pump's resync shape.
     pub(super) output_fence: Mutex<Option<u64>>,
+    /// A width change reflowed around images. A viewer's terminal holds
+    /// none after a reset, so its lines moved differently from the mirror's,
+    /// and only a replay corrects it.
+    pub(super) reflowed_images: AtomicBool,
+    /// The last seed showed the alternate screen, so the mirror lacks the
+    /// main screen's images and needs another when the pane leaves it.
+    pub(super) seeded_on_alt: AtomicBool,
     /// Cumulative output text this mirror has handed to the sink. The drain
     /// advances it under the terminal's write lock, in the same step that
     /// applies the chunk, and the session shares it so a joining viewer's
@@ -535,6 +542,7 @@ struct WorkspaceTarget {
 
 /// One graphics placement the seed carried: the daemon's store entry in
 /// the frame shape [`apply_inline_image`] ingests.
+#[derive(Clone)]
 pub(super) struct SeedGraphicFrame {
     id: u64,
     col: u32,
@@ -542,6 +550,9 @@ pub(super) struct SeedGraphicFrame {
     width: u32,
     height: u32,
     data: Vec<u8>,
+    /// `(cols, rows)` of a placement with a display size, from its
+    /// `%gfxcells` line.
+    cells: Option<(u32, u32)>,
 }
 
 /// Daemon placement ids plus this offset keep seed graphics out of the
@@ -572,10 +583,16 @@ pub(super) fn split_graphics_seed(lines: &[String]) -> (String, Vec<SeedGraphicF
         return (lines.join("\n"), Vec::new());
     };
     let screen = lines[..begin].join("\n");
-    let frames = lines[begin + 1..begin + 1 + span]
+    let section = &lines[begin + 1..begin + 1 + span];
+    let mut frames: Vec<SeedGraphicFrame> = section
         .iter()
         .filter_map(|line| parse_seed_graphic(line))
         .collect();
+    for (id, cells) in section.iter().filter_map(|line| parse_seed_cells(line)) {
+        if let Some(frame) = frames.iter_mut().find(|frame| frame.id == id) {
+            frame.cells = Some(cells);
+        }
+    }
     (screen, frames)
 }
 
@@ -602,7 +619,17 @@ fn parse_seed_graphic(line: &str) -> Option<SeedGraphicFrame> {
         width,
         height,
         data,
+        cells: None,
     })
+}
+
+/// Parse one `%gfxcells <id> <cols> <rows>` line.
+fn parse_seed_cells(line: &str) -> Option<(u64, (u32, u32))> {
+    let fields: Vec<&str> = line.split_whitespace().collect();
+    let ["%gfxcells", id, cols, rows] = fields[..] else {
+        return None;
+    };
+    Some((id.parse().ok()?, (cols.parse().ok()?, rows.parse().ok()?)))
 }
 
 /// Ingest the seed's placements into the mirror store so
@@ -628,17 +655,19 @@ pub(super) fn ingest_graphics_seed(
             );
             continue;
         }
-        let message = ServerMessage::inline_image(
-            SEED_GRAPHICS_ID_OFFSET + frame.id,
-            None,
-            "rgba".to_string(),
-            frame.width,
-            frame.height,
-            frame.data.clone(),
-            frame.col,
-            frame.row,
-            None,
-        );
+        let message = ServerMessage::from(InlineImageFrame {
+            image_id: SEED_GRAPHICS_ID_OFFSET + frame.id,
+            pane_id: None,
+            format: "rgba".to_string(),
+            width: frame.width,
+            height: frame.height,
+            data: frame.data.clone(),
+            col: frame.col,
+            row: frame.row,
+            pane: None,
+            cols: frame.cells.map(|(cols, _)| cols),
+            rows: frame.cells.map(|(_, rows)| rows),
+        });
         let _ = apply_inline_image(terminal, &message);
         ingested.push(SEED_GRAPHICS_ID_OFFSET + frame.id);
     }
@@ -772,6 +801,10 @@ fn apply_workspace_target(
         term.set_title(target.title.clone());
         retitled = old_title != target.title;
         ingested = ingest_graphics_seed(&mut term, &target.graphics);
+        link.seeded_on_alt
+            .store(term.is_alt_screen_active(), Ordering::Relaxed);
+        // The new seed is drawn at its own width.
+        link.reflowed_images.store(false, Ordering::Relaxed);
         // What the replay raised is not news to anyone.
         term.poll_events();
         // The re-seed's export generation re-arms the fence: chunks the
@@ -1008,6 +1041,62 @@ fn unreplayed_state(term: &Terminal) -> impl Fn(&Terminal) -> String {
     }
 }
 
+/// Ingest the seed's images the mirror does not already show, and return
+/// their frames, oldest first.
+fn missing_images(
+    link: &MirrorLink,
+    term: &mut Terminal,
+    seed: &[SeedGraphicFrame],
+    pane: u32,
+    pane_label: &str,
+) -> Vec<InlineImageFrame> {
+    // One drawn since the pane left the alternate screen arrived as output,
+    // under an id of the mirror's own.
+    let new: Vec<SeedGraphicFrame> = seed
+        .iter()
+        .filter(|frame| {
+            !term.all_graphics().iter().any(|shown| {
+                shown.position.0 == frame.col as usize
+                    && inline_image_frame_struct(term, shown.id, None)
+                        .is_some_and(|mine| shows(&mine, frame))
+            })
+        })
+        .cloned()
+        .collect();
+    let ingested = ingest_graphics_seed(term, &new);
+    let mut map = link.graphics_panes.lock();
+    for id in &ingested {
+        map.insert(*id, pane_label.to_string());
+    }
+    ingested
+        .iter()
+        .filter_map(|&id| inline_image_frame_struct(term, id, Some(pane)))
+        .map(|mut frame| {
+            frame.pane = Some(pane_label.to_string());
+            frame
+        })
+        .collect()
+}
+
+/// Whether the mirror's image `mine` is the one the seed carries. Both hold
+/// the visible part, not the stored pixels. The two sides of a sized image may
+/// cut its scrolled rows a few pixel rows apart, less than one cell row: one
+/// buffer is then the end of the other.
+fn shows(mine: &InlineImageFrame, seed: &SeedGraphicFrame) -> bool {
+    if (mine.col, mine.row, mine.width) != (seed.col, seed.row, seed.width) {
+        return false;
+    }
+    if mine.height == seed.height && mine.data == seed.data {
+        return true;
+    }
+    let (Some(cols), Some(rows), Some(cells)) = (mine.cols, mine.rows, seed.cells) else {
+        return false;
+    };
+    (cols, rows) == cells
+        && mine.height.abs_diff(seed.height) <= mine.height.max(seed.height).div_ceil(rows.max(1))
+        && (mine.data.ends_with(&seed.data) || seed.data.ends_with(&mine.data))
+}
+
 /// Replace the mirror's screen with the pane's after a resize, when they
 /// differ. Only the screen: the badge, colors, directory, process state and
 /// viewer status did not change.
@@ -1017,18 +1106,35 @@ pub(super) fn apply_resize_seed(link: &Arc<MirrorLink>, reply: &[String], genera
     }
     let (screen, graphics) = split_graphics_seed(reply);
     let mut batches = Vec::new();
-    let (ingested, chunk) = {
+    // Taken before the terminal is locked.
+    let pane = link.pane();
+    let pane_label = link.pane_label();
+    let session = link
+        .session
+        .read()
+        .as_ref()
+        .and_then(std::sync::Weak::upgrade);
+    let (images, chunk) = {
         let mut term = link.terminal.write();
         // The daemon owes this connection what the replay does not show, and
         // sends it ahead of the first chunk past the stamp.
         *link.output_fence.lock() = Some(generation);
-        if term.unfinished_sequence().is_empty()
+        if !link.reflowed_images.swap(false, Ordering::Relaxed)
+            && term.unfinished_sequence().is_empty()
             && term.unfinished_character().is_empty()
             && !term.synchronized_updates()
             && link.pending_utf8.lock().is_empty()
         {
             let mine = term.export_screen_restore_sequence();
             if same_screen(&mine, &screen) || same_screen(&mine, &redrawn(&term, &screen)) {
+                if !term.is_alt_screen_active() && link.seeded_on_alt.swap(false, Ordering::Relaxed)
+                {
+                    let frames = missing_images(link, &mut term, &graphics, pane, &pane_label);
+                    drop(term);
+                    for frame in frames {
+                        send_chunk(link, OutputChunk::event(ServerMessage::from(frame)));
+                    }
+                }
                 return;
             }
         }
@@ -1041,25 +1147,34 @@ pub(super) fn apply_resize_seed(link: &Arc<MirrorLink>, reply: &[String], genera
         term.drain_responses();
         let ingested = ingest_graphics_seed(&mut term, &graphics);
         term.poll_events();
+        link.seeded_on_alt
+            .store(term.is_alt_screen_active(), Ordering::Relaxed);
         // Cut and counted under the lock, for a joiner's snapshot.
         link.pending_utf8.lock().clear();
         let tabs = default_tab_stops(cols);
         let restore = trim_history(term.export_screen_restore_sequence(), screen_frame_budget());
         let push = format!("\x1bc{tabs}{restore}{kept}");
-        (ingested, chunk_for(link, push.as_bytes(), None))
-    };
-    {
-        let pane_label = format!("pane-{}", link.pane());
-        let mut map = link.graphics_panes.lock();
-        map.retain(|id, _| ingested.contains(id));
-        for id in &ingested {
-            map.insert(*id, pane_label.clone());
+        {
+            // Before the replay, which reads each frame's pane from it.
+            let mut map = link.graphics_panes.lock();
+            map.retain(|id, _| ingested.contains(id));
+            for id in &ingested {
+                map.insert(*id, pane_label.clone());
+            }
         }
-    }
+        // The reset drops the viewers' images.
+        let images = session.map_or_else(Vec::new, |session| {
+            session.graphics_replay(&term, usize::MAX)
+        });
+        (images, chunk_for(link, push.as_bytes(), None))
+    };
     for batch in batches {
         batch.deliver();
     }
     send_chunk(link, chunk);
+    for image in images.into_iter().rev() {
+        send_chunk(link, OutputChunk::event(ServerMessage::from(image)));
+    }
 }
 
 /// Re-seed the mirror in place after `%pane-respawned`: the daemon gave
@@ -1661,6 +1776,164 @@ mod retarget_tests {
             assert_eq!(term.default_bg(), Color::Rgb(7, 8, 9), "{who}");
             assert_eq!(term.cursor_color(), Color::Rgb(10, 11, 12), "{who}");
         }
+    }
+
+    /// s3-02: the reset drops the viewers' images, so the re-seed sends them
+    /// again, behind the screen.
+    #[test]
+    fn a_resize_seed_that_resets_viewers_sends_the_images_again() {
+        let link = buffering_link();
+        let server = Arc::new(StreamingServer::new(
+            Arc::clone(&link.terminal),
+            "127.0.0.1:0".to_string(),
+        ));
+        let session = server.get_session("default").expect("session");
+        *session.graphics_panes.write() = Some(Arc::clone(&link.graphics_panes));
+        *link.session.write() = Some(Arc::downgrade(&session));
+        let reply = [
+            "\x1b[Hseed",
+            "%graphics-begin",
+            "%gfx 5 0 0 1 1 AQIDBA==",
+            "%graphics-end",
+        ]
+        .map(str::to_string);
+        apply_resize_seed(&link, &reply, 2);
+        let Sink::Buffering(chunks) = &*link.sink.lock() else {
+            panic!("buffering sink");
+        };
+        let after_reset: Vec<_> = chunks
+            .iter()
+            .skip_while(|chunk| !chunk.data.starts_with("\x1bc"))
+            .filter_map(|chunk| chunk.event.as_deref())
+            .collect();
+        let [ServerMessage::InlineImage { image_id, pane, .. }] = after_reset[..] else {
+            panic!("one frame behind the reset, got {after_reset:?}");
+        };
+        assert_eq!(*image_id, SEED_GRAPHICS_ID_OFFSET + 5);
+        assert_eq!(pane.as_deref(), Some("pane-1"));
+    }
+
+    /// s3-04: an image the mirror already shows, here a cropped one, is not
+    /// added a second time.
+    #[test]
+    fn a_seed_adds_only_the_images_the_mirror_lacks() {
+        let link = buffering_link();
+        let mut term = Terminal::new(80, 24);
+        term.process(b"\x1b_Ga=T,f=24,s=2,v=1,x=1,w=1,q=2;AQIDBAUG\x1b\\");
+        let shown = inline_image_frame_struct(&term, term.all_graphics()[0].id, None)
+            .expect("the visible frame");
+        let seeded = |col| SeedGraphicFrame {
+            id: 5,
+            col,
+            row: shown.row,
+            width: shown.width,
+            height: shown.height,
+            data: shown.data.clone(),
+            cells: None,
+        };
+        let same = missing_images(&link, &mut term, &[seeded(shown.col)], 1, "pane-1");
+        assert!(same.is_empty(), "{same:?}");
+        assert_eq!(term.all_graphics().len(), 1);
+        let other = missing_images(&link, &mut term, &[seeded(shown.col + 4)], 1, "pane-1");
+        assert_eq!(other.len(), 1);
+        assert_eq!(term.all_graphics().len(), 2);
+    }
+
+    /// The pane's seed of its images, as the daemon writes it.
+    fn seed_of(pane: &Terminal) -> Vec<String> {
+        use base64::Engine as _;
+        let mut lines = vec!["\x1b[H".to_string(), GRAPHICS_SEED_BEGIN.to_string()];
+        for graphic in pane.all_graphics() {
+            let frame = inline_image_frame_struct(pane, graphic.id, None).expect("a frame");
+            let data = base64::engine::general_purpose::STANDARD.encode(&frame.data);
+            let (id, col, row) = (graphic.id, frame.col, frame.row);
+            let (width, height) = (frame.width, frame.height);
+            lines.push(format!("%gfx {id} {col} {row} {width} {height} {data}"));
+            if let (Some(cols), Some(rows)) = (frame.cols, frame.rows) {
+                lines.push(format!("%gfxcells {id} {cols} {rows}"));
+            }
+        }
+        lines.push(GRAPHICS_SEED_END.to_string());
+        lines
+    }
+
+    fn terminal_showing(keys: &str) -> Terminal {
+        use base64::Engine as _;
+        let mut term = Terminal::new(20, 12);
+        term.set_cell_dimensions(10, 20);
+        // Every pixel row has its own shade, so a wrong cut shows.
+        let pixels: Vec<u8> = (0..30u8).flat_map(|y| [y; 120]).collect();
+        let data = base64::engine::general_purpose::STANDARD.encode(pixels);
+        term.process(format!("\x1b_Ga=T,f=32,s=30,v=30{keys};{data}\x1b\\").as_bytes());
+        term
+    }
+
+    fn scroll(term: &mut Terminal, rows: usize) {
+        term.process(format!("\x1b[12;1H{}", "\n".repeat(rows)).as_bytes());
+    }
+
+    /// s3-03: the mirror keeps a seeded sized image for the rows the pane
+    /// does, and a later seed finds it there.
+    #[test]
+    fn a_seeded_sized_image_keeps_its_cells_while_both_scroll() {
+        // The keys, then the rows scrolled before the first seed and after it.
+        for (keys, before, after) in [
+            (",c=10,r=8", 0, 3),
+            (",c=10", 0, 2),
+            (",c=10,r=8", 3, 2),
+            (",r=7", 2, 3),
+        ] {
+            let link = buffering_link();
+            let mut pane = terminal_showing(keys);
+            scroll(&mut pane, before);
+            let mut mirror = Terminal::new(20, 12);
+            mirror.set_cell_dimensions(10, 20);
+            let (_, seed) = split_graphics_seed(&seed_of(&pane));
+            assert_eq!(
+                missing_images(&link, &mut mirror, &seed, 1, "pane-1").len(),
+                1
+            );
+
+            scroll(&mut pane, after);
+            scroll(&mut mirror, after);
+            let shown = |term: &Terminal| {
+                let id = term.all_graphics()[0].id;
+                inline_image_frame_struct(term, id, None).expect("a frame")
+            };
+            let (theirs, ours) = (shown(&pane), shown(&mirror));
+            let at = |f: &InlineImageFrame| (f.col, f.row, f.cols, f.rows);
+            assert_eq!(at(&ours), at(&theirs), "{keys} {before} {after}");
+
+            let (_, seed) = split_graphics_seed(&seed_of(&pane));
+            let again = missing_images(&link, &mut mirror, &seed, 1, "pane-1");
+            assert!(again.is_empty(), "{keys} {before} {after}: {again:?}");
+        }
+    }
+
+    /// s3-03: a daemon that sends no span gets the image at its pixel size,
+    /// and does not have a sized image of the mirror's own added twice.
+    #[test]
+    fn a_seed_without_cell_lines_still_ingests() {
+        let link = buffering_link();
+        let pane = terminal_showing(",c=10,r=8");
+        let mut lines = seed_of(&pane);
+        lines.retain(|line| !line.starts_with("%gfxcells "));
+        let (_, seed) = split_graphics_seed(&lines);
+        let mut mirror = Terminal::new(20, 12);
+        let frames = missing_images(&link, &mut mirror, &seed, 1, "pane-1");
+        assert_eq!(frames.len(), 1);
+        assert_eq!((frames[0].cols, frames[0].rows), (None, None));
+        assert_eq!((frames[0].width, frames[0].height), (30, 30));
+
+        let mut own = terminal_showing(",c=10,r=8");
+        assert!(missing_images(&link, &mut own, &seed, 1, "pane-1").is_empty());
+    }
+
+    /// The daemon's span lines are invisible to a streamer that takes only
+    /// seven-field `%gfx` lines.
+    #[test]
+    fn a_cell_line_is_not_a_graphic_line() {
+        assert!(parse_seed_graphic("%gfxcells 5 10 8").is_none());
     }
 
     /// Either side may hold less history; a resize alone is then no difference.

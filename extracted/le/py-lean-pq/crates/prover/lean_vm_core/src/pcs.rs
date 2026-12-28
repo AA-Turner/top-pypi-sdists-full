@@ -91,12 +91,12 @@ pub fn commit(ps: &mut ProverState, witness: &[F64], shape: crate::cpu::StackSha
 
 // The batching challenges are just `sample()`d inside the stacked opener: every
 // claim they combine is already bound: the values entered the proof
-// (`add_scalar`) during the bus / constraint sub-protocols or, for the
+// (`add_scalar`) during the bus and table sumchecks or, for the
 // public-input claims, are functions of the seeded statement and a prior
 // challenge, the points are prior challenges, and the offsets are public
 // (reconstructed identically from the announced layout).
 
-/// Open the committed witness: discharge the `points` (leanVM's bus / constraint /
+/// Open the committed witness: discharge the `points` (leanVM's bus / table sumcheck /
 /// public-input claims and the Keccak reduction's point claim, as block-sparse
 /// slot evaluations) AND the reduction's ring-switched claim (`ring`) in ONE stacked WHIR.
 /// The points become the opener's `point_claims`; the opening's Merkle data
@@ -127,5 +127,5 @@ pub fn open(
     let cfg = verifier::derive_config(c.mu, c.log_inv_rate)
         .unwrap_or_else(|e| panic!("whir config for mu={}, log_inv_rate={}: {e}", c.mu, c.log_inv_rate));
     let points = [points, &[c.ood]].concat();
-    open_batch_mixed_whir_stacked(ps, c.mu, q, c.prover_data, &cfg, &points, ring)
+    open_batch_mixed_whir_stacked(ps, q, c.prover_data, &cfg, &points, ring)
 }

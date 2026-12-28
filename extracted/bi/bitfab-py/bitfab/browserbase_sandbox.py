@@ -202,8 +202,17 @@ def browserbase_sandbox(
     ``start`` with no recorded session to stand in for fails the replay item
     and says why; it never falls back to the live site.
 
+    A call that uses a browser but names no session this replay has open (made
+    before ``start`` or after ``end``, or naming another run's session) is not
+    sent, and fails the item. So does losing the connection that keeps a
+    session on its recording: the session is released at once and later calls
+    on it are not sent. Until Browserbase has released it, for a dead
+    connection up to about 15 seconds plus the release, its page may be able to
+    reach the live site, and the error says so.
+
     It is on in every replay, in ``"recorded"`` mode, and answers only calls
-    to an MCP server whose name, when it gives one, contains "browserbase".
+    to an MCP server whose name, when it gives one, contains "browserbase" or
+    "stagehand" (Browserbase's hosted server names itself ``stagehand-api``).
     Turn it off with ``sandboxes={"browserbase": False}``, which a trace
     recorded without it needs, since its ``start`` would otherwise fail.
 

@@ -1,7 +1,8 @@
 """The CI workflow ``cayu new`` writes, selected by ``--ci``.
 
 ``--ci github`` (the default) writes a GitHub Actions workflow that runs the
-project's tests and ``cayu check`` on a fresh checkout, plus the web app's
+project's tests and ``cayu check`` on a fresh checkout, after Ruff's format and
+lint checks for a project whose dev dependencies include Ruff, plus the web app's
 checks and its smoke test for a project that has them. It needs no secrets: the generated root
 ``conftest.py`` gives the tests a throwaway memory evidence key and ``cayu
 check`` borrows one. A project with application tables gets a throwaway PostgreSQL server for
@@ -220,6 +221,13 @@ def ci_guidance(plan: ApplicationPlan, files: Mapping[str, str]) -> str:
             " The tests that need PostgreSQL run against a throwaway server in the job, "
             "and fail rather than skip without it (`CAYU_REQUIRE_POSTGRES_TESTS`)." + web
         )
+    style = (
+        " Before the tests it runs "
+        + " and ".join(f"`{command}`" for command in plan.ci_style_commands())
+        + "."
+        if plan.ci_style_commands()
+        else ""
+    )
     image = (
         " Before the check it builds the coding image from the pins committed in "
         "`docker-coding-build.json`."
@@ -234,6 +242,12 @@ def ci_guidance(plan: ApplicationPlan, files: Mapping[str, str]) -> str:
         if plan.ci_check_environment()
         else ""
     )
+    deploy_checks = (
+        " After the check it runs `cayu check --deploy`, and `cayu cloud init --check` once the "
+        "project has a `cayu-cloud.toml`."
+        if plan.ci_deploy_commands()
+        else ""
+    )
     evals = (
         " `cayu eval run` is a commented step: it needs a stable memory evidence key, "
         "which a fresh checkout doesn't have."
@@ -246,7 +260,8 @@ def ci_guidance(plan: ApplicationPlan, files: Mapping[str, str]) -> str:
         _GUIDANCE_MARKER + f"`{CI_WORKFLOW_PATH}` runs `uv sync`, `uv run --no-sync pytest -q` and "
         f"`{plan.ci_check_command()}` on GitHub Actions for every pull request and every "
         f"push to `main`, on the runners the `CI_RUNNER` variable names (GitHub's "
-        f"`ubuntu-latest` without it). It needs no secrets.{deploy}{image}{web}{evals} "
+        f"`ubuntu-latest` without it). It needs no secrets.{style}{deploy}{image}"
+        f"{deploy_checks}{web}{evals} "
         "Keep it passing, and add a command there when the project gains another check.\n"
     )
 
@@ -277,6 +292,10 @@ def _github_workflow(plan: ApplicationPlan, files: Mapping[str, str]) -> str:
         "      - name: Install\n"
         "        run: if [ -f uv.lock ]; then uv sync --locked; else uv sync; fi\n"
     )
+    steps += [
+        f"      - name: {name}\n        run: {command}\n"
+        for name, command in zip(("Format", "Lint"), plan.ci_style_commands(), strict=False)
+    ]
     if "memory" in plan.capabilities:
         steps.append(_MEMORY_KEY_NOTE)
     postgres = APP_DATABASE in plan.capabilities
@@ -297,6 +316,15 @@ def _github_workflow(plan: ApplicationPlan, files: Mapping[str, str]) -> str:
             + "".join(f"          {name}: {_yaml_string(value)}\n" for name, value in environment)
         )
     steps.append(check)
+    if plan.ci_deploy_commands():
+        steps.append(
+            "      # What `cayu cloud deploy` checks before it uploads. The manifest step waits for\n"
+            "      # the cayu-cloud.toml that `cayu cloud init` writes. Neither needs a sign-in.\n"
+        )
+        steps += [
+            f"      - name: {name}\n        run: {command}\n"
+            for name, command in plan.ci_deploy_commands()
+        ]
     if _has_smoke_test(files):
         smoke = _SMOKE_STEP.replace("__SETUP_NODE__", _SETUP_NODE)
         if ORGANIZATIONS in plan.capabilities:

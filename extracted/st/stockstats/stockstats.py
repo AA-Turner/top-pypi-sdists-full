@@ -992,7 +992,14 @@ class StockDataFrame(pd.DataFrame):
         p2 = self.mov_sum(ym - p2_m, window)
 
         name = meta.name
-        self[name] = cr = p1 / p2 * 100
+        # p2 is the summed downside vs yesterday's middle price. In a gap-up
+        # run where no low dips below it, p2 is 0 and CR is undefined; report
+        # NaN instead of inf (which also poisoned the CR moving averages).
+        ratio = np.divide(
+            p1, p2, out=np.full(len(p1), np.nan), where=p2 != 0
+        )
+        cr = pd.Series(ratio * 100, index=self.index)
+        self[name] = cr
         self[f"{name}-ma1"] = self._shifted_cr_sma(cr, self.CR_MA[0])
         self[f"{name}-ma2"] = self._shifted_cr_sma(cr, self.CR_MA[1])
         self[f"{name}-ma3"] = self._shifted_cr_sma(cr, self.CR_MA[2])
@@ -1331,7 +1338,7 @@ class StockDataFrame(pd.DataFrame):
     @classmethod
     def linear_reg(cls, series, window, correlation=False):
         window = cls.get_int_positive(window)
-        arr = series.values
+        arr = series.values.astype(np.float64, copy=False)
         n = len(arr)
 
         if window > n:
@@ -1614,6 +1621,8 @@ class StockDataFrame(pd.DataFrame):
         MaxHi(n) = The highest high over past n bars
         """
         window = meta.as_int
+        if window < 2:
+            raise ValueError("CHOP requires a window of at least 2")
         atr = self._atr(1)
         atr_sum = self.mov_sum(atr, window).values
         high = self.mov_max(self.high, window).values
@@ -1785,7 +1794,13 @@ class StockDataFrame(pd.DataFrame):
             last_kama = 0.0
 
         for i in range(window, n):
-            cur = smoothing[i] * (col_arr[i] - last_kama) + last_kama
+            if np.isnan(last_kama):
+                # no price so far, start from the current one
+                cur = col_arr[i]
+            elif np.isnan(col_arr[i]):
+                cur = last_kama
+            else:
+                cur = smoothing[i] * (col_arr[i] - last_kama) + last_kama
             kama[i] = cur
             last_kama = cur
 
@@ -2105,13 +2120,7 @@ class StockDataFrame(pd.DataFrame):
         self[meta.name_ex("s")] = self.to_series(out_qqe_short)
 
     def _get_num(self, meta):
-        split = meta.name.split(",")
-        decimal_places = 0.0
-        if len(split) > 1:
-            decimal_places_str = split[1]
-            power = pow(0.1, len(decimal_places_str))
-            decimal_places = float(decimal_places_str) * power
-        self[meta.name] = meta.int0 + decimal_places
+        self[meta.name] = float(meta.windows.replace(",", "."))
 
     def to_series(self, arr: Union[list, np.ndarray]) -> pd.Series:
         return pd.Series(arr, index=self.close.index).fillna(0)
@@ -2128,6 +2137,7 @@ class StockDataFrame(pd.DataFrame):
             ret = m.group(1, 2, 3)
         return ret
 
+    NUMBER_MATCH_STR = r"[+-]?(\d+\.?\d*|\.\d+)"
     CROSS_COLUMN_MATCH_STR = "(.+)_(x|xu|xd)_(.+)"
     COMPARE_COLUMN_MATCH_STR = "(.+)_(le|ge|lt|gt|eq|ne)_(.+)"
 
@@ -2170,9 +2180,15 @@ class StockDataFrame(pd.DataFrame):
         self[key] = self._col_diff(key_to_delta)
         return self[key]
 
+    def _operand(self, name):
+        """a column, or a plain number like ``70`` or ``-0.5`` as a constant"""
+        if re.fullmatch(self.NUMBER_MATCH_STR, name):
+            return float(name)
+        return self[name]
+
     def _get_cross(self, key):
         left, op, right = StockDataFrame.parse_cross_column(key)
-        lt_series = self[left] > self[right]
+        lt_series = self._operand(left) > self._operand(right)
         # noinspection PyTypeChecker
         different = np.zeros_like(lt_series)
         if len(different) > 1:
@@ -2189,18 +2205,19 @@ class StockDataFrame(pd.DataFrame):
 
     def _get_compare(self, key):
         left, op, right = StockDataFrame.parse_compare_column(key)
+        left, right = self._operand(left), self._operand(right)
         if op == "le":
-            self[key] = self[left] <= self[right]
+            self[key] = left <= right
         elif op == "ge":
-            self[key] = self[left] >= self[right]
+            self[key] = left >= right
         elif op == "lt":
-            self[key] = self[left] < self[right]
+            self[key] = left < right
         elif op == "gt":
-            self[key] = self[left] > self[right]
+            self[key] = left > right
         elif op == "eq":
-            self[key] = self[left] == self[right]
+            self[key] = left == right
         elif op == "ne":
-            self[key] = self[left] != self[right]
+            self[key] = left != right
         return self[key]
 
     def init_all(self):

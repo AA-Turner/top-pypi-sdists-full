@@ -14,13 +14,13 @@ from shipmill import (
     claim_lease,
     config_marks,
     deprecations_report,
-    history,
     marker_text,
     model,
 )
 from shipmill.domain import grammar
 from shipmill.domain.gate import claim
 from shipmill.domain.gate.item_identity import subjects
+from shipmill.domain.gate.tick_journal import noted
 from shipmill.domain.gate.watch_row import WatchRow as Finding
 from shipmill.domain.marks import codec
 from shipmill.domain.marks import config_marks as domain_config_marks
@@ -53,16 +53,40 @@ def test_s166_9_only_the_grammar_the_codec_and_the_claim_read_text_in_domain() -
     `domain.items.pool_text` (an item's prose, compared and never read for a state),
     `domain.items.pool_record` (the pool review's own record), `domain.gate.patch` (a git patch's
     lines), `domain.gate.same_spec` (a spec file's) and `domain.gate.spec_text`
-    (a spec's lines and the tests that prove it, repo files)"""
+    (a spec's lines and the tests that prove it, repo files), since spec 174
+    `domain.release.workflow_file`, `.changelog_guard`, `.ready`, `.changelog` and `.version_text`
+    (a workflow's, a changelog's, a manifest's and a version file's lines, repo files too), and since spec 175
+    `domain.gate`'s
+    `spec_format`, `spec_names`, `spec_proofs`, `spec_split` (specs, code and tests of the repo), `proof` (a plan's
+    `Tests changed:` entries), `run_failures` (a run's log) and `command_rules` (a session's tool rules and a
+    shell command's parts, never GitHub text), and `domain.release`'s `caller`, `command_kind`, `deploy_runner`
+    and `workflow_pin` (a workflow's lines and its steps' commands) and `branch_rules` (a ref pattern)"""
     assert re_users() == {
         "shipmill.domain.grammar",
         "shipmill.domain.marks.codec",
         "shipmill.domain.gate.claim",
+        "shipmill.domain.gate.command_rules",
         "shipmill.domain.gate.decision_log",
         "shipmill.domain.gate.spec_text",
+        "shipmill.domain.gate.spec_format",
+        "shipmill.domain.gate.spec_names",
+        "shipmill.domain.gate.spec_proofs",
+        "shipmill.domain.gate.spec_split",
+        "shipmill.domain.gate.proof",
+        "shipmill.domain.gate.run_failures",
         "shipmill.domain.gate.patch",
         "shipmill.domain.gate.same_spec",
         "shipmill.domain.release.version",
+        "shipmill.domain.release.workflow_file",
+        "shipmill.domain.release.changelog_guard",
+        "shipmill.domain.release.ready",
+        "shipmill.domain.release.branch_rules",
+        "shipmill.domain.release.caller",
+        "shipmill.domain.release.command_kind",
+        "shipmill.domain.release.deploy_runner",
+        "shipmill.domain.release.workflow_pin",
+        "shipmill.domain.release.changelog",
+        "shipmill.domain.release.version_text",
         "shipmill.domain.items.closing",
         "shipmill.domain.items.plan_section",
         "shipmill.domain.items.pool_record",
@@ -251,6 +275,6 @@ def test_3354_the_gates_own_rows_name_no_number_over_the_bound() -> None:
     long = grammar.LARGEST + 1
     row = Finding("PRS_OPEN", "pulls", f"#7 #{grammar.LARGEST}", True, ())
     over = dataclasses.replace(row, detail=f"#7 #{long}")
-    assert history.numbers(row) == [7, grammar.LARGEST] == list(subjects(row) or ())
-    assert history.numbers(over) == [] and subjects(over) is None
-    assert history.numbers(dataclasses.replace(row, state="ISSUES", detail=f"NEW #{long} #8")) == [8]
+    assert noted([row])[0].numbers == (7, grammar.LARGEST) == subjects(row)
+    assert noted([over])[0].numbers == () and subjects(over) is None
+    assert noted([dataclasses.replace(row, state="ISSUES", detail=f"NEW #{long} #8")])[0].numbers == (8,)

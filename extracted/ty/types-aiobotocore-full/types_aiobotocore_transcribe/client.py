@@ -97,6 +97,8 @@ from .type_defs import (
     StartTranscriptionJobRequestTypeDef,
     StartTranscriptionJobResponseTypeDef,
     TagResourceRequestTypeDef,
+    TranscribeAudioRequestTypeDef,
+    TranscribeAudioResponseTypeDef,
     UntagResourceRequestTypeDef,
     UpdateCallAnalyticsCategoryRequestTypeDef,
     UpdateCallAnalyticsCategoryResponseTypeDef,
@@ -555,6 +557,16 @@ class TranscribeServiceClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/transcribe/client/tag_resource.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_transcribe/client/#tag_resource)
+        """
+
+    async def transcribe_audio(
+        self, **kwargs: Unpack[TranscribeAudioRequestTypeDef]
+    ) -> TranscribeAudioResponseTypeDef:
+        """
+        Transcribes a media file and returns the transcript in the same response.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/transcribe/client/transcribe_audio.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_transcribe/client/#transcribe_audio)
         """
 
     async def untag_resource(self, **kwargs: Unpack[UntagResourceRequestTypeDef]) -> dict[str, Any]:

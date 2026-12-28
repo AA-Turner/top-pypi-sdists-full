@@ -23,12 +23,14 @@ from shipmill.domain.reference import ItemRef
 from shipmill.forge.item_hub import ItemHub
 from shipmill.forge.writer import AppReach, Gh, OneCall, Writer
 from shipmill.host.git import Git
+from shipmill.host.origin_head import state_folder
 from shipmill.ops.project_moves import Heads
 from shipmill.store.cache import Cache, NoReads
-from shipmill.store.files import state_folder
+from shipmill.store.token_files import TokenFiles
 
 from .conftest import POLICY, TEMPLATES, guarded_home
 from .replay import Replay
+from .test_s166_store import LOCAL
 
 REPO = "romamo/demo"
 BOT = "shipmill-demo[bot]"
@@ -172,7 +174,7 @@ class World:
     home: Path
     replay: Replay
     environ: dict[str, str] = field(default_factory=dict)
-    reach: AppReach | None = None
+    reach: AppReach = field(default_factory=lambda: AppReach.real(TokenFiles()))
     given: dict[str, dict[str, Any]] = field(default_factory=dict)  # what a command's `run` takes, by module
     heads: Heads = field(default_factory=lambda: heads_in("PROJECT_ACTIVE"))  # what a project move reads
     now: dt.datetime = dt.datetime(2026, 12, 24, 12, 0, 30, tzinfo=dt.UTC)  # just after replay.NOW
@@ -284,7 +286,7 @@ class World:
         folder = state_folder(self.root)
         assert folder is not None
         app = "SHIPMILL_APP_KEY" in self.environ  # the App's rows are kept apart, under its login
-        return Cache(folder, NoReads(), lambda: CACHED_AT, login=lambda: BOT if app else None)
+        return Cache(folder, NoReads(), lambda: CACHED_AT, login=lambda: BOT if app else None, listed_mounts=LOCAL)
 
     def seed(self) -> None:
         """The item's row in the checkout's cache, as a read before the write left it"""

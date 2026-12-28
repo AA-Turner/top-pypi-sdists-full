@@ -206,16 +206,65 @@ public final class ContainerManager {
     }
 
     public boolean isDesktopInstalled() {
-        // The marker alone survived overlays that never landed the desktop
-        // binaries; starting then died with a bare "exited with code 1".
-        return new File(scripts, ".provisioned-desktop").exists()
-                && new File(rootfs, "usr/bin/Xvnc").exists()
-                && new File(rootfs, "usr/bin/startxfce4").exists();
+        return desktopInstallProblem() == null;
+    }
+
+    /** Why isDesktopInstalled() is false, or null when the desktop is
+     *  really there. The marker alone survived overlays that never
+     *  landed the desktop binaries; starting then died with a bare
+     *  "exited with code 1", and a provisioning run whose apt step was
+     *  a no-op (dpkg database present, binaries missing) exited 0 and
+     *  read as "Desktop setup failed (exit 0)". Naming the missing
+     *  piece makes that state actionable instead of contradictory.
+     *  Links are followed inside the rootfs: a broken/looping link counts
+     *  as missing here exactly as it would fail to exec. */
+    public String desktopInstallProblem() {
+        if (!new File(scripts, ".provisioned-desktop").exists()) {
+            return "desktop not provisioned";
+        }
+        if (!existsInRootfs(rootfs, "usr/bin/Xvnc")) {
+            return "Xvnc missing (rootfs/usr/bin/Xvnc)";
+        }
+        if (!existsInRootfs(rootfs, "usr/bin/startxfce4")) {
+            return "startxfce4 missing (rootfs/usr/bin/startxfce4)";
+        }
+        return null;
+    }
+
+    /** Like File.exists(), but absolute links start at the rootfs.
+     *  Debian's alternatives are absolute links (Xvnc ->
+     *  /etc/alternatives/Xvnc -> /usr/bin/Xtigervnc). File.exists() looked
+     *  for /etc/alternatives on the phone, so every desktop installed by
+     *  apt was reported as "Desktop setup incomplete: Xvnc missing". */
+    static boolean existsInRootfs(File rootfs, String path) {
+        for (int links = 0; links < 20; links++) {
+            File file = new File(rootfs, path);
+            if (!isSymbolicLink(file)) return file.exists();
+            String target;
+            try {
+                target = Os.readlink(file.getAbsolutePath());
+            } catch (Exception e) {
+                return false;
+            }
+            int slash = path.lastIndexOf('/');
+            path = target.startsWith("/") || slash < 0
+                    ? target : path.substring(0, slash + 1) + target;
+        }
+        return false; // a loop
     }
 
     /** Last lines of the desktop session log, for error messages. */
     public String desktopLogTail() {
-        File log = new File(scripts, "desktop.log");
+        return logTail("desktop.log");
+    }
+
+    /** Last lines of the desktop provisioning log, for error messages. */
+    public String provisionDesktopLogTail() {
+        return logTail("provision-desktop.log");
+    }
+
+    private String logTail(String name) {
+        File log = new File(scripts, name);
         if (!log.isFile()) return "";
         try (java.io.RandomAccessFile in = new java.io.RandomAccessFile(log, "r")) {
             long start = Math.max(0, in.length() - 8192);
@@ -284,7 +333,15 @@ public final class ContainerManager {
             if (desktopPrebuilt) {
                 listener.onProgress("Downloading prebuilt desktop overlay (" +
                         (catalog.desktopPrebuilt.bytes / (1024 * 1024)) + " MB)");
-                download(catalog.desktopPrebuilt, desktopArchive, listener);
+                try {
+                    download(catalog.desktopPrebuilt, desktopArchive, listener);
+                } catch (IOException error) {
+                    // The service installs the desktop with apt instead.
+                    Log.w("g4f-container", "Desktop overlay unavailable", error);
+                    listener.onProgress("Prebuilt desktop unavailable ("
+                            + error.getMessage() + "); installing it with apt");
+                    desktopPrebuilt = false;
+                }
             }
 
             listener.onProgress("Extracting Debian rootfs");
@@ -322,6 +379,7 @@ public final class ContainerManager {
             if (desktopPrebuilt) {
                 listener.onProgress("Extracting prebuilt desktop overlay");
                 extractTarGz(desktopArchive, rootfs, "");
+                desktopArchive.delete();
                 installNovncAssets();
                 writeFile(desktopMarker, "desktop provisioning complete\n");
             } else {
@@ -371,6 +429,22 @@ public final class ContainerManager {
         temp.mkdirs();
     }
 
+    /** The phone's Download folder, once the user allowed it. Nothing else of
+     *  the shared storage: the permission covers photos and documents too. */
+    private void bindDownloads(List<String> argv) {
+        File folder = DownloadsAccess.folder();
+        if (!DownloadsAccess.granted(context) || !folder.isDirectory()) return;
+        argv.add("-b");
+        argv.add(folder.getAbsolutePath() + ":" + DownloadsAccess.CONTAINER_PATH);
+        // Also ~/Downloads, unless that would hide files the user has there.
+        File home = new File(rootfs, "root/Downloads");
+        String[] entries = home.list();
+        if (entries == null || entries.length == 0) {
+            argv.add("-b");
+            argv.add(folder.getAbsolutePath() + ":/root/Downloads");
+        }
+    }
+
     /** Build the argv used to launch PRoot with a command inside Debian. */
     public String[] prootArgv(String shellCommand) {
         List<String> argv = new ArrayList<>();
@@ -385,8 +459,7 @@ public final class ContainerManager {
         argv.add("/proc");
         argv.add("-b");
         argv.add("/sys");
-        argv.add("-b");
-        argv.add("/sdcard");
+        bindDownloads(argv);
         argv.add("-b");
         argv.add(g4fSourceDir().getAbsolutePath() + ":/g4f-src");
         argv.add("-b");
@@ -552,10 +625,42 @@ public final class ContainerManager {
         }
     }
 
+    /** A download that fails the same way every time. */
+    private static final class PermanentDownloadException extends IOException {
+        PermanentDownloadException(String message) {
+            super(message);
+        }
+    }
+
+    /** Download with retries: one HTTP 503 or a short loss of the connection
+     *  must not abort the whole install. */
     private void download(ContainerCatalog.Asset asset, File destination,
                           ProgressListener listener) throws Exception {
+        int attempts = 4;
+        for (int attempt = 1; ; attempt++) {
+            try {
+                downloadOnce(asset, destination, listener);
+                return;
+            } catch (IOException error) {
+                if (attempt == attempts || asset.url.startsWith("asset:")
+                        || error instanceof PermanentDownloadException) {
+                    throw error;
+                }
+                int seconds = 3 << (attempt - 1);
+                Log.w("g4f-container", "Download failed, attempt " + attempt
+                        + "/" + attempts, error);
+                listener.onProgress("Download failed, trying again in "
+                        + seconds + " s");
+                Thread.sleep(seconds * 1000L);
+            }
+        }
+    }
+
+    private void downloadOnce(ContainerCatalog.Asset asset, File destination,
+                              ProgressListener listener) throws Exception {
         HttpURLConnection connection = null;
         InputStream source;
+        String verb = asset.url.startsWith("asset:") ? "Bundled " : "Downloaded ";
         // The v3 prebundle is generated into the APK assets at build time, so
         // installing it must not require a second multi-megabyte download.
         if (asset.url.startsWith("asset:")) {
@@ -575,7 +680,11 @@ public final class ContainerManager {
             connection.connect();
             int status = connection.getResponseCode();
             if (status < 200 || status >= 300) {
-                throw new IOException("HTTP " + status + " for " + asset.url);
+                String message = "HTTP " + status + " for " + asset.url;
+                if (status < 500 && status != 408 && status != 429) {
+                    throw new PermanentDownloadException(message);
+                }
+                throw new IOException(message);
             }
             source = connection.getInputStream();
         }
@@ -592,7 +701,7 @@ public final class ContainerManager {
                     digest.update(buffer, 0, count);
                     total += count;
                     if (asset.bytes > 0 && total % (4 * 1024 * 1024) < buffer.length) {
-                        listener.onProgress("Bundled " + (total / (1024 * 1024)) + "/" +
+                        listener.onProgress(verb + (total / (1024 * 1024)) + "/" +
                                 (asset.bytes / (1024 * 1024)) + " MB");
                     }
                 }
@@ -600,7 +709,7 @@ public final class ContainerManager {
             String actual = hex(digest.digest());
             if (!actual.equalsIgnoreCase(asset.sha256)) {
                 partial.delete();
-                throw new IOException("Checksum mismatch for " + destination.getName() +
+                throw new PermanentDownloadException("Checksum mismatch for " + destination.getName() +
                         ": expected " + asset.sha256 + ", got " + actual);
             }
             if (destination.exists()) destination.delete();
@@ -794,7 +903,11 @@ public final class ContainerManager {
                     // those would escape the rootfs, so store them as equivalent
                     // relative links inside the extracted tree.
                     String link = relativeLink(name, entry.getLinkName());
-                    if (link == null) continue;
+                    if (link == null) {
+                        Log.w("g4f-container", "Skipping symlink " + name
+                                + " -> " + entry.getLinkName());
+                        continue;
+                    }
                     target.getParentFile().mkdirs();
                     target.delete();
                     try {
@@ -914,15 +1027,11 @@ public final class ContainerManager {
             return null;
         }
         List<String> linkDir = new ArrayList<>(linkPath.subList(0, linkPath.size() - 1));
-        List<String> target;
-        if (linkTarget.startsWith("/")) {
-            target = pathSegments(linkTarget);
-        } else {
-            List<String> relative = pathSegments(linkTarget);
-            if (relative == null) return null;
-            target = new ArrayList<>(linkDir);
-            target.addAll(relative);
-        }
+        // Resolve a relative target together with the link's directory: on its
+        // own, "../lib/x" looks like an escape, and all those links were lost
+        // (on x86_64 also usr/lib64/ld-linux-x86-64.so.2, so nothing started).
+        List<String> target = pathSegments(linkTarget.startsWith("/")
+                ? linkTarget : name + "/../" + linkTarget);
         if (target == null || target.isEmpty()) return null;
         int common = 0;
         while (common < linkDir.size() && common < target.size()

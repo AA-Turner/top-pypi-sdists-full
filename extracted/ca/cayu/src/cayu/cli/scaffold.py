@@ -40,6 +40,7 @@ from cayu.cli._guarded_tree_publication import (
     publish_guarded_tree,
 )
 from cayu.cli._identity import identity_markdown
+from cayu.cli._ruff_layout import wrap_long_constants
 from cayu.cli.scaffold_plan import (
     ADAPTERS,
     CAPABILITIES,
@@ -790,7 +791,9 @@ def build_eval() -> EvalPlan:
     # Cayu Cloud's evaluator decides a case itself only when a workflow runs it; this one
     # runs the agent once per trial.
     target = agent_run_eval_target(
-        build_trial_app, key="agent-output", agent_name="__AGENT_NAME__"
+        build_trial_app,
+        key="agent-output",
+        agent_name="__AGENT_NAME__",
     )
     return EvalPlan(workflow_target=target, suite=suite)
 """
@@ -819,7 +822,7 @@ __SESSION_STORE__
 [tool.pytest.ini_options]
 pythonpath = ["."]
 
-[tool.uv]
+__RUFF_SETTINGS__[tool.uv]
 cache-dir = ".cayu/uv-cache"
 __UV_SOURCES__"""
 
@@ -1092,7 +1095,8 @@ that keeps that record instead.
 | --- | --- | --- |
 | A chat, follow-up questions, "remember what I said" | Keep `outcome.session_id`, then `run_to_completion(app, ResumeRequest(session_id=..., messages=[...]))`. A new `RunRequest` always starts an empty conversation. | `cayu guide references#sessions` |
 | Approval before the agent acts, "let me confirm first" | __EXTERNAL_APPROVAL_GENERATOR__. Listed external tools pause for approval under `policies/tools.py`; resolve pauses on the Developer dashboard's Pending page. Do not build a separate approve button or approval table. | `cayu guide durable-operations` |
-| Approval for a call your own code decides on, and where it stands | Set the agent's tool policy to require approval for the tool first: `app.propose_tool_call(...)` raises the call without a model turn, and a call the policy allows runs at once. `app.read_tool_call_proposal(session_id)` reads where it stands. Do not keep a pending or approved column of your own. | `cayu guide long-running#approval-without-a-model-turn` |
+| Changes that wait for a person once a mail, web page or other outside text was read | `TaintAwareToolPolicy` from `cayu.tools`: name the reading tools and the tools that change something. Its labels last with the session, across runs and processes. Do not keep a flag of your own or scan the events. | `cayu guide outside-text` |
+| Approval for a call your own code decides on, and where it stands | Set the agent's tool policy to require approval for the tool first: `app.propose_tool_call(...)` raises the call without a model turn, and a call the policy allows runs at once. `app.read_tool_call_proposal(session_id)` reads where it stands. For the same question on every pass, `app.propose_tool_call_once(..., subject=...)` returns the current proposal and asks only when there is none. Do not keep a pending or approved column of your own. | `cayu guide long-running#approval-without-a-model-turn` |
 | Telling a person something needs attention, with nothing to approve | `app.raise_notice(key, title, ...)` puts it in Cayu's Inbox, once per key; `app.resolve_notice(key)` takes it out. Do not build a warnings table or banner state. | `cayu guide human-attention` |
 | The agent asking the user a question mid-task | The `ask_user` tool, a durable user-input pause | `cayu guide references#approvals` |
 | Structured data back (JSON, fields, a list) | `RunRequest(structured_output=StructuredOutputSpec(...))`, then `outcome.structured_output.output`. Do not parse JSON out of `final_text`. | `cayu guide structured-output` |
@@ -1105,6 +1109,7 @@ that keeps that record instead.
 | Work that runs in the background or later | `TaskStore`, dispatcher and worker, run as a `[tool.cayu.workers]` entry (`cayu worker NAME`), not only inside the web server | `cayu guide references#background-work` |
 | Reminders, chasing, or expiry ("remind after 24 hours", "expire after a week") | A one-shot task with `available_at` and `TaskSchedulePolicy`, run by `run_task_worker`. Do not write a polling loop over timestamps. | `cayu guide long-running#timers` |
 | A job on a timetable ("every morning", "every hour") that people can also start now | `TaskSeries` with `series_task_handler` from `cayu.tasks`, or a `[[schedules]]` entry on Cayu Cloud (`cayu cloud schedule run NAME --application AGENT` starts one now). Declare the job with `app.register_task_type(...)` so `cayu task create TYPE --operation-id ID` queues it on a running agent; repeat the same id and input to retry that request. Do not parse cron or write a sleep loop. | `cayu guide long-running` |
+| A "check now" button, or a timer of your own, that must not queue work already waiting or running | `create_task_unless_active(task_store, TaskCreate(...), key=KEY)` from `cayu.tasks` returns the unfinished task or queues one. For one event that must never run again after it completed, `create_task_once`. Do not list active tasks before creating one. | `cayu guide authoring#durable-work` |
 | Run history, the last run, "did it fail?" | The task record: `task_store.latest_tasks(TaskQuery(...), by="input.KEY")`, `cayu task list`, `cayu task latest`, and the web app's Task runs page where the preset has one. Do not keep a runs table that copies status, times and errors. | `cayu guide references#background-work` |
 | Settings an operator changes without a deploy | `ManagedSetting` from `cayu.managed_settings`, declared with `app.declare_settings(...)` and read with `app.managed_setting_value(key)`. Choose `applies=` per setting (`restart`, `next_session` or `live`); use `live` only when the next session or a restart is too late. Do not build a settings table. | `cayu guide application-anatomy` |
 | Remembering facts across conversations | The knowledge tools (remember, search) | `cayu guide references#knowledge` |
@@ -2474,7 +2479,12 @@ def test_workload_secret_is_rejected_before_generated_store_write(tmp_path) -> N
         enable_logging=False,
     )
     app.register_provider(provider, default=True)
-    app.register_agent(AgentSpec(name="__AGENT_NAME__", model="scripted-model"))
+    app.register_agent(
+        AgentSpec(
+            name="__AGENT_NAME__",
+            model="scripted-model",
+        )
+    )
     store = SQLiteProductOperationStore(str(tmp_path / "secret-boundary.db"))
     service = create_agent_service(
         app,
@@ -2524,7 +2534,12 @@ def test_split_model_secret_is_redacted_before_generated_store_write(tmp_path) -
         enable_logging=False,
     )
     app.register_provider(provider, default=True)
-    app.register_agent(AgentSpec(name="__AGENT_NAME__", model="scripted-model"))
+    app.register_agent(
+        AgentSpec(
+            name="__AGENT_NAME__",
+            model="scripted-model",
+        )
+    )
     store = SQLiteProductOperationStore(str(tmp_path / "result-secret-boundary.db"))
     service = create_agent_service(
         app,
@@ -3035,7 +3050,7 @@ def project_files(
             simplified[relative] = content
             continue
         try:
-            simplified[relative] = simplify_constant_branches(content)
+            simplified[relative] = wrap_long_constants(simplify_constant_branches(content))
         except ConstantBranchError as exc:
             raise ConstantBranchError(f"{relative}: {exc}") from exc
     return simplified
@@ -3167,8 +3182,11 @@ def _rendered_preset_files(
     # environment names a collector.
     runtime_extra = "[otel,postgres,server]"
     dev_dependencies = ["pytest"]
-    if plan.preset == "service" or (plan.preset == "coding" and plan.execution == "docker"):
+    ruff_settings = ""
+    if plan.installs_ruff():
         dev_dependencies.append("ruff>=0.15.15,<0.16")
+        # uv's cache is in .cayu/, and Ruff reads .gitignore only inside a Git repository.
+        ruff_settings = '[tool.ruff]\nextend-exclude = [".cayu"]\n\n'
 
     def render(
         template: str,
@@ -3275,6 +3293,7 @@ def _rendered_preset_files(
                 ]
             ),
             "__DEV_DEPENDENCIES__": json.dumps(dev_dependencies),
+            "__RUFF_SETTINGS__": ruff_settings,
             "__UV_SOURCES__": uv_sources,
             "__SERVICE_FACTORY__": (
                 'service_factory = "service:build_service"\n' if plan.preset == "service" else ""
@@ -3283,14 +3302,17 @@ def _rendered_preset_files(
             # other preset protects `cayu serve` with environment operator credentials.
             "__SERVE_AUTH__": "" if plan.preset == "service" else _SERVE_AUTH,
             "__MODEL_SELECTION_README__": (
-                "The coding agents use the configured model directly. Set `CAYU_MODEL` to\n"
-                "override their shared default. This preset declares no model slots."
-                if plan.preset == "coding"
-                else "The `primary` slot in `agents/registration.py` uses the configured model by default.\n"
+                "The `primary` slot in `agents/registration.py` uses the configured model by default.\n"
                 "Set `CAYU_MODEL` to override that default. To choose an approved model for new\n"
                 "sessions in Cayu Cloud, run\n"
                 "`cayu cloud gateway models use MODEL --application AGENT`.\n"
                 "The chosen model takes precedence over the default."
+                + (
+                    "\nThe reviewer uses the slot too, unless `REVIEWER_MODEL` in\n"
+                    "`agents/reviewer.py` names a model of its own."
+                    if plan.preset == "coding" and "delegation" in plan.capabilities
+                    else ""
+                )
             ),
             "__SERVE_DEPLOYMENT_README__": (
                 "" if plan.preset == "service" else _SERVE_DEPLOYMENT_README
@@ -3360,7 +3382,12 @@ def _rendered_preset_files(
     files["README.md"] += application_guidance(plan)
     files["AGENTS.md"] += application_guidance(plan)
     if APP_DATABASE in plan.capabilities:
-        files.update(app_database_files(files["configuration/settings.py"]))
+        files.update(
+            app_database_files(
+                postgres_only="organizations" in plan.capabilities,
+                local_database=local_database_path(plan),
+            )
+        )
         # Only a project with the capability gets the card: it owns `database/`.
         files["database/CAPABILITY.md"] = capability_card(plan, APP_DATABASE)
     if "evals" not in plan.capabilities:
@@ -3397,7 +3424,7 @@ def _rendered_preset_files(
                 files["configuration/settings.py"].rstrip() + _SERVICE_SETTINGS_APPEND
             ),
             "service.py": render(_SERVICE_PY),
-            "tests/test_public_service_security.py": _SERVICE_SECURITY_TEST_PY,
+            "tests/test_public_service_security.py": render(_SERVICE_SECURITY_TEST_PY),
             "README.md": files["README.md"] + _SERVICE_GUIDANCE,
             "AGENTS.md": files["AGENTS.md"] + _SERVICE_AGENTS_GUIDANCE,
         }

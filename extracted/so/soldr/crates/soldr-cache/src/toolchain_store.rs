@@ -13,6 +13,13 @@
 //! away. A file on another filesystem cannot be hardlinked and is left as it
 //! is, and counted.
 //!
+//! A toolchain on overlayfs or a read-only volume is never linked
+//! (soldr#5193): `link(2)` on an overlay file still in a lower layer copies
+//! the whole file up into the upper first, and on a Forge Dell that upper is
+//! the job's RAM tmpfs. Linking the runner-home base's shared rustup
+//! toolchain duplicated 615 MiB into RAM on every job. [`LinkSource`] makes
+//! the walk impossible to reach without a [`VolumeKind::Writable`] verdict.
+//!
 //! Hardlinks are safe for a toolchain's payload: install, update and
 //! uninstall create or remove those files whole, which leaves the other
 //! links untouched. rustup's own records are the exception (soldr#4848):
@@ -34,9 +41,15 @@ use serde::Serialize;
 use std::collections::HashSet;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime};
 
 use crate::core::SoldrPaths;
+use crate::platform::fs::volume::VolumeKind;
+
+/// Monotonic per-process sequence counter disambiguating sibling temp files
+/// created concurrently by threads in the same process (soldr#5571).
+static TEMP_FILE_SEQ: AtomicU64 = AtomicU64::new(0);
 
 /// Stamps newer than this are not rewritten, so recording use on every
 /// cargo invocation costs a `stat`, not a write.
@@ -70,6 +83,9 @@ pub struct LinkStats {
     /// rustup record files that shared an inode with another home and were
     /// given a private copy again (soldr#4848).
     pub detached_records: u64,
+    /// Toolchain directories left untouched because they sit on overlayfs or
+    /// a read-only volume, where a hard link would copy them up (soldr#5193).
+    pub read_only_toolchains: u64,
 }
 
 impl LinkStats {
@@ -81,6 +97,7 @@ impl LinkStats {
         self.skipped_files += other.skipped_files;
         self.busy_toolchains += other.busy_toolchains;
         self.detached_records += other.detached_records;
+        self.read_only_toolchains += other.read_only_toolchains;
     }
 }
 
@@ -135,9 +152,11 @@ where
             return (stats, false);
         }
         if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            let path = entry.path();
             let (dir_stats, completed) = link_toolchain_dir_with_inodes(
                 store,
-                &entry.path(),
+                &path,
+                volume_kind(&path),
                 &mut known_inodes,
                 &mut hasher,
                 should_stop,
@@ -153,11 +172,16 @@ where
 
 /// Link every regular file under `toolchain_dir` into the store.
 pub fn link_toolchain_dir(store: &Path, toolchain_dir: &Path) -> LinkStats {
+    link_toolchain_dir_on(store, toolchain_dir, volume_kind(toolchain_dir))
+}
+
+fn link_toolchain_dir_on(store: &Path, toolchain_dir: &Path, kind: VolumeKind) -> LinkStats {
     let mut known_inodes = collect_store_inodes(store);
     let mut hasher = hash_file;
     link_toolchain_dir_with_inodes(
         store,
         toolchain_dir,
+        kind,
         &mut known_inodes,
         &mut hasher,
         &|| false,
@@ -165,9 +189,89 @@ pub fn link_toolchain_dir(store: &Path, toolchain_dir: &Path) -> LinkStats {
     .0
 }
 
+#[cfg(not(test))]
+fn volume_kind(path: &Path) -> VolumeKind {
+    #[cfg(debug_assertions)]
+    if let Some(kind) = test_support::ASSUMED_SOURCE_VOLUME.get() {
+        return *kind;
+    }
+    crate::platform::fs::volume::kind(path)
+}
+
+/// Lets downstream crates' tests (soldr-cli, soldr-daemon) pick the source
+/// volume verdict, like the `#[cfg(test)]` override below does for this
+/// crate's own unit tests (soldr#5208). Without it their temp dirs are probed
+/// for real, and a disk-tier overlay workspace on a Forge Dell makes every
+/// store-linking test see a read-only source. Gated on `debug_assertions`
+/// (soldr#5472) rather than a Cargo feature so dev/test builds share one
+/// `-C metadata=` hash while `--release` production binaries always probe.
+#[doc(hidden)]
+#[cfg(any(test, debug_assertions))]
+pub mod test_support {
+    use super::VolumeKind;
+    use std::sync::OnceLock;
+
+    pub(super) static ASSUMED_SOURCE_VOLUME: OnceLock<VolumeKind> = OnceLock::new();
+
+    /// Treat every toolchain source in this process as an ordinary writable
+    /// volume. Process-wide (the daemon links from worker threads); nextest
+    /// runs each test in its own process.
+    pub fn assume_writable_sources() {
+        assume_source_volume(VolumeKind::Writable);
+    }
+
+    /// Pin the verdict every toolchain source gets in this process.
+    ///
+    /// # Panics
+    /// When an earlier call in this process pinned a different verdict.
+    pub fn assume_source_volume(kind: VolumeKind) {
+        let pinned = *ASSUMED_SOURCE_VOLUME.get_or_init(|| kind);
+        assert_eq!(pinned, kind, "source volume verdict already pinned");
+    }
+}
+
+// Unit tests must not depend on the filesystem the test temp dir happens to
+// sit on (a Dell CI workspace is overlayfs): they pick the verdict.
+#[cfg(test)]
+thread_local! {
+    static TEST_VOLUME_KIND: std::cell::Cell<VolumeKind> =
+        const { std::cell::Cell::new(VolumeKind::Writable) };
+}
+
+#[cfg(test)]
+fn volume_kind(_path: &Path) -> VolumeKind {
+    TEST_VOLUME_KIND.with(std::cell::Cell::get)
+}
+
+/// A toolchain directory the store may hardlink from. Only
+/// [`LinkSource::classify`] builds one, and only for a writable volume.
+#[derive(Clone, Copy)]
+struct WritableSource<'a>(&'a Path);
+
+/// A toolchain directory the store must never `link()` from (soldr#5193).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ReadOnlySource(VolumeKind);
+
+enum LinkSource<'a> {
+    Writable(WritableSource<'a>),
+    ReadOnly(ReadOnlySource),
+}
+
+impl<'a> LinkSource<'a> {
+    fn classify(dir: &'a Path, kind: VolumeKind) -> Self {
+        match kind {
+            VolumeKind::Writable => Self::Writable(WritableSource(dir)),
+            VolumeKind::CopyOnWriteOverlay | VolumeKind::ReadOnly => {
+                Self::ReadOnly(ReadOnlySource(kind))
+            }
+        }
+    }
+}
+
 fn link_toolchain_dir_with_inodes<F>(
     store: &Path,
     toolchain_dir: &Path,
+    kind: VolumeKind,
     known_inodes: &mut HashSet<InodeKey>,
     hasher: &mut F,
     should_stop: &dyn Fn() -> bool,
@@ -186,6 +290,13 @@ where
     {
         return (stats, true);
     }
+    let source = match LinkSource::classify(toolchain_dir, kind) {
+        LinkSource::Writable(source) => source,
+        LinkSource::ReadOnly(ReadOnlySource(_)) => {
+            stats.read_only_toolchains += 1;
+            return (stats, true);
+        }
+    };
     // soldr#4839: never relink files under a running rustup mutation. A
     // directory outside a `<home>/toolchains/` layout has no home to lock.
     let home = toolchain_dir
@@ -193,10 +304,10 @@ where
         .filter(|parent| parent.file_name().is_some_and(|name| name == "toolchains"))
         .and_then(Path::parent);
     let Some(home) = home else {
-        return walk_toolchain_dir(store, toolchain_dir, known_inodes, hasher, should_stop);
+        return walk_toolchain_dir(store, source, known_inodes, hasher, should_stop);
     };
     let walked = crate::core::rustup_home_lock::try_with_rustup_home_shared_lock(home, || {
-        walk_toolchain_dir(store, toolchain_dir, known_inodes, hasher, should_stop)
+        walk_toolchain_dir(store, source, known_inodes, hasher, should_stop)
     });
     match walked {
         Ok(result) => result,
@@ -213,7 +324,7 @@ where
 
 fn walk_toolchain_dir<F>(
     store: &Path,
-    toolchain_dir: &Path,
+    source: WritableSource<'_>,
     known_inodes: &mut HashSet<InodeKey>,
     hasher: &mut F,
     should_stop: &dyn Fn() -> bool,
@@ -221,6 +332,7 @@ fn walk_toolchain_dir<F>(
 where
     F: FnMut(&Path) -> io::Result<String>,
 {
+    let toolchain_dir = source.0;
     let mut stats = LinkStats::default();
     let mut pending = vec![toolchain_dir.to_path_buf()];
     while let Some(dir) = pending.pop() {
@@ -241,8 +353,17 @@ where
             if kind.is_dir() {
                 pending.push(path);
             } else if kind.is_file() && is_rustup_record(toolchain_dir, &path) {
-                if detach_shared_record(&path).unwrap_or(false) {
-                    stats.detached_records += 1;
+                match detach_shared_record(&path) {
+                    Ok(true) => stats.detached_records += 1,
+                    Ok(false) => {}
+                    Err(error) => {
+                        kernal_api::log::tracing::warn!(
+                            path = %path.display(),
+                            %error,
+                            "toolchain store: failed to detach shared rustup record"
+                        );
+                        stats.skipped_files += 1;
+                    }
                 }
             } else if kind.is_file() {
                 stats.files += 1;
@@ -365,24 +486,53 @@ where
     }
     match std::fs::metadata(&object) {
         Ok(existing) => {
-            if let Some(existing_key) = inode_key(&existing) {
-                known_inodes.insert(existing_key);
-            }
-            if same_inode(&metadata, &existing) {
-                return Ok(LinkOutcome::AlreadyLinked);
-            }
-            replace_with_hardlink(&object, file)?;
-            Ok(LinkOutcome::Deduplicated(metadata.len()))
+            deduplicate_against_existing(file, &metadata, &object, &existing, known_inodes)
         }
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            std::fs::hard_link(file, &object)?;
-            if let Some(key) = key {
-                known_inodes.insert(key);
+            match std::fs::hard_link(file, &object) {
+                Ok(()) => {
+                    if let Some(key) = key {
+                        known_inodes.insert(key);
+                    }
+                    Ok(LinkOutcome::NewObject)
+                }
+                Err(link_err) if link_err.kind() == io::ErrorKind::AlreadyExists => {
+                    let existing = std::fs::metadata(&object)?;
+                    deduplicate_against_existing(file, &metadata, &object, &existing, known_inodes)
+                }
+                Err(link_err) => Err(link_err),
             }
-            Ok(LinkOutcome::NewObject)
         }
         Err(error) => Err(error),
     }
+}
+
+fn deduplicate_against_existing(
+    file: &Path,
+    metadata: &std::fs::Metadata,
+    object: &Path,
+    existing: &std::fs::Metadata,
+    known_inodes: &mut HashSet<InodeKey>,
+) -> io::Result<LinkOutcome> {
+    if let Some(existing_key) = inode_key(existing) {
+        known_inodes.insert(existing_key);
+    }
+    if same_inode(metadata, existing) {
+        return Ok(LinkOutcome::AlreadyLinked);
+    }
+    replace_with_hardlink(object, file)?;
+    Ok(LinkOutcome::Deduplicated(metadata.len()))
+}
+
+fn sibling_temp_path(file: &Path, tag: &str) -> PathBuf {
+    let seq = TEMP_FILE_SEQ.fetch_add(1, Ordering::Relaxed);
+    file.with_file_name(format!(
+        ".{}.{tag}-{}-{seq}",
+        file.file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default(),
+        std::process::id(),
+    ))
 }
 
 /// Link `object` next to `file`, then rename over `file` so the path is never
@@ -400,18 +550,15 @@ fn is_rustup_record(toolchain_dir: &Path, file: &Path) -> bool {
 /// hardlinked it into the store). Returns whether it was shared. The copy is
 /// renamed over the original, so a reader sees the old or the new file.
 fn detach_shared_record(file: &Path) -> io::Result<bool> {
-    if link_count(file).unwrap_or(1) <= 1 {
+    if link_count(file)? <= 1 {
         return Ok(false);
     }
-    let temp = file.with_file_name(format!(
-        ".{}.soldr-detach-{}",
-        file.file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_default(),
-        std::process::id()
-    ));
+    let temp = sibling_temp_path(file, "soldr-detach");
     let _ = std::fs::remove_file(&temp);
-    std::fs::copy(file, &temp)?;
+    if let Err(error) = std::fs::copy(file, &temp) {
+        let _ = std::fs::remove_file(&temp);
+        return Err(error);
+    }
     if let Err(error) = std::fs::rename(&temp, file) {
         let _ = std::fs::remove_file(&temp);
         return Err(error);
@@ -420,13 +567,7 @@ fn detach_shared_record(file: &Path) -> io::Result<bool> {
 }
 
 fn replace_with_hardlink(object: &Path, file: &Path) -> io::Result<()> {
-    let temp = file.with_file_name(format!(
-        ".{}.soldr-store-{}",
-        file.file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_default(),
-        std::process::id()
-    ));
+    let temp = sibling_temp_path(file, "soldr-store");
     let _ = std::fs::remove_file(&temp);
     std::fs::hard_link(object, &temp)?;
     if let Err(error) = std::fs::rename(&temp, file) {
@@ -479,7 +620,8 @@ pub fn gc_unreferenced_objects(store: &Path) -> (u64, u64) {
             let Ok(metadata) = object.metadata() else {
                 continue;
             };
-            if link_count(&object.path()) == Some(1) && std::fs::remove_file(object.path()).is_ok()
+            if matches!(link_count(&object.path()), Ok(1))
+                && std::fs::remove_file(object.path()).is_ok()
             {
                 removed.0 += 1;
                 removed.1 += metadata.len();
@@ -490,9 +632,9 @@ pub fn gc_unreferenced_objects(store: &Path) -> (u64, u64) {
     removed
 }
 
-fn link_count(path: &Path) -> Option<u64> {
-    let file = std::fs::File::open(path).ok()?;
-    crate::platform::fs::links::hard_link_count(&file).ok()
+fn link_count(path: &Path) -> io::Result<u64> {
+    let file = std::fs::File::open(path)?;
+    crate::platform::fs::links::hard_link_count(&file)
 }
 
 /// The stamp name for a toolchain: the channel without a host-triple

@@ -23,7 +23,7 @@
 //!    evict the unprotected entry with the smallest
 //!    `last_used_unix_ms` until under cap.
 //!
-//! Every file / redb error is logged via `kernal_api::log::tracing::warn!` but does
+//! Every file / SQLite error is logged via `kernal_api::log::tracing::warn!` but does
 //! not bubble up — the pass is best-effort.
 
 use crate::cache_lib::cook_archive::{artifact_path_for_sha, cook_cache_dir, unpacked_dir_for_sha};
@@ -61,14 +61,14 @@ pub struct CookEvictReport {
     /// Sum of `size_bytes` reclaimed across `time_evicted` +
     /// `size_evicted` (quarantine sizes are not tracked).
     pub bytes_freed: u64,
-    /// Best-effort error counter — I/O failures, redb failures,
+    /// Best-effort error counter — I/O failures, SQLite failures,
     /// missing-on-disk artifacts, etc.
     pub errors: u32,
 }
 
 /// Run the `[cook]` auto-GC eviction pass against `paths`.
 ///
-/// Returns a [`CookEvictReport`] for diagnostics. All disk + redb
+/// Returns a [`CookEvictReport`] for diagnostics. All disk + SQLite
 /// errors are absorbed (`kernal_api::log::tracing::warn!`) — the pass never panics or
 /// bubbles a failure.
 pub fn cook_evict_pass(paths: &SoldrPaths, cfg: &CookConfig) -> CookEvictReport {
@@ -82,6 +82,17 @@ pub fn cook_evict_pass_with_absolute_age(
     paths: &SoldrPaths,
     cfg: &CookConfig,
     absolute_max_age: Option<Duration>,
+) -> CookEvictReport {
+    cook_evict_pass_yielding(paths, cfg, absolute_max_age, &|| false)
+}
+
+/// The same pass, stopping between artifacts once `give_way` holds. What it
+/// leaves behind is picked up by the next pass (soldr#5310).
+pub fn cook_evict_pass_yielding(
+    paths: &SoldrPaths,
+    cfg: &CookConfig,
+    absolute_max_age: Option<Duration>,
+    give_way: &dyn Fn() -> bool,
 ) -> CookEvictReport {
     let mut report = CookEvictReport::default();
     let now_unix_ms = current_unix_ms();
@@ -133,6 +144,9 @@ pub fn cook_evict_pass_with_absolute_age(
     let mut evicted_indices: Vec<usize> = Vec::new();
     if configured_max_age_ms > 0 || absolute_max_age_ms.is_some() {
         for (idx, (_, entry)) in entries.iter().enumerate() {
+            if give_way() {
+                break;
+            }
             let age_ms = now_unix_ms.saturating_sub(entry.last_used_unix_ms);
             let configured_expired = configured_max_age_ms > 0 && age_ms > configured_max_age_ms;
             let absolute_expired = absolute_max_age_ms.is_some_and(|max| age_ms > max);
@@ -158,7 +172,7 @@ pub fn cook_evict_pass_with_absolute_age(
                 .map(|age| age.as_secs().min(configured_max_age_secs))
                 .unwrap_or(configured_max_age_secs)
         });
-    if max_age_secs > 0 {
+    if max_age_secs > 0 && !give_way() {
         report.quarantine_evicted = report.quarantine_evicted.saturating_add(sweep_quarantine(
             &cook_dir,
             max_age_secs,
@@ -174,12 +188,13 @@ pub fn cook_evict_pass_with_absolute_age(
             &protected,
             evicted_indices,
             cfg.max_total_gb.saturating_mul(GIB),
+            give_way,
             &mut report,
         );
         // soldr#5081: passively checkpoint `cook.sqlite3` WAL during
         // CLI/daemonless cook GC passes so its `-wal` stays bounded even when
         // no daemon is active.
-        let _ = crate::cache_lib::state_store::idle_wal_checkpoint_passive_in(db, &|| false);
+        let _ = crate::cache_lib::state_store::idle_wal_checkpoint_passive_in(db, give_way);
     }
     report
 }
@@ -211,7 +226,7 @@ fn open_and_read_index(
 fn cook_directory_is_safe(root: &std::path::Path, cook_dir: &std::path::Path) -> bool {
     match std::fs::symlink_metadata(cook_dir) {
         Ok(_) => match crate::cache_lib::path_safety::validate_owned_directory(root, cook_dir) {
-            Ok(()) => true,
+            Ok(_) => true,
             Err(error) => {
                 tracing::warn!(error = %error, dir = %cook_dir.display(), "cook_evict_pass: unsafe cook root");
                 false
@@ -225,6 +240,7 @@ fn cook_directory_is_safe(root: &std::path::Path, cook_dir: &std::path::Path) ->
     }
 }
 
+#[expect(clippy::too_many_arguments, reason = "one pass's state, one caller")]
 fn apply_size_cap(
     db: &CookDb,
     cook_dir: &std::path::Path,
@@ -232,6 +248,7 @@ fn apply_size_cap(
     protected: &[bool],
     evicted_indices: Vec<usize>,
     cap_bytes: u64,
+    give_way: &dyn Fn() -> bool,
     report: &mut CookEvictReport,
 ) {
     if cap_bytes == 0 {
@@ -247,7 +264,7 @@ fn apply_size_cap(
             .fold(0u64, |total, (_, (_, entry))| {
                 total.saturating_add(entry.size_bytes)
             });
-        if total <= cap_bytes {
+        if total <= cap_bytes || give_way() {
             break;
         }
         let victim = entries
@@ -290,7 +307,7 @@ fn apply_eviction(
     match cook_index::evict_in(db, &sha256) {
         Ok(removed) => removed,
         Err(e) => {
-            tracing::warn!(error = %e, "cook_evict_pass: redb evict failed");
+            tracing::warn!(error = %e, "cook_evict_pass: SQLite evict failed");
             report.errors = report.errors.saturating_add(1);
             false
         }

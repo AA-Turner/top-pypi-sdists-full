@@ -6,6 +6,7 @@
 //! Nothing here can fail an install.
 
 use crate::core::env::EnvKey;
+use crate::core::rustup_home_lock::RustupHomeGuard;
 use crate::core::toolchain_homes::ToolchainEnv;
 use crate::fetch::rustup_archive_store::{ArchiveStore, DEFAULT_MAX_BYTES};
 use crate::fetch::rustup_plan::PlanRequest;
@@ -54,6 +55,19 @@ pub(crate) fn report_lines(channel: &str, report: &PreseedReport) -> Vec<String>
             report.from_store
         ));
     }
+    if report.from_catalogue > 0 {
+        lines.push(format!(
+            "soldr: placed {} archive(s) for {channel} ({:.0} MiB) from the soldr-toolchain \
+             catalogue; rustup installs from them",
+            report.from_catalogue,
+            report.from_catalogue_bytes as f64 / (1024.0 * 1024.0)
+        ));
+    }
+    for (name, reason) in &report.catalogue_misses {
+        lines.push(format!(
+            "soldr: rustup origin miss for {name} ({reason}); using the dist server"
+        ));
+    }
     if report.seeded > 0 {
         lines.push(format!(
             "soldr: pre-fetched {} archive(s) for {channel} ({:.0} MiB); rustup installs from them",
@@ -69,8 +83,9 @@ pub(crate) fn report_lines(channel: &str, report: &PreseedReport) -> Vec<String>
     lines
 }
 
-/// Pre-seed `rustup_home/downloads` for `request`. Best effort.
-pub(crate) fn preseed(rustup_home: &Path, request: PlanRequest) {
+/// Pre-seed `guard.home()/downloads` for `request`. Best effort; requires
+/// holding the home lock via `guard` so locked and mutated homes cannot diverge.
+pub(crate) fn preseed(guard: &RustupHomeGuard, request: PlanRequest) {
     let switch = EnvKey::SoldrRustupPreseed.var().ok();
     let fake_rustup = crate::core::EnvKey::SoldrTestRustupBin
         .get_os()
@@ -82,7 +97,14 @@ pub(crate) fn preseed(rustup_home: &Path, request: PlanRequest) {
     let dist_server = ToolchainEnv::from_process().explicit_dist_server();
     let quiet = crate::core::quiet::diagnostics_suppressed();
     let store = archive_store();
-    match preseed_request_blocking(request, dist_server, rustup_home.to_path_buf(), store) {
+    let catalogue = crate::fetch::rustup_mirror::Catalogue::from_env();
+    match preseed_request_blocking(
+        request,
+        dist_server,
+        guard.home().to_path_buf(),
+        store,
+        catalogue,
+    ) {
         Ok(report) if !quiet => {
             for line in report_lines(&channel, &report) {
                 eprintln!("{line}");
@@ -115,16 +137,17 @@ pub(crate) fn channel_dir_exists(rustup_home: &Path, channel: &str) -> bool {
 /// Skipped when the home already has the channel, a read-only lower
 /// provides it, or an install is forbidden under test. Best effort; the
 /// caller holds the home lock.
-pub(crate) fn preseed_declared(channel: &str, manifest: &crate::core::RustToolchainManifest) {
+pub(crate) fn preseed_declared(
+    guard: &RustupHomeGuard,
+    channel: &str,
+    manifest: &crate::core::RustToolchainManifest,
+) {
     if crate::toolchain_lower::lower_toolchain_dir(channel).is_some()
         || crate::core::forbid_toolchain_install_tripwire("pre-fetch").is_err()
     {
         return;
     }
-    let Some(home) = crate::toolchain::effective_rustup_home() else {
-        return;
-    };
-    if channel_dir_exists(&home, channel) {
+    if channel_dir_exists(guard.home(), channel) {
         return;
     }
     let declared = crate::core::RustToolchainManifest {
@@ -134,7 +157,7 @@ pub(crate) fn preseed_declared(channel: &str, manifest: &crate::core::RustToolch
     if let Some(request) =
         crate::toolchain_ensure::plan_request(&declared, crate::pyo3_detect::host_triple())
     {
-        preseed(&home, request);
+        preseed(guard, request);
     }
 }
 
@@ -194,6 +217,7 @@ mod tests {
             from_store: 4,
             already_present: 1,
             failed: vec![("rust-std.tar.xz".to_string(), "HTTP 404".to_string())],
+            ..PreseedReport::default()
         };
         let lines = report_lines("nightly-2026-08-15", &report);
         assert_eq!(lines.len(), 3);

@@ -10,7 +10,7 @@ Usage::
     ```python
     from types_aiobotocore_networkmanager.literals import AttachmentErrorCodeType
 
-    data: AttachmentErrorCodeType = "DIRECT_CONNECT_GATEWAY_EXISTING_ATTACHMENTS"
+    data: AttachmentErrorCodeType = "CREATION_FAILED"
     ```
 """
 
@@ -35,11 +35,16 @@ __all__ = (
     "ConnectionStateType",
     "ConnectionStatusType",
     "ConnectionTypeType",
+    "ContextChangeTypeType",
+    "ContextStoreAssociationStateType",
+    "ContextStoreStateType",
     "CoreNetworkPolicyAliasType",
     "CoreNetworkStateType",
     "CustomerGatewayAssociationStateType",
     "DescribeGlobalNetworksPaginatorName",
     "DeviceStateType",
+    "DryRunChangeStateType",
+    "DryRunStateType",
     "GetConnectPeerAssociationsPaginatorName",
     "GetConnectionsPaginatorName",
     "GetCoreNetworkChangeEventsPaginatorName",
@@ -51,22 +56,44 @@ __all__ = (
     "GetNetworkResourceCountsPaginatorName",
     "GetNetworkResourceRelationshipsPaginatorName",
     "GetNetworkResourcesPaginatorName",
+    "GetNetworkRoutesPaginatorName",
     "GetNetworkTelemetryPaginatorName",
     "GetSitesPaginatorName",
+    "GetSseConnectRoutesPaginatorName",
     "GetTransitGatewayConnectPeerAssociationsPaginatorName",
     "GetTransitGatewayRegistrationsPaginatorName",
     "GlobalNetworkStateType",
     "LinkAssociationStateType",
     "LinkStateType",
+    "ListAttachmentNatConfigurationsPaginatorName",
     "ListAttachmentRoutingPolicyAssociationsPaginatorName",
     "ListAttachmentsPaginatorName",
     "ListConnectPeersPaginatorName",
+    "ListContextChangesPaginatorName",
+    "ListContextStoreAssociationsPaginatorName",
+    "ListContextStoresPaginatorName",
+    "ListContextsPaginatorName",
+    "ListCoreNetworkDryRunRoutesPaginatorName",
     "ListCoreNetworkPolicyVersionsPaginatorName",
     "ListCoreNetworkPrefixListAssociationsPaginatorName",
     "ListCoreNetworkRoutingInformationPaginatorName",
     "ListCoreNetworksPaginatorName",
+    "ListNetworkScopePrincipalsPaginatorName",
+    "ListNetworkScopesPaginatorName",
     "ListPeeringsPaginatorName",
+    "ListSSERegionsPaginatorName",
+    "ListSseConnectTransitGatewayAttachmentsPaginatorName",
+    "ListSseConnectsPaginatorName",
+    "MultipathResilienceModeType",
+    "NatGatewaySupportStateType",
+    "NatGatewaySupportValueType",
+    "NatRuleStateType",
     "NetworkManagerServiceName",
+    "NetworkScopeAccessModeType",
+    "NetworkScopePrincipalStateReasonCodeType",
+    "NetworkScopePrincipalStateType",
+    "NetworkScopeStateReasonCodeType",
+    "NetworkScopeStateType",
     "PaginatorName",
     "PeeringErrorCodeType",
     "PeeringStateType",
@@ -83,25 +110,39 @@ __all__ = (
     "SendViaModeType",
     "ServiceName",
     "SiteStateType",
+    "SseConnectPartnerLinkStatusType",
+    "SseConnectPeerHealthStatusType",
+    "SseConnectRouteSourceType",
+    "SseConnectStateType",
+    "SseConnectTransitGatewayAttachmentStateReasonCodeType",
+    "SseConnectTransitGatewayAttachmentStateType",
+    "SseLicenseModelType",
+    "SseRouteTypeType",
     "TransitGatewayConnectPeerAssociationStateType",
     "TransitGatewayRegistrationStateType",
     "TunnelProtocolType",
 )
 
 AttachmentErrorCodeType = Literal[
+    "CREATION_FAILED",
+    "DELETION_FAILED",
     "DIRECT_CONNECT_GATEWAY_EXISTING_ATTACHMENTS",
     "DIRECT_CONNECT_GATEWAY_NOT_FOUND",
     "DIRECT_CONNECT_GATEWAY_NO_PRIVATE_VIF",
+    "DIRECT_CONNECT_GATEWAY_TOPOLOGY_RESTRICTIONS",
     "MAXIMUM_NO_ENCAP_LIMIT_EXCEEDED",
+    "SECURITY_GROUP_REFERENCING_UNSUPPORTED_AVAILABILITY_ZONE",
     "SUBNET_DUPLICATED_IN_AVAILABILITY_ZONE",
     "SUBNET_NOT_FOUND",
     "SUBNET_NO_FREE_ADDRESSES",
     "SUBNET_NO_IPV6_CIDRS",
     "SUBNET_UNSUPPORTED_AVAILABILITY_ZONE",
+    "UPDATE_FAILED",
     "VPC_NOT_FOUND",
     "VPC_UNSUPPORTED_FEATURES",
     "VPN_CONNECTION_NOT_FOUND",
     "VPN_EXISTING_ASSOCIATIONS",
+    "VPN_STATIC_ROUTES_NAT_UNSUPPORTED",
 ]
 AttachmentStateType = Literal[
     "AVAILABLE",
@@ -145,6 +186,8 @@ ChangeTypeType = Literal[
 ]
 ConnectPeerAssociationStateType = Literal["AVAILABLE", "DELETED", "DELETING", "PENDING"]
 ConnectPeerErrorCodeType = Literal[
+    "CREATION_FAILED",
+    "DELETION_FAILED",
     "EDGE_LOCATION_NO_FREE_IPS",
     "EDGE_LOCATION_PEER_DUPLICATE",
     "INVALID_INSIDE_CIDR_BLOCK",
@@ -156,11 +199,16 @@ ConnectPeerStateType = Literal["AVAILABLE", "CREATING", "DELETING", "FAILED"]
 ConnectionStateType = Literal["AVAILABLE", "DELETING", "PENDING", "UPDATING"]
 ConnectionStatusType = Literal["DOWN", "UP"]
 ConnectionTypeType = Literal["BGP", "IPSEC"]
+ContextChangeTypeType = Literal["ADDED", "REMOVED"]
+ContextStoreAssociationStateType = Literal["ASSOCIATED", "ASSOCIATING", "DISASSOCIATING", "FAILED"]
+ContextStoreStateType = Literal["AVAILABLE", "DELETED", "DELETING", "PENDING", "UPDATING"]
 CoreNetworkPolicyAliasType = Literal["LATEST", "LIVE"]
 CoreNetworkStateType = Literal["AVAILABLE", "CREATING", "DELETING", "UPDATING"]
 CustomerGatewayAssociationStateType = Literal["AVAILABLE", "DELETED", "DELETING", "PENDING"]
 DescribeGlobalNetworksPaginatorName = Literal["describe_global_networks"]
 DeviceStateType = Literal["AVAILABLE", "DELETING", "PENDING", "UPDATING"]
+DryRunChangeStateType = Literal["ADDED", "NO_CHANGES", "REMOVED", "UPDATED"]
+DryRunStateType = Literal["AVAILABLE", "FAILED", "PENDING", "STALE"]
 GetConnectPeerAssociationsPaginatorName = Literal["get_connect_peer_associations"]
 GetConnectionsPaginatorName = Literal["get_connections"]
 GetCoreNetworkChangeEventsPaginatorName = Literal["get_core_network_change_events"]
@@ -172,8 +220,10 @@ GetLinksPaginatorName = Literal["get_links"]
 GetNetworkResourceCountsPaginatorName = Literal["get_network_resource_counts"]
 GetNetworkResourceRelationshipsPaginatorName = Literal["get_network_resource_relationships"]
 GetNetworkResourcesPaginatorName = Literal["get_network_resources"]
+GetNetworkRoutesPaginatorName = Literal["get_network_routes"]
 GetNetworkTelemetryPaginatorName = Literal["get_network_telemetry"]
 GetSitesPaginatorName = Literal["get_sites"]
+GetSseConnectRoutesPaginatorName = Literal["get_sse_connect_routes"]
 GetTransitGatewayConnectPeerAssociationsPaginatorName = Literal[
     "get_transit_gateway_connect_peer_associations"
 ]
@@ -181,23 +231,81 @@ GetTransitGatewayRegistrationsPaginatorName = Literal["get_transit_gateway_regis
 GlobalNetworkStateType = Literal["AVAILABLE", "DELETING", "PENDING", "UPDATING"]
 LinkAssociationStateType = Literal["AVAILABLE", "DELETED", "DELETING", "PENDING"]
 LinkStateType = Literal["AVAILABLE", "DELETING", "PENDING", "UPDATING"]
+ListAttachmentNatConfigurationsPaginatorName = Literal["list_attachment_nat_configurations"]
 ListAttachmentRoutingPolicyAssociationsPaginatorName = Literal[
     "list_attachment_routing_policy_associations"
 ]
 ListAttachmentsPaginatorName = Literal["list_attachments"]
 ListConnectPeersPaginatorName = Literal["list_connect_peers"]
+ListContextChangesPaginatorName = Literal["list_context_changes"]
+ListContextStoreAssociationsPaginatorName = Literal["list_context_store_associations"]
+ListContextStoresPaginatorName = Literal["list_context_stores"]
+ListContextsPaginatorName = Literal["list_contexts"]
+ListCoreNetworkDryRunRoutesPaginatorName = Literal["list_core_network_dry_run_routes"]
 ListCoreNetworkPolicyVersionsPaginatorName = Literal["list_core_network_policy_versions"]
 ListCoreNetworkPrefixListAssociationsPaginatorName = Literal[
     "list_core_network_prefix_list_associations"
 ]
 ListCoreNetworkRoutingInformationPaginatorName = Literal["list_core_network_routing_information"]
 ListCoreNetworksPaginatorName = Literal["list_core_networks"]
+ListNetworkScopePrincipalsPaginatorName = Literal["list_network_scope_principals"]
+ListNetworkScopesPaginatorName = Literal["list_network_scopes"]
 ListPeeringsPaginatorName = Literal["list_peerings"]
+ListSSERegionsPaginatorName = Literal["list_sse_regions"]
+ListSseConnectTransitGatewayAttachmentsPaginatorName = Literal[
+    "list_sse_connect_transit_gateway_attachments"
+]
+ListSseConnectsPaginatorName = Literal["list_sse_connects"]
+MultipathResilienceModeType = Literal["best-effort", "disabled"]
+NatGatewaySupportStateType = Literal[
+    "DISABLED", "DISABLING", "ENABLED", "ENABLING", "PENDING_ATTACHMENT_ACCEPTANCE"
+]
+NatGatewaySupportValueType = Literal["DISABLE", "ENABLE"]
+NatRuleStateType = Literal[
+    "ACTIVATED",
+    "ACTIVATING",
+    "CREATING",
+    "DEACTIVATED",
+    "DEACTIVATING",
+    "DELETING",
+    "FAILED",
+    "MODIFYING",
+    "PENDING_ATTACHMENT_ACCEPTANCE",
+]
+NetworkScopeAccessModeType = Literal["ACCOUNTS", "ORGANIZATIONS"]
+NetworkScopePrincipalStateReasonCodeType = Literal[
+    "NETWORK_MANAGER_SERVICE_ACCESS_NOT_ENABLED",
+    "NETWORK_MANAGER_SERVICE_LINKED_ROLE_NOT_ASSUMABLE",
+    "NETWORK_SECURITY_ANALYSIS_POLICY_ATTACHMENT_LIMIT_EXCEEDED",
+    "NETWORK_SECURITY_ANALYSIS_POLICY_MANAGEMENT_NOT_DELEGATED",
+    "NOT_IN_OWNER_ORGANIZATION",
+    "ORGANIZATIONAL_UNIT_DELETED",
+    "ORGANIZATION_ACCESS_LOST",
+    "REGION_NOT_ENABLED",
+    "SCOPE_OWNER_NOT_NETWORK_MANAGER_DELEGATED_ADMINISTRATOR",
+    "SCOPE_OWNER_NOT_ORGANIZATION_MEMBER",
+]
+NetworkScopePrincipalStateType = Literal[
+    "ASSOCIATED", "ASSOCIATING", "DISASSOCIATED", "DISASSOCIATING", "FAILED", "INACTIVE"
+]
+NetworkScopeStateReasonCodeType = Literal[
+    "NETWORK_MANAGER_SERVICE_ACCESS_NOT_ENABLED",
+    "NETWORK_SECURITY_ANALYSIS_POLICY_MANAGEMENT_NOT_DELEGATED",
+    "NETWORK_SECURITY_ANALYSIS_POLICY_TYPE_NOT_ENABLED",
+    "NETWORK_SECURITY_ANALYSIS_SERVICE_ACCESS_NOT_ENABLED",
+    "PRINCIPALS_NOT_FULLY_COVERED",
+    "SCOPE_OWNER_NOT_NETWORK_MANAGER_DELEGATED_ADMINISTRATOR",
+    "SCOPE_OWNER_NOT_ORGANIZATION_MEMBER",
+]
+NetworkScopeStateType = Literal["AVAILABLE", "DELETED", "DELETING", "FAILED", "PENDING", "UPDATING"]
 PeeringErrorCodeType = Literal[
+    "CREATION_FAILED",
+    "DELETION_FAILED",
     "EDGE_LOCATION_PEER_DUPLICATE",
     "INTERNAL_ERROR",
     "INVALID_TRANSIT_GATEWAY_STATE",
     "MISSING_PERMISSIONS",
+    "TRANSIT_GATEWAY_ENCRYPTION_NOT_SUPPORTED",
     "TRANSIT_GATEWAY_NOT_FOUND",
     "TRANSIT_GATEWAY_PEERS_LIMIT_EXCEEDED",
 ]
@@ -218,15 +326,32 @@ RouteAnalysisCompletionReasonCodeType = Literal[
 ]
 RouteAnalysisCompletionResultCodeType = Literal["CONNECTED", "NOT_CONNECTED"]
 RouteAnalysisStatusType = Literal["COMPLETED", "FAILED", "RUNNING"]
-RouteStateType = Literal["ACTIVE", "BLACKHOLE"]
+RouteStateType = Literal["ACTIVE", "BLACKHOLE", "PENDING_DEPLOYMENT"]
 RouteTableTypeType = Literal[
     "CORE_NETWORK_SEGMENT", "NETWORK_FUNCTION_GROUP", "TRANSIT_GATEWAY_ROUTE_TABLE"
 ]
-RouteTypeType = Literal["PROPAGATED", "STATIC"]
+RouteTypeType = Literal["PROPAGATED", "STATIC", "SYSTEM"]
 RoutingPolicyDirectionType = Literal["inbound", "outbound"]
 SegmentActionServiceInsertionType = Literal["send-to", "send-via"]
 SendViaModeType = Literal["dual-hop", "single-hop"]
 SiteStateType = Literal["AVAILABLE", "DELETING", "PENDING", "UPDATING"]
+SseConnectPartnerLinkStatusType = Literal["LINKED", "NOT_LINKED", "PENDING"]
+SseConnectPeerHealthStatusType = Literal["HEALTHY", "UNHEALTHY"]
+SseConnectRouteSourceType = Literal["ATTACHED_NETWORK", "SSE"]
+SseConnectStateType = Literal["AVAILABLE", "CREATING", "DELETED", "DELETING", "FAILED", "UPDATING"]
+SseConnectTransitGatewayAttachmentStateReasonCodeType = Literal["TRANSIT_GATEWAY_OWNER_REJECTED"]
+SseConnectTransitGatewayAttachmentStateType = Literal[
+    "AVAILABLE",
+    "CREATING",
+    "DELETED",
+    "DELETING",
+    "FAILED",
+    "PENDING_ATTACHMENT_ACCEPTANCE",
+    "REJECTED",
+    "UPDATING",
+]
+SseLicenseModelType = Literal["AWS_MARKETPLACE", "BRING_YOUR_OWN_LICENSE"]
+SseRouteTypeType = Literal["DEFAULT", "SNAT"]
 TransitGatewayConnectPeerAssociationStateType = Literal[
     "AVAILABLE", "DELETED", "DELETING", "PENDING"
 ]
@@ -236,22 +361,28 @@ TransitGatewayRegistrationStateType = Literal[
 TunnelProtocolType = Literal["GRE", "NO_ENCAP"]
 NetworkManagerServiceName = Literal["networkmanager"]
 ServiceName = Literal[
+    "abuse-signal",
     "accessanalyzer",
     "account",
     "account-access",
+    "account-access-runtime",
     "acm",
     "acm-pca",
+    "agent-discovery",
     "agent-registry",
     "agent-registry-control",
     "aiops",
     "amp",
     "amplify",
     "amplifybackend",
+    "amplifygen3",
     "amplifyuibuilder",
     "apigateway",
     "apigatewaymanagementapi",
     "apigatewayv2",
+    "apiportal",
     "appconfig",
+    "appconfigcloudextension",
     "appconfigdata",
     "appfabric",
     "appflow",
@@ -261,18 +392,21 @@ ServiceName = Literal[
     "application-signals",
     "applicationcostprofiler",
     "appmesh",
+    "appmonetization",
     "apprunner",
     "appstream",
     "appsync",
     "arc-region-switch",
     "arc-zonal-shift",
     "artifact",
+    "assurance",
     "athena",
     "auditmanager",
     "autoscaling",
     "autoscaling-plans",
     "b2bi",
     "backup",
+    "backup-external",
     "backup-gateway",
     "backupsearch",
     "batch",
@@ -305,6 +439,7 @@ ServiceName = Literal[
     "cloud9",
     "cloudcontrol",
     "clouddirectory",
+    "cloudextensions",
     "cloudformation",
     "cloudfront",
     "cloudfront-keyvaluestore",
@@ -343,9 +478,14 @@ ServiceName = Literal[
     "connectcases",
     "connecthealth",
     "connectparticipant",
+    "connectscheduling",
+    "context",
+    "continuum",
     "controlcatalog",
     "controltower",
     "cost-optimization-hub",
+    "credentialbroker",
+    "credentialbroker-control",
     "cur",
     "customer-profiles",
     "databrew",
@@ -383,6 +523,7 @@ ServiceName = Literal[
     "elasticache",
     "elasticbeanstalk",
     "elb",
+    "elb-proxy",
     "elbv2",
     "elementalinference",
     "emr",
@@ -526,17 +667,21 @@ ServiceName = Literal[
     "odb",
     "omics",
     "opensearch",
+    "opensearchmemory",
     "opensearchserverless",
     "organizations",
     "osis",
     "outposts",
     "partnercentral-account",
+    "partnercentral-analytics",
     "partnercentral-benefits",
     "partnercentral-channel",
+    "partnercentral-marketing",
     "partnercentral-revenue-measurement",
     "partnercentral-selling",
     "payment-cryptography",
     "payment-cryptography-data",
+    "payments",
     "pca-connector-ad",
     "pca-connector-scep",
     "pcs",
@@ -592,7 +737,9 @@ ServiceName = Literal[
     "sagemaker-a2i-runtime",
     "sagemaker-edge",
     "sagemaker-featurestore-runtime",
+    "sagemaker-gateway-runtime",
     "sagemaker-geospatial",
+    "sagemaker-inference-router-runtime",
     "sagemaker-metrics",
     "sagemaker-runtime",
     "sagemakerjobruntime",
@@ -632,6 +779,7 @@ ServiceName = Literal[
     "sso",
     "sso-admin",
     "sso-oidc",
+    "startups",
     "stepfunctions",
     "storagegateway",
     "sts",
@@ -686,16 +834,29 @@ PaginatorName = Literal[
     "get_network_resource_counts",
     "get_network_resource_relationships",
     "get_network_resources",
+    "get_network_routes",
     "get_network_telemetry",
     "get_sites",
+    "get_sse_connect_routes",
     "get_transit_gateway_connect_peer_associations",
     "get_transit_gateway_registrations",
+    "list_attachment_nat_configurations",
     "list_attachment_routing_policy_associations",
     "list_attachments",
     "list_connect_peers",
+    "list_context_changes",
+    "list_context_store_associations",
+    "list_context_stores",
+    "list_contexts",
+    "list_core_network_dry_run_routes",
     "list_core_network_policy_versions",
     "list_core_network_prefix_list_associations",
     "list_core_network_routing_information",
     "list_core_networks",
+    "list_network_scope_principals",
+    "list_network_scopes",
     "list_peerings",
+    "list_sse_connect_transit_gateway_attachments",
+    "list_sse_connects",
+    "list_sse_regions",
 ]

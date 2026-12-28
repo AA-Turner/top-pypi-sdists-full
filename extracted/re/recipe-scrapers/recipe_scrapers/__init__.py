@@ -73,6 +73,7 @@ from .ambitiouskitchen import AmbitiousKitchen
 from .ameessavorydish import AmeesSavoryDish
 from .americastestkitchen import AmericasTestKitchen
 from .amysnuritionkitchen import AmysNuritionKitchen
+from .andrewzimmern import AndrewZimmern
 from .andycooks import AndyCooks
 from .anitalianinmykitchen import AnItalianInMyKitchen
 from .archanaskitchen import ArchanasKitchen
@@ -107,6 +108,7 @@ from .biggerbolderbaking import BiggerBolderBaking
 from .bigoven import BigOven
 from .billa import Billa
 from .billyparisi import BillyParisi
+from .bingingwithbabish import BingingWithBabish
 from .bitsofcarey import BitsOfCarey
 from .blessthismessplease import BlessThisMessPlease
 from .blogghetti import Blogghetti
@@ -141,6 +143,7 @@ from .chefkoch import Chefkoch
 from .chefnini import Chefnini
 from .chefsavvy import ChefSavvy
 from .chewoutloud import ChewOutLoud
+from .chineserecipes import ChineseRecipes
 from .chocolatewithgrace import ChocolateWithGrace
 from .choosehomemade import ChooseHomemade
 from .cleaneatingkitchen import CleanEatingKitchen
@@ -175,6 +178,7 @@ from .cuisineaz import CuisineAZ
 from .cuisinezpourbebe import CuisinezPourBebe
 from .culinaryhill import CulinaryHill
 from .culy import Culy
+from .curatedkitchenware import CuratedKitchenware
 from .cybercook import Cybercook
 from .dagelijksekost import DagelijkseKost
 from .damndelicious import DamnDelicious
@@ -220,6 +224,7 @@ from .epicurious import Epicurious
 from .erinliveswhole import ErinLivesWhole
 from .erinscozykitchen import ErinsCozyKitchen
 from .errenskitchen import ErrensKitchen
+from .espressomykitchen import EspressoMyKitchen
 from .essenundtrinken import EssenUndTrinken
 from .ethanchlebowski import EthanChlebowski
 from .everydaydelicious import EverydayDelicious
@@ -228,6 +233,7 @@ from .evolvingtable import EvolvingTable
 from .experimenteausmeinerkueche import ExperimenteAusMeinerKueche
 from .familyfoodonthetable import FamilyfoodOnTheTable
 from .familyspice import FamilySpice
+from .fancifuleats import FancifulEats
 from .fantabulosity import Fantabulosity
 from .farmhousedelivery import FarmhouseDelivery
 from .farmhouseonboone import FarmhouseOnBoone
@@ -311,6 +317,7 @@ from .indianhealthyrecipes import IndianHealthyRecipes
 from .ingoodflavor import InGoodFlavor
 from .innit import Innit
 from .insanelygoodrecipes import InsanelyGoodRecipes
+from .instantpotnl import InstantPotNL
 from .inspiralized import Inspiralized
 from .inspiredtaste import InspiredTaste
 from .iowagirleats import IowaGirlEats
@@ -366,6 +373,7 @@ from .lacucinaitaliana import LaCucinaItaliana
 from .lanascooking import LanasCooking
 from .latelierderoxane import LAtelierDeRoxane
 from .laurenslatest import LaurensLatest
+from .laurentmariotte import LaurentMariotte
 from .lazycatkitchen import LazyCatKitchen
 from .lecker import Lecker
 from .leckerschmecker import LeckerSchmecker
@@ -463,6 +471,7 @@ from .onesweetappetite import OneSweetAppetite
 from .organicallyaddison import OrganicallyAddison
 from .ottolenghibooks import OttolenghiBooks
 from .ourbestbites import OurBestBites
+from .ourcookingjourney import OurCookingJourney
 from .owenhan import OwenHan
 from .paleorunningmomma import PaleoRunningMomma
 from .panelinha import Panelinha
@@ -496,6 +505,7 @@ from .primaledgehealth import PrimalEdgeHealth
 from .projectgezond import ProjectGezond
 from .przepisy import Przepisy
 from .purelypope import PurelyPope
+from .purewow import PureWow
 from .purplecarrot import PurpleCarrot
 from .quakeroats import QuakerOats
 from .quitoque import QuiToque
@@ -641,6 +651,7 @@ from .timesofindia import TimesOfIndia
 from .tineno import TineNo
 from .tofoo import Tofoo
 from .toriavey import ToriAvey
+from .trilivyhealth import TrilivyHealth
 from .tudogostoso import TudoGostoso
 from .tudoreceitas import TudoReceitas
 from .twentyfourkitchen import TwentyFourKitchen
@@ -684,6 +695,7 @@ from .zaubertopf import ZauberTopf
 from .zeitwochenmarkt import ZeitWochenmarkt
 from .zenbelly import ZenBelly
 from .zestfulkitchen import ZestfulKitchen
+from .zuckerjagdwurst import ZuckerJagdwurst
 
 SCRAPERS = {
     ABeautifulMess.host(): ABeautifulMess,
@@ -733,6 +745,7 @@ SCRAPERS = {
     AmeesSavoryDish.host(): AmeesSavoryDish,
     AmericasTestKitchen.host(): AmericasTestKitchen,
     AmysNuritionKitchen.host(): AmysNuritionKitchen,
+    AndrewZimmern.host(): AndrewZimmern,
     AndyCooks.host(): AndyCooks,
     AnItalianInMyKitchen.host(): AnItalianInMyKitchen,
     ArchanasKitchen.host(): ArchanasKitchen,
@@ -769,6 +782,8 @@ SCRAPERS = {
     BigOven.host(): BigOven,
     Billa.host(): Billa,
     BillyParisi.host(): BillyParisi,
+    BingingWithBabish.host(): BingingWithBabish,
+    BingingWithBabish.host(domain="bingingwithbabish.com"): BingingWithBabish,
     BitsOfCarey.host(): BitsOfCarey,
     BlessThisMessPlease.host(): BlessThisMessPlease,
     Blogghetti.host(): Blogghetti,
@@ -878,6 +893,7 @@ SCRAPERS = {
     Chefnini.host(): Chefnini,
     ChefSavvy.host(): ChefSavvy,
     ChewOutLoud.host(): ChewOutLoud,
+    ChineseRecipes.host(): ChineseRecipes,
     ChocolateWithGrace.host(): ChocolateWithGrace,
     ChooseHomemade.host(): ChooseHomemade,
     CleanEatingKitchen.host(): CleanEatingKitchen,
@@ -912,6 +928,7 @@ SCRAPERS = {
     CuisinezPourBebe.host(): CuisinezPourBebe,
     CulinaryHill.host(): CulinaryHill,
     Culy.host(): Culy,
+    CuratedKitchenware.host(): CuratedKitchenware,
     Cybercook.host(): Cybercook,
     DagelijkseKost.host(): DagelijkseKost,
     DamnDelicious.host(): DamnDelicious,
@@ -958,6 +975,7 @@ SCRAPERS = {
     ErinLivesWhole.host(): ErinLivesWhole,
     ErinsCozyKitchen.host(): ErinsCozyKitchen,
     ErrensKitchen.host(): ErrensKitchen,
+    EspressoMyKitchen.host(): EspressoMyKitchen,
     EssenUndTrinken.host(): EssenUndTrinken,
     EthanChlebowski.host(): EthanChlebowski,
     EverydayDelicious.host(): EverydayDelicious,
@@ -966,6 +984,7 @@ SCRAPERS = {
     ExperimenteAusMeinerKueche.host(): ExperimenteAusMeinerKueche,
     FamilyfoodOnTheTable.host(): FamilyfoodOnTheTable,
     FamilySpice.host(): FamilySpice,
+    FancifulEats.host(): FancifulEats,
     Fantabulosity.host(): Fantabulosity,
     FarmhouseDelivery.host(): FarmhouseDelivery,
     FarmhouseOnBoone.host(): FarmhouseOnBoone,
@@ -1068,6 +1087,7 @@ SCRAPERS = {
     InGoodFlavor.host(): InGoodFlavor,
     Innit.host(): Innit,
     InsanelyGoodRecipes.host(): InsanelyGoodRecipes,
+    InstantPotNL.host(): InstantPotNL,
     Inspiralized.host(): Inspiralized,
     InspiredTaste.host(): InspiredTaste,
     IowaGirlEats.host(): IowaGirlEats,
@@ -1124,6 +1144,7 @@ SCRAPERS = {
     LanasCooking.host(): LanasCooking,
     LAtelierDeRoxane.host(): LAtelierDeRoxane,
     LaurensLatest.host(): LaurensLatest,
+    LaurentMariotte.host(): LaurentMariotte,
     LazyCatKitchen.host(): LazyCatKitchen,
     Lecker.host(): Lecker,
     LeckerSchmecker.host(): LeckerSchmecker,
@@ -1221,6 +1242,7 @@ SCRAPERS = {
     OrganicallyAddison.host(): OrganicallyAddison,
     OttolenghiBooks.host(): OttolenghiBooks,
     OurBestBites.host(): OurBestBites,
+    OurCookingJourney.host(): OurCookingJourney,
     OwenHan.host(): OwenHan,
     PaleoRunningMomma.host(): PaleoRunningMomma,
     Panelinha.host(): Panelinha,
@@ -1254,6 +1276,7 @@ SCRAPERS = {
     ProjectGezond.host(): ProjectGezond,
     Przepisy.host(): Przepisy,
     PurelyPope.host(): PurelyPope,
+    PureWow.host(): PureWow,
     PurpleCarrot.host(): PurpleCarrot,
     QuakerOats.host(): QuakerOats,
     QuiToque.host(): QuiToque,
@@ -1399,6 +1422,7 @@ SCRAPERS = {
     TineNo.host(): TineNo,
     Tofoo.host(): Tofoo,
     ToriAvey.host(): ToriAvey,
+    TrilivyHealth.host(): TrilivyHealth,
     TudoGostoso.host(): TudoGostoso,
     TudoReceitas.host(): TudoReceitas,
     TwentyFourKitchen.host(): TwentyFourKitchen,
@@ -1443,6 +1467,7 @@ SCRAPERS = {
     ZeitWochenmarkt.host(): ZeitWochenmarkt,
     ZenBelly.host(): ZenBelly,
     ZestfulKitchen.host(): ZestfulKitchen,
+    ZuckerJagdwurst.host(): ZuckerJagdwurst,
 }
 
 

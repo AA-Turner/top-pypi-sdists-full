@@ -385,6 +385,8 @@ from .type_defs import (
     UpdateAccountPoolOutputTypeDef,
     UpdateAssetFilterInputTypeDef,
     UpdateAssetFilterOutputTypeDef,
+    UpdateAssetOwnerInputTypeDef,
+    UpdateAssetOwnerOutputTypeDef,
     UpdateConnectionInputTypeDef,
     UpdateConnectionOutputTypeDef,
     UpdateDataSourceInputTypeDef,
@@ -969,7 +971,7 @@ class DataZoneClient(AioBaseClient):
         self, **kwargs: Unpack[DeleteDesignationInputTypeDef]
     ) -> dict[str, Any]:
         """
-        Deletes a designation.
+        Deletes a user-created designation.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/datazone/client/delete_designation.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_datazone/client/#delete_designation)
@@ -1290,7 +1292,7 @@ class DataZoneClient(AioBaseClient):
         self, **kwargs: Unpack[GetDesignationInputTypeDef]
     ) -> GetDesignationOutputTypeDef:
         """
-        Gets the details of a designation, including its Cedar policy.
+        Gets the details of a designation, including its Cedar permit policy.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/datazone/client/get_designation.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_datazone/client/#get_designation)
@@ -2214,6 +2216,17 @@ class DataZoneClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_datazone/client/#update_asset_filter)
         """
 
+    async def update_asset_owner(
+        self, **kwargs: Unpack[UpdateAssetOwnerInputTypeDef]
+    ) -> UpdateAssetOwnerOutputTypeDef:
+        """
+        Transfers the ownership of an asset to another project in the same Amazon
+        DataZone domain.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/datazone/client/update_asset_owner.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_datazone/client/#update_asset_owner)
+        """
+
     async def update_connection(
         self, **kwargs: Unpack[UpdateConnectionInputTypeDef]
     ) -> UpdateConnectionOutputTypeDef:
@@ -2238,7 +2251,7 @@ class DataZoneClient(AioBaseClient):
         self, **kwargs: Unpack[UpdateDesignationInputTypeDef]
     ) -> UpdateDesignationOutputTypeDef:
         """
-        Updates an existing designation.
+        Updates an existing user-created designation.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/datazone/client/update_designation.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_datazone/client/#update_designation)

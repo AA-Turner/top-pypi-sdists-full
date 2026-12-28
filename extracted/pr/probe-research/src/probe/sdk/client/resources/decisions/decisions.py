@@ -12,10 +12,8 @@ from urllib.parse import quote
 from probe.foundation.compat.compat import StrEnum
 
 from .... import errors
-from ....errors import DECISIONS_OFF, CapabilityUnavailable
+from ....errors import CapabilityUnavailable
 
-#: The team switch (`GET /v1/teams/features`; the server's `team_features.DECISIONS`).
-DECISIONS_FEATURE = "decisions"
 #: The server's caps (422 past them), checked here first so the error names the flag.
 MAX_TITLE_CHARS = 80
 MAX_DETAIL_CHARS = 600
@@ -148,22 +146,16 @@ class DecisionPage:
     next_cursor: str | None = None
 
 
-def is_decisions_off(exc: BaseException) -> bool:
-    """Is this the team switch's 403 (`decisions_off`)?"""
-    return errors.is_switched_off(exc, DECISIONS_OFF)
-
-
 class DecisionsMixin:
     """Part of Client: its methods run with `self` the Client; compose() folds them into Client.
 
-    Sent straight, never queued: a refusal (403 `decisions_off`, a 422 on a target) is the answer the
+    Sent straight, never queued: a refusal (a 403, a 422 on a target) is the answer the
     caller acts on, and the outbox would replay it. The session the write came from rides the request
     headers like every other write (`X-Probe-Agent-Session`)."""
 
     def add_decision(self, scope_id: str, decision: NewDecision) -> dict[str, Any]:
         """``POST /v1/projects/{scope}/decisions``: the recorded decision, as the server returns it."""
-        with self._save_decisions_switch_from_answer():
-            return self.transport.post(f"/v1/projects/{_quote(scope_id)}/decisions", decision.to_body())
+        return self.transport.post(f"/v1/projects/{_quote(scope_id)}/decisions", decision.to_body())
 
     def list_decisions(
         self,
@@ -197,12 +189,11 @@ class DecisionsMixin:
         # Any param sent, `limit` and `cursor` too, gets `applied` back: an older server ignores them all.
         needs_echo = bool(query) or scope_id is None
         # Two literal calls, not one built path: tests/test_parity.py reads each route from its call site.
-        with self._save_decisions_switch_from_answer():
-            if scope_id is None:
-                with _explain_missing_route():
-                    answer = self.transport.get("/v1/decisions", params=query or None) or {}
-            else:
-                answer = self.transport.get(f"/v1/projects/{_quote(scope_id)}/decisions", params=query or None) or {}
+        if scope_id is None:
+            with _explain_missing_route():
+                answer = self.transport.get("/v1/decisions", params=query or None) or {}
+        else:
+            answer = self.transport.get(f"/v1/projects/{_quote(scope_id)}/decisions", params=query or None) or {}
         applied = answer.get("applied")
         if needs_echo and not isinstance(applied, Mapping):
             raise DecisionsServerTooOld()
@@ -214,21 +205,7 @@ class DecisionsMixin:
 
     def remove_decision(self, decision_id: str) -> None:
         """``DELETE /v1/decisions/{id}``."""
-        with self._save_decisions_switch_from_answer():
-            self.transport.delete(f"/v1/decisions/{_quote(_strip_id_prefix(decision_id))}")
-
-    @contextmanager
-    def _save_decisions_switch_from_answer(self) -> Iterator[None]:
-        """A decision call's answer says whether the team has decisions on: an answer, or the 403 `decisions_off`,
-        refreshes the team-features cache the chat rules read (`_save_team_feature`, D1); any other failure says
-        nothing."""
-        try:
-            yield
-        except Exception as exc:
-            if is_decisions_off(exc):
-                self._save_team_feature(DECISIONS_FEATURE, False)
-            raise
-        self._save_team_feature(DECISIONS_FEATURE, True)
+        self.transport.delete(f"/v1/decisions/{_quote(_strip_id_prefix(decision_id))}")
 
 
 def _build_list_query(*, since: str | None, until: str | None, words: str | Sequence[str] | None,

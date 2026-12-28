@@ -99,6 +99,7 @@ from .vault import (
     folder_split_warnings,
     governed_frontmatter_reason,
     kb_root,
+    log_failed_write,
     normalize_body_wikilinks,
     normalize_wikilink,
     numbered_stem,
@@ -169,7 +170,8 @@ def _plan_project_registrations(
         if close is not None:
             raise project_keys_module.ProjectKeyTypoError(candidate, close[0], close[1])
         parent = project_keys_module.project_folder_parent(vault_root)
-        on_disk = [] if parent is None else project_keys_module.child_folder_names(vault_root, parent)
+        on_disk = [] if parent is None else project_keys_module.child_folder_names(
+            vault_root, parent, [project_keys_module._title_case_slug(candidate)])
         folder = project_keys_module._title_case_slug(candidate, [*folders.values(), *on_disk])
         if not text.endswith("\n"):
             text += "\n"
@@ -615,6 +617,8 @@ def _legacy_note(
 
     # Apply the type's default status if the caller didn't specify one.
     type_definition = _definition_for_write(vault_root, note_type)
+    if type_definition.key != note_type.strip().casefold():
+        note_type = type_definition.key
     if status is None:
         status = type_definition.statuses[0]
 
@@ -977,8 +981,7 @@ def _legacy_note(
         try:
             batch_atomic_write(writes, vault_root=vault_root)
         except Exception as e:
-            log.exception("partial write during note(); some files may be updated")
-            warnings.append(f"partial write — reconcile on desktop: {e}")
+            log_failed_write(log, "note", e)
             # Purge this write's add_pending registration from the SHARED resolver
             # — the note never landed, and a phantom entry would resolve wikilinks
             # to a nonexistent page until the next full rebuild.
@@ -1030,7 +1033,7 @@ def _definition_for_write(vault_root: Path, note_type: Any) -> note_types.NoteTy
     and a deprecated type's refusal names the type to write instead.
     """
     basis = note_types.Basis(vault_root)
-    definition = basis.resolve(note_type).require()
+    definition = basis.resolve_input(note_type).require()
     reason = note_types.write_refusal(basis, note_type, definition)
     if reason is not None or definition is None:
         raise NoteError("INVALID_NOTE", ["note_type"], reason or "")
@@ -1086,7 +1089,7 @@ def _validate(
     reasons: list[str] = []
 
     basis = basis or note_types.Basis(vault_root)
-    resolution = basis.resolve(note_type)
+    resolution = basis.resolve_input(note_type)
     if not resolution.available:
         raise note_types.unavailable_error(unassigned=resolution.unassigned)
     refusal = note_types.write_refusal(basis, note_type, resolution.note_type)
@@ -2197,6 +2200,7 @@ def note(
     _predecessor_path: str | None = None,
     _predecessor_content_hash: str | None = None,
     _carried_sensitivity: Sequence[str] = (),
+    _carried_topics: Sequence[str] = (),
 ) -> NoteResult | semantic_writes.CreationPreflight | _PreparedNote:
     """Create or validate one compiled-note draft through the semantic boundary."""
     # Coarse per-stage wall-clock timings, logged (never returned) so a slow
@@ -2231,8 +2235,13 @@ def note(
                 )
             raise NoteError(error.code, ["topics"], error.reason, error.details) from error
         topic_writes = topic_plan.writes
+    elif _carried_topics:
+        # The replaced page already holds these keys, so they register nothing and ask for no decision.
+        topics = list(_carried_topics)
     type_basis = note_types.Basis(root)
-    type_definition = type_basis.resolve(note_type).require()
+    type_definition = type_basis.resolve_input(note_type).require()
+    if type_definition is not None and type_definition.key != note_type.strip().casefold():
+        note_type = type_definition.key
     if status is None:
         status = type_definition.statuses[0] if type_definition is not None else "active"
 
@@ -2352,6 +2361,7 @@ def note(
         for item in key_plan.introductions
     )
     placement_domain = domain_binding.destination if domain_binding is not None else domain
+    semantic_contract.require_store_corpus_for_save(root)
     # The snapshot that a note with links builds for them. A title check borrows it, so it is built
     # once, and only when `unique_path` asks, after the refusals that precede it.
     has_links = bool(sources or bridge_of or find_body_wikilinks(content))
@@ -2369,6 +2379,7 @@ def note(
         resolver=link_snapshot if has_links else None,
         title=title,
         identity=identity,
+        planned=_path_date is not None and draft_id is not None,
     )
     if token_value is None:
         note_path = _resolve_path(

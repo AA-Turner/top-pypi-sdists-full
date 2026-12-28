@@ -12,13 +12,6 @@ use soldr_core::core::env_flag;
 use std::io;
 use std::path::{Path, PathBuf};
 
-/// Env-var override for the warn threshold (in GiB).
-pub(crate) const WARN_FREE_GB_ENV_VAR: &str = "SOLDR_TARGET_WARN_FREE_GB";
-/// Env-var override for the block threshold (in GiB).
-pub(crate) const BLOCK_FREE_GB_ENV_VAR: &str = "SOLDR_TARGET_BLOCK_FREE_GB";
-/// Env-var that disables the watchdog entirely when set to a falsy
-/// value (`0` / `false` / `no` / `off`, case-insensitive).
-pub(crate) const AUTO_PRUNE_ENABLED_ENV_VAR: &str = "SOLDR_TARGET_AUTO_PRUNE_ENABLED";
 /// Test seam — when set, overrides the real `kernal_api::platform::resources::available_space`
 /// probe so unit tests can drive every threshold edge.
 ///
@@ -125,6 +118,7 @@ pub(crate) fn free_bytes_for(path: &Path) -> io::Result<u64> {
 /// into it), falling back to the project's CWD when `target/` hasn't
 /// been created yet. Callers pass `cwd` separately so tests can drive
 /// both branches without changing the process CWD.
+#[cfg(test)]
 pub(crate) fn build_volume_path(cwd: &Path, target_dir: Option<&Path>) -> PathBuf {
     if let Some(dir) = target_dir {
         if dir.exists() {
@@ -236,11 +230,6 @@ pub(crate) fn render_block_message(free_bytes: u64, threshold_gib: u64) -> Strin
     )
 }
 
-/// Test seam — when set, stands in for the real reclaim so the decision
-/// logic can be unit-tested without a registry, a config, or deleting
-/// anything. The reclaim itself is exercised by the auto-GC tests.
-pub(crate) const TEST_RECLAIM_BYTES_ENV_VAR: &str = "SOLDR_TEST_RECLAIM_BYTES";
-
 fn reclaim_bytes(volume_path: &Path) -> u64 {
     if let Some(raw) = crate::core::EnvKey::SoldrTestReclaimBytes.get_os() {
         return raw.to_string_lossy().trim().parse::<u64>().unwrap_or(0);
@@ -248,25 +237,16 @@ fn reclaim_bytes(volume_path: &Path) -> u64 {
     crate::gc::auto::reclaim_target_dirs_for_block(volume_path)
 }
 
-/// Try to reclaim space before aborting the build, and report whether
-/// aborting is still necessary (soldr#2134).
-///
-/// Returns `None` when the reclaim freed enough to proceed, or the
-/// message to fail with when it did not. Splitting the decision here
-/// rather than at the call site keeps the front door's arm a single
-/// branch, and keeps every disk-threshold judgement in one module.
-///
-/// The hard block becomes the backstop it was meant to be: reached only
-/// when there is genuinely nothing left to reclaim.
+/// Emit the warn line and then reclaim proactively. Both halves of the
+/// warn outcome live in one call so the front door does not orchestrate
+/// disk policy directly.
+pub(crate) fn warn_and_reclaim(volume_path: &Path, free_bytes: u64, threshold_gib: u64) {
+    eprintln!("{}", render_warn_line(free_bytes, threshold_gib));
+    reclaim_at_warn(volume_path, free_bytes);
+}
+
 /// Reclaim proactively once free space crosses the *warn* threshold
 /// (soldr#2134).
-///
-/// The issue's first defect: auto-prune fired on the wrong side of the
-/// failure. The build aborted at the 5 GiB block threshold, prune then ran
-/// and freed 57 GB, and the developer re-ran a command that soldr was
-/// already capable of not failing. Disk pressure builds gradually, so there
-/// is a large window between "getting tight" and "cannot build" in which
-/// reclaiming is free.
 ///
 /// Reclaiming here makes the hard block the backstop rather than the
 /// trigger: by the time free space reaches 5 GiB, reclaim has already been
@@ -275,17 +255,9 @@ fn reclaim_bytes(volume_path: &Path) -> u64 {
 /// Best-effort and never fatal -- the build continues either way. This
 /// widens *when* reclaim runs, not *what* it may delete: the candidate set
 /// is unchanged, so every staleness threshold and safety guard still
-/// applies. Once the cold targets are gone this returns 0 and the warn line
-/// is all that remains, so it converges rather than deleting on every build.
-/// Emit the warn line and then reclaim. Both halves of the warn outcome in
-/// one call, so the front door does not orchestrate disk policy -- and so
-/// `cargo_front_door/mod.rs`, which is over the per-file line ceiling, swaps
-/// one line for one line rather than growing.
-pub(crate) fn warn_and_reclaim(volume_path: &Path, free_bytes: u64, threshold_gib: u64) {
-    eprintln!("{}", render_warn_line(free_bytes, threshold_gib));
-    reclaim_at_warn(volume_path, free_bytes);
-}
-
+/// applies. Once the cold targets are gone `reclaim_bytes` returns 0 and
+/// the warn line is all that remains, so it converges rather than deleting
+/// on every build.
 pub(crate) fn reclaim_at_warn(volume_path: &Path, free_bytes: u64) {
     let reclaimed = reclaim_bytes(volume_path);
     if reclaimed == 0 {
@@ -299,6 +271,8 @@ pub(crate) fn reclaim_at_warn(volume_path: &Path, free_bytes: u64) {
     );
 }
 
+/// Try to reclaim space before aborting the build, returning an error if
+/// free space is still below the hard block threshold (soldr#2134).
 pub(crate) fn reclaim_then_block(
     volume_path: &Path,
     free_bytes: u64,
@@ -310,8 +284,10 @@ pub(crate) fn reclaim_then_block(
     }
 }
 
-/// The decision itself, split out so tests can assert on the message
-/// without constructing an error.
+/// Try to reclaim space before aborting the build, and return `None` when
+/// the reclaim freed enough to proceed or the failure message when it did
+/// not (soldr#2134). Split out so tests can assert on the message without
+/// constructing an error.
 pub(crate) fn reclaim_then_block_message(
     volume_path: &Path,
     free_bytes: u64,
@@ -359,7 +335,6 @@ fn format_bytes(bytes: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::platform::sync::Mutex;
 
     static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
@@ -376,6 +351,7 @@ mod tests {
     }
 
     #[test]
+    #[expect(clippy::wildcard_enum_match_arm, reason = "baseline, soldr#5136")]
     fn threshold_classifier_returns_warn_between_thresholds() {
         let outcome = classify_outcome(
             7 * BYTES_PER_GIB,
@@ -395,6 +371,7 @@ mod tests {
     }
 
     #[test]
+    #[expect(clippy::wildcard_enum_match_arm, reason = "baseline, soldr#5136")]
     fn threshold_classifier_returns_block_below_block() {
         let outcome = classify_outcome(
             2 * BYTES_PER_GIB,
@@ -431,6 +408,7 @@ mod tests {
     }
 
     #[test]
+    #[expect(clippy::wildcard_enum_match_arm, reason = "baseline, soldr#5136")]
     fn check_disk_warns_with_custom_threshold() {
         let _lock = ENV_LOCK
             .lock()
@@ -450,6 +428,7 @@ mod tests {
     }
 
     #[test]
+    #[expect(clippy::wildcard_enum_match_arm, reason = "baseline, soldr#5136")]
     fn check_disk_blocks_with_custom_threshold() {
         let _lock = ENV_LOCK
             .lock()
@@ -545,6 +524,7 @@ mod tests {
     /// helped. Going through both is the point -- a test that calls the
     /// decision function directly consumes the *first* sequence entry
     /// as its re-probe and then silently asserts the wrong thing.
+    #[expect(clippy::wildcard_enum_match_arm, reason = "baseline, soldr#5136")]
     fn block_then_reclaim(free_sequence: &str, reclaimed: u64) -> Option<String> {
         reset_test_disk_probe_cursor();
         let _free = EnvVarGuard::set(crate::core::EnvKey::SoldrTestDiskFreeBytes, free_sequence);
@@ -640,6 +620,7 @@ mod tests {
     }
 
     #[test]
+    #[expect(clippy::wildcard_enum_match_arm, reason = "baseline, soldr#5136")]
     fn a_zero_block_threshold_warns_but_never_blocks() {
         // 2.7 GiB free is exactly the CI case that aborted the Windows lane:
         // under a zero block threshold it is a warn, not a block.

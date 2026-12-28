@@ -100,6 +100,9 @@ class VehicleSupports:
     ota_progress: bool | None = None
     # vehicle.ota.scheduleupdate protocol
     schedule_update: bool | None = None
+    # VehicleManager.update_sw_update_info (the owner-portal catalog
+    # read). True where the region impl carries a portal brand code.
+    sw_update_info: bool | None = None
     # Option 1 = the backend applies a caller-supplied remote-climate
     # duration; 0 = not offered; None = absent, unread or unparsable.
     climate_duration_setting: bool | None = None
@@ -283,6 +286,9 @@ class Vehicle:
     tire_pressure_front_right: float | None = None
     tire_pressure_rear_left: float | None = None
     tire_pressure_rear_right: float | None = None
+    # When the DI tire/bound read filled the pressures (the car's own
+    # TPMS upload time, car-local clock); only set alongside DI values.
+    tire_pressure_last_updated_at: datetime.datetime | None = None
     # Tire-pressure display unit (PressureUnit IntEnum). Single source of truth;
     # the per-tire *_unit properties below derive the label from this (no
     # duplicate storage). HA entities read tire_pressure_<pos>_unit for

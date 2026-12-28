@@ -27,6 +27,7 @@ PROCESS_SERVER_TOKEN_ENV = "MISTRAL_HARNESS_PROCESS_SERVER_TOKEN"
 # One whole argument of every server command line: another project's process census matches it.
 PROCESS_SERVER_MARKER = "--mistral-harness-process-server"
 POSIX_PTY_BOOTSTRAP_MARKER = "--mistral-harness-posix-pty-bootstrap"
+POSIX_PIPES_BOOTSTRAP_MARKER = "--mistral-harness-posix-pipes-bootstrap"
 PROCESS_STOP_GRACE_SECONDS = 2.0
 PROCESS_FINALIZE_SECONDS = 1.0
 # How long past the server's own bound for an operation the client waits for the answer: the

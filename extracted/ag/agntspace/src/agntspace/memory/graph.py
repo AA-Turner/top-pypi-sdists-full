@@ -2582,6 +2582,8 @@ class KnowledgeGraph:
         check = getattr(self, "_gated_source_check", None)
         if check is None:
             return False
+        if getattr(check, "strict", lambda: False)() is True and not any(t.get("source_files") or ()):
+            return True
         for source in t.get("source_files") or ():
             try:
                 if source and check(source):
@@ -5004,6 +5006,8 @@ class KnowledgeGraph:
             # An entity known only through gated facts is not named as a
             # neighbour either.
             hidden_names, _pairs = self._gated_only()
+            if ent["canonical_name"] in hidden_names:
+                return None
             if hidden_names:
                 connected = [c for c in connected if c.get("entity") not in hidden_names]
 

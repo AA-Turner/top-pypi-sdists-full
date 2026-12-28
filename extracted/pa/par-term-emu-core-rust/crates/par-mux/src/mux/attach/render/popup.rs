@@ -15,7 +15,7 @@
 
 use super::cell_borders::BorderRef;
 use super::hyperlinks::LinkRef;
-use super::paint::{map_color, map_flags};
+use super::paint::{map_color, map_flags, pane_fg};
 use super::{PaneEmulator, PaneRenderer, WindowSession};
 use crate::mux::attach::conn::AttachConn;
 use crate::mux::pane_stream::StreamEvent;
@@ -261,7 +261,7 @@ impl PaneRenderer {
                     symbol.push(*comb);
                 }
                 cell.set_symbol(&symbol);
-                cell.set_fg(map_color(core.fg()));
+                cell.set_fg(pane_fg(core.fg(), self.text));
                 if !matches!(core.bg(), CoreColor::Named(NamedColor::Black)) {
                     cell.set_bg(map_color(core.bg()));
                 }
@@ -571,19 +571,25 @@ impl WindowSession {
 
     /// A bracketed paste while a popup owns the input: framed by the
     /// popup's own DECSET 2004 state.
-    pub(super) fn popup_route_paste(&mut self, conn: &mut AttachConn, body: &[u8]) {
+    pub(super) fn popup_route_paste(&mut self, conn: &mut AttachConn, body: &[u8], last: bool) {
         self.arm_prefix(false);
-        let body = crate::mux::attach::input::strip_paste_end(body);
-        let mut bytes = Vec::with_capacity(body.len() + 12);
-        match self.renderer.popup_terminal() {
-            Some(term) => {
-                bytes.extend_from_slice(term.bracketed_paste_start());
-                bytes.extend_from_slice(&body);
-                bytes.extend_from_slice(term.bracketed_paste_end());
-            }
-            None => bytes.extend_from_slice(&body),
+        if body.is_empty() {
+            return;
         }
-        self.popup_send(conn, &bytes);
+        let Some(pane) = self.modals.popup.as_ref().and_then(|o| o.pane) else {
+            return;
+        };
+        let (start, end) = self
+            .renderer
+            .popup_terminal()
+            .map(|term| {
+                (
+                    term.bracketed_paste_start().to_vec(),
+                    term.bracketed_paste_end().to_vec(),
+                )
+            })
+            .unwrap_or_default();
+        self.open_paste(conn, format!("%{pane}"), &start, end, body, last);
     }
 
     /// Forward input to the popup's pane (dropped until the pane is

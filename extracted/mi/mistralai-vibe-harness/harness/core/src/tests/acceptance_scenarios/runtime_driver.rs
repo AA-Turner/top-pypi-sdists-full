@@ -416,8 +416,7 @@ impl SynchronousRuntime {
         encoded: &str,
         saved_actions: Vec<Value>,
     ) -> Self {
-        let checkpoint =
-            crate::core::decode_checkpoint(encoded).expect("frozen checkpoint decodes");
+        let checkpoint = crate::core::Checkpoint::load(encoded).expect("frozen checkpoint decodes");
         let session = HarnessSession::restore(config.clone(), checkpoint, 0)
             .expect("frozen checkpoint restores");
         let pending_actions = saved_actions
@@ -470,7 +469,7 @@ impl SynchronousRuntime {
         config: HarnessConfig,
         moved_from: Option<&ContextSettings>,
     ) {
-        let checkpoint = crate::core::decode_checkpoint(&checkpoint.to_string())
+        let checkpoint = crate::core::Checkpoint::load(&checkpoint.to_string())
             .expect("valid serialized checkpoint");
         self.hook_bindings = configured_hook_bindings(&config);
         self.session =

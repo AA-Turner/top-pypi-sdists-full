@@ -34,13 +34,19 @@ __all__ = (
     "AutoTuneTypeType",
     "CapabilityFailureReasonType",
     "CapabilityStatusType",
+    "ClonedBlueGreenScheduledActionTypeType",
     "ConfigChangeStatusType",
     "ConnectionModeType",
+    "CutoverStatusType",
+    "CutoverTargetType",
     "DataSourceAttachmentStatusType",
     "DataSourceStatusType",
     "DeploymentStatusType",
+    "DeploymentStrategyOverrideType",
     "DeploymentStrategyType",
     "DescribePackagesFilterNameType",
+    "DiffFieldPolicyType",
+    "DiffStatusType",
     "DomainHealthType",
     "DomainPackageStatusType",
     "DomainProcessingStatusTypeType",
@@ -53,6 +59,11 @@ __all__ = (
     "IPAddressTypeType",
     "InboundConnectionStatusCodeType",
     "IndexStatusType",
+    "IngestionInitialScanType",
+    "IngestionIssueCodeType",
+    "IngestionJobStatusType",
+    "IngestionStateType",
+    "IngestionStreamStatusType",
     "InitiatedByType",
     "InsightEntityTypeType",
     "InsightFeedbackEntityTypeType",
@@ -64,6 +75,8 @@ __all__ = (
     "InsightStatusType",
     "InsightTypeType",
     "ListApplicationsPaginatorName",
+    "ListIngestionJobsPaginatorName",
+    "ListIngestionStreamsPaginatorName",
     "LogTypeType",
     "MaintenanceStatusType",
     "MaintenanceTypeType",
@@ -87,9 +100,12 @@ __all__ = (
     "PrincipalTypeType",
     "PropertyValueTypeType",
     "RegionName",
+    "ReplicationRoleType",
+    "ReplicationStatusType",
     "RequirementLevelType",
     "ReservedInstancePaymentOptionType",
     "ResourceServiceName",
+    "RetentionActionType",
     "RolesKeyIdCOptionType",
     "RollbackOnDisableType",
     "ScheduleAtType",
@@ -101,6 +117,8 @@ __all__ = (
     "SubjectKeyIdCOptionType",
     "TLSSecurityPolicyType",
     "TimeUnitType",
+    "TrafficSplitStatusType",
+    "TrafficStrategyType",
     "UpgradeStatusType",
     "UpgradeStepType",
     "ValidationFailureSeverityType",
@@ -138,6 +156,9 @@ CapabilityFailureReasonType = Literal["KMS_KEY_INSUFFICIENT_PERMISSION"]
 CapabilityStatusType = Literal[
     "active", "create_failed", "creating", "delete_failed", "deleting", "update_failed", "updating"
 ]
+ClonedBlueGreenScheduledActionTypeType = Literal[
+    "AutomaticCutoverToPrimaryCluster", "DeletePrimaryCluster"
+]
 ConfigChangeStatusType = Literal[
     "ApplyingChanges",
     "Cancelled",
@@ -149,15 +170,20 @@ ConfigChangeStatusType = Literal[
     "ValidationFailed",
 ]
 ConnectionModeType = Literal["DIRECT", "VPC_ENDPOINT"]
+CutoverStatusType = Literal["Completed", "Failed", "InProgress"]
+CutoverTargetType = Literal["ClonedCluster", "PrimaryCluster"]
 DataSourceAttachmentStatusType = Literal["ATTACHED", "FAILED", "PENDING"]
 DataSourceStatusType = Literal["ACTIVE", "DISABLED"]
 DeploymentStatusType = Literal[
     "COMPLETED", "ELIGIBLE", "IN_PROGRESS", "NOT_ELIGIBLE", "PENDING_UPDATE"
 ]
+DeploymentStrategyOverrideType = Literal["ClonedBlueGreen"]
 DeploymentStrategyType = Literal["CapacityOptimized", "Default"]
 DescribePackagesFilterNameType = Literal[
     "EngineVersion", "PackageID", "PackageName", "PackageOwner", "PackageStatus", "PackageType"
 ]
+DiffFieldPolicyType = Literal["redacted"]
+DiffStatusType = Literal["compared", "error"]
 DomainHealthType = Literal["Green", "NotAvailable", "Red", "Yellow"]
 DomainPackageStatusType = Literal[
     "ACTIVE", "ASSOCIATING", "ASSOCIATION_FAILED", "DISSOCIATING", "DISSOCIATION_FAILED"
@@ -189,6 +215,30 @@ InboundConnectionStatusCodeType = Literal[
     "REJECTING",
 ]
 IndexStatusType = Literal["CREATED", "DELETED", "UPDATED"]
+IngestionInitialScanType = Literal["DISABLED", "ENABLED"]
+IngestionIssueCodeType = Literal[
+    "DESTINATION_ACCESS_DENIED",
+    "DESTINATION_RESOURCE_NOT_FOUND",
+    "INTERNAL_SERVER_ERROR",
+    "SOURCE_ACCESS_DENIED",
+    "SOURCE_RESOURCE_NOT_FOUND",
+]
+IngestionJobStatusType = Literal[
+    "ACTIVE",
+    "CANCELLED",
+    "CANCELLING",
+    "CANCEL_FAILED",
+    "COMPLETED",
+    "CREATE_FAILED",
+    "CREATING",
+    "FAILED",
+]
+IngestionStateType = Literal[
+    "FAILED", "INGESTION_COMPLETE", "INGESTION_IN_PROGRESS", "SCANNING", "STARTING", "STOPPED"
+]
+IngestionStreamStatusType = Literal[
+    "ACTIVE", "CREATE_FAILED", "CREATING", "DELETED", "DELETE_FAILED", "DELETING"
+]
 InitiatedByType = Literal["CUSTOMER", "SERVICE"]
 InsightEntityTypeType = Literal["Account", "DomainName"]
 InsightFeedbackEntityTypeType = Literal["DomainName"]
@@ -200,6 +250,8 @@ InsightSortOrderType = Literal["ASC", "DESC"]
 InsightStatusType = Literal["ACTIVE", "DISMISSED", "RESOLVED"]
 InsightTypeType = Literal["EVENT", "RECOMMENDATION"]
 ListApplicationsPaginatorName = Literal["list_applications"]
+ListIngestionJobsPaginatorName = Literal["list_ingestion_jobs"]
+ListIngestionStreamsPaginatorName = Literal["list_ingestion_streams"]
 LogTypeType = Literal["AUDIT_LOGS", "ES_APPLICATION_LOGS", "INDEX_SLOW_LOGS", "SEARCH_SLOW_LOGS"]
 MaintenanceStatusType = Literal["COMPLETED", "FAILED", "IN_PROGRESS", "PENDING", "TIMED_OUT"]
 MaintenanceTypeType = Literal["REBOOT_NODE", "RESTART_DASHBOARD", "RESTART_SEARCH_PROCESS"]
@@ -354,8 +406,20 @@ PackageTypeType = Literal["PACKAGE-CONFIG", "PACKAGE-LICENSE", "TXT-DICTIONARY",
 PauseStateType = Literal["Active", "Completed", "Disabled", "Scheduled"]
 PrincipalTypeType = Literal["AWS_ACCOUNT", "AWS_SERVICE"]
 PropertyValueTypeType = Literal["PLAIN_TEXT", "STRINGIFIED_JSON"]
+ReplicationRoleType = Literal["PRIMARY", "SECONDARY"]
+ReplicationStatusType = Literal[
+    "ACTIVE",
+    "DETACHED",
+    "EJECTED",
+    "FAILED",
+    "FAILING_OVER",
+    "PENDING_REMOVAL",
+    "PENDING_SETUP",
+    "SWITCHING_OVER",
+]
 RequirementLevelType = Literal["NONE", "OPTIONAL", "REQUIRED"]
 ReservedInstancePaymentOptionType = Literal["ALL_UPFRONT", "NO_UPFRONT", "PARTIAL_UPFRONT"]
+RetentionActionType = Literal["DeletePrimaryCluster", "RollbackToPrimaryCluster"]
 RolesKeyIdCOptionType = Literal["GroupId", "GroupName"]
 RollbackOnDisableType = Literal["DEFAULT_ROLLBACK", "NO_ROLLBACK"]
 ScheduleAtType = Literal["NOW", "OFF_PEAK_WINDOW", "TIMESTAMP"]
@@ -372,6 +436,8 @@ TLSSecurityPolicyType = Literal[
     "Policy-Min-TLS-1-2-RFC9151-FIPS-2024-08",
 ]
 TimeUnitType = Literal["HOURS"]
+TrafficSplitStatusType = Literal["Completed", "Failed", "InProgress"]
+TrafficStrategyType = Literal["ShiftReadTrafficPercent"]
 UpgradeStatusType = Literal["FAILED", "IN_PROGRESS", "SUCCEEDED", "SUCCEEDED_WITH_ISSUES"]
 UpgradeStepType = Literal["PRE_UPGRADE_CHECK", "SNAPSHOT", "UPGRADE"]
 ValidationFailureSeverityType = Literal["Critical", "Warning"]
@@ -383,22 +449,28 @@ VpcEndpointStatusType = Literal[
 ZoneStatusType = Literal["Active", "NotAvailable", "StandBy"]
 OpenSearchServiceServiceName = Literal["opensearch"]
 ServiceName = Literal[
+    "abuse-signal",
     "accessanalyzer",
     "account",
     "account-access",
+    "account-access-runtime",
     "acm",
     "acm-pca",
+    "agent-discovery",
     "agent-registry",
     "agent-registry-control",
     "aiops",
     "amp",
     "amplify",
     "amplifybackend",
+    "amplifygen3",
     "amplifyuibuilder",
     "apigateway",
     "apigatewaymanagementapi",
     "apigatewayv2",
+    "apiportal",
     "appconfig",
+    "appconfigcloudextension",
     "appconfigdata",
     "appfabric",
     "appflow",
@@ -408,18 +480,21 @@ ServiceName = Literal[
     "application-signals",
     "applicationcostprofiler",
     "appmesh",
+    "appmonetization",
     "apprunner",
     "appstream",
     "appsync",
     "arc-region-switch",
     "arc-zonal-shift",
     "artifact",
+    "assurance",
     "athena",
     "auditmanager",
     "autoscaling",
     "autoscaling-plans",
     "b2bi",
     "backup",
+    "backup-external",
     "backup-gateway",
     "backupsearch",
     "batch",
@@ -452,6 +527,7 @@ ServiceName = Literal[
     "cloud9",
     "cloudcontrol",
     "clouddirectory",
+    "cloudextensions",
     "cloudformation",
     "cloudfront",
     "cloudfront-keyvaluestore",
@@ -490,9 +566,14 @@ ServiceName = Literal[
     "connectcases",
     "connecthealth",
     "connectparticipant",
+    "connectscheduling",
+    "context",
+    "continuum",
     "controlcatalog",
     "controltower",
     "cost-optimization-hub",
+    "credentialbroker",
+    "credentialbroker-control",
     "cur",
     "customer-profiles",
     "databrew",
@@ -530,6 +611,7 @@ ServiceName = Literal[
     "elasticache",
     "elasticbeanstalk",
     "elb",
+    "elb-proxy",
     "elbv2",
     "elementalinference",
     "emr",
@@ -673,17 +755,21 @@ ServiceName = Literal[
     "odb",
     "omics",
     "opensearch",
+    "opensearchmemory",
     "opensearchserverless",
     "organizations",
     "osis",
     "outposts",
     "partnercentral-account",
+    "partnercentral-analytics",
     "partnercentral-benefits",
     "partnercentral-channel",
+    "partnercentral-marketing",
     "partnercentral-revenue-measurement",
     "partnercentral-selling",
     "payment-cryptography",
     "payment-cryptography-data",
+    "payments",
     "pca-connector-ad",
     "pca-connector-scep",
     "pcs",
@@ -739,7 +825,9 @@ ServiceName = Literal[
     "sagemaker-a2i-runtime",
     "sagemaker-edge",
     "sagemaker-featurestore-runtime",
+    "sagemaker-gateway-runtime",
     "sagemaker-geospatial",
+    "sagemaker-inference-router-runtime",
     "sagemaker-metrics",
     "sagemaker-runtime",
     "sagemakerjobruntime",
@@ -779,6 +867,7 @@ ServiceName = Literal[
     "sso",
     "sso-admin",
     "sso-oidc",
+    "startups",
     "stepfunctions",
     "storagegateway",
     "sts",
@@ -820,7 +909,7 @@ ServiceName = Literal[
 ResourceServiceName = Literal[
     "cloudformation", "cloudwatch", "dynamodb", "ec2", "glacier", "iam", "s3", "sns", "sqs"
 ]
-PaginatorName = Literal["list_applications"]
+PaginatorName = Literal["list_applications", "list_ingestion_jobs", "list_ingestion_streams"]
 RegionName = Literal[
     "af-south-1",
     "ap-east-1",
@@ -852,6 +941,7 @@ RegionName = Literal[
     "me-south-1",
     "mx-central-1",
     "sa-east-1",
+    "sa-west-1",
     "us-east-1",
     "us-east-2",
     "us-west-1",

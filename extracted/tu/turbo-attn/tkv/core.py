@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import math
+import threading
 
 import torch
 
@@ -288,21 +289,26 @@ def generate_wht_signs(head_dim: int) -> tuple[torch.Tensor, torch.Tensor]:
 # ── Hadamard matrix ─────────────────────────────────────────────────────────
 
 _hadamard_cache: dict[tuple[int, str], torch.Tensor] = {}
+_hadamard_lock = threading.Lock()
 
 
 def _get_hadamard(n: int, device: torch.device) -> torch.Tensor:
     """The normalized rotation at stored width ``n``: one Sylvester Hadamard
     block per entry of :func:`hadamard_blocks` on the diagonal."""
     key = (n, str(device))
-    if key not in _hadamard_cache:
-        blocks = []
-        for b in hadamard_blocks(n):
-            H = torch.tensor([[1.0]], device=device)
-            while H.shape[0] < b:
-                H = torch.cat([torch.cat([H, H], dim=1), torch.cat([H, -H], dim=1)], dim=0)
-            blocks.append(H / math.sqrt(b))
-        _hadamard_cache[key] = torch.block_diag(*blocks) if len(blocks) > 1 else blocks[0]
-    return _hadamard_cache[key]
+    with _hadamard_lock:
+        hit = _hadamard_cache.get(key)
+    if hit is not None:
+        return hit
+    blocks = []
+    for b in hadamard_blocks(n):
+        H = torch.tensor([[1.0]], device=device)
+        while H.shape[0] < b:
+            H = torch.cat([torch.cat([H, H], dim=1), torch.cat([H, -H], dim=1)], dim=0)
+        blocks.append(H / math.sqrt(b))
+    mat = torch.block_diag(*blocks) if len(blocks) > 1 else blocks[0]
+    with _hadamard_lock:
+        return _hadamard_cache.setdefault(key, mat)
 
 
 # ── Rotation matrices ────────────────────────────────────────────────────────

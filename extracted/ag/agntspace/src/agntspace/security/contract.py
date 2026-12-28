@@ -9,7 +9,7 @@ truth for what the agent may and may not do. This module:
 4. Default-deny: if an action isn't explicitly allowed, it's blocked
 5. Logs every check to the audit trail
 
-No hardcoded rules. Everything comes from CONTRACT.md.
+Editable rules come from CONTRACT.md. The reserved private root is never downgraded.
 """
 
 from __future__ import annotations
@@ -20,6 +20,14 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import yaml
+
+from agntspace.security.vault_privacy import (
+    PRIVATE_ROOT,
+    STRICT,
+    match,
+    policy_paths,
+    reserved_private,
+)
 
 log = logging.getLogger(__name__)
 
@@ -51,6 +59,9 @@ class ContractRules:
     privacy_mode: str = "cloud"
     coaching: bool = True
     autopilot: bool = False
+    strictly_private_dirs: list[str] = field(default_factory=list)
+    private_root_present: bool = False
+    privacy_invalid: bool = False
 
     def evaluate(self, action: str, integration: str | None = None) -> ActionResult:
         """Describe a permission on this snapshot. Only ContractEnforcer.check authorizes actions."""
@@ -132,6 +143,10 @@ class ContractEnforcer:
             self._contract_path = vault_dir / "CONTRACT.md"
         self._rules: ContractRules | None = None
         self._last_mtime: float = 0
+        self._observed_policy_ns = 0
+        self._finance_privacy = None
+        self._private_root = (paths.root_dir if paths else vault_dir) / PRIVATE_ROOT
+        self._private_root_seen = False
         self._audit_fn = audit_fn  # optional: audit_trail.log_action
 
     @property
@@ -141,6 +156,19 @@ class ContractEnforcer:
         if self._rules is None:
             return ContractRules()
         return self._rules
+
+    def replay_after(self) -> str:
+        """Old chat has no reliable source paths. Start model replay at this policy revision."""
+        from datetime import UTC, datetime
+
+        from agntspace.security.vault_privacy import strict_enabled
+
+        if not strict_enabled(self.rules):
+            return ""
+        if self.rules.privacy_invalid or not self._last_mtime:
+            return "9999"
+        floor = max(self._last_mtime, self._observed_policy_ns)
+        return datetime.fromtimestamp(floor / 1e9, UTC).isoformat(timespec="microseconds")
 
     def check(self, action: str, integration: str | None = None) -> ActionResult:
         """Check if an action is permitted under the current contract.
@@ -214,6 +242,16 @@ class ContractEnforcer:
             return ""
         paths = self._paths
         if paths is not None:
+            # Browser and MCP tools may pass physical Vault-root paths.
+            # Resolve them back through the same confined logical mapping.
+            if Path(text).is_absolute():
+                try:
+                    location = Path(text).resolve()
+                    if location.is_relative_to(paths.root_dir.resolve()):
+                        return paths.to_logical(location).replace("\\", "/")
+                except (OSError, ValueError):
+                    pass
+
             try:
                 physical = paths.resolve(text)
                 logical = paths.to_logical(Path(os.path.normpath(str(physical))))
@@ -230,22 +268,64 @@ class ContractEnforcer:
             text = text[2:]
         return text
 
+    def privacy_level(self, path: str) -> str | None:
+        """Effective level of a single logical Vault file, independent of chat mode."""
+        from agntspace.security.vault_privacy import PROTECTED
+        if self.is_strictly_private(path):
+            return STRICT
+        return PROTECTED if match(self._gate_path(path), self.rules.gated_dirs) else None
+
+    def bind_finance_privacy(self, privacy) -> None:
+        self._finance_privacy = privacy
+
+    def finance_privacy_revision(self):
+        return self._finance_privacy.revision() if self._finance_privacy is not None else False
+
+    def observe_private_root(self) -> None:
+        """A current folder or a recorded receipt path activates historical filtering."""
+        if not self._private_root_seen:
+            import time
+            self._private_root_seen = True
+            self._observed_policy_ns = time.time_ns()
+        if self._rules is not None:
+            self._rules.private_root_present = True
+
+    def is_strictly_private(self, path: str, *, tree: bool = False) -> bool:
+        """Strict sources never enter normal chat, even in local mode."""
+        rules = self.rules
+        if rules.privacy_invalid:
+            return True
+        if reserved_private(path):
+            return True
+        logical = self._gate_path(path)
+        if reserved_private(logical):
+            return True
+        strict = rules.strictly_private_dirs
+        if rules.private_root_present:
+            strict = [PRIVATE_ROOT, *strict]
+        if not strict:
+            return False
+        if match(logical, strict, tree=tree) is not None:
+            return True
+        if self._finance_privacy is not None:
+            # Historical, pre-rendered reports may include now-private transactions.
+            from agntspace.security.vault_privacy import canonical
+            logical = canonical(logical)
+            if logical.startswith("finance/reports/") and self.is_strictly_private("finance", tree=True):
+                return True
+            return self._finance_privacy.linked(logical, tree)
+        return False
+
     def _gated_dir_of(self, path: str) -> str | None:
-        """The gated folder ``path`` is under, or None. The ONE comparison
-        both gates use. A folder written with a trailing slash still matches
-        (``journal/`` used to become ``journal//`` and match nothing)."""
-        target = self._gate_path(path)
-        if not target:
-            return None
-        for gated_dir in self.rules.gated_dirs:
-            folder = str(gated_dir or "").replace("\\", "/").strip().strip("/")
-            if folder and (target == folder or target.startswith(f"{folder}/")):
-                return folder
-        return None
+        if self.is_strictly_private(path):
+            return STRICT
+        return match(self._gate_path(path), self.rules.gated_dirs)
 
     def check_vault_access(self, path: str) -> ActionResult:
         """Check if accessing a vault path is allowed (cloud LLM gate)."""
         rules = self.rules
+        if self.is_strictly_private(path):
+            return ActionResult(action="vault_access", allowed=False, reason=STRICT)
         if rules.privacy_mode == "local":
             return ActionResult(action="vault_access", allowed=True)
 
@@ -272,8 +352,7 @@ class ContractEnforcer:
         Owner decision 2026-07-16: **enforce by exclusion**. In cloud mode,
         content under a gated dir is EXCLUDED from cloud-LLM context entirely
         (not confirmed — there is no user present during background injection).
-        In local mode nothing is gated (``check_vault_access`` early-returns),
-        so this is a no-op and the agent uses everything.
+        Local mode permits Protected reads. Strict reads use a separate agent.
 
         A single gate so every call site agrees; ``path`` is a vault logical
         path (``finance/2026-01/receipt.md``) matched against the gated-dir
@@ -282,7 +361,8 @@ class ContractEnforcer:
         """
         if not path:
             return False
-        return self.check_vault_access(path).requires_confirmation
+        result = self.check_vault_access(path)
+        return not result.allowed or result.requires_confirmation
 
     def gated_folder_touching(self, folder: str) -> str | None:
         """The gated folder that TOUCHES ``folder``, or None: ``folder`` lies
@@ -292,28 +372,21 @@ class ContractEnforcer:
         whole folder (the task list reads all of ``projects``) needs the
         other direction too: gating ``projects/acme`` gates part of what the
         task list returns."""
-        inside = self._gated_dir_of(folder)
-        if inside is not None:
-            return inside
-        # A bare folder name comes back as "projects/".
-        target = self._gate_path(folder).strip("/")
-        if not target:
+        if self.is_strictly_private(folder, tree=True):
+            return STRICT
+        if not folder:
             return None
-        for gated_dir in self.rules.gated_dirs:
-            gated = str(gated_dir or "").replace("\\", "/").strip().strip("/")
-            if gated and gated.startswith(f"{target}/"):
-                return gated
-        return None
+        return match(self._gate_path(folder), self.rules.gated_dirs, tree=True)
 
     def gated_folder_for_cloud(self, folder: str) -> str | None:
-        """The gated folder that keeps a source reading ``folder`` from a
-        cloud model, or None. None in local mode, like ``is_gated_for_cloud``.
-
-        For sources that take no file path (a service-backed tool, a prompt
-        block); see ``security/gated_sources.py``."""
-        if not folder or self.rules.privacy_mode == "local":
-            return None
-        return self.gated_folder_touching(folder)
+        """The gate for model-facing sources, including ordinary local agents."""
+        hit = self.gated_folder_touching(folder)
+        if (hit == STRICT and folder == "finance" and self._finance_privacy is not None
+                and self._finance_privacy.mixed and not self.is_strictly_private("finance")):
+            return None if self.rules.privacy_mode == "local" else "finance"
+        if hit == STRICT or self.rules.privacy_mode != "local":
+            return hit
+        return None
 
     def is_under_gated_dir(self, path: str) -> bool:
         """True when ``path`` is under a gated directory — REGARDLESS of
@@ -348,32 +421,52 @@ class ContractEnforcer:
 
     def reload(self) -> ContractRules:
         """Force re-parse of CONTRACT.md."""
-        self._rules = self._parse()
-        return self._rules
+        # Reload even on filesystems where two saves can share a timestamp.
+        self._last_mtime = 0
+        self._ensure_fresh()
+        return self.rules
 
     # ---- Internal ----
 
     def _ensure_fresh(self) -> None:
         """Re-parse if CONTRACT.md was modified since last read."""
-        if not self._contract_path.exists():
-            if self._rules is None:
-                self._rules = ContractRules()
+        try:
+            mtime = self._contract_path.stat().st_mtime_ns
+        except OSError:
+            self._rules = ContractRules(privacy_invalid=True)
+            self._last_mtime = 0
             return
 
-        mtime = self._contract_path.stat().st_mtime
-        if mtime != self._last_mtime:
+        if mtime != self._last_mtime or self._rules is None:
+            # Filesystem timestamps can precede the last pre-save message by a
+            # clock tick. A live policy change starts replay at observation.
+            if self._rules is not None:
+                import time
+                self._observed_policy_ns = time.time_ns()
             self._rules = self._parse()
             self._last_mtime = mtime
             log.info("Contract reloaded from %s", self._contract_path)
+
+        # An owner may create the reserved tree without editing the contract.
+        # Once present, keep the historical filters on even if it is renamed.
+        if not self._private_root_seen:
+            try:
+                self._private_root.lstat()
+            except FileNotFoundError:
+                return
+            except OSError:
+                # Inaccessible is not evidence that the directory is absent.
+                pass
+        self.observe_private_root()
 
     def _parse(self) -> ContractRules:
         """Parse CONTRACT.md — extract YAML permissions block."""
         if not self._contract_path.exists():
             log.warning("CONTRACT.md not found — using default-deny")
-            return ContractRules()
+            return ContractRules(privacy_invalid=True)
 
         content = self._contract_path.read_text(encoding="utf-8")
-        rules = ContractRules()
+        rules = ContractRules(privacy_invalid=True)
 
         # Extract YAML block from markdown (```yaml ... ```)
         yaml_block = self._extract_yaml(content)
@@ -386,9 +479,12 @@ class ContractEnforcer:
                     rules.confirm = set(data.get("confirm") or [])
                     rules.block = set(data.get("block") or [])
                     rules.overrides = data.get("overrides") or {}
-                    rules.gated_dirs = data.get("gated_dirs") or []
-            except yaml.YAMLError:
-                log.error("Failed to parse YAML permissions in CONTRACT.md")
+                    rules.gated_dirs = policy_paths(data.get("gated_dirs"))
+                    rules.strictly_private_dirs = policy_paths(data.get("strictly_private_dirs"))
+                    rules.privacy_invalid = False
+            except (yaml.YAMLError, ValueError, TypeError):
+                rules = ContractRules(privacy_invalid=True)
+                log.error("Invalid CONTRACT.md permissions. Withholding Vault sources.")
 
         # Parse YAML frontmatter (between --- markers) for proactivity/privacy
         frontmatter: dict = {}

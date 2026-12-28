@@ -20,6 +20,7 @@ import typing_inspect  # type: ignore
 
 from crosshair.core import _SIMPLE_PROXIES, proxy_for_type
 from crosshair.dynamic_typing import origin_of
+from crosshair.lazy_registration import load_lazy_registrations
 from crosshair.tracers import ResumedTracing
 from crosshair.util import (
     CrosshairUnsupported,
@@ -54,6 +55,8 @@ untested_types = {
     NamedTuple,
 }
 
+
+load_lazy_registrations()
 
 comparisons: List = []
 for typ, creator in _SIMPLE_PROXIES.items():
@@ -105,8 +108,6 @@ def _all_subclasses(cls: type) -> Set[type]:
 
 
 def _class_annotations(cls: type) -> dict:
-    if not hasattr(inspect, "get_annotations"):
-        return cls.__dict__.get("__annotations__", {})
     try:
         return inspect.get_annotations(cls)
     except ValueError:  # e.g. a property that proxies to a wrapped object

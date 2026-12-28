@@ -666,7 +666,6 @@ class TkvFlags:
     calibration_basis: str = ""
     rotation_accum: str = ""
     fresh_diagonal: bool = True
-    rotate_q_rows_kernel: bool = False
     vec_dequant: str = "1"
     decode_smem_half: str = "1"
     decode_reduce_nchunk: str = "4"
@@ -689,7 +688,7 @@ class TkvFlags:
     recent_ring_w: int | None = None
     recent_ring_seqs: int = 0
     recent_ring_budget: float = 0.0
-    recent_ring_policy: str = "fifo"
+    recent_ring_policy: str = "comb"
     autotune_splits: bool = True
     warm_autotune_full: bool = False
     autotune_force_resweep: bool = False
@@ -798,6 +797,13 @@ class TkvFlags:
     autocal_cpu_max_memory: str = "120GiB"
     lloyd_device: str = ""
     lloyd_warmstart: bool = True
+    lib_dir: str = ""
+    include_dir: str = ""
+    fatbin_dir: str = ""
+    native_libtkv: bool = True
+    nvcc_split_compile: str = ""
+    mtp_autotune_widths: str = ""
+    kda_prefill_native: bool = False
     solver_topk: int = 0
     centroid_source: str = "auto"
 

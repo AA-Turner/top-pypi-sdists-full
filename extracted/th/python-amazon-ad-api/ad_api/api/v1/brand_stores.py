@@ -20,7 +20,7 @@ class BrandStores(Client):
     ``storeIdFilter``.
     """
 
-    @sp_endpoint('/adsApi/v1/query/brandStores', method='POST')
+    @sp_endpoint('/adsApi/v1/query/brandStores', method='POST', headers=['Amazon-Ads-AccountId', 'Amazon-Advertising-API-Scope'])
     def query_brand_stores(self, **kwargs) -> ApiResponse:
         r"""
         query_brand_stores(body: dict) -> ApiResponse
@@ -45,6 +45,10 @@ class BrandStores(Client):
             Each store carries ``storeId`` (required), ``storeName`` and
             ``pageInfos``. The ``storeId`` is what the publish-version family
             filters on.
+
+        Headers
+            | **Amazon-Ads-ClientId** (string) : [required] The identifier of a client associated with a 'Login with Amazon' account.
+            | **Amazon-Advertising-API-Scope** (string) : [optional] The identifier of a profile associated with the advertiser account. Use GET method on Profiles resource to list profiles associated with the access token passed in the HTTP Authorization header and choose profile id profileId from the response to pass it as input.
         """
         schema_version = 'application/json'
         headers = {"Accept": schema_version, "Content-Type": schema_version}

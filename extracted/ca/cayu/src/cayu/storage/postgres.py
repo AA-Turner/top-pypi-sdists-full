@@ -24,8 +24,15 @@ from cayu.runtime._cost_accounting import CostAccountingSnapshot
 from cayu.runtime._usage_accounting import UsageAccountingSnapshot
 from cayu.session_metadata import SummaryTone, summary_metadata
 from cayu.sessions import _deadline_replacement as deadline_replacement
+from cayu.sessions import _numbered_ids, _run_attempt_ids, creation_fence
 from cayu.sessions import _page_reads as page_reads
-from cayu.sessions import creation_fence
+from cayu.sessions._abandonment_checkpoint import (
+    ClosingAt,
+    SessionPosition,
+    abandonment_checkpoint_publication,
+    refused_by_status,
+    require_not_closed,
+)
 from cayu.sessions._access_rules import runtime_session_mutation, runtime_session_query
 from cayu.sessions._closure_records import (
     CLOSURE_INVENTORY_SUMMARY,
@@ -47,6 +54,7 @@ from cayu.sessions._external_content import (
     closure_row,
     require_content_read,
 )
+from cayu.sessions._unreturned_claims import LateGiveBacks, give_back_unreturned_claims
 from cayu.sessions.event_delivery import (
     PersistedEventSideEffectHealth,
     PersistedEventSideEffectPage,
@@ -105,6 +113,7 @@ from cayu.storage._event_chain_heads import (
     EventChainHeadPage,
 )
 from cayu.storage._event_chain_schema import EVENT_CHAIN_REVISION
+from cayu.storage._event_watcher_schema import EVENT_WATCHER_QUERY_REVISION
 from cayu.storage._external_content_schema import EXTERNAL_CONTENT_REVISION
 from cayu.storage._external_wait_postgres import PostgresExternalWaitMixin
 from cayu.storage._receipt_ledger_rows import join_receipt_ledger
@@ -308,8 +317,8 @@ from cayu.sessions._operation_records import (
 from cayu.sessions._paired_writes import (
     OWED_OUTCOME_STATUSES,
     checkpoint_settling_owed_decision,
+    require_ending_may_change,
     require_owed_decision_authority,
-    require_owed_outcome_kept,
     unsettled_owed_decision,
 )
 from cayu.sessions._provider_operation_cancellation_claim import (
@@ -411,6 +420,7 @@ from cayu.sessions.records import (
     RunnerObservedEventIdentity,
     Session,
     SessionIdentity,
+    SessionIdRetired,
     SessionInvocationSnapshot,
     SessionLineage,
     SessionRuntimeIdentity,
@@ -497,6 +507,7 @@ _POSTGRES_SESSION_MIN_REQUIRED_REVISION = max(
     SESSION_SUMMARY_REVISION,
     HOSTED_SEARCH_BILLING_REVISION,
     EXTERNAL_CONTENT_REVISION,
+    EVENT_WATCHER_QUERY_REVISION,
 )
 
 _SESSION_LABELS_QUERY = locked_reads.SESSION_LABELS_QUERY
@@ -693,6 +704,7 @@ class PostgresSessionStore(
             return require_clause_admitted(bounds, pg_support.session_from_row(row, labels=labels))
 
     supports_session_titles: ClassVar[bool] = True
+    supports_queued_dispatch_receipt_sessions: ClassVar[bool] = True
     supports_artifact_index: ClassVar[bool] = True
     supports_environment_activity: ClassVar[bool] = True
     supports_usage_series: ClassVar[bool] = True
@@ -706,6 +718,7 @@ class PostgresSessionStore(
     supports_session_lineage: ClassVar[bool] = True
     supports_supervision_events: ClassVar[bool] = True
     supports_fork_controller_reads: ClassVar[bool] = True
+    supports_controller_fork_limit: ClassVar[bool] = True
     child_session_notification_version: ClassVar[int | None] = 1
     supports_incremental_terminal_evidence: ClassVar[bool] = True
     supports_terminal_session_evidence: ClassVar[bool] = True
@@ -714,7 +727,7 @@ class PostgresSessionStore(
     model_failover_stage_version: ClassVar[int] = 1
     supports_active_invocation_execution_profiles: ClassVar[bool] = True
     invocation_lifecycle_command_version: ClassVar[int | None] = 1
-    terminal_interaction_publication_version: ClassVar[int | None] = 1
+    terminal_interaction_publication_version: ClassVar[int | None] = 2
     durable_model_terminalization_version: ClassVar[int | None] = 1
     queued_interaction_profile_handoff_version: ClassVar[int | None] = 1
     session_message_lifecycle_version: ClassVar[int | None] = 1
@@ -771,6 +784,7 @@ class PostgresSessionStore(
 
         self._cost_accounting_authority = CostAccountingAuthority()
         self._session_usage_cache = SessionUsageCache()
+        self._late_give_backs = LateGiveBacks()
         self._clock = utc_clock(clock)
         if public_authority_alias_codec is not None and not isinstance(
             public_authority_alias_codec,
@@ -1471,6 +1485,7 @@ class PostgresSessionStore(
             ensure_ready=self._ensure_ready,
             store_now=self._clock,
             load_for_update=self._load_for_update,
+            closure_owners=self._closure_lineage_owners,
             jsonb=Jsonb,
         )
 
@@ -1647,6 +1662,7 @@ class PostgresSessionStore(
         transcript_validator: ForkTranscriptValidator | None = None,
         checkpoint_authority_decoder: ForkCheckpointAuthorityDecoder | None = None,
         operation_initializer: SessionOperationInitializer | None = None,
+        max_controller_forks: int | None = None,
     ) -> ProfiledSessionForkResult:
         relationship, copied_events = _copy_profiled_fork_authority(
             fork=fork,
@@ -1666,6 +1682,7 @@ class PostgresSessionStore(
             events=copied_events,
             checkpoint_authority_decoder=checkpoint_authority_decoder,
             operation_initializer=operation_initializer,
+            max_controller_forks=max_controller_forks,
         )
         return ProfiledSessionForkResult(session=created, events=tuple(copied_events))
 
@@ -1684,6 +1701,7 @@ class PostgresSessionStore(
         events: list[Event] | None = None,
         checkpoint_authority_decoder: ForkCheckpointAuthorityDecoder | None = None,
         operation_initializer: SessionOperationInitializer | None = None,
+        max_controller_forks: int | None = None,
     ) -> Session:
         return await creation_ops.create_fork(
             self._connection,
@@ -1699,6 +1717,7 @@ class PostgresSessionStore(
             events=events,
             checkpoint_authority_decoder=checkpoint_authority_decoder,
             operation_initializer=operation_initializer,
+            max_controller_forks=max_controller_forks,
             ensure_ready=self._ensure_ready,
             store_now=self._session_store_now,
             lock_closure_lineage=self._lock_closure_lineage,
@@ -1741,6 +1760,29 @@ class PostgresSessionStore(
         await self._ensure_ready()
         async with self._connection() as conn, conn.cursor() as cur:
             return await page_read_ops.load_sessions(cur, page)
+
+    async def _last_numbered_session_id(self, prefix: str, after: str, before: str) -> str | None:
+        async with self._checked_read_cursor() as cur:
+            return await page_read_ops.last_numbered_session_id(cur, prefix, after, before)
+
+    async def is_session_id_retired(self, session_id: str) -> bool:
+        async with self._checked_read_cursor() as cur:
+            return await page_read_ops.session_id_retired(cur, session_id)
+
+    async def last_retired_session_number(self, prefix: str) -> int | None:
+        bounds = _numbered_ids.bounds(prefix, None)
+        async with self._checked_read_cursor() as cur:
+            found = await page_read_ops.last_numbered_session_id(cur, prefix, *bounds, retired=True)
+        return None if found is None else _numbered_ids.session_number(prefix, found)
+
+    async def last_run_once_attempt(self, session_id: str) -> tuple[int, bool] | None:
+        async with self._checked_read_cursor() as cur:
+            found = await page_read_ops.last_run_once_attempt(cur, session_id)
+        if found is None:
+            return None
+        number = _run_attempt_ids.attempt_number(session_id, found[0])
+        assert number is not None
+        return number, found[1]
 
     async def load_session_lineages(self, session_ids: Sequence[str]) -> dict[str, SessionLineage]:
         page = page_reads.page_session_ids(session_ids)
@@ -2295,14 +2337,11 @@ class PostgresSessionStore(
         return True
 
     async def _require_available_closure_identity(self, cur: Any, session_id: str) -> None:
+        # First: a finished closure leaves its progress record beside the receipt.
+        if await page_read_ops.session_id_retired(cur, session_id):
+            raise SessionIdRetired(session_id)
         for owner in await self._closure_lineage_owners(cur, (session_id,)):
             _check_closure_lineage_owner(owner, (session_id,))
-        await cur.execute(
-            "SELECT 1 FROM cayu_session_closure_receipts WHERE session_id = %s LIMIT 1",
-            (session_id,),
-        )
-        if await cur.fetchone() is not None:
-            raise ValueError("Session identity was retired by closure.")
 
     async def load_session_closure_tombstones(
         self, root_session_id: str, plan_id: str
@@ -3344,7 +3383,7 @@ class PostgresSessionStore(
                 for owner in await self._closure_lineage_owners(cur, (session_id,)):
                     _check_closure_lineage_owner(owner, (session_id,))
                 if admission_source.status in OWED_OUTCOME_STATUSES:
-                    require_owed_outcome_kept(
+                    require_ending_may_change(
                         admission_source.status,
                         to_status,
                         await self._load_checkpoint(cur, session_id),
@@ -3380,8 +3419,9 @@ class PostgresSessionStore(
                             f"Session run epoch no longer owns {session_id}: expected "
                             f"{expected_run_epoch}, current {loaded.run_epoch}."
                         )
-                    raise SessionStatusConflict(
-                        f"Session status transition not allowed: {loaded.status} -> {to_status}"
+                    raise refused_by_status(
+                        await self._load_checkpoint(cur, session_id),
+                        f"Session status transition not allowed: {loaded.status} -> {to_status}",
                     )
                 if to_status is SessionStatus.RUNNING:
                     await self._require_external_wait_admission(cur, admission_source)
@@ -3419,6 +3459,7 @@ class PostgresSessionStore(
         require_no_active_model_completion_dispatch: bool = False,
         temporary_service_admission: TemporaryServiceAdmission | None = None,
         deadline_admission: deadline_replacement.ExecutionDeadlineAdmission | None = None,
+        materialize_deferred_input: bool = False,
     ) -> Session:
         from cayu.sessions._temporary_continuation_scope import prepare_temporary_transition
         from cayu.sessions.pending_actions import pending_action_event_storage_values
@@ -3490,11 +3531,12 @@ class PostgresSessionStore(
                     for owner in await self._closure_lineage_owners(cur, (session_id,)):
                         _check_closure_lineage_owner(owner, (session_id,))
                     if loaded.status not in allowed_statuses:
-                        raise SessionStatusConflict(
-                            f"Session status transition not allowed: {loaded.status} -> {to_status}"
+                        raise refused_by_status(
+                            await self._load_checkpoint(cur, session_id),
+                            f"Session status transition not allowed: {loaded.status} -> {to_status}",
                         )
                     if loaded.status in OWED_OUTCOME_STATUSES:
-                        require_owed_outcome_kept(
+                        require_ending_may_change(
                             loaded.status, to_status, await self._load_checkpoint(cur, session_id)
                         )
                     if to_status is SessionStatus.RUNNING:
@@ -3526,24 +3568,12 @@ class PostgresSessionStore(
                         expected_latest_interaction_event_id = (
                             standing.grant.previous.completion_event_id
                         )
-                    if expected_latest_interaction_event_id is not None:
-                        await cur.execute(
-                            "SELECT retained.event_id "
-                            "FROM cayu_interaction_latest_events AS event "
-                            "JOIN cayu_events AS retained "
-                            "ON retained.sequence = event.latest_event_sequence "
-                            "WHERE event.session_id = %s "
-                            "ORDER BY event.latest_event_sequence DESC LIMIT 1 FOR UPDATE",
-                            (session_id,),
-                        )
-                        latest_interaction_row = await cur.fetchone()
-                        if (
-                            latest_interaction_row is None
-                            or latest_interaction_row[0] != expected_latest_interaction_event_id
-                        ):
-                            raise SessionRunFenced(
-                                "Session latest interaction changed before the status transition."
-                            )
+                    await publication_ops.require_latest_interaction(
+                        cur,
+                        session_id,
+                        expected_latest_interaction_event_id,
+                        write="status transition",
+                    )
                     if require_no_active_model_completion_dispatch:
                         await cur.execute(
                             "SELECT record FROM cayu_session_operations "
@@ -3893,6 +3923,8 @@ class PostgresSessionStore(
                         await self._upsert_checkpoint(
                             cur, session_id, transformed_checkpoint, updated_at
                         )
+                    if admission is None and materialize_deferred_input:
+                        await transcript_ops.append_deferred_input(cur, session_id)
                     if admission is not None:
                         interaction_id = admission.interaction_id
                         source_messages = list(admission.source_messages)
@@ -4189,6 +4221,8 @@ class PostgresSessionStore(
                         raise SessionStatusConflict(
                             f"Session status transition not allowed: {loaded.status} -> {to_status}"
                         )
+                    if to_status is SessionStatus.RUNNING:
+                        require_not_closed(await self._load_checkpoint(cur, session_id))
                     await cur.execute(
                         "SELECT 1 FROM cayu_session_message_queue "
                         "WHERE session_id = %s AND status = 'queued' LIMIT 1",
@@ -4461,6 +4495,8 @@ class PostgresSessionStore(
                             "Session status transition not allowed: "
                             f"{loaded.status} -> {target_status}"
                         )
+                    if target_status is SessionStatus.RUNNING:
+                        require_not_closed(checkpoint)
                     require_owed_decision_authority(
                         to_status=target_status,
                         checkpoint_mutation=checkpoint_mutation_request,
@@ -5071,8 +5107,9 @@ class PostgresSessionStore(
                         raise KeyError(f"Session not found: {session_id}")
                     updated_at = await self._session_store_now(cur)
                     if loaded.status not in allowed_statuses:
-                        raise SessionStatusConflict(
-                            f"Session status cannot be fenced: {loaded.status}"
+                        raise refused_by_status(
+                            await self._load_checkpoint(cur, session_id),
+                            f"Session status cannot be fenced: {loaded.status}",
                         )
                     for owner in await self._closure_lineage_owners(cur, (session_id,)):
                         _check_closure_lineage_owner(owner, (session_id,))
@@ -5710,12 +5747,29 @@ class PostgresSessionStore(
             unique_violation=UniqueViolation,
         )
 
+    async def _give_back_unreturned_claim(self, claim: PersistedEventSideEffectClaim) -> None:
+        give_back = partial(
+            event_delivery_ops.give_back_unreturned_claim, self._ready_connection, claim
+        )
+        if not await give_back(wait=False):
+            # The claim's own transaction still holds the row, and only the server knows
+            # for how long. The caller has given up, so it must not wait for that.
+            self._late_give_backs.start(partial(give_back, wait=True))
+
+    async def close(self) -> None:
+        await self._late_give_backs.close()
+        await super().close()
+
     async def claim_first_persisted_event_side_effect(
         self, expected: PersistedEventSideEffectDelivery
     ) -> PersistedEventSideEffectClaim | None:
-        return await event_delivery_ops.claim_first_persisted_event_side_effect(
-            self._ready_connection, expected, lock_closure_lineage=self._lock_closure_lineage
-        )
+        async with give_back_unreturned_claims(self._give_back_unreturned_claim) as leased:
+            return await event_delivery_ops.claim_first_persisted_event_side_effect(
+                self._ready_connection,
+                expected,
+                lock_closure_lineage=self._lock_closure_lineage,
+                leased=leased,
+            )
 
     async def claim_persisted_event_side_effect(
         self,
@@ -5724,13 +5778,15 @@ class PostgresSessionStore(
         event_id: str | None = None,
         lease_seconds: float = 300.0,
     ) -> PersistedEventSideEffectClaim | None:
-        return await event_delivery_ops.claim_persisted_event_side_effect(
-            self._ready_connection,
-            session_id=session_id,
-            event_id=event_id,
-            lease_seconds=lease_seconds,
-            lock_closure_lineage=self._lock_closure_lineage,
-        )
+        async with give_back_unreturned_claims(self._give_back_unreturned_claim) as leased:
+            return await event_delivery_ops.claim_persisted_event_side_effect(
+                self._ready_connection,
+                session_id=session_id,
+                event_id=event_id,
+                lease_seconds=lease_seconds,
+                lock_closure_lineage=self._lock_closure_lineage,
+                leased=leased,
+            )
 
     async def get_persisted_event_side_effect_delivery(
         self, *, session_id: str, event_id: str
@@ -5946,15 +6002,18 @@ class PostgresSessionStore(
         self,
         session_id: str,
         *,
-        checkpoint_transform: CheckpointTransform,
+        checkpoint_transform: CheckpointTransform | None = None,
+        store_time_checkpoint_transform: StoreTimeCheckpointTransform | None = None,
         events: list[Event],
         expected_statuses: set[SessionStatus] | None = None,
         expected_run_epoch: int | None = None,
         expected_transcript_cursor: int | None = None,
+        expected_latest_interaction_event_id: str | None = None,
     ) -> Session:
         return await self._publish_checkpoint_and_events(
             session_id,
             checkpoint_transform=checkpoint_transform,
+            store_time_checkpoint_transform=store_time_checkpoint_transform,
             operation_idempotency_key=None,
             operation_transform=None,
             store_time_operation_transform=None,
@@ -5964,6 +6023,7 @@ class PostgresSessionStore(
             expected_statuses=expected_statuses,
             expected_run_epoch=expected_run_epoch,
             expected_transcript_cursor=expected_transcript_cursor,
+            expected_latest_interaction_event_id=expected_latest_interaction_event_id,
             preserve_completion_result_publications=True,
         )
 
@@ -6061,6 +6121,7 @@ class PostgresSessionStore(
             publication_id,
             connect=self._connection,
             ensure_ready=self._ensure_ready,
+            read_only=self._read_only,
         )
 
     async def _load_model_completion_stage_records(
@@ -6357,6 +6418,7 @@ class PostgresSessionStore(
         expected_statuses: set[SessionStatus] | None,
         expected_run_epoch: int | None,
         expected_transcript_cursor: int | None,
+        expected_latest_interaction_event_id: str | None = None,
         context_view_compaction_cursor: int | None = None,
         preserve_completion_result_publications: bool = True,
     ) -> Session:
@@ -6373,6 +6435,7 @@ class PostgresSessionStore(
             expected_statuses=expected_statuses,
             expected_run_epoch=expected_run_epoch,
             expected_transcript_cursor=expected_transcript_cursor,
+            expected_latest_interaction_event_id=expected_latest_interaction_event_id,
             context_view_compaction_cursor=context_view_compaction_cursor,
             preserve_completion_result_publications=preserve_completion_result_publications,
             unique_violation=UniqueViolation,
@@ -6919,6 +6982,7 @@ class PostgresSessionStore(
         fork_lineage_owner: str | None = None,
         without_reservation_for: str | None = None,
         reserved_for: str | None = None,
+        reported_charges: bool = False,
     ) -> CostAccountingSnapshot:
         return await session_queries.read_cost_accounting(
             self._ready_connection,
@@ -6934,6 +6998,7 @@ class PostgresSessionStore(
             fork_lineage_owner=fork_lineage_owner,
             without_reservation_for=without_reservation_for,
             reserved_for=reserved_for,
+            reported_charges=reported_charges,
         )
 
     async def fold_event_snapshot(
@@ -7412,12 +7477,17 @@ class PostgresSessionStore(
             )
         else:
             query = QueuedDispatchTerminalReceiptQuery(
+                session_ids=query.session_ids,
                 after_session_id=query.after_session_id,
                 after_operation_id=query.after_operation_id,
                 limit=query.limit,
             )
         cursor_sql = ""
+        sessions_sql = ""
         params: list[Any] = []
+        if query.session_ids is not None:
+            sessions_sql = "AND checkpoint.session_id = ANY(%s)"
+            params.extend([list(query.session_ids)] * 2)
         if query.after_session_id is not None:
             assert query.after_operation_id is not None
             cursor_sql = (
@@ -7458,6 +7528,7 @@ class PostgresSessionStore(
                         WHERE checkpoint.state
                             #> '{{session_run_operation,queue_task_id}}'
                             IS NOT NULL
+                        {sessions_sql}
 
                         UNION
 
@@ -7477,6 +7548,7 @@ class PostgresSessionStore(
                         WHERE checkpoint.state
                             #> '{{queued_dispatch_terminal_receipts,receipts}}'
                             IS NOT NULL
+                        {sessions_sql}
                     )
                     SELECT session_id, queue_task_id, operation_id, terminal_event_id
                     FROM queued_dispatch_receipts
@@ -8647,10 +8719,28 @@ class PostgresSessionStore(
                 await self._upsert_checkpoint(cur, session_id, replacement, updated_at)
             await conn.commit()
 
+    async def close_ended_session(
+        self, session_id: str, *, position: SessionPosition, record: dict[str, Any]
+    ) -> bool:
+        closing = ClosingAt(position, record)
+        with abandonment_checkpoint_publication():
+            await self._transform_checkpoint(
+                session_id, closing, locked_reads.last_event_sequence(session_id)
+            )
+        return closing.closed
+
     async def transform_checkpoint(
         self,
         session_id: str,
         checkpoint_transform: CheckpointTransform,
+    ) -> None:
+        await self._transform_checkpoint(session_id, checkpoint_transform)
+
+    async def _transform_checkpoint(
+        self,
+        session_id: str,
+        checkpoint_transform: Callable[..., dict[str, Any] | None],
+        *reads: locked_reads.FollowRead,
     ) -> None:
         session_id = require_clean_nonblank(session_id, "session_id")
         if checkpoint_transform is None:
@@ -8658,21 +8748,24 @@ class PostgresSessionStore(
         async with self._ready_connection() as conn:
             try:
                 async with conn.cursor() as cur:
-                    session, (updated_at, owners, current) = await self._load_for_update_then_read(
+                    session, found = await self._load_for_update_then_read(
                         cur,
                         session_id,
                         locked_reads.store_now(),
                         locked_reads.closure_owners((session_id,)),
                         locked_reads.checkpoint_for_transform(session_id),
+                        *reads,
                     )
                     if session is None:
                         raise KeyError(f"Session not found: {session_id}")
+                    updated_at, owners, current, *extra = found
                     _assert_session_run_epoch(session_id, session)
                     for owner in owners:
                         _check_closure_lineage_owner(owner, (session_id,))
                     transformed = checkpoint_transform(
                         session,
                         _copy_checkpoint_for_transform(current, session_id=session_id),
+                        *extra,
                     )
                     if transformed is not None:
                         transformed = (

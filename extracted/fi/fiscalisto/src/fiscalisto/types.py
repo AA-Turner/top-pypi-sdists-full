@@ -91,6 +91,13 @@ __all__ = [
     "ApiErrorError",
     "ApiKey",
     "ApiKeyList",
+    "ApiUsage",
+    "ApiUsageDaily",
+    "ApiUsageDailyMetricsItem",
+    "ApiUsageLiveRequests",
+    "ApiUsageLiveRequestsManual",
+    "ApiUsageLiveServices",
+    "ApiUsageLiveServicesItemsItem",
     "ApplyAdvanceParams",
     "ApplyAdvanceParamsAdditionalAdvancesItem",
     "ApplyAdvanceParamsRemainder",
@@ -273,6 +280,12 @@ __all__ = [
     "ClosePurchaseOrderParams",
     "CloseSalesOrderParams",
     "CloseStep",
+    "CloseSteps",
+    "CloseStepsCoverageItem",
+    "CloseStepsCoverageItemCoveredItem",
+    "CloseStepsCoverageItemMissingItem",
+    "CloseStepsCoverageItemUnconfirmedItem",
+    "CloseStepsStepsItem",
     "ClosedPeriod",
     "ClosedPeriodChanges",
     "ClosedPeriodChangesAccountsItem",
@@ -281,6 +294,9 @@ __all__ = [
     "ClosedPeriodChangesCfdiItem",
     "CollectionReminder",
     "CollectionReminderCustomer",
+    "CollectionReminderHistoryEntry",
+    "CollectionReminderHistoryEntryCustomer",
+    "CollectionReminderHistoryEntryList",
     "CollectionReminderInvoicesItem",
     "CollectionReminderList",
     "CollectionSettings",
@@ -815,6 +831,17 @@ __all__ = [
     "ExpenseReportIssuesItem",
     "ExpenseReportList",
     "ExpenseReportPayroll",
+    "ExpenseReview",
+    "ExpenseReviewItemsItem",
+    "ExpenseReviewThresholds",
+    "ExpenseSummary",
+    "ExpenseSummaryByMonthItem",
+    "ExpenseSummaryCategoriesItem",
+    "ExpenseSummaryCurrent",
+    "ExpenseSummaryExcludedTransfers",
+    "ExpenseSummaryMonthlyTotalsItem",
+    "ExpenseSummaryPrevious",
+    "ExpenseSummarySuppliersItem",
     "Export",
     "ExportList",
     "ExternalPayrollReceiptCreate",
@@ -913,6 +940,7 @@ __all__ = [
     "GetCashFlowParams",
     "GetCashForecastParams",
     "GetClimateParams",
+    "GetCloseStepsParams",
     "GetClosedPeriodChangesParams",
     "GetClosedPeriodParams",
     "GetCollectionSettingsParams",
@@ -937,6 +965,8 @@ __all__ = [
     "GetEmployeeVacationsParams",
     "GetEquityChangesParams",
     "GetExpensePolicyParams",
+    "GetExpenseReviewParams",
+    "GetExpenseSummaryParams",
     "GetFinancialRatiosParams",
     "GetFinancialStatementsParams",
     "GetFxRevaluationParams",
@@ -955,6 +985,8 @@ __all__ = [
     "GetInvoicePdfParams",
     "GetInvoiceXmlParams",
     "GetLegalReserveParams",
+    "GetMissingSatDocumentsParams",
+    "GetMonthlyTaxSummaryParams",
     "GetNonprofitAnnualReturnParams",
     "GetOnlinePaymentSettingsParams",
     "GetOpeningBalancesParams",
@@ -969,6 +1001,7 @@ __all__ = [
     "GetPosReportParams",
     "GetPrepaidExpenseParams",
     "GetPurchaseApprovalStepsParams",
+    "GetPurchaseSpendSummaryParams",
     "GetRepseProfileParams",
     "GetRepseReturnParams",
     "GetResicoAnnualReturnParams",
@@ -980,6 +1013,7 @@ __all__ = [
     "GetSatAnnualPreloadParams",
     "GetSatCatalogParams",
     "GetSatDeclarationCalendarParams",
+    "GetSatInvoiceSummaryParams",
     "GetSatRiskCheckParams",
     "GetScheduleSettingsParams",
     "GetSettlementWithholdingsParams",
@@ -1322,6 +1356,7 @@ __all__ = [
     "ListClimateActionsParams",
     "ListClimateComplaintsParams",
     "ListClimateSurveysParams",
+    "ListCollectionReminderHistoryParams",
     "ListCollectionRemindersParams",
     "ListCompanyMeetingsParams",
     "ListCompanyRolesParams",
@@ -1410,6 +1445,7 @@ __all__ = [
     "ListSatDownloadsParams",
     "ListSatFindingCounterpartiesParams",
     "ListSatFindingsParams",
+    "ListSatInvoicePaymentsParams",
     "ListSatInvoicesParams",
     "ListSatMailboxMessagesParams",
     "ListSatRefreshesParams",
@@ -1430,6 +1466,7 @@ __all__ = [
     "ListStockTransfersParams",
     "ListStoreConnectionsParams",
     "ListSupplierGroupsParams",
+    "ListSupplierInvoiceMessagesParams",
     "ListSupplierInvoicesParams",
     "ListSupplierPortalRequirementsParams",
     "ListSupplierPriceRequestsParams",
@@ -1469,6 +1506,23 @@ __all__ = [
     "Member",
     "MemberList",
     "MessageSupplierInvoiceParams",
+    "MissingSatDocuments",
+    "MissingSatDocumentsDocumentsItem",
+    "MissingSatDocumentsScope",
+    "MissingSatDocumentsUncountedRangesItem",
+    "MonthlyTaxSummary",
+    "MonthlyTaxSummaryCoverage",
+    "MonthlyTaxSummaryCoverageIssued",
+    "MonthlyTaxSummaryCoverageIssuedCoveredItem",
+    "MonthlyTaxSummaryCoverageIssuedMissingItem",
+    "MonthlyTaxSummaryCoverageIssuedUnconfirmedItem",
+    "MonthlyTaxSummaryCoveragePendingPaymentXml",
+    "MonthlyTaxSummaryCoverageReceived",
+    "MonthlyTaxSummaryCoverageReceivedCoveredItem",
+    "MonthlyTaxSummaryCoverageReceivedMissingItem",
+    "MonthlyTaxSummaryCoverageReceivedUnconfirmedItem",
+    "MonthlyTaxSummaryIncomeTax",
+    "MonthlyTaxSummaryKnown",
     "NetToGross",
     "NetToGrossParams",
     "NetToGrossPeriod",
@@ -1741,6 +1795,26 @@ __all__ = [
     "PurchaseScheduleLinesItem",
     "PurchaseScheduleList",
     "PurchaseScheduleSupplier",
+    "PurchaseSpendSummary",
+    "PurchaseSpendSummaryCategoriesItem",
+    "PurchaseSpendSummaryCategoriesItemCurrent",
+    "PurchaseSpendSummaryCategoriesItemPrevious",
+    "PurchaseSpendSummaryChange",
+    "PurchaseSpendSummaryCurrent",
+    "PurchaseSpendSummaryDirectInCategory",
+    "PurchaseSpendSummaryDirectInCategoryCurrent",
+    "PurchaseSpendSummaryDirectInCategoryPrevious",
+    "PurchaseSpendSummaryEntriesItem",
+    "PurchaseSpendSummaryEntriesItemSupplier",
+    "PurchaseSpendSummaryMonthlyItem",
+    "PurchaseSpendSummaryPrevious",
+    "PurchaseSpendSummaryProductsItem",
+    "PurchaseSpendSummaryProductsItemChange",
+    "PurchaseSpendSummaryProductsItemCurrent",
+    "PurchaseSpendSummaryProductsItemPrevious",
+    "PurchaseSpendSummarySuppliersItem",
+    "PurchaseSpendSummarySuppliersItemCurrent",
+    "PurchaseSpendSummarySuppliersItemPrevious",
     "QueuedInvoice",
     "QueuedInvoiceCustomer",
     "QueuedInvoiceList",
@@ -1928,6 +2002,9 @@ __all__ = [
     "SalesOrderInvoicesItem",
     "SalesOrderItemsItem",
     "SalesOrderList",
+    "SalesOrderListQueueCounts",
+    "SalesOrderOutstanding",
+    "SalesOrderOutstandingBalancesItem",
     "SalesOrderPaidEvent",
     "Sandbox",
     "SandboxKey",
@@ -1975,6 +2052,10 @@ __all__ = [
     "SatInvoiceIssuedTo",
     "SatInvoiceList",
     "SatInvoicePaidOtherwise",
+    "SatInvoicePayment",
+    "SatInvoicePaymentList",
+    "SatInvoiceSummary",
+    "SatInvoiceSummaryGroupsItem",
     "SatInvoiceTagsItem",
     "SatInvoiceTaxes",
     "SatListCheck",
@@ -2174,7 +2255,10 @@ __all__ = [
     "SupplierInvoiceApprovedEvent",
     "SupplierInvoiceDifferences",
     "SupplierInvoiceDifferencesLinesItem",
+    "SupplierInvoiceFindingsItem",
     "SupplierInvoiceList",
+    "SupplierInvoiceMessage",
+    "SupplierInvoiceMessageList",
     "SupplierInvoicePaidEvent",
     "SupplierInvoiceReceivedEvent",
     "SupplierInvoiceRejectedEvent",
@@ -2692,7 +2776,7 @@ class CollectionReminderInvoicesItem(TypedDict):
     folio: str | None
     """El folio de la factura, si tiene."""
     date: str
-    """Fecha de emisión (Fecha), hora de la Ciudad de México."""
+    """Fecha de emisión (Fecha), en la hora del lugar de expedición."""
     total: float | None
     """Total en la moneda del comprobante (Total)."""
     amount_due: float | None
@@ -2741,6 +2825,46 @@ class CollectionReminder(TypedDict):
     """Por qué no sale (o no salió): off no se le recuerda, paused en pausa, no_email sin correo, no_whatsapp sin WhatsApp (Solo WhatsApp), below_minimum debe menos del mínimo, missing_fx faltó tipo de cambio para validar el mínimo, recently se le escribió hace poco, whatsapp se le manda a mano por WhatsApp, no_mail el correo no estaba configurado, failed el envío falló. null: sale."""
     paused_until: str | None
     """En pausa hasta este día, o null."""
+
+
+class CollectionReminderHistoryEntryCustomer(TypedDict):
+    """Cliente (Receptor): el id de uno de su catálogo (cus_…) o sus datos en un objeto."""
+    tax_id: str
+    """RFC (Rfc), 12 caracteres una persona moral y 13 una física."""
+    legal_name: str | None
+    """Nombre o razón social tal como está en la constancia de situación fiscal, sin el régimen de capital (sin «S.A. de C.V.»)."""
+
+
+class CollectionReminderHistoryEntry(TypedDict):
+    """Un registro de Cobranza automática en la pestaña Lo que hizo."""
+    id: str
+    """Identifica el registro aunque filtre por cliente. Para continuar, pase el último id en starting_after con los mismos filtros."""
+    livemode: bool
+    """true en producción (llaves fk_live_), false en pruebas (fk_test_). Lo de pruebas no vale ante el SAT."""
+    object: Literal["collection_reminder_history_entry"]
+    """Qué tipo de objeto es («invoice», «customer»…)."""
+    issuer: str
+    """El emisor (iss_…)."""
+    status: Literal["recorded", "not_sent", "failed"]
+    """recorded indica que se registró el aviso. Con not_sent, vea el motivo en reason. Con failed, el intento falló pero el correo pudo salir. Revise el historial del cliente antes de volver a enviar el aviso."""
+    date: str
+    """Día del registro en la empresa (AAAA-MM-DD)."""
+    recorded_at: str | None
+    """Cuándo se registró la solicitud. Con not_sent o failed solo se conoce el día y este campo vale null."""
+    request_status: Literal["open", "resolved", "canceled"] | None
+    """Estado de la solicitud de cobro. También se considera resuelta cuando ya no queda ninguna factura vigente por cobrar. No confirma el pago ni la entrega del correo. Con not_sent o failed, vale null."""
+    email_status: Literal["sent", "delayed", "delivered", "opened", "bounced", "complained"] | None
+    """Último estado que reportó el proveedor para el correo principal, sin contar las copias. Sin seguimiento, incluso si el correo está retenido, vale null."""
+    channel: Literal["email", "whatsapp"] | None
+    """Correo o WhatsApp manual. Con not_sent o failed, vale null."""
+    customer: CollectionReminderHistoryEntryCustomer
+    """Cliente (Receptor): el id de uno de su catálogo (cus_…) o sus datos en un objeto."""
+    message: Literal["before_due", "due_today", "overdue", "thank_you"]
+    """Qué mensaje: before_due antes de que venza, due_today el día que vence, overdue ya vencida, thank_you gracias por su pago."""
+    invoice_count: int
+    """Cuántas facturas incluía el aviso."""
+    reason: Literal["off", "paused", "no_email", "no_whatsapp", "below_minimum", "missing_fx", "recently", "whatsapp", "no_mail", "failed"] | None
+    """Motivo de la omisión o del intento fallido. Con recorded, vale null."""
 
 
 class CollectionWhatsapp(TypedDict):
@@ -3147,6 +3271,8 @@ class QueuedInvoice(TypedDict):
     """Cuántas veces se ha intentado."""
     pac_failing_since: str | None
     """Desde cuándo el PAC no responde a esta empresa, o null si ya responde."""
+    processing_reason: NotRequired[str]
+    """Por qué sigue en cola cuando el PAC sí contestó: rechazó el reenvío mientras se revisa si un envío anterior sin respuesta se timbró, o tiene un CFDI que no se puede distinguir de este. No viene si solo espera al PAC."""
 
 
 class ContrareciboCompany(TypedDict):
@@ -4466,6 +4592,86 @@ class Balance(TypedDict):
     """Los paquetes con timbres, el que vence antes primero (en ese orden se usan)."""
 
 
+class ApiUsageLiveRequestsManual(TypedDict):
+    requests: int
+    """Límite ampliado de solicitudes en la ventana de producción."""
+    until: str | None
+    """Último día de la ampliación, incluido. null si no tiene fecha de fin."""
+
+
+# Solicitudes de producción de toda la cuenta en los últimos 30 días, incluido hoy.
+ApiUsageLiveRequests = TypedDict(
+    "ApiUsageLiveRequests",
+    {
+        "days": "int",
+        "from": "str",
+        "through": "str",
+        "used": "int",
+        "limit": "int | None",
+        "remaining": "int | None",
+        "policy": "Literal[\"blocked\", \"throttled\", \"unlimited\"]",
+        "planned": "int",
+        "manual": "ApiUsageLiveRequestsManual | None",
+    },
+)
+
+
+class ApiUsageLiveServicesItemsItem(TypedDict):
+    service: str
+    """Servicio que usa timbres sin emitir un CFDI, como sat_checks."""
+    units: int
+    """Unidades de servicio usadas en el mes. Una operación puede procesar varias unidades."""
+    stamps: int
+    """Timbres correspondientes a estas unidades, incluidos los adicionales de descargas grandes."""
+    included: int
+    """Unidades aún cubiertas por el último grupo de este mes. Cero si se cobra por unidad o si no se ha usado."""
+
+
+class ApiUsageLiveServices(TypedDict):
+    """Servicios de producción del mes en curso que usan timbres sin timbrar. Las emisiones de CFDI se cuentan aparte."""
+    month: str
+    """Mes natural de los servicios medidos, en Ciudad de México (AAAA-MM)."""
+    items: list[ApiUsageLiveServicesItemsItem]
+    """Uso de cada servicio de producción que se mide en timbres."""
+
+
+class ApiUsageDailyMetricsItem(TypedDict):
+    metric: str
+    """Nombre del contador, por ejemplo purchase_orders_live para órdenes de compra de producción."""
+    scope: Literal["account", "sandbox", "unavailable"]
+    """account comparte el límite entre las llaves de la cuenta. sandbox se aplica al entorno de prueba seleccionado. unavailable indica que no hay un entorno seleccionado."""
+    used: int | None
+    """Unidades registradas hoy en este contador. null si no se puede consultar el entorno."""
+    limit: int
+    """Tope diario de esta operación para el modo de la llave."""
+    remaining: int | None
+    """Unidades disponibles hoy. null si no se puede consultar el entorno."""
+
+
+class ApiUsageDaily(TypedDict):
+    """Límites de operaciones por día de Ciudad de México."""
+    day: str
+    """Día de uso de la API en Ciudad de México."""
+    resets_at: str
+    """Próxima medianoche de Ciudad de México. Solo se renuevan los límites diarios."""
+    metrics: list[ApiUsageDailyMetricsItem]
+    """Contadores diarios del modo de la llave, incluso los que siguen en cero."""
+
+
+class ApiUsage(TypedDict):
+    """Solicitudes y operaciones diarias de la cuenta. Consultarlas no aparta capacidad ni descuenta timbres."""
+    object: Literal["api_usage"]
+    """Qué tipo de objeto es («invoice», «customer»…)."""
+    livemode: bool
+    """true si los límites diarios son de producción. Las solicitudes de 30 días siempre son de producción."""
+    live_requests: ApiUsageLiveRequests
+    """Solicitudes de producción de toda la cuenta en los últimos 30 días, incluido hoy."""
+    live_services: ApiUsageLiveServices
+    """Servicios de producción del mes en curso que usan timbres sin timbrar. Las emisiones de CFDI se cuentan aparte."""
+    daily: ApiUsageDaily
+    """Límites de operaciones por día de Ciudad de México."""
+
+
 class Usage(TypedDict):
     """Las solicitudes de producción de los últimos 30 días contra las que tiene."""
     object: Literal["usage"]
@@ -5027,6 +5233,10 @@ class InvoiceDraft(TypedDict):
     """Se está timbrando en este momento (desde la API o desde Fiscalisto)."""
     scheduled_at: str | None
     """Programado en Fiscalisto («Programar timbrado») para timbrarse solo a esa hora; null si no."""
+    currency_pending: bool
+    """Falta elegir la moneda del borrador. Revise los importes antes de timbrar. Un traslado sin importe no necesita moneda."""
+    schedule_failed: bool
+    """El último intento de timbrado programado falló. Revise el borrador en Fiscalisto antes de volver a intentarlo."""
     send_email: bool
     """Al timbrarlo se manda por correo a customer.email."""
     email_cc: str | None
@@ -5194,6 +5404,7 @@ Invoice = TypedDict(
         "cancellation": "InvoiceCancellation | None",
         "email": "InvoiceEmail | None",
         "error": "InvoiceError | None",
+        "processing_reason": "NotRequired[str]",
         "recurring_invoice": "str | None",
         "tickets": "list[str]",
         "origin": "InvoiceOrigin | None",
@@ -5310,7 +5521,7 @@ class Retention(TypedDict):
     internal_folio: str | None
     """Folio interno (FolioInt): RET1, RET2…"""
     date: str | None
-    """Fecha de emisión (Fecha), hora de la Ciudad de México."""
+    """Fecha de emisión (Fecha), en la hora del lugar de expedición."""
     code: str
     """Clave de la retención (CveRetenc), c_CveRetenc: 01 servicios profesionales, 05 arrendamiento, 14 dividendos, 16 intereses, 18 pagos al extranjero… Las claves 06, 14 a 24 llevan su complemento, como lo pide el catálogo del SAT (share_sale con 06 y 19, dividends con 14, distributable_remainder con 15, interest, trust_lease, foreign_payment, prize, trust, retirement_plan, mortgage_interest, financial_derivatives); 01, 02, 04 y 05 llevan foreign_payment cuando el receptor es extranjero; la 26 (plataformas tecnológicas) lleva platform, y sus totals y taxes se calculan de las operaciones. 27 y 28 no se pueden emitir aquí."""
     description: str | None
@@ -6241,7 +6452,7 @@ class InvoicePreview(TypedDict):
     folio: str | None
     """El folio que tendría si se timbrara ahora; otra factura timbrada antes puede tomarlo."""
     date: str | None
-    """Fecha de emisión (Fecha), hora de la Ciudad de México."""
+    """Fecha de emisión (Fecha), en la hora del lugar de expedición."""
     customer: InvoicePreviewCustomer
     """Cliente (Receptor): el id de uno de su catálogo (cus_…) o sus datos en un objeto."""
     use: str | None
@@ -6333,7 +6544,7 @@ class PaymentPreview(TypedDict):
     customer: PaymentPreviewCustomer
     """Cliente (Receptor): el id de uno de su catálogo (cus_…) o sus datos en un objeto."""
     date: str
-    """Fecha de emisión (Fecha), hora de la Ciudad de México."""
+    """Fecha de emisión (Fecha), en la hora del lugar de expedición."""
     payment_form: str
     """Forma de pago (FormaPago), clave de c_FormaPago: 01 efectivo, 03 transferencia, 04 tarjeta de crédito, 28 débito, 99 por definir… Obligatoria con PUE; con PPD es 99."""
     currency: str
@@ -6474,7 +6685,7 @@ class Member(TypedDict):
     role: str
     """El rol (id de GET /v1/roles)."""
     all_permissions: bool
-    """true: todos los permisos, incluidos los que se agreguen después."""
+    """true: todos los permisos, incluidos los que se agreguen después, menos nomina:medico (certificados médicos), que se da aparte."""
     permissions_added: list[str]
     """Permisos además de los del rol."""
     permissions_removed: list[str]
@@ -6506,7 +6717,7 @@ class Invitation(TypedDict):
     role: str
     """El rol (id de GET /v1/roles)."""
     all_permissions: bool
-    """true: todos los permisos, incluidos los que se agreguen después."""
+    """true: todos los permisos, incluidos los que se agreguen después, menos nomina:medico (certificados médicos), que se da aparte."""
     permissions_added: list[str]
     """Permisos además de los del rol."""
     permissions_removed: list[str]
@@ -6536,9 +6747,9 @@ class Role(TypedDict):
     description: str | None
     """Descripción."""
     all_permissions: bool
-    """true: el rol tiene todos los permisos, incluidos los futuros."""
+    """true: el rol tiene todos los permisos, incluidos los futuros, menos nomina:medico (certificados médicos), que se da aparte."""
     permissions: list[str]
-    """Sus permisos (vacío con all_permissions)."""
+    """Sus permisos. Con all_permissions, solo nomina:medico si lo tiene; si no, vacío."""
     type: Literal["owner", "starter", "custom"]
     """owner: Propietario. starter: uno de los de Fiscalisto (se puede cambiar, no borrar). custom: uno de la empresa."""
     members: float
@@ -6576,7 +6787,7 @@ class Advance(TypedDict):
     uuid: str
     """Folio fiscal que asigna el SAT (UUID del Timbre Fiscal Digital), en mayúsculas."""
     date: str
-    """Fecha de emisión (Fecha), hora de la Ciudad de México."""
+    """Fecha de emisión (Fecha), en la hora del lugar de expedición."""
     series: str | None
     """La serie (Serie) del anticipo, o null."""
     folio: str | None
@@ -6879,7 +7090,7 @@ class ImssMovement(TypedDict):
     movement_type: Literal["08", "07", "02"]
     """El tipo de movimiento del IMSS: 08 alta o reingreso, 07 modificación, 02 baja."""
     date: str
-    """Fecha de emisión (Fecha), hora de la Ciudad de México."""
+    """Fecha de emisión (Fecha), en la hora del lugar de expedición."""
     integrated_daily_salary: float | None
     """Salario diario integrado (SalarioDiarioIntegrado): no menor al salario diario."""
     exit_reason: str | None
@@ -9817,7 +10028,7 @@ class TestClock(TypedDict):
     """Siempre true."""
 
 
-# Una solicitud al SAT de las facturas emitidas o recibidas de un emisor en un periodo.
+# Una solicitud al SAT de facturas emitidas o recibidas de un emisor, por periodo o por folio fiscal.
 SatDownload = TypedDict(
     "SatDownload",
     {
@@ -9825,14 +10036,17 @@ SatDownload = TypedDict(
         "livemode": "bool",
         "object": "Literal[\"sat_download\"]",
         "issuer": "str",
+        "origin": "Literal[\"api\", \"manual\", \"scheduled\", \"sync_now\", \"history\", \"review\"]",
         "direction": "Literal[\"received\", \"issued\"]",
+        "by_uuid": "bool",
         "from": "str | None",
         "to": "str | None",
         "type": "Literal[\"I\", \"E\", \"P\", \"T\", \"N\"] | None",
         "counterparty_tax_id": "str | None",
         "uuid": "str | None",
-        "status": "Literal[\"processing\", \"completed\", \"failed\"]",
+        "status": "Literal[\"processing\", \"completed\", \"failed\", \"stalled\", \"ready_in_app\"]",
         "new_invoices": "int | None",
+        "partial": "bool",
         "error": "str | None",
         "error_cause": "Literal[\"sat_unavailable\", \"sat_refused\", \"account\", \"internal\"] | None",
         "error_code": "Literal[\"cfdi_limit_reached\", \"issuer_storage_full\", \"too_many_cfdis\", \"insufficient_balance\"] | None",
@@ -9840,6 +10054,75 @@ SatDownload = TypedDict(
         "completed_at": "str | None",
     },
 )
+
+
+class MissingSatDocumentsScope(TypedDict):
+    """Lo que puede ver quien creó la llave. Los totales también respetan estos permisos."""
+    issued: bool
+    """Incluye CFDI emitidos."""
+    received: bool
+    """Incluye CFDI recibidos."""
+    issued_payroll: bool
+    """Incluye recibos de nómina emitidos."""
+    retentions: bool
+    """Incluye constancias de retenciones."""
+
+
+class MissingSatDocumentsDocumentsItem(TypedDict):
+    kind: Literal["issued", "received", "retention"]
+    """CFDI emitido (issued), recibido (received) o constancia de retenciones (retention)."""
+    uuid: str
+    """Folio fiscal del XML que falta."""
+    date: str | None
+    """Fecha de emisión según el SAT, o null si no la indicó."""
+    issuer_tax_id: str | None
+    """RFC de quien lo emitió, o null."""
+    recipient_tax_id: str | None
+    """RFC de quien lo recibió, o null."""
+    amount: float | None
+    """Importe según el SAT, sin conversión de moneda, o null."""
+    status: Literal["out_of_range", "vault_full", "upload_xml", "efirma_required", "retry_pending", "scheduled", "requested"]
+    """Estado de la recuperación del XML o de la revisión de estos días."""
+    next_step: str
+    """Qué sigue, en español. Use status para decidir en su sistema."""
+
+
+MissingSatDocumentsUncountedRangesItem = TypedDict(
+    "MissingSatDocumentsUncountedRangesItem",
+    {
+        "direction": "Literal[\"issued\", \"received\"]",
+        "from": "str",
+        "to": "str",
+        "status": "Literal[\"out_of_range\", \"vault_full\", \"upload_xml\", \"efirma_required\", \"retry_pending\", \"scheduled\", \"requested\"]",
+        "next_step": "str",
+    },
+)
+
+
+class MissingSatDocuments(TypedDict):
+    """XML que faltan de un RFC y días pendientes de revisión."""
+    object: Literal["missing_sat_documents"]
+    """Qué tipo de objeto es («invoice», «customer»…)."""
+    livemode: Literal[True]
+    """true en producción (llaves fk_live_), false en pruebas (fk_test_). Lo de pruebas no vale ante el SAT."""
+    issuer: str
+    """El emisor (iss_…)."""
+    tax_id: str
+    """RFC de su empresa que se revisó."""
+    scope: MissingSatDocumentsScope
+    """Lo que puede ver quien creó la llave. Los totales también respetan estos permisos."""
+    total: int
+    """XML que se sabe que faltan, antes de aplicar limit."""
+    truncated: bool
+    """true si faltan más XML de los que aparecen en documents."""
+    documents: list[MissingSatDocumentsDocumentsItem]
+    """XML vigentes que faltan, del más antiguo al más reciente."""
+    uncounted_total: int
+    """Intervalos que faltan por revisar, antes de aplicar limit. Si hay alguno, pueden faltar más XML aunque total sea cero."""
+    uncounted_truncated: bool
+    """true si hay más intervalos que los de uncounted_ranges."""
+    uncounted_ranges: list[MissingSatDocumentsUncountedRangesItem]
+    """Días que quedaron fuera de la bóveda y aún no se han contado."""
 
 
 class InvoiceUploadFilesItemError(TypedDict):
@@ -10032,6 +10315,586 @@ class SatInvoice(TypedDict):
     """La descarga (sdl_…) que la trajo, o null."""
     downloaded_at: str | None
     """Cuándo llegó."""
+
+
+class SatInvoiceSummaryGroupsItem(TypedDict):
+    key: str
+    """Mes (AAAA-MM), año (AAAA), categoría, tipo de CFDI o forma de pago (? si falta). Con counterparty es una clave opaca que distingue incluso a clientes con el mismo RFC genérico."""
+    name: str | None
+    """Nombre del proveedor o cliente con counterparty. En los demás grupos es null."""
+    tax_id: str | None
+    """RFC del proveedor o cliente con counterparty. En los demás grupos es null."""
+    invoice_count: int
+    """Cantidad de CFDI, incluidos los que no se pudieron convertir a pesos."""
+    value: float | None
+    """Resultado en pesos. Es null si no hay CFDI o si falta el tipo de cambio de algún importe distinto de cero. Con count es invoice_count, incluso si es cero."""
+    known_value: float | None
+    """Suma de los importes que se pudieron expresar en pesos. Es cero si se omitieron todos y null si no hay CFDI. Con count es invoice_count."""
+    missing_exchange_rate_count: int
+    """Número de CFDI que se omitieron porque faltaba un tipo de cambio válido para un importe distinto de cero. Con count siempre es cero."""
+    example_missing_exchange_rate_invoice: str | None
+    """Id de un CFDI omitido por falta de tipo de cambio (sat_…) para consultarlo en GET /v1/sat_invoices/{id}. Es null si no se omitió ninguno."""
+
+
+class SatInvoiceSummary(TypedDict):
+    """Resumen de los CFDI de un emisor. El resultado general abarca todas las coincidencias, aunque limit deje grupos fuera."""
+    object: Literal["sat_invoice_summary"]
+    """Qué tipo de objeto es («invoice», «customer»…)."""
+    livemode: bool
+    """true en producción (llaves fk_live_), false en pruebas (fk_test_). Lo de pruebas no vale ante el SAT."""
+    issuer: str
+    """El emisor (iss_…)."""
+    direction: Literal["received", "issued"]
+    """CFDI recibidos (received) o emitidos (issued) por el emisor."""
+    metric: Literal["total", "subtotal", "iva", "iva_withheld", "isr_withheld", "outstanding_balance", "count"]
+    """La medida que se calculó para todos los CFDI y para cada grupo."""
+    group_by: Literal["month", "year", "counterparty", "category", "type", "payment_form", "none"]
+    """Cómo se agruparon los CFDI. Con none solo se devuelve el resultado general."""
+    currency: Literal["MXN"] | None
+    """MXN para los importes y null para count."""
+    invoice_count: int
+    """Cantidad de CFDI, incluidos los que no se pudieron convertir a pesos."""
+    value: float | None
+    """Resultado en pesos. Es null si no hay CFDI o si falta el tipo de cambio de algún importe distinto de cero. Con count es invoice_count, incluso si es cero."""
+    known_value: float | None
+    """Suma de los importes que se pudieron expresar en pesos. Es cero si se omitieron todos y null si no hay CFDI. Con count es invoice_count."""
+    missing_exchange_rate_count: int
+    """Número de CFDI que se omitieron porque faltaba un tipo de cambio válido para un importe distinto de cero. Con count siempre es cero."""
+    example_missing_exchange_rate_invoice: str | None
+    """Id de un CFDI omitido por falta de tipo de cambio (sat_…) para consultarlo en GET /v1/sat_invoices/{id}. Es null si no se omitió ninguno."""
+    group_count: int
+    """Cantidad de grupos antes de aplicar limit. Con group_by=none es cero."""
+    truncated: bool
+    """true si hay más grupos de los que permite limit."""
+    groups: list[SatInvoiceSummaryGroupsItem]
+    """Los meses o años más recientes en orden cronológico. Los demás grupos van de mayor a menor known_value y los empates se ordenan por key. Con group_by=none la lista queda vacía."""
+
+
+class SatInvoicePayment(TypedDict):
+    """Un pago aplicado a una factura según un complemento de pago."""
+    id: str
+    """Identificador del objeto, con su prefijo (iss_, inv_, ret_, cus_, prd_, emp_, bat_, brn_, whs_, stm_, adj_, evt_, whe_)."""
+    livemode: bool
+    """true en producción (llaves fk_live_), false en pruebas (fk_test_). Lo de pruebas no vale ante el SAT."""
+    object: Literal["sat_invoice_payment"]
+    """Qué tipo de objeto es («invoice», «customer»…)."""
+    issuer: str
+    """El emisor (iss_…)."""
+    invoice: str
+    """Factura a la que se aplicó el pago (sat_…)."""
+    receipt: str
+    """Complemento de pago (sat_…). Use este id para consultar o descargar el comprobante."""
+    uuid: str
+    """Folio fiscal del complemento de pago."""
+    series: str | None
+    """Serie (Serie), hasta 25 caracteres. Cada serie lleva sus propios folios."""
+    folio: str | None
+    """Folio (Folio). Fiscalisto asigna el siguiente de la serie; mande uno solo si debe ser ese."""
+    paid_at: str
+    """FechaPago tal como aparece en el XML."""
+    payment_form: str | None
+    """Forma de pago (FormaPago), clave de c_FormaPago: 01 efectivo, 03 transferencia, 04 tarjeta de crédito, 28 débito, 99 por definir… Obligatoria con PUE; con PPD es 99."""
+    installment: float | None
+    """Número de parcialidad del documento relacionado (NumParcialidad), o null si no está disponible."""
+    currency: str | None
+    """Moneda del documento relacionado. Si falta en el vínculo del pago, se usa la moneda de la factura. Los saldos y el importe aplicado están en esa moneda."""
+    previous_balance: float | None
+    """Saldo anterior de la factura (ImpSaldoAnt)."""
+    amount_paid: float | None
+    """Importe aplicado a esta factura. El mismo complemento puede cubrir otras facturas."""
+    balance_after: float | None
+    """Saldo que indicaba el complemento después de esta parcialidad. Puede haber cambiado desde entonces."""
+    payment_currency: str | None
+    """Moneda en que se recibió el pago."""
+    equivalence: float | None
+    """EquivalenciaDR del XML en unidades de la moneda de la factura por unidad de la moneda del pago."""
+    sat_status: Literal["active", "canceled"] | None
+    """Estado del complemento. Un complemento cancelado se conserva como antecedente. null indica que aún se desconoce el estado."""
+    cancellation_pending: bool
+    """La cancelación del complemento sigue en trámite."""
+
+
+class PurchaseSpendSummaryMonthlyItem(TypedDict):
+    month: str
+    """Mes del movimiento en formato AAAA-MM."""
+    value: float | None
+    """Total en pesos o null si falta algún tipo de cambio."""
+    known: float
+    """Importe que sí se pudo convertir a pesos."""
+    missing_fx: int
+    """Partidas o pagos sin tipo de cambio válido."""
+
+
+# Periodo elegido con sus fechas, movimientos y cobertura en pesos.
+PurchaseSpendSummaryCurrent = TypedDict(
+    "PurchaseSpendSummaryCurrent",
+    {
+        "from": "str",
+        "to": "str",
+        "entries": "int",
+        "value": "float | None",
+        "known": "float",
+        "missing_fx": "int",
+    },
+)
+
+
+# Periodo anterior comparable y su propia cobertura en pesos.
+PurchaseSpendSummaryPrevious = TypedDict(
+    "PurchaseSpendSummaryPrevious",
+    {
+        "from": "str",
+        "to": "str",
+        "entries": "int",
+        "value": "float | None",
+        "known": "float",
+        "missing_fx": "int",
+    },
+)
+
+
+class PurchaseSpendSummaryChange(TypedDict):
+    quantity_effect: float
+    """Cambio de unidades de cada producto al precio promedio anterior, en pesos."""
+    price_effect: float
+    """Cambio del precio promedio en pesos por las unidades del periodo elegido."""
+    current_only: float
+    """Total de los productos que solo aparecen en el periodo elegido, en pesos."""
+    previous_only: float
+    """Importe con signo negativo de los productos exclusivos del periodo anterior, en pesos."""
+    net: float
+    """Importe actual menos el anterior en pesos. Es la suma de los cuatro efectos con signo."""
+
+
+class PurchaseSpendSummaryDirectInCategoryCurrent(TypedDict):
+    """Importe del grupo en el periodo elegido y su cobertura en pesos."""
+    value: float | None
+    """Total en pesos o null si falta algún tipo de cambio."""
+    known: float
+    """Importe que sí se pudo convertir a pesos."""
+    missing_fx: int
+    """Partidas o pagos sin tipo de cambio válido."""
+
+
+class PurchaseSpendSummaryDirectInCategoryPrevious(TypedDict):
+    """Importe del grupo en el periodo anterior y su cobertura en pesos."""
+    value: float | None
+    """Total en pesos o null si falta algún tipo de cambio."""
+    known: float
+    """Importe que sí se pudo convertir a pesos."""
+    missing_fx: int
+    """Partidas o pagos sin tipo de cambio válido."""
+
+
+class PurchaseSpendSummaryDirectInCategory(TypedDict):
+    product_count: int
+    """Productos distintos de este grupo en el periodo elegido."""
+    supplier_count: int
+    """Proveedores distintos de este grupo en el periodo elegido."""
+    current: PurchaseSpendSummaryDirectInCategoryCurrent
+    """Importe del grupo en el periodo elegido y su cobertura en pesos."""
+    previous: PurchaseSpendSummaryDirectInCategoryPrevious
+    """Importe del grupo en el periodo anterior y su cobertura en pesos."""
+
+
+class PurchaseSpendSummaryCategoriesItemCurrent(TypedDict):
+    """Importe del grupo en el periodo elegido y su cobertura en pesos."""
+    value: float | None
+    """Total en pesos o null si falta algún tipo de cambio."""
+    known: float
+    """Importe que sí se pudo convertir a pesos."""
+    missing_fx: int
+    """Partidas o pagos sin tipo de cambio válido."""
+
+
+class PurchaseSpendSummaryCategoriesItemPrevious(TypedDict):
+    """Importe del grupo en el periodo anterior y su cobertura en pesos."""
+    value: float | None
+    """Total en pesos o null si falta algún tipo de cambio."""
+    known: float
+    """Importe que sí se pudo convertir a pesos."""
+    missing_fx: int
+    """Partidas o pagos sin tipo de cambio válido."""
+
+
+class PurchaseSpendSummaryCategoriesItem(TypedDict):
+    name: str
+    """Nombre."""
+    path: str | None
+    """Ruta completa de la categoría, o null en Sin categoría."""
+    product_count: int
+    """Productos distintos de este grupo en el periodo elegido."""
+    supplier_count: int
+    """Proveedores distintos de este grupo en el periodo elegido."""
+    current: PurchaseSpendSummaryCategoriesItemCurrent
+    """Importe del grupo en el periodo elegido y su cobertura en pesos."""
+    previous: PurchaseSpendSummaryCategoriesItemPrevious
+    """Importe del grupo en el periodo anterior y su cobertura en pesos."""
+
+
+class PurchaseSpendSummaryProductsItemChange(TypedDict):
+    quantity_effect: float
+    """Cambio de unidades de cada producto al precio promedio anterior, en pesos."""
+    price_effect: float
+    """Cambio del precio promedio en pesos por las unidades del periodo elegido."""
+    current_only: float
+    """Total de los productos que solo aparecen en el periodo elegido, en pesos."""
+    previous_only: float
+    """Importe con signo negativo de los productos exclusivos del periodo anterior, en pesos."""
+    net: float
+    """Importe actual menos el anterior en pesos. Es la suma de los cuatro efectos con signo."""
+
+
+class PurchaseSpendSummaryProductsItemCurrent(TypedDict):
+    """Importe del grupo en el periodo elegido y su cobertura en pesos."""
+    value: float | None
+    """Total en pesos o null si falta algún tipo de cambio."""
+    known: float
+    """Importe que sí se pudo convertir a pesos."""
+    missing_fx: int
+    """Partidas o pagos sin tipo de cambio válido."""
+
+
+class PurchaseSpendSummaryProductsItemPrevious(TypedDict):
+    """Importe del grupo en el periodo anterior y su cobertura en pesos."""
+    value: float | None
+    """Total en pesos o null si falta algún tipo de cambio."""
+    known: float
+    """Importe que sí se pudo convertir a pesos."""
+    missing_fx: int
+    """Partidas o pagos sin tipo de cambio válido."""
+
+
+class PurchaseSpendSummaryProductsItem(TypedDict):
+    product: str
+    """ID del producto del catálogo (prd_…)."""
+    description: str
+    """Descripción."""
+    category: str | None
+    """Ruta actual en el catálogo, o null sin categoría o en pagos."""
+    quantity: float
+    """Unidades con importe en pesos en el periodo elegido."""
+    previous_quantity: float
+    """Unidades con importe en pesos en el periodo anterior."""
+    change: PurchaseSpendSummaryProductsItemChange | None
+    """Desglose del cambio de este producto en pesos, o null si falta conversión."""
+    unit: str | None
+    """Unidad del producto en el catálogo, o null si no está disponible."""
+    order_count: int
+    """Órdenes distintas del periodo elegido con unidades de este producto valoradas en pesos."""
+    supplier_count: int
+    """Proveedores distintos de este grupo en el periodo elegido."""
+    unit_price: float | None
+    """Precio promedio por unidad en pesos. Es null sin cantidades comparables, si falta el tipo de cambio o si se agrupan distintos productos."""
+    previous_unit_price: float | None
+    """Precio promedio por unidad en el periodo anterior con el mismo criterio."""
+    current: PurchaseSpendSummaryProductsItemCurrent
+    """Importe del grupo en el periodo elegido y su cobertura en pesos."""
+    previous: PurchaseSpendSummaryProductsItemPrevious
+    """Importe del grupo en el periodo anterior y su cobertura en pesos."""
+
+
+class PurchaseSpendSummarySuppliersItemCurrent(TypedDict):
+    """Importe del grupo en el periodo elegido y su cobertura en pesos."""
+    value: float | None
+    """Total en pesos o null si falta algún tipo de cambio."""
+    known: float
+    """Importe que sí se pudo convertir a pesos."""
+    missing_fx: int
+    """Partidas o pagos sin tipo de cambio válido."""
+
+
+class PurchaseSpendSummarySuppliersItemPrevious(TypedDict):
+    """Importe del grupo en el periodo anterior y su cobertura en pesos."""
+    value: float | None
+    """Total en pesos o null si falta algún tipo de cambio."""
+    known: float
+    """Importe que sí se pudo convertir a pesos."""
+    missing_fx: int
+    """Partidas o pagos sin tipo de cambio válido."""
+
+
+class PurchaseSpendSummarySuppliersItem(TypedDict):
+    supplier_order: str
+    """ID de una orden (pur_…) que identifica al proveedor aunque comparta un RFC genérico. Envíelo como supplier_order."""
+    tax_id: str
+    """RFC (Rfc), 12 caracteres una persona moral y 13 una física."""
+    name: str | None
+    """Nombre."""
+    unit_price: float | None
+    """Precio promedio por unidad en pesos. Es null sin cantidades comparables, si falta el tipo de cambio o si se agrupan distintos productos."""
+    previous_unit_price: float | None
+    """Precio promedio por unidad en el periodo anterior con el mismo criterio."""
+    current: PurchaseSpendSummarySuppliersItemCurrent
+    """Importe del grupo en el periodo elegido y su cobertura en pesos."""
+    previous: PurchaseSpendSummarySuppliersItemPrevious
+    """Importe del grupo en el periodo anterior y su cobertura en pesos."""
+
+
+class PurchaseSpendSummaryEntriesItemSupplier(TypedDict):
+    """RFC y nombre del proveedor en la orden de compra."""
+    tax_id: str
+    """RFC (Rfc), 12 caracteres una persona moral y 13 una física."""
+    name: str | None
+    """Nombre."""
+
+
+class PurchaseSpendSummaryEntriesItem(TypedDict):
+    order: str
+    """ID de la orden (pur_…) a la que corresponde este movimiento."""
+    number: str
+    """Serie y folio de la orden de compra."""
+    order_status: str
+    """Estado actual de la orden de compra."""
+    day: str
+    """Fecha de la orden para las partidas o del pago para los desembolsos."""
+    kind: Literal["line", "payment", "advance", "direct"]
+    """line identifica una partida. payment, advance y direct distinguen un pago, un anticipo y una compra directa pagada."""
+    warehouse: str
+    """ID del almacén de la orden (whs_…)."""
+    supplier: PurchaseSpendSummaryEntriesItemSupplier
+    """RFC y nombre del proveedor en la orden de compra."""
+    product: str | None
+    """Producto (prd_…) de la partida. En pagos es null."""
+    description: str | None
+    """Descripción."""
+    category: str | None
+    """Ruta actual en el catálogo, o null sin categoría o en pagos."""
+    quantity: float | None
+    """Unidades pedidas o recibidas en esta partida, o null en pagos."""
+    unit: str | None
+    """Unidad del producto en el catálogo, o null si no está disponible."""
+    payment_method: str | None
+    """Forma de pago registrada, o null para partidas y movimientos sin ese dato."""
+    currency: str
+    """Moneda de la orden en la que viene original."""
+    exchange_rate: float | None
+    """Pesos por unidad de la moneda de la orden. Vale 1 para MXN y null si falta una conversión válida."""
+    original: float
+    """Importe de la partida o del pago en la moneda de la orden, antes de convertir."""
+    amount_mxn: float | None
+    """Importe de este movimiento en pesos, redondeado a centavos. Null sin tipo de cambio válido."""
+
+
+class PurchaseSpendSummary(TypedDict):
+    """Compras del emisor por categoría, producto y proveedor o pagos registrados por proveedor, con las órdenes que explican cada importe."""
+    object: Literal["purchase_spend_summary"]
+    """Qué tipo de objeto es («invoice», «customer»…)."""
+    livemode: bool
+    """true en producción (llaves fk_live_), false en pruebas (fk_test_). Lo de pruebas no vale ante el SAT."""
+    issuer: str
+    """El emisor (iss_…)."""
+    basis: Literal["ordered", "received", "paid"]
+    """ordered o received por fecha de la orden, o paid por fecha del pago registrado."""
+    currency: Literal["MXN"]
+    """Los totales y precios promedio se expresan en pesos mexicanos."""
+    monthly: list[PurchaseSpendSummaryMonthlyItem]
+    """Meses del periodo elegido que tienen movimientos, en orden cronológico."""
+    current: PurchaseSpendSummaryCurrent
+    """Periodo elegido con sus fechas, movimientos y cobertura en pesos."""
+    previous: PurchaseSpendSummaryPrevious
+    """Periodo anterior comparable y su propia cobertura en pesos."""
+    change: PurchaseSpendSummaryChange | None
+    """Cuánto cambió el importe en pesos por cantidad y por precio promedio para los mismos productos. Los exclusivos de cada periodo van por separado. Null en Pagado o si falta conversión."""
+    direct_in_category: PurchaseSpendSummaryDirectInCategory | None
+    """Productos asignados a la categoría consultada, fuera de sus subcategorías. Null si no hay ambos grupos."""
+    category_count: int
+    """Categorías en este nivel con movimientos en cualquiera de los dos periodos, antes de paginar."""
+    product_count: int
+    """Productos con movimientos en cualquiera de los dos periodos antes de paginar. En pagos es cero."""
+    supplier_count: int
+    """Proveedores con movimientos en cualquiera de los dos periodos antes de paginar."""
+    categories: list[PurchaseSpendSummaryCategoriesItem]
+    """Categorías del siguiente nivel. Las partidas asignadas directamente a la categoría consultada se ven en products."""
+    products: list[PurchaseSpendSummaryProductsItem]
+    """Productos y cantidades con precio en pesos. Los pagos no se reparten entre productos."""
+    suppliers: list[PurchaseSpendSummarySuppliersItem]
+    """Cada proveedor incluye una orden de referencia para consultarlo aunque comparta un RFC genérico."""
+    detail_period: Literal["current", "previous"]
+    """Periodo al que corresponden los movimientos de entries."""
+    missing_fx_only: bool
+    """Si es true, entries solo contiene movimientos sin tipo de cambio válido. Los totales conservan todos los movimientos."""
+    entry_count: int
+    """Total de movimientos del detalle antes de paginar y después de aplicar missing_fx."""
+    entries: list[PurchaseSpendSummaryEntriesItem]
+    """Partidas o movimientos de pago con su orden. original conserva la moneda de la orden y amount_mxn es null sin tipo de cambio."""
+    limit: int
+    """Máximo de filas por lista en esta página."""
+    offset: int
+    """Número de filas omitidas al inicio de cada lista."""
+    next_offset: int | None
+    """Envíelo en offset con los mismos filtros y límite. Es null cuando se agotan todas las listas."""
+
+
+# Gasto del periodo elegido. Las fechas incluyen ambos extremos.
+ExpenseSummaryCurrent = TypedDict(
+    "ExpenseSummaryCurrent",
+    {
+        "from": "str",
+        "through": "str",
+        "value": "float | None",
+        "known_value": "float",
+        "missing_exchange_rate_count": "int",
+        "example_missing_exchange_rate_invoice": "str | None",
+    },
+)
+
+
+# Gasto del periodo de comparación. Las fechas incluyen ambos extremos.
+ExpenseSummaryPrevious = TypedDict(
+    "ExpenseSummaryPrevious",
+    {
+        "from": "str",
+        "through": "str",
+        "value": "float | None",
+        "known_value": "float",
+        "missing_exchange_rate_count": "int",
+        "example_missing_exchange_rate_invoice": "str | None",
+    },
+)
+
+
+class ExpenseSummaryExcludedTransfers(TypedDict):
+    """Movimientos de fondos del periodo elegido que se excluyeron del gasto. invoice_count cuenta las facturas de ingreso."""
+    invoice_count: int
+    """Facturas de ingreso clasificadas como movimientos de fondos en el periodo elegido. No incluye notas de crédito."""
+    credit_note_count: int
+    """Notas de crédito clasificadas como movimientos fuera del gasto en el periodo elegido."""
+    value: float | None
+    """Importe en pesos. Es null si falta el tipo de cambio de algún CFDI con importe neto distinto de cero."""
+    known_value: float
+    """Importe neto que sí se pudo expresar en pesos, aun si el total está incompleto."""
+    missing_exchange_rate_count: int
+    """Número de CFDI con importe neto distinto de cero que no se pudieron convertir a pesos."""
+    example_missing_exchange_rate_invoice: str | None
+    """Id de un CFDI sin tipo de cambio válido para consultar en GET /v1/sat_invoices/{id}. Es null cuando no falta ninguno."""
+
+
+class ExpenseSummaryCategoriesItem(TypedDict):
+    name: str
+    """Nombre."""
+    known_value: float
+    """Gasto neto conocido de la categoría en pesos antes de impuestos, en el periodo elegido."""
+
+
+class ExpenseSummaryMonthlyTotalsItem(TypedDict):
+    month: str
+    """Un solo mes, del 1 al 12 (MesIni y MesFin iguales)."""
+    value: float | None
+    """Importe en pesos. Es null si falta el tipo de cambio de algún CFDI con importe neto distinto de cero."""
+    known_value: float
+    """Importe neto que sí se pudo expresar en pesos, aun si el total está incompleto."""
+    missing_exchange_rate_count: int
+    """Número de CFDI con importe neto distinto de cero que no se pudieron convertir a pesos."""
+    example_missing_exchange_rate_invoice: str | None
+    """Id de un CFDI sin tipo de cambio válido para consultar en GET /v1/sat_invoices/{id}. Es null cuando no falta ninguno."""
+
+
+class ExpenseSummaryByMonthItem(TypedDict):
+    month: str
+    """Un solo mes, del 1 al 12 (MesIni y MesFin iguales)."""
+    category: str
+    """Categoría del gasto en este mes."""
+    known_value: float
+    """Gasto neto conocido del mes y la categoría en pesos antes de impuestos."""
+
+
+class ExpenseSummarySuppliersItem(TypedDict):
+    tax_id: str
+    """RFC (Rfc), 12 caracteres una persona moral y 13 una física."""
+    name: str | None
+    """Nombre."""
+    known_value: float
+    """Gasto neto conocido con el proveedor en pesos antes de impuestos, en el periodo elegido."""
+    previous_known_value: float
+    """Gasto neto conocido con el proveedor en pesos antes de impuestos, en el periodo de comparación."""
+    invoice_count: int
+    """Facturas de ingreso del proveedor en el periodo elegido, sin movimientos de fondos ni notas de crédito."""
+
+
+class ExpenseSummary(TypedDict):
+    """Gasto de un emisor por fecha del CFDI, con el periodo anterior, las categorías y los principales proveedores."""
+    object: Literal["expense_summary"]
+    """Qué tipo de objeto es («invoice», «customer»…)."""
+    livemode: bool
+    """true en producción (llaves fk_live_), false en pruebas (fk_test_). Lo de pruebas no vale ante el SAT."""
+    issuer: str
+    """El emisor (iss_…)."""
+    currency: Literal["MXN"]
+    """Moneda, clave ISO 4217 de c_Moneda (MXN, USD, EUR…). Por omisión MXN."""
+    current: ExpenseSummaryCurrent
+    """Gasto del periodo elegido. Las fechas incluyen ambos extremos."""
+    previous: ExpenseSummaryPrevious
+    """Gasto del periodo de comparación. Las fechas incluyen ambos extremos."""
+    excluded_transfers: ExpenseSummaryExcludedTransfers
+    """Movimientos de fondos del periodo elegido que se excluyeron del gasto. invoice_count cuenta las facturas de ingreso."""
+    categories: list[ExpenseSummaryCategoriesItem]
+    """Importes conocidos del periodo elegido por categoría, de mayor a menor."""
+    monthly_totals: list[ExpenseSummaryMonthlyTotalsItem]
+    """Gasto de cada mes (AAAA-MM) antes de redondear las categorías. Úselo para conciliar centavos y detectar meses incompletos."""
+    by_month: list[ExpenseSummaryByMonthItem]
+    """Importes conocidos por mes (AAAA-MM) y categoría del periodo elegido. Se omiten las combinaciones sin registros."""
+    supplier_count: int
+    """Número de proveedores con gasto conocido positivo, antes de limitar la lista a 25."""
+    suppliers: list[ExpenseSummarySuppliersItem]
+    """Hasta 25 proveedores con mayor gasto conocido en el periodo elegido. previous_known_value corresponde al periodo de comparación e invoice_count cuenta las facturas de ingreso del periodo elegido."""
+
+
+class ExpenseReviewThresholds(TypedDict):
+    """Reglas de la empresa. Un umbral en null no se aplica."""
+    new_supplier_amount: float | None
+    """Factura mínima para revisar a un proveedor nuevo."""
+    spike_amount: float | None
+    """Gasto mensual mínimo para revisar un aumento inusual."""
+    spike_multiplier: float | None
+    """Cuántas veces debe superar el promedio mensual."""
+    price_increase_percent: float | None
+    """Alza porcentual por encima de la cual se avisa."""
+    waiting_for: list[Literal["new_supplier", "spike"]]
+    """Reglas activas que necesitan un monto para empezar a revisar."""
+
+
+class ExpenseReviewItemsItem(TypedDict):
+    key: str
+    """Clave del aviso en Para revisar."""
+    kind: Literal["new_supplier", "category_spike", "supplier_spike", "price_increase", "service_charge_increase"]
+    """Proveedor nuevo, gasto inusual por categoría o proveedor, aumento de precio o de cobro por servicio."""
+    month: str
+    """El mes (AAAA-MM)."""
+    title: str
+    """Título del aviso en la app."""
+    detail: str
+    """Por qué conviene revisarlo."""
+    supplier_tax_id: str | None
+    """RFC del proveedor, o null en un aviso por categoría."""
+    amount: float
+    """Importe sin impuestos en pesos. Para un alza es el precio unitario o el cobro por servicio del último mes de compra."""
+    sat_invoice: str | None
+    """Un CFDI relacionado (sat_…), o null si no hay uno disponible."""
+    status: Literal["open", "reviewed"]
+    """Abierto (open) o revisado (reviewed)."""
+    reviewed_at: str | None
+    """Cuándo se revisó, o null si está abierto."""
+
+
+# Gastos para revisar de un emisor.
+ExpenseReview = TypedDict(
+    "ExpenseReview",
+    {
+        "object": "Literal[\"expense_review\"]",
+        "livemode": "bool",
+        "issuer": "str",
+        "months": "int",
+        "from": "str",
+        "through": "str",
+        "currency": "Literal[\"MXN\"]",
+        "missing_fx": "int",
+        "thresholds": "ExpenseReviewThresholds",
+        "items": "list[ExpenseReviewItemsItem]",
+        "has_more": "bool",
+        "next_cursor": "str | None",
+    },
+)
 
 
 class SatRetentionIssuedBy(TypedDict):
@@ -11648,7 +12511,7 @@ class PurchaseOrderLinesItem(TypedDict):
     """Su SKU."""
     quantity: float
     """Lo pedido, en la unidad del producto."""
-    unit_price: float
+    unit_price: NotRequired[float]
     """Precio por unidad antes de impuestos, en la moneda de la orden."""
     iva_rate: Literal["0", "0.16", "0.08", "exempt"]
     """Su tasa de IVA."""
@@ -11656,7 +12519,7 @@ class PurchaseOrderLinesItem(TypedDict):
     """Su descuento, en %."""
     ieps_rate: float | None
     """Su IEPS como % del importe."""
-    ieps_quota: float | None
+    ieps_quota: NotRequired[float | None]
     """Su IEPS en pesos por unidad."""
     supplier_code: str | None
     """El código del proveedor."""
@@ -11667,11 +12530,11 @@ class PurchaseOrderLinesItem(TypedDict):
     quantity_invoiced: float
     """Lo que ha facturado el proveedor."""
     quantity_pending: float
-    """Lo que falta por llegar."""
+    """Lo que aún puede llegar. Vale cero si se cerró o canceló la orden o se canceló el resto."""
 
 
 class PurchaseOrder(TypedDict):
-    """Una orden de compra: lo que se le pide a un proveedor, aprobado si hace falta, enviado, recibido, facturado y pagado."""
+    """Una orden de compra incluye el proveedor, las partidas y el avance de las entregas. Sin inventario:costos, se omiten los precios, importes, cuotas de IEPS, retenciones y el estado de pago."""
     id: str
     """Identificador del objeto, con su prefijo (iss_, inv_, ret_, cus_, prd_, emp_, bat_, brn_, whs_, stm_, adj_, evt_, whe_)."""
     livemode: bool
@@ -11708,22 +12571,24 @@ class PurchaseOrder(TypedDict):
     """Lo que se pide."""
     discount_percent: float | None
     """Un descuento a toda la orden, en %."""
-    discount_amount: float | None
+    discount_amount: NotRequired[float | None]
     """Un descuento a toda la orden, en su moneda."""
-    isr_withholding_rate: float | None
+    isr_withholding_rate: NotRequired[float | None]
     """El ISR que se le retiene, en %."""
-    iva_withholding_rate: float | None
+    iva_withholding_rate: NotRequired[float | None]
     """El IVA que se le retiene, en %."""
-    subtotal: float
+    subtotal: NotRequired[float]
     """Antes de descuentos e impuestos."""
-    tax: float
+    tax: NotRequired[float]
     """Su IVA."""
-    total: float
+    total: NotRequired[float]
     """Lo que se paga: menos descuentos, más IEPS e IVA, menos retenciones."""
-    amount_paid: float
-    """Lo pagado: su anticipo y los pagos no anulados."""
-    payment_status: Literal["unpaid", "partial", "paid"]
+    amount_paid: NotRequired[float]
+    """Incluye el anticipo, los pagos vigentes y, si registró una compra directa pagada, el pago de esa compra."""
+    payment_status: NotRequired[Literal["unpaid", "partial", "paid"]]
     """Sin pagar, en parte o pagada."""
+    payment_needs_review: NotRequired[bool]
+    """La compra tiene fecha de pago pero su registro quedó incompleto. Si es true, revise la orden antes de pagar de nuevo."""
     supplier_response: Literal["confirmed", "changes"] | None
     """Lo que respondió el proveedor en su página: confirmed, o changes (propuso cambios; POST /v1/purchase_orders/{id}/accept_changes los acepta)."""
     supplier_note: str | None
@@ -11751,7 +12616,7 @@ class PurchaseOrderHistoryEntry(TypedDict):
     type: str
     """Qué pasó: created, edited, approval_requested, approved, rejected, sent, viewed, supplier_confirmed, supplier_proposed_changes, invoice, received, registered, closed, canceled, reopened, payment, payment_voided, comment…"""
     detail: str | None
-    """Lo que se muestra: qué cambió, el comentario, la factura."""
+    """El cambio, comentario o factura. Sin inventario:costos, los eventos que pueden incluir importes llevan null."""
     reason: str | None
     """El motivo de cambio, si se dio."""
     by: Literal["user", "api"] | None
@@ -14886,7 +15751,7 @@ class FxRevaluationDocumentsItem(TypedDict):
     series_folio: str | None
     """Su serie y folio, o null si no tiene."""
     date: str
-    """Fecha de emisión (Fecha), hora de la Ciudad de México."""
+    """Fecha de emisión (Fecha), en la hora del lugar de expedición."""
     currency: str
     """Moneda de la factura pagada (MonedaDR)."""
     balance: float
@@ -15753,7 +16618,7 @@ class EmployeeDocument(TypedDict):
     employee_name: str
     """El nombre del empleado."""
     kind: Literal["contrato", "anexo", "teletrabajo", "aviso", "convenio", "rescision", "constancia", "otro", "renuncia", "identificacion", "curp", "constancia_fiscal", "nss", "domicilio", "acta", "cuenta", "infonavit", "estudios", "licencia", "medico", "alta_imss", "acuse_rescision", "convenio_ratificado", "aviso_pension", "otro_archivo"]
-    """Qué es: un documento que se firma (contrato, anexo, teletrabajo, aviso, convenio, rescision, constancia, otro, renuncia) o un archivo del expediente (identificacion, curp, domicilio…)."""
+    """Qué es: un documento que se firma (contrato, anexo, teletrabajo, aviso, convenio, rescision, constancia, otro, renuncia) o un archivo del expediente (identificacion, curp, domicilio…). De un certificado médico (medico) la API solo dice que existe: su nota y sus fechas van en null."""
     title: str
     """El título."""
     status: Literal["draft", "sent", "signed", "paper", "file", "void"]
@@ -16737,7 +17602,7 @@ class AnnualReturnCapturedTaxAccountsOpening(TypedDict):
 
 class AnnualReturnCapturedTaxAccountsMovementsItem(TypedDict):
     date: str
-    """Fecha de emisión (Fecha), hora de la Ciudad de México."""
+    """Fecha de emisión (Fecha), en la hora del lugar de expedición."""
     type: Literal["dividend_paid", "dividend_received", "capital_contribution", "capital_reduction"]
     """Tipo de comprobante (TipoDeComprobante): I ingreso, E egreso, P pago, T traslado, N nómina."""
     amount: float
@@ -17734,7 +18599,7 @@ class ResicoAnnualReturnCapturedTaxAccountsOpening(TypedDict):
 
 class ResicoAnnualReturnCapturedTaxAccountsMovementsItem(TypedDict):
     date: str
-    """Fecha de emisión (Fecha), hora de la Ciudad de México."""
+    """Fecha de emisión (Fecha), en la hora del lugar de expedición."""
     type: Literal["dividend_paid", "dividend_received", "capital_contribution", "capital_reduction"]
     """Tipo de comprobante (TipoDeComprobante): I ingreso, E egreso, P pago, T traslado, N nómina."""
     amount: float
@@ -19870,7 +20735,7 @@ class TrialBalance(TypedDict):
 
 class GeneralLedgerAccountsItemMovementsItem(TypedDict):
     date: str
-    """Fecha de emisión (Fecha), hora de la Ciudad de México."""
+    """Fecha de emisión (Fecha), en la hora del lugar de expedición."""
     journal_entry: str
     """La póliza (el mismo id de GET /v1/accounting/journal_entries)."""
     type: Literal["invoice", "payment_received", "payment_made", "payroll", "employee_expenses", "depreciation", "manual", "asset_disposal", "bank_identification", "foreign_supplier_operations", "prepaid_amortization", "pos_shift_close"]
@@ -20684,6 +21549,266 @@ class TaxDeadlines(TypedDict):
     """Persona física: la pregunta de la regla 2.8.1.17 por año."""
 
 
+MonthlyTaxSummaryCoveragePendingPaymentXml = TypedDict(
+    "MonthlyTaxSummaryCoveragePendingPaymentXml",
+    {
+        "from": "str",
+        "through": "str",
+        "issued": "bool",
+        "received": "bool",
+    },
+)
+
+
+MonthlyTaxSummaryCoverageIssuedCoveredItem = TypedDict(
+    "MonthlyTaxSummaryCoverageIssuedCoveredItem",
+    {
+        "from": "str",
+        "to": "str",
+    },
+)
+
+
+MonthlyTaxSummaryCoverageIssuedMissingItem = TypedDict(
+    "MonthlyTaxSummaryCoverageIssuedMissingItem",
+    {
+        "from": "str",
+        "to": "str",
+    },
+)
+
+
+MonthlyTaxSummaryCoverageIssuedUnconfirmedItem = TypedDict(
+    "MonthlyTaxSummaryCoverageIssuedUnconfirmedItem",
+    {
+        "from": "str",
+        "to": "str",
+    },
+)
+
+
+class MonthlyTaxSummaryCoverageIssued(TypedDict):
+    """Cobertura de las descargas del SAT para los XML que emitió el RFC seleccionado."""
+    state: Literal["complete", "partial", "missing", "future", "unknown"]
+    """Cobertura de los XML del SAT hasta through. Un XML cargado a mano no acredita por sí solo todos los días."""
+    covered: list[MonthlyTaxSummaryCoverageIssuedCoveredItem]
+    """Días cubiertos por las descargas."""
+    missing: list[MonthlyTaxSummaryCoverageIssuedMissingItem]
+    """Días sin cobertura confirmada de XML del SAT."""
+    unconfirmed: list[MonthlyTaxSummaryCoverageIssuedUnconfirmedItem]
+    """Días incluidos en un intento de descarga aún sin confirmar."""
+
+
+MonthlyTaxSummaryCoverageReceivedCoveredItem = TypedDict(
+    "MonthlyTaxSummaryCoverageReceivedCoveredItem",
+    {
+        "from": "str",
+        "to": "str",
+    },
+)
+
+
+MonthlyTaxSummaryCoverageReceivedMissingItem = TypedDict(
+    "MonthlyTaxSummaryCoverageReceivedMissingItem",
+    {
+        "from": "str",
+        "to": "str",
+    },
+)
+
+
+MonthlyTaxSummaryCoverageReceivedUnconfirmedItem = TypedDict(
+    "MonthlyTaxSummaryCoverageReceivedUnconfirmedItem",
+    {
+        "from": "str",
+        "to": "str",
+    },
+)
+
+
+class MonthlyTaxSummaryCoverageReceived(TypedDict):
+    """Cobertura de las descargas del SAT para los XML que recibió el RFC seleccionado."""
+    state: Literal["complete", "partial", "missing", "future", "unknown"]
+    """Cobertura de los XML del SAT hasta through. Un XML cargado a mano no acredita por sí solo todos los días."""
+    covered: list[MonthlyTaxSummaryCoverageReceivedCoveredItem]
+    """Días cubiertos por las descargas."""
+    missing: list[MonthlyTaxSummaryCoverageReceivedMissingItem]
+    """Días sin cobertura confirmada de XML del SAT."""
+    unconfirmed: list[MonthlyTaxSummaryCoverageReceivedUnconfirmedItem]
+    """Días incluidos en un intento de descarga aún sin confirmar."""
+
+
+class MonthlyTaxSummaryCoverage(TypedDict):
+    """Cobertura de los XML emitidos y recibidos en el periodo."""
+    through: str | None
+    """Último día que se revisa en la cobertura del SAT, como máximo ayer. Es null si aún no ha transcurrido un día completo del mes."""
+    pending_payment_xml: MonthlyTaxSummaryCoveragePendingPaymentXml | None
+    """Días que conviene verificar si hay facturas PPD con saldo y no se confirmó la descarga de los XML del 1 al 5 del mes siguiente. Es null si esta revisión no detectó un faltante."""
+    issued: MonthlyTaxSummaryCoverageIssued
+    """Cobertura de las descargas del SAT para los XML que emitió el RFC seleccionado."""
+    received: MonthlyTaxSummaryCoverageReceived
+    """Cobertura de las descargas del SAT para los XML que recibió el RFC seleccionado."""
+
+
+class MonthlyTaxSummaryKnown(TypedDict):
+    """Importes en pesos calculados con los datos disponibles, incluso si partial es true."""
+    income: float
+    """Ingresos cobrados sin IVA que se pudieron calcular."""
+    expenses: float
+    """Gastos pagados sin IVA que se pudieron calcular."""
+    vat_charged: float
+    """IVA trasladado cobrado en el mes."""
+    vat_creditable: float
+    """IVA acreditable del mes calculado en Impuestos."""
+    vat_withheld_by_customers: float
+    """IVA que le retuvieron sus clientes."""
+    vat_net: float
+    """IVA neto con los datos disponibles, antes de acreditar saldos anteriores."""
+    income_tax_withheld_by_customers: float
+    """ISR que le retuvieron sus clientes."""
+    vat_withheld_from_suppliers: float
+    """IVA que retuvo a sus proveedores."""
+    income_tax_withheld_from_suppliers: float
+    """ISR que retuvo a sus proveedores."""
+
+
+class MonthlyTaxSummaryIncomeTax(TypedDict):
+    """Pago provisional de ISR y datos que faltan para estimarlo."""
+    status: Literal["unavailable", "no_monthly_payment", "regime_required", "coefficient_required", "prior_payments_required", "review_required", "partial", "estimated"]
+    """Estado del cálculo de ISR. Solo estimated incluye un pago provisional en estimated_payment."""
+    regime: str | None
+    """Régimen elegido en Impuestos, o null sin configurar."""
+    estimated_payment: float | None
+    """Pago provisional de ISR estimado en pesos. Es null cuando faltan datos o se debe revisar el cálculo."""
+    known_payment: float | None
+    """Estimación con los importes disponibles, o null si aún no hay una sola cifra."""
+    previous_payment_months_missing: list[int]
+    """Meses anteriores del año cuyos pagos faltan por capturar, de 1 a 12."""
+    missing_exchange_rate_count: int
+    """Facturas emitidas sin tipo de cambio omitidas de los ingresos nominales acumulados de la persona moral."""
+    incomplete_periods: list[str]
+    """Meses con datos incompletos para el ISR del periodo elegido, en formato AAAA-MM. Pueden incluir meses anteriores aunque el IVA del mes esté completo."""
+    pending_revaluation_periods: list[str]
+    """Meses cerrados que aún requieren revaluación cambiaria en el cálculo de ISR."""
+    warnings: list[str]
+    """Avisos de ISR para interpretar el cálculo."""
+
+
+class MonthlyTaxSummary(TypedDict):
+    """Estimación mensual de IVA e ISR según los CFDI disponibles."""
+    object: Literal["monthly_tax_summary"]
+    """Qué tipo de objeto es («invoice», «customer»…)."""
+    livemode: bool
+    """true en producción (llaves fk_live_), false en pruebas (fk_test_). Lo de pruebas no vale ante el SAT."""
+    issuer: str
+    """El emisor (iss_…)."""
+    period: str
+    """Mes del RFC (AAAA-MM), desde 2014-01 hasta el mes actual."""
+    currency: Literal["MXN"]
+    """Moneda, clave ISO 4217 de c_Moneda (MXN, USD, EUR…). Por omisión MXN."""
+    basis: Literal["cash"]
+    """cash indica flujo de efectivo según los CFDI disponibles."""
+    partial: bool
+    """true si el mes está en curso, falta confirmar XML del SAT o faltan datos de pagos o de tipo de cambio. El ISR informa su propio estado."""
+    reasons: list[str]
+    """Motivos de la estimación parcial, en español."""
+    missing_exchange_rate_count: int
+    """Documentos del mes que no se sumaron por falta de tipo de cambio."""
+    unresolved_payment_count: int
+    """Pagos sin desglose de impuestos cuya factura no está disponible."""
+    vat_net: float | None
+    """IVA neto del mes antes de saldos anteriores. Positivo a cargo, negativo a favor y null si partial es true."""
+    warnings: list[str]
+    """Avisos de Impuestos para el mes y el ejercicio, en español."""
+    coverage: MonthlyTaxSummaryCoverage
+    """Cobertura de los XML emitidos y recibidos en el periodo."""
+    known: MonthlyTaxSummaryKnown
+    """Importes en pesos calculados con los datos disponibles, incluso si partial es true."""
+    income_tax: MonthlyTaxSummaryIncomeTax
+    """Pago provisional de ISR y datos que faltan para estimarlo."""
+
+
+class CloseStepsStepsItem(TypedDict):
+    step: str
+    """Clave del paso para POST /v1/accounting/close_steps."""
+    title: str
+    """Nombre del paso en Cierre del mes."""
+    done: bool
+    """true si quedó hecho."""
+    auto_verified: bool
+    """true si Fiscalisto lo verificó automáticamente."""
+    to_confirm: str | None
+    """Lo que falta saber para decir si se debe, o null."""
+
+
+CloseStepsCoverageItemCoveredItem = TypedDict(
+    "CloseStepsCoverageItemCoveredItem",
+    {
+        "from": "str",
+        "to": "str",
+    },
+)
+
+
+CloseStepsCoverageItemMissingItem = TypedDict(
+    "CloseStepsCoverageItemMissingItem",
+    {
+        "from": "str",
+        "to": "str",
+    },
+)
+
+
+CloseStepsCoverageItemUnconfirmedItem = TypedDict(
+    "CloseStepsCoverageItemUnconfirmedItem",
+    {
+        "from": "str",
+        "to": "str",
+    },
+)
+
+
+class CloseStepsCoverageItem(TypedDict):
+    direction: Literal["issued", "received"]
+    """issued para emitidas y received para recibidas."""
+    format: Literal["xml", "metadata"]
+    """Formato de la descarga del SAT."""
+    covered: list[CloseStepsCoverageItemCoveredItem]
+    """Días cubiertos por las descargas."""
+    missing: list[CloseStepsCoverageItemMissingItem]
+    """Días sin cubrir, incluidos los que faltan por confirmar."""
+    unconfirmed: list[CloseStepsCoverageItemUnconfirmedItem]
+    """Días descargados antes de que el SAT terminara de listarlos."""
+
+
+class CloseSteps(TypedDict):
+    """Avance del cierre mensual y cobertura de las descargas del SAT."""
+    object: Literal["close_steps"]
+    """Qué tipo de objeto es («invoice», «customer»…)."""
+    livemode: bool
+    """true en producción (llaves fk_live_), false en pruebas (fk_test_). Lo de pruebas no vale ante el SAT."""
+    issuer: str
+    """El emisor (iss_…)."""
+    period: str
+    """El mes (AAAA-MM)."""
+    closed: bool
+    """true si la contabilidad de este mes está cerrada."""
+    closed_through: str | None
+    """Último mes cerrado (AAAA-MM), o null."""
+    closing_review: Literal["closed", "reason_required", "check_in_dashboard"]
+    """closed si el mes está cerrado. reason_required si faltan pasos de este RFC. check_in_dashboard si ya completó los pasos de este RFC y debe revisar el cierre en Fiscalisto. Las solicitudes de complemento de la empresa pueden requerir un motivo."""
+    done: int
+    """Pasos completados por una persona o verificados por Fiscalisto."""
+    total: int
+    """Pasos que corresponden al RFC en ese mes."""
+    received_xml_available: bool
+    """Hay datos para revisar los XML recibidos, aunque la descarga del mes puede estar incompleta."""
+    steps: list[CloseStepsStepsItem]
+    """Pasos del cierre en el orden de la app."""
+    coverage: list[CloseStepsCoverageItem]
+    """Cobertura por dirección y formato, en intervalos de fechas incluidos ambos extremos."""
+
+
 class CloseStep(TypedDict):
     """Un paso del cierre marcado (o desmarcado)."""
     object: Literal["close_step"]
@@ -20962,6 +22087,8 @@ class Quote(TypedDict):
     """true en producción (llaves fk_live_), false en pruebas (fk_test_). Lo de pruebas no vale ante el SAT."""
     object: Literal["quote"]
     """Qué tipo de objeto es («invoice», «customer»…)."""
+    sales_order: NotRequired[str | None]
+    """Pedido de la cotización o de una versión anterior (sor_…). En las consultas devuelve null si no hay uno vigente y visible."""
     issuer: str
     """El emisor (iss_…)."""
     number: str
@@ -21225,6 +22352,21 @@ class CrmOpportunityDetail(TypedDict):
     """Sus cotizaciones (quo_…), o null si quien creó la llave no puede ver cotizaciones."""
 
 
+class SalesOrderOutstandingBalancesItem(TypedDict):
+    currency: str
+    """Moneda, clave ISO 4217 de c_Moneda (MXN, USD, EUR…). Por omisión MXN."""
+    amount: float
+    """Importe."""
+
+
+class SalesOrderOutstanding(TypedDict):
+    """Saldos por cobrar confirmados, separados por moneda. needs_review cuenta las facturas cuyo saldo requiere revisión."""
+    balances: list[SalesOrderOutstandingBalancesItem]
+    """Saldo vigente por moneda de las facturas relacionadas cuyo importe pendiente se pudo confirmar."""
+    needs_review: int
+    """Número de facturas cuyo saldo no se pudo confirmar y que se excluyen de balances."""
+
+
 class SalesOrderCustomer(TypedDict):
     """El cliente: su RFC, nombre, correo y su id en su catálogo."""
     tax_id: str | None
@@ -21283,6 +22425,8 @@ class SalesOrder(TypedDict):
     """true en producción (llaves fk_live_), false en pruebas (fk_test_). Lo de pruebas no vale ante el SAT."""
     object: Literal["sales_order"]
     """Qué tipo de objeto es («invoice», «customer»…)."""
+    outstanding: SalesOrderOutstanding
+    """Saldos por cobrar confirmados, separados por moneda. needs_review cuenta las facturas cuyo saldo requiere revisión."""
     issuer: str
     """El emisor (iss_…)."""
     number: str
@@ -21445,6 +22589,17 @@ class PortalSupplier(TypedDict):
     """Cuándo cambió por última vez."""
 
 
+class SupplierInvoiceFindingsItem(TypedDict):
+    level: Literal["fail", "warn"]
+    """fail indica una falla y warn un aviso que requiere revisión."""
+    code: str
+    """Identificador de la revisión del portal que produjo el hallazgo."""
+    message: str
+    """Qué observó el portal al revisar esta factura."""
+    fix: str | None
+    """Cómo atender el hallazgo, o null si no hay una indicación específica."""
+
+
 class SupplierInvoiceWarningsItem(TypedDict):
     code: str
     """Clave de la retención (CveRetenc), c_CveRetenc: 01 servicios profesionales, 05 arrendamiento, 14 dividendos, 16 intereses, 18 pagos al extranjero… Las claves 06, 14 a 24 llevan su complemento, como lo pide el catálogo del SAT (share_sale con 06 y 19, dividends con 14, distributable_remainder con 15, interest, trust_lease, foreign_payment, prize, trust, retirement_plan, mortgage_interest, financial_derivatives); 01, 02, 04 y 05 llevan foreign_payment cuando el receptor es extranjero; la 26 (plataformas tecnológicas) lleva platform, y sus totals y taxes se calculan de las operaciones. 27 y 28 no se pueden emitir aquí."""
@@ -21460,6 +22615,10 @@ class SupplierInvoice(TypedDict):
     """true en producción (llaves fk_live_), false en pruebas (fk_test_). Lo de pruebas no vale ante el SAT."""
     object: Literal["supplier_invoice"]
     """Qué tipo de objeto es («invoice», «customer»…)."""
+    validation: NotRequired[Literal["blocked", "findings", "ready"]]
+    """En las consultas, blocked indica un impedimento, findings un aviso o una diferencia abierta y ready que no hay hallazgos. No sustituye a la aprobación."""
+    findings: NotRequired[list[SupplierInvoiceFindingsItem]]
+    """Comprobaciones con aviso o error y cómo resolverlas cuando hay una indicación."""
     issuer: str
     """El emisor de su cuenta (iss_…) que la recibió."""
     supplier: str
@@ -21512,6 +22671,26 @@ class SupplierInvoice(TypedDict):
     """Cuándo llegó."""
     approved_at: str | None
     """Cuándo se aprobó, o null."""
+
+
+class SupplierInvoiceMessage(TypedDict):
+    """Un mensaje de la conversación que comparten la empresa y el proveedor sobre una factura."""
+    id: str
+    """Identificador del objeto, con su prefijo (iss_, inv_, ret_, cus_, prd_, emp_, bat_, brn_, whs_, stm_, adj_, evt_, whe_)."""
+    livemode: bool
+    """true en producción (llaves fk_live_), false en pruebas (fk_test_). Lo de pruebas no vale ante el SAT."""
+    object: Literal["supplier_invoice_message"]
+    """Qué tipo de objeto es («invoice», «customer»…)."""
+    issuer: str
+    """El emisor (iss_…)."""
+    supplier_invoice: str
+    """ID de la factura del portal (spi_…) a la que pertenece el mensaje."""
+    sender: Literal["buyer", "supplier"]
+    """buyer si escribió la empresa compradora y supplier si respondió el proveedor."""
+    text: str
+    """Texto del mensaje compartido con el proveedor."""
+    created_at: str | None
+    """Cuándo se creó, ISO 8601 con la hora de la Ciudad de México (-06:00)."""
 
 
 class PayoutSignatures(TypedDict):
@@ -21939,7 +23118,7 @@ class Receivable(TypedDict):
     amount_due: float
     """Lo que debe en total, en esa moneda."""
     amount_overdue: float
-    """De eso, lo que ya pasó de su vencimiento (el due_date de cada factura), en esa moneda."""
+    """Saldo con vencimiento anterior a hoy. En una PPD, la fecha acordada para esa factura tiene prioridad sobre los días de crédito."""
     open_invoices: int
     """Cuántas facturas tiene abiertas."""
     oldest_invoice_date: str
@@ -25194,7 +26373,9 @@ class InvoiceList(TypedDict):
     data: list[Invoice]
     """Los objetos de esta página."""
     has_more: bool
-    """true si hay más: pida la siguiente con starting_after igual al id del último."""
+    """Si es true, pida otra página con starting_after. Use next_cursor si aparece o el id del último elemento en los demás casos."""
+    next_cursor: NotRequired[str]
+    """Para seguir con status=draft, envíe este valor en starting_after sin cambiar los filtros. La página puede continuar aunque alguien descarte el último borrador que vio."""
     url: str
     """La ruta de esta lista."""
 
@@ -25214,6 +26395,17 @@ class CollectionReminderList(TypedDict):
     object: Literal["list"]
     """Qué tipo de objeto es («invoice», «customer»…)."""
     data: list[CollectionReminder]
+    """Los objetos de esta página."""
+    has_more: bool
+    """true si hay más: pida la siguiente con starting_after igual al id del último."""
+    url: str
+    """La ruta de esta lista."""
+
+
+class CollectionReminderHistoryEntryList(TypedDict):
+    object: Literal["list"]
+    """Qué tipo de objeto es («invoice», «customer»…)."""
+    data: list[CollectionReminderHistoryEntry]
     """Los objetos de esta página."""
     has_more: bool
     """true si hay más: pida la siguiente con starting_after igual al id del último."""
@@ -26310,6 +27502,17 @@ class SatInvoiceList(TypedDict):
     """La ruta de esta lista."""
 
 
+class SatInvoicePaymentList(TypedDict):
+    object: Literal["list"]
+    """Qué tipo de objeto es («invoice», «customer»…)."""
+    data: list[SatInvoicePayment]
+    """Los objetos de esta página."""
+    has_more: bool
+    """true si hay más: pida la siguiente con starting_after igual al id del último."""
+    url: str
+    """La ruta de esta lista."""
+
+
 class SatRetentionList(TypedDict):
     object: Literal["list"]
     """Qué tipo de objeto es («invoice», «customer»…)."""
@@ -26369,6 +27572,17 @@ class SupplierInvoiceList(TypedDict):
     object: Literal["list"]
     """Qué tipo de objeto es («invoice», «customer»…)."""
     data: list[SupplierInvoice]
+    """Los objetos de esta página."""
+    has_more: bool
+    """true si hay más: pida la siguiente con starting_after igual al id del último."""
+    url: str
+    """La ruta de esta lista."""
+
+
+class SupplierInvoiceMessageList(TypedDict):
+    object: Literal["list"]
+    """Qué tipo de objeto es («invoice», «customer»…)."""
+    data: list[SupplierInvoiceMessage]
     """Los objetos de esta página."""
     has_more: bool
     """true si hay más: pida la siguiente con starting_after igual al id del último."""
@@ -26750,6 +27964,22 @@ class CrmOpportunityList(TypedDict):
     """La ruta de esta lista."""
 
 
+class SalesOrderListQueueCounts(TypedDict):
+    """Al elegir issuer, conteos del emisor antes de aplicar queue o paginar. Un pedido puede figurar en varias filas."""
+    all: int
+    """Total de pedidos con los demás filtros, sin aplicar queue."""
+    to_confirm: int
+    """Pedidos en borrador por confirmar."""
+    to_deliver: int
+    """Pedidos con cantidades pendientes de entrega."""
+    late: int
+    """Pedidos con entrega pendiente y fecha prometida vencida."""
+    to_invoice: int
+    """Pedidos que permiten facturar según su política y lo ya facturado."""
+    to_collect: int
+    """Pedidos con saldo pendiente confirmado en una o más facturas."""
+
+
 class SalesOrderList(TypedDict):
     object: Literal["list"]
     """Qué tipo de objeto es («invoice», «customer»…)."""
@@ -26757,6 +27987,8 @@ class SalesOrderList(TypedDict):
     """Los objetos de esta página."""
     has_more: bool
     """true si hay más: pida la siguiente con starting_after igual al id del último."""
+    queue_counts: NotRequired[SalesOrderListQueueCounts]
+    """Al elegir issuer, conteos del emisor antes de aplicar queue o paginar. Un pedido puede figurar en varias filas."""
     url: str
     """La ruta de esta lista."""
 
@@ -27593,7 +28825,7 @@ class InvoiceCreateNotariosOperation(TypedDict):
     instrument_number: int
     """Número de instrumento notarial (NumInstrumentoNotarial)."""
     date: str
-    """Fecha de emisión (Fecha), hora de la Ciudad de México."""
+    """Fecha de emisión (Fecha), en la hora del lugar de expedición."""
     amount: float
     """Importe."""
     subtotal: float
@@ -28311,7 +29543,7 @@ class ExternalPayrollReceiptCreate(TypedDict):
 
 class UpdateAccountParams(TypedDict):
     api_version: str
-    """La versión de la API de la cuenta: la que reciben sus solicitudes sin Fiscalisto-Version y sus webhooks sin api_version propio. Pruebe antes la nueva con el encabezado."""
+    """La versión de la API de la cuenta: la que reciben sus solicitudes sin Fiscalisto-Version y sus webhooks sin api_version propio. Pruebe antes la nueva con el encabezado. Si hay otro cambio en curso, espere el plazo de Retry-After antes de reintentar."""
 
 
 class ResetTestDataParams(TypedDict):
@@ -28557,6 +29789,7 @@ ListInvoicesParams = TypedDict(
         "status": "NotRequired[Literal[\"valid\", \"pending\", \"canceled\", \"rejected\", \"processing\", \"draft\"]]",
         "type": "NotRequired[Literal[\"I\", \"E\", \"P\", \"T\", \"N\"]]",
         "customer": "NotRequired[str]",
+        "customer_search": "NotRequired[str]",
         "payment_method": "NotRequired[Literal[\"PUE\", \"PPD\"]]",
         "payment_status": "NotRequired[Literal[\"unpaid\", \"partial\", \"open\", \"paid\"]]",
         "date[gte]": "NotRequired[str]",
@@ -29356,7 +30589,7 @@ class UpdateInvoiceParamsNotariosOperation(TypedDict):
     instrument_number: int
     """Número de instrumento notarial (NumInstrumentoNotarial)."""
     date: str
-    """Fecha de emisión (Fecha), hora de la Ciudad de México."""
+    """Fecha de emisión (Fecha), en la hora del lugar de expedición."""
     amount: float
     """Importe."""
     subtotal: float
@@ -29940,6 +31173,18 @@ class ListCollectionRemindersParams(TypedDict):
     """Solo los de este emisor (iss_…). Sin él, los de todos los emisores que la llave puede usar, emisor por emisor (cada objeto dice el suyo en issuer); con más de 25, mándelo."""
     status: NotRequired[Literal["upcoming", "not_sent"]]
     """upcoming (por omisión) o not_sent."""
+
+
+class ListCollectionReminderHistoryParams(TypedDict):
+    """Los parámetros de GET /v1/collection_reminders/history."""
+    limit: NotRequired[int]
+    """Cuántos por página, de 1 a 100. Por omisión 10."""
+    starting_after: NotRequired[str]
+    """El id del último de la página anterior, para la siguiente."""
+    issuer: NotRequired[str]
+    """Solo los de este emisor (iss_…). Sin él, los de todos los emisores que la llave puede usar, emisor por emisor (cada objeto dice el suyo en issuer); con más de 25, mándelo."""
+    customer: NotRequired[str]
+    """RFC del cliente o su id (cus_…). Si el RFC es genérico, use el id para distinguir al cliente por nombre."""
 
 
 class WhatsappCollectionReminderParams(TypedDict):
@@ -37551,6 +38796,10 @@ ListPurchaseOrdersParams = TypedDict(
         "limit": "NotRequired[int]",
         "starting_after": "NotRequired[str]",
         "issuer": "NotRequired[str]",
+        "pending": "NotRequired[Literal[\"receive\", \"invoice\", \"approval\"]]",
+        "payment_status": "NotRequired[Literal[\"paid\", \"partial\", \"unpaid\"]]",
+        "search": "NotRequired[str]",
+        "tag": "NotRequired[str]",
         "status": "NotRequired[Literal[\"draft\", \"sent\", \"partially_received\", \"received\", \"closed\", \"canceled\"]]",
         "approval": "NotRequired[Literal[\"pending\", \"approved\", \"rejected\"]]",
         "supplier": "NotRequired[str]",
@@ -37560,6 +38809,28 @@ ListPurchaseOrdersParams = TypedDict(
         "created[lte]": "NotRequired[str]",
         "created[lt]": "NotRequired[str]",
         "metadata": "NotRequired[dict[str, str]]",
+    },
+)
+
+
+# Los parámetros de GET /v1/purchase_orders/spend_summary.
+GetPurchaseSpendSummaryParams = TypedDict(
+    "GetPurchaseSpendSummaryParams",
+    {
+        "issuer": "str",
+        "from": "str",
+        "to": "str",
+        "basis": "NotRequired[Literal[\"ordered\", \"received\", \"paid\"]]",
+        "category": "NotRequired[str]",
+        "product": "NotRequired[str]",
+        "warehouse": "NotRequired[str]",
+        "supplier": "NotRequired[str]",
+        "supplier_order": "NotRequired[str]",
+        "tag": "NotRequired[str]",
+        "detail_period": "NotRequired[Literal[\"current\", \"previous\"]]",
+        "missing_fx": "NotRequired[bool]",
+        "offset": "NotRequired[int]",
+        "limit": "NotRequired[int]",
     },
 )
 
@@ -38595,7 +39866,7 @@ class UpdateMemberParams(TypedDict):
     role: NotRequired[str]
     """El rol (id de GET /v1/roles, como admin, contador, facturista o uno suyo). owner es Propietario: solo un propietario da o quita ese rol."""
     all_permissions: NotRequired[bool]
-    """true: todos los permisos, incluidos los que se agreguen después (además de los del rol)."""
+    """true: todos los permisos, incluidos los que se agreguen después (además de los del rol), menos nomina:medico (certificados médicos), que se da aparte."""
     permissions_added: NotRequired[list[str]]
     """Permisos además de los del rol (GET /v1/permissions)."""
     permissions_removed: NotRequired[list[str]]
@@ -38626,7 +39897,7 @@ class CreateInvitationParams(TypedDict):
     role: str
     """El rol (id de GET /v1/roles, como admin, contador, facturista o uno suyo). owner es Propietario: solo un propietario da o quita ese rol."""
     all_permissions: NotRequired[bool]
-    """true: todos los permisos, incluidos los que se agreguen después (además de los del rol)."""
+    """true: todos los permisos, incluidos los que se agreguen después (además de los del rol), menos nomina:medico (certificados médicos), que se da aparte."""
     permissions_added: NotRequired[list[str]]
     """Permisos además de los del rol (GET /v1/permissions)."""
     permissions_removed: NotRequired[list[str]]
@@ -38651,7 +39922,7 @@ class CreateRoleParams(TypedDict):
     description: NotRequired[str | None]
     """Descripción."""
     all_permissions: NotRequired[bool]
-    """true: todos los permisos, incluidos los que se agreguen después."""
+    """true: todos los permisos, incluidos los que se agreguen después, menos nomina:medico (certificados médicos), que se nombra en permissions."""
     permissions: NotRequired[list[str]]
     """Sus permisos (GET /v1/permissions). Los que otro necesita se agregan solos (timbrar pide ver facturas)."""
 
@@ -38662,7 +39933,7 @@ class UpdateRoleParams(TypedDict):
     description: NotRequired[str | None]
     """Descripción."""
     all_permissions: NotRequired[bool]
-    """true: todos los permisos, incluidos los que se agreguen después."""
+    """true: todos los permisos, incluidos los que se agreguen después, menos nomina:medico (certificados médicos), que se nombra en permissions."""
     permissions: NotRequired[list[str]]
     """Sus permisos (GET /v1/permissions). Los que otro necesita se agregan solos (timbrar pide ver facturas)."""
     name: NotRequired[str]
@@ -38786,12 +40057,21 @@ ListSatDownloadsParams = TypedDict(
         "limit": "NotRequired[int]",
         "starting_after": "NotRequired[str]",
         "issuer": "NotRequired[str]",
+        "include_app": "NotRequired[bool]",
         "created[gte]": "NotRequired[str]",
         "created[gt]": "NotRequired[str]",
         "created[lte]": "NotRequired[str]",
         "created[lt]": "NotRequired[str]",
     },
 )
+
+
+class GetMissingSatDocumentsParams(TypedDict):
+    """Los parámetros de GET /v1/sat_downloads/missing."""
+    issuer: str
+    """El emisor (iss_…)."""
+    limit: NotRequired[int]
+    """Máximo de documentos y de intervalos por separado. De 1 a 500, por omisión 500."""
 
 
 class CreateInvoiceUploadParamsFilesItem(TypedDict):
@@ -38818,8 +40098,17 @@ ListSatInvoicesParams = TypedDict(
         "starting_after": "NotRequired[str]",
         "issuer": "NotRequired[str]",
         "direction": "NotRequired[Literal[\"received\", \"issued\"]]",
+        "uuid": "NotRequired[str]",
+        "series": "NotRequired[str]",
+        "folio": "NotRequired[str]",
         "type": "NotRequired[Literal[\"I\", \"E\", \"P\", \"T\", \"N\"]]",
         "counterparty_tax_id": "NotRequired[str]",
+        "counterparty_search": "NotRequired[str]",
+        "currency": "NotRequired[str]",
+        "exchange_rate": "NotRequired[Literal[\"missing\"]]",
+        "payment_method": "NotRequired[Literal[\"PUE\", \"PPD\"]]",
+        "total[gte]": "NotRequired[float]",
+        "total[lte]": "NotRequired[float]",
         "date[gte]": "NotRequired[str]",
         "date[gt]": "NotRequired[str]",
         "date[lte]": "NotRequired[str]",
@@ -38841,6 +40130,57 @@ ListSatInvoicesParams = TypedDict(
 )
 
 
+# Los parámetros de GET /v1/sat_invoices/summary.
+GetSatInvoiceSummaryParams = TypedDict(
+    "GetSatInvoiceSummaryParams",
+    {
+        "issuer": "str",
+        "direction": "NotRequired[Literal[\"received\", \"issued\"]]",
+        "metric": "NotRequired[Literal[\"total\", \"subtotal\", \"iva\", \"iva_withheld\", \"isr_withheld\", \"outstanding_balance\", \"count\"]]",
+        "group_by": "NotRequired[Literal[\"month\", \"year\", \"counterparty\", \"category\", \"type\", \"payment_form\", \"none\"]]",
+        "type": "NotRequired[Literal[\"I\", \"E\", \"P\", \"T\", \"N\"]]",
+        "counterparty_tax_id": "NotRequired[str]",
+        "counterparty_search": "NotRequired[str]",
+        "currency": "NotRequired[str]",
+        "exchange_rate": "NotRequired[Literal[\"missing\"]]",
+        "payment_method": "NotRequired[Literal[\"PUE\", \"PPD\"]]",
+        "total[gte]": "NotRequired[float]",
+        "total[lte]": "NotRequired[float]",
+        "date[gte]": "NotRequired[str]",
+        "date[lte]": "NotRequired[str]",
+        "category": "NotRequired[Literal[\"Renta y arrendamiento\", \"Servicios profesionales\", \"Nómina y personal\", \"Transporte y fletes\", \"Combustible\", \"Viáticos y viajes\", \"Alimentos y representación\", \"Telecomunicaciones e internet\", \"Energía y agua\", \"Software y suscripciones\", \"Equipo de cómputo\", \"Papelería y oficina\", \"Mantenimiento y reparaciones\", \"Publicidad y marketing\", \"Seguros y fianzas\", \"Comisiones bancarias y financieras\", \"Impuestos y derechos\", \"Compras de mercancía e inventario\", \"Materias primas y producción\", \"Activo fijo y mobiliario\", \"Vehículos\", \"Capacitación\", \"Donativos\", \"Otros gastos\"]]",
+        "concept_search": "NotRequired[str]",
+        "only_outstanding": "NotRequired[bool]",
+        "include_canceled": "NotRequired[bool]",
+        "limit": "NotRequired[int]",
+    },
+)
+
+
+class GetExpenseSummaryParams(TypedDict):
+    """Los parámetros de GET /v1/sat_invoices/expense_summary."""
+    issuer: str
+    """El emisor (iss_…)."""
+    year: NotRequired[int]
+    """Año de 2014 al año actual del emisor. Si se omite, se toman el mes en curso hasta hoy y los 11 meses anteriores."""
+
+
+class GetExpenseReviewParams(TypedDict):
+    """Los parámetros de GET /v1/sat_invoices/expense_review."""
+    issuer: str
+    """El emisor (iss_…)."""
+    year: NotRequired[int]
+    """Año del cierre de la consulta, de 2014 al año actual. Para años anteriores, los avisos terminan en diciembre. Se aplican las reglas y marcas de revisión actuales."""
+    months: NotRequired[Literal[3, 6, 12]]
+    """Periodo de 3, 6 o 12 meses hasta la fecha de corte. Por omisión 3."""
+    status: NotRequired[Literal["open", "reviewed"]]
+    """Solo abiertos (open) o solo revisados (reviewed)."""
+    limit: NotRequired[int]
+    """Cuántos por página, de 1 a 100. Por omisión 10."""
+    starting_after: NotRequired[str]
+    """El next_cursor de la página anterior. Conserve el emisor, el año, los meses y el filtro de estado."""
+
+
 class UpdateSatInvoiceParams(TypedDict):
     cost_center: NotRequired[str | None]
     """Su centro de costo (ccn_…), o null para quitárselo. Los complementos de pago y los traslados no llevan."""
@@ -38850,6 +40190,14 @@ class UpdateSatInvoiceParams(TypedDict):
     """El número de cuenta de su catálogo en que se registra su ingreso o gasto («601-84-002»), en vez de la de su categoría; null la regresa a la de su categoría. Solo facturas y notas de crédito, en un mes que no está cerrado; no Caja ni Bancos."""
     category: NotRequired[Literal["Renta y arrendamiento", "Servicios profesionales", "Nómina y personal", "Transporte y fletes", "Combustible", "Viáticos y viajes", "Alimentos y representación", "Telecomunicaciones e internet", "Energía y agua", "Software y suscripciones", "Equipo de cómputo", "Papelería y oficina", "Mantenimiento y reparaciones", "Publicidad y marketing", "Seguros y fianzas", "Comisiones bancarias y financieras", "Impuestos y derechos", "Compras de mercancía e inventario", "Materias primas y producción", "Activo fijo y mobiliario", "Vehículos", "Capacitación", "Donativos", "Otros gastos"]]
     """Solo recibidas: su categoría de gasto, que da su cuenta contable. Queda como puesta por una persona: ni la IA ni la regla de su proveedor la cambian después."""
+
+
+class ListSatInvoicePaymentsParams(TypedDict):
+    """Los parámetros de GET /v1/sat_invoices/{id}/payments."""
+    limit: NotRequired[int]
+    """Cuántos por página, de 1 a 100. Por omisión 10."""
+    starting_after: NotRequired[str]
+    """El id del último de la página anterior, para la siguiente."""
 
 
 class MarkSatInvoicePaidParams(TypedDict):
@@ -39018,6 +40366,8 @@ ListSupplierInvoicesParams = TypedDict(
         "issuer": "NotRequired[str]",
         "status": "NotRequired[Literal[\"received\", \"approved\", \"scheduled\", \"paid\", \"rejected\"]]",
         "supplier": "NotRequired[str]",
+        "validation": "NotRequired[Literal[\"ready\", \"findings\", \"blocked\"]]",
+        "purchase_order": "NotRequired[Literal[\"with_po\", \"without_po\"]]",
         "received[gte]": "NotRequired[str]",
         "received[gt]": "NotRequired[str]",
         "received[lte]": "NotRequired[str]",
@@ -39047,6 +40397,20 @@ class ApproveSupplierInvoiceParams(TypedDict):
 class RejectSupplierInvoiceParams(TypedDict):
     reason: str
     """Por qué la rechaza (hasta 1,000 caracteres): el proveedor lo ve en su portal."""
+
+
+# Los parámetros de GET /v1/supplier_invoices/{id}/messages.
+ListSupplierInvoiceMessagesParams = TypedDict(
+    "ListSupplierInvoiceMessagesParams",
+    {
+        "limit": "NotRequired[int]",
+        "starting_after": "NotRequired[str]",
+        "created[gte]": "NotRequired[str]",
+        "created[gt]": "NotRequired[str]",
+        "created[lte]": "NotRequired[str]",
+        "created[lt]": "NotRequired[str]",
+    },
+)
 
 
 class MessageSupplierInvoiceParams(TypedDict):
@@ -40532,6 +41896,22 @@ class GetTaxDeadlinesParams(TypedDict):
     """true: solo las que no se han presentado."""
     issuer: NotRequired[str]
     """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
+
+
+class GetMonthlyTaxSummaryParams(TypedDict):
+    """Los parámetros de GET /v1/accounting/monthly_tax_summary."""
+    issuer: str
+    """El emisor (iss_…)."""
+    period: str
+    """Mes del RFC (AAAA-MM), desde 2014-01 hasta el mes actual."""
+
+
+class GetCloseStepsParams(TypedDict):
+    """Los parámetros de GET /v1/accounting/close_steps."""
+    issuer: str
+    """El emisor (iss_…)."""
+    period: str
+    """El mes (AAAA-MM)."""
 
 
 class SetCloseStepParams(TypedDict):
@@ -43434,7 +44814,7 @@ class CreateSalesOrderParams(TypedDict):
     items: NotRequired[list[CreateSalesOrderParamsItemsItem]]
     """Los conceptos, como en POST /v1/invoices (hasta 200). Obligatorios salvo con quote."""
     confirm: NotRequired[bool]
-    """Confirmarlo en el mismo paso (por omisión false: queda en draft). Confirmado, aparta lo pedido en el almacén."""
+    """Confirmar aparta lo pedido en el almacén y requiere permiso para editar pedidos. Si omite confirm se guarda un borrador, excepto al convertir una cotización con permiso para confirmar."""
     metadata: NotRequired[dict[str, str]]
     """Sus propios datos: hasta 50 llaves de 40 caracteres con valores de texto de hasta 500. No van al CFDI; vuelven en el objeto y en los webhooks."""
     use_price_list: NotRequired[bool]
@@ -43482,6 +44862,7 @@ ListSalesOrdersParams = TypedDict(
         "limit": "NotRequired[int]",
         "starting_after": "NotRequired[str]",
         "issuer": "NotRequired[str]",
+        "queue": "NotRequired[Literal[\"to_confirm\", \"to_deliver\", \"late\", \"to_invoice\", \"to_collect\"]]",
         "status": "NotRequired[Literal[\"draft\", \"confirmed\", \"partially_delivered\", \"delivered\", \"invoiced\", \"paid\", \"closed\", \"canceled\"]]",
         "customer": "NotRequired[str]",
         "created[gte]": "NotRequired[str]",

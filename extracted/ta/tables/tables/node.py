@@ -4,16 +4,16 @@ from __future__ import annotations
 
 import warnings
 import functools
-from typing import Any, TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from collections.abc import Callable
 
 from .path import join_path, split_path, isvisiblepath
 from .utils import lazyattr
-from .registry import class_name_dict, class_id_dict
+from .registry import class_id_dict, class_name_dict
 from .undoredo import move_to_shadow
 from .exceptions import (
-    ClosedNodeError,
     NodeError,
+    ClosedNodeError,
     UndoRedoWarning,
     PerformanceWarning,
 )
@@ -157,7 +157,7 @@ class Node(metaclass=MetaNode):
     # `_v_parent` is accessed via its file to avoid upwards references.
     def _g_getparent(self) -> Group:
         """Return the parent :class:`Group` instance."""
-        parentpath, nodename = split_path(self._v_pathname)
+        parentpath, _ = split_path(self._v_pathname)
         return self._v_file._get_node(parentpath)
 
     _v_parent = property(_g_getparent)
@@ -184,8 +184,7 @@ class Node(metaclass=MetaNode):
         """
         if hasattr(self._v_attrs, "TITLE"):
             return self._v_attrs.TITLE
-        else:
-            return ""
+        return ""
 
     def _g_settitle(self, title: str) -> None:
         self._v_attrs.TITLE = title
@@ -284,6 +283,9 @@ class Node(metaclass=MetaNode):
             # We do *not* rely on ``__del__()`` doing it later,
             # since it might never be called anyway.
             self._f_close()
+            # A node which did not reach the file must not stay listed.
+            if new and parentnode._g_get_objinfo(name) == "NoSuchNode":
+                parentnode._g_unrefnode(name)
             raise
 
     def _g_log_create(self) -> None:
@@ -310,11 +312,16 @@ class Node(metaclass=MetaNode):
         if not self._v_isopen:
             return  # the node is already closed or not initialized
 
+        node_manager = getattr(
+            getattr(self, "_v_file", None), "_node_manager", None
+        )
+        if node_manager is None:
+            return  # the file has already been torn down
+
         self._v__deleting = True
 
         # If we get here, the `Node` is still open.
         try:
-            node_manager = self._v_file._node_manager
             node_manager.drop_node(self, check_unregistered=False)
         finally:
             # At this point the node can still be open if there is still some
@@ -326,7 +333,6 @@ class Node(metaclass=MetaNode):
 
     def _g_pre_kill_hook(self) -> None:
         """Code to be called before killing the node."""
-        pass
 
     def _g_create(self) -> int:
         """Create a new HDF5 node and return its object identifier."""
@@ -383,11 +389,11 @@ class Node(metaclass=MetaNode):
         # Check if the node is too deep in the tree.
         if parentdepth >= self._v_maxtreedepth:
             warnings.warn(
-                """\
-node ``%s`` is exceeding the recommended maximum depth (%d);\
-be ready to see PyTables asking for *lots* of memory and possibly slow I/O"""
-                % (self._v_pathname, self._v_maxtreedepth),
+                f"node ``{self._v_pathname}`` is exceeding the recommended "
+                f"maximum depth ({self._v_maxtreedepth}); be ready to see "
+                "PyTables asking for *lots* of memory and possibly slow I/O",
                 PerformanceWarning,
+                stacklevel=2,
             )
 
         if self._v_pathname != "/":
@@ -416,11 +422,11 @@ be ready to see PyTables asking for *lots* of memory and possibly slow I/O"""
         # Check if the node is too deep in the tree.
         if newdepth > self._v_maxtreedepth:
             warnings.warn(
-                """\
-moved descendent node is exceeding the recommended maximum depth (%d);\
-be ready to see PyTables asking for *lots* of memory and possibly slow I/O"""
-                % (self._v_maxtreedepth,),
+                "moved descendent node is exceeding the recommended maximum "
+                f"depth ({self._v_maxtreedepth}); be ready to see PyTables "
+                "asking for *lots* of memory and possibly slow I/O",
                 PerformanceWarning,
+                stacklevel=2,
             )
 
         node_manager = self._v_file._node_manager
@@ -443,6 +449,8 @@ be ready to see PyTables asking for *lots* of memory and possibly slow I/O"""
             # Note: node_manager.drop_node does not remove the node from the
             # registry if it is still open
             node_manager.registry.pop(pathname, None)
+        elif node_manager.registry.get(pathname) is self:
+            node_manager.registry.pop(pathname, None)
 
         self._v_file = None
         self._v_isopen = False
@@ -452,7 +460,6 @@ be ready to see PyTables asking for *lots* of memory and possibly slow I/O"""
 
     def _g_post_init_hook(self) -> None:
         """Code to be run after node creation and before creation logging."""
-        pass
 
     def _g_update_dependent(self) -> None:
         """Update dependent objects after a location change.
@@ -813,8 +820,8 @@ be ready to see PyTables asking for *lots* of memory and possibly slow I/O"""
             srcpath = srcparent._v_pathname
             if dstpath == srcpath and dstname == srcname:
                 raise NodeError(
-                    "source and destination nodes are the same node: ``%s``"
-                    % self._v_pathname
+                    "source and destination nodes are the same node: "
+                    f"``{self._v_pathname}``"
                 )
 
             # Recursively copying into itself?
@@ -835,6 +842,7 @@ be ready to see PyTables asking for *lots* of memory and possibly slow I/O"""
                 "copying across databases can not be undone "
                 "nor redone from this database",
                 UndoRedoWarning,
+                stacklevel=2,
             )
 
         # Copying over an existing node?
@@ -855,11 +863,11 @@ be ready to see PyTables asking for *lots* of memory and possibly slow I/O"""
         # Using class_name_dict avoids a circular import.
         if not isinstance(node, class_name_dict["Node"]):
             raise TypeError(
-                "new parent is not a registered node: %s" % node._v_pathname
+                f"new parent is not a registered node: {node._v_pathname}"
             )
         if not isinstance(node, class_name_dict["Group"]):
             raise TypeError(
-                "new parent node ``%s`` is not a group" % node._v_pathname
+                f"new parent node ``{node._v_pathname}`` is not a group"
             )
 
     def _g_check_not_contains(self, pathname: str) -> None:
@@ -871,8 +879,8 @@ be ready to see PyTables asking for *lots* of memory and possibly slow I/O"""
             or pathname.startswith(mypathname + "/")
         ):
             raise NodeError(
-                "can not move or recursively copy node ``%s`` "
-                "into itself" % mypathname
+                f"can not move or recursively copy node ``{mypathname}`` "
+                "into itself"
             )
 
     def _g_maybe_remove(
@@ -897,7 +905,7 @@ be ready to see PyTables asking for *lots* of memory and possibly slow I/O"""
         if name.startswith("_i_"):
             # This is reserved for table index groups.
             raise ValueError(
-                "node name starts with reserved prefix ``_i_``: %s" % name
+                f"node name starts with reserved prefix ``_i_``: {name}"
             )
 
     def _f_getattr(self, name: str) -> Any:

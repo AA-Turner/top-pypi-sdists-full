@@ -259,7 +259,28 @@ def _static_pick(
     takes the per-head tensor-core body's (one wave of two CTAs per SM, its
     split ceiling; it sizes live splits itself), the latent body its split
     heuristic."""
-    from tkv.kernels.turbo_attn_decode_mla import device_sm_count, mla_auto_num_splits
+    from tkv.kernels.turbo_attn_decode_mla import (
+        device_sm_count,
+        latent_mma_defines,
+        mla_auto_num_splits,
+    )
+    from tkv.libtkv import load_capi
+
+    capi = load_capi()
+    if capi is not None:
+        sms = 1 if shape.streamk else device_sm_count(device)
+        body_id, splits, tt = capi.plan_mla_decode(
+            int(batch),
+            int(max_seq_len),
+            int(shape.num_heads),
+            int(shape.gqa_ratio),
+            int(sms),
+            1 if shape.wide else 0,
+            1 if shape.streamk else 0,
+            1 if latent_mma_defines() else 0,
+        )
+        body_name = ("latent", "wide", "streamk")[body_id]
+        return int(splits), int(tt), body_name
 
     if shape.streamk:
         return 0, 16, "streamk"

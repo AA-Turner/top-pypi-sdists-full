@@ -734,6 +734,19 @@ def _bake_prefill_split_combine(args) -> None:
             sys.exit(2)
 
 
+def _bake_rows_matmul() -> None:
+    "Build the kernel of the codec's basis changes; every deployment launches it."
+    from tkv.kernels.cuda_rows_matmul import _get_module
+
+    _t_entry = _begin("  row matmul")
+    try:
+        _get_module()
+        _ok(_t_entry)
+    except Exception as e:
+        print(f"FAIL ({type(e).__name__}: {e})")
+        sys.exit(2)
+
+
 def _compact_verify_entries(args, per_variant, combos):
     """Plan the compact verify arms that the boot race can request."""
     from functools import partial
@@ -758,6 +771,56 @@ def _compact_verify_entries(args, per_variant, combos):
         if dim in (128, 256) and hkv == 2 and hkv * gqa * dim == 4096
         for page in (4, 128)
     ]
+
+
+def _bake_prefill_bf16(args, head_dims: set[int]) -> None:
+    """Build the prefill kernel over bf16 keys and values (a prompt's first chunk, and a bf16 cache), and over
+    stored ones at the head sizes the int8 prefill does not serve."""
+    from functools import partial
+
+    import torch
+
+    from tkv.kernels.cuda.prefill import bf16_stored, turbo_attn_int8
+    from tkv.kernels.cuda.prefill.turbo_attn_bf16_paged import (
+        KV_FMT_STORED,
+        SUPPORTED_HEAD_DIMS,
+        _get_module,
+    )
+
+    mods = score_mod_build_kwargs(args.model) if getattr(args, "model", None) else {}
+    build = {"softcap": bool(mods.get("softcap")), "alibi": bool(mods.get("alibi"))}
+
+    stored = [
+        (
+            f"  prefill bf16 D{d} over stored {combo.tag}",
+            partial(
+                _get_module, head_dim=d, kv_fmt=KV_FMT_STORED, k_bits=combo.k_bits, v_bits=combo.v_bits,
+                k_pairs=bool(combo.vq_k), v_pairs=bool(combo.vq_v), **build,
+            ),
+            None,
+        )
+        for d in bf16_stored.HEAD_DIMS
+        if d in head_dims and d not in turbo_attn_int8.HEAD_DIMS
+        for combo in _resolve_bw_combos(args)
+        if bf16_stored.unsupported_reason(
+            head_dim=d, k_bits=combo.k_bits, v_bits=combo.v_bits, vq_mode_k=bool(combo.vq_k),
+            vq_mode_v=bool(combo.vq_v), q_dtype=torch.bfloat16,
+        ) is None
+    ]  # fmt: skip
+
+    def _fail(e: Exception, _meta) -> None:
+        print(f"FAIL ({type(e).__name__}: {e})")
+        sys.exit(2)
+
+    _run_entries(
+        [
+            (f"  prefill bf16 D{d}", partial(_get_module, head_dim=d, **build), None)
+            for d in SUPPORTED_HEAD_DIMS
+            if d in head_dims
+        ]
+        + stored,
+        _fail,
+    )
 
 
 def _bake_prefill_turbo_attn_int8(args, head_dims: set[int] | None = None) -> None:
@@ -808,6 +871,7 @@ def _bake_prefill_turbo_attn_int8(args, head_dims: set[int] | None = None) -> No
             softcap=bool(softcap),
             alibi=alibi,
             relbias=relbias,
+            ring=_bakes_ring(args),
             overrides=_p_over,
         )
     ]
@@ -848,6 +912,7 @@ def _bypass_main(args, per_variant) -> None:
     _bake_prefill_split_combine(args)
     _bake_sparse_indexer(args)
     _bake_page_metadata()
+    _bake_rows_matmul()
     _print_cache_footer()
 
 
@@ -878,6 +943,7 @@ def main():
     if geom is not None:
         _bake_latent_mqa(args, geom)
         _bake_page_metadata()
+        _bake_rows_matmul()
         _print_cache_footer()
         return
 
@@ -885,6 +951,7 @@ def main():
     if mla is not None:
         _bake_mla(args, mla)
         _bake_page_metadata()
+        _bake_rows_matmul()
         _bake_prefill_split_combine(args)
         _print_cache_footer()
         return
@@ -1210,6 +1277,7 @@ def main():
                         # what the runtime MTP dispatch resolves, or
                         # the baked .so key drifts and verify re-JITs
                         # on first use.
+                        from tkv.kernels.bake_grid import plan_route_spec, verify_q_rot_builds
                         from tkv.kernels.verify_shape import mixed_verify_oscar_outs
 
                         _tts = mtp_tile_tokens_candidates(mtp_bm, gqa_ratio, vec_size)
@@ -1238,8 +1306,21 @@ def main():
                             _oos = mixed_verify_oscar_outs(
                                 fusion.fuse_oscar_out, mtp_bm, relbias=bool(mods.get("relbias"))
                             )
+                            _spec = plan_route_spec(
+                                head_dim,
+                                n_kv_local,
+                                n_kv_local * gqa_ratio,
+                                k_bw,
+                                v_bw,
+                                vq_mode_k=vq_k,
+                                vq_mode_v=vq_v,
+                                fused_oscar=fusion.fuse_oscar_q or fusion.fuse_oscar_out,
+                                relbias=bool(mods.get("relbias")),
+                            )
+                            _fqs = verify_q_rot_builds(_spec, mtp_bm, fusion.fuse_q_rot)
                             _builds = [
-                                (_oo, *_b)
+                                (_fq, _oo, *_b)
+                                for _fq in _fqs
                                 for _oo in _oos
                                 for _b in verify_bake_builds(
                                     _rt,
@@ -1255,13 +1336,14 @@ def main():
                                     oscar_out=bool(_oo),
                                 )
                             ]
-                            for _oo, _sk, _sk_i8, _sk_rt in _builds:
+                            for _fq, _oo, _sk, _sk_i8, _sk_rt in _builds:
                                 label = (
                                     f"  split-K MTP g{gqa_ratio} v{vec_size} "
                                     f"k{k_bw} v{v_bw} m{mtp_bm} tt{mtp_tt} "
                                     f"rw{rw} rt{_sk_rt}{' sk' if _sk else ''}"
                                     f"{'i8' if _sk_i8 else ''}"
-                                    f"{' mixed' if _oo != fusion.fuse_oscar_out else ''} ({tag})"
+                                    f"{' mixed' if _oo != fusion.fuse_oscar_out else ''}"
+                                    f"{' rotated' if _fq != fusion.fuse_q_rot else ''} ({tag})"
                                 )
                                 from tkv.kernels.turbo_attn_decode import (
                                     _get_unified_splitk_mtp_module,
@@ -1278,7 +1360,9 @@ def main():
                                             v_bw,
                                             block_m=mtp_bm,
                                             tile_tokens=mtp_tt,
-                                            **fusion._replace(fuse_oscar_out=_oo)._asdict(),
+                                            **fusion._replace(
+                                                fuse_q_rot=_fq, fuse_oscar_out=_oo
+                                            )._asdict(),
                                             emit_aging_scores=ag,
                                             reduce_nwarps=rw,
                                             row_tile=_sk_rt,
@@ -1463,8 +1547,10 @@ def main():
     # (combo x head_dim) fan-out above.
     _bake_prefill_split_combine(args)
     _bake_prefill_turbo_attn_int8(args, {hd for hd, *_ in per_variant})
+    _bake_prefill_bf16(args, {hd for hd, *_ in per_variant})
     _bake_sparse_indexer(args)
     _bake_page_metadata()
+    _bake_rows_matmul()
 
     _print_cache_footer()
     from tkv.kernels import kernel_tiers

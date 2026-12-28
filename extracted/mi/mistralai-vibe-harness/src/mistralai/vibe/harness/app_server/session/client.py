@@ -440,8 +440,8 @@ class SessionClient:
         The receipt is returned once the message is durably accepted. Its
         `steered` is true when the message joined the running Turn and false
         when it started one; a host that does not report it leaves it out.
-        `SessionBusyError` is raised once the
-        transport's busy retry budget is spent. `SessionMessageRejectedError` is
+        `SessionBusyError` is raised when the Session cannot take the message yet,
+        after the transport's busy retries, if it has any. `SessionMessageRejectedError` is
         raised when the Session refuses the message. An empty or all-blank-text
         message raises `pydantic.ValidationError` before anything is sent. The
         idempotency key defaults to `message_entry_id`. The model reads each of

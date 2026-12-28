@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+import ctypes
 import logging
+import math
 import os
+import threading
 import weakref
 
 import torch
 
 from tkv.core import codec_table_revision
 from tkv.kernels._jit_common import compile_kernel
+from tkv.kernels.cuda.prefill import choice
 from tkv.kernels.cuda.prefill.arch_support import prefill_arch_refusal, prefill_arch_supported
 from tkv.kernels.cuda.prefill.block_sparse import (
     BlockSparseKV,
@@ -24,7 +28,6 @@ from tkv.kernels.cuda.prefill.predec_scratch import (
     predec_window_keys,
     walk_pieces,
 )
-from tkv.kernels.cuda.prefill.split_build import in_loop_below
 from tkv.kernels.cuda.prefill.tree_mask import tree_mask_3d
 from tkv.rel_bias import RelBias, is_logits_form, prepare_rel_bias, require_rel_bias_alone
 
@@ -34,31 +37,8 @@ _CU_PATH = os.path.join(os.path.dirname(__file__), "_turbo_attn_int8.cu")
 _KERNELS_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 _CPP_HEADER = r"""
 #include <torch/extension.h>
-void ni8_prefill_forward(torch::Tensor q, torch::Tensor q_i8, torch::Tensor q_scale,
-                         torch::Tensor kv_cache, torch::Tensor block_table, torch::Tensor cu_q,
-                         torch::Tensor cu_k, torch::Tensor k_lut, torch::Tensor v_lut,
-                         torch::Tensor k_tab, torch::Tensor v_tab, double k_unit,
-                         double v_unit, torch::Tensor vmax, c10::optional<torch::Tensor> fresh_k, c10::optional<torch::Tensor> fresh_v,
-                         c10::optional<torch::Tensor> cached_len, c10::optional<torch::Tensor> fresh_off,
-                         torch::Tensor out, c10::optional<torch::Tensor> lse, int64_t num_kv_heads,
-                         int64_t k_packed_off, int64_t v_packed_off, int64_t k_norm_off,
-                         int64_t v_norm_off, double softmax_scale, bool causal, int64_t window_left,
-                         int64_t window_right, c10::optional<torch::Tensor> sink,
-                         c10::optional<torch::Tensor> ancestor_mask, int64_t num_splits,
-                         c10::optional<torch::Tensor> o_accum, c10::optional<torch::Tensor> lse_accum,
-                         c10::optional<torch::Tensor> prof, c10::optional<torch::Tensor> tile_counter,
-                         int64_t max_seqlen_k_bound, c10::optional<torch::Tensor> pd_scratch, bool fresh_s8,
-                         int64_t kv_lo, int64_t kv_hi, int64_t carry, int64_t phases,
-                         c10::optional<torch::Tensor> ring_q, c10::optional<torch::Tensor> ring_s,
-                         c10::optional<torch::Tensor> ring_tag, int64_t ring_w, int64_t ring_entries,
-                         c10::optional<torch::Tensor> ring_idx, double softcap,
-                         c10::optional<torch::Tensor> alibi_slopes, c10::optional<torch::Tensor> rel_r,
-                         c10::optional<torch::Tensor> rel_p, c10::optional<torch::Tensor> norm_q,
-                         c10::optional<torch::Tensor> norm_k, double norm_eps,
-                         c10::optional<torch::Tensor> rope_cos, c10::optional<torch::Tensor> rope_sin, int64_t mb_part, int64_t pool_splits,
-                         c10::optional<torch::Tensor> sp_ids, int64_t sp_bs);
-int64_t ni8_prefill_ctas_per_sm(int64_t device);
-"""
+#include "_turbo_attn_int8_inproc_shim.h"
+""".strip()
 
 #: Compile-time tile shape. ``tile_m`` packed GQA rows per CTA (16 per warp),
 #: ``tile_n`` keys per smem stage, ``stages`` ring depth. Keys of the
@@ -307,54 +287,33 @@ def served_tile(
     min_prefix: int = 0,
 ) -> dict | None:
     "Select the tile for a served prefill launch."
+    batch = _batch(num_seqs, min_query_len, requant, head_dim, widths, min_prefix)
+    build = choice.library().build(int(num_splits), int(max_seqlen_k_bound), batch, choice.rules())
+    return _build_tile(build, flags)
+
+
+def _batch(num_seqs, min_query_len, requant, head_dim, widths, min_prefix) -> choice.Batch:
+    return choice.Batch(
+        int(num_seqs), int(min_query_len), int(min_prefix), int(bool(requant)), int(head_dim),
+        int(widths[0]), int(widths[1]),
+    )  # fmt: skip
+
+
+def _build_tile(build: int, flags=None) -> dict | None:
+    "The tile of one of ``choice``'s builds."
     over = p_scale_overrides(flags)
-    if num_splits > 1 and int(max_seqlen_k_bound) <= VERIFY_TILE_MAX_K:
-        return {**VERIFY_TILE, **over} if over else VERIFY_TILE
-    if num_splits == 1 and (
-        int(num_seqs) == 1
-        or (
-            int(num_seqs) > 1
-            and batch_takes_predec(min_query_len, requant, head_dim, widths, min_prefix)
-        )
-    ):
-        return {**PREDEC_TILE, **over} if over else PREDEC_TILE
-    return over or None
-
-
-#: Fewest query rows every sequence of a batch has for the batch to take the
-#: pre-decoded build (:func:`batch_takes_predec`), per head_dim: the crossover
-#: against the in-loop build at every row-requantized width, measured on the
-#: RTX 4000 Ada and the 4090 with ``benchmarks/int8_prefill_batched_race.py
-#: --force`` (``docs/records/predecode-batched.md``). A head_dim not measured
-#: takes the widest of them.
-PREDEC_BATCH_MIN_ROWS = {128: 512, 256: 256}
+    if build == choice.IN_LOOP:
+        return over or None
+    tile = VERIFY_TILE if build == choice.VERIFY else PREDEC_TILE
+    return {**tile, **over} if over else tile
 
 
 def predec_batch_min_rows(head_dim: int) -> int:
-    """:data:`PREDEC_BATCH_MIN_ROWS` at ``head_dim``."""
-    return PREDEC_BATCH_MIN_ROWS.get(int(head_dim), max(PREDEC_BATCH_MIN_ROWS.values()))
-
-
-#: Fewer rows than :data:`PREDEC_BATCH_MIN_ROWS` that a batch at these
-#: ``(head_dim, k_bits, v_bits)`` takes the pre-decoded build at, as
-#: ``(rows, prefix)``: every sequence carries ``rows`` query rows AND a cached
-#: prefix of ``prefix`` keys. The pre-decode repays itself in the cached keys
-#: it decodes once for every m-block of a sequence, so a short chunk pays where
-#: its prefix is long and loses where it is not. A batch admitted only here
-#: keeps an in-loop split where the auto-split would take one. Each cell held
-#: on the RTX 4000 Ada and two 4090s against the in-loop build
-#: (``int8_prefill_batched_race.py --base inloop``, ``docs/records/predecode-batched.md``).
-PREDEC_BATCH_PREFIX_CELLS: dict[tuple[int, int, int], tuple[int, int]] = {
-    (128, 8, 8): (384, 1024),
-    (128, 7, 7): (384, 1024),
-    (128, 6, 6): (384, 1024),
-    (256, 8, 8): (128, 2048),
-    (256, 7, 7): (128, 2048),
-    (256, 6, 6): (128, 2048),
-    (256, 8, 4): (128, 2048),
-    (256, 4, 8): (128, 2048),
-    (256, 6, 4): (192, 2048),
-}
+    """Fewest query rows every sequence of a batch has for the batch to take the pre-decoded build
+    (:func:`batch_takes_predec`): the crossover against the in-loop build, measured with
+    ``benchmarks/int8_prefill_batched_race.py --force`` (``docs/records/predecode-batched.md``)."""
+    r = choice.rules()
+    return int(r.batch_rows_256 if int(head_dim) == 256 else r.batch_rows)
 
 
 def batch_takes_predec(
@@ -365,12 +324,8 @@ def batch_takes_predec(
     min_prefix: int = 0,
 ) -> bool:
     "Return whether a batch qualifies for pre-decoding."
-    if not requant:
-        return False
-    if int(min_query_len) >= predec_batch_min_rows(head_dim):
-        return True
-    cell = PREDEC_BATCH_PREFIX_CELLS.get((int(head_dim), int(widths[0]), int(widths[1])))
-    return cell is not None and int(min_query_len) >= cell[0] and int(min_prefix) >= cell[1]
+    batch = _batch(0, min_query_len, requant, head_dim, widths, min_prefix)
+    return bool(choice.library().batch_predecodes(batch, choice.rules()))
 
 
 def predec_walk_keys(
@@ -465,29 +420,34 @@ def pick_prefill_plan(
     predec_splits: bool = True,
 ) -> tuple[int, dict | None]:
     "Choose the split count and tile for a prefill grid."
-    from tkv.kernels.cuda.prefill.prefill_split_model import fidelity_splits
-
     if flags is None:
         flags = launch_flags()
-    budget = float(flags.prefill_int8_split_fidelity)
-    shape = (base_ctas, key_tiles, rows, sm_count)
-
-    def count(tile, cap=max_splits):
-        costs = prefill_split_costs(geometry, device, tile)
-        return fidelity_splits(costs, *shape, budget, max_splits=cap)
-
     split_tile = in_loop_tile(unsplit_tile, flags)
-    n = count(unsplit_tile) if predec_splits or split_tile is unsplit_tile else 1
-    if split_tile is unsplit_tile:
-        return n, unsplit_tile
-    m_blocks = max(1, int(base_ctas) // max(1, int(geometry["num_kv_heads"])))
-    keys = int(key_tiles) * int(DEFAULT_TILE["tile_n"])
-    if predec_splits and not in_loop_below(
-        split_build_crossover(geometry, device, unsplit_tile, split_tile, flags), m_blocks, keys
-    ):
-        return n, unsplit_tile
-    m = count(split_tile)
-    return (m, split_tile) if m > 1 else (n, unsplit_tile)
+    grid = choice.Grid(int(base_ctas), int(key_tiles), int(rows), int(sm_count))
+    out = (ctypes.c_int64 * 2)()
+
+    def ask(prices):
+        return choice.library().plan_splits(
+            grid, int(geometry["num_kv_heads"]),
+            choice.IN_LOOP if split_tile is unsplit_tile else choice.PREDEC,
+            int(predec_splits), prices, float(flags.prefill_int8_split_fidelity), int(max_splits),
+            out,
+        )  # fmt: skip
+
+    choice.priced(ask, _measure_prices(geometry, device, unsplit_tile, split_tile, flags))
+    return out[0], split_tile if out[1] == choice.IN_LOOP else unsplit_tile
+
+
+def _measure_prices(geometry, device, unsplit_tile, split_tile, flags):
+    "Measures a price the chooser asks for (:func:`.choice.priced`)."
+
+    def measure(missing):
+        if missing == choice.CROSSOVER:
+            return split_build_crossover(geometry, device, unsplit_tile, split_tile, flags)
+        tile = split_tile if missing == choice.IN_LOOP_COSTS else unsplit_tile
+        return prefill_split_costs(geometry, device, tile)
+
+    return measure
 
 
 def split_build_crossover(geometry: dict, device, unsplit_tile, split_tile, flags=None):
@@ -539,27 +499,17 @@ def prefill_split_costs(geometry: dict, device, unsplit_tile: dict | None):
 
 def prefill_grid_ctas(total_q: int, num_seqs: int, gqa: int) -> int:
     "Return the launch grid's m-block count per KV head."
-    tm = int(DEFAULT_TILE["tile_m"])
-    batch = max(1, int(num_seqs))
-    per_seq = -(-int(total_q) * int(gqa) // tm)
-    return per_seq * batch if served_grid(batch) else per_seq + batch - 1
+    return choice.library().grid_m_blocks(int(total_q), int(num_seqs), int(gqa))
 
 
 def prefill_priced_ctas(total_q: int, num_seqs: int, gqa: int) -> int:
     "Estimate active m-blocks per KV head for split pricing."
-    tm = int(DEFAULT_TILE["tile_m"])
-    batch = max(1, int(num_seqs))
-    rows_per_seq = -(-int(total_q) // batch)
-    even = batch * -(-rows_per_seq * int(gqa) // tm)
-    return min(even, prefill_grid_ctas(total_q, batch, gqa))
+    return choice.library().priced_m_blocks(int(total_q), int(num_seqs), int(gqa))
 
 
 def batch_walk_split_floor(keys: int, num_seqs: int, flags=None) -> int:
     "Return the minimum split count for a batched walk."
-    if int(num_seqs) <= 1:
-        return 1
-    w = predec_window_keys(flags)
-    return max(1, -(-int(keys) // w)) if w > 0 else 1
+    return choice.library().split_floor(int(keys), int(num_seqs), predec_window_keys(flags))
 
 
 def prefill_num_splits(**kw) -> int:
@@ -600,12 +550,6 @@ def prefill_split_launch(
     )
     if in_loop:
         unsplit_tile = in_loop_tile(unsplit_tile)
-    # Admitted by a prefix cell alone, not by the head_dim's row threshold.
-    via_cell = (
-        int(num_seqs) > 1
-        and bool(unsplit_tile and int(unsplit_tile.get("predec", 0)))
-        and int(min_query_len) < predec_batch_min_rows(head_dim)
-    )
     if not eligible:
         return 1, unsplit_tile
     # The launch's own device says whether a CUDA stream can be capturing;
@@ -646,17 +590,21 @@ def prefill_split_launch(
         int(v_bit_width),
         int(max_splits),
         predec_splits,
-        bool(unsplit_tile and int(unsplit_tile.get("predec", 0))),
-        via_cell,
+        int(min_query_len),
+        bool(requant),
+        bool(in_loop),
+        tuple(widths),
+        int(min_prefix),
     )
     global _SPLIT_MEMO_INPUTS
-    inputs = (flags, pick_prefill_plan, _sm_count, served_tile)
-    if _SPLIT_MEMO_INPUTS is None or any(
-        a is not b for a, b in zip(inputs, _SPLIT_MEMO_INPUTS, strict=True)
-    ):
-        _SPLIT_MEMO.clear()
-        _SPLIT_MEMO_INPUTS = inputs
-    hit = _SPLIT_MEMO.get(key)
+    inputs = (flags, prefill_split_costs, _sm_count, served_tile)
+    with _CACHE_LOCK:
+        if _SPLIT_MEMO_INPUTS is None or any(
+            a is not b for a, b in zip(inputs, _SPLIT_MEMO_INPUTS, strict=True)
+        ):
+            _SPLIT_MEMO.clear()
+            _SPLIT_MEMO_INPUTS = inputs
+        hit = _SPLIT_MEMO.get(key)
     if hit is not None:
         return hit
     plan = _prefill_split_launch_uncached(
@@ -674,11 +622,13 @@ def prefill_split_launch(
         unsplit_tile,
         int(max_splits),
         predec_splits,
-        via_cell,
+        _batch(num_seqs, min_query_len, requant, head_dim, widths, min_prefix),
+        in_loop,
     )
-    if len(_SPLIT_MEMO) >= _SPLIT_MEMO_MAX:
-        _SPLIT_MEMO.clear()
-    _SPLIT_MEMO[key] = plan
+    with _CACHE_LOCK:
+        if len(_SPLIT_MEMO) >= _SPLIT_MEMO_MAX:
+            _SPLIT_MEMO.clear()
+        _SPLIT_MEMO[key] = plan
     return plan
 
 
@@ -688,6 +638,7 @@ def prefill_split_launch(
 #: functions, whose measured costs are fixed per process), so the wave model
 #: is priced once per step rather than per layer. A new snapshot or a replaced
 #: pricing function empties it.
+_CACHE_LOCK = threading.RLock()
 _SPLIT_MEMO: dict[tuple, tuple[int, dict | None]] = {}
 _SPLIT_MEMO_INPUTS: tuple | None = None
 _SPLIT_MEMO_MAX = 4096
@@ -708,22 +659,9 @@ def _prefill_split_launch_uncached(
     unsplit_tile,
     max_splits,
     predec_splits,
-    via_cell=False,
+    batch_shape,
+    in_loop,
 ) -> tuple[int, dict | None]:
-    tn = int(DEFAULT_TILE["tile_n"])
-    g = max(1, int(num_q_heads) // max(1, int(num_kv_heads)))
-    batch = max(1, int(num_seqs))
-    # A batch the pre-decoded build takes unsplit (served_tile) is priced as
-    # every batch is, in-loop, and keeps that build on a split: the boot
-    # sizer (split_demand) prices a batch's splits exactly so.
-    batch_predec = batch > 1 and bool(unsplit_tile and int(unsplit_tile.get("predec", 0)))
-    served_unsplit = unsplit_tile
-    if batch_predec:
-        unsplit_tile = in_loop_tile(unsplit_tile, flags)
-    base = prefill_priced_ctas(total_q, batch, g)
-    keys = int(max_seqlen_k)
-    if window_size_left is not None and int(window_size_left) >= 0:
-        keys = min(keys, int(window_size_left) + int(total_q))
     geometry = dict(
         num_q_heads=int(num_q_heads),
         num_kv_heads=int(num_kv_heads),
@@ -731,47 +669,41 @@ def _prefill_split_launch_uncached(
         k_bit_width=int(k_bit_width),
         v_bit_width=int(v_bit_width),
     )
-    shape = (base * int(num_kv_heads), -(-keys // tn), int(total_q), _sm_count(device))
-    # The launch snapshot is handed down so every piece of the choice reads
-    # the same flags.
-    plan = (geometry, device, unsplit_tile, flags)
-    n, tile = pick_prefill_plan(*shape, *plan, max_splits, predec_splits)
-    floor = batch_walk_split_floor(keys, batch, flags)
-    # An unsplit pre-decoded walk is bounded by its pieces, not this floor.
-    if n < floor and not (batch_predec and n == 1):
-        # The model's count walks a slice longer than the floor allows. Of the
-        # counts that do not -- the floor and the one above it, the widest the
-        # boot sizer reserves for (split_demand) -- take the one the model
-        # prices fastest (ties to fewer): a count one above the floor can
-        # place the grid on whole waves where the floor itself lands a part
-        # wave, and it quantises on a finer P grid either way.
-        tile = in_loop_tile(unsplit_tile, flags)
-        cands = [floor, floor + 1]
-        if max_splits:
-            cands = [c for c in cands if c <= max_splits] or [max_splits]
-            if floor > max_splits:
-                report_split(
-                    f"walk floor {floor} exceeds the split arena's {max_splits} "
-                    f"(first: s_q={int(total_q)} B={batch} keys<={keys})"
-                )
-        costs = prefill_split_costs(geometry, device, tile)
-        n = min(cands, key=lambda c: (costs.time(c, *shape), c))
-    if batch_predec and n > 1 and not via_cell:
-        # The split was priced against the in-loop unsplit launch; the batch's
-        # own unsplit launch is the pre-decoded one, priced with the costs
-        # measured for that build. Its pieces bound each row max as the floor
-        # does, so it may take the place of any count. A batch admitted only by
-        # a prefix cell (PREDEC_BATCH_PREFIX_CELLS) keeps the split: its short
-        # chunks leave the unsplit grid thin, which the model, priced on fuller
-        # grids, does not see.
-        split_time = prefill_split_costs(geometry, device, tile).time(n, *shape)
-        if prefill_split_costs(geometry, device, served_unsplit).time(1, *shape) <= split_time:
-            n = 1
-    if batch_predec and n == 1:
-        tile = served_unsplit
+    split_tile = in_loop_tile(unsplit_tile, flags)
+    measure = _measure_prices(geometry, device, unsplit_tile, split_tile, flags)
+
+    def choose(max_splits):
+        ask, got = (
+            choice.SplitAsk(
+                batch=batch_shape, total_q=int(total_q), num_q_heads=int(num_q_heads),
+                num_kv_heads=int(num_kv_heads), max_keys=int(max_seqlen_k),
+                window_left=-1 if window_size_left is None else int(window_size_left),
+                sms=_sm_count(device), in_loop=int(in_loop), max_splits=int(max_splits),
+                predec_fits=int(predec_splits), window_keys=predec_window_keys(flags),
+                budget=float(flags.prefill_int8_split_fidelity),
+            ),
+            choice.SplitChoice(),
+        )  # fmt: skip
+
+        def priced(prices):
+            choice.library().splits(ask, prices, choice.rules(), got)
+            return got.missing
+
+        choice.priced(priced, measure)
+        return got, split_tile if got.build == choice.IN_LOOP else unsplit_tile
+
+    got, tile = choose(max_splits)
+    n, batch, keys = got.splits, max(1, int(num_seqs)), got.keys
+    shape = (got.grid.base_ctas, got.grid.key_tiles, got.grid.rows, got.grid.sms)
+    if max_splits and got.split_floor > max_splits and n == max_splits:
+        report_split(
+            f"walk floor {got.split_floor} exceeds the split arena's {max_splits} "
+            f"(first: s_q={int(total_q)} B={batch} keys<={keys})"
+        )
     build = "predec" if tile and int(tile.get("predec", 0)) else "in-loop"
     if max_splits:
-        free = pick_prefill_plan(*shape, *plan, 0, predec_splits)
+        widest, widest_tile = choose(0)
+        free = (widest.splits, widest_tile)
         from tkv.kernels.cuda.prefill.split_scratch import (
             split_scratch_capacity,
             split_scratch_unfitted,
@@ -836,12 +768,15 @@ def report_split(what: str) -> None:
 #: Grid shapes a served call can select, per tile. Both are baked
 #: (``tkv/kernels/precompile.py``) because the launcher picks between them per
 #: call and an unbaked one is a cold nvcc on the first prefill.
-SERVED_GRIDS = (0, 1)
+# Single unified flat-grid build serves both B == 1 (via the uniform num_seqs == 1
+# fast path in _turbo_attn_int8.cu) and B > 1, halving the int8 prefill bake grid.
+SERVED_GRIDS = (0,)
 
 
 def served_grid(num_seqs: int) -> int:
     "Return the sequence-grid setting for a launch."
-    return 1 if int(num_seqs) <= 1 else 0
+    del num_seqs
+    return 0
 
 
 HEAD_DIMS = (128, 256)
@@ -1009,13 +944,15 @@ def _wave_parts(plan_in: tuple, kv_lo: int, kv_hi: int) -> list[tuple[object, in
         key = (tuple(sorted(tile.items())), pin, *rest[:-1], dev.index, kv_lo, kv_hi)
     except TypeError:  # an unhashable tile value: resolve without the memo
         return _wave_parts_uncached(tile, pin, *rest, kv_lo=kv_lo, kv_hi=kv_hi)[0]
-    hit = _PARTS_MEMO.get(key)
+    with _CACHE_LOCK:
+        hit = _PARTS_MEMO.get(key)
     if hit is None:
         hit, keep = _wave_parts_uncached(tile, pin, *rest, kv_lo=kv_lo, kv_hi=kv_hi)
         if keep:
-            if len(_PARTS_MEMO) >= _SPLIT_MEMO_MAX:
-                _PARTS_MEMO.clear()
-            _PARTS_MEMO[key] = hit
+            with _CACHE_LOCK:
+                if len(_PARTS_MEMO) >= _SPLIT_MEMO_MAX:
+                    _PARTS_MEMO.clear()
+                _PARTS_MEMO[key] = hit
     return hit
 
 
@@ -1085,7 +1022,8 @@ def _wave_parts_uncached(
         mkey = (str(device), head_dim, k_bit_width, v_bit_width, num_q_heads, num_kv_heads,
                 total_q, ipm, keys, causal, window_left, kv_lo, kv_hi,
                 tuple(sorted(narrow_t.items())))  # fmt: skip
-        plan = _WAVE_MEMO.get(mkey)
+        with _CACHE_LOCK:
+            plan = _WAVE_MEMO.get(mkey)
         if plan is None:
             plan = _price_wave_plan(
                 narrow_t, wide_t, head_dim, k_bit_width, v_bit_width, num_q_heads,
@@ -1093,9 +1031,10 @@ def _wave_parts_uncached(
             )  # fmt: skip
             if plan is None:
                 return [(mod(narrow_t), 0)], False
-            if len(_WAVE_MEMO) >= _SPLIT_MEMO_MAX:
-                _WAVE_MEMO.clear()
-            _WAVE_MEMO[mkey] = plan
+            with _CACHE_LOCK:
+                if len(_WAVE_MEMO) >= _SPLIT_MEMO_MAX:
+                    _WAVE_MEMO.clear()
+                _WAVE_MEMO[mkey] = plan
     elif pin == wp.COMPOSED:
         k2 = build_ctas_per_sm(head_dim, k_bit_width, v_bit_width, wide_t, device, k_dec, v_dec)
         f = wp.composed_wide_m_blocks(m_blocks, ipm, sms * k2)
@@ -1168,6 +1107,7 @@ def served_builds(
     softcap: bool = False,
     alibi: bool = False,
     relbias: bool = False,
+    ring: bool | None = None,
     overrides: dict | None = None,
 ):
     "Yield build keys that served launches may select."
@@ -1176,11 +1116,15 @@ def served_builds(
         **({"alibi": 1} if alibi else {}),
     }
     over = dict(overrides or {})
-    # A model with the relative bias is served by both forms of its build: the factors form, and the
+    # A model with the relative bias is served by both forms of its build: the factors form a launch
+    # asks for (``factors_form``: its flag picks the tensor-core or the scalar chain), and the
     # per-distance logits form (a separate instantiation, tkv.rel_logits).
+    forms = (factors_form(), 2) if relbias else (0,)
     for tile in SERVED_TILES:
+        if ring is False and tile.get("ring", 0):
+            continue
         for seqgrid in SERVED_GRIDS:
-            for form in (1, 2) if relbias else (0,):
+            for form in forms:
                 t = {
                     **tile,
                     **mods,
@@ -1450,22 +1394,37 @@ def _bind_prefill(path: str):
 
 
 def _cell_weights(cent: torch.Tensor) -> torch.Tensor:
-    "Return Gaussian probability weights for centroid cells."
+    """How often each centroid is stored, for values that are Gaussian about zero.
+
+    The codec divides a row by its norm, so how far its values spread follows from the head dim and not
+    from the quantiser. It is read off the centroids: at the right spread a fitted centroid is the mean
+    of its cell, and the stored values are as large as the values themselves, projected on them.
+    """
     c = cent.double()
     order = torch.argsort(c)
     sc = c[order]
-    mids = (sc[1:] + sc[:-1]) / 2
-    edges = torch.cat(
-        (
-            torch.tensor([-float("inf")], dtype=c.dtype),
-            mids,
-            torch.tensor([float("inf")], dtype=c.dtype),
-        )
-    )
-    cdf = 0.5 * (1 + torch.erf(edges / (2**0.5)))
-    w_sorted = cdf[1:] - cdf[:-1]
-    w = torch.empty_like(w_sorted)
-    w[order] = w_sorted
+    inf = torch.tensor([float("inf")], dtype=c.dtype)
+    edges = torch.cat((-inf, (sc[1:] + sc[:-1]) / 2, inf))
+
+    def cells(spread: float) -> tuple[torch.Tensor, torch.Tensor]:
+        "Each cell's share of the values, and their mean times that share."
+        at = edges / spread
+        cdf = 0.5 * (1 + torch.erf(at / 2**0.5))
+        density = torch.exp(-0.5 * at * at) / math.tau**0.5
+        return cdf[1:] - cdf[:-1], spread * (density[:-1] - density[1:])
+
+    # Too small a spread leaves the centroids larger than the values stored as them, too large a smaller.
+    high = float(sc.abs().max()) or 1.0
+    low = high * 2.0**-10
+    for _ in range(60):
+        spread = (low * high) ** 0.5
+        share, mean = cells(spread)
+        if float((sc * (share * sc - mean)).sum()) > 0:
+            low = spread
+        else:
+            high = spread
+    w = torch.empty_like(sc)
+    w[order] = cells(high)[0]
     return w.float()
 
 
@@ -1477,7 +1436,8 @@ def best_int8_unit(values: torch.Tensor, weights: torch.Tensor, *, steps: int = 
     # same table once per layer and per rank, so the answer is keyed by
     # content (the brute force costs ~70-90 ms per call).
     key = (steps, v.numpy().tobytes(), w.numpy().tobytes())
-    hit = _unit_memo.get(key)
+    with _CACHE_LOCK:
+        hit = _unit_memo.get(key)
     if hit is not None:
         return hit
     path = _unit_disk_path(key)
@@ -1485,9 +1445,10 @@ def best_int8_unit(values: torch.Tensor, weights: torch.Tensor, *, steps: int = 
     if unit is None:
         unit = _search_int8_unit(v, w, steps)
         _unit_disk_write(path, unit)
-    if len(_unit_memo) >= _UNIT_MEMO_MAX:
-        _unit_memo.pop(next(iter(_unit_memo)))
-    _unit_memo[key] = unit
+    with _CACHE_LOCK:
+        if len(_unit_memo) >= _UNIT_MEMO_MAX:
+            _unit_memo.pop(next(iter(_unit_memo)))
+        _unit_memo[key] = unit
     return unit
 
 
@@ -1684,7 +1645,8 @@ def _luts(centroids: torch.Tensor, *, vq_mode: bool, bit_width: int):
     "Return cached lookup tables and decode metadata for a side."
     key = id(centroids)
     stamp = _lut_stamp(centroids, vq_mode, bit_width)
-    hit = _lut_cache.get(key)
+    with _CACHE_LOCK:
+        hit = _lut_cache.get(key)
     if stamp is not None and hit is not None and hit[0]() is centroids and hit[1] == stamp:
         return hit[2]
     from tkv.kernels.persistent_pool import persistent_pool
@@ -1696,13 +1658,16 @@ def _luts(centroids: torch.Tensor, *, vq_mode: bool, bit_width: int):
     if stamp is None:
         # Nothing here may be reused, and an entry that can never be hit is
         # only a table kept alive on the device.
-        _lut_cache.pop(key, None)
+        with _CACHE_LOCK:
+            _lut_cache.pop(key, None)
         return luts
-    _lut_cache[key] = (
-        weakref.ref(centroids, lambda _r, k=key: _lut_cache.pop(k, None)),
-        stamp,
-        luts,
-    )
+
+    def _evict(_r, k=key):
+        with _CACHE_LOCK:
+            _lut_cache.pop(k, None)
+
+    with _CACHE_LOCK:
+        _lut_cache[key] = (weakref.ref(centroids, _evict), stamp, luts)
     return luts
 
 
@@ -2005,37 +1970,33 @@ def turbo_attn_int8_paged_varlen(
         if arena_splits > num_splits:
             pool_splits, num_splits = num_splits, arena_splits
     o_accum = lse_accum = None
-    # A split launch folds a learnable sink at the combine, as one more
-    # split: O = 0, LSE = the head's sink logit. The combine adds exp(sink - m)
-    # to the denominator and nothing to the numerator -- the sink's whole
-    # definition -- in fp32, so the mainloop runs sink-free.
+    # A split launch folds a learnable sink at the combine, so the mainloop
+    # runs sink-free.
     sink_split = None
     if num_splits > 1 and learnable_sink is not None:
         sink_split, learnable_sink = learnable_sink, None
-    slabs = num_splits + (1 if sink_split is not None else 0)
     if num_splits > 1 and partials == "eager":
         o_accum = torch.empty(
-            (slabs, total_q, num_q_heads, head_dim), device=q.device, dtype=torch.float32
+            (num_splits, total_q, num_q_heads, head_dim), device=q.device, dtype=torch.float32
         )
         # -inf is the combine's "this split saw no key" marker; a split the
         # grid clip never launches must read as exactly that.
-        lse_accum = torch.empty((slabs, total_q, num_q_heads), device=q.device, dtype=torch.float32)
+        lse_accum = torch.empty(
+            (num_splits, total_q, num_q_heads), device=q.device, dtype=torch.float32
+        )
         if init_on_host:
             lse_accum.fill_(float("-inf"))
     elif num_splits > 1:
         from tkv.kernels.cuda.prefill.split_scratch import get_split_scratch
 
         o_accum, lse_accum = get_split_scratch(
-            num_splits=slabs,
+            num_splits=num_splits,
             num_tokens=total_q,
             num_heads=num_q_heads,
             head_dim=head_dim,
             device=q.device,
             fill=init_on_host,
         )
-    o_full, lse_full = o_accum, lse_accum
-    if sink_split is not None:
-        o_accum, lse_accum = o_full[:num_splits], lse_full[:num_splits]
     wl = -1 if window_size_left is None else int(window_size_left)
     wr = -1 if window_size_right is None else int(window_size_right)
     # The pre-decoded build reads its scratch from the arena a served process
@@ -2174,17 +2135,11 @@ def turbo_attn_int8_paged_varlen(
     if num_splits > 1:
         from tkv.kernels.cuda_prefill_split_combine import prefill_split_combine
 
-        if sink_split is not None:
-            o_full[num_splits].zero_()
-            sink_f32 = sink_split.to(torch.float32)
-            lse_full[num_splits].copy_(
-                sink_f32
-                if sink_f32.dim() == 2
-                else sink_f32.view(1, -1).expand(lse_full.shape[1], -1)
-            )
-            o_accum, lse_accum = o_full, lse_full
         # The partials are this launch's own scratch, dead after the merge.
-        prefill_split_combine(o_accum, lse_accum, out, consume=True)
+        prefill_split_combine(
+            o_accum, lse_accum, out, consume=True,
+            sink=None if sink_split is None else sink_split.to(torch.float32),
+        )  # fmt: skip
     return out
 
 

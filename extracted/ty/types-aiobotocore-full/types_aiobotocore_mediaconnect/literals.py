@@ -31,12 +31,25 @@ __all__ = (
     "ContentQualityAnalysisStateType",
     "DayType",
     "DesiredStateType",
+    "DestinationEndpointConnectedWaiterName",
+    "DestinationEndpointConnectionStateType",
+    "DestinationEndpointDeregisteredWaiterName",
+    "DestinationEndpointDisconnectedWaiterName",
+    "DestinationEndpointNetworkingTypeType",
+    "DestinationEndpointProtocolType",
+    "DestinationEndpointRegisteredWaiterName",
+    "DestinationEndpointRegistrationStateType",
+    "DestinationEndpointTypeType",
     "DurationUnitsType",
     "EncoderProfileType",
     "EncodingNameType",
     "EncodingProfileType",
+    "EndpointEncryptionSecretTypeType",
+    "EndpointEncryptionTypeType",
+    "EndpointLifecycleType",
     "EntitlementStatusType",
     "FabricLatencyModeType",
+    "FabricSwitchingModeType",
     "FailoverInputSourcePriorityModeType",
     "FailoverModeType",
     "FlowActiveWaiterName",
@@ -52,6 +65,7 @@ __all__ = (
     "InstanceStateType",
     "KeyTypeType",
     "ListBridgesPaginatorName",
+    "ListDestinationEndpointsPaginatorName",
     "ListEntitlementsPaginatorName",
     "ListFlowsPaginatorName",
     "ListGatewayInstancesPaginatorName",
@@ -61,6 +75,7 @@ __all__ = (
     "ListRouterInputsPaginatorName",
     "ListRouterNetworkInterfacesPaginatorName",
     "ListRouterOutputsPaginatorName",
+    "ListSourceEndpointsPaginatorName",
     "MaintenanceDayType",
     "MaintenanceScheduleTypeType",
     "MaintenanceTypeType",
@@ -85,6 +100,8 @@ __all__ = (
     "RegionName",
     "ReservationStateType",
     "ResourceServiceName",
+    "ResourceShareOwnershipType",
+    "ResourceShareStateType",
     "ResourceTypeType",
     "RouterContentQualityAnalysisTypeType",
     "RouterInputProtocolType",
@@ -100,8 +117,21 @@ __all__ = (
     "RouterOutputTierType",
     "RouterOutputTypeType",
     "RoutingScopeType",
+    "RtmpPushNamingTypeType",
     "ScanModeType",
     "ServiceName",
+    "SourceEndpointConnectedWaiterName",
+    "SourceEndpointConnectingWaiterName",
+    "SourceEndpointConnectionStateType",
+    "SourceEndpointDeregisteredWaiterName",
+    "SourceEndpointDisconnectedWaiterName",
+    "SourceEndpointDisconnectingWaiterName",
+    "SourceEndpointNetworkingTypeType",
+    "SourceEndpointProtocolType",
+    "SourceEndpointRegisteredWaiterName",
+    "SourceEndpointRegistrationStateType",
+    "SourceEndpointTypeType",
+    "SourceMediaStreamTypeType",
     "SourceTypeType",
     "StateType",
     "StatusType",
@@ -136,12 +166,31 @@ ConnectionStatusType = Literal["CONNECTED", "DISCONNECTED"]
 ContentQualityAnalysisStateType = Literal["DISABLED", "ENABLED"]
 DayType = Literal["FRIDAY", "MONDAY", "SATURDAY", "SUNDAY", "THURSDAY", "TUESDAY", "WEDNESDAY"]
 DesiredStateType = Literal["ACTIVE", "DELETED", "STANDBY"]
+DestinationEndpointConnectedWaiterName = Literal["destination_endpoint_connected"]
+DestinationEndpointConnectionStateType = Literal[
+    "CONNECTED", "CONNECTING", "DISCONNECTED", "DISCONNECTING"
+]
+DestinationEndpointDeregisteredWaiterName = Literal["destination_endpoint_deregistered"]
+DestinationEndpointDisconnectedWaiterName = Literal["destination_endpoint_disconnected"]
+DestinationEndpointNetworkingTypeType = Literal["PUBLIC", "VPC"]
+DestinationEndpointProtocolType = Literal["RIST", "RTP", "SRT_CALLER", "SRT_LISTENER"]
+DestinationEndpointRegisteredWaiterName = Literal["destination_endpoint_registered"]
+DestinationEndpointRegistrationStateType = Literal[
+    "DEREGISTERING", "REGISTERED", "REGISTERING", "REGISTRATION_FAILED"
+]
+DestinationEndpointTypeType = Literal["ROUTER_INPUT", "STANDARD"]
 DurationUnitsType = Literal["MONTHS"]
 EncoderProfileType = Literal["high", "main"]
 EncodingNameType = Literal["jxsv", "pcm", "raw", "smpte291"]
 EncodingProfileType = Literal["CONTRIBUTION_H264_DEFAULT", "DISTRIBUTION_H264_DEFAULT"]
+EndpointEncryptionSecretTypeType = Literal[
+    "AES_128_KEY", "AES_192_KEY", "AES_256_KEY", "SRT_PASSPHRASE"
+]
+EndpointEncryptionTypeType = Literal["AUTOMATIC", "SECRETS_MANAGER"]
+EndpointLifecycleType = Literal["MANAGED", "UNMANAGED"]
 EntitlementStatusType = Literal["DISABLED", "ENABLED"]
 FabricLatencyModeType = Literal["BALANCED", "LOW_LATENCY"]
+FabricSwitchingModeType = Literal["IMMEDIATE", "KEY_FRAME"]
 FailoverInputSourcePriorityModeType = Literal["NO_PRIORITY", "PRIMARY_SECONDARY"]
 FailoverModeType = Literal["FAILOVER", "MERGE"]
 FlowActiveWaiterName = Literal["flow_active"]
@@ -164,6 +213,7 @@ InstanceStateType = Literal[
 ]
 KeyTypeType = Literal["speke", "srt-password", "static-key"]
 ListBridgesPaginatorName = Literal["list_bridges"]
+ListDestinationEndpointsPaginatorName = Literal["list_destination_endpoints"]
 ListEntitlementsPaginatorName = Literal["list_entitlements"]
 ListFlowsPaginatorName = Literal["list_flows"]
 ListGatewayInstancesPaginatorName = Literal["list_gateway_instances"]
@@ -173,6 +223,7 @@ ListReservationsPaginatorName = Literal["list_reservations"]
 ListRouterInputsPaginatorName = Literal["list_router_inputs"]
 ListRouterNetworkInterfacesPaginatorName = Literal["list_router_network_interfaces"]
 ListRouterOutputsPaginatorName = Literal["list_router_outputs"]
+ListSourceEndpointsPaginatorName = Literal["list_source_endpoints"]
 MaintenanceDayType = Literal[
     "Friday", "Monday", "Saturday", "Sunday", "Thursday", "Tuesday", "Wednesday"
 ]
@@ -197,6 +248,7 @@ ProtocolType = Literal[
     "fujitsu-qos",
     "ndi-speed-hq",
     "rist",
+    "rtmp-push",
     "rtp",
     "rtp-fec",
     "srt-caller",
@@ -208,9 +260,11 @@ ProtocolType = Literal[
 ]
 RangeType = Literal["FULL", "FULLPROTECT", "NARROW"]
 ReservationStateType = Literal["ACTIVE", "CANCELED", "EXPIRED", "PROCESSING"]
+ResourceShareOwnershipType = Literal["CONSUMED", "OWNED"]
+ResourceShareStateType = Literal["SHARED", "UNSHARED"]
 ResourceTypeType = Literal["Mbps_Outbound_Bandwidth"]
 RouterContentQualityAnalysisTypeType = Literal["CONTENT_LEVEL"]
-RouterInputProtocolType = Literal["RIST", "RTP", "SRT_CALLER", "SRT_LISTENER"]
+RouterInputProtocolType = Literal["RIST", "RTMP_PUSH", "RTP", "SRT_CALLER", "SRT_LISTENER"]
 RouterInputStateType = Literal[
     "ACTIVE",
     "CREATING",
@@ -226,7 +280,12 @@ RouterInputStateType = Literal[
 RouterInputTierType = Literal["INPUT_100", "INPUT_20", "INPUT_250", "INPUT_50", "INPUT_500"]
 RouterInputTransitEncryptionKeyTypeType = Literal["AUTOMATIC", "SECRETS_MANAGER"]
 RouterInputTypeType = Literal[
-    "FAILOVER", "MEDIACONNECT_FLOW", "MEDIALIVE_CHANNEL", "MERGE", "STANDARD"
+    "DESTINATION_ENDPOINT",
+    "FAILOVER",
+    "MEDIACONNECT_FLOW",
+    "MEDIALIVE_CHANNEL",
+    "MERGE",
+    "STANDARD",
 ]
 RouterNetworkInterfaceStateType = Literal[
     "ACTIVE", "CREATING", "DELETING", "ERROR", "RECOVERING", "UPDATING"
@@ -247,9 +306,28 @@ RouterOutputStateType = Literal[
     "UPDATING",
 ]
 RouterOutputTierType = Literal["OUTPUT_100", "OUTPUT_20", "OUTPUT_250", "OUTPUT_50", "OUTPUT_500"]
-RouterOutputTypeType = Literal["MEDIACONNECT_FLOW", "MEDIALIVE_INPUT", "STANDARD"]
+RouterOutputTypeType = Literal[
+    "MEDIACONNECT_FLOW", "MEDIALIVE_INPUT", "SOURCE_ENDPOINT", "STANDARD"
+]
 RoutingScopeType = Literal["GLOBAL", "REGIONAL"]
+RtmpPushNamingTypeType = Literal["AUTOMATIC", "MANUAL"]
 ScanModeType = Literal["interlace", "progressive", "progressive-segmented-frame"]
+SourceEndpointConnectedWaiterName = Literal["source_endpoint_connected"]
+SourceEndpointConnectingWaiterName = Literal["source_endpoint_connecting"]
+SourceEndpointConnectionStateType = Literal[
+    "CONNECTED", "CONNECTING", "DISCONNECTED", "DISCONNECTING"
+]
+SourceEndpointDeregisteredWaiterName = Literal["source_endpoint_deregistered"]
+SourceEndpointDisconnectedWaiterName = Literal["source_endpoint_disconnected"]
+SourceEndpointDisconnectingWaiterName = Literal["source_endpoint_disconnecting"]
+SourceEndpointNetworkingTypeType = Literal["PUBLIC", "VPC"]
+SourceEndpointProtocolType = Literal["RIST", "RTP", "SRT_CALLER", "SRT_LISTENER"]
+SourceEndpointRegisteredWaiterName = Literal["source_endpoint_registered"]
+SourceEndpointRegistrationStateType = Literal[
+    "DEREGISTERING", "REGISTERED", "REGISTERING", "REGISTRATION_FAILED"
+]
+SourceEndpointTypeType = Literal["ROUTER_OUTPUT", "STANDARD"]
+SourceMediaStreamTypeType = Literal["AUDIO", "DATA", "UNKNOWN", "VIDEO"]
 SourceTypeType = Literal["ENTITLED", "OWNED"]
 StateType = Literal["DISABLED", "ENABLED"]
 StatusType = Literal["ACTIVE", "DELETING", "ERROR", "STANDBY", "STARTING", "STOPPING", "UPDATING"]
@@ -306,22 +384,28 @@ VideoTransferCharacteristicsType = Literal[
 ]
 MediaConnectServiceName = Literal["mediaconnect"]
 ServiceName = Literal[
+    "abuse-signal",
     "accessanalyzer",
     "account",
     "account-access",
+    "account-access-runtime",
     "acm",
     "acm-pca",
+    "agent-discovery",
     "agent-registry",
     "agent-registry-control",
     "aiops",
     "amp",
     "amplify",
     "amplifybackend",
+    "amplifygen3",
     "amplifyuibuilder",
     "apigateway",
     "apigatewaymanagementapi",
     "apigatewayv2",
+    "apiportal",
     "appconfig",
+    "appconfigcloudextension",
     "appconfigdata",
     "appfabric",
     "appflow",
@@ -331,18 +415,21 @@ ServiceName = Literal[
     "application-signals",
     "applicationcostprofiler",
     "appmesh",
+    "appmonetization",
     "apprunner",
     "appstream",
     "appsync",
     "arc-region-switch",
     "arc-zonal-shift",
     "artifact",
+    "assurance",
     "athena",
     "auditmanager",
     "autoscaling",
     "autoscaling-plans",
     "b2bi",
     "backup",
+    "backup-external",
     "backup-gateway",
     "backupsearch",
     "batch",
@@ -375,6 +462,7 @@ ServiceName = Literal[
     "cloud9",
     "cloudcontrol",
     "clouddirectory",
+    "cloudextensions",
     "cloudformation",
     "cloudfront",
     "cloudfront-keyvaluestore",
@@ -413,9 +501,14 @@ ServiceName = Literal[
     "connectcases",
     "connecthealth",
     "connectparticipant",
+    "connectscheduling",
+    "context",
+    "continuum",
     "controlcatalog",
     "controltower",
     "cost-optimization-hub",
+    "credentialbroker",
+    "credentialbroker-control",
     "cur",
     "customer-profiles",
     "databrew",
@@ -453,6 +546,7 @@ ServiceName = Literal[
     "elasticache",
     "elasticbeanstalk",
     "elb",
+    "elb-proxy",
     "elbv2",
     "elementalinference",
     "emr",
@@ -596,17 +690,21 @@ ServiceName = Literal[
     "odb",
     "omics",
     "opensearch",
+    "opensearchmemory",
     "opensearchserverless",
     "organizations",
     "osis",
     "outposts",
     "partnercentral-account",
+    "partnercentral-analytics",
     "partnercentral-benefits",
     "partnercentral-channel",
+    "partnercentral-marketing",
     "partnercentral-revenue-measurement",
     "partnercentral-selling",
     "payment-cryptography",
     "payment-cryptography-data",
+    "payments",
     "pca-connector-ad",
     "pca-connector-scep",
     "pcs",
@@ -662,7 +760,9 @@ ServiceName = Literal[
     "sagemaker-a2i-runtime",
     "sagemaker-edge",
     "sagemaker-featurestore-runtime",
+    "sagemaker-gateway-runtime",
     "sagemaker-geospatial",
+    "sagemaker-inference-router-runtime",
     "sagemaker-metrics",
     "sagemaker-runtime",
     "sagemakerjobruntime",
@@ -702,6 +802,7 @@ ServiceName = Literal[
     "sso",
     "sso-admin",
     "sso-oidc",
+    "startups",
     "stepfunctions",
     "storagegateway",
     "sts",
@@ -745,6 +846,7 @@ ResourceServiceName = Literal[
 ]
 PaginatorName = Literal[
     "list_bridges",
+    "list_destination_endpoints",
     "list_entitlements",
     "list_flows",
     "list_gateway_instances",
@@ -754,8 +856,13 @@ PaginatorName = Literal[
     "list_router_inputs",
     "list_router_network_interfaces",
     "list_router_outputs",
+    "list_source_endpoints",
 ]
 WaiterName = Literal[
+    "destination_endpoint_connected",
+    "destination_endpoint_deregistered",
+    "destination_endpoint_disconnected",
+    "destination_endpoint_registered",
     "flow_active",
     "flow_deleted",
     "flow_standby",
@@ -767,6 +874,12 @@ WaiterName = Literal[
     "output_routed",
     "output_standby",
     "output_unrouted",
+    "source_endpoint_connected",
+    "source_endpoint_connecting",
+    "source_endpoint_deregistered",
+    "source_endpoint_disconnected",
+    "source_endpoint_disconnecting",
+    "source_endpoint_registered",
 ]
 RegionName = Literal[
     "af-south-1",

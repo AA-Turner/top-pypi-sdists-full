@@ -100,8 +100,7 @@ def _describe_held_step(op: dict, repairs: Repairs) -> str:
     from probe.sdk.delivery.offline.offline import LOCAL_PREFIX
     from probe.sdk.delivery.outbox.drain.credentials import op_credential
     from probe.sdk.delivery.ops.ops import (CREATE_DISCARDED_KEY, KEY_EXPIRED_KEY, NOTE_REFUSAL_KEY, PAGE_REFUSAL_KEY,
-                                            REFUSED_STATUS_KEY, RUN_TOKEN_ENDED_KEY, SETTING_REFUSAL_KEY,
-                                            WAITS_FOR_RUN_KEY)
+                                            REFUSED_STATUS_KEY, RUN_TOKEN_ENDED_KEY, WAITS_FOR_RUN_KEY)
 
     line = repairs.get_line
     last_error = str(op.get("last_error") or "")
@@ -132,8 +131,6 @@ def _describe_held_step(op: dict, repairs: Repairs) -> str:
                     f"{line('discard')} drops this one")
         return (f"what it waits for was discarded, so no resend lands: make this change again on the item that exists "
                 f"now, then {line('discard')} drops this one")
-    if op.get(SETTING_REFUSAL_KEY):
-        return f"once an admin turns that setting on, {line('retry')} sends it; {line('discard')} drops it"
     if op.get(PAGE_REFUSAL_KEY):
         return f"fix the page and push it again, then {line('discard')}; or {line('retry')} sends this one as it is"
     if _is_superseded_by_its_close(op):

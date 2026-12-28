@@ -524,6 +524,7 @@ class _RecordedProvider(ModelProvider):
         self.name = source.name
         self.billing_provider_name = source.billing_provider_name
         self.usage_dialect = source.usage_dialect
+        self.reports_request_charge = source.reports_request_charge
         self.supports_native_structured_output = source.supports_native_structured_output
 
     @property
@@ -1135,6 +1136,11 @@ def _extract_evidence(
                 structured=result.structured,
                 artifacts=result.artifacts,
                 is_error=result.is_error,
+                # The transcript doesn't carry it; the terminal event does.
+                no_outside_content=(
+                    type(terminal_result) is dict
+                    and terminal_result.get("no_outside_content") is True
+                ),
             )
         except (TypeError, ValueError) as exc:
             raise _ReplayUnavailable(RuntimeReplayReason.SOURCE_TOOL_EVIDENCE_UNAVAILABLE) from exc
@@ -1416,6 +1422,7 @@ def _model_completion_fixture_payload(event: Event) -> dict[str, Any]:
         "model",
         "raw_finish_reason",
         "reason",
+        "request_charge",
         "status",
         "stop_reason",
         "usage",
@@ -1844,6 +1851,11 @@ def _candidate_tool_divergence(
                 structured=candidate_result.structured,
                 artifacts=candidate_result.artifacts,
                 is_error=candidate_result.is_error,
+                # The transcript doesn't carry it, so it comes from the replay's terminal.
+                no_outside_content=(
+                    type(terminal.payload.get("result")) is dict
+                    and terminal.payload["result"].get("no_outside_content") is True
+                ),
             )
             != outcome.result
         ):

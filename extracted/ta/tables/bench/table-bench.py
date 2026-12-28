@@ -146,8 +146,8 @@ def read_file(filename, recsize, verbose):
     rowsread = 0
     for groupobj in fileh.walk_groups(fileh.root):
         # print "Group pathname:", groupobj._v_pathname
-        row = 0
-        for table in fileh.list_nodes(groupobj, "Table"):
+
+        for row, table in enumerate(fileh.list_nodes(groupobj, "Table")):
             rowsize = table.rowsize
             print("reading", table)
             if verbose:
@@ -233,7 +233,7 @@ def read_file(filename, recsize, verbose):
                 print("resulting selection list ==>", e)
 
             rowsread += table.nrows
-            row += 1
+
             if verbose:
                 print("Total selected records ==> ", len(e))
 
@@ -282,8 +282,7 @@ if __name__ == "__main__":
     from time import perf_counter as clock
     from time import process_time as cpuclock
 
-    usage = (
-        """usage: %s [-v] [-P] [-R range] [-r] [-w] [-s recsize] [-f field] [-c level] [-l complib] [-n nrows] [-S] [-B] [-F] file
+    usage = f"""usage: {sys.argv[0]} [-v] [-P] [-R range] [-r] [-w] [-s recsize] [-f field] [-c level] [-l complib] [-n nrows] [-S] [-B] [-F] file
             -v verbose
             -P do profile
             -R select a range in a field in the form "start,stop,step"
@@ -297,8 +296,6 @@ if __name__ == "__main__":
             -F activate fletcher32 filter
             -l sets the compression library to be used ("zlib", "lzo", "blosc", "bzip2")
             -n sets the number of rows in each table\n"""
-        % sys.argv[0]
-    )
 
     try:
         opts, pargs = getopt.getopt(sys.argv[1:], "vPSBFR:rwf:s:c:l:n:")
@@ -361,8 +358,8 @@ if __name__ == "__main__":
     filters = tb.Filters(
         complevel=complevel,
         complib=complib,
-        shuffle=(True if shuffle == 1 else False),
-        bitshuffle=(True if shuffle == 2 else False),
+        shuffle=bool(shuffle == 1),
+        bitshuffle=bool(shuffle == 2),
         fletcher32=fletcher32,
     )
 
@@ -387,8 +384,7 @@ if __name__ == "__main__":
             import profile as prof
 
             prof.run(
-                "(rowsw, rowsz) = createFile(file, nrows, filters, "
-                "recsize)",
+                "(rowsw, rowsz) = createFile(file, nrows, filters, recsize)",
                 "table-bench.prof",
             )
             stats = pstats.Stats("table-bench.prof")
@@ -396,7 +392,7 @@ if __name__ == "__main__":
             stats.sort_stats("time", "calls")
             stats.print_stats(20)
         else:
-            (rowsw, rowsz) = create_file(file, nrows, filters, recsize)
+            rowsw, rowsz = create_file(file, nrows, filters, recsize)
         t2 = clock()
         cpu2 = cpuclock()
         tapprows = t2 - t1
@@ -413,11 +409,10 @@ if __name__ == "__main__":
         t1 = clock()
         cpu1 = cpuclock()
         if rng or field_name:
-            (rowsr, rowsz) = read_field(file, field_name, rng, verbose)
-            pass
+            rowsr, rowsz = read_field(file, field_name, rng, verbose)
         else:
             for i in range(1):
-                (rowsr, rowsz) = read_file(file, recsize, verbose)
+                rowsr, rowsz = read_file(file, recsize, verbose)
         t2 = clock()
         cpu2 = cpuclock()
         treadrows = t2 - t1

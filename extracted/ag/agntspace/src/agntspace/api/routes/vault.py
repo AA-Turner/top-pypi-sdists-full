@@ -34,6 +34,11 @@ class AgentSummary(BaseModel):
 async def get_identity_files(request: Request) -> dict[str, VaultFileResponse]:
     """Get all identity files (SOUL, USER, PROFILE, CONTRACT, MEMORY)."""
     vault = request.app.state.vault
+    from agntspace.api.private_access import require_owner
+    from agntspace.security.vault_privacy import strict_enabled
+    gate = getattr(request.app.state, "contract", None)
+    if gate and strict_enabled(gate.rules):
+        require_owner(request)
     docs = vault.read_identity_files()
     return {
         name: VaultFileResponse(
@@ -49,6 +54,9 @@ async def get_identity_files(request: Request) -> dict[str, VaultFileResponse]:
 async def get_vault_file(request: Request, file_path: str) -> VaultFileResponse:
     """Read a single vault file by relative path."""
     vault = request.app.state.vault
+    if _contract_action_for_vault_path(file_path) == "modify_contract":
+        from agntspace.api.private_access import require_owner
+        require_owner(request)
     try:
         doc = vault.read(file_path)
     except FileNotFoundError as exc:
@@ -96,6 +104,12 @@ async def update_vault_file(
     # runtime guard. The contract middleware already authorized the
     # action for this scope (per Rule 3); we just echo it back.
     action = _contract_action_for_vault_path(file_path)
+    from agntspace.api.private_access import require_owner
+    gate = getattr(request.app.state, "contract", None)
+    if action == "modify_contract" or file_path.casefold().endswith("contract.md"):
+        require_owner(request)
+    if gate and gate.is_strictly_private(file_path) is True:
+        raise HTTPException(403, "Strictly private Vault path.")
     await writer.awrite(file_path, body.content, body.metadata, contract_action=action)
 
     # Read back to confirm

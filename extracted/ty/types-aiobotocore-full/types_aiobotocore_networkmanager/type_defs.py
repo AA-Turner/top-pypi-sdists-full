@@ -34,13 +34,27 @@ from .literals import (
     ConnectPeerAssociationStateType,
     ConnectPeerErrorCodeType,
     ConnectPeerStateType,
+    ContextChangeTypeType,
+    ContextStoreAssociationStateType,
+    ContextStoreStateType,
     CoreNetworkPolicyAliasType,
     CoreNetworkStateType,
     CustomerGatewayAssociationStateType,
     DeviceStateType,
+    DryRunChangeStateType,
+    DryRunStateType,
     GlobalNetworkStateType,
     LinkAssociationStateType,
     LinkStateType,
+    MultipathResilienceModeType,
+    NatGatewaySupportStateType,
+    NatGatewaySupportValueType,
+    NatRuleStateType,
+    NetworkScopeAccessModeType,
+    NetworkScopePrincipalStateReasonCodeType,
+    NetworkScopePrincipalStateType,
+    NetworkScopeStateReasonCodeType,
+    NetworkScopeStateType,
     PeeringErrorCodeType,
     PeeringStateType,
     RouteAnalysisCompletionReasonCodeType,
@@ -53,6 +67,13 @@ from .literals import (
     SegmentActionServiceInsertionType,
     SendViaModeType,
     SiteStateType,
+    SseConnectPartnerLinkStatusType,
+    SseConnectPeerHealthStatusType,
+    SseConnectRouteSourceType,
+    SseConnectStateType,
+    SseConnectTransitGatewayAttachmentStateType,
+    SseLicenseModelType,
+    SseRouteTypeType,
     TransitGatewayConnectPeerAssociationStateType,
     TransitGatewayRegistrationStateType,
     TunnelProtocolType,
@@ -71,13 +92,18 @@ __all__ = (
     "AccountStatusTypeDef",
     "AssociateConnectPeerRequestTypeDef",
     "AssociateConnectPeerResponseTypeDef",
+    "AssociateContextStoreRequestTypeDef",
+    "AssociateContextStoreResponseTypeDef",
     "AssociateCustomerGatewayRequestTypeDef",
     "AssociateCustomerGatewayResponseTypeDef",
     "AssociateLinkRequestTypeDef",
     "AssociateLinkResponseTypeDef",
+    "AssociateNetworkScopePrincipalRequestTypeDef",
+    "AssociateNetworkScopePrincipalResponseTypeDef",
     "AssociateTransitGatewayConnectPeerRequestTypeDef",
     "AssociateTransitGatewayConnectPeerResponseTypeDef",
     "AttachmentErrorTypeDef",
+    "AttachmentNatConfigurationTypeDef",
     "AttachmentRoutingPolicyAssociationSummaryTypeDef",
     "AttachmentTypeDef",
     "BandwidthTypeDef",
@@ -92,6 +118,10 @@ __all__ = (
     "ConnectPeerTypeDef",
     "ConnectionHealthTypeDef",
     "ConnectionTypeDef",
+    "ContextChangeTypeDef",
+    "ContextEntryTypeDef",
+    "ContextStoreAssociationTypeDef",
+    "ContextStoreTypeDef",
     "CoreNetworkChangeEventTypeDef",
     "CoreNetworkChangeEventValuesTypeDef",
     "CoreNetworkChangeTypeDef",
@@ -113,6 +143,8 @@ __all__ = (
     "CreateConnectPeerResponseTypeDef",
     "CreateConnectionRequestTypeDef",
     "CreateConnectionResponseTypeDef",
+    "CreateContextStoreRequestTypeDef",
+    "CreateContextStoreResponseTypeDef",
     "CreateCoreNetworkPrefixListAssociationRequestTypeDef",
     "CreateCoreNetworkPrefixListAssociationResponseTypeDef",
     "CreateCoreNetworkRequestTypeDef",
@@ -125,10 +157,18 @@ __all__ = (
     "CreateGlobalNetworkResponseTypeDef",
     "CreateLinkRequestTypeDef",
     "CreateLinkResponseTypeDef",
+    "CreateNetworkScopeRequestTypeDef",
+    "CreateNetworkScopeResponseTypeDef",
     "CreateSiteRequestTypeDef",
     "CreateSiteResponseTypeDef",
     "CreateSiteToSiteVpnAttachmentRequestTypeDef",
     "CreateSiteToSiteVpnAttachmentResponseTypeDef",
+    "CreateSseConnectAttachmentRequestTypeDef",
+    "CreateSseConnectAttachmentResponseTypeDef",
+    "CreateSseConnectRequestTypeDef",
+    "CreateSseConnectResponseTypeDef",
+    "CreateSseConnectTransitGatewayAttachmentRequestTypeDef",
+    "CreateSseConnectTransitGatewayAttachmentResponseTypeDef",
     "CreateTransitGatewayPeeringRequestTypeDef",
     "CreateTransitGatewayPeeringResponseTypeDef",
     "CreateTransitGatewayRouteTableAttachmentRequestTypeDef",
@@ -142,6 +182,8 @@ __all__ = (
     "DeleteConnectPeerResponseTypeDef",
     "DeleteConnectionRequestTypeDef",
     "DeleteConnectionResponseTypeDef",
+    "DeleteContextStoreRequestTypeDef",
+    "DeleteContextStoreResponseTypeDef",
     "DeleteCoreNetworkPolicyVersionRequestTypeDef",
     "DeleteCoreNetworkPolicyVersionResponseTypeDef",
     "DeleteCoreNetworkPrefixListAssociationRequestTypeDef",
@@ -154,11 +196,17 @@ __all__ = (
     "DeleteGlobalNetworkResponseTypeDef",
     "DeleteLinkRequestTypeDef",
     "DeleteLinkResponseTypeDef",
+    "DeleteNetworkScopeRequestTypeDef",
+    "DeleteNetworkScopeResponseTypeDef",
     "DeletePeeringRequestTypeDef",
     "DeletePeeringResponseTypeDef",
     "DeleteResourcePolicyRequestTypeDef",
     "DeleteSiteRequestTypeDef",
     "DeleteSiteResponseTypeDef",
+    "DeleteSseConnectRequestTypeDef",
+    "DeleteSseConnectResponseTypeDef",
+    "DeleteSseConnectTransitGatewayAttachmentRequestTypeDef",
+    "DeleteSseConnectTransitGatewayAttachmentResponseTypeDef",
     "DeregisterTransitGatewayRequestTypeDef",
     "DeregisterTransitGatewayResponseTypeDef",
     "DescribeGlobalNetworksRequestPaginateTypeDef",
@@ -168,10 +216,14 @@ __all__ = (
     "DirectConnectGatewayAttachmentTypeDef",
     "DisassociateConnectPeerRequestTypeDef",
     "DisassociateConnectPeerResponseTypeDef",
+    "DisassociateContextStoreRequestTypeDef",
+    "DisassociateContextStoreResponseTypeDef",
     "DisassociateCustomerGatewayRequestTypeDef",
     "DisassociateCustomerGatewayResponseTypeDef",
     "DisassociateLinkRequestTypeDef",
     "DisassociateLinkResponseTypeDef",
+    "DisassociateNetworkScopePrincipalRequestTypeDef",
+    "DisassociateNetworkScopePrincipalResponseTypeDef",
     "DisassociateTransitGatewayConnectPeerRequestTypeDef",
     "DisassociateTransitGatewayConnectPeerResponseTypeDef",
     "EdgeOverrideTypeDef",
@@ -186,6 +238,12 @@ __all__ = (
     "GetConnectionsRequestPaginateTypeDef",
     "GetConnectionsRequestTypeDef",
     "GetConnectionsResponseTypeDef",
+    "GetContextStoreAssociationRequestTypeDef",
+    "GetContextStoreAssociationResponseTypeDef",
+    "GetContextStoreRequestTypeDef",
+    "GetContextStoreResponseTypeDef",
+    "GetContextVersionRequestTypeDef",
+    "GetContextVersionResponseTypeDef",
     "GetCoreNetworkChangeEventsRequestPaginateTypeDef",
     "GetCoreNetworkChangeEventsRequestTypeDef",
     "GetCoreNetworkChangeEventsResponseTypeDef",
@@ -219,8 +277,11 @@ __all__ = (
     "GetNetworkResourcesRequestPaginateTypeDef",
     "GetNetworkResourcesRequestTypeDef",
     "GetNetworkResourcesResponseTypeDef",
+    "GetNetworkRoutesRequestPaginateTypeDef",
     "GetNetworkRoutesRequestTypeDef",
     "GetNetworkRoutesResponseTypeDef",
+    "GetNetworkScopeRequestTypeDef",
+    "GetNetworkScopeResponseTypeDef",
     "GetNetworkTelemetryRequestPaginateTypeDef",
     "GetNetworkTelemetryRequestTypeDef",
     "GetNetworkTelemetryResponseTypeDef",
@@ -233,6 +294,15 @@ __all__ = (
     "GetSitesRequestPaginateTypeDef",
     "GetSitesRequestTypeDef",
     "GetSitesResponseTypeDef",
+    "GetSseConnectAttachmentRequestTypeDef",
+    "GetSseConnectAttachmentResponseTypeDef",
+    "GetSseConnectRequestTypeDef",
+    "GetSseConnectResponseTypeDef",
+    "GetSseConnectRoutesRequestPaginateTypeDef",
+    "GetSseConnectRoutesRequestTypeDef",
+    "GetSseConnectRoutesResponseTypeDef",
+    "GetSseConnectTransitGatewayAttachmentRequestTypeDef",
+    "GetSseConnectTransitGatewayAttachmentResponseTypeDef",
     "GetTransitGatewayConnectPeerAssociationsRequestPaginateTypeDef",
     "GetTransitGatewayConnectPeerAssociationsRequestTypeDef",
     "GetTransitGatewayConnectPeerAssociationsResponseTypeDef",
@@ -248,6 +318,9 @@ __all__ = (
     "GlobalNetworkTypeDef",
     "LinkAssociationTypeDef",
     "LinkTypeDef",
+    "ListAttachmentNatConfigurationsRequestPaginateTypeDef",
+    "ListAttachmentNatConfigurationsRequestTypeDef",
+    "ListAttachmentNatConfigurationsResponseTypeDef",
     "ListAttachmentRoutingPolicyAssociationsRequestPaginateTypeDef",
     "ListAttachmentRoutingPolicyAssociationsRequestTypeDef",
     "ListAttachmentRoutingPolicyAssociationsResponseTypeDef",
@@ -257,6 +330,21 @@ __all__ = (
     "ListConnectPeersRequestPaginateTypeDef",
     "ListConnectPeersRequestTypeDef",
     "ListConnectPeersResponseTypeDef",
+    "ListContextChangesRequestPaginateTypeDef",
+    "ListContextChangesRequestTypeDef",
+    "ListContextChangesResponseTypeDef",
+    "ListContextStoreAssociationsRequestPaginateTypeDef",
+    "ListContextStoreAssociationsRequestTypeDef",
+    "ListContextStoreAssociationsResponseTypeDef",
+    "ListContextStoresRequestPaginateTypeDef",
+    "ListContextStoresRequestTypeDef",
+    "ListContextStoresResponseTypeDef",
+    "ListContextsRequestPaginateTypeDef",
+    "ListContextsRequestTypeDef",
+    "ListContextsResponseTypeDef",
+    "ListCoreNetworkDryRunRoutesRequestPaginateTypeDef",
+    "ListCoreNetworkDryRunRoutesRequestTypeDef",
+    "ListCoreNetworkDryRunRoutesResponseTypeDef",
     "ListCoreNetworkPolicyVersionsRequestPaginateTypeDef",
     "ListCoreNetworkPolicyVersionsRequestTypeDef",
     "ListCoreNetworkPolicyVersionsResponseTypeDef",
@@ -269,20 +357,43 @@ __all__ = (
     "ListCoreNetworksRequestPaginateTypeDef",
     "ListCoreNetworksRequestTypeDef",
     "ListCoreNetworksResponseTypeDef",
+    "ListNetworkScopePrincipalsRequestPaginateTypeDef",
+    "ListNetworkScopePrincipalsRequestTypeDef",
+    "ListNetworkScopePrincipalsResponseTypeDef",
+    "ListNetworkScopesRequestPaginateTypeDef",
+    "ListNetworkScopesRequestTypeDef",
+    "ListNetworkScopesResponseTypeDef",
     "ListOrganizationServiceAccessStatusRequestTypeDef",
     "ListOrganizationServiceAccessStatusResponseTypeDef",
     "ListPeeringsRequestPaginateTypeDef",
     "ListPeeringsRequestTypeDef",
     "ListPeeringsResponseTypeDef",
+    "ListSSERegionsRequestPaginateTypeDef",
+    "ListSSERegionsRequestTypeDef",
+    "ListSSERegionsResponseTypeDef",
+    "ListSseConnectTransitGatewayAttachmentsRequestPaginateTypeDef",
+    "ListSseConnectTransitGatewayAttachmentsRequestTypeDef",
+    "ListSseConnectTransitGatewayAttachmentsResponseTypeDef",
+    "ListSseConnectsRequestPaginateTypeDef",
+    "ListSseConnectsRequestTypeDef",
+    "ListSseConnectsResponseTypeDef",
     "ListTagsForResourceRequestTypeDef",
     "ListTagsForResourceResponseTypeDef",
     "LocationTypeDef",
+    "MultipathResilienceChangeValuesTypeDef",
+    "NatRuleRequestTypeDef",
+    "NatRuleTypeDef",
     "NetworkFunctionGroupTypeDef",
     "NetworkResourceCountTypeDef",
     "NetworkResourceSummaryTypeDef",
     "NetworkResourceTypeDef",
     "NetworkRouteDestinationTypeDef",
     "NetworkRouteTypeDef",
+    "NetworkScopePrincipalStateReasonTypeDef",
+    "NetworkScopePrincipalTypeDef",
+    "NetworkScopeStateReasonTypeDef",
+    "NetworkScopeSummaryTypeDef",
+    "NetworkScopeTypeDef",
     "NetworkTelemetryTypeDef",
     "OrganizationStatusTypeDef",
     "PaginatorConfigTypeDef",
@@ -320,6 +431,19 @@ __all__ = (
     "ServiceInsertionSegmentsTypeDef",
     "SiteToSiteVpnAttachmentTypeDef",
     "SiteTypeDef",
+    "SseConnectAttachmentRegionTypeDef",
+    "SseConnectAttachmentTypeDef",
+    "SseConnectRouteDestinationTypeDef",
+    "SseConnectRouteTypeDef",
+    "SseConnectSseRegionTypeDef",
+    "SseConnectTransitGatewayAttachmentStateReasonTypeDef",
+    "SseConnectTransitGatewayAttachmentTypeDef",
+    "SseConnectTypeDef",
+    "SseRouteCoreNetworkDestinationTypeDef",
+    "SseRouteSseDestinationTypeDef",
+    "SseRouteTransitGatewayDestinationTypeDef",
+    "StartCoreNetworkPolicyDryRunRequestTypeDef",
+    "StartCoreNetworkPolicyDryRunResponseTypeDef",
     "StartOrganizationServiceAccessUpdateRequestTypeDef",
     "StartOrganizationServiceAccessUpdateResponseTypeDef",
     "StartRouteAnalysisRequestTypeDef",
@@ -332,8 +456,12 @@ __all__ = (
     "TransitGatewayRegistrationTypeDef",
     "TransitGatewayRouteTableAttachmentTypeDef",
     "UntagResourceRequestTypeDef",
+    "UpdateAttachmentNatConfigurationRequestTypeDef",
+    "UpdateAttachmentNatConfigurationResponseTypeDef",
     "UpdateConnectionRequestTypeDef",
     "UpdateConnectionResponseTypeDef",
+    "UpdateContextStoreRequestTypeDef",
+    "UpdateContextStoreResponseTypeDef",
     "UpdateCoreNetworkRequestTypeDef",
     "UpdateCoreNetworkResponseTypeDef",
     "UpdateDeviceRequestTypeDef",
@@ -346,8 +474,12 @@ __all__ = (
     "UpdateLinkResponseTypeDef",
     "UpdateNetworkResourceMetadataRequestTypeDef",
     "UpdateNetworkResourceMetadataResponseTypeDef",
+    "UpdateNetworkScopeRequestTypeDef",
+    "UpdateNetworkScopeResponseTypeDef",
     "UpdateSiteRequestTypeDef",
     "UpdateSiteResponseTypeDef",
+    "UpdateSseConnectRequestTypeDef",
+    "UpdateSseConnectResponseTypeDef",
     "UpdateVpcAttachmentRequestTypeDef",
     "UpdateVpcAttachmentResponseTypeDef",
     "ViaTypeDef",
@@ -394,6 +526,18 @@ class ConnectPeerAssociationTypeDef(TypedDict):
     State: NotRequired[ConnectPeerAssociationStateType]
 
 
+class AssociateContextStoreRequestTypeDef(TypedDict):
+    ContextStoreId: str
+    TransitGatewayArn: NotRequired[str]
+
+
+class ContextStoreAssociationTypeDef(TypedDict):
+    ContextStoreId: NotRequired[str]
+    TransitGatewayArn: NotRequired[str]
+    CreatedAt: NotRequired[datetime]
+    State: NotRequired[ContextStoreAssociationStateType]
+
+
 class AssociateCustomerGatewayRequestTypeDef(TypedDict):
     CustomerGatewayArn: str
     GlobalNetworkId: str
@@ -422,6 +566,16 @@ class LinkAssociationTypeDef(TypedDict):
     LinkAssociationState: NotRequired[LinkAssociationStateType]
 
 
+class AssociateNetworkScopePrincipalRequestTypeDef(TypedDict):
+    NetworkScopeId: str
+    Principal: str
+
+
+class NetworkScopePrincipalStateReasonTypeDef(TypedDict):
+    Code: NotRequired[NetworkScopePrincipalStateReasonCodeType]
+    Message: NotRequired[str]
+
+
 class AssociateTransitGatewayConnectPeerRequestTypeDef(TypedDict):
     GlobalNetworkId: str
     TransitGatewayConnectPeerArn: str
@@ -442,6 +596,13 @@ class AttachmentErrorTypeDef(TypedDict):
     Message: NotRequired[str]
     ResourceArn: NotRequired[str]
     RequestId: NotRequired[str]
+
+
+class NatRuleTypeDef(TypedDict):
+    RuleNumber: NotRequired[int]
+    MatchSourceCidr: NotRequired[str]
+    NatCidr: NotRequired[str]
+    State: NotRequired[NatRuleStateType]
 
 
 class AttachmentRoutingPolicyAssociationSummaryTypeDef(TypedDict):
@@ -497,9 +658,24 @@ ConnectionHealthTypeDef = TypedDict(
 )
 
 
+class ContextEntryTypeDef(TypedDict):
+    ContextId: NotRequired[str]
+    ContextType: NotRequired[str]
+    SegmentType: NotRequired[str]
+    PublicId: NotRequired[str]
+    Region: NotRequired[str]
+    AvailabilityZone: NotRequired[str]
+    AttachmentType: NotRequired[str]
+
+
 class RoutingPolicyAssociationDetailTypeDef(TypedDict):
     RoutingPolicyNames: NotRequired[list[str]]
     SharedSegments: NotRequired[list[str]]
+
+
+class MultipathResilienceChangeValuesTypeDef(TypedDict):
+    Mode: NotRequired[MultipathResilienceModeType]
+    EdgeSets: NotRequired[list[list[str]]]
 
 
 class CoreNetworkEdgeTypeDef(TypedDict):
@@ -555,6 +731,12 @@ class CoreNetworkSegmentTypeDef(TypedDict):
     SharedSegments: NotRequired[list[str]]
 
 
+class NatRuleRequestTypeDef(TypedDict):
+    RuleNumber: int
+    MatchSourceCidr: str
+    NatCidr: str
+
+
 class CreateCoreNetworkPrefixListAssociationRequestTypeDef(TypedDict):
     CoreNetworkId: str
     PrefixListArn: str
@@ -588,6 +770,10 @@ class DeleteConnectionRequestTypeDef(TypedDict):
     ConnectionId: str
 
 
+class DeleteContextStoreRequestTypeDef(TypedDict):
+    ContextStoreId: str
+
+
 class DeleteCoreNetworkPolicyVersionRequestTypeDef(TypedDict):
     CoreNetworkId: str
     PolicyVersionId: int
@@ -616,6 +802,10 @@ class DeleteLinkRequestTypeDef(TypedDict):
     LinkId: str
 
 
+class DeleteNetworkScopeRequestTypeDef(TypedDict):
+    NetworkScopeId: str
+
+
 class DeletePeeringRequestTypeDef(TypedDict):
     PeeringId: str
 
@@ -627,6 +817,16 @@ class DeleteResourcePolicyRequestTypeDef(TypedDict):
 class DeleteSiteRequestTypeDef(TypedDict):
     GlobalNetworkId: str
     SiteId: str
+
+
+class DeleteSseConnectRequestTypeDef(TypedDict):
+    SseConnectId: str
+    DryRun: NotRequired[bool]
+
+
+class DeleteSseConnectTransitGatewayAttachmentRequestTypeDef(TypedDict):
+    SseConnectTransitGatewayAttachmentId: str
+    DryRun: NotRequired[bool]
 
 
 class DeregisterTransitGatewayRequestTypeDef(TypedDict):
@@ -651,6 +851,11 @@ class DisassociateConnectPeerRequestTypeDef(TypedDict):
     ConnectPeerId: str
 
 
+class DisassociateContextStoreRequestTypeDef(TypedDict):
+    ContextStoreId: str
+    TransitGatewayArn: str
+
+
 class DisassociateCustomerGatewayRequestTypeDef(TypedDict):
     GlobalNetworkId: str
     CustomerGatewayArn: str
@@ -660,6 +865,11 @@ class DisassociateLinkRequestTypeDef(TypedDict):
     GlobalNetworkId: str
     DeviceId: str
     LinkId: str
+
+
+class DisassociateNetworkScopePrincipalRequestTypeDef(TypedDict):
+    NetworkScopeId: str
+    Principal: str
 
 
 class DisassociateTransitGatewayConnectPeerRequestTypeDef(TypedDict):
@@ -698,6 +908,19 @@ class GetConnectionsRequestTypeDef(TypedDict):
     DeviceId: NotRequired[str]
     MaxResults: NotRequired[int]
     NextToken: NotRequired[str]
+
+
+class GetContextStoreAssociationRequestTypeDef(TypedDict):
+    ContextStoreId: str
+    TransitGatewayArn: str
+
+
+class GetContextStoreRequestTypeDef(TypedDict):
+    ContextStoreId: str
+
+
+class GetContextVersionRequestTypeDef(TypedDict):
+    ContextStoreId: str
 
 
 class GetCoreNetworkChangeEventsRequestTypeDef(TypedDict):
@@ -806,6 +1029,10 @@ class GetNetworkResourcesRequestTypeDef(TypedDict):
     NextToken: NotRequired[str]
 
 
+class GetNetworkScopeRequestTypeDef(TypedDict):
+    NetworkScopeId: str
+
+
 class GetNetworkTelemetryRequestTypeDef(TypedDict):
     GlobalNetworkId: str
     CoreNetworkId: NotRequired[str]
@@ -838,6 +1065,27 @@ class GetSitesRequestTypeDef(TypedDict):
     NextToken: NotRequired[str]
 
 
+class GetSseConnectAttachmentRequestTypeDef(TypedDict):
+    AttachmentId: str
+
+
+class GetSseConnectRequestTypeDef(TypedDict):
+    SseConnectId: str
+
+
+class GetSseConnectRoutesRequestTypeDef(TypedDict):
+    SseConnectId: str
+    RegionName: str
+    MaxResults: NotRequired[int]
+    NextToken: NotRequired[str]
+    DestinationFilters: NotRequired[Mapping[str, Sequence[str]]]
+    ExactCidrMatches: NotRequired[Sequence[str]]
+
+
+class GetSseConnectTransitGatewayAttachmentRequestTypeDef(TypedDict):
+    SseConnectTransitGatewayAttachmentId: str
+
+
 class GetTransitGatewayConnectPeerAssociationsRequestTypeDef(TypedDict):
     GlobalNetworkId: str
     TransitGatewayConnectPeerArns: NotRequired[Sequence[str]]
@@ -864,6 +1112,14 @@ class GetVpcAttachmentRequestTypeDef(TypedDict):
     AttachmentId: str
 
 
+class ListAttachmentNatConfigurationsRequestTypeDef(TypedDict):
+    CoreNetworkId: NotRequired[str]
+    AttachmentId: NotRequired[str]
+    Filters: NotRequired[Mapping[str, Sequence[str]]]
+    MaxResults: NotRequired[int]
+    NextToken: NotRequired[str]
+
+
 class ListAttachmentRoutingPolicyAssociationsRequestTypeDef(TypedDict):
     CoreNetworkId: str
     AttachmentId: NotRequired[str]
@@ -883,6 +1139,51 @@ class ListAttachmentsRequestTypeDef(TypedDict):
 class ListConnectPeersRequestTypeDef(TypedDict):
     CoreNetworkId: NotRequired[str]
     ConnectAttachmentId: NotRequired[str]
+    MaxResults: NotRequired[int]
+    NextToken: NotRequired[str]
+
+
+class ListContextChangesRequestTypeDef(TypedDict):
+    ContextStoreId: str
+    FromVersionId: str
+    MaxResults: NotRequired[int]
+    NextToken: NotRequired[str]
+
+
+class ListContextStoreAssociationsRequestTypeDef(TypedDict):
+    ContextStoreId: str
+    MaxResults: NotRequired[int]
+    NextToken: NotRequired[str]
+
+
+class ListContextStoresRequestTypeDef(TypedDict):
+    GlobalNetworkId: NotRequired[str]
+    MaxResults: NotRequired[int]
+    NextToken: NotRequired[str]
+
+
+class ListContextsRequestTypeDef(TypedDict):
+    ContextStoreId: str
+    MaxResults: NotRequired[int]
+    NextToken: NotRequired[str]
+
+
+class ListCoreNetworkDryRunRoutesRequestTypeDef(TypedDict):
+    CoreNetworkId: str
+    EdgeLocation: str
+    PolicyVersionId: int
+    SegmentName: NotRequired[str]
+    NetworkFunctionGroupName: NotRequired[str]
+    ExactCidrMatches: NotRequired[Sequence[str]]
+    LongestPrefixMatches: NotRequired[Sequence[str]]
+    SubnetOfMatches: NotRequired[Sequence[str]]
+    SupernetOfMatches: NotRequired[Sequence[str]]
+    PrefixListIds: NotRequired[Sequence[str]]
+    States: NotRequired[Sequence[RouteStateType]]
+    Types: NotRequired[Sequence[RouteTypeType]]
+    DestinationFilters: NotRequired[Mapping[str, Sequence[str]]]
+    DryRunChangeStates: NotRequired[Sequence[DryRunChangeStateType]]
+    IsOverlappingRoute: NotRequired[bool]
     MaxResults: NotRequired[int]
     NextToken: NotRequired[str]
 
@@ -911,6 +1212,10 @@ class ListCoreNetworkRoutingInformationRequestTypeDef(TypedDict):
     SegmentName: str
     EdgeLocation: str
     NextHopFilters: NotRequired[Mapping[str, Sequence[str]]]
+    ExactPrefixMatches: NotRequired[Sequence[str]]
+    LongestPrefixMatches: NotRequired[Sequence[str]]
+    SubnetOfMatches: NotRequired[Sequence[str]]
+    SupernetOfMatches: NotRequired[Sequence[str]]
     LocalPreferenceMatches: NotRequired[Sequence[str]]
     ExactAsPathMatches: NotRequired[Sequence[str]]
     MedMatches: NotRequired[Sequence[str]]
@@ -920,6 +1225,18 @@ class ListCoreNetworkRoutingInformationRequestTypeDef(TypedDict):
 
 
 class ListCoreNetworksRequestTypeDef(TypedDict):
+    MaxResults: NotRequired[int]
+    NextToken: NotRequired[str]
+
+
+class ListNetworkScopePrincipalsRequestTypeDef(TypedDict):
+    NetworkScopeId: str
+    Principals: NotRequired[Sequence[str]]
+    MaxResults: NotRequired[int]
+    NextToken: NotRequired[str]
+
+
+class ListNetworkScopesRequestTypeDef(TypedDict):
     MaxResults: NotRequired[int]
     NextToken: NotRequired[str]
 
@@ -934,6 +1251,23 @@ class ListPeeringsRequestTypeDef(TypedDict):
     PeeringType: NotRequired[Literal["TRANSIT_GATEWAY"]]
     EdgeLocation: NotRequired[str]
     State: NotRequired[PeeringStateType]
+    MaxResults: NotRequired[int]
+    NextToken: NotRequired[str]
+
+
+class ListSSERegionsRequestTypeDef(TypedDict):
+    SseVendor: str
+    MaxResults: NotRequired[int]
+    NextToken: NotRequired[str]
+
+
+class ListSseConnectTransitGatewayAttachmentsRequestTypeDef(TypedDict):
+    SseConnectId: NotRequired[str]
+    MaxResults: NotRequired[int]
+    NextToken: NotRequired[str]
+
+
+class ListSseConnectsRequestTypeDef(TypedDict):
     MaxResults: NotRequired[int]
     NextToken: NotRequired[str]
 
@@ -963,6 +1297,11 @@ class NetworkRouteDestinationTypeDef(TypedDict):
     EdgeLocation: NotRequired[str]
     ResourceType: NotRequired[str]
     ResourceId: NotRequired[str]
+
+
+class NetworkScopeStateReasonTypeDef(TypedDict):
+    Code: NotRequired[NetworkScopeStateReasonCodeType]
+    Message: NotRequired[str]
 
 
 class PermissionsErrorContextTypeDef(TypedDict):
@@ -1029,6 +1368,40 @@ class WhenSentToTypeDef(TypedDict):
     WhenSentToSegmentsList: NotRequired[list[str]]
 
 
+class SseConnectAttachmentRegionTypeDef(TypedDict):
+    RegionName: NotRequired[str]
+
+
+class SseRouteCoreNetworkDestinationTypeDef(TypedDict):
+    SseConnectCoreNetworkAttachmentId: NotRequired[str]
+
+
+class SseRouteSseDestinationTypeDef(TypedDict):
+    SseRegion: NotRequired[str]
+    SseVendor: NotRequired[str]
+    SseRouteType: NotRequired[SseRouteTypeType]
+
+
+class SseRouteTransitGatewayDestinationTypeDef(TypedDict):
+    SseConnectTransitGatewayAttachmentId: NotRequired[str]
+
+
+class SseConnectSseRegionTypeDef(TypedDict):
+    RegionName: NotRequired[str]
+    PeerHealthStatus: NotRequired[SseConnectPeerHealthStatusType]
+
+
+class SseConnectTransitGatewayAttachmentStateReasonTypeDef(TypedDict):
+    Code: NotRequired[Literal["TRANSIT_GATEWAY_OWNER_REJECTED"]]
+    Message: NotRequired[str]
+
+
+class StartCoreNetworkPolicyDryRunRequestTypeDef(TypedDict):
+    CoreNetworkId: str
+    PolicyVersionId: int
+    ClientToken: NotRequired[str]
+
+
 class StartOrganizationServiceAccessUpdateRequestTypeDef(TypedDict):
     Action: str
 
@@ -1048,6 +1421,11 @@ class UpdateConnectionRequestTypeDef(TypedDict):
     ConnectionId: str
     LinkId: NotRequired[str]
     ConnectedLinkId: NotRequired[str]
+    Description: NotRequired[str]
+
+
+class UpdateContextStoreRequestTypeDef(TypedDict):
+    ContextStoreId: str
     Description: NotRequired[str]
 
 
@@ -1072,6 +1450,19 @@ class UpdateNetworkResourceMetadataRequestTypeDef(TypedDict):
     Metadata: Mapping[str, str]
 
 
+class UpdateNetworkScopeRequestTypeDef(TypedDict):
+    NetworkScopeId: str
+    Name: NotRequired[str]
+    NetworkScopeRegions: NotRequired[Sequence[str]]
+
+
+class UpdateSseConnectRequestTypeDef(TypedDict):
+    SseConnectId: str
+    SseRegions: NotRequired[Sequence[str]]
+    Description: NotRequired[str]
+    DryRun: NotRequired[bool]
+
+
 class CreateCoreNetworkPrefixListAssociationResponseTypeDef(TypedDict):
     CoreNetworkId: str
     PrefixListArn: str
@@ -1085,9 +1476,20 @@ class DeleteCoreNetworkPrefixListAssociationResponseTypeDef(TypedDict):
     ResponseMetadata: ResponseMetadataTypeDef
 
 
+class GetContextVersionResponseTypeDef(TypedDict):
+    VersionId: str
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
 class GetResourcePolicyResponseTypeDef(TypedDict):
     PolicyDocument: str
     ResponseMetadata: ResponseMetadataTypeDef
+
+
+class ListSSERegionsResponseTypeDef(TypedDict):
+    Regions: list[str]
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
 
 
 class PutAttachmentRoutingPolicyLabelResponseTypeDef(TypedDict):
@@ -1101,6 +1503,13 @@ class RemoveAttachmentRoutingPolicyLabelResponseTypeDef(TypedDict):
     CoreNetworkId: str
     AttachmentId: str
     RoutingPolicyLabel: str
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class StartCoreNetworkPolicyDryRunResponseTypeDef(TypedDict):
+    CoreNetworkId: str
+    PolicyVersionId: int
+    DryRunState: DryRunStateType
     ResponseMetadata: ResponseMetadataTypeDef
 
 
@@ -1129,6 +1538,27 @@ class DisassociateConnectPeerResponseTypeDef(TypedDict):
 
 class GetConnectPeerAssociationsResponseTypeDef(TypedDict):
     ConnectPeerAssociations: list[ConnectPeerAssociationTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
+
+
+class AssociateContextStoreResponseTypeDef(TypedDict):
+    ContextStoreAssociation: ContextStoreAssociationTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class DisassociateContextStoreResponseTypeDef(TypedDict):
+    ContextStoreAssociation: ContextStoreAssociationTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class GetContextStoreAssociationResponseTypeDef(TypedDict):
+    ContextStoreAssociation: ContextStoreAssociationTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class ListContextStoreAssociationsResponseTypeDef(TypedDict):
+    ContextStoreAssociations: list[ContextStoreAssociationTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
     NextToken: NotRequired[str]
 
@@ -1165,6 +1595,31 @@ class GetLinkAssociationsResponseTypeDef(TypedDict):
     NextToken: NotRequired[str]
 
 
+class AssociateNetworkScopePrincipalResponseTypeDef(TypedDict):
+    NetworkScopeId: str
+    Principal: str
+    PrincipalRegions: list[str]
+    State: NetworkScopePrincipalStateType
+    StateReason: NetworkScopePrincipalStateReasonTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class DisassociateNetworkScopePrincipalResponseTypeDef(TypedDict):
+    NetworkScopeId: str
+    Principal: str
+    State: NetworkScopePrincipalStateType
+    StateReason: NetworkScopePrincipalStateReasonTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class NetworkScopePrincipalTypeDef(TypedDict):
+    NetworkScopeId: str
+    Principal: str
+    PrincipalRegions: list[str]
+    State: NetworkScopePrincipalStateType
+    StateReason: NotRequired[NetworkScopePrincipalStateReasonTypeDef]
+
+
 class AssociateTransitGatewayConnectPeerResponseTypeDef(TypedDict):
     TransitGatewayConnectPeerAssociation: TransitGatewayConnectPeerAssociationTypeDef
     ResponseMetadata: ResponseMetadataTypeDef
@@ -1179,6 +1634,21 @@ class GetTransitGatewayConnectPeerAssociationsResponseTypeDef(TypedDict):
     TransitGatewayConnectPeerAssociations: list[TransitGatewayConnectPeerAssociationTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
     NextToken: NotRequired[str]
+
+
+class AttachmentNatConfigurationTypeDef(TypedDict):
+    AttachmentId: NotRequired[str]
+    NatGatewaySupport: NotRequired[NatGatewaySupportStateType]
+    NatSystemRouteSupport: NotRequired[bool]
+    NatGatewayRules: NotRequired[list[NatRuleTypeDef]]
+
+
+class UpdateAttachmentNatConfigurationResponseTypeDef(TypedDict):
+    AttachmentId: str
+    NatGatewaySupport: NatGatewaySupportStateType
+    NatSystemRouteSupport: bool
+    NatGatewayRules: list[NatRuleTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
 
 
 class ListAttachmentRoutingPolicyAssociationsResponseTypeDef(TypedDict):
@@ -1212,6 +1682,16 @@ class ConnectionTypeDef(TypedDict):
     Tags: NotRequired[list[TagTypeDef]]
 
 
+class ContextStoreTypeDef(TypedDict):
+    GlobalNetworkId: NotRequired[str]
+    ContextStoreId: NotRequired[str]
+    ContextStoreArn: NotRequired[str]
+    Description: NotRequired[str]
+    CreatedAt: NotRequired[datetime]
+    State: NotRequired[ContextStoreStateType]
+    Tags: NotRequired[list[TagTypeDef]]
+
+
 class CoreNetworkSummaryTypeDef(TypedDict):
     CoreNetworkId: NotRequired[str]
     CoreNetworkArn: NotRequired[str]
@@ -1232,6 +1712,13 @@ class CreateConnectionRequestTypeDef(TypedDict):
     Tags: NotRequired[Sequence[TagTypeDef]]
 
 
+class CreateContextStoreRequestTypeDef(TypedDict):
+    GlobalNetworkId: str
+    Description: NotRequired[str]
+    Tags: NotRequired[Sequence[TagTypeDef]]
+    ClientToken: NotRequired[str]
+
+
 class CreateCoreNetworkRequestTypeDef(TypedDict):
     GlobalNetworkId: str
     Description: NotRequired[str]
@@ -1240,24 +1727,40 @@ class CreateCoreNetworkRequestTypeDef(TypedDict):
     ClientToken: NotRequired[str]
 
 
-class CreateDirectConnectGatewayAttachmentRequestTypeDef(TypedDict):
-    CoreNetworkId: str
-    DirectConnectGatewayArn: str
-    EdgeLocations: Sequence[str]
-    RoutingPolicyLabel: NotRequired[str]
-    Tags: NotRequired[Sequence[TagTypeDef]]
-    ClientToken: NotRequired[str]
-
-
 class CreateGlobalNetworkRequestTypeDef(TypedDict):
     Description: NotRequired[str]
     Tags: NotRequired[Sequence[TagTypeDef]]
 
 
-class CreateSiteToSiteVpnAttachmentRequestTypeDef(TypedDict):
+class CreateNetworkScopeRequestTypeDef(TypedDict):
+    Name: str
+    AccessMode: NetworkScopeAccessModeType
+    NetworkScopeRegions: Sequence[str]
+    Tags: NotRequired[Sequence[TagTypeDef]]
+    ClientToken: NotRequired[str]
+
+
+class CreateSseConnectAttachmentRequestTypeDef(TypedDict):
     CoreNetworkId: str
-    VpnConnectionArn: str
-    RoutingPolicyLabel: NotRequired[str]
+    SseConnectArn: str
+    Tags: NotRequired[Sequence[TagTypeDef]]
+    ClientToken: NotRequired[str]
+
+
+class CreateSseConnectRequestTypeDef(TypedDict):
+    SseRegions: Sequence[str]
+    SseVendor: str
+    Description: NotRequired[str]
+    SseLicenseModel: NotRequired[SseLicenseModelType]
+    DryRun: NotRequired[bool]
+    Tags: NotRequired[Sequence[TagTypeDef]]
+    ClientToken: NotRequired[str]
+
+
+class CreateSseConnectTransitGatewayAttachmentRequestTypeDef(TypedDict):
+    SseConnectId: str
+    TransitGatewayArn: str
+    DryRun: NotRequired[bool]
     Tags: NotRequired[Sequence[TagTypeDef]]
     ClientToken: NotRequired[str]
 
@@ -1374,16 +1877,6 @@ class CreateConnectPeerRequestTypeDef(TypedDict):
     SubnetArn: NotRequired[str]
 
 
-class CreateConnectAttachmentRequestTypeDef(TypedDict):
-    CoreNetworkId: str
-    EdgeLocation: str
-    TransportAttachmentId: str
-    Options: ConnectAttachmentOptionsTypeDef
-    RoutingPolicyLabel: NotRequired[str]
-    Tags: NotRequired[Sequence[TagTypeDef]]
-    ClientToken: NotRequired[str]
-
-
 ConnectPeerConfigurationTypeDef = TypedDict(
     "ConnectPeerConfigurationTypeDef",
     {
@@ -1406,6 +1899,18 @@ class NetworkTelemetryTypeDef(TypedDict):
     ResourceArn: NotRequired[str]
     Address: NotRequired[str]
     Health: NotRequired[ConnectionHealthTypeDef]
+
+
+class ContextChangeTypeDef(TypedDict):
+    ChangeType: NotRequired[ContextChangeTypeType]
+    Context: NotRequired[ContextEntryTypeDef]
+
+
+class ListContextsResponseTypeDef(TypedDict):
+    Contexts: list[ContextEntryTypeDef]
+    VersionId: str
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
 
 
 class CoreNetworkChangeEventValuesTypeDef(TypedDict):
@@ -1434,6 +1939,9 @@ class CoreNetworkPolicyTypeDef(TypedDict):
     ChangeSetState: NotRequired[ChangeSetStateType]
     PolicyErrors: NotRequired[list[CoreNetworkPolicyErrorTypeDef]]
     PolicyDocument: NotRequired[str]
+    DryRunState: NotRequired[DryRunStateType]
+    DryRunUpdatedAt: NotRequired[datetime]
+    DryRunFailureReason: NotRequired[str]
 
 
 class ListCoreNetworkPolicyVersionsResponseTypeDef(TypedDict):
@@ -1455,6 +1963,49 @@ class RouteTableIdentifierTypeDef(TypedDict):
     TransitGatewayRouteTableArn: NotRequired[str]
     CoreNetworkSegmentEdge: NotRequired[CoreNetworkSegmentEdgeIdentifierTypeDef]
     CoreNetworkNetworkFunctionGroup: NotRequired[CoreNetworkNetworkFunctionGroupIdentifierTypeDef]
+
+
+class CreateConnectAttachmentRequestTypeDef(TypedDict):
+    CoreNetworkId: str
+    EdgeLocation: str
+    TransportAttachmentId: str
+    Options: ConnectAttachmentOptionsTypeDef
+    RoutingPolicyLabel: NotRequired[str]
+    NatGatewaySupport: NotRequired[NatGatewaySupportValueType]
+    NatGatewayRules: NotRequired[Sequence[NatRuleRequestTypeDef]]
+    Tags: NotRequired[Sequence[TagTypeDef]]
+    ClientToken: NotRequired[str]
+
+
+class CreateDirectConnectGatewayAttachmentRequestTypeDef(TypedDict):
+    CoreNetworkId: str
+    DirectConnectGatewayArn: str
+    EdgeLocations: Sequence[str]
+    RoutingPolicyLabel: NotRequired[str]
+    NatGatewaySupport: NotRequired[NatGatewaySupportValueType]
+    NatSystemRouteSupport: NotRequired[bool]
+    NatGatewayRules: NotRequired[Sequence[NatRuleRequestTypeDef]]
+    Tags: NotRequired[Sequence[TagTypeDef]]
+    ClientToken: NotRequired[str]
+
+
+class CreateSiteToSiteVpnAttachmentRequestTypeDef(TypedDict):
+    CoreNetworkId: str
+    VpnConnectionArn: str
+    RoutingPolicyLabel: NotRequired[str]
+    NatGatewaySupport: NotRequired[NatGatewaySupportValueType]
+    NatSystemRouteSupport: NotRequired[bool]
+    NatGatewayRules: NotRequired[Sequence[NatRuleRequestTypeDef]]
+    Tags: NotRequired[Sequence[TagTypeDef]]
+    ClientToken: NotRequired[str]
+
+
+class UpdateAttachmentNatConfigurationRequestTypeDef(TypedDict):
+    AttachmentId: str
+    NatGatewaySupport: NotRequired[NatGatewaySupportValueType]
+    NatSystemRouteSupport: NotRequired[bool]
+    NatGatewayRules: NotRequired[Sequence[NatRuleRequestTypeDef]]
+    ClientToken: NotRequired[str]
 
 
 CreateDeviceRequestTypeDef = TypedDict(
@@ -1543,6 +2094,8 @@ class CreateVpcAttachmentRequestTypeDef(TypedDict):
     SubnetArns: Sequence[str]
     Options: NotRequired[VpcOptionsTypeDef]
     RoutingPolicyLabel: NotRequired[str]
+    NatGatewaySupport: NotRequired[NatGatewaySupportValueType]
+    NatGatewayRules: NotRequired[Sequence[NatRuleRequestTypeDef]]
     Tags: NotRequired[Sequence[TagTypeDef]]
     ClientToken: NotRequired[str]
 
@@ -1662,6 +2215,14 @@ class GetSitesRequestPaginateTypeDef(TypedDict):
     PaginationConfig: NotRequired[PaginatorConfigTypeDef]
 
 
+class GetSseConnectRoutesRequestPaginateTypeDef(TypedDict):
+    SseConnectId: str
+    RegionName: str
+    DestinationFilters: NotRequired[Mapping[str, Sequence[str]]]
+    ExactCidrMatches: NotRequired[Sequence[str]]
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+
 class GetTransitGatewayConnectPeerAssociationsRequestPaginateTypeDef(TypedDict):
     GlobalNetworkId: str
     TransitGatewayConnectPeerArns: NotRequired[Sequence[str]]
@@ -1671,6 +2232,13 @@ class GetTransitGatewayConnectPeerAssociationsRequestPaginateTypeDef(TypedDict):
 class GetTransitGatewayRegistrationsRequestPaginateTypeDef(TypedDict):
     GlobalNetworkId: str
     TransitGatewayArns: NotRequired[Sequence[str]]
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+
+class ListAttachmentNatConfigurationsRequestPaginateTypeDef(TypedDict):
+    CoreNetworkId: NotRequired[str]
+    AttachmentId: NotRequired[str]
+    Filters: NotRequired[Mapping[str, Sequence[str]]]
     PaginationConfig: NotRequired[PaginatorConfigTypeDef]
 
 
@@ -1694,6 +2262,46 @@ class ListConnectPeersRequestPaginateTypeDef(TypedDict):
     PaginationConfig: NotRequired[PaginatorConfigTypeDef]
 
 
+class ListContextChangesRequestPaginateTypeDef(TypedDict):
+    ContextStoreId: str
+    FromVersionId: str
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+
+class ListContextStoreAssociationsRequestPaginateTypeDef(TypedDict):
+    ContextStoreId: str
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+
+class ListContextStoresRequestPaginateTypeDef(TypedDict):
+    GlobalNetworkId: NotRequired[str]
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+
+class ListContextsRequestPaginateTypeDef(TypedDict):
+    ContextStoreId: str
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+
+class ListCoreNetworkDryRunRoutesRequestPaginateTypeDef(TypedDict):
+    CoreNetworkId: str
+    EdgeLocation: str
+    PolicyVersionId: int
+    SegmentName: NotRequired[str]
+    NetworkFunctionGroupName: NotRequired[str]
+    ExactCidrMatches: NotRequired[Sequence[str]]
+    LongestPrefixMatches: NotRequired[Sequence[str]]
+    SubnetOfMatches: NotRequired[Sequence[str]]
+    SupernetOfMatches: NotRequired[Sequence[str]]
+    PrefixListIds: NotRequired[Sequence[str]]
+    States: NotRequired[Sequence[RouteStateType]]
+    Types: NotRequired[Sequence[RouteTypeType]]
+    DestinationFilters: NotRequired[Mapping[str, Sequence[str]]]
+    DryRunChangeStates: NotRequired[Sequence[DryRunChangeStateType]]
+    IsOverlappingRoute: NotRequired[bool]
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+
 class ListCoreNetworkPolicyVersionsRequestPaginateTypeDef(TypedDict):
     CoreNetworkId: str
     PaginationConfig: NotRequired[PaginatorConfigTypeDef]
@@ -1710,6 +2318,10 @@ class ListCoreNetworkRoutingInformationRequestPaginateTypeDef(TypedDict):
     SegmentName: str
     EdgeLocation: str
     NextHopFilters: NotRequired[Mapping[str, Sequence[str]]]
+    ExactPrefixMatches: NotRequired[Sequence[str]]
+    LongestPrefixMatches: NotRequired[Sequence[str]]
+    SubnetOfMatches: NotRequired[Sequence[str]]
+    SupernetOfMatches: NotRequired[Sequence[str]]
     LocalPreferenceMatches: NotRequired[Sequence[str]]
     ExactAsPathMatches: NotRequired[Sequence[str]]
     MedMatches: NotRequired[Sequence[str]]
@@ -1721,11 +2333,35 @@ class ListCoreNetworksRequestPaginateTypeDef(TypedDict):
     PaginationConfig: NotRequired[PaginatorConfigTypeDef]
 
 
+class ListNetworkScopePrincipalsRequestPaginateTypeDef(TypedDict):
+    NetworkScopeId: str
+    Principals: NotRequired[Sequence[str]]
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+
+class ListNetworkScopesRequestPaginateTypeDef(TypedDict):
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+
 class ListPeeringsRequestPaginateTypeDef(TypedDict):
     CoreNetworkId: NotRequired[str]
     PeeringType: NotRequired[Literal["TRANSIT_GATEWAY"]]
     EdgeLocation: NotRequired[str]
     State: NotRequired[PeeringStateType]
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+
+class ListSSERegionsRequestPaginateTypeDef(TypedDict):
+    SseVendor: str
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+
+class ListSseConnectTransitGatewayAttachmentsRequestPaginateTypeDef(TypedDict):
+    SseConnectId: NotRequired[str]
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+
+class ListSseConnectsRequestPaginateTypeDef(TypedDict):
     PaginationConfig: NotRequired[PaginatorConfigTypeDef]
 
 
@@ -1768,8 +2404,31 @@ NetworkRouteTypeDef = TypedDict(
         "PrefixListId": NotRequired[str],
         "State": NotRequired[RouteStateType],
         "Type": NotRequired[RouteTypeType],
+        "IsOverlappingRoute": NotRequired[bool],
+        "DryRunChangeState": NotRequired[DryRunChangeStateType],
     },
 )
+
+
+class NetworkScopeSummaryTypeDef(TypedDict):
+    NetworkScopeId: str
+    NetworkScopeArn: str
+    Name: str
+    AccessMode: NetworkScopeAccessModeType
+    State: NetworkScopeStateType
+    CreatedAt: datetime
+    StateReason: NotRequired[NetworkScopeStateReasonTypeDef]
+
+
+class NetworkScopeTypeDef(TypedDict):
+    NetworkScopeId: str
+    NetworkScopeArn: str
+    Name: str
+    AccessMode: NetworkScopeAccessModeType
+    NetworkScopeRegions: list[str]
+    State: NetworkScopeStateType
+    CreatedAt: datetime
+    StateReason: NotRequired[NetworkScopeStateReasonTypeDef]
 
 
 class PeeringErrorTypeDef(TypedDict):
@@ -1788,6 +2447,40 @@ class StartRouteAnalysisRequestTypeDef(TypedDict):
     UseMiddleboxes: NotRequired[bool]
 
 
+class SseConnectRouteDestinationTypeDef(TypedDict):
+    SseDestination: NotRequired[SseRouteSseDestinationTypeDef]
+    TransitGatewayDestination: NotRequired[SseRouteTransitGatewayDestinationTypeDef]
+    CoreNetworkDestination: NotRequired[SseRouteCoreNetworkDestinationTypeDef]
+
+
+class SseConnectTypeDef(TypedDict):
+    SseConnectId: NotRequired[str]
+    SseConnectArn: NotRequired[str]
+    Description: NotRequired[str]
+    SseRegions: NotRequired[list[SseConnectSseRegionTypeDef]]
+    AttachmentRegions: NotRequired[list[SseConnectAttachmentRegionTypeDef]]
+    SseVendor: NotRequired[str]
+    State: NotRequired[SseConnectStateType]
+    PartnerLinkStatus: NotRequired[SseConnectPartnerLinkStatusType]
+    CreatedAt: NotRequired[datetime]
+    UpdatedAt: NotRequired[datetime]
+    Tags: NotRequired[list[TagTypeDef]]
+
+
+class SseConnectTransitGatewayAttachmentTypeDef(TypedDict):
+    SseConnectTransitGatewayAttachmentId: NotRequired[str]
+    SseConnectTransitGatewayAttachmentArn: NotRequired[str]
+    SseConnectId: NotRequired[str]
+    OwnerAccountId: NotRequired[str]
+    TransitGatewayArn: NotRequired[str]
+    TransitGatewayAttachmentId: NotRequired[str]
+    State: NotRequired[SseConnectTransitGatewayAttachmentStateType]
+    StateReason: NotRequired[SseConnectTransitGatewayAttachmentStateReasonTypeDef]
+    CreatedAt: NotRequired[datetime]
+    UpdatedAt: NotRequired[datetime]
+    Tags: NotRequired[list[TagTypeDef]]
+
+
 class TransitGatewayRegistrationTypeDef(TypedDict):
     GlobalNetworkId: NotRequired[str]
     TransitGatewayArn: NotRequired[str]
@@ -1803,6 +2496,18 @@ class ListOrganizationServiceAccessStatusResponseTypeDef(TypedDict):
 class StartOrganizationServiceAccessUpdateResponseTypeDef(TypedDict):
     OrganizationStatus: OrganizationStatusTypeDef
     ResponseMetadata: ResponseMetadataTypeDef
+
+
+class ListNetworkScopePrincipalsResponseTypeDef(TypedDict):
+    NetworkScopePrincipals: list[NetworkScopePrincipalTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
+
+
+class ListAttachmentNatConfigurationsResponseTypeDef(TypedDict):
+    AttachmentNatConfigurations: list[AttachmentNatConfigurationTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
 
 
 class ListConnectPeersResponseTypeDef(TypedDict):
@@ -1829,6 +2534,32 @@ class GetConnectionsResponseTypeDef(TypedDict):
 
 class UpdateConnectionResponseTypeDef(TypedDict):
     Connection: ConnectionTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class CreateContextStoreResponseTypeDef(TypedDict):
+    ContextStore: ContextStoreTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class DeleteContextStoreResponseTypeDef(TypedDict):
+    ContextStore: ContextStoreTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class GetContextStoreResponseTypeDef(TypedDict):
+    ContextStore: ContextStoreTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class ListContextStoresResponseTypeDef(TypedDict):
+    ContextStores: list[ContextStoreTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
+
+
+class UpdateContextStoreResponseTypeDef(TypedDict):
+    ContextStore: ContextStoreTypeDef
     ResponseMetadata: ResponseMetadataTypeDef
 
 
@@ -1878,6 +2609,8 @@ class AttachmentTypeDef(TypedDict):
     AttachmentPolicyRuleNumber: NotRequired[int]
     SegmentName: NotRequired[str]
     NetworkFunctionGroupName: NotRequired[str]
+    NatGatewaySupport: NotRequired[NatGatewaySupportStateType]
+    NatSystemRouteSupport: NotRequired[bool]
     Tags: NotRequired[list[TagTypeDef]]
     ProposedSegmentChange: NotRequired[ProposedSegmentChangeTypeDef]
     ProposedNetworkFunctionGroupChange: NotRequired[ProposedNetworkFunctionGroupChangeTypeDef]
@@ -1922,6 +2655,14 @@ class ConnectPeerTypeDef(TypedDict):
 
 class GetNetworkTelemetryResponseTypeDef(TypedDict):
     NetworkTelemetry: list[NetworkTelemetryTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
+
+
+class ListContextChangesResponseTypeDef(TypedDict):
+    ContextChanges: list[ContextChangeTypeDef]
+    FromVersionId: str
+    ToVersionId: str
     ResponseMetadata: ResponseMetadataTypeDef
     NextToken: NotRequired[str]
 
@@ -1978,6 +2719,20 @@ class ListCoreNetworkRoutingInformationResponseTypeDef(TypedDict):
     NextToken: NotRequired[str]
 
 
+class GetNetworkRoutesRequestPaginateTypeDef(TypedDict):
+    GlobalNetworkId: str
+    RouteTableIdentifier: RouteTableIdentifierTypeDef
+    ExactCidrMatches: NotRequired[Sequence[str]]
+    LongestPrefixMatches: NotRequired[Sequence[str]]
+    SubnetOfMatches: NotRequired[Sequence[str]]
+    SupernetOfMatches: NotRequired[Sequence[str]]
+    PrefixListIds: NotRequired[Sequence[str]]
+    States: NotRequired[Sequence[RouteStateType]]
+    Types: NotRequired[Sequence[RouteTypeType]]
+    DestinationFilters: NotRequired[Mapping[str, Sequence[str]]]
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+
 class GetNetworkRoutesRequestTypeDef(TypedDict):
     GlobalNetworkId: str
     RouteTableIdentifier: RouteTableIdentifierTypeDef
@@ -1989,6 +2744,8 @@ class GetNetworkRoutesRequestTypeDef(TypedDict):
     States: NotRequired[Sequence[RouteStateType]]
     Types: NotRequired[Sequence[RouteTypeType]]
     DestinationFilters: NotRequired[Mapping[str, Sequence[str]]]
+    MaxResults: NotRequired[int]
+    NextToken: NotRequired[str]
 
 
 class CreateDeviceResponseTypeDef(TypedDict):
@@ -2048,9 +2805,43 @@ class RouteAnalysisPathTypeDef(TypedDict):
 class GetNetworkRoutesResponseTypeDef(TypedDict):
     RouteTableArn: str
     CoreNetworkSegmentEdge: CoreNetworkSegmentEdgeIdentifierTypeDef
+    CoreNetworkNetworkFunctionGroup: CoreNetworkNetworkFunctionGroupIdentifierTypeDef
     RouteTableType: RouteTableTypeType
     RouteTableTimestamp: datetime
     NetworkRoutes: list[NetworkRouteTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
+
+
+class ListCoreNetworkDryRunRoutesResponseTypeDef(TypedDict):
+    NetworkRoutes: list[NetworkRouteTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
+
+
+class ListNetworkScopesResponseTypeDef(TypedDict):
+    NetworkScopes: list[NetworkScopeSummaryTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
+
+
+class CreateNetworkScopeResponseTypeDef(TypedDict):
+    NetworkScope: NetworkScopeTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class DeleteNetworkScopeResponseTypeDef(TypedDict):
+    NetworkScope: NetworkScopeTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class GetNetworkScopeResponseTypeDef(TypedDict):
+    NetworkScope: NetworkScopeTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class UpdateNetworkScopeResponseTypeDef(TypedDict):
+    NetworkScope: NetworkScopeTypeDef
     ResponseMetadata: ResponseMetadataTypeDef
 
 
@@ -2066,6 +2857,59 @@ class PeeringTypeDef(TypedDict):
     Tags: NotRequired[list[TagTypeDef]]
     CreatedAt: NotRequired[datetime]
     LastModificationErrors: NotRequired[list[PeeringErrorTypeDef]]
+
+
+class SseConnectRouteTypeDef(TypedDict):
+    DestinationCidrBlock: NotRequired[str]
+    Destinations: NotRequired[list[SseConnectRouteDestinationTypeDef]]
+    Source: NotRequired[SseConnectRouteSourceType]
+
+
+class CreateSseConnectResponseTypeDef(TypedDict):
+    SseConnect: SseConnectTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class DeleteSseConnectResponseTypeDef(TypedDict):
+    SseConnect: SseConnectTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class GetSseConnectResponseTypeDef(TypedDict):
+    SseConnect: SseConnectTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class ListSseConnectsResponseTypeDef(TypedDict):
+    SseConnects: list[SseConnectTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
+
+
+class UpdateSseConnectResponseTypeDef(TypedDict):
+    SseConnect: SseConnectTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class CreateSseConnectTransitGatewayAttachmentResponseTypeDef(TypedDict):
+    SseConnectTransitGatewayAttachment: SseConnectTransitGatewayAttachmentTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class DeleteSseConnectTransitGatewayAttachmentResponseTypeDef(TypedDict):
+    SseConnectTransitGatewayAttachment: SseConnectTransitGatewayAttachmentTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class GetSseConnectTransitGatewayAttachmentResponseTypeDef(TypedDict):
+    SseConnectTransitGatewayAttachment: SseConnectTransitGatewayAttachmentTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class ListSseConnectTransitGatewayAttachmentsResponseTypeDef(TypedDict):
+    SseConnectTransitGatewayAttachments: list[SseConnectTransitGatewayAttachmentTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
 
 
 class DeregisterTransitGatewayResponseTypeDef(TypedDict):
@@ -2119,6 +2963,11 @@ class RejectAttachmentResponseTypeDef(TypedDict):
 class SiteToSiteVpnAttachmentTypeDef(TypedDict):
     Attachment: NotRequired[AttachmentTypeDef]
     VpnConnectionArn: NotRequired[str]
+
+
+class SseConnectAttachmentTypeDef(TypedDict):
+    Attachment: NotRequired[AttachmentTypeDef]
+    SseConnectArn: NotRequired[str]
 
 
 class TransitGatewayRouteTableAttachmentTypeDef(TypedDict):
@@ -2192,6 +3041,7 @@ class CoreNetworkChangeValuesTypeDef(TypedDict):
     PeerEdgeLocations: NotRequired[list[str]]
     AttachmentId: NotRequired[str]
     RoutingPolicyAssociationDetails: NotRequired[list[RoutingPolicyAssociationDetailTypeDef]]
+    MultipathResilience: NotRequired[MultipathResilienceChangeValuesTypeDef]
 
 
 class RouteAnalysisTypeDef(TypedDict):
@@ -2223,6 +3073,12 @@ class TransitGatewayPeeringTypeDef(TypedDict):
     Peering: NotRequired[PeeringTypeDef]
     TransitGatewayArn: NotRequired[str]
     TransitGatewayPeeringAttachmentId: NotRequired[str]
+
+
+class GetSseConnectRoutesResponseTypeDef(TypedDict):
+    Routes: list[SseConnectRouteTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
 
 
 class CreateConnectAttachmentResponseTypeDef(TypedDict):
@@ -2257,6 +3113,16 @@ class CreateSiteToSiteVpnAttachmentResponseTypeDef(TypedDict):
 
 class GetSiteToSiteVpnAttachmentResponseTypeDef(TypedDict):
     SiteToSiteVpnAttachment: SiteToSiteVpnAttachmentTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class CreateSseConnectAttachmentResponseTypeDef(TypedDict):
+    SseConnectAttachment: SseConnectAttachmentTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class GetSseConnectAttachmentResponseTypeDef(TypedDict):
+    SseConnectAttachment: SseConnectAttachmentTypeDef
     ResponseMetadata: ResponseMetadataTypeDef
 
 

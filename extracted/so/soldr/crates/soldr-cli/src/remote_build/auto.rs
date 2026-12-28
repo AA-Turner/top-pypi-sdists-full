@@ -18,12 +18,6 @@ pub(crate) mod unavailable;
 
 pub(crate) const WORKER_BUILD_ENV: &str = "SOLDR_FORGE_WORKER_BUILD";
 
-/// Opt-in switch for automatic Forge CI delegation (soldr#4311). Pairing a
-/// host no longer routes its builds away: delegation happens only when this
-/// is set to an "on" value, so a missing or broken worker can never make an
-/// ordinary local build fail or wait.
-pub(crate) const DELEGATE_ENV: &str = "SOLDR_REMOTE_BUILD";
-
 pub(crate) fn delegation_enabled() -> bool {
     delegation_enabled_from(crate::core::EnvKey::SoldrRemoteBuild.var().ok().as_deref())
 }
@@ -243,12 +237,14 @@ async fn try_run_remote(
 fn artifact_executable_path(path: &Path) -> Option<String> {
     let components: Option<Vec<_>> = path
         .components()
-        .map(|component| match component {
-            std::path::Component::Normal(name) => name.to_str().filter(|name| {
+        .map(|component| {
+            let std::path::Component::Normal(name) = component else {
+                return None;
+            };
+            name.to_str().filter(|name| {
                 name.bytes()
                     .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
-            }),
-            _ => None,
+            })
         })
         .collect();
     let components = components?;
@@ -494,7 +490,7 @@ async fn find_worker(
         return Ok(None);
     }
     let cwd = std::env::current_dir()?;
-    let Ok(root) = snapshot::worktree_root(&cwd) else {
+    let Ok(root) = snapshot::worktree_root(&cwd).await else {
         return Ok(None);
     };
     if !root.join("Cargo.toml").is_file()
@@ -514,7 +510,7 @@ async fn find_worker(
         };
         Some(directory)
     };
-    let Ok(commit) = snapshot::worktree_commit(&root) else {
+    let Ok(commit) = snapshot::worktree_commit(&root).await else {
         return Ok(None);
     };
     let cache = (!crate::core::flag(unavailable::REPROBE_ENV))
@@ -543,13 +539,13 @@ pub(super) async fn find_worker_strict(
         ));
     }
     let cwd = std::env::current_dir()?;
-    let root = snapshot::worktree_root(&cwd)?;
+    let root = snapshot::worktree_root(&cwd).await?;
     if !root.join("Cargo.toml").is_file() || cwd != root || !uses_default_target_dir(&cwd, &root) {
         return Err(io::Error::other(
             "remote-only lint must run from the workspace root with default target dir",
         ));
     }
-    let commit = snapshot::worktree_commit(&root)?;
+    let commit = snapshot::worktree_commit(&root).await?;
     let client = worker(mode, false, commit.is_empty())
         .await?
         .ok_or_else(|| io::Error::other("no compatible paired Forge CI worker responded"))?;
@@ -600,7 +596,7 @@ async fn start_worktree(
     args: &[String],
     mode: BuildMode,
 ) -> io::Result<Option<super::wire::Session>> {
-    let snapshot = match snapshot::capture_worktree(root) {
+    let snapshot = match snapshot::capture_worktree(root).await {
         Ok(snapshot) => snapshot,
         Err(error) => {
             eprintln!("Forge CI could not capture this worktree ({error}). Running locally.");

@@ -51,6 +51,7 @@ from .literals import (
     ResourceOwnerType,
     RunCacheStatusType,
     RunLogLevelType,
+    RunOutputUriPrefixModeType,
     RunRetentionModeType,
     RunStatusType,
     SchemaValueTypeType,
@@ -655,6 +656,7 @@ class DefaultRunSettingOutputTypeDef(TypedDict):
     sessionPolicy: NotRequired[str]
     engineSettings: NotRequired[dict[str, Any]]
     scratchStorageMode: NotRequired[ScratchStorageModeType]
+    requesterPaysEnabled: NotRequired[bool]
 
 class DefaultRunSettingTypeDef(TypedDict):
     workflowId: str
@@ -680,6 +682,7 @@ class DefaultRunSettingTypeDef(TypedDict):
     sessionPolicy: NotRequired[str]
     engineSettings: NotRequired[Mapping[str, Any]]
     scratchStorageMode: NotRequired[ScratchStorageModeType]
+    requesterPaysEnabled: NotRequired[bool]
 
 SourceReferenceTypeDef = TypedDict(
     "SourceReferenceTypeDef",
@@ -962,6 +965,7 @@ GetRunRequestTypeDef = TypedDict(
 class RunLogLocationTypeDef(TypedDict):
     engineLogStream: NotRequired[str]
     runLogStream: NotRequired[str]
+    manifestLogStream: NotRequired[str]
 
 class VpcConfigResponseTypeDef(TypedDict):
     securityGroupIds: NotRequired[list[str]]
@@ -1363,6 +1367,9 @@ class StartRunRequestTypeDef(TypedDict):
     configurationName: NotRequired[str]
     sessionPolicy: NotRequired[str]
     engineSettings: NotRequired[Mapping[str, Any]]
+    outputUriPrefixMode: NotRequired[RunOutputUriPrefixModeType]
+    requesterPaysEnabled: NotRequired[bool]
+    parametersUri: NotRequired[str]
 
 class VariantImportItemSourceTypeDef(TypedDict):
     source: str
@@ -2314,6 +2321,9 @@ GetRunResponseTypeDef = TypedDict(
         "vpcConfig": VpcConfigResponseTypeDef,
         "engineSettings": dict[str, Any],
         "sessionPolicy": str,
+        "outputUriPrefixMode": RunOutputUriPrefixModeType,
+        "requesterPaysEnabled": bool,
+        "parametersUri": str,
         "ResponseMetadata": ResponseMetadataTypeDef,
     },
 )

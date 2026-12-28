@@ -33,6 +33,7 @@ from .literals import (
     ExpirationStatusType,
     FormatType,
     GranteeTypeType,
+    InstanceScopeType,
     JobManifestFieldNameType,
     JobManifestFormatType,
     JobReportScopeType,
@@ -219,6 +220,7 @@ __all__ = (
     "GranteeTypeDef",
     "IncludeOutputTypeDef",
     "IncludeTypeDef",
+    "IntAccessTiersTypeDef",
     "JobDescriptorTypeDef",
     "JobFailureTypeDef",
     "JobListDescriptorTypeDef",
@@ -400,6 +402,9 @@ __all__ = (
     "StorageLensConfigurationOutputTypeDef",
     "StorageLensConfigurationTypeDef",
     "StorageLensConfigurationUnionTypeDef",
+    "StorageLensCostAndUsageReportsPrefixLevelTypeDef",
+    "StorageLensCostAndUsageReportsPublishTypeDef",
+    "StorageLensCostAndUsageReportsSelectionCriteriaTypeDef",
     "StorageLensDataExportEncryptionOutputTypeDef",
     "StorageLensDataExportEncryptionTypeDef",
     "StorageLensDataExportOutputTypeDef",
@@ -742,6 +747,7 @@ class GetDataAccessRequestTypeDef(TypedDict):
     Privilege: NotRequired[PrivilegeType]
     TargetType: NotRequired[Literal["Object"]]
     AuditContext: NotRequired[str]
+    InstanceScope: NotRequired[InstanceScopeType]
 
 class GetJobTaggingRequestTypeDef(TypedDict):
     AccountId: str
@@ -794,6 +800,9 @@ class IncludeOutputTypeDef(TypedDict):
 class IncludeTypeDef(TypedDict):
     Buckets: NotRequired[Sequence[str]]
     Regions: NotRequired[Sequence[str]]
+
+class IntAccessTiersTypeDef(TypedDict):
+    IsEnabled: NotRequired[bool]
 
 class JobFailureTypeDef(TypedDict):
     FailureCode: NotRequired[str]
@@ -927,6 +936,7 @@ class ListCallerAccessGrantsEntryTypeDef(TypedDict):
     Permission: NotRequired[PermissionType]
     GrantScope: NotRequired[str]
     ApplicationArn: NotRequired[str]
+    AccessGrantsInstanceArn: NotRequired[str]
 
 class ListCallerAccessGrantsRequestTypeDef(TypedDict):
     AccountId: str
@@ -934,6 +944,7 @@ class ListCallerAccessGrantsRequestTypeDef(TypedDict):
     NextToken: NotRequired[str]
     MaxResults: NotRequired[int]
     AllowedByApplication: NotRequired[bool]
+    InstanceScope: NotRequired[InstanceScopeType]
 
 class ListJobsRequestTypeDef(TypedDict):
     AccountId: str
@@ -1091,6 +1102,10 @@ class SseKmsEncryptedObjectsTypeDef(TypedDict):
 
 class StorageLensAwsOrgTypeDef(TypedDict):
     Arn: str
+
+class StorageLensCostAndUsageReportsSelectionCriteriaTypeDef(TypedDict):
+    MinDepth: NotRequired[int]
+    MaxDepth: NotRequired[int]
 
 class StorageLensGroupLevelSelectionCriteriaOutputTypeDef(TypedDict):
     Include: NotRequired[list[str]]
@@ -1440,6 +1455,7 @@ class GetDataAccessResultTypeDef(TypedDict):
     Credentials: CredentialsTypeDef
     MatchedGrantTarget: str
     Grantee: GranteeTypeDef
+    MatchedInstanceArn: str
     ResponseMetadata: ResponseMetadataTypeDef
 
 class GeneratedManifestEncryptionOutputTypeDef(TypedDict):
@@ -1549,6 +1565,7 @@ class ListCallerAccessGrantsRequestPaginateTypeDef(TypedDict):
     AccountId: str
     GrantScope: NotRequired[str]
     AllowedByApplication: NotRequired[bool]
+    InstanceScope: NotRequired[InstanceScopeType]
     PaginationConfig: NotRequired[PaginatorConfigTypeDef]
 
 class ListCallerAccessGrantsResultTypeDef(TypedDict):
@@ -1681,6 +1698,10 @@ ScopeUnionTypeDef = Union[ScopeTypeDef, ScopeOutputTypeDef]
 class SourceSelectionCriteriaTypeDef(TypedDict):
     SseKmsEncryptedObjects: NotRequired[SseKmsEncryptedObjectsTypeDef]
     ReplicaModifications: NotRequired[ReplicaModificationsTypeDef]
+
+class StorageLensCostAndUsageReportsPrefixLevelTypeDef(TypedDict):
+    IsEnabled: bool
+    SelectionCriteria: NotRequired[StorageLensCostAndUsageReportsSelectionCriteriaTypeDef]
 
 class StorageLensGroupLevelOutputTypeDef(TypedDict):
     SelectionCriteria: NotRequired[StorageLensGroupLevelSelectionCriteriaOutputTypeDef]
@@ -1954,6 +1975,9 @@ class PutAccessPointScopeRequestTypeDef(TypedDict):
     Name: str
     Scope: ScopeUnionTypeDef
 
+class StorageLensCostAndUsageReportsPublishTypeDef(TypedDict):
+    PrefixLevel: NotRequired[StorageLensCostAndUsageReportsPrefixLevelTypeDef]
+
 class ObjectLambdaConfigurationOutputTypeDef(TypedDict):
     SupportingAccessPoint: str
     TransformationConfigurations: list[ObjectLambdaTransformationConfigurationOutputTypeDef]
@@ -2196,9 +2220,11 @@ class StorageLensConfigurationOutputTypeDef(TypedDict):
     Exclude: NotRequired[ExcludeOutputTypeDef]
     DataExport: NotRequired[StorageLensDataExportOutputTypeDef]
     ExpandedPrefixesDataExport: NotRequired[StorageLensExpandedPrefixesDataExportOutputTypeDef]
+    CostAndUsageReportsPublish: NotRequired[StorageLensCostAndUsageReportsPublishTypeDef]
     AwsOrg: NotRequired[StorageLensAwsOrgTypeDef]
     StorageLensArn: NotRequired[str]
     PrefixDelimiter: NotRequired[str]
+    IntAccessTiers: NotRequired[IntAccessTiersTypeDef]
 
 class StorageLensConfigurationTypeDef(TypedDict):
     Id: str
@@ -2208,9 +2234,11 @@ class StorageLensConfigurationTypeDef(TypedDict):
     Exclude: NotRequired[ExcludeTypeDef]
     DataExport: NotRequired[StorageLensDataExportTypeDef]
     ExpandedPrefixesDataExport: NotRequired[StorageLensExpandedPrefixesDataExportTypeDef]
+    CostAndUsageReportsPublish: NotRequired[StorageLensCostAndUsageReportsPublishTypeDef]
     AwsOrg: NotRequired[StorageLensAwsOrgTypeDef]
     StorageLensArn: NotRequired[str]
     PrefixDelimiter: NotRequired[str]
+    IntAccessTiers: NotRequired[IntAccessTiersTypeDef]
 
 class JobOperationOutputTypeDef(TypedDict):
     LambdaInvoke: NotRequired[LambdaInvokeOperationOutputTypeDef]

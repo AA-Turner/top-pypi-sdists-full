@@ -112,6 +112,8 @@ async def preview_image(request: Request, project: str, filename: str) -> FileRe
         path = artifacts.output_path(request.app.state.project_service, project, filename)
     except (ValueError, FileNotFoundError) as exc:
         raise HTTPException(404, detail="Image not found") from exc
+    from agntspace.api.private_access import require_visible_file
+    require_visible_file(request, path)
     kind = path.suffix.lower().lstrip(".")
     if kind not in _IMAGE_TYPES or not path.is_file():
         raise HTTPException(404, detail="Image not found")

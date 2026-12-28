@@ -4,13 +4,6 @@ from bigtree.node import basenode
 from bigtree.tree._query import QUERY_GRAMMAR, QueryTransformer
 from bigtree.utils import exceptions, iterators
 
-try:
-    from lark import Lark
-except ImportError:  # pragma: no cover
-    from unittest.mock import MagicMock
-
-    Lark = MagicMock()
-
 __all__ = [
     "query_tree",
 ]
@@ -63,7 +56,7 @@ def query_tree(tree_node: T, query: str, debug: bool = False) -> list[T]:
 
         **Nested attribute conditions**
 
-        >>> results = query_tree(root, "parent.is_root")
+        >>> results = tree.query("parent.is_root")
         >>> [result.node_name for result in results]
         ['b', 'c']
 
@@ -75,6 +68,8 @@ def query_tree(tree_node: T, query: str, debug: bool = False) -> list[T]:
     Returns:
         List of nodes that fulfil the condition of query
     """
+    from lark import Lark
+
     if not query.strip():
         raise ValueError("Please enter a valid query.")
 

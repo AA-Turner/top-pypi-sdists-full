@@ -57,6 +57,8 @@ __all__ = (
     "GetVpcLinksPaginatorName",
     "IntegrationTypeType",
     "IpAddressTypeType",
+    "JwtClaimFormatType",
+    "JwtSigningAlgorithmType",
     "LocationStatusTypeType",
     "OpType",
     "PaginatorName",
@@ -77,7 +79,7 @@ AccessAssociationSourceTypeType = Literal["VPCE"]
 ApiKeySourceTypeType = Literal["AUTHORIZER", "HEADER"]
 ApiKeysFormatType = Literal["csv"]
 ApiStatusType = Literal["AVAILABLE", "FAILED", "PENDING", "UPDATING"]
-AuthorizerTypeType = Literal["COGNITO_USER_POOLS", "REQUEST", "TOKEN"]
+AuthorizerTypeType = Literal["COGNITO_USER_POOLS", "JWT", "REQUEST", "TOKEN"]
 CacheClusterSizeType = Literal["0.5", "1.6", "118", "13.5", "237", "28.4", "58.2", "6.1"]
 CacheClusterStatusType = Literal[
     "AVAILABLE", "CREATE_IN_PROGRESS", "DELETE_IN_PROGRESS", "FLUSH_IN_PROGRESS", "NOT_AVAILABLE"
@@ -151,6 +153,8 @@ GetUsagePlansPaginatorName = Literal["get_usage_plans"]
 GetVpcLinksPaginatorName = Literal["get_vpc_links"]
 IntegrationTypeType = Literal["AWS", "AWS_PROXY", "HTTP", "HTTP_PROXY", "MOCK"]
 IpAddressTypeType = Literal["dualstack", "ipv4"]
+JwtClaimFormatType = Literal["SINGLE_STRING"]
+JwtSigningAlgorithmType = Literal["ES256", "ES384", "ES512", "RS256", "RS384", "RS512"]
 LocationStatusTypeType = Literal["DOCUMENTED", "UNDOCUMENTED"]
 OpType = Literal["add", "copy", "move", "remove", "replace", "test"]
 PutModeType = Literal["merge", "overwrite"]
@@ -182,22 +186,28 @@ UnauthorizedCacheControlHeaderStrategyType = Literal[
 VpcLinkStatusType = Literal["AVAILABLE", "DELETING", "FAILED", "PENDING"]
 APIGatewayServiceName = Literal["apigateway"]
 ServiceName = Literal[
+    "abuse-signal",
     "accessanalyzer",
     "account",
     "account-access",
+    "account-access-runtime",
     "acm",
     "acm-pca",
+    "agent-discovery",
     "agent-registry",
     "agent-registry-control",
     "aiops",
     "amp",
     "amplify",
     "amplifybackend",
+    "amplifygen3",
     "amplifyuibuilder",
     "apigateway",
     "apigatewaymanagementapi",
     "apigatewayv2",
+    "apiportal",
     "appconfig",
+    "appconfigcloudextension",
     "appconfigdata",
     "appfabric",
     "appflow",
@@ -207,18 +217,21 @@ ServiceName = Literal[
     "application-signals",
     "applicationcostprofiler",
     "appmesh",
+    "appmonetization",
     "apprunner",
     "appstream",
     "appsync",
     "arc-region-switch",
     "arc-zonal-shift",
     "artifact",
+    "assurance",
     "athena",
     "auditmanager",
     "autoscaling",
     "autoscaling-plans",
     "b2bi",
     "backup",
+    "backup-external",
     "backup-gateway",
     "backupsearch",
     "batch",
@@ -251,6 +264,7 @@ ServiceName = Literal[
     "cloud9",
     "cloudcontrol",
     "clouddirectory",
+    "cloudextensions",
     "cloudformation",
     "cloudfront",
     "cloudfront-keyvaluestore",
@@ -289,9 +303,14 @@ ServiceName = Literal[
     "connectcases",
     "connecthealth",
     "connectparticipant",
+    "connectscheduling",
+    "context",
+    "continuum",
     "controlcatalog",
     "controltower",
     "cost-optimization-hub",
+    "credentialbroker",
+    "credentialbroker-control",
     "cur",
     "customer-profiles",
     "databrew",
@@ -329,6 +348,7 @@ ServiceName = Literal[
     "elasticache",
     "elasticbeanstalk",
     "elb",
+    "elb-proxy",
     "elbv2",
     "elementalinference",
     "emr",
@@ -472,17 +492,21 @@ ServiceName = Literal[
     "odb",
     "omics",
     "opensearch",
+    "opensearchmemory",
     "opensearchserverless",
     "organizations",
     "osis",
     "outposts",
     "partnercentral-account",
+    "partnercentral-analytics",
     "partnercentral-benefits",
     "partnercentral-channel",
+    "partnercentral-marketing",
     "partnercentral-revenue-measurement",
     "partnercentral-selling",
     "payment-cryptography",
     "payment-cryptography-data",
+    "payments",
     "pca-connector-ad",
     "pca-connector-scep",
     "pcs",
@@ -538,7 +562,9 @@ ServiceName = Literal[
     "sagemaker-a2i-runtime",
     "sagemaker-edge",
     "sagemaker-featurestore-runtime",
+    "sagemaker-gateway-runtime",
     "sagemaker-geospatial",
+    "sagemaker-inference-router-runtime",
     "sagemaker-metrics",
     "sagemaker-runtime",
     "sagemakerjobruntime",
@@ -578,6 +604,7 @@ ServiceName = Literal[
     "sso",
     "sso-admin",
     "sso-oidc",
+    "startups",
     "stepfunctions",
     "storagegateway",
     "sts",
@@ -670,6 +697,7 @@ RegionName = Literal[
     "me-south-1",
     "mx-central-1",
     "sa-east-1",
+    "sa-west-1",
     "us-east-1",
     "us-east-2",
     "us-west-1",

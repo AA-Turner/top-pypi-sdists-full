@@ -8,9 +8,9 @@ Copyright 2026 Vlad Emelianov
 Usage::
 
     ```python
-    from types_aiobotocore_route53.literals import AcceleratedRecoveryStatusType
+    from types_aiobotocore_route53.literals import AZAffinityLocationTypeType
 
-    data: AcceleratedRecoveryStatusType = "DISABLE_FAILED"
+    data: AZAffinityLocationTypeType = "AvailabilityZone"
     ```
 """
 
@@ -22,24 +22,42 @@ else:
     from typing_extensions import Literal
 
 __all__ = (
+    "AZAffinityLocationTypeType",
     "AcceleratedRecoveryStatusType",
     "AccountLimitTypeType",
     "ChangeActionType",
+    "ChangeGuardrailNameType",
+    "ChangeGuardrailStatusType",
+    "ChangeHistoryOperationType",
+    "ChangeHistorySortOrderType",
     "ChangeStatusType",
     "CidrCollectionChangeActionType",
     "CloudWatchRegionType",
     "ComparisonOperatorType",
+    "EndpointTypeType",
+    "FeatureEnablementType",
+    "FeatureStatusType",
     "HealthCheckRegionType",
+    "HealthCheckSourceCreatedWaiterName",
+    "HealthCheckSourceDeletedWaiterName",
+    "HealthCheckSourceStatusReasonCodeType",
+    "HealthCheckSourceStatusType",
     "HealthCheckTypeType",
     "HostedZoneLimitTypeType",
+    "HostedZoneTierType",
     "HostedZoneTypeType",
     "InsufficientDataHealthStatusType",
     "ListCidrBlocksPaginatorName",
     "ListCidrCollectionsPaginatorName",
     "ListCidrLocationsPaginatorName",
+    "ListHealthCheckSourcesPaginatorName",
+    "ListHealthChecksBySourcePaginatorName",
     "ListHealthChecksPaginatorName",
+    "ListHostedZoneChangeBatchesPaginatorName",
     "ListHostedZonesPaginatorName",
     "ListQueryLoggingConfigsPaginatorName",
+    "ListResourceRecordSetChangesPaginatorName",
+    "ListResourceRecordSetProtectionsPaginatorName",
     "ListResourceRecordSetsPaginatorName",
     "ListVPCAssociationAuthorizationsPaginatorName",
     "PaginatorName",
@@ -58,6 +76,9 @@ __all__ = (
     "WaiterName",
 )
 
+AZAffinityLocationTypeType = Literal[
+    "AvailabilityZone", "AvailabilityZoneGroup", "Global", "Partition", "Region"
+]
 AcceleratedRecoveryStatusType = Literal[
     "DISABLED",
     "DISABLE_FAILED",
@@ -70,12 +91,26 @@ AcceleratedRecoveryStatusType = Literal[
 ]
 AccountLimitTypeType = Literal[
     "MAX_HEALTH_CHECKS_BY_OWNER",
+    "MAX_HEALTH_CHECK_SOURCES_BY_OWNER",
     "MAX_HOSTED_ZONES_BY_OWNER",
     "MAX_REUSABLE_DELEGATION_SETS_BY_OWNER",
     "MAX_TRAFFIC_POLICIES_BY_OWNER",
     "MAX_TRAFFIC_POLICY_INSTANCES_BY_OWNER",
 ]
 ChangeActionType = Literal["CREATE", "DELETE", "UPSERT"]
+ChangeGuardrailNameType = Literal[
+    "ACTIVE_DELEGATION_CHECK",
+    "ACTIVE_RECORD_CHECK",
+    "ALIAS_TARGET_CHECK",
+    "NS_DELEGATION_AUTHORITY_CHECK",
+    "NS_FORMAT_CHECK",
+    "NS_OCCLUSION_CHECK",
+]
+ChangeGuardrailStatusType = Literal["DISABLED", "ENABLED"]
+ChangeHistoryOperationType = Literal[
+    "ChangeResourceRecordSets", "CreateHostedZone", "DeleteHostedZone"
+]
+ChangeHistorySortOrderType = Literal["ASCENDING", "DESCENDING"]
 ChangeStatusType = Literal["INSYNC", "PENDING"]
 CidrCollectionChangeActionType = Literal["DELETE_IF_EXISTS", "PUT"]
 CloudWatchRegionType = Literal[
@@ -132,6 +167,9 @@ ComparisonOperatorType = Literal[
     "LessThanOrEqualToThreshold",
     "LessThanThreshold",
 ]
+EndpointTypeType = Literal["PRIVATE", "PUBLIC"]
+FeatureEnablementType = Literal["DISABLED", "ENABLED"]
+FeatureStatusType = Literal["DISABLED", "DISABLING", "ENABLED", "ENABLING"]
 HealthCheckRegionType = Literal[
     "ap-northeast-1",
     "ap-southeast-1",
@@ -141,6 +179,27 @@ HealthCheckRegionType = Literal[
     "us-east-1",
     "us-west-1",
     "us-west-2",
+]
+HealthCheckSourceCreatedWaiterName = Literal["health_check_source_created"]
+HealthCheckSourceDeletedWaiterName = Literal["health_check_source_deleted"]
+HealthCheckSourceStatusReasonCodeType = Literal[
+    "EC2_LIMIT_EXCEEDED",
+    "INSUFFICIENT_SUBNET_IPS",
+    "INTERNAL_ERROR",
+    "INVALID_CONFIGURATION",
+    "INVALID_SECURITY_GROUP",
+    "INVALID_SUBNET",
+    "SLR_MISSING_OR_NOT_ASSUMABLE",
+]
+HealthCheckSourceStatusType = Literal[
+    "CREATE_COMPLETED",
+    "CREATE_FAILED",
+    "CREATE_IN_PROGRESS",
+    "CREATE_PENDING",
+    "DELETE_COMPLETED",
+    "DELETE_FAILED",
+    "DELETE_IN_PROGRESS",
+    "DELETE_PENDING",
 ]
 HealthCheckTypeType = Literal[
     "CALCULATED",
@@ -153,14 +212,20 @@ HealthCheckTypeType = Literal[
     "TCP",
 ]
 HostedZoneLimitTypeType = Literal["MAX_RRSETS_BY_ZONE", "MAX_VPCS_ASSOCIATED_BY_ZONE"]
+HostedZoneTierType = Literal["ADVANCED", "STANDARD"]
 HostedZoneTypeType = Literal["PrivateHostedZone"]
 InsufficientDataHealthStatusType = Literal["Healthy", "LastKnownStatus", "Unhealthy"]
 ListCidrBlocksPaginatorName = Literal["list_cidr_blocks"]
 ListCidrCollectionsPaginatorName = Literal["list_cidr_collections"]
 ListCidrLocationsPaginatorName = Literal["list_cidr_locations"]
+ListHealthCheckSourcesPaginatorName = Literal["list_health_check_sources"]
+ListHealthChecksBySourcePaginatorName = Literal["list_health_checks_by_source"]
 ListHealthChecksPaginatorName = Literal["list_health_checks"]
+ListHostedZoneChangeBatchesPaginatorName = Literal["list_hosted_zone_change_batches"]
 ListHostedZonesPaginatorName = Literal["list_hosted_zones"]
 ListQueryLoggingConfigsPaginatorName = Literal["list_query_logging_configs"]
+ListResourceRecordSetChangesPaginatorName = Literal["list_resource_record_set_changes"]
+ListResourceRecordSetProtectionsPaginatorName = Literal["list_resource_record_set_protections"]
 ListResourceRecordSetsPaginatorName = Literal["list_resource_record_sets"]
 ListVPCAssociationAuthorizationsPaginatorName = Literal["list_vpc_association_authorizations"]
 RRTypeType = Literal[
@@ -230,7 +295,7 @@ ResourceRecordSetRegionType = Literal[
 ResourceRecordSetsChangedWaiterName = Literal["resource_record_sets_changed"]
 ReusableDelegationSetLimitTypeType = Literal["MAX_ZONES_BY_REUSABLE_DELEGATION_SET"]
 StatisticType = Literal["Average", "Maximum", "Minimum", "SampleCount", "Sum"]
-TagResourceTypeType = Literal["healthcheck", "hostedzone"]
+TagResourceTypeType = Literal["healthcheck", "healthchecksource", "hostedzone"]
 VPCRegionType = Literal[
     "af-south-1",
     "ap-east-1",
@@ -281,22 +346,28 @@ VPCRegionType = Literal[
 ]
 Route53ServiceName = Literal["route53"]
 ServiceName = Literal[
+    "abuse-signal",
     "accessanalyzer",
     "account",
     "account-access",
+    "account-access-runtime",
     "acm",
     "acm-pca",
+    "agent-discovery",
     "agent-registry",
     "agent-registry-control",
     "aiops",
     "amp",
     "amplify",
     "amplifybackend",
+    "amplifygen3",
     "amplifyuibuilder",
     "apigateway",
     "apigatewaymanagementapi",
     "apigatewayv2",
+    "apiportal",
     "appconfig",
+    "appconfigcloudextension",
     "appconfigdata",
     "appfabric",
     "appflow",
@@ -306,18 +377,21 @@ ServiceName = Literal[
     "application-signals",
     "applicationcostprofiler",
     "appmesh",
+    "appmonetization",
     "apprunner",
     "appstream",
     "appsync",
     "arc-region-switch",
     "arc-zonal-shift",
     "artifact",
+    "assurance",
     "athena",
     "auditmanager",
     "autoscaling",
     "autoscaling-plans",
     "b2bi",
     "backup",
+    "backup-external",
     "backup-gateway",
     "backupsearch",
     "batch",
@@ -350,6 +424,7 @@ ServiceName = Literal[
     "cloud9",
     "cloudcontrol",
     "clouddirectory",
+    "cloudextensions",
     "cloudformation",
     "cloudfront",
     "cloudfront-keyvaluestore",
@@ -388,9 +463,14 @@ ServiceName = Literal[
     "connectcases",
     "connecthealth",
     "connectparticipant",
+    "connectscheduling",
+    "context",
+    "continuum",
     "controlcatalog",
     "controltower",
     "cost-optimization-hub",
+    "credentialbroker",
+    "credentialbroker-control",
     "cur",
     "customer-profiles",
     "databrew",
@@ -428,6 +508,7 @@ ServiceName = Literal[
     "elasticache",
     "elasticbeanstalk",
     "elb",
+    "elb-proxy",
     "elbv2",
     "elementalinference",
     "emr",
@@ -571,17 +652,21 @@ ServiceName = Literal[
     "odb",
     "omics",
     "opensearch",
+    "opensearchmemory",
     "opensearchserverless",
     "organizations",
     "osis",
     "outposts",
     "partnercentral-account",
+    "partnercentral-analytics",
     "partnercentral-benefits",
     "partnercentral-channel",
+    "partnercentral-marketing",
     "partnercentral-revenue-measurement",
     "partnercentral-selling",
     "payment-cryptography",
     "payment-cryptography-data",
+    "payments",
     "pca-connector-ad",
     "pca-connector-scep",
     "pcs",
@@ -637,7 +722,9 @@ ServiceName = Literal[
     "sagemaker-a2i-runtime",
     "sagemaker-edge",
     "sagemaker-featurestore-runtime",
+    "sagemaker-gateway-runtime",
     "sagemaker-geospatial",
+    "sagemaker-inference-router-runtime",
     "sagemaker-metrics",
     "sagemaker-runtime",
     "sagemakerjobruntime",
@@ -677,6 +764,7 @@ ServiceName = Literal[
     "sso",
     "sso-admin",
     "sso-oidc",
+    "startups",
     "stepfunctions",
     "storagegateway",
     "sts",
@@ -722,10 +810,17 @@ PaginatorName = Literal[
     "list_cidr_blocks",
     "list_cidr_collections",
     "list_cidr_locations",
+    "list_health_check_sources",
     "list_health_checks",
+    "list_health_checks_by_source",
+    "list_hosted_zone_change_batches",
     "list_hosted_zones",
     "list_query_logging_configs",
+    "list_resource_record_set_changes",
+    "list_resource_record_set_protections",
     "list_resource_record_sets",
     "list_vpc_association_authorizations",
 ]
-WaiterName = Literal["resource_record_sets_changed"]
+WaiterName = Literal[
+    "health_check_source_created", "health_check_source_deleted", "resource_record_sets_changed"
+]

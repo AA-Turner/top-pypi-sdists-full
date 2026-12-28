@@ -1,12 +1,10 @@
 //! Tokio-based soldr-daemon server. Accepts connections on a platform
 //! socket / named pipe, decodes one frame per connection, dispatches
-//! through the redb-backed target registry, and tracks lightweight
-//! per-process state (request count, last activity, optional linked
-//! zccache pid placeholder for Phase 3).
+//! through the SQLite-backed state stores, and tracks lightweight
+//! per-process state (request count, last activity).
 
 use crate::cache_lib::cook_index::{self, CookEntry, CookKey};
-use crate::cache_lib::state_store::{BuildsDomain, DbPath, EventsDomain};
-use crate::cache_lib::target_registry::TargetRegistry;
+use crate::cache_lib::state_store::{BuildsDomain, DbPath};
 use crate::cache_lib::{builds_db, cook_db_path, events_db, soldr_daemon_dir, targets_db_path};
 use crate::core::SoldrPaths;
 use crate::daemon::backend_handle_adoption::{
@@ -16,28 +14,25 @@ use crate::daemon::build_session_ops::{
     attach_build_log_history, finalize_build_session, merge_build_session_start,
 };
 use crate::daemon::db;
-use crate::daemon::db_async;
-use crate::daemon::disconnect::DispatchOutcome;
 use crate::daemon::event_batcher::EventBatcher;
 use crate::daemon::ipc::{read_frame_async_with_prefix, write_frame_async};
 use crate::daemon::ipc_peer::PeerIdentity;
-use crate::daemon::lifecycle::{append_lifecycle_event, claimed_daemon_occupies_route, is_live};
+use crate::daemon::lifecycle::{append_lifecycle_event, is_live, LifecycleEventKind};
 use crate::daemon::protocol::{
-    BuildRecord, CookStats, Request, Response, ShutdownAck, StatusInfo, CHUNK_BYTES,
-    COMPILE_BACKEND_EMBEDDED, PROTOCOL_VERSION,
+    CookStats, Request, Response, ShutdownAck, StatusInfo, PROTOCOL_VERSION,
 };
 use crate::daemon::target_touch_batcher::TargetTouchBatcher;
 use crate::zccache_embedded::SoldrZccacheService;
-use kernal_api::log::{tracing, tracing_appender, tracing_subscriber};
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use kernal_api::log::tracing;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Upper bound on the drift diagnostic returned in [`Response::CookMiss`].
 /// Keeps the body well under [`crate::daemon::protocol::MAX_BODY_BYTES`]
-/// and matches PR 3's expectation of "most recent N prior recipe
-/// hashes for this origin+target".
+/// and caps the number of prior recipe hashes reported for this
+/// origin+target.
 const COOK_DRIFT_LIMIT: usize = 8;
 
 // soldr#1782 made this `Duration::MAX` so the daemon would stay resident to
@@ -313,11 +308,8 @@ fn owner_has_exited(owner: Option<u32>) -> bool {
 #[derive(Debug)]
 pub enum ServerError {
     AlreadyRunning(u32),
-    #[allow(dead_code)] // surfaced via {:?} on the Err arm in `run`
     Io(std::io::Error),
-    #[allow(dead_code)]
     Registry(crate::cache_lib::target_registry::RegistryError),
-    #[allow(dead_code)]
     Paths(crate::core::SoldrError),
 }
 
@@ -343,15 +335,10 @@ struct State {
     /// Path to the concurrent WAL build-record SQLite database
     /// (`~/.soldr/builds.sqlite3`: `daemon_builds`).
     db_path: DbPath<BuildsDomain>,
-    /// Path to the concurrent WAL compile-event SQLite database
-    /// (`~/.soldr/events.sqlite3`: `daemon_events`, `daemon_meta`).
-    events_db_path: DbPath<EventsDomain>,
-    /// Path to the shared WAL target-tracking SQLite database
-    /// (`~/.soldr/targets.sqlite3`). Never contends with builds or events.
-    targets_db_path: PathBuf,
-    /// Path to the shared WAL cook-artifact index SQLite database
-    /// (`~/.soldr/cook.sqlite3`). Never contends with builds or events.
-    cook_db_path: PathBuf,
+    /// Long-lived connections the request handlers lease (soldr#5149):
+    /// `builds.sqlite3`, `events.sqlite3` reads, `targets.sqlite3`,
+    /// `cook.sqlite3` and the CLI `state.sqlite3`.
+    dbs: crate::daemon::db_async::RequestDbs,
     /// Resolved `~/.soldr/` layout cached for the daemon's lifetime
     /// so cook-artifact path construction does not need to re-probe
     /// HOME/SOLDR_CACHE_DIR on every IPC request.
@@ -362,23 +349,26 @@ struct State {
     daemon_identity: running_process::broker::backend_handle::DaemonProcess,
     start_instant: Instant,
     request_count: AtomicU64,
-    last_activity_ms: AtomicU64,
+    last_activity_ms: Arc<AtomicU64>,
     /// True when the idle watchdog drove the shutdown. Lets the main
     /// task tag the lifecycle event as `died-idle` instead of
     /// `died-shutdown`.
-    exit_via_idle: AtomicBool,
+    exit_via_idle: Arc<AtomicBool>,
+    /// Number of clients currently queued for or holding a resident-capacity
+    /// lease via [`Request::AcquireResidentCapacity`] (soldr#5647).
+    active_resident_leases: Arc<AtomicUsize>,
     /// In-process count of [`Request::CookLookup`] hits served since
     /// this daemon's last startup. Surfaced via [`Request::Status`]
     /// for `soldr daemon status` and `soldr doctor`. Resets across
     /// daemon restarts by design — long-lived totals belong in the
-    /// redb `cook_index_v1` table, not in process-local state.
+    /// SQLite `cook_index_v2` table, not in process-local state.
     cook_hits_this_session: AtomicU64,
     shutdown: Arc<crate::daemon::maintenance::ShutdownSignal>,
     maintenance_activity: crate::daemon::maintenance::MaintenanceActivity,
     /// L4 (issue soldr#980) — background drain task that coalesces
-    /// per-compile redb event writes. The SESSION compile handler
-    /// pushes into a tokio mpsc instead of opening redb directly. See
-    /// [`crate::daemon::event_batcher`] for the batching contract.
+    /// per-compile SQLite event writes. The SESSION compile handler
+    /// pushes into a tokio mpsc instead of opening `events.sqlite3` directly.
+    /// See [`crate::daemon::event_batcher`] for the batching contract.
     event_batcher: EventBatcher,
     /// soldr#4534 — background drain task that coalesces per-compile
     /// `RecordTargetTouch` writes onto one dedicated writer connection.
@@ -404,16 +394,27 @@ impl State {
         self.last_activity_ms.store(elapsed_ms, Ordering::Relaxed);
     }
 
-    fn idle_for(&self) -> Duration {
-        let last_ms = self.last_activity_ms.load(Ordering::Relaxed);
-        let now_ms = self.start_instant.elapsed().as_millis() as u64;
-        Duration::from_millis(now_ms.saturating_sub(last_ms))
+    fn idle_watchdog_context(&self) -> IdleWatchdogContext {
+        IdleWatchdogContext {
+            paths: self.paths.clone(),
+            start_instant: self.start_instant,
+            last_activity_ms: Arc::clone(&self.last_activity_ms),
+            exit_via_idle: Arc::clone(&self.exit_via_idle),
+            shutdown: Arc::clone(&self.shutdown),
+            maintenance_activity: self.maintenance_activity.clone(),
+            active_resident_leases: Arc::clone(&self.active_resident_leases),
+            inflight_count: crate::daemon::inflight_compiles::count,
+        }
     }
 
     fn status(&self) -> StatusInfo {
         // `cook.sqlite3` is shared WAL (no exclusive lease), so status probes
         // never block behind `telemetry.sqlite3` writes or maintenance purges.
-        let (entries, total_bytes) = cook_index::stats(&self.cook_db_path).unwrap_or((0, 0));
+        let (entries, total_bytes) = self
+            .dbs
+            .cook
+            .run_blocking(cook_index::stats_in)
+            .unwrap_or((0, 0));
         let (compile_jobs, compile_jobs_source) =
             crate::compile_limit::wire_pair(self.compile_service.applied_jobs());
         StatusInfo {
@@ -429,7 +430,7 @@ impl State {
             }),
             // Always "embedded" since #980 L1 second pass; field
             // retained for telemetry stability.
-            compile_backend: COMPILE_BACKEND_EMBEDDED.to_string(),
+            compile_backend: crate::daemon::protocol::CompileBackend::Embedded,
             compile_jobs,
             compile_jobs_source,
             maintenance_active: Some(self.maintenance_activity.is_active()),
@@ -439,6 +440,14 @@ impl State {
             in_flight_compiles: Some(
                 u32::try_from(crate::daemon::inflight_compiles::count()).unwrap_or(u32::MAX),
             ),
+            package_version: Some(
+                crate::daemon::backend_handle_adoption::SOLDR_DAEMON_SERVICE_VERSION.to_string(),
+            ),
+            active_resident_leases: Some(
+                u32::try_from(self.active_resident_leases.load(Ordering::Acquire))
+                    .unwrap_or(u32::MAX),
+            ),
+            has_active_build_lease: Some(has_active_build_lease(&self.paths)),
         }
     }
 }
@@ -451,7 +460,6 @@ fn current_unix_ms() -> u64 {
 }
 
 #[cfg(test)]
-#[allow(unused_must_use)]
 mod build_session_start_tests {
     use super::merge_build_session_start;
     use crate::daemon::protocol::{BuildCacheSummary, BuildLogPaths, BuildMissReason, BuildRecord};

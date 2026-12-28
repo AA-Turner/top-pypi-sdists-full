@@ -12,6 +12,7 @@ from crosshair.tracers import (
     SYS_MONITORING_TOOL_ID,
     CompositeTracer,
     CoverageTracingModule,
+    DeadlineCheck,
     NoTracing,
     PatchingModule,
     PushedModule,
@@ -136,10 +137,6 @@ def _normalize_call_target(target):
     )
 
 
-def test_normalize_call_target_helper_is_exported():
-    assert hasattr(_crosshair_tracers, "normalize_call_target")
-
-
 def test_normalize_bound_method_target():
     example = Example()
 
@@ -164,6 +161,21 @@ def test_normalize_c_bound_method_target():
     target, binding_target = _normalize_call_target(example.__len__)
 
     assert target is tuple.__len__
+    assert binding_target is example
+
+
+def test_normalize_super_bound_c_method_target():
+    class TupleWithStr(tuple):
+        def __str__(self):
+            return "overridden"
+
+    example = TupleWithStr()
+
+    target, binding_target = _normalize_call_target(
+        super(TupleWithStr, example).__str__
+    )
+
+    assert target is object.__dict__["__str__"]
     assert binding_target is example
 
 
@@ -269,7 +281,7 @@ needs_sys_monitoring = pytest.mark.skipif(
 )
 
 
-def _instruction_events_for(fn):
+def _local_events_for(fn):
     return sys.monitoring.get_local_events(SYS_MONITORING_TOOL_ID, fn.__code__)
 
 
@@ -284,16 +296,16 @@ def _free_monitoring_tool_id():
 
 
 @needs_sys_monitoring
-def test_only_traced_code_gets_instruction_events():
+def test_only_traced_code_gets_local_events():
     def helper(x):
         return x + 1
 
     with COMPOSITE_TRACER:
         with NoTracing():
             helper(1)
-            assert _instruction_events_for(helper) == 0
+            assert _local_events_for(helper) == 0
         helper(1)
-        assert _instruction_events_for(helper) == sys.monitoring.events.INSTRUCTION
+        assert _local_events_for(helper) == sys.monitoring.events.INSTRUCTION
 
 
 @needs_sys_monitoring
@@ -390,7 +402,7 @@ def test_falls_back_to_global_events_beside_instruction_monitoring_tool():
             assert not COMPOSITE_TRACER.uses_local_instruction_events()
             assert examplefn(42) == 2
             assert format_twice(7) == "7-7"
-            assert _instruction_events_for(format_twice) == 0
+            assert _local_events_for(format_twice) == 0
         assert len(seen) == events_per_call
         seen.clear()
         format_twice(1)
@@ -423,11 +435,75 @@ def test_tracer_propagates_errors():
     mod = ExplodingModule()
     COMPOSITE_TRACER.push_module(mod)
     try:
-        with COMPOSITE_TRACER:
+        with pytest.raises(Explode), COMPOSITE_TRACER:
             x, y = 1, 3
-            print(x + y)
-    except Explode:
-        pass
-    else:
-        assert mod.was_called
-    COMPOSITE_TRACER.pop_config(mod)
+            x + y
+    finally:
+        COMPOSITE_TRACER.pop_config(mod)
+
+
+def test_deadline_check_runs_periodically_until_it_raises():
+    calls = 0
+
+    def check():
+        nonlocal calls
+        calls += 1
+        if calls == 3:
+            raise Explode
+
+    def noop(x):
+        return x
+
+    with DeadlineCheck(check):
+        with pytest.raises(Explode):
+            with COMPOSITE_TRACER:
+                for i in range(10_000):
+                    noop(i)
+        with COMPOSITE_TRACER:
+            for i in range(10_000):
+                noop(i)
+    assert calls == 3
+
+
+class CountingContextManager:
+    def __init__(self):
+        self.entered = 0
+        self.exited = 0
+
+    def __enter__(self):
+        self.entered += 1
+
+    def __exit__(self, *a):
+        self.exited += 1
+        return False
+
+
+@pytest.mark.parametrize("padding", range(0, 130, 3))
+def test_deadline_check_does_not_interrupt_cleanup(padding):
+    def pad(n):
+        return pad(n - 1) if n else None
+
+    def check():
+        raise Explode
+
+    cm = CountingContextManager()
+    finally_runs = 0
+
+    def run():
+        nonlocal finally_runs
+        pad(padding)
+        with cm:
+            pad(1)
+        try:
+            pad(1)
+        finally:
+            finally_runs += 1
+        for _ in range(10_000):
+            pad(1)
+
+    with DeadlineCheck(check):
+        with pytest.raises(Explode):
+            with COMPOSITE_TRACER:
+                run()
+    assert (cm.entered, cm.exited) == (1, 1)
+    assert finally_runs == 1

@@ -22,6 +22,7 @@ from .npm import NpmError
 from .packages import PackagesError
 from .project import NODE_NAME, PARAM_TYPES, _hash as project_hash, coerce_param
 from .routes_base import Ctx, EnvChangeApprove, EnvVarReq, FileWrite, _need
+from .source_files import upload_max_bytes
 from .store import clean_origin
 from .workspace import Workspace, scheduler_mode
 
@@ -140,6 +141,7 @@ def project_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
             "executor": type(ctx.ws.executor).__name__,
             "scheduler": scheduler_mode(),
             "version": __version__,
+            "file_max_bytes": upload_max_bytes(),
         }
 
     @r.get("/access")
@@ -182,6 +184,15 @@ def project_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
         that fails, or an input it rejects, is still a 200 with ``ok: false``
         and ``text`` saying why, for the calling model to read. Changes and
         runs are recorded as ``X-Exuvia-Origin``'s (default ``api``)."""
+        from .routes_data import _deny_link_if_policy_protected
+
+        if name in ("query_data", "search_data", "read_run", "read_timeline"):
+            node_arg = (
+                args.get("node").strip()
+                if name == "search_data" and isinstance(args, dict) and isinstance(args.get("node"), str) and args.get("node").strip()
+                else None
+            )
+            _deny_link_if_policy_protected(request, ctx, node_arg)
         if not any(t["name"] == name for t in TOOLS):
             raise HTTPException(404, f"no tool {name}")
         origin = clean_origin(request.headers.get("x-exuvia-origin"), "api")

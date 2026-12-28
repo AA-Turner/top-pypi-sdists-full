@@ -24,9 +24,10 @@ use valgebra_core::{
 use super::reads_its_length;
 use super::record::{RecordReading, attr_record_holds, check_keyed_map};
 use super::scalar::{
-    FloatRange, Scalar, admitted_quietly, check_refine, constraints_hold, exact_of, exact_text,
-    exact_text_length, float_range, homogeneous_scalar_union, json_leaf_admits, leaf_admits,
-    leaf_reads_here, length_range, machine_range, machine_word, pattern_range, scalar_union_admits,
+    Bounded, FloatRange, Scalar, Settled, Texts, admitted_quietly, check_refine, constraints_hold,
+    ends_in_a_class, exact_of, exact_text, exact_text_length, float_range,
+    homogeneous_scalar_union, json_leaf_admits, kind_of_a_meet, leaf_admits, leaf_reads_here,
+    length_range, machine_range, machine_word, made_or_none, pattern_range, scalar_union_admits,
     tree_json_leaf_admits, tree_leaf_admits,
 };
 use super::tree::tree_list_read;
@@ -204,7 +205,8 @@ fn json_array_matches(
             | Schema::KeyedMap { .. }
             | Schema::Union(_)
             | Schema::Intersection(_)
-            | Schema::Complement(_)),
+            | Schema::Complement(_)
+            | Schema::Refine { .. }),
         ) = tail
         && let Some(answered) = json_array_read(element, py, items, frame)
     {
@@ -257,14 +259,34 @@ pub(super) fn json_array_read(
         );
     }
     match element {
+        Schema::Refine { .. } => bounded_array_read(element, py, items, frame),
         // A leaf, or a union of scalar kinds, which holds no plan and which
         // the leaf's reader hands to its own.
-        Schema::Union(_) | Schema::Intersection(_) | Schema::Complement(_) => {
-            leaf_array_read(element, py, items, frame)
-        }
+        Schema::Union(_) | Schema::Complement(_) => leaf_array_read(element, py, items, frame),
+        // A meet of one kind and its bounds is one range, read before the leaf the
+        // index may hold of it, as `meet_list_read` reads a list's.
+        Schema::Intersection(_) => bounded_array_read(element, py, items, frame)
+            .or_else(|| leaf_array_read(element, py, items, frame)),
         Schema::KeyedMap { .. } => record_array_matches(element, py, items, frame),
         _ => None,
     }
+}
+
+/// A parsed array whose element is one scalar kind under bounds ([`Bounded`]), each
+/// number and each text compared where it lies, or `None` where the bounds have no one
+/// range or the levels to the kind's type test are not free. Any other item is walked.
+#[inline(never)]
+fn bounded_array_read(
+    element: &Schema,
+    py: Python<'_>,
+    items: &[JsonValue<'_>],
+    frame: &mut Frame<'_, '_>,
+) -> Option<bool> {
+    let read = Bounded::of_element(element, frame.ctx, py)?;
+    Some(items.iter().all(|item| {
+        read.admits_parsed(item)
+            .unwrap_or_else(|| member(element, &Value::Json(py, item), frame))
+    }))
 }
 
 /// A parsed array whose element is a leaf
@@ -1045,10 +1067,9 @@ fn read_or_leaf(
     read.or_else(|| leaf_list_read(list, prefix, element, value, frame))
 }
 
-/// A list of a meet that is no class and its attributes: of `str` and its
-/// length bounds ([`text_meet_list`]), whatever else the index holds, or a
-/// named tuple's. A translation that writes `minLength` beside `maxLength`
-/// writes the meet with no reading beside it in `list[...]` alone.
+/// A list of a meet that is no class and its attributes: of one scalar kind and its
+/// bounds ([`bounded_meet_list`]), whatever else the index holds, or a named tuple's. A
+/// `list[...]` of the meet alone may hold no reading beside it.
 fn meet_list_read(
     list: &Bound<'_, PyList>,
     prefix: &[Schema],
@@ -1057,47 +1078,31 @@ fn meet_list_read(
     value: &Value<'_, '_>,
     frame: &mut Frame<'_, '_>,
 ) -> Option<bool> {
-    match text_lengths(members) {
-        Some(range) => text_meet_list(list, prefix, element, range, value, frame),
+    match kind_of_a_meet(members) {
+        Some(kind) => bounded_meet_list(list, prefix, element, (kind, members), value, frame),
         None => named_tuple_list_matches(list, prefix, element, members, value, frame),
     }
 }
 
-/// The one range of lengths a meet of `str` and refinements of `str` by length
-/// bounds alone admits -- the spelling a JSON Schema translation gives
-/// `minLength` beside `maxLength` -- or `None` where a member is any other node.
-fn text_lengths(members: &[Schema]) -> Option<(usize, usize)> {
-    members
-        .iter()
-        .try_fold((0, usize::MAX), |(least, most), member| match member {
-            Schema::Str => Some((least, most)),
-            Schema::Refine { base, constraints } if matches!(**base, Schema::Str) => {
-                let (low, high) = length_range(constraints)?;
-                Some((least.max(low), most.min(high)))
-            }
-            _ => None,
-        })
-}
-
-/// A list of a meet of `str` and its length refinements ([`text_lengths`]),
-/// each exact `str` read against the one range, or `None` behind a prefix, or
-/// where the three levels below the list's to the base's type test -- the
-/// meet's, the refinement's and the base's -- are not free.
+/// A list of a meet of one scalar kind and its bounds ([`kind_of_a_meet`]), each element
+/// that is a machine word, an exact `float` or an exact `str` read against the one range the
+/// bounds admit -- the set JSON Schema means by `minLength` beside `maxLength` -- or `None`
+/// behind a prefix, where a bound has no such reading, or where the three levels below the
+/// list's to the kind's type test -- the meet's, the refinement's and the base's -- are not
+/// free.
 ///
-/// The general loop walks each element through the meet and each refinement,
-/// reading the string's length once a bound. Here an exact `str` is its length
-/// against the range, which runs no Python and records nothing, and any other
-/// element is walked whole from the list's level, where the loop walks it. A
-/// walk that explains reads the list through [`list_explained`] with the same
-/// test: an element it admits is one the meet admits with nothing recorded,
-/// and one it refuses is walked at its index, which records why. `validate`
-/// explains as it decides, so this is how it reads such a list that belongs.
+/// The general loop walks each element through the meet and each refinement, asking each
+/// bound its comparison. Here the range answers what the bounds answer, runs no Python and
+/// records nothing, as it does for one refinement ([`refined_list_matches`]), and any other
+/// element is walked whole from the list's level, where the loop walks it. So is a refused
+/// one in a walk that explains, at its index, which records why. `validate` explains as it
+/// decides, so this is how it reads such a list that belongs.
 #[inline(never)]
-fn text_meet_list(
+fn bounded_meet_list(
     list: &Bound<'_, PyList>,
     prefix: &[Schema],
     element: &Schema,
-    (least, most): (usize, usize),
+    (kind, members): (&Schema, &[Schema]),
     value: &Value<'_, '_>,
     frame: &mut Frame<'_, '_>,
 ) -> Option<bool> {
@@ -1105,30 +1110,53 @@ fn text_meet_list(
     if !prefix.is_empty() || ctx.state.depth.get() + 3 > MAX_WALK_DEPTH {
         return None;
     }
-    if ctx.mode.explains() {
-        let admits = |item: &Value<'_, '_>| {
-            matches!(item, Value::Py(item) if exact_text_length(item)
-                .is_some_and(|length| least <= length && length <= most))
-        };
-        return Some(list_explained(list, element, admits, value, frame));
+    Some(match Bounded::of(kind, members, ctx, value.py())? {
+        Bounded::Words(words) => {
+            bounded_meet_scan(list, element, move |item| words.admits(item), value, frame)
+        }
+        Bounded::Floats(range) => {
+            bounded_meet_scan(list, element, move |item| range.admits(item), value, frame)
+        }
+        Bounded::Texts(texts @ Texts { program: None, .. }) => {
+            let admits = move |item: &Bound<'_, PyAny>| texts.has_its_length(item);
+            bounded_meet_scan(list, element, admits, value, frame)
+        }
+        Bounded::Texts(texts) => {
+            bounded_meet_scan(list, element, move |item| texts.admits(item), value, frame)
+        }
+    })
+}
+
+/// The scan of [`bounded_meet_list`]: `admits` asked of each element, and one it says
+/// nothing of walked. A walk that explains reads the list as [`list_explained`] does, by the
+/// elements `admits` says are in the meet, and walks a refused one at its index.
+#[inline]
+fn bounded_meet_scan(
+    list: &Bound<'_, PyList>,
+    element: &Schema,
+    admits: impl Fn(&Bound<'_, PyAny>) -> Option<bool>,
+    value: &Value<'_, '_>,
+    frame: &mut Frame<'_, '_>,
+) -> bool {
+    if frame.ctx.mode.explains() {
+        let held =
+            |item: &Value<'_, '_>| matches!(item, Value::Py(item) if admits(item) == Some(true));
+        return list_explained(list, element, held, value, frame);
     }
     let mut ok = true;
     let scan = scan_list(list, |_, item| {
-        let held = match exact_text_length(item) {
-            Some(length) => least <= length && length <= most,
-            None => member(element, &Value::Py(item), frame),
-        };
+        let held = admits(item).unwrap_or_else(|| member(element, &Value::Py(item), frame));
         if child_stops(held, &mut ok, frame) {
             ControlFlow::Break(())
         } else {
             ControlFlow::Continue(())
         }
     });
-    Some(match scan {
+    match scan {
         Scan::Complete => ok,
         Scan::Stopped => false,
         Scan::Unreadable => mutated(value, frame),
-    })
+    }
 }
 
 /// A list whose element is a union, a meet or a complement of leaves
@@ -1358,27 +1386,63 @@ pub(super) fn instance_list_matches(
     }
     let class = class_at(ctx, index, value.py())?;
     let exact = |item: &Value<'_, '_>| matches!(item, Value::Py(obj) if is_exactly_a(obj, class));
-    if ctx.mode.explains() {
-        return Some(list_explained(list, element, exact, value, frame));
+    Some(tested_list(list, element, exact, value, frame))
+}
+
+/// Membership for a list whose every element is a union of classes and scalar kinds --
+/// `list[date | None]`, `list[UUID | str]` -- and `None` for any other union.
+///
+/// [`instance_list_matches`] for a union: an element one of its classes made, or of one of
+/// its kinds, is told by its type ([`Settled`]), where the general loop paid the union's
+/// walk around the class's, ten times what the class alone costs.
+#[inline(never)]
+fn class_union_list_matches(
+    list: &Bound<'_, PyList>,
+    union: &Schema,
+    value: &Value<'_, '_>,
+    frame: &mut Frame<'_, '_>,
+) -> Option<bool> {
+    Some(match Settled::of(union, frame.ctx, value.py())? {
+        // `T | None` takes a loop of its own, which tells that it is the test once.
+        Settled::ClassOrNone(class) => {
+            tested_list(list, union, |item| made_or_none(item, class), value, frame)
+        }
+        settled => tested_list(list, union, |item| settled.admits(item), value, frame),
+    })
+}
+
+/// A list whose elements `admits` tells with no walk, in the walk's mode: one it does not
+/// admit is walked, which may run Python, so the list is read in place unless a snapshot
+/// whose every element passes settles it.
+#[inline]
+fn tested_list(
+    list: &Bound<'_, PyList>,
+    element: &Schema,
+    admits: impl Fn(&Value<'_, '_>) -> bool,
+    value: &Value<'_, '_>,
+    frame: &mut Frame<'_, '_>,
+) -> bool {
+    if frame.ctx.mode.explains() {
+        return list_explained(list, element, admits, value, frame);
     }
-    if let Some(answer) = admitted_through_snapshot(list, &exact, value, frame) {
-        return Some(answer);
+    if let Some(answer) = admitted_through_snapshot(list, &admits, value, frame) {
+        return answer;
     }
     let mut ok = true;
     let scan = scan_list(list, |_, item| {
         let item = Value::Py(item);
-        let held = exact(&item) || member(element, &item, frame);
+        let held = admits(&item) || member(element, &item, frame);
         if child_stops(held, &mut ok, frame) {
             ControlFlow::Break(())
         } else {
             ControlFlow::Continue(())
         }
     });
-    Some(match scan {
+    match scan {
         Scan::Complete => ok,
         Scan::Stopped => false,
         Scan::Unreadable => mutated(value, frame),
-    })
+    }
 }
 
 /// Membership for a list whose every element is a refinement --
@@ -2192,8 +2256,15 @@ pub(super) fn literal_list_matches(
     frame: &mut Frame<'_, '_>,
 ) -> Option<bool> {
     let ctx = frame.ctx;
-    if !prefix.is_empty() || !may_hold_a_table(members) {
+    if !prefix.is_empty() {
         return None;
+    }
+    if !may_hold_a_table(members) {
+        return if ends_in_a_class(members) {
+            class_union_list_matches(list, union, value, frame)
+        } else {
+            None
+        };
     }
     let plan = ctx.index.unions.get(&(members.as_ptr() as usize))?;
     // The union's own level, held as its walk holds it, and its branch's.
@@ -2403,6 +2474,29 @@ fn tuple_matches(
     ok
 }
 
+/// Membership for a tuple of any length whose elements a test read once for the tuple tells
+/// with no walk ([`Settled`]) -- `tuple[date, ...]`, `tuple[Literal["a", "b"], ...]` -- each
+/// other element walked, at its own location in a walk that explains, and `None` where
+/// `element` has no such test.
+#[inline(never)]
+fn settled_tuple_matches(
+    tuple: &Bound<'_, PyTuple>,
+    element: &Schema,
+    frame: &mut Frame<'_, '_>,
+) -> Option<bool> {
+    #[cfg(test)]
+    super::taken::note(super::taken::Reading::SettledAsked);
+    let settled = Settled::of(element, frame.ctx, tuple.py())?;
+    if frame.ctx.mode.explains() {
+        let admits = |_: usize, item: &Value<'_, '_>| settled.admits(item);
+        return Some(tuple_explained(tuple, &[], Some(element), admits, frame));
+    }
+    Some(tuple.iter_borrowed().all(|item| {
+        let item = Value::Py(&item);
+        settled.admits(&item) || member(element, &item, frame)
+    }))
+}
+
 /// Membership for a tuple whose every element is a union of scalars --
 /// `tuple[int | None, ...]` -- where [`homogeneous_scalar_union`] reads it so,
 /// and `None` where it does not: [`scalar_union_list_matches`] for the frozen
@@ -2434,8 +2528,9 @@ pub(super) fn scalar_union_tuple_matches(
 /// The fixed-arity twin of the homogeneous reading: each position is one type
 /// test, and the walk around it -- a level, the fatal-signal flag, the dispatch
 /// -- is paid once for the tuple rather than once a position. The arity is
-/// already admitted, so a position past the prefix is the tail's, and a tail
-/// that is not a scalar declines, as a prefix position that is not one does.
+/// already admitted, so a position past the prefix is the tail's. A tail that is
+/// not a scalar is asked of [`settled_tuple_matches`] where it stands alone, and
+/// declines elsewhere, as a prefix position that is not a scalar does.
 /// The level is read as [`homogeneous_scalar`] reads it, and for the same
 /// reason: the walk would refuse each element where none is free.
 ///
@@ -2444,6 +2539,9 @@ pub(super) fn scalar_union_tuple_matches(
 ///
 /// Out of line, and asked of every tuple the two readings above decline: a
 /// tuple holding a record pays a call and a type test of its first position.
+/// The settled test is asked here and not in [`tuple_matches`], which the
+/// profile-guided build lays out inside the walk's own step: asked there, a list
+/// nested twenty-five deep, which holds no tuple, takes 8% more cycles.
 #[inline(never)]
 pub(super) fn scalar_positions_tuple_matches(
     tuple: &Bound<'_, PyTuple>,
@@ -2459,7 +2557,13 @@ pub(super) fn scalar_positions_tuple_matches(
         return None;
     }
     let repeated = match tail {
-        Some(schema) => Some(scalar_of(schema)?),
+        Some(schema) => match scalar_of(schema) {
+            // Read for one element, the test costs what the walk of that one does.
+            None if prefix.is_empty() && tuple.len() > 1 && Settled::may_be_of(schema) => {
+                return settled_tuple_matches(tuple, schema, frame);
+            }
+            kind => Some(kind?),
+        },
         None => None,
     };
     let admits = |at: usize, item: &Value<'_, '_>| {
@@ -2930,8 +3034,12 @@ fn check_elements(
             Some(Scalar::Bool) => explain_elements(schema, set, |v| v.is_bool(), value, frame),
             Some(Scalar::Bytes) => explain_elements(schema, set, |v| v.is_bytes(), value, frame),
             Some(Scalar::NoneType) => explain_elements(schema, set, |v| v.is_none(), value, frame),
-            Some(Scalar::Everything | Scalar::Nothing) | None => {
-                let admits = |v: &Value<'_, '_>| admitted_quietly(schema, v, ctx);
+            Some(kind @ (Scalar::Everything | Scalar::Nothing)) => {
+                explain_elements(schema, set, |v| scalar_admits(kind, v), value, frame)
+            }
+            None => {
+                let settled = Settled::of(schema, ctx, set.py());
+                let admits = |v: &Value<'_, '_>| settled.as_ref().is_some_and(|s| s.admits(v));
                 explain_elements(schema, set, admits, value, frame)
             }
         };
@@ -2952,7 +3060,12 @@ fn check_elements(
         Some(kind @ (Scalar::Everything | Scalar::Nothing)) => {
             elements_admitted(container, ctx, |v| scalar_admits(kind, v))
         }
-        None => elements_admitted(container, ctx, |v| member(element, v, frame)),
+        None => {
+            let settled = Settled::of(element, ctx, container.py());
+            elements_admitted(container, ctx, |v| {
+                settled.as_ref().is_some_and(|s| s.admits(v)) || member(element, v, frame)
+            })
+        }
     };
     match scan {
         Scan::Complete => true,

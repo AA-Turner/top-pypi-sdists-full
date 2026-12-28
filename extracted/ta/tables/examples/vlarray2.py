@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 
-"""Small example that shows how to work with variable length arrays of
-different types, UNICODE strings and general Python objects included."""
+"""Work with variable length arrays of different types.
+
+Small example that shows how to work with variable length arrays of
+different types, UNICODE strings and general Python objects included.
+"""
 
 import pickle
 
@@ -80,8 +83,8 @@ vlarray.append([1, 0, 3, 0])  # This will be converted to a boolean
 vlarray = fileh.create_vlarray(
     root, "vlarray7", tb.VLStringAtom(), "Variable Length String"
 )
-vlarray.append("asd")
-vlarray.append("aaana")
+vlarray.append(b"asd")
+vlarray.append(b"aaana")
 
 # Unicode variable length strings
 vlarray = fileh.create_vlarray(
@@ -95,8 +98,9 @@ vlarray.append("para\u0140lel")
 # Close the file
 fileh.close()
 
-# Open the file for reading
-fileh = tb.open_file("vlarray2.h5", mode="r")
+# Open this locally created file for reading.  ObjectAtom data uses pickle,
+# so only enable it for files from trusted sources.
+fileh = tb.open_file("vlarray2.h5", mode="r", allow_pickle=True)
 # Get the root group
 root = fileh.root
 

@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: g4f
-Version: 9.3.2
+Version: 9.3.4
 Summary: The official gpt4free repository | various collection of powerful language models
 Author-email: Tekky <support@g4f.ai>
 Project-URL: Source Code, https://github.com/xtekky/gpt4free
@@ -46,7 +46,6 @@ Requires-Dist: wasmtime; extra == "all"
 Requires-Dist: pystray; extra == "all"
 Requires-Dist: aiohttp_socks; extra == "all"
 Requires-Dist: markitdown[all]; extra == "all"
-Requires-Dist: lxml==6.2.1; extra == "all"
 Provides-Extra: min
 Requires-Dist: requests; extra == "min"
 Requires-Dist: aiohttp>=3.14.4; extra == "min"
@@ -114,6 +113,12 @@ Requires-Dist: wasmtime; extra == "wasmtime"
 Requires-Dist: numpy; extra == "wasmtime"
 Provides-Extra: duckduckgo
 Requires-Dist: pythonmonkey; extra == "duckduckgo"
+Provides-Extra: media
+Requires-Dist: yt-dlp; extra == "media"
+Provides-Extra: export
+Requires-Dist: rich; extra == "export"
+Provides-Extra: prompts
+Requires-Dist: jinja2; extra == "prompts"
 Dynamic: license-file
 
 # GPT4Free (g4f)
@@ -399,6 +404,7 @@ python -m g4f.cli gui --port 8080 --debug
 ```bash
 python -m g4f --port 8080 --debug
 ```
+- On Windows, `g4f` without any arguments shows the help, starts the server with `--port 8080 --debug` and opens the chat in your browser.
 - If using slim docker mapping, Inference API may be available at `http://localhost:1337/v1`
 - Swagger UI: `http://localhost:1337/docs`
 
@@ -412,6 +418,9 @@ python -m g4f.cli gui --port 8080 --debug
 g4f cmd "show directory"          # proposes `ls`, asks, then runs it
 g4f cmd --yes "free disk space"   # execute without confirmation
 g4f cmd --provider Ollama "list the 5 largest files here"
+g4f agent "fix the failing test and rerun it"   # multi-step plan, confirm each command
+g4f agent --dry-run "show what would change"    # plan only, execute nothing
+g4f agent --status                              # container / GPU / VNC status, no model
 ```
   The default is gpt4free's own local model stack (the `Local`
   provider, GPT4All GGUF models; needs `pip install -U "g4f[local]"`),
@@ -420,6 +429,14 @@ g4f cmd --provider Ollama "list the 5 largest files here"
   `G4F_CMD_PROVIDER`/`G4F_CMD_MODEL`) select another local provider such
   as `Ollama` or `LlamaCpp`. The proposed command is shown and confirmed
   before it runs; on failure the model gets one corrected attempt.
+  `g4f agent` (also `g4f cmd --agent`) asks for a multi-step plan
+  instead and confirms every command separately -- Enter skips a step,
+  `q` stops, and there is deliberately no `--yes`. It first probes the
+  environment (container markers such as `G4F_CONTAINER=1`, `DISPLAY`,
+  `G4F_VNC_PORT`/`G4F_NOVNC_DIR`, Xvnc/XFCE tools, GPU device nodes)
+  and puts that status in the prompt, so inside the Android desktop
+  container it knows whether a display/VNC/GPU is actually present;
+  detection is not proof a GPU is usable from inside the container.
 
 ### MCP Server
 GPT4Free now includes a Model Context Protocol (MCP) server that allows AI assistants like Claude to access web search, scraping, and image generation capabilities.

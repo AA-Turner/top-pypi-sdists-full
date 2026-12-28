@@ -447,6 +447,7 @@ def _events(t, p: dict) -> None:
             # working again, not the owner speaking, so it must not overtake a question still open (open_requests)
             from .background import is_wake
             ws.record(st, tid, sid, 'working', text=ws.WAKE if is_wake(p.get('prompt')) else '', source='hook')
+            if getattr(t, 'acp', False) and is_wake(p.get('prompt')): t.woke()
             # ...AND ONLY HIS OWN WORDS MOVE THE CONVERSATION ON (recorded on the real CLI, 2026-11-15): every prompt did - a note another agent
             # left, a brief Taskuary typed - so his waiting reply greyed a second after a peer's note arrived and its agent was told "THE OWNER
             # MOVED ON". Whose a prompt is, by the record's one rule (sessionrecord.mark_briefs). Over ACP his line is heard as the turn
@@ -508,8 +509,8 @@ def _events(t, p: dict) -> None:
             kind = str(p.get('error_type') or '').replace('_', ' ')
             message = str(p.get('error_message') or '').strip()
             text = ': '.join(x for x in (kind if kind.lower() != 'unknown' else '', message) if x)
-            if not text: return
-            ws.record(st, tid, sid, 'stalled', request_id=ws.request_id_for(text), text=text, source='hook')
+            if text: ws.record(st, tid, sid, 'stalled', request_id=ws.request_id_for(text), text=text, source='hook')
+            if getattr(t, 'acp', False): t.own_end(failed=text or 'the turn failed')          # ...one it began itself has no prompt whose return says so
         elif ev == 'Elicitation':
             text = f"{p.get('server_name') or 'an MCP server'} asks: {str(p.get('prompt') or '').strip()}"
             ws.record(st, tid, sid, 'input_needed', request_id=ws.request_id_for(text), text=text, source='hook')
@@ -520,7 +521,8 @@ def _events(t, p: dict) -> None:
             close(('stalled',), 'the run spoke again')
             # ...THE TURN'S END, AS EVERY ROAD FILES IT (turnend.file): its last words as written
             from . import turnend
-            # ...over ACP the prompt's own return files it (acpcoding._idle): a Claude hook reaching that session files nothing twice
+            # ...over ACP the prompt's own return files it (acpcoding._idle): a Claude hook reaching that session files nothing twice, and one
+            # that ends a turn Claude began itself files it below, once its jobs are read (own_end)
             if not getattr(t, 'acp', False): turnend.file(st, tid, sid, 'hook', str(p.get('last_assistant_message') or ''))
             # ...AND THE START IN FLIGHT IS OVER, as an ACP turn's end says (acpcoding._idle): a coding task's first turn in its terminal began
             # before its session existed, nothing took the mark off, and the chat read "working 15m" over his sign-in (the recorded walk, 2026-11-12)
@@ -542,13 +544,15 @@ def _events(t, p: dict) -> None:
             # Devin is not here on purpose: it does not wake for a background shell, so one left running is the owner's
             jobs = background.from_hook(p)
             if jobs is None: jobs = background.live(list(t.bg.values())) or (background.pending(p.get('transcript_path')) if 'claude' in _cli(t) else [])
-            if jobs: ws.record(st, tid, sid, 'background', text=background.summary(jobs), choices=jobs, source='hook')
+            if getattr(t, 'acp', False): t.jobs = jobs or []                    # ...over ACP said once the turn's end is filed, never under it (acpcoding._idle)
+            if jobs and not (getattr(t, 'acp', False) and t.in_turn): ws.record(st, tid, sid, 'background', text=background.summary(jobs), choices=jobs, source='hook')
             # its subagents are light load on the one width (ingest.agent_load, the owner 2026-10-30): kept until the next Stop says
             # again, and fewer than before may let a queued agent start
             was, t.subagents = len(getattr(t, 'subagents', None) or ()), background.agents(jobs)
             if len(t.subagents) < was:
                 from . import blackboard as bb
                 bb.drain_later(st)
+            if getattr(t, 'acp', False): t.own_end(str(p.get('last_assistant_message') or ''))
         elif ev == 'Interrupt':             # ...a stop, recorded as every road records one (turnend.cut): its session lives on
             from . import turnend
             turnend.cut(st, tid, sid, 'hook', 'stopped')
@@ -752,7 +756,7 @@ def ask(payload: dict) -> dict:
     qs = _questions(payload)
     no = lambda why: {'hookSpecificOutput': {'hookEventName': 'PreToolUse', 'permissionDecision': 'deny', 'permissionDecisionReason': why}}
     # ...the same questions asked again (a call retried after a restart) wait on the card that stands (proposals.queue: one card per ask)
-    res, said, _ = agenttools.asked(st, t.task_id, [{'question': q, 'choices': c} for q, c in qs], gone=lambda: not getattr(t, 'alive', False))
+    res, said, _ = agenttools.asked(st, t.task_id, [{'question': q, 'choices': c} for q, c in qs], gone=_gone(t))
     if not (rows := res.get('answers')): return no(said or 'He has not answered; his questions card still stands.')
     ans = {q: str(a.get('answer') or '') for (q, _c), a in zip(qs, rows)}
     if res.get('files'): ans[qs[-1][0]] += f" (he attached: {', '.join(map(str, res['files']))})"
@@ -788,7 +792,11 @@ def browser(payload: dict, sid: str = '', task: str = '', own: bool = False) -> 
     try: return _browser(payload, sid, task, own)
     finally: st.close()
 OURS = ('wait', 'hold', 'task', 'behind', 'wait_behind')     # ...what an answer of browser() carries for its own road, never the CLI's to read
-def _gone(t): return lambda: getattr(t, 'alive', True) is False
+def _gone(t):
+    from .agenttools import Turn
+    from .general import UNTOLD, turn_of
+    here = Turn(t, turn_of(t) or UNTOLD) if t is not None else None
+    return lambda: here is not None and not here.alive
 def _own(payload, t):
     "in_line's `own` for this hook's call: the standing card of its same command (shellgate.same_call)."
     from .shellgate import same_call
@@ -894,7 +902,7 @@ def permit(payload: dict, tid: int, wait: float = None, store=None) -> dict:
     how, why = (gate.ALLOWED, '') if gate.own_tool((c := gate.tool_of(tc))['server']) else gate._floor(tc, c, ctx)
     if how == gate.ALLOWED: return dec()
     if not ctx.get('wait'): return dec(why or gate.NOT_RUN_SAID)
-    got, said = presswait.wait(ctx['wait'], PRESS_WAIT - 30 if wait is None else wait, gone=lambda: t is not None and not getattr(t, 'alive', False))
+    got, said = presswait.wait(ctx['wait'], PRESS_WAIT - 30 if wait is None else wait, gone=_gone(t))
     if got == presswait.APPROVED: return dec()
     return dec(said if got in (presswait.DISMISSED, presswait.RAN) and said else
                'Taskuary closed before the owner answered' if ws.STOP.is_set() else 'the session ended before the owner answered')

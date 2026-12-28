@@ -4,6 +4,8 @@ Examples - OFX Tax Extensions (Form 1099)
 
 # stdlib imports
 import unittest
+import warnings
+import xml.etree.ElementTree as ET
 from datetime import datetime
 from decimal import Decimal
 
@@ -12,6 +14,7 @@ import base
 
 # local imports
 from ofxtools import models
+from ofxtools.models.base import Aggregate, OFXSpecError
 from ofxtools.utils import UTC, classproperty
 
 # Common aggregates used across tests
@@ -672,3 +675,207 @@ class Tax1099ValidationTestCase(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Tax1099ElementNamesTestCase(unittest.TestCase):
+    """Elements named as in the OFX Tax Extension spec (2026.0)"""
+
+    payeraddr = (
+        "<PAYERADDR><PAYERNAME1>Broker One</PAYERNAME1><ADDR1>1111 MTV</ADDR1>"
+        "<CITY>PAYER CITY</CITY><STATE>CA</STATE><POSTALCODE>12345-6789</POSTALCODE>"
+        "</PAYERADDR>"
+    )
+
+    def parse(self, xml):
+        with warnings.catch_warnings():
+            # An unknown tag would be skipped with a warning; fail instead
+            warnings.simplefilter("error")
+            return models.Aggregate.from_etree(ET.fromstring(xml))
+
+    def tags(self, aggregate):
+        return [child.tag for child in aggregate.to_etree()]
+
+    def test_tax1099misc(self):
+        misc = self.parse(
+            "<TAX1099MISC_V100><SRVRTID>1</SRVRTID><TAXYEAR>2026</TAXYEAR>"
+            "<FEDTAXWH>12.34</FEDTAXWH><PAYER5KSALES>Y</PAYER5KSALES>"
+            f"{self.payeraddr}<PAYERID>123</PAYERID></TAX1099MISC_V100>"
+        )
+        self.assertEqual(misc.fedtaxwh, Decimal("12.34"))
+        self.assertIs(misc.payer5ksales, True)
+        self.assertIn("FEDTAXWH", self.tags(misc))
+        self.assertIn("PAYER5KSALES", self.tags(misc))
+
+    def test_tax1099r(self):
+        r = self.parse(
+            "<TAX1099R_V100><SRVRTID>1</SRVRTID><TAXYEAR>2026</TAXYEAR>"
+            "<NETUNAPEMP>5.00</NETUNAPEMP><DISTCODE>7</DISTCODE>"
+            "<PERTOTDIST>50.0</PERTOTDIST>"
+            f"{self.payeraddr}<PAYERID>123</PAYERID></TAX1099R_V100>"
+        )
+        self.assertEqual(r.netunapemp, Decimal("5.00"))
+        self.assertEqual(r.pertotdist, Decimal("50.0"))
+        self.assertIn("NETUNAPEMP", self.tags(r))
+        self.assertIn("PERTOTDIST", self.tags(r))
+        # Non-employee compensation isn't a 1099-R field
+        self.assertNotIn("nonempcomp", models.TAX1099R_V100.spec)
+
+    def test_deprecated_names(self):
+        misc = models.TAX1099MISC_V100(
+            srvrtid="1",
+            taxyear=2026,
+            fedtaxwh=Decimal("12.34"),
+            payeraddr=PAYERADDR,
+            payerid="123",
+        )
+        with self.assertWarnsRegex(DeprecationWarning, "use fedtaxwh"):
+            self.assertEqual(misc.federaltaxwh, Decimal("12.34"))
+        r = models.TAX1099R_V100(
+            srvrtid="1",
+            taxyear=2026,
+            netunapemp=Decimal("5"),
+            distcode="7",
+            pertotdist=Decimal("50"),
+            payeraddr=PAYERADDR,
+            payerid="123",
+        )
+        with self.assertWarnsRegex(DeprecationWarning, "use netunapemp"):
+            self.assertEqual(r.netunapmp, Decimal("5"))
+        with self.assertWarnsRegex(DeprecationWarning, "use pertotdist"):
+            self.assertEqual(r.pertodist, Decimal("50"))
+
+
+class Tax1099ParseTestCase(unittest.TestCase):
+    """Valid OFX that used to fail to parse, per the OFX Tax schema (2026.1)"""
+
+    payeraddr = Tax1099ElementNamesTestCase.payeraddr
+    trailer = f"{payeraddr}<PAYERID>123</PAYERID>"
+
+    @staticmethod
+    def addlstate(code, amount):
+        return (
+            f"<ADDLSTATETAXWHAGG><STATECODE>{code}</STATECODE>"
+            f"<STATETAXWHELD>{amount}</STATETAXWHELD></ADDLSTATETAXWHAGG>"
+        )
+
+    @staticmethod
+    def origstate(code):
+        return f"<ORIGSTATE><ORIGSTATECODE>{code}</ORIGSTATECODE></ORIGSTATE>"
+
+    parse = Tax1099ElementNamesTestCase.parse
+    tags = Tax1099ElementNamesTestCase.tags
+
+    def test_tax1099r_types(self):
+        r = self.parse(
+            "<TAX1099R_V100><SRVRTID>1</SRVRTID><TAXYEAR>2026</TAXYEAR>"
+            "<GROSSDIST>1234.56</GROSSDIST><TAXAMTND>Y</TAXAMTND>"
+            "<DISTCODE>7</DISTCODE><IRASEPSIMP>N</IRASEPSIMP>"
+            f"{self.trailer}</TAX1099R_V100>"
+        )
+        self.assertEqual(r.grossdist, Decimal("1234.56"))
+        self.assertIs(r.taxamtnd, True)
+        self.assertEqual(r.distcode, "7")
+        self.assertEqual(self.tags(r).count("DISTCODE"), 1)
+
+    def test_tax1099r_distcodes(self):
+        r = self.parse(
+            "<TAX1099R_V100><SRVRTID>1</SRVRTID><TAXYEAR>2026</TAXYEAR>"
+            "<DISTCODE>7</DISTCODE><DISTCODE>B</DISTCODE>"
+            f"<IRASEPSIMP>N</IRASEPSIMP>{self.trailer}</TAX1099R_V100>"
+        )
+        self.assertEqual(r.distcode, "7B")
+        elem = r.to_etree()
+        tags = [child.tag for child in elem]
+        # One DISTCODE per code, where DISTCODE goes
+        index = tags.index("DISTCODE")
+        self.assertEqual(
+            tags[index : index + 3], ["DISTCODE", "DISTCODE", "IRASEPSIMP"]
+        )
+        self.assertEqual([e.text for e in elem.findall("DISTCODE")], ["7", "B"])
+
+    def test_tax1099int_addlstates(self):
+        int_ = self.parse(
+            "<TAX1099INT_V100><SRVRTID>1</SRVRTID><TAXYEAR>2026</TAXYEAR>"
+            "<INTINCOME>10.00</INTINCOME>"
+            f"{self.origstate('CA')}"
+            f"{self.addlstate('CA', '1.00')}{self.addlstate('NY', '2.00')}"
+            f"{self.trailer}</TAX1099INT_V100>"
+        )
+        self.assertEqual(len(int_), 3)
+        # Each list attr's items are written where it's declared
+        tags = self.tags(int_)
+        self.assertEqual(tags.count("ADDLSTATETAXWHAGG"), 2)
+        self.assertLess(tags.index("ORIGSTATE"), tags.index("ADDLSTATETAXWHAGG"))
+        self.assertLess(tags.index("ADDLSTATETAXWHAGG"), tags.index("PAYERADDR"))
+
+    def test_tax1099div_origstates_and_addlstates(self):
+        div = self.parse(
+            "<TAX1099DIV_V100><SRVRTID>1</SRVRTID><TAXYEAR>2026</TAXYEAR>"
+            "<ORDDIV>10.00</ORDDIV>"
+            "<FORINCOME><COUNTRYSTRING>Canada</COUNTRYSTRING></FORINCOME>"
+            f"{self.origstate('CA')}{self.origstate('NY')}"
+            f"{self.addlstate('CA', '1.00')}{self.addlstate('NY', '2.00')}"
+            f"{self.trailer}<RECID>456</RECID></TAX1099DIV_V100>"
+        )
+        self.assertEqual(len(div), 5)
+        tags = self.tags(div)
+        self.assertEqual(tags.count("ORIGSTATE"), 2)
+        self.assertEqual(tags.count("ADDLSTATETAXWHAGG"), 2)
+        # In the schema's order, not all list items at the first list attr
+        self.assertLess(tags.index("FORINCOME"), tags.index("ORIGSTATE"))
+        self.assertLess(tags.index("ORIGSTATE"), tags.index("ADDLSTATETAXWHAGG"))
+        self.assertLess(tags.index("ADDLSTATETAXWHAGG"), tags.index("PAYERADDR"))
+
+    def test_tax1099oid_addlstates(self):
+        oid = self.parse(
+            "<TAX1099OID_V100><SRVRTID>1</SRVRTID><TAXYEAR>2026</TAXYEAR>"
+            f"{self.addlstate('CA', '1.00')}{self.addlstate('NY', '2.00')}"
+            f"{self.trailer}</TAX1099OID_V100>"
+        )
+        self.assertEqual(len(oid), 2)
+
+    def test_recaddr_optional_fields(self):
+        recaddr = self.parse(
+            "<RECADDR><RECNAME1>Recipient</RECNAME1><ADDR1>1 Main St</ADDR1>"
+            "<COUNTRYSTRING>Canada</COUNTRYSTRING></RECADDR>"
+        )
+        self.assertIsNone(recaddr.city)
+        self.assertIsNone(recaddr.postalcode)
+
+    def test_mutexes_count_list_items(self):
+        # STTAXWH and ADDLSTTAXWHAGG are alternatives
+        addl = models.ADDLSTTAXWHAGG(sttaxwh=Decimal("1"), payerstate="CA")
+        with self.assertRaises(OFXSpecError):
+            models.TAX1099MISC_V100(
+                addl,
+                srvrtid="1",
+                taxyear=2026,
+                sttaxwh=Decimal("1"),
+                payerstate="CA",
+                payeraddr=PAYERADDR,
+                payerid="123",
+            )
+        # STATECODE and ADDLSTATETAXWHAGG likewise
+        addlstate = models.ADDLSTATETAXWHAGG(statecode="CA", statetaxwheld=Decimal("1"))
+        with self.assertRaises(OFXSpecError):
+            models.TAX1099INT_V100(
+                addlstate,
+                srvrtid="1",
+                taxyear=2026,
+                statecode="NY",
+                payeraddr=PAYERADDR,
+                payerid="123",
+            )
+
+
+class FidirectdepositinfoRoutingNumberTestCase(unittest.TestCase):
+    def test_leading_zero(self):
+        # A routing number is text: its leading zero is kept
+        elem = ET.fromstring(
+            "<FIDIRECTDEPOSITINFO><FINAME_DIRECTDEPOSIT>Bank</FINAME_DIRECTDEPOSIT>"
+            "<FIROUTINGNUM>021000021</FIROUTINGNUM><FIACCTNUM>1</FIACCTNUM>"
+            "</FIDIRECTDEPOSITINFO>"
+        )
+        info = Aggregate.from_etree(elem)
+        self.assertEqual(info.firoutingnum, "021000021")
+        self.assertEqual(info.to_etree().find("FIROUTINGNUM").text, "021000021")

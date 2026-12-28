@@ -18,8 +18,15 @@ from __future__ import annotations
 
 import sys
 from collections.abc import Mapping, Sequence
+from datetime import datetime
 
-from .literals import ConnectionStateType, EnvironmentStateType, RemoteAccountIdentifierTypeType
+from .literals import (
+    ConnectionStateType,
+    EnvironmentStateType,
+    EstimatedInstallationTimeUnitType,
+    RemoteAccountIdentifierTypeType,
+    SearchStatusType,
+)
 
 if sys.version_info >= (3, 12):
     from typing import Literal, NotRequired, TypedDict
@@ -30,6 +37,7 @@ else:
 __all__ = (
     "AcceptConnectionProposalRequestTypeDef",
     "AcceptConnectionProposalResponseTypeDef",
+    "AddressTypeDef",
     "AttachPointDescriptorTypeDef",
     "AttachPointTypeDef",
     "BandwidthsTypeDef",
@@ -42,12 +50,15 @@ __all__ = (
     "DescribeConnectionProposalRequestTypeDef",
     "DescribeConnectionProposalResponseTypeDef",
     "EnvironmentTypeDef",
+    "EstimatedInstallationTimeTypeDef",
     "GetConnectionRequestTypeDef",
     "GetConnectionRequestWaitExtraTypeDef",
     "GetConnectionRequestWaitTypeDef",
     "GetConnectionResponseTypeDef",
     "GetEnvironmentRequestTypeDef",
     "GetEnvironmentResponseTypeDef",
+    "GetPartnerAvailabilitySearchRequestTypeDef",
+    "GetPartnerAvailabilitySearchResponseTypeDef",
     "ListAttachPointsRequestPaginateTypeDef",
     "ListAttachPointsRequestTypeDef",
     "ListAttachPointsResponseTypeDef",
@@ -57,12 +68,20 @@ __all__ = (
     "ListEnvironmentsRequestPaginateTypeDef",
     "ListEnvironmentsRequestTypeDef",
     "ListEnvironmentsResponseTypeDef",
+    "ListPartnerAvailabilitySearchesRequestPaginateTypeDef",
+    "ListPartnerAvailabilitySearchesRequestTypeDef",
+    "ListPartnerAvailabilitySearchesResponseTypeDef",
     "ListTagsForResourceRequestTypeDef",
     "ListTagsForResourceResponseTypeDef",
     "PaginatorConfigTypeDef",
+    "PartnerAvailabilitySearchMetadataTypeDef",
+    "PartnerAvailabilitySearchResultTypeDef",
+    "PartnerAvailabilitySearchSummaryTypeDef",
     "ProviderTypeDef",
     "RemoteAccountIdentifierTypeDef",
     "ResponseMetadataTypeDef",
+    "StartPartnerAvailabilitySearchRequestTypeDef",
+    "StartPartnerAvailabilitySearchResponseTypeDef",
     "TagResourceRequestTypeDef",
     "UntagResourceRequestTypeDef",
     "UpdateConnectionRequestTypeDef",
@@ -82,6 +101,15 @@ class ResponseMetadataTypeDef(TypedDict):
     HTTPHeaders: dict[str, str]
     RetryAttempts: int
     HostId: NotRequired[str]
+
+
+class AddressTypeDef(TypedDict):
+    street: str
+    locality: str
+    region: str
+    postalCode: str
+    country: str
+    addressNumber: NotRequired[str]
 
 
 AttachPointDescriptorTypeDef = TypedDict(
@@ -117,6 +145,16 @@ class DescribeConnectionProposalRequestTypeDef(TypedDict):
     activationKey: str
 
 
+EstimatedInstallationTimeTypeDef = TypedDict(
+    "EstimatedInstallationTimeTypeDef",
+    {
+        "min": int,
+        "max": int,
+        "unit": EstimatedInstallationTimeUnitType,
+    },
+)
+
+
 class GetConnectionRequestTypeDef(TypedDict):
     identifier: str
 
@@ -134,6 +172,10 @@ GetEnvironmentRequestTypeDef = TypedDict(
 )
 
 
+class GetPartnerAvailabilitySearchRequestTypeDef(TypedDict):
+    searchIdentifier: str
+
+
 class PaginatorConfigTypeDef(TypedDict):
     MaxItems: NotRequired[int]
     PageSize: NotRequired[int]
@@ -144,6 +186,22 @@ class ListAttachPointsRequestTypeDef(TypedDict):
     environmentId: str
     maxResults: NotRequired[int]
     nextToken: NotRequired[str]
+
+
+class ListPartnerAvailabilitySearchesRequestTypeDef(TypedDict):
+    maxResults: NotRequired[int]
+    nextToken: NotRequired[str]
+
+
+PartnerAvailabilitySearchSummaryTypeDef = TypedDict(
+    "PartnerAvailabilitySearchSummaryTypeDef",
+    {
+        "id": str,
+        "status": SearchStatusType,
+        "createdAt": datetime,
+        "updatedAt": datetime,
+    },
+)
 
 
 class ListTagsForResourceRequestTypeDef(TypedDict):
@@ -178,6 +236,34 @@ class AcceptConnectionProposalRequestTypeDef(TypedDict):
 class ListTagsForResourceResponseTypeDef(TypedDict):
     tags: dict[str, str]
     ResponseMetadata: ResponseMetadataTypeDef
+
+
+PartnerAvailabilitySearchMetadataTypeDef = TypedDict(
+    "PartnerAvailabilitySearchMetadataTypeDef",
+    {
+        "id": str,
+        "status": SearchStatusType,
+        "createdAt": datetime,
+        "updatedAt": datetime,
+        "address": AddressTypeDef,
+    },
+)
+
+
+class StartPartnerAvailabilitySearchRequestTypeDef(TypedDict):
+    address: AddressTypeDef
+    bandwidth: NotRequired[str]
+    clientToken: NotRequired[str]
+
+
+StartPartnerAvailabilitySearchResponseTypeDef = TypedDict(
+    "StartPartnerAvailabilitySearchResponseTypeDef",
+    {
+        "id": str,
+        "canonicalAddress": AddressTypeDef,
+        "ResponseMetadata": ResponseMetadataTypeDef,
+    },
+)
 
 
 class ListAttachPointsResponseTypeDef(TypedDict):
@@ -274,6 +360,19 @@ class CreateConnectionRequestTypeDef(TypedDict):
     clientToken: NotRequired[str]
 
 
+class PartnerAvailabilitySearchResultTypeDef(TypedDict):
+    partnerId: str
+    partnerName: str
+    canonicalAddress: AddressTypeDef
+    availableBandwidths: list[str]
+    status: str
+    estimatedInstallationTime: NotRequired[EstimatedInstallationTimeTypeDef]
+    portTypes: NotRequired[list[str]]
+    sla: NotRequired[float]
+    partnerPortal: NotRequired[str]
+    moreInformationUri: NotRequired[str]
+
+
 class GetConnectionRequestWaitExtraTypeDef(TypedDict):
     identifier: str
     WaiterConfig: NotRequired[WaiterConfigTypeDef]
@@ -301,6 +400,16 @@ class ListEnvironmentsRequestPaginateTypeDef(TypedDict):
     provider: NotRequired[ProviderTypeDef]
     location: NotRequired[str]
     PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+
+class ListPartnerAvailabilitySearchesRequestPaginateTypeDef(TypedDict):
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+
+class ListPartnerAvailabilitySearchesResponseTypeDef(TypedDict):
+    items: list[PartnerAvailabilitySearchSummaryTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    nextToken: NotRequired[str]
 
 
 class ListConnectionsResponseTypeDef(TypedDict):
@@ -343,3 +452,9 @@ class ListEnvironmentsResponseTypeDef(TypedDict):
     environments: list[EnvironmentTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
     nextToken: NotRequired[str]
+
+
+class GetPartnerAvailabilitySearchResponseTypeDef(TypedDict):
+    metadata: PartnerAvailabilitySearchMetadataTypeDef
+    results: list[PartnerAvailabilitySearchResultTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef

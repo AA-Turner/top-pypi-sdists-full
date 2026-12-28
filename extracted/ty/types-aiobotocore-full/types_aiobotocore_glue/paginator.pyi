@@ -33,6 +33,7 @@ Usage::
         ListAssetTypesPaginator,
         ListBlueprintsPaginator,
         ListConnectionTypesPaginator,
+        ListDataQualityEvaluationConfigsPaginator,
         ListDataQualityResultsV2Paginator,
         ListEntitiesPaginator,
         ListFormTypesPaginator,
@@ -76,6 +77,7 @@ Usage::
         list_asset_types_paginator: ListAssetTypesPaginator = client.get_paginator("list_asset_types")
         list_blueprints_paginator: ListBlueprintsPaginator = client.get_paginator("list_blueprints")
         list_connection_types_paginator: ListConnectionTypesPaginator = client.get_paginator("list_connection_types")
+        list_data_quality_evaluation_configs_paginator: ListDataQualityEvaluationConfigsPaginator = client.get_paginator("list_data_quality_evaluation_configs")
         list_data_quality_results_v2_paginator: ListDataQualityResultsV2Paginator = client.get_paginator("list_data_quality_results_v2")
         list_entities_paginator: ListEntitiesPaginator = client.get_paginator("list_entities")
         list_form_types_paginator: ListFormTypesPaginator = client.get_paginator("list_form_types")
@@ -145,6 +147,8 @@ from .type_defs import (
     ListBlueprintsResponseTypeDef,
     ListConnectionTypesRequestPaginateTypeDef,
     ListConnectionTypesResponseTypeDef,
+    ListDataQualityEvaluationConfigsRequestPaginateTypeDef,
+    ListDataQualityEvaluationConfigsResponseTypeDef,
     ListDataQualityResultsV2RequestPaginateTypeDef,
     ListDataQualityResultsV2ResponseTypeDef,
     ListEntitiesRequestPaginateTypeDef,
@@ -206,6 +210,7 @@ __all__ = (
     "ListAssetTypesPaginator",
     "ListBlueprintsPaginator",
     "ListConnectionTypesPaginator",
+    "ListDataQualityEvaluationConfigsPaginator",
     "ListDataQualityResultsV2Paginator",
     "ListEntitiesPaginator",
     "ListFormTypesPaginator",
@@ -600,6 +605,26 @@ class ListConnectionTypesPaginator(_ListConnectionTypesPaginatorBase):
         """
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/glue/paginator/ListConnectionTypes.html#Glue.Paginator.ListConnectionTypes.paginate)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_glue/paginators/#listconnectiontypespaginator)
+        """
+
+if TYPE_CHECKING:
+    _ListDataQualityEvaluationConfigsPaginatorBase = AioPaginator[
+        ListDataQualityEvaluationConfigsResponseTypeDef
+    ]
+else:
+    _ListDataQualityEvaluationConfigsPaginatorBase = AioPaginator  # type: ignore[assignment]
+
+class ListDataQualityEvaluationConfigsPaginator(_ListDataQualityEvaluationConfigsPaginatorBase):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/glue/paginator/ListDataQualityEvaluationConfigs.html#Glue.Paginator.ListDataQualityEvaluationConfigs)
+    [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_glue/paginators/#listdataqualityevaluationconfigspaginator)
+    """
+    def paginate(  # type: ignore[override]
+        self, **kwargs: Unpack[ListDataQualityEvaluationConfigsRequestPaginateTypeDef]
+    ) -> AioPageIterator[ListDataQualityEvaluationConfigsResponseTypeDef]:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/glue/paginator/ListDataQualityEvaluationConfigs.html#Glue.Paginator.ListDataQualityEvaluationConfigs.paginate)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_glue/paginators/#listdataqualityevaluationconfigspaginator)
         """
 
 if TYPE_CHECKING:

@@ -1,128 +1,58 @@
-//! CLI entry logic — everything that used to be `main.rs`'s crate root
-//! (#1490 Phase 1). The binary shim at `src/main.rs` calls [`run`]; `lib.rs`
-//! glob-re-exports this module at the crate root so historical `crate::<item>` paths keep resolving.
+//! CLI entry logic for `soldr`. The binary shim at `crates/soldr-cli/src/main.rs`
+//! calls [`run`]; `lib.rs` glob-re-exports this module at the crate root.
 use clap::Parser;
 use std::io::Write;
 
 use crate::{
-    archive_cmd, binaries, blessed_build, bootstrap, build_from_source_cmd, cache, cache_lib,
-    cargo_diagnostics, cargo_front_door, cargo_metadata_soldr, cargo_path_check, cli_args,
-    cli_dispatch, compile_dispatch, cook, core, daemon, defender, defender_probe, doctor,
-    dylint_cook, env_cmd, exec_cmd, exit_guard, fetch, fuzzy_match, gc, install_shims, linker,
-    lint_cmd, logs_cmd, msvc_host, multicall, native_cc, optimize, optimize_detect,
-    optimize_windows, prepare_cmd, pyo3_detect, release_sidecar, save_load, self_relocate,
-    shim_dir, shim_materialize, startup_profile, startup_trace, target_alias, test_util, toolchain,
-    toolchain_doctor, toolchain_ensure, toolchain_link, trampoline, version_trampoline, wrapper,
-    wrapper_target, zccache, zccache_embedded,
+    archive_cmd, bootstrap, build_from_source_cmd, cache, cargo_front_door, cook, core, doctor,
+    dylint_cook, env_cmd, exec_cmd, exit_guard, fuzzy_match, gc, install_shims, lint_cmd, logs_cmd,
+    multicall, optimize, prepare_cmd, save_load, self_relocate, shim_dir, startup_profile,
+    startup_trace, target_alias, toolchain, toolchain_doctor, toolchain_ensure, toolchain_link,
+    version_trampoline, wrapper,
 };
 
+#[cfg(test)]
+pub(crate) use crate::cli_args::ZccacheSourceArg;
 pub(crate) use crate::cli_args::{
     is_cargo_builtin_verb, CacheSubcommand, Cli, Commands, DaemonBuildsSubcommand,
     DaemonSubcommand, DefenderExclusionsSubcommand, GcCargoArgs, GcListKind, GcSubcommand,
-    GcSweepArgs, LogsSubcommand, ToolchainSubcommand, TrimProfileArg, ZccacheSourceArg,
-    CARGO_BUILTIN_VERBS, SOLDR_BUILTIN_VERBS,
+    GcSweepArgs, LogsSubcommand, ToolchainSubcommand, TrimProfileArg, CARGO_BUILTIN_VERBS,
+    SOLDR_BUILTIN_VERBS,
 };
 
 use crate::core::{suppress_windows_console_window, SoldrError, SoldrPaths};
 use crate::exit_guard::guarded_exit;
 use crate::fetch::VersionSpec;
 
-#[allow(unused_imports)]
 pub(crate) use crate::binaries::{
     apply_implicit_toolchain_homes, current_soldr_binary, non_empty_env_path, parse_tool_spec,
     resolve_toolchain_binary, resolve_toolchain_binary_for_channel, rustup_binary,
-    rustup_resolution_failure,
 };
 
 // soldr#1368 — argv/cross-compile dispatch helpers extracted from this
 // file to stay under the LOC guard. Re-exported at the crate root so
 // existing bare-name call sites (and `main_tests.rs` via `use super::*`)
 // keep resolving.
-#[allow(unused_imports)]
 pub(crate) use crate::cli_dispatch::*;
 
 pub(crate) const TEST_CARGO_BIN_ENV_VAR: &str = "SOLDR_TEST_CARGO_BIN";
 pub(crate) const TEST_FREE_DISK_BYTES_ENV_VAR: &str = "SOLDR_TEST_FREE_DISK_BYTES";
-/// Overrides the default `nightly` toolchain used by `soldr gc cargo`
-/// to invoke cargo's unstable `-Zgc clean gc`. The `--toolchain` flag
-/// on `gc cargo` / `gc sweep` always takes precedence.
-pub(crate) const SOLDR_GC_CARGO_TOOLCHAIN_ENV_VAR: &str = "SOLDR_GC_CARGO_TOOLCHAIN";
 pub(crate) const JSON_SCHEMA_VERSION: u32 = 1;
 pub(crate) const LOW_DISK_WARNING_THRESHOLD_BYTES: u64 = 2 * 1024 * 1024 * 1024;
-pub(crate) const RUSTC_WRAPPER_OVERRIDE_ENV_VAR: &str = "SOLDR_RUSTC_WRAPPER";
-/// Picks the linker injected for `soldr cargo ...` builds. See `linker` module
-/// and `docs/API.md` for the supported values (`default | ld | mold | rust-lld
-/// | fast`).
-pub(crate) const LINKER_ENV_VAR: &str = "SOLDR_LINKER";
-/// Opt in to embedding packed Darwin DWARF into linked artifacts (soldr#1775).
-///
-/// Turning this on makes `soldr cargo` request cargo's JSON message stream so
-/// it can build an exact artifact closure, then copy each artifact's dSYM
-/// sections into a `__DWARF` segment. That capture changes the command line
-/// for every build-like invocation, so it stays off unless asked for.
-///
-/// soldr#2997: the embed used to ride on whether a target cache plan existed,
-/// which meant it never ran on a default build and vanished entirely when the
-/// target cache was removed. This is its own gate.
-pub(crate) const EMBED_PACKED_DWARF_ENV_VAR: &str = "SOLDR_EMBED_PACKED_DWARF";
-/// Filename of the file-list manifest written next to the thin-slice bundle so
-/// downstream tooling can prove what landed in the slice without unpacking it.
-pub(crate) const THIN_MANIFEST_FILENAME: &str = "manifest.v2.json";
-/// Flag controlling the warm-restore short-circuit (issue #229). Default-on:
-/// after a successful `rust-plan save` soldr writes a sentinel describing the
-/// plan/job, and on the next `soldr cargo ...` invocation the matching
-/// `rust-plan restore` is skipped if the sentinel proves the `target/` tree
-/// is already in the exact state restore would produce. This preserves
-/// Cargo's mtime-based fingerprints across split CI steps. Set to a falsy
-/// value (`0` / `false` / `no` / `off` / empty, case-insensitive) to opt out;
-/// unset or any other value keeps the short-circuit enabled.
-pub(crate) const SKIP_WARM_RESTORE_ENV_VAR: &str = "SOLDR_RUST_PLAN_SKIP_WARM_RESTORE";
 /// Opt-in escape hatch for advanced workflows that intentionally inject
 /// soldr/zccache workspace-pinned state into `soldr cargo ...`.
 pub(crate) const TRUST_INHERITED_SOLDR_ENV_VAR: &str = "SOLDR_TRUST_INHERITED_ENV";
-/// Filename of the sentinel written next to the thin-slice bundle root after
-/// a successful `rust-plan save`. Read on the next invocation by
-/// `should_skip_warm_restore` to decide whether `rust-plan restore` would be
-/// a no-op-but-touches-mtimes operation against an already-warm `target/`.
-pub(crate) const WARM_RESTORE_SENTINEL_FILENAME: &str = "last-save.json";
-/// Maximum age of a warm-restore sentinel before it is treated as stale and
-/// ignored. Five minutes comfortably covers a normal `cargo test --no-run`
-/// followed by `cargo test` step pair on GitHub Actions while keeping the
-/// short-circuit from kicking in on later, unrelated jobs.
-pub(crate) const WARM_RESTORE_MAX_AGE_SECONDS: u64 = 5 * 60;
-
-/// Pin a specific soldr version to handle this invocation. Explicit
-/// `--as <version>` flag takes precedence over this env var.
-const SOLDR_AS_ENV_VAR: &str = "SOLDR_AS";
 
 /// Collect argv as UTF-8, reporting a non-UTF-8 argument instead of panicking.
 ///
-/// soldr#2658 item 2: this used to be `std::env::args().collect()`, and
-/// `std::env::args` *panics* mid-iteration on an argument that is not valid
-/// Unicode. On Unix that is reachable with ordinary input -- paths are bytes,
-/// so `soldr cargo build --manifest-path <non-utf8-path>` was a raw Rust
-/// panic at `std/src/env.rs` with a backtrace note and no mention of soldr.
+/// `std::env::args()` panics mid-iteration on non-UTF-8 bytes (reachable on
+/// Unix with raw path bytes). The CLI dispatch layer is `&str`-typed and
+/// forwards argv to cargo, where lossy conversion would silently mangle paths
+/// into a wrong build, so non-UTF-8 arguments are refused with their index and
+/// raw bytes.
 ///
-/// Verified on the Docker Linux runner before this change:
-///
-/// ```text
-/// $ soldr $'--ÿþ-not-utf8'
-/// thread 'soldr-cli' panicked at library/std/src/env.rs:864:51:
-/// called `Result::unwrap()` on an `Err` value: "--ÿþ-not-utf8"
-/// ```
-///
-/// The rest of the CLI is `&str`-typed -- clap parsing, shim-identity and
-/// wrapper-invocation checks, the re-entrancy guard's argv classification --
-/// so genuinely carrying `OsString` end to end is a separate change. Lossy
-/// conversion would be worse than either: soldr mostly *forwards* argv to
-/// cargo, and a silently mangled path would produce a wrong build rather than
-/// a failed one. So this refuses, names the offending position, and shows the
-/// bytes.
-///
-/// Note the asymmetry with the environment, which was measured at the same
-/// time and needs no such handling: non-UTF-8 env var *values and names* both
-/// round-trip cleanly, because soldr inherits the environment rather than
-/// parsing it.
+/// Environment variables need no equivalent check: soldr inherits them without
+/// parsing, so non-UTF-8 env var names and values round-trip cleanly.
 fn collect_utf8_args(
     args: impl Iterator<Item = std::ffi::OsString>,
 ) -> Result<Vec<String>, String> {
@@ -162,8 +92,7 @@ pub fn is_fast_wrapper_entry() -> bool {
     crate::wrapper_role::explicit_callback(first)
 }
 
-/// Full soldr CLI entry — the `src/main.rs` shim calls this and never
-/// returns control flow decisions of its own (#1490 Phase 1).
+/// Full soldr CLI entry invoked by the `crates/soldr-cli/src/main.rs` shim.
 pub fn run() -> std::process::ExitCode {
     let raw_args = match collect_utf8_args(std::env::args_os()) {
         Ok(args) => args,
@@ -203,7 +132,6 @@ pub fn run() -> std::process::ExitCode {
     if !multicall::toolchain_shim_should_defer_to_rustc_wrapper(&raw_args) {
         match multicall::maybe_dispatch(&raw_args) {
             Some(multicall::MulticallDispatch::Exit(code)) => guarded_exit(code),
-            Some(multicall::MulticallDispatch::ExitCode(code)) => return code,
             Some(multicall::MulticallDispatch::SoldrArgs(args)) => {
                 // soldr#3855: a shim-dispatched command (e.g. the `rustfmt`
                 // shim cargo fmt launches) talks to the daemon too. Without
@@ -316,6 +244,21 @@ fn run_main(
         }
     };
     let pinned_version = pinned_version.or_else(soldr_as_env_pin);
+
+    // UI fixture rendering must never probe another soldr or start a broker.
+    // Keep explicit version pins authoritative, then dispatch on the main thread.
+    let mut unpinned_ui = vec![raw_args[0].clone()];
+    unpinned_ui.extend(trampoline_args.iter().cloned());
+    if crate::ui_cmd::is_invocation(&unpinned_ui) {
+        if let Some(version) = pinned_version.as_ref().filter(|v| should_trampoline(v)) {
+            return block_on_exit_code(version_trampoline::run(version, &trampoline_args));
+        }
+        return block_on_exit_code(run_with_args(
+            &raw_args[0],
+            &trampoline_args,
+            inherited_provenance,
+        ));
+    }
 
     // Hand off to a newer global soldr BEFORE touching the broker. The broker
     // is a stable singleton that is never replaced automatically (soldr#2549),
@@ -465,8 +408,7 @@ async fn run_parsed_async(
 
 async fn run_dylint_command(
     args: Vec<String>,
-    cache_enabled: bool,
-    trust_inherited_soldr_env: bool,
+    policy: crate::front_door_policy::FrontDoorPolicy,
 ) -> Result<i32, SoldrError> {
     if args.first().map(String::as_str) == Some("store") {
         return crate::dylint_library_store::run(&args[1..]);
@@ -475,13 +417,12 @@ async fn run_dylint_command(
         return crate::dylint_prepare::run(&args[1..]).await;
     }
     if args.first().map(String::as_str) == Some("cook") {
-        return dylint_cook::run(&args[1..], cache_enabled).await;
+        return dylint_cook::run(&args[1..], policy.cache_enabled()).await;
     }
     let mut forwarded = Vec::with_capacity(args.len() + 1);
     forwarded.push("dylint".to_string());
     forwarded.extend(args);
-    cargo_front_door::run_cargo_front_door(&forwarded, cache_enabled, trust_inherited_soldr_env)
-        .await
+    cargo_front_door::run_cargo_front_door(&forwarded, policy).await
 }
 
 include!("soldr_main_build.rs");

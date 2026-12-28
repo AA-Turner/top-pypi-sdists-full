@@ -42,6 +42,7 @@ from .paginator import (
     ListResourcesPaginator,
     ListServiceEventsPaginator,
     ListServiceFunctionsPaginator,
+    ListServiceScoreEventsPaginator,
     ListServicesPaginator,
     ListServiceTopologyEdgesPaginator,
     ListSystemEventsPaginator,
@@ -53,6 +54,7 @@ from .paginator import (
     ListTestRunsPaginator,
     ListTestSourcesPaginator,
     ListTestsPaginator,
+    ListTestTemplatesPaginator,
     ListUserJourneysPaginator,
 )
 from .type_defs import (
@@ -101,6 +103,9 @@ from .type_defs import (
     GetFailureModeFindingResponseTypeDef,
     GetPolicyRequestTypeDef,
     GetPolicyResponseTypeDef,
+    GetResilienceScoreRequestTypeDef,
+    GetResilienceScoreResponseTypeDef,
+    GetScoringConfigurationResponseTypeDef,
     GetServiceRequestTypeDef,
     GetServiceResponseTypeDef,
     GetSystemRequestTypeDef,
@@ -141,6 +146,8 @@ from .type_defs import (
     ListServiceEventsResponseTypeDef,
     ListServiceFunctionsRequestTypeDef,
     ListServiceFunctionsResponseTypeDef,
+    ListServiceScoreEventsRequestTypeDef,
+    ListServiceScoreEventsResponseTypeDef,
     ListServicesRequestTypeDef,
     ListServicesResponseTypeDef,
     ListServiceTopologyEdgesRequestTypeDef,
@@ -165,9 +172,12 @@ from .type_defs import (
     ListTestSourcesResponseTypeDef,
     ListTestsRequestTypeDef,
     ListTestsResponseTypeDef,
+    ListTestTemplatesRequestTypeDef,
     ListTestTemplatesResponseTypeDef,
     ListUserJourneysRequestTypeDef,
     ListUserJourneysResponseTypeDef,
+    PutScoringConfigurationRequestTypeDef,
+    PutScoringConfigurationResponseTypeDef,
     PutTestSourcesRequestTypeDef,
     StartDependencyInsightsRequestTypeDef,
     StartDependencyInsightsResponseTypeDef,
@@ -488,6 +498,25 @@ class ResilienceHubV2Client(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_resiliencehubv2/client/#get_policy)
         """
 
+    async def get_resilience_score(
+        self, **kwargs: Unpack[GetResilienceScoreRequestTypeDef]
+    ) -> GetResilienceScoreResponseTypeDef:
+        """
+        Retrieves the resilience score of a service, or previews it under a proposed
+        scoring configuration.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/resiliencehubv2/client/get_resilience_score.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_resiliencehubv2/client/#get_resilience_score)
+        """
+
+    async def get_scoring_configuration(self) -> GetScoringConfigurationResponseTypeDef:
+        """
+        Retrieves the active resilience scoring configuration for your account.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/resiliencehubv2/client/get_scoring_configuration.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_resiliencehubv2/client/#get_scoring_configuration)
+        """
+
     async def get_service(
         self, **kwargs: Unpack[GetServiceRequestTypeDef]
     ) -> GetServiceResponseTypeDef:
@@ -692,6 +721,16 @@ class ResilienceHubV2Client(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_resiliencehubv2/client/#list_service_functions)
         """
 
+    async def list_service_score_events(
+        self, **kwargs: Unpack[ListServiceScoreEventsRequestTypeDef]
+    ) -> ListServiceScoreEventsResponseTypeDef:
+        """
+        Lists score events for a service.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/resiliencehubv2/client/list_service_score_events.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_resiliencehubv2/client/#list_service_score_events)
+        """
+
     async def list_service_topology_edges(
         self, **kwargs: Unpack[ListServiceTopologyEdgesRequestTypeDef]
     ) -> ListServiceTopologyEdgesResponseTypeDef:
@@ -803,7 +842,9 @@ class ResilienceHubV2Client(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_resiliencehubv2/client/#list_test_sources)
         """
 
-    async def list_test_templates(self) -> ListTestTemplatesResponseTypeDef:
+    async def list_test_templates(
+        self, **kwargs: Unpack[ListTestTemplatesRequestTypeDef]
+    ) -> ListTestTemplatesResponseTypeDef:
         """
         Lists the available resilience test templates.
 
@@ -829,6 +870,16 @@ class ResilienceHubV2Client(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/resiliencehubv2/client/list_user_journeys.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_resiliencehubv2/client/#list_user_journeys)
+        """
+
+    async def put_scoring_configuration(
+        self, **kwargs: Unpack[PutScoringConfigurationRequestTypeDef]
+    ) -> PutScoringConfigurationResponseTypeDef:
+        """
+        Sets the resilience scoring configuration for your account.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/resiliencehubv2/client/put_scoring_configuration.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_resiliencehubv2/client/#put_scoring_configuration)
         """
 
     async def put_test_sources(
@@ -1121,6 +1172,17 @@ class ResilienceHubV2Client(AioBaseClient):
 
     @overload  # type: ignore[override]
     def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_service_score_events"]
+    ) -> ListServiceScoreEventsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/resiliencehubv2/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_resiliencehubv2/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
         self, operation_name: Literal["list_service_topology_edges"]
     ) -> ListServiceTopologyEdgesPaginator:
         """
@@ -1222,6 +1284,17 @@ class ResilienceHubV2Client(AioBaseClient):
     def get_paginator(  # type: ignore[override]
         self, operation_name: Literal["list_test_sources"]
     ) -> ListTestSourcesPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/resiliencehubv2/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_resiliencehubv2/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_test_templates"]
+    ) -> ListTestTemplatesPaginator:
         """
         Create a paginator for an operation.
 

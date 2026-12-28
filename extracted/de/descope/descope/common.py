@@ -128,6 +128,7 @@ class LoginOptions:
             str
         ] = None,  # for overriding the default template (templates that are being sent via email / text message)
         locale: Optional[str] = None,
+        sso_app_id: Optional[str] = None,  # the federated application the user signs in to, for restoreLastTenant
     ):
         self.stepup = stepup
         self.customClaims = custom_claims
@@ -140,6 +141,8 @@ class LoginOptions:
             self.templateId = template_id
         if locale is not None:
             self.locale = locale
+        if sso_app_id:
+            self.ssoAppId = sso_app_id
 
 
 class AccessKeyLoginOptions:
@@ -147,9 +150,19 @@ class AccessKeyLoginOptions:
         self,
         custom_claims: Optional[dict] = None,
         selected_tenant: Optional[str] = None,
+        resource: Optional[str] = None,
     ):
+        """
+        Args:
+        custom_claims (dict): Optional, map of claims and their values that will be present in the JWT.
+        selected_tenant (str): Optional, the tenant ID to set as the selected tenant in the JWT.
+        resource (str): Optional, for an access key bound to a resource: one of the resource's URIs. It must
+            match exactly, or the exchange fails. The token's aud is the resource's URIs either way. When no
+            audience is passed to exchange_access_key, this URI is used to validate the token's aud.
+        """
         self.customClaims = custom_claims
         self.selectedTenant = selected_tenant
+        self.resource = resource
 
 
 def validate_refresh_token_provided(login_options: Optional[LoginOptions] = None, refresh_token: Optional[str] = None):

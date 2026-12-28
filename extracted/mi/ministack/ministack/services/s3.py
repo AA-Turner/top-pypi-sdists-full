@@ -1071,7 +1071,7 @@ def _xml_body(root: Element) -> bytes:
     return XML_DECL + b"\n" + tostring(root, encoding="unicode").encode("utf-8")
 
 
-def _error(code: str, message: str, status: int, resource: str = "",
+def _error(code: str, message: str, status: int, resource: str | None = "",
            extra: dict[str, str] | None = None, headers: dict | None = None) -> tuple:
     """S3 error document. ``extra`` adds error-specific elements after
     ``<Resource>`` (``<Region>``, ``<Endpoint>``, ``<BucketName>``…) and
@@ -1079,7 +1079,8 @@ def _error(code: str, message: str, status: int, resource: str = "",
     root = Element("Error")
     SubElement(root, "Code").text = code
     SubElement(root, "Message").text = message
-    SubElement(root, "Resource").text = resource
+    if resource is not None:
+        SubElement(root, "Resource").text = resource
     for tag, text in (extra or {}).items():
         SubElement(root, tag).text = text
     SubElement(root, "RequestId").text = new_uuid()
@@ -1410,9 +1411,10 @@ def _foreign_caller(caller: str) -> tuple[str, str]:
 
 
 def _bucket_policy_allows(owner_account: str, bucket_name: str, key: str, method: str, query_params: dict,
-                          caller: str, headers: dict | None = None, extra_context: dict | None = None) -> bool:
+                          caller: str, headers: dict | None = None, extra_context: dict | None = None,
+                          action: str = "") -> bool:
     """Whether the owner's bucket policy allows the caller's account (anonymous when *caller* is empty);
-    *extra_context* adds request condition keys, an access point's."""
+    *extra_context* adds request condition keys, an access point's. *action* replaces the request's own."""
     policy = _bucket_policies.get_scoped(owner_account, None, bucket_name)
     if policy and not (_public_access_blocked(owner_account, bucket_name, "RestrictPublicBuckets")
                        and _policy_is_public(policy)):
@@ -1420,7 +1422,9 @@ def _bucket_policy_allows(owner_account: str, bucket_name: str, key: str, method
         from ministack.core.iam_evaluator import EvalContext, evaluate_resource_policy
 
         path = f"/{bucket_name}/{key}" if key else f"/{bucket_name}"
-        action = f"s3:{_s3_action(method, path, query_params) or ('GetObject' if method in ('GET', 'HEAD') else 'PutObject')}"
+        action = action or _s3_action(method, path, query_params) or (
+            "GetObject" if method in ("GET", "HEAD") else "PutObject")
+        action = f"s3:{action}"
         resource = f"arn:aws:s3:::{bucket_name}"
         with request_scope(owner_account, get_region()):
             service_context = s3_service_context(action, query_params, path, headers or {})
@@ -1657,12 +1661,16 @@ def _apply_bucket_scope(method: str, bucket: str, key: str, headers: dict,
         return None
     from ministack.app import AUTH
     anonymous = AUTH and not internal and not _request_access_key(method, key, headers, query_params, body)
-    source_denied = _copy_source_denied(headers, "" if anonymous else get_account_id(), anonymous, internal)
+    source_denied = _copy_source_denied(headers, query_params, "" if anonymous else get_account_id(), anonymous,
+                                        internal)
     if source_denied is not None:
         return source_denied
     if anonymous:
         if not _foreign_bucket_allows(owner, bucket, key, method, query_params, "", headers):
             return _error("AccessDenied", "Access Denied", 403, f"/{bucket}/{key}" if key else f"/{bucket}")
+        copy_denied = _copy_destination_denied(owner, bucket, key, headers, query_params, "")
+        if copy_denied is not None:
+            return copy_denied
         set_request_account_id(owner)
         return None
     caller = get_account_id()
@@ -1680,6 +1688,9 @@ def _apply_bucket_scope(method: str, bucket: str, key: str, headers: dict,
         return _error("AccessDenied", _foreign_denial_message(bucket, key, method, query_params,
                                                               access_key and caller), 403,
                       f"/{bucket}/{key}" if key else f"/{bucket}")
+    copy_denied = _copy_destination_denied(owner, bucket, key, headers, query_params, access_key and caller)
+    if copy_denied is not None:
+        return copy_denied
     set_request_account_id(owner)
     return None
 
@@ -1697,21 +1708,61 @@ def _foreign_denial_message(bucket, key, method, query_params, caller):
             f"because no resource-based policy allows the {action} action")
 
 
-def _copy_source_denied(headers: dict, caller: str, anonymous: bool, internal: bool):
-    """AccessDenied when a copy reads a source object its caller may not read in another account's bucket."""
-    source = headers.get("x-amz-copy-source", "")
-    if internal or not source:
+def _copy_source_object(headers: dict) -> tuple[str | None, str, str, str]:
+    """``(owner, bucket, key, version ID)`` of the object ``x-amz-copy-source`` names."""
+    src, _, query = headers.get("x-amz-copy-source", "").partition("?")
+    bucket, _, key = url_unquote(src).lstrip("/").partition("/")
+    return _bucket_owner_account(bucket), bucket, key, _parse_qs(query).get("versionId", [""])[0]
+
+
+def _copied_extras(headers: dict, query_params: dict) -> tuple[bool, bool]:
+    """Whether a CopyObject takes the tags and the annotations of its source along. UploadPartCopy takes neither."""
+    owner, bucket_name, key, version = _copy_source_object(headers)
+    bucket = _buckets.get_scoped(owner, None, bucket_name)
+    if bucket is None or {"partNumber", "uploadId"} <= query_params.keys():
+        return False, False
+    stored = (bucket_name, key, _resolve_subresource_version({"versionId": version}, bucket, key))
+    return (headers.get("x-amz-tagging-directive", "COPY").upper() != "REPLACE"
+            and bool(_object_tags.get_scoped(owner, None, stored)),
+            headers.get("x-amz-object-annotation-directive", "COPY").upper() == "COPY"
+            and bool(_object_annotations.get_scoped(owner, None, stored)))
+
+
+def _copy_source_denied(headers: dict, query_params: dict, caller: str, anonymous: bool, internal: bool):
+    """AccessDenied for a foreign source the caller may not read, tags and annotations included (AWS capture)."""
+    if internal or not headers.get("x-amz-copy-source", ""):
         return None
-    src, _, query = source.partition("?")
-    src_bucket, _, src_key = url_unquote(src).lstrip("/").partition("/")
-    src_owner = _bucket_owner_account(src_bucket)
+    src_owner, src_bucket, src_key, version = _copy_source_object(headers)
     if src_owner is None or (not anonymous and src_owner == caller):
         return None
-    version = _parse_qs(query).get("versionId")
-    if _foreign_bucket_allows(src_owner, src_bucket, src_key, "GET", {"versionId": version} if version else {},
-                              caller):
+    query = {"versionId": version} if version else {}
+    if not _foreign_bucket_allows(src_owner, src_bucket, src_key, "GET", query, caller):
+        return _error("AccessDenied", "Access Denied", 403, f"/{src_bucket}/{src_key}")
+    named = "Version" if version else ""
+    tags, annotations = _copied_extras(headers, query_params)
+    if tags and not _bucket_policy_allows(src_owner, src_bucket, src_key, "GET", query, caller,
+                                          action=f"GetObject{named}Tagging"):
+        return _error("AccessDenied", "Access Denied", 403, f"/{src_bucket}/{src_key}")
+    if annotations and not all(
+            _bucket_policy_allows(src_owner, src_bucket, src_key, "GET", query, caller, action=action)
+            for action in (f"GetObject{named}Annotation", f"ListObject{named}Annotations")):
+        return _error("AccessDenied", "Access is denied", 403, f"/{src_bucket}/{src_key}")
+    return None
+
+
+def _copy_destination_denied(owner: str, bucket: str, key: str, headers: dict, query_params: dict, caller: str):
+    """AccessDenied when a CopyObject writes tags or annotations another account's bucket policy does not allow."""
+    if not headers.get("x-amz-copy-source", ""):
         return None
-    return _error("AccessDenied", "Access Denied", 403, f"/{src_bucket}/{src_key}")
+    tags, annotations = _copied_extras(headers, query_params)
+    if headers.get("x-amz-tagging-directive", "").upper() == "REPLACE" and headers.get("x-amz-tagging"):
+        tags = True
+    if tags and not _bucket_policy_allows(owner, bucket, key, "PUT", {"tagging": ""}, caller, headers):
+        return _error("AccessDenied", _foreign_denial_message(bucket, key, "PUT", {"tagging": ""}, caller), 403,
+                      f"/{bucket}/{key}")
+    if annotations and not _bucket_policy_allows(owner, bucket, key, "PUT", {"annotation": ""}, caller, headers):
+        return _error("AccessDenied", "Access is denied", 403, f"/{bucket}/{key}")
+    return None
 
 
 def _ensure_bucket(name: str):
@@ -1783,16 +1834,30 @@ def format_head_response(path: str, headers: dict, response: tuple) -> tuple:
     return status, response_headers, b""
 
 
+def _authentication_error(signature, headers: dict) -> tuple | None:
+    """S3's answer to a header-signed request that fails authentication, or None; IAM skips it afterwards."""
+    from ministack.core.iam_actions import _auth_failure
+    from ministack.core.iam_evaluator import AuthError, authenticate
+
+    denied = authenticate(signature.access_key_id, get_account_id())
+    if not isinstance(denied, AuthError):
+        return None
+    code, status, message = _auth_failure("s3", denied.code, denied.message, headers)
+    fields = denied.details
+    if code == "InvalidAccessKeyId":
+        fields = {"AWSAccessKeyId": signature.access_key_id}
+    return _object_error(code, message, status, **fields)
+
+
 def validate_write_request(method: str, path: str, headers: dict, query_params: dict) -> tuple | None:
-    """Before IAM, the encryption and upload-id answers S3 gives ahead of any authorization.
+    """Before IAM, a failed authentication and the encryption and upload-id answers S3 gives ahead of authorization.
 
     Recorded on AWS, us-east-2, under a bucket policy denying PutObject, an identity policy without an S3
     allow and an explicit identity deny: PutObject, CopyObject and CreateMultipartUpload answer the SSE
     header errors and KMS's refusal of the key, UploadPart and CompleteMultipartUpload answer NoSuchUpload
-    for an unknown upload.  Only an authenticated request for an existing bucket; the rest keep their
+    for an unknown upload.  Those need an authenticated request for an existing bucket; the rest keep their
     paths.
     """
-    from ministack.core.iam_evaluator import AuthError, authenticate
     from ministack.core.sigv4 import parse_header_signature
 
     bucket, key = _parse_bucket_key(path, headers)
@@ -1801,9 +1866,10 @@ def validate_write_request(method: str, path: str, headers: dict, query_params: 
     if _write_operation(method, headers, query_params) is None:
         return None
     signature = parse_header_signature(headers)
-    if isinstance(signature, tuple) or isinstance(authenticate(signature.access_key_id, get_account_id()), AuthError):
-        return None  # The shared malformed-signature and authentication answers.
-    return write_request_error(method, bucket, key, headers, query_params)
+    if isinstance(signature, tuple):
+        return None  # Keep the shared malformed-signature handling.
+    return (_authentication_error(signature, headers)
+            or write_request_error(method, bucket, key, headers, query_params))
 
 
 def _write_operation(method: str, headers: dict, query_params: dict) -> str | None:
@@ -1863,8 +1929,6 @@ def validate_object_request(method: str, path: str, headers: dict, query_params:
     bucket's home; PUT, HEAD and DELETE check the home first. Copy, multipart, presigned and
     subresource requests keep their existing validation paths.
     """
-    from ministack.core.iam_actions import _auth_failure
-    from ministack.core.iam_evaluator import AuthError, authenticate
     from ministack.core.sigv4 import parse_header_signature
 
     bucket, key = _parse_bucket_key(path, headers)
@@ -1903,13 +1967,9 @@ def validate_object_request(method: str, path: str, headers: dict, query_params:
                 "AuthorizationHeaderMalformed", "The authorization header is malformed; "
                 f"the region '{signature.region}' is wrong; expecting '{endpoint_region}'", 400, Region=endpoint_region,
             )
-    denied = authenticate(signature.access_key_id, get_account_id())
-    if isinstance(denied, AuthError):
-        code, status, message = _auth_failure("s3", denied.code, denied.message, headers)
-        fields = denied.details
-        if code == "InvalidAccessKeyId":
-            fields = {"AWSAccessKeyId": signature.access_key_id}
-        return _object_error(code, message, status, **fields)
+    denied = _authentication_error(signature, headers)
+    if denied is not None:
+        return denied
     if record is None:
         return _object_error("NoSuchBucket", "The specified bucket does not exist", 404, BucketName=bucket)
     return None
@@ -3624,6 +3684,8 @@ def _get_bucket_versioning(name: str):
     status = _bucket_versioning.get(name)
     if status:
         SubElement(root, "Status").text = status
+    if _bucket_object_lock.get(name):
+        SubElement(root, "MfaDelete").text = "Disabled"
     return 200, {"Content-Type": "application/xml"}, _xml_body(root)
 
 
@@ -3807,14 +3869,6 @@ def _get_bucket_lifecycle(name: str):
                     xml += f"<Date>{t['Date']}</Date>"
                 xml += f"<StorageClass>{t.get('StorageClass', 'STANDARD_IA')}</StorageClass>"
                 xml += "</Transition>"
-            for t in rule.get("NoncurrentVersionTransitions", []):
-                xml += "<NoncurrentVersionTransition>"
-                if "NoncurrentDays" in t:
-                    xml += f"<NoncurrentDays>{t['NoncurrentDays']}</NoncurrentDays>"
-                if "NewerNoncurrentVersions" in t:
-                    xml += f"<NewerNoncurrentVersions>{t['NewerNoncurrentVersions']}</NewerNoncurrentVersions>"
-                xml += f"<StorageClass>{t.get('StorageClass', 'STANDARD_IA')}</StorageClass>"
-                xml += "</NoncurrentVersionTransition>"
             if "Expiration" in rule:
                 exp = rule["Expiration"]
                 xml += "<Expiration>"
@@ -3825,6 +3879,14 @@ def _get_bucket_lifecycle(name: str):
                 if "ExpiredObjectDeleteMarker" in exp:
                     xml += f"<ExpiredObjectDeleteMarker>{str(exp['ExpiredObjectDeleteMarker']).lower()}</ExpiredObjectDeleteMarker>"
                 xml += "</Expiration>"
+            for t in rule.get("NoncurrentVersionTransitions", []):
+                xml += "<NoncurrentVersionTransition>"
+                if "NoncurrentDays" in t:
+                    xml += f"<NoncurrentDays>{t['NoncurrentDays']}</NoncurrentDays>"
+                if "NewerNoncurrentVersions" in t:
+                    xml += f"<NewerNoncurrentVersions>{t['NewerNoncurrentVersions']}</NewerNoncurrentVersions>"
+                xml += f"<StorageClass>{t.get('StorageClass', 'STANDARD_IA')}</StorageClass>"
+                xml += "</NoncurrentVersionTransition>"
             if "NoncurrentVersionExpiration" in rule:
                 nve = rule["NoncurrentVersionExpiration"]
                 xml += "<NoncurrentVersionExpiration>"
@@ -4940,12 +5002,14 @@ _S3_EVENTBRIDGE_DETAIL_TYPE = {
     "ObjectCreated": "Object Created",
     "ObjectRemoved": "Object Deleted",
 }
-# The restore family is the one family whose events map to distinct
-# detail-types (and whose details carry no `reason` field).
-_S3_EVENTBRIDGE_EVENT_DETAIL_TYPE = {
-    "ObjectRestore:Post": "Object Restore Initiated",
-    "ObjectRestore:Completed": "Object Restore Completed",
-    "ObjectRestore:Delete": "Object Restore Expired",
+# The restore and annotation events map to a detail-type and `reason` of their
+# own (the details of the restore events carry no `reason` field).
+_S3_EVENTBRIDGE_DETAIL_TYPE_AND_REASON = {
+    "ObjectRestore:Post": ("Object Restore Initiated", None),
+    "ObjectRestore:Completed": ("Object Restore Completed", None),
+    "ObjectRestore:Delete": ("Object Restore Expired", None),
+    "ObjectAnnotation:Put": ("Object Annotation Created", "PutObjectAnnotation"),
+    "ObjectAnnotation:Delete": ("Object Annotation Removed", "DeleteObjectAnnotation"),
 }
 # `reason` reflects the S3 API that produced the event.
 _S3_EVENTBRIDGE_REASON = {
@@ -4960,14 +5024,14 @@ _S3_EVENTBRIDGE_REASON = {
 def _s3_event_to_eventbridge(event_name: str) -> tuple[str, str | None]:
     """Map an S3 notification event name (e.g. ``s3:ObjectCreated:Put``) to the EventBridge
     ``detail-type`` and ``reason`` Amazon S3 emits. Created/Removed collapse per family
-    exactly as real S3 does; the restore events each carry their own detail-type and no
-    reason."""
+    exactly as real S3 does; the restore and annotation events each carry their own
+    detail-type, the restore events without a reason."""
     parts = event_name.split(":")
     family = parts[1] if len(parts) > 1 else ""
     action = parts[2] if len(parts) > 2 else ""
-    per_event = _S3_EVENTBRIDGE_EVENT_DETAIL_TYPE.get(f"{family}:{action}")
+    per_event = _S3_EVENTBRIDGE_DETAIL_TYPE_AND_REASON.get(f"{family}:{action}")
     if per_event is not None:
-        return per_event, None
+        return per_event
     detail_type = _S3_EVENTBRIDGE_DETAIL_TYPE.get(family, "Object Created")
     reason = _S3_EVENTBRIDGE_REASON.get(action, "DeleteObject" if family == "ObjectRemoved" else "PutObject")
     return detail_type, reason
@@ -5098,6 +5162,18 @@ def _fire_s3_event(
                     "requester": get_account_id(),
                     "source-ip-address": "127.0.0.1",
                 }
+                if object_extra and "hasObjectAnnotation" in object_extra:
+                    detail["object"]["has-object-annotation"] = object_extra["hasObjectAnnotation"]
+                if record_extra and "objectAnnotation" in record_extra:
+                    # The event of an annotation names its object by key and version only.
+                    detail["object"] = {"key": key}
+                    detail["object-annotation"] = [
+                        {name.lower(): value for name, value in annotation.items()}
+                        for annotation in record_extra["objectAnnotation"]
+                    ]
+                # AWS leaves the null version out here.
+                if version_id and version_id != "null":
+                    detail["object"]["version-id"] = version_id
                 if reason is not None:
                     detail["reason"] = reason
                 if detail_type == "Object Deleted":
@@ -6931,7 +7007,7 @@ def _copy_object(bucket_name: str, dest_key: str, headers: dict):
     # containing "?versionId" arrives encoded (%3FversionId) and must stay
     # part of the key, while a real versionId qualifier arrives as a bare "?".
     raw_source = headers.get("x-amz-copy-source", "").lstrip("/")
-    raw_path, _, src_query = raw_source.partition("?")
+    raw_path = raw_source.partition("?")[0]
     src_path = url_unquote(raw_path)
     src_parts = src_path.split("/", 1)
     if len(src_parts) < 2:
@@ -6942,15 +7018,15 @@ def _copy_object(bucket_name: str, dest_key: str, headers: dict):
         )
 
     src_bucket_name, src_key = src_parts
-    src_bucket = _ensure_bucket(src_bucket_name)
+    # The source can be in another account's bucket, which _copy_source_denied has already allowed.
+    src_owner = _bucket_owner_for_caller(src_bucket_name)
+    src_bucket = _buckets.get_scoped(src_owner, None, src_bucket_name)
     if src_bucket is None:
         return _no_such_bucket(src_bucket_name)
 
     # A `?versionId=` on the copy source selects a specific version to copy,
     # rather than the current object (AWS copies that exact version).
-    src_version_id = None
-    if src_query:
-        src_version_id = _parse_qs(src_query, keep_blank_values=True).get("versionId", [None])[0]
+    *_, src_version_id = _copy_source_object(headers)
 
     dest_bucket = _ensure_bucket(bucket_name)
     if dest_bucket is None:
@@ -6986,12 +7062,14 @@ def _copy_object(bucket_name: str, dest_key: str, headers: dict):
 
     if src_version_id:
         ventry = next(
-            (v for v in _object_versions.get((src_bucket_name, src_key), []) if v["version_id"] == src_version_id),
+            (v for v in _object_versions.get_scoped(src_owner, None, (src_bucket_name, src_key), [])
+             if v["version_id"] == src_version_id),
             None,
         )
         ventry_body = None
         if ventry is not None and not ventry.get("is_delete_marker"):
-            ventry_body = _version_body(src_bucket, src_bucket_name, src_key, ventry)
+            with _in_account(src_owner):
+                ventry_body = _version_body(src_bucket, src_bucket_name, src_key, ventry)
         if ventry_body is None:
             return _error(
                 "NoSuchVersion",
@@ -7071,7 +7149,8 @@ def _copy_object(bucket_name: str, dest_key: str, headers: dict):
 
     new_etag = src_obj["etag"]
     last_modified = now_iso()
-    src_body = _read_body(src_bucket_name, src_key, src_obj)
+    with _in_account(src_owner):
+        src_body = _read_body(src_bucket_name, src_key, src_obj)
     # AWS CopyObject preserves the source's whole-object checksum unless the
     # caller asks for a different algorithm via `x-amz-checksum-algorithm` /
     # `x-amz-sdk-checksum-algorithm`. The latter case is handled by the same
@@ -7108,13 +7187,14 @@ def _copy_object(bucket_name: str, dest_key: str, headers: dict):
         if tagging_header:
             pending_dest_tags = {k: v[0] for k, v in _parse_qs(tagging_header, keep_blank_values=True).items()}
     else:
-        src_tags = _object_tags.get((src_bucket_name, src_key, src_obj.get("version_id")))
+        src_tags = _object_tags.get_scoped(src_owner, None, (src_bucket_name, src_key, src_obj.get("version_id")))
         if src_tags:
             pending_dest_tags = dict(src_tags)
 
     pending_dest_annotations: dict | None = None
     if annotation_directive == "COPY":
-        src_annotations = _object_annotations.get((src_bucket_name, src_key, src_obj.get("version_id")))
+        src_annotations = _object_annotations.get_scoped(
+            src_owner, None, (src_bucket_name, src_key, src_obj.get("version_id")))
         if src_annotations:
             pending_dest_annotations = {}
             for name, entry in src_annotations.items():
@@ -7126,7 +7206,8 @@ def _copy_object(bucket_name: str, dest_key: str, headers: dict):
                 pending_dest_annotations[name] = carried
 
     resp_headers = {"Content-Type": "application/xml"}
-    resp_headers.update(dest_sse)
+    # Every bucket encrypts with SSE-S3 by default, and the copy's reply says so (AWS capture).
+    resp_headers.update(dest_sse or {"x-amz-server-side-encryption": "AES256"})
     if copy_src_vid:
         resp_headers["x-amz-copy-source-version-id"] = copy_src_vid
     if dest_sc != "STANDARD":
@@ -7189,6 +7270,10 @@ def _copy_object(bucket_name: str, dest_key: str, headers: dict):
     root = Element("CopyObjectResult", xmlns=S3_NS)
     SubElement(root, "LastModified").text = last_modified
     SubElement(root, "ETag").text = new_etag
+    if dest_checksums and (src_obj.get("checksum_type") or "FULL_OBJECT") == "FULL_OBJECT":
+        for alg, value in dest_checksums.items():
+            SubElement(root, f"Checksum{alg}").text = value
+        SubElement(root, "ChecksumType").text = "FULL_OBJECT"
     return 200, resp_headers, _xml_body(root)
 
 
@@ -7756,6 +7841,8 @@ def _delete_object_annotation(bucket_name: str, key: str, headers: dict, query_p
 # Object Lock
 # ---------------------------------------------------------------------------
 
+_OBJECT_LOCK_VERSIONING_REQUIRED = "Versioning must be 'Enabled' on the bucket to apply a Object Lock configuration"
+
 
 def _get_object_lock_configuration(bucket_name: str):
     bucket = _ensure_bucket(bucket_name)
@@ -7768,7 +7855,8 @@ def _get_object_lock_configuration(bucket_name: str):
             "ObjectLockConfigurationNotFoundError",
             "Object Lock configuration does not exist for this bucket",
             404,
-            f"/{bucket_name}",
+            resource=None,
+            extra={"BucketName": bucket_name},
         )
 
     root = Element("ObjectLockConfiguration", xmlns=S3_NS)
@@ -7794,7 +7882,7 @@ def _put_object_lock_configuration(bucket_name: str, body: bytes):
     if versioning != "Enabled":
         return _error(
             "InvalidBucketState",
-            "Versioning must be 'Enabled' on the bucket to apply a Object Lock configuration",
+            _OBJECT_LOCK_VERSIONING_REQUIRED,
             409,
             f"/{bucket_name}",
         )
@@ -9318,6 +9406,10 @@ def _upload_part(bucket_name: str, key: str, body: bytes, query_params: dict, he
 
 def _upload_part_copy(bucket_name: str, dest_key: str, query_params: dict, headers: dict):
     """UploadPartCopy — copy a range from an existing object as a multipart part."""
+    # An upload outlives its deleted bucket, and without a bucket nothing has checked the access to the source.
+    if _ensure_bucket(bucket_name) is None:
+        return _no_such_bucket(bucket_name)
+
     upload_id = _qp(query_params, "uploadId")
     part_number = int(_qp(query_params, "partNumber", "1"))
 
@@ -9334,30 +9426,32 @@ def _upload_part_copy(bucket_name: str, dest_key: str, query_params: dict, heade
     # CopyObject does: a key containing "?versionId" arrives encoded and must
     # stay part of the key, while a real versionId qualifier is a bare "?".
     raw_source = headers.get("x-amz-copy-source", "").lstrip("/")
-    raw_path, _, src_query = raw_source.partition("?")
+    raw_path = raw_source.partition("?")[0]
     src_parts = url_unquote(raw_path).split("/", 1)
     if len(src_parts) < 2:
         return _error("InvalidArgument", "Copy Source must mention the source bucket and key", 400)
 
     src_bucket_name, src_key = src_parts
-    src_bucket = _ensure_bucket(src_bucket_name)
+    # The source can be in another account's bucket, which _copy_source_denied has already allowed.
+    src_owner = _bucket_owner_for_caller(src_bucket_name)
+    src_bucket = _buckets.get_scoped(src_owner, None, src_bucket_name)
     if src_bucket is None:
         return _no_such_bucket(src_bucket_name)
 
     # A `?versionId=` on the copy source selects the exact version to copy the
     # range from, not the current object.
-    src_version_id = None
-    if src_query:
-        src_version_id = _parse_qs(src_query, keep_blank_values=True).get("versionId", [None])[0]
+    *_, src_version_id = _copy_source_object(headers)
 
     if src_version_id:
         ventry = next(
-            (v for v in _object_versions.get((src_bucket_name, src_key), []) if v["version_id"] == src_version_id),
+            (v for v in _object_versions.get_scoped(src_owner, None, (src_bucket_name, src_key), [])
+             if v["version_id"] == src_version_id),
             None,
         )
         src_body = None
         if ventry is not None and not ventry.get("is_delete_marker"):
-            src_body = _version_body(src_bucket, src_bucket_name, src_key, ventry)
+            with _in_account(src_owner):
+                src_body = _version_body(src_bucket, src_bucket_name, src_key, ventry)
         if src_body is None:
             return _error(
                 "NoSuchVersion",
@@ -9370,7 +9464,8 @@ def _upload_part_copy(bucket_name: str, dest_key: str, query_params: dict, heade
             return _error("NoSuchKey", "The specified key does not exist.", 404)
         src_obj = src_bucket["objects"][src_key]
         src_version_id = src_obj.get("version_id")
-        src_body = _read_body(src_bucket_name, src_key, src_obj)
+        with _in_account(src_owner):
+            src_body = _read_body(src_bucket_name, src_key, src_obj)
         ventry = src_obj
 
     # An SSE-C source must be addressed with its create-time key, whichever
@@ -9423,9 +9518,10 @@ def _upload_part_copy(bucket_name: str, dest_key: str, query_params: dict, heade
     }
 
     root = Element("CopyPartResult", xmlns=S3_NS)
-    SubElement(root, "ETag").text = etag
     SubElement(root, "LastModified").text = now_iso()
-    resp_headers = {"Content-Type": "application/xml", **_stored_sse_headers(_multipart_uploads[upload_id])}
+    SubElement(root, "ETag").text = etag
+    resp_headers = {"Content-Type": "application/xml",
+                    **(_stored_sse_headers(_multipart_uploads[upload_id]) or {"x-amz-server-side-encryption": "AES256"})}
     if src_version_id:
         # AWS echoes the copied source version on a versioned source.
         resp_headers["x-amz-copy-source-version-id"] = src_version_id

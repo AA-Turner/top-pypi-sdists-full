@@ -1,60 +1,22 @@
-//! soldr#1543 — overlap the Cargo dependency fetch with blessed SDK
-//! preparation on the `soldr build --target <T>` surface.
+//! Overlap `cargo fetch --locked --target <T>` with [`crate::blessed_build::prepare`]
+//! on `soldr build --target <T>` (soldr#1543).
 //!
-//! `soldr build --target <T>` spends its first seconds (or minutes, on
-//! a cold `~/.soldr`) inside [`crate::blessed_build::prepare`] —
-//! catalogue download plus sysroot materialization — while cargo has
-//! not even started acquiring crate dependencies. The two activities
-//! are independent network/IO work, so a bounded
-//! `cargo fetch --target <T>` child process is spawned right
-//! before prep starts and joined right after prep finishes. Fresh
-//! build wall time approaches `max(fetch, prepare)` instead of their
-//! sum.
+//! Spawns a bounded `cargo fetch` before SDK/catalogue preparation starts and
+//! joins it before the main cargo build runs, so fresh build wall time
+//! approaches `max(fetch, prepare)`. Triggered only by blessed `soldr build`
+//! (never `soldr cargo build`; pinned by `tests/broker/cli_build_fetch_overlap.rs`).
 //!
-//! ## Correctness properties
+//! ## Invariants
 //!
-//! * **Best effort.** Any prefetch failure (spawn error, non-zero
-//!   exit, stale lockfile, network outage) is logged and ignored —
-//!   the main cargo build performs, and surfaces errors from, its own
-//!   dependency acquisition exactly as before.
-//! * **`--locked`.** The prefetch never rewrites `Cargo.lock`. When
-//!   the lockfile is stale relative to the manifests, `cargo fetch
-//!  ` fails fast instead of racing the main build's resolver,
-//!   and the failure is swallowed per the previous bullet.
-//! * **Package-cache coordination is cargo-native.** Both the prefetch
-//!   child and the eventual build serialize downloads through cargo's
-//!   own package-cache file locks, and the child is joined before the
-//!   build spawns anyway, so the two cargos never race.
-//! * **Auth/config parity.** The child is the same cargo binary the
-//!   front door resolves (honoring `SOLDR_TEST_CARGO_BIN` and the
-//!   managed toolchain homes), inherits the caller's environment and
-//!   cwd, and receives the caller's `--manifest-path` — so registry
-//!   auth, `.cargo/config.toml` source replacement, and proxy settings
-//!   all apply identically to prefetch and build.
-//! * **Never through the rustc wrapper.** `cargo fetch` compiles
-//!   nothing; `RUSTC_WRAPPER` / `RUSTC_WORKSPACE_WRAPPER` are scrubbed
-//!   from the child explicitly so no inherited wrapper is ever
-//!   consulted.
-//! * **Cancellation.** The child is spawned with `kill_on_drop`, so a
-//!   prep error (which propagates with `?` before the join point) or
-//!   any other early exit reaps the prefetch instead of leaking it.
-//!
-//! ## When the overlap is skipped
-//!
-//! * The caller asked for offline semantics: `--offline` / `--frozen`
-//!   in the build args, or a truthy `CARGO_NET_OFFLINE`.
-//! * No `Cargo.lock` exists at or above the manifest directory —
-//!   `cargo fetch` would just error, and prefetching an
-//!   unlocked resolve could race the main build's lockfile write.
-//! * The kill switch [`FETCH_OVERLAP_ENV_VAR`] is set to a falsy
-//!   value.
-//!
-//! Only the blessed `soldr build` surface triggers the prefetch —
-//! `soldr cargo build` (the explicit legacy passthrough) and every
-//! other soldr command spawn no fetch subprocess. That property is
-//! pinned by `tests/broker/cli_build_fetch_overlap.rs`.
+//! * **Best effort & `--locked`:** failures are logged and ignored (the main
+//!   build surfaces real errors); `--locked` never mutates `Cargo.lock`, and
+//!   joining before build ensures Cargo's package-cache locks never race.
+//! * **Parity & no wrapper:** uses the resolved cargo binary, caller env/cwd,
+//!   and `--manifest-path`, with `RUSTC_WRAPPER`/`RUSTC_WORKSPACE_WRAPPER`
+//!   scrubbed; spawned with `kill_on_drop` so early prep errors reap it.
+//! * **Skipped when:** `--offline`/`--frozen` or truthy `CARGO_NET_OFFLINE`,
+//!   no `Cargo.lock` exists, or [`FETCH_OVERLAP_ENV_VAR`] is falsy.
 
-use crate::core::CommandEnvExt as _;
 use kernal_api::log::tracing;
 use std::path::Path;
 use std::process::Stdio;
@@ -110,13 +72,14 @@ impl DepPrefetch {
 #[cfg_attr(dylint_lib = "soldr_dylints", allow(ban_swallowed_child_stdio))]
 pub(crate) fn spawn_for_blessed_build(build_args: &[String], target: &str) -> Option<DepPrefetch> {
     let cwd = std::env::current_dir().ok()?;
-    let fetch_args = plan_prefetch(
+    let plan = plan_prefetch_spec(
         build_args,
         target,
         &cwd,
         crate::core::EnvKey::SoldrFetchOverlap.var().ok().as_deref(),
         crate::core::EnvKey::CargoNetOffline.var().ok().as_deref(),
     )?;
+    let fetch_args = plan.rendered_args();
 
     let cargo = match crate::binaries::resolve_toolchain_binary("cargo") {
         Ok(cargo) => cargo,
@@ -131,15 +94,16 @@ pub(crate) fn spawn_for_blessed_build(build_args: &[String], target: &str) -> Op
         }
     };
 
-    let mut command = std::process::Command::new(&cargo);
-    command.args(&fetch_args);
-    // `cargo fetch` never invokes rustc for compilation, but scrub the
-    // wrapper vars anyway so no inherited wrapper is consulted for
-    // probes and the prefetch provably bypasses the cache layer.
-    command.env_remove_key(crate::core::EnvKey::RustcWrapper);
-    command.env_remove_key(crate::core::EnvKey::RustcWorkspaceWrapper);
+    // `cargo fetch` never invokes rustc for compilation, so use `Probe` to
+    // scrub the wrapper + mirror and porcelain env cleanly.
+    let mut command = crate::core::tools::cargo::Cargo::new(&cargo).render_request(
+        crate::core::tools::cargo::CargoRequest::Fetch(crate::core::tools::cargo::FetchRequest {
+            locked: false,
+            target: Some(&plan.target),
+            manifest_path: plan.manifest_path.as_deref(),
+        }),
+    );
     crate::binaries::apply_resolved_toolchain_homes(&mut command, &cargo);
-    crate::core::suppress_windows_console_window(&mut command);
     // Quiet child: progress output would interleave with blessed-prep
     // logging, and every error it could print is reproduced by the
     // main build if it actually matters.
@@ -182,13 +146,34 @@ pub(crate) fn spawn_for_blessed_build(build_args: &[String], target: &str) -> Op
 /// directory, and the relevant env values, return the argv (minus the
 /// cargo binary itself) for the overlap prefetch — or `None` when the
 /// overlap must be skipped.
-pub(crate) fn plan_prefetch(
+struct PrefetchPlan {
+    target: String,
+    manifest_path: Option<std::path::PathBuf>,
+}
+
+impl PrefetchPlan {
+    fn rendered_args(&self) -> Vec<String> {
+        crate::core::tools::cargo::Cargo::ambient()
+            .rendered_args(crate::core::tools::cargo::CargoRequest::Fetch(
+                crate::core::tools::cargo::FetchRequest {
+                    locked: false,
+                    target: Some(&self.target),
+                    manifest_path: self.manifest_path.as_deref(),
+                },
+            ))
+            .into_iter()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect()
+    }
+}
+
+fn plan_prefetch_spec(
     build_args: &[String],
     target: &str,
     _cwd: &Path,
     overlap_env: Option<&str>,
     cargo_net_offline_env: Option<&str>,
-) -> Option<Vec<String>> {
+) -> Option<PrefetchPlan> {
     if !overlap_enabled(overlap_env) || cargo_net_offline(cargo_net_offline_env) {
         return None;
     }
@@ -206,16 +191,22 @@ pub(crate) fn plan_prefetch(
     // it needs the bare triple in its own right. rustc does not know the
     // `.<glibc>` spelling.
     let target = crate::target_alias::split_glibc_floor(target).map_or(target, |(base, _)| base);
-    let mut args = vec![
-        "fetch".to_string(),
-        "--target".to_string(),
-        target.to_string(),
-    ];
-    if let Some(manifest_path) = flags.manifest_path {
-        args.push("--manifest-path".to_string());
-        args.push(manifest_path);
-    }
-    Some(args)
+    Some(PrefetchPlan {
+        target: target.to_string(),
+        manifest_path: flags.manifest_path.map(std::path::PathBuf::from),
+    })
+}
+
+#[cfg(test)]
+pub(crate) fn plan_prefetch(
+    build_args: &[String],
+    target: &str,
+    cwd: &Path,
+    overlap_env: Option<&str>,
+    cargo_net_offline_env: Option<&str>,
+) -> Option<Vec<String>> {
+    plan_prefetch_spec(build_args, target, cwd, overlap_env, cargo_net_offline_env)
+        .map(|plan| plan.rendered_args())
 }
 
 fn overlap_enabled(env_value: Option<&str>) -> bool {

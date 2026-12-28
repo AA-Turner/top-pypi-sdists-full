@@ -34,7 +34,7 @@ from numtag.tokenize import COMPOUND_MARK, SUFFIX_MARK, CompoundWord, Script, To
 
 _HERE = Path(__file__).parent
 
-FORMAT_VERSION = 50
+FORMAT_VERSION = 56
 # The verdicts of a context cue.
 CUE_VERDICTS = ("number", "word", "homograph")
 # A word in the text of a writer rule.
@@ -359,6 +359,8 @@ class Lexicon:
     names_after_number: tuple[tuple[str, ...], ...] = _words("name_after_number", _folded_phrases, default=[])
     # vi "tư thế" (posture): the same, but not after a ten word: "hai tư thế" is 2, and "hai mươi tư bản" is 24 copies.
     names_after_unit: tuple[tuple[str, ...], ...] = _words("name_after_unit", _folded_phrases, default=[])
+    # en "Euro title": a name that starts with the name of a currency, so "100m Euro title" holds no amount. The case counts.
+    names_with_currency: frozenset[str]
     # vi "nhân viên" (employee): "hai tư nhân viên" is 24 employees, and does not hold the name "tư nhân".
     nouns_after_number: tuple[tuple[str, ...], ...] = _words("noun_after_number", _folded_phrases, default=[])
     # The words after which the short form stays sure: vi "một triệu hai mỗi tháng". Before another word it is not
@@ -370,6 +372,8 @@ class Lexicon:
     articles: frozenset[str] = _words("article_one")
     of_words: frozenset[str] = _words("of")
     denominator_particles: frozenset[str]
+    # nl "acht twee derde van de leerlingen": before this word a fraction takes no whole number without a joiner.
+    fraction_alone_before: frozenset[str] = _words("fraction_alone_before", default=[])
     # "um terço de dúzia": the word between a fraction and a collective.
     fraction_of_words: frozenset[str] = _words("fraction_of")
     # "milhar" in "duas dezenas de milhar": a singular noun that names a class.
@@ -421,6 +425,11 @@ class Lexicon:
     fraction_agreement: bool = _setting(default=True)
     # "tuhat yksi kolmasosaa" is 1001/3: a count of zero or of a thousand or more counts the parts.
     whole_count_before_part: bool = _setting(default=False)
+    # "مئة ألف ثلث" is 100000/3, and "مئة ألف ثلث المبلغ" 100000 and a third of the amount: after a count of 100
+    # or more the part word is the denominator only where the words end.
+    # bg "сто пети" is 100/5 where the words end, and before a word the 105th with its joiner left out
+    # ("сто пети ред"). After a ten the ordinal stays ("двайсет пети").
+    part_word_ends_phrase: bool = _setting(default=False)
     # With whole_count_before_part: "två tusen tre hundradelar" is 2000 and 3/100, "tvåtusentre hundradelar" 2003/100.
     small_count_apart_counts_parts: bool = _setting(default=False)
     # With fraction_agreement: a count that ends in one but not in eleven takes
@@ -452,6 +461,12 @@ class Lexicon:
     dot_ordinal: bool = _setting(default=False)
     # Marks that glue a case ending to a digit string ("5-öt", "5'te").
     digit_suffix_marks: frozenset[str] = _words("digit_suffix_mark", default=[])
+    # Case endings behind a hyphen after digits: pl "30-stu".
+    digit_endings: frozenset[str] = _words("digit_ending", default=[])
+    # Part words with the form of an ordinal that name a part right after the joiner: es "las dos y cuarto".
+    parts_after_joiner: frozenset[str] = _words("part_after_joiner", default=[])
+    # Ends of a count in digits that an ordinal can have too: ru "2-х" in "2-х миллионов" and in "1992-х".
+    count_endings: tuple[str, ...] = _words("count_ending", convert=tuple, default=[])
     # Month names before which the period after digits ends the year of a
     # date, not an ordinal ("2008. február").
     date_months: frozenset[str] = _words("date_month", default=[])
@@ -774,6 +789,12 @@ class Lexicon:
         return re.compile(f"(?:(?!(?:{exceptions or '$^'})(?!{scales}))(?:{scales}|(?:{units})(?={scales})))+")
 
     @cached_property
+    def scale_words(self) -> frozenset[str]:
+        """The words of two letters or more for a thousand and above."""
+        return frozenset(w for w, entries in self.readings.items() if len(w) > 1 and any(
+            e.role in ("scale_numeral", "scale_noun") and not e.part for e in entries))
+
+    @cached_property
     def teens_by_suffix(self) -> bool:
         """A teen is a unit and a suffix word ("dua belas"), so "sepuluh" takes no unit."""
         return any(e.role == "teen_suffix" for entries in self.readings.values() for e in entries)
@@ -896,6 +917,7 @@ DEFAULT_WORDS = {
     **{key: f.metadata["default"] for key, f in WORD_FIELDS.items() if "default" in f.metadata},
     "denominator_first_particle": [],
     "lone_ordinal": [],
+    "name_with_currency": [],
     "clock_before": [],
     "ordinal_suffix_mark": [],
     "joiner_prefix": [],
@@ -1399,6 +1421,7 @@ def load(lang: str, scale: Scale | None = None) -> Lexicon:
         ordinal_suffix_marks=frozenset(settings["ordinal_suffix_marks"]) | frozenset(words["ordinal_suffix_mark"]),
         readings={w: tuple(e) for w, e in readings.items()},
         lone_ordinals=frozenset(map(script.fold, words["lone_ordinal"])),
+        names_with_currency=frozenset(raw_words["name_with_currency"]),
         denominator_particles=frozenset(words["denominator_particle"])
         | {SUFFIX_MARK + suffix for suffix in words["denominator_suffix"]},
         denominator_first_particles=tuple(fold(w) for w in words["denominator_first_particle"]),

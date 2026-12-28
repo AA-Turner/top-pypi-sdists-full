@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: django-rusty-templates-agentic
-Version: 2026.12.2
+Version: 2026.12.3
 Classifier: Framework :: Django
 Classifier: Framework :: Django :: 5.2
 Classifier: Framework :: Django :: 6.0
@@ -37,7 +37,7 @@ To measure inheritance compilation separately from warm rendering and uncached l
 
 ## Versioning
 
-Releases use calendar versioning: `YYYY.MM.INCR`, with the increment starting at `1` each month. The current package version is `2026.12.2`.
+Releases use calendar versioning: `YYYY.MM.INCR`, with the increment starting at `1` each month. The current package version is `2026.12.3`.
 
 To release, run `just release-prepare` from a clean `main` checkout. It uses
 [bumpver](https://github.com/mbarkhau/bumpver) to pick the next version, updates
@@ -115,6 +115,16 @@ TEMPLATES = [
     },
 ]
 ```
+
+### Forms
+
+Django renders `{{ form }}` and widgets with its [form renderer](https://docs.djangoproject.com/en/5.2/ref/forms/renderers/), which has its own Django template engine. Forms therefore keep using Django's engine, even on a page Rusty renders, until you change the `FORM_RENDERER` setting:
+
+```python
+FORM_RENDERER = "django_rusty_templates.forms.RustyRenderer"
+```
+
+It finds the same templates as Django's default renderer: Django's own form templates, then each app's `templates` directory. If your project sets `FORM_RENDERER` to Django's `TemplatesSetting`, forms already use the backend in `TEMPLATES` and need no change.
 
 ### What is ported
 
@@ -259,6 +269,13 @@ then uses `tracemalloc` to report memory growth across repeated renders and
 the memory retained by discarded engines, for Django and Rusty. The run fails
 if discarded engines leave GC-tracked objects behind.
 
+`uv run --with psutil python scripts/benchmark_process_memory.py` measures the
+whole process, including memory allocated by Rust, which `tracemalloc` can't
+see. It repeats renders, compiles, errors, threads and discarded engines, and
+fails if Rusty's memory grows in every window after the warm-up. It also
+reports the memory each compiled template keeps. Run it locally on a release
+build when you change caches, ownership or garbage collection.
+
 ### Inspecting templates
 
 `engine.explain_template(source, template_name=None)` reports `mode` (`native`, `hybrid`, or
@@ -271,7 +288,7 @@ tree or render the template; a native report does not imply zero Python callback
 Inspection stops at a custom compiler without running it. Use
 `capture_fallbacks()` during actual compilation to see whether Django parsed
 the full template. The [third-party library survey](docs/third-party-templates.md)
-records results from before the parser change.
+compares static inspection with actual parser calls for 784 templates.
 
 `template.nodelist` exposes Django nodes for inspection. Building that tree
 can run custom compilers again. Rendering a native template uses the compiled
@@ -308,7 +325,7 @@ They omit template source, context values and filenames.
 | Category | What it counts |
 |---|---|
 | `dispatch` | Filter evaluations through Rust's filter dispatcher, including callbacks and fallbacks |
-| `parser` | Full Django parser calls and Python custom compiler calls, counted separately |
+| `parser` | Full Django parser calls (`django`), Python custom compilers (`custom_compiler`) and Django node lists built for custom bodies (`body_inspection`) |
 | `token_compiler` | Calls to Django to compile `get_admin_log` and `get_flatpages` |
 | `filter`, `tag` | Whole Django filter calls, `querystring` fallbacks and Django renders of `debug`, `get_admin_log` and `get_flatpages` |
 | `helper` | Selected smaller calls such as `regroup.expression` (once per grouping operation), `urlizer.word`, `Truncator.chars`, `dateformat`, `sorted`, `random.choice` and `pprint.pformat` |
@@ -338,6 +355,17 @@ compiler and can parse its body when the compiler calls `parser.parse()`
 with end tags. The compiler can inspect `parser.command_stack`, read the
 selected loader through `parser.origin.loader` and edit pending tokens.
 Python nodes receive the live Django context when they render.
+
+When you pass a dictionary, a mixed template can keep its variables,
+loops and `with` bindings in Rust until a tag needs the Django context.
+A skipped branch can avoid that export entirely. After a callback, Rust
+checks whether Python kept a reference before resuming native scopes.
+Caller-owned Django contexts, inheritance and template signals still use
+live bindings wherever Python can observe them.
+
+A simple truth test on a custom body keeps the native renderer. Inspecting
+or changing its nodes builds a Django `NodeList` once, reusing nested custom
+nodes. Rendering then follows that list so changes to nodes take effect.
 
 If a compiler requires Django’s full parser, set
 `rusty_requires_full_parser = True` on the registered compiler function.

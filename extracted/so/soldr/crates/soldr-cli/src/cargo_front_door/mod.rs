@@ -22,12 +22,10 @@ use crate::trampoline::{
     refresh_sidecar_after_cargo, strip_no_trampoline_flag, try_run_trampoline, FellThroughPlan,
     TrampolineDecision,
 };
-use crate::zccache::{
-    cache_lifecycle_from_env, command_lifetime_shutdown_timeout, CacheLifecycle,
-    SOLDR_CACHE_LIFECYCLE_ENV_VAR, SOLDR_CACHE_SHUTDOWN_TIMEOUT_SECS_ENV_VAR,
-};
+use crate::zccache::{cache_lifecycle_from_env, command_lifetime_shutdown_timeout, CacheLifecycle};
+#[cfg(test)]
+use crate::zccache::{SOLDR_CACHE_LIFECYCLE_ENV_VAR, SOLDR_CACHE_SHUTDOWN_TIMEOUT_SECS_ENV_VAR};
 use crate::{gc, resolve_toolchain_binary_for_channel};
-use kernal_api::log::tracing;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -55,7 +53,11 @@ mod darwin_embed;
 /// soldr#2546 — opt-in build process tracing (`soldr --debug`).
 pub(crate) mod debug_trace;
 mod disk;
+mod dylint_execution;
+use dylint_execution::DylintExecution;
+mod fast_fmt;
 mod fingerprint_noise;
+mod fresh_units; // soldr#5211
 mod host_tooling;
 mod inputs;
 mod install_notice;
@@ -82,6 +84,7 @@ pub(crate) mod porcelain_lint;
 mod porcelain_warnings;
 mod profile_debug;
 pub(crate) mod provision;
+mod run_prepare_checks;
 mod strip_diagnostics;
 mod subcommand;
 mod target;
@@ -95,9 +98,6 @@ use config_args::insert_cargo_global_args;
 use nested_cargo_guard::NestedCargoGuard;
 
 const CARGO_WAIT_TIMEOUT_ENV_VAR: &str = "SOLDR_CARGO_WAIT_TIMEOUT_SECS";
-/// Internal one-hop marker for commands that must share their Soldr parent's
-/// process group. The nested process consumes it before spawning Cargo.
-pub(crate) const INHERIT_PARENT_PROCESS_GROUP_ENV: &str = "SOLDR_INTERNAL_INHERIT_PROCESS_GROUP";
 const CARGO_TIMEOUT_RETRY_DISABLE_ENV_VAR: &str = "SOLDR_NO_CARGO_TIMEOUT_RETRY";
 const CARGO_WAIT_HEARTBEAT_SECS: u64 = 60;
 const KILLED_CARGO_REAP_TIMEOUT_SECS: u64 = 5;
@@ -116,20 +116,18 @@ const BUILD_HISTORY_RETRY_POLL: Duration = Duration::from_millis(25);
 // reach into `crate::cargo_front_door::*` using the names that existed
 // on the flat file. Re-export them from the sub-modules so the public
 // API is byte-for-byte identical after the split.
-pub(crate) use disk::{
-    available_space, existing_filesystem_probe_path, low_disk_warning_for_free_bytes,
-    low_disk_warning_for_path,
-};
-pub(crate) use inputs::{
-    build_env_inputs, cargo_config_hash, cargo_feature_inputs, cargo_profile, cargo_target_triple,
-    file_hash_or_missing, path_string, rustflags_inputs, selected_cargo_args, sha256_bytes,
-    stable_hash_json, workspace_manifest_hashes,
-};
-pub(crate) use profile_debug::CargoProfileDebugDefault;
+pub(crate) use disk::{available_space, existing_filesystem_probe_path};
+#[cfg(test)]
+pub(crate) use disk::{low_disk_warning_for_free_bytes, low_disk_warning_for_path};
+pub(crate) use inputs::cargo_target_triple;
+#[cfg(test)]
+pub(crate) use inputs::{build_env_inputs, stable_hash_json};
+#[cfg(test)]
+pub(crate) use subcommand::cargo_args_specify_target;
 pub(crate) use subcommand::{
     cargo_args_are_cacheable, cargo_args_may_compile_unmediated,
-    cargo_args_should_apply_rustfmt_shim, cargo_args_specify_target,
-    cargo_args_use_reserved_no_cache, first_cargo_subcommand, first_cargo_subcommand_index,
+    cargo_args_should_apply_rustfmt_shim, cargo_args_use_reserved_no_cache, first_cargo_subcommand,
+    first_cargo_subcommand_index,
 };
 
 /// 64-bit build session id: high 32 bits = unix-ms truncated, low 32
@@ -223,6 +221,7 @@ async fn append_subcommand_transitive_bin_dirs(
     sub: &str,
     args: &[String],
     paths: &SoldrPaths,
+    search_path: Option<&std::ffi::OsStr>,
     extra_bin_dirs: &mut Vec<std::path::PathBuf>,
     extra_env: &mut Vec<(String, String)>,
     extra_cargo_args: &mut Vec<String>,
@@ -234,7 +233,7 @@ async fn append_subcommand_transitive_bin_dirs(
     // entry points — this transitive bootstrap and the plain-cargo-verb
     // early return in `ensure_known_subcommand_tool`, which never reaches
     // this function — cannot drift apart.
-    ensure_dylint_link_bin_dir(sub, args, paths, extra_bin_dirs).await?;
+    ensure_dylint_link_bin_dir(sub, args, paths, search_path, extra_bin_dirs).await?;
     if sub == "zigbuild" {
         let zig_dir = crate::fetch::ensure_zig(paths).await?;
         extra_bin_dirs.push(zig_dir.clone());
@@ -245,7 +244,9 @@ async fn append_subcommand_transitive_bin_dirs(
         // dependency (ring, sysinfo, dirs, …) fails to link.
         if let Some(triple) = subcommand::cargo_args_target(args) {
             append_zigbuild_env_overrides(paths, triple, extra_env)?;
-            if triple.ends_with("-apple-darwin") {
+            if crate::core::TargetTriple::from_triple(triple)
+                .is_ok_and(crate::core::TargetTriple::is_darwin)
+            {
                 let sdk_dir = crate::fetch::ensure_apple_sdk(paths, Some(triple)).await?;
                 // Don't clobber a caller-set SDKROOT — escape hatch
                 // for users with their own Xcode SDK or a custom one.
@@ -264,6 +265,11 @@ async fn append_subcommand_transitive_bin_dirs(
             }
         }
     }
+    if let Some(triple) = nextest_archive_zig_target(args) {
+        let zig_dir = crate::fetch::ensure_zig(paths).await?;
+        extra_bin_dirs.push(zig_dir);
+        append_zigbuild_env_overrides(paths, triple, extra_env)?;
+    }
     // `soldr cargo xwin build --target *-pc-windows-msvc` needs a
     // `clang` shim that forces `--driver-mode=cl`. ring's build.rs
     // hard-codes `c.compiler("clang")` for the aarch64 target which
@@ -274,28 +280,19 @@ async fn append_subcommand_transitive_bin_dirs(
     //
     // In addition, the same lane needs a real LLVM toolchain on PATH
     // — clang-cl / lld-link / llvm-lib — for cargo-xwin's link step
-    // to succeed on a stock Linux runner that doesn't have `apt install
-    // llvm clang lld` baked in. soldr fetches the toolchain from
-    // `zackees/clang-tool-chain-bins` (closes #855, sub of meta #853)
+    // to succeed on a stock Linux runner without apt-installed LLVM.
+    // soldr fetches the toolchain from `zackees/clang-tool-chain-bins`
     // and prepends its `bin/` to PATH alongside the clang shim. Env
     // overrides for CC_<triple> / CXX_<triple> / AR_<triple> / LD_<triple>
     // are set to absolute paths inside the fetched bin dir so cc-rs
-    // and rustc can find the right driver even if PATH ordering shifts.
-    //
-    // On hosts not in the managed LLVM matrix (today: macOS), we log
-    // and skip — those hosts ship Apple's `clang` via Xcode, and the
-    // xwin lane is not a primary mac flow. Workflow-side YAML hedges
-    // (apt-installed llvm/clang/lld) remain in place; sub-issue #857
-    // removes them once this auto-bootstrap proves out across the
-    // matrix.
-    if let Some(triple) = nextest_archive_zig_target(args) {
-        let zig_dir = crate::fetch::ensure_zig(paths).await?;
-        extra_bin_dirs.push(zig_dir);
-        append_zigbuild_env_overrides(paths, triple, extra_env)?;
-    }
+    // and rustc find the right driver even if PATH ordering shifts.
+    // On hosts not in the managed LLVM matrix (macOS), we log and fall
+    // back to system clang/lld-link/llvm-lib on PATH.
     if sub == "xwin" {
         if let Some(triple) = subcommand::cargo_args_target(args) {
-            if triple.ends_with("-pc-windows-msvc") {
+            if crate::core::TargetTriple::from_triple(triple)
+                .is_ok_and(crate::core::TargetTriple::is_windows_msvc)
+            {
                 match crate::fetch::ensure_llvm_toolchain(paths).await {
                     Ok(llvm_bin_dir) => {
                         let ext = std::env::consts::EXE_SUFFIX;
@@ -361,7 +358,10 @@ async fn append_subcommand_transitive_bin_dirs(
     }
     if let Some(triple) = nextest_archive_blessed_target(args) {
         let prep = crate::blessed_build::prepare(paths, triple, &[]).await?;
-        if triple.ends_with("-pc-windows-msvc") && prep.xwin_cache_dir.is_none() {
+        if crate::core::TargetTriple::from_triple(triple)
+            .is_ok_and(crate::core::TargetTriple::is_windows_msvc)
+            && prep.xwin_cache_dir.is_none()
+        {
             return Err(SoldrError::Other(format!(
                 "cargo nextest archive for {triple} requires the managed xwin-cache; \
                  the blessed toolchain could not materialize it"
@@ -386,7 +386,9 @@ fn nextest_archive_blessed_target(args: &[String]) -> Option<&str> {
         return None;
     }
     let triple = subcommand::cargo_args_target(args)?;
-    (triple.ends_with("-apple-darwin") || triple.ends_with("-pc-windows-msvc")).then_some(triple)
+    crate::core::TargetTriple::from_triple(triple)
+        .is_ok_and(|t| t.is_darwin() || t.is_windows_msvc())
+        .then_some(triple)
 }
 
 fn nextest_archive_zig_target(args: &[String]) -> Option<&str> {
@@ -398,7 +400,9 @@ fn nextest_archive_zig_target(args: &[String]) -> Option<&str> {
 }
 
 fn is_zig_linux_cross_target(triple: &str) -> bool {
-    triple.ends_with("-unknown-linux-musl") || triple == "aarch64-unknown-linux-gnu"
+    crate::core::TargetTriple::parse_ignoring_glibc_floor(triple).is_ok_and(|t| {
+        t.is_linux_musl() || t == crate::core::TargetTriple::AARCH64_UNKNOWN_LINUX_GNU
+    })
 }
 
 fn zig_cross_target(args: &[String]) -> Option<&str> {
@@ -419,8 +423,11 @@ fn emit_zig_cross_linker_preflight(
     let Some(target) = zig_cross_target(args) else {
         return Ok(());
     };
+    let base_target = crate::core::TargetTriple::parse_ignoring_glibc_floor(target)
+        .map(crate::core::TargetTriple::as_str)
+        .unwrap_or(target);
     let key = crate::core::EnvFamily::CargoTargetLinker
-        .try_with_segment(&target.replace('-', "_").to_ascii_uppercase())
+        .try_with_segment(&base_target.replace('-', "_").to_ascii_uppercase())
         .ok_or_else(|| SoldrError::Other(format!("invalid linker target {target:?}")))?;
     let linker = command
         .get_envs()
@@ -431,7 +438,7 @@ fn emit_zig_cross_linker_preflight(
     validate_zig_cross_linker(target, linker.as_deref())?;
     let key = key.name();
     eprintln!(
-        "soldr: cross-link preflight requested_target={target} effective_target={target} artifact_target={target} linker={} env={key} status=ok",
+        "soldr: cross-link preflight requested_target={target} effective_target={base_target} artifact_target={base_target} linker={} env={key} status=ok",
         linker.as_deref().unwrap_or_default().to_string_lossy()
     );
     Ok(())
@@ -529,7 +536,9 @@ fn ensure_zlib_ng_arm_cmake_wrapper(
     paths: &SoldrPaths,
     triple: &str,
 ) -> Result<Option<(crate::core::TargetEnvKey, String)>, SoldrError> {
-    if !(triple.starts_with("aarch64-") && triple.ends_with("-pc-windows-msvc")) {
+    if crate::core::TargetTriple::from_triple(triple).ok()
+        != Some(crate::core::TargetTriple::AARCH64_PC_WINDOWS_MSVC)
+    {
         return Ok(None);
     }
     let dir = paths.root.join("cmake").join(triple);
@@ -575,7 +584,12 @@ fn append_zigbuild_env_overrides(
         Err(SoldrError::UnsupportedPlatform(_)) => return Ok(()),
         Err(err) => return Err(err),
     };
-    let suffix = triple.replace('-', "_");
+    // Cargo and cc-rs key their env vars on the base Rust target triple
+    // without cargo-zigbuild's optional `.major.minor` glibc floor suffix.
+    let base_triple = crate::core::TargetTriple::parse_ignoring_glibc_floor(triple)
+        .map(crate::core::TargetTriple::as_str)
+        .unwrap_or(triple);
+    let suffix = base_triple.replace('-', "_");
     let upper = suffix.to_uppercase();
     for (key, val) in [
         (
@@ -656,7 +670,9 @@ fn compute_subcommand_env_overrides(args: &[String]) -> Vec<(String, String)> {
     let Some(triple) = subcommand::cargo_args_target(args) else {
         return Vec::new();
     };
-    if !triple.ends_with("-pc-windows-msvc") {
+    if !crate::core::TargetTriple::from_triple(triple)
+        .is_ok_and(crate::core::TargetTriple::is_windows_msvc)
+    {
         return Vec::new();
     }
     let suffix = triple.replace('-', "_");
@@ -685,6 +701,8 @@ mod dylint_rustup_home_child_tests;
 #[cfg(test)]
 mod linker_project_config_tests;
 #[cfg(test)]
+mod output_capture_tests;
+#[cfg(test)]
 mod porcelain_tests;
 #[cfg(test)]
 mod run_prepare_tests;
@@ -694,3 +712,7 @@ mod scrub_pool_tests;
 mod signal_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod timeout_tests;
+#[cfg(test)]
+mod zigbuild_glibc_floor_tests;

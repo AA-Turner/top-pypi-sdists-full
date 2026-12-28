@@ -35,12 +35,10 @@ RAW_NODES_BY_MODULE: dict[str, tuple[str, ...]] = {
     # command's rows: removed as `forge` turns each node into `ItemFacts` (#3430, plan step 1)
     "items.closed_rules": (
         "check_closable",
-        "check_due",
         "checkable",
         "classify_closed",
         "close_confirmed",
         "closed_at",
-        "closed_comments_due",
         "closed_decision",
         "closed_rows",
         "declined_rows",
@@ -49,7 +47,6 @@ RAW_NODES_BY_MODULE: dict[str, tuple[str, ...]] = {
         "owed_text",
         "parent_checkable",
         "parent_closed",
-        "reading_due",
         "verified",
         "verify_closed",
     ),
@@ -133,7 +130,6 @@ RAW_NODES_BY_MODULE: dict[str, tuple[str, ...]] = {
         "login",
         "own_body",
         "own_waits",
-        "recorded_depends",
         "refused_id",
         "remark",
         "said",
@@ -526,11 +522,12 @@ RAW_NODES_BY_MODULE: dict[str, tuple[str, ...]] = {
         "snapshot_rows",
     ),
     "gate.walk_records": ("Questions.record",),
+    # tier 6's kept readings, moved from the store's `not_taken` and `snapshot_of` (spec 173, slice 22)
+    "gate.untaken": ("holder_of", "untaken"),
     # a rate limit event of a session's log, moved with the old gate's `limit_status`
     "gate.credential_pause": ("limit_resets",),
     # `gate --json`, written from v2's report (spec 173, slice 18)
     "gate.decision": ("PluginRead.record",),
-    "gate.launch_preflight": ("HookVerdict.record",),
     "gate.tick_answer": ("answer", "walked"),
     "items.triage_shown": ("TriageRow.of",),
 }

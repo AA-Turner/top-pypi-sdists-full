@@ -91,6 +91,8 @@ def attach_producer(
     from ...hardware import wiring as hw_wiring
 
     handle._hw_monitor = hw_wiring.maybe_start(client, handle, should_sample_hardware)
+    # A helper that samples nothing may still be the one that saves (Miles' trainer).
+    hw_wiring.watch_checkpoint_disk(client, handle, None)
     if should_capture_logs:
         handle._start_capture(should_keep_files=False, log_name=_get_log_name())
     else:

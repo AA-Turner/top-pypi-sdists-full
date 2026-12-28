@@ -163,7 +163,9 @@ mod tests {
 
     fn text(message: &StoredMessage) -> String {
         match &message.message {
-            Message::System { content } | Message::User { content, .. } => render_blocks(content),
+            Message::System { content, .. } | Message::User { content, .. } => {
+                render_blocks(content)
+            }
             _ => panic!("standalone request contains only system and user messages"),
         }
     }
@@ -176,16 +178,20 @@ mod tests {
                     StoredMessage::visible(Message::user_text("Fix the parser")),
                     StoredMessage::visible(Message::assistant(vec![
                         AssistantPart::Semantic(AssistantSemanticPart::Reasoning {
+                            unknown: Default::default(),
                             content: vec![ReasoningContent::Text {
+                                unknown: Default::default(),
                                 text: "secret chain of thought".to_string(),
                             }],
                             meta: None,
                         }),
                         AssistantPart::Content(ContentBlock::text("Reading the file.")),
                         AssistantPart::Semantic(AssistantSemanticPart::ToolCall {
+                            unknown: Default::default(),
                             id: "call-1".to_string(),
                             name: "read_file".to_string(),
                             arguments: ToolArguments::Json {
+                                unknown: Default::default(),
                                 raw: r#"{"path":"src/parser.rs"}"#.to_string(),
                                 value: serde_json::json!({"path": "src/parser.rs"}),
                             },

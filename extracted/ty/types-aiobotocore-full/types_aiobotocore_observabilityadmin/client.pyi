@@ -31,6 +31,7 @@ from botocore.exceptions import ClientError as BotocoreClientError
 
 from .paginator import (
     ListCentralizationRulesForOrganizationPaginator,
+    ListConnectorsPaginator,
     ListDatasetIntegrationsPaginator,
     ListResourceTelemetryForOrganizationPaginator,
     ListResourceTelemetryPaginator,
@@ -38,10 +39,13 @@ from .paginator import (
     ListTelemetryPipelinesPaginator,
     ListTelemetryRulesForOrganizationPaginator,
     ListTelemetryRulesPaginator,
+    ListThirdPartyTelemetryEnrichmentsPaginator,
 )
 from .type_defs import (
     CreateCentralizationRuleForOrganizationInputTypeDef,
     CreateCentralizationRuleForOrganizationOutputTypeDef,
+    CreateConnectorInputTypeDef,
+    CreateConnectorOutputTypeDef,
     CreateDatasetIntegrationInputTypeDef,
     CreateDatasetIntegrationOutputTypeDef,
     CreateS3TableIntegrationInputTypeDef,
@@ -53,6 +57,7 @@ from .type_defs import (
     CreateTelemetryRuleInputTypeDef,
     CreateTelemetryRuleOutputTypeDef,
     DeleteCentralizationRuleForOrganizationInputTypeDef,
+    DeleteConnectorInputTypeDef,
     DeleteDatasetIntegrationInputTypeDef,
     DeleteS3TableIntegrationInputTypeDef,
     DeleteTelemetryPipelineInputTypeDef,
@@ -61,6 +66,12 @@ from .type_defs import (
     EmptyResponseMetadataTypeDef,
     GetCentralizationRuleForOrganizationInputTypeDef,
     GetCentralizationRuleForOrganizationOutputTypeDef,
+    GetConnectorInputTypeDef,
+    GetConnectorOutputTypeDef,
+    GetConnectorTelemetryManifestInputTypeDef,
+    GetConnectorTelemetryManifestOutputTypeDef,
+    GetConnectorTelemetrySetupInputTypeDef,
+    GetConnectorTelemetrySetupOutputTypeDef,
     GetDatasetIntegrationInputTypeDef,
     GetDatasetIntegrationOutputTypeDef,
     GetS3TableIntegrationInputTypeDef,
@@ -74,10 +85,16 @@ from .type_defs import (
     GetTelemetryRuleForOrganizationOutputTypeDef,
     GetTelemetryRuleInputTypeDef,
     GetTelemetryRuleOutputTypeDef,
+    GetThirdPartyTelemetryEnrichmentInputTypeDef,
+    GetThirdPartyTelemetryEnrichmentOutputTypeDef,
     ListCentralizationRulesForOrganizationInputTypeDef,
     ListCentralizationRulesForOrganizationOutputTypeDef,
+    ListConnectorsInputTypeDef,
+    ListConnectorsOutputTypeDef,
     ListDatasetIntegrationsInputTypeDef,
     ListDatasetIntegrationsOutputTypeDef,
+    ListResourcesByConnectorInputTypeDef,
+    ListResourcesByConnectorOutputTypeDef,
     ListResourceTelemetryForOrganizationInputTypeDef,
     ListResourceTelemetryForOrganizationOutputTypeDef,
     ListResourceTelemetryInputTypeDef,
@@ -92,10 +109,19 @@ from .type_defs import (
     ListTelemetryRulesForOrganizationOutputTypeDef,
     ListTelemetryRulesInputTypeDef,
     ListTelemetryRulesOutputTypeDef,
+    ListThirdPartyTelemetryEnrichmentsInputTypeDef,
+    ListThirdPartyTelemetryEnrichmentsOutputTypeDef,
+    PutConnectorTelemetryManifestInputTypeDef,
+    PutConnectorTelemetryManifestOutputTypeDef,
     StartTelemetryEnrichmentOutputTypeDef,
     StartTelemetryEvaluationForOrganizationInputTypeDef,
     StartTelemetryEvaluationInputTypeDef,
+    StartTelemetryPipelineRefreshInputTypeDef,
+    StartThirdPartyTelemetryEnrichmentInputTypeDef,
+    StartThirdPartyTelemetryEnrichmentOutputTypeDef,
     StopTelemetryEnrichmentOutputTypeDef,
+    StopThirdPartyTelemetryEnrichmentInputTypeDef,
+    StopThirdPartyTelemetryEnrichmentOutputTypeDef,
     TagResourceInputTypeDef,
     TestTelemetryPipelineInputTypeDef,
     TestTelemetryPipelineOutputTypeDef,
@@ -177,6 +203,16 @@ class CloudWatchObservabilityAdminServiceClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_observabilityadmin/client/#create_centralization_rule_for_organization)
         """
 
+    async def create_connector(
+        self, **kwargs: Unpack[CreateConnectorInputTypeDef]
+    ) -> CreateConnectorOutputTypeDef:
+        """
+        Creates a connector to a third-party cloud provider.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/observabilityadmin/client/create_connector.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_observabilityadmin/client/#create_connector)
+        """
+
     async def create_dataset_integration(
         self, **kwargs: Unpack[CreateDatasetIntegrationInputTypeDef]
     ) -> CreateDatasetIntegrationOutputTypeDef:
@@ -240,6 +276,16 @@ class CloudWatchObservabilityAdminServiceClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_observabilityadmin/client/#delete_centralization_rule_for_organization)
         """
 
+    async def delete_connector(
+        self, **kwargs: Unpack[DeleteConnectorInputTypeDef]
+    ) -> dict[str, Any]:
+        """
+        Deletes a connector and its telemetry manifest.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/observabilityadmin/client/delete_connector.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_observabilityadmin/client/#delete_connector)
+        """
+
     async def delete_dataset_integration(
         self, **kwargs: Unpack[DeleteDatasetIntegrationInputTypeDef]
     ) -> EmptyResponseMetadataTypeDef:
@@ -298,6 +344,38 @@ class CloudWatchObservabilityAdminServiceClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/observabilityadmin/client/get_centralization_rule_for_organization.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_observabilityadmin/client/#get_centralization_rule_for_organization)
+        """
+
+    async def get_connector(
+        self, **kwargs: Unpack[GetConnectorInputTypeDef]
+    ) -> GetConnectorOutputTypeDef:
+        """
+        Retrieves the details of a connector.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/observabilityadmin/client/get_connector.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_observabilityadmin/client/#get_connector)
+        """
+
+    async def get_connector_telemetry_manifest(
+        self, **kwargs: Unpack[GetConnectorTelemetryManifestInputTypeDef]
+    ) -> GetConnectorTelemetryManifestOutputTypeDef:
+        """
+        Retrieves the telemetry manifest of a connector and its current version.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/observabilityadmin/client/get_connector_telemetry_manifest.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_observabilityadmin/client/#get_connector_telemetry_manifest)
+        """
+
+    async def get_connector_telemetry_setup(
+        self, **kwargs: Unpack[GetConnectorTelemetrySetupInputTypeDef]
+    ) -> GetConnectorTelemetrySetupOutputTypeDef:
+        """
+        Generates the artifacts that you use to create the infrastructure in your cloud
+        provider that delivers the telemetry declared in the connector's telemetry
+        manifest.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/observabilityadmin/client/get_connector_telemetry_setup.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_observabilityadmin/client/#get_connector_telemetry_setup)
         """
 
     async def get_dataset_integration(
@@ -383,6 +461,17 @@ class CloudWatchObservabilityAdminServiceClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_observabilityadmin/client/#get_telemetry_rule_for_organization)
         """
 
+    async def get_third_party_telemetry_enrichment(
+        self, **kwargs: Unpack[GetThirdPartyTelemetryEnrichmentInputTypeDef]
+    ) -> GetThirdPartyTelemetryEnrichmentOutputTypeDef:
+        """
+        Returns the details of a third-party telemetry enrichment, including its status
+        and source configuration.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/observabilityadmin/client/get_third_party_telemetry_enrichment.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_observabilityadmin/client/#get_third_party_telemetry_enrichment)
+        """
+
     async def list_centralization_rules_for_organization(
         self, **kwargs: Unpack[ListCentralizationRulesForOrganizationInputTypeDef]
     ) -> ListCentralizationRulesForOrganizationOutputTypeDef:
@@ -391,6 +480,16 @@ class CloudWatchObservabilityAdminServiceClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/observabilityadmin/client/list_centralization_rules_for_organization.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_observabilityadmin/client/#list_centralization_rules_for_organization)
+        """
+
+    async def list_connectors(
+        self, **kwargs: Unpack[ListConnectorsInputTypeDef]
+    ) -> ListConnectorsOutputTypeDef:
+        """
+        Lists the connectors in the account and Region.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/observabilityadmin/client/list_connectors.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_observabilityadmin/client/#list_connectors)
         """
 
     async def list_dataset_integrations(
@@ -423,6 +522,18 @@ class CloudWatchObservabilityAdminServiceClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/observabilityadmin/client/list_resource_telemetry_for_organization.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_observabilityadmin/client/#list_resource_telemetry_for_organization)
+        """
+
+    async def list_resources_by_connector(
+        self, **kwargs: Unpack[ListResourcesByConnectorInputTypeDef]
+    ) -> ListResourcesByConnectorOutputTypeDef:
+        """
+        Lists resources in your cloud provider that the connector can access, such as
+        management groups, subscriptions, resource types, Regions, resources, and Event
+        Hubs.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/observabilityadmin/client/list_resources_by_connector.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_observabilityadmin/client/#list_resources_by_connector)
         """
 
     async def list_s3_table_integrations(
@@ -475,6 +586,27 @@ class CloudWatchObservabilityAdminServiceClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_observabilityadmin/client/#list_telemetry_rules_for_organization)
         """
 
+    async def list_third_party_telemetry_enrichments(
+        self, **kwargs: Unpack[ListThirdPartyTelemetryEnrichmentsInputTypeDef]
+    ) -> ListThirdPartyTelemetryEnrichmentsOutputTypeDef:
+        """
+        Returns a summary of each third-party telemetry enrichment in your account and
+        Region.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/observabilityadmin/client/list_third_party_telemetry_enrichments.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_observabilityadmin/client/#list_third_party_telemetry_enrichments)
+        """
+
+    async def put_connector_telemetry_manifest(
+        self, **kwargs: Unpack[PutConnectorTelemetryManifestInputTypeDef]
+    ) -> PutConnectorTelemetryManifestOutputTypeDef:
+        """
+        Creates or replaces the telemetry manifest of a connector.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/observabilityadmin/client/put_connector_telemetry_manifest.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_observabilityadmin/client/#put_connector_telemetry_manifest)
+        """
+
     async def start_telemetry_enrichment(self) -> StartTelemetryEnrichmentOutputTypeDef:
         """
         Enables the resource tags for telemetry feature for your account, which
@@ -507,6 +639,26 @@ class CloudWatchObservabilityAdminServiceClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_observabilityadmin/client/#start_telemetry_evaluation_for_organization)
         """
 
+    async def start_telemetry_pipeline_refresh(
+        self, **kwargs: Unpack[StartTelemetryPipelineRefreshInputTypeDef]
+    ) -> dict[str, Any]:
+        """
+        Starts a refresh of an external-cloud telemetry pipeline.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/observabilityadmin/client/start_telemetry_pipeline_refresh.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_observabilityadmin/client/#start_telemetry_pipeline_refresh)
+        """
+
+    async def start_third_party_telemetry_enrichment(
+        self, **kwargs: Unpack[StartThirdPartyTelemetryEnrichmentInputTypeDef]
+    ) -> StartThirdPartyTelemetryEnrichmentOutputTypeDef:
+        """
+        Starts a third-party telemetry enrichment.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/observabilityadmin/client/start_third_party_telemetry_enrichment.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_observabilityadmin/client/#start_third_party_telemetry_enrichment)
+        """
+
     async def stop_telemetry_enrichment(self) -> StopTelemetryEnrichmentOutputTypeDef:
         """
         Disables the resource tags for telemetry feature for your account, stopping the
@@ -532,6 +684,16 @@ class CloudWatchObservabilityAdminServiceClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/observabilityadmin/client/stop_telemetry_evaluation_for_organization.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_observabilityadmin/client/#stop_telemetry_evaluation_for_organization)
+        """
+
+    async def stop_third_party_telemetry_enrichment(
+        self, **kwargs: Unpack[StopThirdPartyTelemetryEnrichmentInputTypeDef]
+    ) -> StopThirdPartyTelemetryEnrichmentOutputTypeDef:
+        """
+        Stops a third-party telemetry enrichment.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/observabilityadmin/client/stop_third_party_telemetry_enrichment.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_observabilityadmin/client/#stop_third_party_telemetry_enrichment)
         """
 
     async def tag_resource(
@@ -640,6 +802,17 @@ class CloudWatchObservabilityAdminServiceClient(AioBaseClient):
 
     @overload  # type: ignore[override]
     def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_connectors"]
+    ) -> ListConnectorsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/observabilityadmin/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_observabilityadmin/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
         self, operation_name: Literal["list_dataset_integrations"]
     ) -> ListDatasetIntegrationsPaginator:
         """
@@ -708,6 +881,17 @@ class CloudWatchObservabilityAdminServiceClient(AioBaseClient):
     def get_paginator(  # type: ignore[override]
         self, operation_name: Literal["list_telemetry_rules"]
     ) -> ListTelemetryRulesPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/observabilityadmin/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_observabilityadmin/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_third_party_telemetry_enrichments"]
+    ) -> ListThirdPartyTelemetryEnrichmentsPaginator:
         """
         Create a paginator for an operation.
 

@@ -78,6 +78,8 @@ public final class ContainerService extends Service {
     private volatile boolean installing;
     private volatile boolean servicesStopped;
     private volatile String provisioningError;
+    /** The running "setup" session installs the desktop too. */
+    private volatile boolean setupWithDesktop;
 
     @Override
     public void onCreate() {
@@ -243,6 +245,7 @@ public final class ContainerService extends Service {
         if (manager == null || !manager.isInstalled()) return;
         provisioningError = null;
         notifyState(stateText());
+        setupWithDesktop = withDesktop;
         String command = loggedScript("provision-base.sh");
         if (withDesktop) {
             command += " && " + loggedScript("provision-desktop.sh");
@@ -256,6 +259,26 @@ public final class ContainerService extends Service {
         if (manager.isDesktopInstalled()) return;
         provisioningError = null;
         startSession("desktop-setup", loggedScript("provision-desktop.sh"));
+    }
+
+    /** Show why the desktop is missing after its setup script ended. */
+    private void reportDesktopProblem(int exitCode) {
+        // Exit 0 without the binaries is not a
+        // failure of the script's exit status:
+        // apt was a no-op over a dpkg database
+        // whose files never landed. Say what is
+        // missing instead of "failed (exit 0)".
+        String problem = manager.desktopInstallProblem();
+        String reason = exitCode == 0
+                ? "incomplete (exit 0): " + problem
+                : "failed (exit " + exitCode + "): " + problem;
+        provisioningError = "Desktop setup " + reason +
+                " — check Desktop and tap Install to retry";
+        String tail = manager.provisionDesktopLogTail();
+        notifyProgress(provisioningError
+                + (tail.isEmpty() ? "" : ": " + tail)
+                + " (log: /g4f-scripts/provision-desktop.log)");
+        notifyState(provisioningError);
     }
 
     /** Start API and, when installed, Desktop exactly once after provisioning. */
@@ -317,6 +340,7 @@ public final class ContainerService extends Service {
             case "desktop":
                 return startSession("desktop", loggedDesktopScript());
             case "setup":
+                setupWithDesktop = false;
                 return startSession("setup", loggedScript("provision-base.sh"));
             case "shell":
             default:
@@ -449,8 +473,18 @@ public final class ContainerService extends Service {
         final String[] env = manager.prootEnv();
         TerminalSession session = TerminalSession.open(id, argv, env, 80, 24,
                 new TerminalSession.Callback() {
+                    // Shown in the log when a setup fails: PRoot's own errors
+                    // come before any script writes its log file.
+                    private String lastOutput = "";
+
                     @Override
                     public void onData(byte[] data) {
+                        if (label.endsWith("setup")) {
+                            String output = lastOutput
+                                    + new String(data, StandardCharsets.UTF_8);
+                            lastOutput = output.substring(
+                                    Math.max(0, output.length() - 2000));
+                        }
                         for (Listener listener : snapshotListeners()) {
                             listener.onTerminalData(id, data);
                         }
@@ -477,6 +511,9 @@ public final class ContainerService extends Service {
                             provisioningError = message;
                         }
                         Log.i(TAG, message);
+                        if (exitCode != 0 && !lastOutput.isEmpty()) {
+                            Log.w(TAG, "Last output of " + label + ":\n" + lastOutput);
+                        }
                         notifyProgress(message);
                         // A failed setup must not leave the UI saying
                         // "Provisioning…" forever. Show a retry hint instead.
@@ -489,6 +526,12 @@ public final class ContainerService extends Service {
                                     Log.w(TAG, "Could not refresh launchers", error);
                                 }
                                 autoStartServices();
+                                // "setup" also runs the desktop script when
+                                // there is no prebuilt base. The API works
+                                // then, but the missing desktop was silent.
+                                if (setupWithDesktop && !manager.isDesktopInstalled()) {
+                                    reportDesktopProblem(exitCode);
+                                }
                             } else {
                                 String reason = exitCode == 0
                                         ? "incomplete (exit 0)"
@@ -509,8 +552,7 @@ public final class ContainerService extends Service {
                                 }
                                 autoStartServices();
                             } else {
-                                provisioningError = "Desktop setup failed (exit " + exitCode +
-                                        ") — tap Desktop to retry";
+                                reportDesktopProblem(exitCode);
                             }
                         }
                         // Refresh after every setup/desktop-setup exit. A

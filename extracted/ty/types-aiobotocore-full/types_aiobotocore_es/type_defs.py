@@ -24,7 +24,10 @@ from typing import Union
 from .literals import (
     AutoTuneDesiredStateType,
     AutoTuneStateType,
+    ClonedBlueGreenScheduledActionTypeType,
     ConfigChangeStatusType,
+    CutoverStatusType,
+    CutoverTargetType,
     DeploymentStatusType,
     DeploymentStrategyType,
     DescribePackagesFilterNameType,
@@ -46,10 +49,12 @@ from .literals import (
     PrincipalTypeType,
     PropertyValueTypeType,
     ReservedElasticsearchInstancePaymentOptionType,
+    RetentionActionType,
     RollbackOnDisableType,
     ScheduledAutoTuneActionTypeType,
     ScheduledAutoTuneSeverityTypeType,
     TLSSecurityPolicyType,
+    TrafficSplitStatusType,
     UpgradeStatusType,
     UpgradeStepType,
     VolumeTypeType,
@@ -98,9 +103,15 @@ __all__ = (
     "CancelElasticsearchServiceSoftwareUpdateRequestTypeDef",
     "CancelElasticsearchServiceSoftwareUpdateResponseTypeDef",
     "CancelledChangePropertyTypeDef",
+    "CatalogConfigurationTypeDef",
+    "CatalogOptionsStatusTypeDef",
+    "CatalogOptionsTypeDef",
     "ChangeProgressDetailsTypeDef",
     "ChangeProgressStageTypeDef",
     "ChangeProgressStatusDetailsTypeDef",
+    "ClonedBlueGreenOptionsTypeDef",
+    "ClonedBlueGreenScheduledActionTypeDef",
+    "ClonedBlueGreenUpgradeDetailsTypeDef",
     "CognitoOptionsStatusTypeDef",
     "CognitoOptionsTypeDef",
     "ColdStorageOptionsTypeDef",
@@ -113,6 +124,8 @@ __all__ = (
     "CreatePackageResponseTypeDef",
     "CreateVpcEndpointRequestTypeDef",
     "CreateVpcEndpointResponseTypeDef",
+    "CutoverOptionsTypeDef",
+    "CutoverRequestOptionsTypeDef",
     "DeleteElasticsearchDomainRequestTypeDef",
     "DeleteElasticsearchDomainResponseTypeDef",
     "DeleteInboundCrossClusterSearchConnectionRequestTypeDef",
@@ -125,6 +138,7 @@ __all__ = (
     "DeleteVpcEndpointResponseTypeDef",
     "DeploymentStrategyOptionsStatusTypeDef",
     "DeploymentStrategyOptionsTypeDef",
+    "DeploymentStrategyOverrideOptionsTypeDef",
     "DescribeDomainAutoTunesRequestTypeDef",
     "DescribeDomainAutoTunesResponseTypeDef",
     "DescribeDomainChangeProgressRequestTypeDef",
@@ -230,11 +244,14 @@ __all__ = (
     "ReservedElasticsearchInstanceOfferingTypeDef",
     "ReservedElasticsearchInstanceTypeDef",
     "ResponseMetadataTypeDef",
+    "RetentionOptionsTypeDef",
     "RevokeVpcEndpointAccessRequestTypeDef",
+    "S3TablesEncryptionConfigurationTypeDef",
     "SAMLIdpTypeDef",
     "SAMLOptionsInputTypeDef",
     "SAMLOptionsOutputTypeDef",
     "ScheduledAutoTuneDetailsTypeDef",
+    "ServiceManagedS3TablesCatalogTypeDef",
     "ServiceSoftwareOptionsTypeDef",
     "SnapshotOptionsStatusTypeDef",
     "SnapshotOptionsTypeDef",
@@ -244,6 +261,11 @@ __all__ = (
     "StorageTypeTypeDef",
     "TagTypeDef",
     "TimestampTypeDef",
+    "TrafficPercentsTypeDef",
+    "TrafficSplitOptionsTypeDef",
+    "TrafficSplitRequestOptionsTypeDef",
+    "UpdateCloneRequestTypeDef",
+    "UpdateCloneResponseTypeDef",
     "UpdateElasticsearchDomainConfigRequestTypeDef",
     "UpdateElasticsearchDomainConfigResponseTypeDef",
     "UpdatePackageRequestTypeDef",
@@ -394,6 +416,21 @@ class ChangeProgressStageTypeDef(TypedDict):
     LastUpdated: NotRequired[datetime]
 
 
+class RetentionOptionsTypeDef(TypedDict):
+    RetentionInHours: NotRequired[int]
+    RetentionAction: NotRequired[RetentionActionType]
+
+
+class ClonedBlueGreenScheduledActionTypeDef(TypedDict):
+    Action: NotRequired[ClonedBlueGreenScheduledActionTypeType]
+    ScheduledTime: NotRequired[datetime]
+
+
+class TrafficPercentsTypeDef(TypedDict):
+    PrimaryReadTrafficPercent: int
+    CloneReadTrafficPercent: int
+
+
 class CognitoOptionsTypeDef(TypedDict):
     Enabled: NotRequired[bool]
     UserPoolId: NotRequired[str]
@@ -467,6 +504,15 @@ class OutboundCrossClusterSearchConnectionStatusTypeDef(TypedDict):
 class PackageSourceTypeDef(TypedDict):
     S3BucketName: NotRequired[str]
     S3Key: NotRequired[str]
+
+
+class CutoverOptionsTypeDef(TypedDict):
+    Target: CutoverTargetType
+    Status: CutoverStatusType
+
+
+class CutoverRequestOptionsTypeDef(TypedDict):
+    Target: CutoverTargetType
 
 
 class DeleteElasticsearchDomainRequestTypeDef(TypedDict):
@@ -708,6 +754,11 @@ class RevokeVpcEndpointAccessRequestTypeDef(TypedDict):
     Account: str
 
 
+class S3TablesEncryptionConfigurationTypeDef(TypedDict):
+    Enabled: NotRequired[bool]
+    KmsKeyArn: NotRequired[str]
+
+
 class SAMLIdpTypeDef(TypedDict):
     MetadataContent: str
     EntityId: str
@@ -722,10 +773,9 @@ class StorageTypeLimitTypeDef(TypedDict):
     LimitValues: NotRequired[list[str]]
 
 
-class UpgradeElasticsearchDomainRequestTypeDef(TypedDict):
-    DomainName: str
-    TargetVersion: str
-    PerformCheckOnly: NotRequired[bool]
+class TrafficSplitRequestOptionsTypeDef(TypedDict):
+    Strategy: Literal["ShiftReadTrafficPercent"]
+    CloneReadTrafficPercent: int
 
 
 class UpgradeStepItemTypeDef(TypedDict):
@@ -854,25 +904,20 @@ class StartElasticsearchServiceSoftwareUpdateResponseTypeDef(TypedDict):
     ResponseMetadata: ResponseMetadataTypeDef
 
 
-class UpgradeElasticsearchDomainResponseTypeDef(TypedDict):
-    DomainName: str
-    TargetVersion: str
-    PerformCheckOnly: bool
-    ChangeProgressDetails: ChangeProgressDetailsTypeDef
-    ResponseMetadata: ResponseMetadataTypeDef
+class ClonedBlueGreenOptionsTypeDef(TypedDict):
+    RetentionOptions: NotRequired[RetentionOptionsTypeDef]
 
 
-class ChangeProgressStatusDetailsTypeDef(TypedDict):
-    ChangeId: NotRequired[str]
-    StartTime: NotRequired[datetime]
-    Status: NotRequired[OverallChangeStatusType]
-    PendingProperties: NotRequired[list[str]]
-    CompletedProperties: NotRequired[list[str]]
-    TotalNumberOfStages: NotRequired[int]
-    ChangeProgressStages: NotRequired[list[ChangeProgressStageTypeDef]]
-    ConfigChangeStatus: NotRequired[ConfigChangeStatusType]
-    LastUpdatedTime: NotRequired[datetime]
-    InitiatedBy: NotRequired[InitiatedByType]
+class ClonedBlueGreenUpgradeDetailsTypeDef(TypedDict):
+    TrafficSplit: NotRequired[TrafficPercentsTypeDef]
+    ScheduledAction: NotRequired[ClonedBlueGreenScheduledActionTypeDef]
+    RetentionInHours: NotRequired[int]
+
+
+class TrafficSplitOptionsTypeDef(TypedDict):
+    Current: TrafficPercentsTypeDef
+    Target: TrafficPercentsTypeDef
+    Status: TrafficSplitStatusType
 
 
 class CognitoOptionsStatusTypeDef(TypedDict):
@@ -1130,6 +1175,10 @@ class ReservedElasticsearchInstanceTypeDef(TypedDict):
     RecurringCharges: NotRequired[list[RecurringChargeTypeDef]]
 
 
+class ServiceManagedS3TablesCatalogTypeDef(TypedDict):
+    EncryptionConfiguration: NotRequired[S3TablesEncryptionConfigurationTypeDef]
+
+
 class SAMLOptionsInputTypeDef(TypedDict):
     Enabled: NotRequired[bool]
     Idp: NotRequired[SAMLIdpTypeDef]
@@ -1152,6 +1201,13 @@ class StorageTypeTypeDef(TypedDict):
     StorageTypeName: NotRequired[str]
     StorageSubTypeName: NotRequired[str]
     StorageTypeLimits: NotRequired[list[StorageTypeLimitTypeDef]]
+
+
+class UpdateCloneRequestTypeDef(TypedDict):
+    DomainName: str
+    TrafficSplitOptions: NotRequired[TrafficSplitRequestOptionsTypeDef]
+    CutoverOptions: NotRequired[CutoverRequestOptionsTypeDef]
+    RetentionOptions: NotRequired[RetentionOptionsTypeDef]
 
 
 class UpgradeHistoryTypeDef(TypedDict):
@@ -1183,8 +1239,31 @@ class AutoTuneOptionsTypeDef(TypedDict):
     MaintenanceSchedules: NotRequired[Sequence[AutoTuneMaintenanceScheduleTypeDef]]
 
 
-class DescribeDomainChangeProgressResponseTypeDef(TypedDict):
-    ChangeProgressStatus: ChangeProgressStatusDetailsTypeDef
+class DeploymentStrategyOverrideOptionsTypeDef(TypedDict):
+    DeploymentStrategy: Literal["ClonedBlueGreen"]
+    ClonedBlueGreenOptions: NotRequired[ClonedBlueGreenOptionsTypeDef]
+
+
+class ChangeProgressStatusDetailsTypeDef(TypedDict):
+    ChangeId: NotRequired[str]
+    StartTime: NotRequired[datetime]
+    Status: NotRequired[OverallChangeStatusType]
+    PendingProperties: NotRequired[list[str]]
+    CompletedProperties: NotRequired[list[str]]
+    TotalNumberOfStages: NotRequired[int]
+    ChangeProgressStages: NotRequired[list[ChangeProgressStageTypeDef]]
+    ConfigChangeStatus: NotRequired[ConfigChangeStatusType]
+    LastUpdatedTime: NotRequired[datetime]
+    InitiatedBy: NotRequired[InitiatedByType]
+    ClonedBlueGreenUpgradeDetails: NotRequired[ClonedBlueGreenUpgradeDetailsTypeDef]
+
+
+class UpdateCloneResponseTypeDef(TypedDict):
+    DomainName: str
+    ChangeId: str
+    CutoverOptions: CutoverOptionsTypeDef
+    TrafficSplitOptions: TrafficSplitOptionsTypeDef
+    RetentionOptions: RetentionOptionsTypeDef
     ResponseMetadata: ResponseMetadataTypeDef
 
 
@@ -1296,6 +1375,10 @@ class DescribeReservedElasticsearchInstancesResponseTypeDef(TypedDict):
     NextToken: NotRequired[str]
 
 
+class CatalogConfigurationTypeDef(TypedDict):
+    ServiceManagedS3Tables: NotRequired[ServiceManagedS3TablesCatalogTypeDef]
+
+
 class AdvancedSecurityOptionsInputTypeDef(TypedDict):
     Enabled: NotRequired[bool]
     InternalUserDatabaseEnabled: NotRequired[bool]
@@ -1343,9 +1426,69 @@ class AutoTuneOptionsInputTypeDef(TypedDict):
 AutoTuneOptionsUnionTypeDef = Union[AutoTuneOptionsTypeDef, AutoTuneOptionsExtraTypeDef]
 
 
+class UpgradeElasticsearchDomainRequestTypeDef(TypedDict):
+    DomainName: str
+    TargetVersion: str
+    PerformCheckOnly: NotRequired[bool]
+    DeploymentStrategyOptions: NotRequired[DeploymentStrategyOverrideOptionsTypeDef]
+
+
+class UpgradeElasticsearchDomainResponseTypeDef(TypedDict):
+    DomainName: str
+    TargetVersion: str
+    PerformCheckOnly: bool
+    DeploymentStrategyOptions: DeploymentStrategyOverrideOptionsTypeDef
+    ChangeProgressDetails: ChangeProgressDetailsTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class DescribeDomainChangeProgressResponseTypeDef(TypedDict):
+    ChangeProgressStatus: ChangeProgressStatusDetailsTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class CatalogOptionsTypeDef(TypedDict):
+    Enabled: bool
+    Catalog: NotRequired[CatalogConfigurationTypeDef]
+
+
 class AdvancedSecurityOptionsStatusTypeDef(TypedDict):
     Options: AdvancedSecurityOptionsTypeDef
     Status: OptionStatusTypeDef
+
+
+class DescribeElasticsearchInstanceTypeLimitsResponseTypeDef(TypedDict):
+    LimitsByRole: dict[str, LimitsTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class CatalogOptionsStatusTypeDef(TypedDict):
+    Options: NotRequired[CatalogOptionsTypeDef]
+    Status: NotRequired[OptionStatusTypeDef]
+
+
+class CreateElasticsearchDomainRequestTypeDef(TypedDict):
+    DomainName: str
+    ElasticsearchVersion: NotRequired[str]
+    ElasticsearchClusterConfig: NotRequired[ElasticsearchClusterConfigTypeDef]
+    EBSOptions: NotRequired[EBSOptionsTypeDef]
+    AccessPolicies: NotRequired[str]
+    SnapshotOptions: NotRequired[SnapshotOptionsTypeDef]
+    VPCOptions: NotRequired[VPCOptionsTypeDef]
+    CognitoOptions: NotRequired[CognitoOptionsTypeDef]
+    EncryptionAtRestOptions: NotRequired[EncryptionAtRestOptionsTypeDef]
+    NodeToNodeEncryptionOptions: NotRequired[NodeToNodeEncryptionOptionsTypeDef]
+    AdvancedOptions: NotRequired[Mapping[str, str]]
+    LogPublishingOptions: NotRequired[Mapping[LogTypeType, LogPublishingOptionTypeDef]]
+    CatalogOptions: NotRequired[CatalogOptionsTypeDef]
+    DomainEndpointOptions: NotRequired[DomainEndpointOptionsTypeDef]
+    AdvancedSecurityOptions: NotRequired[AdvancedSecurityOptionsInputTypeDef]
+    AutoTuneOptions: NotRequired[AutoTuneOptionsInputTypeDef]
+    TagList: NotRequired[Sequence[TagTypeDef]]
+    DeploymentStrategyOptions: NotRequired[DeploymentStrategyOptionsTypeDef]
+    AutomatedSnapshotPauseOptions: NotRequired[AutomatedSnapshotPauseRequestOptionsTypeDef]
+    UseCase: NotRequired[DomainUseCaseType]
+    EngineMode: NotRequired[DomainEngineModeType]
 
 
 class ElasticsearchDomainStatusTypeDef(TypedDict):
@@ -1369,6 +1512,7 @@ class ElasticsearchDomainStatusTypeDef(TypedDict):
     NodeToNodeEncryptionOptions: NotRequired[NodeToNodeEncryptionOptionsTypeDef]
     AdvancedOptions: NotRequired[dict[str, str]]
     LogPublishingOptions: NotRequired[dict[LogTypeType, LogPublishingOptionTypeDef]]
+    CatalogOptions: NotRequired[CatalogOptionsTypeDef]
     ServiceSoftwareOptions: NotRequired[ServiceSoftwareOptionsTypeDef]
     DomainEndpointOptions: NotRequired[DomainEndpointOptionsTypeDef]
     AdvancedSecurityOptions: NotRequired[AdvancedSecurityOptionsTypeDef]
@@ -1378,34 +1522,6 @@ class ElasticsearchDomainStatusTypeDef(TypedDict):
     ModifyingProperties: NotRequired[list[ModifyingPropertiesTypeDef]]
     DeploymentStrategyOptions: NotRequired[DeploymentStrategyOptionsTypeDef]
     AutomatedSnapshotPauseOptions: NotRequired[AutomatedSnapshotPauseOptionsTypeDef]
-    UseCase: NotRequired[DomainUseCaseType]
-    EngineMode: NotRequired[DomainEngineModeType]
-
-
-class DescribeElasticsearchInstanceTypeLimitsResponseTypeDef(TypedDict):
-    LimitsByRole: dict[str, LimitsTypeDef]
-    ResponseMetadata: ResponseMetadataTypeDef
-
-
-class CreateElasticsearchDomainRequestTypeDef(TypedDict):
-    DomainName: str
-    ElasticsearchVersion: NotRequired[str]
-    ElasticsearchClusterConfig: NotRequired[ElasticsearchClusterConfigTypeDef]
-    EBSOptions: NotRequired[EBSOptionsTypeDef]
-    AccessPolicies: NotRequired[str]
-    SnapshotOptions: NotRequired[SnapshotOptionsTypeDef]
-    VPCOptions: NotRequired[VPCOptionsTypeDef]
-    CognitoOptions: NotRequired[CognitoOptionsTypeDef]
-    EncryptionAtRestOptions: NotRequired[EncryptionAtRestOptionsTypeDef]
-    NodeToNodeEncryptionOptions: NotRequired[NodeToNodeEncryptionOptionsTypeDef]
-    AdvancedOptions: NotRequired[Mapping[str, str]]
-    LogPublishingOptions: NotRequired[Mapping[LogTypeType, LogPublishingOptionTypeDef]]
-    DomainEndpointOptions: NotRequired[DomainEndpointOptionsTypeDef]
-    AdvancedSecurityOptions: NotRequired[AdvancedSecurityOptionsInputTypeDef]
-    AutoTuneOptions: NotRequired[AutoTuneOptionsInputTypeDef]
-    TagList: NotRequired[Sequence[TagTypeDef]]
-    DeploymentStrategyOptions: NotRequired[DeploymentStrategyOptionsTypeDef]
-    AutomatedSnapshotPauseOptions: NotRequired[AutomatedSnapshotPauseRequestOptionsTypeDef]
     UseCase: NotRequired[DomainUseCaseType]
     EngineMode: NotRequired[DomainEngineModeType]
 
@@ -1420,6 +1536,7 @@ class UpdateElasticsearchDomainConfigRequestTypeDef(TypedDict):
     AdvancedOptions: NotRequired[Mapping[str, str]]
     AccessPolicies: NotRequired[str]
     LogPublishingOptions: NotRequired[Mapping[LogTypeType, LogPublishingOptionTypeDef]]
+    CatalogOptions: NotRequired[CatalogOptionsTypeDef]
     DomainEndpointOptions: NotRequired[DomainEndpointOptionsTypeDef]
     AdvancedSecurityOptions: NotRequired[AdvancedSecurityOptionsInputTypeDef]
     NodeToNodeEncryptionOptions: NotRequired[NodeToNodeEncryptionOptionsTypeDef]
@@ -1444,6 +1561,7 @@ class ElasticsearchDomainConfigTypeDef(TypedDict):
     NodeToNodeEncryptionOptions: NotRequired[NodeToNodeEncryptionOptionsStatusTypeDef]
     AdvancedOptions: NotRequired[AdvancedOptionsStatusTypeDef]
     LogPublishingOptions: NotRequired[LogPublishingOptionsStatusTypeDef]
+    CatalogOptions: NotRequired[CatalogOptionsStatusTypeDef]
     DomainEndpointOptions: NotRequired[DomainEndpointOptionsStatusTypeDef]
     AdvancedSecurityOptions: NotRequired[AdvancedSecurityOptionsStatusTypeDef]
     AutoTuneOptions: NotRequired[AutoTuneOptionsStatusTypeDef]

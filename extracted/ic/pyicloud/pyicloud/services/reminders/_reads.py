@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 import logging
 from typing import Any, Literal, TypeVar, cast
@@ -66,6 +66,7 @@ class _ListRecords:
     attachments: dict[str, Attachment] = field(default_factory=dict)
     hashtags: dict[str, Hashtag] = field(default_factory=dict)
     recurrence_rules: dict[str, RecurrenceRule] = field(default_factory=dict)
+    raw_reminders: dict[str, CKRecord] = field(default_factory=dict)
 
 
 class RemindersReadAPI:
@@ -124,18 +125,46 @@ class RemindersReadAPI:
     ) -> Iterable[RemindersList]:
         """Fetch lists, optionally reading only identity/zone routing metadata."""
         outcome = state if state is not None else ListDiscoveryState()
-        for zone in self._iter_zone_change_pages(
-            desired_record_types=["List"],
-            results_limit=_LIST_DISCOVERY_PAGE_SIZE,
-        ):
-            _assert_read_success(zone.records, "Fetch reminder lists")
-            for rec in zone.records:
+        for records in self._private_list_pages():
+            _assert_read_success(records, "Fetch reminder lists")
+            for rec in records:
                 if not isinstance(rec, CKRecord) or rec.recordType != "List":
                     continue
                 yield self._list_record(rec, routing_only=routing_only)
         if self._get_shared is None:
             return
         yield from self._shared_lists(routing_only=routing_only, state=outcome)
+
+    def _private_list_pages(self) -> Iterable[Iterable[Any]]:
+        """Select the private zone's list pages, preferring a query.
+
+        The changes feed replays the zone's whole history from the
+        beginning, every reminder edit included, so on a long-used account
+        it takes dozens of pages to reach the few list records. A query of
+        the ``Lists`` pseudo-type returns only the current lists.
+        """
+        pages = self._private_list_query()
+        if pages is not None:
+            return pages
+        return (
+            zone.records
+            for zone in self._iter_zone_change_pages(
+                desired_record_types=["List"],
+                results_limit=_LIST_DISCOVERY_PAGE_SIZE,
+            )
+        )
+
+    def _private_list_query(self) -> list[list[Any]] | None:
+        """Query the private zone's lists; ``None`` on non-auth failures."""
+        try:
+            return self._shared_list_query_pages(self._get_raw(), _REMINDERS_ZONE)
+        except RemindersApiError:
+            return None
+        except PyiCloudAPIResponseException as exc:
+            status = exc.response.status_code if exc.response is not None else exc.code
+            if status in (401, 403):
+                raise
+            return None
 
     def _list_record(self, record: CKRecord, *, routing_only: bool) -> RemindersList:
         """Route lookup does not require unrelated membership assets to decode."""
@@ -241,7 +270,7 @@ class RemindersReadAPI:
     def _shared_list_query_pages(
         self, shared: Any, zone_id: CKZoneID
     ) -> list[list[Any]]:
-        """Collect current ``List`` records from one shared zone via query.
+        """Collect current ``List`` records from one zone via query.
 
         The queryable pseudo-type is ``Lists`` (plural): querying the
         ``List`` record type itself is rejected because that type is not
@@ -265,14 +294,14 @@ class RemindersReadAPI:
                 results_limit=_LIST_DISCOVERY_PAGE_SIZE,
                 continuation=continuation,
             )
-            _assert_read_success(response.records, "Query shared reminder lists")
+            _assert_read_success(response.records, "Query reminder lists")
             pages.append(list(response.records))
             continuation = response.continuationMarker
             if not continuation:
                 return pages
             if continuation in seen_continuations:
                 raise RemindersApiError(
-                    "Shared reminder list query repeated a continuation marker"
+                    "Reminder list query repeated a continuation marker"
                 )
             seen_continuations.add(continuation)
 
@@ -456,11 +485,13 @@ class RemindersReadAPI:
         attachments: dict[str, Attachment],
         hashtags: dict[str, Hashtag],
         recurrence_rules: dict[str, RecurrenceRule],
+        raw_reminders: dict[str, CKRecord],
         download_assets: bool = True,
     ) -> None:
         """Route one compound reminderList record into its typed collection."""
         record_type = rec.recordType
         if record_type == "Reminder":
+            raw_reminders[rec.recordName] = rec
             reminder = self._mapper.record_to_reminder(
                 rec, download_assets=download_assets
             )
@@ -505,6 +536,30 @@ class RemindersReadAPI:
         download_assets: bool = True,
     ) -> ListRemindersResult:
         """Fetch all records for a list using the compound ``reminderList`` query."""
+        result, _ = self.list_reminders_with_records(
+            list_id,
+            include_completed=include_completed,
+            results_limit=results_limit,
+            scope=scope,
+            zone_name=zone_name,
+            zone_owner=zone_owner,
+            max_reminders=max_reminders,
+            download_assets=download_assets,
+        )
+        return result
+
+    def list_reminders_with_records(
+        self,
+        list_id: str,
+        include_completed: bool = False,
+        results_limit: int = 200,
+        scope: str = "private",
+        zone_name: str = "Reminders",
+        zone_owner: str | None = None,
+        max_reminders: int | None = None,
+        download_assets: bool = True,
+    ) -> tuple[ListRemindersResult, dict[str, CKRecord]]:
+        """Fetch a list and keep its raw reminder records for selective hydration."""
         query = CKQueryObject(
             recordType="reminderList",
             filterBy=[
@@ -578,14 +633,28 @@ class RemindersReadAPI:
             allowed_ids=scoped_reminder_ids,
         )
 
-        return ListRemindersResult(
-            reminders=scoped_reminders,
-            alarms=scoped_alarms,
-            triggers=scoped_triggers,
-            attachments=scoped_attachments,
-            hashtags=scoped_hashtags,
-            recurrence_rules=scoped_recurrence_rules,
+        return (
+            ListRemindersResult(
+                reminders=scoped_reminders,
+                alarms=scoped_alarms,
+                triggers=scoped_triggers,
+                attachments=scoped_attachments,
+                hashtags=scoped_hashtags,
+                recurrence_rules=scoped_recurrence_rules,
+            ),
+            collected.raw_reminders,
         )
+
+    def hydrate_reminders(
+        self, reminders: Sequence[Reminder], records: dict[str, CKRecord]
+    ) -> list[Reminder]:
+        """Re-map selected reminders from raw records, downloading their assets."""
+        return [
+            self._mapper.record_to_reminder(records[item.id])
+            if item.id in records
+            else item
+            for item in reminders
+        ]
 
     def _collect_list_records(
         self,
@@ -631,6 +700,7 @@ class RemindersReadAPI:
                     attachments=collected.attachments,
                     hashtags=collected.hashtags,
                     recurrence_rules=collected.recurrence_rules,
+                    raw_reminders=collected.raw_reminders,
                     download_assets=download_assets,
                 )
 

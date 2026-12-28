@@ -5,7 +5,6 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-homepage.workspace = true
 description = "soldr host-platform leaf: the one crate that selects Windows/Linux/macOS mechanics"
 publish = false
 
@@ -18,6 +17,9 @@ publish = false
 # `running-process` is the external process-creation boundary, consumed as an
 # exact crates.io pin. soldr#2837 retired the vendored `_vender/` submodule and
 # the workspace [patch] tables that used to redirect it.
+
+[lib]
+doctest = false
 
 [dependencies]
 thiserror = { workspace = true }
@@ -41,6 +43,7 @@ windows-sys = { version = "0.61", features = [
     "Win32_System_Console",
     "Win32_Storage_FileSystem",
     "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_LibraryLoader",
     "Win32_System_ProcessStatus",
     "Win32_System_SystemInformation",
     "Win32_System_Threading",

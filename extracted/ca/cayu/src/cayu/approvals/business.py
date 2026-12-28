@@ -72,7 +72,7 @@ if TYPE_CHECKING:
     from cayu.applications import CayuApp
     from cayu.context.thinking import ThinkingConfig
 
-BUSINESS_APPROVAL_ROUTING_METADATA_KEY = "cayu:business_approval_routing"
+BUSINESS_APPROVAL_ROUTING_METADATA_KEY = approval_support.BUSINESS_APPROVAL_ROUTING_METADATA_KEY
 BUSINESS_APPROVAL_ROUTING_KIND = "cayu.business_approval.routing.v1"
 BUSINESS_APPROVAL_RESOLUTION_METADATA_KEY = (
     approval_support.BUSINESS_APPROVAL_RESOLUTION_METADATA_KEY
@@ -310,7 +310,9 @@ async def resolve_business_approval(
     ``await`` time, before any event is consumed —
     ``events = await resolve_business_approval(...)`` then iterate. The
     approved tool sees the stamped record via
-    ``ToolContext.metadata["cayu:business_approval"]``; the model does not see
+    ``ToolContext.metadata["cayu:business_approval"]``. When the environment has a vault,
+    the event's stamp leaves out ``required_tier`` and ``chain``, which the policy computed.
+    The model does not see
     approve-path metadata, so a condition that must steer the model has to be
     surfaced by the tool's own result. The gate is an application affordance,
     not a security boundary: ``approver_id``/``approver_tier`` are

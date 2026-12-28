@@ -5,10 +5,12 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import hashlib
+import logging
 import traceback as traceback_module
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime
+from functools import partial
 from typing import Any, NoReturn
 
 from cayu._task_wait import (
@@ -33,6 +35,7 @@ from cayu.connections.models import MODEL_SLOT_METADATA_KEY, session_model_slot
 from cayu.context.base import validate_context_messages
 from cayu.deadlines import (
     EXECUTION_DEADLINE_METADATA_KEY,
+    ExecutionDeadlineExceeded,
     current_execution_deadline,
     effective_deadline,
 )
@@ -80,6 +83,7 @@ from cayu.knowledge.scopes import (
 )
 from cayu.messages import Message, MessageRole, detach_message
 from cayu.providers.retry_policy import RetryPolicy
+from cayu.resource_access import current_binding
 from cayu.runtime import _approval_support as approval_support
 from cayu.runtime import _execution_profile_admission as execution_profile_admission
 from cayu.runtime import _execution_profile_continuation as execution_profile_continuation
@@ -129,6 +133,7 @@ from cayu.runtime._session_tool_discovery import (
 from cayu.runtime._task_execution_admission import (
     require_ordinary_session_execution,
     require_unretired_task_session_identity,
+    session_identity_retired,
 )
 from cayu.runtime._tool_invocation.admission import ToolInvocationAdmission
 from cayu.runtime.build_provenance import current_runtime_build_provenance
@@ -155,6 +160,7 @@ from cayu.sessions._execution_profile_rules import (
     _session_metadata_with_model_projection,
     session_model_projection_cursor,
 )
+from cayu.sessions._fork_evidence import GRANT_RESET_EVENT_SUFFIX, fork_evidence_event_ids
 from cayu.sessions._fork_simulation import (
     FORK_SIMULATED_TOOLS_METADATA_KEY,
     fork_simulated_tools,
@@ -188,6 +194,7 @@ from cayu.sessions.forks import (
     ForkExecutionProfileDecisionRecord,
     ForkExecutionProfileSelection,
     ForkRefusalReason,
+    ForkRefused,
     ForkRequestConflict,
     ForkSystemPromptPolicy,
     ForkSystemPromptReplacement,
@@ -220,6 +227,7 @@ from cayu.sessions.requests import (
     _fork_initial_invocation_request_sha256,
     copy_fork_session_request,
     runtime_inbox_ask,
+    runtime_successor_seed,
 )
 from cayu.sessions.store import SessionStore
 from cayu.sessions.transcript_input import system_prompt_messages_sha256
@@ -242,6 +250,8 @@ from cayu.workspaces.observation_recovery import (
     retain_workspace_observation_pending_cancellation_requests,
 )
 from cayu.workspaces.revisions import WorkspaceForkLineage, WorkspaceForkLineageStatus
+
+logger = logging.getLogger(__name__)
 
 _FORKABLE_SESSION_STATUSES = _session_checkpoint_admission._RESUMABLE_SESSION_STATUSES
 _INTERRUPTED_FORK_WITHOUT_CHECKPOINT_MESSAGE = (
@@ -373,6 +383,22 @@ def _validate_fork_source_checkpoint_state(
             "Retry the interruption before forking it.",
         )
     return source_checkpoint
+
+
+def generated_fork_session_id(request: ForkSessionRequest) -> str:
+    """The id a prepared fork request without ``session_id`` gives its child."""
+
+    logical_fork_id = hashlib.sha256(
+        canonical_durable_json_bytes(
+            request.model_dump(mode="json", warnings=False),
+            "generated_session_fork_identity",
+        )
+    ).hexdigest()
+    return generate_child_session_id(
+        kind=ChildSessionKind.SESSION_FORK,
+        parent_session_id=request.source_session_id,
+        logical_spawn_id=logical_fork_id,
+    )
 
 
 def _prompt_fork_matches_prepared(existing: Session, prepared: Session) -> bool:
@@ -710,6 +736,44 @@ class _ForkPromptWorkflow:
             }
         )
 
+    async def withdraw_effect(
+        self,
+        *,
+        session_store: SessionStore,
+        source_session_id: str,
+    ) -> None:
+        """Take back the intent of a fork that was refused, so the source can go on.
+
+        Creating the child reads this intent in its own transaction, so an attempt of the
+        same request that comes later is refused, and one that got ahead has its child as
+        the proof (``complete_effect``).
+        """
+
+        intent = self.intent
+        if intent is None:
+            return
+
+        def withdraw_prompt_transition_intent(
+            _current_source: Session,
+            source_checkpoint: dict[str, Any] | None,
+        ) -> dict[str, Any] | None:
+            if source_checkpoint is None:
+                return None
+            updated = copy_durable_record(source_checkpoint, "checkpoint")
+            intent_ledger = _prompt_transition._PromptTransitionIntentLedger.from_checkpoint(
+                updated,
+                required=False,
+            )
+            if intent_ledger.withdraw(intent):
+                intent_ledger.store_in(updated)
+            return updated
+
+        await session_store.publish_checkpoint_and_events(
+            source_session_id,
+            checkpoint_transform=withdraw_prompt_transition_intent,
+            events=[],
+        )
+
     async def complete_effect(
         self,
         *,
@@ -727,12 +791,14 @@ class _ForkPromptWorkflow:
             _current_source: Session,
             source_checkpoint: dict[str, Any] | None,
         ) -> dict[str, Any]:
-            if source_checkpoint is None:
-                raise RuntimeError("Prompt-anatomy transition intent disappeared.")
-            updated = copy_durable_record(source_checkpoint, "checkpoint")
+            updated = (
+                {}
+                if source_checkpoint is None
+                else copy_durable_record(source_checkpoint, "checkpoint")
+            )
             intent_ledger = _prompt_transition._PromptTransitionIntentLedger.from_checkpoint(
                 updated,
-                required=True,
+                required=False,
             )
             if self.intent is None:
                 raise AssertionError("Prompt succession lost its durable intent identity.")
@@ -759,6 +825,12 @@ class _ForkPromptWorkflow:
         if self.succession is None:
             return ordinary_event
         return self.succession.raw_fork_event(created)
+
+
+def _destination_conflict() -> ForkRequestConflict:
+    return ForkRequestConflict(
+        "Existing fork destination conflicts with the exact profiled request."
+    )
 
 
 def _fork_request_ceilings(
@@ -824,6 +896,36 @@ _FORK_OVERLAY_INVOCATION_COMPONENTS = frozenset(
         ExecutionProfileComponentClass.FINALIZATION,
     }
 )
+
+
+# What the store raises inside the transaction that would create the child, which rolls it
+# back. Anything else, such as a lost connection, leaves open whether the child exists.
+_REFUSED_BEFORE_THE_CHILD = (
+    ExecutionDeadlineExceeded,
+    ForkRefused,
+    SessionForkSourceNotFound,
+    SessionRunFenced,
+    ValueError,
+)
+
+
+@dataclass(slots=True)
+class _UnusedForkIntent:
+    """Withdraws the intent a fork left on its source, set while no child can exist."""
+
+    withdraw: Callable[[], Awaitable[None]] | None = None
+
+    async def take_back(self) -> None:
+        withdraw, self.withdraw = self.withdraw, None
+        if withdraw is None:
+            return
+        try:
+            await withdraw()
+        except KeyError:
+            pass  # The source was deleted, and its intent with it.
+        except Exception:
+            # The refusal is the answer. The same request sent again withdraws it too.
+            logger.warning("A refused fork left its intent on the source.", exc_info=True)
 
 
 class SessionFork:
@@ -1021,7 +1123,10 @@ class SessionFork:
         store_resolved_source_session_id: str | None = None,
         fork_controller: VerifiedForkController | None = None,
     ) -> AsyncGenerator[Event, None]:
-        """Fork, rolling back an isolated workspace branch the child never got."""
+        """Fork, or return the child that an identical fork published first.
+
+        Rolls back an isolated workspace branch the child never got.
+        """
 
         arguments: dict[str, Any] = {
             "request_sha256": request_sha256,
@@ -1030,31 +1135,49 @@ class SessionFork:
             "fork_controller": fork_controller,
         }
         pending = _fork_workspaces.PendingForkBranch()
+        intent = _UnusedForkIntent()
+        arguments["unused_intent"] = intent
+        answered = False
         try:
             async for event in self.fork_session(request, pending=pending, **arguments):
+                answered = True
                 yield event
             return
         except Exception:
-            child_session_id = None if pending.entry is None else pending.entry.child_session_id
-            # A concurrent identical fork published first: replay its child.
-            if child_session_id is None or await self.session_store.load(child_session_id) is None:
+            # Another fork may have taken the destination first. Then this one is answered
+            # as if it had come later: with the child, which may have run since, if the
+            # request was the same, and with a conflict otherwise.
+            if answered or not await self._destination_exists(request):
                 raise
         finally:
-            await pending.discard()
-        async for event in self.fork_session(request, pending=pending, **arguments):
-            yield event
+            try:
+                await pending.discard()
+            finally:
+                await intent.take_back()
+        try:
+            async for event in self.fork_session(request, pending=pending, **arguments):
+                yield event
+        finally:
+            await intent.take_back()
+
+    async def _destination_exists(self, request: ForkSessionRequest) -> bool:
+        # On its own, so that no traceback of a refused fork holds that session's content.
+        destination = request.session_id or generated_fork_session_id(request)
+        return await self.session_store.load(destination) is not None
 
     async def fork_session(
         self,
         request: ForkSessionRequest,
         *,
         pending: _fork_workspaces.PendingForkBranch,
+        unused_intent: _UnusedForkIntent,
         request_sha256: str,
         accepted_request_sha256s: tuple[str, ...],
         store_resolved_source_session_id: str | None = None,
         fork_controller: VerifiedForkController | None = None,
     ) -> AsyncGenerator[Event, None]:
         request = copy_fork_session_request(request)
+        seed = runtime_successor_seed(request)
         overlay = request.overlay
         verified_controller: VerifiedForkController | None = None
         if overlay is not None:
@@ -1097,20 +1220,22 @@ class SessionFork:
         runtime_generated_session_id: str | None = None
         destination_session_id = request.session_id
         if destination_session_id is None:
-            logical_fork_id = hashlib.sha256(
-                canonical_durable_json_bytes(
-                    request.model_dump(mode="json", warnings=False),
-                    "generated_session_fork_identity",
-                )
-            ).hexdigest()
-            runtime_generated_session_id = generate_child_session_id(
-                kind=ChildSessionKind.SESSION_FORK,
-                parent_session_id=request.source_session_id,
-                logical_spawn_id=logical_fork_id,
-            )
+            runtime_generated_session_id = generated_fork_session_id(request)
             destination_session_id = runtime_generated_session_id
         if destination_session_id is not None:
             existing_descendant = await self.session_store.load(destination_session_id)
+            if existing_descendant is None and (
+                runtime_generated_session_id is None
+                and current_binding() is not None
+                and await session_identity_retired(
+                    destination_session_id,
+                    session_store=self.session_store,
+                    task_store=self._task_store,
+                    redactor=self._secret_redactor,
+                )
+            ):
+                # What a scoped caller is told of an ID that somebody else's session has.
+                raise _destination_conflict()
             if existing_descendant is None:
                 await require_unretired_task_session_identity(
                     destination_session_id,
@@ -1168,15 +1293,14 @@ class SessionFork:
                 ):
                     existing_descendant = None
                     relationship = None
-                    raise ForkRequestConflict(
-                        "Existing fork destination conflicts with the exact profiled request."
-                    ) from None
-                evidence_ids = (
-                    [relationship.decision.event_id] if relationship.decision is not None else []
-                ) + [
+                    raise _destination_conflict() from None
+                evidence_ids = fork_evidence_event_ids(
                     relationship.fork_event_id,
-                    f"{relationship.fork_event_id}:targeted-tool-grants-reset",
-                ]
+                    decision_event_id=(
+                        None if relationship.decision is None else relationship.decision.event_id
+                    ),
+                    seeded=seed is not None,
+                )
                 persisted_events: list[Event] = []
                 for evidence_id in evidence_ids:
                     records = await self.session_store.query_events(
@@ -1306,6 +1430,8 @@ class SessionFork:
         except ValueError:
             del source_session
             raise
+        if seed is not None:
+            seed.require_source(source_session)
         fork_deadline = effective_deadline(
             current_execution_deadline(), source_session.execution_deadline
         )
@@ -2166,6 +2292,9 @@ class SessionFork:
             source_checkpoint = validate_source_checkpoint(current_source, source_checkpoint)
             if require_prepared_intent:
                 prompt_workflow.require_prepared_intent(source_checkpoint)
+            if seed is not None:
+                seed.require_source(current_source)
+                return seed.checkpoint()
             if not request.copy_checkpoint:
                 # Nothing is copied, so a pending approval stays with the source.
                 return None
@@ -2198,6 +2327,7 @@ class SessionFork:
         ) -> bool:
             return (
                 (expected_fork_transcript is None or messages == expected_fork_transcript)
+                and (seed is None or source_snapshot.cursor == seed.source_transcript_cursor)
                 and (
                     expected_source_snapshot is None
                     or (
@@ -2214,7 +2344,7 @@ class SessionFork:
 
         inherited_taint_labels = await self._tool_admission.prior_taint_labels(
             session_id=source_session.id,
-            policy=source_registered_agent.tool_policy,
+            registered_agent=source_registered_agent,
             request_metadata=source_session.metadata,
         )
         fork_metadata = copy_durable_metadata(request.metadata)
@@ -2435,6 +2565,12 @@ class SessionFork:
             task_store=self._task_store,
             redactor=self._secret_redactor,
         )
+        withdraw_intent = partial(
+            prompt_workflow.withdraw_effect,
+            session_store=self.session_store,
+            source_session_id=source_session.id,
+        )
+        unused_intent.withdraw = withdraw_intent
         fork_session = await prompt_workflow.prepare_effect(
             session_store=self.session_store,
             source_session=source_session,
@@ -2571,7 +2707,7 @@ class SessionFork:
         raw_grant_reset_event = event_with_runtime_envelope_authority(
             event_with_runtime_generated_id(
                 Event(
-                    id=f"{fork_event.id}:targeted-tool-grants-reset",
+                    id=f"{fork_event.id}{GRANT_RESET_EVENT_SUFFIX}",
                     type=EventType.TARGETED_TOOL_GRANT_FORK_RESET,
                     session_id=fork_session.id,
                     timestamp=fork_session.created_at,
@@ -2675,6 +2811,10 @@ class SessionFork:
         )
         prepared_events.append(fork_event)
         prepared_events.append(grant_reset_event)
+        if seed is not None:
+            prepared_events.append(
+                self._event_writer.prepare(seed.event(fork_session, fork_event_id=fork_event.id))
+            )
         tool_discovery_initializer = _tool_discovery_operation_initializer(
             registered_agent,
             effective_tool_capability_ceiling,
@@ -2702,6 +2842,8 @@ class SessionFork:
                     fork_session,
                 ):
                     if initial_error is not None:
+                        if isinstance(initial_error, _REFUSED_BEFORE_THE_CHILD):
+                            unused_intent.withdraw = withdraw_intent
                         raise initial_error
                     raise RuntimeError(
                         "Profiled fork publication returned no authoritative result."
@@ -2767,6 +2909,8 @@ class SessionFork:
         ]:
             try:
                 fork_deadline.require_admission("fork_creation")
+                # From here the child may exist, unless the store's own refusal says not.
+                unused_intent.withdraw = None
                 raw_result = await self.session_store.create_profiled_fork(
                     source_session_id=source_session.id,
                     fork=fork_session.model_copy(deep=True),
@@ -2781,6 +2925,11 @@ class SessionFork:
                     events=[copy_event(event) for event in prepared_events],
                     transcript_validator=transcript_validator,
                     operation_initializer=tool_discovery_initializer,
+                    max_controller_forks=(
+                        None
+                        if verified_controller is None
+                        else verified_controller.controller.max_forks
+                    ),
                 )
                 try:
                     result = copy_profiled_session_fork_result(raw_result)

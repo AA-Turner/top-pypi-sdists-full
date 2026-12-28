@@ -32,17 +32,25 @@ from botocore.exceptions import ClientError as BotocoreClientError
 from .paginator import (
     DescribeStreamPaginator,
     ListChannelsPaginator,
+    ListQueuesPaginator,
     ListShardsPaginator,
     ListStreamConsumersPaginator,
     ListStreamsPaginator,
 )
 from .type_defs import (
+    AcknowledgeDeadLetterQueueRecordsInputTypeDef,
+    AcknowledgeDeadLetterQueueRecordsOutputTypeDef,
+    AcknowledgeQueueRecordsInputTypeDef,
+    AcknowledgeQueueRecordsOutputTypeDef,
     AddTagsToStreamInputTypeDef,
     CreateChannelInputTypeDef,
     CreateChannelOutputTypeDef,
+    CreateQueueInputTypeDef,
+    CreateQueueOutputTypeDef,
     CreateStreamInputTypeDef,
     DecreaseStreamRetentionPeriodInputTypeDef,
     DeleteChannelInputTypeDef,
+    DeleteQueueInputTypeDef,
     DeleteResourcePolicyInputTypeDef,
     DeleteStreamInputTypeDef,
     DeregisterStreamConsumerInputTypeDef,
@@ -50,6 +58,8 @@ from .type_defs import (
     DescribeChannelInputTypeDef,
     DescribeChannelOutputTypeDef,
     DescribeLimitsOutputTypeDef,
+    DescribeQueueInputTypeDef,
+    DescribeQueueOutputTypeDef,
     DescribeStreamConsumerInputTypeDef,
     DescribeStreamConsumerOutputTypeDef,
     DescribeStreamInputTypeDef,
@@ -69,6 +79,8 @@ from .type_defs import (
     IncreaseStreamRetentionPeriodInputTypeDef,
     ListChannelsInputTypeDef,
     ListChannelsOutputTypeDef,
+    ListQueuesInputTypeDef,
+    ListQueuesOutputTypeDef,
     ListShardsInputTypeDef,
     ListShardsOutputTypeDef,
     ListStreamConsumersInputTypeDef,
@@ -85,9 +97,15 @@ from .type_defs import (
     PutRecordsInputTypeDef,
     PutRecordsOutputTypeDef,
     PutResourcePolicyInputTypeDef,
+    ReceiveDeadLetterQueueRecordsInputTypeDef,
+    ReceiveDeadLetterQueueRecordsOutputTypeDef,
+    ReceiveQueueRecordsInputTypeDef,
+    ReceiveQueueRecordsOutputTypeDef,
     RegisterStreamConsumerInputTypeDef,
     RegisterStreamConsumerOutputTypeDef,
     RemoveTagsFromStreamInputTypeDef,
+    RestoreDeadLetterQueueRecordsInputTypeDef,
+    RestoreDeadLetterQueueRecordsOutputTypeDef,
     SplitShardInputTypeDef,
     StartStreamEncryptionInputTypeDef,
     StopStreamEncryptionInputTypeDef,
@@ -99,7 +117,13 @@ from .type_defs import (
     UpdateAccountSettingsOutputTypeDef,
     UpdateChannelInputTypeDef,
     UpdateChannelOutputTypeDef,
+    UpdateDeadLetterQueueRecordsVisibilityInputTypeDef,
+    UpdateDeadLetterQueueRecordsVisibilityOutputTypeDef,
     UpdateMaxRecordSizeInputTypeDef,
+    UpdateQueueInputTypeDef,
+    UpdateQueueOutputTypeDef,
+    UpdateQueueRecordsVisibilityInputTypeDef,
+    UpdateQueueRecordsVisibilityOutputTypeDef,
     UpdateShardCountInputTypeDef,
     UpdateShardCountOutputTypeDef,
     UpdateStreamModeInputTypeDef,
@@ -134,6 +158,7 @@ class Exceptions(BaseClientExceptions):
     ProvisionedThroughputExceededException: type[BotocoreClientError]
     ResourceInUseException: type[BotocoreClientError]
     ResourceNotFoundException: type[BotocoreClientError]
+    ThrottlingException: type[BotocoreClientError]
     ValidationException: type[BotocoreClientError]
 
 class KinesisClient(AioBaseClient):
@@ -171,6 +196,27 @@ class KinesisClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_kinesis/client/#generate_presigned_url)
         """
 
+    async def acknowledge_dead_letter_queue_records(
+        self, **kwargs: Unpack[AcknowledgeDeadLetterQueueRecordsInputTypeDef]
+    ) -> AcknowledgeDeadLetterQueueRecordsOutputTypeDef:
+        """
+        Acknowledges up to 10 dead-letter records in the specified queue, so the queue
+        doesn't return them again.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/kinesis/client/acknowledge_dead_letter_queue_records.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_kinesis/client/#acknowledge_dead_letter_queue_records)
+        """
+
+    async def acknowledge_queue_records(
+        self, **kwargs: Unpack[AcknowledgeQueueRecordsInputTypeDef]
+    ) -> AcknowledgeQueueRecordsOutputTypeDef:
+        """
+        Acknowledges up to 10 records from the specified queue.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/kinesis/client/acknowledge_queue_records.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_kinesis/client/#acknowledge_queue_records)
+        """
+
     async def add_tags_to_stream(
         self, **kwargs: Unpack[AddTagsToStreamInputTypeDef]
     ) -> EmptyResponseMetadataTypeDef:
@@ -190,6 +236,16 @@ class KinesisClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/kinesis/client/create_channel.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_kinesis/client/#create_channel)
+        """
+
+    async def create_queue(
+        self, **kwargs: Unpack[CreateQueueInputTypeDef]
+    ) -> CreateQueueOutputTypeDef:
+        """
+        Creates a queue on the specified data stream.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/kinesis/client/create_queue.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_kinesis/client/#create_queue)
         """
 
     async def create_stream(
@@ -223,11 +279,21 @@ class KinesisClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_kinesis/client/#delete_channel)
         """
 
+    async def delete_queue(
+        self, **kwargs: Unpack[DeleteQueueInputTypeDef]
+    ) -> EmptyResponseMetadataTypeDef:
+        """
+        Deletes the specified queue.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/kinesis/client/delete_queue.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_kinesis/client/#delete_queue)
+        """
+
     async def delete_resource_policy(
         self, **kwargs: Unpack[DeleteResourcePolicyInputTypeDef]
     ) -> EmptyResponseMetadataTypeDef:
         """
-        Delete a policy for the specified data stream or consumer.
+        Delete a policy for the specified data stream, consumer, or queue.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/kinesis/client/delete_resource_policy.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_kinesis/client/#delete_resource_policy)
@@ -277,6 +343,17 @@ class KinesisClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/kinesis/client/describe_limits.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_kinesis/client/#describe_limits)
+        """
+
+    async def describe_queue(
+        self, **kwargs: Unpack[DescribeQueueInputTypeDef]
+    ) -> DescribeQueueOutputTypeDef:
+        """
+        Returns a description of the specified queue, including its status, the data
+        stream it delivers records from, and its configuration attributes.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/kinesis/client/describe_queue.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_kinesis/client/#describe_queue)
         """
 
     async def describe_stream(
@@ -345,7 +422,7 @@ class KinesisClient(AioBaseClient):
         self, **kwargs: Unpack[GetResourcePolicyInputTypeDef]
     ) -> GetResourcePolicyOutputTypeDef:
         """
-        Returns a policy attached to the specified data stream or consumer.
+        Returns a policy attached to the specified data stream, consumer, or queue.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/kinesis/client/get_resource_policy.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_kinesis/client/#get_resource_policy)
@@ -380,6 +457,17 @@ class KinesisClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/kinesis/client/list_channels.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_kinesis/client/#list_channels)
+        """
+
+    async def list_queues(
+        self, **kwargs: Unpack[ListQueuesInputTypeDef]
+    ) -> ListQueuesOutputTypeDef:
+        """
+        Returns a summary of each queue in the Amazon Web Services account and Region
+        used by the request.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/kinesis/client/list_queues.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_kinesis/client/#list_queues)
         """
 
     async def list_shards(
@@ -467,10 +555,31 @@ class KinesisClient(AioBaseClient):
         self, **kwargs: Unpack[PutResourcePolicyInputTypeDef]
     ) -> EmptyResponseMetadataTypeDef:
         """
-        Attaches a resource-based policy to a data stream or registered consumer.
+        Attaches a resource-based policy to a data stream, a queue, or an enhanced
+        fan-out consumer.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/kinesis/client/put_resource_policy.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_kinesis/client/#put_resource_policy)
+        """
+
+    async def receive_dead_letter_queue_records(
+        self, **kwargs: Unpack[ReceiveDeadLetterQueueRecordsInputTypeDef]
+    ) -> ReceiveDeadLetterQueueRecordsOutputTypeDef:
+        """
+        Receives up to 10 dead-letter records from the specified queue.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/kinesis/client/receive_dead_letter_queue_records.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_kinesis/client/#receive_dead_letter_queue_records)
+        """
+
+    async def receive_queue_records(
+        self, **kwargs: Unpack[ReceiveQueueRecordsInputTypeDef]
+    ) -> ReceiveQueueRecordsOutputTypeDef:
+        """
+        Receives up to 10 records from the specified queue.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/kinesis/client/receive_queue_records.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_kinesis/client/#receive_queue_records)
         """
 
     async def register_stream_consumer(
@@ -491,6 +600,16 @@ class KinesisClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/kinesis/client/remove_tags_from_stream.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_kinesis/client/#remove_tags_from_stream)
+        """
+
+    async def restore_dead_letter_queue_records(
+        self, **kwargs: Unpack[RestoreDeadLetterQueueRecordsInputTypeDef]
+    ) -> RestoreDeadLetterQueueRecordsOutputTypeDef:
+        """
+        Restores up to 10 dead-letter records in the specified queue.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/kinesis/client/restore_dead_letter_queue_records.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_kinesis/client/#restore_dead_letter_queue_records)
         """
 
     async def split_shard(
@@ -578,6 +697,17 @@ class KinesisClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_kinesis/client/#update_channel)
         """
 
+    async def update_dead_letter_queue_records_visibility(
+        self, **kwargs: Unpack[UpdateDeadLetterQueueRecordsVisibilityInputTypeDef]
+    ) -> UpdateDeadLetterQueueRecordsVisibilityOutputTypeDef:
+        """
+        Changes the visibility timeout of up to 10 dead-letter records that you have
+        received from the specified queue but not yet acknowledged.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/kinesis/client/update_dead_letter_queue_records_visibility.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_kinesis/client/#update_dead_letter_queue_records_visibility)
+        """
+
     async def update_max_record_size(
         self, **kwargs: Unpack[UpdateMaxRecordSizeInputTypeDef]
     ) -> EmptyResponseMetadataTypeDef:
@@ -587,6 +717,27 @@ class KinesisClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/kinesis/client/update_max_record_size.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_kinesis/client/#update_max_record_size)
+        """
+
+    async def update_queue(
+        self, **kwargs: Unpack[UpdateQueueInputTypeDef]
+    ) -> UpdateQueueOutputTypeDef:
+        """
+        Updates the configuration attributes of the specified queue.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/kinesis/client/update_queue.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_kinesis/client/#update_queue)
+        """
+
+    async def update_queue_records_visibility(
+        self, **kwargs: Unpack[UpdateQueueRecordsVisibilityInputTypeDef]
+    ) -> UpdateQueueRecordsVisibilityOutputTypeDef:
+        """
+        Changes the visibility timeout of up to 10 records that you have received from
+        the specified queue but not yet acknowledged.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/kinesis/client/update_queue_records_visibility.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_kinesis/client/#update_queue_records_visibility)
         """
 
     async def update_shard_count(
@@ -647,6 +798,17 @@ class KinesisClient(AioBaseClient):
     def get_paginator(  # type: ignore[override]
         self, operation_name: Literal["list_channels"]
     ) -> ListChannelsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/kinesis/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_kinesis/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_queues"]
+    ) -> ListQueuesPaginator:
         """
         Create a paginator for an operation.
 

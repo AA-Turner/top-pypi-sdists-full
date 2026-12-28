@@ -806,14 +806,16 @@ def visualize_object_predictions(
                         thickness=text_th,
                     )
             else:
-                # draw mask, blending only the rows and columns it covers since the rest stays the same
-                bool_mask = object_prediction.mask.bool_mask
-                rows = np.flatnonzero(bool_mask.any(axis=1))
-                cols = np.flatnonzero(bool_mask.any(axis=0))
-                if rows.size:
-                    y1, y2, x1, x2 = rows[0], rows[-1] + 1, cols[0], cols[-1] + 1
-                    rgb_mask = apply_color_mask(bool_mask[y1:y2, x1:x2], color or (0, 0, 0))
-                    image[y1:y2, x1:x2] = cv2.addWeighted(image[y1:y2, x1:x2], 1, rgb_mask, 0.6, 0)
+                # draw mask, filling and blending only the part of the image it covers
+                minx, miny, maxx, maxy = object_prediction.bbox.to_xyxy()
+                left, top = int(minx), int(miny)
+                region = image[top : int(np.ceil(maxy)), left : int(np.ceil(maxx))]
+                if region.size:
+                    outline = [
+                        (np.reshape(polygon, (-1, 2)) - (left, top)).ravel().tolist() for polygon in segmentation
+                    ]
+                    bool_mask = get_bool_mask_from_coco_segmentation(outline, region.shape[1], region.shape[0])
+                    region[:] = cv2.addWeighted(region, 1, apply_color_mask(bool_mask, color or (0, 0, 0)), 0.6, 0)
 
         # add bboxes to image if is_obb_pred=False
         if not is_obb_pred:
@@ -860,7 +862,7 @@ def visualize_object_predictions(
     return {"image": image, "elapsed_time": elapsed_time}
 
 
-def get_coco_segmentation_from_bool_mask(bool_mask: np.ndarray) -> list[list[float]]:
+def get_coco_segmentation_from_bool_mask(bool_mask: np.ndarray, origin: tuple[int, int] = (0, 0)) -> list[list[float]]:
     """Convert boolean mask to COCO segmentation format.
 
     Converts a 2D boolean mask to COCO polygon format:
@@ -872,6 +874,10 @@ def get_coco_segmentation_from_bool_mask(bool_mask: np.ndarray) -> list[list[flo
 
     The polygons follow the outer edges of the mask pixels, the way COCO reads them, so a mask
     covering columns 0 to 9 gives a polygon from x=0 to x=10 with the same area and bbox as the mask.
+
+    Args:
+        bool_mask: Mask to convert.
+        origin: (x, y) of the top left mask pixel, for a mask cut out of a larger one.
     """
     # Generate polygons from mask
     # drop batch or channel axes only, so a mask that is one row or one column tall stays 2D
@@ -893,7 +899,7 @@ def get_coco_segmentation_from_bool_mask(bool_mask: np.ndarray) -> list[list[flo
     # Convert polygon to coco segmentation
     coco_segmentation = []
     for polygon in polygons:
-        points = (polygon.reshape(-1, 2) + 1) // 2
+        points = (polygon.reshape(-1, 2) + 1) // 2 + origin
         # corners and diagonal steps map onto the same edge point twice, keep it once
         points = points[np.any(points != np.roll(points, 1, axis=0), axis=1)]
         segmentation = points.flatten().tolist()

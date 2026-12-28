@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: autoware-carla-scenario
-Version: 36.9.47
+Version: 37.0.7
 Summary: CARLA scenario testing framework for Autoware
 Author: Masaya Kataoka
 Author-email: Masaya Kataoka <ms.kataoka@gmail.com>
@@ -45,6 +45,7 @@ Requires-Dist: orjson>=3.13.0 ; sys_platform != 'emscripten'
 Requires-Dist: orjson>=3.11 ; sys_platform == 'emscripten'
 Requires-Dist: scipy>=1.10
 Requires-Dist: sentry-sdk>=2.20,<4
+Requires-Dist: detect-secrets>=1.5 ; sys_platform != 'emscripten'
 Requires-Dist: hilspy>=0.19.5,<0.20 ; sys_platform != 'emscripten'
 Requires-Dist: agent-skill-installer>=0.5.0,<0.6 ; extra == 'agent'
 Requires-Dist: websockets>=14 ; extra == 'agent'
@@ -66,6 +67,7 @@ Requires-Dist: libsumo>=1.23 ; extra == 'sumo'
 Requires-Dist: sumolib>=1.23 ; extra == 'sumo'
 Requires-Dist: traci>=1.23 ; extra == 'sumo'
 Requires-Dist: roadgen>=0.48.0 ; extra == 'sumo'
+Requires-Dist: rtree>=1.0 ; extra == 'sumo'
 Requires-Dist: autoware-carla-scenario-t4>=0.1,<0.2 ; extra == 't4'
 Requires-Dist: mcap>=1.2,<2 ; extra == 't4'
 Requires-Dist: mcap-ros2-support>=0.5,<0.8 ; extra == 't4'

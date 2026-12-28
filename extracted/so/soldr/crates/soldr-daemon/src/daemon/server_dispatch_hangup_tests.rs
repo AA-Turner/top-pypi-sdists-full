@@ -71,13 +71,17 @@ fn mutating_and_lease_requests_are_never_cancelled() {
         Request::Shutdown,
         Request::FlushCaches,
         Request::ReleaseResidentCapacity,
-        Request::AcquireResidentCapacity { permits: 1 },
+        Request::AcquireResidentCapacity {
+            permits: 1,
+            lint: false,
+        },
     ] {
         assert!(!request_is_cancel_safe(&request));
     }
 }
 
 #[kernal_api::rt::tokio::test(crate = "kernal_api::rt::tokio")]
+#[expect(clippy::wildcard_enum_match_arm, reason = "baseline, soldr#5136")]
 async fn requests_past_the_in_flight_cap_get_a_loud_error() {
     let (mut control, _publisher) = control_without_state();
     control.in_flight = Arc::new(kernal_api::rt::tokio::sync::Semaphore::new(0));

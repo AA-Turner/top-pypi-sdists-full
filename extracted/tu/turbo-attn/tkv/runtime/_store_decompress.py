@@ -59,11 +59,13 @@ class _StoreDecompressMixin:
         slot_mapping: torch.Tensor,
         *,
         emit_rotated: bool = False,
+        rotated_into: tuple[torch.Tensor, torch.Tensor] | None = None,
         ring_dst: torch.Tensor | None = None,
         pre=None,
         q_oscar: tuple[torch.Tensor, torch.Tensor] | None = None,
     ) -> torch.Tensor | None:
-        "Compress and store new K/V rows, optionally producing rotated outputs."
+        """Compress and store new K/V rows. ``emit_rotated`` keeps their rotated copy for this step's
+        attention, ``rotated_into`` writes it to the caller's K and V buffers."""
         if self.is_kv_sharing:
             return None
         n = int(key.shape[0] if pre is None else slot_mapping.shape[0])
@@ -82,7 +84,13 @@ class _StoreDecompressMixin:
                 v_bits=self._v_bw,
                 device=key.device,
             )
-        if emit_rotated:
+        if rotated_into is not None:
+            k_rot, v_rot = rotated_into
+            self._cs_state(
+                key, value, kv_cache, slot_mapping, k_rot_out=k_rot, v_rot_out=v_rot,
+                ring=ring, ring_dst=ring_dst, pre=pre,
+            )  # fmt: skip
+        elif emit_rotated:
             # A graph must not retain pointers into the growable eager stash:
             # a later, larger eager chunk replaces that allocation. Allocate
             # inside capture's pool instead; its lifetime and serial reuse
@@ -131,6 +139,20 @@ class _StoreDecompressMixin:
         self, query, key, value, kv_cache, attn_metadata, num_actual_tokens, emit_rotated
     ) -> None:
         "Compress and store the current forward step's K/V data."
+        ring_dst = getattr(attn_metadata, "_tq_ring_dst", None)
+        recent_ring = getattr(self, "_recent_ring", None)
+        if (
+            ring_dst is None
+            and recent_ring is not None
+            and getattr(recent_ring.plan, "policy", "fifo") == "comb"
+            and num_actual_tokens > int(attn_metadata.seq_lens.shape[0])
+        ):
+            ring_dst = recent_ring.rows_for_step(
+                attn_metadata,
+                attn_metadata.slot_mapping[:num_actual_tokens],
+                query=query[:num_actual_tokens],
+                key=key[:num_actual_tokens],
+            )
         q_oscar = (
             None if emit_rotated else self._decode_q_oscar(query, attn_metadata, num_actual_tokens)
         )
@@ -140,7 +162,7 @@ class _StoreDecompressMixin:
             kv_cache,
             attn_metadata.slot_mapping,
             emit_rotated=emit_rotated,
-            ring_dst=getattr(attn_metadata, "_tq_ring_dst", None),
+            ring_dst=ring_dst,
             q_oscar=q_oscar,
         )
         self._q_oscar_pre = None if q_pre is None else (q_oscar[0], q_pre)

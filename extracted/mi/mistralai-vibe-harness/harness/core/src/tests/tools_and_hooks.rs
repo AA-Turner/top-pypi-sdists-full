@@ -1083,3 +1083,46 @@ fn direct_hook_failures_commit_only_the_hook_error() {
     let post_serialized = serde_json::to_string(&post_failed).expect("transition serializes");
     assert!(!post_serialized.contains("raw result must stay private"));
 }
+
+///
+/// *Prepare*: A direct call waiting on its pre-tool hook, restored from a checkpoint whose
+/// execution object holds a field a newer build wrote.
+/// *Do*: The hook lets the call run, so the call moves to its pending stage.
+/// *Assert*: The next checkpoint loads, and the pending stage, a new object, does not carry the
+/// field of the stage that ended (ADR 0044 rule 7).
+///
+#[test]
+fn a_direct_call_past_its_pre_hook_leaves_the_fields_of_the_stage_that_ended() {
+    // Prepare
+    let config = config_with_direct_tool_hooks();
+    let (session, hook_action_id) =
+        pending_direct_pre_hook(config.clone(), "turn-direct-stage", "call-direct-stage");
+    let mut saved = serde_json::to_value(session.checkpoint().expect("pre-hook checkpoints"))
+        .expect("checkpoint serializes");
+    let execution = &mut saved["turn"]["phase"]["batch"]["executions"][0];
+    assert_eq!(execution["type"], "direct_awaiting_pre_hook");
+    execution["saved_by_newer_build"] = json!(1);
+    let checkpoint = crate::core::Checkpoint::load(&saved.to_string()).expect("checkpoint loads");
+    let mut restored = HarnessSession::restore(config, checkpoint, 0).expect("checkpoint restores");
+
+    // Do
+    accepted_value(restored.apply(input(
+        1,
+        json!({
+            "type": "hook_completed",
+            "action_id": hook_action_id,
+            "result": {
+                "hook": "pre_tool_call",
+                "output": {"type": "continue", "effective_arguments": {"path": "original.txt"}},
+            },
+        }),
+    )));
+
+    // Assert
+    let next = serde_json::to_value(restored.checkpoint().expect("pending call checkpoints"))
+        .expect("checkpoint serializes");
+    crate::core::Checkpoint::load(&next.to_string()).expect("the next checkpoint loads");
+    let execution = &next["turn"]["phase"]["batch"]["executions"][0];
+    assert_eq!(execution["type"], "direct_pending");
+    assert_eq!(execution["saved_by_newer_build"], Value::Null);
+}

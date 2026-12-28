@@ -14,7 +14,7 @@ use crate::{
 use kernal_api::hash::Sha256Hasher;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, UNIX_EPOCH};
+use std::time::UNIX_EPOCH;
 
 /// Escape hatch for soldr#1766: allow a build to proceed with no
 /// `rust-toolchain.toml` anywhere at or above the working directory.
@@ -72,14 +72,22 @@ struct CargoPrepareFingerprint<'a> {
 
 /// Run a rustup-managed toolchain binary with pass-through args.
 pub(crate) fn run_toolchain_passthrough(tool: &str, args: &[String]) -> Result<i32, SoldrError> {
+    let mut command = toolchain_passthrough_command(tool, args)?;
+    let status = run_toolchain_command(&mut command, &format!("{tool} passthrough"))?;
+    Ok(status.code().unwrap_or(1))
+}
+
+fn toolchain_passthrough_command(
+    tool: &str,
+    args: &[String],
+) -> Result<std::process::Command, SoldrError> {
     let binary = resolve_dylint_scoped_binary(tool)?;
     crate::fallback_detach::detach_outputs_for_toolchain(tool, args)?;
     let mut command = std::process::Command::new(&binary);
     command.args(args);
     crate::binaries::apply_resolved_toolchain_homes(&mut command, &binary);
     suppress_windows_console_window(&mut command);
-    let status = run_toolchain_command(&mut command, &format!("{tool} passthrough"))?;
-    Ok(status.code().unwrap_or(1))
+    Ok(command)
 }
 
 /// Route cached rustc-like calls through the wrapper, otherwise run them
@@ -108,8 +116,27 @@ pub(crate) fn run_rustc_like(
 /// Run rustfmt directly for non-cacheable invocations, otherwise route
 /// cacheable file-formatting calls through zccache's formatter path.
 pub(crate) fn run_rustfmt(args: &[String], cache_enabled: bool) -> Result<i32, SoldrError> {
-    if !cache_enabled || rustfmt_invocation_bypasses_format_cache(args) {
+    if !cache_enabled {
         return run_toolchain_passthrough("rustfmt", args);
+    }
+    let check_only = crate::rustfmt_admission::is_check_only_args(args);
+    let controller = crate::rustfmt_admission::DaemonRustfmtLeaseController {
+        permits: crate::rustfmt_admission::RUSTFMT_RESIDENT_PERMITS,
+    };
+    if crate::rustfmt_admission::invocation_bypasses_format_cache(args) {
+        if check_only
+            || args.iter().any(|arg| {
+                matches!(
+                    arg.as_str(),
+                    "--help" | "-h" | "--version" | "-V" | "--print-config"
+                )
+            })
+        {
+            return run_toolchain_passthrough("rustfmt", args);
+        }
+        return crate::rustfmt_admission::with_rustfmt_lease(&controller, || {
+            run_toolchain_passthrough("rustfmt", args)
+        });
     }
 
     let rustfmt = resolve_dylint_scoped_binary("rustfmt")?;
@@ -123,16 +150,17 @@ pub(crate) fn run_rustfmt(args: &[String], cache_enabled: bool) -> Result<i32, S
     };
     std::fs::create_dir_all(&cache_root)?;
     let cwd = std::env::current_dir()?;
-    // soldr#2877: snapshot explicitly named source files before the daemon
-    // lease is acquired, so a killed formatter child cannot be mistaken for
-    // a clean failure.
-    let snapshot = crate::rustfmt_admission::SourceSnapshot::capture(args, &cwd);
-    let controller = crate::rustfmt_admission::DaemonRustfmtLeaseController {
-        permits: crate::rustfmt_admission::RUSTFMT_RESIDENT_PERMITS,
+    // soldr#2877 + soldr#5573: snapshot explicitly named source files and
+    // acquire a daemon lease only when formatting may write files; read-only
+    // `--check` runs stay daemon-free and skip RAM snapshots.
+    let snapshot = if check_only {
+        crate::rustfmt_admission::SourceSnapshot::empty()
+    } else {
+        crate::rustfmt_admission::SourceSnapshot::capture(args, &cwd)
     };
-    // soldr#2899: the daemon-free `formatter` API, not the CLI dispatcher.
-    // Soldr keeps ownership of child-process policy through the runner.
-    let result = crate::rustfmt_admission::with_rustfmt_lease(&controller, || {
+    let run_cached = || {
+        // soldr#2899: the daemon-free `formatter` API, not the CLI dispatcher.
+        // Soldr keeps ownership of child-process policy through the runner.
         zccache::formatter::run_rustfmt_cached_with_runner(
             &rustfmt,
             args,
@@ -148,13 +176,20 @@ pub(crate) fn run_rustfmt(args: &[String], cache_enabled: bool) -> Result<i32, S
                 Ok(status.code().unwrap_or(1))
             },
         )
-    });
+    };
+    let result = if check_only {
+        run_cached()
+    } else {
+        crate::rustfmt_admission::with_rustfmt_lease(&controller, run_cached)
+    };
 
-    let succeeded = matches!(result, Ok(0));
-    if let Err(err) = snapshot.restore_if_damaged(succeeded) {
-        eprintln!(
-            "soldr rustfmt: failed to verify source integrity after formatter failure: {err}"
-        );
+    if !check_only {
+        let succeeded = matches!(result, Ok(0));
+        if let Err(err) = snapshot.restore_if_damaged(succeeded) {
+            eprintln!(
+                "soldr rustfmt: failed to verify source integrity after formatter failure: {err}"
+            );
+        }
     }
 
     result.map_err(SoldrError::from)
@@ -164,38 +199,23 @@ pub(crate) fn run_rustfmt(args: &[String], cache_enabled: bool) -> Result<i32, S
 /// compile routes and a rustfmt formatter route, but no rustdoc driver
 /// route. Cargo doc/doctest still cache their rustc compile units via
 /// the cargo front door's `RUSTC_WRAPPER=soldr` injection.
-pub(crate) fn run_rustdoc(args: &[String]) -> Result<i32, SoldrError> {
-    run_toolchain_passthrough("rustdoc", args)
-}
-
-/// Run rust-analyzer itself as a direct rustup-managed LSP passthrough.
-/// When caching is enabled, soldr does not wrap the long-lived language
-/// server binary. Instead it gives rust-analyzer a scoped child environment
-/// so any bare `cargo` / `rustc` / `rustfmt` / `clippy-driver` process it
-/// spawns can re-enter Soldr and use the normal zccache cargo front door.
-pub(crate) fn run_rust_analyzer(args: &[String], cache_enabled: bool) -> Result<i32, SoldrError> {
-    let binary = resolve_toolchain_binary("rust-analyzer")?;
-    let mut command = std::process::Command::new(&binary);
-    command.args(args);
-    crate::binaries::apply_resolved_toolchain_homes(&mut command, &binary);
-    command.env_key(
-        crate::core::EnvKey::SoldrCacheEnabled,
-        crate::cache_lib::cache_enabled_env_value(cache_enabled),
-    );
-
-    let _shim_guard = if cache_enabled {
-        apply_zccache_child_env(&mut command)?;
-        maybe_apply_child_shim_dir(&mut command, "rust-analyzer")
+pub(crate) fn run_rustdoc(args: &[String], cache_enabled: bool) -> Result<i32, SoldrError> {
+    let capacity = if cache_enabled && args.iter().any(|arg| arg == "--test") {
+        crate::test_capacity_runner::acquire_test_capacity()?
     } else {
         None
     };
-
-    suppress_windows_console_window(&mut command);
-    let status = run_toolchain_command(&mut command, "rust-analyzer passthrough")?;
+    let mut command = toolchain_passthrough_command("rustdoc", args)?;
+    crate::lint_steps::mark_resident_child(&mut command, capacity.as_ref());
+    let status = run_toolchain_command(&mut command, "rustdoc passthrough")?;
     Ok(status.code().unwrap_or(1))
 }
 
-fn apply_zccache_child_env(command: &mut std::process::Command) -> Result<(), SoldrError> {
+pub(crate) use crate::toolchain_run::run_rust_analyzer;
+
+pub(crate) fn apply_zccache_child_env(
+    command: &mut std::process::Command,
+) -> Result<(), SoldrError> {
     if crate::core::EnvKey::ZccacheCacheDir.get_os().is_none() {
         let paths = SoldrPaths::new()?;
         let cache_dir = crate::zccache::managed_zccache_cache_dir(&paths)?;
@@ -211,7 +231,7 @@ fn apply_zccache_child_env(command: &mut std::process::Command) -> Result<(), So
     Ok(())
 }
 
-fn maybe_apply_child_shim_dir(
+pub(crate) fn maybe_apply_child_shim_dir(
     command: &mut std::process::Command,
     context: &str,
 ) -> Option<crate::shim_dir::ShimDirGuard> {
@@ -232,47 +252,6 @@ fn maybe_apply_child_shim_dir(
             None
         }
     }
-}
-
-fn rustfmt_invocation_bypasses_format_cache(args: &[String]) -> bool {
-    !rustfmt_invocation_has_source_file(args)
-}
-
-fn rustfmt_invocation_has_source_file(args: &[String]) -> bool {
-    const FLAGS_WITH_VALUE: &[&str] = &[
-        "--edition",
-        "--config-path",
-        "--config",
-        "--color",
-        "--print-config",
-        "--files-with-diff",
-        "--file-lines",
-    ];
-
-    let mut index = 0;
-    while index < args.len() {
-        let arg = args[index].as_str();
-        if matches!(arg, "--help" | "-h" | "--version" | "-V") {
-            return false;
-        }
-        if FLAGS_WITH_VALUE.contains(&arg) {
-            index += 2;
-            continue;
-        }
-        if arg.starts_with("--") && arg.contains('=') {
-            index += 1;
-            continue;
-        }
-        if arg.starts_with('-') {
-            index += 1;
-            continue;
-        }
-        if arg.ends_with(".rs") {
-            return true;
-        }
-        index += 1;
-    }
-    false
 }
 
 /// Drop-in passthrough for `soldr rustup ...`.
@@ -304,6 +283,9 @@ pub(crate) fn run_rustup_passthrough(args: &[String]) -> Result<i32, SoldrError>
     }
     command.args(&final_args);
     apply_implicit_toolchain_homes(&mut command);
+    if rustup_args_would_download(&final_args) {
+        crate::rustup_origin::route(&mut command);
+    }
     crate::toolchain_run::prepare_path(&mut command, &final_args)?;
     suppress_windows_console_window(&mut command);
     // soldr#4836: a verb that changes the home runs under its lock; read-only
@@ -528,7 +510,8 @@ fn canonical_requirement_list(values: Option<&[String]>) -> Vec<String> {
 /// (and possibly bootstrapping) the real rustup: the toolchain-binary cache
 /// keys on this value on every lookup (soldr#3567).
 pub(crate) fn effective_rustup_home() -> Option<PathBuf> {
-    let mut command = std::process::Command::new("rustup");
+    let mut command = crate::core::tools::rustup::Rustup::ambient()
+        .render_request(crate::core::tools::rustup::Request::ToolchainList);
     apply_implicit_toolchain_homes(&mut command);
     command
         .get_envs()
@@ -870,9 +853,6 @@ pub(crate) fn cargo_install_plugin(
 ) -> Result<i32, SoldrError> {
     crate::build_from_source_cmd::forbid_source_build_tripwire("toolchain plugin cargo install")?;
     let cargo = resolve_toolchain_binary("cargo")?;
-    let mut command = std::process::Command::new(&cargo);
-    command.arg("install").arg(name);
-
     let (version, locked, features, no_default_features) = match spec {
         crate::core::PluginSpec::Version(value) => (Some(value.as_str()), None, None, None),
         crate::core::PluginSpec::Detailed {
@@ -887,63 +867,90 @@ pub(crate) fn cargo_install_plugin(
             *no_default_features,
         ),
     };
-
-    if let Some(version) = version {
-        let trimmed = version.trim();
-        if !trimmed.is_empty() && trimmed != "*" {
-            command.arg("--version").arg(trimmed);
-        }
-    }
-    if locked == Some(true) {
-        command.arg("--locked");
-    }
-    if no_default_features == Some(true) {
-        command.arg("--no-default-features");
-    }
-    if let Some(features) = features {
-        let joined = features.join(",");
-        if !joined.is_empty() {
-            command.arg("--features").arg(joined);
-        }
-    }
+    let joined_features = features
+        .map(|items| items.join(","))
+        .filter(|s| !s.is_empty());
+    let mut command =
+        crate::core::tools::cargo::Cargo::with_options(crate::core::tools::cargo::CargoOptions {
+            executable: crate::core::tools::cargo::CargoExecutable::Path(&cargo),
+            env_kind: crate::core::tools::cargo::CargoEnvKind::ChildCargo {
+                wrapper: crate::core::WrapperEnvAction::RemoveOwned,
+                scrub_cache_lifecycle: true,
+            },
+            ..crate::core::tools::cargo::CargoOptions::default()
+        })
+        .render_request(crate::core::tools::cargo::CargoRequest::Install(
+            crate::core::tools::cargo::InstallRequest {
+                crate_spec: crate::core::tools::cargo::InstallCrateSpec::Name(name),
+                version,
+                target: None,
+                locked: locked == Some(true),
+                no_default_features: no_default_features == Some(true),
+                features: joined_features,
+                root: None,
+                force: false,
+            },
+        ));
 
     crate::binaries::apply_resolved_toolchain_homes(&mut command, &cargo);
     crate::binaries::apply_managed_cargo_home_if_available(&mut command);
-    crate::wrapper_identity::remove_owned_rustc_wrapper(&mut command);
-    command.env_remove_key(crate::core::EnvKey::RustcWorkspaceWrapper);
-    suppress_windows_console_window(&mut command);
     let status = run_toolchain_command(&mut command, &format!("cargo install {name}"))?;
     Ok(status.code().unwrap_or(1))
 }
 
 fn rustup_toolchain_install(channel: &str) -> Result<i32, SoldrError> {
-    rustup_toolchain_install_with_profile(channel, None)
+    if let Some(dir) = crate::toolchain_lower::lower_toolchain_dir(channel) {
+        eprintln!(
+            "soldr: toolchain {channel} is provided by the read-only lower {}",
+            dir.as_path().display()
+        );
+        return Ok(0);
+    }
+    crate::toolchain_funnel::with_home_lock(&format!("install toolchain {channel}"), |guard| {
+        rustup_toolchain_install_with_profile(guard, channel, None)
+    })
 }
 
 pub(crate) fn rustup_toolchain_install_with_profile(
+    guard: &crate::core::rustup_home_lock::RustupHomeGuard,
     channel: &str,
     profile: Option<&str>,
 ) -> Result<i32, SoldrError> {
     if let Some(dir) = crate::toolchain_lower::lower_toolchain_dir(channel) {
         eprintln!(
             "soldr: toolchain {channel} is provided by the read-only lower {}",
-            dir.display()
+            dir.as_path().display()
         );
         return Ok(0);
     }
     crate::core::forbid_toolchain_install_tripwire(&format!("rustup toolchain install {channel}"))?;
-    let mut command = std::process::Command::new(rustup_binary());
-    command.args([
-        "toolchain",
-        "install",
-        channel,
-        "--profile",
-        profile.unwrap_or("minimal"),
-        "--no-self-update",
-    ]);
+    let rustup = rustup_binary();
+    let selector = crate::core::tools::rustup::ToolchainSelector::parse(channel).map_err(|e| {
+        SoldrError::InvalidConfiguration {
+            message: format!("invalid toolchain channel `{channel}`: {e}"),
+        }
+    })?;
+    let rustup_profile =
+        crate::core::tools::rustup::RustupProfile::parse(profile).map_err(|e| {
+            SoldrError::InvalidConfiguration {
+                message: format!("invalid rustup profile: {e}"),
+            }
+        })?;
+    let mut command = crate::core::tools::rustup::Rustup::new(&rustup).render_mutation(
+        guard,
+        None,
+        crate::core::tools::rustup::MutationRequest::ToolchainInstall {
+            channel: selector,
+            profile: rustup_profile,
+            components: &[],
+            targets: &[],
+            no_self_update: true,
+        },
+    );
     apply_implicit_toolchain_homes(&mut command);
-    suppress_windows_console_window(&mut command);
-    let status = crate::toolchain_funnel::run_mutation(
+    crate::rustup_origin::route(&mut command);
+    let status = crate::toolchain_funnel::run_mutation_locked(
+        guard,
         &mut command,
         &format!("rustup toolchain install {channel}"),
     )?;

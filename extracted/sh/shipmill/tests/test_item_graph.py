@@ -238,7 +238,7 @@ def listed(number: int, kind: Kind, labels: tuple[str, ...] = (), branch: str | 
 
 def test_s162_3_edges_of_gives_one_edge_per_source_row() -> None:
     root = item_facts.issue_facts(root_node(), tuple(REPO.split("/")), bot_login=BOT)  # type: ignore[arg-type]
-    assert root.waits_on == (ref(11), ref(12))  # the links rows: the relation and the pair
+    assert root.waits_on == (ref(11), ref(12), ref(13))  # the links rows: the relation, the pair and the App's comment
     soon, past = (T0 + dt.timedelta(hours=1)).isoformat(), (T0 - dt.timedelta(hours=1)).isoformat()
     candidate = record(
         hold("blocker", 16),
@@ -494,7 +494,7 @@ FORBIDDEN = {
     "shipmill.github",
     "shipmill.gh",
     "shipmill.gh_call",
-    "shipmill.app",
+    "shipmill.forge.app_api",
     "shipmill.store.cache",
     "shipmill.item_list",
     "shipmill.items_show",

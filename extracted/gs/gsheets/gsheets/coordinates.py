@@ -1,48 +1,77 @@
 """Return cell values and slices from sheet coordinate strings."""
 
+from collections.abc import Iterator
 import re
 import string
+import textwrap
 
 __all__ = ['Coordinates']
 
 
-def base26int(s: str,
-              *, _start: int = 1 - ord('A')) -> int:
-    """Return string ``s`` as ``int`` in bijective base26 notation.
+def base26int(s: str, /) -> int:
+    """Return string ``s`` as integer in bijective base26 notation.
 
     >>> base26int('A'), base26int('ZZZ')
     (1, 18278)
 
-    >>> base26int('SPAM')
+    >>> [base26int(i) for i in ['', 'A', 'B', 'Z', 'AA', 'AB', 'ZZ', 'AAA', 'AAB']]
+    [0, 1, 2, 26, 27, 28, 702, 703, 704]
+
+    >>> base26int('SPAM')  # 19 * 26**3 + 16 * 26**2 + 1 * 26**1 + 13 * 26**0
     344799
+
+    >>> base26int('IV')
+    256
+
+    >>> base26int('SPaM')
+    Traceback (most recent call last):
+        ...
+    ValueError: invalid base26 character 'a' in 'SPaM'
     """
-    return sum((_start + ord(c)) * 26**i
-               for i, c in enumerate(reversed(s)))
+    origin = 1 - ord('A')
+
+    def iter_digits(s: str, /) -> Iterator[int]:
+        factor = 1
+        for c in reversed(s):
+            if not 1 <= (value := origin + ord(c)) <= 26:
+                raise ValueError(f'invalid base26 character {c!r} in {s!r}')
+            yield value * factor
+            factor *= 26
+
+    return sum(iter_digits(s))
 
 
-def base26(x: int,
-           *, _alphabet=string.ascii_uppercase) -> str:
-    """Return positive ``int`` ``x`` as string in bijective base26 notation.
+def base26str(x: int, /) -> str:
+    """Return positive integer ``x`` as string in bijective base26 notation.
 
-    >>> base26(1), base26(18278)
+    >>> base26str(1), base26str(18_278)
     ('A', 'ZZZ')
 
-    >>> [base26(i) for i in [0, 1, 2, 26, 27, 28, 702, 703, 704]]
+    >>> [base26str(i) for i in [0, 1, 2, 26, 27, 28, 702, 703, 704]]
     ['', 'A', 'B', 'Z', 'AA', 'AB', 'ZZ', 'AAA', 'AAB']
 
-    >>> base26(344799)  # 19 * 26**3 + 16 * 26**2 + 1 * 26**1 + 13 * 26**0
+    >>> base26str(344_799)
     'SPAM'
 
-    >>> base26(256)
+    >>> base26str(256)
     'IV'
+
+    >>> base26str(-1)
+    Traceback (most recent call last):
+        ...
+    ValueError: invalid base26 integer -1 (must be positive)
     """
-    def iter_digits(x):
+    if x < 0:
+        raise ValueError(f'invalid base26 integer {x!r} (must be positive)')
+    alphabet = string.ascii_uppercase
+
+    def iter_digits(x: int, /) -> Iterator[str]:
         while x:
-            x, digit = divmod(x - 1, 26)
-            yield _alphabet[digit]
+            (x, digit) = divmod(x - 1, 26)
+            yield alphabet[digit]
 
     digits = list(iter_digits(x))
-    return ''.join(digits[::-1])
+    return ''.join(reversed(digits))
 
 
 class Cells:
@@ -71,26 +100,34 @@ class Coordinates:
 
     >>> Cells()[0]
     Traceback (most recent call last):
-    ...
+        ...
     TypeError: ...
 
     >>> Cells()[0:1]
     Traceback (most recent call last):
-    ...
+        ...
     TypeError: ...
     """
 
-    _regex = re.compile(r'(?i)'
-                        r'\s*(?:'
-                        r'(?:(?P<xcol>[A-Z])(?P<xrow>[1-9][0-9]*))'
-                        r'|'
-                        r'(?P<col>[A-Z])'
-                        r'|'
-                        r'(?P<row>[1-9][0-9]*)'
-                        r')\s*$')
+    _pattern = re.compile(textwrap.dedent(
+        r'''
+        \s*
+        (?:
+          (?:
+            (?P<xcol>[A-Z])
+            (?P<xrow>[1-9][0-9]*)
+          )
+          |
+          (?P<col>[A-Z])
+          |
+          (?P<row>[1-9][0-9]*)
+        )
+        \s*
+        ''').strip(),
+        flags=re.IGNORECASE | re.VERBOSE)
 
     @staticmethod
-    def _parse(coord, *, _match=_regex.match):
+    def _parse(coord, *, _fullmatch=_pattern.fullmatch):
         """Return match groups from single sheet coordinate.
 
         >>> Coordinates._parse('A1')
@@ -105,12 +142,12 @@ class Coordinates:
         ValueError: spam
         """
         try:
-            return _match(coord).groups()
+            return _fullmatch(coord).groups()
         except AttributeError:
-            raise ValueError(coord)
+            raise ValueError(coord) from None
 
     @staticmethod
-    def _cint(col, *, _map={base26(i): i - 1 for i in range(1, 257)}):
+    def _cint(col, *, _map={base26str(i): i - 1 for i in range(1, 257)}):
         """Return zero-based column index from bijective base26 string.
 
         >>> Coordinates._cint('Ab')
@@ -124,7 +161,7 @@ class Coordinates:
         try:
             return _map[col.upper()]
         except KeyError:
-            raise ValueError(col)
+            raise ValueError(col) from None
 
     @staticmethod
     def _rint(row, *, _int=int):
@@ -134,14 +171,14 @@ class Coordinates:
     def from_string(cls, coord):
         if isinstance(coord, slice):
             return Slice.from_slice(coord)
-        xcol, xrow, col, row = cls._parse(coord)
+        (xcol, xrow, col, row) = cls._parse(coord)
         if xcol is not None:
             return Cell(cls._cint(xcol), cls._rint(xrow))
         elif col is not None:
             return Col(cls._cint(col))
         return Row(cls._rint(row))
 
-    def __repr__(self):
+    def __repr__(self) -> str:
         items = sorted((k, v) for k, v in self.__dict__.items()
                        if not k.startswith('_'))
         args = ', '.join(f'{k}={v!r}' for k, v in items)
@@ -155,7 +192,7 @@ class Cell(Coordinates):
     (<Cell(col=1, row=1)>, 5)
     """
 
-    def __init__(self, col, row):
+    def __init__(self, col: int, row: int) -> None:
         self.col = col
         self.row = row
 
@@ -169,7 +206,7 @@ class Col(Coordinates):
     >>> Cells()['B']
     (<Col(col=1)>, [2, 5, 8])
     """
-    def __init__(self, col):
+    def __init__(self, col: int) -> None:
         self.col = col
 
     def __call__(self, x):
@@ -184,7 +221,7 @@ class Row(Coordinates):
     (<Row(row=1)>, [4, 5, 6])
     """
 
-    def __init__(self, row):
+    def __init__(self, row: int) -> None:
         self.row = row
 
     def __call__(self, x):
@@ -199,7 +236,7 @@ class Slice(Coordinates):
 
     >>> Cells()['A1':'B3':2]
     Traceback (most recent call last):
-    ...
+        ...
     NotImplementedError: no slice step support
     """
 
@@ -211,14 +248,14 @@ class Slice(Coordinates):
         elif coord.start is not None and coord.stop is not None:
             return DoubleSlice.from_slice(coord)
         elif coord.start is not None:
-            xcol, xrow, col, row = cls._parse(coord.start)
+            (xcol, xrow, col, row) = cls._parse(coord.start)
             if xcol is not None:
                 return StartCell(cls._cint(xcol), cls._rint(xrow))
             elif col is not None:
                 return StartCol(cls._cint(col))
             return StartRow(cls._rint(row))
         elif coord.stop is not None:
-            xcol, xrow, col, row = cls._parse(coord.stop)
+            (xcol, xrow, col, row) = cls._parse(coord.stop)
             if xcol is not None:
                 return StopCell(cls._cint(xcol) + 1, cls._rint(xrow) + 1)
             elif col is not None:
@@ -226,7 +263,7 @@ class Slice(Coordinates):
             return StopRow(cls._rint(row) + 1)
         return cls()
 
-    def __call__(self, x):
+    def __call__(self, x) -> list[list[int]]:
         return [r[:] for r in x]
 
 
@@ -304,12 +341,12 @@ class DoubleSlice(Slice):
 
     @classmethod
     def from_slice(cls, coord):
-        sxcol, sxrow, scol, srow = cls._parse(coord.start)
-        xcol, xrow, col, row = cls._parse(coord.stop)
+        (sxcol, sxrow, scol, srow) = cls._parse(coord.start)
+        (xcol, xrow, col, row) = cls._parse(coord.stop)
         if sxcol is not None:
             if xcol is not None:
-                sxcol, sxrow = cls._cint(sxcol), cls._rint(sxrow)
-                xcol, xrow = cls._cint(xcol), cls._rint(xrow)
+                (sxcol, sxrow) = cls._cint(sxcol), cls._rint(sxrow)
+                (xcol, xrow) = cls._cint(xcol), cls._rint(xrow)
                 if (sxcol, sxrow) == (xcol, xrow) or sxrow == xrow:
                     return StartCellStopCol(sxcol, sxrow, xcol + 1)
                 elif sxcol == xcol:
@@ -318,13 +355,13 @@ class DoubleSlice(Slice):
                     return Empty()
                 return StartCellStopCell(sxcol, sxrow, xcol + 1, xrow + 1)
             elif col is not None:
-                sxcol, sxrow, col = cls._cint(sxcol), cls._rint(sxrow), cls._cint(col)
+                (sxcol, sxrow, col) = cls._cint(sxcol), cls._rint(sxrow), cls._cint(col)
                 if sxcol == col:
                     return StartCellStopRow(sxcol, sxrow, None)
                 elif sxcol > col:
                     return Empty()
                 return StartCellStopCol(sxcol, sxrow, col + 1)
-            sxcol, sxrow, row = cls._cint(sxcol), cls._rint(sxrow), cls._rint(row)
+            (sxcol, sxrow, row) = cls._cint(sxcol), cls._rint(sxrow), cls._rint(row)
             if sxrow == row:
                 return StartCellStopCol(sxcol, sxrow, None)
             elif sxrow > row:
@@ -332,27 +369,27 @@ class DoubleSlice(Slice):
             return StartCellStopRow(sxcol, sxrow, row + 1)
         elif xcol is not None:
             if scol is not None:
-                scol, xcol, xrow = cls._cint(scol), cls._cint(xcol), cls._rint(xrow)
+                (scol, xcol, xrow) = cls._cint(scol), cls._cint(xcol), cls._rint(xrow)
                 if scol == xcol:
                     return StartRowStopCell(None, xcol, xrow + 1)
                 elif scol > xcol:
                     return Empty()
                 return StartColStopCell(scol, xcol + 1, xrow)
-            srow, xcol, xrow = cls._rint(srow), cls._cint(xcol), cls._rint(xrow)
+            (srow, xcol, xrow) = cls._rint(srow), cls._cint(xcol), cls._rint(xrow)
             if srow == xrow:
                 return StartColStopCell(None, xcol + 1, xrow)
             elif srow > xrow:
                 return Empty()
             return StartRowStopCell(srow, xcol, xrow + 1)
         elif scol is not None and col is not None:
-            scol, col = cls._cint(scol), cls._cint(col)
+            (scol, col) = cls._cint(scol), cls._cint(col)
             if scol == col:
                 return Col(scol)
             elif scol > col:
                 return Empty()
             return StartColStopCol(scol, col + 1)
         elif srow is not None and row is not None:
-            srow, row = cls._rint(srow), cls._rint(row)
+            (srow, row) = cls._rint(srow), cls._rint(row)
             if srow == row:
                 return Row(srow)
             elif srow > row:
@@ -392,7 +429,7 @@ class StartCellStopCell(DoubleSlice):
     (<Empty()>, [])
     """
 
-    def __init__(self, start_col, start_row, stop_col, stop_row):
+    def __init__(self, start_col, start_row, stop_col, stop_row) -> None:
         self.col = slice(start_col, stop_col)
         self.row = slice(start_row, stop_row)
 
@@ -410,7 +447,7 @@ class StartCellStopCol(Cell, DoubleSlice):
     (<Empty()>, [])
     """
 
-    def __init__(self, start_col, start_row, stop_col):
+    def __init__(self, start_col, start_row, stop_col) -> None:
         self.col = slice(start_col, stop_col)
         self.row = start_row
 
@@ -427,7 +464,7 @@ class StartCellStopRow(DoubleSlice):
     >>> Cells()['B3':'1']
     (<Empty()>, [])
     """
-    def __init__(self, start_col, start_row, stop_row):
+    def __init__(self, start_col, start_row, stop_row) -> None:
         self.col = start_col
         self.row = slice(start_row, stop_row)
 
@@ -445,7 +482,7 @@ class StartColStopCell(Cell, DoubleSlice):
     (<Empty()>, [])
     """
 
-    def __init__(self, start_col, stop_col, stop_row):
+    def __init__(self, start_col, stop_col, stop_row) -> None:
         self.col = slice(start_col, stop_col)
         self.row = stop_row
 
@@ -462,7 +499,7 @@ class StartRowStopCell(DoubleSlice):
     >>> Cells()['3':'A1']
     (<Empty()>, [])
     """
-    def __init__(self, start_row, stop_col, stop_row):
+    def __init__(self, start_row, stop_col, stop_row) -> None:
         self.col = stop_col
         self.row = slice(start_row, stop_row)
 
@@ -480,7 +517,7 @@ class StartColStopCol(Col, DoubleSlice):
     (<Empty()>, [])
     """
 
-    def __init__(self, start_col, stop_col):
+    def __init__(self, start_col, stop_col) -> None:
         self.col = slice(start_col, stop_col)
 
 
@@ -497,7 +534,7 @@ class StartRowStopRow(DoubleSlice):
     (<Empty()>, [])
     """
 
-    def __init__(self, start_row, stop_row):
+    def __init__(self, start_row, stop_row) -> None:
         self.row = slice(start_row, stop_row)
 
     def __call__(self, x):
@@ -511,7 +548,7 @@ class StartColStopRow(DoubleSlice):
     (<StartColStopRow(col=0, row=slice(None, 3, None))>, [1, 4, 7])
     """
 
-    def __init__(self, start_col, stop_row):
+    def __init__(self, start_col, stop_row) -> None:
         self.col = start_col
         self.row = slice(None, stop_row)
 
@@ -523,6 +560,6 @@ class StartRowStopCol(Cell, DoubleSlice):
     (<StartRowStopCol(col=slice(None, 3, None), row=0)>, [1, 2, 3])
     """
 
-    def __init__(self, start_row, stop_col):
+    def __init__(self, start_row, stop_col) -> None:
         self.col = slice(None, stop_col)
         self.row = start_row

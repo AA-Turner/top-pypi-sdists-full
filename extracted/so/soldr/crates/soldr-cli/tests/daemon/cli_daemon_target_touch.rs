@@ -1,8 +1,7 @@
-//! Verify the wrapper-side fast path (daemon present → IPC) and the
-//! fallback path (daemon absent → direct redb) both populate the
-//! target registry with the workspace `target/` row.
-
-#![allow(clippy::print_stdout)]
+//! Verify wrapper target-touch routing: when the daemon is present,
+//! IPC populates `targets.sqlite3` with the workspace `target/` row;
+//! when the daemon is absent, the client does not create or open the
+//! state database directly.
 
 use soldr_cli::core::CommandEnvExt as _;
 use soldr_core::test_util::ScopedEnv;
@@ -150,9 +149,9 @@ impl Drop for DaemonProc {
 }
 
 fn registry_row_exists(cache_root: &Path, target_path: &Path) -> Option<i64> {
-    // Tolerant of a lock-contended open: the live daemon's per-write handle
-    // takes the same exclusive redb lock, so a failed open during a poll
-    // means "no observation this round", not a test failure.
+    // Tolerant of transient `SQLITE_BUSY` contention or an uncreated
+    // `targets.sqlite3` before the daemon's first write: a failed open during
+    // a poll means "no observation this round", not a test failure.
     let db_path = cache_root.join("targets.sqlite3");
     let registry = TargetRegistry::open(&db_path).ok()?;
     registry
@@ -256,11 +255,9 @@ fn daemon_path_writes_via_ipc_when_available() {
     }
     assert!(submitted, "fire-and-forget submit never succeeded");
 
-    // soldr#4704: while the daemon is running it holds `PRAGMA locking_mode = EXCLUSIVE`
-    // on `state.sqlite3`, so external test-process reads wait until clean daemon
-    // shutdown releases the OS lock. Submit an acknowledged touch, round-trip a
-    // status probe to confirm the control loop is live, shut the daemon down
-    // cleanly, and then read the persisted row from `state.sqlite3`.
+    // Submit an acknowledged touch, round-trip a status probe to confirm the
+    // control loop is live, shut the daemon down cleanly so buffered writes
+    // flush, and then read the persisted row from `targets.sqlite3`.
     let receipt = client::submit_awaiting_receipt(
         &sock,
         &Request::RecordTargetTouch {
@@ -362,7 +359,7 @@ fn a_touch_during_daemon_bringup_is_acknowledged_before_serving_starts() {
     // Receipt is not the whole contract: once bringup finishes and the daemon
     // starts serving, the queued touch must be persisted. Wait for status to
     // succeed (proving serving started), then cleanly shut down the daemon so
-    // `PRAGMA locking_mode = EXCLUSIVE` (soldr#4704) releases `state.sqlite3`.
+    // the batcher flushes to `targets.sqlite3`.
     let serve_deadline = Instant::now() + SERVE_PAUSE + Duration::from_secs(20);
     while Instant::now() < serve_deadline && client::status(&sock).is_err() {
         std::thread::sleep(Duration::from_millis(100));

@@ -1,7 +1,7 @@
 //! Linux host facts, including libc detection.
 
 /// The host operating system.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum HostOs {
     /// Microsoft Windows.
     Windows,
@@ -11,8 +11,32 @@ pub enum HostOs {
     Linux,
 }
 
+impl HostOs {
+    /// Canonical lowercase Rust OS name (`"windows"`, `"macos"`, `"linux"`).
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Windows => "windows",
+            Self::MacOs => "macos",
+            Self::Linux => "linux",
+        }
+    }
+}
+
+impl std::fmt::Display for HostOs {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl serde::Serialize for HostOs {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
 /// The host CPU architecture.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum HostArch {
     /// x86-64.
     X86_64,
@@ -22,8 +46,32 @@ pub enum HostArch {
     Unknown(&'static str),
 }
 
+impl HostArch {
+    /// Canonical lowercase Rust architecture name (`"x86_64"`, `"aarch64"`, etc.).
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::X86_64 => "x86_64",
+            Self::Aarch64 => "aarch64",
+            Self::Unknown(other) => other,
+        }
+    }
+}
+
+impl std::fmt::Display for HostArch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl serde::Serialize for HostArch {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
 /// The host's C library environment.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum HostLibc {
     /// Not applicable (Windows, macOS).
     None,
@@ -169,6 +217,12 @@ pub fn os_version() -> Option<String> {
     None
 }
 
+/// The `names` this host cannot load. Linux binaries delay-load nothing, so
+/// there is nothing to probe (soldr#5308).
+pub fn missing_system_libraries<'a>(_names: &[&'a str]) -> Vec<&'a str> {
+    Vec::new()
+}
+
 /// All host facts in one probe (with the runtime musl/glibc detection).
 pub fn info() -> HostInfo {
     HostInfo {
@@ -215,6 +269,7 @@ fn ldd_reports_musl_unless_loaders_decide(musl_loader: bool, glibc_loader: bool)
     !loaders_prove_glibc(musl_loader, glibc_loader) && probe_ldd_reports_musl()
 }
 
+#[expect(clippy::fn_params_excessive_bools, reason = "baseline, soldr#5136")]
 fn classify_linux_libc(
     compile_time_musl: bool,
     ldd_reports_musl: bool,
@@ -234,19 +289,14 @@ fn classify_linux_libc(
 }
 
 fn probe_ldd_reports_musl() -> bool {
-    let Ok(output) = crate::platform::wait::output_for(
-        std::process::Command::new("ldd").arg("--version"),
-        crate::platform::wait::PROBE,
-    ) else {
+    use crate::platform::ops::host::{parse_ldd_flavor, HostOpsClient, LddFlavor};
+    use crate::platform::ops::{CommandRunner as _, SystemRunner};
+
+    let plan = HostOpsClient::new().plan_ldd_version();
+    let Ok(output) = SystemRunner::new().execute(&plan) else {
         return false;
     };
-    ldd_output_mentions_musl(&output.stdout) || ldd_output_mentions_musl(&output.stderr)
-}
-
-fn ldd_output_mentions_musl(bytes: &[u8]) -> bool {
-    std::str::from_utf8(bytes)
-        .ok()
-        .is_some_and(|s| s.to_ascii_lowercase().contains("musl"))
+    parse_ldd_flavor(&output.stdout, &output.stderr) == LddFlavor::Musl
 }
 
 fn probe_musl_dynamic_linker_present() -> bool {
@@ -327,6 +377,7 @@ mod tests {
     }
 
     #[test]
+    #[expect(clippy::wildcard_enum_match_arm, reason = "baseline, soldr#5136")]
     fn glibc_version_is_read_from_the_running_libc_on_a_gnu_build() {
         match libc() {
             HostLibc::Gnu => {

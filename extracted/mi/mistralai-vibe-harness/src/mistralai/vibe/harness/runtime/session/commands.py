@@ -9,9 +9,10 @@
 from typing import Annotated, Literal, Protocol, Self, TypeGuard, runtime_checkable
 from uuid import UUID
 
-from pydantic import ConfigDict, Field, model_validator
+from pydantic import ConfigDict, Field, JsonValue, model_validator
 
 from ...agent_messages import AgentCommandInput, AgentResultInput, EncryptedAgentInput
+from ...app_server.session.models.content import ContentBlock as SessionContentBlock
 from ...core import protocol as core_protocol
 from ...session_values import EXPERIMENTAL, CancelledCause, OutputType
 from ..genai import GenAISpanParent, GenAITraceParent
@@ -45,6 +46,14 @@ class StartTurnCommand(RuntimeModel):
     turn_id: Annotated[str, Field(min_length=1)]
     content: Annotated[list[core_protocol.ContentBlock], Field(min_length=1)]
     message_entry_id: str | None = None
+    # What the message's history entry shows, when a client renders the message otherwise
+    # than the model reads it, and the entry's annotations. Omitted when unset.
+    message_entry_content: list[SessionContentBlock] | None = Field(
+        default=None, exclude_if=lambda content: content is None
+    )
+    message_entry_annotations: dict[str, JsonValue] = Field(
+        default_factory=dict, exclude_if=lambda annotations: not annotations
+    )
     context_messages: list[ContextMessage] = Field(default_factory=list)
     # Context the host adds, such as a sandbox notice. The model reads it before
     # `context_messages`, and a `pre_agent_turn` Hook reads it there too, first in its
@@ -87,6 +96,13 @@ class SteerTurnCommand(RuntimeModel):
         default=None, exclude_if=lambda content: content is None
     )
     message_entry_id: str | None = None
+    # As on StartTurnCommand.
+    message_entry_content: list[SessionContentBlock] | None = Field(
+        default=None, exclude_if=lambda content: content is None
+    )
+    message_entry_annotations: dict[str, JsonValue] = Field(
+        default_factory=dict, exclude_if=lambda annotations: not annotations
+    )
     context_messages: list[ContextMessage] = Field(default_factory=list)
     # Host context, as on StartTurnCommand.
     host_context_messages: list[ContextMessage] = Field(
@@ -340,21 +356,8 @@ def is_busy_rejection(
     )
 
 
-class SessionCommandBusy(RuntimeModel):
-    """A command refused while the Session cannot take it yet.
-
-    Returned for a `SendMessageCommand` while the active Turn's initial
-    `pre_agent_turn` Hook is pending, or for a command submitted while the
-    Session is rewinding (or stopping background processes under its rewind
-    guard). Nothing was applied, so the same command can be retried.
-    """
-
-    type: Literal["busy"] = "busy"
-    turn_id: str
-
-
 type SessionCommandResult = Annotated[
-    SessionCommandAccepted | AgentMessageAccepted | SessionCommandRejected | SessionCommandBusy,
+    SessionCommandAccepted | AgentMessageAccepted | SessionCommandRejected,
     Field(discriminator="type"),
 ]
 
@@ -376,7 +379,6 @@ __all__ = [
     "SendMessageCommand",
     "SessionCommand",
     "SessionCommandAccepted",
-    "SessionCommandBusy",
     "SessionCommandHandler",
     "SessionCommandRejected",
     "SessionCommandResult",

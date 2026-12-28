@@ -29,7 +29,8 @@ dependencies = [
     "jsonschema>=4.17.3,<5",
 ]
 name = "beta9"
-version = "0.1.303"
+# Releases set the version themselves (see .github/workflows/release-sdk.yml). Don't bump it here.
+version = "0.1.304"
 description = ""
 
 [project.scripts]

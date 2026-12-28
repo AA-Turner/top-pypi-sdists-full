@@ -1,7 +1,7 @@
 [project]
 name = "IMAPClient"
 description = "Easy-to-use, Pythonic and complete IMAP client library"
-version = "4.3.0"
+version = "5.0.0"
 license = {text = "BSD-3-Clause"}
 authors = [
     {name = "Menno Finlay-Smits", email = "hello@menno.io"},
@@ -28,10 +28,6 @@ readme = "README.rst"
 [project.urls]
 Homepage = "https://github.com/mjs/imapclient/"
 
-[project.scripts]
-imapclient-interact = "imapclient.interact:main"
-imapclient-livetest = "imapclient.livetest:main"
-
 [dependency-groups]
 dev = [
     "sphinx",
@@ -40,6 +36,13 @@ dev = [
     "isort",
     "mypy",
     "pylint",
+    "pytest",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+filterwarnings = [
+    "ignore:.*TestableIMAPClient.*:pytest.PytestCollectionWarning",
 ]
 
 [build-system]

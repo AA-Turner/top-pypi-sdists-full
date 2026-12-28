@@ -116,12 +116,12 @@ def attach(pool: Any, core: Any, layer_id: int) -> None:
         ring.attach(core, int(layer_id))
 
 
-def rows_for_step(core: Any, meta: Any, out_cache_loc: Any):
+def rows_for_step(core: Any, meta: Any, out_cache_loc: Any, *, query: Any = None, key: Any = None):
     "Return the ring rows for this step, or None if absent."
     ring = getattr(core, "_recent_ring", None)
     if ring is None:
         return None
-    return ring.rows_for_step(meta, out_cache_loc)
+    return ring.rows_for_step(meta, out_cache_loc, query=query, key=key)
 
 
 def invalidate(pool: Any, slots: Any) -> None:

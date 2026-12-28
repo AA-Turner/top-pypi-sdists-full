@@ -22,14 +22,18 @@ from __future__ import annotations
 import sys
 from collections.abc import Mapping
 from types import TracebackType
-from typing import Any
+from typing import Any, overload
 
 from aiobotocore.client import AioBaseClient
 from botocore.client import ClientMeta
 from botocore.errorfactory import BaseClientExceptions
 from botocore.exceptions import ClientError as BotocoreClientError
 
-from .paginator import ListApplicationsPaginator
+from .paginator import (
+    ListApplicationsPaginator,
+    ListIngestionJobsPaginator,
+    ListIngestionStreamsPaginator,
+)
 from .type_defs import (
     AcceptInboundConnectionRequestTypeDef,
     AcceptInboundConnectionResponseTypeDef,
@@ -37,6 +41,8 @@ from .type_defs import (
     AddDataSourceResponseTypeDef,
     AddDirectQueryDataSourceRequestTypeDef,
     AddDirectQueryDataSourceResponseTypeDef,
+    AddReplicationPeerRequestTypeDef,
+    AddReplicationPeerResponseTypeDef,
     AddTagsRequestTypeDef,
     AssociatePackageRequestTypeDef,
     AssociatePackageResponseTypeDef,
@@ -48,14 +54,22 @@ from .type_defs import (
     AuthorizeVpcEndpointAccessResponseTypeDef,
     CancelDomainConfigChangeRequestTypeDef,
     CancelDomainConfigChangeResponseTypeDef,
+    CancelIngestionJobRequestTypeDef,
+    CancelIngestionJobResponseTypeDef,
     CancelServiceSoftwareUpdateRequestTypeDef,
     CancelServiceSoftwareUpdateResponseTypeDef,
+    CompareDomainConfigurationRequestTypeDef,
+    CompareDomainConfigurationResponseTypeDef,
     CreateApplicationRequestTypeDef,
     CreateApplicationResponseTypeDef,
     CreateDomainRequestTypeDef,
     CreateDomainResponseTypeDef,
     CreateIndexRequestTypeDef,
     CreateIndexResponseTypeDef,
+    CreateIngestionJobRequestTypeDef,
+    CreateIngestionJobResponseTypeDef,
+    CreateIngestionStreamRequestTypeDef,
+    CreateIngestionStreamResponseTypeDef,
     CreateOutboundConnectionRequestTypeDef,
     CreateOutboundConnectionResponseTypeDef,
     CreatePackageRequestTypeDef,
@@ -72,6 +86,8 @@ from .type_defs import (
     DeleteInboundConnectionResponseTypeDef,
     DeleteIndexRequestTypeDef,
     DeleteIndexResponseTypeDef,
+    DeleteIngestionStreamRequestTypeDef,
+    DeleteIngestionStreamResponseTypeDef,
     DeleteOutboundConnectionRequestTypeDef,
     DeleteOutboundConnectionResponseTypeDef,
     DeletePackageRequestTypeDef,
@@ -92,6 +108,8 @@ from .type_defs import (
     DescribeDomainHealthResponseTypeDef,
     DescribeDomainNodesRequestTypeDef,
     DescribeDomainNodesResponseTypeDef,
+    DescribeDomainReplicationRequestTypeDef,
+    DescribeDomainReplicationResponseTypeDef,
     DescribeDomainRequestTypeDef,
     DescribeDomainResponseTypeDef,
     DescribeDomainsRequestTypeDef,
@@ -121,6 +139,8 @@ from .type_defs import (
     DissociatePackagesRequestTypeDef,
     DissociatePackagesResponseTypeDef,
     EmptyResponseMetadataTypeDef,
+    FailoverReplicationRequestTypeDef,
+    FailoverReplicationResponseTypeDef,
     GetApplicationRequestTypeDef,
     GetApplicationResponseTypeDef,
     GetCapabilityRequestTypeDef,
@@ -136,6 +156,10 @@ from .type_defs import (
     GetDomainMaintenanceStatusResponseTypeDef,
     GetIndexRequestTypeDef,
     GetIndexResponseTypeDef,
+    GetIngestionJobRequestTypeDef,
+    GetIngestionJobResponseTypeDef,
+    GetIngestionStreamRequestTypeDef,
+    GetIngestionStreamResponseTypeDef,
     GetMigrationRequestTypeDef,
     GetMigrationResponseTypeDef,
     GetPackageVersionHistoryRequestTypeDef,
@@ -160,6 +184,10 @@ from .type_defs import (
     ListDomainNamesResponseTypeDef,
     ListDomainsForPackageRequestTypeDef,
     ListDomainsForPackageResponseTypeDef,
+    ListIngestionJobsRequestTypeDef,
+    ListIngestionJobsResponseTypeDef,
+    ListIngestionStreamsRequestTypeDef,
+    ListIngestionStreamsResponseTypeDef,
     ListInsightsRequestTypeDef,
     ListInsightsResponseTypeDef,
     ListInstanceTypeDetailsRequestTypeDef,
@@ -188,6 +216,8 @@ from .type_defs import (
     RegisterCapabilityResponseTypeDef,
     RejectInboundConnectionRequestTypeDef,
     RejectInboundConnectionResponseTypeDef,
+    RemoveReplicationPeerRequestTypeDef,
+    RemoveReplicationPeerResponseTypeDef,
     RemoveTagsRequestTypeDef,
     RevokeVpcEndpointAccessRequestTypeDef,
     RollbackServiceSoftwareUpdateRequestTypeDef,
@@ -198,8 +228,12 @@ from .type_defs import (
     StartMigrationResponseTypeDef,
     StartServiceSoftwareUpdateRequestTypeDef,
     StartServiceSoftwareUpdateResponseTypeDef,
+    SwitchoverReplicationRequestTypeDef,
+    SwitchoverReplicationResponseTypeDef,
     UpdateApplicationRequestTypeDef,
     UpdateApplicationResponseTypeDef,
+    UpdateCloneRequestTypeDef,
+    UpdateCloneResponseTypeDef,
     UpdateDataSourceRequestTypeDef,
     UpdateDataSourceResponseTypeDef,
     UpdateDirectQueryDataSourceRequestTypeDef,
@@ -312,6 +346,16 @@ class OpenSearchServiceClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_opensearch/client/#add_direct_query_data_source)
         """
 
+    async def add_replication_peer(
+        self, **kwargs: Unpack[AddReplicationPeerRequestTypeDef]
+    ) -> AddReplicationPeerResponseTypeDef:
+        """
+        Starts replicating a domain to a peer domain in another AWS Region.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/opensearch/client/add_replication_peer.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_opensearch/client/#add_replication_peer)
+        """
+
     async def add_tags(
         self, **kwargs: Unpack[AddTagsRequestTypeDef]
     ) -> EmptyResponseMetadataTypeDef:
@@ -375,6 +419,16 @@ class OpenSearchServiceClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_opensearch/client/#cancel_domain_config_change)
         """
 
+    async def cancel_ingestion_job(
+        self, **kwargs: Unpack[CancelIngestionJobRequestTypeDef]
+    ) -> CancelIngestionJobResponseTypeDef:
+        """
+        Cancels an in-progress ingestion job.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/opensearch/client/cancel_ingestion_job.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_opensearch/client/#cancel_ingestion_job)
+        """
+
     async def cancel_service_software_update(
         self, **kwargs: Unpack[CancelServiceSoftwareUpdateRequestTypeDef]
     ) -> CancelServiceSoftwareUpdateResponseTypeDef:
@@ -384,6 +438,16 @@ class OpenSearchServiceClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/opensearch/client/cancel_service_software_update.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_opensearch/client/#cancel_service_software_update)
+        """
+
+    async def compare_domain_configuration(
+        self, **kwargs: Unpack[CompareDomainConfigurationRequestTypeDef]
+    ) -> CompareDomainConfigurationResponseTypeDef:
+        """
+        Compares the metadata of two domains and reports where they differ.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/opensearch/client/compare_domain_configuration.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_opensearch/client/#compare_domain_configuration)
         """
 
     async def create_application(
@@ -415,6 +479,28 @@ class OpenSearchServiceClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/opensearch/client/create_index.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_opensearch/client/#create_index)
+        """
+
+    async def create_ingestion_job(
+        self, **kwargs: Unpack[CreateIngestionJobRequestTypeDef]
+    ) -> CreateIngestionJobResponseTypeDef:
+        """
+        Creates an ingestion job that performs a one-time bulk ingestion of data from
+        an Amazon S3 bucket into an index in an OpenSearch Service domain.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/opensearch/client/create_ingestion_job.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_opensearch/client/#create_ingestion_job)
+        """
+
+    async def create_ingestion_stream(
+        self, **kwargs: Unpack[CreateIngestionStreamRequestTypeDef]
+    ) -> CreateIngestionStreamResponseTypeDef:
+        """
+        Creates an ingestion stream that continuously ingests data from Amazon S3
+        buckets into an index in an OpenSearch Service domain.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/opensearch/client/create_ingestion_stream.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_opensearch/client/#create_ingestion_stream)
         """
 
     async def create_outbound_connection(
@@ -508,6 +594,16 @@ class OpenSearchServiceClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/opensearch/client/delete_index.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_opensearch/client/#delete_index)
+        """
+
+    async def delete_ingestion_stream(
+        self, **kwargs: Unpack[DeleteIngestionStreamRequestTypeDef]
+    ) -> DeleteIngestionStreamResponseTypeDef:
+        """
+        Deletes an ingestion stream.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/opensearch/client/delete_ingestion_stream.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_opensearch/client/#delete_ingestion_stream)
         """
 
     async def delete_outbound_connection(
@@ -626,6 +722,17 @@ class OpenSearchServiceClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/opensearch/client/describe_domain_nodes.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_opensearch/client/#describe_domain_nodes)
+        """
+
+    async def describe_domain_replication(
+        self, **kwargs: Unpack[DescribeDomainReplicationRequestTypeDef]
+    ) -> DescribeDomainReplicationResponseTypeDef:
+        """
+        Describes the replication arrangement that a domain participates in, including
+        the domain's role and the state of its relationship with each peer.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/opensearch/client/describe_domain_replication.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_opensearch/client/#describe_domain_replication)
         """
 
     async def describe_domains(
@@ -766,6 +873,17 @@ class OpenSearchServiceClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_opensearch/client/#dissociate_packages)
         """
 
+    async def failover_replication(
+        self, **kwargs: Unpack[FailoverReplicationRequestTypeDef]
+    ) -> FailoverReplicationResponseTypeDef:
+        """
+        Promotes a secondary domain to primary without coordinating with the current
+        primary.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/opensearch/client/failover_replication.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_opensearch/client/#failover_replication)
+        """
+
     async def get_application(
         self, **kwargs: Unpack[GetApplicationRequestTypeDef]
     ) -> GetApplicationResponseTypeDef:
@@ -844,6 +962,28 @@ class OpenSearchServiceClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/opensearch/client/get_index.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_opensearch/client/#get_index)
+        """
+
+    async def get_ingestion_job(
+        self, **kwargs: Unpack[GetIngestionJobRequestTypeDef]
+    ) -> GetIngestionJobResponseTypeDef:
+        """
+        Returns information about an ingestion job, including its configuration,
+        status, and processing state.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/opensearch/client/get_ingestion_job.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_opensearch/client/#get_ingestion_job)
+        """
+
+    async def get_ingestion_stream(
+        self, **kwargs: Unpack[GetIngestionStreamRequestTypeDef]
+    ) -> GetIngestionStreamResponseTypeDef:
+        """
+        Returns information about an ingestion stream, including its configuration,
+        status, and processing state.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/opensearch/client/get_ingestion_stream.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_opensearch/client/#get_ingestion_stream)
         """
 
     async def get_migration(
@@ -974,6 +1114,26 @@ class OpenSearchServiceClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/opensearch/client/list_domains_for_package.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_opensearch/client/#list_domains_for_package)
+        """
+
+    async def list_ingestion_jobs(
+        self, **kwargs: Unpack[ListIngestionJobsRequestTypeDef]
+    ) -> ListIngestionJobsResponseTypeDef:
+        """
+        Returns a list of ingestion jobs in a domain.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/opensearch/client/list_ingestion_jobs.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_opensearch/client/#list_ingestion_jobs)
+        """
+
+    async def list_ingestion_streams(
+        self, **kwargs: Unpack[ListIngestionStreamsRequestTypeDef]
+    ) -> ListIngestionStreamsResponseTypeDef:
+        """
+        Returns a list of ingestion streams in a domain.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/opensearch/client/list_ingestion_streams.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_opensearch/client/#list_ingestion_streams)
         """
 
     async def list_insights(
@@ -1123,6 +1283,16 @@ class OpenSearchServiceClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_opensearch/client/#reject_inbound_connection)
         """
 
+    async def remove_replication_peer(
+        self, **kwargs: Unpack[RemoveReplicationPeerRequestTypeDef]
+    ) -> RemoveReplicationPeerResponseTypeDef:
+        """
+        Stops replicating a domain to its peer.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/opensearch/client/remove_replication_peer.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_opensearch/client/#remove_replication_peer)
+        """
+
     async def remove_tags(
         self, **kwargs: Unpack[RemoveTagsRequestTypeDef]
     ) -> EmptyResponseMetadataTypeDef:
@@ -1186,6 +1356,17 @@ class OpenSearchServiceClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_opensearch/client/#start_service_software_update)
         """
 
+    async def switchover_replication(
+        self, **kwargs: Unpack[SwitchoverReplicationRequestTypeDef]
+    ) -> SwitchoverReplicationResponseTypeDef:
+        """
+        Promotes a secondary domain to primary, coordinating with the current primary
+        so that no writes are lost.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/opensearch/client/switchover_replication.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_opensearch/client/#switchover_replication)
+        """
+
     async def update_application(
         self, **kwargs: Unpack[UpdateApplicationRequestTypeDef]
     ) -> UpdateApplicationResponseTypeDef:
@@ -1194,6 +1375,16 @@ class OpenSearchServiceClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/opensearch/client/update_application.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_opensearch/client/#update_application)
+        """
+
+    async def update_clone(
+        self, **kwargs: Unpack[UpdateCloneRequestTypeDef]
+    ) -> UpdateCloneResponseTypeDef:
+        """
+        Manages a cloned blue/green upgrade that is in progress on a domain.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/opensearch/client/update_clone.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_opensearch/client/#update_clone)
         """
 
     async def update_data_source(
@@ -1291,9 +1482,32 @@ class OpenSearchServiceClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_opensearch/client/#upgrade_domain)
         """
 
+    @overload  # type: ignore[override]
     def get_paginator(  # type: ignore[override]
         self, operation_name: Literal["list_applications"]
     ) -> ListApplicationsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/opensearch/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_opensearch/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_ingestion_jobs"]
+    ) -> ListIngestionJobsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/opensearch/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_opensearch/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_ingestion_streams"]
+    ) -> ListIngestionStreamsPaginator:
         """
         Create a paginator for an operation.
 

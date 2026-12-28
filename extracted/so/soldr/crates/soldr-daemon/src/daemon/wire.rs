@@ -1,33 +1,27 @@
 //! Rust ↔ wire conversions for the daemon wire schema (issue #580).
 //!
 //! The pure-data half — the hand-written prost message types
-//! (`proto`), the `.proto` schema file, the redb row-tag helpers, and
+//! (`proto`), the `.proto` schema file, the prost row-tag helpers, and
 //! `WireDecodeError` — lives in [`crate::core::wire`] (#1490 Phase 0,
 //! edge E2) and is re-exported here at its historical paths. The
 //! `.proto` schema lives beside the prost types as
-//! `src/core/wire.proto`; keep the two in sync.
+//! `crates/soldr-core/src/core/wire.proto`; keep the two in sync.
 //!
 //! ## Why hand-written instead of `prost-build`
 //!
-//! The repo already uses this pattern in `src/rust_plan_proto.rs`. It
-//! avoids the build.rs / `prost-build` toolchain dep, keeps generated
-//! source out of `OUT_DIR` (CI-visible), and matches the existing
-//! style. The schema is small enough that drift between the .proto
-//! and the .rs is caught by the round-trip unit tests below — every
+//! Hand-written prost types avoid a `build.rs` / `prost-build` toolchain
+//! dep and keep the schema definitions CI-visible rather than under
+//! `OUT_DIR`. The schema is small enough that drift between the `.proto`
+//! and the `.rs` is caught by the round-trip unit tests — every
 //! Rust ↔ wire ↔ Rust conversion is asserted equal.
 //!
-//! ## Backwards compatibility
+//! ## Encoding format
 //!
-//! * **Wire path**: bumped `PROTOCOL_VERSION` from 4 to 5 in
-//!   [`crate::daemon::protocol`]. Old (v4 / bincode-bodied) frames
-//!   are rejected by the IPC version check before they reach
-//!   bincode-decode, so there is no silent format confusion.
-//! * **Redb path**: the persistent rows added by this issue use a
-//!   one-byte tag prefix — `0x01` means "prost-encoded body
-//!   follows". The read path tries the tagged decode first; on tag
-//!   mismatch (or any decode failure) it falls back to the legacy
-//!   bincode decoder so rows written before this migration still
-//!   round-trip.
+//! * **Wire path**: length-prefixed frames carry a `PROTOCOL_VERSION`
+//!   header and a prost-encoded body ([`crate::daemon::protocol`]).
+//! * **Persistent SQLite rows**: rows use a one-byte tag prefix (`0x01`,
+//!   [`REDB_TAG_PROST`]) followed by a prost-encoded body; there is no
+//!   legacy bincode fallback.
 //!
 //! ## Sha32 type-safety
 //!
@@ -40,12 +34,12 @@
 use crate::daemon::db::{Event, EventKind};
 use crate::daemon::protocol::{
     BuildCacheSummary, BuildLogPaths, BuildMissReason, BuildRecord, CacheFlushInfo,
-    CacheFlushStepInfo, CompileStatsInfo, CookStats, Request, Response, ShutdownAck,
-    StagedProfileInfo, StatusInfo, TargetRegistryRow, WireDecodeError,
+    CacheFlushStepInfo, CompileBackend, CompileStatsInfo, CookStats, FlushStepStatus, Request,
+    Response, ShutdownAck, StagedProfileInfo, StatusInfo, TargetRegistryRow, WireDecodeError,
 };
 
 /// Back-compat re-exports: these moved to `core::wire` (#1490 Phase 0,
-/// edge E2) so `cache_lib` can persist prost-tagged redb rows without
+/// edge E2) so `cache_lib` can persist prost-tagged rows without
 /// an upward edge into `daemon`.
 pub use crate::core::wire::{prost_tagged_bytes, proto, REDB_TAG_PROST};
 
@@ -310,7 +304,7 @@ fn cache_flush_to_wire(info: &CacheFlushInfo) -> proto::WireCacheFlush {
             .iter()
             .map(|step| proto::WireCacheFlushStep {
                 step: step.step.clone(),
-                status: step.status.clone(),
+                status: step.status.as_str().to_owned(),
                 error: step.error.clone(),
             })
             .collect(),
@@ -329,7 +323,7 @@ fn cache_flush_from_wire(wire: proto::WireCacheFlush) -> CacheFlushInfo {
             .into_iter()
             .map(|step| CacheFlushStepInfo {
                 step: step.step,
-                status: step.status,
+                status: FlushStepStatus::from_wire(&step.status),
                 error: step.error,
             })
             .collect(),
@@ -362,12 +356,15 @@ pub fn status_info_to_wire(info: &StatusInfo) -> proto::WireStatusInfo {
         uptime_secs: info.uptime_secs,
         request_count: info.request_count,
         cook_stats: info.cook_stats.as_ref().map(cook_stats_to_wire),
-        compile_backend: info.compile_backend.clone(),
+        compile_backend: info.compile_backend.as_str().to_owned(),
         compile_jobs: info.compile_jobs,
         compile_jobs_source: info.compile_jobs_source.clone(),
         in_flight_compiles: info.in_flight_compiles,
         maintenance_active: info.maintenance_active,
         admission: info.admission.clone(),
+        package_version: info.package_version.clone(),
+        active_resident_leases: info.active_resident_leases,
+        has_active_build_lease: info.has_active_build_lease,
     }
 }
 
@@ -379,12 +376,15 @@ pub fn status_info_from_wire(wire: proto::WireStatusInfo) -> StatusInfo {
         uptime_secs: wire.uptime_secs,
         request_count: wire.request_count,
         cook_stats: wire.cook_stats.map(cook_stats_from_wire),
-        compile_backend: wire.compile_backend,
+        compile_backend: CompileBackend::from_wire(&wire.compile_backend),
         compile_jobs: wire.compile_jobs,
         compile_jobs_source: wire.compile_jobs_source,
         in_flight_compiles: wire.in_flight_compiles,
         maintenance_active: wire.maintenance_active,
         admission: wire.admission,
+        package_version: wire.package_version,
+        active_resident_leases: wire.active_resident_leases,
+        has_active_build_lease: wire.has_active_build_lease,
     }
 }
 
@@ -414,9 +414,12 @@ impl From<&Request> for proto::WireRequest {
                     paths: paths.clone(),
                 })
             }
-            Request::AcquireResidentCapacity { permits } => {
+            Request::AcquireResidentCapacity { permits, lint } => {
                 proto::WireRequestKind::AcquireResidentCapacity(
-                    proto::WireAcquireResidentCapacity { permits: *permits },
+                    proto::WireAcquireResidentCapacity {
+                        permits: *permits,
+                        lint: *lint,
+                    },
                 )
             }
             Request::ReleaseResidentCapacity => {
@@ -563,7 +566,10 @@ impl TryFrom<proto::WireRequest> for Request {
                 Request::RemoveTargetRegistry { paths: m.paths }
             }
             proto::WireRequestKind::AcquireResidentCapacity(m) => {
-                Request::AcquireResidentCapacity { permits: m.permits }
+                Request::AcquireResidentCapacity {
+                    permits: m.permits,
+                    lint: m.lint,
+                }
             }
             proto::WireRequestKind::ReleaseResidentCapacity(_) => Request::ReleaseResidentCapacity,
             proto::WireRequestKind::DumpDiagnostics(_) => Request::DumpDiagnostics,

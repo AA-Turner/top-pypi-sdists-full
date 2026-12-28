@@ -7,11 +7,17 @@ from typing import Any, Literal, NamedTuple
 
 from cayu._command_diagnostics import COMMAND_DENIAL_HINTS
 from cayu._validation import (
+    compact_json_utf8_size,
     copy_durable_json_value,
     copy_durable_metadata,
     copy_durable_record,
 )
-from cayu.approvals.revisions import validate_approval_revision_metadata
+from cayu.approvals.actors import expiry_resolution_actor, recovery_resolution_actor
+from cayu.approvals.authorization_grants import TOOL_AUTHORIZATION_GRANT_METADATA_KEY
+from cayu.approvals.revisions import (
+    APPROVAL_REVISION_METADATA_KEY,
+    validate_approval_revision_metadata,
+)
 from cayu.approvals.tools import (
     PendingToolApproval,
     PendingToolCallApproval,
@@ -24,6 +30,8 @@ from cayu.approvals.tools import (
     pending_tool_call_for_approval_event,
     resolution_actor_payload,
 )
+from cayu.approvals.user_input import USER_INPUT_DECISION_REASON_KEY
+from cayu.context.structured_output import public_structured_output_payload
 from cayu.events import (
     Event,
     EventType,
@@ -68,14 +76,21 @@ def approval_interrupt_close_intent(approval: PendingToolApproval) -> dict[str, 
 
 
 BUSINESS_APPROVAL_RESOLUTION_METADATA_KEY = "cayu:business_approval"
-_BUSINESS_APPROVAL_STAMP_PRIORITY_FIELDS = (
-    "kind",
-    "outcome",
-    "approver_id",
-    "approver_tier",
-    "required_tier",
-    "chain",
-    "condition_text",
+BUSINESS_APPROVAL_ROUTING_METADATA_KEY = "cayu:business_approval_routing"
+# What a business approval's audit reads from its events.
+_BUSINESS_APPROVAL_FIELDS: Mapping[str, tuple[str, ...]] = MappingProxyType(
+    {
+        BUSINESS_APPROVAL_RESOLUTION_METADATA_KEY: (
+            "kind",
+            "outcome",
+            "condition_text",
+            "approver_id",
+            "approver_tier",
+            "required_tier",
+            "chain",
+        ),
+        BUSINESS_APPROVAL_ROUTING_METADATA_KEY: ("kind", "required_tier", "chain"),
+    }
 )
 _APPROVAL_TERMINAL_EVENT_TYPES = frozenset(
     {
@@ -187,6 +202,13 @@ def approved_arguments_for_call(
     return copy_durable_json_value(intent.approved_arguments.arguments, "approved_arguments")
 
 
+# Two requests that agree in these are equal: the second one is accepted as a retry of the
+# first, whatever its other fields say. ``_stored_approval`` has a rule for each of those.
+RESOLUTION_DIGEST_FIELDS = frozenset(
+    {"review_reference", "decision", "arguments", "reason", "metadata", "resolved_by"}
+)
+
+
 def approval_resolution_request_digest(request: ToolApprovalRequest) -> str:
     """Bind retry-visible audit input without copying it into checkpoint state."""
 
@@ -196,14 +218,7 @@ def approval_resolution_request_digest(request: ToolApprovalRequest) -> str:
         request.model_dump(
             mode="json",
             # Absent approved arguments are excluded, so earlier digests hold.
-            include={
-                "review_reference",
-                "decision",
-                "arguments",
-                "reason",
-                "metadata",
-                "resolved_by",
-            },
+            include=set(RESOLUTION_DIGEST_FIELDS),
         )
     )
 
@@ -293,6 +308,38 @@ def checkpoint_with_approval_resolution_intent(
     return copied
 
 
+# What Cayu writes into a resolution's metadata that is the decision itself: the fields that
+# are published under every secret scope, or None for all of them.
+_PUBLIC_RESOLUTION_METADATA: Mapping[str, frozenset[str] | None] = MappingProxyType(
+    {
+        # The routing beside these comes from the policy, which can derive it from arguments.
+        BUSINESS_APPROVAL_RESOLUTION_METADATA_KEY: frozenset(
+            {"kind", "outcome", "approver_id", "approver_tier", "condition_text"}
+        ),
+        TOOL_AUTHORIZATION_GRANT_METADATA_KEY: frozenset({"grant_id", "scope_kind", "scope_id"}),
+        APPROVAL_REVISION_METADATA_KEY: None,
+        USER_INPUT_DECISION_REASON_KEY: None,
+    }
+)
+
+
+def _metadata_without_private_output(metadata: dict[str, Any]) -> dict[str, Any]:
+    """Keep the application's keys, and of Cayu's own only those that are known as public."""
+
+    public: dict[str, Any] = {}
+    for key, value in metadata.items():
+        if key.startswith(("cayu:", "cayu.")):
+            if key not in _PUBLIC_RESOLUTION_METADATA:
+                continue
+            fields = _PUBLIC_RESOLUTION_METADATA[key]
+            if fields is not None:
+                if type(value) is not dict:
+                    continue
+                value = {name: item for name, item in value.items() if name in fields}
+        public[key] = value
+    return public
+
+
 def public_resolution_audit_fields(
     *,
     secret_resolution_scope: SecretResolutionScope,
@@ -300,12 +347,19 @@ def public_resolution_audit_fields(
     metadata: dict[str, Any],
     redactor: SecretRedactor,
 ) -> dict[str, Any]:
-    """Project operator audit text only with positive static-scope evidence."""
+    """Project what a person wrote with a decision, whatever the secret scope.
+
+    What the application's ``secret_redactor`` recognizes is redacted; a vault's value isn't
+    recognized. Unlike policy output, a person's own words aren't derived from private
+    arguments, so a vault is no reason to withhold them. What Cayu adds to the metadata from
+    the policy is withheld as policy output is, unless the scope is static.
+    """
 
     if secret_resolution_scope != "static":
-        return {"reason": None, "metadata": {}}
+        metadata = _metadata_without_private_output(metadata)
+
     return {
-        "reason": reason,
+        "reason": None if reason is None else redactor.redact_text(reason),
         **bounded_resolution_metadata_payload(metadata, redactor=redactor),
     }
 
@@ -353,33 +407,48 @@ def bounded_resolution_metadata_payload(
     *,
     redactor: SecretRedactor,
 ) -> dict[str, Any]:
-    """Return bounded, redacted audit metadata without touching identity fields."""
+    """Return bounded, redacted audit metadata without touching identity fields.
 
-    prioritized = metadata
-    if BUSINESS_APPROVAL_RESOLUTION_METADATA_KEY in metadata:
-        business_stamp = metadata[BUSINESS_APPROVAL_RESOLUTION_METADATA_KEY]
-        if type(business_stamp) is dict:
-            ordered_stamp = {
-                key: business_stamp[key]
-                for key in _BUSINESS_APPROVAL_STAMP_PRIORITY_FIELDS
-                if key in business_stamp
-            }
-            ordered_stamp.update(
-                (key, value) for key, value in business_stamp.items() if key not in ordered_stamp
-            )
-            business_stamp = ordered_stamp
-        prioritized = {
-            BUSINESS_APPROVAL_RESOLUTION_METADATA_KEY: business_stamp,
-            **{
-                key: value
-                for key, value in metadata.items()
-                if key != BUSINESS_APPROVAL_RESOLUTION_METADATA_KEY
-            },
-        }
-    evidence = tool_results.portable_result_evidence(prioritized, redactor=redactor)
-    bounded = evidence.value if evidence.included and type(evidence.value) is dict else {}
-    payload: dict[str, Any] = {"metadata": bounded}
-    if evidence.incomplete:
+    The fields of a business approval come first, each bounded by itself, then Cayu's other
+    keys. What the application added gets the space that is left, whatever its keys are.
+    """
+
+    public: dict[str, Any] = {}
+    truncated = False
+
+    def add(target: dict[str, Any], part: dict[str, Any], max_bytes: int) -> None:
+        nonlocal truncated
+        if not part:
+            return
+        evidence = tool_results.portable_result_evidence(
+            part, redactor=redactor, max_bytes=max_bytes
+        )
+        if evidence.included and type(evidence.value) is dict:
+            target.update(evidence.value)
+        truncated = truncated or evidence.incomplete
+
+    limit = tool_results._MAX_PORTABLE_EVIDENCE_UTF8_BYTES
+
+    def space_left() -> int:
+        return max(limit - compact_json_utf8_size(public), 0)
+
+    added: dict[str, dict[str, Any]] = {}
+    for key, fields in _BUSINESS_APPROVAL_FIELDS.items():
+        value = metadata.get(key)
+        if type(value) is dict:
+            public[key] = {}
+            for name in fields:
+                if name in value:
+                    add(public[key], {name: value[name]}, limit)
+            added[key] = {name: item for name, item in value.items() if name not in fields}
+    others = {key: value for key, value in metadata.items() if key not in added}
+    cayus = {key: value for key, value in others.items() if key.startswith(("cayu:", "cayu."))}
+    add(public, cayus, space_left())
+    for key, part in added.items():
+        add(public[key], part, space_left())
+    add(public, {key: others[key] for key in others if key not in cayus}, space_left())
+    payload: dict[str, Any] = {"metadata": public}
+    if truncated:
         payload["metadata_truncated"] = True
     return payload
 
@@ -404,6 +473,7 @@ def bounded_pending_approval_event_payload(
         exclude={"publish_arguments"},
         warnings=False,
     )
+    payload["structured_output"] = public_structured_output_payload(approval.structured_output)
     # Secret-scope provenance is private checkpoint evidence, not public
     # approval content.  Only a positively static scope proves that a policy's
     # argument-derived output cannot become a late-resolved workload secret.
@@ -577,6 +647,7 @@ async def checkpoint_without_pending_approval(
     copied = {} if checkpoint is None else copy_durable_json_value(checkpoint, "checkpoint")
     copied.pop(pending_approval_reader.PENDING_TOOL_APPROVAL_CHECKPOINT_KEY, None)
     copied.pop(pending_approval_reader.APPROVAL_RESOLUTION_INTENT_CHECKPOINT_KEY, None)
+    copied.pop(pending_approval_reader.APPROVAL_RESOLUTION_REQUEST_CHECKPOINT_KEY, None)
     return copied
 
 
@@ -633,6 +704,7 @@ def checkpoint_without_exact_pending_approval(
     )
     copied.pop(pending_approval_reader.PENDING_TOOL_APPROVAL_CHECKPOINT_KEY)
     copied.pop(pending_approval_reader.APPROVAL_RESOLUTION_INTENT_CHECKPOINT_KEY, None)
+    copied.pop(pending_approval_reader.APPROVAL_RESOLUTION_REQUEST_CHECKPOINT_KEY, None)
     return copied
 
 
@@ -653,6 +725,7 @@ def checkpoint_without_exact_pending_approval_round(
     )
     copied.pop(pending_approval_reader.PENDING_TOOL_APPROVAL_CHECKPOINT_KEY)
     copied.pop(pending_approval_reader.APPROVAL_RESOLUTION_INTENT_CHECKPOINT_KEY, None)
+    copied.pop(pending_approval_reader.APPROVAL_RESOLUTION_REQUEST_CHECKPOINT_KEY, None)
     copied.pop(pending_rounds.PENDING_TOOL_ROUND_CHECKPOINT_KEY)
     return copied
 
@@ -728,6 +801,7 @@ def resumed_event(
     resolved_by: ResolutionActor | None = None,
     expired: bool = False,
     reason: str | None = None,
+    finishing: bool = False,
 ) -> Event:
     event = Event(
         type=EventType.SESSION_RESUMED,
@@ -749,6 +823,11 @@ def resumed_event(
                 else {}
             ),
             "resolved_by": resolution_actor_payload(resolved_by),
+            **(
+                {"finished_by": resolution_actor_payload(recovery_resolution_actor())}
+                if finishing
+                else {}
+            ),
             "expired": expired,
             "reason": reason,
             **release_event_fields(release_identity),
@@ -1066,6 +1145,89 @@ def _validated_staged_terminal_ids(
     return staged_ids
 
 
+def decided_too_late(
+    approval: PendingToolApproval,
+    intent: pending_approval_reader.ApprovalResolutionIntent | None,
+    now: datetime,
+) -> bool:
+    """Whether a decision on ``approval`` is the expiry's denial.
+
+    A stored decision is judged at its own time, never at the clock of whoever asks again.
+    ``now`` is for one that isn't stored yet, or was stored without its time.
+    """
+
+    decided_at = None if intent is None else intent.pause_resolved_at
+    return pending_approval_expired(approval, decided_at or now)
+
+
+def claim_stores_denial(
+    decision: ToolApprovalDecision,
+    approval: PendingToolApproval,
+    intent: pending_approval_reader.ApprovalResolutionIntent | None,
+    history: ApprovalResolutionHistory | None,
+    now: datetime,
+    *,
+    can_store: bool,
+) -> bool:
+    """Whether the decision stored once ``decision`` is claimed never runs a call.
+
+    ``intent`` is the one stored already, which a claim keeps; without it the claim stores
+    ``decision`` if it ``can_store`` one. ``history`` is None when it couldn't be read.
+    """
+
+    if intent is None:
+        if not can_store:
+            return False
+        stored, decided_at = decision, now
+    else:
+        stored, decided_at = intent.decision, intent.pause_resolved_at
+    return stored is ToolApprovalDecision.DENY or (
+        decided_at is not None
+        and history is not None
+        and not history.has_granted_activity
+        and pending_approval_expired(approval, decided_at)
+    )
+
+
+def accepted_resolution(
+    request: ToolApprovalRequest,
+    approval: PendingToolApproval,
+    intent: pending_approval_reader.ApprovalResolutionIntent | None,
+    now: datetime,
+) -> tuple[ToolApprovalRequest, bool]:
+    """What the round carries out for ``request``, and whether that is the expiry's denial.
+
+    Every repeat gets the answer of the first one (``decided_too_late``).
+    """
+
+    if not decided_too_late(approval, intent, now):
+        return request, False
+    assert approval.expires_at is not None
+    # The revision belongs to the original request, not the expiry denial.
+    metadata = copy_durable_metadata(request.metadata)
+    metadata.pop(APPROVAL_REVISION_METADATA_KEY, None)
+    denial = ToolApprovalRequest(
+        session_id=request.session_id,
+        task_worker_id=request.task_worker_id,
+        task_handoff_id=request.task_handoff_id,
+        approval_id=request.approval_id,
+        tool_round_id=request.tool_round_id,
+        tool_call_id=request.tool_call_id,
+        decision=ToolApprovalDecision.DENY,
+        reason=f"Tool approval expired at {approval.expires_at.isoformat()}.",
+        metadata=metadata,
+        resolved_by=expiry_resolution_actor(),
+        max_steps=request.max_steps,
+        limits=request.limits,
+        budget_limits=request.budget_limits,
+        retry_policy=request.retry_policy,
+        structured_output=request.structured_output,
+        thinking=request.thinking,
+        loop_policies=request.loop_policies,
+    )
+    return denial, True
+
+
 def approval_resolution_history(
     *,
     events: list[Event],
@@ -1370,14 +1532,6 @@ def policy_result_from_pending_tool_call(
     pending_tool_call: PendingToolCallApproval,
 ) -> ToolPolicyResult | None:
     return resume_ledger.policy_result_from_pending_tool_call(pending_tool_call)
-
-
-def taint_labels_from_pending_tool_call(
-    pending_tool_call: PendingToolCallApproval,
-) -> frozenset[str]:
-    """Active taint labels persisted for this call, restored so the resumed tool is gated with the
-    same taint the policy used before the pause."""
-    return frozenset(pending_tool_call.active_taint_labels)
 
 
 def _require_unstaged_approval_call(

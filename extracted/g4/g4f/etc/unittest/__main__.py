@@ -12,13 +12,17 @@ from .client import *
 from .image_client import *
 from .include import *
 from .retry_provider import *
+from .test_provider_base import *
 from .thinking import *
 from .web_search import *
 from .models import *
 from .mcp import *
+from .test_mcp_connection import *
 from .tool_support_provider import *
 from .config_provider import *
+from .test_config_routing import *
 from .test_gemini import *
+from .test_gemini_speech import *
 from .test_registry import *
 from .test_duckduckgo_solver import *
 from .test_install_extras import *
@@ -34,21 +38,34 @@ from .test_deepseek_upload import *
 from .test_deepseek_explicit_auth import *
 from .test_auth_retry import *
 from .test_api_route import *
+from .test_client_disconnect import *
+from .test_ainestra_cloud import *
 from .test_issue_3547_providers import *
 from .test_muse_provider import *
 from .test_models_cache import *
 from .test_find_stop import *
+from .test_request_path import *
+try:
+    from .test_tool_emulation import *
+except ImportError:
+    pass
+from .test_cookie_files import *
 from .test_last_message import *
 from .test_retry_after import *
 from .test_cache_tools_opencode import *
 from .test_browser_lifetime import *
 from .test_provider_login import *
+from .test_login_lock import *
 from .test_explicit_auth_siblings import *
 from .test_github_copilot_responses import *
 from .test_local_llamacpp import *
 from .test_cli_cmd import *
+from .test_cli_agent import *
+from .test_hoerspiel import *
 from .test_apply_patch import *
 from .test_office_files import *
+from .test_file_tools import *
+from .test_mcp_file_tools import *
 from .test_harness_opencode import *
 try:
     from .test_api_auth import *
@@ -56,6 +73,10 @@ except ImportError:
     pass
 try:
     from .test_api_error_shape import *
+except ImportError:
+    pass
+try:
+    from .test_api_media import *
 except ImportError:
     pass
 try:
@@ -75,6 +96,9 @@ try:
 except ImportError:
     pass
 from .test_provider_routing import *
+from .test_provider_health import *
+from .test_observability import *
+from .test_sandbox_executor import *
 try:
     from .test_harness_protocols import *
 except ImportError:
@@ -98,6 +122,7 @@ from .test_strict_browsing import *
 from .test_strict_core import *
 from .test_strict_gemini import *
 from .test_strict_misc_providers import *
+from .test_provider_loader import *
 from .test_providers_cache import *
 from .test_huggingface_media import *
 
@@ -113,6 +138,7 @@ from .test_lazy_imports import *
 from .test_desktop_install import *
 from .test_discord_bot import *
 from .test_files import *
+from .test_media_and_search import *
 from .test_install_sh import *
 from .test_minimax import *
 from .test_optimize_request import *
@@ -133,7 +159,11 @@ from .test_sandbox_desktop_controls import *
 from .test_sandbox_images import *
 from .test_sandbox_menu import *
 from .test_sandbox_settings import *
-from .test_tool_loop_detection import *
+try:
+    from .test_tool_loop_detection import *
+except ImportError:
+    pass
+from .test_terminal_and_gateway import *
 from .test_tool_support_enhanced import *
 from .test_cache_control_models_refresh import *
 try:
@@ -156,9 +186,14 @@ except ImportError:
 from .test_android_container_catalog import *
 from .test_android_models import *
 from .test_example_models import *
+from .test_diff_docs import *
 from .test_sandbox_cli_nodejs import *
 try:
     from .test_gui_performance import *
+except ImportError:
+    pass
+try:
+    from .test_gui_backend import *
 except ImportError:
     pass
 try:
@@ -183,6 +218,10 @@ except ImportError:
 # test_secret_user_binding skips its cryptography/fastapi tests when
 # those optional dependencies are absent (minimum-requirements job).
 from .test_ci_collection import *
+from .test_media_provider import *
+from .test_conversation_export import *
+from .test_prompt_templates import *
+from .test_doctor import *
 from .test_har_log_guard import *
 from .test_secret_user_binding import *
 try:

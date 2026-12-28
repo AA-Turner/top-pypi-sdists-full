@@ -11,6 +11,8 @@ here as bash with the env GitHub gives them, so their exits, files, and the git 
 hand the push steps are proved, not only their text. The push steps themselves are run by
 tests/test_publish_first.py; actionlint accepting the file is CI's lint job."""
 
+import datetime as dt
+import io
 import os
 import stat
 import subprocess
@@ -20,10 +22,11 @@ from typing import Any
 
 import pytest
 
-from shipmill.app import Access, Narrowing, Permission
-from shipmill.cli import _parser
-from shipmill.landing import land_environment
+from shipmill.domain.release.caller import land_environment
 
+from .gh_main import main
+from .test_app import REPO, FakeSigner, key_file
+from .test_app_token_permission import GrantingApi
 from .workflow_yaml import Yaml
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -36,6 +39,7 @@ KEY_STEP = "Write the App's key"
 CHECK_STEP = "Check the App's token"
 APP_STEP = "Push as the App"
 TAG_STEP = "Point the major tag at the release"
+INSTALLED = "shipmill-bin"  # under RUNNER_TEMP: where the wait for PyPI puts the release's shipmill (#3734)
 MARKETPLACE_STEP = "Point the marketplace at the release"
 # #1188: opted in, and only when a reference moves; a release that isn't the newest needs no key
 OPTED_IN = "inputs.land-environment != '' && steps.check.outputs.newest == 'true'"
@@ -250,7 +254,6 @@ def _check_env(tmp_path: Path, key: Path, repo: str = "shipmill/shipmill") -> di
     return {
         "APP_KEY": str(key),
         "APP_ID": "42",
-        "TAG": "v0.67.0",
         "BRANCH": "main",
         "GITHUB_REPOSITORY": repo,
         "HOME": str(tmp_path),
@@ -327,7 +330,7 @@ def test_the_push_config_clears_the_workflow_token_and_sends_the_apps_credential
 ) -> None:
     key = tmp_path / "shipmill-land-key.pem"
     github_env = _settings(pushable, tmp_path, key)
-    tool = "!uvx --refresh-package shipmill --from shipmill==0.67.0 shipmill"  # #1470: past uv's cache
+    tool = f"!{tmp_path}/shipmill-bin/shipmill"  # #3734: what the wait installed, never the index again
     narrowed = "--permission contents=write"  # D-90: the push writes the marketplace file and nothing else
     helper = f"{tool} app-token shipmill/shipmill {narrowed} --app-id 42 --app-key {key} --git-credential"
     assert _config(github_env) == {
@@ -348,8 +351,8 @@ def test_a_key_path_with_a_space_reaches_the_helper_whole(pushable: Path, tmp_pa
     github_env = _settings(pushable, tmp_path, key)
     assert _config(github_env)["GIT_CONFIG_VALUE_2"].endswith(f"--app-key '{key}' --git-credential")
     argv = tmp_path / "argv"
-    fake = _fake(tmp_path / "bin", "uvx", f'printf "%s\\n" "$@" > \'{argv}\'\nprintf "username=x\\npassword=y\\n"\n')
-    git_env = {"PATH": f"{fake}{os.pathsep}{os.environ['PATH']}", "HOME": str(tmp_path)} | _config(github_env)
+    _fake(tmp_path / INSTALLED, "shipmill", f'printf "%s\\n" "$@" > \'{argv}\'\nprintf "username=x\\npassword=y\\n"\n')
+    git_env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path)} | _config(github_env)
     filled = subprocess.run(
         ["git", "-C", str(pushable), "credential", "fill"],
         input="protocol=https\nhost=github.com\n\n",
@@ -360,11 +363,6 @@ def test_a_key_path_with_a_space_reaches_the_helper_whole(pushable: Path, tmp_pa
     )
     assert "password=y" in filled.stdout
     assert argv.read_text().splitlines() == [
-        "--refresh-package",
-        "shipmill",
-        "--from",
-        "shipmill==0.67.0",
-        "shipmill",
         "app-token",
         "shipmill/shipmill",
         "--permission",
@@ -401,16 +399,20 @@ def test_the_push_config_reaches_git(pushable: Path, tmp_path: Path) -> None:
     assert headers[-1] == ""  # git's rule: the last, empty, value resets the list
 
 
-def test_the_helper_asks_only_for_contents_write_through_sh(pushable: Path, tmp_path: Path) -> None:
+def test_the_helper_asks_only_for_contents_write_through_sh(
+    pushable: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     """D-90, #1189: git runs the `!` helper through sh, and `shipmill app-token` gets
-    `--permission contents=write` as its own arguments, which its parser reads as a narrowing
-    to Contents: write alone"""
-    github_env = _settings(pushable, tmp_path, tmp_path / "k.pem", "o/r")
+    `--permission contents=write` as its own arguments, which mint a token of
+    Contents: write alone"""
+    github_env = _settings(pushable, tmp_path, key_file(tmp_path), REPO)
     argv_file = tmp_path / "argv"
-    fake = _fake(
-        tmp_path / "bin", "uvx", f'printf "%s\\n" "$@" > \'{argv_file}\'\nprintf "username=x\\npassword=y\\n"\n'
+    _fake(
+        tmp_path / INSTALLED,
+        "shipmill",
+        f'printf "%s\\n" "$@" > \'{argv_file}\'\nprintf "username=x\\npassword=y\\n"\n',
     )
-    git_env = {"PATH": f"{fake}{os.pathsep}{os.environ['PATH']}", "HOME": str(tmp_path)} | _config(github_env)
+    git_env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path)} | _config(github_env)
     filled = subprocess.run(
         ["git", "-C", str(pushable), "credential", "fill"],
         input="protocol=https\nhost=github.com\n\n",
@@ -421,12 +423,10 @@ def test_the_helper_asks_only_for_contents_write_through_sh(pushable: Path, tmp_
     )
     assert "password=y" in filled.stdout
     argv = argv_file.read_text().splitlines()
-    assert argv[:5] == ["--refresh-package", "shipmill", "--from", "shipmill==0.67.0", "shipmill"]
-    args = _parser().parse_args(argv[5:])
-    assert (args.command, args.slug, args.permission, args.git_credential) == (
-        "app-token",
-        "o/r",
-        ["contents=write"],
-        "get",
-    )
-    assert Narrowing.parse(tuple(args.permission)) == Narrowing((Permission("contents", "Contents", Access.WRITE),))
+    api = GrantingApi(expires_from=dt.datetime.now(dt.UTC))
+    asked = io.StringIO("protocol=https\nhost=github.com\n\n")
+    argv = ["--repo", str(pushable), *argv]
+    assert main(argv, api=api, signer=FakeSigner(), stdin=asked, environ={}, home=tmp_path) == 0
+    assert capsys.readouterr() == ("username=x-access-token\npassword=token-1\n", "")
+    [(_, _, body)] = api.posts
+    assert body["permissions"] == {"contents": "write"}

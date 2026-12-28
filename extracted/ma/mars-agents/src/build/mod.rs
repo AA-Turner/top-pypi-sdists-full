@@ -25,7 +25,6 @@ use crate::config::EffectiveProjectConfig;
 use crate::diagnostic::Diagnostic;
 use crate::error::{ConfigError, MarsError};
 use mars_schema::agent::{AgentProfile, EffortRequest};
-use mars_schema::frontmatter::SkillsSpec;
 use mars_schema::network::{NetworkHost, NetworkPolicy};
 
 pub struct LaunchBundleRequest {
@@ -105,7 +104,7 @@ pub fn build_launch_bundle(
         agent_source_path = Some(agent_path);
         profile = valid.fields;
     } else {
-        profile = empty_agent_profile();
+        profile = AgentProfile::default();
         agent_body = None;
         agent_source_path = None;
     }
@@ -139,12 +138,12 @@ pub fn build_launch_bundle(
         .and_then(|agent| effective_project_config.agents.get(agent))
         .map(|overlay| &overlay.tools);
     let effective_tools = match request.agent_tool_rules.take() {
-        Some(rules) => crate::compiler::effective_tools::effective_tools_for_rules(
+        Some(rules) => mars_schema::effective_tools::effective_tools_for_rules(
             &effective_project_config.settings.tools,
             rules,
             overlay,
         ),
-        None => crate::compiler::effective_tools::effective_tools(
+        None => mars_schema::effective_tools::effective_tools(
             &effective_project_config.settings.tools,
             &profile.tools,
             overlay,
@@ -154,8 +153,11 @@ pub fn build_launch_bundle(
     let profile_file = agent_source_path
         .as_ref()
         .map(|path| path.display().to_string());
-    let aliases =
-        crate::models::Aliases::load(&ctx.layout, Some(&effective_project_config.models))?;
+    if let Some(agent) = request.agent.as_deref() {
+        effective_project_config.apply_agent_lists(agent, &mut profile);
+    }
+    let lock = crate::lock::load_for_runtime_aliases(&ctx.layout)?;
+    let aliases = crate::models::Aliases::of(&lock, Some(&effective_project_config.models));
 
     let policy = resolve_policy(
         &effective_project_config,
@@ -165,6 +167,8 @@ pub fn build_launch_bundle(
             agent: request.agent.as_deref(),
             profile: &profile,
             profile_file: profile_file.as_deref(),
+            package_instructions: (request.agent.as_deref())
+                .and_then(|agent| lock.agent_instructions(agent)),
             model_override: request.model.as_deref(),
             literal_model: request.literal_model,
             harness_override: request.harness.as_deref(),
@@ -226,6 +230,7 @@ pub fn build_launch_bundle(
             available: prompt.available_skills,
             missing: prompt.missing_skills,
         },
+        subagents: profile.subagents,
         provenance: policy.provenance,
         diagnostics: Vec::new(),
         warnings: diagnostics
@@ -234,33 +239,6 @@ pub fn build_launch_bundle(
             .map(|diagnostic| diagnostic.message)
             .collect(),
     })
-}
-
-pub(crate) fn empty_agent_profile() -> AgentProfile {
-    AgentProfile {
-        name: None,
-        description: None,
-        harness: None,
-        model: None,
-        mode: None,
-        model_invocable: true,
-        user_invocable: true,
-        had_model_invocable_field: false,
-        had_user_invocable_field: false,
-        approval: None,
-        sandbox: None,
-        network: None,
-        network_allow: Default::default(),
-        network_deny: Default::default(),
-        effort: None,
-        skills: SkillsSpec::default(),
-        subagents: Vec::new(),
-        tools: Default::default(),
-        harness_overrides: Default::default(),
-        models: None,
-        cross_family: Vec::new(),
-        model_policies: Vec::new(),
-    }
 }
 
 pub(crate) fn load_effective_project_config_or_default(

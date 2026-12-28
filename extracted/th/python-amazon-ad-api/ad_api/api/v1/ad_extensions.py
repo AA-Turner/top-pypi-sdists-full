@@ -23,7 +23,7 @@ class AdExtensions(Client):
     the enum is a single value, ``SPONSORED_PRODUCTS``.
     """
 
-    @sp_endpoint('/adsApi/v1/query/adExtensions', method='POST')
+    @sp_endpoint('/adsApi/v1/query/adExtensions', method='POST', headers=['Amazon-Ads-AccountId', 'Amazon-Advertising-API-Scope'])
     def query_ad_extensions(self, **kwargs) -> ApiResponse:
         r"""
         query_ad_extensions(body: dict) -> ApiResponse
@@ -57,6 +57,16 @@ class AdExtensions(Client):
 
         Returns
             ApiResponse
+
+        Returns (200)
+            | **adExtensions** (list<AdExtension>) : [optional] 0..1000 items
+
+        Headers
+            | **Amazon-Ads-ClientId** (string) : [required] The identifier of a client associated with a 'Login with Amazon' account.
+            | **Amazon-Advertising-API-Scope** (string) : [optional] The identifier of a profile associated with the advertiser account. Use GET method on Profiles resource to list profiles associated with the access token passed in the HTTP Authorization header and choose profile id profileId from the response to pass it as input.
+
+        Requires one of these permissions:
+            advertiser_campaign_edit, advertiser_campaign_view
         """
         schema_version = 'application/json'
         headers = {"Accept": schema_version, "Content-Type": schema_version}
@@ -69,7 +79,7 @@ class AdExtensions(Client):
 
         return self._request(kwargs.pop('path'), data=Utils.convert_body(kwargs.pop('body'), False), params=kwargs, headers=headers)
 
-    @sp_endpoint('/adsApi/v1/create/adExtensions', method='POST')
+    @sp_endpoint('/adsApi/v1/create/adExtensions', method='POST', headers=['Amazon-Ads-AccountId', 'Amazon-Advertising-API-Scope'])
     def create_ad_extensions(self, **kwargs) -> ApiResponse:
         r"""
         create_ad_extensions(body: dict) -> ApiResponse
@@ -95,6 +105,18 @@ class AdExtensions(Client):
 
         Returns
             ApiResponse
+
+        Returns (207)
+            | **error** (list<ErrorsIndex>) : [optional] 0..50 items
+            | **partialSuccess** (list<AdExtensionPartialIndex>) : [optional] 0..50 items
+            | **success** (list<AdExtensionMultiStatusSuccess>) : [optional] 0..50 items
+
+        Headers
+            | **Amazon-Ads-ClientId** (string) : [required] The identifier of a client associated with a 'Login with Amazon' account.
+            | **Amazon-Advertising-API-Scope** (string) : [optional] The identifier of a profile associated with the advertiser account. Use GET method on Profiles resource to list profiles associated with the access token passed in the HTTP Authorization header and choose profile id profileId from the response to pass it as input.
+
+        Requires one of these permissions:
+            advertiser_campaign_edit
         """
         schema_version = 'application/json'
         headers = {"Accept": schema_version, "Content-Type": schema_version}
@@ -107,7 +129,7 @@ class AdExtensions(Client):
 
         return self._request(kwargs.pop('path'), data=Utils.convert_body(kwargs.pop('body'), False), params=kwargs, headers=headers)
 
-    @sp_endpoint('/adsApi/v1/update/adExtensions', method='POST')
+    @sp_endpoint('/adsApi/v1/update/adExtensions', method='POST', headers=['Amazon-Ads-AccountId', 'Amazon-Advertising-API-Scope'])
     def update_ad_extensions(self, **kwargs) -> ApiResponse:
         r"""
         update_ad_extensions(body: dict) -> ApiResponse
@@ -134,6 +156,18 @@ class AdExtensions(Client):
 
         Returns
             ApiResponse
+
+        Returns (207)
+            | **error** (list<ErrorsIndex>) : [optional] 0..50 items
+            | **partialSuccess** (list<AdExtensionPartialIndex>) : [optional] 0..50 items
+            | **success** (list<AdExtensionMultiStatusSuccess>) : [optional] 0..50 items
+
+        Headers
+            | **Amazon-Ads-ClientId** (string) : [required] The identifier of a client associated with a 'Login with Amazon' account.
+            | **Amazon-Advertising-API-Scope** (string) : [optional] The identifier of a profile associated with the advertiser account. Use GET method on Profiles resource to list profiles associated with the access token passed in the HTTP Authorization header and choose profile id profileId from the response to pass it as input.
+
+        Requires one of these permissions:
+            advertiser_campaign_edit
         """
         schema_version = 'application/json'
         headers = {"Accept": schema_version, "Content-Type": schema_version}

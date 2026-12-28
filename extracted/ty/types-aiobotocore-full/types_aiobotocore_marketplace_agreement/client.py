@@ -31,15 +31,20 @@ from botocore.exceptions import ClientError as BotocoreClientError
 
 from .paginator import (
     GetAgreementEntitlementsPaginator,
+    GetAgreementRequestApprovalPlansPaginator,
+    GetAgreementRequestTermsPaginator,
     GetAgreementTermsPaginator,
+    ListAgreementApprovalsPaginator,
     ListAgreementCancellationRequestsPaginator,
     ListAgreementChargesPaginator,
     ListAgreementInvoiceLineItemsPaginator,
     ListAgreementPaymentRequestsPaginator,
+    ListAgreementRequestsPaginator,
     ListBillingAdjustmentRequestsPaginator,
     SearchAgreementsPaginator,
 )
 from .type_defs import (
+    AcceptAgreementApprovalInputTypeDef,
     AcceptAgreementCancellationRequestInputTypeDef,
     AcceptAgreementCancellationRequestOutputTypeDef,
     AcceptAgreementPaymentRequestInputTypeDef,
@@ -53,20 +58,33 @@ from .type_defs import (
     CancelAgreementInputTypeDef,
     CancelAgreementPaymentRequestInputTypeDef,
     CancelAgreementPaymentRequestOutputTypeDef,
+    CancelAgreementRequestInputTypeDef,
     CreateAgreementRequestInputTypeDef,
     CreateAgreementRequestOutputTypeDef,
     DescribeAgreementInputTypeDef,
     DescribeAgreementOutputTypeDef,
+    GetAgreementApprovalInputTypeDef,
+    GetAgreementApprovalOutputTypeDef,
     GetAgreementCancellationRequestInputTypeDef,
     GetAgreementCancellationRequestOutputTypeDef,
+    GetAgreementContactsInputTypeDef,
+    GetAgreementContactsOutputTypeDef,
     GetAgreementEntitlementsInputTypeDef,
     GetAgreementEntitlementsOutputTypeDef,
     GetAgreementPaymentRequestInputTypeDef,
     GetAgreementPaymentRequestOutputTypeDef,
+    GetAgreementRequestApprovalPlansInputTypeDef,
+    GetAgreementRequestApprovalPlansOutputTypeDef,
+    GetAgreementRequestInputTypeDef,
+    GetAgreementRequestOutputTypeDef,
+    GetAgreementRequestTermsInputTypeDef,
+    GetAgreementRequestTermsOutputTypeDef,
     GetAgreementTermsInputTypeDef,
     GetAgreementTermsOutputTypeDef,
     GetBillingAdjustmentRequestInputTypeDef,
     GetBillingAdjustmentRequestOutputTypeDef,
+    ListAgreementApprovalsInputTypeDef,
+    ListAgreementApprovalsOutputTypeDef,
     ListAgreementCancellationRequestsInputTypeDef,
     ListAgreementCancellationRequestsOutputTypeDef,
     ListAgreementChargesInputTypeDef,
@@ -75,8 +93,11 @@ from .type_defs import (
     ListAgreementInvoiceLineItemsOutputTypeDef,
     ListAgreementPaymentRequestsInputTypeDef,
     ListAgreementPaymentRequestsOutputTypeDef,
+    ListAgreementRequestsInputTypeDef,
+    ListAgreementRequestsOutputTypeDef,
     ListBillingAdjustmentRequestsInputTypeDef,
     ListBillingAdjustmentRequestsOutputTypeDef,
+    RejectAgreementApprovalInputTypeDef,
     RejectAgreementCancellationRequestInputTypeDef,
     RejectAgreementCancellationRequestOutputTypeDef,
     RejectAgreementPaymentRequestInputTypeDef,
@@ -87,6 +108,8 @@ from .type_defs import (
     SendAgreementCancellationRequestOutputTypeDef,
     SendAgreementPaymentRequestInputTypeDef,
     SendAgreementPaymentRequestOutputTypeDef,
+    StartAgreementApprovalsInputTypeDef,
+    StartAgreementApprovalsOutputTypeDef,
     UpdatePurchaseOrdersInputTypeDef,
 )
 
@@ -143,6 +166,19 @@ class AgreementServiceClient(AioBaseClient):
         """
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/marketplace-agreement/client/generate_presigned_url.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_marketplace_agreement/client/#generate_presigned_url)
+        """
+
+    async def accept_agreement_approval(
+        self, **kwargs: Unpack[AcceptAgreementApprovalInputTypeDef]
+    ) -> dict[str, Any]:
+        """
+        Allows the management account or a delegated administrator of the buyer's AWS
+        organization to approve an agreement approval that is in
+        <code>PENDING_APPROVAL</code> status, as the organization administrator
+        approver or on behalf of another approver.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/marketplace-agreement/client/accept_agreement_approval.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_marketplace_agreement/client/#accept_agreement_approval)
         """
 
     async def accept_agreement_cancellation_request(
@@ -220,6 +256,18 @@ class AgreementServiceClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_marketplace_agreement/client/#cancel_agreement_payment_request)
         """
 
+    async def cancel_agreement_request(
+        self, **kwargs: Unpack[CancelAgreementRequestInputTypeDef]
+    ) -> dict[str, Any]:
+        """
+        Allows buyers (acceptors) to cancel an agreement request that is in
+        <code>PENDING_APPROVAL</code> status, or in <code>APPROVED</code> status when
+        no agreement has been created from it.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/marketplace-agreement/client/cancel_agreement_request.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_marketplace_agreement/client/#cancel_agreement_request)
+        """
+
     async def create_agreement_request(
         self, **kwargs: Unpack[CreateAgreementRequestInputTypeDef]
     ) -> CreateAgreementRequestOutputTypeDef:
@@ -242,6 +290,18 @@ class AgreementServiceClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_marketplace_agreement/client/#describe_agreement)
         """
 
+    async def get_agreement_approval(
+        self, **kwargs: Unpack[GetAgreementApprovalInputTypeDef]
+    ) -> GetAgreementApprovalOutputTypeDef:
+        """
+        Retrieves detailed information about a specific agreement approval, including
+        its approval levels, the approvers at each level, and the decision of each
+        approver.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/marketplace-agreement/client/get_agreement_approval.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_marketplace_agreement/client/#get_agreement_approval)
+        """
+
     async def get_agreement_cancellation_request(
         self, **kwargs: Unpack[GetAgreementCancellationRequestInputTypeDef]
     ) -> GetAgreementCancellationRequestOutputTypeDef:
@@ -250,6 +310,17 @@ class AgreementServiceClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/marketplace-agreement/client/get_agreement_cancellation_request.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_marketplace_agreement/client/#get_agreement_cancellation_request)
+        """
+
+    async def get_agreement_contacts(
+        self, **kwargs: Unpack[GetAgreementContactsInputTypeDef]
+    ) -> GetAgreementContactsOutputTypeDef:
+        """
+        Obtains details about the acceptor's contact information for an active
+        agreement that you participate in as the proposer, acceptor, or manufacturer.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/marketplace-agreement/client/get_agreement_contacts.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_marketplace_agreement/client/#get_agreement_contacts)
         """
 
     async def get_agreement_entitlements(
@@ -272,6 +343,38 @@ class AgreementServiceClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_marketplace_agreement/client/#get_agreement_payment_request)
         """
 
+    async def get_agreement_request(
+        self, **kwargs: Unpack[GetAgreementRequestInputTypeDef]
+    ) -> GetAgreementRequestOutputTypeDef:
+        """
+        Retrieves detailed information about a specific agreement request, including
+        its status, intent, approval requirement, and charges.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/marketplace-agreement/client/get_agreement_request.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_marketplace_agreement/client/#get_agreement_request)
+        """
+
+    async def get_agreement_request_approval_plans(
+        self, **kwargs: Unpack[GetAgreementRequestApprovalPlansInputTypeDef]
+    ) -> GetAgreementRequestApprovalPlansOutputTypeDef:
+        """
+        Retrieves the approval plans that apply to an agreement request.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/marketplace-agreement/client/get_agreement_request_approval_plans.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_marketplace_agreement/client/#get_agreement_request_approval_plans)
+        """
+
+    async def get_agreement_request_terms(
+        self, **kwargs: Unpack[GetAgreementRequestTermsInputTypeDef]
+    ) -> GetAgreementRequestTermsOutputTypeDef:
+        """
+        Retrieves the terms proposed for an agreement request, such as pricing, legal,
+        and renewal terms.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/marketplace-agreement/client/get_agreement_request_terms.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_marketplace_agreement/client/#get_agreement_request_terms)
+        """
+
     async def get_agreement_terms(
         self, **kwargs: Unpack[GetAgreementTermsInputTypeDef]
     ) -> GetAgreementTermsOutputTypeDef:
@@ -291,6 +394,16 @@ class AgreementServiceClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/marketplace-agreement/client/get_billing_adjustment_request.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_marketplace_agreement/client/#get_billing_adjustment_request)
+        """
+
+    async def list_agreement_approvals(
+        self, **kwargs: Unpack[ListAgreementApprovalsInputTypeDef]
+    ) -> ListAgreementApprovalsOutputTypeDef:
+        """
+        Lists agreement approvals available to you as a buyer.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/marketplace-agreement/client/list_agreement_approvals.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_marketplace_agreement/client/#list_agreement_approvals)
         """
 
     async def list_agreement_cancellation_requests(
@@ -335,6 +448,16 @@ class AgreementServiceClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_marketplace_agreement/client/#list_agreement_payment_requests)
         """
 
+    async def list_agreement_requests(
+        self, **kwargs: Unpack[ListAgreementRequestsInputTypeDef]
+    ) -> ListAgreementRequestsOutputTypeDef:
+        """
+        Lists agreement requests available to you as a buyer (acceptor).
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/marketplace-agreement/client/list_agreement_requests.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_marketplace_agreement/client/#list_agreement_requests)
+        """
+
     async def list_billing_adjustment_requests(
         self, **kwargs: Unpack[ListBillingAdjustmentRequestsInputTypeDef]
     ) -> ListBillingAdjustmentRequestsOutputTypeDef:
@@ -343,6 +466,19 @@ class AgreementServiceClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/marketplace-agreement/client/list_billing_adjustment_requests.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_marketplace_agreement/client/#list_billing_adjustment_requests)
+        """
+
+    async def reject_agreement_approval(
+        self, **kwargs: Unpack[RejectAgreementApprovalInputTypeDef]
+    ) -> dict[str, Any]:
+        """
+        Allows the management account or a delegated administrator of the buyer's AWS
+        organization to reject an agreement approval that is in
+        <code>PENDING_APPROVAL</code> status, as the organization administrator
+        approver or on behalf of another approver.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/marketplace-agreement/client/reject_agreement_approval.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_marketplace_agreement/client/#reject_agreement_approval)
         """
 
     async def reject_agreement_cancellation_request(
@@ -401,6 +537,17 @@ class AgreementServiceClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_marketplace_agreement/client/#send_agreement_payment_request)
         """
 
+    async def start_agreement_approvals(
+        self, **kwargs: Unpack[StartAgreementApprovalsInputTypeDef]
+    ) -> StartAgreementApprovalsOutputTypeDef:
+        """
+        Allows buyers (acceptors) to start the approvals that their organization
+        requires for an agreement request.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/marketplace-agreement/client/start_agreement_approvals.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_marketplace_agreement/client/#start_agreement_approvals)
+        """
+
     async def update_purchase_orders(
         self, **kwargs: Unpack[UpdatePurchaseOrdersInputTypeDef]
     ) -> dict[str, Any]:
@@ -425,8 +572,41 @@ class AgreementServiceClient(AioBaseClient):
 
     @overload  # type: ignore[override]
     def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["get_agreement_request_approval_plans"]
+    ) -> GetAgreementRequestApprovalPlansPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/marketplace-agreement/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_marketplace_agreement/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["get_agreement_request_terms"]
+    ) -> GetAgreementRequestTermsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/marketplace-agreement/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_marketplace_agreement/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
         self, operation_name: Literal["get_agreement_terms"]
     ) -> GetAgreementTermsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/marketplace-agreement/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_marketplace_agreement/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_agreement_approvals"]
+    ) -> ListAgreementApprovalsPaginator:
         """
         Create a paginator for an operation.
 
@@ -471,6 +651,17 @@ class AgreementServiceClient(AioBaseClient):
     def get_paginator(  # type: ignore[override]
         self, operation_name: Literal["list_agreement_payment_requests"]
     ) -> ListAgreementPaymentRequestsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/marketplace-agreement/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_marketplace_agreement/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_agreement_requests"]
+    ) -> ListAgreementRequestsPaginator:
         """
         Create a paginator for an operation.
 

@@ -283,25 +283,6 @@ def is_refusal_code(value: object) -> bool:
     return isinstance(value, str) and _REFUSAL_CODE.fullmatch(value) is not None
 
 
-#: The server's 403 code when the team's decisions switch is off (`decisions_customers`).
-DECISIONS_OFF = "decisions_off"
-#: The same, for research threads (the team feature `research_board`).
-THREADS_OFF = "threads_off"
-
-
-def is_switched_off(exc: BaseException, code: str) -> bool:
-    """Is this the 403 of the team switch `code` names (`DECISIONS_OFF`, `THREADS_OFF`), in either shape the server
-    may send it?"""
-    if not isinstance(exc, RosError) or exc.status != 403:
-        return False
-    detail = exc.detail
-    return code in (
-        getattr(getattr(exc, "server_message", None), "code", None),
-        detail.get("code") if isinstance(detail, dict) else None,
-        detail if isinstance(detail, str) else None,
-    )
-
-
 #: `ForeignRunWrite.reason`: a dead letter's cause when this client refused it itself.
 FOREIGN_RUN_WRITE = "foreign_run_write"
 

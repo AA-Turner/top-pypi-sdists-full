@@ -48,6 +48,7 @@ from __future__ import annotations
 import hashlib
 import logging
 from bisect import bisect_right
+from itertools import islice
 from typing import Any
 
 from agntspace.finance.storage import (
@@ -58,7 +59,7 @@ from agntspace.finance.storage import (
     rejected_draft_path,
     remove_pending_draft,
 )
-from agntspace.finance.types import Transaction, TransactionStatus
+from agntspace.finance.types import Transaction, TransactionDraft, TransactionStatus
 
 log = logging.getLogger(__name__)
 
@@ -87,6 +88,19 @@ def _draft_revision(reader: Any, draft_id: str, duplicate_of: str) -> str:
     return hashlib.sha256(f"{draft_id}\0{duplicate_of}\0{doc.raw}".encode()).hexdigest()
 
 
+async def _private_draft(ledger: Any, draft_id: str, draft: TransactionDraft | None = None) -> bool:
+    """Check the pending name before reading, then the source and hash of orphan drafts."""
+    if getattr(ledger, "privacy_withheld", False) is True:
+        return True
+    if getattr(ledger, "privacy_filtered", False) is not True:
+        return False
+    if await ledger.private_receipt(draft_path(draft_id), txn_id=draft_id):
+        return True
+    return draft is not None and await ledger.private_receipt(
+        draft.source_file, draft.content_hash, txn_id=draft_id, date=draft.txn_date,
+    )
+
+
 async def archive_reconciled_duplicate(
     *, reader: Any, ledger: Any, writer: Any, paths: Any,
     draft_id: str, duplicate_of: str, revision: str,
@@ -96,7 +110,12 @@ async def archive_reconciled_duplicate(
     Verify the pair again without committing a transaction. A changed candidate,
     an existing audit copy or a missing original must leave the pending file alone.
     """
-    if not revision or not duplicate_of or draft_id not in list_drafts(reader):
+    if not revision or not duplicate_of or await _private_draft(ledger, draft_id):
+        return False
+    if draft_id not in list_drafts(reader):
+        return False
+    if (getattr(ledger, "privacy_filtered", False) is True
+            and await ledger.private_receipt(rejected_draft_path(draft_id))):
         return False
     if await ledger.get_transaction(draft_id) is not None:
         return False
@@ -108,6 +127,7 @@ async def archive_reconciled_duplicate(
     draft = read_draft(reader, draft_id)
     if (
         draft is None or draft.draft_id != draft_id
+        or await _private_draft(ledger, draft_id, draft)
         or draft.content_hash != retained.content_hash
         or _draft_revision(reader, draft_id, duplicate_of) != revision
     ):
@@ -163,6 +183,8 @@ async def reconcile_pending_drafts(
 
     Never raises. Per-draft failures degrade to counters + logs.
     """
+    if getattr(ledger, "privacy_withheld", False) is True:
+        return {"scanned": 0, "skipped": "strictly_private"}
     scanned = 0
     already_in_ledger = 0
     recovered = 0
@@ -201,8 +223,27 @@ async def reconcile_pending_drafts(
     # Retained duplicates can fill a whole page. A manual pass can continue
     # beyond that page without requiring approval or removing any duplicates.
     start = bisect_right(draft_ids, after_draft_id)
-    page = draft_ids[start:start + max_drafts]
-    for draft_id in page:
+    last_visible = ""
+    has_more = False
+    for draft_id in islice(draft_ids, start, None):
+        # A private name must never consume the page or become a cursor. In a
+        # mixed ledger an orphan may only be identifiable by its source/hash,
+        # so check it before counts, alias writes, duplicate review or cleanup.
+        filtered = getattr(ledger, "privacy_filtered", False) is True
+        if filtered:
+            try:
+                if await _private_draft(ledger, draft_id):
+                    continue
+                draft = read_draft(reader, draft_id)
+                if await _private_draft(ledger, draft_id, draft):
+                    continue
+            except Exception as exc:  # noqa: BLE001 — fail closed without logging a private id or source path
+                log.warning("Finance reconcile: draft visibility unavailable (%s)", type(exc).__name__)
+                continue
+        if scanned >= max_drafts:
+            has_more = True
+            break
+        last_visible = draft_id
         scanned += 1
         # Cheap pre-check — skip drafts already in the ledger so a healthy
         # vault is a no-op.
@@ -227,13 +268,14 @@ async def reconcile_pending_drafts(
                     ids_cleaned.append(draft_id)
             continue
 
-        # Read the draft markdown
-        try:
-            draft = read_draft(reader, draft_id)
-        except Exception:
-            log.exception("Finance reconcile: read_draft crashed for %s", draft_id)
-            unreadable += 1
-            continue
+        # Ordinary ledgers only need the markdown after the cheap pre-check.
+        if not filtered:
+            try:
+                draft = read_draft(reader, draft_id)
+            except Exception:
+                log.exception("Finance reconcile: read_draft crashed for %s", draft_id)
+                unreadable += 1
+                continue
         if draft is None or draft.draft_id != draft_id:
             unreadable += 1
             log.warning(
@@ -373,8 +415,8 @@ async def reconcile_pending_drafts(
         "ids_deduped": ids_deduped,
         "ids_cleaned": ids_cleaned,
     }
-    if page and start + len(page) < len(draft_ids):
-        summary["next_after_draft_id"] = page[-1]
+    if has_more and last_visible:
+        summary["next_after_draft_id"] = last_visible
 
     # Aggregate event so the user sees the catch-up pass without scrolling
     # through per-draft events.
@@ -443,6 +485,8 @@ async def reconcile_archived_mirrors(
     )
 
     report: dict = {"scanned": 0, "moved": 0, "failed": 0}
+    if getattr(ledger, "privacy_withheld", False) is True:
+        return {**report, "skipped": "strictly_private"}
     if writer is None or paths is None:
         report["skipped"] = "writer/paths not wired"
         return report

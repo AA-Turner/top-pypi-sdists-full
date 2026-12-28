@@ -1,14 +1,22 @@
+import operator
 from decimal import (
+    BasicContext,
     Decimal,
     DivisionByZero,
     ExtendedContext,
+    Inexact,
     InvalidOperation,
     localcontext,
 )
 
 import pytest
 
-from crosshair.core import proxy_for_type, standalone_statespace
+from crosshair.core import (
+    deep_realize,
+    pin_to,
+    proxy_for_type,
+    standalone_statespace,
+)
 from crosshair.libimpl.decimallib import C_DECIMAL_IS_ACTIVE
 from crosshair.libimpl.decimallib import Decimal as PyDecimal
 from crosshair.statespace import POST_FAIL
@@ -28,6 +36,23 @@ def test_mixed_decimal_addition() -> None:
         d2 = proxy_for_type(Decimal, "d2")
         debug("type(d2)", type(d2))
         d1 + d2
+
+
+@pytest.mark.parametrize(
+    "divide",
+    [
+        operator.truediv,
+        BasicContext.divide,
+        lambda d, f: d.remainder_near(f, context=BasicContext),
+    ],
+    ids=["truediv", "context_divide", "remainder_near"],
+)
+def test_division_by_float_is_a_type_error(space, divide):
+    d = proxy_for_type(Decimal, "d")
+    f = proxy_for_type(float, "f")
+    with ResumedTracing():
+        with pytest.raises(TypeError):
+            divide(d, f)
 
 
 def test_external_decimal_context() -> None:
@@ -91,8 +116,85 @@ def test_symbolic_decimal_is_not_pinned_to_zero():
     check_states(f, POST_FAIL)
 
 
+def test_symbolic_decimal_can_be_positive_infinity():
+    def f(a: Decimal) -> Decimal:
+        """post: _ != Decimal("Infinity")"""
+        return a
+
+    check_states(f, POST_FAIL)
+
+
+def test_symbolic_decimal_can_be_negative_infinity():
+    def f(a: Decimal) -> Decimal:
+        """post: _ != Decimal("-Infinity")"""
+        return a
+
+    check_states(f, POST_FAIL)
+
+
+def test_symbolic_decimal_coefficient_stays_symbolic(space):
+    d = proxy_for_type(Decimal, "d")
+    with ResumedTracing():
+        coefficient = d._int
+        assert space.is_possible(coefficient == "0")
+        assert space.is_possible(coefficient == "7")
+        assert space.is_possible(coefficient == "12345")
+        assert not space.is_possible(coefficient == "")
+        assert not space.is_possible(coefficient == "012")
+
+
+@pytest.mark.parametrize("value", ["0", "-2", "1.5", "123.45", "-0.000", "1E+5"])
+def test_symbolic_decimal_pins_in_one_pass(value):
+    with standalone_statespace:
+        d = proxy_for_type(Decimal, "d")
+        pin_to(d, Decimal(value))
+        with NoTracing():
+            assert repr(d.__ch_realize__()) == repr(Decimal(value))
+
+
+@pytest.mark.parametrize("method", ["sqrt", "exp", "ln", "log10"])
+def test_rounding_methods_raise_flags_on_the_active_context(method):
+    with standalone_statespace:
+        d = proxy_for_type(Decimal, "d")
+        pin_to(d, Decimal("2"))
+        with localcontext() as ctx:
+            ctx.clear_flags()
+            result = getattr(d, method)()
+            with NoTracing():
+                result = deep_realize(result)
+            assert ctx.flags[Inexact]
+    assert repr(result) == repr(getattr(Decimal("2"), method)())
+
+
+@pytest.mark.parametrize("method", ["next_plus", "next_minus"])
+def test_next_methods_under_the_active_context(method):
+    with standalone_statespace:
+        d = proxy_for_type(Decimal, "d")
+        pin_to(d, Decimal("0.5"))
+        result = getattr(d, method)()
+        with NoTracing():
+            result = deep_realize(result)
+    assert repr(result) == repr(getattr(Decimal("0.5"), method)())
+
+
+@pytest.mark.parametrize(
+    "spec", ["010", "000", ".03f", ".00f", ".3_f", ".,f", ",.4,f", ".f"]
+)
+@pytest.mark.parametrize("value", ["1.234567", "-0.5", "Infinity"])
+def test_format_matches_real_decimal(value, spec):
+    try:
+        expected = format(Decimal(value), spec)
+    except ValueError:
+        expected = ValueError
+    with standalone_statespace:
+        try:
+            actual = format(PyDecimal(value), spec)
+        except ValueError:
+            actual = ValueError
+    assert actual == expected
+
+
 def test_precision():
-    """post: _"""
     d1, d2 = Decimal("3.4445"), Decimal("1.0023")
     expected = Decimal("4.45")
     assert d1 + d2 != expected
@@ -103,16 +205,3 @@ def test_precision():
         with localcontext() as ctx:
             ctx.prec = 1
             assert +expected == Decimal("4")
-
-
-# Still working on this! (rn, issue with z3 int exponent vars becoming reals)
-# def test_decimal_end_to_end():
-#     def add_tax(price: Decimal):
-#         """post: _ != Decimal('1.05')"""
-#         ctx = ExtendedContext.copy()
-#         ctx.prec = 3
-#         with localcontext(ctx):
-#             return price + Decimal("0.05")
-#             # return price * Decimal("1.05")
-
-#     check_states(add_tax, POST_FAIL)

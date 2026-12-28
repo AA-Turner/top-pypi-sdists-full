@@ -555,7 +555,8 @@ class MediaLiveClient(AioBaseClient):
         self, **kwargs: Unpack[DeleteReservationRequestTypeDef]
     ) -> DeleteReservationResponseTypeDef:
         """
-        Delete an expired reservation.
+        Delete an expired reservation, or cancel an active reservation during the
+        calendar month (UTC) in which you purchased it.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/medialive/client/delete_reservation.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_medialive/client/#delete_reservation)

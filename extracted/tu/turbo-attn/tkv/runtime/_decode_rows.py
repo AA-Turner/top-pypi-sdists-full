@@ -57,6 +57,32 @@ def _new_view(attn_metadata, s0, s1, kv_lens, width):
     return view
 
 
+def rows_stand_apart(core: Any) -> bool:
+    """Whether another kernel may attend some of a mixed step's rows.
+
+    A relative bias and a per-token sink are indexed by the step's packed tokens; a decode or verify
+    kernel sees one run's rows only, so such a step's runs all go through the prefill launches (which
+    take each run's own slice of both).
+    """
+    impl = getattr(core._decode_attend, "_impl", None)
+    sink = getattr(impl, "_attn_sink", None)
+    if getattr(impl, "_rel_bias", None) is not None or (sink is not None and sink.dim() == 2):
+        return False
+    return core._head_size == core._d_pad
+
+
+def decode_rows_of(core: Any) -> bool | None:
+    """Whether the layer's decode kernel attends the decode rows of a mixed step: None if it does not,
+    else whether it takes them unrotated, as in a pure decode step."""
+    decode = getattr(core, "_decode_attend", None)
+    prefill = getattr(core, "_prefill_attend", None)
+    if decode is None or not getattr(prefill, "routes_decode_rows", False):
+        return None
+    if getattr(core, "_fuse_oscar", False) or not rows_stand_apart(core):
+        return None
+    return bool(getattr(core, "_fuse_q_rot", False))
+
+
 def decode_rows_for(
     core: Any,
     q_actual: torch.Tensor,
@@ -68,20 +94,8 @@ def decode_rows_for(
     ancestor_mask: torch.Tensor | None = None,
 ) -> Callable[[int, int, int, int], bool] | None:
     "Return a callback for attending decode rows, or None when unavailable."
-    decode = getattr(core, "_decode_attend", None)
-    prefill = getattr(core, "_prefill_attend", None)
-    if decode is None or not getattr(prefill, "routes_decode_rows", False):
-        return None
-    if ancestor_mask is not None or getattr(core, "_fuse_oscar", False):
-        return None
-    # A relative bias and a per-token sink are indexed by the step's packed tokens; the decode
-    # kernel sees one run's rows only, so such a step's runs all go through the prefill launches
-    # (which take each run's own slice of both).
-    impl = getattr(decode, "_impl", None)
-    sink = getattr(impl, "_attn_sink", None)
-    if getattr(impl, "_rel_bias", None) is not None or (sink is not None and sink.dim() == 2):
-        return None
-    if core._head_size != core._d_pad:
+    raw = decode_rows_of(core)
+    if raw is None or ancestor_mask is not None:
         return None
     if q_rot.is_cuda and torch.cuda.is_current_stream_capturing():
         return None
@@ -90,7 +104,7 @@ def decode_rows_for(
         return None
     # The decode kernel rotates Q itself when the fused prologue is on, as it
     # does in a pure decode step; otherwise it reads the rotated Q.
-    q_in = q_actual if getattr(core, "_fuse_q_rot", False) else q_rot
+    q_in, decode = (q_actual if raw else q_rot), core._decode_attend
 
     def decode_rows(s0: int, s1: int, r0: int, r1: int) -> bool:
         view = _decode_view(attn_metadata, s0, s1, kv_lens)

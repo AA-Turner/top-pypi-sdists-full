@@ -24,7 +24,8 @@ pub(crate) fn prepare_path(command: &mut Command, args: &[String]) -> Result<(),
         // soldr#4836: under the lock of the home this install writes to.
         let home = crate::toolchain_funnel::command_home(&installer);
         let output =
-            crate::toolchain_funnel::with_command_home_lock(home, &description, |_guard| {
+            crate::toolchain_funnel::with_command_home_lock(home, &description, |guard| {
+                installer.env_key(crate::core::EnvKey::RustupHome, guard.home());
                 run_installer_command_output(
                     &mut installer,
                     &description,
@@ -117,4 +118,32 @@ fn prepend_bin(command: &mut Command, bin: &Path) -> Result<(), SoldrError> {
         .map_err(|error| SoldrError::Other(format!("could not set rustup run PATH: {error}")))?;
     command.env_key(crate::core::EnvKey::Path, path);
     Ok(())
+}
+
+/// Run rust-analyzer itself as a direct rustup-managed LSP passthrough.
+/// When caching is enabled, soldr does not wrap the long-lived language
+/// server binary. Instead it gives rust-analyzer a scoped child environment
+/// so any bare `cargo` / `rustc` / `rustfmt` / `clippy-driver` process it
+/// spawns can re-enter Soldr and use the normal zccache cargo front door.
+pub(crate) fn run_rust_analyzer(args: &[String], cache_enabled: bool) -> Result<i32, SoldrError> {
+    let binary = crate::binaries::resolve_toolchain_binary("rust-analyzer")?;
+    let mut command = std::process::Command::new(&binary);
+    command.args(args);
+    crate::binaries::apply_resolved_toolchain_homes(&mut command, &binary);
+    command.env_key(
+        crate::core::EnvKey::SoldrCacheEnabled,
+        crate::cache_lib::cache_enabled_env_value(cache_enabled),
+    );
+
+    let _shim_guard = if cache_enabled {
+        crate::toolchain::apply_zccache_child_env(&mut command)?;
+        crate::toolchain::maybe_apply_child_shim_dir(&mut command, "rust-analyzer")
+    } else {
+        None
+    };
+
+    suppress_windows_console_window(&mut command);
+    let status =
+        crate::toolchain::run_toolchain_command(&mut command, "rust-analyzer passthrough")?;
+    Ok(status.code().unwrap_or(1))
 }

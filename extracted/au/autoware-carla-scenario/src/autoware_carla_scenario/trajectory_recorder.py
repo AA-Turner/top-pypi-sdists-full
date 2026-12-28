@@ -65,8 +65,12 @@ One JSON object per line, in CARLA's (left-handed) frame, metres/degrees
   walking on CARLA's walker controller reports 0), every other actor's is
   what CARLA reports.  An ego's tick
   also carries ``"angular_velocity": {id: [wx, wy, wz]}`` (deg/s, CARLA's
-  axes), which a reader moving the ego's velocity to its ``base_link`` needs;
-  a file written before it was recorded has none.  Ticks without any
+  axes), which a reader moving the ego's velocity to its ``base_link`` needs,
+  and ``"acceleration": {id: [ax, ay, az]}`` (m/s^2, CARLA's world axes, as
+  ``Actor.get_acceleration()`` reports it -- what the ``acceleration``
+  condition reads), from which the acceleration the ego reached is measured
+  against the plan's (a driver's tracking error); a file written before
+  either was recorded has none.  Ticks without any
   vehicle/walker are not written.
 * ``{"type": "turn_indicators", "frame", "t", "states": {id:
   "off"|"left"|"right"|"hazard"}}`` -- right after a tick on which a recorded
@@ -104,9 +108,10 @@ One JSON object per line, in CARLA's (left-handed) frame, metres/degrees
   (its time; the moment its condition first held) and when it arrived.
 * ``{"type": "collision", "frame", "t", "actors": [role, role], "ids":
   [id, id], "impulse", "ego", "phase", "duration", "start_frame"}`` -- a
-  vehicle other than the ego began (``phase: "start"``) or ended (``"end"``,
-  with how long it lasted) a contact with a vehicle or a walker
-  (:mod:`~autoware_carla_scenario.npc_collisions`); ``frame`` and ``t`` are
+  vehicle, the ego (``ego: true``) or another, began (``phase: "start"``)
+  or ended (``"end"``, with how long it lasted) a contact with a vehicle or
+  a walker
+  (:mod:`~autoware_carla_scenario.collision_events`); ``frame`` and ``t`` are
   the tick that took it up or saw it end, ``start_frame`` (optional) the
   frame of its first event.
 * ``{"type": "walker_fallen", "frame", "t", "id", "role", "drop", "tilt"}``
@@ -122,7 +127,7 @@ One JSON object per line, in CARLA's (left-handed) frame, metres/degrees
   boolean for a yes/no metric, a string for one that names its state, or
   null), the values unrounded; then each metric condition's ``condition``
   records, from its first frame again.
-* ``{"type": "result", "passed", "message", "elapsed_seconds",
+* ``{"type": "result", "passed", "verdict", "message", "elapsed_seconds",
   "conditions"}`` -- last, the verdict.
 
 :data:`SCHEMA_PATH` is the JSON Schema (2020-12) of a line, the format's
@@ -844,8 +849,8 @@ class TrajectoryRecorder:
         )
 
     def record_collision(self, collision: Any) -> None:
-        """Write a collision of a vehicle other than the ego
-        (:class:`~autoware_carla_scenario.npc_collisions.NpcCollision`):
+        """Write a collision of a vehicle, the ego or another
+        (:class:`~autoware_carla_scenario.collision_events.CollisionEvent`):
         its ``frame`` and ``t`` are one tick's, the frame of the contact's
         first event is ``start_frame`` (left out when unknown)."""
         if self._out is None:
@@ -874,7 +879,7 @@ class TrajectoryRecorder:
 
     def record_walker_fallen(self, fallen: Any) -> None:
         """Write a walker seen fallen over
-        (:class:`~autoware_carla_scenario.npc_collisions.WalkerFallen`)."""
+        (:class:`~autoware_carla_scenario.collision_events.WalkerFallen`)."""
         if self._out is None:
             return
         self._guarded(
@@ -943,6 +948,7 @@ class TrajectoryRecorder:
                 {
                     "type": "result",
                     "passed": bool(result.passed),
+                    "verdict": str(result.verdict),
                     "message": str(result.message),
                     "elapsed_seconds": _r(result.elapsed_seconds),
                     "conditions": [
@@ -1114,6 +1120,7 @@ class TrajectoryRecorder:
 
         rows = []
         angular: dict[str, list[float]] = {}
+        accelerations: dict[str, list[float]] = {}
         kept = self._state_value
         # The simulated time, to measure the walkers' velocities by.
         simulated = float(snapshot.timestamp.elapsed_seconds)
@@ -1132,6 +1139,8 @@ class TrajectoryRecorder:
                 # The snapshot carries it: no request to the server.
                 w = s.get_angular_velocity()
                 angular[str(s.id)] = [kept(w.x), kept(w.y), kept(w.z)]
+                acc = s.get_acceleration()
+                accelerations[str(s.id)] = [kept(acc.x), kept(acc.y), kept(acc.z)]
             rows.append(
                 [
                     s.id,
@@ -1186,6 +1195,8 @@ class TrajectoryRecorder:
         }
         if angular:
             record["angular_velocity"] = angular
+        if accelerations:
+            record["acceleration"] = accelerations
         if changed:
             record["lights"] = changed
         self._emit(record)

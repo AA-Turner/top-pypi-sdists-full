@@ -54,7 +54,7 @@ from kornia.core.utils import (
 from kornia.filters.sobel import spatial_gradient
 from kornia.geometry.grid import create_meshgrid
 
-from .camera import PinholeCamera, cam2pixel, pixel2cam, project_points, unproject_points
+from .camera import PinholeCamera, cam2pixel, pixel2cam, project_points
 from .camera.pinhole import _embed_intrinsics
 from .conversions import normalize_pixel_coordinates, normalize_points_with_intrinsics
 from .linalg import convert_points_to_homogeneous, transform_points
@@ -135,20 +135,26 @@ def unproject_meshgrid(
     """
     KORNIA_CHECK_SHAPE(camera_matrix, ["B", "3", "3"])
 
-    # create base coordinates grid. ``create_meshgrid`` returns ``(1, H, W, 2)``; drop only that leading
-    # batch axis. A bare ``squeeze()`` would also drop ``H`` or ``W`` whenever either is 1, and the grid
-    # would then broadcast across a phantom axis instead of keeping the documented ``(*, H, W, 3)`` shape.
-    points_uv: torch.Tensor = create_meshgrid(
-        height, width, normalized_coordinates=False, device=device, dtype=dtype
-    ).squeeze(0)  # HxWx2
-
-    # project pixels to camera frame
-    camera_matrix_tmp: torch.Tensor = camera_matrix[:, None, None]  # Bx1x1x3x3
-
-    points_xy = normalize_points_with_intrinsics(points_uv, camera_matrix_tmp)  # HxWx2
-
-    # unproject pixels to camera frame
-    points_xyz = convert_points_to_homogeneous(points_xy)  # HxWx3
+    # Match create_meshgrid's pixel ramp and its default floating dtype, including under TorchScript.
+    ramp_dtype = dtype if dtype is not None else torch.empty(0, device=device).dtype
+    if ramp_dtype == torch.float16 and camera_matrix.dtype == torch.float16:
+        # Keep per-pixel normalization for float16 camera gradients: expand backward would sum
+        # before focal-length division, which can overflow even when the final derivative fits.
+        # Keep the same path in inference so a captured graph remains safe when differentiated later.
+        # Float16 retains the original grid allocations; wider arithmetic uses the separable ramps below.
+        points_uv = create_meshgrid(height, width, normalized_coordinates=False, device=device, dtype=dtype).squeeze(0)
+        points_xy = normalize_points_with_intrinsics(points_uv, camera_matrix[:, None, None])
+        points_xyz = convert_points_to_homogeneous(points_xy)
+    else:
+        # Each column shares its x ray coordinate, and each row its y coordinate. Normalize the two
+        # ramps before broadcasting, so neither the pixel grid nor the intermediate xy maps are allocated.
+        xs = torch.arange(width, device=device, dtype=ramp_dtype)
+        ys = torch.arange(height, device=device, dtype=ramp_dtype)
+        xs = (xs - camera_matrix[:, 0, 2, None]) / camera_matrix[:, 0, 0, None]
+        ys = (ys - camera_matrix[:, 1, 2, None]) / camera_matrix[:, 1, 1, None]
+        xx = xs[:, None, :].expand(-1, height, -1)
+        yy = ys[:, :, None].expand(-1, -1, width)
+        points_xyz = torch.stack((xx, yy, xs.new_ones(()).expand_as(xx)), dim=-1)  # BxHxWx3
 
     if normalize_points:
         points_xyz = F.normalize(points_xyz, dim=-1, p=2.0)
@@ -194,7 +200,9 @@ def depth_to_3d_v2(
         camera_matrix: tensor containing the camera intrinsics with shape ``(B, 3, 3)``.
         normalize_points: whether to normalize the pointcloud. This must be set to ``True`` when the depth is
           represented as the Euclidean ray length from the camera position.
-        xyz_grid: explicit xyz point values.
+        xyz_grid: optional camera-frame rays of shape ``(*, H, W, 3)``, broadcastable with the depth map.
+          Each ray is multiplied by its pixel depth. Use rays with ``z = 1`` for camera-frame z depth
+          or unit-length rays for Euclidean distance. Build and reuse them with :func:`unproject_meshgrid`.
 
     Return:
         tensor with a 3d point per pixel of the same resolution as the input, ``(*, H, W, 3)``, whose
@@ -280,25 +288,16 @@ def depth_to_3d(depth: torch.Tensor, camera_matrix: torch.Tensor, normalize_poin
     KORNIA_CHECK_SHAPE(depth, ["B", "1", "H", "W"])
     KORNIA_CHECK_SHAPE(camera_matrix, ["B", "3", "3"])
 
-    # create base coordinates grid
     _, _, height, width = depth.shape
-    points_2d: torch.Tensor = create_meshgrid(
+    points_xyz = unproject_meshgrid(
         height,
         width,
-        normalized_coordinates=False,
+        camera_matrix,
+        normalize_points,
         device=depth.device,
         dtype=_depth_grid_dtype(depth, camera_matrix),
-    )  # 1xHxWx2
-
-    # depth should come in Bx1xHxW
-    points_depth: torch.Tensor = depth.permute(0, 2, 3, 1)  # 1xHxWx1
-
-    # project pixels to camera frame
-    camera_matrix_tmp: torch.Tensor = camera_matrix[:, None, None]  # Bx1x1x3x3
-    points_3d: torch.Tensor = unproject_points(
-        points_2d, points_depth, camera_matrix_tmp, normalize=normalize_points
     )  # BxHxWx3
-
+    points_3d = points_xyz * depth.permute(0, 2, 3, 1)
     return points_3d.permute(0, 3, 1, 2)  # Bx3xHxW
 
 
@@ -594,12 +593,11 @@ class DepthWarper(nn.Module):
           moves the same, and not a bound for the whole image otherwise. Under forward motion the centre barely
           moves, so the step can be far coarser than the corners need.
         - the ``grid`` attribute is the homogeneous integer-centre pixel grid (pixel ``(0, 0)`` is
-          ``(0, 0, 1)``); :meth:`warp_grid` returns sampling positions in ``grid_sample``'s
-          ``align_corners=True`` normalized coordinates of the **destination** image.
+          ``(0, 0, 1)``); :meth:`warp_grid` returns sampling positions in ``grid_sample``'s normalized
+          coordinates of the **destination** image, for this warper's ``align_corners``.
         - ``align_corners`` (default ``True``), ``mode`` and ``padding_mode`` are forwarded to ``grid_sample``,
-          but :meth:`warp_grid` normalizes for ``align_corners=True`` whatever the flag, so ``False`` misaligns
-          the warp and an identity warp no longer returns its input
-          (`#6317 <https://github.com/kornia/kornia/issues/6317>`_).
+          and :meth:`warp_grid` normalizes with the same ``align_corners``, so an identity warp returns its
+          input under either setting.
         - :func:`warp_frame_depth` names the frames the other way round: its ``dst`` (the frame holding the depth)
           is this class's ``src``, and its ``image_src`` is ``patch_dst``.
         - a caller's autocast region does not change :meth:`compute_projection_matrix` for cameras of one dtype. Cameras
@@ -821,7 +819,9 @@ class DepthWarper(nn.Module):
         )  # (B*N)xHxWx2
 
         # normalize between -1 and 1 the coordinates
-        pixel_coords_src_norm: torch.Tensor = normalize_pixel_coordinates(pixel_coords_src, self.height, self.width)
+        pixel_coords_src_norm: torch.Tensor = normalize_pixel_coordinates(
+            pixel_coords_src, self.height, self.width, align_corners=self.align_corners
+        )
         return pixel_coords_src_norm
 
     def forward(self, depth_src: torch.Tensor, patch_dst: torch.Tensor) -> torch.Tensor:
@@ -889,10 +889,8 @@ def depth_warp(
         patch_dst: the image in the destination frame, with shape ``(B, C, H, W)``.
         height: the height of the images, ``H``.
         width: the width of the images, ``W``.
-        align_corners: forwarded to ``grid_sample`` only; the sampling grid is always normalized for
-            ``align_corners=True``, so ``False`` misaligns the warp
-            (`#6317 <https://github.com/kornia/kornia/issues/6317>`_). The default ``True`` is what
-            :class:`DepthWarper` uses.
+        align_corners: forwarded to ``grid_sample`` and used to normalize the sampling
+            grid. The default is ``True``, matching :class:`DepthWarper`.
 
     Return:
         ``patch_dst`` resampled onto the source pixel grid, with shape ``(B, C, H, W)``.

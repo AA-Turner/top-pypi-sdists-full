@@ -693,5 +693,8 @@ def _build_core_inputs(
             turn_id=admission.turn_id,
             mode="queue" if admission.disposition == "started" else "steer",
             message=agent_context,
+            # Core holds a steer as a notification while the Turn's pre-agent Hook decides,
+            # so a Hook that skips the Turn does not drop it.
+            message_id=str(message.message_id) if admission.disposition == "steered" else None,
         ),
     ]

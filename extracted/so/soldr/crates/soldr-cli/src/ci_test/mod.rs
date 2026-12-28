@@ -1,5 +1,6 @@
 //! Native host-validation DAG for `soldr ci-test` (soldr#2867).
 
+mod audit_policy;
 mod canonical_profile;
 mod dylint_library_marker;
 mod dylint_target_guard;
@@ -16,14 +17,14 @@ mod python_suite;
 pub(crate) mod test_admission;
 mod test_pressure;
 mod test_targets;
+mod warning_gate;
 
 use crate::core::SoldrError;
 use model::OutputFormat;
 
 pub(crate) async fn run(
     args: &[String],
-    cache_enabled: bool,
-    trust_inherited_soldr_env: bool,
+    policy: crate::front_door_policy::FrontDoorPolicy,
 ) -> Result<i32, SoldrError> {
     let invocation = parse::parse(args)?;
     let cwd = std::env::current_dir()?;
@@ -49,7 +50,7 @@ pub(crate) async fn run(
         None
     };
 
-    let plan = plan::freeze(&invocation, cache_enabled).await?;
+    let plan = plan::freeze(&invocation, policy.cache_enabled()).await?;
     // soldr#2936: advisory, on stderr, before anything compiles — and before
     // the explain branch, so `--explain-plan` surfaces it too (the plan JSON
     // goes to stdout, so the two never interleave). This never touches the
@@ -67,9 +68,9 @@ pub(crate) async fn run(
         return Ok(0);
     }
     let mut code = if invocation.scope.has_test_filter() && !plan.no_run {
-        execute::run_filtered_subset(&plan, cache_enabled, trust_inherited_soldr_env)?
+        execute::run_filtered_subset(&plan, policy).await?
     } else {
-        execute::run(&plan, cache_enabled, trust_inherited_soldr_env).await?
+        execute::run(&plan, policy).await?
     };
     if code == 0 && !invocation.no_run && !invocation.scope.has_test_filter() {
         if let Some(python_cmd) = test_config.and_then(|cfg| cfg.python.as_deref()) {
@@ -97,6 +98,9 @@ fn render(plan: &model::CiTestPlan, format: OutputFormat) -> Result<(), SoldrErr
             println!("  workspace: {}", plan.workspace_root);
             println!("  host: {}", plan.host_triple);
             println!("  target: {}", plan.target_triple);
+            if plan.skip_attested_lint {
+                println!("  skip-attested-lint: true");
+            }
             if let Some(archive) = &plan.archive_file {
                 println!("  compile-only archive: {archive}");
             }

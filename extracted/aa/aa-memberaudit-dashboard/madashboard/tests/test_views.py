@@ -1,11 +1,13 @@
 # Third Party
-from evesde_factory.allianceauth import EveCharacterFactory
-from evesde_factory.utils import add_character_to_user
 from memberaudit.models import CharacterUpdateStatus
 from memberaudit.tests.testdata.factories_2 import CharacterFactory
 
 # Django
 from django.http import HttpResponse
+
+# Alliance Auth (External Libs)
+from evesde_factory.allianceauth import EveCharacterFactory
+from evesde_factory.utils import add_character_to_user
 
 # AA Member Audit Dashboard
 from madashboard.tests import AuthTestCase

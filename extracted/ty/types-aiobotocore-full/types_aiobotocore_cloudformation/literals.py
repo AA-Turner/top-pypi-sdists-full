@@ -63,6 +63,7 @@ __all__ = (
     "GeneratedTemplateStatusType",
     "GeneratedTemplateUpdateReplacePolicyType",
     "HandlerErrorCodeType",
+    "HookCategoryType",
     "HookFailureModeType",
     "HookInvocationPointType",
     "HookStatusType",
@@ -136,6 +137,7 @@ __all__ = (
     "StackSetStatusType",
     "StackStatusType",
     "StackUpdateCompleteWaiterName",
+    "StageStatusType",
     "TemplateFormatType",
     "TemplateStageType",
     "ThirdPartyTypeType",
@@ -159,7 +161,7 @@ BeaconStackOperationStatusType = Literal["FAILED", "IN_PROGRESS", "SUCCEEDED"]
 BeforeValueFromType = Literal["ACTUAL_STATE", "PREVIOUS_DEPLOYMENT_STATE"]
 CallAsType = Literal["DELEGATED_ADMIN", "SELF"]
 CapabilityType = Literal["CAPABILITY_AUTO_EXPAND", "CAPABILITY_IAM", "CAPABILITY_NAMED_IAM"]
-CategoryType = Literal["ACTIVATED", "AWS_TYPES", "REGISTERED", "THIRD_PARTY"]
+CategoryType = Literal["ACTIVATED", "AWS_MANAGED", "AWS_TYPES", "REGISTERED", "THIRD_PARTY"]
 ChangeActionType = Literal["Add", "Dynamic", "Import", "Modify", "Remove", "SyncWithActual"]
 ChangeSetCreateCompleteWaiterName = Literal["change_set_create_complete"]
 ChangeSetHooksStatusType = Literal["PLANNED", "PLANNING", "UNAVAILABLE"]
@@ -246,6 +248,7 @@ HandlerErrorCodeType = Literal[
     "Unknown",
     "UnsupportedTarget",
 ]
+HookCategoryType = Literal["CUSTOM", "MANAGED"]
 HookFailureModeType = Literal["FAIL", "WARN"]
 HookInvocationPointType = Literal["PRE_PROVISION"]
 HookStatusType = Literal[
@@ -423,6 +426,15 @@ StackStatusType = Literal[
     "UPDATE_ROLLBACK_IN_PROGRESS",
 ]
 StackUpdateCompleteWaiterName = Literal["stack_update_complete"]
+StageStatusType = Literal[
+    "FAILED",
+    "IN_PROGRESS",
+    "NOT_APPLICABLE",
+    "NOT_STARTED",
+    "PARTIAL_SUCCESS",
+    "PENDING",
+    "SUCCEEDED",
+]
 TemplateFormatType = Literal["JSON", "YAML"]
 TemplateStageType = Literal["Original", "Processed"]
 ThirdPartyTypeType = Literal["HOOK", "MODULE", "RESOURCE"]
@@ -430,7 +442,7 @@ TypeRegistrationCompleteWaiterName = Literal["type_registration_complete"]
 TypeTestsStatusType = Literal["FAILED", "IN_PROGRESS", "NOT_TESTED", "PASSED"]
 ValidationStatusType = Literal["FAILED", "SKIPPED"]
 VersionBumpType = Literal["MAJOR", "MINOR"]
-VisibilityType = Literal["PRIVATE", "PUBLIC"]
+VisibilityType = Literal["ORG", "PRIVATE", "PUBLIC"]
 WarningTypeType = Literal[
     "EXCLUDED_PROPERTIES",
     "EXCLUDED_RESOURCES",
@@ -440,22 +452,28 @@ WarningTypeType = Literal[
 ]
 CloudFormationServiceName = Literal["cloudformation"]
 ServiceName = Literal[
+    "abuse-signal",
     "accessanalyzer",
     "account",
     "account-access",
+    "account-access-runtime",
     "acm",
     "acm-pca",
+    "agent-discovery",
     "agent-registry",
     "agent-registry-control",
     "aiops",
     "amp",
     "amplify",
     "amplifybackend",
+    "amplifygen3",
     "amplifyuibuilder",
     "apigateway",
     "apigatewaymanagementapi",
     "apigatewayv2",
+    "apiportal",
     "appconfig",
+    "appconfigcloudextension",
     "appconfigdata",
     "appfabric",
     "appflow",
@@ -465,18 +483,21 @@ ServiceName = Literal[
     "application-signals",
     "applicationcostprofiler",
     "appmesh",
+    "appmonetization",
     "apprunner",
     "appstream",
     "appsync",
     "arc-region-switch",
     "arc-zonal-shift",
     "artifact",
+    "assurance",
     "athena",
     "auditmanager",
     "autoscaling",
     "autoscaling-plans",
     "b2bi",
     "backup",
+    "backup-external",
     "backup-gateway",
     "backupsearch",
     "batch",
@@ -509,6 +530,7 @@ ServiceName = Literal[
     "cloud9",
     "cloudcontrol",
     "clouddirectory",
+    "cloudextensions",
     "cloudformation",
     "cloudfront",
     "cloudfront-keyvaluestore",
@@ -547,9 +569,14 @@ ServiceName = Literal[
     "connectcases",
     "connecthealth",
     "connectparticipant",
+    "connectscheduling",
+    "context",
+    "continuum",
     "controlcatalog",
     "controltower",
     "cost-optimization-hub",
+    "credentialbroker",
+    "credentialbroker-control",
     "cur",
     "customer-profiles",
     "databrew",
@@ -587,6 +614,7 @@ ServiceName = Literal[
     "elasticache",
     "elasticbeanstalk",
     "elb",
+    "elb-proxy",
     "elbv2",
     "elementalinference",
     "emr",
@@ -730,17 +758,21 @@ ServiceName = Literal[
     "odb",
     "omics",
     "opensearch",
+    "opensearchmemory",
     "opensearchserverless",
     "organizations",
     "osis",
     "outposts",
     "partnercentral-account",
+    "partnercentral-analytics",
     "partnercentral-benefits",
     "partnercentral-channel",
+    "partnercentral-marketing",
     "partnercentral-revenue-measurement",
     "partnercentral-selling",
     "payment-cryptography",
     "payment-cryptography-data",
+    "payments",
     "pca-connector-ad",
     "pca-connector-scep",
     "pcs",
@@ -796,7 +828,9 @@ ServiceName = Literal[
     "sagemaker-a2i-runtime",
     "sagemaker-edge",
     "sagemaker-featurestore-runtime",
+    "sagemaker-gateway-runtime",
     "sagemaker-geospatial",
+    "sagemaker-inference-router-runtime",
     "sagemaker-metrics",
     "sagemaker-runtime",
     "sagemakerjobruntime",
@@ -836,6 +870,7 @@ ServiceName = Literal[
     "sso",
     "sso-admin",
     "sso-oidc",
+    "startups",
     "stepfunctions",
     "storagegateway",
     "sts",
@@ -943,6 +978,7 @@ RegionName = Literal[
     "me-south-1",
     "mx-central-1",
     "sa-east-1",
+    "sa-west-1",
     "us-east-1",
     "us-east-2",
     "us-west-1",

@@ -31,12 +31,15 @@ import sys
 # The runner still owns the entire group at its final SIGKILL deadline.
 signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
 
+from abx_plugins.plugins.base.utils import emit_process_ready
+
 if any(arg == "--url" or arg.startswith("--url=") for arg in sys.argv[1:]):
-    print("yt-dlp download started", flush=True)
+    emit_process_ready("yt-dlp download started")
 
 import os
 import json
 import re
+import shutil
 import subprocess
 import tempfile
 import threading
@@ -56,6 +59,7 @@ from abx_plugins.plugins.base.utils import (
     has_staticfile_output,
     load_config,
     read_source_navigation,
+    write_text_atomic,
 )
 
 import rich_click as click
@@ -88,6 +92,7 @@ AUDIO_VIDEO_EXTENSIONS = (
     ".flv",
     ".wmv",
     ".m4v",
+    ".ogv",
     ".mp3",
     ".m4a",
     ".ogg",
@@ -102,6 +107,9 @@ MEDIA_EXTENSIONS = (
     ".jpg",
     ".png",
     ".webp",
+    ".avif",
+    ".gif",
+    ".heic",
     ".jpeg",
     ".vtt",
     ".srt",
@@ -155,6 +163,136 @@ def rel_output(path_str: str | None) -> str | None:
         return path.name or path_str
 
 
+def save_media_graph():
+    """Project public fields only, including when media came from the download cache."""
+    records = []
+    for source in sorted(OUTPUT_DIR.glob("*.info.json")):
+        try:
+            if source.is_symlink() or source.stat().st_size > 8 * 1024 * 1024:
+                continue
+            info = json.loads(source.read_bytes())
+        except (OSError, ValueError, RecursionError):
+            continue
+        if (
+            not isinstance(info, dict)
+            or info.get("_type") == "playlist"
+            or not info.get("title")
+        ):
+            continue
+        kind = "VideoObject"
+        if info.get("track") and info.get("artist"):
+            kind = "MusicRecording"
+        elif info.get("vcodec") == "none" or info.get("ext") in {
+            "mp3",
+            "m4a",
+            "opus",
+            "flac",
+            "ogg",
+            "wav",
+        }:
+            kind = "AudioObject"
+        node = {
+            "@context": "https://schema.org",
+            "@type": kind,
+            "name": info.get("track") or info["title"],
+            "url": info.get("webpage_url"),
+            "description": info.get("description"),
+            "creator": info.get("uploader") or info.get("channel"),
+            "byArtist": info.get("artist"),
+            "inAlbum": info.get("album"),
+            "thumbnailUrl": info.get("thumbnail"),
+        }
+        if (
+            isinstance(seconds := info.get("duration"), (float, int))
+            and 0 <= seconds < 1e9
+        ):
+            node["duration"] = f"PT{seconds}S"
+        if re.fullmatch(r"[0-9]{8}", date := str(info.get("upload_date"))):
+            node["uploadDate"] = f"{date[:4]}-{date[4:6]}-{date[6:]}"
+        from urllib.parse import quote
+        from datetime import UTC, datetime
+
+        record: dict = {k: v for k, v in node.items() if isinstance(v, str) and v}
+        # Only point at siblings matching the sanitized sidecar basename.
+        stem = source.name.removesuffix(".info.json")
+        for file in OUTPUT_DIR.iterdir():
+            if file.stem != stem or file.is_symlink() or not file.is_file():
+                continue
+            if file.suffix.lower() in (
+                ".mp4",
+                ".mov",
+                ".webm",
+                ".mkv",
+                ".mp3",
+                ".ogg",
+                ".aac",
+                ".flac",
+                ".opus",
+                ".m4a",
+            ):
+                record["contentUrl"] = quote(file.name)
+            if file.suffix.lower() in (".webp", ".png", ".jpg", ".jpeg"):
+                record["image"] = {
+                    "@type": "ImageObject",
+                    "contentUrl": quote(file.name),
+                }
+        # The downloader emits a flat list. Assign parent links here so
+        # every viewer sees the same discussion, including out-of-order replies.
+        comments: dict[str, dict] = {}
+        parents = {}
+        for item in info.get("comments") or []:
+            if not isinstance(item, dict) or not isinstance(item.get("text"), str):
+                continue
+            key = str(item.get("id") or len(comments))
+            comment = {"@type": "Comment", "text": item["text"], "identifier": key}
+            if item.get("author"):
+                comment["author"] = {"@type": "Person", "name": item["author"]}
+            if isinstance(item.get("like_count"), int):
+                comment["interactionStatistic"] = {
+                    "@type": "InteractionCounter",
+                    "interactionType": "https://schema.org/LikeAction",
+                    "userInteractionCount": item["like_count"],
+                }
+            stamp = item.get("timestamp")
+            if isinstance(stamp, int) and 0 < stamp < 253402300800:
+                comment["datePublished"] = datetime.fromtimestamp(
+                    stamp,
+                    UTC,
+                ).isoformat()
+            comments[key] = comment
+            parents[key] = str(item.get("parent") or "root")
+        for key, comment in comments.items():
+            parent = parents[key]
+            # Cycles and exceptionally deep branches stay readable at the root.
+            current = parent
+            for _ in range(64):
+                if current not in parents:
+                    break
+                current = parents[current]
+            else:
+                parent = "root"
+            target = (
+                comments[parent] if parent != "root" and parent in comments else record
+            )
+            target.setdefault("comment", []).append(comment)
+        if isinstance(info.get("comment_count"), int):
+            record["commentCount"] = info["comment_count"]
+        records.append(record)
+    # Mixed playlists retain their source order in a single graph.
+    paths = {
+        "MusicRecording": "MusicRecording.jsonld",
+        "VideoObject": "VideoObject.jsonld",
+        "AudioObject": "AudioObject.jsonld",
+    }
+    kinds = {row["@type"] for row in records}
+    target = paths[kinds.pop()] if len(kinds) == 1 else "graph.jsonld"
+    for name in [*paths.values(), "graph.jsonld"]:
+        if name != target or not records:
+            (OUTPUT_DIR / name).unlink(missing_ok=True)
+    if records:
+        write_text_atomic(OUTPUT_DIR / target, json.dumps(records, ensure_ascii=False))
+
+
 def downloaded_files(output_dir: Path) -> list[Path]:
     return [
         f
@@ -169,24 +307,11 @@ def downloaded_files(output_dir: Path) -> list[Path]:
 def selected_output(downloads: list[Path]) -> str | None:
     if not downloads:
         return None
-    video_audio = [
-        f
-        for f in downloads
-        if f.suffix.lower()
-        in (
-            ".mp4",
-            ".webm",
-            ".mkv",
-            ".avi",
-            ".mov",
-            ".mp3",
-            ".m4a",
-            ".ogg",
-            ".wav",
-            ".flac",
-        )
-    ]
-    return str(video_audio[0] if video_audio else downloads[0])
+    primary = next(
+        (f for f in downloads if f.suffix.lower() in AUDIO_VIDEO_EXTENSIONS),
+        downloads[0],
+    )
+    return str(primary)
 
 
 def stop_active_process() -> None:
@@ -253,8 +378,14 @@ def save_ytdlp(url: str) -> tuple[bool, str | None, str]:
         # yt-dlp otherwise uses certifi, which omits the CA supplied by the runner.
         cmd.extend(["--compat-options", "no-certifi"])
 
-    if has_netscape_cookie_entries(cookies_file):
-        cmd.extend(["--cookies", cookies_file])
+    # yt-dlp writes its jar back on exit. Use an anonymous file so an old
+    # download cannot overwrite an extension sync, and even SIGKILL leaves
+    # no named copy behind once the process group exits.
+    jar = (
+        tempfile.TemporaryFile() if has_netscape_cookie_entries(cookies_file) else None
+    )
+    if jar is not None:
+        cmd.extend(["--cookies", f"/dev/fd/{jar.fileno()}"])
 
     if ytdlp_args_extra:
         cmd.extend(ytdlp_args_extra)
@@ -301,8 +432,17 @@ def save_ytdlp(url: str) -> tuple[bool, str | None, str]:
         # Forward progress directly. Only stderr can request impersonation,
         # and each attempt needs its own diagnostics for error classification.
         lines: list[str] = []
+        if jar is not None:
+            # /dev/fd shares the file position on macOS. Start every attempt
+            # with a fresh copy, including the generic impersonation retry.
+            jar.seek(0)
+            jar.truncate()
+            with open(cookies_file, "rb") as source:
+                shutil.copyfileobj(source, jar)
+            jar.seek(0)
         process = subprocess.Popen(
             [*cmd, url],
+            pass_fds=(jar.fileno(),) if jar is not None else (),
             env=env,
             stdout=sys.stderr,
             stderr=subprocess.PIPE,
@@ -353,7 +493,7 @@ def save_ytdlp(url: str) -> tuple[bool, str | None, str]:
                 returncode, stderr = run_ytdlp()
 
         # Metadata and thumbnails can be written before a media download fails.
-        # Preserve those files, but do not let them hide the downloader's error.
+        # Preserve those files, but do not let them hide the yt-dlp error.
         output = selected_output(downloaded_files(output_dir))
         if output and returncode == 0:
             return True, output, ""
@@ -410,6 +550,8 @@ def save_ytdlp(url: str) -> tuple[bool, str | None, str]:
     except Exception as e:
         return False, None, f"{type(e).__name__}: {e}"
     finally:
+        if jar is not None:
+            jar.close()
         # Preserve useful metadata on failed/timed-out downloads too. Sanitize a
         # separate serialized copy, never the live info dict or authentication jar.
         # The private directory also prevents exposure before this boundary runs.
@@ -478,6 +620,7 @@ def main(url: str):
 
         cache = DownloadCache.for_media(OUTPUT_DIR, config, url, config.YTDLP_MAX_SIZE)
         if reused := cache.restore():
+            save_media_graph()
             emit_archive_result_record(
                 "succeeded",
                 str(reused[0].relative_to(SNAP_DIR)),
@@ -501,7 +644,7 @@ def main(url: str):
                     status, output = "succeeded", str(previous[0])
             else:
                 cache.remember(downloads)
-            # Success - emit ArchiveResult
+            save_media_graph()
             emit_archive_result_record(status, rel_output(output) or "")
             sys.exit(0)
         else:

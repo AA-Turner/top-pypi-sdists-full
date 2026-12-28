@@ -259,7 +259,16 @@ class ClaudeAgentAdapter:
                     permission_mode="default",
                     allowed_tools=[],
                     can_use_tool=permission,
-                    hooks={"PreToolUse": [sdk.HookMatcher(hooks=[pre_tool])]},
+                    # Without a timeout Claude Code gives up on the hook after ten minutes and
+                    # refuses the call, although a person may still be deciding.
+                    hooks={
+                        "PreToolUse": [
+                            sdk.HookMatcher(
+                                hooks=[pre_tool],
+                                timeout=context.execution_deadline.remaining_seconds(),
+                            )
+                        ]
+                    },
                     setting_sources=list(self.setting_sources),
                     include_partial_messages=True,
                     # Guest diagnostics bypass recorder policy and can contain
@@ -392,7 +401,13 @@ class ClaudeAgentAdapter:
                                     if len(final) == 1:
                                         model = next(iter(final))
                                         yield ExternalAgentEvent(
-                                            "usage", residual, "final:usage", model
+                                            "usage",
+                                            residual,
+                                            "final:usage",
+                                            model,
+                                            # The rest of calls already recorded, under
+                                            # whatever name the total gives the model.
+                                            counts_as_request=not totals,
                                         )
                                     elif set(totals).issubset(final):
                                         for model, value in final.items():
@@ -406,7 +421,13 @@ class ClaudeAgentAdapter:
                                                 )
                                             if any(delta.values()):
                                                 yield ExternalAgentEvent(
-                                                    "usage", delta, f"final:{model}", model
+                                                    "usage",
+                                                    delta,
+                                                    f"final:{model}",
+                                                    model,
+                                                    # Every streamed name is in the total, so
+                                                    # another one made calls of its own.
+                                                    counts_as_request=model not in totals,
                                                 )
                                     elif not message.is_error:
                                         # Partial multi-model receipts with aliases
@@ -442,6 +463,7 @@ class ClaudeAgentAdapter:
                                     },
                                     "final:reported-cost",
                                     self.model,
+                                    counts_as_request=False,
                                 )
                             if message.is_error:
                                 raise ExternalAgentError(

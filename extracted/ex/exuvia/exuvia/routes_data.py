@@ -64,6 +64,16 @@ class QueryExport(BaseModel):
     geometry: str | None = None
 
 
+class SearchReq(BaseModel):
+    q: str = ""
+    filters: dict[str, Any] | None = None
+    phrase: bool = False
+    limit: int = Field(20, ge=1, le=200)
+    params: dict[str, Any] | None = None
+    run_id: str | None = None
+    snippets: bool = True
+
+
 def _export_format(fmt: str, allow_zip: bool = False) -> str:
     if allow_zip and (fmt or "").lower() == "zip":
         return "zip"
@@ -299,6 +309,43 @@ def data_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> Callable[..., Any]
             raise HTTPException(404, f"{name} has no table output{f' {part!r}' if part else ''} for these parameters")
         return out
 
+    @r.post("/nodes/{name}/search", response_model=None)
+    def search_node(
+        name: str,
+        body: SearchReq,
+        request: Request,
+        ctx: Ctx = Depends(get_ctx),
+    ) -> Any:
+        """Search a node's table output using its declared ``search=...`` index."""
+        from .artifacts import ArtifactStoreError
+        from .search_index import SearchConfigError
+
+        _deny_link_if_policy_protected(request, ctx, name)
+        _need(ctx.ws, name)
+        resolved = resolve_params(ctx.ws, body.params)
+        try:
+            out = ctx.ws.search(
+                name,
+                body.q,
+                filters=body.filters,
+                phrase=body.phrase,
+                limit=body.limit,
+                params=resolved,
+                run_id=body.run_id,
+                snippets=body.snippets,
+            )
+        except OutputExpiredError as e:
+            raise HTTPException(410, str(e)) from e
+        except PermissionError as e:
+            raise HTTPException(403, str(e)) from e
+        except KeyError as e:
+            raise HTTPException(404, str(e.args[0])) from e
+        except SearchConfigError as e:
+            raise HTTPException(400, str(e)) from e
+        except ArtifactStoreError as e:
+            raise HTTPException(502, str(e)) from e
+        return FastJSON(out)
+
     @r.get("/nodes/{name}/partitions")
     def partitions_of(
         request: Request,
@@ -431,11 +478,10 @@ def data_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> Callable[..., Any]
 
     @r.get("/source-files/{file_id}/preview")
     def source_file_preview(request: Request, file_id: str, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
-        from .source_files import extract_preview, public_meta
+        from .source_files import preview_file, public_meta
 
         rec, local = _resolve_sf(request, ctx, file_id)
-        raw = local.read_bytes()
-        return {"file": public_meta(rec), "preview": extract_preview(raw, rec["filename"], rec["media_type"])}
+        return {"file": public_meta(rec), "preview": preview_file(local, rec["filename"], rec["media_type"])}
 
     @r.get("/source-files/{file_id}/download", response_model=None)
     def source_file_download(request: Request, file_id: str, ctx: Ctx = Depends(get_ctx)) -> FileResponse:

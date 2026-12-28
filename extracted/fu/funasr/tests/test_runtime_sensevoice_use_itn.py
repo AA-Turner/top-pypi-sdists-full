@@ -129,6 +129,20 @@ def test_sensevoice_use_itn_selects_textnorm(
 
 
 @pytest.mark.parametrize("backend", ["onnx", "torch"])
+def test_sensevoice_reports_unknown_language(sensevoice_fixture, monkeypatch, backend, tmp_path):
+    directory, paths = sensevoice_fixture
+    location = "libtorch" if backend == "torch" else "onnxruntime"
+    monkeypatch.syspath_prepend(str(ROOT / "runtime/python" / location))
+    module = importlib.import_module("funasr_" + backend)
+    model = module.SenseVoiceSmall(str(directory), intra_op_num_threads=1)
+    tags = tmp_path / "language.txt"
+    tags.write_text("en\nunknown-tag\n", encoding="utf-8")
+    for language in ("unknown-tag", ["en", "unknown-tag"], str(tags)):
+        with pytest.raises(ValueError, match="unknown-tag"):
+            model(paths, language=language)
+
+
+@pytest.mark.parametrize("backend", ["onnx", "torch"])
 @pytest.mark.parametrize("batch_size", [1, 2, 3])
 @pytest.mark.parametrize(
     "language_kind, textnorm_kind",
@@ -168,3 +182,29 @@ def test_sensevoice_mixed_scalar_and_per_utterance_tags(
         expected = ["<|en|><|withitn|>", "<|query3|><|woitn|>", "<|query12|><|woitn|>"]
     # Three routing entries also exercise the final partial batch at batch_size=2.
     assert model(paths + [paths[0]], **kwargs) == expected
+
+
+@pytest.mark.parametrize("backend", ["onnx", "torch"])
+@pytest.mark.parametrize("batch_size", [1, 2, 4])
+def test_sensevoice_keeps_tags_and_positions_around_short_audio(
+    sensevoice_fixture, monkeypatch, tmp_path, backend, batch_size
+):
+    directory, paths = sensevoice_fixture
+    location = "libtorch" if backend == "torch" else "onnxruntime"
+    monkeypatch.syspath_prepend(str(ROOT / "runtime/python" / location))
+    module = importlib.import_module("funasr_" + backend)
+    model = module.SenseVoiceSmall(str(directory), batch_size=batch_size, intra_op_num_threads=1)
+
+    # The first complete 25 ms frame at 16 kHz requires 400 samples.
+    short, one_frame = [str(tmp_path / f"{n}.wav") for n in (399, 400)]
+    for path, count in ((short, 399), (one_frame, 400)):
+        with wave.open(path, "wb") as output:
+            output.setparams((1, 2, 16000, 0, "NONE", ""))
+            output.writeframes(bytes(2 * count))
+
+    assert model(
+        [short, paths[0], short, one_frame, paths[1]],
+        language=["auto", "en", "auto", "zh", "ko"],
+        textnorm=["woitn", "withitn", "woitn", "woitn", "withitn"],
+    ) == ["", "<|en|><|withitn|>", "", "<|query3|><|woitn|>", "<|query12|><|withitn|>"]
+    assert model([short, short]) == ["", ""]

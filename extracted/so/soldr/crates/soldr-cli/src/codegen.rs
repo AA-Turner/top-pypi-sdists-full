@@ -1,10 +1,23 @@
-//! Select the backend once per Cargo command. Cargo sees a content fingerprint,
-//! while only code-generating rustc units receive the unstable plugin option.
-use crate::core::{CommandEnvExt, EnvKey, SoldrError, SoldrPaths, TargetTriple};
-use std::{borrow::Cow, path::Path, process::Command, time::Duration};
+//! Select the backend once per Cargo command; apply it per rustc unit.
+//!
+//! Only code-generating units for the host receive the unstable plugin
+//! option. Build scripts and proc-macros keep rustc's own backend, so their
+//! output, Cargo metadata and cache keys are the same under Forge and LLVM,
+//! and a plugin bump does not touch them (soldr#5173). Cargo must still never
+//! treat a unit built by one backend as fresh for the other, so the wrapper
+//! records the backend in each code-generating unit's dep-info as an
+//! `env-dep` on `SOLDR_CODEGEN_IDENTITY`, which Cargo fingerprints for that
+//! unit alone.
+use crate::core::{CodegenBackend, CommandEnvExt, EnvKey, SoldrError, SoldrPaths, TargetTriple};
+use std::{
+    borrow::Cow,
+    path::{Path, PathBuf},
+    process::Command,
+    time::Duration,
+};
 
-fn fallback(mode: &str, reason: &str) -> Result<bool, SoldrError> {
-    if mode == "forge" {
+fn fallback(mode: CodegenBackend, reason: &str) -> Result<bool, SoldrError> {
+    if mode == CodegenBackend::Forge {
         return Err(SoldrError::Other(format!(
             "Forge unavailable: {reason}. Select SOLDR_CODEGEN_BACKEND=llvm to use LLVM."
         )));
@@ -14,43 +27,50 @@ fn fallback(mode: &str, reason: &str) -> Result<bool, SoldrError> {
 }
 
 fn candidate(mode: &str, verb: &str, host: &str, args: &[String]) -> Result<bool, SoldrError> {
-    match mode {
-        "auto" | "forge" => {}
-        "llvm" => return fallback(mode, "explicit selection"),
-        _ => {
-            return Err(SoldrError::Other(format!(
-                "invalid SOLDR_CODEGEN_BACKEND={mode}, expected auto, forge or llvm"
-            )))
-        }
+    let backend = CodegenBackend::parse(mode).ok_or_else(|| {
+        SoldrError::Other(format!(
+            "invalid SOLDR_CODEGEN_BACKEND={mode}, expected auto, forge or llvm"
+        ))
+    })?;
+    if backend == CodegenBackend::Llvm {
+        return fallback(backend, "explicit selection");
     }
-    if !matches!(
-        verb,
-        "build" | "test" | "nextest" | "bench" | "run" | "rustc" | "install"
-    ) {
+    // `soldr cook` runs `cargo chef cook`; it selects like the build after it,
+    // or every cooked code-generating unit is rebuilt by that build.
+    let cook = verb == "chef" && args.first().is_some_and(|a| a == "cook");
+    if !cook
+        && !matches!(
+            verb,
+            "build" | "test" | "nextest" | "bench" | "run" | "rustc" | "install"
+        )
+    {
         return Ok(false);
     }
-    match host {
-        "x86_64-unknown-linux-gnu" | "aarch64-unknown-linux-gnu" => {}
-        // Plugins are published, but `auto` keeps LLVM here until a native
-        // Forge vs LLVM evaluation backs flipping it (soldr#5161).
-        "aarch64-apple-darwin" if mode == "forge" => {}
-        "aarch64-apple-darwin" => {
+    match TargetTriple::from_triple(host) {
+        Ok(TargetTriple::X86_64_UNKNOWN_LINUX_GNU | TargetTriple::AARCH64_UNKNOWN_LINUX_GNU) => {}
+        // Plugins are published, but `auto` keeps LLVM here: optimized Forge
+        // builds have no variable debug info for lldb (soldr#5165).
+        Ok(TargetTriple::AARCH64_APPLE_DARWIN) if backend == CodegenBackend::Forge => {}
+        Ok(TargetTriple::AARCH64_APPLE_DARWIN) => {
             return fallback(
-                mode,
+                backend,
                 &format!("Forge on {host} is opt-in; set SOLDR_CODEGEN_BACKEND=forge"),
             );
         }
         // The plugin is published, but upstream gates this target behind
         // FORGE_EXPERIMENTAL_WINDOWS; Soldr does not opt users in (soldr#5161).
-        "x86_64-pc-windows-msvc" => {
-            return fallback(mode, &format!("Forge marks {host} experimental upstream"));
+        Ok(TargetTriple::X86_64_PC_WINDOWS_MSVC) => {
+            return fallback(
+                backend,
+                &format!("Forge marks {host} experimental upstream"),
+            );
         }
-        _ => return fallback(mode, &format!("no Forge plugin for {host}")),
+        _ => return fallback(backend, &format!("no Forge plugin for {host}")),
     }
     let target = soldr_core::cargo_args::cargo_target_triple(args, host);
     if target != host {
         return fallback(
-            mode,
+            backend,
             &format!("unsupported Forge target {target} on {host}"),
         );
     }
@@ -59,7 +79,6 @@ fn candidate(mode: &str, verb: &str, host: &str, args: &[String]) -> Result<bool
 
 #[path = "codegen_flags.rs"]
 mod flags;
-use flags::Flags;
 
 pub(crate) async fn configure(
     command: &mut Command,
@@ -70,31 +89,25 @@ pub(crate) async fn configure(
     managed: bool,
 ) -> Result<(), SoldrError> {
     command.env_remove_key(EnvKey::SoldrForgePlugin);
+    command.env_remove_key(EnvKey::SoldrCodegenIdentity);
     let mode = EnvKey::SoldrCodegenBackend
         .var()
-        .unwrap_or_else(|_| "auto".into());
+        .unwrap_or_else(|_| CodegenBackend::Auto.as_str().into());
     let host = TargetTriple::host()?.triple();
     if !candidate(&mode, verb, &host, args)? {
         return Ok(());
     }
+    let backend = CodegenBackend::parse(&mode).unwrap_or(CodegenBackend::Auto);
     if !managed {
-        return fallback(&mode, "requires the managed Soldr rustc wrapper").map(drop);
+        return fallback(backend, "requires the managed Soldr rustc wrapper").map(drop);
     }
-    let flags = Flags::resolve(command, &host)?;
-    if matches!(flags, Flags::Ambiguous) {
-        return fallback(
-            &mode,
-            "mixed conditional and build flags must be resolved by Cargo",
-        )
-        .map(drop);
-    }
-    if matches!(flags, Flags::Explicit)
+    if flags::explicit_backend(command, &host)?
         || args
             .iter()
             .take_while(|x| *x != "--")
             .any(|arg| arg.contains("codegen-backend"))
     {
-        if mode != "auto" {
+        if backend != CodegenBackend::Auto {
             return Err(SoldrError::Other(
                 "explicit rustc codegen backend conflicts with Forge".into(),
             ));
@@ -102,29 +115,36 @@ pub(crate) async fn configure(
         eprintln!("soldr: info: preserving explicit rustc codegen backend");
         return Ok(());
     }
-    let output = crate::core::command_output_with_timeout_duration(
-        Command::new(rustc).arg("-vV"),
-        "Forge compiler identity",
-        Duration::from_secs(10),
-    )?;
-    let version = String::from_utf8_lossy(&output.stdout);
-    let field = |key: &str| version.lines().find_map(|line| line.strip_prefix(key));
-    if !output.status.success() || field("host: ") != Some(&host) {
-        return fallback(&mode, "incompatible compiler host").map(drop);
+    let info = match crate::core::tools::rustc::Rustc::with_options(
+        crate::core::tools::rustc::RustcOptions {
+            executable: crate::core::tools::rustc::RustcExecutable::Path(rustc),
+            deadline: crate::core::tools::rustc::RustcDeadline::Custom(Duration::from_secs(10)),
+            ..crate::core::tools::rustc::RustcOptions::default()
+        },
+    )
+    .verbose_version()
+    .await
+    {
+        Ok(info) => info,
+        Err(crate::core::tools::rustc::RustcError::Run(err)) => return Err(err),
+        Err(_) => return fallback(backend, "incompatible compiler host").map(drop),
+    };
+    if info.host.as_deref() != Some(host.as_str()) {
+        return fallback(backend, "incompatible compiler host").map(drop);
     }
-    let commit = field("commit-hash: ").unwrap_or("unknown");
+    let commit = info.commit_hash.as_deref().unwrap_or("unknown");
     let Some((path, digest)) = crate::fetch::forge::resolve(paths, &host, commit).await? else {
         return fallback(
-            &mode,
+            backend,
             &format!("no installed or catalogued Forge plugin for rustc {commit} on {host}"),
         )
         .map(drop);
     };
-    let stable = !version.contains("nightly");
+    let stable = !info.is_nightly();
     if stable && EnvKey::RustcBootstrap.get_os().is_some() {
-        return fallback(&mode, "respecting existing RUSTC_BOOTSTRAP").map(drop);
+        return fallback(backend, "respecting existing RUSTC_BOOTSTRAP").map(drop);
     }
-    flags.apply(command, &digest);
+    command.env_key(EnvKey::SoldrCodegenIdentity, format!("forge:{digest}"));
     command.env_key(
         EnvKey::SoldrForgePlugin,
         format!(
@@ -157,34 +177,54 @@ fn assembler_driver(cc: &str) -> Option<&str> {
     cc.rsplit_once("/zccache-soldr ").map(|(_, driver)| driver)
 }
 
-pub(crate) fn inject(args: Cow<'_, [String]>) -> Cow<'_, [String]> {
-    let Ok(plugin) = EnvKey::SoldrForgePlugin.var() else {
-        return args;
+/// The rustc unit's own `--target`, when it names one.
+fn unit_target(args: &[String]) -> Option<&str> {
+    args.iter().enumerate().find_map(|(i, a)| {
+        if a == "--target" {
+            args.get(i + 1).map(String::as_str)
+        } else {
+            a.strip_prefix("--target=")
+        }
+    })
+}
+
+/// Add the selected plugin to a code-generating unit for the host.
+///
+/// Returns the unit's dep-info record when it is a code-generating unit,
+/// whichever backend built it, so the caller can stamp the backend into the
+/// dep-info Cargo reads after a successful compile.
+pub(crate) fn inject(args: Cow<'_, [String]>) -> (Cow<'_, [String]>, Option<DepInfoIdentity>) {
+    let plugin = EnvKey::SoldrForgePlugin.var().ok();
+    inject_with(args, plugin.as_deref(), crate::pyo3_detect::host_triple())
+}
+
+pub(crate) fn inject_with<'a>(
+    args: Cow<'a, [String]>,
+    plugin: Option<&str>,
+    host: &str,
+) -> (Cow<'a, [String]>, Option<DepInfoIdentity>) {
+    if !codegen_unit(&args) {
+        return (args, None);
+    }
+    let Some(path) = dep_info_path(&args) else {
+        return (args, None);
     };
-    let Some((channel, path)) = plugin.split_once(':') else {
-        return args;
+    let llvm = DepInfoIdentity { path, forge: false };
+    // Configure selects Forge only when Cargo builds for the host; a unit for
+    // another target (a nested cargo in a build script, say) keeps LLVM.
+    let host_unit = unit_target(&args).is_none_or(|target| target == host);
+    let Some((channel, path)) = plugin.and_then(|p| p.split_once(':')) else {
+        return (args, Some(llvm));
     };
-    let Some(digest) = Path::new(path)
-        .parent()
-        .and_then(Path::file_name)
-        .and_then(|p| p.to_str())
-        .and_then(|p| p.rsplit('-').next())
-    else {
-        return args;
-    };
-    if !codegen_unit(&args)
-        || !args
-            .iter()
-            .any(|a| a.strip_prefix("--cfg=soldr_forge_") == Some(digest))
-    {
-        return args;
+    if !host_unit {
+        return (args, Some(llvm));
     }
     let Some(name) = args
         .windows(2)
         .find(|w| w[0] == "--crate-name")
         .map(|w| w[1].clone())
     else {
-        return args;
+        return (args, Some(llvm));
     };
     let mut result = args.into_owned();
     if channel == "stable" {
@@ -197,7 +237,99 @@ pub(crate) fn inject(args: Cow<'_, [String]>) -> Cow<'_, [String]> {
         }
     }
     result.push(format!("-Zcodegen-backend={path}"));
-    Cow::Owned(result)
+    (
+        Cow::Owned(result),
+        Some(DepInfoIdentity {
+            forge: true,
+            ..llvm
+        }),
+    )
+}
+
+/// Where rustc writes this unit's dep-info, if it writes one.
+fn dep_info_path(args: &[String]) -> Option<PathBuf> {
+    let mut wanted = false;
+    for emit in args.iter().filter_map(|a| a.strip_prefix("--emit=")) {
+        for kind in emit.split(',') {
+            if let Some(path) = kind.strip_prefix("dep-info=") {
+                return Some(PathBuf::from(path));
+            }
+            wanted |= kind == "dep-info";
+        }
+    }
+    if !wanted {
+        return None;
+    }
+    let value = |flag: &str| {
+        args.iter().enumerate().find_map(|(i, a)| {
+            if a == flag {
+                args.get(i + 1).map(String::as_str)
+            } else {
+                a.strip_prefix(flag).and_then(|v| v.strip_prefix('='))
+            }
+        })
+    };
+    let out_dir = value("--out-dir")?;
+    let name = value("--crate-name")?;
+    let extra = args
+        .iter()
+        .enumerate()
+        .find_map(|(i, a)| {
+            let option = if a == "-C" {
+                args.get(i + 1).map(String::as_str)
+            } else {
+                a.strip_prefix("-C")
+            }?;
+            option.strip_prefix("extra-filename=")
+        })
+        .unwrap_or("");
+    Some(Path::new(out_dir).join(format!("{name}{extra}.d")))
+}
+
+const IDENTITY_DEP: &str = "# env-dep:SOLDR_CODEGEN_IDENTITY";
+
+/// The backend of one code-generating unit, stamped into its dep-info.
+#[derive(Debug)]
+pub(crate) struct DepInfoIdentity {
+    path: PathBuf,
+    pub(crate) forge: bool,
+}
+
+impl DepInfoIdentity {
+    /// Record the backend after a successful compile. Cargo reads the
+    /// dep-info once rustc exits and rebuilds the unit when the variable's
+    /// value differs on a later build.
+    pub(crate) fn record(&self) -> std::io::Result<()> {
+        let value = self
+            .forge
+            .then(|| EnvKey::SoldrCodegenIdentity.var().ok())
+            .flatten();
+        self.record_with(value.as_deref())
+    }
+
+    pub(crate) fn record_with(&self, value: Option<&str>) -> std::io::Result<()> {
+        let text = std::fs::read_to_string(&self.path)?;
+        let line = match value {
+            Some(value) => format!("{IDENTITY_DEP}={value}"),
+            None => IDENTITY_DEP.to_owned(),
+        };
+        let mut lines: Vec<&str> = text
+            .lines()
+            .filter(|l| *l != IDENTITY_DEP && !l.starts_with(&format!("{IDENTITY_DEP}=")))
+            .collect();
+        lines.push(&line);
+        let updated = lines.join("\n") + "\n";
+        if updated == text {
+            return Ok(());
+        }
+        // Replace, never append in place: the dep-info may be a hard link
+        // to a cached copy.
+        let dir = self.path.parent().unwrap_or(Path::new("."));
+        let mut temp = kernal_api::fs::TemporaryFile::new_in(dir)?;
+        std::io::Write::write_all(&mut temp, updated.as_bytes())?;
+        temp.persist(&self.path).map_err(|e| e.error)?;
+        Ok(())
+    }
 }
 
 #[cfg(test)]

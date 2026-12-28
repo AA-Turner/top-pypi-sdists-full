@@ -16,8 +16,10 @@ The fix, at its cause:
   medium's permittivity (`_exact_kernel_seam.below_kernel_wavenumber`
   derives the bound: O(Im(k_m) |k_m| a^2) relative to the correction);
 * "auto" also engages when 10 |k a| f(h/a) at a reduced-kernel C0 gap
-  exceeds 5e-6 (`EXACT_KERNEL_AUTO_GAP_ERROR`), the gap measured on the
-  SOLVED mesh, so `feed_break`'s halves are what it sees.
+  exceeds its threshold -- 1e-3 on a buried gap segment
+  (`EXACT_KERNEL_AUTO_BURIED_GAP_ERROR`, momwire#2498), 5e-6 on an
+  above-ground one (`EXACT_KERNEL_AUTO_GAP_ERROR`) -- the gap measured on
+  the SOLVED mesh, so `feed_break`'s halves are what it sees.
 
 The decks are the study's invented 0.5 m dipole, 1 m deep in eps_r 13,
 sigma 5 mS/m, at 299.79 MHz (lambda = 1 m), a = 0.5 mm.
@@ -104,7 +106,7 @@ def test_q_at_three_radii_is_on_its_converging_limit():
     converged limit, and Q is converging there."""
     s = _split(160)
     assert s.exact_kernel is True
-    assert s.exact_kernel_gap_estimate > SEAM.EXACT_KERNEL_AUTO_GAP_ERROR
+    assert s.exact_kernel_gap_estimate_below > SEAM.EXACT_KERNEL_AUTO_BURIED_GAP_ERROR
     q80, q160, q320 = _q(80), _q(160), _q(320)
     assert abs(q160 - Q_LIMIT) <= Q_TOL * Q_LIMIT, q160
     assert (q160 - q320) / (q80 - q160) <= RATIO_MAX, (q80, q160, q320)
@@ -128,7 +130,9 @@ def test_auto_reproduces_true_on_the_buried_split():
 # -- P1: the buried pairs --------------------------------------------------------
 
 
-def test_a_wholly_buried_deck_is_served_on_bs2_and_still_refused_on_razor():
+def test_a_wholly_buried_deck_is_served_on_bs2_and_on_razor():
+    """razor2p serves it too since momwire#2498
+    (tests/test_razor_exact_kernel_buried_2498.py holds its answers)."""
     s = _split(10, exact=True)
     assert s._exact_kernel_route_refusal(None, False) is None
     assert s.exact_kernel_wires() == (True, True)
@@ -145,8 +149,9 @@ def test_a_wholly_buried_deck_is_served_on_bs2_and_still_refused_on_razor():
             nec5_quadrature=True,
             **SOIL,
         )
-    with pytest.raises(NotImplementedError, match="buried wires"):
-        r.compute_impedance()
+    assert r._exact_kernel_route_refusal(None, False) is None
+    assert r.exact_kernel_wires() == (True,)
+    assert np.isfinite(complex(r.compute_impedance()[0]))
 
 
 def test_bs2_buried_jobs_are_the_buried_segments():
@@ -283,6 +288,7 @@ def test_a_free_space_node_gap_under_the_extended_kernel_keeps_the_3_radii_rule(
 
 def _one_wire(nseg, *, ground=True, **kw):
     z = Z0 if ground else 5.0
+    kw.setdefault("exact_kernel", "auto")
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         return BSplineSolver(
@@ -290,7 +296,6 @@ def _one_wire(nseg, *, ground=True, **kw):
             n_per_edge_per_wire=[[nseg]],
             feeds=[(0, L / 2, 1.0 + 0j)],
             wavelength=1.0,
-            exact_kernel="auto",
             **(SOIL if ground else {}),
             **kw,
         )
@@ -304,23 +309,26 @@ def test_feed_break_halves_are_what_the_estimate_measures():
     # momwire#2407: "without" is spelled feed_break=False, so this holds
     # whatever the feature's default.
     off = _one_wire(nseg, wire_radius=A, feed_break=False)
-    assert off._exact_kernel_gap_estimate() == 0.0
+    assert off._exact_kernel_gap_estimates() == (0.0, 0.0)
     on = _one_wire(nseg, wire_radius=A, feed_break=True)
     k_m = abs(complex(on._buried_medium()[3]))
     h = L / nseg
-    assert on._exact_kernel_gap_estimate() == pytest.approx(
-        SEAM.gap_error_estimate(k_m, A, h / 2), rel=1e-12
-    )
+    above, below = on._exact_kernel_gap_estimates()
+    assert above == 0.0
+    assert below == pytest.approx(SEAM.gap_error_estimate(k_m, A, h / 2), rel=1e-12)
+    assert below > SEAM.EXACT_KERNEL_AUTO_BURIED_GAP_ERROR
     assert on.exact_kernel is True
 
 
-def test_feed_break_halves_never_cross_the_3_radii_rule():
+def test_feed_break_halves_under_the_3_radii_rule_engage_it_and_keep_the_break():
     """In free space under the extended kernel (no estimate), h/a = 5 does
-    not engage "auto". `feed_break` would halve the fed segment to 2.5
-    radii, under its own guard (`FEED_BREAK_MIN_H_OVER_A`, 4), so the break
-    is declined and "auto" stays off. A break the guard keeps leaves halves
-    of at least 4 radii, above the 3-radii rule, so the break alone never
-    engages it. (Before the guard, momwire#2407, the 2.5-radii halves did.)"""
+    not engage "auto". `feed_break` halves the fed segment to 2.5 radii,
+    under its guard (`FEED_BREAK_MIN_H_OVER_A`, 4), but the guard holds only
+    where the exact kernel does not run (momwire#2407, 12-23): asked on the
+    broken mesh, the 2.5-radii halves engage "auto", so the break is kept
+    and the kernel runs. Halves of 4 radii or more (a = h / 8) engage
+    nothing: kept, and "auto" stays off. `exact_kernel=False` declines the
+    2.5-radii break."""
     from momwire.bspline import FEED_BREAK_MIN_H_OVER_A
 
     assert FEED_BREAK_MIN_H_OVER_A > 3.0
@@ -331,8 +339,17 @@ def test_feed_break_halves_never_cross_the_3_radii_rule():
     on = _one_wire(
         nseg, ground=False, wire_radius=a, extended_kernel=True, feed_break=True
     )
-    assert on._feed_refine_sites() == {}
-    assert on.exact_kernel is False
+    assert on._feed_refine_sites() == {0: (10,)}
+    assert on.exact_kernel is True
+    no_ek = _one_wire(
+        nseg,
+        ground=False,
+        wire_radius=a,
+        extended_kernel=True,
+        feed_break=True,
+        exact_kernel=False,
+    )
+    assert no_ek._feed_refine_sites() == {}
     kept = _one_wire(
         nseg, ground=False, wire_radius=a / 1.6, extended_kernel=True, feed_break=True
     )

@@ -28,7 +28,11 @@ from cayu.runtime._event_projection import PUBLIC_EVENT_ID_PREFIX
 from cayu.runtime._interruption_coordinator import _PENDING_SESSION_INTERRUPT_CHECKPOINT_KEY
 from cayu.runtime._run_limits import ModelCompletionBudgetSettlementPending
 from cayu.runtime._tool_effect_state import ToolEffectStateOwner
-from cayu.sessions._abandonment_checkpoint import ABANDONED_SESSION_CHECKPOINT_KEY
+from cayu.sessions._abandonment_checkpoint import (
+    ABANDONED_SESSION_CHECKPOINT_KEY,
+    NEXT_SESSION_FIELD,
+    next_session_of,
+)
 from cayu.sessions._completion_finalization import (
     PENDING_COMPLETION_FINALIZATION_CHECKPOINT_KEY,
 )
@@ -42,7 +46,7 @@ from cayu.sessions._invocation_terminal_decision import (
     invocation_terminal_decision_matches_active_profile,
     settled_invocation_terminal_decision_from_checkpoint,
 )
-from cayu.sessions._paired_writes import owed_decision_of_status
+from cayu.sessions._paired_writes import OWED_OUTCOME_STATUSES, owed_decision_of_status
 from cayu.sessions._pending_approval_reader import (
     PENDING_TOOL_APPROVAL_CHECKPOINT_KEY,
     pending_approval_from_checkpoint,
@@ -141,6 +145,8 @@ def abandoned_session_record(
     model_call: dict[str, Any] | None = None,
     provider_operation_disposition: dict[str, Any] | None = None,
     after_failure: dict[str, str] | None = None,
+    stop_requested: bool | None = None,
+    next_session_id: str | None = None,
 ) -> dict[str, Any]:
     record = {
         "schema_version": 1,
@@ -175,6 +181,14 @@ def abandoned_session_record(
     if after_failure is not None:
         # Preserve the prior terminal evidence without a second session.failed.
         record["after_failure"] = after_failure
+    if stop_requested is not None:
+        # Whether someone had asked the lost run to stop: the session fails instead of
+        # publishing that interruption. A record without the field can't say.
+        record["stop_requested"] = stop_requested
+    if next_session_id is not None:
+        # The session where the work goes on. Only ``run_once`` writes it: ``reason`` and
+        # ``metadata`` are a caller's own words, so nothing is decided from them.
+        record[NEXT_SESSION_FIELD] = next_session_id
     return record
 
 
@@ -230,6 +244,8 @@ def abandoned_session_from_checkpoint(
             and not _valid_disposition(record["provider_operation_disposition"])
         )
         or ("after_failure" in record and not _valid_after_failure(record["after_failure"]))
+        or type(record.get("stop_requested", False)) is not bool
+        or (NEXT_SESSION_FIELD in record and next_session_of(record) is None)
     ):
         raise RuntimeError("Session retains malformed abandonment evidence.")
     return record
@@ -336,6 +352,8 @@ def _valid_denied_approval(denial: Any) -> bool:
         and all(type(denial.get(field)) is str for field in _DENIED_APPROVAL_STRING_FIELDS)
         and (denial.get("reason") is None or type(denial.get("reason")) is str)
         and (denial.get("resolved_by") is None or type(denial.get("resolved_by")) is dict)
+        and type(denial.get("metadata", {})) is dict
+        and type(denial.get("metadata_truncated", False)) is bool
         and type(denial.get("result")) is dict
     )
 
@@ -448,6 +466,130 @@ _GATE_CHECKPOINT_KEYS = (
 )
 
 
+# Every key the runtime keeps in a session's checkpoint is in one of the next three tables.
+# At rest: a stopped session keeps it although nobody answers, stops or continues it. Beside
+# each is why it keeps nothing that a resume would have to finish or free.
+_AT_REST_CHECKPOINT_KEYS = frozenset(
+    {
+        "checkpoint_schema_version",  # The format of the checkpoint.
+        # Records of the last run, which the next run replaces:
+        "active_invocation_execution_profile",  # its build, settings and models,
+        "invocation_configuration",  # what the caller chose for it,
+        "invocation_lifecycle_receipt",  # that it was admitted and released,
+        "model_failover",  # which of its models it had moved on to,
+        "settled_invocation_terminal_decision",  # its ending, already published,
+        "last_model_step_publication",  # its last step; a step not in the transcript has a round,
+        "provider_operation_fallback_dispatch_ordinals",  # how often a request was sent again.
+        # It stopped before its first input reached the transcript. The input is in the
+        # request, and no model was called.
+        "initial_transcript_pending",
+        # What the context was built from. It is about messages that the transcript holds.
+        "automatic_recall",  # What the last recall chose.
+        "automatic_recall_history",  # What earlier ones chose.
+        "before_stop_continuations",  # Which messages a policy added instead of stopping.
+        "context_compaction",  # The summary that stands for older messages.
+        "runtime_authored_user_message",  # Which message the runtime wrote, not a person.
+        "usage_triggered_context",  # Up to where usage was already acted on.
+        # What one approval rests on and what its decision covered. Each names its approval,
+        # so readers ignore it once that is gone. Beside a waiting or claimed approval, the
+        # approval's own keys are the work.
+        "pending_tool_approval_knowledge",
+        "approval_resolution_knowledge",
+        "approval_resolution_request",
+        # Its environments. A sandbox may be kept for a resume, but these keys can't say:
+        # they stay when it is removed. Who ends a session for good frees it, or reads in the
+        # events that it is gone (``_own_ending``). The rest is for recovery, which cleans up
+        # after an ended session too.
+        "environment_factory_allocation_generations",  # How many were allocated.
+        "environment_factory_allocation_identity",  # Which one the reconnect data is for.
+        "environment_factory_allocation_identity_binding",  # A digest of that data.
+        "environment_factory_allocation_intents",  # What the provider was asked for.
+        "environment_factory_allocation_owner",  # Whose it is.
+        "environment_factory_allocation_receipts",  # What the provider answered.
+        "environment_factory_pending_disposals",  # A removal that recovery finishes.
+        "environment_factory_reconnect",  # How to reach it.
+        "environment_factory_retired_disposals",  # Removals that are finished.
+        "shared_environment_allocations",  # Those it shares with sessions below.
+    }
+)
+
+
+def _workspace_revisions_are_durable(value: Any) -> bool:
+    # A baseline is recorded before any call; a call that changes files moves the phase.
+    return type(value) is dict and all(
+        type(record) is dict and record.get("phase") == "durable" for record in value.values()
+    )
+
+
+def _no_operation_is_active(value: Any) -> bool:
+    # Finished operations stay as records.
+    return type(value) is dict and value.get("active_operation_id", value) is None
+
+
+# At rest or not by what the record says.
+_AT_REST_WHEN: dict[str, Callable[[Any], bool]] = {
+    "session_operations": _no_operation_is_active,
+    "workspace_checkpoints": _workspace_revisions_are_durable,
+}
+# Work: somebody may still answer, stop, publish, settle or continue something. ``held_work``
+# counts a key that is in no table as work too; this one says that it was considered.
+_WORK_CHECKPOINT_KEYS = frozenset(
+    {
+        # Waits for a person, a timer or a child session, or was just answered.
+        "ambiguous_pending_user_input",
+        "approval_resolution_intent",
+        "foreground_child_post_action_continuation",
+        "foreground_child_terminal",
+        "foreground_child_wait",
+        "foreground_parent_continuation",
+        "pending_tool_approval",
+        "pending_tool_round",
+        "pending_user_input",
+        "pending_wake",
+        "user_input_resolution_intent",
+        # Is being stopped, recovered or ended. An ending's events can still be owed.
+        "abandoned_session",
+        "incomplete_session_recovery_claim",
+        "invocation_terminal_decision",
+        "pending_interruption_cascade",
+        "pending_session_interrupt",
+        "recovery_plan_execution",
+        "work_attempt_recovery_authority",
+        # Its calls may have taken effect, or its files may not be copied back.
+        "abandoned_unreplayable_tool_round",
+        "pending_completion_finalization",
+        "workspace_observations",
+        # A provider, a queue or a publisher hasn't finished with it.
+        "__cayu_provider_operation_cancellation_claim_v1__",
+        "completion_result_event_publications",
+        "provider_operation_pending_resolution_disposition",
+        "queued_dispatch_terminal_receipts",
+        "session_run_operation",
+        # Other sessions, services or a person can still act through it.
+        "browser_controls",
+        "cayu:egress_authority_transition",
+        "durable_subagent_submission_seeds",
+        "durable_subagent_submissions",
+        "execution_snapshots",
+        "producer_output_owner",
+        "prompt_anatomy_transition_intents",
+        "session_continuations",
+        "session_exports",
+    }
+)
+
+
+def held_work(checkpoint: dict[str, Any] | None) -> set[str]:
+    """The checkpoint keys that may mean somebody still answers or continues the session."""
+
+    return {
+        key
+        for key, value in (checkpoint or {}).items()
+        if key not in _AT_REST_CHECKPOINT_KEYS
+        and not (key in _AT_REST_WHEN and _AT_REST_WHEN[key](value))
+    }
+
+
 def _retains_failed_round(session: Session, checkpoint: dict[str, Any] | None) -> bool:
     """Whether a failed session still holds a plain round, gated by nothing a person answers.
 
@@ -494,6 +636,12 @@ _CLOSE_BLOCKING_STATUSES = frozenset({SessionStatus.RUNNING, SessionStatus.INTER
 # interruption that stopped before publishing its terminal evidence.
 _UNFINISHED_TERMINAL_LOOKBACK = timedelta(days=7)
 _OPEN_STATUSES = (SessionStatus.PENDING, SessionStatus.INTERRUPTED)
+# What the reconciliation sweep's first step looks at.
+_ORPHAN_STATUSES = (
+    SessionStatus.RUNNING,
+    SessionStatus.INTERRUPTING,
+    SessionStatus.INTERRUPTED,
+)
 
 
 class _ClosedSessionChildRunning(SessionStatusConflict):
@@ -519,6 +667,52 @@ def _recorded_close(record: dict[str, Any]) -> tuple[str, ResolutionActor | None
         reason if type(reason) is str and reason.strip() else "Parent closed.",
         ResolutionActor.model_validate(actor) if type(actor) is dict else None,
     )
+
+
+def with_recorded_ending(
+    events: list[Event], session: Session, record: dict[str, Any]
+) -> list[Event]:
+    """``events`` of an ended session, with all that its record says was still to publish.
+
+    Abandoning a session ends it in one write and publishes the events in later ones: a
+    denial that could not continue its session has two, and whoever finishes for a process
+    that died may write the second one first. Whichever are there count, once, in the order
+    of the ending. Those added here are never stored. They leave out private identifiers,
+    and the denial's result that holds them. ``session`` is read after ``record``.
+    """
+
+    if abandoned_after_failure(record):
+        # Its earlier failure stays its last event.
+        return events
+    ending = [
+        Event(
+            type=EventType.SESSION_FAILED,
+            session_id=session.id,
+            timestamp=session.updated_at,
+            payload=abandoned_session_failure_payload(record),
+        )
+    ]
+    denial = record.get("denied_approval")
+    if denial is not None:
+        denied = Event(
+            type=EventType.TOOL_CALL_APPROVAL_DENIED,
+            session_id=session.id,
+            timestamp=datetime.fromisoformat(denial["denied_at"]),
+            payload={key: denial.get(key) for key in ("reason", "resolved_by")},
+        )
+        ending.insert(0, denied)
+
+    def publishes(event: Event, recorded: Event) -> bool:
+        if event.type != recorded.type:
+            return False
+        if event.type == EventType.SESSION_FAILED:
+            return event.payload.get("abandoned") is True
+        return event.timestamp == recorded.timestamp
+
+    before = [event for event in events if not any(publishes(event, end) for end in ending)]
+    return before + [
+        next((event for event in events if publishes(event, end)), end) for end in ending
+    ]
 
 
 # The session belongs to somebody else, who finishes what this pass left.
@@ -1117,6 +1311,33 @@ class SessionAbandonment:
             )
         return await self._finish(session, metadata=metadata, passes=passes)
 
+    async def close_unanswered(
+        self,
+        session: Session,
+        *,
+        reason: str,
+        closed_by: ResolutionActor,
+        waiting_on: str | None,
+    ) -> None:
+        """Close ``session`` as it was read, if nobody answered it and nothing continues it.
+
+        ``waiting_on`` names the approval it still waits on; without one it must hold
+        nothing. Unlike ``close`` this never takes a session over from a lost owner. Raises
+        ``SessionStatusConflict`` otherwise.
+        """
+
+        metadata = {"reason": reason, "resolved_by": resolution_actor_payload(closed_by)}
+        if waiting_on is not None:
+            waiting_on = await self._private_waiting_on(session.id, waiting_on)
+        await self._incomplete_recovery.close_waiting_session(
+            session.id,
+            reason=SESSION_CLOSED_REASON,
+            metadata=metadata,
+            waiting_on=waiting_on,
+            unanswered_at_run_epoch=session.run_epoch,
+        )
+        await self._finish(session, metadata=metadata, passes=[])
+
     async def _close_remaining_children(self, session_id: str, record: dict[str, Any]) -> None:
         """Close the open children a closed session left, as its own close would have.
 
@@ -1206,17 +1427,25 @@ class SessionAbandonment:
                     cursor=cursor,
                 )
             )
-            children.extend(
+            children += [
                 child
                 for child in page.sessions
                 if child.status is not SessionStatus.COMPLETED
                 and (include_failed or child.status is not SessionStatus.FAILED)
-            )
+                and not await self._superseded(child)
+            ]
             if page.next_cursor is None:
                 return children
             if page.next_cursor == cursor:
                 raise RuntimeError("Child session listing returned a repeated cursor.")
             cursor = page.next_cursor
+
+    async def _superseded(self, child: Session) -> bool:
+        """Whether it was closed for good with its status kept: its work went on in another."""
+
+        return child.status is SessionStatus.INTERRUPTED and ABANDONED_SESSION_CHECKPOINT_KEY in (
+            await self._session_store.load_checkpoint(child.id) or {}
+        )
 
     async def _require_closable(
         self,
@@ -1513,6 +1742,29 @@ class SessionAbandonment:
         )
         return results
 
+    async def reconcile_orphan(self, session: Session) -> None:
+        """Run ``reconcile_orphaned``'s steps on one session, only on proof its owner is lost.
+
+        The steps are the sweep's own, in its order; what differs is that nothing is
+        listed and there is no inactivity window. So a store that can't attest an owner
+        proves nothing here. A session no step applies to is left as it is, and so is
+        one whose recovery fails.
+        """
+
+        if not self._session_store.supports_session_execution:
+            return
+        result = None
+        if session.status in _ORPHAN_STATUSES:
+            result = await self._reconcile_orphaned_isolated(
+                session, inactive_for_seconds=0, fast_only=True
+            )
+        elif session.status is SessionStatus.FAILED:
+            result = await self._finish_unfinished_failure(session)
+        if result is None and session.status in OWED_OUTCOME_STATUSES:
+            await self._incomplete_recovery.recover_committed_outcome(
+                session, inactive_for_seconds=0, repair_without_inactivity=True
+            )
+
     @staticmethod
     def _has_exact_linked_failure(session: Session, checkpoint: dict[str, Any] | None) -> bool:
         decision = invocation_terminal_decision_from_checkpoint(checkpoint) or (
@@ -1565,47 +1817,47 @@ class SessionAbandonment:
             for session in page.sessions:
                 if session.updated_at < cutoff:
                     return results
-                try:
-                    checkpoint = await self._session_store.load_checkpoint(session.id)
-                    if (
-                        self._session_store.supports_session_execution
-                        and self._has_exact_linked_failure(session, checkpoint)
-                        and await self._incomplete_recovery.execution_owner(session) == "lost"
-                    ) or await self._incomplete_recovery.has_unfinished_linked_failure_binding(
-                        session
-                    ):
-                        results.append(
-                            await self._session_recovery.recover_incomplete_session(
-                                IncompleteSessionRecoveryRequest(
-                                    session_id=session.id,
-                                    inactive_for_seconds=0,
-                                    reason="committed_runtime_task_failure_recovered",
-                                )
-                            )
-                        )
-                        continue
-                    record = await self._unfinished_abandonment(session)
-                    if record is None:
-                        continue
-                    results.append(
-                        await self._finish(session, metadata=record["metadata"], passes=[])
-                    )
-                except Exception as exc:
-                    logger.warning(
-                        "Finishing the failed session %s failed: error_type=%s",
-                        session.id,
-                        type(exc).__name__,
-                    )
-                    results.append(
-                        _unresumed_close(
-                            session.id,
-                            IncompleteSessionRecoveryAction.FAILED,
-                            f"Finishing the session's failed outcome failed: {type(exc).__name__}.",
-                        )
-                    )
+                result = await self._finish_unfinished_failure(session)
+                if result is not None:
+                    results.append(result)
             if page.next_cursor is None or page.next_cursor == cursor:
                 return results
             cursor = page.next_cursor
+
+    async def _finish_unfinished_failure(
+        self, session: Session
+    ) -> IncompleteSessionRecoveryResult | None:
+        """``_finish_unfinished_failures`` for one failed session; ``None`` when it owes nothing."""
+
+        try:
+            checkpoint = await self._session_store.load_checkpoint(session.id)
+            if (
+                self._session_store.supports_session_execution
+                and self._has_exact_linked_failure(session, checkpoint)
+                and await self._incomplete_recovery.execution_owner(session) == "lost"
+            ) or await self._incomplete_recovery.has_unfinished_linked_failure_binding(session):
+                return await self._session_recovery.recover_incomplete_session(
+                    IncompleteSessionRecoveryRequest(
+                        session_id=session.id,
+                        inactive_for_seconds=0,
+                        reason="committed_runtime_task_failure_recovered",
+                    )
+                )
+            record = await self._unfinished_abandonment(session)
+            if record is None:
+                return None
+            return await self._finish(session, metadata=record["metadata"], passes=[])
+        except Exception as exc:
+            logger.warning(
+                "Finishing the failed session %s failed: error_type=%s",
+                session.id,
+                type(exc).__name__,
+            )
+            return _unresumed_close(
+                session.id,
+                IncompleteSessionRecoveryAction.FAILED,
+                f"Finishing the session's failed outcome failed: {type(exc).__name__}.",
+            )
 
     async def _unfinished_abandonment(self, session: Session) -> dict[str, Any] | None:
         """The abandonment record of a failed session still missing its evidence, if any."""
@@ -1697,7 +1949,7 @@ class SessionAbandonment:
             try:
                 # Selection is not ownership: the public ID may be replaced or
                 # resumed while task/environment evidence is being read.
-                with _abandoned_execution(session):
+                with _abandoned_execution(session, reconciles_orphan=True):
                     return await self._session_recovery.recover_incomplete_session(
                         IncompleteSessionRecoveryRequest(
                             session_id=session.id,

@@ -31,6 +31,7 @@ pub mod events;
 pub(crate) mod fd_reserve;
 #[path = "agent/foreground.rs"]
 pub(crate) mod foreground;
+pub use foreground::started_at_a_shell;
 #[path = "agent/git_status.rs"]
 pub(crate) mod git_status;
 pub mod handshake;
@@ -38,6 +39,7 @@ pub mod hooks;
 #[path = "agent/host_probe.rs"]
 pub(crate) mod host_probe;
 pub(crate) mod host_reset;
+pub(crate) mod host_stream;
 pub mod ids;
 // The installers back the binary's one-shot flags only (ARC-143, the
 // ARC-106 binary-only rule).

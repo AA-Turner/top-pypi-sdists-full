@@ -15,6 +15,12 @@ class TenantAuthType(Enum):
     OIDC = "oidc"
 
 
+class SCIMKeyRevokeMode(Enum):
+    DELETE = 0
+    # The key stays in place and can be restored with scim_key.activate
+    DEACTIVATE = 1
+
+
 class SSOSetupSuiteSettingsDisabledFeatures:
     def __init__(
         self,
@@ -135,6 +141,8 @@ class MgmtV1:
     tenant_search_all_path = "/v1/mgmt/tenant/search"
     tenant_update_default_roles_path = "/v1/mgmt/tenant/updateDefaultRoles"
     tenant_generate_sso_configuration_link_path = "/v2/mgmt/tenant/adminlinks/sso/generate"
+    tenant_domain_verification_record_path = "/v1/mgmt/tenant/domain/verification/record"
+    tenant_domain_verify_path = "/v1/mgmt/tenant/domain/verify"
 
     # family
     family_create_path = "/v1/mgmt/family/create"
@@ -372,6 +380,14 @@ class MgmtV1:
     access_key_delete_batch_path = "/v1/mgmt/accesskey/delete/batch"
     access_key_rotate_path = "/v1/mgmt/accesskey/rotate"
 
+    # scim key
+    scim_key_create_path = "/v1/mgmt/scim/key/create"
+    scim_key_rotate_path = "/v1/mgmt/scim/key/rotate"
+    scim_key_update_path = "/v1/mgmt/scim/key/update"
+    scim_key_revoke_path = "/v1/mgmt/scim/key/revoke"
+    scim_key_activate_path = "/v1/mgmt/scim/key/activate"
+    scim_key_load_path = "/v1/mgmt/scim/key"
+
     # analytics
     analytics_search_path = "/v1/mgmt/analytics/search"
 
@@ -456,6 +472,9 @@ class MgmtV1:
     user_import_path = "/v1/mgmt/user/import"
     user_delete_passkey_path = "/v1/mgmt/user/passkey/delete"
     user_list_passkeys_path = "/v1/mgmt/user/passkeys/list"
+    user_list_last_tenants_path = "/v1/mgmt/user/lasttenants/list"
+    user_set_last_tenant_path = "/v1/mgmt/user/lasttenant/set"
+    user_delete_last_tenant_path = "/v1/mgmt/user/lasttenant/delete"
     user_list_trusted_devices_path = "/v1/mgmt/user/trusteddevices/list"
     user_remove_trusted_device_path = "/v1/mgmt/user/trusteddevices/remove"
     user_update_recovery_email_path = "/v1/mgmt/user/update/recovery/email"
@@ -590,6 +609,37 @@ def associated_tenants_to_dict(associated_tenants: List[AssociatedTenant]) -> li
                 }
             )
     return associated_tenant_list
+
+
+class AccessKeyResource:
+    """
+    Binds an access key to one resource and a selection of the resource's permission scopes.
+    Every exchange of the key puts the permissions the selected scopes resolve to in the session
+    token (for a key bound to a user, capped by the user's current permissions), with the token's
+    `aud` set to the resource's URIs. A key bound to a resource has no roles.
+
+    On update, `AccessKeyResource("resource-id", scopes)` binds the key to that resource with those
+    scopes (also for a key that is not bound to a resource yet, which must then have no roles),
+    `AccessKeyResource(scopes=scopes)` keeps the key's current resource and replaces its scopes. A key
+    bound to a resource must keep at least one scope, so an empty scopes list is rejected, and an
+    `AccessKeyResource()` with neither is rejected before it is sent. To remove the resource, pass
+    `remove_resource=True` to `update` instead.
+    """
+
+    def __init__(self, resource_id: Optional[str] = None, scopes: Optional[List[str]] = None):
+        self.resource_id = resource_id
+        self.scopes = scopes
+
+
+def access_key_resource_to_dict(resource: AccessKeyResource) -> dict:
+    # Scopes are sent whenever they are set, so an explicitly empty list reaches the server as [] (and is
+    # rejected there for a resource-bound key) instead of being dropped
+    body: dict = {}
+    if resource.resource_id:
+        body["id"] = resource.resource_id
+    if resource.scopes is not None:
+        body["scopes"] = resource.scopes
+    return body
 
 
 class AssociatedFamily:

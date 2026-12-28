@@ -94,6 +94,38 @@ def raised(store, tid, rid, call=None) -> bool:
     return True
 
 
+ASKED, RECEIVED = 'card_tool_asked', 'card_tool_received'
+
+def asked(store, tid, rids, ask: str, *, waits=True) -> None:
+    "Keep a call's complete review list even if its chat rows are promoted or removed."
+    if ids := sorted({r for r in rids if isinstance(r, int)}):
+        store.audit('task', int(tid), ASKED, 'taskuary', 'system', {'ask': ask, 'rids': ids, 'waits': waits})
+    from . import presswait; presswait.moved(store, tid)
+
+
+def retry(store, tid, ask: str) -> list:
+    "The latest matching call, if its complete reply has not gone back to its caller."
+    got = store._one("SELECT Id, Detail FROM audit WHERE EntityType='task' AND EntityId=? AND Action=? "
+                     "AND json_extract(Detail, '$.ask')=? ORDER BY Id DESC LIMIT 1", (int(tid), ASKED, ask))
+    if not got: return []
+    from . import card
+    detail = json.loads(got['Detail']); rids = detail['rids']
+    if not any((r := store.get_review(rid)) and r['Status'] in ('pending', 'held') and not card.press_failed(r) for rid in rids):
+        # ...all settled: its answer again, but never over what he, or a message, asked since - the same call is then a new one, with its own card
+        marks = ','.join('?' * len(rids))
+        if not detail.get('waits') or store._one(
+                "SELECT Id FROM event WHERE TaskId=? AND Kind IN ('said','message') AND Id>(SELECT IFNULL(MAX(Id), 0) FROM event WHERE TaskId=? AND Kind='card' "
+                f"AND json_extract(Body, '$.rid') IN ({marks})) LIMIT 1", (int(tid), int(tid), *rids)): return []
+    if store._one("SELECT Id FROM audit WHERE EntityType='review' AND EntityId=? AND Action=? AND Id>? LIMIT 1",
+                  (rids[0], RECEIVED, got['Id'])): return []
+    return rids
+
+
+def received(store, rids) -> None:
+    "The held tool reply made it back to its caller."
+    store.audit('review', min(rids), RECEIVED, 'taskuary', 'system')
+
+
 def held(store, tid, rid, r=...) -> str | None:
     """What the row says of the call that raised card `rid`: waits (this process's), gone (an older one's, or its wait ended), answered - None:
     no call raised it. `r`: its row as a press already read it (verdicts._pressed reads it once)."""
@@ -140,6 +172,16 @@ def reboot(store=None) -> None:
     if store is not None: boot(store)
 
 
+def tried(body: dict) -> bool:
+    """Did his press on this card run and not go (its row's `tried`, written by the write that kept the failure - chatlog.settle_rows)? It stays his,
+    with its error and its Try again, and holds nothing: what its agent says of it and the next card stand under it. Kept for good: pressed again,
+    what stands under it stays drawn. A step handed to him on the card is a press still owed."""
+    return bool(body.get('tried')) and body.get('step') is None
+def due(store, tid, row=None) -> dict | None:
+    "The card the next one waits behind: the newest pending card row of task `tid` he has not pressed (tried). `row`: one a caller read under its lock."
+    with store.lock:
+        rows = ([row] if row else []) + store._rows("SELECT * FROM chatlog WHERE TaskId=? AND Kind='card' AND State='pending' AND View IS NULL ORDER BY Id DESC", (int(tid),))
+    return next((dict(r) for r in rows if not tried(json.loads(r['Body'] or '{}'))), None)
 def waiting(store, tid) -> dict | None:
     """THE CARD THAT WAITS ON HIM IN TASK `tid`'S CHAT - THE ONE STATE the header, the rail, the phone and the chat read: the pending card row,
     not settled. What settles it - his press, his no, his line that moves the chat past it - writes its State in that write (chatlog.settle_rows),

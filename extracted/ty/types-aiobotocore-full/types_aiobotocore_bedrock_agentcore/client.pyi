@@ -32,7 +32,9 @@ from botocore.exceptions import ClientError as BotocoreClientError
 from .paginator import (
     ListABTestsPaginator,
     ListActorsPaginator,
+    ListAgentInsightsPaginator,
     ListBatchEvaluationsPaginator,
+    ListDatasetGenerationsPaginator,
     ListEventsPaginator,
     ListMemoryExtractionJobsPaginator,
     ListMemoryRecordsPaginator,
@@ -43,19 +45,29 @@ from .paginator import (
     RetrieveMemoryRecordsPaginator,
 )
 from .type_defs import (
+    AuthorizePaymentIntentRequestTypeDef,
+    AuthorizePaymentIntentResponseTypeDef,
     BatchCreateMemoryRecordsInputTypeDef,
     BatchCreateMemoryRecordsOutputTypeDef,
     BatchDeleteMemoryRecordsInputTypeDef,
     BatchDeleteMemoryRecordsOutputTypeDef,
     BatchUpdateMemoryRecordsInputTypeDef,
     BatchUpdateMemoryRecordsOutputTypeDef,
+    CancelPaymentIntentRequestTypeDef,
+    CancelPaymentIntentResponseTypeDef,
+    CapturePaymentIntentRequestTypeDef,
+    CapturePaymentIntentResponseTypeDef,
     CompleteResourceTokenAuthRequestTypeDef,
     CreateABTestRequestTypeDef,
     CreateABTestResponseTypeDef,
+    CreateBuyerApprovalUrlRequestTypeDef,
+    CreateBuyerApprovalUrlResponseTypeDef,
     CreateEventInputTypeDef,
     CreateEventOutputTypeDef,
     CreatePaymentInstrumentRequestTypeDef,
     CreatePaymentInstrumentResponseTypeDef,
+    CreatePaymentIntentRequestTypeDef,
+    CreatePaymentIntentResponseTypeDef,
     CreatePaymentSessionRequestTypeDef,
     CreatePaymentSessionResponseTypeDef,
     DeleteABTestRequestTypeDef,
@@ -64,6 +76,8 @@ from .type_defs import (
     DeleteBatchEvaluationResponseTypeDef,
     DeleteCapacityProviderSessionRequestTypeDef,
     DeleteCapacityProviderSessionResponseTypeDef,
+    DeleteDatasetGenerationRequestTypeDef,
+    DeleteDatasetGenerationResponseTypeDef,
     DeleteEventInputTypeDef,
     DeleteEventOutputTypeDef,
     DeleteMemoryRecordInputTypeDef,
@@ -80,12 +94,16 @@ from .type_defs import (
     GetABTestResponseTypeDef,
     GetAgentCardRequestTypeDef,
     GetAgentCardResponseTypeDef,
+    GetAgentInsightRequestTypeDef,
+    GetAgentInsightResponseTypeDef,
     GetBatchEvaluationRequestTypeDef,
     GetBatchEvaluationResponseTypeDef,
     GetBrowserSessionRequestTypeDef,
     GetBrowserSessionResponseTypeDef,
     GetCodeInterpreterSessionRequestTypeDef,
     GetCodeInterpreterSessionResponseTypeDef,
+    GetDatasetGenerationRequestTypeDef,
+    GetDatasetGenerationResponseTypeDef,
     GetEventInputTypeDef,
     GetEventOutputTypeDef,
     GetMemoryRecordInputTypeDef,
@@ -94,6 +112,8 @@ from .type_defs import (
     GetPaymentInstrumentBalanceResponseTypeDef,
     GetPaymentInstrumentRequestTypeDef,
     GetPaymentInstrumentResponseTypeDef,
+    GetPaymentIntentRequestTypeDef,
+    GetPaymentIntentResponseTypeDef,
     GetPaymentSessionRequestTypeDef,
     GetPaymentSessionResponseTypeDef,
     GetRecommendationRequestTypeDef,
@@ -112,6 +132,8 @@ from .type_defs import (
     GetWorkloadAccessTokenResponseTypeDef,
     IngestDataInputTypeDef,
     IngestDataOutputTypeDef,
+    InitiatePaymentIntentRequestTypeDef,
+    InitiatePaymentIntentResponseTypeDef,
     InvokeAgentRuntimeCommandRequestTypeDef,
     InvokeAgentRuntimeCommandResponseTypeDef,
     InvokeAgentRuntimeRequestTypeDef,
@@ -122,16 +144,22 @@ from .type_defs import (
     InvokeCodeInterpreterResponseTypeDef,
     InvokeHarnessRequestTypeDef,
     InvokeHarnessResponseTypeDef,
+    InvokeWebSearchInputTypeDef,
+    InvokeWebSearchOutputTypeDef,
     ListABTestsRequestTypeDef,
     ListABTestsResponseTypeDef,
     ListActorsInputTypeDef,
     ListActorsOutputTypeDef,
+    ListAgentInsightsRequestTypeDef,
+    ListAgentInsightsResponseTypeDef,
     ListBatchEvaluationsRequestTypeDef,
     ListBatchEvaluationsResponseTypeDef,
     ListBrowserSessionsRequestTypeDef,
     ListBrowserSessionsResponseTypeDef,
     ListCodeInterpreterSessionsRequestTypeDef,
     ListCodeInterpreterSessionsResponseTypeDef,
+    ListDatasetGenerationsRequestTypeDef,
+    ListDatasetGenerationsResponseTypeDef,
     ListEventsInputTypeDef,
     ListEventsOutputTypeDef,
     ListMemoryExtractionJobsInputTypeDef,
@@ -160,6 +188,8 @@ from .type_defs import (
     StartBrowserSessionResponseTypeDef,
     StartCodeInterpreterSessionRequestTypeDef,
     StartCodeInterpreterSessionResponseTypeDef,
+    StartDatasetGenerationRequestTypeDef,
+    StartDatasetGenerationResponseTypeDef,
     StartMemoryExtractionJobInputTypeDef,
     StartMemoryExtractionJobOutputTypeDef,
     StartRecommendationRequestTypeDef,
@@ -174,6 +204,8 @@ from .type_defs import (
     StopRuntimeSessionResponseTypeDef,
     UpdateABTestRequestTypeDef,
     UpdateABTestResponseTypeDef,
+    UpdateAgentInsightRequestTypeDef,
+    UpdateAgentInsightResponseTypeDef,
     UpdateBrowserStreamRequestTypeDef,
     UpdateBrowserStreamResponseTypeDef,
 )
@@ -197,6 +229,7 @@ class Exceptions(BaseClientExceptions):
     RuntimeClientError: type[BotocoreClientError]
     ServiceException: type[BotocoreClientError]
     ServiceQuotaExceededException: type[BotocoreClientError]
+    ServiceUnavailableException: type[BotocoreClientError]
     SubscriptionRequiredException: type[BotocoreClientError]
     ThrottledException: type[BotocoreClientError]
     ThrottlingException: type[BotocoreClientError]
@@ -238,6 +271,16 @@ class BedrockAgentCoreClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_bedrock_agentcore/client/#generate_presigned_url)
         """
 
+    async def authorize_payment_intent(
+        self, **kwargs: Unpack[AuthorizePaymentIntentRequestTypeDef]
+    ) -> AuthorizePaymentIntentResponseTypeDef:
+        """
+        Authorize a payment intent with its stored payment connector.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/bedrock-agentcore/client/authorize_payment_intent.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_bedrock_agentcore/client/#authorize_payment_intent)
+        """
+
     async def batch_create_memory_records(
         self, **kwargs: Unpack[BatchCreateMemoryRecordsInputTypeDef]
     ) -> BatchCreateMemoryRecordsOutputTypeDef:
@@ -271,6 +314,27 @@ class BedrockAgentCoreClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_bedrock_agentcore/client/#batch_update_memory_records)
         """
 
+    async def cancel_payment_intent(
+        self, **kwargs: Unpack[CancelPaymentIntentRequestTypeDef]
+    ) -> CancelPaymentIntentResponseTypeDef:
+        """
+        Cancel a payment intent.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/bedrock-agentcore/client/cancel_payment_intent.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_bedrock_agentcore/client/#cancel_payment_intent)
+        """
+
+    async def capture_payment_intent(
+        self, **kwargs: Unpack[CapturePaymentIntentRequestTypeDef]
+    ) -> CapturePaymentIntentResponseTypeDef:
+        """
+        Capture previously-authorized funds for a payment intent (FUTURE capture
+        strategy).
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/bedrock-agentcore/client/capture_payment_intent.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_bedrock_agentcore/client/#capture_payment_intent)
+        """
+
     async def complete_resource_token_auth(
         self, **kwargs: Unpack[CompleteResourceTokenAuthRequestTypeDef]
     ) -> dict[str, Any]:
@@ -292,6 +356,17 @@ class BedrockAgentCoreClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_bedrock_agentcore/client/#create_ab_test)
         """
 
+    async def create_buyer_approval_url(
+        self, **kwargs: Unpack[CreateBuyerApprovalUrlRequestTypeDef]
+    ) -> CreateBuyerApprovalUrlResponseTypeDef:
+        """
+        Create an opaque URL for collecting buyer approval of the current PaymentIntent
+        version.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/bedrock-agentcore/client/create_buyer_approval_url.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_bedrock_agentcore/client/#create_buyer_approval_url)
+        """
+
     async def create_event(
         self, **kwargs: Unpack[CreateEventInputTypeDef]
     ) -> CreateEventOutputTypeDef:
@@ -310,6 +385,16 @@ class BedrockAgentCoreClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/bedrock-agentcore/client/create_payment_instrument.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_bedrock_agentcore/client/#create_payment_instrument)
+        """
+
+    async def create_payment_intent(
+        self, **kwargs: Unpack[CreatePaymentIntentRequestTypeDef]
+    ) -> CreatePaymentIntentResponseTypeDef:
+        """
+        Create a new payment intent.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/bedrock-agentcore/client/create_payment_intent.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_bedrock_agentcore/client/#create_payment_intent)
         """
 
     async def create_payment_session(
@@ -351,6 +436,16 @@ class BedrockAgentCoreClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/bedrock-agentcore/client/delete_capacity_provider_session.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_bedrock_agentcore/client/#delete_capacity_provider_session)
+        """
+
+    async def delete_dataset_generation(
+        self, **kwargs: Unpack[DeleteDatasetGenerationRequestTypeDef]
+    ) -> DeleteDatasetGenerationResponseTypeDef:
+        """
+        Deletes the record of a dataset generation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/bedrock-agentcore/client/delete_dataset_generation.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_bedrock_agentcore/client/#delete_dataset_generation)
         """
 
     async def delete_event(
@@ -432,6 +527,17 @@ class BedrockAgentCoreClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_bedrock_agentcore/client/#get_agent_card)
         """
 
+    async def get_agent_insight(
+        self, **kwargs: Unpack[GetAgentInsightRequestTypeDef]
+    ) -> GetAgentInsightResponseTypeDef:
+        """
+        Amazon Bedrock AgentCore Agent Insights identifies patterns detected across
+        your agent sessions.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/bedrock-agentcore/client/get_agent_insight.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_bedrock_agentcore/client/#get_agent_insight)
+        """
+
     async def get_batch_evaluation(
         self, **kwargs: Unpack[GetBatchEvaluationRequestTypeDef]
     ) -> GetBatchEvaluationResponseTypeDef:
@@ -463,6 +569,17 @@ class BedrockAgentCoreClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/bedrock-agentcore/client/get_code_interpreter_session.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_bedrock_agentcore/client/#get_code_interpreter_session)
+        """
+
+    async def get_dataset_generation(
+        self, **kwargs: Unpack[GetDatasetGenerationRequestTypeDef]
+    ) -> GetDatasetGenerationResponseTypeDef:
+        """
+        Gets a dataset generation, including its status, the request it was started
+        with, its progress counts, its redaction summary and its errors.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/bedrock-agentcore/client/get_dataset_generation.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_bedrock_agentcore/client/#get_dataset_generation)
         """
 
     async def get_event(self, **kwargs: Unpack[GetEventInputTypeDef]) -> GetEventOutputTypeDef:
@@ -501,6 +618,16 @@ class BedrockAgentCoreClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/bedrock-agentcore/client/get_payment_instrument_balance.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_bedrock_agentcore/client/#get_payment_instrument_balance)
+        """
+
+    async def get_payment_intent(
+        self, **kwargs: Unpack[GetPaymentIntentRequestTypeDef]
+    ) -> GetPaymentIntentResponseTypeDef:
+        """
+        Get a payment intent by ID.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/bedrock-agentcore/client/get_payment_intent.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_bedrock_agentcore/client/#get_payment_intent)
         """
 
     async def get_payment_session(
@@ -599,6 +726,16 @@ class BedrockAgentCoreClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_bedrock_agentcore/client/#ingest_data)
         """
 
+    async def initiate_payment_intent(
+        self, **kwargs: Unpack[InitiatePaymentIntentRequestTypeDef]
+    ) -> InitiatePaymentIntentResponseTypeDef:
+        """
+        Initiate the approved payment intent with its stored payment connector.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/bedrock-agentcore/client/initiate_payment_intent.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_bedrock_agentcore/client/#initiate_payment_intent)
+        """
+
     async def invoke_agent_runtime(
         self, **kwargs: Unpack[InvokeAgentRuntimeRequestTypeDef]
     ) -> InvokeAgentRuntimeResponseTypeDef:
@@ -653,6 +790,16 @@ class BedrockAgentCoreClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_bedrock_agentcore/client/#invoke_harness)
         """
 
+    async def invoke_web_search(
+        self, **kwargs: Unpack[InvokeWebSearchInputTypeDef]
+    ) -> InvokeWebSearchOutputTypeDef:
+        """
+        Searches the web and returns a ranked list of results.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/bedrock-agentcore/client/invoke_web_search.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_bedrock_agentcore/client/#invoke_web_search)
+        """
+
     async def list_ab_tests(
         self, **kwargs: Unpack[ListABTestsRequestTypeDef]
     ) -> ListABTestsResponseTypeDef:
@@ -671,6 +818,17 @@ class BedrockAgentCoreClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/bedrock-agentcore/client/list_actors.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_bedrock_agentcore/client/#list_actors)
+        """
+
+    async def list_agent_insights(
+        self, **kwargs: Unpack[ListAgentInsightsRequestTypeDef]
+    ) -> ListAgentInsightsResponseTypeDef:
+        """
+        Lists Amazon Bedrock AgentCore Agent Insight summaries in your account and
+        Region.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/bedrock-agentcore/client/list_agent_insights.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_bedrock_agentcore/client/#list_agent_insights)
         """
 
     async def list_batch_evaluations(
@@ -704,6 +862,16 @@ class BedrockAgentCoreClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/bedrock-agentcore/client/list_code_interpreter_sessions.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_bedrock_agentcore/client/#list_code_interpreter_sessions)
+        """
+
+    async def list_dataset_generations(
+        self, **kwargs: Unpack[ListDatasetGenerationsRequestTypeDef]
+    ) -> ListDatasetGenerationsResponseTypeDef:
+        """
+        Lists the generations for a dataset.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/bedrock-agentcore/client/list_dataset_generations.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_bedrock_agentcore/client/#list_dataset_generations)
         """
 
     async def list_events(
@@ -851,6 +1019,17 @@ class BedrockAgentCoreClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_bedrock_agentcore/client/#start_code_interpreter_session)
         """
 
+    async def start_dataset_generation(
+        self, **kwargs: Unpack[StartDatasetGenerationRequestTypeDef]
+    ) -> StartDatasetGenerationResponseTypeDef:
+        """
+        Starts a dataset generation, which creates examples for an existing dataset
+        from your agent's traces.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/bedrock-agentcore/client/start_dataset_generation.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_bedrock_agentcore/client/#start_dataset_generation)
+        """
+
     async def start_memory_extraction_job(
         self, **kwargs: Unpack[StartMemoryExtractionJobInputTypeDef]
     ) -> StartMemoryExtractionJobOutputTypeDef:
@@ -926,6 +1105,16 @@ class BedrockAgentCoreClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_bedrock_agentcore/client/#update_ab_test)
         """
 
+    async def update_agent_insight(
+        self, **kwargs: Unpack[UpdateAgentInsightRequestTypeDef]
+    ) -> UpdateAgentInsightResponseTypeDef:
+        """
+        Updates the archive status of an Amazon Bedrock AgentCore Agent Insight.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/bedrock-agentcore/client/update_agent_insight.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_bedrock_agentcore/client/#update_agent_insight)
+        """
+
     async def update_browser_stream(
         self, **kwargs: Unpack[UpdateBrowserStreamRequestTypeDef]
     ) -> UpdateBrowserStreamResponseTypeDef:
@@ -960,8 +1149,30 @@ class BedrockAgentCoreClient(AioBaseClient):
 
     @overload  # type: ignore[override]
     def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_agent_insights"]
+    ) -> ListAgentInsightsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/bedrock-agentcore/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_bedrock_agentcore/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
         self, operation_name: Literal["list_batch_evaluations"]
     ) -> ListBatchEvaluationsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/bedrock-agentcore/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_bedrock_agentcore/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_dataset_generations"]
+    ) -> ListDatasetGenerationsPaginator:
         """
         Create a paginator for an operation.
 

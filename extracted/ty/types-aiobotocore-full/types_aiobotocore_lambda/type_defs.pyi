@@ -8,9 +8,9 @@ Copyright 2026 Vlad Emelianov
 Usage::
 
     ```python
-    from types_aiobotocore_lambda.type_defs import AccountLimitTypeDef
+    from types_aiobotocore_lambda.type_defs import AcceleratorConfigTypeDef
 
-    data: AccountLimitTypeDef = ...
+    data: AcceleratorConfigTypeDef = ...
     ```
 """
 
@@ -27,6 +27,7 @@ from aiobotocore.response import StreamingBody
 from .literals import (
     ApplicationLogLevelType,
     ArchitectureType,
+    CapacityProviderPredefinedMetricTypeType,
     CapacityProviderScalingModeType,
     CapacityProviderStateType,
     CodeSigningPolicyType,
@@ -40,10 +41,13 @@ from .literals import (
     FunctionUrlAuthTypeType,
     InvocationTypeType,
     InvokeModeType,
+    KafkaEventSourceMappingConsumptionModeType,
     KafkaSchemaRegistryAuthTypeType,
     KafkaSchemaValidationAttributeType,
     LastUpdateStatusReasonCodeType,
     LastUpdateStatusType,
+    LayerStateFilterType,
+    LayerStateType,
     LogFormatType,
     LogTypeType,
     OperationActionType,
@@ -73,6 +77,7 @@ else:
     from typing_extensions import Literal, NotRequired, TypedDict
 
 __all__ = (
+    "AcceleratorConfigTypeDef",
     "AccountLimitTypeDef",
     "AccountUsageTypeDef",
     "AddLayerVersionPermissionRequestTypeDef",
@@ -138,11 +143,15 @@ __all__ = (
     "CreateFunctionRequestTypeDef",
     "CreateFunctionUrlConfigRequestTypeDef",
     "CreateFunctionUrlConfigResponseTypeDef",
+    "CreateLayerRequestTypeDef",
+    "CreateLayerResponseTypeDef",
     "DeadLetterConfigTypeDef",
     "DeleteAliasRequestTypeDef",
     "DeleteCapacityProviderRequestTypeDef",
     "DeleteCapacityProviderResponseTypeDef",
     "DeleteCodeSigningConfigRequestTypeDef",
+    "DeleteDurableExecutionRequestTypeDef",
+    "DeleteDurableExecutionResponseTypeDef",
     "DeleteEventSourceMappingRequestTypeDef",
     "DeleteFunctionCodeSigningConfigRequestTypeDef",
     "DeleteFunctionConcurrencyRequestTypeDef",
@@ -150,6 +159,8 @@ __all__ = (
     "DeleteFunctionRequestTypeDef",
     "DeleteFunctionResponseTypeDef",
     "DeleteFunctionUrlConfigRequestTypeDef",
+    "DeleteLayerRequestTypeDef",
+    "DeleteLayerResponseTypeDef",
     "DeleteLayerVersionRequestTypeDef",
     "DeleteProvisionedConcurrencyConfigRequestTypeDef",
     "DeleteResourcePolicyRequestTypeDef",
@@ -166,7 +177,9 @@ __all__ = (
     "ErrorObjectUnionTypeDef",
     "EventErrorTypeDef",
     "EventInputTypeDef",
+    "EventPauseReasonTypeDef",
     "EventResultTypeDef",
+    "EventResumeReasonTypeDef",
     "EventSourceMappingConfigurationResponseTypeDef",
     "EventSourceMappingConfigurationTypeDef",
     "EventSourceMappingLoggingConfigTypeDef",
@@ -176,6 +189,8 @@ __all__ = (
     "EventTypeDef",
     "ExecutionDetailsTypeDef",
     "ExecutionFailedDetailsTypeDef",
+    "ExecutionPausedDetailsTypeDef",
+    "ExecutionResumedDetailsTypeDef",
     "ExecutionStartedDetailsTypeDef",
     "ExecutionStoppedDetailsTypeDef",
     "ExecutionSucceededDetailsTypeDef",
@@ -194,6 +209,7 @@ __all__ = (
     "FunctionConfigurationTypeDef",
     "FunctionEventInvokeConfigResponseTypeDef",
     "FunctionEventInvokeConfigTypeDef",
+    "FunctionRuntimeConfigTypeDef",
     "FunctionScalingConfigTypeDef",
     "FunctionUrlConfigTypeDef",
     "FunctionVersionsByCapacityProviderListItemTypeDef",
@@ -232,6 +248,10 @@ __all__ = (
     "GetFunctionScalingConfigResponseTypeDef",
     "GetFunctionUrlConfigRequestTypeDef",
     "GetFunctionUrlConfigResponseTypeDef",
+    "GetLayerRequestTypeDef",
+    "GetLayerRequestWaitExtraTypeDef",
+    "GetLayerRequestWaitTypeDef",
+    "GetLayerResponseTypeDef",
     "GetLayerVersionByArnRequestTypeDef",
     "GetLayerVersionPolicyRequestTypeDef",
     "GetLayerVersionPolicyResponseTypeDef",
@@ -323,6 +343,8 @@ __all__ = (
     "OperationTypeDef",
     "OperationUpdateTypeDef",
     "PaginatorConfigTypeDef",
+    "PauseDetailsTypeDef",
+    "PauseDurableExecutionRequestTypeDef",
     "PropagateTagsOutputTypeDef",
     "PropagateTagsTypeDef",
     "PropagateTagsUnionTypeDef",
@@ -349,6 +371,7 @@ __all__ = (
     "RemovePermissionRequestTypeDef",
     "ResolvedS3ObjectTypeDef",
     "ResponseMetadataTypeDef",
+    "ResumeDurableExecutionRequestTypeDef",
     "RetryDetailsTypeDef",
     "RuntimeVersionConfigTypeDef",
     "RuntimeVersionErrorTypeDef",
@@ -392,6 +415,8 @@ __all__ = (
     "UpdateFunctionEventInvokeConfigRequestTypeDef",
     "UpdateFunctionUrlConfigRequestTypeDef",
     "UpdateFunctionUrlConfigResponseTypeDef",
+    "UpdateLayerRequestTypeDef",
+    "UpdateLayerResponseTypeDef",
     "VpcConfigResponseTypeDef",
     "VpcConfigTypeDef",
     "WaitCancelledDetailsTypeDef",
@@ -401,6 +426,9 @@ __all__ = (
     "WaitSucceededDetailsTypeDef",
     "WaiterConfigTypeDef",
 )
+
+class AcceleratorConfigTypeDef(TypedDict):
+    AcceleratorMemorySize: int
 
 class AccountLimitTypeDef(TypedDict):
     TotalCodeSize: NotRequired[int]
@@ -489,7 +517,7 @@ class CapacityProviderPermissionsConfigTypeDef(TypedDict):
     CapacityProviderOperatorRoleArn: str
 
 class TargetTrackingScalingPolicyTypeDef(TypedDict):
-    PredefinedMetricType: Literal["LambdaCapacityProviderAverageCPUUtilization"]
+    PredefinedMetricType: CapacityProviderPredefinedMetricTypeType
     TargetValue: float
 
 class CapacityProviderVpcConfigOutputTypeDef(TypedDict):
@@ -582,6 +610,10 @@ class EnvironmentTypeDef(TypedDict):
 class EphemeralStorageTypeDef(TypedDict):
     Size: int
 
+class FunctionRuntimeConfigTypeDef(TypedDict):
+    RuntimeArn: str
+    RuntimeAlias: str
+
 class LoggingConfigTypeDef(TypedDict):
     LogFormat: NotRequired[LogFormatType]
     ApplicationLogLevel: NotRequired[ApplicationLogLevelType]
@@ -602,6 +634,11 @@ class VpcConfigTypeDef(TypedDict):
     SecurityGroupIds: NotRequired[Sequence[str]]
     Ipv6AllowedForDualStack: NotRequired[bool]
 
+class CreateLayerRequestTypeDef(TypedDict):
+    LayerName: str
+    Description: NotRequired[str]
+    Tags: NotRequired[Mapping[str, str]]
+
 class DeleteAliasRequestTypeDef(TypedDict):
     FunctionName: str
     Name: str
@@ -611,6 +648,9 @@ class DeleteCapacityProviderRequestTypeDef(TypedDict):
 
 class DeleteCodeSigningConfigRequestTypeDef(TypedDict):
     CodeSigningConfigArn: str
+
+class DeleteDurableExecutionRequestTypeDef(TypedDict):
+    DurableExecutionArn: str
 
 class DeleteEventSourceMappingRequestTypeDef(TypedDict):
     UUID: str
@@ -632,6 +672,9 @@ class DeleteFunctionRequestTypeDef(TypedDict):
 class DeleteFunctionUrlConfigRequestTypeDef(TypedDict):
     FunctionName: str
     Qualifier: NotRequired[str]
+
+class DeleteLayerRequestTypeDef(TypedDict):
+    LayerName: str
 
 class DeleteLayerVersionRequestTypeDef(TypedDict):
     LayerName: str
@@ -660,6 +703,14 @@ class ErrorObjectTypeDef(TypedDict):
     ErrorType: NotRequired[str]
     ErrorData: NotRequired[str]
     StackTrace: NotRequired[Sequence[str]]
+
+class EventPauseReasonTypeDef(TypedDict):
+    Payload: NotRequired[str]
+    Truncated: NotRequired[bool]
+
+class EventResumeReasonTypeDef(TypedDict):
+    Payload: NotRequired[str]
+    Truncated: NotRequired[bool]
 
 class EventSourceMappingMetricsConfigOutputTypeDef(TypedDict):
     Metrics: NotRequired[list[EventSourceMappingMetricType]]
@@ -761,6 +812,11 @@ class GetDurableExecutionRequestTypeDef(TypedDict):
     DurableExecutionArn: str
     IncludeExecutionData: NotRequired[bool]
 
+class PauseDetailsTypeDef(TypedDict):
+    PauseRequestTimestamp: datetime
+    ExecutionTimeoutPaused: bool
+    Reason: NotRequired[str]
+
 class TraceHeaderTypeDef(TypedDict):
     XAmznTraceId: NotRequired[str]
 
@@ -809,6 +865,9 @@ class GetFunctionScalingConfigRequestTypeDef(TypedDict):
 class GetFunctionUrlConfigRequestTypeDef(TypedDict):
     FunctionName: str
     Qualifier: NotRequired[str]
+
+class GetLayerRequestTypeDef(TypedDict):
+    LayerName: str
 
 class GetLayerVersionByArnRequestTypeDef(TypedDict):
     Arn: str
@@ -942,6 +1001,7 @@ class ListLayersRequestTypeDef(TypedDict):
     CompatibleRuntime: NotRequired[RuntimeType]
     Marker: NotRequired[str]
     MaxItems: NotRequired[int]
+    States: NotRequired[Sequence[LayerStateFilterType]]
 
 class ListProvisionedConcurrencyConfigsRequestTypeDef(TypedDict):
     FunctionName: str
@@ -973,6 +1033,12 @@ class StepOptionsTypeDef(TypedDict):
 
 class WaitOptionsTypeDef(TypedDict):
     WaitSeconds: NotRequired[int]
+
+class PauseDurableExecutionRequestTypeDef(TypedDict):
+    DurableExecutionArn: str
+    ClientToken: NotRequired[str]
+    Reason: NotRequired[str]
+    ExecutionTimeoutPaused: NotRequired[bool]
 
 class PropagateTagsTypeDef(TypedDict):
     Mode: NotRequired[PropagateTagsModeType]
@@ -1025,6 +1091,11 @@ class RemovePermissionRequestTypeDef(TypedDict):
     Qualifier: NotRequired[str]
     RevisionId: NotRequired[str]
 
+class ResumeDurableExecutionRequestTypeDef(TypedDict):
+    DurableExecutionArn: str
+    ClientToken: NotRequired[str]
+    Reason: NotRequired[str]
+
 class RetryDetailsTypeDef(TypedDict):
     CurrentAttempt: NotRequired[int]
     NextAttemptDelaySeconds: NotRequired[int]
@@ -1047,6 +1118,10 @@ class UntagResourceRequestTypeDef(TypedDict):
     Resource: str
     TagKeys: Sequence[str]
 
+class UpdateLayerRequestTypeDef(TypedDict):
+    LayerName: str
+    Description: NotRequired[str]
+
 class AddLayerVersionPermissionResponseTypeDef(TypedDict):
     Statement: str
     RevisionId: str
@@ -1060,8 +1135,33 @@ class ConcurrencyResponseTypeDef(TypedDict):
     ReservedConcurrentExecutions: int
     ResponseMetadata: ResponseMetadataTypeDef
 
+class CreateLayerResponseTypeDef(TypedDict):
+    LayerName: str
+    LayerArn: str
+    Description: str
+    State: LayerStateType
+    LastModified: str
+    StateReason: str
+    StateReasonCode: Literal["InternalError"]
+    LastUpdateStatus: LastUpdateStatusType
+    LastUpdateStatusReason: str
+    LastUpdateStatusReasonCode: Literal["InternalError"]
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class DeleteDurableExecutionResponseTypeDef(TypedDict):
+    DeletionRequestTimestamp: datetime
+    ResponseMetadata: ResponseMetadataTypeDef
+
 class DeleteFunctionResponseTypeDef(TypedDict):
     StatusCode: int
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class DeleteLayerResponseTypeDef(TypedDict):
+    LayerName: str
+    LayerArn: str
+    Description: str
+    State: LayerStateType
+    LastModified: str
     ResponseMetadata: ResponseMetadataTypeDef
 
 class EmptyResponseMetadataTypeDef(TypedDict):
@@ -1083,6 +1183,19 @@ class GetFunctionConcurrencyResponseTypeDef(TypedDict):
 
 class GetFunctionRecursionConfigResponseTypeDef(TypedDict):
     RecursiveLoop: RecursiveLoopType
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class GetLayerResponseTypeDef(TypedDict):
+    LayerName: str
+    LayerArn: str
+    Description: str
+    State: LayerStateType
+    LastModified: str
+    StateReason: str
+    StateReasonCode: Literal["InternalError"]
+    LastUpdateStatus: LastUpdateStatusType
+    LastUpdateStatusReason: str
+    LastUpdateStatusReasonCode: Literal["InternalError"]
     ResponseMetadata: ResponseMetadataTypeDef
 
 class GetLayerVersionPolicyResponseTypeDef(TypedDict):
@@ -1172,6 +1285,19 @@ class PutRuntimeManagementConfigResponseTypeDef(TypedDict):
 
 class StopDurableExecutionResponseTypeDef(TypedDict):
     StopTimestamp: datetime
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class UpdateLayerResponseTypeDef(TypedDict):
+    LayerName: str
+    LayerArn: str
+    Description: str
+    State: LayerStateType
+    LastModified: str
+    StateReason: str
+    StateReasonCode: Literal["InternalError"]
+    LastUpdateStatus: LastUpdateStatusType
+    LastUpdateStatusReason: str
+    LastUpdateStatusReasonCode: Literal["InternalError"]
     ResponseMetadata: ResponseMetadataTypeDef
 
 class AliasConfigurationResponseTypeDef(TypedDict):
@@ -1391,6 +1517,16 @@ class EnvironmentResponseTypeDef(TypedDict):
     Error: NotRequired[EnvironmentErrorTypeDef]
 
 ErrorObjectUnionTypeDef = Union[ErrorObjectTypeDef, ErrorObjectOutputTypeDef]
+
+class ExecutionPausedDetailsTypeDef(TypedDict):
+    PauseRequestTimestamp: datetime
+    ExecutionTimeoutPaused: bool
+    Reason: NotRequired[EventPauseReasonTypeDef]
+
+class ExecutionResumedDetailsTypeDef(TypedDict):
+    ResumeRequestTimestamp: datetime
+    Reason: NotRequired[EventResumeReasonTypeDef]
+
 EventSourceMappingMetricsConfigUnionTypeDef = Union[
     EventSourceMappingMetricsConfigTypeDef, EventSourceMappingMetricsConfigOutputTypeDef
 ]
@@ -1513,6 +1649,7 @@ class ListLayerVersionsRequestPaginateTypeDef(TypedDict):
 class ListLayersRequestPaginateTypeDef(TypedDict):
     CompatibleArchitecture: NotRequired[ArchitectureType]
     CompatibleRuntime: NotRequired[RuntimeType]
+    States: NotRequired[Sequence[LayerStateFilterType]]
     PaginationConfig: NotRequired[PaginatorConfigTypeDef]
 
 class ListProvisionedConcurrencyConfigsRequestPaginateTypeDef(TypedDict):
@@ -1537,6 +1674,8 @@ class GetDurableExecutionResponseTypeDef(TypedDict):
     TraceHeader: TraceHeaderTypeDef
     ExecutionDataIncluded: bool
     DurableConfig: DurableConfigTypeDef
+    PauseDetails: PauseDetailsTypeDef
+    ExpectedExecutionTimeoutTimestamp: datetime
     ResponseMetadata: ResponseMetadataTypeDef
 
 class GetFunctionConfigurationRequestWaitExtraExtraTypeDef(TypedDict):
@@ -1569,6 +1708,14 @@ class GetFunctionRequestWaitTypeDef(TypedDict):
     Qualifier: NotRequired[str]
     WaiterConfig: NotRequired[WaiterConfigTypeDef]
 
+class GetLayerRequestWaitExtraTypeDef(TypedDict):
+    LayerName: str
+    WaiterConfig: NotRequired[WaiterConfigTypeDef]
+
+class GetLayerRequestWaitTypeDef(TypedDict):
+    LayerName: str
+    WaiterConfig: NotRequired[WaiterConfigTypeDef]
+
 class ImageConfigResponseTypeDef(TypedDict):
     ImageConfig: NotRequired[ImageConfigOutputTypeDef]
     Error: NotRequired[ImageConfigErrorTypeDef]
@@ -1597,6 +1744,8 @@ class KafkaSchemaRegistryConfigTypeDef(TypedDict):
 class LayersListItemTypeDef(TypedDict):
     LayerName: NotRequired[str]
     LayerArn: NotRequired[str]
+    Description: NotRequired[str]
+    State: NotRequired[LayerStateType]
     LatestMatchingVersion: NotRequired[LayerVersionsListItemTypeDef]
 
 class ListLayerVersionsResponseTypeDef(TypedDict):
@@ -1886,6 +2035,8 @@ class CreateFunctionRequestTypeDef(TypedDict):
     TenancyConfig: NotRequired[TenancyConfigTypeDef]
     CapacityProviderConfig: NotRequired[CapacityProviderConfigTypeDef]
     DurableConfig: NotRequired[DurableConfigTypeDef]
+    RuntimeConfig: NotRequired[FunctionRuntimeConfigTypeDef]
+    AcceleratorConfig: NotRequired[AcceleratorConfigTypeDef]
 
 class UpdateFunctionConfigurationRequestTypeDef(TypedDict):
     FunctionName: str
@@ -1909,6 +2060,8 @@ class UpdateFunctionConfigurationRequestTypeDef(TypedDict):
     LoggingConfig: NotRequired[LoggingConfigTypeDef]
     CapacityProviderConfig: NotRequired[CapacityProviderConfigTypeDef]
     DurableConfig: NotRequired[DurableConfigTypeDef]
+    RuntimeConfig: NotRequired[FunctionRuntimeConfigTypeDef]
+    AcceleratorConfig: NotRequired[AcceleratorConfigTypeDef]
 
 class InvokeWithResponseStreamResponseTypeDef(TypedDict):
     StatusCode: int
@@ -1924,6 +2077,7 @@ class AmazonManagedKafkaEventSourceConfigOutputTypeDef(TypedDict):
 class SelfManagedKafkaEventSourceConfigOutputTypeDef(TypedDict):
     ConsumerGroupId: NotRequired[str]
     SchemaRegistryConfig: NotRequired[KafkaSchemaRegistryConfigOutputTypeDef]
+    ConsumptionMode: NotRequired[KafkaEventSourceMappingConsumptionModeType]
 
 class AmazonManagedKafkaEventSourceConfigTypeDef(TypedDict):
     ConsumerGroupId: NotRequired[str]
@@ -1932,6 +2086,7 @@ class AmazonManagedKafkaEventSourceConfigTypeDef(TypedDict):
 class SelfManagedKafkaEventSourceConfigTypeDef(TypedDict):
     ConsumerGroupId: NotRequired[str]
     SchemaRegistryConfig: NotRequired[KafkaSchemaRegistryConfigTypeDef]
+    ConsumptionMode: NotRequired[KafkaEventSourceMappingConsumptionModeType]
 
 class ListLayersResponseTypeDef(TypedDict):
     NextMarker: str
@@ -1979,6 +2134,8 @@ class FunctionConfigurationResponseTypeDef(TypedDict):
     CapacityProviderConfig: CapacityProviderConfigTypeDef
     ConfigSha256: str
     DurableConfig: DurableConfigTypeDef
+    RuntimeConfig: FunctionRuntimeConfigTypeDef
+    AcceleratorConfig: AcceleratorConfigTypeDef
     ResponseMetadata: ResponseMetadataTypeDef
 
 class FunctionConfigurationTypeDef(TypedDict):
@@ -2022,6 +2179,8 @@ class FunctionConfigurationTypeDef(TypedDict):
     CapacityProviderConfig: NotRequired[CapacityProviderConfigTypeDef]
     ConfigSha256: NotRequired[str]
     DurableConfig: NotRequired[DurableConfigTypeDef]
+    RuntimeConfig: NotRequired[FunctionRuntimeConfigTypeDef]
+    AcceleratorConfig: NotRequired[AcceleratorConfigTypeDef]
 
 class EventTypeDef(TypedDict):
     EventType: NotRequired[EventTypeType]
@@ -2055,6 +2214,8 @@ class EventTypeDef(TypedDict):
     CallbackFailedDetails: NotRequired[CallbackFailedDetailsTypeDef]
     CallbackTimedOutDetails: NotRequired[CallbackTimedOutDetailsTypeDef]
     InvocationCompletedDetails: NotRequired[InvocationCompletedDetailsTypeDef]
+    ExecutionPausedDetails: NotRequired[ExecutionPausedDetailsTypeDef]
+    ExecutionResumedDetails: NotRequired[ExecutionResumedDetailsTypeDef]
 
 class CheckpointUpdatedExecutionStateTypeDef(TypedDict):
     Operations: NotRequired[list[OperationTypeDef]]

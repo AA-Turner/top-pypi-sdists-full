@@ -61,6 +61,9 @@ pub struct ScannedFile {
     /// Repo-root-relative path, `/`-separated.
     pub rel_path: String,
     pub lines: Vec<LogicalLine>,
+    /// Commands a Python script hands to a process call (soldr#5159). Their
+    /// quotes hide them from `lines`.
+    pub python_commands: Vec<LogicalLine>,
     /// Concrete Apple/Windows/Linux target triples declared in matrix blocks.
     pub matrix_targets: Vec<String>,
     /// Whether the file mentions any Apple/Windows triple anywhere (used to
@@ -197,6 +200,19 @@ pub fn scan_file(root: &Path, path: &Path) -> Option<ScannedFile> {
 /// command); everything else is treated as a shell/script file.
 pub fn scan_text(rel_path: String, text: &str) -> ScannedFile {
     let is_yaml = rel_path.ends_with(".yml") || rel_path.ends_with(".yaml");
+    // soldr#5159: Python docstrings are prose, not commands.
+    let is_python = super::python_surface::is_python(&rel_path, text);
+    let source = if is_python {
+        super::python_surface::blank_docstrings(text)
+    } else {
+        text.to_string()
+    };
+    let python_commands = if is_python {
+        python_command_lines(&source)
+    } else {
+        Vec::new()
+    };
+    let text = source.as_str();
     let physical: Vec<&str> = text.lines().collect();
 
     let mut suppressions = BTreeMap::new();
@@ -213,10 +229,27 @@ pub fn scan_text(rel_path: String, text: &str) -> ScannedFile {
     ScannedFile {
         rel_path,
         lines,
+        python_commands,
         matrix_targets,
         capable,
         suppressions,
     }
+}
+
+fn python_command_lines(source: &str) -> Vec<LogicalLine> {
+    super::python_surface::commands(source)
+        .into_iter()
+        .map(|(line, command)| {
+            let code = strip_inline_comment(&command);
+            LogicalLine {
+                line,
+                tool_code: strip_balanced_quotes(&code),
+                original: code,
+                is_comment: false,
+                is_command: true,
+            }
+        })
+        .collect()
 }
 
 fn rel_path(root: &Path, path: &Path) -> String {
@@ -285,9 +318,13 @@ fn yaml_command_flags(physical: &[&str]) -> Vec<bool> {
 
         loop {
             match state {
-                State::Pending(_) => {
+                State::Pending(key_indent) => {
                     if blank {
                         break;
+                    }
+                    if indent <= key_indent {
+                        state = State::Outside;
+                        continue;
                     }
                     state = State::InBlock(indent);
                     flags[idx] = true;
@@ -470,11 +507,26 @@ pub enum TargetKind {
     Unknown,
 }
 
-/// Classify a `--target` value or a bare token.
+/// Classify a `--target` value or a bare token from arbitrary CI workflow YAML.
+#[cfg_attr(dylint_lib = "soldr_dylints", allow(ban_raw_target_triple_string_ops))]
 pub fn classify_triple(value: &str) -> TargetKind {
     let v = value.trim_matches(|c| c == '"' || c == '\'' || c == '=');
     if v.contains("${{") || v.contains('$') || v.contains("{{") {
         return TargetKind::Placeholder;
+    }
+    if let Ok(parsed) = crate::core::TargetTriple::parse_ignoring_glibc_floor(v) {
+        if parsed.is_darwin() {
+            return TargetKind::Apple;
+        }
+        if parsed.is_windows_msvc() {
+            return TargetKind::WindowsMsvc;
+        }
+        if parsed.is_windows_gnu() {
+            return TargetKind::WindowsGnu;
+        }
+        if parsed.is_linux() {
+            return TargetKind::Linux;
+        }
     }
     if v.contains("-apple-darwin") || v.contains("-apple-ios") || v.contains("-apple-") {
         return TargetKind::Apple;

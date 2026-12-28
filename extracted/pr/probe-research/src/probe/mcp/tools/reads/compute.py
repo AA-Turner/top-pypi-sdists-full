@@ -5,8 +5,10 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Callable
+import uuid
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from typing import Any
 
 from probe.foundation.mcp_sdk.mcp_sdk import ToolError
@@ -15,7 +17,16 @@ from ....foundation.compat.compat import StrEnum
 from ....foundation.token_budget.token_budget import Budget
 from ....sdk import errors
 from ...delivery import accounting
-from probe.sdk.client import describe_idle_action, summarize_series
+from probe.sdk.client import describe_idle_action, group_daemon_updates, read_run_compute, summarize_series
+from ....shared.reads.machines import (
+    build_fleet_view,
+    build_machine_view,
+    find_nodes,
+    get_cluster_name,
+    get_gpus,
+    get_machine_name,
+    get_state,
+)
 from ....shared.reads.search_contract import EnvelopeState, MissingMarker
 from probe.mcp.tools.reads.metrics import _CURSOR_TOKEN_SLACK
 from probe.mcp.tools.shaping.cursors import _delivery_cursor_stand_in
@@ -32,8 +43,12 @@ NODE_LEVEL = "node"
 SERVER_HISTORY_POINTS = 20_000
 SERVER_NODES = 1000
 SERVER_IDLE_ALERTS = 200
+#: The update commands given, and the machines named in each: they ride every page of view=nodes.
+MAX_UPDATES = 5
+MAX_UPDATE_MACHINES = 20
 HISTORY_CUT = ("The server stops at 20,000 points, so later series or the end of the last one are missing: narrow "
                "`keys`, `gpu` or `since`/`until`.")
+UPDATES_CUT = "Only the first 1,000 nodes were checked for `daemon_updates`: read view=nodes by `cluster` for the rest."
 NODES_CUT = "The server lists at most 1,000 nodes; more may exist: narrow by `cluster`, `state`, `capacity` or `provider`."
 IDLE_CUT = "The server lists the newest 200 alerts; older ones are left out."
 #: The queue's 404 for an unknown `cluster`; any other 404 with `run` set is the run.
@@ -43,7 +58,7 @@ CLUSTER_NOT_FOUND = "cluster not found"
 _IDLE_HIDDEN = ("scan",)
 _IDLE_DETAIL_HIDDEN = ("last_agent_session_id",)
 #: A row's fields that name it across reads (never its live readings): a cursor resumes after the row it ended on.
-_IDENTITY_FIELDS = ("id", "scheduler", "job_id", "reader_cluster", "key", "gpu_uuid", "dims", "at")
+_IDENTITY_FIELDS = ("id", "scheduler", "job_id", "reader_cluster", "key", "node_id", "gpu_uuid", "dims", "at")
 #: Tokens a native cursor (`<offset>.<row mark>`) adds inside delivery's cursor past its 4-digit stand-in.
 _MARK_TOKENS = 24
 _NOT_THIS_VIEW ="compute: that cursor is not from this view; drop it to read from the start"
@@ -88,21 +103,86 @@ class ComputeQuery:
 
 def _read_clusters(client: Any, query: ComputeQuery) -> dict:
     if not query.cluster:
-        return {"clusters": client.list_compute_clusters()}
+        clusters, nodes = client.list_compute_clusters(), client.list_compute_nodes() or []
+        return {"clusters": clusters, **_build_updates(nodes),
+                **({"note": UPDATES_CUT} if len(nodes) >= SERVER_NODES else {})}
     return {"cluster": query.cluster, "machines": client.list_cluster_machines(query.cluster)}
 
 
 def _read_nodes(client: Any, query: ComputeQuery) -> dict:
+    """Which machine has room, a row each: 50 fit one answer. Everything else of a machine is view=node."""
     nodes = client.list_compute_nodes(state=query.state or None, capacity=query.capacity or None,
-                                      provider=query.provider or None, cluster=query.cluster or None)
-    return {"nodes": nodes, **({"note": NODES_CUT} if len(nodes or ()) >= SERVER_NODES else {})}
+                                      provider=query.provider or None, cluster=query.cluster or None) or []
+    view = build_fleet_view(nodes)
+    return {"columns": view.table.columns, "nodes": view.table.rows,
+            **({"same_for_all": view.same_for_all} if view.same_for_all else {}),
+            **({"notes": view.notes} if view.notes else {}),
+            **_build_updates(nodes), **({"note": NODES_CUT} if len(nodes) >= SERVER_NODES else {})}
+
+
+def _build_updates(nodes: Iterable[dict]) -> dict:
+    """`daemon_updates`: the machines whose Probe is out of date, what they cannot show and the command for each; {} when
+    none is. The command once per group, not once per node: 40 machines of one cluster share it."""
+    groups = [{**{key: value for key, value in group.items() if value != []},
+               "machines": [f"{machine['name']} ({machine['daemon_version']})" for machine in group["machines"][:MAX_UPDATE_MACHINES]],
+               "machine_count": len(group["machines"])}
+              for group in group_daemon_updates(nodes)]
+    if not groups:
+        return {}
+    more = sum(group["machine_count"] for group in groups[MAX_UPDATES:])
+    return {"daemon_updates": groups[:MAX_UPDATES], **({"more_out_of_date_machines": more} if more else {})}
+
+
+def _find_node_id(client: Any, ref: str) -> str:
+    """An id as given; else the one machine shown under that name."""
+    try:
+        return str(uuid.UUID(ref))
+    except ValueError:
+        pass
+    # The plain list leaves retired machines out.
+    matches = find_nodes(client.list_compute_nodes() or (), ref) or find_nodes(client.list_compute_nodes(state="retired") or (), ref)
+    if len(matches) == 1:
+        return str(matches[0]["id"])
+    if not matches:
+        raise ToolError(f"no machine is named {ref!r}: see view=nodes")
+    raise ToolError(f"{len(matches)} machines are named {ref!r}; give one id: "
+                    + ", ".join(str(node.get("id")) for node in matches[:MAX_UPDATE_MACHINES]))
+
+
+def _format_minute(stamp: Any) -> str | None:
+    """`2026-12-28 01:52 UTC`: an agent compares times, so never "2h ago"."""
+    try:
+        at = datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return f"{at.astimezone(timezone.utc):%Y-%m-%d %H:%M} UTC" if at.tzinfo else None
+
+
+def _read_node(client: Any, query: ComputeQuery) -> dict:
+    """One machine in words; the raw numbers of its curves are view=history."""
+    node = client.get_compute_node(_find_node_id(client, query.node))
+    view = build_machine_view(node, _format_minute)
+    held = node.get("held") or {}
+    facts = {
+        "id": node.get("id"), "name": get_machine_name(node), "dashboard_name": node.get("display_name"), "state": get_state(node),
+        "held_because": held.get("reason"),
+        "last_report": _format_minute(node.get("last_report_at")), "GPUs": get_gpus(node), "cluster": get_cluster_name(node),
+        "provider": node.get("provider"), "instance": node.get("instance_type"), "probe-node": node.get("daemon_version"),
+    }
+    lists = {"running_jobs": view.running, "ended_jobs": view.ended, "events": view.events}
+    parts = {"gpus": view.gpus, "disks": view.disks, "network_cards": view.network_cards}
+    return {"machine": {key: value for key, value in facts.items() if value is not None}, "free": dict(view.free),
+            "health": view.health, "notes": view.notes, **_build_updates([node]),
+            # An empty list is a fact (nothing runs); a list left out is one this machine cannot give.
+            **{name: table.to_dict() if table.rows else [] for name, table in lists.items() if table is not None},
+            **{name: table.to_dict() for name, table in parts.items() if table is not None and table.rows}}
 
 
 def _read_history(client: Any, query: ComputeQuery) -> dict:
     """Each series as last/min/mean/max and at most HISTORY_POINTS points, never the raw windows; `agg` says
     whether a point is a window's mean or max."""
     gpu_uuid = "" if query.gpu == NODE_LEVEL else (query.gpu or None)
-    answer = client.get_node_history(query.node, keys=query.keys or None, gpu_uuid=gpu_uuid,
+    answer = client.get_node_history(_find_node_id(client, query.node), keys=query.keys or None, gpu_uuid=gpu_uuid,
                                      from_at=query.from_at or None, to_at=query.to_at or None)
     raw = list(answer.get("series") or ())
     summary = {key: value for key, value in answer.items() if key != "series"}
@@ -134,25 +214,32 @@ def _hide_idle_fields(alert: dict) -> dict:
 
 
 def _read_run(client: Any, query: ComputeQuery) -> dict:
-    return {"run": query.run, "stints": client.list_run_gpus(query.run)}
+    """The stints lead the first page only: a run that moved machines has hundreds, which would leave no room for curves."""
+    answer = read_run_compute(client, query.run, max_points=HISTORY_POINTS)
+    if query.cursor:
+        del answer["stints"]
+    return {"run": query.run, **answer}
 
 
 #: Each view: the arguments it needs, its read, and the list it pages by `token_budget` (None: never paged).
 READS: dict[ComputeView, tuple[tuple[str, ...], Callable[[Any, ComputeQuery], dict], str | None]] = {
     ComputeView.CLUSTERS: ((), _read_clusters, None),
     ComputeView.NODES: ((), _read_nodes, "nodes"),
-    ComputeView.NODE: (("node",), lambda c, q: c.get_compute_node(q.node), None),
+    ComputeView.NODE: (("node",), _read_node, None),
     ComputeView.HISTORY: (("node",), _read_history, "series"),
     ComputeView.QUEUE: ((), lambda c, q: c.get_compute_queue(cluster=q.cluster or None, run=q.run or None), "jobs"),
     ComputeView.IDLE: ((), _read_idle, None),
     ComputeView.USAGE: ((), lambda c, q: c.get_compute_usage(
         from_at=q.from_at or None, to_at=q.to_at or None, bucket=q.bucket or None, cluster=q.cluster or None), "series"),
-    ComputeView.RUN: (("run",), _read_run, None),
+    ComputeView.RUN: (("run",), _read_run, "curves"),
 }
 
 
 def _get_row_mark(row: Any) -> str:
-    """A short name for one row from its identity fields, the same on every read whatever its live readings."""
+    """A short name for one row from its identity fields, the same on every read whatever its live readings. A table's
+    row is named by its first cell."""
+    if isinstance(row, list):
+        row = row[:1]
     named = {name: row.get(name) for name in _IDENTITY_FIELDS if name in row} if isinstance(row, dict) else row
     return hashlib.sha256(json.dumps(named, sort_keys=True, default=str).encode()).hexdigest()[:10]
 

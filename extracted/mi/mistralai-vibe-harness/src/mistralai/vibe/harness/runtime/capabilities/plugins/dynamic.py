@@ -5,6 +5,7 @@ from typing import Annotated, Literal, Protocol
 from pydantic import Field
 
 from ...model import RuntimeModel
+from ..file_pointers import FileInputPointer
 from ..mcp_annotations import McpAppMetadata
 from ..models import (
     McpSourceConfiguration,
@@ -22,6 +23,9 @@ class DynamicMcpToolRoute(RuntimeModel):
     source: McpSourceConfiguration
     remote_tool_name: Annotated[str, Field(min_length=1)]
     mcp_app: McpAppMetadata | None = None
+    file_input: FileInputPointer | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
     def expected_route_id(self) -> str:
         return f"mcp:{self.source.id}:{self.remote_tool_name}"

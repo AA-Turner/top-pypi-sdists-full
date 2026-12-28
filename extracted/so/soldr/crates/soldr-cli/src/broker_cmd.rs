@@ -1,25 +1,15 @@
-//! Dispatch for `soldr broker <verb>` (soldr#2361 Phase 2). The front door
-//! spawns `soldr broker serve` as its sole allowlisted spawn exception
+//! Dispatch for `soldr broker <verb>`. The front door spawns
+//! `soldr broker serve` as its sole allowlisted spawn exception
 //! (unconditional — soldr#2388, see `broker_spawn.rs`); manual invocation
 //! remains supported and safe.
-//!
-//! Split out of `soldr_main.rs` on introduction rather than grown inline
-//! there: that file is already over the repo's 1,500-line ratchet
-//! (`.github/scripts/loc_ratchet.py`), which only allows a file already
-//! over the ceiling to shrink, never grow. New dispatch surfaces belong in
-//! their own module from the start, matching `daemon_entry.rs`,
-//! `cache.rs`, etc.
 
 use kernal_api::platform::process::{self, ProcessIdentity, ProcessIdentityCapture};
-use std::time::{Duration, Instant};
 
 use crate::core::SoldrError;
 use crate::exit_guard::{self, guarded_exit};
 
-/// Verbs for `soldr broker` (soldr#2361 Phase 2). Declared here rather than
-/// in `cli_args.rs` (already over the repo's loc_ratchet ceiling) even
-/// though `Commands::Broker` still lives there -- clap's derive works fine
-/// across the module boundary as long as this type is in scope.
+/// Verbs for `soldr broker`. Declared here beside the dispatch logic while
+/// `Commands::Broker` references it from `cli_args.rs`.
 ///
 /// This is a new dispatch surface, not an argv[0] shim identity like
 /// `soldr-daemon` (see `multicall.rs`'s `ShimIdentity`) -- nothing external
@@ -30,7 +20,8 @@ use crate::exit_guard::{self, guarded_exit};
 pub(crate) enum BrokerSubcommand {
     /// Bind the v2 broker socket and serve Hello connections, launching
     /// soldr-daemon on a verified registry miss. Blocks until the process
-    /// is killed or (future work) an idle/displacement policy exits it.
+    /// is stopped, its install home disappears, or the idle/RSS watchdog
+    /// stands it down.
     ///
     /// Spawned unconditionally by the front door (soldr#2388, see
     /// `broker_spawn.rs`); running it manually is also safe -- it enforces
@@ -328,9 +319,6 @@ enum VerifiedBrokerStop {
 /// immediately before signaling, so a winner can never retire a broker that
 /// replaced the one whose compatibility it classified.
 #[expect(clippy::too_many_lines, reason = "baseline, zackees/ci.yml#229")]
-// soldr#5150: lease renew per stop-loop poll; remove this allow when the lease/registry
-// owns a reusable connection.
-#[cfg_attr(dylint_lib = "soldr_dylints", allow(ban_sqlite_open_in_loop))]
 fn stop_verified_broker(
     socket_path: &str,
     operation: &str,
@@ -844,7 +832,6 @@ fn try_cooperative_shutdown(socket_path: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use clap::CommandFactory;
 
     #[test]

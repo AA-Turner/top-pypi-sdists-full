@@ -87,6 +87,7 @@ from autoware_carla_scenario.batch_resume import (
 )
 from autoware_carla_scenario.canvas import CanvasUnavailableError, use_canvas
 from autoware_carla_scenario.conditions import ScenarioResult
+from autoware_carla_scenario.conditions.base import VERDICT_INVALID
 from autoware_carla_scenario.config_flags import check_flag
 from autoware_carla_scenario import crash_report
 from autoware_carla_scenario.constants import (
@@ -2460,6 +2461,35 @@ def metrics_heavy(cfg: DictConfig) -> bool | None:
     if value is None:
         return None
     return check_flag("metrics.heavy", value)
+
+
+def metrics_record(cfg: DictConfig) -> list[str]:
+    """*cfg*'s ``metrics.record``: the metrics each run records whatever it is
+    judged on, each once, in the order given; none when unset or null
+    (docs/metrics.md, "Recording metrics without judging them").
+
+    Raises:
+        ValueError: naming ``metrics`` for a block that is not a mapping, or
+            ``metrics.record`` for a value that is not a list of metric keys.
+    """
+    from autoware_carla_scenario.metrics import BUILT_IN_METRICS  # noqa: PLC0415
+    from autoware_carla_scenario.utils.config import (  # noqa: PLC0415
+        checked_str_list,
+    )
+
+    value = _block(cfg, "metrics").get("record")
+    keys = list(dict.fromkeys(checked_str_list("metrics.record", value)))
+    for key in keys:
+        if key not in BUILT_IN_METRICS:
+            known = ", ".join(sorted(BUILT_IN_METRICS))
+            raise ValueError(f"metrics.record: {key!r} is not a metric; known: {known}")
+    return keys
+
+
+def add_recorded_metrics(cfg: DictConfig, scenario: BaseScenario) -> None:
+    """Have *scenario* record the metrics of *cfg*'s ``metrics.record``
+    (:func:`metrics_record`)."""
+    scenario._recorded_metrics = metrics_record(cfg)
 
 
 def apply_metrics(*cfgs: DictConfig) -> bool:
@@ -5115,7 +5145,7 @@ CONFIG_BLOCK_KEYS: dict[str, frozenset[str]] = {
             "sensor_step_s",
         }
     ),
-    "metrics": frozenset({"heavy"}),
+    "metrics": frozenset({"heavy", "record"}),
     "canvas": frozenset({"config"}),
     # Only its port, read by _legacy_traffic_manager_options and
     # _traffic_manager_port; the rest of the TrafficManager's settings are
@@ -5340,6 +5370,7 @@ def build_scenario(
         add_background_traffic(cfg, scenario)
         add_environment(cfg, scenario)
         add_effect_measures(cfg, scenario)
+        add_recorded_metrics(cfg, scenario)
         return ego, scenario
 
     # Validate the name before doing any expensive work.
@@ -5373,6 +5404,7 @@ def build_scenario(
     add_background_traffic(cfg, scenario)
     add_environment(cfg, scenario)
     add_effect_measures(cfg, scenario)
+    add_recorded_metrics(cfg, scenario)
     return ego, scenario
 
 
@@ -5481,10 +5513,11 @@ def add_environment(cfg: DictConfig, scenario: BaseScenario) -> None:
     scenario._weather_rules_vehicles = [(p, str(f)) for p, f in vehicles]
     if not settings and default is None and not vehicles:
         return
-    # Once, before the run: the action applies numbers. The time of day and
-    # the visibility quantile it takes, and neither applies nor records; the
-    # cloud cover is recorded as the run's, which the ODD measures (rain may
-    # render the sky cloudier, #1930).
+    # Once, before the run: the action applies numbers. It takes the
+    # visibility quantile, which it neither applies nor records, and the time
+    # of day, which it records only so that a later sun relights the
+    # visibility (#4308); the cloud cover is recorded as the run's, which the
+    # ODD measures (rain may render the sky cloudier, #1930).
     # The lights are switches, not weather: the rules read none of them.
     switches: dict[str, Any] = {
         key: settings.pop(key)
@@ -6051,10 +6084,13 @@ def _run_scenario(
 
 
 #: The cases of a ``--multirun`` run in this process (Hydra's basic sweeper)
-#: that failed, and how many ran: :func:`main` exits 1 when any failed.  The
+#: that failed, those an invalid condition ended, and how many ran:
+#: :func:`main` exits 1 when any failed, or every one was invalid (it tested
+#: nothing), as a glob batch does (``batch_report.batch_passed``, #4223).  The
 #: lanelet sweeper runs its cases in forked children, which this does not see;
 #: it raises ``SweepFailedError`` itself.
 _multirun_failed: list[str] = []
+_multirun_invalid: list[str] = []
 _multirun_ran: list[str] = []
 #: The job directory of each ``--multirun`` case run in this process (Hydra's
 #: basic sweeper runs them one after another in it), with what the marker of
@@ -6133,8 +6169,9 @@ def _hydra_case(cfg: DictConfig, marker_dir: Path | None) -> None:
         if _record_basic_sweeper_error(exc):
             return
         raise
-    # Ended with a verdict, passed or failed: the run wrote its result (and
-    # gate record), and is judged; the marker saying it did not finish goes.
+    # Ended with a verdict, passed, failed or invalid: the run wrote its
+    # result (and gate record), and is judged; the marker saying it did not
+    # finish goes.
     _clear_case_errored(marker_dir)
     # Only exit for single-run mode. In --multirun, Hydra calls this
     # function repeatedly; sys.exit() would kill the entire sweep.  Hydra
@@ -6143,7 +6180,11 @@ def _hydra_case(cfg: DictConfig, marker_dir: Path | None) -> None:
         sys.exit(0 if result.passed else 1)
     case = " ".join(_task_overrides())
     _multirun_ran.append(case)
-    if not result.passed:
+    if getattr(result, "verdict", None) == VERDICT_INVALID:
+        # It did not test its scenario: left out of what the sweep counts,
+        # as a glob batch leaves it out (#4223).
+        _multirun_invalid.append(case)
+    elif not result.passed:
         _multirun_failed.append(case)
 
 
@@ -6372,13 +6413,25 @@ def _mark_case_errored(
 
 
 def _exit_if_multirun_failed() -> None:
-    """Exit 1 when a ``--multirun`` case run in this process failed.
+    """Exit 1 when a ``--multirun`` case run in this process failed, or every
+    case that ran was invalid (an invalid condition ended it), as a glob
+    batch does (``batch_report.batch_passed``): an invalid case did not test
+    its scenario and is left out, but a sweep of invalid cases alone tested
+    nothing (#4223).
 
     After the sweep, so a failed case does not stop the ones after it.
     """
-    if not _multirun_failed:
+    ran = len(_multirun_ran)
+    if _multirun_failed:
+        lines = _sweep_failed_lines(_multirun_failed, ran, len(_multirun_invalid))
+    elif ran and len(_multirun_invalid) == ran:
+        lines = [
+            f"Sweep failed: all {ran} case(s) were invalid: none tested its "
+            "scenario."
+        ]
+    else:
         return
-    for line in _sweep_failed_lines(_multirun_failed, len(_multirun_ran)):
+    for line in lines:
         print(line, file=sys.stderr)  # noqa: T201
     sys.exit(1)
 
@@ -6966,6 +7019,7 @@ def _dispatch(resume_from: int, resume_into: str | None = None) -> None:
         # A sweep's verdict is this call's alone, not an earlier main()'s in
         # this process (tests, an embedding runner).
         _multirun_failed.clear()
+        _multirun_invalid.clear()
         _multirun_ran.clear()
         _multirun_dirs.clear()
         if (

@@ -37,6 +37,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator, model_validator
 
+from cayu._event_outcomes import EVENT_OUTCOMES
 from cayu.budgets.aggregates import (
     aggregate_hosted_tool_usage_metrics_from_event_payload,
     aggregate_usage_metrics_from_event_payload,
@@ -62,6 +63,17 @@ from cayu.sessions.event_queries import EventOrder, EventQuery, EventQueryResult
 from cayu.sessions.queries import SessionOrder, SessionQuery
 from cayu.sessions.records import EventRecord, Session, SessionStatus
 from cayu.sessions.store import SessionStore
+from cayu.tools._failure_owners import (
+    BLOCK_OWNERS,
+    CODE_FIELDS,
+    CODE_OWNERS,
+    EXCEPTION_OWNERS,
+    ISOLATED_OWNERS,
+    RUNNER_ERROR_OWNERS,
+    RUNNER_REASON_OWNERS,
+    WRONG_REFERENCE_REASONS,
+    ToolFailureOwner,
+)
 
 ROLLUP_MAX_SESSIONS_PER_PAGE = 500
 # Distinct (tool, kind) failure counts one group keeps; the rest are counted as "other".
@@ -92,14 +104,6 @@ _TEARDOWN_ENDS: dict[EventType | str, tuple[str, str]] = {
     EventType.ENVIRONMENT_BINDING_FINALIZE_COMPLETED: ("finalize", "binding_generation_id"),
     EventType.ENVIRONMENT_BINDING_FINALIZE_FAILED: ("finalize", "binding_generation_id"),
 }
-_FAILED_ENVIRONMENT_ENDS = frozenset(
-    {
-        EventType.ENVIRONMENT_FACTORY_FAILED,
-        EventType.ENVIRONMENT_BINDING_FAILED,
-        EventType.ENVIRONMENT_MATERIALIZATION_FAILED,
-        EventType.ENVIRONMENT_BINDING_FINALIZE_FAILED,
-    }
-)
 _TURN_STARTS = (EventType.INTERACTION_STARTED, EventType.INTERACTION_RESUMED)
 _TURN_ENDS = (
     EventType.INTERACTION_COMPLETED,
@@ -227,11 +231,18 @@ def rollup_grouping(value: str) -> tuple[RollupDimension, str | None]:
 _RESPONSE_CONFIG = ConfigDict(extra="ignore")
 
 
+# Tool, kind and owner of a failed or blocked call.
+_FailureKey = tuple[str, str, str | None]
+
+
 class RollupFailureKind(BaseModel):
     model_config = _RESPONSE_CONFIG
 
     tool: str
     kind: str
+    # What `tool_failure_owner` says of these failures: `platform`, `agent` or `unknown`.
+    # None in the row that counts the rest, and from an Agent whose Cayu predates owners.
+    owner: str | None = None
     count: StrictInt = Field(ge=0)
 
 
@@ -276,9 +287,9 @@ class RollupGroup(BaseModel):
             raise ValueError("Only groups with the same key merge.")
         statuses = Counter(self.statuses)
         statuses.update(other.statuses)
-        kinds: Counter[tuple[str, str]] = Counter()
+        kinds: Counter[_FailureKey] = Counter()
         for item in (*self.failure_kinds, *other.failure_kinds):
-            kinds[(item.tool, item.kind)] += item.count
+            kinds[(item.tool, item.kind, item.owner)] += item.count
         return RollupGroup(
             key=self.key,
             sessions=self.sessions + other.sessions,
@@ -330,7 +341,7 @@ class SessionFacts:
     model_calls_with_usage: int = 0
     model_errors: int = 0
     tool_calls: int = 0
-    tool_failures: Counter[tuple[str, str]] = field(default_factory=Counter)
+    tool_failures: Counter[_FailureKey] = field(default_factory=Counter)
     usage: AggregateUsageMetrics = field(default_factory=build_aggregate_usage_metrics)
     cost: dict[str, Decimal] = field(default_factory=dict)
     unpriced_model_calls: int = 0
@@ -464,7 +475,7 @@ async def _scan_session(
             )
             operations.append(operation)
         operation.ended_at = event.timestamp
-        operation.outcome = "failed" if event.type in _FAILED_ENVIRONMENT_ENDS else "completed"
+        operation.outcome = "failed" if EVENT_OUTCOMES[event.type] == "failed" else "completed"
         operation.phase_timings = event.payload.get("phase_timings")
 
     async for record in _events(store, session_id):
@@ -539,7 +550,9 @@ async def _scan_session(
             if waited is not None:
                 wait_spans.append((waited, at))
             if event.type != EventType.TOOL_CALL_COMPLETED:
-                facts.tool_failures[(event.tool_name or _NO_VALUE, tool_failure_kind(event))] += 1
+                tool = event.tool_name or _NO_VALUE
+                failure = (tool, tool_failure_kind(event), tool_failure_owner(event))
+                facts.tool_failures[failure] += 1
         elif (
             start := _SETUP_STARTS.get(event.type) or _TEARDOWN_STARTS.get(event.type)
         ) is not None:
@@ -992,6 +1005,65 @@ def tool_failure_kind(event: Event) -> str:
     return "unknown"
 
 
+def tool_failure_owner(event: Event) -> ToolFailureOwner:
+    """Who has to act on a failed or blocked tool call, from the structured evidence only.
+
+    ``platform``: a sandbox, runner or workspace failed. ``agent``: the call or the Agent's own
+    code has to change. ``unknown``: the evidence doesn't say, or nobody has to fix anything, as
+    for a timeout, a rule, a limit, a stop or an outside service's error. It is an answer, not a
+    gap: messages are never read to avoid it. ``cayu.tools._failure_owners`` decides each one.
+    """
+
+    payload = event.payload
+    blocked_by = _identifier(payload.get("blocked_by")) or ""
+    if event.type == EventType.TOOL_CALL_BLOCKED:
+        # Arguments that don't match the tool's schema are refused as a policy denial.
+        invalid = _mapping(payload.get("metadata")).get("reason") == "invalid_arguments"
+        if invalid and payload.get("denied_by") == "tool_policy" and not blocked_by:
+            return "agent"
+        return BLOCK_OWNERS.get(blocked_by, "unknown")
+    if blocked_by:
+        wrong = _identifier(payload.get("reason")) in WRONG_REFERENCE_REASONS
+        return "agent" if wrong and blocked_by.startswith("targeted_tool_") else "unknown"
+    evidence = _mapping(payload.get("failure_evidence"))
+    structured = _mapping(_mapping(payload.get("result")).get("structured"))
+    stopped = (payload.get("interrupted"), structured.get("timed_out"), structured.get("cancelled"))
+    if True in stopped or evidence.get("classification") == "interruption":
+        return "unknown"
+    if isolated := _identifier(payload.get("isolated_tool_failure_code")):
+        return ISOLATED_OWNERS.get(isolated, "unknown")
+    # What the runner says of itself comes first: the exception and the code that carry it are the
+    # same for a lost sandbox, a full quota and a refused timeout.
+    diagnostic = _mapping(structured.get("diagnostic"))
+    for key in ("reason", "errno_code"):
+        if (under := _identifier(diagnostic.get(key))) in RUNNER_REASON_OWNERS:
+            return RUNNER_REASON_OWNERS[under]
+    if raised := _identifier(diagnostic.get("error_type")):
+        return RUNNER_ERROR_OWNERS.get(raised, "unknown")
+    types = evidence.get("exception_types")
+    names = [_identifier(name) or "" for name in types] if isinstance(types, list) else []
+    owners = {EXCEPTION_OWNERS.get(name, "unknown") for name in names}
+    # A command that ended well, whose output the artifact store failed to keep.
+    unstored = structured.get("output_artifact_status") == "failed"
+    if "platform" in owners or (unstored and structured.get("exit_code_admitted") is True):
+        return "platform"
+    if code := next(filter(None, (_identifier(structured.get(key)) for key in CODE_FIELDS)), None):
+        return CODE_OWNERS.get(code, "unknown")
+    if payload.get("terminal_outcome") == "invalid_tool_output":
+        # Set only when the value the tool returned is what was wrong.
+        returned = "durable_value_error_code" in payload or (
+            "portable_result_evidence_incomplete" in structured
+        )
+        return "agent" if returned else "unknown"
+    # Every type counts: a tool's KeyError raised from a refused connection isn't its bug.
+    complete = evidence.get("truncated") is not True
+    return "agent" if complete and owners == {"agent"} else "unknown"
+
+
+def _mapping(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
 async def _events(store: SessionStore, session_id: str) -> AsyncIterator[EventRecord]:
     after = 0
     page = _EVENT_PAGE
@@ -1079,11 +1151,21 @@ def _add_costs(left: dict[str, str], right: dict[str, str]) -> dict[str, str]:
     return currency_totals_text(totals)
 
 
-def _kind_rows(kinds: Counter[tuple[str, str]]) -> list[RollupFailureKind]:
-    return [
-        RollupFailureKind(tool=tool, kind=kind, count=count)
-        for (tool, kind), count in sorted(kinds.items(), key=lambda item: (-item[1], item[0]))
+def _kind_rows(kinds: Counter[_FailureKey]) -> list[RollupFailureKind]:
+    rows = [
+        RollupFailureKind(tool=tool, kind=kind, owner=owner, count=count)
+        for (tool, kind, owner), count in kinds.items()
     ]
+    return sorted(rows, key=lambda row: (-row.count, row.tool, row.kind, row.owner or ""))
+
+
+def failures_by_owner(group: RollupGroup) -> dict[str, int]:
+    """A group's tool failures per owner, ``not_reported`` for an Agent that sent none."""
+
+    owners: Counter[str] = Counter()
+    for item in group.failure_kinds:
+        owners[item.owner or "not_reported"] += item.count
+    return dict(sorted(owners.items()))
 
 
 def top_failure_kinds(

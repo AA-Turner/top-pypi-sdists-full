@@ -1,4 +1,4 @@
-#!/usr/bin/env -S abxpkg run --script --deps-from=../chrome/config.json:required_binaries,./config.json:required_binaries node
+#!/usr/bin/env -S abxpkg run --script --deps-from=../chrome/config.json:required_binaries node
 // /// script
 // ///
 /**
@@ -6,12 +6,11 @@
  *
  * Extracts all <meta> tags including:
  * - og:* (Open Graph)
- * - twitter:*
  * - description, keywords, author
  * - Any other meta tags
  *
  * Usage: on_Snapshot__38_seo.js --url=<url>
- * Output: seo/seo.json plus jsonld.json and embeds.json when present.
+ * Output: seo/seo.json plus optional embeds.json and WebPage.jsonld or Article.jsonld.
  *
  * Environment variables:
  *     SAVE_SEO: Enable SEO extraction (default: true)
@@ -71,7 +70,7 @@ async function extractSeo() {
     console.log("extracting seo metadata...");
 
     // Extract all meta tags
-    const { seoData, jsonld, embeds } = await page.evaluate(() => {
+    const { seoData, embeds } = await page.evaluate(() => {
       const metaTags = Array.from(document.querySelectorAll("meta"));
       const seo = {
         url: window.location.href,
@@ -87,7 +86,7 @@ async function extractSeo() {
         const content = tag.getAttribute("content") || "";
 
         if (key && content) {
-          const name = /^(og|twitter|article|video|music|profile|book):/i.test(key)
+          const name = /^(og|article|video|music|profile|book):/i.test(key)
             ? key.toLowerCase() : key;
           if (name.includes(":") && Object.hasOwn(seo, name)) {
             if (!Array.isArray(seo[name])) seo[name] = [seo[name]];
@@ -110,22 +109,6 @@ async function extractSeo() {
         seo.language = htmlLang;
       }
 
-      // A JSON-LD document can be an array of node objects. Join top-level
-      // arrays only, preserving the context and named graphs of each object.
-      const jsonld = [];
-      let remaining = 2_000_000;
-      for (const node of document.querySelectorAll('script[type="application/ld+json" i]')) {
-        const text = node.textContent.trim();
-        if (!text || text.length > remaining) continue;
-        try {
-          const parsed = JSON.parse(text);
-          for (const item of Array.isArray(parsed) ? parsed : [parsed]) {
-            if (item && typeof item === "object" && !Array.isArray(item)) jsonld.push(item);
-          }
-          remaining -= text.length;
-        } catch { /* One malformed block must not hide the following graphs. */ }
-      }
-
       // A discovery link describes a remote resource. Preserve the advertised
       // media type without contacting the provider or executing its embed.
       const embeds = [];
@@ -139,7 +122,7 @@ async function extractSeo() {
         embeds.push({url, title: element.title.slice(0, 512), type: element.type || element.localName});
         if (embeds.length >= 100) break;
       }
-      return {seoData: seo, jsonld, embeds};
+      return {seoData: seo, embeds};
     });
 
     // Archive the social preview image even when it is not displayed in the page.
@@ -147,7 +130,8 @@ async function extractSeo() {
       if (/^featured-image\.[a-z0-9]+$/i.test(name)) fs.unlinkSync(path.join(OUTPUT_DIR, name));
     }
     const imageTypes = {"image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "image/gif": "gif", "image/avif": "avif", "image/svg+xml": "svg", "image/x-icon": "ico", "image/vnd.microsoft.icon": "ico"};
-    const imageURLs = [...new Set([seoData["og:image:secure_url"], seoData["og:image"], seoData["og:image:url"], seoData["twitter:image"], seoData["twitter:image:src"], seoData.image].flat().filter(Boolean))];
+    const imageURLs = [...new Set([seoData["og:image:secure_url"], seoData["og:image"], seoData["og:image:url"], seoData.image].flat().filter(Boolean))];
+    let cover;
     for (const candidate of imageURLs) {
       try {
         const imageURL = new URL(candidate, seoData.url);
@@ -157,7 +141,9 @@ async function extractSeo() {
         if (!response.ok || !extension) { await response.body?.cancel(); continue; }
         const bytes = Buffer.from(await response.arrayBuffer());
         if (!bytes.length) continue;
-        fs.writeFileSync(path.join(OUTPUT_DIR, `featured-image.${extension}`), bytes);
+        const filename = "featured-image." + extension;
+        fs.writeFileSync(path.join(OUTPUT_DIR, filename), bytes);
+        cover = {"@type":"ImageObject",url:imageURL.href,contentUrl:filename};
         break;
       } catch (error) {
         console.warn(`Could not archive featured image: ${error.message}`);
@@ -166,12 +152,32 @@ async function extractSeo() {
 
     // On recapture, remove absent optional outputs so the next hook cannot
     // read stale data from an earlier version of this page.
-    for (const [name, entries] of [["jsonld.json", jsonld], ["embeds.json", embeds]]) {
-      const file = path.join(OUTPUT_DIR, name);
-      if (entries.length) writeFileAtomic(file, JSON.stringify(entries, null, 2));
-      else fs.rmSync(file, {force: true});
-    }
-    fs.rmSync(path.join(OUTPUT_DIR, "social.json"), {force: true});
+    const embedFile = path.join(OUTPUT_DIR, "embeds.json");
+    if (embeds.length) writeFileAtomic(embedFile, JSON.stringify(embeds, null, 2));
+    else fs.rmSync(embedFile, {force: true});
+
+    const first = key => [seoData[key]].flat()[0];
+    // Retain the raw tags for the SEO inspector. Other plugins can read a
+    // complete document even when the publisher only provided a title.
+    const name = first("og:title") || seoData.title;
+    const article = first("og:type") === "article";
+    const postFile = path.join(OUTPUT_DIR, article ? "Article.jsonld" : "WebPage.jsonld");
+    // A recapture may change the page type. Leave only the current record.
+    fs.rmSync(path.join(OUTPUT_DIR, article ? "WebPage.jsonld" : "Article.jsonld"), {force:true});
+    const author = first("author") || first("article:author") || first("citation_author");
+    const site = first("og:site_name");
+    const date = first("article:published_time") || first("datePublished") || first("pubdate") || first("citation_publication_date") || first("date");
+    writeFileAtomic(postFile, JSON.stringify({
+      "@context": "https://schema.org", "@type": article ? "Article" : "WebPage",
+      "@id":first("og:url") || seoData.canonical || seoData.url,
+      url:seoData.url, name, headline:article ? name : undefined,
+      description:first("og:description") || first("description"), inLanguage:seoData.language,
+      datePublished:date?.replace(/^(\d{4})\/(\d\d)\/(\d\d)/,"$1-$2-$3"),
+      author:author ? {"@type":"Person",...(/^https?:/.test(author) ? {url:author} : {name:author})} : undefined,
+      publisher:site ? {"@type":"Organization",name:site} : undefined,
+      image:cover || imageURLs[0], relatedLink:first("og:see_also"),
+      associatedMedia:embeds.map(embed=>({"@type":"MediaObject",embedUrl:embed.url,name:embed.title||undefined})),
+    }));
     writeFileAtomic(outputPath, JSON.stringify(seoData, null, 2));
 
     return { success: true, output: OUTPUT_PATH_STR, seoData };

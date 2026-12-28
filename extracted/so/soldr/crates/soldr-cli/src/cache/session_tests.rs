@@ -1,9 +1,10 @@
 use super::super::report::zccache_analyze_failure_note;
 use super::super::{output_snippet, ANALYZE_NOTE_LIMIT};
 use super::{
-    clear_session_artifacts, compilation_delta, compute_session_stats,
+    classify_compile_stats_error, clear_session_artifacts, compilation_delta,
+    compute_session_stats, finalize_build_session_stats_classified,
     finalize_build_session_stats_with, key_session_stats, session_baseline_path,
-    validate_session_id,
+    validate_session_id, CompileStatsQueryError, FinalizeStatsOutcome,
 };
 
 fn compile_stats(total_compilations: u64) -> crate::daemon::protocol::CompileStatsInfo {
@@ -25,16 +26,16 @@ fn scoped_stats_ignore_other_builds_but_keep_isolated_timings() {
     all.time_saved_ms = 9000;
     let baseline = compile_stats(0);
     let overlap = super::scoped_session_stats(&ours, &baseline, Some(&all)).unwrap();
-    assert_eq!(overlap["hits"], 7);
-    assert_eq!(overlap["misses"], 0);
-    assert_eq!(overlap["non_cacheable"], 6);
-    assert_eq!(overlap["compilations"], 13);
-    assert_eq!(overlap["time_saved_ms"], 0);
+    assert_eq!(overlap.hits, Some(7));
+    assert_eq!(overlap.misses, Some(0));
+    assert_eq!(overlap.non_cacheable, Some(6));
+    assert_eq!(overlap.compilations, Some(13));
+    assert_eq!(overlap.time_saved_ms, Some(0));
 
     all = ours.clone();
     all.time_saved_ms = 1234;
     let isolated = super::scoped_session_stats(&ours, &baseline, Some(&all)).unwrap();
-    assert_eq!(isolated["time_saved_ms"], 1234);
+    assert_eq!(isolated.time_saved_ms, Some(1234));
 }
 
 #[test]
@@ -94,10 +95,10 @@ fn session_stats_are_keyed_to_the_session_that_wrote_them() {
     current.cache_misses = 9;
     let stats = compute_session_stats(Some(&baseline), Some(&current)).expect("stats");
     let keyed = key_session_stats(stats, "build-session-7f3a");
-    assert_eq!(keyed["session_id"], serde_json::json!("build-session-7f3a"));
-    assert_eq!(keyed["status"], serde_json::json!("ok"));
-    assert_eq!(keyed["hits"], serde_json::json!(42));
-    assert_eq!(keyed["misses"], serde_json::json!(0));
+    assert_eq!(keyed.session_id.as_deref(), Some("build-session-7f3a"));
+    assert_eq!(keyed.status.as_deref(), Some("ok"));
+    assert_eq!(keyed.hits, Some(42));
+    assert_eq!(keyed.misses, Some(0));
 }
 
 #[test]
@@ -118,14 +119,16 @@ fn session_stats_diff_phase_profile_counters() {
     });
 
     let stats = compute_session_stats(Some(&baseline), Some(&current)).expect("stats");
-    assert_eq!(stats["phase_profile"]["staged"]["counters"]["published"], 4);
-    assert_eq!(stats["phase_profile"]["staged"]["counters"]["salvaged"], 1);
-    assert_eq!(
-        stats["phase_profile"]["staged"]["timings_ns"]["publish"],
-        60
-    );
-    assert_eq!(stats["phase_profile"]["staged"]["bytes"]["copied"], 25);
-    assert_eq!(stats["phase_profile"]["staged"]["failures"]["copy"], 1);
+    let staged = stats
+        .phase_profile
+        .as_ref()
+        .and_then(|profile| profile.staged.as_ref())
+        .expect("staged profile");
+    assert_eq!(staged.counters.get("published").copied(), Some(4));
+    assert_eq!(staged.counters.get("salvaged").copied(), Some(1));
+    assert_eq!(staged.timings_ns.get("publish").copied(), Some(60));
+    assert_eq!(staged.bytes.get("copied").copied(), Some(25));
+    assert_eq!(staged.failures.get("copy").copied(), Some(1));
 }
 
 #[test]
@@ -196,6 +199,7 @@ fn finalize_build_session_stats_reports_unreachable_daemon_loudly() {
         session_log_path: logs.join("session.log"),
         session_stats_path: logs.join("last-session-stats.json"),
         journal_path: logs.join("compile_journal.jsonl"),
+        fresh_units: Default::default(),
         final_stats: std::sync::OnceLock::new(),
     };
 
@@ -207,6 +211,29 @@ fn finalize_build_session_stats_reports_unreachable_daemon_loudly() {
         err.contains("last-session-stats.json") && err.contains("NotRunning"),
         "expected loud daemon-unreachable diagnostic, got: {err}"
     );
+    assert!(!session.session_stats_path.exists());
+}
+
+/// soldr#5437: when the daemon IS reachable and `BuildSessionEnd` returned no
+/// compile stats (e.g., zero-compile / non-compiler / nested dylint session),
+/// do not emit a stderr warning.
+#[test]
+fn finalize_build_session_stats_is_silent_when_daemon_reachable_without_scoped_stats() {
+    let tmp = kernal_api::fs::TemporaryDirectory::new().expect("tempdir");
+    let logs = tmp.path().join("logs");
+    std::fs::create_dir_all(&logs).expect("logs dir");
+    let session = crate::build_cache_session::BuildCacheSession {
+        cache_dir: tmp.path().to_path_buf(),
+        session_id: "sess-5437-empty".to_string(),
+        session_log_path: logs.join("session.log"),
+        session_stats_path: logs.join("last-session-stats.json"),
+        journal_path: logs.join("compile_journal.jsonl"),
+        fresh_units: Default::default(),
+        final_stats: std::sync::OnceLock::new(),
+    };
+
+    finalize_build_session_stats_with(&session, None, || Ok(compile_stats(0)))
+        .expect("reachable daemon returning no scoped stats must not warn");
     assert!(!session.session_stats_path.exists());
 }
 
@@ -224,6 +251,7 @@ fn finalize_build_session_stats_persists_scoped_and_reports_daemon_stats_error()
         session_log_path: logs.join("session.log"),
         session_stats_path: logs.join("last-session-stats.json"),
         journal_path: logs.join("compile_journal.jsonl"),
+        fresh_units: Default::default(),
         final_stats: std::sync::OnceLock::new(),
     };
     let mut scoped = compile_stats(12);
@@ -343,4 +371,158 @@ fn cache_shutdown_computes_baseline_delta_and_removes_baseline() {
     assert_eq!(written["misses"], 2);
     assert_eq!(written["compilations"], 7);
     assert_eq!(written["session_id"], "sess-base-4615");
+    assert!(written.get("fresh_units").is_none());
+}
+
+#[test]
+fn finalize_and_shutdown_preserve_typed_fresh_units() {
+    let tmp = kernal_api::fs::TemporaryDirectory::new().expect("tempdir");
+    let logs = tmp.path().join("logs");
+    std::fs::create_dir_all(&logs).expect("logs dir");
+    let session = crate::build_cache_session::BuildCacheSession {
+        cache_dir: tmp.path().to_path_buf(),
+        session_id: "sess-5211-fresh".to_string(),
+        session_log_path: logs.join("session.log"),
+        session_stats_path: logs.join("last-session-stats.json"),
+        journal_path: logs.join("compile_journal.jsonl"),
+        fresh_units: std::sync::OnceLock::from(9),
+        final_stats: std::sync::OnceLock::new(),
+    };
+    finalize_build_session_stats_with(&session, Some(compile_stats(0)), || Ok(compile_stats(0)))
+        .expect("finalize fresh session");
+    let written: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(&session.session_stats_path).expect("read stats"),
+    )
+    .expect("json");
+    assert_eq!(written["fresh_units"], 9);
+
+    let mut live = compile_stats(2);
+    live.cache_hits = 2;
+    let mut notes = Vec::new();
+    let _ = crate::cache::session::resolve_shutdown_session_and_persist_stats(
+        tmp.path(),
+        Some("sess-5211-fresh"),
+        Some(&live),
+        &mut notes,
+    )
+    .expect("shutdown carries fresh_units");
+    let after: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(&session.session_stats_path).expect("read stats after shutdown"),
+    )
+    .expect("json");
+    assert_eq!(after["fresh_units"], 9);
+}
+
+/// soldr#5665: post-build `compile_stats` hitting `NotRunning` or
+/// `UnexpectedEof` after a successful build whose daemon already exited cleanly
+/// must classify as `CleanDaemonExit` (debug trace only, no forbidden
+/// `soldr: warning:` tripping `#5437`), while unclean exits, protocol errors,
+/// or failed builds still warn loudly (`#4982`).
+#[test]
+fn classify_compile_stats_error_distinguishes_clean_shutdown_from_real_failures() {
+    use crate::daemon::client::ClientError;
+    use crate::daemon::lifecycle::{
+        append_lifecycle_event, record_daemon_exit, DaemonExitReason, DaemonExitRecord,
+        LifecycleEventKind,
+    };
+
+    let tmp = kernal_api::fs::TemporaryDirectory::new().expect("tempdir");
+    let paths = crate::core::SoldrPaths::with_root(tmp.path().to_path_buf());
+    let sock = tmp.path().join("soldr-daemon.sock");
+
+    // No lifecycle journal -> must warn even on NotRunning.
+    assert!(matches!(
+        classify_compile_stats_error(&paths, &sock, &ClientError::NotRunning, true),
+        CompileStatsQueryError::Warning(_)
+    ));
+
+    // Clean idle exit recorded -> NotRunning and UnexpectedEof on a successful
+    // build classify as CleanDaemonExit.
+    record_daemon_exit(
+        &paths,
+        &DaemonExitRecord::new(100, DaemonExitReason::IdleTimeout),
+    );
+    append_lifecycle_event(&paths, LifecycleEventKind::DiedIdle);
+    assert!(matches!(
+        classify_compile_stats_error(&paths, &sock, &ClientError::NotRunning, true),
+        CompileStatsQueryError::CleanDaemonExit(_)
+    ));
+    let eof = ClientError::Io(std::io::Error::new(
+        std::io::ErrorKind::UnexpectedEof,
+        "eof",
+    ));
+    assert!(matches!(
+        classify_compile_stats_error(&paths, &sock, &eof, true),
+        CompileStatsQueryError::CleanDaemonExit(_)
+    ));
+
+    // Failed build -> still warns even after clean daemon exit.
+    assert!(matches!(
+        classify_compile_stats_error(&paths, &sock, &ClientError::NotRunning, false),
+        CompileStatsQueryError::Warning(_)
+    ));
+
+    // Real protocol error -> still warns even on successful build.
+    assert!(matches!(
+        classify_compile_stats_error(
+            &paths,
+            &sock,
+            &ClientError::Protocol("corrupt frame".into()),
+            true,
+        ),
+        CompileStatsQueryError::Warning(_)
+    ));
+
+    // Unclean daemon exit (signal/crash) -> still warns loudly.
+    append_lifecycle_event(&paths, LifecycleEventKind::Spawn);
+    record_daemon_exit(
+        &paths,
+        &DaemonExitRecord::new(101, DaemonExitReason::Signal),
+    );
+    append_lifecycle_event(&paths, LifecycleEventKind::DiedSignalFast);
+    assert!(matches!(
+        classify_compile_stats_error(&paths, &sock, &ClientError::NotRunning, true),
+        CompileStatsQueryError::Warning(_)
+    ));
+}
+
+#[test]
+fn finalize_build_session_stats_classified_suppresses_warning_only_on_clean_daemon_exit() {
+    let tmp = kernal_api::fs::TemporaryDirectory::new().expect("tempdir");
+    let logs = tmp.path().join("logs");
+    std::fs::create_dir_all(&logs).expect("logs dir");
+    let session = crate::build_cache_session::BuildCacheSession {
+        cache_dir: tmp.path().to_path_buf(),
+        session_id: "sess-5665-clean".to_string(),
+        session_log_path: logs.join("session.log"),
+        session_stats_path: logs.join("last-session-stats.json"),
+        journal_path: logs.join("compile_journal.jsonl"),
+        fresh_units: Default::default(),
+        final_stats: std::sync::OnceLock::new(),
+    };
+
+    // Case 1: scoped=None + CleanDaemonExit -> CleanDaemonExit (no stderr warning).
+    let outcome = finalize_build_session_stats_classified(&session, None, || {
+        Err(CompileStatsQueryError::CleanDaemonExit("NotRunning".into()))
+    });
+    assert!(matches!(outcome, FinalizeStatsOutcome::CleanDaemonExit(_)));
+
+    // Case 2: scoped=Some + CleanDaemonExit -> writes last-session-stats.json
+    // AND returns CleanDaemonExit (no stderr warning).
+    let mut scoped = compile_stats(4);
+    scoped.cache_hits = 3;
+    scoped.cache_misses = 1;
+    let outcome = finalize_build_session_stats_classified(&session, Some(scoped), || {
+        Err(CompileStatsQueryError::CleanDaemonExit(
+            "UnexpectedEof".into(),
+        ))
+    });
+    assert!(matches!(outcome, FinalizeStatsOutcome::CleanDaemonExit(_)));
+    assert!(session.session_stats_path.exists());
+    let written: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(&session.session_stats_path).expect("read stats"),
+    )
+    .expect("json");
+    assert_eq!(written["hits"], 3);
+    assert_eq!(written["misses"], 1);
 }

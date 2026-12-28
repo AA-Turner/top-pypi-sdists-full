@@ -45,14 +45,8 @@
 // the kernels with no torch and no host wrappers). The single-token codec
 // and bypass entries then run from the once-per-torch launch pipeline
 // (_turbo_attn_decode_host.h), which the in-process entries below share.
-#if !defined(TQ_DEVICE_ONLY)
-#include <torch/extension.h>
-#endif
 #include <cuda_bf16.h>
 #include <cuda_runtime.h>
-#if !defined(TQ_DEVICE_ONLY)
-#include <c10/cuda/CUDAStream.h>
-#endif
 #include <cmath>
 #include <cfloat>
 #include "_turbo_attn_decode_meta.h"
@@ -1508,6 +1502,32 @@ tq_decode_unified_splitk_kernel(
                       "several heads per warp need the reduce-scatter score path");
         __shared__ __align__(16) float
             s_tile_p[kScoreScatter ? kWarps : 1][kScoreScatter ? kVals : 1];
+#if TQ_RING
+        __shared__ int s_comb_loc;
+        if (ty == 0 && tx == 0) s_comb_loc = -1;
+        auto comb_emit_simt_lse = [&](int head_idx, float m_val, float p_sum) {
+            if constexpr (std::is_same_v<Loader, TkvDecodeLoader>) {
+                if (tx == 0 && loader_tensors.ring_mass != nullptr && s_comb_loc >= 0) {
+                    const int max_qh = loader_tensors.ring_mass[1];
+                    if (head_idx < max_qh) {
+                        const int total_ch = loader_tensors.ring_mass[2] * loader_tensors.ring_mass[0];
+                        const int max_s = loader_tensors.ring_mass[3];
+                        float* clse_ptr = reinterpret_cast<float*>(
+                            loader_tensors.ring_mass + 4 + 2 * total_ch + max_s)
+                            + (int64_t)s_comb_loc * max_qh + head_idx;
+                        const float tile_lse = (p_sum > 0.0f) ? (m_val + __logf(p_sum)) : -1e10f;
+                        const float prev = *clse_ptr;
+                        if (prev < -1e20f) {
+                            *clse_ptr = tile_lse;
+                        } else {
+                            const float mx = fmaxf(prev, tile_lse);
+                            *clse_ptr = mx + __logf(__expf(prev - mx) + __expf(tile_lse - mx));
+                        }
+                    }
+                }
+            }
+        };
+#endif
         // Per-tile compute body (Q.K^T scores + online softmax/V), shared
         // by the direct and register-prefetch staging loops below.
         auto compute_tile = [&](int tile_start) {
@@ -1596,6 +1616,20 @@ tq_decode_unified_splitk_kernel(
                                                                   s_tile_p[ty][t * kHpw + h]);
                         }
                     }
+#if TQ_RING
+                    if constexpr (std::is_same_v<Loader, TkvDecodeLoader>) {
+                        if (tx == 0 && loader_tensors.ring_mass != nullptr && s_comb_loc >= 0) {
+                            #pragma unroll
+                            for (int h = 0; h < kHpw; ++h) {
+                                float p_sum = 0.0f;
+                                #pragma unroll
+                                for (int t = 0; t < TILE_TOKENS; ++t)
+                                    if (mask & (1u << t)) p_sum += s_tile_p[ty][t * kHpw + h];
+                                comb_emit_simt_lse(qo_head0 + h, m_all[h], p_sum);
+                            }
+                        }
+                    }
+#endif
                 }
                 __syncthreads();
                 return;
@@ -1685,14 +1719,24 @@ tq_decode_unified_splitk_kernel(
                         }
                     }
                     tq_softmax_tile_rescale<VEC_SIZE>(m_state, d_state, o_reg, m_tile);
+#if TQ_RING
+                    float comb_ps = 0.0f;
+#endif
                     #pragma unroll
                     for (int t = 0; t < TILE_TOKENS; ++t) {
                         if (mask & (1u << t)) {
                             float vvals[VEC_SIZE];
                             tq_load_smem_vec<VEC_SIZE>(vvals, v_smem + t * smem_stride, tx);
-                            tq_softmax_tile_accum<VEC_SIZE>(d_state, o_reg, vvals, s[t], m_state);
+                            const float p_tok = __expf(s[t] - m_state);
+#if TQ_RING
+                            comb_ps += p_tok;
+#endif
+                            tq_softmax_tile_accum_p<VEC_SIZE>(d_state, o_reg, vvals, p_tok);
                         }
                     }
+#if TQ_RING
+                    comb_emit_simt_lse(qo_head0, m_state, comb_ps);
+#endif
                 }
             } else {
                 #pragma unroll
@@ -1833,6 +1877,73 @@ tq_decode_unified_splitk_kernel(
             if (walk_hi > walk_lo) {
                 const int first = (walk_lo / TILE_TOKENS) * TILE_TOKENS;
                 constexpr int RPW_Z = (TILE_TOKENS + kWarps - 1) / kWarps;
+                const bool comb_c16 = (loader_tensors.ring_w < 0) && ((page_size & 15) == 0);
+                if (comb_c16 && kUsePrefetch) {
+                    // Prefetched comb_c16_s walk: overlaps DRAM fetch of tile t+1
+                    // (archival codes via 8 KB L1-resident bitmap miss OR ring s8 on hit)
+                    // with compute_tile(t), matching the fifo codec walk's pipeline.
+                    typename Loader::template RawKV<K_BIT_WIDTH, V_BIT_WIDTH, VEC_SIZE> kraw[RPW_Z];
+                    TkvDecodeLoader::RingRaw<VEC_SIZE> rraw[RPW_Z];
+                    int rbase[RPW_Z];
+                    auto fetch_comb_tile = [&](int ts) {
+                        #pragma unroll
+                        for (int r = 0; r < RPW_Z; ++r) {
+                            const int tit = ty + r * kWarps;
+                            if (tit >= TILE_TOKENS) break;
+                            const int t = ts + tit;
+                            rbase[r] = -1;
+                            if (t >= walk_lo && t < walk_hi) {
+                                int pidx, entry;
+                                tq_compute_page_entry(t, p_start, page_size, page_indices, pidx, entry);
+                                const int base = TkvDecodeLoader::ring_chunk_base(
+                                    loader_tensors, (int64_t)pidx * page_size + (entry & ~15));
+                                if (base >= 0) {
+                                    rbase[r] = base;
+                                    TkvDecodeLoader::fetch_ring_raw<VEC_SIZE>(
+                                        rraw[r], loader_tensors, base + (entry & 15),
+                                        kv_head_idx, num_kv_heads, head_dim, tx);
+                                } else {
+                                    Loader::template fetch_kv_raw<K_BIT_WIDTH, V_BIT_WIDTH, VEC_SIZE>(
+                                        kraw[r], cache, pidx, page_stride, entry, token_stride,
+                                        kv_head_idx, tx, loader_tensors);
+                                }
+                            }
+                        }
+                    };
+                    fetch_comb_tile(first);
+                    #pragma unroll 1
+                    for (int tile_start = first; tile_start < walk_hi; tile_start += TILE_TOKENS) {
+                        if (ty == 0 && tx == 0) {
+                            s_comb_loc = (rbase[0] >= 0) ? (rbase[0] >> TQ_RING_CHUNK_LOG2) : -1;
+                        }
+                        #pragma unroll
+                        for (int r = 0; r < RPW_Z; ++r) {
+                            const int tit = ty + r * kWarps;
+                            if (tit >= TILE_TOKENS) break;
+                            const int t = tile_start + tit;
+                            SmemDtype* k_row = k_smem + tit * smem_stride;
+                            SmemDtype* v_row = v_smem + tit * smem_stride;
+                            if (t >= walk_lo && t < walk_hi) {
+                                if (rbase[r] >= 0) {
+                                    TkvDecodeLoader::store_ring_from_raw<VEC_SIZE>(
+                                        k_row, v_row, tx, rraw[r]);
+                                } else {
+                                    Loader::template store_kv_smem_from_raw<
+                                        K_BIT_WIDTH, V_BIT_WIDTH, VEC_SIZE>(
+                                        k_row, v_row, tx, kraw[r], codec_smem, loader_tensors);
+                                }
+                            } else {
+                                tq_zero_smem_slice<VEC_SIZE>(k_row, tx);
+                                tq_zero_smem_slice<VEC_SIZE>(v_row, tx);
+                            }
+                        }
+                        __syncthreads();
+                        if (tile_start + TILE_TOKENS < walk_hi) {
+                            fetch_comb_tile(tile_start + TILE_TOKENS);
+                        }
+                        compute_tile(tile_start);  // ends on a barrier
+                    }
+                } else {
                 TkvDecodeLoader::RingRaw<VEC_SIZE> rraw[RPW_Z];
                 int rslot[RPW_Z];  // the row's slot, -1: read its codes
                 int rtag[RPW_Z];   // the tag of the ring row that slot maps to
@@ -1863,6 +1974,18 @@ tq_decode_unified_splitk_kernel(
                 fetch_ring_tile(first);
                 #pragma unroll 1
                 for (int tile_start = first; tile_start < walk_hi; tile_start += TILE_TOKENS) {
+                    if (ty == 0 && tx == 0) {
+                        int cloc = -1;
+                        if (loader_tensors.ring_mass != nullptr && comb_c16 && tile_start < walk_hi) {
+                            const int t_probe = max(tile_start, walk_lo);
+                            int pidx, entry;
+                            tq_compute_page_entry(t_probe, p_start, page_size, page_indices, pidx, entry);
+                            const int base = TkvDecodeLoader::ring_chunk_base(
+                                loader_tensors, (int64_t)pidx * page_size + (entry & ~15));
+                            if (base >= 0) cloc = base >> TQ_RING_CHUNK_LOG2;
+                        }
+                        s_comb_loc = cloc;
+                    }
                     #pragma unroll
                     for (int r = 0; r < RPW_Z; ++r) {
                         const int tit = ty + r * kWarps;
@@ -1899,6 +2022,7 @@ tq_decode_unified_splitk_kernel(
                     __syncthreads();
                     if (tile_start + TILE_TOKENS < walk_hi) fetch_ring_tile(tile_start + TILE_TOKENS);
                     compute_tile(tile_start);  // ends on a barrier
+                }
                 }
             }
         }
@@ -2526,7 +2650,46 @@ static constexpr int TQ_HEAD_DIM = VEC_SIZE * BDX;
 #define TQ_REDUCE_NCHUNK 1
 #endif
 
-template <int HEAD_DIM_OUT, bool EMIT_LSE = false, int NCHUNK = TQ_REDUCE_NCHUNK,
+// ── On-device comb_c16_s attention-mass fold (zero Python overhead, graph-safe) ──
+// Folds per-chunk LSEs emitted by ring-hit 16-token sub-tiles into running
+// (mass_sum, mass_cnt) using the final reduced (m_m, d_m) of this (batch, head),
+// and clears each consumed chunk_lse slot back to -1e30f so no memset is needed.
+__device__ __forceinline__ void tq_comb_fold_mass(
+    int32_t* ring_mass, int batch_idx, int qo_head_idx, int num_qo_heads,
+    float m_m, float d_m, int tx)
+{
+    if (ring_mass == nullptr) return;
+    const int k_chunks = ring_mass[0];
+    const int max_qo_heads = ring_mass[1];
+    const int lanes = ring_mass[2];
+    const int max_seqs = ring_mass[3];
+    if (batch_idx >= max_seqs || qo_head_idx >= max_qo_heads || k_chunks <= 0) return;
+    const int total_chunks = lanes * k_chunks;
+    float* mass_sum = reinterpret_cast<float*>(ring_mass + 4);
+    float* mass_cnt = mass_sum + total_chunks;
+    const int32_t* seq_lanes = ring_mass + 4 + 2 * total_chunks;
+    float* chunk_lse = reinterpret_cast<float*>(ring_mass + 4 + 2 * total_chunks + max_seqs);
+    const int lane = seq_lanes[batch_idx];
+    if (lane < 0 || lane >= lanes) return;
+    const float final_lse = (d_m > 0.0f) ? (m_m + __logf(d_m)) : 1e30f;
+    const float inv_hq = 1.0f / (float)num_qo_heads;
+    const int base_loc = lane * k_chunks;
+    for (int ci = tx; ci < k_chunks; ci += 32) {
+        const int loc = base_loc + ci;
+        const int64_t lse_idx = (int64_t)loc * max_qo_heads + qo_head_idx;
+        const float clse = chunk_lse[lse_idx];
+        if (clse > -1e20f) {
+            chunk_lse[lse_idx] = -1e30f;
+            const float prob = __expf(clse - final_lse);
+            atomicAdd(mass_sum + loc, prob * inv_hq);
+            if (qo_head_idx == 0) {
+                mass_cnt[loc] += 1.0f;
+            }
+        }
+    }
+}
+
+template <int HEAD_DIM_OUT, int NCHUNK = TQ_REDUCE_NCHUNK,
           auto STORE_MODE = false>
 __global__ void tq_splitk_reduce_kernel_split(
     const float* __restrict__ partial_o,
@@ -2562,7 +2725,8 @@ __global__ void tq_splitk_reduce_kernel_split(
     const int num_groups = 0,
     const int4* __restrict__ plan_seq = nullptr,
     const TqIoDtype* __restrict__ out_gate = nullptr,
-    const int out_gate_stride = 0)
+    const int out_gate_stride = 0,
+    int32_t* __restrict__ ring_mass = nullptr)
 {
     constexpr bool EMIT_PARTIAL = STORE_MODE == true;
     static_assert(HEAD_DIM_OUT % 32 == 0,
@@ -2795,12 +2959,15 @@ __global__ void tq_splitk_reduce_kernel_split(
                 }
             }
 
-            if constexpr (EMIT_LSE) {
+            if (lse_out != nullptr) {
                 if (tx == 0 && chunk == 0) {
                     float lse_val = (d_m > 0.0f) ? (m_m + __logf(d_m))
                                                  : -INFINITY;
                     lse_out[batch_idx * lse_stride_n + qo_head_idx] = lse_val;
                 }
+            }
+            if (ring_mass != nullptr && chunk == 0) {
+                tq_comb_fold_mass(ring_mass, batch_idx, qo_head_idx, num_qo_heads, m_m, d_m, tx);
             }
         }
     }
@@ -2819,7 +2986,7 @@ __global__ void tq_splitk_reduce_kernel_split(
 // matrix and gate are requested before the split walk, so their latency hides behind the partials' reads.
 // 256 threads: thread t owns output column j = t % HEAD_DIM and the k range [half * 64, half * 64 + 64).
 // ════════════════════════════════════════════════════════════════════
-template <int HEAD_DIM_OUT, bool EMIT_LSE>
+template <int HEAD_DIM_OUT>
 __global__ void tq_splitk_reduce_rot_kernel(
     const float* __restrict__ partial_o,
     const float* __restrict__ partial_lse,
@@ -2835,7 +3002,8 @@ __global__ void tq_splitk_reduce_rot_kernel(
     float*       __restrict__ lse_out,
     const int lse_stride_n,
     const int4* __restrict__ plan_seq,
-    TqRotGate rg)
+    TqRotGate rg,
+    int32_t* __restrict__ ring_mass = nullptr)
 {
     static_assert(HEAD_DIM_OUT == 128, "the fused rotation is written for 128-wide heads");
     constexpr int VEC = HEAD_DIM_OUT / 32;
@@ -2963,11 +3131,14 @@ __global__ void tq_splitk_reduce_rot_kernel(
             const int d = tx * VEC + i;
             s_x[d] = tq_elem2float(tq_float2elem<TqIoDtype>(o_m[i] * inv_d));
         }
-        if constexpr (EMIT_LSE) {
+        if (lse_out != nullptr) {
             if (tx == 0) {
                 float lse_val = (d_m > 0.0f) ? (m_m + __logf(d_m)) : -INFINITY;
                 lse_out[batch_idx * lse_stride_n + qo_head_idx] = lse_val;
             }
+        }
+        if (ring_mass != nullptr) {
+            tq_comb_fold_mass(ring_mass, batch_idx, qo_head_idx, num_qo_heads, m_m, d_m, tx);
         }
     }
     __syncthreads();
@@ -2996,7 +3167,7 @@ __global__ void tq_splitk_reduce_rot_kernel(
 // warps that load nothing. All the splits' loads are issued before the first
 // merge. Past a few splits one warp's serial merges cost more than they save,
 // and the block reduce serves (see tq_launch_split_reduce).
-template <int HEAD_DIM_OUT, bool EMIT_LSE, int VEC, int MAX_SPLITS>
+template <int HEAD_DIM_OUT, int VEC, int MAX_SPLITS>
 __global__ void tq_splitk_reduce_kernel_warp(
     const float* __restrict__ partial_o,
     const float* __restrict__ partial_lse,
@@ -3013,7 +3184,8 @@ __global__ void tq_splitk_reduce_kernel_warp(
     // reduce's order too (tq_merge_slots_in_reduce_order).
     const int4* __restrict__ plan_seq = nullptr,
     const TqIoDtype* __restrict__ out_gate = nullptr,
-    const int out_gate_stride = 0)
+    const int out_gate_stride = 0,
+    int32_t* __restrict__ ring_mass = nullptr)
 {
     static_assert(MAX_SPLITS <= 8, "one split per warp of the block reduce");
     constexpr int VEC_FULL = HEAD_DIM_OUT / 32;
@@ -3109,10 +3281,13 @@ __global__ void tq_splitk_reduce_kernel_warp(
                 tq_float2elem<TqIoDtype>(val);
         }
     }
-    if constexpr (EMIT_LSE) {
+    if (lse_out != nullptr) {
         if (tx == 0 && chunk == 0)
             lse_out[batch_idx * lse_stride_n + qo_head_idx] =
                 (d_m > 0.0f) ? (m_m + __logf(d_m)) : -INFINITY;
+    }
+    if (ring_mass != nullptr && chunk == 0) {
+        tq_comb_fold_mass(ring_mass, batch_idx, qo_head_idx, num_qo_heads, m_m, d_m, tx);
     }
 }
 
@@ -3137,7 +3312,7 @@ __global__ void tq_splitk_reduce_kernel_warp(
 // SMEM (dynamic): 2*NWARPS lse floats + NWARPS*32*VEC o floats. At
 // NWARPS=1, HEAD_DIM=128 (VEC=4) that is 2 + 128 = 130 fp32 = 520 B.
 // ════════════════════════════════════════════════════════════════════
-template <int HEAD_DIM_OUT, int NWARPS, bool EMIT_LSE = false>
+template <int HEAD_DIM_OUT>
 __global__ void tq_splitk_reduce_kernel_split_mtp(
     const float* __restrict__ partial_o,
     const float* __restrict__ partial_lse,
@@ -3157,12 +3332,12 @@ __global__ void tq_splitk_reduce_kernel_split_mtp(
 {
     static_assert(HEAD_DIM_OUT % 32 == 0,
                   "HEAD_DIM_OUT must be a multiple of 32");
-    static_assert((NWARPS & (NWARPS - 1)) == 0, "NWARPS must be power of 2");
     constexpr int VEC = HEAD_DIM_OUT / 32;
+    const int nwarps = blockDim.y;
 
     const int bx = blockIdx.x;
     const int tx = threadIdx.x;        // lane within warp (0..31)
-    const int wy = threadIdx.y;        // warp index (0..NWARPS-1)
+    const int wy = threadIdx.y;        // warp index (0..nwarps-1)
 
     int t0 = bx;
     const int qo_head_idx = t0 % num_qo_heads;
@@ -3192,8 +3367,8 @@ __global__ void tq_splitk_reduce_kernel_split_mtp(
     for (int i = 0; i < VEC; ++i) o_acc[i] = 0.0f;
     float m_acc = -1e30f, d_acc = 0.0f;
 
-    // Strided walk: warp wy reads splits wy, wy+NWARPS, wy+2*NWARPS, ...
-    for (int s = wy; s < num_splits; s += NWARPS) {
+    // Strided walk: warp wy reads splits wy, wy+nwarps, wy+2*nwarps, ...
+    for (int s = wy; s < num_splits; s += nwarps) {
         int loff = batch_idx * lse_stride_batch_p
                  + s * lse_stride_split_p
                  + row * lse_stride_row_p
@@ -3224,8 +3399,8 @@ __global__ void tq_splitk_reduce_kernel_split_mtp(
     //   smem_lse[NWARPS][2]      (m, d) per warp
     //   smem_o[NWARPS][32][VEC]  o-vec per warp, lane-major
     extern __shared__ float smem[];
-    float* smem_lse = smem;                    // 2 * NWARPS floats
-    float* smem_o   = smem + 2 * NWARPS;       // NWARPS * 32 * VEC floats
+    float* smem_lse = smem;                    // 2 * nwarps floats
+    float* smem_o   = smem + 2 * nwarps;       // nwarps * 32 * VEC floats
 
     if (tx == 0) {
         smem_lse[wy * 2 + 0] = m_acc;
@@ -3237,15 +3412,15 @@ __global__ void tq_splitk_reduce_kernel_split_mtp(
     }
     __syncthreads();
 
-    // Warp 0 reads all NWARPS partials and merges. Other warps idle.
+    // Warp 0 reads all nwarps partials and merges. Other warps idle.
     if (wy == 0) {
         float m_m = -1e30f, d_m = 0.0f;
         float o_m[VEC];
         #pragma unroll
         for (int i = 0; i < VEC; ++i) o_m[i] = 0.0f;
 
-        #pragma unroll
-        for (int w = 0; w < NWARPS; ++w) {
+        #pragma unroll 1
+        for (int w = 0; w < nwarps; ++w) {
             float m_s = smem_lse[w * 2 + 0];
             float d_s = smem_lse[w * 2 + 1];
             if (d_s == 0.0f) continue;
@@ -3282,7 +3457,7 @@ __global__ void tq_splitk_reduce_kernel_split_mtp(
             }
         }
 
-        if constexpr (EMIT_LSE) {
+        if (lse_out != nullptr) {
             if (tx == 0) {
                 float lse_val = (d_m > 0.0f) ? (m_m + __logf(d_m))
                                              : -INFINITY;
@@ -3307,516 +3482,20 @@ using ActiveRangePolicy = RangePolicy_FullAttention;
 #include "_turbo_attn_decode_kernels.cuh"
 
 #ifndef TQ_DEVICE_ONLY
-// ════════════════════════════════════════════════════════════════════
-// Host wrappers. A device-only module (tkv/kernels/_devmod.py) compiles
-// the kernels above without torch; its instantiations and constants come
-// from _turbo_attn_decode_kernels.cuh.
-// ════════════════════════════════════════════════════════════════════
-#include "_turbo_attn_decode_host.h"
-
-// This build as the launch pipeline's variant: its own constants and the
-// host stubs of its kernels.
-static const tq_host::Variant& tq_decode_in_process_variant()
-{
-    static const tq_host::Variant* const v = [] {
-        auto* p = new tq_host::Variant();
-        p->m = tq_decode_meta_value();
-        p->k = tq_decode_kernel_table();
-        p->stubs = true;
-        p->file = "in-process decode extension";
-#if TQ_TABLE_CODEC
-        cudaFuncAttributes fa{};
-        cudaFuncGetAttributes(&fa, p->k.k[kTqAttendCodec]);
-        p->attend_static_smem = (int)fa.sharedSizeBytes;
-#endif
-        return p;
-    }();
-    return *v;
-}
-static const __nv_bfloat16* tq_oscar_matrix_ptr(
-    const c10::optional<torch::Tensor>& matrix_opt,
-    const char* name,
-    int num_qo_heads,
-    int head_dim,
-    int* group = nullptr)
-{
-    if (group != nullptr) *group = 1;
-    if (!matrix_opt.has_value()) return nullptr;
-    const torch::Tensor& matrix = matrix_opt.value();
-    TORCH_CHECK(matrix.is_cuda(), name, " must be a CUDA tensor");
-    TORCH_CHECK(matrix.scalar_type() == torch::kBFloat16, name, " must be bf16");
-    TORCH_CHECK(matrix.is_contiguous(), name, " must be contiguous");
-    TORCH_CHECK(matrix.dim() == 3, name, " must have shape (Hm, D, D)");
-    const int hm = (int)matrix.size(0);
-    TORCH_CHECK(hm > 0 && num_qo_heads % hm == 0
-                && (group != nullptr || hm == num_qo_heads)
-                && matrix.size(1) == head_dim && matrix.size(2) == head_dim,
-                name, " must have shape (", num_qo_heads,
-                group != nullptr ? " or a divisor of it" : "", ", ", head_dim,
-                ", ", head_dim, ")");
-    if (group != nullptr) *group = num_qo_heads / hm;
-    return reinterpret_cast<const __nv_bfloat16*>(matrix.data_ptr());
-}
-
-
-// s8 ring arguments of the codec decode entry points (see
-// TkvDecodeLoader::LoaderTensors), validated once for both.
-struct TqRingPtrs {
-    const int8_t* q = nullptr;
-    const float* s = nullptr;
-    const int32_t* tag = nullptr;
-    bool on = false;
-};
-
-static TqRingPtrs tq_ring_ptrs(
-    const c10::optional<torch::Tensor>& ring_q_opt,
-    const c10::optional<torch::Tensor>& ring_s_opt,
-    const c10::optional<torch::Tensor>& ring_tag_opt,
-    int num_kv_heads, int head_dim, int ring_w, int ring_entries)
-{
-    TqRingPtrs r;
-    r.on = ring_q_opt.has_value();
-    TORCH_CHECK(r.on == ring_s_opt.has_value() && r.on == ring_tag_opt.has_value(),
-                "s8 ring: pass ring_q, ring_s and ring_tag together");
-    if (!r.on) return r;
-    const auto& rq = ring_q_opt.value();
-    const auto& rs = ring_s_opt.value();
-    const auto& rt = ring_tag_opt.value();
-    TORCH_CHECK(TQ_RING, "s8 ring passed to a build compiled without TQ_RING");
-    TORCH_CHECK(VEC_SIZE < 16, "s8 ring covers head_dim <= 256");
-    TORCH_CHECK(TQ_VEC_SIZE_R == 0, "s8 ring does not cover the score-tail (partial rotary) layout");
-    const int64_t rows = ring_entries;
-    TORCH_CHECK(rq.scalar_type() == torch::kInt8 && rq.is_contiguous() && rq.dim() == 4
-                    && rq.size(0) == 2 && rq.size(1) == rows && rq.size(2) == num_kv_heads
-                    && rq.size(3) == head_dim,
-                "ring_q must be (2, entries, num_kv_heads, head_dim) int8");
-    TORCH_CHECK(rs.scalar_type() == torch::kFloat32 && rs.is_contiguous()
-                    && rs.numel() == 2 * rows * num_kv_heads,
-                "ring_s must be (2, rows, num_kv_heads) float32");
-    const int64_t want_tag = ring_w < 0 ? (rows + TQ_RING_MAP + (TQ_RING_MAP >> 5))
-                                        : (rows + TQ_RING_MAP);
-    TORCH_CHECK(rt.scalar_type() == torch::kInt32 && rt.is_contiguous() && rt.numel() == want_tag,
-                "ring_tag must be int32: one entry per ring row, chunk map"
-                " (plus kept bitmap when ring_w == -1)");
-    TORCH_CHECK((ring_w >= 1 || ring_w == -1) && ring_entries > 0,
-                "s8 ring: w >= 1 (or -1 for arbitrary-position), entries > 0");
-    r.q = rq.data_ptr<int8_t>();
-    r.s = rs.data_ptr<float>();
-    r.tag = rt.data_ptr<int32_t>();
-    return r;
-}
-
-#if TQ_ALIBI
-// The per-local-query-head slopes of an ALiBi build: one fp32 per query head.
-static const float* tq_alibi_ptr(const c10::optional<torch::Tensor>& opt, int num_qo_heads)
-{
-    TORCH_CHECK(opt.has_value(), "this kernel was compiled for ALiBi: alibi_slopes is required");
-    const torch::Tensor& t = opt.value();
-    TORCH_CHECK(t.is_cuda() && t.scalar_type() == torch::kFloat32 && t.is_contiguous()
-                    && t.dim() == 1 && t.size(0) == num_qo_heads,
-                "alibi_slopes must be a contiguous fp32 CUDA tensor of num_qo_heads = ",
-                num_qo_heads, " entries");
-    return t.data_ptr<float>();
-}
-#endif
 #if TQ_HEADPACK && TQ_SCORE_MOD
 #error "the head-packed phase 1 applies no soft-cap or ALiBi"
 #endif
 
-#if TQ_VEC_SIZE_R == 0
-// ════════════════════════════════════════════════════════════════════
-// C++ wrapper — TkvDecodeLoader entry point. Same signature as
-// `tq_decode_splitk` for drop-in replacement.
-// ════════════════════════════════════════════════════════════════════
-#if TQ_COMPILE_CODEC
-torch::Tensor tq_decode_unified_splitk(
-    torch::Tensor q, torch::Tensor kv_cache,
-    torch::Tensor k_centroids, torch::Tensor v_centroids,
-    torch::Tensor page_indices, torch::Tensor page_indptr,
-    torch::Tensor last_page_len, int num_kv_heads, int page_size,
-    int k_packed_off, int k_norm_off, int v_packed_off, int v_norm_off,
-    int k_packed_dim, int v_packed_dim,
-    int num_splits, c10::optional<torch::Tensor> out_opt,
-    int sliding_window,
-    c10::optional<torch::Tensor> aging_scores_out_opt,
-    int aging_window_start,
-    int w_track,
-    c10::optional<torch::Tensor> lse_out_opt,
-    c10::optional<torch::Tensor> attn_sink_opt,
-    c10::optional<torch::Tensor> q_prescale_opt,
-    c10::optional<torch::Tensor> oscar_q_opt,
-    c10::optional<torch::Tensor> oscar_out_opt,
-    int vec_dequant,
-    // Two-level phase-2 reduce: split `num_splits` into `reduce_groups`
-    // contiguous ranges, reduce each range to a group partial (extra
-    // kernel launch), then reduce the (few) group partials to the final
-    // output with the ordinary single-level reduce. 1 = single-level.
-    int reduce_groups = 1,
-    // s8 ring (see TkvDecodeLoader::LoaderTensors): ring_q (2, rows, H_kv, D)
-    // int8, ring_s (2, rows, H_kv) fp32 and ring_tag (rows,) int32, all three
-    // or none.
-    c10::optional<torch::Tensor> ring_q_opt = c10::nullopt,
-    c10::optional<torch::Tensor> ring_s_opt = c10::nullopt,
-    c10::optional<torch::Tensor> ring_tag_opt = c10::nullopt,
-    int ring_w = 0,
-    int ring_entries = 0,
-    // q already carries the OSCAR Q rotation (the compress-store's
-    // pre-transform launch rotated it with K and V): no launch here.
-    bool q_prerotated = false,
-    // Page-tail slots: bytes per token of a page's norm tail (0: norms in
-    // the row). See TkvDecodeLoader::LoaderTensors::norm_pull.
-    int norm_stride = 0,
-    // Length-balanced work list ((batch x (num_splits + 1) + batch, 4) int32,
-    // tkv.runtime.decode_plan) for this num_splits. Served by the tensor-core
-    // bodies only (they end in the kernel's finish()); any other build runs
-    // num_splits per sequence.
-    c10::optional<torch::Tensor> plan_opt = c10::nullopt
-#if TQ_ALIBI
-    , c10::optional<torch::Tensor> alibi_slopes_opt = c10::nullopt
-#endif
-#if TQ_RELBIAS
-    , c10::optional<torch::Tensor> rel_bias_r_opt = c10::nullopt,
-    c10::optional<torch::Tensor> rel_bias_p_opt = c10::nullopt,
-    c10::optional<torch::Tensor> rot_opt = c10::nullopt,
-    c10::optional<torch::Tensor> gate_opt = c10::nullopt
-#endif
-    )
+void tkv_decode_inproc(TqDecodeMeta* m, TqDecodeKernels* k, int* attend_static_smem)
 {
-    return tq_host::decode_codec(
-        tq_decode_in_process_variant(), q, kv_cache, k_centroids, v_centroids, page_indices,
-        page_indptr, last_page_len, num_kv_heads, page_size, k_packed_off, k_norm_off,
-        v_packed_off, v_norm_off, k_packed_dim, v_packed_dim, num_splits, out_opt,
-        sliding_window, aging_scores_out_opt, aging_window_start, w_track, lse_out_opt,
-        attn_sink_opt, q_prescale_opt, oscar_q_opt, oscar_out_opt, vec_dequant, reduce_groups,
-        ring_q_opt, ring_s_opt, ring_tag_opt, ring_w, ring_entries, q_prerotated, norm_stride,
-        plan_opt,
-#if TQ_ALIBI
-        alibi_slopes_opt, c10::nullopt, c10::nullopt
-#elif TQ_RELBIAS
-        c10::nullopt, rel_bias_r_opt, rel_bias_p_opt, rot_opt, gate_opt
-#else
-        c10::nullopt, c10::nullopt, c10::nullopt
+    *m = tq_decode_meta_value();
+    *k = tq_decode_kernel_table();
+    *attend_static_smem = 0;
+#if TQ_TABLE_CODEC
+    cudaFuncAttributes fa{};
+    if (cudaFuncGetAttributes(&fa, k->k[kTqAttendCodec]) == cudaSuccess) {
+        *attend_static_smem = (int)fa.sharedSizeBytes;
+    }
 #endif
-    );
 }
-#endif
-
-
-// ════════════════════════════════════════════════════════════════════
-// C++ wrapper — BypassDecodeLoader entry point. Same signature as
-// `tq_decode_splitk_bypass` for drop-in replacement.
-// ════════════════════════════════════════════════════════════════════
-#if TQ_COMPILE_BYPASS
-// The scalar type this translation unit's `TqIoDtype` names, and the check
-// the bypass wrappers make against it.
-//
-// The slab is handed in as `uint8`, so nothing about it says which 16-bit
-// type its bytes are; Q and O are the only typed tensors on this path and
-// the engine builds all three from one model dtype. Checking them is
-// therefore how a slab built for the other type is caught — by
-// construction there is no byte to test.
-static constexpr auto TQ_IO_SCALAR = TQ_IO_FP16 ? torch::kHalf : torch::kBFloat16;
-
-static void tq_check_bypass_io_dtype(const torch::Tensor& q, const torch::Tensor& out)
-{
-    TORCH_CHECK(q.scalar_type() == TQ_IO_SCALAR,
-        "unified-splitk bypass: q is ", q.scalar_type(),
-        " but this kernel was compiled for ", TQ_IO_SCALAR,
-        ". The paged K/V slab carries no dtype tag and bf16/fp16 are the "
-        "same width, so a mismatch here would be read as the compiled type "
-        "rather than converted. Compile the arm that matches the model.");
-    TORCH_CHECK(out.scalar_type() == TQ_IO_SCALAR,
-        "unified-splitk bypass: out is ", out.scalar_type(),
-        " but this kernel was compiled for ", TQ_IO_SCALAR);
-}
-
-torch::Tensor tq_decode_unified_splitk_bypass(
-    torch::Tensor q, torch::Tensor kv_cache,
-    torch::Tensor page_indices, torch::Tensor page_indptr,
-    torch::Tensor last_page_len, int num_kv_heads, int page_size,
-    int k_off, int v_off,
-    int num_splits, c10::optional<torch::Tensor> out_opt,
-    int sliding_window,
-    c10::optional<torch::Tensor> lse_out_opt,
-    c10::optional<torch::Tensor> attn_sink_opt,
-    c10::optional<torch::Tensor> q_prescale_opt,
-    // See `tq_decode_unified_splitk`'s `reduce_groups` doc.
-    int reduce_groups = 1,
-    // Length-balanced work list, as `tq_decode_unified_splitk`'s `plan_opt`:
-    // served by the tensor-core bodies only; any other build runs num_splits
-    // per sequence.
-    c10::optional<torch::Tensor> plan_opt = c10::nullopt,
-    float q_scale = 1.0f
-#if TQ_ALIBI
-    , c10::optional<torch::Tensor> alibi_slopes_opt = c10::nullopt
-#endif
-#if TQ_RELBIAS
-    , c10::optional<torch::Tensor> rel_bias_r_opt = c10::nullopt,
-    c10::optional<torch::Tensor> rel_bias_p_opt = c10::nullopt,
-    c10::optional<torch::Tensor> rot_opt = c10::nullopt,
-    c10::optional<torch::Tensor> gate_opt = c10::nullopt
-#endif
-    )
-{
-    return tq_host::decode_bypass(
-        tq_decode_in_process_variant(), q, kv_cache, page_indices, page_indptr, last_page_len,
-        num_kv_heads, page_size, k_off, v_off, num_splits, out_opt, sliding_window, lse_out_opt,
-        attn_sink_opt, q_prescale_opt, reduce_groups, plan_opt, q_scale,
-#if TQ_ALIBI
-        alibi_slopes_opt, c10::nullopt, c10::nullopt
-#elif TQ_RELBIAS
-        c10::nullopt, rel_bias_r_opt, rel_bias_p_opt, rot_opt, gate_opt
-#else
-        c10::nullopt, c10::nullopt, c10::nullopt
-#endif
-    );
-}
-#endif
-
-
-// ════════════════════════════════════════════════════════════════════
-// C++ wrapper — BypassLatentMqaDecodeLoader entry point: bypass over a
-// shared latent the model itself quantized, exported as
-// ``tq_decode_unified_splitk_latent_mqa``.
-//
-// Q is one raw bf16 row of the FULL latent width; the softmax scale is
-// applied in-kernel (BypassLatentMqaDecodeLoader::apply_q_scale). There is
-// no codec rotation on this path, so the output needs no un-rotation either.
-//
-// ``num_kv_heads`` is the number of Q-head GROUPS, not KV heads: one
-// latent per token serves every Q head and the Loader ignores
-// ``kv_head_idx``. num_qo_heads = num_kv_heads * TQ_GQA_RATIO.
-//
-// Out shape: (N, num_qo_heads, TQ_HEAD_DIM) bf16.
-// ════════════════════════════════════════════════════════════════════
-#if TQ_COMPILE_LATENT_MQA
-torch::Tensor tq_decode_unified_splitk_latent_mqa(
-    torch::Tensor q, torch::Tensor kv_cache,
-    torch::Tensor page_indices, torch::Tensor page_indptr,
-    torch::Tensor last_page_len, int num_kv_heads, int page_size,
-    int nope_off, int scale_off, int rope_off, int nope_dim, int group,
-    double scale,
-    int num_splits, c10::optional<torch::Tensor> out_opt,
-    int sliding_window,
-    c10::optional<torch::Tensor> lse_out_opt,
-    c10::optional<torch::Tensor> attn_sink_opt,
-    int reduce_groups = 1)
-{
-    return tq_host::decode_latent_mqa(
-        tq_decode_in_process_variant(), q, kv_cache, page_indices, page_indptr, last_page_len,
-        num_kv_heads, page_size, nope_off, scale_off, rope_off, nope_dim, group, scale,
-        num_splits, out_opt, sliding_window, lse_out_opt, attn_sink_opt, reduce_groups);
-}
-#endif  // TQ_COMPILE_LATENT_MQA
-
-
-#endif  // TQ_VEC_SIZE_R == 0
-
-
-#if TQ_VEC_SIZE_R > 0
-// ════════════════════════════════════════════════════════════════════
-// C++ wrapper — MlaDecodeLoader entry point (shared-KV / MLA), exported
-// as ``tq_decode_unified_splitk_mla``.
-//
-// Q is the packed row [HEAD_DIM_V | TAIL_DIM] bf16, NoPE first. The
-// NoPE half must already be Q-rotated; the softmax scale is applied
-// in-kernel (MlaDecodeLoader::apply_q_scale) to both halves.
-//
-// ``num_kv_heads`` is the number of Q-head GROUPS, not KV heads: MLA has
-// exactly one shared KV entry per token and the Loader ignores
-// ``kv_head_idx`` when addressing the slot. num_qo_heads = num_kv_heads
-// * TQ_GQA_RATIO, which is what decouples the CTA warp count from the
-// model's head count.
-//
-// Out shape: (N, num_qo_heads, HEAD_DIM_V) bf16, rotated space.
-// ════════════════════════════════════════════════════════════════════
-torch::Tensor tq_decode_unified_splitk_mla(
-    torch::Tensor q, torch::Tensor kv_cache,
-    torch::Tensor k_centroids,
-    torch::Tensor page_indices, torch::Tensor page_indptr,
-    torch::Tensor last_page_len, int num_kv_heads, int page_size,
-    int k_packed_off, int k_norm_off, int rope_off, int k_packed_dim,
-    double scale,
-    int num_splits, c10::optional<torch::Tensor> out_opt,
-    int sliding_window,
-    c10::optional<torch::Tensor> lse_out_opt,
-    c10::optional<torch::Tensor> attn_sink_opt,
-    int reduce_groups = 1, int fill_rows = 0)
-{
-    return tq_host::decode_mla(
-        tq_decode_in_process_variant(), q, kv_cache, k_centroids, page_indices, page_indptr,
-        last_page_len, num_kv_heads, page_size, k_packed_off, k_norm_off, rope_off, k_packed_dim,
-        scale, num_splits, out_opt, sliding_window, lse_out_opt, attn_sink_opt, reduce_groups,
-        fill_rows);
-}
-#endif  // TQ_VEC_SIZE_R > 0
-
-
-// ════════════════════════════════════════════════════════════════════
-// MTP active OutputPolicy — selected at compile time from TQ_BLOCK_M.
-// The Python launcher compiles one .so per M in 2..mtp_block_m_ceiling() (at most 12).
-//
-// The MTP host entries below are guarded on TQ_BLOCK_M > 1: the
-// single-token (BLOCK_M=1) build compiles the SAME .cu but only exports
-// the single-token wrappers, and instantiating OutputPolicy_MTP<1>
-// there is dead code. Gating keeps the M=1 .so free of the MTP kernel
-// instantiations.
-// ════════════════════════════════════════════════════════════════════
-#if TQ_BLOCK_M > 1
-using ActiveMTPOutputPolicy = OutputPolicy_MTP<TQ_BLOCK_M, MTP_ROW_TILE>;
-
-
-#if TQ_VEC_SIZE_R == 0
-// ════════════════════════════════════════════════════════════════════
-// C++ wrapper — TkvDecodeLoader MTP entry point, exported as
-// ``tq_decode_splitk_mtp``.
-//
-// Q shape: (num_seqs, block_m, num_qo_heads, head_dim) bf16.
-// Out shape: (num_seqs, block_m, num_qo_heads, head_dim) bf16.
-// ════════════════════════════════════════════════════════════════════
-#if TQ_COMPILE_CODEC
-torch::Tensor tq_decode_splitk_mtp(
-    torch::Tensor q, torch::Tensor kv_cache,
-    torch::Tensor k_centroids, torch::Tensor v_centroids,
-    torch::Tensor page_indices, torch::Tensor page_indptr,
-    torch::Tensor last_page_len, int num_kv_heads, int page_size,
-    int k_packed_off, int k_norm_off, int v_packed_off, int v_norm_off,
-    int k_packed_dim, int v_packed_dim,
-    int num_splits, c10::optional<torch::Tensor> out_opt,
-    int sliding_window,
-    c10::optional<torch::Tensor> aging_scores_out_opt,
-    int aging_window_start,
-    int w_track,
-    c10::optional<torch::Tensor> lse_out_opt,
-    c10::optional<torch::Tensor> attn_sink_opt,
-    c10::optional<torch::Tensor> q_prescale_opt,
-    c10::optional<torch::Tensor> oscar_q_opt,
-    c10::optional<torch::Tensor> oscar_out_opt,
-    int vec_dequant,
-    c10::optional<torch::Tensor> ring_q_opt = c10::nullopt,
-    c10::optional<torch::Tensor> ring_s_opt = c10::nullopt,
-    c10::optional<torch::Tensor> ring_tag_opt = c10::nullopt,
-    int ring_w = 0,
-    int ring_entries = 0,
-    int norm_stride = 0,
-    int reduce_nwarps = 1,
-    c10::optional<torch::Tensor> page_token_mask_opt = c10::nullopt
-#if TQ_ALIBI
-    , c10::optional<torch::Tensor> alibi_slopes_opt = c10::nullopt
-#endif
-#if TQ_RELBIAS
-    , c10::optional<torch::Tensor> rel_bias_r_opt = c10::nullopt,
-    c10::optional<torch::Tensor> rel_bias_p_opt = c10::nullopt,
-    c10::optional<torch::Tensor> rot_opt = c10::nullopt,
-    c10::optional<torch::Tensor> gate_opt = c10::nullopt
-#endif
-    )
-{
-    return tq_host::decode_mtp_codec(
-        tq_decode_in_process_variant(), q, kv_cache, k_centroids, v_centroids, page_indices,
-        page_indptr, last_page_len, num_kv_heads, page_size, k_packed_off, k_norm_off,
-        v_packed_off, v_norm_off, k_packed_dim, v_packed_dim, num_splits, out_opt,
-        sliding_window, aging_scores_out_opt, aging_window_start, w_track, lse_out_opt,
-        attn_sink_opt, q_prescale_opt, oscar_q_opt, oscar_out_opt, vec_dequant, ring_q_opt,
-        ring_s_opt, ring_tag_opt, ring_w, ring_entries, norm_stride, reduce_nwarps,
-        page_token_mask_opt,
-#if TQ_ALIBI
-        alibi_slopes_opt, c10::nullopt, c10::nullopt
-#elif TQ_RELBIAS
-        c10::nullopt, rel_bias_r_opt, rel_bias_p_opt, rot_opt, gate_opt
-#else
-        c10::nullopt, c10::nullopt, c10::nullopt
-#endif
-    );
-}
-#endif
-
-
-// ════════════════════════════════════════════════════════════════════
-// C++ wrapper — BypassDecodeLoader MTP entry point, exported as
-// ``tq_decode_splitk_mtp_bypass``.
-//
-// Raw bf16 paged KV (no codec): the slot stores K then V at byte
-// offsets (k_off, v_off); the BypassDecodeLoader struct strides into
-// them directly. Mirrors ``tq_decode_splitk_mtp`` for the BLOCK_M / MTP
-// launch geometry + per-row split-buffer reduce, and
-// ``tq_decode_unified_splitk_bypass`` for the loader/tensor-arg
-// handling (no centroids/norms, no aging-score emit). Q is RAW (caller
-// pre-scales by softmax_scale), matching the single-token bypass
-// calling convention.
-//
-// Q shape: (num_seqs, block_m, num_qo_heads, head_dim) bf16.
-// Out shape: (num_seqs, block_m, num_qo_heads, head_dim) bf16.
-// ════════════════════════════════════════════════════════════════════
-#if TQ_COMPILE_BYPASS
-torch::Tensor tq_decode_splitk_mtp_bypass(
-    torch::Tensor q, torch::Tensor kv_cache,
-    torch::Tensor page_indices, torch::Tensor page_indptr,
-    torch::Tensor last_page_len, int num_kv_heads, int page_size,
-    int k_off, int v_off,
-    int num_splits, c10::optional<torch::Tensor> out_opt,
-    int sliding_window,
-    c10::optional<torch::Tensor> lse_out_opt,
-    c10::optional<torch::Tensor> attn_sink_opt,
-    c10::optional<torch::Tensor> q_prescale_opt,
-    float q_scale = 1.0f,
-    int reduce_nwarps = 1
-#if TQ_ALIBI
-    , c10::optional<torch::Tensor> alibi_slopes_opt = c10::nullopt
-#endif
-#if TQ_RELBIAS
-    , c10::optional<torch::Tensor> rel_bias_r_opt = c10::nullopt,
-    c10::optional<torch::Tensor> rel_bias_p_opt = c10::nullopt,
-    c10::optional<torch::Tensor> rot_opt = c10::nullopt,
-    c10::optional<torch::Tensor> gate_opt = c10::nullopt
-#endif
-    )
-{
-    return tq_host::decode_mtp_bypass(
-        tq_decode_in_process_variant(), q, kv_cache, page_indices, page_indptr, last_page_len,
-        num_kv_heads, page_size, k_off, v_off, num_splits, out_opt, sliding_window, lse_out_opt,
-        attn_sink_opt, q_prescale_opt, q_scale, reduce_nwarps,
-#if TQ_ALIBI
-        alibi_slopes_opt, c10::nullopt, c10::nullopt
-#elif TQ_RELBIAS
-        c10::nullopt, rel_bias_r_opt, rel_bias_p_opt, rot_opt, gate_opt
-#else
-        c10::nullopt, c10::nullopt, c10::nullopt
-#endif
-    );
-}
-#endif
-#endif  // TQ_VEC_SIZE_R == 0
-
-
-#if TQ_VEC_SIZE_R > 0
-// ════════════════════════════════════════════════════════════════════
-// C++ wrapper — MlaDecodeLoader MTP entry point, exported as
-// ``tq_decode_splitk_mtp_mla``. Same OutputPolicy_MTP<M> instantiation
-// of the same kernel template the GQA MTP path uses; only the Loader
-// and the score-tail policy differ.
-//
-// Q shape: (num_seqs, block_m, num_qo_heads, HEAD_DIM_V + TAIL_DIM).
-// Out shape: (num_seqs, block_m, num_qo_heads, HEAD_DIM_V).
-// ════════════════════════════════════════════════════════════════════
-torch::Tensor tq_decode_splitk_mtp_mla(
-    torch::Tensor q, torch::Tensor kv_cache,
-    torch::Tensor k_centroids,
-    torch::Tensor page_indices, torch::Tensor page_indptr,
-    torch::Tensor last_page_len, int num_kv_heads, int page_size,
-    int k_packed_off, int k_norm_off, int rope_off, int k_packed_dim,
-    double scale,
-    int num_splits, c10::optional<torch::Tensor> out_opt,
-    int sliding_window,
-    c10::optional<torch::Tensor> lse_out_opt,
-    c10::optional<torch::Tensor> attn_sink_opt,
-    c10::optional<torch::Tensor> window_span_opt)
-{
-    return tq_host::decode_mtp_mla(
-        tq_decode_in_process_variant(), q, kv_cache, k_centroids, page_indices, page_indptr,
-        last_page_len, num_kv_heads, page_size, k_packed_off, k_norm_off, rope_off, k_packed_dim,
-        scale, num_splits, out_opt, sliding_window, lse_out_opt, attn_sink_opt, window_span_opt);
-}
-#endif  // TQ_VEC_SIZE_R > 0
-#endif  // TQ_BLOCK_M > 1
 #endif  // TQ_DEVICE_ONLY

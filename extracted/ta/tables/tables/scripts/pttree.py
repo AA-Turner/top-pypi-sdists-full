@@ -1,4 +1,4 @@
-"""This utility prints the contents of an HDF5 file as a tree.
+"""Utility for printing the contents of an HDF5 file as a tree.
 
 Pass the flag -h to this for help on usage.
 
@@ -8,11 +8,12 @@ import sys
 import argparse
 import warnings
 from pathlib import Path
-from collections import defaultdict, deque
+from collections import deque, defaultdict
 
 import numpy as np
 
 import tables as tb
+from tables.scripts import _split_file_node
 
 
 def _get_parser():
@@ -123,21 +124,11 @@ def main():
     parser = _get_parser()
     args = parser.parse_args()
 
-    # Catch the files passed as the last arguments
-    src = args.__dict__.pop("src").rsplit(":", 1)
-    if len(src) == 1:
-        filename, nodename = src[0], "/"
-    else:
-        filename, nodename = src
-        if nodename == "":
-            # case where filename == "filename:" instead of "filename:/"
-            nodename = "/"
+    filename, nodename = _split_file_node(args.__dict__.pop("src"))
 
-    with tb.open_file(filename, "r") as f:
+    with tb.open_file(filename, "r", allow_pickle=False) as f:
         tree_str = get_tree_str(f, nodename, **args.__dict__)
         print(tree_str)
-
-    pass
 
 
 def get_tree_str(
@@ -183,11 +174,11 @@ def get_tree_str(
     hl_addresses = defaultdict(lambda: None)
     hl_targets = defaultdict(str)
 
-    stack = deque(root)
+    # Only groups iterate over child nodes. Arrays and tables yield data.
+    stack = deque(root) if isinstance(root, tb.Group) else deque([root])
     leaves = deque()
 
     while stack:
-
         node = stack.pop()
 
         if isinstance(node, tb.link.Link):
@@ -197,7 +188,7 @@ def get_tree_str(
             continue
 
         path = node._v_pathname
-        addr, rc = node._get_obj_info()
+        addr, _ = node._get_obj_info()
         ref_count[addr] += 1
         ref_idx[path] = ref_count[addr]
         hl_addresses[path] = addr
@@ -206,11 +197,9 @@ def get_tree_str(
             leaves.append(node)
 
         elif isinstance(node, tb.Leaf):
-
             # only count the size of a hardlinked leaf the first time it is
             # visited
             if ref_count[addr] == 1:
-
                 try:
                     m = node.size_in_memory
                     d = node.size_on_disk
@@ -231,13 +220,12 @@ def get_tree_str(
 
                 except NotImplementedError as e:
                     # size_on_disk is not implemented for VLArrays
-                    warnings.warn(str(e))
+                    warnings.warn(str(e), stacklevel=2)
 
             # push leaf nodes onto the stack for the next pass
             leaves.append(node)
 
         elif isinstance(node, tb.Group):
-
             # don't recurse down the same hardlinked branch multiple times!
             if ref_count[addr] == 1:
                 stack.extend(list(node._v_children.values()))
@@ -256,10 +244,10 @@ def get_tree_str(
     # this will store the PrettyTree objects for every node we're printing
     pretty = {}
 
-    stack = leaves
+    # a group without any leaves is still printed on its own
+    stack = leaves or deque([root])
 
     while stack:
-
         node = stack.pop()
         path = node._v_pathname
 
@@ -275,61 +263,57 @@ def get_tree_str(
 
         # if we're deeper than the max recursion depth, we print nothing
         if not depth > max_depth:
-
             # create a PrettyTree representation of this node
             name = node._v_name
             if print_class:
-                name += " (%s)" % node.__class__.__name__
+                name += f" ({node.__class__.__name__})"
 
             labels = []
-            ratio = on_disk[path] / total_on_disk
+            # nothing is stored on disk for e.g. empty tables or links
+            ratio = on_disk[path] / total_on_disk if total_on_disk else 0.0
 
             # if the address of this object has a ref_count > 1, it has
             # multiple hardlinks
             if ref_count[hl_addresses[path]] > 1:
-                name += ", addr=%i, ref=%i/%i" % (
-                    hl_addresses[path],
-                    ref_idx[path],
-                    ref_count[hl_addresses[path]],
+                name += (
+                    f", addr={hl_addresses[path]}, "
+                    f"ref={ref_idx[path]}/{ref_count[hl_addresses[path]]}"
                 )
 
             if isinstance(node, tb.link.Link):
-                labels.append("softlink --> %s" % node.target)
+                labels.append(f"softlink --> {node.target}")
 
             elif ref_idx[path] > 1:
-                labels.append(
-                    "hardlink --> %s" % hl_targets[hl_addresses[path]]
-                )
+                labels.append(f"hardlink --> {hl_targets[hl_addresses[path]]}")
 
             elif isinstance(node, (tb.Array, tb.Table)):
-
                 if print_size:
-                    sizestr = "mem={}, disk={}".format(
-                        b2h(in_mem[path]), b2h(on_disk[path])
+                    sizestr = (
+                        f"mem={b2h(in_mem[path])}, disk={b2h(on_disk[path])}"
                     )
                     if print_percent:
                         sizestr += f" [{ratio:5.1%}]"
                     labels.append(sizestr)
 
                 if print_shape:
-                    labels.append("shape=%s" % repr(node.shape))
+                    labels.append(f"shape={node.shape!r}")
 
                 if print_compression:
                     lib = node.filters.complib
                     level = node.filters.complevel
                     if level:
-                        compstr = "%s(%i)" % (lib, level)
+                        compstr = f"{lib}({level})"
                     else:
                         compstr = "None"
-                    labels.append("compression=%s" % compstr)
+                    labels.append(f"compression={compstr}")
 
             # if we're at our max recursion depth, we'll print summary
             # information for this branch
             elif depth == max_depth:
-                itemstr = "... %i leaves" % leaf_count[path]
+                itemstr = f"... {leaf_count[path]} leaves"
                 if print_size:
-                    itemstr += ", mem={}, disk={}".format(
-                        b2h(in_mem[path]), b2h(on_disk[path])
+                    itemstr += (
+                        f", mem={b2h(in_mem[path])}, disk={b2h(on_disk[path])}"
                     )
                 if print_percent:
                     itemstr += f" [{ratio:5.1%}]"
@@ -358,7 +342,6 @@ def get_tree_str(
             # exclude root node or we'll get infinite recursions (since '/' is
             # the parent of '/')
             if path != "/":
-
                 # create a PrettyTree for the parent of this node, if one
                 # doesn't exist already
                 if parent_path not in pretty:
@@ -376,16 +359,20 @@ def get_tree_str(
     out_str += str(pretty[root._v_pathname]) + "\n" * 2
 
     if print_total:
-        avg_ratio = total_on_disk / total_in_mem
+        if total_in_mem:
+            avg_ratio = f"{total_on_disk / total_in_mem:.2f}"
+        else:
+            avg_ratio = "n/a"
         fsize = Path(f.filename).stat().st_size
 
         out_str += "-" * 60 + "\n"
-        out_str += "Total branch leaves:    %i\n" % total_items
-        out_str += "Total branch size:      {} in memory, {} on disk\n".format(
-            b2h(total_in_mem), b2h(total_on_disk)
+        out_str += f"Total branch leaves:    {total_items}\n"
+        out_str += (
+            f"Total branch size:      {b2h(total_in_mem)} in memory, "
+            f"{b2h(total_on_disk)} on disk\n"
         )
-        out_str += "Mean compression ratio: %.2f\n" % avg_ratio
-        out_str += "HDF5 file size:         %s\n" % b2h(fsize)
+        out_str += f"Mean compression ratio: {avg_ratio}\n"
+        out_str += f"HDF5 file size:         {b2h(fsize)}\n"
         out_str += "-" * 60 + "\n"
 
     return out_str
@@ -397,7 +384,7 @@ class PrettyTree:
     Each node can have multiple labels, given as a list of strings.
 
     Example:
-    --------
+    -------
         A = PrettyTree('A', labels=['wow'])
         B = PrettyTree('B', labels=['such tree'])
         C = PrettyTree('C', children=[A, B])
@@ -435,7 +422,7 @@ class PrettyTree:
             self.children.append(child)
 
     def tree_lines(self):
-        """Generate lines of teh string representation of a tree."""
+        """Generate lines of the string representation of a tree."""
         yield self.name
         for label in self.labels:
             yield "   " + label
@@ -465,7 +452,7 @@ def bytes2human(use_si_units=False):
 
     def b2h(nbytes):
 
-        for prefix, value in zip(prefixes, values):
+        for prefix, value in zip(prefixes, values, strict=False):
             scaled = nbytes / value
             if scaled >= 1:
                 break

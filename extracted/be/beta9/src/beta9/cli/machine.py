@@ -17,6 +17,7 @@ from ..abstractions.base.capacity import (
     no_offers_error,
     offer_hardware_label,
     offer_options,
+    offer_price_label,
     pool_config_for_offer,
     select_ttl,
     ttl_label,
@@ -350,7 +351,8 @@ def restart_agent(
       # Pick from the cheapest available A6000 offers
       {cli_name} machine reserve --gpu A6000
 
-      # Pick a spot machine: cheaper, and its provider may take it back at any time
+      # Pick a spot machine: cheaper and billed the market price up to a cap,
+      # but its provider may take it back
       {cli_name} machine reserve --gpu A6000 --pricing spot
 
       # Script/agent friendly: cheapest A6000 for 2h, no prompts
@@ -442,7 +444,7 @@ def reserve_machine(
 
     pool = pool_config_for_offer(offer, name=name, nodes=nodes, ttl=ttl, max_spend=max_spend)
     summary = (
-        f"Reserve {offer_hardware_label(offer, nodes)} for ~${hourly * nodes:.2f}/hr? "
+        f"Reserve {offer_hardware_label(offer, nodes)} for {offer_price_label(offer, nodes)}? "
         f"{ttl_label(ttl).capitalize()}, max spend ${pool.max_spend:.2f}."
     )
     if offer.spot:

@@ -368,6 +368,13 @@ class TKVCore(_FreshDiagonalMixin, _RotationMixin, _StoreDecompressMixin, _SlotL
             and is_uniform_verify(attn_metadata, num_actual_tokens, num_seqs, block_m)
         )
 
+    def _is_verify(self, attn_metadata: TkvMetadataView, num_actual_tokens: int) -> bool:
+        "Whether the step is a verify batch, uniform or ragged."
+        num_seqs = int(attn_metadata.seq_lens.shape[0])
+        return self._is_ragged_verify(attn_metadata) or self._is_uniform_verify(
+            attn_metadata, num_actual_tokens, num_seqs
+        )
+
     def _is_ragged_verify(self, attn_metadata: TkvMetadataView) -> bool:
         """Whether the engine marked this step a verify batch whose sequences
         carry fewer rows than the speculative width (see
@@ -809,7 +816,7 @@ class TKVCore(_FreshDiagonalMixin, _RotationMixin, _StoreDecompressMixin, _SlotL
             # Fresh-diagonal prefill steps get the codec-basis rotated chunk
             # emitted for free from the compress WHT. Gate shared with SGLang's
             # call site — see :meth:`emit_rotated_for`.
-            emit_rotated = self.emit_rotated_for(attn_metadata)
+            emit_rotated = self.emit_rotated_for(attn_metadata, num_actual_tokens)
             self._store_step(
                 query, key, value, kv_cache, attn_metadata, num_actual_tokens, emit_rotated
             )

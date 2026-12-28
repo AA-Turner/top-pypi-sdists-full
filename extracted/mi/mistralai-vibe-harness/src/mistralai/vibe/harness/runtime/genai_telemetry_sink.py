@@ -27,6 +27,7 @@ from .genai import (
     GenAIAgentIdentity,
     GenAIRootTraceParent,
     GenAISpanParent,
+    GenAIToolOperation,
     HookOperationFinished,
     ModelOperationCancelled,
     ModelOperationCompleted,
@@ -34,10 +35,12 @@ from .genai import (
     ModelOperationFailed,
     ModelOperationFinished,
     ModelOperationStarted,
+    ToolApprovalOutcome,
     ToolOperationCancelled,
     ToolOperationCompleted,
     ToolOperationFailed,
     ToolOperationFinished,
+    ToolOperationNotRun,
     ToolOperationStarted,
     TraceContext,
 )
@@ -220,6 +223,10 @@ class GenAITelemetrySink:
                 self._finish_model(event)
             case ToolOperationFinished():
                 self._emit_tool(event)
+            case ToolOperationNotRun():
+                self._emit_tool_span(
+                    event, event.operation, duration_seconds=event.duration_seconds
+                )
             case HookOperationFinished():
                 self._emit_hook(event)
             case _:
@@ -404,14 +411,27 @@ class GenAITelemetrySink:
         operation.end(error_type=error_type, error_message=self._error_text(error_message))
 
     def _emit_tool(self, event: ToolOperationFinished) -> None:
-        operation_state = event.operation
-        duration_seconds = event.duration_seconds
         # A call with no duration has no span data either; the check also narrows the type.
-        if (
-            operation_state is None
-            or duration_seconds is None
-            or not operation_state.parent.trace_context.sampled
-        ):
+        if event.operation is None or event.duration_seconds is None:
+            return
+        self._emit_tool_span(
+            event,
+            event.operation,
+            duration_seconds=event.duration_seconds,
+            approval=event.approval,
+            mocked=event.mocked,
+        )
+
+    def _emit_tool_span(
+        self,
+        event: ToolOperationFinished | ToolOperationNotRun,
+        operation_state: GenAIToolOperation,
+        *,
+        duration_seconds: float,
+        approval: ToolApprovalOutcome | None = None,
+        mocked: bool = False,
+    ) -> None:
+        if not operation_state.parent.trace_context.sampled:
             return
         parent = operation_state.parent
         operation: Operation = self._obs.tool(
@@ -437,9 +457,9 @@ class GenAITelemetrySink:
             span_id=operation_state.span_id,
             start_time_unix_nano=start_time_unix_nano,
         )
-        if event.approval is not None:
-            operation.set_attribute(ATTR_MISTRAL_TOOL_APPROVAL, event.approval)
-        if event.mocked:
+        if approval is not None:
+            operation.set_attribute(ATTR_MISTRAL_TOOL_APPROVAL, approval)
+        if mocked:
             operation.set_attributes({ATTR_MISTRAL_TOOL_MOCKED: True})
         error_type: str | None = None
         error_message: str | None = None

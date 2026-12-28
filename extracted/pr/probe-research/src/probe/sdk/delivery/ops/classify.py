@@ -66,16 +66,10 @@ def _failing_for_seconds(op: dict, now: float) -> float:
 _FORBIDDEN = "write_forbidden"
 
 
-#: The 403 refusal codes of a team setting only an admin changes (the app's `errors.py` of each feature): a queued
-#: write refused with one waits for a person (`SETTING_REFUSAL_KEY`), never re-sent by itself.
-SETTING_REFUSALS = frozenset({errors.DECISIONS_OFF, errors.THREADS_OFF})
-
-
 def get_access_refusal(exc: errors.ScopeError, what: str) -> errors.ValidationError:
     """A queued command write's 403 (`note_change`, a keyed `decision add`) as a dead letter naming its
-    cause: no edit access, a team switch that is off (`decisions_off`), a role changed while it
-    waited. Online the same 403 was the command's error; read as a bad login it would park every
-    write under the credential (`classify`'s "auth") for a refusal about this one write."""
+    cause: no edit access, or a role changed while it waited. Online the same 403 was the command's error; read as a
+    bad login it would park every write under the credential (`classify`'s "auth") for a refusal about this one write."""
     detail = exc.detail
     named = (exc.reason, getattr(exc.server_message, "code", None), detail.get("code") if isinstance(detail, dict) else None,
              detail if isinstance(detail, str) else None)

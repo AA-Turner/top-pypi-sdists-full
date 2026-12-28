@@ -19,6 +19,7 @@ pub(crate) mod dag_cmd;
 mod release_worktree;
 mod report;
 mod session;
+mod session_fresh_units;
 pub(crate) mod snapshot;
 pub mod snapshot_erofs;
 pub mod snapshot_kv;
@@ -27,15 +28,15 @@ pub mod snapshot_remote;
 mod store_budget;
 mod trim;
 
+#[cfg(test)]
 pub(super) use crate::build_cache_session::{output_snippet, ANALYZE_NOTE_LIMIT};
 pub(crate) use release_worktree::{
-    run_cache_release_worktree_command, run_cache_sweep_trash_command, sweep_trash, SweepReport,
+    run_cache_release_worktree_command, run_cache_sweep_trash_command, sweep_trash,
 };
 pub(crate) use report::run_cache_report_command;
 pub(crate) use session::{
-    capture_build_baseline, compilations_since_baseline, finalize_build_session_stats,
-    run_cache_flush_command, run_cache_shutdown_command, run_session_end_command,
-    run_session_start_command,
+    capture_build_baseline, finalize_build_session_stats, run_cache_flush_command,
+    run_cache_shutdown_command, run_session_end_command, run_session_start_command,
 };
 pub(crate) use store_budget::{run_cache_gc_command, run_cache_stats_command};
 pub(crate) use trim::{run_cache_prune_target_command, run_cache_trim_target_command, TrimProfile};
@@ -127,8 +128,8 @@ pub(crate) struct StatusOutput {
     #[serde(skip_serializing_if = "Option::is_none")]
     adaptive_admission: Option<crate::core::wire::proto::WireAdaptiveAdmission>,
     /// Rollup of compile-daemon fallback events -- builds that ran
-    /// uncached via direct rustc (soldr#1838 Phase 4). Empty means the
-    /// cache was never bypassed. Mirrors the `soldr doctor` field.
+    /// uncached via direct rustc (soldr#1838). Empty means the cache
+    /// was never bypassed. Mirrors the `soldr doctor` field.
     fallbacks: crate::compile_fallback_rollup::FallbackRollup,
     /// Rollup of explicit `ZCCACHE_DISABLE=1` cache-bypass sessions (soldr#4203).
     cache_bypasses: crate::cache_bypass::BypassRollup,
@@ -151,6 +152,7 @@ pub(crate) struct CacheOutput {
 }
 
 #[derive(Serialize)]
+#[expect(clippy::struct_excessive_bools, reason = "baseline, soldr#5136")]
 pub(super) struct ZccacheStatusSnapshot {
     cache_dir: String,
     state_dir: String,
@@ -162,10 +164,10 @@ pub(super) struct ZccacheStatusSnapshot {
     session_stats_present: bool,
     binary_path: Option<String>,
     /// Which precedence chain branch produced `binary_path`:
-    /// `"pinned"`, `"local"`, `"managed"`, or `"none"`. Surfaced so
-    /// `soldr cache` / `soldr status` consumers don't have to derive
+    /// `"in-process"`, `"embedded"`, `"pinned"`, `"local"`, `"managed"`, or `"none"`.
+    /// Surfaced so `soldr cache` / `soldr status` consumers don't have to derive
     /// it from the path (issue #420).
-    binary_source: &'static str,
+    binary_source: crate::core::ZccacheBinarySource,
     binary_fetched: bool,
     status_lines: Vec<String>,
     status_empty: bool,
@@ -236,11 +238,12 @@ pub(super) fn collect_zccache_status(
     paths: &SoldrPaths,
 ) -> Result<ZccacheStatusSnapshot, SoldrError> {
     let zccache_dir = managed_zccache_cache_dir(paths)?;
-    let session_log_path = crate::cache_lib::session_log_path(&zccache_dir);
+    let session_dir = crate::zccache::session_cache_dir(paths)?;
+    let session_log_path = crate::cache_lib::session_log_path(&session_dir);
     let session_log_present = session_log_path.exists();
-    let journal_path = crate::cache_lib::session_journal_path(&zccache_dir);
+    let journal_path = crate::cache_lib::session_journal_path(&session_dir);
     let journal_present = journal_path.exists();
-    let session_stats_path = crate::cache_lib::session_stats_path(&zccache_dir);
+    let session_stats_path = crate::cache_lib::session_stats_path(&session_dir);
     let session_stats_present = session_stats_path.exists();
 
     // soldr#1593: zccache is linked into soldr and has no standalone
@@ -256,7 +259,7 @@ pub(super) fn collect_zccache_status(
         session_stats_path: session_stats_path.display().to_string(),
         session_stats_present,
         binary_path: None,
-        binary_source: "in-process",
+        binary_source: crate::core::ZccacheBinarySource::InProcess,
         binary_fetched: false,
         status_lines: Vec::new(),
         status_empty: true,
@@ -423,7 +426,7 @@ fn print_zccache_status_snapshot(snapshot: &ZccacheStatusSnapshot) {
             "zccache binary: {binary_path} (source: {})",
             snapshot.binary_source
         );
-        if snapshot.binary_source == "embedded" {
+        if snapshot.binary_source == crate::core::ZccacheBinarySource::Embedded {
             println!(
                 "zccache status: embedded in soldr-daemon; use `soldr daemon status` for live daemon health"
             );

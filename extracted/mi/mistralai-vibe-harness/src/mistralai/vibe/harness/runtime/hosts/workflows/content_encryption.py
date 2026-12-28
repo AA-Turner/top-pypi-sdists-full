@@ -19,12 +19,26 @@ from typing import Any
 import mistralai.workflows as workflows
 import pydantic_core
 import temporalio.activity
+import temporalio.api.common.v1
 import temporalio.workflow
-from mistralai.extra.workflows.encoding.config import ZstdCompressionConfig
+from mistralai.extra.workflows.encoding.config import (
+    PayloadEncryptionConfig,
+    PayloadEncryptionMode,
+    WorkflowEncodingConfig,
+    ZstdCompressionConfig,
+)
 from mistralai.extra.workflows.encoding.models import EncodedPayloadOptions
 from mistralai.extra.workflows.encoding.payload_compressor import compressor_from_config
+from mistralai.extra.workflows.encoding.payload_encoder import PayloadEncoder
+from mistralai.workflows.core.config.config import config as workflows_config
+from mistralai.workflows.core.encoding import (
+    build_temporal_payload_metadata,
+    serialize_encoding_options,
+)
+from mistralai.workflows.core.temporal.context_handler_interceptor import retrieve_context
 from mistralai.workflows.core.temporal.payload_codec import MistralWorkflowsPayloadCodec
-from pydantic import BaseModel, Field, JsonValue, TypeAdapter
+from mistralai.workflows.models import PayloadMetadataKeys, WorkflowContext
+from pydantic import BaseModel, Field, JsonValue, SecretStr, TypeAdapter
 from pydantic_core import to_jsonable_python
 from temporalio.converter import PayloadCodec
 from temporalio.exceptions import ActivityError, ApplicationError
@@ -84,21 +98,147 @@ _RUNNING_SEALED = contextvars.ContextVar("harness_activity_payloads_sealed", def
 _PLAIN_PAYLOADS_REFUSED = False
 
 
-def scheduled_argument_bytes(*args: object) -> int:
+MAX_WORKFLOW_PAYLOAD_BYTES = 2_000_000
+_ESTIMATE_ONLY_ENCRYPTION_KEY = SecretStr("0" * 64)
+
+
+class _PayloadSizeEstimator(typing.Protocol):
+    def estimate_encoded_payload_size(
+        self,
+        data: bytes | str,
+        context: WorkflowContext | None = None,
+        *,
+        allow_offloading: bool = True,
+        force_offload: bool = False,
+    ) -> tuple[int, list[EncodedPayloadOptions]]: ...
+
+
+def supports_encoded_payload_size_estimate() -> bool:
+    """Whether the installed ``PayloadEncoder`` exposes deterministic encoded-size estimation."""
+
+    return callable(getattr(PayloadEncoder, "estimate_encoded_payload_size", None))
+
+
+def _payload_wire_size(
+    payload: temporalio.api.common.v1.Payload,
+    encoded_len: int,
+    options: list[EncodedPayloadOptions],
+    context: WorkflowContext | None,
+) -> int:
+    if context is not None:
+        metadata = build_temporal_payload_metadata(context, options, False)
+    else:
+        metadata = dict(payload.metadata)
+        if options:
+            metadata[PayloadMetadataKeys.ENCODING_OPTIONS] = serialize_encoding_options(options)
+            if EncodedPayloadOptions.ENCRYPTED in options:
+                metadata[PayloadMetadataKeys.ENCODING_ORIGINAL] = metadata.get(
+                    PayloadMetadataKeys.ENCODING, b""
+                )
+                metadata[PayloadMetadataKeys.ENCODING] = (
+                    MistralWorkflowsPayloadCodec.BINARY_ENCRYPTED_ENCODING
+                )
+    meta_bytes = temporalio.api.common.v1.Payload(metadata=metadata).ByteSize()
+    if encoded_len == 0:
+        return meta_bytes
+    # Protobuf field 2 (`Payload.data`): 1-byte tag + base-128 varint length + bytes.
+    return meta_bytes + 1 + (encoded_len.bit_length() + 6) // 7 + encoded_len
+
+
+def scheduled_argument_bytes(
+    *args: object,
+    max_bytes: int | None = MAX_WORKFLOW_PAYLOAD_BYTES,
+) -> int:
     """The bytes of a sealable activity's arguments, as this Workflow schedules them, at most.
 
-    In an encrypted Session the arguments travel sealed, and the codec then replaces the text each
-    sealed value holds with its ciphertext in base64. The measure stops before the codec compresses
-    or offloads the payloads, which only makes them smaller.
+    When ``PayloadEncoder`` exposes ``estimate_encoded_payload_size``, measures the Workflows-
+    encoded wire size across compression, encryption, and offloading eligibility. When
+    ``max_bytes`` is set, skips estimator-side synchronous compression whenever the uncompressed,
+    non-offloaded wire size (raw for unencrypted payloads, or post-encryption for
+    encrypted/sealed payloads) already fits within ``max_bytes``; offloading only shrinks the
+    wire payload, so admission is unchanged. Pass ``max_bytes=None`` to always compute the full
+    estimated encoded size. Otherwise falls back to pre-compression serialized size plus sealed
+    ciphertext growth.
     """
 
-    if not _seals_activity_payloads():
-        payloads = temporalio.workflow.payload_converter().to_payloads(list(args))
-        return sum(payload.ByteSize() for payload in payloads)
-    sealed = [_seal(value) for value in args]
-    payloads = temporalio.workflow.payload_converter().to_payloads(sealed)
-    return sum(payload.ByteSize() for payload in payloads) + sum(
-        _encrypted_growth(value.data) for value in sealed
+    sealed = _seals_activity_payloads()
+    values: list[object] = [_seal(value) for value in args] if sealed else list(args)
+    payloads = temporalio.workflow.payload_converter().to_payloads(values)
+    if not supports_encoded_payload_size_estimate():
+        raw_total = sum(payload.ByteSize() for payload in payloads)
+        if sealed:
+            return raw_total + sum(
+                _encrypted_growth(typing.cast(EncryptedValue, value).data) for value in values
+            )
+        return raw_total
+
+    context = retrieve_context()
+    raw_wire_total = sum(
+        _payload_wire_size(payload, len(payload.data), [], context) for payload in payloads
+    )
+    worker = workflows_config.worker
+    offloading = worker.temporal_payload_offloading
+    encryption = worker.temporal_payload_encryption
+    compression = worker.temporal_payload_compression
+    valid_offloading = offloading if offloading is not None and offloading.storage_config else None
+    valid_encryption = (
+        encryption
+        if encryption is not None
+        and encryption.main_key is not None
+        and encryption.main_key.get_secret_value()
+        else None
+    )
+    if sealed and valid_encryption is None:
+        # Encrypted Sessions always run under partial encryption; the estimator never uses the key.
+        valid_encryption = PayloadEncryptionConfig(
+            mode=PayloadEncryptionMode.PARTIAL,
+            main_key=_ESTIMATE_ONLY_ENCRYPTION_KEY,
+        )
+    if valid_offloading is None and valid_encryption is None and compression is None:
+        return raw_wire_total
+
+    if max_bytes is not None and valid_encryption is None and raw_wire_total <= max_bytes:
+        return raw_wire_total
+
+    if max_bytes is not None and valid_encryption is not None and compression is not None:
+        uncompressed_estimator = typing.cast(
+            _PayloadSizeEstimator,
+            PayloadEncoder(
+                encoding_config=WorkflowEncodingConfig(
+                    payload_offloading=None,
+                    payload_encryption=valid_encryption,
+                    payload_compression=None,
+                )
+            ),
+        )
+        uncompressed_wire_total = sum(
+            _payload_wire_size(
+                payload,
+                *uncompressed_estimator.estimate_encoded_payload_size(
+                    payload.data, context, allow_offloading=False
+                ),
+                context,
+            )
+            for payload in payloads
+        )
+        if uncompressed_wire_total <= max_bytes:
+            return uncompressed_wire_total
+
+    estimator = typing.cast(
+        _PayloadSizeEstimator,
+        PayloadEncoder(
+            encoding_config=WorkflowEncodingConfig(
+                payload_offloading=valid_offloading,
+                payload_encryption=valid_encryption,
+                payload_compression=compression,
+            )
+        ),
+    )
+    return sum(
+        _payload_wire_size(
+            payload, *estimator.estimate_encoded_payload_size(payload.data, context), context
+        )
+        for payload in payloads
     )
 
 

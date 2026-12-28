@@ -1,5 +1,7 @@
+import copy
 import random
 import re
+import sys
 from typing import Optional
 
 import pytest
@@ -7,16 +9,13 @@ import pytest
 from crosshair import ResumedTracing
 from crosshair.core import deep_realize, proxy_for_type, realize
 from crosshair.core_and_libs import NoTracing, standalone_statespace
-from crosshair.libimpl.builtinslib import (
-    LazyIntSymbolicStr,
-    SymbolicBytes,
-    rsplit_parts_lazy,
-    split_parts_lazy,
-)
-from crosshair.libimpl.relib import _BACKREF_STR_RE, _match_pattern
+from crosshair.libimpl.builtinslib.byteslike import SymbolicBytes
+from crosshair.libimpl.builtinslib.strings import LazyIntSymbolicStr
+from crosshair.libimpl.builtinslib.text import split_parts_lazy
+from crosshair.libimpl.relib import _match_pattern
 from crosshair.options import AnalysisOptionSet
 from crosshair.statespace import CANNOT_CONFIRM, CONFIRMED, POST_FAIL, MessageType
-from crosshair.test_util import check_states
+from crosshair.test_util import check_states, summarize_match
 from crosshair.util import CrossHairInternal
 
 
@@ -61,10 +60,50 @@ def test_handle_end_markers():
     assert eval_regex(r"abc$", 0, "abcd", 0, 3) is not None
     assert eval_regex(r"abc\Z", 0, "abc", 0) is not None
     assert eval_regex(r"abc\Z", re.MULTILINE, "abc", 0) is not None
+    assert eval_regex(r"abc\Z", 0, "abc\n", 0) is None
     assert eval_regex("abc$", re.MULTILINE, "abc\n", 0) is not None
     assert eval_regex("a$.b", re.MULTILINE | re.DOTALL, "a\nb", 0) is not None
-    assert eval_regex("abc$", 0, "abc\n", 0) is None
+    assert eval_regex("abc$", 0, "abc\n", 0).span() == (0, 3)
+    assert eval_regex("abc$", 0, "abc\n\n", 0) is None
+    assert eval_regex("abc$", 0, "abc\nd", 0) is None
     assert eval_regex("abc$", re.MULTILINE, "abcd", 0) is None
+
+
+def test_handle_end_marker_trailing_newline_with_bytes(space):
+    newline_terminated = SymbolicBytes(b"abc\n")
+    double_newline = SymbolicBytes(b"abc\n\n")
+    with ResumedTracing():
+        match = re.match(b"abc$", newline_terminated)
+        assert match is not None
+        assert match.span() == (0, 3)
+        assert re.match(b"abc$", double_newline) is None
+
+
+@pytest.mark.parametrize("pattern", ["abc$", "abc$$", "(abc)$"])
+def test_dollar_matches_before_trailing_newline(pattern: str) -> None:
+    def f(s: str) -> bool:
+        """
+        post: _ == (s == "abc")
+        """
+        return re.match(pattern, s) is not None
+
+    check_states(f, POST_FAIL)
+
+
+def test_dollar_matches_before_trailing_newline_bytes() -> None:
+    def f(s: bytes) -> bool:
+        """
+        post: _ == (s == b"abc")
+        """
+        return re.match(b"abc$", s) is not None
+
+    check_states(f, POST_FAIL)
+
+
+def test_dollar_matches_before_trailing_newline_with_endpos() -> None:
+    match = eval_regex("abc$", 0, "abc\nx", 0, 4)
+    assert match is not None
+    assert match.span() == (0, 3)
 
 
 def test_handle_range():
@@ -88,6 +127,52 @@ def test_handle_ascii_wildcard():
     assert eval_regex("1.2", re.A, "111", 0) is None
 
 
+@pytest.mark.skipif(sys.version_info < (3, 11), reason="Syntax added in 3.11")
+@pytest.mark.parametrize(
+    "pattern,text",
+    [
+        ("(?>ab|a)c", "abc"),
+        ("(?>a|ab)c", "abc"),
+        ("(?>a*)a", "aaa"),
+        ("(?>(a)|b)c\\1", "aca"),
+        ("(?>)a", "a"),
+        ("a*+", "aab"),
+        ("a*+a", "aaa"),
+        ("a++b", "aab"),
+        ("a++b", "b"),
+        ("a?+a", "a"),
+        ("a{1,2}+a", "aaa"),
+        ("a{1,2}+a", "aa"),
+        ("a{2}+", "a"),
+        ("(?:a?)*+b", "aab"),
+        ("(?:|a){2}+", "aa"),
+        ("(a|b)*+", "ab"),
+        ("(?:ab|a|b){2}+", "ab"),
+        ("(?:a*+)*", ""),
+        ("(?:a*+)*", "b"),
+        ("(?:a*+)+", "a"),
+        ("(?:a*+)*b", "ab"),
+        ("(?:a?+)*b", "aab"),
+        ("(?:(?>a?))*", ""),
+        ("(?:(?>|a))*", "a"),
+    ],
+)
+def test_handle_atomic_groups_and_possessive_repeats(pattern, text):
+    expected = re.match(pattern, text)
+    actual = eval_regex(pattern, 0, text, 0)
+    assert summarize_match(actual) == summarize_match(expected)
+
+
+@pytest.mark.skipif(sys.version_info < (3, 11), reason="Syntax added in 3.11")
+@pytest.mark.parametrize("pattern", ["(?>ab|a)cd", "x[0-9]++y"])
+def test_atomic_groups_and_possessive_repeats_find_counterexample(pattern):
+    def f(s: str) -> bool:
+        """post: _"""
+        return not re.fullmatch(pattern, s)
+
+    check_states(f, POST_FAIL)
+
+
 def test_handle_repeats():
     assert eval_regex("a+a", 0, "aa", 0) is not None
     assert eval_regex("s", 0, "ssss", 0).span() == (0, 1)
@@ -108,6 +193,78 @@ def test_handle_repeats():
     assert eval_regex("y*e+s{2,3}x", 0, "yyessssx", 0) is None
     assert eval_regex("y*e+s{2,3}x", 0, "yssx", 0) is None
     assert eval_regex("y*e+s{2,3}x", 0, "ex", 0) is None
+
+
+@pytest.mark.parametrize(
+    "pattern,text",
+    [
+        ("(?:ab|a|b){2}", "ab"),
+        ("(ab|a|b){2}", "ab"),
+        ("(?:a|ab)*c", "abc"),
+        ("(?:a|ab)*?c", "abc"),
+        ("(?:a|ab){2}c", "abac"),
+        ("(?:a|ab){1,2}c", "ababc"),
+        ("(?:a+)+a", "aa"),
+        ("(?:a+)*a", "aa"),
+        ("(?:a*)*a", "aa"),
+        ("(?:a?){2}a", "aa"),
+        ("(?:(a)|(ab))+c", "aabc"),
+        ("(?:(a|ab)(b?))+\\1", "abab"),
+        ("(?:a|ab)+c", "abab"),
+    ],
+)
+def test_handle_repeats_that_retry_their_contents(pattern, text):
+    expected = re.match(pattern, text)
+    actual = eval_regex(pattern, 0, text, 0)
+    assert summarize_match(actual) == summarize_match(expected)
+
+
+def test_repeats_that_retry_their_contents_find_counterexample():
+    def f(s: str) -> bool:
+        """post: _"""
+        return not re.fullmatch("(?:x|xy)+z", s) or "y" not in s
+
+    check_states(f, POST_FAIL)
+
+
+def test_repeats_that_retry_their_contents_with_symbolic_pos():
+    with standalone_statespace as space:
+        with NoTracing():
+            text = LazyIntSymbolicStr(list(map(ord, "xaabac")))
+        pos = proxy_for_type(int, "pos")
+        space.add(pos == 1)
+        match = re.compile("(?:a|ab)+c").match(text, pos)
+        assert match is not None
+        assert match.span() == (1, 6)
+
+
+def test_long_repeat():
+    text = "ab" * 300
+    assert eval_regex("(?:ab){300}", 0, text, 0).span() == (0, 600)
+    assert eval_regex("(?:ab)*", 0, text, 0).span() == (0, 600)
+
+
+def test_nested_repeats_do_not_retry_the_same_failure():
+    assert eval_regex("(?:a+)+b", 0, "a" * 30, 0) is None
+
+
+@pytest.mark.parametrize(
+    "pattern,text",
+    [
+        ("(?:a*)*", ""),
+        ("(?:a*)*", "aab"),
+        ("(?:|a)*", "a"),
+        ("(?:|a)+", "a"),
+        ("(?:a?){2,}b", "ab"),
+        ("(?:a*?)*?b", "b"),
+        ("(?:(a)|)*", "aa"),
+        ("(?:(?=a))*a", "a"),
+    ],
+)
+def test_handle_repeats_of_zero_width_matches(pattern, text):
+    expected = re.match(pattern, text)
+    actual = eval_regex(pattern, 0, text, 0)
+    assert summarize_match(actual) == summarize_match(expected)
 
 
 def test_handle_nongreedy_repeats():
@@ -211,13 +368,7 @@ def _span_and_groups(match):
         (r"(?=(xy))(x)", "xyz"),
         (r"xyz(?<=(xyz))\1", "xyzxyz"),
         (r"(a)(?!(b))\2", "ac"),
-        pytest.param(
-            r"(a*)+",
-            "aa",
-            marks=pytest.mark.xfail(
-                strict=True, raises=RecursionError, reason="repeated empty matches"
-            ),
-        ),
+        (r"(a*)+", "aa"),
     ],
 )
 def test_backreference_matches_re(pattern, text):
@@ -261,6 +412,19 @@ def test_handle_named_groups():
 def test_handle_optional_named_groups():
     assert eval_regex("a(?P<foo>b)?", 0, "a", 0)["foo"] is None
     assert eval_regex("a(?P<foo>b)?c", 0, "ac", 0)["foo"] is None
+
+
+def test_symbolic_match_groupdict_and_groups_use_default():
+    pattern = re.compile("a(?P<foo>b)?(?P<bar>c)")
+    with standalone_statespace:
+        with NoTracing():
+            s = LazyIntSymbolicStr([ord(c) for c in "ac"])
+            match = _match_pattern(pattern, s, 0, None)
+        groupdict = match.groupdict("-")
+        groups = match.groups("-")
+        with NoTracing():
+            assert deep_realize(groupdict) == {"foo": "-", "bar": "c"}
+            assert deep_realize(groups) == ("-", "c")
 
 
 def test_handle_nested_groups():
@@ -342,17 +506,6 @@ def test_greedy_backtracking() -> None:
     check_states(f, CONFIRMED)
 
 
-def test_fullmatch_basic_ok() -> None:
-    def f(s: str) -> Optional[re.Match]:
-        """
-        pre: s == 'a'
-        post: _
-        """
-        return re.compile("a").fullmatch(s)
-
-    check_states(f, CONFIRMED)
-
-
 def test_fullmatch_matches_whole_string() -> None:
     def f(s: str) -> Optional[re.Match]:
         """
@@ -362,14 +515,6 @@ def test_fullmatch_matches_whole_string() -> None:
         return re.compile("a+b+").fullmatch(s)
 
     check_states(f, CONFIRMED)
-
-
-_LOOKBEHIND_PAST_END = pytest.mark.xfail(
-    strict=True, reason="pos is not clamped to len(string) before matching"
-)
-_UNCLAMPED_POS_ENDPOS = pytest.mark.xfail(
-    strict=True, reason="Match.pos and Match.endpos are not clamped to len(string)"
-)
 
 
 def _re_match(compiled, text, pos, endpos):
@@ -389,8 +534,8 @@ def _re_match(compiled, text, pos, endpos):
         ("a", "a", -1, None, (0, 1)),
         ("a", "xa", 1, 0, None),
         ("a", "xa", 1, 5, (1, 2)),
-        pytest.param("(?<=c)", "abc", 5, None, (3, 3), marks=_LOOKBEHIND_PAST_END),
-        pytest.param("(?<=c)", "abc", 4, 6, (3, 3), marks=_LOOKBEHIND_PAST_END),
+        ("(?<=c)", "abc", 5, None, (3, 3)),
+        ("(?<=c)", "abc", 4, 6, (3, 3)),
     ],
 )
 def test_match_span_with_offsets(pattern, text, pos, endpos, expected_span):
@@ -408,9 +553,9 @@ def test_match_span_with_offsets(pattern, text, pos, endpos, expected_span):
     [
         ("\x00", -1, None, 0, 1),
         ("\x00", 0, -1, 0, 0),
-        pytest.param("\x00", 2, 1, 1, 1, marks=_UNCLAMPED_POS_ENDPOS),
-        pytest.param("\x00", 5, 7, 1, 1, marks=_UNCLAMPED_POS_ENDPOS),
-        pytest.param("xa", 1, 5, 1, 2, marks=_UNCLAMPED_POS_ENDPOS),
+        ("\x00", 2, 1, 1, 1),
+        ("\x00", 5, 7, 1, 1),
+        ("xa", 1, 5, 1, 2),
     ],
 )
 def test_match_pos_and_endpos_with_offsets(
@@ -427,48 +572,26 @@ def test_match_pos_and_endpos_with_offsets(
         assert actual == (expected_pos, expected_endpos)
 
 
-def test_match_properties() -> None:
-    match = re.compile("(a)b").match("01ab9", 2, 4)
-
-    # Before we begin, quickly double-check that our expectations match what Python
-    # actually does:
-    assert match is not None
-    assert match.span() == (2, 4)
-    assert match.groups() == ("a",)
-    assert match.group(0) == "ab"
-    assert match.group(1) == "a"
-    assert match[0] == "ab"
-    assert match.pos == 2
-    assert match.endpos == 4
-    assert match.lastgroup is None
-    assert match.string == "01ab9"
-    assert match.re.pattern == "(a)b"
-    assert match.expand(r"z\1z") == "zaz"
-    assert match.groupdict() == {}
-    assert match.start(1) == 2
-    assert match.lastindex == 1
-
-    def f(s: str) -> Optional[re.Match]:
-        r"""
-        pre: s == '01ab9'
-        post: _.span() == (2, 4)
-        post: _.groups() == ('a',)
-        post: _.group(0) == 'ab'
-        post: _.group(1) == 'a'
-        post: _[0] == 'ab'
-        post: _.pos == 2
-        post: _.endpos == 4
-        post: _.lastgroup == None
-        post: _.string == '01ab9'
-        post: _.re.pattern == '(a)b'
-        post: _.expand(r'z\1z') == 'zaz'
-        post: _.groupdict() == {}
-        post: _.start(1) == 2
-        post: _.lastindex == 1
-        """
-        return re.compile("(a)b").match(s, 2, 4)
-
-    check_states(f, CONFIRMED)
+def test_match_properties(space) -> None:
+    s = proxy_for_type(str, "s")
+    with ResumedTracing():
+        space.add(s == "01ab9")
+        match = re.compile("(a)b").match(s, 2, 4)
+        assert match is not None
+        assert match.span() == (2, 4)
+        assert match.groups() == ("a",)
+        assert match.group(0) == "ab"
+        assert match.group(1) == "a"
+        assert match[0] == "ab"
+        assert match.pos == 2
+        assert match.endpos == 4
+        assert match.lastgroup is None
+        assert match.string == "01ab9"
+        assert match.re.pattern == "(a)b"
+        assert match.expand(r"z\1z") == "zaz"
+        assert match.groupdict() == {}
+        assert match.start(1) == 2
+        assert match.lastindex == 1
 
 
 def test_fullmatch_complex_fail() -> None:
@@ -535,41 +658,13 @@ def test_lookbehind() -> None:
     check_states(f, POST_FAIL)
 
 
-def test_backref_re():
-    assert _BACKREF_STR_RE.fullmatch(r"\1").group("num") == "1"
-    assert _BACKREF_STR_RE.fullmatch(r"ab\1cd").group("num") == "1"
-    assert _BACKREF_STR_RE.fullmatch(r"$%^ \g<_cat> &*").group("named") == "_cat"
-    assert _BACKREF_STR_RE.fullmatch(r"\g< cat>").group("namedother") == " cat"
-    assert _BACKREF_STR_RE.fullmatch(r"\g<0>").group("namednum") == "0"
-    assert _BACKREF_STR_RE.fullmatch(r"\g<+100>").group("namednum") == "+100"
-    assert _BACKREF_STR_RE.fullmatch(r"\1 foo \2").group("num") == "1"
-
-    # "\g<0>" is OK; "\0" is not:
-    assert _BACKREF_STR_RE.fullmatch(r"\g<0>")
-    assert not _BACKREF_STR_RE.fullmatch(r"\0")
-
-
-def test_template_expansion():
-    regex = re.compile("(a)(?P<foo>b)")
-    with standalone_statespace as space:
-        with NoTracing():
-            s = LazyIntSymbolicStr(list(map(ord, "abc")))
-        match = regex.match(s)
-        assert match.expand(r"z\1z") == "zaz"
-        assert match.expand(r"z\g<foo>z") == "zbz"
-        assert match.expand(r"z\g<0>z") == "zabz"
-        assert match.expand(r"\1z\1\1") == "azaa"
-
-
 def test_finditer():
     regex = re.compile("a")
     with standalone_statespace as space:
         with NoTracing():
             s = LazyIntSymbolicStr(list(map(ord, "abaa")))
         itr = regex.finditer(s)
-        assert next(itr).pos == 0
-        assert next(itr).pos == 2
-        assert next(itr).pos == 3
+        assert [next(itr).start() for _ in range(3)] == [0, 2, 3]
         try:
             unexpected_match = next(itr)
             assert False, unexpected_match
@@ -654,6 +749,15 @@ def test_bytes_based_pattern(space):
         assert [m.span() for m in re.finditer(b"b", string)] == [(1, 2), (2, 3)]
 
 
+def test_sub_on_symbolic_bytes_stays_symbolic(space):
+    string = proxy_for_type(bytes, "string")
+    with ResumedTracing():
+        space.add(len(string) == 2)
+        re.sub(b"z", b"c", string)
+        assert space.is_possible(string[1] == ord("b"))
+        assert space.is_possible(string[1] == ord("c"))
+
+
 @pytest.mark.parametrize("maxsplit", (-2, -1, 0, 1, 2))
 def test_split_parts_lazy_matches_re_split_maxsplit(maxsplit, space):
     """``re.split`` uses ``maxsplit=0`` for unlimited; negatives mean no splits."""
@@ -690,16 +794,6 @@ def test_pattern_split_capturing_group_fallback(space):
         parts = p.split(s, 0)
     concrete = deep_realize(s)
     assert [deep_realize(x) for x in parts] == p.split(concrete, 0)
-
-
-def testrsplit_parts_lazy_symbolic(space):
-    ws = re.compile(r"\s+")
-    s = LazyIntSymbolicStr([ord(c) for c in "  a  bb  cc  "])
-    with ResumedTracing():
-        stripped = s.strip()
-        concrete = deep_realize(stripped)
-        got1 = rsplit_parts_lazy(ws, stripped, 1)
-    assert deep_realize(got1) == concrete.rsplit(None, 1)
 
 
 def test_symbolic_match_group_matches_its_span():
@@ -739,3 +833,147 @@ def test_sub_with_symbolic_string(fn):
         return fn("a*", "0", string)
 
     check_states(f, CANNOT_CONFIRM)
+
+
+def _symbolic_str(text):
+    with NoTracing():
+        return LazyIntSymbolicStr([ord(c) for c in text])
+
+
+def _outcome(fn, *args):
+    try:
+        return ("returned", fn(*args))
+    except Exception as exc:
+        return ("raised", type(exc))
+
+
+@pytest.mark.parametrize(
+    "pattern,text,bounds",
+    [
+        ("(a(b))", "ab", ()),
+        ("((a)b)", "ab", ()),
+        ("(a)()", "a", ()),
+        ("(?:(a)|b)+", "ab", ()),
+        ("(?:(a)|(b))+", "ab", ()),
+        ("(?=(ab))", "ab", ()),
+        ("(?P<x>a)?(?P<y>b)", "b", ()),
+        ("(a)|(?P<b>b)", "b", ()),
+        ("a?", "", ()),
+        ("a?", "a", (5,)),
+        ("a?", "ab", (2, 1)),
+        ("(a)", "ba", (-1,)),
+        ("(a)", "ba", (0, -1)),
+        ("(b)", "ba", (0, -1)),
+        ("(a)", "ba", (1, 10)),
+        ("abc$", "abc", ()),
+        ("abc$", "abc\n", ()),
+        ("abc$", "abc\n\n", ()),
+        ("abc$", "abc\nd", ()),
+        ("abc$$", "abc\n", ()),
+        ("(abc)$", "abc\n", ()),
+        ("a$\n", "a\n", ()),
+        ("$", "\n", ()),
+    ],
+)
+@pytest.mark.parametrize("method", ["match", "search", "fullmatch"])
+def test_match_api_matches_re(pattern, text, bounds, method):
+    compiled = re.compile(pattern)
+    expected = summarize_match(getattr(compiled, method)(text, *bounds))
+    with standalone_statespace:
+        match = getattr(compiled, method)(_symbolic_str(text), *bounds)
+        summary = summarize_match(match)
+        with NoTracing():
+            actual = deep_realize(summary)
+    assert actual == expected
+
+
+@pytest.mark.xfail(
+    strict=False,
+    reason="CPython's Pattern.match finds an empty match at pos for some patterns "
+    "when pos > endpos; which patterns depends on how CPython compiles them",
+)
+@pytest.mark.parametrize("pattern", ["", "()", "(?:)", "(?=)", "a|", "(a)?"])
+def test_match_past_endpos_matches_re(pattern):
+    compiled = re.compile(pattern)
+    expected = summarize_match(compiled.match("ab", 2, 1))
+    assert expected is not None
+    with standalone_statespace:
+        summary = summarize_match(compiled.match(_symbolic_str("ab"), 2, 1))
+        with NoTracing():
+            actual = deep_realize(summary)
+    assert actual == expected
+
+
+@pytest.mark.parametrize("copier", [copy.copy, copy.deepcopy])
+def test_copy_of_match_matches_re(copier):
+    pattern = re.compile("(?P<x>a)(b)?")
+    expected = summarize_match(copier(pattern.match("ac")))
+    with standalone_statespace:
+        summary = summarize_match(copier(pattern.match(_symbolic_str("ac"))))
+        with NoTracing():
+            actual = deep_realize(summary)
+    assert actual == expected
+
+
+@pytest.mark.parametrize(
+    "access",
+    [
+        lambda m: m.group(3),
+        lambda m: m.group(-1),
+        lambda m: m["nope"],
+        lambda m: m.start("nope"),
+        lambda m: m.span(5),
+        lambda m: m.expand(r"\3"),
+        lambda m: m.expand(r"\g<nope>"),
+        lambda m: m.expand("\\"),
+    ],
+)
+def test_match_errors_match_re(access):
+    pattern = re.compile("(?P<x>a)(b)?")
+    expected = _outcome(access, pattern.match("a"))
+    assert expected[0] == "raised"
+    with standalone_statespace:
+        actual = _outcome(access, pattern.match(_symbolic_str("a")))
+    assert actual == expected
+
+
+@pytest.mark.parametrize(
+    "template", [r"\n\t[\1]\\", r"[\2]", r"\g<0>|\g<x>|\g<2>", r"\1\1", ""]
+)
+def test_expand_matches_re(template):
+    pattern = re.compile("(?P<x>a)(b)?")
+    expected = pattern.match("ac").expand(template)
+    with standalone_statespace:
+        expanded = pattern.match(_symbolic_str("ac")).expand(template)
+        with NoTracing():
+            actual = deep_realize(expanded)
+    assert actual == expected
+
+
+@pytest.mark.parametrize(
+    "pattern,repl,text,count",
+    [
+        ("a*", "0", "bab", 0),
+        ("x*", "-", "abxd", 0),
+        ("(a)|b", r"[\1]", "ab", 0),
+        ("a", "b", "aaa", 2),
+        ("a", "b", "aaa", -1),
+    ],
+)
+def test_subn_matches_re(pattern, repl, text, count):
+    expected = re.subn(pattern, repl, text, count=count)
+    with standalone_statespace:
+        result = re.subn(pattern, repl, _symbolic_str(text), count=count)
+        with NoTracing():
+            actual = deep_realize(result)
+    assert actual == expected
+
+
+@pytest.mark.parametrize("char", "\\.^$*+?{}[]|()\n")
+def test_ignorecase_literal_metacharacter(space, char):
+    pattern = re.compile(re.escape(char), re.IGNORECASE)
+    other = LazyIntSymbolicStr(list(map(ord, "z")))
+    same = LazyIntSymbolicStr(list(map(ord, char)))
+    with ResumedTracing():
+        assert pattern.fullmatch(same)
+        assert not pattern.fullmatch(other)

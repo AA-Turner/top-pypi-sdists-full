@@ -13,9 +13,11 @@ task id. Nothing in the task worker requires any of them.
 
 The first saved result for a step wins: a later save of the same step returns
 the stored record unchanged, so two runs that race on one step agree on a
-single result. Results are JSON values of at most
-:data:`TASK_STEP_RESULT_MAX_BYTES` compact UTF-8 bytes. Store a reference (an
-artifact id, a path, a commit sha) for anything larger.
+single result. Results are JSON values as large as the store's database holds in one
+value: 1,000,000,000 bytes on SQLite by default and just under 1 GiB on PostgreSQL. A
+larger one raises :class:`TaskStepResultTooLarge` and saves nothing; save it as a file or
+an artifact and return its reference. Every run that reads a result reads all of it, so a
+reference is also the better result for a step whose output later steps rarely need.
 
 A saved result says the step finished; it does not undo or repeat the step's
 external effects. A step that changes another system should use a stable
@@ -29,8 +31,10 @@ every :class:`TaskStepStore` supports it unchanged.
 
 from __future__ import annotations
 
+import asyncio
 import inspect
 import json
+import sys
 from abc import ABC, abstractmethod
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
@@ -42,11 +46,10 @@ from pydantic import BaseModel, ConfigDict
 from cayu._validation import (
     DURABLE_METADATA_LIMITS,
     canonical_bounded_durable_json_bytes,
+    inspect_bounded_durable_json,
     require_durable_clean_nonblank,
 )
 
-#: Largest saved step result, in compact UTF-8 JSON bytes.
-TASK_STEP_RESULT_MAX_BYTES = 256 * 1024
 #: Largest task id or step name, in UTF-8 bytes.
 TASK_STEP_KEY_MAX_BYTES = 512
 #: Largest page :meth:`TaskStepStore.list_steps` returns.
@@ -77,6 +80,45 @@ class TaskStepRecord(BaseModel):
     saved_at: datetime
 
 
+class TaskStepSize(BaseModel):
+    """One saved step as a list shows it: the size of its result instead of the result.
+
+    A step under :data:`TASK_STEP_CLAIM_PREFIX` also has what it holds, in ``claim``, and
+    whether the step it claims has a result.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    task_id: str
+    step: str
+    saved_at: datetime
+    result_bytes: int
+    claim: Any = None
+    claimed_step_saved: bool = False
+
+
+class TaskStepResultTooLarge(ValueError):
+    """The store's database can't hold a step's result in one value. Nothing was saved.
+
+    ``limit_owner`` names whose limit it is, and ``limit_bytes`` is that limit.
+    """
+
+    def __init__(
+        self, *, task_id: str, step: str, result_bytes: int, limit_owner: str, limit_bytes: int
+    ) -> None:
+        super().__init__(
+            f"The result of step {step!r} of task {task_id!r} is {result_bytes:,} bytes as "
+            f"JSON, and {limit_owner} holds at most {limit_bytes:,} bytes in one value. "
+            "Nothing was saved. Save it as a file or an artifact and return its reference, "
+            "or split the step."
+        )
+        self.task_id = task_id
+        self.step = step
+        self.result_bytes = result_bytes
+        self.limit_owner = limit_owner
+        self.limit_bytes = limit_bytes
+
+
 def task_step_key(value: object, field_name: str) -> str:
     """Validate a task id or step name the way every store does."""
 
@@ -101,7 +143,7 @@ def optional_task_step_key(value: object, field_name: str) -> str | None:
 
 
 def encode_task_step_result(result: Any) -> str:
-    """Return the canonical stored JSON text for ``result``, refusing oversized values."""
+    """Return the canonical stored JSON text for ``result``, refusing what isn't JSON."""
 
     return task_step_result_bytes(result).decode("utf-8")
 
@@ -109,12 +151,21 @@ def encode_task_step_result(result: Any) -> str:
 def task_step_result_bytes(result: Any) -> bytes:
     """The UTF-8 bytes of that text."""
 
+    # Only the store's database bounds a result, and it answers for itself.
     return canonical_bounded_durable_json_bytes(
-        result,
-        "task step result",
-        max_bytes=TASK_STEP_RESULT_MAX_BYTES,
-        max_nodes=DURABLE_METADATA_LIMITS.max_nodes,
+        result, "task step result", max_bytes=sys.maxsize, max_nodes=sys.maxsize
     )
+
+
+async def prepare_task_step_result(result: Any) -> tuple[str, int]:
+    """That text and its UTF-8 size, made in a thread so that a large result doesn't hold up
+    the event loop. The caller must not change ``result`` until this returns."""
+
+    def prepare() -> tuple[str, int]:
+        encoded = task_step_result_bytes(result)
+        return encoded.decode("utf-8"), len(encoded)
+
+    return await asyncio.to_thread(prepare)
 
 
 def task_step_list_limit(value: object) -> int:
@@ -137,6 +188,26 @@ def task_step_record(task_id: str, step: str, result_json: str, saved_at_ms: int
         step=step,
         result=json.loads(result_json),
         saved_at=datetime.fromtimestamp(saved_at_ms / 1000, tz=UTC),
+    )
+
+
+def task_step_size(
+    task_id: str,
+    step: str,
+    saved_at_ms: int,
+    result_bytes: int,
+    claim_json: str | None,
+    claimed_step_saved: bool | int,
+) -> TaskStepSize:
+    """Build a list entry from the columns a store read for it."""
+
+    return TaskStepSize(
+        task_id=task_id,
+        step=step,
+        saved_at=datetime.fromtimestamp(saved_at_ms / 1000, tz=UTC),
+        result_bytes=result_bytes,
+        claim=None if claim_json is None else json.loads(claim_json),
+        claimed_step_saved=bool(claimed_step_saved),
     )
 
 
@@ -171,6 +242,14 @@ class TaskStepUnresolved(RuntimeError):
         self.claim = claim
 
 
+def _claimed_step(step: str) -> str | None:
+    """The step a stored name claims, or ``None`` for a name that isn't a claim's."""
+
+    if not step.startswith(TASK_STEP_CLAIM_PREFIX):
+        return None
+    return step[len(TASK_STEP_CLAIM_PREFIX) :]
+
+
 class TaskStepStore(ABC):
     """Storage contract for saved task step results.
 
@@ -187,13 +266,47 @@ class TaskStepStore(ABC):
 
     @abstractmethod
     async def save_step(self, task_id: str, step: str, result: Any) -> TaskStepRecord:
-        """Save ``result`` unless the step already has one, and return the stored record."""
+        """Save ``result`` unless the step already has one, and return the stored record.
+
+        Raises :class:`TaskStepResultTooLarge` for a result the store can't hold. Don't
+        change ``result`` before this returns.
+        """
 
     @abstractmethod
     async def list_steps(
         self, task_id: str, *, after: str | None = None, limit: int = 100
     ) -> list[TaskStepRecord]:
         """Return one task's saved steps ordered by step name, starting after ``after``."""
+
+    async def list_step_sizes(
+        self, task_id: str, *, after: str | None = None, limit: int = 100
+    ) -> list[TaskStepSize]:
+        """Return the page :meth:`list_steps` returns, with sizes instead of results.
+
+        This default gives the right answer for any store, but reads every result on the
+        page to measure it. A store that can measure a result where it lies overrides it,
+        as Cayu's own stores do.
+        """
+
+        records = await self.list_steps(task_id, after=after, limit=limit)
+        listed = {record.step for record in records}
+        sizes = []
+        for record in records:
+            claimed = _claimed_step(record.step)
+            sizes.append(
+                TaskStepSize(
+                    task_id=record.task_id,
+                    step=record.step,
+                    saved_at=record.saved_at,
+                    result_bytes=len(
+                        await asyncio.to_thread(task_step_result_bytes, record.result)
+                    ),
+                    claim=record.result if claimed is not None else None,
+                    claimed_step_saved=bool(claimed)
+                    and (claimed in listed or await self.load_step(task_id, claimed) is not None),
+                )
+            )
+        return sizes
 
     @abstractmethod
     async def delete_steps(self, task_id: str, *, step: str | None = None) -> int:
@@ -216,7 +329,7 @@ class InMemoryTaskStepStore(TaskStepStore):
 
     async def save_step(self, task_id: str, step: str, result: Any) -> TaskStepRecord:
         key = task_step_ids(task_id, step)
-        encoded = encode_task_step_result(result)
+        encoded, _ = await prepare_task_step_result(result)
         stored = self._steps.setdefault(key, (encoded, task_step_saved_at_ms()))
         return task_step_record(*key, *stored)
 
@@ -225,15 +338,39 @@ class InMemoryTaskStepStore(TaskStepStore):
     ) -> list[TaskStepRecord]:
         task_id = task_step_key(task_id, "task_id")
         after = optional_task_step_key(after, "after")
-        limit = task_step_list_limit(limit)
+        return [
+            task_step_record(task_id, step, *self._steps[(task_id, step)])
+            for step in self._page(task_id, after, task_step_list_limit(limit))
+        ]
+
+    async def list_step_sizes(
+        self, task_id: str, *, after: str | None = None, limit: int = 100
+    ) -> list[TaskStepSize]:
+        task_id = task_step_key(task_id, "task_id")
+        after = optional_task_step_key(after, "after")
+        sizes = []
+        for step in self._page(task_id, after, task_step_list_limit(limit)):
+            result_json, saved_at_ms = self._steps[(task_id, step)]
+            claimed = _claimed_step(step)
+            sizes.append(
+                task_step_size(
+                    task_id,
+                    step,
+                    saved_at_ms,
+                    len(result_json.encode("utf-8")),
+                    None if claimed is None else result_json,
+                    (task_id, claimed) in self._steps,
+                )
+            )
+        return sizes
+
+    def _page(self, task_id: str, after: str | None, limit: int) -> list[str]:
         steps = sorted(
             step
             for owner, step in self._steps
             if owner == task_id and (after is None or step > after)
         )
-        return [
-            task_step_record(task_id, step, *self._steps[(task_id, step)]) for step in steps[:limit]
-        ]
+        return steps[:limit]
 
     async def delete_steps(self, task_id: str, *, step: str | None = None) -> int:
         task_id = task_step_key(task_id, "task_id")
@@ -310,13 +447,21 @@ class TaskSteps:
         The first claim wins, as with results: the returned claim has
         ``acquired=True`` only when this call made it. A caller that did not
         acquire the claim must not act; an earlier run may already have.
+
+        ``data`` is metadata, not a result: it is bounded as other metadata is (256 KiB),
+        since every list of the task's steps returns its claims whole.
         """
 
         step = _user_step(step)
         token = uuid4().hex
-        record = await self._store.save_step(
-            self._task_id, _claim_step(step), {"token": token, "data": data}
+        claim = {"token": token, "data": data}
+        inspect_bounded_durable_json(
+            claim,
+            "task step claim",
+            max_bytes=DURABLE_METADATA_LIMITS.max_bytes,
+            max_nodes=DURABLE_METADATA_LIMITS.max_nodes,
         )
+        record = await self._store.save_step(self._task_id, _claim_step(step), claim)
         return _claim(record, self._task_id, step, token)
 
     async def claim(self, step: str) -> TaskStepClaim | None:
@@ -464,15 +609,17 @@ __all__ = [
     "TASK_STEP_KEY_MAX_BYTES",
     "TASK_STEP_LIST_MAX",
     "TASK_STEP_NOT_DONE",
-    "TASK_STEP_RESULT_MAX_BYTES",
     "InMemoryTaskStepStore",
     "TaskStepClaim",
     "TaskStepRecord",
+    "TaskStepResultTooLarge",
+    "TaskStepSize",
     "TaskStepStore",
     "TaskStepUnresolved",
     "TaskSteps",
     "encode_task_step_result",
     "optional_task_step_key",
+    "prepare_task_step_result",
     "task_step_ids",
     "task_step_key",
     "task_steps",

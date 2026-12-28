@@ -19,6 +19,7 @@ env_keys! {
     CanonicalMetadata = "CANONICAL_METADATA": String, foreign, internal, "Child fixture variable `CANONICAL_METADATA`.";
     Cargo = "CARGO": Path, foreign, public, "Foreign variable `CARGO` read from or set for child tools.";
     CargoBuildJobs = "CARGO_BUILD_JOBS": Int, foreign, public, "Cargo parallel job count inherited from caller.";
+    CargoBuildRustdoc = "CARGO_BUILD_RUSTDOC": Path, foreign, public, "Foreign variable `CARGO_BUILD_RUSTDOC` checked before injecting rustdoc shim.";
     CargoBuildRustdocflags = "CARGO_BUILD_RUSTDOCFLAGS": String, foreign, internal, "Rustdoc options checked before relaying a test run.";
     CargoBuildRustflags = "CARGO_BUILD_RUSTFLAGS": String, foreign, public, "Cargo build flags checked for linker selection.";
     CargoBuildTarget = "CARGO_BUILD_TARGET": String, foreign, public, "Foreign variable `CARGO_BUILD_TARGET` read from or set for child tools.";
@@ -76,6 +77,7 @@ env_keys! {
     CiSkipLint = "CI_SKIP_LINT": String, foreign, public, "Foreign variable `CI_SKIP_LINT` read from or set for child tools.";
     CiTrusted = "CI_TRUSTED": String, foreign, public, "Foreign variable `CI_TRUSTED` read from or set for child tools.";
     ClicolorForce = "CLICOLOR_FORCE": Bool, foreign, public, "Foreign variable `CLICOLOR_FORCE` read from or set for child tools.";
+    ClippyDisableDocsLinks = "CLIPPY_DISABLE_DOCS_LINKS": String, foreign, public, "Foreign variable `CLIPPY_DISABLE_DOCS_LINKS` set during Dylint UI tests.";
     CludSessionId = "CLUD_SESSION_ID": String, foreign, public, "Foreign variable `CLUD_SESSION_ID` read from or set for child tools.";
     Cmake = "CMAKE": Path, foreign, public, "Foreign variable `CMAKE` read from or set for child tools.";
     CmakeAr = "CMAKE_AR": Path, foreign, public, "Cross-compilation setting `CMAKE_AR` exported by managed toolchain preparation.";
@@ -102,6 +104,8 @@ env_keys! {
     DyldLibraryPath = "DYLD_LIBRARY_PATH": String, foreign, public, "macOS dynamic library search path for the Dylint driver.";
     DylintBuildingLibraries = "DYLINT_BUILDING_LIBRARIES": String, foreign, public, "Foreign variable `DYLINT_BUILDING_LIBRARIES` read from or set for child tools.";
     DylintDriverPath = "DYLINT_DRIVER_PATH": Path, foreign, public, "Foreign variable `DYLINT_DRIVER_PATH` read from or set for child tools.";
+    DylintHome = "DYLINT_HOME": Path, foreign, public, "Foreign variable `DYLINT_HOME` read from or set for child tools.";
+    DylintLibs = "DYLINT_LIBS": String, foreign, public, "Foreign variable `DYLINT_LIBS` read from or set for child tools.";
     DylintLinkEnableCopyLibrary = "DYLINT_LINK_ENABLE_COPY_LIBRARY": String, foreign, public, "Foreign variable `DYLINT_LINK_ENABLE_COPY_LIBRARY` read from or set for child tools.";
     DylintTestFail = "DYLINT_TEST_FAIL": String, foreign, internal, "Child fixture variable `DYLINT_TEST_FAIL`.";
     ExpectedSha = "EXPECTED_SHA": String, foreign, public, "Foreign variable `EXPECTED_SHA` read from or set for child tools.";
@@ -118,7 +122,7 @@ env_keys! {
     ForgeCargoMirrorConfig = "FORGE_CARGO_MIRROR_CONFIG": Path, foreign, public, "Runner-provided path to a per-job Cargo mirror configuration. Soldr passes it before explicit Cargo --config arguments so the caller can override it.";
     ForgeCi = "FORGE_CI": Bool, foreign, public, "Forge runner marker; 1 selects the fleet broker route deadline.";
     ForgeFallbackCache = "FORGE_FALLBACK_CACHE": Enum, foreign, public, "Forge runner fallback-cache opt-in (`on`) consumed by CI cache domain selection (gh-runner#1535).";
-    ForgeNodeCache = "FORGE_NODE_CACHE": Enum, foreign, public, "Forge runner node-cache marker; only the exact value `1` enables the inherited zccache mount.";
+    ForgeNodeCache = "FORGE_NODE_CACHE": Enum, foreign, public, "Forge runner node-cache marker; the exact value `1` requires `ZCCACHE_CACHE_DIR` to be an existing provisioned mount instead of creating it.";
     ForgeNodeCacheDisabledReason = "FORGE_NODE_CACHE_DISABLED_REASON": List, foreign, public, "Comma-separated reason list explaining why Forge runner node cache was disabled (gh-runner#1535).";
     ForgeNodeCachePrScratch = "FORGE_NODE_CACHE_PR_SCRATCH": Path, foreign, public, "Per-PR scratch directory provided by Forge runner node cache (gh-runner#1535).";
     ForgeNodeCacheRestoreLog = "FORGE_NODE_CACHE_RESTORE_LOG": Path, foreign, public, "Optional append-only JSONL log path for SOLDR_TOOLCHAIN_LOWER miss records (soldr#4826).";
@@ -131,6 +135,7 @@ env_keys! {
     ForgeRepoCache = "FORGE_REPO_CACHE": Enum, foreign, public, "Forge runner repo-cache overlay marker (`1`) indicating per-slot OverlayFS + EROFS lower isolation (gh-runner#1535).";
     ForgeRepoCacheSkipped = "FORGE_REPO_CACHE_SKIPPED": String, foreign, public, "Reason why Forge runner repo-cache overlay was skipped for this job (gh-runner#1535).";
     ForgeSlotName = "FORGE_SLOT_NAME": String, foreign, public, "Forge runner slot identifier exported by runner entrypoint and forwarded by job-started hook (gh-runner#1535).";
+    ForgeWorkspaceTier = "FORGE_WORKSPACE_TIER": Enum, foreign, public, "Backing of the job workspace (`ram` or `disk`) as placed by the Forge dispatcher (gh-runner#1682).";
     GhToken = "GH_TOKEN": String, foreign, public, "Foreign variable `GH_TOKEN` read from or set for child tools.";
     GithubActions = "GITHUB_ACTIONS": Bool, foreign, public, "GitHub Actions runner indicator.";
     GithubBaseRef = "GITHUB_BASE_REF": String, foreign, internal, "Base branch of a GitHub pull request.";
@@ -338,6 +343,7 @@ env_keys! {
     SoldrAppleSdkShape = "SOLDR_APPLE_SDK_SHAPE": String, owned, public, "Soldr configuration variable `SOLDR_APPLE_SDK_SHAPE`.";
     SoldrAppleSdkVersion = "SOLDR_APPLE_SDK_VERSION": String, owned, public, "Soldr configuration variable `SOLDR_APPLE_SDK_VERSION`.";
     SoldrArgv0Shim = "SOLDR_ARGV0_SHIM": String, owned, internal, "Soldr configuration variable `SOLDR_ARGV0_SHIM`.";
+    SoldrArtifactLeaseDir = "SOLDR_ARTIFACT_LEASE_DIR": Path, owned, public, "Directory of the host-wide artifact lease files (docs/ARTIFACT_LEASES.md).";
     SoldrAs = "SOLDR_AS": String, owned, public, "Soldr configuration variable `SOLDR_AS`.";
     SoldrAttestationLiveSnapshot = "SOLDR_ATTESTATION_LIVE_SNAPSHOT": String, owned, public, "Soldr configuration variable `SOLDR_ATTESTATION_LIVE_SNAPSHOT`.";
     SoldrAttestationReadToken = "SOLDR_ATTESTATION_READ_TOKEN": String, owned, public, "Soldr configuration variable `SOLDR_ATTESTATION_READ_TOKEN`.";
@@ -363,6 +369,7 @@ env_keys! {
     SoldrBrokerProgressSilenceMs = "SOLDR_BROKER_PROGRESS_SILENCE_MS": DurationMs, owned, internal, "Soldr configuration variable `SOLDR_BROKER_PROGRESS_SILENCE_MS`.";
     SoldrBrokerReplaceOnSkew = "SOLDR_BROKER_REPLACE_ON_SKEW": Bool, owned, public, "Permit a verified broker image handoff in an exclusively owned job home.";
     SoldrBrokerService = "SOLDR_BROKER_SERVICE": String, owned, internal, "Soldr configuration variable `SOLDR_BROKER_SERVICE`.";
+    SoldrBrokerWantedVersion = "SOLDR_BROKER_WANTED_VERSION": String, owned, internal, "Internal: `<service>@<version>` handing an adopted cross-version root owner's route version to compiler re-entries (soldr#5210).";
     SoldrBuildCacheMode = "SOLDR_BUILD_CACHE_MODE": String, owned, internal, "Soldr configuration variable `SOLDR_BUILD_CACHE_MODE`.";
     SoldrBuildCommit = "SOLDR_BUILD_COMMIT": String, owned, internal, "Soldr configuration variable `SOLDR_BUILD_COMMIT`.";
     SoldrBuildFromSourceInstallTimeoutSecs = "SOLDR_BUILD_FROM_SOURCE_INSTALL_TIMEOUT_SECS": DurationSecs, owned, public, "Soldr configuration variable `SOLDR_BUILD_FROM_SOURCE_INSTALL_TIMEOUT_SECS`.";
@@ -386,6 +393,7 @@ env_keys! {
     SoldrCiTestStage = "SOLDR_CI_TEST_STAGE": String, owned, internal, "Soldr configuration variable `SOLDR_CI_TEST_STAGE`.";
     SoldrCiTestTestMemoryCeilingMib = "SOLDR_CI_TEST_TEST_MEMORY_CEILING_MIB": Int, owned, public, "Soldr configuration variable `SOLDR_CI_TEST_TEST_MEMORY_CEILING_MIB`.";
     SoldrCodegenBackend = "SOLDR_CODEGEN_BACKEND": Enum, owned, public, "Rust codegen backend for Cargo builds (auto, forge or llvm).";
+    SoldrCodegenIdentity = "SOLDR_CODEGEN_IDENTITY": String, owned, internal, "Content identity of the selected plugin backend; Cargo fingerprints it per code-generating unit through dep-info.";
     SoldrCodegenUnits = "SOLDR_CODEGEN_UNITS": Int, owned, public, "Soldr configuration variable `SOLDR_CODEGEN_UNITS`.";
     SoldrCommandOutputTimeoutSecs = "SOLDR_COMMAND_OUTPUT_TIMEOUT_SECS": DurationSecs, owned, internal, "Soldr configuration variable `SOLDR_COMMAND_OUTPUT_TIMEOUT_SECS`.";
     SoldrCompileReplyTimeoutSecs = "SOLDR_COMPILE_REPLY_TIMEOUT_SECS": DurationSecs = "1800", owned, public, "Seconds before an in-flight daemon compile reply times out.";
@@ -438,8 +446,10 @@ env_keys! {
     SoldrDylintConfiguredToolchain = "SOLDR_DYLINT_CONFIGURED_TOOLCHAIN": String, owned, internal, "Soldr configuration variable `SOLDR_DYLINT_CONFIGURED_TOOLCHAIN`.";
     SoldrDylintDriverBuildTimeoutSecs = "SOLDR_DYLINT_DRIVER_BUILD_TIMEOUT_SECS": DurationSecs, owned, internal, "Soldr configuration variable `SOLDR_DYLINT_DRIVER_BUILD_TIMEOUT_SECS`.";
     SoldrDylintDriverFallback = "SOLDR_DYLINT_DRIVER_FALLBACK": Bool, owned, public, "Soldr configuration variable `SOLDR_DYLINT_DRIVER_FALLBACK`.";
+    SoldrDylintLibraryHandoff = "SOLDR_DYLINT_LIBRARY_HANDOFF": Path, owned, internal, "Soldr internal variable `SOLDR_DYLINT_LIBRARY_HANDOFF` (tests and child plumbing).";
     SoldrDylintLibrarySkip = "SOLDR_DYLINT_LIBRARY_SKIP": List, owned, public, "Soldr configuration variable `SOLDR_DYLINT_LIBRARY_SKIP`.";
     SoldrDylintLibrarySourceRoot = "SOLDR_DYLINT_LIBRARY_SOURCE_ROOT": Path, owned, internal, "Soldr configuration variable `SOLDR_DYLINT_LIBRARY_SOURCE_ROOT`.";
+    SoldrDylintPrebuiltLib = "SOLDR_DYLINT_PREBUILT_LIB": Path, owned, internal, "Path to a prebuilt Dylint lint library cdylib reused by UI tests (soldr#5466).";
     SoldrDylintPreparedIdentity = "SOLDR_DYLINT_PREPARED_IDENTITY": String, owned, internal, "Soldr configuration variable `SOLDR_DYLINT_PREPARED_IDENTITY`.";
     SoldrDylintPrepareTtlSecs = "SOLDR_DYLINT_PREPARE_TTL_SECS": DurationSecs, owned, public, "Soldr configuration variable `SOLDR_DYLINT_PREPARE_TTL_SECS`.";
     SoldrDylintProbeTimeoutSecs = "SOLDR_DYLINT_PROBE_TIMEOUT_SECS": DurationSecs, owned, public, "Soldr configuration variable `SOLDR_DYLINT_PROBE_TIMEOUT_SECS`.";
@@ -494,11 +504,15 @@ env_keys! {
     SoldrInternalPayloadStdout = "SOLDR_INTERNAL_PAYLOAD_STDOUT": String, owned, internal, "Soldr configuration variable `SOLDR_INTERNAL_PAYLOAD_STDOUT`.";
     SoldrInternalQuietDiagnostics = "SOLDR_INTERNAL_QUIET_DIAGNOSTICS": String, owned, internal, "Soldr configuration variable `SOLDR_INTERNAL_QUIET_DIAGNOSTICS`.";
     SoldrInternalSelfSpawnEdge = "SOLDR_INTERNAL_SELF_SPAWN_EDGE": String, owned, internal, "Soldr configuration variable `SOLDR_INTERNAL_SELF_SPAWN_EDGE`.";
+    SoldrInternalUiCommand = "SOLDR_INTERNAL_UI_COMMAND": String, owned, internal, "One-hop reentrancy edge for live CLI children spawned by soldr-ui.";
     SoldrInternalZthreadsFallbackAttempted = "SOLDR_INTERNAL_ZTHREADS_FALLBACK_ATTEMPTED": String, owned, internal, "Soldr configuration variable `SOLDR_INTERNAL_ZTHREADS_FALLBACK_ATTEMPTED`.";
     SoldrJobs = "SOLDR_JOBS": Int, owned, public, "Fixed concurrent compile limit for soldr-daemon.";
     SoldrLinker = "SOLDR_LINKER": Enum, owned, public, "Linker override for cargo builds (e.g. reld, lld, mold, default).";
+    SoldrLintAdmissionTrace = "SOLDR_LINT_ADMISSION_TRACE": Bool, owned, internal, "Enable daemon-side lint admission queue observations (soldr#4218).";
     SoldrLintMaxCrossTargets = "SOLDR_LINT_MAX_CROSS_TARGETS": Int, owned, internal, "Maximum concurrent disjoint cross-target lint directories under target/lint-targets/.";
+    SoldrLintMemoryBudgetMib = "SOLDR_LINT_MEMORY_BUDGET_MIB": Int, owned, public, "Memory in MiB one `soldr lint` may plan with, its files in tmpfs included (default 16384 without a visible memory limit).";
     SoldrLintParallelism = "SOLDR_LINT_PARALLELISM": String, owned, internal, "Soldr configuration variable `SOLDR_LINT_PARALLELISM`.";
+    SoldrLintPriority = "SOLDR_LINT_PRIORITY": Bool, owned, internal, "Prioritize lint compiler and resident work in daemon admission (soldr#4218).";
     SoldrLintPruneTargets = "SOLDR_LINT_PRUNE_TARGETS": Bool, owned, internal, "Prune ephemeral target/lint-targets/<tool>-<target> directories on check exit (defaults on when CI=true).";
     SoldrLintStepReportPath = "SOLDR_LINT_STEP_REPORT_PATH": Path, owned, internal, "Soldr internal variable `SOLDR_LINT_STEP_REPORT_PATH` (tests and child plumbing).";
     SoldrLlvmDir = "SOLDR_LLVM_DIR": Path, owned, public, "Soldr configuration variable `SOLDR_LLVM_DIR`.";
@@ -521,11 +535,13 @@ env_keys! {
     SoldrNextestAdmissionSummary = "SOLDR_NEXTEST_ADMISSION_SUMMARY": String, owned, internal, "Soldr configuration variable `SOLDR_NEXTEST_ADMISSION_SUMMARY`.";
     SoldrNextestCgroupRoot = "SOLDR_NEXTEST_CGROUP_ROOT": Path, owned, public, "Soldr configuration variable `SOLDR_NEXTEST_CGROUP_ROOT`.";
     SoldrNextestChildExitGraceSecs = "SOLDR_NEXTEST_CHILD_EXIT_GRACE_SECS": DurationSecs, owned, internal, "Soldr configuration variable `SOLDR_NEXTEST_CHILD_EXIT_GRACE_SECS`.";
+    SoldrNextestDaemonAdmission = "SOLDR_NEXTEST_DAEMON_ADMISSION": Bool, owned, internal, "Ask the native Nextest wrapper to acquire ordinary daemon capacity per test (soldr#4218).";
     SoldrNextestDisableDebugger = "SOLDR_NEXTEST_DISABLE_DEBUGGER": String, owned, internal, "Soldr configuration variable `SOLDR_NEXTEST_DISABLE_DEBUGGER`.";
     SoldrNextestKeepTmpdir = "SOLDR_NEXTEST_KEEP_TMPDIR": Path, owned, public, "Soldr configuration variable `SOLDR_NEXTEST_KEEP_TMPDIR`.";
     SoldrNextestMaxThreads = "SOLDR_NEXTEST_MAX_THREADS": Int, owned, internal, "Soldr configuration variable `SOLDR_NEXTEST_MAX_THREADS`.";
     SoldrNextestNativeWrapper = "SOLDR_NEXTEST_NATIVE_WRAPPER": String, owned, public, "Soldr configuration variable `SOLDR_NEXTEST_NATIVE_WRAPPER`.";
     SoldrNextestOutputIdleSecs = "SOLDR_NEXTEST_OUTPUT_IDLE_SECS": DurationSecs, owned, internal, "Soldr configuration variable `SOLDR_NEXTEST_OUTPUT_IDLE_SECS`.";
+    SoldrNextestStageCapacityRoot = "SOLDR_NEXTEST_STAGE_CAPACITY_ROOT": Path, owned, internal, "Cache root whose Nextest stage is supervised by soldr ci-test (soldr#4218).";
     SoldrNextestTestMemoryCeilingBytes = "SOLDR_NEXTEST_TEST_MEMORY_CEILING_BYTES": Int, owned, internal, "Soldr configuration variable `SOLDR_NEXTEST_TEST_MEMORY_CEILING_BYTES`.";
     SoldrNextestWrapperNoLazyBuild = "SOLDR_NEXTEST_WRAPPER_NO_LAZY_BUILD": String, owned, internal, "Soldr internal variable `SOLDR_NEXTEST_WRAPPER_NO_LAZY_BUILD` (tests and child plumbing).";
     SoldrNextestWrapperUnderTest = "SOLDR_NEXTEST_WRAPPER_UNDER_TEST": String, owned, internal, "Soldr internal variable `SOLDR_NEXTEST_WRAPPER_UNDER_TEST` (tests and child plumbing).";
@@ -589,10 +605,12 @@ env_keys! {
     SoldrRemoteBuildReprobe = "SOLDR_REMOTE_BUILD_REPROBE": Bool, owned, public, "Soldr configuration variable `SOLDR_REMOTE_BUILD_REPROBE`.";
     SoldrRemoteGate = "SOLDR_REMOTE_GATE": Bool, owned, internal, "Set to 1 inside remote-gate Dell fleet workers.";
     SoldrRemoteGateHost = "SOLDR_REMOTE_GATE_HOST": String, owned, internal, "Soldr internal variable `SOLDR_REMOTE_GATE_HOST` (tests and child plumbing).";
+    SoldrRemoteGateRef = "SOLDR_REMOTE_GATE_REF": String, owned, internal, "Git ref of the gh-runner checkout `./push` runs remote-gate.py from (default `origin/main`, freshly fetched; `worktree` runs the checkout as-is).";
     SoldrRemoteOnly = "SOLDR_REMOTE_ONLY": String, owned, internal, "Soldr internal variable `SOLDR_REMOTE_ONLY` (tests and child plumbing).";
     SoldrRemoteWorkerPublicKey = "SOLDR_REMOTE_WORKER_PUBLIC_KEY": String, owned, internal, "Soldr internal variable `SOLDR_REMOTE_WORKER_PUBLIC_KEY` (tests and child plumbing).";
     SoldrRepo = "SOLDR_REPO": String, owned, internal, "Setup action repo.";
     SoldrRequireWasm32Wasip1ThreadsMaterialization = "SOLDR_REQUIRE_WASM32_WASIP1_THREADS_MATERIALIZATION": String, owned, internal, "Soldr internal variable `SOLDR_REQUIRE_WASM32_WASIP1_THREADS_MATERIALIZATION` (tests and child plumbing).";
+    SoldrResidentCapacityRoot = "SOLDR_RESIDENT_CAPACITY_ROOT": Path, owned, internal, "Cache root in which an ancestor holds resident daemon capacity (soldr#4218).";
     SoldrResolverOrder = "SOLDR_RESOLVER_ORDER": List, owned, public, "Comma-separated binary tool resolver priority order.";
     SoldrRoleTestExpected = "SOLDR_ROLE_TEST_EXPECTED": String, owned, internal, "Soldr internal variable `SOLDR_ROLE_TEST_EXPECTED` (tests and child plumbing).";
     SoldrRoleTestTarget = "SOLDR_ROLE_TEST_TARGET": String, owned, internal, "Soldr internal variable `SOLDR_ROLE_TEST_TARGET` (tests and child plumbing).";
@@ -756,6 +774,7 @@ env_keys! {
     StallProfileSeconds = "STALL_PROFILE_SECONDS": String, foreign, public, "Foreign variable `STALL_PROFILE_SECONDS` read from or set for child tools.";
     SystemdExecPid = "SYSTEMD_EXEC_PID": Int, foreign, public, "Foreign variable `SYSTEMD_EXEC_PID` read from or set for child tools.";
     SystemRoot = "SystemRoot": Path, foreign, public, "Foreign variable `SystemRoot` read from or set for child tools.";
+    Target = "TARGET": String, foreign, public, "Target triple that Cargo passes to build scripts.";
     TargetCxxstdlib = "TARGET_CXXSTDLIB": String, foreign, public, "Target C++ standard library selected by cc-rs.";
     Temp = "TEMP": Path, foreign, public, "Foreign variable `TEMP` read from or set for child tools.";
     Threshold = "THRESHOLD": String, foreign, public, "Foreign variable `THRESHOLD` read from or set for child tools.";
@@ -777,7 +796,7 @@ env_keys! {
     XdgStateHome = "XDG_STATE_HOME": Path, foreign, public, "Per-user state directory isolated by the Nextest wrapper.";
     XwinCacheDir = "XWIN_CACHE_DIR": String, foreign, public, "Foreign variable `XWIN_CACHE_DIR` read from or set for child tools.";
     ZccacheBinary = "ZCCACHE_BINARY": String, owned, internal, "Soldr internal variable `ZCCACHE_BINARY` (tests and child plumbing).";
-    ZccacheCacheDir = "ZCCACHE_CACHE_DIR": Path, owned, public, "Cache directory used by the embedded zccache service.";
+    ZccacheCacheDir = "ZCCACHE_CACHE_DIR": Path, owned, public, "Cache directory used by the embedded zccache service. A caller-set value hosts the embedded Rust store on every host and is created when missing; a value Soldr injected for its children is ignored.";
     ZccacheCacheSizeBytes = "ZCCACHE_CACHE_SIZE_BYTES": Int, owned, public, "Maximum embedded zccache disk cache size in bytes.";
     ZccacheCacheSizePercent = "ZCCACHE_CACHE_SIZE_PERCENT": Int, owned, public, "Maximum embedded zccache disk cache size as filesystem percent.";
     ZccacheDisable = "ZCCACHE_DISABLE": Bool = "0", owned, public, "Kill-switch disabling the embedded zccache compilation cache.";

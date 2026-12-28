@@ -33,8 +33,6 @@ mod contract;
 pub(crate) mod testing;
 pub(crate) use checkpoint::Checkpoint;
 #[allow(unused_imports)]
-pub(crate) use checkpoint::decode_checkpoint;
-#[allow(unused_imports)]
 pub(crate) use checkpoint::{
     checkpoint_requires_newer_reader, checkpoint_requires_newer_reader_from,
 };
@@ -46,6 +44,8 @@ pub(crate) use features::file_system::{BashTimeout, BashTimeoutSettings, restore
 #[cfg(test)]
 pub(crate) use features::large_output::Policy as LargeOutputPolicy;
 pub(crate) use features::permissions::{PermissionPolicy, UnmatchedToolPattern};
+#[cfg(test)]
+pub(crate) use features::programmatic_tool_calling::ManualClock;
 pub(crate) use features::usage::CommittedTokenUsage;
 #[cfg(feature = "python-binding")]
 pub(crate) use helpers::{NormalizedImage, normalize_image_bytes};
@@ -226,6 +226,7 @@ pub(crate) fn initial_state_with_history(
         initial_history,
     )?;
     Ok(HarnessState {
+        unknown: Default::default(),
         compiled: Arc::new(compiled),
         context: ModelContext::new(messages),
         compaction_count: 0,
@@ -234,8 +235,10 @@ pub(crate) fn initial_state_with_history(
         exact_request_tokens: None,
         rebuilt_since_reply: false,
         committed_token_usage: None,
+        committed_token_usage_unknown: Default::default(),
         turn_token_usage: None,
-        turn: TurnState::Idle,
+        turn_token_usage_unknown: Default::default(),
+        turn: TurnState::idle(),
         last_finished_turn_id: None,
         pending_input: PendingInput::default(),
         tool_catalog: Default::default(),
@@ -379,7 +382,9 @@ fn carried_measurements(
         measured
     };
     let context = &next.settings.context;
-    if context.model_facts != current.model_facts {
+    // A new image limit alone is no model switch: the context the Session carries
+    // still fits as it did.
+    if context.model_facts.without_image_limit() != current.model_facts.without_image_limit() {
         validate_model_switch(next, next_tools, messages, measurements)?;
     } else if context.compaction_model_window != current.compaction_model_window {
         validate_compaction_window_switch(next, next_tools, messages, measurements)?;
@@ -512,13 +517,17 @@ fn patched_system_prompt(
     }
     match messages.first_mut() {
         Some(stored) if stored.is_generated_system() => {
-            let Message::System { content } = &mut stored.message else {
+            let Message::System { content, .. } = &mut stored.message else {
                 return Err(CoreError::invariant(
                     "generated system message has a non-system role",
                 ));
             };
             match content.first_mut() {
-                Some(ContentBlock::Text(content)) => content.text = system_prompt,
+                Some(block) if matches!(block.block(), rmcp::model::ContentBlock::Text(_)) => {
+                    if let rmcp::model::ContentBlock::Text(text) = block.block_mut() {
+                        text.text = system_prompt;
+                    }
+                }
                 _ => content.insert(0, ContentBlock::text(system_prompt)),
             }
         }
@@ -533,6 +542,11 @@ fn patched_system_prompt(
 fn tool_catalog_source_changed(current: &HarnessConfig, next: &HarnessConfig) -> bool {
     current.settings.tools.command_environment != next.settings.tools.command_environment
         || current.settings.tools.bash != next.settings.tools.bash
+        || current
+            .settings
+            .tools
+            .subagents
+            .changes_tool_catalog(&next.settings.tools.subagents)
         || current
             .settings
             .prompts
@@ -665,11 +679,14 @@ mod tests {
             ]),
             Message::assistant(vec![
                 AssistantPart::Semantic(AssistantSemanticPart::Reasoning {
+                    unknown: Default::default(),
                     content: vec![
                         ReasoningContent::Text {
+                            unknown: Default::default(),
                             text: "Need the file".to_string(),
                         },
                         ReasoningContent::Summary {
+                            unknown: Default::default(),
                             text: "Inspect the requested file".to_string(),
                         },
                     ],
@@ -677,9 +694,11 @@ mod tests {
                 }),
                 AssistantPart::Content(ContentBlock::text("I will inspect it.")),
                 AssistantPart::Semantic(AssistantSemanticPart::ToolCall {
+                    unknown: Default::default(),
                     id: "lookup-1".to_string(),
                     name: "lookup".to_string(),
                     arguments: ToolArguments::Json {
+                        unknown: Default::default(),
                         raw: r#"{"path":"/workspace/doc.md"}"#.to_string(),
                         value: json!({"path": "/workspace/doc.md"}),
                     },
@@ -718,8 +737,8 @@ mod tests {
         assert_eq!(message_content(&messages[0].message).len(), 1);
         assert_eq!(message_text(&messages[0]), "Imported system context");
         assert!(matches!(
-            message_content(&messages[1].message)[1],
-            ContentBlock::Image(_)
+            message_content(&messages[1].message)[1].block(),
+            rmcp::model::ContentBlock::Image(_)
         ));
         assert_eq!(messages[2].message.tool_calls()[0].id, "lookup-1");
         let Message::Tool {
@@ -731,12 +750,15 @@ mod tests {
             panic!("expected tool message")
         };
         assert_eq!(tool_call_id, "lookup-1");
-        assert!(matches!(content[0], ContentBlock::Resource(_)));
+        assert!(matches!(
+            content[0].block(),
+            rmcp::model::ContentBlock::Resource(_)
+        ));
 
         let encoded = serde_json::to_string(&checkpoint).unwrap();
         let restored = crate::core::HarnessSession::restore(
             config,
-            crate::core::decode_checkpoint(&encoded).unwrap(),
+            crate::core::Checkpoint::load(&encoded).unwrap(),
             0,
         )
         .unwrap();
@@ -915,6 +937,61 @@ mod tests {
                     .results_wake_guidance
             )
         );
+    }
+
+    #[test]
+    fn reconfigure_adopts_updated_subagent_limits_in_prompt_and_tool_catalog() {
+        let mut initial = config();
+        initial.settings.tools.subagents = serde_json::from_value(json!({
+            "mode": "enabled",
+            "concurrent_child_turn_limit": 2,
+            "max_depth": 1,
+            "current_depth": 0,
+        }))
+        .unwrap();
+        let state = advance(
+            initial_state(initial).unwrap(),
+            user_message("hello", UserMessageMode::Queue),
+        )
+        .unwrap()
+        .state;
+        let mut settings = state.config().settings.clone();
+        settings.tools.subagents = serde_json::from_value(json!({
+            "mode": "enabled",
+            "concurrent_child_turn_limit": 6,
+            "max_depth": 2,
+            "current_depth": 0,
+        }))
+        .unwrap();
+
+        let state = reconfigure(
+            state,
+            HarnessConfigUpdate {
+                settings: Some(settings),
+                ..HarnessConfigUpdate::default()
+            },
+        )
+        .unwrap();
+
+        let system = message_text(&state.context.messages()[0]);
+        assert!(system.contains("Limit on concurrent subagents in this Session Tree: 6."));
+        assert!(system.contains(
+            "Subagent depth limit below '/root': 2. Subagents at depth 2 below '/root' cannot start subagents of their own."
+        ));
+        assert!(!system.contains("Limit on concurrent subagents in this Session Tree: 2."));
+        let spawn_details =
+            state
+                .resolved_tools()
+                .search(crate::core::features::tool_discovery::SearchRequest {
+                    mode: crate::core::features::tool_discovery::SearchMode::Details,
+                    functions: vec!["agents.spawn".to_string()],
+                    ..Default::default()
+                });
+        assert!(spawn_details.contains("Limit on concurrent subagents in this Session Tree: 6."));
+        assert!(spawn_details.contains(
+            "Subagent depth limit below '/root': 2. Subagents at depth 2 below '/root' cannot start subagents of their own."
+        ));
+        assert!(!spawn_details.contains("Limit on concurrent subagents in this Session Tree: 2."));
     }
 
     #[test]

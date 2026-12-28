@@ -68,6 +68,7 @@ __all__ = (
     "FindingsTrendsStringFieldType",
     "FreeTrialStatusValueType",
     "FreeTrialTypeType",
+    "GcpScopeTypeType",
     "GetEnabledStandardsPaginatorName",
     "GetFindingHistoryPaginatorName",
     "GetFindingsPaginatorName",
@@ -78,6 +79,8 @@ __all__ = (
     "GetRemediationsV2PaginatorName",
     "GetResourcesTrendsV2PaginatorName",
     "GetResourcesV2PaginatorName",
+    "GetSoftwareResourcesV2PaginatorName",
+    "GetSoftwareV2PaginatorName",
     "GranularityFieldType",
     "GroupByFieldType",
     "GuidanceFormatType",
@@ -140,6 +143,8 @@ __all__ = (
     "ServiceName",
     "SeverityLabelType",
     "SeverityRatingType",
+    "SoftwareGroupByFieldType",
+    "SoftwareStringFieldType",
     "SortOrderType",
     "StandardsControlsUpdatableType",
     "StandardsProviderType",
@@ -177,12 +182,12 @@ BatchUpdateFindingsV2UnprocessedFindingErrorCodeType = Literal[
     "ResourceNotFoundException",
     "ValidationException",
 ]
-CloudProviderNameType = Literal["AWS", "Azure"]
+CloudProviderNameType = Literal["AWS", "Azure", "GCP"]
 ComplianceStatusType = Literal["FAILED", "NOT_AVAILABLE", "PASSED", "WARNING"]
-ConfigurationPolicyAssociationStatusType = Literal["FAILED", "PENDING", "SUCCESS"]
+ConfigurationPolicyAssociationStatusType = Literal["DISABLED", "FAILED", "PENDING", "SUCCESS"]
 ConnectionDirectionType = Literal["INBOUND", "OUTBOUND"]
 ConnectorAuthStatusType = Literal["ACTIVE", "FAILED"]
-ConnectorProviderNameType = Literal["AZURE", "JIRA_CLOUD", "SERVICENOW"]
+ConnectorProviderNameType = Literal["AZURE", "GCP", "JIRA_CLOUD", "SERVICENOW"]
 ConnectorStatusType = Literal[
     "CONNECTED",
     "DEGRADED",
@@ -193,8 +198,14 @@ ConnectorStatusType = Literal[
 ]
 ControlFindingGeneratorType = Literal["SECURITY_CONTROL", "STANDARD_CONTROL"]
 ControlStatusType = Literal["DISABLED", "ENABLED"]
-CriticalitySourceTypeType = Literal["AutomationRule", "ResourceName", "TagInference"]
-CspmConnectorProviderNameType = Literal["AZURE"]
+CriticalitySourceTypeType = Literal[
+    "AutomationRule",
+    "CloudWatchTelemetryInference",
+    "InstalledSoftwareAndPackageInference",
+    "ResourceName",
+    "TagInference",
+]
+CspmConnectorProviderNameType = Literal["AZURE", "GCP"]
 CspmConnectorStatusType = Literal["CONNECTED", "DEGRADED", "FAILED_TO_CONNECT", "UNKNOWN"]
 CspmEnablementStatusType = Literal[
     "ENABLED", "PENDING_DELETION", "PENDING_ENABLEMENT", "PENDING_UPDATE"
@@ -354,6 +365,7 @@ FindingsTrendsStringFieldType = Literal[
 ]
 FreeTrialStatusValueType = Literal["ACTIVE", "INACTIVE"]
 FreeTrialTypeType = Literal["SECURITY_HUB_V2", "SECURITY_HUB_V2_MULTI_CLOUD_AZURE"]
+GcpScopeTypeType = Literal["ORGANIZATION", "PROJECT"]
 GetEnabledStandardsPaginatorName = Literal["get_enabled_standards"]
 GetFindingHistoryPaginatorName = Literal["get_finding_history"]
 GetFindingsPaginatorName = Literal["get_findings"]
@@ -364,6 +376,8 @@ GetRecommendedPolicyV2PaginatorName = Literal["get_recommended_policy_v2"]
 GetRemediationsV2PaginatorName = Literal["get_remediations_v2"]
 GetResourcesTrendsV2PaginatorName = Literal["get_resources_trends_v2"]
 GetResourcesV2PaginatorName = Literal["get_resources_v2"]
+GetSoftwareResourcesV2PaginatorName = Literal["get_software_resources_v2"]
+GetSoftwareV2PaginatorName = Literal["get_software_v2"]
 GranularityFieldType = Literal["Daily", "Monthly", "Weekly"]
 GroupByFieldType = Literal[
     "activity_name",
@@ -573,7 +587,7 @@ OcsfStringFieldType = Literal[
     "vulnerabilities.related_vulnerabilities",
 ]
 OrganizationConfigurationConfigurationTypeType = Literal["CENTRAL", "LOCAL"]
-OrganizationConfigurationStatusType = Literal["ENABLED", "FAILED", "PENDING"]
+OrganizationConfigurationStatusType = Literal["DISABLED", "ENABLED", "FAILED", "PENDING"]
 ParameterValueTypeType = Literal["CUSTOM", "DEFAULT"]
 PartitionType = Literal["AzureCloud", "aws", "aws-cn", "aws-us-gov", "aws-us-iso", "aws-us-iso-b"]
 RecommendationStatusType = Literal["FAILED", "IN_PROGRESS", "SUCCEEDED"]
@@ -684,13 +698,41 @@ RuleStatusType = Literal["DISABLED", "ENABLED"]
 RuleStatusV2Type = Literal["DISABLED", "ENABLED"]
 ScopeTypeType = Literal["SUBSCRIPTION", "TENANT"]
 SecurityControlPropertyType = Literal["Parameters"]
-SecurityControlsProviderType = Literal["AWS", "Azure"]
+SecurityControlsProviderType = Literal["AWS", "Azure", "GCP"]
 SecurityHubFeatureType = Literal["SecurityHub", "SecurityHubV2"]
 SeverityLabelType = Literal["CRITICAL", "HIGH", "INFORMATIONAL", "LOW", "MEDIUM"]
 SeverityRatingType = Literal["CRITICAL", "HIGH", "LOW", "MEDIUM"]
+SoftwareGroupByFieldType = Literal[
+    "AccountId",
+    "PackageName",
+    "PackageType",
+    "PackageVersion",
+    "Region",
+    "ResourceCloudPartition",
+    "ResourceId",
+    "ResourceOwnerAccountId",
+    "ResourceOwnerOrgId",
+    "ResourceProvider",
+    "ResourceRegion",
+    "ResourceType",
+]
+SoftwareStringFieldType = Literal[
+    "AccountId",
+    "PackageName",
+    "PackageType",
+    "PackageVersion",
+    "Region",
+    "ResourceCloudPartition",
+    "ResourceId",
+    "ResourceOwnerAccountId",
+    "ResourceOwnerOrgId",
+    "ResourceProvider",
+    "ResourceRegion",
+    "ResourceType",
+]
 SortOrderType = Literal["asc", "desc"]
 StandardsControlsUpdatableType = Literal["NOT_READY_FOR_UPDATES", "READY_FOR_UPDATES"]
-StandardsProviderType = Literal["AWS", "Azure"]
+StandardsProviderType = Literal["AWS", "Azure", "GCP"]
 StandardsStatusType = Literal["DELETING", "FAILED", "INCOMPLETE", "PENDING", "READY"]
 StatusReasonCodeType = Literal[
     "INTERNAL_ERROR",
@@ -736,22 +778,28 @@ WorkflowStateType = Literal["ASSIGNED", "DEFERRED", "IN_PROGRESS", "NEW", "RESOL
 WorkflowStatusType = Literal["NEW", "NOTIFIED", "RESOLVED", "SUPPRESSED"]
 SecurityHubServiceName = Literal["securityhub"]
 ServiceName = Literal[
+    "abuse-signal",
     "accessanalyzer",
     "account",
     "account-access",
+    "account-access-runtime",
     "acm",
     "acm-pca",
+    "agent-discovery",
     "agent-registry",
     "agent-registry-control",
     "aiops",
     "amp",
     "amplify",
     "amplifybackend",
+    "amplifygen3",
     "amplifyuibuilder",
     "apigateway",
     "apigatewaymanagementapi",
     "apigatewayv2",
+    "apiportal",
     "appconfig",
+    "appconfigcloudextension",
     "appconfigdata",
     "appfabric",
     "appflow",
@@ -761,18 +809,21 @@ ServiceName = Literal[
     "application-signals",
     "applicationcostprofiler",
     "appmesh",
+    "appmonetization",
     "apprunner",
     "appstream",
     "appsync",
     "arc-region-switch",
     "arc-zonal-shift",
     "artifact",
+    "assurance",
     "athena",
     "auditmanager",
     "autoscaling",
     "autoscaling-plans",
     "b2bi",
     "backup",
+    "backup-external",
     "backup-gateway",
     "backupsearch",
     "batch",
@@ -805,6 +856,7 @@ ServiceName = Literal[
     "cloud9",
     "cloudcontrol",
     "clouddirectory",
+    "cloudextensions",
     "cloudformation",
     "cloudfront",
     "cloudfront-keyvaluestore",
@@ -843,9 +895,14 @@ ServiceName = Literal[
     "connectcases",
     "connecthealth",
     "connectparticipant",
+    "connectscheduling",
+    "context",
+    "continuum",
     "controlcatalog",
     "controltower",
     "cost-optimization-hub",
+    "credentialbroker",
+    "credentialbroker-control",
     "cur",
     "customer-profiles",
     "databrew",
@@ -883,6 +940,7 @@ ServiceName = Literal[
     "elasticache",
     "elasticbeanstalk",
     "elb",
+    "elb-proxy",
     "elbv2",
     "elementalinference",
     "emr",
@@ -1026,17 +1084,21 @@ ServiceName = Literal[
     "odb",
     "omics",
     "opensearch",
+    "opensearchmemory",
     "opensearchserverless",
     "organizations",
     "osis",
     "outposts",
     "partnercentral-account",
+    "partnercentral-analytics",
     "partnercentral-benefits",
     "partnercentral-channel",
+    "partnercentral-marketing",
     "partnercentral-revenue-measurement",
     "partnercentral-selling",
     "payment-cryptography",
     "payment-cryptography-data",
+    "payments",
     "pca-connector-ad",
     "pca-connector-scep",
     "pcs",
@@ -1092,7 +1154,9 @@ ServiceName = Literal[
     "sagemaker-a2i-runtime",
     "sagemaker-edge",
     "sagemaker-featurestore-runtime",
+    "sagemaker-gateway-runtime",
     "sagemaker-geospatial",
+    "sagemaker-inference-router-runtime",
     "sagemaker-metrics",
     "sagemaker-runtime",
     "sagemakerjobruntime",
@@ -1132,6 +1196,7 @@ ServiceName = Literal[
     "sso",
     "sso-admin",
     "sso-oidc",
+    "startups",
     "stepfunctions",
     "storagegateway",
     "sts",
@@ -1189,6 +1254,8 @@ PaginatorName = Literal[
     "get_remediations_v2",
     "get_resources_trends_v2",
     "get_resources_v2",
+    "get_software_resources_v2",
+    "get_software_v2",
     "list_aggregators_v2",
     "list_configuration_policies",
     "list_configuration_policy_associations",

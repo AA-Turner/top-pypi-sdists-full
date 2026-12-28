@@ -72,10 +72,33 @@ def _destination(out: torch.Tensor | None, shape: tuple[int, ...], x: torch.Tens
     return out.view(*shape)
 
 
-def rows_matmul(x: torch.Tensor, w: torch.Tensor, out: torch.Tensor | None = None) -> torch.Tensor:
-    "Multiply rows of `x` by a shared or per-head matrix `w`, into `out` when given (contiguous, the result's shape)."
+def rows_matmul(
+    x: torch.Tensor,
+    w: torch.Tensor,
+    out: torch.Tensor | None = None,
+    gate: torch.Tensor | None = None,
+) -> torch.Tensor:
+    """Multiply rows of `x` by a shared or per-head matrix `w`, into `out` when given (contiguous, the result's shape).
+
+    With a `gate` of the result's shape, the product times its sigmoid, rounded once (bf16 and fp16 on the card)."""
     if x.dtype != w.dtype:
         raise TypeError(f"rows_matmul: x is {x.dtype} but w is {w.dtype}")
+    from tkv.kernels.cuda_rows_matmul import rows_matmul_cuda, takes
+
+    if x.is_cuda and takes(x.shape[-1], w.shape[-1], x.dtype):
+        shape = (*x.shape[:-1], w.shape[-1])
+        if out is None:
+            out = torch.empty(shape, dtype=x.dtype, device=x.device)
+        flat = (lambda t: t) if x.dim() == 3 else (lambda t: t.reshape(-1, 1, t.shape[-1]))
+        rows_matmul_cuda(
+            flat(x if x.stride(-1) == 1 else x.contiguous()),
+            w.contiguous(),
+            flat(out),
+            None if gate is None else flat(gate.view(shape)),
+        )
+        return out
+    if gate is not None:
+        raise NotImplementedError(f"rows_matmul: a gate on {x.dtype} {tuple(w.shape)}")
     w = w.contiguous()
     x = x.contiguous()
     k = x.shape[-1]

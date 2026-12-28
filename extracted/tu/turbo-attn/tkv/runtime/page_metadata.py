@@ -88,7 +88,11 @@ def _capture_possible() -> bool:
 
 
 def _capture_stamp() -> str:
-    "Return whether the current CUDA stream is capturing."
+    "Return whether the current CUDA stream is capturing or binding."
+    from tkv.runtime import bound
+
+    if bound.binding():
+        return "capture"
     if not _capture_possible():
         return "eager"
     return "capture" if torch.cuda.is_current_stream_capturing() else "eager"

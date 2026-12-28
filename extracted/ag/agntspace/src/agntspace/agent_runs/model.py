@@ -62,7 +62,9 @@ MAX_EVENTS_PER_BATCH = 1000
 # Those runs never read ``cancel_requested``, so they are not cancellable
 # from the dashboard; the UI says so instead of showing "Stopping…" forever.
 # arch:deterministic — id vocabulary shared by recorder and service
-IN_PROCESS_RUN_PREFIXES = ("skill-", "delegation-")
+# "workflow-": a stored workflow run's step (workflow_runs/engine.py), whose own
+# Cancel is on the run, not on this record.
+IN_PROCESS_RUN_PREFIXES = ("skill-", "delegation-", "workflow-")
 
 
 def run_is_cancellable(run_id: str) -> bool:

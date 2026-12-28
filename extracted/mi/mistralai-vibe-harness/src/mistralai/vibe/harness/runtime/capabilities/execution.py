@@ -17,7 +17,6 @@ from ..genai import (
     HookOperationFinished,
     HookOutcome,
     ToolApprovalOutcome,
-    ToolCategory,
     ToolOperationCancelled,
     ToolOperationCompleted,
     ToolOperationFailed,
@@ -25,6 +24,7 @@ from ..genai import (
     ToolOperationOutcome,
     ToolOperationStarted,
     ToolRunCancelled,
+    tool_call_identity,
 )
 from ..logging import error_stack, get_logger
 from ..observability import ObservabilitySink, guarded_sink
@@ -53,7 +53,7 @@ from .handlers import (
 )
 from .hooks import execute_hook_action, hook_tool_call_id
 from .manager import PreparedCapabilities
-from .mcp_annotations import mcp_integration_connector_id
+from .mcp_annotations import provided_tool_connector_id
 from .models import (
     CapabilityAbandonment,
     CapabilityInvocationFailed,
@@ -852,14 +852,12 @@ def _build_tool_operation_started(pending: PendingAction) -> ToolOperationStarte
     if not isinstance(pending, PendingHostAction):
         return None
     action = pending.action
-    if isinstance(action, core_protocol.RuntimeBuiltinToolCallAction):
-        tool_name = action.call.name
-        category: ToolCategory = "runtime_builtin"
-    elif isinstance(action, core_protocol.ProvidedToolCallAction):
-        tool_name = f"{action.call.group_name}.{action.call.tool_name}"
-        category = "provided"
-    else:
+    if not isinstance(
+        action,
+        core_protocol.RuntimeBuiltinToolCallAction | core_protocol.ProvidedToolCallAction,
+    ):
         return None
+    tool_name, category = tool_call_identity(action.call)
     return ToolOperationStarted(
         action_id=action.action_id,
         turn_id=action.turn_id,
@@ -892,12 +890,9 @@ def _connector_id(
     action: core_protocol.Action,
     materialization: SessionMaterialization | None,
 ) -> str | None:
-    if materialization is None or not isinstance(action, core_protocol.ProvidedToolCallAction):
+    if not isinstance(action, core_protocol.ProvidedToolCallAction):
         return None
-    route = materialization.provided_tool_route(action.call.group_name, action.call.tool_name)
-    if route is None:
-        return None
-    return mcp_integration_connector_id(route.running_annotations)
+    return provided_tool_connector_id(materialization, action.call)
 
 
 def _skill_path(

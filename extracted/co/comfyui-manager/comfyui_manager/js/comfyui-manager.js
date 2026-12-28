@@ -12,7 +12,7 @@ import {
 import {
 	free_models, install_pip, install_via_git_url, manager_instance,
 	rebootAPI, setManagerInstance, show_message, show_no_connection, customAlert, customPrompt,
-	infoToast, showTerminal, setNeedRestart, generateUUID, outcomeKind, handle403Response
+	infoToast, showTerminal, generateUUID, outcomeKind, handle403Response, failureOf
 } from "./common.js";
 import { CustomNodesManager } from "./custom-nodes-manager.js";
 import { ModelManager } from "./model-manager.js";
@@ -761,10 +761,7 @@ async function onQueueStatus(event) {
 		const updated = success_list.map(pack);
 		const done = updated.length + (comfyui_updated ? 1 : 0);
 		const need_restart = done > 0;
-		if(need_restart) {
-			setNeedRestart(true);
-		}
-		else if(failed.length == 0) {
+		if(!need_restart && failed.length == 0) {
 			summary = "You are already up to date.";
 		}
 
@@ -775,10 +772,10 @@ async function onQueueStatus(event) {
 function showUpdateResult({ title, kind, summary, updated, failed, need_restart }) {
 	const lists = [];
 	if(failed.length > 0) {
-		lists.push({ heading: "Not updated", kind: "error", items: failed });
+		lists.push({ heading: "Not updated", items: failed });
 	}
 	if(updated.length > 0) {
-		lists.push({ heading: "Updated", kind: "done", items: updated });
+		lists.push({ heading: "Updated", items: updated });
 	}
 	show_message({ kind, title, text: summary, lists, restart: need_restart && "Restart ComfyUI to apply the updates." });
 }
@@ -1080,11 +1077,50 @@ class ManagerMenuDialog extends ComfyDialog {
 		if(isElectron)
 			updateSetttingItem.style.display = 'none';
 
+		let dependency_policy_combo = document.createElement("select");
+		dependency_policy_combo.setAttribute("title", "Before an install, check whether it changes Python packages that are already installed.");
+		dependency_policy_combo.className = "cm-menu-combo cm-ui-input";
+		dependency_policy_combo.appendChild($el('option', { value: 'none', text: 'Do not check' }, []));
+		dependency_policy_combo.appendChild($el('option', { value: 'ask', text: 'Ask before changes' }, []));
+		let dependency_policy_chosen = false;
+		let dependency_policy_before = dependency_policy_combo.value;
+		api.fetchApi('/v2/manager/policy/dependency')
+			.then(response => response.text())
+			.then(data => {
+				if(!dependency_policy_chosen)
+					dependency_policy_before = dependency_policy_combo.value = data;
+			});
+
+		dependency_policy_combo.addEventListener('change', async function (event) {
+			dependency_policy_chosen = true;
+			const value = event.target.value;
+			try {
+				const res = await api.fetchApi('/v2/manager/policy/dependency', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ value }) });
+				if(res.ok) {
+					dependency_policy_before = value;
+					return;
+				}
+				show_message({ kind: "error", title: "Setting not saved", text: (await failureOf(res)).reason });
+				// the server can run with a value that it could not write to its file
+				const saved = await api.fetchApi('/v2/manager/policy/dependency');
+				if(saved.ok) {
+					dependency_policy_before = await saved.text();
+				}
+			}
+			catch(exception) {
+				show_no_connection(exception);
+			}
+			dependency_policy_combo.value = dependency_policy_before;
+		});
+
+		const dependencySetttingItem = createSettingsCombo("Dependency", dependency_policy_combo);
+
 		return [
 			dbRetrievalSetttingItem,
 			channelSetttingItem,
 			shareSetttingItem,
 			updateSetttingItem,
+			dependencySetttingItem,
 			//[TODO] replace mt-2 with wrapper div with flex column gap
 			$el("filedset.cm-experimental.mt-auto", {}, [
 					$el("legend.cm-experimental-legend", {}, ["EXPERIMENTAL"]),

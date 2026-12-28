@@ -43,6 +43,20 @@ def mtp_verify_closed_form_splits(
     return min(_MTP_SPLITS_MAX, splits)
 
 
+def mtp_verify_most_splits(num_seqs: int, num_kv_heads: int, num_sms: int) -> int:
+    """The most splits a verify launch of the decode kernel takes, whatever source picks them.
+
+    The scratch of a bound launch is stated for this count, before or after a table is measured, so no
+    table, artifact or later sweep may pick more. It is the operator's pin, or the closed form, which
+    gives every SM several CTAs already, rounded up to a count that the sweep times: a power of two.
+    """
+    pin = int(tkv_flags().mtp_decode_splits or 0)
+    if pin:
+        return max(1, pin)
+    closed = mtp_verify_closed_form_splits(num_seqs, num_kv_heads, num_sms)
+    return 1 << (closed - 1).bit_length()
+
+
 def window_split_cap(splits: int, sliding_window: int) -> int:
     """``splits`` held to a sliding window's walk (``TKV_MTP_WINDOW_SPLIT_KEYS``).
 

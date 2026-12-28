@@ -7,6 +7,7 @@ pub(crate) fn parse(args: &[String]) -> Result<Invocation, SoldrError> {
     let mut scope = Scope::default();
     let mut requested_target = None;
     let mut no_run = false;
+    let mut skip_attested_lint = false;
     let mut index = 0;
     while index < args.len() {
         let arg = args[index].as_str();
@@ -19,6 +20,7 @@ pub(crate) fn parse(args: &[String]) -> Result<Invocation, SoldrError> {
         match arg {
             "--explain-plan" => explain = true,
             "--no-run" => no_run = true,
+            "--skip-attested-lint" => skip_attested_lint = true,
             "--format" => {
                 let value = next("--format", &mut index)?;
                 format = parse_format(&value)?;
@@ -26,6 +28,11 @@ pub(crate) fn parse(args: &[String]) -> Result<Invocation, SoldrError> {
             value if value.starts_with("--format=") => format = parse_format(&value[9..])?,
             "--package" | "-p" => scope.packages.push(next("--package", &mut index)?),
             value if value.starts_with("--package=") => scope.packages.push(value[10..].into()),
+            "--exclude" => add_exclude(&mut scope.exclude, next("--exclude", &mut index)?)?,
+            value if value.strip_prefix("--exclude=").is_some() => {
+                let pkg = value.strip_prefix("--exclude=").unwrap_or_default();
+                add_exclude(&mut scope.exclude, pkg.into())?;
+            }
             "-E" | "--filter-expr" => {
                 scope.filter_exprs.push(next("--filter-expr", &mut index)?);
             }
@@ -68,7 +75,7 @@ pub(crate) fn parse(args: &[String]) -> Result<Invocation, SoldrError> {
             }
             _ => {
                 return Err(SoldrError::Other(format!(
-                    "soldr test: unsupported option {arg:?}; supported options include --target, --no-run, --package/-p, -E/--filter-expr, --features, --all-features, --no-default-features, and -- <nextest args>"
+                    "soldr test: unsupported option {arg:?}; supported options include --target, --no-run, --skip-attested-lint, --package/-p, --exclude, -E/--filter-expr, --features, --all-features, --no-default-features, and -- <nextest args>"
                 )));
             }
         }
@@ -79,22 +86,46 @@ pub(crate) fn parse(args: &[String]) -> Result<Invocation, SoldrError> {
             "soldr ci-test: --format is only valid with --explain-plan".into(),
         ));
     }
-    if scope.all_features && scope.no_default_features {
-        return Err(SoldrError::Other(
-            "soldr ci-test: --all-features conflicts with --no-default-features".into(),
-        ));
-    }
-    scope.packages.sort();
-    scope.packages.dedup();
-    scope.features.sort();
-    scope.features.dedup();
+    finalize_scope(&mut scope)?;
     Ok(Invocation {
         explain,
         format,
         scope,
         requested_target,
         no_run,
+        skip_attested_lint,
     })
+}
+
+fn add_exclude(exclude: &mut Vec<String>, package: String) -> Result<(), SoldrError> {
+    if package.is_empty() {
+        return Err(SoldrError::InvalidConfiguration {
+            message: "soldr ci-test: --exclude requires a non-empty package name".into(),
+        });
+    }
+    exclude.push(package);
+    Ok(())
+}
+
+fn finalize_scope(scope: &mut Scope) -> Result<(), SoldrError> {
+    if scope.all_features && scope.no_default_features {
+        return Err(SoldrError::Other(
+            "soldr ci-test: --all-features conflicts with --no-default-features".into(),
+        ));
+    }
+    if !scope.packages.is_empty() && !scope.exclude.is_empty() {
+        return Err(SoldrError::InvalidConfiguration {
+            message: "soldr ci-test: --exclude requires workspace selection and conflicts with --package/-p"
+                .into(),
+        });
+    }
+    scope.packages.sort();
+    scope.packages.dedup();
+    scope.exclude.sort();
+    scope.exclude.dedup();
+    scope.features.sort();
+    scope.features.dedup();
+    Ok(())
 }
 
 fn parse_format(value: &str) -> Result<OutputFormat, SoldrError> {
@@ -208,5 +239,56 @@ mod tests {
             parsed.scope.nextest_filter_args(),
             ["-E", "test(/^broker::/)", "--", "--nocapture"]
         );
+    }
+
+    #[test]
+    fn accepts_skip_attested_lint_flag() {
+        let default = parse(&strings(&[])).unwrap();
+        assert!(!default.skip_attested_lint);
+
+        let skipped = parse(&strings(&[
+            "--skip-attested-lint",
+            "--no-run",
+            "--target",
+            "x86_64-unknown-linux-gnu",
+        ]))
+        .unwrap();
+        assert!(skipped.skip_attested_lint);
+        assert!(skipped.no_run);
+        assert_eq!(
+            skipped.requested_target.as_deref(),
+            Some("x86_64-unknown-linux-gnu")
+        );
+    }
+
+    #[test]
+    fn accepts_exclude_flags_and_rejects_package_conflict() {
+        let parsed = parse(&strings(&[
+            "--no-default-features",
+            "--exclude",
+            "soldr-ui",
+            "--exclude=soldr-ui",
+            "--exclude",
+            "soldr-agent",
+        ]))
+        .unwrap();
+        assert!(parsed.scope.no_default_features);
+        assert_eq!(parsed.scope.exclude, ["soldr-agent", "soldr-ui"]);
+        assert_eq!(
+            parsed.scope.cargo_args(),
+            [
+                "--exclude",
+                "soldr-agent",
+                "--exclude",
+                "soldr-ui",
+                "--no-default-features",
+            ]
+        );
+
+        let conflict = parse(&strings(&["-p", "soldr-cli", "--exclude", "soldr-ui"])).unwrap_err();
+        assert!(conflict.to_string().contains("--exclude"));
+
+        let empty = parse(&strings(&["--exclude="])).unwrap_err();
+        assert!(empty.to_string().contains("non-empty package name"));
     }
 }

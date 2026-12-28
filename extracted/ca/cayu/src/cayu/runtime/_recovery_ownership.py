@@ -73,6 +73,7 @@ from cayu.sessions._execution_profile_checkpoint import (
     active_invocation_execution_profile_from_checkpoint,
     checkpoint_with_active_invocation_execution_profile,
 )
+from cayu.sessions._interaction_receipts import InteractionEndedAfterRelease
 from cayu.sessions._invocation_lifecycle import (
     InvocationLifecycleCommandConflict,
     InvocationMutationResult,
@@ -1100,11 +1101,16 @@ class RecoveryOwnership:
                                 )
                             retain_invocation_context(invocation_context.without_recovery_claim())
                         return
-                settlement = await self._session_store.load_invocation_settlement_transition(
-                    session_id,
-                    expected_session_instance_id=session.instance_id,
-                    expected_active_invocation_profile=active_profile,
-                )
+                try:
+                    settlement = await self._session_store.load_invocation_settlement_transition(
+                        session_id,
+                        expected_session_instance_id=session.instance_id,
+                        expected_active_invocation_profile=active_profile,
+                    )
+                except InteractionEndedAfterRelease:
+                    # This claim took a run that was released already. Its own evidence
+                    # below releases it again.
+                    settlement = None
                 if settlement is not None and not (
                     settlement.to_status is session.status
                     or (
@@ -1936,18 +1942,27 @@ class RecoveryOwnership:
         session_id: str,
         interrupted_baseline_id: str | None,
         stop: asyncio.Event,
+        run_identity: tuple[str, int] | None = None,
     ) -> bool:
         """Observe another worker's durable stop request while delivery is paused."""
         while not stop.is_set():
             session = await self.require_session(session_id)
-            local_run_handles_interrupt = self._session_control.is_emitting_interrupted(
-                session_id
-            ) or (
-                bool(self._session_control.active_runs(session_id))
-                and (
-                    self._session_control.is_interruption_request_active(session_id)
-                    or self._session_control.interrupt_signalled(session_id)
+            self._session_control.note_stored_status(
+                session_id,
+                session.status,
+                run_identity=(session.instance_id, session.run_epoch),
+            )
+            local_run_handles_interrupt = (
+                self._session_control.is_emitting_interrupted(session_id)
+                or (
+                    bool(self._session_control.active_runs(session_id))
+                    and (
+                        self._session_control.is_interruption_request_active(session_id)
+                        or self._session_control.interrupt_signalled(session_id)
+                    )
                 )
+                # The recovery takes what is left at once, whatever its consumer does.
+                or self._session_control.has_only_events_left(session_id, run_identity)
             )
             # Local operator dispatch owns cancellation of the active run. The
             # durable watcher must not race it with a second cancellation while

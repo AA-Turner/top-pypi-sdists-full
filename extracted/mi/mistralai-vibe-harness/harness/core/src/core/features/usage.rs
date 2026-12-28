@@ -52,6 +52,7 @@ pub(crate) fn record_committed_usage(state: &mut HarnessState, usage: Option<&To
 /// Empties the Turn total for a Turn that starts.
 pub(crate) fn start_turn_usage(state: &mut HarnessState) {
     state.turn_token_usage = None;
+    state.turn_token_usage_unknown = Default::default();
 }
 
 #[cfg(test)]
@@ -61,6 +62,7 @@ mod tests {
     #[test]
     fn adding_usage_sums_each_count() {
         let usage = TokenUsage {
+            unknown: Default::default(),
             input_tokens: 10,
             output_tokens: 4,
             total_tokens: 14,

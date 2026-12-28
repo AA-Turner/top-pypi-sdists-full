@@ -89,6 +89,7 @@ TQ_MIRROR(TkvDecodeLoader::LoaderTensors, TqHostCodecTensors, vec_dequant);
 TQ_MIRROR(TkvDecodeLoader::LoaderTensors, TqHostCodecTensors, ring_q);
 TQ_MIRROR(TkvDecodeLoader::LoaderTensors, TqHostCodecTensors, ring_s);
 TQ_MIRROR(TkvDecodeLoader::LoaderTensors, TqHostCodecTensors, ring_tag);
+TQ_MIRROR(TkvDecodeLoader::LoaderTensors, TqHostCodecTensors, ring_mass);
 TQ_MIRROR(TkvDecodeLoader::LoaderTensors, TqHostCodecTensors, ring_w);
 TQ_MIRROR(TkvDecodeLoader::LoaderTensors, TqHostCodecTensors, ring_entries);
 
@@ -404,18 +405,13 @@ inline TqDecodeKernels tq_decode_kernel_table()
             tq_decode_unified_splitk_mtp_kernel<MlaDecodeLoader, RangePolicy_SWA, Policy>;
     }
 #endif
-    t.k[kTqMtpReduce] =
-        (const void*)tq_splitk_reduce_kernel_split_mtp<TQ_HEAD_DIM, 1, false>;
-    t.k[kTqMtpReduceLse] =
-        (const void*)tq_splitk_reduce_kernel_split_mtp<TQ_HEAD_DIM, 1, true>;
-    t.k[kTqMtpReduce4] =
-        (const void*)tq_splitk_reduce_kernel_split_mtp<TQ_HEAD_DIM, 4, false>;
-    t.k[kTqMtpReduce4Lse] =
-        (const void*)tq_splitk_reduce_kernel_split_mtp<TQ_HEAD_DIM, 4, true>;
-    t.k[kTqMtpReduce8] =
-        (const void*)tq_splitk_reduce_kernel_split_mtp<TQ_HEAD_DIM, 8, false>;
-    t.k[kTqMtpReduce8Lse] =
-        (const void*)tq_splitk_reduce_kernel_split_mtp<TQ_HEAD_DIM, 8, true>;
+    const void* mtp_reduce = (const void*)tq_splitk_reduce_kernel_split_mtp<TQ_HEAD_DIM>;
+    t.k[kTqMtpReduce] = mtp_reduce;
+    t.k[kTqMtpReduceLse] = mtp_reduce;
+    t.k[kTqMtpReduce4] = mtp_reduce;
+    t.k[kTqMtpReduce4Lse] = mtp_reduce;
+    t.k[kTqMtpReduce8] = mtp_reduce;
+    t.k[kTqMtpReduce8Lse] = mtp_reduce;
 #if TQ_TABLE_CODEC
     t.k[kTqOscarRows] = (const void*)tq_oscar_rotate_rows_kernel<TQ_HEAD_DIM>;
     if constexpr (TQ_HEAD_DIM <= 256)
@@ -439,10 +435,10 @@ inline TqDecodeKernels tq_decode_kernel_table()
         (const void*)tq_decode_unified_splitk_kernel<BypassDecodeLoader, ActiveRangePolicy>;
 #endif
 #if TQ_TABLE_MLA
-    t.k[kTqReduceMlaRoundedFloat] = (const void*)tq_splitk_reduce_kernel_split<
-        TQ_HEAD_DIM, false, TQ_REDUCE_NCHUNK, kTqRoundedFloatStore>;
-    t.k[kTqReduceMlaRoundedFloatLse] = (const void*)tq_splitk_reduce_kernel_split<
-        TQ_HEAD_DIM, true, TQ_REDUCE_NCHUNK, kTqRoundedFloatStore>;
+    const void* mla_rf = (const void*)tq_splitk_reduce_kernel_split<
+        TQ_HEAD_DIM, TQ_REDUCE_NCHUNK, kTqRoundedFloatStore>;
+    t.k[kTqReduceMlaRoundedFloat] = mla_rf;
+    t.k[kTqReduceMlaRoundedFloatLse] = mla_rf;
     if constexpr (tq_decode_streamk_on<MlaDecodeLoader>())
         t.k[kTqAttendMla] =
             (const void*)tq_decode_streamk_kernel<MlaDecodeLoader, ActiveRangePolicy>;
@@ -456,23 +452,25 @@ inline TqDecodeKernels tq_decode_kernel_table()
 #endif
 #if TQ_TABLE_CODEC || TQ_TABLE_BYPASS
     // The shared-latent entries reduce with the block kernels alone.
-    t.k[kTqReduceWarp] = (const void*)tq_splitk_reduce_kernel_warp<
-        TQ_HEAD_DIM, false, TQ_HEAD_DIM / 32, kTqWarpReduceMaxSplits>;
-    t.k[kTqReduceWarpChunked] = (const void*)tq_splitk_reduce_kernel_warp<
-        TQ_HEAD_DIM, false, TQ_HEAD_DIM / 32 / TQ_REDUCE_NCHUNK, kTqWarpReduceMaxSplits>;
-    t.k[kTqReduceWarpLse] = (const void*)tq_splitk_reduce_kernel_warp<
-        TQ_HEAD_DIM, true, TQ_HEAD_DIM / 32, kTqWarpReduceMaxSplits>;
-    t.k[kTqReduceWarpChunkedLse] = (const void*)tq_splitk_reduce_kernel_warp<
-        TQ_HEAD_DIM, true, TQ_HEAD_DIM / 32 / TQ_REDUCE_NCHUNK, kTqWarpReduceMaxSplits>;
+    const void* rw = (const void*)tq_splitk_reduce_kernel_warp<
+        TQ_HEAD_DIM, TQ_HEAD_DIM / 32, kTqWarpReduceMaxSplits>;
+    const void* rwc = (const void*)tq_splitk_reduce_kernel_warp<
+        TQ_HEAD_DIM, TQ_HEAD_DIM / 32 / TQ_REDUCE_NCHUNK, kTqWarpReduceMaxSplits>;
+    t.k[kTqReduceWarp] = rw;
+    t.k[kTqReduceWarpChunked] = rwc;
+    t.k[kTqReduceWarpLse] = rw;
+    t.k[kTqReduceWarpChunkedLse] = rwc;
 #endif
-    t.k[kTqReduceSplit] = (const void*)tq_splitk_reduce_kernel_split<TQ_HEAD_DIM, false, 1>;
-    t.k[kTqReduceSplitChunked] = (const void*)tq_splitk_reduce_kernel_split<TQ_HEAD_DIM, false>;
-    t.k[kTqReduceSplitLse] = (const void*)tq_splitk_reduce_kernel_split<TQ_HEAD_DIM, true, 1>;
-    t.k[kTqReduceSplitChunkedLse] = (const void*)tq_splitk_reduce_kernel_split<TQ_HEAD_DIM, true>;
-    t.k[kTqReduceGroup] = (const void*)tq_splitk_reduce_kernel_split<TQ_HEAD_DIM, false, 1, true>;
+    const void* rs = (const void*)tq_splitk_reduce_kernel_split<TQ_HEAD_DIM, 1>;
+    const void* rsc = (const void*)tq_splitk_reduce_kernel_split<TQ_HEAD_DIM>;
+    t.k[kTqReduceSplit] = rs;
+    t.k[kTqReduceSplitChunked] = rsc;
+    t.k[kTqReduceSplitLse] = rs;
+    t.k[kTqReduceSplitChunkedLse] = rsc;
+    t.k[kTqReduceGroup] = (const void*)tq_splitk_reduce_kernel_split<TQ_HEAD_DIM, 1, true>;
 #if TQ_RELBIAS
     if constexpr (TQ_HEAD_DIM == 128 && LOGICAL_HEAD_DIM == 128)
-        t.k[kTqReduceSplitRot] = (const void*)tq_splitk_reduce_rot_kernel<TQ_HEAD_DIM, EMIT_LSE>;
+        t.k[kTqReduceSplitRot] = (const void*)tq_splitk_reduce_rot_kernel<TQ_HEAD_DIM>;
 #endif
 #endif  // TQ_TABLE_SINGLE
     return t;

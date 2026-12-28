@@ -1,9 +1,9 @@
 Metadata-Version: 2.4
 Name: pyexcel
-Version: 0.7.8
+Version: 0.7.9
 Summary: A wrapper library that provides one API to read, manipulate and writedata in different excel formats
 Home-page: https://github.com/pyexcel/pyexcel
-Download-URL: https://github.com/pyexcel/pyexcel/archive/0.7.7.tar.gz
+Download-URL: https://github.com/pyexcel/pyexcel/archive/0.7.9.tar.gz
 Author: C.W.
 Author-email: info@pyexcel.org
 License: New BSD
@@ -1222,11 +1222,6 @@ New BSD License
 In alphabetical order:
 
 * `2000gautammehta-cell <https://github.com/2000gautammehta-cell>`_
-* `Akshaya Kumar Sharma <https://github.com/akshayakrsh>`_
-* `Andre Almar <https://github.com/andrealmar>`_
-* `Arunkumar Rajendran <https://github.com/arunkumar-ra>`_
-* `Ayan Banerjee <https://github.com/ayan-b>`_
-* `Chorispora <https://github.com/Chorispora>`_
 * `Chris Hill-Scott <https://github.com/quis>`_
 * `Craig Anderson <https://github.com/craiga>`_
 * `D. Yu <https://github.com/darylyu>`_
@@ -1234,24 +1229,52 @@ In alphabetical order:
 * `J Harley <https://github.com/julzhk>`_
 * `Joel Nothman <https://github.com/jnothman>`_
 * `John Vandenberg <https://github.com/jayvdb>`_
+* `leofratu <https://github.com/leofratu>`_
 * `Linghui Zeng <https://github.com/mathsyouth>`_
 * `Mark Mayo <https://github.com/marksmayo>`_
 * `Mateusz Konieczny <https://github.com/matkoniecz>`_
 * `Mrunmayee Daware <https://github.com/Mrun25>`_
 * `Nash Aschenbath <https://github.com/Aschenbath>`_
 * `nikolas <https://github.com/nikolas>`_
+* `Orxan Mammadov <https://github.com/orxanmammadov>`_
 * `peterolkhov <https://github.com/peterolkhov>`_
 * `Rintze M. Zelle, PhD <https://github.com/rmzelle>`_
 * `Simeon Visser <https://github.com/svisser>`_
 * `Simon Allen <https://github.com/garfunkel>`_
 * `simon klemenc <https://github.com/hiaselhans>`_
+* `SleepyBeethoven <https://github.com/SleepyBeethoven>`_
 * `Wang Xizhang <https://github.com/codeofwxz>`_
+* `waya <https://github.com/wycoding>`_
 * `Wesley A. Cheng <https://github.com/wesleyacheng>`_
 * `William Jamir Silva <https://github.com/williamjamir>`_
 * `xieliii <https://github.com/xieliii>`_
+* `Yoshihito Shinnaka <https://github.com/lkjsxc>`_
 
 Change log
 ================================================================================
+
+0.7.9 - 27.12.2026
+--------------------------------------------------------------------------------
+
+**updated**
+
+#. Remove stale sheet attributes when deleting a sheet by name or index.
+#. Document how to iterate through records across workbook sheets (#292).
+#. Honor reverse row and column slices and reject a zero step before changing
+   cells.
+#. Ignore out-of-range negative indices when deleting sheet rows or columns.
+#. Release the raw row before yielding an iget_records record and drop the
+   previous record before reading another row.
+#. Keep values in the selected column when a negative index assignment adds
+   rows.
+#. Return no records from get_records and an empty dictionary from get_dict for
+   an empty source instead of raising IndexError.
+
+**fixed**
+
+#. Honor reverse row and column slices and reject a zero step before changing
+   cells.
+#. Keep matching rows and columns when selecting by a tuple of names.
 
 0.7.7 - 26.12.2026
 --------------------------------------------------------------------------------

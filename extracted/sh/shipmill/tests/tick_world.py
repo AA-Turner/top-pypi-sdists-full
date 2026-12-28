@@ -21,7 +21,7 @@ from shipmill.domain.gate.gate_records import End, Hand, Handed, LastResult, Pre
 from shipmill.domain.gate.gate_session import GateSession
 from shipmill.domain.gate.host_pause import HostPause
 from shipmill.domain.gate.launch import Claimed, Launch, Launches, Process
-from shipmill.domain.gate.launch_preflight import GitHubVerdict, HookVerdict, LaunchRefusal
+from shipmill.domain.gate.launch_preflight import GitHubVerdict, LaunchRefusal
 from shipmill.domain.gate.listing import ListingReads, Verdicts
 from shipmill.domain.gate.live_sessions import LiveChecked, LiveSessions, StallStop
 from shipmill.domain.gate.precheck import KeptRead, Prechecks
@@ -171,9 +171,17 @@ class Machine:
 class LaunchFile:
     seen: list[str]
     kept: Launches | None = None
+    owed: tuple[Launch, ...] = ()  # those whose claims wait for the host's pause to end
 
     def load(self) -> Launches | None:
         return self.kept
+
+    def unreleased(self) -> tuple[Launch, ...]:
+        return self.owed
+
+    def keep_unreleased(self, launches: Sequence[Launch]) -> None:
+        self.seen.append("write unreleased.json")
+        self.owed = tuple(launches)
 
     def newest(self, launch: Launch) -> None:
         self.save(Launches(launch, None if self.kept is None else self.kept.live))
@@ -301,6 +309,10 @@ class HostSide:
     noted: list[HostPause | None] = field(default_factory=list)  # the tick's own, each time it asked what holds
     ended: list[PreflightPause] = field(default_factory=list)  # and those its sessions' ends wrote
     ends: list[tuple[str, End]] = field(default_factory=list)  # each end asked to pause the host
+
+    def refused(self) -> str:
+        self.seen.append("pause the bucket")
+        return "github_limit: paused for 10 minutes"
 
     def note(self, launch: Launch, end: End | None) -> HostPause | None:
         return self.notes.get(launch.session)
@@ -491,7 +503,6 @@ class Checks:
     auth: ClaudeAuth | None = None
     reaches: GitHubVerdict | None = None
     loaded: PluginRead | None = None
-    tested: HookVerdict | None = None
     refusals: list[LaunchRefusal] = field(default_factory=list)
 
     def login(self) -> ClaudeAuth | None:
@@ -506,11 +517,8 @@ class Checks:
         return self.reaches
 
     def plugin(self) -> PluginRead | None:
+        self.seen.append("plugin read")
         return self.loaded
-
-    def hooks(self) -> HookVerdict | None:
-        self.seen.append("hooks test")
-        return self.tested
 
     def prepare(self, identity: Identity | None) -> None:
         self.seen.append("prepare")

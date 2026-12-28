@@ -70,9 +70,9 @@ from .literals import (
 )
 
 if sys.version_info >= (3, 12):
-    from typing import NotRequired, TypedDict
+    from typing import Literal, NotRequired, TypedDict
 else:
-    from typing_extensions import NotRequired, TypedDict
+    from typing_extensions import Literal, NotRequired, TypedDict
 
 __all__ = (
     "AccountTypeDef",
@@ -1406,6 +1406,7 @@ class SourceServerResponseTypeDef(TypedDict):
     reversedDirectionSourceServerArn: str
     sourceNetworkID: str
     agentVersion: str
+    multiAzEnabledType: Literal["MULTI_AZ_ENABLED_VOLUME"]
     ResponseMetadata: ResponseMetadataTypeDef
 
 class SourceServerTypeDef(TypedDict):
@@ -1423,6 +1424,7 @@ class SourceServerTypeDef(TypedDict):
     reversedDirectionSourceServerArn: NotRequired[str]
     sourceNetworkID: NotRequired[str]
     agentVersion: NotRequired[str]
+    multiAzEnabledType: NotRequired[Literal["MULTI_AZ_ENABLED_VOLUME"]]
 
 class RecoveryInstanceTypeDef(TypedDict):
     ec2InstanceID: NotRequired[str]

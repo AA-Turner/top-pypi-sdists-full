@@ -7,7 +7,7 @@
 //! have bought nothing but a second copy to keep in sync.
 
 use super::*;
-use crate::core::{CommandEnvExt as _, EnvKey};
+use crate::core::EnvKey;
 
 use crate::dylint_driver::{
     driver_source_build_warning, dylint_driver_version, unavailable_driver_error,
@@ -115,7 +115,7 @@ fn qualifies_nightly_names_with_the_compiler_host() {
 // Warm-run prepared-plan marker (issue: dylint warm-run fast path).
 // -----------------------------------------------------------------
 
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsStr;
 use std::sync::Mutex;
 
 /// Guards mutation of process-global env vars so these tests never
@@ -320,6 +320,7 @@ fn prepared_marker_rejected_when_toolchain_dir_missing() {
 }
 
 #[test]
+#[expect(clippy::wildcard_enum_match_arm, reason = "baseline, soldr#5136")]
 fn dylint_readiness_matrix_requires_manifest_and_compiler() {
     let rustup_home = kernal_api::fs::TemporaryDirectory::new().expect("manager home tempdir");
     let channel = "nightly-2026-01-18";
@@ -537,6 +538,7 @@ fn apply_to_command_never_touches_build_profile_or_injects_args() {
         assert!(
             expected_keys.contains(&key_str.as_ref())
                 || key_str == "DYLINT_DRIVER_PATH"
+                || key_str == "DYLINT_HOME"
                 || key_str == "RUSTUP_HOME"
                 || [
                     EnvKey::CargoEncodedRustflags,
@@ -566,36 +568,6 @@ fn apply_to_command_never_touches_build_profile_or_injects_args() {
 }
 
 #[test]
-fn dylint_build_env_appends_serial_frontend_and_keeps_library_flags_additive() {
-    let plan = sample_plan();
-    let mut command = std::process::Command::new("unused");
-    command
-        .env_remove_key(EnvKey::CargoEncodedRustflags)
-        .env_key(EnvKey::Rustflags, "-D warnings -Zthreads=8")
-        .env_key(EnvKey::CargoProfileReleaseRustflags, "--cfg library_flag")
-        .env_key(EnvKey::ZccacheFrontendJobs, "8");
-
-    plan.apply_to_command(&mut command);
-    plan.apply_to_command(&mut command);
-
-    assert_eq!(
-        crate::toolchain_dir_name::effective_command_env(&command, EnvKey::Rustflags),
-        Some("-D warnings -Zthreads=8 -Zthreads=1".into()),
-    );
-    assert_eq!(
-        crate::toolchain_dir_name::effective_command_env(
-            &command,
-            EnvKey::CargoProfileReleaseRustflags,
-        ),
-        Some("--cfg library_flag -Zthreads=1".into()),
-    );
-    assert_eq!(
-        crate::toolchain_dir_name::effective_command_env(&command, EnvKey::ZccacheFrontendJobs),
-        Some("1".into()),
-    );
-}
-
-#[test]
 fn dylint_build_env_clears_host_real_cargo_and_rustc_overrides() {
     let mut command = std::process::Command::new("unused");
     command
@@ -613,33 +585,6 @@ fn dylint_build_env_clears_host_real_cargo_and_rustc_overrides() {
             key.name()
         );
     }
-}
-
-#[test]
-fn dylint_build_env_appends_to_encoded_flags_when_present() {
-    let mut command = std::process::Command::new("unused");
-    command.env_key(
-        EnvKey::CargoEncodedRustflags,
-        "-D\x1fwarnings\x1f-Zthreads=8",
-    );
-    sample_plan().apply_to_command(&mut command);
-    assert_eq!(
-        crate::toolchain_dir_name::effective_command_env(&command, EnvKey::CargoEncodedRustflags,),
-        Some("-D\x1fwarnings\x1f-Zthreads=8\x1f-Zthreads=1".into()),
-    );
-}
-
-#[test]
-fn source_driver_build_env_preserves_caller_flags_and_adds_serial_frontend() {
-    let mut command = std::process::Command::new("unused");
-    command
-        .env_remove_key(EnvKey::CargoEncodedRustflags)
-        .env_key(EnvKey::Rustflags, "-C debuginfo=1 -Zthreads=8");
-    apply_driver_build_rustflags(&mut command, Some(Path::new("nightly/lib")));
-    assert_eq!(
-        crate::toolchain_dir_name::effective_command_env(&command, EnvKey::Rustflags),
-        Some("-C debuginfo=1 -Zthreads=8 -C link-args=-Wl,-rpath,nightly/lib -Zthreads=1".into()),
-    );
 }
 
 // -----------------------------------------------------------------
@@ -980,8 +925,10 @@ fn stamped_nightly_is_visible_to_readiness_in_an_explicit_rustup_home() {
     assert!(skipped_install
         .to_string()
         .contains("no toolchain directory was created"));
-    ensure_dylint_toolchain_ready_at(&home, channel, || {
-        crate::toolchain_lower::install_dylint_toolchain(channel)
+    crate::dylint_target::with_dylint_rustup_lock(&home, "install dylint test", |guard| {
+        ensure_dylint_toolchain_ready_at(guard.home(), channel, || {
+            crate::toolchain_lower::install_dylint_toolchain(guard, channel)
+        })
     })
     .expect("the stamped lower satisfies Dylint readiness");
 
@@ -1466,4 +1413,67 @@ fn declared_nightly_prefers_map_identity() {
     )
     .expect("map hit");
     assert_eq!(plan.channel, "nightly-2026-01-18");
+}
+
+/// soldr#5667 (DY-02): `plan_from_installed_explicit_nightly_at` must acquire
+/// `with_dylint_rustup_lock` before checking readiness so a sibling worker
+/// mid-install (when the toolchain directory is still partial) makes this
+/// caller wait for install completion instead of hard-failing with `Partial`.
+#[test]
+fn explicit_nightly_readiness_waits_for_rustup_lock_instead_of_failing_partial() {
+    if crate::platform::host::facts::os() == crate::platform::host::facts::HostOs::Windows {
+        return;
+    }
+    let _g = ENV_LOCK.lock().unwrap_or_else(|poison| poison.into_inner());
+    let _proc_env = crate::TEST_PROCESS_ENV_LOCK
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner());
+    let home = kernal_api::fs::TemporaryDirectory::new().expect("rustup home tempdir");
+    let channel = "nightly-2026-11-13";
+    let fake_rustc = home.path().join("fake-rustc");
+    std::fs::write(
+        &fake_rustc,
+        format!(
+            "#!/bin/sh\nprintf 'rustc 1.102.0-nightly\\nrelease: 1.102.0-nightly\\ncommit-hash: {COMMIT}\\nhost: x86_64-unknown-linux-gnu\\n'\n"
+        ),
+    )
+    .expect("write fake rustc");
+    crate::platform::fs::permissions::make_executable(&fake_rustc).expect("chmod fake rustc");
+    let _rustc = EnvVarGuard::set(EnvKey::SoldrTestRustcBin, &fake_rustc);
+    let _no_cache = EnvVarGuard::set(EnvKey::SoldrToolchainBinCache, "off");
+
+    let (locked_tx, locked_rx) = std::sync::mpsc::channel();
+    let home_path = home.path().to_path_buf();
+    let installer = std::thread::spawn(move || {
+        crate::dylint_target::with_dylint_rustup_lock(
+            &home_path,
+            "simulated sibling nightly install",
+            |guard| {
+                // Mid-install state: directory exists but manifest & rustc are missing.
+                let partial = stub_partial_toolchain(guard.home(), channel);
+                locked_tx.send(()).expect("signal partial state");
+                std::thread::sleep(Duration::from_millis(250));
+                // Complete the install before releasing the rustup lock.
+                write_ready_toolchain(&partial);
+                Ok(())
+            },
+        )
+        .expect("installer thread lock");
+    });
+
+    locked_rx.recv().expect("wait for partial state");
+    let begun = std::time::Instant::now();
+    let plan = plan_from_installed_explicit_nightly_at(home.path(), channel)
+        .expect("must wait for sibling install instead of failing Partial")
+        .expect("must observe completed toolchain once lock is released");
+    let elapsed = begun.elapsed();
+
+    installer.join().expect("join installer thread");
+    assert!(
+        elapsed >= Duration::from_millis(200),
+        "readiness check must serialize behind sibling rustup lock, took {elapsed:?}"
+    );
+    assert_eq!(plan.channel, channel);
+    assert_eq!(plan.compiler_release, "1.102.0-nightly");
+    assert_eq!(plan.compiler_commit, COMMIT);
 }

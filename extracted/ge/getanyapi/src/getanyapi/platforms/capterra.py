@@ -30,7 +30,7 @@ class CapterraReviewsInput(TypedDict, total=False):
     preferQuality: NotRequired[Literal["best_value", "best_quality"]]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Choose `best_value` to prefer the source with the lowest price per quality-weighted benchmark score, or `best_quality` to prefer the source with the highest published benchmark score, which may choose a dearer source even for a small score difference. This can raise your price: when a dearer source scores better, you are quoted and charged its price. Sources without a current benchmark are tried last, and the request is never refused for lacking one. Cannot be combined with `preferLatencyUnderMs`. Has no effect on an API without a benchmark, and on a paginated walk applies to the first page only: later pages stay with the source that page chose, at the price it was quoted."""
     product: Required[str]
-    """Capterra product URL, for example https://www.capterra.com/p/135003/Slack/. Capterra identifies a product by both its numeric id and its slug, so the full URL is required."""
+    """Capterra product URL, for example https://www.capterra.com/p/135003/Slack/. Capterra identifies a product by both its numeric id and its slug, so the full URL is required. From December 30, 2026, 12:00 UTC, a request costs $0.006 plus $0.00157 per review instead of $0.006 plus $0.00084: $163 instead of $90 per 1,000 calls of 100 reviews. From then on the newest reviews include those Capterra shows from G2. A request whose `max_cost_usd` is below the new price is then refused, so raise it if you set one."""
     requireFields: NotRequired[list[Literal["ownerResponse"] | str]]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `ownerResponse`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a review that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
     sortBy: NotRequired[Literal["recent", "complete", "highest", "lowest"]]
@@ -224,6 +224,10 @@ class CapterraNamespace:
 
         Pull Capterra software reviews for any product: overall and sub-ratings,
         pros and cons, reviewer job title, company size, and industry as clean JSON.
+        From December 30, 2026, 12:00 UTC, a request costs $0.006 plus $0.00157 per
+        review instead of $0.006 plus $0.00084: $163 instead of $90 per 1,000 calls
+        of 100 reviews. From then on the newest reviews include those Capterra shows
+        from G2.
 
         Example:
             res = client.capterra.reviews(limit=25, product="https://www.capterra.com/p/135003/Slack/", sortBy="recent")
@@ -250,6 +254,10 @@ class AsyncCapterraNamespace:
 
         Pull Capterra software reviews for any product: overall and sub-ratings,
         pros and cons, reviewer job title, company size, and industry as clean JSON.
+        From December 30, 2026, 12:00 UTC, a request costs $0.006 plus $0.00157 per
+        review instead of $0.006 plus $0.00084: $163 instead of $90 per 1,000 calls
+        of 100 reviews. From then on the newest reviews include those Capterra shows
+        from G2.
 
         Example:
             res = client.capterra.reviews(limit=25, product="https://www.capterra.com/p/135003/Slack/", sortBy="recent")

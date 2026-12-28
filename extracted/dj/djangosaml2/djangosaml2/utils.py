@@ -25,6 +25,7 @@ from django.core.exceptions import ImproperlyConfigured
 from django.http import HttpResponse, HttpResponseRedirect
 from django.shortcuts import resolve_url
 from django.urls import NoReverseMatch
+from django.utils.html import escape
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.utils.module_loading import import_string
 
@@ -156,10 +157,12 @@ def get_subject_id_from_saml2(saml2_xml):
 
 
 def add_param_in_url(url: str, param_key: str, param_value: str):
-    params = list(url.split("?"))
-    params.append(f"{param_key}={param_value}")
-    new_url = params[0] + "?" + "".join(params[1:])
-    return new_url
+    parsed = urllib.parse.urlsplit(url)
+    encoded_param = urllib.parse.urlencode([(param_key, param_value)])
+    query = f"{parsed.query}&{encoded_param}" if parsed.query else encoded_param
+    return urllib.parse.urlunsplit(
+        (parsed.scheme, parsed.netloc, parsed.path, query, parsed.fragment)
+    )
 
 
 def add_idp_hinting(request, http_response) -> bool:
@@ -196,7 +199,11 @@ def add_idp_hinting(request, http_response) -> bool:
         orig_url = res.groupdict()["url"]
         #
         new_url = add_param_in_url(orig_url, idphin_param, idphint)
-        content = http_response.content.decode().replace(orig_url, new_url).encode()
+        content = (
+            http_response.content.decode()
+            .replace(orig_url, escape(new_url), 1)
+            .encode()
+        )
         return HttpResponse(content)
 
     else:

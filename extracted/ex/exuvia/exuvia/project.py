@@ -167,6 +167,9 @@ class Node:
     # Its output is uploaded (``exuvia push``), never computed here: for data
     # only another machine has or can read, such as a licensed terminal's.
     push: bool = False
+    # A folder of files people add in the workbench (folders.py): a push node
+    # whose output lists them, one row a file.
+    files: bool = False
     # Optional declared table schema ({column: type_name}) checked on push (#740).
     schema: dict[str, str] | None = None
     # The label of the runners (``exuvia runner --label``) that run it on
@@ -188,6 +191,8 @@ class Node:
     # "<destination>:<table>": where each new output is published after it
     # is stored (publishing.py, destinations.py).
     publish: str | None = None
+    # Declarative document search index config (search_index.py).
+    search: dict[str, Any] | None = None
     schedule_source: str | None = None  # "code" | "config" (exuvia.json `schedules`)
     # The stage it belongs to on the canvas (exuvia.json `stages`). Kept out
     # of the node file so arranging nodes in stages never changes their code hash.
@@ -1367,6 +1372,10 @@ def _parse_python(node: Node, text: str, *, tree: ast.AST | None = None) -> None
                 if not isinstance(value, bool):
                     raise ValueError(f"`push` must be True or False, not {value!r}.")
                 node.push = value
+            elif kw.arg == "files":
+                if not isinstance(value, bool):
+                    raise ValueError(f"`files` must be True or False, not {value!r}.")
+                node.files = value
             elif kw.arg == "schema":
                 node.schema = _schema_value(value)
             elif kw.arg == "runs_on":
@@ -1383,11 +1392,17 @@ def _parse_python(node: Node, text: str, *, tree: ast.AST | None = None) -> None
                 node.merge = _merge_value(value)
             elif kw.arg == "publish":
                 node.publish = destinations.check_target(value) if value not in (None, "") else None
+            elif kw.arg == "search":
+                from .search_index import normalize_search_config
+
+                node.search = normalize_search_config(value)
             elif kw.arg == "attach":
                 raise ValueError(
                     "`attach` is for SQL nodes: a Python node attaches with DuckDB itself "
                     "(`con = duckdb.connect(); con.execute(\"ATTACH ...\")`), reading secrets from os.environ."
                 )
+    if node.files:
+        _check_files(node)
     _check_key(node)
     if node.push:
         _check_push(node)
@@ -1446,6 +1461,24 @@ def _schema_value(value: Any) -> dict[str, str] | None:
             raise ValueError("`schema` cannot be empty.")
         return out
     raise ValueError("`schema` must be a dict of {column: type} or a list of column names.")
+
+
+def _check_files(node: Node) -> None:
+    """A folder of files: its output is the list of what people added to it
+    (folders.py), so nothing else decides what that table holds. It is a push
+    node in everything else: never run here, no upstream nodes, no schedule."""
+    set_too = [
+        name for name, on in (
+            ("params", node.params), ("partition_by", node.partition_by), ("key", node.key), ("merge", node.merge),
+            ("schema", node.schema), ("search", node.search), ("runs_on", node.runs_on),
+        ) if on
+    ]
+    if set_too:
+        raise ValueError(
+            f"A folder of files (`files=True`) lists the files people add to it, so it can't have {', '.join(set_too)}. "
+            "Put that on a node that reads the folder."
+        )
+    node.push = True
 
 
 def _check_push(node: Node) -> None:
@@ -1640,10 +1673,16 @@ def _parse_sql(node: Node, text: str) -> None:
             if mode not in ("parquet", "view"):
                 raise ValueError(f"`store` must be 'parquet' or 'view', not {val!r}.")
             node.store = mode
+        elif key == "search":
+            from .search_index import normalize_search_config
+
+            sval = val.strip()
+            raw_search = json.loads(sval) if sval.startswith(("{", "[", '"')) else [t.strip() for t in sval.split(",") if t.strip()]
+            node.search = normalize_search_config(raw_search)
     if node.connection and (node.attach or node.runs_on or node.params or node.store != "parquet"):
         raise ValueError("A hub connection reads one source query. Use attach, store, runs_on or params on a separate node.")
-    if node.store == "view" and (node.partition_by or node.key or node.merge or node.publish or node.runs_on):
-        raise ValueError("`-- store: view` bypasses full storage and cannot be combined with partition_by, key, merge, publish, or runs_on.")
+    if node.store == "view" and (node.partition_by or node.key or node.merge or node.publish or node.runs_on or node.search):
+        raise ValueError("`-- store: view` bypasses full storage and cannot be combined with partition_by, key, merge, publish, runs_on, or search.")
     # Markdown, as a Python node's docstring is: its lines and blank lines kept.
     node.description = "\n".join(desc).strip()
     _check_key(node)
@@ -2022,7 +2061,7 @@ RUN_OPTIONS = ("retries", "retry_delay", "overlap", "timeout")
 # Header settings a SQL node's leading `--` lines can make, and the ones of
 # them an empty value leaves out (that line is then description).
 _SQL_SETTINGS = {"schedule", "cascade", "params", "live", "partition_by", "key", "merge", "connection"}
-_SQL_SETTINGS_WITH_VALUE = {"chart", "tags", "on_duplicate", "runs_on", "attach", "publish", "store", *RUN_OPTIONS}
+_SQL_SETTINGS_WITH_VALUE = {"chart", "tags", "on_duplicate", "runs_on", "attach", "publish", "store", "search", *RUN_OPTIONS}
 MAX_RETRIES = 10
 MAX_TIMEOUT = 86400
 OVERLAP_POLICIES = ("queue", "skip")

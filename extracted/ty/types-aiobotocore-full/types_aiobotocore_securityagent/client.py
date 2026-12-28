@@ -198,6 +198,8 @@ from .type_defs import (
     ListThreatModelsOutputTypeDef,
     ListThreatsInputTypeDef,
     ListThreatsOutputTypeDef,
+    ResumePentestJobInputTypeDef,
+    ResumePentestJobOutputTypeDef,
     StartCodeRemediationInputTypeDef,
     StartCodeReviewJobInputTypeDef,
     StartCodeReviewJobOutputTypeDef,
@@ -576,8 +578,8 @@ class SecurityAgentClient(AioBaseClient):
         self, **kwargs: Unpack[CreateMembershipRequestTypeDef]
     ) -> dict[str, Any]:
         """
-        Creates a new membership, granting a user access to an agent space within an
-        application.
+        Creates a new membership, granting a user or group access to an agent space
+        within an application.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/securityagent/client/create_membership.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_securityagent/client/#create_membership)
@@ -688,7 +690,7 @@ class SecurityAgentClient(AioBaseClient):
         self, **kwargs: Unpack[DeleteMembershipRequestTypeDef]
     ) -> dict[str, Any]:
         """
-        Deletes a membership, revoking a user's access to an agent space.
+        Deletes a membership, revoking a user's or group's access to an agent space.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/securityagent/client/delete_membership.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_securityagent/client/#delete_membership)
@@ -1044,6 +1046,16 @@ class SecurityAgentClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/securityagent/client/list_threats.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_securityagent/client/#list_threats)
+        """
+
+    async def resume_pentest_job(
+        self, **kwargs: Unpack[ResumePentestJobInputTypeDef]
+    ) -> ResumePentestJobOutputTypeDef:
+        """
+        Resumes a stopped or paused pentest job from its last saved checkpoint.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/securityagent/client/resume_pentest_job.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_securityagent/client/#resume_pentest_job)
         """
 
     async def start_code_remediation(

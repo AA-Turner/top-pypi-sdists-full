@@ -187,24 +187,20 @@ def error(self:httpx2.Response) -> AttrDict:
     "Parse common HTTP API error shapes into `AttrDict(message, type, code, raw)`."
     try: raw = self.json()
     except Exception: raw = self.text
-    msg, et, code, status = "", "", None, None
-    if isinstance(raw, dict):
-        err = raw.get("error")
-        if isinstance(err, dict):
-            msg = str(err.get("message") or raw.get("message") or raw.get("detail") or "")
-            status = err.get("status", raw.get("status"))
-            et = str(err.get("type") or status or raw.get("type") or "")
-            code = err.get("code", raw.get("code"))
-        elif err is not None:
-            msg, status, et, code = _to_text(err), raw.get("status"), str(raw.get("type") or raw.get("status") or ""), raw.get("code")
-        else:
-            msg = str(raw.get("message") or raw.get("detail") or raw.get("error_description") or "")
-            status, et, code = raw.get("status"), str(raw.get("type") or raw.get("status") or ""), raw.get("code")
-        if not msg: msg = _to_text(raw)
-    else: msg = _to_text(raw)
+    data = raw if isinstance(raw, dict) else {}
+    err = data.get("error")
+    msg = data.get("message") or data.get("detail")
+    status,code = data.get("status"),data.get("code")
+    if isinstance(err, dict):
+        msg = err.get("message") or msg
+        status,code = err.get("status", status),err.get("code", code)
+        et = str(err.get("type") or status or data.get("type") or "")
+    else:
+        msg = _to_text(err) if err is not None else msg or data.get("error_description")
+        et = str(data.get("type") or status or "")
     if (code is None or isinstance(code, int)) and isinstance(status, str) and status: code = status
-    if code in (None, "") and isinstance(et, str) and et: code = et
-    return AttrDict(message=msg, type=et, code=code, raw=raw)
+    if code in (None, "") and et: code = et
+    return AttrDict(message=str(msg or _to_text(raw)), type=et, code=code, raw=raw)
 
 
 @patch

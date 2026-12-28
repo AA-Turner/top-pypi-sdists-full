@@ -44,7 +44,7 @@ struct Work {
 #[derive(Serialize)]
 struct ClientWork {
     v: u32,
-    kind: &'static str,
+    kind: crate::core::LintAttestStep,
     checks: Vec<ClientCheck>,
     digest: String,
 }
@@ -144,7 +144,7 @@ fn parse(value: &toml::Value, host: &str) -> Result<(Vec<Work>, Vec<String>), So
         .iter()
         .map(|target| {
             crate::target_alias::resolve_soldr_target_for_host(target, host)
-                .map(|v| v.rust_triple)
+                .map(|v| v.rust_triple.triple())
                 .map_err(|err| err.into_soldr_error(crate::target_alias::TargetSurface::Lint))
         })
         .collect::<Result<_, _>>()?;
@@ -291,7 +291,7 @@ fn client_work(work: &[Work]) -> Result<ClientWork, SoldrError> {
     let bytes = serde_json::to_vec(&checks).map_err(error)?;
     Ok(ClientWork {
         v: 1,
-        kind: "client-work",
+        kind: crate::core::LintAttestStep::ClientWork,
         checks,
         digest: Sha256Hasher::digest(bytes).to_hex(),
     })
@@ -320,25 +320,19 @@ pub(crate) fn print_plan(args: &[String]) -> Result<i32, SoldrError> {
     }
 }
 
-fn git(root: &Path, args: &[&str]) -> Result<String, SoldrError> {
-    let mut command = Command::new("git");
-    command.current_dir(root).args(args);
-    let output = crate::core::command_output_with_timeout_duration(
-        &mut command,
-        "attestation git",
-        std::time::Duration::from_secs(10),
-    )?;
-    if !output.status.success() {
-        return Err(error(String::from_utf8_lossy(&output.stderr)));
-    }
-    Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
+fn attest_git(root: &Path) -> crate::core::tools::git::Git<'_> {
+    crate::core::tools::git::Git::with_deadline(
+        root,
+        crate::core::tools::git::ProbeDeadline::Attestation,
+    )
 }
 
-fn clean_tree(root: &Path) -> Result<Option<String>, SoldrError> {
-    if !git(root, &["status", "--porcelain=v1", "--untracked-files=all"])?.is_empty() {
-        return Ok(None);
-    }
-    git(root, &["rev-parse", "HEAD^{tree}"]).map(Some)
+async fn clean_tree(root: &Path) -> Result<Option<String>, SoldrError> {
+    let git = attest_git(root);
+    git.clean_head_tree()
+        .await
+        .map_err(error)
+        .map(|opt| opt.map(|id| id.as_str().to_owned()))
 }
 
 // Resolve nonexistent tails through their nearest existing ancestor before any
@@ -356,7 +350,7 @@ fn resolve_destination(path: &Path) -> Result<PathBuf, SoldrError> {
     Ok(resolve_destination(parent)?.join(name))
 }
 
-fn evidence_dir(root: &Path) -> Result<PathBuf, SoldrError> {
+async fn evidence_dir(root: &Path) -> Result<PathBuf, SoldrError> {
     let home = match crate::core::EnvKey::SoldrHome.get_os() {
         Some(home) if !home.is_empty() => PathBuf::from(home),
         _ => SoldrPaths::new()?.root,
@@ -367,7 +361,10 @@ fn evidence_dir(root: &Path) -> Result<PathBuf, SoldrError> {
         std::env::current_dir().map_err(error)?.join(home)
     };
     let dir = resolve_destination(&home.join("attest"))?;
-    let repo = PathBuf::from(git(root, &["rev-parse", "--show-toplevel"])?)
+    let repo = attest_git(root)
+        .toplevel()
+        .await
+        .map_err(error)?
         .canonicalize()
         .map_err(error)?;
     if dir.starts_with(repo) {
@@ -378,7 +375,7 @@ fn evidence_dir(root: &Path) -> Result<PathBuf, SoldrError> {
         .ancestors()
         .find(|path| path.exists())
         .ok_or_else(|| error("invalid evidence path"))?;
-    if git(existing, &["rev-parse", "--absolute-git-dir"]).is_ok() {
+    if attest_git(existing).absolute_git_dir().await.is_ok() {
         return Err(error("SOLDR_HOME/attest must be outside every repository"));
     }
     std::fs::create_dir_all(&dir).map_err(error)?;
@@ -398,15 +395,18 @@ fn aggregate(results: &[ResultRow], normal: i32) -> i32 {
     0
 }
 
-pub(crate) async fn run(args: &[String], cache: bool, trust: bool) -> Result<i32, SoldrError> {
+pub(crate) async fn run(
+    args: &[String],
+    policy: crate::front_door_policy::FrontDoorPolicy,
+) -> Result<i32, SoldrError> {
     let mut options = args.iter().skip(1).map(String::as_str);
     let mut valid = args.first().map(String::as_str) == Some("rust");
-    let mut no_cache = false;
+    let mut cache = policy.cache;
     while let Some(option) = options.next() {
         valid &= match option {
             "--attest" | "--check" | "--format=json" => true,
             "--no-cache" => {
-                no_cache = true;
+                cache = crate::front_door_policy::CacheMode::Disabled;
                 true
             }
             "--format" => options.next() == Some("json"),
@@ -418,10 +418,15 @@ pub(crate) async fn run(args: &[String], cache: bool, trust: bool) -> Result<i32
         return Ok(2);
     }
     let cwd = std::env::current_dir().map_err(error)?;
-    run_at(&cwd, cache, trust, no_cache).await
+    run_at(&cwd, cache, policy.inherited_env).await
 }
 
-async fn run_at(cwd: &Path, cache: bool, trust: bool, no_cache: bool) -> Result<i32, SoldrError> {
+async fn run_at(
+    cwd: &Path,
+    cache: crate::front_door_policy::CacheMode,
+    inherited_env: crate::front_door_policy::InheritedEnvTrust,
+) -> Result<i32, SoldrError> {
+    let policy = crate::front_door_policy::FrontDoorPolicy::new(cache, inherited_env);
     let (root, work) = match load(cwd) {
         Ok(value) => value,
         Err(err) => {
@@ -429,11 +434,11 @@ async fn run_at(cwd: &Path, cache: bool, trust: bool, no_cache: bool) -> Result<
             return Ok(2);
         }
     };
-    let Some(tree) = clean_tree(&root)? else {
+    let Some(tree) = clean_tree(&root).await? else {
         eprintln!("soldr: --attest requires a clean committed tree");
         return Ok(3);
     };
-    let dir = match evidence_dir(&root) {
+    let dir = match evidence_dir(&root).await {
         Ok(dir) => dir,
         Err(err) => {
             eprintln!("{err}");
@@ -446,7 +451,7 @@ async fn run_at(cwd: &Path, cache: bool, trust: bool, no_cache: bool) -> Result<
         eprintln!("soldr: --attest refused: the CI policy scan failed");
         return Ok(code);
     }
-    let normal_steps = match crate::lint_cmd::attestation_plan(&root) {
+    let normal_steps = match crate::lint_cmd::attestation_plan(&root).await {
         Ok(steps) => steps,
         Err(err) => {
             eprintln!("{err}");
@@ -454,15 +459,7 @@ async fn run_at(cwd: &Path, cache: bool, trust: bool, no_cache: bool) -> Result<
         }
     };
     let soldr = crate::current_soldr_binary()?;
-    execute(
-        &root,
-        normal_steps,
-        work,
-        tree,
-        &dir,
-        &soldr,
-        (cache, trust, no_cache),
-    )
+    execute(&root, normal_steps, work, tree, &dir, &soldr, policy).await
 }
 
 fn offline_child(command: &mut Command) {
@@ -518,12 +515,10 @@ impl AttestationJobs {
         root: &Path,
         dir: &Path,
         soldr: &Path,
-        (cache, trust): (bool, bool),
+        policy: crate::front_door_policy::FrontDoorPolicy,
     ) -> Result<usize, SoldrError> {
         let mut command = match &step {
-            PlannedStep::Cargo { args, .. } => {
-                lint_steps::cargo_step_command(soldr, args, cache, trust)
-            }
+            PlannedStep::Cargo { args, .. } => lint_steps::cargo_step_command(soldr, args, policy),
             PlannedStep::Extra(extra) | PlannedStep::Python(extra) => {
                 lint_steps::extra_command(extra)
             }
@@ -579,12 +574,12 @@ fn run_declared_checks_for_attest(
     dir: &Path,
     tree: &str,
     declared_checks: &[crate::lint_checks::DeclaredCheck],
-    no_cache: bool,
+    cache: crate::front_door_policy::CacheMode,
     normal_code: &mut i32,
 ) -> Result<Vec<crate::lint_checks::CheckAttestRow>, SoldrError> {
     let refs: Vec<&crate::lint_checks::DeclaredCheck> = declared_checks.iter().collect();
     let (checks, checks_code) =
-        crate::lint_checks::execute_checks_for_attest(root, dir, tree, &refs, no_cache)?;
+        crate::lint_checks::execute_checks_for_attest(root, dir, tree, &refs, cache.is_disabled())?;
     if *normal_code == 0 && checks_code != 0 {
         *normal_code = checks_code;
     }
@@ -598,7 +593,7 @@ fn collect_consumer_jobs(
     root: &Path,
     dir: &Path,
     soldr: &Path,
-    flags: (bool, bool),
+    policy: crate::front_door_policy::FrontDoorPolicy,
 ) -> Result<Vec<(String, Option<usize>)>, SoldrError> {
     let mut consumers = Vec::with_capacity(work.len());
     for item in work {
@@ -617,7 +612,7 @@ fn collect_consumer_jobs(
                     root,
                     dir,
                     soldr,
-                    flags,
+                    policy,
                 )
             })
             .transpose()?;
@@ -636,16 +631,16 @@ fn write_evidence(dir: &Path, tree: &str, evidence: &Evidence) -> Result<(), Sol
     Ok(())
 }
 
-fn execute(
+#[expect(clippy::wildcard_enum_match_arm, reason = "baseline, soldr#5136")]
+async fn execute(
     root: &Path,
     normal_steps: Vec<crate::lint_steps::PlannedStep>,
     work: Vec<Work>,
     tree: String,
     dir: &Path,
     soldr: &Path,
-    flags: (bool, bool, bool),
+    policy: crate::front_door_policy::FrontDoorPolicy,
 ) -> Result<i32, SoldrError> {
-    let (cache, trust, no_cache) = flags;
     let (mut normal, mut extras, mut python_indices, mut declared_checks) =
         (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let mut jobs = AttestationJobs::default();
@@ -656,7 +651,7 @@ fn execute(
             other => {
                 let py_label =
                     matches!(other, PlannedStep::Python(_)).then(|| other.label().to_owned());
-                let idx = jobs.add(other, root, dir, soldr, (cache, trust))?;
+                let idx = jobs.add(other, root, dir, soldr, policy)?;
                 normal.push(idx);
                 if let Some(label) = py_label {
                     python_indices.push((label, idx));
@@ -665,21 +660,22 @@ fn execute(
         }
     }
     let host = crate::pyo3_detect::host_triple();
-    let consumers = collect_consumer_jobs(&mut jobs, work, host, root, dir, soldr, (cache, trust))?;
+    let consumers = collect_consumer_jobs(&mut jobs, work, host, root, dir, soldr, policy)?;
     let cargo_count = jobs.steps.len();
     let extras = extras
         .into_iter()
-        .map(|step| jobs.add(step, root, dir, soldr, (cache, trust)))
+        .map(|step| jobs.add(step, root, dir, soldr, policy))
         .collect::<Result<Vec<_>, _>>()?;
 
     let wave: Vec<_> = jobs.steps[..cargo_count].iter().collect();
+    let plan = crate::lint_memory::resolve_lint_plan(wave.len(), root)?;
+    eprintln!("{}", plan.note);
     let outcome = lint_steps_parallel::run_parallel_wave(
         &wave,
         soldr,
         root,
-        cache,
-        trust,
-        lint_steps_parallel::resolve_lint_parallelism(wave.len()),
+        policy,
+        &plan,
         WaveMode::Attestation(&mut jobs.children[..cargo_count]),
     )?;
     for result in &outcome.results {
@@ -698,7 +694,7 @@ fn execute(
         dir,
         &tree,
         &declared_checks,
-        no_cache,
+        policy.cache,
         &mut normal_code,
     )?;
     let python: Vec<PythonResult> = python_indices
@@ -713,7 +709,7 @@ fn execute(
         .into_iter()
         .map(|(id, index)| ResultRow::for_consumer(id, index.map(|index| &outcome.results[index])))
         .collect();
-    if clean_tree(root)?.as_deref() != Some(&tree) {
+    if clean_tree(root).await?.as_deref() != Some(&tree) {
         eprintln!("soldr: tree changed during attestation");
         return Ok(3);
     }

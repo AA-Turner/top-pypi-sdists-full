@@ -130,6 +130,9 @@ class Site:
             target of a move. `none` = not held. `move_in_progress` = a move is running; the switch-over publishes the
             domain. `moves_ended_points_elsewhere` = every move into this site has ended and the domain still points at the
             old host, so we do not take its traffic; point the domain at our nameservers or start a new move.
+            `waits_for_your_switch` = the website is copied, but the domain publishes no MX record, so its email would move
+            with the web address; `switchSiteAddress` goes ahead, and we switch by ourselves once the domain has an MX
+            record.
         name (str | Unset): Human label for the site; defaults to the primary domain. Example: Acme Marketing Site.
         php_version (str | Unset): The PHP version this site is pinned to, or `""` when it follows the product line's
             current default. Echoed so a caller can confirm the choice it just made on create — without it, `POST /v1/sites`

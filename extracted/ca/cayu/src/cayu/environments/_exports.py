@@ -125,6 +125,13 @@ EXPORTS: dict[str, tuple[str, str]] = {
     "CodingAdmissionProbe": ("cayu.environments.coding_toolchains", "CodingAdmissionProbe"),
     "CodingCommandAuthority": ("cayu.environments.coding_toolchains", "CodingCommandAuthority"),
     "CodingDependencyInput": ("cayu.environments.coding_toolchains", "CodingDependencyInput"),
+    "PACKAGE_REGISTRY_HOSTS": ("cayu.environments.coding_toolchains", "PACKAGE_REGISTRY_HOSTS"),
+    "CodingDependencyProject": ("cayu.environments.coding_toolchains", "CodingDependencyProject"),
+    "CodingRepository": ("cayu.environments.repository_toolchains", "CodingRepository"),
+    "inspect_coding_repository": (
+        "cayu.environments.repository_toolchains",
+        "inspect_coding_repository",
+    ),
     "CodingFixedEnvironmentVariable": (
         "cayu.environments.coding_toolchains",
         "CodingFixedEnvironmentVariable",
@@ -452,6 +459,19 @@ EXPORTS: dict[str, tuple[str, str]] = {
         "cayu.environments.docker_toolchains",
         "verify_local_docker_coding_toolchain_dependencies",
     ),
+    "WorkspaceInstructionsOmission": ("cayu.environments.base", "WorkspaceInstructionsOmission"),
+    "assemble_workspace_instructions": (
+        "cayu.environments.instructions",
+        "assemble_workspace_instructions",
+    ),
+    "read_workspace_instructions": (
+        "cayu.environments.instructions",
+        "read_workspace_instructions",
+    ),
+    "workspace_instruction_paths": (
+        "cayu.environments.instructions",
+        "workspace_instruction_paths",
+    ),
 }
 
 PUBLIC_NAMES = [
@@ -507,6 +527,10 @@ PUBLIC_NAMES = [
     "CodingAdmissionProbe",
     "CodingCommandAuthority",
     "CodingDependencyInput",
+    "PACKAGE_REGISTRY_HOSTS",
+    "CodingDependencyProject",
+    "CodingRepository",
+    "inspect_coding_repository",
     "CodingFixedEnvironmentVariable",
     "CodingToolchainError",
     "CodingToolchainProfile",
@@ -627,6 +651,8 @@ PUBLIC_NAMES = [
     "WorkspaceBinding",
     "WorkspaceInstructions",
     "WorkspaceInstructionsConfig",
+    "WorkspaceInstructionsOmission",
+    "assemble_workspace_instructions",
     "WorkspaceMountError",
     "WorkspaceSnapshot",
     "copy_bound_workspace",
@@ -642,6 +668,8 @@ PUBLIC_NAMES = [
     "evaluate_execution_admission",
     "inspect_local_immutable_input",
     "load_workspace_instructions",
+    "read_workspace_instructions",
+    "workspace_instruction_paths",
     "require_immutable_input_projection",
     "verify_docker_coding_toolchain_dependencies",
     "verify_local_docker_coding_toolchain_dependencies",

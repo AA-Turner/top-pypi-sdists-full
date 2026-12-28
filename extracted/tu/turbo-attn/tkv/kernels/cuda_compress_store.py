@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import os
+import threading
 import weakref
 from typing import NamedTuple
 
@@ -26,6 +27,7 @@ from tkv.kernels.persistent_pool import persistent_pool
 ensure_cuda_home()
 
 _module_cache = {}
+_CACHE_LOCK = threading.RLock()
 
 #: The store and every paged attention read address a layer's cache with its own
 #: page stride, so a layer may be one block of each page of a page-major pool
@@ -239,11 +241,12 @@ def layout_of_cache(kv_cache, num_kv_heads: int, k_packed_dim: int, v_packed_dim
         int(k_packed_dim),
         int(v_packed_dim),
     )
-    lay = _LAYOUT_OF_CACHE.get(key)
+    with _CACHE_LOCK:
+        lay = _LAYOUT_OF_CACHE.get(key)
     if lay is None:
-        lay = _LAYOUT_OF_CACHE[key] = _layout_of_cache_uncached(
-            kv_cache, num_kv_heads, k_packed_dim, v_packed_dim
-        )
+        lay = _layout_of_cache_uncached(kv_cache, num_kv_heads, k_packed_dim, v_packed_dim)
+        with _CACHE_LOCK:
+            _LAYOUT_OF_CACHE[key] = lay
     return dict(lay)
 
 
@@ -301,81 +304,7 @@ _CU_PATH = os.path.join(_KERNELS_DIR, "_cuda_compress_store.cu")
 #: device-only module's entries are bound by its launch pipeline
 #: (tkv/kernels/_devmod.py, ``compress_store_variant``) with these signatures.
 _CPP_HEADER = r"""#include <torch/extension.h>
-void oscar_rotate_compress(
-    torch::Tensor key, torch::Tensor value, torch::Tensor k_out, torch::Tensor v_out,
-    torch::Tensor k_mats, torch::Tensor v_mats,
-    c10::optional<torch::Tensor> q, c10::optional<torch::Tensor> q_mats,
-    c10::optional<torch::Tensor> q_out,
-    torch::Tensor kv_cache, torch::Tensor slot_mapping,
-    torch::Tensor k_boundaries, torch::Tensor v_boundaries,
-    torch::Tensor k_centroids, torch::Tensor v_centroids,
-    torch::Tensor k_scale_inv, torch::Tensor v_scale_inv,
-    int64_t slot_stride,
-    c10::optional<torch::Tensor> vq_k_centroids,
-    c10::optional<torch::Tensor> vq_v_centroids,
-    c10::optional<torch::Tensor> ring_q,
-    c10::optional<torch::Tensor> ring_s,
-    c10::optional<torch::Tensor> ring_dst,
-    torch::Tensor counters,
-    c10::optional<torch::Tensor> pre_k_raw, c10::optional<torch::Tensor> pre_v_raw,
-    c10::optional<torch::Tensor> pre_q_raw, c10::optional<torch::Tensor> pre_q_out,
-    c10::optional<torch::Tensor> pre_q_norm_w, c10::optional<torch::Tensor> pre_k_norm_w,
-    int64_t pre_norm_mode, double pre_eps,
-    c10::optional<torch::Tensor> pre_positions,
-    c10::optional<torch::Tensor> pre_cos, c10::optional<torch::Tensor> pre_sin,
-    int64_t pre_rot_dim,
-    c10::optional<torch::Tensor> pre_q_rot_scale);
-void oscar_prefill_compress(
-    torch::Tensor key, torch::Tensor value,
-    c10::optional<torch::Tensor> k_mats, c10::optional<torch::Tensor> v_mats,
-    torch::Tensor kv_cache, torch::Tensor slot_mapping,
-    torch::Tensor k_boundaries, torch::Tensor v_boundaries,
-    torch::Tensor k_centroids, torch::Tensor v_centroids,
-    torch::Tensor k_scale_inv, torch::Tensor v_scale_inv,
-    int64_t slot_stride,
-    c10::optional<torch::Tensor> k_rot_out,
-    c10::optional<torch::Tensor> v_rot_out,
-    c10::optional<torch::Tensor> vq_k_centroids,
-    c10::optional<torch::Tensor> vq_v_centroids,
-    c10::optional<torch::Tensor> ring_q,
-    c10::optional<torch::Tensor> ring_s,
-    c10::optional<torch::Tensor> ring_dst,
-    c10::optional<torch::Tensor> pre_k_raw, c10::optional<torch::Tensor> pre_v_raw,
-    c10::optional<torch::Tensor> pre_q_raw, c10::optional<torch::Tensor> pre_q_out,
-    c10::optional<torch::Tensor> pre_q_norm_w, c10::optional<torch::Tensor> pre_k_norm_w,
-    int64_t pre_norm_mode, double pre_eps,
-    c10::optional<torch::Tensor> pre_positions,
-    c10::optional<torch::Tensor> pre_cos, c10::optional<torch::Tensor> pre_sin,
-    int64_t pre_rot_dim,
-    c10::optional<torch::Tensor> pre_q_rot_scale);
-void oscar_pretransform_kv(
-    torch::Tensor key, torch::Tensor value, torch::Tensor k_out, torch::Tensor v_out,
-    c10::optional<torch::Tensor> k_mats, c10::optional<torch::Tensor> v_mats,
-    c10::optional<torch::Tensor> q, c10::optional<torch::Tensor> q_mats,
-    c10::optional<torch::Tensor> q_out);
-void fused_compress_store(
-    torch::Tensor key, torch::Tensor value, torch::Tensor kv_cache,
-    torch::Tensor slot_mapping,
-    torch::Tensor k_boundaries, torch::Tensor v_boundaries,
-    torch::Tensor k_centroids, torch::Tensor v_centroids,
-    torch::Tensor k_scale_inv, torch::Tensor v_scale_inv,
-    int64_t slot_stride,
-    c10::optional<torch::Tensor> k_rot_out,
-    c10::optional<torch::Tensor> v_rot_out,
-    c10::optional<torch::Tensor> vq_k_centroids,
-    c10::optional<torch::Tensor> vq_v_centroids,
-    c10::optional<torch::Tensor> ring_q,
-    c10::optional<torch::Tensor> ring_s,
-    c10::optional<torch::Tensor> ring_dst,
-    c10::optional<torch::Tensor> pre_k_raw, c10::optional<torch::Tensor> pre_v_raw,
-    c10::optional<torch::Tensor> pre_q_raw, c10::optional<torch::Tensor> pre_q_out,
-    c10::optional<torch::Tensor> pre_q_norm_w, c10::optional<torch::Tensor> pre_k_norm_w,
-    int64_t pre_norm_mode, double pre_eps,
-    c10::optional<torch::Tensor> pre_positions,
-    c10::optional<torch::Tensor> pre_cos, c10::optional<torch::Tensor> pre_sin,
-    int64_t pre_rot_dim,
-    c10::optional<torch::Tensor> pre_q_rot_scale,
-    bool split_sides);
+#include "_cuda_compress_store_inproc_shim.h"
 """
 
 _EXPORTED = [
@@ -497,7 +426,8 @@ def _get_module(
         page_tail,
         "in_process" if in_process else ("device_only" if device_only else ""),
     )
-    got = _module_cache.get(key)
+    with _CACHE_LOCK:
+        got = _module_cache.get(key)
     if got is not None:
         return got
 
@@ -559,7 +489,8 @@ def _get_module(
     if isinstance(module, str) or hasattr(module, "fused_compress_store"):
         # A planned build (a bake plan, another shard's module) is an empty
         # stand-in: not cached, so a later real build is not shadowed.
-        _module_cache[key] = module
+        with _CACHE_LOCK:
+            _module_cache[key] = module
     return module
 
 
@@ -648,42 +579,43 @@ def _vq2_grid_lut_cached(cent: torch.Tensor, head_dim: int, side: str) -> torch.
     what = f"vq_{side}_centroids"
     ident = codec_table_identity(cent)
     revision = codec_table_revision(cent, what)
-    hit = _vq2_lut_cache.get(ident)
-    # ``hit[0]()`` is the entry's own codebook while it lives. A dead one means
-    # the finaliser has not run yet, and the address it was keyed on is no
-    # longer proof of anything, so the entry is not served.
-    if hit is not None and hit[0]() is not None and hit[1] == revision:
-        return hit[2]
-    content = _vq2_content_key(cent, head_dim)
-    if hit is not None:
-        _vq2_lut_cache.pop(ident, None)
-        sole = _vq2_release(hit[3]) and hit[0]() is not None
-        if sole:
-            # This buffer was the table's only user: rebuild IN it, so a
-            # captured launch that holds it by address reads the new shortlist.
-            fresh = _vq2_grid_lut(cent, head_dim)
-            if hit[2].shape == fresh.shape and hit[2].device == fresh.device:
-                hit[2].copy_(fresh)
-                fresh = hit[2]
-            owned = content not in _vq2_shared
-            if owned:
-                _vq2_shared[content] = [fresh, 1]
-            _vq2_register(ident, cent, revision, fresh, content if owned else None)
-            return fresh
-    # Identical codebooks share ONE device table. A served vq2 store gives most
-    # layers the reference layer's codebook, so a per-buffer table held the
-    # same 256 KB once per (layer, side). Sharing is copy-on-write: a refresh
-    # of a shared codebook takes a table of its own (above, ``sole`` is False)
-    # instead of rewriting one other layers read.
-    entry = _vq2_shared.get(content)
-    if entry is not None:
-        entry[1] += 1
-        table = entry[0]
-    else:
-        table = _vq2_grid_lut(cent, head_dim)
-        _vq2_shared[content] = [table, 1]
-    _vq2_register(ident, cent, revision, table, content)
-    return table
+    with _CACHE_LOCK:
+        hit = _vq2_lut_cache.get(ident)
+        # ``hit[0]()`` is the entry's own codebook while it lives. A dead one means
+        # the finaliser has not run yet, and the address it was keyed on is no
+        # longer proof of anything, so the entry is not served.
+        if hit is not None and hit[0]() is not None and hit[1] == revision:
+            return hit[2]
+        content = _vq2_content_key(cent, head_dim)
+        if hit is not None:
+            _vq2_lut_cache.pop(ident, None)
+            sole = _vq2_release(hit[3]) and hit[0]() is not None
+            if sole:
+                # This buffer was the table's only user: rebuild IN it, so a
+                # captured launch that holds it by address reads the new shortlist.
+                fresh = _vq2_grid_lut(cent, head_dim)
+                if hit[2].shape == fresh.shape and hit[2].device == fresh.device:
+                    hit[2].copy_(fresh)
+                    fresh = hit[2]
+                owned = content not in _vq2_shared
+                if owned:
+                    _vq2_shared[content] = [fresh, 1]
+                _vq2_register(ident, cent, revision, fresh, content if owned else None)
+                return fresh
+        # Identical codebooks share ONE device table. A served vq2 store gives most
+        # layers the reference layer's codebook, so a per-buffer table held the
+        # same 256 KB once per (layer, side). Sharing is copy-on-write: a refresh
+        # of a shared codebook takes a table of its own (above, ``sole`` is False)
+        # instead of rewriting one other layers read.
+        entry = _vq2_shared.get(content)
+        if entry is not None:
+            entry[1] += 1
+            table = entry[0]
+        else:
+            table = _vq2_grid_lut(cent, head_dim)
+            _vq2_shared[content] = [table, 1]
+        _vq2_register(ident, cent, revision, table, content)
+        return table
 
 
 #: ``content key`` -> ``[table, users]``: one device table per distinct
@@ -720,10 +652,11 @@ def _vq2_register(ident, cent, revision, table, content) -> None:
     # each one acts only on the entry it created: a stale one firing must not
     # pop (or release the share of) the entry that replaced it.
     def _gone(r, k=ident):
-        e = _vq2_lut_cache.get(k)
-        if e is not None and e[0] is r:
-            _vq2_lut_cache.pop(k, None)
-            _vq2_release(e[3])
+        with _CACHE_LOCK:
+            e = _vq2_lut_cache.get(k)
+            if e is not None and e[0] is r:
+                _vq2_lut_cache.pop(k, None)
+                _vq2_release(e[3])
 
     _vq2_lut_cache[ident] = (weakref.ref(cent, _gone), revision, table, content)
 

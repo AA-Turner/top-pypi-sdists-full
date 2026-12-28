@@ -260,14 +260,10 @@ inline void fused_compress_store(
     }
     if (total_warps == 0) return;
 
-    // The served page sizes (vLLM's 16, arbi-serve's 256) launch a build with
-    // the page fixed at compile time; any other page reads it at run time.
+    // fused_compress_store_kernel<0> specializes page_size == 16 and 256 via a
+    // uniform branch inside tkv_slot_rows<0>, avoiding duplicate ptxas compiles.
     const auto [page_size, page_stride] = cache_page_addr(m, kv_cache, slot_stride);
-    const int role = !m.page_tail       ? kCsStore
-                   : page_size == 16  ? kCsStore16
-                   : page_size == 256 ? kCsStore256
-                                      : kCsStore;
-    launch(v, role, dim3(grid_size), block_dim, 0, stream,
+    launch(v, kCsStore, dim3(grid_size), block_dim, 0, stream,
            static_cast<const void*>(key.data_ptr()), static_cast<const void*>(value.data_ptr()),
            kv_cache.data_ptr<uint8_t>(), slot_mapping.data_ptr<int64_t>(),
            k_boundaries.data_ptr<float>(), v_boundaries.data_ptr<float>(),

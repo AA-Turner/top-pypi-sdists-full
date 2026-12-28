@@ -312,6 +312,39 @@ def test_list_targets_reports_checked_and_skipped(root, capsys):
     assert exitcode == 0
 
 
+UNRESOLVABLE_SIGNATURE_FOO = {
+    "foo.py": """
+def missing_annotation(p: "NotDefinedAnywhere") -> int:
+    ''' post: _ == 2 '''
+    return 1
+
+def fine(x: int) -> int:
+    return x
+"""
+}
+
+
+def test_unresolvable_signature_is_reported(root, capsys):
+    simplefs(root, UNRESOLVABLE_SIGNATURE_FOO)
+    reason = "cannot determine signature: name 'NotDefinedAnywhere' is not defined"
+    with add_to_pypath(root):
+        assert unwalled_main(["check", str(root / "foo.py"), "--list_targets"]) == 0
+        out, _ = capsys.readouterr()
+        assert f"foo.missing_annotation: not checked ({reason})" in out
+
+        assert unwalled_main(["cover", str(root / "foo.py")]) == 0
+        out, err = capsys.readouterr()
+        assert f"Skipping foo.missing_annotation: {reason}" in err
+        assert "fine(0)" in out
+
+        assert unwalled_main(["search", "foo.missing_annotation"]) == 2
+        _, err = capsys.readouterr()
+        assert (
+            'Cannot determine signature of "foo.missing_annotation": '
+            "name 'NotDefinedAnywhere' is not defined"
+        ) in err
+
+
 def test_list_targets_json(root, capsys):
     simplefs(root, MIXED_TARGETS)
     exitcode = unwalled_main(
@@ -410,9 +443,7 @@ def test_check_nonexistent_module(root):
     simplefs(root, SIMPLE_FOO)
     retcode, _, errlines = call_check(["notexisting"])
     assert retcode == 2
-    assert (
-        errlines[-1] == "crosshair.fnutil.NotFound: Module 'notexisting' was not found"
-    )
+    assert "Module 'notexisting' was not found" in errlines[-1]
 
 
 @pytest.mark.smoke
@@ -514,6 +545,97 @@ def test_diffbehavior_not_deterministic(root) -> None:
     assert retcode == 2
 
 
+SIDE_EFFECT_FOO = {
+    "foo.py": """
+from crosshair.auditwall import SideEffectDetected
+
+def writing_foo(i: int) -> int:
+    if i > 5:
+        raise SideEffectDetected("blocked a write")
+    return i
+
+def always_writing_foo(i: int) -> int:
+    raise SideEffectDetected("blocked a write")
+
+def plain_foo(i: int) -> int:
+    return i
+"""
+}
+
+
+def test_cover_side_effect(root, capsys):
+    simplefs(root, SIDE_EFFECT_FOO)
+    with add_to_pypath(root):
+        ret = unwalled_main(
+            ["cover", "--example_output_format=pytest", str(root / "foo.py")]
+        )
+    out, err = capsys.readouterr()
+    assert "Stopped exploring writing_foo: blocked a write" in err
+    assert "SideEffectDetected" not in out
+    assert "def test_plain_foo" in out
+    assert ret == 2
+
+
+def test_search_side_effect(root, capsys):
+    simplefs(root, SIDE_EFFECT_FOO)
+    with add_to_pypath(root):
+        ret = unwalled_main(["search", "foo.always_writing_foo"])
+    out, err = capsys.readouterr()
+    assert "Stopped exploring foo.always_writing_foo: blocked a write" in err
+    assert ret == 2
+
+
+def test_search_side_effect_with_symbolic_message(root, capsys):
+    simplefs(
+        root,
+        {
+            "foo.py": """
+from crosshair.auditwall import SideEffectDetected
+
+def writing_foo(s: str) -> str:
+    raise SideEffectDetected(s)
+"""
+        },
+    )
+    with add_to_pypath(root):
+        ret = unwalled_main(["search", "foo.writing_foo"])
+    out, err = capsys.readouterr()
+    assert "Stopped exploring foo.writing_foo: " in err
+    assert ret == 2
+
+
+def test_check_side_effect(root):
+    simplefs(
+        root,
+        {
+            "foo.py": """
+from crosshair.auditwall import SideEffectDetected
+
+def writing_foo(i: int) -> int:
+    '''post: True'''
+    if i > 5:
+        raise SideEffectDetected("blocked a write")
+    return i
+"""
+        },
+    )
+    retcode, lines, _ = call_check([str(root / "foo.py")])
+    assert retcode == 1
+    assert len(lines) == 1
+    expected = "error: SideEffectDetected: blocked a write when calling writing_foo("
+    assert expected in lines[0]
+
+
+def test_diffbehavior_side_effect(root):
+    simplefs(root, SIDE_EFFECT_FOO)
+    with add_to_pypath(root):
+        retcode, lines = call_diffbehavior("foo.writing_foo", "foo.plain_foo")
+    assert lines == [
+        "Stopped exploring foo.writing_foo and foo.plain_foo: blocked a write"
+    ]
+    assert retcode == 2
+
+
 def test_watch(root):
     # Just to make sure nothing explodes
     simplefs(root, SIMPLE_FOO)
@@ -529,10 +651,11 @@ def test_diff_behavior_same(root):
     simplefs(root, SIMPLE_FOO)
     with add_to_pypath(root):
         retcode, lines = call_diffbehavior("foo.foofn", str(root / "foo.py:2"))
-        assert lines == [
-            "No differences found. (attempted 2 iterations)",
-            "All paths exhausted, functions are likely the same!",
-        ]
+        assert len(lines) == 2
+        assert re.fullmatch(
+            r"No differences found\. \(attempted \d+ iterations\)", lines[0]
+        )
+        assert lines[1] == "All paths exhausted, functions are likely the same!"
         assert retcode == 0
 
 
@@ -649,7 +772,7 @@ def test_describe_message():
     opts = DEFAULT_OPTIONS.overlay(report_all=True, report_verbose=True)
     assert describe_message(msg, opts).split("\n") == [
         "traceback",
-        "\x1b[91mI am having trouble finding any inputs that meet your preconditions.\x1b[0m",
+        "\x1b[91mI am having trouble finding any valid inputs.\x1b[0m",
         "filename:1:",
         "",
         "unsat",

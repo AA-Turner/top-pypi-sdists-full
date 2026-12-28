@@ -17,10 +17,16 @@ Usage::
         ListAccessGrantsPaginator,
         ListAccessProfilesPaginator,
         ListAlertsPaginator,
+        ListAnomaliesPaginator,
         ListDomainAccessGrantsForOrganizationPaginator,
         ListDomainsPaginator,
+        ListExperimentRunsPaginator,
+        ListExperimentsPaginator,
         ListIntegrationsPaginator,
+        ListLookupsPaginator,
+        ListObservationsPaginator,
         ListOmniDashboardsPaginator,
+        ListOmniSlosPaginator,
         ListSpacesForOrganizationPaginator,
         ListSpacesPaginator,
         ListTelemetryFieldsPaginator,
@@ -38,10 +44,16 @@ Usage::
         list_access_grants_paginator: ListAccessGrantsPaginator = client.get_paginator("list_access_grants")
         list_access_profiles_paginator: ListAccessProfilesPaginator = client.get_paginator("list_access_profiles")
         list_alerts_paginator: ListAlertsPaginator = client.get_paginator("list_alerts")
+        list_anomalies_paginator: ListAnomaliesPaginator = client.get_paginator("list_anomalies")
         list_domain_access_grants_for_organization_paginator: ListDomainAccessGrantsForOrganizationPaginator = client.get_paginator("list_domain_access_grants_for_organization")
         list_domains_paginator: ListDomainsPaginator = client.get_paginator("list_domains")
+        list_experiment_runs_paginator: ListExperimentRunsPaginator = client.get_paginator("list_experiment_runs")
+        list_experiments_paginator: ListExperimentsPaginator = client.get_paginator("list_experiments")
         list_integrations_paginator: ListIntegrationsPaginator = client.get_paginator("list_integrations")
+        list_lookups_paginator: ListLookupsPaginator = client.get_paginator("list_lookups")
+        list_observations_paginator: ListObservationsPaginator = client.get_paginator("list_observations")
         list_omni_dashboards_paginator: ListOmniDashboardsPaginator = client.get_paginator("list_omni_dashboards")
+        list_omni_slos_paginator: ListOmniSlosPaginator = client.get_paginator("list_omni_slos")
         list_spaces_for_organization_paginator: ListSpacesForOrganizationPaginator = client.get_paginator("list_spaces_for_organization")
         list_spaces_paginator: ListSpacesPaginator = client.get_paginator("list_spaces")
         list_telemetry_fields_paginator: ListTelemetryFieldsPaginator = client.get_paginator("list_telemetry_fields")
@@ -69,14 +81,26 @@ from .type_defs import (
     ListAccessProfilesOutputTypeDef,
     ListAlertsInputPaginateTypeDef,
     ListAlertsOutputTypeDef,
+    ListAnomaliesInputPaginateTypeDef,
+    ListAnomaliesOutputTypeDef,
     ListDomainAccessGrantsForOrganizationInputPaginateTypeDef,
     ListDomainAccessGrantsForOrganizationOutputTypeDef,
     ListDomainsInputPaginateTypeDef,
     ListDomainsOutputTypeDef,
+    ListExperimentRunsInputPaginateTypeDef,
+    ListExperimentRunsOutputTypeDef,
+    ListExperimentsInputPaginateTypeDef,
+    ListExperimentsOutputTypeDef,
     ListIntegrationsInputPaginateTypeDef,
     ListIntegrationsOutputTypeDef,
+    ListLookupsRequestPaginateTypeDef,
+    ListLookupsResponseTypeDef,
+    ListObservationsInputPaginateTypeDef,
+    ListObservationsOutputTypeDef,
     ListOmniDashboardsInputPaginateTypeDef,
     ListOmniDashboardsOutputTypeDef,
+    ListOmniSlosInputPaginateTypeDef,
+    ListOmniSlosOutputTypeDef,
     ListSpacesForOrganizationInputPaginateTypeDef,
     ListSpacesForOrganizationOutputTypeDef,
     ListSpacesInputPaginateTypeDef,
@@ -102,10 +126,16 @@ __all__ = (
     "ListAccessGrantsPaginator",
     "ListAccessProfilesPaginator",
     "ListAlertsPaginator",
+    "ListAnomaliesPaginator",
     "ListDomainAccessGrantsForOrganizationPaginator",
     "ListDomainsPaginator",
+    "ListExperimentRunsPaginator",
+    "ListExperimentsPaginator",
     "ListIntegrationsPaginator",
+    "ListLookupsPaginator",
+    "ListObservationsPaginator",
     "ListOmniDashboardsPaginator",
+    "ListOmniSlosPaginator",
     "ListSpacesForOrganizationPaginator",
     "ListSpacesPaginator",
     "ListTelemetryFieldsPaginator",
@@ -205,6 +235,24 @@ class ListAlertsPaginator(_ListAlertsPaginatorBase):
         """
 
 if TYPE_CHECKING:
+    _ListAnomaliesPaginatorBase = AioPaginator[ListAnomaliesOutputTypeDef]
+else:
+    _ListAnomaliesPaginatorBase = AioPaginator  # type: ignore[assignment]
+
+class ListAnomaliesPaginator(_ListAnomaliesPaginatorBase):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cloudwatchomni/paginator/ListAnomalies.html#CloudWatchOmni.Paginator.ListAnomalies)
+    [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_cloudwatchomni/paginators/#listanomaliespaginator)
+    """
+    def paginate(  # type: ignore[override]
+        self, **kwargs: Unpack[ListAnomaliesInputPaginateTypeDef]
+    ) -> AioPageIterator[ListAnomaliesOutputTypeDef]:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cloudwatchomni/paginator/ListAnomalies.html#CloudWatchOmni.Paginator.ListAnomalies.paginate)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_cloudwatchomni/paginators/#listanomaliespaginator)
+        """
+
+if TYPE_CHECKING:
     _ListDomainAccessGrantsForOrganizationPaginatorBase = AioPaginator[
         ListDomainAccessGrantsForOrganizationOutputTypeDef
     ]
@@ -245,6 +293,42 @@ class ListDomainsPaginator(_ListDomainsPaginatorBase):
         """
 
 if TYPE_CHECKING:
+    _ListExperimentRunsPaginatorBase = AioPaginator[ListExperimentRunsOutputTypeDef]
+else:
+    _ListExperimentRunsPaginatorBase = AioPaginator  # type: ignore[assignment]
+
+class ListExperimentRunsPaginator(_ListExperimentRunsPaginatorBase):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cloudwatchomni/paginator/ListExperimentRuns.html#CloudWatchOmni.Paginator.ListExperimentRuns)
+    [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_cloudwatchomni/paginators/#listexperimentrunspaginator)
+    """
+    def paginate(  # type: ignore[override]
+        self, **kwargs: Unpack[ListExperimentRunsInputPaginateTypeDef]
+    ) -> AioPageIterator[ListExperimentRunsOutputTypeDef]:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cloudwatchomni/paginator/ListExperimentRuns.html#CloudWatchOmni.Paginator.ListExperimentRuns.paginate)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_cloudwatchomni/paginators/#listexperimentrunspaginator)
+        """
+
+if TYPE_CHECKING:
+    _ListExperimentsPaginatorBase = AioPaginator[ListExperimentsOutputTypeDef]
+else:
+    _ListExperimentsPaginatorBase = AioPaginator  # type: ignore[assignment]
+
+class ListExperimentsPaginator(_ListExperimentsPaginatorBase):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cloudwatchomni/paginator/ListExperiments.html#CloudWatchOmni.Paginator.ListExperiments)
+    [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_cloudwatchomni/paginators/#listexperimentspaginator)
+    """
+    def paginate(  # type: ignore[override]
+        self, **kwargs: Unpack[ListExperimentsInputPaginateTypeDef]
+    ) -> AioPageIterator[ListExperimentsOutputTypeDef]:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cloudwatchomni/paginator/ListExperiments.html#CloudWatchOmni.Paginator.ListExperiments.paginate)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_cloudwatchomni/paginators/#listexperimentspaginator)
+        """
+
+if TYPE_CHECKING:
     _ListIntegrationsPaginatorBase = AioPaginator[ListIntegrationsOutputTypeDef]
 else:
     _ListIntegrationsPaginatorBase = AioPaginator  # type: ignore[assignment]
@@ -263,6 +347,42 @@ class ListIntegrationsPaginator(_ListIntegrationsPaginatorBase):
         """
 
 if TYPE_CHECKING:
+    _ListLookupsPaginatorBase = AioPaginator[ListLookupsResponseTypeDef]
+else:
+    _ListLookupsPaginatorBase = AioPaginator  # type: ignore[assignment]
+
+class ListLookupsPaginator(_ListLookupsPaginatorBase):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cloudwatchomni/paginator/ListLookups.html#CloudWatchOmni.Paginator.ListLookups)
+    [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_cloudwatchomni/paginators/#listlookupspaginator)
+    """
+    def paginate(  # type: ignore[override]
+        self, **kwargs: Unpack[ListLookupsRequestPaginateTypeDef]
+    ) -> AioPageIterator[ListLookupsResponseTypeDef]:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cloudwatchomni/paginator/ListLookups.html#CloudWatchOmni.Paginator.ListLookups.paginate)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_cloudwatchomni/paginators/#listlookupspaginator)
+        """
+
+if TYPE_CHECKING:
+    _ListObservationsPaginatorBase = AioPaginator[ListObservationsOutputTypeDef]
+else:
+    _ListObservationsPaginatorBase = AioPaginator  # type: ignore[assignment]
+
+class ListObservationsPaginator(_ListObservationsPaginatorBase):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cloudwatchomni/paginator/ListObservations.html#CloudWatchOmni.Paginator.ListObservations)
+    [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_cloudwatchomni/paginators/#listobservationspaginator)
+    """
+    def paginate(  # type: ignore[override]
+        self, **kwargs: Unpack[ListObservationsInputPaginateTypeDef]
+    ) -> AioPageIterator[ListObservationsOutputTypeDef]:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cloudwatchomni/paginator/ListObservations.html#CloudWatchOmni.Paginator.ListObservations.paginate)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_cloudwatchomni/paginators/#listobservationspaginator)
+        """
+
+if TYPE_CHECKING:
     _ListOmniDashboardsPaginatorBase = AioPaginator[ListOmniDashboardsOutputTypeDef]
 else:
     _ListOmniDashboardsPaginatorBase = AioPaginator  # type: ignore[assignment]
@@ -278,6 +398,24 @@ class ListOmniDashboardsPaginator(_ListOmniDashboardsPaginatorBase):
         """
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cloudwatchomni/paginator/ListOmniDashboards.html#CloudWatchOmni.Paginator.ListOmniDashboards.paginate)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_cloudwatchomni/paginators/#listomnidashboardspaginator)
+        """
+
+if TYPE_CHECKING:
+    _ListOmniSlosPaginatorBase = AioPaginator[ListOmniSlosOutputTypeDef]
+else:
+    _ListOmniSlosPaginatorBase = AioPaginator  # type: ignore[assignment]
+
+class ListOmniSlosPaginator(_ListOmniSlosPaginatorBase):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cloudwatchomni/paginator/ListOmniSlos.html#CloudWatchOmni.Paginator.ListOmniSlos)
+    [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_cloudwatchomni/paginators/#listomnislospaginator)
+    """
+    def paginate(  # type: ignore[override]
+        self, **kwargs: Unpack[ListOmniSlosInputPaginateTypeDef]
+    ) -> AioPageIterator[ListOmniSlosOutputTypeDef]:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cloudwatchomni/paginator/ListOmniSlos.html#CloudWatchOmni.Paginator.ListOmniSlos.paginate)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_cloudwatchomni/paginators/#listomnislospaginator)
         """
 
 if TYPE_CHECKING:

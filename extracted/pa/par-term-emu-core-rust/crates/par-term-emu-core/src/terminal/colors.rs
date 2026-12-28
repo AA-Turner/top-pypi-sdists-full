@@ -33,7 +33,7 @@ impl Terminal {
     pub(super) fn default_ansi_palette() -> [Color; 16] {
         [
             // Standard colors (0-7)
-            Color::Rgb(0x14, 0x19, 0x1E), // 0: Black
+            Color::Rgb(0x00, 0x00, 0x00), // 0: Black
             Color::Rgb(0xB4, 0x3C, 0x2A), // 1: Red
             Color::Rgb(0x00, 0x81, 0x5B), // 2: Green
             Color::Rgb(0xCF, 0xA5, 0x18), // 3: Yellow
@@ -60,8 +60,10 @@ impl Terminal {
 
     /// Set default foreground color (OSC 10)
     pub fn set_default_fg(&mut self, color: Color) {
-        self.theme.default_fg = color;
-        self.theme.configured_fg = Some(color);
+        self.change_defaults(|term| {
+            term.theme.default_fg = color;
+            term.theme.configured_fg = Some(color);
+        });
     }
 
     /// Get default background color (OSC 11)
@@ -71,8 +73,31 @@ impl Terminal {
 
     /// Set default background color (OSC 11)
     pub fn set_default_bg(&mut self, color: Color) {
-        self.theme.default_bg = color;
-        self.theme.configured_bg = Some(color);
+        self.change_defaults(|term| {
+            term.theme.default_bg = color;
+            term.theme.configured_bg = Some(color);
+        });
+    }
+
+    /// Run `change`, which may replace the default colours, and move every
+    /// pen (live and saved) that holds an old default by value to the new
+    /// one. Cells already written keep what they hold.
+    pub(crate) fn change_defaults(&mut self, change: impl FnOnce(&mut Self)) {
+        let (old_fg, old_bg) = (self.theme.pen_fg(), self.theme.pen_bg());
+        change(self);
+        let (new_fg, new_bg) = (self.theme.pen_fg(), self.theme.pen_bg());
+        // A marker follows by itself, and SGR 37 and 40 share it.
+        let follow = |held: &mut Color, old: Color, new: Color| {
+            if *held == old && !matches!(old, Color::Named(_)) {
+                *held = new;
+            }
+        };
+        follow(&mut self.attrs.fg, old_fg, new_fg);
+        follow(&mut self.attrs.bg, old_bg, new_bg);
+        for saved in &mut self.saved_state {
+            follow(&mut saved.saved_fg, old_fg, new_fg);
+            follow(&mut saved.saved_bg, old_bg, new_bg);
+        }
     }
 
     /// Get cursor color (OSC 12)
@@ -265,9 +290,10 @@ impl Terminal {
     ///   OSC 10 / OSC 11 value. It resolves through that default, and the
     ///   matching `default_fg`/`default_bg` flag is set. An explicit SGR 37
     ///   or 40 (or `38;5;7` / `48;5;0`) is indistinguishable from the
-    ///   default and follows it too. Cells store the color SGR 0/39/49
-    ///   copied, not a marker, so a cell written under an earlier OSC 10/11
-    ///   value keeps that color and is not flagged once the default moves
+    ///   default and follows it too. SGR 0/39/49 store that same marker
+    ///   while the default is the host's own, so those cells follow a later
+    ///   change. Under a program's OSC 10/11 they store its value: such a
+    ///   cell keeps that color and is not flagged once the default moves
     ///   again.
     /// - Bold brightening (on by default) then maps a bold `Named` 0-7
     ///   foreground to its bright 8-15 slot, after default substitution, so
@@ -475,7 +501,7 @@ mod tests {
         let palette = Terminal::default_ansi_palette();
 
         // Test standard colors (0-7)
-        assert_eq!(palette[0], Color::Rgb(0x14, 0x19, 0x1E)); // Black
+        assert_eq!(palette[0], Color::Rgb(0x00, 0x00, 0x00)); // Black
         assert_eq!(palette[1], Color::Rgb(0xB4, 0x3C, 0x2A)); // Red
         assert_eq!(palette[2], Color::Rgb(0x00, 0x81, 0x5B)); // Green
         assert_eq!(palette[3], Color::Rgb(0xCF, 0xA5, 0x18)); // Yellow
@@ -951,8 +977,16 @@ mod tests {
 
         let plain = term.resolve_cell_colors(&cells[1]);
         assert_eq!(plain.fg, (0xE5, 0xE5, 0xE5), "default fg → palette[7]");
-        assert_eq!(plain.bg, (0x14, 0x19, 0x1E), "default bg → palette[0]");
+        assert_eq!(plain.bg, (0, 0, 0), "default bg");
         assert!(plain.default_fg && plain.default_bg);
+
+        // Entry 0 equals the fixed black table, so set it to tell them apart.
+        let mut themed = create_test_terminal();
+        themed
+            .set_ansi_palette_color(0, Color::Rgb(1, 2, 3))
+            .unwrap();
+        let bg = themed.resolve_cell_colors(&cells[1]).bg;
+        assert_eq!(bg, (1, 2, 3), "default bg → palette[0]");
 
         let bold_red = term.resolve_cell_colors(&cells[2]);
         assert_eq!(bold_red.fg, (0xFF, 0x61, 0x48), "bold SGR 31 → palette[9]");

@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: crewai-cli
-Version: 1.15.55
+Version: 1.15.56
 Summary: CLI for CrewAI — scaffold, run, deploy and manage AI agent crews.
 Project-URL: Homepage, https://crewai.com
 Project-URL: Documentation, https://docs.crewai.com
@@ -9,7 +9,7 @@ Author-email: Joao Moura <joao@crewai.com>
 Requires-Python: <3.14,>=3.10
 Requires-Dist: certifi>=2026.10.18
 Requires-Dist: click<9,>=8.1.7
-Requires-Dist: crewai-core==1.15.55
+Requires-Dist: crewai-core==1.15.56
 Requires-Dist: httpx~=0.28.1
 Requires-Dist: packaging>=23.0
 Requires-Dist: pydantic<3,>=2.11.9

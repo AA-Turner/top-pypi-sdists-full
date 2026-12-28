@@ -144,10 +144,9 @@ def read_file(filename, atom, niter, verbose):
             #             results = [ (p.nrow(), p["var3"]) for p in table
             #                         if (1000.-i <= p["var3"] < 1000.+i) ]
             rowselected += len(results)
-        else:
-            raise ValueError("Unsuported atom value")
+        raise ValueError("Unsupported atom value")
     if verbose and 1:
-        print("Values that fullfill the conditions:")
+        print("Values that fulfill the conditions:")
         print(results)
 
     rowsread = table.nrows * niter
@@ -171,14 +170,14 @@ def search_file(filename, atom, verbose, item):
     elif atom == "float":
         idxcol = table.cols.var3.index
     else:
-        raise ValueError("Unsuported atom value")
+        raise ValueError("Unsupported atom value")
     print("Searching", table, "...")
     if verbose:
         print("Chunk size:", idxcol.sorted.chunksize)
         print("Number of elements per slice:", idxcol.sorted.nelemslice)
         print("Slice number in", table._v_pathname, ":", idxcol.sorted.nrows)
 
-    (positions, niter) = idxcol.search(item)
+    positions, niter = idxcol.search(item)
     if verbose:
         print("Positions for item", item, "==>", positions)
         print("Total iterations in search:", niter)
@@ -189,7 +188,7 @@ def search_file(filename, atom, verbose, item):
     results = table.read(coords=positions)
     print("results length:", len(results))
     if verbose:
-        print("Values that fullfill the conditions:")
+        print("Values that fulfill the conditions:")
         print(results)
 
     # Close the file (eventually destroy the extended type)
@@ -209,8 +208,7 @@ if __name__ == "__main__":
     except Exception:
         psyco_imported = 0
 
-    usage = (
-        """usage: %s [-v] [-p] [-R range] [-r] [-w] [-s recsize ] [-a
+    usage = f"""usage: {sys.argv[0]} [-v] [-p] [-R range] [-r] [-w] [-s recsize ] [-a
     atom] [-c level] [-l complib] [-S] [-F] [-i item] [-n nrows] [-x]
     [-k niter] file
             -v verbose
@@ -228,8 +226,6 @@ if __name__ == "__main__":
             -n set the number of rows in tables
             -x don't make indexes
             -k number of iterations for reading\n"""
-        % sys.argv[0]
-    )
 
     try:
         opts, pargs = getopt.getopt(sys.argv[1:], "vpSFR:rwxk:s:a:c:l:i:n:")
@@ -317,7 +313,7 @@ if __name__ == "__main__":
         cpu1 = cpuclock()
         if psyco_imported and usepsyco:
             psyco.bind(create_file)
-        (rowsw, rowsz) = create_file(
+        rowsw, rowsz = create_file(
             file, nrows, filters, atom, recsize, index, verbose
         )
         t2 = clock()
@@ -339,10 +335,10 @@ if __name__ == "__main__":
         t1 = clock()
         cpu1 = cpuclock()
         if rng or item:
-            (rowsr, uncompr_b, niter) = search_file(file, atom, verbose, item)
+            rowsr, uncompr_b, niter = search_file(file, atom, verbose, item)
         else:
             for i in range(1):
-                (rowsr, rowsel, rowsz) = read_file(file, atom, niter, verbose)
+                rowsr, rowsel, rowsz = read_file(file, atom, niter, verbose)
         t2 = clock()
         cpu2 = cpuclock()
         treadrows = t2 - t1

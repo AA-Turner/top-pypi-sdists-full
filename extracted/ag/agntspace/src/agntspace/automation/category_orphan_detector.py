@@ -119,6 +119,9 @@ class CategoryOrphanDetector:
         if not self.enabled:
             report["disabled"] = True
             return report
+        if getattr(self._ledger, "privacy_withheld", False) is True:
+            # No scan, proposal or retirement may be inferred from withheld rows.
+            return {"skipped": "strictly_private", "proposals_written": 0}
         try:
             from agntspace.finance.category_service import (
                 CategoryViewUnavailable,

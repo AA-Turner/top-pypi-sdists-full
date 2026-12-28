@@ -275,11 +275,63 @@ py::object bind_split_combine(const std::string& path)
     attrs["__file__"] = path;
     attrs["tq_prefill_split_combine"] = py::cpp_function(torch::wrap_pybind_function(
         [mod](torch::Tensor o_accum, torch::Tensor lse_accum, torch::Tensor out,
-              c10::optional<torch::Tensor> lse_out, bool consume) {
+              c10::optional<torch::Tensor> lse_out, bool consume,
+              c10::optional<torch::Tensor> sink) {
             tkv_aux::prefill_split_combine(mod->ready(), o_accum, lse_accum, out, lse_out,
-                                           consume);
+                                           consume, sink);
         }));
     attrs["meta"] = meta_of(mod, {TKV_COMBINE_META_FIELDS(TKV_AUX_NAME)});
+    // The kernel's handle, for a plan that launches it (_prefill_bind.h).
+    attrs["kernel"] = py::cpp_function(
+        [mod]() { return reinterpret_cast<uintptr_t>(mod->ready().k[0]); });
+    attrs["preload"] = tkv_devmod::preload_entry(mod);
+    return namespace_of(attrs);
+}
+
+struct RowsMmModule : tkv_aux::RowsMmVariant {
+    std::once_flag once;
+    tkv_devmod::Library lib;
+
+    const tkv_aux::RowsMmVariant& ready()
+    {
+        std::call_once(once, [this] {
+            lib.file = file;
+            lib.load();
+            read_checked_meta(lib, "_Z27tkv_rows_matmul_meta_kernelIJ", &m);
+            // One template, told apart by its element type's mangled name and its row sets.
+            const auto of = [this](const char* type) {
+                return lib.find(
+                    [&](const std::string& nm) {
+                        return nm.find("22tkv_rows_matmul_kernelI" + std::string(type))
+                               != std::string::npos;
+                    },
+                    "tkv_rows_matmul_kernel");
+            };
+            k[kRowsMmBf16] = of("13__nv_bfloat16Li1E");
+            k[kRowsMmFp16] = of("6__halfLi1E");
+            k[kRowsMmBf16x2] = of("13__nv_bfloat16Li2E");
+            k[kRowsMmFp16x2] = of("6__halfLi2E");
+            k[kRelLogits] = find_kernel(lib, "tkv_rel_logits_kernel");
+        });
+        return *this;
+    }
+};
+
+py::object bind_rows_matmul(const std::string& path)
+{
+    auto mod = std::make_shared<RowsMmModule>();
+    mod->file = path;
+    py::dict attrs;
+    attrs["__file__"] = path;
+    attrs["tkv_rows_matmul"] = py::cpp_function(torch::wrap_pybind_function(
+        [mod](torch::Tensor x, torch::Tensor w, torch::Tensor out,
+              c10::optional<torch::Tensor> gate) {
+            tkv_aux::rows_matmul(mod->ready(), x, w, out, gate);
+        }));
+    attrs["tkv_rel_logits"] = py::cpp_function(torch::wrap_pybind_function(
+        [mod](torch::Tensor factors, torch::Tensor table, torch::Tensor out) {
+            tkv_aux::rel_logits(mod->ready(), factors, table, out);
+        }));
     attrs["preload"] = tkv_devmod::preload_entry(mod);
     return namespace_of(attrs);
 }
@@ -425,6 +477,8 @@ inline void tkv_register_aux(py::module_ m)
     m.def("bind_split_combine", &tkv_aux_adapter::bind_split_combine,
           "A prefill split-combine device module's entry point (loaded on first call).",
           py::arg("path"));
+    m.def("bind_rows_matmul", &tkv_aux_adapter::bind_rows_matmul,
+          "A row matmul device module's entry point (loaded on first call).", py::arg("path"));
     m.def("bind_sparse_topk", &tkv_aux_adapter::bind_sparse_topk,
           "A sparse top-k device module's entry point (loaded on first call).", py::arg("path"));
     m.def("bind_mla_gather", &tkv_aux_adapter::bind_mla_gather,

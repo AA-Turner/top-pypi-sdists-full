@@ -1,13 +1,13 @@
 Metadata-Version: 2.4
 Name: stream-chat
-Version: 4.34.1
+Version: 4.34.2
 Summary: Client for Stream Chat.
 Home-page: https://github.com/GetStream/stream-chat-python
 Author: Tommaso Barbugli
 Author-email: support@getstream.io
 Project-URL: Bug Tracker, https://github.com/GetStream/stream-chat-python/issues
 Project-URL: Documentation, https://getstream.io/activity-feeds/docs/python/?language=python
-Project-URL: Release Notes, https://github.com/GetStream/stream-chat-python/releases/tag/v4.34.1
+Project-URL: Release Notes, https://github.com/GetStream/stream-chat-python/releases/tag/v4.34.2
 Classifier: Intended Audience :: Developers
 Classifier: Intended Audience :: System Administrators
 Classifier: Operating System :: OS Independent
@@ -27,6 +27,7 @@ License-File: LICENSE
 Requires-Dist: requests<3,>=2.22.0
 Requires-Dist: aiodns>=2.0.0
 Requires-Dist: aiohttp<4,>=3.6.0
+Requires-Dist: yarl<2,>=1.9.11
 Requires-Dist: aiofile<4,>=3.1
 Requires-Dist: pyjwt<3,>=2.0.0
 Requires-Dist: typing_extensions; python_version < "3.8"

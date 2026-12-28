@@ -607,13 +607,13 @@ def _conflict(store, tid: int, s: dict, how: str, files: list) -> dict:
 
 
 def _hand_back(store, tid, text):
-    """Taskuary's words to the task's agent by the one road (general.to_agent) - and where none ever worked it, the task says so, once. Where a
+    """Taskuary's words to the task's agent by the one road (general.to_agent) - one started where the last left nothing to resume, and where none can, the task says so, once. Where a
     call of its agent is held at the card, they are that call's answer (agenttools.wait_for), never steered or prompted beside it."""
     from . import events, general, presswait
     if presswait.holding(at=(store, tid)): return events.note(store, int(tid), text)
-    try: told = general.to_agent(store, tid, text, 'router', pressed=True)        # ...what came of his press to land it
+    try: told = general.to_agent(store, tid, text, 'router', pressed=True, start=True)        # ...what came of his press to land it
     except Exception as e: told = logger.warning(f'{task_ref(tid)}: the landing was not handed back to the agent - {e}')
-    if not told: store.add_comment_once(tid, 'taskuary', 'agent', 'No agent has worked this task, so none was told what landed.')
+    if not told: store.add_comment_once(tid, 'taskuary', 'agent', 'No agent could be told what landed.')
 
 
 def _ff(cwd, base, br):
@@ -773,12 +773,13 @@ def revert(store, tid: int, picks: list, actor: str = 'owner') -> dict:
 def _landed(store, tid, how, said_, actor, at_sha='', **extra) -> dict:
     r, own = record(store, tid), actor == 'agent'          # ...opened with no press of his (_draft_pr): its card says so, and the call is answered here
     r['landed'] = {'how': how, 'at': time.strftime('%Y-%m-%d %H:%M:%S'), 'sha': at_sha, **({'unasked': True} if own else {}), **extra}
+    # ...told before the record says it landed: that write lets the call held at the question go, and told after it the agent heard it twice
+    if not own: _hand_back(store, tid, f"{said_} The owner pressed {HOW[how]} on your branch.")
     _save(store, tid, r)
     store.add_comment(tid, actor, 'agent' if own else 'human', said_)
     store.audit('task', tid, 'landed', actor, detail={'how': how, 'sha': at_sha[:12], **extra})
     # ...AND THE AGENT GOES ON: a branch landed or a pull request opened was the press its turn waited on (the owner, 2026-11-09: "when you hit
     # approve the agent continues and says what it did and what the next steps are")
-    if not own: _hand_back(store, tid, f"{said_} The owner pressed {HOW[how]} on your branch.")
     return {'ok': True, 'how': how, 'says': said_, **extra}
 
 

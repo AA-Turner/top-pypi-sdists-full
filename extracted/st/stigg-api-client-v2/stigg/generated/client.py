@@ -2435,6 +2435,7 @@ class Client(BaseClient):
                   currency
                 }
                 quantity
+                quantityExact
                 proration
                 price {
                   ...PriceFragment
@@ -2450,6 +2451,7 @@ class Client(BaseClient):
                   description
                   costDescription
                   quantity
+                  quantityExact
                   proration
                   usageLimit
                   hasSoftLimit
@@ -6922,6 +6924,7 @@ class Client(BaseClient):
                 }
                 lines {
                   quantity
+                  quantityExact
                   period {
                     start
                     end
@@ -7215,6 +7218,12 @@ class Client(BaseClient):
               }
               activeSubscription {
                 ...SubscriptionFragment
+                addonPrices: addons {
+                  id
+                  price {
+                    ...PriceFragment
+                  }
+                }
               }
               resource {
                 ...CustomerResourceFragment

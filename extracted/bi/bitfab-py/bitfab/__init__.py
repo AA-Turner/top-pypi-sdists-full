@@ -124,6 +124,7 @@ from bitfab.properties import (
     SavePropertyParams,
     TraceProperty,
 )
+from bitfab.real_service_calls import without_sandbox
 from bitfab.replay import (
     BITFAB_PROGRESS_PREFIX,
     AdaptContext,
@@ -167,8 +168,8 @@ from bitfab.sandbox import (
     sandbox_active,
     sandbox_has_recording,
     sandbox_now,
+    sandbox_off,
     sandbox_state,
-    without_sandbox,
 )
 from bitfab.sandbox_modes import (
     gmail_sandbox,
@@ -242,9 +243,13 @@ from bitfab.traces import (
     TraceTargetOccurrence,
 )
 from bitfab.unrecorded_tools import (
+    NEXT_RECORDED,
+    RECORDED_OR_FAIL,
     RECORDED_OR_LIVE,
     RECORDED_OR_PLACEHOLDER,
     MockToolsOnReplay,
+    ToolFallback,
+    ToolPlaceholder,
 )
 from bitfab.verdicts import (
     AssertionVerdict,
@@ -270,7 +275,9 @@ from bitfab.verdicts import (
 
 __all__ = [
     "BITFAB_PROGRESS_PREFIX",
+    "NEXT_RECORDED",
     "NO_MOCK_OVERRIDE",
+    "RECORDED_OR_FAIL",
     "RECORDED_OR_LIVE",
     "RECORDED_OR_PLACEHOLDER",
     "AdaptContext",
@@ -448,6 +455,8 @@ __all__ = [
     "SpanType",
     "SpansClient",
     "StatusFields",
+    "ToolFallback",
+    "ToolPlaceholder",
     "TraceAssertion",
     "TraceAssertionSource",
     "TraceAssertionsResult",
@@ -495,6 +504,7 @@ __all__ = [
     "sandbox_active",
     "sandbox_has_recording",
     "sandbox_now",
+    "sandbox_off",
     "sandbox_state",
     "seed_from_registry",
     "seed_scenarios_from_registry",

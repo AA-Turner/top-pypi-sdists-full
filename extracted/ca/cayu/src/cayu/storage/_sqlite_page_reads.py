@@ -14,7 +14,9 @@ from typing import Any
 from cayu._validation import DurableValueError
 from cayu.events import EventType
 from cayu.messages import MessageRole
+from cayu.sessions._numbered_ids import NUMBER_GLOBS
 from cayu.sessions._page_reads import count_child_runs_from
+from cayu.sessions._run_attempt_ids import attempt_bounds
 from cayu.sessions.checkpoints import INVOCATION_LIFECYCLE_RECEIPT_CHECKPOINT_KEY
 from cayu.sessions.records import (
     EventRecord,
@@ -119,6 +121,53 @@ def load_session_instance_ids(
     ).fetchall()
     found = {row["id"]: row["instance_id"] for row in rows}
     return {session_id: found[session_id] for session_id in session_ids if session_id in found}
+
+
+def last_numbered_session_id(
+    connection: sqlite3.Connection, prefix: str, after: str, before: str, *, retired: bool = False
+) -> str | None:
+    table, column = (
+        ("cayu_session_closure_receipts", "session_id") if retired else ("cayu_sessions", "id")
+    )
+    numbered = " OR ".join(f"substr({column}, ?) GLOB ?" for _ in NUMBER_GLOBS)
+    row = connection.execute(
+        f"SELECT {column} FROM {table} WHERE {column} > ? AND {column} < ? AND ({numbered}) "
+        f"ORDER BY {column} DESC LIMIT 1",
+        (after, before, *(value for glob in NUMBER_GLOBS for value in (len(prefix) + 1, glob))),
+    ).fetchone()
+    return None if row is None else row[0]
+
+
+def last_run_once_attempt(
+    connection: sqlite3.Connection, session_id: str
+) -> tuple[str, bool] | None:
+    after, before = attempt_bounds(session_id)
+    found = " UNION ALL ".join(
+        f"SELECT {column} AS id, {retired} AS retired FROM {table} WHERE {column} = :first "
+        f"UNION ALL SELECT {column}, {retired} FROM {table} "
+        f"WHERE {column} > :after AND {column} < :before "
+        f"AND substr({column}, :start) NOT GLOB '*[^0-9]*' "
+        f"AND (substr({column}, :start) GLOB '[2-9]*' OR substr({column}, :start) GLOB '1[0-9]*')"
+        for table, column, retired in (
+            ("cayu_sessions", "id", 0),
+            ("cayu_session_closure_receipts", "session_id", 1),
+        )
+    )
+    row = connection.execute(
+        f"SELECT id, retired FROM ({found}) ORDER BY length(id) DESC, id DESC, retired DESC LIMIT 1",
+        {"first": session_id, "after": after, "before": before, "start": len(after) + 1},
+    ).fetchone()
+    return None if row is None else (row[0], bool(row[1]))
+
+
+def session_id_retired(connection: sqlite3.Connection, session_id: str) -> bool:
+    return (
+        connection.execute(
+            "SELECT 1 FROM cayu_session_closure_receipts WHERE session_id = ? LIMIT 1",
+            (session_id,),
+        ).fetchone()
+        is not None
+    )
 
 
 def load_session_lineages(

@@ -12,6 +12,10 @@ from cayu.storage._artifact_index_schema import (
     SQLITE_ARTIFACT_INDEX_DDL,
 )
 from cayu.storage._authorization_grant_schema import SQLITE_TOOL_AUTHORIZATION_GRANT_DDL
+from cayu.storage._budget_amount_schema import (
+    BUDGET_AMOUNT_REVISION,
+    SQLITE_BUDGET_AMOUNT_DDL,
+)
 from cayu.storage._collaboration_schema import (
     SQLITE_COLLABORATION_CLARIFICATION_DDL,
     SQLITE_COLLABORATION_DDL,
@@ -24,6 +28,7 @@ from cayu.storage._completion_evaluation_schema import SQLITE_COMPLETION_EVALUAT
 from cayu.storage._completion_verifier_dispatch_schema import (
     SQLITE_COMPLETION_VERIFIER_DISPATCH_DDL,
 )
+from cayu.storage._dispatch_order_schema import DISPATCH_ORDER_REVISION, SQLITE_DISPATCH_ORDER_DDL
 from cayu.storage._eval_trial_slot_schema import SQLITE_EVAL_RUN_TRIAL_SLOT_DDL
 from cayu.storage._eval_view_summary_schema import (
     EVAL_VIEW_SUMMARIES_REVISION,
@@ -34,14 +39,30 @@ from cayu.storage._event_chain_schema import (
     SQLITE_EVENT_CHAIN_ADDED_COLUMNS,
     SQLITE_EVENT_CHAIN_DDL,
 )
+from cayu.storage._event_watcher_schema import (
+    EVENT_WATCHER_QUERY_REVISION,
+    SQLITE_EVENT_WATCHER_QUERY_ADDED_COLUMNS,
+)
 from cayu.storage._external_content_schema import (
     EXTERNAL_CONTENT_REVISION,
     SQLITE_EXTERNAL_CONTENT_DDL,
 )
 from cayu.storage._external_wait_schema import SQLITE_EXTERNAL_WAIT_DDL
+from cayu.storage._knowledge_erasure_schema import (
+    KNOWLEDGE_ERASURE_REVISION,
+    SQLITE_KNOWLEDGE_ERASURE_DDL,
+)
+from cayu.storage._knowledge_evidence_schema import (
+    CONTRADICTING_EVIDENCE_REVISION,
+    SQLITE_CONTRADICTING_EVIDENCE_DDL,
+)
 from cayu.storage._knowledge_lookup_schema import (
     KNOWLEDGE_LOOKUP_TOTALS_REVISION,
     SQLITE_KNOWLEDGE_LOOKUP_DDL,
+)
+from cayu.storage._knowledge_maintenance_erasure_schema import (
+    KNOWLEDGE_MAINTENANCE_ERASURE_REVISION,
+    SQLITE_KNOWLEDGE_MAINTENANCE_ERASURE_DDL,
 )
 from cayu.storage._knowledge_order_schema import SQLITE_KNOWLEDGE_ORDER_DDL
 from cayu.storage._knowledge_validity_schema import (
@@ -54,9 +75,15 @@ from cayu.storage._knowledge_validity_schema import (
 )
 from cayu.storage._model_policy_schema import SQLITE_MODEL_POLICY_DDL
 from cayu.storage._notice_schema import (
+    EARLIER_NOTICES_REVISION,
+    NOTICE_DETAILS_REVISION,
+    NOTICE_ERASURE_DDL,
     NOTICE_REVISION,
     NOTICE_TEXT_AUDIENCE_REVISION,
+    SQLITE_EARLIER_NOTICES_DDL,
     SQLITE_NOTICE_DDL,
+    SQLITE_NOTICE_DETAILS_ADDED_COLUMNS,
+    SQLITE_NOTICE_DETAILS_DDL,
     SQLITE_NOTICE_TEXT_AUDIENCE_ADDED_COLUMNS,
 )
 from cayu.storage._participant_bindings_schema import SQLITE_PARTICIPANT_BINDINGS_DDL
@@ -923,6 +950,22 @@ CREATE INDEX IF NOT EXISTS idx_cayu_eval_reports_association
     TASK_FIRST_START_REVISION: "",
     # Text too large for the record that names it.
     EXTERNAL_CONTENT_REVISION: SQLITE_EXTERNAL_CONTENT_DDL,
+    # A notice's role, agent, link and fields, and the index that lists a role's notices.
+    NOTICE_DETAILS_REVISION: SQLITE_NOTICE_DETAILS_DDL,
+    # Evidence that contradicts a knowledge revision, apart from the other roles.
+    CONTRADICTING_EVIDENCE_REVISION: SQLITE_CONTRADICTING_EVIDENCE_DDL,
+    # What an event watcher waits for; its column is added by _MIGRATION_ADD_COLUMNS.
+    EVENT_WATCHER_QUERY_REVISION: "",
+    # Each occurrence of a notice that a later one replaced.
+    EARLIER_NOTICES_REVISION: SQLITE_EARLIER_NOTICES_DDL,
+    # Who erased a knowledge entry for good, and why, and the highest occurrence of any
+    # erased notice.
+    KNOWLEDGE_ERASURE_REVISION: f"{SQLITE_KNOWLEDGE_ERASURE_DDL}\n{NOTICE_ERASURE_DDL};\n",
+    # The latest amount Cayu Cloud gave a limit that reserves.
+    BUDGET_AMOUNT_REVISION: SQLITE_BUDGET_AMOUNT_DDL,
+    DISPATCH_ORDER_REVISION: SQLITE_DISPATCH_ORDER_DDL,
+    # What stays of a maintenance proposal erased with its replacement.
+    KNOWLEDGE_MAINTENANCE_ERASURE_REVISION: SQLITE_KNOWLEDGE_MAINTENANCE_ERASURE_DDL,
     128: """CREATE TABLE IF NOT EXISTS cayu_task_retry_keys (
         retry_key TEXT COLLATE BINARY PRIMARY KEY,
         state_json TEXT NOT NULL
@@ -4609,10 +4652,12 @@ CREATE INDEX IF NOT EXISTS idx_cayu_side_effect_outstanding
 # columns are created only after the columns exist.
 _MIGRATION_ADD_COLUMNS: dict[int, tuple[tuple[str, str, str], ...]] = {
     EVENT_CHAIN_REVISION: SQLITE_EVENT_CHAIN_ADDED_COLUMNS,
+    EVENT_WATCHER_QUERY_REVISION: SQLITE_EVENT_WATCHER_QUERY_ADDED_COLUMNS,
     KNOWLEDGE_CONFIRMER_REVISION: SQLITE_KNOWLEDGE_CONFIRMER_ADDED_COLUMNS,
     TASK_PROGRESS_NOTE_REVISION: SQLITE_TASK_PROGRESS_NOTE_ADDED_COLUMNS,
     TASK_FIRST_START_REVISION: SQLITE_TASK_FIRST_START_ADDED_COLUMNS,
     NOTICE_TEXT_AUDIENCE_REVISION: SQLITE_NOTICE_TEXT_AUDIENCE_ADDED_COLUMNS,
+    NOTICE_DETAILS_REVISION: SQLITE_NOTICE_DETAILS_ADDED_COLUMNS,
     USAGE_PROJECTION_REVISION: SQLITE_USAGE_EVENT_ADDED_COLUMNS,
     142: (
         (

@@ -80,8 +80,9 @@ def sync_detailed(
 ) -> Response[Error | ReportSchedule]:
     """E-mail a free report about your own sites on a schedule.
 
-     Own-use accounts only (a reseller's client never receives it). The first report is sent the next
-    day. Requires `sites.create`.
+     Own-use accounts only (a reseller's client is refused). Up to 10 active schedules per account. An
+    address whose owner unsubscribed is refused, unless that person is signed in with it and has
+    verified it. The first report is sent the next day. Requires `sites.create`.
 
     Args:
         body (ReportScheduleCreate):
@@ -112,8 +113,9 @@ def sync(
 ) -> Error | ReportSchedule | None:
     """E-mail a free report about your own sites on a schedule.
 
-     Own-use accounts only (a reseller's client never receives it). The first report is sent the next
-    day. Requires `sites.create`.
+     Own-use accounts only (a reseller's client is refused). Up to 10 active schedules per account. An
+    address whose owner unsubscribed is refused, unless that person is signed in with it and has
+    verified it. The first report is sent the next day. Requires `sites.create`.
 
     Args:
         body (ReportScheduleCreate):
@@ -139,8 +141,9 @@ async def asyncio_detailed(
 ) -> Response[Error | ReportSchedule]:
     """E-mail a free report about your own sites on a schedule.
 
-     Own-use accounts only (a reseller's client never receives it). The first report is sent the next
-    day. Requires `sites.create`.
+     Own-use accounts only (a reseller's client is refused). Up to 10 active schedules per account. An
+    address whose owner unsubscribed is refused, unless that person is signed in with it and has
+    verified it. The first report is sent the next day. Requires `sites.create`.
 
     Args:
         body (ReportScheduleCreate):
@@ -169,8 +172,9 @@ async def asyncio(
 ) -> Error | ReportSchedule | None:
     """E-mail a free report about your own sites on a schedule.
 
-     Own-use accounts only (a reseller's client never receives it). The first report is sent the next
-    day. Requires `sites.create`.
+     Own-use accounts only (a reseller's client is refused). Up to 10 active schedules per account. An
+    address whose owner unsubscribed is refused, unless that person is signed in with it and has
+    verified it. The first report is sent the next day. Requires `sites.create`.
 
     Args:
         body (ReportScheduleCreate):

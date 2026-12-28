@@ -1,4 +1,4 @@
-#!/usr/bin/env -S abxpkg run --script --deps-from=./config.json:required_binaries python3
+#!/usr/bin/env -S abxpkg run --script python3
 # /// script
 # requires-python = ">=3.12"
 # ///
@@ -8,7 +8,7 @@ import re
 from urllib.parse import quote, unquote
 
 from abx_plugins.plugins.base.public_api import capture
-from abx_plugins.plugins.base.social import _post
+from abx_plugins.plugins.jsonld.social import _post
 
 
 def extract(url, api):

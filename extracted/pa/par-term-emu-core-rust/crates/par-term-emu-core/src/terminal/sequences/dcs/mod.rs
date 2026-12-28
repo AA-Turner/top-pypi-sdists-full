@@ -178,8 +178,9 @@ pub(in crate::terminal) fn dcs_put(dcs_state: &mut DcsState, byte: u8) {
             if let Some(p) = &mut dcs_state.sixel_parser {
                 p.carriage_return();
             }
-        } else {
-            // Control chars or parameters (#, ", !, digits)
+        } else if byte.is_ascii_digit() || matches!(byte, b';' | b'#' | b'"' | b'!') {
+            // Every other byte is dropped: a line break kept in the buffer
+            // would spoil the command before it.
             // If starting a new command, process previous one
             if (byte == b'#' || byte == b'"' || byte == b'!') && !dcs_state.dcs_buffer.is_empty() {
                 sixel::process_sixel_command(dcs_state);
@@ -239,7 +240,7 @@ impl Terminal {
             }
         } else if self.dcs_state.dcs_kind == DcsKind::Sixel {
             sixel::process_sixel_command(&mut self.dcs_state);
-            if let Some(parser) = self.dcs_state.sixel_parser.take() {
+            if let Some(mut parser) = self.dcs_state.sixel_parser.take() {
                 // DECSDM (DECSET 80) display mode paints at the home position
                 // and leaves the cursor alone; scrolling mode (default) paints
                 // at the cursor and advances it below the image.
@@ -249,6 +250,7 @@ impl Terminal {
                 } else {
                     (self.cursor.col, self.cursor.row)
                 };
+                parser.charge_raster(&self.output_budget.budget);
                 let sixel_graphic = parser.build_graphic(position);
 
                 // The buffer moves over whole: a pass over its pixels would

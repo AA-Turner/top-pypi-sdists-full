@@ -10,14 +10,14 @@ use kernal_api::rt::tokio::sync::{mpsc, oneshot};
 use running_process::broker::protocol_v2::{session_frame, SessionExit, SessionFrame};
 use running_process::broker::session_codec::{encode_session_frame, try_decode_session_frame};
 
-use super::{pinned_session_env, rustc_lib_args, test_daemon_identity};
+use super::{pinned_session_env, rustc_lib_args};
 use crate::core::SoldrPaths;
 use crate::zccache_embedded::{CompileDone, CompileOutput, SoldrZccacheService};
 
 const DONE: CompileDone = CompileDone {
     exit_code: 0,
     cached: false,
-    cache_outcome: 2,
+    cache_outcome: crate::daemon::protocol::CacheOutcome::Miss,
 };
 
 fn runtime() -> kernal_api::rt::tokio::runtime::Runtime {
@@ -199,6 +199,7 @@ struct Observed {
     exit: Option<SessionExit>,
 }
 
+#[expect(clippy::wildcard_enum_match_arm, reason = "baseline, soldr#5136")]
 async fn observe_compile(
     service: &SoldrZccacheService,
     paths: &SoldrPaths,

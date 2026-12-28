@@ -56,6 +56,7 @@ if TYPE_CHECKING:
         ToolOperationCompleted,
         ToolOperationFailed,
         ToolOperationFinished,
+        ToolOperationNotRun,
         ToolOperationStarted,
     )
     from .hosts.local.action_executor import DirectActionExecutor
@@ -77,7 +78,6 @@ if TYPE_CHECKING:
     )
     from .session.actions.executor import UnsupportedHarnessActionError
     from .session.active_turn import (
-        ActiveTurnCommandAdmission,
         ActiveTurnCommandCandidate,
         ActiveTurnCommandSource,
         ActiveTurnSessionCommand,
@@ -91,7 +91,6 @@ if TYPE_CHECKING:
         SendMessageCommand,
         SessionCommand,
         SessionCommandAccepted,
-        SessionCommandBusy,
         SessionCommandHandler,
         SessionCommandRejected,
         SessionCommandResult,
@@ -174,6 +173,7 @@ _EXPORTS: dict[str, tuple[str, ...]] = {
         "ToolOperationCompleted",
         "ToolOperationFailed",
         "ToolOperationFinished",
+        "ToolOperationNotRun",
         "ToolOperationStarted",
     ),
     ".hosts.local.action_executor": ("DirectActionExecutor",),
@@ -192,7 +192,6 @@ _EXPORTS: dict[str, tuple[str, ...]] = {
     ),
     ".session.actions.executor": ("UnsupportedHarnessActionError",),
     ".session.active_turn": (
-        "ActiveTurnCommandAdmission",
         "ActiveTurnCommandCandidate",
         "ActiveTurnCommandSource",
         "ActiveTurnSessionCommand",
@@ -206,7 +205,6 @@ _EXPORTS: dict[str, tuple[str, ...]] = {
         "SendMessageCommand",
         "SessionCommand",
         "SessionCommandAccepted",
-        "SessionCommandBusy",
         "SessionCommandHandler",
         "SessionCommandRejected",
         "SessionCommandResult",
@@ -258,7 +256,6 @@ __all__ = [
     "AppToolCallPolicy",
     "CompletionRequestPolicy",
     "ModelWaitPolicy",
-    "ActiveTurnCommandAdmission",
     "ActiveTurnCommandCandidate",
     "ActiveTurnCommandSource",
     "ActiveTurnSessionCommand",
@@ -318,7 +315,6 @@ __all__ = [
     "SendMessageCommand",
     "SessionCommand",
     "SessionCommandAccepted",
-    "SessionCommandBusy",
     "SessionCommandHandler",
     "SessionCommandRejected",
     "SessionCommandResult",
@@ -334,6 +330,7 @@ __all__ = [
     "ToolOperationCompleted",
     "ToolOperationFailed",
     "ToolOperationFinished",
+    "ToolOperationNotRun",
     "HookOperationFinished",
     "ToolOperationStarted",
     "TurnCompleted",

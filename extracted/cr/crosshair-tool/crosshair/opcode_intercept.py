@@ -4,25 +4,30 @@ import weakref
 from collections import defaultdict
 from collections.abc import MutableMapping, Set
 from types import CodeType, FrameType
-from typing import Any, Callable, Iterable, List, Mapping, Tuple, Union
+from typing import Any, Callable, Iterable, List, Mapping, Optional, Tuple, Union
 
 from crosshair import smt
 from crosshair.core import (
     ATOMIC_IMMUTABLE_TYPES,
+    realize,
     register_opcode_patch,
     with_uniform_probabilities,
 )
 from crosshair.libimpl.builtinslib import (
-    AnySymbolicStr,
     AtomicSymbolicValue,
     ModelingDirector,
     SymbolicBool,
     SymbolicInt,
-    SymbolicList,
-    SymbolicRange,
     python_types_using_atomic_symbolics,
 )
-from crosshair.simplestructs import LinearSet, ShellMutableSet, SimpleDict, SliceView
+from crosshair.libimpl.builtinslib.mappings import SimpleDict, dict_items, dict_keys
+from crosshair.libimpl.builtinslib.sequences import (
+    SliceView,
+    SymbolicList,
+    SymbolicRange,
+)
+from crosshair.libimpl.builtinslib.sets import LinearSet, ShellMutableSet
+from crosshair.libimpl.builtinslib.strings import AnySymbolicStr
 from crosshair.statespace import NONE_OF_THE_ABOVE, context_statespace
 from crosshair.tracers import (
     COMPOSITE_TRACER,
@@ -46,6 +51,8 @@ BUILD_STRING = dis.opmap["BUILD_STRING"]
 CONTAINS_OP = dis.opmap["CONTAINS_OP"]
 FORMAT_VALUE = dis.opmap.get("FORMAT_VALUE", 256)
 CONVERT_VALUE = dis.opmap.get("CONVERT_VALUE", 256)
+FORMAT_SIMPLE = dis.opmap.get("FORMAT_SIMPLE", 256)
+FORMAT_WITH_SPEC = dis.opmap.get("FORMAT_WITH_SPEC", 256)
 MAP_ADD = dis.opmap["MAP_ADD"]
 SET_ADD = dis.opmap["SET_ADD"]
 UNARY_NOT = dis.opmap["UNARY_NOT"]
@@ -54,6 +61,24 @@ IS_OP = dis.opmap["IS_OP"]
 BINARY_MODULO = dis.opmap.get("BINARY_MODULO", 256)
 BINARY_OP = dis.opmap.get("BINARY_OP", 256)
 LOAD_COMMON_CONSTANT = dis.opmap.get("LOAD_COMMON_CONSTANT", 256)
+_SET_OPERATOR_OPCODES = frozenset(
+    dis.opmap[name]
+    for name in (
+        "BINARY_AND",
+        "BINARY_OR",
+        "BINARY_SUBTRACT",
+        "BINARY_XOR",
+        "INPLACE_AND",
+        "INPLACE_OR",
+        "INPLACE_SUBTRACT",
+        "INPLACE_XOR",
+    )
+    if name in dis.opmap
+)
+# NB_AND, NB_OR, NB_SUBTRACT, NB_XOR, and their in-place variants:
+_SET_OPERATOR_BINARY_OP_ARGS = frozenset([1, 7, 10, 12, 14, 20, 23, 25])
+
+_NATIVELY_FORMATTED_TYPES = frozenset([str, int, float, bool, type(None)])
 
 
 def frame_op_arg(frame):
@@ -318,21 +343,61 @@ class DeoptimizedPercentFormatting:
         return self.value.__mod__(other)
 
 
+class StashedConversion(str):
+    """
+    Stands in for the stashed result of an f-string conversion like "!s".
+
+    The native f-string opcodes may apply a format specification to this object.
+    """
+
+    stasher: "FormatStashingValue"
+
+    def __new__(cls, stasher: "FormatStashingValue") -> "StashedConversion":
+        self = super().__new__(cls)
+        self.stasher = stasher
+        return self
+
+    def __format__(self, format_spec: str) -> str:
+        stasher = self.stasher
+        converted, stasher.stashed = stasher.stashed, None
+        return stasher._stash_if_symbolic(format(converted, format_spec))
+
+
 class FormatStashingValue:
-    def __init__(self, value):
+    """
+    Formats a value on behalf of the native f-string opcodes.
+
+    Symbolic string results are stored in `stashed`, and an empty string is handed to
+    the opcode in their place.
+    """
+
+    def __init__(self, value: object, is_ascii_conversion: bool) -> None:
         self.value = value
+        self.is_ascii_conversion = is_ascii_conversion
+        self.stashed: Optional[AnySymbolicStr] = None
 
-    def __str__(self):
-        self.formatted = str(self.value)
-        return ""
+    def _stash_if_symbolic(self, result: str) -> str:
+        with NoTracing():
+            if isinstance(result, AnySymbolicStr):
+                self.stashed = result
+                return ""
+        return result
 
-    def __format__(self, fmt: str):
-        self.formatted = format(self.value, fmt)
-        return ""
+    def _convert(self, converter: Callable[[object], str]) -> str:
+        result = self._stash_if_symbolic(converter(self.value))
+        with NoTracing():
+            return result if self.stashed is None else StashedConversion(self)
+
+    def __str__(self) -> str:
+        return self._convert(str)
+
+    def __format__(self, format_spec: str) -> str:
+        return self._stash_if_symbolic(format(self.value, format_spec))
 
     def __repr__(self) -> str:
-        self.formatted = repr(self.value)
-        return ""
+        if self.is_ascii_conversion:
+            return ascii(self.value)
+        return self._convert(repr)
 
 
 class BoolStashingValue:
@@ -353,22 +418,36 @@ class BoolStashingValue:
         return True
 
 
+_DICT_KEYS_TYPE: type = type({}.keys())
+_DICT_ITEMS_TYPE: type = type({}.items())
+
+
+def _contains_symbolic(item: object) -> bool:
+    if isinstance(item, CrossHairValue):
+        return True
+    return type(item) is tuple and any(map(_contains_symbolic, item))
+
+
 class ContainmentInterceptor(TracingModule):
     opcodes_wanted = frozenset([CONTAINS_OP])
 
     def trace_op(self, frame, codeobj, codenum):
         item = frame_stack_read(frame, -2)
-        if not isinstance(item, CrossHairValue):
+        if not _contains_symbolic(item):
             return
         container = frame_stack_read(frame, -1)
         containertype = type(container)
         new_container = None
         if containertype is str:
             new_container = DeoptimizedContainer(container)
-        elif containertype is set:
+        elif containertype is set or containertype is frozenset:
             new_container = ShellMutableSet(LinearSet(container))
         elif containertype is dict:
             new_container = SimpleDict(list(container.items()))
+        elif containertype is _DICT_KEYS_TYPE:
+            new_container = SimpleDict([(k, None) for k in container])
+        elif containertype is _DICT_ITEMS_TYPE:
+            new_container = SimpleDict(list(container)).items()
         elif containertype is range:
             new_container = SymbolicRange._ch_create_from_literal(container)
 
@@ -407,29 +486,51 @@ class BuildStringInterceptor(TracingModule):
 
 
 class FormatValueInterceptor(TracingModule):
-    """Avoid checks and realization during FORMAT_VALUE (used by f-strings)."""
+    """Avoid checks and realization during f-string formatting opcodes."""
 
-    # TODO: don't we need to handle FORMAT_SIMPLE and FORMAT_WITH_SPEC?
-    opcodes_wanted = frozenset([FORMAT_VALUE, CONVERT_VALUE])
+    opcodes_wanted = frozenset(
+        [FORMAT_VALUE, CONVERT_VALUE, FORMAT_SIMPLE, FORMAT_WITH_SPEC]
+    )
 
-    def trace_op(self, frame, codeobj, codenum):
-        flags = frame_op_arg(frame)
-        value_idx = -2 if flags == 0x04 else -1
-        orig_obj = frame_stack_read(frame, value_idx)
-
-        # FORMAT_VALUE checks that results are concrete strings. So, we format via a
-        # a wrapper that returns an empty str, and then swap in the actual string later:
-
-        wrapper = FormatStashingValue(orig_obj)
-        if flags in (0x00, 0x01) and isinstance(orig_obj, AnySymbolicStr):
-            # Just use the symbolic string directly (don't bother formatting at all)
-            wrapper.formatted = orig_obj
-            frame_stack_write(frame, value_idx, "")
+    def trace_op(self, frame: FrameType, codeobj: CodeType, codenum: int) -> None:
+        if codenum == FORMAT_SIMPLE:
+            conversion, has_spec = 0, False
+        elif codenum == FORMAT_WITH_SPEC:
+            conversion, has_spec = 0, True
         else:
+            flags = frame_op_arg(frame)
+            conversion, has_spec = flags & 0x03, bool(flags & 0x04)
+        value_idx = -2 if has_spec else -1
+        format_spec = ""
+        if has_spec:
+            format_spec = frame_stack_read(frame, -1)
+            if isinstance(format_spec, AnySymbolicStr):
+                format_spec = realize(format_spec)
+                frame_stack_write(frame, -1, format_spec)
+        value = frame_stack_read(frame, value_idx)
+        if type(value) in _NATIVELY_FORMATTED_TYPES:
+            return
+
+        if (
+            isinstance(value, AnySymbolicStr)
+            and conversion in (0, 1)
+            and format_spec == ""
+        ):
+            # Just use the symbolic string directly (don't bother formatting at all)
+            frame_stack_write(frame, value_idx, "")
+
+            def post_op():
+                frame_stack_write(frame, -1, value)
+
+        else:
+            # The opcodes check that results are concrete strings. So, we format via
+            # a wrapper that stashes symbolic results to swap in later:
+            wrapper = FormatStashingValue(value, conversion == 0x03)
             frame_stack_write(frame, value_idx, wrapper)
 
-        def post_op():
-            frame_stack_write(frame, -1, wrapper.formatted)
+            def post_op():
+                if wrapper.stashed is not None:
+                    frame_stack_write(frame, -1, wrapper.stashed)
 
         COMPOSITE_TRACER.set_postop_callback(post_op, frame)
 
@@ -602,6 +703,61 @@ class ModuloInterceptor(TracingModule):
             frame_stack_write(frame, -2, DeoptimizedPercentFormatting(left))
 
 
+@assert_tracing(True)
+def _as_set_operand(x: object) -> Set:
+    if isinstance(x, Set):
+        return x
+    elements = LinearSet.check_unique_and_create(x)
+    with NoTracing():
+        return ShellMutableSet(elements)
+
+
+class IterableOperandSet(ShellMutableSet):
+    """A set whose ``&``, ``|``, ``-``, and ``^`` accept any iterable, like a dict view."""
+
+    def __and__(self, x):
+        return super().__and__(_as_set_operand(x))
+
+    def __or__(self, x):
+        return super().__or__(_as_set_operand(x))
+
+    def __sub__(self, x):
+        return super().__sub__(_as_set_operand(x))
+
+    def __xor__(self, x):
+        return super().__xor__(_as_set_operand(x))
+
+
+class DictViewOperatorInterceptor(TracingModule):
+    """
+    Avoid hashing CrossHair values in set operators with a real dict view on the left.
+
+    The real views implement these operators in C, accepting any iterable on the
+    right and hashing its elements. When the right operand is a CrossHair value, or
+    a list or tuple containing one, we replace the real view with an equivalent set
+    that does not hash.
+    """
+
+    opcodes_wanted = _SET_OPERATOR_OPCODES | {BINARY_OP}
+
+    def trace_op(self, frame, codeobj, codenum):
+        if codenum == BINARY_OP:
+            if frame_op_arg(frame) not in _SET_OPERATOR_BINARY_OP_ARGS:
+                return
+        left = frame_stack_read(frame, -2)
+        if type(left) is not _DICT_KEYS_TYPE and type(left) is not _DICT_ITEMS_TYPE:
+            return
+        right = frame_stack_read(frame, -1)
+        if isinstance(right, (CrossHairValue, dict_keys, dict_items)):
+            pass
+        elif type(right) is list or type(right) is tuple:
+            if not any(map(_contains_symbolic, right)):
+                return
+        else:
+            return
+        frame_stack_write(frame, -2, IterableOperandSet(LinearSet(list(left))))
+
+
 def make_registrations():
     register_opcode_patch(SymbolicSubscriptInterceptor())
     if sys.version_info >= (3, 12):
@@ -617,3 +773,4 @@ def make_registrations():
     register_opcode_patch(SetAddInterceptor())
     register_opcode_patch(IdentityInterceptor())
     register_opcode_patch(ModuloInterceptor())
+    register_opcode_patch(DictViewOperatorInterceptor())

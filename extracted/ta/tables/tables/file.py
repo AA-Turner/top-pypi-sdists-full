@@ -15,21 +15,21 @@ import atexit
 import weakref
 import datetime
 import warnings
-from typing import Any, Literal
+from typing import Any, Self, Literal
 from pathlib import Path
 from collections import defaultdict
-from collections.abc import Callable, Generator, Iterator
+from collections.abc import Callable, Iterator, Generator
 
 import numpy as np
 import numexpr as ne
 import numpy.typing as npt
 
 from . import (
-    hdf5extension,
-    utilsextension,
-    parameters,
     undoredo,
+    parameters,
+    hdf5extension,
     linkextension,
+    utilsextension,
     lrucacheextension,
 )
 from .atom import Atom
@@ -38,7 +38,7 @@ from .link import SoftLink, ExternalLink
 from .node import Node, NotLoggedMixin
 from .path import join_path, split_path
 from .array import Array
-from .group import Group, RootGroup, TransactionGroupG, TransactionG, MarkG
+from .group import Group, MarkG, RootGroup, TransactionG, TransactionGroupG
 from .table import Table
 from .utils import detect_number_of_cores
 from .carray import CArray
@@ -48,20 +48,22 @@ from .filters import Filters
 from .vlarray import VLArray
 from .registry import get_class_by_name
 from .exceptions import (
-    ClosedFileError,
-    FileModeError,
     NodeError,
-    NoSuchNodeError,
-    UnclosedFileWarning,
+    HDF5ExtError,
+    FileModeError,
     UndoRedoError,
+    ClosedFileError,
     ClosedNodeError,
+    NoSuchNodeError,
     PerformanceWarning,
+    UnclosedFileWarning,
+    PickleSecurityWarning,
 )
 from .description import (
-    Description,
-    IsDescription,
     UInt8Col,
     StringCol,
+    Description,
+    IsDescription,
     descr_from_dtype,
     dtype_from_descr,
 )
@@ -127,7 +129,7 @@ class _FileRegistry:
         handlers = list(self._handlers)  # make a copy
         for fileh in handlers:
             msg = f"Closing remaining open file: {fileh.filename}"
-            warnings.warn(UnclosedFileWarning(msg))
+            warnings.warn(UnclosedFileWarning(msg), stacklevel=2)
             fileh.close()
 
 
@@ -159,15 +161,15 @@ _action_log_name = "actionlog"
 _action_log_path = join_path(_action_log_parent, _action_log_name)
 
 _trans_parent = _trans_group_path
-_trans_name = "t%d"  # %d -> transaction number
+_trans_name = "t{}"  # -> transaction number
 _trans_path = join_path(_trans_parent, _trans_name)
 
 _mark_parent = _trans_path
-_mark_name = "m%d"  # %d -> mark number
+_mark_name = "m{}"  # -> mark number
 _mark_path = join_path(_mark_parent, _mark_name)
 
 _shadow_parent = _mark_path
-_shadow_name = "a%d"  # %d -> action number
+_shadow_name = "a{}"  # -> action number
 _shadow_path = join_path(_shadow_parent, _shadow_name)
 
 
@@ -197,8 +199,13 @@ def copy_file(
     arguments.
 
     """
-    # Open the source file.
-    srcfileh = open_file(srcfilename, mode="r")
+    # Open the source file.  The copy reads every attribute of the source,
+    # so an explicit allow_pickle must apply to it and not only to the
+    # destination.
+    srckwargs = {
+        k: v for k, v in kwargs.items() if k.upper() == "ALLOW_PICKLE"
+    }
+    srcfileh = open_file(srcfilename, mode="r", **srckwargs)
 
     try:
         # Copy it to the destination file.
@@ -264,6 +271,18 @@ def open_file(
         Besides, if you do not specify filter properties for child groups,
         they will inherit these ones, which will in turn propagate to
         child nodes.
+    allow_pickle : bool, optional
+        Allow automatic unpickling while reading this file.  The default is
+        :data:`parameters.ALLOW_PICKLE`, initially true for compatibility.
+        Loading pickle data can execute arbitrary code.  Pass ``False`` for
+        untrusted files.  The default is expected to change to false in a
+        future release.
+    allow_external_data : bool, optional
+        Allow dereferencing external links whose stored filename resolves
+        outside the directory of this file, and reading leaves whose raw
+        data is stored in other files (HDF5 external storage and virtual
+        datasets).  The default is :data:`parameters.ALLOW_EXTERNAL_DATA`,
+        initially false.  Only enable it for files you trust.
 
     Notes
     -----
@@ -277,11 +296,10 @@ def open_file(
 
         If you need to deal with a large number of nodes in an
         efficient way, please see :ref:`LRUOptim` for more info and
-        advices about the integrated node cache engine.
+        advice about the integrated node cache engine.
 
     """
     filename = os.fspath(filename)
-    # XXX filename normalization ??
 
     # Check already opened files
     if _FILE_OPEN_POLICY == "strict":
@@ -289,14 +307,10 @@ def open_file(
         # even in read-only mode
         if filename in _open_files:
             raise ValueError(
-                "The file '%s' is already opened.  "
+                f"The file '{filename}' is already opened.  "
                 "Please close it before reopening.  "
-                "HDF5 v.%s, FILE_OPEN_POLICY = '%s'"
-                % (
-                    filename,
-                    utilsextension.get_hdf5_version(),
-                    _FILE_OPEN_POLICY,
-                )
+                f"HDF5 v.{utilsextension.get_hdf5_version()}, "
+                f"FILE_OPEN_POLICY = '{_FILE_OPEN_POLICY}'"
             )
     else:
         for filehandle in _open_files.get_handlers_by_name(filename):
@@ -304,21 +318,21 @@ def open_file(
             # 'r' is incompatible with everything except 'r' itself
             if mode == "r" and omode != "r":
                 raise ValueError(
-                    "The file '%s' is already opened, but "
-                    "not in read-only mode (as requested)." % filename
+                    f"The file '{filename}' is already opened, but "
+                    "not in read-only mode (as requested)."
                 )
             # 'a' and 'r+' are compatible with everything except 'r'
-            elif mode in ("a", "r+") and omode == "r":
+            if mode in ("a", "r+") and omode == "r":
                 raise ValueError(
-                    "The file '%s' is already opened, but "
+                    f"The file '{filename}' is already opened, but "
                     "in read-only mode.  Please close it before "
-                    "reopening in append mode." % filename
+                    "reopening in append mode."
                 )
             # 'w' means that we want to destroy existing contents
-            elif mode == "w":
+            if mode == "w":
                 raise ValueError(
-                    "The file '%s' is already opened.  Please "
-                    "close it before reopening in write mode." % filename
+                    f"The file '{filename}' is already opened.  Please "
+                    "close it before reopening in write mode."
                 )
 
     # Finally, create the File instance, and return it
@@ -350,7 +364,7 @@ class _NoCache:
 class _DictCache(dict):
     def __init__(self, nslots: int) -> None:
         if nslots < 1:
-            raise ValueError("Invalid number of slots: %d" % nslots)
+            raise ValueError(f"Invalid number of slots: {nslots}")
         self.nslots = nslots
         super().__init__()
 
@@ -359,9 +373,10 @@ class _DictCache(dict):
         if len(self) > self.nslots:
             warnings.warn(
                 "the dictionary of node cache is exceeding the recommended "
-                "maximum number (%d); be ready to see PyTables asking for "
-                "*lots* of memory and possibly slow I/O." % (self.nslots),
+                f"maximum number ({self.nslots}); be ready to see PyTables "
+                "asking for *lots* of memory and possibly slow I/O.",
                 PerformanceWarning,
+                stacklevel=2,
             )
         super().__setitem__(key, value)
 
@@ -399,7 +414,7 @@ class NodeManager:
             elif self.registry[key] is not node:
                 raise RuntimeError(
                     "trying to register a node with an "
-                    "existing key: ``%s``" % key
+                    f"existing key: ``{key}``"
                 )
         else:
             self.registry[key] = node
@@ -414,8 +429,7 @@ class NodeManager:
             oldnode = self.cache.pop(key)
             if oldnode is not node and oldnode._v_isopen:
                 raise RuntimeError(
-                    "trying to cache a node with an "
-                    "existing key: ``%s``" % key
+                    f"trying to cache a node with an existing key: ``{key}``"
                 )
 
         self.cache[key] = node
@@ -427,9 +441,11 @@ class NodeManager:
             if node._v_isopen:
                 self.cache_node(node, key)
                 return node
-            else:
-                # this should not happen
-                warnings.warn("a closed node found in the cache: ``%s``" % key)
+            # this should not happen
+            warnings.warn(
+                f"a closed node found in the cache: ``{key}``",
+                stacklevel=2,
+            )
 
         if key in self.registry:
             node = self.registry[key]
@@ -437,7 +453,8 @@ class NodeManager:
                 # this should not happen since WeakValueDictionary drops all
                 # dead weakrefs
                 warnings.warn(
-                    "None is stored in the registry for key: " "``%s``" % key
+                    f"None is stored in the registry for key: ``{key}``",
+                    stacklevel=2,
                 )
             elif node._v_isopen:
                 self.cache_node(node, key)
@@ -445,7 +462,8 @@ class NodeManager:
             else:
                 # this should not happen
                 warnings.warn(
-                    "a closed node found in the registry: " "``%s``" % key
+                    f"a closed node found in the registry: ``{key}``",
+                    stacklevel=2,
                 )
                 del self.registry[key]
                 node = None
@@ -483,19 +501,18 @@ class NodeManager:
         if nodepath in self.registry:
             if not node._v_isopen:
                 del self.registry[nodepath]
-        elif check_unregistered:
+        elif check_unregistered and node._v_isopen:
             # If the node is not in the registry (this should never happen)
             # we close it forcibly since it is not ensured that the __del__
             # method is called for object that are still alive when the
             # interpreter is shut down
-            if node._v_isopen:
-                warnings.warn(
-                    "dropping a node that is not in the registry: "
-                    "``%s``" % nodepath
-                )
+            warnings.warn(
+                f"dropping a node that is not in the registry: ``{nodepath}``",
+                stacklevel=2,
+            )
 
-                node._g_pre_kill_hook()
-                node._f_close()
+            node._g_pre_kill_hook()
+            node._f_close()
 
     def flush_nodes(self) -> None:
         """Flush all nodes."""
@@ -505,14 +522,16 @@ class NodeManager:
         for path, node in list(self.registry.items()):
             if not node._v_isopen:
                 closed_keys.append(path)
-            elif "/_i_" not in path:  # Indexes are not necessary to be flushed
-                if isinstance(node, Leaf):
-                    node.flush()
+            elif "/_i_" not in path and isinstance(node, Leaf):
+                # Indexes are not necessary to be flushed
+                node.flush()
 
         for path in closed_keys:
             # self.cache.pop(path, None)
             if path in self.cache:
-                warnings.warn("closed node the cache: ``%s``" % path)
+                warnings.warn(
+                    f"closed node the cache: ``{path}``", stacklevel=2
+                )
                 self.cache.pop(path, None)
             self.registry.pop(path)
 
@@ -539,14 +558,6 @@ class NodeManager:
                         node._f_close()
                     del node
                 except ClosedNodeError:
-                    # import traceback
-                    # type_, value, tb = sys.exc_info()
-                    # exception_dump = ''.join(
-                    #     traceback.format_exception(type_, value, tb))
-                    # warnings.warn(
-                    #     "A '%s' exception occurred trying to close a node "
-                    #     "that was supposed to be open.\n"
-                    #     "%s" % (type_.__name__, exception_dump))
                     pass
 
     def close_subtree(self, prefix: str = "/") -> None:
@@ -684,6 +695,18 @@ class File(hdf5extension.File):
         properties are specified for these leaves. Besides, if you do not
         specify filter properties for child groups, they will inherit these
         ones, which will in turn propagate to child nodes.
+    allow_pickle : bool, optional
+        Allow automatic unpickling while reading this file.  The default is
+        :data:`parameters.ALLOW_PICKLE`, initially true for compatibility.
+        Loading pickle data can execute arbitrary code.  Pass ``False`` for
+        untrusted files.  The default is expected to change to false in a
+        future release.
+    allow_external_data : bool, optional
+        Allow dereferencing external links whose stored filename resolves
+        outside the directory of this file, and reading leaves whose raw
+        data is stored in other files (HDF5 external storage and virtual
+        datasets).  The default is :data:`parameters.ALLOW_EXTERNAL_DATA`,
+        initially false.  Only enable it for files you trust.
 
     Notes
     -----
@@ -776,8 +799,8 @@ class File(hdf5extension.File):
 
         if mode not in ("r", "r+", "a", "w"):
             raise ValueError(
-                "invalid mode string ``%s``. Allowed modes are: "
-                "'r', 'r+', 'a' and 'w'" % mode
+                f"invalid mode string ``{mode}``. Allowed modes are: "
+                "'r', 'r+', 'a' and 'w'"
             )
 
         # Get all the parameters in parameter file(s)
@@ -789,12 +812,26 @@ class File(hdf5extension.File):
         # Update them with possible keyword arguments
         if [k for k in kwargs if k.isupper()]:
             warnings.warn(
-                "The use of uppercase keyword parameters is " "deprecated",
+                "The use of uppercase keyword parameters is deprecated",
                 DeprecationWarning,
+                stacklevel=2,
             )
 
         kwargs = {k.upper(): v for k, v in kwargs.items()}
         params.update(kwargs)
+
+        allow_pickle = params["ALLOW_PICKLE"]
+        if type(allow_pickle) is not bool:
+            raise TypeError("allow_pickle must be a bool")
+        # Warn only for an explicit opt-in.  The compatibility default is
+        # already true, and warning on every open_file() would be too noisy.
+        if allow_pickle and "ALLOW_PICKLE" in kwargs:
+            warnings.warn(
+                "automatic unpickling is enabled for this file; pickle data "
+                "can execute arbitrary code, so only open files you trust",
+                PickleSecurityWarning,
+                stacklevel=3,
+            )
 
         # If MAX_ * _THREADS is not set yet, set it to the number of cores
         # on this machine.
@@ -818,10 +855,12 @@ class File(hdf5extension.File):
             """The PyTables version number of this file."""
 
         # The node manager must be initialized before the root group
-        # initialization but the node_factory attribute is set onl later
-        # because it is a bound method of the root grop itself.
+        # initialization but the node_factory attribute is set only later
+        # because it is a bound method of the root group itself.
         node_cache_slots = params["NODE_CACHE_SLOTS"]
         self._node_manager = NodeManager(nslots=node_cache_slots)
+        # Dirty tables must survive eviction until their Row updates flush.
+        self._pending_row_updates = set()
 
         # For the moment Undo/Redo is not enabled.
         self._undoEnabled = False
@@ -843,15 +882,18 @@ class File(hdf5extension.File):
         """The *root* of the object tree hierarchy (a Group instance)."""
         # Complete the creation of the root node
         # (see the explanation in ``RootGroup.__init__()``).
-        root._g_post_init_hook()
+        try:
+            root._g_post_init_hook()
+        except Exception:
+            self.close()
+            raise
         self._node_manager.node_factory = self.root._g_load_child
 
         # Save the PyTables format version for this file.
-        if new:
-            if params["PYTABLES_SYS_ATTRS"]:
-                root._v_attrs._g__setattr(
-                    "PYTABLES_FORMAT_VERSION", format_version
-                )
+        if new and params["PYTABLES_SYS_ATTRS"]:
+            root._v_attrs._g__setattr(
+                "PYTABLES_FORMAT_VERSION", format_version
+            )
 
         # If the file is old, and not opened in "read-only" mode,
         # check if it has a transaction log
@@ -884,9 +926,14 @@ class File(hdf5extension.File):
         # Get format version *before* getting the object tree
         if not new:
             # Firstly, get the PyTables format version for this file
-            self.format_version = utilsextension.read_f_attr(
-                self._v_objectid, "PYTABLES_FORMAT_VERSION"
-            )
+            self.format_version = None
+            try:
+                self.format_version = utilsextension.read_f_attr(
+                    self._v_objectid, "PYTABLES_FORMAT_VERSION"
+                )
+            except HDF5ExtError as exc:
+                warnings.warn(str(exc), stacklevel=2)
+
             if not self.format_version:
                 # PYTABLES_FORMAT_VERSION attribute is not present
                 self.format_version = "unknown"
@@ -911,8 +958,7 @@ class File(hdf5extension.File):
         if create:
             path = path._v_pathname if hasattr(path, "_v_pathname") else path
             return self._create_path(path)
-        else:
-            return self.get_node(path)
+        return self.get_node(path)
 
     def _create_path(self, path: str) -> Group:
         """Create the groups needed for the `path` to exist.
@@ -1082,7 +1128,7 @@ class File(hdf5extension.File):
         """
         if obj is not None:
             if not isinstance(obj, np.ndarray):
-                raise TypeError("invalid obj parameter %r" % obj)
+                raise TypeError(f"invalid obj parameter {obj!r}")
 
             descr, _ = descr_from_dtype(obj.dtype, ptparams=self.params)
             if (
@@ -1091,10 +1137,10 @@ class File(hdf5extension.File):
                 != obj.dtype
             ):
                 raise TypeError(
-                    "the desctiption parameter is not consistent "
+                    "the description parameter is not consistent "
                     "with the data type of the obj parameter"
                 )
-            elif description is None:
+            if description is None:
                 description = descr
 
         parentnode = self._get_or_create_path(where, createparents)
@@ -1169,6 +1215,8 @@ class File(hdf5extension.File):
         atom : Atom
             An Atom (see :ref:`AtomClassDescr`) instance representing
             the *type* and *shape* of the atomic objects to be saved.
+            If *obj* is not provided, the array is initialized with the
+            atom's default value.
 
             .. versionadded:: 3.0
 
@@ -1198,18 +1246,22 @@ class File(hdf5extension.File):
                 raise TypeError(
                     "if the obj parameter is not specified "
                     "(or None) then both the atom and shape "
-                    "parametes should be provided."
+                    "parameters should be provided."
                 )
-            else:
-                # Making strides=(0,...) below is a trick to create the
-                # array fast and without memory consumption
-                dflt = np.zeros((), dtype=atom.dtype)
-                obj = np.ndarray(
-                    shape,
-                    dtype=atom.dtype,
-                    buffer=dflt,
-                    strides=(0,) * len(shape),
-                )
+
+            # Making strides=(0,...) below is a trick to create the
+            # array fast and without memory consumption
+            dtype = atom.dtype
+            if byteorder in ("little", "big"):
+                dtype = dtype.newbyteorder(byteorder)
+            dflt = np.zeros((), dtype=dtype)
+            dflt[...] = atom.dflt
+            obj = np.ndarray(
+                shape,
+                dtype=dtype,
+                buffer=dflt,
+                strides=(0,) * len(shape),
+            )
         else:
             flavor = flavor_of(obj)
             # use a temporary object because converting obj at this stage
@@ -1335,15 +1387,14 @@ class File(hdf5extension.File):
 
             if shape is not None and shape != obj.shape:
                 raise TypeError("the shape parameter do not match obj.shape")
-            else:
-                shape = obj.shape
+            shape = obj.shape
 
             if atom is not None and atom.dtype != obj.dtype:
                 raise TypeError(
                     "the 'atom' parameter is not consistent with "
                     "the data type of the 'obj' parameter"
                 )
-            elif atom is None:
+            if atom is None:
                 atom = Atom.from_dtype(obj.dtype)
         else:
             if atom is None and shape is None:
@@ -1479,17 +1530,16 @@ class File(hdf5extension.File):
 
             if shape is not None and shape != earray_shape:
                 raise TypeError(
-                    "the shape parameter is not compatible " "with obj.shape."
+                    "the shape parameter is not compatible with obj.shape."
                 )
-            else:
-                shape = earray_shape
+            shape = earray_shape
 
             if atom is not None and atom.dtype != obj.dtype:
                 raise TypeError(
                     "the atom parameter is not consistent with "
                     "the data type of the obj parameter"
                 )
-            elif atom is None:
+            if atom is None:
                 atom = Atom.from_dtype(obj.dtype)
 
         parentnode = self._get_or_create_path(where, createparents)
@@ -1711,7 +1761,7 @@ class File(hdf5extension.File):
 
         Create an external link to a *target* node with the given *name*
         in *where* location.  *target* can be a node object in another
-        file or a path string in the form 'file:/path/to/node'.  If
+        file or a path string in the form ``file:/path/to/node``.  If
         *createparents* is true, the intermediate groups required for
         reaching *where* are created (the default is not doing so).
 
@@ -1739,7 +1789,7 @@ class File(hdf5extension.File):
             return self.root
 
         node = self._node_manager.get_node(nodepath)
-        assert node is not None, "unable to instantiate node ``%s``" % nodepath
+        assert node is not None, f"unable to instantiate node ``{nodepath}``"
 
         return node
 
@@ -1809,9 +1859,9 @@ class File(hdf5extension.File):
                 # This error message is right since it can never be shown
                 # for ``classname in [None, 'Node']``.
                 raise NoSuchNodeError(
-                    "could not find a ``%s`` node at ``%s``; "
-                    "instead, a ``%s`` node has been found there"
-                    % (classname, npathname, nclassname)
+                    f"could not find a ``{classname}`` node at "
+                    f"``{npathname}``; instead, a ``{nclassname}`` node "
+                    "has been found there"
                 )
 
         return node
@@ -1954,10 +2004,7 @@ class File(hdf5extension.File):
                     npobj, overwrite=overwrite, recursive=recursive, **kwargs
                 )
                 return npobj
-            else:
-                raise OSError(
-                    "You cannot copy a root group over the same file"
-                )
+            raise OSError("You cannot copy a root group over the same file")
         return obj._f_copy(
             newparent, newname, overwrite, recursive, createparents, **kwargs
         )
@@ -2253,7 +2300,7 @@ class File(hdf5extension.File):
         ::
 
             # Recursively list all the nodes in the object tree.
-            h5file = tables.open_file('vlarray1.h5')
+            h5file = tables.open_file("vlarray1.h5")
             print("All nodes in the object tree:")
             for node in h5file:
                 print(node)
@@ -2289,7 +2336,7 @@ class File(hdf5extension.File):
 
             # Recursively print all the nodes hanging from '/detector'.
             print("Nodes hanging from group '/detector':")
-            for node in h5file.walk_nodes('/detector', classname='EArray'):
+            for node in h5file.walk_nodes("/detector", classname="EArray"):
                 print(node)
 
         """
@@ -2297,13 +2344,14 @@ class File(hdf5extension.File):
 
         if class_ is Group:  # only groups
             yield from self.walk_groups(where)
-        elif class_ is Node:  # all nodes
-            yield self.get_node(where)
-            for group in self.walk_groups(where):
-                yield from self.iter_nodes(group)
-        else:  # only nodes of the named type
-            for group in self.walk_groups(where):
-                yield from self.iter_nodes(group, classname)
+        else:
+            group = self.get_node(where)
+            if class_ is Node:  # all nodes
+                yield group
+            self._check_group(group)
+            for group_, descend in group._g_walk_groups():
+                if descend:
+                    yield from self.iter_nodes(group_, classname)
 
     def walk_groups(self, where: Group | str = "/") -> Generator[Group]:
         """Recursively iterate over groups (not leaves) hanging from where.
@@ -2315,6 +2363,9 @@ class File(hdf5extension.File):
 
         The where argument can be a path string
         or a Group instance (see :ref:`GroupClassDescr`).
+
+        A group hard-linked to an ancestor is yielded, but its children are
+        not traversed again. Other hard links are traversed at each path.
 
         """
         group = self.get_node(where)  # Does the parent exist?
@@ -2379,13 +2430,22 @@ class File(hdf5extension.File):
         self, troot: TransactionGroupG, tid: int
     ) -> TransactionG:
         return TransactionG(
-            troot, _trans_name % tid, f"Transaction number {tid}", new=True
+            troot,
+            _trans_name.format(tid),
+            f"Transaction number {tid}",
+            new=True,
         )
 
     def _create_mark(self, trans: TransactionG, mid: int) -> MarkG:
-        return MarkG(trans, _mark_name % mid, "Mark number %d" % mid, new=True)
+        return MarkG(
+            trans, _mark_name.format(mid), f"Mark number {mid}", new=True
+        )
 
-    def enable_undo(self, filters: Filters = Filters(complevel=1)) -> None:
+    _DEFAULT_ENABLE_UNDO_FILTERS: Filters = Filters(complevel=1)
+
+    def enable_undo(
+        self, filters: Filters = _DEFAULT_ENABLE_UNDO_FILTERS
+    ) -> None:
         """Enable the Undo/Redo mechanism.
 
         This operation prepares the database for undoing and redoing
@@ -2468,7 +2528,7 @@ class File(hdf5extension.File):
             # The group seems to exist already
             # Get the default transaction
             self._trans = tgroup._f_get_child(
-                _trans_name % self._curtransaction
+                _trans_name.format(self._curtransaction)
             )
             # Open the action log and go to the end of it
             self._actionlog = tgroup.actionlog
@@ -2542,12 +2602,12 @@ class File(hdf5extension.File):
             if not isinstance(name, str):
                 raise TypeError(
                     "Only strings are allowed as mark names. "
-                    "You passed object: '%s'" % name
+                    f"You passed object: '{name}'"
                 )
             if name in self._markers:
                 raise UndoRedoError(
-                    "Name '%s' is already used as a marker "
-                    "name. Try another one." % name
+                    f"Name '{name}' is already used as a marker name. "
+                    "Try another one."
                 )
 
             # The file is going to be changed.
@@ -2588,13 +2648,13 @@ class File(hdf5extension.File):
             )
             # Reset the current marker group
             mnode = self.get_node(
-                _mark_path % (self._curtransaction, self._curmark)
+                _mark_path.format(self._curtransaction, self._curmark)
             )
             mnode._g_reset()
             # Delete the marker groups with backup objects
             for mark in range(self._curmark + 1, self._nmarks):
                 mnode = self.get_node(
-                    _mark_path % (self._curtransaction, mark)
+                    _mark_path.format(self._curtransaction, mark)
                 )
                 mnode._g_remove(recursive=1)
             # Update the new number of marks
@@ -2603,8 +2663,8 @@ class File(hdf5extension.File):
 
         if action not in _op_to_code:  # INTERNAL
             raise UndoRedoError(
-                "Action ``%s`` not in ``_op_to_code`` "
-                "dictionary: %r" % (action, _op_to_code)
+                f"Action ``{action}`` not in ``_op_to_code`` "
+                f"dictionary: {_op_to_code!r}"
             )
 
         arg1 = ""
@@ -2616,12 +2676,11 @@ class File(hdf5extension.File):
             arg2 = args[1]
         else:  # INTERNAL
             raise UndoRedoError(
-                "Too many parameters for action log: " "%r"
+                "Too many parameters for action log: %r"
             ).with_traceback(args)
         if len(arg1) > maxundo or len(arg2) > maxundo:  # INTERNAL
             raise UndoRedoError(
-                "Parameter arg1 or arg2 is too long: "
-                "(%r, %r)" % (arg1, arg2)
+                f"Parameter arg1 or arg2 is too long: ({arg1!r}, {arg2!r})"
             )
         # print("Logging-->", (action, arg1, arg2))
         self._actionlog.append(
@@ -2639,13 +2698,13 @@ class File(hdf5extension.File):
                 raise UndoRedoError(
                     "The mark that you have specified has not "
                     "been found in the internal marker list: "
-                    "%r" % lmarkers
+                    f"{lmarkers!r}"
                 )
             markid = self._markers[mark]
         else:
             raise TypeError(
                 "Parameter mark can only be an integer or a "
-                "string, and you passed a type <%s>" % type(mark)
+                f"string, and you passed a type <{type(mark)}>"
             )
         # print("markid, self._nmarks:", markid, self._nmarks)
         return markid
@@ -2660,7 +2719,7 @@ class File(hdf5extension.File):
             # The required mark is beyond the end of the action log
             # The final action is the last row
             return self._actionlog.nrows
-        elif markid <= 0:
+        if markid <= 0:
             # The required mark is the first one
             # return the first row
             return 0
@@ -2716,8 +2775,7 @@ class File(hdf5extension.File):
                 else:
                     self._curmark = int(actionlog["arg1"][i]) - 1
                     # Protection against negative marks
-                    if self._curmark < 0:
-                        self._curmark = 0
+                    self._curmark = max(self._curmark, 0)
             self._curaction += direction
 
     def undo(self, mark: int | str | None = None) -> None:
@@ -2737,8 +2795,6 @@ class File(hdf5extension.File):
         self._check_open()
         self._check_undo_enabled()
 
-        #         print("(pre)UNDO: (curaction, curmark) = (%s,%s)" % \
-        #               (self._curaction, self._curmark))
         if mark is None:
             markid = self._curmark
             # Correction if we are settled on top of a mark
@@ -2752,8 +2808,8 @@ class File(hdf5extension.File):
         finalaction = self._get_final_action(markid)
         if finalaction > self._curaction:
             raise UndoRedoError(
-                "Mark ``%s`` is newer than the current mark. "
-                "Use `redo()` or `goto()` instead." % (mark,)
+                f"Mark ``{mark}`` is newer than the current mark. "
+                "Use `redo()` or `goto()` instead."
             )
 
         # The file is going to be changed.
@@ -2764,9 +2820,6 @@ class File(hdf5extension.File):
         if self._curaction < self._actionlog.nrows - 1:
             self._curaction += 1
         self._curmark = int(self._actionlog.cols.arg1[self._curaction])
-
-    #         print("(post)UNDO: (curaction, curmark) = (%s,%s)" % \
-    #               (self._curaction, self._curmark))
 
     def redo(self, mark: int | str | None = None) -> None:
         """Go to a future state of the database.
@@ -2784,8 +2837,6 @@ class File(hdf5extension.File):
         self._check_open()
         self._check_undo_enabled()
 
-        #         print("(pre)REDO: (curaction, curmark) = (%s, %s)" % \
-        #               (self._curaction, self._curmark))
         if self._curaction >= self._actionlog.nrows - 1:
             # We are at the end of log, so no action
             return
@@ -2799,8 +2850,8 @@ class File(hdf5extension.File):
         finalaction = self._get_final_action(markid)
         if finalaction < self._curaction + 1:
             raise UndoRedoError(
-                "Mark ``%s`` is older than the current mark. "
-                "Use `redo()` or `goto()` instead." % (mark,)
+                f"Mark ``{mark}`` is older than the current mark. "
+                "Use `redo()` or `goto()` instead."
             )
 
         # The file is going to be changed.
@@ -2814,11 +2865,7 @@ class File(hdf5extension.File):
         # Increment the current mark only if we are not at the end of marks
         if self._curmark < self._nmarks - 1:
             self._curmark += 1
-        if self._curaction > self._actionlog.nrows - 1:
-            self._curaction = self._actionlog.nrows - 1
-
-        # print("(post)REDO: (curaction, curmark) = (%s,%s)" % \
-        #       (self._curaction, self._curmark))
+        self._curaction = min(self._curaction, self._actionlog.nrows - 1)
 
     def goto(self, mark: int | str) -> None:
         """Go to a specific mark of the database.
@@ -2869,9 +2916,9 @@ class File(hdf5extension.File):
 
         """
         parent = self.get_node(
-            _shadow_parent % (self._curtransaction, self._curmark)
+            _shadow_parent.format(self._curtransaction, self._curmark)
         )
-        name = _shadow_name % (self._curaction,)
+        name = _shadow_name.format(self._curaction)
 
         return (parent, name)
 
@@ -2903,22 +2950,21 @@ class File(hdf5extension.File):
             self._actionlog.attrs._g__setattr("CURACTION", self._curaction)
 
         # Close all loaded nodes.
-        self.root._f_close()
+        if hasattr(self, "root"):
+            self.root._f_close()
 
         self._node_manager.shutdown()
 
         # Post-conditions
-        assert (
-            len(self._node_manager.cache) == 0
-        ), "cached nodes remain after closing: %s" % list(
-            self._node_manager.cache
+        assert len(self._node_manager.cache) == 0, (
+            "cached nodes remain after closing: "
+            f"{list(self._node_manager.cache)}"
         )
 
         # No other nodes should have been revived.
-        assert (
-            len(self._node_manager.registry) == 0
-        ), "alive nodes remain after closing: %s" % list(
-            self._node_manager.registry
+        assert len(self._node_manager.registry) == 0, (
+            "alive nodes remain after closing: "
+            f"{list(self._node_manager.registry)}"
         )
 
         # Close the file
@@ -2938,7 +2984,7 @@ class File(hdf5extension.File):
         # Delete the entry from the registry of opened files
         _open_files.remove(self)
 
-    def __enter__(self) -> File:
+    def __enter__(self) -> Self:
         """Enter a context and return the same file."""
         return self
 
@@ -2955,17 +3001,17 @@ class File(hdf5extension.File):
         ::
 
             >>> import tables
-            >>> f = tables.open_file('tables/tests/Tables_lzo2.h5')
+            >>> f = tables.open_file('tests/data/Tables_lzo2.h5')
             >>> print(f)
-            tables/tests/Tables_lzo2.h5 (File) 'Table Benchmark'
+            tests/data/Tables_lzo2.h5 (File) 'Table Benchmark'
             Last modif.: '...'
             Object Tree:
             / (RootGroup) 'Table Benchmark'
-            /tuple0 (Table(100,)lzo(1)) 'This is the table title'
+            /tuple0 (Table(np.int64(100),)lzo(1)) 'This is the table title'
             /group0 (Group) ''
-            /group0/tuple1 (Table(100,)lzo(1)) 'This is the table title'
+            /group0/tuple1 (Table(np.int64(100),)lzo(1)) 'This is the table title'
             /group0/group1 (Group) ''
-            /group0/group1/tuple2 (Table(100,)lzo(1)) 'This is the table title'
+            /group0/group1/tuple2 (Table(np.int64(100),)lzo(1)) 'This is the table title'
             /group0/group1/group2 (Group) ''
             >>> f.close()
 
@@ -3001,9 +3047,11 @@ class File(hdf5extension.File):
 
         # Print all the nodes (Group and Leaf objects) on object tree
         lines = [
-            f"File(filename={self.filename!s}, title={self.title!r}, "
-            f"mode={self.mode!r}, root_uep={self.root_uep!r}, "
-            f"filters={self.filters!r})"
+            (
+                f"File(filename={self.filename!s}, title={self.title!r}, "
+                f"mode={self.mode!r}, root_uep={self.root_uep!r}, "
+                f"filters={self.filters!r})"
+            ),
         ]
         for group in self.walk_groups("/"):
             lines.append(f"{group}")

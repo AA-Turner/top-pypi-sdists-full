@@ -67,34 +67,6 @@ class ConnectorToolGroupMetadata(ProtocolModel):
     connector_id: Annotated[str, Field(min_length=1)]
 
 
-class ToolGroupDefinition(ProtocolModel):
-    name: str
-    description: str = ""
-    metadata: ConnectorToolGroupMetadata | None = None
-    icon_url: str | None = None
-    tools: list[ProvidedToolDefinition] = Field(default_factory=list)
-
-    @field_validator("name")
-    @classmethod
-    def validate_name(cls, value: str) -> str:
-        if not is_programmatic_identifier(value):
-            raise ValueError("tool group name must be a valid TypeScript identifier")
-        return value
-
-    @model_validator(mode="after")
-    def validate_tools(self) -> Self:
-        names: set[str] = set()
-        for tool in self.tools:
-            if not is_programmatic_identifier(tool.name):
-                raise ValueError(
-                    f"tool function {tool.name!r} must be a valid TypeScript identifier"
-                )
-            if tool.name in names:
-                raise ValueError(f"duplicate tool function {self.name}.{tool.name}")
-            names.add(tool.name)
-        return self
-
-
 class SkillDefinition(ProtocolModel):
     name: str
     description: Annotated[str, Field(min_length=1)]
@@ -130,6 +102,37 @@ def skill_catalog_fingerprint(skills: list[SkillDefinition]) -> str:
             digest.update(len(encoded).to_bytes(4, "big"))
             digest.update(encoded)
     return digest.hexdigest()
+
+
+class ToolGroupDefinition(ProtocolModel):
+    name: str
+    description: str = ""
+    metadata: ConnectorToolGroupMetadata | None = None
+    icon_url: str | None = None
+    tools: list[ProvidedToolDefinition] = Field(default_factory=list)
+    # The group's skills: Core lists them with the group's connector entry in
+    # `search_tool_functions` results instead of the skill catalog.
+    skills: list[SkillDefinition] = Field(default_factory=list, exclude_if=lambda value: not value)
+
+    @field_validator("name")
+    @classmethod
+    def validate_name(cls, value: str) -> str:
+        if not is_programmatic_identifier(value):
+            raise ValueError("tool group name must be a valid TypeScript identifier")
+        return value
+
+    @model_validator(mode="after")
+    def validate_tools(self) -> Self:
+        names: set[str] = set()
+        for tool in self.tools:
+            if not is_programmatic_identifier(tool.name):
+                raise ValueError(
+                    f"tool function {tool.name!r} must be a valid TypeScript identifier"
+                )
+            if tool.name in names:
+                raise ValueError(f"duplicate tool function {self.name}.{tool.name}")
+            names.add(tool.name)
+        return self
 
 
 class KnowledgeFolderDefinition(ProtocolModel):
@@ -235,6 +238,18 @@ class EnabledAgentTools(EnabledRuntimeToolFeature):
     # The tree policy's setting. When a child's result starts a turn in this idle agent, Core
     # tells the model it may end its turn while children work.
     children_wake_idle_parent: bool = Field(default=False, exclude_if=lambda value: not value)
+    # The tree policy's setting: maximum concurrent active non-root subagent turns in the tree.
+    concurrent_child_turn_limit: Annotated[int, Field(gt=0)] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    # The tree policy's setting: maximum subagent nesting depth below '/root'.
+    max_depth: Annotated[int, Field(gt=0)] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    # This agent's depth below '/root' (0 for '/root'); Core uses it with `max_depth` for guidance.
+    current_depth: Annotated[int, Field(ge=0)] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 AgentToolFeature = Annotated[
@@ -723,8 +738,9 @@ class HarnessConfig(ProtocolModel):
             if tool.exposure in {"direct", "direct_and_programmatic"}
         ]
         _reject_duplicates("direct tool name", direct_names)
-        _reject_duplicates("skill name", [skill.name for skill in skills])
-        _reject_duplicates("skill path", [skill.path for skill in skills])
+        all_skills = [*skills, *(skill for group in tool_groups for skill in group.skills)]
+        _reject_duplicates("skill name", [skill.name for skill in all_skills])
+        _reject_duplicates("skill path", [skill.path for skill in all_skills])
         if self.skill_catalog_fingerprint is not None and (
             self.skill_catalog_fingerprint != skill_catalog_fingerprint(skills)
         ):
@@ -1749,6 +1765,41 @@ class TurnStartedObservation(ProtocolModel):
     input_kind: TurnInputKind = Field(default="user", exclude_if=lambda value: value == "user")
 
 
+class TurnInputCommitted(ProtocolModel):
+    """The Turn's pre_agent_turn hook passed its input on, as received or rewritten: Core keeps
+    it, and the steering taken while the hook held it, from now on."""
+
+    type: Literal["committed"] = "committed"
+
+
+class TurnInputDiscarded(ProtocolModel):
+    """The Turn ended while its pre_agent_turn hook held its input, so no model call read it:
+    the hook skipped the Turn, failed, or the Turn was interrupted or failed."""
+
+    type: Literal["discarded"] = "discarded"
+    cause: Literal["skipped", "failure", "interrupt"]
+
+
+TurnInputOutcome = Annotated[TurnInputCommitted | TurnInputDiscarded, Field(discriminator="type")]
+
+
+class TurnInputSettledObservation(ProtocolModel):
+    """How the input a Turn's pre_agent_turn hook held ends, said once: Core keeps it, or the
+    Turn ends without any model call reading it. A discarded input is settled right before the
+    Turn's end. A Turn whose input no hook held has none."""
+
+    type: Literal["turn_input_settled"] = "turn_input_settled"
+    turn_id: str
+    outcome: TurnInputOutcome
+    # The Turn's message as the hook received it: empty for a Turn started by context.
+    content: list[ContentBlock]
+    # Each steer the hook held with the message, in the order Core took them. Omitted when
+    # empty.
+    steering: list[list[ContentBlock]] = Field(
+        default_factory=list, exclude_if=lambda steering: not steering
+    )
+
+
 class TurnSteeringReceivedObservation(ProtocolModel):
     type: Literal["turn_steering_received"] = "turn_steering_received"
     turn_id: str
@@ -1966,6 +2017,7 @@ class TurnInterruptedObservation(ProtocolModel):
 
 Observation = Annotated[
     TurnStartedObservation
+    | TurnInputSettledObservation
     | TurnSteeringReceivedObservation
     | TurnSteeredObservation
     | NotificationReceivedObservation
@@ -2156,6 +2208,9 @@ class AgentMessageEvent(ProtocolModel):
         Field(discriminator="kind"),
     ]
     mode: Literal["queue", "steer"]
+    # A steer that carries it while the Turn's pre-agent Hook decides is held as a
+    # notification with this id.
+    message_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class ContextMessageEvent(ProtocolModel):
@@ -3097,6 +3152,10 @@ __all__ = [
     "WarningObservation",
     "TurnInterruptedObservation",
     "TurnStartedObservation",
+    "TurnInputCommitted",
+    "TurnInputDiscarded",
+    "TurnInputOutcome",
+    "TurnInputSettledObservation",
     "TurnSteeringReceivedObservation",
     "UnixCommandEnvironment",
     "TurnSteeredObservation",

@@ -1,6 +1,6 @@
 [project]
 name = "dreamscale"
-version = "0.1.0a420"
+version = "0.1.0a423"
 description = "Cloud robot policy inference — one function call."
 readme = "README.md"
 requires-python = ">=3.11,<3.15"
@@ -21,11 +21,11 @@ classifiers = [
 ]
 keywords = ["robotics", "physical-ai", "inference", "vla"]
 dependencies = [
-  "dreamscale-core==0.1.0a52",
-  "dreamscale-transport==0.1.1a186",
+  "dreamscale-core==0.1.0a54",
+  "dreamscale-transport==0.1.1a188",
   # Transport 4.1 live link native extension on platforms with published abi3 wheels;
   # other platforms fall back cleanly to v2 punched QUIC.
-  "dreamscale-livelink==0.1.0a2; (sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')) or (sys_platform == 'darwin' and platform_machine == 'arm64')",
+  "dreamscale-livelink==0.1.0a3; (sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')) or (sys_platform == 'darwin' and platform_machine == 'arm64')",
   "httpx>=0.27,<1",
   "typer>=0.12,<0.26",
   # Click 8.5 resets argument help set by Typer <=0.25.1. Keep the CLI's
@@ -64,6 +64,8 @@ xarm7 = ["xarm-python-sdk==1.18.4", "scipy>=1.11,<2"]
 # `dreamscale datasets upload ./folder`: reads a local LeRobot dataset's Parquet tables for the
 # check beside the upload (without it, the upload skips the check and says how to install it).
 train = ["pyarrow>=15,<26"]
+# `dreamscale.Recorder(local_dir=...)`: writes local LeRobot v3.0 Parquet datasets.
+record = ["pyarrow>=15,<26"]
 # Dreamscale's PyPI build of the qualified I2RT YAM arm driver (upstream v1.3.6).
 yam = ["dreamscale-i2rt==1.3.6.post1"]
 so101 = [

@@ -76,7 +76,12 @@ class ContextualStdoutJsonInterceptor(io.TextIOBase):
         return self.stream.flush()
 
     def fileno(self) -> int:
-        return -1
+        # Callers pass this to child processes (multiprocessing's resource
+        # tracker, subprocess, faulthandler), which reject -1.
+        try:
+            return self.stream.fileno()
+        except (AttributeError, ValueError, io.UnsupportedOperation):
+            raise io.UnsupportedOperation("fileno")
 
 
 class StdoutJsonInterceptor(ContextualStdoutJsonInterceptor):

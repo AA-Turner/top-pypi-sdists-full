@@ -22,6 +22,7 @@ from tkv.errors import (
     TkvUnsupportedError,
     UnsupportedFeatureError,
 )
+from tkv.libtkv import c_api_paths
 from tkv.log import apply_log_level as _apply_log_level
 from tkv.version import commit as _commit
 from tkv.version import get as _get_version
@@ -47,6 +48,7 @@ __all__ = [
     "__version__",
     "build_inv_rotation_matrix",
     "build_rotation_matrix",
+    "c_api_paths",
     "compute_codebook",
     "configure",
     "generate_wht_signs",

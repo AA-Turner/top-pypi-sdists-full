@@ -212,11 +212,9 @@ def listed(pull_request: bool, *names: str) -> item_list.Listed:
     return item_list.Listed(5, kind, "t", WHEN, Labels.of(names))
 
 
-def test_s151_5_the_list_read_s_asked_and_text_waits_read_any_case() -> None:
+def test_s151_5_the_list_read_s_asked_reads_any_case() -> None:
     assert listed(False, "Needs-Decision").asked
     assert listed(True, "NEEDS-DECISION").asked
-    assert listed(False, "Text-Wait").text_waits
-    assert not listed(True, "Text-Wait").text_waits
     assert not listed(False, "bug").asked
 
 
@@ -381,7 +379,9 @@ def test_s151_9_no_module_but_the_model_and_the_runner_s_lowers_a_label_s_name()
         and (lines := lowered_labels(source_tree.tree(path)))
     }
     assert found == {}
-    assert lowered_labels(source_tree.tree(source_tree.SRC / "deploy_runner.py"))  # the scan reads it
+    assert lowered_labels(
+        source_tree.tree(source_tree.SRC / "domain" / "release" / "deploy_runner.py")
+    )  # the scan reads it
 
 
 # -- S-151-14: the inventory ------------------------------------------------------------------

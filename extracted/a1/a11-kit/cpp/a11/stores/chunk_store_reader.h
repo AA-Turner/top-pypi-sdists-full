@@ -33,6 +33,7 @@
 #include <vector>
 
 #include <absl/base/nullability.h>
+#include <absl/functional/any_invocable.h>
 #include <absl/status/status.h>
 #include <absl/status/statusor.h>
 #include <absl/time/time.h>
@@ -105,9 +106,12 @@ struct ChunkStoreReaderOptions {
  *
  * A reader pulls `data::NodeFragment` values out of a store, prefetching ahead
  * into a bounded buffer per its `ChunkStoreReaderOptions`. A background pump
- * fetches fragments; callers await Next() to consume them. It is a first-class
- * object that can be driven directly, though most code reaches one through a
- * node. State is reference-counted and held via shared_ptr.
+ * fetches fragments; callers await Next() to consume them. Ordered,
+ * non-popping readers starting at offset zero automatically notify
+ * `ChunkStore::ConsumeThrough()` after delivering fragments when the store
+ * uses `RetentionPolicy::kConsumeOnce`. It is a first-class object that can be
+ * driven directly, though most code reaches one through a node. State is
+ * reference-counted and held via shared_ptr.
  */
 class ChunkStoreReader : public std::enable_shared_from_this<ChunkStoreReader> {
  public:
@@ -233,6 +237,10 @@ class ChunkStoreReader : public std::enable_shared_from_this<ChunkStoreReader> {
   std::optional<data::NodeFragment> TryTakeSimpleBuffered();
   std::optional<absl::StatusOr<std::optional<data::NodeFragment>>>
   TryNextSync();
+  void NextDirect(absl::Duration timeout,
+                  absl::AnyInvocable<void(
+                      absl::StatusOr<std::optional<data::NodeFragment>>) &&>
+                      on_done);
 
   explicit ChunkStoreReader(std::shared_ptr<ReferenceResolver> resolver)
       : resolver_(std::move(resolver)) {}

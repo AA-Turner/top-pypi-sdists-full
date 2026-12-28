@@ -22,7 +22,7 @@
 
 // Moves whenever a field, a mirror or a kernel role below changes meaning;
 // the adapter refuses a module that carries another.
-#define TQ_DECODE_META_ABI 10
+#define TQ_DECODE_META_ABI 11
 // Also used as the split-reduction store template argument; bool false/true retain their ABI.
 constexpr int kTqRoundedFloatStore = 2;
 
@@ -152,6 +152,7 @@ struct TqHostCodecTensors {  // TkvDecodeLoader::LoaderTensors
     const int8_t* ring_q;
     const float* ring_s;
     const int32_t* ring_tag;
+    int32_t* ring_mass;
     int ring_w;
     int ring_entries;
 };

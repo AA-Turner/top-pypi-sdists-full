@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: lib_cli_exit_tools
-Version: 2.5.0
+Version: 2.5.1
 Summary: CLI exit handling helpers: clean signals, exit codes, and error printing
 Project-URL: Homepage, https://github.com/bitranox/lib_cli_exit_tools
 Project-URL: Repository, https://github.com/bitranox/lib_cli_exit_tools.git
@@ -26,19 +26,19 @@ Requires-Dist: rich-click>=1.9.9
 Provides-Extra: dev
 Requires-Dist: bandit>=1.9.4; extra == 'dev'
 Requires-Dist: build>=1.6.1; extra == 'dev'
-Requires-Dist: certifi>=2026.10.23; extra == 'dev'
+Requires-Dist: certifi>=2026.11.20; extra == 'dev'
 Requires-Dist: click>=8.5.1; extra == 'dev'
 Requires-Dist: coverage[toml]>=7.16.2; extra == 'dev'
 Requires-Dist: hypothesis>=6.168.5; extra == 'dev'
 Requires-Dist: import-linter>=2.15; extra == 'dev'
 Requires-Dist: pip-audit>=2.10.1; extra == 'dev'
 Requires-Dist: pyright[nodejs]>=1.1.414; extra == 'dev'
-Requires-Dist: pytest-asyncio>=1.4.1.post1; extra == 'dev'
+Requires-Dist: pytest-asyncio>=1.5.0; extra == 'dev'
 Requires-Dist: pytest-cov>=7.1.0; extra == 'dev'
-Requires-Dist: pytest-xdist>=3.8.0; extra == 'dev'
+Requires-Dist: pytest-xdist>=3.9.0; extra == 'dev'
 Requires-Dist: pytest>=9.2.0; extra == 'dev'
 Requires-Dist: rtoml>=0.14.0; extra == 'dev'
-Requires-Dist: ruff>=0.17.4; extra == 'dev'
+Requires-Dist: ruff>=0.17.8; extra == 'dev'
 Requires-Dist: textual>=8.2.8; extra == 'dev'
 Requires-Dist: twine>=7.0.0; extra == 'dev'
 Description-Content-Type: text/markdown
@@ -68,7 +68,7 @@ Building CLI applications that behave correctly in shell pipelines, CI/CD system
 
 1. **Correct Exit Codes** - Exceptions are automatically mapped to platform-appropriate exit codes (POSIX errno or BSD sysexits). `FileNotFoundError` returns `2`, `PermissionError` returns `13` on POSIX, and `KeyboardInterrupt` returns `130` - matching shell conventions without manual bookkeeping.
 
-2. **Portable Signal Handling** - SIGINT (Ctrl+C), SIGTERM, and Windows SIGBREAK are translated into structured Python exceptions with deterministic exit codes. Your CLI behaves consistently whether terminated by a user, a process manager, or a CI runner.
+2. **Portable Signal Handling** - SIGINT (Ctrl+C), SIGTERM, and Windows SIGBREAK are translated into structured Python exceptions with deterministic exit codes. Your CLI behaves consistently whether terminated by a user, a process manager, or a CI runner. A signal the caller had set to be ignored stays ignored.
 
 3. **Clean Error Output** - Uncaught exceptions produce concise, coloured error messages by default. Toggle `--traceback` for full Rich-formatted stack traces during debugging - no code changes required.
 

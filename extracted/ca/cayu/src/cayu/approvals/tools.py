@@ -100,12 +100,37 @@ class ToolApprovalArgumentsRefused(ValueError):
     """
 
 
+class ToolApprovalFinishRefusal(StrEnum):
+    """Why ``CayuApp.finish_tool_approval`` didn't finish a decided approval."""
+
+    REQUEST_NOT_STORED = "request_not_stored"
+    REQUEST_HELD_SECRET = "request_held_secret"
+    LOOP_POLICIES_REQUIRED = "loop_policies_required"
+    NOT_STOPPED_BY_RECOVERY = "not_stopped_by_recovery"
+    ALREADY_STARTED = "already_started"
+    EXPIRED = "expired"
+
+
+class ToolApprovalFinishRefused(RuntimeError):
+    """A decided approval was left as it was; ``refusal`` says why.
+
+    No tool ran and the decision is still stored. The message says what to do.
+    """
+
+    def __init__(self, refusal: ToolApprovalFinishRefusal, message: str) -> None:
+        super().__init__(message)
+        self.refusal = refusal
+
+
 class ToolApprovalProfileAdoptionRefused(ValueError):
     """A pending approval can't move to the application's changed execution profile.
 
     Raised before the approval is claimed, with the approval still pending and
-    no tool run. Either a paused call no longer passes the current tool and tool
-    policy the same way (deny it so the agent can propose the call again), or
+    no tool run by this decision; calls of the round that finished before it
+    stay done, and the session records them. Either a paused call no longer passes the current tool and tool
+    policy the same way (deny it so the agent can propose the call again), a
+    denial came after another decision was recorded (end the session with
+    ``CayuApp.close_session``), or
     the agent's tools were added, removed or redescribed since the call was
     proposed (settle it with the application version that proposed it).
     """
@@ -139,22 +164,28 @@ class ToolApprovalRequest(BaseModel):
     deleted. ``CayuApp.read_tool_call_proposal`` returns who decided a proposed call and
     when; for any call, read its ``tool.call.approved`` or ``tool.call.approval_denied``
     event with ``app.session_store.load_events``. So don't copy the call or the decision
-    into a table so that a restart can replay it.
+    into a table so that a restart can replay it. A copy is right when the decision has to
+    outlive its session (``cayu guide long-running``, "Keep an outcome after its session").
 
-    What it may not keep: the event has the redacted ``reason`` and bounded ``metadata``
-    only when the call's environment has a static secret scope. With a vault, a credential
-    proxy or an environment factory that doesn't declare that scope it has neither. The
-    arguments can be missing after the call settled (see ``ToolCallProposalOutcome``). Keep
-    your own copy of any of these you must show later.
+    The event has the ``reason`` and bounded ``metadata``, also when the environment has a
+    vault. What the application's ``secret_redactor`` recognizes is redacted there. A
+    vault's value isn't recognized, even if a tool of the same session has used it, so
+    don't put a secret into either: it would stay in the event.
+
+    What it may not keep: the arguments can be missing after the call settled (see
+    ``ToolCallProposalOutcome``). ``CayuApp.inspect_decided_approval`` still shows the
+    proposed ones that your human review policy names. With a vault, the policy must also
+    attest that they are safe to show.
 
     Sending an equal request again after the call settled runs nothing, and a different
     one is refused. The limit: when work stops after the decision is stored but
-    before the tool starts, only an equal request (decision, ``arguments``, ``reason``,
-    ``metadata``, ``resolved_by`` with its claims, ``review_reference``) finishes the call.
-    Cayu keeps a digest of the request, not a copy to send again. Unless whoever sent it can
-    repeat it, keep the request until ``resolve_tool_approval`` yields a
-    ``session.checkpointed`` event with ``cleared`` true. The stream can end with
-    ``session.interrupted`` before that, and the same request is then still needed.
+    before the tool starts, an equal request (decision, ``arguments``, ``reason``,
+    ``metadata``, ``resolved_by`` with its claims, ``review_reference``) finishes the call,
+    and so does ``CayuApp.finish_tool_approval`` when it was the process that was lost.
+    Cayu keeps a redacted copy of the request for that, without the claims, until the
+    approval closes. Where it refuses, only an equal request finishes the call: keep yours
+    until ``resolve_tool_approval`` yields a ``session.checkpointed`` event with ``cleared``
+    true if that matters (metadata with a secret in it, or a stream you may close early).
     """
 
     model_config = ConfigDict(

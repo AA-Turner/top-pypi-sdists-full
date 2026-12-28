@@ -6,7 +6,6 @@ from datetime import datetime
 from typing import Annotated
 
 from pydantic import (
-    AfterValidator,
     AwareDatetime,
     BaseModel,
     ConfigDict,
@@ -19,6 +18,7 @@ from pydantic import (
 from ..compat import StrEnum
 from .compute import ENV_ALLOWLIST
 from .enrollment import ClusterEvidence, check_ip_address
+from .text import NoNul
 
 #: A queue report names at most this many jobs; only jobs carrying an allowlisted run key are sent.
 MAX_QUEUED_JOBS = 1_000
@@ -56,20 +56,12 @@ MAX_PROCESS_JOB_ID_CHARS = 64
 MAX_JOB_COUNT = 1_000_000
 
 
-def _check_no_nul(value: str) -> str:
-    # Postgres TEXT and JSONB cannot hold NUL: one would fail the whole report's write, not just this field.
-    if "\x00" in value:
-        raise ValueError("NUL is not allowed")
-    return value
-
-
-_NoNul = AfterValidator(_check_no_nul)
-_DetailText = Annotated[str, StringConstraints(max_length=MAX_JOB_DETAIL_CHARS), _NoNul]
-_WordText = Annotated[str, StringConstraints(max_length=64), _NoNul]
-_AcceleratorName = Annotated[str, StringConstraints(min_length=1, max_length=64), _NoNul]
+_DetailText = Annotated[str, StringConstraints(max_length=MAX_JOB_DETAIL_CHARS), NoNul]
+_WordText = Annotated[str, StringConstraints(max_length=64), NoNul]
+_AcceleratorName = Annotated[str, StringConstraints(min_length=1, max_length=64), NoNul]
 #: Finite only: the store writes it as JSON.
 _AcceleratorCount = Annotated[float, Field(ge=0, le=MAX_JOB_COUNT, allow_inf_nan=False)]
-_ScopeName = Annotated[str, StringConstraints(min_length=1, max_length=253), _NoNul]
+_ScopeName = Annotated[str, StringConstraints(min_length=1, max_length=253), NoNul]
 
 
 class SchedulerKind(StrEnum):
@@ -126,13 +118,13 @@ class QueuedJob(BaseModel):
     exit_reason: _WordText | None = None
     #: The pod, for a job sent without a run id (D10): the server finds its run by the pod its writer beat named
     #: (`run_writers` pod_uid = `job_id`, else namespace and name). None: not a Kubernetes pod.
-    k8s_namespace: Annotated[str, StringConstraints(max_length=MAX_NAMESPACE_CHARS), _NoNul] | None = None
-    pod_name: Annotated[str, StringConstraints(max_length=MAX_POD_NAME_CHARS), _NoNul] | None = None
+    k8s_namespace: Annotated[str, StringConstraints(max_length=MAX_NAMESPACE_CHARS), NoNul] | None = None
+    pod_name: Annotated[str, StringConstraints(max_length=MAX_POD_NAME_CHARS), NoNul] | None = None
     #: The id the job's own processes carry when `job_id` is another one (Ray: the hex job id its workers see as
     #: `RAY_JOB_ID`, beside `job_id` = its submission id). The occupancy join ties a GPU process to the job by it
     #: (`MatchRule.RAY`). None: the scheduler names none, or the job has not started a process yet.
     process_job_id: (
-        Annotated[str, StringConstraints(min_length=1, max_length=MAX_PROCESS_JOB_ID_CHARS), _NoNul] | None
+        Annotated[str, StringConstraints(min_length=1, max_length=MAX_PROCESS_JOB_ID_CHARS), NoNul] | None
     ) = None
 
     @field_validator("env")
@@ -153,9 +145,9 @@ class MachineHold(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     #: Who held it, in the scheduler's words. None: it names no one (a plain cordon).
-    by: Annotated[str, StringConstraints(max_length=MAX_HOLD_BY_CHARS), _NoNul] | None = None
+    by: Annotated[str, StringConstraints(max_length=MAX_HOLD_BY_CHARS), NoNul] | None = None
     #: Why (a Slurm reason, a taint's key and value). None: it gives none.
-    reason: Annotated[str, StringConstraints(max_length=MAX_HOLD_REASON_CHARS), _NoNul] | None = None
+    reason: Annotated[str, StringConstraints(max_length=MAX_HOLD_REASON_CHARS), NoNul] | None = None
     #: Since when, if the scheduler says (a taint's `timeAdded`, Slurm's reason time), with its offset.
     since: AwareDatetime | None = None
     #: True only for Probe's own taint or drain reason: `probe compute enable` lifts only those.

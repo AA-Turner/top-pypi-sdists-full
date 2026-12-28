@@ -135,15 +135,16 @@ enum Family {
 }
 
 fn family(target: &str) -> Option<Family> {
-    if target.ends_with("-unknown-linux-gnu") {
+    let parsed = crate::core::TargetTriple::from_triple(target).ok()?;
+    if parsed.is_linux_gnu() {
         Some(Family::LinuxGnu)
-    } else if target.ends_with("-unknown-linux-musl") {
+    } else if parsed.is_linux_musl() {
         Some(Family::LinuxMusl)
-    } else if matches!(target, "x86_64-apple-darwin" | "aarch64-apple-darwin") {
+    } else if parsed.is_darwin() {
         Some(Family::Darwin)
-    } else if target == crate::fetch::mingw_w64_gcc::MINGW_W64_GCC_TARGET {
+    } else if parsed == crate::core::TargetTriple::X86_64_PC_WINDOWS_GNU {
         Some(Family::WindowsGnu)
-    } else if matches!(target, "x86_64-pc-windows-msvc" | "aarch64-pc-windows-msvc") {
+    } else if parsed.is_windows_msvc() {
         Some(Family::WindowsMsvc)
     } else {
         None
@@ -363,6 +364,7 @@ fn elf_search_args(sysroot: &Path) -> Vec<String> {
     args
 }
 
+#[expect(clippy::wildcard_enum_match_arm, reason = "baseline, soldr#5136")]
 async fn prepare_darwin(
     paths: &SoldrPaths,
     fuse: Fuse,
@@ -385,7 +387,9 @@ async fn prepare_darwin(
 }
 
 fn darwin_link_args(target: &str, sdk: &Path) -> Vec<String> {
-    let arch = if target.starts_with("aarch64") {
+    let arch = if crate::core::TargetTriple::from_triple(target)
+        .is_ok_and(crate::core::TargetTriple::is_aarch64)
+    {
         "arm64"
     } else {
         "x86_64"
@@ -403,6 +407,7 @@ fn darwin_link_args(target: &str, sdk: &Path) -> Vec<String> {
     ]
 }
 
+#[expect(clippy::wildcard_enum_match_arm, reason = "baseline, soldr#5136")]
 async fn prepare_windows_gnu(
     paths: &SoldrPaths,
     fuse: Fuse,
@@ -440,17 +445,18 @@ async fn prepare_windows_gnu(
     }
 }
 
+#[expect(clippy::wildcard_enum_match_arm, reason = "baseline, soldr#5136")]
 async fn prepare_msvc(
     paths: &SoldrPaths,
     fuse: Fuse,
     target: &str,
 ) -> Result<PreparedLinker, SoldrError> {
     let xwin = crate::fetch::xwin_cache::ensure_xwin_cache(paths, target).await?;
-    let lib_dirs = crate::blessed_build::xwin_lib_dirs(&xwin, target);
+    let lib_dirs = crate::blessed_build::xwin_lib_dirs(xwin.as_path(), target);
     if lib_dirs.is_empty() {
         return Err(SoldrError::Other(format!(
             "soldr link: the xwin MSVC SDK at {} has no libraries for `{target}`",
-            xwin.display()
+            xwin.as_path().display()
         )));
     }
     let llvm_bin = crate::fetch::ensure_llvm_toolchain(paths).await?;
@@ -473,7 +479,9 @@ async fn prepare_msvc(
     };
     // The same compiler-rt builtins the cc driver's lld-link shim carries
     // (__udivti3 and friends from C objects), soldr#4281.
-    let builtins = if target == "x86_64-pc-windows-msvc" {
+    let builtins = if crate::core::TargetTriple::from_triple(target).ok()
+        == Some(crate::core::TargetTriple::X86_64_PC_WINDOWS_MSVC)
+    {
         let resource = crate::fetch::msvc_resources::ensure(paths, &llvm_bin, target).await?;
         Some(resource.join("lib/windows/clang_rt.builtins-x86_64.lib"))
     } else {
@@ -483,12 +491,14 @@ async fn prepare_msvc(
     Ok(PreparedLinker {
         program,
         args,
-        sysroot: Some(xwin),
+        sysroot: Some(xwin.into_path_buf()),
     })
 }
 
 fn msvc_link_args(target: &str, lib_dirs: &[PathBuf], builtins: Option<&Path>) -> Vec<String> {
-    let machine = if target.starts_with("aarch64") {
+    let machine = if crate::core::TargetTriple::from_triple(target)
+        .is_ok_and(crate::core::TargetTriple::is_aarch64)
+    {
         "ARM64"
     } else {
         "X64"
@@ -526,11 +536,10 @@ fn host_tool(name: &str) -> Result<PathBuf, SoldrError> {
 /// rustup's bundled `rust-lld` for the active toolchain.
 fn rust_lld() -> Result<PathBuf, SoldrError> {
     let rustc = crate::binaries::resolve_toolchain_binary("rustc")?;
-    let sysroot = crate::platform::wait::output_for(
-        Command::new(&rustc).args(["--print", "sysroot"]),
-        crate::platform::wait::PROBE,
-    )
-    .map_err(|error| SoldrError::Other(format!("--fuse=rust-lld: {error}")))?;
+    let mut command = crate::core::tools::rustc::Rustc::new(&rustc)
+        .render_request(crate::core::tools::rustc::Request::PrintSysroot);
+    let sysroot = crate::platform::wait::output_for(&mut command, crate::platform::wait::PROBE)
+        .map_err(|error| SoldrError::Other(format!("--fuse=rust-lld: {error}")))?;
     let sysroot = PathBuf::from(String::from_utf8_lossy(&sysroot.stdout).trim());
     let host = crate::fetch::cmake_tools::current_host_triple();
     let path = sysroot

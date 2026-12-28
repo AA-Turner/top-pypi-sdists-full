@@ -19,13 +19,13 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use crate::core::SoldrError;
 
-pub(crate) use super::cook_sibling_seed_build_dir::{
-    auto_seed_for_workspace, maybe_auto_seed_from_sibling, sibling_seed_enabled,
-};
+pub(crate) use super::cook_sibling_seed_build_dir::maybe_auto_seed_from_sibling;
+#[cfg(test)]
+pub(crate) use super::cook_sibling_seed_build_dir::{auto_seed_for_workspace, AutoSeedInputs};
 
 use super::cook_sibling_seed_build_dir::{has_build_dir_new_layout, seed_build_dir_new_layout};
 
@@ -39,7 +39,7 @@ pub struct SiblingSeedOptions {
     /// Destination `target/` root directory.
     pub dest_target: PathBuf,
     /// Optional target triple subdirectory (e.g. `x86_64-unknown-linux-gnu`).
-    pub target_triple: Option<String>,
+    pub target_triple: Option<crate::core::TargetSpec>,
     /// Cargo profile directory name (`debug`, `release`, or custom profile).
     pub profile: String,
     /// Resolved `CARGO_HOME` for the destination build.
@@ -77,30 +77,25 @@ struct UnitCandidate {
 }
 
 /// Discover sibling git worktrees for `workspace_root` via `git worktree list --porcelain`.
-pub fn discover_sibling_worktrees(workspace_root: &Path) -> Result<Vec<PathBuf>, SoldrError> {
-    let mut cmd = std::process::Command::new("git");
-    cmd.current_dir(workspace_root)
-        .args(["worktree", "list", "--porcelain"]);
-    let output = crate::platform::wait::output_for(&mut cmd, Duration::from_secs(10))
-        .map_err(|err| SoldrError::Other(format!("git worktree list failed: {err}")))?;
-    if !output.status.success() {
-        return Err(SoldrError::Other(format!(
-            "git worktree list exited with {}: {}",
-            output.status,
-            String::from_utf8_lossy(&output.stderr).trim()
-        )));
-    }
+pub async fn discover_sibling_worktrees(workspace_root: &Path) -> Result<Vec<PathBuf>, SoldrError> {
+    let git = crate::core::tools::git::Git::with_deadline(
+        workspace_root,
+        crate::core::tools::git::ProbeDeadline::Attestation,
+    );
+    let listed = git
+        .worktree_roots()
+        .await
+        .map_err(|err| SoldrError::CommandFailed {
+            message: format!("git worktree list failed: {err}"),
+        })?;
     let self_canon = normalize_path(workspace_root);
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let worktrees: Vec<(PathBuf, PathBuf)> = stdout
-        .lines()
-        .filter_map(|line| line.strip_prefix("worktree "))
-        .map(|rest| {
-            let candidate = PathBuf::from(rest.trim());
+    let worktrees: Vec<(PathBuf, PathBuf)> = listed
+        .into_iter()
+        .filter(|candidate| candidate.is_dir())
+        .map(|candidate| {
             let canon = normalize_path(&candidate);
             (candidate, canon)
         })
-        .filter(|(candidate, _)| candidate.is_dir())
         .collect();
     // Identify the worktree containing `workspace_root` (deepest matching prefix)
     // so a nested standalone workspace such as `dylints/soldr_dylints` never treats
@@ -150,14 +145,18 @@ where
     F: FnMut(&str) -> Result<(), SoldrError>,
 {
     let started = Instant::now();
+    let target_triple_str = opts
+        .target_triple
+        .as_ref()
+        .map(crate::core::TargetSpec::triple);
     let src_profile = resolve_profile_dir(
         &opts.sibling_target,
-        opts.target_triple.as_deref(),
+        target_triple_str.as_deref(),
         &opts.profile,
     );
     let dst_profile = resolve_profile_dir(
         &opts.dest_target,
-        opts.target_triple.as_deref(),
+        target_triple_str.as_deref(),
         &opts.profile,
     );
     let src_deps = src_profile.join("deps");
@@ -269,11 +268,15 @@ pub(crate) fn run_cook_from_sibling(
         .map(PathBuf::from)
         .unwrap_or_else(|| manifest_dir.join("target"));
     let dest_cargo_home = resolve_active_cargo_home()?;
+    let parsed_target = target_triple
+        .map(crate::core::TargetSpec::parse)
+        .transpose()
+        .map_err(|err| SoldrError::Other(format!("invalid sibling-seed target: {err}")))?;
     seed_registry_and_git_units_from_sibling(&SiblingSeedOptions {
         sibling_workspace,
         sibling_target,
         dest_target,
-        target_triple: target_triple.map(str::to_owned),
+        target_triple: parsed_target,
         profile: profile.to_owned(),
         dest_cargo_home,
         sibling_cargo_home: None,
@@ -607,7 +610,10 @@ pub(super) fn contains_non_target_workspace_bytes(
     false
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "sibling seed staging threads candidate, paths, lock, and commit callback"
+)]
 fn stage_and_commit_unit<F>(
     candidate: &UnitCandidate,
     src_profile: &Path,

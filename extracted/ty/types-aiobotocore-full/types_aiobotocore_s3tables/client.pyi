@@ -29,8 +29,15 @@ from botocore.client import ClientMeta
 from botocore.errorfactory import BaseClientExceptions
 from botocore.exceptions import ClientError as BotocoreClientError
 
-from .paginator import ListNamespacesPaginator, ListTableBucketsPaginator, ListTablesPaginator
+from .paginator import (
+    ListNamespacesPaginator,
+    ListStorageLensConfigurationsPaginator,
+    ListTableBucketsPaginator,
+    ListTableMigrationsPaginator,
+    ListTablesPaginator,
+)
 from .type_defs import (
+    CompleteTableMigrationRequestTypeDef,
     CreateNamespaceRequestTypeDef,
     CreateNamespaceResponseTypeDef,
     CreateTableBucketRequestTypeDef,
@@ -38,6 +45,7 @@ from .type_defs import (
     CreateTableRequestTypeDef,
     CreateTableResponseTypeDef,
     DeleteNamespaceRequestTypeDef,
+    DeleteStorageLensConfigurationRequestTypeDef,
     DeleteTableBucketEncryptionRequestTypeDef,
     DeleteTableBucketMetricsConfigurationRequestTypeDef,
     DeleteTableBucketPolicyRequestTypeDef,
@@ -46,11 +54,18 @@ from .type_defs import (
     DeleteTablePolicyRequestTypeDef,
     DeleteTableReplicationRequestTypeDef,
     DeleteTableRequestTypeDef,
+    DisassociateTableReplicationRequestTypeDef,
     EmptyResponseMetadataTypeDef,
+    GetChannelRequestTypeDef,
+    GetChannelResponseTypeDef,
     GetNamespaceRequestTypeDef,
     GetNamespaceResponseTypeDef,
+    GetStorageLensConfigurationRequestTypeDef,
+    GetStorageLensConfigurationResponseTypeDef,
     GetTableBucketEncryptionRequestTypeDef,
     GetTableBucketEncryptionResponseTypeDef,
+    GetTableBucketLoggingRequestTypeDef,
+    GetTableBucketLoggingResponseTypeDef,
     GetTableBucketMaintenanceConfigurationRequestTypeDef,
     GetTableBucketMaintenanceConfigurationResponseTypeDef,
     GetTableBucketMetricsConfigurationRequestTypeDef,
@@ -71,6 +86,8 @@ from .type_defs import (
     GetTableMaintenanceJobStatusResponseTypeDef,
     GetTableMetadataLocationRequestTypeDef,
     GetTableMetadataLocationResponseTypeDef,
+    GetTableMigrationRequestTypeDef,
+    GetTableMigrationResponseTypeDef,
     GetTablePolicyRequestTypeDef,
     GetTablePolicyResponseTypeDef,
     GetTableRecordExpirationConfigurationRequestTypeDef,
@@ -87,13 +104,22 @@ from .type_defs import (
     GetTableStorageClassResponseTypeDef,
     ListNamespacesRequestTypeDef,
     ListNamespacesResponseTypeDef,
+    ListStorageLensConfigurationsRequestTypeDef,
+    ListStorageLensConfigurationsResponseTypeDef,
     ListTableBucketsRequestTypeDef,
     ListTableBucketsResponseTypeDef,
+    ListTableMigrationsRequestTypeDef,
+    ListTableMigrationsResponseTypeDef,
     ListTablesRequestTypeDef,
     ListTablesResponseTypeDef,
     ListTagsForResourceRequestTypeDef,
     ListTagsForResourceResponseTypeDef,
+    PutRowsRequestTypeDef,
+    PutRowsResponseTypeDef,
+    PutStorageLensConfigurationRequestTypeDef,
+    PutStorageLensConfigurationResponseTypeDef,
     PutTableBucketEncryptionRequestTypeDef,
+    PutTableBucketLoggingRequestTypeDef,
     PutTableBucketMaintenanceConfigurationRequestTypeDef,
     PutTableBucketMetricsConfigurationRequestTypeDef,
     PutTableBucketPolicyRequestTypeDef,
@@ -106,10 +132,16 @@ from .type_defs import (
     PutTableReplicationRequestTypeDef,
     PutTableReplicationResponseTypeDef,
     RenameTableRequestTypeDef,
+    StartTableMigrationRequestTypeDef,
+    StartTableMigrationResponseTypeDef,
+    SyncTableMigrationRequestTypeDef,
+    SyncTableMigrationResponseTypeDef,
     TagResourceRequestTypeDef,
     UntagResourceRequestTypeDef,
     UpdateTableMetadataLocationRequestTypeDef,
     UpdateTableMetadataLocationResponseTypeDef,
+    UpdateTableMigrationRequestTypeDef,
+    UpdateTableMigrationResponseTypeDef,
 )
 
 if sys.version_info >= (3, 12):
@@ -128,6 +160,7 @@ class Exceptions(BaseClientExceptions):
     InternalServerErrorException: type[BotocoreClientError]
     MethodNotAllowedException: type[BotocoreClientError]
     NotFoundException: type[BotocoreClientError]
+    ServiceUnavailableException: type[BotocoreClientError]
     TooManyRequestsException: type[BotocoreClientError]
 
 class S3TablesClient(AioBaseClient):
@@ -163,6 +196,16 @@ class S3TablesClient(AioBaseClient):
         """
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/s3tables/client/generate_presigned_url.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_s3tables/client/#generate_presigned_url)
+        """
+
+    async def complete_table_migration(
+        self, **kwargs: Unpack[CompleteTableMigrationRequestTypeDef]
+    ) -> EmptyResponseMetadataTypeDef:
+        """
+        Completes the migration of a table.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/s3tables/client/complete_table_migration.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_s3tables/client/#complete_table_migration)
         """
 
     async def create_namespace(
@@ -203,6 +246,16 @@ class S3TablesClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/s3tables/client/delete_namespace.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_s3tables/client/#delete_namespace)
+        """
+
+    async def delete_storage_lens_configuration(
+        self, **kwargs: Unpack[DeleteStorageLensConfigurationRequestTypeDef]
+    ) -> EmptyResponseMetadataTypeDef:
+        """
+        Deletes an Amazon S3 Storage Lens for Tables configuration.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/s3tables/client/delete_storage_lens_configuration.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_s3tables/client/#delete_storage_lens_configuration)
         """
 
     async def delete_table(
@@ -285,6 +338,27 @@ class S3TablesClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_s3tables/client/#delete_table_replication)
         """
 
+    async def disassociate_table_replication(
+        self, **kwargs: Unpack[DisassociateTableReplicationRequestTypeDef]
+    ) -> dict[str, Any]:
+        """
+        Disassociates a replica table from replication, making it a standalone writable
+        table.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/s3tables/client/disassociate_table_replication.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_s3tables/client/#disassociate_table_replication)
+        """
+
+    async def get_channel(
+        self, **kwargs: Unpack[GetChannelRequestTypeDef]
+    ) -> GetChannelResponseTypeDef:
+        """
+        Gets the current state of a table's channel in Amazon S3 Tables.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/s3tables/client/get_channel.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_s3tables/client/#get_channel)
+        """
+
     async def get_namespace(
         self, **kwargs: Unpack[GetNamespaceRequestTypeDef]
     ) -> GetNamespaceResponseTypeDef:
@@ -293,6 +367,16 @@ class S3TablesClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/s3tables/client/get_namespace.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_s3tables/client/#get_namespace)
+        """
+
+    async def get_storage_lens_configuration(
+        self, **kwargs: Unpack[GetStorageLensConfigurationRequestTypeDef]
+    ) -> GetStorageLensConfigurationResponseTypeDef:
+        """
+        Gets an Amazon S3 Storage Lens for Tables configuration.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/s3tables/client/get_storage_lens_configuration.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_s3tables/client/#get_storage_lens_configuration)
         """
 
     async def get_table(self, **kwargs: Unpack[GetTableRequestTypeDef]) -> GetTableResponseTypeDef:
@@ -321,6 +405,16 @@ class S3TablesClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/s3tables/client/get_table_bucket_encryption.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_s3tables/client/#get_table_bucket_encryption)
+        """
+
+    async def get_table_bucket_logging(
+        self, **kwargs: Unpack[GetTableBucketLoggingRequestTypeDef]
+    ) -> GetTableBucketLoggingResponseTypeDef:
+        """
+        Gets the server access logging configuration for a table bucket.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/s3tables/client/get_table_bucket_logging.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_s3tables/client/#get_table_bucket_logging)
         """
 
     async def get_table_bucket_maintenance_configuration(
@@ -415,6 +509,17 @@ class S3TablesClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_s3tables/client/#get_table_metadata_location)
         """
 
+    async def get_table_migration(
+        self, **kwargs: Unpack[GetTableMigrationRequestTypeDef]
+    ) -> GetTableMigrationResponseTypeDef:
+        """
+        Gets the details of a migration, including its state, the reason it failed, its
+        statistics and the location of its reports.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/s3tables/client/get_table_migration.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_s3tables/client/#get_table_migration)
+        """
+
     async def get_table_policy(
         self, **kwargs: Unpack[GetTablePolicyRequestTypeDef]
     ) -> GetTablePolicyResponseTypeDef:
@@ -488,6 +593,17 @@ class S3TablesClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_s3tables/client/#list_namespaces)
         """
 
+    async def list_storage_lens_configurations(
+        self, **kwargs: Unpack[ListStorageLensConfigurationsRequestTypeDef]
+    ) -> ListStorageLensConfigurationsResponseTypeDef:
+        """
+        Lists the Amazon S3 Storage Lens for Tables configurations in your account
+        whose home Region is the Region that you send the request to.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/s3tables/client/list_storage_lens_configurations.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_s3tables/client/#list_storage_lens_configurations)
+        """
+
     async def list_table_buckets(
         self, **kwargs: Unpack[ListTableBucketsRequestTypeDef]
     ) -> ListTableBucketsResponseTypeDef:
@@ -496,6 +612,17 @@ class S3TablesClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/s3tables/client/list_table_buckets.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_s3tables/client/#list_table_buckets)
+        """
+
+    async def list_table_migrations(
+        self, **kwargs: Unpack[ListTableMigrationsRequestTypeDef]
+    ) -> ListTableMigrationsResponseTypeDef:
+        """
+        Lists the migrations whose destination is in a table bucket, a namespace or a
+        table.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/s3tables/client/list_table_migrations.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_s3tables/client/#list_table_migrations)
         """
 
     async def list_tables(
@@ -518,6 +645,26 @@ class S3TablesClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_s3tables/client/#list_tags_for_resource)
         """
 
+    async def put_rows(self, **kwargs: Unpack[PutRowsRequestTypeDef]) -> PutRowsResponseTypeDef:
+        """
+        The <code>PutRows</code> operation writes rows to a channel of a table in
+        Amazon S3 Tables, so that you can stream data into the table.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/s3tables/client/put_rows.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_s3tables/client/#put_rows)
+        """
+
+    async def put_storage_lens_configuration(
+        self, **kwargs: Unpack[PutStorageLensConfigurationRequestTypeDef]
+    ) -> PutStorageLensConfigurationResponseTypeDef:
+        """
+        Creates a new Amazon S3 Storage Lens for Tables configuration, or replaces an
+        existing configuration that has the same ID.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/s3tables/client/put_storage_lens_configuration.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_s3tables/client/#put_storage_lens_configuration)
+        """
+
     async def put_table_bucket_encryption(
         self, **kwargs: Unpack[PutTableBucketEncryptionRequestTypeDef]
     ) -> EmptyResponseMetadataTypeDef:
@@ -526,6 +673,17 @@ class S3TablesClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/s3tables/client/put_table_bucket_encryption.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_s3tables/client/#put_table_bucket_encryption)
+        """
+
+    async def put_table_bucket_logging(
+        self, **kwargs: Unpack[PutTableBucketLoggingRequestTypeDef]
+    ) -> EmptyResponseMetadataTypeDef:
+        """
+        Sets, updates, or removes the server access logging configuration for a table
+        bucket.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/s3tables/client/put_table_bucket_logging.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_s3tables/client/#put_table_bucket_logging)
         """
 
     async def put_table_bucket_maintenance_configuration(
@@ -632,6 +790,28 @@ class S3TablesClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_s3tables/client/#rename_table)
         """
 
+    async def start_table_migration(
+        self, **kwargs: Unpack[StartTableMigrationRequestTypeDef]
+    ) -> StartTableMigrationResponseTypeDef:
+        """
+        Starts migrating an Amazon Web Services Glue Data Catalog table into a new
+        table in a table bucket.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/s3tables/client/start_table_migration.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_s3tables/client/#start_table_migration)
+        """
+
+    async def sync_table_migration(
+        self, **kwargs: Unpack[SyncTableMigrationRequestTypeDef]
+    ) -> SyncTableMigrationResponseTypeDef:
+        """
+        Migrates the changes in the source table since the previous start or sync, such
+        as added and deleted source objects, into the destination table.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/s3tables/client/sync_table_migration.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_s3tables/client/#sync_table_migration)
+        """
+
     async def tag_resource(self, **kwargs: Unpack[TagResourceRequestTypeDef]) -> dict[str, Any]:
         """
         Applies one or more user-defined tags to an Amazon S3 Tables resource or
@@ -659,6 +839,16 @@ class S3TablesClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_s3tables/client/#update_table_metadata_location)
         """
 
+    async def update_table_migration(
+        self, **kwargs: Unpack[UpdateTableMigrationRequestTypeDef]
+    ) -> UpdateTableMigrationResponseTypeDef:
+        """
+        Requests a state change for a migration.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/s3tables/client/update_table_migration.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_s3tables/client/#update_table_migration)
+        """
+
     @overload  # type: ignore[override]
     def get_paginator(  # type: ignore[override]
         self, operation_name: Literal["list_namespaces"]
@@ -672,8 +862,30 @@ class S3TablesClient(AioBaseClient):
 
     @overload  # type: ignore[override]
     def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_storage_lens_configurations"]
+    ) -> ListStorageLensConfigurationsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/s3tables/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_s3tables/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
         self, operation_name: Literal["list_table_buckets"]
     ) -> ListTableBucketsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/s3tables/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_s3tables/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_table_migrations"]
+    ) -> ListTableMigrationsPaginator:
         """
         Create a paginator for an operation.
 

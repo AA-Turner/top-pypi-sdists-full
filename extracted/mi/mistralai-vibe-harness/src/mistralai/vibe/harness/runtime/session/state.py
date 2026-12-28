@@ -435,6 +435,48 @@ def _drop_unattributed_task_prompt(config: object) -> object:
     return {**config, "settings": {**settings, "prompts": prompts}}
 
 
+def _name_retained_message_commands(outbox: object, receipts: object) -> object:
+    """Name the command of each user message in a batch an earlier release retained.
+
+    Earlier releases kept no command for a message's entry: their host published the message's
+    own row under the command's id, so a retained batch that a later release publishes must use
+    that id too, or the message shows twice. The accepted command's receipt names the entry.
+    """
+
+    if not isinstance(outbox, list) or not isinstance(receipts, dict):
+        return outbox
+    # The host's command answers are kept under `buffered:` and the id the host gave the command.
+    commands = {
+        result["message_entry_id"]: key.removeprefix("buffered:")
+        for key, result in receipts.items()
+        if key.startswith("buffered:")
+        and isinstance(result, dict)
+        and result.get("type") == "accepted"
+        and isinstance(result.get("message_entry_id"), str)
+    }
+    named: list[object] = []
+    for batch in outbox:
+        events = batch.get("events") if isinstance(batch, dict) else None
+        if (
+            not isinstance(batch, dict)
+            or "message_commands" in batch
+            or not isinstance(events, list)
+        ):
+            named.append(batch)
+            continue
+        found = {
+            entry["id"]: commands[entry["id"]]
+            for event in events
+            if isinstance(event, dict)
+            and event.get("type") in {"history_entry_added", "history_entry_completed"}
+            and isinstance(entry := event.get("entry"), dict)
+            and entry.get("role") == "user"
+            and entry.get("id") in commands
+        }
+        named.append({**batch, "message_commands": found} if found else batch)
+    return named
+
+
 def _name_saved_task_recipients(pending: object) -> object:
     """Give buffered agent input saved by earlier releases the task context it now requires.
 
@@ -518,6 +560,14 @@ class RuntimeSessionState(RuntimeModel):
     # Keyed by `{turn_id}:{call_id}`; holds Core-executed tool calls until they end.
     genai_core_tool_operations: dict[str, GenAICoreToolOperation] = Field(
         default_factory=dict, exclude_if=lambda operations: not operations
+    )
+    # When the executor started a traced pre-tool Hook, keyed by its Action id while
+    # `pending_command` holds its result, or by `{turn_id}:{call_id}` while Core writes a
+    # large skipped or failed result to a file before committing it: a call the Hook settles
+    # without running starts its span there. At the top level, so a Runtime that predates it
+    # still restores the state.
+    genai_staged_hook_starts: dict[str, int] = Field(
+        default_factory=dict, exclude_if=lambda starts: not starts
     )
     latest_terminal_turn_id: str | None = None
     pending_result_turns: list[str] = Field(default_factory=list)
@@ -604,6 +654,10 @@ class RuntimeSessionState(RuntimeModel):
                 for revision, definition in definitions.items()
             }
         receipts = filled.get("command_receipts")
+        if "event_outbox" in filled:
+            filled["event_outbox"] = _name_retained_message_commands(
+                filled["event_outbox"], receipts
+            )
         if "command_receipt_order" not in filled and isinstance(receipts, dict):
             # Receipts were kept in insertion order before the order was stored.
             filled["command_receipt_order"] = list(receipts)

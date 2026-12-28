@@ -9,6 +9,7 @@ from attrs import define as _attrs_define
 from ..models.bulk_job_params_canonical_host import BulkJobParamsCanonicalHost
 from ..models.bulk_job_params_core import BulkJobParamsCore
 from ..models.bulk_job_params_mode import BulkJobParamsMode
+from ..models.bulk_job_params_reason_code import BulkJobParamsReasonCode
 from ..models.bulk_job_params_ring import BulkJobParamsRing
 from ..types import UNSET, Unset
 
@@ -27,6 +28,8 @@ class BulkJobParams:
     it.
 
         Attributes:
+            reason_code (BulkJobParamsReasonCode | Unset): site_delete only. Why the sites are deleted. Optional.
+            reason_note (str | Unset): The customer's own words. Optional.
             slug (str | Unset):  Example: wordpress-seo.
             slugs (list[str] | Unset):  Example: ['wordpress-seo', 'wp-super-cache'].
             search (str | Unset): `wp_search_replace` only. The exact text to find. ⛔ Free text rather than a slug — a
@@ -74,6 +77,8 @@ class BulkJobParams:
                 applied (or reverted) on each site.
     """
 
+    reason_code: BulkJobParamsReasonCode | Unset = UNSET
+    reason_note: str | Unset = UNSET
     slug: str | Unset = UNSET
     slugs: list[str] | Unset = UNSET
     search: str | Unset = UNSET
@@ -95,6 +100,12 @@ class BulkJobParams:
     measures: list[str] | Unset = UNSET
 
     def to_dict(self) -> dict[str, Any]:
+        reason_code: str | Unset = UNSET
+        if not isinstance(self.reason_code, Unset):
+            reason_code = self.reason_code.value
+
+        reason_note = self.reason_note
+
         slug = self.slug
 
         slugs: list[str] | Unset = UNSET
@@ -152,6 +163,10 @@ class BulkJobParams:
         field_dict: dict[str, Any] = {}
 
         field_dict.update({})
+        if reason_code is not UNSET:
+            field_dict["reason_code"] = reason_code
+        if reason_note is not UNSET:
+            field_dict["reason_note"] = reason_note
         if slug is not UNSET:
             field_dict["slug"] = slug
         if slugs is not UNSET:
@@ -196,6 +211,15 @@ class BulkJobParams:
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         d = dict(src_dict)
+        _reason_code = d.pop("reason_code", UNSET)
+        reason_code: BulkJobParamsReasonCode | Unset
+        if isinstance(_reason_code, Unset):
+            reason_code = UNSET
+        else:
+            reason_code = BulkJobParamsReasonCode(_reason_code)
+
+        reason_note = d.pop("reason_note", UNSET)
+
         slug = d.pop("slug", UNSET)
 
         slugs = cast(list[str], d.pop("slugs", UNSET))
@@ -260,6 +284,8 @@ class BulkJobParams:
         measures = cast(list[str], d.pop("measures", UNSET))
 
         bulk_job_params = cls(
+            reason_code=reason_code,
+            reason_note=reason_note,
             slug=slug,
             slugs=slugs,
             search=search,

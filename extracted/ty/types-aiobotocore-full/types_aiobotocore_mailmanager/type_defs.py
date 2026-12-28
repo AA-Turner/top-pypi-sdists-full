@@ -27,6 +27,8 @@ from .literals import (
     ArchiveBooleanOperatorType,
     ArchiveStateType,
     ArchiveStringEmailAttributeType,
+    ArchiveThreadLinkStateType,
+    ArchiveThreadStatusType,
     ExportStateType,
     ImportDataTypeType,
     ImportJobStatusType,
@@ -74,6 +76,8 @@ __all__ = (
     "AddonSubscriptionTypeDef",
     "AddressFilterTypeDef",
     "AddressListTypeDef",
+    "AgentCoreHarnessReplyEngineTypeDef",
+    "AgentCoreRuntimeReplyEngineTypeDef",
     "AnalysisTypeDef",
     "ArchiveActionTypeDef",
     "ArchiveBooleanExpressionTypeDef",
@@ -83,10 +87,12 @@ __all__ = (
     "ArchiveFiltersOutputTypeDef",
     "ArchiveFiltersTypeDef",
     "ArchiveFiltersUnionTypeDef",
+    "ArchiveMessageThreadTypeDef",
     "ArchiveRetentionTypeDef",
     "ArchiveStringExpressionOutputTypeDef",
     "ArchiveStringExpressionTypeDef",
     "ArchiveStringToEvaluateTypeDef",
+    "ArchiveThreadMessageTypeDef",
     "ArchiveTypeDef",
     "BounceActionTypeDef",
     "CreateAddonInstanceRequestTypeDef",
@@ -183,6 +189,7 @@ __all__ = (
     "IngressTlsProtocolExpressionTypeDef",
     "IngressTlsProtocolToEvaluateTypeDef",
     "InvokeLambdaActionTypeDef",
+    "LambdaReplyEngineTypeDef",
     "ListAddonInstancesRequestPaginateTypeDef",
     "ListAddonInstancesRequestTypeDef",
     "ListAddonInstancesResponseTypeDef",
@@ -242,6 +249,8 @@ __all__ = (
     "ReplaceRecipientActionOutputTypeDef",
     "ReplaceRecipientActionTypeDef",
     "ReplaceRecipientActionUnionTypeDef",
+    "ReplyActionTypeDef",
+    "ReplyEngineTypeDef",
     "ResponseMetadataTypeDef",
     "RowTypeDef",
     "RuleActionOutputTypeDef",
@@ -342,6 +351,16 @@ class AddressListTypeDef(TypedDict):
     LastUpdatedTimestamp: datetime
 
 
+class AgentCoreHarnessReplyEngineTypeDef(TypedDict):
+    AgentHarnessArn: str
+    HarnessQualifier: NotRequired[str]
+
+
+class AgentCoreRuntimeReplyEngineTypeDef(TypedDict):
+    AgentRuntimeArn: str
+    RuntimeQualifier: NotRequired[str]
+
+
 class AnalysisTypeDef(TypedDict):
     Analyzer: str
     ResultField: str
@@ -354,6 +373,13 @@ class ArchiveActionTypeDef(TypedDict):
 
 class ArchiveBooleanToEvaluateTypeDef(TypedDict):
     Attribute: NotRequired[Literal["HAS_ATTACHMENTS"]]
+
+
+class ArchiveThreadMessageTypeDef(TypedDict):
+    ArchivedMessageId: str
+    ReceivedTimestamp: datetime
+    LinkState: ArchiveThreadLinkStateType
+    ParentArchivedMessageId: NotRequired[str]
 
 
 class ArchiveRetentionTypeDef(TypedDict):
@@ -602,6 +628,8 @@ IngressPointTypeDef = TypedDict(
         "Status": IngressPointStatusType,
         "Type": IngressPointTypeType,
         "ARecord": NotRequired[str],
+        "RuleSetId": NotRequired[str],
+        "TrafficPolicyId": NotRequired[str],
     },
 )
 
@@ -616,6 +644,10 @@ class InvokeLambdaActionTypeDef(TypedDict):
     RoleArn: str
     ActionFailurePolicy: NotRequired[ActionFailurePolicyType]
     RetryTimeMinutes: NotRequired[int]
+
+
+class LambdaReplyEngineTypeDef(TypedDict):
+    FunctionArn: str
 
 
 class PaginatorConfigTypeDef(TypedDict):
@@ -684,6 +716,7 @@ class RelayTypeDef(TypedDict):
 
 
 class ListRuleSetsRequestTypeDef(TypedDict):
+    Filter: NotRequired[Mapping[Literal["CONTAINS_ACTION_TYPE"], str]]
     NextToken: NotRequired[str]
     PageSize: NotRequired[int]
 
@@ -842,6 +875,11 @@ class RuleVerdictToEvaluateTypeDef(TypedDict):
 class ArchiveBooleanExpressionTypeDef(TypedDict):
     Evaluate: ArchiveBooleanToEvaluateTypeDef
     Operator: ArchiveBooleanOperatorType
+
+
+class ArchiveMessageThreadTypeDef(TypedDict):
+    Status: ArchiveThreadStatusType
+    Messages: list[ArchiveThreadMessageTypeDef]
 
 
 class UpdateArchiveRequestTypeDef(TypedDict):
@@ -1070,6 +1108,8 @@ class RowTypeDef(TypedDict):
     HasAttachments: NotRequired[bool]
     ReceivedHeaders: NotRequired[list[str]]
     InReplyTo: NotRequired[str]
+    ReplyTo: NotRequired[list[str]]
+    References: NotRequired[list[str]]
     XMailer: NotRequired[str]
     XOriginalMailer: NotRequired[str]
     XPriority: NotRequired[str]
@@ -1091,13 +1131,6 @@ class ExportSummaryTypeDef(TypedDict):
 
 class GetArchiveMessageContentResponseTypeDef(TypedDict):
     Body: MessageBodyTypeDef
-    ResponseMetadata: ResponseMetadataTypeDef
-
-
-class GetArchiveMessageResponseTypeDef(TypedDict):
-    MessageDownloadLink: str
-    Metadata: MetadataTypeDef
-    Envelope: EnvelopeTypeDef
     ResponseMetadata: ResponseMetadataTypeDef
 
 
@@ -1169,6 +1202,12 @@ class IngressTlsProtocolExpressionTypeDef(TypedDict):
     Value: IngressTlsProtocolAttributeType
 
 
+class ReplyEngineTypeDef(TypedDict):
+    Lambda: NotRequired[LambdaReplyEngineTypeDef]
+    AgentCoreRuntime: NotRequired[AgentCoreRuntimeReplyEngineTypeDef]
+    AgentCoreHarness: NotRequired[AgentCoreHarnessReplyEngineTypeDef]
+
+
 class ListAddonInstancesRequestPaginateTypeDef(TypedDict):
     PaginationConfig: NotRequired[PaginatorConfigTypeDef]
 
@@ -1215,6 +1254,7 @@ class ListRelaysRequestPaginateTypeDef(TypedDict):
 
 
 class ListRuleSetsRequestPaginateTypeDef(TypedDict):
+    Filter: NotRequired[Mapping[Literal["CONTAINS_ACTION_TYPE"], str]]
     PaginationConfig: NotRequired[PaginatorConfigTypeDef]
 
 
@@ -1257,21 +1297,6 @@ RelayAuthenticationUnionTypeDef = Union[
 ReplaceRecipientActionUnionTypeDef = Union[
     ReplaceRecipientActionTypeDef, ReplaceRecipientActionOutputTypeDef
 ]
-
-
-class RuleActionOutputTypeDef(TypedDict):
-    Drop: NotRequired[dict[str, Any]]
-    Relay: NotRequired[RelayActionTypeDef]
-    Archive: NotRequired[ArchiveActionTypeDef]
-    WriteToS3: NotRequired[S3ActionTypeDef]
-    Send: NotRequired[SendActionTypeDef]
-    AddHeader: NotRequired[AddHeaderActionTypeDef]
-    ReplaceRecipient: NotRequired[ReplaceRecipientActionOutputTypeDef]
-    DeliverToMailbox: NotRequired[DeliverToMailboxActionTypeDef]
-    DeliverToQBusiness: NotRequired[DeliverToQBusinessActionTypeDef]
-    PublishToSns: NotRequired[SnsActionTypeDef]
-    Bounce: NotRequired[BounceActionTypeDef]
-    InvokeLambda: NotRequired[InvokeLambdaActionTypeDef]
 
 
 class RuleBooleanToEvaluateOutputTypeDef(TypedDict):
@@ -1334,6 +1359,14 @@ class RuleVerdictExpressionTypeDef(TypedDict):
     Evaluate: RuleVerdictToEvaluateTypeDef
     Operator: RuleVerdictOperatorType
     Values: Sequence[RuleVerdictType]
+
+
+class GetArchiveMessageResponseTypeDef(TypedDict):
+    MessageDownloadLink: str
+    Metadata: MetadataTypeDef
+    Envelope: EnvelopeTypeDef
+    Thread: ArchiveMessageThreadTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
 
 
 class ArchiveFilterConditionOutputTypeDef(TypedDict):
@@ -1399,6 +1432,15 @@ class IngressBooleanToEvaluateTypeDef(TypedDict):
     IsInAddressList: NotRequired[IngressIsInAddressListUnionTypeDef]
 
 
+class ReplyActionTypeDef(TypedDict):
+    RoleArn: str
+    Engine: ReplyEngineTypeDef
+    FromEmailAddress: str
+    ActionFailurePolicy: NotRequired[ActionFailurePolicyType]
+    RetryTimeMinutes: NotRequired[int]
+    ConfigurationSetName: NotRequired[str]
+
+
 class CreateRelayRequestTypeDef(TypedDict):
     RelayName: str
     ServerName: str
@@ -1414,21 +1456,6 @@ class UpdateRelayRequestTypeDef(TypedDict):
     ServerName: NotRequired[str]
     ServerPort: NotRequired[int]
     Authentication: NotRequired[RelayAuthenticationUnionTypeDef]
-
-
-class RuleActionTypeDef(TypedDict):
-    Drop: NotRequired[Mapping[str, Any]]
-    Relay: NotRequired[RelayActionTypeDef]
-    Archive: NotRequired[ArchiveActionTypeDef]
-    WriteToS3: NotRequired[S3ActionTypeDef]
-    Send: NotRequired[SendActionTypeDef]
-    AddHeader: NotRequired[AddHeaderActionTypeDef]
-    ReplaceRecipient: NotRequired[ReplaceRecipientActionUnionTypeDef]
-    DeliverToMailbox: NotRequired[DeliverToMailboxActionTypeDef]
-    DeliverToQBusiness: NotRequired[DeliverToQBusinessActionTypeDef]
-    PublishToSns: NotRequired[SnsActionTypeDef]
-    Bounce: NotRequired[BounceActionTypeDef]
-    InvokeLambda: NotRequired[InvokeLambdaActionTypeDef]
 
 
 class RuleBooleanExpressionOutputTypeDef(TypedDict):
@@ -1491,7 +1518,38 @@ class PolicyConditionOutputTypeDef(TypedDict):
 IngressBooleanToEvaluateUnionTypeDef = Union[
     IngressBooleanToEvaluateTypeDef, IngressBooleanToEvaluateOutputTypeDef
 ]
-RuleActionUnionTypeDef = Union[RuleActionTypeDef, RuleActionOutputTypeDef]
+
+
+class RuleActionOutputTypeDef(TypedDict):
+    Drop: NotRequired[dict[str, Any]]
+    Relay: NotRequired[RelayActionTypeDef]
+    Archive: NotRequired[ArchiveActionTypeDef]
+    WriteToS3: NotRequired[S3ActionTypeDef]
+    Send: NotRequired[SendActionTypeDef]
+    AddHeader: NotRequired[AddHeaderActionTypeDef]
+    ReplaceRecipient: NotRequired[ReplaceRecipientActionOutputTypeDef]
+    DeliverToMailbox: NotRequired[DeliverToMailboxActionTypeDef]
+    DeliverToQBusiness: NotRequired[DeliverToQBusinessActionTypeDef]
+    PublishToSns: NotRequired[SnsActionTypeDef]
+    Bounce: NotRequired[BounceActionTypeDef]
+    InvokeLambda: NotRequired[InvokeLambdaActionTypeDef]
+    Reply: NotRequired[ReplyActionTypeDef]
+
+
+class RuleActionTypeDef(TypedDict):
+    Drop: NotRequired[Mapping[str, Any]]
+    Relay: NotRequired[RelayActionTypeDef]
+    Archive: NotRequired[ArchiveActionTypeDef]
+    WriteToS3: NotRequired[S3ActionTypeDef]
+    Send: NotRequired[SendActionTypeDef]
+    AddHeader: NotRequired[AddHeaderActionTypeDef]
+    ReplaceRecipient: NotRequired[ReplaceRecipientActionUnionTypeDef]
+    DeliverToMailbox: NotRequired[DeliverToMailboxActionTypeDef]
+    DeliverToQBusiness: NotRequired[DeliverToQBusinessActionTypeDef]
+    PublishToSns: NotRequired[SnsActionTypeDef]
+    Bounce: NotRequired[BounceActionTypeDef]
+    InvokeLambda: NotRequired[InvokeLambdaActionTypeDef]
+    Reply: NotRequired[ReplyActionTypeDef]
 
 
 class RuleConditionOutputTypeDef(TypedDict):
@@ -1583,6 +1641,9 @@ class PolicyStatementOutputTypeDef(TypedDict):
 class IngressBooleanExpressionTypeDef(TypedDict):
     Evaluate: IngressBooleanToEvaluateUnionTypeDef
     Operator: IngressBooleanOperatorType
+
+
+RuleActionUnionTypeDef = Union[RuleActionTypeDef, RuleActionOutputTypeDef]
 
 
 class RuleOutputTypeDef(TypedDict):

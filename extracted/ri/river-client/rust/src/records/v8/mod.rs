@@ -91,6 +91,11 @@ struct FileState {
     /// Brought in by `adopt`: another process appends to it, so a commit
     /// naming bytes past `written` looks at the file itself.
     adopted: bool,
+    /// The sources `adopt` linked it in from (this directory's file was
+    /// seen to be the inode of each): whole here, whatever becomes of them.
+    /// Empty for a file found on restore, which may be a copy, and for a
+    /// copy: the same name in another directory may be one of either.
+    linked_from: Vec<PathBuf>,
     /// Copied in by `adopt` from here (across file systems), to `written`
     /// bytes.
     copied_from: Option<PathBuf>,
@@ -677,9 +682,10 @@ impl Store {
         let mut copied_from = None;
         let mut copied = 0;
         let mut found = 0;
+        let mut linked = false;
         if target.exists() {
-            match existing(path, &target)? {
-                Existing::Same => {}
+            match self.existing(path, &target, &name)? {
+                Existing::Same => linked = true,
                 Existing::Copy(_) if !may_copy => {
                     return Err(Error::unsupported(format!(
                         "{name} is a copy of {}, not a link to it",
@@ -708,7 +714,7 @@ impl Store {
             }
         } else {
             match hard_link(path, &target) {
-                Ok(()) => {}
+                Ok(()) => linked = true,
                 Err(error) if error.raw_os_error() == Some(18) && !may_copy => {
                     return Err(Error::unsupported(format!(
                         "cannot link {} into {}: it is on another file system",
@@ -736,12 +742,53 @@ impl Store {
         state.present = true;
         state.gone = false;
         state.adopted = true;
+        if !linked {
+            // Found to be a copy: of whatever it was linked from as well.
+            state.linked_from.clear();
+        } else if !state.linked_from.iter().any(|from| from == path) {
+            state.linked_from.push(path.to_owned());
+        }
         state.written = state.written.max(durable).max(found);
         state.durable = state.durable.max(durable).max(found);
         if copied_from.is_some() {
             state.copied_from = copied_from;
         }
         Ok(file)
+    }
+
+    /// What `target`, this directory's file `name`, is to the file at
+    /// `source`. Call with the linking lock held.
+    fn existing(&self, source: &Path, target: &Path, name: &str) -> Result<Existing, Error> {
+        match existing(source, target) {
+            // The sender removed its file, say on exit with references to it
+            // still unread. A link this store holds has the bytes: with the
+            // linking lock held, no collection is deleting it.
+            Err(Error::Io(error))
+                if error.kind() == std::io::ErrorKind::NotFound
+                    && !source.exists()
+                    && self.holds_link(name, source) =>
+            {
+                Ok(Existing::Same)
+            }
+            found => found,
+        }
+    }
+
+    /// Whether this store holds the file at `source` whole in its directory
+    /// as `name`: its own file, or one an adoption linked in from `source`.
+    /// Not a copy, filled from its source as bytes become durable; not a
+    /// file found on restore, which may be a copy made before the restart;
+    /// not a link from another directory, whose file may be a copy of
+    /// `source`'s.
+    fn holds_link(&self, name: &str, source: &Path) -> bool {
+        let inner = self.inner.lock().unwrap();
+        inner.by_name.get(name).is_some_and(|&file| {
+            let state = &inner.files[file as usize];
+            state.present
+                && !state.gone
+                && state.copied_from.is_none()
+                && (state.own || state.linked_from.iter().any(|from| from == source))
+        })
     }
 
     /// The bytes at each reference, read together.

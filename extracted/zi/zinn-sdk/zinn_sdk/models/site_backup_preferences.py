@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import datetime
 from collections.abc import Mapping
 from typing import Any, TypeVar, cast
 
@@ -18,6 +19,9 @@ class SiteBackupPreferences:
         extra_excludes (list[str]):
         platform_excludes (list[str]):
         max_excludes (int):
+        next_backup_at (datetime.datetime | None): The UTC hour in which the next daily backup starts. An hour not later
+            than now means it is due and starts at the next hourly run. Null when no daily backup is coming (no plan with
+            daily backups, a free trial, or a pause after repeated failures).
     """
 
     site_id: str
@@ -25,6 +29,7 @@ class SiteBackupPreferences:
     extra_excludes: list[str]
     platform_excludes: list[str]
     max_excludes: int
+    next_backup_at: datetime.datetime | None
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -39,6 +44,12 @@ class SiteBackupPreferences:
 
         max_excludes = self.max_excludes
 
+        next_backup_at: None | str
+        if isinstance(self.next_backup_at, datetime.datetime):
+            next_backup_at = self.next_backup_at.isoformat()
+        else:
+            next_backup_at = self.next_backup_at
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -48,6 +59,7 @@ class SiteBackupPreferences:
                 "extra_excludes": extra_excludes,
                 "platform_excludes": platform_excludes,
                 "max_excludes": max_excludes,
+                "next_backup_at": next_backup_at,
             }
         )
 
@@ -71,12 +83,28 @@ class SiteBackupPreferences:
 
         max_excludes = d.pop("max_excludes")
 
+        def _parse_next_backup_at(data: object) -> datetime.datetime | None:
+            if data is None:
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                next_backup_at_type_0 = datetime.datetime.fromisoformat(data)
+
+                return next_backup_at_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(datetime.datetime | None, data)
+
+        next_backup_at = _parse_next_backup_at(d.pop("next_backup_at"))
+
         site_backup_preferences = cls(
             site_id=site_id,
             backup_hour_utc=backup_hour_utc,
             extra_excludes=extra_excludes,
             platform_excludes=platform_excludes,
             max_excludes=max_excludes,
+            next_backup_at=next_backup_at,
         )
 
         site_backup_preferences.additional_properties = d

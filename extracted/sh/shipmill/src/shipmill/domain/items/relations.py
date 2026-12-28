@@ -1,12 +1,11 @@
 """What an operation that links items reaches GitHub through: an item with what records its waits,
 the native relations (blocked by, sub-issue), and the cycle a link would close"""
 
-from collections.abc import Collection
 from dataclasses import dataclass
 from typing import Protocol
 
 from shipmill.domain.errors import ShipmillError
-from shipmill.domain.items.change import Commented, Labelled, Linked, Rewritten, Unlinked
+from shipmill.domain.items.change import Commented, Linked, Rewritten, Unlinked
 from shipmill.domain.items.hub import Issues, Texts
 from shipmill.domain.items.kind import Kind
 from shipmill.domain.items.link import LinkKind
@@ -20,6 +19,10 @@ class RelationFailed(ShipmillError):
     def __init__(self, message: str, unread: tuple[ItemRef, ...] = ()) -> None:
         super().__init__(message)
         self.unread = unread
+
+
+class ItemUnread(ShipmillError):
+    """The token that reads an item sees none there, or may not read it"""
 
 
 @dataclass(frozen=True, slots=True)
@@ -44,18 +47,12 @@ class Linkable:
     open: bool
     private: bool
     body: str
-    labels: frozenset[str] = frozenset()
     own: bool = False
     plan: bool = False
     pair: tuple[ItemRef, ...] = ()
     depends: tuple[ItemRef, ...] = ()
     waits: tuple[OwnWait, ...] = ()
     newest: str | None = None
-
-    @property
-    def records(self) -> tuple[ItemRef, ...]:
-        """The items an issue's records of a wait name, each once"""
-        return tuple(dict.fromkeys((*self.pair, *(wait.item for wait in self.waits if wait.holds))))
 
     @property
     def wait(self) -> ItemRef | None:
@@ -68,16 +65,12 @@ class RelationHub(Texts, Protocol):
     `kind` is `WAITS_ON`, by which one waits on the other, or `CHILD`, by which the other is one's
     sub-issue. A relation the forge refuses raises `RelationFailed`"""
 
-    def item(self, ref: ItemRef) -> Linkable:
-        """The item and its whole thread; refused when there is none"""
+    def item(self, ref: ItemRef, *, as_writer: bool = False) -> Linkable:
+        """The item and its whole thread, read with the token that writes where as_writer says so;
+        `ItemUnread` when the token that reads it sees none"""
         ...
 
     def related(self, one: Linkable, other: Linkable, kind: LinkKind) -> bool: ...
-
-    def unblocked(self, one: Linkable, wanted: Collection[ItemRef]) -> frozenset[ItemRef]:
-        """Those of wanted that no blocked-by relation of one holds: all of them on a forge without
-        the relation. One the first read doesn't show is looked for with its own repo's token too"""
-        ...
 
     def loop(self, one: Linkable, other: Linkable) -> tuple[ItemRef, ...] | None:
         """The cycle that linking one to other closes, from one back to one; None when it closes none"""
@@ -94,12 +87,6 @@ class RelationHub(Texts, Protocol):
         ...
 
     def delete_comment(self, ref: ItemRef, comment: int) -> Rewritten: ...
-
-    def mark(self, ref: ItemRef, label: str) -> Labelled:
-        """Put a label on an issue, made where the repo lacks it"""
-        ...
-
-    def unmark(self, ref: ItemRef, label: str) -> Labelled: ...
 
 
 class CheckHub(RelationHub, Issues, Protocol):

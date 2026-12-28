@@ -7,11 +7,7 @@ async fn run_wheel_command(
     // soldr#2139 gap 1. Re-enter through `soldr maturin build ...` so
     // provisioning, toolchain pinning, the build lease, target prep,
     // and the PyO3 plan stay in exactly one place. See `wheel_cmd`.
-    let argv = crate::wheel_cmd::maturin_invocation(
-        args,
-        !flags.cache_enabled,
-        flags.trust_inherited_soldr_env,
-    )?;
+    let argv = crate::wheel_cmd::maturin_invocation(args, flags)?;
     guarded_exit(Box::pin(run_with_args("soldr", &argv, inherited_provenance)).await?);
 }
 
@@ -21,7 +17,9 @@ async fn run_cargo_command(mut args: Vec<String>, flags: DispatchFlags) -> Resul
         guarded_exit(code);
     }
     if let Some((verb, cargo_args)) = args.split_first() {
-        if let Some(code) = crate::remote_build::auto::try_cargo(verb, cargo_args, flags.cache_enabled).await? {
+        if let Some(code) =
+            crate::remote_build::auto::try_cargo(verb, cargo_args, flags.cache_enabled()).await?
+        {
             guarded_exit(code);
         }
     }
@@ -31,14 +29,7 @@ async fn run_cargo_command(mut args: Vec<String>, flags: DispatchFlags) -> Resul
     // `soldr cargo test` on a native Windows MSVC target also
     // succeed from a plain PowerShell without `$env:LIB`.
     ensure_msvc_host_env_for_native(&args).await;
-    guarded_exit(
-        cargo_front_door::run_cargo_front_door(
-            &args,
-            flags.cache_enabled,
-            flags.trust_inherited_soldr_env,
-        )
-        .await?,
-    );
+    guarded_exit(cargo_front_door::run_cargo_front_door(&args, flags).await?);
 }
 
 /// Keep incompatible SDK environments in separate Soldr processes.
@@ -69,7 +60,6 @@ fn run_separate_clippy_targets(
     }
 
     // A receipt for a single child cannot prove the whole request.
-    const ATTEST_KEY_FILE_ENV: &str = "SOLDR_ATTEST_KEY_FILE";
     if crate::core::EnvKey::SoldrAttestKeyFile.get_os().is_some() {
         return Err(SoldrError::Other(
             "Clippy targets require separate SDK environments; attest them separately".into(),
@@ -89,12 +79,7 @@ fn run_separate_clippy_targets(
             }
         }
         eprintln!("soldr: running separate Clippy SDK group starting with {target}");
-        let mut command = crate::lint_steps::cargo_step_command(
-            &soldr,
-            &filtered,
-            flags.cache_enabled,
-            flags.trust_inherited_soldr_env,
-        );
+        let mut command = crate::lint_steps::cargo_step_command(&soldr, &filtered, flags);
         let mut child = crate::lint_steps::spawn_guarded(&mut command)?;
         let status = crate::platform::wait::wait_for(
             &mut child,
@@ -112,6 +97,33 @@ fn run_shims_command(json: bool) -> Result<(), SoldrError> {
     guarded_exit(install_shims::run_shims(&paths, json)?);
 }
 
+async fn run_toolchain_darwin(
+    target: &str,
+    sdk_version: &str,
+    universal_sdk: bool,
+    json: bool,
+) -> Result<(), SoldrError> {
+    let paths = SoldrPaths::new()?;
+    let prepared = crate::fetch::darwin_toolchain::ensure_darwin_toolchain(
+        &paths,
+        target,
+        sdk_version,
+        universal_sdk,
+    )
+    .await?;
+    let payload = serde_json::to_string_pretty(&prepared).map_err(|source| {
+        SoldrError::JsonSerialize {
+            context: "Darwin toolchain",
+            source,
+        }
+    })?;
+    if !json {
+        println!("Darwin toolchain: {}", prepared.root.display());
+    }
+    println!("{payload}");
+    Ok(())
+}
+
 async fn run_toolchain_subcommand(subcommand: ToolchainSubcommand) -> Result<(), SoldrError> {
     match subcommand {
         ToolchainSubcommand::Darwin {
@@ -119,23 +131,7 @@ async fn run_toolchain_subcommand(subcommand: ToolchainSubcommand) -> Result<(),
             sdk_version,
             universal_sdk,
             json,
-        } => {
-            let paths = SoldrPaths::new()?;
-            let prepared = crate::fetch::darwin_toolchain::ensure_darwin_toolchain(
-                &paths,
-                &target,
-                &sdk_version,
-                universal_sdk,
-            )
-            .await?;
-            let payload = serde_json::to_string_pretty(&prepared)
-                .map_err(|e| SoldrError::Other(format!("Darwin toolchain JSON: {e}")))?;
-            if !json {
-                println!("Darwin toolchain: {}", prepared.root.display());
-            }
-            println!("{payload}");
-            Ok(())
-        }
+        } => run_toolchain_darwin(&target, &sdk_version, universal_sdk, json).await,
         ToolchainSubcommand::Install => exit_with(toolchain::run_toolchain_install()),
         ToolchainSubcommand::Dedupe { json, extra } => {
             exit_with(crate::toolchain_store::run_toolchain_dedupe(json, &extra))
@@ -181,6 +177,21 @@ async fn run_toolchain_subcommand(subcommand: ToolchainSubcommand) -> Result<(),
         ToolchainSubcommand::Catalogue { json } => {
             exit_with(crate::fetch::manifest_lookup::run_toolchain_catalogue(json).await)
         }
+        ToolchainSubcommand::Assets { .. }
+        | ToolchainSubcommand::Materialize { .. }
+        | ToolchainSubcommand::Resolve { .. }
+        | ToolchainSubcommand::Sync { .. } => run_toolchain_channel_or_asset_subcommand(subcommand).await,
+    }
+}
+
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "caller routes only Assets/Materialize/Resolve/Sync here"
+)]
+async fn run_toolchain_channel_or_asset_subcommand(
+    subcommand: ToolchainSubcommand,
+) -> Result<(), SoldrError> {
+    match subcommand {
         ToolchainSubcommand::Assets {
             json,
             host,
@@ -210,6 +221,39 @@ async fn run_toolchain_subcommand(subcommand: ToolchainSubcommand) -> Result<(),
             )
             .await,
         ),
+        ToolchainSubcommand::Resolve {
+            json,
+            channel,
+            offline,
+        } => exit_with(
+            crate::toolchain_resolve_cmd::run_toolchain_resolve(json, channel, offline).await,
+        ),
+        ToolchainSubcommand::Sync {
+            check,
+            channel,
+            bump_msrv,
+            offline,
+            json,
+        } => {
+            use crate::toolchain_sync_cmd::{SyncMode, SyncOutputFormat, ToolchainSyncArgs};
+            let mode = if check {
+                SyncMode::Check
+            } else {
+                SyncMode::Apply
+            };
+            let format = if json {
+                SyncOutputFormat::Json
+            } else {
+                SyncOutputFormat::Human
+            };
+            exit_with(
+                crate::toolchain_sync_cmd::run_toolchain_sync(ToolchainSyncArgs::new(
+                    mode, channel, bump_msrv, offline, format,
+                ))
+                .await,
+            )
+        }
+        _ => unreachable!("routed only for Assets/Materialize/Resolve/Sync"),
     }
 }
 
@@ -337,6 +381,17 @@ fn run_version_command(json: bool) -> Result<(), SoldrError> {
         if let Some(commit) = output.build_commit {
             println!("commit {commit}");
         }
+    }
+    Ok(())
+}
+
+/// `soldr host-contract [--file]`: the soldr <-> host contract as JSON.
+fn run_host_contract_command(file: bool) -> Result<(), SoldrError> {
+    use crate::fetch::host_contract::{HostContractDump, HostContractFile};
+    if file {
+        print!("{}", HostContractFile::current().to_file_text());
+    } else {
+        cache::print_json(&HostContractDump::current()?)?;
     }
     Ok(())
 }
@@ -562,6 +617,7 @@ async fn run_gc_cli(
 }
 
 /// The taxonomy kind a `soldr gc purge` invocation selects.
+#[expect(clippy::fn_params_excessive_bools, reason = "baseline, soldr#5136")]
 fn gc_purge_kind(
     kind: Option<GcListKind>,
     registry_src: bool,
@@ -571,13 +627,8 @@ fn gc_purge_kind(
     doc: bool,
     subcommand_caches: bool,
 ) -> Option<GcListKind> {
-    // #323 slice 2: --registry-src is a shorthand for
-    // --kind cargo_registry_src; clap already enforces
-    // mutual exclusion.
-    // #323 slice 3: --git-checkouts is a shorthand for
-    // --kind cargo_git_checkouts.
-    // #323 slice 4: in-target subtree shorthands map to
-    // their explicit taxonomy kinds.
+    // Map explicit shorthand flags to their `GcListKind`; clap enforces
+    // mutual exclusion with `--kind`.
     if registry_src {
         Some(GcListKind::CargoRegistrySrc)
     } else if git_checkouts {
@@ -742,7 +793,7 @@ async fn run_gc_subcommand(subcommand: GcSubcommand) -> Result<(), SoldrError> {
             }
             Ok(())
         }
-        GcSubcommand::AutoSweep => gc::run_gc_auto_sweep_command(),
+        GcSubcommand::AutoSweep => gc::run_gc_auto_sweep_command().await,
         GcSubcommand::HoldBuildLease => run_build_lease_helper(),
     }
 }

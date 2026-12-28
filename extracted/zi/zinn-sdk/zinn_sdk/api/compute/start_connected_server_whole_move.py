@@ -105,7 +105,8 @@ def sync_detailed(
     be moved is HELD with its reason and the rest carry on. It charges nothing. Needs `sites.create`.
     Audited `compute.panel_server_move.requested` (metadata `move_id`, `target`, `panel`). `409` codes:
     `move_confirm_required`, `panel_move_unsupported_panel`, `panel_move_needs_access`,
-    `panel_move_target_not_ready`, `panel_move_already_running`, `not_in_good_standing`.
+    `panel_move_target_not_ready`, `panel_move_already_running`, `panel_move_mail_not_moved`,
+    `not_in_good_standing`.
 
     Args:
         server_id (UUID):
@@ -145,7 +146,8 @@ def sync(
     be moved is HELD with its reason and the rest carry on. It charges nothing. Needs `sites.create`.
     Audited `compute.panel_server_move.requested` (metadata `move_id`, `target`, `panel`). `409` codes:
     `move_confirm_required`, `panel_move_unsupported_panel`, `panel_move_needs_access`,
-    `panel_move_target_not_ready`, `panel_move_already_running`, `not_in_good_standing`.
+    `panel_move_target_not_ready`, `panel_move_already_running`, `panel_move_mail_not_moved`,
+    `not_in_good_standing`.
 
     Args:
         server_id (UUID):
@@ -180,7 +182,8 @@ async def asyncio_detailed(
     be moved is HELD with its reason and the rest carry on. It charges nothing. Needs `sites.create`.
     Audited `compute.panel_server_move.requested` (metadata `move_id`, `target`, `panel`). `409` codes:
     `move_confirm_required`, `panel_move_unsupported_panel`, `panel_move_needs_access`,
-    `panel_move_target_not_ready`, `panel_move_already_running`, `not_in_good_standing`.
+    `panel_move_target_not_ready`, `panel_move_already_running`, `panel_move_mail_not_moved`,
+    `not_in_good_standing`.
 
     Args:
         server_id (UUID):
@@ -218,7 +221,8 @@ async def asyncio(
     be moved is HELD with its reason and the rest carry on. It charges nothing. Needs `sites.create`.
     Audited `compute.panel_server_move.requested` (metadata `move_id`, `target`, `panel`). `409` codes:
     `move_confirm_required`, `panel_move_unsupported_panel`, `panel_move_needs_access`,
-    `panel_move_target_not_ready`, `panel_move_already_running`, `not_in_good_standing`.
+    `panel_move_target_not_ready`, `panel_move_already_running`, `panel_move_mail_not_moved`,
+    `not_in_good_standing`.
 
     Args:
         server_id (UUID):

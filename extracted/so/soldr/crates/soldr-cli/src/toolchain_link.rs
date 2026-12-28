@@ -1,15 +1,12 @@
 //! `soldr toolchain link --shim-dir <path>` — write PATH shim executables
 //! that re-route `cargo` / `rustfmt` / `clippy-driver` / `rustc` /
-//! `rustdoc` back through `soldr <tool>`. Port of setup-soldr's
-//! `ensure-shims.ts` into the soldr binary (issue #407 Phase 3).
+//! `rustdoc` back through `soldr <tool>`.
 //!
 //! The shims are native multicall hardlinks/copies of the running soldr
 //! binary, matching `crate::shim_dir` and `soldr shims`. `toolchain link`
 //! writes them to a caller-chosen directory and supports idempotent re-runs
-//! plus `--force` overwrites. Setup-soldr#133 will delegate its TS shim
-//! installer to this verb on the soldr-managed side.
+//! plus `--force` overwrites.
 
-use crate::core::CommandEnvExt as _;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -110,7 +107,7 @@ pub(crate) fn write_shims(
                 created: false,
                 skip_reason: Some(SKIP_EXISTING_MATCHES.to_string()),
             }
-        } else if path.exists() && !force {
+        } else if path.exists() && !force && !crate::shim_dir::is_soldr_trampoline(&path) {
             ToolEntry {
                 name: (*tool).to_string(),
                 shim_path: path.display().to_string(),
@@ -183,6 +180,7 @@ fn emit_human(output: &ToolchainLinkOutput) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::CommandEnvExt as _;
     use serde_json::Value;
     use std::path::PathBuf;
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -277,6 +275,34 @@ mod tests {
                 String::from_utf8_lossy(&output.stderr)
             );
         }
+    }
+
+    /// soldr#5287: setup-soldr links without `--force`, so a script an older
+    /// soldr wrote must not count as the user's own file.
+    #[test]
+    fn write_shims_replaces_an_old_soldr_script_without_force() {
+        if crate::platform::host::facts::os() == crate::platform::host::facts::HostOs::Windows {
+            return;
+        }
+        let dir = tempdir("old-script");
+        let soldr = fake_soldr_binary(&dir, "old-script");
+        let shims = dir.join("shims");
+        std::fs::create_dir_all(&shims).unwrap();
+        let old = shim_path(&shims, "rustc");
+        crate::shim_dir::write_trampoline_shim(&old, Path::new("/gone/soldr")).unwrap();
+        let own = shim_path(&shims, "cargo");
+        std::fs::write(&own, "#!/bin/sh\nexec /my/cargo \"$@\"\n").unwrap();
+
+        let result = write_shims(&shims, &soldr, false).expect("write");
+
+        let entry = |tool: &str| result.iter().find(|e| e.name == tool).unwrap();
+        assert!(entry("rustc").created, "{:?}", entry("rustc"));
+        assert_eq!(std::fs::read(&old).unwrap(), std::fs::read(&soldr).unwrap());
+        assert_eq!(
+            entry("cargo").skip_reason.as_deref(),
+            Some(SKIP_EXISTING_DIFFERS)
+        );
+        assert!(std::fs::read_to_string(&own).unwrap().contains("/my/cargo"));
     }
 
     #[test]

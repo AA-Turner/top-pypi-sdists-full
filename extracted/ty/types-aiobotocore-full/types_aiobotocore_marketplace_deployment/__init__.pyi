@@ -11,6 +11,7 @@ Usage::
     from aiobotocore.session import get_session
     from types_aiobotocore_marketplace_deployment import (
         Client,
+        ListDeploymentConfigurationJobsPaginator,
         MarketplaceDeploymentServiceClient,
     )
 
@@ -19,11 +20,18 @@ Usage::
         client: MarketplaceDeploymentServiceClient
         ...
 
+
+    list_deployment_configuration_jobs_paginator: ListDeploymentConfigurationJobsPaginator = client.get_paginator("list_deployment_configuration_jobs")
     ```
 """
 
 from .client import MarketplaceDeploymentServiceClient
+from .paginator import ListDeploymentConfigurationJobsPaginator
 
 Client = MarketplaceDeploymentServiceClient
 
-__all__ = ("Client", "MarketplaceDeploymentServiceClient")
+__all__ = (
+    "Client",
+    "ListDeploymentConfigurationJobsPaginator",
+    "MarketplaceDeploymentServiceClient",
+)

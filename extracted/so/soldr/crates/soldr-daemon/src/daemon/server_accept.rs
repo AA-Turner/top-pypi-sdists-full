@@ -77,9 +77,6 @@ impl Drop for AcceptTask {
 /// filesystem socket from the platform listener leaf, which already
 /// resolved each peer's identity and current-user admission during
 /// accept.
-// soldr#5149: request handlers still open SQLite per request; the daemon
-// should own long-lived connections. Remove this allow when that lands.
-#[cfg_attr(dylint_lib = "soldr_dylints", allow(ban_sqlite_open_in_loop))]
 async fn run_accept_loop_unix(
     listener: crate::platform::ipc::listener::BoxedControlListener,
     control: ControlContext,
@@ -101,36 +98,7 @@ async fn run_accept_loop_unix(
     }
 }
 
-/// Claimed control endpoint ready to be handed to the accept loop.
-enum ClaimedControlEndpoint {
-    Unix(crate::platform::ipc::listener::BoxedControlListener),
-    Windows {
-        pipe_name: String,
-        first: crate::platform::ipc::peer::PipeServer,
-    },
-}
-
-/// Claim the private daemon control endpoint synchronously before publishing
-/// the broker route claim.
-///
-/// Unix binds and tightens its filesystem socket; Windows creates the first
-/// owner-only named-pipe instance (`first_pipe_instance = true`) so the pipe
-/// already exists before any client dials after route publication and before
-/// the rest of the pool creates non-first instances (soldr#4688).
-fn claim_control_endpoint(paths: &SoldrPaths) -> std::io::Result<ClaimedControlEndpoint> {
-    if crate::platform::host::facts::os() == crate::platform::host::facts::HostOs::Windows {
-        let pipe_name = crate::daemon::session_endpoint::resolved_control_endpoint_path(paths)?
-            .to_string_lossy()
-            .into_owned();
-        let first = crate::platform::ipc::peer::create_owner_only_windows_pipe(&pipe_name, true)?;
-        Ok(ClaimedControlEndpoint::Windows { pipe_name, first })
-    } else {
-        let sock = crate::daemon::session_endpoint::resolved_control_endpoint_path(paths)?;
-        let (listener, _identity) =
-            crate::platform::ipc::listener::claim_control_endpoint_at(&sock)?;
-        Ok(ClaimedControlEndpoint::Unix(listener))
-    }
-}
+use crate::daemon::startup_typestate::ClaimedControlEndpoint;
 
 fn spawn_control_accept_loop(
     claimed: ClaimedControlEndpoint,
@@ -148,9 +116,6 @@ fn spawn_control_accept_loop(
 
 /// Accept loop for the Windows control endpoint: a self-replenishing
 /// named-pipe instance pool (see [`accept_windows_pipe_instance`]).
-// soldr#5149: request handlers still open SQLite per request; the daemon
-// should own long-lived connections. Remove this allow when that lands.
-#[cfg_attr(dylint_lib = "soldr_dylints", allow(ban_sqlite_open_in_loop))]
 async fn run_accept_loop_windows(
     pipe_name: String,
     first: crate::platform::ipc::peer::PipeServer,
@@ -201,7 +166,7 @@ async fn accept_windows_pipe_instance(
     if control.shutdown.is_requested() {
         return Ok(());
     }
-    let server = crate::platform::ipc::peer::create_owner_only_windows_pipe(&pipe_name, false)?;
+    let server = crate::platform::ipc::peer::create_accept_owner_only_windows_pipe(&pipe_name)?;
     serve_windows_pipe_instance(pipe_name, server, control).await
 }
 

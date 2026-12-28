@@ -127,6 +127,14 @@ PyObject *createNamesList(char *buffer[], int nelements)
  *-------------------------------------------------------------------------
  */
 
+/*
+ * Number of filter client data values get_filter_names() can read at once.
+ * H5Pget_filter() reports how many of them the file holds, which is not
+ * bounded by this, so the count it returns has to be clamped before it is
+ * used to walk the buffer.
+ */
+#define CD_VALUES_SIZE 20
+
 PyObject *get_filter_names( hid_t loc_id,
                             const char *dset_name)
 {
@@ -137,7 +145,7 @@ PyObject *get_filter_names( hid_t loc_id,
   int      nf;             /* number of filters */
   unsigned filt_flags;     /* filter flags */
   size_t   cd_nelmts;      /* filter client number of values */
-  unsigned cd_values[20];  /* filter client data values */
+  unsigned cd_values[CD_VALUES_SIZE];  /* filter client data values */
   char     f_name[256];    /* filter name */
   PyObject *filters;
   PyObject *filter_values;
@@ -154,12 +162,15 @@ PyObject *get_filter_names( hid_t loc_id,
     filters = PyDict_New();
     if ((nf = H5Pget_nfilters(dcpl))>0) {
       for (i=0; i<nf; i++) {
-        cd_nelmts = 20;
+        cd_nelmts = CD_VALUES_SIZE;
         H5Pget_filter(dcpl, i, &filt_flags, &cd_nelmts,
                       cd_values, sizeof(f_name), f_name, NULL);
+        if (cd_nelmts > CD_VALUES_SIZE)
+          cd_nelmts = CD_VALUES_SIZE;
         filter_values = PyTuple_New(cd_nelmts);
         for (j=0;j<(long)cd_nelmts;j++) {
-          PyTuple_SetItem(filter_values, j, PyLong_FromLong(cd_values[j]));
+          PyTuple_SetItem(filter_values, j,
+                          PyLong_FromUnsignedLong(cd_values[j]));
         }
         PyMapping_SetItemString (filters, f_name, filter_values);
       }
@@ -193,7 +204,7 @@ int get_objinfo(hid_t loc_id, const char *name) {
   H5G_stat_t oinfo;
   /* H5O_info_t oinfo; H5Oget_info_by_name seems to have performance issues (see gh-402) */
 
-  /* Get type of the object, without emiting an error in case the
+  /* Get type of the object, without emitting an error in case the
      node does not exist. */
   H5E_BEGIN_TRY {
     ret = H5Gget_objinfo(loc_id, name, FALSE, &oinfo);
@@ -214,7 +225,7 @@ int get_linkinfo(hid_t loc_id, const char *name) {
   herr_t     ret;            /* Generic return value         */
   H5L_info_t linfo;
 
-  /* Get type of the link, without emiting an error in case the
+  /* Get type of the link, without emitting an error in case the
      node does not exist. */
   H5E_BEGIN_TRY {
     ret = H5Lget_info(loc_id, name, &linfo, H5P_DEFAULT);
@@ -324,7 +335,7 @@ PyObject *Giterate(hid_t parent_id, hid_t loc_id, const char *name) {
   info[2] = tlink = PyList_New(0);
   info[3] = tunknown = PyList_New(0);
 
-  /* Iterate over all the childs behind loc_id (parent_id+loc_id).
+  /* Iterate over all the children behind loc_id (parent_id+loc_id).
    * NOTE: using H5_INDEX_CRT_ORDER instead of H5_INDEX_NAME causes failures
    * in the test suite */
   H5Literate_by_name(parent_id, name, H5_INDEX_NAME, H5_ITER_NATIVE,
@@ -350,8 +361,13 @@ static herr_t aitercb( hid_t loc_id, const char *name,
   PyObject *strname;
 
   strname = PyString_FromString(name);
+  if (strname == NULL)
+    return -1;
   /* Return the name of the attribute on op_data */
-  PyList_Append(op_data, strname);
+  if (PyList_Append(op_data, strname) < 0) {
+    Py_DECREF(strname);
+    return -1;
+  }
   Py_DECREF(strname);
   return(0);    /* Loop until no more attrs remain in object */
 }
@@ -367,8 +383,15 @@ PyObject *Aiterate(hid_t loc_id) {
   PyObject *attrlist;                  /* List where the attrnames are put */
 
   attrlist = PyList_New(0);
-  H5Aiterate(loc_id, H5_INDEX_CRT_ORDER, H5_ITER_NATIVE, &i,
-             (H5A_operator_t)aitercb, (void *)attrlist);
+  if (attrlist == NULL)
+    return NULL;
+  if (H5Aiterate(loc_id, H5_INDEX_CRT_ORDER, H5_ITER_NATIVE, &i,
+                 (H5A_operator_t)aitercb, (void *)attrlist) < 0) {
+    Py_DECREF(attrlist);
+    if (!PyErr_Occurred())
+      PyErr_SetString(PyExc_RuntimeError, "unable to list HDF5 attributes");
+    return NULL;
+  }
 
   return attrlist;
 }
@@ -477,7 +500,7 @@ PyObject *H5UIget_info( hid_t loc_id,
     else if (order == H5T_ORDER_BE)
       strcpy(byteorder, "big");
     else {
-      fprintf(stderr, "Error: unsupported byteorder: %d\n", order);
+      // fprintf(stderr, "Error: unsupported byteorder: %d\n", order);
       goto out;
     }
   }
@@ -580,6 +603,7 @@ static H5T_order_t get_complex_order(hid_t type_id) {
 /* This is actually an extension of H5Tget_order to handle complex types */
 herr_t get_order(hid_t type_id, char *byteorder) {
   H5T_order_t h5byteorder;
+  const char *name;
   /*
   hid_t class_id;
 
@@ -593,23 +617,25 @@ herr_t get_order(hid_t type_id, char *byteorder) {
     h5byteorder = H5Tget_order(type_id);
   }
   if (h5byteorder == H5T_ORDER_LE) {
-    strcpy(byteorder, "little");
-    return h5byteorder;
+    name = "little";
   }
   else if (h5byteorder == H5T_ORDER_BE ) {
-    strcpy(byteorder, "big");
-    return h5byteorder;
+    name = "big";
   }
   else if (h5byteorder == H5T_ORDER_NONE ) {
-    strcpy(byteorder, "irrelevant");
-    return h5byteorder;
+    name = "irrelevant";
   }
   else {
-    /* This should never happen! */
-    fprintf(stderr, "Error: unsupported byteorder <%d>\n", h5byteorder);
-    strcpy(byteorder, "unsupported");
-    return -1;
+    /* VAX ordered (H5T_ORDER_VAX) and mixed endian (H5T_ORDER_MIXED)
+       datatypes end up here. */
+    // fprintf(stderr, "Error: unsupported byteorder <%d>\n", h5byteorder);
+    name = "unsupported";
+    h5byteorder = H5T_ORDER_ERROR;
   }
+  /* `byteorder` is a BYTEORDER_SIZE buffer, never write past its end */
+  snprintf(byteorder, BYTEORDER_SIZE, "%s", name);
+
+  return h5byteorder;
 }
 
 
@@ -626,11 +652,11 @@ herr_t set_order(hid_t type_id, const char *byteorder) {
       status = H5Tset_order(type_id, H5T_ORDER_BE);
     else if (strcmp(byteorder, "irrelevant") == 0) {
       /* Do nothing because 'irrelevant' doesn't require setting the
-         byteorder explicitely */
+         byteorder explicitly */
 /*       status = H5Tset_order(type_id, H5T_ORDER_NONE ); */
     }
     else {
-      fprintf(stderr, "Error: unsupported byteorder <%s>\n", byteorder);
+      // fprintf(stderr, "Error: unsupported byteorder <%s>\n", byteorder);
       status = -1;
     }
   }

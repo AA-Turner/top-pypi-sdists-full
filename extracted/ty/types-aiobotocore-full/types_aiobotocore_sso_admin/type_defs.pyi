@@ -33,6 +33,7 @@ from .literals import (
     PrincipalTypeType,
     ProvisioningStatusType,
     ProvisionTargetTypeType,
+    RegionScopeType,
     RegionStatusType,
     SignInOriginType,
     StatusValuesType,
@@ -216,6 +217,9 @@ __all__ = (
     "ListTrustedTokenIssuersRequestPaginateTypeDef",
     "ListTrustedTokenIssuersRequestTypeDef",
     "ListTrustedTokenIssuersResponseTypeDef",
+    "NetworkConfigurationInfoOutputTypeDef",
+    "NetworkConfigurationInfoTypeDef",
+    "NetworkConfigurationInfoUnionTypeDef",
     "OidcJwtConfigurationTypeDef",
     "OidcJwtUpdateConfigurationTypeDef",
     "OperationStatusFilterTypeDef",
@@ -458,6 +462,12 @@ class EncryptionConfigurationDetailsTypeDef(TypedDict):
     EncryptionStatus: NotRequired[KmsKeyStatusType]
     EncryptionStatusReason: NotRequired[str]
 
+class NetworkConfigurationInfoOutputTypeDef(TypedDict):
+    VpceAccessRequired: bool
+    RestrictSourceVpcs: NotRequired[list[str]]
+    AllowSourceIps: NotRequired[list[str]]
+    ExcludeApplicationArns: NotRequired[list[str]]
+
 RegionMetadataTypeDef = TypedDict(
     "RegionMetadataTypeDef",
     {
@@ -597,6 +607,7 @@ class ListCustomerManagedPolicyReferencesInPermissionSetRequestTypeDef(TypedDict
 class ListInstancesRequestTypeDef(TypedDict):
     MaxResults: NotRequired[int]
     NextToken: NotRequired[str]
+    RegionScope: NotRequired[RegionScopeType]
 
 class ListManagedPoliciesInPermissionSetRequestTypeDef(TypedDict):
     InstanceArn: str
@@ -640,6 +651,12 @@ class TrustedTokenIssuerMetadataTypeDef(TypedDict):
     TrustedTokenIssuerArn: NotRequired[str]
     Name: NotRequired[str]
     TrustedTokenIssuerType: NotRequired[Literal["OIDC_JWT"]]
+
+class NetworkConfigurationInfoTypeDef(TypedDict):
+    VpceAccessRequired: bool
+    RestrictSourceVpcs: NotRequired[Sequence[str]]
+    AllowSourceIps: NotRequired[Sequence[str]]
+    ExcludeApplicationArns: NotRequired[Sequence[str]]
 
 class OidcJwtConfigurationTypeDef(TypedDict):
     IssuerUrl: str
@@ -911,6 +928,7 @@ class DescribeInstanceResponseTypeDef(TypedDict):
     PrimaryRegion: str
     Regions: list[RegionMetadataTypeDef]
     EncryptionConfigurationDetails: EncryptionConfigurationDetailsTypeDef
+    NetworkConfigurationDetails: NetworkConfigurationInfoOutputTypeDef
     PermissionSetsEnabled: bool
     ResponseMetadata: ResponseMetadataTypeDef
 
@@ -938,12 +956,6 @@ class DescribePermissionSetProvisioningStatusResponseTypeDef(TypedDict):
 class ProvisionPermissionSetResponseTypeDef(TypedDict):
     PermissionSetProvisioningStatus: PermissionSetProvisioningStatusTypeDef
     ResponseMetadata: ResponseMetadataTypeDef
-
-class UpdateInstanceRequestTypeDef(TypedDict):
-    InstanceArn: str
-    Name: NotRequired[str]
-    EncryptionConfiguration: NotRequired[EncryptionConfigurationTypeDef]
-    PermissionSetsEnabled: NotRequired[bool]
 
 class ListAccountAssignmentCreationStatusRequestTypeDef(TypedDict):
     InstanceArn: str
@@ -1010,6 +1022,7 @@ class ListCustomerManagedPolicyReferencesInPermissionSetRequestPaginateTypeDef(T
     PaginationConfig: NotRequired[PaginatorConfigTypeDef]
 
 class ListInstancesRequestPaginateTypeDef(TypedDict):
+    RegionScope: NotRequired[RegionScopeType]
     PaginationConfig: NotRequired[PaginatorConfigTypeDef]
 
 class ListManagedPoliciesInPermissionSetRequestPaginateTypeDef(TypedDict):
@@ -1101,6 +1114,10 @@ class ListTrustedTokenIssuersResponseTypeDef(TypedDict):
     ResponseMetadata: ResponseMetadataTypeDef
     NextToken: NotRequired[str]
 
+NetworkConfigurationInfoUnionTypeDef = Union[
+    NetworkConfigurationInfoTypeDef, NetworkConfigurationInfoOutputTypeDef
+]
+
 class TrustedTokenIssuerConfigurationTypeDef(TypedDict):
     OidcJwtConfiguration: NotRequired[OidcJwtConfigurationTypeDef]
 
@@ -1160,6 +1177,13 @@ class ListInstancesResponseTypeDef(TypedDict):
     Instances: list[InstanceMetadataTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
     NextToken: NotRequired[str]
+
+class UpdateInstanceRequestTypeDef(TypedDict):
+    InstanceArn: str
+    Name: NotRequired[str]
+    EncryptionConfiguration: NotRequired[EncryptionConfigurationTypeDef]
+    PermissionSetsEnabled: NotRequired[bool]
+    NetworkConfiguration: NotRequired[NetworkConfigurationInfoUnionTypeDef]
 
 class CreateTrustedTokenIssuerRequestTypeDef(TypedDict):
     InstanceArn: str

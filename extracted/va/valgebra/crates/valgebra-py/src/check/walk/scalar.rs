@@ -11,6 +11,7 @@
 //! see the note there for what routing the arms through here costs and what
 //! test holds the two statements together.
 
+use std::cell::Cell;
 use std::cmp::Ordering;
 use std::ops::ControlFlow;
 
@@ -28,11 +29,14 @@ use valgebra_core::{
 
 use super::record::distinct_keys;
 use super::{
-    Base, Frame, child_stops, const_at, fold, held_iter, held_len, is_fatal, member, operand_at,
-    predicate_at, reads_its_length, record_fatal, record_if_fatal, record_stop, stop, stopped,
+    Base, Frame, Naming, child_stops, class_at, const_at, fold, held_iter, held_len, is_exactly_a,
+    is_fatal, made_by_type, may_hold_a_table, member, operand_at, predicate_at, reads_its_length,
+    record_fatal, record_if_fatal, record_stop, stop, stopped,
 };
-use crate::check::ctx::{Ctx, MAX_RECURSION_DEPTH, WalkState};
-use crate::check::index::{BoundOperand, Exact, LeafPlan, Number, matches_unindexed, ordered};
+use crate::check::ctx::{Ctx, MAX_RECURSION_DEPTH, MAX_WALK_DEPTH, WalkState};
+use crate::check::index::{
+    BoundOperand, Exact, LeafPlan, Number, UnionPlan, is_the_constant, matches_unindexed, ordered,
+};
 use crate::check::pattern::Regex;
 use crate::check::violation::{mismatch, summarize_in, summarize_value};
 use crate::codes::{
@@ -41,7 +45,7 @@ use crate::codes::{
 };
 use crate::errors::stored;
 use crate::input::Value;
-use crate::oracle::{is_stdlib_class, kind_beneath, writes};
+use crate::oracle::{is_the_decimal_class, kind_beneath, writes};
 
 /// A schema whose membership is decided by the value alone.
 ///
@@ -340,6 +344,159 @@ pub(super) fn admitted_quietly(schema: &Schema, value: &Value<'_, '_>, ctx: Ctx<
     }
 }
 
+/// What admits the values of a container with no walk around each, read off their schema once
+/// for the container, where the levels each walk would take are free: a set, a mapping, a
+/// tuple of any length, and a list of a union no other reader takes.
+///
+/// A value it admits is one the walk admits, running no Python and recording nothing, and
+/// `false` says only that the walk must run, as [`admitted_quietly`] answers for one value.
+pub(super) enum Settled<'a, 'py> {
+    /// A union of literals, by its table.
+    Table(&'a UnionPlan),
+    /// A class, by the type of a value it made ([`is_exactly_a`]).
+    Class(&'a Bound<'py, PyAny>),
+    /// The same, or `None`: `T | None`.
+    ClassOrNone(&'a Bound<'py, PyAny>),
+    /// A union of classes and scalar kinds, by each one's test.
+    Branches(&'a [Schema], Ctx<'a>),
+    /// One scalar kind under bounds.
+    Bounds(Bounded<'a>),
+}
+
+impl<'a, 'py> Settled<'a, 'py> {
+    /// The test of the values of `schema` a level below the walk, or `None` where only a
+    /// walk decides them. A scalar kind has none here: each reader has a loop for one.
+    ///
+    /// The schema's node is told where this is asked and the rest read out of line, so a
+    /// container of any other schema pays that one question.
+    #[inline]
+    pub(super) fn of(schema: &'a Schema, ctx: Ctx<'a>, py: Python<'py>) -> Option<Self> {
+        let settled = match schema {
+            Schema::Instance(index) if ctx.room_to_descend() => {
+                Self::Class(class_at(ctx, *index, py)?)
+            }
+            Schema::Union(members) if Self::may_be_of(schema) => {
+                Self::of_a_union(members, ctx, py)?
+            }
+            _ => Self::Bounds(Bounded::of_element(schema, ctx, py)?),
+        };
+        #[cfg(test)]
+        super::taken::note(super::taken::Reading::SettledOnce);
+        Some(settled)
+    }
+
+    /// Whether `schema` may have a test, by its node and one member. A union keeps its
+    /// scalar kinds first and its classes past every record, so one of no other member ends
+    /// in one of them, and a meet keeps the scalar kind it bounds first.
+    #[inline]
+    pub(super) fn may_be_of(schema: &Schema) -> bool {
+        match schema {
+            Schema::Instance(_) | Schema::Refine { .. } => true,
+            Schema::Union(members) => {
+                may_hold_a_table(members)
+                    || ends_in_a_class(members)
+                    || members.last().is_some_and(|m| scalar_of(m).is_some())
+            }
+            Schema::Intersection(members) => members
+                .first()
+                .is_some_and(|m| matches!(m, Schema::Refine { .. }) || scalar_of(m).is_some()),
+            _ => false,
+        }
+    }
+
+    /// [`Settled::of`] of a union, whose own level is held while a branch's is asked for.
+    #[inline(never)]
+    fn of_a_union(members: &'a [Schema], ctx: Ctx<'a>, py: Python<'py>) -> Option<Self> {
+        #[cfg(test)]
+        super::taken::note(super::taken::Reading::SettledUnion);
+        if may_hold_a_table(members)
+            && let Some(plan) = ctx.index.unions.get(&(members.as_ptr() as usize))
+        {
+            return ctx.room_for(1 + plan.levels).then_some(Self::Table(plan));
+        }
+        if !ctx.room_for(2) {
+            return None;
+        }
+        if let [Schema::NoneType, Schema::Instance(index)] = members {
+            return Some(Self::ClassOrNone(class_at(ctx, *index, py)?));
+        }
+        members
+            .iter()
+            .all(|member| matches!(member, Schema::Instance(_)) || scalar_of(member).is_some())
+            .then_some(Self::Branches(members, ctx))
+    }
+
+    /// Whether the test admits `value`: `false` for one the walk must read.
+    #[inline]
+    pub(super) fn admits(&self, value: &Value<'_, '_>) -> bool {
+        let Value::Py(object) = value else {
+            return false;
+        };
+        let told = match self {
+            Self::Table(plan) => plan.decide_object(object) == Some(true),
+            Self::Class(class) => is_exactly_a(object, class),
+            Self::ClassOrNone(class) => return made_or_none(value, class),
+            Self::Branches(members, ctx) => branch_admits(members, value, object, *ctx),
+            Self::Bounds(bounds) => bounds.admits(object) == Some(true),
+        };
+        #[cfg(test)]
+        if told {
+            super::taken::note(super::taken::Reading::SettledValue);
+        }
+        told
+    }
+}
+
+/// Whether `value` is an instance `class` made, by its type, or `None`.
+#[inline]
+pub(super) fn made_or_none(value: &Value<'_, '_>, class: &Bound<'_, PyAny>) -> bool {
+    let told = matches!(value, Value::Py(object)
+        if is_exactly_a(object, class) || object.is_none());
+    #[cfg(test)]
+    if told {
+        super::taken::note(super::taken::Reading::SettledValue);
+    }
+    told
+}
+
+/// Whether a branch of a union of classes and scalar kinds admits `value`, the `object`, by
+/// its type, asked in the order the walk asks them. A class `type` did not make
+/// ([`made_by_type`]) may answer for an instance of another by code of the caller's, which
+/// the walk runs before it asks the branches past it, so past one the walk answers.
+#[inline]
+fn branch_admits(
+    members: &[Schema],
+    value: &Value<'_, '_>,
+    object: &Bound<'_, PyAny>,
+    ctx: Ctx<'_>,
+) -> bool {
+    for member in members {
+        let Schema::Instance(index) = member else {
+            if scalar_of(member).is_some_and(|kind| scalar_admits(kind, value)) {
+                return true;
+            }
+            continue;
+        };
+        let Some(class) = class_at(ctx, *index, object.py()) else {
+            return false;
+        };
+        if is_exactly_a(object, class) {
+            return true;
+        }
+        if !made_by_type(class) {
+            return false;
+        }
+    }
+    false
+}
+
+/// Whether the last of a union's `members` is a class, as it is where the union holds one
+/// beside scalar kinds alone.
+#[inline]
+pub(super) fn ends_in_a_class(members: &[Schema]) -> bool {
+    matches!(members.last(), Some(Schema::Instance(_)))
+}
+
 /// Whether some member of a union of scalars admits `value`.
 #[inline]
 pub(super) fn scalar_union_admits(members: &[Schema], value: &Value<'_, '_>) -> bool {
@@ -511,27 +668,6 @@ pub(super) fn parsed_literal_matches(
     })
 }
 
-/// Whether `value` is the pooled `literal` object itself, of a builtin type
-/// whose equality holds of every object and runs no Python: an exact `str`,
-/// `int`, `bool` or `bytes`, or `None`.
-///
-/// Such a value has the literal's type and equals it, so [`literal_matches`]
-/// holds of it, and asking costs two type reads and a rich comparison that
-/// answer what the pointer already did. A literal a program spells in its own
-/// source is usually the very object it validates -- a string constant is
-/// interned, a small integer is cached -- so this is the common case, not a
-/// curiosity. A float is not among the types: the same `nan` is not equal to
-/// itself, so `Literal[nan]` refuses the object it names. Nor is any class with
-/// an `__eq__` of its own, whose answer is its own and whose running is a call.
-pub(crate) fn is_the_constant(value: &Bound<'_, PyAny>, literal: &Bound<'_, PyAny>) -> bool {
-    value.is(literal)
-        && (value.is_exact_instance_of::<PyString>()
-            || value.is_exact_instance_of::<PyInt>()
-            || value.is_exact_instance_of::<PyBool>()
-            || value.is_exact_instance_of::<PyBytes>()
-            || value.is_none())
-}
-
 /// Whether `value % operand == 0`. Returns the result so a raising `%` is folded
 /// by the caller (a non-numeric value whose modulo is not defined is then a
 /// non-multiple).
@@ -615,13 +751,21 @@ pub(super) fn check_refine(
     let built;
     let obj = match value {
         Value::Py(obj) => *obj,
-        Value::Json(..) => match parsed_for_constraints(base, constraints, value, &frame.ctx) {
-            ControlFlow::Continue(obj) => {
-                built = obj;
-                &built
+        Value::Json(py, parsed) => {
+            if !matches!(parsed, JsonValue::Object(_) | JsonValue::Array(_))
+                && !frame.ctx.mode.explains()
+                && let Some(answer) = parsed_bounds_hold(constraints, parsed, frame.ctx, *py)
+            {
+                return answer;
             }
-            ControlFlow::Break(answer) => return answer,
-        },
+            match parsed_for_constraints(base, constraints, value, &frame.ctx) {
+                ControlFlow::Continue(obj) => {
+                    built = obj;
+                    &built
+                }
+                ControlFlow::Break(answer) => return answer,
+            }
+        }
     };
     constraints_hold(constraints, obj, frame)
 }
@@ -683,8 +827,8 @@ fn before_the_predicates(sorted: &[Constraint]) -> &[Constraint] {
 /// answers what the comparisons answer. Read once for a list
 /// ([`refined_list_matches`](super::sequence)): the operand costs its read once,
 /// where a read per comparison costs more than the comparison it replaces.
-pub(super) fn machine_range(
-    constraints: &[Constraint],
+pub(super) fn machine_range<'c>(
+    constraints: impl IntoIterator<Item = &'c Constraint>,
     ctx: Ctx<'_>,
     py: Python<'_>,
 ) -> Option<(i64, i64)> {
@@ -720,7 +864,10 @@ pub(super) fn machine_range(
 /// [`float_operand`]: crate::check::index::ValidatorIndex::float_operand
 /// [`float_range_list`]: super::sequence
 #[inline(never)]
-pub(super) fn float_range(constraints: &[Constraint], ctx: Ctx<'_>) -> Option<FloatRange> {
+pub(super) fn float_range<'c>(
+    constraints: impl IntoIterator<Item = &'c Constraint>,
+    ctx: Ctx<'_>,
+) -> Option<FloatRange> {
     let float = |index: &OperandIx| {
         ctx.index
             .float_operand(index.get())
@@ -800,7 +947,9 @@ impl FloatRange {
 /// off the string and runs no Python for, so for a string of that type the
 /// range answers what the bounds answer. Read once for a list
 /// ([`length_range_list`](super::sequence)), as [`machine_range`] is.
-pub(super) fn length_range(constraints: &[Constraint]) -> Option<(usize, usize)> {
+pub(super) fn length_range<'c>(
+    constraints: impl IntoIterator<Item = &'c Constraint>,
+) -> Option<(usize, usize)> {
     let (mut least, mut most) = (0, usize::MAX);
     for constraint in constraints {
         match constraint {
@@ -810,6 +959,233 @@ pub(super) fn length_range(constraints: &[Constraint]) -> Option<(usize, usize)>
         }
     }
     Some((least, most))
+}
+
+/// The one scalar kind of `int`, `float` and `str` every member of a meet is or refines, a
+/// refinement of the top beside one of the kind among them -- `int` met with
+/// `Annotated[object, Ge(0)]`, whose bound is asked of an `int` alone -- or `None` where a
+/// member is any other node.
+///
+/// `⟦b⟧ ∩ ⟦c1⟧ ∩ ⟦c2⟧` is one refinement of the kind [JV20, §3.2], so the bounds of every
+/// member are read together. A reading of the meet and not a fold of it: the meet keeps its
+/// members, which a rule reads one at a time.
+pub(super) fn kind_of_a_meet(members: &[Schema]) -> Option<&Schema> {
+    let mut kind: Option<&Schema> = None;
+    for member in members {
+        let base = match member {
+            Schema::Refine { base, .. } => &**base,
+            member => member,
+        };
+        match (base, kind) {
+            (Schema::Anything(_), _)
+            | (Schema::Int, Some(Schema::Int))
+            | (Schema::Float, Some(Schema::Float))
+            | (Schema::Str, Some(Schema::Str)) => {}
+            (Schema::Int | Schema::Float | Schema::Str, None) => kind = Some(base),
+            _ => return None,
+        }
+    }
+    kind
+}
+
+/// How the values of one scalar kind under bounds are read: one range, and one pattern
+/// beside it, held across the values of a list, a mapping or a parsed array.
+///
+/// Each kind reads a value by a function of its own, so a scan of a list chooses the kind
+/// once for the list and not at each element.
+pub(super) enum Bounded<'i> {
+    /// Machine words between two.
+    Words(Words),
+    /// Floats in an interval.
+    Floats(FloatRange),
+    /// Texts of a length between two, which a program matches where there is one.
+    Texts(Texts<'i>),
+}
+
+/// The machine words between two, until a value past the word is met: its read raises, and
+/// no value after it is read here.
+pub(super) struct Words {
+    least: i64,
+    most: i64,
+    is_reading: Cell<bool>,
+}
+
+impl Words {
+    fn between((least, most): (i64, i64)) -> Self {
+        let is_reading = Cell::new(true);
+        Self {
+            least,
+            most,
+            is_reading,
+        }
+    }
+
+    fn holds(&self, word: i64) -> bool {
+        self.least <= word && word <= self.most
+    }
+
+    /// Whether the range holds `item`, where it is a machine word.
+    #[inline]
+    pub(super) fn admits(&self, item: &Bound<'_, PyAny>) -> Option<bool> {
+        if !self.is_reading.get() {
+            return None;
+        }
+        let word = machine_word(item).unwrap_or_else(|()| {
+            self.is_reading.set(false);
+            None
+        });
+        word.map(|word| self.holds(word))
+    }
+}
+
+/// The texts of a length between two, which the program matches where there is one.
+pub(super) struct Texts<'i> {
+    least: usize,
+    most: usize,
+    pub(super) program: Option<&'i Regex>,
+}
+
+impl<'i> Texts<'i> {
+    fn of((program, (least, most)): (Option<&'i Regex>, (usize, usize))) -> Self {
+        Self {
+            least,
+            most,
+            program,
+        }
+    }
+
+    fn has_length(&self, length: usize) -> bool {
+        self.least <= length && length <= self.most
+    }
+
+    /// Whether `item` has a length in the range, where it is an exact `str`.
+    #[inline]
+    pub(super) fn has_its_length(&self, item: &Bound<'_, PyAny>) -> Option<bool> {
+        exact_text_length(item).map(|length| self.has_length(length))
+    }
+
+    /// Whether the bounds and the program admit `item`, where it is an exact `str`.
+    #[inline]
+    pub(super) fn admits(&self, item: &Bound<'_, PyAny>) -> Option<bool> {
+        match (self.has_its_length(item)?, self.program) {
+            (true, Some(program)) => Some(program.is_match(exact_text(item)?)),
+            (held, _) => Some(held),
+        }
+    }
+
+    /// Whether they admit a parsed text, counted only where a length is asked of it.
+    #[inline]
+    fn admits_text(&self, text: &str) -> bool {
+        let is_bounded = (self.least, self.most) != (0, usize::MAX);
+        (!is_bounded || self.has_length(text.chars().count()))
+            && self.program.is_none_or(|program| program.is_match(text))
+    }
+}
+
+impl FloatRange {
+    /// Whether the interval holds `item`, where it is an exact `float`.
+    #[inline]
+    pub(super) fn admits(&self, item: &Bound<'_, PyAny>) -> Option<bool> {
+        let float = item.cast_exact::<PyFloat>().ok()?;
+        Some(self.holds(float.value()))
+    }
+}
+
+impl<'i> Bounded<'i> {
+    /// The reading of a meet of `kind` and the bounds of its `members`
+    /// ([`kind_of_a_meet`]), or `None` where a bound has none.
+    pub(super) fn of(
+        kind: &Schema,
+        members: &[Schema],
+        ctx: Ctx<'i>,
+        py: Python<'_>,
+    ) -> Option<Self> {
+        let bounds = members.iter().flat_map(|member| match member {
+            Schema::Refine { constraints, .. } => &constraints[..],
+            _ => &[],
+        });
+        let read = match kind {
+            Schema::Int => Self::Words(Words::between(machine_range(bounds, ctx, py)?)),
+            Schema::Float => Self::Floats(float_range(bounds, ctx)?),
+            _ => Self::Texts(Texts::of(text_range(bounds, &ctx)?)),
+        };
+        #[cfg(test)]
+        super::taken::note(super::taken::Reading::BoundsOnce);
+        Some(read)
+    }
+
+    /// [`Bounded::of`] the one refinement or the meet that `element` is, where the three
+    /// levels to its kind's type test are free below the level the walk is at.
+    ///
+    /// The element's node is told where this is asked, and the rest read out of line, so a
+    /// mapping or a document of any other element pays the one test.
+    #[inline]
+    pub(super) fn of_element(element: &Schema, ctx: Ctx<'i>, py: Python<'_>) -> Option<Self> {
+        match element {
+            Schema::Intersection(members) => Self::of_members(members, ctx, py),
+            Schema::Refine { .. } => Self::of_members(std::slice::from_ref(element), ctx, py),
+            _ => None,
+        }
+    }
+
+    /// [`Bounded::of_element`] of the element's `members`.
+    #[inline(never)]
+    fn of_members(members: &[Schema], ctx: Ctx<'i>, py: Python<'_>) -> Option<Self> {
+        if ctx.state.depth.get() + 3 > MAX_WALK_DEPTH {
+            return None;
+        }
+        Self::of(kind_of_a_meet(members)?, members, ctx, py)
+    }
+
+    /// Whether the bounds admit `item`, where it is a machine word, an exact `float` or an
+    /// exact `str` of the kind, and `None` for any other value, which is walked.
+    #[expect(
+        clippy::inline_always,
+        reason = "measured: left to `#[inline]` a mapping of integers under one bound reads 9% \
+                  more instructions, a call at each value"
+    )]
+    #[inline(always)]
+    pub(super) fn admits(&self, item: &Bound<'_, PyAny>) -> Option<bool> {
+        match self {
+            Self::Words(words) => words.admits(item),
+            Self::Floats(range) => range.admits(item),
+            Self::Texts(texts) => texts.admits(item),
+        }
+    }
+
+    /// [`Bounded::admits`] of a parsed value, whose number or text is in hand.
+    #[inline]
+    pub(super) fn admits_parsed(&self, item: &JsonValue<'_>) -> Option<bool> {
+        match (self, item) {
+            (Self::Words(words), JsonValue::Int(word)) => Some(words.holds(*word)),
+            (Self::Words(words), JsonValue::Bool(truth)) => Some(words.holds(i64::from(*truth))),
+            (Self::Floats(range), JsonValue::Float(number)) => Some(range.holds(*number)),
+            (Self::Texts(texts), JsonValue::Str(text)) => Some(texts.admits_text(text)),
+            _ => None,
+        }
+    }
+}
+
+/// Whether `constraints` hold of a parsed number or text, compared where it lies, or
+/// `None` where one of them reads the object `json.loads` would build.
+#[inline(never)]
+pub(super) fn parsed_bounds_hold(
+    constraints: &[Constraint],
+    value: &JsonValue<'_>,
+    ctx: Ctx<'_>,
+    py: Python<'_>,
+) -> Option<bool> {
+    #[cfg(test)]
+    super::taken::note(super::taken::Reading::ParsedBounds);
+    let read = match value {
+        JsonValue::Int(_) | JsonValue::Bool(_) => {
+            Bounded::Words(Words::between(machine_range(constraints, ctx, py)?))
+        }
+        JsonValue::Float(_) => Bounded::Floats(float_range(constraints, ctx)?),
+        JsonValue::Str(_) => Bounded::Texts(Texts::of(text_range(constraints, &ctx)?)),
+        _ => return None,
+    };
+    read.admits_parsed(value)
 }
 
 /// The one pattern among `constraints`, as the index compiled it, and the range
@@ -824,6 +1200,15 @@ pub(super) fn pattern_range<'i>(
     constraints: &[Constraint],
     ctx: &Ctx<'i>,
 ) -> Option<(&'i Regex, (usize, usize))> {
+    let (program, lengths) = text_range(constraints, ctx)?;
+    Some((program?, lengths))
+}
+
+/// [`pattern_range`] of constraints that may hold no pattern.
+fn text_range<'i, 'c>(
+    constraints: impl IntoIterator<Item = &'c Constraint>,
+    ctx: &Ctx<'i>,
+) -> Option<(Option<&'i Regex>, (usize, usize))> {
     let (mut program, mut least, mut most) = (None, 0, usize::MAX);
     for constraint in constraints {
         match constraint {
@@ -835,7 +1220,7 @@ pub(super) fn pattern_range<'i>(
             _ => return None,
         }
     }
-    Some((program?, (least, most)))
+    Some((program, (least, most)))
 }
 
 /// `value`'s text, where it is an exact `str` that holds no lone surrogate, the
@@ -975,7 +1360,13 @@ fn length_holds(
         _ => return true,
     };
     if !ok && ctx.mode.explains() {
-        record_failure(code, &expected, summarize_value(value, ctx), frame);
+        record_failure(
+            code,
+            &expected,
+            summarize_value(value, ctx),
+            value.py(),
+            frame,
+        );
     }
     ok
 }
@@ -1123,12 +1514,12 @@ enum Expected<'py> {
 
 impl Expected<'_> {
     /// Render the message. Called once per recorded violation, never per check.
-    fn render(&self, ctx: Ctx<'_>) -> String {
+    fn render(&self, ctx: Ctx<'_>, py: Python<'_>) -> String {
         match self {
             Self::Order(symbol, operand) => format!("{symbol} {}", summarize_in(operand, ctx)),
             Self::Length(symbol, n) => format!("length {symbol} {n}"),
             Self::Multiple(operand) => format!("a multiple of {}", summarize_in(operand, ctx)),
-            Self::Pattern(pattern) => format!("a string matching {}", quoted(pattern)),
+            Self::Pattern(pattern) => pattern_text(pattern, ctx, py),
             Self::Passing(predicate) => format!("a passing {}", predicate_name(predicate, ctx)),
             Self::Raised(predicate, error) => {
                 format!(
@@ -1139,6 +1530,20 @@ impl Expected<'_> {
             }
         }
     }
+}
+
+/// What a text `pattern` refuses is told to match, written at the pattern's first refusal and
+/// copied at each one after ([`RefusalTexts`](crate::check::index::RefusalTexts)).
+///
+/// The address of the pattern's text is the key its program is held by, and it is no union's:
+/// each is a live buffer of the schema's own, the one or the other.
+fn pattern_text(pattern: &str, ctx: Ctx<'_>, py: Python<'_>) -> String {
+    let node = pattern.as_ptr() as usize;
+    ctx.index.texts.held(node, py).unwrap_or_else(|| {
+        let text = ["a string matching ", &quoted(pattern)].concat();
+        ctx.index.texts.keep(node, &text, py);
+        text
+    })
 }
 
 /// Check one order bound (`Ge`/`Gt`/`Le`/`Lt`) against `value`: resolve the pool
@@ -1214,7 +1619,7 @@ fn compared(
     let decimal = value.is_exact_instance_of::<PyFloat>()
         && match operand {
             Some(held) => held == BoundOperand::Decimal,
-            None => is_stdlib_class(&bound.get_type(), "decimal", "Decimal")?,
+            None => is_the_decimal_class(&bound.get_type())?,
         };
     if decimal {
         let exact = bound
@@ -1473,8 +1878,10 @@ fn check_constraint(
 /// refinement it stands in: `>= 10`, `length <= 2`, `a passing is_slug`, the
 /// operand or the callable read from the pool; `a predicate` where the pool holds
 /// nothing at the constraint's slot.
-pub(super) fn constraint_label(constraint: &Constraint, ctx: Ctx<'_>, py: Python<'_>) -> String {
-    let operand = |index: OperandIx| operand_at(ctx, index, py);
+pub(super) fn constraint_label(constraint: &Constraint, naming: &Naming<'_, '_>) -> String {
+    let (ctx, py) = (naming.ctx, naming.py);
+    let operand =
+        |index: OperandIx| operand_at(ctx, index, py).inspect(|bound| naming.reads(bound));
     let expected = match constraint {
         Constraint::Ge(i) => operand(*i).map(|bound| Expected::Order(">=", bound)),
         Constraint::Gt(i) => operand(*i).map(|bound| Expected::Order(">", bound)),
@@ -1484,9 +1891,14 @@ pub(super) fn constraint_label(constraint: &Constraint, ctx: Ctx<'_>, py: Python
         Constraint::MinLen(n) => Some(Expected::Length(">=", *n)),
         Constraint::MaxLen(n) => Some(Expected::Length("<=", *n)),
         Constraint::Regex(pattern) => Some(Expected::Pattern(pattern)),
-        Constraint::Predicate(i) => predicate_at(ctx, *i, py).map(Expected::Passing),
+        Constraint::Predicate(i) => predicate_at(ctx, *i, py)
+            .inspect(|predicate| naming.calls(predicate))
+            .map(Expected::Passing),
     };
-    expected.map_or_else(|| "a predicate".to_owned(), |expected| expected.render(ctx))
+    expected.map_or_else(
+        || "a predicate".to_owned(),
+        |expected| expected.render(ctx, py),
+    )
 }
 
 /// `ok`, with the failure it is recorded where the walk explains one. What
@@ -1500,7 +1912,13 @@ fn explained<'e>(
     frame: &mut Frame<'_, '_>,
 ) -> bool {
     if !ok && frame.ctx.mode.explains() {
-        record_failure(code, &expected(), summarize_in(value, frame.ctx), frame);
+        record_failure(
+            code,
+            &expected(),
+            summarize_in(value, frame.ctx),
+            value.py(),
+            frame,
+        );
     }
     ok
 }
@@ -1648,12 +2066,13 @@ fn record_failure(
     code: Code,
     expected: &Expected<'_>,
     value_summary: String,
+    py: Python<'_>,
     frame: &mut Frame<'_, '_>,
 ) {
     frame.out.push(Violation {
         code: code.as_str(),
         path: frame.path.clone(),
-        expected: expected.render(frame.ctx),
+        expected: expected.render(frame.ctx, py),
         value_summary,
     });
 }

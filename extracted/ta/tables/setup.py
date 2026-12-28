@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 
-"""Setup script for the tables package"""
+"""Setup script for the tables package."""
 
 import os
 import sys
@@ -13,14 +13,15 @@ import tempfile
 import textwrap
 import sysconfig
 import subprocess
+import ctypes.util
 from typing import NamedTuple
 from pathlib import Path
 
 # Using ``setuptools`` enables lots of goodies
-from setuptools import setup, Extension
+from setuptools import Extension, setup
 from packaging.version import Version
-from wheel.bdist_wheel import bdist_wheel
 from setuptools.command.build_ext import build_ext
+from setuptools.command.bdist_wheel import bdist_wheel
 
 # The name for the pkg-config utility
 PKG_CONFIG = "pkg-config"
@@ -101,43 +102,44 @@ def get_blosc2_version(headername):
 
 
 def get_blosc2_directories():
-    """Get Blosc2 directories for the C library"""
+    """Get Blosc2 directories for the C library."""
     try:
         import blosc2
-    except ModuleNotFoundError:
-        raise OSError("Cannot import the blosc2 requirement")
+    except ModuleNotFoundError as exc:
+        raise OSError("Cannot import the blosc2 requirement") from exc
     version = blosc2.__version__
     basepath = Path(os.path.dirname(blosc2.__file__))
     recinfo = basepath.parent / f"blosc2-{version}.dist-info" / "RECORD"
     include_path = library_path = runtime_path = None
-    for line in open(recinfo):
-        path, _ = line.split(",", 1)
-        if fnmatch.fnmatch(path, "**/bin/libblosc2*") or (
-            sys.platform.startswith("win")
-            and fnmatch.fnmatch(path, "**/lib/libblosc2*")
-        ):
-            runtime_path = basepath.parent.joinpath(path).resolve()
-            if not runtime_path.is_file():
-                raise FileNotFoundError(
-                    f"File does not exists: {runtime_path}"
-                )
-            runtime_path = runtime_path.parent.resolve()
-        if fnmatch.fnmatch(path, "**/libblosc2*"):
-            library_path = basepath.parent.joinpath(path).resolve()
-            if not library_path.is_file():
-                raise FileNotFoundError(
-                    f"File does not exists: {library_path}"
-                )
-            library_path = library_path.parent.resolve()
-        elif fnmatch.fnmatch(path, "**/include/blosc2.h") or fnmatch.fnmatch(
-            path, "include/blosc2.h"
-        ):
-            include_path = basepath.parent.joinpath(path).resolve()
-            if not include_path.is_file():
-                raise FileNotFoundError(
-                    f"File does not exists: {include_path}"
-                )
-            include_path = include_path.parent.resolve()
+    with open(recinfo) as recinfo_file:
+        for line in recinfo_file:
+            path, _ = line.split(",", 1)
+            if fnmatch.fnmatch(path, "**/bin/libblosc2*") or (
+                sys.platform.startswith("win")
+                and fnmatch.fnmatch(path, "**/lib/libblosc2*")
+            ):
+                runtime_path = basepath.parent.joinpath(path).resolve()
+                if not runtime_path.is_file():
+                    raise FileNotFoundError(
+                        f"File does not exists: {runtime_path}"
+                    )
+                runtime_path = runtime_path.parent.resolve()
+            if fnmatch.fnmatch(path, "**/libblosc2*"):
+                library_path = basepath.parent.joinpath(path).resolve()
+                if not library_path.is_file():
+                    raise FileNotFoundError(
+                        f"File does not exists: {library_path}"
+                    )
+                library_path = library_path.parent.resolve()
+            elif fnmatch.fnmatch(
+                path, "**/include/blosc2.h"
+            ) or fnmatch.fnmatch(path, "include/blosc2.h"):
+                include_path = basepath.parent.joinpath(path).resolve()
+                if not include_path.is_file():
+                    raise FileNotFoundError(
+                        f"File does not exists: {include_path}"
+                    )
+                include_path = include_path.parent.resolve()
 
     if not library_path:
         raise NotADirectoryError("Library directory not found for blosc2!")
@@ -168,7 +170,9 @@ def blosc2_find_directories_hook():
 
 
 def newer(source, target):
-    """Return true if 'source' exists and is more recently modified than
+    """Determine if source is newer than target.
+
+    Return true if 'source' exists and is more recently modified than
     'target', or if 'source' exists and 'target' doesn't.  Return false if
     both exist and 'target' is the same age or younger than 'source'.
     Raise FileNotFoundError if 'source' does not exist.
@@ -225,9 +229,9 @@ def _find_file_path(name, locations, prefixes=("",), suffixes=("",)):
 # This approach is based on this SO answer http://stackoverflow.com/a/21621689
 # This is also what pandas does.
 class BuildExtensions(build_ext):
-    """Subclass setuptools build_ext command
+    """Subclass setuptools build_ext command.
 
-    BuildExtensions does two things
+    BuildExtensions does three things:
     1) it makes sure numpy is available
     2) it injects numpy's core/include directory in the include_dirs
        parameter of all extensions
@@ -288,23 +292,25 @@ def get_default_dirs(conda_prefix: Path | None = None) -> DefaultDirs:
         add_from_path("C_INCLUDE_PATH", header_dirs)
         add_from_flags("CPPFLAGS", "-I", header_dirs)
         add_from_flags("CFLAGS", "-I", header_dirs)
-        # conda prefix
+
         if conda_prefix:
-            header_dirs.append(conda_prefix / "include")
-        # hardcoded system paths
-        header_dirs.extend(_tree / "include" for _tree in prefix_paths)
+            header_dirs.insert(0, conda_prefix / "include")
+        else:
+            # hardcoded system paths
+            header_dirs.extend(_tree / "include" for _tree in prefix_paths)
 
         library_dirs = []
         # C/CXX flags
         add_from_flags("LDFLAGS", "-L", library_dirs)
         _archs = ("lib64", "lib")
-        # conda prefix
+
         if conda_prefix:
             library_dirs.extend(conda_prefix / _arch for _arch in _archs)
-        # hardcoded system paths
-        library_dirs.extend(
-            _tree / _arch for _tree in prefix_paths for _arch in _archs
-        )
+        else:
+            # hardcoded system paths
+            library_dirs.extend(
+                _tree / _arch for _tree in prefix_paths for _arch in _archs
+            )
         runtime_dirs = library_dirs
 
     elif os.name == "nt":
@@ -368,13 +374,22 @@ class BasePackage:
         )
 
     def find_runtime_path(self, locations=None):
-        """
-        returns True if the runtime can be found
-        returns None otherwise
-        """
+        """Return True if the runtime can be found, None otherwise."""
         # An explicit path can not be provided for runtime libraries.
         # (The argument is accepted for compatibility with previous
         # methods.)
+
+        try:
+            soname = ctypes.util.find_library(self.runtime_name)
+        except OSError:
+            soname = None
+        if soname:
+            try:
+                ctypes.CDLL(soname)
+            except OSError:
+                pass
+            else:
+                return True
 
         # Try just library name, relying on the OS search path.
         # This fails on macOS.
@@ -409,6 +424,7 @@ class BasePackage:
                         # return abs_path
                         # Be consistent with name-only search above
                         return True
+        return False
 
     def _pkg_config(self, flags):
         try:
@@ -514,7 +530,7 @@ class BasePackage:
             ):
                 use_locations = list(use_locations)
                 use_locations[0] = use_locations[0].parent / "bin"
-                print(f"Patching runtime dir: {str(use_locations[0])}")
+                print(f"Patching runtime dir: {use_locations[0]}")
             path = find_path(use_locations)
             if path:
                 if path is True:
@@ -599,7 +615,10 @@ if __name__ == "__main__":
 
     # Minimum required versions for numpy, numexpr and HDF5
     _min_versions = {}
-    exec((ROOT / "tables" / "req_versions.py").read_text(), _min_versions)
+    exec(  # noqa: S102
+        (ROOT / "tables" / "req_versions.py").read_text(),
+        _min_versions,
+    )
     min_hdf5_version = _min_versions["min_hdf5_version"]
     min_blosc_version = _min_versions["min_blosc_version"]
     min_blosc2_version = _min_versions["min_blosc2_version"]
@@ -811,8 +830,6 @@ if __name__ == "__main__":
     # This is much more convenient than having to manually set an environment
     # variable to rebuild pytables
     if not HDF5_DIR and os.name == "nt":
-        import ctypes.util
-
         if not debug:
             libdir = ctypes.util.find_library(
                 "hdf5.dll"
@@ -841,7 +858,7 @@ if __name__ == "__main__":
     )
 
     # H5Oget_info_by_name seems to have performance issues (see gh-402), so we
-    # need to use teh deprecated H5Gget_objinfo function
+    # need to use the deprecated H5Gget_objinfo function
     # CFLAGS.append("-DH5_NO_DEPRECATED_SYMBOLS")
 
     # Do not use numpy deprecated API
@@ -1033,7 +1050,7 @@ if __name__ == "__main__":
                     f"remember to install it.",
                 )
 
-        if os.name == "nt":
+        if os.name == "nt":  # noqa: SIM102
             # LZO DLLs cannot be copied to the binary package for license
             # reasons
             if package.tag not in ["LZO", "LZO2"]:
@@ -1046,8 +1063,6 @@ if __name__ == "__main__":
 
         if os.name == "nt" and package.tag in ["HDF5"]:
             # hdf5.dll usually depends on zlib.dll
-            import ctypes.util
-
             z_lib_path = ctypes.util.find_library("zlib.dll")
             if z_lib_path:
                 print(f"* Adding zlib.dll (hdf5 dependency): ``{z_lib_path}``")
@@ -1137,7 +1152,7 @@ if __name__ == "__main__":
 
     blosc_sources = [Path("hdf5-blosc/src/blosc_filter.c")]
     if "BLOSC" not in optional_libs:
-        if not os.environ.get("PYTABLES_NO_EMBEDDED_LIBS", None) is None:
+        if os.environ.get("PYTABLES_NO_EMBEDDED_LIBS", None) is not None:
             exit_with_error(
                 "Unable to find the blosc library. "
                 "The embedded copy of the blosc sources can't be used because "

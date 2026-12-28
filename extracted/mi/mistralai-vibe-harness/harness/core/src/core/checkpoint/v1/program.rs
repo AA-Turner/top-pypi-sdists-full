@@ -5,8 +5,8 @@ use crate::core::action_id;
 use crate::core::features::permissions::GrantKey;
 use crate::core::features::programmatic_tool_calling::RUN_TYPESCRIPT_NAME;
 use crate::core::features::programmatic_tool_calling::{
-    PendingProgramOperation, ProgramCapture, ProgramClock, ProgramExecution, ProgramFunctionRecord,
-    ProgramOperationRecord,
+    OperationUnknown, PendingProgramOperation, ProgramCapture, ProgramClock, ProgramExecution,
+    ProgramFunctionRecord, ProgramOperation, ProgramOperationRecord,
 };
 use crate::core::hooks::HookPoint;
 use crate::core::hooks::hook_action_id;
@@ -14,6 +14,7 @@ use crate::core::tools::execution::external_call::{
     ApprovalName, ExternalCallStage, PendingExternalCall,
 };
 use crate::core::tools::external::{ExternalToolCall, ToolOrigin};
+use crate::core::wire::message::UnknownFields;
 use crate::core::wire::tool::ToolCall;
 
 use super::schema::{
@@ -21,12 +22,11 @@ use super::schema::{
     CheckpointProgrammaticName, CheckpointToolResult,
 };
 use super::tool::{
-    capture_external_tool_call, restore_external_tool_call, validate_external_tool_identity,
+    restore_external_tool_call, validate_external_tool_call, validate_external_tool_identity,
     validate_tool_hook_action_id,
 };
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
-#[serde(deny_unknown_fields)]
 pub(super) struct CheckpointProgramExecution {
     operations: Vec<CheckpointProgramOperation>,
     round: u32,
@@ -39,6 +39,8 @@ pub(super) struct CheckpointProgramExecution {
     /// Start of the current pause while an operation waits for an approval or a hook.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     paused_since_unix_ms: Option<u64>,
+    #[serde(flatten)]
+    unknown: UnknownFields,
 }
 
 fn is_zero(value: &u64) -> bool {
@@ -63,6 +65,7 @@ impl CheckpointProgramExecution {
             started_at_unix_ms: capture.clock().started_at_unix_ms,
             paused_ms: capture.clock().paused_ms,
             paused_since_unix_ms: capture.clock().paused_since_unix_ms,
+            unknown: execution.unknown.clone(),
         })
     }
 
@@ -73,7 +76,7 @@ impl CheckpointProgramExecution {
             .into_iter()
             .map(CheckpointProgramOperation::restore)
             .collect::<Result<Vec<_>, _>>()?;
-        ProgramExecution::restore(
+        let execution = ProgramExecution::restore(
             source,
             operations,
             self.round,
@@ -82,7 +85,8 @@ impl CheckpointProgramExecution {
                 paused_ms: self.paused_ms,
                 paused_since_unix_ms: self.paused_since_unix_ms,
             },
-        )
+        )?;
+        Ok(execution.with_unknown(self.unknown))
     }
 }
 
@@ -129,35 +133,47 @@ fn validate_program_function_target(
     Ok(())
 }
 
+// Each JSON object in an operation has its own per-variant `unknown` holder.
+// The fields of the operation object sit in `OperationUnknown::operation`; the
+// outcome, function and execution objects keep theirs in the matching slot.
 #[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
-#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+#[serde(tag = "type", rename_all = "snake_case")]
 enum CheckpointProgramOperation {
     Internal {
         id: String,
         outcome: CheckpointProgramOutcome,
+        #[serde(flatten)]
+        unknown: UnknownFields,
     },
     External {
         id: String,
         function: CheckpointProgramFunction,
         execution: CheckpointProgramExternalExecution,
+        #[serde(flatten)]
+        unknown: UnknownFields,
     },
 }
 
 impl CheckpointProgramOperation {
-    fn capture(operation: &ProgramOperationRecord) -> Result<Self, String> {
-        Ok(match operation {
+    fn capture(operation: &ProgramOperation) -> Result<Self, String> {
+        let kept = &operation.unknown;
+        Ok(match &operation.record {
             ProgramOperationRecord::InternalResolved { id, value } => Self::Internal {
                 id: id.clone(),
                 outcome: CheckpointProgramOutcome::Resolved {
                     value: value.clone(),
+                    unknown: kept.outcome.clone(),
                 },
+                unknown: kept.operation.clone(),
             },
             ProgramOperationRecord::InternalRejected { id, error } => Self::Internal {
                 id: id.clone(),
                 outcome: CheckpointProgramOutcome::Rejected {
                     error: error.clone(),
+                    unknown: kept.outcome.clone(),
                 },
+                unknown: kept.operation.clone(),
             },
             ProgramOperationRecord::ExternalPending {
                 id,
@@ -165,8 +181,11 @@ impl CheckpointProgramOperation {
                 pending,
             } => Self::External {
                 id: id.clone(),
-                function: CheckpointProgramFunction::capture(function),
-                execution: CheckpointProgramExternalExecution::capture(pending, id, function)?,
+                function: CheckpointProgramFunction::capture(function, &kept.function),
+                execution: CheckpointProgramExternalExecution::capture(
+                    pending, id, function, kept,
+                )?,
+                unknown: kept.operation.clone(),
             },
             ProgramOperationRecord::ExternalResolved {
                 id,
@@ -175,11 +194,13 @@ impl CheckpointProgramOperation {
                 content,
             } => Self::External {
                 id: id.clone(),
-                function: CheckpointProgramFunction::capture(function),
+                function: CheckpointProgramFunction::capture(function, &kept.function),
                 execution: CheckpointProgramExternalExecution::Resolved {
                     value: value.clone(),
                     content: CheckpointContent::capture(content),
+                    unknown: kept.execution.clone(),
                 },
+                unknown: kept.operation.clone(),
             },
             ProgramOperationRecord::ExternalRejected {
                 id,
@@ -188,53 +209,99 @@ impl CheckpointProgramOperation {
                 content,
             } => Self::External {
                 id: id.clone(),
-                function: CheckpointProgramFunction::capture(function),
+                function: CheckpointProgramFunction::capture(function, &kept.function),
                 execution: CheckpointProgramExternalExecution::Rejected {
                     error: error.clone(),
                     content: CheckpointContent::capture(content),
+                    unknown: kept.execution.clone(),
                 },
+                unknown: kept.operation.clone(),
             },
         })
     }
 
-    fn restore(self) -> Result<ProgramOperationRecord, String> {
+    fn restore(self) -> Result<ProgramOperation, String> {
         Ok(match self {
-            Self::Internal { id, outcome } => match outcome {
-                CheckpointProgramOutcome::Resolved { value } => {
-                    ProgramOperationRecord::InternalResolved { id, value }
+            Self::Internal {
+                id,
+                outcome,
+                unknown,
+            } => {
+                let (record, outcome_unknown) = outcome.restore(id);
+                ProgramOperation {
+                    record,
+                    unknown: OperationUnknown {
+                        operation: unknown,
+                        outcome: outcome_unknown,
+                        ..Default::default()
+                    },
                 }
-                CheckpointProgramOutcome::Rejected { error } => {
-                    ProgramOperationRecord::InternalRejected { id, error }
-                }
-            },
+            }
             Self::External {
                 id,
                 function,
                 execution,
-            } => execution.restore(id, function.restore())?,
+                unknown,
+            } => {
+                let (function, function_unknown) = function.restore();
+                let (record, mut slots) = execution.restore(id, function)?;
+                slots.operation = unknown;
+                slots.function = function_unknown;
+                ProgramOperation {
+                    record,
+                    unknown: slots,
+                }
+            }
         })
     }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
-#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+#[serde(tag = "type", rename_all = "snake_case")]
 enum CheckpointProgramOutcome {
-    Resolved { value: Value },
-    Rejected { error: Value },
+    Resolved {
+        value: Value,
+        #[serde(flatten)]
+        unknown: UnknownFields,
+    },
+    Rejected {
+        error: Value,
+        #[serde(flatten)]
+        unknown: UnknownFields,
+    },
+}
+
+impl CheckpointProgramOutcome {
+    fn restore(self, id: String) -> (ProgramOperationRecord, UnknownFields) {
+        match self {
+            Self::Resolved { value, unknown } => (
+                ProgramOperationRecord::InternalResolved { id, value },
+                unknown,
+            ),
+            Self::Rejected { error, unknown } => (
+                ProgramOperationRecord::InternalRejected { id, error },
+                unknown,
+            ),
+        }
+    }
 }
 
 #[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
-#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+#[serde(tag = "type", rename_all = "snake_case")]
 enum CheckpointProgramExternalExecution {
     AwaitingPreHook {
         hook_binding_ids: Vec<String>,
         call: CheckpointExternalTool,
+        #[serde(flatten)]
+        unknown: UnknownFields,
     },
     AwaitingApproval {
         grant_key: String,
         programmatic_name: CheckpointProgrammaticName,
         call: CheckpointExternalTool,
+        #[serde(flatten)]
+        unknown: UnknownFields,
     },
     Pending {
         call: CheckpointExternalTool,
@@ -245,6 +312,8 @@ enum CheckpointProgramExternalExecution {
         /// Earlier V1 checkpoints do not record it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         dispatched_at_unix_ms: Option<u64>,
+        #[serde(flatten)]
+        unknown: UnknownFields,
     },
     AwaitingPostHook {
         hook_binding_ids: Vec<String>,
@@ -253,14 +322,20 @@ enum CheckpointProgramExternalExecution {
         /// Earlier V1 checkpoints do not record it, nor one that was 0.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         duration_ms: Option<u64>,
+        #[serde(flatten)]
+        unknown: UnknownFields,
     },
     Resolved {
         value: Value,
         content: CheckpointContent,
+        #[serde(flatten)]
+        unknown: UnknownFields,
     },
     Rejected {
         error: Value,
         content: CheckpointContent,
+        #[serde(flatten)]
+        unknown: UnknownFields,
     },
 }
 
@@ -269,15 +344,18 @@ impl CheckpointProgramExternalExecution {
         pending: &PendingProgramOperation,
         operation_id: &str,
         function: &ProgramFunctionRecord,
+        kept: &OperationUnknown,
     ) -> Result<Self, String> {
         Self::validate(pending, operation_id, function)?;
-        let call = CheckpointExternalTool::capture(&pending.external.call.call);
+        let call = CheckpointExternalTool::capture(&pending.external.call.call, &kept.call);
+        let unknown = kept.execution.clone();
         Ok(match &pending.external.stage {
             ExternalCallStage::AwaitingPreHook {
                 hook_binding_ids, ..
             } => Self::AwaitingPreHook {
                 hook_binding_ids: hook_binding_ids.clone(),
                 call,
+                unknown,
             },
             ExternalCallStage::AwaitingApproval {
                 grant_key, name, ..
@@ -287,8 +365,12 @@ impl CheckpointProgramExternalExecution {
                 };
                 Self::AwaitingApproval {
                     grant_key: grant_key.as_str().to_owned(),
-                    programmatic_name: CheckpointProgrammaticName::capture(programmatic_name),
+                    programmatic_name: CheckpointProgrammaticName::capture(
+                        programmatic_name,
+                        &kept.programmatic_name,
+                    ),
                     call,
+                    unknown,
                 }
             }
             ExternalCallStage::Pending {
@@ -297,6 +379,7 @@ impl CheckpointProgramExternalExecution {
                 call,
                 requested_sleep_seconds: pending.requested_sleep_seconds,
                 dispatched_at_unix_ms: *dispatched_at_unix_ms,
+                unknown,
             },
             ExternalCallStage::AwaitingPostHook {
                 hook_binding_ids,
@@ -306,8 +389,9 @@ impl CheckpointProgramExternalExecution {
             } => Self::AwaitingPostHook {
                 hook_binding_ids: hook_binding_ids.clone(),
                 call,
-                result: CheckpointToolResult::capture(result),
+                result: CheckpointToolResult::capture(result, &kept.result),
                 duration_ms: *duration_ms,
+                unknown,
             },
         })
     }
@@ -319,7 +403,7 @@ impl CheckpointProgramExternalExecution {
     ) -> Result<(), String> {
         let call = &pending.external.call;
         validate_program_function_target(function, call)?;
-        capture_external_tool_call(call, operation_id, ToolOrigin::Programmatic)?;
+        validate_external_tool_call(call, operation_id, ToolOrigin::Programmatic)?;
         match &pending.external.stage {
             ExternalCallStage::AwaitingPreHook { hook_action_id, .. } => {
                 validate_tool_hook_action_id(
@@ -352,72 +436,117 @@ impl CheckpointProgramExternalExecution {
         }
     }
 
+    /// Returns the record and the slots its objects carried: the execution object,
+    /// the external call, the programmatic name and the tool result.
     fn restore(
         self,
         id: String,
         function: ProgramFunctionRecord,
-    ) -> Result<ProgramOperationRecord, String> {
-        let restore_call = |call| {
+    ) -> Result<(ProgramOperationRecord, OperationUnknown), String> {
+        let restore_call = |call: CheckpointExternalTool| {
             restore_external_tool_call(call, &id, ToolOrigin::Programmatic, function.name.clone())
         };
+        let mut slots = OperationUnknown::default();
         let (external, requested_sleep_seconds) = match self {
             Self::AwaitingPreHook {
                 hook_binding_ids,
                 call,
-            } => (
-                PendingExternalCall::awaiting_pre_hook(restore_call(call), hook_binding_ids),
-                None,
-            ),
+                unknown,
+            } => {
+                let (call, call_unknown) = restore_call(call);
+                slots.call = call_unknown;
+                slots.execution = unknown;
+                (
+                    PendingExternalCall::awaiting_pre_hook(call, hook_binding_ids),
+                    None,
+                )
+            }
             Self::AwaitingApproval {
                 grant_key,
                 programmatic_name,
                 call,
-            } => (
-                PendingExternalCall::awaiting_approval(
-                    restore_call(call),
-                    GrantKey::try_from(grant_key)?,
-                    ApprovalName::Programmatic(programmatic_name.restore()),
-                ),
-                None,
-            ),
+                unknown,
+            } => {
+                let (call, call_unknown) = restore_call(call);
+                let (programmatic_name, name_unknown) = programmatic_name.restore();
+                slots.call = call_unknown;
+                slots.programmatic_name = name_unknown;
+                slots.execution = unknown;
+                (
+                    PendingExternalCall::awaiting_approval(
+                        call,
+                        GrantKey::try_from(grant_key)?,
+                        ApprovalName::Programmatic(programmatic_name),
+                    ),
+                    None,
+                )
+            }
             Self::Pending {
                 call,
                 requested_sleep_seconds,
                 dispatched_at_unix_ms,
-            } => (
-                PendingExternalCall::pending(restore_call(call), dispatched_at_unix_ms),
-                requested_sleep_seconds,
-            ),
+                unknown,
+            } => {
+                let (call, call_unknown) = restore_call(call);
+                slots.call = call_unknown;
+                slots.execution = unknown;
+                (
+                    PendingExternalCall::pending(call, dispatched_at_unix_ms),
+                    requested_sleep_seconds,
+                )
+            }
             Self::AwaitingPostHook {
                 hook_binding_ids,
                 call,
                 result,
                 duration_ms,
+                unknown,
             } => {
-                let call = restore_call(call);
+                let (call, call_unknown) = restore_call(call);
+                let (result, result_unknown) =
+                    result.restore("program post-tool hook result content")?;
+                slots.call = call_unknown;
+                slots.result = result_unknown;
+                slots.execution = unknown;
                 let stage = ExternalCallStage::AwaitingPostHook {
                     hook_action_id: hook_action_id(&call.action_id, HookPoint::PostToolCall),
                     hook_binding_ids,
-                    result: result.restore("program post-tool hook result content")?,
+                    result,
                     duration_ms,
                 };
                 (PendingExternalCall { call, stage }, None)
             }
-            Self::Resolved { value, content } => {
-                return Ok(ProgramOperationRecord::ExternalResolved {
-                    id,
-                    function,
-                    value,
-                    content: content.restore("resolved program call content")?,
-                });
+            Self::Resolved {
+                value,
+                content,
+                unknown,
+            } => {
+                slots.execution = unknown;
+                return Ok((
+                    ProgramOperationRecord::ExternalResolved {
+                        id,
+                        function,
+                        value,
+                        content: content.restore("resolved program call content")?,
+                    },
+                    slots,
+                ));
             }
-            Self::Rejected { error, content } => {
-                return Ok(ProgramOperationRecord::ExternalRejected {
-                    id,
-                    function,
-                    error,
-                    content: content.restore("rejected program call content")?,
-                });
+            Self::Rejected {
+                error,
+                content,
+                unknown,
+            } => {
+                slots.execution = unknown;
+                return Ok((
+                    ProgramOperationRecord::ExternalRejected {
+                        id,
+                        function,
+                        error,
+                        content: content.restore("rejected program call content")?,
+                    },
+                    slots,
+                ));
             }
         };
         let pending = PendingProgramOperation {
@@ -425,10 +554,13 @@ impl CheckpointProgramExternalExecution {
             requested_sleep_seconds,
         };
         Self::validate(&pending, &id, &function)?;
-        Ok(ProgramOperationRecord::ExternalPending {
-            id,
-            function,
-            pending: Box::new(pending),
-        })
+        Ok((
+            ProgramOperationRecord::ExternalPending {
+                id,
+                function,
+                pending: Box::new(pending),
+            },
+            slots,
+        ))
     }
 }

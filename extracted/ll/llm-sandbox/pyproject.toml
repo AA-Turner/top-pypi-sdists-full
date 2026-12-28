@@ -1,6 +1,6 @@
 [project]
 name = "llm-sandbox"
-version = "0.3.46"
+version = "0.3.47"
 description = "LLM Sandbox is a lightweight and portable sandbox environment designed to run large language model (LLM) generated code in a safe and isolated mode."
 authors = [{ name = "Duy Huynh", email = "vndee.huynh@gmail.com" }]
 readme = "README.md"
@@ -39,8 +39,11 @@ native-tests = ["pytest>=7.2.0", "pytest-cov>=4.0.0", "hatchling>=1.27,<2"]
 dev = [
     "hatchling>=1.27,<2",
     "pytest>=7.2.0",
-    "pre-commit>=2.20.0",
-    "tox-uv>=1.11.3",
+    # CVE-2026-112940: security floor for the pre-commit/tox transitive dependency.
+    "filelock>=4.2.1; python_version >= '3.11'",
+    # Patched filelock requires Python 3.11; these tools are not needed by the 3.10 test job.
+    "pre-commit>=2.20.0; python_version >= '3.11'",
+    "tox-uv>=1.11.3; python_version >= '3.11'",
     "deptry>=0.23.0",
     "mypy>=0.991",
     "pytest-cov>=4.0.0",
@@ -49,7 +52,6 @@ dev = [
     "mkdocs-material>=8.5.10",
     "mkdocstrings[python]>=0.26.1",
     "langchain>=0.3.25",
-    "llama-index>=0.12.37",
     "podman>=5.4.0.1",
     "kubernetes>=32.0.1",
     "docker>=7.1.0",
@@ -95,6 +97,10 @@ markers = [
 target-version = "py311"
 line-length = 120
 fix = true
+# Results include byte-for-byte source snapshots with recorded SHA-256 hashes.
+# Keep direct Ruff invocations from rewriting those archived evidence files too.
+extend-exclude = ["benchmarks/results"]
+force-exclude = true
 
 [tool.ruff.lint]
 select = ["ALL"]
@@ -151,4 +157,5 @@ ignore = ["DEP004"]
 # would also be unresolvable, since several pin conflicting langchain versions.
 # extend_exclude, not exclude: the latter replaces deptry's defaults, which
 # already skip tests/ and .venv.
-extend_exclude = ["examples/agent_sdks"]
+# Archived analysis/plot scripts document an experiment, not package dependencies.
+extend_exclude = ["examples/agent_sdks", "benchmarks/results"]

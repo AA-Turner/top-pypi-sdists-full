@@ -30,29 +30,43 @@ from botocore.errorfactory import BaseClientExceptions
 from botocore.exceptions import ClientError as BotocoreClientError
 
 from .paginator import (
+    GetMonitorScopeSuggestionsPaginator,
     GetQueryResultsMonitorTopContributorsPaginator,
+    GetQueryResultsPerformanceMonitorPaginator,
     GetQueryResultsWorkloadInsightsTopContributorsDataPaginator,
     GetQueryResultsWorkloadInsightsTopContributorsPaginator,
     ListMonitorsPaginator,
+    ListPerformanceMonitorsPaginator,
     ListScopesPaginator,
 )
 from .type_defs import (
     CreateMonitorInputTypeDef,
     CreateMonitorOutputTypeDef,
+    CreatePerformanceMonitorInputTypeDef,
+    CreatePerformanceMonitorOutputTypeDef,
     CreateScopeInputTypeDef,
     CreateScopeOutputTypeDef,
     DeleteMonitorInputTypeDef,
+    DeletePerformanceMonitorInputTypeDef,
     DeleteScopeInputTypeDef,
     GetMonitorInputTypeDef,
     GetMonitorOutputTypeDef,
+    GetMonitorScopeSuggestionsInputTypeDef,
+    GetMonitorScopeSuggestionsOutputTypeDef,
+    GetPerformanceMonitorInputTypeDef,
+    GetPerformanceMonitorOutputTypeDef,
     GetQueryResultsMonitorTopContributorsInputTypeDef,
     GetQueryResultsMonitorTopContributorsOutputTypeDef,
+    GetQueryResultsPerformanceMonitorInputTypeDef,
+    GetQueryResultsPerformanceMonitorOutputTypeDef,
     GetQueryResultsWorkloadInsightsTopContributorsDataInputTypeDef,
     GetQueryResultsWorkloadInsightsTopContributorsDataOutputTypeDef,
     GetQueryResultsWorkloadInsightsTopContributorsInputTypeDef,
     GetQueryResultsWorkloadInsightsTopContributorsOutputTypeDef,
     GetQueryStatusMonitorTopContributorsInputTypeDef,
     GetQueryStatusMonitorTopContributorsOutputTypeDef,
+    GetQueryStatusPerformanceMonitorInputTypeDef,
+    GetQueryStatusPerformanceMonitorOutputTypeDef,
     GetQueryStatusWorkloadInsightsTopContributorsDataInputTypeDef,
     GetQueryStatusWorkloadInsightsTopContributorsDataOutputTypeDef,
     GetQueryStatusWorkloadInsightsTopContributorsInputTypeDef,
@@ -61,23 +75,30 @@ from .type_defs import (
     GetScopeOutputTypeDef,
     ListMonitorsInputTypeDef,
     ListMonitorsOutputTypeDef,
+    ListPerformanceMonitorsInputTypeDef,
+    ListPerformanceMonitorsOutputTypeDef,
     ListScopesInputTypeDef,
     ListScopesOutputTypeDef,
     ListTagsForResourceInputTypeDef,
     ListTagsForResourceOutputTypeDef,
     StartQueryMonitorTopContributorsInputTypeDef,
     StartQueryMonitorTopContributorsOutputTypeDef,
+    StartQueryPerformanceMonitorInputTypeDef,
+    StartQueryPerformanceMonitorOutputTypeDef,
     StartQueryWorkloadInsightsTopContributorsDataInputTypeDef,
     StartQueryWorkloadInsightsTopContributorsDataOutputTypeDef,
     StartQueryWorkloadInsightsTopContributorsInputTypeDef,
     StartQueryWorkloadInsightsTopContributorsOutputTypeDef,
     StopQueryMonitorTopContributorsInputTypeDef,
+    StopQueryPerformanceMonitorInputTypeDef,
     StopQueryWorkloadInsightsTopContributorsDataInputTypeDef,
     StopQueryWorkloadInsightsTopContributorsInputTypeDef,
     TagResourceInputTypeDef,
     UntagResourceInputTypeDef,
     UpdateMonitorInputTypeDef,
     UpdateMonitorOutputTypeDef,
+    UpdatePerformanceMonitorInputTypeDef,
+    UpdatePerformanceMonitorOutputTypeDef,
     UpdateScopeInputTypeDef,
     UpdateScopeOutputTypeDef,
 )
@@ -149,6 +170,18 @@ class NetworkFlowMonitorClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_networkflowmonitor/client/#create_monitor)
         """
 
+    async def create_performance_monitor(
+        self, **kwargs: Unpack[CreatePerformanceMonitorInputTypeDef]
+    ) -> CreatePerformanceMonitorOutputTypeDef:
+        """
+        Create a performance monitor to monitor the traffic of the Amazon Virtual
+        Private Clouds (VPCs) that you specify as targets, to determine whether the
+        Amazon Web Services network is causing issues for your workloads.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkflowmonitor/client/create_performance_monitor.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_networkflowmonitor/client/#create_performance_monitor)
+        """
+
     async def create_scope(
         self, **kwargs: Unpack[CreateScopeInputTypeDef]
     ) -> CreateScopeOutputTypeDef:
@@ -166,6 +199,16 @@ class NetworkFlowMonitorClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkflowmonitor/client/delete_monitor.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_networkflowmonitor/client/#delete_monitor)
+        """
+
+    async def delete_performance_monitor(
+        self, **kwargs: Unpack[DeletePerformanceMonitorInputTypeDef]
+    ) -> dict[str, Any]:
+        """
+        Delete a performance monitor.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkflowmonitor/client/delete_performance_monitor.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_networkflowmonitor/client/#delete_performance_monitor)
         """
 
     async def delete_scope(self, **kwargs: Unpack[DeleteScopeInputTypeDef]) -> dict[str, Any]:
@@ -187,6 +230,29 @@ class NetworkFlowMonitorClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_networkflowmonitor/client/#get_monitor)
         """
 
+    async def get_monitor_scope_suggestions(
+        self, **kwargs: Unpack[GetMonitorScopeSuggestionsInputTypeDef]
+    ) -> GetMonitorScopeSuggestionsOutputTypeDef:
+        """
+        Returns the accounts that are sending traffic to, or receiving traffic from,
+        resources in a monitor, but that aren't included in the monitoring scope for
+        the monitor.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkflowmonitor/client/get_monitor_scope_suggestions.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_networkflowmonitor/client/#get_monitor_scope_suggestions)
+        """
+
+    async def get_performance_monitor(
+        self, **kwargs: Unpack[GetPerformanceMonitorInputTypeDef]
+    ) -> GetPerformanceMonitorOutputTypeDef:
+        """
+        Returns information about a performance monitor, including the resources that
+        it monitors, its status, and the tags for the monitor.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkflowmonitor/client/get_performance_monitor.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_networkflowmonitor/client/#get_performance_monitor)
+        """
+
     async def get_query_results_monitor_top_contributors(
         self, **kwargs: Unpack[GetQueryResultsMonitorTopContributorsInputTypeDef]
     ) -> GetQueryResultsMonitorTopContributorsOutputTypeDef:
@@ -195,6 +261,17 @@ class NetworkFlowMonitorClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkflowmonitor/client/get_query_results_monitor_top_contributors.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_networkflowmonitor/client/#get_query_results_monitor_top_contributors)
+        """
+
+    async def get_query_results_performance_monitor(
+        self, **kwargs: Unpack[GetQueryResultsPerformanceMonitorInputTypeDef]
+    ) -> GetQueryResultsPerformanceMonitorOutputTypeDef:
+        """
+        Returns the results of a query for the Network Flow Monitor query interface,
+        for a specified query ID and performance monitor.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkflowmonitor/client/get_query_results_performance_monitor.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_networkflowmonitor/client/#get_query_results_performance_monitor)
         """
 
     async def get_query_results_workload_insights_top_contributors(
@@ -226,6 +303,17 @@ class NetworkFlowMonitorClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkflowmonitor/client/get_query_status_monitor_top_contributors.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_networkflowmonitor/client/#get_query_status_monitor_top_contributors)
+        """
+
+    async def get_query_status_performance_monitor(
+        self, **kwargs: Unpack[GetQueryStatusPerformanceMonitorInputTypeDef]
+    ) -> GetQueryStatusPerformanceMonitorOutputTypeDef:
+        """
+        Returns the current status of a query for the Network Flow Monitor query
+        interface, for a specified query ID and performance monitor.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkflowmonitor/client/get_query_status_performance_monitor.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_networkflowmonitor/client/#get_query_status_performance_monitor)
         """
 
     async def get_query_status_workload_insights_top_contributors(
@@ -268,6 +356,16 @@ class NetworkFlowMonitorClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_networkflowmonitor/client/#list_monitors)
         """
 
+    async def list_performance_monitors(
+        self, **kwargs: Unpack[ListPerformanceMonitorsInputTypeDef]
+    ) -> ListPerformanceMonitorsOutputTypeDef:
+        """
+        Returns a list of the performance monitors in an account.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkflowmonitor/client/list_performance_monitors.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_networkflowmonitor/client/#list_performance_monitors)
+        """
+
     async def list_scopes(
         self, **kwargs: Unpack[ListScopesInputTypeDef]
     ) -> ListScopesOutputTypeDef:
@@ -297,6 +395,17 @@ class NetworkFlowMonitorClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkflowmonitor/client/start_query_monitor_top_contributors.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_networkflowmonitor/client/#start_query_monitor_top_contributors)
+        """
+
+    async def start_query_performance_monitor(
+        self, **kwargs: Unpack[StartQueryPerformanceMonitorInputTypeDef]
+    ) -> StartQueryPerformanceMonitorOutputTypeDef:
+        """
+        Create a query that you can use with the Network Flow Monitor query interface
+        to return the top paths for a performance monitor.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkflowmonitor/client/start_query_performance_monitor.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_networkflowmonitor/client/#start_query_performance_monitor)
         """
 
     async def start_query_workload_insights_top_contributors(
@@ -329,6 +438,17 @@ class NetworkFlowMonitorClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkflowmonitor/client/stop_query_monitor_top_contributors.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_networkflowmonitor/client/#stop_query_monitor_top_contributors)
+        """
+
+    async def stop_query_performance_monitor(
+        self, **kwargs: Unpack[StopQueryPerformanceMonitorInputTypeDef]
+    ) -> dict[str, Any]:
+        """
+        Stop a query for the Network Flow Monitor query interface, for a specified
+        query ID and performance monitor.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkflowmonitor/client/stop_query_performance_monitor.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_networkflowmonitor/client/#stop_query_performance_monitor)
         """
 
     async def stop_query_workload_insights_top_contributors(
@@ -377,6 +497,17 @@ class NetworkFlowMonitorClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_networkflowmonitor/client/#update_monitor)
         """
 
+    async def update_performance_monitor(
+        self, **kwargs: Unpack[UpdatePerformanceMonitorInputTypeDef]
+    ) -> UpdatePerformanceMonitorOutputTypeDef:
+        """
+        Update a performance monitor, to add or remove the resources that the monitor
+        tracks network performance for.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkflowmonitor/client/update_performance_monitor.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_networkflowmonitor/client/#update_performance_monitor)
+        """
+
     async def update_scope(
         self, **kwargs: Unpack[UpdateScopeInputTypeDef]
     ) -> UpdateScopeOutputTypeDef:
@@ -391,8 +522,30 @@ class NetworkFlowMonitorClient(AioBaseClient):
 
     @overload  # type: ignore[override]
     def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["get_monitor_scope_suggestions"]
+    ) -> GetMonitorScopeSuggestionsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkflowmonitor/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_networkflowmonitor/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
         self, operation_name: Literal["get_query_results_monitor_top_contributors"]
     ) -> GetQueryResultsMonitorTopContributorsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkflowmonitor/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_networkflowmonitor/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["get_query_results_performance_monitor"]
+    ) -> GetQueryResultsPerformanceMonitorPaginator:
         """
         Create a paginator for an operation.
 
@@ -426,6 +579,17 @@ class NetworkFlowMonitorClient(AioBaseClient):
     def get_paginator(  # type: ignore[override]
         self, operation_name: Literal["list_monitors"]
     ) -> ListMonitorsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkflowmonitor/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_networkflowmonitor/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_performance_monitors"]
+    ) -> ListPerformanceMonitorsPaginator:
         """
         Create a paginator for an operation.
 

@@ -1,5 +1,4 @@
-//! Integration tests for PR 3 (#578): cargo-front-door pre-flight
-//! auto-hydrate.
+//! Integration tests for cargo-front-door pre-flight auto-hydrate (#578).
 //!
 //! These tests spawn `soldr-daemon` against a sandboxed `~/.soldr/`
 //! and drive the hydrate flow end-to-end via the public surfaces:
@@ -12,8 +11,6 @@
 //! runner is `bench/cook_in_docker.sh`. Bare-host runs skip
 //! everything so the host developer's soldr singleton stays
 //! untouched (see meta #579 + `docs/CONTRIBUTING_COOK.md`).
-
-#![allow(clippy::print_stdout)]
 
 use soldr_cli::core::CommandEnvExt as _;
 use std::fs::File;
@@ -473,6 +470,7 @@ marker = "main"
         b"fn main() { println!(\"branch fallback demo\"); }\n",
     );
     let mut generate_lock = Command::new(common::cargo_bin());
+    common::scrub_outer_soldr_env(&mut generate_lock);
     generate_lock.arg("generate-lockfile").current_dir(&repo);
     run_command_success(generate_lock, "cargo generate-lockfile");
     run_git_in(&repo, &["add", "Cargo.toml", "Cargo.lock", "src/main.rs"]);

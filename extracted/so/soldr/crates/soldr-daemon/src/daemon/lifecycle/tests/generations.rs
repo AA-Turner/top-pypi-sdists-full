@@ -9,11 +9,13 @@
 mod generation_tests {
     use crate::core::SoldrPaths;
     use crate::daemon::backend_handle_adoption::{
-        broker_route_claim_path, publish_broker_route_claim, read_broker_route_claim,
+        broker_route_claim_path, publish_broker_route_claim_for_test as publish_broker_route_claim,
+        read_broker_route_claim,
     };
     use crate::daemon::lifecycle::{
         claimed_daemon_occupies_route, pid_exe_stem_matches, pid_is_alive,
         preflight_displace_stale_daemon_for_service, preflight_should_displace,
+        PreflightDisplaceInput,
     };
     use kernal_api::fs::TemporaryDirectory as TempDir;
     use running_process::broker::backend_handle::DaemonProcess;
@@ -80,7 +82,6 @@ mod generation_tests {
     /// spawning a real soldr-daemon.
     const FAKE_DAEMON_SLEEPER: &str =
         "daemon::lifecycle::tests::generations::generation_tests::fake_daemon_sleeper";
-    const FAKE_DAEMON_SLEEP_ENV: &str = "SOLDR_TEST_FAKE_DAEMON_SLEEP_SECS";
 
     /// Body of the fake daemon spawned by `spawn_fake_daemon`: holds the
     /// process alive for the requested seconds. Without the variable it is
@@ -222,12 +223,12 @@ mod generation_tests {
                 !broker_route_claim_path(&paths).exists(),
                 "attempt {attempt}: generation B's own claim slot must be empty"
             );
-            let should_displace = preflight_should_displace(
-                false, // claim_proves_current: no claim at all for B
-                false, // stale_daemon_occupies (computed above)
-                false, // recorded_process_is_alive (computed above)
-                false, // endpoint_artifact_exists (computed above)
-            );
+            let should_displace = preflight_should_displace(PreflightDisplaceInput {
+                claim_proves_current: false,
+                stale_daemon_occupies: false,
+                recorded_process_is_alive: false,
+                endpoint_artifact_exists: false,
+            });
             assert!(
                 !should_displace,
                 "attempt {attempt}: generation B must never decide to displace generation A"
@@ -424,10 +425,30 @@ mod generation_tests {
     /// displacement; it does while its recorded process is still alive.
     #[test]
     fn endpoint_artifact_requires_a_live_recorded_process() {
-        assert!(!preflight_should_displace(false, false, false, true));
-        assert!(preflight_should_displace(false, false, true, true));
-        assert!(preflight_should_displace(false, true, false, false));
-        assert!(!preflight_should_displace(true, true, true, true));
+        assert!(!preflight_should_displace(PreflightDisplaceInput {
+            claim_proves_current: false,
+            stale_daemon_occupies: false,
+            recorded_process_is_alive: false,
+            endpoint_artifact_exists: true,
+        }));
+        assert!(preflight_should_displace(PreflightDisplaceInput {
+            claim_proves_current: false,
+            stale_daemon_occupies: false,
+            recorded_process_is_alive: true,
+            endpoint_artifact_exists: true,
+        }));
+        assert!(preflight_should_displace(PreflightDisplaceInput {
+            claim_proves_current: false,
+            stale_daemon_occupies: true,
+            recorded_process_is_alive: false,
+            endpoint_artifact_exists: false,
+        }));
+        assert!(!preflight_should_displace(PreflightDisplaceInput {
+            claim_proves_current: true,
+            stale_daemon_occupies: true,
+            recorded_process_is_alive: true,
+            endpoint_artifact_exists: true,
+        }));
     }
 
     /// soldr#4920: preflight with an explicit `service` must bind that service
@@ -456,8 +477,10 @@ mod generation_tests {
                 crate::daemon::backend_handle_adoption::current_daemon_process(&paths, None)
                     .expect("identity");
             identity.exe_path = route_exe.clone();
-            crate::daemon::backend_handle_adoption::publish_broker_route_claim(&paths, &identity)
-                .expect("publish claim");
+            crate::daemon::backend_handle_adoption::publish_broker_route_claim_for_test(
+                &paths, &identity,
+            )
+            .expect("publish claim");
         });
 
         crate::daemon::backend_handle_adoption::with_generation_key(

@@ -45,6 +45,7 @@ from .literals import (
     DiskRedundancyType,
     EncryptionKeyProviderInputType,
     EncryptionKeyProviderType,
+    ExascaleDbStorageVaultTypeType,
     ExternalIdTypeType,
     GridImageTypeType,
     HardwareTypeType,
@@ -71,7 +72,9 @@ from .literals import (
     ShapeTypeType,
     SourceTypeType,
     StandbyAllowlistedIpsSourceType,
+    StorageManagementTypeType,
     UpdateActionType,
+    VmStorageTypeType,
     WalletPasswordSourceType,
     WalletTypeType,
 )
@@ -87,6 +90,8 @@ __all__ = (
     "AdminPasswordSourceConfigurationTypeDef",
     "AdminPasswordSourceSummaryTypeDef",
     "AssociateIamRoleToResourceInputTypeDef",
+    "AssociateVirtualMachinesToCloudVmClusterInputTypeDef",
+    "AssociateVirtualMachinesToCloudVmClusterOutputTypeDef",
     "AssociateVirtualMachinesToExadbVmClusterInputTypeDef",
     "AssociateVirtualMachinesToExadbVmClusterOutputTypeDef",
     "AutonomousDatabaseApexTypeDef",
@@ -96,6 +101,7 @@ __all__ = (
     "AutonomousDatabaseConnectionStringsTypeDef",
     "AutonomousDatabaseConnectionUrlsTypeDef",
     "AutonomousDatabasePeerSummaryTypeDef",
+    "AutonomousDatabaseRefreshableCloneSummaryTypeDef",
     "AutonomousDatabaseSummaryTypeDef",
     "AutonomousDatabaseTypeDef",
     "AutonomousDatabaseVersionSummaryTypeDef",
@@ -161,6 +167,8 @@ __all__ = (
     "DeleteOdbNetworkInputTypeDef",
     "DeleteOdbPeeringConnectionInputTypeDef",
     "DisassociateIamRoleFromResourceInputTypeDef",
+    "DisassociateVirtualMachinesFromCloudVmClusterInputTypeDef",
+    "DisassociateVirtualMachinesFromCloudVmClusterOutputTypeDef",
     "DisassociateVirtualMachinesFromExadbVmClusterInputTypeDef",
     "DisassociateVirtualMachinesFromExadbVmClusterOutputTypeDef",
     "DisasterRecoveryConfigurationTypeDef",
@@ -171,11 +179,13 @@ __all__ = (
     "ExadbVmClusterStorageDetailsTypeDef",
     "ExadbVmClusterSummaryTypeDef",
     "ExadbVmClusterTypeDef",
+    "ExascaleConfigurationTypeDef",
     "ExascaleDbStorageDetailsTypeDef",
     "ExascaleDbStorageVaultSummaryTypeDef",
     "ExascaleDbStorageVaultTypeDef",
     "FailoverAutonomousDatabaseInputTypeDef",
     "FailoverAutonomousDatabaseOutputTypeDef",
+    "FileSystemConfigurationDetailsTypeDef",
     "FlexComponentSummaryTypeDef",
     "GetAutonomousDatabaseBackupInputTypeDef",
     "GetAutonomousDatabaseBackupOutputTypeDef",
@@ -221,6 +231,9 @@ __all__ = (
     "ListAutonomousDatabasePeersInputPaginateTypeDef",
     "ListAutonomousDatabasePeersInputTypeDef",
     "ListAutonomousDatabasePeersOutputTypeDef",
+    "ListAutonomousDatabaseRefreshableClonesInputPaginateTypeDef",
+    "ListAutonomousDatabaseRefreshableClonesInputTypeDef",
+    "ListAutonomousDatabaseRefreshableClonesOutputTypeDef",
     "ListAutonomousDatabaseVersionsInputPaginateTypeDef",
     "ListAutonomousDatabaseVersionsInputTypeDef",
     "ListAutonomousDatabaseVersionsOutputTypeDef",
@@ -311,6 +324,8 @@ __all__ = (
     "SourceConfigurationTypeDef",
     "StartAutonomousDatabaseInputTypeDef",
     "StartAutonomousDatabaseOutputTypeDef",
+    "StartAutonomousDatabaseRefreshInputTypeDef",
+    "StartAutonomousDatabaseRefreshOutputTypeDef",
     "StartDbNodeInputTypeDef",
     "StartDbNodeOutputTypeDef",
     "StopAutonomousDatabaseInputTypeDef",
@@ -330,10 +345,18 @@ __all__ = (
     "UpdateAutonomousDatabaseBackupOutputTypeDef",
     "UpdateAutonomousDatabaseInputTypeDef",
     "UpdateAutonomousDatabaseOutputTypeDef",
+    "UpdateCloudAutonomousVmClusterInputTypeDef",
+    "UpdateCloudAutonomousVmClusterOutputTypeDef",
     "UpdateCloudExadataInfrastructureInputTypeDef",
     "UpdateCloudExadataInfrastructureOutputTypeDef",
+    "UpdateCloudExadataInfrastructureStorageCapacityInputTypeDef",
+    "UpdateCloudExadataInfrastructureStorageCapacityOutputTypeDef",
+    "UpdateCloudVmClusterInputTypeDef",
+    "UpdateCloudVmClusterOutputTypeDef",
     "UpdateExadbVmClusterInputTypeDef",
     "UpdateExadbVmClusterOutputTypeDef",
+    "UpdateExascaleCloudExadataInfrastructureInputTypeDef",
+    "UpdateExascaleCloudExadataInfrastructureOutputTypeDef",
     "UpdateExascaleDbStorageVaultInputTypeDef",
     "UpdateExascaleDbStorageVaultOutputTypeDef",
     "UpdateOdbNetworkInputTypeDef",
@@ -364,9 +387,9 @@ class AssociateIamRoleToResourceInputTypeDef(TypedDict):
     awsIntegration: Literal["KmsTde"]
     resourceArn: str
 
-class AssociateVirtualMachinesToExadbVmClusterInputTypeDef(TypedDict):
-    exadbVmClusterId: str
-    desiredNodeCount: int
+class AssociateVirtualMachinesToCloudVmClusterInputTypeDef(TypedDict):
+    cloudVmClusterId: str
+    dbServers: Sequence[str]
 
 class ResponseMetadataTypeDef(TypedDict):
     RequestId: str
@@ -374,6 +397,10 @@ class ResponseMetadataTypeDef(TypedDict):
     HTTPHeaders: dict[str, str]
     RetryAttempts: int
     HostId: NotRequired[str]
+
+class AssociateVirtualMachinesToExadbVmClusterInputTypeDef(TypedDict):
+    exadbVmClusterId: str
+    desiredNodeCount: int
 
 class AutonomousDatabaseApexTypeDef(TypedDict):
     apexVersion: NotRequired[str]
@@ -446,6 +473,12 @@ class AutonomousDatabaseConnectionUrlsTypeDef(TypedDict):
     sqlDevWebUrl: NotRequired[str]
 
 class AutonomousDatabasePeerSummaryTypeDef(TypedDict):
+    autonomousDatabaseId: NotRequired[str]
+    autonomousDatabaseArn: NotRequired[str]
+    ocid: NotRequired[str]
+    region: NotRequired[str]
+
+class AutonomousDatabaseRefreshableCloneSummaryTypeDef(TypedDict):
     autonomousDatabaseId: NotRequired[str]
     autonomousDatabaseArn: NotRequired[str]
     ocid: NotRequired[str]
@@ -533,10 +566,20 @@ class IamRoleTypeDef(TypedDict):
     statusReason: NotRequired[str]
     awsIntegration: NotRequired[Literal["KmsTde"]]
 
+class ExascaleConfigurationTypeDef(TypedDict):
+    totalStorageSizeInGBs: NotRequired[int]
+    availableStorageSizeInGBs: NotRequired[int]
+    totalVmStorageSizeInGBs: NotRequired[int]
+    availableVmStorageSizeInGBs: NotRequired[int]
+
 class DataCollectionOptionsTypeDef(TypedDict):
     isDiagnosticsEventsEnabled: NotRequired[bool]
     isHealthMonitoringEnabled: NotRequired[bool]
     isIncidentLogsEnabled: NotRequired[bool]
+
+class FileSystemConfigurationDetailsTypeDef(TypedDict):
+    mountPoint: NotRequired[str]
+    fileSystemSizeInGBs: NotRequired[int]
 
 class CreateAutonomousDatabaseBackupInputTypeDef(TypedDict):
     autonomousDatabaseId: str
@@ -553,6 +596,7 @@ class CreateExascaleDbStorageVaultInputTypeDef(TypedDict):
     highCapacityDatabaseStorageTotalSizeInGBs: int
     additionalFlashCacheInPercent: NotRequired[int]
     autoscaleLimitInGBs: NotRequired[int]
+    cloudExadataInfrastructureId: NotRequired[str]
     availabilityZoneId: NotRequired[str]
     availabilityZone: NotRequired[str]
     description: NotRequired[str]
@@ -738,6 +782,10 @@ class DisassociateIamRoleFromResourceInputTypeDef(TypedDict):
     awsIntegration: Literal["KmsTde"]
     resourceArn: str
 
+class DisassociateVirtualMachinesFromCloudVmClusterInputTypeDef(TypedDict):
+    cloudVmClusterId: str
+    dbServers: Sequence[str]
+
 class DisassociateVirtualMachinesFromExadbVmClusterInputTypeDef(TypedDict):
     exadbVmClusterId: str
     dbNodeIds: Sequence[str]
@@ -898,6 +946,11 @@ class ListAutonomousDatabasePeersInputTypeDef(TypedDict):
     maxResults: NotRequired[int]
     nextToken: NotRequired[str]
 
+class ListAutonomousDatabaseRefreshableClonesInputTypeDef(TypedDict):
+    autonomousDatabaseId: str
+    maxResults: NotRequired[int]
+    nextToken: NotRequired[str]
+
 class ListAutonomousDatabaseVersionsInputTypeDef(TypedDict):
     maxResults: NotRequired[int]
     nextToken: NotRequired[str]
@@ -952,6 +1005,8 @@ class ListExadbVmClustersInputTypeDef(TypedDict):
 class ListExascaleDbStorageVaultsInputTypeDef(TypedDict):
     maxResults: NotRequired[int]
     nextToken: NotRequired[str]
+    cloudExadataInfrastructureId: NotRequired[str]
+    vaultType: NotRequired[ExascaleDbStorageVaultTypeType]
 
 class ListFlexComponentsInputTypeDef(TypedDict):
     maxResults: NotRequired[int]
@@ -1087,6 +1142,14 @@ class UpdateAutonomousDatabaseBackupInputTypeDef(TypedDict):
     autonomousDatabaseBackupId: str
     retentionPeriodInDays: NotRequired[int]
 
+class UpdateCloudExadataInfrastructureStorageCapacityInputTypeDef(TypedDict):
+    cloudExadataInfrastructureId: str
+
+class UpdateExascaleCloudExadataInfrastructureInputTypeDef(TypedDict):
+    cloudExadataInfrastructureId: str
+    totalStorageSizeInGBs: int
+    totalVmStorageSizeInGBs: NotRequired[int]
+
 class UpdateExascaleDbStorageVaultInputTypeDef(TypedDict):
     exascaleDbStorageVaultId: str
     additionalFlashCacheInPercent: NotRequired[int]
@@ -1128,6 +1191,13 @@ class AdminPasswordSourceConfigurationTypeDef(TypedDict):
 
 class WalletPasswordSourceConfigurationTypeDef(TypedDict):
     customerManagedAwsSecret: NotRequired[CustomerManagedAwsSecretConfigurationTypeDef]
+
+class AssociateVirtualMachinesToCloudVmClusterOutputTypeDef(TypedDict):
+    displayName: str
+    status: ResourceStatusType
+    statusReason: str
+    cloudVmClusterId: str
+    ResponseMetadata: ResponseMetadataTypeDef
 
 class AssociateVirtualMachinesToExadbVmClusterOutputTypeDef(TypedDict):
     displayName: str
@@ -1203,6 +1273,13 @@ class CreateOdbPeeringConnectionOutputTypeDef(TypedDict):
     odbPeeringConnectionId: str
     ResponseMetadata: ResponseMetadataTypeDef
 
+class DisassociateVirtualMachinesFromCloudVmClusterOutputTypeDef(TypedDict):
+    displayName: str
+    status: ResourceStatusType
+    statusReason: str
+    cloudVmClusterId: str
+    ResponseMetadata: ResponseMetadataTypeDef
+
 class DisassociateVirtualMachinesFromExadbVmClusterOutputTypeDef(TypedDict):
     displayName: str
     status: ResourceStatusType
@@ -1255,6 +1332,14 @@ class StartAutonomousDatabaseOutputTypeDef(TypedDict):
     statusReason: str
     ResponseMetadata: ResponseMetadataTypeDef
 
+class StartAutonomousDatabaseRefreshOutputTypeDef(TypedDict):
+    autonomousDatabaseId: str
+    displayName: str
+    status: AutonomousDatabaseResourceStatusType
+    statusReason: str
+    refreshableStatus: RefreshableStatusType
+    ResponseMetadata: ResponseMetadataTypeDef
+
 class StartDbNodeOutputTypeDef(TypedDict):
     dbNodeId: str
     status: DbNodeResourceStatusType
@@ -1295,6 +1380,13 @@ class UpdateAutonomousDatabaseOutputTypeDef(TypedDict):
     statusReason: str
     ResponseMetadata: ResponseMetadataTypeDef
 
+class UpdateCloudAutonomousVmClusterOutputTypeDef(TypedDict):
+    displayName: str
+    status: ResourceStatusType
+    statusReason: str
+    cloudAutonomousVmClusterId: str
+    ResponseMetadata: ResponseMetadataTypeDef
+
 class UpdateCloudExadataInfrastructureOutputTypeDef(TypedDict):
     displayName: str
     status: ResourceStatusType
@@ -1302,11 +1394,32 @@ class UpdateCloudExadataInfrastructureOutputTypeDef(TypedDict):
     cloudExadataInfrastructureId: str
     ResponseMetadata: ResponseMetadataTypeDef
 
+class UpdateCloudExadataInfrastructureStorageCapacityOutputTypeDef(TypedDict):
+    displayName: str
+    status: ResourceStatusType
+    statusReason: str
+    cloudExadataInfrastructureId: str
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class UpdateCloudVmClusterOutputTypeDef(TypedDict):
+    displayName: str
+    status: ResourceStatusType
+    statusReason: str
+    cloudVmClusterId: str
+    ResponseMetadata: ResponseMetadataTypeDef
+
 class UpdateExadbVmClusterOutputTypeDef(TypedDict):
     displayName: str
     status: ResourceStatusType
     statusReason: str
     exadbVmClusterId: str
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class UpdateExascaleCloudExadataInfrastructureOutputTypeDef(TypedDict):
+    displayName: str
+    status: ResourceStatusType
+    statusReason: str
+    cloudExadataInfrastructureId: str
     ResponseMetadata: ResponseMetadataTypeDef
 
 class UpdateExascaleDbStorageVaultOutputTypeDef(TypedDict):
@@ -1357,6 +1470,11 @@ class ListAutonomousDatabasePeersOutputTypeDef(TypedDict):
     ResponseMetadata: ResponseMetadataTypeDef
     nextToken: NotRequired[str]
 
+class ListAutonomousDatabaseRefreshableClonesOutputTypeDef(TypedDict):
+    autonomousDatabaseRefreshableClones: list[AutonomousDatabaseRefreshableCloneSummaryTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    nextToken: NotRequired[str]
+
 class ListAutonomousDatabaseVersionsOutputTypeDef(TypedDict):
     autonomousDatabaseVersions: list[AutonomousDatabaseVersionSummaryTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
@@ -1396,6 +1514,10 @@ class RestoreAutonomousDatabaseInputTypeDef(TypedDict):
     autonomousDatabaseId: str
     timestamp: TimestampTypeDef
 
+class StartAutonomousDatabaseRefreshInputTypeDef(TypedDict):
+    autonomousDatabaseId: str
+    timeOfRefreshCutoff: NotRequired[TimestampTypeDef]
+
 class CloudExadataInfrastructureUnallocatedResourcesTypeDef(TypedDict):
     cloudAutonomousVmClusters: NotRequired[list[CloudAutonomousVmClusterResourceDetailsTypeDef]]
     cloudExadataInfrastructureDisplayName: NotRequired[str]
@@ -1404,29 +1526,6 @@ class CloudExadataInfrastructureUnallocatedResourcesTypeDef(TypedDict):
     localStorageInGBs: NotRequired[int]
     memoryInGBs: NotRequired[int]
     ocpus: NotRequired[int]
-
-class CreateCloudVmClusterInputTypeDef(TypedDict):
-    cloudExadataInfrastructureId: str
-    cpuCoreCount: int
-    displayName: str
-    giVersion: str
-    hostname: str
-    sshPublicKeys: Sequence[str]
-    odbNetworkId: str
-    clusterName: NotRequired[str]
-    dataCollectionOptions: NotRequired[DataCollectionOptionsTypeDef]
-    dataStorageSizeInTBs: NotRequired[float]
-    dbNodeStorageSizeInGBs: NotRequired[int]
-    dbServers: NotRequired[Sequence[str]]
-    tags: NotRequired[Mapping[str, str]]
-    isLocalBackupEnabled: NotRequired[bool]
-    isSparseDiskgroupEnabled: NotRequired[bool]
-    licenseModel: NotRequired[LicenseModelType]
-    memorySizeInGBs: NotRequired[int]
-    systemVersion: NotRequired[str]
-    timeZone: NotRequired[str]
-    clientToken: NotRequired[str]
-    scanListenerPortTcp: NotRequired[int]
 
 class CreateExadbVmClusterInputTypeDef(TypedDict):
     displayName: str
@@ -1451,6 +1550,18 @@ class CreateExadbVmClusterInputTypeDef(TypedDict):
     timeZone: NotRequired[str]
     clientToken: NotRequired[str]
 
+class UpdateCloudVmClusterInputTypeDef(TypedDict):
+    cloudVmClusterId: str
+    cpuCoreCount: NotRequired[int]
+    dataCollectionOptions: NotRequired[DataCollectionOptionsTypeDef]
+    dataStorageSizeInTBs: NotRequired[float]
+    dbNodeStorageSizeInGBs: NotRequired[int]
+    displayName: NotRequired[str]
+    sshPublicKeys: NotRequired[Sequence[str]]
+    licenseModel: NotRequired[LicenseModelType]
+    memorySizeInGBs: NotRequired[int]
+    storageSizeInGBs: NotRequired[int]
+
 class UpdateExadbVmClusterInputTypeDef(TypedDict):
     exadbVmClusterId: str
     dataCollectionOptions: NotRequired[DataCollectionOptionsTypeDef]
@@ -1463,6 +1574,33 @@ class UpdateExadbVmClusterInputTypeDef(TypedDict):
     totalEcpuCount: NotRequired[int]
     updateAction: NotRequired[UpdateActionType]
     vmFileSystemStorageTotalSizeInGBs: NotRequired[int]
+
+class CreateCloudVmClusterInputTypeDef(TypedDict):
+    cloudExadataInfrastructureId: str
+    cpuCoreCount: int
+    displayName: str
+    giVersion: str
+    hostname: str
+    sshPublicKeys: Sequence[str]
+    odbNetworkId: str
+    exascaleDbStorageVaultId: NotRequired[str]
+    vmFileSystemStorageType: NotRequired[VmStorageTypeType]
+    vmBackupStorageType: NotRequired[VmStorageTypeType]
+    fileSystemConfigurationDetails: NotRequired[Sequence[FileSystemConfigurationDetailsTypeDef]]
+    clusterName: NotRequired[str]
+    dataCollectionOptions: NotRequired[DataCollectionOptionsTypeDef]
+    dataStorageSizeInTBs: NotRequired[float]
+    dbNodeStorageSizeInGBs: NotRequired[int]
+    dbServers: NotRequired[Sequence[str]]
+    tags: NotRequired[Mapping[str, str]]
+    isLocalBackupEnabled: NotRequired[bool]
+    isSparseDiskgroupEnabled: NotRequired[bool]
+    licenseModel: NotRequired[LicenseModelType]
+    memorySizeInGBs: NotRequired[int]
+    systemVersion: NotRequired[str]
+    timeZone: NotRequired[str]
+    clientToken: NotRequired[str]
+    scanListenerPortTcp: NotRequired[int]
 
 class ScheduledOperationDetailsTypeDef(TypedDict):
     dayOfWeek: DayOfWeekTypeDef
@@ -1545,6 +1683,8 @@ class ExascaleDbStorageVaultSummaryTypeDef(TypedDict):
     autoscaleLimitInGBs: NotRequired[int]
     availabilityZone: NotRequired[str]
     availabilityZoneId: NotRequired[str]
+    cloudExadataInfrastructureArn: NotRequired[str]
+    cloudExadataInfrastructureId: NotRequired[str]
     createdAt: NotRequired[datetime]
     description: NotRequired[str]
     displayName: NotRequired[str]
@@ -1561,6 +1701,7 @@ class ExascaleDbStorageVaultSummaryTypeDef(TypedDict):
     status: NotRequired[ResourceStatusType]
     statusReason: NotRequired[str]
     timeZone: NotRequired[str]
+    vaultType: NotRequired[ExascaleDbStorageVaultTypeType]
 
 class ExascaleDbStorageVaultTypeDef(TypedDict):
     exascaleDbStorageVaultId: str
@@ -1569,6 +1710,8 @@ class ExascaleDbStorageVaultTypeDef(TypedDict):
     autoscaleLimitInGBs: NotRequired[int]
     availabilityZone: NotRequired[str]
     availabilityZoneId: NotRequired[str]
+    cloudExadataInfrastructureArn: NotRequired[str]
+    cloudExadataInfrastructureId: NotRequired[str]
     createdAt: NotRequired[datetime]
     description: NotRequired[str]
     displayName: NotRequired[str]
@@ -1585,6 +1728,7 @@ class ExascaleDbStorageVaultTypeDef(TypedDict):
     status: NotRequired[ResourceStatusType]
     statusReason: NotRequired[str]
     timeZone: NotRequired[str]
+    vaultType: NotRequired[ExascaleDbStorageVaultTypeType]
 
 class ListFlexComponentsOutputTypeDef(TypedDict):
     flexComponents: list[FlexComponentSummaryTypeDef]
@@ -1638,6 +1782,10 @@ class ListAutonomousDatabasePeersInputPaginateTypeDef(TypedDict):
     autonomousDatabaseId: str
     PaginationConfig: NotRequired[PaginatorConfigTypeDef]
 
+class ListAutonomousDatabaseRefreshableClonesInputPaginateTypeDef(TypedDict):
+    autonomousDatabaseId: str
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
 class ListAutonomousDatabaseVersionsInputPaginateTypeDef(TypedDict):
     dbWorkload: NotRequired[DbWorkloadType]
     PaginationConfig: NotRequired[PaginatorConfigTypeDef]
@@ -1680,6 +1828,8 @@ class ListExadbVmClustersInputPaginateTypeDef(TypedDict):
     PaginationConfig: NotRequired[PaginatorConfigTypeDef]
 
 class ListExascaleDbStorageVaultsInputPaginateTypeDef(TypedDict):
+    cloudExadataInfrastructureId: NotRequired[str]
+    vaultType: NotRequired[ExascaleDbStorageVaultTypeType]
     PaginationConfig: NotRequired[PaginatorConfigTypeDef]
 
 class ListFlexComponentsInputPaginateTypeDef(TypedDict):
@@ -1797,6 +1947,12 @@ class CloudVmClusterSummaryTypeDef(TypedDict):
     cloudVmClusterArn: NotRequired[str]
     cloudExadataInfrastructureId: NotRequired[str]
     cloudExadataInfrastructureArn: NotRequired[str]
+    exascaleDbStorageVaultId: NotRequired[str]
+    exascaleDbStorageVaultArn: NotRequired[str]
+    storageManagementType: NotRequired[StorageManagementTypeType]
+    vmFileSystemStorageType: NotRequired[VmStorageTypeType]
+    vmBackupStorageType: NotRequired[VmStorageTypeType]
+    fileSystemConfigurationDetails: NotRequired[list[FileSystemConfigurationDetailsTypeDef]]
     clusterName: NotRequired[str]
     cpuCoreCount: NotRequired[int]
     dataCollectionOptions: NotRequired[DataCollectionOptionsTypeDef]
@@ -1842,6 +1998,12 @@ class CloudVmClusterTypeDef(TypedDict):
     cloudVmClusterArn: NotRequired[str]
     cloudExadataInfrastructureId: NotRequired[str]
     cloudExadataInfrastructureArn: NotRequired[str]
+    exascaleDbStorageVaultId: NotRequired[str]
+    exascaleDbStorageVaultArn: NotRequired[str]
+    storageManagementType: NotRequired[StorageManagementTypeType]
+    vmFileSystemStorageType: NotRequired[VmStorageTypeType]
+    vmBackupStorageType: NotRequired[VmStorageTypeType]
+    fileSystemConfigurationDetails: NotRequired[list[FileSystemConfigurationDetailsTypeDef]]
     clusterName: NotRequired[str]
     cpuCoreCount: NotRequired[int]
     dataCollectionOptions: NotRequired[DataCollectionOptionsTypeDef]
@@ -2032,6 +2194,7 @@ class CloudAutonomousVmClusterSummaryTypeDef(TypedDict):
     memorySizeInGBs: NotRequired[int]
     nodeCount: NotRequired[int]
     nonProvisionableAutonomousContainerDatabases: NotRequired[int]
+    ocpusLowestScaledValue: NotRequired[int]
     provisionableAutonomousContainerDatabases: NotRequired[int]
     provisionedAutonomousContainerDatabases: NotRequired[int]
     provisionedCpus: NotRequired[float]
@@ -2086,6 +2249,7 @@ class CloudAutonomousVmClusterTypeDef(TypedDict):
     memorySizeInGBs: NotRequired[int]
     nodeCount: NotRequired[int]
     nonProvisionableAutonomousContainerDatabases: NotRequired[int]
+    ocpusLowestScaledValue: NotRequired[int]
     provisionableAutonomousContainerDatabases: NotRequired[int]
     provisionedAutonomousContainerDatabases: NotRequired[int]
     provisionedCpus: NotRequired[float]
@@ -2140,6 +2304,7 @@ class CloudExadataInfrastructureSummaryTypeDef(TypedDict):
     databaseServerType: NotRequired[str]
     storageServerType: NotRequired[str]
     computeModel: NotRequired[ComputeModelType]
+    exascaleConfiguration: NotRequired[ExascaleConfigurationTypeDef]
 
 class CloudExadataInfrastructureTypeDef(TypedDict):
     cloudExadataInfrastructureId: str
@@ -2180,6 +2345,7 @@ class CloudExadataInfrastructureTypeDef(TypedDict):
     databaseServerType: NotRequired[str]
     storageServerType: NotRequired[str]
     computeModel: NotRequired[ComputeModelType]
+    exascaleConfiguration: NotRequired[ExascaleConfigurationTypeDef]
 
 MaintenanceWindowUnionTypeDef = Union[MaintenanceWindowTypeDef, MaintenanceWindowOutputTypeDef]
 
@@ -2607,9 +2773,22 @@ class CreateCloudExadataInfrastructureInputTypeDef(TypedDict):
     databaseServerType: NotRequired[str]
     storageServerType: NotRequired[str]
 
+class UpdateCloudAutonomousVmClusterInputTypeDef(TypedDict):
+    cloudAutonomousVmClusterId: str
+    autonomousDataStorageSizeInTBs: NotRequired[float]
+    cpuCoreCountPerNode: NotRequired[int]
+    description: NotRequired[str]
+    displayName: NotRequired[str]
+    licenseModel: NotRequired[LicenseModelType]
+    maintenanceWindow: NotRequired[MaintenanceWindowUnionTypeDef]
+    totalContainerDatabases: NotRequired[int]
+
 class UpdateCloudExadataInfrastructureInputTypeDef(TypedDict):
     cloudExadataInfrastructureId: str
+    displayName: NotRequired[str]
+    computeCount: NotRequired[int]
     maintenanceWindow: NotRequired[MaintenanceWindowUnionTypeDef]
+    storageCount: NotRequired[int]
 
 class ListOdbNetworksOutputTypeDef(TypedDict):
     odbNetworks: list[OdbNetworkSummaryTypeDef]

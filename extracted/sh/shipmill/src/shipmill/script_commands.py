@@ -1,5 +1,5 @@
-"""Spec 148: each skill script as a command of the CLI, `shipmill state <name>` for the five state
-readers and `shipmill script <name>` for every other script, its stem with - for _.
+"""Spec 148: each skill script as a command of the CLI, `shipmill script <name>`, its stem with - for _. The
+state readers, `shipmill state <name>`, are commands of `shipmill.commands` (spec 169, spec 175).
 
 Every script's logic is a package module since spec 148's slice 7 (S-148-9, MOVED): a command
 calls that module's main in process with every argument after the name untouched, so its --help
@@ -19,17 +19,7 @@ SCRIPT = "script"
 # Each command and its script under skills/ (S-148-1), but the ones that moved to shipmill.commands
 # (spec 169); a test holds both to skills/*/scripts/*.py
 COMMANDS: Mapping[str, Mapping[str, Path]] = {
-    STATE: {
-        "setup": Path("shipmill-setup/scripts/setup_state.py"),
-    },
     SCRIPT: {
-        "decisions": Path("github-issue-triage/scripts/decisions.py"),
-        "specs": Path("github-issue-triage/scripts/specs.py"),
-        "suite-lock": Path("github-issue-triage/scripts/suite_lock.py"),
-        "changelog-guard": Path("github-pr-triage/scripts/changelog_guard.py"),
-        "failed-tests": Path("github-pr-triage/scripts/failed_tests.py"),
-        "release-ready": Path("github-pr-triage/scripts/release_ready.py"),
-        "test-proof": Path("github-pr-triage/scripts/test_proof.py"),
         "gh-call": Path("github-ship-watch/scripts/gh_call.py"),
     },
 }
@@ -38,31 +28,19 @@ COMMANDS: Mapping[str, Mapping[str, Path]] = {
 # goes"): the command calls its main in process, with the words after its name, and loads no
 # file; a test holds its names to COMMANDS' (S-148-9)
 MOVED: Mapping[str, Mapping[str, str]] = {
-    STATE: {
-        "setup": "shipmill.state.setup",
-    },
     SCRIPT: {
-        "decisions": "shipmill.scripts.decisions",
         "gh-call": "shipmill.scripts.gh_call",
-        "suite-lock": "shipmill.scripts.suite_lock",
-        "specs": "shipmill.scripts.specs",
-        # github-pr-triage's (S-148-9)
-        "changelog-guard": "shipmill.scripts.changelog_guard",
-        "failed-tests": "shipmill.scripts.failed_tests",
-        "release-ready": "shipmill.scripts.release_ready",
-        "test-proof": "shipmill.scripts.test_proof",
     },
 }
 
 HELP = {
-    STATE: "run a skill's state reader: triage, upstream, watch, intake, or setup, with its arguments (spec 148)",
     SCRIPT: "run another skill script by its name, its file's stem with - for _, such as chains or specs check,"
     " with its arguments (spec 148)",
 }
 
 
 def split(argv: Sequence[str]) -> tuple[str, list[str]] | None:
-    """The group and the words after it when argv starts with `state` or `script`; else None, and
+    """The group and the words after it when argv starts with `script`; else None, and
     argparse reads argv as it reads every other command"""
     if argv and argv[0] in COMMANDS:
         return argv[0], list(argv[1:])

@@ -58,6 +58,7 @@ from tkv.runtime._autotune_dispatch import (
     _mtp_target_waves,
     _seq_len_bucket,
     mtp_verify_closed_form_splits,
+    mtp_verify_most_splits,
     representative_capture_seq_len,
     window_split_cap,
 )
@@ -234,6 +235,7 @@ __all__ = [
     "_MTP_UNSWEPT_WARNED",
     "_MTP_SPLITS_MAX",
     "mtp_verify_closed_form_splits",
+    "mtp_verify_most_splits",
     "window_split_cap",
     # facade (single-token per-step pick path, defined below)
     "_kv_tile_tokens",
@@ -342,6 +344,39 @@ def _static_splits_heuristic(
     # the divergence the table path just removed. Needs ``h_kv`` to undo
     # the multiplication; callers that cannot name it stay un-re-keyed
     # rather than getting a wrong guess.
+    # Route through standalone libtkv.so pure-C++ planner when built (zero Python planner duplication).
+    from tkv.libtkv import load_capi
+
+    capi = load_capi()
+    if capi is not None and h_kv > 0 and max_seq_len is not None:
+        f = tkv_flags()
+        batch_eff = max(1, grid_blocks // int(h_kv))
+        hpw_ov = decode_hpw_override()
+        var_id, splits, tt, mb, hpw = capi.plan_decode_static(
+            int(batch_eff),
+            int(max_seq_len),
+            int(h_kv),
+            int(h_kv),
+            128,
+            int(k_bw),
+            int(v_bw),
+            int(num_sms),
+            1 if (mma and decode_mma_allowed()) else 0,
+            int(hpw_ov) if hpw_ov is not None else -1,
+            1 if f.decode_batch_invariant else 0,
+            int(f.decode_pick_batch or 0),
+            1 if f.accept_invariant else 0,
+            1 if f.tile_width_invariant else 0,
+            int(_kv_tile_tokens()),
+        )
+        return (
+            _VARIANT_SPLITK if var_id == 0 else _VARIANT_SWA_SPLITK,
+            int(splits),
+            int(tt),
+            None if mb < 0 else int(mb),
+            None if hpw < 0 else int(hpw),
+        )
+
     if h_kv > 0:
         grid_blocks = decode_pick_batch(max(1, grid_blocks // int(h_kv))) * int(h_kv)
     # The tensor-core body is the decode path, the sliding-window entry's

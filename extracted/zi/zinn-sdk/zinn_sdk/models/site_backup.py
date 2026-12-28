@@ -75,6 +75,8 @@ class SiteBackup:
             only.
         restore_finished_at (datetime.datetime | None): When the latest restore settled (succeeded or failed); null
             while running or never.
+        made_elsewhere (bool): `true` when the archive was made on another platform with that platform's own tools.
+            Restoring such an archive leaves out links that point outside the website's own folder.
         retention_tier (SiteBackupRetentionTier | Unset): Why this backup is kept past the daily window (owner D52):
             `weekly` or `monthly` when it is that copy, empty for an ordinary daily backup. Set the night the backup leaves
             the daily window; `monthly` wins when one backup is both. A weekly or monthly copy restores and downloads like
@@ -115,6 +117,7 @@ class SiteBackup:
     restore_status: SiteBackupRestoreStatus
     restore_failure: SiteBackupRestoreFailure
     restore_finished_at: datetime.datetime | None
+    made_elsewhere: bool
     retention_tier: SiteBackupRetentionTier | Unset = UNSET
     has_database: bool | None | Unset = UNSET
     source_bytes: int | Unset = UNSET
@@ -173,6 +176,8 @@ class SiteBackup:
         else:
             restore_finished_at = self.restore_finished_at
 
+        made_elsewhere = self.made_elsewhere
+
         retention_tier: str | Unset = UNSET
         if not isinstance(self.retention_tier, Unset):
             retention_tier = self.retention_tier.value
@@ -219,6 +224,7 @@ class SiteBackup:
                 "restore_status": restore_status,
                 "restore_failure": restore_failure,
                 "restore_finished_at": restore_finished_at,
+                "made_elsewhere": made_elsewhere,
             }
         )
         if retention_tier is not UNSET:
@@ -328,6 +334,8 @@ class SiteBackup:
 
         restore_finished_at = _parse_restore_finished_at(d.pop("restore_finished_at"))
 
+        made_elsewhere = d.pop("made_elsewhere")
+
         _retention_tier = d.pop("retention_tier", UNSET)
         retention_tier: SiteBackupRetentionTier | Unset
         if isinstance(_retention_tier, Unset):
@@ -389,6 +397,7 @@ class SiteBackup:
             restore_status=restore_status,
             restore_failure=restore_failure,
             restore_finished_at=restore_finished_at,
+            made_elsewhere=made_elsewhere,
             retention_tier=retention_tier,
             has_database=has_database,
             source_bytes=source_bytes,

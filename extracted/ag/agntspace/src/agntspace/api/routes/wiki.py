@@ -2831,6 +2831,8 @@ async def open_local_file(request: Request) -> dict:
     # through VaultPaths so short-form prefixes map to the real physical layout.
     if not path.is_absolute() and hasattr(request.app.state, "vault"):
         path = request.app.state.vault._resolve(file_path)
+    from agntspace.api.private_access import require_visible_file
+    require_visible_file(request, path)
     if not path.exists():
         raise HTTPException(status_code=404, detail=f"File not found: {file_path}")
 

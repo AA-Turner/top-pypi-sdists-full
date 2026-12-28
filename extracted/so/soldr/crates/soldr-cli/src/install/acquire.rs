@@ -9,9 +9,7 @@ use std::path::{Path, PathBuf};
 
 use crate::binaries::resolve_toolchain_binary;
 use crate::build_from_source_cmd::apply_source_build_cache_wrapper;
-use crate::core::{
-    suppress_windows_console_window, InstallerWatchdogConfig, SoldrError, SoldrPaths,
-};
+use crate::core::{InstallerWatchdogConfig, SoldrError, SoldrPaths};
 
 use super::cache;
 use super::fill;
@@ -109,7 +107,7 @@ pub(crate) async fn acquire_source(
             acquire_codeload_zip(paths, resolved, url).await
         }
         AcquisitionPlan::ShallowClone { clone_url } => {
-            acquire_shallow_clone(paths, resolved, clone_url)
+            acquire_shallow_clone(paths, resolved, clone_url).await
         }
         AcquisitionPlan::ReleaseAsset {
             url,
@@ -187,7 +185,8 @@ async fn acquire_codeload_zip(
     single_crate_root(&published)
 }
 
-pub(super) fn acquire_shallow_clone(
+#[expect(clippy::wildcard_enum_match_arm, reason = "baseline, soldr#5136")]
+pub(super) async fn acquire_shallow_clone(
     paths: &SoldrPaths,
     resolved: &ResolvedInstall,
     clone_url: &str,
@@ -210,40 +209,22 @@ pub(super) fn acquire_shallow_clone(
         Ref::Rev(rev) => rev.as_str(),
         _ => "HEAD",
     };
-    let steps: Vec<Vec<std::ffi::OsString>> = vec![
-        vec!["init".into(), "-q".into(), checkout.clone().into()],
-        vec![
-            "-C".into(),
-            checkout.clone().into(),
-            "fetch".into(),
-            "--depth".into(),
-            "1".into(),
-            clone_url.into(),
-            sha.into(),
-        ],
-        vec![
-            "-C".into(),
-            checkout.clone().into(),
-            "checkout".into(),
-            "-q".into(),
-            "--detach".into(),
-            "FETCH_HEAD".into(),
-        ],
-    ];
-    for args in steps {
-        let mut command = std::process::Command::new("git");
-        command.args(&args);
-        suppress_windows_console_window(&mut command);
-        let status =
-            crate::platform::wait::status_for(&mut command, crate::platform::wait::LONG_CHILD)
-                .map_err(|e| SoldrError::Other(format!("install: failed to spawn git: {e}")))?;
-        if !status.success() {
+    let (remote_url, rev) = crate::core::tools::git::RemoteUrl::parse(clone_url)
+        .and_then(|url| Ok((url, crate::core::tools::git::Revision::parse(sha)?)))
+        .map_err(|e| {
+            SoldrError::Other(format!(
+                "install: invalid git source {clone_url}@{sha}: {e}"
+            ))
+        })?;
+    crate::core::tools::git::ShallowCheckout::new(&checkout)
+        .fetch_and_detach(remote_url, rev)
+        .await
+        .map_err(|e| {
             // Dropping `slot` removes the unpublished staging dir.
-            return Err(SoldrError::Other(format!(
-                "install: git {args:?} for {clone_url} failed with status {status}"
-            )));
-        }
-    }
+            SoldrError::Other(format!(
+                "install: shallow git checkout of {clone_url}@{sha} failed: {e}"
+            ))
+        })?;
 
     Ok(slot.publish()?.join("checkout"))
 }
@@ -289,7 +270,14 @@ pub(crate) fn cargo_install_from_path(
     std::fs::create_dir_all(staging_root)?;
     let staging_bin = staging_root.join("bin");
 
-    let mut command = std::process::Command::new(&cargo);
+    let mut command = crate::core::ManagedCommand::new(
+        &cargo,
+        crate::core::ChildEnvPolicy::ChildCargo {
+            wrapper: crate::core::WrapperEnvAction::RemoveOwned,
+            scrub_cache_lifecycle: true,
+        },
+    )
+    .into_command();
     command
         .arg("install")
         .arg("--path")
@@ -312,15 +300,11 @@ pub(crate) fn cargo_install_from_path(
     command
         .arg("--target")
         .arg(&resolved.triple)
-        // Neutral working dir + scrub inherited wrappers, exactly like
-        // build-from-source, before opting back into the cache wrapper.
+        // Neutral working dir + scrub makeflags before opting back into the cache wrapper.
         .current_dir(source_dir)
         .env_remove_key(crate::core::EnvKey::Makeflags)
-        .env_remove_key(crate::core::EnvKey::CargoMakeflags)
-        .env_remove_key(crate::core::EnvKey::RustcWorkspaceWrapper);
-    crate::wrapper_identity::remove_owned_rustc_wrapper(&mut command);
+        .env_remove_key(crate::core::EnvKey::CargoMakeflags);
     apply_source_build_cache_wrapper(&mut command);
-    suppress_windows_console_window(&mut command);
 
     let status = crate::exit_guard::run_child_command(
         &mut command,
@@ -403,6 +387,7 @@ mod tests {
     }
 
     #[test]
+    #[expect(clippy::wildcard_enum_match_arm, reason = "baseline, soldr#5136")]
     fn plan_github_with_sha_is_codeload() {
         let mut r = resolved_local(".");
         r.target = InstallTarget::GitHub {
@@ -509,7 +494,13 @@ mod tests {
         r.git_ref = Ref::Rev(first.clone());
         r.sha = first.clone();
 
-        let checkout = acquire_shallow_clone(&paths, &r, &url).expect("rev clone");
+        let rt = kernal_api::rt::tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("rt");
+        let checkout = rt
+            .block_on(acquire_shallow_clone(&paths, &r, &url))
+            .expect("rev clone");
         assert_eq!(git(&checkout, &["rev-parse", "HEAD"]), first);
         assert!(checkout.join("Cargo.toml").is_file());
         assert!(!checkout.join("second.txt").exists());

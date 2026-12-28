@@ -1,17 +1,10 @@
-#![allow(unused_imports)]
-
 use crate::common;
 use soldr_cli::core::CommandEnvExt as _;
 
 use crate::common::*;
-use serde_json::Value;
 use std::io::Write;
 use std::process::Command;
-use std::{
-    fs,
-    path::{Path, PathBuf},
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
-};
+use std::{fs, time::Duration};
 
 /// Route the compile through a newer Soldr: a global `soldr` on PATH that the
 /// manifest prefers (`forward == "global"`), or a versioned install selected
@@ -125,9 +118,12 @@ fn cached_named_compiler_ignores_daemon_path(tool: &str, callback: bool, forward
             .arg("--out-dir")
             .arg(fixture.path());
     }
+    // A safety net for a hang, not part of what is asserted: a cold broker
+    // bring-up that takes 5 s on an idle host passed 45 s on a loaded one.
+    // Below the nextest wrapper's 300 s silence limit, so the output is kept.
     let output = common::tracked_child::spawn_tracked(&mut command)
         .unwrap()
-        .wait_bounded(Duration::from_secs(30));
+        .wait_bounded(Duration::from_secs(240));
     assert!(
         !output.timed_out && output.status.is_some_and(|status| status.success()),
         "cached {tool} must use the client's resolved compiler, not daemon PATH: {}\n{}",
@@ -228,9 +224,6 @@ fn cargo_front_door_forces_msvc_target_even_with_polluted_path() {
     .expect("failed to write fake rustc.cmd");
 
     let target_dir = unique_temp_dir("target-dir");
-    // soldr#1040 phase 2: resolve fixtures via SOLDR_TEST_FIXTURES_DIR
-    // with CARGO_MANIFEST_DIR fallback so a runner that downloaded
-    // fixtures alongside the test binary works without code changes.
     let fixture = common::fixtures_dir().join("windows-msvc-default");
     if !fixture.is_dir() {
         panic!(

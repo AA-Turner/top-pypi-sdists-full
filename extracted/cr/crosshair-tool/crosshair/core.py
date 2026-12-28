@@ -14,6 +14,7 @@ import inspect
 import linecache
 import os.path
 import sys
+import threading
 import time
 import traceback
 import types
@@ -57,6 +58,7 @@ import typing_extensions
 import typing_inspect  # type: ignore
 
 from crosshair import dynamic_typing, smt
+from crosshair.auditwall import SideEffectDetected
 from crosshair.codeconfig import collect_options
 from crosshair.condition_parser import (
     ConditionExpr,
@@ -75,8 +77,13 @@ from crosshair.enforce import (
 )
 from crosshair.fnutil import (
     FunctionInfo,
+    bind_receiver,
     get_top_level_classes_and_functions,
     resolve_signature,
+)
+from crosshair.lazy_registration import (
+    clear_lazy_registrations,
+    register_lazy_module,
 )
 from crosshair.options import DEFAULT_OPTIONS, AnalysisOptions, AnalysisOptionSet
 from crosshair.register_contract import clear_contract_registrations, get_contract
@@ -96,6 +103,7 @@ from crosshair.statespace import (
 from crosshair.tracers import (
     COMPOSITE_TRACER,
     CompositeTracer,
+    DeadlineCheck,
     NoTracing,
     PatchingModule,
     ResumedTracing,
@@ -136,14 +144,6 @@ from crosshair.util import (
     warn,
 )
 
-if sys.version_info >= (3, 12):
-    from typing import TypeAliasType
-
-    TypeAliasTypes = (TypeAliasType,)
-else:
-    TypeAliasTypes = ()
-
-
 _MISSING = object()
 
 
@@ -151,21 +151,47 @@ _OPCODE_PATCHES: List[TracingModule] = []
 
 _PATCH_REGISTRATIONS: Dict[Callable, Callable] = {}
 
+_PATCH_LOCK = threading.RLock()
+_PATCHED_DEPTH = 0
+_ACTIVE_PATCHES: Dict[Callable, Callable] = {}
+_ACTIVE_OPCODE_MODULES: List[TracingModule] = []
+
 
 class Patched:
     def __enter__(self):
-        COMPOSITE_TRACER.patching_module.add(_PATCH_REGISTRATIONS)
-        if len(_OPCODE_PATCHES) == 0:
-            raise CrossHairInternal("Opcode patches haven't been loaded yet.")
-        for module in _OPCODE_PATCHES:
-            COMPOSITE_TRACER.push_module(module)
-        self.pushed = _OPCODE_PATCHES[:]
+        global _PATCHED_DEPTH
+        with _PATCH_LOCK:
+            if len(_OPCODE_PATCHES) == 0:
+                raise CrossHairInternal("Opcode patches haven't been loaded yet.")
+            if _PATCHED_DEPTH == 0:
+                _ACTIVE_PATCHES.clear()
+                _ACTIVE_PATCHES.update(_PATCH_REGISTRATIONS)
+                COMPOSITE_TRACER.patching_module.add(_ACTIVE_PATCHES)
+                _ACTIVE_OPCODE_MODULES.clear()
+                try:
+                    for module in _OPCODE_PATCHES:
+                        COMPOSITE_TRACER.push_module(module)
+                        _ACTIVE_OPCODE_MODULES.append(module)
+                except BaseException:
+                    for module in reversed(_ACTIVE_OPCODE_MODULES):
+                        COMPOSITE_TRACER.pop_config(module)
+                    _ACTIVE_OPCODE_MODULES.clear()
+                    COMPOSITE_TRACER.patching_module.pop(_ACTIVE_PATCHES)
+                    _ACTIVE_PATCHES.clear()
+                    raise
+            _PATCHED_DEPTH += 1
         return self
 
     def __exit__(self, exc_type, exc_val, exc_tb):
-        for module in reversed(self.pushed):
-            COMPOSITE_TRACER.pop_config(module)
-        COMPOSITE_TRACER.patching_module.pop(_PATCH_REGISTRATIONS)
+        global _PATCHED_DEPTH
+        with _PATCH_LOCK:
+            _PATCHED_DEPTH -= 1
+            if _PATCHED_DEPTH == 0:
+                for module in reversed(_ACTIVE_OPCODE_MODULES):
+                    COMPOSITE_TRACER.pop_config(module)
+                _ACTIVE_OPCODE_MODULES.clear()
+                COMPOSITE_TRACER.patching_module.pop(_ACTIVE_PATCHES)
+                _ACTIVE_PATCHES.clear()
         return False
 
 
@@ -282,6 +308,9 @@ class ExceptionFilter:
                 space = optional_context_statespace()
                 if space is not None:
                     space.mark_approximate()
+            if isinstance(exc_value, SideEffectDetected):
+                exc_value.args = deep_realize(exc_value.args)
+                return False
             if isinstance(exc_value, (Exception, PreconditionFailed)):
                 if smt.is_solver_error(exc_value) or isinstance(
                     exc_value,
@@ -314,25 +343,22 @@ def deep_realize(value: _T, memo: Optional[Dict] = None) -> _T:
 
 
 def normalize_pytype(typ: Type) -> Type:
+    """
+    The type of the values that ``typ`` describes, with its outermost layer resolved.
+
+    Extends ``dynamic_typing.denoted_type``: a type variable becomes its bound (or
+    ``object``), and ``Any`` becomes ``object``.
+    """
+    typ = dynamic_typing.denoted_type(typ)
     if typing_inspect.is_typevar(typ):
-        # we treat type vars in the most general way possible (the bound, or as 'object')
         bound = typing_inspect.get_bound(typ)
         if bound is not None:
             return normalize_pytype(bound)
-        constraints = typing_inspect.get_constraints(typ)
-        if constraints:
-            raise CrosshairUnsupported
-            # TODO: not easy; interpreting as a Union allows the type to be
-            # instantiated differently in different places. So, this doesn't work:
-            # return Union.__getitem__(tuple(map(normalize_pytype, constraints)))
+        if typing_inspect.get_constraints(typ):
+            raise CrosshairUnsupported(f"constrained type variable {typ}")
         return object
     if typ is Any:
-        # The distinction between any and object is for type checking, crosshair treats them the same
         return object
-    if typ is Type:
-        return type
-    if typing.get_origin(typ) is typing.Annotated:
-        return normalize_pytype(typ.__origin__)
     return typ
 
 
@@ -485,20 +511,21 @@ def with_checked_self(pytype, method_name):
 def with_symbolic_self(symbolic_cls: Type, fn: Callable):
     def call_with_symbolic_self(self, *args, **kwargs):
         with NoTracing():
+            symbolic_self = None
             if isinstance(self, symbolic_cls):
                 # Handles (unlikely!) cases like str.isspace(<symbolic string>)
-                target_fn = getattr(symbolic_cls, fn.__name__)
+                symbolic_self = self
             elif any(isinstance(a, CrossHairValue) for a in args) or (
                 kwargs and any(isinstance(a, CrossHairValue) for a in kwargs.values())
             ):
-                # NOTE: _ch_create_from_literal is suppoerted for very few types right now
-                self = symbolic_cls._ch_create_from_literal(self)
-                target_fn = getattr(symbolic_cls, fn.__name__)
-            else:
+                symbolic_self = symbolic_cls._ch_create_from_literal(self)
+            if symbolic_self is None:
                 args = map(realize, args)
                 kwargs = {k: realize(v) for (k, v) in kwargs.items()}
-                target_fn = fn
-        return target_fn(self, *args, **kwargs)
+                target_fn, receiver = fn, self
+            else:
+                target_fn, receiver = getattr(symbolic_cls, fn.__name__), symbolic_self
+        return target_fn(receiver, *args, **kwargs)
 
     functools.update_wrapper(call_with_symbolic_self, fn)
     return call_with_symbolic_self
@@ -570,7 +597,9 @@ def get_constructor_signature(cls: Type) -> Optional[inspect.Signature]:
             applicable_sigs.append(sig)
     # strip first argument ("self" or "cls")
     applicable_sigs = [
-        sig.replace(parameters=list(sig.parameters.values())[1:])
+        sig.replace(
+            parameters=list(bind_receiver(sig, cls, cls).parameters.values())[1:]
+        )
         for sig in applicable_sigs
     ]
     if len(applicable_sigs) == 0:
@@ -581,11 +610,9 @@ def get_constructor_signature(cls: Type) -> Optional[inspect.Signature]:
 
 
 def proxy_for_class(typ: Type[_T], varname: str) -> _T:
-    # Unwrap parameterized generics (e.g. Container[int] → Container) so that
-    # type_hints_of_class and inspect-based helpers receive a plain class.
     cls = origin_of(typ)
-    if not isinstance(cls, type):
-        cls = typ
+    if not (isinstance(cls, type) or inspect.isroutine(cls)):
+        raise CrosshairUnsupported(f"no symbolic support for {typ!r}")
     data_members = dynamic_typing.type_hints_of_class(cls)
 
     if typing_extensions.is_typeddict(cls):
@@ -650,19 +677,25 @@ def register_patch(entity: Callable, patch_value: Callable):
     instead.
     `patch_value` will be called with tracing enabled.
     """
-    if entity in _PATCH_REGISTRATIONS:
-        raise CrossHairInternal(f"Doubly registered patch: {entity}")
-    _PATCH_REGISTRATIONS[entity] = patch_value
+    with _PATCH_LOCK:
+        if entity in _PATCH_REGISTRATIONS:
+            raise CrossHairInternal(f"Doubly registered patch: {entity}")
+        _PATCH_REGISTRATIONS[entity] = patch_value
+        if _PATCHED_DEPTH > 0:
+            COMPOSITE_TRACER.patching_module.add({entity: patch_value})
+            _ACTIVE_PATCHES[entity] = patch_value
 
 
 def _reset_all_registrations():
-    global _SIMPLE_PROXIES
-    _SIMPLE_PROXIES.clear()
-    global _PATCH_REGISTRATIONS
-    _PATCH_REGISTRATIONS.clear()
-    global _OPCODE_PATCHES
-    _OPCODE_PATCHES.clear()
-    clear_contract_registrations()
+    with _PATCH_LOCK:
+        if _PATCHED_DEPTH > 0:
+            COMPOSITE_TRACER.patching_module.pop(_ACTIVE_PATCHES)
+            _ACTIVE_PATCHES.clear()
+        _SIMPLE_PROXIES.clear()
+        _PATCH_REGISTRATIONS.clear()
+        _OPCODE_PATCHES.clear()
+        clear_contract_registrations()
+        clear_lazy_registrations()
 
 
 def register_opcode_patch(module: TracingModule) -> None:
@@ -682,10 +715,17 @@ class SymbolicFactory:
     .. automethod:: __call__
     """
 
-    def __init__(self, space: StateSpace, pytype: object, varname: str):
+    def __init__(
+        self,
+        space: StateSpace,
+        pytype: object,
+        varname: str,
+        allow_premature_realization: bool = True,
+    ):
         self.space = space
         self.pytype: Any = pytype
         self.varname = varname
+        self.allow_premature_realization = allow_premature_realization
 
     def get_suffixed_varname(self, suffix: str):
         return self.varname + suffix + self.space.uniq()
@@ -786,6 +826,7 @@ def proxy_for_type(
     typ: Callable[..., _T],
     varname: str,
     allow_subtypes: bool = False,
+    allow_premature_realization: bool = True,
 ) -> _T: ...
 
 
@@ -794,6 +835,7 @@ def proxy_for_type(
     typ: Any,
     varname: str,
     allow_subtypes: bool = False,
+    allow_premature_realization: bool = True,
 ) -> Any: ...
 
 
@@ -801,16 +843,19 @@ def proxy_for_type(
     typ: Any,
     varname: str,
     allow_subtypes: bool = False,
+    allow_premature_realization: bool = True,
 ) -> Any:
+    """
+    Create a symbolic value of type ``typ``.
+
+    When ``allow_premature_realization`` is False, the value is not realized
+    during creation, unless the symbolic alternative has been fully explored.
+    """
     with NoTracing():
         space = context_statespace()
         typ = normalize_pytype(typ)
         origin = origin_of(typ)
         type_args = type_args_of(typ)
-        while isinstance(origin, TypeAliasTypes):
-            type_var_bindings = dict(zip(origin.__type_params__, type_args))
-            unified = dynamic_typing.realize(origin.__value__, type_var_bindings)
-            return proxy_for_type(unified, varname, allow_subtypes)
 
         # special cases
         if isinstance(typ, type) and issubclass(typ, enum.Enum):
@@ -824,14 +869,15 @@ def proxy_for_type(
             _make_registrations()
         proxy_factory = _SIMPLE_PROXIES.get(origin)
         if proxy_factory:
-            recursive_proxy_factory = SymbolicFactory(space, typ, varname)
+            recursive_proxy_factory = SymbolicFactory(
+                space, typ, varname, allow_premature_realization
+            )
             return proxy_factory(recursive_proxy_factory, *type_args)
-        if hasattr(typ, "__supertype__") and typing_inspect.is_new_type(typ):
-            return proxy_for_type(typ.__supertype__, varname, allow_subtypes)  # type: ignore
         if allow_subtypes and typ is not object:
-            typ = choose_type(space, typ, varname)
-            if typ is None:  # (happens if typ and all subtypes are abstract)
-                raise IgnoreAttempt
+            chosen = choose_type(space, typ, varname)
+            if chosen is None:
+                raise IgnoreAttempt(f"no concrete subtype of {typ!r}")
+            typ = chosen
         return proxy_for_class(typ, varname)
 
 
@@ -857,6 +903,20 @@ def proxy_for_one_of(values: Sequence[object], varname: str) -> object:
 _ARG_GENERATION_RENAMES: Dict[str, Callable] = {}
 
 
+def type_to_generate_for(param: inspect.Parameter) -> object:
+    """The type of the value that binds to ``param`` in a call."""
+    annotation = (
+        Any if param.annotation is inspect.Parameter.empty else param.annotation
+    )
+    if param.kind == inspect.Parameter.VAR_POSITIONAL:
+        unpacked = dynamic_typing.unpacked_type(annotation)
+        return List[annotation] if unpacked is None else unpacked  # type: ignore
+    if param.kind == inspect.Parameter.VAR_KEYWORD:
+        unpacked = dynamic_typing.unpacked_type(annotation)
+        return Dict[str, annotation] if unpacked is None else unpacked  # type: ignore
+    return annotation
+
+
 def gen_args(sig: inspect.Signature) -> inspect.BoundArguments:
     if is_tracing():
         raise CrossHairInternal
@@ -864,7 +924,6 @@ def gen_args(sig: inspect.Signature) -> inspect.BoundArguments:
     space = context_statespace()
     for param in sig.parameters.values():
         smt_name = param.name + space.uniq()
-        allow_subtypes = True
 
         # For each argument, we call a special version of `proxy_for_type` that
         # includes the argument name in the function name.
@@ -875,32 +934,18 @@ def gen_args(sig: inspect.Signature) -> inspect.BoundArguments:
             proxy_maker = renamed_function(proxy_for_type, "proxy_arg_" + param.name)  # type: ignore
             _ARG_GENERATION_RENAMES[param.name] = proxy_maker
 
-        has_annotation = param.annotation != inspect.Parameter.empty
+        # Object parameters can be any valid subtype iff they are not the
+        # class under test ("self").
+        allow_subtypes = param.name != "self"
+        typ = type_to_generate_for(param)
         value: object
-        if param.kind == inspect.Parameter.VAR_POSITIONAL:
-            if has_annotation:
-                varargs_type = List[param.annotation]  # type: ignore
-                value = proxy_maker(varargs_type, smt_name, allow_subtypes)
-            else:
-                value = proxy_maker(List[Any], smt_name, allow_subtypes)
-        elif param.kind == inspect.Parameter.VAR_KEYWORD:
-            if has_annotation:
-                varargs_type = Dict[str, param.annotation]  # type: ignore
-                value = cast(dict, proxy_maker(varargs_type, smt_name, allow_subtypes))
-                # Using ** on a dict requires concrete string keys. Force
-                # instiantiation of keys here:
-                value = {k.__str__(): v for (k, v) in value.items()}
-            else:
-                value = proxy_maker(Dict[str, Any], smt_name, allow_subtypes)
-        else:
-            is_self = param.name == "self"
-            # Object parameters can be any valid subtype iff they are not the
-            # class under test ("self").
-            allow_subtypes = not is_self
-            if has_annotation:
-                value = proxy_maker(param.annotation, smt_name, allow_subtypes)
-            else:
-                value = proxy_maker(cast(type, Any), smt_name, allow_subtypes)
+        try:
+            value = proxy_maker(typ, smt_name, allow_subtypes)
+        except (CrosshairUnsupported, IgnoreAttempt) as exc:
+            raise type(exc)(f'cannot create "{param.name}": {exc}') from exc
+        if param.kind == inspect.Parameter.VAR_KEYWORD:
+            # Using ** on a dict requires concrete string keys:
+            value = {k.__str__(): v for (k, v) in cast(dict, value).items()}
         if in_debug():
             debug(
                 "created proxy for",
@@ -950,7 +995,7 @@ def _class_target(cls: type) -> CheckTarget:
     return CheckTarget(f"{cls.__module__}.{cls.__qualname__}", filename, line)
 
 
-def _function_target(ctxfn: FunctionInfo) -> CheckTarget:
+def function_target(ctxfn: FunctionInfo) -> CheckTarget:
     context = ctxfn.context
     if isinstance(context, type):
         name = f"{_class_target(context).name}.{ctxfn.name}"
@@ -998,7 +1043,7 @@ class ConditionCheckable(Checkable):
     conditions: Conditions
 
     def target(self) -> CheckTarget:
-        return _function_target(self.ctxfn)
+        return function_target(self.ctxfn)
 
     def analyze(self) -> Iterable[AnalysisMessage]:
         options = self.options
@@ -1084,7 +1129,7 @@ class SyntaxErrorCheckable(Checkable):
     messages: List[AnalysisMessage]
 
     def target(self) -> CheckTarget:
-        return _function_target(self.ctxfn)
+        return function_target(self.ctxfn)
 
     def skip_reason(self) -> Optional[str]:
         return "conditions have syntax errors"
@@ -1140,7 +1185,7 @@ def analyze_class(
         descriptor = inspect.getattr_static(cls, method_name)
         ctxfn = FunctionInfo(cls, method_name, descriptor)
         if getattr(descriptor, "__isabstractmethod__", False):
-            yield SkippedCheckable(_function_target(ctxfn), "abstract method")
+            yield SkippedCheckable(function_target(ctxfn), "abstract method")
         elif class_is_abstract and not isinstance(
             descriptor, (staticmethod, classmethod)
         ):
@@ -1149,7 +1194,7 @@ def analyze_class(
             # analyzed through concrete subclasses instead. Static and class
             # methods need no instance, so we still check them here.
             yield SkippedCheckable(
-                _function_target(ctxfn), "instance method of an abstract class"
+                function_target(ctxfn), "instance method of an abstract class"
             )
         else:
             for checkable in analyze_function(ctxfn, options=options):
@@ -1168,7 +1213,7 @@ def analyze_function(
     fn_options = collect_options(pair[0]) if pair else AnalysisOptionSet()
     full_options = DEFAULT_OPTIONS.overlay(fn_options).overlay(options)
     if not full_options.enabled:
-        return [SkippedCheckable(_function_target(ctxfn), "disabled by a directive")]
+        return [SkippedCheckable(function_target(ctxfn), "disabled by a directive")]
 
     with condition_parser(full_options.analysis_kind) as parser:
         if not isinstance(ctxfn.context, type):
@@ -1178,7 +1223,13 @@ def analyze_function(
             conditions = class_conditions.methods.get(ctxfn.name)
 
     if conditions is None:
-        return [SkippedCheckable(_function_target(ctxfn), "no conditions")]
+        signature_error = ctxfn.signature_error()
+        reason = (
+            "no conditions"
+            if signature_error is None
+            else f"cannot determine signature: {signature_error}"
+        )
+        return [SkippedCheckable(function_target(ctxfn), reason)]
     syntax_messages = list(conditions.syntax_messages())
     if syntax_messages:
         debug("Syntax error(s): ", *(m.message for m in syntax_messages))
@@ -1213,9 +1264,7 @@ def analyze_function(
         for post_condition in conditions.post
         if post_condition.evaluate is not None
     ]
-    return checkables or [
-        SkippedCheckable(_function_target(ctxfn), "no postconditions")
-    ]
+    return checkables or [SkippedCheckable(function_target(ctxfn), "no postconditions")]
 
 
 def fn_returning(values: list) -> Callable:
@@ -1432,12 +1481,28 @@ def analyze_calltree(
         interceptor=short_circuit.make_interceptor,
     )
 
+    created_any_args = False
+    arg_creation_failure: Optional[BaseException] = None
+
     def gen_call_args() -> BoundArguments:
+        nonlocal created_any_args, arg_creation_failure
         with enforced_conditions.enabled_enforcement():
-            return gen_args(conditions.sig)
+            try:
+                args = gen_args(conditions.sig)
+            except (CrosshairUnsupported, IgnoreAttempt) as exc:
+                arg_creation_failure = exc
+                raise
+        created_any_args = True
+        return args
 
     def report_nondeterminism(exc: NotDeterministic) -> PathOutcome[CallAnalysis]:
         # TODO: Improve nondeterminism helpfulness
+        return report_exec_err(
+            exc,
+            "NotDeterministic: Found a different execution paths after making the same decisions",
+        )
+
+    def report_exec_err(exc: BaseException, detail: str) -> PathOutcome[CallAnalysis]:
         tb = extract_tb(exc.__traceback__)
         frame_filename, frame_lineno = frame_summary_for_fn(conditions.src_fn, tb)
         msg_gen = MessageGenerator(conditions.src_fn)
@@ -1449,7 +1514,7 @@ def analyze_calltree(
                 [
                     msg_gen.make(
                         MessageType.EXEC_ERR,
-                        "NotDeterministic: Found a different execution paths after making the same decisions",
+                        detail,
                         frame_filename,
                         frame_lineno,
                         "".join(format_exception(type(exc), exc, exc.__traceback__)),
@@ -1466,13 +1531,21 @@ def analyze_calltree(
         nonlocal failing_precondition, failing_precondition_reason
         nonlocal num_confirmed_paths
         # The real work happens here!:
-        call_analysis = attempt_call(
-            conditions,
-            args,
-            short_circuit,
-            enforced_conditions,
-            clear_failing_precondition,
-        )
+        try:
+            call_analysis = attempt_call(
+                conditions,
+                args,
+                short_circuit,
+                enforced_conditions,
+                clear_failing_precondition,
+            )
+        except SideEffectDetected as exc:
+            with ResumedTracing():
+                space.detach_path()
+            detail = f"SideEffectDetected: {exc} " + make_counterexample_message(
+                conditions, args
+            )
+            return report_exec_err(exc, detail)
         cur_precondition = call_analysis.failing_precondition
         if failing_precondition is not None and cur_precondition is not None:
             if (
@@ -1506,7 +1579,20 @@ def analyze_calltree(
         )
     if top_analysis.verification_status is None:
         top_analysis.verification_status = VerificationStatus.UNKNOWN
-    if failing_precondition:
+    if not created_any_args and arg_creation_failure is not None:
+        msg_gen = MessageGenerator(conditions.src_fn)
+        all_messages.append(
+            AnalysisMessage(
+                MessageType.PRE_UNSAT,
+                f"Unable to create inputs ({arg_creation_failure}).",
+                msg_gen.filename,
+                msg_gen.start_lineno,
+                0,
+                "",
+            )
+        )
+        top_analysis = CallAnalysis(VerificationStatus.REFUTED)
+    elif failing_precondition:
         assert num_confirmed_paths == 0
         message = f"Unable to meet precondition"
         if failing_precondition_reason:
@@ -1625,7 +1711,6 @@ class Exploration(Generic[_T]):
         per_path_timeout = self.options.get_per_path_timeout()
         space = StateSpace(
             execution_deadline=process_time() + per_path_timeout,
-            model_check_timeout=per_path_timeout / 2,
             search_root=RootNode(),
         )
         with (
@@ -1633,6 +1718,7 @@ class Exploration(Generic[_T]):
             COMPOSITE_TRACER,
             NoTracing(),
             StateSpaceContext(space),
+            DeadlineCheck(space.check_timeout),
         ):
             return self._attempt(lambda: self.run_path(space, args)).candidate
 
@@ -1659,7 +1745,6 @@ class Exploration(Generic[_T]):
                     per_path_timeout = options.get_per_path_timeout()
                     space = StateSpace(
                         execution_deadline=itr_start + per_path_timeout,
-                        model_check_timeout=per_path_timeout / 2,
                         search_root=search_root,
                     )
                     replay_args: Optional[BoundArguments] = None
@@ -1668,6 +1753,7 @@ class Exploration(Generic[_T]):
                         COMPOSITE_TRACER,
                         NoTracing(),
                         StateSpaceContext(space),
+                        DeadlineCheck(space.check_timeout),
                     ):
                         args: Optional[BoundArguments] = None
 
@@ -1729,6 +1815,8 @@ def explore_paths(
     On a nondeterministic path, if `on_nondeterminism` is supplied it is called
     and exploration continues (the path is ignored); otherwise NotDeterministic
     propagates to the caller.
+
+    A SideEffectDetected raised by a path propagates to the caller.
     """
 
     def run_path(space: StateSpace, pre_args: BoundArguments) -> PathOutcome:
@@ -1739,10 +1827,7 @@ def explore_paths(
         with ExceptionFilter() as efilter, ResumedTracing():
             ret = fn(args)
         if efilter.user_exc:
-            if isinstance(efilter.user_exc[0], NotDeterministic):
-                raise NotDeterministic
-            else:
-                user_exc, user_exc_stack = efilter.user_exc
+            user_exc, user_exc_stack = efilter.user_exc
         with ResumedTracing():
             candidate = on_path_complete(
                 space, pre_args, args, ret, user_exc, user_exc_stack

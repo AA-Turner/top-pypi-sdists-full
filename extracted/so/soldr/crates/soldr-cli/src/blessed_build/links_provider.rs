@@ -23,11 +23,12 @@
 //! treats metadata as advisory and degrades its plan when the probe
 //! fails. Here a failed probe means soldr does not know who provides the
 //! name, and injecting on a guess is precisely the bug. So an
-//! unresolvable graph yields [`LinksProvider::Unknown`] and the caller
+//! unresolvable graph yields [`LinksProbeResult::Failed`] (or
+//! [`LinksProbeResult::Ambiguous`] on multi-provider conflict) and the caller
 //! skips the substitution: that costs the prebuilt (the crate's own
 //! vendored compile still works) but can never mis-link.
 
-use crate::core::CommandEnvExt as _;
+use crate::core::NonEmptyString;
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -36,23 +37,30 @@ use std::sync::OnceLock;
 use crate::platform::sync::Mutex;
 use serde::Deserialize;
 
-/// Who provides a `links` name in the resolved dependency graph.
+/// Who provides a `links` name in the resolved dependency graph (soldr#4610,
+/// soldr#5135).
+///
+/// Explicitly separates unambiguous resolution (`Resolved(Some(pkg))` /
+/// `Resolved(None)`), multi-provider conflict (`Ambiguous`), and metadata
+/// probe failure (`Failed`) so callers never conflate ambiguity with a broken
+/// probe.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum LinksProvider {
-    /// Exactly one package claims the name.
-    Package(String),
-    /// No package in the graph claims it.
-    Absent,
-    /// The graph could not be resolved, or more than one package name
-    /// claims the same `links`. Callers must treat this as "do not
-    /// substitute".
-    Unknown(String),
+pub(crate) enum LinksProbeResult {
+    /// The graph resolved cleanly: `Some(pkg)` when exactly one package claims
+    /// the name, `None` when no package claims it.
+    Resolved(Option<NonEmptyString>),
+    /// More than one package claims the same `links` name. Callers must not
+    /// substitute.
+    Ambiguous(Vec<String>),
+    /// The `cargo metadata` probe could not run or failed to parse. Callers
+    /// must not substitute.
+    Failed(String),
 }
 
-impl LinksProvider {
+impl LinksProbeResult {
     /// True when the graph proves `expected` is the sole provider.
     pub(crate) fn is(&self, expected: &str) -> bool {
-        matches!(self, LinksProvider::Package(name) if name == expected)
+        matches!(self, Self::Resolved(Some(name)) if name.as_str() == expected)
     }
 }
 
@@ -69,34 +77,35 @@ pub(crate) fn resolve(
     links: &str,
     target: &str,
     feature_args: &[String],
-) -> LinksProvider {
+) -> LinksProbeResult {
     match links_map(workspace_root, target, feature_args) {
         Ok(map) => provider_in(&map, links),
-        Err(error) => LinksProvider::Unknown(error),
+        Err(error) => LinksProbeResult::Failed(error),
     }
 }
 
-fn provider_in(map: &LinksMap, links: &str) -> LinksProvider {
+fn provider_in(map: &LinksMap, links: &str) -> LinksProbeResult {
     match map.get(links) {
-        Some(names) if names.len() == 1 => {
-            LinksProvider::Package(names.iter().next().cloned().unwrap_or_default())
-        }
-        Some(names) => LinksProvider::Unknown(format!(
-            "{} packages claim links = \"{links}\": {}",
-            names.len(),
-            names.iter().cloned().collect::<Vec<_>>().join(", ")
-        )),
-        None => LinksProvider::Absent,
+        Some(names) if names.len() == 1 => match names
+            .iter()
+            .next()
+            .and_then(|name| NonEmptyString::new(name.clone()).ok())
+        {
+            Some(name) => LinksProbeResult::Resolved(Some(name)),
+            None => LinksProbeResult::Failed(format!("empty package name for links = \"{links}\"")),
+        },
+        Some(names) => LinksProbeResult::Ambiguous(names.iter().cloned().collect()),
+        None => LinksProbeResult::Resolved(None),
     }
 }
 
 /// Resolve `links` against a `cargo metadata` JSON document without
 /// spawning cargo. Test fixture seam for gated overrides.
 #[cfg(test)]
-pub(crate) fn provider_from_metadata_json(bytes: &[u8], links: &str) -> LinksProvider {
+pub(crate) fn provider_from_metadata_json(bytes: &[u8], links: &str) -> LinksProbeResult {
     match links_map_from_metadata_json(bytes) {
         Ok(map) => provider_in(&map, links),
-        Err(error) => LinksProvider::Unknown(error),
+        Err(error) => LinksProbeResult::Failed(error),
     }
 }
 
@@ -132,7 +141,10 @@ pub(crate) fn prime_metadata_with_features_for_test(
 /// `links` name -> set of package names claiming it.
 type LinksMap = HashMap<String, BTreeSet<String>>;
 
-#[allow(clippy::type_complexity)]
+#[expect(
+    clippy::type_complexity,
+    reason = "process-wide OnceLock cache keyed by (manifest, target, features)"
+)]
 static LINKS_CACHE: OnceLock<
     Mutex<HashMap<(PathBuf, String, Vec<String>), Result<LinksMap, String>>>,
 > = OnceLock::new();
@@ -205,28 +217,34 @@ fn build_metadata_command(
     feature_args: &[String],
     offline_locked: bool,
 ) -> Command {
-    let mut command = Command::new(cargo);
-    command.args(["metadata", "--format-version", "1"]);
-    if offline_locked {
-        command.args(["--offline", "--locked"]);
-    }
-    command.current_dir(workspace_root);
+    let mut command =
+        crate::core::tools::cargo::Cargo::with_options(crate::core::tools::cargo::CargoOptions {
+            executable: crate::core::tools::cargo::CargoExecutable::Path(cargo),
+            env_kind: crate::core::tools::cargo::CargoEnvKind::Probe {
+                scrub_rustflags: true,
+            },
+            working_dir: Some(workspace_root),
+            ..crate::core::tools::cargo::CargoOptions::default()
+        })
+        .render_request(crate::core::tools::cargo::CargoRequest::Metadata(
+            crate::core::tools::cargo::MetadataRequest {
+                offline: if offline_locked {
+                    crate::core::tools::cargo::OfflinePolicy::OfflineLocked
+                } else {
+                    crate::core::tools::cargo::OfflinePolicy::Online
+                },
+                filter_platform: (!target.is_empty()).then_some(target),
+                features: crate::core::tools::cargo::FeatureSelection::from_cargo_args(
+                    feature_args,
+                ),
+                ..crate::core::tools::cargo::MetadataRequest::default()
+            },
+        ));
     // Same rationale as the PyO3 probe: `cargo metadata` reaches rustc
     // through a rustup proxy, and in managed CI the pinned toolchain is
     // not the user's default, so carry the explicit channel across or
     // rustup reports that no default toolchain is configured.
     crate::toolchain_dir_name::carry_toolchain_into_probe(&mut command, workspace_root);
-    // Never re-enter soldr or inherit ambient cross-target global rustflags /
-    // porcelain mode from a host metadata probe (soldr#4597, soldr#4175).
-    command.env_remove_key(crate::core::EnvKey::RustcWrapper);
-    command.env_remove_key(crate::core::EnvKey::RustcWorkspaceWrapper);
-    command.env_remove_key(crate::core::EnvKey::CargoEncodedRustflags);
-    command.env_remove_key(crate::core::EnvKey::Rustflags);
-    command.env_remove_key(crate::core::EnvKey::SoldrPorcelain);
-    if !target.is_empty() {
-        command.args(["--filter-platform", target]);
-    }
-    command.args(feature_args);
     command
 }
 
@@ -324,28 +342,51 @@ mod tests {
 
     #[test]
     fn provider_predicate_matches_only_the_named_crate() {
-        assert!(LinksProvider::Package("libmimalloc-sys".to_string()).is("libmimalloc-sys"));
-        assert!(!LinksProvider::Package("mimalloc-pprof".to_string()).is("libmimalloc-sys"));
-        assert!(!LinksProvider::Absent.is("libmimalloc-sys"));
-        assert!(!LinksProvider::Unknown("probe failed".to_string()).is("libmimalloc-sys"));
+        let pkg = |name: &str| LinksProbeResult::Resolved(Some(NonEmptyString::new(name).unwrap()));
+        assert!(pkg("libmimalloc-sys").is("libmimalloc-sys"));
+        assert!(!pkg("mimalloc-pprof").is("libmimalloc-sys"));
+        assert!(!LinksProbeResult::Resolved(None).is("libmimalloc-sys"));
+        assert!(!LinksProbeResult::Ambiguous(vec!["a".into(), "b".into()]).is("libmimalloc-sys"));
+        assert!(!LinksProbeResult::Failed("probe failed".to_string()).is("libmimalloc-sys"));
     }
 
     #[test]
+    fn ambiguity_is_distinguished_from_probe_failure() {
+        let ambiguous = provider_from_metadata_json(
+            &json(
+                r#"{"name":"libmimalloc-sys","links":"mimalloc"},
+                   {"name":"mimalloc-pprof","links":"mimalloc"}"#,
+            ),
+            "mimalloc",
+        );
+        assert_eq!(
+            ambiguous,
+            LinksProbeResult::Ambiguous(vec![
+                "libmimalloc-sys".to_string(),
+                "mimalloc-pprof".to_string(),
+            ])
+        );
+        let failed = provider_from_metadata_json(b"not json", "mimalloc");
+        assert!(matches!(failed, LinksProbeResult::Failed(_)));
+    }
+
+    #[test]
+    #[expect(clippy::wildcard_enum_match_arm, reason = "baseline, soldr#5136")]
     fn a_manifestless_dir_resolves_without_spawning_cargo() {
         // The point is that this returns promptly and does not depend
         // on a cargo binary being resolvable at all.
         let tmp = kernal_api::fs::TemporaryDirectory::new().expect("tmpdir");
         let provider = resolve(tmp.path(), "mimalloc", "x86_64-pc-windows-msvc", &[]);
         match provider {
-            LinksProvider::Unknown(reason) => assert!(
+            LinksProbeResult::Failed(reason) => assert!(
                 reason.contains("no Cargo.toml"),
                 "expected the manifest short-circuit, got: {reason}"
             ),
-            other => panic!("expected Unknown, got {other:?}"),
+            other => panic!("expected Failed, got {other:?}"),
         }
         assert!(
-            !LinksProvider::Unknown(String::new()).is("libmimalloc-sys"),
-            "and Unknown must never authorize a substitution"
+            !LinksProbeResult::Failed(String::new()).is("libmimalloc-sys"),
+            "and Failed must never authorize a substitution"
         );
     }
 

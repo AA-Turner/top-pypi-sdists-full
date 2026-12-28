@@ -319,9 +319,18 @@ def selected_context(ctx: Optional[click.Context] = None) -> str:
     return DEFAULT_CONTEXT_NAME
 
 
-format_option = click.option(
-    "--format", type=click.Choice(("table", "json")), default="table", show_default=True
-)
+def format_option(func: Callable):
+    """Add `--format`, and `--json` as a flag equivalent to `--format json`."""
+    func = click.option(
+        "--json",
+        is_flag=True,
+        expose_value=False,
+        callback=set_cli_flag,
+        help="Same as --format json.",
+    )(func)
+    return click.option(
+        "--format", type=click.Choice(("table", "json")), default="table", show_default=True
+    )(func)
 
 
 def command_hint(context: Optional[str] = None) -> str:

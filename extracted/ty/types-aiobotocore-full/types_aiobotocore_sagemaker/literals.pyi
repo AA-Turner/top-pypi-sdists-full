@@ -29,6 +29,7 @@ __all__ = (
     "AIRecommendationJobStatusType",
     "AIRecommendationMetricType",
     "AIRecommendationOptimizationTypeType",
+    "AccessControlStatusType",
     "AccountDefaultStatusType",
     "ActionStatusType",
     "ActivationStateType",
@@ -77,7 +78,13 @@ __all__ = (
     "CandidateSortByType",
     "CandidateStatusType",
     "CandidateStepTypeType",
+    "CapacityReservationEndpointSharingType",
+    "CapacityReservationFilterNameType",
+    "CapacityReservationMatchCriteriaType",
+    "CapacityReservationOptInStatusType",
     "CapacityReservationPreferenceType",
+    "CapacityReservationResourceTypeType",
+    "CapacityReservationStatusType",
     "CapacityReservationTypeType",
     "CapacitySizeTypeType",
     "CaptureModeType",
@@ -101,6 +108,10 @@ __all__ = (
     "ClusterKubernetesTaintEffectType",
     "ClusterNodeProvisioningModeType",
     "ClusterNodeRecoveryType",
+    "ClusterOnDrainTimeoutType",
+    "ClusterOperationSortByType",
+    "ClusterOperationStatusType",
+    "ClusterOperationTypeType",
     "ClusterPatchingStrategyType",
     "ClusterSlurmConfigStrategyType",
     "ClusterSlurmNodeTypeType",
@@ -122,6 +133,7 @@ __all__ = (
     "DataSourceNameType",
     "DatabaseConfigurationRollbackStatusType",
     "DeepHealthCheckTypeType",
+    "DescribeResourceAssociationsPaginatorName",
     "DescribeTrainingPlanExtensionHistoryPaginatorName",
     "DetailedAlgorithmStatusType",
     "DetailedModelPackageStatusType",
@@ -144,6 +156,8 @@ __all__ = (
     "ExecutionRoleIdentityConfigType",
     "ExecutionRoleSessionNameModeType",
     "ExecutionStatusType",
+    "ExtensionHealthIssueCodeType",
+    "ExtensionStatusType",
     "FailureHandlingPolicyType",
     "FairShareType",
     "FeatureGroupSortByType",
@@ -158,6 +172,11 @@ __all__ = (
     "FlowDefinitionStatusType",
     "ForEachStatusType",
     "FrameworkType",
+    "GetCapacityReservationUsagePaginatorName",
+    "GlobalInferenceGatewayFilterNameType",
+    "GlobalInferenceGatewayMemberFilterNameType",
+    "GlobalInferenceGatewayMemberStatusType",
+    "GlobalInferenceGatewayStatusType",
     "HomeEfsFileSystemCreationType",
     "HubContentSortByType",
     "HubContentStatusType",
@@ -195,6 +214,8 @@ __all__ = (
     "InferenceExperimentStatusType",
     "InferenceExperimentStopDesiredStateType",
     "InferenceExperimentTypeType",
+    "InferenceRouterRoutingPreferenceType",
+    "InferenceRouterStatusType",
     "InputModeType",
     "InstanceGroupStatusType",
     "InstanceTypeType",
@@ -206,6 +227,10 @@ __all__ = (
     "JoinSourceType",
     "LabelingJobStatusType",
     "LastUpdateStatusValueType",
+    "LeaderboardCandidateProducerType",
+    "LeaderboardSortByType",
+    "LeaderboardSortOrderType",
+    "LeaderboardTypeType",
     "LifecycleManagementType",
     "LineageTypeType",
     "ListAIBenchmarkJobsPaginatorName",
@@ -223,8 +248,13 @@ __all__ = (
     "ListAssociationsPaginatorName",
     "ListAutoMLJobsPaginatorName",
     "ListCandidatesForAutoMLJobPaginatorName",
+    "ListCandidatesPaginatorName",
+    "ListCapacityReservationsPaginatorName",
     "ListClusterEventsPaginatorName",
+    "ListClusterExtensionVersionsPaginatorName",
+    "ListClusterExtensionsPaginatorName",
     "ListClusterNodesPaginatorName",
+    "ListClusterOperationsPaginatorName",
     "ListClusterSchedulerConfigsPaginatorName",
     "ListClustersPaginatorName",
     "ListCodeRepositoriesPaginatorName",
@@ -246,20 +276,24 @@ __all__ = (
     "ListExperimentsPaginatorName",
     "ListFeatureGroupsPaginatorName",
     "ListFlowDefinitionsPaginatorName",
+    "ListGlobalInferenceGatewaysPaginatorName",
     "ListHumanTaskUisPaginatorName",
     "ListHyperParameterTuningJobsPaginatorName",
     "ListImageVersionsPaginatorName",
     "ListImagesPaginatorName",
     "ListInferenceComponentsPaginatorName",
     "ListInferenceExperimentsPaginatorName",
+    "ListInferenceGatewaysPaginatorName",
     "ListInferenceRecommendationsJobStepsPaginatorName",
     "ListInferenceRecommendationsJobsPaginatorName",
     "ListInferenceRecommendationsJobsSortByType",
+    "ListInferenceRoutersPaginatorName",
     "ListJobSchemaVersionsPaginatorName",
     "ListJobsPaginatorName",
     "ListLabelingJobsForWorkteamPaginatorName",
     "ListLabelingJobsForWorkteamSortByOptionsType",
     "ListLabelingJobsPaginatorName",
+    "ListLeaderboardsPaginatorName",
     "ListLineageGroupsPaginatorName",
     "ListMlflowAppsPaginatorName",
     "ListMlflowTrackingServersPaginatorName",
@@ -269,6 +303,8 @@ __all__ = (
     "ListModelCardsPaginatorName",
     "ListModelExplainabilityJobDefinitionsPaginatorName",
     "ListModelMetadataPaginatorName",
+    "ListModelMonitorConfigsPaginatorName",
+    "ListModelMonitorExecutionsPaginatorName",
     "ListModelPackageGroupsPaginatorName",
     "ListModelPackagesPaginatorName",
     "ListModelQualityJobDefinitionsPaginatorName",
@@ -288,6 +324,7 @@ __all__ = (
     "ListPipelineVersionsPaginatorName",
     "ListPipelinesPaginatorName",
     "ListProcessingJobsPaginatorName",
+    "ListProjectsPaginatorName",
     "ListResourceCatalogsPaginatorName",
     "ListSpacesPaginatorName",
     "ListStageDevicesPaginatorName",
@@ -328,6 +365,10 @@ __all__ = (
     "ModelCompressionTypeType",
     "ModelInfrastructureTypeType",
     "ModelMetadataFilterTypeType",
+    "ModelMonitorConfigStatusType",
+    "ModelMonitorExecutionReasonCodeType",
+    "ModelMonitorExecutionStatusType",
+    "ModelMonitorTargetTypeType",
     "ModelPackageGroupSortByType",
     "ModelPackageGroupStatusType",
     "ModelPackageRegistrationTypeType",
@@ -347,6 +388,7 @@ __all__ = (
     "MonitoringProblemTypeType",
     "MonitoringScheduleSortKeyType",
     "MonitoringTypeType",
+    "MoveClusterNodesErrorCodeType",
     "NodeUnavailabilityTypeType",
     "NotebookInstanceAcceleratorTypeType",
     "NotebookInstanceDeletedWaiterName",
@@ -372,6 +414,7 @@ __all__ = (
     "PartnerAppTypeType",
     "PeftType",
     "PipelineExecutionStatusType",
+    "PipelineManagedByType",
     "PipelineStatusType",
     "PreemptTeamTasksType",
     "ProblemTypeType",
@@ -391,6 +434,7 @@ __all__ = (
     "ProjectSortByType",
     "ProjectSortOrderType",
     "ProjectStatusType",
+    "ProjectTypeType",
     "RStudioServerProAccessStatusType",
     "RStudioServerProUserGroupType",
     "RecommendationJobStatusType",
@@ -407,6 +451,7 @@ __all__ = (
     "ReservedCapacityInstanceTypeType",
     "ReservedCapacityStatusType",
     "ReservedCapacityTypeType",
+    "ResourceAssociationStatusType",
     "ResourceCatalogSortByType",
     "ResourceCatalogSortOrderType",
     "ResourceServiceName",
@@ -414,6 +459,7 @@ __all__ = (
     "ResourceTypeType",
     "RetentionTypeType",
     "RootAccessType",
+    "RoutingStatusType",
     "RoutingStrategyType",
     "RuleEvaluationStatusType",
     "S3DataDistributionType",
@@ -454,6 +500,7 @@ __all__ = (
     "SortTrackingServerByType",
     "SortTrialComponentsByType",
     "SortTrialsByType",
+    "SpaceFeatureType",
     "SpaceSortKeyType",
     "SpaceStatusType",
     "SplitTypeType",
@@ -560,6 +607,7 @@ AIRecommendationInstanceTypeType = Literal[
 AIRecommendationJobStatusType = Literal["Completed", "Failed", "InProgress", "Stopped", "Stopping"]
 AIRecommendationMetricType = Literal["cost", "throughput", "ttft-ms"]
 AIRecommendationOptimizationTypeType = Literal["KernelTuning", "SpeculativeDecoding"]
+AccessControlStatusType = Literal["DISABLED", "ENABLED"]
 AccountDefaultStatusType = Literal["DISABLED", "ENABLED"]
 ActionStatusType = Literal["Completed", "Failed", "InProgress", "Stopped", "Stopping", "Unknown"]
 ActivationStateType = Literal["Disabled", "Enabled"]
@@ -897,7 +945,13 @@ CandidateStatusType = Literal["Completed", "Failed", "InProgress", "Stopped", "S
 CandidateStepTypeType = Literal[
     "AWS::SageMaker::ProcessingJob", "AWS::SageMaker::TrainingJob", "AWS::SageMaker::TransformJob"
 ]
+CapacityReservationEndpointSharingType = Literal["MultipleEndpoints", "SingleEndpoint"]
+CapacityReservationFilterNameType = Literal["Status"]
+CapacityReservationMatchCriteriaType = Literal["Open", "Targeted"]
+CapacityReservationOptInStatusType = Literal["Active", "Inactive", "Pending"]
 CapacityReservationPreferenceType = Literal["capacity-reservations-only"]
+CapacityReservationResourceTypeType = Literal["Endpoints", "HyperPodClusters"]
+CapacityReservationStatusType = Literal["Active", "Expired", "Scheduled"]
 CapacityReservationTypeType = Literal["CRG", "ODCR"]
 CapacitySizeTypeType = Literal["CAPACITY_PERCENT", "INSTANCE_COUNT"]
 CaptureModeType = Literal["Input", "InputAndOutput", "Output"]
@@ -979,7 +1033,9 @@ ClusterImageVersionStatusType = Literal[
     "EndOfLife", "SecurityUpdateRequired", "UpToDate", "UpdateAvailable"
 ]
 ClusterInstanceStatusType = Literal[
+    "AttachInProgress",
     "DeepHealthCheckInProgress",
+    "DetachInProgress",
     "Failure",
     "NotFound",
     "Pending",
@@ -1202,7 +1258,11 @@ ClusterInterfaceTypeType = Literal["efa", "efa-only"]
 ClusterKubernetesTaintEffectType = Literal["NoExecute", "NoSchedule", "PreferNoSchedule"]
 ClusterNodeProvisioningModeType = Literal["Continuous"]
 ClusterNodeRecoveryType = Literal["Automatic", "None"]
-ClusterPatchingStrategyType = Literal["WhenAllIdle", "WhenIdle"]
+ClusterOnDrainTimeoutType = Literal["Force", "Skip"]
+ClusterOperationSortByType = Literal["CreationTime"]
+ClusterOperationStatusType = Literal["Done", "InProgress", "Superseded"]
+ClusterOperationTypeType = Literal["DeepHealthCheck", "Scaling"]
+ClusterPatchingStrategyType = Literal["DrainFirst", "WhenAllIdle", "WhenIdle"]
 ClusterSlurmConfigStrategyType = Literal["Managed", "Merge", "Overwrite"]
 ClusterSlurmNodeTypeType = Literal["Compute", "Controller", "Login"]
 ClusterSortByType = Literal["CREATION_TIME", "NAME"]
@@ -1226,7 +1286,10 @@ CustomizationTechniqueType = Literal["DPO", "RLAIF", "RLVR", "SFT"]
 DataDistributionTypeType = Literal["FullyReplicated", "ShardedByS3Key"]
 DataSourceNameType = Literal["SalesforceGenie", "Snowflake"]
 DatabaseConfigurationRollbackStatusType = Literal["NotApplicable", "RevertFailed", "Reverted"]
-DeepHealthCheckTypeType = Literal["InstanceConnectivity", "InstanceStress"]
+DeepHealthCheckTypeType = Literal[
+    "InstanceConnectivity", "InstanceStress", "MultiNodeTrainingValidation"
+]
+DescribeResourceAssociationsPaginatorName = Literal["describe_resource_associations"]
 DescribeTrainingPlanExtensionHistoryPaginatorName = Literal[
     "describe_training_plan_extension_history"
 ]
@@ -1269,6 +1332,26 @@ ExecutionRoleSessionNameModeType = Literal["STATIC", "USER_IDENTITY"]
 ExecutionStatusType = Literal[
     "Completed", "CompletedWithViolations", "Failed", "InProgress", "Pending", "Stopped", "Stopping"
 ]
+ExtensionHealthIssueCodeType = Literal[
+    "AccessDenied",
+    "ConfigurationConflict",
+    "DependencyUnreachable",
+    "ExtensionUnhealthy",
+    "InternalFailure",
+    "InvalidConfiguration",
+    "Other",
+    "ResourceNotFound",
+]
+ExtensionStatusType = Literal[
+    "Active",
+    "CreateFailed",
+    "Creating",
+    "Degraded",
+    "DeleteFailed",
+    "Deleting",
+    "UpdateFailed",
+    "Updating",
+]
 FailureHandlingPolicyType = Literal["DO_NOTHING", "ROLLBACK_ON_FAILURE"]
 FairShareType = Literal["Disabled", "Enabled"]
 FeatureGroupSortByType = Literal["CreationTime", "FeatureGroupStatus", "Name", "OfflineStoreStatus"]
@@ -1294,6 +1377,11 @@ ForEachStatusType = Literal["Failed", "Stopped", "Succeeded"]
 FrameworkType = Literal[
     "DARKNET", "KERAS", "MXNET", "ONNX", "PYTORCH", "SKLEARN", "TENSORFLOW", "TFLITE", "XGBOOST"
 ]
+GetCapacityReservationUsagePaginatorName = Literal["get_capacity_reservation_usage"]
+GlobalInferenceGatewayFilterNameType = Literal["Status"]
+GlobalInferenceGatewayMemberFilterNameType = Literal["ClusterArn", "Status"]
+GlobalInferenceGatewayMemberStatusType = Literal["ACTIVE", "ADDING", "FAILED", "REMOVING"]
+GlobalInferenceGatewayStatusType = Literal["ACTIVE", "CREATING", "DELETING", "FAILED", "UPDATING"]
 HomeEfsFileSystemCreationType = Literal["Disabled", "Enabled"]
 HubContentSortByType = Literal["CreationTime", "HubContentName", "HubContentStatus"]
 HubContentStatusType = Literal[
@@ -1349,6 +1437,8 @@ InferenceExperimentStatusType = Literal[
 ]
 InferenceExperimentStopDesiredStateType = Literal["Cancelled", "Completed"]
 InferenceExperimentTypeType = Literal["ShadowMode"]
+InferenceRouterRoutingPreferenceType = Literal["InstancePoolOrder", "LocalRegionFirst"]
+InferenceRouterStatusType = Literal["Creating", "Deleting", "Failed", "InService", "Updating"]
 InputModeType = Literal["File", "Pipe"]
 InstanceGroupStatusType = Literal[
     "Creating", "Degraded", "Deleting", "Failed", "InService", "SystemUpdating", "Updating"
@@ -1545,23 +1635,39 @@ InstanceTypeType = Literal[
     "ml.trn1n.32xlarge",
 ]
 IsTrackingServerActiveType = Literal["Active", "Inactive"]
-JobCategoryType = Literal["AgentRFT", "AgentRFTEvaluation"]
+JobCategoryType = Literal[
+    "AgentRFT",
+    "AgentRFTEvaluation",
+    "DataQualityEvaluation",
+    "DataTransformation",
+    "GapAnalysis",
+    "GenAIEvaluation",
+    "SyntheticDataGeneration",
+]
 JobSecondaryStatusType = Literal[
     "Completed",
     "DeleteFailed",
     "Deleting",
     "Downloading",
     "Evaluating",
+    "Executing",
     "Failed",
+    "Finalizing",
+    "Generating",
     "Interrupted",
     "MaxRuntimeExceeded",
+    "PartialGeneration",
     "Pending",
+    "Preparing",
+    "Publishing",
     "Restarting",
     "Starting",
     "Stopped",
     "Stopping",
     "Training",
+    "Transforming",
     "Uploading",
+    "Validating",
 ]
 JobStatusType = Literal[
     "Completed", "DeleteFailed", "Deleting", "Failed", "InProgress", "Stopped", "Stopping"
@@ -1572,6 +1678,10 @@ LabelingJobStatusType = Literal[
     "Completed", "Failed", "InProgress", "Initializing", "Stopped", "Stopping"
 ]
 LastUpdateStatusValueType = Literal["Failed", "InProgress", "Successful"]
+LeaderboardCandidateProducerType = Literal["EXTERNAL", "MLFLOW"]
+LeaderboardSortByType = Literal["CREATION_TIME", "METRIC"]
+LeaderboardSortOrderType = Literal["ASCENDING", "DESCENDING"]
+LeaderboardTypeType = Literal["CUSTOMER_MODEL"]
 LifecycleManagementType = Literal["DISABLED", "ENABLED"]
 LineageTypeType = Literal["Action", "Artifact", "Context", "TrialComponent"]
 ListAIBenchmarkJobsPaginatorName = Literal["list_ai_benchmark_jobs"]
@@ -1589,8 +1699,13 @@ ListArtifactsPaginatorName = Literal["list_artifacts"]
 ListAssociationsPaginatorName = Literal["list_associations"]
 ListAutoMLJobsPaginatorName = Literal["list_auto_ml_jobs"]
 ListCandidatesForAutoMLJobPaginatorName = Literal["list_candidates_for_auto_ml_job"]
+ListCandidatesPaginatorName = Literal["list_candidates"]
+ListCapacityReservationsPaginatorName = Literal["list_capacity_reservations"]
 ListClusterEventsPaginatorName = Literal["list_cluster_events"]
+ListClusterExtensionVersionsPaginatorName = Literal["list_cluster_extension_versions"]
+ListClusterExtensionsPaginatorName = Literal["list_cluster_extensions"]
 ListClusterNodesPaginatorName = Literal["list_cluster_nodes"]
+ListClusterOperationsPaginatorName = Literal["list_cluster_operations"]
 ListClusterSchedulerConfigsPaginatorName = Literal["list_cluster_scheduler_configs"]
 ListClustersPaginatorName = Literal["list_clusters"]
 ListCodeRepositoriesPaginatorName = Literal["list_code_repositories"]
@@ -1616,22 +1731,26 @@ ListEndpointsPaginatorName = Literal["list_endpoints"]
 ListExperimentsPaginatorName = Literal["list_experiments"]
 ListFeatureGroupsPaginatorName = Literal["list_feature_groups"]
 ListFlowDefinitionsPaginatorName = Literal["list_flow_definitions"]
+ListGlobalInferenceGatewaysPaginatorName = Literal["list_global_inference_gateways"]
 ListHumanTaskUisPaginatorName = Literal["list_human_task_uis"]
 ListHyperParameterTuningJobsPaginatorName = Literal["list_hyper_parameter_tuning_jobs"]
 ListImageVersionsPaginatorName = Literal["list_image_versions"]
 ListImagesPaginatorName = Literal["list_images"]
 ListInferenceComponentsPaginatorName = Literal["list_inference_components"]
 ListInferenceExperimentsPaginatorName = Literal["list_inference_experiments"]
+ListInferenceGatewaysPaginatorName = Literal["list_inference_gateways"]
 ListInferenceRecommendationsJobStepsPaginatorName = Literal[
     "list_inference_recommendations_job_steps"
 ]
 ListInferenceRecommendationsJobsPaginatorName = Literal["list_inference_recommendations_jobs"]
 ListInferenceRecommendationsJobsSortByType = Literal["CreationTime", "Name", "Status"]
+ListInferenceRoutersPaginatorName = Literal["list_inference_routers"]
 ListJobSchemaVersionsPaginatorName = Literal["list_job_schema_versions"]
 ListJobsPaginatorName = Literal["list_jobs"]
 ListLabelingJobsForWorkteamPaginatorName = Literal["list_labeling_jobs_for_workteam"]
 ListLabelingJobsForWorkteamSortByOptionsType = Literal["CreationTime"]
 ListLabelingJobsPaginatorName = Literal["list_labeling_jobs"]
+ListLeaderboardsPaginatorName = Literal["list_leaderboards"]
 ListLineageGroupsPaginatorName = Literal["list_lineage_groups"]
 ListMlflowAppsPaginatorName = Literal["list_mlflow_apps"]
 ListMlflowTrackingServersPaginatorName = Literal["list_mlflow_tracking_servers"]
@@ -1643,6 +1762,8 @@ ListModelExplainabilityJobDefinitionsPaginatorName = Literal[
     "list_model_explainability_job_definitions"
 ]
 ListModelMetadataPaginatorName = Literal["list_model_metadata"]
+ListModelMonitorConfigsPaginatorName = Literal["list_model_monitor_configs"]
+ListModelMonitorExecutionsPaginatorName = Literal["list_model_monitor_executions"]
 ListModelPackageGroupsPaginatorName = Literal["list_model_package_groups"]
 ListModelPackagesPaginatorName = Literal["list_model_packages"]
 ListModelQualityJobDefinitionsPaginatorName = Literal["list_model_quality_job_definitions"]
@@ -1664,6 +1785,7 @@ ListPipelineParametersForExecutionPaginatorName = Literal["list_pipeline_paramet
 ListPipelineVersionsPaginatorName = Literal["list_pipeline_versions"]
 ListPipelinesPaginatorName = Literal["list_pipelines"]
 ListProcessingJobsPaginatorName = Literal["list_processing_jobs"]
+ListProjectsPaginatorName = Literal["list_projects"]
 ListResourceCatalogsPaginatorName = Literal["list_resource_catalogs"]
 ListSpacesPaginatorName = Literal["list_spaces"]
 ListStageDevicesPaginatorName = Literal["list_stage_devices"]
@@ -1739,6 +1861,7 @@ MlToolsType = Literal[
     "LakeraGuard",
     "ModelEvaluation",
     "Models",
+    "Optimizer",
     "PerformanceEvaluation",
     "Pipelines",
     "Projects",
@@ -1776,6 +1899,23 @@ ModelCardVersionSortByType = Literal["Version"]
 ModelCompressionTypeType = Literal["Gzip", "None"]
 ModelInfrastructureTypeType = Literal["RealTimeInference"]
 ModelMetadataFilterTypeType = Literal["Domain", "Framework", "FrameworkVersion", "Task"]
+ModelMonitorConfigStatusType = Literal[
+    "Active", "Creating", "DeleteFailed", "Deleting", "Failed", "Inactive", "Updating"
+]
+ModelMonitorExecutionReasonCodeType = Literal[
+    "AllUnevaluable",
+    "MostlyUnparsable",
+    "NoTraffic",
+    "NoUsableSpans",
+    "SamplingExcludedAll",
+    "SpansMissingTraceId",
+    "TraceFormatNotSupported",
+    "TracesIncomplete",
+]
+ModelMonitorExecutionStatusType = Literal[
+    "Completed", "Failed", "InProgress", "Pending", "Stopped", "Stopping"
+]
+ModelMonitorTargetTypeType = Literal["BedrockModel", "SageMakerEndpoint"]
 ModelPackageGroupSortByType = Literal["CreationTime", "Name"]
 ModelPackageGroupStatusType = Literal[
     "Completed", "DeleteFailed", "Deleting", "Failed", "InProgress", "Pending"
@@ -1799,6 +1939,9 @@ MonitoringProblemTypeType = Literal[
 ]
 MonitoringScheduleSortKeyType = Literal["CreationTime", "Name", "Status"]
 MonitoringTypeType = Literal["DataQuality", "ModelBias", "ModelExplainability", "ModelQuality"]
+MoveClusterNodesErrorCodeType = Literal[
+    "InvalidNodeStatus", "NodeIdInUse", "NodeIdNotFound", "NodeInstanceTypeMismatch"
+]
 NodeUnavailabilityTypeType = Literal["CAPACITY_PERCENTAGE", "INSTANCE_COUNT"]
 NotebookInstanceAcceleratorTypeType = Literal[
     "ml.eia1.large",
@@ -1913,6 +2056,7 @@ PeftType = Literal["LORA"]
 PipelineExecutionStatusType = Literal[
     "CompletedWithFailures", "Executing", "Failed", "Stopped", "Stopping", "Succeeded"
 ]
+PipelineManagedByType = Literal["AWS", "CUSTOMER"]
 PipelineStatusType = Literal["Active", "Deleting"]
 PreemptTeamTasksType = Literal["LowerPriority", "Never"]
 ProblemTypeType = Literal["BinaryClassification", "MulticlassClassification", "Regression"]
@@ -2442,6 +2586,7 @@ ProjectStatusType = Literal[
     "UpdateFailed",
     "UpdateInProgress",
 ]
+ProjectTypeType = Literal["CLASSIC", "STANDARD"]
 RStudioServerProAccessStatusType = Literal["DISABLED", "ENABLED"]
 RStudioServerProUserGroupType = Literal["R_STUDIO_ADMIN", "R_STUDIO_USER"]
 RecommendationJobStatusType = Literal[
@@ -2471,6 +2616,7 @@ ReservedCapacityInstanceTypeType = Literal[
 ]
 ReservedCapacityStatusType = Literal["Active", "Expired", "Failed", "Pending", "Scheduled"]
 ReservedCapacityTypeType = Literal["Instance", "UltraServer"]
+ResourceAssociationStatusType = Literal["Active", "Deleting", "Failed", "Pending"]
 ResourceCatalogSortByType = Literal["CreationTime"]
 ResourceCatalogSortOrderType = Literal["Ascending", "Descending"]
 ResourceSharingStrategyType = Literal["DontLend", "Lend", "LendAndBorrow"]
@@ -2498,7 +2644,8 @@ ResourceTypeType = Literal[
 ]
 RetentionTypeType = Literal["Delete", "Retain"]
 RootAccessType = Literal["Disabled", "Enabled"]
-RoutingStrategyType = Literal["LEAST_OUTSTANDING_REQUESTS", "PREFIX_AWARE", "RANDOM"]
+RoutingStatusType = Literal["Routable", "Unknown", "Unroutable"]
+RoutingStrategyType = Literal["KV_AWARE", "LEAST_OUTSTANDING_REQUESTS", "PREFIX_AWARE", "RANDOM"]
 RuleEvaluationStatusType = Literal[
     "Error", "InProgress", "IssuesFound", "NoIssuesFound", "Stopped", "Stopping"
 ]
@@ -2552,7 +2699,13 @@ SlurmHealthComponentType = Literal["Slurmdbd"]
 SlurmHealthReasonType = Literal["DaemonDisabled", "DaemonDown", "DbUnreachable"]
 SlurmHealthStatusType = Literal["Healthy", "Unhealthy"]
 SoftwareUpdateStatusType = Literal[
-    "Failed", "InProgress", "Pending", "RollbackComplete", "RollbackInProgress", "Succeeded"
+    "Failed",
+    "InProgress",
+    "PartiallySucceeded",
+    "Pending",
+    "RollbackComplete",
+    "RollbackInProgress",
+    "Succeeded",
 ]
 SortActionsByType = Literal["CreationTime", "Name"]
 SortArtifactsByType = Literal["CreationTime"]
@@ -2573,6 +2726,7 @@ SortQuotaByType = Literal["ClusterArn", "CreationTime", "Name", "Status"]
 SortTrackingServerByType = Literal["CreationTime", "Name", "Status"]
 SortTrialComponentsByType = Literal["CreationTime", "Name"]
 SortTrialsByType = Literal["CreationTime", "Name"]
+SpaceFeatureType = Literal["QuickStartTemplates", "RemoteAccess", "SharedSpaceCreation"]
 SpaceSortKeyType = Literal["CreationTime", "LastModifiedTime"]
 SpaceStatusType = Literal[
     "Delete_Failed", "Deleting", "Failed", "InService", "Pending", "Update_Failed", "Updating"
@@ -3057,22 +3211,28 @@ WorkforceIpAddressTypeType = Literal["dualstack", "ipv4"]
 WorkforceStatusType = Literal["Active", "Deleting", "Failed", "Initializing", "Updating"]
 SageMakerServiceName = Literal["sagemaker"]
 ServiceName = Literal[
+    "abuse-signal",
     "accessanalyzer",
     "account",
     "account-access",
+    "account-access-runtime",
     "acm",
     "acm-pca",
+    "agent-discovery",
     "agent-registry",
     "agent-registry-control",
     "aiops",
     "amp",
     "amplify",
     "amplifybackend",
+    "amplifygen3",
     "amplifyuibuilder",
     "apigateway",
     "apigatewaymanagementapi",
     "apigatewayv2",
+    "apiportal",
     "appconfig",
+    "appconfigcloudextension",
     "appconfigdata",
     "appfabric",
     "appflow",
@@ -3082,18 +3242,21 @@ ServiceName = Literal[
     "application-signals",
     "applicationcostprofiler",
     "appmesh",
+    "appmonetization",
     "apprunner",
     "appstream",
     "appsync",
     "arc-region-switch",
     "arc-zonal-shift",
     "artifact",
+    "assurance",
     "athena",
     "auditmanager",
     "autoscaling",
     "autoscaling-plans",
     "b2bi",
     "backup",
+    "backup-external",
     "backup-gateway",
     "backupsearch",
     "batch",
@@ -3126,6 +3289,7 @@ ServiceName = Literal[
     "cloud9",
     "cloudcontrol",
     "clouddirectory",
+    "cloudextensions",
     "cloudformation",
     "cloudfront",
     "cloudfront-keyvaluestore",
@@ -3164,9 +3328,14 @@ ServiceName = Literal[
     "connectcases",
     "connecthealth",
     "connectparticipant",
+    "connectscheduling",
+    "context",
+    "continuum",
     "controlcatalog",
     "controltower",
     "cost-optimization-hub",
+    "credentialbroker",
+    "credentialbroker-control",
     "cur",
     "customer-profiles",
     "databrew",
@@ -3204,6 +3373,7 @@ ServiceName = Literal[
     "elasticache",
     "elasticbeanstalk",
     "elb",
+    "elb-proxy",
     "elbv2",
     "elementalinference",
     "emr",
@@ -3347,17 +3517,21 @@ ServiceName = Literal[
     "odb",
     "omics",
     "opensearch",
+    "opensearchmemory",
     "opensearchserverless",
     "organizations",
     "osis",
     "outposts",
     "partnercentral-account",
+    "partnercentral-analytics",
     "partnercentral-benefits",
     "partnercentral-channel",
+    "partnercentral-marketing",
     "partnercentral-revenue-measurement",
     "partnercentral-selling",
     "payment-cryptography",
     "payment-cryptography-data",
+    "payments",
     "pca-connector-ad",
     "pca-connector-scep",
     "pcs",
@@ -3413,7 +3587,9 @@ ServiceName = Literal[
     "sagemaker-a2i-runtime",
     "sagemaker-edge",
     "sagemaker-featurestore-runtime",
+    "sagemaker-gateway-runtime",
     "sagemaker-geospatial",
+    "sagemaker-inference-router-runtime",
     "sagemaker-metrics",
     "sagemaker-runtime",
     "sagemakerjobruntime",
@@ -3453,6 +3629,7 @@ ServiceName = Literal[
     "sso",
     "sso-admin",
     "sso-oidc",
+    "startups",
     "stepfunctions",
     "storagegateway",
     "sts",
@@ -3496,7 +3673,9 @@ ResourceServiceName = Literal[
 ]
 PaginatorName = Literal[
     "create_hub_content_presigned_urls",
+    "describe_resource_associations",
     "describe_training_plan_extension_history",
+    "get_capacity_reservation_usage",
     "list_actions",
     "list_ai_benchmark_jobs",
     "list_ai_recommendation_jobs",
@@ -3508,9 +3687,14 @@ PaginatorName = Literal[
     "list_artifacts",
     "list_associations",
     "list_auto_ml_jobs",
+    "list_candidates",
     "list_candidates_for_auto_ml_job",
+    "list_capacity_reservations",
     "list_cluster_events",
+    "list_cluster_extension_versions",
+    "list_cluster_extensions",
     "list_cluster_nodes",
+    "list_cluster_operations",
     "list_cluster_scheduler_configs",
     "list_clusters",
     "list_code_repositories",
@@ -3528,18 +3712,22 @@ PaginatorName = Literal[
     "list_experiments",
     "list_feature_groups",
     "list_flow_definitions",
+    "list_global_inference_gateways",
     "list_human_task_uis",
     "list_hyper_parameter_tuning_jobs",
     "list_image_versions",
     "list_images",
     "list_inference_components",
     "list_inference_experiments",
+    "list_inference_gateways",
     "list_inference_recommendations_job_steps",
     "list_inference_recommendations_jobs",
+    "list_inference_routers",
     "list_job_schema_versions",
     "list_jobs",
     "list_labeling_jobs",
     "list_labeling_jobs_for_workteam",
+    "list_leaderboards",
     "list_lineage_groups",
     "list_mlflow_apps",
     "list_mlflow_tracking_servers",
@@ -3549,6 +3737,8 @@ PaginatorName = Literal[
     "list_model_cards",
     "list_model_explainability_job_definitions",
     "list_model_metadata",
+    "list_model_monitor_configs",
+    "list_model_monitor_executions",
     "list_model_package_groups",
     "list_model_packages",
     "list_model_quality_job_definitions",
@@ -3567,6 +3757,7 @@ PaginatorName = Literal[
     "list_pipeline_versions",
     "list_pipelines",
     "list_processing_jobs",
+    "list_projects",
     "list_resource_catalogs",
     "list_spaces",
     "list_stage_devices",

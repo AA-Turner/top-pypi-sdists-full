@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import functools
 import logging
+import math
 import os
 import random
 import statistics
@@ -30,22 +31,18 @@ from tkv.runtime.attend.verify_split_scratch import (
 )
 from tkv.runtime.attend.verify_split_table import (
     LOADER_TKV,
-    ROUTE_CUTEDSL,
     ROUTE_TURBO_ATTN_INT8,
     VERIFY_PICK_MARKER,
     VerifyShape,
     context_ladder,
-    emit_route_crossover,
-    load_cached_verify_record,
+    load_cached_verify_table,
     load_verify_incumbents,
     parse_ring_key,
     publish_verify_split_table,
     published_verify_split_table,
-    route_crossover_context,
     save_cached_verify_table,
     save_verify_incumbents,
     scenarios,
-    select_robust,
     selection_detail,
     verify_cache_path,
     verify_split_fingerprint,
@@ -53,14 +50,25 @@ from tkv.runtime.attend.verify_split_table import (
 
 logger = logging.getLogger(__name__)
 
-#: Calls captured per graph, and the replay schedule per candidate. This
-#: runs inside boot, so the replay budget per candidate stays where it was
-#: and is spent on more, shorter rounds: the rounds are what the selection's
-#: every-round margin and spread are read from.
+#: Most calls captured per graph and most replays per round. This runs inside
+#: boot, so the replay budget is spent on more, shorter rounds: the rounds are
+#: what the selection's every-round margin and spread are read from.
 _CALLS_PER_GRAPH = 5
 _ROUNDS = 5
 _REPS = 5
 _EAGER_WARMUPS = 2
+
+#: GPU time one timed round of a sweep cell has to cover (:func:`_schedule`).
+#: A launch of a wide batch over a long context runs for a millisecond, so a
+#: fixed number of calls spends the boot on the cells that need repeating least.
+_ROUND_US = 2000.0
+
+#: A split count this far behind the best one, as a fraction of the best time in
+#: the batch's heaviest scenario, is not timed in the batch's lighter scenarios.
+#: The pick minimises the worst ABSOLUTE regret, and a lighter scenario has less
+#: of it to give back. The smallest count is timed everywhere whatever it lost: it
+#: sets the best time of the short contexts, which is what regret is counted from.
+_SCREEN_MARGIN = 0.5
 
 #: ``(batch, contexts, candidates) -> {splits: microseconds per round}`` (a
 #: bare float is one round). The sweep takes its timer as an argument so a
@@ -159,6 +167,18 @@ def scratch_budget_bytes(device, obtainable: ObtainableBytes | None = None) -> i
 # ── The served call, per loader ────────────────────────────────────────
 
 
+def _schedule(call_us: float, round_us: float | None) -> tuple[int, int]:
+    """``(calls per graph, replays per round)`` for calls of ``call_us``.
+
+    The fewest whose timed calls cover ``round_us``, never more than the full schedule.
+    """
+    if round_us is None:
+        return _CALLS_PER_GRAPH, _REPS
+    need = max(1, math.ceil(round_us / max(call_us, 1e-3)))
+    calls = min(_CALLS_PER_GRAPH, need)
+    return calls, min(_REPS, -(-need // calls))
+
+
 class _GraphTimer:
     "Time verify calls for one shape and scenario."
 
@@ -181,19 +201,42 @@ class _GraphTimer:
         self.rng = random.Random(0x7A5)
 
     def __call__(self, batch: int, contexts: list[int], candidates: tuple[int, ...]):
+        return self.measure(self._build(batch, contexts), candidates, round_us=_ROUND_US)
+
+    def full(self, batch: int, contexts: list[int], candidates: tuple[int, ...]):
+        """The same scenario over the full schedule, whose rounds one slow call does not decide."""
         return self.measure(self._build(batch, contexts), candidates)
 
-    def measure(self, run, candidates):
-        """Time already prepared launches with interleaved graph replays."""
+    def _warm(self, run, splits: int) -> float:
+        """Warm one launch up and return its last call's time in microseconds."""
+        for _ in range(_EAGER_WARMUPS - 1):
+            run(splits)
+        a = torch.cuda.Event(enable_timing=True)
+        b = torch.cuda.Event(enable_timing=True)
+        a.record()
+        run(splits)
+        b.record()
+        b.synchronize()
+        return a.elapsed_time(b) * 1000.0
+
+    def measure(self, run, candidates, *, round_us: float | None = None):
+        """Time already prepared launches with interleaved graph replays.
+
+        ``round_us`` cuts a round to the calls that cover that much GPU time
+        (:func:`_schedule`); ``None`` times the full schedule.
+        """
         graphs: dict[int, torch.cuda.CUDAGraph] = {}
         try:
+            fastest = min(self._warm(run, s) for s in candidates)
+            # One schedule for the whole scenario: a replay's own launch cost is
+            # spread over its calls, so two candidates timed over different call
+            # counts would not carry the same share of it.
+            calls, reps = _schedule(fastest, round_us)
+            torch.cuda.synchronize(self.device)
             for s in candidates:
-                for _ in range(_EAGER_WARMUPS):
-                    run(s)
-                torch.cuda.synchronize(self.device)
                 g = torch.cuda.CUDAGraph()
                 with torch.cuda.graph(g):
-                    for _ in range(_CALLS_PER_GRAPH):
+                    for _ in range(calls):
                         run(s)
                 graphs[s] = g
             samples: dict[int, list[float]] = {s: [] for s in candidates}
@@ -208,12 +251,12 @@ class _GraphTimer:
                     a = torch.cuda.Event(enable_timing=True)
                     b = torch.cuda.Event(enable_timing=True)
                     a.record()
-                    for _ in range(_REPS):
+                    for _ in range(reps):
                         g.replay()
                     b.record()
                     b.synchronize()
                     if rnd:
-                        samples[s].append(a.elapsed_time(b) * 1000.0 / (_REPS * _CALLS_PER_GRAPH))
+                        samples[s].append(a.elapsed_time(b) * 1000.0 / (reps * calls))
             return samples
         finally:
             graphs.clear()
@@ -381,24 +424,27 @@ def sweep_verify_splits(
     candidates: tuple[int, ...],
     closed_form: Callable[[int], int],
     time_scenario: TimeScenario,
-    time_twin_route: TimeScenario | None = None,
     device=None,
     incumbents: dict[int, int] | None = None,
     price: PriceScenario | None = None,
     obtainable: ObtainableBytes | None = None,
     spill_form: Callable[[int], int] | None = None,
+    time_full: TimeScenario | None = None,
 ) -> tuple[dict[int, int], dict]:
     """Sweep candidate splits across scenarios and return selections with timing evidence.
 
     ``spill_form(batch)``, when given, also joins each batch's ladder (the closed form's
     partial-wave neighbour), so the table never loses to it either.
+
+    Every batch size is timed. Its heaviest scenario runs the whole ladder; a count already
+    :data:`_SCREEN_MARGIN` behind there is not timed in the lighter ones (:func:`_screen`).
+    A tie that would serve another count than the best one is timed again by ``time_full``
+    (:func:`_settle`).
     """
     incumbents = incumbents or {}
     meter = ScratchMeter(price, obtainable)
     table: dict[int, int] = {}
     evidence: dict = {"rungs": list(rungs), "cells": {}}
-    if time_twin_route is not None:
-        evidence["route_crossover"] = {}
     t0 = time.perf_counter()
 
     # The timer captures a private graph per candidate, and a captured
@@ -420,12 +466,18 @@ def sweep_verify_splits(
         ladder = tuple(sorted({*candidates, *extra(batch)}))
         rounds: dict[str, dict[int, list[float]]] = {}
         skipped_before = len(meter.skipped)
-        for name, contexts in scenarios(batch, rungs).items():
+        live, regret, heaviest = ladder, dict.fromkeys(ladder, 0.0), None
+        by_work = sorted(scenarios(batch, rungs).items(), key=lambda kv: -sum(kv[1]))
+        for name, contexts in by_work:
             got = _time_priced(
-                meter, time_scenario, f"b={batch} {name}", batch, list(contexts), ladder
+                meter, time_scenario, f"b={batch} {name}", batch, list(contexts), live
             )
-            if got is not None:
-                rounds[name] = got
+            if got is None:
+                continue
+            rounds[name] = got
+            median = _medians({name: got})[name]
+            heaviest = heaviest or min(median.values())
+            live = _screen(live, regret, median, _SCREEN_MARGIN * heaviest)
         if not rounds:
             if len(meter.skipped) > skipped_before:
                 table[batch] = int(incumbents.get(batch, default))
@@ -436,9 +488,23 @@ def sweep_verify_splits(
                 }
             continue
         pick, worst, why = selection_detail(rounds, incumbent=incumbents.get(batch))
+        if time_full is not None:
+            pick, worst, why = _settle(
+                rounds,
+                (pick, worst, why),
+                incumbents.get(batch),
+                lambda name, counts, batch=batch: _time_priced(
+                    meter,
+                    time_full,
+                    f"b={batch} {name}",
+                    batch,
+                    list(scenarios(batch, rungs)[name]),
+                    counts,
+                ),
+            )
         table[batch] = pick
         timings = _medians(rounds)
-        relative = {c: max(t[c] / min(t.values()) - 1.0 for t in timings.values()) for c in ladder}
+        relative = {c: max(t[c] / min(t.values()) - 1.0 for t in timings.values()) for c in live}
         evidence["cells"][str(batch)] = {
             "default": default,
             "pick": pick,
@@ -456,7 +522,8 @@ def sweep_verify_splits(
         logger.debug(
             f"{VERIFY_PICK_MARKER} sweep loader={shape.loader} block_m={shape.block_m} "
             f"b={batch}: PICK splits={pick} worst_regret_us={worst[pick]:.0f} "
-            f"(closed-form {default}: {worst[default]:.0f}; best s{why['best']}, "
+            f"(closed-form {default}: "
+            f"{f'{worst[default]:.0f}' if default in worst else 'screened out'}; best s{why['best']}, "
             f"tied {why['tied']}, incumbent {why['incumbent']}"
             f"{' held' if why['held'] else ''})",
         )
@@ -472,46 +539,6 @@ def sweep_verify_splits(
                 for name, t in timings.items()
             ),
         )
-        if time_twin_route is not None:
-            twin: dict[str, dict[int, float]] = {}
-            for name, contexts in scenarios(batch, rungs).items():
-                got = _time_priced(
-                    meter,
-                    time_twin_route,
-                    f"b={batch} {name} twin-route",
-                    batch,
-                    list(contexts),
-                    ladder,
-                )
-                if got is not None:
-                    twin[name] = got
-            if twin:
-                twin_pick, _ = select_robust(twin)
-                twin = _medians(twin)
-                own_uniform = {
-                    r: timings[f"uniform_{r}"][pick] for r in rungs if f"uniform_{r}" in timings
-                }
-                twin_uniform = {
-                    r: twin[f"uniform_{r}"][twin_pick] for r in rungs if f"uniform_{r}" in twin
-                }
-                native_us, cute_us = (
-                    (own_uniform, twin_uniform)
-                    if shape.route == ROUTE_TURBO_ATTN_INT8
-                    else (twin_uniform, own_uniform)
-                )
-                from_ctx = route_crossover_context(native_us, cute_us)
-                evidence["route_crossover"][str(batch)] = {
-                    "native_from_ctx": from_ctx,
-                    "twin_pick": twin_pick,
-                    "own_uniform_us": {str(k): round(v, 2) for k, v in own_uniform.items()},
-                    "twin_uniform_us": {str(k): round(v, 2) for k, v in twin_uniform.items()},
-                }
-                emit_route_crossover(
-                    shape,
-                    batch,
-                    from_ctx,
-                    f"own_pick=s{pick} twin_pick=s{twin_pick} source=swept",
-                )
     evidence["elapsed_s"] = round(time.perf_counter() - t0, 2)
     evidence["scratch"] = meter.evidence()
     meter.report(
@@ -519,6 +546,48 @@ def sweep_verify_splits(
         + (f" ring={shape.ring}" if shape.ring else "")
     )
     return table, evidence
+
+
+def _settle(
+    rounds: dict[str, dict[int, list[float]]],
+    chosen: tuple[int, dict[int, float], dict],
+    incumbent: int | None,
+    time_full: Callable[[str, tuple[int, ...]], dict[int, list[float]] | None],
+) -> tuple[int, dict[int, float], dict]:
+    """``chosen`` with the counts tied in it timed over the full schedule, where the tie decides.
+
+    A count is ruled out only when the best one wins every round, so one slow call in a short
+    round leaves both standing and the smaller is served, however far behind it is. ``rounds`` is
+    updated in place. A count joins the tie at most once, so this ends.
+    """
+    settled: set[int] = set()
+    pick, _worst_regret, why = chosen
+    while pick != why["best"] and not set(why["tied"]) <= settled:
+        counts = tuple(sorted({*why["tied"], *settled}))
+        for name in rounds:
+            got = time_full(name, counts)
+            if got is not None:
+                rounds[name].update(got)
+        settled |= set(counts)
+        chosen = selection_detail(rounds, incumbent=incumbent)
+        pick, _worst_regret, why = chosen
+    why["settled"] = sorted(settled)
+    return chosen
+
+
+def _screen(
+    live: tuple[int, ...], regret: dict[int, float], median: dict[int, float], margin_us: float
+) -> tuple[int, ...]:
+    """The counts of ``live`` whose worst regret so far is within ``margin_us`` of the least,
+    and its smallest count always.
+
+    ``regret`` holds each count's worst so far and is updated in place.
+    """
+    best = min(median.values())
+    for c in live:
+        regret[c] = max(regret[c], median[c] - best)
+    least = min(regret[c] for c in live)
+    return tuple(c for c in live if c == live[0] or regret[c] <= least + margin_us)
 
 
 def _as_rounds(timed: dict) -> dict[int, list[float]]:
@@ -530,15 +599,6 @@ def _as_rounds(timed: dict) -> dict[int, list[float]]:
 
 def _medians(rounds: dict[str, dict[int, list[float]]]) -> dict[str, dict[int, float]]:
     return {s: {c: statistics.median(v) for c, v in t.items()} for s, t in rounds.items()}
-
-
-def route_crossover_from_evidence(evidence: dict) -> dict[int, int | None] | None:
-    """``{num_seqs: from_ctx}`` from a sweep's evidence, or ``None`` when
-    the twin route was not timed."""
-    cells = evidence.get("route_crossover")
-    if not isinstance(cells, dict):
-        return None
-    return {int(b): c.get("native_from_ctx") for b, c in cells.items()}
 
 
 def tune_verify_splits(
@@ -553,7 +613,6 @@ def tune_verify_splits(
     v_centroids: torch.Tensor | None = None,
     candidates: tuple[int, ...] = VERIFY_SPLIT_CANDIDATES,
     time_scenario: TimeScenario | None = None,
-    time_twin_route: TimeScenario | None = None,
     obtainable_bytes: ObtainableBytes | None = None,
 ) -> dict[int, int] | None:
     "Publish the verify split table, sweeping when no cached record applies."
@@ -628,9 +687,7 @@ def tune_verify_splits(
         candidates=candidates,
         kernel_source_id=kernel_source_id(),
     )
-    hit = load_cached_verify_record(fp, rungs=rungs, max_num_seqs=max_num_seqs)
-    table = None if hit is None else hit[0]
-    route_crossover = None if hit is None else hit[1]
+    table = load_cached_verify_table(fp, rungs=rungs, max_num_seqs=max_num_seqs)
     regime = "cache-hit"
     if table is None:
         if not flags.mtp_autotune_boot_sweep:
@@ -677,20 +734,6 @@ def tune_verify_splits(
             k_centroids=k_centroids,
             v_centroids=v_centroids,
         )
-        # The turbo_attn_int8 route's shape also times its CuTeDSL twin
-        # (same geometry, the other kernel) so the record carries the
-        # context from which it is never slower — evidence, not a dispatch.
-        twin = time_twin_route
-        if twin is None and time_scenario is None and shape.route == ROUTE_TURBO_ATTN_INT8:
-            twin = _twin_route_timer(
-                shape._replace(route=ROUTE_CUTEDSL),
-                native=False,
-                device=device,
-                page_size=page_size,
-                dtype=dtype,
-                k_centroids=k_centroids,
-                v_centroids=v_centroids,
-            )
         try:
             table, evidence = sweep_verify_splits(
                 shape,
@@ -700,7 +743,7 @@ def tune_verify_splits(
                 closed_form=closed_form,
                 spill_form=spill_form,
                 time_scenario=timer,
-                time_twin_route=twin,
+                time_full=getattr(timer, "full", None),
                 device=device,
                 incumbents=load_verify_incumbents(fp),
                 price=functools.partial(
@@ -727,8 +770,7 @@ def tune_verify_splits(
         if not table:
             logger.debug(f"{mark}: sweep timed no cell — closed form serves")
             return None
-        route_crossover = route_crossover_from_evidence(evidence)
-        save_cached_verify_table(fp, table, evidence, route_crossover, rungs=rungs)
+        save_cached_verify_table(fp, table, evidence, rungs=rungs)
         save_verify_incumbents(
             fp,
             {
@@ -737,9 +779,6 @@ def tune_verify_splits(
                 if evidence["cells"].get(str(b), {}).get("selection") != "memory"
             },
         )
-    elif route_crossover:
-        for b, from_ctx in sorted(route_crossover.items()):
-            emit_route_crossover(shape, b, from_ctx, "source=record")
     compact_splits = 0
     if (
         time_scenario is None
@@ -794,19 +833,6 @@ def tune_verify_splits(
         + ",".join(f"{b}:{s}" for b, s in sorted(table.items())),
     )
     return table
-
-
-def _twin_route_timer(shape: VerifyShape, *, native: bool, **timer_kwargs) -> TimeScenario:
-    "Create a graph timer that measures the specified kernel route."
-    from tkv.runtime.attend.turbo_prefill_paged_loader import force_turbo_attn_int8
-
-    timer = _GraphTimer(shape, **timer_kwargs)
-
-    def run(batch: int, contexts: list[int], candidates: tuple[int, ...]) -> dict[int, float]:
-        with force_turbo_attn_int8(native):
-            return timer(batch, contexts, candidates)
-
-    return run
 
 
 def _reserve_partials(shape: VerifyShape, splits: int, tokens: int, device=None) -> None:

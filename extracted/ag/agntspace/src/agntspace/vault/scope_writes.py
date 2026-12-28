@@ -381,12 +381,14 @@ class ScopeWritesRecorder:
 
     @staticmethod
     async def preview_revert(
-        db, correlation_id: str, vault_root: Path,
+        db, correlation_id: str, vault_root: Path, contract=None,
     ) -> list[RevertPreviewEntry]:
         """Return what a revert would do, without touching anything."""
         rows = await ScopeWritesRecorder.list_for_scope(db, correlation_id)
         out: list[RevertPreviewEntry] = []
         for row in rows:
+            if _hidden_write(row, contract):
+                continue
             entry = _describe_revert(row, vault_root)
             out.append(entry)
         return out
@@ -408,6 +410,8 @@ class ScopeWritesRecorder:
         Never raises — the caller always gets a summary.
         """
         rows = await ScopeWritesRecorder.list_for_scope(db, correlation_id)
+        contract = getattr(writer, "_privacy_contract", None)
+        rows = [r for r in rows if not _hidden_write(r, contract)]
         if not rows:
             return {
                 "restored": [], "deleted": [],
@@ -454,7 +458,9 @@ class ScopeWritesRecorder:
                 snapshot_path = Path(snapshot)
                 if not snapshot_path.is_absolute():
                     snapshot_path = (vault_root / snapshot_path).resolve()
-                if not snapshot_path.is_file():
+                if (snapshot_path.resolve().parent != target.parent / ".history"
+                        or not snapshot_path.name.startswith(target.stem + "_")
+                        or snapshot_path.resolve() != snapshot_path or not snapshot_path.is_file()):
                     skipped.append({
                         "path": row.path,
                         "reason": "snapshot_missing",
@@ -488,6 +494,13 @@ class ScopeWritesRecorder:
             "errors": errors,
             "total_touched": len(rows),
         }
+
+
+def _hidden_write(row, contract) -> bool:
+    if contract is None:
+        return False
+    return (contract.is_strictly_private(row.path) is True
+            or bool(row.history_version and contract.is_strictly_private(row.history_version) is True))
 
 
 def _describe_revert(row: ScopeWriteRow, vault_root: Path) -> RevertPreviewEntry:

@@ -854,7 +854,7 @@ class YoutubeChannelSearchVideo(BaseModel):
     author_id: str | None = Field(
         default=None,
         alias="authorId",
-        description="The channel's YouTube channel ID. Null when the source does not report it.",
+        description="YouTube channel ID of the channel searched.",
     )
     channel: str | None = Field(
         default=None,
@@ -872,7 +872,7 @@ class YoutubeChannelSearchVideo(BaseModel):
     length_text: str | None = Field(
         default=None,
         alias="lengthText",
-        description="Video length as YouTube shows it, e.g. 3:24 or 00:03:24. Null for a live stream or when not shown.",
+        description="Video length as YouTube shows it, e.g. 3:24 or 1:03:24. Null for a live stream or when not shown.",
     )
     published_time: str | None = Field(
         default=None,

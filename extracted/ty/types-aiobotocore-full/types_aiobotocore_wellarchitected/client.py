@@ -32,6 +32,7 @@ from botocore.exceptions import ClientError as BotocoreClientError
 from .paginator import (
     ListAgentContextsPaginator,
     ListAgentGoalsPaginator,
+    ListAgentOrganizationalReportsPaginator,
     ListAgentProfilesPaginator,
     ListAgentRecommendationGenerationsPaginator,
     ListAgentRecommendationItemsPaginator,
@@ -40,10 +41,16 @@ from .paginator import (
 from .type_defs import (
     AssociateLensesInputTypeDef,
     AssociateProfilesInputTypeDef,
+    CreateAgentBasicProfileRequestTypeDef,
+    CreateAgentBasicProfileResponseTypeDef,
     CreateAgentContextRequestTypeDef,
     CreateAgentContextResponseTypeDef,
     CreateAgentGoalRequestTypeDef,
     CreateAgentGoalResponseTypeDef,
+    CreateAgentOrganizationalProfileRequestTypeDef,
+    CreateAgentOrganizationalProfileResponseTypeDef,
+    CreateAgentOrganizationalReportRequestTypeDef,
+    CreateAgentOrganizationalReportResponseTypeDef,
     CreateAgentProfileRequestTypeDef,
     CreateAgentProfileResponseTypeDef,
     CreateLensShareInputTypeDef,
@@ -66,7 +73,10 @@ from .type_defs import (
     CreateWorkloadShareOutputTypeDef,
     DeleteAgentContextRequestTypeDef,
     DeleteAgentGoalRequestTypeDef,
+    DeleteAgentOrganizationalReportRequestTypeDef,
+    DeleteAgentProfilePolicyRequestTypeDef,
     DeleteAgentProfileRequestTypeDef,
+    DeleteAgentRecommendationPolicyRequestTypeDef,
     DeleteLensInputTypeDef,
     DeleteLensShareInputTypeDef,
     DeleteProfileInputTypeDef,
@@ -84,10 +94,19 @@ from .type_defs import (
     GetAgentContextResponseTypeDef,
     GetAgentGoalRequestTypeDef,
     GetAgentGoalResponseTypeDef,
+    GetAgentOrganizationalReportDataRequestTypeDef,
+    GetAgentOrganizationalReportDataResponseTypeDef,
+    GetAgentOrganizationalReportRequestTypeDef,
+    GetAgentOrganizationalReportResponseTypeDef,
+    GetAgentPreferencesResponseTypeDef,
+    GetAgentProfilePolicyRequestTypeDef,
+    GetAgentProfilePolicyResponseTypeDef,
     GetAgentProfileRequestTypeDef,
     GetAgentProfileResponseTypeDef,
     GetAgentRecommendationGenerationRequestTypeDef,
     GetAgentRecommendationGenerationResponseTypeDef,
+    GetAgentRecommendationPolicyRequestTypeDef,
+    GetAgentRecommendationPolicyResponseTypeDef,
     GetAgentRecommendationRequestTypeDef,
     GetAgentRecommendationResponseTypeDef,
     GetAnswerInputTypeDef,
@@ -122,6 +141,8 @@ from .type_defs import (
     ListAgentContextsResponseTypeDef,
     ListAgentGoalsRequestTypeDef,
     ListAgentGoalsResponseTypeDef,
+    ListAgentOrganizationalReportsRequestTypeDef,
+    ListAgentOrganizationalReportsResponseTypeDef,
     ListAgentProfilesRequestTypeDef,
     ListAgentProfilesResponseTypeDef,
     ListAgentRecommendationGenerationsRequestTypeDef,
@@ -168,7 +189,12 @@ from .type_defs import (
     ListWorkloadSharesOutputTypeDef,
     ListWorkloadsInputTypeDef,
     ListWorkloadsOutputTypeDef,
+    PutAgentPreferencesRequestTypeDef,
+    PutAgentProfilePolicyRequestTypeDef,
     PutAgentRecommendationFeedbackRequestTypeDef,
+    PutAgentRecommendationPolicyRequestTypeDef,
+    SendAgentOrganizationalReportDataToS3RequestTypeDef,
+    SendAgentOrganizationalReportDataToS3ResponseTypeDef,
     StartAgentRecommendationGenerationRequestTypeDef,
     StartAgentRecommendationGenerationResponseTypeDef,
     TagResourceInputTypeDef,
@@ -177,6 +203,8 @@ from .type_defs import (
     UpdateAgentContextResponseTypeDef,
     UpdateAgentGoalRequestTypeDef,
     UpdateAgentGoalResponseTypeDef,
+    UpdateAgentOrganizationalProfileRequestTypeDef,
+    UpdateAgentOrganizationalProfileResponseTypeDef,
     UpdateAgentProfileRequestTypeDef,
     UpdateAgentProfileResponseTypeDef,
     UpdateAgentRecommendationStatusRequestTypeDef,
@@ -204,6 +232,7 @@ from .type_defs import (
     UpgradeProfileVersionInputTypeDef,
     UpgradeReviewTemplateLensReviewInputTypeDef,
 )
+from .waiter import AgentOrganizationalReportCompletedWaiter
 
 if sys.version_info >= (3, 12):
     from typing import Literal, Self, Unpack
@@ -280,6 +309,16 @@ class WellArchitectedClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_wellarchitected/client/#associate_profiles)
         """
 
+    async def create_agent_basic_profile(
+        self, **kwargs: Unpack[CreateAgentBasicProfileRequestTypeDef]
+    ) -> CreateAgentBasicProfileResponseTypeDef:
+        """
+        Creates a Basic profile for the calling account.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/wellarchitected/client/create_agent_basic_profile.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_wellarchitected/client/#create_agent_basic_profile)
+        """
+
     async def create_agent_context(
         self, **kwargs: Unpack[CreateAgentContextRequestTypeDef]
     ) -> CreateAgentContextResponseTypeDef:
@@ -298,6 +337,28 @@ class WellArchitectedClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/wellarchitected/client/create_agent_goal.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_wellarchitected/client/#create_agent_goal)
+        """
+
+    async def create_agent_organizational_profile(
+        self, **kwargs: Unpack[CreateAgentOrganizationalProfileRequestTypeDef]
+    ) -> CreateAgentOrganizationalProfileResponseTypeDef:
+        """
+        Creates an Organizational Profile for use with AWS Organizations integration.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/wellarchitected/client/create_agent_organizational_profile.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_wellarchitected/client/#create_agent_organizational_profile)
+        """
+
+    async def create_agent_organizational_report(
+        self, **kwargs: Unpack[CreateAgentOrganizationalReportRequestTypeDef]
+    ) -> CreateAgentOrganizationalReportResponseTypeDef:
+        """
+        Creates an Organizational Report, which is an asynchronously-materialized,
+        point-in-time snapshot of recommendations across all Agent Profiles within the
+        caller's AWS Organization.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/wellarchitected/client/create_agent_organizational_report.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_wellarchitected/client/#create_agent_organizational_report)
         """
 
     async def create_agent_profile(
@@ -421,6 +482,16 @@ class WellArchitectedClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_wellarchitected/client/#delete_agent_goal)
         """
 
+    async def delete_agent_organizational_report(
+        self, **kwargs: Unpack[DeleteAgentOrganizationalReportRequestTypeDef]
+    ) -> dict[str, Any]:
+        """
+        Deletes an Organizational Report and its associated artifacts.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/wellarchitected/client/delete_agent_organizational_report.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_wellarchitected/client/#delete_agent_organizational_report)
+        """
+
     async def delete_agent_profile(
         self, **kwargs: Unpack[DeleteAgentProfileRequestTypeDef]
     ) -> dict[str, Any]:
@@ -429,6 +500,26 @@ class WellArchitectedClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/wellarchitected/client/delete_agent_profile.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_wellarchitected/client/#delete_agent_profile)
+        """
+
+    async def delete_agent_profile_policy(
+        self, **kwargs: Unpack[DeleteAgentProfilePolicyRequestTypeDef]
+    ) -> dict[str, Any]:
+        """
+        Removes the resource-based policy from an Agent Profile.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/wellarchitected/client/delete_agent_profile_policy.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_wellarchitected/client/#delete_agent_profile_policy)
+        """
+
+    async def delete_agent_recommendation_policy(
+        self, **kwargs: Unpack[DeleteAgentRecommendationPolicyRequestTypeDef]
+    ) -> dict[str, Any]:
+        """
+        Removes the resource-based policy from an individual Agent Recommendation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/wellarchitected/client/delete_agent_recommendation_policy.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_wellarchitected/client/#delete_agent_recommendation_policy)
         """
 
     async def delete_lens(
@@ -562,6 +653,36 @@ class WellArchitectedClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_wellarchitected/client/#get_agent_goal)
         """
 
+    async def get_agent_organizational_report(
+        self, **kwargs: Unpack[GetAgentOrganizationalReportRequestTypeDef]
+    ) -> GetAgentOrganizationalReportResponseTypeDef:
+        """
+        Retrieves metadata and current state for a single Organizational Report.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/wellarchitected/client/get_agent_organizational_report.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_wellarchitected/client/#get_agent_organizational_report)
+        """
+
+    async def get_agent_organizational_report_data(
+        self, **kwargs: Unpack[GetAgentOrganizationalReportDataRequestTypeDef]
+    ) -> GetAgentOrganizationalReportDataResponseTypeDef:
+        """
+        Retrieves the data artifact for a completed Organizational Report as a
+        short-lived presigned S3 URL.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/wellarchitected/client/get_agent_organizational_report_data.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_wellarchitected/client/#get_agent_organizational_report_data)
+        """
+
+    async def get_agent_preferences(self) -> GetAgentPreferencesResponseTypeDef:
+        """
+        Returns the caller's complete set of Well-Architected Agent preferences with
+        their current states.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/wellarchitected/client/get_agent_preferences.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_wellarchitected/client/#get_agent_preferences)
+        """
+
     async def get_agent_profile(
         self, **kwargs: Unpack[GetAgentProfileRequestTypeDef]
     ) -> GetAgentProfileResponseTypeDef:
@@ -573,12 +694,22 @@ class WellArchitectedClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_wellarchitected/client/#get_agent_profile)
         """
 
+    async def get_agent_profile_policy(
+        self, **kwargs: Unpack[GetAgentProfilePolicyRequestTypeDef]
+    ) -> GetAgentProfilePolicyResponseTypeDef:
+        """
+        Retrieves the resource-based policy attached to an Agent Profile.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/wellarchitected/client/get_agent_profile_policy.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_wellarchitected/client/#get_agent_profile_policy)
+        """
+
     async def get_agent_recommendation(
         self, **kwargs: Unpack[GetAgentRecommendationRequestTypeDef]
     ) -> GetAgentRecommendationResponseTypeDef:
         """
-        Retrieves detailed information about a specific optimization recommendation,
-        including its impact analysis, content, and implementation guidance.
+        <important> <p>Application-level recommendations are a new recommendation
+        format currently in beta.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/wellarchitected/client/get_agent_recommendation.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_wellarchitected/client/#get_agent_recommendation)
@@ -588,11 +719,22 @@ class WellArchitectedClient(AioBaseClient):
         self, **kwargs: Unpack[GetAgentRecommendationGenerationRequestTypeDef]
     ) -> GetAgentRecommendationGenerationResponseTypeDef:
         """
-        Retrieves information about a recommendation generation process, including its
-        status, progress, and results.
+        <important> <p>Application-level recommendations are a new recommendation
+        format currently in beta.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/wellarchitected/client/get_agent_recommendation_generation.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_wellarchitected/client/#get_agent_recommendation_generation)
+        """
+
+    async def get_agent_recommendation_policy(
+        self, **kwargs: Unpack[GetAgentRecommendationPolicyRequestTypeDef]
+    ) -> GetAgentRecommendationPolicyResponseTypeDef:
+        """
+        Retrieves the resource-based policy attached to an individual Agent
+        Recommendation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/wellarchitected/client/get_agent_recommendation_policy.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_wellarchitected/client/#get_agent_recommendation_policy)
         """
 
     async def get_answer(self, **kwargs: Unpack[GetAnswerInputTypeDef]) -> GetAnswerOutputTypeDef:
@@ -757,6 +899,17 @@ class WellArchitectedClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_wellarchitected/client/#list_agent_goals)
         """
 
+    async def list_agent_organizational_reports(
+        self, **kwargs: Unpack[ListAgentOrganizationalReportsRequestTypeDef]
+    ) -> ListAgentOrganizationalReportsResponseTypeDef:
+        """
+        Lists Organizational Reports owned by the caller's account within the caller's
+        AWS Organization, ordered by most recently created first.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/wellarchitected/client/list_agent_organizational_reports.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_wellarchitected/client/#list_agent_organizational_reports)
+        """
+
     async def list_agent_profiles(
         self, **kwargs: Unpack[ListAgentProfilesRequestTypeDef]
     ) -> ListAgentProfilesResponseTypeDef:
@@ -771,7 +924,8 @@ class WellArchitectedClient(AioBaseClient):
         self, **kwargs: Unpack[ListAgentRecommendationGenerationsRequestTypeDef]
     ) -> ListAgentRecommendationGenerationsResponseTypeDef:
         """
-        Lists recommendation generation processes for a specified profile.
+        <important> <p>Application-level recommendations are a new recommendation
+        format currently in beta.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/wellarchitected/client/list_agent_recommendation_generations.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_wellarchitected/client/#list_agent_recommendation_generations)
@@ -781,7 +935,8 @@ class WellArchitectedClient(AioBaseClient):
         self, **kwargs: Unpack[ListAgentRecommendationItemsRequestTypeDef]
     ) -> ListAgentRecommendationItemsResponseTypeDef:
         """
-        Lists recommendation items for a specific recommendation.
+        <important> <p>Application-level recommendations are a new recommendation
+        format currently in beta.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/wellarchitected/client/list_agent_recommendation_items.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_wellarchitected/client/#list_agent_recommendation_items)
@@ -791,8 +946,8 @@ class WellArchitectedClient(AioBaseClient):
         self, **kwargs: Unpack[ListAgentRecommendationsRequestTypeDef]
     ) -> ListAgentRecommendationsResponseTypeDef:
         """
-        Lists active optimization recommendations for a specified profile with optional
-        filtering by state.
+        <important> <p>Application-level recommendations are a new recommendation
+        format currently in beta.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/wellarchitected/client/list_agent_recommendations.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_wellarchitected/client/#list_agent_recommendations)
@@ -989,6 +1144,26 @@ class WellArchitectedClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_wellarchitected/client/#list_workloads)
         """
 
+    async def put_agent_preferences(
+        self, **kwargs: Unpack[PutAgentPreferencesRequestTypeDef]
+    ) -> dict[str, Any]:
+        """
+        Creates or replaces the caller's Well-Architected Agent preferences.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/wellarchitected/client/put_agent_preferences.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_wellarchitected/client/#put_agent_preferences)
+        """
+
+    async def put_agent_profile_policy(
+        self, **kwargs: Unpack[PutAgentProfilePolicyRequestTypeDef]
+    ) -> dict[str, Any]:
+        """
+        Attaches or replaces a resource-based policy on an Agent Profile.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/wellarchitected/client/put_agent_profile_policy.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_wellarchitected/client/#put_agent_profile_policy)
+        """
+
     async def put_agent_recommendation_feedback(
         self, **kwargs: Unpack[PutAgentRecommendationFeedbackRequestTypeDef]
     ) -> dict[str, Any]:
@@ -1000,12 +1175,33 @@ class WellArchitectedClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_wellarchitected/client/#put_agent_recommendation_feedback)
         """
 
+    async def put_agent_recommendation_policy(
+        self, **kwargs: Unpack[PutAgentRecommendationPolicyRequestTypeDef]
+    ) -> dict[str, Any]:
+        """
+        Attaches or replaces a resource-based policy on an individual Agent
+        Recommendation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/wellarchitected/client/put_agent_recommendation_policy.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_wellarchitected/client/#put_agent_recommendation_policy)
+        """
+
+    async def send_agent_organizational_report_data_to_s3(
+        self, **kwargs: Unpack[SendAgentOrganizationalReportDataToS3RequestTypeDef]
+    ) -> SendAgentOrganizationalReportDataToS3ResponseTypeDef:
+        """
+        Writes the data artifact for a completed Organizational Report directly into a
+        caller-owned S3 bucket.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/wellarchitected/client/send_agent_organizational_report_data_to_s3.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_wellarchitected/client/#send_agent_organizational_report_data_to_s3)
+        """
+
     async def start_agent_recommendation_generation(
         self, **kwargs: Unpack[StartAgentRecommendationGenerationRequestTypeDef]
     ) -> StartAgentRecommendationGenerationResponseTypeDef:
         """
-        Initiates a new recommendation generation process for the specified
-        optimization profile.
+        Starts a recommendation generation process for the specified agent profile.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/wellarchitected/client/start_agent_recommendation_generation.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_wellarchitected/client/#start_agent_recommendation_generation)
@@ -1045,6 +1241,16 @@ class WellArchitectedClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/wellarchitected/client/update_agent_goal.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_wellarchitected/client/#update_agent_goal)
+        """
+
+    async def update_agent_organizational_profile(
+        self, **kwargs: Unpack[UpdateAgentOrganizationalProfileRequestTypeDef]
+    ) -> UpdateAgentOrganizationalProfileResponseTypeDef:
+        """
+        Updates an Organizational Profile.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/wellarchitected/client/update_agent_organizational_profile.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_wellarchitected/client/#update_agent_organizational_profile)
         """
 
     async def update_agent_profile(
@@ -1234,6 +1440,17 @@ class WellArchitectedClient(AioBaseClient):
 
     @overload  # type: ignore[override]
     def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_agent_organizational_reports"]
+    ) -> ListAgentOrganizationalReportsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/wellarchitected/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_wellarchitected/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
         self, operation_name: Literal["list_agent_profiles"]
     ) -> ListAgentProfilesPaginator:
         """
@@ -1274,6 +1491,16 @@ class WellArchitectedClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/wellarchitected/client/get_paginator.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_wellarchitected/client/#get_paginator)
+        """
+
+    def get_waiter(  # type: ignore[override]
+        self, waiter_name: Literal["agent_organizational_report_completed"]
+    ) -> AgentOrganizationalReportCompletedWaiter:
+        """
+        Returns an object that can wait for some condition.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/wellarchitected/client/get_waiter.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_wellarchitected/client/#get_waiter)
         """
 
     async def __aenter__(self) -> Self:

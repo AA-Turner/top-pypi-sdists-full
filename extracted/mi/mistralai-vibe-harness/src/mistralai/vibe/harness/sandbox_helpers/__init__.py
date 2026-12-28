@@ -68,7 +68,7 @@ from .workspace import (
 if TYPE_CHECKING:
     from .processes.windows import ProcessTreeJob
 
-BUNDLE_DIGEST = "sha256:bf2172f1d679e1411347b421624c11794824c4ea5ccf28df1b691b0847c33667"
+BUNDLE_DIGEST = "sha256:e22937425e7b604fbe89950cc85572e0aec670d82c7c8aaf09b4fdab87938bec"
 FILE_DIFF_PREVIEW_BLOCKS_ANNOTATION_KEY = "mistralai.vibe.harness.file_diff_preview_blocks"
 # The exact text a write or an edit replaced, so a reader can restore the file.
 # Not exact on hosts that redact secrets from tool output: the mask replaces them.
@@ -79,6 +79,12 @@ MAX_PROCESS_OUTPUT_BYTES = 16_000
 # How much of a bash command's stdout and stderr the helper keeps when the request names no
 # `max_output_bytes`: the Host states its own through `SandboxTransportSettings`.
 MAX_BASH_OUTPUT_BYTES = 64_000
+# What each of a bash answer's streams may take in UTF-8 once JSON-encoded twice: by this helper,
+# then by the host that carries its answer, such as a Temporal activity result, which Temporal
+# refuses over 2 MiB. Plain text at a `max_output_bytes` of 512 KiB fits, in any script; output full
+# of characters JSON escapes (up to 7 bytes each) or of invalid UTF-8 keeps less. At
+# `MAX_BASH_OUTPUT_BYTES` a stream always fits.
+_MAX_ENCODED_BASH_STREAM_BYTES = 768 * 1024
 MAX_BASH_CAPTURED_OUTPUT_BYTES = 64 * 1024 * 1024
 _OUTPUT_CHECK_INTERVAL_SECONDS = 0.01
 _LEFTOVER_WRITER_GRACE_SECONDS = 0.2
@@ -341,6 +347,46 @@ def _decode_request(encoded: str) -> dict[str, object]:
     return cast(dict[str, object], value)
 
 
+def _read_file_window(
+    target: Path,
+    encoding: str,
+    *,
+    offset: int,
+    limit: int | None,
+) -> tuple[list[str], int, int, bool]:
+    """One candidate's window: parts, UTF-8 bytes, lines read, truncated.
+
+    Raises `UnicodeDecodeError` when the file is not text in ``encoding``, so
+    the caller tries the next candidate with no state carried over.
+    """
+    parts: list[str] = []
+    returned_bytes = 0
+    lines_read = 0
+    was_truncated = False
+    with target.open("r", encoding=encoding, errors="strict", newline="") as handle:
+        for line_index, line in enumerate(handle):
+            if line_index < offset:
+                continue
+            if limit is not None and lines_read >= limit:
+                was_truncated = True
+                break
+            encoded = line.encode("utf-8")
+            remaining = MAX_FILE_BYTES - returned_bytes
+            if len(encoded) <= remaining:
+                parts.append(line)
+                returned_bytes += len(encoded)
+                lines_read += 1
+                continue
+            cut = encoded[:remaining].decode("utf-8", errors="ignore")
+            if cut:
+                parts.append(cut)
+                returned_bytes += len(cut.encode("utf-8"))
+                lines_read += 1
+            was_truncated = True
+            break
+    return parts, returned_bytes, lines_read, was_truncated
+
+
 def _read_file(request: Mapping[str, object]) -> tuple[JsonValue, list[JsonValue] | None]:
     workspace = get_trusted_workspace(request)
     requested_path = _required_str(request, "path")
@@ -383,41 +429,34 @@ def _read_file(request: Mapping[str, object]) -> tuple[JsonValue, list[JsonValue
     if images.is_binary(prefix):
         raise images.binary_file(requested_path)
 
-    parts: list[str] = []
-    returned_bytes = 0
-    lines_read = 0
-    was_truncated = False
-    try:
-        with target.open("r", encoding="utf-8", errors="strict", newline="") as handle:
-            for line_index, line in enumerate(handle):
-                if line_index < offset:
-                    continue
-                if limit is not None and lines_read >= limit:
-                    was_truncated = True
-                    break
-                encoded = line.encode("utf-8")
-                remaining = MAX_FILE_BYTES - returned_bytes
-                if len(encoded) <= remaining:
-                    parts.append(line)
-                    returned_bytes += len(encoded)
-                    lines_read += 1
-                    continue
-                prefix = encoded[:remaining].decode("utf-8", errors="ignore")
-                if prefix:
-                    parts.append(prefix)
-                    returned_bytes += len(prefix.encode("utf-8"))
-                    lines_read += 1
-                was_truncated = True
-                break
-        file_size_bytes = target.stat().st_size
-    except PermissionError as error:
-        raise build_permission_denied(target) from error
-    except UnicodeError as error:
+    file_size_bytes = target.stat().st_size
+    for encoding in filesystem.candidate_encodings(prefix):
+        if b"\x00" in prefix and not encoding.startswith(("utf-16", "utf-32")):
+            raise images.binary_file(requested_path)
+        try:
+            attempt = _read_file_window(target, encoding, offset=offset, limit=limit)
+        except PermissionError as error:
+            raise build_permission_denied(target) from error
+        except UnicodeDecodeError:
+            continue
+        parts, returned_bytes, lines_read, was_truncated = attempt
+        # Only the single-byte fallbacks get the control-character guard: a
+        # UTF-8 or UTF-16 read keeps control characters, so a log with
+        # terminal colours still reads, while a binary that decodes as
+        # cp1252/latin-1 garble with C1 controls is refused.
+        if not encoding.lower().startswith(("utf-8", "utf-16", "utf-32")) and any(
+            character not in "\t\n\r\v\f\x1c\x1d\x1e\x85"
+            and (ord(character) < 32 or 127 <= ord(character) <= 159)
+            for character in "".join(parts)
+        ):
+            raise images.binary_file(requested_path)
+        break
+    else:
         raise SandboxToolError(
             "invalid_encoding",
-            f"File is not valid UTF-8: {requested_path}",
+            f"Could not decode text file with supported encodings: {requested_path}",
             details={"path": requested_path},
-        ) from error
+        )
 
     output: dict[str, JsonValue] = {
         "path": str(target),
@@ -612,6 +651,8 @@ def _set_descriptor_mode(descriptor: int, mode: int) -> None:
 def _bash(request: Mapping[str, object]) -> SandboxToolResponse:
     workspace = get_trusted_workspace(request)
     command = _required_str(request, "command")
+    if "\0" in command:
+        raise SandboxToolError("invalid_arguments", "command must not contain NUL")
     timeout_seconds = _positive_int(
         request, "timeout_seconds", default=DEFAULT_BASH_TIMEOUT_SECONDS
     )
@@ -714,8 +755,8 @@ def _bash(request: Mapping[str, object]) -> SandboxToolResponse:
                     job.close()
         writers_left = _discard_leftover_output(readers, write_errors)
 
-        stdout, stdout_truncated = _read_start_and_end(stdout_file, max_output_bytes)
-        stderr, stderr_truncated = _read_start_and_end(stderr_file, max_output_bytes)
+        stdout, stdout_truncated = _read_output(stdout_file, max_output_bytes)
+        stderr, stderr_truncated = _read_output(stderr_file, max_output_bytes)
     if output_limit_reached:
         note = (
             "The command was stopped: its output passed "
@@ -895,6 +936,29 @@ def _in_command_shell(command: str, windows_shell: WindowsCommandShell | None) -
         except FileNotFoundError as error:
             raise SandboxToolError("shell_not_found", str(error)) from error
     return f"exec {shlex.quote(resolve_command_shell())} -c {shlex.quote(command)}"
+
+
+def _read_output(handle: BinaryIO, limit: int) -> tuple[str, bool]:
+    """Read a bash stream as `_read_start_and_end` does, within `_MAX_ENCODED_BASH_STREAM_BYTES`.
+
+    A limit above `MAX_BASH_OUTPUT_BYTES` shrinks until the text fits once encoded, never below
+    `MAX_BASH_OUTPUT_BYTES`. Each pass scales the bytes the text kept, not the limit, which a
+    stream kept whole can far exceed, and drops at least a sixteenth of them: a stream whose
+    encoded size is barely over takes a few passes, not one per byte.
+    """
+
+    text, truncated = _read_start_and_end(handle, limit)
+    while limit > MAX_BASH_OUTPUT_BYTES:
+        encoded_size = len(
+            json.dumps(json.dumps(text, ensure_ascii=False), ensure_ascii=False).encode()
+        )
+        if encoded_size <= _MAX_ENCODED_BASH_STREAM_BYTES:
+            break
+        kept = min(limit, len(text.encode("utf-8")))
+        scaled = min(kept * _MAX_ENCODED_BASH_STREAM_BYTES // encoded_size, kept - kept // 16)
+        limit = max(MAX_BASH_OUTPUT_BYTES, scaled)
+        text, truncated = _read_start_and_end(handle, limit)
+    return text, truncated
 
 
 def _read_start_and_end(handle: BinaryIO, limit: int) -> tuple[str, bool]:

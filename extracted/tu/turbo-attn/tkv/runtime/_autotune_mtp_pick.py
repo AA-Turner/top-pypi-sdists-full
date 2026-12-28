@@ -14,10 +14,10 @@ from tkv.runtime._autotune_cache import (
     fingerprint_token,
 )
 from tkv.runtime._autotune_dispatch import (
-    _MTP_SPLITS_MAX,
     _mtp_target_waves,
     _seq_len_bucket,
     mtp_verify_closed_form_splits,
+    mtp_verify_most_splits,
     window_split_cap,
 )
 from tkv.runtime._autotune_mtp_cache import (
@@ -200,6 +200,7 @@ def _resolve_mtp_pick(
         return max(1, _env), shared_tt, None
 
     autotune_on = tkv_flags().mtp_autotune_splits
+    most = mtp_verify_most_splits(num_seqs, wrapper._core._num_kv_heads, wrapper._num_sms)
     fp = None
     if autotune_on:
         fp = _mtp_autotune_fingerprint(wrapper, kv_cache, mtp_block_m)
@@ -218,6 +219,7 @@ def _resolve_mtp_pick(
         if table:
             entry, bucket, batch_key, target = _mtp_table_pick(table, num_seqs, max_seq_len)
             splits, tile_tokens = entry
+            splits = min(int(splits), most)
             clamp = "none" if bucket == target else f"{target}->{bucket}"
             _emit_mtp_pick(
                 wrapper,
@@ -243,7 +245,7 @@ def _resolve_mtp_pick(
 
         art, pick = _artifact_pick(wrapper, kv_cache, num_seqs, mtp_block_m, max_seq_len)
         if pick is not None and pick.coverage is not decode_tune.Coverage.FALLBACK:
-            splits = min(_MTP_SPLITS_MAX, max(1, int(pick.num_splits)))
+            splits = min(most, max(1, int(pick.num_splits)))
             # A pick above the MTP ceiling is not a bad pick, it is evidence
             # the ceiling is binding. Say which happened.
             ceiling = "none" if splits == int(pick.num_splits) else f"{pick.num_splits}->{splits}"

@@ -33,9 +33,10 @@ mod resolve;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use chords::configurable_chords;
 pub use chords::{
-    default_agent_rows, display_option_warnings, reload_chord_key, Chords, SoundSettings,
-    AGENT_ROW_TOKENS, NOTIFY_DELIVERIES, NOTIFY_STATES,
+    chord_warnings, default_agent_rows, display_option_warnings, reload_chord_key, Chords,
+    SoundSettings, AGENT_ROW_TOKENS, NOTIFY_DELIVERIES, NOTIFY_STATES,
 };
 pub use client::ClientSection;
 pub use daemon::{
@@ -72,6 +73,9 @@ pub struct ConfigFile {
     /// Saved remote hosts (`[machines.<label>]`): SSH thin-client profiles.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub machines: std::collections::BTreeMap<String, MachineProfile>,
+    /// Custom color themes (`[themes.<name>]`).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub themes: std::collections::BTreeMap<String, crate::mux::theme::ThemeEntry>,
 }
 
 /// `[machines.<label>]`: one saved remote par-mux host. The profile stores

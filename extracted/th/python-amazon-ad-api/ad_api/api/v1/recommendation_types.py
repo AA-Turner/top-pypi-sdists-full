@@ -20,7 +20,7 @@ class RecommendationTypes(Client):
     arrive as .../sp or .../sd beside it.
     """
 
-    @sp_endpoint('/adsApi/v1/query/recommendationTypes/sb', method='POST')
+    @sp_endpoint('/adsApi/v1/query/recommendationTypes/sb', method='POST', headers=['Amazon-Ads-AccountId', 'Amazon-Advertising-API-Scope'])
     def query_sb_recommendation_types(self, **kwargs) -> ApiResponse:
         r"""
         query_sb_recommendation_types(body: dict) -> ApiResponse
@@ -48,6 +48,10 @@ class RecommendationTypes(Client):
 
         Requires one of these permissions:
             advertiser_campaign_view
+
+        Headers
+            | **Amazon-Ads-ClientId** (string) : [required] The identifier of a client associated with a 'Login with Amazon' account.
+            | **Amazon-Advertising-API-Scope** (string) : [optional] The identifier of a profile associated with the advertiser account. Use GET method on Profiles resource to list profiles associated with the access token passed in the HTTP Authorization header and choose profile id profileId from the response to pass it as input.
         """
         schema_version = 'application/json'
         headers = {"Accept": schema_version, "Content-Type": schema_version}

@@ -33,17 +33,21 @@ from decimal import (
     Underflow,
     getcontext,
 )
-from typing import Tuple
+from typing import Any, Tuple
 
+from crosshair import smt
 from crosshair.core import (
     SymbolicFactory,
     deep_realize,
     realize,
     register_patch,
     register_type,
+    smt_for_python_eq,
 )
 from crosshair.libimpl.arraylib import SymbolicArray
-from crosshair.libimpl.builtinslib import SymbolicBoundedIntTuple
+from crosshair.libimpl.builtinslib.sequences import SymbolicBoundedIntTuple
+from crosshair.libimpl.builtinslib.strings import LazyIntSymbolicStr
+from crosshair.statespace import context_statespace
 from crosshair.tracers import NoTracing, ResumedTracing
 from crosshair.util import CrosshairUnsupported, CrossHairValue, IgnoreAttempt, debug
 
@@ -224,6 +228,22 @@ def _raise_error_in_ctx(ctx, condition, explanation=None, *args):
     # Errors should only be risked on copies of the context
     # self._ignored_flags = []
     raise error(explanation)
+
+
+def _fix_with_rounding(value, context, rounding):
+    """
+    Return `value` fit to `context`, but rounded with `rounding`.
+
+    Flags raised while fitting are also raised on `context`.
+    """
+    temp_context = context.copy()
+    temp_context.rounding = rounding
+    try:
+        return value._fix(temp_context)
+    finally:
+        for flag, is_raised in temp_context.flags.items():
+            if is_raised:
+                context.flags[flag] = True
 
 
 ##### Decimal class #######################################################
@@ -2231,9 +2251,9 @@ class Decimal(CrossHairValue):
         # usual case: inexact result, x**y computed directly as exp(y*log(x))
         if ans is None:
             p = context.prec
-            x = _WorkRep(self)
+            x = _realized_work_rep(self)
             xc, xe = x.int, x.exp
-            y = _WorkRep(other)
+            y = _realized_work_rep(other)
             yc, ye = y.int, y.exp
             if y.sign == 1:
                 yc = -yc
@@ -2628,10 +2648,7 @@ class Decimal(CrossHairValue):
         ans = _dec_from_triple(0, str(n), e)
 
         # round, and fit to current context
-        context = context._shallow_copy()
-        rounding = context._set_rounding(ROUND_HALF_EVEN)
-        ans = ans._fix(context)
-        context.rounding = rounding
+        ans = _fix_with_rounding(ans, context, ROUND_HALF_EVEN)
 
         return ans
 
@@ -2907,7 +2924,7 @@ class Decimal(CrossHairValue):
             ans = _dec_from_triple(0, "9" * (p + 1), -p - 1)
         # general case
         else:
-            op = _WorkRep(self)
+            op = _realized_work_rep(self)
             c, e = op.int, op.exp
             if op.sign == 1:
                 c = -c
@@ -2926,10 +2943,7 @@ class Decimal(CrossHairValue):
 
         # at this stage, ans should round correctly with *any*
         # rounding mode, not just with ROUND_HALF_EVEN
-        context = context._shallow_copy()
-        rounding = context._set_rounding(ROUND_HALF_EVEN)
-        ans = ans._fix(context)
-        context.rounding = rounding
+        ans = _fix_with_rounding(ans, context, ROUND_HALF_EVEN)
 
         return ans
 
@@ -3045,7 +3059,7 @@ class Decimal(CrossHairValue):
             )
 
         # result is irrational, so necessarily inexact
-        op = _WorkRep(self)
+        op = _realized_work_rep(self)
         c, e = op.int, op.exp
         p = context.prec
 
@@ -3060,10 +3074,7 @@ class Decimal(CrossHairValue):
             places += 3
         ans = _dec_from_triple(int(coeff < 0), str(abs(coeff)), -places)
 
-        context = context._shallow_copy()
-        rounding = context._set_rounding(ROUND_HALF_EVEN)
-        ans = ans._fix(context)
-        context.rounding = rounding
+        ans = _fix_with_rounding(ans, context, ROUND_HALF_EVEN)
         return ans
 
     def _log10_exp_bound(self):
@@ -3127,7 +3138,7 @@ class Decimal(CrossHairValue):
             ans = Decimal(self._exp + len(self._int) - 1)
         else:
             # result is irrational, so necessarily inexact
-            op = _WorkRep(self)
+            op = _realized_work_rep(self)
             c, e = op.int, op.exp
             p = context.prec
 
@@ -3142,10 +3153,7 @@ class Decimal(CrossHairValue):
                 places += 3
             ans = _dec_from_triple(int(coeff < 0), str(abs(coeff)), -places)
 
-        context = context._shallow_copy()
-        rounding = context._set_rounding(ROUND_HALF_EVEN)
-        ans = ans._fix(context)
-        context.rounding = rounding
+        ans = _fix_with_rounding(ans, context, ROUND_HALF_EVEN)
         return ans
 
     def logb(self, context=None):
@@ -3339,8 +3347,8 @@ class Decimal(CrossHairValue):
             return _dec_from_triple(0, "9" * context.prec, context.Etop())
 
         context = context.copy()
-        context._set_rounding(ROUND_FLOOR)
-        context._ignore_all_flags()
+        context.rounding = ROUND_FLOOR
+        context.clear_traps()
         new_self = self._fix(context)
         if new_self != self:
             return new_self
@@ -3361,8 +3369,8 @@ class Decimal(CrossHairValue):
             return _dec_from_triple(1, "9" * context.prec, context.Etop())
 
         context = context.copy()
-        context._set_rounding(ROUND_CEILING)
-        context._ignore_all_flags()
+        context.rounding = ROUND_CEILING
+        context.clear_traps()
         new_self = self._fix(context)
         if new_self != self:
             return new_self
@@ -3561,6 +3569,26 @@ class Decimal(CrossHairValue):
 
     def __ch_deep_realize__(self, memo):
         return self.__ch_realize__()
+
+    def _smt_for_unification(self, other_value):
+        """See :func:`~crosshair.core.smt_for_unification`"""
+        if not isinstance(other_value, real_decimal.Decimal):
+            return None
+        if other_value.is_nan():
+            return None
+        if self._is_special or other_value.is_infinite():
+            if not (self._is_special and other_value.is_infinite()):
+                return None
+            return smt_for_python_eq(self._sign, int(other_value.is_signed()))
+        sign, digits, exponent = other_value.as_tuple()
+        fields = [
+            smt_for_python_eq(self._sign, sign),
+            smt_for_python_eq(self._int, "".join(map(str, digits))),
+            smt_for_python_eq(self._exp, exponent),
+        ]
+        if any(field is None for field in fields):
+            return None
+        return smt.and_(*fields)
 
     def __ch_realize__(self):
         with ResumedTracing():
@@ -4312,6 +4340,13 @@ class _WorkRep(object):
         return "(%r, %r, %r)" % (self.sign, self.int, self.exp)
 
 
+def _realized_work_rep(value: Decimal) -> _WorkRep:
+    """Return a `_WorkRep` of `value` whose fields are concrete."""
+    op = _WorkRep(value)
+    op.sign, op.int, op.exp = realize(op.sign), realize(op.int), realize(op.exp)
+    return op
+
+
 def _normalize(op1, op2, prec=0):
     """
     Normalizes op1, op2 to have the same exp and length of coefficient.
@@ -4857,6 +4892,15 @@ _exact_half = re.compile("50*$").match
 #
 #   [[fill]align][sign][z][#][0][minimumwidth][,][.precision][type]
 
+if sys.version_info >= (3, 14):
+    _minimumwidth_pattern = r"(?P<minimumwidth>\d+)?"
+    _precision_pattern = (
+        r"(?:\.(?=[\d,_])(?P<precision>\d+)?(?P<frac_separators>[,_])?)?"
+    )
+else:
+    _minimumwidth_pattern = r"(?P<minimumwidth>(?!0)\d+)?"
+    _precision_pattern = r"(?:\.(?P<precision>\d+))?"
+
 _parse_format_specifier_regex = re.compile(
     r"""\A
 (?:
@@ -4867,9 +4911,13 @@ _parse_format_specifier_regex = re.compile(
 (?P<no_neg_0>z)?
 (?P<alt>\#)?
 (?P<zeropad>0)?
-(?P<minimumwidth>(?!0)\d+)?
+"""
+    + _minimumwidth_pattern
+    + r"""
 (?P<thousands_sep>,)?
-(?:\.(?P<precision>0|(?!0)\d+))?
+"""
+    + _precision_pattern
+    + r"""
 (?P<type>[eEfFgGn%])?
 \Z
 """,
@@ -4969,6 +5017,8 @@ def _parse_format_specifier(format_spec, _localeconv=None):
             format_dict["thousands_sep"] = ""
         format_dict["grouping"] = [3, 0]
         format_dict["decimal_point"] = "."
+    if format_dict.get("frac_separators") is None:
+        format_dict["frac_separators"] = ""
 
     return format_dict
 
@@ -5098,6 +5148,12 @@ def _format_number(is_negative, intpart, fracpart, exp, spec):
     """
     sign = _format_sign(is_negative, spec)
 
+    frac_sep = spec["frac_separators"]
+    if fracpart and frac_sep:
+        fracpart = frac_sep.join(
+            fracpart[pos : pos + 3] for pos in range(0, len(fracpart), 3)
+        )
+
     if fracpart or spec["alt"]:
         fracpart = spec["decimal_point"] + fracpart
 
@@ -5205,18 +5261,32 @@ to_sci_string(x)
 
 
 def _make_decimal(factory: SymbolicFactory):
-    # TODO: this won't generate nan, snan, or inf
-    decimal_tuple = (
-        factory(bool, "sign").__int__(),
-        # coefficient digit VALUES 0-9, not the codepoints of "0".."9"
-        SymbolicBoundedIntTuple([(0, 9)], factory.get_suffixed_varname("digits")),
-        factory(int, "exp"),
+    # TODO: this won't generate nan or snan
+    symbolic: Any = object.__new__(Decimal)
+    symbolic._sign = factory(bool, "sign").__int__()
+    if factory.space.smt_fork(desc="decimal_is_infinite", probability_true=0.1):
+        symbolic._int = "0"
+        symbolic._exp = "F"
+        symbolic._is_special = True
+        return symbolic
+    codepoints = SymbolicBoundedIntTuple(
+        [(ord("0"), ord("9"))], factory.get_suffixed_varname("digits")
     )
-    with ResumedTracing():
-        try:
-            return Decimal(decimal_tuple)
-        except ValueError as err:
-            raise IgnoreAttempt from err
+    num_digits = codepoints._len.var
+    first_digit = codepoints._get_smt_component_prefix(1)[0].var
+    context_statespace().add(
+        smt.and_(
+            smt.ge(num_digits, smt.int_val(1)),
+            smt.or_(
+                smt.eq(num_digits, smt.int_val(1)),
+                smt.not_(smt.eq(first_digit, smt.int_val(ord("0")))),
+            ),
+        )
+    )
+    symbolic._int = LazyIntSymbolicStr(codepoints)
+    symbolic._exp = factory(int, "exp")
+    symbolic._is_special = False
+    return symbolic
 
 
 def _contains_symbolic(value: object) -> bool:

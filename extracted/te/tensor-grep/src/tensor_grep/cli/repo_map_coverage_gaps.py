@@ -25,7 +25,11 @@ from tensor_grep.cli import lang_registry
 from tensor_grep.cli.js_ts_scope_gap import js_ts_scope_gap
 from tensor_grep.cli.repo_map_cache import _MTIME_CACHE_CLEAR_REGISTRY
 from tensor_grep.cli.repo_map_input_provenance import resolved_input_path
-from tensor_grep.cli.symbols_cache import content_receipts_active, read_content_bytes
+from tensor_grep.cli.symbols_cache import (
+    content_receipts_active,
+    python_text_known_to_parse,
+    read_content_bytes,
+)
 
 _SAMPLE_LIMIT = 5
 _REPLACEMENT_CHAR = chr(0xFFFD)
@@ -338,7 +342,7 @@ def _classify_uncached(
         except OSError:
             record("unreadable", language, current)
             continue
-        if current.suffix.lower() == ".py":
+        if current.suffix.lower() == ".py" and not python_text_known_to_parse(text):
             try:
                 _rm._cached_ast_parse(text)
             except SyntaxError as exc:
@@ -542,10 +546,22 @@ def attach_importer_coverage(
     target: Path,
     *,
     answer_empty: bool,
+    unresolved_rust: list[str],
 ) -> None:
     """`tg importers`: an EMPTY answer is unknown when a candidate importer was skipped or the
     target's language has no reverse-import resolver at all."""
     gaps = [*repo_map.get("resolution_gaps", []), *universe_gaps([Path(f) for f in files], root)]
+    if unresolved_rust:
+        gaps.append({
+            "language": "rust",
+            "reason": "a local `use` path could not be resolved to a file",
+            "files_affected": len(unresolved_rust),
+            "files_sample": [
+                _sample_name(Path(name), root) for name in unresolved_rust[:_SAMPLE_LIMIT]
+            ],
+            "remediation": "Search the sampled files for the module name (tg search).",
+            "affects_completeness": "when_empty",
+        })
     payload["resolution_gaps"] = gaps
     apply_coverage_gap_incompleteness(payload, gaps, answer_empty=answer_empty)
     spec = lang_registry.spec_for_path(target)

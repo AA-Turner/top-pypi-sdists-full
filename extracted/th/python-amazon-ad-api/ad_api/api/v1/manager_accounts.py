@@ -25,7 +25,7 @@ class ManagerAccounts(Client):
     shadow each other.
     """
 
-    @sp_endpoint('/adsApi/v1/query/managerAccounts', method='POST')
+    @sp_endpoint('/adsApi/v1/query/managerAccounts', method='POST', headers=[])
     def query_manager_accounts(self, **kwargs) -> ApiResponse:
         r"""
         query_manager_accounts(body: dict) -> ApiResponse
@@ -51,6 +51,9 @@ class ManagerAccounts(Client):
 
         maxResults starts at 10: a value below that is a rejected body, not a
         smaller page.
+
+        Headers
+            | **Amazon-Ads-ClientId** (string) : [required] The identifier of a client associated with a 'Login with Amazon' account.
         """
         schema_version = 'application/json'
         headers = {"Accept": schema_version, "Content-Type": schema_version}
@@ -62,7 +65,7 @@ class ManagerAccounts(Client):
             **({'data': Utils.convert_body(body, False)} if body is not None else {})
         )
 
-    @sp_endpoint('/adsApi/v1/create/managerAccounts', method='POST')
+    @sp_endpoint('/adsApi/v1/create/managerAccounts', method='POST', headers=[])
     def create_manager_accounts(self, **kwargs) -> ApiResponse:
         r"""
         create_manager_accounts(body: dict) -> ApiResponse
@@ -84,12 +87,15 @@ class ManagerAccounts(Client):
 
         This route creates an account in the manager hierarchy. It is not a
         read and not something to fire to see what happens.
+
+        Headers
+            | **Amazon-Ads-ClientId** (string) : [required] The identifier of a client associated with a 'Login with Amazon' account.
         """
         schema_version = 'application/json'
         headers = {"Accept": schema_version, "Content-Type": schema_version}
         return self._request(kwargs.pop('path'), data=Utils.convert_body(kwargs.pop('body'), False), params=kwargs, headers=headers)
 
-    @sp_endpoint('/adsApi/v1/update/managerAccounts', method='POST')
+    @sp_endpoint('/adsApi/v1/update/managerAccounts', method='POST', headers=[])
     def update_manager_accounts(self, **kwargs) -> ApiResponse:
         r"""
         update_manager_accounts(body: dict) -> ApiResponse
@@ -110,6 +116,13 @@ class ManagerAccounts(Client):
 
         businessDetails uses the Update variant of each nested object, so a
         body copied from create is not interchangeable here.
+
+        Returns (207)
+            | **error** (list<ErrorsIndex>) : [optional] 0..10 items
+            | **success** (list<ManagerAccountMultiStatusSuccess>) : [optional] 0..10 items
+
+        Headers
+            | **Amazon-Ads-ClientId** (string) : [required] The identifier of a client associated with a 'Login with Amazon' account.
         """
         schema_version = 'application/json'
         headers = {"Accept": schema_version, "Content-Type": schema_version}

@@ -152,8 +152,13 @@ class CayuClient {
     return inboxAvailable(this.#context.contract)
   }
 
+  /** Whether the inbox can be filtered by a notice's `role`. */
+  get inboxRoleFilterAvailable() {
+    return inboxRoleFilterAvailable(this.#context.contract)
+  }
+
   async listInbox(options = {}) {
-    requireInbox(this.#context.contract)
+    requireInbox(this.#context.contract, options)
     return readInboxPage(
       this.#context,
       options.cursor ?? null,
@@ -164,7 +169,7 @@ class CayuClient {
   }
 
   async getInboxCounts(options = {}) {
-    requireInbox(this.#context.contract)
+    requireInbox(this.#context.contract, options)
     const params = inboxFilters(options, false)
     return requestJson(this.#context, `/inbox/counts?${params}`, {
       signal: options.signal,
@@ -213,7 +218,7 @@ class CayuClient {
   }
 
   watchInbox(options = {}) {
-    requireInbox(this.#context.contract)
+    requireInbox(this.#context.contract, options)
     return watchInbox(this.#context, options)
   }
 
@@ -623,7 +628,8 @@ function watchSessions(context, filter, options) {
     )
     return {
       value: sessions,
-      key: JSON.stringify(sessions.map((s) => [s.id, s.status, s.updated_at])),
+      // The whole row, so nothing it shows depends on updated_at having moved.
+      key: JSON.stringify(sessions),
       idle: !sessions.some((session) => ACTIVE_STATUSES.has(session.status)),
     }
   })
@@ -752,10 +758,11 @@ function watchInbox(context, options) {
       }
       cursor = body.next_cursor
     }
-    // An item id names one exact pause or proposal revision, so ids alone say
-    // whether anything changed.
-    const key = JSON.stringify([inbox.items.map((item) => item.id), inbox.issues, inbox.complete])
-    return { value: inbox, key, idle: false }
+    // The whole items, in the server's order: an item can change under one id (a notice
+    // raised again while open keeps its id and changes its text, severity or fields).
+    // No field differs between two reads of an unchanged item. One that ever does, such
+    // as an age, must be left out here by name.
+    return { value: inbox, key: JSON.stringify(inbox), idle: false }
   })
 }
 
@@ -827,8 +834,8 @@ function startWatch(options, read) {
 function inboxFilters(options, includeKind = true) {
   const params = new URLSearchParams()
   for (const key of includeKind
-    ? ["session_id", "agent_name", "kind", "q"]
-    : ["session_id", "agent_name", "q"]) {
+    ? ["session_id", "agent_name", "kind", "q", "role"]
+    : ["session_id", "agent_name", "q", "role"]) {
     if (options[key] !== undefined) params.set(key, options[key])
   }
   return params
@@ -851,12 +858,20 @@ function inboxAvailable(contract) {
   return inbox?.read?.enabled === true
 }
 
-function requireInbox(contract) {
+function inboxRoleFilterAvailable(contract) {
+  return contract?.capabilities?.surfaces?.inbox_role_filter?.read?.enabled === true
+}
+
+function requireInbox(contract, options = {}) {
   if (!inboxAvailable(contract)) {
     throw new CayuClientError(
       "unavailable",
       "This server has no inbox. It needs a Cayu release that serves /api/inbox.",
     )
+  }
+  // A server without this filter would ignore it and return everything that waits.
+  if (options.role !== undefined && !inboxRoleFilterAvailable(contract)) {
+    throw new CayuClientError("unavailable", "This server can't filter the inbox by role.")
   }
 }
 

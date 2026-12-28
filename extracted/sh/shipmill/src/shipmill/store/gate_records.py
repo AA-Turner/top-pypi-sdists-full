@@ -1,7 +1,7 @@
 """Spec 169 section 6 (S-169-21): the codec of the gate's records, whose types are
 `domain.gate.gate_records`: `tick.json`, `ticks.jsonl`, `sessions.jsonl`, `handed.json` and `prune.json`
 in a gate's state folder, their names, the keys each holds, and reading and writing them. Lifted from
-`gate.py`, `walk.py` and `history.py`, which import each name back.
+`gate.py`, `walk.py` and `history.py`, which are gone.
 
 A file keeps the form it had: a gate may run on an older release than the one that wrote the file
 (D-164), and a host may go back to one, so `load_tick` ignores a key it doesn't know, every key
@@ -399,6 +399,7 @@ DECISION_KEY, CONFLICTING_KEY, DEFAULT_BRANCH = "decision", "conflicting", "defa
 HANDED_KEY = "handed"  # S-138-11: one more
 IN_FLIGHT_LATER = {WITH_PERSON, DRAFTS, DECISION_KEY, CONFLICTING_KEY, DEFAULT_BRANCH, HANDED_KEY}
 HANDED_PULL_KEYS = {"number", "until", "why"}
+HANDED_WAITS = "waits"  # #2641: a later key, which an entry written before it lacks
 HAND_WHYS = ", ".join(w.value for w in HandWhy)
 
 
@@ -458,20 +459,32 @@ def in_flight_of(value: object) -> InFlight | None:
 
 
 def handed_pulls_of(value: object) -> tuple[HandedPull, ...]:
-    """in_flight.handed (S-138-11): each pull request's number, until (an ISO time or null) and why"""
+    """in_flight.handed (S-138-11): each pull request's number, until (an ISO time or null), why, and
+    waits (`<owner/repo>#<N>` or null), null in an entry without it"""
     what = "in_flight.handed"
     if not isinstance(value, list):
         raise ValueError(f"{what} must be a list of handed pull requests")
     found = []
     for entry in value:
-        if not isinstance(entry, dict) or set(entry) != HANDED_PULL_KEYS:
-            raise ValueError(f"{what}: expected exactly number, until, and why")
+        if not isinstance(entry, dict) or set(entry) - {HANDED_WAITS} != HANDED_PULL_KEYS:
+            raise ValueError(f"{what}: expected exactly number, until, why, and waits or not")
         why = entry["why"]
         if not isinstance(why, str) or why not in HandWhy:
             raise ValueError(f"{what}.why must be one of {HAND_WHYS}, got {why!r}")
         until = None if entry["until"] is None else moment(entry["until"], f"{what}.until")
-        found.append(HandedPull(number_of(entry["number"], f"{what}.number"), until, HandWhy(why)))
+        waits = waited_of(entry.get(HANDED_WAITS), f"{what}.waits")
+        found.append(HandedPull(number_of(entry["number"], f"{what}.number"), until, HandWhy(why), waits))
     return tuple(found)
+
+
+def waited_of(value: object, what: str) -> ItemRef | None:
+    """The item an idle hand waits on, or null"""
+    if value is None:
+        return None
+    found = WAITED.fullmatch(value) if isinstance(value, str) else None
+    if found is None:
+        raise ValueError(f"{what} must be <owner/repo>#<N> or null, got {value!r}")
+    return ItemRef(found[1], int(found[2]))
 
 
 def with_person_of(value: object) -> tuple[tuple[int, tuple[str, ...]], ...]:

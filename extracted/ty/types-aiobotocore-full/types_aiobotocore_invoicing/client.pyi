@@ -47,6 +47,8 @@ from .type_defs import (
     DeleteInvoiceUnitResponseTypeDef,
     DeleteProcurementPortalPreferenceRequestTypeDef,
     DeleteProcurementPortalPreferenceResponseTypeDef,
+    GetEinvoiceDocumentRequestTypeDef,
+    GetEinvoiceDocumentResponseTypeDef,
     GetInvoicePDFRequestTypeDef,
     GetInvoicePDFResponseTypeDef,
     GetInvoiceUnitRequestTypeDef,
@@ -181,6 +183,16 @@ class InvoicingClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_invoicing/client/#delete_procurement_portal_preference)
         """
 
+    async def get_einvoice_document(
+        self, **kwargs: Unpack[GetEinvoiceDocumentRequestTypeDef]
+    ) -> GetEinvoiceDocumentResponseTypeDef:
+        """
+        <i> <b>This feature API is subject to changing at any time.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/invoicing/client/get_einvoice_document.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_invoicing/client/#get_einvoice_document)
+        """
+
     async def get_invoice_pdf(
         self, **kwargs: Unpack[GetInvoicePDFRequestTypeDef]
     ) -> GetInvoicePDFResponseTypeDef:
@@ -247,7 +259,7 @@ class InvoicingClient(AioBaseClient):
         self, **kwargs: Unpack[ListProcurementPortalSuppliersRequestTypeDef]
     ) -> ListProcurementPortalSuppliersResponseTypeDef:
         """
-        Returns the suppliers configured for a specified procurement portal, including
+        Returns the allowlisted suppliers for a specified procurement portal, including
         supplier identifiers and associated metadata.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/invoicing/client/list_procurement_portal_suppliers.html)

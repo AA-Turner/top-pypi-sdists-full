@@ -145,9 +145,9 @@ class ShopifyProductItem(BaseModel):
         default=None,
         description="All product image URLs, main image first; empty when the product has none. Populated whenever the provider has data for the entity. Present whenever the upstream returns this record.",
     )
-    in_stock: bool = Field(
+    in_stock: bool | None = Field(
         alias="inStock",
-        description="True when at least one variant can be bought now. Populated whenever the provider has data for the entity.",
+        description="True when at least one variant can be bought now, false when every variant is known to be sold out, or null when that isn't known, usually because the store hides its stock. Populated whenever the provider has data for the entity.",
     )
     list_price: float | None = Field(
         default=None,
@@ -220,8 +220,9 @@ class ShopifyProductOption(BaseModel):
 class ShopifyProductVariant(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
 
-    in_stock: bool = Field(
-        alias="inStock", description="True when this variant can be bought now."
+    in_stock: bool | None = Field(
+        alias="inStock",
+        description="True when this variant can be bought now, false when it is sold out, or null when that isn't known, usually because the store hides its stock.",
     )
     list_price: float | None = Field(
         default=None,
@@ -298,7 +299,7 @@ class ShopifyProductsItem(BaseModel):
     )
     options: list[ShopifyProductsOption] | None = Field(
         default=None,
-        description="Options the variants differ by, e.g. Size or Color, each with its values; empty when the product has a single variant.",
+        description="Options a buyer chooses between, e.g. Size or Color, each with its values; empty when the product has none.",
     )
     price: float = Field(
         description="Lowest variant price in the store's currency. Populated whenever the provider has data for the entity."

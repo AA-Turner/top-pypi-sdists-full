@@ -466,7 +466,8 @@ def _monitor_responses(open_stream, monitor):
                 return
             if not transient_error(error):
                 raise
-            print(f"Task monitor reconnecting after {error}")
+            reason = error.code().name if isinstance(error, grpc.RpcError) else error
+            print(f"Lost contact with the gateway ({reason}), reconnecting")
             if not recovery.wait():
                 raise
             continue

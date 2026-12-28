@@ -21,6 +21,10 @@ from cayu.storage._artifact_index_schema import (
     POSTGRES_ARTIFACT_INDEX_DDL,
 )
 from cayu.storage._authorization_grant_schema import POSTGRES_TOOL_AUTHORIZATION_GRANT_DDL
+from cayu.storage._budget_amount_schema import (
+    BUDGET_AMOUNT_REVISION,
+    POSTGRES_BUDGET_AMOUNT_DDL,
+)
 from cayu.storage._collaboration_schema import (
     POSTGRES_COLLABORATION_CLARIFICATION_DDL,
     POSTGRES_COLLABORATION_DDL,
@@ -33,20 +37,41 @@ from cayu.storage._completion_evaluation_schema import POSTGRES_COMPLETION_EVALU
 from cayu.storage._completion_verifier_dispatch_schema import (
     POSTGRES_COMPLETION_VERIFIER_DISPATCH_DDL,
 )
+from cayu.storage._dispatch_order_schema import (
+    DISPATCH_ORDER_INDEX,
+    DISPATCH_ORDER_REVISION,
+    POSTGRES_DISPATCH_ORDER_DDL,
+)
 from cayu.storage._eval_trial_slot_schema import POSTGRES_EVAL_RUN_TRIAL_SLOT_DDL
 from cayu.storage._eval_view_summary_schema import (
     EVAL_VIEW_SUMMARIES_REVISION,
     POSTGRES_EVAL_VIEW_SUMMARIES_DDL,
 )
 from cayu.storage._event_chain_schema import EVENT_CHAIN_REVISION, POSTGRES_EVENT_CHAIN_DDL
+from cayu.storage._event_watcher_schema import (
+    EVENT_WATCHER_QUERY_REVISION,
+    POSTGRES_EVENT_WATCHER_QUERY_DDL,
+)
 from cayu.storage._external_content_schema import (
     EXTERNAL_CONTENT_REVISION,
     POSTGRES_EXTERNAL_CONTENT_DDL,
 )
 from cayu.storage._external_wait_schema import POSTGRES_EXTERNAL_WAIT_DDL
+from cayu.storage._knowledge_erasure_schema import (
+    KNOWLEDGE_ERASURE_REVISION,
+    POSTGRES_KNOWLEDGE_ERASURE_DDL,
+)
+from cayu.storage._knowledge_evidence_schema import (
+    CONTRADICTING_EVIDENCE_REVISION,
+    POSTGRES_CONTRADICTING_EVIDENCE_DDL,
+)
 from cayu.storage._knowledge_lookup_schema import (
     KNOWLEDGE_LOOKUP_TOTALS_REVISION,
     POSTGRES_KNOWLEDGE_LOOKUP_DDL,
+)
+from cayu.storage._knowledge_maintenance_erasure_schema import (
+    KNOWLEDGE_MAINTENANCE_ERASURE_REVISION,
+    POSTGRES_KNOWLEDGE_MAINTENANCE_ERASURE_DDL,
 )
 from cayu.storage._knowledge_order_schema import POSTGRES_KNOWLEDGE_ORDER_DDL
 from cayu.storage._knowledge_validity_schema import (
@@ -59,9 +84,14 @@ from cayu.storage._knowledge_validity_schema import (
 )
 from cayu.storage._model_policy_schema import POSTGRES_MODEL_POLICY_DDL
 from cayu.storage._notice_schema import (
+    EARLIER_NOTICES_REVISION,
+    NOTICE_DETAILS_REVISION,
+    NOTICE_ERASURE_DDL,
     NOTICE_REVISION,
     NOTICE_TEXT_AUDIENCE_REVISION,
+    POSTGRES_EARLIER_NOTICES_DDL,
     POSTGRES_NOTICE_DDL,
+    POSTGRES_NOTICE_DETAILS_DDL,
     POSTGRES_NOTICE_TEXT_AUDIENCE_DDL,
 )
 from cayu.storage._participant_bindings_schema import POSTGRES_PARTICIPANT_BINDINGS_DDL
@@ -1141,6 +1171,23 @@ _MIGRATION_STEPS: dict[int, tuple[str, ...]] = {
     TASK_FIRST_START_REVISION: POSTGRES_TASK_FIRST_START_DDL,
     # Text too large for the record that names it.
     EXTERNAL_CONTENT_REVISION: POSTGRES_EXTERNAL_CONTENT_DDL,
+    # A notice's role, agent, link and fields, and the index that lists a role's notices.
+    NOTICE_DETAILS_REVISION: POSTGRES_NOTICE_DETAILS_DDL,
+    # Evidence that contradicts a knowledge revision, apart from the other roles.
+    CONTRADICTING_EVIDENCE_REVISION: POSTGRES_CONTRADICTING_EVIDENCE_DDL,
+    # What an event watcher waits for.
+    EVENT_WATCHER_QUERY_REVISION: POSTGRES_EVENT_WATCHER_QUERY_DDL,
+    # Each occurrence of a notice that a later one replaced.
+    EARLIER_NOTICES_REVISION: POSTGRES_EARLIER_NOTICES_DDL,
+    # Who erased a knowledge entry for good, and why, and the highest occurrence of any
+    # erased notice.
+    KNOWLEDGE_ERASURE_REVISION: (*POSTGRES_KNOWLEDGE_ERASURE_DDL, NOTICE_ERASURE_DDL),
+    # The latest amount Cayu Cloud gave a limit that reserves.
+    BUDGET_AMOUNT_REVISION: POSTGRES_BUDGET_AMOUNT_DDL,
+    # The index is built concurrently, below.
+    DISPATCH_ORDER_REVISION: (),
+    # What stays of a maintenance proposal erased with its replacement.
+    KNOWLEDGE_MAINTENANCE_ERASURE_REVISION: POSTGRES_KNOWLEDGE_MAINTENANCE_ERASURE_DDL,
     128: (
         """CREATE TABLE IF NOT EXISTS cayu_task_retry_keys (
         retry_key TEXT COLLATE "C" PRIMARY KEY,
@@ -5048,6 +5095,19 @@ _CONCURRENT_INDEX_MIGRATIONS: dict[int, tuple[_ConcurrentIndexMigration, ...]] =
     SESSION_LIST_INDEX_REVISION: _session_index_migrations(SESSION_LIST_INDEXES),
     # Environment counts and latest activity read this covering index.
     ENVIRONMENT_ACTIVITY_INDEX_REVISION: _session_index_migrations(ENVIRONMENT_ACTIVITY_INDEXES),
+    # A claim finds a session's earliest unfinished dispatch on this index.
+    DISPATCH_ORDER_REVISION: (
+        _ConcurrentIndexMigration(
+            index_name=DISPATCH_ORDER_INDEX,
+            table_name="cayu_tasks",
+            key_definitions=("concurrency_key", "created_at", "id"),
+            predicate_definition=(
+                "concurrency_key IS NOT NULL AND status = ANY (ARRAY['pending', 'claimed'])"
+            ),
+            create_statement=POSTGRES_DISPATCH_ORDER_DDL,
+            drop_statement=f"DROP INDEX CONCURRENTLY IF EXISTS {DISPATCH_ORDER_INDEX}",
+        ),
+    ),
     # Recovery lists the sessions whose checkpoint holds an unsettled invocation
     # terminal decision from this index instead of scanning every checkpoint.
     143: (

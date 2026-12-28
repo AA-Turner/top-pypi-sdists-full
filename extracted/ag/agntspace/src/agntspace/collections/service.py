@@ -141,6 +141,14 @@ class CollectionsService:
     def _item_path_logical(self, slug: str, item_slug: str) -> str:
         return f"{_COLLECTIONS_DIR}/{slug}/items/{item_slug}.md"
 
+    def _private(self, slug: str, item: str | None = None, *, tree: bool = False) -> bool:
+        contract = getattr(self._writer, "_privacy_contract", None)
+        if contract is None:
+            return False
+        path = (self._item_path_logical(slug, item) if item else
+                f"{_COLLECTIONS_DIR}/{slug}" if tree else self._schema_path_logical(slug))
+        return contract.is_strictly_private(path, tree=tree) is True
+
     def _read_schema(self, slug: str) -> dict[str, Any]:
         """Load + minimally repair a collection's schema.yaml.
 
@@ -149,7 +157,7 @@ class CollectionsService:
         user-editable on disk; we refuse to guess).
         """
         schema_file = self._collection_dir(slug) / "schema.yaml"
-        if not schema_file.is_file():
+        if self._private(slug) or not schema_file.is_file():
             raise KeyError(f"unknown collection {slug!r}")
         try:
             raw = yaml.safe_load(schema_file.read_text(encoding="utf-8"))
@@ -231,7 +239,7 @@ class CollectionsService:
         items_dir = self._collection_dir(slug) / "items"
         if not items_dir.is_dir():
             return 0
-        return sum(1 for p in items_dir.glob("*.md") if p.is_file())
+        return sum(1 for p in items_dir.glob("*.md") if p.is_file() and not self._private(slug, p.stem))
 
     def _emit(self, action: str, summary: str, *, importance: str = "low",
               details: dict[str, Any] | None = None) -> None:
@@ -357,7 +365,7 @@ class CollectionsService:
             for child in sorted(root.iterdir()):
                 if not child.is_dir() or child.name.startswith("."):
                     continue
-                if not (child / "schema.yaml").is_file():
+                if self._private(child.name) or not (child / "schema.yaml").is_file():
                     continue  # not a collection (defensive against stray dirs)
                 try:
                     schema = self._read_schema(child.name)
@@ -474,7 +482,7 @@ class CollectionsService:
         """
         slug = _validate_slug(slug, kind="collection")
         coll_dir = self._collection_dir(slug)
-        if not (coll_dir / "schema.yaml").is_file():
+        if self._private(slug, tree=True) or not (coll_dir / "schema.yaml").is_file():
             return {"deleted": False, "slug": slug, "reason": "not_found"}
         item_count = self._count_items(slug)
         shutil.rmtree(coll_dir, ignore_errors=False)
@@ -557,7 +565,7 @@ class CollectionsService:
         re-parse 5k files per read call; the file walk stays as the exact
         fallback."""
         items_dir = self._collection_dir(target_slug) / "items"
-        if self._index is not None:
+        if self._index is not None and not self._private(target_slug, tree=True):
             try:
                 self._reconcile_index(target_slug, items_dir)
                 out: dict[str, dict[str, Any]] = {}
@@ -579,9 +587,11 @@ class CollectionsService:
                     target_slug, exc,
                 )
         out = {}
-        if not items_dir.is_dir():
+        if not items_dir.is_dir() or self._private(target_slug):
             return out
         for path in items_dir.glob("*.md"):
+            if self._private(target_slug, path.stem):
+                continue
             try:
                 post = frontmatter.load(str(path))
                 props = (post.metadata or {}).get("properties")
@@ -614,6 +624,17 @@ class CollectionsService:
         may reference rollup keys — the schema layer forbids
         formula-on-formula, so this order is a full evaluation)."""
         props = schema.get("properties") or []
+        # Do this only on returned items. Never persist a redacted relationship.
+        for rel in props:
+            if rel["type"] != "relation" or not self._private(rel["target"], tree=True):
+                continue
+            for item in items:
+                values = item.get("values") or {}
+                refs = values.get(rel["key"])
+                if refs:
+                    visible = [r for r in (refs if isinstance(refs, list) else [refs])
+                               if isinstance(r, str) and not self._private(rel["target"], r)]
+                    values[rel["key"]] = visible if isinstance(refs, list) else next(iter(visible), None)
         rollups = [p for p in props if p["type"] == "rollup"]
         formulas = [p for p in props if p["type"] == "formula"]
         if not rollups and not formulas:
@@ -682,6 +703,8 @@ class CollectionsService:
 
     def _read_item(self, collection_slug: str, item_slug: str) -> dict[str, Any]:
         path = self._collection_dir(collection_slug) / "items" / f"{item_slug}.md"
+        if self._private(collection_slug, item_slug):
+            raise KeyError("Unknown item")
         if not path.is_file():
             raise KeyError(
                 f"unknown item {item_slug!r} in collection {collection_slug!r}"
@@ -888,7 +911,7 @@ class CollectionsService:
         limit = max(1, min(int(limit), _ITEM_LIST_HARD_CAP))
         offset = max(0, int(offset))
 
-        if self._index is not None:
+        if self._index is not None and not self._private(collection_slug, tree=True):
             try:
                 self._reconcile_index(collection_slug, items_dir)
                 page = self._index.page(collection_slug, limit=limit, offset=offset)
@@ -908,7 +931,7 @@ class CollectionsService:
         all_items: list[dict[str, Any]] = []
         if items_dir.is_dir():
             for path in items_dir.glob("*.md"):
-                if not path.is_file():
+                if not path.is_file() or self._private(collection_slug, path.stem):
                     continue
                 try:
                     all_items.append(self._read_item(collection_slug, path.stem))
@@ -949,6 +972,8 @@ class CollectionsService:
         """
         collection_slug = _validate_slug(collection_slug, kind="collection")
         item_slug = _validate_slug(item_slug, kind="item")
+        if self._private(collection_slug, item_slug):
+            return {"state": "missing"}
         return file_state(self._collection_dir(collection_slug) / "items" / f"{item_slug}.md")
 
     def update_item(
@@ -1007,6 +1032,8 @@ class CollectionsService:
         item_slug = _validate_slug(item_slug, kind="item")
         self._read_schema(collection_slug)
         path = self._collection_dir(collection_slug) / "items" / f"{item_slug}.md"
+        if self._private(collection_slug, item_slug):
+            raise KeyError("Unknown item")
         if not path.is_file():
             # Phantom shape — but still drop any orphaned index row so a
             # file deleted out-of-band can't leave a ghost in the index.

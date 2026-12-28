@@ -96,6 +96,8 @@ from .type_defs import (
     GetSessionOutputTypeDef,
     GetStudioSessionMappingInputTypeDef,
     GetStudioSessionMappingOutputTypeDef,
+    GetSystemTablesConfigurationInputTypeDef,
+    GetSystemTablesConfigurationOutputTypeDef,
     ListBootstrapActionsInputTypeDef,
     ListBootstrapActionsOutputTypeDef,
     ListClustersInputTypeDef,
@@ -131,6 +133,8 @@ from .type_defs import (
     PutAutoTerminationPolicyInputTypeDef,
     PutBlockPublicAccessConfigurationInputTypeDef,
     PutManagedScalingPolicyInputTypeDef,
+    PutSystemTablesConfigurationInputTypeDef,
+    PutSystemTablesConfigurationOutputTypeDef,
     RemoveAutoScalingPolicyInputTypeDef,
     RemoveAutoTerminationPolicyInputTypeDef,
     RemoveManagedScalingPolicyInputTypeDef,
@@ -164,10 +168,14 @@ __all__ = ("EMRClient",)
 
 
 class Exceptions(BaseClientExceptions):
+    AccessDeniedException: type[BotocoreClientError]
     ClientError: type[BotocoreClientError]
+    ConflictException: type[BotocoreClientError]
     InternalServerError: type[BotocoreClientError]
     InternalServerException: type[BotocoreClientError]
     InvalidRequestException: type[BotocoreClientError]
+    ThrottlingException: type[BotocoreClientError]
+    ValidationException: type[BotocoreClientError]
 
 
 class EMRClient(AioBaseClient):
@@ -506,6 +514,16 @@ class EMRClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_emr/client/#get_studio_session_mapping)
         """
 
+    async def get_system_tables_configuration(
+        self, **kwargs: Unpack[GetSystemTablesConfigurationInputTypeDef]
+    ) -> GetSystemTablesConfigurationOutputTypeDef:
+        """
+        Returns the system tables configuration of your account in the current Region.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/emr/client/get_system_tables_configuration.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_emr/client/#get_system_tables_configuration)
+        """
+
     async def list_bootstrap_actions(
         self, **kwargs: Unpack[ListBootstrapActionsInputTypeDef]
     ) -> ListBootstrapActionsOutputTypeDef:
@@ -714,6 +732,17 @@ class EMRClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/emr/client/put_managed_scaling_policy.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_emr/client/#put_managed_scaling_policy)
+        """
+
+    async def put_system_tables_configuration(
+        self, **kwargs: Unpack[PutSystemTablesConfigurationInputTypeDef]
+    ) -> PutSystemTablesConfigurationOutputTypeDef:
+        """
+        Enables or disables system tables for one or more Amazon EMR platforms in your
+        account in the current Region.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/emr/client/put_system_tables_configuration.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_emr/client/#put_system_tables_configuration)
         """
 
     async def remove_auto_scaling_policy(

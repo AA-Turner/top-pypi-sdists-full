@@ -17,6 +17,7 @@ fn argv(text: &str) -> Vec<String> {
     text.split_whitespace().map(str::to_string).collect()
 }
 
+#[expect(clippy::wildcard_enum_match_arm, reason = "baseline, soldr#5136")]
 fn matched(text: &str) -> Option<String> {
     let profiles = profiles::builtin();
     match match_invocation(&profiles, &argv(text)) {
@@ -60,6 +61,7 @@ fn rewriting_or_networked_invocations_are_never_checks() {
 }
 
 #[test]
+#[expect(clippy::wildcard_enum_match_arm, reason = "baseline, soldr#5136")]
 fn impure_adapter_is_recognised_with_a_reason() {
     let profiles = profiles::builtin();
     match match_invocation(&profiles, &argv("audit")) {
@@ -844,7 +846,7 @@ fn nextest_external_inputs_and_nonworkspace_runs_stay_ungated() {
 /// perturbations DO change it, and misses explain the differing components.
 #[test]
 fn key_policy_invariance_table_and_miss_diff() {
-    use super::policy::{diff_components, select_env, KeyClass, PathRoots};
+    use super::policy::{select_env, KeyClass, PathRoots};
 
     let nextest = profiles::builtin()
         .into_iter()
@@ -984,4 +986,34 @@ fn issue_5132_subcommand_of_skips_global_flag_values() {
         profiles::subcommand_of(&argv("--target-dir /tmp/t clippy")),
         Some("clippy")
     );
+}
+
+/// soldr#5393: per-stage replay markers match only the recorded stage and tool.
+#[test]
+fn ci_test_replay_marker_matches_only_expected_stage_and_tool() {
+    let dir = kernal_api::fs::TemporaryDirectory::new().expect("tempdir");
+    let report = dir.path().join("compiler-events.jsonl");
+
+    assert!(!super::gate::stage_replayed_verdict(
+        &report,
+        "dylint-workspace",
+        "dylint"
+    ));
+
+    let marker = super::gate::ci_test_replay_marker_path(&report, "dylint-workspace");
+    std::fs::write(&marker, "dylint\nabcdef0123456789\n").expect("write marker");
+
+    assert!(super::gate::stage_replayed_verdict(
+        &report,
+        "dylint-workspace",
+        "dylint"
+    ));
+    assert!(!super::gate::stage_replayed_verdict(
+        &report,
+        "dylint-workspace",
+        "check"
+    ));
+    assert!(!super::gate::stage_replayed_verdict(
+        &report, "clippy", "dylint"
+    ));
 }

@@ -335,6 +335,33 @@ class PodSandboxSnapshotMemoryResponse(betterproto.Message):
     Durable disk snapshots captured at the same boundary as the memory image.
     """
 
+    refused: bool = betterproto.bool_field(6)
+    """Not started, to not risk the sandbox. A later snapshot may succeed."""
+
+
+@dataclass(eq=False, repr=False)
+class PodSandboxPauseRequest(betterproto.Message):
+    container_id: str = betterproto.string_field(1)
+
+
+@dataclass(eq=False, repr=False)
+class PodSandboxPauseResponse(betterproto.Message):
+    ok: bool = betterproto.bool_field(1)
+    error_msg: str = betterproto.string_field(2)
+    checkpoint_id: str = betterproto.string_field(3)
+    """The memory snapshot the sandbox resumes from."""
+
+
+@dataclass(eq=False, repr=False)
+class PodSandboxResumeRequest(betterproto.Message):
+    container_id: str = betterproto.string_field(1)
+
+
+@dataclass(eq=False, repr=False)
+class PodSandboxResumeResponse(betterproto.Message):
+    ok: bool = betterproto.bool_field(1)
+    error_msg: str = betterproto.string_field(2)
+
 
 @dataclass(eq=False, repr=False)
 class PodSandboxSnapshotDisksRequest(betterproto.Message):
@@ -584,6 +611,24 @@ class PodServiceStub(SyncServiceStub):
             PodSandboxSnapshotMemoryRequest,
             PodSandboxSnapshotMemoryResponse,
         )(pod_sandbox_snapshot_memory_request)
+
+    def sandbox_pause(
+        self, pod_sandbox_pause_request: "PodSandboxPauseRequest"
+    ) -> "PodSandboxPauseResponse":
+        return self._unary_unary(
+            "/pod.PodService/SandboxPause",
+            PodSandboxPauseRequest,
+            PodSandboxPauseResponse,
+        )(pod_sandbox_pause_request)
+
+    def sandbox_resume(
+        self, pod_sandbox_resume_request: "PodSandboxResumeRequest"
+    ) -> "PodSandboxResumeResponse":
+        return self._unary_unary(
+            "/pod.PodService/SandboxResume",
+            PodSandboxResumeRequest,
+            PodSandboxResumeResponse,
+        )(pod_sandbox_resume_request)
 
     def sandbox_snapshot_disks(
         self, pod_sandbox_snapshot_disks_request: "PodSandboxSnapshotDisksRequest"

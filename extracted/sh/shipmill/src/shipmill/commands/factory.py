@@ -25,6 +25,7 @@ from shipmill.domain.errors import ShipmillError
 from shipmill.domain.gate.checkout import Main
 from shipmill.domain.gate.gate_records import PruneRecord
 from shipmill.domain.gate.launch import StartTime
+from shipmill.domain.gate.plugin_install import GateCli
 from shipmill.domain.gate.watch_row import WatchRow
 from shipmill.domain.gate.worktrees import Judged, TreeVerdict, judge, tree_session
 from shipmill.forge import gh_call
@@ -34,6 +35,7 @@ from shipmill.host.claude import inspect
 from shipmill.host.gate_checkout import read_main
 from shipmill.host.git import Git
 from shipmill.host.origin_head import state_folder
+from shipmill.host.processes import start_time
 from shipmill.host.repo_checkout import repo_of, top_of
 from shipmill.host.session_tree import tree_kept
 from shipmill.host.worktrees import ClaudeSessions, GitTreeReads
@@ -50,12 +52,11 @@ from shipmill.ops.host_checks import (
     sessions_check,
     shipmill_check,
 )
-from shipmill.plugin import GateCli
 from shipmill.policy.gate_job import CHECK_FAILURES, Gate, first_line
 from shipmill.policy.table import CONFIG_PATH
 from shipmill.store.gate_job import gate_of, with_tick
 from shipmill.store.gate_records import PRUNE, load_prune
-from shipmill.store.launches import RECORD, load_launches, running_launches, start_time
+from shipmill.store.launches import RECORD, load_launches, running_launches
 
 NAME = "factory"
 HELP = "this host's machinery for the repo, one line per check (spec 044)"

@@ -34,6 +34,8 @@ from .paginator import (
     ListApplicationSnapshotsPaginator,
     ListApplicationsPaginator,
     ListApplicationVersionsPaginator,
+    ListSnapshotOperationsPaginator,
+    ListSnapshotsPaginator,
 )
 from .type_defs import (
     AddApplicationCloudWatchLoggingOptionRequestTypeDef,
@@ -53,6 +55,8 @@ from .type_defs import (
     CreateApplicationRequestTypeDef,
     CreateApplicationResponseTypeDef,
     CreateApplicationSnapshotRequestTypeDef,
+    CreateSnapshotRequestTypeDef,
+    CreateSnapshotResponseTypeDef,
     DeleteApplicationCloudWatchLoggingOptionRequestTypeDef,
     DeleteApplicationCloudWatchLoggingOptionResponseTypeDef,
     DeleteApplicationInputProcessingConfigurationRequestTypeDef,
@@ -65,6 +69,8 @@ from .type_defs import (
     DeleteApplicationSnapshotRequestTypeDef,
     DeleteApplicationVpcConfigurationRequestTypeDef,
     DeleteApplicationVpcConfigurationResponseTypeDef,
+    DeleteSnapshotRequestTypeDef,
+    DeleteSnapshotResponseTypeDef,
     DescribeApplicationOperationRequestTypeDef,
     DescribeApplicationOperationResponseTypeDef,
     DescribeApplicationRequestTypeDef,
@@ -73,8 +79,16 @@ from .type_defs import (
     DescribeApplicationSnapshotResponseTypeDef,
     DescribeApplicationVersionRequestTypeDef,
     DescribeApplicationVersionResponseTypeDef,
+    DescribeSnapshotOperationRequestTypeDef,
+    DescribeSnapshotOperationResponseTypeDef,
+    DescribeSnapshotRequestTypeDef,
+    DescribeSnapshotResponseTypeDef,
     DiscoverInputSchemaRequestTypeDef,
     DiscoverInputSchemaResponseTypeDef,
+    ExportSnapshotRequestTypeDef,
+    ExportSnapshotResponseTypeDef,
+    ImportSnapshotRequestTypeDef,
+    ImportSnapshotResponseTypeDef,
     ListApplicationOperationsRequestTypeDef,
     ListApplicationOperationsResponseTypeDef,
     ListApplicationSnapshotsRequestTypeDef,
@@ -83,6 +97,10 @@ from .type_defs import (
     ListApplicationsResponseTypeDef,
     ListApplicationVersionsRequestTypeDef,
     ListApplicationVersionsResponseTypeDef,
+    ListSnapshotOperationsRequestTypeDef,
+    ListSnapshotOperationsResponseTypeDef,
+    ListSnapshotsRequestTypeDef,
+    ListSnapshotsResponseTypeDef,
     ListTagsForResourceRequestTypeDef,
     ListTagsForResourceResponseTypeDef,
     RollbackApplicationRequestTypeDef,
@@ -255,6 +273,17 @@ class KinesisAnalyticsV2Client(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_kinesisanalyticsv2/client/#create_application_snapshot)
         """
 
+    async def create_snapshot(
+        self, **kwargs: Unpack[CreateSnapshotRequestTypeDef]
+    ) -> CreateSnapshotResponseTypeDef:
+        """
+        Creates an enhanced snapshot of the state data of a running Managed Service for
+        Apache Flink application.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/kinesisanalyticsv2/client/create_snapshot.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_kinesisanalyticsv2/client/#create_snapshot)
+        """
+
     async def delete_application(
         self, **kwargs: Unpack[DeleteApplicationRequestTypeDef]
     ) -> dict[str, Any]:
@@ -328,6 +357,16 @@ class KinesisAnalyticsV2Client(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_kinesisanalyticsv2/client/#delete_application_vpc_configuration)
         """
 
+    async def delete_snapshot(
+        self, **kwargs: Unpack[DeleteSnapshotRequestTypeDef]
+    ) -> DeleteSnapshotResponseTypeDef:
+        """
+        Deletes an enhanced snapshot.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/kinesisanalyticsv2/client/delete_snapshot.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_kinesisanalyticsv2/client/#delete_snapshot)
+        """
+
     async def describe_application(
         self, **kwargs: Unpack[DescribeApplicationRequestTypeDef]
     ) -> DescribeApplicationResponseTypeDef:
@@ -369,6 +408,27 @@ class KinesisAnalyticsV2Client(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_kinesisanalyticsv2/client/#describe_application_version)
         """
 
+    async def describe_snapshot(
+        self, **kwargs: Unpack[DescribeSnapshotRequestTypeDef]
+    ) -> DescribeSnapshotResponseTypeDef:
+        """
+        Returns information about an enhanced snapshot.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/kinesisanalyticsv2/client/describe_snapshot.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_kinesisanalyticsv2/client/#describe_snapshot)
+        """
+
+    async def describe_snapshot_operation(
+        self, **kwargs: Unpack[DescribeSnapshotOperationRequestTypeDef]
+    ) -> DescribeSnapshotOperationResponseTypeDef:
+        """
+        Provides a detailed description of a specified operation that was performed on
+        an enhanced snapshot.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/kinesisanalyticsv2/client/describe_snapshot_operation.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_kinesisanalyticsv2/client/#describe_snapshot_operation)
+        """
+
     async def discover_input_schema(
         self, **kwargs: Unpack[DiscoverInputSchemaRequestTypeDef]
     ) -> DiscoverInputSchemaResponseTypeDef:
@@ -379,6 +439,27 @@ class KinesisAnalyticsV2Client(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/kinesisanalyticsv2/client/discover_input_schema.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_kinesisanalyticsv2/client/#discover_input_schema)
+        """
+
+    async def export_snapshot(
+        self, **kwargs: Unpack[ExportSnapshotRequestTypeDef]
+    ) -> ExportSnapshotResponseTypeDef:
+        """
+        Exports the data of an enhanced snapshot to an Amazon S3 location.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/kinesisanalyticsv2/client/export_snapshot.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_kinesisanalyticsv2/client/#export_snapshot)
+        """
+
+    async def import_snapshot(
+        self, **kwargs: Unpack[ImportSnapshotRequestTypeDef]
+    ) -> ImportSnapshotResponseTypeDef:
+        """
+        Imports an Apache Flink savepoint from an Amazon S3 location as an enhanced
+        snapshot.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/kinesisanalyticsv2/client/import_snapshot.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_kinesisanalyticsv2/client/#import_snapshot)
         """
 
     async def list_application_operations(
@@ -421,6 +502,28 @@ class KinesisAnalyticsV2Client(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/kinesisanalyticsv2/client/list_applications.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_kinesisanalyticsv2/client/#list_applications)
+        """
+
+    async def list_snapshot_operations(
+        self, **kwargs: Unpack[ListSnapshotOperationsRequestTypeDef]
+    ) -> ListSnapshotOperationsResponseTypeDef:
+        """
+        Lists the operations that were performed on the specified enhanced snapshot,
+        such as <code>CreateSnapshot</code>, <code>ImportSnapshot</code>, and
+        <code>ExportSnapshot</code>.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/kinesisanalyticsv2/client/list_snapshot_operations.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_kinesisanalyticsv2/client/#list_snapshot_operations)
+        """
+
+    async def list_snapshots(
+        self, **kwargs: Unpack[ListSnapshotsRequestTypeDef]
+    ) -> ListSnapshotsResponseTypeDef:
+        """
+        Lists the enhanced snapshots in your account.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/kinesisanalyticsv2/client/list_snapshots.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_kinesisanalyticsv2/client/#list_snapshots)
         """
 
     async def list_tags_for_resource(
@@ -538,6 +641,28 @@ class KinesisAnalyticsV2Client(AioBaseClient):
     def get_paginator(  # type: ignore[override]
         self, operation_name: Literal["list_applications"]
     ) -> ListApplicationsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/kinesisanalyticsv2/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_kinesisanalyticsv2/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_snapshot_operations"]
+    ) -> ListSnapshotOperationsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/kinesisanalyticsv2/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_kinesisanalyticsv2/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_snapshots"]
+    ) -> ListSnapshotsPaginator:
         """
         Create a paginator for an operation.
 

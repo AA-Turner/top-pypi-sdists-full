@@ -15,8 +15,11 @@
 #include "a11/service/session.h"
 
 #include <algorithm>
+#include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <deque>
 #include <memory>
 #include <optional>
@@ -28,7 +31,9 @@
 #include <absl/base/thread_annotations.h>
 #include <absl/container/flat_hash_map.h>
 #include <absl/container/flat_hash_set.h>
+#include <absl/container/inlined_vector.h>
 #include <absl/functional/any_invocable.h>
+#include <absl/log/log.h>
 #include <absl/status/status.h>
 #include <absl/status/status_macros.h>
 #include <absl/status/statusor.h>
@@ -60,17 +65,39 @@
 #include "a11/uuid.h"
 #include "thread/boost_primitives.h"
 #include "thread/fiber.h"
-#include "thread/select.h"
-#include "thread/selectables.h"
+#include "thread/internal/spinlock.h"
+#include "thread/internal/striped_rw_lock.h"
 
 namespace a11::service {
 namespace {
 
 bool IsLocalTerminalConflict(const std::shared_ptr<nodes::AsyncNode>& node,
                              const absl::Status& status, bool normal_close) {
-  return absl::IsFailedPrecondition(status) &&
-         (node->WasWriterCancelled() ||
-          (normal_close && node->GetWriterAbortStatus().has_value()));
+  if (!absl::IsFailedPrecondition(status)) {
+    return false;
+  }
+  if (node->WasWriterCancelled() || node->GetWriterAbortStatus().has_value()) {
+    return true;
+  }
+  if (!normal_close) {
+    const std::optional<std::optional<absl::Status>> write_status =
+        node->GetChunkStore()->TryGetWriteStatusSync();
+    if (write_status.has_value() && write_status->has_value()) {
+      return true;
+    }
+  }
+  return false;
+}
+
+bool IsLocalAbortWriteConflict(const std::shared_ptr<nodes::AsyncNode>& node,
+                               const absl::Status& status) {
+  const std::optional<absl::Status> abort = node->GetWriterAbortStatus();
+  if (abort.has_value()) {
+    return *abort == status || absl::IsFailedPrecondition(status);
+  }
+  return node->WasWriterCancelled() &&
+         (absl::IsAborted(status) || absl::IsCancelled(status) ||
+          absl::IsFailedPrecondition(status));
 }
 
 enum class Phase { kOpen, kClosing, kAborted };
@@ -108,33 +135,28 @@ void KeepFirstError(absl::Status candidate, absl::Status* first) {
   }
 }
 
-a11::Task RunOnCurrentFiberOrSubmit(
-    absl::AnyInvocable<absl::Status() &&> work) {
-  if (thread::GetPerThreadFiberPtr() == nullptr) {
-    return a11::SubmitTask(std::move(work));
-  }
-  absl::Status status = std::move(work)();
-  return status.ok() ? a11::ReadyTask() : a11::FailedTask(std::move(status));
-}
-
 }  // namespace
 
+struct Session::DispatchFailure {
+  std::string element_type;
+  size_t element_index;
+  absl::Status status;
+};
+
 struct Session::StreamState {
-  StreamState(std::shared_ptr<net::WireStream> value, std::string value_id,
-              std::shared_ptr<actions::ActionLimiter> gate)
-      : stream(std::move(value)),
-        id(std::move(value_id)),
-        action_gate(std::move(gate)) {}
+  StreamState(std::shared_ptr<net::WireStream> value, std::string value_id)
+      : stream(std::move(value)), id(std::move(value_id)) {}
 
   // StreamState instances are owned by State and accessed only while the
   // owning State::mutex is held. The external guard cannot be expressed as a
   // member thread annotation without adding a second lock per stream.
   std::shared_ptr<net::WireStream> stream;
   std::string id;
-  std::shared_ptr<actions::ActionLimiter> action_gate;
   size_t outstanding_messages = 0;
   size_t outstanding_bytes = 0;
   std::deque<std::pair<data::WireMessage, size_t>> pending_messages;
+  thread::CondVar pump_cv;
+  bool pump_waiting = false;
   bool message_pump_running = false;
   std::function<void()> message_pump_cancel;
   bool accepting_messages = true;
@@ -151,7 +173,7 @@ struct Session::State {
         std::shared_ptr<actions::ActionLimiter> root,
         std::shared_ptr<actions::ActionLimiter> nested,
         OnSessionStreamMessage message_callback,
-        OnSessionStreamDone done_callback)
+        OnSessionStreamDone done_callback, bool default_dispatcher)
       : id(std::move(value_id)),
         headers(std::move(value_headers)),
         options(value_options),
@@ -162,24 +184,25 @@ struct Session::State {
         // service/internal/exception_guarded_callbacks.h.
         on_message(internal::GuardOnStreamMessage(std::move(message_callback))),
         on_done(internal::GuardOnStreamDone(std::move(done_callback))),
+        uses_default_dispatcher(default_dispatcher),
         root_limiter(std::move(root)),
         nested_limiter(std::move(nested)),
         deadline(value_options.deadline),
         no_stream_since(absl::Now()),
         done_promise(),
-        done_future(done_promise.future()),
-        changed(std::make_shared<thread::PermanentEvent>()) {}
-
-  ~State() { changed->Notify(); }
+        done_future(done_promise.future()) {}
 
   mutable thread::Mutex mu;
+  thread::CondVar changed;
   const std::string id;
   const data::ByteMap headers;
   const SessionOptions options;
-  std::shared_ptr<nodes::NodeMap> node_map ABSL_GUARDED_BY(mu);
-  std::shared_ptr<actions::ActionRegistry> action_registry ABSL_GUARDED_BY(mu);
+  mutable thread::internal::StripedRwLock config_lock;
+  std::shared_ptr<nodes::NodeMap> node_map;
+  std::shared_ptr<actions::ActionRegistry> action_registry;
   const OnSessionStreamMessage on_message;
   const OnSessionStreamDone on_done;
+  const bool uses_default_dispatcher;
   const std::shared_ptr<actions::ActionLimiter> root_limiter;
   const std::shared_ptr<actions::ActionLimiter> nested_limiter;
 
@@ -187,6 +210,7 @@ struct Session::State {
   absl::Status status ABSL_GUARDED_BY(mu);
   bool remote_closed ABSL_GUARDED_BY(mu) = false;
   bool destroyed ABSL_GUARDED_BY(mu) = false;
+  size_t changed_waiters ABSL_GUARDED_BY(mu) = 0;
   absl::Time deadline ABSL_GUARDED_BY(mu);
   std::optional<absl::Time> no_stream_since ABSL_GUARDED_BY(mu);
 
@@ -198,13 +222,36 @@ struct Session::State {
   size_t round_robin_index ABSL_GUARDED_BY(mu) = 0;
   size_t buffered_messages ABSL_GUARDED_BY(mu) = 0;
   size_t buffered_bytes ABSL_GUARDED_BY(mu) = 0;
-  absl::flat_hash_map<std::string, std::shared_ptr<actions::Action>> actions
-      ABSL_GUARDED_BY(mu);
   absl::flat_hash_set<std::string> retired_action_statuses ABSL_GUARDED_BY(mu);
+
+  // 16 cache-line-padded shards for active actions so concurrent per-RPC
+  // TrackAction/GetAction/UntrackAction never contend on a single lock or
+  // with stream message admission.
+  // Lock ordering: always acquire `mu` before any shard's `mu` when both are
+  // held, and acquire shards in ascending index order when iterating all.
+  static constexpr size_t kActionShards = 16;
+
+  struct alignas(128) ActionShard {
+    mutable thread::internal::SpinLock mu;
+    absl::flat_hash_map<std::string, std::shared_ptr<actions::Action>> actions
+        ABSL_GUARDED_BY(mu);
+  };
+
+  ActionShard& ShardForAction(std::string_view action_id) {
+    return action_shards[absl::HashOf(action_id) & (kActionShards - 1)];
+  }
+
+  const ActionShard& ShardForAction(std::string_view action_id) const {
+    return action_shards[absl::HashOf(action_id) & (kActionShards - 1)];
+  }
+
+  std::atomic<bool> accepting_actions{true};
+  std::atomic<bool> has_custom_action_ids{false};
+  std::atomic<size_t> active_action_count{0};
+  std::array<ActionShard, kActionShards> action_shards;
 
   a11::Promise<a11::Unit> done_promise ABSL_GUARDED_BY(mu);
   const a11::Task done_future;
-  std::shared_ptr<thread::PermanentEvent> changed ABSL_GUARDED_BY(mu);
 
   // Span covering the session lifetime. Each session is its own trace, pinned
   // (when possible) to the session id so external systems can correlate.
@@ -313,6 +360,7 @@ absl::Status Session::InitializeSession(
   if (session_id.empty()) {
     session_id = NewSessionId();
   }
+  const bool uses_default_dispatcher = !on_stream_message;
   OnSessionStreamMessage message_callback =
       on_stream_message
           ? std::move(on_stream_message)
@@ -337,7 +385,8 @@ absl::Status Session::InitializeSession(
   state_ = std::make_shared<State>(
       std::move(session_id), std::move(normalized), options,
       std::move(node_map), std::move(action_registry), std::move(root),
-      std::move(nested), std::move(message_callback), std::move(done_callback));
+      std::move(nested), std::move(message_callback), std::move(done_callback),
+      uses_default_dispatcher);
 
   {
     // Open the session span. Its trace id is pinned to the session id (a 32
@@ -358,29 +407,35 @@ absl::Status Session::InitializeSession(
       if (state == nullptr || session == nullptr) {
         return;
       }
-      absl::Time wake = absl::InfiniteFuture();
       bool deadline_due = false;
       bool no_stream_due = false;
-      std::shared_ptr<thread::PermanentEvent> changed;
       {
         thread::MutexLock lock(&state->mu);
-        if (state->phase != Phase::kOpen) {
-          return;
+        while (true) {
+          if (state->phase != Phase::kOpen || state->destroyed) {
+            return;
+          }
+          const absl::Time now = absl::Now();
+          deadline_due = state->deadline <= now;
+          no_stream_due =
+              state->stream_states.empty() &&
+              state->no_stream_since.has_value() &&
+              state->options.no_stream_timeout != absl::InfiniteDuration() &&
+              *state->no_stream_since + state->options.no_stream_timeout <= now;
+          if (deadline_due || no_stream_due) {
+            break;
+          }
+          absl::Time wake = state->deadline;
+          if (state->no_stream_since.has_value() &&
+              state->options.no_stream_timeout != absl::InfiniteDuration()) {
+            wake = std::min(wake, *state->no_stream_since +
+                                      state->options.no_stream_timeout);
+          }
+          if (state->changed.WaitCancelable(&state->mu, wake) ==
+              thread::WaitResult::kCancelled) {
+            return;
+          }
         }
-        wake = state->deadline;
-        if (state->no_stream_since.has_value() &&
-            state->options.no_stream_timeout != absl::InfiniteDuration()) {
-          wake = std::min(
-              wake, *state->no_stream_since + state->options.no_stream_timeout);
-        }
-        deadline_due = state->deadline <= absl::Now();
-        no_stream_due =
-            state->stream_states.empty() &&
-            state->no_stream_since.has_value() &&
-            state->options.no_stream_timeout != absl::InfiniteDuration() &&
-            *state->no_stream_since + state->options.no_stream_timeout <=
-                absl::Now();
-        changed = state->changed;
       }
       if (deadline_due) {
         session
@@ -396,24 +451,13 @@ absl::Status Session::InitializeSession(
             .IgnoreError();
         return;
       }
-      const int selected =
-          thread::SelectUntil(wake, {thread::OnCancel(), changed->OnEvent()});
-      if (selected == 0) {
-        return;
-      }
     }
   });
   return absl::OkStatus();
 }
 
 void Session::NotifyStateChanged() {
-  std::shared_ptr<thread::PermanentEvent> notify;
-  {
-    thread::MutexLock lock(&state_->mu);
-    notify = std::exchange(state_->changed,
-                           std::make_shared<thread::PermanentEvent>());
-  }
-  notify->Notify();
+  state_->changed.SignalAll();
 }
 
 absl::StatusOr<
@@ -448,7 +492,7 @@ std::string Session::GetId() const {
 }
 
 std::shared_ptr<nodes::NodeMap> Session::GetNodeMap() const {
-  thread::MutexLock lock(&state_->mu);
+  thread::internal::StripedReadLockGuard lock(&state_->config_lock);
   return state_->node_map;
 }
 
@@ -460,10 +504,17 @@ absl::Status Session::SetNodeMap(
   std::vector<std::shared_ptr<actions::Action>> actions;
   {
     thread::MutexLock lock(&state_->mu);
-    state_->node_map = node_map;
-    for (const auto& [unused, action] : state_->actions) {
-      (void)unused;
-      actions.push_back(action);
+    {
+      thread::internal::StripedWriteLockGuard config_guard(
+          &state_->config_lock);
+      state_->node_map = node_map;
+    }
+    for (auto& shard : state_->action_shards) {
+      thread::internal::SpinLockGuard actions_lock(&shard.mu);
+      for (const auto& [unused, action] : shard.actions) {
+        (void)unused;
+        actions.push_back(action);
+      }
     }
   }
   absl::Status first;
@@ -474,7 +525,7 @@ absl::Status Session::SetNodeMap(
 }
 
 std::shared_ptr<actions::ActionRegistry> Session::GetActionRegistry() const {
-  thread::MutexLock lock(&state_->mu);
+  thread::internal::StripedReadLockGuard lock(&state_->config_lock);
   return state_->action_registry;
 }
 
@@ -483,10 +534,17 @@ absl::Status Session::SetActionRegistry(
   std::vector<std::shared_ptr<actions::Action>> actions;
   {
     thread::MutexLock lock(&state_->mu);
-    state_->action_registry = registry;
-    for (const auto& [unused, action] : state_->actions) {
-      (void)unused;
-      actions.push_back(action);
+    {
+      thread::internal::StripedWriteLockGuard config_guard(
+          &state_->config_lock);
+      state_->action_registry = registry;
+    }
+    for (auto& shard : state_->action_shards) {
+      thread::internal::SpinLockGuard actions_lock(&shard.mu);
+      for (const auto& [unused, action] : shard.actions) {
+        (void)unused;
+        actions.push_back(action);
+      }
     }
   }
   absl::Status first;
@@ -498,15 +556,22 @@ absl::Status Session::SetActionRegistry(
 
 std::vector<std::pair<std::string, std::shared_ptr<actions::Action>>>
 Session::Actions() const {
-  thread::MutexLock lock(&state_->mu);
-  return {state_->actions.begin(), state_->actions.end()};
+  std::vector<std::pair<std::string, std::shared_ptr<actions::Action>>> result;
+  for (const auto& shard : state_->action_shards) {
+    thread::internal::SpinLockGuard lock(&shard.mu);
+    for (const auto& entry : shard.actions) {
+      result.push_back(entry);
+    }
+  }
+  return result;
 }
 
 absl::StatusOr<std::shared_ptr<actions::Action>> Session::GetAction(
     std::string_view action_id) const {
-  thread::MutexLock lock(&state_->mu);
-  const auto found = state_->actions.find(action_id);
-  if (found == state_->actions.end()) {
+  const auto& shard = state_->ShardForAction(action_id);
+  thread::internal::SpinLockGuard lock(&shard.mu);
+  const auto found = shard.actions.find(action_id);
+  if (found == shard.actions.end()) {
     return absl::NotFoundError(
         absl::StrCat("Action '", action_id, "' is not active in the Session"));
   }
@@ -529,8 +594,12 @@ absl::Status Session::ExpectRetiredActionStatus(std::string_view action_id) {
   if (state_->phase != Phase::kOpen) {
     return absl::FailedPreconditionError("The Session is not open");
   }
-  if (state_->actions.contains(action_id)) {
-    return absl::AlreadyExistsError("The Action is still tracked");
+  {
+    auto& shard = state_->ShardForAction(action_id);
+    thread::internal::SpinLockGuard actions_lock(&shard.mu);
+    if (shard.actions.contains(action_id)) {
+      return absl::AlreadyExistsError("The Action is still tracked");
+    }
   }
   if (!state_->retired_action_statuses.contains(action_id) &&
       state_->retired_action_statuses.size() >= 1024) {
@@ -553,8 +622,10 @@ absl::Status Session::AbandonCallAfterStreamDone(
       return absl::FailedPreconditionError(
           "Call abandonment requires its actual stream-done callback");
     }
-    const auto found = state_->actions.find(action_id);
-    if (found == state_->actions.end()) {
+    auto& shard = state_->ShardForAction(action_id);
+    thread::internal::SpinLockGuard actions_lock(&shard.mu);
+    const auto found = shard.actions.find(action_id);
+    if (found == shard.actions.end()) {
       return absl::NotFoundError("The outgoing Call is not tracked");
     }
     action = found->second;
@@ -609,14 +680,13 @@ absl::Status Session::AbandonCallAfterStreamDone(
 }
 
 bool Session::ConsumeRetiredActionStatus(std::string_view action_id) {
-  std::shared_ptr<nodes::NodeMap> nodes;
   {
     thread::MutexLock lock(&state_->mu);
     if (state_->retired_action_statuses.erase(action_id) == 0) {
       return false;
     }
-    nodes = state_->node_map;
   }
+  std::shared_ptr<nodes::NodeMap> nodes = GetNodeMap();
   const std::string prefix = absl::StrCat(action_id, "#");
   for (const auto& id : nodes->Ids()) {
     if (id.starts_with(prefix)) {
@@ -628,9 +698,9 @@ bool Session::ConsumeRetiredActionStatus(std::string_view action_id) {
 
 absl::Status Session::CancelAllActions() {
   std::vector<std::shared_ptr<actions::Action>> actions;
-  {
-    thread::MutexLock lock(&state_->mu);
-    for (const auto& [unused, action] : state_->actions) {
+  for (const auto& shard : state_->action_shards) {
+    thread::internal::SpinLockGuard lock(&shard.mu);
+    for (const auto& [unused, action] : shard.actions) {
       (void)unused;
       actions.push_back(action);
     }
@@ -647,6 +717,9 @@ a11::Task Session::AwaitAllActions(absl::Duration timeout) {
     return a11::FailedTask(
         absl::InvalidArgumentError("timeout must not be negative"));
   }
+  if (state_->active_action_count.load(std::memory_order_acquire) == 0) {
+    return a11::ReadyTask();
+  }
   std::shared_ptr<Session> self = shared_from_this();
   return a11::SubmitTask([self = std::move(self), timeout]() -> absl::Status {
     const absl::Time deadline = timeout == absl::InfiniteDuration()
@@ -656,9 +729,9 @@ a11::Task Session::AwaitAllActions(absl::Duration timeout) {
     std::vector<absl::Status> failures;
     while (true) {
       std::vector<std::shared_ptr<actions::Action>> pending;
-      {
-        thread::MutexLock lock(&self->state_->mu);
-        for (const auto& [unused, action] : self->state_->actions) {
+      for (const auto& shard : self->state_->action_shards) {
+        thread::internal::SpinLockGuard lock(&shard.mu);
+        for (const auto& [unused, action] : shard.actions) {
           (void)unused;
           if (observed.find(action.get()) == observed.end()) {
             pending.push_back(action);
@@ -670,11 +743,7 @@ a11::Task Session::AwaitAllActions(absl::Duration timeout) {
       }
       for (const auto& action : pending) {
         observed.insert(action.get());
-        const absl::Duration remaining =
-            deadline == absl::InfiniteFuture()
-                ? absl::InfiniteDuration()
-                : std::max(absl::ZeroDuration(), deadline - absl::Now());
-        if (absl::Status result = action->Wait(remaining).Await().status();
+        if (absl::Status result = action->Wait().Await(deadline).status();
             !result.ok()) {
           if (result.code() == absl::StatusCode::kDeadlineExceeded &&
               !action->IsDone()) {
@@ -704,23 +773,34 @@ a11::Task Session::AwaitAllActions(absl::Duration timeout) {
   });
 }
 
+bool Session::HasCustomActionIds() const {
+  return state_->has_custom_action_ids.load(std::memory_order_acquire);
+}
+
+void Session::MarkCustomActionId() {
+  state_->has_custom_action_ids.store(true, std::memory_order_release);
+}
+
 absl::Status Session::TrackAction(
     const std::shared_ptr<actions::Action>& action) {
   if (action == nullptr) {
     return absl::InvalidArgumentError("action must not be null");
   }
   const std::string id = action->GetId();
-  thread::MutexLock lock(&state_->mu);
-  if (state_->phase != Phase::kOpen || state_->remote_closed) {
+  auto& shard = state_->ShardForAction(id);
+  thread::internal::SpinLockGuard lock(&shard.mu);
+  if (!state_->accepting_actions.load(std::memory_order_acquire)) {
     return absl::FailedPreconditionError(
         "Session is no longer accepting Actions");
   }
-  const auto found = state_->actions.find(id);
-  if (found != state_->actions.end() && found->second != action) {
+  const auto [it, inserted] = shard.actions.try_emplace(id, action);
+  if (!inserted && it->second != action) {
     return absl::AlreadyExistsError(
         absl::StrCat("Action '", id, "' already exists in the Session"));
   }
-  state_->actions.insert_or_assign(id, action);
+  if (inserted) {
+    state_->active_action_count.fetch_add(1, std::memory_order_release);
+  }
   return absl::OkStatus();
 }
 
@@ -728,17 +808,30 @@ void Session::UntrackAction(const std::shared_ptr<actions::Action>& action) {
   if (action == nullptr) {
     return;
   }
+  const std::string id = action->GetId();
+  size_t remaining = 0;
+  {
+    auto& shard = state_->ShardForAction(id);
+    thread::internal::SpinLockGuard lock(&shard.mu);
+    const auto found = shard.actions.find(id);
+    if (found == shard.actions.end() || found->second != action) {
+      return;
+    }
+    shard.actions.erase(found);
+    remaining =
+        state_->active_action_count.fetch_sub(1, std::memory_order_acq_rel) - 1;
+  }
+  if (remaining > 0 ||
+      state_->accepting_actions.load(std::memory_order_acquire)) {
+    return;
+  }
   bool notify = false;
   bool should_finish = false;
   {
     thread::MutexLock lock(&state_->mu);
-    const auto found = state_->actions.find(action->GetId());
-    if (found == state_->actions.end() || found->second != action) {
-      return;
-    }
-    state_->actions.erase(found);
     const bool closing = state_->phase != Phase::kOpen || state_->remote_closed;
-    if (closing && state_->actions.empty()) {
+    if (closing &&
+        state_->active_action_count.load(std::memory_order_acquire) == 0) {
       notify = true;
       should_finish = state_->stream_states.empty() && !state_->destroyed;
     }
@@ -751,10 +844,31 @@ void Session::UntrackAction(const std::shared_ptr<actions::Action>& action) {
   }
 }
 
+void Session::UntrackActionAndExpectRetiredStatus(
+    const std::shared_ptr<actions::Action>& action) {
+  if (action == nullptr) {
+    return;
+  }
+  const std::string id = action->GetId();
+  {
+    thread::MutexLock lock(&state_->mu);
+    if (state_->phase == Phase::kOpen &&
+        !state_->retired_action_statuses.contains(id) &&
+        state_->retired_action_statuses.size() < 1024) {
+      state_->retired_action_statuses.emplace(id);
+    }
+  }
+  UntrackAction(action);
+}
+
 std::shared_ptr<actions::ActionLimiter> Session::GetActionLimiter(
     bool nested) const {
   thread::MutexLock lock(&state_->mu);
   return nested ? state_->nested_limiter : state_->root_limiter;
+}
+
+size_t Session::MaxSingleMessageSize() const {
+  return state_->options.max_single_message_size;
 }
 
 a11::Future<std::uint32_t> Session::DispatchNodeFragment(
@@ -763,11 +877,23 @@ a11::Future<std::uint32_t> Session::DispatchNodeFragment(
   if (!validation.ok()) {
     return a11::FailedFuture<std::uint32_t>(validation);
   }
+  return DispatchNodeFragmentValidated(std::move(fragment));
+}
+
+a11::Future<std::uint32_t> Session::DispatchNodeFragmentValidated(
+    data::NodeFragment fragment,
+    const std::shared_ptr<nodes::NodeMap>& cached_node_map) {
+  if (fragment.id.empty()) {
+    return a11::FailedFuture<std::uint32_t>(
+        absl::InvalidArgumentError("NodeFragment id must not be empty"));
+  }
+  const std::shared_ptr<nodes::NodeMap> node_map =
+      cached_node_map != nullptr ? cached_node_map : GetNodeMap();
   if (const auto* reference = std::get_if<data::NodeRef>(&fragment.data);
       reference != nullptr && !reference->storage.has_value() &&
       reference->length != 0 &&
       reference->id.starts_with(actions::kReferenceMirrorPrefix)) {
-    auto expected = GetNodeMap()->Get(reference->id);
+    auto expected = node_map->GetValidated(reference->id);
     if (!expected.ok()) {
       return a11::FailedFuture<std::uint32_t>(expected.status());
     }
@@ -851,10 +977,9 @@ a11::Future<std::uint32_t> Session::DispatchNodeFragment(
       sets_dispatch_status =
           fast_special->second == actions::kActionDispatchStatusOutput;
     }
-    std::shared_ptr<nodes::NodeMap> node_map = GetNodeMap();
     absl::StatusOr<std::shared_ptr<nodes::AsyncNode>> node =
-        sets_dispatch_status ? node_map->GetIfExists(fragment.id)
-                             : node_map->Get(fragment.id);
+        sets_dispatch_status ? node_map->GetIfExistsValidated(fragment.id)
+                             : node_map->GetValidated(fragment.id);
     if (!node.ok()) {
       return a11::FailedFuture<std::uint32_t>(node.status());
     }
@@ -863,12 +988,32 @@ a11::Future<std::uint32_t> Session::DispatchNodeFragment(
       action->SetDispatchStatus(*protocol_status);
       return a11::CompletedFuture<std::uint32_t>(fallback_seq);
     }
-    if ((*node)->GetWriterAbortStatus().has_value()) {
+    if ((*node)->GetWriterAbortStatus().has_value() ||
+        (*node)->WasWriterCancelled()) {
       return a11::CompletedFuture<std::uint32_t>(fallback_seq);
     }
     std::shared_ptr<nodes::AsyncNode> owned = *std::move(node);
+    a11::Future<std::uint32_t> stored_future =
+        owned->PutFragmentValidated(std::move(fragment));
+    if (stored_future.IsReady()) {
+      absl::StatusOr<std::uint32_t> stored = stored_future.Await();
+      if (!stored.ok()) {
+        if (IsLocalAbortWriteConflict(owned, stored.status())) {
+          return a11::CompletedFuture<std::uint32_t>(fallback_seq);
+        }
+        return a11::FailedFuture<std::uint32_t>(stored.status());
+      }
+      if (action != nullptr) {
+        if (sets_dispatch_status) {
+          action->SetDispatchStatus(*protocol_status);
+        } else {
+          action->SetCompletionStatus(*protocol_status);
+        }
+      }
+      return a11::CompletedFuture<std::uint32_t>(*stored);
+    }
     return a11::ThenAfterWaiting(
-        owned->PutFragment(std::move(fragment)), absl::InfiniteFuture(),
+        std::move(stored_future), absl::InfiniteFuture(),
         [owned, fallback_seq, action = std::move(action),
          protocol_status = std::move(protocol_status),
          sets_dispatch_status](const absl::StatusOr<std::uint32_t>& stored)
@@ -877,9 +1022,7 @@ a11::Future<std::uint32_t> Session::DispatchNodeFragment(
             // A write refused because the writer was aborted is not this
             // dispatch's failure: the peer is told through the abort, and the
             // fragment is accounted for. Same rule as the fiber path had.
-            const std::optional<absl::Status> abort =
-                owned->GetWriterAbortStatus();
-            if (abort.has_value() && *abort == stored.status()) {
+            if (IsLocalAbortWriteConflict(owned, stored.status())) {
               return fallback_seq;
             }
             return stored.status();
@@ -911,7 +1054,7 @@ a11::Future<std::uint32_t> Session::DispatchNodeFragment(
     // Its later closure marker carries no data and must not recreate them.
     if (close_marker && fast_special.has_value() &&
         absl::IsNotFound(GetAction(fast_special->first).status()) &&
-        !GetNodeMap()->Contains(fragment.id)) {
+        !node_map->Contains(fragment.id)) {
       return a11::CompletedFuture<std::uint32_t>(fragment.seq.value_or(0));
     }
     if (!close_marker && carried->ok()) {
@@ -923,7 +1066,7 @@ a11::Future<std::uint32_t> Session::DispatchNodeFragment(
     // would have materialised its node, and dropping it hangs the reader for
     // good. The fiber path's own note explains this at length.
     absl::StatusOr<std::shared_ptr<nodes::AsyncNode>> node =
-        GetNodeMap()->Get(fragment.id);
+        node_map->GetValidated(fragment.id);
     if (!node.ok()) {
       return a11::FailedFuture<std::uint32_t>(node.status());
     }
@@ -937,13 +1080,20 @@ a11::Future<std::uint32_t> Session::DispatchNodeFragment(
         return a11::FailedFuture<std::uint32_t>(writable.status());
       }
       if ((*node)->GetWriterAbortStatus().has_value() ||
-          (!*writable && !close_marker)) {
+          (*node)->WasWriterCancelled() || (!*writable && !close_marker)) {
         return a11::CompletedFuture<std::uint32_t>(seq);
       }
       const bool normal_close = close_marker && carried->ok();
       a11::Task applied =
           normal_close ? (*node)->Close() : (*node)->AbortWithStatus(*carried);
-      return a11::Then(applied,
+      if (applied.IsReady()) {
+        const absl::Status done = applied.Await().status();
+        if (!done.ok() && !IsLocalTerminalConflict(*node, done, normal_close)) {
+          return a11::FailedFuture<std::uint32_t>(done);
+        }
+        return a11::CompletedFuture<std::uint32_t>(seq);
+      }
+      return a11::Then(std::move(applied),
                        [seq, normal_close,
                         mirror = *node](const absl::StatusOr<a11::Unit>& done)
                            -> absl::StatusOr<std::uint32_t> {
@@ -986,7 +1136,8 @@ a11::Future<std::uint32_t> Session::DispatchNodeFragment(
         return seq;
       }
       ABSL_RETURN_IF_ERROR(mirror->IsWritable().Await().status());
-      if (mirror->GetWriterAbortStatus().has_value()) {
+      if (mirror->GetWriterAbortStatus().has_value() ||
+          mirror->WasWriterCancelled()) {
         return seq;
       }
       const bool normal_close = closed.ok();
@@ -1045,7 +1196,8 @@ a11::Future<std::uint32_t> Session::DispatchNodeFragment(
             "An ordinary node cannot be aborted with an OK status");
       }
       ABSL_ASSIGN_OR_RETURN(bool writable, node->IsWritable().Await());
-      if (writable && !node->GetWriterAbortStatus().has_value()) {
+      if (writable && !node->GetWriterAbortStatus().has_value() &&
+          !node->WasWriterCancelled()) {
         const auto applied = node->AbortWithStatus(decoded).Await().status();
         if (!applied.ok() && !IsLocalTerminalConflict(node, applied, false)) {
           return applied;
@@ -1053,13 +1205,13 @@ a11::Future<std::uint32_t> Session::DispatchNodeFragment(
       }
       return fragment.seq.value_or(0);
     }
-    if (node->GetWriterAbortStatus().has_value()) {
+    if (node->GetWriterAbortStatus().has_value() ||
+        node->WasWriterCancelled()) {
       return fragment.seq.value_or(0);
     }
     absl::StatusOr<std::uint32_t> stored = node->PutFragment(fragment).Await();
     if (!stored.ok()) {
-      const std::optional<absl::Status> abort = node->GetWriterAbortStatus();
-      if (abort.has_value() && *abort == stored.status()) {
+      if (IsLocalAbortWriteConflict(node, stored.status())) {
         return fragment.seq.value_or(0);
       }
       return stored.status();
@@ -1082,179 +1234,292 @@ a11::Task Session::DispatchActionMessage(
   if (!validation.ok()) {
     return a11::FailedTask(validation);
   }
+  if (thread::GetPerThreadFiberPtr() != nullptr) {
+    absl::Status status = DispatchActionMessageValidated(
+        std::move(message), std::move(origin_stream));
+    return status.ok() ? a11::ReadyTask() : a11::FailedTask(std::move(status));
+  }
   std::shared_ptr<Session> self = shared_from_this();
-  return RunOnCurrentFiberOrSubmit([self = std::move(self),
-                                    message = std::move(message),
-                                    origin_stream =
-                                        std::move(origin_stream)]() mutable
-                                       -> absl::Status {
-    if (message.name == actions::kCancelActionName) {
-      std::optional<std::string> action_id;
+  return a11::SubmitTask([self = std::move(self), message = std::move(message),
+                          origin_stream = std::move(origin_stream)]() mutable {
+    return self->DispatchActionMessageValidated(std::move(message),
+                                                std::move(origin_stream));
+  });
+}
+
+struct Session::PiggybackIndex {
+  absl::flat_hash_map<std::string_view, absl::InlinedVector<size_t, 2>>
+      by_node_id;
+};
+
+absl::Status Session::DispatchActionMessageValidated(
+    data::ActionMessage message, std::shared_ptr<net::WireStream> origin_stream,
+    const std::shared_ptr<nodes::NodeMap>& cached_node_map,
+    std::vector<data::NodeFragment>* absl_nullable piggybacked_fragments,
+    absl::InlinedVector<std::uint8_t, 8>* absl_nullable dispatched_flags,
+    std::vector<DispatchFailure>* absl_nullable pre_dispatch_failures,
+    const PiggybackIndex* absl_nullable piggybacked_index) {
+  if (message.name == actions::kCancelActionName) {
+    std::optional<std::string> action_id;
+    for (const auto& [name, value] : message.headers) {
+      if (absl::AsciiStrToLower(name) == actions::kCancelActionHeader) {
+        action_id = value;
+        break;
+      }
+    }
+    if (!action_id.has_value()) {
+      return absl::InvalidArgumentError(
+          "Cancel Action requires the __action header");
+    }
+    ABSL_RETURN_IF_ERROR(data::ValidateName(*action_id));
+    absl::StatusOr<std::shared_ptr<actions::Action>> action =
+        GetAction(*action_id);
+    if (action.ok()) {
+      const bool acknowledge = origin_stream != nullptr &&
+                               origin_stream != (*action)->GetStream() &&
+                               (*action)->HasBeenRun();
+      ABSL_RETURN_IF_ERROR((*action)->Cancel());
+      if (acknowledge) {
+        // Recovery can cancel a retained Run through another Session
+        // stream while its original transport is still blackholed.
+        // Return completion to this cancellation's origin after cleanup;
+        // rebinding the live ports would replay unrelated payloads.
+        auto retired = (*action)->WaitForCleanup();
+        retired.OnReady([active = *action, origin_stream, id = *action_id](
+                            const absl::StatusOr<a11::Unit>& done) {
+          auto status = actions::StatusToChunk(done.ok() ? active->GetStatus()
+                                                         : done.status());
+          auto node_id =
+              actions::Action::MakeNodeId(id, actions::kActionStatusOutput);
+          if (!status.ok() || !node_id.ok()) {
+            return;
+          }
+          origin_stream
+              ->Send({.node_fragments = {{.id = *std::move(node_id),
+                                          .data = *std::move(status),
+                                          .seq = 0,
+                                          .continued = false}}})
+              .IgnoreError();
+        });
+      }
+      return absl::OkStatus();
+    }
+    if (action.status().code() == absl::StatusCode::kNotFound) {
+      return absl::OkStatus();
+    }
+    return action.status();
+  }
+
+  absl::Status dispatch_status;
+  bool unknown_action = false;
+  bool action_has_no_handler = false;
+  bool coalescing_started = false;
+  std::shared_ptr<actions::Action> created_action;
+  std::shared_ptr<actions::ActionRegistry> registry;
+  {
+    thread::MutexLock lock(&state_->mu);
+    if (state_->phase != Phase::kOpen || state_->remote_closed) {
+      dispatch_status = absl::FailedPreconditionError(
+          "Session is no longer accepting Actions");
+    } else {
+      registry = GetActionRegistry();
+      if (registry == nullptr) {
+        dispatch_status =
+            absl::FailedPreconditionError("Session has no ActionRegistry");
+      } else {
+        auto& shard = state_->ShardForAction(message.id);
+        thread::internal::SpinLockGuard actions_lock(&shard.mu);
+        if (shard.actions.find(message.id) != shard.actions.end()) {
+          dispatch_status =
+              absl::AlreadyExistsError("Action already exists in the Session");
+        }
+      }
+    }
+  }
+  if (dispatch_status.ok()) {
+    const std::shared_ptr<nodes::NodeMap>& effective_node_map =
+        cached_node_map != nullptr ? cached_node_map : GetNodeMap();
+    absl::StatusOr<std::shared_ptr<actions::Action>> action =
+        registry->MakeAction(message.name, message.id, effective_node_map,
+                             origin_stream, shared_from_this());
+    if (!action.ok()) {
+      dispatch_status = action.status();
+      unknown_action = absl::IsNotFound(dispatch_status);
+    } else {
+      created_action = *std::move(action);
+      dispatch_status = created_action->MapPortsFromValidatedMessage(message);
       for (const auto& [name, value] : message.headers) {
-        if (absl::AsciiStrToLower(name) == actions::kCancelActionHeader) {
-          action_id = value;
+        if (!dispatch_status.ok()) {
           break;
         }
+        dispatch_status = created_action->SetHeader(name, value);
       }
-      if (!action_id.has_value()) {
-        return absl::InvalidArgumentError(
-            "Cancel Action requires the __action header");
+      if (dispatch_status.ok()) {
+        dispatch_status = registry->ResolveAuthorization(created_action);
       }
-      ABSL_RETURN_IF_ERROR(data::ValidateName(*action_id));
-      absl::StatusOr<std::shared_ptr<actions::Action>> action =
-          self->GetAction(*action_id);
-      if (action.ok()) {
-        const bool acknowledge = origin_stream != nullptr &&
-                                 origin_stream != (*action)->GetStream() &&
-                                 (*action)->HasBeenRun();
-        ABSL_RETURN_IF_ERROR((*action)->Cancel());
-        if (acknowledge) {
-          // Recovery can cancel a retained Run through another Session
-          // stream while its original transport is still blackholed.
-          // Return completion to this cancellation's origin after cleanup;
-          // rebinding the live ports would replay unrelated payloads.
-          auto retired = (*action)->WaitForCleanup();
-          retired.OnReady([active = *action, origin_stream, id = *action_id](
-                              const absl::StatusOr<a11::Unit>& done) {
-            auto status = actions::StatusToChunk(done.ok() ? active->GetStatus()
-                                                           : done.status());
-            auto node_id =
-                actions::Action::MakeNodeId(id, actions::kActionStatusOutput);
-            if (!status.ok() || !node_id.ok()) {
-              return;
+      if (dispatch_status.ok()) {
+        (void)created_action->ClearInputsAfterRun();
+        (void)created_action->ClearOutputsAfterRun();
+        // The receiver applies its own input autofills (which may differ
+        // from the caller's) before running and before this WireMessage's
+        // node fragments are dispatched.
+        dispatch_status = created_action->ApplyInputAutofills();
+        if (dispatch_status.ok()) {
+          action_has_no_handler = !created_action->HasHandler();
+          bool pre_dispatch_failed = false;
+          if (!action_has_no_handler && piggybacked_fragments != nullptr &&
+              dispatched_flags != nullptr && pre_dispatch_failures != nullptr &&
+              !created_action->HasInputAutofills() && !message.inputs.empty()) {
+            // Deliver piggybacked fragments targeting this action's mapped
+            // inputs ahead of Run() so synchronous handlers read them inline
+            // without suspending.
+            auto dispatch_piggybacked = [&](size_t frag_index) {
+              if ((*dispatched_flags)[frag_index] != 0) {
+                return;
+              }
+              (*dispatched_flags)[frag_index] = 1;
+              absl::Status frag_status =
+                  DispatchNodeFragmentValidated(
+                      std::move((*piggybacked_fragments)[frag_index]),
+                      effective_node_map)
+                      .Await()
+                      .status();
+              if (!frag_status.ok()) {
+                pre_dispatch_failed = true;
+                pre_dispatch_failures->push_back(DispatchFailure{
+                    .element_type = "node_fragment",
+                    .element_index = frag_index,
+                    .status = std::move(frag_status),
+                });
+              }
+            };
+            if (piggybacked_index != nullptr) {
+              if (message.inputs.size() == 1) {
+                const auto it =
+                    piggybacked_index->by_node_id.find(message.inputs[0].id);
+                if (it != piggybacked_index->by_node_id.end()) {
+                  for (const size_t frag_index : it->second) {
+                    dispatch_piggybacked(frag_index);
+                  }
+                }
+              } else {
+                absl::InlinedVector<size_t, 8> matched_indices;
+                for (const data::Port& port : message.inputs) {
+                  const auto it = piggybacked_index->by_node_id.find(port.id);
+                  if (it != piggybacked_index->by_node_id.end()) {
+                    matched_indices.insert(matched_indices.end(),
+                                           it->second.begin(),
+                                           it->second.end());
+                  }
+                }
+                std::sort(matched_indices.begin(), matched_indices.end());
+                for (const size_t frag_index : matched_indices) {
+                  dispatch_piggybacked(frag_index);
+                }
+              }
+            } else {
+              for (size_t index = 0; index < piggybacked_fragments->size();
+                   ++index) {
+                if ((*dispatched_flags)[index] != 0) {
+                  continue;
+                }
+                const std::string& frag_id = (*piggybacked_fragments)[index].id;
+                bool matches_input = false;
+                for (const data::Port& port : message.inputs) {
+                  if (port.id == frag_id) {
+                    matches_input = true;
+                    break;
+                  }
+                }
+                if (!matches_input) {
+                  continue;
+                }
+                dispatch_piggybacked(index);
+              }
             }
-            origin_stream
-                ->Send({.node_fragments = {{.id = *std::move(node_id),
-                                            .data = *std::move(status),
-                                            .seq = 0,
-                                            .continued = false}}})
-                .IgnoreError();
-          });
-        }
-        return absl::OkStatus();
-      }
-      if (action.status().code() == absl::StatusCode::kNotFound) {
-        return absl::OkStatus();
-      }
-      return action.status();
-    }
-
-    absl::Status dispatch_status;
-    bool unknown_action = false;
-    bool action_has_no_handler = false;
-    std::shared_ptr<actions::ActionRegistry> registry;
-    {
-      thread::MutexLock lock(&self->state_->mu);
-      if (self->state_->phase != Phase::kOpen || self->state_->remote_closed) {
-        dispatch_status = absl::FailedPreconditionError(
-            "Session is no longer accepting Actions");
-      } else if (self->state_->actions.find(message.id) !=
-                 self->state_->actions.end()) {
-        dispatch_status =
-            absl::AlreadyExistsError("Action already exists in the Session");
-      } else {
-        registry = self->state_->action_registry;
-        if (registry == nullptr) {
-          dispatch_status =
-              absl::FailedPreconditionError("Session has no ActionRegistry");
-        }
-      }
-    }
-    if (dispatch_status.ok()) {
-      absl::StatusOr<std::shared_ptr<actions::Action>> action =
-          registry->MakeAction(message.name, message.id, self->GetNodeMap(),
-                               origin_stream, self);
-      if (!action.ok()) {
-        dispatch_status = action.status();
-        unknown_action = absl::IsNotFound(dispatch_status);
-      } else {
-        dispatch_status = (*action)->MapPortsFromValidatedMessage(message);
-        for (const auto& [name, value] : message.headers) {
-          if (!dispatch_status.ok()) {
-            break;
           }
-          dispatch_status = (*action)->SetHeader(name, value);
-        }
-        if (dispatch_status.ok()) {
-          dispatch_status = registry->ResolveAuthorization(*action);
-        }
-        if (dispatch_status.ok()) {
-          (void)(*action)->ClearInputsAfterRun();
-          (void)(*action)->ClearOutputsAfterRun();
-          // The receiver applies its own input autofills (which may differ
-          // from the caller's) before running and before this WireMessage's
-          // node fragments are dispatched.
-          dispatch_status = (*action)->ApplyInputAutofills();
-          if (dispatch_status.ok()) {
-            action_has_no_handler = !(*action)->HasHandler();
-            absl::StatusOr<std::shared_ptr<actions::Action>> started =
-                (*action)->Run();
-            dispatch_status = started.status();
+          if (!action_has_no_handler && origin_stream != nullptr &&
+              !pre_dispatch_failed) {
+            created_action->BeginCoalescedDispatch(
+                origin_stream, state_->options.max_single_message_size);
+            coalescing_started = true;
+          }
+          absl::StatusOr<std::shared_ptr<actions::Action>> started =
+              created_action->Run();
+          dispatch_status = started.status();
+          if (!dispatch_status.ok() && coalescing_started) {
+            created_action->AbortCoalescedDispatch();
+            coalescing_started = false;
+          } else if (dispatch_status.ok() && pre_dispatch_failed) {
+            created_action->Cancel().IgnoreError();
           }
         }
       }
     }
+  }
 
-    if (origin_stream != nullptr) {
-      if (!dispatch_status.ok()) {
-        const auto reason =
-            unknown_action          ? actions::kUnknownActionDispatchReason
-            : action_has_no_handler ? actions::kDisabledActionDispatchReason
-                                    : actions::kOtherDispatchReason;
-        auto details = StatusDetails(dispatch_status);
-        if (!details.is_array()) {
-          details = nlohmann::json::array();
-        }
-        details.push_back(
-            {{"type", actions::kDispatchRejectedPayload}, {"reason", reason}});
-        dispatch_status = MakeStatus(dispatch_status.code(),
-                                     dispatch_status.message(), details);
-        dispatch_status.SetPayload(actions::kDispatchRejectedPayload,
-                                   absl::Cord(reason));
+  if (origin_stream != nullptr) {
+    if (dispatch_status.ok() && coalescing_started) {
+      return created_action->FinishCoalescedDispatch(origin_stream);
+    }
+    if (!dispatch_status.ok()) {
+      const auto reason = unknown_action ? actions::kUnknownActionDispatchReason
+                          : action_has_no_handler
+                              ? actions::kDisabledActionDispatchReason
+                              : actions::kOtherDispatchReason;
+      auto details = StatusDetails(dispatch_status);
+      if (!details.is_array()) {
+        details = nlohmann::json::array();
       }
-      ABSL_ASSIGN_OR_RETURN(data::Chunk chunk,
-                            actions::StatusToChunk(dispatch_status));
-      ABSL_ASSIGN_OR_RETURN(
-          std::string dispatch_id,
-          actions::Action::MakeNodeId(message.id,
-                                      actions::kActionDispatchStatusOutput));
-      data::WireMessage report;
+      details.push_back(
+          {{"type", actions::kDispatchRejectedPayload}, {"reason", reason}});
+      dispatch_status = MakeStatus(dispatch_status.code(),
+                                   dispatch_status.message(), details);
+      dispatch_status.SetPayload(actions::kDispatchRejectedPayload,
+                                 absl::Cord(reason));
+    }
+    ABSL_ASSIGN_OR_RETURN(data::Chunk chunk,
+                          actions::StatusToChunk(dispatch_status));
+    ABSL_ASSIGN_OR_RETURN(
+        std::string dispatch_id,
+        actions::Action::MakeNodeId(message.id,
+                                    actions::kActionDispatchStatusOutput));
+    data::WireMessage report;
+    report.node_fragments.push_back(data::NodeFragment{
+        .id = dispatch_id,
+        .data = chunk,
+        .seq = 0,
+        .continued = false,
+    });
+    if (!dispatch_status.ok()) {
+      for (const auto& port : message.outputs) {
+        report.node_fragments.push_back(data::NodeFragment{
+            .id = port.id, .data = chunk, .seq = 0, .continued = false});
+      }
+      ABSL_ASSIGN_OR_RETURN(std::string status_id,
+                            actions::Action::MakeNodeId(
+                                message.id, actions::kActionStatusOutput));
       report.node_fragments.push_back(data::NodeFragment{
-          .id = dispatch_id,
+          .id = status_id,
           .data = chunk,
           .seq = 0,
           .continued = false,
       });
-      if (!dispatch_status.ok()) {
-        for (const auto& port : message.outputs) {
-          report.node_fragments.push_back(data::NodeFragment{
-              .id = port.id, .data = chunk, .seq = 0, .continued = false});
-        }
-        ABSL_ASSIGN_OR_RETURN(std::string status_id,
-                              actions::Action::MakeNodeId(
-                                  message.id, actions::kActionStatusOutput));
-        report.node_fragments.push_back(data::NodeFragment{
-            .id = status_id,
-            .data = chunk,
-            .seq = 0,
-            .continued = false,
-        });
-        ABSL_ASSIGN_OR_RETURN(auto closed,
-                              data::MakeStatusChunk(absl::OkStatus(), true));
-        report.node_fragments.push_back(data::NodeFragment{
-            .id = std::move(status_id),
-            .data = std::move(closed),
-            .seq = 0,
-            .continued = false,
-        });
-      }
-      ABSL_RETURN_IF_ERROR(origin_stream->Send(std::move(report)));
-      // A successfully reported dispatch failure is local to the Action,
-      // not a reason to abort its shared stream.
-      return absl::OkStatus();
+      ABSL_ASSIGN_OR_RETURN(auto closed,
+                            data::MakeStatusChunk(absl::OkStatus(), true));
+      report.node_fragments.push_back(data::NodeFragment{
+          .id = std::move(status_id),
+          .data = std::move(closed),
+          .seq = 0,
+          .continued = false,
+      });
     }
-    return dispatch_status;
-  });
+    ABSL_RETURN_IF_ERROR(origin_stream->Send(std::move(report)));
+    // A successfully reported dispatch failure is local to the Action,
+    // not a reason to abort its shared stream.
+    return absl::OkStatus();
+  }
+  return dispatch_status;
 }
 
 a11::Task Session::DispatchAction(
@@ -1284,74 +1549,332 @@ a11::Task Session::DispatchWireMessage(
       !validation_status.ok()) {
     return a11::FailedTask(validation_status);
   }
-
+  if (thread::GetPerThreadFiberPtr() != nullptr) {
+    absl::Status status =
+        DispatchWireMessageImpl(std::move(message), std::move(origin_stream));
+    return status.ok() ? a11::ReadyTask() : a11::FailedTask(std::move(status));
+  }
   std::shared_ptr<Session> self = shared_from_this();
-  return RunOnCurrentFiberOrSubmit([self = std::move(self),
-                                    message = std::move(message),
-                                    origin_stream =
-                                        std::move(origin_stream)]() mutable
-                                       -> absl::Status {
-    struct DispatchFailure {
-      std::string element_type;
-      size_t element_index;
-      absl::Status status;
-    };
-    std::vector<DispatchFailure> failures;
-    // Actions are dispatched before node fragments so a receiver applies
-    // its own input autofills (and closes those inputs) ahead of any
-    // fragments in the same WireMessage that target them.
-    for (size_t index = 0; index < message.actions.size(); ++index) {
-      data::ActionMessage& action = message.actions[index];
-      absl::Status status =
-          self->DispatchActionMessage(std::move(action), origin_stream)
-              .Await()
-              .status();
-      if (!status.ok()) {
-        failures.push_back(DispatchFailure{
-            .element_type = "action_message",
-            .element_index = index,
-            .status = std::move(status),
-        });
+  return a11::SubmitTask([self = std::move(self), message = std::move(message),
+                          origin_stream = std::move(origin_stream)]() mutable {
+    return self->DispatchWireMessageImpl(std::move(message),
+                                         std::move(origin_stream));
+  });
+}
+
+absl::Status Session::DispatchWireMessageImpl(
+    data::WireMessage message, std::shared_ptr<net::WireStream> origin_stream) {
+  std::vector<DispatchFailure> failures;
+  std::vector<DispatchFailure> fragment_failures;
+  absl::InlinedVector<std::uint8_t, 8> dispatched_flags;
+
+  const std::shared_ptr<nodes::NodeMap> cached_node_map = GetNodeMap();
+  // Actions are dispatched before node fragments so a receiver applies
+  // its own input autofills (and closes those inputs) ahead of any
+  // fragments in the same WireMessage that target them.
+  const bool try_piggyback =
+      !message.actions.empty() && !message.node_fragments.empty();
+  std::optional<PiggybackIndex> piggybacked_index;
+  if (try_piggyback) {
+    dispatched_flags.assign(message.node_fragments.size(), 0);
+    if (message.actions.size() > 1) {
+      piggybacked_index.emplace();
+      piggybacked_index->by_node_id.reserve(message.node_fragments.size());
+      for (size_t frag_idx = 0; frag_idx < message.node_fragments.size();
+           ++frag_idx) {
+        piggybacked_index->by_node_id[message.node_fragments[frag_idx].id]
+            .push_back(frag_idx);
       }
     }
-    // Fragments for *different* nodes are independent, and one WireMessage
-    // routinely carries many of them:
-    std::vector<std::string> group_order;
-    absl::flat_hash_map<std::string, std::vector<size_t>> groups;
-    for (size_t index = 0; index < message.node_fragments.size(); ++index) {
-      const std::string& id = message.node_fragments[index].id;
-      auto [entry, fresh] = groups.try_emplace(id);
-      if (fresh) {
-        group_order.push_back(id);
+  }
+  const bool batch_action_replies =
+      message.actions.size() > 1 && origin_stream != nullptr;
+  if (batch_action_replies) {
+    origin_stream->BeginSendBatch();
+  }
+  size_t actions_in_batch = 0;
+  for (size_t index = 0; index < message.actions.size(); ++index) {
+    data::ActionMessage& action = message.actions[index];
+    absl::Status status = DispatchActionMessageValidated(
+        std::move(action), origin_stream, cached_node_map,
+        try_piggyback ? &message.node_fragments : nullptr,
+        try_piggyback ? &dispatched_flags : nullptr,
+        try_piggyback ? &fragment_failures : nullptr,
+        piggybacked_index.has_value() ? &*piggybacked_index : nullptr);
+    if (!status.ok()) {
+      failures.push_back(DispatchFailure{
+          .element_type = "action_message",
+          .element_index = index,
+          .status = std::move(status),
+      });
+    }
+    ++actions_in_batch;
+    if (batch_action_replies && actions_in_batch >= 32 &&
+        index + 1 < message.actions.size()) {
+      origin_stream->EndSendBatch();
+      origin_stream->BeginSendBatch();
+      actions_in_batch = 0;
+    }
+  }
+  if (batch_action_replies) {
+    origin_stream->EndSendBatch();
+  }
+
+  auto record_fragment_error = [&](size_t index, std::string_view fragment_id,
+                                   absl::Status status) {
+    // A rejected write to an Action input (e.g. a caller trying to
+    // populate a receiver-autofilled, now-closed input) cancels the
+    // owning Action so the failure propagates back to the caller.
+    const size_t separator = fragment_id.find('#');
+    if (separator != std::string_view::npos) {
+      CancelAction(fragment_id.substr(0, separator)).IgnoreError();
+    }
+    fragment_failures.push_back(DispatchFailure{
+        .element_type = "node_fragment",
+        .element_index = index,
+        .status = std::move(status),
+    });
+  };
+
+  size_t remaining_count = 0;
+  size_t single_index = 0;
+  if (try_piggyback) {
+    for (size_t index = 0; index < dispatched_flags.size(); ++index) {
+      if (dispatched_flags[index] == 0) {
+        single_index = index;
+        ++remaining_count;
       }
-      entry->second.push_back(index);
+    }
+  } else {
+    remaining_count = message.node_fragments.size();
+    single_index = 0;
+  }
+
+  if (remaining_count == 1) {
+    // Single-fragment zero-allocation fast path.
+    data::NodeFragment& fragment = message.node_fragments[single_index];
+    char id_buf[256];
+    std::string id_overflow;
+    std::string_view fragment_id;
+    if (fragment.id.size() <= sizeof(id_buf)) {
+      std::memcpy(id_buf, fragment.id.data(), fragment.id.size());
+      fragment_id = std::string_view(id_buf, fragment.id.size());
+    } else {
+      id_overflow = fragment.id;
+      fragment_id = id_overflow;
+    }
+    absl::Status status =
+        DispatchNodeFragmentValidated(std::move(fragment), cached_node_map)
+            .Await()
+            .status();
+    if (!status.ok()) {
+      record_fragment_error(single_index, fragment_id, std::move(status));
+    }
+  } else if (remaining_count > 1) {
+    // Inline synchronous fast path for N > 1 fragments: deliver ready sync
+    // fragments directly in element order with zero map/vector/closure
+    // allocations or fiber spawns; only materialize async node groups when a
+    // fragment actually suspends.
+    struct AsyncNodeGroup {
+      size_t head_index = 0;
+      std::string node_id;
+      a11::Future<std::uint32_t> head_future;
+      std::vector<size_t> remaining_indices;
+    };
+
+    struct AsyncDispatchState {
+      std::vector<std::string> group_order;
+      absl::flat_hash_map<std::string, AsyncNodeGroup> groups;
+    };
+
+    std::optional<AsyncDispatchState> async_state;
+    absl::InlinedVector<std::uint8_t, 16> skipped_indices;
+
+    const auto is_ok_close_for = [&](size_t candidate_idx,
+                                     std::string_view target_id) -> bool {
+      if (candidate_idx >= message.node_fragments.size()) {
+        return false;
+      }
+      if (try_piggyback && dispatched_flags[candidate_idx] != 0) {
+        return false;
+      }
+      if (candidate_idx < skipped_indices.size() &&
+          skipped_indices[candidate_idx] != 0) {
+        return false;
+      }
+      const data::NodeFragment& cand = message.node_fragments[candidate_idx];
+      if (cand.id != target_id) {
+        return false;
+      }
+      const data::Chunk* cand_chunk = std::get_if<data::Chunk>(&cand.data);
+      if (cand_chunk == nullptr || !actions::IsCloseStatusChunk(*cand_chunk)) {
+        return false;
+      }
+      absl::StatusOr<absl::Status> carried =
+          actions::StatusFromChunk(*cand_chunk);
+      return carried.ok() && carried->ok();
+    };
+
+    for (size_t index = 0; index < message.node_fragments.size(); ++index) {
+      if (try_piggyback && dispatched_flags[index] != 0) {
+        continue;
+      }
+      if (index < skipped_indices.size() && skipped_indices[index] != 0) {
+        continue;
+      }
+      data::NodeFragment& fragment = message.node_fragments[index];
+      if (async_state.has_value()) {
+        const auto existing = async_state->groups.find(fragment.id);
+        if (existing != async_state->groups.end()) {
+          // Preserve strict element ordering for fragments sharing a node id.
+          existing->second.remaining_indices.push_back(index);
+          continue;
+        }
+      }
+
+      // Coalesced reply fast path: avoid materializing transient __log__ and
+      // __status__ AsyncNodes when their close markers arrive in the exact same
+      // WireMessage and no caller has opened those nodes.
+      if (const data::Chunk* fast_chunk =
+              std::get_if<data::Chunk>(&fragment.data);
+          fast_chunk != nullptr) {
+        // 1. <id>#__log__ OK close chunk paired with <id>#__status__ + close
+        //    later in the same WireMessage.
+        if (fragment.id.size() > actions::kActionLogOutput.size() + 1 &&
+            fragment.id.ends_with(actions::kActionLogOutput) &&
+            fragment.id[fragment.id.size() - actions::kActionLogOutput.size() -
+                        1] == '#' &&
+            actions::IsCloseStatusChunk(*fast_chunk)) {
+          const absl::StatusOr<absl::Status> carried =
+              actions::StatusFromChunk(*fast_chunk);
+          if (carried.ok() && carried->ok()) {
+            const auto existing_log =
+                cached_node_map->GetIfExistsValidated(fragment.id);
+            if (existing_log.ok() && *existing_log == nullptr) {
+              const std::string_view action_id =
+                  std::string_view(fragment.id)
+                      .substr(0, fragment.id.size() -
+                                     actions::kActionLogOutput.size() - 1);
+              const auto found_action = GetAction(action_id);
+              if (found_action.ok() &&
+                  (*found_action)->ClearOutputsAfterRunEnabled()) {
+                // Verify <action_id>#__status__ + OK close follow in this
+                // WireMessage (typical coalesced reply layout: index+1, index+2).
+                char status_buf[256];
+                std::string status_overflow;
+                std::string_view status_id_view;
+                const size_t needed =
+                    action_id.size() + 1 + actions::kActionStatusOutput.size();
+                if (needed <= sizeof(status_buf)) {
+                  std::memcpy(status_buf, action_id.data(), action_id.size());
+                  status_buf[action_id.size()] = '#';
+                  std::memcpy(status_buf + action_id.size() + 1,
+                              actions::kActionStatusOutput.data(),
+                              actions::kActionStatusOutput.size());
+                  status_id_view = std::string_view(status_buf, needed);
+                } else {
+                  status_overflow = absl::StrCat(action_id, "#",
+                                                 actions::kActionStatusOutput);
+                  status_id_view = status_overflow;
+                }
+                bool has_status_pair = false;
+                const size_t look_limit =
+                    std::min(message.node_fragments.size() - 1, index + 8);
+                for (size_t look = index + 1; look < look_limit; ++look) {
+                  if (message.node_fragments[look].id == status_id_view &&
+                      is_ok_close_for(look + 1, status_id_view)) {
+                    has_status_pair = true;
+                    break;
+                  }
+                }
+                if (has_status_pair) {
+                  (*found_action)->MarkCoalescedLogClosed();
+                  continue;
+                }
+              }
+            }
+          }
+        }
+        // 2. <id>#__status__ status chunk immediately followed by its OK close
+        //    chunk in the same WireMessage.
+        if (fragment.id.size() > actions::kActionStatusOutput.size() + 1 &&
+            fragment.id.ends_with(actions::kActionStatusOutput) &&
+            fragment.id[fragment.id.size() -
+                        actions::kActionStatusOutput.size() - 1] == '#' &&
+            actions::IsStatusChunk(*fast_chunk) &&
+            !actions::IsCloseStatusChunk(*fast_chunk) &&
+            is_ok_close_for(index + 1, fragment.id)) {
+          const absl::StatusOr<absl::Status> decoded =
+              actions::StatusFromChunk(*fast_chunk);
+          if (decoded.ok()) {
+            const std::string_view action_id =
+                std::string_view(fragment.id)
+                    .substr(0, fragment.id.size() -
+                                   actions::kActionStatusOutput.size() - 1);
+            const auto found_action = GetAction(action_id);
+            if (found_action.ok() &&
+                (*found_action)->ClearOutputsAfterRunEnabled()) {
+              const auto existing_status =
+                  cached_node_map->GetIfExistsValidated(fragment.id);
+              if (existing_status.ok() && *existing_status == nullptr) {
+                if (skipped_indices.empty()) {
+                  skipped_indices.assign(message.node_fragments.size(), 0);
+                }
+                skipped_indices[index + 1] = 1;
+                (*found_action)->MarkCoalescedStatusClosed();
+                (*found_action)->SetCompletionStatus(*decoded);
+                continue;
+              }
+            }
+          }
+        }
+      }
+
+      char id_buf[256];
+      std::string id_overflow;
+      std::string_view fragment_id;
+      if (fragment.id.size() <= sizeof(id_buf)) {
+        std::memcpy(id_buf, fragment.id.data(), fragment.id.size());
+        fragment_id = std::string_view(id_buf, fragment.id.size());
+      } else {
+        id_overflow = fragment.id;
+        fragment_id = id_overflow;
+      }
+
+      a11::Future<std::uint32_t> pending =
+          DispatchNodeFragmentValidated(std::move(fragment), cached_node_map);
+      if (pending.IsReady()) {
+        absl::Status status = pending.Await().status();
+        if (!status.ok()) {
+          record_fragment_error(index, fragment_id, std::move(status));
+        }
+        continue;
+      }
+
+      if (!async_state.has_value()) {
+        async_state.emplace();
+      }
+      std::string owned_id(fragment_id);
+      async_state->group_order.push_back(owned_id);
+      async_state->groups.emplace(owned_id,
+                                  AsyncNodeGroup{
+                                      .head_index = index,
+                                      .node_id = owned_id,
+                                      .head_future = std::move(pending),
+                                      .remaining_indices = {},
+                                  });
     }
 
-    // Fragment failures are collected separately and merged after the
-    // action ones, because the aggregate's detail order is part of the
-    // contract: actions first, then fragments, each in element order.
-    std::vector<DispatchFailure> fragment_failures;
-    thread::Mutex failure_mu;
-    std::vector<absl::AnyInvocable<absl::Status() &&>> dispatches;
-    dispatches.reserve(group_order.size());
-    for (const std::string& id : group_order) {
-      dispatches.emplace_back([self = self.get(), &message, &fragment_failures,
-                               &failure_mu,
-                               indices = &groups.at(id)]() -> absl::Status {
-        for (const size_t index : *indices) {
-          data::NodeFragment& fragment = message.node_fragments[index];
-          const std::string fragment_id = fragment.id;
-          absl::Status status =
-              self->DispatchNodeFragment(std::move(fragment)).Await().status();
-          if (status.ok()) {
-            continue;
-          }
-          // A rejected write to an Action input (e.g. a caller trying to
-          // populate a receiver-autofilled, now-closed input) cancels the
-          // owning Action so the failure propagates back to the caller.
+    if (async_state.has_value()) {
+      thread::Mutex failure_mu;
+      auto run_group = [this, &message, &fragment_failures,
+                        &failure_mu](AsyncNodeGroup* absl_nonnull group) {
+        auto record_async_error = [&](size_t index,
+                                      std::string_view fragment_id,
+                                      absl::Status status) {
           const size_t separator = fragment_id.find('#');
-          if (separator != std::string::npos) {
-            self->CancelAction(fragment_id.substr(0, separator)).IgnoreError();
+          if (separator != std::string_view::npos) {
+            CancelAction(fragment_id.substr(0, separator)).IgnoreError();
           }
           thread::MutexLock lock(&failure_mu);
           fragment_failures.push_back(DispatchFailure{
@@ -1359,48 +1882,72 @@ a11::Task Session::DispatchWireMessage(
               .element_index = index,
               .status = std::move(status),
           });
-          // Continue through this node's remaining fragments, matching the
-          // serial path.
+        };
+        absl::Status head_status = group->head_future.Await().status();
+        if (!head_status.ok()) {
+          record_async_error(group->head_index, group->node_id,
+                             std::move(head_status));
         }
-        return absl::OkStatus();
-      });
+        for (const size_t index : group->remaining_indices) {
+          data::NodeFragment& fragment = message.node_fragments[index];
+          absl::Status status =
+              DispatchNodeFragmentValidated(std::move(fragment))
+                  .Await()
+                  .status();
+          if (!status.ok()) {
+            record_async_error(index, group->node_id, std::move(status));
+          }
+        }
+      };
+
+      if (async_state->group_order.size() == 1) {
+        run_group(&async_state->groups.at(async_state->group_order.front()));
+      } else {
+        std::vector<absl::AnyInvocable<absl::Status() &&>> dispatches;
+        dispatches.reserve(async_state->group_order.size());
+        for (const std::string& id : async_state->group_order) {
+          AsyncNodeGroup* group = &async_state->groups.at(id);
+          dispatches.emplace_back([run_group, group]() -> absl::Status {
+            run_group(group);
+            return absl::OkStatus();
+          });
+        }
+        a11::RunAllToCompletion(std::move(dispatches)).IgnoreError();
+      }
     }
-    if (dispatches.size() == 1) {
-      (void)std::move(dispatches.front())();
-    } else {
-      a11::RunAllToCompletion(std::move(dispatches)).IgnoreError();
-    }
-    // In element order regardless of which group finished first, so the
-    // same message always produces the same error whichever way it was
-    // scheduled.
+  }
+
+  // In element order regardless of which group finished first, so the
+  // same message always produces the same error whichever way it was
+  // scheduled.
+  if (fragment_failures.size() > 1) {
     std::sort(fragment_failures.begin(), fragment_failures.end(),
               [](const DispatchFailure& left, const DispatchFailure& right) {
                 return left.element_index < right.element_index;
               });
-    for (DispatchFailure& failure : fragment_failures) {
-      failures.push_back(std::move(failure));
+  }
+  for (DispatchFailure& failure : fragment_failures) {
+    failures.push_back(std::move(failure));
+  }
+  if (failures.empty()) {
+    return absl::OkStatus();
+  }
+  absl::StatusCode code = failures.front().status.code();
+  nlohmann::json details = nlohmann::json::array();
+  for (const DispatchFailure& failure : failures) {
+    if (failure.status.code() != code) {
+      code = absl::StatusCode::kUnknown;
     }
-    if (failures.empty()) {
-      return absl::OkStatus();
-    }
-    absl::StatusCode code = failures.front().status.code();
-    nlohmann::json details = nlohmann::json::array();
-    for (const DispatchFailure& failure : failures) {
-      if (failure.status.code() != code) {
-        code = absl::StatusCode::kUnknown;
-      }
-      details.push_back(
-          {{"element_type", failure.element_type},
-           {"element_index", failure.element_index},
-           {"status", StatusToJsonOrEmptyDetails(failure.status)}});
-    }
-    return MakeStatus(
-        code,
-        absl::StrCat("Failed to dispatch ", failures.size(), " of ",
-                     message.node_fragments.size() + message.actions.size(),
-                     " WireMessage elements"),
-        details);
-  });
+    details.push_back({{"element_type", failure.element_type},
+                       {"element_index", failure.element_index},
+                       {"status", StatusToJsonOrEmptyDetails(failure.status)}});
+  }
+  return MakeStatus(
+      code,
+      absl::StrCat("Failed to dispatch ", failures.size(), " of ",
+                   message.node_fragments.size() + message.actions.size(),
+                   " WireMessage elements"),
+      details);
 }
 
 bool Session::IsClosed() const {
@@ -1441,12 +1988,8 @@ absl::StatusOr<a11::Task> Session::AddStream(
     (void)Abort(
         absl::DeadlineExceededError("The Session deadline has been exceeded"));
   }
-  std::string stream_id;
-  stream_id = stream->GetId();
-  ABSL_ASSIGN_OR_RETURN(std::shared_ptr<actions::ActionLimiter> gate,
-                        actions::ActionLimiter::Create(1));
-  auto stream_state =
-      std::make_shared<StreamState>(stream, stream_id, std::move(gate));
+  std::string stream_id = stream->GetId();
+  auto stream_state = std::make_shared<StreamState>(stream, stream_id);
   {
     thread::MutexLock lock(&state_->mu);
     if (state_->phase != Phase::kOpen || state_->remote_closed) {
@@ -1496,8 +2039,8 @@ absl::StatusOr<a11::Task> Session::AddStream(
                 : stream->Accept(std::move(on_message), std::move(on_done));
         return started.Await().status();
       });
-  auto promise = std::make_shared<a11::Promise<a11::Unit>>();
-  a11::Task attached = promise->future();
+  a11::SharedPromise<a11::Unit> promise;
+  a11::Task attached = promise.future();
   std::weak_ptr<Session> cleanup = shared_from_this();
   startup.OnReady([cleanup, stream_state,
                    promise](const absl::StatusOr<a11::Unit>& result) {
@@ -1507,46 +2050,53 @@ absl::StatusOr<a11::Task> Session::AddStream(
         session->RemoveStream(stream_state);
       }
     }
-    (void)promise->SetResult(result);
+    promise.SetResult(result).IgnoreError();
   });
-  const absl::Status cancellation = promise->SetCancellationCallback(
-      [cleanup, stream_state, startup, promise]() mutable {
-        (void)startup.Cancel();
+  promise
+      .SetCancellationCallback([cleanup, stream_state, startup,
+                                promise]() mutable {
+        startup.Cancel().IgnoreError();
         std::shared_ptr<Session> session = cleanup.lock();
         if (session != nullptr) {
           session->RemoveStream(stream_state);
         }
-        (void)promise->SetStatus(
-            absl::CancelledError("Session stream startup was cancelled"));
-      });
-  (void)cancellation;
+        promise
+            .SetStatus(
+                absl::CancelledError("Session stream startup was cancelled"))
+            .IgnoreError();
+      })
+      .IgnoreError();
   return attached;
 }
 
 a11::Task Session::HandleStreamMessage(
     const std::shared_ptr<StreamState>& stream_state,
     std::optional<data::WireMessage> message) {
-  std::shared_ptr<Session> self = shared_from_this();
-  return a11::SubmitTask([self = std::move(self), stream_state,
-                          message =
-                              std::move(message)]() mutable -> absl::Status {
+  auto run_impl = [self = shared_from_this(), stream_state,
+                   message = std::move(message)]() mutable -> absl::Status {
     if (!message.has_value()) {
-      while (true) {
-        std::shared_ptr<thread::PermanentEvent> changed;
-        {
-          thread::MutexLock lock(&self->state_->mu);
-          stream_state->remote_half_closed = true;
-          if (!stream_state->accepting_messages ||
-              self->state_->phase == Phase::kAborted ||
-              stream_state->half_close_delivered) {
-            return absl::OkStatus();
-          }
-          if (stream_state->outstanding_messages == 0) {
-            break;
-          }
-          changed = self->state_->changed;
+      {
+        thread::MutexLock lock(&self->state_->mu);
+        stream_state->remote_half_closed = true;
+        if (stream_state->pump_waiting) {
+          stream_state->pump_cv.SignalAll();
         }
-        if (thread::Select({thread::OnCancel(), changed->OnEvent()}) == 0) {
+        ++self->state_->changed_waiters;
+        const thread::WaitResult waited =
+            self->state_->changed.WaitUntil(&self->state_->mu, [&]() {
+              self->state_->mu.AssertHeld();
+              return !stream_state->accepting_messages ||
+                     self->state_->phase == Phase::kAborted ||
+                     stream_state->half_close_delivered ||
+                     stream_state->outstanding_messages == 0;
+            });
+        --self->state_->changed_waiters;
+        if (!stream_state->accepting_messages ||
+            self->state_->phase == Phase::kAborted ||
+            stream_state->half_close_delivered) {
+          return absl::OkStatus();
+        }
+        if (waited == thread::WaitResult::kCancelled) {
           return absl::CancelledError("Session stream callback was cancelled");
         }
       }
@@ -1569,6 +2119,8 @@ a11::Task Session::HandleStreamMessage(
           }
           thread::MutexLock lock(&self->state_->mu);
           self->state_->remote_closed = true;
+          self->state_->accepting_actions.store(false,
+                                                std::memory_order_release);
         }
       }
       OnSessionStreamMessage callback;
@@ -1588,61 +2140,156 @@ a11::Task Session::HandleStreamMessage(
 
     size_t size = message->ApproxBytes();
     if (!stream_state->stream->PreservesObjects()) {
-      ABSL_ASSIGN_OR_RETURN(std::string encoded, message->ToMsgpack());
-      size = encoded.size();
+      if (!stream_state->stream->ValidatesIncomingMessages()) {
+        ABSL_RETURN_IF_ERROR(message->Validate());
+      }
+      if (size > self->state_->options.max_single_message_size / 2) {
+        size = message->EncodedMsgpackSize();
+      }
     }
     if (size > self->state_->options.max_single_message_size) {
       return absl::OutOfRangeError(
           "Incoming WireMessage exceeds max_single_message_size");
     }
-    while (true) {
-      std::shared_ptr<thread::PermanentEvent> changed;
+    if (thread::GetPerThreadFiberPtr() != nullptr &&
+        self->state_->uses_default_dispatcher) {
+      bool run_inline = false;
       {
         thread::MutexLock lock(&self->state_->mu);
-        if (!stream_state->accepting_messages ||
-            self->state_->phase == Phase::kAborted) {
-          return absl::OkStatus();
+        if (!stream_state->message_pump_running &&
+            stream_state->pending_messages.empty()) {
+          const auto can_admit =
+              [&]() ABSL_EXCLUSIVE_LOCKS_REQUIRED(self->state_->mu) {
+                if (!stream_state->accepting_messages ||
+                    self->state_->phase == Phase::kAborted) {
+                  return true;
+                }
+                const bool counts_fit =
+                    self->state_->buffered_messages <
+                        self->state_->options.max_buffered_messages_total &&
+                    stream_state->outstanding_messages <
+                        self->state_->options.max_buffered_messages_per_stream;
+                const bool total_bytes_fit =
+                    self->state_->buffered_bytes == 0 ||
+                    self->state_->buffered_bytes + size <=
+                        self->state_->options.max_buffered_bytes_total;
+                const bool stream_bytes_fit =
+                    stream_state->outstanding_bytes == 0 ||
+                    stream_state->outstanding_bytes + size <=
+                        self->state_->options.max_buffered_bytes_per_stream;
+                return counts_fit && total_bytes_fit && stream_bytes_fit;
+              };
+          if (can_admit()) {
+            if (!stream_state->accepting_messages ||
+                self->state_->phase == Phase::kAborted) {
+              return absl::OkStatus();
+            }
+            ++self->state_->buffered_messages;
+            self->state_->buffered_bytes += size;
+            ++stream_state->outstanding_messages;
+            stream_state->outstanding_bytes += size;
+            run_inline = true;
+          }
         }
-        const bool counts_fit =
-            self->state_->buffered_messages <
-                self->state_->options.max_buffered_messages_total &&
-            stream_state->outstanding_messages <
-                self->state_->options.max_buffered_messages_per_stream;
-        const bool total_bytes_fit =
-            self->state_->buffered_bytes == 0 ||
-            self->state_->buffered_bytes + size <=
-                self->state_->options.max_buffered_bytes_total;
-        const bool stream_bytes_fit =
-            stream_state->outstanding_bytes == 0 ||
-            stream_state->outstanding_bytes + size <=
-                self->state_->options.max_buffered_bytes_per_stream;
-        if (counts_fit && total_bytes_fit && stream_bytes_fit) {
-          ++self->state_->buffered_messages;
-          self->state_->buffered_bytes += size;
-          ++stream_state->outstanding_messages;
-          stream_state->outstanding_bytes += size;
-          break;
-        }
-        changed = self->state_->changed;
       }
-      if (thread::Select({thread::OnCancel(), changed->OnEvent()}) == 0) {
-        return absl::CancelledError("Session message buffering was cancelled");
+      if (run_inline) {
+        absl::Status callback_status = self->DispatchWireMessageImpl(
+            std::move(*message), stream_state->stream);
+        if (thread::Cancelled()) {
+          callback_status =
+              absl::CancelledError("Session message callback was cancelled");
+        }
+        bool session_aborted = false;
+        bool notify = false;
+        {
+          thread::MutexLock lock(&self->state_->mu);
+          session_aborted = self->state_->phase == Phase::kAborted;
+          --self->state_->buffered_messages;
+          self->state_->buffered_bytes -= size;
+          --stream_state->outstanding_messages;
+          stream_state->outstanding_bytes -= size;
+          if (!callback_status.ok()) {
+            stream_state->accepting_messages = false;
+          }
+          notify = self->state_->changed_waiters > 0 ||
+                   stream_state->remote_half_closed ||
+                   stream_state->done_started ||
+                   self->state_->phase != Phase::kOpen || !callback_status.ok();
+        }
+        if (notify) {
+          self->NotifyStateChanged();
+        }
+        if (!callback_status.ok() && !session_aborted) {
+          LOG(WARNING) << "Session " << self->state_->id << " aborting stream "
+                       << stream_state->id
+                       << " after message callback failure: "
+                       << callback_status;
+          (void)stream_state->stream->Abort(callback_status);
+        }
+        return absl::OkStatus();
       }
     }
 
     bool start_pump = false;
+    bool wake_pump = false;
     {
       thread::MutexLock lock(&self->state_->mu);
+      const auto can_admit =
+          [&]() ABSL_EXCLUSIVE_LOCKS_REQUIRED(self->state_->mu) {
+            if (!stream_state->accepting_messages ||
+                self->state_->phase == Phase::kAborted) {
+              return true;
+            }
+            const bool counts_fit =
+                self->state_->buffered_messages <
+                    self->state_->options.max_buffered_messages_total &&
+                stream_state->outstanding_messages <
+                    self->state_->options.max_buffered_messages_per_stream;
+            const bool total_bytes_fit =
+                self->state_->buffered_bytes == 0 ||
+                self->state_->buffered_bytes + size <=
+                    self->state_->options.max_buffered_bytes_total;
+            const bool stream_bytes_fit =
+                stream_state->outstanding_bytes == 0 ||
+                stream_state->outstanding_bytes + size <=
+                    self->state_->options.max_buffered_bytes_per_stream;
+            return counts_fit && total_bytes_fit && stream_bytes_fit;
+          };
+      if (!can_admit()) {
+        ++self->state_->changed_waiters;
+        const thread::WaitResult waited =
+            self->state_->changed.WaitUntil(&self->state_->mu, [&]() {
+              self->state_->mu.AssertHeld();
+              return can_admit();
+            });
+        --self->state_->changed_waiters;
+        if (waited == thread::WaitResult::kCancelled) {
+          return absl::CancelledError(
+              "Session message buffering was cancelled");
+        }
+      }
+      if (!stream_state->accepting_messages ||
+          self->state_->phase == Phase::kAborted) {
+        return absl::OkStatus();
+      }
+      ++self->state_->buffered_messages;
+      self->state_->buffered_bytes += size;
+      ++stream_state->outstanding_messages;
+      stream_state->outstanding_bytes += size;
       stream_state->pending_messages.emplace_back(std::move(*message), size);
       if (!stream_state->message_pump_running) {
         stream_state->message_pump_running = true;
         start_pump = true;
+      } else if (stream_state->pump_waiting) {
+        wake_pump = true;
       }
     }
-    if (start_pump) {
-      // The pump runs the session message callback synchronously (msgpack
-      // decode, action creation, exception unwinding, and any tracing spans)
-      // before Await()-ing, so it needs a full-size stack.
+    if (wake_pump) {
+      stream_state->pump_cv.Signal();
+    } else if (start_pump) {
+      // The persistent pump runs the session message callback synchronously
+      // (msgpack decode, action creation, exception unwinding, and any tracing
+      // spans) before Await()-ing, so it needs a full-size stack.
       std::function<void()> cancel = a11::ScheduleCancelable(
           [self, stream_state] { self->ProcessStreamMessages(stream_state); });
       thread::MutexLock lock(&self->state_->mu);
@@ -1654,52 +2301,134 @@ a11::Task Session::HandleStreamMessage(
     // the per-stream pump so one slow callback does not hold the transport's
     // delivery stack or reorder later Action messages on the same stream.
     return absl::OkStatus();
-  });
+  };
+
+  if (thread::GetPerThreadFiberPtr() != nullptr) {
+    absl::Status status = run_impl();
+    return status.ok() ? a11::ReadyTask() : a11::FailedTask(std::move(status));
+  }
+  return a11::SubmitTask(std::move(run_impl));
 }
 
 void Session::ProcessStreamMessages(
     const std::shared_ptr<StreamState>& stream_state) {
+  std::shared_ptr<Session> self = shared_from_this();
+  std::deque<std::pair<data::WireMessage, size_t>> batch;
   while (true) {
-    data::WireMessage message;
-    size_t size = 0;
     {
       thread::MutexLock lock(&state_->mu);
-      if (stream_state->pending_messages.empty()) {
-        stream_state->message_pump_running = false;
-        stream_state->message_pump_cancel = {};
-        return;
+      while (stream_state->pending_messages.empty()) {
+        if (!stream_state->accepting_messages ||
+            state_->phase == Phase::kAborted || stream_state->done_started ||
+            stream_state->done ||
+            (stream_state->remote_half_closed &&
+             stream_state->outstanding_messages == 0)) {
+          stream_state->message_pump_running = false;
+          stream_state->message_pump_cancel = {};
+          return;
+        }
+        stream_state->pump_waiting = true;
+        const thread::WaitResult waited =
+            stream_state->pump_cv.WaitUntil(&state_->mu, [&]() {
+              state_->mu.AssertHeld();
+              return !stream_state->pending_messages.empty() ||
+                     !stream_state->accepting_messages ||
+                     state_->phase == Phase::kAborted ||
+                     stream_state->done_started || stream_state->done ||
+                     (stream_state->remote_half_closed &&
+                      stream_state->outstanding_messages == 0);
+            });
+        stream_state->pump_waiting = false;
+        if (waited == thread::WaitResult::kCancelled) {
+          stream_state->message_pump_running = false;
+          stream_state->message_pump_cancel = {};
+          return;
+        }
       }
-      message = std::move(stream_state->pending_messages.front().first);
-      size = stream_state->pending_messages.front().second;
-      stream_state->pending_messages.pop_front();
+      batch.swap(stream_state->pending_messages);
     }
 
-    OnSessionStreamMessage callback;
-    {
-      thread::MutexLock lock(&state_->mu);
-      callback = state_->on_message;
-    }
+    size_t completed_count = 0;
+    size_t completed_bytes = 0;
     absl::Status callback_status;
-    a11::Task callback_task =
-        callback(std::optional<data::WireMessage>(std::move(message)),
-                 stream_state->stream, shared_from_this());
-    callback_status = callback_task.Await().status();
-    if (thread::Cancelled()) {
-      (void)callback_task.Cancel();
-      callback_status =
-          absl::CancelledError("Session message callback was cancelled");
+    const bool batching_writes = batch.size() > 1;
+    if (batching_writes) {
+      stream_state->stream->BeginSendBatch();
+    }
+    while (!batch.empty()) {
+      data::WireMessage message = std::move(batch.front().first);
+      const size_t size = batch.front().second;
+      batch.pop_front();
+
+      if (state_->uses_default_dispatcher) {
+        callback_status =
+            DispatchWireMessageImpl(std::move(message), stream_state->stream);
+        if (thread::Cancelled()) {
+          callback_status =
+              absl::CancelledError("Session message callback was cancelled");
+        }
+      } else {
+        a11::Task callback_task = state_->on_message(
+            std::optional<data::WireMessage>(std::move(message)),
+            stream_state->stream, self);
+        callback_status = callback_task.Await().status();
+        if (thread::Cancelled()) {
+          (void)callback_task.Cancel();
+          callback_status =
+              absl::CancelledError("Session message callback was cancelled");
+        }
+      }
+      ++completed_count;
+      completed_bytes += size;
+      if (!callback_status.ok()) {
+        break;
+      }
+      // Periodically flush coalesced writes and release backpressure credits
+      // during very large bursts so tail latency remains bounded.
+      if (completed_count >= 32) {
+        if (batching_writes) {
+          stream_state->stream->EndSendBatch();
+          stream_state->stream->BeginSendBatch();
+        }
+        bool notify = false;
+        {
+          thread::MutexLock lock(&state_->mu);
+          state_->buffered_messages -= completed_count;
+          state_->buffered_bytes -= completed_bytes;
+          stream_state->outstanding_messages -= completed_count;
+          stream_state->outstanding_bytes -= completed_bytes;
+          notify = state_->changed_waiters > 0;
+        }
+        completed_count = 0;
+        completed_bytes = 0;
+        if (notify) {
+          NotifyStateChanged();
+        }
+      }
+    }
+    if (batching_writes) {
+      stream_state->stream->EndSendBatch();
     }
 
     bool session_aborted = false;
+    bool notify = false;
     {
       thread::MutexLock lock(&state_->mu);
       session_aborted = state_->phase == Phase::kAborted;
-      --state_->buffered_messages;
-      state_->buffered_bytes -= size;
-      --stream_state->outstanding_messages;
-      stream_state->outstanding_bytes -= size;
+      state_->buffered_messages -= completed_count;
+      state_->buffered_bytes -= completed_bytes;
+      stream_state->outstanding_messages -= completed_count;
+      stream_state->outstanding_bytes -= completed_bytes;
       if (!callback_status.ok()) {
         stream_state->accepting_messages = false;
+        for (const auto& [unused_message, pending_size] : batch) {
+          (void)unused_message;
+          --state_->buffered_messages;
+          state_->buffered_bytes -= pending_size;
+          --stream_state->outstanding_messages;
+          stream_state->outstanding_bytes -= pending_size;
+        }
+        batch.clear();
         for (const auto& [unused_message, pending_size] :
              stream_state->pending_messages) {
           (void)unused_message;
@@ -1712,10 +2441,21 @@ void Session::ProcessStreamMessages(
         stream_state->message_pump_running = false;
         stream_state->message_pump_cancel = {};
       }
+      notify = state_->changed_waiters > 0 ||
+               stream_state->remote_half_closed || stream_state->done_started ||
+               state_->phase != Phase::kOpen || !callback_status.ok();
     }
-    NotifyStateChanged();
+    if (notify) {
+      NotifyStateChanged();
+    }
     if (!callback_status.ok() && !session_aborted) {
+      LOG(WARNING) << "Session " << state_->id << " aborting stream "
+                   << stream_state->id
+                   << " after message callback failure: " << callback_status;
       (void)stream_state->stream->Abort(callback_status);
+      return;
+    }
+    if (!callback_status.ok()) {
       return;
     }
   }
@@ -1724,67 +2464,73 @@ void Session::ProcessStreamMessages(
 a11::Task Session::HandleStreamDone(
     const std::shared_ptr<StreamState>& stream_state) {
   std::shared_ptr<Session> self = shared_from_this();
-  return a11::SubmitTask(
-      [self = std::move(self), stream_state]() -> absl::Status {
-        {
-          thread::MutexLock lock(&self->state_->mu);
-          if (stream_state->done || stream_state->done_started) {
-            return absl::OkStatus();
-          }
-          stream_state->done_started = true;
-        }
-        const absl::Status stream_status = stream_state->stream->GetStatus();
-        bool remote_session_abort = IsSessionStreamAbortStatus(stream_status);
-        std::vector<std::shared_ptr<actions::Action>> actions_to_cancel;
-        {
-          thread::MutexLock lock(&self->state_->mu);
-          if (remote_session_abort && self->state_->phase != Phase::kAborted) {
-            self->state_->remote_closed = true;
-            self->state_->phase = Phase::kAborted;
-            self->state_->retired_action_statuses.clear();
-            self->state_->status = stream_status;
-            for (const auto& [unused, action] : self->state_->actions) {
-              (void)unused;
-              actions_to_cancel.push_back(action);
-            }
-            for (const auto& [unused, state] : self->state_->stream_states) {
-              (void)unused;
-              state->accepting_messages = false;
-            }
-          }
-          if (!stream_status.ok()) {
-            stream_state->accepting_messages = false;
+  return a11::SubmitTask([self = std::move(self),
+                          stream_state]() -> absl::Status {
+    {
+      thread::MutexLock lock(&self->state_->mu);
+      if (stream_state->done || stream_state->done_started) {
+        return absl::OkStatus();
+      }
+      stream_state->done_started = true;
+    }
+    const absl::Status stream_status = stream_state->stream->GetStatus();
+    bool remote_session_abort = IsSessionStreamAbortStatus(stream_status);
+    std::vector<std::shared_ptr<actions::Action>> actions_to_cancel;
+    std::vector<std::shared_ptr<StreamState>> streams_to_wake;
+    {
+      thread::MutexLock lock(&self->state_->mu);
+      if (remote_session_abort && self->state_->phase != Phase::kAborted) {
+        self->state_->remote_closed = true;
+        self->state_->phase = Phase::kAborted;
+        self->state_->accepting_actions.store(false, std::memory_order_release);
+        self->state_->retired_action_statuses.clear();
+        self->state_->status = stream_status;
+        for (auto& shard : self->state_->action_shards) {
+          thread::internal::SpinLockGuard actions_lock(&shard.mu);
+          for (const auto& [unused, action] : shard.actions) {
+            (void)unused;
+            actions_to_cancel.push_back(action);
           }
         }
-        for (const auto& action : actions_to_cancel) {
-          (void)action->Cancel();
-          action->SetCompletionStatus(stream_status);
+        for (const auto& [unused, state] : self->state_->stream_states) {
+          (void)unused;
+          state->accepting_messages = false;
+          streams_to_wake.push_back(state);
         }
-        self->NotifyStateChanged();
+      }
+      if (!stream_status.ok()) {
+        stream_state->accepting_messages = false;
+      }
+      streams_to_wake.push_back(stream_state);
+    }
+    for (const auto& s : streams_to_wake) {
+      s->pump_cv.SignalAll();
+    }
+    for (const auto& action : actions_to_cancel) {
+      (void)action->Cancel();
+      action->SetCompletionStatus(stream_status);
+    }
+    self->NotifyStateChanged();
 
-        while (true) {
-          std::shared_ptr<thread::PermanentEvent> changed;
-          {
-            thread::MutexLock lock(&self->state_->mu);
-            if (stream_state->outstanding_messages == 0) {
-              break;
-            }
-            changed = self->state_->changed;
-          }
-          if (thread::Select({thread::OnCancel(), changed->OnEvent()}) == 0) {
-            break;
-          }
-        }
-        OnSessionStreamDone callback;
-        {
-          thread::MutexLock lock(&self->state_->mu);
-          callback = self->state_->on_done;
-        }
-        absl::Status callback_status;
-        callback_status = callback(stream_state->stream, self).Await().status();
-        self->RemoveStream(stream_state);
-        return callback_status;
+    {
+      thread::MutexLock lock(&self->state_->mu);
+      ++self->state_->changed_waiters;
+      (void)self->state_->changed.WaitUntil(&self->state_->mu, [&]() {
+        self->state_->mu.AssertHeld();
+        return stream_state->outstanding_messages == 0;
       });
+      --self->state_->changed_waiters;
+    }
+    OnSessionStreamDone callback;
+    {
+      thread::MutexLock lock(&self->state_->mu);
+      callback = self->state_->on_done;
+    }
+    absl::Status callback_status;
+    callback_status = callback(stream_state->stream, self).Await().status();
+    self->RemoveStream(stream_state);
+    return callback_status;
+  });
 }
 
 void Session::RemoveStream(const std::shared_ptr<StreamState>& stream_state) {
@@ -1809,6 +2555,7 @@ void Session::RemoveStream(const std::shared_ptr<StreamState>& stream_state) {
       state_->no_stream_since = absl::Now();
     }
   }
+  stream_state->pump_cv.SignalAll();
   NotifyStateChanged();
   FinishIfPossible();
 }
@@ -1819,9 +2566,10 @@ void Session::FinishIfPossible() {
   absl::Status status;
   {
     thread::MutexLock lock(&state_->mu);
+    const bool actions_empty =
+        state_->active_action_count.load(std::memory_order_acquire) == 0;
     if ((state_->phase == Phase::kOpen && !state_->remote_closed) ||
-        !state_->stream_states.empty() || !state_->actions.empty() ||
-        state_->destroyed) {
+        !state_->stream_states.empty() || !actions_empty || state_->destroyed) {
       return;
     }
     state_->destroyed = true;
@@ -1856,6 +2604,7 @@ absl::Status Session::HalfClose() {
       trailers.insert_or_assign(std::string(kSessionStatusHeader),
                                 std::move(*packed));
       state_->phase = Phase::kClosing;
+      state_->accepting_actions.store(false, std::memory_order_release);
       state_->status = absl::OkStatus();
       for (const auto& [unused, stream] : state_->stream_states) {
         (void)unused;
@@ -1884,6 +2633,7 @@ absl::Status Session::Abort(absl::Status status) {
         "An aborted Session needs a non-OK status");
   }
   std::vector<std::shared_ptr<StreamState>> streams;
+  std::vector<std::shared_ptr<StreamState>> all_streams;
   std::vector<std::shared_ptr<actions::Action>> actions;
   std::vector<std::function<void()>> callback_cancellations;
   data::WireMessage terminal;
@@ -1911,11 +2661,13 @@ absl::Status Session::Abort(absl::Status status) {
     terminal.headers.insert_or_assign(std::string(net::kAbortStatusHeader),
                                       std::move(*stream_status));
     state_->phase = Phase::kAborted;
+    state_->accepting_actions.store(false, std::memory_order_release);
     state_->retired_action_statuses.clear();
     state_->status = status;
     for (const auto& [unused, stream] : state_->stream_states) {
       (void)unused;
       stream->accepting_messages = false;
+      all_streams.push_back(stream);
       if (stream->message_pump_cancel) {
         callback_cancellations.push_back(stream->message_pump_cancel);
       }
@@ -1923,10 +2675,16 @@ absl::Status Session::Abort(absl::Status status) {
         streams.push_back(stream);
       }
     }
-    for (const auto& [unused, action] : state_->actions) {
-      (void)unused;
-      actions.push_back(action);
+    for (auto& shard : state_->action_shards) {
+      thread::internal::SpinLockGuard actions_lock(&shard.mu);
+      for (const auto& [unused, action] : shard.actions) {
+        (void)unused;
+        actions.push_back(action);
+      }
     }
+  }
+  for (const auto& stream : all_streams) {
+    stream->pump_cv.SignalAll();
   }
   NotifyStateChanged();
   for (auto& cancel : callback_cancellations) {
@@ -1966,12 +2724,12 @@ absl::Status Session::Send(data::WireMessage message,
       }
       stream = found->second->stream;
     } else {
-      std::vector<std::shared_ptr<StreamState>> available;
+      absl::InlinedVector<StreamState*, 4> available;
       for (net::WireStream* candidate : state_->stream_order) {
         const auto found = state_->stream_states.find(candidate);
         if (found != state_->stream_states.end() && !found->second->done &&
             !found->second->done_started) {
-          available.push_back(found->second);
+          available.push_back(found->second.get());
         }
       }
       if (available.empty()) {
@@ -2005,14 +2763,13 @@ absl::Status Session::SetDeadline(absl::Time deadline) {
 
 struct SessionWithRecv::ReceiveState {
   thread::Mutex mu;
+  thread::CondVar changed;
   std::deque<std::optional<ReceivedSessionMessage>> queue ABSL_GUARDED_BY(mu);
   std::optional<absl::Status> error ABSL_GUARDED_BY(mu);
   absl::flat_hash_set<net::WireStream*> ended_streams ABSL_GUARDED_BY(mu);
   bool session_half_closed ABSL_GUARDED_BY(mu) = false;
   bool eof_started ABSL_GUARDED_BY(mu) = false;
   bool eof_delivered ABSL_GUARDED_BY(mu) = false;
-  std::shared_ptr<thread::PermanentEvent> changed ABSL_GUARDED_BY(mu) =
-      std::make_shared<thread::PermanentEvent>();
 };
 
 SessionWithRecv::SessionWithRecv(
@@ -2086,12 +2843,10 @@ a11::Task SessionWithRecv::OnMessage(std::optional<data::WireMessage> message,
           trailers->find(kSessionStatusHeader) != trailers->end();
       ABSL_ASSIGN_OR_RETURN(attached, self->Streams());
     }
-    while (true) {
-      std::shared_ptr<thread::PermanentEvent> changed;
-      std::shared_ptr<thread::PermanentEvent> notify;
-      bool queued = false;
-      {
-        thread::MutexLock lock(&self->receive_state_->mu);
+    bool notify = false;
+    {
+      thread::MutexLock lock(&self->receive_state_->mu);
+      while (true) {
         if (self->receive_state_->error.has_value()) {
           return absl::OkStatus();
         }
@@ -2126,23 +2881,19 @@ a11::Task SessionWithRecv::OnMessage(std::optional<data::WireMessage> message,
             self->receive_state_->queue.emplace_back(std::nullopt);
             self->receive_state_->eof_started = true;
           }
-          notify = std::exchange(self->receive_state_->changed,
-                                 std::make_shared<thread::PermanentEvent>());
-          queued = true;
-        } else {
-          changed = self->receive_state_->changed;
+          notify = true;
+          break;
+        }
+        if (self->receive_state_->changed.WaitCancelable(
+                &self->receive_state_->mu) == thread::WaitResult::kCancelled) {
+          return absl::CancelledError("Session receive callback cancelled");
         }
       }
-      if (notify != nullptr) {
-        notify->Notify();
-      }
-      if (queued) {
-        return absl::OkStatus();
-      }
-      if (thread::Select({thread::OnCancel(), changed->OnEvent()}) == 0) {
-        return absl::CancelledError("Session receive callback cancelled");
-      }
     }
+    if (notify) {
+      self->receive_state_->changed.SignalAll();
+    }
+    return absl::OkStatus();
   });
 }
 
@@ -2166,13 +2917,10 @@ SessionWithRecv::ReceiveWithStreamId(absl::Time deadline) {
   return a11::Submit<std::optional<ReceivedSessionMessage>>(
       [self = std::move(self),
        deadline]() -> absl::StatusOr<std::optional<ReceivedSessionMessage>> {
-        while (true) {
-          std::shared_ptr<thread::PermanentEvent> changed;
-          std::shared_ptr<thread::PermanentEvent> notify;
-          std::optional<ReceivedSessionMessage> result;
-          bool has_result = false;
-          {
-            thread::MutexLock lock(&self->receive_state_->mu);
+        std::optional<ReceivedSessionMessage> result;
+        {
+          thread::MutexLock lock(&self->receive_state_->mu);
+          while (true) {
             if (thread::Cancelled()) {
               return absl::CancelledError("Session receive was cancelled");
             }
@@ -2189,30 +2937,22 @@ SessionWithRecv::ReceiveWithStreamId(absl::Time deadline) {
               if (!result.has_value()) {
                 self->receive_state_->eof_delivered = true;
               }
-              has_result = true;
-              notify =
-                  std::exchange(self->receive_state_->changed,
-                                std::make_shared<thread::PermanentEvent>());
-            } else {
-              changed = self->receive_state_->changed;
+              break;
+            }
+            const thread::WaitResult waited =
+                self->receive_state_->changed.WaitCancelable(
+                    &self->receive_state_->mu, deadline);
+            if (waited == thread::WaitResult::kCancelled) {
+              return absl::CancelledError("Session receive was cancelled");
+            }
+            if (waited == thread::WaitResult::kTimedOut) {
+              return absl::DeadlineExceededError(
+                  "The Session receive deadline has been exceeded");
             }
           }
-          if (notify != nullptr) {
-            notify->Notify();
-          }
-          if (has_result) {
-            return result;
-          }
-          const int selected = thread::SelectUntil(
-              deadline, {thread::OnCancel(), changed->OnEvent()});
-          if (selected == 0) {
-            return absl::CancelledError("Session receive was cancelled");
-          }
-          if (selected < 0) {
-            return absl::DeadlineExceededError(
-                "The Session receive deadline has been exceeded");
-          }
         }
+        self->receive_state_->changed.SignalAll();
+        return result;
       });
 }
 
@@ -2236,7 +2976,6 @@ void SessionWithRecv::SignalReceiveError(absl::Status status) {
   if (status.ok()) {
     return;
   }
-  std::shared_ptr<thread::PermanentEvent> notify;
   {
     thread::MutexLock lock(&receive_state_->mu);
     if (receive_state_->error.has_value()) {
@@ -2244,10 +2983,8 @@ void SessionWithRecv::SignalReceiveError(absl::Status status) {
     }
     receive_state_->error = std::move(status);
     receive_state_->queue.clear();
-    notify = std::exchange(receive_state_->changed,
-                           std::make_shared<thread::PermanentEvent>());
   }
-  notify->Notify();
+  receive_state_->changed.SignalAll();
 }
 
 absl::Status SessionWithRecv::Abort(absl::Status status) {

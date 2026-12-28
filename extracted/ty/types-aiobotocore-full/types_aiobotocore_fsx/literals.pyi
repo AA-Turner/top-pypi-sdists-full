@@ -24,10 +24,14 @@ else:
 __all__ = (
     "AdministrativeActionTypeType",
     "AliasLifecycleType",
+    "AllowedSvmModeType",
     "AutoImportPolicyTypeType",
     "AutocommitPeriodTypeType",
     "BackupLifecycleType",
     "BackupTypeType",
+    "CloneSplitActionType",
+    "ClusterPeerFilterNameType",
+    "ClusterPeerLifecycleType",
     "DataCompressionTypeType",
     "DataRepositoryLifecycleType",
     "DataRepositoryTaskFilterNameType",
@@ -36,9 +40,14 @@ __all__ = (
     "DeleteFileSystemOpenZFSOptionType",
     "DeleteOpenZFSVolumeOptionType",
     "DescribeBackupsPaginatorName",
+    "DescribeClusterPeersPaginatorName",
     "DescribeFileSystemsPaginatorName",
     "DescribeS3AccessPointAttachmentsPaginatorName",
+    "DescribeSnapmirrorPoliciesPaginatorName",
+    "DescribeSnapmirrorRelationshipsPaginatorName",
+    "DescribeSnapshotPoliciesPaginatorName",
     "DescribeSnapshotsPaginatorName",
+    "DescribeStorageVirtualMachinePeersPaginatorName",
     "DescribeStorageVirtualMachinesPaginatorName",
     "DescribeVolumesPaginatorName",
     "DiskIopsConfigurationModeType",
@@ -85,16 +94,34 @@ __all__ = (
     "SecurityStyleType",
     "ServiceName",
     "SnaplockTypeType",
+    "SnapmirrorPolicyFilterNameType",
+    "SnapmirrorPolicyLifecycleType",
+    "SnapmirrorPolicyScopeType",
+    "SnapmirrorPolicySnapshotCopyModeType",
+    "SnapmirrorRelationshipFilterNameType",
+    "SnapmirrorRelationshipLifecycleType",
+    "SnapmirrorRelationshipStateType",
     "SnapshotFilterNameType",
     "SnapshotLifecycleType",
+    "SnapshotPolicyFilterNameType",
+    "SnapshotPolicyLifecycleType",
+    "SnapshotPolicyRetentionPeriodTypeType",
+    "SnapshotPolicyScopeType",
+    "SnapshotTypeType",
     "StatusType",
     "StorageTypeType",
     "StorageVirtualMachineFilterNameType",
     "StorageVirtualMachineLifecycleType",
+    "StorageVirtualMachinePeerApplicationType",
+    "StorageVirtualMachinePeerFilterNameType",
+    "StorageVirtualMachinePeerLifecycleType",
+    "StorageVirtualMachinePeerStateType",
+    "StorageVirtualMachinePeerUpdateStateType",
     "StorageVirtualMachineRootVolumeSecurityStyleType",
     "StorageVirtualMachineSubtypeType",
     "TieringPolicyNameType",
     "UnitType",
+    "UpdatableSnapmirrorRelationshipStateType",
     "UpdateOpenZFSVolumeOptionType",
     "VolumeFilterNameType",
     "VolumeLifecycleType",
@@ -116,18 +143,23 @@ AdministrativeActionTypeType = Literal[
     "STORAGE_OPTIMIZATION",
     "STORAGE_TYPE_OPTIMIZATION",
     "THROUGHPUT_OPTIMIZATION",
+    "VOLUME_CLONE_SPLIT",
     "VOLUME_INITIALIZE_WITH_SNAPSHOT",
     "VOLUME_RESTORE",
     "VOLUME_UPDATE",
     "VOLUME_UPDATE_WITH_SNAPSHOT",
 ]
 AliasLifecycleType = Literal["AVAILABLE", "CREATE_FAILED", "CREATING", "DELETE_FAILED", "DELETING"]
+AllowedSvmModeType = Literal["ALL", "NONE", "SPECIFIED"]
 AutoImportPolicyTypeType = Literal["NEW", "NEW_CHANGED", "NEW_CHANGED_DELETED", "NONE"]
 AutocommitPeriodTypeType = Literal["DAYS", "HOURS", "MINUTES", "MONTHS", "NONE", "YEARS"]
 BackupLifecycleType = Literal[
     "AVAILABLE", "COPYING", "CREATING", "DELETED", "FAILED", "PENDING", "TRANSFERRING"
 ]
 BackupTypeType = Literal["AUTOMATIC", "AWS_BACKUP", "USER_INITIATED"]
+CloneSplitActionType = Literal["START"]
+ClusterPeerFilterNameType = Literal["file-system-id"]
+ClusterPeerLifecycleType = Literal["CREATED", "CREATING", "DELETING", "FAILED"]
 DataCompressionTypeType = Literal["LZ4", "NONE"]
 DataRepositoryLifecycleType = Literal[
     "AVAILABLE", "CREATING", "DELETING", "FAILED", "MISCONFIGURED", "UPDATING"
@@ -147,9 +179,14 @@ DataRepositoryTaskTypeType = Literal[
 DeleteFileSystemOpenZFSOptionType = Literal["DELETE_CHILD_VOLUMES_AND_SNAPSHOTS"]
 DeleteOpenZFSVolumeOptionType = Literal["DELETE_CHILD_VOLUMES_AND_SNAPSHOTS"]
 DescribeBackupsPaginatorName = Literal["describe_backups"]
+DescribeClusterPeersPaginatorName = Literal["describe_cluster_peers"]
 DescribeFileSystemsPaginatorName = Literal["describe_file_systems"]
 DescribeS3AccessPointAttachmentsPaginatorName = Literal["describe_s3_access_point_attachments"]
+DescribeSnapmirrorPoliciesPaginatorName = Literal["describe_snapmirror_policies"]
+DescribeSnapmirrorRelationshipsPaginatorName = Literal["describe_snapmirror_relationships"]
+DescribeSnapshotPoliciesPaginatorName = Literal["describe_snapshot_policies"]
 DescribeSnapshotsPaginatorName = Literal["describe_snapshots"]
+DescribeStorageVirtualMachinePeersPaginatorName = Literal["describe_storage_virtual_machine_peers"]
 DescribeStorageVirtualMachinesPaginatorName = Literal["describe_storage_virtual_machines"]
 DescribeVolumesPaginatorName = Literal["describe_volumes"]
 DiskIopsConfigurationModeType = Literal["AUTOMATIC", "USER_PROVISIONED"]
@@ -189,7 +226,9 @@ LustreReadCacheSizingModeType = Literal[
 MetadataConfigurationModeType = Literal["AUTOMATIC", "USER_PROVISIONED"]
 NetworkTypeType = Literal["DUAL", "IPV4"]
 NfsVersionType = Literal["NFS3"]
-OntapDeploymentTypeType = Literal["MULTI_AZ_1", "MULTI_AZ_2", "SINGLE_AZ_1", "SINGLE_AZ_2"]
+OntapDeploymentTypeType = Literal[
+    "MULTI_AZ_1", "MULTI_AZ_2", "MULTI_AZ_3", "SINGLE_AZ_1", "SINGLE_AZ_2", "SINGLE_AZ_3"
+]
 OntapFileSystemUserTypeType = Literal["UNIX", "WINDOWS"]
 OntapVolumeTypeType = Literal["DP", "LS", "RW"]
 OpenZFSCopyStrategyType = Literal["CLONE", "FULL_COPY", "INCREMENTAL_COPY"]
@@ -217,8 +256,26 @@ S3AccessPointAttachmentTypeType = Literal["ONTAP", "OPENZFS"]
 S3AccessPointAttachmentsFilterNameType = Literal["file-system-id", "type", "volume-id"]
 SecurityStyleType = Literal["MIXED", "NTFS", "UNIX"]
 SnaplockTypeType = Literal["COMPLIANCE", "ENTERPRISE"]
+SnapmirrorPolicyFilterNameType = Literal["file-system-id", "storage-virtual-machine-id"]
+SnapmirrorPolicyLifecycleType = Literal["CREATED", "CREATING", "DELETING", "FAILED"]
+SnapmirrorPolicyScopeType = Literal["FILESYSTEM", "SVM"]
+SnapmirrorPolicySnapshotCopyModeType = Literal[
+    "COPY_ALL_SOURCE_SNAPSHOTS", "COPY_LATEST_SOURCE_SNAPSHOT", "NO_CREATE_SNAPSHOT_ON_SOURCE"
+]
+SnapmirrorRelationshipFilterNameType = Literal["destination-volume-id", "file-system-id"]
+SnapmirrorRelationshipLifecycleType = Literal["CREATED", "CREATING", "DELETING", "FAILED"]
+SnapmirrorRelationshipStateType = Literal[
+    "BROKEN_OFF", "PAUSED", "SNAPMIRRORED", "TRANSFERRING", "UNINITIALIZED"
+]
 SnapshotFilterNameType = Literal["file-system-id", "volume-id"]
-SnapshotLifecycleType = Literal["AVAILABLE", "CREATING", "DELETING", "PENDING"]
+SnapshotLifecycleType = Literal["AVAILABLE", "CREATING", "DELETING", "FAILED", "PENDING"]
+SnapshotPolicyFilterNameType = Literal["file-system-id", "storage-virtual-machine-id"]
+SnapshotPolicyLifecycleType = Literal["CREATED", "CREATING", "DELETING", "FAILED"]
+SnapshotPolicyRetentionPeriodTypeType = Literal[
+    "DAYS", "HOURS", "INFINITE", "MINUTES", "MONTHS", "SECONDS", "YEARS"
+]
+SnapshotPolicyScopeType = Literal["FILESYSTEM", "SVM"]
+SnapshotTypeType = Literal["ONTAP", "OPENZFS"]
 StatusType = Literal[
     "CANCELLED",
     "COMPLETED",
@@ -234,12 +291,22 @@ StorageVirtualMachineFilterNameType = Literal["file-system-id"]
 StorageVirtualMachineLifecycleType = Literal[
     "CREATED", "CREATING", "DELETING", "FAILED", "MISCONFIGURED", "PENDING"
 ]
+StorageVirtualMachinePeerApplicationType = Literal[
+    "FILE_COPY", "FLEXCACHE", "LUN_COPY", "SNAPMIRROR"
+]
+StorageVirtualMachinePeerFilterNameType = Literal["file-system-id", "storage-virtual-machine-id"]
+StorageVirtualMachinePeerLifecycleType = Literal["CREATED", "CREATING", "DELETING", "FAILED"]
+StorageVirtualMachinePeerStateType = Literal[
+    "INITIALIZING", "INITIATED", "PEERED", "PENDING", "REJECTED", "SUSPENDED"
+]
+StorageVirtualMachinePeerUpdateStateType = Literal["PEERED", "REJECTED", "SUSPENDED"]
 StorageVirtualMachineRootVolumeSecurityStyleType = Literal["MIXED", "NTFS", "UNIX"]
 StorageVirtualMachineSubtypeType = Literal[
     "DEFAULT", "DP_DESTINATION", "SYNC_DESTINATION", "SYNC_SOURCE"
 ]
 TieringPolicyNameType = Literal["ALL", "AUTO", "NONE", "SNAPSHOT_ONLY"]
 UnitType = Literal["DAYS"]
+UpdatableSnapmirrorRelationshipStateType = Literal["BROKEN_OFF", "PAUSED", "SNAPMIRRORED"]
 UpdateOpenZFSVolumeOptionType = Literal[
     "DELETE_CLONED_VOLUMES", "DELETE_INTERMEDIATE_DATA", "DELETE_INTERMEDIATE_SNAPSHOTS"
 ]
@@ -255,22 +322,28 @@ WindowsAccessAuditLogLevelType = Literal[
 WindowsDeploymentTypeType = Literal["MULTI_AZ_1", "SINGLE_AZ_1", "SINGLE_AZ_2"]
 FSxServiceName = Literal["fsx"]
 ServiceName = Literal[
+    "abuse-signal",
     "accessanalyzer",
     "account",
     "account-access",
+    "account-access-runtime",
     "acm",
     "acm-pca",
+    "agent-discovery",
     "agent-registry",
     "agent-registry-control",
     "aiops",
     "amp",
     "amplify",
     "amplifybackend",
+    "amplifygen3",
     "amplifyuibuilder",
     "apigateway",
     "apigatewaymanagementapi",
     "apigatewayv2",
+    "apiportal",
     "appconfig",
+    "appconfigcloudextension",
     "appconfigdata",
     "appfabric",
     "appflow",
@@ -280,18 +353,21 @@ ServiceName = Literal[
     "application-signals",
     "applicationcostprofiler",
     "appmesh",
+    "appmonetization",
     "apprunner",
     "appstream",
     "appsync",
     "arc-region-switch",
     "arc-zonal-shift",
     "artifact",
+    "assurance",
     "athena",
     "auditmanager",
     "autoscaling",
     "autoscaling-plans",
     "b2bi",
     "backup",
+    "backup-external",
     "backup-gateway",
     "backupsearch",
     "batch",
@@ -324,6 +400,7 @@ ServiceName = Literal[
     "cloud9",
     "cloudcontrol",
     "clouddirectory",
+    "cloudextensions",
     "cloudformation",
     "cloudfront",
     "cloudfront-keyvaluestore",
@@ -362,9 +439,14 @@ ServiceName = Literal[
     "connectcases",
     "connecthealth",
     "connectparticipant",
+    "connectscheduling",
+    "context",
+    "continuum",
     "controlcatalog",
     "controltower",
     "cost-optimization-hub",
+    "credentialbroker",
+    "credentialbroker-control",
     "cur",
     "customer-profiles",
     "databrew",
@@ -402,6 +484,7 @@ ServiceName = Literal[
     "elasticache",
     "elasticbeanstalk",
     "elb",
+    "elb-proxy",
     "elbv2",
     "elementalinference",
     "emr",
@@ -545,17 +628,21 @@ ServiceName = Literal[
     "odb",
     "omics",
     "opensearch",
+    "opensearchmemory",
     "opensearchserverless",
     "organizations",
     "osis",
     "outposts",
     "partnercentral-account",
+    "partnercentral-analytics",
     "partnercentral-benefits",
     "partnercentral-channel",
+    "partnercentral-marketing",
     "partnercentral-revenue-measurement",
     "partnercentral-selling",
     "payment-cryptography",
     "payment-cryptography-data",
+    "payments",
     "pca-connector-ad",
     "pca-connector-scep",
     "pcs",
@@ -611,7 +698,9 @@ ServiceName = Literal[
     "sagemaker-a2i-runtime",
     "sagemaker-edge",
     "sagemaker-featurestore-runtime",
+    "sagemaker-gateway-runtime",
     "sagemaker-geospatial",
+    "sagemaker-inference-router-runtime",
     "sagemaker-metrics",
     "sagemaker-runtime",
     "sagemakerjobruntime",
@@ -651,6 +740,7 @@ ServiceName = Literal[
     "sso",
     "sso-admin",
     "sso-oidc",
+    "startups",
     "stepfunctions",
     "storagegateway",
     "sts",
@@ -694,9 +784,14 @@ ResourceServiceName = Literal[
 ]
 PaginatorName = Literal[
     "describe_backups",
+    "describe_cluster_peers",
     "describe_file_systems",
     "describe_s3_access_point_attachments",
+    "describe_snapmirror_policies",
+    "describe_snapmirror_relationships",
+    "describe_snapshot_policies",
     "describe_snapshots",
+    "describe_storage_virtual_machine_peers",
     "describe_storage_virtual_machines",
     "describe_volumes",
     "list_tags_for_resource",

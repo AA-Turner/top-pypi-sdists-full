@@ -71,7 +71,11 @@ def _cdist(d1: torch.Tensor, d2: torch.Tensor) -> torch.Tensor:
         distances = torch.cdist(d1, d2)
     else:
         # Autocast would lower the matmul precision again and cancel nearby distances.
-        with torch.autocast(device_type="cpu", enabled=False), torch.autocast(device_type="cuda", enabled=False):
+        with (
+            torch.autocast(device_type="cpu", enabled=False),
+            torch.autocast(device_type="cuda", enabled=False),
+            torch.autocast(device_type="mps", enabled=False),
+        ):
             d1_sq = (d1**2).sum(dim=1, keepdim=True)
             d2_sq = (d2**2).sum(dim=1, keepdim=True)
             dm = d1_sq + d2_sq.t() - 2.0 * d1 @ d2.t()
@@ -193,6 +197,19 @@ def _ratio_from_keys(first: torch.Tensor, second: torch.Tensor) -> torch.Tensor:
     return distances[0] / distances[1]
 
 
+def _distance_ratio(first: torch.Tensor, second: torch.Tensor, always_guard: bool = False) -> torch.Tensor:
+    """Divide the selected distances and stop gradients through undefined quotients."""
+    # Forward-only calls keep the single division. With gradients, the guard adds about 0.3 to 0.6 ms to forward
+    # plus backward of SNN, SMNN or FGINN on a 2,048 x 2,048 float32 CUDA distance matrix (RTX 5080 Laptop GPU).
+    if not (always_guard or first.requires_grad or second.requires_grad):
+        return first / second
+    # A rejected 0 / 0 can still send NaNs into backward, even with a zero incoming gradient.
+    # Keep the original quotient for thresholding and substitute safe operands for backward.
+    defined = torch.isfinite(first) & torch.isfinite(second) & (second != 0)
+    ratio = torch.where(defined, first, 0) / torch.where(defined, second, 1)
+    return torch.where(defined, ratio, (first / second).detach())
+
+
 def _get_default_fginn_params() -> Dict[str, Any]:
     return {"th": 0.85, "mutual": False, "spatial_th": 10.0}
 
@@ -295,7 +312,7 @@ def _nearest_neighbour_ratio_over_rows(
     best, pick = vals.topk(2, dim=0, largest=False)
     if squared:
         best = _distance_from_squared(best)
-    return best[0] / best[1], idxs.gather(0, pick[:1])[0]
+    return _distance_ratio(best[0], best[1]), idxs.gather(0, pick[:1])[0]
 
 
 def match_nn(
@@ -459,11 +476,7 @@ def _first_to_second_nearest_ratio(distance_matrix: torch.Tensor) -> Tuple[torch
     # Ordered after +inf, a nan is the second-smallest distance only when every other distance of the row is nan.
     no_second = is_nan.scatter_(1, idx, True).all(dim=1)
     second = torch.where(no_second, float("nan"), remaining.amin(dim=1))
-    # Without such a pair the quotient's gradient is nan or infinite, and amin's backward would spread it over every
-    # distance of the row. Those rows keep the quotient as their ratio, but detached.
-    defined = torch.isfinite(first) & torch.isfinite(second) & (second != 0)
-    ratio = torch.where(defined, first, 0) / torch.where(defined, second, 1)
-    return torch.where(defined, ratio, (first / second).detach()), first_idx
+    return _distance_ratio(first, second, always_guard=True), first_idx
 
 
 def _nearest_neighbour_ratio(distance_matrix: torch.Tensor, squared: bool = False) -> Tuple[torch.Tensor, torch.Tensor]:
@@ -479,7 +492,7 @@ def _nearest_neighbour_ratio(distance_matrix: torch.Tensor, squared: bool = Fals
     vals, idxs = torch.topk(distance_matrix, 2, dim=1, largest=False)
     if squared:
         vals = _distance_from_squared(vals)
-    return vals[:, 0] / vals[:, 1], idxs[:, 0]
+    return _distance_ratio(vals[:, 0], vals[:, 1]), idxs[:, 0]
 
 
 def match_snn(
@@ -700,14 +713,12 @@ def match_smnn_batched(
     if batch == 0 or n < 2 or m < 2:
         return desc1.new_empty((0, 1)), torch.empty((0, 3), dtype=torch.long, device=desc1.device)
 
-    valid1 = torch.ones((batch, n), dtype=torch.bool, device=desc1.device) if mask1 is None else mask1
-    valid2 = torch.ones((batch, m), dtype=torch.bool, device=desc1.device) if mask2 is None else mask2
     masked = mask1 is not None or mask2 is not None
     if dm is None:
         # Exclude padded values from the calculation itself. Masking the resulting
         # distances is too late for NaN/Inf padding, which can poison gradients.
-        work1 = desc1.masked_fill(~valid1.unsqueeze(-1), 0.0) if mask1 is not None else desc1
-        work2 = desc2.masked_fill(~valid2.unsqueeze(-1), 0.0) if mask2 is not None else desc2
+        work1 = desc1.masked_fill(~mask1.unsqueeze(-1), 0.0) if mask1 is not None else desc1
+        work2 = desc2.masked_fill(~mask2.unsqueeze(-1), 0.0) if mask2 is not None else desc2
         work1 = work1.float() if work1.dtype in (torch.float16, torch.bfloat16) else work1
         work2 = work2.float() if work2.dtype in (torch.float16, torch.bfloat16) else work2
         # Without the matrix-multiplication form, which it takes for unmasked pairs with more than
@@ -730,7 +741,9 @@ def match_smnn_batched(
             distances = torch.where(positive, torch.where(positive, squared, 1.0).sqrt(), 0.0)
     else:
         distances = dm
-    if mask1 is not None or mask2 is not None:
+    if masked:
+        valid1 = torch.ones((batch, n), dtype=torch.bool, device=desc1.device) if mask1 is None else mask1
+        valid2 = torch.ones((batch, m), dtype=torch.bool, device=desc1.device) if mask2 is None else mask2
         distances = distances.masked_fill(~(valid1.unsqueeze(2) & valid2.unsqueeze(1)), float("inf"))
     values1, neighbors1 = distances.topk(2, dim=2, largest=False)
     values2, neighbors2 = distances.transpose(1, 2).topk(2, dim=2, largest=False)
@@ -743,17 +756,15 @@ def match_smnn_batched(
     nearest2 = neighbors1[..., 0]
     reverse_ratio = ratios2.gather(1, nearest2)
     mutual = neighbors2[..., 0].gather(1, nearest2) == torch.arange(n, device=desc1.device)
-    enough = (valid1.sum(1) >= 2) & (valid2.sum(1) >= 2)
-    keep = (
-        valid1
-        & enough.unsqueeze(1)
-        & defined1
-        & defined2.gather(1, nearest2)
-        & mutual
-        & (ratios1 <= th)
-        & (reverse_ratio <= th)
-    )
-    batch_index, index1 = keep.nonzero(as_tuple=True)
+    # Padding has infinite distance. Two finite neighbours in each direction already require two valid
+    # descriptors per side. Summing all-true masks fails on MPS Inductor in torch 2.14-2.16 (pytorch/pytorch#207529).
+    keep = defined1 & defined2.gather(1, nearest2) & mutual & (ratios1 <= th) & (reverse_ratio <= th)
+    # Flat nonzero preserves batch-major order. Revisit when MPS and Inductor agree on 2-D nonzero strides
+    # (still different in torch 2.17 nightly). With both changes, M1 Pro eager times stayed within 2% at 2048 rows.
+    flat = keep.flatten().nonzero().squeeze(1)
+    batch_index = flat // n
+    # The dynamo ONNX exporter cannot lower flat % n when the descriptor count n is symbolic.
+    index1 = flat - batch_index * n
     indices = torch.stack((batch_index, index1, nearest2[batch_index, index1]), dim=1)
     ratios = torch.maximum(ratios1, reverse_ratio)[batch_index, index1].unsqueeze(1).to(desc1.dtype)
     return ratios, indices
@@ -841,21 +852,19 @@ def match_fginn(
     vals_2nd, _ = fginn_vals.min(dim=1)
     idxs_in_2 = idxs_in_2[:, 0]
 
-    ratio = vals / vals_2nd
-    mask = ratio <= th
-    match_dists = ratio[mask]
-    if len(match_dists) == 0:
+    ratio = _distance_ratio(vals, vals_2nd)
+    # One nonzero per filter stage: indexing with the boolean mask would wait once per indexed tensor.
+    idxs_in1 = torch.nonzero(ratio <= th)[:, 0]
+    if idxs_in1.numel() == 0:
         return _no_match(distance_matrix)
-    idxs_in1 = torch.arange(0, idxs_in_2.size(0), device=distance_matrix.device)[mask]
-    idxs_in_2 = idxs_in_2[mask]
-    matches_idxs = torch.cat([idxs_in1.view(-1, 1), idxs_in_2.view(-1, 1)], 1)
-    match_dists, matches_idxs = match_dists.view(-1, 1), matches_idxs.view(-1, 2)
-
-    if not mutual:  # returning 1-way matches
-        return match_dists, matches_idxs
-    _, idxs_in_1_mut = _min_over_rows(distance_matrix)
-    good_mask = matches_idxs[:, 0] == idxs_in_1_mut[matches_idxs[:, 1]]
-    return match_dists[good_mask], matches_idxs[good_mask]
+    idxs_in_2 = idxs_in_2[idxs_in1]
+    if mutual:
+        _, idxs_in_1_mut = _min_over_rows(distance_matrix)
+        keep = torch.nonzero(idxs_in1 == idxs_in_1_mut[idxs_in_2])[:, 0]
+        idxs_in1 = idxs_in1[keep]
+        idxs_in_2 = idxs_in_2[keep]
+    matches_idxs = torch.stack([idxs_in1, idxs_in_2], 1)
+    return ratio[idxs_in1].view(-1, 1), matches_idxs
 
 
 class DescriptorMatcher(nn.Module):

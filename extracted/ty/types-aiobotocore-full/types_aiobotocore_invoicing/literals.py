@@ -27,6 +27,7 @@ __all__ = (
     "BillingEntityType",
     "BuyerDomainType",
     "ConnectionTestingMethodType",
+    "DocumentFormatType",
     "EinvoiceDeliveryAttachmentTypeType",
     "EinvoiceDeliveryDocumentTypeType",
     "EinvoiceDeliveryStatusType",
@@ -58,6 +59,7 @@ BillTypeType = Literal["ANNIVERSARY", "PURCHASE", "REFUND"]
 BillingEntityType = Literal["AWS", "AWS_MARKETPLACE"]
 BuyerDomainType = Literal["NetworkID"]
 ConnectionTestingMethodType = Literal["PROD_ENV_DOLLAR_TEST", "TEST_ENV_REPLAY_TEST"]
+DocumentFormatType = Literal["CXML_1_2", "UBL_2_1"]
 EinvoiceDeliveryAttachmentTypeType = Literal["INVOICE_PDF", "RFP_PDF"]
 EinvoiceDeliveryDocumentTypeType = Literal[
     "AWS_CLOUD_CREDIT_MEMO",
@@ -68,7 +70,13 @@ EinvoiceDeliveryDocumentTypeType = Literal[
 ]
 EinvoiceDeliveryStatusType = Literal["DELIVERED", "NOT_DELIVERED"]
 InvoiceFrequencyType = Literal["ONE_TIME", "RECURRING"]
-InvoiceTypeType = Literal["CREDIT_MEMO", "INVOICE", "PAYMENT_RECEIPT"]
+InvoiceTypeType = Literal[
+    "CREDIT_MEMO",
+    "INVOICE",
+    "PAYMENT_RECEIPT",
+    "SETTLEMENT_STATEMENT",
+    "SETTLEMENT_STATEMENT_CREDIT",
+]
 ListInvoiceSummariesPaginatorName = Literal["list_invoice_summaries"]
 ListInvoiceSummariesResourceTypeType = Literal["ACCOUNT_ID", "INVOICE_ID"]
 ListInvoiceUnitsPaginatorName = Literal["list_invoice_units"]
@@ -76,7 +84,7 @@ ListProcurementPortalPreferencesPaginatorName = Literal["list_procurement_portal
 ListProcurementPortalSuppliersPaginatorName = Literal["list_procurement_portal_suppliers"]
 ListProcurementPortalsPaginatorName = Literal["list_procurement_portals"]
 ProcurementPortalEnvType = Literal["PROD", "TEST"]
-ProcurementPortalNameType = Literal["COUPA", "SAP_BUSINESS_NETWORK"]
+ProcurementPortalNameType = Literal["COUPA", "CUSTOM", "SAP_BUSINESS_NETWORK", "ZIP"]
 ProcurementPortalPreferenceStatusType = Literal[
     "ACTIVE",
     "PENDING_VERIFICATION",
@@ -86,7 +94,7 @@ ProcurementPortalPreferenceStatusType = Literal[
     "TEST_INITIALIZED",
     "VALIDATED",
 ]
-ProtocolType = Literal["CXML"]
+ProtocolType = Literal["CXML", "UBL"]
 PurchaseOrderDataSourceTypeType = Literal[
     "ASSOCIATED_PURCHASE_ORDER_REQUIRED", "PURCHASE_ORDER_NOT_REQUIRED"
 ]
@@ -98,22 +106,28 @@ SupplierDomainType = Literal["NetworkID"]
 TaxAuthorityStatusType = Literal["CANCELLED", "ISSUED"]
 InvoicingServiceName = Literal["invoicing"]
 ServiceName = Literal[
+    "abuse-signal",
     "accessanalyzer",
     "account",
     "account-access",
+    "account-access-runtime",
     "acm",
     "acm-pca",
+    "agent-discovery",
     "agent-registry",
     "agent-registry-control",
     "aiops",
     "amp",
     "amplify",
     "amplifybackend",
+    "amplifygen3",
     "amplifyuibuilder",
     "apigateway",
     "apigatewaymanagementapi",
     "apigatewayv2",
+    "apiportal",
     "appconfig",
+    "appconfigcloudextension",
     "appconfigdata",
     "appfabric",
     "appflow",
@@ -123,18 +137,21 @@ ServiceName = Literal[
     "application-signals",
     "applicationcostprofiler",
     "appmesh",
+    "appmonetization",
     "apprunner",
     "appstream",
     "appsync",
     "arc-region-switch",
     "arc-zonal-shift",
     "artifact",
+    "assurance",
     "athena",
     "auditmanager",
     "autoscaling",
     "autoscaling-plans",
     "b2bi",
     "backup",
+    "backup-external",
     "backup-gateway",
     "backupsearch",
     "batch",
@@ -167,6 +184,7 @@ ServiceName = Literal[
     "cloud9",
     "cloudcontrol",
     "clouddirectory",
+    "cloudextensions",
     "cloudformation",
     "cloudfront",
     "cloudfront-keyvaluestore",
@@ -205,9 +223,14 @@ ServiceName = Literal[
     "connectcases",
     "connecthealth",
     "connectparticipant",
+    "connectscheduling",
+    "context",
+    "continuum",
     "controlcatalog",
     "controltower",
     "cost-optimization-hub",
+    "credentialbroker",
+    "credentialbroker-control",
     "cur",
     "customer-profiles",
     "databrew",
@@ -245,6 +268,7 @@ ServiceName = Literal[
     "elasticache",
     "elasticbeanstalk",
     "elb",
+    "elb-proxy",
     "elbv2",
     "elementalinference",
     "emr",
@@ -388,17 +412,21 @@ ServiceName = Literal[
     "odb",
     "omics",
     "opensearch",
+    "opensearchmemory",
     "opensearchserverless",
     "organizations",
     "osis",
     "outposts",
     "partnercentral-account",
+    "partnercentral-analytics",
     "partnercentral-benefits",
     "partnercentral-channel",
+    "partnercentral-marketing",
     "partnercentral-revenue-measurement",
     "partnercentral-selling",
     "payment-cryptography",
     "payment-cryptography-data",
+    "payments",
     "pca-connector-ad",
     "pca-connector-scep",
     "pcs",
@@ -454,7 +482,9 @@ ServiceName = Literal[
     "sagemaker-a2i-runtime",
     "sagemaker-edge",
     "sagemaker-featurestore-runtime",
+    "sagemaker-gateway-runtime",
     "sagemaker-geospatial",
+    "sagemaker-inference-router-runtime",
     "sagemaker-metrics",
     "sagemaker-runtime",
     "sagemakerjobruntime",
@@ -494,6 +524,7 @@ ServiceName = Literal[
     "sso",
     "sso-admin",
     "sso-oidc",
+    "startups",
     "stepfunctions",
     "storagegateway",
     "sts",

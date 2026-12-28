@@ -25,6 +25,7 @@ from aiobotocore.response import StreamingBody
 
 from .literals import (
     AcceptRuleBehaviorType,
+    AssetOwnershipTransferStatusType,
     AttributeEntityTypeType,
     AuthenticationTypeType,
     AuthTypeType,
@@ -159,6 +160,7 @@ __all__ = (
     "AssetListingItemAdditionalAttributesTypeDef",
     "AssetListingItemTypeDef",
     "AssetListingTypeDef",
+    "AssetOwnershipTransferTypeDef",
     "AssetPermissionTypeDef",
     "AssetRevisionTypeDef",
     "AssetScopeTypeDef",
@@ -679,6 +681,7 @@ __all__ = (
     "NotificationResourceTypeDef",
     "OAuth2ClientApplicationTypeDef",
     "OAuth2PropertiesOutputTypeDef",
+    "OAuth2PropertiesPatchTypeDef",
     "OAuth2PropertiesTypeDef",
     "OAuth2PropertiesUnionTypeDef",
     "OpenLineageRunEventSummaryTypeDef",
@@ -853,6 +856,7 @@ __all__ = (
     "SubscribedListingInputTypeDef",
     "SubscribedListingItemTypeDef",
     "SubscribedListingTypeDef",
+    "SubscribedLocationTypeDef",
     "SubscribedPrincipalInputTypeDef",
     "SubscribedPrincipalTypeDef",
     "SubscribedProductListingTypeDef",
@@ -882,6 +886,8 @@ __all__ = (
     "UpdateAccountPoolOutputTypeDef",
     "UpdateAssetFilterInputTypeDef",
     "UpdateAssetFilterOutputTypeDef",
+    "UpdateAssetOwnerInputTypeDef",
+    "UpdateAssetOwnerOutputTypeDef",
     "UpdateConnectionInputTypeDef",
     "UpdateConnectionOutputTypeDef",
     "UpdateDataSourceInputTypeDef",
@@ -962,6 +968,10 @@ class FormOutputTypeDef(TypedDict):
     typeName: NotRequired[str]
     typeRevision: NotRequired[str]
     content: NotRequired[str]
+
+class SubscribedLocationTypeDef(TypedDict):
+    accountId: str
+    region: str
 
 class AccountInfoOutputTypeDef(TypedDict):
     awsAccountId: str
@@ -1069,6 +1079,13 @@ class AssetListingDetailsTypeDef(TypedDict):
 class DetailedGlossaryTermTypeDef(TypedDict):
     name: NotRequired[str]
     shortDescription: NotRequired[str]
+
+class AssetOwnershipTransferTypeDef(TypedDict):
+    status: AssetOwnershipTransferStatusType
+    sourceProjectId: str
+    targetProjectId: str
+    startedAt: NotRequired[datetime]
+    updatedAt: NotRequired[datetime]
 
 AssetRevisionTypeDef = TypedDict(
     "AssetRevisionTypeDef",
@@ -2518,6 +2535,7 @@ class ListSubscriptionGrantsInputTypeDef(TypedDict):
     owningIamPrincipalArn: NotRequired[str]
     owningUserId: NotRequired[str]
     owningGroupId: NotRequired[str]
+    requesterId: NotRequired[str]
     sortBy: NotRequired[SortKeyType]
     sortOrder: NotRequired[SortOrderType]
     maxResults: NotRequired[int]
@@ -2532,6 +2550,7 @@ class ListSubscriptionRequestsInputTypeDef(TypedDict):
     approverProjectId: NotRequired[str]
     owningUserId: NotRequired[str]
     owningGroupId: NotRequired[str]
+    requesterId: NotRequired[str]
     sortBy: NotRequired[SortKeyType]
     sortOrder: NotRequired[SortOrderType]
     maxResults: NotRequired[int]
@@ -2555,6 +2574,7 @@ class ListSubscriptionsInputTypeDef(TypedDict):
     owningUserId: NotRequired[str]
     owningGroupId: NotRequired[str]
     approverProjectId: NotRequired[str]
+    requesterId: NotRequired[str]
     sortBy: NotRequired[SortKeyType]
     sortOrder: NotRequired[SortOrderType]
     maxResults: NotRequired[int]
@@ -2818,6 +2838,12 @@ class TermRelationsTypeDef(TypedDict):
 class UntagResourceRequestTypeDef(TypedDict):
     resourceArn: str
     tagKeys: Sequence[str]
+
+class UpdateAssetOwnerInputTypeDef(TypedDict):
+    domainIdentifier: str
+    identifier: str
+    targetProjectIdentifier: str
+    clientToken: NotRequired[str]
 
 class UpdateDesignationInputTypeDef(TypedDict):
     domainIdentifier: str
@@ -3199,32 +3225,6 @@ class ListTimeSeriesDataPointsOutputTypeDef(TypedDict):
     ResponseMetadata: ResponseMetadataTypeDef
     nextToken: NotRequired[str]
 
-GetAssetOutputTypeDef = TypedDict(
-    "GetAssetOutputTypeDef",
-    {
-        "id": str,
-        "name": str,
-        "typeIdentifier": str,
-        "typeRevision": str,
-        "externalIdentifier": str,
-        "revision": str,
-        "description": str,
-        "createdAt": datetime,
-        "createdBy": str,
-        "firstRevisionCreatedAt": datetime,
-        "firstRevisionCreatedBy": str,
-        "glossaryTerms": list[str],
-        "governedGlossaryTerms": list[str],
-        "owningProjectId": str,
-        "domainId": str,
-        "listing": AssetListingDetailsTypeDef,
-        "formsOutput": list[FormOutputTypeDef],
-        "readOnlyFormsOutput": list[FormOutputTypeDef],
-        "latestTimeSeriesDataPointFormsOutput": list[TimeSeriesDataPointSummaryFormOutputTypeDef],
-        "ResponseMetadata": ResponseMetadataTypeDef,
-    },
-)
-
 class AssetListingTypeDef(TypedDict):
     assetId: NotRequired[str]
     assetRevision: NotRequired[str]
@@ -3253,6 +3253,42 @@ class SubscribedProductListingTypeDef(TypedDict):
     name: NotRequired[str]
     description: NotRequired[str]
     assetListings: NotRequired[list[AssetInDataProductListingItemTypeDef]]
+
+GetAssetOutputTypeDef = TypedDict(
+    "GetAssetOutputTypeDef",
+    {
+        "id": str,
+        "name": str,
+        "typeIdentifier": str,
+        "typeRevision": str,
+        "externalIdentifier": str,
+        "revision": str,
+        "description": str,
+        "createdAt": datetime,
+        "createdBy": str,
+        "firstRevisionCreatedAt": datetime,
+        "firstRevisionCreatedBy": str,
+        "glossaryTerms": list[str],
+        "governedGlossaryTerms": list[str],
+        "owningProjectId": str,
+        "domainId": str,
+        "listing": AssetListingDetailsTypeDef,
+        "formsOutput": list[FormOutputTypeDef],
+        "readOnlyFormsOutput": list[FormOutputTypeDef],
+        "latestTimeSeriesDataPointFormsOutput": list[TimeSeriesDataPointSummaryFormOutputTypeDef],
+        "ownershipTransfer": AssetOwnershipTransferTypeDef,
+        "ResponseMetadata": ResponseMetadataTypeDef,
+    },
+)
+UpdateAssetOwnerOutputTypeDef = TypedDict(
+    "UpdateAssetOwnerOutputTypeDef",
+    {
+        "id": str,
+        "revision": str,
+        "ownershipTransfer": AssetOwnershipTransferTypeDef,
+        "ResponseMetadata": ResponseMetadataTypeDef,
+    },
+)
 
 class ListAssetRevisionsOutputTypeDef(TypedDict):
     items: list[AssetRevisionTypeDef]
@@ -3317,10 +3353,6 @@ class LineageNodeTypeItemTypeDef(TypedDict):
 class AttributeInputTypeDef(TypedDict):
     attributeIdentifier: str
     forms: Sequence[FormInputTypeDef]
-
-class AuthenticationConfigurationPatchTypeDef(TypedDict):
-    secretArn: NotRequired[str]
-    basicAuthenticationCredentials: NotRequired[BasicAuthenticationCredentialsTypeDef]
 
 class BatchPutAttributesMetadataOutputTypeDef(TypedDict):
     errors: list[AttributeErrorTypeDef]
@@ -3956,12 +3988,14 @@ class EnvironmentConfigurationParametersDetailsTypeDef(TypedDict):
 
 class EnvironmentConfigurationUserParameterOutputTypeDef(TypedDict):
     environmentId: NotRequired[str]
+    environmentBlueprintId: NotRequired[str]
     environmentResolvedAccount: NotRequired[EnvironmentResolvedAccountTypeDef]
     environmentConfigurationName: NotRequired[str]
     environmentParameters: NotRequired[list[EnvironmentParameterTypeDef]]
 
 class EnvironmentConfigurationUserParameterTypeDef(TypedDict):
     environmentId: NotRequired[str]
+    environmentBlueprintId: NotRequired[str]
     environmentResolvedAccount: NotRequired[EnvironmentResolvedAccountTypeDef]
     environmentConfigurationName: NotRequired[str]
     environmentParameters: NotRequired[Sequence[EnvironmentParameterTypeDef]]
@@ -4528,6 +4562,7 @@ class ListSubscriptionGrantsInputPaginateTypeDef(TypedDict):
     owningIamPrincipalArn: NotRequired[str]
     owningUserId: NotRequired[str]
     owningGroupId: NotRequired[str]
+    requesterId: NotRequired[str]
     sortBy: NotRequired[SortKeyType]
     sortOrder: NotRequired[SortOrderType]
     PaginationConfig: NotRequired[PaginatorConfigTypeDef]
@@ -4541,6 +4576,7 @@ class ListSubscriptionRequestsInputPaginateTypeDef(TypedDict):
     approverProjectId: NotRequired[str]
     owningUserId: NotRequired[str]
     owningGroupId: NotRequired[str]
+    requesterId: NotRequired[str]
     sortBy: NotRequired[SortKeyType]
     sortOrder: NotRequired[SortOrderType]
     PaginationConfig: NotRequired[PaginatorConfigTypeDef]
@@ -4562,6 +4598,7 @@ class ListSubscriptionsInputPaginateTypeDef(TypedDict):
     owningUserId: NotRequired[str]
     owningGroupId: NotRequired[str]
     approverProjectId: NotRequired[str]
+    requesterId: NotRequired[str]
     sortBy: NotRequired[SortKeyType]
     sortOrder: NotRequired[SortOrderType]
     PaginationConfig: NotRequired[PaginatorConfigTypeDef]
@@ -4668,6 +4705,12 @@ class OAuth2PropertiesOutputTypeDef(TypedDict):
     tokenUrlParametersMap: NotRequired[dict[str, str]]
     authorizationCodeProperties: NotRequired[AuthorizationCodePropertiesTypeDef]
     oAuth2Credentials: NotRequired[GlueOAuth2CredentialsTypeDef]
+
+class OAuth2PropertiesPatchTypeDef(TypedDict):
+    oAuth2GrantType: NotRequired[OAuth2GrantTypeType]
+    oAuth2ClientApplication: NotRequired[OAuth2ClientApplicationTypeDef]
+    tokenUrl: NotRequired[str]
+    tokenUrlParametersMap: NotRequired[Mapping[str, str]]
 
 class OAuth2PropertiesTypeDef(TypedDict):
     oAuth2GrantType: NotRequired[OAuth2GrantTypeType]
@@ -4973,16 +5016,6 @@ class BatchPutAttributesMetadataInputTypeDef(TypedDict):
     entityIdentifier: str
     attributes: Sequence[AttributeInputTypeDef]
     clientToken: NotRequired[str]
-
-class ConnectivityPropertiesPatchTypeDef(TypedDict):
-    description: NotRequired[str]
-    connectionProperties: NotRequired[Mapping[str, str]]
-    authenticationConfiguration: NotRequired[AuthenticationConfigurationPatchTypeDef]
-
-class GlueConnectionPatchTypeDef(TypedDict):
-    description: NotRequired[str]
-    connectionProperties: NotRequired[Mapping[str, str]]
-    authenticationConfiguration: NotRequired[AuthenticationConfigurationPatchTypeDef]
 
 class CreateAssetInputTypeDef(TypedDict):
     name: str
@@ -5699,14 +5732,6 @@ class SelfGrantStatusOutputTypeDef(TypedDict):
     glueSelfGrantStatus: NotRequired[GlueSelfGrantStatusOutputTypeDef]
     redshiftSelfGrantStatus: NotRequired[RedshiftSelfGrantStatusOutputTypeDef]
 
-class CreateSubscriptionGrantInputTypeDef(TypedDict):
-    domainIdentifier: str
-    environmentIdentifier: str
-    grantedEntity: GrantedEntityInputTypeDef
-    subscriptionTargetIdentifier: NotRequired[str]
-    assetTargetNames: NotRequired[Sequence[AssetTargetNameMapTypeDef]]
-    clientToken: NotRequired[str]
-
 class EnvironmentBlueprintConfigurationItemTypeDef(TypedDict):
     domainId: str
     environmentBlueprintId: str
@@ -5829,6 +5854,11 @@ class AuthenticationConfigurationTypeDef(TypedDict):
     secretArn: NotRequired[str]
     oAuth2Properties: NotRequired[OAuth2PropertiesOutputTypeDef]
 
+class AuthenticationConfigurationPatchTypeDef(TypedDict):
+    secretArn: NotRequired[str]
+    basicAuthenticationCredentials: NotRequired[BasicAuthenticationCredentialsTypeDef]
+    oAuth2Properties: NotRequired[OAuth2PropertiesPatchTypeDef]
+
 OAuth2PropertiesUnionTypeDef = Union[OAuth2PropertiesTypeDef, OAuth2PropertiesOutputTypeDef]
 GetNotebookExportOutputTypeDef = TypedDict(
     "GetNotebookExportOutputTypeDef",
@@ -5870,96 +5900,6 @@ class RemoveEntityOwnerInputTypeDef(TypedDict):
 class SubscribedListingItemTypeDef(TypedDict):
     assetListing: NotRequired[SubscribedAssetListingTypeDef]
     productListing: NotRequired[SubscribedProductListingTypeDef]
-
-CreateSubscriptionGrantOutputTypeDef = TypedDict(
-    "CreateSubscriptionGrantOutputTypeDef",
-    {
-        "id": str,
-        "createdBy": str,
-        "updatedBy": str,
-        "domainId": str,
-        "createdAt": datetime,
-        "updatedAt": datetime,
-        "environmentId": str,
-        "subscriptionTargetId": str,
-        "grantedEntity": GrantedEntityTypeDef,
-        "status": SubscriptionGrantOverallStatusType,
-        "assets": list[SubscribedAssetTypeDef],
-        "subscriptionId": str,
-        "ResponseMetadata": ResponseMetadataTypeDef,
-    },
-)
-DeleteSubscriptionGrantOutputTypeDef = TypedDict(
-    "DeleteSubscriptionGrantOutputTypeDef",
-    {
-        "id": str,
-        "createdBy": str,
-        "updatedBy": str,
-        "domainId": str,
-        "createdAt": datetime,
-        "updatedAt": datetime,
-        "environmentId": str,
-        "subscriptionTargetId": str,
-        "grantedEntity": GrantedEntityTypeDef,
-        "status": SubscriptionGrantOverallStatusType,
-        "assets": list[SubscribedAssetTypeDef],
-        "subscriptionId": str,
-        "ResponseMetadata": ResponseMetadataTypeDef,
-    },
-)
-GetSubscriptionGrantOutputTypeDef = TypedDict(
-    "GetSubscriptionGrantOutputTypeDef",
-    {
-        "id": str,
-        "createdBy": str,
-        "updatedBy": str,
-        "domainId": str,
-        "createdAt": datetime,
-        "updatedAt": datetime,
-        "environmentId": str,
-        "subscriptionTargetId": str,
-        "grantedEntity": GrantedEntityTypeDef,
-        "status": SubscriptionGrantOverallStatusType,
-        "assets": list[SubscribedAssetTypeDef],
-        "subscriptionId": str,
-        "ResponseMetadata": ResponseMetadataTypeDef,
-    },
-)
-SubscriptionGrantSummaryTypeDef = TypedDict(
-    "SubscriptionGrantSummaryTypeDef",
-    {
-        "id": str,
-        "createdBy": str,
-        "domainId": str,
-        "createdAt": datetime,
-        "updatedAt": datetime,
-        "subscriptionTargetId": str,
-        "grantedEntity": GrantedEntityTypeDef,
-        "status": SubscriptionGrantOverallStatusType,
-        "updatedBy": NotRequired[str],
-        "environmentId": NotRequired[str],
-        "assets": NotRequired[list[SubscribedAssetTypeDef]],
-        "subscriptionId": NotRequired[str],
-    },
-)
-UpdateSubscriptionGrantStatusOutputTypeDef = TypedDict(
-    "UpdateSubscriptionGrantStatusOutputTypeDef",
-    {
-        "id": str,
-        "createdBy": str,
-        "updatedBy": str,
-        "domainId": str,
-        "createdAt": datetime,
-        "updatedAt": datetime,
-        "environmentId": str,
-        "subscriptionTargetId": str,
-        "grantedEntity": GrantedEntityTypeDef,
-        "status": SubscriptionGrantOverallStatusType,
-        "assets": list[SubscribedAssetTypeDef],
-        "subscriptionId": str,
-        "ResponseMetadata": ResponseMetadataTypeDef,
-    },
-)
 
 class AssetPermissionTypeDef(TypedDict):
     assetId: str
@@ -6075,6 +6015,16 @@ UserProfileSummaryTypeDef = TypedDict(
     },
 )
 
+class CreateSubscriptionGrantInputTypeDef(TypedDict):
+    domainIdentifier: str
+    environmentIdentifier: str
+    grantedEntity: GrantedEntityInputTypeDef
+    subscriptionTargetIdentifier: NotRequired[str]
+    assetTargetNames: NotRequired[Sequence[AssetTargetNameMapTypeDef]]
+    clientToken: NotRequired[str]
+    subscribedPrincipal: NotRequired[SubscribedPrincipalInputTypeDef]
+    subscribedLocation: NotRequired[SubscribedLocationTypeDef]
+
 class CreateGlossaryTermInputTypeDef(TypedDict):
     domainIdentifier: str
     glossaryIdentifier: str
@@ -6123,14 +6073,6 @@ class ListEnvironmentActionsOutputTypeDef(TypedDict):
 class ListingItemTypeDef(TypedDict):
     assetListing: NotRequired[AssetListingTypeDef]
     dataProductListing: NotRequired[DataProductListingTypeDef]
-
-class SnowflakePropertiesPatchTypeDef(TypedDict):
-    connectivityPropertiesPatch: NotRequired[ConnectivityPropertiesPatchTypeDef]
-    snowflakeRole: NotRequired[str]
-    lineageSync: NotRequired[LineageSyncInputTypeDef]
-
-class GluePropertiesPatchTypeDef(TypedDict):
-    glueConnectionInput: NotRequired[GlueConnectionPatchTypeDef]
 
 class ListEnvironmentBlueprintsOutputTypeDef(TypedDict):
     items: list[EnvironmentBlueprintSummaryTypeDef]
@@ -6248,6 +6190,7 @@ class UpdateProjectInputTypeDef(TypedDict):
     environmentDeploymentDetails: NotRequired[EnvironmentDeploymentDetailsUnionTypeDef]
     userParameters: NotRequired[Sequence[EnvironmentConfigurationUserParameterUnionTypeDef]]
     projectProfileVersion: NotRequired[str]
+    projectProfileAction: NotRequired[Literal["DISASSOCIATE"]]
 
 class MatchClausePaginatorTypeDef(TypedDict):
     relationPattern: NotRequired[RelationPatternTypeDef]
@@ -6427,6 +6370,16 @@ class GlueConnectionTypeDef(TypedDict):
     connectionSchemaVersion: NotRequired[int]
     compatibleComputeEnvironments: NotRequired[list[ComputeEnvironmentsType]]
 
+class ConnectivityPropertiesPatchTypeDef(TypedDict):
+    description: NotRequired[str]
+    connectionProperties: NotRequired[Mapping[str, str]]
+    authenticationConfiguration: NotRequired[AuthenticationConfigurationPatchTypeDef]
+
+class GlueConnectionPatchTypeDef(TypedDict):
+    description: NotRequired[str]
+    connectionProperties: NotRequired[Mapping[str, str]]
+    authenticationConfiguration: NotRequired[AuthenticationConfigurationPatchTypeDef]
+
 class AuthenticationConfigurationInputTypeDef(TypedDict):
     authenticationType: NotRequired[AuthenticationTypeType]
     oAuth2Properties: NotRequired[OAuth2PropertiesUnionTypeDef]
@@ -6448,11 +6401,6 @@ SubscribedListingTypeDef = TypedDict(
     },
 )
 
-class ListSubscriptionGrantsOutputTypeDef(TypedDict):
-    items: list[SubscriptionGrantSummaryTypeDef]
-    ResponseMetadata: ResponseMetadataTypeDef
-    nextToken: NotRequired[str]
-
 class AcceptSubscriptionRequestInputTypeDef(TypedDict):
     domainIdentifier: str
     identifier: str
@@ -6469,6 +6417,7 @@ class CreateSubscriptionRequestInputTypeDef(TypedDict):
     metadataForms: NotRequired[Sequence[FormInputTypeDef]]
     assetPermissions: NotRequired[Sequence[AssetPermissionTypeDef]]
     assetScopes: NotRequired[Sequence[AcceptedAssetScopeTypeDef]]
+    defaultSubscribedLocation: NotRequired[SubscribedLocationTypeDef]
 
 class ListRulesOutputTypeDef(TypedDict):
     items: list[RuleSummaryTypeDef]
@@ -6558,20 +6507,6 @@ GetListingOutputTypeDef = TypedDict(
         "ResponseMetadata": ResponseMetadataTypeDef,
     },
 )
-
-class ConnectionPropertiesPatchTypeDef(TypedDict):
-    athenaProperties: NotRequired[AthenaPropertiesPatchTypeDef]
-    glueProperties: NotRequired[GluePropertiesPatchTypeDef]
-    iamProperties: NotRequired[IamPropertiesPatchTypeDef]
-    redshiftProperties: NotRequired[RedshiftPropertiesPatchTypeDef]
-    sparkEmrProperties: NotRequired[SparkEmrPropertiesPatchTypeDef]
-    s3Properties: NotRequired[S3PropertiesPatchTypeDef]
-    snowflakeProperties: NotRequired[SnowflakePropertiesPatchTypeDef]
-    amazonQProperties: NotRequired[AmazonQPropertiesPatchTypeDef]
-    mlflowProperties: NotRequired[MlflowPropertiesPatchTypeDef]
-    lakehouseProperties: NotRequired[LakehousePropertiesPatchTypeDef]
-    vpcProperties: NotRequired[VpcPropertiesPatchTypeDef]
-    gitProperties: NotRequired[GitPropertiesPatchTypeDef]
 
 class PolicyGrantMemberTypeDef(TypedDict):
     principal: NotRequired[PolicyGrantPrincipalOutputTypeDef]
@@ -6763,6 +6698,14 @@ class PhysicalEndpointTypeDef(TypedDict):
     protocol: NotRequired[ProtocolType]
     stage: NotRequired[str]
 
+class SnowflakePropertiesPatchTypeDef(TypedDict):
+    connectivityPropertiesPatch: NotRequired[ConnectivityPropertiesPatchTypeDef]
+    snowflakeRole: NotRequired[str]
+    lineageSync: NotRequired[LineageSyncInputTypeDef]
+
+class GluePropertiesPatchTypeDef(TypedDict):
+    glueConnectionInput: NotRequired[GlueConnectionPatchTypeDef]
+
 class ConnectivityPropertiesTypeDef(TypedDict):
     connectionProperties: NotRequired[Mapping[str, str]]
     physicalConnectionRequirements: NotRequired[PhysicalConnectionRequirementsUnionTypeDef]
@@ -6942,6 +6885,7 @@ AcceptSubscriptionRequestOutputTypeDef = TypedDict(
         "decisionComment": str,
         "existingSubscriptionId": str,
         "metadataForms": list[FormOutputTypeDef],
+        "defaultSubscribedLocation": SubscribedLocationTypeDef,
         "ResponseMetadata": ResponseMetadataTypeDef,
     },
 )
@@ -6959,6 +6903,27 @@ CancelSubscriptionOutputTypeDef = TypedDict(
         "subscribedListing": SubscribedListingTypeDef,
         "subscriptionRequestId": str,
         "retainPermissions": bool,
+        "defaultSubscribedLocation": SubscribedLocationTypeDef,
+        "ResponseMetadata": ResponseMetadataTypeDef,
+    },
+)
+CreateSubscriptionGrantOutputTypeDef = TypedDict(
+    "CreateSubscriptionGrantOutputTypeDef",
+    {
+        "id": str,
+        "createdBy": str,
+        "updatedBy": str,
+        "domainId": str,
+        "createdAt": datetime,
+        "updatedAt": datetime,
+        "environmentId": str,
+        "subscriptionTargetId": str,
+        "grantedEntity": GrantedEntityTypeDef,
+        "status": SubscriptionGrantOverallStatusType,
+        "assets": list[SubscribedAssetTypeDef],
+        "subscribedPrincipal": SubscribedPrincipalTypeDef,
+        "subscribedLocation": SubscribedLocationTypeDef,
+        "subscriptionId": str,
         "ResponseMetadata": ResponseMetadataTypeDef,
     },
 )
@@ -6979,6 +6944,47 @@ CreateSubscriptionRequestOutputTypeDef = TypedDict(
         "decisionComment": str,
         "existingSubscriptionId": str,
         "metadataForms": list[FormOutputTypeDef],
+        "defaultSubscribedLocation": SubscribedLocationTypeDef,
+        "ResponseMetadata": ResponseMetadataTypeDef,
+    },
+)
+DeleteSubscriptionGrantOutputTypeDef = TypedDict(
+    "DeleteSubscriptionGrantOutputTypeDef",
+    {
+        "id": str,
+        "createdBy": str,
+        "updatedBy": str,
+        "domainId": str,
+        "createdAt": datetime,
+        "updatedAt": datetime,
+        "environmentId": str,
+        "subscriptionTargetId": str,
+        "grantedEntity": GrantedEntityTypeDef,
+        "status": SubscriptionGrantOverallStatusType,
+        "assets": list[SubscribedAssetTypeDef],
+        "subscribedPrincipal": SubscribedPrincipalTypeDef,
+        "subscribedLocation": SubscribedLocationTypeDef,
+        "subscriptionId": str,
+        "ResponseMetadata": ResponseMetadataTypeDef,
+    },
+)
+GetSubscriptionGrantOutputTypeDef = TypedDict(
+    "GetSubscriptionGrantOutputTypeDef",
+    {
+        "id": str,
+        "createdBy": str,
+        "updatedBy": str,
+        "domainId": str,
+        "createdAt": datetime,
+        "updatedAt": datetime,
+        "environmentId": str,
+        "subscriptionTargetId": str,
+        "grantedEntity": GrantedEntityTypeDef,
+        "status": SubscriptionGrantOverallStatusType,
+        "assets": list[SubscribedAssetTypeDef],
+        "subscribedPrincipal": SubscribedPrincipalTypeDef,
+        "subscribedLocation": SubscribedLocationTypeDef,
+        "subscriptionId": str,
         "ResponseMetadata": ResponseMetadataTypeDef,
     },
 )
@@ -6996,6 +7002,7 @@ GetSubscriptionOutputTypeDef = TypedDict(
         "subscribedListing": SubscribedListingTypeDef,
         "subscriptionRequestId": str,
         "retainPermissions": bool,
+        "defaultSubscribedLocation": SubscribedLocationTypeDef,
         "ResponseMetadata": ResponseMetadataTypeDef,
     },
 )
@@ -7016,6 +7023,7 @@ GetSubscriptionRequestDetailsOutputTypeDef = TypedDict(
         "decisionComment": str,
         "existingSubscriptionId": str,
         "metadataForms": list[FormOutputTypeDef],
+        "defaultSubscribedLocation": SubscribedLocationTypeDef,
         "ResponseMetadata": ResponseMetadataTypeDef,
     },
 )
@@ -7036,6 +7044,7 @@ RejectSubscriptionRequestOutputTypeDef = TypedDict(
         "decisionComment": str,
         "existingSubscriptionId": str,
         "metadataForms": list[FormOutputTypeDef],
+        "defaultSubscribedLocation": SubscribedLocationTypeDef,
         "ResponseMetadata": ResponseMetadataTypeDef,
     },
 )
@@ -7053,7 +7062,27 @@ RevokeSubscriptionOutputTypeDef = TypedDict(
         "subscribedListing": SubscribedListingTypeDef,
         "subscriptionRequestId": str,
         "retainPermissions": bool,
+        "defaultSubscribedLocation": SubscribedLocationTypeDef,
         "ResponseMetadata": ResponseMetadataTypeDef,
+    },
+)
+SubscriptionGrantSummaryTypeDef = TypedDict(
+    "SubscriptionGrantSummaryTypeDef",
+    {
+        "id": str,
+        "createdBy": str,
+        "domainId": str,
+        "createdAt": datetime,
+        "updatedAt": datetime,
+        "subscriptionTargetId": str,
+        "grantedEntity": GrantedEntityTypeDef,
+        "status": SubscriptionGrantOverallStatusType,
+        "updatedBy": NotRequired[str],
+        "environmentId": NotRequired[str],
+        "assets": NotRequired[list[SubscribedAssetTypeDef]],
+        "subscribedPrincipal": NotRequired[SubscribedPrincipalTypeDef],
+        "subscribedLocation": NotRequired[SubscribedLocationTypeDef],
+        "subscriptionId": NotRequired[str],
     },
 )
 SubscriptionRequestSummaryTypeDef = TypedDict(
@@ -7073,6 +7102,7 @@ SubscriptionRequestSummaryTypeDef = TypedDict(
         "decisionComment": NotRequired[str],
         "existingSubscriptionId": NotRequired[str],
         "metadataFormsSummary": NotRequired[list[MetadataFormSummaryTypeDef]],
+        "defaultSubscribedLocation": NotRequired[SubscribedLocationTypeDef],
     },
 )
 SubscriptionSummaryTypeDef = TypedDict(
@@ -7089,6 +7119,27 @@ SubscriptionSummaryTypeDef = TypedDict(
         "updatedBy": NotRequired[str],
         "subscriptionRequestId": NotRequired[str],
         "retainPermissions": NotRequired[bool],
+        "defaultSubscribedLocation": NotRequired[SubscribedLocationTypeDef],
+    },
+)
+UpdateSubscriptionGrantStatusOutputTypeDef = TypedDict(
+    "UpdateSubscriptionGrantStatusOutputTypeDef",
+    {
+        "id": str,
+        "createdBy": str,
+        "updatedBy": str,
+        "domainId": str,
+        "createdAt": datetime,
+        "updatedAt": datetime,
+        "environmentId": str,
+        "subscriptionTargetId": str,
+        "grantedEntity": GrantedEntityTypeDef,
+        "status": SubscriptionGrantOverallStatusType,
+        "assets": list[SubscribedAssetTypeDef],
+        "subscribedPrincipal": SubscribedPrincipalTypeDef,
+        "subscribedLocation": SubscribedLocationTypeDef,
+        "subscriptionId": str,
+        "ResponseMetadata": ResponseMetadataTypeDef,
     },
 )
 UpdateSubscriptionRequestOutputTypeDef = TypedDict(
@@ -7108,17 +7159,10 @@ UpdateSubscriptionRequestOutputTypeDef = TypedDict(
         "decisionComment": str,
         "existingSubscriptionId": str,
         "metadataForms": list[FormOutputTypeDef],
+        "defaultSubscribedLocation": SubscribedLocationTypeDef,
         "ResponseMetadata": ResponseMetadataTypeDef,
     },
 )
-
-class UpdateConnectionInputTypeDef(TypedDict):
-    domainIdentifier: str
-    identifier: str
-    configurations: NotRequired[Sequence[ConfigurationUnionTypeDef]]
-    description: NotRequired[str]
-    awsLocation: NotRequired[AwsLocationTypeDef]
-    props: NotRequired[ConnectionPropertiesPatchTypeDef]
 
 class ListPolicyGrantsOutputTypeDef(TypedDict):
     grantList: list[PolicyGrantMemberTypeDef]
@@ -7336,6 +7380,20 @@ UpdateConnectionOutputTypeDef = TypedDict(
     },
 )
 
+class ConnectionPropertiesPatchTypeDef(TypedDict):
+    athenaProperties: NotRequired[AthenaPropertiesPatchTypeDef]
+    glueProperties: NotRequired[GluePropertiesPatchTypeDef]
+    iamProperties: NotRequired[IamPropertiesPatchTypeDef]
+    redshiftProperties: NotRequired[RedshiftPropertiesPatchTypeDef]
+    sparkEmrProperties: NotRequired[SparkEmrPropertiesPatchTypeDef]
+    s3Properties: NotRequired[S3PropertiesPatchTypeDef]
+    snowflakeProperties: NotRequired[SnowflakePropertiesPatchTypeDef]
+    amazonQProperties: NotRequired[AmazonQPropertiesPatchTypeDef]
+    mlflowProperties: NotRequired[MlflowPropertiesPatchTypeDef]
+    lakehouseProperties: NotRequired[LakehousePropertiesPatchTypeDef]
+    vpcProperties: NotRequired[VpcPropertiesPatchTypeDef]
+    gitProperties: NotRequired[GitPropertiesPatchTypeDef]
+
 class SnowflakePropertiesInputTypeDef(TypedDict):
     snowflakeRole: str
     identityMapping: IdentityMappingTypeDef
@@ -7344,6 +7402,11 @@ class SnowflakePropertiesInputTypeDef(TypedDict):
 
 class GluePropertiesInputTypeDef(TypedDict):
     glueConnectionInput: NotRequired[GlueConnectionInputTypeDef]
+
+class ListSubscriptionGrantsOutputTypeDef(TypedDict):
+    items: list[SubscriptionGrantSummaryTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    nextToken: NotRequired[str]
 
 class ListSubscriptionRequestsOutputTypeDef(TypedDict):
     items: list[SubscriptionRequestSummaryTypeDef]
@@ -7388,6 +7451,14 @@ class ListConnectionsOutputTypeDef(TypedDict):
     items: list[ConnectionSummaryTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
     nextToken: NotRequired[str]
+
+class UpdateConnectionInputTypeDef(TypedDict):
+    domainIdentifier: str
+    identifier: str
+    configurations: NotRequired[Sequence[ConfigurationUnionTypeDef]]
+    description: NotRequired[str]
+    awsLocation: NotRequired[AwsLocationTypeDef]
+    props: NotRequired[ConnectionPropertiesPatchTypeDef]
 
 class ConnectionPropertiesInputTypeDef(TypedDict):
     athenaProperties: NotRequired[AthenaPropertiesInputTypeDef]

@@ -28,10 +28,9 @@
 //! uv-env fallback), `binary` (prebuilt only, fail hard on miss),
 //! `uv` (skip the binary fetch, go straight to the uv env).
 
-use soldr_core::core::CommandEnvExt as _;
 use std::path::{Path, PathBuf};
 
-use crate::core::{suppress_windows_console_window, SoldrError, SoldrPaths};
+use crate::core::{SoldrError, SoldrPaths};
 
 /// Selects how `soldr maturin` acquires the maturin executable.
 pub const MATURIN_PROVISIONER_ENV_VAR: &str = "SOLDR_MATURIN_PROVISIONER";
@@ -168,42 +167,30 @@ pub async fn provision_pypi_tool_via_uv(
         )));
     }
 
-    // Half-built env from a previous attempt → start clean.
-    if env_dir.exists() {
-        let _ = std::fs::remove_dir_all(&env_dir);
-    }
+    // Half-built env, dangling symlink, or stray file from a previous attempt → start clean.
+    remove_stale_env_entry(&env_dir)?;
 
     eprintln!(
         "soldr: provisioning {package} {version} via managed uv \
          ({UV_ENV_PYTHON} isolated env)..."
     );
 
-    run_uv(
-        &uv,
-        paths,
-        &[
-            "venv".as_ref(),
-            "--python".as_ref(),
-            UV_ENV_PYTHON.as_ref(),
-            env_dir.as_os_str(),
-        ],
-        "uv venv",
-    )?;
+    let uv_tool = super::tools::uv_env::UvEnvTool::new(&uv, paths);
+    let python = super::tools::uv_env::PythonVersion::parse(UV_ENV_PYTHON).map_err(|reason| {
+        SoldrError::CommandFailed {
+            message: format!("uv venv: {reason}"),
+        }
+    })?;
+    map_uv_env_error(uv_tool.create_venv_async(&python, &env_dir).await)?;
 
     let env_python = python_exe_in_env(&env_dir);
-    let spec = format!("{package}=={version}");
-    run_uv(
-        &uv,
-        paths,
-        &[
-            "pip".as_ref(),
-            "install".as_ref(),
-            "--python".as_ref(),
-            env_python.as_os_str(),
-            spec.as_str().as_ref(),
-        ],
-        "uv pip install",
-    )?;
+    let requirement =
+        super::tools::uv_env::PyPiRequirement::new(package, version).map_err(|reason| {
+            SoldrError::CommandFailed {
+                message: format!("uv pip install: {reason}"),
+            }
+        })?;
+    map_uv_env_error(uv_tool.pip_install_async(&env_python, &requirement).await)?;
 
     if !tool.is_file() {
         return Err(SoldrError::Other(format!(
@@ -215,48 +202,50 @@ pub async fn provision_pypi_tool_via_uv(
     Ok(tool)
 }
 
-/// Run one uv command with soldr-scoped uv state dirs. Inherits
-/// stdout/stderr so download progress is visible to the user.
-fn uv_command(uv: &Path, paths: &SoldrPaths) -> std::process::Command {
-    let mut command = std::process::Command::new(uv);
-    command.env_key(
-        soldr_core::core::EnvKey::UvCacheDir,
-        paths.root.join("uv-cache"),
-    );
-    command.env_key(
-        soldr_core::core::EnvKey::UvPythonInstallDir,
-        paths.root.join("uv-python"),
-    );
-    // Provisioning may source-build the PyPI package. Never inherit a wrapper
-    // tied to the caller's already-finished Cargo session: its broker route is
-    // no longer valid by the time uv invokes rustc. An explicit CARGO command
-    // still controls the source build and can enter Soldr through a fresh
-    // front door of its own.
-    command.env_remove_key(soldr_core::core::EnvKey::RustcWrapper);
-    command.env_remove_key(soldr_core::core::EnvKey::RustcWorkspaceWrapper);
-    suppress_windows_console_window(&mut command);
-    command
-}
-
-fn run_uv(
-    uv: &Path,
-    paths: &SoldrPaths,
-    args: &[&std::ffi::OsStr],
-    label: &str,
-) -> Result<(), SoldrError> {
-    let mut command = uv_command(uv, paths);
-    command.args(args);
-    let status = crate::platform::wait::status_for(&mut command, crate::platform::wait::LONG_CHILD)
-        .map_err(|e| {
-            SoldrError::Other(format!("{label}: failed to spawn {}: {e}", uv.display()))
-        })?;
-    if !status.success() {
-        return Err(SoldrError::Other(format!(
-            "{label} exited with {status} (uv: {})",
-            uv.display()
-        )));
+/// Remove any half-built directory, dangling symlink, or stray file at
+/// `env_dir` before invoking `uv venv` so a broken symlink cannot trigger
+/// `EEXIST` (`os error 17`, soldr#5476).
+fn remove_stale_env_entry(env_dir: &Path) -> Result<(), SoldrError> {
+    match std::fs::symlink_metadata(env_dir) {
+        Ok(meta) if crate::platform::fs::links::is_link_or_reparse(&meta) => {
+            crate::platform::fs::links::remove_if_exists(env_dir)?;
+        }
+        Ok(meta) if meta.is_dir() => {
+            if let Err(error) = std::fs::remove_dir_all(env_dir) {
+                if error.kind() != std::io::ErrorKind::NotFound {
+                    return Err(error.into());
+                }
+            }
+        }
+        Ok(_) => {
+            if let Err(error) = std::fs::remove_file(env_dir) {
+                if error.kind() != std::io::ErrorKind::NotFound {
+                    return Err(error.into());
+                }
+            }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error.into()),
     }
     Ok(())
+}
+
+fn map_uv_env_error(
+    result: Result<(), super::tools::uv_env::UvEnvError>,
+) -> Result<(), SoldrError> {
+    result.map_err(|err| match err {
+        super::tools::uv_env::UvEnvError::Spawn { label, uv, source } => {
+            SoldrError::Other(format!("{label}: failed to spawn {uv}: {source}"))
+        }
+        super::tools::uv_env::UvEnvError::Exit { label, status, uv } => {
+            SoldrError::Other(format!("{label} exited with {status} (uv: {uv})"))
+        }
+        super::tools::uv_env::UvEnvError::InvalidInput { label, reason } => {
+            SoldrError::CommandFailed {
+                message: format!("{label}: {reason}"),
+            }
+        }
+    })
 }
 
 #[cfg(test)]
@@ -362,18 +351,52 @@ mod tests {
     fn uv_source_build_does_not_inherit_a_stale_rustc_wrapper() {
         let tmp = kernal_api::fs::TemporaryDirectory::new().expect("tmpdir");
         let paths = SoldrPaths::with_root(tmp.path().to_path_buf());
-        let command = uv_command(Path::new("uv"), &paths);
+        let tool = crate::fetch::tools::uv_env::UvEnvTool::new(Path::new("uv"), &paths);
+        let python = crate::fetch::tools::uv_env::PythonVersion::parse(UV_ENV_PYTHON).unwrap();
+        let command = tool.render_venv_for_test(&python, &paths.bin.join("test-env"));
 
         let env = command
             .get_envs()
             .map(|(name, value)| (name.to_owned(), value.map(ToOwned::to_owned)))
             .collect::<std::collections::HashMap<_, _>>();
-        for name in ["RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER"] {
-            assert_eq!(env.get(std::ffi::OsStr::new(name)), Some(&None));
+        for name in [
+            "RUSTC_WRAPPER",
+            "RUSTC_WORKSPACE_WRAPPER",
+            "SOLDR_EFFECTIVE_RUSTC_WRAPPER",
+            "SOLDR_PORCELAIN",
+        ] {
+            assert_eq!(
+                env.get(std::ffi::OsStr::new(name)),
+                Some(&None),
+                "uv_command must remove {name}"
+            );
         }
+        assert_eq!(
+            env.get(std::ffi::OsStr::new("SOLDR_EFFECTIVE_RUSTC_WRAPPER_ORIGIN")),
+            Some(&Some(std::ffi::OsString::from("disabled"))),
+            "uv_command must record disabled origin alongside removing RUSTC_WRAPPER"
+        );
         assert!(
             !env.contains_key(std::ffi::OsStr::new("SOLDR_RUSTC_WRAPPER")),
             "the persistent caller override must remain inherited by a fresh Soldr front door"
         );
+    }
+
+    #[test]
+    fn remove_stale_env_entry_cleans_dangling_symlink_and_stray_file_for_ninja_uv() {
+        let tmp = kernal_api::fs::TemporaryDirectory::new().expect("tmpdir");
+        let paths = SoldrPaths::with_root(tmp.path().to_path_buf());
+        std::fs::create_dir_all(&paths.bin).unwrap();
+        let env_dir = env_dir_for(&paths, "ninja", NINJA_PYPI_FALLBACK_VERSION);
+
+        crate::platform::fs::links::create("/nonexistent/stale-ninja-env", &env_dir, true)
+            .expect("dangling symlink");
+        assert!(std::fs::symlink_metadata(&env_dir).is_ok());
+        remove_stale_env_entry(&env_dir).expect("dangling symlink must be cleaned");
+        assert!(std::fs::symlink_metadata(&env_dir).is_err());
+
+        std::fs::write(&env_dir, b"stray").unwrap();
+        remove_stale_env_entry(&env_dir).expect("stray file must be cleaned");
+        assert!(std::fs::symlink_metadata(&env_dir).is_err());
     }
 }

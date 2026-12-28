@@ -21,6 +21,7 @@ Usage::
         ListFiltersPaginator,
         ListFindingsPaginator,
         ListIPSetsPaginator,
+        ListInvestigationRecordsPaginator,
         ListInvestigationsPaginator,
         ListInvitationsPaginator,
         ListMalwareScansPaginator,
@@ -46,6 +47,7 @@ Usage::
     list_filters_paginator: ListFiltersPaginator = client.get_paginator("list_filters")
     list_findings_paginator: ListFindingsPaginator = client.get_paginator("list_findings")
     list_ip_sets_paginator: ListIPSetsPaginator = client.get_paginator("list_ip_sets")
+    list_investigation_records_paginator: ListInvestigationRecordsPaginator = client.get_paginator("list_investigation_records")
     list_investigations_paginator: ListInvestigationsPaginator = client.get_paginator("list_investigations")
     list_invitations_paginator: ListInvitationsPaginator = client.get_paginator("list_invitations")
     list_malware_scans_paginator: ListMalwareScansPaginator = client.get_paginator("list_malware_scans")
@@ -67,6 +69,7 @@ from .paginator import (
     ListDetectorsPaginator,
     ListFiltersPaginator,
     ListFindingsPaginator,
+    ListInvestigationRecordsPaginator,
     ListInvestigationsPaginator,
     ListInvitationsPaginator,
     ListIPSetsPaginator,
@@ -92,6 +95,7 @@ __all__ = (
     "ListFiltersPaginator",
     "ListFindingsPaginator",
     "ListIPSetsPaginator",
+    "ListInvestigationRecordsPaginator",
     "ListInvestigationsPaginator",
     "ListInvitationsPaginator",
     "ListMalwareScansPaginator",

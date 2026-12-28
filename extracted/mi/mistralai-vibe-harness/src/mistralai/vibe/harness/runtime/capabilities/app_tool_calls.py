@@ -26,6 +26,11 @@ from pydantic import JsonValue
 
 from ...app_server.session.models.configuration import ToolAnnotations
 from ...app_server.session.procedures.session import ToolCallResponse
+from ...app_server.session.transport import (
+    TOOL_CALL_NEEDS_APPROVAL,
+    TOOL_CALL_REFUSED,
+    SessionToolCallRejectedCode,
+)
 from ...core import (
     hook_failure_tool_result,
     post_tool_call_result_inconsistency,
@@ -329,7 +334,27 @@ class LimitedAppToolCall:
 
 
 class AppToolCallRefusedError(ValueError):
-    """The Session has no tool by that name that a View may call."""
+    """The Session refuses an app's tool call: it has no tool by that name that a View may call,
+    or its permission policy denies the call. ``code`` says which refusal it is; each host answers
+    it with ``SessionToolCallRejectedError`` and that code."""
+
+    def __init__(
+        self, message: str, *, code: SessionToolCallRejectedCode = TOOL_CALL_REFUSED
+    ) -> None:
+        super().__init__(message)
+        self.code: SessionToolCallRejectedCode = code
+
+
+class AppToolCallNeedsApprovalError(AppToolCallRefusedError):
+    """The Session's permission policy asks before this call, which an app's call cannot wait for.
+
+    A refusal like the others, so a caller that only knows ``AppToolCallRefusedError`` still refuses
+    it, with the code ``tool_call_needs_approval``. A host that knows the code tells the user to ask
+    for the action in the thread, where an approval can be given.
+    """
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message, code=TOOL_CALL_NEEDS_APPROVAL)
 
 
 class AppToolCallNotRecordedError(RuntimeError):
@@ -721,6 +746,7 @@ def tool_call_response(result: core_protocol.ToolResult) -> ToolCallResponse:
 __all__ = [
     "DEFAULT_APP_TOOL_CALL_POLICY",
     "AppToolCallNotRecordedError",
+    "AppToolCallNeedsApprovalError",
     "AppToolCallPolicy",
     "AppToolCallPreHooksRan",
     "AppToolCallRan",

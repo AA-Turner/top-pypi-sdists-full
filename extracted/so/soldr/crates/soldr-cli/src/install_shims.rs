@@ -1,9 +1,7 @@
-//! `soldr shims` — install the per-version shim dir + emit a stable
-//! JSON describing where the shims live. See zackees/soldr#742 for the
-//! full design including the file-lock + native-binary + recursion-
-//! guard reasoning.
+//! `soldr shims` — install the per-version shim dir and emit stable JSON
+//! describing where the shims live (soldr#742, soldr#743).
 //!
-//! Layout (per zackees/soldr#743 / PR #744):
+//! Layout:
 //!
 //! ```text
 //! ~/.soldr/v<MANAGED_SHIM_VERSION>/shims/
@@ -14,15 +12,11 @@
 //!     rustdoc{,.exe}
 //! ```
 //!
-//! `soldr shims --json` ensures the dir is populated and prints the
-//! JSON consumed by [`clud`](https://github.com/zackees/clud/issues/343)
-//! and other downstream callers.
-//!
-//! v1 scope: hardlink-first materialization with copy fallback, no daemon
-//! RPC, no cross-process file lock. Concurrent first-runs are safe via
-//! per-pid tmp suffix + atomic rename + content idempotency (every writer
-//! produces identical content; last rename wins benignly). Daemon RPC +
-//! in-memory mutex is tracked as the next iteration in #742.
+//! `soldr shims --json` ensures the dir is populated and prints the JSON
+//! consumed by `clud` and other downstream callers. Shims materialize
+//! hardlink-first with copy fallback, with no daemon RPC or cross-process
+//! file lock; concurrent runs stay safe via per-pid temporary files,
+//! atomic rename, and identical content idempotency.
 
 use crate::core::{SoldrError, SoldrPaths};
 use crate::fetch::MANAGED_SHIM_VERSION;
@@ -37,8 +31,8 @@ const SCHEMA_VERSION: u32 = 1;
 pub struct ShimsOutput {
     pub schema_version: u32,
     pub shim_dir: String,
-    pub shim_kind: &'static str,
-    pub link_mode: &'static str,
+    pub shim_kind: crate::core::ShimKind,
+    pub link_mode: crate::core::LinkMode,
     pub soldr_shim_source: String,
     pub soldr_version: &'static str,
     pub tools: Vec<ToolEntry>,
@@ -80,8 +74,8 @@ pub fn run_shims(paths: &SoldrPaths, json: bool) -> Result<i32, SoldrError> {
     let output = ShimsOutput {
         schema_version: SCHEMA_VERSION,
         shim_dir: shim_dir.display().to_string(),
-        shim_kind: "multicall-soldr",
-        link_mode: crate::shim_materialize::LINK_MODE_HARDLINK_OR_COPY,
+        shim_kind: crate::core::ShimKind::MulticallSoldr,
+        link_mode: crate::core::LinkMode::HardlinkOrCopy,
         soldr_shim_source: shim_source.display().to_string(),
         soldr_version: MANAGED_SHIM_VERSION,
         tools: tools_out,
@@ -103,33 +97,8 @@ pub(crate) fn tool_file_name(tool: &str) -> String {
 }
 
 /// Install (or re-install if stale) a single shim file. Atomic and
-/// idempotent via [`crate::shim_materialize::materialize_executable`].
+/// idempotent via [`crate::shim_materialize::materialize_multicall_shim`].
 fn install_one(target: &Path, source: &Path, tool: &str) -> Result<ToolEntry, SoldrError> {
-    // soldr#1856: same guard as the transient shim dir. Without it,
-    // `soldr install-shims` from a pip-installed soldr writes a broken
-    // `~/.soldr/bin/cargo` whose `@loader_path/../<pkg>.dylibs` reference no
-    // longer resolves. Idempotency is preserved by comparing against the
-    // trampoline text rather than the Mach-O bytes.
-    if soldr_core::self_relocate::exe_depends_on_bundled_wheel_libs(source) {
-        let body = crate::shim_dir::trampoline_shim_body(source);
-        let created = match std::fs::read_to_string(target) {
-            Ok(existing) if existing == body => false,
-            _ => {
-                crate::shim_dir::write_trampoline_shim(target, source)?;
-                true
-            }
-        };
-        return Ok(ToolEntry {
-            name: tool.to_string(),
-            shim_path: target.display().to_string(),
-            created,
-            skip_reason: if created {
-                None
-            } else {
-                Some(SKIP_EXISTING_MATCHES)
-            },
-        });
-    }
     let result = crate::shim_materialize::materialize_multicall_shim(source, target)?;
 
     Ok(ToolEntry {
@@ -292,7 +261,7 @@ mod tests {
         let out = ShimsOutput {
             schema_version: SCHEMA_VERSION,
             shim_dir: "/.soldr/v0.7.55/shims".to_string(),
-            shim_kind: "multicall-soldr",
+            shim_kind: crate::core::ShimKind::MulticallSoldr,
             link_mode: crate::shim_materialize::LINK_MODE_HARDLINK_OR_COPY,
             soldr_shim_source: "/opt/soldr".to_string(),
             soldr_version: MANAGED_SHIM_VERSION,

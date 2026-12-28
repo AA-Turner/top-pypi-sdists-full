@@ -56,7 +56,7 @@ from cayu.runtime import _approval_support as approval_support
 from cayu.runtime import _runtime_records as runtime_records
 from cayu.runtime import _tool_execution as tool_execution
 from cayu.runtime import _tool_round_recovery as tool_round_recovery
-from cayu.runtime._approval_context import TAINT_SOURCE_EVENT_TYPES, approval_context
+from cayu.runtime._approval_context import TAINT_SOURCE_EVENT_TYPES, approval_context, brings_taint
 from cayu.runtime._durable_tool_round import (
     InterruptedToolRoundRequest as InterruptedToolRoundRequest,
 )
@@ -99,6 +99,7 @@ from cayu.sessions._checkpoint_mutations import runtime_publication_checkpoint_v
 from cayu.sessions._checkpoint_secret_validation import (
     require_secret_free_durable_object as _require_secret_free_durable_object,
 )
+from cayu.sessions._tool_call_proposal_record import session_held_tool_call
 from cayu.sessions.event_queries import EventQuery
 from cayu.sessions.fork_overlays import carries_fork_overlay
 from cayu.sessions.records import Session, SessionStatus
@@ -153,6 +154,7 @@ from cayu.tools.policy import (
     taint_labels_from_metadata,
 )
 from cayu.tools.structured_commands import RunCommandTool
+from cayu.tools.tool_runs import ToolPlace
 from cayu.vaults.redaction import SecretRedactor
 
 
@@ -259,13 +261,32 @@ def _taint_policy(policy: ToolPolicy) -> TaintAwareToolPolicy | None:
     return found[0] if len(found) == 1 else None
 
 
+def _ask_when_held(session: Session, decided: ToolPolicyResult) -> ToolPolicyResult:
+    """Require an approval where the policy allows a call that another session held.
+
+    The policy sees a new session here, and may allow what it held there. A tool that the
+    approved call runs inside itself is covered by that approval, so it isn't asked for,
+    and neither are the arguments a person changed while approving it.
+    """
+
+    if decided.decision is not ToolPolicyDecision.ALLOW or session_held_tool_call(session) is None:
+        return decided
+    return decided.model_copy(
+        update={
+            "decision": ToolPolicyDecision.REQUIRE_APPROVAL,
+            "reason": decided.reason or "The call was held until a person approves it.",
+        }
+    )
+
+
+# These built-ins own content-free command validation before effects.
+# Their schemas are provider hints; replacing the preflight would lose
+# selector/process denial codes and their repair instructions.
+_SELF_VALIDATING_TOOLS = (ExecCommandTool, RunCommandTool, ApplyPatchTool)
+
+
 def _registered_tool_argument_error(registered_tool, arguments):
-    if registered_tool is None:
-        return None
-    if isinstance(registered_tool.tool, (ExecCommandTool, RunCommandTool, ApplyPatchTool)):
-        # These built-ins own content-free command validation before effects.
-        # Their schemas are provider hints; replacing the preflight would lose
-        # selector/process denial codes and their repair instructions.
+    if registered_tool is None or isinstance(registered_tool.tool, _SELF_VALIDATING_TOOLS):
         return None
     error = tool_argument_validation_error(arguments, registered_tool.schema)
     return registered_tool.tool._argument_error(arguments) if error is None else error
@@ -1169,6 +1190,8 @@ class ToolInvocationAdmission:
         dry_run: bool = False,
         reauthorization: bool = False,
         approved_arguments: bool = False,
+        inner_tool: runtime_records.RegisteredTool | None = None,
+        place: ToolPlace | None = None,
     ) -> ToolPolicyResult:
         """Authorize one call; ``recorded_scope`` replays a pause's own environment scope.
 
@@ -1177,9 +1200,13 @@ class ToolInvocationAdmission:
         Only ``dry_run`` sets the policy's dry-run marker, only ``reauthorization``
         its re-check marker, and only ``approved_arguments`` (a re-check of
         arguments a person approved) both re-check markers; request metadata can't.
+        ``inner_tool`` is a tool another tool runs in ``place``, not the one the agent
+        registered under that name.
         """
 
-        registered_tool = registered_agent.executable_tool(tool_call.name)
+        registered_tool = (
+            registered_agent.executable_tool(tool_call.name) if inner_tool is None else inner_tool
+        )
         error = _registered_tool_argument_error(registered_tool, tool_call.arguments)
         if error is not None:
             return ToolPolicyResult(
@@ -1209,7 +1236,9 @@ class ToolInvocationAdmission:
             tool_name=tool_call.name,
             tool_call_id=tool_call.id,
             tool_round_id=tool_round_id,
-            tool_effect=_tool_effect(registered_agent, tool_call),
+            tool_effect=(
+                ToolEffect.EXTERNAL if registered_tool is None else registered_tool.effect
+            ),
             arguments=tool_call.arguments,
             environment_name=(
                 _environment_name(registered_environment)
@@ -1228,6 +1257,12 @@ class ToolInvocationAdmission:
             ),
             metadata=policy_metadata,
         )
+        if place is not None:
+            request.place = place.name
+            request.workspace_id = getattr(place.workspace, "id", None)
+            request.workspace_id_explicit = (
+                getattr(place.workspace, "workspace_id_explicit", False) is True
+            )
         argument_sets = (
             (request.arguments,)
             if registered_tool is None
@@ -1238,12 +1273,14 @@ class ToolInvocationAdmission:
         if len(argument_sets) > 1 or argument_sets[0] is not request.arguments:
             # Policies that authorize the whole call (a preauthorization) need it too.
             request.call_arguments = copy_durable_json_value(request.arguments, "call arguments")
+        may_wait = inner_tool is None and not approved_arguments
         if len(argument_sets) == 1:
             if argument_sets[0] is not request.arguments:
                 request.arguments = copy_durable_json_value(argument_sets[0], "policy arguments")
-            return tool_execution.validate_tool_policy_result(
+            decided = tool_execution.validate_tool_policy_result(
                 await registered_agent.tool_policy.authorize(request)
             )
+            return _ask_when_held(session, decided) if may_wait else decided
         selected: ToolPolicyResult | None = None
         metadata: dict[str, Any] = {}
         for arguments in argument_sets:
@@ -1280,20 +1317,23 @@ class ToolInvocationAdmission:
                 else:
                     selected = result
         assert selected is not None
-        return selected.model_copy(update={"metadata": metadata})
+        selected = selected.model_copy(update={"metadata": metadata})
+        return _ask_when_held(session, selected) if may_wait else selected
 
     async def prior_taint_labels(
         self,
         *,
         session_id: str,
-        policy: ToolPolicy,
+        registered_agent: runtime_records.RegisteredAgentState,
         request_metadata: dict[str, Any],
     ) -> set[str]:
         labels: set[str] = set(taint_labels_from_metadata(request_metadata))
         session = await self._session_store.load(session_id)
         if session is not None:
             labels.update(taint_labels_from_metadata(session.metadata))
-        taint_policy = _taint_policy(policy)
+            if (held := session_held_tool_call(session)) is not None:
+                labels.update(held.taint_labels)
+        taint_policy = _taint_policy(registered_agent.tool_policy)
         if taint_policy is None:
             return labels
         for event_type in TAINT_SOURCE_EVENT_TYPES:
@@ -1306,8 +1346,9 @@ class ToolInvocationAdmission:
                 ),
             )
             for record in records:
-                if record.event.tool_name is not None:
-                    labels.update(taint_policy.labels_for_source_tool(record.event.tool_name))
+                if record.event.tool_name is not None and brings_taint(record.event):
+                    for name in registered_agent.taint_source_names(record.event.tool_name):
+                        labels.update(taint_policy.labels_for_source_tool(name))
         return labels
 
     @timed_phase("round_commit", shared=True)
@@ -1429,6 +1470,7 @@ class ToolInvocationAdmission:
                 taint_policy=_taint_policy(registered_agent.tool_policy),
                 active_taint_labels=active_taint_by_id.get(tool_call.id, frozenset()),
                 same_round_sources=_same_round_taint_sources(tool_call, policy_outcomes),
+                source_names=registered_agent.taint_source_names,
             ),
         )
         approval_payload = _require_secret_free_durable_object(
@@ -1756,6 +1798,7 @@ class ToolInvocationAdmission:
             durable_by_id = {call.tool_call_id: call for call in durable_tool_calls}
         else:
             durable_by_id = {}
+        durable_taint_labels = stored_taint_labels(registered_agent, durable_by_id.values())
         recognized_decisions = {decision.value for decision in ToolPolicyDecision}
         policy_outcomes: list[runtime_records.ToolCallPolicyOutcome] = []
         authoritative_approval_tool_call: runtime_records.ToolCallRequest | None = None
@@ -1775,7 +1818,7 @@ class ToolInvocationAdmission:
         taint_labels = (
             await self.prior_taint_labels(
                 session_id=session.id,
-                policy=registered_agent.tool_policy,
+                registered_agent=registered_agent,
                 request_metadata=request_metadata,
             )
             if has_authorizable_call
@@ -1816,7 +1859,7 @@ class ToolInvocationAdmission:
                     raise AssertionError("Recognized durable policy decision was not restored.")
                 policy_result = restored
                 policy_evidence = ToolPolicyEvidence.AUTHORITATIVE
-                active_taint_labels[tool_call.id] = frozenset(durable_call.active_taint_labels)
+                active_taint_labels[tool_call.id] = durable_taint_labels[tool_call.id]
             else:
                 policy_result = None
                 policy_evidence = ToolPolicyEvidence.AMBIGUOUS
@@ -1838,7 +1881,7 @@ class ToolInvocationAdmission:
             if policy_result is not None:
                 taint_labels.update(
                     _taint_labels_for_source_tool(
-                        registered_agent.tool_policy,
+                        registered_agent,
                         tool_call.name,
                         policy_result=policy_result,
                     )
@@ -1947,30 +1990,64 @@ def _same_round_taint_sources(
 ) -> list[str]:
     """The earlier calls in the round whose labels ``tool_call`` was authorized with.
 
-    As in policy planning, a call adds its labels once policy allowed it.
+    As in policy planning, a call adds its labels unless policy denied it.
     """
 
     names: list[str] = []
     for outcome in policy_outcomes or ():
         if outcome.call.id == tool_call.id:
             break
-        if outcome.result is not None and outcome.result.decision == ToolPolicyDecision.ALLOW:
+        if outcome.result is not None and outcome.result.decision != ToolPolicyDecision.DENY:
             names.append(outcome.call.name)
     return names
 
 
 def _taint_labels_for_source_tool(
-    policy: ToolPolicy,
+    registered_agent: runtime_records.RegisteredAgentState,
     tool_name: str,
     *,
     policy_result: ToolPolicyResult | None,
 ) -> set[str]:
-    taint_policy = _taint_policy(policy)
+    """The labels a call brings to the calls after it, all of them unless it was denied.
+
+    A call that waits for approval brings them too. One decision settles its whole round,
+    and the later calls aren't authorized again before they run.
+    """
+
+    taint_policy = _taint_policy(registered_agent.tool_policy)
     if taint_policy is None:
         return set()
-    if policy_result is not None and policy_result.decision != ToolPolicyDecision.ALLOW:
+    if policy_result is not None and policy_result.decision == ToolPolicyDecision.DENY:
         return set()
-    return set(taint_policy.labels_for_source_tool(tool_name))
+    return {
+        label
+        for name in registered_agent.taint_source_names(tool_name)
+        for label in taint_policy.labels_for_source_tool(name)
+    }
+
+
+def stored_taint_labels(
+    registered_agent: runtime_records.RegisteredAgentState,
+    tool_calls: Iterable[PendingToolCallApproval],
+) -> dict[str, frozenset[str]]:
+    """The labels each call of a stored round is judged and run with, by call ID.
+
+    They are the recorded ones and those of the round's earlier calls. An older version
+    recorded none for a call that waited, and an adopted policy can name other sources.
+    """
+
+    if _taint_policy(registered_agent.tool_policy) is None:
+        return {call.tool_call_id: frozenset(call.active_taint_labels) for call in tool_calls}
+    labels: dict[str, frozenset[str]] = {}
+    earlier: set[str] = set()
+    for call in tool_calls:
+        labels[call.tool_call_id] = frozenset(earlier.union(call.active_taint_labels))
+        # A denied call never runs, nor does one without a decision this version knows.
+        if not pending_approval_reader.tool_call_plan_refused(call):
+            earlier |= _taint_labels_for_source_tool(
+                registered_agent, call.tool_name, policy_result=None
+            )
+    return labels
 
 
 def policy_denial_payload_fields(

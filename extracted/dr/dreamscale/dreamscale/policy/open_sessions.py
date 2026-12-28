@@ -1,12 +1,16 @@
-"""The inference sessions open in this process, by id, and the rollout uploader that must hear of
-each one.
+"""The inference sessions open in this process, by id, and every background uploader that must
+hear of each one.
 
 Every session registers here, recorded or not; registering creates, imports and starts nothing,
 and holds its policy only weakly: a policy dropped without closing is collected as it would be
-without this, and its session closes then. Once a recorded session has created the ring's
-uploader (`rollout_recorder.ring_uploader`), it attaches: it hears of every session already open
-and of each that opens or closes later, so it paces uploads by an open session's live link and
-drains unpaced only when none is open.
+without this, and its session closes then. Multiple background uploaders (for example, a user
+dataset recorder and a separate provider archival ring) can attach concurrently without
+detaching one another.
+
+Each open session also tracks whether inference is currently ``active`` (default ``True``).
+When all open sessions are inactive (e.g. between episodes or during human teleop takeover),
+uploaders may drain unpaced and re-engage pacing/pause immediately when any session flips back
+to ``active=True``.
 """
 
 from __future__ import annotations
@@ -41,11 +45,15 @@ class _WeakTelemetry:
 
 _lock = threading.Lock()
 _open: dict[str, Telemetry | None] = {}
-_uploader: Any = None
+_active: dict[str, bool] = {}
+_teleop_active: bool = False
+_teleop_telemetry: Telemetry | None = None
+_yield_to_monitoring: bool = False
+_uploaders: list[Any] = []
 
 
-# Held while the uploader hears of an open or a close, so it hears of them in the order they
-# happened (a replay in `attach` never reopens a session that has since closed).
+# Held while uploaders hear of an open, activity change or close, so each hears of them in the
+# order they happened (a replay in `attach` never reopens a session that has since closed).
 
 
 def weak_telemetry(telemetry: Telemetry | None) -> Telemetry | None:
@@ -57,34 +65,129 @@ def weak_telemetry(telemetry: Telemetry | None) -> Telemetry | None:
     return telemetry
 
 
-def opened(session_id: str, telemetry: Telemetry | None) -> None:
+def _notify_begin(
+    uploader: Any,
+    session_id: str,
+    telemetry: Telemetry | None,
+    *,
+    active: bool,
+) -> None:
+    try:
+        uploader.begin_session(session_id, telemetry, recording=False, active=active)
+    except TypeError:
+        uploader.begin_session(session_id, telemetry, recording=False)
+        setter = getattr(uploader, "set_session_active", None)
+        if setter is not None:
+            setter(session_id, active)
+
+
+def opened(session_id: str, telemetry: Telemetry | None, *, active: bool = True) -> None:
     owner = getattr(telemetry, "__self__", None)
     if owner is not None:
         telemetry = weak_telemetry(telemetry)
         # Collection can run inside this module's lock: the close waits for it on its own thread.
         weakref.finalize(owner, _close_later, session_id).atexit = False
+    is_active = bool(active)
     with _lock:
         _open[session_id] = telemetry
-        if _uploader is not None:
-            _uploader.begin_session(session_id, telemetry, recording=False)
+        _active[session_id] = is_active
+        for uploader in list(_uploaders):
+            _notify_begin(uploader, session_id, telemetry, active=is_active)
+
+
+def set_active(session_id: str, active: bool) -> None:
+    """Update whether an open session is actively running inference on the uplink."""
+    is_active = bool(active)
+    with _lock:
+        if session_id not in _open:
+            return
+        _active[session_id] = is_active
+        for uploader in list(_uploaders):
+            setter = getattr(uploader, "set_session_active", None)
+            if setter is not None:
+                setter(session_id, is_active)
+
+
+def set_teleop_active(active: bool, telemetry: Telemetry | None = None) -> None:
+    """Update whether human tele-op is actively using the robot's uplink."""
+    global _teleop_active, _teleop_telemetry
+    is_active = bool(active)
+    if is_active and telemetry is not None:
+        owner = getattr(telemetry, "__self__", None)
+        if owner is not None:
+            telemetry = weak_telemetry(telemetry)
+    with _lock:
+        _teleop_active = is_active
+        _teleop_telemetry = telemetry if is_active else None
+        for uploader in list(_uploaders):
+            setter = getattr(uploader, "set_teleop_active", None)
+            if setter is not None:
+                setter(is_active, _teleop_telemetry)
+
+
+def is_teleop_active() -> bool:
+    """Whether human tele-op is currently active in this process."""
+    with _lock:
+        return _teleop_active
+
+
+def set_yield_to_monitoring(active: bool) -> None:
+    """Inform attached uploaders whether watched live monitoring is bandwidth-constrained."""
+    global _yield_to_monitoring
+    is_active = bool(active)
+    with _lock:
+        if _yield_to_monitoring == is_active:
+            return
+        _yield_to_monitoring = is_active
+        for uploader in list(_uploaders):
+            setter = getattr(uploader, "set_yield_to_monitoring", None)
+            if setter is not None:
+                setter(is_active)
 
 
 def _close_later(session_id: str) -> None:
-    threading.Thread(target=closed, args=(session_id,), name="open-sessions-close",
-                     daemon=True).start()
+    threading.Thread(
+        target=closed,
+        args=(session_id,),
+        name="open-sessions-close",
+        daemon=True,
+    ).start()
 
 
 def closed(session_id: str) -> None:
     with _lock:
-        known = _open.pop(session_id, None) is not None
-        if known and _uploader is not None:
-            _uploader.end_session(session_id)
+        known = session_id in _open
+        _open.pop(session_id, None)
+        _active.pop(session_id, None)
+        if known:
+            for uploader in list(_uploaders):
+                uploader.end_session(session_id)
 
 
 def attach(uploader: Any) -> None:
-    """The ring's uploader exists: it hears of every session open now and from now on."""
-    global _uploader
+    """Register an uploader: it hears of every session open now and from now on."""
     with _lock:
-        _uploader = uploader
+        if any(existing is uploader for existing in _uploaders):
+            return
+        _uploaders.append(uploader)
         for session_id, telemetry in _open.items():
-            uploader.begin_session(session_id, telemetry, recording=False)
+            _notify_begin(
+                uploader,
+                session_id,
+                telemetry,
+                active=_active.get(session_id, True),
+            )
+        if _teleop_active:
+            setter = getattr(uploader, "set_teleop_active", None)
+            if setter is not None:
+                setter(True, _teleop_telemetry)
+        if _yield_to_monitoring:
+            setter = getattr(uploader, "set_yield_to_monitoring", None)
+            if setter is not None:
+                setter(True)
+
+
+def detach(uploader: Any) -> None:
+    """Unregister a previously attached uploader."""
+    with _lock:
+        _uploaders[:] = [existing for existing in _uploaders if existing is not uploader]

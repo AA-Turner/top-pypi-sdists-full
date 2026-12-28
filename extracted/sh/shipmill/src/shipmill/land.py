@@ -13,15 +13,24 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
 
-from shipmill import cli_command, fragments
-from shipmill.app import LAND_PERMISSIONS, Api, AuthFailure, Signer, mint
+from shipmill import cli_command
+from shipmill.domain.gate.app_identity import AuthFailure
+from shipmill.domain.gate.app_permissions import LAND_PERMISSIONS
+from shipmill.domain.gate.plugin_install import PYPI_PROJECT
+from shipmill.domain.release.changelog import Changelog, notes
+from shipmill.domain.release.fragments import entries
 from shipmill.environments import deployed_from
 from shipmill.errors import ReleaseError
+from shipmill.forge.app_api import Api
+from shipmill.forge.app_tokens import mint
+from shipmill.forge.plugin_release import Fetch
 from shipmill.github import Forbidden, GitHub, Missing, OpenMilestone, close_milestone_args, set_milestone_args
+from shipmill.host import fragments
+from shipmill.host.app_key import Signer
 from shipmill.host.git import Git
-from shipmill.plugin import PYPI_PROJECT, Fetch
+from shipmill.host.release_files import ReleaseFiles
+from shipmill.ops.stamp import stamp, sync
 from shipmill.policy import Lane, Policy, VersionFiles
-from shipmill.stamp import notes, stamp, sync
 from shipmill.version import PATTERN, Version
 
 WORK_PREFIX = "shipmill/"  # the branch a release commit waits on while CI runs
@@ -110,7 +119,7 @@ def prepare(
     if git.dirty():
         raise ReleaseError("the checkout has uncommitted changes; prepare stamps a clean checkout")
     git.run("checkout", "-q", "--detach", base)
-    changed = tuple(stamp(git, policy, lane, version, today, merges))
+    changed = tuple(stamp(ReleaseFiles(git, policy), policy, lane, version, today, merges))
     if not commit:
         return Prepared(changed, "", False)
     git.run("add", "-A")
@@ -238,6 +247,15 @@ def nothing_to_land(work: str, version: Version) -> str:
     )
 
 
+def released_by_another(work: str, version: Version, tagged: str, sha: str) -> str:
+    """Why land landed nothing when its work branch is gone and the version's tag is on origin
+    at a commit other than this run's: a newer run released the version meanwhile (#3721)"""
+    return (
+        f"nothing to land: {version.tag} is on origin at {tagged[:12]}, released by another run;"
+        f" {work} is gone from origin, and this run's {sha[:12]} stays unreleased"
+    )
+
+
 def land(
     git: Git,
     policy: Policy,
@@ -257,13 +275,17 @@ def land(
     app, the release commit's push to its branch and the sync commit's go as the App, while
     the tag keeps the workflow token (spec 054). With no work branch on origin, as on a re-run of a
     run whose cleanup job deleted it once its CI was cancelled, it lands nothing: its tag is empty and
-    placed says why (#3600), unless the version's tag is on origin, which an earlier attempt pushed"""
+    placed says why (#3600), also when the version's tag is on origin at another commit, which another
+    run released (#3721); the tag at sha itself, which an earlier attempt pushed, raises"""
     branched = _branch_config(app)
     rule = policy.rule(lane)
     work = work_branch(version)
     if git.remote_branch(work) is None:
-        if git.remote_tag(version.tag):  # an earlier attempt landed it in part: never nothing to land
+        tagged = git.remote_tag_commit(version.tag)
+        if tagged == sha:  # an earlier attempt landed it in part: never nothing to land
             raise ReleaseError(f"{version.tag} exists on origin already, and {work} is gone from it")
+        if tagged is not None:  # another run released the version meanwhile (#3721)
+            return Landed("", released_by_another(work, version, tagged, sha), False, ())
         return Landed("", nothing_to_land(work, version), False, ())
     git.fetch(f"+refs/heads/{work}:refs/remotes/origin/{work}")
     if git.sha(f"origin/{work}") != sha:
@@ -306,8 +328,10 @@ def land(
     published = []
     if rule.github_release:
         title = policy.release_title.format(name=policy.name, version=version)
-        pending = fragments.entries(fragments.at_revision(git, policy, sha)) if not version.is_stable else []
-        github.create_release(version.tag, title, notes(policy, released, version, since, pending), lane.is_pre)
+        pending = entries(fragments.at_revision(git, policy, sha)) if not version.is_stable else []
+        github.create_release(
+            version.tag, title, notes(Changelog(released, policy.style), version, since, pending), lane.is_pre
+        )
         published.append("github-release")
     started: list[tuple[str, str | None]] = []
     for workflow in rule.dispatch:
@@ -558,7 +582,7 @@ def _sync_main(
     for _ in range(_SYNC_ATTEMPTS):
         git.fetch(f"+refs/heads/{policy.branch}:refs/remotes/origin/{policy.branch}")
         git.run("checkout", "-q", "--detach", f"origin/{policy.branch}")
-        sync(git, policy, version, released, today, newest)
+        sync(ReleaseFiles(git, policy), policy, version, released, today, newest)
         git.run("add", "-A")
         git.run("commit", "-q", "-m", f"Sync {version} into {policy.branch}")
         if not (error := git.push(f"HEAD:refs/heads/{policy.branch}", config=_branch_config(app))):

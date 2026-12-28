@@ -245,6 +245,8 @@ from .type_defs import (
     ListRecommendationsMessageTypeDef,
     ListRecommendationsResultTypeDef,
     LoggingStatusTypeDef,
+    ModifyAccountAttributesMessageTypeDef,
+    ModifyAccountAttributesResultTypeDef,
     ModifyAquaInputMessageTypeDef,
     ModifyAquaOutputMessageTypeDef,
     ModifyAuthenticationProfileMessageTypeDef,
@@ -1075,7 +1077,8 @@ class RedshiftClient(AioBaseClient):
         self, **kwargs: Unpack[DescribeAccountAttributesMessageTypeDef]
     ) -> AccountAttributeListTypeDef:
         """
-        Returns a list of attributes attached to an account.
+        Returns the attributes and account-level settings of your Amazon Redshift
+        account, grouped by functional area.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/redshift/client/describe_account_attributes.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_redshift/client/#describe_account_attributes)
@@ -1647,6 +1650,17 @@ class RedshiftClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/redshift/client/list_recommendations.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_redshift/client/#list_recommendations)
+        """
+
+    async def modify_account_attributes(
+        self, **kwargs: Unpack[ModifyAccountAttributesMessageTypeDef]
+    ) -> ModifyAccountAttributesResultTypeDef:
+        """
+        Modifies the account-level settings for Amazon Redshift in the current Amazon
+        Web Services Region.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/redshift/client/modify_account_attributes.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_redshift/client/#modify_account_attributes)
         """
 
     async def modify_aqua_configuration(

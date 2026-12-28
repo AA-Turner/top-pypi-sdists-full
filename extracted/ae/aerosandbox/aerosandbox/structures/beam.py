@@ -67,7 +67,7 @@ class CantileverBeam(AeroSandboxObject):
         The slope of this deflection along the beam [-].
     chordwise_deflection : np.ndarray
         The aft deflection [m]. Zero if `EI_chordwise` is not given.
-    twist : np.ndarray
+    twist_deg : np.ndarray
         The nose-up twist [degrees]. Zero if `GJ` is not given.
 
     Examples
@@ -155,7 +155,7 @@ class CantileverBeam(AeroSandboxObject):
             Gravitational acceleration [m/s^2].
         """
         n = np.length(y)
-        if not np.is_casadi_type(y):
+        if not np.is_symbolic(y):
             y = np.asarray(y, dtype=float)
             if n < 2 or not np.all(np.diff(y) > 0):
                 raise ValueError("`y` must increase, from the root to the tip.")
@@ -173,7 +173,7 @@ class CantileverBeam(AeroSandboxObject):
             total, moment = _integrate_twice(load_per_length[::-1], -y[::-1])
             total, moment = total[::-1], moment[::-1]
             for y_load, load in point_loads:
-                if not np.is_casadi_type([y_load, y]) and not y[0] <= y_load <= y[-1]:
+                if not np.is_symbolic([y_load, y]) and not y[0] <= y_load <= y[-1]:
                     raise ValueError(
                         f"There is a point load at y = {y_load} m, which is not on the beam "
                         f"({y[0]} to {y[-1]} m)."
@@ -227,4 +227,4 @@ class CantileverBeam(AeroSandboxObject):
             twist = twist + torque * np.concatenate(
                 [np.zeros(1), np.cumsum(mean_flexibility * loaded_length)]
             )
-        self.twist = np.degrees(twist)
+        self.twist_deg = np.degrees(twist)

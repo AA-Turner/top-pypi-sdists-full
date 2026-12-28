@@ -3,6 +3,8 @@
 import os
 import sys
 import timeit
+from collections import UserList, deque
+from collections.abc import Callable, MutableSequence
 
 import pytest
 
@@ -1083,6 +1085,52 @@ def test_compound_vector_invalid_values(
     var = CompoundVectorVariable("v", VarType.integer, size, ())
     with pytest.raises(ValueError):
         _ = var.format_value(value)
+
+
+@pytest.mark.parametrize("sequence_type", [list, UserList, deque, bytearray])
+def test_compound_vector_reused_sequence(
+    capsys: pytest.CaptureFixture[str],
+    sequence_type: Callable[[list[int]], MutableSequence[int]],
+):
+    value = sequence_type([0, 0])
+    with VCDWriter(sys.stdout, date="") as vcd:
+        var = vcd.register_var("top", "v", "wire", size=(4, 4), init=value)
+        vcd.change(var, 1, value)  # Not a change
+        for timestamp in range(2, 5):
+            value[1] = timestamp - 1
+            vcd.change(var, timestamp, value)
+        vcd.change(var, 5, value)  # Not a change
+    assert split_lines(capsys)[-10:] == [
+        "#0",
+        "$dumpvars",
+        "b0 !",
+        "$end",
+        "#2",
+        "b1 !",
+        "#3",
+        "b10 !",
+        "#4",
+        "b11 !",
+    ]
+
+
+def test_compound_vector_list_modified_before_header(
+    capsys: pytest.CaptureFixture[str],
+):
+    init = [0, 1]
+    value = [0, 2]
+    with VCDWriter(sys.stdout, date="") as vcd:
+        _ = vcd.register_var("top", "v0", "wire", size=(4, 4), init=init)
+        v1 = vcd.register_var("top", "v1", "wire", size=(4, 4))
+        vcd.change(v1, 0, value)
+        init[1] = value[1] = 15
+    assert split_lines(capsys)[-5:] == [
+        "#0",
+        "$dumpvars",
+        "b1 !",
+        'b10 "',
+        "$end",
+    ]
 
 
 def test_dump_off_compound_vector(capsys: pytest.CaptureFixture[str]):

@@ -47,6 +47,7 @@ def render_permissions_block(
     block: list[str] | set[str] | None = None,
     overrides: dict[str, str] | None = None,
     gated_dirs: list[str] | None = None,
+    strictly_private_dirs: list[str] | None = None,
 ) -> str:
     """Render the YAML text (no fences) in the shape the enforcer parses and
     the editor shows: tiers sorted, overrides as a mapping, gated_dirs in the
@@ -62,8 +63,13 @@ def render_permissions_block(
         lines += [f"  {k}: {v}" for k, v in overrides.items()]
     else:
         lines.append("  # No overrides configured")
-    lines += ["", "gated_dirs:"]
-    lines += [f"  - {d}" for d in (gated_dirs or [])]
+    from agntspace.security.vault_privacy import policy_paths
+
+    for key, values in (("gated_dirs", gated_dirs), ("strictly_private_dirs", strictly_private_dirs)):
+        if key == "strictly_private_dirs" and values is None:
+            continue
+        paths = policy_paths(values)
+        lines += ["", yaml.safe_dump({key: paths}, allow_unicode=True, width=4096).strip()]
     return "\n".join(lines)
 
 
@@ -93,7 +99,10 @@ def move_action_tier(content: str, action: str, tier: str) -> tuple[str, str | N
     already holds returns the content unchanged."""
     if tier not in TIERS:
         raise ValueError(f"unknown tier {tier!r}")
-    data = parse_permissions_block(content) or {}
+    data = parse_permissions_block(content)
+    if data is None and _YAML_BLOCK_RE.search(content):
+        raise ValueError("Invalid contract. Repair its permissions before changing a tier.")
+    data = data or {}
     previous = tier_of(data, action)
     if previous == tier:
         return content, previous
@@ -103,7 +112,8 @@ def move_action_tier(content: str, action: str, tier: str) -> tuple[str, str | N
         default=str(data.get("default") or "deny"),
         allow=tiers["allow"], confirm=tiers["confirm"], block=tiers["block"],
         overrides=data.get("overrides") if isinstance(data.get("overrides"), dict) else None,
-        gated_dirs=list(data.get("gated_dirs") or []),
+        gated_dirs=data.get("gated_dirs"),
+        strictly_private_dirs=data.get("strictly_private_dirs"),
     )
     return replace_permissions_block(content, text), previous
 

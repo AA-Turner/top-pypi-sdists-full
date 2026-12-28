@@ -32,7 +32,6 @@ use super::stream_download::{
 };
 use super::trust::{verify_download, PinnedChecksumStore, TrustMode, VerifyOutcome};
 use crate::core::{run_installer_command, InstallerWatchdogConfig, SoldrError, SoldrPaths};
-use soldr_core::core::CommandEnvExt as _;
 use std::path::{Path, PathBuf};
 
 /// Opt-out env var. When set to a truthy value (`1`, `true`, `yes`, `on`,
@@ -135,7 +134,9 @@ pub fn auto_bootstrap_if_missing_blocking(
         paths.bin.display(),
         NO_BOOTSTRAP_ENV_VAR
     );
-    let report = with_bootstrap_lock(paths, || bootstrap_rustup_blocking(paths))?;
+    let report = with_bootstrap_lock(paths, |guard| {
+        bootstrap_rustup_blocking_locked(paths, guard)
+    })?;
     eprintln!("soldr: rustup bootstrap complete");
     Ok(AutoBootstrapOutcome::Installed(report))
 }
@@ -170,10 +171,14 @@ pub async fn auto_bootstrap_if_missing(
     let report = {
         let paths_clone = SoldrPaths::with_root(paths.root.clone());
         kernal_api::rt::tokio::task::spawn_blocking(move || {
-            with_bootstrap_lock(&paths_clone, || bootstrap_rustup_blocking(&paths_clone))
+            with_bootstrap_lock(&paths_clone, |guard| {
+                bootstrap_rustup_blocking_locked(&paths_clone, guard)
+            })
         })
         .await
-        .map_err(|e| SoldrError::Other(format!("rustup bootstrap task failed: {e}")))??
+        .map_err(|e| SoldrError::CommandFailed {
+            message: format!("rustup bootstrap task failed: {e}"),
+        })??
     };
     eprintln!("soldr: rustup bootstrap complete");
     Ok(AutoBootstrapOutcome::Installed(report))
@@ -184,6 +189,18 @@ pub async fn auto_bootstrap_if_missing(
 /// the resulting `rustup` binary already exists short-circuits without going
 /// to the network.
 pub async fn bootstrap_rustup(paths: &SoldrPaths) -> Result<BootstrapReport, SoldrError> {
+    let paths_clone = SoldrPaths::with_root(paths.root.clone());
+    kernal_api::rt::tokio::task::spawn_blocking(move || bootstrap_rustup_blocking(&paths_clone))
+        .await
+        .map_err(|e| SoldrError::CommandFailed {
+            message: format!("rustup bootstrap task failed: {e}"),
+        })?
+}
+
+async fn bootstrap_rustup_at(
+    paths: &SoldrPaths,
+    rustup_home: PathBuf,
+) -> Result<BootstrapReport, SoldrError> {
     paths.ensure_dirs()?;
 
     let rustup_path = managed_rustup_path(paths);
@@ -199,21 +216,20 @@ pub async fn bootstrap_rustup(paths: &SoldrPaths) -> Result<BootstrapReport, Sol
     let installer = download_rustup_init(&paths.cache, &url).await?;
 
     let cargo_home = managed_cargo_home(paths);
-    let rustup_home = managed_rustup_home(paths);
     std::fs::create_dir_all(&cargo_home)?;
     std::fs::create_dir_all(&rustup_home)?;
 
-    let mut command = std::process::Command::new(&installer);
-    command.args([
-        "-y",
-        "--no-modify-path",
-        "--default-toolchain",
-        "none",
-        "--profile",
-        "minimal",
-    ]);
-    command.env_key(soldr_core::core::EnvKey::CargoHome, &cargo_home);
-    command.env_key(soldr_core::core::EnvKey::RustupHome, &rustup_home);
+    let tool = super::tools::rustup_init::RustupInitTool::new(
+        &installer,
+        super::tools::rustup_init::RustupInitOptions {
+            cargo_home: cargo_home.clone(),
+            rustup_home: rustup_home.clone(),
+            profile: super::tools::rustup_init::RustupInstallProfile::Minimal,
+            default_toolchain: super::tools::rustup_init::DefaultToolchainPolicy::None,
+            modify_path: super::tools::rustup_init::PathModification::Disabled,
+        },
+    );
+    let mut command = tool.install_command();
     let status = run_rustup_init(&mut command, &installer)?;
     if !status.success() {
         return Err(SoldrError::Other(format!(
@@ -253,8 +269,19 @@ pub async fn bootstrap_rustup(paths: &SoldrPaths) -> Result<BootstrapReport, Sol
 /// Spawns a current-thread runtime on a dedicated worker OS thread so it
 /// composes safely whether or not the caller is already inside a tokio runtime.
 pub fn bootstrap_rustup_blocking(paths: &SoldrPaths) -> Result<BootstrapReport, SoldrError> {
+    let home = managed_rustup_home(paths);
+    crate::core::rustup_home_lock::with_rustup_home_lock(&home, "bootstrap rustup", |guard| {
+        bootstrap_rustup_blocking_locked(paths, guard)
+    })
+}
+
+fn bootstrap_rustup_blocking_locked(
+    paths: &SoldrPaths,
+    guard: &crate::core::rustup_home_lock::RustupHomeGuard,
+) -> Result<BootstrapReport, SoldrError> {
     let paths_clone = SoldrPaths::with_root(paths.root.clone());
-    run_blocking(async move { bootstrap_rustup(&paths_clone).await })
+    let locked_home = guard.home().to_path_buf();
+    run_blocking(async move { bootstrap_rustup_at(&paths_clone, locked_home).await })
 }
 
 /// Serialize concurrent bootstraps of the same soldr home (soldr#2728).
@@ -277,7 +304,9 @@ pub fn bootstrap_rustup_blocking(paths: &SoldrPaths) -> Result<BootstrapReport, 
 /// three identical downloads.
 fn with_bootstrap_lock<F>(paths: &SoldrPaths, install: F) -> Result<BootstrapReport, SoldrError>
 where
-    F: FnOnce() -> Result<BootstrapReport, SoldrError>,
+    F: FnOnce(
+        &crate::core::rustup_home_lock::RustupHomeGuard,
+    ) -> Result<BootstrapReport, SoldrError>,
 {
     with_bootstrap_lock_using(paths, discover_rustup, install)
 }
@@ -298,14 +327,16 @@ fn with_bootstrap_lock_using<D, F>(
 ) -> Result<BootstrapReport, SoldrError>
 where
     D: Fn(&SoldrPaths) -> Option<PathBuf>,
-    F: FnOnce() -> Result<BootstrapReport, SoldrError>,
+    F: FnOnce(
+        &crate::core::rustup_home_lock::RustupHomeGuard,
+    ) -> Result<BootstrapReport, SoldrError>,
 {
     // soldr#4837: the bootstrap writes the managed rustup home, so it takes
     // that home's lock like every other mutation. There is no unlocked
     // fallback: a lock that cannot be taken, or a holder that shows no
     // progress past the stall limit, is a loud error (soldr#3815).
     let home = managed_rustup_home(paths);
-    crate::core::rustup_home_lock::with_rustup_home_lock(&home, "bootstrap rustup", |_guard| {
+    crate::core::rustup_home_lock::with_rustup_home_lock(&home, "bootstrap rustup", |guard| {
         // The winner may already have finished while we queued. Re-check
         // before spending a second download on a rustup that is now present.
         if let Some(path) = discover(paths) {
@@ -315,7 +346,7 @@ where
                 source_url: None,
             });
         }
-        install()
+        install(guard)
     })
 }
 
@@ -362,10 +393,15 @@ pub fn rustup_init_download_url() -> Result<String, SoldrError> {
         }
     }
     let triple = rustup_init_host_triple()?;
-    let suffix = if triple.contains("-windows-") {
-        ".exe"
-    } else {
-        ""
+    let suffix = match crate::core::TargetTriple::from_triple(&triple) {
+        Ok(parsed) => parsed.exe_suffix(),
+        Err(_) => {
+            if triple.split('-').nth(2) == Some("windows") {
+                ".exe"
+            } else {
+                ""
+            }
+        }
     };
     Ok(format!(
         "https://static.rust-lang.org/rustup/dist/{triple}/rustup-init{suffix}"
@@ -378,35 +414,27 @@ pub fn rustup_init_download_url() -> Result<String, SoldrError> {
 /// `*-pc-windows-msvc`, not the abstract MSVC default soldr's `TargetTriple`
 /// resolves at build time.
 pub fn rustup_init_host_triple() -> Result<String, SoldrError> {
+    use crate::core::TargetTriple;
+    use crate::platform::host::facts::{arch, libc, os, HostArch, HostOs};
+
     if let Ok(override_triple) = soldr_core::core::EnvKey::SoldrRustupInitTripleOverride.var() {
         let trimmed = override_triple.trim();
         if !trimmed.is_empty() {
             return Ok(trimmed.to_string());
         }
     }
-    let arch = std::env::consts::ARCH;
-    let os = std::env::consts::OS;
-    // The libc of this build: compile-time on Linux (mirrors the
-    // target_env the binary was built for), always None elsewhere.
-    let is_musl =
-        crate::platform::host::facts::libc() == crate::platform::host::facts::HostLibc::Musl;
-    Ok(match (os, arch) {
-        ("windows", "x86_64") => "x86_64-pc-windows-msvc".to_string(),
-        ("windows", "aarch64") => "aarch64-pc-windows-msvc".to_string(),
-        ("windows", "x86") => "i686-pc-windows-msvc".to_string(),
-        ("macos", "x86_64") => "x86_64-apple-darwin".to_string(),
-        ("macos", "aarch64") => "aarch64-apple-darwin".to_string(),
-        ("linux", "x86_64") if is_musl => "x86_64-unknown-linux-musl".to_string(),
-        ("linux", "aarch64") if is_musl => "aarch64-unknown-linux-musl".to_string(),
-        ("linux", "x86_64") => "x86_64-unknown-linux-gnu".to_string(),
-        ("linux", "aarch64") => "aarch64-unknown-linux-gnu".to_string(),
-        ("linux", "x86") => "i686-unknown-linux-gnu".to_string(),
-        _ => {
-            return Err(SoldrError::UnsupportedPlatform(format!(
-                "bootstrap: unsupported host for rustup-init: os={os}, arch={arch}"
-            )));
-        }
-    })
+    let host_os = os();
+    let host_arch = arch();
+    if let Some(triple) = TargetTriple::from_host_facts(host_os, host_arch, libc()) {
+        return Ok(triple.as_str().to_owned());
+    }
+    match (host_os, host_arch) {
+        (HostOs::Windows, HostArch::Unknown("x86")) => Ok("i686-pc-windows-msvc".to_string()),
+        (HostOs::Linux, HostArch::Unknown("x86")) => Ok("i686-unknown-linux-gnu".to_string()),
+        _ => Err(SoldrError::UnsupportedPlatform(format!(
+            "bootstrap: unsupported host for rustup-init: os={host_os}, arch={host_arch}"
+        ))),
+    }
 }
 
 /// One download attempt for `rustup-init`. Every error is
@@ -420,17 +448,51 @@ async fn download_rustup_init_asset(url: &str) -> Result<DownloadedAsset, SoldrE
     stream_response_to_temp_file(resp, url, ASSET_IDLE_TIMEOUT).await
 }
 
+fn rustup_init_url_overridden() -> bool {
+    soldr_core::core::EnvKey::SoldrRustupInitUrlOverride
+        .var()
+        .is_ok_and(|value| !value.trim().is_empty())
+}
+
+/// The catalogue's newest rustup-init for this host, or `None` (logged as an
+/// origin miss) so the caller downloads `url`.
+async fn catalogue_rustup_init(url: &str) -> Option<DownloadedAsset> {
+    let catalogue = super::rustup_mirror::Catalogue::from_env()?;
+    let triple = rustup_init_host_triple().ok()?;
+    let reason = match catalogue.rustup_init(&triple).await {
+        super::rustup_mirror::Lookup::Hit(asset) => return Some(asset),
+        super::rustup_mirror::Lookup::Miss => "it is not in the soldr-toolchain catalogue".into(),
+        super::rustup_mirror::Lookup::Failed(error) => {
+            format!("the catalogue copy could not be fetched: {error}")
+        }
+    };
+    eprintln!("soldr: rustup origin miss for rustup-init ({triple}): {reason}; downloading {url}");
+    None
+}
+
 async fn download_rustup_init(cache_dir: &Path, url: &str) -> Result<PathBuf, SoldrError> {
     std::fs::create_dir_all(cache_dir)?;
     let destination = cache_dir.join(rustup_init_filename());
 
+    // soldr#5176: the soldr-toolchain catalogue mirrors rustup-init; use it
+    // unless a test or image pinned the URL.
+    let mirrored = if rustup_init_url_overridden() {
+        None
+    } else {
+        catalogue_rustup_init(url).await
+    };
     // soldr#2132: retry the download. This one runs during bootstrap, before
     // any build starts, so a blip here fails the toolchain rather than a
     // compile -- the same shape as the cmake failure that stopped the v0.8.30
     // release, one step earlier. Checksum verification stays below, outside
     // the retry.
-    let downloaded =
-        super::retry::with_asset_backoff("rustup-init", || download_rustup_init_asset(url)).await?;
+    let downloaded = match mirrored {
+        Some(asset) => asset,
+        None => {
+            super::retry::with_asset_backoff("rustup-init", || download_rustup_init_asset(url))
+                .await?
+        }
+    };
 
     let sha256 = downloaded.sha256();
 
@@ -664,6 +726,7 @@ mod tests {
     }
 
     #[test]
+    #[expect(clippy::wildcard_enum_match_arm, reason = "baseline, soldr#5136")]
     fn auto_bootstrap_reports_opted_out_when_env_var_set() {
         // Take the env lock BEFORE the PATH probe so the two
         // `which_on_path` invocations (one here, one inside
@@ -736,7 +799,11 @@ mod bootstrap_lock_tests {
         let (_dir, paths) = temp_paths("uncontended");
         let ran = std::sync::atomic::AtomicUsize::new(0);
 
-        let report = with_bootstrap_lock_using(&paths, absent, || {
+        let report = with_bootstrap_lock_using(&paths, absent, |guard| {
+            assert_eq!(
+                guard.home(),
+                std::fs::canonicalize(managed_rustup_home(&paths)).unwrap()
+            );
             ran.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             Ok(BootstrapReport {
                 rustup_path: paths.bin.join("rustup"),
@@ -767,7 +834,7 @@ mod bootstrap_lock_tests {
         let report = with_bootstrap_lock_using(
             &paths,
             move |_paths| Some(found.clone()),
-            || {
+            |_guard| {
                 ran.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 panic!("must not install when rustup is already present");
             },
@@ -793,7 +860,7 @@ mod bootstrap_lock_tests {
         std::fs::write(managed_rustup_home(&paths), b"not a directory").expect("block home");
 
         let ran = std::sync::atomic::AtomicUsize::new(0);
-        let error = with_bootstrap_lock_using(&paths, absent, || {
+        let error = with_bootstrap_lock_using(&paths, absent, |_guard| {
             ran.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             Ok(BootstrapReport {
                 rustup_path: paths.bin.join("rustup"),
@@ -825,7 +892,7 @@ mod bootstrap_lock_tests {
                     with_bootstrap_lock_using(
                         &paths,
                         move |_paths| probe.is_file().then(|| probe.clone()),
-                        || {
+                        |_guard| {
                             runs.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                             std::thread::sleep(std::time::Duration::from_millis(100));
                             std::fs::write(&marker, b"rustup").expect("install");

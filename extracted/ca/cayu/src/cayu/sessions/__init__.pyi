@@ -27,6 +27,19 @@ from cayu.sessions._checkpoint_mutations import (
 from cayu.sessions._checkpoint_publication import (
     INITIAL_TRANSCRIPT_PENDING_CHECKPOINT_KEY as INITIAL_TRANSCRIPT_PENDING_CHECKPOINT_KEY,
 )
+from cayu.sessions._environment_evidence import (
+    EnvironmentAllocationEvidence as EnvironmentAllocationEvidence,
+)
+from cayu.sessions._environment_evidence import (
+    EnvironmentBindingEvidence as EnvironmentBindingEvidence,
+)
+from cayu.sessions._environment_evidence import (
+    SessionEnvironmentEvidence as SessionEnvironmentEvidence,
+)
+from cayu.sessions._environment_evidence import environment_evidence as environment_evidence
+from cayu.sessions._event_activity import EventActivity as EventActivity
+from cayu.sessions._event_activity import event_activity as event_activity
+from cayu.sessions._event_activity import session_activity as session_activity
 from cayu.sessions._execution_profile_checkpoint import (
     EXECUTION_PROFILE_METADATA_KEY as EXECUTION_PROFILE_METADATA_KEY,
 )
@@ -133,6 +146,7 @@ from cayu.sessions._operation_records import (
 from cayu.sessions._operation_records import (
     runtime_publication_operation_record_value_digest as runtime_publication_operation_record_value_digest,
 )
+from cayu.sessions._rollup import tool_failure_owner as tool_failure_owner
 from cayu.sessions._runtime_publication import (
     RuntimePublicationEventReference as RuntimePublicationEventReference,
 )
@@ -362,8 +376,10 @@ from cayu.sessions.forks import (
 )
 from cayu.sessions.idempotent_runs import RunOnceMismatch as RunOnceMismatch
 from cayu.sessions.idempotent_runs import RunOnceRefused as RunOnceRefused
+from cayu.sessions.idempotent_runs import RunOnceSessionDeleted as RunOnceSessionDeleted
 from cayu.sessions.idempotent_runs import RunOnceSessionNotFinished as RunOnceSessionNotFinished
 from cayu.sessions.idempotent_runs import run_once as run_once
+from cayu.sessions.idempotent_runs import run_once_attempt_id as run_once_attempt_id
 from cayu.sessions.inspection import SerializedRecordSummary as SerializedRecordSummary
 from cayu.sessions.inspection import SessionInspectionIdentity as SessionInspectionIdentity
 from cayu.sessions.inspection import SessionInspectionSummary as SessionInspectionSummary
@@ -455,12 +471,15 @@ from cayu.sessions.records import Session as Session
 from cayu.sessions.records import (
     SessionApprovalCheckpointPending as SessionApprovalCheckpointPending,
 )
+from cayu.sessions.records import SessionClosedConflict as SessionClosedConflict
 from cayu.sessions.records import SessionIdentity as SessionIdentity
+from cayu.sessions.records import SessionIdRetired as SessionIdRetired
 from cayu.sessions.records import SessionInputCheckpointPending as SessionInputCheckpointPending
 from cayu.sessions.records import SessionInvocationSnapshot as SessionInvocationSnapshot
 from cayu.sessions.records import SessionStateSnapshot as SessionStateSnapshot
 from cayu.sessions.records import SessionStatus as SessionStatus
 from cayu.sessions.records import SessionStatusConflict as SessionStatusConflict
+from cayu.sessions.records import SessionToolEffectPending as SessionToolEffectPending
 from cayu.sessions.records import SessionWakeCheckpointPending as SessionWakeCheckpointPending
 from cayu.sessions.records import StoreTimeCheckpointTransform as StoreTimeCheckpointTransform
 from cayu.sessions.records import TranscriptRecord as TranscriptRecord
@@ -625,6 +644,7 @@ from cayu.sessions.transcript_queries import TranscriptSnapshot as TranscriptSna
 from cayu.sessions.turns import TurnRequest as TurnRequest
 from cayu.sessions.turns import send_turn as send_turn
 from cayu.sessions.usage import UsageRollupQuery as UsageRollupQuery
+from cayu.tools._failure_owners import ToolFailureOwner as ToolFailureOwner
 
 __all__ = [
     "CHECKPOINT_SCHEMA_VERSION_KEY",
@@ -713,6 +733,9 @@ __all__ = [
     "DelegatedActionReference",
     "EnqueueSessionMessageRequest",
     "EnqueueSessionMessageResult",
+    "EnvironmentAllocationEvidence",
+    "EnvironmentBindingEvidence",
+    "EventActivity",
     "EventOrder",
     "EventQuery",
     "EventQueryResultTooLarge",
@@ -852,6 +875,7 @@ __all__ = [
     "RunInterruption",
     "RunOnceMismatch",
     "RunOnceRefused",
+    "RunOnceSessionDeleted",
     "RunOnceSessionNotFinished",
     "RunOutcome",
     "RunRequest",
@@ -871,7 +895,9 @@ __all__ = [
     "SessionAggregateFilter",
     "SessionApprovalCheckpointPending",
     "SessionBudgetInspection",
+    "SessionClosedConflict",
     "SessionDebugState",
+    "SessionEnvironmentEvidence",
     "SessionExecutionConfig",
     "SessionExecutionInProgress",
     "SessionExecutionProfiles",
@@ -884,6 +910,7 @@ __all__ = [
     "SessionForkComparison",
     "SessionForkProfileRelationship",
     "SessionForkRow",
+    "SessionIdRetired",
     "SessionIdentity",
     "SessionInputCheckpointPending",
     "SessionInspectionIdentity",
@@ -922,6 +949,7 @@ __all__ = [
     "SessionStatusConflict",
     "SessionStatusCounts",
     "SessionStore",
+    "SessionToolEffectPending",
     "SessionTopologyBranch",
     "SessionTopologyCycle",
     "SessionTopologyDepthExceeded",
@@ -955,6 +983,7 @@ __all__ = [
     "TerminalSessionEvidenceError",
     "TerminalSessionEvidenceErrorCode",
     "TerminalSessionEvidenceLimits",
+    "ToolFailureOwner",
     "TranscriptPage",
     "TranscriptQuery",
     "TranscriptRecord",
@@ -974,18 +1003,22 @@ __all__ = [
     "decode_supervision_event_cursor",
     "deliver_outside_content",
     "encode_supervision_event_cursor",
+    "environment_evidence",
+    "event_activity",
     "exception_detail",
     "is_runtime_owned_session_metadata_key",
     "price_supervision_events",
     "project_terminal_child_session_result",
     "replace_session_user_metadata",
     "run_once",
+    "run_once_attempt_id",
     "run_to_completion",
     "runtime_publication_checkpoint_mutation",
     "runtime_publication_checkpoint_value_digest",
     "runtime_publication_event_reference",
     "runtime_publication_operation_record_value_digest",
     "send_turn",
+    "session_activity",
     "session_execution_profiles",
     "session_fork_profile_relationship",
     "session_invocation_for_run_request",
@@ -993,4 +1026,5 @@ __all__ = [
     "session_prompt_anatomy_transition",
     "system_prompt_messages_sha256",
     "takes_outside_content",
+    "tool_failure_owner",
 ]

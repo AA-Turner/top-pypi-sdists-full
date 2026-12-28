@@ -23,6 +23,7 @@ from cayu.budgets.pricing import PriceBook
 from cayu.runtime._tool_call_correlation import public_tool_call_handle
 from cayu.runtime.public_authority import PublicAuthorityAliasCodec, PublicSessionAliasNotFound
 from cayu.server.contracts import (
+    SessionEnvironmentsResponse,
     SessionModelCallsRequest,
     SessionModelCallsResponse,
     SessionTimingResponse,
@@ -36,12 +37,14 @@ from cayu.sessions._call_inspection import (
     inspect_model_calls,
     inspect_tool_calls,
 )
+from cayu.sessions._environment_evidence import environment_evidence
 from cayu.sessions._rollup import RollupPage, SessionRollupQuery, rollup_page, session_timing
 from cayu.sessions.fork_comparison import MAX_COMPARED_FORKS, SessionForkComparison
 from cayu.sessions.store import SessionStore
 
 NonBlankString = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 _PAGE_LIMIT_MAX = 1000
+_PRIVATE_ALLOCATION_FIELDS = {"allocation_id", "resource_id", "resource_name"}
 _RESPONSES: dict[int | str, dict[str, Any]] = {
     404: {"description": "The session does not exist."},
     413: {"description": "The event window holds more than one view reads; narrow it."},
@@ -245,6 +248,41 @@ def register_session_call_routes(
             "per_tool": [{**tool, "tool": redact(tool["tool"])} for tool in timing["per_tool"]],
         }
 
+    @router.get(
+        "/sessions/{session_id}/environments",
+        response_model=SessionEnvironmentsResponse,
+        responses={404: _RESPONSES[404]},
+        dependencies=protected,
+        description=(
+            "Which sandboxes one session was given, whether its events prove that each is "
+            "gone, and what each workspace binding copied back, as `cayu session environments` "
+            "reports them. `unknown` means that no event proves it. The allocation ids and "
+            "the provider's own ids and names stay in the store."
+        ),
+    )
+    async def get_session_environments(session_id: NonBlankString, response: Response):
+        private_id = await resolve_session(session_id)
+        try:
+            (evidence,) = await environment_evidence(store, session_ids=(private_id,))
+        except KeyError:
+            raise HTTPException(status_code=404, detail="Session not found") from None
+        response.headers["Cache-Control"] = "private, no-store"
+        return {
+            "session_id": project_session(private_id),
+            "session_start_stored": evidence.session_start_stored,
+            "allocations": [
+                {
+                    **redact(item.model_dump(mode="json", exclude=_PRIVATE_ALLOCATION_FIELDS)),
+                    "resource_named": bool(item.resource_id or item.resource_name),
+                }
+                for item in evidence.allocations
+            ],
+            "bindings": [
+                redact(item.model_dump(mode="json", exclude={"binding_generation_id"}))
+                for item in evidence.bindings
+            ],
+        }
+
 
 def _public_tool_call(
     row: dict[str, Any],
@@ -313,8 +351,8 @@ def register_session_rollup_route(
         route_class_override=pricing_route,
         description=(
             "One page of `cayu session rollup`: usage, cost, time by phase and tool failures "
-            "by error kind for up to `max_sessions` sessions created in the window, grouped "
-            "by agent, UTC day, Release or `label:KEY`. `causal_budget_id` and "
+            "by error kind and owner for up to `max_sessions` sessions created in the window, "
+            "grouped by agent, UTC day, Release or `label:KEY`. `causal_budget_id` and "
             "`root_session_id` keep one run's sessions. Groups merge by adding; pass "
             "`next_cursor` back as `cursor` for the next page."
         ),

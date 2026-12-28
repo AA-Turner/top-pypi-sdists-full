@@ -13,7 +13,7 @@ T = TypeVar("T", bound="DeployContainerBody")
 class DeployContainerBody:
     """
     Attributes:
-        image (str):
+        image (str): The image name. More than 500 characters answers `400 IMAGE_NOT_PINNED`.
     """
 
     image: str

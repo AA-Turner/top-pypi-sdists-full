@@ -30,6 +30,7 @@
 #include <vector>
 
 #include "_tkv_aux_meta.h"
+#include "_tkv_combine_emit.h"
 #include "_tkv_pdl_launch.h"
 #include "_tkv_sparse_index_args.h"
 
@@ -76,6 +77,9 @@ struct TopkVariant : Kernels<kTopkRoleCount> {
     // The ring and verify kernels' carveout is set to max shared once, on first use.
     mutable std::atomic<bool> ring_carved{false};
     mutable std::atomic<bool> verify_carved{false};
+};
+struct RowsMmVariant : Kernels<kRowsMmRoleCount> {
+    TkvRowsMmMeta m{};
 };
 using MlaGatherVariant = Single<TkvMlaGatherMeta>;
 using PooledVariant = Single<TkvPooledMeta>;
@@ -166,65 +170,139 @@ inline void compute_page_metadata(const PageMetaKernels& v, const torch::Tensor&
 
 inline void prefill_split_combine(const CombineVariant& v, const torch::Tensor& o_accum,
                                   const torch::Tensor& lse_accum, const torch::Tensor& out,
-                                  const c10::optional<torch::Tensor>& lse_out,
-                                  bool consume)
+                                  const c10::optional<torch::Tensor>& lse_out, bool consume,
+                                  const c10::optional<torch::Tensor>& sink)
 {
     TORCH_CHECK(o_accum.dim() == 4, "o_accum must be (S, T, H, D)");
     TORCH_CHECK(lse_accum.dim() == 3, "lse_accum must be (S, T, H)");
     TORCH_CHECK(out.dim() == 3, "out must be (T, H, D)");
     TORCH_CHECK(o_accum.scalar_type() == torch::kFloat32, "o_accum must be fp32");
     TORCH_CHECK(lse_accum.scalar_type() == torch::kFloat32, "lse_accum must be fp32");
-    TORCH_CHECK(out.scalar_type() == torch::kBFloat16, "out must be bf16");
+    // Into fp32 the merge is a partial again, and may take the place of split 0.
+    const bool fold = out.scalar_type() == torch::kFloat32;
+    TORCH_CHECK(fold || out.scalar_type() == torch::kBFloat16, "out must be bf16, or fp32 for a partial");
+    TORCH_CHECK(!(fold && consume), "a partial may lie where split 0 did, whose lines are then not dropped");
 
-    const int num_splits = (int)o_accum.size(0);
-    const int num_tokens = (int)out.size(0);
-    const int num_heads  = (int)out.size(1);
-    const int head_dim   = (int)out.size(2);
-    TORCH_CHECK(lse_accum.size(0) == num_splits, "lse_accum split mismatch");
-    TORCH_CHECK(o_accum.size(2) == num_heads && o_accum.size(3) == head_dim,
+    tkv_combine::Call c{};
+    c.o_accum = o_accum.data_ptr<float>();
+    c.lse_accum = lse_accum.data_ptr<float>();
+    c.out = out.data_ptr();
+    c.splits = (int)o_accum.size(0);
+    c.tokens = (int)out.size(0);
+    c.heads = (int)out.size(1);
+    c.head_dim = (int)out.size(2);
+    TORCH_CHECK(lse_accum.size(0) == c.splits, "lse_accum split mismatch");
+    TORCH_CHECK(o_accum.size(2) == c.heads && o_accum.size(3) == c.head_dim,
                 "o_accum head geometry mismatch");
-    TORCH_CHECK(o_accum.size(1) >= num_tokens && lse_accum.size(1) >= num_tokens,
+    TORCH_CHECK(o_accum.size(1) >= c.tokens && lse_accum.size(1) >= c.tokens,
                 "partial buffers shorter than out");
-
-    float* lse_out_ptr = nullptr;
-    long long lse_out_st = 0, lse_out_sh = 0;
+    c.o_split = o_accum.stride(0), c.o_tok = o_accum.stride(1), c.o_head = o_accum.stride(2);
+    c.lse_split = lse_accum.stride(0), c.lse_tok = lse_accum.stride(1);
+    c.lse_head = lse_accum.stride(2);
+    c.out_tok = out.stride(0), c.out_head = out.stride(1);
     if (lse_out.has_value()) {
-        const auto& t = lse_out.value();
-        TORCH_CHECK(t.scalar_type() == torch::kFloat32, "lse_out must be fp32");
-        TORCH_CHECK(t.dim() == 2, "lse_out must be (T, H)");
-        lse_out_ptr = t.data_ptr<float>();
-        lse_out_st = t.stride(0);
-        lse_out_sh = t.stride(1);
+        TORCH_CHECK(lse_out->scalar_type() == torch::kFloat32, "lse_out must be fp32");
+        TORCH_CHECK(lse_out->dim() == 2, "lse_out must be (T, H)");
+        c.lse_out = lse_out->data_ptr<float>();
+        c.lse_out_tok = lse_out->stride(0), c.lse_out_head = lse_out->stride(1);
     }
-
-    if (num_tokens == 0 || num_heads == 0) return;
-
-    // consume: the caller hands the partials over, and the kernel discards
-    // each line from L2 after its last read (_cuda_prefill_split_combine.cu).
-    // That needs every 128-byte line to lie inside one (split, token, head)
-    // row. Contiguity is the caller's contract, so a violation is refused.
-    // Alignment and head_dim % 32 hold for every served shape: the
-    // allocator's 512-byte bases, arena prefix views at offset 0, head dims
-    // 64..512. A shape that misses either simply keeps its lines.
+    if (sink.has_value()) {
+        const bool per_token = sink->dim() == 2;
+        TORCH_CHECK(sink->is_cuda() && sink->scalar_type() == torch::kFloat32
+                        && sink->size(-1) == c.heads && (!per_token || sink->size(0) == c.tokens),
+                    "sink must be (H,) or (T, H) fp32 on the card");
+        c.sink = sink->data_ptr<float>();
+        c.sink_tok = per_token ? sink->stride(0) : 0;
+        c.sink_head = sink->stride(-1);
+    }
     TORCH_CHECK(!consume || o_accum.is_contiguous(),
                 "prefill_split_combine(consume=True) needs contiguous o_accum partials");
-    const int discard = consume && head_dim % 32 == 0 &&
-                        (reinterpret_cast<uintptr_t>(o_accum.data_ptr()) & 127) == 0;
+    c.consume = consume, c.fold = fold;
 
     cudaStream_t stream = c10::cuda::getCurrentCUDAStream();
-    // The row's LSEs, rounded up to whole 16-byte vectors: nvcc reads the
-    // staged LSEs with LDS.128, including a tail of 1-3 splits the source reads
-    // one at a time, so an allocation of exactly num_splits floats is overrun
-    // by the tail's vector (tests/kernels/test_prefill_split_combine_memcheck.py).
-    // The padding's values are loaded and never used.
-    const size_t smem = (size_t)((num_splits + 3) & ~3) * sizeof(float);
-    v.launch(0, dim3(num_tokens * num_heads), dim3(v.m.threads), smem, stream,
-             (const float*)o_accum.data_ptr<float>(), (const float*)lse_accum.data_ptr<float>(),
-             out.data_ptr(), lse_out_ptr, num_splits, num_tokens, num_heads, head_dim,
-             (long long)o_accum.stride(0), (long long)o_accum.stride(1),
-             (long long)o_accum.stride(2), (long long)lse_accum.stride(0),
-             (long long)lse_accum.stride(1), (long long)lse_accum.stride(2),
-             (long long)out.stride(0), (long long)out.stride(1), lse_out_st, lse_out_sh, discard);
+    tkv_combine::emit(c, v.m.threads, [&](unsigned grid, unsigned block, size_t smem, auto... args) {
+        v.launch(0, dim3(grid), dim3(block), smem, stream, args...);
+    });
+}
+
+// ── the row matmul ──────────────────────────────────────────────────
+
+// out[t, h, :] = x[t, h, :] @ w, w (K, N) or (H, K, N); out may be x itself.
+inline void rows_matmul(const RowsMmVariant& v, const torch::Tensor& x, const torch::Tensor& w,
+                        const torch::Tensor& out, const c10::optional<torch::Tensor>& gate)
+{
+    TORCH_CHECK(x.dim() == 3 && out.dim() == 3 && x.stride(2) == 1 && out.stride(2) == 1,
+                "rows_matmul: x and out are (tokens, heads, width) with dense widths");
+    TORCH_CHECK((w.dim() == 2 || (w.dim() == 3 && w.size(0) == x.size(1))) && w.is_contiguous(),
+                "rows_matmul: w is a contiguous (K, N), or (heads, K, N)");
+    const int64_t k = w.size(-2), n = w.size(-1);
+    TORCH_CHECK(x.size(2) == k && out.size(2) == n && out.size(0) == x.size(0)
+                    && out.size(1) == x.size(1),
+                "rows_matmul: ", x.sizes(), " @ ", w.sizes(), " into ", out.sizes());
+    const auto dtype = x.scalar_type();
+    TORCH_CHECK((dtype == torch::kBFloat16 || dtype == torch::kHalf) && w.scalar_type() == dtype
+                    && out.scalar_type() == dtype,
+                "rows_matmul: x, w and out share bf16 or fp16");
+    if (x.data_ptr() == out.data_ptr())
+        TORCH_CHECK(k == n && x.strides() == out.strides(),
+                    "rows_matmul: in place needs a square w and one layout");
+    const int64_t tokens = x.size(0), heads = x.size(1);
+    if (tokens == 0 || heads == 0) return;
+    // The kernel moves rows and the matrix in 16-byte words.
+    const auto aligned = [](const torch::Tensor& t) {
+        return reinterpret_cast<uintptr_t>(t.data_ptr()) % 16 == 0;
+    };
+    const auto words = [&](const torch::Tensor& t) {
+        return aligned(t) && t.stride(0) % 8 == 0 && t.stride(1) % 8 == 0;
+    };
+    if (gate)
+        TORCH_CHECK(gate->sizes() == out.sizes() && gate->scalar_type() == dtype
+                        && gate->stride(2) == 1 && words(*gate),
+                    "rows_matmul: a gate has the output's shape and dtype");
+    TORCH_CHECK(k % 16 == 0 && n % 8 == 0 && words(x) && aligned(w) && words(out),
+                "rows_matmul: K = ", k, " (a multiple of 16), N = ", n,
+                " (a multiple of 8), on 16-byte rows");
+    const int64_t cols = (n + v.m.cols - 1) / v.m.cols;
+    const int64_t threads = cols * tkv_rows_mm_parts((int)k, (int)n) * 32;
+    TORCH_CHECK(threads <= v.m.threads, "rows_matmul: N = ", n, " is wider than a CTA");
+    const bool two = tokens > 16;
+    const int64_t rows = two ? 32 : 16;
+    const int64_t blocks = (tokens + rows - 1) / rows;
+    // The staged rows, whose place the second half's fp32 sums take.
+    const int64_t sums = tkv_rows_mm_parts((int)k, (int)n) == 2
+                             ? rows * cols * v.m.cols * 4
+                             : 0;
+    const size_t smem = (size_t)std::max(rows * k * 2, sums);
+    TORCH_CHECK(smem <= 48u * 1024u, "rows_matmul: K = ", k, " does not fit in shared memory");
+    const bool half = dtype == torch::kHalf;
+    const bool spread = !two && x.data_ptr() != out.data_ptr();
+    cudaStream_t stream = c10::cuda::getCurrentCUDAStream();
+    v.launch(two ? (half ? kRowsMmFp16x2 : kRowsMmBf16x2) : (half ? kRowsMmFp16 : kRowsMmBf16),
+             dim3((int)blocks, (int)heads, spread ? (int)cols : 1),
+             dim3((int)(spread ? threads / cols : threads)), smem, stream, x.data_ptr(),
+             w.data_ptr(), out.data_ptr(), (int)tokens, (int)k, (int)n, x.stride(0), x.stride(1),
+             w.dim() == 3 ? k * n : (int64_t)0, out.stride(0), out.stride(1),
+             gate ? gate->data_ptr() : nullptr, gate ? gate->stride(0) : (int64_t)0,
+             gate ? gate->stride(1) : (int64_t)0);
+}
+
+// A relative bias per distance: (tokens, heads, rank) x (rank, extent) fp32.
+inline void rel_logits(const RowsMmVariant& v, const torch::Tensor& factors,
+                       const torch::Tensor& table, const torch::Tensor& out)
+{
+    TORCH_CHECK(factors.dim() == 3 && table.dim() == 2 && out.dim() == 3
+                    && factors.size(2) == table.size(0) && out.size(0) == factors.size(0)
+                    && out.size(1) == factors.size(1) && out.size(2) == table.size(1),
+                "rel_logits: ", factors.sizes(), " x ", table.sizes(), " into ", out.sizes());
+    for (const auto& t : {factors, table, out})
+        TORCH_CHECK(t.scalar_type() == torch::kFloat32 && t.is_contiguous() && t.is_cuda(),
+                    "rel_logits: contiguous fp32 tensors on the card");
+    const int64_t rows = factors.size(0) * factors.size(1), extent = table.size(1);
+    if (rows == 0 || extent == 0) return;
+    v.launch(kRelLogits, dim3((int)rows, (int)((extent + v.m.threads - 1) / v.m.threads)),
+             dim3(v.m.threads), 0, c10::cuda::getCurrentCUDAStream().stream(),
+             factors.data_ptr<float>(), table.data_ptr<float>(), out.data_ptr<float>(),
+             (int)factors.size(2), extent);
 }
 
 // ── the sparse selection family ────────────────────────────────────

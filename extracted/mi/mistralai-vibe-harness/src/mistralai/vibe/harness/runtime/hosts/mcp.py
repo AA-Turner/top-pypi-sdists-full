@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any, Final, Literal, cast, get_args
 
 from pydantic import AnyUrl
 
+from ...session_values import bounded_wait_seconds
 from ..capabilities.models import (
     McpRemoteToolDefinition,
     McpToolCallFailed,
@@ -59,6 +60,7 @@ MCP_ERROR_NAMES = frozenset({"McpError", "MCPError"})
 
 
 def mcp_timeout(seconds: float) -> Any:
+    seconds = bounded_wait_seconds(seconds)
     return seconds if MCP_2 else timedelta(seconds=seconds)
 
 

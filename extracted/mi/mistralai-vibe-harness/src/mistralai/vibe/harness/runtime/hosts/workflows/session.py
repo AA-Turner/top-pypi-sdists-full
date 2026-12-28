@@ -54,6 +54,7 @@ from ...configuration import (
     resolve_session_id,
     resolve_stream_idle_seconds,
     restored_stream_idle_seconds,
+    validate_agent_large_output,
     validate_permission_policy_tools,
     validate_session_input_declarations,
     validate_session_input_schema_isolation,
@@ -80,6 +81,7 @@ from ...session.definition import SessionDefinition
 from ...session.determinism import DeterminismSource
 from ...session.events.production import tool_result_entry_id
 from ...session.events.publisher import SessionEventPublisher
+from ...session.imported_history import validate_imported_history_length
 from ...session.instructions import start_instructions_changes
 from ...session.intake import DEFAULT_SESSION_INTAKE_LIMITS, SessionIntakeLimits
 from ...session.model_wait import DEFAULT_MODEL_WAIT_POLICY, ModelWaitPolicy
@@ -253,6 +255,7 @@ class WorkflowSessionHost:
         activity_invoker: WorkflowCapabilityActivityInvoker | None = None,
         command_environment: core_protocol.CommandEnvironment | None = None,
         large_output: core_protocol.LargeOutputPolicy | None = None,
+        bash: core_protocol.BashSettings | None = None,
         bash_timeout: core_protocol.BashTimeoutSettings | None = None,
         bash_max_timeout: DeclaredBashMaxTimeout | None = None,
         filesystem: FilesystemHandler | None = None,
@@ -309,6 +312,7 @@ class WorkflowSessionHost:
         self._activity_invoker = activity_invoker
         self._command_environment = command_environment or core_protocol.UnixCommandEnvironment()
         self._large_output = large_output or core_protocol.DisabledLargeOutputPolicy()
+        self._bash = bash
         # The Host's bash timeouts; None is the agents SDK's (see
         # ``build_default_harness_settings``). ``bash_max_timeout`` is the maximum the
         # Session composition resolved once and gave its sandbox too; it must be the one
@@ -406,13 +410,16 @@ class WorkflowSessionHost:
         """Open a long-lived Runtime whose owner exports its state after cleanup.
 
         ``imported_history`` seeds a new Session from the entries its caller gave at start: the
-        model sees them, and the Session publishes them as ``history:import:0`` to
-        ``history:import:<n-1>`` before its first Turn. A restored Runtime already holds them,
+        model sees them, and the Session publishes them as ``history:import:<i>``, plus an
+        interrupted result for each call with no result (``build_imported_history``), before
+        its first Turn. A restored Runtime already holds them,
         so it ignores them; a caller passes them only on a Session's first open, never with a
-        ``continuation``. ``HistoryImportError`` (content a Session cannot replay) and the
-        ``ValueError`` for a refused combination are plain exceptions: raised in Workflow code,
-        they fail the Workflow task, which Temporal retries. A caller checks the entries with
-        ``build_imported_history`` before it starts the Workflow.
+        ``continuation``. ``HistoryImportError`` (content a Session cannot replay, or more than
+        ``MAX_IMPORTED_HISTORY_ENTRIES`` entries for a new Session) and the ``ValueError`` for a
+        refused combination are plain exceptions: raised in Workflow code, they fail the
+        Workflow task, which Temporal retries. A caller checks the entries with
+        ``validate_imported_history_length`` and ``build_imported_history`` (which runs
+        ``validate_imported_history``) before it starts the Workflow.
 
         ``keyed_instructions`` are the Session start's. A restored Runtime ignores them: its live
         instructions are in its checkpoint.
@@ -431,6 +438,8 @@ class WorkflowSessionHost:
         connectors, so a caller restoring a Session passes none.
         """
 
+        if self._restored_state is None:
+            validate_imported_history_length(imported_history)
         return await self._open(
             agent_config=agent_config,
             registrations=registrations,
@@ -732,6 +741,10 @@ class WorkflowSessionHost:
             validate_permission_policy_tools(
                 agent_config, is_subagent=self._opens_subagent_sessions
             )
+            if self._restored_state is None:
+                validate_agent_large_output(
+                    agent_config, self._large_output, is_subagent=self._opens_subagent_sessions
+                )
             builtin_tool_policy = self._resolve_builtin_tool_policy(agent_config)
         else:
             # A kept Session runs the tools, hooks, policy and built-ins it saved, not the
@@ -761,6 +774,7 @@ class WorkflowSessionHost:
             session_id=session_id,
             command_environment=self._command_environment,
             large_output=self._large_output,
+            bash=self._bash,
             builtin_policy=builtin_tool_policy,
             bash_timeout=self._bash_timeout,
             warnings=self._warnings,
@@ -768,6 +782,7 @@ class WorkflowSessionHost:
             compaction_catalogue=(
                 compaction_route.catalogue_entry() if compaction_route is not None else None
             ),
+            refused_image_limit=catalogue.refused_max_images if catalogue is not None else None,
         )
         callback_port = self._build_callback_port(harness_config.task_id)
         capability_binder = self._build_capability_binder(
@@ -1100,12 +1115,16 @@ class WorkflowSessionHost:
                 session_id=state.base_config.task_id,
                 command_environment=self._command_environment,
                 large_output=self._large_output,
+                bash=self._bash,
                 builtin_policy=self._resolve_builtin_tool_policy(agent_config),
                 bash_timeout=self._bash_timeout,
                 warnings=self._warnings,
                 catalogue=catalogue.entry() if catalogue is not None else None,
                 compaction_catalogue=(
                     compaction_route.catalogue_entry() if compaction_route is not None else None
+                ),
+                refused_image_limit=(
+                    catalogue.refused_max_images if catalogue is not None else None
                 ),
             ),
             capability_manager=CapabilityManager(

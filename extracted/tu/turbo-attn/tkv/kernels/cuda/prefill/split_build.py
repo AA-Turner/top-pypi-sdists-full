@@ -10,6 +10,8 @@ import time
 
 import torch
 
+from tkv.kernels.cuda.prefill import choice
+
 logger = logging.getLogger(__name__)
 
 #: Key extents raced, ascending. A launch takes the largest rung at or below
@@ -32,13 +34,7 @@ def crossover_key(costs_key: tuple, split_tile: dict | None) -> tuple:
 
 def in_loop_below(crossover: tuple[tuple[int, int], ...], m_blocks: int, keys: int) -> bool:
     "Whether the in-loop build is selected for a split launch."
-    if not crossover:
-        return False
-    rung = crossover[0]
-    for k, mb in crossover:
-        if k <= keys:
-            rung = (k, mb)
-    return int(m_blocks) <= rung[1]
+    return bool(choice.library().crossover(choice.crossover(crossover), int(m_blocks), int(keys)))
 
 
 def split_build_crossover(

@@ -30,7 +30,16 @@ import re
 import typing
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from typing import Annotated, Any, Literal, Optional, Union, cast, get_args
+from typing import (
+    Annotated,
+    Any,
+    Literal,
+    NamedTuple,
+    Optional,
+    Union,
+    cast,
+    get_args,
+)
 
 from pydantic import (
     AfterValidator,
@@ -38,9 +47,11 @@ from pydantic import (
     BaseModel,
     BeforeValidator,
     ConfigDict,
+    Discriminator,
     Field,
     ModelWrapValidatorHandler,
     Strict,
+    Tag,
     ValidationInfo,
     field_validator,
     model_validator,
@@ -80,6 +91,9 @@ __all__ = [
     "ChoosableKind",
     "Entity",
     "EntitySize",
+    "SizeBounds",
+    "SizeRange",
+    "SpecifiedVehicle",
     "KindChoice",
     "KindOption",
     "ModelChoice",
@@ -91,6 +105,7 @@ __all__ = [
     "actor_kind",
     "GoalSpec",
     "JunctionPath",
+    "KerbPass",
     "JunctionSegment",
     "LaneSegment",
     "LaneletChoice",
@@ -643,40 +658,205 @@ NonNegativeNumberOrExpression = Annotated[
     Union[Annotated[float, Field(ge=0.0, allow_inf_nan=False)], ExpressionText],
     Field(union_mode="left_to_right"),
 ]
+#: A signed distance (a ``ds``) that may be an expression.
+FiniteNumberOrExpression = Annotated[
+    Union[Annotated[float, Field(allow_inf_nan=False)], ExpressionText],
+    Field(union_mode="left_to_right"),
+]
 PositiveNumberOrExpression = Annotated[
     Union[Annotated[float, Field(gt=0.0, allow_inf_nan=False)], ExpressionText],
     Field(union_mode="left_to_right"),
 ]
 
 
+class SizeRange(_Node):
+    """An inclusive range of metres a dimension of an entity's box is to lie
+    in; an unset bound is open, and one of them is set.
+
+    Either bound may be an expression over the document's parameters.  The
+    upper bound is what the route search holds a road user to
+    (``route.road_user_width_m``, a junction path's ``width_m``).
+    """
+
+    min: Optional[PositiveNumberOrExpression] = None
+    max: Optional[PositiveNumberOrExpression] = None
+
+    _not_bools = field_validator("min", "max", mode="before")(_refuse_bool)
+
+    @model_validator(mode="after")
+    def _one_bound(self) -> "SizeRange":
+        if self.min is None and self.max is None:
+            raise ValueError("a size range sets min, max or both")
+        if (
+            isinstance(self.min, float)
+            and isinstance(self.max, float)
+            and self.min > self.max
+        ):
+            raise ValueError(f"min {self.min:g} m is above max {self.max:g} m")
+        return self
+
+    @property
+    def metres(self) -> tuple[Optional[float], Optional[float]]:
+        """``(min, max)`` of a concrete document's range (``None`` open).
+
+        Raises:
+            ValueError: When either is still an expression.
+        """
+        if isinstance(self.min, str) or isinstance(self.max, str):
+            raise ValueError(
+                f"size range {self.min} to {self.max} holds an expression: "
+                "resolve the document for a case first"
+            )
+        return self.min, self.max
+
+
+#: A dimension of an entity's box: the size it is to be nearest, or the
+#: range it is to lie in.
+SizeDimension = Annotated[
+    Union[
+        Annotated[PositiveNumberOrExpression, Tag("size")],
+        Annotated[SizeRange, Tag("range")],
+    ],
+    Discriminator(
+        lambda value: "range" if isinstance(value, (Mapping, SizeRange)) else "size"
+    ),
+]
+
+
+class SizeBounds(NamedTuple):
+    """A concrete entity size, read for choosing a vehicle: for each of
+    length, width and height, ``(target, low, high)`` -- the metres the box
+    is to be nearest (``None``: none), and the range it must lie in (each
+    ``None`` open)."""
+
+    length: tuple[Optional[float], Optional[float], Optional[float]]
+    width: tuple[Optional[float], Optional[float], Optional[float]]
+    height: tuple[Optional[float], Optional[float], Optional[float]]
+
+    @property
+    def ranged(self) -> bool:
+        """Whether any dimension is a range (a box must lie in it)."""
+        return any(d[1] is not None or d[2] is not None for d in self)
+
+
 class EntitySize(_Node):
     """The size of the box an entity is to fill, in metres.
 
-    Either may be an expression over the document's parameters
+    Each of length, width and height is a size (the box is to be nearest
+    it) or a :class:`SizeRange` (the box must lie in it; it is to be nearest
+    the range's middle, or its one bound).  Height is optional.  With a
+    range, a ``vehicle_type: auto`` vehicle is one of the server's vehicles
+    whose box lies in every range, and a server with none refuses the case
+    (#4339).
+
+    Any may be an expression over the document's parameters
     (``docs/logical_scenarios.md``, "A road user's model in each case"), so
     the cases of a sweep can give a ``vehicle_type: auto`` vehicle the size
     of a car in one case and of a bus in another.
     """
 
-    length: PositiveNumberOrExpression
-    width: PositiveNumberOrExpression
+    length: SizeDimension
+    width: SizeDimension
+    height: Optional[SizeDimension] = None
 
-    _not_bools = field_validator("length", "width", mode="before")(_refuse_bool)
+    _not_bools = field_validator("length", "width", "height", mode="before")(
+        _refuse_bool
+    )
 
     @property
     def metres(self) -> tuple[float, float]:
         """``(length, width)`` of a concrete document's entity (one
-        :func:`~.parameters.resolve_document` has given its numbers).
+        :func:`~.parameters.resolve_document` has given its numbers): a
+        range's middle, or its one bound.
 
         Raises:
             ValueError: When either is still an expression.
         """
-        if isinstance(self.length, str) or isinstance(self.width, str):
-            raise ValueError(
-                f"size {self.length} x {self.width} holds an expression: "
-                "resolve the document for a case first"
-            )
-        return self.length, self.width
+        bounds = self.bounds
+        length, width = bounds.length[0], bounds.width[0]
+        assert length is not None and width is not None
+        return length, width
+
+    @property
+    def bounds(self) -> SizeBounds:
+        """The concrete size as :class:`SizeBounds`.
+
+        Raises:
+            ValueError: When any is still an expression.
+        """
+
+        def read(
+            value: Any,
+        ) -> tuple[Optional[float], Optional[float], Optional[float]]:
+            if value is None:
+                return None, None, None
+            if isinstance(value, SizeRange):
+                low, high = value.metres
+                if low is not None and high is not None:
+                    return 0.5 * (low + high), low, high
+                return (low if high is None else high), low, high
+            if isinstance(value, str):
+                raise ValueError(
+                    f"size {self.length} x {self.width} holds an expression: "
+                    "resolve the document for a case first"
+                )
+            return float(value), None, None
+
+        return SizeBounds(read(self.length), read(self.width), read(self.height))
+
+    @property
+    def widest_m(self) -> Optional[float]:
+        """The most a concrete entity's width may be: its range's ``max``, or
+        its width; ``None`` for a range open above or an expression."""
+        width: Any = self.width
+        if isinstance(width, SizeRange):
+            width = width.max
+        return width if isinstance(width, float) else None
+
+
+class SpecifiedVehicle(_Node):
+    """The vehicle a scenario's specification says the ego is, in metres.
+
+    A specification may give its ego's real size and how tight it turns (an
+    L4 bus's ``vehicle_info``); the runtime drives whichever vehicle
+    ``ego.vehicle_type`` names, which need not match it.  The document keeps
+    the specified one, so whoever runs it can choose the nearest vehicle,
+    hold the route to its width (:attr:`RouteSearch.ego_width_m`) and give
+    the driver its turning limit, and can say how far the run's vehicle is
+    from it (#4311).  Nothing at run time reads it.
+
+    Attributes:
+        category: The vehicle's category (``bus``, ``passenger_car``, ...),
+            as the specification names it; ``None`` names none.
+        length_m: Overall length.
+        width_m: Overall width.
+        height_m: Overall height; ``None`` gives none.
+        wheelbase_m: Front axle to rear axle; ``None`` gives none.
+        wheel_tread_m: Front wheels' track, centre to centre; ``None`` gives
+            none.
+        minimum_turning_radius_m: The radius the outer front wheel's centre
+            draws at full lock; ``None`` gives none.
+    """
+
+    category: Optional[str] = None
+    length_m: float = Field(gt=0.0, allow_inf_nan=False)
+    width_m: float = Field(gt=0.0, allow_inf_nan=False)
+    height_m: Optional[float] = Field(default=None, gt=0.0, allow_inf_nan=False)
+    wheelbase_m: Optional[float] = Field(default=None, gt=0.0, allow_inf_nan=False)
+    wheel_tread_m: Optional[float] = Field(default=None, gt=0.0, allow_inf_nan=False)
+    minimum_turning_radius_m: Optional[float] = Field(
+        default=None, gt=0.0, allow_inf_nan=False
+    )
+
+    _not_bools = field_validator(
+        "length_m",
+        "width_m",
+        "height_m",
+        "wheelbase_m",
+        "wheel_tread_m",
+        "minimum_turning_radius_m",
+        mode="before",
+    )(_refuse_bool)
 
 
 class ModelChoice(_Node):
@@ -769,8 +949,10 @@ class Entity(_Node):
     A ``motorcycle`` is an NPC vehicle on a motorcycle's blueprint
     (:class:`~autoware_carla_scenario.entity.MotorcycleEntity`): it does
     whatever a ``vehicle`` may, and its :attr:`vehicle_type` is by default
-    ``auto``, whichever motorcycle the running CARLA has.  A ``bicycle`` is
-    the same on a bicycle's blueprint
+    ``auto``, whichever motorcycle the running CARLA has -- or, with a
+    :attr:`size`, its motorcycle nearest that size (a range: one whose box
+    lies in it), chosen as a vehicle's is among the server's motorcycles.  A
+    ``bicycle`` is the same on a bicycle's blueprint
     (:class:`~autoware_carla_scenario.entity.BicycleEntity`).
 
     A vehicle other than the ego may have ``vehicle_type: auto`` and a
@@ -801,6 +983,9 @@ class Entity(_Node):
     vehicle_type: Union[str, ModelChoice] = "vehicle.mini.cooper"
     #: The box a ``vehicle_type: auto`` vehicle is to fill (a recorded one).
     size: Optional[EntitySize] = None
+    #: The ego's alone: the vehicle the specification says it is
+    #: (:class:`SpecifiedVehicle`); ``None`` says none.
+    specified_vehicle: Optional[SpecifiedVehicle] = None
     #: km/h; may be an expression over the document's parameters.
     initial_speed_kmh: NumberOrExpression = 0.0
     spawn: SpawnSpec = Field(default_factory=SpawnSpec)
@@ -1674,11 +1859,14 @@ class JunctionPath(_Node):
     path: Optional[int] = Field(default=None, ge=1)
     crosses: Tristate = "any"
     private: Tristate = "any"
+    #: The widest road user driven along the path (#4339); may be an
+    #: expression over the document's parameters.
+    width_m: Optional[PositiveNumberOrExpression] = None
 
     _yes_no = field_validator("crosses", "private", mode="before")(
         classmethod(lambda cls, v: _tristate_from_yaml(v))
     )
-    _path_not_a_bool = field_validator("path", mode="before")(_refuse_bool)
+    _path_not_a_bool = field_validator("path", "width_m", mode="before")(_refuse_bool)
 
 
 class JunctionSegment(_Node):
@@ -1867,6 +2055,70 @@ class EgoStop(_Node):
         return value.strip()
 
 
+class KerbPass(_Node):
+    """A road user that passes the ego on its kerb side, and the room a
+    route match must have for it (``route.model.KerbPassSpec``): a cyclist
+    overtaking the ego from behind, keeping *clearance_m* from it, box to
+    box.
+
+    A match whose drivable room on the kerb side of the ego's lane (the
+    lane, and the road shoulder or bicycle lane beside it) is less than
+    ``ego_offset_m + ego_width_m / 2 + clearance_m + width_m``, on the ego's lanes from
+    *from_anchor* to *to_anchor* outside junctions, is skipped.  A ``lane``
+    or ``crossing`` route vertex with ``offset=kerb_pass side=kerb`` rides
+    the road user in the middle of the room that leaves it.
+
+    Attributes:
+        width_m: The road user's width (m): the most its ``size.width``
+            range lets it be.  May be an expression.
+        clearance_m: The gap (m) it keeps from the ego, box to box.  May be
+            an expression.
+        ego_offset_m: How far (m) the ego is from its lane's centreline
+            towards the kerb while it is passed (a bus pulled in at its
+            stop); 0, on the centreline, by default.  May be an expression.
+        from_anchor: Where along the route the pass may start; ``None`` the
+            ego's spawn.
+        to_anchor: Where it ends; ``None`` the ego's goal.
+        from_ds: Metres along the route from *from_anchor* the stretch
+            starts at, as an ego stop's ``ds`` counts from its anchor; needs
+            *from_anchor*.  May be an expression.
+        to_ds: Likewise from *to_anchor*.
+        side: The side of the ego it passes on: ``kerb`` (default) or
+            ``opposite`` (``offside``), named by the traffic.
+    """
+
+    width_m: PositiveNumberOrExpression
+    clearance_m: NonNegativeNumberOrExpression
+    ego_offset_m: NonNegativeNumberOrExpression = 0.0
+    from_anchor: Optional[str] = None
+    to_anchor: Optional[str] = None
+    from_ds: FiniteNumberOrExpression = 0.0
+    to_ds: FiniteNumberOrExpression = 0.0
+    side: Literal["kerb", "opposite"] = "kerb"
+
+    _numbers_not_bools = field_validator(
+        "width_m", "clearance_m", "ego_offset_m", "from_ds", "to_ds", mode="before"
+    )(_refuse_bool)
+
+    @field_validator("from_anchor", "to_anchor")
+    @classmethod
+    def _check_anchor(cls, value: Optional[str]) -> Optional[str]:
+        from ..route.model import parse_anchor  # noqa: PLC0415
+
+        if value is None or not value.strip():
+            return None
+        parse_anchor(value)
+        return value.strip()
+
+    @field_validator("side", mode="before")
+    @classmethod
+    def _read_side(cls, value: Any) -> Any:
+        """``offside`` is ``opposite``, as a placement's side reads it."""
+        if isinstance(value, str) and value.strip() == "offside":
+            return "opposite"
+        return value
+
+
 class RouteTimeout(_Node):
     """How long each case of a route search may run, worked out from its
     match (``route.model.RouteTimeoutSpec``): *margin_s*, plus the match
@@ -1923,6 +2175,29 @@ class RouteSearch(_Node):
         timeout: How long each case may run, from its match
             (:class:`RouteTimeout`); ``None`` keeps the document's
             ``timeout_seconds``.
+        ego_width_m: The width (m) of the ego the route has to hold: a
+            specified ego's (which the vehicle a server has nearest it need
+            not match), or the box of the vehicle the ego is driven as.  A
+            match a lane of which the ego drives in, outside junctions, is
+            narrower than this is skipped, by an expansion and by a run that
+            was not expanded alike (#4295, #4306).  ``None`` checks no
+            width.
+        road_user_width_m: The width (m) of the widest road user driven
+            along the ego's own lanes, ahead of it or behind (the most its
+            ``size.width`` range lets it be): a match a lane of which,
+            between the ego's spawn and its goal, outside junctions, is
+            narrower than this is skipped, as one too narrow for the ego is
+            (#4339).  May be an expression over the document's parameters.
+            ``None`` checks no width.
+        ego_length_m: The length (m) of the ego the route has to stop, set
+            the same way: the route's end and the goal are kept half of it,
+            plus the gap the driver may settle short of its stop, short of
+            where the ego stops for a traffic light, so the ego (its origin,
+            which the route's checks measure) still reaches them stopped for
+            a red light.  ``None`` takes the driver's nominal 4.7 m car.
+        kerb_pass: A road user passing the ego on its kerb side, and the
+            room a match must have for it (:class:`KerbPass`); needs
+            *ego_width_m*.  ``None`` checks no room.
     """
 
     segments: list[RouteSegment] = Field(default_factory=list)
@@ -1937,6 +2212,10 @@ class RouteSearch(_Node):
     seed: Optional[int] = None
     ego_stops: list[EgoStop] = Field(default_factory=list)
     timeout: Optional[RouteTimeout] = None
+    ego_width_m: Optional[float] = Field(default=None, gt=0.0, allow_inf_nan=False)
+    road_user_width_m: Optional[PositiveNumberOrExpression] = None
+    ego_length_m: Optional[float] = Field(default=None, gt=0.0, allow_inf_nan=False)
+    kerb_pass: Optional[KerbPass] = None
 
     @field_validator(
         "match_index", "max_matches", "seed", "ego_spawn_d_lane", mode="before"
@@ -1952,7 +2231,12 @@ class RouteSearch(_Node):
         return value
 
     _distance_not_a_bool = field_validator(
-        "ego_spawn_s", "ego_goal_margin", mode="before"
+        "ego_spawn_s",
+        "ego_goal_margin",
+        "ego_width_m",
+        "road_user_width_m",
+        "ego_length_m",
+        mode="before",
     )(_refuse_bool)
     _read_side = field_validator("ego_spawn_side", mode="before")(
         _validate_placement_side
@@ -2650,6 +2934,82 @@ class ScenarioDocument(_Node):
             )
         return None
 
+    # -- route search ---------------------------------------------------
+
+    def route_anchors(self) -> list[str]:
+        """The anchors whose route s needs the map
+        (:func:`~autoware_carla_scenario.route.model.anchor_needs_map`) that
+        this scenario reads on its route, each once, in order: its ego stops'
+        and kerb pass's, its route vertices' and route poses' (a routing
+        card's along the route, an arrive-together card's, a spawn or zone
+        card's, a condition's place), and its route conditions' (route
+        progress, route arrival time).  A card left out (``enabled``
+        false) is not read.  A value that does not parse is left out: the
+        validator reports it.
+        """
+        from ..route.model import anchor_needs_map  # noqa: PLC0415
+        from ..trajectory.authoring import parse_route_vertices  # noqa: PLC0415
+
+        found: list[str] = []
+
+        def take(anchor: Any) -> None:
+            if not isinstance(anchor, str):
+                return
+            text = anchor.strip()
+            try:
+                needs = anchor_needs_map(text)
+            except ValueError:
+                return
+            if needs and text not in found:
+                found.append(text)
+
+        def take_rows(value: Any) -> None:
+            if not value:
+                return
+            try:
+                rows = parse_route_vertices(value)
+            except ValueError:
+                return
+            for row in rows:
+                take(row.get("anchor"))
+
+        route = self.route
+        if route is None:
+            return found
+        for stop in route.ego_stops:
+            take(stop.anchor)
+        if route.kerb_pass is not None:
+            take(route.kerb_pass.from_anchor)
+            take(route.kerb_pass.to_anchor)
+        for action in self.actions:
+            if action.enabled is False:
+                continue
+            params = action.params
+            if action.type == "routing":
+                take_rows(params.get("route_vertices"))
+            for key in ("position", "partner_position", "route_pose"):
+                take_rows(params.get(key))
+        for root in self.condition_roots():
+            for node in root.walk():
+                take_rows(node.params.get("route_pose"))
+                if node.type in ("route_progress", "route_arrival_time"):
+                    take(node.params.get("anchor"))
+        return found
+
+    def route_search_dict(self) -> Optional[dict[str, Any]]:
+        """The ``sweep.route`` mapping of this scenario's route search
+        (:meth:`RouteSearch.to_sweep_dict`) with the map anchors the
+        scenario reads on it (:meth:`route_anchors`) as its ``anchors``:
+        a match on which one does not resolve is skipped, by an expansion
+        and by a run alike.  ``None`` without a route search."""
+        if self.route is None:
+            return None
+        out = self.route.to_sweep_dict()
+        anchors = self.route_anchors()
+        if anchors:
+            out["anchors"] = anchors
+        return out
+
     def searched_lanelet_slots(self) -> "list[LaneletSlot]":
         """Return the slots whose lanelet is left to the constraint sweeper."""
         return [slot for slot in self.lanelet_slots() if slot.searching]
@@ -2862,7 +3222,8 @@ class ScenarioDocument(_Node):
         before routes existed; a route search leaves its unset bounds out.
         Likewise a document with no gate, and a gate its unset thresholds,
         and a document with no parameters or no sweep or no invalid
-        conditions, an entity with no colour, and an entity or an action that is ``enabled`` (the default):
+        conditions, an entity with no colour or no specified vehicle, and an
+        entity or an action that is ``enabled`` (the default):
         a document written before
         they existed dumps (and digests) as it did.
         """
@@ -2874,6 +3235,8 @@ class ScenarioDocument(_Node):
                 entity.pop("enabled")
             if entity.get("color") is None:
                 entity.pop("color", None)
+            if entity.get("specified_vehicle") is None:
+                entity.pop("specified_vehicle", None)
             if isinstance(model.kind, KindChoice):
                 # The model is each choice's: what the entity holds is no
                 # one's, and a choice says only what it sets.

@@ -7,9 +7,10 @@ import os
 
 import torch
 
-from tkv.kernels import cuda_prefill_split_combine
+from tkv.kernels import _devmod, cuda_prefill_split_combine
 from tkv.kernels._jit_common import compile_kernel, ensure_cuda_home
 from tkv.kernels.cuda.prefill.arch_support import prefill_arch_refusal, prefill_arch_supported
+from tkv.kernels.cuda.prefill.bf16_stored import DECODE_BUILD, StoredRows, unsupported_reason
 from tkv.kernels.cuda.prefill.split_scratch import get_split_scratch
 from tkv.kernels.cuda.prefill.tree_mask import tree_mask_3d
 from tkv.rel_bias import RelBias, is_logits_form, prepare_rel_bias, require_rel_bias_alone
@@ -24,6 +25,7 @@ SUPPORTED_HEAD_DIMS: tuple[int, ...] = (64, 128, 256, 512)
 KV_FMT_BF16 = 0
 KV_FMT_FP16 = 1
 KV_FMT_FP8_E4M3 = 2
+KV_FMT_STORED = 3
 
 _DTYPE_TO_KV_FMT = {
     torch.bfloat16: KV_FMT_BF16,
@@ -42,7 +44,14 @@ void bf16_paged_prefill_forward(
     c10::optional<torch::Tensor> ancestor_mask, int64_t num_splits,
     c10::optional<torch::Tensor> o_accum, c10::optional<torch::Tensor> lse_accum, double softcap,
     c10::optional<torch::Tensor> alibi_slopes, c10::optional<torch::Tensor> rel_r,
-    c10::optional<torch::Tensor> rel_p, double k_scale, double v_scale);
+    c10::optional<torch::Tensor> rel_p, double k_scale, double v_scale,
+    c10::optional<torch::Tensor> k_norm, c10::optional<torch::Tensor> v_norm,
+    c10::optional<torch::Tensor> k_tab, c10::optional<torch::Tensor> v_tab,
+    c10::optional<torch::Tensor> k_lut, c10::optional<torch::Tensor> v_lut,
+    c10::optional<torch::Tensor> fresh_k, c10::optional<torch::Tensor> fresh_v,
+    c10::optional<torch::Tensor> cached_len, c10::optional<torch::Tensor> fresh_off,
+    c10::optional<torch::Tensor> keys_out, c10::optional<torch::Tensor> values_out,
+    int64_t key_first, int64_t key_count);
 """.strip()
 
 _module_cache: dict[tuple, object] = {}
@@ -86,6 +95,10 @@ def _get_module(
     softcap: bool = False,
     alibi: bool = False,
     relbias_mode: int = 0,
+    k_bits: int = 0,
+    v_bits: int = 0,
+    k_pairs: bool = False,
+    v_pairs: bool = False,
 ):
     if head_dim not in SUPPORTED_HEAD_DIMS:
         raise ValueError(
@@ -99,7 +112,21 @@ def _get_module(
     sc = int(bool(softcap))
     al = int(bool(alibi))
     rb = int(relbias_mode)
-    key = (int(head_dim), int(kv_fmt), int(tile_m), int(tile_n), sc, al, rb)
+    build = DECODE_BUILD if kv_fmt == KV_FMT_STORED else ()
+    key = (
+        int(head_dim),
+        int(kv_fmt),
+        int(tile_m),
+        int(tile_n),
+        sc,
+        al,
+        rb,
+        int(k_bits),
+        int(v_bits),
+        bool(k_pairs),
+        bool(v_pairs),
+        *build,
+    )
     suffix = ""
     if sc:
         suffix += "_sc"
@@ -107,6 +134,9 @@ def _get_module(
         suffix += "_al"
     if rb:
         suffix += f"_rb{rb}"
+    if kv_fmt == KV_FMT_STORED:
+        suffix += f"_k{k_bits}{'p' * k_pairs}v{v_bits}{'p' * v_pairs}"
+        suffix += "_w{}r{}b{}".format(*build)
     cache_name = f"tkv_bf16_paged_d{head_dim}_f{kv_fmt}_m{tile_m}_n{tile_n}{suffix}_v1"
     defines = {
         "BF16_HEAD_DIM": int(head_dim),
@@ -117,6 +147,10 @@ def _get_module(
         "BF16_ALIBI": al,
         "BF16_RELBIAS": rb,
     }
+    if kv_fmt == KV_FMT_STORED:
+        defines |= {"BF16_BW_K": int(k_bits), "BF16_BW_V": int(v_bits)}
+        defines |= {"BF16_PAIR_K": int(k_pairs), "BF16_PAIR_V": int(v_pairs)}
+        defines |= dict(zip(("BF16_DECODE_WARPS", "BF16_RING", "BF16_MINB"), build, strict=True))
     return compile_kernel(
         cu_path=_CU_PATH,
         cpp_header=_CPP_HEADER,
@@ -130,6 +164,7 @@ def _get_module(
             f"D={head_dim}, fmt={kv_fmt}, tile=({tile_m},{tile_n}), "
             f"softcap={sc}, alibi={al}, relbias={rb}"
         ),
+        device_variant=lambda path: _devmod.bf16_variant(path),
     )
 
 
@@ -158,6 +193,10 @@ def bf16_paged_prefill(
     v_scale: float = 1.0,
     tile_m: int | None = None,
     tile_n: int | None = None,
+    stored: StoredRows | None = None,
+    decode_to: tuple[torch.Tensor, torch.Tensor] | None = None,
+    keys: tuple[int, int] | None = None,
+    partials: tuple[torch.Tensor, torch.Tensor] | None = None,
 ) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor]:
     """Run pure-CUDA HMMA paged or unpaged varlen BF16/FP16/FP8 prefill attention.
 
@@ -167,6 +206,13 @@ def bf16_paged_prefill(
         views of a fused ``[K|V]`` slab) or unpaged ``(total_k, H_kv, D)``
       * ``block_table``: ``(B, max_pages)`` int32 for paged, or ``None`` for unpaged
       * ``cu_seqlens_q``, ``cu_seqlens_k``: ``(B + 1,)`` int32
+      * ``stored``: ``k`` and ``v`` are then packed codes, paged ``(num_pages, page_size, H_kv, words)`` int32
+      * ``decode_to``: the launch only decodes ``stored`` keys and values, into these two ``(rows, H_kv, D)`` bf16
+        tensors, packed as ``cu_seqlens_k`` says
+      * ``keys``: only this ``(first, count)`` of the step's keys, counted over ``cu_seqlens_k``. Unpaged ``k`` and
+        ``v`` and ``decode_to`` then hold these alone. A sequence is cut at whole 64 of its keys.
+      * ``partials``: the ``num_splits`` parts go into this ``(S, total_q, H_q, D)`` and ``(S, total_q, H_q)`` fp32 and
+        stay apart; ``out`` is not written
     """
     if not q.is_cuda:
         raise ValueError("bf16_paged_prefill requires CUDA tensors")
@@ -180,7 +226,14 @@ def bf16_paged_prefill(
             f"bf16_paged_prefill: unsupported head_dim={head_dim} "
             f"(supported: {SUPPORTED_HEAD_DIMS})"
         )
-    kv_fmt = _DTYPE_TO_KV_FMT.get(k.dtype)
+    kv_fmt = KV_FMT_STORED if stored is not None else _DTYPE_TO_KV_FMT.get(k.dtype)
+    if stored is not None:
+        why = unsupported_reason(
+            head_dim=head_dim, k_bits=stored.k_bits, v_bits=stored.v_bits, vq_mode_k=stored.k_pairs, vq_mode_v=stored.v_pairs,
+            q_dtype=q.dtype,
+        )  # fmt: skip
+        if why is not None or block_table is None:
+            raise ValueError(f"bf16_paged_prefill: stored keys: {why or 'they are paged'}")
     if kv_fmt is None or k.dtype != v.dtype:
         raise ValueError(f"bf16_paged_prefill: unsupported KV dtypes k={k.dtype}, v={v.dtype}")
     if kv_fmt == KV_FMT_FP8_E4M3 and q.dtype != torch.bfloat16:
@@ -199,6 +252,8 @@ def bf16_paged_prefill(
     scale = float(softmax_scale) if softmax_scale is not None else (head_dim**-0.5)
     wsl = -1 if window_size_left is None else int(window_size_left)
     wsr = -1 if window_size_right is None else int(window_size_right)
+    if wsr < -1:
+        raise ValueError("the bf16 prefill counts a window from each row's own position")
     sc_val = float(softcap or 0.0)
 
     cu_q_i32 = (
@@ -280,7 +335,9 @@ def bf16_paged_prefill(
     splits = max(1, int(num_splits))
     o_accum = None
     lse_accum = None
-    if splits > 1:
+    if partials is not None:
+        o_accum, lse_accum = partials
+    elif splits > 1:
         o_accum, lse_accum = get_split_scratch(
             num_splits=splits,
             num_tokens=int(total_q),
@@ -298,6 +355,10 @@ def bf16_paged_prefill(
         softcap=(sc_val > 0.0),
         alibi=(alibi_f32 is not None),
         relbias_mode=relbias_mode,
+        k_bits=0 if stored is None else stored.k_bits,
+        v_bits=0 if stored is None else stored.v_bits,
+        k_pairs=stored is not None and stored.k_pairs,
+        v_pairs=stored is not None and stored.v_pairs,
     )
     mod.bf16_paged_prefill_forward(
         q,
@@ -307,7 +368,7 @@ def bf16_paged_prefill(
         cu_q_i32,
         cu_k_i32,
         out,
-        lse_out if splits == 1 else None,
+        lse_out if o_accum is None else None,
         scale,
         bool(causal),
         wsl,
@@ -323,7 +384,12 @@ def bf16_paged_prefill(
         rel_p,
         float(k_scale),
         float(v_scale),
+        *(stored.launch_args() if stored is not None else (None,) * 10),
+        *(decode_to or (None, None)),
+        *(keys or (0, 0)),
     )
+    if decode_to is not None or partials is not None:
+        return out
 
     if splits > 1:
         cuda_prefill_split_combine.prefill_split_combine(

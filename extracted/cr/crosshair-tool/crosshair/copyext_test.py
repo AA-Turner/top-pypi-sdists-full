@@ -1,4 +1,3 @@
-import sys
 from copy import deepcopy
 from threading import RLock
 from typing import Dict, List, Tuple
@@ -72,27 +71,19 @@ def test_deepcopyext_symbolic_set():
             deepcopyext(s, CopyMode.REALIZE, {})
 
 
-def test_deepcopyext_realize_simple(space):
-    x = SymbolicInt("x")
-    input = (x,)
-    output = deepcopyext(input, CopyMode.REALIZE, {})
-    assert input is not output
-    assert input[0] is not output[0]
-    assert type(input[0]) is SymbolicInt
-    assert type(output[0]) is int
-
-
 def test_deepcopyext_realize(space):
     x = SymbolicInt("x")
     lock = RLock()
     lockarray = [lock]
-    input = {"a": ([x], lockarray, lockarray)}
+    input = {"a": ([x], lockarray, lockarray), "b": (x,)}
     output = deepcopyext(input, CopyMode.REALIZE, {})
     assert input is not output
     assert input["a"] is not output["a"]
     assert output["a"][1] is output["a"][2]  # memo preserves identity
     assert type(input["a"][0][0]) is SymbolicInt
     assert type(output["a"][0][0]) is int
+    assert type(input["b"][0]) is SymbolicInt
+    assert type(output["b"][0]) is int
 
 
 def test_deepcopyext_tuple_type():
@@ -179,9 +170,6 @@ def test_deepcopyext_best_effort_reconstructs_traced(cls, space):
     assert output is not original
 
 
-@pytest.mark.skipif(
-    sys.version_info < (3, 10), reason="dict views not inspect-able before python 3.10"
-)
 def test_fsum_accepts_dict_values_argument(space):
     d = {"a": proxy_for_type(int, "b")}
     realized_vals = deepcopyext(d.values(), CopyMode.REALIZE, {})

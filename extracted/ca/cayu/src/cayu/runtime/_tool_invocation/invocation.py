@@ -153,6 +153,7 @@ from cayu.runtime._tool_invocation.hooks import (
     _private_argument_short_circuit_result,
     _project_tool_call_for_hook,
 )
+from cayu.runtime._tool_invocation.places import PlaceToolRuns
 from cayu.runtime._tool_invocation.resources import ToolInvocationCall, ToolInvocationResources
 from cayu.runtime._tool_invocation.terminal import (
     DeferredTerminalCaptureRecorder,
@@ -161,6 +162,7 @@ from cayu.runtime._tool_invocation.terminal import (
 )
 from cayu.runtime._tool_invocation.workspace_capture import (
     _MAX_RETAINED_WORKSPACE_CAPTURE_OPERATIONS,
+    _finalize_captured_stage,
     _observe_workspace_revision,
     _record_workspace_mutation_after,
     _workspace_binding_generation_id,
@@ -220,6 +222,7 @@ from cayu.tools.policy import (
     ToolPolicyDecision,
     ToolPolicyResult,
 )
+from cayu.tools.tool_runs import ToolRuns
 from cayu.vaults.redaction import SecretRedactor
 from cayu.workspaces.checkpoint_lifecycle import (
     begin_workspace_checkpoint_mutation,
@@ -763,7 +766,7 @@ class ToolInvocation:
             taint_labels = frozenset(
                 await self.admission.prior_taint_labels(
                     session_id=session.id,
-                    policy=registered_agent.tool_policy,
+                    registered_agent=registered_agent,
                     request_metadata=request_metadata,
                 )
             )
@@ -1487,6 +1490,27 @@ class ToolInvocation:
             persist_resolved_secret_projection=evidence.persist_resolved,
         )
         tool_context = invocation_resources.context
+        place_runs: PlaceToolRuns | None = None
+        if registered_tool.runs_tools:
+            place_runs = PlaceToolRuns(
+                call=invocation_call,
+                context=tool_context,
+                admission=self.admission,
+                hooks=self.hooks,
+                evidence=evidence,
+                secret_scope=invocation_secret_scope,
+                request_metadata=request_metadata,
+                taint_labels=taint_labels,
+                anchor_event=anchor_event,
+                fork_call_refused=self.fork_call_refused,
+                secret_resolution_scope=policy_output_secret_resolution_scope,
+            )
+            tool_context._bind_runtime_tools(
+                ToolRuns(place_runs, frozenset(tool.name for tool in registered_tool.runs_tools))
+            )
+
+        def places_payload() -> dict[str, Any]:
+            return {} if place_runs is None else place_runs.payload_fields()
 
         async def observe_knowledge_lookup(payload: dict[str, object]) -> None:
             from cayu.resource_access import _runtime_owned_store_access
@@ -1753,12 +1777,18 @@ class ToolInvocation:
                             ),
                         )
                     try:
-                        staged_event = await deferred_terminal_stager(
-                            event,
-                            outcome,
-                            allow_modification,
-                            publish_before_hooks,
-                            snapshot,
+                        staged_event = _restore_targeted_tool_invocation_event_authority(
+                            await deferred_terminal_stager(
+                                _restore_targeted_tool_invocation_event_authority(
+                                    event, tool_call, redactor=snapshot.redactor
+                                ),
+                                outcome,
+                                allow_modification,
+                                publish_before_hooks,
+                                snapshot,
+                            ),
+                            tool_call,
+                            redactor=snapshot.redactor,
                         )
                     except ToolEffectReconciliationRequired as exc:
                         uncertainty_error = exc
@@ -1914,25 +1944,16 @@ class ToolInvocation:
                         }
 
                     if capture is None:
-                        final_payload = dict(staged_event.payload)
-                        final_payload.update(workspace_capture_payload)
                         finalized_stage = (
                             staged_event
                             if uncertainty_error is not None
-                            else await deferred_terminal_capture_recorder(
-                                staged_event.model_copy(
-                                    update={"payload": final_payload}, deep=True
-                                )
+                            else await _finalize_captured_stage(
+                                staged_event,
+                                workspace_capture_payload,
+                                staged_digest=staged_lifecycle.tool_outcome_event_digest,
+                                recorder=deferred_terminal_capture_recorder,
                             )
                         )
-                        if (
-                            finalized_stage.id != staged_event.id
-                            or workspace_observation_event_digest(finalized_stage)
-                            != staged_lifecycle.tool_outcome_event_digest
-                        ):
-                            raise RuntimeError(
-                                "Workspace capture changed the authoritative tool outcome."
-                            )
                         checkpoint = await await_workspace_observation_store_read(
                             lambda: self._session_store.load_checkpoint(session.id),
                             operation="Workspace observation failure-closure checkpoint read",
@@ -2015,23 +2036,16 @@ class ToolInvocation:
                             phase="delta-publication",
                             events=(capture.receipt_event,),
                         )
-                    final_payload = dict(staged_event.payload)
-                    final_payload.update(workspace_capture_payload)
                     finalized_stage = (
                         staged_event
                         if uncertainty_error is not None
-                        else await deferred_terminal_capture_recorder(
-                            staged_event.model_copy(update={"payload": final_payload}, deep=True)
+                        else await _finalize_captured_stage(
+                            staged_event,
+                            workspace_capture_payload,
+                            staged_digest=staged_lifecycle.tool_outcome_event_digest,
+                            recorder=deferred_terminal_capture_recorder,
                         )
                     )
-                    if (
-                        finalized_stage.id != staged_event.id
-                        or workspace_observation_event_digest(finalized_stage)
-                        != staged_lifecycle.tool_outcome_event_digest
-                    ):
-                        raise RuntimeError(
-                            "Workspace capture changed the authoritative tool outcome."
-                        )
                     terminal_lifecycle = _workspace_observation_terminal_view(delta_published)
                     finalized_event = prepare_runtime_event(
                         _workspace_mutation_incomplete_event(
@@ -2137,6 +2151,7 @@ class ToolInvocation:
                 )
                 interrupted_payload = {
                     **interrupted_event.payload,
+                    **places_payload(),
                     "idempotency_key": idempotency_key,
                     **approved_marker,
                     **projection.payload_fields(),
@@ -2490,7 +2505,7 @@ class ToolInvocation:
                 )
             )
             policy_denial = tool_context._policy_denial_for(registered_tool.tool)
-            if policy_denial is not None:
+            if policy_denial is not None or (place_runs is not None and place_runs.command_refused):
                 # Command-policy refusal occurs before the tool owns a publishable
                 # result boundary. Command arguments can contain credentials even
                 # when they were not resolved through the invocation secret
@@ -2518,6 +2533,7 @@ class ToolInvocation:
                     **effective_arguments_payload,
                     **execution_outcome.terminal_payload_fields(),
                     **dispatch.terminal_fields,
+                    **places_payload(),
                     **workspace_capture_payload,
                     **identity_payload,
                 }
@@ -2695,6 +2711,7 @@ class ToolInvocation:
                         result=policy_denial.result,
                         extra_payload={
                             "idempotency_key": idempotency_key,
+                            **places_payload(),
                             **workspace_capture_payload,
                             **policy_denial_payload_fields(
                                 tool_name=effective_tool_call.name,

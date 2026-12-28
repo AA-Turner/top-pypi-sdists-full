@@ -732,7 +732,6 @@ static int blosc_d(struct blosc_context* context, int32_t blocksize,
   int32_t nbytes;                /* number of decompressed bytes in split */
   const int32_t compressedsize = context->compressedsize;
   int32_t cbytes;                /* number of compressed bytes in split */
-  int32_t ctbytes = 0;           /* number of compressed bytes in block */
   int32_t ntbytes = 0;           /* number of uncompressed bytes in block */
   uint8_t *_tmp = dest;
   int32_t typesize = context->typesize;
@@ -758,6 +757,10 @@ static int blosc_d(struct blosc_context* context, int32_t blocksize,
   }
 
   neblock = blocksize / nsplits;
+  /* The splits must cover the whole block, or part of tmp is left unwritten */
+  if (neblock * nsplits != blocksize) {
+    return -1;
+  }
   for (j = 0; j < nsplits; j++) {
     /* Validate src_offset */
     if (src_offset < 0 || src_offset > compressedsize - sizeof(int32_t)) {
@@ -769,7 +772,6 @@ static int blosc_d(struct blosc_context* context, int32_t blocksize,
     if (cbytes < 0 || cbytes > context->compressedsize - src_offset) {
       return -1;
     }
-    ctbytes += (int32_t)sizeof(int32_t);
     src = base_src + src_offset;
     /* Uncompress */
     if (cbytes == neblock) {
@@ -784,7 +786,6 @@ static int blosc_d(struct blosc_context* context, int32_t blocksize,
       }
     }
     src_offset += cbytes;
-    ctbytes += cbytes;
     _tmp += nbytes;
     ntbytes += nbytes;
   } /* Closes j < nsplits */
@@ -1072,29 +1073,10 @@ static int initialize_context_compression(struct blosc_context* context,
                           size_t destsize,
                           int32_t compressor,
                           int32_t blocksize,
-                          int32_t numthreads)
+                          int32_t numthreads,
+                          int warnlvl)
 {
-  char *envvar = NULL;
-  int warnlvl = 0;
-  /* Set parameters */
-  context->compress = 1;
-  context->src = (const uint8_t*)src;
-  context->dest = (uint8_t *)(dest);
-  context->num_output_bytes = 0;
-  context->destsize = (int32_t)destsize;
-  context->sourcesize = sourcesize;
-  context->typesize = typesize;
-  context->compcode = compressor;
-  context->numthreads = numthreads;
-  context->end_threads = 0;
-  context->clevel = clevel;
-
-  envvar = getenv("BLOSC_WARN");
-  if (envvar != NULL) {
-    warnlvl = strtol(envvar, NULL, 10);
-  }
-
-  /* Check buffer size limits */
+  /* Check buffer size limits and clamp destsize */
   if (sourcesize > BLOSC_MAX_BUFFERSIZE) {
     if (warnlvl > 0) {
       fprintf(stderr, "Input buffer size cannot exceed %d bytes\n",
@@ -1109,27 +1091,54 @@ static int initialize_context_compression(struct blosc_context* context,
     }
     return 0;
   }
+  if (destsize - BLOSC_MAX_OVERHEAD > sourcesize) {
+    destsize = sourcesize + BLOSC_MAX_OVERHEAD;
+  }
 
   /* Compression level */
   if (clevel < 0 || clevel > 9) {
-    fprintf(stderr, "`clevel` parameter must be between 0 and 9!\n");
+    if (warnlvl > 0) {
+      fprintf(stderr, "`clevel` parameter must be between 0 and 9!\n");
+    }
     return -10;
   }
 
   /* Shuffle */
   if (doshuffle != 0 && doshuffle != 1 && doshuffle != 2) {
-    fprintf(stderr, "`shuffle` parameter must be either 0, 1 or 2!\n");
+    if (warnlvl > 0) {
+      fprintf(stderr, "`shuffle` parameter must be either 0, 1 or 2!\n");
+    }
     return -10;
   }
 
   /* Check typesize limits */
-  if (context->typesize > BLOSC_MAX_TYPESIZE) {
+  if (typesize <= 0) {
+    if (warnlvl > 0) {
+      fprintf(stderr, "`typesize` parameter must be greater than 0!\n");
+    }
+    return -10;
+  }
+  if (typesize > BLOSC_MAX_TYPESIZE) {
     /* If typesize is too large, treat buffer as an 1-byte stream. */
-    context->typesize = 1;
+    typesize = 1;
   }
 
+  /* Set parameters */
+  context->compress = 1;
+  context->src = (const uint8_t*)src;
+  context->dest = (uint8_t *)(dest);
+  context->num_output_bytes = 0;
+  // previous checks ensure the following size_t to int32_t casts don't overflow
+  context->destsize = (int32_t)destsize;
+  context->sourcesize = (int32_t)sourcesize;
+  context->typesize = (int32_t)typesize;
+  context->compcode = compressor;
+  context->numthreads = numthreads;
+  context->end_threads = 0;
+  context->clevel = clevel;
+
   /* Get the blocksize */
-  context->blocksize = compute_blocksize(context, clevel, (int32_t)context->typesize, context->sourcesize, blocksize);
+  context->blocksize = compute_blocksize(context, clevel, context->typesize, context->sourcesize, blocksize);
 
   /* Compute number of blocks in buffer */
   context->nblocks = context->sourcesize / context->blocksize;
@@ -1250,6 +1259,13 @@ int blosc_compress_context(struct blosc_context* context)
       (context->sourcesize + BLOSC_MAX_OVERHEAD > context->destsize)) {
     return 0;   /* data cannot be copied without overrun destination */
   }
+  else if (!(*(context->header_flags) & BLOSC_MEMCPYED) &&
+           (context->num_output_bytes > context->destsize)) {
+    /* The header and the block pointers alone do not fit in `dest`.
+       serial_blosc()/t_blosc() write the bstarts array before any
+       per-block bound is checked, so bail out here instead. */
+    return 0;
+  }
 
   /* Do the actual compression */
   ntbytes = do_job(context);
@@ -1286,7 +1302,7 @@ int blosc_compress_ctx(int clevel, int doshuffle, size_t typesize,
   error = initialize_context_compression(&context, clevel, doshuffle, typesize,
 					 nbytes, src, dest, destsize,
 					 blosc_compname_to_compcode(compressor),
-					 blocksize, numinternalthreads);
+					 blocksize, numinternalthreads, 0);
   if (error <= 0) { return error; }
 
   error = write_compression_header(&context, clevel, doshuffle);
@@ -1405,10 +1421,15 @@ int blosc_compress(int clevel, int doshuffle, size_t typesize, size_t nbytes,
   pthread_mutex_lock(global_comp_mutex);
 
   do {
+    int warnlvl = 0;
+    envvar = getenv("BLOSC_WARN");
+    if (envvar != NULL) {
+      warnlvl = strtol(envvar, NULL, 10);
+    }
     result = initialize_context_compression(g_global_context, clevel, doshuffle,
                                            typesize, nbytes, src, dest, destsize,
                                            g_compressor, g_force_blocksize,
-                                           g_threads);
+                                           g_threads, warnlvl);
     if (result <= 0) { break; }
 
     result = write_compression_header(g_global_context, clevel, doshuffle);
@@ -1572,7 +1593,7 @@ int blosc_getitem(const void* src, int start, int nitems, void* dest) {
   int32_t typesize, blocksize, nbytes, compressedsize;
   int32_t j, bsize, bsize2, leftoverblock;
   int32_t cbytes, startb, stopb;
-  int stop = start + nitems;
+  int64_t stop = (int64_t)start + nitems;
   uint8_t *tmp;
   uint8_t *tmp2;
   uint8_t *tmp3;
@@ -1631,13 +1652,13 @@ int blosc_getitem(const void* src, int start, int nitems, void* dest) {
   bstarts = _src;
   _src += sizeof(int32_t)*nblocks;
 
-  /* Check region boundaries */
-  if ((start < 0) || (start*typesize > nbytes)) {
+  /* Check region boundaries (64-bit math avoids int overflow) */
+  if ((start < 0) || ((int64_t)start * typesize > nbytes)) {
     fprintf(stderr, "`start` out of bounds");
     return -1;
   }
 
-  if ((stop < 0) || (stop*typesize > nbytes)) {
+  if ((nitems < 0) || (stop * typesize > nbytes)) {
     fprintf(stderr, "`start`+`nitems` out of bounds");
     return -1;
   }
@@ -1651,8 +1672,8 @@ int blosc_getitem(const void* src, int start, int nitems, void* dest) {
     }
 
     /* Compute start & stop for each block */
-    startb = start * typesize - j * blocksize;
-    stopb = stop * typesize - j * blocksize;
+    startb = (int32_t)((int64_t)start * typesize - (int64_t)j * blocksize);
+    stopb = (int32_t)(stop * typesize - (int64_t)j * blocksize);
     if ((startb >= (int)blocksize) || (stopb <= 0)) {
       continue;
     }

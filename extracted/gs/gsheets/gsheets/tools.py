@@ -1,45 +1,12 @@
 """Generic re-useable helpers."""
 
 import collections
+from collections.abc import Hashable, Iterable
 
-__all__ = ['lazyproperty',
-           'doctemplate',
+__all__ = ['doctemplate',
            'list_view',
            'eval_source',
            'uniqued']
-
-
-class lazyproperty:  # noqa: N801
-    """Non-data descriptor caching the computed result as instance attribute.
-
-    >>> class Spam:
-    ...     @lazyproperty
-    ...     def eggs(self):
-    ...         return 'spamspamspam'
-
-    >>> spam=Spam(); spam.eggs
-    'spamspamspam'
-
-    >>> spam.eggs='eggseggseggs'; spam.eggs
-    'eggseggseggs'
-
-    >>> Spam().eggs
-    'spamspamspam'
-
-    >>> Spam.eggs  # doctest: +ELLIPSIS
-    <...lazyproperty object at 0x...>
-    """
-
-    def __init__(self, fget):
-        self.fget = fget
-        for attr in ('__module__', '__name__', '__doc__'):
-            setattr(self, attr, getattr(fget, attr))
-
-    def __get__(self, instance, owner):
-        if instance is None:
-            return self
-        result = instance.__dict__[self.__name__] = self.fget(instance)
-        return result
 
 
 def doctemplate(*args):
@@ -60,7 +27,10 @@ def doctemplate(*args):
 
 
 class list_view:  # noqa: N801
-    """Readonly view on a list or sequence.
+    """Readonly view of a list or other kind of sequence.
+
+    Args:
+        items: wrapped sequence
 
     >>> list_view(['spam'])
     ['spam']
@@ -69,10 +39,10 @@ class list_view:  # noqa: N801
     def __init__(self, items):
         self._items = items
 
-    def __repr__(self):
+    def __repr__(self) -> str:
         return repr(self._items)
 
-    def __len__(self):
+    def __len__(self) -> int:
         """Return the list size.
 
         >>> len(list_view(['spam']))
@@ -88,7 +58,7 @@ class list_view:  # noqa: N801
         """
         return iter(self._items)
 
-    def __contains__(self, item):
+    def __contains__(self, item) -> bool:
         """List member check.
 
         >>> 'spam' in list_view(['spam'])
@@ -105,20 +75,20 @@ class list_view:  # noqa: N801
         return self._items[index]
 
 
-def group_dict(items, keyfunc):
-    """Return a list defaultdict with ``items`` grouped by ``keyfunc``.
+def group_dict(items, /, key_func):
+    """Return a defaultdict(list) with ``items`` grouped by ``keyfunc``.
 
     >>> sorted(group_dict('eggs', lambda x: x).items())
     [('e', ['e']), ('g', ['g', 'g']), ('s', ['s'])]
     """
     result = collections.defaultdict(list)
     for i in items:
-        key = keyfunc(i)
+        key = key_func(i)
         result[key].append(i)
     return result
 
 
-def eval_source(source):
+def eval_source(source: str, /):
     """Return ``eval(source)`` with ``source`` attached as attribute.
 
     >>> eval_source("lambda: 'spam'")()
@@ -132,8 +102,8 @@ def eval_source(source):
     return result
 
 
-def uniqued(iterable):
-    """Return unique list of ``iterable`` items preserving order.
+def uniqued(iterable: Iterable[Hashable], /):
+    """Return the list of unique items from ``iterable`` preserving order.
 
     >>> uniqued('spameggs')
     ['s', 'p', 'a', 'm', 'e', 'g']

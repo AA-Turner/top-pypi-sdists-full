@@ -25,9 +25,9 @@ class HttpExample(CustomHttpJob):
     @override
     def validate_request(
         *,
-        request: GenericHttpRequest,  # ruff:ignore[unused-static-method-parameter]
-        job_definition: job_definition_t.HttpJobDefinitionBase,  # ruff:ignore[unused-static-method-parameter]
-        profile_meta: job_definition_t.ProfileMetadata,  # ruff:ignore[unused-static-method-parameter]
+        request: GenericHttpRequest,
+        job_definition: job_definition_t.HttpJobDefinitionBase,
+        profile_meta: job_definition_t.ProfileMetadata,
     ) -> None:
         if (
             CustomHttpJob.get_validated_oauth_request_user_id(
@@ -43,8 +43,8 @@ class HttpExample(CustomHttpJob):
     @override
     def handle_request(
         *,
-        request: GenericHttpRequest,  # ruff:ignore[unused-static-method-parameter]
-        job_definition: job_definition_t.HttpJobDefinitionBase,  # ruff:ignore[unused-static-method-parameter]
-        profile_meta: job_definition_t.ProfileMetadata,  # ruff:ignore[unused-static-method-parameter]
+        request: GenericHttpRequest,
+        job_definition: job_definition_t.HttpJobDefinitionBase,
+        profile_meta: job_definition_t.ProfileMetadata,
     ) -> GenericHttpResponse:
         return GenericHttpResponse(response="OK", status_code=200)

@@ -90,12 +90,25 @@ _unconfigured_processors = cache(_console_processors)
 _print_every_event = False
 
 
-def print_every_event_until_configured() -> None:
-    """Make the Runtime's loggers print every event while the process has not configured structlog.
+class _StderrPrintLogger:
+    def msg(self, message: str) -> None:
+        stream = sys.stderr
+        if stream is None:
+            return
+        structlog.PrintLogger(file=stream).msg(message)
 
-    They then use structlog's default output: every level, on stdout. A host calls this once, for
-    its debug mode. It changes only these loggers, not the root logger or structlog's
-    configuration, and a later ``structlog.configure()`` still applies.
+    log = debug = info = warn = warning = msg
+    fatal = failure = err = error = critical = exception = msg
+
+
+_STDERR_PRINT_LOGGER = _StderrPrintLogger()
+
+
+def print_every_event_until_configured() -> None:
+    """Make the Runtime's loggers print every event to stderr while structlog is unconfigured.
+
+    A host calls this once, for its debug mode. It changes only these loggers, not the root logger
+    or structlog's configuration, and a later ``structlog.configure()`` still applies.
     """
     global _print_every_event
     _print_every_event = True
@@ -215,12 +228,12 @@ class _ReplaySafeLogger:
     while the Workflow code probe says the caller runs in Workflow code.
 
     Once the process has configured structlog, events follow that configuration. Until then, they
-    go through the stdlib logger of the same name, and never reach structlog's default output, which
-    prints every level to stdout, unless the host asked for that with
-    ``print_every_event_until_configured()``. This logger applies, to itself only, the
-    configuration that importing the Agents SDK once set for the whole process: the console chain
-    without frame locals and a floor at INFO. The host owns the process-wide logging configuration,
-    so this logger only reads it.
+    go through the stdlib logger of the same name, and never reach structlog's default stdout
+    output. When the host calls ``print_every_event_until_configured()``, events at every level are
+    rendered with the console chain to stderr until the process configures structlog. This logger
+    applies, to itself only, the configuration that importing the Agents SDK once set for the whole
+    process: the console chain without frame locals and a floor at INFO. The host owns the
+    process-wide logging configuration, so this logger only reads it.
 
     The probe runs when a log method is called, also for a method kept from an earlier lookup. A
     logger asked with ``during_replay``, which only the Runtime has, keeps its events while code
@@ -237,9 +250,6 @@ class _ReplaySafeLogger:
         self._name = name
         self._context = context or {}
         self._during_replay = during_replay
-        # Lazy proxies: each reads structlog's configuration when it logs, so a later
-        # `structlog.configure()` still applies. Building them once spares a module logger that work
-        # on every call.
         self._structlog = structlog.get_logger(name)
         self._unconfigured = structlog.wrap_logger(
             logging.getLogger(name),
@@ -247,11 +257,18 @@ class _ReplaySafeLogger:
             wrapper_class=structlog.make_filtering_bound_logger(logging.INFO),
             context_class=dict,
         )
+        self._debug_unconfigured = structlog.wrap_logger(
+            _STDERR_PRINT_LOGGER,
+            processors=_unconfigured_processors(),
+            wrapper_class=structlog.make_filtering_bound_logger(logging.NOTSET),
+            context_class=dict,
+        )
 
     def _target(self) -> Any:
-        # Without a configuration, the structlog proxy prints every event to stdout.
-        if structlog.is_configured() or _print_every_event:
+        if structlog.is_configured():
             target = self._structlog
+        elif _print_every_event:
+            target = self._debug_unconfigured
         else:
             target = self._unconfigured
         return target.bind(**self._context) if self._context else target

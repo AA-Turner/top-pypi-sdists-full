@@ -94,7 +94,10 @@ class ProcessClient:
         response_timeout_seconds: float = PROCESS_CLIENT_RESPONSE_TIMEOUT_SECONDS,
         process_limit: int = 8,
         idle_timeout_seconds: float | None = None,
+        exit_with_parent: bool = False,
     ) -> None:
+        """`exit_with_parent` makes a server this client starts stop its processes and exit when
+        this client's process ends: set it only where that process outlives every operation."""
         if process_limit < 1:
             raise ValueError("process_limit must be positive")
         if idle_timeout_seconds is not None and (
@@ -110,6 +113,7 @@ class ProcessClient:
         self.response_timeout_seconds = response_timeout_seconds
         self.process_limit = process_limit
         self.idle_timeout_seconds = idle_timeout_seconds
+        self.exit_with_parent = exit_with_parent
         self.state_directory = resolve_state_directory(session_id, state_root)
         self.endpoint_path = self.state_directory.path / "endpoint.json"
 
@@ -424,15 +428,21 @@ class ProcessClient:
             server_arguments.extend(("--state-root", str(self.state_root)))
         if self.idle_timeout_seconds is not None:
             server_arguments.extend(("--idle-timeout-seconds", str(self.idle_timeout_seconds)))
+        if self.exit_with_parent:
+            server_arguments.extend(("--parent-pid", str(os.getpid())))
         # The server imports the same helper copy as this client: an isolated interpreter
-        # (`-I`) does not see the directory a sandbox installed the helper in. Where the root is
-        # already on the path, as site-packages is for an installed wheel, it keeps its place
-        # after the standard library.
+        # (`-I`) does not see the directory a sandbox installed the helper in, nor a user site.
+        # Where the root is already on the path, as site-packages is for an installed wheel, it
+        # keeps its place after the standard library. Otherwise it goes after the standard
+        # library and before the first site-packages, where a user site goes, so its modules
+        # never shadow the standard library's.
         bootstrap = (
-            "import sys\n"
+            "import site, sys\n"
             f"root = {str(_PACKAGE_ROOT)!r}\n"
             "if root not in sys.path:\n"
-            "    sys.path.insert(0, root)\n"
+            "    sites = set(site.getsitepackages())\n"
+            "    at = next((i for i, p in enumerate(sys.path) if p in sites), len(sys.path))\n"
+            "    sys.path.insert(at, root)\n"
             "from mistralai.vibe.harness.sandbox_helpers.processes import server\n"
             "raise SystemExit(server.main())"
         )

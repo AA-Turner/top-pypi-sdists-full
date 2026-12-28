@@ -711,7 +711,7 @@ class Trainer:
                     optim=optim,
                     scheduler=scheduler,
                     scaler=scaler,
-                    step=batch_idx + 1,
+                    step=batch_idx + 1 + kwargs.get("start_step", 0),
                     step_in_epoch=self.step_in_epoch,
                     data_split_i=kwargs.get("data_split_i", 0),
                     data_split_num=kwargs.get("data_split_num", 1),
@@ -783,6 +783,9 @@ class Trainer:
             if (batch_idx + 1) % self.accum_grad == 0:
                 # Perform gradient clipping if it is set
                 if self.grad_clip > 0:
+                    if scaler:
+                        # Clip the real gradients, not the loss-scaled ones.
+                        scaler.unscale_(optim)
                     grad_norm = torch.nn.utils.clip_grad_norm_(
                         model.parameters(),
                         max_norm=self.grad_clip,
@@ -792,18 +795,27 @@ class Trainer:
                         logging.warning(
                             f"The grad norm is {grad_norm}. Skipping updating the model."
                         )
+                        if scaler:
+                            # Lower the loss scale after an overflow.
+                            scaler.update()
                         optim.zero_grad()  # Reset gradients
                         return
 
                 # Execute an optimization step (update model parameters)
                 if self.use_ddp or self.use_fsdp:
                     dist.barrier()
+                scale_before = None
                 if scaler:
+                    # Clipping already checks for non-finite gradients above.
+                    if self.grad_clip <= 0:
+                        scale_before = scaler.get_scale()
                     scaler.step(optim)
                     scaler.update()
                 else:
                     optim.step()
-                scheduler.step()
+                # A lower scale means GradScaler skipped the optimizer update.
+                if scale_before is None or scaler.get_scale() >= scale_before:
+                    scheduler.step()
                 # Clear gradients for the next accumulation stage
                 optim.zero_grad(set_to_none=True)
 

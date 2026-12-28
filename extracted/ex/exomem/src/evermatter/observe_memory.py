@@ -20,7 +20,6 @@ from . import (
     access,
     capabilities,
     edit,
-    find,
     markdown_regions,
     memory_refs,
     note_types,
@@ -57,7 +56,6 @@ ObserveOperation = Literal[
     "add", "insert", "update", "remove", "validate", "supersede", "assess", "embed", "move"
 ]
 _OPERATIONS: tuple[str, ...] = get_args(ObserveOperation)
-_HEADING_RE = re.compile(r"^(#{1,6})[ \t]+(.*?)[ \t]*#*[ \t]*$")
 _FENCE_RE = re.compile(r"^ {0,3}(?P<fence>`{3,}|~{3,})(?P<info>.*)$")
 _UPDATED_RE = re.compile(r"^updated:.*$", re.MULTILINE)
 _TAG_RE = re.compile(r"^[^\s#]{1,64}$")
@@ -87,7 +85,7 @@ _RELOCATION_OPERATIONS = frozenset({"embed", "move"})
 #: The operations that preview with `validate_only`;
 #: an add or an update previews as `operation="validate"`.
 # nosemgrep: ep-word-set -- this command's own operation names, fixed by its tool schema
-_CLAIM_OPERATIONS = frozenset({"supersede", "assess"})
+_VALIDATE_ONLY_PREVIEWED = frozenset({"supersede", "assess", "remove"})
 #: The operations that preview as `operation="validate"`.
 # nosemgrep: ep-word-set -- this command's own operation names, fixed by its tool schema
 _VALIDATE_PREVIEWED = frozenset({"add", "update"})
@@ -105,7 +103,7 @@ def profile_preview_step(op: str) -> str:
     """
     if op in _RELOCATION_OPERATIONS:
         return "relocate"
-    if op in _CLAIM_OPERATIONS:
+    if op in _VALIDATE_ONLY_PREVIEWED:
         return "observe_claim"
     return "observe" if op in _VALIDATE_PREVIEWED else "observe_other"
 
@@ -212,7 +210,7 @@ def observe_memory(
 ) -> dict[str, Any]:
     """Validate or atomically mutate one semantic unit in a compiled or entity page.
 
-    `validate_only` previews a supersede, assess, embed or move, as `validate` previews an add or
+    `validate_only` previews a supersede, assess, remove, embed or move, as `validate` previews an add or
     update: the reply carries the transition token that the same call then commits with.
     """
     op = str(operation or "").strip().lower()
@@ -453,6 +451,8 @@ def observe_memory(
             )
             if superseding is not None:
                 raise _already_superseded(superseding)
+            if _labels_the_line(language, kind, category, projects=page_projects, page_type=page_type):
+                category, kind = kind if _omitted(category) else category, None
             if kind is not None:
                 selected_kind = _select_kind(
                     language,
@@ -481,7 +481,7 @@ def observe_memory(
                 normalized_content, link_warnings = vault.normalize_body_wikilinks(
                     normalized_content,
                     vault_root,
-                    resolver=find.writer_resolver_snapshot(vault_root),
+                    resolver=semantic_contract.save_resolver(vault_root),
                 )
             normalized_tags = _canonical_tags(tags or [])
             normalized_context = _canonical_context(context)
@@ -631,6 +631,10 @@ def observe_memory(
         assert content is not None
         page_projects = project_membership.page_projects(frontmatter)
         page_type = _page_type(frontmatter)
+        if not _omitted(category) and _labels_the_line(
+            language, kind, category, projects=page_projects, page_type=page_type
+        ):
+            kind = None
         selected_kind = _select_kind(
             language,
             kind=kind,
@@ -652,7 +656,7 @@ def observe_memory(
         if "[[" in normalized_content and (
             category_edit is None or normalized_content != category_edit.content
         ):
-            resolver = find.writer_resolver_snapshot(vault_root)
+            resolver = semantic_contract.save_resolver(vault_root)
             # Public reads show titles even when a legacy link uses an older spelling.
             if (
                 category_edit is not None
@@ -740,7 +744,7 @@ def observe_memory(
             # A rich unit that keeps its kind on update carries its own relations, so only a unit
             # that is compact lifts a provenance link to the page.
             if selected_kind in semantic_kinds.compact_kinds():
-                lift_resolver = find.writer_resolver_snapshot(vault_root)
+                lift_resolver = semantic_contract.save_resolver(vault_root)
                 lifted_frontmatter = _liftable_frontmatter_targets(
                     current.definitions.snapshots["relations"].typed
                     if current.definitions is not None
@@ -1032,6 +1036,7 @@ def observe_memory(
     # whole governed write rather than two unrelated halves. `validate` never
     # commits, so it stays entirely uninstrumented and byte-identical.
     timings = MutationTimings() if not previewing else None
+    source_unit = resolved.unit if op in {"supersede", "assess"} else current_unit
     try:
         try:
             with semantic_contract.call_context("write"):
@@ -1060,11 +1065,11 @@ def observe_memory(
                     retire_units=(removed_unit.unit_ref,)
                     if removed_unit is not None and removed_unit.unit_ref
                     else (),
+                    about_unit=source_unit,
                 )
         except semantic_writes.SemanticWriteError as error:
             raise ObserveMemoryError(error.code, error.reason) from error
 
-        source_unit = resolved.unit if op in {"supersede", "assess"} else current_unit
         anchor_target = source_unit or position_unit
         access_tier = access.access_tier(vault_root, editable.rel_path)
         if access_tier != access.TIER_READ_WRITE:
@@ -1253,7 +1258,9 @@ def observe_memory(
             else ([], 0)
         )
         try:
-            relation_intent = f"\0{relationship_plan.digest}" if relationship_plan else ""
+            relation_intent = (
+                f"\0{relationship_plan.digest}" if relationship_plan and relationship_plan.digest else ""
+            )
             log_plan = vault.plan_log_writes(
                 vault_root,
                 date_iso=temporal.stamp(today or temporal.now()),
@@ -1869,7 +1876,7 @@ def _plan_stored_relationships(
         )
     with store_read.request_snapshot(root):
         visible = vault.writer_link_visibility(root)
-        resolver = find.writer_resolver_snapshot(root) if arguments else None
+        resolver = semantic_contract.save_resolver(root) if arguments else None
         locators: list[tuple[str, str, str | None]] = []
         for kind, target in arguments:
             request_budget.checkpoint()
@@ -2123,6 +2130,30 @@ def names_a_rich_kind(kind: Any) -> bool:
     return isinstance(kind, str) and not _names_compact_kind(kind)
 
 
+def _labels_the_line(
+    language: semantic_language_registry.SemanticLanguageRegistry,
+    kind: str | None,
+    category: str | list[str] | None,
+    *,
+    projects: tuple[str, ...],
+    page_type: str | None,
+) -> bool:
+    """Whether a `kind` argument is no kind but a registered category, such as `fact`: the label of the line.
+
+    A call that names categories repeats one of them in this way; a label that it does not name is no repetition,
+    and its two arguments contradict each other."""
+    if kind is None or _names_compact_kind(kind):
+        return False
+    label = semantic_language_registry.normalize_label(kind)
+    if not _omitted(category) and label not in _canonical_category(category).split(", "):
+        return False
+    registry = semantic_language_registry.for_attached_projects(language, projects)
+    return (
+        registry.resolve_kind(kind, page_type=page_type).status == "unregistered"
+        and registry.resolve_category(kind, page_type=page_type).definition is not None
+    )
+
+
 def _select_kind(
     language: semantic_language_registry.SemanticLanguageRegistry,
     *,
@@ -2147,6 +2178,9 @@ def _select_kind(
     )
     refusal = _kind_refusal(registry, raw, resolution, keeps_its_kind=keeps_its_kind)
     if refusal is not None:
+        if refusal.remediation is None:
+            admitted = ", ".join(_admitted_kind_keys(language, projects=projects, page_type=page_type))
+            refusal.remediation = f"Pass a kind only for a claim, one of: {admitted}. The label of a line goes in `category`."
         # A unit that is updated is read for its kind, which an observation queued ahead can change.
         refusal.reads_target_unit = current_unit is not None
         raise refusal
@@ -2335,10 +2369,10 @@ def _require_edit_request(
     """
     # Only these operations have a preview entry; elsewhere the surface would queue
     # and report a preview as a write.
-    if validate_only and op not in {"supersede", "assess"}:
+    if validate_only and op not in _VALIDATE_ONLY_PREVIEWED:
         raise ObserveMemoryError(
             "INVALID_OBSERVE_INPUT",
-            f"validate_only previews a supersede, assess, embed or move; "
+            f"validate_only previews a supersede, assess, remove, embed or move; "
             f"preview {op} as operation validate",
         )
     # Unlike the drift guards below, the vault mode gates no later check of an insert, so a call
@@ -3406,9 +3440,9 @@ def _observation_sections(body: str) -> list[_ObservationSection]:
             fence_length = len(marker)
             offset += len(line)
             continue
-        heading = _HEADING_RE.match(text)
+        heading = markdown_regions.heading_line(text, " \t")
         if heading is not None:
-            headings.append((offset, len(heading.group(1)), heading.group(2).strip()))
+            headings.append((offset, heading[0], heading[1].strip()))
         offset += len(line)
     for index, (start, level, title) in enumerate(headings):
         if level != 2 or semantic_language_registry.normalize_label(title) != "observations":

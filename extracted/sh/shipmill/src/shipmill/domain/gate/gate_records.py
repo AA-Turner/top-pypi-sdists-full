@@ -523,9 +523,9 @@ class Action(enum.Enum):
     STALLED = "STALLED"  # a headless session's log was silent for stall_minutes: the gate stops it (spec 048)
     WAITING = "WAITING"  # a session waits on the user
     UNCHANGED = "UNCHANGED"  # the same findings already got a session
-    HOOKS_FAILED = "HOOKS_FAILED"  # headless: the delivery hooks' self-test failed (spec 026, S-026-16)
     CLAUDE_AUTH = "CLAUDE_AUTH"  # Claude Code can't authenticate on this host: no session starts (#500)
     GITHUB_AUTH = "GITHUB_AUTH"  # the identity sessions write as can't reach the repo: no session starts (spec 048)
+    PLUGIN_MISSING = "PLUGIN_MISSING"  # no install of the plugin applies: no headless session starts (#3739)
     SESSION_DEAD = "SESSION_DEAD"  # the last session ended dead, and another starts (#500)
     PAUSED = "PAUSED"  # a usage limit or a refused credential pauses the sessions' credential (spec 089)
     LAUNCH = "LAUNCH"
@@ -620,7 +620,7 @@ class HandedPull:
     holds a hand for, and when that hand falls due: until, its backoff's until or its at plus
     retry_hours (retry), its at plus idle_days for an idle hand not handed on time yet (idle),
     None while its session runs or for an idle hand that waits for a change. waits: the item an
-    idle hand waits on, which the line names; tick.json keeps number, until and why alone"""
+    idle hand waits on, which the line names and tick.json keeps, so status names it too"""
 
     number: int
     until: dt.datetime | None
@@ -639,11 +639,13 @@ class HandedPull:
         if self.waits is not None and (self.why is not HandWhy.IDLE or self.until is not None):
             raise ValueError("only an idle hand with no time waits on an item")
 
-    @property
-    def due(self) -> str:
-        """`until 06:08 UTC`, `while its session runs`, `until <owner/repo>#<N> changes`, `until it changes`"""
+    def due(self, tick: dt.datetime) -> str:
+        """`until 06:08 UTC` on the UTC day the tick ran, `until 2026-12-14 09:12 UTC` on another,
+        `while its session runs`, `until <owner/repo>#<N> changes`, `until it changes`"""
         if self.until is not None:
-            return f"until {self.until.astimezone(dt.UTC):%H:%M} UTC"
+            until = self.until.astimezone(dt.UTC)
+            day = "" if until.date() == tick.astimezone(dt.UTC).date() else f"{until:%Y-%m-%d} "
+            return f"until {day}{until:%H:%M} UTC"
         if self.why is HandWhy.RUNNING:
             return "while its session runs"
         return "until it changes" if self.waits is None else f"until {self.waits} changes"
@@ -660,7 +662,8 @@ class HandedPull:
 
     def record(self) -> dict[str, object]:
         until = None if self.until is None else self.until.isoformat()
-        return {"number": self.number, "until": until, "why": self.why.value}
+        waits = None if self.waits is None else str(self.waits)
+        return {"number": self.number, "until": until, "why": self.why.value, "waits": waits}
 
 
 def hand_held(
@@ -730,12 +733,13 @@ class InFlight(Flight):
         numbers = (*self.failing, *self.conflicting, *self.landing)
         return replace(self, handed=handed_pulls(numbers, handed, live, now, retry, idle_days))
 
-    def held(self) -> str | None:
-        """`handed: #2521, #2523 until 06:08 UTC; #2540 until 09:12 UTC`, grouped by when each
-        hand falls due and ordered by it; None with no hand"""
+    def held(self, tick: dt.datetime) -> str | None:
+        """`handed: #2521, #2523 until 06:08 UTC; #2540 until 2026-12-14 09:12 UTC`, grouped by
+        when each hand falls due and ordered by it, a time on another UTC day than tick's with
+        its date; None with no hand"""
         groups: dict[str, list[HandedPull]] = {}
         for found in sorted(self.handed, key=lambda h: (h.order(), h.number)):
-            groups.setdefault(found.due, []).append(found)
+            groups.setdefault(found.due(tick), []).append(found)
         if not groups:
             return None
         return "handed: " + "; ".join(f"{', '.join(f'#{h.number}' for h in hs)} {due}" for due, hs in groups.items())
@@ -755,10 +759,12 @@ class InFlight(Flight):
             result,
         )
 
-    def line(self, now: dt.datetime) -> str:
+    def line(self, now: dt.datetime, tick: dt.datetime | None = None) -> str:
         """`in flight: 2 wait on CI (#771, #773), 1 waits to land (#772), 1 waits on @amy
         (#775), 1 waits on a decision (#776), 1 conflicts with main (#777); last landed #770 3 h
-        ago; last result: ...`, each part with its own wording when there is none (S-048-22)"""
+        ago; last result: ...`, each part with its own wording when there is none (S-048-22).
+        tick: when the tick that wrote it ran, for a reader of its record; None on the tick itself,
+        whose time is now"""
         people: dict[str, list[int]] = {}
         for number, logins in self.with_person:
             people.setdefault(" ".join(f"@{login}" for login in logins), []).append(number)
@@ -776,7 +782,7 @@ class InFlight(Flight):
             )
             if numbers
         ]
-        held = self.held()  # S-138-10: after the pull-request groups
+        held = self.held(now if tick is None else tick)  # S-138-10: after the pull-request groups
         pulls = ", ".join([*groups, *(() if held is None else (held,))]) or "no open pull request"
         landed = (
             f"no landed pull request in the last {LANDED} commits"
@@ -960,8 +966,8 @@ PATCH_DRIFTED = "patch_drift"  # spec 103: written only by a tick whose tier 6 r
 LIVE = "live"  # gate.json's list of the launches besides the newest whose end isn't recorded (spec 116)
 # S-116-16: written only for a gate.json written above max_sessions 1 (its live key), both or neither
 MAX_SESSIONS = "max_sessions"
-# PYPI_WAIT: no tick decides it since D-164, but a tick.json a release before it wrote still reads
-TICK_ACTIONS = frozenset({a.value for a in Action} | {ERROR, "PYPI_WAIT"})
+# no tick decides PYPI_WAIT (D-164) or HOOKS_FAILED (#3739) now, but a tick.json a release before wrote still reads
+TICK_ACTIONS = frozenset({a.value for a in Action} | {ERROR, "PYPI_WAIT", "HOOKS_FAILED"})
 SWITCHED_KEY = "switched"  # tick.json's re-exec on the plugin's version (D-164), only on a tick that had one
 # #2484: whether the tick swept, and the seconds of its phases, written by every real tick that
 # reached its decision; its prune and catch-up, both or neither, once they ran after it

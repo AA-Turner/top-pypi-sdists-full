@@ -50,6 +50,8 @@ from .type_defs import (
     CreateGrantResponseTypeDef,
     CreateKeyRequestTypeDef,
     CreateKeyResponseTypeDef,
+    DecapsulateRequestTypeDef,
+    DecapsulateResponseTypeDef,
     DecryptRequestTypeDef,
     DecryptResponseTypeDef,
     DeleteAliasRequestTypeDef,
@@ -68,6 +70,8 @@ from .type_defs import (
     EmptyResponseMetadataTypeDef,
     EnableKeyRequestTypeDef,
     EnableKeyRotationRequestTypeDef,
+    EncapsulateRequestTypeDef,
+    EncapsulateResponseTypeDef,
     EncryptRequestTypeDef,
     EncryptResponseTypeDef,
     GenerateDataKeyPairRequestTypeDef,
@@ -294,6 +298,17 @@ class KMSClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_kms/client/#create_key)
         """
 
+    async def decapsulate(
+        self, **kwargs: Unpack[DecapsulateRequestTypeDef]
+    ) -> DecapsulateResponseTypeDef:
+        """
+        Recovers the shared secret that was encapsulated with the public key of an
+        ML-KEM KMS key.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/kms/client/decapsulate.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_kms/client/#decapsulate)
+        """
+
     async def decrypt(self, **kwargs: Unpack[DecryptRequestTypeDef]) -> DecryptResponseTypeDef:
         """
         Decrypts ciphertext that was encrypted by a KMS key using any of the following
@@ -421,6 +436,17 @@ class KMSClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/kms/client/enable_key_rotation.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_kms/client/#enable_key_rotation)
+        """
+
+    async def encapsulate(
+        self, **kwargs: Unpack[EncapsulateRequestTypeDef]
+    ) -> EncapsulateResponseTypeDef:
+        """
+        Generates a shared secret and its encapsulated (ciphertext) form using the
+        public key of an ML-KEM KMS key pair.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/kms/client/encapsulate.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_kms/client/#encapsulate)
         """
 
     async def encrypt(self, **kwargs: Unpack[EncryptRequestTypeDef]) -> EncryptResponseTypeDef:

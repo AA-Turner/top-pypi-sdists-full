@@ -1,5 +1,7 @@
 """Benchmark for undo/redo.
-Run this program without parameters for mode of use."""
+
+Run this program without parameters for mode of use.
+"""
 
 from time import perf_counter as clock
 
@@ -11,7 +13,6 @@ verbose = 0
 
 
 class BasicBenchmark:
-
     def __init__(self, filename, testname, vecsize, nobjects, niter):
 
         self.file = filename
@@ -39,8 +40,7 @@ class BasicBenchmark:
         # os.remove(self.file)
 
     def create_node(self):
-        """Checking a undo/redo create_array."""
-
+        """Check a undo/redo create_array."""
         for i in range(self.nobjects):
             # Create a new array
             self.fileh.create_array("/", "array" + str(i), self.a1)
@@ -69,15 +69,14 @@ class BasicBenchmark:
             print("Time for Undo, Redo (createNode):", undo, "s, ", redo, "s")
 
     def copy_children(self):
-        """Checking a undo/redo copy_children."""
-
+        """Check a undo/redo copy_children."""
         # Create a group
         self.fileh.create_group("/", "agroup")
         # Create several objects there
         for i in range(10):
             # Create a new array
             self.fileh.create_array("/agroup", "array" + str(i), self.a1)
-        # Excercise copy_children
+        # Exercise copy_children
         for i in range(self.nobjects):
             # Create another group for destination
             self.fileh.create_group("/", "anothergroup" + str(i))
@@ -116,8 +115,7 @@ class BasicBenchmark:
             )
 
     def set_attr(self):
-        """Checking a undo/redo for setting attributes."""
-
+        """Check a undo/redo for setting attributes."""
         # Create a new array
         self.fileh.create_array("/", "array", self.a1)
         for i in range(self.nobjects):
@@ -167,16 +165,13 @@ if __name__ == "__main__":
     import sys
     import getopt
 
-    usage = (
-        """usage: %s [-v] [-p] [-t test] [-s vecsize] [-n niter] datafile
+    usage = f"""usage: {sys.argv[0]} [-v] [-p] [-t test] [-s vecsize] [-n niter] datafile
               -v verbose  (total dump of profiling)
               -p do profiling
-              -t {createNode|copy_children|set_attr|all} run the specified test
+              -t {{createNode|copy_children|set_attr|all}} run the specified test
               -s the size of vectors that are undone/redone
               -n number of objects in operations
               -i number of iterations for reading\n"""
-        % sys.argv[0]
-    )
 
     try:
         opts, pargs = getopt.getopt(sys.argv[1:], "vpt:s:n:i:")

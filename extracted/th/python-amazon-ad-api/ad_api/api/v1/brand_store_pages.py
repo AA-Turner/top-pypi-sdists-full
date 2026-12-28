@@ -26,7 +26,7 @@ class BrandStorePages(Client):
     contract is far larger than its siblings. Read the shape before dumping it.
     """
 
-    @sp_endpoint('/adsApi/v1/query/brandStorePages', method='POST')
+    @sp_endpoint('/adsApi/v1/query/brandStorePages', method='POST', headers=['Amazon-Advertising-API-Scope'])
     def query_brand_store_pages(self, **kwargs) -> ApiResponse:
         r"""
         query_brand_store_pages(body: dict) -> ApiResponse
@@ -53,6 +53,10 @@ class BrandStorePages(Client):
             ApiResponse. ``payload`` holds ``brandStorePages`` and ``nextToken``.
             Each page carries ``storeId``, ``editionId``, ``pageId``, ``pageType``,
             ``content`` and, when published, ``storeEditionPublishId``.
+
+        Headers
+            | **Amazon-Ads-ClientId** (string) : [required] The identifier of a client associated with a 'Login with Amazon' account.
+            | **Amazon-Advertising-API-Scope** (string) : [required] The identifier of a profile associated with the advertiser account. Use GET method on Profiles resource to list profiles associated with the access token passed in the HTTP Authorization header and choose profile id profileId from the response to pass it as input.
         """
         headers = {"Accept": "application/json", "Content-Type": "application/json"}
         return self._request(

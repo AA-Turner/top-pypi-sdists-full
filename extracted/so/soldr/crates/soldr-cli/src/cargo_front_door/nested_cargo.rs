@@ -63,6 +63,7 @@ pub(crate) enum TargetDirClaim {
 /// (`build`, `test`, `check`, `clippy`, `run`, `bench`, `doc`, `rustc`, …)
 /// plus the other first-party verbs that compile, link, or rewrite the
 /// workspace, and Cargo's built-in single-letter aliases.
+#[cfg(test)]
 pub(crate) const BUILD_LIKE_VERBS: &[&str] = &[
     "build",
     "b",
@@ -215,6 +216,7 @@ mod tests {
         parts.iter().map(|s| s.to_string()).collect()
     }
 
+    #[expect(clippy::wildcard_enum_match_arm, reason = "baseline, soldr#5136")]
     fn locking(exe: &str, args: &[&str]) -> LockingCargo {
         match classify_cargo_descendant(exe, &argv(args)) {
             CargoDescendant::Locking(locking) => locking,

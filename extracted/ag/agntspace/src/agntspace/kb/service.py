@@ -1038,6 +1038,9 @@ class KnowledgeBaseService:
         Delegates to VaultPaths if available, otherwise falls back to
         vault_dir / relative_path.
         """
+        if getattr(self._reader, "private_source", lambda _: False)(relative_path) is True:
+            from agntspace.security.vault_privacy import PrivateSourceUnavailable
+            raise PrivateSourceUnavailable("Unavailable source")
         if self._reader.paths:
             return self._reader.paths.resolve(relative_path)
         return self._reader._vault_dir / relative_path
@@ -11314,6 +11317,10 @@ class KnowledgeBaseService:
             return f"{len(errors)} file(s) could not be copied; first: {src} ({why})"
         return f"{type(exc).__name__}: {exc}"
 
+    def _private_snapshot(self, slug: str) -> bool:
+        contract = getattr(self._reader, "_privacy_contract", None)
+        return contract is not None and contract.is_strictly_private(base_path(slug), tree=True) is True
+
     def snapshot(self, slug: str, reason: str = "manual", *, protect: tuple[str, ...] = ()) -> dict:
         """Create a timestamped snapshot of the wiki before destructive operations.
 
@@ -11333,6 +11340,8 @@ class KnowledgeBaseService:
         import json as _json  # noqa: PLC0415
         import shutil  # noqa: PLC0415
 
+        if self._private_snapshot(slug):
+            return {"error": "Private source"}
         base = self._resolve(f"{base_path(slug)}")
         if not (base / "wiki" / ".index.md").exists():
             return {"error": f"KB not found: {slug}"}
@@ -11395,6 +11404,8 @@ class KnowledgeBaseService:
         import re  # noqa: PLC0415
         import shutil  # noqa: PLC0415
 
+        if self._private_snapshot(slug):
+            return 0
         archive_dir = self._resolve(f"{base_path(slug)}/.archives")
         if not archive_dir.is_dir():
             return 0
@@ -11420,6 +11431,8 @@ class KnowledgeBaseService:
         """List available snapshots for a KB."""
         import json as _json
 
+        if self._private_snapshot(slug):
+            return []
         archive_dir = self._resolve(f"{base_path(slug)}/.archives")
         if not archive_dir.is_dir():
             return []
@@ -11455,6 +11468,8 @@ class KnowledgeBaseService:
         """
         import shutil
 
+        if self._private_snapshot(slug):
+            return {"error": "Private source"}
         base = self._resolve(f"{base_path(slug)}")
         archive_dir = base / ".archives" / archive_id
         if not archive_dir.is_dir():

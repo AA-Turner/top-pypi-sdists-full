@@ -17,6 +17,7 @@ from urllib.parse import parse_qs, quote, urlsplit
 
 import httpx
 
+from cayu._signed_links import SignedURL, open_signed
 from cayu.connections import (
     DEFAULT_TIMEOUT_SECONDS,
     MAX_BODY_BYTES,
@@ -52,7 +53,7 @@ from cayu.connectors.github._graphql import (
 
 DEFAULT_SLOT = "github"
 #: GitHub's REST API on github.com; a GitHub Enterprise Server's is ``https://HOST/api/v3``
-#: (its GraphQL API, at ``/api/graphql``, isn't reachable through such a slot yet).
+#: (a local slot sends GraphQL to its ``/api/graphql``).
 API_URL = "https://api.github.com"
 #: The repository (``owner/name``) a call is about: the slot's host picks the credential for
 #: it and drops the header, so GitHub never sees it. ``app_connections`` and
@@ -776,12 +777,13 @@ class GitHubClient:
         """A redirected log, fetched with no credential; never naming its signed URL."""
 
         kept = bytearray()
+        link = SignedURL(location)
         try:
             async with (
                 httpx.AsyncClient(
                     transport=self._transport, timeout=DEFAULT_TIMEOUT_SECONDS
                 ) as client,
-                client.stream("GET", location) as response,
+                aclosing(await open_signed(client, link)) as response,
             ):
                 if response.status_code != 200:
                     raise _LogDownloadFailed(

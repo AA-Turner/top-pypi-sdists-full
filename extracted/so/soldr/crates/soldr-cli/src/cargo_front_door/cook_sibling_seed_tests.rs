@@ -1,5 +1,5 @@
 use super::*;
-use std::time::UNIX_EPOCH;
+use std::time::{Duration, UNIX_EPOCH};
 
 fn write_with_mtime(path: &Path, bytes: &[u8], secs: u64, nanos: u32) {
     if let Some(parent) = path.parent() {
@@ -300,8 +300,8 @@ fn interrupted_mid_seed_leaves_only_complete_units_and_resumes_cleanly() {
         .is_file());
 }
 
-#[test]
-fn discover_sibling_worktrees_finds_added_git_worktree() {
+#[kernal_api::rt::tokio::test(crate = "kernal_api::rt::tokio")]
+async fn discover_sibling_worktrees_finds_added_git_worktree() {
     let tmp = kernal_api::fs::TemporaryDirectory::new().unwrap();
     let main_wt = tmp.path().join("repo-main");
     let sibling_wt = tmp.path().join("repo-wt2");
@@ -327,7 +327,9 @@ fn discover_sibling_worktrees_finds_added_git_worktree() {
         &["worktree", "add", "-b", "wt2", sibling_wt.to_str().unwrap()],
     );
 
-    let siblings = discover_sibling_worktrees(&sibling_wt).expect("discover siblings");
+    let siblings = discover_sibling_worktrees(&sibling_wt)
+        .await
+        .expect("discover siblings");
     let canon_main = fs::canonicalize(&main_wt).unwrap();
     assert!(
         siblings
@@ -625,8 +627,8 @@ fn build_dir_new_layout_interrupted_seed_commits_fingerprint_last() {
         .is_file());
 }
 
-#[test]
-fn auto_seed_for_workspace_seeds_fresh_worktree_and_skips_warm_target() {
+#[kernal_api::rt::tokio::test(crate = "kernal_api::rt::tokio")]
+async fn auto_seed_for_workspace_seeds_fresh_worktree_and_skips_warm_target() {
     let tmp = kernal_api::fs::TemporaryDirectory::new().unwrap();
     let main_wt = tmp.path().join("repo-main");
     let fresh_wt = tmp.path().join("repo-fresh");
@@ -652,9 +654,9 @@ fn auto_seed_for_workspace_seeds_fresh_worktree_and_skips_warm_target() {
         &["worktree", "add", "-b", "fresh", fresh_wt.to_str().unwrap()],
     );
 
-    let active_cargo_home = resolve_active_cargo_home().unwrap();
-    let reg_src =
-        active_cargo_home.join("registry/src/index.crates.io-test5027/fake-0.1.0/src/lib.rs");
+    let cargo_home = tmp.path().join("cargo-home");
+    let reg_src = cargo_home.join("registry/src/index.crates.io-test5027/fake-0.1.0/src/lib.rs");
+    write_with_mtime(&reg_src, b"pub fn fake() {}\n", 1_700_000_199, 0);
     let sib_target = main_wt.join("target");
     let rmeta = sib_target.join("debug/build/fake/abc123/out/libfake-abc123.rmeta");
     let d_file = sib_target.join("debug/build/fake/abc123/out/fake-abc123.d");
@@ -674,7 +676,15 @@ fn auto_seed_for_workspace_seeds_fresh_worktree_and_skips_warm_target() {
 
     // Fresh worktree lint target dir (fallback to sibling's `target/`): seeds 1 unit
     let fresh_lint_target = fresh_wt.join("target/lint-targets/clippy-host");
-    let first = auto_seed_for_workspace(&fresh_wt, &fresh_lint_target, None, "debug")
+    let seed_inputs = AutoSeedInputs {
+        workspace_root: &fresh_wt,
+        dest_target: &fresh_lint_target,
+        target_triple: None,
+        profile: "debug",
+        dest_cargo_home: &cargo_home,
+    };
+    let first = auto_seed_for_workspace(&seed_inputs)
+        .await
         .expect("fresh worktree should auto-seed");
     assert_eq!(first.units_seeded, 1);
     assert!(fresh_lint_target
@@ -682,12 +692,12 @@ fn auto_seed_for_workspace_seeds_fresh_worktree_and_skips_warm_target() {
         .is_file());
 
     // Second call on now-warm target dir skips immediately (returns None)
-    let second = auto_seed_for_workspace(&fresh_wt, &fresh_lint_target, None, "debug");
+    let second = auto_seed_for_workspace(&seed_inputs).await;
     assert!(second.is_none(), "warm target dir must skip auto-seed");
 }
 
-#[test]
-fn discover_sibling_worktrees_excludes_containing_worktree_for_nested_workspace() {
+#[kernal_api::rt::tokio::test(crate = "kernal_api::rt::tokio")]
+async fn discover_sibling_worktrees_excludes_containing_worktree_for_nested_workspace() {
     let tmp = kernal_api::fs::TemporaryDirectory::new().unwrap();
     let main_wt = tmp.path().join("repo-main");
     let nested = main_wt.join("dylints/soldr_dylints");
@@ -710,7 +720,9 @@ fn discover_sibling_worktrees_excludes_containing_worktree_for_nested_workspace(
     run_git(&main_wt, &["commit", "-m", "init"]);
 
     // Single checkout: the parent repo root is the containing worktree, NOT a sibling.
-    let single = discover_sibling_worktrees(&nested).expect("discover single");
+    let single = discover_sibling_worktrees(&nested)
+        .await
+        .expect("discover single");
     assert!(
         single.is_empty(),
         "nested workspace must never treat its own containing repo root as a sibling: {single:?}"
@@ -722,7 +734,9 @@ fn discover_sibling_worktrees_excludes_containing_worktree_for_nested_workspace(
         &main_wt,
         &["worktree", "add", "-b", "wt2", sib_wt.to_str().unwrap()],
     );
-    let multi = discover_sibling_worktrees(&nested).expect("discover multi");
+    let multi = discover_sibling_worktrees(&nested)
+        .await
+        .expect("discover multi");
     assert_eq!(
         multi.len(),
         1,
@@ -740,26 +754,38 @@ fn resolve_dest_target_root_honors_cli_target_dir_over_manifest_default() {
     let manifest_dir = tmp.path().join("dylints/soldr_dylints");
     let custom_target = tmp.path().join("target/dylint/tests/nightly");
     fs::create_dir_all(&manifest_dir).unwrap();
-    let split_args = vec![
-        "build".to_string(),
-        "--target-dir".to_string(),
-        custom_target.display().to_string(),
-    ];
+    let split_inputs = crate::core::cargo_target_dir::CargoTargetDirInputs {
+        cwd: manifest_dir.clone(),
+        args: vec![
+            "build".to_string(),
+            "--target-dir".to_string(),
+            custom_target.display().to_string(),
+        ],
+        cargo_target_dir: Some(tmp.path().join("env-target").into_os_string()),
+        cargo_build_target_dir: None,
+        cargo_home: None,
+    };
     assert_eq!(
-        super::super::cook_sibling_seed_build_dir::resolve_dest_target_root(
+        super::super::cook_sibling_seed_build_dir::resolve_dest_target_root_with_inputs(
             &manifest_dir,
-            &split_args
+            &split_inputs,
         ),
         custom_target
     );
-    let eq_args = vec![
-        "build".to_string(),
-        format!("--target-dir={}", custom_target.display()),
-    ];
+    let eq_inputs = crate::core::cargo_target_dir::CargoTargetDirInputs {
+        cwd: manifest_dir.clone(),
+        args: vec![
+            "build".to_string(),
+            format!("--target-dir={}", custom_target.display()),
+        ],
+        cargo_target_dir: Some(tmp.path().join("env-target").into_os_string()),
+        cargo_build_target_dir: None,
+        cargo_home: None,
+    };
     assert_eq!(
-        super::super::cook_sibling_seed_build_dir::resolve_dest_target_root(
+        super::super::cook_sibling_seed_build_dir::resolve_dest_target_root_with_inputs(
             &manifest_dir,
-            &eq_args
+            &eq_inputs,
         ),
         custom_target
     );

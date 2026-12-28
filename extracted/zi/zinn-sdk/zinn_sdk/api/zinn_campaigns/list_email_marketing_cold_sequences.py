@@ -14,6 +14,8 @@ from ...types import UNSET, Response, Unset
 def _get_kwargs(
     *,
     org_id: UUID | Unset = UNSET,
+    limit: int | Unset = UNSET,
+    cursor: str | Unset = UNSET,
 ) -> dict[str, Any]:
 
     params: dict[str, Any] = {}
@@ -22,6 +24,10 @@ def _get_kwargs(
     if not isinstance(org_id, Unset):
         json_org_id = str(org_id)
     params["org_id"] = json_org_id
+
+    params["limit"] = limit
+
+    params["cursor"] = cursor
 
     params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
 
@@ -78,14 +84,21 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
     org_id: UUID | Unset = UNSET,
+    limit: int | Unset = UNSET,
+    cursor: str | Unset = UNSET,
 ) -> Response[EmailMarketingColdSequenceList | Error]:
     """The organisation's cold sequences.
 
-     Gated on `email_marketing.view`. `404` outside the caller's organisation.
+     Gated on `email_marketing.view`. Newest first. Without `limit` every sequence is in the answer. With
+    `limit` (at most 50) the answer is one page; pass `next_cursor` back as `cursor` for the next one.
+    `total`, `active` and `launched` count the whole list, not the page. A bad `limit` or `cursor` is
+    refused with `400`. `404` outside the caller's organisation.
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        limit (int | Unset):
+        cursor (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -97,6 +110,8 @@ def sync_detailed(
 
     kwargs = _get_kwargs(
         org_id=org_id,
+        limit=limit,
+        cursor=cursor,
     )
 
     response = client.get_httpx_client().request(
@@ -110,14 +125,21 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
     org_id: UUID | Unset = UNSET,
+    limit: int | Unset = UNSET,
+    cursor: str | Unset = UNSET,
 ) -> EmailMarketingColdSequenceList | Error | None:
     """The organisation's cold sequences.
 
-     Gated on `email_marketing.view`. `404` outside the caller's organisation.
+     Gated on `email_marketing.view`. Newest first. Without `limit` every sequence is in the answer. With
+    `limit` (at most 50) the answer is one page; pass `next_cursor` back as `cursor` for the next one.
+    `total`, `active` and `launched` count the whole list, not the page. A bad `limit` or `cursor` is
+    refused with `400`. `404` outside the caller's organisation.
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        limit (int | Unset):
+        cursor (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -130,6 +152,8 @@ def sync(
     return sync_detailed(
         client=client,
         org_id=org_id,
+        limit=limit,
+        cursor=cursor,
     ).parsed
 
 
@@ -137,14 +161,21 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
     org_id: UUID | Unset = UNSET,
+    limit: int | Unset = UNSET,
+    cursor: str | Unset = UNSET,
 ) -> Response[EmailMarketingColdSequenceList | Error]:
     """The organisation's cold sequences.
 
-     Gated on `email_marketing.view`. `404` outside the caller's organisation.
+     Gated on `email_marketing.view`. Newest first. Without `limit` every sequence is in the answer. With
+    `limit` (at most 50) the answer is one page; pass `next_cursor` back as `cursor` for the next one.
+    `total`, `active` and `launched` count the whole list, not the page. A bad `limit` or `cursor` is
+    refused with `400`. `404` outside the caller's organisation.
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        limit (int | Unset):
+        cursor (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -156,6 +187,8 @@ async def asyncio_detailed(
 
     kwargs = _get_kwargs(
         org_id=org_id,
+        limit=limit,
+        cursor=cursor,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -167,14 +200,21 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
     org_id: UUID | Unset = UNSET,
+    limit: int | Unset = UNSET,
+    cursor: str | Unset = UNSET,
 ) -> EmailMarketingColdSequenceList | Error | None:
     """The organisation's cold sequences.
 
-     Gated on `email_marketing.view`. `404` outside the caller's organisation.
+     Gated on `email_marketing.view`. Newest first. Without `limit` every sequence is in the answer. With
+    `limit` (at most 50) the answer is one page; pass `next_cursor` back as `cursor` for the next one.
+    `total`, `active` and `launched` count the whole list, not the page. A bad `limit` or `cursor` is
+    refused with `400`. `404` outside the caller's organisation.
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        limit (int | Unset):
+        cursor (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -188,5 +228,7 @@ async def asyncio(
         await asyncio_detailed(
             client=client,
             org_id=org_id,
+            limit=limit,
+            cursor=cursor,
         )
     ).parsed

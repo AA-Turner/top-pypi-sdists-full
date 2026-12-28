@@ -2176,7 +2176,7 @@ class ClientMethods(ABC):
         user_ids: list[int] | None = None,
         _request_options: client_config_t.RequestOptions | None = None,
     ) -> set_core_permissions_t.Data:
-        """Grants, removes, or replaces core permissions for users or user groups at a specified scope. Scopes include: all_material_families, material_family, project, or recipe. Project and recipe scopes only support recipe-related permission types (read/write recipe, add recipe). Material family scopes do not accept individual user permissions (only user groups). Requires at least one user_id or user_group_id. Update types: 'append' grants the specified permissions (with implied permissions), 'remove' revokes them (including dependent permissions), 'override' replaces all permissions at the scope with the specified set.
+        """Grants, removes, or replaces core permissions for users or user groups at a specified scope. Scopes include: all_material_families, material_family, project, or recipe. Project scope supports recipe-related permission types (read/write recipe, add recipe, copy_recipe). Recipe scope supports read/write recipe permission types only. Material family scopes do not accept individual user permissions (only user groups). Requires at least one user_id or user_group_id. Update types: 'append' grants the specified permissions (with implied permissions), 'remove' revokes them (including dependent permissions), 'override' replaces all permissions at the scope with the specified set.
 
         :param scope: Scope of permissions to change
         :param user_group_ids: User group ids to grant permission to

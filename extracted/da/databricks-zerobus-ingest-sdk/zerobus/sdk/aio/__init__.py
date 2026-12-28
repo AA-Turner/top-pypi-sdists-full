@@ -8,15 +8,20 @@ with native async/await support.
 from zerobus.sdk.aio.zerobus_sdk import (
     HeadersProvider,
     NonRetriableException,
+    OAuthToken,
     PersistentStream,
     PersistentStreamBuilder,
     RecordType,
     StreamConfigurationOptions,
     TableProperties,
+    UnaryClient,
+    UnaryClientOptions,
+    UnaryIngestResult,
     ZerobusArrowStream,
     ZerobusException,
     ZerobusSdk,
     ZerobusStream,
+    get_token,
 )
 
 __all__ = [
@@ -27,8 +32,13 @@ __all__ = [
     "ZerobusArrowStream",
     "TableProperties",
     "StreamConfigurationOptions",
+    "UnaryClient",
+    "UnaryClientOptions",
+    "UnaryIngestResult",
     "RecordType",
     "HeadersProvider",
+    "OAuthToken",
+    "get_token",
     "ZerobusException",
     "NonRetriableException",
 ]

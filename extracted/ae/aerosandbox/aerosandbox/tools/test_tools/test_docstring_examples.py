@@ -10,6 +10,7 @@ import doctest
 import functools
 import importlib
 import re
+import warnings
 from pathlib import Path
 
 import matplotlib.pyplot as plt
@@ -17,6 +18,7 @@ import pytest
 
 import aerosandbox as asb
 import aerosandbox.numpy as np
+from aerosandbox._version5 import AeroSandboxFutureWarning
 
 _ROOT = Path(asb.__file__).parent
 
@@ -36,7 +38,13 @@ def _make_airplane() -> asb.Airplane:
         name="Horizontal Stabilizer",
         symmetric=True,
         xsecs=[
-            asb.WingXSec([0.8, y, 0], 0.1, 0, asb.Airfoil("naca0010"), [elevator])
+            asb.WingXSec(
+                [0.8, y, 0],
+                0.1,
+                twist_deg=0,
+                airfoil=asb.Airfoil("naca0010"),
+                control_surfaces=[elevator],
+            )
             for y in [0, 0.3]
         ],
     )
@@ -136,7 +144,9 @@ def test_docstring_examples(name, tmp_path, monkeypatch):
         monkeypatch.setattr(asb, cls, coarser)
 
     airplane = _make_airplane()
-    module = importlib.import_module(name.split(":")[0])
+    with warnings.catch_warnings():  # For the modules that are gone in AeroSandbox 5.0
+        warnings.simplefilter("ignore", AeroSandboxFutureWarning)
+        module = importlib.import_module(name.split(":")[0])
     test = doctest.DocTest(
         examples=_get_examples(DOCSTRINGS[name]),
         globs=vars(module)
@@ -148,7 +158,7 @@ def test_docstring_examples(name, tmp_path, monkeypatch):
             "my_airplane": airplane,
             "wing": airplane.wings[0],
             "opti": asb.Opti(),
-            "op_point": asb.OperatingPoint(velocity=20, alpha=3),
+            "op_point": asb.OperatingPoint(velocity=20, alpha_deg=3),
             "mass_props": asb.MassProperties(
                 mass=1.5, x_cg=0.06, Ixx=0.1, Iyy=0.1, Izz=0.2
             ),

@@ -91,6 +91,7 @@ from .type_defs import (
     ListStorageConfigurationsResponseTypeDef,
     ListTagsForResourceRequestTypeDef,
     ListTagsForResourceResponseTypeDef,
+    RevokeConnectionTokenRequestTypeDef,
     StartCompositionRequestTypeDef,
     StartCompositionResponseTypeDef,
     StartParticipantReplicationRequestTypeDef,
@@ -474,6 +475,17 @@ class IvsrealtimeClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ivs-realtime/client/list_tags_for_resource.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ivs_realtime/client/#list_tags_for_resource)
+        """
+
+    async def revoke_connection_token(
+        self, **kwargs: Unpack[RevokeConnectionTokenRequestTypeDef]
+    ) -> dict[str, Any]:
+        """
+        Revokes the specified connection token so that it can no longer connect to a
+        stage.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ivs-realtime/client/revoke_connection_token.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ivs_realtime/client/#revoke_connection_token)
         """
 
     async def start_composition(

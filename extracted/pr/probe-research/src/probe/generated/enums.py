@@ -248,6 +248,10 @@ class ArtifactScope(StrEnum):
 
 
 class AssignmentTarget(StrEnum):
+    """
+    Where "Move to group" puts projects.
+    """
+
     group = 'group'
     none = 'none'
     automatic = 'automatic'
@@ -1380,6 +1384,15 @@ class Nonfinite(StrEnum):
     field_inf = '-inf'
 
 
+class FactRole(StrEnum):
+    """
+    Whether a fact is why the run ended, or something else that happened on its machine in those minutes.
+    """
+
+    cause = 'cause'
+    context = 'context'
+
+
 class FailureEvidence(StrEnum):
     """
     What the cause rests on, strongest first. `none`: say the cause is unknown.
@@ -1711,6 +1724,33 @@ class InviteStatus(StrEnum):
     held = 'held'
 
 
+class JobEndKind(StrEnum):
+    finished = 'finished'
+    failed = 'failed'
+    out_of_ram = 'out_of_ram'
+    killed = 'killed'
+    evicted = 'evicted'
+    time_limit = 'time_limit'
+    preempted = 'preempted'
+    requeued = 'requeued'
+    canceled = 'canceled'
+    machine_failed = 'machine_failed'
+    machine_restarted = 'machine_restarted'
+    other = 'other'
+    unknown = 'unknown'
+
+
+class JobEndSource(StrEnum):
+    """
+    Who saw the job end (D28).
+    """
+
+    kubernetes = 'kubernetes'
+    slurm = 'slurm'
+    kernel = 'kernel'
+    wrapper = 'wrapper'
+
+
 class JobPhase(StrEnum):
     """
     Where a queued job is, in the one vocabulary every scheduler maps onto.
@@ -1734,6 +1774,17 @@ class JobRunMatch(StrEnum):
     none = 'none'
     ambiguous = 'ambiguous'
     hidden = 'hidden'
+
+
+class JobScope(StrEnum):
+    """
+    What one job is on this machine.
+    """
+
+    container = 'container'
+    pod = 'pod'
+    slurm = 'slurm'
+    process_tree = 'process_tree'
 
 
 class JobState(StrEnum):
@@ -2236,9 +2287,40 @@ class MirrorSource(StrEnum):
     google_docs = 'google_docs'
 
 
+class NetworkCardKind(StrEnum):
+    Ethernet = 'Ethernet'
+    RDMA = 'RDMA'
+
+
 class NextStep(StrEnum):
     edit_name = 'edit_name'
     edit_parent = 'edit_parent'
+
+
+class NodeEventKind(StrEnum):
+    """
+    What happened. A fact, never a diagnosis (D8).
+    """
+
+    gpu_lost = 'gpu_lost'
+    xid = 'xid'
+    ecc_error = 'ecc_error'
+    rows_remapped = 'rows_remapped'
+    nvlink_error = 'nvlink_error'
+    pcie_link_narrow = 'pcie_link_narrow'
+    oom_kill = 'oom_kill'
+    disk_low = 'disk_low'
+    disk_error = 'disk_error'
+    filesystem_read_only = 'filesystem_read_only'
+    memory_hardware_error = 'memory_hardware_error'
+    network_link_down = 'network_link_down'
+    network_errors = 'network_errors'
+    cloud_notice = 'cloud_notice'
+    node_condition = 'node_condition'
+    restarted = 'restarted'
+    silent = 'silent'
+    stopped = 'stopped'
+    clock_drift = 'clock_drift'
 
 
 class NodeKeySource(StrEnum):

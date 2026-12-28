@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable
+from pathlib import PurePosixPath
 
-from cayu.cli.scaffold_app_database import APP_DATABASE, APP_DATABASE_TABLES
+from cayu.cli.scaffold_app_database import APP_DATABASE, app_database_guidance
 from cayu.cli.scaffold_knowledge_upkeep import (
     MAINTENANCE_PY,
     REGISTRATION_CALL,
@@ -13,6 +14,7 @@ from cayu.cli.scaffold_knowledge_upkeep import (
 )
 from cayu.cli.scaffold_plan import (
     CAPABILITIES,
+    ORGANIZATIONS,
     ApplicationPlan,
     capability_spec,
     preset_spec,
@@ -344,7 +346,7 @@ _DEFAULT_MODELS = {
 def configured_provider_choice() -> str | None:
     """Return explicit project or environment selection, never credential inference."""
 
-    selected = os.environ.get("CAYU_PROVIDER", _SCAFFOLDED_PROVIDER)
+    selected = (os.environ.get("CAYU_PROVIDER") or "").strip() or _SCAFFOLDED_PROVIDER
     if selected is None:
         return None
     if selected not in _SUPPORTED_PROVIDERS:
@@ -805,6 +807,24 @@ def _request_footprint_config() -> RequestFootprintConfig:
     )
 '''
 
+# The `primary` slot's declaration, the same in every preset (`coding_composition.py` uses it).
+PRIMARY_MODEL_SLOT_PY = '''def _primary_model_slot(app: CayuApp, model: str) -> str | None:
+    """Declare the "primary" model slot, with the agent's own model as its default.
+
+    In Cayu Cloud the Organization binds the slot to one of its approved models, and new
+    sessions use it. A model id a slot can't hold (such as one with "@") runs without it.
+    """
+
+    if not ModelSlot.is_model_id(model):
+        warnings.warn(
+            f"The model {model!r} can't be a model slot's default, so the agent runs "
+            "without the 'primary' slot and Cayu Cloud can't bind its model.",
+            stacklevel=2,
+        )
+        return None
+    app.require_model("primary", default=model, label="Primary model")
+    return "primary"'''
+
 _AGENT_REGISTRATION_PY = '''"""Explicit agent, tool, policy, and runtime registration seam."""
 
 from cayu import AgentSpec, CayuApp
@@ -840,22 +860,7 @@ def _agent_for_provider_override(
     return agent.model_copy(update={"provider_name": provider.name})
 
 
-def _primary_model_slot(app: CayuApp, model: str) -> str | None:
-    """Declare the "primary" model slot, with the agent's own model as its default.
-
-    In Cayu Cloud the Organization binds the slot to one of its approved models, and new
-    sessions use it. A model id a slot can't hold (such as one with "@") runs without it.
-    """
-
-    if not ModelSlot.is_model_id(model):
-        warnings.warn(
-            f"The model {model!r} can't be a model slot's default, so the agent runs "
-            "without the 'primary' slot and Cayu Cloud can't bind its model.",
-            stacklevel=2,
-        )
-        return None
-    app.require_model("primary", default=model, label="Primary model")
-    return "primary"
+__PRIMARY_MODEL_SLOT__
 
 
 def build_context_overflow_policy(
@@ -938,7 +943,7 @@ def register_agents(
     )
     # <cayu:generated-registrations>
     # </cayu:generated-registrations>
-'''
+'''.replace("__PRIMARY_MODEL_SLOT__", PRIMARY_MODEL_SLOT_PY)
 
 _POLICIES_CONTEXT_PY = '''"""Context selection, compaction, and large tool-result policy seam."""
 
@@ -1671,7 +1676,9 @@ def build_unsandboxed_environment(collaborators: Environment | None) -> Environm
         sandbox_environment_spec(),
         workspace=LocalWorkspace(root, workspace_id="sandbox"),
         artifact_store=None if collaborators is None else collaborators.artifact_store,
-        knowledge_store=None if collaborators is None else collaborators.knowledge_store,
+        knowledge_store=(
+            None if collaborators is None else collaborators.knowledge_store
+        ),
         knowledge_access_scope=(
             None if collaborators is None else collaborators.knowledge_access_scope
         ),
@@ -2729,7 +2736,7 @@ def convention_files(
             "app.py": app,
             "configuration/__init__.py": _CONFIGURATION_INIT_PY,
             "configuration/settings.py": settings,
-            "configuration/providers.py": _PROVIDERS_PY,
+            "configuration/providers.py": configured(_PROVIDERS_PY),
             "configuration/storage.py": configured(_STORAGE_PY),
             "configuration/runtime.py": configured(_RUNTIME_PY),
             "agents/agent.py": configured(_AGENT_PY),
@@ -2848,6 +2855,15 @@ def local_database_path(plan: ApplicationPlan) -> str:
     return ".cayu/runtime/cayu.db" if plan.preset == "coding" else "data/cayu.db"
 
 
+def local_application_database_path(plan: ApplicationPlan) -> str | None:
+    """The project-relative SQLite file of the application's own tables, when it has one."""
+
+    if APP_DATABASE not in plan.capabilities or ORGANIZATIONS in plan.capabilities:
+        return None
+    file = PurePosixPath(local_database_path(plan))
+    return str(file.with_name(f"{file.stem}-app{file.suffix}"))
+
+
 _AGENT_SANDBOX_GUIDANCE = """
 ## Docker sandbox
 
@@ -2919,7 +2935,9 @@ def application_guidance(plan: ApplicationPlan) -> str:
     ).replace("__LOCAL_DATABASE__", local_database_path(plan))
     storage = storage.replace(
         "__APPLICATION_TABLES__",
-        APP_DATABASE_TABLES if APP_DATABASE in plan.capabilities else _APPLICATION_TABLES,
+        app_database_guidance(local_application_database_path(plan))
+        if APP_DATABASE in plan.capabilities
+        else _APPLICATION_TABLES,
     )
     coding = plan.preset == "coding"
     artifact_files = _ARTIFACT_FILES_GUIDANCE.replace(

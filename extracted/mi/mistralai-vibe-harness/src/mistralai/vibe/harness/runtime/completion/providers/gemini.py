@@ -13,7 +13,7 @@ from typing import Annotated, Any, ClassVar, Literal, Self
 import httpx
 from pydantic import ConfigDict, Field, StringConstraints
 
-from ....session_values import EXPERIMENTAL
+from ....session_values import EXPERIMENTAL, PositiveFiniteSeconds
 from ...http_pool import HttpRequestClient, HttpTransportPool
 from ...logging import get_logger
 from ...model import RuntimeModel
@@ -102,7 +102,7 @@ class GeminiCompletionConfig(RuntimeModel, ModelFactSettings):
     # Merged into each request's `generationConfig`, such as `responseMimeType` and
     # `responseJsonSchema`.
     response_format: dict[str, object] | None = None
-    timeout: Annotated[float, Field(gt=0)] = 60.0
+    timeout: PositiveFiniteSeconds = 60.0
     retry: RetryConfig = Field(default_factory=RetryConfig)
 
     def configured_reasoning(self) -> str | None:
@@ -259,13 +259,8 @@ def _gemini_contents(
     system_parts: list[str] = []
     contents: list[dict[str, Any]] = []
     call_ids = utils.provider_call_ids(messages, GEMINI_CALL_ID_META_KEY)
-    call_names = {
-        part.id: part.function.name
-        for message in messages
-        if isinstance(message, CompletionAssistantMessage)
-        for part in message.content
-        if isinstance(part, CompletionAssistantToolCallPart)
-    }
+    # The name of each call so far, by ID: a later call may reuse an earlier call's ID.
+    call_names: dict[str, str] = {}
 
     def append(role: str, parts: list[dict[str, Any]]) -> None:
         if not parts:
@@ -285,6 +280,11 @@ def _gemini_contents(
                 _content_parts(utils.require_text_or_image_content("Gemini", message.content)),
             )
         elif isinstance(message, CompletionAssistantMessage):
+            call_names.update(
+                (part.id, part.function.name)
+                for part in message.content
+                if isinstance(part, CompletionAssistantToolCallPart)
+            )
             append("model", _assistant_parts(message, call_ids))
         elif isinstance(message, CompletionToolMessage):
             result = utils.tool_result_content("Gemini", message.content, images=False)
@@ -330,7 +330,7 @@ class GeminiCompletionProvider(HttpStreamProvider):
     ) -> None:
         self._api_key = api_key
         self._base_url = (base_url or _DEFAULT_GEMINI_BASE_URL).rstrip("/")
-        self._timeout = timeout
+        self._timeout = utils.bounded_wait_from_timeout(timeout, name="timeout")
         self._temperature = temperature
         self._top_p = top_p
         self._max_tokens = max_tokens

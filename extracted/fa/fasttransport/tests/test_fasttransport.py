@@ -1,6 +1,6 @@
 import asyncio, httpx2, json, pytest, sys, time
 from fasttransport.core import AsyncHttpCli, AsyncTransport, HttpCli, ProtocolError, SyncTransport
-from fasttransport.errors import APIError, api_error_from_event, ContextWindowExceededError, model_error, retry_model_call
+from fasttransport.errors import APIError, api_error_from_event, ContextWindowExceededError, model_error, retry_model_call, retry_model_stream
 
 
 def _flaky_handler():
@@ -119,4 +119,13 @@ def test_error_classification_and_retry():
         async def bad_req(): raise APIError('bad request', status_code=400, retryable=False)
         with pytest.raises(APIError, match='bad request'): await retry_model_call(bad_req, retries=2, retry_delay=0)
         with pytest.raises(ValueError, match='retries'): await retry_model_call(flaky, retries=-1)
+
+        attempts = 0
+        async def stream():
+            yield await flaky()
+            raise APIError('lost stream', status_code=503)
+        results = retry_model_stream(stream, retry_delay=0)
+        assert await anext(results)=='ok'
+        with pytest.raises(APIError, match='lost stream'): await anext(results)
+        assert attempts == 2
     asyncio.run(_run())

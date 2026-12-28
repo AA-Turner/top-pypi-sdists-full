@@ -8,9 +8,9 @@ Copyright 2026 Vlad Emelianov
 Usage::
 
     ```python
-    from types_aiobotocore_lakeformation.literals import ApplicationStatusType
+    from types_aiobotocore_lakeformation.literals import AnyResourceSupportedTypesType
 
-    data: ApplicationStatusType = "DISABLED"
+    data: AnyResourceSupportedTypesType = "ALL"
     ```
 """
 
@@ -23,8 +23,10 @@ else:
 
 
 __all__ = (
+    "AnyResourceSupportedTypesType",
     "ApplicationStatusType",
     "ComparisonOperatorType",
+    "ContextAttributeProviderTypeType",
     "CredentialsScopeType",
     "DataLakeResourceTypeType",
     "EnableStatusType",
@@ -41,6 +43,8 @@ __all__ = (
     "PermissionType",
     "PermissionTypeType",
     "QueryStateStringType",
+    "RLSPolicyStatusReasonType",
+    "RLSPolicyStatusType",
     "RegionName",
     "ResourceServiceName",
     "ResourceShareTypeType",
@@ -56,12 +60,15 @@ __all__ = (
 )
 
 
+AnyResourceSupportedTypesType = Literal["ALL", "TABLE"]
 ApplicationStatusType = Literal["DISABLED", "ENABLED"]
 ComparisonOperatorType = Literal[
     "BEGINS_WITH", "BETWEEN", "CONTAINS", "EQ", "GE", "GT", "IN", "LE", "LT", "NE", "NOT_CONTAINS"
 ]
+ContextAttributeProviderTypeType = Literal["IAM", "IDP"]
 CredentialsScopeType = Literal["READ", "READWRITE"]
 DataLakeResourceTypeType = Literal[
+    "ANY_RESOURCE",
     "CATALOG",
     "DATABASE",
     "DATA_LOCATION",
@@ -71,6 +78,7 @@ DataLakeResourceTypeType = Literal[
     "LF_TAG_POLICY_DATABASE",
     "LF_TAG_POLICY_TABLE",
     "TABLE",
+    "USER_DEFINED_FUNCTION",
 ]
 EnableStatusType = Literal["DISABLED", "ENABLED"]
 FieldNameStringType = Literal["LAST_MODIFIED", "RESOURCE_ARN", "ROLE_ARN"]
@@ -94,6 +102,7 @@ PermissionType = Literal[
     "DELETE",
     "DESCRIBE",
     "DROP",
+    "EXECUTE",
     "GRANT_WITH_LF_TAG_EXPRESSION",
     "INSERT",
     "SELECT",
@@ -103,6 +112,8 @@ PermissionTypeType = Literal[
     "CELL_FILTER_PERMISSION", "COLUMN_PERMISSION", "NESTED_CELL_PERMISSION", "NESTED_PERMISSION"
 ]
 QueryStateStringType = Literal["ERROR", "EXPIRED", "FINISHED", "PENDING", "WORKUNITS_AVAILABLE"]
+RLSPolicyStatusReasonType = Literal["REFERENCED_LOOKUP_TABLE_DELETED", "REFERENCED_UDF_DELETED"]
+RLSPolicyStatusType = Literal["INVALID", "VALID"]
 ResourceShareTypeType = Literal["ALL", "FOREIGN"]
 ResourceTypeType = Literal["DATABASE", "TABLE"]
 SearchDatabasesByLFTagsPaginatorName = Literal["search_databases_by_lf_tags"]
@@ -114,22 +125,28 @@ TransactionTypeType = Literal["READ_AND_WRITE", "READ_ONLY"]
 VerificationStatusType = Literal["NOT_VERIFIED", "VERIFICATION_FAILED", "VERIFIED"]
 LakeFormationServiceName = Literal["lakeformation"]
 ServiceName = Literal[
+    "abuse-signal",
     "accessanalyzer",
     "account",
     "account-access",
+    "account-access-runtime",
     "acm",
     "acm-pca",
+    "agent-discovery",
     "agent-registry",
     "agent-registry-control",
     "aiops",
     "amp",
     "amplify",
     "amplifybackend",
+    "amplifygen3",
     "amplifyuibuilder",
     "apigateway",
     "apigatewaymanagementapi",
     "apigatewayv2",
+    "apiportal",
     "appconfig",
+    "appconfigcloudextension",
     "appconfigdata",
     "appfabric",
     "appflow",
@@ -139,18 +156,21 @@ ServiceName = Literal[
     "application-signals",
     "applicationcostprofiler",
     "appmesh",
+    "appmonetization",
     "apprunner",
     "appstream",
     "appsync",
     "arc-region-switch",
     "arc-zonal-shift",
     "artifact",
+    "assurance",
     "athena",
     "auditmanager",
     "autoscaling",
     "autoscaling-plans",
     "b2bi",
     "backup",
+    "backup-external",
     "backup-gateway",
     "backupsearch",
     "batch",
@@ -183,6 +203,7 @@ ServiceName = Literal[
     "cloud9",
     "cloudcontrol",
     "clouddirectory",
+    "cloudextensions",
     "cloudformation",
     "cloudfront",
     "cloudfront-keyvaluestore",
@@ -221,9 +242,14 @@ ServiceName = Literal[
     "connectcases",
     "connecthealth",
     "connectparticipant",
+    "connectscheduling",
+    "context",
+    "continuum",
     "controlcatalog",
     "controltower",
     "cost-optimization-hub",
+    "credentialbroker",
+    "credentialbroker-control",
     "cur",
     "customer-profiles",
     "databrew",
@@ -261,6 +287,7 @@ ServiceName = Literal[
     "elasticache",
     "elasticbeanstalk",
     "elb",
+    "elb-proxy",
     "elbv2",
     "elementalinference",
     "emr",
@@ -404,17 +431,21 @@ ServiceName = Literal[
     "odb",
     "omics",
     "opensearch",
+    "opensearchmemory",
     "opensearchserverless",
     "organizations",
     "osis",
     "outposts",
     "partnercentral-account",
+    "partnercentral-analytics",
     "partnercentral-benefits",
     "partnercentral-channel",
+    "partnercentral-marketing",
     "partnercentral-revenue-measurement",
     "partnercentral-selling",
     "payment-cryptography",
     "payment-cryptography-data",
+    "payments",
     "pca-connector-ad",
     "pca-connector-scep",
     "pcs",
@@ -470,7 +501,9 @@ ServiceName = Literal[
     "sagemaker-a2i-runtime",
     "sagemaker-edge",
     "sagemaker-featurestore-runtime",
+    "sagemaker-gateway-runtime",
     "sagemaker-geospatial",
+    "sagemaker-inference-router-runtime",
     "sagemaker-metrics",
     "sagemaker-runtime",
     "sagemakerjobruntime",
@@ -510,6 +543,7 @@ ServiceName = Literal[
     "sso",
     "sso-admin",
     "sso-oidc",
+    "startups",
     "stepfunctions",
     "storagegateway",
     "sts",

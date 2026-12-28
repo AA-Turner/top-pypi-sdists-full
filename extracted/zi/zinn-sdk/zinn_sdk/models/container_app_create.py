@@ -30,7 +30,8 @@ class ContainerAppCreate:
         custom_domains (list[str] | Unset):
         env (ContainerAppCreateEnv | Unset):
         source (ContainerAppCreateSource | Unset): How the app came to exist. The dashboard sends `readme_button` when
-            the create form was opened by a "Deploy to Zinn®" README button.
+            the create form was opened by a "Deploy to Zinn®" README button, and `builder_<tool>` when the app came from an
+            AI app builder.
     """
 
     name: str

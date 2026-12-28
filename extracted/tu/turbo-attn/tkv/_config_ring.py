@@ -67,11 +67,11 @@ RING_FLAG_SPECS: dict[str, FlagSpec] = {
     ),
     "recent_ring_policy": _spec(
         "TKV_RECENT_RING_POLICY",
-        "fifo",
+        "comb",
         "str",
-        "Retention policy for the s8 ring: 'fifo' (newest W positions, default) or "
-        "'comb' (importance-driven 16-chunk s8 tier: newest W/4 window plus 3W/4 "
-        "SnapKV-seeded, running-mean attention-mass retained pool at equal bytes).",
+        "Retention policy for the s8 ring: 'comb' (default; importance-driven 16-chunk "
+        "s8 tier: newest W/4 window plus 3W/4 SnapKV-seeded, running-mean attention-mass "
+        "retained pool at equal bytes) or 'fifo' (newest W positions).",
         _parse_ring_policy,
     ),
 }

@@ -1,14 +1,13 @@
 """The specs script of the github-issue-triage skill's spec gate"""
 
-import functools
 import json
 import subprocess
 from pathlib import Path
 
-from shipmill import product
-from shipmill.scripts import specs as specs_script
+from shipmill.policy.direction import GoalForm
 
-from .in_process import script_run
+from . import line_files
+from .repo_scripts import script
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "skills" / "github-issue-triage" / "scripts" / "specs.py"
@@ -22,9 +21,8 @@ DECISIONS = (
 
 
 def specs(cwd: Path, *args: str) -> subprocess.CompletedProcess[str]:
-    """`specs.py <args>` run in cwd: its main in this process (#3136); test_script_commands runs
-    the script as a process"""
-    return script_run("specs.py", functools.partial(specs_script.main, cwd=cwd), *args)
+    """`script specs <args>` run on cwd in this process; test_repo_scripts runs the script as a process"""
+    return script(cwd, "specs", *args)
 
 
 def spec(
@@ -433,7 +431,7 @@ def test_s022_11_split_puts_every_build_issue_in_the_milestone_given(tmp_path: P
     assert text.stdout.count("\nmilestone: 1.5.0\n") == 2
     # Without the flag, no build issue has a milestone
     plain = specs(root, "split", "--json", *groups, "7")
-    assert all("milestone" not in i for i in json.loads(plain.stdout)["issues"])
+    assert all(i["milestone"] is None for i in json.loads(plain.stdout)["issues"])
     assert "milestone" not in specs(root, "split", *groups, "7").stdout
     for bad in ("", " 1.5.0", "1.5\n0"):
         out = specs(root, "split", "--milestone", bad, "7")
@@ -462,7 +460,7 @@ def test_split_refuses_a_bad_graph(tmp_path: Path) -> None:
     (root / "docs" / "specs" / "007-dry-run.md").write_text(broken)
     out = specs(root, "split", "7")
     assert out.returncode == 1
-    assert "must pass check before it is split" in out.stderr
+    assert "must pass check before it is split" in out.stdout
 
 
 # A dropped criterion (#219) keeps its id, needs no test, and no build issue delivers it
@@ -670,16 +668,16 @@ def test_s024_6_goals_moved_to_docs_product_are_read_from_their_file(tmp_path: P
     assert "serves G-3, which docs/product.md doesn't list" in specs(root, "check").stdout
     (root / "docs" / "product" / "goals.md").unlink()
     out = specs(root, "check")
-    assert out.returncode == 2
-    assert "'## Goals' moved to docs/product/goals.md, which doesn't exist" in out.stderr
+    assert out.returncode == 1
+    assert "docs/product/goals.md" in out.stdout and "serves" not in out.stdout
 
 
 def test_s024_6_reads_the_same_goals_as_shipmill_product(tmp_path: Path) -> None:
     ours = (ROOT / "docs" / "product.md").read_text()
-    listed = product.read(ROOT).goals
+    listed = line_files.read(ROOT).goals
     goals = [str(item.id) for item in listed]
     # an approved spec serves only a goal still open (S-106-3), so a met or dropped one gets none
-    open_goals = [str(i.id) for i in listed if not (isinstance(i.form, product.GoalForm) and i.form.end is not None)]
+    open_goals = [str(i.id) for i in listed if not (isinstance(i.form, GoalForm) and i.form.end is not None)]
     files = {f"{k:03d}-g.md": serving(spec(f"{k:03d}"), g) for k, g in enumerate(open_goals, 1)}
     root = direction(repo(tmp_path, **files), ours)
     assert specs(root, "check").stdout == ""
@@ -691,7 +689,7 @@ def test_s024_6_reads_the_same_goals_as_shipmill_product(tmp_path: Path) -> None
 def test_s024_6_a_heading_after_a_tab_is_read_as_shipmill_product_reads_it(tmp_path: Path) -> None:
     tabbed = DIRECTION.replace("## Goals\n", "##\tGoals\n")
     root = direction(repo(tmp_path, **{"001-tab.md": serving(spec("001"), "G-3")}), tabbed)
-    assert [str(item.id) for item in product.read(root).goals] == ["G-1", "G-3"]
+    assert [str(item.id) for item in line_files.read(root).goals] == ["G-1", "G-3"]
     assert specs(root, "check").stdout == ""
 
 

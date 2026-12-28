@@ -46,6 +46,25 @@ where
     }
 }
 
+/// Redial a route-only probe after dropping a label an older broker refused
+/// (soldr#5251). Left in place, every later probe spends one of that broker's
+/// spawn attempts on the same refusal.
+pub(super) async fn redial_dropping_refused_env<T, F>(
+    mut dial: impl FnMut() -> F,
+    mut drop_refused: impl FnMut(&str) -> bool,
+) -> std::io::Result<T>
+where
+    F: Future<Output = std::io::Result<T>>,
+{
+    for _ in 1..8 {
+        match dial().await {
+            Err(error) if drop_refused(&error.to_string()) => {}
+            result => return result,
+        }
+    }
+    dial().await
+}
+
 pub(super) async fn establish_session(
     service_name: &str,
     rustc_argv: &[String],
@@ -91,8 +110,9 @@ async fn negotiate_session(
         client_min_protocol: ENVELOPE_VERSION as u32,
         client_max_protocol: ENVELOPE_VERSION as u32,
         service_name: service_name.to_string(),
-        wanted_version: crate::daemon::backend_handle_adoption::SOLDR_DAEMON_SERVICE_VERSION
-            .to_string(),
+        // soldr#5210: an adopted cross-version root owner's route admits only
+        // the owner's version.
+        wanted_version: crate::broker_route_version::wanted_version_for(service_name),
         client_version: env!("CARGO_PKG_VERSION").to_string(),
         request_id: format!("soldr-session-{}", std::process::id()),
         peer_pid: std::process::id(),

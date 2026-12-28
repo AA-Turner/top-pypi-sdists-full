@@ -325,17 +325,19 @@ class RustSampling:
 
     def _policy_fields(self, request):
         engine = self._engine
+        raw_group = str(request.member.traj._kv_cache_group)
         if request.pin is not None:
-            # Its own batch, pinned, without a retained-KV policy.
-            return f"pin\0{request.pin}", request.pin, "", "", ""
+            # Its own batch, pinned, without a retained-KV policy (still carries
+            # trajectory routing_key on InferencePrompt.routing_key).
+            return f"pin\0{request.pin}", request.pin, "", "", raw_group
         if engine.sampling_policy == "trajectory":
             pin = request.pinned_policy_id or ""
-            return pin, pin, "", "", ""
+            return pin, pin, "", "", raw_group
         if not engine._retained_kv:
-            return "", "", "", "", ""
+            return "", "", "", "", raw_group
         anchor = request.kv_anchor_id or ""
         previous = request.previous_policy_id or ""
-        group = str(uuid.UUID(request.member.traj._kv_cache_group))
+        group = str(uuid.UUID(raw_group))
         return f"{anchor}\0{previous}", "", anchor, previous, group
 
     def _sync_context(self, member):

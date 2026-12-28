@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from ipaddress import ip_address
+from typing import Annotated
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -18,9 +19,16 @@ from .compute import (
     NodeKeySource,
     Pricing,
 )
+from .text import NoNul
 
 #: `NodeInventory.ip_addresses` names at most this many addresses.
 MAX_NODE_IP_ADDRESSES = 32
+MAX_NODE_DISKS = 16
+MAX_GPU_CAPABILITIES = 32
+MAX_MISSING_RIGHTS = 16
+
+#: A short name in a facts list (a capability, a missing right).
+FactName = Annotated[str, Field(min_length=1, max_length=64), NoNul]
 
 
 def check_ip_address(value: str) -> str:
@@ -65,6 +73,23 @@ class GpuInventory(BaseModel):
     fabric_cluster_uuid: str | None = Field(default=None, max_length=64)
     #: NVML's clique id is a uint32, so it can exceed a signed 32-bit integer.
     fabric_clique_id: int | None = Field(default=None, ge=0, le=2**32 - 1)
+    # The facts below are sent only to a server whose ack lists `facts` (ReportFeature).
+    power_limit_watts: float | None = Field(default=None, ge=0)
+    pcie_max_generation: int | None = Field(default=None, ge=0)
+    pcie_max_width: int | None = Field(default=None, ge=0)
+    #: Which optional readings this GPU answers.
+    capabilities: list[FactName] = Field(default_factory=list, max_length=MAX_GPU_CAPABILITIES)
+
+
+class DiskFact(BaseModel):
+    """One real disk of the machine. The mount path is shown to its own team only (D34)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    mount: Annotated[str, Field(min_length=1, max_length=64), NoNul]
+    device: Annotated[str, Field(max_length=128), NoNul] | None = None
+    filesystem: Annotated[str, Field(max_length=32), NoNul] | None = None
+    size_bytes: int | None = Field(default=None, ge=0)
 
 
 class NodeInventory(BaseModel):
@@ -84,6 +109,11 @@ class NodeInventory(BaseModel):
     #: that names a machine by its address (Ray's `node_ip`) is matched to its node through them. Empty: an older
     #: daemon, or none read.
     ip_addresses: list[str] = Field(default_factory=list, max_length=MAX_NODE_IP_ADDRESSES)
+    # The facts below are sent only to a server whose ack lists `facts` (ReportFeature).
+    swap_bytes: int | None = Field(default=None, ge=0)
+    disks: list[DiskFact] = Field(default_factory=list, max_length=MAX_NODE_DISKS)
+    #: Rights this install lacks (an older chart), so the page can say why a reading is missing.
+    missing_rights: list[FactName] = Field(default_factory=list, max_length=MAX_MISSING_RIGHTS)
 
     @field_validator("ip_addresses")
     @classmethod

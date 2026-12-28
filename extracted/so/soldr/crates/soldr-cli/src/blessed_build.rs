@@ -1,40 +1,25 @@
-//! soldr#1012 PR 5 — blessed cross-compile sysroot preparation for
-//! `soldr build --target <T>`.
+//! Blessed cross-compile sysroot preparation for `soldr build --target <T>`.
 //!
-//! When `Commands::Build` (soldr#1013) detects a canonical cross-
-//! compile target, this module materializes the per-target sysroot
-//! from the soldr-toolchain catalogue, sets the env vars cargo + cc-rs
-//! + linker tools need, and installs the clang shim ahead of the
-//! system clang on PATH.
+//! Materializes pinned, sha256-verified per-target sysroots from the
+//! soldr-toolchain catalogue, injects the Cargo/cc-rs/linker environment,
+//! and prepends the multicall clang shim to `PATH` unconditionally (no
+//! legacy opt-out; see `docs/TRUST_BOUNDARIES.md`).
 //!
 //! ## Target coverage
 //!
-//! * `*-pc-windows-msvc` — xwin-cache + multicall clang shim (sidesteps
-//!   the ring 0.17.14:563 oversight described in
-//!   [`crate::fetch::xwin_cache`])
-//! * `x86_64-pc-windows-gnu` on Windows x64 hosts - managed
-//!   MinGW-w64 GCC from the soldr-toolchain catalogue, prepended to
-//!   PATH with target-scoped Cargo/cc-rs env.
-//! * `*-apple-darwin` — target-aware Apple SDK provisioning plus
-//!   clang/SDK env injection through
-//!   [`crate::fetch::apple_sdk::ensure_apple_sdk`].
+//! * `*-pc-windows-msvc` — catalogue xwin-cache + multicall clang shim
+//!   ([`crate::fetch::xwin_cache`]).
+//! * `x86_64-pc-windows-gnu` on Windows x64 hosts — managed MinGW-w64 GCC
+//!   and target-scoped Cargo/cc-rs env.
+//! * `*-apple-darwin` — Apple SDK + clang/lld env injection
+//!   ([`crate::fetch::apple_sdk::ensure_apple_sdk`]).
 //!
-//! Linux GNU/musl preparation is layered on by `target_lifecycle`; this
-//! low-level platform module remains responsible for SDK/catalogue families.
-//!
-//! ## There is no opt-out
-//!
-//! `SOLDR_USE_LEGACY_XWIN` / `SOLDR_USE_LEGACY_ZIGBUILD` used to suppress the
-//! blessed prep and fall through to cargo-xwin's or cargo-zigbuild's own live
-//! toolchain download. Both are removed (soldr#2519). The blessed asset is
-//! pinned and sha256-verified per `docs/TRUST_BOUNDARIES.md`; the legacy paths
-//! fetched an unpinned SDK from a third-party CDN, so "diagnostic toggle" was
-//! really "leave the trust boundary". `target_lifecycle.rs` had already
-//! scheduled the Zig half for removal in 0.9.0.
+//! Linux GNU/musl preparation is layered on by `target_lifecycle`.
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
+use crate::core::CommandEnvExt as _;
 use crate::core::{SoldrError, SoldrPaths};
 
 pub(crate) mod darwin_arch;
@@ -100,8 +85,7 @@ impl BlessedPrep {
 
 /// Prepare the blessed sysroot for `target`. Returns `Ok(prep)` on
 /// success; `Ok(BlessedPrep::default())` if `target` doesn't need
-/// any prep (or if the caller opted into legacy via env vars);
-/// `Err(_)` only on actual fetch / extract failures.
+/// any prep; `Err(_)` on fetch/extract failures.
 ///
 /// Caller is responsible for applying `prep.env` and prepending
 /// `prep.shim_path_dir` to `PATH` on the child cargo invocation.
@@ -135,17 +119,12 @@ pub async fn prepare(
         let shim_dir = install_clang_shim(paths)?;
         prep.shim_path_dir = Some(shim_dir);
 
-        // Now try to materialize xwin-cache too. If the catalogue row
-        // for this arch is ingested, we set XWIN_CACHE_DIR so cargo-
-        // xwin transparently uses our cache instead of triggering a
-        // fresh live download, AND we inject the `/imsvc` include flags
-        // + `/LIBPATH:` linker args via `CFLAGS_<t>` / `CXXFLAGS_<t>` /
-        // `CARGO_TARGET_<T>_RUSTFLAGS` so the blessed path works
-        // natively without cargo-xwin in the loop (soldr#1036 — make
-        // soldr build a true cargo-xwin replacement, not just a wrapper
-        // that delegates to it). On a transient catalogue failure,
-        // `soldr build` can still fall through to cargo-xwin's live SDK
-        // download; nextest archive callers require this cache explicitly.
+        // Materialize the catalogue xwin-cache alongside managed LLVM. On
+        // success, configure_msvc_sdk sets `XWIN_CACHE_DIR` and injects the
+        // `/imsvc` include flags and `/LIBPATH:` linker args natively
+        // (soldr#1036). On catalogue failure, `configure_msvc_sdk` logs a
+        // warning and continues without `XWIN_CACHE_DIR` (requiring caller-
+        // supplied MSVC SDK env while keeping the clang shim active).
         let (llvm_result, xwin_result) = kernal_api::rt::tokio::join!(
             crate::fetch::ensure_llvm_toolchain(paths),
             crate::fetch::xwin_cache::ensure_xwin_cache(paths, target_triple)
@@ -186,15 +165,15 @@ pub async fn prepare(
     }
 
     // ------------------------------ Apple Darwin -----------------------------
-    if target_triple.ends_with("-apple-darwin") {
+    if crate::core::TargetTriple::from_triple(target_triple)
+        .is_ok_and(crate::core::TargetTriple::is_darwin)
+    {
         // soldr is a bootstrapping tool: it must provision the cross
         // toolchain itself, never lean on a host `apt install clang lld
         // llvm`. The darwin arm sets AR=llvm-ar / RANLIB=llvm-ranlib /
         // CC=clang / linker=clang -fuse-ld=lld — put the managed LLVM
         // binutils (from zackees/clang-tool-chain-bins) on PATH so those
-        // resolve on a bare Linux runner. (msvc gets LLVM via its
-        // downstream `cargo xwin` subcommand; darwin dispatches to plain
-        // cargo, so without this it never gets llvm-ar — soldr#1309.)
+        // resolve on a bare Linux runner (soldr#1309).
         let managed_llvm_available = ensure_llvm_on_path(paths, &mut prep, target_triple).await;
 
         // Rust's packed Darwin debuginfo invokes `dsymutil` after linking.
@@ -326,8 +305,7 @@ pub async fn prepare(
             }
             Err(e) => {
                 eprintln!("soldr build: apple SDK unavailable for {target_triple}: {e}");
-                // Don't hard-fail; zigbuild may still locate an SDK
-                // via cargo-zigbuild's own mechanism.
+                // Don't hard-fail; a caller-supplied SDKROOT may still satisfy the build.
             }
         }
     }
@@ -358,19 +336,20 @@ fn configure_msvc_sdk(
     target_triple: &str,
     target_u: &str,
     target_u_upper: &str,
-    xwin_result: Result<PathBuf, SoldrError>,
+    xwin_result: Result<crate::core::BundleLocation, SoldrError>,
     resource: &std::path::Path,
 ) -> Result<(), SoldrError> {
     match xwin_result {
-        Ok(cache_dir) => {
-            prep.xwin_cache_dir = Some(cache_dir.clone());
+        Ok(xwin_location) => {
+            let cache_dir = xwin_location.as_path();
+            prep.xwin_cache_dir = Some(cache_dir.to_path_buf());
             prep.env.push((
                 crate::fetch::xwin_cache::XWIN_CACHE_DIR_ENV_VAR.to_string(),
                 cache_dir.to_string_lossy().into_owned(),
             ));
 
             // cc-rs forwards these flags to the target's clang-cl (soldr#1036).
-            let cflags = xwin_msvc_resource_cflags(&cache_dir, resource);
+            let cflags = xwin_msvc_resource_cflags(&xwin_location, resource);
             if !cflags.is_empty() {
                 prep.env
                     .push((format!("CFLAGS_{target_u}"), cflags.clone()));
@@ -379,8 +358,10 @@ fn configure_msvc_sdk(
 
             // Read the caller's CRT policy at dispatch (soldr#2794).
             let linkage = requested_crt_linkage(target_triple);
-            let mut link_args = xwin_msvc_link_args(&cache_dir, target_triple, linkage)?;
-            if target_triple == "x86_64-pc-windows-msvc" {
+            let mut link_args = xwin_msvc_link_args(&xwin_location, target_triple, linkage)?;
+            if crate::core::TargetTriple::from_triple(target_triple).ok()
+                == Some(crate::core::TargetTriple::X86_64_PC_WINDOWS_MSVC)
+            {
                 link_args.push_str(&format!(
                     " -C link-arg={}",
                     resource
@@ -398,9 +379,8 @@ fn configure_msvc_sdk(
         Err(e) => {
             eprintln!("soldr build: catalogue xwin-cache unavailable for {target_triple}: {e}");
             eprintln!(
-                "soldr build: continuing without XWIN_CACHE_DIR — \
-                     cargo-xwin's live download will produce the SDK \
-                     (clang shim is still active for ring's compile fix)"
+                "soldr build: continuing without catalogue XWIN_CACHE_DIR — \
+                     caller-supplied MSVC SDK env required (clang shim remains active)"
             );
         }
     }
@@ -427,8 +407,6 @@ fn darwin_should_use_lld(managed_llvm_available: bool) -> bool {
     managed_llvm_available
         || crate::platform::host::facts::os() == crate::platform::host::facts::HostOs::Linux
 }
-
-const SOLDR_DSYMUTIL_ENV_VAR: &str = "SOLDR_DSYMUTIL";
 
 fn dsymutil_override_dir() -> Option<PathBuf> {
     crate::core::EnvKey::SoldrDsymutil
@@ -490,22 +468,39 @@ fn ensure_dsymutil_on_path(prep: &mut BlessedPrep) -> Result<(), SoldrError> {
     .ok()
     .and_then(|manifest| manifest.channel);
     crate::core::forbid_toolchain_install_tripwire("rustup component add llvm-tools-preview")?;
-    let mut command = Command::new(crate::binaries::rustup_binary());
-    command.args(["component", "add", "llvm-tools-preview"]);
-    if let Some(channel) = channel.as_deref() {
-        command.args(["--toolchain", channel]);
-    }
-    crate::core::apply_implicit_toolchain_homes(&mut command, None);
-    // reason: only stdout is discarded; rustup reports progress and every error on
-    // stderr, which stays attached to the terminal, and the exit status is checked.
-    #[cfg_attr(dylint_lib = "soldr_dylints", allow(ban_swallowed_child_stdio))]
-    command.stdout(Stdio::null());
+    let rustup = crate::binaries::rustup_binary();
+    let selector = channel
+        .as_deref()
+        .map(crate::core::tools::rustup::ToolchainSelector::parse)
+        .transpose()
+        .map_err(|error| SoldrError::InvalidConfiguration {
+            message: format!("invalid toolchain channel: {error}"),
+        })?;
+    let component = crate::core::tools::rustup::RustupComponent::parse("llvm-tools-preview")
+        .map_err(|error| SoldrError::InvalidConfiguration {
+            message: format!("invalid rustup component: {error}"),
+        })?;
+    let home = crate::toolchain::effective_rustup_home();
     // soldr#4836: under the lock of the home this child mutates.
-    let home = crate::toolchain_funnel::command_home(&command);
     let status = crate::toolchain_funnel::with_command_home_lock(
         home,
         "rustup component add llvm-tools-preview",
-        |_guard| {
+        |guard| {
+            let mut command = crate::core::tools::rustup::Rustup::new(&rustup).render_mutation(
+                guard,
+                None,
+                crate::core::tools::rustup::MutationRequest::ComponentAdd {
+                    toolchain: selector,
+                    component,
+                },
+            );
+            crate::core::apply_implicit_toolchain_homes(&mut command, None);
+            command.env_key(crate::core::EnvKey::RustupHome, guard.home());
+            crate::rustup_origin::route(&mut command);
+            // reason: only stdout is discarded; rustup reports progress and every error on
+            // stderr, which stays attached to the terminal, and the exit status is checked.
+            #[cfg_attr(dylint_lib = "soldr_dylints", allow(ban_swallowed_child_stdio))]
+            command.stdout(Stdio::null());
             crate::platform::wait::status_for(&mut command, crate::platform::wait::LONG_CHILD)
                 .map_err(|error| {
                     SoldrError::Other(format!(
@@ -549,11 +544,11 @@ fn find_dsymutil_in_rustup() -> Option<PathBuf> {
 }
 
 /// Env var that opts out of the managed cmake/ninja injection and
-/// leaves cmake resolution to the system PATH. Set to any non-empty
-/// value (other than `"0"`) to trigger. Unlike the removed
-/// `SOLDR_USE_LEGACY_{XWIN,ZIGBUILD}` toggles, this one stays inside the
-/// trust boundary: it selects a system cmake rather than an unpinned
-/// third-party SDK download.
+/// leaves cmake resolution to the system PATH. Set to a truthy value
+/// (`1`/`true`/`yes`/`on`, parsed via `crate::core::flag_value`) to
+/// trigger. Unlike the removed `SOLDR_USE_LEGACY_{XWIN,ZIGBUILD}`
+/// toggles, this one stays inside the trust boundary: it selects a
+/// system cmake rather than an unpinned third-party SDK download.
 pub const USE_SYSTEM_CMAKE_ENV_VAR: &str = "SOLDR_USE_SYSTEM_CMAKE";
 
 fn system_cmake_opt_out() -> bool {
@@ -770,8 +765,9 @@ fn log_cmake_unavailable(tool: &str, host: &str, err: &SoldrError) {
 }
 
 /// Env var that opts out of the entire `*-sys` catalogue-substitution
-/// path and falls through to each crate's vendored compile. Set to any
-/// non-empty value (other than `"0"`) to trigger. Unlike the removed
+/// path and falls through to each crate's vendored compile. Set to a
+/// truthy value (`1`/`true`/`yes`/`on`, parsed via
+/// `crate::core::flag_value`) to trigger. Unlike the removed
 /// `SOLDR_USE_LEGACY_{XWIN,ZIGBUILD}` toggles, this one stays inside the
 /// trust boundary: it falls back to each crate's own vendored source
 /// rather than to an unpinned third-party SDK download.
@@ -903,9 +899,9 @@ fn log_sys_unavailable(lib_name: &str, target_triple: &str, err: &SoldrError) {
 }
 
 fn should_prepare_xwin_for_target(target_triple: &str) -> bool {
-    target_triple
-        .to_ascii_lowercase()
-        .ends_with("-pc-windows-msvc")
+    let lower = target_triple.to_ascii_lowercase();
+    crate::core::TargetTriple::from_triple(&lower)
+        .is_ok_and(crate::core::TargetTriple::is_windows_msvc)
         && crate::platform::host::facts::os() == crate::platform::host::facts::HostOs::Linux
 }
 

@@ -15,25 +15,32 @@ _CU_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "_cuda_page_
 _NAME = "tq_page_metadata_v5"
 
 _CPP_SRC = r"""
+#include "_tkv_aux_host.h"
+void tkv_page_meta_inproc(const void** k);
+namespace {
+const tkv_aux::PageMetaKernels& _pm_stubs() {
+    static const tkv_aux::PageMetaKernels* v = [] {
+        auto* k = new tkv_aux::PageMetaKernels;
+        tkv_page_meta_inproc(k->k);
+        k->stubs = true;
+        k->file = "tq_page_metadata (in process)";
+        return k;
+    }();
+    return *v;
+}
+}  // namespace
 void compute_decode_plan(
-    torch::Tensor indptr,
-    torch::Tensor lpl,
-    torch::Tensor plan,
-    int batch_size,
-    int page_size,
-    int num_splits
-);
+    torch::Tensor indptr, torch::Tensor lpl, torch::Tensor plan,
+    int batch_size, int page_size, int num_splits) {
+    tkv_aux::compute_decode_plan(_pm_stubs(), indptr, lpl, plan, batch_size, page_size, num_splits);
+}
 void compute_page_metadata(
-    torch::Tensor seq_lens,
-    torch::Tensor block_table,
-    torch::Tensor indptr,
-    torch::Tensor indices,
-    torch::Tensor lpl,
-    int batch_size,
-    int page_size,
-    c10::optional<torch::Tensor> plan_opt,
-    int num_splits
-);
+    torch::Tensor seq_lens, torch::Tensor block_table, torch::Tensor indptr,
+    torch::Tensor indices, torch::Tensor lpl, int batch_size, int page_size,
+    c10::optional<torch::Tensor> plan_opt, int num_splits) {
+    tkv_aux::compute_page_metadata(_pm_stubs(), seq_lens, block_table, indptr, indices, lpl,
+                                   batch_size, page_size, plan_opt, num_splits);
+}
 """
 _FUNCTIONS = ["compute_page_metadata", "compute_decode_plan"]
 

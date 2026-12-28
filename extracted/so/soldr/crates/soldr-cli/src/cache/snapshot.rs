@@ -155,7 +155,7 @@ async fn run_capture(
     let started = Instant::now();
     let paths = SoldrPaths::new()?;
     let workspace = resolve_workspace(workspace)?;
-    let identity = workspace_identity(&workspace);
+    let identity = workspace_identity(&workspace).await;
 
     crate::save_load::quiesce_embedded_daemon(&paths, "soldr cache snapshot capture")
         .map_err(SoldrError::Other)?;
@@ -337,7 +337,7 @@ struct SelectedRestore {
     ancestor_distance: Option<u32>,
 }
 
-fn select_restore_target(
+async fn select_restore_target(
     source: super::snapshot_remote::ResolvedRestoreSource,
     paths: &SoldrPaths,
     workspace: &Path,
@@ -377,8 +377,10 @@ fn select_restore_target(
             }))
         }
         super::snapshot_remote::ResolvedRestoreSource::None => {
-            let ancestors = first_parent_ancestors(workspace, MAX_FIRST_PARENT_ANCESTORS);
-            let branches = branch_lineage(workspace);
+            let (ancestors, branches) = kernal_api::rt::tokio::join!(
+                first_parent_ancestors(workspace, MAX_FIRST_PARENT_ANCESTORS),
+                branch_lineage(workspace),
+            );
             let resolved = ledger.resolve_best(
                 bases_dir,
                 &ResolveQuery {
@@ -414,7 +416,7 @@ async fn run_restore(
     let started = Instant::now();
     let paths = SoldrPaths::new()?;
     let workspace = resolve_workspace(workspace)?;
-    let identity = workspace_identity(&workspace);
+    let identity = workspace_identity(&workspace).await;
     let ledger = SnapshotLedger::open_for_paths(&paths)?;
     let bases_dir = snapshot_bases_dir(&paths);
     let now_ms = current_unix_ms();
@@ -430,7 +432,8 @@ async fn run_restore(
 
     let Some(selected) = select_restore_target(
         source, &paths, &workspace, &identity, &ledger, &bases_dir, now_ms,
-    )?
+    )
+    .await?
     else {
         let elapsed_ms = started.elapsed().as_millis() as u64;
         return emit_restore_output(
@@ -864,23 +867,27 @@ struct WorkspaceIdentity {
     parent_shas: Vec<String>,
     tree_hash: String,
     toolchain_hash: String,
-    target_triple: String,
+    target_triple: crate::core::TargetSpec,
     lockfile_hash: String,
     compat_key: String,
 }
 
-fn workspace_identity(workspace: &Path) -> WorkspaceIdentity {
-    let repo = origin_url(workspace).unwrap_or_else(|| workspace.to_string_lossy().into_owned());
-    let branch = current_branch_name(workspace).unwrap_or_default();
-    let head = head_commit_and_tree(workspace);
+async fn workspace_identity(workspace: &Path) -> WorkspaceIdentity {
+    let (repo_opt, branch_opt, head) = kernal_api::rt::tokio::join!(
+        origin_url(workspace),
+        current_branch_name(workspace),
+        head_commit_and_tree(workspace),
+    );
+    let repo = repo_opt.unwrap_or_else(|| workspace.to_string_lossy().into_owned());
+    let branch = branch_opt.unwrap_or_default();
     let (commit_sha, tree_hash, parent_shas) = match head {
         Some(info) => (info.commit_sha, info.tree_hash, info.parent_shas),
         None => (String::new(), String::new(), Vec::new()),
     };
     let target_triple = TargetTriple::detect_in_dir(workspace)
-        .map(|t| t.to_string())
-        .unwrap_or_else(|_| "unknown".to_string());
-    let toolchain_hash = compute_toolchain_hash(workspace);
+        .map(crate::core::TargetSpec::from)
+        .unwrap_or_else(|_| crate::core::TargetSpec::from_stored("unknown"));
+    let toolchain_hash = compute_toolchain_hash(workspace).await;
     let lockfile_hash = compute_lockfile_hash(workspace);
     let zccache_compat = backend::compatibility();
     let compat_key = compute_compat_key(
@@ -909,7 +916,7 @@ fn resolve_workspace(workspace: Option<PathBuf>) -> Result<PathBuf, SoldrError> 
     }
 }
 
-fn compute_toolchain_hash(workspace: &Path) -> String {
+async fn compute_toolchain_hash(workspace: &Path) -> String {
     let mut hasher = Sha256Hasher::new();
     hasher.update(b"soldr-snapshot-toolchain-v1\n");
     if let Ok(manifest) = read_rust_toolchain_manifest(workspace) {
@@ -921,13 +928,12 @@ fn compute_toolchain_hash(workspace: &Path) -> String {
     }
     let rustc =
         probe_toolchain_binary("rustc", Some(workspace)).unwrap_or_else(|| PathBuf::from("rustc"));
-    if let Ok(out) = soldr_platform::wait::output_for(
-        std::process::Command::new(rustc).arg("-V"),
-        soldr_platform::wait::PROBE,
-    ) {
-        if out.status.success() {
-            hasher.update(&out.stdout);
-        }
+    if let Ok(version) = crate::core::tools::rustc::Rustc::new(&rustc)
+        .version_line()
+        .await
+    {
+        hasher.update(version.as_str().as_bytes());
+        hasher.update(b"\n");
     }
     hex_lower(hasher.finalize().as_bytes())
 }

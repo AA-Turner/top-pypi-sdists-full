@@ -72,6 +72,10 @@ class ActionExecutionResult(RuntimeModel):
     )
     # Recorded activity flag for the next call; omitted from serialized state.
     completion_history_mode: CompletionHistoryMode | None = Field(default=None, exclude=True)
+    # The image limit named by the provider's refusal of the agent's request, which the
+    # Session lowers its own limit to. Not saved: a replayed Workflow reads it again from
+    # the call's result.
+    refused_image_limit: int | None = Field(default=None, exclude=True)
 
 
 __all__ = [

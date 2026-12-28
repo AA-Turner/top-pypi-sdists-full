@@ -28,6 +28,7 @@ impl Context {
     }
 
     /// The adapter claiming `args`, if it is a pure check.
+    #[expect(clippy::wildcard_enum_match_arm, reason = "baseline, soldr#5136")]
     pub fn profile_for(&self, args: &[String]) -> Option<&profiles::Profile> {
         match profiles::match_invocation(&self.profiles, args) {
             Match::Check(profile) => Some(profile),
@@ -50,7 +51,7 @@ impl Context {
         }
         let cargo = crate::binaries::resolve_toolchain_binary("cargo")
             .map_err(|err| format!("cannot resolve cargo: {err}"))?;
-        let mut command = build_derive_crates_metadata_command(&cargo, args, cwd);
+        let mut command = metadata_command(&cargo, args, cwd);
         let output = crate::core::command_output_with_timeout_duration(
             &mut command,
             "verdict cargo metadata",
@@ -111,31 +112,30 @@ impl Context {
     }
 }
 
-fn build_derive_crates_metadata_command(
-    cargo: &Path,
-    args: &[String],
-    cwd: &Path,
-) -> std::process::Command {
-    use crate::core::CommandEnvExt as _;
-    let mut command = std::process::Command::new(cargo);
-    command
-        .args([
-            "metadata",
-            "--no-deps",
-            "--format-version",
-            "1",
-            "--offline",
-        ])
-        .args(super::crates::metadata_selector(args))
-        .current_dir(cwd);
+pub(super) fn metadata_command(cargo: &Path, args: &[String], cwd: &Path) -> std::process::Command {
+    let selector = super::crates::metadata_selector(args);
+    let manifest_path = selector.windows(2).find_map(|pair| {
+        (pair[0] == "--manifest-path").then(|| std::path::PathBuf::from(&pair[1]))
+    });
+    let mut command =
+        crate::core::tools::cargo::Cargo::with_options(crate::core::tools::cargo::CargoOptions {
+            executable: crate::core::tools::cargo::CargoExecutable::Path(cargo),
+            env_kind: crate::core::tools::cargo::CargoEnvKind::Probe {
+                scrub_rustflags: true,
+            },
+            working_dir: Some(cwd),
+            ..crate::core::tools::cargo::CargoOptions::default()
+        })
+        .render_request(crate::core::tools::cargo::CargoRequest::Metadata(
+            crate::core::tools::cargo::MetadataRequest {
+                no_deps: true,
+                offline: crate::core::tools::cargo::OfflinePolicy::Offline,
+                manifest_path: manifest_path.as_deref(),
+                ..crate::core::tools::cargo::MetadataRequest::default()
+            },
+        ));
     crate::binaries::apply_resolved_toolchain_homes(&mut command, cargo);
     crate::toolchain_dir_name::carry_toolchain_into_probe(&mut command, cwd);
-    command
-        .env_remove_key(crate::core::EnvKey::RustcWrapper)
-        .env_remove_key(crate::core::EnvKey::RustcWorkspaceWrapper)
-        .env_remove_key(crate::core::EnvKey::CargoEncodedRustflags)
-        .env_remove_key(crate::core::EnvKey::Rustflags)
-        .env_remove_key(crate::core::EnvKey::SoldrPorcelain);
     command
 }
 
@@ -144,26 +144,25 @@ mod tests {
     use super::*;
 
     #[test]
-    fn verdict_metadata_command_scrubs_wrappers_rustflags_and_porcelain() {
-        let cmd = build_derive_crates_metadata_command(
-            Path::new("/usr/bin/cargo"),
-            &["clippy".into(), "--workspace".into()],
-            Path::new("."),
-        );
-        let envs: std::collections::HashMap<_, _> = cmd.get_envs().collect();
+    fn metadata_command_scrubs_porcelain_rustflags_and_wrapper_mirror() {
+        let cmd = metadata_command(Path::new("cargo"), &["check".to_string()], Path::new("."));
+        let envs: std::collections::HashMap<_, _> = cmd
+            .get_envs()
+            .map(|(k, v)| (k.to_owned(), v.map(ToOwned::to_owned)))
+            .collect();
         for key in [
-            crate::core::EnvKey::RustcWrapper,
-            crate::core::EnvKey::RustcWorkspaceWrapper,
-            crate::core::EnvKey::CargoEncodedRustflags,
-            crate::core::EnvKey::Rustflags,
-            crate::core::EnvKey::SoldrPorcelain,
+            "SOLDR_PORCELAIN",
+            "RUSTC_WRAPPER",
+            "SOLDR_EFFECTIVE_RUSTC_WRAPPER",
+            "RUSTC_WORKSPACE_WRAPPER",
+            "CARGO_ENCODED_RUSTFLAGS",
+            "RUSTFLAGS",
         ] {
-            assert_eq!(
-                envs.get(std::ffi::OsStr::new(key.name())),
-                Some(&None),
-                "verdict cargo metadata probe must remove {}",
-                key.name()
-            );
+            assert_eq!(envs.get(std::ffi::OsStr::new(key)), Some(&None));
         }
+        assert_eq!(
+            envs.get(std::ffi::OsStr::new("SOLDR_EFFECTIVE_RUSTC_WRAPPER_ORIGIN")),
+            Some(&Some(std::ffi::OsString::from("disabled")))
+        );
     }
 }

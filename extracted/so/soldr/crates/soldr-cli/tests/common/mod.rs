@@ -1,11 +1,10 @@
 //! Shared helpers for the `cli_*` integration test binaries. Each binary
-//! pulls in `mod common;`; `#![allow(dead_code)]` silences unused-helper warnings on a
-//! per-binary basis without sprinkling allows over individual helpers. The
-//! same situation applies to imports: some integration binaries use
-//! `serde_json::Value` / `std::io::Write` / `Duration` / `Instant`, others
-//! don't — `#![allow(unused_imports)]` keeps the common-helpers pattern
-//! working under `-D warnings`.
-#![allow(dead_code, unused_imports)]
+//! pulls in `mod common;`; inner allows silence per-binary unused helpers/imports.
+#![allow(
+    dead_code,
+    unused_imports,
+    reason = "shared across integration test binaries that each use a subset of helpers"
+)]
 
 use soldr_cli::core::CommandEnvExt as _;
 mod clippy_tools;
@@ -38,17 +37,6 @@ static TEMP_DIR_COUNTER: AtomicU64 = AtomicU64::new(0);
 static ALIAS_LOCK: Mutex<()> = Mutex::new(());
 static MATERIALIZED_ALIAS_PAIRS: Mutex<Vec<(PathBuf, PathBuf)>> = Mutex::new(Vec::new());
 
-/// Resolve the soldr binary path for tests. Prefers the `SOLDR_BIN`
-/// env var so a runner that downloaded a pre-built artifact can point
-/// the tests at it; falls back to `env!("CARGO_BIN_EXE_soldr")` so
-/// local `cargo test` keeps working without setup.
-///
-/// soldr#1039 / #1038 phase 1: `env!` expands at compile time, baking
-/// the build-machine's absolute path into the test binary. On a target
-/// runner that downloaded the test artifact from a Linux builder,
-/// that path doesn't exist. This helper centralizes the lookup so
-/// production CI can set `SOLDR_BIN` explicitly without touching any
-/// test code.
 /// soldr#1766: integration fixtures build in bare temp workspaces that
 /// deliberately carry no `rust-toolchain.toml`, and the pin search walks
 /// ancestors, which cannot reach one from under the OS temp dir.
@@ -76,6 +64,10 @@ fn allow_unpinned_fixtures() {
     });
 }
 
+/// Resolve the soldr binary path for tests. Prefers the `SOLDR_BIN`
+/// env var so a runner that downloaded a pre-built artifact can point
+/// the tests at it; falls back to `env!("CARGO_BIN_EXE_soldr")` so
+/// local `cargo test` keeps working without setup (soldr#1039).
 pub(crate) fn soldr_bin() -> PathBuf {
     allow_unpinned_fixtures();
     let soldr = soldr_cli::core::EnvKey::SoldrBin
@@ -96,9 +88,8 @@ pub(crate) fn cargo_bin() -> std::ffi::OsString {
 }
 
 /// Companion to `soldr_bin` for tests that need the daemon binary.
-/// Prefers `SOLDR_DAEMON_BIN`; falls back to the in-crate compile-time
-/// path. soldr#1039.
-#[allow(dead_code)]
+/// Prefers `SOLDR_DAEMON_BIN`; falls back to the multicall `soldr-daemon`
+/// runtime alias materialized next to `soldr_bin()`.
 pub(crate) fn soldr_daemon_bin() -> PathBuf {
     if let Some(p) = soldr_cli::core::EnvKey::SoldrDaemonBin.get_os() {
         return PathBuf::from(p);
@@ -150,39 +141,9 @@ fn materialize_runtime_alias(soldr: &Path, stem: &str) {
 
 /// Whether `left` and `right` already hold the same bytes.
 ///
-/// # The identity short-circuit (soldr#3168)
-///
-/// `materialize_runtime_alias` creates the alias with `std::fs::hard_link`, so
-/// in the steady state these two paths are **the same file**:
-///
-/// ```text
-/// $ stat -c 'ino=%i nlink=%h %n' target/debug/soldr target/debug/soldr-daemon
-/// ino=11042743 nlink=35 target/debug/soldr
-/// ino=11042743 nlink=35 target/debug/soldr-daemon
-/// ```
-///
-/// Without the check below this reads 110 MB twice -- 220 MB -- to conclude a
-/// file equals itself, and it does so once per test **process**: the
-/// `MATERIALIZED_ALIAS_PAIRS` memo above is per-process, and nextest gives
-/// every test its own. Measured at ~24 ms per test on a warm page cache.
-///
-/// `soldr_platform::fs::identity::same_file` answers that in O(1) and is
-/// strictly *more* correct than the byte scan for this caller's question: two
-/// paths to one inode cannot disagree, and the scan only ever confirmed that
-/// the long way round. It already existed -- the host-specific comparison
-/// belongs behind the `soldr-platform` boundary, not in a test helper.
-///
-/// The byte comparison stays as the fallback, which is the case it was written
-/// for -- a distinct file whose contents may or may not match.
-///
-/// # Honest scope
-///
-/// soldr#3168 first measured this as a 15.7% suite win and that was wrong: a
-/// cold-vs-warm comparison, where page-cache warming accounted for nearly all
-/// of it. A warm-vs-warm A/B/A put the real effect at ~1.4%, inside run-to-run
-/// noise on a 16-core box. It is kept because it is O(1) replacing O(size) and
-/// because a 4-vCPU CI runner is the case the local measurement flatters, not
-/// because the local number justifies it.
+/// Short-circuits in O(1) via `soldr_platform::fs::identity::same_file` for
+/// hard-linked runtime aliases (soldr#3168), falling back to a streaming byte
+/// comparison when the two paths refer to distinct files.
 pub(crate) fn files_equal(left: &Path, right: &Path) -> bool {
     if soldr_platform::fs::identity::same_file(left, right) {
         return true;
@@ -223,7 +184,6 @@ pub(crate) fn files_equal(left: &Path, right: &Path) -> bool {
 }
 
 /// Resolve the runtime checkout used by source-coupled archived tests.
-#[allow(dead_code)]
 pub(crate) fn workspace_root() -> PathBuf {
     if let Some(path) = soldr_cli::core::EnvKey::SoldrTestWorkspaceRoot.get_os() {
         return PathBuf::from(path);
@@ -244,16 +204,14 @@ pub(crate) fn workspace_root() -> PathBuf {
         .to_path_buf()
 }
 
-#[allow(dead_code)]
 pub(crate) fn crate_root() -> PathBuf {
     workspace_root().join("crates").join("soldr-cli")
 }
 
 /// Resolve the test-fixtures directory. Prefers `SOLDR_TEST_FIXTURES_DIR`
 /// (set by the cross-build CI when fixtures are packaged separately
-/// from the test binary); falls back to `<CARGO_MANIFEST_DIR>/tests/fixtures`
-/// for local-dev. soldr#1040 / #1038 phase 2.
-#[allow(dead_code)]
+/// from the test binary); falls back to `<crate_root>/tests/fixtures`
+/// via [`workspace_root`].
 pub(crate) fn fixtures_dir() -> PathBuf {
     if let Some(p) = soldr_cli::core::EnvKey::SoldrTestFixturesDir.get_os() {
         return PathBuf::from(p);
@@ -695,7 +653,10 @@ pub(crate) fn discovered_embedded_zccache_store(cache_root: &Path) -> PathBuf {
                 && path
                     .file_name()
                     .and_then(|name| name.to_str())
-                    .is_some_and(|name| name.starts_with("embedded-v1-soldr-daemon-"))
+                    .is_some_and(|name| {
+                        name.starts_with("embedded-v1-schema-")
+                            || name.starts_with("embedded-v1-soldr-daemon-")
+                    })
         })
         .collect();
     routes.sort();
@@ -2138,40 +2099,15 @@ fn retry_while_text_file_busy<T>(
     }
 }
 
-/// Spawn a command whose program was just materialized by this test run.
+/// Spawn a command whose program was just materialized by this test run,
+/// retrying Linux `ETXTBSY` (`ExecutableFileBusy`, soldr#2854).
 ///
-/// soldr#2854: staging an executable and immediately spawning it intermittently
-/// fails on Linux with
-///
-/// ```text
-/// Os { code: 26, kind: ExecutableFileBusy, message: "Text file busy" }
-/// ```
-///
-/// The window is Rust's fork -> exec gap. Between the two the child holds a
-/// copy of every descriptor the parent had -- `CLOEXEC` only takes effect *at*
-/// exec -- so while one thread is still inside `fs::copy` with a write
-/// descriptor open, another thread's forked child transiently holds that
-/// descriptor too, and the kernel refuses to exec a file anybody can write.
-///
-/// ## Why this retries instead of staging more carefully
-///
-/// The tidier fix is to materialize to a sibling and rename into place, which
-/// this repo already does in `materialize_runtime_alias` and `isolated_daemon`.
-/// It was measured and **it does not close this window** -- rename republishes
-/// the *same inode* the write descriptor refers to. Under a stress harness of
-/// 40 rounds x 16 threads on the Linux runner:
-///
-/// ```text
-/// plain copy (before)          ETXTBSY = 97
-/// copy aside + atomic rename   ETXTBSY = 66
-/// bounded retry                ETXTBSY =  0
-/// ```
-///
-/// Recorded so the better-reading fix is not proposed again on its looks.
-///
-/// Only the busy condition is retried. Every other spawn failure returns
-/// immediately and unchanged, so a missing binary still fails fast with its own
-/// diagnostic.
+/// Between another thread's `fork()` and `exec()` (before `CLOEXEC` closes
+/// descriptors), the child transiently inherits any open write FD held by a
+/// concurrent `fs::copy`, causing the kernel to reject `exec` with `ETXTBSY`.
+/// Atomic sibling rename does not close this window because rename republishes
+/// the same inode still referenced by that write FD; bounded retry eliminates
+/// it. Only `ETXTBSY` is retried — all other spawn errors return immediately.
 pub fn spawn_staged(command: &mut Command) -> std::io::Result<std::process::Child> {
     retry_while_text_file_busy(|| command.spawn())
 }

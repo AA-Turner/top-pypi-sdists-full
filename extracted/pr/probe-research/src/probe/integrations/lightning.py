@@ -124,6 +124,7 @@ import probe
 from probe.sdk import fluent
 from probe.sdk.guard import Guard, guard_hooks
 from probe.sdk.artifact import hashing
+from probe.sdk.hardware.wiring import watch_checkpoint_disk
 from probe.foundation.safe_warn import safe_warn
 from probe.sdk.settings.settings import env_run_id as _env_run_id
 
@@ -332,6 +333,7 @@ class ProbeLogger(Logger):
                 self._run = self._client_for_copy().attach_run(
                     self._run_id, heartbeat=False, write_epoch=self._write_epoch
                 )
+                watch_checkpoint_disk(self._run._client, self._run, self._init_kwargs.get("hw"))
             else:
                 active = probe.active_run()
                 if active is not None and active.id in _LOGGER_RUNS:

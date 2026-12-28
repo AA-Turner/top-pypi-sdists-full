@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import logging
 import re
+from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
@@ -294,6 +295,18 @@ async def _detect_conflict(service, url: str, kb: str | None, cfg: dict) -> dict
 _TRANSCRIPT_NAME_RE = None
 
 
+def _transcript_document(path: Path) -> dict:
+    from agntspace.vault.reader import load_frontmatter
+
+    content = path.read_text(encoding="utf-8", errors="replace")
+    meta, _ = load_frontmatter(content)
+    playback = {
+        key: meta[key] for key in ("source_url", "media_path")
+        if isinstance(meta.get(key), str)
+    }
+    return {"path": str(path), "content": content, "playback": playback}
+
+
 @router.get("/transcripts/{kb}/{filename}")
 async def get_transcript_by_name(request: Request, kb: str, filename: str) -> dict:
     """A transcript document by KB + dedup filename (the conflict dialog's
@@ -316,8 +329,7 @@ async def get_transcript_by_name(request: Request, kb: str, filename: str) -> di
     return {
         "kb": kb,
         "filename": filename,
-        "path": str(path),
-        "content": path.read_text(encoding="utf-8", errors="replace"),
+        **_transcript_document(path),
     }
 
 
@@ -482,8 +494,7 @@ async def get_job_transcript(request: Request, job_id: int) -> dict:
         )
     return {
         "job_id": job_id,
-        "path": str(path),
-        "content": path.read_text(encoding="utf-8", errors="replace"),
+        **_transcript_document(path),
     }
 
 

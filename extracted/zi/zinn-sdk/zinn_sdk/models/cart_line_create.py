@@ -50,6 +50,10 @@ class CartLineCreate:
             and retries it at once.
         domain_id (None | Unset | UUID): DOMAINFEE. Only on a `domain_update_fee` line: this org's own registered domain
             whose registry charges for a nameserver change (see `getDomainUpdateFeeQuote`).
+        confirm_mail_loss (bool | Unset): Only on a `domain_update_fee` line. Sell the change of the nameservers
+            although mail records (MX, SPF, DMARC) of the domain are missing or could not be read there (otherwise refused
+            with a 409 `refusal.dns.nameserversLoseMail` or `refusal.dns.nameserversMailUnchecked`). Send it only after the
+            owner of the domain agreed. `force` never implies it. Optional; false when omitted.
         nameservers (list[str] | Unset): DOMAINFEE. Only on a `domain_update_fee` line: the 2-13 nameservers the paid
             change sets, validated as the nameserver endpoint validates them. Submitted once paid.
         privacy (bool | Unset):  Default: True.
@@ -147,6 +151,7 @@ class CartLineCreate:
     period_years: int | Unset = UNSET
     held_line_id: None | Unset | UUID = UNSET
     domain_id: None | Unset | UUID = UNSET
+    confirm_mail_loss: bool | Unset = UNSET
     nameservers: list[str] | Unset = UNSET
     privacy: bool | Unset = True
     auto_renew: bool | Unset = True
@@ -190,6 +195,8 @@ class CartLineCreate:
             domain_id = str(self.domain_id)
         else:
             domain_id = self.domain_id
+
+        confirm_mail_loss = self.confirm_mail_loss
 
         nameservers: list[str] | Unset = UNSET
         if not isinstance(self.nameservers, Unset):
@@ -274,6 +281,8 @@ class CartLineCreate:
             field_dict["held_line_id"] = held_line_id
         if domain_id is not UNSET:
             field_dict["domain_id"] = domain_id
+        if confirm_mail_loss is not UNSET:
+            field_dict["confirm_mail_loss"] = confirm_mail_loss
         if nameservers is not UNSET:
             field_dict["nameservers"] = nameservers
         if privacy is not UNSET:
@@ -360,6 +369,8 @@ class CartLineCreate:
             return cast(None | Unset | UUID, data)
 
         domain_id = _parse_domain_id(d.pop("domain_id", UNSET))
+
+        confirm_mail_loss = d.pop("confirm_mail_loss", UNSET)
 
         nameservers = cast(list[str], d.pop("nameservers", UNSET))
 
@@ -477,6 +488,7 @@ class CartLineCreate:
             period_years=period_years,
             held_line_id=held_line_id,
             domain_id=domain_id,
+            confirm_mail_loss=confirm_mail_loss,
             nameservers=nameservers,
             privacy=privacy,
             auto_renew=auto_renew,

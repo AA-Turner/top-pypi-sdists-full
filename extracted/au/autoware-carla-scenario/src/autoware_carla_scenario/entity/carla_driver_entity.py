@@ -73,7 +73,7 @@ from ..driver.planning_output import planning_output_to_local
 from ..driver.renderer import RendererDataBuilder
 from ..ego_base_link import clear_ego_base_link, set_ego_base_link
 from ..ego_plan import ego_plan_markers
-from ..ego_route import EgoRoute, grade_along_rad
+from ..ego_route import EgoRoute
 from ..rerun_lidar import active_recorder
 from ..rerun_sensor_mount import CameraMount
 from ..route.model import side_sign
@@ -307,6 +307,10 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         #: What the policy is told the ego accelerates at: Autoware's estimate,
         #: not CARLA's per-step one.
         self._acceleration = AccelerationEstimate()
+        #: The ego's initial speed, m/s, while the session has opened on the
+        #: ego standing still and the runner has yet to set it going at it
+        #: (no run-up); ``None`` once it has, or with nothing to wait for.
+        self._initial_speed_pending: Optional[float] = None
         #: The turn indicators last lit at the policy's request; ``NO_COMMAND``
         #: until it asks for any.
         self._turn_indicator: TurnIndicator = TurnIndicator.NO_COMMAND
@@ -340,8 +344,6 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         #: That route as the run records it (:meth:`mission_route`): made with
         #: its centre line, one object per route.
         self._mission_route: Optional[EgoRoute] = None
-        # The mission route's points as an array, for its grade, and the route.
-        self._grade_line: Optional[Tuple[EgoRoute, "np.ndarray"]] = None
         #: The road ahead last sent: the ego's pose then and the rig-frame points.
         self._road_ahead: Optional[Tuple[Pose, Any]] = None
         #: The goal as ``(x, y, yaw, z)`` in Autoware's ``map`` frame, a
@@ -507,6 +509,7 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         self._attach_cameras(world, actor)
         self._world = world
         self._acceleration.reset()
+        self._initial_speed_pending = None
         self._turn_indicator = TurnIndicator.NO_COMMAND
         self._pending_indicator = None
         # A new session: nothing of a previous run's plans or control state.
@@ -595,6 +598,13 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
             # pose here would duplicate the first observation and route.
             return
         observation = self._ego_observation(actor)
+        initial = self._initial_speeds.get(actor.id, 0.0)
+        if initial > 0.0 and observation.speed_mps < initial:
+            # The runner sets the ego going at its initial speed after this
+            # frame, from standing (#2927): that jump is no acceleration of the
+            # ego's, and differenced into the estimate it read as the envelope's
+            # full acceleration on the first plan.
+            self._initial_speed_pending = initial
         self._pending_egomotion = [observation]
         self._submit_route(actor, observation)
 
@@ -1181,9 +1191,14 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
     def _ego_observation(self, actor: "carla.Actor") -> EgoObservation:
         """Return the ego's state at the current simulation time: its own
         motion as CARLA measures it, through the run-up as after it."""
-        return self._acceleration(
-            ego_observation(actor, self._sim_time_us, self._rear_axle_offset_m)
-        )
+        raw = ego_observation(actor, self._sim_time_us, self._rear_axle_offset_m)
+        if self._initial_speed_pending is not None and raw.speed_mps > 0.0:
+            # The first observation at the initial speed the runner set: the
+            # estimate starts here, at zero, as a session that opened at that
+            # speed would.
+            self._initial_speed_pending = None
+            self._acceleration.reset()
+        return self._acceleration(raw)
 
     def _submit_route(self, actor: "carla.Actor", observation: EgoObservation) -> None:
         """Send the road ahead of the ego to the policy.
@@ -1698,7 +1713,6 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         self._follower.follow_wheel_grip(actor)
         self._follower.follow_steering(actor)
         self._follower.follow_pitch(actor)
-        self._follower.observe_grade(self._route_grade_rad(actor))
         command = self._follower.step(
             plan,
             observation.pose,
@@ -1726,24 +1740,6 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
                     now_us,
                 )
         actor.apply_control(command.to_carla_control())
-
-    def _route_grade_rad(self, actor: "carla.Actor") -> Optional[float]:
-        """The grade of the mission route where *actor* is (:func:`grade_along_rad`),
-        what the slope compensation reads in place of the vehicle's pitch;
-        ``None`` without a route drawn, or an actor that reports no location."""
-        route = self._mission_route
-        if route is None or len(route.points) < 2:
-            return None
-        if self._grade_line is None or self._grade_line[0] is not route:
-            import numpy as np  # noqa: PLC0415
-
-            self._grade_line = (route, np.asarray(route.points, dtype=np.float64))
-        try:
-            location = actor.get_location()
-            here = (float(location.x), float(location.y), float(location.z))
-        except Exception:  # noqa: BLE001 - a fake actor has no location
-            return None
-        return grade_along_rad(self._grade_line[1], here)
 
     def debug_markers(self) -> DebugMarkers:
         """The policy's current plan, as a line along the road, carrying the

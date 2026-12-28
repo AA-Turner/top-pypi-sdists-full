@@ -1,7 +1,7 @@
 use super::*;
 use crate::core::InputModality;
 
-const READ_FILE_TEXT_DESCRIPTION: &str = "Read a text file with optional zero-indexed line offset and limit. When `was_truncated` is true, read on from `next_offset`. An offset past the end of the file is an error. A directory reads as a listing of its entries, one per line with `/` after each subdirectory, at most 500 at a time.";
+const READ_FILE_TEXT_DESCRIPTION: &str = "Read a text file with optional zero-based line `offset` and line `limit`. If `was_truncated` is true, continue at `next_offset` if numeric, stop if null, or use `offset + lines_read` if the field is absent. Advancing skips the rest of a cut line. Past EOF, expect empty text or an error. Some runtimes reject directories; others list up to 500 entries per call, marking subdirectories with `/`.";
 
 /// *Prepare*: The default test configuration omits every built-in feature switch.
 /// *Do*: Serialize it and open a Session.
@@ -109,7 +109,7 @@ fn disabled_programmatic_tool_calling_removes_its_tools_and_guidance() {
 }
 
 /// *Prepare*: Sessions disable programmatic tool calling next to features that only
-/// `run_typescript` can call.
+/// `run_typescript` can call, or that only `search_tool_functions` lists.
 /// *Do*: Create each Session.
 /// *Assert*: Creation fails and names the feature that needs programmatic tool calling.
 #[test]
@@ -149,6 +149,21 @@ fn disabled_programmatic_tool_calling_rejects_programmatic_only_features() {
                 }),
             ),
             "connector tool group \"drive\" requires programmatic tool calling",
+        ),
+        (
+            with_tool_group(
+                with_tools(config(), direct_only.clone()),
+                json!({
+                    "name": "mail",
+                    "tools": [],
+                    "skills": [{
+                        "name": "mail-search",
+                        "description": "Find mail messages.",
+                        "path": "/skills/mail-search/SKILL.md",
+                    }],
+                }),
+            ),
+            "skills of tool group \"mail\" require programmatic tool calling",
         ),
     ];
 

@@ -134,7 +134,7 @@ class Resize(GeometricAugmentationBase2D):
             # which graph capture (torch.compile, torch.export) cannot do.
             # An empty batch has no row to read it from, and the generator returns no `output_size` for it (#4429).
             h, w = input.shape[-2:]
-            out_size = _side_to_image_size(int(flags["size"]), w / h, flags["side"])
+            out_size = _side_to_image_size(int(flags["size"]), h, w, flags["side"])
         else:
             out_size = tuple(params["output_size"][0].tolist())
         return resize(
@@ -165,12 +165,28 @@ class Resize(GeometricAugmentationBase2D):
             # ``nearest-exact``, so invert a resize with the same interpolation rule.
             return resize(input, size, interpolation="nearest-exact")
 
+        if flags["resample"] == Resample.BICUBIC:
+            # Bicubic's 4x4 kernel reaches past the image border for both ``align_corners``
+            # settings; call ``resize`` directly to avoid half-precision matrix rounding (#7111).
+            out = resize(input, size, interpolation="bicubic", align_corners=flags["align_corners"])
+            if flags["align_corners"]:
+                # Preserve #6655: along a one-pixel output axis, restore pixel 0 and zero the rest.
+                if input.shape[-2] == 1 and size[0] > 1:
+                    rows = torch.arange(size[0], device=out.device) == 0
+                    out = torch.where(rows[:, None], out, torch.zeros((), device=out.device, dtype=out.dtype))
+                if input.shape[-1] == 1 and size[1] > 1:
+                    cols = torch.arange(size[1], device=out.device) == 0
+                    out = torch.where(cols, out, torch.zeros((), device=out.device, dtype=out.dtype))
+            return out
+
+        padding_mode = "border" if flags["resample"] == Resample.BILINEAR and not flags["align_corners"] else "zeros"
+
         return crop_by_transform_mat(
             input,
             transform[:, :2, :],
             size,
             flags["resample"].name.lower(),
-            "zeros",
+            padding_mode,
             flags["align_corners"],
         )
 

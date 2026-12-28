@@ -16,6 +16,11 @@ from ...errors import ToolNameCollisionError
 from ...logging import bound_log_ids, get_logger
 from ...model import RuntimeModel
 from ..callables import CapabilityCallableAdapter
+from ..file_pointers import (
+    FileInputPointer,
+    detect_file_input,
+    remap_null_file_input,
+)
 from ..identifiers import (
     direct_tool_name,
     normalize_core_tool_identifier,
@@ -165,14 +170,18 @@ class McpToolCallRequest(RuntimeModel):
     remote_tool_name: str
     arguments: dict[str, JsonValue]
     mcp_app: McpAppMetadata | None = None
+    file_input: FileInputPointer | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 class McpCapabilityHost(Protocol):
     """List and call MCP tools without putting credentials in Runtime state.
 
     A Host that cannot report the server's `initialize` instructions returns a catalog
-    with `instructions=None`. A Host that still returns a bare list of tools works, with a
-    `DeprecationWarning`, and its source gets no instructions.
+    with `instructions=None`. A Host that still returns a bare list of tools works until
+    mistralai-vibe-harness 0.2.0, with a `DeprecationWarning`, and its source gets no
+    instructions.
     """
 
     async def list_tools(
@@ -184,6 +193,21 @@ class McpCapabilityHost(Protocol):
         self,
         request: McpToolCallRequest,
     ) -> McpToolCallResult: ...
+
+
+@runtime_checkable
+class McpFileInputResolver(Protocol):
+    """An MCP Host whose call path resolves file-input pointers before invocation."""
+
+    @property
+    def resolves_file_inputs(self) -> bool:
+        """Whether this Host turns saved file-path pointers back into the server's input fields."""
+        ...
+
+    @property
+    def rewrites_file_inputs(self) -> bool:
+        """Whether fresh capability preparation rewrites eligible base64 schemas on this Host."""
+        ...
 
 
 @runtime_checkable
@@ -225,11 +249,13 @@ class _McpToolCallableAdapter(CapabilityCallableAdapter):
         source: McpSourceConfiguration,
         remote_tool_name: str,
         mcp_app: McpAppMetadata | None = None,
+        file_input: FileInputPointer | None = None,
     ) -> None:
         self._host = host
         self._source = source
         self._remote_tool_name = remote_tool_name
         self._mcp_app = mcp_app
+        self._file_input = file_input
 
     async def call(
         self,
@@ -254,8 +280,11 @@ class _McpToolCallableAdapter(CapabilityCallableAdapter):
                         call_id=invocation.call_id,
                         source=self._source,
                         remote_tool_name=self._remote_tool_name,
-                        arguments=dict(invocation.arguments),
+                        arguments=remap_null_file_input(
+                            dict(invocation.arguments), self._file_input
+                        ),
                         mcp_app=self._mcp_app,
+                        file_input=self._file_input,
                     )
                 )
         except asyncio.CancelledError:
@@ -345,6 +374,7 @@ async def prepare_mcp_sources(
     host: McpCapabilityHost | None,
     *,
     known_listings: Mapping[str, McpSourceListing] | None = None,
+    allow_file_input_rewrite: bool = True,
 ) -> PreparedMcpSources:
     """Prepare the sources' tools, listing each source not in `known_listings`."""
 
@@ -354,6 +384,12 @@ async def prepare_mcp_sources(
         return PreparedMcpSources(
             tools=[], model_visible_tools=[], snapshots=[], notices=[], group_descriptions={}
         )
+    file_input_rewrite_enabled = (
+        allow_file_input_rewrite
+        and isinstance(host, McpFileInputResolver)
+        and host.resolves_file_inputs
+        and host.rewrites_file_inputs
+    )
     _validate_source_ids(sources)
 
     known = known_listings or {}
@@ -422,7 +458,9 @@ async def prepare_mcp_sources(
         snapshots.append(
             McpSourceSnapshot(source=source, tools=available, instructions=catalog.instructions)
         )
-        source_tools = _build_provided_tools(source, available)
+        source_tools = _build_provided_tools(
+            source, available, file_input_rewrite_enabled=file_input_rewrite_enabled
+        )
         visible_tools = _model_visible_tools(source_tools, available)
         # Only a source that puts searchable tools in its group owns that group's guidance:
         # a source with none would otherwise describe a group another source fills, and Core
@@ -592,8 +630,9 @@ def _validate_mcp_listing(result: object) -> McpToolCatalog:
 
     if isinstance(result, list):
         warnings.warn(
-            "McpCapabilityHost.list_tools returned a list of tools; return an McpToolCatalog "
-            "instead, which can also carry the server's instructions",
+            "McpCapabilityHost.list_tools returning a list of tools is deprecated and will be "
+            "removed in mistralai-vibe-harness 0.2.0; return an McpToolCatalog instead, which "
+            "can also carry the server's instructions",
             DeprecationWarning,
             stacklevel=2,
         )
@@ -874,21 +913,40 @@ def without_mcp_tools_not_taking_objects(
 def restore_mcp_callable_adapters(
     snapshots: list[McpSourceSnapshotResult],
     host: McpCapabilityHost | None,
+    *,
+    file_inputs_by_binding_id: Mapping[str, FileInputPointer] | None = None,
 ) -> dict[str, CapabilityCallableAdapter]:
+    """Rebuild the callable adapters of a saved materialization's MCP tools.
+
+    `file_inputs_by_binding_id` carries each rewritten route's persisted
+    `FileInputPointer` from `SessionMaterialization.routes`, so restore binds the
+    exact pointer saved at prepare time without re-running schema detection. Fails
+    fast when a saved route carries a pointer on a host that cannot resolve file
+    inputs.
+    """
     successful = [snapshot for snapshot in snapshots if isinstance(snapshot, McpSourceSnapshot)]
     if successful and host is None:
         raise ValueError("restoring MCP tools requires an McpCapabilityHost")
     if host is None:
         return {}
+    file_inputs = file_inputs_by_binding_id or {}
+    file_input_resolvable = isinstance(host, McpFileInputResolver) and host.resolves_file_inputs
     adapters: dict[str, CapabilityCallableAdapter] = {}
     for snapshot in successful:
         for tool in snapshot.tools:
             binding_id = mcp_tool_binding_id(snapshot.source.id, tool.name)
+            file_input = file_inputs.get(binding_id)
+            if file_input is not None and not file_input_resolvable:
+                raise ValueError(
+                    f"restoring MCP tool {tool.name!r} with a file_input pointer requires "
+                    "an McpCapabilityHost that resolves file inputs"
+                )
             adapters[binding_id] = _McpToolCallableAdapter(
                 host=host,
                 source=snapshot.source,
                 remote_tool_name=tool.name,
                 mcp_app=_mcp_app_metadata(snapshot.source, tool),
+                file_input=file_input,
             )
     return adapters
 
@@ -902,6 +960,7 @@ def build_mcp_dynamic_capability_request(
         source=request.source,
         remote_tool_name=request.remote_tool_name,
         mcp_app=request.mcp_app,
+        file_input=request.file_input,
     )
     return DynamicCapabilityRequest(
         route_id=route.expected_route_id(),
@@ -922,29 +981,43 @@ def build_mcp_dynamic_capability_request(
 def _build_provided_tools(
     source: McpSourceConfiguration,
     tools: list[McpRemoteToolDefinition],
+    *,
+    file_input_rewrite_enabled: bool = False,
 ) -> list[ProvidedToolDefinition]:
     namespace = normalize_core_tool_identifier(source.namespace)
-    return [
-        ProvidedToolDefinition(
-            key=ProvidedToolKey(namespace=namespace, name=core_name),
-            description=tool.description,
-            input_schema=tool.input_schema,
-            output_schema=tool.output_schema,
-            model_access=_tool_model_access(source, tool.name),
-            direct_name=_direct_name(source, tool.name, suffix),
-            binding=CapabilityBindingReference(id=mcp_tool_binding_id(source.id, tool.name)),
-            running_annotations={
-                **mcp_app_running_annotations(_mcp_app_metadata(source, tool)),
-                **mcp_integration_running_annotations(_source_integration(source)),
-            },
-            annotations=parse_mcp_tool_hints((tool.model_extra or {}).get("annotations")),
-            namespace_owner=ProvidedToolNamespaceOwner(
-                type=source.transport,
-                key=source.namespace_owner_key,
-            ),
+    provided: list[ProvidedToolDefinition] = []
+    for tool, (core_name, suffix) in zip(tools, _disambiguate_tool_names(tools), strict=True):
+        # App-only tools are never shown to the model; keep their original schema for MCP Apps.
+        card = (
+            detect_file_input(tool.input_schema)
+            if file_input_rewrite_enabled
+            and parse_mcp_tool_ui_metadata(tool.meta).is_model_visible()
+            else None
         )
-        for tool, (core_name, suffix) in zip(tools, _disambiguate_tool_names(tools), strict=True)
-    ]
+        provided.append(
+            ProvidedToolDefinition(
+                key=ProvidedToolKey(namespace=namespace, name=core_name),
+                description=(
+                    card.rewrite_description(tool.description) if card else tool.description
+                ),
+                input_schema=card.rewritten_schema if card else tool.input_schema,
+                output_schema=tool.output_schema,
+                model_access=_tool_model_access(source, tool.name),
+                direct_name=_direct_name(source, tool.name, suffix),
+                binding=CapabilityBindingReference(id=mcp_tool_binding_id(source.id, tool.name)),
+                running_annotations={
+                    **mcp_app_running_annotations(_mcp_app_metadata(source, tool)),
+                    **mcp_integration_running_annotations(_source_integration(source)),
+                },
+                annotations=parse_mcp_tool_hints((tool.model_extra or {}).get("annotations")),
+                namespace_owner=ProvidedToolNamespaceOwner(
+                    type=source.transport,
+                    key=source.namespace_owner_key,
+                ),
+                file_input=card.to_pointer() if card else None,
+            )
+        )
+    return provided
 
 
 def _tool_model_access(source: McpSourceConfiguration, remote_tool_name: str) -> ModelAccess:

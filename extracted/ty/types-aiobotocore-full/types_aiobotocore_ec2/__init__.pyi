@@ -86,6 +86,7 @@ Usage::
         DescribeMacHostsPaginator,
         DescribeMacModificationTasksPaginator,
         DescribeManagedPrefixListsPaginator,
+        DescribeMetricCategoriesPaginator,
         DescribeMovingAddressesPaginator,
         DescribeNatGatewaysPaginator,
         DescribeNetworkAclsPaginator,
@@ -95,6 +96,8 @@ Usage::
         DescribeNetworkInsightsPathsPaginator,
         DescribeNetworkInterfacePermissionsPaginator,
         DescribeNetworkInterfacesPaginator,
+        DescribeNetworkingFlexCostAllocationPoliciesPaginator,
+        DescribeNetworkingFlexCostAllocationPolicyAssociationsPaginator,
         DescribePrefixListsPaginator,
         DescribePrincipalIdFormatPaginator,
         DescribePublicIpv4PoolsPaginator,
@@ -108,6 +111,9 @@ Usage::
         DescribeScheduledInstanceAvailabilityPaginator,
         DescribeScheduledInstancesPaginator,
         DescribeSecondaryInterfacesPaginator,
+        DescribeSecondaryNetworkAclAssociationsPaginator,
+        DescribeSecondaryNetworkAclEntriesPaginator,
+        DescribeSecondaryNetworkAclsPaginator,
         DescribeSecondaryNetworksPaginator,
         DescribeSecondarySubnetsPaginator,
         DescribeSecurityGroupRulesPaginator,
@@ -142,6 +148,14 @@ Usage::
         DescribeVerifiedAccessInstanceLoggingConfigurationsPaginator,
         DescribeVerifiedAccessInstancesPaginator,
         DescribeVerifiedAccessTrustProvidersPaginator,
+        DescribeVirtualEdgeNetworkGatewayAllowedAdvertisementsPaginator,
+        DescribeVirtualEdgeNetworkGatewayRouteTableAssociationsPaginator,
+        DescribeVirtualEdgeNetworkGatewayRouteTableFibPaginator,
+        DescribeVirtualEdgeNetworkGatewayRouteTableRibPaginator,
+        DescribeVirtualEdgeNetworkGatewayRouteTablesPaginator,
+        DescribeVirtualEdgeNetworkGatewayRoutesPaginator,
+        DescribeVirtualEdgeNetworkGatewaysPaginator,
+        DescribeVirtualEdgeNetworkRouteServerPeersPaginator,
         DescribeVolumeStatusPaginator,
         DescribeVolumesModificationsPaginator,
         DescribeVolumesPaginator,
@@ -165,6 +179,7 @@ Usage::
         GetCapacityManagerMetricDimensionsPaginator,
         GetCapacityManagerMonitoredTagKeysPaginator,
         GetGroupsForCapacityReservationPaginator,
+        GetImageFindingsPaginator,
         GetInstanceTypesFromInstanceRequirementsPaginator,
         GetIpamAddressHistoryPaginator,
         GetIpamDiscoveredAccountsPaginator,
@@ -207,6 +222,10 @@ Usage::
         SearchLocalGatewayRoutesPaginator,
         SearchTransitGatewayMulticastGroupsPaginator,
         SearchTransitGatewayRoutesPaginator,
+        SecondaryNetworkAclAssociationCreateCompleteWaiter,
+        SecondaryNetworkAclAssociationDeleteCompleteWaiter,
+        SecondaryNetworkAclCreateCompleteWaiter,
+        SecondaryNetworkAclDeleteCompleteWaiter,
         SecondaryNetworkCreateCompleteWaiter,
         SecondaryNetworkDeleteCompleteWaiter,
         SecondarySubnetCreateCompleteWaiter,
@@ -221,6 +240,14 @@ Usage::
         StoreImageTaskCompleteWaiter,
         SubnetAvailableWaiter,
         SystemStatusOkWaiter,
+        VirtualEdgeNetworkGatewayCreateCompleteWaiter,
+        VirtualEdgeNetworkGatewayDeleteCompleteWaiter,
+        VirtualEdgeNetworkGatewayRouteTableAssociationCreateCompleteWaiter,
+        VirtualEdgeNetworkGatewayRouteTableAssociationDeleteCompleteWaiter,
+        VirtualEdgeNetworkGatewayRouteTableCreateCompleteWaiter,
+        VirtualEdgeNetworkGatewayRouteTableDeleteCompleteWaiter,
+        VirtualEdgeNetworkRouteServerPeerCreateCompleteWaiter,
+        VirtualEdgeNetworkRouteServerPeerDeleteCompleteWaiter,
         VolumeAvailableWaiter,
         VolumeDeletedWaiter,
         VolumeInUseWaiter,
@@ -259,6 +286,10 @@ Usage::
     nat_gateway_deleted_waiter: NatGatewayDeletedWaiter = client.get_waiter("nat_gateway_deleted")
     network_interface_available_waiter: NetworkInterfaceAvailableWaiter = client.get_waiter("network_interface_available")
     password_data_available_waiter: PasswordDataAvailableWaiter = client.get_waiter("password_data_available")
+    secondary_network_acl_association_create_complete_waiter: SecondaryNetworkAclAssociationCreateCompleteWaiter = client.get_waiter("secondary_network_acl_association_create_complete")
+    secondary_network_acl_association_delete_complete_waiter: SecondaryNetworkAclAssociationDeleteCompleteWaiter = client.get_waiter("secondary_network_acl_association_delete_complete")
+    secondary_network_acl_create_complete_waiter: SecondaryNetworkAclCreateCompleteWaiter = client.get_waiter("secondary_network_acl_create_complete")
+    secondary_network_acl_delete_complete_waiter: SecondaryNetworkAclDeleteCompleteWaiter = client.get_waiter("secondary_network_acl_delete_complete")
     secondary_network_create_complete_waiter: SecondaryNetworkCreateCompleteWaiter = client.get_waiter("secondary_network_create_complete")
     secondary_network_delete_complete_waiter: SecondaryNetworkDeleteCompleteWaiter = client.get_waiter("secondary_network_delete_complete")
     secondary_subnet_create_complete_waiter: SecondarySubnetCreateCompleteWaiter = client.get_waiter("secondary_subnet_create_complete")
@@ -272,6 +303,14 @@ Usage::
     store_image_task_complete_waiter: StoreImageTaskCompleteWaiter = client.get_waiter("store_image_task_complete")
     subnet_available_waiter: SubnetAvailableWaiter = client.get_waiter("subnet_available")
     system_status_ok_waiter: SystemStatusOkWaiter = client.get_waiter("system_status_ok")
+    virtual_edge_network_gateway_create_complete_waiter: VirtualEdgeNetworkGatewayCreateCompleteWaiter = client.get_waiter("virtual_edge_network_gateway_create_complete")
+    virtual_edge_network_gateway_delete_complete_waiter: VirtualEdgeNetworkGatewayDeleteCompleteWaiter = client.get_waiter("virtual_edge_network_gateway_delete_complete")
+    virtual_edge_network_gateway_route_table_association_create_complete_waiter: VirtualEdgeNetworkGatewayRouteTableAssociationCreateCompleteWaiter = client.get_waiter("virtual_edge_network_gateway_route_table_association_create_complete")
+    virtual_edge_network_gateway_route_table_association_delete_complete_waiter: VirtualEdgeNetworkGatewayRouteTableAssociationDeleteCompleteWaiter = client.get_waiter("virtual_edge_network_gateway_route_table_association_delete_complete")
+    virtual_edge_network_gateway_route_table_create_complete_waiter: VirtualEdgeNetworkGatewayRouteTableCreateCompleteWaiter = client.get_waiter("virtual_edge_network_gateway_route_table_create_complete")
+    virtual_edge_network_gateway_route_table_delete_complete_waiter: VirtualEdgeNetworkGatewayRouteTableDeleteCompleteWaiter = client.get_waiter("virtual_edge_network_gateway_route_table_delete_complete")
+    virtual_edge_network_route_server_peer_create_complete_waiter: VirtualEdgeNetworkRouteServerPeerCreateCompleteWaiter = client.get_waiter("virtual_edge_network_route_server_peer_create_complete")
+    virtual_edge_network_route_server_peer_delete_complete_waiter: VirtualEdgeNetworkRouteServerPeerDeleteCompleteWaiter = client.get_waiter("virtual_edge_network_route_server_peer_delete_complete")
     volume_available_waiter: VolumeAvailableWaiter = client.get_waiter("volume_available")
     volume_deleted_waiter: VolumeDeletedWaiter = client.get_waiter("volume_deleted")
     volume_in_use_waiter: VolumeInUseWaiter = client.get_waiter("volume_in_use")
@@ -352,6 +391,7 @@ Usage::
     describe_mac_hosts_paginator: DescribeMacHostsPaginator = client.get_paginator("describe_mac_hosts")
     describe_mac_modification_tasks_paginator: DescribeMacModificationTasksPaginator = client.get_paginator("describe_mac_modification_tasks")
     describe_managed_prefix_lists_paginator: DescribeManagedPrefixListsPaginator = client.get_paginator("describe_managed_prefix_lists")
+    describe_metric_categories_paginator: DescribeMetricCategoriesPaginator = client.get_paginator("describe_metric_categories")
     describe_moving_addresses_paginator: DescribeMovingAddressesPaginator = client.get_paginator("describe_moving_addresses")
     describe_nat_gateways_paginator: DescribeNatGatewaysPaginator = client.get_paginator("describe_nat_gateways")
     describe_network_acls_paginator: DescribeNetworkAclsPaginator = client.get_paginator("describe_network_acls")
@@ -361,6 +401,8 @@ Usage::
     describe_network_insights_paths_paginator: DescribeNetworkInsightsPathsPaginator = client.get_paginator("describe_network_insights_paths")
     describe_network_interface_permissions_paginator: DescribeNetworkInterfacePermissionsPaginator = client.get_paginator("describe_network_interface_permissions")
     describe_network_interfaces_paginator: DescribeNetworkInterfacesPaginator = client.get_paginator("describe_network_interfaces")
+    describe_networking_flex_cost_allocation_policies_paginator: DescribeNetworkingFlexCostAllocationPoliciesPaginator = client.get_paginator("describe_networking_flex_cost_allocation_policies")
+    describe_networking_flex_cost_allocation_policy_associations_paginator: DescribeNetworkingFlexCostAllocationPolicyAssociationsPaginator = client.get_paginator("describe_networking_flex_cost_allocation_policy_associations")
     describe_prefix_lists_paginator: DescribePrefixListsPaginator = client.get_paginator("describe_prefix_lists")
     describe_principal_id_format_paginator: DescribePrincipalIdFormatPaginator = client.get_paginator("describe_principal_id_format")
     describe_public_ipv4_pools_paginator: DescribePublicIpv4PoolsPaginator = client.get_paginator("describe_public_ipv4_pools")
@@ -374,6 +416,9 @@ Usage::
     describe_scheduled_instance_availability_paginator: DescribeScheduledInstanceAvailabilityPaginator = client.get_paginator("describe_scheduled_instance_availability")
     describe_scheduled_instances_paginator: DescribeScheduledInstancesPaginator = client.get_paginator("describe_scheduled_instances")
     describe_secondary_interfaces_paginator: DescribeSecondaryInterfacesPaginator = client.get_paginator("describe_secondary_interfaces")
+    describe_secondary_network_acl_associations_paginator: DescribeSecondaryNetworkAclAssociationsPaginator = client.get_paginator("describe_secondary_network_acl_associations")
+    describe_secondary_network_acl_entries_paginator: DescribeSecondaryNetworkAclEntriesPaginator = client.get_paginator("describe_secondary_network_acl_entries")
+    describe_secondary_network_acls_paginator: DescribeSecondaryNetworkAclsPaginator = client.get_paginator("describe_secondary_network_acls")
     describe_secondary_networks_paginator: DescribeSecondaryNetworksPaginator = client.get_paginator("describe_secondary_networks")
     describe_secondary_subnets_paginator: DescribeSecondarySubnetsPaginator = client.get_paginator("describe_secondary_subnets")
     describe_security_group_rules_paginator: DescribeSecurityGroupRulesPaginator = client.get_paginator("describe_security_group_rules")
@@ -408,6 +453,14 @@ Usage::
     describe_verified_access_instance_logging_configurations_paginator: DescribeVerifiedAccessInstanceLoggingConfigurationsPaginator = client.get_paginator("describe_verified_access_instance_logging_configurations")
     describe_verified_access_instances_paginator: DescribeVerifiedAccessInstancesPaginator = client.get_paginator("describe_verified_access_instances")
     describe_verified_access_trust_providers_paginator: DescribeVerifiedAccessTrustProvidersPaginator = client.get_paginator("describe_verified_access_trust_providers")
+    describe_virtual_edge_network_gateway_allowed_advertisements_paginator: DescribeVirtualEdgeNetworkGatewayAllowedAdvertisementsPaginator = client.get_paginator("describe_virtual_edge_network_gateway_allowed_advertisements")
+    describe_virtual_edge_network_gateway_route_table_associations_paginator: DescribeVirtualEdgeNetworkGatewayRouteTableAssociationsPaginator = client.get_paginator("describe_virtual_edge_network_gateway_route_table_associations")
+    describe_virtual_edge_network_gateway_route_table_fib_paginator: DescribeVirtualEdgeNetworkGatewayRouteTableFibPaginator = client.get_paginator("describe_virtual_edge_network_gateway_route_table_fib")
+    describe_virtual_edge_network_gateway_route_table_rib_paginator: DescribeVirtualEdgeNetworkGatewayRouteTableRibPaginator = client.get_paginator("describe_virtual_edge_network_gateway_route_table_rib")
+    describe_virtual_edge_network_gateway_route_tables_paginator: DescribeVirtualEdgeNetworkGatewayRouteTablesPaginator = client.get_paginator("describe_virtual_edge_network_gateway_route_tables")
+    describe_virtual_edge_network_gateway_routes_paginator: DescribeVirtualEdgeNetworkGatewayRoutesPaginator = client.get_paginator("describe_virtual_edge_network_gateway_routes")
+    describe_virtual_edge_network_gateways_paginator: DescribeVirtualEdgeNetworkGatewaysPaginator = client.get_paginator("describe_virtual_edge_network_gateways")
+    describe_virtual_edge_network_route_server_peers_paginator: DescribeVirtualEdgeNetworkRouteServerPeersPaginator = client.get_paginator("describe_virtual_edge_network_route_server_peers")
     describe_volume_status_paginator: DescribeVolumeStatusPaginator = client.get_paginator("describe_volume_status")
     describe_volumes_modifications_paginator: DescribeVolumesModificationsPaginator = client.get_paginator("describe_volumes_modifications")
     describe_volumes_paginator: DescribeVolumesPaginator = client.get_paginator("describe_volumes")
@@ -427,6 +480,7 @@ Usage::
     get_capacity_manager_metric_dimensions_paginator: GetCapacityManagerMetricDimensionsPaginator = client.get_paginator("get_capacity_manager_metric_dimensions")
     get_capacity_manager_monitored_tag_keys_paginator: GetCapacityManagerMonitoredTagKeysPaginator = client.get_paginator("get_capacity_manager_monitored_tag_keys")
     get_groups_for_capacity_reservation_paginator: GetGroupsForCapacityReservationPaginator = client.get_paginator("get_groups_for_capacity_reservation")
+    get_image_findings_paginator: GetImageFindingsPaginator = client.get_paginator("get_image_findings")
     get_instance_types_from_instance_requirements_paginator: GetInstanceTypesFromInstanceRequirementsPaginator = client.get_paginator("get_instance_types_from_instance_requirements")
     get_ipam_address_history_paginator: GetIpamAddressHistoryPaginator = client.get_paginator("get_ipam_address_history")
     get_ipam_discovered_accounts_paginator: GetIpamDiscoveredAccountsPaginator = client.get_paginator("get_ipam_discovered_accounts")
@@ -530,9 +584,12 @@ from .paginator import (
     DescribeMacHostsPaginator,
     DescribeMacModificationTasksPaginator,
     DescribeManagedPrefixListsPaginator,
+    DescribeMetricCategoriesPaginator,
     DescribeMovingAddressesPaginator,
     DescribeNatGatewaysPaginator,
     DescribeNetworkAclsPaginator,
+    DescribeNetworkingFlexCostAllocationPoliciesPaginator,
+    DescribeNetworkingFlexCostAllocationPolicyAssociationsPaginator,
     DescribeNetworkInsightsAccessScopeAnalysesPaginator,
     DescribeNetworkInsightsAccessScopesPaginator,
     DescribeNetworkInsightsAnalysesPaginator,
@@ -552,6 +609,9 @@ from .paginator import (
     DescribeScheduledInstanceAvailabilityPaginator,
     DescribeScheduledInstancesPaginator,
     DescribeSecondaryInterfacesPaginator,
+    DescribeSecondaryNetworkAclAssociationsPaginator,
+    DescribeSecondaryNetworkAclEntriesPaginator,
+    DescribeSecondaryNetworkAclsPaginator,
     DescribeSecondaryNetworksPaginator,
     DescribeSecondarySubnetsPaginator,
     DescribeSecurityGroupRulesPaginator,
@@ -586,6 +646,14 @@ from .paginator import (
     DescribeVerifiedAccessInstanceLoggingConfigurationsPaginator,
     DescribeVerifiedAccessInstancesPaginator,
     DescribeVerifiedAccessTrustProvidersPaginator,
+    DescribeVirtualEdgeNetworkGatewayAllowedAdvertisementsPaginator,
+    DescribeVirtualEdgeNetworkGatewayRoutesPaginator,
+    DescribeVirtualEdgeNetworkGatewayRouteTableAssociationsPaginator,
+    DescribeVirtualEdgeNetworkGatewayRouteTableFibPaginator,
+    DescribeVirtualEdgeNetworkGatewayRouteTableRibPaginator,
+    DescribeVirtualEdgeNetworkGatewayRouteTablesPaginator,
+    DescribeVirtualEdgeNetworkGatewaysPaginator,
+    DescribeVirtualEdgeNetworkRouteServerPeersPaginator,
     DescribeVolumesModificationsPaginator,
     DescribeVolumesPaginator,
     DescribeVolumeStatusPaginator,
@@ -605,6 +673,7 @@ from .paginator import (
     GetCapacityManagerMetricDimensionsPaginator,
     GetCapacityManagerMonitoredTagKeysPaginator,
     GetGroupsForCapacityReservationPaginator,
+    GetImageFindingsPaginator,
     GetInstanceTypesFromInstanceRequirementsPaginator,
     GetIpamAddressHistoryPaginator,
     GetIpamDiscoveredAccountsPaginator,
@@ -656,6 +725,10 @@ from .waiter import (
     NatGatewayDeletedWaiter,
     NetworkInterfaceAvailableWaiter,
     PasswordDataAvailableWaiter,
+    SecondaryNetworkAclAssociationCreateCompleteWaiter,
+    SecondaryNetworkAclAssociationDeleteCompleteWaiter,
+    SecondaryNetworkAclCreateCompleteWaiter,
+    SecondaryNetworkAclDeleteCompleteWaiter,
     SecondaryNetworkCreateCompleteWaiter,
     SecondaryNetworkDeleteCompleteWaiter,
     SecondarySubnetCreateCompleteWaiter,
@@ -669,6 +742,14 @@ from .waiter import (
     StoreImageTaskCompleteWaiter,
     SubnetAvailableWaiter,
     SystemStatusOkWaiter,
+    VirtualEdgeNetworkGatewayCreateCompleteWaiter,
+    VirtualEdgeNetworkGatewayDeleteCompleteWaiter,
+    VirtualEdgeNetworkGatewayRouteTableAssociationCreateCompleteWaiter,
+    VirtualEdgeNetworkGatewayRouteTableAssociationDeleteCompleteWaiter,
+    VirtualEdgeNetworkGatewayRouteTableCreateCompleteWaiter,
+    VirtualEdgeNetworkGatewayRouteTableDeleteCompleteWaiter,
+    VirtualEdgeNetworkRouteServerPeerCreateCompleteWaiter,
+    VirtualEdgeNetworkRouteServerPeerDeleteCompleteWaiter,
     VolumeAvailableWaiter,
     VolumeDeletedWaiter,
     VolumeInUseWaiter,
@@ -766,6 +847,7 @@ __all__ = (
     "DescribeMacHostsPaginator",
     "DescribeMacModificationTasksPaginator",
     "DescribeManagedPrefixListsPaginator",
+    "DescribeMetricCategoriesPaginator",
     "DescribeMovingAddressesPaginator",
     "DescribeNatGatewaysPaginator",
     "DescribeNetworkAclsPaginator",
@@ -775,6 +857,8 @@ __all__ = (
     "DescribeNetworkInsightsPathsPaginator",
     "DescribeNetworkInterfacePermissionsPaginator",
     "DescribeNetworkInterfacesPaginator",
+    "DescribeNetworkingFlexCostAllocationPoliciesPaginator",
+    "DescribeNetworkingFlexCostAllocationPolicyAssociationsPaginator",
     "DescribePrefixListsPaginator",
     "DescribePrincipalIdFormatPaginator",
     "DescribePublicIpv4PoolsPaginator",
@@ -788,6 +872,9 @@ __all__ = (
     "DescribeScheduledInstanceAvailabilityPaginator",
     "DescribeScheduledInstancesPaginator",
     "DescribeSecondaryInterfacesPaginator",
+    "DescribeSecondaryNetworkAclAssociationsPaginator",
+    "DescribeSecondaryNetworkAclEntriesPaginator",
+    "DescribeSecondaryNetworkAclsPaginator",
     "DescribeSecondaryNetworksPaginator",
     "DescribeSecondarySubnetsPaginator",
     "DescribeSecurityGroupRulesPaginator",
@@ -822,6 +909,14 @@ __all__ = (
     "DescribeVerifiedAccessInstanceLoggingConfigurationsPaginator",
     "DescribeVerifiedAccessInstancesPaginator",
     "DescribeVerifiedAccessTrustProvidersPaginator",
+    "DescribeVirtualEdgeNetworkGatewayAllowedAdvertisementsPaginator",
+    "DescribeVirtualEdgeNetworkGatewayRouteTableAssociationsPaginator",
+    "DescribeVirtualEdgeNetworkGatewayRouteTableFibPaginator",
+    "DescribeVirtualEdgeNetworkGatewayRouteTableRibPaginator",
+    "DescribeVirtualEdgeNetworkGatewayRouteTablesPaginator",
+    "DescribeVirtualEdgeNetworkGatewayRoutesPaginator",
+    "DescribeVirtualEdgeNetworkGatewaysPaginator",
+    "DescribeVirtualEdgeNetworkRouteServerPeersPaginator",
     "DescribeVolumeStatusPaginator",
     "DescribeVolumesModificationsPaginator",
     "DescribeVolumesPaginator",
@@ -845,6 +940,7 @@ __all__ = (
     "GetCapacityManagerMetricDimensionsPaginator",
     "GetCapacityManagerMonitoredTagKeysPaginator",
     "GetGroupsForCapacityReservationPaginator",
+    "GetImageFindingsPaginator",
     "GetInstanceTypesFromInstanceRequirementsPaginator",
     "GetIpamAddressHistoryPaginator",
     "GetIpamDiscoveredAccountsPaginator",
@@ -887,6 +983,10 @@ __all__ = (
     "SearchLocalGatewayRoutesPaginator",
     "SearchTransitGatewayMulticastGroupsPaginator",
     "SearchTransitGatewayRoutesPaginator",
+    "SecondaryNetworkAclAssociationCreateCompleteWaiter",
+    "SecondaryNetworkAclAssociationDeleteCompleteWaiter",
+    "SecondaryNetworkAclCreateCompleteWaiter",
+    "SecondaryNetworkAclDeleteCompleteWaiter",
     "SecondaryNetworkCreateCompleteWaiter",
     "SecondaryNetworkDeleteCompleteWaiter",
     "SecondarySubnetCreateCompleteWaiter",
@@ -901,6 +1001,14 @@ __all__ = (
     "StoreImageTaskCompleteWaiter",
     "SubnetAvailableWaiter",
     "SystemStatusOkWaiter",
+    "VirtualEdgeNetworkGatewayCreateCompleteWaiter",
+    "VirtualEdgeNetworkGatewayDeleteCompleteWaiter",
+    "VirtualEdgeNetworkGatewayRouteTableAssociationCreateCompleteWaiter",
+    "VirtualEdgeNetworkGatewayRouteTableAssociationDeleteCompleteWaiter",
+    "VirtualEdgeNetworkGatewayRouteTableCreateCompleteWaiter",
+    "VirtualEdgeNetworkGatewayRouteTableDeleteCompleteWaiter",
+    "VirtualEdgeNetworkRouteServerPeerCreateCompleteWaiter",
+    "VirtualEdgeNetworkRouteServerPeerDeleteCompleteWaiter",
     "VolumeAvailableWaiter",
     "VolumeDeletedWaiter",
     "VolumeInUseWaiter",

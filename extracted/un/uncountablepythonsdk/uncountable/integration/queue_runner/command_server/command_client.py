@@ -39,6 +39,7 @@ from .protocol.command_server_pb2_grpc import CommandServerStub
 
 _LOCAL_RPC_HOST = "localhost"
 _DEFAULT_MESSAGE_TIMEOUT_SECS = 2
+_ENQUEUE_JOB_TIMEOUT_SECS = 10
 _PROVISION_WEBHOOK_TIMEOUT_SECS = 30
 
 queued_job_payload_parser = CachedParser(queued_job_t.QueuedJobPayload)
@@ -94,7 +95,7 @@ def send_job_queue_message(
         request = _create_enqueue_job_request(
             job_ref_name=job_ref_name, payload=payload
         )
-        response = stub.EnqueueJob(request, timeout=_DEFAULT_MESSAGE_TIMEOUT_SECS)
+        response = stub.EnqueueJob(request, timeout=_ENQUEUE_JOB_TIMEOUT_SECS)
         return _get_queued_job_uuid(response=response)
 
 
@@ -109,7 +110,7 @@ async def send_job_queue_message_async(
         request = _create_enqueue_job_request(
             job_ref_name=job_ref_name, payload=payload
         )
-        response = await stub.EnqueueJob(request, timeout=_DEFAULT_MESSAGE_TIMEOUT_SECS)
+        response = await stub.EnqueueJob(request, timeout=_ENQUEUE_JOB_TIMEOUT_SECS)
         return _get_queued_job_uuid(response=response)
 
 

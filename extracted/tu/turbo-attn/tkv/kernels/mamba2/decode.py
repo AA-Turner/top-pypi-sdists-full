@@ -23,34 +23,113 @@ _module_cache: dict[tuple, object] = {}
 
 _CPP_HEADER = r"""
 #include <torch/extension.h>
+#include <c10/cuda/CUDAException.h>
+#include <c10/cuda/CUDAGuard.h>
+#include <c10/cuda/CUDAStream.h>
+#include "_mamba2_decode_args.h"
+
+namespace {
+inline int _m2_scalar_tag(at::ScalarType t) {
+    if (t == at::kFloat) return TKV_M2_TAG_F32;
+    if (t == at::kHalf) return TKV_M2_TAG_F16;
+    if (t == at::kBFloat16) return TKV_M2_TAG_BF16;
+    TORCH_CHECK(false, "mamba2_ssd_decode supports float32, float16, bfloat16; got ", t);
+}
+
+void _run_mamba2_ssd_update(
+    at::Tensor state, at::Tensor x, at::Tensor dt, at::Tensor A, at::Tensor B, at::Tensor C,
+    c10::optional<at::Tensor> D, c10::optional<at::Tensor> z, c10::optional<at::Tensor> dt_bias,
+    c10::optional<at::Tensor> state_batch_indices, bool dt_softplus, int64_t steps,
+    bool round_state_between_steps, at::Tensor out) {
+    const at::cuda::OptionalCUDAGuard guard(x.device());
+    TORCH_CHECK(state.is_cuda() && x.is_cuda() && out.is_cuda(),
+                "mamba2_ssd_decode requires CUDA tensors");
+    TORCH_CHECK(state.dim() == 4, "state must be 4D (slab, nheads, headdim, dstate)");
+    TORCH_CHECK(x.dim() == 3 && out.dim() == 3, "x and out must be 3D (B*T, nheads, headdim)");
+    TORCH_CHECK(dt.dim() == 3, "dt must be 3D (B*T, nheads, headdim)");
+    TORCH_CHECK(A.dim() == 3, "A must be 3D (nheads, headdim, dstate)");
+    TORCH_CHECK(B.dim() == 3 && C.dim() == 3, "B and C must be 3D (B*T, ngroups, dstate)");
+    TORCH_CHECK(steps >= 1, "steps must be >= 1");
+    const int64_t total_tok = x.size(0);
+    TORCH_CHECK(total_tok % steps == 0, "x.size(0) must be divisible by steps");
+    const int batch = static_cast<int>(total_tok / steps);
+    if (batch == 0) return;
+    TORCH_CHECK(x.scalar_type() == B.scalar_type() && x.scalar_type() == C.scalar_type() &&
+                    x.scalar_type() == out.scalar_type(),
+                "x, B, C, and out must share the same dtype");
+    if (z.has_value()) {
+        TORCH_CHECK(z->scalar_type() == x.scalar_type(), "z must match x dtype");
+    }
+    TkvMamba2DecodeArgs a{};
+    a.state = state.data_ptr();
+    a.x = x.data_ptr();
+    a.dt = dt.data_ptr();
+    a.A = A.data_ptr();
+    a.B = B.data_ptr();
+    a.C = C.data_ptr();
+    a.D = D.has_value() ? D->data_ptr() : nullptr;
+    a.z = z.has_value() ? z->data_ptr() : nullptr;
+    a.dt_bias = dt_bias.has_value() ? dt_bias->data_ptr() : nullptr;
+    a.state_batch_indices =
+        state_batch_indices.has_value() ? state_batch_indices->data_ptr() : nullptr;
+    a.out = out.data_ptr();
+    a.batch = batch;
+    a.steps = static_cast<int>(steps);
+    a.nheads = static_cast<int>(state.size(1));
+    a.dim = static_cast<int>(state.size(2));
+    a.dstate = static_cast<int>(state.size(3));
+    a.ngroups = static_cast<int>(B.size(1));
+    a.ss_b = state.stride(0); a.ss_h = state.stride(1); a.ss_m = state.stride(2); a.ss_n = state.stride(3);
+    a.sx_t = x.stride(0); a.sx_h = x.stride(1); a.sx_m = x.stride(2);
+    a.sdt_t = dt.stride(0); a.sdt_h = dt.stride(1); a.sdt_m = dt.stride(2);
+    a.sA_h = A.stride(0); a.sA_m = A.stride(1); a.sA_n = A.stride(2);
+    a.sB_t = B.stride(0); a.sB_g = B.stride(1); a.sB_n = B.stride(2);
+    a.sC_t = C.stride(0); a.sC_g = C.stride(1); a.sC_n = C.stride(2);
+    a.sD_h = D.has_value() ? D->stride(0) : 0; a.sD_m = D.has_value() ? D->stride(1) : 0;
+    a.sz_t = z.has_value() ? z->stride(0) : 0; a.sz_h = z.has_value() ? z->stride(1) : 0; a.sz_m = z.has_value() ? z->stride(2) : 0;
+    a.sdb_h = dt_bias.has_value() ? dt_bias->stride(0) : 0; a.sdb_m = dt_bias.has_value() ? dt_bias->stride(1) : 0;
+    a.so_t = out.stride(0); a.so_h = out.stride(1); a.so_m = out.stride(2);
+    a.state_tag = _m2_scalar_tag(state.scalar_type());
+    a.in_tag = _m2_scalar_tag(x.scalar_type());
+    a.dt_tag = _m2_scalar_tag(dt.scalar_type());
+    a.A_tag = _m2_scalar_tag(A.scalar_type());
+    a.D_tag = D.has_value() ? _m2_scalar_tag(D->scalar_type()) : TKV_M2_TAG_F32;
+    a.dt_bias_tag = dt_bias.has_value() ? _m2_scalar_tag(dt_bias->scalar_type()) : TKV_M2_TAG_F32;
+    a.idx_is_i64 = state_batch_indices.has_value() && state_batch_indices->scalar_type() == at::kLong;
+    a.dt_softplus = dt_softplus;
+    a.round_state_between_steps = round_state_between_steps;
+    a.tie_hdim = (a.sA_m == 0 && a.sA_n == 0 && a.sdt_m == 0 && (!dt_bias.has_value() || a.sdb_m == 0));
+    a.stream = at::cuda::getCurrentCUDAStream(x.device().index());
+    const int err = tkv_mamba2_ssd_update_launch(&a);
+    TORCH_CHECK(err != static_cast<int>(cudaErrorInvalidValue),
+                "mamba2_ssd_decode unsupported (state, x) dtype pair: (",
+                state.scalar_type(), ", ", x.scalar_type(), ")");
+    C10_CUDA_CHECK(static_cast<cudaError_t>(err));
+}
+}  // namespace
+
 void tkv_mamba2_ssd_decode(
-    torch::Tensor state,
-    torch::Tensor x,
-    torch::Tensor dt,
-    torch::Tensor A,
-    torch::Tensor B,
-    torch::Tensor C,
-    c10::optional<torch::Tensor> D,
-    c10::optional<torch::Tensor> z,
-    c10::optional<torch::Tensor> dt_bias,
-    c10::optional<torch::Tensor> state_batch_indices,
-    bool dt_softplus,
-    torch::Tensor out);
+    torch::Tensor state, torch::Tensor x, torch::Tensor dt, torch::Tensor A,
+    torch::Tensor B, torch::Tensor C, c10::optional<torch::Tensor> D,
+    c10::optional<torch::Tensor> z, c10::optional<torch::Tensor> dt_bias,
+    c10::optional<torch::Tensor> state_batch_indices, bool dt_softplus, torch::Tensor out) {
+    _run_mamba2_ssd_update(
+        std::move(state), std::move(x), std::move(dt), std::move(A), std::move(B), std::move(C),
+        std::move(D), std::move(z), std::move(dt_bias), std::move(state_batch_indices),
+        dt_softplus, 1, false, std::move(out));
+}
+
 void tkv_mamba2_ssd_verify_scan(
-    torch::Tensor state,
-    torch::Tensor x,
-    torch::Tensor dt,
-    torch::Tensor A,
-    torch::Tensor B,
-    torch::Tensor C,
-    c10::optional<torch::Tensor> D,
-    c10::optional<torch::Tensor> z,
-    c10::optional<torch::Tensor> dt_bias,
-    c10::optional<torch::Tensor> state_batch_indices,
-    bool dt_softplus,
-    int64_t steps,
-    bool round_state_between_steps,
-    torch::Tensor out);
+    torch::Tensor state, torch::Tensor x, torch::Tensor dt, torch::Tensor A,
+    torch::Tensor B, torch::Tensor C, c10::optional<torch::Tensor> D,
+    c10::optional<torch::Tensor> z, c10::optional<torch::Tensor> dt_bias,
+    c10::optional<torch::Tensor> state_batch_indices, bool dt_softplus,
+    int64_t steps, bool round_state_between_steps, torch::Tensor out) {
+    _run_mamba2_ssd_update(
+        std::move(state), std::move(x), std::move(dt), std::move(A), std::move(B), std::move(C),
+        std::move(D), std::move(z), std::move(dt_bias), std::move(state_batch_indices),
+        dt_softplus, steps, round_state_between_steps, std::move(out));
+}
 """.strip()
 
 

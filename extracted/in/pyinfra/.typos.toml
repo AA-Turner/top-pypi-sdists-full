@@ -24,8 +24,7 @@ extend-ignore-re = [
 ]
 
 [default.extend-words]
+certifi = "certifi"
 datas = "datas"
-requiere = "requiere"
 ein = "ein"
 ist = "ist"
-passord = "passord"

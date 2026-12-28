@@ -683,7 +683,8 @@ class DreamPhaseHandler:
             return triples, 0, False
         contract = getattr(self, "_contract", None)
         try:
-            cloud = contract is not None and getattr(contract.rules, "privacy_mode", "cloud") != "local"
+            from agntspace.security.gated_sources import GatedSourceCheck
+            cloud = GatedSourceCheck(contract).cloud()
         except Exception:
             cloud = True
         kept: list[dict] = []

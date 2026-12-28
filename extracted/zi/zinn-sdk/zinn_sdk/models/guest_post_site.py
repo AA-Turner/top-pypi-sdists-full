@@ -34,7 +34,8 @@ class GuestPostSite:
             currency (str):
             offers (list[GuestPostSiteOffersItem]):
             placement (GuestPostSitePlacement | Unset): What is sold. `press_release_syndication` is a press release
-                syndicated onto a section of a news or finance site (not an editorial guest post); every surface labels it so.
+                syndicated onto a section of a news or finance site (not an editorial guest post); `open_platform` is a post on
+                a site anyone can sign up or apply to publish on. Every surface labels both so.
             domain (None | str | Unset):
             domain_ascii (None | str | Unset):
             name (None | str | Unset):

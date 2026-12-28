@@ -31,21 +31,47 @@ _SMEM_LIMIT = 48 * 1024
 
 _SPARSE_TOPK_CPP_HEADER = r"""
 #include <torch/extension.h>
+#include "_tkv_aux_host.h"
+void tkv_sparse_topk_inproc(TkvTopkMeta* m, const void** k);
+namespace {
+const tkv_aux::TopkVariant& _st_inproc() {
+    static const tkv_aux::TopkVariant* v = [] {
+        auto* t = new tkv_aux::TopkVariant;
+        tkv_sparse_topk_inproc(&t->m, t->k);
+        t->stubs = true;
+        t->file = "tkv_sparse_topk (in process)";
+        return t;
+    }();
+    return *v;
+}
+}  // namespace
 torch::Tensor tq_sparse_topk_ids(torch::Tensor scores, c10::optional<torch::Tensor> valid,
                                  int64_t k, int64_t base, c10::optional<torch::Tensor> live,
-                                 bool index_order, c10::optional<torch::Tensor> out);
+                                 bool index_order, c10::optional<torch::Tensor> out) {
+    return tkv_aux::sparse_topk_ids(_st_inproc(), scores, valid, k, base, live, index_order, out);
+}
 void tq_sparse_index_plan(torch::Tensor cu_seqlens_q, torch::Tensor seq_lens,
                           c10::optional<torch::Tensor> held, std::vector<torch::Tensor> outs,
-                          int64_t num_tokens, int64_t page_size, int64_t k, int64_t group);
+                          int64_t num_tokens, int64_t page_size, int64_t k, int64_t group) {
+    tkv_aux::sparse_index_plan(_st_inproc(), cu_seqlens_q, seq_lens, held, outs, num_tokens,
+                               page_size, k, group);
+}
 void tq_sparse_index_score(std::vector<c10::optional<torch::Tensor>> tensors,
-                           std::vector<double> floats, std::vector<int64_t> ints);
+                           std::vector<double> floats, std::vector<int64_t> ints) {
+    tkv_aux::sparse_index_score(_st_inproc(), tensors, floats, ints);
+}
 void tq_sparse_index_key_store(std::vector<c10::optional<torch::Tensor>> tensors,
-                               std::vector<int64_t> ints);
+                               std::vector<int64_t> ints) {
+    tkv_aux::sparse_index_key_store(_st_inproc(), tensors, ints);
+}
 void tq_build_union_pages(torch::Tensor selected_ids, torch::Tensor block_table,
                           torch::Tensor seq_len, torch::Tensor union_pages,
                           torch::Tensor page_token_mask, torch::Tensor indptr,
                           torch::Tensor last_page_len, torch::Tensor num_union,
-                          int64_t page_size);
+                          int64_t page_size) {
+    tkv_aux::build_union_pages(_st_inproc(), selected_ids, block_table, seq_len, union_pages,
+                               page_token_mask, indptr, last_page_len, num_union, page_size);
+}
 """.strip()
 
 #: The fused score-select's tile, mirrored from ``_cuda_sparse_topk.cu``

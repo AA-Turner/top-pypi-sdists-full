@@ -2,6 +2,7 @@ import asyncio
 import importlib.util
 import json
 import sys
+from contextlib import asynccontextmanager
 from pathlib import Path
 from types import SimpleNamespace
 import wave
@@ -122,6 +123,55 @@ def test_client_ping_settings_are_forwarded_to_websocket_connect(monkeypatch):
     assert connect_call["ping_timeout"] == 11.0
 
 
+@pytest.mark.parametrize(
+    "accepted_chunks,expected_seconds",
+    [(0, 0.0), (1, 0.1), (3, 0.25), (4, 0.35), (6, 0.5)],
+)
+def test_failed_replay_counts_only_completed_sends(monkeypatch, accepted_chunks, expected_seconds):
+    module = load_benchmark_module()
+    args = module.parse_args(["audio.wav", "--no-pace", "--loops", "2", "--chunk-ms", "100"])
+
+    class InterruptedReplay:
+        sent = 0
+        started = False
+
+        async def send(self, message):
+            if message == "START":
+                return
+            if self.sent == accepted_chunks:
+                await asyncio.sleep(0)  # Let the receiver start waiting.
+                raise OSError("replay failed")
+            self.sent += 1
+
+        async def recv(self):
+            if self.started:
+                await asyncio.Event().wait()
+            self.started = True
+            return json.dumps({"event": "started"})
+
+    @asynccontextmanager
+    async def connect(*args, **kwargs):
+        if not accepted_chunks:
+            raise ConnectionRefusedError("replay failed")
+        yield InterruptedReplay()
+
+    async def replay():
+        # Two 250 ms loops, each with a short final chunk (100 + 100 + 50).
+        result = await module.run_client(0, args, bytes(8000), 0.25)
+        assert result["errors"] == ["replay failed"]
+        if not accepted_chunks:
+            assert result["audio_per_wall"] == 0.0
+        assert result["audio_seconds"] == expected_seconds
+        assert not (asyncio.all_tasks() - {asyncio.current_task()})
+        return result
+
+    monkeypatch.setattr(module.websockets, "connect", connect)
+    result = asyncio.run(replay())
+    summary = module.summarize([result], 2.0)
+    assert summary["total_audio_seconds"] == expected_seconds
+    assert summary["aggregate_audio_per_wall"] == expected_seconds / 2
+
+
 def test_client_ping_timeout_zero_disables_timeout():
     module = load_benchmark_module()
 
@@ -213,6 +263,42 @@ def test_first_text_summary_excludes_missing_text_but_counts_coverage(
     assert summary["clients_with_text"] == count
     assert summary["clients"] == len(latencies)
     assert summary["first_update_ms_p50"] == 0.0
+
+
+def test_server_error_fails_replay_even_when_stopped_follows(tmp_path, monkeypatch):
+    module = load_benchmark_module()
+    output_path = tmp_path / "metrics.jsonl"
+    monkeypatch.setattr(module, "load_pcm16_wav", lambda path: (bytes(3200), 0.1))
+
+    async def replay_server(ws, *_args):
+        assert await ws.recv() == "START"
+        await ws.send(json.dumps({"event": "started"}))
+        assert isinstance(await ws.recv(), bytes)
+        assert await ws.recv() == "STOP"
+        await ws.send(json.dumps({"event": "error", "error": "decode failed"}))
+        await ws.send(json.dumps({"event": "stopped"}))
+
+    async def run():
+        async with module.websockets.serve(replay_server, "127.0.0.1", 0) as server:
+            port = server.sockets[0].getsockname()[1]
+            args = module.parse_args(
+                [
+                    "audio.wav",
+                    "--server",
+                    f"ws://127.0.0.1:{port}",
+                    "--no-pace",
+                    "--output-jsonl",
+                    str(output_path),
+                ]
+            )
+            return await asyncio.wait_for(module.async_main(args), timeout=5)
+
+    assert asyncio.run(run()) == 1
+    client, summary = [json.loads(line) for line in output_path.read_text().splitlines()]
+    assert client["errors"] == ["server error: decode failed"]
+    assert client["stopped"] is True
+    assert client["events"] == {"error": 1, "stopped": 1}
+    assert summary["errors"] == 1
 
 
 def test_first_text_round_trip_exports_client_and_summary_jsonl(tmp_path, capsys):

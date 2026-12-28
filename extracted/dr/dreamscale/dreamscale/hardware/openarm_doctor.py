@@ -6,9 +6,14 @@ from __future__ import annotations
 import asyncio
 import time
 
-import typer
-
-from dreamscale.doctor import CheckResult, format_check, format_overall
+from dreamscale.doctor import (
+    CheckResult,
+    DoctorReporter,
+    doctor_step,
+    format_overall,
+    record_check,
+    record_checks,
+)
 
 from .camera_sources import CameraError
 from .openarm_config import DEFAULT_CONFIG_PATH, SETUP, OpenArmConfig, load_config
@@ -168,27 +173,31 @@ async def inspect_openarm(
 ):
     from dreamscale.embodiments import OPENARM
 
-    results = []
+    results: list[CheckResult] = []
     try:
         config = load_config(config_path).validate(complete=True)
-        results.append(CheckResult("rig file", "pass", str(config_path)))
+        record_check(results, CheckResult("rig file", "pass", str(config_path)))
     except Exception as exc:
         hint = "" if SETUP in str(exc) else f" Run {SETUP}."
-        results.append(CheckResult("rig file", "fail", f"{exc}{hint}"))
+        record_check(results, CheckResult("rig file", "fail", f"{exc}{hint}"))
         config = None
     if config is not None:
-        results += stack_checks(config, await asyncio.to_thread(stack_probe, config))
+        with doctor_step(f"Sampling OpenARM stack at {config.url}…"):
+            probed = await asyncio.to_thread(stack_probe, config)
+        record_checks(results, stack_checks(config, probed))
     if model is not None:
         from dreamscale.attended.model_check import deployment_checks
         from dreamscale.control import ControlPlaneClient
 
         from .openarm_runner import _runs_on_openarm
 
-        results += await deployment_checks(
-            OPENARM, model, _runs_on_openarm, auth_config=auth_config,
-            control_factory=control_factory or ControlPlaneClient,
-        )
-    results.append(CheckResult(
+        with doctor_step(f"Checking deployment {model}…"):
+            dep = await deployment_checks(
+                OPENARM, model, _runs_on_openarm, auth_config=auth_config,
+                control_factory=control_factory or ControlPlaneClient,
+            )
+        record_checks(results, dep)
+    record_check(results, CheckResult(
         "physical validation", "skip",
         "Doctor never moves the arms. Check each camera's view in Anvil's web app before "
         "running.",
@@ -197,13 +206,11 @@ async def inspect_openarm(
 
 
 def run_openarm_doctor(*, config_path=DEFAULT_CONFIG_PATH, model=None, print_fn=None):
-    color = print_fn is None
-    print_fn = print_fn or typer.echo
-    results = asyncio.run(inspect_openarm(config_path=config_path, model=model))
-    for result in results:
-        print_fn(format_check(result, color=color))
-    print_fn("")
-    print_fn(format_overall(results, label="OpenARM", color=color))
+    with DoctorReporter(print_fn=print_fn) as reporter:
+        results = reporter.run_async(inspect_openarm(config_path=config_path, model=model))
+        reporter.flush(results)
+        reporter.print_line("")
+        reporter.print_line(format_overall(results, label="OpenARM", color=reporter.color))
     if any(r.status == "fail" for r in results):
         raise RuntimeError(
             "OpenARM checks need attention. Correct the reported items and rerun "

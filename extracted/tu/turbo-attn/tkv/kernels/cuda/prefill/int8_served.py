@@ -8,6 +8,7 @@ import weakref
 
 import torch
 
+from tkv.kernels.cuda.prefill import choice
 from tkv.kernels.cuda.prefill import turbo_attn_int8 as ti8
 from tkv.kernels.verify_shape import declared_verify_shape
 from tkv.rel_bias import RelBias
@@ -23,39 +24,6 @@ logger = logging.getLogger(__name__)
 _REBASED: dict[int, tuple] = {}
 _REBASED_MAX = 64
 
-#: Fewest query rows a sequence of a mixed step needs to be cut out of it into
-#: a run of its own (the batch threshold, ``predec_batch_min_rows``, where that
-#: is higher), and fewest keys it must read, its own chunk's included. The cut
-#: costs a second launch chain and the overlap of the decode rows with the
-#: chunk, which do not shrink with the chunk; what it buys is the chunk's own
-#: launch, off the shortest-sequence rule that keeps a batch beside a decode
-#: row in-loop, so a long chunk takes the pre-decoded build (a single sequence
-#: does at every width) and its own split. Measured with
-#: ``int8_prefill_batched_race.py`` on the RTX 4000 Ada and the 4090
-#: (``docs/records/predecode-batched.md``): 512- and 1024-row chunks lost
-#: beside decode rows at 2k-8k context, where the cut's host issue time and its
-#: GPU-side fixed cost are a large share of the step; a 2048-row first chunk
-#: (nothing cached) lost up to 12% on the 4090 at the attention's host-bound
-#: bound; every chunk of 2048 rows over CUT_MIN_KEYS keys, and every first
-#: chunk of 4096 rows and more, won at every width, LUT ones included (up to
-#: 4-5x at 16k rows, where the one launch walks the chunk at a decode row's
-#: tile).
-CUT_MIN_ROWS = 2048
-CUT_MIN_KEYS = 4096
-
-#: The cut's row floor, per head_dim, for a step on the fresh-diagonal seam
-#: (``TKVCore._attend_fresh_diagonal``, the served default), with no key
-#: floor. There the one launch is worse than a decode row's tile: a build that
-#: does not pre-decode attends every chunk's own keys on the bf16 atom, while
-#: a cut chunk's pre-decoded build quantises them to s8 (``fresh_s8``). So a
-#: first chunk wins too. Measured with ``int8_prefill_batched_race.py``
-#: (``--fresh-diagonal on``) on the 4090: at D 128 every chunk of 2048 rows and
-#: more won at every width (0.29-0.77 wall), and a 512-1024-row chunk lost
-#: beside a single decode row where the attention's issue bounds the step; at
-#: D 256 every chunk of 512 rows and more won (0.28-0.90). A head_dim not
-#: measured takes the widest.
-CUT_MIN_ROWS_FRESH = {128: 2048, 256: 512}
-
 
 def mixed_runs(
     q_lens, min_rows: int, *, requant: bool, num_splits: int = 1, tree: bool = False, kv_lens=None,
@@ -67,44 +35,10 @@ def mixed_runs(
         return None
     if not kv_lens or len(kv_lens) < len(q_lens):
         return None
-    if fresh_head_dim is not None:
-        rows = CUT_MIN_ROWS_FRESH.get(int(fresh_head_dim), max(CUT_MIN_ROWS_FRESH.values()))
-        floor, keys = max(int(min_rows), rows), 0
-    else:
-        floor, keys = max(int(min_rows), CUT_MIN_ROWS), CUT_MIN_KEYS
-    flags = [int(n) >= floor and int(k) >= keys for n, k in zip(q_lens, kv_lens, strict=False)]
-    if all(flags) or not any(flags):
-        return None
-    runs, s0 = [], 0
-    for i in range(1, len(flags) + 1):
-        if i == len(flags) or flags[i] != flags[s0]:
-            runs.append((s0, i, flags[s0]))
-            s0 = i
-    return runs
-
-
-#: When a run of a mixed step's decode rows is routed to the decode kernel
-#: (:func:`decode_runs`). The decode kernel reads a row's keys faster than the
-#: int8 launch does, and at fp32 dequant, so the device time falls in every
-#: measured step; what routing adds is the decode call's host issue time
-#: (resolved once per step, ``tkv.runtime.attend._decode_memo``, it is the
-#: launch and little else). Where the attention's issue bounds the step, that
-#: is paid in full, so a run is routed where the step's device work hides it:
-#:
-#: * the run reads at least :data:`DECODE_ROUTE_MIN_WORK` (keys x KV heads x
-#:   head dim), or
-#: * it reads at least :data:`DECODE_ROUTE_MIN_WORK_BESIDE_CHUNKS` and the
-#:   step's prompt chunks attend at least :data:`DECODE_ROUTE_CHUNK_WORK`
-#:   (causal query-key pairs x KV heads x head dim).
-#:
-#: Measured with ``int8_mixed_decode_rows_race.py`` on the RTX 4090
-#: (``docs/records/predecode-batched.md``): every step routed under these won
-#: on both the host-bound and the device-bound bound; the steps they leave out
-#: (a few short decode rows beside a short chunk) lost on the host-bound one.
-#: Work, not keys: a wider head or more KV heads saves more per key.
-DECODE_ROUTE_MIN_WORK = 1 << 27
-DECODE_ROUTE_MIN_WORK_BESIDE_CHUNKS = 1 << 25
-DECODE_ROUTE_CHUNK_WORK = 1 << 30
+    return choice.runs(
+        "mixed_runs", q_lens, kv_lens, int(min_rows),
+        -1 if fresh_head_dim is None else int(fresh_head_dim),
+    )  # fmt: skip
 
 
 def decode_runs(
@@ -113,32 +47,7 @@ def decode_runs(
     "Returns contiguous runs of decode and non-decode rows, or None when routing is unsuitable."
     if num_splits != 1 or tree or not q_lens or len(q_lens) < 2 or kv_lens is None:
         return None
-    flags = [int(n) == 1 for n in q_lens]
-    if all(flags) or not any(flags):
-        return None
-    runs, s0 = [], 0
-    for i in range(1, len(flags) + 1):
-        if i == len(flags) or flags[i] != flags[s0]:
-            runs.append((s0, i, flags[s0]))
-            s0 = i
-    width = int(key_width)
-    # Causal pairs of every chunk row: a chunk of n rows over k keys.
-    chunk_pairs = sum(
-        int(n) * int(k) - int(n) * (int(n) - 1) // 2
-        for n, k, decode in zip(q_lens, kv_lens, flags, strict=False)
-        if not decode
-    )
-    beside_chunks = chunk_pairs * width >= DECODE_ROUTE_CHUNK_WORK
-    for s0, s1, decode in runs:
-        if not decode:
-            continue
-        work = sum(int(k) for k in kv_lens[s0:s1]) * width
-        if work >= DECODE_ROUTE_MIN_WORK:
-            continue
-        if beside_chunks and work >= DECODE_ROUTE_MIN_WORK_BESIDE_CHUNKS:
-            continue
-        return None
-    return runs
+    return choice.runs("decode_runs", q_lens, kv_lens, int(key_width))
 
 
 def _min_prefix(q_lens, kv_lens, s0: int, s1: int) -> int:
@@ -146,7 +55,7 @@ def _min_prefix(q_lens, kv_lens, s0: int, s1: int) -> int:
     ``[s0, s1)``, from the step's host lengths; 0 when either is unknown."""
     if not q_lens or not kv_lens or len(kv_lens) < s1 or s1 <= s0:
         return 0
-    return max(0, min(int(kv_lens[i]) - int(q_lens[i]) for i in range(s0, s1)))
+    return choice.library().min_prefix(choice.int64s(q_lens), choice.int64s(kv_lens), s0, s1)
 
 
 def _evict_rebased(key: int, ref) -> None:
@@ -195,7 +104,7 @@ def _walk_keys(k_bound: int, total_q: int, window_size_left) -> int:
         return int(k_bound)
     if not ti8.launch_flags().prefill_int8_window_build:
         return int(k_bound)
-    return min(int(k_bound), int(window_size_left) + int(total_q))
+    return choice.library().walk_keys(int(k_bound), int(total_q), int(window_size_left))
 
 
 #: Launch geometries whose build was picked for a sliding window, each logged once; the count of
@@ -406,9 +315,9 @@ _ROUTE_PLAN: list = [None]
 
 def _route_plan(q_lens, kv_lens, block_table, cu_k, *, num_splits, tree, key_width):
     "Builds or reuses the step's decode-routing plan, or returns None."
+    r = choice.rules()
     key = (
-        num_splits, tree, key_width, DECODE_ROUTE_MIN_WORK,
-        DECODE_ROUTE_MIN_WORK_BESIDE_CHUNKS, DECODE_ROUTE_CHUNK_WORK,
+        num_splits, tree, key_width, r.route_work, r.route_work_beside_chunks, r.route_chunk_work,
     )  # fmt: skip
     hit = _ROUTE_PLAN[0]
     if (

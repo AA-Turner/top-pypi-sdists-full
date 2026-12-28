@@ -13,7 +13,7 @@ use crate::core::step_protocol::{Action, DeterminismContext};
 use crate::core::tools::context::ToolContext;
 use crate::core::tools::external::ExternalToolCall;
 use crate::core::wire::content::text_content;
-use crate::core::wire::message::Message;
+use crate::core::wire::message::{Message, UnknownFields};
 use crate::core::wire::tool::ToolCall;
 
 use self::external_call::PendingExternalCall;
@@ -50,11 +50,69 @@ pub(crate) enum LargeOutputSource {
 pub(crate) struct ToolExecution {
     pub(crate) call: ToolCall,
     pub(crate) state: ToolExecutionState,
+    /// Fields a newer build wrote on this execution, written back as they were (ADR 0044).
+    pub(crate) unknown: ExecutionUnknown,
+}
+
+/// Fields a newer build wrote on one tool execution. The execution object has one
+/// slot; each nested object has its own named slot, so the compiler checks every one.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct ExecutionUnknown {
+    /// The execution object.
+    pub(crate) execution: UnknownFields,
+    /// The external call of a direct execution.
+    pub(crate) call: UnknownFields,
+    /// The result of a direct execution after its post-hook.
+    pub(crate) result: crate::core::wire::tool::ToolResultUnknown,
+    /// The large-output source object.
+    pub(crate) source: UnknownFields,
+    /// The external call of a direct large-output source.
+    pub(crate) source_call: UnknownFields,
+    /// The pending large-output write object.
+    pub(crate) pending_write: UnknownFields,
+    /// The original result of a pending large-output write.
+    pub(crate) original_result: crate::core::wire::tool::ToolResultUnknown,
+    /// The completed tool message object.
+    pub(crate) completed: UnknownFields,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct ToolBatch {
     pub(crate) executions: Vec<ToolExecution>,
+    /// Keys the batch object carries beyond `executions`.
+    pub(crate) unknown: UnknownFields,
+}
+
+impl ToolExecution {
+    /// Moves the execution to its next state. Each transition replaces the state's object, and
+    /// a new object starts with no kept fields (ADR 0044 rule 7). So the old state's kept fields
+    /// are dropped; a kept key could otherwise land beside a known field of the new object. A
+    /// direct call whose output is written next is the source of that write, the same object,
+    /// so it keeps its own.
+    pub(crate) fn set_state(&mut self, state: ToolExecutionState) {
+        let call = std::mem::take(&mut self.unknown.call);
+        let call_is_the_source = matches!(self.state, ToolExecutionState::Direct(_))
+            && matches!(
+                state,
+                ToolExecutionState::AwaitingLargeOutputWrite {
+                    source: LargeOutputSource::Direct { .. },
+                    ..
+                }
+            );
+        self.state = state;
+        self.unknown = ExecutionUnknown::default();
+        if call_is_the_source {
+            self.unknown.source_call = call;
+        }
+    }
+}
+
+impl ExecutionUnknown {
+    /// A direct call moved to its next stage in place: the stage's object is new and starts with
+    /// no kept fields (ADR 0044 rule 7), while the call, the same object, keeps its own.
+    pub(crate) fn forget_stage(&mut self) {
+        self.execution = UnknownFields::new();
+    }
 }
 
 impl ToolBatch {
@@ -173,6 +231,35 @@ mod tests {
     use serde_json::Value;
 
     #[test]
+    fn a_state_change_drops_the_fields_kept_for_the_old_state() {
+        let result = ToolResult::Success {
+            content: vec![ContentBlock::text("done".to_string())],
+            structured_content: StructuredContent::present(json!({})),
+            meta: None,
+        };
+        let message = model_tool_result_message("call-1".to_string(), "read".to_string(), &result);
+        let mut execution = ToolExecution {
+            call: ToolCall {
+                id: "call-1".to_string(),
+                name: "read".to_string(),
+                arguments: json!({}),
+                argument_error: None,
+            },
+            state: ToolExecutionState::Completed {
+                message: message.clone(),
+            },
+            unknown: ExecutionUnknown {
+                completed: UnknownFields::from([("extra".to_string(), json!(1))]),
+                ..Default::default()
+            },
+        };
+
+        execution.set_state(ToolExecutionState::Completed { message });
+
+        assert_eq!(execution.unknown, ExecutionUnknown::default());
+    }
+
+    #[test]
     fn successful_tool_results_use_content_for_model() {
         let content = vec![ContentBlock::text("human-readable fallback".to_string())];
         let structured_content = StructuredContent::present(json!({"answer": 42}));
@@ -214,14 +301,14 @@ mod tests {
             ))
         };
         let content = vec![
-            ContentBlock::Image(
+            rmcp::model::ContentBlock::Image(
                 ImageContent::new("user-image", "image/png")
                     .with_annotations(
                         annotations(vec![ContentRole::User]).expect("annotations exist"),
                     )
                     .with_meta(metadata().expect("metadata exists")),
             ),
-            ContentBlock::Resource(
+            rmcp::model::ContentBlock::Resource(
                 EmbeddedResource::new(ResourceContents::TextResourceContents {
                     uri: "resource://assistant".to_string(),
                     mime_type: Some("text/plain".to_string()),
@@ -240,7 +327,7 @@ mod tests {
             ),
         ];
         let result = ToolResult::Success {
-            content: content.clone(),
+            content: content.iter().cloned().map(ContentBlock::from).collect(),
             structured_content: StructuredContent::Absent,
             meta: Some(
                 json!({"result": true})
@@ -257,20 +344,20 @@ mod tests {
         // Assert
         assert_eq!(
             message_content(&message),
-            vec![ContentBlock::Resource(EmbeddedResource::new(
-                ResourceContents::TextResourceContents {
+            vec![ContentBlock::from(rmcp::model::ContentBlock::Resource(
+                EmbeddedResource::new(ResourceContents::TextResourceContents {
                     uri: "resource://assistant".to_string(),
                     mime_type: Some("text/plain".to_string()),
                     text: "assistant resource".to_string(),
                     meta: None,
-                },
+                },)
             ))]
         );
         assert!(matches!(message, Message::Tool { meta: None, .. }));
         assert_eq!(
             result,
             ToolResult::Success {
-                content,
+                content: content.into_iter().map(ContentBlock::from).collect(),
                 structured_content: StructuredContent::Absent,
                 meta: Some(
                     json!({"result": true})
@@ -442,6 +529,7 @@ mod tests {
             description: "Workspace operations".to_string(),
             metadata: None,
             icon_url: None,
+            skills: Vec::new(),
             tools: vec![
                 ProvidedToolDefinition {
                     name: "programmatic_only".to_string(),
@@ -528,6 +616,7 @@ mod tests {
             description: String::new(),
             metadata: None,
             icon_url: None,
+            skills: Vec::new(),
             tools: vec![
                 ProvidedToolDefinition {
                     name: "direct_only".to_string(),
@@ -595,6 +684,7 @@ mod tests {
             description: "Read user libraries.".to_string(),
             metadata: None,
             icon_url: None,
+            skills: Vec::new(),
             tools: vec![ProvidedToolDefinition {
                 name: "listDocuments".to_string(),
                 description: "List documents.".to_string(),

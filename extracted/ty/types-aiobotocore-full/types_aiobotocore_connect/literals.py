@@ -37,6 +37,8 @@ __all__ = (
     "ArtifactStatusType",
     "AttachmentScopeType",
     "AuthCodeEntityTypeType",
+    "AutoEvaluationParticipantSelectionModeType",
+    "AutoEvaluationParticipantTypeType",
     "AutoEvaluationStatusType",
     "AvailableFilterTypeType",
     "BehaviorType",
@@ -79,7 +81,12 @@ __all__ = (
     "EncryptionTypeType",
     "EndpointTypeType",
     "EntityTypeType",
+    "EvaluationEnablementStatusType",
     "EvaluationFormAIVersionStatusType",
+    "EvaluationFormAiMetricsFieldType",
+    "EvaluationFormAutomatedParticipantRoleType",
+    "EvaluationFormContactFieldType",
+    "EvaluationFormEvaluationMetadataFieldType",
     "EvaluationFormItemEnablementActionType",
     "EvaluationFormItemEnablementOperatorType",
     "EvaluationFormItemEnablementSourceTypeType",
@@ -96,6 +103,7 @@ __all__ = (
     "EvaluationFormValidationFindingSeverityType",
     "EvaluationFormValidationStatusType",
     "EvaluationFormVersionStatusType",
+    "EvaluationItemResolutionStatusType",
     "EvaluationQuestionAnswerAnalysisTypeType",
     "EvaluationReviewNotificationRecipientTypeType",
     "EvaluationStatusType",
@@ -167,6 +175,7 @@ __all__ = (
     "ListQueueQuickConnectsPaginatorName",
     "ListQueuesPaginatorName",
     "ListQuickConnectsPaginatorName",
+    "ListReplicationFindingsPaginatorName",
     "ListRoutingProfileManualAssignmentQueuesPaginatorName",
     "ListRoutingProfileQueuesPaginatorName",
     "ListRoutingProfilesPaginatorName",
@@ -225,6 +234,10 @@ __all__ = (
     "ParticipantTimerTypeType",
     "ParticipantTypeType",
     "PerformanceCategoryNameType",
+    "PersonaCommunicationStyleType",
+    "PersonaCooperativenessType",
+    "PersonaEmotionalStateType",
+    "PersonaVoiceEngineType",
     "PhoneNumberCountryCodeType",
     "PhoneNumberTypeType",
     "PhoneNumberWorkflowStatusType",
@@ -245,6 +258,7 @@ __all__ = (
     "RealTimeContactAnalysisSentimentLabelType",
     "RealTimeContactAnalysisStatusType",
     "RealTimeContactAnalysisSupportedChannelType",
+    "RecordTypeType",
     "RecordingStatusType",
     "RecurrenceFrequencyType",
     "ReferenceStatusType",
@@ -287,6 +301,7 @@ __all__ = (
     "SearchableQueueTypeType",
     "SecurityProfileTypeType",
     "ServiceName",
+    "SessionEntityTypeType",
     "SingleSelectQuestionRuleCategoryAutomationConditionType",
     "SlaAssignmentTypeType",
     "SlaTypeType",
@@ -309,6 +324,7 @@ __all__ = (
     "TrafficTypeType",
     "TrendIndicatorType",
     "UnitType",
+    "UpdateOutboundEmailMessageSourceTypeType",
     "UseCaseTypeType",
     "VideoCapabilityType",
     "ViewStatusType",
@@ -329,6 +345,7 @@ ActionTypeType = Literal[
     "ASSIGN_SLA",
     "CREATE_CASE",
     "CREATE_TASK",
+    "END_ASSOCIATED_EMAILS",
     "END_ASSOCIATED_TASKS",
     "EXTRACT_INFORMATION",
     "GENERATE_EVENTBRIDGE_EVENT",
@@ -363,6 +380,8 @@ ApplicationTypeType = Literal["MCP", "THIRD_PARTY_APPLICATION"]
 ArtifactStatusType = Literal["APPROVED", "IN_PROGRESS", "REJECTED"]
 AttachmentScopeType = Literal["CASE", "CHAT", "EMAIL", "TASK"]
 AuthCodeEntityTypeType = Literal["CUSTOMER_PROFILE"]
+AutoEvaluationParticipantSelectionModeType = Literal["ALL", "SPECIFIC"]
+AutoEvaluationParticipantTypeType = Literal["AI_AGENT", "LEX_BOT"]
 AutoEvaluationStatusType = Literal["FAILED", "IN_PROGRESS", "SUCCEEDED"]
 AvailableFilterTypeType = Literal["METRIC_LEVEL", "RESOURCE_LEVEL"]
 BehaviorType = Literal["Disable", "Enable"]
@@ -418,7 +437,9 @@ ContactMediaProcessingFailureModeType = Literal[
     "DELIVER_UNPROCESSED_MESSAGE", "DO_NOT_DELIVER_UNPROCESSED_MESSAGE"
 ]
 ContactMetricNameType = Literal["ESTIMATED_WAIT_TIME", "POSITION_IN_QUEUE"]
-ContactParticipantRoleType = Literal["AGENT", "CUSTOMER", "CUSTOM_BOT", "SYSTEM"]
+ContactParticipantRoleType = Literal[
+    "AGENT", "AI_AGENT", "CUSTOMER", "CUSTOM_BOT", "LEX_BOT", "SYSTEM"
+]
 ContactRecordingTypeType = Literal["AGENT", "IVR", "SCREEN"]
 ContactStateType = Literal[
     "CONNECTED",
@@ -476,18 +497,180 @@ EndpointTypeType = Literal[
     "CONNECT_PHONENUMBER_ARN", "CONTACT_FLOW", "EMAIL_ADDRESS", "TELEPHONE_NUMBER", "VOIP"
 ]
 EntityTypeType = Literal["AI_AGENT", "USER"]
+EvaluationEnablementStatusType = Literal["DISABLED", "ENABLED"]
 EvaluationFormAIVersionStatusType = Literal["ACTIVE", "DEPRECATED", "LATEST", "PREVIEW"]
+EvaluationFormAiMetricsFieldType = Literal[
+    "AI_AGENT_GOAL_SUCCESS",
+    "AI_AGENT_INVOCATION_SUCCESS",
+    "AI_AGENT_MAX_PROMPT_LATENCY",
+    "AI_SESSION_COMPLETENESS_SCORE",
+    "AI_SESSION_FAITHFULNESS_SCORE",
+    "AI_SESSION_GOAL_SUCCESS_RATE",
+    "AI_SESSION_IS_HANDED_OFF",
+    "AI_SESSION_SELF_SERVICE_DURATION",
+    "AI_TOOL_MAX_LATENCY",
+    "AI_TOOL_PARAMETER_ACCURACY",
+    "AI_TOOL_SELECTION_ACCURACY",
+    "AI_TOOL_UTILIZATION_ACCURACY",
+]
+EvaluationFormAutomatedParticipantRoleType = Literal["AI_AGENT", "LEX_BOT", "SYSTEM"]
+EvaluationFormContactFieldType = Literal[
+    "AGENT_ARN",
+    "AGENT_INTERACTION_AND_HOLD_DURATION",
+    "AGENT_INTERACTION_DURATION",
+    "CATEGORIES",
+    "CHANNEL",
+    "CONTACT_DURATION",
+    "CUSTOMER_HOLD_TIME",
+    "CUSTOMER_SENTIMENT_SCORE_WITHOUT_AGENT",
+    "CUSTOMER_SENTIMENT_SCORE_WITH_AGENT",
+    "INITIATION_METHOD",
+    "IS_QUEUED",
+    "LONGEST_HOLD_DURATION",
+    "NON_TALK_TIME",
+    "NON_TALK_TIME_PERCENTAGE",
+    "NUMBER_OF_HOLDS",
+    "NUMBER_OF_INTERRUPTIONS",
+    "OVERALL_AGENT_SENTIMENT_SCORE",
+    "OVERALL_CUSTOMER_SENTIMENT_SCORE",
+    "QUEUE_ARN",
+    "RECORDING_MEDIA_STREAM_TYPES",
+    "ROUTING_PROFILE_ARN",
+]
+EvaluationFormEvaluationMetadataFieldType = Literal["EVALUATION_TYPE"]
 EvaluationFormItemEnablementActionType = Literal["DISABLE", "ENABLE"]
 EvaluationFormItemEnablementOperatorType = Literal["AND", "OR"]
-EvaluationFormItemEnablementSourceTypeType = Literal["QUESTION_REF_ID"]
-EvaluationFormItemEnablementSourceValueTypeType = Literal["OPTION_REF_ID"]
-EvaluationFormItemSourceValuesComparatorType = Literal["ALL_IN", "EXACT", "IN", "NOT_IN"]
+EvaluationFormItemEnablementSourceTypeType = Literal[
+    "AI_METRICS", "CONTACT", "EVALUATION_METADATA", "FORM_METADATA", "QUESTION_REF_ID"
+]
+EvaluationFormItemEnablementSourceValueTypeType = Literal[
+    "BOOLEAN_VALUE", "DATETIME_VALUE", "NUMERIC_VALUE", "OPTION_REF_ID", "STRING_VALUE"
+]
+EvaluationFormItemSourceValuesComparatorType = Literal[
+    "ALL_IN",
+    "EQUAL_TO",
+    "EXACT",
+    "GREATER_THAN",
+    "GREATER_THAN_OR_EQUAL_TO",
+    "IN",
+    "LESS_THAN",
+    "LESS_THAN_OR_EQUAL_TO",
+    "NOT_EQUAL_TO",
+    "NOT_IN",
+]
 EvaluationFormLanguageCodeType = Literal[
-    "de-DE", "en-US", "es-ES", "fr-FR", "it-IT", "ja-JP", "ko-KR", "ms-MY", "pt-BR", "zh-CN"
+    "af-ZA",
+    "am-ET",
+    "ar-AE",
+    "ar-SA",
+    "be-BY",
+    "bg-BG",
+    "bn-BD",
+    "bs-BA",
+    "ca-ES",
+    "ckb-IQ",
+    "ckb-IR",
+    "cs-CZ",
+    "cy-GB",
+    "da-DK",
+    "de-AT",
+    "de-CH",
+    "de-DE",
+    "el-GR",
+    "en-AB",
+    "en-AU",
+    "en-GB",
+    "en-IE",
+    "en-IN",
+    "en-NZ",
+    "en-SG",
+    "en-US",
+    "en-WL",
+    "en-ZA",
+    "es-ES",
+    "es-MX",
+    "es-US",
+    "et-EE",
+    "eu-ES",
+    "fa-AF",
+    "fa-IR",
+    "fi-FI",
+    "fr-BE",
+    "fr-CA",
+    "fr-FR",
+    "ga-IE",
+    "gl-ES",
+    "gu-IN",
+    "he-IL",
+    "hi-IN",
+    "hmn",
+    "hr-HR",
+    "ht-HT",
+    "hu-HU",
+    "hy-AM",
+    "id-ID",
+    "is-IS",
+    "it-IT",
+    "ja-JP",
+    "jv-ID",
+    "ka-GE",
+    "kk-KZ",
+    "km-KH",
+    "kn-IN",
+    "ko-KR",
+    "lg-UG",
+    "lo-LA",
+    "lt-LT",
+    "lv-LV",
+    "mk-MK",
+    "ml-IN",
+    "mr-IN",
+    "ms-MY",
+    "my-MM",
+    "ne-NP",
+    "nl-BE",
+    "nl-NL",
+    "no-NO",
+    "or-IN",
+    "pa-IN",
+    "pl-PL",
+    "ps-AF",
+    "pt-BR",
+    "pt-PT",
+    "ro-RO",
+    "ru-RU",
+    "si-LK",
+    "sk-SK",
+    "sl-SI",
+    "so-SO",
+    "sq-AL",
+    "sr-RS",
+    "su-ID",
+    "sv-SE",
+    "sw-BI",
+    "sw-KE",
+    "sw-RW",
+    "sw-TZ",
+    "sw-UG",
+    "ta-IN",
+    "te-IN",
+    "th-TH",
+    "tl-PH",
+    "tr-TR",
+    "uk-UA",
+    "uz-UZ",
+    "vi-VN",
+    "xh-ZA",
+    "yue-HK",
+    "zh-CN",
+    "zh-TW",
+    "zu-ZA",
 ]
 EvaluationFormMetricTypeType = Literal["BUSINESS_OUTCOME"]
 EvaluationFormMultiSelectQuestionDisplayModeType = Literal["CHECKBOX", "DROPDOWN"]
-EvaluationFormQuestionAutomationAnswerSourceTypeType = Literal["CONTACT_LENS_DATA", "GEN_AI"]
+EvaluationFormQuestionAutomationAnswerSourceTypeType = Literal[
+    "CONDITION", "CONTACT_LENS_DATA", "GEN_AI"
+]
 EvaluationFormQuestionTypeType = Literal[
     "DATETIME", "MULTISELECT", "NUMERIC", "SINGLESELECT", "TEXT"
 ]
@@ -497,13 +680,15 @@ EvaluationFormSingleSelectQuestionDisplayModeType = Literal["DROPDOWN", "RADIO"]
 EvaluationFormValidationFindingSeverityType = Literal["ERROR", "WARNING"]
 EvaluationFormValidationStatusType = Literal["COMPLETED", "FAILED", "IN_PROGRESS"]
 EvaluationFormVersionStatusType = Literal["ACTIVE", "DRAFT"]
-EvaluationQuestionAnswerAnalysisTypeType = Literal["CONTACT_LENS_DATA", "GEN_AI"]
+EvaluationItemResolutionStatusType = Literal["FAILED", "PENDING", "RESOLVED"]
+EvaluationQuestionAnswerAnalysisTypeType = Literal["CONDITION", "CONTACT_LENS_DATA", "GEN_AI"]
 EvaluationReviewNotificationRecipientTypeType = Literal["USER_ID"]
 EvaluationStatusType = Literal["DRAFT", "REVIEW_REQUESTED", "SUBMITTED", "UNDER_REVIEW"]
 EvaluationSuggestedAnswerStatusType = Literal["FAILED", "IN_PROGRESS", "SUCCEEDED"]
 EvaluationTranscriptTypeType = Literal["RAW", "REDACTED"]
 EvaluationTypeType = Literal["CALIBRATION", "STANDARD"]
 EventSourceNameType = Literal[
+    "OnAIAgentLogAvailable",
     "OnAfterCallWorkAvailable",
     "OnAfterChatWorkAvailable",
     "OnAlertUpdate",
@@ -546,6 +731,10 @@ FileUseCaseTypeType = Literal[
     "EMAIL_MESSAGE_PLAIN_TEXT",
     "EMAIL_MESSAGE_PLAIN_TEXT_REDACTED",
     "EMAIL_MESSAGE_REDACTED",
+    "VOICEMAIL_ANALYSIS",
+    "VOICEMAIL_ANALYSIS_REDACTED",
+    "VOICEMAIL_RECORDING",
+    "VOICEMAIL_RECORDING_REDACTED",
     "VOICE_RECORDING",
 ]
 FilterV2StringConditionComparisonOperatorType = Literal["NOT_EXISTS"]
@@ -610,6 +799,7 @@ InstanceAttributeTypeType = Literal[
     "ENHANCED_CONTACT_MONITORING",
     "HIGH_VOLUME_OUTBOUND",
     "INBOUND_CALLS",
+    "LIVE_SCREEN_MONITORING",
     "MESSAGE_STREAMING",
     "MULTI_PARTY_CHAT_CONFERENCE",
     "MULTI_PARTY_CONFERENCE",
@@ -708,6 +898,7 @@ ListPromptsPaginatorName = Literal["list_prompts"]
 ListQueueQuickConnectsPaginatorName = Literal["list_queue_quick_connects"]
 ListQueuesPaginatorName = Literal["list_queues"]
 ListQuickConnectsPaginatorName = Literal["list_quick_connects"]
+ListReplicationFindingsPaginatorName = Literal["list_replication_findings"]
 ListRoutingProfileManualAssignmentQueuesPaginatorName = Literal[
     "list_routing_profile_manual_assignment_queues"
 ]
@@ -779,10 +970,22 @@ NumberComparisonTypeType = Literal[
 NumericQuestionPropertyAutomationLabelType = Literal[
     "AGENT_INTERACTION_AND_HOLD_DURATION",
     "AGENT_INTERACTION_DURATION",
+    "AI_AGENT_CONTEXT_FIDELITY_SCORE",
+    "AI_AGENT_CONVERSATION_TURNS",
+    "AI_AGENT_MAX_PROMPT_LATENCY",
+    "AI_SESSION_COMPLETENESS_SCORE",
+    "AI_SESSION_FAITHFULNESS_SCORE",
+    "AI_SESSION_GOAL_SUCCESS_RATE",
+    "AI_SESSION_SELF_SERVICE_DURATION",
+    "AI_TOOL_MAX_LATENCY",
+    "AI_TOOL_PARAMETER_ACCURACY",
+    "AI_TOOL_SELECTION_ACCURACY",
+    "AI_TOOL_UTILIZATION_ACCURACY",
     "CONTACT_DURATION",
     "CUSTOMER_HOLD_TIME",
     "CUSTOMER_SENTIMENT_SCORE_WITHOUT_AGENT",
     "CUSTOMER_SENTIMENT_SCORE_WITH_AGENT",
+    "LEX_BOT_INTENTS_SUCCESS_RATE",
     "LONGEST_HOLD_DURATION",
     "NON_TALK_TIME",
     "NON_TALK_TIME_PERCENTAGE",
@@ -804,6 +1007,12 @@ ParticipantTimerActionType = Literal["Unset"]
 ParticipantTimerTypeType = Literal["DISCONNECT_NONCUSTOMER", "IDLE"]
 ParticipantTypeType = Literal["AGENT", "ALL", "CUSTOMER", "MANAGER", "THIRDPARTY"]
 PerformanceCategoryNameType = Literal["EXCEEDS_EXPECTATIONS", "NEEDS_IMPROVEMENT"]
+PersonaCommunicationStyleType = Literal["CONCISE", "STANDARD", "TERSE", "VERBOSE"]
+PersonaCooperativenessType = Literal["COOPERATIVE", "NEUTRAL", "UNCOOPERATIVE"]
+PersonaEmotionalStateType = Literal[
+    "ANGRY", "ANXIOUS", "CONFUSED", "FRUSTRATED", "HAPPY", "NEUTRAL"
+]
+PersonaVoiceEngineType = Literal["GENERATIVE", "NEURAL", "STANDARD"]
 PhoneNumberCountryCodeType = Literal[
     "AD",
     "AE",
@@ -1050,7 +1259,7 @@ PhoneNumberWorkflowStatusType = Literal["CLAIMED", "FAILED", "IN_PROGRESS"]
 PhoneTypeType = Literal["DESK_PHONE", "SOFT_PHONE"]
 PolicyType = Literal["None", "RedactedAndOriginal", "RedactedOnly"]
 PreEvaluationFilterOperatorType = Literal["EQUALS"]
-PreEvaluationFilterResourceTypeType = Literal["CONTACT"]
+PreEvaluationFilterResourceTypeType = Literal["CONTACT", "CONTACT_EVALUATION"]
 PreEvaluationFilterTypeType = Literal["TAG"]
 QuestionRuleCategoryAutomationConditionType = Literal["NOT_PRESENT", "PRESENT"]
 QueueStatusType = Literal["DISABLED", "ENABLED"]
@@ -1084,10 +1293,11 @@ RealTimeContactAnalysisSegmentTypeType = Literal[
 RealTimeContactAnalysisSentimentLabelType = Literal["NEGATIVE", "NEUTRAL", "POSITIVE"]
 RealTimeContactAnalysisStatusType = Literal["COMPLETED", "FAILED", "IN_PROGRESS"]
 RealTimeContactAnalysisSupportedChannelType = Literal["CHAT", "VOICE"]
+RecordTypeType = Literal["COMPLETION", "EXECUTION_START", "INITIATION", "MESSAGE", "OBSERVATION"]
 RecordingStatusType = Literal["AVAILABLE", "DELETED"]
 RecurrenceFrequencyType = Literal["MONTHLY", "WEEKLY", "YEARLY"]
 ReferenceStatusType = Literal[
-    "APPROVED", "AVAILABLE", "DELETED", "FAILED", "PROCESSING", "REJECTED"
+    "APPROVED", "AVAILABLE", "DELETED", "DRAFTING", "FAILED", "PROCESSING", "REJECTED"
 ]
 ReferenceTypeType = Literal[
     "ATTACHMENT",
@@ -1101,6 +1311,10 @@ ReferenceTypeType = Literal[
     "NUMBER",
     "STRING",
     "URL",
+    "VOICEMAIL_ANALYSIS",
+    "VOICEMAIL_ANALYSIS_REDACTED",
+    "VOICEMAIL_RECORDING",
+    "VOICEMAIL_RECORDING_REDACTED",
 ]
 RehydrationTypeType = Literal["ENTIRE_PAST_SESSION", "FROM_SEGMENT"]
 ResponseModeType = Literal["COMPLETE", "INCREMENTAL"]
@@ -1143,6 +1357,7 @@ SearchWorkspaceAssociationsPaginatorName = Literal["search_workspace_association
 SearchWorkspacesPaginatorName = Literal["search_workspaces"]
 SearchableQueueTypeType = Literal["STANDARD"]
 SecurityProfileTypeType = Literal["AWS_MANAGED", "CUSTOMER_MANAGED"]
+SessionEntityTypeType = Literal["USER"]
 SingleSelectQuestionRuleCategoryAutomationConditionType = Literal["NOT_PRESENT", "PRESENT"]
 SlaAssignmentTypeType = Literal["CASES"]
 SlaTypeType = Literal["CaseField"]
@@ -1195,11 +1410,12 @@ TrafficDistributionGroupStatusType = Literal[
 TrafficTypeType = Literal["CAMPAIGN", "GENERAL"]
 TrendIndicatorType = Literal["NEGATIVE", "NEUTRAL", "POSITIVE"]
 UnitType = Literal["COUNT", "PERCENT", "SECONDS"]
+UpdateOutboundEmailMessageSourceTypeType = Literal["RAW"]
 UseCaseTypeType = Literal["CONNECT_CAMPAIGNS", "RULES_EVALUATION"]
 VideoCapabilityType = Literal["SEND"]
 ViewStatusType = Literal["PUBLISHED", "SAVED"]
 ViewTypeType = Literal["AWS_MANAGED", "CUSTOMER_MANAGED"]
-VisibilityType = Literal["ALL", "ASSIGNED", "NONE"]
+VisibilityType = Literal["ALL", "ASSIGNED", "NONE", "PUBLIC"]
 VocabularyLanguageCodeType = Literal[
     "ar-AE",
     "ca-ES",
@@ -1245,22 +1461,28 @@ WorkspaceFontFamilyType = Literal[
 ]
 ConnectServiceName = Literal["connect"]
 ServiceName = Literal[
+    "abuse-signal",
     "accessanalyzer",
     "account",
     "account-access",
+    "account-access-runtime",
     "acm",
     "acm-pca",
+    "agent-discovery",
     "agent-registry",
     "agent-registry-control",
     "aiops",
     "amp",
     "amplify",
     "amplifybackend",
+    "amplifygen3",
     "amplifyuibuilder",
     "apigateway",
     "apigatewaymanagementapi",
     "apigatewayv2",
+    "apiportal",
     "appconfig",
+    "appconfigcloudextension",
     "appconfigdata",
     "appfabric",
     "appflow",
@@ -1270,18 +1492,21 @@ ServiceName = Literal[
     "application-signals",
     "applicationcostprofiler",
     "appmesh",
+    "appmonetization",
     "apprunner",
     "appstream",
     "appsync",
     "arc-region-switch",
     "arc-zonal-shift",
     "artifact",
+    "assurance",
     "athena",
     "auditmanager",
     "autoscaling",
     "autoscaling-plans",
     "b2bi",
     "backup",
+    "backup-external",
     "backup-gateway",
     "backupsearch",
     "batch",
@@ -1314,6 +1539,7 @@ ServiceName = Literal[
     "cloud9",
     "cloudcontrol",
     "clouddirectory",
+    "cloudextensions",
     "cloudformation",
     "cloudfront",
     "cloudfront-keyvaluestore",
@@ -1352,9 +1578,14 @@ ServiceName = Literal[
     "connectcases",
     "connecthealth",
     "connectparticipant",
+    "connectscheduling",
+    "context",
+    "continuum",
     "controlcatalog",
     "controltower",
     "cost-optimization-hub",
+    "credentialbroker",
+    "credentialbroker-control",
     "cur",
     "customer-profiles",
     "databrew",
@@ -1392,6 +1623,7 @@ ServiceName = Literal[
     "elasticache",
     "elasticbeanstalk",
     "elb",
+    "elb-proxy",
     "elbv2",
     "elementalinference",
     "emr",
@@ -1535,17 +1767,21 @@ ServiceName = Literal[
     "odb",
     "omics",
     "opensearch",
+    "opensearchmemory",
     "opensearchserverless",
     "organizations",
     "osis",
     "outposts",
     "partnercentral-account",
+    "partnercentral-analytics",
     "partnercentral-benefits",
     "partnercentral-channel",
+    "partnercentral-marketing",
     "partnercentral-revenue-measurement",
     "partnercentral-selling",
     "payment-cryptography",
     "payment-cryptography-data",
+    "payments",
     "pca-connector-ad",
     "pca-connector-scep",
     "pcs",
@@ -1601,7 +1837,9 @@ ServiceName = Literal[
     "sagemaker-a2i-runtime",
     "sagemaker-edge",
     "sagemaker-featurestore-runtime",
+    "sagemaker-gateway-runtime",
     "sagemaker-geospatial",
+    "sagemaker-inference-router-runtime",
     "sagemaker-metrics",
     "sagemaker-runtime",
     "sagemakerjobruntime",
@@ -1641,6 +1879,7 @@ ServiceName = Literal[
     "sso",
     "sso-admin",
     "sso-oidc",
+    "startups",
     "stepfunctions",
     "storagegateway",
     "sts",
@@ -1725,6 +1964,7 @@ PaginatorName = Literal[
     "list_queue_quick_connects",
     "list_queues",
     "list_quick_connects",
+    "list_replication_findings",
     "list_routing_profile_manual_assignment_queues",
     "list_routing_profile_queues",
     "list_routing_profiles",

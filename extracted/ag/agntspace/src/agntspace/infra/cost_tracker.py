@@ -320,6 +320,9 @@ class CostTracker:
             ("tier_requested", "TEXT DEFAULT ''"),
             ("tier_resolved", "TEXT DEFAULT ''"),
             ("cost_routing_rule", "TEXT DEFAULT ''"),
+            # WFL1-02: the stored workflow run step a row was spent on,
+            # ``<run>/<step>/<turn>.<attempt>`` (infra/run_step_scope.py).
+            ("run_step", "TEXT DEFAULT ''"),
         ]
         for col, coltype in _routing_cols:
             try:
@@ -331,6 +334,7 @@ class CostTracker:
         for idx_sql in (
             "CREATE INDEX IF NOT EXISTS idx_cost_tier_resolved ON cost_log(tier_resolved)",
             "CREATE INDEX IF NOT EXISTS idx_cost_routing_rule ON cost_log(cost_routing_rule)",
+            "CREATE INDEX IF NOT EXISTS idx_cost_run_step ON cost_log(run_step)",
         ):
             try:
                 await self._db.execute(idx_sql)
@@ -417,6 +421,9 @@ class CostTracker:
         from agntspace.infra.skill_cost_scope import current_skill_costs
 
         skill_names_json = json.dumps(current_skill_costs(), ensure_ascii=False)
+        from agntspace.infra.run_step_scope import current_run_step
+
+        run_step = current_run_step()
 
         requested_target_id = attribution.requested_target_id if attribution else ""
         requested_model = attribution.requested_model if attribution else ""
@@ -457,9 +464,9 @@ class CostTracker:
             "requested_target_id, requested_model, actual_target_id, actual_model, "
             "billing_mode, execution_location, runtime_id, account_ref, call_id, "
             "parent_call_id, attempt_id, call_kind, provider_cash_cost, "
-            "api_equivalent_estimate) "
+            "api_equivalent_estimate, run_step) "
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, "
-            "?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (now, model, input_tokens, output_tokens,
              cache_read_tokens, cache_write_tokens, cost, conversation_id,
              action, goal_id, provider, mode, caller or "",
@@ -468,7 +475,7 @@ class CostTracker:
              requested_target_id, requested_model, actual_target_id, actual_model,
              billing_mode, execution_location, runtime_id, account_ref, call_id,
              parent_call_id, attempt_id, call_kind, provider_cash_cost,
-             api_equivalent_estimate),
+             api_equivalent_estimate, run_step),
         )
         await self._db.commit()
 

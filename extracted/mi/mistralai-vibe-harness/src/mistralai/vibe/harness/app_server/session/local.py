@@ -41,7 +41,7 @@ from .local_execution import (
     LocalSessionProcedureError,
     LocalSessionResource,
 )
-from .local_manager import LocalSessionManager
+from .local_manager import CallingSession, LocalSessionManager
 from .local_record import LocalSessionRecord, build_callbacks_tree, watch_callbacks_tree
 from .models.base import SessionModel
 from .models.events import ClientTransportStreamItem
@@ -232,9 +232,12 @@ class LocalManagerAttachment(_LocalAttachment):
         *,
         session_id_factory: Callable[[], str] | None = None,
         definition: SessionDefinition | None = None,
+        caller: CallingSession | None = None,
     ) -> None:
         super().__init__()
         self._manager = manager
+        # A call the Session runs, when this attachment is that Session's own Session API client.
+        self._caller = caller
         self._session_id_factory = session_id_factory
         self._definition = definition
         self._started_session_id: str | None = None
@@ -289,7 +292,9 @@ class LocalManagerAttachment(_LocalAttachment):
                 raise LocalSessionProcedureError(
                     f"Procedure {method!r} requires a Session identity"
                 )
-            return await manager.request(session_id, method, params, result_type)
+            return await manager.request(
+                session_id, method, params, result_type, caller=self._caller
+            )
         if not isinstance(result, result_type):
             raise TypeError(f"Procedure {method!r} expected {result_type.__name__}")
         return cast(ResultT, result)

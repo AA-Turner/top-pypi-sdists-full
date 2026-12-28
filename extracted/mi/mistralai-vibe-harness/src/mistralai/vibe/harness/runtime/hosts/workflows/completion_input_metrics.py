@@ -50,9 +50,11 @@ def _instruments() -> _Instruments | None:
             COMPLETION_INPUT_OVERSIZED_BYTES_METRIC,
             unit="By",
             description=(
-                "Serialized byte size of completion activity inputs refused before scheduling "
-                "because they exceed the Harness's 2,000,000-byte pre-compression limit, by path "
-                "(primary or fallback); not recorded when payload offloading is enabled."
+                "Byte size of completion activity inputs refused before scheduling "
+                "because they exceed the Harness's 2,000,000-byte Workflow payload limit, "
+                "by path (primary or fallback). Reports encoded size when PayloadEncoder "
+                "exposes estimate_encoded_payload_size, or pre-compression size on older "
+                "mistralai fallback (which skips recording when offloading is configured)."
             ),
             explicit_bucket_boundaries_advisory=list(_OVERSIZED_BYTES_BUCKETS),
         ),

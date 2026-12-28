@@ -129,6 +129,8 @@ impl Terminal {
                         attrs: &self.attrs,
                         cursor: &self.cursor,
                         pending_wrap: &mut self.pending_wrap,
+                        command_history: (!self.alt_screen_active)
+                            .then_some(&mut self.command_history_state),
                     },
                     action,
                     params,
@@ -259,6 +261,20 @@ impl Terminal {
             'L' | 'M' | '@' => {
                 let ctx = crate::terminal::damage::row_operation_ctx(self);
                 edit::handle_csi_edit(ctx.scroll.rows, ctx.cursor, ctx.margins, action, params);
+                // IL and DL, when they act, leave the cursor at the start of
+                // the line (ECMA-48, xterm).
+                let region = self.margins.scroll_region_top..=self.margins.scroll_region_bottom;
+                if action != '@'
+                    && !self.margins.excludes_col(self.cursor.col)
+                    && region.contains(&self.cursor.row)
+                {
+                    self.cursor.col = if self.margins.use_lr_margins {
+                        self.margins.left_margin
+                    } else {
+                        0
+                    };
+                    self.pending_wrap = false;
+                }
             }
             'P' if !intermediates.contains(&b'#') => {
                 // Bare P is DCH (delete chars)
@@ -270,13 +286,15 @@ impl Terminal {
                 // is unused and bare R is the CPR reply an application would
                 // echo, not something we act on.
                 let before = self.theme.cell_colors();
-                handle_csi_color_stack(
-                    &mut self.theme,
-                    &mut self.response_buffer,
-                    action,
-                    params,
-                    intermediates,
-                );
+                self.change_defaults(|term| {
+                    handle_csi_color_stack(
+                        &mut term.theme,
+                        &mut term.response_buffer,
+                        action,
+                        params,
+                        intermediates,
+                    );
+                });
                 if before != self.theme.cell_colors() {
                     self.invalidate_visible_screen();
                 }
@@ -365,6 +383,9 @@ struct EraseDispatchCtx<'a> {
     attrs: &'a TextAttributes,
     cursor: &'a Cursor,
     pending_wrap: &'a mut bool,
+    /// The command rows of the primary screen; `None` on the alternate one,
+    /// whose erases leave them alone.
+    command_history: Option<&'a mut crate::terminal::CommandHistoryState>,
 }
 
 /// ED / EL / ECH, or DECSED / DECSEL when the only intermediate is `?`:
@@ -384,6 +405,7 @@ fn handle_csi_erase_dispatch(
         attrs,
         cursor,
         pending_wrap,
+        command_history,
     } = ctx;
     let (bg, border_id) = (attrs.bg, attrs.border_id);
     if intermediates == b"?" && matches!(action, 'J' | 'K') {
@@ -408,6 +430,26 @@ fn handle_csi_erase_dispatch(
             action,
             params,
         );
+    }
+    if let Some(history) = command_history.filter(|_| action == 'J') {
+        match params
+            .iter()
+            .next()
+            .and_then(|p| p.first())
+            .copied()
+            .unwrap_or(0)
+        {
+            // ED 0 from home erases the screen too (`clear` under
+            // TERM=screen). A shell sends ED 0 after its prompt mark, so the
+            // running command and the zones stay.
+            0 if (cursor.col, cursor.row) == (0, 0) => {
+                history.forget_output_rows_from(grid.screen_top_row(), true)
+            }
+            2 => history.forget_output_rows_from(grid.screen_top_row(), false),
+            // ED 3 also restarts the row numbers.
+            3 => history.forget_output_rows(),
+            _ => {}
+        }
     }
     // xterm parity: a right-part erase kills the wrap state.
     // ClearRight (EL 0, and ECH which routes through it) ends

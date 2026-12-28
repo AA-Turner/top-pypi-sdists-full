@@ -9,7 +9,7 @@ if TYPE_CHECKING:
     from biip.rcn import RcnRegion
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class ParseConfig:
     """Configuration options for parsers.
 
@@ -23,6 +23,11 @@ class ParseConfig:
     According to the GS1 General Specification, dates are required to contain a
     valid year and month. Only the day of month can be left as zeros, which
     should be interpreted as the last day of the month.
+
+    For AI (7006) first freeze date, AI (7007) harvest date, AI (7011) test by
+    date, and AI (7250) and (7251) birth dates, the day of month is also
+    required. If the harvest date is a date range, the end date must be after the
+    start date.
 
     Some barcodes include a GS1 element string with all zero dates, requiring
     this check to be disabled.

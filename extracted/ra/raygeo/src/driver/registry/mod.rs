@@ -295,7 +295,7 @@ impl DriverKind {
                 if let Some(v) = string(config, "api_key") {
                     octoprint.api_key = v;
                 }
-                Ok(OctoPrintDriver::new(octoprint, events))
+                Ok(OctoPrintDriver::new(octoprint, dialect, events))
             }
             Self::Ruida => {
                 let magic = match string(config, "magic_number") {

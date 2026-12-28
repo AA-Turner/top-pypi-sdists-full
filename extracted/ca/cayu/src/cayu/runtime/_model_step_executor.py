@@ -167,6 +167,7 @@ from cayu.providers._http import (
     bind_provider_error_workload_redactor,
     reset_provider_error_workload_redactor,
 )
+from cayu.providers._retry_codes import policy_retryable_error_code
 from cayu.providers._thinking import copy_preflight_thinking
 from cayu.providers.base import (
     CALL_TOOL_CORE_CALLABLE_OPTION,
@@ -328,6 +329,7 @@ from cayu.runtime._session_control import (
     ActiveSessionRun,
     SessionControl,
     SessionInterruptedByRequest,
+    interrupt_run_of_stopped_task,
 )
 from cayu.runtime._tool_call_proposals import (
     ToolCallProposalContextPolicy,
@@ -2047,6 +2049,7 @@ class ModelStepExecutor:
                     # context, then reuse that exact dispatch below.
                     deadline_admission = ProviderStreamDeadlineAdmission(provider.stream_deadlines)
                     await refresh_live_model_semantics()
+                    await interrupt_run_of_stopped_task(session.id)
                     pre_count_completion_dispatch = await prepare_model_completion_dispatch(
                         attempt_model_request,
                         memory_evidence_reference,
@@ -2075,6 +2078,10 @@ class ModelStepExecutor:
                     provider,
                     attempt_model_request,
                 )
+                if pre_count_completion_dispatch is None:
+                    # Before the start is recorded: a refused call leaves no attempt that
+                    # usage reports would wait for, and only releases its reservations.
+                    await interrupt_run_of_stopped_task(session.id)
                 model_started = _event_with_model_identity_authority(
                     Event(
                         type=EventType.MODEL_STARTED,
@@ -2252,6 +2259,7 @@ class ModelStepExecutor:
                         unknown_provider_error=unknown_provider_error,
                         suppression=_attempt_retry_suppression(exc),
                         elapsed_s=retry_elapsed_s(),
+                        error_code=policy_retryable_error_code(exc.cause),
                     )
                 elif (
                     decision.attempt != attempt
@@ -3922,6 +3930,8 @@ class ModelStepRun:
             admitted_pricing=self._limit_gate.admitted_pricing,
             runtime_tool_step=runtime_tool_step,
             hosted_tools=model_request.hosted_tools,
+            may_repeat_requests=self._request_provider.may_repeat_requests,
+            reports_request_charge=self._request_provider.reports_request_charge,
         )
         budget_reservations = list(reservation_setup.reservations)
         try:
@@ -4042,6 +4052,8 @@ class ModelStepRun:
                 admitted_pricing=self._limit_gate.admitted_pricing,
                 runtime_tool_step=runtime_tool_step,
                 hosted_tools=model_request.hosted_tools,
+                may_repeat_requests=self._request_provider.may_repeat_requests,
+                reports_request_charge=self._request_provider.reports_request_charge,
             )
             if retry_setup.error is not None:
                 return settlement_events + list(retry_setup.events), None, retry_setup.error

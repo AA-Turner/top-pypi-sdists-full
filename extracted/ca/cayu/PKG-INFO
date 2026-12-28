@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: cayu
-Version: 0.35.0
+Version: 0.36.0
 Summary: Python runtime for long-running agents: durable sessions that survive restarts, human approval before side effects, spend caps, multi-agent collaboration, and Claude Code or Codex runs recorded as sessions.
 Project-URL: Homepage, https://cayu.dev
 Project-URL: Repository, https://github.com/cayu-dev/cayu
@@ -34,7 +34,11 @@ Requires-Dist: pydantic>=2.12
 Requires-Dist: referencing>=0.35
 Requires-Dist: typing-extensions>=4.14.1
 Requires-Dist: tzdata>=2024.0; sys_platform == 'win32'
+Provides-Extra: alembic
+Requires-Dist: alembic<2,>=1.13; extra == 'alembic'
+Requires-Dist: sqlalchemy<3,>=2; extra == 'alembic'
 Provides-Extra: all
+Requires-Dist: alembic<2,>=1.13; extra == 'all'
 Requires-Dist: boto3[crt]<2,>=1.43.44; extra == 'all'
 Requires-Dist: cryptography>=42; extra == 'all'
 Requires-Dist: e2b<3,>=2.45.1; extra == 'all'
@@ -51,6 +55,7 @@ Requires-Dist: pydantic-settings<3,>=2.7; extra == 'all'
 Requires-Dist: pyjwt[crypto]<3,>=2.15.0; extra == 'all'
 Requires-Dist: pypdf>=6.21.4; extra == 'all'
 Requires-Dist: python-multipart<0.1,>=0.0.20; extra == 'all'
+Requires-Dist: sqlalchemy<3,>=2; extra == 'all'
 Requires-Dist: sse-starlette>=2.0; extra == 'all'
 Requires-Dist: uvicorn>=0.30; extra == 'all'
 Requires-Dist: watchfiles<2,>=1.1; extra == 'all'
@@ -138,6 +143,8 @@ Requires-Dist: sse-starlette>=2.0; extra == 'server-settings'
 Requires-Dist: uvicorn>=0.30; extra == 'server-settings'
 Requires-Dist: watchfiles<2,>=1.1; extra == 'server-settings'
 Requires-Dist: websockets<17.1,>=17.0.1; extra == 'server-settings'
+Provides-Extra: sqlalchemy
+Requires-Dist: sqlalchemy<3,>=2; extra == 'sqlalchemy'
 Provides-Extra: vertex
 Requires-Dist: google-auth[requests]<3,>=2; extra == 'vertex'
 Description-Content-Type: text/markdown

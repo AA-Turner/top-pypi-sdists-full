@@ -18,6 +18,11 @@ CreatableAssetType = typing.Union[
         "presentation",
         "graphic",
         "motion_graphic",
+        "film",
+        "audio_mix",
+        "design",
+        "animation",
+        "layout",
     ],
     typing.Any,
 ]

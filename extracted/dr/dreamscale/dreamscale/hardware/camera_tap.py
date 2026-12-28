@@ -26,7 +26,6 @@ import os
 import queue
 import signal
 import subprocess
-import sys
 import threading
 import time
 from pathlib import Path
@@ -40,32 +39,6 @@ LIVE_QUEUE_FRAMES = 4
 # Shared close budget for CaptureTap.close(), staying well inside ProcessCameraSource's close
 # deadline so native camera reader.close() always runs.
 TAP_CLOSE_TIMEOUT_S = 10.0
-
-_PR_SET_PDEATHSIG = 1
-_LIBC_PRCTL: Any = None
-if sys.platform.startswith("linux"):
-    try:
-        import ctypes
-
-        _LIBC_PRCTL = ctypes.CDLL("libc.so.6", use_errno=False).prctl
-        _LIBC_PRCTL.argtypes = [ctypes.c_int, ctypes.c_ulong]
-        _LIBC_PRCTL.restype = ctypes.c_int
-    except Exception:
-        _LIBC_PRCTL = None
-
-
-def _make_pdeathsig_preexec(parent_pid: int) -> Any:
-    if _LIBC_PRCTL is None:
-        return None
-    prctl = _LIBC_PRCTL
-    sig = signal.SIGKILL
-
-    def _preexec() -> None:
-        prctl(_PR_SET_PDEATHSIG, sig)
-        if os.getppid() != parent_pid:
-            os._exit(1)
-
-    return _preexec
 
 
 def _kill_process_group(proc: subprocess.Popen[Any], *, graceful_s: float = 0.0) -> None:
@@ -139,6 +112,9 @@ class _Segment:
         self.sidecar_fh = open(self.sidecar_tmp, "w", encoding="utf-8", opener=_private)
         try:
             with open(self.log, "wb", opener=_private) as log:
+                # Never pass preexec_fn here: in multi-threaded Linux processes, running Python /
+                # ctypes after fork() deadlocks before execve(). stdin=PIPE guarantees EOF on
+                # parent exit and start_new_session=True + _kill_process_group prevents orphans.
                 self.proc = subprocess.Popen(
                     recording.ffmpeg_command(self.mp4_tmp),
                     stdin=subprocess.PIPE,
@@ -146,7 +122,6 @@ class _Segment:
                     stderr=log,
                     umask=0o077,
                     start_new_session=True,
-                    preexec_fn=_make_pdeathsig_preexec(os.getpid()),
                 )
         except BaseException:
             self.sidecar_fh.close()

@@ -26,15 +26,14 @@
 //! `apple-silicon`, `musl-x64`, …) all resolve silently through
 //! [`SYNONYMS`].
 //!
-//! ## CLAUDE.md policy
+//! ## Routing policy
 //!
-//! Bare cargo built-in verbs (`build`, `test`, `check`, `run`,
-//! `bench`, `doc`, `fmt`, `clippy`) become soldr-native **only when
-//! `--target` is present**. Without it they remain shorthand for
-//! `cargo <verb>`. The explicit escape hatch is `soldr cargo <verb>`
-//! which is always pure passthrough regardless of `--target`. See
-//! the documentation in `crate::main` for where the routing decision
-//! is made.
+//! `build`, `test`, and `install` are soldr-native commands (`Commands::Build`,
+//! `Commands::Test`, `Commands::Install`). Other bare cargo built-in verbs
+//! (`check`, `run`, `bench`, `doc`, `fmt`, `clippy`, …) route to `cargo <verb>`
+//! via `soldr_main_external.rs`. The explicit escape hatch is
+//! `soldr cargo <verb>`, which is always pure passthrough regardless of
+//! `--target`.
 
 /// Canonical alias → Rust target triple table. 9 entries; matches
 /// `crate::core::canonical_targets::CANONICAL_TARGETS` 1:1.
@@ -162,7 +161,10 @@ fn alias_with_glibc_floor_as_triple(input: &str) -> Result<Option<String>, Alias
     let triple =
         canonical_lookup(alias).or_else(|| synonym_lookup(alias).and_then(canonical_lookup));
     match triple {
-        Some(triple) if triple.ends_with("-linux-gnu") => {
+        Some(triple)
+            if crate::core::TargetTriple::from_triple(triple)
+                .is_ok_and(crate::core::TargetTriple::is_linux_gnu) =>
+        {
             let versioned = format!("{triple}.{floor}");
             reject_glibc_versioned(&versioned).map_err(|_| AliasError::GlibcVersioned {
                 input: raw.to_string(),
@@ -240,7 +242,7 @@ pub struct ResolvedTarget {
     /// What the user typed verbatim.
     pub input: String,
     /// Resolved Rust target triple, e.g. `x86_64-pc-windows-msvc`.
-    pub rust_triple: String,
+    pub rust_triple: crate::core::TargetSpec,
     /// True iff `input` was a soldr alias (canonical or synonym).
     /// False iff `input` was already a Rust triple.
     pub via_alias: bool,
@@ -438,7 +440,9 @@ fn resolve_target(input: &str, host: Option<&str>) -> Result<ResolvedTarget, Ali
     if lower == "native" || lower == "host" {
         return Ok(ResolvedTarget {
             input: raw.to_string(),
-            rust_triple: host.unwrap_or_else(|| host_triple()).to_string(),
+            rust_triple: crate::core::TargetSpec::from_stored(
+                host.unwrap_or_else(|| host_triple()),
+            ),
             via_alias: true,
             glibc_floor: None,
         });
@@ -451,7 +455,7 @@ fn resolve_target(input: &str, host: Option<&str>) -> Result<ResolvedTarget, Ali
     if let Some(triple) = canonical_lookup(&lower) {
         return Ok(ResolvedTarget {
             input: raw.to_string(),
-            rust_triple: triple.to_string(),
+            rust_triple: crate::core::TargetSpec::from_stored(triple),
             via_alias: true,
             glibc_floor: None,
         });
@@ -463,7 +467,7 @@ fn resolve_target(input: &str, host: Option<&str>) -> Result<ResolvedTarget, Ali
             .expect("synonyms table value MUST appear in CANONICAL_ALIASES — test enforced");
         return Ok(ResolvedTarget {
             input: raw.to_string(),
-            rust_triple: triple.to_string(),
+            rust_triple: crate::core::TargetSpec::from_stored(triple),
             via_alias: true,
             glibc_floor: None,
         });
@@ -473,7 +477,7 @@ fn resolve_target(input: &str, host: Option<&str>) -> Result<ResolvedTarget, Ali
     if looks_like_rust_triple(&lower) {
         return Ok(ResolvedTarget {
             input: raw.to_string(),
-            rust_triple: raw.to_string(),
+            rust_triple: crate::core::TargetSpec::from_stored(raw),
             via_alias: false,
             glibc_floor: None,
         });
@@ -544,10 +548,18 @@ pub fn glibc_floor_is_supported(base: &str, floor: &str) -> bool {
 /// "did you mean" path instead.
 ///
 /// Returns slices of `raw`, so the caller keeps the original casing.
+#[cfg_attr(dylint_lib = "soldr_dylints", allow(ban_raw_target_triple_string_ops))]
 pub fn split_glibc_floor(raw: &str) -> Option<(&str, &str)> {
     let trimmed = raw.trim();
     let (base, version) = trimmed.split_once('.')?;
-    if !base.to_ascii_lowercase().ends_with("-linux-gnu") {
+    let lower = base.to_ascii_lowercase();
+    // Accept both canonical GNU triples and non-canonical 32-bit/tier-2
+    // `*-linux-gnu.<ver>` inputs so `reject_glibc_versioned` produces
+    // `AliasError::GlibcVersioned` instead of `AliasError::Unknown`.
+    let is_linux_gnu = crate::core::TargetTriple::from_triple(&lower)
+        .is_ok_and(crate::core::TargetTriple::is_linux_gnu)
+        || lower.ends_with("-linux-gnu");
+    if !is_linux_gnu {
         return None;
     }
     // Digits and dots only, starting with a digit -- a version, not any suffix.
@@ -556,9 +568,6 @@ pub fn split_glibc_floor(raw: &str) -> Option<(&str, &str)> {
     looks_like_version.then_some((base, version))
 }
 
-/// Detect 32-bit-named inputs and suggest the 64-bit replacement.
-/// Soldr deliberately doesn't ship 32-bit triples.
-///
 /// Reject `<triple>.<major>.<minor>` when the floor cannot be honoured.
 ///
 /// Callable independently of full alias resolution, because the two surfaces
@@ -588,6 +597,8 @@ pub fn reject_glibc_versioned(raw: &str) -> Result<(), AliasError> {
     }
 }
 
+/// Detect 32-bit-named inputs and suggest the 64-bit replacement.
+/// Soldr deliberately doesn't ship 32-bit triples.
 fn check_thirty2_bit(input: &str) -> Option<&'static str> {
     match input {
         "win-x86" | "windows-x86" | "win-i686" | "win-i386" => Some("win-x64"),
@@ -619,25 +630,10 @@ fn best_match_suggestion(input: &str) -> &'static str {
 
 /// Host triple at runtime — used by `native`/`host` aliases.
 fn host_triple() -> &'static str {
-    // soldr ships a host-triple constant baked at build time via
-    // env! in `core::target_triple` for the actual targeting logic.
-    // For the alias resolver we just want the canonical form.
-    // Runtime facts-based resolution covers the supported host set;
-    // anything else falls back to a sensible default + lets cargo
-    // error. The musl cases use the runtime libc probe (glibc/musl).
-    use crate::platform::host::facts::{HostArch, HostLibc, HostOs};
     let info = crate::platform::host::facts::info();
-    match (info.os, info.arch, info.libc) {
-        (HostOs::Windows, HostArch::X86_64, _) => "x86_64-pc-windows-msvc",
-        (HostOs::Windows, HostArch::Aarch64, _) => "aarch64-pc-windows-msvc",
-        (HostOs::MacOs, HostArch::X86_64, _) => "x86_64-apple-darwin",
-        (HostOs::MacOs, HostArch::Aarch64, _) => "aarch64-apple-darwin",
-        (HostOs::Linux, HostArch::X86_64, HostLibc::Musl) => "x86_64-unknown-linux-musl",
-        (HostOs::Linux, HostArch::Aarch64, HostLibc::Musl) => "aarch64-unknown-linux-musl",
-        (HostOs::Linux, HostArch::X86_64, _) => "x86_64-unknown-linux-gnu",
-        (HostOs::Linux, HostArch::Aarch64, _) => "aarch64-unknown-linux-gnu",
-        _ => "x86_64-unknown-linux-gnu",
-    }
+    crate::core::TargetTriple::from_host_facts(info.os, info.arch, info.libc)
+        .unwrap_or(crate::core::TargetTriple::X86_64_UNKNOWN_LINUX_GNU)
+        .as_str()
 }
 
 #[cfg(test)]

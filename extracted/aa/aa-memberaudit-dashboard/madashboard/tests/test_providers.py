@@ -1,19 +1,36 @@
-# Django
-from django.test import TestCase
+"""Tests for the providers module."""
+
+# Standard Library
+import sys
 
 # AA Member Audit Dashboard
 from madashboard import __title__
 from madashboard.providers import AppLogger, logger
+from madashboard.tests import NoSocketsTestCase
 
 
-class TestAppLogger(TestCase):
+class TestAppLogger(NoSocketsTestCase):
     def test_logger_is_app_logger(self):
         self.assertIsInstance(logger, AppLogger)
         self.assertEqual(logger.logger.name, "madashboard.providers")
         self.assertEqual(logger.prefix, __title__)
 
-    def test_should_add_prefix(self):
+    def test_should_name_entry_after_calling_module(self):
+        # when
         with self.assertLogs(logger.logger, level="INFO") as logs:
-            logger.info("Test message")
+            logger.info("Queued %s updates", 1)
+            line = sys._getframe().f_lineno - 1
+        # then
+        record = logs.records[0]
+        self.assertEqual(record.name, __name__)
+        self.assertEqual(record.lineno, line)
+        self.assertEqual(record.getMessage(), f"[{__title__}] Queued 1 updates")
 
-        self.assertEqual(logs.records[0].getMessage(), f"[{__title__}] Test message")
+    def test_should_keep_name_for_callers_outside_the_app(self):
+        # given
+        code = compile("logger.warning('outside')", "/other/module.py", "exec")
+        # when
+        with self.assertLogs(logger.logger, level="WARNING") as logs:
+            exec(code, {"logger": logger})
+        # then
+        self.assertEqual(logs.records[0].name, "madashboard.providers")

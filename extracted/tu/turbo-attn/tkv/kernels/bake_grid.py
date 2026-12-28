@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import itertools
 import os
 import sys
@@ -86,6 +87,23 @@ def plan_route_spec(
     )
 
 
+def verify_q_rot_builds(spec: LayerRouteSpec, block_m: int, fuse_q_rot: bool) -> tuple[bool, ...]:
+    """The ``fuse_q_rot`` builds a layer's verify of ``block_m`` rows is launched with. A width
+    ``DecodeAttend.keeps_verify_on_mma`` keeps on the tensor-core body takes a Q the core rotated,
+    so a fused-rotation layer serves it through the unfused build as well. A plan for no single
+    card asks for every architecture the process builds for: a width one card keeps is built."""
+    from tkv.kernels.turbo_attn_decode import build_capabilities, verify_mma_keep_decision
+
+    if not fuse_q_rot or spec.fused_oscar:
+        return (bool(fuse_q_rot),)
+    caps = (spec.capability,) if spec.capability else build_capabilities()
+    kept = any(
+        verify_mma_keep_decision(dataclasses.replace(spec, capability=cap), block_m)[0]
+        for cap in caps
+    )
+    return (True, False) if kept else (True,)
+
+
 def _keep_cells(variants: list[dict], cells: dict) -> list[dict]:
     "The variants whose (tile_tokens, min_blocks, hpw) a served table names, per range (full, swa)."
     from tkv.kernels.turbo_attn_decode import _RANGE_SWA
@@ -152,7 +170,6 @@ def compile_decode_and_cs(
         mtp_tile_tokens_candidates,
         mtp_verify_row_tile,
         verify_bake_builds,
-        verify_mma_keep_decision,
     )
 
     # The codec build of a head that is not a power of two: its lane width,
@@ -218,17 +235,7 @@ def compile_decode_and_cs(
         if not (2 <= block_m <= _bm_ceil):
             continue
         _tt_candidates = mtp_tile_tokens_candidates(block_m, gqa, vec_size)
-        # A chain verify DecodeAttend keeps on the tensor-core body takes a
-        # pre-rotated Q (DecodeAttend.keeps_verify_on_mma), so a fused-rotation
-        # layer serves that width through the unfused build as well.
-        # Every card of the architecture: a width one card keeps is built.
-        _mtp_fq = (fuse_q_rot,)
-        if (
-            fuse_q_rot
-            and not (fuse_oscar_q or fuse_oscar_out)
-            and verify_mma_keep_decision(plan_spec, block_m)[0]
-        ):
-            _mtp_fq = (True, False)
+        _mtp_fq = verify_q_rot_builds(plan_spec, block_m, fuse_q_rot)
         from tkv.kernels.verify_shape import mixed_verify_oscar_outs
 
         _mtp_oo = mixed_verify_oscar_outs(fuse_oscar_out, block_m, relbias=bool(relbias))

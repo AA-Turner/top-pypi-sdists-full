@@ -42,6 +42,36 @@ struct TkvCombineMeta {
 #undef TKV_AUX_META_DECLARE
 };
 
+// The row matmul (_cuda_rows_matmul.cu): columns of a warp, most threads of a CTA.
+#define TKV_ROWS_MM_COLS 64
+#define TKV_ROWS_MM_THREADS 256
+#define TKV_ROWS_MM_META_FIELDS(X) X(abi) X(cols) X(threads)
+
+struct TkvRowsMmMeta {
+#define TKV_AUX_META_DECLARE(name) int name;
+    TKV_ROWS_MM_META_FIELDS(TKV_AUX_META_DECLARE)
+#undef TKV_AUX_META_DECLARE
+};
+
+enum TkvRowsMmRole : int {
+    kRowsMmBf16 = 0,
+    kRowsMmFp16,
+    kRowsMmBf16x2,  // two sets of 16 rows a CTA
+    kRowsMmFp16x2,
+    kRelLogits,  // tkv_rel_logits_kernel
+    kRowsMmRoleCount
+};
+
+// How many ways a CTA's warps divide the keys: a function of the matrix alone,
+// because a row's sum, and so its bits, follow it.
+#ifdef __CUDACC__
+__host__ __device__
+#endif
+inline int tkv_rows_mm_parts(int k_dim, int n_dim)
+{
+    return k_dim >= 128 && k_dim % 32 == 0 && n_dim <= TKV_ROWS_MM_THREADS / 64 * TKV_ROWS_MM_COLS ? 2 : 1;
+}
+
 // The sparse indexer's selection family (_cuda_sparse_topk.cu): its CTA
 // width, the radix histogram's bins, which size the dynamic SMEM, and the
 // fused score-select's tile: key columns per CTA, the widest index head and

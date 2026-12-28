@@ -3,7 +3,6 @@
 from .page import ThreadPlace, fetch_thread_page, read_place
 from .threads import (
     NO_THREADS_NOTE,
-    THREADS_OFF_NOTE,
     ThreadViewsMixin,
     build_thread_row,
     find_threads_gap,
@@ -12,7 +11,6 @@ from .threads import (
 
 __all__ = [
     "NO_THREADS_NOTE",
-    "THREADS_OFF_NOTE",
     "ThreadPlace",
     "ThreadViewsMixin",
     "build_thread_row",

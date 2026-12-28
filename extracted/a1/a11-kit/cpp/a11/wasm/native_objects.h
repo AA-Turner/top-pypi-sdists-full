@@ -15,6 +15,9 @@
 #ifndef A11_WASM_NATIVE_OBJECTS_H_
 #define A11_WASM_NATIVE_OBJECTS_H_
 
+#include <atomic>
+#include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -25,6 +28,8 @@
 
 #include "a11/actions/action.h"
 #include "a11/actions/registry.h"
+#include "a11/data/types.h"
+#include "a11/flow/runtime.h"
 #include "a11/nodes/node_map.h"
 #include "a11/service/session.h"
 #include "a11/net/wire_stream_with_recv.h"
@@ -36,15 +41,51 @@
 
 namespace a11::wasm {
 
+struct CachedFlowEntry {
+  actions::ActionSchema schema;
+  actions::ActionHandler handler;
+};
+
+struct CachedFlowProgram {
+  std::string source;
+  std::uint64_t modules_generation = 0;
+  bool may_call_http = false;
+  std::shared_ptr<const flow::CompiledProgram> program;
+  absl::flat_hash_map<std::string, CachedFlowEntry> entries;
+};
+
+struct FlowBinaryRequest {
+  std::string source;
+  std::string flow_name;
+  std::vector<std::pair<std::string, std::vector<data::Chunk>>> inputs;
+  std::uint64_t timeout_ms = 30000;
+  size_t max_chunks = 4096;
+  size_t max_bytes = 8 * 1024 * 1024;
+  bool stream_outputs = false;
+};
+
+using FlowBinaryOutputCallback =
+    std::function<void(const std::string& port, const data::Chunk& chunk)>;
+using FlowBinaryResult =
+    std::vector<std::pair<std::string, std::vector<data::Chunk>>>;
+
 struct NativeGraph {
   std::shared_ptr<nodes::NodeMap> nodes;
   std::shared_ptr<StoreRegistry> stores;
   std::shared_ptr<actions::ActionRegistry> registry;
   thread::Mutex mu;
   bool initialized ABSL_GUARDED_BY(mu) = false;
+  std::atomic<bool> initialized_atomic{false};
   bool importing_snapshot ABSL_GUARDED_BY(mu) = false;
+  std::atomic<bool> importing_snapshot_atomic{false};
   absl::Status startup ABSL_GUARDED_BY(mu);
   HostSettings host_settings ABSL_GUARDED_BY(mu);
+  std::uint64_t flow_modules_generation ABSL_GUARDED_BY(mu) = 0;
+  std::vector<std::shared_ptr<CachedFlowProgram>> compiled_flows
+      ABSL_GUARDED_BY(mu);
+  std::string cached_base_registry_key ABSL_GUARDED_BY(mu);
+  std::shared_ptr<actions::ActionRegistry> cached_base_registry
+      ABSL_GUARDED_BY(mu);
   std::string storage_id ABSL_GUARDED_BY(mu) = "local";
   absl::flat_hash_map<std::string, std::shared_ptr<actions::Action>>
       actions ABSL_GUARDED_BY(mu);
@@ -68,11 +109,27 @@ struct NativeGraph {
   absl::flat_hash_map<std::string,
                       std::shared_ptr<net::WireStreamWithRecv>>
       channel_receivers ABSL_GUARDED_BY(mu);
+  std::atomic<std::uint32_t> next_bin_op_key{1};
+  absl::flat_hash_map<std::uint32_t, std::function<void()>>
+      pending_bin_ops ABSL_GUARDED_BY(mu);
+  // 1-indexed fast handle table for AsyncNode/ChunkStore hot operations.
+  std::atomic_flag node_handles_lock = ATOMIC_FLAG_INIT;
+  std::vector<std::shared_ptr<nodes::AsyncNode>> node_handles;
+  std::vector<std::uint32_t> free_node_handles;
+  std::atomic_flag store_handles_lock = ATOMIC_FLAG_INIT;
+  std::vector<TrackedStoreHandle> store_handles;
+  std::vector<std::uint32_t> free_store_handles;
+  absl::flat_hash_map<std::string, std::vector<std::uint32_t>>
+      action_node_handles ABSL_GUARDED_BY(mu);
 };
 
 struct NativeObjects {
   std::shared_ptr<NativeGraph> graph;
 };
+
+absl::Status EnsureGraphInitialized(const std::shared_ptr<NativeGraph>& graph);
+void CancelFastDirectRead(const nodes::AsyncNode* node, bool is_reset);
+void ClearFastStoreHandles(NativeGraph* graph);
 
 absl::Status RegisterHostAction(actions::ActionRegistry& registry,
                                 actions::ActionSchema schema,
@@ -80,6 +137,10 @@ absl::Status RegisterHostAction(actions::ActionRegistry& registry,
 
 absl::Status HostInvokeSessionCallback(const std::string& session_id,
                                        const std::string& payload);
+
+absl::StatusOr<FlowBinaryResult> RunFlowBinary(
+    const std::shared_ptr<NativeGraph>& graph, FlowBinaryRequest request,
+    FlowBinaryOutputCallback on_output = {});
 
 }  // namespace a11::wasm
 

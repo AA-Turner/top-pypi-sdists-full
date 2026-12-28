@@ -738,9 +738,8 @@ impl Schema {
     /// included, and what is outside one holds none [FCB08, Def. 4.1]. `None` for
     /// any other schema. The kind walk reads only `tuple` and `frozenset` whole,
     /// since a map's key readings take a kind it holds whole for a key to build a
-    /// dict on, and no list, set or dict is a key. This is the guard a
-    /// translation from JSON Schema writes for a keyword of one kind, `~list | X`
-    /// and `~dict | X`.
+    /// dict on, and no list, set or dict is a key. This is the guard JSON Schema
+    /// means by a keyword of one kind, `~list | X` and `~dict | X`.
     pub(super) fn kinds_a_guard_holds(&self) -> Option<Kinds> {
         let Schema::Complement(inner) = self else {
             return None;
@@ -748,12 +747,49 @@ impl Schema {
         a_container_of_anything(inner).map(|kind| EVERY_KIND & !bit(kind))
     }
 
-    /// Whether this is a meet holding the complements of two sets of one container
-    /// ([`two_of_one_container`]), which the asking by leaves reads as its other members
-    /// below the union of the two (`a_meet_below_what_it_leaves_out`). A complement of what
-    /// runs a callback is no set's and stays beside the other members there, so it is not
-    /// counted: with fewer than two that move, that asking reads what the ones before it read.
-    pub(super) fn leaves_out_two_of_one_container(
+    /// The pair of this schema below `other` with each set this one leaves out on the other
+    /// side: `a ∧ ¬b ∧ ¬c ⊆ d` is `a ⊆ b ∪ c ∪ d` [FCB08, §4.1]. `None` of any but a meet
+    /// holding the complement of a set.
+    ///
+    /// A complement of what runs a callback is no set's, since the callback may answer two
+    /// calls apart, and stays beside the other members.
+    #[must_use]
+    pub fn beside_what_it_leaves_out(
+        &self,
+        other: &Schema,
+        oracle: &dyn LeafRelations,
+        defs: &[Schema],
+    ) -> Option<[Schema; 2]> {
+        let Schema::Intersection(members) = self else {
+            return None;
+        };
+        let (mut kept, mut wider) = (Vec::new(), Vec::new());
+        for member in members.iter() {
+            match member {
+                Schema::Complement(inner) if denotes_a_set_within(inner, oracle, defs) => {
+                    wider.push((**inner).clone());
+                }
+                member => kept.push(member.clone()),
+            }
+        }
+        if wider.is_empty() {
+            return None;
+        }
+        wider.push(other.clone());
+        Some([Schema::meet(kept), Schema::union(wider)])
+    }
+
+    /// Whether this is a meet the asking by leaves reads as its other members below the
+    /// sets it leaves out (`a_meet_below_what_it_leaves_out`): one leaving out two sets of
+    /// one container ([`two_of_one_container_met`]), or one of a container a member it holds
+    /// is of. `R ∧ ¬I` is empty where `R ⊆ I` [FCB08, §4.1], and between two containers that
+    /// is a relation of their parts, which no reading of the complement as a set asks. A set
+    /// of another kind than the members is outside them whole, and is not counted.
+    ///
+    /// A complement of what runs a callback is no set's and stays beside the other members
+    /// there, so it is not counted either: with none that moves, that asking reads what the
+    /// ones before it read.
+    pub(super) fn is_below_what_it_leaves_out(
         &self,
         oracle: &dyn LeafRelations,
         defs: &[Schema],
@@ -761,16 +797,16 @@ impl Schema {
         let Schema::Intersection(members) = self else {
             return false;
         };
-        let left_out: Vec<&Schema> = members
-            .iter()
-            .filter_map(|member| match member {
+        let (mut left_out, mut kept) = (Vec::new(), Vec::new());
+        for member in members.iter() {
+            match member {
                 Schema::Complement(inner) if denotes_a_set_within(inner, oracle, defs) => {
-                    Some(&**inner)
+                    left_out.push(&**inner);
                 }
-                _ => None,
-            })
-            .collect();
-        two_of_one_container(&left_out.iter().copied(), defs)
+                held => kept.push(held),
+            }
+        }
+        leaves_out_a_set_of_its_container(&left_out, &kept, defs)
     }
 
     /// Whether `guard` is the complement of a container of anything
@@ -785,18 +821,17 @@ impl Schema {
     }
 
     /// Whether this schema is a guard ([`kinds_a_guard_holds`](Self::kinds_a_guard_holds))
-    /// that may hold no kind some member of a meet other than the one at `at` may,
-    /// where `kinds` are what each member may hold: a value is of one kind
-    /// [FCB08, (5)], so the two share none. Each member is read over, a reference
-    /// through its definition, which reads no hypothesis, as the part of a
-    /// supertype is told apart from a subject. This is what a translation from
-    /// JSON Schema's guard needs beside a member it does not spell: `~dict | R`
-    /// met with `{"a": int}` is `R` met with it, and `[T] | ~list` met with
-    /// `list[str]` is `[T]`. A branch of another shape is left to the complements
-    /// beside it: dropped by its kinds, the JSON values' `None` beside a string, a
-    /// narrowed meet is found wherever the JSON values meet a constant, and each
-    /// is read under an allowance a declining reading spends, which costs a record
-    /// guarded three deep its proof and five times its time.
+    /// that may hold no kind some member of a meet other than the one at `at` may, where
+    /// `kinds` are what each member may hold: a value is of one kind [FCB08, (5)], so the
+    /// two share none. Each member is read over, a reference through its definition, which
+    /// reads no hypothesis, as the part of a supertype is told apart from a subject. This
+    /// is what a guard needs beside a member of its kind spelled another way: `~dict | R`
+    /// met with `{"a": int}` is `R` met with it, and `[T] | ~list` met with `list[str]` is
+    /// `[T]`. A branch of another shape is left to the complements beside it: dropped by
+    /// its kinds, the JSON values' `None` beside a string, a narrowed meet is found
+    /// wherever the JSON values meet a constant, and each is read under an allowance a
+    /// declining reading spends, which costs a record guarded three deep its proof and
+    /// five times its time.
     pub(super) fn a_guard_apart_from(&self, kinds: &[Kinds], at: usize) -> bool {
         self.kinds_a_guard_holds().is_some_and(|held| {
             kinds
@@ -1131,11 +1166,11 @@ pub(super) fn spills_a_kind_into(subject: &Schema, other: &Schema, cx: &Cx<'_>) 
 /// [JV20, §3.2], so the bounds stand on the one sequence. A fixed member shorter than
 /// another's prefix holds no value of the meet. So `list[str]` met with
 /// `Annotated[list[Any], MinLen(1)]` is `Annotated[list[str], MinLen(1)]`, and the
-/// meet a translation from JSON Schema writes for `minItems` beside the items,
-/// `list[J] & ([] | list[str]) & Annotated[list[Any], MinLen(1)]`, is
-/// `Annotated[list[J & str], MinLen(1)]`, its `[]` branch holding none of the bound's
-/// values: the one spelling the rules read a refinement of a sequence in. `None`
-/// where the meet holds fewer than two such members.
+/// meet JSON Schema means by `minItems` beside the items, `list[J] & ([] | list[str])
+/// & Annotated[list[Any], MinLen(1)]`, is `Annotated[list[J & str], MinLen(1)]`, its
+/// `[]` branch holding none of the bound's values: the one spelling the rules read a
+/// refinement of a sequence in. `None` where the meet holds fewer than two such
+/// members.
 ///
 /// The rules ask it of every meet their other readings decline, and most hold fewer
 /// than two, so those are counted first and nothing is allocated where they are.
@@ -1275,13 +1310,12 @@ fn an_item_past_the_parts(base: &Schema) -> Option<Schema> {
 /// A meet of sets of one container, or of mappings, read as the one set or mapping of
 /// their parts' meets under every bound.
 ///
-/// A meet of powersets is the powerset of the meet [FCB08, Lem. 6.30], two map atoms
-/// meet pointwise [Cas23, (12)] ([`one_mapping`]), and a refinement is its base met with
-/// the bound [JV20, §3.2], so the one denotes what the meet does. A length written over
-/// every value is a length of the one. So `dict[str, int]` met with `Annotated[dict[str,
-/// Any], MinLen(1)]`, the meet a translation from JSON Schema writes for `minProperties`,
-/// is `Annotated[dict[str, int], MinLen(1)]`, the one spelling the rules read a refinement
-/// of a mapping in.
+/// A meet of powersets is the powerset of the meet [FCB08, Lem. 6.30], two map atoms meet
+/// pointwise [Cas23, (12)] ([`one_mapping`]), and a refinement is its base met with the bound
+/// [JV20, §3.2], so the one denotes what the meet does. A length written over every value is a
+/// length of the one. So `dict[str, int]` met with `Annotated[dict[str, Any], MinLen(1)]`, the
+/// meet JSON Schema means by `minProperties`, is `Annotated[dict[str, int], MinLen(1)]`, the one
+/// spelling the rules read a refinement of a mapping in.
 ///
 /// One member may be a record, or a mapping of several clauses, where each other mapping
 /// reads its names alike ([`reads_every_name`]); past that the mappings of one clause are
@@ -1443,6 +1477,65 @@ pub(super) fn two_of_one_container<'s>(
     sets: &(impl Iterator<Item = &'s Schema> + Clone),
     defs: &'s [Schema],
 ) -> bool {
+    two_hold_one_container(sets, |set, kind| {
+        branches(set, defs).map_or_else(
+            || named(set, defs).type_tag() == Some(kind),
+            |branches| holds_a_branch_of(branches, kind),
+        )
+    })
+}
+
+/// [`two_of_one_container`] where a meet holds the containers of a member, a union's
+/// branches among them: `(R | ~dict) ∩ J`, the records JSON Schema means by an object
+/// keyword over the JSON values `J`, is a set of dicts by its first member. A reference in
+/// a meet is not followed: it is `J` there, which holds a container of each kind and says
+/// nothing of the set.
+///
+/// Read of the sets a meet leaves out where the question is whether it is empty, so that
+/// `D ∩ ¬((R | ~dict) ∩ J) ∩ ¬((S | ~dict) ∩ J)` is asked as `D` below the two. Read of
+/// every goal below another set too, it lost a proof standing near the end of a question's
+/// steps.
+pub(super) fn two_of_one_container_met<'s>(
+    sets: &(impl Iterator<Item = &'s Schema> + Clone),
+    defs: &'s [Schema],
+) -> bool {
+    two_hold_one_container(sets, |set, kind| match named(set, defs) {
+        Schema::Union(branches) => holds_a_branch_of(branches, kind),
+        Schema::Intersection(members) => members.iter().any(|member| match member {
+            Schema::Union(branches) => holds_a_branch_of(branches, kind),
+            member => member.type_tag() == Some(kind),
+        }),
+        set => set.type_tag() == Some(kind),
+    })
+}
+
+/// Whether a meet of `kept` less the sets `left_out` is one its own container relates to
+/// them: two of `left_out` are of one container, or one is of a container one of `kept` is
+/// of ([`two_of_one_container_met`]).
+pub(super) fn leaves_out_a_set_of_its_container(
+    left_out: &[&Schema],
+    kept: &[&Schema],
+    defs: &[Schema],
+) -> bool {
+    let of_one = |one, other| two_of_one_container_met(&[one, other].into_iter(), defs);
+    two_of_one_container_met(&left_out.iter().copied(), defs)
+        || kept
+            .iter()
+            .any(|&held| left_out.iter().any(|&out| of_one(held, out)))
+}
+
+/// Whether one of `branches` is of `kind`.
+fn holds_a_branch_of(branches: &[Schema], kind: Kind) -> bool {
+    branches
+        .iter()
+        .any(|branch| branch.type_tag() == Some(kind))
+}
+
+/// Whether two of `sets` hold values of one container kind, as `holds` tells of a set.
+fn two_hold_one_container<'s>(
+    sets: &(impl Iterator<Item = &'s Schema> + Clone),
+    holds: impl Fn(&'s Schema, Kind) -> bool,
+) -> bool {
     let containers = [
         Kind::List,
         Kind::Tuple,
@@ -1450,16 +1543,9 @@ pub(super) fn two_of_one_container<'s>(
         Kind::FrozenSet,
         Kind::Dict,
     ];
-    containers.into_iter().any(|kind| {
-        let of_the_kind = |schema: &Schema| schema.type_tag() == Some(kind);
-        let holds_one = |set: &&Schema| {
-            branches(set, defs).map_or_else(
-                || of_the_kind(named(set, defs)),
-                |branches| branches.iter().any(of_the_kind),
-            )
-        };
-        sets.clone().filter(holds_one).nth(1).is_some()
-    })
+    containers
+        .into_iter()
+        .any(|kind| sets.clone().filter(|set| holds(set, kind)).nth(1).is_some())
 }
 
 /// The members of a union with each that names a union read as its branches, the same set
@@ -1736,7 +1822,7 @@ pub(super) fn an_item_outside(subject: &Schema, members: &[Schema], cx: &mut Cx<
     #[cfg(test)]
     let _crossing = super::goal_tests::goals::crossing();
     if of_one_set
-        && held.len() > 1
+        && held.len() >= 2
         && most.is_none_or(|most| most >= held.len())
         && held
             .iter()
@@ -1930,9 +2016,9 @@ impl Schema {
     /// ([`constraints_on_a_plain_value`]), and the group is the one refinement its bounds
     /// make [JV20, §3.2], [HSHP20, §4.2]. No union is distributed, so the reading costs the
     /// members where the normal form [FCB08, Def. 4.1] costs the product of the unions'
-    /// widths. A translation from JSON Schema writes a bounded `integer` as
-    /// `(Annotated[int, Ge(1)] | Annotated[float, Ge(1)]) & (int | Annotated[float,
-    /// MultipleOf(1)]) & ~bool`, whose group of `int` is `Annotated[int, Ge(1)]`.
+    /// widths. JSON Schema reads a bounded `integer` as `(Annotated[int, Ge(1)] |
+    /// Annotated[float, Ge(1)]) & (int | Annotated[float, MultipleOf(1)]) & ~bool`, whose
+    /// group of `int` is `Annotated[int, Ge(1)]`.
     ///
     /// The value the rules name for the refinement is a plain one, an `int`, a `float` or a
     /// word of the exact type ([`refinement_verdict`]), so `0` and not `False` for the

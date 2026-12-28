@@ -42,9 +42,19 @@ class KnowledgeActivationPolicy(Protocol):
     it is stored: ``activate`` keeps it, ``route_to_review`` stores it for a person and
     ``reject`` stores nothing. The decision's ``code`` and ``annotations`` are kept with the
     revision; read them with ``KnowledgeStore.load_entry_activation_receipt``. A rejection
-    leaves no receipt. The request holds the note's text and its session
-    (``candidate_entry.source_id``) but not its ``basis`` or ``valid_until``; a tool policy
-    guard (``cayu.tools.policy.GuardedToolPolicy``) sees those in the call's arguments.
+    leaves no receipt; its ``code`` is told to the model and published with the tool's
+    result, so choose it from a fixed set and never build it from the note's text. The
+    request holds the note's text, its session (``candidate_entry.source_id``) and, in
+    ``candidate_validity``, its ``basis`` and ``valid_until``. What the note cites as
+    supporting it is in ``evidence`` and as contradicting it in ``candidate_contradicting``.
+    To refuse a note in words of your own, give ``RememberKnowledgeTool`` a ``note_refusal``.
+
+    Given to ``ReviseKnowledgeTool`` or ``RetireKnowledgeTool``, it is asked about changes to
+    kept entries: ``expected_revision`` is then the revision to replace, and
+    ``candidate_retirement`` is set when the entry would be archived: ``candidate_entry`` is
+    that entry as it stands, and the field says who asks and why. A rule that keeps
+    whatever a model writes would let the model rewrite or retire any entry those tools
+    reach, so write the rule for that question too.
     """
 
     async def decide_activation(

@@ -18,6 +18,7 @@ from shipmill.store.cache import MARK_KEPT, Cache, read_listing, verdict_store
 from shipmill.store.files import NAME
 
 from .test_s158_item_cache import DAY, MINUTE, REPO, T0, Clock, Forge, cache_in, issue, pull, ref
+from .test_s166_store import LOCAL
 
 
 class Slow(Forge):
@@ -176,7 +177,7 @@ def test_s171_45_a_list_read_a_newer_one_overtook_gives_the_newer(tmp_path: Path
     clock = Clock()
 
     class Overtaken(Forge):
-        def listing(self, repo: str):  # type: ignore[no-untyped-def]
+        def listing(self, repo: str, recorded: object = None):  # type: ignore[no-untyped-def]
             found = super().listing(repo)
             if len(self.list_reads) == 1:
                 clock.at += MINUTE
@@ -289,7 +290,7 @@ def test_s171_45_writers_beside_the_cache_report_a_damaged_file_and_go_on(tmp_pa
     """The gate's tick and the merge gate lose the cache, not their work"""
     (tmp_path / NAME).write_bytes(b"not a database " * 400)
     slow.put(BEFORE)
-    why = read_listing(tmp_path, REPO, None, lambda: slow.listing(REPO), lambda: T0).unkept
+    why = read_listing(tmp_path, REPO, None, lambda: slow.listing(REPO), lambda: T0, lambda: LOCAL).unkept
     assert why is not None and "is damaged" in why
-    with verdict_store(tmp_path) as store:
+    with verdict_store(tmp_path, LOCAL) as store:
         assert store is None

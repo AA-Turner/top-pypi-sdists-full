@@ -628,10 +628,18 @@ async def retype_entity(
     return {"retyped": result["changed"], **result}
 
 
+def _strict(request: Request) -> bool:
+    from agntspace.security.vault_privacy import strict_enabled
+    return strict_enabled(getattr(getattr(request.app.state, "contract", None), "rules", None))
+
+
 @router.get("/entity/{entity}")
 async def get_entity(request: Request, entity: str, depth: int = 2) -> list[dict]:
     """Get all entities connected to a given entity (wiki-link based)."""
     graph = request.app.state.knowledge_graph
+    if _strict(request):
+        result = graph.query_entity(entity, depth=depth, exclude_gated=True)
+        return (result or {}).get("connected", [])
     return graph.get_connected(entity, depth=depth)
 
 
@@ -639,7 +647,7 @@ async def get_entity(request: Request, entity: str, depth: int = 2) -> list[dict
 async def get_entity_triples(request: Request, entity: str, depth: int = 2) -> dict:
     """Get structured knowledge about an entity (SPO triples + connections)."""
     graph = request.app.state.knowledge_graph
-    result = graph.query_entity(entity, depth=depth)
+    result = graph.query_entity(entity, depth=depth, exclude_gated=_strict(request))
     if result is None:
         return {"found": False, "message": f"Entity '{entity}' not found."}
     return {"found": True, **result}
@@ -677,14 +685,14 @@ async def typed_graph_query(
             detail="Ask with at least one of: predicate, entity_type, subject_type, object_type, chain.",
         )
     graph = request.app.state.knowledge_graph
-    return await asyncio.to_thread(typed_query, graph, params)
+    return await asyncio.to_thread(typed_query, graph, params, exclude_gated=_strict(request))
 
 
 @router.get("/path/{entity_a}/{entity_b}")
 async def get_path(request: Request, entity_a: str, entity_b: str) -> dict:
     """Find the connection path between two entities."""
     graph = request.app.state.knowledge_graph
-    path = graph.query_path(entity_a, entity_b)
+    path = graph.query_path(entity_a, entity_b, exclude_gated=_strict(request))
     if path is None:
         return {"found": False, "message": f"No path between '{entity_a}' and '{entity_b}'."}
     return {"found": True, "path": path}
@@ -694,7 +702,7 @@ async def get_path(request: Request, entity_a: str, entity_b: str) -> dict:
 async def search_entities(request: Request, q: str) -> list[dict]:
     """Search for entities by name (searches both wiki-links and SPO entities)."""
     graph = request.app.state.knowledge_graph
-    return graph.search_entities(q)
+    return graph.search_entities_ungated(q) if _strict(request) else graph.search_entities(q)
 
 
 class ExtractRequest(BaseModel):

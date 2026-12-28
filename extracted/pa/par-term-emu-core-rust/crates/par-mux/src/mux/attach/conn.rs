@@ -44,6 +44,11 @@ pub struct AttachConn {
     /// When replies last arrived and how many of `unwaited` had then been
     /// answered; `None` while none are owed.
     owed_mark: Option<(Instant, usize)>,
+    /// What the host terminal reported: its background and its cell size in
+    /// pixels.
+    host_background: Option<(u8, u8, u8)>,
+    host_foreground: Option<(u8, u8, u8)>,
+    host_cell_pixels: Option<(u16, u16)>,
 }
 
 /// Handshake findings for the caller to surface, per the client contract.
@@ -78,6 +83,9 @@ impl AttachConn {
             warnings: HandshakeWarnings::default(),
             unwaited: 0,
             owed_mark: None,
+            host_background: None,
+            host_foreground: None,
+            host_cell_pixels: None,
         };
         conn.run_handshake()?;
         Ok(conn)
@@ -91,8 +99,7 @@ impl AttachConn {
     ///    the stamps match or only `+unknown` identities are comparable.
     /// 2. `list-commands` — capability discovery; an unknown-command error
     ///    means a pre-feature daemon (assume no features).
-    /// 3. `set-client-colors -f/-b` — host theme (dark default for now).
-    /// 4. `refresh-client -C WxH -p WxH` — renderer grid and cell pixels.
+    /// 3. `refresh-client -C WxH -p WxH` — renderer grid and cell pixels.
     ///    This target-less report declares no per-pane chrome: the
     ///    renderer's border/gap/gutter options resolve from the config
     ///    after connect, so the render session's `-t` reports (seed,
@@ -133,13 +140,7 @@ impl AttachConn {
             _ => self.warnings.pre_feature_daemon = true,
         }
 
-        // 3. Client theme colors (contract: send on attach and on theme
-        //    change; dark default when the host terminal is not probed yet).
-        let (fg, bg) = host_colors();
-        self.startup_read(&format!("set-client-colors -f {fg} -b {bg}"), deadline)
-            .ok();
-
-        // 4. Renderer size + cell pixels. Sent without -t: the daemon
+        // 3. Renderer size + cell pixels. Sent without -t: the daemon
         //    accepts the target-less form and registers this connection as
         //    a viewer (the pane-info handshake report names the target when
         //    there is one), sizing the shown pane to the renderer's grid.
@@ -170,6 +171,74 @@ impl AttachConn {
         let since = if answered > before { now } else { since };
         self.owed_mark = (owed > 0).then_some((since, answered));
         owed > 0 && now.saturating_duration_since(since) >= INTERACTIVE_TIMEOUT
+    }
+
+    /// Tell the daemon what the host terminal reported, so that the answers
+    /// it gives the panes are the host's. `None` leaves what was told before.
+    /// The cell size goes with the host grid, so a report for a pane's own
+    /// size follows this one.
+    pub(crate) fn report_host(
+        &mut self,
+        background: Option<(u8, u8, u8)>,
+        cell_pixels: Option<(u16, u16)>,
+    ) {
+        if let Some(background) = background {
+            let report = self.background_report(background);
+            let _ = self.send_checked(&report);
+        }
+        if let Some((width, height)) = cell_pixels {
+            self.host_cell_pixels = cell_pixels;
+            let (cols, rows) = terminal_grid();
+            let _ = self.send_checked(&format!(
+                "refresh-client -C {cols}x{rows} -p {width}x{height}"
+            ));
+        }
+    }
+
+    /// The command that tells the daemon the host's background, remembered
+    /// for a later connection. No background the host has not reported is
+    /// ever sent: the daemon gives it to every pane.
+    pub(crate) fn background_report(&mut self, bg: (u8, u8, u8)) -> String {
+        self.color_report(None, Some(bg), true).unwrap_or_default()
+    }
+
+    /// The report for the colours in force, or `None` when this connection
+    /// already holds them (`again` sends them anyway).
+    ///
+    /// The daemon keeps one pair for every client and has no command that
+    /// withdraws one. So a background goes with the daemon's own white when
+    /// no text colour is in force, which replaces what another client's
+    /// theme left, and a colour this connection told and no longer has goes
+    /// back to the daemon's built-in.
+    pub(crate) fn color_report(
+        &mut self,
+        fg: Option<(u8, u8, u8)>,
+        bg: Option<(u8, u8, u8)>,
+        again: bool,
+    ) -> Option<String> {
+        const BUILT_IN_FG: (u8, u8, u8) = (0xe5, 0xe5, 0xe5);
+        const BUILT_IN_BG: (u8, u8, u8) = (0, 0, 0);
+        let (told_fg, told_bg) = (self.host_foreground, self.host_background);
+        let fg = fg
+            .or_else(|| (bg.is_some() || told_fg.is_some()).then_some(BUILT_IN_FG))
+            .filter(|fg| again || told_fg != Some(*fg));
+        let bg = bg
+            .or_else(|| told_bg.map(|_| BUILT_IN_BG))
+            .filter(|bg| again || told_bg != Some(*bg));
+        let mut report = String::from("set-client-colors");
+        for (flag, color) in [("-f", fg), ("-b", bg)] {
+            if let Some((r, g, b)) = color {
+                report.push_str(&format!(" {flag} {r:02x}{g:02x}{b:02x}"));
+            }
+        }
+        self.host_foreground = fg.or(told_fg);
+        self.host_background = bg.or(told_bg);
+        (fg.is_some() || bg.is_some()).then_some(report)
+    }
+
+    /// Report to this daemon what `old` was told.
+    pub(crate) fn report_host_as(&mut self, old: &Self) {
+        self.report_host(old.host_background, old.host_cell_pixels);
     }
 
     /// The handshake's findings, for the caller to surface.
@@ -309,16 +378,6 @@ impl AttachConn {
     }
 }
 
-/// The host terminal theme as `(fg, bg)` six-hex-digit strings, dark
-/// default per channel (contract: "dark default"). The renderer refines
-/// the background right after raw mode comes up — [`probe_host_terminal`]
-/// needs raw mode (a cooked tty line-buffers the replies away), so the
-/// handshake keeps the default and the session setup follows up with a
-/// corrected `set-client-colors`.
-fn host_colors() -> (&'static str, &'static str) {
-    ("ffffff", "000000")
-}
-
 /// What the host-terminal probe learned while raw mode was up and the
 /// pump's stdin reader had not yet started. `background` is the OSC 11
 /// reply; `cell_pixels` is the XTWINOPS reply as `(cell_width,
@@ -365,8 +424,8 @@ pub(crate) const KITTY_QUERY_ID: u32 = 31;
 #[cfg(unix)]
 pub(crate) const KITTY_QUERY_BODY: &[u8] = b"\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\";
 
-/// The cell border capability query, `DCS 1 + b cell-border;q ST`.
-pub(crate) const CELL_BORDER_QUERY: &[u8] = b"\x1bP1+bcell-border;q\x1b\\";
+#[cfg(unix)]
+pub(crate) use crate::mux::host_stream::CELL_BORDER_QUERY;
 
 /// Primary Device Attributes: the batch's sentinel. Every terminal
 /// answers it, and answers come in order, so a support query's reply
@@ -376,8 +435,8 @@ pub(crate) const CELL_BORDER_QUERY: &[u8] = b"\x1bP1+bcell-border;q\x1b\\";
 pub(crate) const DA1_QUERY: &[u8] = b"\x1b[c";
 
 /// The probe batch for `queries`: the frame queries, then the kitty and
-/// cell border support queries, then the one DA1 sentinel when either
-/// support query rides.
+/// cell border support queries, then the one DA1 sentinel. Its reply ends
+/// the batch's, so no later reply is waited for.
 #[cfg(unix)]
 pub(crate) fn probe_query(queries: ProbeQueries) -> Vec<u8> {
     let mut query = Vec::new();
@@ -390,7 +449,7 @@ pub(crate) fn probe_query(queries: ProbeQueries) -> Vec<u8> {
     if queries.cell_borders {
         query.extend_from_slice(CELL_BORDER_QUERY);
     }
-    if queries.kitty || queries.cell_borders {
+    if queries != ProbeQueries::default() {
         query.extend_from_slice(DA1_QUERY);
     }
     query
@@ -475,6 +534,7 @@ pub(crate) fn probe_host_terminal(queries: ProbeQueries) -> HostProbe {
     }
     let mut kitty_pending = queries.kitty;
     let mut borders_pending = queries.cell_borders;
+    let mut sentinel_pending = queries != ProbeQueries::default();
     let deadline = std::time::Instant::now() + Duration::from_millis(150);
     let mut probe = HostProbe::default();
     let mut acc: Vec<u8> = Vec::new();
@@ -529,13 +589,14 @@ pub(crate) fn probe_host_terminal(queries: ProbeQueries) -> HostProbe {
                     }
                     kitty_pending = false;
                     borders_pending = false;
+                    sentinel_pending = false;
                 }
             }
             acc = leftover;
         }
         let frame_done =
             !queries.frame || (probe.background.is_some() && probe.cell_pixels.is_some());
-        if frame_done && !kitty_pending && !borders_pending {
+        if frame_done && !sentinel_pending {
             break;
         }
         if acc.len() > 256 {
@@ -543,7 +604,7 @@ pub(crate) fn probe_host_terminal(queries: ProbeQueries) -> HostProbe {
         }
     }
     probe.primer = acc;
-    probe.awaiting_border_da1 = borders_pending;
+    probe.awaiting_border_da1 = sentinel_pending;
     probe
 }
 
@@ -1011,7 +1072,7 @@ mod tests {
                 frame: true,
                 ..ProbeQueries::default()
             }),
-            b"\x1b]11;?\x1b\\\x1b[16t"
+            b"\x1b]11;?\x1b\\\x1b[16t\x1b[c"
         );
         assert_eq!(
             probe_query(ProbeQueries {

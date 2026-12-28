@@ -147,6 +147,21 @@ def test_batch_path_keys_keep_existing_basename_behavior(tmp_path):
     assert values is data
 
 
+@pytest.mark.parametrize("data_type", [None, "sound"])
+def test_audio_pathlike_uses_filename_and_preserves_mixed_inputs(tmp_path, data_type):
+    path = tmp_path / "录音.wav"
+    path.touch()
+    assert prepare_data_iterator(path, data_type=data_type) == (["录音"], [str(path)])
+
+    samples = np.zeros(160, dtype=np.float32)
+    data = [path, samples]
+    keys, values = prepare_data_iterator(data, data_type=data_type)
+    assert keys[0] == "录音" and keys[1].startswith("rand_key_")
+    assert values[0] == str(path) and values[1] is samples
+    assert data[0] is path
+    assert prepare_data_iterator(path, data_type="text")[1][0] is path
+
+
 def test_scp_filelist_skips_blank_lines(tmp_path):
     list_path = tmp_path / "wav.scp"
     list_path.write_text("utt1 /a.wav\n\n \t \nutt2 /b.wav\n", encoding="utf-8")
@@ -164,6 +179,30 @@ def test_jsonl_filelist_skips_blank_lines(tmp_path):
     keys, values = prepare_data_iterator(str(list_path))
     assert keys == ["k1", "k2"]
     assert values == ["/a.wav", "/b.wav"]
+
+
+@pytest.mark.parametrize("suffix", [".scp", ".jsonl", ".JSONL", ".JsOnL"])
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-8-sig"])
+def test_filelist_preserves_keys_and_paths(tmp_path, suffix, encoding):
+    path = tmp_path / ("录音" + suffix)
+    if suffix == ".scp":
+        text = "utt1 ./早 上.wav\r\n \t\r\nutt2 ./b.wav\r\n"
+    else:
+        text = (
+            '{"key": "utt1", "source": "./早 上.wav"}\r\n \t\r\n'
+            '{"key": "utt2", "source": "./b.wav"}\r\n'
+        )
+    path.write_bytes(text.encode(encoding))
+    assert prepare_data_iterator(str(path)) == (["utt1", "utt2"], ["./早 上.wav", "./b.wav"])
+
+
+def test_jsonl_invalid_record_is_not_skipped(tmp_path):
+    import json
+
+    path = tmp_path / "data.JSONL"
+    path.write_bytes(b'\r\n{"source": "a.wav"}\r\ninvalid\r\n')
+    with pytest.raises(json.JSONDecodeError):
+        prepare_data_iterator(str(path))
 
 
 class _RecordingModel(torch.nn.Module):

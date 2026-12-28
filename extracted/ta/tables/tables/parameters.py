@@ -71,7 +71,7 @@ efficient or not."""
 
 ENABLE_EVERY_CYCLES = 50
 """The number of cycles in which a cache will be forced to be
-(re-)enabled, irregardless of the hit ratio. This will provide a chance
+(re-)enabled, regardless of the hit ratio. This will provide a chance
 for checking if we are in a better scenario for doing caching again."""
 
 LOWEST_HIT_RATIO = 0.6
@@ -137,7 +137,7 @@ METADATA_CACHE_SIZE = 1 * _MB  # 1 MB is the default for HDF5
 # NODE_CACHE_SLOTS tells the number of nodes that fits in the cache.
 #
 # There are several forces driving the election of this number:
-# 1.- As more nodes, better chances to re-use nodes
+# 1.- As more nodes, better chances to reuse nodes
 #     --> better performance
 # 2.- As more nodes, the re-ordering of the LRU cache takes more time
 #     --> less performance
@@ -204,7 +204,7 @@ system attributes are not considered for guessing the class of the node
 during its loading from disk (this work is delegated to the PyTables'
 class discoverer function for general HDF5 files)."""
 
-MAX_NUMEXPR_THREADS = int(_os.environ.get("NUMEXPR_MAX_THREADS", 4))
+MAX_NUMEXPR_THREADS = int(_os.environ.get("NUMEXPR_MAX_THREADS", "4"))
 """The maximum number of threads that PyTables should use internally in
 Numexpr.  If `None`, it is automatically set to the number of cores in
 your machine. In general, it is a good idea to set this to the number of
@@ -316,8 +316,8 @@ The following drivers are not currently supported:
 .. versionadded:: 3.0
 
 .. _`Drivers section`:
-    http://www.hdfgroup.org/HDF5/doc/UG/08_TheFile.html#Drivers
-.. _`HDF5 User's Guide`: http://www.hdfgroup.org/HDF5/doc/UG/index.html
+    https://support.hdfgroup.org/documentation/hdf5/latest/_h5_f__u_g.html#subsec_file_alternate_drivers
+.. _`HDF5 User's Guide`: https://support.hdfgroup.org/documentation/hdf5/latest/_u_g.html
 
 """
 
@@ -418,7 +418,7 @@ using the :meth:`tables.File.get_file_image` method.
 DRIVER_SPLIT_META_EXT = "-m.h5"
 """The extension for the metadata file used by the H5FD_SPLIT driver.
 
-If this option is passed to the :func:`tables.openFile` function along
+If this option is passed to the :func:`tables.open_file` function along
 with driver='H5FD_SPLIT', the extension is appended to the name passed
 as the first parameter to form the name of the metadata file. If the
 string '%s' is used in the extension, the metadata file name is formed
@@ -439,4 +439,66 @@ by replacing '%s' with the name passed as the first parameter instead.
 
 .. versionadded:: 3.1
 
+"""
+
+
+ALLOW_PICKLE: bool = True
+"""Globally allow/disallow automatic unpickling when reading files.
+
+Pickle payloads can execute arbitrary code while they are loaded.
+Automatic unpickling remains enabled by default in PyTables 3.12 for
+compatibility.  Disable it for untrusted files, or globally for new file
+handles.  The default is expected to change to false in a future release.
+
+When unpickling is disabled, pickled attributes are returned as raw bytes
+and :class:`~tables.ObjectAtom` data cannot be read.
+
+This parameter supplies the default for newly opened files.  Prefer
+disabling unpickling one untrusted file at a time::
+
+    import tables
+
+    with tables.open_file("untrusted.h5", allow_pickle=False) as h5file:
+        ...
+
+Setting the global parameter to ``False`` disables automatic unpickling for
+all files opened afterwards that do not specify an ``allow_pickle``
+argument.  It does not change the policy of files that are already open.
+
+.. versionadded:: 3.12
+"""
+
+
+ALLOW_EXTERNAL_DATA: bool = False
+"""Globally allow/disallow reading data from files named by the file read.
+
+The filename of an :class:`~tables.link.ExternalLink` is stored in the HDF5
+file that contains the link.  When this parameter is false (the default),
+:meth:`tables.link.ExternalLink.__call__` raises a :exc:`ValueError` if that
+filename resolves outside the directory of the file containing the link
+(symlinks are resolved before the check).  This prevents a crafted file from
+reading arbitrary HDF5 files that the process can access.  Targets in the
+same directory or in a subdirectory of it remain readable.
+
+The raw data of a dataset may also be stored in other files: HDF5 external
+storage names raw files holding the data, and a virtual dataset maps it from
+datasets in other HDF5 files.  HDF5 opens these files itself when the data
+is read, wherever they are, so when this parameter is false such a leaf is
+loaded as an :class:`~tables.UnImplemented` node, with a warning, and its
+data cannot be read.  A virtual dataset whose sources are ordinary datasets
+of the same file still reads.
+
+This parameter supplies the default for newly opened files.  Prefer allowing
+external targets one trusted file at a time::
+
+    import tables
+
+    with tables.open_file("trusted.h5", allow_external_data=True) as h5file:
+        ...
+
+Setting the global parameter to ``True`` restores the previous behaviour for
+all files opened afterwards that do not specify an ``allow_external_data``
+argument.  It does not change the policy of files that are already open.
+
+.. versionadded:: 3.12
 """

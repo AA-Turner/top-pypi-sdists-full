@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -129,6 +130,34 @@ def bound_path(fields: dict[str, object]) -> str | None:
     if not paths or any(not isinstance(path, str) or path != paths[0] for path in paths):
         return None
     return paths[0]
+
+
+#: A page with one of these fields describes a stored original. Without one it still may: older writers set none.
+_DESCRIBING_FIELDS = (*SCALAR_POINTERS, GOVERNANCE_COMPANION, "original_filename", "binary_sha256", "media_type", "parent_media")  # nosemgrep: ep-word-set -- closed card-schema field names, not vocabulary.
+
+
+#: A header that holds none of these can neither name a stored copy nor describe or bind an original.
+_NAMING_FIELDS = (*_DESCRIBING_FIELDS, *sorted(CUSTODY_FIELDS), "binary_size", NESTED_PATH_KEY)  # nosemgrep: ep-word-set -- closed card-schema field names, not vocabulary.
+#: The escapes with which a quoted YAML key can spell a letter or join two lines, so that a plain search misses the key.
+_KEY_ESCAPE = re.compile("\\\\[xuU\r\n\x85\u2028\u2029]")
+
+
+def refused_header_names_none(text: str) -> bool:
+    """Whether a page whose header the custody parser refused can still be shown to name no original.
+
+    It reads the header's text, because there are no fields to read. Only an absence proves anything: a field name
+    anywhere in the text, an escape that could spell one, or a header with no certain end leaves the page unproven.
+    """
+    from .vault import refused_header
+
+    header = refused_header(text)
+    return (header is not None and _KEY_ESCAPE.search(header) is None
+            and not any(field in header for field in _NAMING_FIELDS))
+
+
+def describes_original(fields: Mapping[str, object]) -> bool:
+    """Whether a page has a field that only the page of a stored original has."""
+    return any(field in fields for field in _DESCRIBING_FIELDS)
 
 
 def note_original(fields: Mapping[str, object]) -> str | None:
@@ -678,9 +707,10 @@ def digest_addressed(vault: Path, path: str | Path, *, snapshot: OriginalSnapsho
 
 def evicted(vault: Path, path: str | Path) -> bool:
     """Whether a path names an evicted original; an unbound vault and a note never do."""
-    if binding_for(vault) is None:
+    # The note first: removing one must not depend on a media store configuration that can be read.
+    if is_note_path(Path(path).as_posix()) or binding_for(vault) is None:
         return False
-    return not is_note_path(Path(path).as_posix()) and original_state(vault, path).state == "evicted"
+    return original_state(vault, path).state == "evicted"
 
 
 def names_stored_copy(vault: Path, relative: str) -> bool:

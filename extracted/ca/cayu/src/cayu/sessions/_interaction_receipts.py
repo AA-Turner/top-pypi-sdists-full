@@ -43,6 +43,7 @@ from cayu.sessions._operation_records import (
 from cayu.sessions._operation_records import (
     INVOCATION_TERMINAL_EVENT_OPERATION_KEY_PREFIX as INVOCATION_TERMINAL_EVENT_OPERATION_KEY_PREFIX,
 )
+from cayu.sessions._paired_writes import receipted_checkpoint_mutation
 from cayu.sessions.authority import SessionRunFenced
 from cayu.sessions.invocation import SessionInvocationBinding
 from cayu.sessions.records import Session, SessionStatus, copy_session
@@ -379,6 +380,7 @@ def _interaction_transition_receipt_record(
 ) -> dict[str, Any]:
     if (invocation_session_instance_id is None) != (invocation_active_profile is None):
         raise TypeError("Interaction-transition invocation authority is incomplete.")
+    checkpoint_mutation = receipted_checkpoint_mutation(checkpoint_mutation)
     if invocation_active_profile is None and invocation_authority_state != "active":
         raise TypeError("Released interaction authority requires an invocation profile.")
     if terminal_event is not None:
@@ -453,6 +455,14 @@ def _interaction_transition_receipt_record(
         record_digest=session_authority_rules._canonical_runtime_publication_digest(payload),
     )
     return receipt.model_dump(mode="json")
+
+
+class InteractionEndedAfterRelease(SessionRunFenced):
+    """The interaction of this invocation ended without one, after its run was released.
+
+    Such a receipt releases no later owner. A recovery that claimed the released run
+    releases it by its own claim instead.
+    """
 
 
 def _load_interaction_transition_receipt(record: object) -> _InteractionTransitionReceipt:
@@ -607,11 +617,21 @@ def _interaction_transition_spec_from_receipt(
     )
 
 
+def receipted_transition(transition: InteractionTransitionSpec) -> InteractionTransitionSpec:
+    """The transition as its receipt gives it back, so that a release names it the same way."""
+
+    return transition.model_copy(
+        update={
+            "checkpoint_mutation": receipted_checkpoint_mutation(transition.checkpoint_mutation)
+        }
+    )
+
+
 def _validate_interaction_transition_receipt_spec(
     receipt: _InteractionTransitionReceipt,
     transition: InteractionTransitionSpec,
 ) -> None:
-    if _interaction_transition_spec_from_receipt(receipt) != transition:
+    if _interaction_transition_spec_from_receipt(receipt) != receipted_transition(transition):
         raise ValueError("Interaction transition identity was reused with different data.")
 
 
@@ -743,6 +763,20 @@ def _validate_invocation_release_settlement_receipt_authority(
     """Bind settlement to one interaction across typed recovery rebind epochs."""
 
     receipt_active = receipt.invocation_active_profile
+    if (
+        receipt.invocation_authority_state == "released"
+        and receipt.invocation_session_instance_id == expected_session_instance_id
+        and current_session.instance_id == expected_session_instance_id
+        and receipt_active is not None
+        and receipt_active.session_id == expected_active_invocation_profile.session_id
+        and receipt_active.interaction_id == expected_active_invocation_profile.interaction_id
+        and receipt_active.profile == expected_active_invocation_profile.profile
+        and receipt_active.run_epoch < expected_active_invocation_profile.run_epoch
+        and current_session.run_epoch == expected_active_invocation_profile.run_epoch
+    ):
+        raise InteractionEndedAfterRelease(
+            "The interaction ended after its run was released; its receipt settles no later claim."
+        )
     if (
         receipt.invocation_session_instance_id != expected_session_instance_id
         or current_session.id != receipt.session.id

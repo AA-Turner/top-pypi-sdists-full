@@ -11,22 +11,22 @@ import subprocess
 import sys
 import tomllib
 import zipfile
-from collections.abc import Callable, Sequence
 from pathlib import Path
 from types import ModuleType
 
 import pytest
 
-from shipmill import UVX, plugin_pin, requires
+from shipmill import UVX, requires
+from shipmill.domain.gate.watch_release import marketplace_release
 from shipmill.errors import ReleaseError
-from shipmill.plugin import READ_MARKETPLACE, latest_release, loaded, marketplace_release
+from shipmill.forge.plugin_release import READ_MARKETPLACE, latest_release, loaded
+from shipmill.host.git import Git
+from shipmill.host.release_files import ReleaseFiles
+from shipmill.ops.stamp import write_version
 from shipmill.policy import Policy
-from shipmill.stamp import write_version
-from shipmill.state import setup
 from shipmill.version import Version
 
 from . import watch_out as watch
-from .in_process import script_run
 
 ROOT = Path(__file__).resolve().parents[1]
 PLUGIN = ROOT / ".claude-plugin" / "plugin.json"
@@ -90,7 +90,7 @@ def test_s031_1_the_marketplace_entry_names_a_release_tag_no_newer_than_plugin_j
     assert {k: v for k, v in entry["source"].items() if k != "ref"} == {"source": "github", "repo": "shipmill/shipmill"}
     # D-50 (#617): the ref moves after publish, so the release commit, which CI checks before it
     # lands, still names the previous release; it never names one newer than plugin.json's
-    assert marketplace_release(MARKETPLACE.read_text(encoding="utf-8")) <= Version.parse(version())
+    assert Version.of_tag(marketplace_release(MARKETPLACE.read_text(encoding="utf-8"))) <= Version.parse(version())
     project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
     assert project["version"] == version()  # the package and the plugin move together
 
@@ -104,7 +104,7 @@ def stamped_copy(tmp_path: Path, new: str) -> Path:
     for name in ("pyproject.toml", "uv.lock"):
         shutil.copy(ROOT / name, copy / name)
     policy = Policy.load(copy / ".github" / "shipmill.toml")
-    changed = write_version(copy, policy, Version.parse(new), dt.date(2026, 10, 20))
+    changed = write_version(ReleaseFiles(Git(copy), policy), policy, Version.parse(new), dt.date(2026, 10, 20))
     assert ".claude-plugin/plugin.json" in changed
     return copy
 
@@ -143,8 +143,8 @@ UNREADABLE = ["{", "[]", '{"plugins": {}}', marketplace({"source": "./"}, name="
 def test_s031_2_the_repo_marketplace_reads_the_same_in_the_cli_and_watch_state(ws: ModuleType) -> None:
     text = MARKETPLACE.read_text(encoding="utf-8")
     # D-50 (#617): on a release commit the ref still names the previous release, never a newer one
-    assert marketplace_release(text) <= Version.parse(version())
-    assert ws.marketplace_release(text) == f"v{marketplace_release(text)}"
+    assert Version.of_tag(marketplace_release(text)) <= Version.parse(version())
+    assert ws.marketplace_release(text) == marketplace_release(text)
 
 
 def test_s031_2_the_cli_reads_the_marketplace_from_the_default_branch_not_gh_release() -> None:
@@ -233,85 +233,13 @@ def test_s031_3_a_release_stamp_moves_every_pin(tmp_path: Path) -> None:
 
 # -- S-031-4: the scripts run the CLI their own plugin pins ----------------------------------
 
-WRITERS = """
-import importlib.util, json, sys
-from pathlib import Path
-
-root, checkout, only = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]
-
-
-def load(name, rel):
-    spec = importlib.util.spec_from_file_location(name, root / rel)
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[name] = module
-    spec.loader.exec_module(module)
-    return module
-
-
-def setup_state():
-    ss = load("setup_state", "skills/shipmill-setup/scripts/setup_state.py")
-    return ss.gh_writer(checkout, ss.watch_module())
-
-
-names = ["setup_state"] if only == "all" else [only]
-print(json.dumps({"python": list(sys.version_info[:2]), **{n: globals()[n]() for n in names}}))
-"""
 # shipped.py writes nothing since D-69 (#921), and `script chains link` writes in process, so neither has a writing gh
-SCRIPTS = ["setup_state"]
 
 
 def uv() -> str:
     found = shutil.which("uv")
     assert found is not None, "uv runs the skill scripts"
     return found
-
-
-def writers(
-    root: Path, checkout: Path, only: str = "all", python: Sequence[str] = (sys.executable,)
-) -> subprocess.CompletedProcess[str]:
-    """The scripts' writing gh, from the plugin at root, run by python (this one by default) with
-    the package beside them, as each script's guard runs it (S-148-2)"""
-    env = {k: v for k, v in os.environ.items() if k != "VIRTUAL_ENV"}
-    command = [*python, "-c", WRITERS, str(root), str(checkout), only]
-    return subprocess.run(command, capture_output=True, text=True, check=False, env=env)
-
-
-def writers_in_process(checkout: Path, only: str = "all") -> subprocess.CompletedProcess[str]:
-    """WRITERS' answer, each script's writing gh, read by the package modules the scripts' shims
-    load, in this process (#3141): S-148-2's run with the package beside the scripts. A refusal
-    reads as the child's did, an exit 2"""
-
-    def read(words: list[str]) -> int:
-        def setup_state() -> list[str]:
-            command: list[str] = setup.gh_writer(checkout, setup.watch_module())
-            return command
-
-        found: dict[str, Callable[[], list[str]]] = {
-            "setup_state": setup_state,
-        }
-        names = SCRIPTS if only == "all" else [only]
-        print(json.dumps({"python": list(sys.version_info[:2]), **{n: found[n]() for n in names}}))
-        return 0
-
-    return script_run("writers", read)
-
-
-def app_checkout(tmp_path: Path) -> Path:
-    root = tmp_path / "checkout"
-    (root / ".git").mkdir(parents=True)
-    (root / ".github").mkdir()
-    (root / ".github" / "shipmill.toml").write_text(APP, encoding="utf-8")
-    return root.resolve()
-
-
-def test_s031_4_the_scripts_run_the_pinned_cli_in_the_repo_layout(tmp_path: Path) -> None:
-    checkout = app_checkout(tmp_path)
-    done = writers(ROOT, checkout)
-    assert done.returncode == 0, done.stderr
-    found = json.loads(done.stdout)
-    assert found.pop("python") == list(sys.version_info[:2])
-    want = ["uvx", f"shipmill=={version()}", "--repo", str(checkout), "gh"]
-    assert found == dict.fromkeys(SCRIPTS, want)
 
 
 def test_s031_4_watch_state_runs_every_command_pinned_and_keeps_tool(ws: ModuleType) -> None:
@@ -327,68 +255,12 @@ def test_s031_4_watch_state_runs_every_command_pinned_and_keeps_tool(ws: ModuleT
     assert row.fix == f"on an up-to-date main: uvx shipmill=={version()} --repo /r plan --event schedule --dry-run"
 
 
-AGENTS_CONFIGS: list[str | None] = [
-    APP,  # with app_id: the App's writes
-    '[agents]\nprompt = "/t"\nidentity = "host"\n',  # the host's login, marked (spec 050)
-    '[agents]\nprompt = "/t"\n',  # neither: shipmill gh exits 2 (D-54)
-]
-NO_AGENTS_CONFIGS: list[str | None] = [None, 'mode = "release"\n', '[release]\nmode = "release"\n']
-
-
-def checkout_with(tmp_path: Path, text: str | None) -> Path:
-    root = tmp_path / "checkout"
-    (root / ".git").mkdir(parents=True)
-    if text is not None:
-        (root / ".github").mkdir()
-        (root / ".github" / "shipmill.toml").write_text(text, encoding="utf-8")
-    return root.resolve()
-
-
-@pytest.mark.parametrize("text", AGENTS_CONFIGS + NO_AGENTS_CONFIGS)
-def test_s050_7_every_writer_is_shipmill_gh_with_agents_and_plain_gh_without(tmp_path: Path, text: str | None) -> None:
-    """Every script's writing gh, loaded by path and as this Python's tomllib reads the config:
-    `shipmill gh` for any [agents] section, with app_id, identity = "host", or neither; plain
-    gh only without a config or an [agents] section"""
-    checkout = checkout_with(tmp_path, text)
-    want = ["uvx", f"shipmill=={version()}", "--repo", str(checkout), "gh"] if text in AGENTS_CONFIGS else ["gh"]
-    done = writers_in_process(checkout)
-    assert done.returncode == 0, done.stderr
-    found = json.loads(done.stdout)
-    assert found.pop("python") == list(sys.version_info[:2])
-    assert found == dict.fromkeys(SCRIPTS, want)
-    assert plugin_pin.gh_writer(checkout) == want  # the reader both take
-
-
-@pytest.mark.parametrize(
-    "text",
-    [
-        '[agents\nprompt = "/t"\n',  # TOML's syntax error
-        "[release]\napp_id = 7\n",  # an app_id outside [agents]
-    ],
-)
-def test_s050_7_a_config_the_reader_cannot_place_fails_rather_than_writing_with_plain_gh(
-    tmp_path: Path, text: str
-) -> None:
-    checkout = checkout_with(tmp_path, text)
-    for script in SCRIPTS:
-        done = writers_in_process(checkout, script)
-        assert done.returncode != 0, (script, done.stdout)
-        assert "error:" in done.stderr, (script, done.stderr)
-        assert done.stdout == "", (script, done.stdout)
-
-
-@pytest.mark.parametrize("text", ['agents.prompt = "/t"\n', 'agents = { prompt = "/t" }\n'])
-def test_s050_7_a_dotted_or_inline_agents_table_writes_through_shipmill_gh(tmp_path: Path, text: str) -> None:
-    """3.10's table reader refused these; a script now runs on the package's Python, whose tomllib
-    reads each as [agents] (S-148-2)"""
-    checkout = checkout_with(tmp_path, text)
-    done = writers_in_process(checkout)
-    assert done.returncode == 0, done.stderr
-    found = json.loads(done.stdout)
-    found.pop("python")
-    assert found == dict.fromkeys(SCRIPTS, ["uvx", f"shipmill=={version()}", "--repo", str(checkout), "gh"])
-
-
+SETUP_SCRIPT = Path("shipmill-setup/scripts/setup_state.py")
+LOADED = """
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("setup_state", sys.argv[1])
+spec.loader.exec_module(importlib.util.module_from_spec(spec))
+"""
 BROKEN = [
     (None, "FileNotFoundError"),
     ("{not json", "JSONDecodeError"),
@@ -396,11 +268,6 @@ BROKEN = [
     ('{"version": "0.57"}', "version '0.57'"),
     ('{"version": 57}', "version 57"),
 ]
-PROGRAMS = {
-    "watch_state": "github-ship-watch/scripts/watch_state.py",
-    "setup_state": "shipmill-setup/scripts/setup_state.py",
-    "chains": "github-issue-triage/scripts/chains.py",
-}
 
 
 @pytest.mark.parametrize(("text", "said"), BROKEN)
@@ -414,17 +281,24 @@ def test_s031_4_a_broken_plugin_json_exits_2_naming_the_path(tmp_path: Path, tex
     if text is not None:
         path.parent.mkdir()
         path.write_text(text, encoding="utf-8")
-    checkout = app_checkout(tmp_path)
-    for script in SCRIPTS:
-        ran = subprocess.run(
-            [sys.executable, str(plugin / "skills" / PROGRAMS[script])], capture_output=True, text=True, check=False
-        )
-        assert ran.returncode == 2, (script, ran.stdout, ran.stderr)
-        assert f"{path.resolve()}: " in ran.stderr and said in ran.stderr, (script, ran.stderr)
-        assert "Traceback" not in ran.stderr, (script, ran.stderr)
-        done = writers(plugin, checkout, script)
-        assert done.returncode != 0 and "ImportError" in done.stderr, (script, done.stderr)
-        assert str(path.resolve()) in done.stderr and said in done.stderr, (script, done.stderr)
+    script = plugin / "skills" / SETUP_SCRIPT
+    ran = subprocess.run([sys.executable, str(script)], capture_output=True, text=True, check=False)
+    assert ran.returncode == 2, (ran.stdout, ran.stderr)
+    assert f"{path.resolve()}: " in ran.stderr and said in ran.stderr
+    assert "Traceback" not in ran.stderr
+    done = subprocess.run([sys.executable, "-c", LOADED, str(script)], capture_output=True, text=True, check=False)
+    assert done.returncode != 0 and "ImportError" in done.stderr
+    assert str(path.resolve()) in done.stderr and said in done.stderr
+
+
+def test_s148_2_loaded_as_a_module_with_no_package_it_names_the_pinned_command(tmp_path: Path) -> None:
+    """S-148-2"""
+    shutil.copytree(ROOT / "skills", tmp_path / "skills")
+    (tmp_path / ".claude-plugin").mkdir()
+    shutil.copy(PLUGIN, tmp_path / ".claude-plugin")
+    script = str(tmp_path / "skills" / SETUP_SCRIPT)
+    done = subprocess.run([sys.executable, "-c", LOADED, script], capture_output=True, text=True, check=False)
+    assert "ImportError" in done.stderr and f"run `uvx shipmill=={version()} state setup`" in done.stderr
 
 
 # -- S-031-5: the wheel holds plugin.json, so the scripts find it there too -------------------
@@ -454,11 +328,14 @@ def test_s031_4_the_scripts_run_the_pinned_cli_from_the_wheel(wheel: Path, tmp_p
     site = tmp_path / "site"
     with zipfile.ZipFile(wheel) as archive:
         archive.extractall(site)
-    checkout = app_checkout(tmp_path)
     # a Python with no shipmill installed, so the guard imports the wheel's package beside the scripts
     bare = [uv(), "run", "--no-project", "--isolated", "--python", ">=3.14", "python"]
-    done = writers(site / "shipmill", checkout, python=bare)
-    assert done.returncode == 0, done.stderr
-    found = json.loads(done.stdout)
-    assert found.pop("python") >= [3, 14]
-    assert found == dict.fromkeys(SCRIPTS, ["uvx", f"shipmill=={version()}", "--repo", str(checkout), "gh"])
+    env = {k: v for k, v in os.environ.items() if k != "VIRTUAL_ENV"}
+    script = site / "shipmill" / "skills" / SETUP_SCRIPT
+    ran = subprocess.run([*bare, str(script), "--help"], capture_output=True, text=True, check=False, env=env)
+    assert ran.returncode == 0 and ran.stdout.startswith("usage: shipmill state setup "), ran.stderr
+    named = (
+        "import sys; sys.path.insert(0, sys.argv[1]); from shipmill.plugin_pin import shipmill_cli as c; print(*c())"
+    )
+    done = subprocess.run([*bare, "-c", named, str(site)], capture_output=True, text=True, check=False, env=env)
+    assert done.stdout.split() == ["uvx", f"shipmill=={version()}"], done.stderr

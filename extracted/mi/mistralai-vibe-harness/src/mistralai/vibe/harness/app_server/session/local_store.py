@@ -24,18 +24,18 @@ from ...runtime.agents.control_plane import (
     STORE_REQUIRES_NEWER_READER,
     SessionControlPlaneError,
 )
-from ...runtime.hosts.local.journal import (
-    SavedByNewerBuildError,
-    check_saved_versions,
-    check_saved_versions_in,
-    replace_file_atomically,
-)
+from ...runtime.hosts.local.journal import replace_file_atomically
 from ...runtime.hosts.local.residency import DEFAULT_LOCAL_SESSION_RESIDENCY_POLICY
 from ...runtime.logging import get_logger
 from ...runtime.model import saved_state_json, validate_saved_state
 from ...runtime.session.definition import SessionDefinition
 from ...runtime.session.fork import ForkReceipt
 from ...runtime.session.replay_cursor import ReplayFence
+from ...runtime.session.runtime_state import (
+    SavedByNewerBuildError,
+    check_saved_versions,
+    check_saved_versions_in,
+)
 from ...runtime.task_ownership import wait_for_owned_task
 from .cold_history import (
     SETTLE_NS,
@@ -260,6 +260,9 @@ class LocalSessionSnapshot(SessionModel):
     saved_events: SavedEventsEnd | None = Field(
         default=None, exclude_if=lambda saved_events: saved_events is None
     )
+    # Set on a root whose whole tree ended, by a cancel or a tree disposal: a reopen ends what
+    # its subagents' own files left open. A root closed alone leaves its subagents open.
+    tree_ended: bool = Field(default=False, exclude_if=lambda tree_ended: not tree_ended)
 
 
 class LocalSessionSummary(SessionModel):
@@ -1038,6 +1041,12 @@ def _remove_old_crash_marker(journal_path: Path) -> None:
         )
 
 
+def is_own_folder(folder: Path, session_id: str) -> bool:
+    """Whether ``folder`` holds one Session's files only: it is named after the Session, as
+    ``JsonFileSessionJournal.in_directory`` names it. A folder that Sessions share is not."""
+    return folder.name == session_id
+
+
 def remove_saved_files(journal_path: Path, session_id: str) -> None:
     """Remove every file saved for one Session beside ``journal_path``, then its own folder.
 
@@ -1054,7 +1063,7 @@ def remove_saved_files(journal_path: Path, session_id: str) -> None:
     Blocking: call it from a worker thread.
     """
     folder = journal_path.parent
-    if folder.name == session_id and folder.is_symlink():
+    if is_own_folder(folder, session_id) and folder.is_symlink():
         _delete_plan_path(journal_path).unlink(missing_ok=True)
         folder.unlink()
         return
@@ -1079,7 +1088,7 @@ def remove_saved_files(journal_path: Path, session_id: str) -> None:
     try:
         _delete_plan_path(journal_path).unlink(missing_ok=True)
         journal_path.with_name(f"{journal_path.stem}.lock").unlink(missing_ok=True)
-        if folder.name == session_id and folder.is_dir() and not any(folder.iterdir()):
+        if is_own_folder(folder, session_id) and folder.is_dir() and not any(folder.iterdir()):
             folder.rmdir()
     except OSError as error:
         logger.warning(
@@ -1099,6 +1108,20 @@ def saved_snapshot_stat(journal_path: Path) -> os.stat_result | None:
         return _snapshot_path(journal_path).lstat()
     except OSError:
         return None
+
+
+def has_saved_read_model(journal_path: Path) -> bool:
+    """Whether a read model is saved beside ``journal_path``.
+
+    Only a missing entry means none: a link is not followed, as the read that follows refuses
+    it, and any other error is raised, as that read would raise it. Blocking: call it from a
+    worker thread.
+    """
+    try:
+        _snapshot_path(journal_path).lstat()
+    except FileNotFoundError:
+        return False
+    return True
 
 
 def snapshot_version_from_stat(stat: os.stat_result) -> SnapshotVersion | None:
@@ -1346,7 +1369,8 @@ def _load_resident(
         # no lock against a save: read the file whole, so no file is kept mapped or open.
         return _load_snapshot(path, session_id), None
     try:
-        info = path.stat()
+        # Not followed: a link is refused as unreadable, as the whole read refuses it.
+        info = path.lstat()
     except FileNotFoundError:
         return None, None
     except OSError as error:
@@ -1820,6 +1844,8 @@ __all__ = [
     "LocalSessionSnapshot",
     "LocalSessionSummary",
     "SavedEventsEnd",
+    "has_saved_read_model",
+    "is_own_folder",
     "SavedEventWindow",
     "SavedSessionFence",
     "load_fresh_summary",

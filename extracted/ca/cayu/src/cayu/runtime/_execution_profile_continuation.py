@@ -11,12 +11,13 @@ from functools import lru_cache
 from importlib.metadata import PackageNotFoundError, version
 from typing import Any
 
+from cayu._request_refusals import never_starts
 from cayu._validation import canonical_durable_json_bytes, copy_durable_json_value
 from cayu.approvals.tools import ResolutionActor
 from cayu.budgets.base import (
     BudgetLimit,
     BudgetPolicy,
-    budget_limits_for_session,
+    app_budget_execution_profile_ids,
     request_budget_execution_profile_ids,
 )
 from cayu.budgets.run_limits import RunLimits, copy_run_limits
@@ -274,6 +275,17 @@ def _execution_profile_structured_output(
             {}
             if copied.check is None
             else {"check_sha256": hashlib.sha256(copied.check.encode("utf-8")).hexdigest()}
+        ),
+        **(
+            {}
+            if copied.check_argument is None
+            else {
+                "check_argument_sha256": hashlib.sha256(
+                    canonical_durable_json_bytes(
+                        copied.check_argument, "structured_output.check_argument"
+                    )
+                ).hexdigest()
+            }
         ),
     }
 
@@ -654,13 +666,10 @@ class ExecutionProfileContinuation:
             process_identity=self._execution_profile_process_identity,
         )
         effective_thinking = thinking if thinking is not None else registered_agent.spec.thinking
-        app_limit_ids = tuple(
-            limit.definition_id
-            for limit in budget_limits_for_session(
-                policy=budget_policy,
-                agent_name=registered_agent.spec.name,
-                causal_budget_id=session.causal_budget_id,
-            )
+        app_limit_ids = app_budget_execution_profile_ids(
+            policy=budget_policy,
+            agent_name=registered_agent.spec.name,
+            causal_budget_id=session.causal_budget_id,
         )
         request_limit_ids: tuple[str, ...] = ()
         if invocation_semantics_available:
@@ -688,7 +697,9 @@ class ExecutionProfileContinuation:
                 context=model_completion_context,
             )
         if tool_completion is not None and structured_output is not None:
-            raise ValueError("tool_completion and structured_output cannot be combined.")
+            raise never_starts(
+                ValueError("tool_completion and structured_output cannot be combined.")
+            )
         plan = execution_profile_admission.prepare_execution_profile_continuation(
             session=session,
             checkpoint=checkpoint,

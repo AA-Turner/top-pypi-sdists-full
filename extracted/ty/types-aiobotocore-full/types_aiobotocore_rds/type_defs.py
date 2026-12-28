@@ -28,11 +28,18 @@ from .literals import (
     ApplyMethodType,
     AuditPolicyStateType,
     AutomationModeType,
+    BranchStatusType,
     ClientPasswordAuthTypeType,
     ClusterScalabilityTypeType,
     CustomEngineVersionStatusType,
     DatabaseInsightsModeType,
+    DataGroupStatusType,
     DBCapacityReservationStateType,
+    DBClusterGroupAutomatedBackupStatusType,
+    DBClusterGroupEngineType,
+    DBClusterGroupSnapshotStatusType,
+    DBClusterGroupSnapshotTypeType,
+    DBClusterGroupStatusType,
     DBProxyEndpointStatusType,
     DBProxyEndpointTargetRoleType,
     DBProxyStatusType,
@@ -49,7 +56,9 @@ from .literals import (
     LimitlessDatabaseStatusType,
     LocalWriteForwardingStatusType,
     MasterUserAuthenticationTypeType,
+    MoveDataGroupOperationType,
     ReplicaModeType,
+    RoutingEndpointStatusType,
     SourceTypeType,
     StorageEncryptionTypeType,
     TargetConnectionNetworkTypeType,
@@ -70,6 +79,7 @@ else:
 __all__ = (
     "AccountAttributesMessageTypeDef",
     "AccountQuotaTypeDef",
+    "AddDBClusterToDBClusterGroupMessageTypeDef",
     "AddRoleToDBClusterMessageTypeDef",
     "AddRoleToDBInstanceMessageTypeDef",
     "AddSourceIdentifierToSubscriptionMessageTypeDef",
@@ -88,6 +98,8 @@ __all__ = (
     "BacktrackDBClusterMessageTypeDef",
     "BlueGreenDeploymentTaskTypeDef",
     "BlueGreenDeploymentTypeDef",
+    "BranchScalingConfigurationTypeDef",
+    "BranchTypeDef",
     "CancelDBCapacityReservationRequestTypeDef",
     "CancelDBCapacityReservationResponseTypeDef",
     "CancelExportTaskMessageTypeDef",
@@ -113,10 +125,16 @@ __all__ = (
     "CopyOptionGroupResultTypeDef",
     "CreateBlueGreenDeploymentRequestTypeDef",
     "CreateBlueGreenDeploymentResponseTypeDef",
+    "CreateBranchMessageTypeDef",
+    "CreateBranchResultTypeDef",
     "CreateCustomDBEngineVersionMessageTypeDef",
     "CreateDBCapacityReservationRequestTypeDef",
     "CreateDBCapacityReservationResponseTypeDef",
     "CreateDBClusterEndpointMessageTypeDef",
+    "CreateDBClusterGroupMessageTypeDef",
+    "CreateDBClusterGroupResultTypeDef",
+    "CreateDBClusterGroupSnapshotMessageTypeDef",
+    "CreateDBClusterGroupSnapshotResultTypeDef",
     "CreateDBClusterMessageTypeDef",
     "CreateDBClusterParameterGroupMessageTypeDef",
     "CreateDBClusterParameterGroupResultTypeDef",
@@ -140,6 +158,8 @@ __all__ = (
     "CreateDBSnapshotResultTypeDef",
     "CreateDBSubnetGroupMessageTypeDef",
     "CreateDBSubnetGroupResultTypeDef",
+    "CreateDataGroupMessageTypeDef",
+    "CreateDataGroupResultTypeDef",
     "CreateEventSubscriptionMessageTypeDef",
     "CreateEventSubscriptionResultTypeDef",
     "CreateGlobalClusterMessageTypeDef",
@@ -162,6 +182,13 @@ __all__ = (
     "DBClusterEndpointMessageTypeDef",
     "DBClusterEndpointResponseTypeDef",
     "DBClusterEndpointTypeDef",
+    "DBClusterGroupAutomatedBackupMemberTypeDef",
+    "DBClusterGroupAutomatedBackupTypeDef",
+    "DBClusterGroupMemberSnapshotTypeDef",
+    "DBClusterGroupMemberTypeDef",
+    "DBClusterGroupPendingModifiedValuesTypeDef",
+    "DBClusterGroupSnapshotTypeDef",
+    "DBClusterGroupTypeDef",
     "DBClusterMemberTypeDef",
     "DBClusterMessageTypeDef",
     "DBClusterOptionGroupStatusTypeDef",
@@ -172,6 +199,7 @@ __all__ = (
     "DBClusterRoleTypeDef",
     "DBClusterSnapshotAttributeTypeDef",
     "DBClusterSnapshotAttributesResultTypeDef",
+    "DBClusterSnapshotDataGroupTypeDef",
     "DBClusterSnapshotMessageTypeDef",
     "DBClusterSnapshotTypeDef",
     "DBClusterStatusInfoTypeDef",
@@ -212,12 +240,23 @@ __all__ = (
     "DBSnapshotTypeDef",
     "DBSubnetGroupMessageTypeDef",
     "DBSubnetGroupTypeDef",
+    "DataGroupRestoreConfigurationTypeDef",
+    "DataGroupRestoreWindowTypeDef",
+    "DataGroupTypeDef",
     "DeleteBlueGreenDeploymentRequestTypeDef",
     "DeleteBlueGreenDeploymentResponseTypeDef",
+    "DeleteBranchMessageTypeDef",
+    "DeleteBranchResultTypeDef",
     "DeleteCustomDBEngineVersionMessageTypeDef",
     "DeleteDBClusterAutomatedBackupMessageTypeDef",
     "DeleteDBClusterAutomatedBackupResultTypeDef",
     "DeleteDBClusterEndpointMessageTypeDef",
+    "DeleteDBClusterGroupAutomatedBackupMessageTypeDef",
+    "DeleteDBClusterGroupAutomatedBackupResultTypeDef",
+    "DeleteDBClusterGroupMessageTypeDef",
+    "DeleteDBClusterGroupResultTypeDef",
+    "DeleteDBClusterGroupSnapshotMessageTypeDef",
+    "DeleteDBClusterGroupSnapshotResultTypeDef",
     "DeleteDBClusterMessageTypeDef",
     "DeleteDBClusterParameterGroupMessageTypeDef",
     "DeleteDBClusterResultTypeDef",
@@ -237,6 +276,8 @@ __all__ = (
     "DeleteDBSnapshotMessageTypeDef",
     "DeleteDBSnapshotResultTypeDef",
     "DeleteDBSubnetGroupMessageTypeDef",
+    "DeleteDataGroupMessageTypeDef",
+    "DeleteDataGroupResultTypeDef",
     "DeleteEventSubscriptionMessageTypeDef",
     "DeleteEventSubscriptionResultTypeDef",
     "DeleteGlobalClusterMessageTypeDef",
@@ -249,6 +290,9 @@ __all__ = (
     "DescribeBlueGreenDeploymentsRequestPaginateTypeDef",
     "DescribeBlueGreenDeploymentsRequestTypeDef",
     "DescribeBlueGreenDeploymentsResponseTypeDef",
+    "DescribeBranchesMessagePaginateTypeDef",
+    "DescribeBranchesMessageTypeDef",
+    "DescribeBranchesResponseTypeDef",
     "DescribeCertificatesMessagePaginateTypeDef",
     "DescribeCertificatesMessageTypeDef",
     "DescribeDBCapacityReservationsRequestPaginateTypeDef",
@@ -260,12 +304,27 @@ __all__ = (
     "DescribeDBClusterBacktracksMessageTypeDef",
     "DescribeDBClusterEndpointsMessagePaginateTypeDef",
     "DescribeDBClusterEndpointsMessageTypeDef",
+    "DescribeDBClusterGroupAutomatedBackupMembersMessagePaginateTypeDef",
+    "DescribeDBClusterGroupAutomatedBackupMembersMessageTypeDef",
+    "DescribeDBClusterGroupAutomatedBackupMembersResponseTypeDef",
+    "DescribeDBClusterGroupAutomatedBackupsMessagePaginateTypeDef",
+    "DescribeDBClusterGroupAutomatedBackupsMessageTypeDef",
+    "DescribeDBClusterGroupAutomatedBackupsResponseTypeDef",
+    "DescribeDBClusterGroupSnapshotsMessagePaginateTypeDef",
+    "DescribeDBClusterGroupSnapshotsMessageTypeDef",
+    "DescribeDBClusterGroupSnapshotsResponseTypeDef",
+    "DescribeDBClusterGroupsMessagePaginateTypeDef",
+    "DescribeDBClusterGroupsMessageTypeDef",
+    "DescribeDBClusterGroupsResponseTypeDef",
     "DescribeDBClusterParameterGroupsMessagePaginateTypeDef",
     "DescribeDBClusterParameterGroupsMessageTypeDef",
     "DescribeDBClusterParametersMessagePaginateTypeDef",
     "DescribeDBClusterParametersMessageTypeDef",
     "DescribeDBClusterSnapshotAttributesMessageTypeDef",
     "DescribeDBClusterSnapshotAttributesResultTypeDef",
+    "DescribeDBClusterSnapshotDataGroupsMessagePaginateTypeDef",
+    "DescribeDBClusterSnapshotDataGroupsMessageTypeDef",
+    "DescribeDBClusterSnapshotDataGroupsResponseTypeDef",
     "DescribeDBClusterSnapshotsMessagePaginateTypeDef",
     "DescribeDBClusterSnapshotsMessageTypeDef",
     "DescribeDBClusterSnapshotsMessageWaitExtraTypeDef",
@@ -322,6 +381,12 @@ __all__ = (
     "DescribeDBSnapshotsMessageWaitTypeDef",
     "DescribeDBSubnetGroupsMessagePaginateTypeDef",
     "DescribeDBSubnetGroupsMessageTypeDef",
+    "DescribeDataGroupRestoreWindowsMessagePaginateTypeDef",
+    "DescribeDataGroupRestoreWindowsMessageTypeDef",
+    "DescribeDataGroupRestoreWindowsResponseTypeDef",
+    "DescribeDataGroupsMessagePaginateTypeDef",
+    "DescribeDataGroupsMessageTypeDef",
+    "DescribeDataGroupsResponseTypeDef",
     "DescribeEngineDefaultClusterParametersMessagePaginateTypeDef",
     "DescribeEngineDefaultClusterParametersMessageTypeDef",
     "DescribeEngineDefaultClusterParametersResultTypeDef",
@@ -397,11 +462,15 @@ __all__ = (
     "IPRangeTypeDef",
     "IntegrationErrorTypeDef",
     "IntegrationResponseTypeDef",
+    "IntegrationStatisticsTypeDef",
     "IntegrationTypeDef",
     "IssueDetailsTypeDef",
     "LimitlessDatabaseTypeDef",
     "ListTagsForResourceMessageTypeDef",
     "MasterUserSecretTypeDef",
+    "MemberClusterOverrideTypeDef",
+    "MemberClusterProvisioningConfigurationTypeDef",
+    "MembershipIntervalTypeDef",
     "MetricQueryTypeDef",
     "MetricReferenceTypeDef",
     "MetricTypeDef",
@@ -416,6 +485,8 @@ __all__ = (
     "ModifyDBCapacityReservationRequestTypeDef",
     "ModifyDBCapacityReservationResponseTypeDef",
     "ModifyDBClusterEndpointMessageTypeDef",
+    "ModifyDBClusterGroupMessageTypeDef",
+    "ModifyDBClusterGroupResultTypeDef",
     "ModifyDBClusterMessageTypeDef",
     "ModifyDBClusterParameterGroupMessageTypeDef",
     "ModifyDBClusterResultTypeDef",
@@ -438,6 +509,8 @@ __all__ = (
     "ModifyDBSnapshotResultTypeDef",
     "ModifyDBSubnetGroupMessageTypeDef",
     "ModifyDBSubnetGroupResultTypeDef",
+    "ModifyDataGroupMessageTypeDef",
+    "ModifyDataGroupResultTypeDef",
     "ModifyEventSubscriptionMessageTypeDef",
     "ModifyEventSubscriptionResultTypeDef",
     "ModifyGlobalClusterMessageTypeDef",
@@ -447,6 +520,8 @@ __all__ = (
     "ModifyOptionGroupResultTypeDef",
     "ModifyTenantDatabaseMessageTypeDef",
     "ModifyTenantDatabaseResultTypeDef",
+    "MoveDataGroupMessageTypeDef",
+    "MoveDataGroupResultTypeDef",
     "OptionConfigurationTypeDef",
     "OptionGroupMembershipTypeDef",
     "OptionGroupOptionSettingTypeDef",
@@ -471,6 +546,7 @@ __all__ = (
     "PerformanceInsightsMetricDimensionGroupTypeDef",
     "PerformanceInsightsMetricQueryTypeDef",
     "PerformanceIssueDetailsTypeDef",
+    "PrimaryEndpointTypeDef",
     "ProcessorFeatureTypeDef",
     "PromoteReadReplicaDBClusterMessageTypeDef",
     "PromoteReadReplicaDBClusterResultTypeDef",
@@ -492,6 +568,7 @@ __all__ = (
     "ReferenceDetailsTypeDef",
     "RegisterDBProxyTargetsRequestTypeDef",
     "RegisterDBProxyTargetsResponseTypeDef",
+    "RemoveDBClusterFromDBClusterGroupMessageTypeDef",
     "RemoveFromGlobalClusterMessageTypeDef",
     "RemoveFromGlobalClusterResultTypeDef",
     "RemoveRoleFromDBClusterMessageTypeDef",
@@ -511,6 +588,10 @@ __all__ = (
     "RestoreDBClusterFromS3ResultTypeDef",
     "RestoreDBClusterFromSnapshotMessageTypeDef",
     "RestoreDBClusterFromSnapshotResultTypeDef",
+    "RestoreDBClusterGroupFromSnapshotMessageTypeDef",
+    "RestoreDBClusterGroupFromSnapshotResultTypeDef",
+    "RestoreDBClusterGroupToPointInTimeMessageTypeDef",
+    "RestoreDBClusterGroupToPointInTimeResultTypeDef",
     "RestoreDBClusterToPointInTimeMessageTypeDef",
     "RestoreDBClusterToPointInTimeResultTypeDef",
     "RestoreDBInstanceFromDBSnapshotMessageTypeDef",
@@ -520,8 +601,11 @@ __all__ = (
     "RestoreDBInstanceToPointInTimeMessageTypeDef",
     "RestoreDBInstanceToPointInTimeResultTypeDef",
     "RestoreWindowTypeDef",
+    "ResyncIntegrationMessageTypeDef",
     "RevokeDBSecurityGroupIngressMessageTypeDef",
     "RevokeDBSecurityGroupIngressResultTypeDef",
+    "RoutingEndpointConfigurationInfoTypeDef",
+    "RoutingEndpointConfigurationTypeDef",
     "ScalarReferenceDetailsTypeDef",
     "ScalingConfigurationInfoTypeDef",
     "ScalingConfigurationTypeDef",
@@ -592,6 +676,12 @@ class ResponseMetadataTypeDef(TypedDict):
     HTTPHeaders: dict[str, str]
     RetryAttempts: int
     HostId: NotRequired[str]
+
+
+class AddDBClusterToDBClusterGroupMessageTypeDef(TypedDict):
+    DBClusterGroupIdentifier: str
+    DBClusterIdentifier: str
+    DBClusterGroupUpgradeWave: NotRequired[int]
 
 
 class AddRoleToDBClusterMessageTypeDef(TypedDict):
@@ -708,6 +798,16 @@ class SwitchoverDetailTypeDef(TypedDict):
     Status: NotRequired[str]
 
 
+class BranchScalingConfigurationTypeDef(TypedDict):
+    MaxCapacity: NotRequired[float]
+    SecondsUntilAutoPause: NotRequired[int]
+
+
+class VpcSecurityGroupMembershipTypeDef(TypedDict):
+    VpcSecurityGroupId: NotRequired[str]
+    Status: NotRequired[str]
+
+
 class CancelDBCapacityReservationRequestTypeDef(TypedDict):
     DBCapacityReservationIdentifier: str
 
@@ -800,6 +900,13 @@ class TargetResourceConfigurationTypeDef(TypedDict):
     TargetKmsKeyId: NotRequired[str]
 
 
+class RoutingEndpointConfigurationTypeDef(TypedDict):
+    VpcSubnetIds: NotRequired[Sequence[str]]
+    VpcSecurityGroupIds: NotRequired[Sequence[str]]
+    NetworkType: NotRequired[EndpointNetworkTypeType]
+    Parameters: NotRequired[Mapping[str, str]]
+
+
 class DBClusterAssociatedRoleTypeDef(TypedDict):
     RoleArn: str
     FeatureName: NotRequired[str]
@@ -886,6 +993,39 @@ class DBClusterEndpointTypeDef(TypedDict):
     DBClusterEndpointArn: NotRequired[str]
 
 
+class MembershipIntervalTypeDef(TypedDict):
+    Start: NotRequired[datetime]
+    End: NotRequired[datetime]
+
+
+class DBClusterGroupMemberSnapshotTypeDef(TypedDict):
+    DBClusterIdentifier: NotRequired[str]
+    DBClusterResourceId: NotRequired[str]
+    KmsKeyId: NotRequired[str]
+    EngineVersion: NotRequired[str]
+    StorageEncryptionType: NotRequired[StorageEncryptionTypeType]
+
+
+class DBClusterGroupMemberTypeDef(TypedDict):
+    DBClusterArn: NotRequired[str]
+
+
+class DBClusterGroupPendingModifiedValuesTypeDef(TypedDict):
+    EngineVersion: NotRequired[str]
+
+
+class RoutingEndpointConfigurationInfoTypeDef(TypedDict):
+    VpcSubnetIds: NotRequired[list[str]]
+    VpcSecurityGroupIds: NotRequired[list[str]]
+    NetworkType: NotRequired[EndpointNetworkTypeType]
+    Status: NotRequired[RoutingEndpointStatusType]
+    Endpoint: NotRequired[str]
+    ReaderEndpoint: NotRequired[str]
+    Port: NotRequired[int]
+    VpcId: NotRequired[str]
+    Parameters: NotRequired[dict[str, str]]
+
+
 class DBClusterMemberTypeDef(TypedDict):
     DBInstanceIdentifier: NotRequired[str]
     IsClusterWriter: NotRequired[bool]
@@ -921,6 +1061,17 @@ class DBClusterRoleTypeDef(TypedDict):
 class DBClusterSnapshotAttributeTypeDef(TypedDict):
     AttributeName: NotRequired[str]
     AttributeValues: NotRequired[list[str]]
+
+
+class DBClusterSnapshotDataGroupTypeDef(TypedDict):
+    DBClusterSnapshotIdentifier: NotRequired[str]
+    DBClusterIdentifier: NotRequired[str]
+    DataGroupName: NotRequired[str]
+    DataGroupIdentifier: NotRequired[str]
+    DBClusterSnapshotCreateTime: NotRequired[datetime]
+    KmsKeyId: NotRequired[str]
+    AdditionalEncryptionContext: NotRequired[dict[str, str]]
+    StorageEncryptionType: NotRequired[StorageEncryptionTypeType]
 
 
 class DBClusterStatusInfoTypeDef(TypedDict):
@@ -966,11 +1117,6 @@ class ServerlessV2ScalingConfigurationInfoTypeDef(TypedDict):
     SecondsUntilAutoPause: NotRequired[int]
 
 
-class VpcSecurityGroupMembershipTypeDef(TypedDict):
-    VpcSecurityGroupId: NotRequired[str]
-    Status: NotRequired[str]
-
-
 class ServerlessV2FeaturesSupportTypeDef(TypedDict):
     MinCapacity: NotRequired[float]
     MaxCapacity: NotRequired[float]
@@ -993,6 +1139,7 @@ class UpgradeTargetTypeDef(TypedDict):
     SupportsLimitlessDatabase: NotRequired[bool]
     SupportsLocalWriteForwarding: NotRequired[bool]
     SupportsIntegrations: NotRequired[bool]
+    SupportsDataGroups: NotRequired[bool]
 
 
 class DBInstanceAutomatedBackupsReplicationTypeDef(TypedDict):
@@ -1031,6 +1178,11 @@ class EndpointTypeDef(TypedDict):
 class OptionGroupMembershipTypeDef(TypedDict):
     OptionGroupName: NotRequired[str]
     Status: NotRequired[str]
+
+
+class PrimaryEndpointTypeDef(TypedDict):
+    Address: NotRequired[str]
+    HostedZoneId: NotRequired[str]
 
 
 class SupportedEngineLifecycleTypeDef(TypedDict):
@@ -1080,9 +1232,20 @@ class DBSnapshotAttributeTypeDef(TypedDict):
     AttributeValues: NotRequired[list[str]]
 
 
+class DataGroupRestoreConfigurationTypeDef(TypedDict):
+    DataGroupIdentifier: str
+    AdditionalEncryptionContext: NotRequired[Mapping[str, str]]
+    KmsKeyId: NotRequired[str]
+
+
 class DeleteBlueGreenDeploymentRequestTypeDef(TypedDict):
     BlueGreenDeploymentIdentifier: str
     DeleteTarget: NotRequired[bool]
+
+
+class DeleteBranchMessageTypeDef(TypedDict):
+    BranchName: str
+    DBClusterIdentifier: str
 
 
 class DeleteCustomDBEngineVersionMessageTypeDef(TypedDict):
@@ -1098,11 +1261,25 @@ class DeleteDBClusterEndpointMessageTypeDef(TypedDict):
     DBClusterEndpointIdentifier: str
 
 
+class DeleteDBClusterGroupAutomatedBackupMessageTypeDef(TypedDict):
+    DBClusterGroupResourceId: str
+
+
+class DeleteDBClusterGroupMessageTypeDef(TypedDict):
+    DBClusterGroupIdentifier: str
+    DeleteAutomatedBackups: NotRequired[bool]
+
+
+class DeleteDBClusterGroupSnapshotMessageTypeDef(TypedDict):
+    DBClusterGroupSnapshotIdentifier: str
+
+
 class DeleteDBClusterMessageTypeDef(TypedDict):
     DBClusterIdentifier: str
     SkipFinalSnapshot: NotRequired[bool]
     FinalDBSnapshotIdentifier: NotRequired[str]
     DeleteAutomatedBackups: NotRequired[bool]
+    DeleteDBInstances: NotRequired[bool]
 
 
 class DeleteDBClusterParameterGroupMessageTypeDef(TypedDict):
@@ -1153,6 +1330,10 @@ class DeleteDBSubnetGroupMessageTypeDef(TypedDict):
     DBSubnetGroupName: str
 
 
+class DeleteDataGroupMessageTypeDef(TypedDict):
+    DataGroupIdentifier: str
+
+
 class DeleteEventSubscriptionMessageTypeDef(TypedDict):
     SubscriptionName: str
 
@@ -1196,6 +1377,13 @@ class PaginatorConfigTypeDef(TypedDict):
 
 class DescribeDBClusterSnapshotAttributesMessageTypeDef(TypedDict):
     DBClusterSnapshotIdentifier: str
+
+
+class DescribeDBClusterSnapshotDataGroupsMessageTypeDef(TypedDict):
+    DBClusterSnapshotIdentifier: NotRequired[str]
+    DataGroupIdentifier: NotRequired[str]
+    MaxRecords: NotRequired[int]
+    Marker: NotRequired[str]
 
 
 class WaiterConfigTypeDef(TypedDict):
@@ -1309,6 +1497,13 @@ class IntegrationErrorTypeDef(TypedDict):
     ErrorMessage: NotRequired[str]
 
 
+class IntegrationStatisticsTypeDef(TypedDict):
+    ReplicationLagMilliseconds: NotRequired[int]
+    TablesReplicating: NotRequired[int]
+    TablesErrored: NotRequired[int]
+    TablesDropped: NotRequired[int]
+
+
 class MinimumEngineVersionPerAllowedValueTypeDef(TypedDict):
     AllowedValue: NotRequired[str]
     MinimumEngineVersion: NotRequired[str]
@@ -1399,6 +1594,12 @@ class ModifyDBSubnetGroupMessageTypeDef(TypedDict):
     DBSubnetGroupDescription: NotRequired[str]
 
 
+class ModifyDataGroupMessageTypeDef(TypedDict):
+    DataGroupIdentifier: str
+    EnableEndpoint: NotRequired[bool]
+    DataGroupEndpointName: NotRequired[str]
+
+
 class ModifyEventSubscriptionMessageTypeDef(TypedDict):
     SubscriptionName: str
     SnsTopicArn: NotRequired[str]
@@ -1420,6 +1621,7 @@ class ModifyIntegrationMessageTypeDef(TypedDict):
     IntegrationName: NotRequired[str]
     DataFilter: NotRequired[str]
     Description: NotRequired[str]
+    DataRules: NotRequired[str]
 
 
 class ModifyTenantDatabaseMessageTypeDef(TypedDict):
@@ -1430,6 +1632,12 @@ class ModifyTenantDatabaseMessageTypeDef(TypedDict):
     ManageMasterUserPassword: NotRequired[bool]
     RotateMasterUserPassword: NotRequired[bool]
     MasterUserSecretKmsKeyId: NotRequired[str]
+
+
+class MoveDataGroupMessageTypeDef(TypedDict):
+    DataGroupIdentifier: str
+    MoveOperation: MoveDataGroupOperationType
+    TargetDBClusterIdentifier: NotRequired[str]
 
 
 class OptionSettingTypeDef(TypedDict):
@@ -1526,6 +1734,11 @@ class RegisterDBProxyTargetsRequestTypeDef(TypedDict):
     DBClusterIdentifiers: NotRequired[Sequence[str]]
 
 
+class RemoveDBClusterFromDBClusterGroupMessageTypeDef(TypedDict):
+    DBClusterGroupIdentifier: str
+    DBClusterIdentifier: str
+
+
 class RemoveFromGlobalClusterMessageTypeDef(TypedDict):
     GlobalClusterIdentifier: str
     DbClusterIdentifier: str
@@ -1551,6 +1764,12 @@ class RemoveSourceIdentifierFromSubscriptionMessageTypeDef(TypedDict):
 class RemoveTagsFromResourceMessageTypeDef(TypedDict):
     ResourceName: str
     TagKeys: Sequence[str]
+
+
+class ResyncIntegrationMessageTypeDef(TypedDict):
+    IntegrationIdentifier: str
+    Tables: NotRequired[Sequence[str]]
+    FullResync: NotRequired[bool]
 
 
 class RevokeDBSecurityGroupIngressMessageTypeDef(TypedDict):
@@ -1815,21 +2034,6 @@ class CopyDBParameterGroupMessageTypeDef(TypedDict):
     Tags: NotRequired[Sequence[TagTypeDef]]
 
 
-class CopyDBSnapshotMessageTypeDef(TypedDict):
-    SourceDBSnapshotIdentifier: str
-    TargetDBSnapshotIdentifier: str
-    KmsKeyId: NotRequired[str]
-    Tags: NotRequired[Sequence[TagTypeDef]]
-    CopyTags: NotRequired[bool]
-    PreSignedUrl: NotRequired[str]
-    OptionGroupName: NotRequired[str]
-    TargetCustomAvailabilityZone: NotRequired[str]
-    SnapshotTarget: NotRequired[str]
-    CopyOptionGroup: NotRequired[bool]
-    SnapshotAvailabilityZone: NotRequired[str]
-    SourceRegion: NotRequired[str]
-
-
 class CopyOptionGroupMessageTypeDef(TypedDict):
     SourceOptionGroupIdentifier: str
     TargetOptionGroupIdentifier: str
@@ -1858,6 +2062,12 @@ class CreateDBClusterEndpointMessageTypeDef(TypedDict):
     EndpointType: str
     StaticMembers: NotRequired[Sequence[str]]
     ExcludedMembers: NotRequired[Sequence[str]]
+    Tags: NotRequired[Sequence[TagTypeDef]]
+
+
+class CreateDBClusterGroupSnapshotMessageTypeDef(TypedDict):
+    DBClusterGroupIdentifier: str
+    DBClusterGroupSnapshotIdentifier: str
     Tags: NotRequired[Sequence[TagTypeDef]]
 
 
@@ -1920,6 +2130,16 @@ class CreateDBSubnetGroupMessageTypeDef(TypedDict):
     Tags: NotRequired[Sequence[TagTypeDef]]
 
 
+class CreateDataGroupMessageTypeDef(TypedDict):
+    DBClusterIdentifier: str
+    DataGroupName: str
+    KmsKeyId: NotRequired[str]
+    AdditionalEncryptionContext: NotRequired[Mapping[str, str]]
+    EnableEndpoint: NotRequired[bool]
+    DataGroupEndpointName: NotRequired[str]
+    Tags: NotRequired[Sequence[TagTypeDef]]
+
+
 class CreateEventSubscriptionMessageTypeDef(TypedDict):
     SubscriptionName: str
     SnsTopicArn: str
@@ -1951,6 +2171,7 @@ class CreateIntegrationMessageTypeDef(TypedDict):
     Tags: NotRequired[Sequence[TagTypeDef]]
     DataFilter: NotRequired[str]
     Description: NotRequired[str]
+    DataRules: NotRequired[str]
 
 
 class CreateOptionGroupMessageTypeDef(TypedDict):
@@ -2003,6 +2224,7 @@ class DBClusterSnapshotTypeDef(TypedDict):
     StorageThroughput: NotRequired[int]
     DbClusterResourceId: NotRequired[str]
     DBSystemId: NotRequired[str]
+    CustomDataGroupPresent: NotRequired[bool]
 
 
 class DBShardGroupResponseTypeDef(TypedDict):
@@ -2048,6 +2270,23 @@ class DBSnapshotTenantDatabaseTypeDef(TypedDict):
     DBSnapshotTenantDatabaseARN: NotRequired[str]
     NcharCharacterSetName: NotRequired[str]
     TagList: NotRequired[list[TagTypeDef]]
+
+
+class DataGroupTypeDef(TypedDict):
+    DBClusterIdentifier: NotRequired[str]
+    TargetDBClusterIdentifier: NotRequired[str]
+    DataGroupName: NotRequired[str]
+    DataGroupIdentifier: NotRequired[str]
+    DataGroupArn: NotRequired[str]
+    KmsKeyId: NotRequired[str]
+    AdditionalEncryptionContext: NotRequired[dict[str, str]]
+    Status: NotRequired[DataGroupStatusType]
+    Endpoint: NotRequired[str]
+    ReaderEndpoint: NotRequired[str]
+    HostedZoneId: NotRequired[str]
+    TagList: NotRequired[list[TagTypeDef]]
+    DataGroupCreateTime: NotRequired[datetime]
+    StorageEncryptionType: NotRequired[StorageEncryptionTypeType]
 
 
 class PurchaseReservedDBInstancesOfferingMessageTypeDef(TypedDict):
@@ -2118,6 +2357,7 @@ class OrderableDBInstanceOptionTypeDef(TypedDict):
     AvailableAdditionalStorageVolumesOptions: NotRequired[
         list[AvailableAdditionalStorageVolumesOptionTypeDef]
     ]
+    SupportsDBClusterGroup: NotRequired[bool]
 
 
 class BacktrackDBClusterMessageTypeDef(TypedDict):
@@ -2140,6 +2380,23 @@ class CreateDBCapacityReservationRequestTypeDef(TypedDict):
     Tags: NotRequired[Sequence[TagTypeDef]]
 
 
+class DescribeDBClusterGroupAutomatedBackupMembersMessageTypeDef(TypedDict):
+    DBClusterGroupIdentifier: NotRequired[str]
+    DBClusterGroupResourceId: NotRequired[str]
+    DBClusterResourceId: NotRequired[str]
+    RestoreToTime: NotRequired[TimestampTypeDef]
+    MaxRecords: NotRequired[int]
+    Marker: NotRequired[str]
+
+
+class DescribeDataGroupRestoreWindowsMessageTypeDef(TypedDict):
+    DataGroupIdentifier: NotRequired[str]
+    DBClusterAutomatedBackupsArn: NotRequired[str]
+    RestoreToTime: NotRequired[TimestampTypeDef]
+    MaxRecords: NotRequired[int]
+    Marker: NotRequired[str]
+
+
 class ModifyDBCapacityReservationRequestTypeDef(TypedDict):
     DBCapacityReservationIdentifier: str
     CapacityPerAvailabilityZone: NotRequired[int]
@@ -2159,6 +2416,39 @@ class BlueGreenDeploymentTypeDef(TypedDict):
     CreateTime: NotRequired[datetime]
     DeleteTime: NotRequired[datetime]
     TagList: NotRequired[list[TagTypeDef]]
+
+
+class CreateBranchMessageTypeDef(TypedDict):
+    BranchName: str
+    SourceDBClusterIdentifier: str
+    ScalingConfiguration: NotRequired[BranchScalingConfigurationTypeDef]
+    SourceBranchName: NotRequired[str]
+    Tags: NotRequired[Sequence[TagTypeDef]]
+    TtlSeconds: NotRequired[int]
+
+
+class BranchTypeDef(TypedDict):
+    BranchArn: NotRequired[str]
+    BranchCreateTime: NotRequired[datetime]
+    BranchExpiryTime: NotRequired[datetime]
+    BranchName: NotRequired[str]
+    BranchResourceId: NotRequired[str]
+    DBClusterParameterGroup: NotRequired[str]
+    DBSubnetGroup: NotRequired[str]
+    Endpoint: NotRequired[str]
+    Engine: NotRequired[str]
+    EngineVersion: NotRequired[str]
+    HttpEndpointEnabled: NotRequired[bool]
+    IAMDatabaseAuthenticationEnabled: NotRequired[bool]
+    InternetAccessGatewayEnabled: NotRequired[bool]
+    Port: NotRequired[int]
+    RootArn: NotRequired[str]
+    ScalingConfiguration: NotRequired[BranchScalingConfigurationTypeDef]
+    SourceArn: NotRequired[str]
+    Status: NotRequired[BranchStatusType]
+    TagList: NotRequired[list[TagTypeDef]]
+    TtlSeconds: NotRequired[int]
+    VpcSecurityGroups: NotRequired[list[VpcSecurityGroupMembershipTypeDef]]
 
 
 class CertificateMessageTypeDef(TypedDict):
@@ -2185,6 +2475,8 @@ class ClusterPendingModifiedValuesTypeDef(TypedDict):
     RdsCustomClusterConfiguration: NotRequired[RdsCustomClusterConfigurationTypeDef]
     Iops: NotRequired[int]
     CertificateDetails: NotRequired[CertificateDetailsTypeDef]
+    VPCNetworkingEnabled: NotRequired[bool]
+    InternetAccessGatewayEnabled: NotRequired[bool]
 
 
 class DBProxyTargetGroupTypeDef(TypedDict):
@@ -2253,6 +2545,21 @@ class CreateBlueGreenDeploymentRequestTypeDef(TypedDict):
     TargetResourceConfigurations: NotRequired[Sequence[TargetResourceConfigurationTypeDef]]
 
 
+class ModifyDBClusterGroupMessageTypeDef(TypedDict):
+    DBClusterGroupIdentifier: str
+    PreferredMaintenanceWindow: NotRequired[str]
+    PreferredBackupWindow: NotRequired[str]
+    BackupRetentionPeriod: NotRequired[int]
+    CopyTagsToSnapshot: NotRequired[bool]
+    DeletionProtection: NotRequired[bool]
+    EnableRouting: NotRequired[bool]
+    RoutingEndpointConfiguration: NotRequired[RoutingEndpointConfigurationTypeDef]
+    EngineVersion: NotRequired[str]
+    ApplyImmediately: NotRequired[bool]
+    AdminUsername: NotRequired[str]
+    AdminUserPassword: NotRequired[str]
+
+
 class ModifyDBClusterMessageTypeDef(TypedDict):
     DBClusterIdentifier: str
     NewDBClusterIdentifier: NotRequired[str]
@@ -2302,6 +2609,10 @@ class ModifyDBClusterMessageTypeDef(TypedDict):
     CACertificateIdentifier: NotRequired[str]
     MasterUserAuthenticationType: NotRequired[MasterUserAuthenticationTypeType]
     EngineLifecycleSupport: NotRequired[str]
+    EnableInternetAccessGateway: NotRequired[bool]
+    EnableVPCNetworking: NotRequired[bool]
+    DBSubnetGroupName: NotRequired[str]
+    DBClusterGroupUpgradeWave: NotRequired[int]
 
 
 class DBSnapshotTypeDef(TypedDict):
@@ -2473,6 +2784,31 @@ class DBClusterAutomatedBackupTypeDef(TypedDict):
     StorageThroughput: NotRequired[int]
     AwsBackupRecoveryPointArn: NotRequired[str]
     TagList: NotRequired[list[TagTypeDef]]
+    CustomDataGroupPresent: NotRequired[bool]
+
+
+class DBClusterGroupAutomatedBackupTypeDef(TypedDict):
+    Engine: NotRequired[DBClusterGroupEngineType]
+    DBClusterGroupAutomatedBackupArn: NotRequired[str]
+    DBClusterGroupArn: NotRequired[str]
+    DBClusterGroupIdentifier: NotRequired[str]
+    DBClusterGroupResourceId: NotRequired[str]
+    RestoreWindow: NotRequired[RestoreWindowTypeDef]
+    Region: NotRequired[str]
+    Status: NotRequired[DBClusterGroupAutomatedBackupStatusType]
+    BackupRetentionPeriod: NotRequired[int]
+    PreferredBackupWindow: NotRequired[str]
+    DBClusterGroupCreateTime: NotRequired[datetime]
+    TagList: NotRequired[list[TagTypeDef]]
+
+
+class DataGroupRestoreWindowTypeDef(TypedDict):
+    DataGroupIdentifier: NotRequired[str]
+    DBClusterAutomatedBackupsArn: NotRequired[str]
+    KmsKeyId: NotRequired[str]
+    StorageEncryptionType: NotRequired[StorageEncryptionTypeType]
+    AdditionalEncryptionContext: NotRequired[dict[str, str]]
+    RestoreWindow: NotRequired[RestoreWindowTypeDef]
 
 
 class DBClusterBacktrackMessageTypeDef(TypedDict):
@@ -2485,6 +2821,57 @@ class DBClusterEndpointMessageTypeDef(TypedDict):
     Marker: str
     DBClusterEndpoints: list[DBClusterEndpointTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
+
+
+class DBClusterGroupAutomatedBackupMemberTypeDef(TypedDict):
+    DBClusterIdentifier: NotRequired[str]
+    DBClusterResourceId: NotRequired[str]
+    KmsKeyId: NotRequired[str]
+    StorageEncryptionType: NotRequired[StorageEncryptionTypeType]
+    EnableIAMDatabaseAuthentication: NotRequired[bool]
+    EngineVersion: NotRequired[str]
+    MembershipInterval: NotRequired[MembershipIntervalTypeDef]
+
+
+class DBClusterGroupSnapshotTypeDef(TypedDict):
+    DBClusterGroupSnapshotIdentifier: NotRequired[str]
+    DBClusterGroupIdentifier: NotRequired[str]
+    DBClusterGroupResourceId: NotRequired[str]
+    DBClusterGroupSnapshotArn: NotRequired[str]
+    SnapshotType: NotRequired[DBClusterGroupSnapshotTypeType]
+    SnapshotCreateTime: NotRequired[datetime]
+    Engine: NotRequired[DBClusterGroupEngineType]
+    Status: NotRequired[DBClusterGroupSnapshotStatusType]
+    SnapshotDatabaseTime: NotRequired[datetime]
+    DBClusterGroupMemberSnapshots: NotRequired[list[DBClusterGroupMemberSnapshotTypeDef]]
+    BackupRetentionPeriod: NotRequired[int]
+    PreferredBackupWindow: NotRequired[str]
+    AdminUsername: NotRequired[str]
+    TagList: NotRequired[list[TagTypeDef]]
+
+
+class DBClusterGroupTypeDef(TypedDict):
+    DBClusterGroupIdentifier: NotRequired[str]
+    DBClusterGroupResourceId: NotRequired[str]
+    DBClusterGroupArn: NotRequired[str]
+    Status: NotRequired[DBClusterGroupStatusType]
+    Engine: NotRequired[str]
+    MinEngineVersion: NotRequired[str]
+    MaxEngineVersion: NotRequired[str]
+    PendingModifiedValues: NotRequired[DBClusterGroupPendingModifiedValuesTypeDef]
+    PreferredMaintenanceWindow: NotRequired[str]
+    CopyTagsToSnapshot: NotRequired[bool]
+    PreferredBackupWindow: NotRequired[str]
+    BackupRetentionPeriod: NotRequired[int]
+    EarliestRestorableTime: NotRequired[datetime]
+    LatestRestorableTime: NotRequired[datetime]
+    DBClusterGroupCreateTime: NotRequired[datetime]
+    DeletionProtection: NotRequired[bool]
+    RoutingEnabled: NotRequired[bool]
+    RoutingEndpointConfigurationInfo: NotRequired[RoutingEndpointConfigurationInfoTypeDef]
+    TagList: NotRequired[list[TagTypeDef]]
+    DBClusterGroupMembers: NotRequired[list[DBClusterGroupMemberTypeDef]]
+    AdminUsername: NotRequired[str]
 
 
 class DBClusterParameterGroupDetailsTypeDef(TypedDict):
@@ -2508,6 +2895,12 @@ class EngineDefaultsTypeDef(TypedDict):
 class DBClusterSnapshotAttributesResultTypeDef(TypedDict):
     DBClusterSnapshotIdentifier: NotRequired[str]
     DBClusterSnapshotAttributes: NotRequired[list[DBClusterSnapshotAttributeTypeDef]]
+
+
+class DescribeDBClusterSnapshotDataGroupsResponseTypeDef(TypedDict):
+    DBClusterSnapshotDataGroups: list[DBClusterSnapshotDataGroupTypeDef]
+    Marker: str
+    ResponseMetadata: ResponseMetadataTypeDef
 
 
 class ServerlessV2PlatformVersionInfoTypeDef(TypedDict):
@@ -2556,7 +2949,9 @@ class DBEngineVersionResponseTypeDef(TypedDict):
     SupportedCACertificateIdentifiers: list[str]
     SupportsLocalWriteForwarding: bool
     SupportsIntegrations: bool
+    SupportsDataGroups: bool
     ServerlessV2FeaturesSupport: ServerlessV2FeaturesSupportTypeDef
+    SupportsDBClusterGroup: bool
     ResponseMetadata: ResponseMetadataTypeDef
 
 
@@ -2597,7 +2992,9 @@ class DBEngineVersionTypeDef(TypedDict):
     SupportedCACertificateIdentifiers: NotRequired[list[str]]
     SupportsLocalWriteForwarding: NotRequired[bool]
     SupportsIntegrations: NotRequired[bool]
+    SupportsDataGroups: NotRequired[bool]
     ServerlessV2FeaturesSupport: NotRequired[ServerlessV2FeaturesSupportTypeDef]
+    SupportsDBClusterGroup: NotRequired[bool]
 
 
 class DBInstanceAutomatedBackupTypeDef(TypedDict):
@@ -2704,6 +3101,14 @@ class DescribeBlueGreenDeploymentsRequestTypeDef(TypedDict):
     MaxRecords: NotRequired[int]
 
 
+class DescribeBranchesMessageTypeDef(TypedDict):
+    BranchName: NotRequired[str]
+    DBClusterIdentifier: NotRequired[str]
+    Filters: NotRequired[Sequence[FilterTypeDef]]
+    Marker: NotRequired[str]
+    MaxRecords: NotRequired[int]
+
+
 class DescribeCertificatesMessageTypeDef(TypedDict):
     CertificateIdentifier: NotRequired[str]
     Filters: NotRequired[Sequence[FilterTypeDef]]
@@ -2737,6 +3142,30 @@ class DescribeDBClusterBacktracksMessageTypeDef(TypedDict):
 class DescribeDBClusterEndpointsMessageTypeDef(TypedDict):
     DBClusterIdentifier: NotRequired[str]
     DBClusterEndpointIdentifier: NotRequired[str]
+    Filters: NotRequired[Sequence[FilterTypeDef]]
+    MaxRecords: NotRequired[int]
+    Marker: NotRequired[str]
+
+
+class DescribeDBClusterGroupAutomatedBackupsMessageTypeDef(TypedDict):
+    DBClusterGroupIdentifier: NotRequired[str]
+    DBClusterGroupResourceId: NotRequired[str]
+    Filters: NotRequired[Sequence[FilterTypeDef]]
+    MaxRecords: NotRequired[int]
+    Marker: NotRequired[str]
+
+
+class DescribeDBClusterGroupSnapshotsMessageTypeDef(TypedDict):
+    DBClusterGroupIdentifier: NotRequired[str]
+    DBClusterGroupSnapshotIdentifier: NotRequired[str]
+    SnapshotType: NotRequired[DBClusterGroupSnapshotTypeType]
+    MaxRecords: NotRequired[int]
+    Marker: NotRequired[str]
+    Filters: NotRequired[Sequence[FilterTypeDef]]
+
+
+class DescribeDBClusterGroupsMessageTypeDef(TypedDict):
+    DBClusterGroupIdentifier: NotRequired[str]
     Filters: NotRequired[Sequence[FilterTypeDef]]
     MaxRecords: NotRequired[int]
     Marker: NotRequired[str]
@@ -2914,6 +3343,14 @@ class DescribeDBSubnetGroupsMessageTypeDef(TypedDict):
     Marker: NotRequired[str]
 
 
+class DescribeDataGroupsMessageTypeDef(TypedDict):
+    DataGroupIdentifier: NotRequired[str]
+    DBClusterIdentifier: NotRequired[str]
+    Filters: NotRequired[Sequence[FilterTypeDef]]
+    MaxRecords: NotRequired[int]
+    Marker: NotRequired[str]
+
+
 class DescribeEngineDefaultClusterParametersMessageTypeDef(TypedDict):
     DBParameterGroupFamily: str
     Filters: NotRequired[Sequence[FilterTypeDef]]
@@ -3077,6 +3514,13 @@ class DescribeBlueGreenDeploymentsRequestPaginateTypeDef(TypedDict):
     PaginationConfig: NotRequired[PaginatorConfigTypeDef]
 
 
+class DescribeBranchesMessagePaginateTypeDef(TypedDict):
+    BranchName: NotRequired[str]
+    DBClusterIdentifier: NotRequired[str]
+    Filters: NotRequired[Sequence[FilterTypeDef]]
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+
 class DescribeCertificatesMessagePaginateTypeDef(TypedDict):
     CertificateIdentifier: NotRequired[str]
     Filters: NotRequired[Sequence[FilterTypeDef]]
@@ -3110,6 +3554,35 @@ class DescribeDBClusterEndpointsMessagePaginateTypeDef(TypedDict):
     PaginationConfig: NotRequired[PaginatorConfigTypeDef]
 
 
+class DescribeDBClusterGroupAutomatedBackupMembersMessagePaginateTypeDef(TypedDict):
+    DBClusterGroupIdentifier: NotRequired[str]
+    DBClusterGroupResourceId: NotRequired[str]
+    DBClusterResourceId: NotRequired[str]
+    RestoreToTime: NotRequired[TimestampTypeDef]
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+
+class DescribeDBClusterGroupAutomatedBackupsMessagePaginateTypeDef(TypedDict):
+    DBClusterGroupIdentifier: NotRequired[str]
+    DBClusterGroupResourceId: NotRequired[str]
+    Filters: NotRequired[Sequence[FilterTypeDef]]
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+
+class DescribeDBClusterGroupSnapshotsMessagePaginateTypeDef(TypedDict):
+    DBClusterGroupIdentifier: NotRequired[str]
+    DBClusterGroupSnapshotIdentifier: NotRequired[str]
+    SnapshotType: NotRequired[DBClusterGroupSnapshotTypeType]
+    Filters: NotRequired[Sequence[FilterTypeDef]]
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+
+class DescribeDBClusterGroupsMessagePaginateTypeDef(TypedDict):
+    DBClusterGroupIdentifier: NotRequired[str]
+    Filters: NotRequired[Sequence[FilterTypeDef]]
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+
 class DescribeDBClusterParameterGroupsMessagePaginateTypeDef(TypedDict):
     DBClusterParameterGroupName: NotRequired[str]
     Filters: NotRequired[Sequence[FilterTypeDef]]
@@ -3120,6 +3593,12 @@ class DescribeDBClusterParametersMessagePaginateTypeDef(TypedDict):
     DBClusterParameterGroupName: str
     Source: NotRequired[str]
     Filters: NotRequired[Sequence[FilterTypeDef]]
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+
+class DescribeDBClusterSnapshotDataGroupsMessagePaginateTypeDef(TypedDict):
+    DBClusterSnapshotIdentifier: NotRequired[str]
+    DataGroupIdentifier: NotRequired[str]
     PaginationConfig: NotRequired[PaginatorConfigTypeDef]
 
 
@@ -3258,6 +3737,20 @@ class DescribeDBSnapshotsMessagePaginateTypeDef(TypedDict):
 
 class DescribeDBSubnetGroupsMessagePaginateTypeDef(TypedDict):
     DBSubnetGroupName: NotRequired[str]
+    Filters: NotRequired[Sequence[FilterTypeDef]]
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+
+class DescribeDataGroupRestoreWindowsMessagePaginateTypeDef(TypedDict):
+    DataGroupIdentifier: NotRequired[str]
+    DBClusterAutomatedBackupsArn: NotRequired[str]
+    RestoreToTime: NotRequired[TimestampTypeDef]
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+
+class DescribeDataGroupsMessagePaginateTypeDef(TypedDict):
+    DataGroupIdentifier: NotRequired[str]
+    DBClusterIdentifier: NotRequired[str]
     Filters: NotRequired[Sequence[FilterTypeDef]]
     PaginationConfig: NotRequired[PaginatorConfigTypeDef]
 
@@ -3566,10 +4059,14 @@ class IntegrationResponseTypeDef(TypedDict):
     AdditionalEncryptionContext: dict[str, str]
     Status: IntegrationStatusType
     Tags: list[TagTypeDef]
+    ErrorMessage: str
+    IntegrationCreateTime: datetime
     DataFilter: str
     Description: str
+    DataRules: str
     CreateTime: datetime
     Errors: list[IntegrationErrorTypeDef]
+    Statistics: IntegrationStatisticsTypeDef
     ResponseMetadata: ResponseMetadataTypeDef
 
 
@@ -3582,10 +4079,14 @@ class IntegrationTypeDef(TypedDict):
     AdditionalEncryptionContext: NotRequired[dict[str, str]]
     Status: NotRequired[IntegrationStatusType]
     Tags: NotRequired[list[TagTypeDef]]
+    ErrorMessage: NotRequired[str]
+    IntegrationCreateTime: NotRequired[datetime]
     DataFilter: NotRequired[str]
     Description: NotRequired[str]
+    DataRules: NotRequired[str]
     CreateTime: NotRequired[datetime]
     Errors: NotRequired[list[IntegrationErrorTypeDef]]
+    Statistics: NotRequired[IntegrationStatisticsTypeDef]
 
 
 class OptionGroupOptionSettingTypeDef(TypedDict):
@@ -3751,6 +4252,64 @@ class DBSnapshotTenantDatabasesMessageTypeDef(TypedDict):
     ResponseMetadata: ResponseMetadataTypeDef
 
 
+class CreateDataGroupResultTypeDef(TypedDict):
+    DataGroup: DataGroupTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class DeleteDataGroupResultTypeDef(TypedDict):
+    DataGroup: DataGroupTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class DescribeDataGroupsResponseTypeDef(TypedDict):
+    DataGroups: list[DataGroupTypeDef]
+    Marker: str
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class ModifyDataGroupResultTypeDef(TypedDict):
+    DataGroup: DataGroupTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class MoveDataGroupResultTypeDef(TypedDict):
+    DataGroup: DataGroupTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class CopyDBSnapshotMessageTypeDef(TypedDict):
+    SourceDBSnapshotIdentifier: str
+    TargetDBSnapshotIdentifier: str
+    KmsKeyId: NotRequired[str]
+    Tags: NotRequired[Sequence[TagTypeDef]]
+    CopyTags: NotRequired[bool]
+    PreSignedUrl: NotRequired[str]
+    OptionGroupName: NotRequired[str]
+    TargetCustomAvailabilityZone: NotRequired[str]
+    SnapshotTarget: NotRequired[str]
+    CopyOptionGroup: NotRequired[bool]
+    SnapshotAvailabilityZone: NotRequired[str]
+    TagSpecifications: NotRequired[Sequence[TagSpecificationTypeDef]]
+    SourceRegion: NotRequired[str]
+
+
+class CreateDBClusterGroupMessageTypeDef(TypedDict):
+    DBClusterGroupIdentifier: str
+    Engine: str
+    PreferredMaintenanceWindow: NotRequired[str]
+    CopyTagsToSnapshot: NotRequired[bool]
+    PreferredBackupWindow: NotRequired[str]
+    BackupRetentionPeriod: NotRequired[int]
+    DeletionProtection: NotRequired[bool]
+    EnableRouting: NotRequired[bool]
+    RoutingEndpointConfiguration: NotRequired[RoutingEndpointConfigurationTypeDef]
+    Tags: NotRequired[Sequence[TagTypeDef]]
+    TagSpecifications: NotRequired[Sequence[TagSpecificationTypeDef]]
+    AdminUsername: NotRequired[str]
+    AdminUserPassword: NotRequired[str]
+
+
 class CreateDBClusterMessageTypeDef(TypedDict):
     DBClusterIdentifier: str
     Engine: str
@@ -3810,7 +4369,9 @@ class CreateDBClusterMessageTypeDef(TypedDict):
     EngineLifecycleSupport: NotRequired[str]
     TagSpecifications: NotRequired[Sequence[TagSpecificationTypeDef]]
     MasterUserAuthenticationType: NotRequired[MasterUserAuthenticationTypeType]
+    EnableVPCNetworking: NotRequired[bool]
     WithExpressConfiguration: NotRequired[bool]
+    EnableInternetAccessGateway: NotRequired[bool]
     AssociatedRoles: NotRequired[Sequence[DBClusterAssociatedRoleTypeDef]]
     SourceRegion: NotRequired[str]
 
@@ -3938,6 +4499,16 @@ class CreateDBInstanceReadReplicaMessageTypeDef(TypedDict):
     TagSpecifications: NotRequired[Sequence[TagSpecificationTypeDef]]
     DBCapacityReservationIdentifier: NotRequired[str]
     SourceRegion: NotRequired[str]
+
+
+class MemberClusterProvisioningConfigurationTypeDef(TypedDict):
+    CopyTagsToSnapshot: NotRequired[bool]
+    DBSubnetGroupName: NotRequired[str]
+    DeletionProtection: NotRequired[bool]
+    EngineLifecycleSupport: NotRequired[str]
+    KmsKeyId: NotRequired[str]
+    Tags: NotRequired[Sequence[TagTypeDef]]
+    TagSpecifications: NotRequired[Sequence[TagSpecificationTypeDef]]
 
 
 class ModifyDBInstanceMessageTypeDef(TypedDict):
@@ -4100,6 +4671,7 @@ class RestoreDBClusterFromSnapshotMessageTypeDef(TypedDict):
     EnableVPCNetworking: NotRequired[bool]
     EnableInternetAccessGateway: NotRequired[bool]
     AssociatedRoles: NotRequired[Sequence[DBClusterAssociatedRoleTypeDef]]
+    DataGroupRestoreConfigurations: NotRequired[Sequence[DataGroupRestoreConfigurationTypeDef]]
 
 
 class RestoreDBClusterToPointInTimeMessageTypeDef(TypedDict):
@@ -4144,6 +4716,7 @@ class RestoreDBClusterToPointInTimeMessageTypeDef(TypedDict):
     EnableVPCNetworking: NotRequired[bool]
     EnableInternetAccessGateway: NotRequired[bool]
     AssociatedRoles: NotRequired[Sequence[DBClusterAssociatedRoleTypeDef]]
+    DataGroupRestoreConfigurations: NotRequired[Sequence[DataGroupRestoreConfigurationTypeDef]]
 
 
 class RestoreDBInstanceFromDBSnapshotMessageTypeDef(TypedDict):
@@ -4339,6 +4912,22 @@ class SwitchoverBlueGreenDeploymentResponseTypeDef(TypedDict):
     ResponseMetadata: ResponseMetadataTypeDef
 
 
+class CreateBranchResultTypeDef(TypedDict):
+    Branch: BranchTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class DeleteBranchResultTypeDef(TypedDict):
+    Branch: BranchTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class DescribeBranchesResponseTypeDef(TypedDict):
+    Branches: list[BranchTypeDef]
+    Marker: str
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
 class DBClusterTypeDef(TypedDict):
     AllocatedStorage: NotRequired[int]
     AvailabilityZones: NotRequired[list[str]]
@@ -4428,6 +5017,10 @@ class DBClusterTypeDef(TypedDict):
     EngineLifecycleSupport: NotRequired[str]
     VPCNetworkingEnabled: NotRequired[bool]
     InternetAccessGatewayEnabled: NotRequired[bool]
+    DBClusterGroupIdentifier: NotRequired[str]
+    DBClusterGroupUpgradeWave: NotRequired[int]
+    CustomDataGroupPresent: NotRequired[bool]
+    DataGroupDomainIdentifier: NotRequired[str]
 
 
 class DescribeDBProxyTargetGroupsResponseTypeDef(TypedDict):
@@ -4496,6 +5089,76 @@ class DBClusterAutomatedBackupMessageTypeDef(TypedDict):
 
 class DeleteDBClusterAutomatedBackupResultTypeDef(TypedDict):
     DBClusterAutomatedBackup: DBClusterAutomatedBackupTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class DeleteDBClusterGroupAutomatedBackupResultTypeDef(TypedDict):
+    DBClusterGroupAutomatedBackup: DBClusterGroupAutomatedBackupTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class DescribeDBClusterGroupAutomatedBackupsResponseTypeDef(TypedDict):
+    DBClusterGroupAutomatedBackups: list[DBClusterGroupAutomatedBackupTypeDef]
+    Marker: str
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class DescribeDataGroupRestoreWindowsResponseTypeDef(TypedDict):
+    DataGroupRestoreWindows: list[DataGroupRestoreWindowTypeDef]
+    Marker: str
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class DescribeDBClusterGroupAutomatedBackupMembersResponseTypeDef(TypedDict):
+    DBClusterGroupAutomatedBackupMembers: list[DBClusterGroupAutomatedBackupMemberTypeDef]
+    Marker: str
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class CreateDBClusterGroupSnapshotResultTypeDef(TypedDict):
+    DBClusterGroupSnapshot: DBClusterGroupSnapshotTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class DeleteDBClusterGroupSnapshotResultTypeDef(TypedDict):
+    DBClusterGroupSnapshot: DBClusterGroupSnapshotTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class DescribeDBClusterGroupSnapshotsResponseTypeDef(TypedDict):
+    DBClusterGroupSnapshots: list[DBClusterGroupSnapshotTypeDef]
+    Marker: str
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class CreateDBClusterGroupResultTypeDef(TypedDict):
+    DBClusterGroup: DBClusterGroupTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class DeleteDBClusterGroupResultTypeDef(TypedDict):
+    DBClusterGroup: DBClusterGroupTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class DescribeDBClusterGroupsResponseTypeDef(TypedDict):
+    DBClusterGroups: list[DBClusterGroupTypeDef]
+    Marker: str
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class ModifyDBClusterGroupResultTypeDef(TypedDict):
+    DBClusterGroup: DBClusterGroupTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class RestoreDBClusterGroupFromSnapshotResultTypeDef(TypedDict):
+    DBClusterGroup: DBClusterGroupTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class RestoreDBClusterGroupToPointInTimeResultTypeDef(TypedDict):
+    DBClusterGroup: DBClusterGroupTypeDef
     ResponseMetadata: ResponseMetadataTypeDef
 
 
@@ -4681,6 +5344,7 @@ class OptionGroupOptionTypeDef(TypedDict):
     OptionGroupOptionSettings: NotRequired[list[OptionGroupOptionSettingTypeDef]]
     OptionGroupOptionVersions: NotRequired[list[OptionVersionTypeDef]]
     CopyableCrossAccount: NotRequired[bool]
+    CopyableCrossRegion: NotRequired[bool]
 
 
 class ModifyOptionGroupMessageTypeDef(TypedDict):
@@ -4702,6 +5366,7 @@ class OptionGroupTypeDef(TypedDict):
     SourceOptionGroup: NotRequired[str]
     SourceAccountId: NotRequired[str]
     CopyTimestamp: NotRequired[datetime]
+    SourceRegion: NotRequired[str]
 
 
 class DBSubnetGroupTypeDef(TypedDict):
@@ -4797,6 +5462,12 @@ class TenantDatabasesMessageTypeDef(TypedDict):
     Marker: str
     TenantDatabases: list[TenantDatabaseTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
+
+
+class MemberClusterOverrideTypeDef(TypedDict):
+    SourceDBClusterResourceId: str
+    DBClusterIdentifier: NotRequired[str]
+    ProvisioningConfiguration: NotRequired[MemberClusterProvisioningConfigurationTypeDef]
 
 
 class CreateDBClusterResultTypeDef(TypedDict):
@@ -4900,6 +5571,7 @@ class DBInstanceTypeDef(TypedDict):
     MasterUsername: NotRequired[str]
     DBName: NotRequired[str]
     Endpoint: NotRequired[EndpointTypeDef]
+    PrimaryEndpoint: NotRequired[PrimaryEndpointTypeDef]
     AllocatedStorage: NotRequired[int]
     InstanceCreateTime: NotRequired[datetime]
     PreferredBackupWindow: NotRequired[str]
@@ -4989,6 +5661,7 @@ class DBInstanceTypeDef(TypedDict):
     StorageOperationStatus: NotRequired[str]
     StorageOperationPercentProgress: NotRequired[int]
     DBCapacityReservationIdentifier: NotRequired[str]
+    VPCNetworkingEnabled: NotRequired[bool]
 
 
 class DBSubnetGroupMessageTypeDef(TypedDict):
@@ -5012,6 +5685,49 @@ class MetricTypeDef(TypedDict):
     References: NotRequired[list[MetricReferenceTypeDef]]
     StatisticsDetails: NotRequired[str]
     MetricQuery: NotRequired[MetricQueryTypeDef]
+
+
+class RestoreDBClusterGroupFromSnapshotMessageTypeDef(TypedDict):
+    DBClusterGroupIdentifier: str
+    DBClusterGroupSnapshotIdentifier: str
+    MemberClusterProvisioningConfiguration: NotRequired[
+        MemberClusterProvisioningConfigurationTypeDef
+    ]
+    MemberClusterOverrides: NotRequired[Sequence[MemberClusterOverrideTypeDef]]
+    PreferredMaintenanceWindow: NotRequired[str]
+    CopyTagsToSnapshot: NotRequired[bool]
+    PreferredBackupWindow: NotRequired[str]
+    BackupRetentionPeriod: NotRequired[int]
+    DeletionProtection: NotRequired[bool]
+    EnableRouting: NotRequired[bool]
+    RoutingEndpointConfiguration: NotRequired[RoutingEndpointConfigurationTypeDef]
+    Tags: NotRequired[Sequence[TagTypeDef]]
+    TagSpecifications: NotRequired[Sequence[TagSpecificationTypeDef]]
+    AdminUsername: NotRequired[str]
+    AdminUserPassword: NotRequired[str]
+
+
+class RestoreDBClusterGroupToPointInTimeMessageTypeDef(TypedDict):
+    DBClusterGroupIdentifier: str
+    MemberClusterProvisioningConfiguration: NotRequired[
+        MemberClusterProvisioningConfigurationTypeDef
+    ]
+    MemberClusterOverrides: NotRequired[Sequence[MemberClusterOverrideTypeDef]]
+    PreferredMaintenanceWindow: NotRequired[str]
+    CopyTagsToSnapshot: NotRequired[bool]
+    PreferredBackupWindow: NotRequired[str]
+    BackupRetentionPeriod: NotRequired[int]
+    DeletionProtection: NotRequired[bool]
+    EnableRouting: NotRequired[bool]
+    RoutingEndpointConfiguration: NotRequired[RoutingEndpointConfigurationTypeDef]
+    Tags: NotRequired[Sequence[TagTypeDef]]
+    TagSpecifications: NotRequired[Sequence[TagSpecificationTypeDef]]
+    AdminUsername: NotRequired[str]
+    AdminUserPassword: NotRequired[str]
+    SourceDBClusterGroupIdentifier: NotRequired[str]
+    SourceDBClusterGroupResourceId: NotRequired[str]
+    RestoreToTime: NotRequired[TimestampTypeDef]
+    UseLatestRestorableTime: NotRequired[bool]
 
 
 class CreateDBInstanceReadReplicaResultTypeDef(TypedDict):

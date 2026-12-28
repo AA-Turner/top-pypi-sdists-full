@@ -11,18 +11,18 @@ from pathlib import Path
 
 import pytest
 
-from shipmill.app import Identity
 from shipmill.commands import factory
 from shipmill.commands.factory import CheckName, Reads
 from shipmill.commands.state_watch import Asked as WatchAsked
 from shipmill.commands.state_watch import Config as WatchConfig
 from shipmill.commands.state_watch import Watched
 from shipmill.commands.status import LoginOf
-from shipmill.domain.gate.gate_records import PruneRecord
+from shipmill.domain.gate.app_identity import Identity
+from shipmill.domain.gate.gate_records import HOLDS_ON_MAINTAINER, PruneRecord
+from shipmill.domain.gate.plugin_install import GateCli
 from shipmill.domain.gate.worktrees import Judged
 from shipmill.host.git import Git
 from shipmill.launchd import label
-from shipmill.plugin import GateCli
 from shipmill.status import Gate, GateState, Main, Row, gate_check, load_fix
 from tests import test_app
 from tests.test_factory import LABELS, exit_code, fake_host
@@ -60,6 +60,19 @@ def test_the_gate_checks_state_comes_from_the_jobs_facts(found: Gate, state: Gat
         assert set(record) == {"check", "ok", "value", "fixes"}
     else:
         assert record["state"] == state.value
+
+
+def test_2602_a_walk_whose_every_hand_waits_on_the_maintainer_reads_as_a_quiet_tick() -> None:
+    """The issue's Check: the sweep's UNCHANGED walk answers as a QUIET tick, with no "read that session" fix"""
+    waits = f"{HOLDS_ON_MAINTAINER}: #3 waits on {REPO}#40, #5 waits on {REPO}#40"
+    same = "UNCHANGED: same findings as session s0, which wrote nothing on it; it waits for a change"
+    quiet, held, cooldown = (
+        gate_check(gate(job=job(last=last)), REPO, NOW, "x")
+        for last in ("QUIET: no item due", f"{same}; {waits}", same)
+    )
+    assert held.ok is quiet.ok is True and held.state is quiet.state
+    assert held.value.startswith(waits) and not any("claude --resume" in fix for fix in held.fixes)
+    assert not cooldown.ok and cooldown.value.startswith("cooldown: same findings")
 
 
 def test_an_unloaded_job_reads_off_and_ok_with_no_fix() -> None:

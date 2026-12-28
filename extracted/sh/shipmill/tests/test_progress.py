@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 
-from shipmill.commands import frame, items_show
+from shipmill.commands import frame, item_read
 from shipmill.commands import progress as command
 from shipmill.commands.frame import Desk
 from shipmill.domain.errors import ShipmillError
@@ -19,12 +19,13 @@ from shipmill.domain.items.status_comment import STILL_OPEN, status_text, with_h
 from shipmill.domain.marks.agent_marker import BODY_LIMIT, PAIR, marked
 from shipmill.domain.marks.mention import bare_mention
 from shipmill.forge.gh_status import status_write
-from shipmill.forge.writer import OneCall, Writer
+from shipmill.forge.writer import AppReach, OneCall, Writer
 from shipmill.host.git import Git
 from shipmill.model import Detail, Edge, EdgeType, Holder, ItemGraph, ItemRef, Kind, Node, Triaged
 from shipmill.ops import Refused
 from shipmill.ops.progress import ProgressHub
 from shipmill.policy.private_file import PRIVATE_FILE
+from shipmill.store.token_files import TokenFiles
 
 from .gh_main import main
 from .test_app import key_file
@@ -165,7 +166,16 @@ def test_s158_34_a_write_whose_answer_cant_be_read_drops_the_row(tmp_path: Path,
         return done if len(world.steps) == before else subprocess.CompletedProcess(args, 0, answer, "")
 
     def writer(top: Path, repo: str, name: str, *, once: OneCall | None = None) -> Writer:
-        return Writer(top, repo, name, once=once, environ=world.environ, home=world.home, gh=garbled)
+        return Writer(
+            top,
+            repo,
+            name,
+            once=once,
+            environ=world.environ,
+            home=world.home,
+            gh=garbled,
+            reach=AppReach.real(TokenFiles()),
+        )
 
     at = functools.partial(frame.desk, environ=world.environ, login=lambda: "amy", writer=writer)
     with pytest.raises(Refused):
@@ -255,7 +265,7 @@ def told(world: World, forge: Forge, *argv: str) -> list[str]:
     """The lines of the comment `progress 7 --holds` writes, its item graph read from forge"""
 
     def holds(here: Desk[ProgressHub], number: int) -> ItemGraph:
-        return items_show.live(reading(forge, RULES), items_show.ReadSettings(), here.top, on(number), None)
+        return item_read.live(reading(forge, RULES), item_read.ReadSettings(), here.top, on(number), None)
 
     effect = command.run(["7", "--text", "Waits", "--holds", *argv, "--repo", str(world.root)], world.desk, holds)
     body = effect.result.lines[0] if effect.result.dry_run else world.bodies[-1]

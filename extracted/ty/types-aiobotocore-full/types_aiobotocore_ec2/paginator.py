@@ -82,6 +82,7 @@ Usage::
         DescribeMacHostsPaginator,
         DescribeMacModificationTasksPaginator,
         DescribeManagedPrefixListsPaginator,
+        DescribeMetricCategoriesPaginator,
         DescribeMovingAddressesPaginator,
         DescribeNatGatewaysPaginator,
         DescribeNetworkAclsPaginator,
@@ -91,6 +92,8 @@ Usage::
         DescribeNetworkInsightsPathsPaginator,
         DescribeNetworkInterfacePermissionsPaginator,
         DescribeNetworkInterfacesPaginator,
+        DescribeNetworkingFlexCostAllocationPoliciesPaginator,
+        DescribeNetworkingFlexCostAllocationPolicyAssociationsPaginator,
         DescribePrefixListsPaginator,
         DescribePrincipalIdFormatPaginator,
         DescribePublicIpv4PoolsPaginator,
@@ -104,6 +107,9 @@ Usage::
         DescribeScheduledInstanceAvailabilityPaginator,
         DescribeScheduledInstancesPaginator,
         DescribeSecondaryInterfacesPaginator,
+        DescribeSecondaryNetworkAclAssociationsPaginator,
+        DescribeSecondaryNetworkAclEntriesPaginator,
+        DescribeSecondaryNetworkAclsPaginator,
         DescribeSecondaryNetworksPaginator,
         DescribeSecondarySubnetsPaginator,
         DescribeSecurityGroupRulesPaginator,
@@ -138,6 +144,14 @@ Usage::
         DescribeVerifiedAccessInstanceLoggingConfigurationsPaginator,
         DescribeVerifiedAccessInstancesPaginator,
         DescribeVerifiedAccessTrustProvidersPaginator,
+        DescribeVirtualEdgeNetworkGatewayAllowedAdvertisementsPaginator,
+        DescribeVirtualEdgeNetworkGatewayRouteTableAssociationsPaginator,
+        DescribeVirtualEdgeNetworkGatewayRouteTableFibPaginator,
+        DescribeVirtualEdgeNetworkGatewayRouteTableRibPaginator,
+        DescribeVirtualEdgeNetworkGatewayRouteTablesPaginator,
+        DescribeVirtualEdgeNetworkGatewayRoutesPaginator,
+        DescribeVirtualEdgeNetworkGatewaysPaginator,
+        DescribeVirtualEdgeNetworkRouteServerPeersPaginator,
         DescribeVolumeStatusPaginator,
         DescribeVolumesModificationsPaginator,
         DescribeVolumesPaginator,
@@ -157,6 +171,7 @@ Usage::
         GetCapacityManagerMetricDimensionsPaginator,
         GetCapacityManagerMonitoredTagKeysPaginator,
         GetGroupsForCapacityReservationPaginator,
+        GetImageFindingsPaginator,
         GetInstanceTypesFromInstanceRequirementsPaginator,
         GetIpamAddressHistoryPaginator,
         GetIpamDiscoveredAccountsPaginator,
@@ -261,6 +276,7 @@ Usage::
         describe_mac_hosts_paginator: DescribeMacHostsPaginator = client.get_paginator("describe_mac_hosts")
         describe_mac_modification_tasks_paginator: DescribeMacModificationTasksPaginator = client.get_paginator("describe_mac_modification_tasks")
         describe_managed_prefix_lists_paginator: DescribeManagedPrefixListsPaginator = client.get_paginator("describe_managed_prefix_lists")
+        describe_metric_categories_paginator: DescribeMetricCategoriesPaginator = client.get_paginator("describe_metric_categories")
         describe_moving_addresses_paginator: DescribeMovingAddressesPaginator = client.get_paginator("describe_moving_addresses")
         describe_nat_gateways_paginator: DescribeNatGatewaysPaginator = client.get_paginator("describe_nat_gateways")
         describe_network_acls_paginator: DescribeNetworkAclsPaginator = client.get_paginator("describe_network_acls")
@@ -270,6 +286,8 @@ Usage::
         describe_network_insights_paths_paginator: DescribeNetworkInsightsPathsPaginator = client.get_paginator("describe_network_insights_paths")
         describe_network_interface_permissions_paginator: DescribeNetworkInterfacePermissionsPaginator = client.get_paginator("describe_network_interface_permissions")
         describe_network_interfaces_paginator: DescribeNetworkInterfacesPaginator = client.get_paginator("describe_network_interfaces")
+        describe_networking_flex_cost_allocation_policies_paginator: DescribeNetworkingFlexCostAllocationPoliciesPaginator = client.get_paginator("describe_networking_flex_cost_allocation_policies")
+        describe_networking_flex_cost_allocation_policy_associations_paginator: DescribeNetworkingFlexCostAllocationPolicyAssociationsPaginator = client.get_paginator("describe_networking_flex_cost_allocation_policy_associations")
         describe_prefix_lists_paginator: DescribePrefixListsPaginator = client.get_paginator("describe_prefix_lists")
         describe_principal_id_format_paginator: DescribePrincipalIdFormatPaginator = client.get_paginator("describe_principal_id_format")
         describe_public_ipv4_pools_paginator: DescribePublicIpv4PoolsPaginator = client.get_paginator("describe_public_ipv4_pools")
@@ -283,6 +301,9 @@ Usage::
         describe_scheduled_instance_availability_paginator: DescribeScheduledInstanceAvailabilityPaginator = client.get_paginator("describe_scheduled_instance_availability")
         describe_scheduled_instances_paginator: DescribeScheduledInstancesPaginator = client.get_paginator("describe_scheduled_instances")
         describe_secondary_interfaces_paginator: DescribeSecondaryInterfacesPaginator = client.get_paginator("describe_secondary_interfaces")
+        describe_secondary_network_acl_associations_paginator: DescribeSecondaryNetworkAclAssociationsPaginator = client.get_paginator("describe_secondary_network_acl_associations")
+        describe_secondary_network_acl_entries_paginator: DescribeSecondaryNetworkAclEntriesPaginator = client.get_paginator("describe_secondary_network_acl_entries")
+        describe_secondary_network_acls_paginator: DescribeSecondaryNetworkAclsPaginator = client.get_paginator("describe_secondary_network_acls")
         describe_secondary_networks_paginator: DescribeSecondaryNetworksPaginator = client.get_paginator("describe_secondary_networks")
         describe_secondary_subnets_paginator: DescribeSecondarySubnetsPaginator = client.get_paginator("describe_secondary_subnets")
         describe_security_group_rules_paginator: DescribeSecurityGroupRulesPaginator = client.get_paginator("describe_security_group_rules")
@@ -317,6 +338,14 @@ Usage::
         describe_verified_access_instance_logging_configurations_paginator: DescribeVerifiedAccessInstanceLoggingConfigurationsPaginator = client.get_paginator("describe_verified_access_instance_logging_configurations")
         describe_verified_access_instances_paginator: DescribeVerifiedAccessInstancesPaginator = client.get_paginator("describe_verified_access_instances")
         describe_verified_access_trust_providers_paginator: DescribeVerifiedAccessTrustProvidersPaginator = client.get_paginator("describe_verified_access_trust_providers")
+        describe_virtual_edge_network_gateway_allowed_advertisements_paginator: DescribeVirtualEdgeNetworkGatewayAllowedAdvertisementsPaginator = client.get_paginator("describe_virtual_edge_network_gateway_allowed_advertisements")
+        describe_virtual_edge_network_gateway_route_table_associations_paginator: DescribeVirtualEdgeNetworkGatewayRouteTableAssociationsPaginator = client.get_paginator("describe_virtual_edge_network_gateway_route_table_associations")
+        describe_virtual_edge_network_gateway_route_table_fib_paginator: DescribeVirtualEdgeNetworkGatewayRouteTableFibPaginator = client.get_paginator("describe_virtual_edge_network_gateway_route_table_fib")
+        describe_virtual_edge_network_gateway_route_table_rib_paginator: DescribeVirtualEdgeNetworkGatewayRouteTableRibPaginator = client.get_paginator("describe_virtual_edge_network_gateway_route_table_rib")
+        describe_virtual_edge_network_gateway_route_tables_paginator: DescribeVirtualEdgeNetworkGatewayRouteTablesPaginator = client.get_paginator("describe_virtual_edge_network_gateway_route_tables")
+        describe_virtual_edge_network_gateway_routes_paginator: DescribeVirtualEdgeNetworkGatewayRoutesPaginator = client.get_paginator("describe_virtual_edge_network_gateway_routes")
+        describe_virtual_edge_network_gateways_paginator: DescribeVirtualEdgeNetworkGatewaysPaginator = client.get_paginator("describe_virtual_edge_network_gateways")
+        describe_virtual_edge_network_route_server_peers_paginator: DescribeVirtualEdgeNetworkRouteServerPeersPaginator = client.get_paginator("describe_virtual_edge_network_route_server_peers")
         describe_volume_status_paginator: DescribeVolumeStatusPaginator = client.get_paginator("describe_volume_status")
         describe_volumes_modifications_paginator: DescribeVolumesModificationsPaginator = client.get_paginator("describe_volumes_modifications")
         describe_volumes_paginator: DescribeVolumesPaginator = client.get_paginator("describe_volumes")
@@ -336,6 +365,7 @@ Usage::
         get_capacity_manager_metric_dimensions_paginator: GetCapacityManagerMetricDimensionsPaginator = client.get_paginator("get_capacity_manager_metric_dimensions")
         get_capacity_manager_monitored_tag_keys_paginator: GetCapacityManagerMonitoredTagKeysPaginator = client.get_paginator("get_capacity_manager_monitored_tag_keys")
         get_groups_for_capacity_reservation_paginator: GetGroupsForCapacityReservationPaginator = client.get_paginator("get_groups_for_capacity_reservation")
+        get_image_findings_paginator: GetImageFindingsPaginator = client.get_paginator("get_image_findings")
         get_instance_types_from_instance_requirements_paginator: GetInstanceTypesFromInstanceRequirementsPaginator = client.get_paginator("get_instance_types_from_instance_requirements")
         get_ipam_address_history_paginator: GetIpamAddressHistoryPaginator = client.get_paginator("get_ipam_address_history")
         get_ipam_discovered_accounts_paginator: GetIpamDiscoveredAccountsPaginator = client.get_paginator("get_ipam_discovered_accounts")
@@ -515,12 +545,18 @@ from .type_defs import (
     DescribeMacModificationTasksResultTypeDef,
     DescribeManagedPrefixListsRequestPaginateTypeDef,
     DescribeManagedPrefixListsResultTypeDef,
+    DescribeMetricCategoriesRequestPaginateTypeDef,
+    DescribeMetricCategoriesResultTypeDef,
     DescribeMovingAddressesRequestPaginateTypeDef,
     DescribeMovingAddressesResultTypeDef,
     DescribeNatGatewaysRequestPaginateTypeDef,
     DescribeNatGatewaysResultTypeDef,
     DescribeNetworkAclsRequestPaginateTypeDef,
     DescribeNetworkAclsResultTypeDef,
+    DescribeNetworkingFlexCostAllocationPoliciesRequestPaginateTypeDef,
+    DescribeNetworkingFlexCostAllocationPoliciesResultTypeDef,
+    DescribeNetworkingFlexCostAllocationPolicyAssociationsRequestPaginateTypeDef,
+    DescribeNetworkingFlexCostAllocationPolicyAssociationsResultTypeDef,
     DescribeNetworkInsightsAccessScopeAnalysesRequestPaginateTypeDef,
     DescribeNetworkInsightsAccessScopeAnalysesResultTypeDef,
     DescribeNetworkInsightsAccessScopesRequestPaginateTypeDef,
@@ -559,6 +595,12 @@ from .type_defs import (
     DescribeScheduledInstancesResultTypeDef,
     DescribeSecondaryInterfacesRequestPaginateTypeDef,
     DescribeSecondaryInterfacesResultTypeDef,
+    DescribeSecondaryNetworkAclAssociationsRequestPaginateTypeDef,
+    DescribeSecondaryNetworkAclAssociationsResultTypeDef,
+    DescribeSecondaryNetworkAclEntriesRequestPaginateTypeDef,
+    DescribeSecondaryNetworkAclEntriesResultTypeDef,
+    DescribeSecondaryNetworkAclsRequestPaginateTypeDef,
+    DescribeSecondaryNetworkAclsResultTypeDef,
     DescribeSecondaryNetworksRequestPaginateTypeDef,
     DescribeSecondaryNetworksResultTypeDef,
     DescribeSecondarySubnetsRequestPaginateTypeDef,
@@ -627,6 +669,22 @@ from .type_defs import (
     DescribeVerifiedAccessInstancesResultTypeDef,
     DescribeVerifiedAccessTrustProvidersRequestPaginateTypeDef,
     DescribeVerifiedAccessTrustProvidersResultTypeDef,
+    DescribeVirtualEdgeNetworkGatewayAllowedAdvertisementsRequestPaginateTypeDef,
+    DescribeVirtualEdgeNetworkGatewayAllowedAdvertisementsResultTypeDef,
+    DescribeVirtualEdgeNetworkGatewayRoutesRequestPaginateTypeDef,
+    DescribeVirtualEdgeNetworkGatewayRoutesResultTypeDef,
+    DescribeVirtualEdgeNetworkGatewayRouteTableAssociationsRequestPaginateTypeDef,
+    DescribeVirtualEdgeNetworkGatewayRouteTableAssociationsResultTypeDef,
+    DescribeVirtualEdgeNetworkGatewayRouteTableFibRequestPaginateTypeDef,
+    DescribeVirtualEdgeNetworkGatewayRouteTableFibResultTypeDef,
+    DescribeVirtualEdgeNetworkGatewayRouteTableRibRequestPaginateTypeDef,
+    DescribeVirtualEdgeNetworkGatewayRouteTableRibResultTypeDef,
+    DescribeVirtualEdgeNetworkGatewayRouteTablesRequestPaginateTypeDef,
+    DescribeVirtualEdgeNetworkGatewayRouteTablesResultTypeDef,
+    DescribeVirtualEdgeNetworkGatewaysRequestPaginateTypeDef,
+    DescribeVirtualEdgeNetworkGatewaysResultTypeDef,
+    DescribeVirtualEdgeNetworkRouteServerPeersRequestPaginateTypeDef,
+    DescribeVirtualEdgeNetworkRouteServerPeersResultTypeDef,
     DescribeVolumesModificationsRequestPaginateTypeDef,
     DescribeVolumesModificationsResultTypeDef,
     DescribeVolumesRequestPaginateTypeDef,
@@ -665,6 +723,8 @@ from .type_defs import (
     GetCapacityManagerMonitoredTagKeysResultTypeDef,
     GetGroupsForCapacityReservationRequestPaginateTypeDef,
     GetGroupsForCapacityReservationResultTypeDef,
+    GetImageFindingsRequestPaginateTypeDef,
+    GetImageFindingsResultTypeDef,
     GetInstanceTypesFromInstanceRequirementsRequestPaginateTypeDef,
     GetInstanceTypesFromInstanceRequirementsResultTypeDef,
     GetIpamAddressHistoryRequestPaginateTypeDef,
@@ -800,6 +860,7 @@ __all__ = (
     "DescribeMacHostsPaginator",
     "DescribeMacModificationTasksPaginator",
     "DescribeManagedPrefixListsPaginator",
+    "DescribeMetricCategoriesPaginator",
     "DescribeMovingAddressesPaginator",
     "DescribeNatGatewaysPaginator",
     "DescribeNetworkAclsPaginator",
@@ -809,6 +870,8 @@ __all__ = (
     "DescribeNetworkInsightsPathsPaginator",
     "DescribeNetworkInterfacePermissionsPaginator",
     "DescribeNetworkInterfacesPaginator",
+    "DescribeNetworkingFlexCostAllocationPoliciesPaginator",
+    "DescribeNetworkingFlexCostAllocationPolicyAssociationsPaginator",
     "DescribePrefixListsPaginator",
     "DescribePrincipalIdFormatPaginator",
     "DescribePublicIpv4PoolsPaginator",
@@ -822,6 +885,9 @@ __all__ = (
     "DescribeScheduledInstanceAvailabilityPaginator",
     "DescribeScheduledInstancesPaginator",
     "DescribeSecondaryInterfacesPaginator",
+    "DescribeSecondaryNetworkAclAssociationsPaginator",
+    "DescribeSecondaryNetworkAclEntriesPaginator",
+    "DescribeSecondaryNetworkAclsPaginator",
     "DescribeSecondaryNetworksPaginator",
     "DescribeSecondarySubnetsPaginator",
     "DescribeSecurityGroupRulesPaginator",
@@ -856,6 +922,14 @@ __all__ = (
     "DescribeVerifiedAccessInstanceLoggingConfigurationsPaginator",
     "DescribeVerifiedAccessInstancesPaginator",
     "DescribeVerifiedAccessTrustProvidersPaginator",
+    "DescribeVirtualEdgeNetworkGatewayAllowedAdvertisementsPaginator",
+    "DescribeVirtualEdgeNetworkGatewayRouteTableAssociationsPaginator",
+    "DescribeVirtualEdgeNetworkGatewayRouteTableFibPaginator",
+    "DescribeVirtualEdgeNetworkGatewayRouteTableRibPaginator",
+    "DescribeVirtualEdgeNetworkGatewayRouteTablesPaginator",
+    "DescribeVirtualEdgeNetworkGatewayRoutesPaginator",
+    "DescribeVirtualEdgeNetworkGatewaysPaginator",
+    "DescribeVirtualEdgeNetworkRouteServerPeersPaginator",
     "DescribeVolumeStatusPaginator",
     "DescribeVolumesModificationsPaginator",
     "DescribeVolumesPaginator",
@@ -875,6 +949,7 @@ __all__ = (
     "GetCapacityManagerMetricDimensionsPaginator",
     "GetCapacityManagerMonitoredTagKeysPaginator",
     "GetGroupsForCapacityReservationPaginator",
+    "GetImageFindingsPaginator",
     "GetInstanceTypesFromInstanceRequirementsPaginator",
     "GetIpamAddressHistoryPaginator",
     "GetIpamDiscoveredAccountsPaginator",
@@ -2485,6 +2560,27 @@ class DescribeManagedPrefixListsPaginator(_DescribeManagedPrefixListsPaginatorBa
 
 
 if TYPE_CHECKING:
+    _DescribeMetricCategoriesPaginatorBase = AioPaginator[DescribeMetricCategoriesResultTypeDef]
+else:
+    _DescribeMetricCategoriesPaginatorBase = AioPaginator  # type: ignore[assignment]
+
+
+class DescribeMetricCategoriesPaginator(_DescribeMetricCategoriesPaginatorBase):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/paginator/DescribeMetricCategories.html#EC2.Paginator.DescribeMetricCategories)
+    [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/paginators/#describemetriccategoriespaginator)
+    """
+
+    def paginate(  # type: ignore[override]
+        self, **kwargs: Unpack[DescribeMetricCategoriesRequestPaginateTypeDef]
+    ) -> AioPageIterator[DescribeMetricCategoriesResultTypeDef]:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/paginator/DescribeMetricCategories.html#EC2.Paginator.DescribeMetricCategories.paginate)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/paginators/#describemetriccategoriespaginator)
+        """
+
+
+if TYPE_CHECKING:
     _DescribeMovingAddressesPaginatorBase = AioPaginator[DescribeMovingAddressesResultTypeDef]
 else:
     _DescribeMovingAddressesPaginatorBase = AioPaginator  # type: ignore[assignment]
@@ -2686,6 +2782,59 @@ class DescribeNetworkInterfacesPaginator(_DescribeNetworkInterfacesPaginatorBase
         """
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/paginator/DescribeNetworkInterfaces.html#EC2.Paginator.DescribeNetworkInterfaces.paginate)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/paginators/#describenetworkinterfacespaginator)
+        """
+
+
+if TYPE_CHECKING:
+    _DescribeNetworkingFlexCostAllocationPoliciesPaginatorBase = AioPaginator[
+        DescribeNetworkingFlexCostAllocationPoliciesResultTypeDef
+    ]
+else:
+    _DescribeNetworkingFlexCostAllocationPoliciesPaginatorBase = AioPaginator  # type: ignore[assignment]
+
+
+class DescribeNetworkingFlexCostAllocationPoliciesPaginator(
+    _DescribeNetworkingFlexCostAllocationPoliciesPaginatorBase
+):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/paginator/DescribeNetworkingFlexCostAllocationPolicies.html#EC2.Paginator.DescribeNetworkingFlexCostAllocationPolicies)
+    [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/paginators/#describenetworkingflexcostallocationpoliciespaginator)
+    """
+
+    def paginate(  # type: ignore[override]
+        self, **kwargs: Unpack[DescribeNetworkingFlexCostAllocationPoliciesRequestPaginateTypeDef]
+    ) -> AioPageIterator[DescribeNetworkingFlexCostAllocationPoliciesResultTypeDef]:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/paginator/DescribeNetworkingFlexCostAllocationPolicies.html#EC2.Paginator.DescribeNetworkingFlexCostAllocationPolicies.paginate)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/paginators/#describenetworkingflexcostallocationpoliciespaginator)
+        """
+
+
+if TYPE_CHECKING:
+    _DescribeNetworkingFlexCostAllocationPolicyAssociationsPaginatorBase = AioPaginator[
+        DescribeNetworkingFlexCostAllocationPolicyAssociationsResultTypeDef
+    ]
+else:
+    _DescribeNetworkingFlexCostAllocationPolicyAssociationsPaginatorBase = AioPaginator  # type: ignore[assignment]
+
+
+class DescribeNetworkingFlexCostAllocationPolicyAssociationsPaginator(
+    _DescribeNetworkingFlexCostAllocationPolicyAssociationsPaginatorBase
+):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/paginator/DescribeNetworkingFlexCostAllocationPolicyAssociations.html#EC2.Paginator.DescribeNetworkingFlexCostAllocationPolicyAssociations)
+    [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/paginators/#describenetworkingflexcostallocationpolicyassociationspaginator)
+    """
+
+    def paginate(  # type: ignore[override]
+        self,
+        **kwargs: Unpack[
+            DescribeNetworkingFlexCostAllocationPolicyAssociationsRequestPaginateTypeDef
+        ],
+    ) -> AioPageIterator[DescribeNetworkingFlexCostAllocationPolicyAssociationsResultTypeDef]:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/paginator/DescribeNetworkingFlexCostAllocationPolicyAssociations.html#EC2.Paginator.DescribeNetworkingFlexCostAllocationPolicyAssociations.paginate)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/paginators/#describenetworkingflexcostallocationpolicyassociationspaginator)
         """
 
 
@@ -2975,6 +3124,77 @@ class DescribeSecondaryInterfacesPaginator(_DescribeSecondaryInterfacesPaginator
         """
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/paginator/DescribeSecondaryInterfaces.html#EC2.Paginator.DescribeSecondaryInterfaces.paginate)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/paginators/#describesecondaryinterfacespaginator)
+        """
+
+
+if TYPE_CHECKING:
+    _DescribeSecondaryNetworkAclAssociationsPaginatorBase = AioPaginator[
+        DescribeSecondaryNetworkAclAssociationsResultTypeDef
+    ]
+else:
+    _DescribeSecondaryNetworkAclAssociationsPaginatorBase = AioPaginator  # type: ignore[assignment]
+
+
+class DescribeSecondaryNetworkAclAssociationsPaginator(
+    _DescribeSecondaryNetworkAclAssociationsPaginatorBase
+):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/paginator/DescribeSecondaryNetworkAclAssociations.html#EC2.Paginator.DescribeSecondaryNetworkAclAssociations)
+    [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/paginators/#describesecondarynetworkaclassociationspaginator)
+    """
+
+    def paginate(  # type: ignore[override]
+        self, **kwargs: Unpack[DescribeSecondaryNetworkAclAssociationsRequestPaginateTypeDef]
+    ) -> AioPageIterator[DescribeSecondaryNetworkAclAssociationsResultTypeDef]:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/paginator/DescribeSecondaryNetworkAclAssociations.html#EC2.Paginator.DescribeSecondaryNetworkAclAssociations.paginate)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/paginators/#describesecondarynetworkaclassociationspaginator)
+        """
+
+
+if TYPE_CHECKING:
+    _DescribeSecondaryNetworkAclEntriesPaginatorBase = AioPaginator[
+        DescribeSecondaryNetworkAclEntriesResultTypeDef
+    ]
+else:
+    _DescribeSecondaryNetworkAclEntriesPaginatorBase = AioPaginator  # type: ignore[assignment]
+
+
+class DescribeSecondaryNetworkAclEntriesPaginator(_DescribeSecondaryNetworkAclEntriesPaginatorBase):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/paginator/DescribeSecondaryNetworkAclEntries.html#EC2.Paginator.DescribeSecondaryNetworkAclEntries)
+    [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/paginators/#describesecondarynetworkaclentriespaginator)
+    """
+
+    def paginate(  # type: ignore[override]
+        self, **kwargs: Unpack[DescribeSecondaryNetworkAclEntriesRequestPaginateTypeDef]
+    ) -> AioPageIterator[DescribeSecondaryNetworkAclEntriesResultTypeDef]:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/paginator/DescribeSecondaryNetworkAclEntries.html#EC2.Paginator.DescribeSecondaryNetworkAclEntries.paginate)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/paginators/#describesecondarynetworkaclentriespaginator)
+        """
+
+
+if TYPE_CHECKING:
+    _DescribeSecondaryNetworkAclsPaginatorBase = AioPaginator[
+        DescribeSecondaryNetworkAclsResultTypeDef
+    ]
+else:
+    _DescribeSecondaryNetworkAclsPaginatorBase = AioPaginator  # type: ignore[assignment]
+
+
+class DescribeSecondaryNetworkAclsPaginator(_DescribeSecondaryNetworkAclsPaginatorBase):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/paginator/DescribeSecondaryNetworkAcls.html#EC2.Paginator.DescribeSecondaryNetworkAcls)
+    [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/paginators/#describesecondarynetworkaclspaginator)
+    """
+
+    def paginate(  # type: ignore[override]
+        self, **kwargs: Unpack[DescribeSecondaryNetworkAclsRequestPaginateTypeDef]
+    ) -> AioPageIterator[DescribeSecondaryNetworkAclsResultTypeDef]:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/paginator/DescribeSecondaryNetworkAcls.html#EC2.Paginator.DescribeSecondaryNetworkAcls.paginate)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/paginators/#describesecondarynetworkaclspaginator)
         """
 
 
@@ -3752,6 +3972,210 @@ class DescribeVerifiedAccessTrustProvidersPaginator(
 
 
 if TYPE_CHECKING:
+    _DescribeVirtualEdgeNetworkGatewayAllowedAdvertisementsPaginatorBase = AioPaginator[
+        DescribeVirtualEdgeNetworkGatewayAllowedAdvertisementsResultTypeDef
+    ]
+else:
+    _DescribeVirtualEdgeNetworkGatewayAllowedAdvertisementsPaginatorBase = AioPaginator  # type: ignore[assignment]
+
+
+class DescribeVirtualEdgeNetworkGatewayAllowedAdvertisementsPaginator(
+    _DescribeVirtualEdgeNetworkGatewayAllowedAdvertisementsPaginatorBase
+):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/paginator/DescribeVirtualEdgeNetworkGatewayAllowedAdvertisements.html#EC2.Paginator.DescribeVirtualEdgeNetworkGatewayAllowedAdvertisements)
+    [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/paginators/#describevirtualedgenetworkgatewayallowedadvertisementspaginator)
+    """
+
+    def paginate(  # type: ignore[override]
+        self,
+        **kwargs: Unpack[
+            DescribeVirtualEdgeNetworkGatewayAllowedAdvertisementsRequestPaginateTypeDef
+        ],
+    ) -> AioPageIterator[DescribeVirtualEdgeNetworkGatewayAllowedAdvertisementsResultTypeDef]:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/paginator/DescribeVirtualEdgeNetworkGatewayAllowedAdvertisements.html#EC2.Paginator.DescribeVirtualEdgeNetworkGatewayAllowedAdvertisements.paginate)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/paginators/#describevirtualedgenetworkgatewayallowedadvertisementspaginator)
+        """
+
+
+if TYPE_CHECKING:
+    _DescribeVirtualEdgeNetworkGatewayRouteTableAssociationsPaginatorBase = AioPaginator[
+        DescribeVirtualEdgeNetworkGatewayRouteTableAssociationsResultTypeDef
+    ]
+else:
+    _DescribeVirtualEdgeNetworkGatewayRouteTableAssociationsPaginatorBase = AioPaginator  # type: ignore[assignment]
+
+
+class DescribeVirtualEdgeNetworkGatewayRouteTableAssociationsPaginator(
+    _DescribeVirtualEdgeNetworkGatewayRouteTableAssociationsPaginatorBase
+):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/paginator/DescribeVirtualEdgeNetworkGatewayRouteTableAssociations.html#EC2.Paginator.DescribeVirtualEdgeNetworkGatewayRouteTableAssociations)
+    [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/paginators/#describevirtualedgenetworkgatewayroutetableassociationspaginator)
+    """
+
+    def paginate(  # type: ignore[override]
+        self,
+        **kwargs: Unpack[
+            DescribeVirtualEdgeNetworkGatewayRouteTableAssociationsRequestPaginateTypeDef
+        ],
+    ) -> AioPageIterator[DescribeVirtualEdgeNetworkGatewayRouteTableAssociationsResultTypeDef]:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/paginator/DescribeVirtualEdgeNetworkGatewayRouteTableAssociations.html#EC2.Paginator.DescribeVirtualEdgeNetworkGatewayRouteTableAssociations.paginate)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/paginators/#describevirtualedgenetworkgatewayroutetableassociationspaginator)
+        """
+
+
+if TYPE_CHECKING:
+    _DescribeVirtualEdgeNetworkGatewayRouteTableFibPaginatorBase = AioPaginator[
+        DescribeVirtualEdgeNetworkGatewayRouteTableFibResultTypeDef
+    ]
+else:
+    _DescribeVirtualEdgeNetworkGatewayRouteTableFibPaginatorBase = AioPaginator  # type: ignore[assignment]
+
+
+class DescribeVirtualEdgeNetworkGatewayRouteTableFibPaginator(
+    _DescribeVirtualEdgeNetworkGatewayRouteTableFibPaginatorBase
+):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/paginator/DescribeVirtualEdgeNetworkGatewayRouteTableFib.html#EC2.Paginator.DescribeVirtualEdgeNetworkGatewayRouteTableFib)
+    [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/paginators/#describevirtualedgenetworkgatewayroutetablefibpaginator)
+    """
+
+    def paginate(  # type: ignore[override]
+        self, **kwargs: Unpack[DescribeVirtualEdgeNetworkGatewayRouteTableFibRequestPaginateTypeDef]
+    ) -> AioPageIterator[DescribeVirtualEdgeNetworkGatewayRouteTableFibResultTypeDef]:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/paginator/DescribeVirtualEdgeNetworkGatewayRouteTableFib.html#EC2.Paginator.DescribeVirtualEdgeNetworkGatewayRouteTableFib.paginate)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/paginators/#describevirtualedgenetworkgatewayroutetablefibpaginator)
+        """
+
+
+if TYPE_CHECKING:
+    _DescribeVirtualEdgeNetworkGatewayRouteTableRibPaginatorBase = AioPaginator[
+        DescribeVirtualEdgeNetworkGatewayRouteTableRibResultTypeDef
+    ]
+else:
+    _DescribeVirtualEdgeNetworkGatewayRouteTableRibPaginatorBase = AioPaginator  # type: ignore[assignment]
+
+
+class DescribeVirtualEdgeNetworkGatewayRouteTableRibPaginator(
+    _DescribeVirtualEdgeNetworkGatewayRouteTableRibPaginatorBase
+):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/paginator/DescribeVirtualEdgeNetworkGatewayRouteTableRib.html#EC2.Paginator.DescribeVirtualEdgeNetworkGatewayRouteTableRib)
+    [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/paginators/#describevirtualedgenetworkgatewayroutetableribpaginator)
+    """
+
+    def paginate(  # type: ignore[override]
+        self, **kwargs: Unpack[DescribeVirtualEdgeNetworkGatewayRouteTableRibRequestPaginateTypeDef]
+    ) -> AioPageIterator[DescribeVirtualEdgeNetworkGatewayRouteTableRibResultTypeDef]:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/paginator/DescribeVirtualEdgeNetworkGatewayRouteTableRib.html#EC2.Paginator.DescribeVirtualEdgeNetworkGatewayRouteTableRib.paginate)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/paginators/#describevirtualedgenetworkgatewayroutetableribpaginator)
+        """
+
+
+if TYPE_CHECKING:
+    _DescribeVirtualEdgeNetworkGatewayRouteTablesPaginatorBase = AioPaginator[
+        DescribeVirtualEdgeNetworkGatewayRouteTablesResultTypeDef
+    ]
+else:
+    _DescribeVirtualEdgeNetworkGatewayRouteTablesPaginatorBase = AioPaginator  # type: ignore[assignment]
+
+
+class DescribeVirtualEdgeNetworkGatewayRouteTablesPaginator(
+    _DescribeVirtualEdgeNetworkGatewayRouteTablesPaginatorBase
+):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/paginator/DescribeVirtualEdgeNetworkGatewayRouteTables.html#EC2.Paginator.DescribeVirtualEdgeNetworkGatewayRouteTables)
+    [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/paginators/#describevirtualedgenetworkgatewayroutetablespaginator)
+    """
+
+    def paginate(  # type: ignore[override]
+        self, **kwargs: Unpack[DescribeVirtualEdgeNetworkGatewayRouteTablesRequestPaginateTypeDef]
+    ) -> AioPageIterator[DescribeVirtualEdgeNetworkGatewayRouteTablesResultTypeDef]:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/paginator/DescribeVirtualEdgeNetworkGatewayRouteTables.html#EC2.Paginator.DescribeVirtualEdgeNetworkGatewayRouteTables.paginate)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/paginators/#describevirtualedgenetworkgatewayroutetablespaginator)
+        """
+
+
+if TYPE_CHECKING:
+    _DescribeVirtualEdgeNetworkGatewayRoutesPaginatorBase = AioPaginator[
+        DescribeVirtualEdgeNetworkGatewayRoutesResultTypeDef
+    ]
+else:
+    _DescribeVirtualEdgeNetworkGatewayRoutesPaginatorBase = AioPaginator  # type: ignore[assignment]
+
+
+class DescribeVirtualEdgeNetworkGatewayRoutesPaginator(
+    _DescribeVirtualEdgeNetworkGatewayRoutesPaginatorBase
+):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/paginator/DescribeVirtualEdgeNetworkGatewayRoutes.html#EC2.Paginator.DescribeVirtualEdgeNetworkGatewayRoutes)
+    [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/paginators/#describevirtualedgenetworkgatewayroutespaginator)
+    """
+
+    def paginate(  # type: ignore[override]
+        self, **kwargs: Unpack[DescribeVirtualEdgeNetworkGatewayRoutesRequestPaginateTypeDef]
+    ) -> AioPageIterator[DescribeVirtualEdgeNetworkGatewayRoutesResultTypeDef]:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/paginator/DescribeVirtualEdgeNetworkGatewayRoutes.html#EC2.Paginator.DescribeVirtualEdgeNetworkGatewayRoutes.paginate)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/paginators/#describevirtualedgenetworkgatewayroutespaginator)
+        """
+
+
+if TYPE_CHECKING:
+    _DescribeVirtualEdgeNetworkGatewaysPaginatorBase = AioPaginator[
+        DescribeVirtualEdgeNetworkGatewaysResultTypeDef
+    ]
+else:
+    _DescribeVirtualEdgeNetworkGatewaysPaginatorBase = AioPaginator  # type: ignore[assignment]
+
+
+class DescribeVirtualEdgeNetworkGatewaysPaginator(_DescribeVirtualEdgeNetworkGatewaysPaginatorBase):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/paginator/DescribeVirtualEdgeNetworkGateways.html#EC2.Paginator.DescribeVirtualEdgeNetworkGateways)
+    [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/paginators/#describevirtualedgenetworkgatewayspaginator)
+    """
+
+    def paginate(  # type: ignore[override]
+        self, **kwargs: Unpack[DescribeVirtualEdgeNetworkGatewaysRequestPaginateTypeDef]
+    ) -> AioPageIterator[DescribeVirtualEdgeNetworkGatewaysResultTypeDef]:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/paginator/DescribeVirtualEdgeNetworkGateways.html#EC2.Paginator.DescribeVirtualEdgeNetworkGateways.paginate)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/paginators/#describevirtualedgenetworkgatewayspaginator)
+        """
+
+
+if TYPE_CHECKING:
+    _DescribeVirtualEdgeNetworkRouteServerPeersPaginatorBase = AioPaginator[
+        DescribeVirtualEdgeNetworkRouteServerPeersResultTypeDef
+    ]
+else:
+    _DescribeVirtualEdgeNetworkRouteServerPeersPaginatorBase = AioPaginator  # type: ignore[assignment]
+
+
+class DescribeVirtualEdgeNetworkRouteServerPeersPaginator(
+    _DescribeVirtualEdgeNetworkRouteServerPeersPaginatorBase
+):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/paginator/DescribeVirtualEdgeNetworkRouteServerPeers.html#EC2.Paginator.DescribeVirtualEdgeNetworkRouteServerPeers)
+    [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/paginators/#describevirtualedgenetworkrouteserverpeerspaginator)
+    """
+
+    def paginate(  # type: ignore[override]
+        self, **kwargs: Unpack[DescribeVirtualEdgeNetworkRouteServerPeersRequestPaginateTypeDef]
+    ) -> AioPageIterator[DescribeVirtualEdgeNetworkRouteServerPeersResultTypeDef]:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/paginator/DescribeVirtualEdgeNetworkRouteServerPeers.html#EC2.Paginator.DescribeVirtualEdgeNetworkRouteServerPeers.paginate)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/paginators/#describevirtualedgenetworkrouteserverpeerspaginator)
+        """
+
+
+if TYPE_CHECKING:
     _DescribeVolumeStatusPaginatorBase = AioPaginator[DescribeVolumeStatusResultTypeDef]
 else:
     _DescribeVolumeStatusPaginatorBase = AioPaginator  # type: ignore[assignment]
@@ -4179,6 +4603,27 @@ class GetGroupsForCapacityReservationPaginator(_GetGroupsForCapacityReservationP
         """
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/paginator/GetGroupsForCapacityReservation.html#EC2.Paginator.GetGroupsForCapacityReservation.paginate)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/paginators/#getgroupsforcapacityreservationpaginator)
+        """
+
+
+if TYPE_CHECKING:
+    _GetImageFindingsPaginatorBase = AioPaginator[GetImageFindingsResultTypeDef]
+else:
+    _GetImageFindingsPaginatorBase = AioPaginator  # type: ignore[assignment]
+
+
+class GetImageFindingsPaginator(_GetImageFindingsPaginatorBase):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/paginator/GetImageFindings.html#EC2.Paginator.GetImageFindings)
+    [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/paginators/#getimagefindingspaginator)
+    """
+
+    def paginate(  # type: ignore[override]
+        self, **kwargs: Unpack[GetImageFindingsRequestPaginateTypeDef]
+    ) -> AioPageIterator[GetImageFindingsResultTypeDef]:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/paginator/GetImageFindings.html#EC2.Paginator.GetImageFindings.paginate)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/paginators/#getimagefindingspaginator)
         """
 
 

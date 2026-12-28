@@ -12,7 +12,7 @@ from math import isfinite
 from pathlib import Path
 from threading import Lock
 from time import monotonic
-from typing import Any, Literal, NoReturn, TypeVar, cast
+from typing import TYPE_CHECKING, Any, Literal, NoReturn, TypeVar, cast
 from uuid import uuid4
 
 from pydantic import ValidationError
@@ -58,6 +58,7 @@ from cayu.runners._cleanup import (
 from cayu.runners._diagnostics import (
     trusted_runner_error_type_name,
     trusted_runner_exception_type_name,
+    trusted_runner_unavailable_reason,
 )
 from cayu.runners._durable_commands import (
     DurableCommandObserver,
@@ -94,12 +95,9 @@ from cayu.tools._resources import (
 from cayu.vaults import REDACTED_SECRET, SecretRedactor
 from cayu.workspaces import LocalWorkspace, RunnerBoundWorkspace
 
-_KNOWN_UNAVAILABLE_REASONS = frozenset(
-    {
-        "guest_agent_unavailable_after_incomplete_exec",
-        "guest_agent_unavailable_after_signal_9",
-    }
-)
+if TYPE_CHECKING:
+    from cayu.environments._dependency_install import CodingDependencyInstaller
+
 _KNOWN_PROBE_STATUSES = frozenset({"failed", "timed_out"})
 _CURRENT_CANCELLATION_GROUP_ATTRIBUTE = "_cayu_current_runner_cancellation_group"
 _CURRENT_CANCELLATION_GROUP_TOKEN = object()
@@ -326,6 +324,16 @@ class InvocationRunnerHandle:
         return ExecutionAdmissionCandidate.model_validate(
             candidate.model_dump(mode="python", by_alias=True, warnings=False)
         )
+
+    @property
+    def dependency_installer(self) -> CodingDependencyInstaller | None:
+        """What installs a cloned repository's dependencies here, if the sandbox does.
+
+        It holds no runner: an install dispatches through this handle, so it is
+        recorded and redacted like the command it precedes.
+        """
+
+        return getattr(self.__runner, "dependency_installer", None)
 
     def workload_authority(self, name: str) -> RunnerWorkloadAuthority | None:
         """Return detached immutable workload authority without runner ownership."""
@@ -2540,8 +2548,8 @@ def _safe_runner_unavailable_error_for_adapter(
     if type(source) is dict:
         source = cast("dict[str, Any]", source)
         reason = source.get("reason")
-        if type(reason) is str and reason in _KNOWN_UNAVAILABLE_REASONS:
-            diagnostic["reason"] = reason
+        if known := trusted_runner_unavailable_reason(reason):
+            diagnostic["reason"] = known
         last_command = _safe_last_command_diagnostic(source.get("last_command"))
         if last_command:
             diagnostic["last_command"] = last_command

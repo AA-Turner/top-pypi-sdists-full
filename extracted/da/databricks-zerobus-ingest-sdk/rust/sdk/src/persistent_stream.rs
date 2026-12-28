@@ -15,8 +15,8 @@ use crate::{EncodedRecord, OffsetId, ZerobusResult, ZerobusStream};
 
 /// A durable, recoverable ingestion stream (Eos).
 ///
-/// In development: this API and its server support can change or be removed. It
-/// is available behind the `eos` feature.
+/// Beta: this API can change in a minor release. It is available behind the
+/// `eos` feature.
 ///
 /// Unlike an ephemeral [`ZerobusStream`], a persistent stream's identity and
 /// committed offset are recorded on the server. Save
@@ -61,14 +61,26 @@ impl PersistentStream {
         self.inner.stream_id.as_deref()
     }
 
-    /// The offset the server had durably committed when this stream was opened.
+    /// The offset before the first record this stream numbers, captured when it
+    /// opened.
     ///
-    /// This is a snapshot captured at create/resume time; it does not advance as
-    /// records are acknowledged. Records ingested after a resume are assigned
-    /// offsets starting at `resume_watermark + 1`. Returns `None` for a freshly
-    /// created stream (nothing committed yet).
+    /// On a resume, the offset the server had committed. On a create with
+    /// [`offset_id_seed`](crate::PersistentStreamBuilder::offset_id_seed) above 0,
+    /// `seed - 1`, which a resume before the first commit also returns; `None`
+    /// otherwise. New records get offsets from `resume_watermark + 1` (0 when
+    /// `None`). It does not advance as records are acknowledged.
     pub fn resume_watermark(&self) -> Option<OffsetId> {
         self.inner.last_committed_offset
+    }
+
+    /// Snapshot of the stream's counters. See [`ZerobusStream::stats`].
+    pub fn stats(&self) -> crate::StreamStats {
+        self.inner.stats()
+    }
+
+    /// Reader for this stream's counters. See [`ZerobusStream::stats_reader`].
+    pub fn stats_reader(&self) -> crate::StreamStatsReader {
+        self.inner.stats_reader()
     }
 
     /// Ingests a single record and returns its logical offset once queued.
@@ -112,6 +124,11 @@ impl PersistentStream {
     }
 
     /// Closes the stream gracefully after flushing all pending records.
+    ///
+    /// If a stream failure already closed the stream while records were unacknowledged, the
+    /// first `close()` returns that failure. Then [`resume`](crate::PersistentStreamBuilder::resume)
+    /// the stream and replay your records above its [`resume_watermark`](Self::resume_watermark),
+    /// or all of them if it is `None`.
     ///
     /// See [`ZerobusStream::close`].
     pub async fn close(&mut self) -> ZerobusResult<()> {

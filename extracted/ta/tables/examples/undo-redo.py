@@ -1,4 +1,4 @@
-"""Yet another couple of examples on do/undo feauture."""
+"""Yet another couple of examples on do/undo feature."""
 
 import tables as tb
 
@@ -23,8 +23,7 @@ def tearDown(fileh):
 
 
 def demo_6times3marks():
-    """Checking with six ops and three marks."""
-
+    """Check with six ops and three marks."""
     # Initialize the data base with some nodes
     fileh = setUp("undo-redo-6times3marks.h5")
 
@@ -93,8 +92,7 @@ def demo_6times3marks():
 
 
 def demo_manyops():
-    """Checking many operations together."""
-
+    """Check many operations together."""
     # Initialize the data base with some nodes
     fileh = setUp("undo-redo-manyops.h5")
 
@@ -136,7 +134,6 @@ def demo_manyops():
 
 
 if __name__ == "__main__":
-
     # run demos
     demo_6times3marks()
     demo_manyops()

@@ -35,6 +35,7 @@ from cayu.cli.store_targets import (
     SessionStoreTargetError,
     resolve_session_store_target,
 )
+from cayu.storage.targets import prefer_direct_server
 
 if TYPE_CHECKING:
     from cayu.sessions.exports import SessionExportLimits
@@ -75,6 +76,7 @@ def add_storage_parser(subparsers: Any) -> None:
     """Register the ``storage`` command group on an argparse subparsers object."""
 
     from cayu.cli._storage_projection_checks import add_check_trace_parser
+    from cayu.cli._storage_watchers import add_watchers_parser
 
     storage = subparsers.add_parser(
         "storage",
@@ -241,6 +243,7 @@ def add_storage_parser(subparsers: Any) -> None:
             add_output_options(sub)
     _add_reset_aliases_parser(inner)
     add_check_trace_parser(inner)
+    add_watchers_parser(inner)
 
 
 def _add_reset_aliases_parser(inner: Any) -> None:
@@ -269,6 +272,7 @@ def run_storage(args: argparse.Namespace) -> int:
     """Dispatch a parsed ``storage`` invocation; return a process exit code."""
 
     from cayu.cli._storage_projection_checks import run_check_trace
+    from cayu.cli._storage_watchers import run_watchers
     from cayu.storage import migrations as schema
 
     if args.storage_command == "reset-aliases":
@@ -277,6 +281,9 @@ def run_storage(args: argparse.Namespace) -> int:
         if args.storage_command == "check-trace":
             _resolve_storage_target(args)
             return run_check_trace(args, _session_store)
+        if args.storage_command == "watchers":
+            _resolve_storage_target(args)
+            return run_watchers(args)
         if args.storage_command == "prune" and _prune_needs_app(args):
             if args.sqlite is not None or args.postgres is not None:
                 raise ValueError(
@@ -371,27 +378,13 @@ def _resolve_storage_target(args: argparse.Namespace) -> None:
         args.target_source = "explicit"
         return
     target = resolve_session_store_target()
-    source = target.source
-    dsn = target.postgres_dsn
-    direct = os.environ.get(DIRECT_DATABASE_URL_ENV)
-    if args.storage_command in {"migrate", "status"} and direct is not None:
-        if target.backend is not SessionStoreBackend.POSTGRES:
-            raise SessionStoreTargetError(
-                f"{DIRECT_DATABASE_URL_ENV} is set, but the resolved session store is "
-                "SQLite; unset it or resolve a Postgres session store."
-            )
-        try:
-            dsn = resolve_session_store_target(postgres=direct).postgres_dsn
-        except SessionStoreTargetError:
-            raise SessionStoreTargetError(
-                f"{DIRECT_DATABASE_URL_ENV} must contain a Postgres URL."
-            ) from None
-        source = f"environment:{DIRECT_DATABASE_URL_ENV}"
+    if args.storage_command in {"migrate", "status"}:
+        target = prefer_direct_server(target, os.environ.get(DIRECT_DATABASE_URL_ENV))
     if target.backend is SessionStoreBackend.SQLITE:
         args.sqlite = str(target.sqlite_path)
     else:
-        args.postgres = dsn
-    args.target_source = source
+        args.postgres = target.postgres_dsn
+    args.target_source = target.source
 
 
 _RETENTION_DURATION = re.compile(r"([1-9][0-9]{0,8})([smhdw])")

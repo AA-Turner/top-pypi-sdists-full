@@ -11,23 +11,24 @@ use crate::core::tools::execution::external_call::{
     ApprovalName, ExternalCallStage, PendingExternalCall,
 };
 use crate::core::tools::execution::{
-    LargeOutputSource, ToolBatch, ToolExecution, ToolExecutionState,
+    ExecutionUnknown, LargeOutputSource, ToolBatch, ToolExecution, ToolExecutionState,
 };
 use crate::core::tools::external::{
     ExternalTool, ExternalToolCall, ToolOrigin, effect_id_for_operation,
 };
-use crate::core::wire::content::ContentBlock;
-use crate::core::wire::message::{Message, ToolOutcome};
-use crate::core::wire::tool::ToolCall;
+use crate::core::wire::message::{Message, ToolOutcome, UnknownFields};
+use crate::core::wire::tool::{ToolCall, ToolResultUnknown};
 
 use super::program::CheckpointProgramExecution;
-use super::schema::{CheckpointExternalTool, CheckpointToolResult};
+use super::schema::{CheckpointContent, CheckpointExternalTool, CheckpointToolResult};
 use super::validate_derived_hook_action_id;
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
-#[serde(deny_unknown_fields)]
 pub(super) struct CheckpointToolBatch {
     executions: Vec<CheckpointToolExecutionState>,
+    /// Keys the batch object carries beyond `executions`.
+    #[serde(flatten)]
+    unknown: UnknownFields,
 }
 
 impl CheckpointToolBatch {
@@ -38,9 +39,14 @@ impl CheckpointToolBatch {
                 .executions
                 .iter()
                 .map(|execution| {
-                    CheckpointToolExecutionState::capture(&execution.state, &execution.call)
+                    CheckpointToolExecutionState::capture(
+                        &execution.state,
+                        &execution.call,
+                        &execution.unknown,
+                    )
                 })
-                .collect::<Result<_, _>>()?,
+                .collect::<Result<_, String>>()?,
+            unknown: batch.unknown.clone(),
         })
     }
 
@@ -53,37 +59,54 @@ impl CheckpointToolBatch {
                 "active tool batch does not match its assistant tool-call message".to_string(),
             );
         }
+        let unknown = self.unknown;
         let executions = self
             .executions
             .into_iter()
             .zip(model_calls)
-            .map(|(state, call)| {
-                let state = state.restore(&call)?;
-                Ok::<_, String>(ToolExecution { call, state })
+            .map(|(execution, call)| {
+                let (state, unknown) = execution.restore(&call)?;
+                Ok::<_, String>(ToolExecution {
+                    call,
+                    state,
+                    unknown,
+                })
             })
             .collect::<Result<Vec<_>, _>>()?;
         validate_tool_batch(&executions)?;
-        Ok(ToolBatch { executions })
+        Ok(ToolBatch {
+            executions,
+            unknown,
+        })
     }
 }
 
 #[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
-#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+#[serde(tag = "type", rename_all = "snake_case")]
+// Each variant keeps the fields a newer build wrote on the execution, as ADR 0044 asks.
+// Serde flattens them onto the variant: a flatten on a wrapper of this enum would leave
+// the variant's own fields in the kept map.
 enum CheckpointToolExecutionState {
     DirectAwaitingApproval {
         grant_key: String,
         call: CheckpointExternalTool,
+        #[serde(flatten)]
+        unknown: UnknownFields,
     },
     DirectAwaitingPreHook {
         hook_binding_ids: Vec<String>,
         call: CheckpointExternalTool,
+        #[serde(flatten)]
+        unknown: UnknownFields,
     },
     DirectPending {
         call: CheckpointExternalTool,
         /// Earlier V1 checkpoints do not record it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         dispatched_at_unix_ms: Option<u64>,
+        #[serde(flatten)]
+        unknown: UnknownFields,
     },
     DirectAwaitingPostHook {
         hook_binding_ids: Vec<String>,
@@ -92,21 +115,33 @@ enum CheckpointToolExecutionState {
         /// Earlier V1 checkpoints do not record it, nor one that was 0.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         duration_ms: Option<u64>,
+        #[serde(flatten)]
+        unknown: UnknownFields,
     },
     ProgramPending {
         execution: CheckpointProgramExecution,
+        #[serde(flatten)]
+        unknown: UnknownFields,
     },
     AwaitingLargeOutputWrite {
         source: CheckpointLargeOutputSource,
         pending: CheckpointPendingLargeOutputWrite,
+        #[serde(flatten)]
+        unknown: UnknownFields,
     },
     Completed {
         result: CheckpointCompletedToolResult,
+        #[serde(flatten)]
+        unknown: UnknownFields,
     },
 }
 
 impl CheckpointToolExecutionState {
-    fn capture(state: &ToolExecutionState, model_call: &ToolCall) -> Result<Self, String> {
+    fn capture(
+        state: &ToolExecutionState,
+        model_call: &ToolCall,
+        kept: &ExecutionUnknown,
+    ) -> Result<Self, String> {
         let model_call_id = &model_call.id;
         match state {
             ToolExecutionState::Direct(PendingExternalCall { call, stage }) => match stage {
@@ -129,7 +164,9 @@ impl CheckpointToolExecutionState {
                             call,
                             model_call_id,
                             ToolOrigin::TopLevel,
+                            &kept.call,
                         )?,
+                        unknown: kept.execution.clone(),
                     })
                 }
                 ExternalCallStage::AwaitingPreHook {
@@ -148,14 +185,22 @@ impl CheckpointToolExecutionState {
                             call,
                             model_call_id,
                             ToolOrigin::TopLevel,
+                            &kept.call,
                         )?,
+                        unknown: kept.execution.clone(),
                     })
                 }
                 ExternalCallStage::Pending {
                     dispatched_at_unix_ms,
                 } => Ok(Self::DirectPending {
-                    call: capture_external_tool_call(call, model_call_id, ToolOrigin::TopLevel)?,
+                    call: capture_external_tool_call(
+                        call,
+                        model_call_id,
+                        ToolOrigin::TopLevel,
+                        &kept.call,
+                    )?,
                     dispatched_at_unix_ms: *dispatched_at_unix_ms,
+                    unknown: kept.execution.clone(),
                 }),
                 ExternalCallStage::AwaitingPostHook {
                     hook_action_id,
@@ -175,14 +220,17 @@ impl CheckpointToolExecutionState {
                             call,
                             model_call_id,
                             ToolOrigin::TopLevel,
+                            &kept.call,
                         )?,
-                        result: CheckpointToolResult::capture(result),
+                        result: CheckpointToolResult::capture(result, &kept.result),
                         duration_ms: *duration_ms,
+                        unknown: kept.execution.clone(),
                     })
                 }
             },
             ToolExecutionState::ProgramPending { execution } => Ok(Self::ProgramPending {
                 execution: CheckpointProgramExecution::capture(execution, model_call)?,
+                unknown: kept.execution.clone(),
             }),
             ToolExecutionState::AwaitingLargeOutputWrite {
                 action_id: pending_action_id,
@@ -200,19 +248,25 @@ impl CheckpointToolExecutionState {
                     ));
                 }
                 Ok(Self::AwaitingLargeOutputWrite {
-                    source: CheckpointLargeOutputSource::capture(source, model_call_id)?,
-                    pending: CheckpointPendingLargeOutputWrite::capture(pending)?,
+                    source: CheckpointLargeOutputSource::capture(source, model_call_id, kept)?,
+                    pending: CheckpointPendingLargeOutputWrite::capture(pending, kept)?,
+                    unknown: kept.execution.clone(),
                 })
             }
             ToolExecutionState::Completed { message } => Ok(Self::Completed {
-                result: CheckpointCompletedToolResult::capture(message, model_call)?,
+                result: CheckpointCompletedToolResult::capture(message, model_call, kept)?,
+                unknown: kept.execution.clone(),
             }),
         }
     }
 
-    fn restore(self, model_call: &ToolCall) -> Result<ToolExecutionState, String> {
+    /// Returns the state and the slots its objects carried.
+    fn restore(
+        self,
+        model_call: &ToolCall,
+    ) -> Result<(ToolExecutionState, ExecutionUnknown), String> {
         let model_call_id = &model_call.id;
-        let restore_call = |call| {
+        let restore_call = |call: CheckpointExternalTool| {
             restore_external_tool_call(
                 call,
                 model_call_id,
@@ -220,108 +274,182 @@ impl CheckpointToolExecutionState {
                 model_call.name.clone(),
             )
         };
-        match self {
-            Self::DirectAwaitingApproval { grant_key, call } => Ok(ToolExecutionState::Direct(
-                PendingExternalCall::awaiting_approval(
-                    restore_call(call),
+        let mut slots = ExecutionUnknown::default();
+        let state = match self {
+            Self::DirectAwaitingApproval {
+                grant_key,
+                call,
+                unknown,
+            } => {
+                let (call, call_unknown) = restore_call(call);
+                slots.call = call_unknown;
+                slots.execution = unknown;
+                ToolExecutionState::Direct(PendingExternalCall::awaiting_approval(
+                    call,
                     GrantKey::try_from(grant_key)?,
                     ApprovalName::Direct,
-                ),
-            )),
+                ))
+            }
             Self::DirectAwaitingPreHook {
                 hook_binding_ids,
                 call,
-            } => Ok(ToolExecutionState::Direct(
-                PendingExternalCall::awaiting_pre_hook(restore_call(call), hook_binding_ids),
-            )),
+                unknown,
+            } => {
+                let (call, call_unknown) = restore_call(call);
+                slots.call = call_unknown;
+                slots.execution = unknown;
+                ToolExecutionState::Direct(PendingExternalCall::awaiting_pre_hook(
+                    call,
+                    hook_binding_ids,
+                ))
+            }
             Self::DirectPending {
                 call,
                 dispatched_at_unix_ms,
-            } => Ok(ToolExecutionState::Direct(PendingExternalCall::pending(
-                restore_call(call),
-                dispatched_at_unix_ms,
-            ))),
+                unknown,
+            } => {
+                let (call, call_unknown) = restore_call(call);
+                slots.call = call_unknown;
+                slots.execution = unknown;
+                ToolExecutionState::Direct(PendingExternalCall::pending(
+                    call,
+                    dispatched_at_unix_ms,
+                ))
+            }
             Self::DirectAwaitingPostHook {
                 hook_binding_ids,
                 call,
                 result,
                 duration_ms,
+                unknown,
             } => {
-                let call = restore_call(call);
+                let (call, call_unknown) = restore_call(call);
+                let (result, result_unknown) = result.restore("post-tool hook result content")?;
+                slots.call = call_unknown;
+                slots.result = result_unknown;
+                slots.execution = unknown;
                 let stage = ExternalCallStage::AwaitingPostHook {
                     hook_action_id: hook_action_id(&call.action_id, HookPoint::PostToolCall),
                     hook_binding_ids,
-                    result: result.restore("post-tool hook result content")?,
+                    result,
                     duration_ms,
                 };
-                Ok(ToolExecutionState::Direct(PendingExternalCall {
-                    call,
-                    stage,
-                }))
+                ToolExecutionState::Direct(PendingExternalCall { call, stage })
             }
-            Self::ProgramPending { execution } => Ok(ToolExecutionState::ProgramPending {
-                execution: execution.restore(model_call)?,
-            }),
-            Self::AwaitingLargeOutputWrite { source, pending } => {
-                let source = source.restore(model_call_id, model_call.name.clone());
+            Self::ProgramPending { execution, unknown } => {
+                slots.execution = unknown;
+                ToolExecutionState::ProgramPending {
+                    execution: execution.restore(model_call)?,
+                }
+            }
+            Self::AwaitingLargeOutputWrite {
+                source,
+                pending,
+                unknown,
+            } => {
+                let (source, source_unknown, source_call_unknown) =
+                    source.restore(model_call_id, model_call.name.clone());
                 let origin = match source {
                     LargeOutputSource::Direct { .. } => "direct",
                     LargeOutputSource::RunTypescript => "run_typescript",
                 };
-                Ok(ToolExecutionState::AwaitingLargeOutputWrite {
+                let (pending, pending_unknown, original_result_unknown) = pending.restore()?;
+                slots.source = source_unknown;
+                slots.source_call = source_call_unknown;
+                slots.pending_write = pending_unknown;
+                slots.original_result = original_result_unknown;
+                slots.execution = unknown;
+                ToolExecutionState::AwaitingLargeOutputWrite {
                     action_id: action_id::filesystem("write", origin, model_call_id),
                     source,
-                    pending: pending.restore()?,
-                })
+                    pending,
+                }
             }
-            Self::Completed { result } => Ok(ToolExecutionState::Completed {
-                message: result.restore(model_call),
-            }),
-        }
+            Self::Completed { result, unknown } => {
+                let (message, completed_unknown) = result.restore(model_call);
+                slots.completed = completed_unknown;
+                slots.execution = unknown;
+                ToolExecutionState::Completed { message }
+            }
+        };
+        Ok((state, slots))
     }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
-#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+#[serde(tag = "type", rename_all = "snake_case")]
 enum CheckpointLargeOutputSource {
     Direct {
         call: CheckpointExternalTool,
         /// Absent in checkpoints of earlier releases.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         duration_ms: Option<u64>,
+        #[serde(flatten)]
+        unknown: UnknownFields,
     },
-    RunTypescript,
+    RunTypescript {
+        #[serde(flatten)]
+        unknown: UnknownFields,
+    },
 }
 
 impl CheckpointLargeOutputSource {
-    fn capture(source: &LargeOutputSource, model_call_id: &str) -> Result<Self, String> {
+    fn capture(
+        source: &LargeOutputSource,
+        model_call_id: &str,
+        kept: &ExecutionUnknown,
+    ) -> Result<Self, String> {
         match source {
             LargeOutputSource::Direct { call, duration_ms } => Ok(Self::Direct {
-                call: capture_external_tool_call(call, model_call_id, ToolOrigin::TopLevel)?,
+                call: capture_external_tool_call(
+                    call,
+                    model_call_id,
+                    ToolOrigin::TopLevel,
+                    &kept.source_call,
+                )?,
                 duration_ms: *duration_ms,
+                unknown: kept.source.clone(),
             }),
-            LargeOutputSource::RunTypescript => Ok(Self::RunTypescript),
+            LargeOutputSource::RunTypescript => Ok(Self::RunTypescript {
+                unknown: kept.source.clone(),
+            }),
         }
     }
 
-    fn restore(self, model_call_id: &str, invocation_name: String) -> LargeOutputSource {
+    /// Returns the source, the fields of its object and the fields of its call.
+    fn restore(
+        self,
+        model_call_id: &str,
+        invocation_name: String,
+    ) -> (LargeOutputSource, UnknownFields, UnknownFields) {
         match self {
-            Self::Direct { call, duration_ms } => LargeOutputSource::Direct {
-                call: restore_external_tool_call(
+            Self::Direct {
+                call,
+                duration_ms,
+                unknown,
+            } => {
+                let (call, call_unknown) = restore_external_tool_call(
                     call,
                     model_call_id,
                     ToolOrigin::TopLevel,
                     invocation_name,
-                ),
-                duration_ms,
-            },
-            Self::RunTypescript => LargeOutputSource::RunTypescript,
+                );
+                (
+                    LargeOutputSource::Direct { call, duration_ms },
+                    unknown,
+                    call_unknown,
+                )
+            }
+            Self::RunTypescript { unknown } => (
+                LargeOutputSource::RunTypescript,
+                unknown,
+                UnknownFields::new(),
+            ),
         }
     }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
-#[serde(deny_unknown_fields)]
 struct CheckpointPendingLargeOutputWrite {
     relative_path: String,
     serialized: String,
@@ -330,10 +458,12 @@ struct CheckpointPendingLargeOutputWrite {
     max_output_characters: usize,
     model_visible_output_characters: usize,
     type_definition: String,
+    #[serde(flatten)]
+    unknown: UnknownFields,
 }
 
 impl CheckpointPendingLargeOutputWrite {
-    fn capture(pending: &PendingWrite) -> Result<Self, String> {
+    fn capture(pending: &PendingWrite, kept: &ExecutionUnknown) -> Result<Self, String> {
         let limits = pending.limits();
         if pending.relative_path().trim().is_empty()
             || pending.serialized().is_empty()
@@ -345,45 +475,66 @@ impl CheckpointPendingLargeOutputWrite {
         Ok(Self {
             relative_path: pending.relative_path().to_string(),
             serialized: pending.serialized().to_string(),
-            original_result: CheckpointToolResult::capture(pending.original_result()),
+            original_result: CheckpointToolResult::capture(
+                pending.original_result(),
+                &kept.original_result,
+            ),
             tool_name: pending.tool_name().to_string(),
             max_output_characters: limits.max_output,
             model_visible_output_characters: limits.model_visible_output,
             type_definition: pending.type_definition().to_string(),
+            unknown: kept.pending_write.clone(),
         })
     }
 
-    fn restore(self) -> Result<PendingWrite, String> {
-        Ok(PendingWrite::restore(
+    /// Returns the write, the fields of its object and the fields of its original result.
+    fn restore(self) -> Result<(PendingWrite, UnknownFields, ToolResultUnknown), String> {
+        let (original_result, original_result_unknown) = self
+            .original_result
+            .restore("pending large-output write result content")?;
+        let write = PendingWrite::restore(
             self.relative_path,
             self.serialized,
-            self.original_result
-                .restore("pending large-output write result content")?,
+            original_result,
             self.tool_name,
             CharacterLimits {
                 max_output: self.max_output_characters,
                 model_visible_output: self.model_visible_output_characters,
             },
             self.type_definition,
-        ))
+        );
+        Ok((write, self.unknown, original_result_unknown))
     }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
-#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+#[serde(tag = "type", rename_all = "snake_case")]
 enum CheckpointCompletedToolResult {
-    Success { content: Vec<ContentBlock> },
-    Failure { content: Vec<ContentBlock> },
+    Success {
+        content: CheckpointContent,
+        #[serde(flatten)]
+        unknown: UnknownFields,
+    },
+    Failure {
+        content: CheckpointContent,
+        #[serde(flatten)]
+        unknown: UnknownFields,
+    },
 }
 
 impl CheckpointCompletedToolResult {
-    fn capture(message: &Message, model_call: &ToolCall) -> Result<Self, String> {
+    fn capture(
+        message: &Message,
+        model_call: &ToolCall,
+        kept: &ExecutionUnknown,
+    ) -> Result<Self, String> {
         let Message::Tool {
             tool_call_id,
             name,
             outcome,
             content,
             meta,
+            ..
         } = message
         else {
             return Err(
@@ -400,34 +551,40 @@ impl CheckpointCompletedToolResult {
         }
         Ok(match outcome {
             ToolOutcome::Success => Self::Success {
-                content: content.clone(),
+                content: CheckpointContent::capture(content),
+                unknown: kept.completed.clone(),
             },
             ToolOutcome::Failure => Self::Failure {
-                content: content.clone(),
+                content: CheckpointContent::capture(content),
+                unknown: kept.completed.clone(),
             },
         })
     }
 
-    fn restore(self, model_call: &ToolCall) -> Message {
-        let (outcome, content) = match self {
-            Self::Success { content } => (ToolOutcome::Success, content),
-            Self::Failure { content } => (ToolOutcome::Failure, content),
+    /// Returns the message and the fields of its object.
+    fn restore(self, model_call: &ToolCall) -> (Message, UnknownFields) {
+        let (outcome, content, unknown) = match self {
+            Self::Success { content, unknown } => (ToolOutcome::Success, content, unknown),
+            Self::Failure { content, unknown } => (ToolOutcome::Failure, content, unknown),
         };
-        Message::tool(
-            model_call.id.clone(),
-            model_call.name.clone(),
-            outcome,
-            content,
-            None,
+        (
+            Message::tool(
+                model_call.id.clone(),
+                model_call.name.clone(),
+                outcome,
+                content.into_blocks_unchecked(),
+                None,
+            ),
+            unknown,
         )
     }
 }
 
-pub(super) fn capture_external_tool_call(
+pub(super) fn validate_external_tool_call(
     call: &ExternalToolCall,
     operation_id: &str,
     expected_origin: ToolOrigin,
-) -> Result<CheckpointExternalTool, String> {
+) -> Result<(), String> {
     if call.origin != expected_origin {
         return Err(format!(
             "tool call {:?} has an invalid checkpoint origin",
@@ -447,21 +604,36 @@ pub(super) fn capture_external_tool_call(
             call.action_id
         ));
     }
-    Ok(CheckpointExternalTool::capture(&call.call))
+    Ok(())
 }
 
+pub(super) fn capture_external_tool_call(
+    call: &ExternalToolCall,
+    operation_id: &str,
+    expected_origin: ToolOrigin,
+    kept: &UnknownFields,
+) -> Result<CheckpointExternalTool, String> {
+    validate_external_tool_call(call, operation_id, expected_origin)?;
+    Ok(CheckpointExternalTool::capture(&call.call, kept))
+}
+
+/// Returns the call and the fields its external tool object carried.
 pub(super) fn restore_external_tool_call(
     call: CheckpointExternalTool,
     operation_id: &str,
     origin: ToolOrigin,
     invocation_name: String,
-) -> ExternalToolCall {
-    ExternalToolCall {
-        action_id: effect_id_for_operation(origin, operation_id),
-        call_id: operation_id.to_string(),
-        origin,
-        call: call.restore(invocation_name),
-    }
+) -> (ExternalToolCall, UnknownFields) {
+    let (tool, unknown) = call.restore(invocation_name);
+    (
+        ExternalToolCall {
+            action_id: effect_id_for_operation(origin, operation_id),
+            call_id: operation_id.to_string(),
+            origin,
+            call: tool,
+        },
+        unknown,
+    )
 }
 
 pub(super) fn validate_tool_hook_action_id(
@@ -585,4 +757,24 @@ pub(super) fn validate_external_tool_identity(tool: &ExternalTool) -> Result<(),
         return Err("checkpoint provided-tool identity must not be empty".to_string());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn completed_tool_result_keeps_unknown_fields_in_its_blocks_and_writes_them_back() {
+        let value = json!({
+            "type": "failure",
+            "content": [{ "type": "text", "text": "no such file", "future_block": true }],
+            "future_result": true
+        });
+
+        let decoded: CheckpointCompletedToolResult = serde_json::from_value(value.clone()).unwrap();
+
+        assert_eq!(serde_json::to_value(decoded).unwrap(), value);
+    }
 }

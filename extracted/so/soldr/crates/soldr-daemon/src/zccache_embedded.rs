@@ -1,49 +1,24 @@
-//! Embedded zccache service wrapper (issue #977 / #980 L1).
+//! Embedded zccache service wrapper (soldr#977).
 //!
-//! This module is the **only** soldr-side import site for the
-//! `zccache::embedded::*` API. Everything else in soldr talks to
-//! [`SoldrZccacheService`] so the upstream-API blast radius is bounded
-//! to one file. As of the #980 L1 "no backwards compatibility" pass
-//! the embedded service is mandatory — the daemon always instantiates
-//! it at boot and the wrapper always dispatches through the
-//! broker SESSION route. The legacy fork-zccache.exe path is
-//! gone.
+//! Sole soldr-side import boundary for `zccache::embedded::*`; all other
+//! modules talk to [`SoldrZccacheService`].
 //!
-//! ## Design constraint: daemon-only
-//!
-//! Per issue #977 (and the user's explicit instruction in the goal
-//! prompt), the embedded `ZccacheService` lives **inside the long-lived
-//! soldr-daemon process and nowhere else**. Transient rustc-wrapper
-//! invocations (which live for the lifetime of a single rustc command)
-//! must not pay `ZccacheService::start` cost — that would defeat the
-//! whole point of "one process, one tokio runtime, one console-subscriber
-//! pane". Wrappers always talk to the daemon over the
-//! broker SESSION route, which ferries the compile to the
-//! embedded backend without a `Command::new("zccache")` fork.
-//!
-//! ## Tokio runtime sharing (the tokio-console story)
-//!
-//! `RuntimeHooks` accepts an explicit Tokio handle. Soldr starts the service
-//! from inside its daemon runtime, so the ambient handle owns zccache's index
-//! writer. Soldr explicitly owns the five-minute/24-hour maintenance schedule
-//! so only one build-aware scanner runs. `console-subscriber` sees the union
-//! of soldr and zccache tasks.
-//!
-//! Identity: product `soldr`, with the broker route in `instance_id` so
-//! daemon images sharing a root have distinct zccache writer locks.
-//! `workspace_id` defaults to the same route identity; compile calls set it
-//! through `AuditContext`.
-//!
-//! ## Cache root
-//!
-//! `<soldr_cache_root>/zccache/` per the issue text. Created at start.
-//!
-//! ## Audit context
-//!
-//! Filled per compile by [`SoldrZccacheService::compile`]. Each call
-//! gets a synthetic per-invocation `AuditId`; durable correlation with
-//! the soldr `BuildSession{Start,End}` events is a follow-up tracked
-//! in #977 open questions.
+//! Invariants:
+//! - **Daemon-only:** instantiated exclusively inside the long-lived
+//!   `soldr-daemon` process; transient compiler wrappers dispatch compiles
+//!   through the broker SESSION route rather than starting a local service.
+//! - **Shared runtime & maintenance:** started on the daemon's Tokio handle so
+//!   `console-subscriber` sees soldr and zccache tasks together, while soldr
+//!   owns the 5-minute / 24-hour disk-maintenance schedule.
+//! - **Identity & cache root:** uses product `soldr`, schema-keyed
+//!   `EmbeddedCacheSchema::CURRENT` as `instance_id` (sharing warm dep-graph
+//!   and artifact state across rebuilds with the same zccache schema while
+//!   isolating incompatible schemas; daemon socket/PID/route-claim isolation
+//!   stays per-binary under `SOLDR_BROKER_SERVICE`), and cache root
+//!   `<soldr_cache_root>/zccache/daemon-state/<schema>/`.
+//! - **Audit context:** [`SoldrZccacheService::compile`] assigns a synthetic
+//!   per-invocation `AuditId` (build-session correlation lives in daemon
+//!   `BuildSession{Start,End}` events).
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -66,8 +41,8 @@ use zccache::hash::StreamHasher;
 
 use crate::core::SoldrPaths;
 use crate::daemon::protocol::{
-    CacheFlushInfo, CacheFlushStepInfo, CompileRequest, CompileResponseBody, CompileStatsInfo,
-    StagedProfileInfo,
+    CacheFlushInfo, CacheFlushStepInfo, CacheOutcome as ProtocolCacheOutcome, CompileRequest,
+    CompileResponseBody, CompileStatsInfo, FlushStepStatus, StagedProfileInfo,
 };
 
 #[path = "zccache_shutdown_gate.rs"]
@@ -138,10 +113,53 @@ pub struct EmbeddedDiskPolicy {
     pub max_cache_percent: Option<u8>,
 }
 
+/// Typed disk maintenance kind serialized in `maintenance-status-v1.json` (soldr#5136).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EmbeddedDiskMaintenanceKind {
+    Pressure,
+    Full,
+}
+
+impl std::fmt::Display for EmbeddedDiskMaintenanceKind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Pressure => f.write_str("pressure"),
+            Self::Full => f.write_str("full"),
+        }
+    }
+}
+
+/// Typed disk pressure band serialized in `maintenance-status-v1.json` (soldr#5136).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EmbeddedDiskPressure {
+    None,
+    Soft,
+    Hard,
+}
+
+impl EmbeddedDiskPressure {
+    #[must_use]
+    pub const fn is_active(self) -> bool {
+        !matches!(self, Self::None)
+    }
+}
+
+impl std::fmt::Display for EmbeddedDiskPressure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::None => f.write_str("none"),
+            Self::Soft => f.write_str("soft"),
+            Self::Hard => f.write_str("hard"),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct EmbeddedDiskMaintenanceReport {
-    pub kind: String,
-    pub pressure: String,
+    pub kind: EmbeddedDiskMaintenanceKind,
+    pub pressure: EmbeddedDiskPressure,
     pub budget_bytes: u64,
     pub usage_before_bytes: u64,
     pub usage_after_bytes: u64,
@@ -188,13 +206,13 @@ pub enum EmbeddedServiceError {
     Maintenance(String),
     #[error("resident compile capacity failed: {0}")]
     ResidentCapacity(String),
-    /// Issue #977 Phase 5 / #980 L1 — surfaced by [`SoldrZccacheService::compile`].
-    /// Maps to a soldr-side `Response::Error`; the mandatory broker route
-    /// propagates the compile-service failure without changing execution mode.
+    /// Surfaced by [`SoldrZccacheService::compile`]; propagated over the
+    /// mandatory broker route as an infrastructure failure without changing
+    /// execution mode.
     #[error("zccache embedded compile failed: {0}")]
     Compile(String),
-    /// Issue #977 Phase 5 — the wrapper sent a `CompileRequest` with an
-    /// empty args list; we have no rustc path to invoke.
+    /// The wrapper sent a `CompileRequest` with an empty args list, so there is
+    /// no rustc path to invoke.
     #[error("Compile request missing compiler path (args[0])")]
     EmptyArgs,
     #[error("io while preparing zccache cache root: {0}")]
@@ -249,8 +267,10 @@ impl SoldrZccacheService {
         (disk_limits, disk_policy): (DiskCacheLimits, EmbeddedDiskPolicy),
     ) -> Result<Self, EmbeddedServiceError> {
         let identity = derive_identity();
-        // Broker generations may share one Soldr root. The route-scoped host
-        // identity isolates their mutable zccache snapshots and writer locks.
+        // Share one schema-keyed store across daemon binary rebuilds that speak
+        // the same zccache schema (soldr#5474). Daemon sockets/PIDs stay
+        // per-route, while RootOwnershipGuard + CacheRootWriterLock serialize
+        // live writers.
         let prepare_started = std::time::Instant::now();
         let cache_root = node_cache::prepare_root(paths, &identity)?;
         let prepare_root_ms = prepare_started.elapsed().as_millis() as u64;
@@ -395,9 +415,16 @@ impl SoldrZccacheService {
     pub async fn acquire_resident_capacity(
         &self,
         permits: u32,
-    ) -> Result<crate::resident_compile_admission::ResidentPermit, EmbeddedServiceError> {
+        lint: bool,
+    ) -> Result<
+        (
+            u32,
+            Option<crate::resident_compile_admission::ResidentPermit>,
+        ),
+        EmbeddedServiceError,
+    > {
         self.compile_admission
-            .acquire_resident(permits)
+            .acquire_resident(permits, lint)
             .await
             .map_err(|error| EmbeddedServiceError::ResidentCapacity(error.to_string()))
     }
@@ -418,19 +445,11 @@ impl SoldrZccacheService {
     }
 
     /// Dispatch a soldr [`CompileRequest`] through the embedded zccache
-    /// service (issue #977 Phase 5 / #980 L1).
+    /// service.
     ///
-    /// The conversion lives here so `daemon::server::handle_connection`
-    /// stays oblivious to `zccache::embedded::*` types. The default
-    /// [`AuditContext`] uses synthetic per-call ids — durable audit
-    /// correlation between soldr's build session and zccache compiles is
-    /// a Phase 5+ follow-up tracked in #977 open questions.
-    ///
-    /// `args[0]` from the soldr request is the rustc binary path; we
-    /// pass it as `CompileRequest::compiler` and forward `args[1..]` as
-    /// the actual rustc argument list, matching the wrapper's existing
-    /// `args[2..]` convention (where soldr's argv[0] is the soldr
-    /// binary and argv[1] is the tool path).
+    /// Keeps `zccache::embedded::*` types confined to this module. Uses a
+    /// synthetic per-call [`AuditContext`]. `args[0]` is forwarded as
+    /// `CompileRequest::compiler` and `args[1..]` as the compiler arguments.
     pub async fn compile(
         &self,
         req: CompileRequest,
@@ -486,6 +505,13 @@ impl SoldrZccacheService {
         if let Some(notice) = crate::amalgamation::compile_notice(&req.args, &compile_cwd) {
             eprintln!("{notice}");
         }
+        let options = soldr_compile_options();
+        let lint = crate::core::lint_priority::take_from_compile_env(&mut req.env);
+        let options = if lint {
+            options.with_host_admission_class(crate::core::lint_priority::HOST_CLASS)
+        } else {
+            options
+        };
         let audit = default_audit_context();
         let zreq = ZccacheCompileRequest {
             audit,
@@ -513,27 +539,30 @@ impl SoldrZccacheService {
         crate::daemon::compile_profile::mark_compile_start();
         let mut filter = stream::StderrLineFilter::default();
         let mut done = None;
-        let zresult = crate::admission_progress::CURRENT
-            .scope(
-                progress.0,
-                compile_streaming_with_options_boxed(&self.inner, zreq, |chunk| match chunk {
-                    CompileChunk::Stdout(bytes) => on_output(CompileOutput::Stdout(bytes)),
-                    CompileChunk::Stderr(bytes) => {
-                        let ready = filter.push(&bytes);
-                        if !ready.is_empty() {
-                            on_output(CompileOutput::Stderr(ready));
+        let zresult =
+            crate::admission_progress::CURRENT
+                .scope(
+                    progress.0,
+                    compile_streaming_with_options_boxed(&self.inner, zreq, options, |chunk| {
+                        match chunk {
+                            CompileChunk::Stdout(bytes) => on_output(CompileOutput::Stdout(bytes)),
+                            CompileChunk::Stderr(bytes) => {
+                                let ready = filter.push(&bytes);
+                                if !ready.is_empty() {
+                                    on_output(CompileOutput::Stderr(ready));
+                                }
+                            }
+                            CompileChunk::Done {
+                                exit_code,
+                                cached,
+                                cache_outcome,
+                                child_memory,
+                                ..
+                            } => done = Some((exit_code, cached, cache_outcome, child_memory)),
                         }
-                    }
-                    CompileChunk::Done {
-                        exit_code,
-                        cached,
-                        cache_outcome,
-                        child_memory,
-                        ..
-                    } => done = Some((exit_code, cached, cache_outcome, child_memory)),
-                }),
-            )
-            .await;
+                    }),
+                )
+                .await;
         progress.complete();
         crate::daemon::compile_profile::mark_compile_end();
         let observation = zresult.map_err(|e| EmbeddedServiceError::Compile(e.to_string()))?;
@@ -544,6 +573,9 @@ impl SoldrZccacheService {
         let (exit_code, cached, cache_outcome, child_memory) = done.ok_or_else(|| {
             EmbeddedServiceError::Compile("streaming compile ended without a Done event".into())
         })?;
+        if crate::core::lint_priority::trace_enabled() {
+            kernal_api::log::tracing::warn!(lint, cached, exit_code, "compile completed");
+        }
         // soldr#3152 step 4: remember this unit's measured memory (zccache
         // 1.13.24 reports it per compile). A cache hit spawned no compiler and
         // reports nothing, which the history ignores.
@@ -565,9 +597,9 @@ impl SoldrZccacheService {
         if !tail.is_empty() {
             on_output(CompileOutput::Stderr(tail));
         }
-        let cache_outcome = encode_cache_outcome(cache_outcome);
+        let cache_outcome = map_cache_outcome(cache_outcome);
         if let Some(report) = ci_test_report {
-            crate::ci_test_report::record(report, cache_outcome);
+            crate::ci_test_report::record(report, cache_outcome).await;
         }
         Ok(CompileDone {
             exit_code,
@@ -595,13 +627,13 @@ impl SoldrZccacheService {
                 .into_iter()
                 .map(|step| {
                     let (status, error) = match step.outcome {
-                        FlushStepOutcome::Completed => ("completed", None),
-                        FlushStepOutcome::Failed(error) => ("failed", Some(error)),
-                        FlushStepOutcome::TimedOut => ("timed_out", None),
+                        FlushStepOutcome::Completed => (FlushStepStatus::Completed, None),
+                        FlushStepOutcome::Failed(error) => (FlushStepStatus::Failed, Some(error)),
+                        FlushStepOutcome::TimedOut => (FlushStepStatus::TimedOut, None),
                     };
                     CacheFlushStepInfo {
                         step: step.step,
-                        status: status.to_owned(),
+                        status,
                         error,
                     }
                 })
@@ -654,16 +686,14 @@ impl SoldrZccacheService {
             .map_err(|error| EmbeddedServiceError::Maintenance(error.to_string()))?;
         Ok(EmbeddedDiskMaintenanceReport {
             kind: match report.kind {
-                DiskMaintenanceKind::Pressure => "pressure",
-                DiskMaintenanceKind::Full => "full",
-            }
-            .to_string(),
+                DiskMaintenanceKind::Pressure => EmbeddedDiskMaintenanceKind::Pressure,
+                DiskMaintenanceKind::Full => EmbeddedDiskMaintenanceKind::Full,
+            },
             pressure: match report.pressure {
-                DiskMaintenancePressure::None => "none",
-                DiskMaintenancePressure::Soft => "soft",
-                DiskMaintenancePressure::Hard => "hard",
-            }
-            .to_string(),
+                DiskMaintenancePressure::None => EmbeddedDiskPressure::None,
+                DiskMaintenancePressure::Soft => EmbeddedDiskPressure::Soft,
+                DiskMaintenancePressure::Hard => EmbeddedDiskPressure::Hard,
+            },
             budget_bytes: report.budget_bytes,
             usage_before_bytes: report.usage_before_bytes,
             usage_after_bytes: report.usage_after_bytes,
@@ -712,10 +742,14 @@ fn prepare_embedded_cache_root(
     adopt::adopt_sibling_store(paths, cache_root, lineage.as_deref())?;
     std::fs::create_dir_all(cache_root)?;
     adopt::record_lineage(cache_root, lineage.as_deref());
-    crate::cache_lib::path_safety::validate_owned_directory(&paths.root, cache_root)?;
-    let version_root = cache_root.join(zccache::core::config::versioned_subdir());
+    let validated_cache_root =
+        crate::cache_lib::path_safety::validate_owned_directory(&paths.root, cache_root)?;
+    let version_root = validated_cache_root
+        .as_path()
+        .join(zccache::core::config::versioned_subdir());
     std::fs::create_dir_all(&version_root)?;
-    crate::cache_lib::path_safety::validate_owned_directory(&paths.root, &version_root)?;
+    let _validated_version_root =
+        crate::cache_lib::path_safety::validate_owned_directory(&paths.root, &version_root)?;
     Ok(())
 }
 
@@ -747,11 +781,8 @@ fn ensure_complete_shutdown(
     )))
 }
 
-/// Build the default per-call `AuditContext` for soldr-issued compiles
-/// (issue #977 Phase 5). Each call gets a fresh synthetic run_id +
-/// trace_id; the daemon already carries build-session correlation via
-/// `BuildSessionStart`/`End`, so threading it through here is a Phase
-/// 5+ refinement.
+/// Build a synthetic per-call `AuditContext` (`run_id` + `trace_id`) for
+/// soldr-issued compiles.
 fn default_audit_context() -> AuditContext {
     use zccache::audit::AuditId;
     let id = uuid_like_random_id();
@@ -776,14 +807,12 @@ fn uuid_like_random_id() -> String {
     hasher.update(&nanos.to_le_bytes());
     hasher.finalize().to_hex()[..32].to_string()
 }
-/// Encode [`CacheOutcome`] as the integer protocol expects on the wire:
-/// 1=Hit, 2=Miss, 3=Error. Kept inside the embedded module so the
-/// soldr daemon layer never imports `CacheOutcome` directly.
-fn encode_cache_outcome(outcome: CacheOutcome) -> i32 {
+/// Map zccache's [`CacheOutcome`] into soldr's typed protocol [`ProtocolCacheOutcome`].
+fn map_cache_outcome(outcome: CacheOutcome) -> ProtocolCacheOutcome {
     match outcome {
-        CacheOutcome::Hit => 1,
-        CacheOutcome::Miss => 2,
-        CacheOutcome::Error => 3,
+        CacheOutcome::Hit => ProtocolCacheOutcome::Hit,
+        CacheOutcome::Miss => ProtocolCacheOutcome::Miss,
+        CacheOutcome::Error => ProtocolCacheOutcome::Error,
     }
 }
 
@@ -795,6 +824,7 @@ fn encode_cache_outcome(outcome: CacheOutcome) -> i32 {
 fn compile_streaming_with_options_boxed<'a, F>(
     inner: &'a ZccacheService,
     zreq: ZccacheCompileRequest,
+    options: CompileOptions,
     on_chunk: F,
 ) -> std::pin::Pin<
     Box<
@@ -806,7 +836,7 @@ fn compile_streaming_with_options_boxed<'a, F>(
 where
     F: FnMut(CompileChunk) + 'a,
 {
-    Box::pin(inner.compile_streaming_with_options(zreq, soldr_compile_options(), on_chunk))
+    Box::pin(inner.compile_streaming_with_options(zreq, options, on_chunk))
 }
 /// Pull the rustc binary path out of the wrapper's argv. The wrapper
 /// sends `args[0] = rustc-path`, `args[1..] = rustc-args` (i.e. it has
@@ -822,24 +852,21 @@ fn split_compiler_and_args(
     Ok((compiler, it.collect()))
 }
 
+#[path = "zccache_embedded_schema.rs"]
+mod schema;
+pub use schema::EmbeddedCacheSchema;
+
 fn derive_identity() -> HostIdentity {
-    let route = crate::daemon::backend_handle_adoption::broker_service_name().ok();
-    identity_for_route(route.as_deref())
+    identity_for_schema(EmbeddedCacheSchema::CURRENT)
 }
 
-fn identity_for_route(route: Option<&str>) -> HostIdentity {
-    let id = match route {
-        Some(route) => format!("embedded-v1-{route}"),
-        // Direct test helpers without a registered broker route still need a
-        // deterministic identity; production daemons receive their route in
-        // SOLDR_BROKER_SERVICE from the singleton broker.
-        None => format!("embedded-v1-soldr-v{}", crate::core::MANAGED_SHIM_VERSION),
-    };
-    HostIdentity {
-        product: "soldr".to_string(),
-        instance_id: id.clone(),
-        workspace_id: id,
-    }
+fn identity_for_schema(schema: EmbeddedCacheSchema) -> HostIdentity {
+    schema.host_identity()
+}
+
+/// Effective dep-graph snapshot path for the embedded backend (soldr#5474).
+pub fn embedded_depgraph_path(paths: &SoldrPaths) -> PathBuf {
+    EmbeddedCacheSchema::depgraph_path_in(&embedded_cache_root(paths))
 }
 
 /// Effective version directory used by the embedded backend. Keeping this in
@@ -866,9 +893,9 @@ pub use adopt::{image_lineage, image_lineage_from_env, SOLDR_DAEMON_IMAGE_SOURCE
 pub use legacy::sweep_legacy_cache_roots;
 pub use legacy::{measure_retired_stores, RetiredStoresUsage};
 
-// The broken-symlink retention test moved to `tests/daemon_zccache_embedded.rs`
-// (`#![cfg(unix)]`) — creating a dangling link is inherently host-specific
-// (#2493).
+// The dangling-symlink sweep test lives in
+// `tests/daemon_integration/daemon_zccache_embedded.rs` — creating a
+// dangling link is inherently host-specific (#2493, #3365).
 
 fn private_zccache_cache_root(paths: &SoldrPaths, identity: &HostIdentity) -> std::path::PathBuf {
     paths

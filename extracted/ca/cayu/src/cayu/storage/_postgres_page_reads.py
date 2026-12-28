@@ -13,7 +13,10 @@ from typing import Any, LiteralString, cast
 from cayu._validation import DurableValueError
 from cayu.events import EventType
 from cayu.messages import MessageRole
+from cayu.sessions._numbered_ids import NUMBER_PATTERN
 from cayu.sessions._page_reads import count_child_runs_from
+from cayu.sessions._run_attempt_ids import NUMBER_PATTERN as ATTEMPT_PATTERN
+from cayu.sessions._run_attempt_ids import attempt_bounds
 from cayu.sessions.records import (
     EventRecord,
     Session,
@@ -89,6 +92,76 @@ async def load_session_instance_ids(cur: Any, session_ids: Sequence[str]) -> dic
     )
     found = {row[0]: row[1] for row in await cur.fetchall()}
     return {session_id: found[session_id] for session_id in session_ids if session_id in found}
+
+
+# The primary key is in the database's collation, so only the plain comparisons and order let
+# it serve the read. Every collation orders the numbered IDs of one prefix alike, between
+# these bounds. Under one, another ID can sort in between too, such as one that differs in
+# case or punctuation: the exact prefix and the pattern keep it out.
+LAST_NUMBERED_SESSION_ID = """
+    SELECT id FROM cayu_sessions
+    WHERE id > %(after)s AND id < %(before)s AND starts_with(id, %(prefix)s)
+        AND substr(id, length(%(prefix)s) + 1) COLLATE "C" ~ %(pattern)s
+    ORDER BY id DESC LIMIT 1
+"""
+# The same read of the receipts that deleted sessions left, by their primary key.
+LAST_RETIRED_SESSION_ID = """
+    SELECT session_id FROM cayu_session_closure_receipts
+    WHERE session_id > %(after)s AND session_id < %(before)s
+        AND starts_with(session_id, %(prefix)s)
+        AND substr(session_id, length(%(prefix)s) + 1) COLLATE "C" ~ %(pattern)s
+    ORDER BY session_id DESC LIMIT 1
+"""
+
+
+# The first attempt by its own ID, and the later ones between bounds that hold in every
+# collation. The exact prefix and the pattern keep out what else a collation sorts there.
+LAST_RUN_ONCE_ATTEMPT = """
+    SELECT id, retired FROM (
+        SELECT id, FALSE AS retired FROM cayu_sessions WHERE id = %(first)s
+        UNION ALL
+        SELECT id, FALSE FROM cayu_sessions
+        WHERE id > %(after)s AND id < %(before)s AND starts_with(id, %(after)s)
+            AND substr(id, length(%(after)s) + 1) COLLATE "C" ~ %(pattern)s
+        UNION ALL
+        SELECT session_id, TRUE FROM cayu_session_closure_receipts WHERE session_id = %(first)s
+        UNION ALL
+        SELECT session_id, TRUE FROM cayu_session_closure_receipts
+        WHERE session_id > %(after)s AND session_id < %(before)s
+            AND starts_with(session_id, %(after)s)
+            AND substr(session_id, length(%(after)s) + 1) COLLATE "C" ~ %(pattern)s
+    ) AS attempt
+    ORDER BY length(id) DESC, id COLLATE "C" DESC, retired DESC LIMIT 1
+"""
+
+
+async def last_run_once_attempt(cur: Any, session_id: str) -> tuple[str, bool] | None:
+    after, before = attempt_bounds(session_id)
+    await cur.execute(
+        LAST_RUN_ONCE_ATTEMPT,
+        {"first": session_id, "after": after, "before": before, "pattern": ATTEMPT_PATTERN},
+    )
+    row = await cur.fetchone()
+    return None if row is None else (row[0], row[1])
+
+
+async def session_id_retired(cur: Any, session_id: str) -> bool:
+    await cur.execute(
+        "SELECT 1 FROM cayu_session_closure_receipts WHERE session_id = %s LIMIT 1",
+        (session_id,),
+    )
+    return await cur.fetchone() is not None
+
+
+async def last_numbered_session_id(
+    cur: Any, prefix: str, after: str, before: str, *, retired: bool = False
+) -> str | None:
+    await cur.execute(
+        LAST_RETIRED_SESSION_ID if retired else LAST_NUMBERED_SESSION_ID,
+        {"prefix": prefix, "after": after, "before": before, "pattern": NUMBER_PATTERN},
+    )
+    row = await cur.fetchone()
+    return None if row is None else row[0]
 
 
 async def load_session_lineages(cur: Any, session_ids: Sequence[str]) -> dict[str, SessionLineage]:

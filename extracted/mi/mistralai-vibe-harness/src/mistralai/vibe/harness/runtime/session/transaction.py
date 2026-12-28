@@ -9,11 +9,11 @@ import asyncio
 import hashlib
 import json
 from collections import Counter, deque
-from collections.abc import Coroutine, Iterable, Mapping, Sequence
+from collections.abc import Callable, Coroutine, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from itertools import chain
-from typing import Literal, assert_never
+from typing import Literal, Self, assert_never
 from uuid import NAMESPACE_OID, UUID, uuid5
 
 from pydantic import JsonValue, TypeAdapter
@@ -42,11 +42,14 @@ from ..agents.models import (
     ProvisioningChild,
     RunningChild,
 )
+from ..capabilities.callbacks import tool_kind_from_revisions
+from ..capabilities.mcp_annotations import provided_tool_connector_id
 from ..capabilities.models import HookNotice, SessionMaterialization
 from ..capabilities.plugins.mistral_connectors import REQUEST_SIGN_IN_TOOL
 from ..completion.history_metrics import ReconcileOutcome, record_reconcile
 from ..completion.profile import CompletionWarning
 from ..completion.state import CompletionCatalogueSnapshot, CompletionHistoryMode
+from ..configuration import held_to_image_limit
 from ..errors import HarnessCommandRejectedError, RuntimeCommitError
 from ..genai import (
     GenAIAgentOperation,
@@ -54,7 +57,14 @@ from ..genai import (
     GenAIToolOperation,
     GenAITraceParent,
     ToolApprovalResolution,
+    ToolCategory,
+    ToolOperationCancelled,
+    ToolOperationCompleted,
+    ToolOperationFailed,
+    ToolOperationNotRun,
+    ToolOperationOutcome,
     derive_span_id,
+    tool_call_identity,
 )
 from ..logging import get_logger
 from ..model import keep_unknown_fields, without_unknown_fields
@@ -69,6 +79,7 @@ from .actions.materialization import (
     HistoryPlanningMode,
     build_pending_action,
     build_pending_actions,
+    genai_not_run_tool_operation,
     publish_completion_failure,
     tool_call_revisions,
 )
@@ -219,6 +230,7 @@ class SessionTransaction:
         self._next_core_input_id = 1
         self._ended_turn_times: dict[str, tuple[int, int]] = {}
         self._ended_turn_lineages: dict[str, TurnLineage | None] = {}
+        self._unrun_tool_calls: dict[str, ToolOperationNotRun] = {}
         self._pending_commands_revision = 0
         # The commands each recent revision added and removed, oldest first.
         self._pending_command_changes: deque[
@@ -569,6 +581,13 @@ class SessionTransaction:
         return self._ended_turn_lineages
 
     @property
+    def unrun_tool_calls(self) -> Mapping[str, ToolOperationNotRun]:
+        """Each traced tool call the latest commit settled without running it, by the Action
+        id of the observation that settled it: its committed result, or its abandoned
+        pre-tool Hook or approval."""
+        return self._unrun_tool_calls
+
+    @property
     def has_pending_model_input(self) -> bool:
         """Read committed input only; Core may be ahead while journal.save awaits.
 
@@ -678,14 +697,15 @@ class SessionTransaction:
             )
         transitions: list[core_protocol.SessionTransition] = []
         settled_core_tools: set[str] = set()
+        unrun_tool_calls: dict[str, ToolOperationNotRun] = {}
         ended_turn_times: dict[str, tuple[int, int]] = {}
         ended_turn_lineages: dict[str, TurnLineage | None] = {}
         # Only applies while a restored head is still set (cleared when a new head promotes).
         reconcile_history = self._completion_history_needs_reconcile
         try:
             if admitted_turn_id is not None:
-                # A `pre_agent_turn` Hook delays Core's TurnStarted until it resolves: the
-                # Turn's latency and agent span count from this commit, so the Hook's wait does too.
+                # The Turn's latency and agent span count from this commit, before any context
+                # sent first, so a `pre_agent_turn` Hook's wait counts too.
                 draft.turn_started_at_unix_ms.setdefault(
                     admitted_turn_id, inputs[0][1].time_unix_ms
                 )
@@ -721,6 +741,7 @@ class SessionTransaction:
                 action_annotations: dict[str, JsonValue] = {}
                 consumed_approval: ToolApprovalResolution | None = None
                 hook_runs: list[HookRun] = []
+                consumed_hook_start: tuple[str, int] | None = None
                 command_cause = interruption_cause
                 if consumed_action_id is not None and index == len(inputs) - 1:
                     pending_command = draft.pending_command
@@ -735,6 +756,9 @@ class SessionTransaction:
                     action_annotations[consumed_action_id] = pending_command.annotations
                     consumed_approval = pending_command.approval
                     hook_runs = pending_command.hook_runs
+                    hook_started_at = draft.genai_staged_hook_starts.pop(consumed_action_id, None)
+                    if hook_started_at is not None:
+                        consumed_hook_start = (consumed_action_id, hook_started_at)
                     command_cause = command_cause or pending_command.interruption_cause
                     if (
                         pending_command.completion_history is not None
@@ -769,6 +793,21 @@ class SessionTransaction:
                     result.transition,
                     pending_actions=previous_actions,
                     time_unix_ms=determinism.time_unix_ms,
+                )
+                unrun_tool_calls.update(
+                    _not_run_tool_calls(
+                        draft,
+                        result.transition,
+                        previous_actions=previous_actions,
+                        time_unix_ms=determinism.time_unix_ms,
+                        consumed_hook_start=consumed_hook_start,
+                    )
+                )
+                _update_genai_deferred_hook_starts(
+                    draft,
+                    result.transition,
+                    previous_actions=previous_actions,
+                    consumed_hook_start=consumed_hook_start,
                 )
                 _record_genai_agent_iteration(draft, result.transition)
                 # After starts: Core can start and finish a call in one transition.
@@ -826,6 +865,7 @@ class SessionTransaction:
                     public_user_message=public_user_message,
                     settled_call_revisions=tool_call_revisions(previous_actions),
                     live_completions=live_completions,
+                    previous_actions=previous_actions,
                     held_notification_ids=held_notification_ids,
                     inspection=self.inspection,
                     core=self._core,
@@ -865,6 +905,7 @@ class SessionTransaction:
         self._has_pending_model_input = has_pending_model_input
         self._ended_turn_times = ended_turn_times
         self._ended_turn_lineages = ended_turn_lineages
+        self._unrun_tool_calls = unrun_tool_calls
         self._next_core_input_id += applied
         record_program_rounds_cut(rounds_cut)
         self._completion_history_needs_reconcile = reconcile_history
@@ -1057,8 +1098,15 @@ class SessionTransaction:
         relocation: SessionRelocation | None = None,
         non_quiescent_action_ids: frozenset[str] = frozenset(),
         keeps_failed_source_probe_backoff: bool = False,
+        compaction_shares_image_route: bool = False,
     ) -> None:
         """Restore the same Core checkpoint under a newly prepared capability catalog.
+
+        A limit a refusal for too many images named holds here, at the commit, whatever the
+        refresh prepared: a refusal can commit while the refresh awaits its preparation. The
+        snapshot keeps the lower of its refused limit and the saved one for the same route,
+        and the configuration is held to it, with the compaction model when
+        `compaction_shares_image_route`.
 
         With `keeps_failed_source_probe_backoff`, the active revision's failed-source probe
         backoff moves to the new one, which would otherwise probe at its next Turn start.
@@ -1096,16 +1144,21 @@ class SessionTransaction:
                 "skill_catalog_fingerprint": materialization.skill_catalog_fingerprint,
             }
         )
-        # A refresh restores rather than reconfigures, so Core applies the
-        # reconfiguration's rule here: new model facts reset the estimate
-        # correction and are refused when the carried context cannot continue.
-        candidate_core = HarnessSession.restore(
-            effective_config.core_json(),
-            self._state.core_checkpoint,
-            moved_from_json=_moved_from_context_json(self._state.config),
+        catalogue, refused = _with_saved_refusal(
+            completion_catalogue
+            if completion_catalogue is not None or replaces_completion_catalogue
+            else self._state.completion_catalogue,
+            self._state.completion_catalogue,
         )
-        try:
-            draft = self._state.copy_for_commit()
+        if refused is not None:
+            next_base_config = held_to_image_limit(
+                next_base_config, refused, compaction=compaction_shares_image_route
+            )
+            effective_config = held_to_image_limit(
+                effective_config, refused, compaction=compaction_shares_image_route
+            )
+
+        def edit(draft: RuntimeSessionState, candidate_core: HarnessSession) -> None:
             draft.base_config = next_base_config
             draft.config = effective_config
             backoff = draft.failed_source_probe_backoff
@@ -1124,8 +1177,7 @@ class SessionTransaction:
                 draft.had_stdio_mcp_source = True
             if agent_definition is not None:
                 draft.agent_definitions[materialization.revision] = agent_definition
-            if completion_catalogue is not None or replaces_completion_catalogue:
-                draft.completion_catalogue = completion_catalogue
+            draft.completion_catalogue = catalogue
             # Before the refresh's notices: a warning about the new model follows the change.
             if relocation is not None:
                 append_event_batch(
@@ -1165,12 +1217,42 @@ class SessionTransaction:
             replace_capability_notices(draft, materialization, emitted_at=emitted_at)
             append_completion_warning_notices(draft, completion_warnings, emitted_at=emitted_at)
             warn_when_history_images_are_replaced(draft, candidate_core, emitted_at=emitted_at)
+
+        await self._restore_and_commit(
+            effective_config,
+            emitted_at=emitted_at,
+            non_quiescent_action_ids=non_quiescent_action_ids,
+            edit=edit,
+        )
+
+    async def _restore_and_commit(
+        self,
+        config: core_protocol.HarnessConfig,
+        *,
+        emitted_at: int,
+        non_quiescent_action_ids: frozenset[str],
+        edit: Callable[[RuntimeSessionState, HarnessSession], None],
+    ) -> None:
+        """Restore Core's checkpoint under `config`, commit it with `edit`'s changes, then
+        swap Core.
+
+        A restore rather than a reconfigure, so Core applies the reconfiguration's rule
+        here: new model facts reset the estimate correction and are refused when the
+        carried context cannot continue. The model input can change, so the stored history
+        heads are cleared and the carried requests are rebuilt against the restored Core.
+        """
+        candidate_core = HarnessSession.restore(
+            config.core_json(),
+            self._state.core_checkpoint,
+            moved_from_json=_moved_from_context_json(self._state.config),
+        )
+        try:
+            draft = self._state.copy_for_commit()
+            edit(draft, candidate_core)
             candidate_inspection = core_protocol.SessionInspection.model_validate_json(
                 candidate_core.inspect()
             )
             publish_usage_change(draft, candidate_inspection, emitted_at)
-            # Rebuilding Core under new capabilities can change the system prompt or projections,
-            # so clear stored heads and rebuild carried unstaged LLM requests against the new Core.
             draft.completion_history = None
             if (
                 draft.pending_command is not None
@@ -1179,7 +1261,7 @@ class SessionTransaction:
                 draft.pending_command = draft.pending_command.model_copy(
                     update={"completion_history": None}
                 )
-            pre_refresh_llm_action_ids = {
+            pre_restore_llm_action_ids = {
                 pending.action.action_id
                 for pending in self._state.pending_actions
                 if isinstance(pending, PendingLLMAction) and pending.completion_history is not None
@@ -1198,8 +1280,59 @@ class SessionTransaction:
         previous_core = self._core
         self._core = candidate_core
         self._next_core_input_id = next_input_id
-        self._pre_restore_llm_action_ids.update(pre_refresh_llm_action_ids)
+        self._pre_restore_llm_action_ids.update(pre_restore_llm_action_ids)
         previous_core.close()
+
+    async def lower_image_limit(
+        self,
+        limit: int,
+        *,
+        emitted_at: int,
+        non_quiescent_action_ids: frozenset[str] = frozenset(),
+        compaction: bool = False,
+    ) -> bool:
+        """Lower the agent model's image limit to `limit`, which the provider's refusal named.
+
+        With `compaction`, the compaction model is on the agent's route
+        (`compaction_shares_image_route`), and its limit is held to `limit` too.
+
+        The route's limit dropped after the Session took it, from its saved catalogue
+        snapshot or a worker's cached one: every request with more images fails until the
+        limit is lowered. Core runs again under the lower limit, as a refresh restores it,
+        so the next requests send only the newest `limit` images. The saved catalogue
+        snapshot keeps the limit, so a reopened Session, such as a Workflow's next run,
+        compiles the same one. Returns False, and changes nothing, when the limit is not
+        lower than the one the Session has.
+        """
+
+        self._ensure_open()
+        current = self._state.config.settings.context.model_facts.max_images
+        if current is not None and current <= limit:
+            return False
+        base_config = held_to_image_limit(self._state.base_config, limit, compaction=compaction)
+        config = held_to_image_limit(self._state.config, limit, compaction=compaction)
+
+        def edit(draft: RuntimeSessionState, _candidate_core: HarnessSession) -> None:
+            draft.base_config = base_config
+            draft.config = config
+            if draft.completion_catalogue is not None:
+                draft.completion_catalogue = draft.completion_catalogue.model_copy(
+                    update={"refused_max_images": limit}
+                )
+
+        await self._restore_and_commit(
+            config,
+            emitted_at=emitted_at,
+            non_quiescent_action_ids=non_quiescent_action_ids,
+            edit=edit,
+        )
+        logger.info(
+            "session_image_limit_lowered",
+            session_id=self._state.session_id,
+            image_limit=limit,
+            previous_image_limit=current,
+        )
+        return True
 
     async def rewind_context(
         self,
@@ -1451,6 +1584,8 @@ class SessionTransaction:
             result.completion_history_mode is not None
             and result.completion_history_mode is not CompletionHistoryMode.ON
         )
+        if draft.pending_command is not None:
+            draft.genai_staged_hook_starts.pop(draft.pending_command.action_id, None)
         draft.pending_command = PendingCoreCommand(
             action_id=result.action_id,
             command=result.command,
@@ -1468,6 +1603,11 @@ class SessionTransaction:
                 else result.completion_history
             ),
         )
+        hook_finished = result.hook_finished
+        if hook_finished is not None and hook_finished.hook == "pre_tool_call":
+            draft.genai_staged_hook_starts[result.action_id] = (
+                hook_finished.operation.started_at_unix_ms
+            )
         if (refusals := result.sign_in_refusals) is not None:
             draft.sign_in_refusals[refusals.turn_id] = sorted(
                 set(draft.sign_in_refusals.get(refusals.turn_id, ())) | refusals.source_ids
@@ -2096,6 +2236,280 @@ class _AcceptedToolCall:
     arguments_json: str
 
 
+def _not_run_tool_calls(
+    state: RuntimeSessionState,
+    transition: core_protocol.SessionTransition,
+    *,
+    previous_actions: list[PendingAction],
+    time_unix_ms: int,
+    consumed_hook_start: tuple[str, int] | None = None,
+) -> list[tuple[str, ToolOperationNotRun]]:
+    """Build the settled event of each traced tool call Core settled without running it.
+
+    Core commits such a call's result itself: a pre-tool Hook skipped it or failed, an
+    approval refused it, or a program's call never started. Or it abandons the call's
+    pre-tool Hook or approval, when the Turn stops while one is pending: the call is
+    cancelled. No host executor traces those calls, so their operation is built here, as
+    their Action's would have been, and keyed by the Action id of the observation that
+    settled them. `previous_actions` are the Actions before this transition, and
+    `consumed_hook_start` the id of the Hook Action whose result it consumes, with when that
+    Hook started. Run before `_record_genai_agent_iteration`, so the call keeps the iteration
+    of the model call that made it.
+    """
+    if not state.genai_agent_operations:
+        return []
+    ran = _calls_the_host_runs(previous_actions)
+    revisions = tool_call_revisions(previous_actions)
+    hook_starts = _pre_tool_hook_starts(previous_actions, consumed_hook_start)
+    gates: dict[str, tuple[core_protocol.PreToolCallHookAction | core_protocol.ApprovalAction, int]]
+    gates = {
+        pending.action.action_id: (pending.action, pending.capability_revision)
+        for pending in previous_actions
+        if isinstance(pending, PendingHostAction)
+        and isinstance(
+            pending.action, core_protocol.PreToolCallHookAction | core_protocol.ApprovalAction
+        )
+    }
+    not_run: list[tuple[str, ToolOperationNotRun]] = []
+    for observation in transition.observations:
+        match observation:
+            case core_protocol.ToolResultCommittedObservation() if (
+                observation.duration_ms is None and observation.call_id not in ran
+            ):
+                result = observation.result
+                outcome: ToolOperationOutcome = (
+                    ToolOperationCompleted(result=result)
+                    if isinstance(result, core_protocol.ToolSuccessResult)
+                    else ToolOperationFailed(result=result)
+                )
+                call = _UnrunToolCall.of_call(
+                    observation.turn_id,
+                    observation.action_id,
+                    observation.call_id,
+                    observation.call,
+                )
+            case core_protocol.ActionAbandonedObservation() if observation.action_id in gates:
+                outcome = ToolOperationCancelled()
+                call = _UnrunToolCall.of_gate(state, *gates[observation.action_id])
+            case _:
+                continue
+        connector_id = (
+            provided_tool_connector_id(
+                state.capability_materializations.get(
+                    revisions.get(call.call_id, state.active_capability_revision)
+                ),
+                call.provided,
+            )
+            if call.provided is not None
+            else None
+        )
+        # A call whose pre-tool Hook settled it, or was pending when the Turn stopped, starts
+        # with that Hook, so the Hook's span sits inside the call's; any other call never ran
+        # and takes no time. The Hook's start comes from another clock than this commit's, so
+        # it may be later.
+        hook_start = hook_starts.get(call.call_id)
+        if hook_start is None:
+            hook_start = state.genai_staged_hook_starts.get(
+                _core_tool_key(call.turn_id, call.call_id)
+            )
+        started_at_unix_ms = min(
+            hook_start if hook_start is not None else time_unix_ms,
+            time_unix_ms,
+        )
+        operation = genai_not_run_tool_operation(
+            state,
+            turn_id=call.turn_id,
+            call_id=call.call_id,
+            arguments=call.arguments,
+            started_at_unix_ms=started_at_unix_ms,
+            connector_id=connector_id,
+        )
+        if operation is None:
+            continue
+        event = ToolOperationNotRun(
+            action_id=call.action_id,
+            turn_id=call.turn_id,
+            call_id=call.call_id,
+            tool_name=call.tool_name,
+            category=call.category,
+            duration_seconds=(time_unix_ms - started_at_unix_ms) / 1000,
+            outcome=outcome,
+            operation=operation,
+        )
+        not_run.append((observation.action_id, event))
+    return not_run
+
+
+@dataclass(frozen=True, slots=True)
+class _UnrunToolCall:
+    """What a tool call that never ran reports, from Core's committed call or its gate."""
+
+    turn_id: str
+    action_id: str
+    call_id: str
+    tool_name: str
+    category: ToolCategory
+    arguments: core_protocol.JsonObject
+    provided: core_protocol.ProvidedToolCall | None
+
+    @classmethod
+    def of_call(
+        cls,
+        turn_id: str,
+        action_id: str,
+        call_id: str,
+        call: core_protocol.RuntimeBuiltinToolCall | core_protocol.ProvidedToolCall,
+    ) -> Self:
+        tool_name, category = tool_call_identity(call)
+        return cls(
+            turn_id=turn_id,
+            action_id=action_id,
+            call_id=call_id,
+            tool_name=tool_name,
+            category=category,
+            arguments=call.arguments,
+            provided=call if isinstance(call, core_protocol.ProvidedToolCall) else None,
+        )
+
+    @classmethod
+    def of_gate(
+        cls,
+        state: RuntimeSessionState,
+        gate: core_protocol.PreToolCallHookAction | core_protocol.ApprovalAction,
+        capability_revision: int,
+    ) -> Self:
+        if isinstance(gate, core_protocol.PreToolCallHookAction):
+            tool_call = gate.input.tool_call
+            return cls.of_call(gate.turn_id, tool_call.action_id, tool_call.call_id, tool_call.call)
+        # No Action carries the call yet, so its call id stands in for the Action id, as for a
+        # call Core runs itself.
+        call = _approved_tool_call(state, gate, capability_revision=capability_revision)
+        return cls.of_call(gate.turn_id, gate.call_id, gate.call_id, call)
+
+
+def _approved_tool_call(
+    state: RuntimeSessionState,
+    approval: core_protocol.ApprovalAction,
+    *,
+    capability_revision: int,
+) -> core_protocol.RuntimeBuiltinToolCall | core_protocol.ProvidedToolCall:
+    """The call an approval asks about, which it names only by qualified tool id: a built-in's
+    name, or a provided tool's `<group>.<tool>`, two identifiers without a dot. Its input is
+    the call's public arguments, without a bash call's `description`.
+
+    A caller can provide a tool under a built-in's name in a namespace Core leaves to callers,
+    such as `sessions.list` while the session tools are off, so the id is resolved as the
+    approval callback resolves it, from the approval's capability revision first.
+    """
+    try:
+        kind = tool_kind_from_revisions(
+            state.capability_materializations,
+            active_revision=state.active_capability_revision,
+            call_revision=capability_revision,
+            tool_id=approval.tool_id,
+        )
+    except LookupError:
+        # No built-in's name, and no revision owns its namespace: still a provided tool's id.
+        kind = None
+    if kind == "builtin":
+        return core_protocol.RuntimeBuiltinToolCall.model_validate(
+            {"name": approval.tool_id, "arguments": approval.input}
+        )
+    group_name, _, tool_name = approval.tool_id.partition(".")
+    return core_protocol.ProvidedToolCall(
+        group_name=group_name, tool_name=tool_name, arguments=approval.input
+    )
+
+
+def _pre_tool_hook_starts(
+    pending_actions: list[PendingAction], consumed_hook_start: tuple[str, int] | None
+) -> dict[str, int]:
+    """When each tool call's pending pre-tool Hook started, by call id.
+
+    The Hook whose result is consumed started when its executor ran it. Any other started at
+    its dispatch, as its span does when it is abandoned. A dispatch takes the time of the
+    step that made it, from before Core ran that step: for a program's call, before the
+    program ran up to it.
+    """
+    starts: dict[str, int] = {}
+    for pending in pending_actions:
+        if not isinstance(pending, PendingHostAction) or not isinstance(
+            pending.action, core_protocol.PreToolCallHookAction
+        ):
+            continue
+        call_id = pending.action.input.tool_call.call_id
+        if consumed_hook_start is not None and consumed_hook_start[0] == pending.action.action_id:
+            starts[call_id] = consumed_hook_start[1]
+        elif pending.genai_tool_started_at_unix_ms is not None:
+            starts[call_id] = pending.genai_tool_started_at_unix_ms
+    return starts
+
+
+def _update_genai_deferred_hook_starts(
+    state: RuntimeSessionState,
+    transition: core_protocol.SessionTransition,
+    *,
+    previous_actions: list[PendingAction],
+    consumed_hook_start: tuple[str, int] | None,
+) -> None:
+    """Carry a pre-tool Hook's start across a large-output write until its call commits.
+
+    When a pre-tool Hook settles a call with a payload large enough to write to a file, Core
+    emits `LargeOutputSerializedObservation` and dispatches a `FilesystemAction` without
+    committing the call yet. The Hook's Action is gone by the time the write commits, so
+    keep its start time under `{turn_id}:{call_id}` until the call commits or its Turn ends.
+    """
+    committed_calls: set[tuple[str, str]] = set()
+    ended_turns: set[str] = set()
+    for observation in transition.observations:
+        if isinstance(observation, core_protocol.ToolResultCommittedObservation):
+            committed_calls.add((observation.turn_id, observation.call_id))
+            state.genai_staged_hook_starts.pop(
+                _core_tool_key(observation.turn_id, observation.call_id), None
+            )
+        elif isinstance(observation, _TURN_ENDED_OBSERVATIONS):
+            ended_turns.add(observation.turn_id)
+    if ended_turns and state.genai_staged_hook_starts:
+        ended_prefixes = tuple(f"{turn_id}:" for turn_id in ended_turns)
+        state.genai_staged_hook_starts = {
+            key: started_at
+            for key, started_at in state.genai_staged_hook_starts.items()
+            if not key.startswith(ended_prefixes)
+        }
+    if not state.genai_agent_operations:
+        return
+    hook_starts = _pre_tool_hook_starts(previous_actions, consumed_hook_start)
+    if not hook_starts:
+        return
+    for observation in transition.observations:
+        if (
+            isinstance(observation, core_protocol.LargeOutputSerializedObservation)
+            and observation.turn_id in state.genai_agent_operations
+            and observation.turn_id not in ended_turns
+            and (observation.turn_id, observation.call_id) not in committed_calls
+            and (started_at := hook_starts.get(observation.call_id)) is not None
+        ):
+            state.genai_staged_hook_starts[
+                _core_tool_key(observation.turn_id, observation.call_id)
+            ] = started_at
+
+
+def _calls_the_host_runs(pending_actions: list[PendingAction]) -> set[str]:
+    """The ids of the tool calls a host runs or ran: those of a tool call Action, and those of
+    a post-tool Hook, which follows only a call that ran."""
+    calls: set[str] = set()
+    for pending in pending_actions:
+        action = pending.action
+        if isinstance(
+            action,
+            core_protocol.RuntimeBuiltinToolCallAction | core_protocol.ProvidedToolCallAction,
+        ):
+            calls.add(action.call_id)
+        elif isinstance(action, core_protocol.PostToolCallHookAction):
+            calls.add(action.input.tool_call.call_id)
+    return calls
+
+
 def _accepted_tool_calls(
     command: core_protocol.Event,
     pending_actions: list[PendingAction],
@@ -2491,6 +2905,25 @@ def _plugin_versions(materialization: SessionMaterialization) -> list[tuple[str,
         (plugin.target.name, plugin.target.version)
         for plugin in materialization.configuration.plugins
     )
+
+
+def _with_saved_refusal(
+    catalogue: CompletionCatalogueSnapshot | None, saved: CompletionCatalogueSnapshot | None
+) -> tuple[CompletionCatalogueSnapshot | None, int | None]:
+    """`catalogue` with the lower of its refused image limit and `saved`'s, when both
+    answer for the same route, and that limit."""
+    if catalogue is None:
+        return None, None
+    refused = catalogue.refused_max_images
+    if (
+        saved is not None
+        and saved.refused_max_images is not None
+        and (saved.endpoint, saved.model) == (catalogue.endpoint, catalogue.model)
+        and (refused is None or saved.refused_max_images < refused)
+    ):
+        refused = saved.refused_max_images
+        catalogue = catalogue.model_copy(update={"refused_max_images": refused})
+    return catalogue, refused
 
 
 def _moved_from_context_json(config: core_protocol.HarnessConfig | None) -> str | None:

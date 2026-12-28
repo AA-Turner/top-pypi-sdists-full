@@ -90,10 +90,6 @@
 // the kernels with no torch and no host entry). ni8_prefill_forward then runs
 // from the once-per-torch launch pipeline (_turbo_attn_int8_host.h), which the
 // in-process entry below shares.
-#ifndef TQ_DEVICE_ONLY
-#include <torch/extension.h>
-#include <c10/cuda/CUDAStream.h>
-#endif
 #include <cuda_bf16.h>
 #include <cuda_fp16.h>
 #include <cuda_runtime.h>
@@ -672,7 +668,8 @@ struct Ni8Params {
   // Masking / features.
   int causal;
   int wsl;                                   // window left (keys >= pos - wsl), -1 = none
-  int wsr;                                   // window right (keys <= pos + wsr), -1 = causal/none
+  int wsr;                                   // window right (keys <= pos + wsr), -1 = causal/none,
+                                             // -2 = as -1, and pos in wsl is the first row's for all rows
   const float* __restrict__ sink;            // (Hq,) per-head sink logit (natural log domain) or null
   const int* __restrict__ ancestor;          // (Bm, M, M) tree mask over the trailing M keys, or null
   int ancestor_m;
@@ -1426,7 +1423,7 @@ __device__ __forceinline__ int ni8_pool_tiles(const Ni8Init& in, int b) {
 // One warp of the vmax pre-pass writes it as one int4 per pool CTA g = slot * pool + split:
 // {sequence, partial, first tile, end tile}, sequence -1 for an idle CTA and
 // -2 everywhere when a sequence spans two m-blocks (walked unpooled).
-__device__ __forceinline__ void ni8_pool_build(const Ni8Init& in) {
+__device__ __noinline__ void ni8_pool_build(const Ni8Init& in) {
   const int lane = threadIdx.x & 31;
   const int B = in.num_seqs;
   constexpr unsigned ALL = 0xffffffffu;
@@ -2696,18 +2693,23 @@ __global__ void __launch_bounds__(NTHREADS, NI8_MINB) ni8_prefill_kernel(const N
   // one register across the prologue, which is register-bound.
   int pool_range = -1;
   if constexpr (!SEQGRID) {
-    int4 e = make_int4(-2, 0, 0, 0);
-    if (p.pool) {
-      e = *reinterpret_cast<const int4*>(p.pool_map + 4 * ((item / items_per_mb) * p.splits_launch + split));
-      if (e.x == -1) continue;
-    }
-    if (e.x >= 0) {
-      b = e.x;
-      mb = 0;
-      split = e.y;
-      pool_range = e.z | (e.w << 16);
-    } else if (!ni8_m_block_coord(p, item / items_per_mb, b, mb)) {
-      continue;
+    if (p.num_seqs == 1 && !p.pool) {
+      b = 0;
+      mb = p.num_m_blocks - 1 - item / items_per_mb;
+    } else {
+      int4 e = make_int4(-2, 0, 0, 0);
+      if (p.pool) {
+        e = *reinterpret_cast<const int4*>(p.pool_map + 4 * ((item / items_per_mb) * p.splits_launch + split));
+        if (e.x == -1) continue;
+      }
+      if (e.x >= 0) {
+        b = e.x;
+        mb = 0;
+        split = e.y;
+        pool_range = e.z | (e.w << 16);
+      } else if (!ni8_m_block_coord(p, item / items_per_mb, b, mb)) {
+        continue;
+      }
     }
   }
   const int G = p.gqa;
@@ -2908,7 +2910,7 @@ __global__ void __launch_bounds__(NTHREADS, NI8_MINB) ni8_prefill_kernel(const N
     return p.causal ? pos : seq_len - 1;
   };
   auto lim_lo = [&](int r) {
-    const int pos = q_pos0 + row_token(r);
+    const int pos = p.wsr == -2 ? q_pos0 : q_pos0 + row_token(r);
     return p.wsl >= 0 ? max(pos - p.wsl, 0) : 0;
   };
   int lim_r[2 * MT], lo_r[2 * MT];
@@ -5307,59 +5309,8 @@ __global__ void __launch_bounds__(NTHREADS, 1) ni8_prefill_pair_kernel(const Ni8
 #include "_turbo_attn_int8_kernels.cuh"
 
 #ifndef TQ_DEVICE_ONLY
-// ---------------------------------------------------------------------------
-// Host entry: the shared launch pipeline over this build's own constants and
-// the host stubs of its kernels.
-// ---------------------------------------------------------------------------
-#include "_turbo_attn_int8_host.h"
-
-static const ni8_host::Variant& ni8_in_process_variant() {
-  static const ni8_host::Variant* const v = [] {
-    auto* p = new ni8_host::Variant();
-    p->m = ni8_meta_value();
-    p->k = ni8_kernel_table();
-    p->stubs = true;
-    p->file = "in-process int8 prefill extension";
-    return p;
-  }();
-  return *v;
-}
-
-void ni8_prefill_forward(torch::Tensor q, torch::Tensor q_i8, torch::Tensor q_scale,
-                         torch::Tensor kv_cache, torch::Tensor block_table, torch::Tensor cu_q,
-                         torch::Tensor cu_k, torch::Tensor k_lut, torch::Tensor v_lut,
-                         torch::Tensor k_tab, torch::Tensor v_tab, double k_unit,
-                         double v_unit, torch::Tensor vmax, c10::optional<torch::Tensor> fresh_k, c10::optional<torch::Tensor> fresh_v,
-                         c10::optional<torch::Tensor> cached_len, c10::optional<torch::Tensor> fresh_off,
-                         torch::Tensor out, c10::optional<torch::Tensor> lse, int64_t num_kv_heads,
-                         int64_t k_packed_off, int64_t v_packed_off, int64_t k_norm_off,
-                         int64_t v_norm_off, double softmax_scale, bool causal, int64_t window_left,
-                         int64_t window_right, c10::optional<torch::Tensor> sink,
-                         c10::optional<torch::Tensor> ancestor_mask, int64_t num_splits,
-                         c10::optional<torch::Tensor> o_accum, c10::optional<torch::Tensor> lse_accum,
-                         c10::optional<torch::Tensor> prof, c10::optional<torch::Tensor> tile_counter,
-                         int64_t max_seqlen_k_bound, c10::optional<torch::Tensor> pd_scratch, bool fresh_s8,
-                         int64_t kv_lo, int64_t kv_hi, int64_t carry, int64_t phases,
-                         c10::optional<torch::Tensor> ring_q, c10::optional<torch::Tensor> ring_s,
-                         c10::optional<torch::Tensor> ring_tag, int64_t ring_w, int64_t ring_entries,
-                         c10::optional<torch::Tensor> ring_idx, double softcap,
-                         c10::optional<torch::Tensor> alibi_slopes, c10::optional<torch::Tensor> rel_r,
-                         c10::optional<torch::Tensor> rel_p, c10::optional<torch::Tensor> norm_q,
-    c10::optional<torch::Tensor> norm_k, double norm_eps, c10::optional<torch::Tensor> rope_cos,
-    c10::optional<torch::Tensor> rope_sin, int64_t mb_part, int64_t pool_splits,
-    c10::optional<torch::Tensor> sp_ids, int64_t sp_bs) {
-  ni8_host::prefill_forward(ni8_in_process_variant(), q, q_i8, q_scale, kv_cache, block_table, cu_q,
-                            cu_k, k_lut, v_lut, k_tab, v_tab, k_unit, v_unit, vmax, fresh_k, fresh_v,
-                            cached_len, fresh_off, out, lse, num_kv_heads, k_packed_off,
-                            v_packed_off, k_norm_off, v_norm_off, softmax_scale, causal,
-                            window_left, window_right, sink, ancestor_mask, num_splits, o_accum,
-                            lse_accum, prof, tile_counter, max_seqlen_k_bound, pd_scratch,
-                            fresh_s8, kv_lo, kv_hi, carry, phases, ring_q, ring_s, ring_tag,
-                            ring_w, ring_entries, ring_idx, softcap, alibi_slopes, rel_r, rel_p, norm_q, norm_k, norm_eps,
-                            rope_cos, rope_sin, mb_part, pool_splits, sp_ids, sp_bs);
-}
-
-int64_t ni8_prefill_ctas_per_sm(int64_t device) {
-  return ni8_host::ctas_per_sm(ni8_in_process_variant(), (int)device);
+void tkv_ni8_inproc(Ni8Meta* m, Ni8Kernels* k) {
+  *m = ni8_meta_value();
+  *k = ni8_kernel_table();
 }
 #endif  // TQ_DEVICE_ONLY

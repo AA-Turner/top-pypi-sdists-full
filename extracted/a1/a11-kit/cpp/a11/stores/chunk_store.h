@@ -26,12 +26,14 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
 #include <vector>
 
 #include <absl/base/nullability.h>
+#include <absl/functional/any_invocable.h>
 #include <absl/status/status.h>
 #include <absl/status/statusor.h>
 #include <absl/time/time.h>
@@ -40,6 +42,20 @@
 #include "a11/data/types.h"
 
 namespace a11::stores {
+
+/**
+ * @brief
+ *   Controls how long a ChunkStore retains fragment payloads after delivery.
+ */
+enum class RetentionPolicy {
+  /// Default: retain all fragments for replay, multi-reader access, and
+  /// inspection.
+  kReplayable,
+  /// Single-consumer streaming: payloads and metadata for sequences at or
+  /// below a ConsumeThrough() watermark may be released immediately in O(1)
+  /// space.
+  kConsumeOnce,
+};
 
 /**
  * @brief
@@ -203,6 +219,28 @@ class ChunkStore {
    */
   [[nodiscard]] virtual bool SupportsSyncFastPath() const { return false; }
 
+  /**
+   * @brief Configure how long delivered fragments are retained.
+   *
+   * Defaults to a no-op for backends that only implement replayable storage.
+   */
+  virtual void SetRetentionPolicy(RetentionPolicy policy) { (void)policy; }
+
+  /// @return The active retention policy (defaults to kReplayable).
+  [[nodiscard]] virtual RetentionPolicy GetRetentionPolicy() const {
+    return RetentionPolicy::kReplayable;
+  }
+
+  /**
+   * @brief Advisory notification that the caller has consumed all fragments
+   *        with sequence numbers <= @p seq.
+   *
+   * Under RetentionPolicy::kReplayable this is a no-op. Under
+   * RetentionPolicy::kConsumeOnce the store may immediately free live payloads
+   * and compact metadata for sequences <= @p seq.
+   */
+  virtual void ConsumeThrough(std::uint32_t seq) { (void)seq; }
+
   /// Non-blocking synchronous Get; returns nullopt if unsupported or waiting.
   virtual std::optional<absl::StatusOr<data::NodeFragment>> TryGetSync(
       std::uint32_t seq) {
@@ -217,11 +255,38 @@ class ChunkStore {
     return std::nullopt;
   }
 
+  /// Whether this store supports direct-callback single reads via ReadDirect().
+  [[nodiscard]] virtual bool SupportsDirectRead() const { return false; }
+
+  /// Direct-callback single read delivering the fragment by move without an
+  /// intermediate Future allocation or const-ref copy. Returns an opaque handle
+  /// for CancelDirectRead() if deferred, or nullptr if invoked synchronously.
+  virtual std::shared_ptr<void> ReadDirect(
+      bool ordered, std::uint64_t position,
+      absl::AnyInvocable<void(absl::StatusOr<data::NodeFragment>) &&>
+          callback) {
+    (void)ordered;
+    (void)position;
+    (void)callback;
+    return nullptr;
+  }
+
+  /// Cancel an outstanding deferred read returned by ReadDirect().
+  virtual void CancelDirectRead(const std::shared_ptr<void>& handle) {
+    (void)handle;
+  }
+
   /// Non-blocking synchronous single Put; leaves *fragment untouched on nullopt.
   virtual std::optional<absl::StatusOr<std::uint32_t>> TryPutSync(
       data::NodeFragment* absl_nonnull fragment) {
     (void)fragment;
     return std::nullopt;
+  }
+
+  /// Same as TryPutSync(), for callers that have already validated @p fragment.
+  virtual std::optional<absl::StatusOr<std::uint32_t>> TryPutSyncValidated(
+      data::NodeFragment* absl_nonnull fragment) {
+    return TryPutSync(fragment);
   }
 
   /// Non-blocking synchronous PutMany; leaves *fragments untouched on nullopt.

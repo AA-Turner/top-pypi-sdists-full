@@ -103,7 +103,13 @@ pub(crate) fn start_tool_batch(
         observations.extend(call_observations);
     }
     Ok(ToolBatchTransition {
-        resolution: resolve_tool_batch(ToolBatch { executions }, effects),
+        resolution: resolve_tool_batch(
+            ToolBatch {
+                unknown: Default::default(),
+                executions,
+            },
+            effects,
+        ),
         observations,
         program_calls,
         connector_guidance_printed,
@@ -170,7 +176,10 @@ fn start_tool_execution(
             ProgramOutcome::Pending(execution) => Ok((
                 ToolExecution {
                     call,
-                    state: ToolExecutionState::ProgramPending { execution },
+                    state: ToolExecutionState::ProgramPending {
+                        execution: *execution,
+                    },
+                    unknown: Default::default(),
                 },
                 effects,
                 observations,
@@ -193,6 +202,7 @@ fn start_tool_execution(
                     ToolExecution {
                         call,
                         state: finalized.state,
+                        unknown: Default::default(),
                     },
                     finalized.actions,
                     observations,
@@ -228,6 +238,7 @@ fn start_tool_execution(
                     ToolExecution {
                         call,
                         state: completed.state,
+                        unknown: Default::default(),
                     },
                     completed.actions,
                     completed.observations,
@@ -247,6 +258,7 @@ fn start_tool_execution(
         ToolExecution {
             call,
             state: ToolExecutionState::Direct(pending),
+            unknown: Default::default(),
         },
         vec![action],
         Vec::new(),
@@ -325,7 +337,7 @@ fn advance_program(
                 LargeOutputSource::RunTypescript,
                 *completed,
             )?;
-            execution.state = finalized.state;
+            execution.set_state(finalized.state);
             actions.extend(finalized.actions);
             observations.extend(finalized.observations);
             Ok(calls)
@@ -501,7 +513,15 @@ fn completed_execution(
 ) -> (ToolExecution, Vec<Action>, Vec<Observation>) {
     let state = completed_external_tool_state(&call, &result);
     observations.push(tool_execution_finished(turn_id, &call.id, result));
-    (ToolExecution { call, state }, Vec::new(), observations)
+    (
+        ToolExecution {
+            call,
+            state,
+            unknown: Default::default(),
+        },
+        Vec::new(),
+        observations,
+    )
 }
 
 /// A tool Core runs itself, so that no tool call Action reaches the Runtime for
@@ -635,6 +655,7 @@ pub(crate) fn finish_tool_batch_action(
                     duration_ms,
                     tools.turn_id,
                 ));
+                execution.unknown.forget_stage();
             } else {
                 let finalized = finalize_tool_result(
                     tools,
@@ -646,7 +667,7 @@ pub(crate) fn finish_tool_batch_action(
                     result,
                     false,
                 )?;
-                execution.state = finalized.state;
+                execution.set_state(finalized.state);
                 effects.extend(finalized.actions);
                 observations.extend(finalized.observations);
             }
@@ -714,7 +735,7 @@ pub(crate) fn finish_tool_batch_filesystem_write(
         Err(error) => pending.fail(&error),
     };
     let completed = completed_top_level_result(tools, &execution.call, source, effective_result);
-    execution.state = completed.state;
+    execution.set_state(completed.state);
     Ok(ToolBatchTransition {
         resolution: resolve_tool_batch(batch, Vec::new()),
         observations: completed.observations,
@@ -822,6 +843,7 @@ pub(crate) fn finish_tool_batch_approval(
                 determinism.time_unix_ms,
                 tools.turn_id,
             );
+            execution.unknown.forget_stage();
 
             return Ok(ToolBatchTransition {
                 resolution: resolve_tool_batch(batch, vec![action]),
@@ -843,7 +865,7 @@ pub(crate) fn finish_tool_batch_approval(
         },
         result,
     );
-    execution.state = completed.state;
+    execution.set_state(completed.state);
 
     Ok(ToolBatchTransition {
         resolution: resolve_tool_batch(batch, Vec::new()),
@@ -974,6 +996,7 @@ pub(crate) fn finish_tool_batch_hook(
                                     determinism.time_unix_ms,
                                     tools.turn_id,
                                 ));
+                                execution.unknown.forget_stage();
                             }
                             Admission::Deny(result) => {
                                 let completed = completed_top_level_result(
@@ -985,7 +1008,7 @@ pub(crate) fn finish_tool_batch_hook(
                                     },
                                     result,
                                 );
-                                execution.state = completed.state;
+                                execution.set_state(completed.state);
                                 observations.extend(completed.observations);
                             }
                             Admission::Ask(grant_key) => {
@@ -995,6 +1018,7 @@ pub(crate) fn finish_tool_batch_hook(
                                     ApprovalName::Direct,
                                     tools.turn_id,
                                 ));
+                                execution.unknown.forget_stage();
                             }
                         }
                         None
@@ -1027,7 +1051,7 @@ pub(crate) fn finish_tool_batch_hook(
                     result,
                     error_in_front,
                 )?;
-                execution.state = finalized.state;
+                execution.set_state(finalized.state);
                 effects.extend(finalized.actions);
                 observations.extend(finalized.observations);
             }
@@ -1104,7 +1128,7 @@ pub(crate) fn fail_tool_batch_hook(
                 result,
                 false,
             )?;
-            execution.state = finalized.state;
+            execution.set_state(finalized.state);
             effects.extend(finalized.actions);
             observations.extend(finalized.observations);
         }
@@ -1257,7 +1281,7 @@ mod tests {
     #[test]
     fn malformed_control_tool_arguments_preserve_the_provider_error() {
         let mut message = assistant_tool("run_typescript", json!({}));
-        let Message::Assistant { content } = &mut message else {
+        let Message::Assistant { content, .. } = &mut message else {
             unreachable!()
         };
         let AssistantPart::Semantic(AssistantSemanticPart::ToolCall { arguments, .. }) =
@@ -1266,6 +1290,7 @@ mod tests {
             unreachable!()
         };
         *arguments = ToolArguments::InvalidJson {
+            unknown: Default::default(),
             raw: "{".to_string(),
             error: "tool arguments were not valid JSON at line 1 column 2".to_string(),
         };

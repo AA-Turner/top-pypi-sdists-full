@@ -6,9 +6,14 @@ from __future__ import annotations
 import asyncio
 import socket
 
-import typer
-
-from dreamscale.doctor import CheckResult, format_check, format_overall
+from dreamscale.doctor import (
+    CheckResult,
+    DoctorReporter,
+    doctor_step,
+    format_overall,
+    record_check,
+    record_checks,
+)
 
 from . import robotiq
 from .camera_sources import CameraReaders
@@ -109,31 +114,36 @@ async def inspect_ur(
 ):
     from dreamscale.embodiments import UR, RoleMismatch
 
-    results = []
+    results: list[CheckResult] = []
     try:
         config = load_config(config_path).validate(complete=True)
-        results.append(CheckResult("rig file", "pass", str(config_path)))
+        record_check(results, CheckResult("rig file", "pass", str(config_path)))
     except Exception as exc:
-        results.append(CheckResult("rig file", "fail", f"{exc} Run {SETUP}."))
+        record_check(results, CheckResult("rig file", "fail", f"{exc} Run {SETUP}."))
         config = None
     if config is not None:
         arm = config.arm
-        results += arm_checks(config, await asyncio.to_thread(arm_probe, arm.host, arm.model))
+        with doctor_step(f"Probing UR arm at {arm.host}…"):
+            probed_arm = await asyncio.to_thread(arm_probe, arm.host, arm.model)
+        record_checks(results, arm_checks(config, probed_arm))
         if config.gripper.type != "none":
-            results += gripper_checks(config, await asyncio.to_thread(gripper_probe, arm.host))
+            with doctor_step(f"Probing gripper at {arm.host}…"):
+                probed_gripper = await asyncio.to_thread(gripper_probe, arm.host)
+            record_checks(results, gripper_checks(config, probed_gripper))
         else:
-            results += gripper_checks(config, {})
+            record_checks(results, gripper_checks(config, {}))
         try:
             roles = UR.roles_for(UR.deployment_models[0], config.roles)
         except RoleMismatch as exc:
-            results.append(CheckResult("cameras", "fail", str(exc)))
+            record_check(results, CheckResult("cameras", "fail", str(exc)))
             roles = ()
         if roles:
-            results += await asyncio.to_thread(
+            cameras = await asyncio.to_thread(
                 camera_checks, config, roles, readers_factory=readers_factory,
                 import_check=camera_import_check,
             )
-    results.append(CheckResult(
+            record_checks(results, cameras)
+    record_check(results, CheckResult(
         "physical validation", "skip",
         "Doctor never moves the arm. Confirm each camera's view in setup before running.",
     ))
@@ -141,13 +151,11 @@ async def inspect_ur(
 
 
 def run_ur_doctor(*, config_path=DEFAULT_CONFIG_PATH, model=None, print_fn=None):
-    color = print_fn is None
-    print_fn = print_fn or typer.echo
-    results = asyncio.run(inspect_ur(config_path=config_path))
-    for result in results:
-        print_fn(format_check(result, color=color))
-    print_fn("")
-    print_fn(format_overall(results, label="Universal Robots", color=color))
+    with DoctorReporter(print_fn=print_fn) as reporter:
+        results = reporter.run_async(inspect_ur(config_path=config_path))
+        reporter.flush(results)
+        reporter.print_line("")
+        reporter.print_line(format_overall(results, label="Universal Robots", color=reporter.color))
     if any(r.status == "fail" for r in results):
         raise RuntimeError(
             "Universal Robots checks need attention. Correct the reported items and rerun "

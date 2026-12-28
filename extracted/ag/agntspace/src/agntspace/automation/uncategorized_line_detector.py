@@ -150,6 +150,9 @@ class UncategorizedLineDetector:
         if not self.enabled:
             report["disabled"] = True
             return report
+        if getattr(self._ledger, "privacy_withheld", False) is True:
+            # No scan, proposal or retirement may be inferred from withheld rows.
+            return {"skipped": "strictly_private", "proposals_written": 0}
         if self._ledger is None:
             report["error"] = "not_wired"
             return report

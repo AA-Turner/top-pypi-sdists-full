@@ -31,17 +31,17 @@ def create_file_arr(filename, ngroups, ntables, nrows):
 
     for k in range(ngroups):
         # Create the group
-        fileh.create_group("/", "group%04d" % k, "Group %d" % k)
+        fileh.create_group("/", f"group{k:04d}", f"Group {k}")
 
     fileh.close()
 
     # Now, create the arrays
     arr = np.arange(nrows)
     for k in range(ngroups):
-        fileh = tb.open_file(filename, mode="a", root_uep="group%04d" % k)
+        fileh = tb.open_file(filename, mode="a", root_uep=f"group{k:04d}")
         for j in range(ntables):
             # Create the array
-            fileh.create_array("/", "array%04d" % j, arr, "Array %d" % j)
+            fileh.create_array("/", f"array{j:04d}", arr, f"Array {j}")
         fileh.close()
 
     return (ngroups * ntables * nrows, 4)
@@ -51,13 +51,12 @@ def read_file_arr(filename, ngroups, recsize, verbose):
 
     rowsread = 0
     for ngroup in range(ngroups):
-        fileh = tb.open_file(filename, mode="r", root_uep="group%04d" % ngroup)
+        fileh = tb.open_file(filename, mode="r", root_uep=f"group{ngroup:04d}")
         # Get the group
         group = fileh.root
-        narrai = 0
         if verbose:
             print("Group ==>", group)
-        for arrai in fileh.list_nodes(group, "Array"):
+        for narrai, arrai in enumerate(fileh.list_nodes(group, "Array")):
             if verbose > 1:
                 print("Array ==>", arrai)
                 print("Rows in", arrai._v_pathname, ":", arrai.shape)
@@ -65,7 +64,6 @@ def read_file_arr(filename, ngroups, recsize, verbose):
             arr = arrai.read()
 
             rowsread += len(arr)
-            narrai += 1
 
         # Close the file (eventually destroy the extended type)
         fileh.close()
@@ -84,7 +82,7 @@ def create_file(
 
     for k in range(ngroups):
         # Create the group
-        group = fileh.create_group("/", "group%04d" % k, "Group %d" % k)
+        group = fileh.create_group("/", f"group{k:04d}", f"Group {k}")
 
     fileh.close()
 
@@ -95,7 +93,7 @@ def create_file(
 
     for k in range(ngroups):
         print("Filling tables in group:", k)
-        fileh = tb.open_file(filename, mode="a", root_uep="group%04d" % k)
+        fileh = tb.open_file(filename, mode="a", root_uep=f"group{k:04d}")
         # Get the group
         group = fileh.root
         for j in range(ntables):
@@ -103,9 +101,9 @@ def create_file(
             # table = fileh.create_table(group, 'table%04d'% j, Test,
             table = fileh.create_table(
                 group,
-                "table%04d" % j,
+                f"table{j:04d}",
                 TestDict,
-                "Table%04d" % j,
+                f"Table{j:04d}",
                 complevel,
                 complib,
                 nrows,
@@ -136,13 +134,13 @@ def read_file(filename, ngroups, recsize, verbose):
     buffersize = 0
     rowsread = 0
     for ngroup in range(ngroups):
-        fileh = tb.open_file(filename, mode="r", root_uep="group%04d" % ngroup)
+        fileh = tb.open_file(filename, mode="r", root_uep=f"group{ngroup:04d}")
         # Get the group
         group = fileh.root
-        ntable = 0
+
         if verbose:
             print("Group ==>", group)
-        for table in fileh.list_nodes(group, "Table"):
+        for ntable, table in enumerate(fileh.list_nodes(group, "Table")):
             rowsize = table.rowsize
             buffersize = table.rowsize * table.nrowsinbuf
             if verbose > 1:
@@ -161,15 +159,14 @@ def read_file(filename, ngroups, recsize, verbose):
                         assert row["nrow"] == nrow
                     except Exception:
                         print(
-                            "Error in group: %d, table: %d, row: %d"
-                            % (ngroup, ntable, nrow)
+                            f"Error in group: {ngroup}, table: {ntable}, "
+                            f"row: {nrow}"
                         )
                         print("Record ==>", row)
                     nrow += 1
 
             assert nrow == table.nrows
             rowsread += table.nrows
-            ntable += 1
 
         # Close the file (eventually destroy the extended type)
         fileh.close()
@@ -192,17 +189,15 @@ class TrackRefs:
         for o in obs:
             all_ = sys.getrefcount(o)
             t = type(o)
-            if verbose:
-                # if t == types.TupleType:
-                if isinstance(o, tb.Group):
-                    # if isinstance(o, MetaIsDescription):
-                    print("-->", o, "refs:", all_)
-                    refrs = gc.get_referrers(o)
-                    trefrs = []
-                    for refr in refrs:
-                        trefrs.append(type(refr))
-                    print("Referrers -->", refrs)
-                    print("Referrers types -->", trefrs)
+            if verbose and isinstance(o, tb.Group):
+                # if isinstance(o, MetaIsDescription):
+                print("-->", o, "refs:", all_)
+                refrs = gc.get_referrers(o)
+                trefrs = []
+                for refr in refrs:
+                    trefrs.append(type(refr))
+                print("Referrers -->", refrs)
+                print("Referrers types -->", trefrs)
             # if t == types.StringType: print "-->",o
             if t in type2count:
                 type2count[t] += 1
@@ -218,13 +213,13 @@ class TrackRefs:
                     type2all[t] - self.type2all.get(t, 0),
                     t,
                 )
-                for t in type2count.keys()
+                for t in type2count
             ]
         )
         ct.reverse()
         for delta1, delta2, t in ct:
             if delta1 or delta2:
-                print("%-55s %8d %8d" % (t, delta1, delta2))
+                print(f"{t:-55s} {delta1:8d} {delta2:8d}")
 
         self.type2count = type2count
         self.type2all = type2all
@@ -246,8 +241,7 @@ def dump_refs(preheat=10, iter1=10, iter2=10, *testargs):
     rc2 = sys.gettotalrefcount()
     track.update()
     print(
-        "Inc refs in function testMethod --> %5d" % (rc2 - rc1),
-        file=sys.stderr,
+        f"Inc refs in function testMethod --> {rc2 - rc1:5d}", file=sys.stderr
     )
     for i in range(iter2):
         test_method(*testargs)
@@ -257,13 +251,12 @@ def dump_refs(preheat=10, iter1=10, iter2=10, *testargs):
     rc3 = sys.gettotalrefcount()
 
     print(
-        "Inc refs in function testMethod --> %5d" % (rc3 - rc2),
-        file=sys.stderr,
+        f"Inc refs in function testMethod --> {rc3 - rc2:5d}", file=sys.stderr
     )
 
 
 def dump_garbage():
-    """show us waht the garbage is about."""
+    """Show us what the garbage is about."""
     # Force collection
     print("\nGARBAGE:")
     gc.collect()
@@ -296,9 +289,9 @@ def test_method(
         t1 = clock()
         cpu1 = cpuclock()
         if usearray:
-            (rowsw, rowsz) = create_file_arr(file, ngroups, ntables, nrows)
+            rowsw, rowsz = create_file_arr(file, ngroups, ntables, nrows)
         else:
-            (rowsw, rowsz) = create_file(
+            rowsw, rowsz = create_file(
                 file, ngroups, ntables, nrows, complevel, complib, recsize
             )
         t2 = clock()
@@ -317,11 +310,11 @@ def test_method(
         t1 = clock()
         cpu1 = cpuclock()
         if usearray:
-            (rowsr, rowsz, bufsz) = read_file_arr(
+            rowsr, rowsz, bufsz = read_file_arr(
                 file, ngroups, recsize, verbose
             )
         else:
-            (rowsr, rowsz, bufsz) = read_file(file, ngroups, recsize, verbose)
+            rowsr, rowsz, bufsz = read_file(file, ngroups, recsize, verbose)
         t2 = clock()
         cpu2 = cpuclock()
         treadrows = t2 - t1
@@ -443,7 +436,7 @@ if __name__ == "__main__":
         #                    ngroups, ntables, nrows)
         profile.run(
             "testMethod(file, usearray, testwrite, testread, "
-            + "complib, complevel, ngroups, ntables, nrows)"
+            "complib, complevel, ngroups, ntables, nrows)"
         )
 
     # Show the dirt

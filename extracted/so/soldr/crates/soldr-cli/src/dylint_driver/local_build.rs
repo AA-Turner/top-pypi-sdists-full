@@ -19,13 +19,12 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::core::{suppress_windows_console_window, SoldrError, SoldrPaths, TargetTriple};
+use crate::core::{SoldrError, SoldrPaths, TargetTriple};
 use crate::dylint_toolchain::DylintToolchainPlan;
-use crate::resolve_toolchain_binary_for_channel;
+use crate::fetch::DylintDriverVersion;
+use crate::toolchain_dir_name::path_toolchain_binary;
 
-use super::{
-    driver_root, dylint_toolchain_dirs, qualified_driver_channel, require_prebuilt_driver,
-};
+use super::{driver_root, qualified_driver_channel, require_prebuilt_driver};
 
 // ---------------------------------------------------------------------
 // Tier 2: cached local driver build (soldr#2349).
@@ -61,7 +60,7 @@ pub(super) struct DylintDriverBuildMarker {
     pub(super) compiler_release: String,
     pub(super) compiler_commit: String,
     pub(super) cargo_dylint_version: String,
-    pub(super) host_triple: String,
+    pub(super) host_triple: crate::core::TargetSpec,
 }
 
 pub(super) const DRIVER_BUILD_MARKER_SCHEMA_VERSION: u32 = 1;
@@ -142,7 +141,7 @@ pub(super) fn refuse_local_build_under_strict_trust() -> Result<(), SoldrError> 
 /// package carries a `rust-toolchain` file declaring these same two
 /// components and lets rustup's proxy auto-install them lazily. Soldr
 /// instead invokes the resolved toolchain's `cargo` binary directly
-/// (bypassing the rustup proxy, consistent with [`dylint_toolchain_dirs`]),
+/// (bypassing the rustup proxy, see [`driver_build_command`]),
 /// so that auto-install never fires; ensuring the components explicitly
 /// first is the direct replacement for it.
 pub(super) const DRIVER_BUILD_COMPONENTS: &[&str] = &["rustc-dev", "llvm-tools-preview"];
@@ -184,78 +183,252 @@ pub fn main() -> Result<()> {
 }
 "#;
 
-/// Compile the pinned `dylint_driver` crate from source into a temporary
-/// package, mirroring upstream cargo-dylint's own build recipe (see
-/// [`DRIVER_BUILD_COMPONENTS`] and [`DRIVER_BUILD_MAIN_RS`]), then install
-/// the result into `driver_dir` and return the installed path. The build
-/// keeps the temporary package directory alive for its whole duration so the
-/// freshly built binary can be copied out before the directory is dropped.
+/// Where the tier-2 local `dylint_driver` build materializes its crate and
+/// `target/` directory (`soldr#5466`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum DriverBuildWorkspaceKind {
+    /// Canonical shared work root (`/opt/forge-work/...`) when present and
+    /// writable, so dynamic runner slots share identical paths for `zccache`.
+    CanonicalForgeWork,
+    /// Deterministic directory under `SoldrPaths::root`, avoiding randomized
+    /// `/tmp/.tmpXXXXXX` paths that bust `zccache` on every run.
+    SoldrManaged,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct DriverBuildWorkspace {
+    pub(super) kind: DriverBuildWorkspaceKind,
+    pub(super) root: PathBuf,
+}
+
+const CANONICAL_FORGE_WORK_ROOT: &str = "/opt/forge-work";
+const SHARED_DRIVER_CACHE_METADATA_NAME: &str = "metadata.json";
+const SHARED_DRIVER_CACHE_PAYLOAD_NAME: &str = "dylint-driver-payload";
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub(super) struct SharedDriverCacheMetadata {
+    pub(super) marker: DylintDriverBuildMarker,
+    pub(super) sha256: String,
+}
+
+/// Outcome of probing the content-addressed shared local driver cache
+/// (`soldr#5466`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum SharedDriverCacheOutcome {
+    /// Cached driver binary matched both marker inputs and SHA-256 digest.
+    Hit { binary: PathBuf, sha256: String },
+    /// No matching cached entry exists for this input key.
+    Miss,
+    /// Cached payload bytes did not match the recorded SHA-256 digest.
+    Corrupt { expected: String, actual: String },
+}
+
+fn validate_path_segment(label: &str, value: &str) -> Result<(), SoldrError> {
+    if value.is_empty() || value.contains(['/', '\\']) || value.contains("..") {
+        return Err(SoldrError::Other(format!(
+            "invalid {label} path segment: {value:?}"
+        )));
+    }
+    Ok(())
+}
+
+/// Resolve the deterministic build workspace for tier-2 local `dylint_driver`
+/// builds (`soldr#5466`). Prefers `canonical_work_root` (e.g. `/opt/forge-work`)
+/// when it is an existing writable directory; otherwise uses a deterministic
+/// path under `paths.root/dylint/driver-build/`.
+pub(super) fn resolve_driver_build_workspace(
+    paths: &SoldrPaths,
+    canonical_work_root: Option<&Path>,
+    qualified_channel: &str,
+    cargo_dylint_version: &str,
+) -> Result<DriverBuildWorkspace, SoldrError> {
+    validate_path_segment("Dylint channel", qualified_channel)?;
+    validate_path_segment("Dylint driver version", cargo_dylint_version)?;
+    let segment = format!("v{cargo_dylint_version}-{qualified_channel}");
+    if let Some(root) = canonical_work_root.filter(|root| directory_is_writable(root)) {
+        return Ok(DriverBuildWorkspace {
+            kind: DriverBuildWorkspaceKind::CanonicalForgeWork,
+            root: root.join("soldr-dylint-driver-build").join(segment),
+        });
+    }
+    Ok(DriverBuildWorkspace {
+        kind: DriverBuildWorkspaceKind::SoldrManaged,
+        root: paths.root.join("dylint").join("driver-build").join(segment),
+    })
+}
+
+fn canonical_forge_work_root() -> Option<PathBuf> {
+    if crate::platform::host::facts::os() != crate::platform::host::facts::HostOs::Linux {
+        return None;
+    }
+    let candidate = PathBuf::from(CANONICAL_FORGE_WORK_ROOT);
+    directory_is_writable(&candidate).then_some(candidate)
+}
+
+fn directory_is_writable(dir: &Path) -> bool {
+    if !dir.is_dir() {
+        return false;
+    }
+    let probe = dir.join(format!(".soldr-write-probe-{}", std::process::id()));
+    match OpenOptions::new().create_new(true).write(true).open(&probe) {
+        Ok(_) => {
+            let _ = std::fs::remove_file(&probe);
+            true
+        }
+        Err(_) => false,
+    }
+}
+
+/// Deterministic SHA-256 cache key for a local driver build's full input identity.
+pub(super) fn driver_cache_key(marker: &DylintDriverBuildMarker) -> String {
+    let mut hasher = kernal_api::hash::Sha256Hasher::new();
+    hasher.update(b"soldr-dylint-driver-cache-v1\0");
+    hasher.update(marker.schema_version.to_le_bytes());
+    for field in [
+        marker.channel.as_str(),
+        marker.compiler_release.as_str(),
+        marker.compiler_commit.as_str(),
+        marker.cargo_dylint_version.as_str(),
+        marker.host_triple.as_str(),
+    ] {
+        hasher.update(field.as_bytes());
+        hasher.update([0]);
+    }
+    hasher.finalize().to_hex()
+}
+
+pub(super) fn shared_driver_cache_dir(
+    paths: &SoldrPaths,
+    node_cache_root: Option<&Path>,
+    cache_key: &str,
+) -> PathBuf {
+    let base = node_cache_root.unwrap_or(paths.cache.as_path());
+    base.join("dylint-drivers").join(cache_key)
+}
+
+/// Probe `cache_dir` for a previously built driver matching `expected_marker`
+/// and verify its SHA-256 digest fail-closed.
+pub(super) fn probe_shared_driver_cache(
+    cache_dir: &Path,
+    expected_marker: &DylintDriverBuildMarker,
+) -> SharedDriverCacheOutcome {
+    let metadata_path = cache_dir.join(SHARED_DRIVER_CACHE_METADATA_NAME);
+    let payload_path = cache_dir.join(SHARED_DRIVER_CACHE_PAYLOAD_NAME);
+    let Ok(meta_bytes) = std::fs::read(&metadata_path) else {
+        return SharedDriverCacheOutcome::Miss;
+    };
+    let Ok(metadata) = serde_json::from_slice::<SharedDriverCacheMetadata>(&meta_bytes) else {
+        return SharedDriverCacheOutcome::Miss;
+    };
+    if metadata.marker != *expected_marker {
+        return SharedDriverCacheOutcome::Miss;
+    }
+    let Ok(payload_bytes) = std::fs::read(&payload_path) else {
+        return SharedDriverCacheOutcome::Miss;
+    };
+    let actual = crate::fetch::sha256_of(&payload_bytes);
+    if actual != metadata.sha256 {
+        return SharedDriverCacheOutcome::Corrupt {
+            expected: metadata.sha256,
+            actual,
+        };
+    }
+    SharedDriverCacheOutcome::Hit {
+        binary: payload_path,
+        sha256: actual,
+    }
+}
+
+/// Atomically publish a verified local driver binary and its SHA-256 metadata
+/// into `cache_dir` so subsequent runs / slots reuse it without recompiling.
+pub(super) fn publish_shared_driver_cache(
+    cache_dir: &Path,
+    marker: &DylintDriverBuildMarker,
+    built_binary: &Path,
+) -> Result<String, SoldrError> {
+    std::fs::create_dir_all(cache_dir)?;
+    let bytes = std::fs::read(built_binary)?;
+    let sha256 = crate::fetch::sha256_of(&bytes);
+    let payload_path = cache_dir.join(SHARED_DRIVER_CACHE_PAYLOAD_NAME);
+    install_driver_file_atomically(cache_dir, &payload_path, |tmp| std::fs::write(tmp, &bytes))?;
+    let metadata = SharedDriverCacheMetadata {
+        marker: marker.clone(),
+        sha256: sha256.clone(),
+    };
+    let meta_bytes = serde_json::to_vec(&metadata).map_err(|error| {
+        SoldrError::Other(format!(
+            "shared driver cache metadata encoding failed: {error}"
+        ))
+    })?;
+    let metadata_path = cache_dir.join(SHARED_DRIVER_CACHE_METADATA_NAME);
+    let tmp_meta = cache_dir.join(format!(
+        ".{SHARED_DRIVER_CACHE_METADATA_NAME}.tmp-{}",
+        std::process::id()
+    ));
+    std::fs::write(&tmp_meta, meta_bytes)?;
+    replace_installed_file(&tmp_meta, &metadata_path, |from, to| {
+        std::fs::rename(from, to)
+    })?;
+    Ok(sha256)
+}
+
+fn write_if_changed(path: &Path, content: &str) -> std::io::Result<()> {
+    if std::fs::read_to_string(path).ok().as_deref() == Some(content) {
+        return Ok(());
+    }
+    std::fs::write(path, content)
+}
+
+/// Compile the pinned `dylint_driver` crate from source in a deterministic
+/// workspace (soldr#5466), mirroring upstream cargo-dylint's own build recipe
+/// (see [`DRIVER_BUILD_COMPONENTS`] and [`DRIVER_BUILD_MAIN_RS`]), then install
+/// the result into `driver_dir` and return the installed path.
 fn build_and_install_driver_from_source(
     plan: &DylintToolchainPlan,
+    paths: &SoldrPaths,
     driver_dir: &Path,
     qualified_channel: &str,
     cargo_dylint_version: &str,
 ) -> Result<PathBuf, SoldrError> {
-    for component in DRIVER_BUILD_COMPONENTS {
-        let code = crate::toolchain::rustup_component_add(&plan.channel, component)?;
-        if code != 0 {
-            return Err(SoldrError::Other(format!(
-                "local Dylint driver build: `rustup component add --toolchain {} {component}` \
-                 exited with {code}",
-                plan.channel,
-            )));
-        }
-    }
-
-    let tempdir = kernal_api::fs::TemporaryDirectory::new()
-        .map_err(|error| SoldrError::Other(format!("driver build tempdir failed: {error}")))?;
-    let package = tempdir.path();
-    std::fs::write(
-        package.join("Cargo.toml"),
-        driver_build_cargo_toml(cargo_dylint_version),
+    let home = std::path::absolute(crate::dylint_rustup_home::dylint_rustup_home()?)?;
+    crate::toolchain_funnel::with_home_lock_at(
+        &home,
+        &format!("add Dylint driver build components for {}", plan.channel),
+        |guard| {
+            for component in DRIVER_BUILD_COMPONENTS {
+                let code = crate::toolchain_lower::rustup_component_add_for_dylint(
+                    guard,
+                    &plan.channel,
+                    component,
+                )?;
+                if code != 0 {
+                    return Err(SoldrError::Other(format!(
+                        "local Dylint driver build: `rustup component add --toolchain {} {component}` \
+                         exited with {code}",
+                        plan.channel,
+                    )));
+                }
+            }
+            Ok(())
+        },
     )?;
+
+    let workspace = resolve_driver_build_workspace(
+        paths,
+        canonical_forge_work_root().as_deref(),
+        qualified_channel,
+        cargo_dylint_version,
+    )?;
+    let package = workspace.root.as_path();
     let src = package.join("src");
     std::fs::create_dir_all(&src)?;
-    std::fs::write(src.join("main.rs"), DRIVER_BUILD_MAIN_RS)?;
+    write_if_changed(
+        &package.join("Cargo.toml"),
+        &driver_build_cargo_toml(cargo_dylint_version),
+    )?;
+    write_if_changed(&src.join("main.rs"), DRIVER_BUILD_MAIN_RS)?;
 
-    let cargo = resolve_toolchain_binary_for_channel("cargo", Some(&plan.channel))?;
-    let (_, toolchain_root) = dylint_toolchain_dirs(plan)?;
-
-    let mut command = std::process::Command::new(&cargo);
-    command.arg("build").current_dir(package);
-    crate::binaries::apply_resolved_toolchain_homes(&mut command, &cargo);
-    crate::binaries::apply_managed_cargo_home_if_available(&mut command);
-    // This build must never re-enter Soldr's own rustc wrapper: a wrapper
-    // inherited from an ambient `soldr cargo` session would route this
-    // build's rustc invocations back through `wrapper.rs`, and
-    // `nested_dylint_driver_build` refuses exactly this crate name unless
-    // the tier-3 opt-in is set (soldr#2432/#2484). This build *is* the
-    // sanctioned, cached, one-time source build that opt-in exists to gate
-    // — it does not need to pass through that guard a second time, so it
-    // runs outside the wrapper entirely rather than setting the opt-in
-    // globally, which would also loosen unrelated nested builds elsewhere
-    // in the same process.
-    crate::wrapper_identity::remove_owned_rustc_wrapper(&mut command);
-    command.env_remove_key(crate::core::EnvKey::RustcWorkspaceWrapper);
-    let rustc = resolve_toolchain_binary_for_channel("rustc", Some(&plan.channel))?;
-    pin_driver_build_toolchain(&mut command, qualified_channel, &rustc);
-    // Unix only: bake the *local* toolchain's lib directory into the
-    // driver's rpath, mirroring upstream's own `-C link-args=-Wl,-rpath,...`
-    // RUSTFLAGS. Unlike the catalogue-fetched driver — built on a CI machine
-    // whose rustup layout the install host does not share (soldr#2634) —
-    // this binary is built and run on the same host, so the rpath is
-    // correct by construction. `install_local_driver` additionally wraps it
-    // in the same loader-env script the catalogue path uses, so a
-    // `RUSTUP_HOME` relocated between build and run is still covered.
-    // Skipped on Windows: DLL resolution there is PATH-based rather than
-    // rpath-based, and MSVC's linker does not accept GNU `-Wl,` syntax.
-    let rpath = toolchain_root.join("lib");
-    let rpath = (crate::platform::host::facts::os()
-        != crate::platform::host::facts::HostOs::Windows)
-        .then_some(rpath.as_path());
-    crate::dylint_toolchain::apply_driver_build_rustflags(&mut command, rpath);
-    suppress_windows_console_window(&mut command);
-
+    let mut command = driver_build_command(&home, plan, qualified_channel, package)?;
     let status = crate::exit_guard::run_child_command(
         &mut command,
         &format!("dylint driver build for {}", plan.channel),
@@ -281,6 +454,96 @@ fn build_and_install_driver_from_source(
     }
     install_local_driver(&built, driver_dir, qualified_channel)
 }
+
+fn driver_build_command(
+    home: &Path,
+    plan: &DylintToolchainPlan,
+    qualified_channel: &str,
+    package: &Path,
+) -> Result<std::process::Command, SoldrError> {
+    // The ordinary resolver honors SOLDR_REAL_* even for explicit channels.
+    // Select both binaries and the rpath from the provisioned nightly instead;
+    // clearing the child's overrides alone would be too late (#5068).
+    if qualified_channel.contains(['/', '\\']) {
+        return Err(SoldrError::Other(format!(
+            "invalid Dylint channel: {qualified_channel}"
+        )));
+    }
+    let toolchains = home.join("toolchains");
+    let mut toolchain_root = toolchains.join(qualified_channel);
+    // A stamped lower may have been linked under the bare channel name.
+    let bare = toolchains.join(&plan.channel);
+    if !toolchain_root.is_dir()
+        && bare
+            .join(crate::core::scope::LOWER_TOOLCHAIN_STAMP)
+            .is_file()
+    {
+        toolchain_root = bare;
+    }
+    let cargo = path_toolchain_binary(&toolchain_root, "cargo")?;
+    let rustc = path_toolchain_binary(&toolchain_root, "rustc")?;
+
+    // Clear ambient wrappers. In a managed lint invocation this sanctioned
+    // source build uses Soldr's own wrapper and permits driver compilation
+    // only in this Cargo child's environment (soldr#2432/#2484/#4218).
+    let lint_wrapper = if crate::core::flag(crate::core::lint_priority::ENV) {
+        Some(crate::binaries::rustc_wrapper_shim_binary(
+            &SoldrPaths::new()?,
+        )?)
+    } else {
+        None
+    };
+    let wrapper_action = match &lint_wrapper {
+        Some(wrapper) => crate::core::WrapperEnvAction::SetOwned {
+            wrapper: wrapper.as_os_str(),
+            origin: crate::core::WrapperOrigin::SoldrManaged,
+        },
+        None => crate::core::WrapperEnvAction::RemoveOwned,
+    };
+    let mut command =
+        crate::core::tools::cargo::Cargo::with_options(crate::core::tools::cargo::CargoOptions {
+            executable: crate::core::tools::cargo::CargoExecutable::Path(&cargo),
+            env_kind: crate::core::tools::cargo::CargoEnvKind::ChildCargo {
+                wrapper: wrapper_action,
+                scrub_cache_lifecycle: true,
+            },
+            working_dir: Some(package),
+            ..crate::core::tools::cargo::CargoOptions::default()
+        })
+        .render_request(crate::core::tools::cargo::CargoRequest::Build(
+            crate::core::tools::cargo::BuildRequest::default(),
+        ));
+    if lint_wrapper.is_some() {
+        command.env_key(crate::core::EnvKey::SoldrAllowDylintDriverBuild, "1");
+    }
+    crate::binaries::apply_resolved_toolchain_homes(&mut command, &cargo);
+    crate::binaries::apply_managed_cargo_home_if_available(&mut command);
+    command
+        .env_key(crate::core::EnvKey::RustupHome, home)
+        .env_remove_key(crate::core::EnvKey::SoldrRealCargo)
+        .env_remove_key(crate::core::EnvKey::SoldrRealRustc);
+    pin_driver_build_toolchain(&mut command, qualified_channel, &rustc);
+    // Unix only: bake the *local* toolchain's lib directory into the
+    // driver's rpath, mirroring upstream's own `-C link-args=-Wl,-rpath,...`
+    // RUSTFLAGS. Unlike the catalogue-fetched driver — built on a CI machine
+    // whose rustup layout the install host does not share (soldr#2634) —
+    // this binary is built and run on the same host, so the rpath is
+    // correct by construction. `install_local_driver` additionally wraps it
+    // in the same loader-env script the catalogue path uses, so a
+    // `RUSTUP_HOME` relocated between build and run is still covered.
+    // Skipped on Windows: DLL resolution there is PATH-based rather than
+    // rpath-based, and MSVC's linker does not accept GNU `-Wl,` syntax.
+    let rpath = toolchain_root.join("lib");
+    let rpath = (crate::platform::host::facts::os()
+        != crate::platform::host::facts::HostOs::Windows)
+        .then_some(rpath.as_path());
+    crate::dylint_toolchain::apply_driver_build_rustflags(&mut command, rpath);
+    Ok(command)
+}
+
+#[cfg(test)]
+#[path = "local_build_tests.rs"]
+mod tests;
 
 /// Pin the driver build to the host-qualified nightly (soldr#4002,
 /// gh-runner#488). The resolved `cargo` is the nightly's own binary, but it
@@ -415,6 +678,30 @@ exec "$dir/dylint-driver-real" "$@"
     )
 }
 
+/// Refuse, in milliseconds instead of after minutes of compiling, a source
+/// build that cannot succeed: Dylint 6.2.x and older check out rust-clippy at
+/// `master` in `dylint_driver`'s build script, and rust-clippy's default
+/// branch is now `main`, so the build dies with "`revparse_ext` failed for
+/// `master`" for every nightly since 2025-05-14 (gh-runner remote gate on
+/// dell-jw22zc3, 2026-12-19). Upgrading soldr is the only fix.
+pub(super) fn refuse_unbuildable_driver_source(
+    plan: &DylintToolchainPlan,
+    version: DylintDriverVersion,
+) -> Result<(), SoldrError> {
+    if version.source_buildable_for(&plan.channel) {
+        return Ok(());
+    }
+    Err(SoldrError::Other(format!(
+        "refused: dylint_driver v{version} cannot be built from source for {channel}. Its build \
+         script checks out rust-clippy at `master`, which no longer exists (rust-clippy's \
+         default branch is `main`; Dylint v{first} and later use it). Upgrade soldr to one \
+         that pins cargo-dylint v{first} or later, or point DYLINT_DRIVER_PATH at a directory \
+         holding a v{version} driver for {channel}.",
+        channel = plan.channel,
+        first = DylintDriverVersion::FIRST_SOURCE_BUILDABLE,
+    )))
+}
+
 /// The marker this exact `(plan, cargo_dylint_version, host)` combination
 /// must match for a cached build to be reused.
 pub(super) fn local_driver_build_marker(
@@ -428,7 +715,7 @@ pub(super) fn local_driver_build_marker(
         compiler_release: plan.compiler_release.clone(),
         compiler_commit: plan.compiler_commit.clone(),
         cargo_dylint_version: cargo_dylint_version.to_string(),
-        host_triple: host_triple.to_string(),
+        host_triple: crate::core::TargetSpec::from_stored(host_triple),
     }
 }
 
@@ -498,7 +785,7 @@ pub(super) fn driver_build_satisfied(
 pub(super) fn ensure_local_driver_build(
     plan: &DylintToolchainPlan,
     paths: &SoldrPaths,
-    cargo_dylint_version: &str,
+    version: DylintDriverVersion,
 ) -> Result<(), SoldrError> {
     if !local_driver_build_fallback_enabled() {
         return Err(SoldrError::Other(format!(
@@ -506,9 +793,12 @@ pub(super) fn ensure_local_driver_build(
         )));
     }
     refuse_local_build_under_strict_trust()?;
+    refuse_unbuildable_driver_source(plan, version)?;
 
+    let cargo_dylint_version = version.to_string();
+    let cargo_dylint_version = cargo_dylint_version.as_str();
     let qualified_channel = qualified_driver_channel(plan)?;
-    let driver_dir = driver_root(paths).join(&qualified_channel);
+    let driver_dir = driver_root(paths, version).toolchain_dir(&qualified_channel);
     let host_triple = TargetTriple::host()?.triple();
     let marker = local_driver_build_marker(plan, cargo_dylint_version, &host_triple);
 
@@ -525,6 +815,32 @@ pub(super) fn ensure_local_driver_build(
         return Ok(());
     }
 
+    let cache_key = driver_cache_key(&marker);
+    let node_cache_root = crate::cache_lib::forge_node_zccache_dir();
+    let shared_cache_dir = shared_driver_cache_dir(paths, node_cache_root.as_deref(), &cache_key);
+    match probe_shared_driver_cache(&shared_cache_dir, &marker) {
+        SharedDriverCacheOutcome::Hit { binary, sha256 } => {
+            if install_local_driver(&binary, &driver_dir, &qualified_channel).is_ok()
+                && require_prebuilt_driver(plan, paths).is_ok()
+            {
+                write_driver_build_marker(&driver_dir.join(DRIVER_BUILD_MARKER_NAME), &marker)?;
+                eprintln!(
+                    "soldr: reused cached local dylint-driver v{cargo_dylint_version} \
+                     {qualified_channel} sha256={sha256}"
+                );
+                return Ok(());
+            }
+        }
+        SharedDriverCacheOutcome::Corrupt { expected, actual } => {
+            eprintln!(
+                "soldr: warning: shared dylint-driver cache corrupt at {} \
+                 (expected sha256={expected}, actual={actual}); rebuilding locally",
+                shared_cache_dir.display()
+            );
+        }
+        SharedDriverCacheOutcome::Miss => {}
+    }
+
     eprintln!(
         "soldr: no catalogued Dylint driver for {qualified_channel}; building dylint_driver \
          v{cargo_dylint_version} locally for {} (installs rustc-dev; happens at most once per \
@@ -534,6 +850,7 @@ pub(super) fn ensure_local_driver_build(
 
     build_and_install_driver_from_source(
         plan,
+        paths,
         &driver_dir,
         &qualified_channel,
         cargo_dylint_version,
@@ -552,6 +869,12 @@ pub(super) fn ensure_local_driver_build(
         } else {
             driver_dir.join("dylint-driver-real")
         };
+    if let Err(error) = publish_shared_driver_cache(&shared_cache_dir, &marker, &payload) {
+        eprintln!(
+            "soldr: warning: failed to publish local dylint-driver to shared cache {}: {error}",
+            shared_cache_dir.display()
+        );
+    }
     match std::fs::read(&payload) {
         Ok(bytes) => eprintln!(
             "soldr: trust: unverified dylint-driver v{cargo_dylint_version} local-build \

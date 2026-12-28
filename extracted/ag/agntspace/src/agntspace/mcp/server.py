@@ -192,6 +192,18 @@ def create_mcp_server(
             TextContent(type="text", text=json.dumps(result, indent=2, default=str)),
         ])
 
+    def _visible(path: str) -> bool:
+        from agntspace.security.contract import ContractEnforcer
+        from agntspace.security.vault_privacy import strict_enabled
+
+        gate = getattr(tool_executor, "_contract", None)
+        if not isinstance(gate, ContractEnforcer):
+            # A server with no backing Vault can advertise its static descriptors.
+            return vault_reader is None and vault_path is None
+        if path.casefold().endswith("contract.md") and strict_enabled(gate.rules):
+            return False
+        return not any(gate.is_under_gated_dir(p) for p in (path, f"system/identity/{path}"))
+
     async def _collect_resources() -> list[Resource]:
         """List vault identity files as MCP resources."""
         resources = [
@@ -244,7 +256,7 @@ def create_mcp_server(
                             name=f"KB: {kb.name} (schema)",
                             mimeType="text/markdown",
                         ))
-        return resources
+        return [r for r in resources if _visible(str(r.uri).removeprefix("agntspace://vault/"))]
 
     async def _on_list_resources(
         _ctx: Any, _params: PaginatedRequestParams | None,
@@ -254,7 +266,9 @@ def create_mcp_server(
     async def _read_resource_text(uri: str) -> str:
         """Read a vault file as MCP resource."""
         # Parse uri: agntspace://vault/path
-        path = str(uri).replace("agntspace://vault/", "")
+        path = str(uri).removeprefix("agntspace://vault/")
+        if not _visible(path) or uri not in {str(r.uri) for r in await _collect_resources()}:
+            return "Error: resource unavailable"
         _reader = vault_reader
         _vpath = vault_path
         if _reader:

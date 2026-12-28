@@ -13,6 +13,7 @@ import socket
 import weakref
 
 from probe.sdk import errors
+from probe.sdk.hardware.checkpoint_disk import CHECKPOINT_DISK_KEY, CheckpointDisk
 from probe.sdk.hardware.grid import HW_STEP_SECONDS
 from probe.sdk.hardware.mappings import MappingPack
 from probe.sdk.hardware.hardware import HwMonitor, take_collector_lock
@@ -153,15 +154,11 @@ def _emit_for(client, run_handle):
     (`maybe_start` also stops the collector then)."""
     from probe.models import MetricPointIn  # stable import seam over _generated
 
-    handle_ref = weakref.ref(run_handle)
-    path = path_for(WriteOp.METRICS, run_handle.id)
+    send = _make_sender(client, run_handle)
 
     def emit(points) -> None:
-        handle = handle_ref()
-        if handle is None:
-            return
-        body = {
-            "points": [
+        send(
+            [
                 MetricPointIn(
                     key=p.key,
                     kind="hardware",
@@ -170,17 +167,52 @@ def _emit_for(client, run_handle):
                     wall_clock=_iso(p.step),
                     dimensions=p.coords or None,
                     agg=p.agg,
-                ).model_dump(mode="json", exclude_none=True)
+                )
                 for p in points
             ]
-        }
+        )
+
+    return emit
+
+
+def _make_sender(client, run_handle):
+    """Sends hardware points to the run, held weakly (`_emit_for`)."""
+    handle_ref = weakref.ref(run_handle)
+    path = path_for(WriteOp.METRICS, run_handle.id)
+
+    def send(points) -> None:
+        handle = handle_ref()
+        if handle is None:
+            return
+        body = {"points": [point.model_dump(mode="json", exclude_none=True) for point in points]}
         # The writer fence every metric op carries (0185), read at EMIT time: a reopen moves the handle to a new epoch mid-run.
         body = handle._stamp_writer(body)
         del handle
         if not _write_to_run(client, "POST", path, body):
             logger.debug("hw: journal refused %d hardware points; dropped", len(points))
 
-    return emit
+    return send
+
+
+def watch_checkpoint_disk(client, run_handle, should_collect: bool | None) -> None:
+    """Every checkpoint this handle records also records its disk's free space (`checkpoint_disk.py`). For a handle in
+    the run's own job, collector or not: the rank that saves is often not the one that samples. An import's or the
+    CLI's handle has none, as its disk is not the run's. Never raises."""
+    try:
+        if not hw_enabled(should_collect):
+            return
+        from probe.models import MetricPointIn
+
+        send, host = _make_sender(client, run_handle), socket.gethostname()
+
+        def emit(free_bytes: float, coords: dict, wall_clock: str) -> None:
+            # No step: each save is its own point, where the collector's one-minute grid keeps the first of a minute.
+            send([MetricPointIn(key=CHECKPOINT_DISK_KEY, kind="hardware", value=free_bytes, wall_clock=wall_clock,
+                                dimensions={"host": host, **coords}, agg="min")])  # fmt: skip
+
+        run_handle._checkpoint_disk = CheckpointDisk(emit)
+    except Exception:  # noqa: BLE001 -- a warning's data never touches the run
+        logger.debug("hw: checkpoint disk not watched", exc_info=True)
 
 
 def _iso(step: int) -> str:

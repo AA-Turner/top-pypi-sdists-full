@@ -78,6 +78,12 @@ pub const MAX_KITTY_IMAGES: usize = 4096;
 /// cap: Distinct kitty virtual placements retained from escape payloads.
 pub const MAX_VIRTUAL_PLACEMENTS: usize = 4096;
 
+#[cfg(test)]
+thread_local! {
+    /// Full image decodes `decode_bounded_rgba` started on this thread.
+    pub(crate) static IMAGE_DECODES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Decode an encoded image (PNG, JPEG, GIF, ...) to RGBA under the shared
 /// size caps, rejecting oversized images from the header before any pixel
 /// buffer is allocated (SEC-002).
@@ -85,9 +91,16 @@ pub const MAX_VIRTUAL_PLACEMENTS: usize = 4096;
 /// The declared dimensions are probed first and refused when either axis
 /// exceeds [`MAX_IMAGE_DIMENSION`] or the product exceeds
 /// [`MAX_IMAGE_PIXELS`]; the decoder's own allocation ceiling is then held
-/// to the same `MAX_IMAGE_PIXELS * 4` bytes, so a bomb whose header lies
-/// still cannot drive the image crate's 512 MiB default.
-pub(crate) fn decode_bounded_rgba(data: &[u8]) -> Result<image::RgbaImage, GraphicsError> {
+/// to 16 bytes per declared pixel plus 1 MiB, at most `MAX_IMAGE_PIXELS * 4`,
+/// so a bomb whose header lies (a GIF frame larger than its screen) cannot
+/// drive the image crate's 512 MiB default.
+///
+/// With a `budget`, the declared pixels are spent from its decode allowance
+/// before the decode, and an image the allowance cannot pay for is refused.
+pub(crate) fn decode_bounded_rgba(
+    data: &[u8],
+    budget: Option<&OutputMemoryBudget>,
+) -> Result<image::RgbaImage, GraphicsError> {
     let limits = || {
         let mut limits = image::Limits::default();
         limits.max_image_width = Some(MAX_IMAGE_DIMENSION as u32);
@@ -119,10 +132,38 @@ pub(crate) fn decode_bounded_rgba(data: &[u8]) -> Result<image::RgbaImage, Graph
         return Err(GraphicsError::ImageTooLarge(pixels, MAX_IMAGE_PIXELS));
     }
 
-    let img = reader()?
+    spend_decode_allowance(budget, pixels)?;
+
+    #[cfg(test)]
+    IMAGE_DECODES.set(IMAGE_DECODES.get() + 1);
+    let mut reader = reader()?;
+    let mut bounded = limits();
+    bounded.max_alloc = Some(((pixels * 16 + (1 << 20)).min(MAX_IMAGE_PIXELS * 4)) as u64);
+    reader.limits(bounded);
+    let img = reader
         .decode()
         .map_err(|e| GraphicsError::ImageError(e.to_string()))?;
     Ok(img.to_rgba8())
+}
+
+/// Base64 as image protocols accept it: padded or not, and whatever the bits
+/// past the last byte hold (chafa sets them), as kitty does.
+pub(crate) const IMAGE_BASE64: base64::engine::GeneralPurpose = base64::engine::GeneralPurpose::new(
+    &base64::alphabet::STANDARD,
+    base64::engine::GeneralPurposeConfig::new()
+        .with_decode_allow_trailing_bits(true)
+        .with_decode_padding_mode(base64::engine::DecodePaddingMode::Indifferent),
+);
+
+/// Spend `pixels` of decoded image from the budget's allowance, or refuse.
+pub(crate) fn spend_decode_allowance(
+    budget: Option<&OutputMemoryBudget>,
+    pixels: usize,
+) -> Result<(), GraphicsError> {
+    match budget.map(|budget| budget.spend_pixels(pixels)) {
+        Some(Err(left)) => Err(GraphicsError::ImageTooLarge(pixels, left)),
+        _ => Ok(()),
+    }
 }
 
 /// Image display mode for rendering
@@ -799,6 +840,13 @@ pub struct GraphicsStore {
     /// the only ones scrolling and erasing touch
     active_buffer: PlacementBuffer,
 
+    /// Per placement, the index of the ancestor it follows. Built when a
+    /// scroll finds the placements reshaped; empty when none is relative.
+    roots: Vec<Option<usize>>,
+
+    /// Kept allocation for [`Self::take_root_rows`].
+    root_rows: Vec<Option<usize>>,
+
     /// Virtual placements - prototypes for Unicode placeholder images
     /// Key is (image_id, placement_id)
     virtual_placements: HashMap<(u32, u32), TerminalGraphic>,
@@ -828,6 +876,10 @@ pub struct GraphicsStore {
     /// How often the relative placements were gone through
     #[cfg(test)]
     relative_passes: usize,
+
+    /// How often the families were indexed
+    #[cfg(test)]
+    link_builds: usize,
 
     /// Pixel bytes retained by `shared_images` plus `animations`, counted
     /// once per buffer (a frame sharing its image's `Arc` is not re-counted)
@@ -867,6 +919,11 @@ impl GraphicsStore {
             limits,
             ..Default::default()
         }
+    }
+
+    /// The budget untrusted output is charged to, when one is attached.
+    pub(crate) fn shared_budget(&self) -> Option<std::sync::Arc<OutputMemoryBudget>> {
+        self.shared_budget.clone()
     }
 
     /// Attach the shared aggregate untrusted-output budget (ENH-062).
@@ -977,7 +1034,8 @@ impl GraphicsStore {
     fn retain_placements(&mut self, mut keep: impl FnMut(&mut TerminalGraphic) -> bool) {
         self.settle_ledger();
         let ledger = &mut self.ledger;
-        let placements = self.placements.recorded();
+        // `keep` may move a placement but not rename it.
+        let placements = self.placements.moved();
         let before = placements.len();
         placements.retain_mut(|g| {
             let kept = keep(g);
@@ -987,6 +1045,7 @@ impl GraphicsStore {
             kept
         });
         if placements.len() < before {
+            self.placements.reshaped = true;
             self.sync_shared_budget();
             self.settle_relatives();
         }
@@ -1907,12 +1966,14 @@ impl GraphicsStore {
     ) {
         let mut to_scrollback = Vec::new();
         let mut removed = false;
-        let mut moved = false;
-        let roots = self.follower_roots(only, top, bottom);
+        let roots = self.take_root_rows();
+        let mut at = 0;
 
         self.settle_ledger();
         let ledger = &mut self.ledger;
-        self.placements.recorded().retain_mut(|g| {
+        self.placements.moved().retain_mut(|g| {
+            let follows = roots.get(at).copied().flatten();
+            at += 1;
             if g.placement.buffer != only {
                 return true;
             }
@@ -1921,11 +1982,9 @@ impl GraphicsStore {
             let graphic_bottom = graphic_row + graphic_height_in_rows;
 
             let within = |row: usize| row >= top && row <= bottom;
-            let follows = roots.get(&g.id).copied();
             // Check if the graphic, or the parent it follows, is within the
             // scroll region
             if follows.map_or(graphic_bottom > top && within(graphic_row), within) {
-                moved = true;
                 // Rows move up to the region's top margin, then the image
                 // is cut from its top, as its text leaves there.
                 // A child keeps its offset from a parent that leaves.
@@ -1971,10 +2030,11 @@ impl GraphicsStore {
             self.ledger.place(&g.pixels);
             self.scrollback.recorded().push(g);
         }
+        self.root_rows = roots;
         if removed {
+            self.placements.reshaped = true;
             self.sync_shared_budget();
-        }
-        if moved {
+            // Only a removal can part a family: the rest moved together.
             self.settle_relatives();
         }
     }
@@ -1983,25 +2043,33 @@ impl GraphicsStore {
     /// passes the bottom margin is dropped with it.
     pub fn adjust_for_scroll_down(&mut self, lines: usize, top: usize, bottom: usize) {
         let screen = self.active_buffer;
-        // A child stays for its parent to take along.
-        let roots = self.follower_roots(screen, top, bottom);
-        let mut moved = false;
+        let roots = self.take_root_rows();
+        let within = |row: usize| row >= top && row <= bottom;
+        let mut at = 0;
         self.retain_placements(|g| {
+            let follows = roots.get(at).copied().flatten();
+            at += 1;
             let row = g.position.1;
-            if g.placement.buffer != screen
-                || row < top
-                || row > bottom
-                || roots.contains_key(&g.id)
-            {
+            if g.placement.buffer != screen {
                 return true;
             }
-            moved = true;
+            if let Some(root) = follows {
+                // With its parent, so it gives back cut rows first. One
+                // whose parent leaves stays, for the settle to judge.
+                if within(root) && root.saturating_add(lines) <= bottom {
+                    let uncut = g.scroll_offset_rows.min(lines);
+                    g.scroll_offset_rows -= uncut;
+                    g.position.1 = row.saturating_add(lines - uncut);
+                }
+                return true;
+            }
+            if !within(row) {
+                return true;
+            }
             g.position.1 = row.saturating_add(lines);
             g.position.1 <= bottom
         });
-        if moved {
-            self.settle_relatives();
-        }
+        self.root_rows = roots;
     }
 
     // --- Scrollback ---

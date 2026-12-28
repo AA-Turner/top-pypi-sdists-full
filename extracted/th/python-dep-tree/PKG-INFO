@@ -1,6 +1,6 @@
-Metadata-Version: 2.4
+Metadata-Version: 2.1
 Name: python-dep-tree
-Version: 0.26.2
+Version: 0.28.0
 Summary: Python wrapper for Dep Tree https://github.com/gabotechs/dep-tree
 Author: gabotechs
 Author-email: gb.mt.me@gmail.com
@@ -12,9 +12,6 @@ Classifier: Programming Language :: Python :: 3.9
 Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
-Classifier: Programming Language :: Python :: 3.13
-Classifier: Programming Language :: Python :: 3.14
-Classifier: Programming Language :: Python :: 3.15
 Description-Content-Type: text/markdown
 
 # Python Dep Tree

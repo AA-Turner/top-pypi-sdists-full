@@ -19,11 +19,13 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from numbers import Real
+from numbers import Integral, Real
 from pathlib import Path
 from typing import Any
+
+import yaml
 
 from .mhc_allele_status import normalize_mhc_allele_name
 from .version import __version__
@@ -199,8 +201,50 @@ class TumorBoardOverrides:
         }
 
 
+def normalize_report_payload(value: Any) -> Any:
+    """Recursively normalize a tumor board report payload into YAML/JSON-safe primitives.
+
+    Converts ``Mapping`` subclasses (such as ``OrderedDict`` from deserialized
+    replay metadata) into plain ``dict`` objects preserving key order,
+    ``tuple``/``set``/``frozenset`` into ``list``, 0-d NumPy scalars into
+    Python primitives, string/integer enums into plain ``str``/``int``, and
+    non-finite floats into ``None``.
+    """
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        return bool(value)
+    if isinstance(value, str):
+        return value if type(value) is str else str(value)
+    if hasattr(value, "item") and getattr(value, "ndim", None) == 0:
+        return normalize_report_payload(value.item())
+    if isinstance(value, Integral):
+        return int(value)
+    if isinstance(value, Real):
+        f = float(value)
+        return f if math.isfinite(f) else None
+    if isinstance(value, Mapping):
+        return {
+            normalize_report_payload(k): normalize_report_payload(v)
+            for k, v in value.items()
+        }
+    if isinstance(value, (list, tuple)):
+        return [normalize_report_payload(item) for item in value]
+    if isinstance(value, (set, frozenset)):
+        return [
+            normalize_report_payload(item)
+            for item in sorted(value, key=lambda x: (type(x).__name__, repr(x)))
+        ]
+    return value
+
+
 def _canonical_sha256(obj: Any) -> str:
-    payload = json.dumps(obj, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    payload = json.dumps(
+        normalize_report_payload(obj),
+        sort_keys=True,
+        separators=(",", ":"),
+        allow_nan=False,
+    )
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
@@ -645,9 +689,19 @@ def build_tumor_board_dossier(
             for a in sorted(binding_alleles_set)
             if a in status_by_allele
         }
+        active_mhc_alleles = sorted(
+            a for a in binding_alleles_set
+            if not status_by_allele.get(a, {}).get("masked", False)
+        )
+        masked_mhc_alleles = sorted(
+            a for a in binding_alleles_set
+            if status_by_allele.get(a, {}).get("masked", False)
+        )
         tumor_evolution_and_mhc = {
             "source_species": getattr(antigen, "species", None),
             "mhc_alleles_binding": sorted(binding_alleles_set),
+            "active_mhc_alleles": active_mhc_alleles,
+            "masked_mhc_alleles": masked_mhc_alleles,
             "mhc_allele_status": allele_statuses_here,
             "all_restricting_mhc_lost_or_silenced": all_mhc_lost_or_silenced,
             "apm_disrupted_genes": apm_disrupted,
@@ -681,6 +735,8 @@ def build_tumor_board_dossier(
             ep_best_allele_retained = None
             ep_best_rank_any = None
             ep_best_allele_any = None
+            ep_active_alleles: set[str] = set()
+            ep_masked_alleles: set[str] = set()
             for pred in ep.predictions_flat():
                 pr = _finite_or_none(pred.percentile_rank)
                 if pr is None:
@@ -690,6 +746,11 @@ def build_tumor_board_dossier(
                     ep_best_allele_any = pred.allele
                 norm_pred_a = normalize_mhc_allele_name(pred.allele) if pred.allele else ""
                 is_masked = status_by_allele.get(norm_pred_a, {}).get("masked", False)
+                if norm_pred_a:
+                    if is_masked:
+                        ep_masked_alleles.add(norm_pred_a)
+                    else:
+                        ep_active_alleles.add(norm_pred_a)
                 if not is_masked and (ep_best_rank_retained is None or pr < ep_best_rank_retained):
                     ep_best_rank_retained = pr
                     ep_best_allele_retained = pred.allele
@@ -704,12 +765,31 @@ def build_tumor_board_dossier(
             if idx_ep < 5:
                 ep_best_rank = ep_best_rank_retained if ep_best_rank_retained is not None else ep_best_rank_any
                 ep_best_allele = ep_best_allele_retained if ep_best_rank_retained is not None else ep_best_allele_any
+                ep_is_masked = bool(ep_masked_alleles and not ep_active_alleles)
+                ep_mask_reason: str | None = None
+                if ep_is_masked:
+                    norm_best = normalize_mhc_allele_name(ep_best_allele) if ep_best_allele else ""
+                    st_entry = status_by_allele.get(norm_best) or next(
+                        (status_by_allele[a] for a in sorted(ep_masked_alleles) if a in status_by_allele),
+                        {},
+                    )
+                    mech = st_entry.get("loss_mechanism")
+                    eff = st_entry.get("effective_status")
+                    ep_mask_reason = (
+                        str(mech)
+                        if mech and mech != "unknown"
+                        else (str(eff) if eff and eff != "unknown" else "mhc_allele_masked")
+                    )
                 ep_entry: dict[str, Any] = {
                     "sequence": ep.sequence,
                     "offset": ep.offset,
                     "overlaps_mutation": bool(ep.overlaps_mutation),
                     "best_percentile_rank": ep_best_rank,
                     "best_allele": ep_best_allele,
+                    "active_alleles": sorted(ep_active_alleles),
+                    "masked_alleles": sorted(ep_masked_alleles),
+                    "masked": ep_is_masked,
+                    "mask_reason": ep_mask_reason,
                     "score": _finite_or_none(sum((ep.per_allele_scores or {}).values())),
                 }
                 wt_comp = getattr(ep, "reference_comparator", None)
@@ -981,17 +1061,28 @@ def build_tumor_board_dossier(
             "protein_count": oncovirus_classification.get("catalog_protein_count", 0),
             "viral_ligand_count": oncovirus_classification.get("viral_ligand_count", 0),
         }
-    hash_body = {**body, "candidates": hash_candidates}
+    body = normalize_report_payload(body)
+    hash_body = {**body, "candidates": normalize_report_payload(hash_candidates)}
     dossier_sha256 = _canonical_sha256(hash_body)
     return {"dossier_sha256": dossier_sha256, **body}
 
 
-def write_tumor_board_dossier(dossier: dict[str, Any], path: str | Path) -> str:
+def write_tumor_board_report(report: dict[str, Any], path: str | Path) -> str:
+    """Write a structured tumor board report as YAML (``.yaml``/``.yml``) or JSON."""
     p = Path(path)
     p.parent.mkdir(parents=True, exist_ok=True)
+    suffix = p.suffix.lower()
+    normalized = normalize_report_payload(report)
     with open(p, "w", encoding="utf-8") as handle:
-        json.dump(dossier, handle, indent=2, allow_nan=False)
+        if suffix in (".yaml", ".yml"):
+            yaml.safe_dump(normalized, handle, sort_keys=False, allow_unicode=True)
+        else:
+            json.dump(normalized, handle, indent=2, allow_nan=False)
     return str(p)
+
+
+build_tumor_board_report = build_tumor_board_dossier
+write_tumor_board_dossier = write_tumor_board_report
 
 
 def _require_optional_str(value: Any, field_name: str, source_label: str) -> str:
@@ -1081,12 +1172,15 @@ def overrides_from_dict(
 
 
 def load_tumor_board_overrides(path: str | Path) -> TumorBoardOverrides:
-    """Load and parse a ``tumor_board_overrides.json`` bundle (human or AI)."""
+    """Load and parse a tumor board overrides bundle (YAML or JSON)."""
     p = Path(path).expanduser().resolve()
     if not p.is_file():
         raise FileNotFoundError(f"Selection overrides file not found: {p}")
     with open(p, encoding="utf-8") as handle:
-        data = json.load(handle)
+        if p.suffix.lower() in (".yaml", ".yml"):
+            data = yaml.safe_load(handle)
+        else:
+            data = json.load(handle)
     return overrides_from_dict(data, source_label=str(p))
 
 

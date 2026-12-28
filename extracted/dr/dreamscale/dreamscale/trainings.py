@@ -363,6 +363,8 @@ class _Unset(Enum):
 def run_settings(
     *, base: str | None, steps: int | None, max_usd: Any, rtc: bool | None, name: str | None,
     notes: str | None = None,
+    training_mode: str | None = None,
+    compute_tier: str | None = None,
     learning_rate: float | None, prompt: str | None, hardware_check: bool,
     trim_idle: bool | None = None,
     allow_high_drop_rate: bool = False,
@@ -409,6 +411,7 @@ def run_settings(
     body: dict[str, Any] = {} if rtc is None else {"rtc": rtc}
     for key, value in (
         ("base", base), ("base_step", base_step), ("steps", steps), ("max_usd", max_usd),
+        ("training_mode", training_mode), ("compute_tier", compute_tier),
         ("name", name), ("notes", notes), ("eval_fraction", eval_fraction or None),
     ):
         if value is not None:
@@ -425,7 +428,8 @@ def run_settings(
 def estimate_body(body: dict[str, Any]) -> dict[str, Any]:
     """What the estimate prices: the create body without its name, RTC and accepted price."""
     return {k: v for k, v in body.items() if k in ("dataset", "base", "base_step", "steps",
-                                                     "max_usd", "hf_token", "mapping",
+                                                     "max_usd", "training_mode", "compute_tier",
+                                                     "hf_token", "mapping",
                                                      "eval_fraction", "settings", "inputs")}
 
 
@@ -520,6 +524,10 @@ def fingerprint(source: DatasetSource, body: dict[str, Any]) -> str:
         for k, v in body.items()
         if k not in ("dataset", "hf_token", "accept_usd", "name", "notes")
     }
+    if settings.get("training_mode") in (None, "full"):
+        settings.pop("training_mode", None)
+    if settings.get("compute_tier") in (None, "express"):
+        settings.pop("compute_tier", None)
     blob = json.dumps([identity, settings], sort_keys=True, default=str)
     return hashlib.sha256(blob.encode()).hexdigest()
 
@@ -815,13 +823,38 @@ def quote_lines(estimate: dict, demo_hours: Any, *, rtc: bool | None = None) -> 
     """``rtc``: what the run asked for (None: the base's default)."""
     quote = estimate.get("quote") or {}
     balance = estimate.get("balance_usd")
+    mode_suffix = " · Fast (LoRA)" if quote.get("training_mode") == "fast" else ""
+    tier_suffix = " · Standard tier" if quote.get("compute_tier") == "standard" else ""
     lines = [
-        f"Fine-tune {base_name(quote.get('base'))} on {hours(demo_hours)} of demos",
+        f"Fine-tune {base_name(quote.get('base'))} on {hours(demo_hours)} of demos"
+        f"{mode_suffix}{tier_suffix}",
         f"  {int(quote.get('steps') or 0):,} steps · {_samples(int(quote.get('samples') or 0))}"
         f" samples{_rtc_text(quote.get('rtc'), rtc)} · "
         f"{eta_text(quote)} · {usd(quote.get('usd'))}"
         + (f" (balance {usd(balance)})" if balance is not None else ""),
     ]
+    mode_quotes = estimate.get("mode_quotes")
+    if isinstance(mode_quotes, dict) and {"full", "fast"} <= mode_quotes.keys():
+        active_mode = quote.get("training_mode") or "full"
+        alt_mode = "full" if active_mode == "fast" else "fast"
+        alt_q = mode_quotes.get(alt_mode)
+        if isinstance(alt_q, dict) and alt_q.get("usd") is not None:
+            alt_label = "Fast (LoRA)" if alt_mode == "fast" else "Full fine-tuning"
+            lines.append(
+                f"  {alt_label} also available: {usd(alt_q.get('usd'))} · "
+                f"{eta_text(alt_q)} (--mode {alt_mode})"
+            )
+    tier_quotes = estimate.get("tier_quotes")
+    if isinstance(tier_quotes, dict) and {"standard", "express"} <= tier_quotes.keys():
+        active_tier = quote.get("compute_tier") or "express"
+        alt_tier = "express" if active_tier == "standard" else "standard"
+        alt_tq = tier_quotes.get(alt_tier)
+        if isinstance(alt_tq, dict) and alt_tq.get("usd") is not None:
+            alt_label = "Standard tier" if alt_tier == "standard" else "Express tier"
+            lines.append(
+                f"  {alt_label} also available: {usd(alt_tq.get('usd'))} · "
+                f"{eta_text(alt_tq)} (--tier {alt_tier})"
+            )
     rate = quote.get("learning_rate")
     if rate:
         # The run's shape: its batch, learning rate and schedule.
@@ -1320,6 +1353,8 @@ class Training:
         base_step: int | None = None,
         learning_rate: float | None = None,
         normalization: str | None = None,
+        training_mode: str | None = None,
+        compute_tier: str | None = None,
         name: str | None = None,
         auto_deploy: bool | None = None,
         auto_pause_on_guardrail: bool | None = None,
@@ -1332,6 +1367,8 @@ class Training:
             base_step=base_step,
             learning_rate=learning_rate,
             normalization=normalization,
+            training_mode=training_mode,
+            compute_tier=compute_tier,
             name=name,
             auto_deploy=auto_deploy,
             auto_pause_on_guardrail=auto_pause_on_guardrail,
@@ -1452,6 +1489,8 @@ def extend(
     base_step: int | None = None,
     learning_rate: float | None = None,
     normalization: str | None = None,
+    training_mode: str | None = None,
+    compute_tier: str | None = None,
     name: str | None = None,
     accept_usd: float | str | Decimal | None = None,
     auto_deploy: bool | None = None,
@@ -1470,6 +1509,10 @@ def extend(
         est_payload["learning_rate"] = learning_rate
     if normalization is not None:
         est_payload["normalization"] = normalization
+    if training_mode is not None:
+        est_payload["training_mode"] = training_mode
+    if compute_tier is not None:
+        est_payload["compute_tier"] = compute_tier
 
     estimate = call(client_factory, "extend_estimate_training", run_id, est_payload)
     check_estimate(estimate, f"extending {run_id}")
@@ -1554,6 +1597,8 @@ def create(
     base: str,
     max_usd: float | str | Decimal,
     steps: int | None = None,
+    training_mode: str | None = None,
+    compute_tier: str | None = None,
     rtc: bool | None = None,
     name: str | None = None,
     notes: str | None = None,
@@ -1604,7 +1649,9 @@ def create(
         )
     limit = Decimal(str(max_usd))
     body = run_settings(
-        base=base, steps=steps, max_usd=None, rtc=rtc, name=name, notes=notes,
+        base=base, steps=steps, max_usd=None,
+        training_mode=training_mode, compute_tier=compute_tier,
+        rtc=rtc, name=name, notes=notes,
         learning_rate=None, prompt=None, hardware_check=hardware_check, trim_idle=trim_idle,
         allow_high_drop_rate=allow_high_drop_rate,
         eval_fraction=eval_fraction, inputs=inputs, mapping=mapping,

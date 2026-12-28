@@ -23,10 +23,10 @@ fn ready_checks_run_while_another_targets_preparation_is_pending() {
     let ctx = WaveLaunchContext {
         soldr: &executable,
         base_target_dir: dir.path(),
-        cache_enabled: true,
-        trust_inherited_soldr_env: false,
+        policy: crate::front_door_policy::FrontDoorPolicy::default(),
         concurrency: 1,
         max_cross_targets: 2,
+        max_dylint_steps: 2,
         prune_ephemeral_targets: false,
         verbose_progress: false,
     };
@@ -42,14 +42,14 @@ fn ready_checks_run_while_another_targets_preparation_is_pending() {
             ("slow".into(), Preparation::Running(slow)),
             ("fast".into(), Preparation::Done(Ok(()))),
         ]);
-        let mut mode = WaveMode::Standard(false);
+        let mut mode = WaveMode::Standard(crate::front_door_policy::ProgressVerbosity::Quiet);
         let outcome = run_ready_steps(
             &wave,
             &ctx,
             vec![
-                (0, Some("slow".into())),
-                (1, None),
-                (2, Some("fast".into())),
+                (0, vec!["slow".into()]),
+                (1, Vec::new()),
+                (2, vec!["fast".into()]),
             ],
             &mut preparations,
             &mut mode,
@@ -106,16 +106,47 @@ fn only_clippy_and_dylint_cargo_steps_are_parallelizable() {
 }
 
 #[test]
-fn parallelism_stays_serial_on_small_or_low_memory_hosts_and_scales_past_six() {
-    assert_eq!(compute_lint_parallelism(1, 64, Some(64 * GIB)), 1);
-    assert_eq!(compute_lint_parallelism(6, 2, Some(64 * GIB)), 1);
-    assert_eq!(compute_lint_parallelism(6, 8, Some(7 * GIB)), 1);
-    assert_eq!(compute_lint_parallelism(6, 4, Some(16 * GIB)), 4);
-    assert_eq!(compute_lint_parallelism(6, 8, Some(32 * GIB)), 6);
-    // soldr#4778: no static cap at 6 workers; memory-bounded up to wave_len.
-    assert_eq!(compute_lint_parallelism(10, 64, Some(128 * GIB)), 10);
-    assert_eq!(compute_lint_parallelism(3, 64, Some(128 * GIB)), 3);
-    assert_eq!(compute_lint_parallelism(10, 64, None), 2);
+fn a_full_dylint_allowance_holds_back_dylint_but_not_clippy() {
+    let dir = kernal_api::fs::TemporaryDirectory::new().unwrap();
+    let executable = std::env::current_exe().unwrap();
+    let steps = [
+        cargo_step("host", &["dylint", "--all"]),
+        cargo_step(
+            "dylint",
+            &["dylint", "--all", "--", "--target", "aarch64-apple-darwin"],
+        ),
+        cargo_step("clippy", &["clippy", "--target", "aarch64-apple-darwin"]),
+    ];
+    let wave: Vec<_> = steps.iter().collect();
+    let mut ctx = WaveLaunchContext {
+        soldr: &executable,
+        base_target_dir: dir.path(),
+        policy: crate::front_door_policy::FrontDoorPolicy::default(),
+        concurrency: 3,
+        max_cross_targets: 3,
+        max_dylint_steps: 1,
+        prune_ephemeral_targets: false,
+        verbose_progress: false,
+    };
+    let mut command = Command::new(&executable);
+    command
+        .args(["--list", "a_full_dylint_allowance"])
+        .stdout(Stdio::null());
+    let mut active = vec![RunningStep {
+        index: 0,
+        label: "host".into(),
+        command_line: String::new(),
+        args: Vec::new(),
+        child: spawn_guarded(&mut command).unwrap(),
+        output_file: kernal_api::fs::TemporaryFile::anonymous().unwrap(),
+        started: Instant::now(),
+        ephemeral_target_dir: None,
+    }];
+    assert!(!can_launch_step(wave[1], &wave, &active, &ctx, false));
+    assert!(can_launch_step(wave[2], &wave, &active, &ctx, false));
+    ctx.max_dylint_steps = 2;
+    assert!(can_launch_step(wave[1], &wave, &active, &ctx, false));
+    active[0].child.wait().unwrap();
 }
 
 #[test]
@@ -175,8 +206,7 @@ fn standard_wave_step_does_not_inject_per_step_build_jobs() {
     let cmd = cargo_step_command(
         Path::new("soldr"),
         &["clippy".into(), "--workspace".into()],
-        true,
-        false,
+        crate::front_door_policy::FrontDoorPolicy::default(),
     );
     let has_jobs = cmd
         .get_envs()
@@ -186,8 +216,6 @@ fn standard_wave_step_does_not_inject_per_step_build_jobs() {
 
 #[test]
 fn find_base_target_dir_prefers_workspace_root_manifest() {
-    let _env_lock = crate::TEST_PROCESS_ENV_LOCK.lock().expect("env lock");
-    let _clear = crate::EnvVarGuard::remove(crate::core::EnvKey::CargoTargetDir);
     let tmp = kernal_api::fs::TemporaryDirectory::new().expect("tmpdir");
     let nested = tmp.path().join("crates/member");
     std::fs::create_dir_all(&nested).expect("mkdir");
@@ -198,7 +226,10 @@ fn find_base_target_dir_prefers_workspace_root_manifest() {
         "[package]\nname = \"member\"\nversion = \"0.1.0\"\n",
     )
     .expect("member manifest");
-    assert_eq!(find_base_target_dir(&nested), tmp.path().join("target"));
+    assert_eq!(
+        find_base_target_dir_from(&nested, None),
+        tmp.path().join("target")
+    );
 }
 
 fn cargo_step(label: &str, args: &[&str]) -> PlannedStep {
@@ -257,10 +288,10 @@ fn attestation_runs_cross_target_steps_concurrently() {
     let ctx = WaveLaunchContext {
         soldr: &executable,
         base_target_dir: dir.path(),
-        cache_enabled: true,
-        trust_inherited_soldr_env: false,
+        policy: crate::front_door_policy::FrontDoorPolicy::default(),
         concurrency: 2,
         max_cross_targets: 2,
+        max_dylint_steps: 2,
         prune_ephemeral_targets: false,
         verbose_progress: false,
     };
@@ -280,7 +311,7 @@ fn attestation_runs_cross_target_steps_concurrently() {
     let outcome = run_ready_steps(
         &wave,
         &ctx,
-        vec![(0, None), (1, None)],
+        vec![(0, Vec::new()), (1, Vec::new())],
         &mut HashMap::new(),
         &mut mode,
         |index, step, _ctx, _mode| {
@@ -362,6 +393,26 @@ fn max_cross_targets_bounds_by_ci_disk_and_override() {
     assert_eq!(compute_max_cross_targets(10, None, false, None), 3);
 }
 
+/// soldr#5338: the CI limit of two protects small hosted disks (soldr#5122).
+/// With ample free disk, only the disk and the wave's own width limit it.
+#[test]
+fn max_cross_targets_lifts_the_ci_cap_only_with_ample_disk() {
+    assert_eq!(compute_max_cross_targets(6, Some(500 * GIB), true, None), 6);
+    assert_eq!(
+        compute_max_cross_targets(6, Some(500 * GIB), true, Some(1)),
+        1
+    );
+    // Hosted runners, and a disk whose free space is unknown.
+    for free in [Some(14 * GIB), Some(90 * GIB), None] {
+        assert_eq!(compute_max_cross_targets(6, free, true, None), 2);
+    }
+    // Developer machines keep their own limit.
+    assert_eq!(
+        compute_max_cross_targets(6, Some(500 * GIB), false, None),
+        3
+    );
+}
+
 #[test]
 fn run_ready_steps_prunes_ephemeral_target_dirs_on_pass_and_fail() {
     let executable = std::env::current_exe().unwrap();
@@ -380,18 +431,18 @@ fn run_ready_steps_prunes_ephemeral_target_dirs_on_pass_and_fail() {
         let ctx = WaveLaunchContext {
             soldr: &executable,
             base_target_dir: dir.path(),
-            cache_enabled: true,
-            trust_inherited_soldr_env: false,
+            policy: crate::front_door_policy::FrontDoorPolicy::from_flags(true, false),
             concurrency: 2,
             max_cross_targets: 2,
+            max_dylint_steps: 2,
             prune_ephemeral_targets: prune_enabled,
             verbose_progress: false,
         };
-        let mut mode = WaveMode::Standard(false);
+        let mut mode = WaveMode::Standard(crate::front_door_policy::ProgressVerbosity::Quiet);
         let outcome = run_ready_steps(
             &wave,
             &ctx,
-            vec![(0, None)],
+            vec![(0, Vec::new())],
             &mut HashMap::new(),
             &mut mode,
             |index, step, ctx, _mode| {
@@ -497,10 +548,10 @@ fn run_ready_steps_caps_concurrent_cross_target_dirs_while_allowing_host_step() 
     let ctx = WaveLaunchContext {
         soldr: &executable,
         base_target_dir: dir.path(),
-        cache_enabled: true,
-        trust_inherited_soldr_env: false,
+        policy: crate::front_door_policy::FrontDoorPolicy::from_flags(true, false),
         concurrency: 4,
         max_cross_targets: 2,
+        max_dylint_steps: 2,
         prune_ephemeral_targets: true,
         verbose_progress: false,
     };
@@ -512,11 +563,16 @@ fn run_ready_steps_caps_concurrent_cross_target_dirs_while_allowing_host_step() 
     });
     let mut launch_order = Vec::new();
     let mut live_dirs_at_third_cross = None;
-    let mut mode = WaveMode::Standard(false);
+    let mut mode = WaveMode::Standard(crate::front_door_policy::ProgressVerbosity::Quiet);
     let outcome = run_ready_steps(
         &wave,
         &ctx,
-        vec![(0, None), (1, None), (2, None), (3, None)],
+        vec![
+            (0, Vec::new()),
+            (1, Vec::new()),
+            (2, Vec::new()),
+            (3, Vec::new()),
+        ],
         &mut HashMap::new(),
         &mut mode,
         |index, step, ctx, _mode| {
@@ -587,5 +643,335 @@ fn issue_5132_has_explicit_target_dir_stops_at_double_dash() {
             ]
         ),
         Some(base.join("lint-targets/clippy-x86_64-pc-windows-msvc"))
+    );
+}
+
+#[test]
+fn max_cross_targets_unlocks_for_forge_dell_with_ample_disk() {
+    assert_eq!(
+        compute_max_cross_targets_from_input(CrossTargetConcurrencyInput {
+            concurrency: 10,
+            cpu_count: 64,
+            available_disk_bytes: Some(256 * GIB),
+            is_ci: false,
+            is_forge_dell: true,
+            explicit: None,
+        }),
+        10
+    );
+    // Tight disk still bounds even on a Forge Dell.
+    assert_eq!(
+        compute_max_cross_targets_from_input(CrossTargetConcurrencyInput {
+            concurrency: 10,
+            cpu_count: 64,
+            available_disk_bytes: Some(8 * GIB),
+            is_ci: false,
+            is_forge_dell: true,
+            explicit: None,
+        }),
+        2
+    );
+}
+
+/// forge-ci/soldr#5558: Dell `@soldr-gates` enforces a 96 GiB `DISK_LIMIT` so
+/// free space can never reach 128 GiB; `disk_cap = (free - 2 GiB) / 3 GiB` and
+/// `concurrency` must govern Forge Dells and high-vCPU (`>= 16`) hosts directly.
+#[test]
+fn issue_5558_dell_96gib_volume_and_high_vcpu_use_disk_cap_directly() {
+    for is_ci in [false, true] {
+        for free_gib in [35, 64, 90] {
+            assert_eq!(
+                compute_max_cross_targets_from_input(CrossTargetConcurrencyInput {
+                    concurrency: 10,
+                    cpu_count: 64,
+                    available_disk_bytes: Some(free_gib * GIB),
+                    is_ci,
+                    is_forge_dell: true,
+                    explicit: None,
+                }),
+                10,
+                "96 GiB Dell with {free_gib} GiB free (is_ci={is_ci}) must not throttle"
+            );
+        }
+    }
+    // 20 GiB free on Dell -> (20 - 2) / 3 = 6.
+    assert_eq!(
+        compute_max_cross_targets_from_input(CrossTargetConcurrencyInput {
+            concurrency: 10,
+            cpu_count: 64,
+            available_disk_bytes: Some(20 * GIB),
+            is_ci: true,
+            is_forge_dell: true,
+            explicit: None,
+        }),
+        6
+    );
+    // 16-vCPU workstation with 40 GiB free -> full concurrency (not throttled to 3).
+    assert_eq!(
+        compute_max_cross_targets_from_input(CrossTargetConcurrencyInput {
+            concurrency: 8,
+            cpu_count: 16,
+            available_disk_bytes: Some(40 * GIB),
+            is_ci: false,
+            is_forge_dell: false,
+            explicit: None,
+        }),
+        8
+    );
+    // 16-vCPU workstation with 14 GiB free -> (14 - 2) / 3 = 4.
+    assert_eq!(
+        compute_max_cross_targets_from_input(CrossTargetConcurrencyInput {
+            concurrency: 8,
+            cpu_count: 16,
+            available_disk_bytes: Some(14 * GIB),
+            is_ci: false,
+            is_forge_dell: false,
+            explicit: None,
+        }),
+        4
+    );
+    // Unknown free disk stays fail-closed even on Dell / high-vCPU.
+    assert_eq!(
+        compute_max_cross_targets_from_input(CrossTargetConcurrencyInput {
+            concurrency: 10,
+            cpu_count: 64,
+            available_disk_bytes: None,
+            is_ci: true,
+            is_forge_dell: true,
+            explicit: None,
+        }),
+        2
+    );
+    assert_eq!(
+        compute_max_cross_targets_from_input(CrossTargetConcurrencyInput {
+            concurrency: 10,
+            cpu_count: 64,
+            available_disk_bytes: None,
+            is_ci: false,
+            is_forge_dell: true,
+            explicit: None,
+        }),
+        3
+    );
+}
+
+#[test]
+fn disjoint_target_dir_assigns_batch_dir_for_multi_target_linux_batch() {
+    let base = PathBuf::from("/workspace/target");
+    let batch_dir = disjoint_target_dir(
+        &base,
+        &[
+            "clippy".into(),
+            "-p".into(),
+            "soldr-platform".into(),
+            "--lib".into(),
+            "--target".into(),
+            "aarch64-unknown-linux-gnu".into(),
+            "--target".into(),
+            "x86_64-unknown-linux-musl".into(),
+            "--".into(),
+            "-D".into(),
+            "warnings".into(),
+        ],
+    );
+    assert_eq!(
+        batch_dir,
+        Some(base.join(
+            "lint-targets/clippy-batch-aarch64-unknown-linux-gnu__x86_64-unknown-linux-musl"
+        ))
+    );
+}
+
+#[test]
+fn batched_step_waits_for_all_prep_targets_before_launching() {
+    let dir = kernal_api::fs::TemporaryDirectory::new().unwrap();
+    let executable = std::env::current_exe().unwrap();
+    let steps = [
+        cargo_step(
+            "linux-batch",
+            &[
+                "clippy",
+                "-p",
+                "soldr-platform",
+                "--lib",
+                "--target",
+                "aarch64-unknown-linux-gnu",
+                "--target",
+                "x86_64-unknown-linux-musl",
+            ],
+        ),
+        cargo_step("host", &["clippy", "--workspace"]),
+    ];
+    let wave: Vec<_> = steps.iter().collect();
+    let ctx = WaveLaunchContext {
+        soldr: &executable,
+        base_target_dir: dir.path(),
+        policy: crate::front_door_policy::FrontDoorPolicy::default(),
+        concurrency: 2,
+        max_cross_targets: 2,
+        max_dylint_steps: 2,
+        prune_ephemeral_targets: false,
+        verbose_progress: false,
+    };
+    let (host_launched_tx, host_launched_rx) = std::sync::mpsc::channel();
+    std::thread::scope(|scope| {
+        let slow_second = scope.spawn(move || {
+            let _ = host_launched_rx.recv_timeout(Duration::from_secs(10));
+            Ok(())
+        });
+        let mut preparations = HashMap::from([
+            (
+                "aarch64-unknown-linux-gnu".into(),
+                Preparation::Done(Ok(())),
+            ),
+            (
+                "x86_64-unknown-linux-musl".into(),
+                Preparation::Running(slow_second),
+            ),
+        ]);
+        let mut launched = Vec::new();
+        let mut mode = WaveMode::Standard(crate::front_door_policy::ProgressVerbosity::Quiet);
+        let outcome = run_ready_steps(
+            &wave,
+            &ctx,
+            vec![
+                (
+                    0,
+                    vec![
+                        "aarch64-unknown-linux-gnu".into(),
+                        "x86_64-unknown-linux-musl".into(),
+                    ],
+                ),
+                (1, Vec::new()),
+            ],
+            &mut preparations,
+            &mut mode,
+            |index, step, _ctx, _mode| {
+                launched.push(index);
+                if index == 1 {
+                    let _ = host_launched_tx.send(());
+                }
+                let output_file = kernal_api::fs::TemporaryFile::anonymous().unwrap();
+                let mut command = Command::new(&executable);
+                command
+                    .args(["--list", "ready_checks_run"])
+                    .stdout(output_file.try_clone().unwrap())
+                    .stderr(Stdio::null());
+                let child = spawn_guarded(&mut command).unwrap();
+                Ok(RunningStep {
+                    index,
+                    label: step.label().into(),
+                    command_line: describe_command(&command),
+                    args: Vec::new(),
+                    child,
+                    output_file,
+                    started: Instant::now(),
+                    ephemeral_target_dir: disjoint_target_dir_for_step(step, _ctx.base_target_dir),
+                })
+            },
+        )
+        .unwrap();
+        assert_eq!(outcome.failed_result_index, None);
+        assert_eq!(launched, vec![1, 0]);
+    });
+}
+
+#[test]
+fn run_parallel_wave_replays_verdict_in_process_without_spawning_prepare_or_cargo() {
+    let _lock = crate::TEST_PROCESS_ENV_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let repo = kernal_api::fs::TemporaryDirectory::new().unwrap();
+    let verdict_dir = kernal_api::fs::TemporaryDirectory::new().unwrap();
+    let run_git = |args: &[&str]| {
+        let out = Command::new("git")
+            .current_dir(repo.path())
+            .args(args)
+            .output()
+            .expect("git");
+        assert!(out.status.success(), "git {args:?} failed");
+    };
+    run_git(&["init", "-q", "-b", "main"]);
+    run_git(&["config", "user.name", "Test"]);
+    run_git(&["config", "user.email", "test@example.com"]);
+    run_git(&["config", "commit.gpgsign", "false"]);
+    std::fs::write(
+        repo.path().join("rust-toolchain.toml"),
+        "[toolchain]\nchannel = \"1.100.1\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        repo.path().join("Cargo.toml"),
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    )
+    .unwrap();
+    std::fs::create_dir_all(repo.path().join("src")).unwrap();
+    std::fs::write(repo.path().join("src/lib.rs"), "pub fn ok() {}\n").unwrap();
+    run_git(&["add", "."]);
+    run_git(&["commit", "-qm", "init"]);
+
+    let _vdir = crate::EnvVarGuard::set(crate::core::EnvKey::SoldrVerdictDir, verdict_dir.path());
+    let _vmode = crate::EnvVarGuard::set(crate::core::EnvKey::SoldrVerdicts, "on");
+    let _nested = crate::EnvVarGuard::remove(crate::core::EnvKey::SoldrVerdictNested);
+
+    let step_args: Vec<String> = [
+        "clippy",
+        "--workspace",
+        "--target",
+        "aarch64-apple-darwin",
+        "--",
+        "-D",
+        "warnings",
+    ]
+    .map(str::to_owned)
+    .into();
+    let ctx = crate::verdict::context::Context::discover(repo.path()).unwrap();
+    let derivation = ctx.derive(&step_args, repo.path()).unwrap();
+    let store = crate::verdict::store::Store::default_location().unwrap();
+    store
+        .put(&crate::verdict::record::Record {
+            v: crate::verdict::record::SCHEMA,
+            key: derivation.key.clone(),
+            tool: derivation.tool.clone(),
+            argv: derivation.normalized_args,
+            cwd: derivation.cwd,
+            toolchain: derivation.toolchain,
+            soldr: env!("CARGO_PKG_VERSION").to_string(),
+            exit: 0,
+            created: 1,
+            output: None,
+            output_captured: true,
+            components: derivation.components,
+        })
+        .unwrap();
+
+    // Point `soldr` at a non-existent path: any attempt to spawn `soldr prepare`
+    // or `soldr cargo` would fail immediately.
+    let bogus_soldr = repo.path().join("no-such-soldr-binary");
+    let step = PlannedStep::Cargo {
+        label: "clippy --target aarch64-apple-darwin".into(),
+        args: step_args,
+    };
+    let wave = vec![&step];
+    let plan = LintPlan {
+        lanes: 2,
+        dylint: 1,
+        note: "test".into(),
+    };
+    let outcome = run_parallel_wave(
+        &wave,
+        &bogus_soldr,
+        repo.path(),
+        crate::front_door_policy::FrontDoorPolicy::default(),
+        &plan,
+        WaveMode::Standard(crate::front_door_policy::ProgressVerbosity::Quiet),
+    )
+    .expect("in-process verdict replay must bypass prepare and child spawns");
+    assert_eq!(outcome.failed_result_index, None);
+    assert_eq!(outcome.results.len(), 1);
+    assert_eq!(outcome.results[0].outcome.exit_code, 0);
+    assert_eq!(outcome.results[0].evidence_key, derivation.key);
+    assert!(
+        String::from_utf8_lossy(&outcome.results[0].output).contains("inputs match a passing run")
     );
 }

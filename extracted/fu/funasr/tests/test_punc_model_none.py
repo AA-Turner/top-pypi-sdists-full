@@ -1,5 +1,6 @@
 """Regression tests for AutoModel VAD punctuation and sentence timestamps."""
 
+import copy
 import unittest
 from unittest.mock import MagicMock, patch
 import numpy as np
@@ -349,6 +350,36 @@ class TestPuncModelNone(unittest.TestCase):
                 },
             ],
         )
+
+    def test_speaker_turns_survive_punctuation_timestamp_mismatch(self):
+        am = self._make_auto_model(
+            punc_model=MagicMock(), spk_model=MagicMock(), spk_mode="punc_segment"
+        )
+        am.cb_model = MagicMock(return_value=np.array([0, 1]))
+        # ASR times whole words while punctuation operates on individual characters.
+        # The shorter second turn is decoded first.
+        am.inference = MagicMock(
+            side_effect=[
+                [{"key": "dialogue", "value": [[100, 1300], [1500, 2300]]}],
+                [{"text": "两点", "timestamp": [[50, 700]]}],
+                [{"spk_embedding": torch.tensor([[0.0, 1.0]])}],
+                [{"text": "几点", "timestamp": [[100, 1000]]}],
+                [{"spk_embedding": torch.tensor([[1.0, 0.0]])}],
+                [{"text": "几点？两点。", "punc_array": [1, 4, 1, 3]}],
+            ]
+        )
+
+        result = am.generate(input=np.zeros(38400, dtype=np.float32))[0]
+
+        self.assertEqual(result["text"], "几点？两点。")
+        self.assertEqual(result["timestamp"], [[200, 1100], [1550, 2200]])
+        turns = result["sentence_info"]
+        self.assertEqual(
+            [(s["text"], s["start"], s["end"], s["spk"]) for s in turns],
+            [("几点", 200, 1100, 0), ("两点", 1550, 2200, 1)],
+        )
+        self.assertEqual([s["timestamp"] for s in turns], [[[200, 1100]], [[1550, 2200]]])
+        self.assertEqual(am.spk_mode, "punc_segment")
 
     @patch(
         "funasr.auto.auto_model._get_punc_tokens",
@@ -901,6 +932,41 @@ class TestPuncModelNone(unittest.TestCase):
                 self.assertEqual(
                     [(s["start"], s["end"]) for s in sentences], [(100, 900), (1100, 2000)]
                 )
+
+    def test_untimed_recording_keeps_the_speaker_mode_for_later_recordings(self):
+        """A recording without timestamps must not change how later ones are split."""
+        speech = {
+            "text": "<|en|>hello bye",
+            "words": ["hello", "bye"],
+            "timestamp": [[0, 1500], [1500, 3000]],
+        }
+
+        def diarize(first):
+            am = self._make_auto_model(
+                punc_model=MagicMock(), spk_model=MagicMock(), spk_mode="punc_segment"
+            )
+            am.cb_model = lambda embeddings, oracle_num=None: np.array([0, 0, 1])
+            recordings = iter([first, speech])
+
+            def infer(data, input_len=None, model=None, kwargs=None, **cfg):
+                if model is am.vad_model:
+                    return [{"key": f"rec{i}", "value": [[0, 3000]]} for i in range(len(data))]
+                if model is am.model:
+                    return [copy.deepcopy(next(recordings))]
+                if model is am.spk_model:
+                    return [{"spk_embedding": torch.ones(1, 4)} for _ in data]
+                if not data:
+                    return [{"text": "", "punc_array": None}]
+                return [{"text": "hello, bye.", "punc_array": [3, 3]}]
+
+            am.inference = infer
+            result = am.inference_with_vad([np.zeros(48000, dtype=np.float32)] * 2)[1]
+            return [(s["text"], s["spk"]) for s in result["sentence_info"]]
+
+        expected = [("hello.", 0), ("bye.", 1)]
+        self.assertEqual(diarize(speech), expected)
+        no_words = {"text": "<|nospeech|><|EMO_UNKNOWN|><|Event_UNK|><|woitn|>"}
+        self.assertEqual(diarize(no_words), expected)
 
     def _check_vad_chunk_alignment(
         self, chunks, expected_texts, punc_input, *, speaker=False,

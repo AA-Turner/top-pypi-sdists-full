@@ -66,6 +66,7 @@ __all__ = (
     "CustomPluginRevisionSummaryTypeDef",
     "CustomPluginSummaryTypeDef",
     "CustomPluginTypeDef",
+    "CustomPluginUpdateTypeDef",
     "DeleteConnectorRequestTypeDef",
     "DeleteConnectorResponseTypeDef",
     "DeleteCustomPluginRequestTypeDef",
@@ -105,14 +106,19 @@ __all__ = (
     "LogDeliveryDescriptionTypeDef",
     "LogDeliveryTypeDef",
     "PaginatorConfigTypeDef",
+    "PauseConnectorRequestTypeDef",
+    "PauseConnectorResponseTypeDef",
     "PluginDescriptionTypeDef",
     "PluginTypeDef",
+    "PluginUpdateTypeDef",
     "ProvisionedCapacityDescriptionTypeDef",
     "ProvisionedCapacityTypeDef",
     "ProvisionedCapacityUpdateTypeDef",
     "ResponseMetadataTypeDef",
     "RestartConnectorRequestTypeDef",
     "RestartConnectorResponseTypeDef",
+    "ResumeConnectorRequestTypeDef",
+    "ResumeConnectorResponseTypeDef",
     "S3LocationDescriptionTypeDef",
     "S3LocationTypeDef",
     "S3LogDeliveryDescriptionTypeDef",
@@ -135,6 +141,7 @@ __all__ = (
     "WorkerConfigurationRevisionSummaryTypeDef",
     "WorkerConfigurationSummaryTypeDef",
     "WorkerConfigurationTypeDef",
+    "WorkerConfigurationUpdateTypeDef",
     "WorkerLogDeliveryDescriptionTypeDef",
     "WorkerLogDeliveryTypeDef",
     "WorkerSettingTypeDef",
@@ -257,6 +264,10 @@ class CustomPluginTypeDef(TypedDict):
     customPluginArn: str
     revision: int
 
+class CustomPluginUpdateTypeDef(TypedDict):
+    customPluginArn: str
+    revision: int
+
 class DeleteConnectorRequestTypeDef(TypedDict):
     connectorArn: str
     currentVersion: NotRequired[str]
@@ -325,9 +336,15 @@ class ListWorkerConfigurationsRequestTypeDef(TypedDict):
     nextToken: NotRequired[str]
     namePrefix: NotRequired[str]
 
+class PauseConnectorRequestTypeDef(TypedDict):
+    connectorArn: str
+
 class RestartConnectorRequestTypeDef(TypedDict):
     connectorArn: str
     onlyFailedTasks: NotRequired[bool]
+
+class ResumeConnectorRequestTypeDef(TypedDict):
+    connectorArn: str
 
 class S3LogDeliveryDescriptionTypeDef(TypedDict):
     bucket: NotRequired[str]
@@ -346,6 +363,10 @@ class TagResourceRequestTypeDef(TypedDict):
 class UntagResourceRequestTypeDef(TypedDict):
     resourceArn: str
     tagKeys: Sequence[str]
+
+class WorkerConfigurationUpdateTypeDef(TypedDict):
+    revision: int
+    workerConfigurationArn: str
 
 class ApacheKafkaClusterDescriptionTypeDef(TypedDict):
     bootstrapServers: NotRequired[str]
@@ -416,7 +437,17 @@ class ListTagsForResourceResponseTypeDef(TypedDict):
     tags: dict[str, str]
     ResponseMetadata: ResponseMetadataTypeDef
 
+class PauseConnectorResponseTypeDef(TypedDict):
+    connectorArn: str
+    connectorOperationArn: str
+    ResponseMetadata: ResponseMetadataTypeDef
+
 class RestartConnectorResponseTypeDef(TypedDict):
+    connectorArn: str
+    connectorOperationArn: str
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class ResumeConnectorResponseTypeDef(TypedDict):
     connectorArn: str
     connectorOperationArn: str
     ResponseMetadata: ResponseMetadataTypeDef
@@ -454,6 +485,9 @@ class CustomPluginLocationTypeDef(TypedDict):
 
 class PluginTypeDef(TypedDict):
     customPlugin: CustomPluginTypeDef
+
+class PluginUpdateTypeDef(TypedDict):
+    customPlugin: CustomPluginUpdateTypeDef
 
 class DescribeWorkerConfigurationResponseTypeDef(TypedDict):
     creationTime: datetime
@@ -536,12 +570,19 @@ class LogDeliveryTypeDef(TypedDict):
 
 class WorkerSettingTypeDef(TypedDict):
     capacity: NotRequired[CapacityDescriptionTypeDef]
+    plugins: NotRequired[list[PluginDescriptionTypeDef]]
+    workerConfiguration: NotRequired[WorkerConfigurationDescriptionTypeDef]
+    useDefaultWorkerConfiguration: NotRequired[bool]
 
 class UpdateConnectorRequestTypeDef(TypedDict):
     connectorArn: str
     currentVersion: str
     capacity: NotRequired[CapacityUpdateTypeDef]
     connectorConfiguration: NotRequired[Mapping[str, str]]
+    skipHealthValidation: NotRequired[bool]
+    plugins: NotRequired[Sequence[PluginUpdateTypeDef]]
+    workerConfiguration: NotRequired[WorkerConfigurationUpdateTypeDef]
+    useDefaultWorkerConfiguration: NotRequired[bool]
 
 class CustomPluginSummaryTypeDef(TypedDict):
     creationTime: NotRequired[datetime]

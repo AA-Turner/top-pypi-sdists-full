@@ -4,6 +4,10 @@ import weakref
 
 from river_client.client import _image_placeholder_token_id
 from river_client.renderers.harmony_v1 import HarmonyV1Renderer
+from river_client.renderers.mistral5 import (
+    Mistral5Renderer,
+    order_mistral5_tool_results,
+)
 
 # Stop strings encode the same way every turn: tokenizer -> {stop: ids}.
 _STOP_IDS: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
@@ -19,6 +23,16 @@ def _stop_ids(tokenizer, stop):
     if ids is None:
         ids = cache[stop] = list(tokenizer.encode(stop, add_special_tokens=False))
     return ids
+
+
+def _stop_ids_for(renderer, stop):
+    """Token ids for ``stop``, honoring renderer control-token overrides."""
+    override = getattr(renderer, "get_stop_token_ids", None)
+    if override is not None:
+        mapping = override()
+        if stop in mapping:
+            return list(mapping[stop])
+    return _stop_ids(renderer.tokenizer, stop)
 
 
 def sampler_stops(renderer):
@@ -58,7 +72,7 @@ def sample_prompt_chunks(renderer, prompt):
 
 def sample_stop(renderer, tokens):
     for stop in sorted(renderer.get_stop_strings(), key=len, reverse=True):
-        ids = _stop_ids(renderer.tokenizer, stop)
+        ids = _stop_ids_for(renderer, stop)
         if ids and list(tokens[-len(ids) :]) == ids:
             return stop
     return None
@@ -92,12 +106,17 @@ def _named_tool_results(traj, messages):
     ]
 
 
+def _latest_assistant_message(traj):
+    for message in reversed(getattr(traj, "messages", None) or []):
+        if message.get("role") == "assistant":
+            return message
+    return None
+
+
 def continuation_chunks(renderer, traj, messages):
     if any(message["role"] == "assistant" for message in messages):
         raise ValueError("continuations accept only new environment messages")
-    limit = max(
-        len(_stop_ids(renderer.tokenizer, s)) for s in renderer.get_stop_strings()
-    )
+    limit = max(len(_stop_ids_for(renderer, s)) for s in renderer.get_stop_strings())
     last = []
     for span in reversed(traj.spans):
         if span.kind != "generated" or len(last) >= limit:
@@ -107,6 +126,20 @@ def continuation_chunks(renderer, traj, messages):
         # harmony-v1 addresses a tool result from its function: name results
         # that carry only their call's id from the trajectory's calls.
         messages = _named_tool_results(traj, messages)
+    elif isinstance(renderer, Mistral5Renderer):
+        # Mistral 5 tool results are positional (ID-free on the wire): align a
+        # leading run of tool results to the trajectory's latest assistant calls.
+        tool_end = 0
+        while tool_end < len(messages) and messages[tool_end].get("role") in (
+            "tool",
+            "function",
+        ):
+            tool_end += 1
+        if tool_end > 0:
+            ordered = order_mistral5_tool_results(
+                _latest_assistant_message(traj), messages[:tool_end]
+            )
+            messages = [*ordered, *messages[tool_end:]]
     prompt = renderer.build_continuation_prompt(
         messages, last_stop=sample_stop(renderer, last)
     )

@@ -769,8 +769,8 @@ class TkvAttnBackend(TreeSpeculationMixin, AttentionBackend):
                 v3,
                 kv_buf,
                 out_cache_loc,
-                emit_rotated=core.emit_rotated_for(meta),
-                ring_dst=_ring_rows(core, meta, out_cache_loc),
+                emit_rotated=core.emit_rotated_for(meta, k3.shape[0]),
+                ring_dst=_ring_rows(core, meta, out_cache_loc, query=q3, key=k3),
             )
         core.attend_step(
             query=q3,

@@ -15,7 +15,9 @@ use crate::models;
 use crate::models::disabled::DisabledModels;
 use crate::routing;
 use mars_schema::agent::{AgentProfile, EffortRequest};
-use mars_schema::append_instructions::{AppendInstructionPiece, ReplacedInstructionPiece, joined};
+use mars_schema::append_instructions::{
+    AppendInstructionPiece, AppendInstructions, ReplacedInstructionPiece, joined,
+};
 use mars_schema::launch_bundle::{
     ExecutionPolicy, ModelAttemptReport, RouteDecisionReport, SelectionOutcome,
 };
@@ -24,13 +26,12 @@ use mars_schema::permission_set::PermissionSet;
 
 mod execution;
 mod harness;
-mod list;
 mod model;
 pub(crate) use model::model_id_of_token;
 mod runnable;
 pub(crate) mod walk;
 use crate::models::reasoning;
-pub(crate) use list::{ListEntry, LostDefault, ModelList, Role};
+pub(crate) use mars_schema::model_list::{ListEntry, LostDefault, ModelList, Role};
 use walk::Evaluation;
 
 /// Where inherited defaults rank relative to the agent's profile and `[agents.NAME]` overlay.
@@ -69,6 +70,8 @@ pub struct PolicyInput<'a> {
     pub profile: &'a AgentProfile,
     /// The profile's file, to say where its `append-instructions` came from.
     pub profile_file: Option<&'a str>,
+    /// What the packages' `[package.agents.<agent>]` append, below every config file's.
+    pub package_instructions: Option<&'a AppendInstructions>,
     pub model_override: Option<&'a str>,
     pub literal_model: bool,
     pub harness_override: Option<&'a str>,
@@ -147,6 +150,7 @@ impl<'a> PolicyInput<'a> {
             agent: None,
             profile,
             profile_file: None,
+            package_instructions: None,
             model_override: None,
             literal_model: false,
             harness_override: None,
@@ -539,6 +543,7 @@ impl<'a> Routes<'a> {
             self.input.agent,
             self.input.profile,
             self.input.profile_file,
+            self.input.package_instructions,
         )
     }
 
@@ -904,7 +909,7 @@ pub fn resolve_policy(
 ) -> Result<ResolvedPolicy, MarsError> {
     let mut env = RouteEnv::load(effective_config, layout, refresh, true, input.aliases)
         .with_spawner_model(input.spawner_model.map(str::to_owned));
-    let list = ModelList::for_agent(effective_config, input.agent, input.profile);
+    let list = effective_config.model_list(input.agent, input.profile);
     resolve_policy_in(&mut env, effective_config, input, &list)
 }
 
@@ -1434,10 +1439,12 @@ pub(crate) fn agent_rules<'a>(
     name: Option<&'a str>,
     profile: &'a AgentProfile,
     file: Option<&'a str>,
+    package_instructions: Option<&'a AppendInstructions>,
 ) -> AgentRules<'a> {
     AgentRules {
         name,
         file,
+        package_instructions,
         entries: profile.models.as_deref().unwrap_or_default(),
         policies: &profile.model_policies,
     }

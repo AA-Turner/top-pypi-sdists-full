@@ -228,6 +228,8 @@ from .type_defs import (
     UpdateSMBFileShareOutputTypeDef,
     UpdateSMBFileShareVisibilityInputTypeDef,
     UpdateSMBFileShareVisibilityOutputTypeDef,
+    UpdateSMBLdapsSettingsInputTypeDef,
+    UpdateSMBLdapsSettingsOutputTypeDef,
     UpdateSMBLocalGroupsInputTypeDef,
     UpdateSMBLocalGroupsOutputTypeDef,
     UpdateSMBSecurityStrategyInputTypeDef,
@@ -1237,6 +1239,18 @@ class StorageGatewayClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/storagegateway/client/update_smb_file_share_visibility.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_storagegateway/client/#update_smb_file_share_visibility)
+        """
+
+    async def update_smb_ldaps_settings(
+        self, **kwargs: Unpack[UpdateSMBLdapsSettingsInputTypeDef]
+    ) -> UpdateSMBLdapsSettingsOutputTypeDef:
+        """
+        Sets the transport that an Amazon S3 file gateway uses to communicate with your
+        Active Directory domain controllers, and optionally sets the certificate
+        authority (CA) certificates that the gateway trusts for LDAPS.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/storagegateway/client/update_smb_ldaps_settings.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_storagegateway/client/#update_smb_ldaps_settings)
         """
 
     async def update_smb_local_groups(

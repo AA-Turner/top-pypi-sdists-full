@@ -125,12 +125,17 @@ async def load_receipt_record(
     *,
     connect: PostgresConnection,
     ensure_ready: Callable[[], Awaitable[None]],
+    read_only: bool = False,
 ) -> dict[str, Any] | None:
     await ensure_ready()
     async with connect() as conn, conn.cursor() as cur:
+        if read_only:
+            # Row locks are forbidden here. Read the receipt and all its material
+            # from the same snapshot, even if a writer commits between queries.
+            await cur.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
         await cur.execute(
             "SELECT record FROM cayu_session_operations "
-            "WHERE session_id = %s AND idempotency_key = %s FOR SHARE",
+            "WHERE session_id = %s AND idempotency_key = %s" + ("" if read_only else " FOR SHARE"),
             (session_id, storage_key),
         )
         row = await cur.fetchone()
@@ -142,7 +147,7 @@ async def load_receipt_record(
                 session_id=session_id,
                 publication_id=publication_id,
             )
-            await validate_material(cur, receipt)
+            await validate_material(cur, receipt, lock_events=not read_only)
             return record
         await cur.execute("SELECT 1 FROM cayu_sessions WHERE id = %s", (session_id,))
         if await cur.fetchone() is None:
@@ -899,6 +904,25 @@ async def publish_runtime(
     )
 
 
+async def require_latest_interaction(
+    cur: Any, session_id: str, expected_event_id: str | None, *, write: str
+) -> None:
+    """Refuse a write once another interaction event followed the expected one."""
+
+    if expected_event_id is None:
+        return
+    await cur.execute(
+        "SELECT retained.event_id FROM cayu_interaction_latest_events AS event "
+        "JOIN cayu_events AS retained ON retained.sequence = event.latest_event_sequence "
+        "WHERE event.session_id = %s "
+        "ORDER BY event.latest_event_sequence DESC LIMIT 1 FOR UPDATE",
+        (session_id,),
+    )
+    row = await cur.fetchone()
+    if row is None or row[0] != expected_event_id:
+        raise SessionRunFenced(f"Session latest interaction changed before the {write}.")
+
+
 async def publish_checkpoint_events(
     session_id: str,
     *,
@@ -913,6 +937,7 @@ async def publish_checkpoint_events(
     expected_statuses: set[SessionStatus] | None,
     expected_run_epoch: int | None,
     expected_transcript_cursor: int | None,
+    expected_latest_interaction_event_id: str | None = None,
     context_view_compaction_cursor: int | None = None,
     preserve_completion_result_publications: bool = True,
     unique_violation: type[Exception],
@@ -1009,6 +1034,12 @@ async def publish_checkpoint_events(
                         "Session source transcript cursor is stale: expected "
                         f"{expected_transcript_cursor}, current {current_cursor}."
                     )
+                await require_latest_interaction(
+                    cur,
+                    session_id,
+                    expected_latest_interaction_event_id,
+                    write="checkpoint publication",
+                )
                 if context_view_compaction_cursor is not None:
                     await validate_compaction(cur, session_id, context_view_compaction_cursor)
                     current_checkpoint = await load_checkpoint(cur, session_id)

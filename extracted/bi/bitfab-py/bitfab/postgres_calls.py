@@ -3,6 +3,7 @@ from __future__ import annotations
 import contextlib
 import functools
 import importlib
+import os
 import re
 import sys
 import threading
@@ -16,11 +17,13 @@ from bitfab.constants import _replay_context
 from bitfab.mock_override import MockOverrideCtx, SpanNodeMeta
 from bitfab.postgres_sql import (
     PASSED_THROUGH_VERBS,
+    UNRECORDED_VERBS,
     is_read_verb,
     is_system_table,
     statement_table,
     statement_verb,
 )
+from bitfab.real_services import calls_real_service
 from bitfab.sandbox import (
     POSTGRES_SANDBOX_NAME,
     SANDBOX_SESSION_KEY,
@@ -29,6 +32,8 @@ from bitfab.sandbox import (
     SandboxStartCtx,
 )
 from bitfab.serialize import to_json_safe
+from bitfab.service_calls import ServiceCallHeldBackError, refuse
+from bitfab.subtree import in_replay_hook
 from bitfab.warn_once import warn_once
 
 NEON_BRANCH = "neon-branch"
@@ -142,6 +147,92 @@ def _lease_host(lease: Mapping[str, Any]) -> str | None:
     return urlsplit(url).hostname
 
 
+_database_env_keys = {"DATABASE_URL"}
+
+
+def note_database_env_key(env_key: str) -> None:
+    _database_env_keys.add(env_key)
+
+
+def _host_in(url: Any) -> str | None:
+    if not isinstance(url, str):
+        return None
+    try:
+        host = urlsplit(url).hostname
+    except ValueError:
+        return None
+    return _normal_host(host) if host else None
+
+
+def _env_key_of_real_database(host: str, lease: Mapping[str, Any]) -> str | None:
+    lease_key = lease.get("envKey")
+    keys = _database_env_keys | ({lease_key} if isinstance(lease_key, str) else set())
+    return next(
+        (key for key in sorted(keys) if _host_in(os.environ.get(key)) == host), None
+    )
+
+
+def _refuse_real_database(host_of: Callable[[], str | None]) -> None:
+    ctx = _replay_context.get()
+    lease = ctx.get("db_branch_lease") if ctx else None
+    if (
+        not ctx
+        or not lease
+        or _recording.get()
+        or in_replay_hook()
+        or calls_real_service(POSTGRES_SANDBOX_NAME)
+    ):
+        return
+    session = ctx.get(SANDBOX_SESSION_KEY)
+    if (
+        not isinstance(session, SandboxSession)
+        or session.find_named(POSTGRES_SANDBOX_NAME) is None
+    ):
+        return
+    found = _safe_host(host_of)
+    if found is None or not _is_network_host(found):
+        return
+    host = _normal_host(found)
+    if host == _host_in(lease.get("databaseUrl")):
+        return
+    env_key = _env_key_of_real_database(host, lease)
+    if env_key is None:
+        return
+    raise refuse(
+        ServiceCallHeldBackError(
+            f"A Postgres query to {found} was not sent during this replay: that is "
+            f"the database {env_key} names, not the replay's copy of it. This "
+            "usually means the connection or pool was created before the replay, "
+            "such as when the module loaded. Create it inside the replayed function "
+            "from postgres_sandbox_url(). To let a query really reach that "
+            'database, run it inside `with without_sandbox("postgres"):`.'
+        )
+    )
+
+
+def _refuse_statement_to_real_database(
+    query: Any, host_of: Callable[[], str | None], context: Any
+) -> None:
+    if not _replay_context.get():
+        return
+    sql = _render(query, context)
+    if statement_verb(sql) in UNRECORDED_VERBS or is_system_table(statement_table(sql)):
+        return
+    _refuse_real_database(host_of)
+
+
+def _guarded(
+    original: Callable[..., Any], host_of: Callable[[Any], str | None]
+) -> Callable[..., Any]:
+    @functools.wraps(original)
+    def run(self: Any, *args: Any, **kwargs: Any) -> Any:
+        _refuse_real_database(lambda: host_of(self))
+        return original(self, *args, **kwargs)
+
+    run._bitfab_postgres = True  # type: ignore[attr-defined]
+    return run
+
+
 def _is_network_host(host: str | None) -> bool:
     return bool(host) and not str(host).startswith("/")
 
@@ -154,6 +245,8 @@ def _points_at_lease(
         return ctx.get("db_snapshot_accessed") is True
     if _normal_host(host) == _normal_host(expected):
         return True
+    if calls_real_service(POSTGRES_SANDBOX_NAME):
+        return False
     warn_once(
         f"postgres-sandbox-other-host:{host}",
         f"a Postgres statement during replay went to {host}, not the Postgres "
@@ -189,6 +282,7 @@ def _render(query: Any, context: Any) -> str:
 def _plan(
     query: Any, host_of: Callable[[], str | None], context: Any
 ) -> _Planned | None:
+    _refuse_statement_to_real_database(query, host_of, context)
     ctx = _replay_context.get()
     if not ctx or _recording.get():
         return None
@@ -514,6 +608,10 @@ def _connection_host(connection: Any) -> str | None:
     return None
 
 
+def _cursor_host(cursor: Any) -> str | None:
+    return _connection_host(cursor.connection)
+
+
 def _psycopg_plan(
     cursor: Any, args: tuple[Any, ...], kwargs: dict[str, Any], many: bool
 ) -> _PlannedCall | None:
@@ -591,6 +689,11 @@ def _install_psycopg() -> None:
     _patch(
         psycopg.AsyncCursor, "executemany", lambda o: _psycopg_execute_async(o, True)
     )
+    for cursor in (psycopg.Cursor, psycopg.AsyncCursor):
+        for method in ("copy", "stream"):
+            _patch(cursor, method, lambda o: _guarded(o, _cursor_host))
+    for cursor in _server_cursor_classes:
+        _patch(cursor, "execute", lambda o: _guarded(o, _cursor_host))
 
 
 class _Psycopg2RecordingCursor:
@@ -619,6 +722,22 @@ class _Psycopg2RecordingCursor:
             _cursor_view(self, planned.verb, False),
         )
 
+    def copy_expert(self, *args: Any, **kwargs: Any) -> Any:
+        _refuse_real_database(lambda: _cursor_host(self))
+        return super().copy_expert(*args, **kwargs)  # type: ignore[misc]
+
+    def copy_from(self, *args: Any, **kwargs: Any) -> Any:
+        _refuse_real_database(lambda: _cursor_host(self))
+        return super().copy_from(*args, **kwargs)  # type: ignore[misc]
+
+    def copy_to(self, *args: Any, **kwargs: Any) -> Any:
+        _refuse_real_database(lambda: _cursor_host(self))
+        return super().copy_to(*args, **kwargs)  # type: ignore[misc]
+
+    def callproc(self, *args: Any, **kwargs: Any) -> Any:
+        _refuse_real_database(lambda: _cursor_host(self))
+        return super().callproc(*args, **kwargs)  # type: ignore[misc]
+
 
 _PSYCOPG2_CURSOR_PARAMETERS = ("name", "cursor_factory", "withhold", "scrollable")
 
@@ -626,6 +745,8 @@ _PSYCOPG2_CURSOR_PARAMETERS = ("name", "cursor_factory", "withhold", "scrollable
 class _Psycopg2RecordingConnection:
     def cursor(self, *args: Any, **kwargs: Any) -> Any:
         parent = super()
+        if (args and args[0] is not None) or kwargs.get("name") is not None:
+            _refuse_real_database(lambda: _connection_host(self))
         recording = _recording_cursor_arguments(self, args, kwargs)
         if recording is not None:
             try:
@@ -891,6 +1012,14 @@ def _install_asyncpg() -> None:
             method,
             lambda o, m=method: _asyncpg_method(o, m, _ASYNCPG_CONNECTION),
         )
+    for method in (
+        "copy_from_query",
+        "copy_from_table",
+        "copy_records_to_table",
+        "copy_to_table",
+        "cursor",
+    ):
+        _patch(connection, method, lambda o: _guarded(o, _asyncpg_host))
     for method in ("executemany", "fetch", "fetchmany", "fetchrow", "fetchval"):
         _patch(
             statement,

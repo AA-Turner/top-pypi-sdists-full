@@ -30,7 +30,9 @@ __all__ = (
     "AacSpecType",
     "AacVbrQualityType",
     "AbWatermarkerIdLengthType",
+    "AbWatermarkingFrequencyModeType",
     "AbWatermarkingProfileType",
+    "AbWatermarkingVmaskPresetType",
     "Ac3AttenuationControlType",
     "Ac3BitstreamModeType",
     "Ac3CodingModeType",
@@ -141,6 +143,7 @@ __all__ = (
     "EbuTtDFillLineGapControlType",
     "EmbeddedConvert608To708Type",
     "EmbeddedDestinationStyleControlType",
+    "EmbeddedModeTypeType",
     "EmbeddedScte20DetectionType",
     "EnrichmentMethodType",
     "EventBridgeRuleTemplateEventTypeType",
@@ -157,6 +160,7 @@ __all__ = (
     "GlobalConfigurationOutputLockingModeType",
     "GlobalConfigurationOutputTimingSourceType",
     "H264AdaptiveQuantizationType",
+    "H264AllowExplicitWeightedPredictionType",
     "H264ColorMetadataType",
     "H264EntropyEncodingType",
     "H264FlickerAqType",
@@ -263,6 +267,8 @@ __all__ = (
     "InputStateType",
     "InputTimecodeSourceType",
     "InputTypeType",
+    "JpegXsInputMaximumBitrateType",
+    "JpegXsInputResolutionType",
     "LastFrameClippingBehaviorType",
     "LinkedChannelTypeType",
     "ListAlertsPaginatorName",
@@ -315,6 +321,7 @@ __all__ = (
     "MaintenanceDayType",
     "MediaConnectRouterOutputEncryptionTypeType",
     "MediaLiveServiceName",
+    "MediaPackageV2CaptionLanguageSettingType",
     "MotionGraphicsInsertionType",
     "Mp2CodingModeType",
     "Mpeg2AdaptiveQuantizationType",
@@ -348,6 +355,7 @@ __all__ = (
     "OfferingTypeType",
     "OutputUsageType",
     "PaginatorName",
+    "PerceptualFilterStrengthType",
     "PipelineIdType",
     "PipelineLockingMethodType",
     "PreferredChannelPipelineType",
@@ -432,7 +440,11 @@ AacRawFormatType = Literal["LATM_LOAS", "NONE"]
 AacSpecType = Literal["MPEG2", "MPEG4"]
 AacVbrQualityType = Literal["HIGH", "LOW", "MEDIUM_HIGH", "MEDIUM_LOW"]
 AbWatermarkerIdLengthType = Literal["ID_2048", "ID_512"]
-AbWatermarkingProfileType = Literal["CAMCORDING", "CUSTOM", "DEFAULT", "HQ", "MEZZANINE", "ROBUST"]
+AbWatermarkingFrequencyModeType = Literal["FRAMES", "MILLISECONDS", "NONE", "PERIODICAL"]
+AbWatermarkingProfileType = Literal[
+    "CAMCORDING", "CUSTOM", "DEFAULT", "HQ", "MEZZANINE", "ROBUST", "VMASK"
+]
+AbWatermarkingVmaskPresetType = Literal["CUSTOM", "LIGHT", "MEDIUM", "STRONG"]
 Ac3AttenuationControlType = Literal["ATTENUATE_3_DB", "NONE"]
 Ac3BitstreamModeType = Literal[
     "COMMENTARY",
@@ -671,6 +683,7 @@ EbuTtDDestinationStyleControlType = Literal["EXCLUDE", "INCLUDE"]
 EbuTtDFillLineGapControlType = Literal["DISABLED", "ENABLED"]
 EmbeddedConvert608To708Type = Literal["DISABLED", "UPCONVERT"]
 EmbeddedDestinationStyleControlType = Literal["MANUAL", "PASSTHROUGH"]
+EmbeddedModeTypeType = Literal["EMBEDDED_608_AND_708", "EMBEDDED_608_ONLY", "EMBEDDED_708_ONLY"]
 EmbeddedScte20DetectionType = Literal["AUTO", "OFF"]
 EnrichmentMethodType = Literal["SCTE35_ELEMENTAL_INFERENCE_QUERY_PARAMS"]
 EventBridgeRuleTemplateEventTypeType = Literal[
@@ -713,6 +726,7 @@ GlobalConfigurationLowFramerateInputsType = Literal["DISABLED", "ENABLED"]
 GlobalConfigurationOutputLockingModeType = Literal["DISABLED", "EPOCH_LOCKING", "PIPELINE_LOCKING"]
 GlobalConfigurationOutputTimingSourceType = Literal["INPUT_CLOCK", "SYSTEM_CLOCK"]
 H264AdaptiveQuantizationType = Literal["AUTO", "HIGH", "HIGHER", "LOW", "MAX", "MEDIUM", "OFF"]
+H264AllowExplicitWeightedPredictionType = Literal["DISABLED", "ENABLED"]
 H264ColorMetadataType = Literal["IGNORE", "INSERT"]
 H264EntropyEncodingType = Literal["CABAC", "CAVLC"]
 H264FlickerAqType = Literal["DISABLED", "ENABLED"]
@@ -821,7 +835,7 @@ IFrameOnlyPlaylistTypeType = Literal["DISABLED", "STANDARD"]
 IncludeFillerNalUnitsType = Literal["AUTO", "DROP", "INCLUDE"]
 InputAttachedWaiterName = Literal["input_attached"]
 InputClassType = Literal["SINGLE_PIPELINE", "STANDARD"]
-InputCodecType = Literal["AVC", "HEVC", "MPEG2"]
+InputCodecType = Literal["AVC", "HEVC", "JPEGXS", "MPEG2"]
 InputDeblockFilterType = Literal["DISABLED", "ENABLED"]
 InputDeletedWaiterName = Literal["input_deleted"]
 InputDenoiseFilterType = Literal["DISABLED", "ENABLED"]
@@ -889,6 +903,8 @@ InputTypeType = Literal[
     "UDP_PUSH",
     "URL_PULL",
 ]
+JpegXsInputMaximumBitrateType = Literal["MAX_500_MBPS"]
+JpegXsInputResolutionType = Literal["HD"]
 LastFrameClippingBehaviorType = Literal["EXCLUDE_LAST_FRAME", "INCLUDE_LAST_FRAME"]
 LinkedChannelTypeType = Literal["FOLLOWING_CHANNEL", "PRIMARY_CHANNEL"]
 ListAlertsPaginatorName = Literal["list_alerts"]
@@ -944,6 +960,7 @@ MaintenanceDayType = Literal[
     "FRIDAY", "MONDAY", "SATURDAY", "SUNDAY", "THURSDAY", "TUESDAY", "WEDNESDAY"
 ]
 MediaConnectRouterOutputEncryptionTypeType = Literal["AUTOMATIC", "SECRETS_MANAGER"]
+MediaPackageV2CaptionLanguageSettingType = Literal["AUTO", "NONE"]
 MotionGraphicsInsertionType = Literal["DISABLED", "ENABLED"]
 Mp2CodingModeType = Literal["CODING_MODE_1_0", "CODING_MODE_2_0"]
 Mpeg2AdaptiveQuantizationType = Literal["AUTO", "HIGH", "LOW", "MEDIUM", "OFF"]
@@ -1024,13 +1041,14 @@ OfferingTypeType = Literal["NO_UPFRONT"]
 OutputUsageType = Literal[
     "MULTIVIEW_EQUAL_SIZE_VIEW", "MULTIVIEW_PRIMARY_VIEW", "MULTIVIEW_SECONDARY_VIEW"
 ]
+PerceptualFilterStrengthType = Literal["STRENGTH_1", "STRENGTH_2"]
 PipelineIdType = Literal["PIPELINE_0", "PIPELINE_1"]
 PipelineLockingMethodType = Literal["SOURCE_TIMECODE", "VIDEO_ALIGNMENT"]
 PreferredChannelPipelineType = Literal["CURRENTLY_ACTIVE", "PIPELINE_0", "PIPELINE_1"]
 RebootInputDeviceForceType = Literal["NO", "YES"]
 ReservationAutomaticRenewalType = Literal["DISABLED", "ENABLED", "UNAVAILABLE"]
-ReservationCodecType = Literal["AUDIO", "AV1", "AVC", "HEVC", "LINK", "MPEG2"]
-ReservationMaximumBitrateType = Literal["MAX_10_MBPS", "MAX_20_MBPS", "MAX_50_MBPS"]
+ReservationCodecType = Literal["AUDIO", "AV1", "AVC", "HEVC", "JPEGXS", "LINK", "MPEG2"]
+ReservationMaximumBitrateType = Literal["MAX_10_MBPS", "MAX_20_MBPS", "MAX_500_MBPS", "MAX_50_MBPS"]
 ReservationMaximumFramerateType = Literal["MAX_30_FPS", "MAX_60_FPS"]
 ReservationResolutionType = Literal["FHD", "HD", "SD", "UHD"]
 ReservationResourceTypeType = Literal["CHANNEL", "INPUT", "MULTIPLEX", "OUTPUT"]
@@ -1151,22 +1169,28 @@ WavCodingModeType = Literal[
 WebvttDestinationStyleControlType = Literal["MANUAL", "NO_STYLE_DATA", "PASSTHROUGH"]
 MediaLiveServiceName = Literal["medialive"]
 ServiceName = Literal[
+    "abuse-signal",
     "accessanalyzer",
     "account",
     "account-access",
+    "account-access-runtime",
     "acm",
     "acm-pca",
+    "agent-discovery",
     "agent-registry",
     "agent-registry-control",
     "aiops",
     "amp",
     "amplify",
     "amplifybackend",
+    "amplifygen3",
     "amplifyuibuilder",
     "apigateway",
     "apigatewaymanagementapi",
     "apigatewayv2",
+    "apiportal",
     "appconfig",
+    "appconfigcloudextension",
     "appconfigdata",
     "appfabric",
     "appflow",
@@ -1176,18 +1200,21 @@ ServiceName = Literal[
     "application-signals",
     "applicationcostprofiler",
     "appmesh",
+    "appmonetization",
     "apprunner",
     "appstream",
     "appsync",
     "arc-region-switch",
     "arc-zonal-shift",
     "artifact",
+    "assurance",
     "athena",
     "auditmanager",
     "autoscaling",
     "autoscaling-plans",
     "b2bi",
     "backup",
+    "backup-external",
     "backup-gateway",
     "backupsearch",
     "batch",
@@ -1220,6 +1247,7 @@ ServiceName = Literal[
     "cloud9",
     "cloudcontrol",
     "clouddirectory",
+    "cloudextensions",
     "cloudformation",
     "cloudfront",
     "cloudfront-keyvaluestore",
@@ -1258,9 +1286,14 @@ ServiceName = Literal[
     "connectcases",
     "connecthealth",
     "connectparticipant",
+    "connectscheduling",
+    "context",
+    "continuum",
     "controlcatalog",
     "controltower",
     "cost-optimization-hub",
+    "credentialbroker",
+    "credentialbroker-control",
     "cur",
     "customer-profiles",
     "databrew",
@@ -1298,6 +1331,7 @@ ServiceName = Literal[
     "elasticache",
     "elasticbeanstalk",
     "elb",
+    "elb-proxy",
     "elbv2",
     "elementalinference",
     "emr",
@@ -1441,17 +1475,21 @@ ServiceName = Literal[
     "odb",
     "omics",
     "opensearch",
+    "opensearchmemory",
     "opensearchserverless",
     "organizations",
     "osis",
     "outposts",
     "partnercentral-account",
+    "partnercentral-analytics",
     "partnercentral-benefits",
     "partnercentral-channel",
+    "partnercentral-marketing",
     "partnercentral-revenue-measurement",
     "partnercentral-selling",
     "payment-cryptography",
     "payment-cryptography-data",
+    "payments",
     "pca-connector-ad",
     "pca-connector-scep",
     "pcs",
@@ -1507,7 +1545,9 @@ ServiceName = Literal[
     "sagemaker-a2i-runtime",
     "sagemaker-edge",
     "sagemaker-featurestore-runtime",
+    "sagemaker-gateway-runtime",
     "sagemaker-geospatial",
+    "sagemaker-inference-router-runtime",
     "sagemaker-metrics",
     "sagemaker-runtime",
     "sagemakerjobruntime",
@@ -1547,6 +1587,7 @@ ServiceName = Literal[
     "sso",
     "sso-admin",
     "sso-oidc",
+    "startups",
     "stepfunctions",
     "storagegateway",
     "sts",

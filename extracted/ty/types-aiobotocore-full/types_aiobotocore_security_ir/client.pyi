@@ -231,7 +231,7 @@ class SecurityIncidentResponseClient(AioBaseClient):
         self, **kwargs: Unpack[GetFindingMetricsRequestTypeDef]
     ) -> GetFindingMetricsResponseTypeDef:
         """
-        Returns finding-lifecycle metrics for a membership over a date range.
+        Returns finding-lifecycle metrics for a membership over a specified date range.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/security-ir/client/get_finding_metrics.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_security_ir/client/#get_finding_metrics)
@@ -281,7 +281,7 @@ class SecurityIncidentResponseClient(AioBaseClient):
         self, **kwargs: Unpack[ListInvestigationsRequestTypeDef]
     ) -> ListInvestigationsResponseTypeDef:
         """
-        Investigation performed by an agent for a security incident...
+        Lists all investigations associated with cases that the requester has access to.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/security-ir/client/list_investigations.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_security_ir/client/#list_investigations)
@@ -309,7 +309,7 @@ class SecurityIncidentResponseClient(AioBaseClient):
 
     async def send_feedback(self, **kwargs: Unpack[SendFeedbackRequestTypeDef]) -> dict[str, Any]:
         """
-        Send feedback based on response investigation action.
+        Submits feedback about an investigation action or result.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/security-ir/client/send_feedback.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_security_ir/client/#send_feedback)

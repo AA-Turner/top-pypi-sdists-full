@@ -19,6 +19,7 @@ from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Iterator
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
+from functools import partial
 from pathlib import Path, PurePosixPath
 from typing import Any, BinaryIO, Literal, NoReturn, TypeVar, cast
 from urllib.parse import urlsplit
@@ -31,6 +32,7 @@ from cayu._exception_groups import (
 )
 from cayu._task_wait import await_shielded_task_outcome, unexpected_child_cancellation_error
 from cayu._validation import (
+    DurableValueError,
     _json_string_body_size,
     copy_durable_json_object,
     copy_durable_metadata,
@@ -39,7 +41,19 @@ from cayu._validation import (
     require_durable_clean_nonblank,
     require_durable_nonblank,
 )
+from cayu.environments._completed_turn_copy_back import copy_back_outcome, note_workspace_saved
 from cayu.environments._phase_timing import observe_environment_phase
+from cayu.environments._sync_publication import (
+    FileMatch,
+    SeenFile,
+    SentFile,
+    SentFiles,
+    SyncPublication,
+    compare_files,
+    staged_file,
+    unsettled_from_json,
+    unsettled_to_json,
+)
 from cayu.environments._sync_staging import (
     DEFAULT_SYNC_BINDING_STAGING_CAPACITY,
     SyncBindingStagingCapacity,
@@ -81,7 +95,15 @@ from cayu.workspaces import (
 )
 from cayu.workspaces._tar import tar_archive_size_bound
 from cayu.workspaces._transfer_processes import OpenFile
-from cayu.workspaces.base import WorkspaceContentManifest
+from cayu.workspaces.base import (
+    WorkspaceContentManifest,
+    WorkspaceGitModeMismatchError,
+    WorkspacePathExcludedError,
+    WorkspacePreconditionUnsupportedError,
+    WorkspaceRevisionMismatchError,
+    matches_list_pattern,
+    validate_list_pattern,
+)
 from cayu.workspaces.revisions import (
     observe_deterministic_workspace,
     unsupported_workspace_revision,
@@ -145,6 +167,7 @@ class SyncBindingContext:
 @dataclass(frozen=True)
 class _SyncSourceRevision:
     path: str
+    # The source's own, or under "writes_win" the target's measurement: "<sha256>:<bytes>".
     revision: str
     git_mode: WorkspaceGitMode | None = None
 
@@ -207,12 +230,28 @@ class _SyncBindingState:
     # The target's content for source paths it still holds as copied in (or as
     # last published), measured in the target. A path is skipped at copy-back
     # only while its entry here matches the target, and an entry is dropped
-    # before the path is published or deleted, so the map never names content
-    # the source might not hold. None copies back every target path.
+    # once the source is known to have taken a change to the path. None copies
+    # back every target path.
     target_digests: dict[str, _SyncTargetDigest] | None = None
     # Source directories an unfinished copy-back replaces with files. A failed
     # attempt may have deleted their files, which nothing else records.
     replaced_directories: frozenset[str] = frozenset()
+    # Writes and deletes a failed attempt never heard back about: the file that was sent, or
+    # None for a deletion. The next attempt looks them up, before it changes anything.
+    unsettled: SentFiles = field(default_factory=dict)
+    # Those of ``unsettled`` with an earlier write of other content that had no answer either.
+    sent_twice: frozenset[str] = frozenset()
+
+
+@dataclass(frozen=True, slots=True)
+class _SettledCopyBack:
+    """What a pass starts from once the changes without an answer were looked up."""
+
+    state: _SyncBindingState
+    # Files that hold what was sent, but aren't known to be the run's: the revision to
+    # write the same again at, and those the run has dropped since, which stay.
+    found: dict[str, _SyncSourceRevision] = field(default_factory=dict)
+    left: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -297,6 +336,17 @@ MAX_WORKSPACE_TRANSFER_TOTAL_BYTES = 64 * 1024 * 1024 * 1024
 MAX_WORKSPACE_TRANSFER_ARCHIVE_BYTES = 128 * 1024 * 1024 * 1024
 # A bound on the walk, not a policy: past it a replaced directory is refused.
 _MAX_REPLACED_EMPTY_DIRECTORIES = 100_000
+# A conditional change that failed with one of these wasn't made.
+_REFUSED_CHANGES = (
+    FileExistsError,
+    FileNotFoundError,
+    IsADirectoryError,
+    NotADirectoryError,
+    WorkspaceGitModeMismatchError,
+    WorkspacePathExcludedError,
+    WorkspacePreconditionUnsupportedError,
+    WorkspaceRevisionMismatchError,
+)
 _SYNC_GIT_MODE_TAR_OWNER = "cayu.git-mode.v1"
 
 
@@ -309,6 +359,10 @@ SYNC_FINAL_METADATA_KEYS = frozenset(
         "deleted_files",
         "unchanged_files",
         "copy_back_scope",
+        "changed_outside_files",
+        "kept_files",
+        "kept_paths",
+        "kept_paths_cut",
     }
 )
 
@@ -344,7 +398,7 @@ SyncTargetWorkspacePlanFactory = Callable[
 ]
 SyncTargetCleanPolicy = Literal["always", "never"]
 SyncBackPolicy = Literal["always", "on_success", "never"]
-SyncSourceConflictPolicy = Literal["overwrite", "require_revision"]
+SyncSourceConflictPolicy = Literal["overwrite", "writes_win", "require_revision"]
 SyncCopyBackScope = Literal["changed", "all"]
 SyncCopyInScope = Literal["changed", "all"]
 # What one target file held when last compared: SHA-256, size and Git mode.
@@ -354,15 +408,21 @@ _SyncTargetDigest = tuple[str, int, str]
 class SyncBindingSourceConflictError(RuntimeError):
     """Copy-back refused because the durable source changed concurrently."""
 
-    def __init__(self, path: str, *, applied_paths: tuple[str, ...] = ()) -> None:
-        self.path = require_clean_nonblank(path, "path")
+    def __init__(
+        self, path: str, *, applied_paths: tuple[str, ...] = (), what_to_do: str = ""
+    ) -> None:
+        # A file's name may start or end with a space, or be nothing else.
+        if type(path) is not str or not path:
+            raise ValueError("`path` must name a file.")
+        self.path = path
         self.applied_paths = tuple(applied_paths)
         detail = (
             "before any copy-back mutation"
             if not applied_paths
             else f"after {len(applied_paths)} copy-back mutations"
         )
-        super().__init__(f"SyncBinding source revision conflict for {path!r} {detail}.")
+        message = f"SyncBinding source revision conflict for {path!r} {detail}."
+        super().__init__(f"{message} {what_to_do}".rstrip())
 
 
 GIT_REPOSITORY_METADATA_KEY = "git_repository"
@@ -838,6 +898,11 @@ class WorkspaceBinding(ABC):
             raise TypeError("WorkspaceBinding retained release requires a BoundWorkspace.")
         return None
 
+    def _source_publisher(self) -> WorkspaceBinding:
+        """The binding whose finalization writes to the source: a wrapper names its inner one."""
+
+        return self
+
     def _requires_mutation_quiescence(self, bound: BoundWorkspace) -> bool:
         """Whether releasing ``bound`` requires positive external mutation quiescence."""
 
@@ -877,6 +942,15 @@ class WorkspaceBinding(ABC):
         del workspace, runner, session_id, agent_name, environment_name, recovery_state
         raise RuntimeError(
             f"{type(self).__name__} does not support durable completion finalization recovery."
+        )
+
+    def _recovers_completion_finalization(self, bound: BoundWorkspace) -> bool:
+        """Whether another process can finish ``bound``'s finalization by reconnecting."""
+
+        del bound
+        return (
+            type(self)._recover_completion_finalization
+            is not WorkspaceBinding._recover_completion_finalization
         )
 
     def _copies_back_while_bound(self) -> bool:
@@ -1568,6 +1642,24 @@ class SyncBinding(WorkspaceBinding):
     (whose observation hashes the source) and ``preserve_git_modes=True``.
     When the target can't measure itself, or the measurement fails, every
     file is copied as with ``copy_in_scope="all"`` (the default).
+
+    ``source_conflict_policy="writes_win"`` sits between the other two: the run's
+    writes replace what the source holds, and its deletions give way to someone else's
+    write. A file the run deleted is deleted only while the source holds the copy the
+    run was given (SHA-256, size and, with ``preserve_git_modes``, Git mode); otherwise
+    it stays and the final snapshot reports it (``kept_files``, ``kept_paths``). Without
+    the target's measurements it can't tell, so a failed one fails the bind, or the
+    copy-back before it changes anything.
+
+    ``copy_back_pattern`` selects what comes back when that isn't what ``pattern`` sent
+    in; what the run changed outside it stays in the target.
+
+    A copy-back that fails adds a note to its error with the files it had already written
+    or deleted, and only those count as the run's when the binding copies back again. The
+    note also names the files it sent without an answer; the next copy-back reads those in
+    the source, before it changes anything, to find out whether they arrived. A new file it
+    finds that way may be somebody else's: it is never deleted, and the final snapshot's
+    ``kept_paths`` names it when the run has dropped it.
     """
 
     def __init__(
@@ -1578,6 +1670,7 @@ class SyncBinding(WorkspaceBinding):
         target_workspace_factory: Callable[[SyncBindingContext], object] | None = None,
         path: str | None = None,
         pattern: str = "**/*",
+        copy_back_pattern: str | None = None,
         max_files: int = DEFAULT_SYNC_MAX_FILES,
         max_file_bytes: int | None = None,
         max_total_bytes: int | None = DEFAULT_SYNC_MAX_TOTAL_BYTES,
@@ -1616,6 +1709,11 @@ class SyncBinding(WorkspaceBinding):
         self.target_workspace_plan_factory = target_workspace_plan_factory
         self.path = path
         self.pattern = require_clean_nonblank(pattern, "pattern")
+        if copy_back_pattern is not None:
+            validate_list_pattern(copy_back_pattern)
+            # One that isn't a valid expression fails here, not at the first copy-back.
+            matches_list_pattern("", copy_back_pattern)
+        self.copy_back_pattern = copy_back_pattern
         self.max_files = _validate_positive_int(max_files, "max_files")
         self.max_file_bytes = _validate_optional_positive_int(max_file_bytes, "max_file_bytes")
         self.max_total_bytes = _validate_optional_positive_int(
@@ -1638,6 +1736,13 @@ class SyncBinding(WorkspaceBinding):
         if copy_back_scope not in ("changed", "all"):
             raise ValueError("SyncBinding copy_back_scope must be 'changed' or 'all'.")
         self.copy_back_scope: SyncCopyBackScope = copy_back_scope
+        if source_conflict_policy == "writes_win" and (
+            copy_back_scope != "changed" or self.max_total_bytes is None
+        ):
+            raise ValueError(
+                "SyncBinding source_conflict_policy='writes_win' requires "
+                "copy_back_scope='changed' and finite max_total_bytes."
+            )
         if copy_in_scope not in ("changed", "all"):
             raise ValueError("SyncBinding copy_in_scope must be 'changed' or 'all'.")
         if copy_in_scope == "changed" and (
@@ -1884,9 +1989,9 @@ class SyncBinding(WorkspaceBinding):
         if workspace is None:
             raise ValueError("SyncBinding requires a source workspace.")
         if (
-            self.source_conflict_policy == "require_revision"
+            self.source_conflict_policy != "overwrite"
             and self.preserve_git_modes
-            and self.delete_missing
+            and (self.delete_missing or self.source_conflict_policy == "writes_win")
             and self.sync_back != "never"
             and (
                 not isinstance(workspace, WorkspaceGitModeMutator)
@@ -1896,7 +2001,8 @@ class SyncBinding(WorkspaceBinding):
         ):
             raise TypeError(
                 "SyncBinding mode-preserving deletion requires a source that implements "
-                "delete_if_revision_with_git_mode."
+                "delete_if_revision_with_git_mode. With 'writes_win' every mode-preserving "
+                "copy-back does; a RunnerWorkspace needs preserve_git_modes=False."
             )
         if "sync_binding" in request_metadata:
             raise ValueError("SyncBinding metadata key 'sync_binding' is reserved.")
@@ -1927,6 +2033,20 @@ class SyncBinding(WorkspaceBinding):
                     generation=state_key,
                 )
             target, target_provision = await self._target_workspace(context)
+            if self.source_conflict_policy == "writes_win" and not callable(
+                getattr(target, "capture_content_manifest", None)
+            ):
+                raise TypeError(
+                    "SyncBinding 'writes_win' requires a target with capture_content_manifest."
+                )
+            if (
+                self.source_conflict_policy == "writes_win"
+                and self.sync_back != "never"
+                and type(workspace).find_write_obstacle is Workspace.find_write_obstacle
+            ):
+                raise TypeError(
+                    "SyncBinding 'writes_win' requires a source with find_write_obstacle."
+                )
             resolved_source_key, target_resource_key = _reject_same_or_indeterminate_target(
                 workspace,
                 target,
@@ -2063,7 +2183,7 @@ class SyncBinding(WorkspaceBinding):
                     )
                     target_baseline_paths = await _list_workspace_paths(
                         target,
-                        self.pattern,
+                        self.copy_back_pattern or self.pattern,
                         limit=self.max_files,
                         role="target",
                     )
@@ -2156,6 +2276,10 @@ class SyncBinding(WorkspaceBinding):
                         items_completed=0 if target_digests is None else len(target_digests),
                         items_total=len(source_paths),
                     )
+                if self.source_conflict_policy == "writes_win":
+                    source_revisions = _given_revisions(target_digests or {})
+                    if len(source_revisions) != len(source_paths):
+                        raise RuntimeError("SyncBinding target didn't measure every copied file.")
             bind_metadata = {
                 **request_metadata,
                 "sync_binding": {
@@ -2175,6 +2299,7 @@ class SyncBinding(WorkspaceBinding):
                     "source_conflict_policy": self.source_conflict_policy,
                     "preserve_git_modes": self.preserve_git_modes,
                     "copy_back_scope": self.copy_back_scope,
+                    "copy_back_pattern": self.copy_back_pattern,
                     "copied_files": len(source_paths),
                     "copied_bytes": copied_bytes,
                     "cleaned_target_files": cleaned_files,
@@ -2335,7 +2460,12 @@ class SyncBinding(WorkspaceBinding):
                 target_baseline_paths=state.target_baseline_paths,
                 source_revisions=state.source_revisions,
             )
+            note_workspace_saved()
             return None
+        outcome = copy_back_outcome(outcome)
+        if outcome == _PARKED_COMPLETED_OUTCOME:
+            # Parking concerns the sandbox. The snapshot describes the session's work.
+            outcome = "completed"
         if bound.source_workspace is None:
             raise ValueError("SyncBinding finalize requires a source workspace.")
         if bound.workspace is None:
@@ -2343,6 +2473,7 @@ class SyncBinding(WorkspaceBinding):
         source_workspace = bound.source_workspace
         state_key, state = self._begin_sync_finalize(bound)
         staging_transfer: _CapacityLease | None = None
+        publication = SyncPublication()
         try:
             staging_before = self.staging_capacity.snapshot()
             await _report_sync_lifecycle(
@@ -2369,20 +2500,25 @@ class SyncBinding(WorkspaceBinding):
             )
             target_paths = await _list_workspace_paths(
                 bound.workspace,
-                self.pattern,
+                self.copy_back_pattern or self.pattern,
                 limit=self.max_files,
                 role="target",
             )
+            settled = await self._settle_failed_copy_back(
+                state_key, state, source_workspace, target_paths
+            )
+            state = settled.state
             copy_back_paths = _sync_back_paths(
                 source_paths=state.source_paths,
                 target_baseline_paths=state.target_baseline_paths,
                 target_paths=target_paths,
             )
-            copy_back_paths, unchanged_files, changes_only = await self._changed_copy_back_paths(
-                bound.workspace,
-                state,
+            (
                 copy_back_paths,
-            )
+                unchanged_files,
+                changes_only,
+                measured,
+            ) = await self._changed_copy_back_paths(bound.workspace, state, copy_back_paths)
             await _report_sync_lifecycle(
                 EnvironmentLifecyclePhase.FINAL_TARGET_OBSERVATION,
                 EnvironmentLifecycleProgressStatus.COMPLETED,
@@ -2392,19 +2528,69 @@ class SyncBinding(WorkspaceBinding):
             deleted_paths: tuple[str, ...] = ()
             if self.delete_missing:
                 deleted_paths = tuple(sorted(set(state.source_paths) - set(target_paths)))
-            # Whatever this pass publishes or deletes stops matching what the
-            # target measured, whether or not the pass completes.
-            self._forget_target_digests(state_key, (*copy_back_paths, *deleted_paths))
+            outside: dict[str, int] = {}
+            if self.copy_back_pattern is not None:
+                pattern = self.copy_back_pattern
+                deleted_paths = tuple(p for p in deleted_paths if matches_list_pattern(p, pattern))
+                left = [p for p in state.source_paths if not matches_list_pattern(p, pattern)]
+                if in_the_way := _sync_replaced_directories(copy_back_paths, left)[0]:
+                    raise RuntimeError(
+                        f"SyncBinding can't replace {min(in_the_way)!r} in the source: a file "
+                        "and a directory swapped places, and copy_back_pattern leaves it out."
+                    )
+                if measured is not None:
+                    given = state.target_digests or {}
+                    outside["changed_outside_files"] = sum(
+                        compare_files(digest, measured.get(path)) is not FileMatch.SAME
+                        for path, digest in given.items()
+                        if not matches_list_pattern(path, pattern)
+                    )
+            writes_win = self.source_conflict_policy == "writes_win"
+            kept: list[str] = []
+            deleted_first, replaced_directories = _sync_replaced_directories(
+                copy_back_paths, deleted_paths
+            )
+            given_files: dict[str, _SyncSourceRevision] = {}
+            if writes_win:
+                given_files = {item.path: item for item in state.source_revisions}
+                # Before anything changes: someone else's file, or a link, in the run's way,
+                # and what the source would refuse to write or delete.
+                to_delete: list[str] = []
+                for path in deleted_paths:
+                    given_file = await self._delete_given_file(
+                        source_workspace, path, given_files.get(path)
+                    )
+                    if not given_file and path in deleted_first:
+                        raise SyncBindingSourceConflictError(path)
+                    if given_file:
+                        to_delete.append(path)
+                if copy_back_paths or to_delete:
+                    obstacle, directories = await source_workspace.find_write_obstacle(
+                        copy_back_paths, removed=to_delete
+                    )
+                    if obstacle is not None:
+                        raise SyncBindingSourceConflictError(
+                            obstacle,
+                            what_to_do=(
+                                "The source can't take the run's change there: it holds "
+                                "something that isn't the run's to replace, or refuses to "
+                                "write or delete at that path."
+                            ),
+                        )
+                    replaced_directories = frozenset(directories)
             if self.source_conflict_policy == "require_revision":
-                copied_bytes, source_revisions = await self._copy_back_with_revisions(
+                copied_bytes = await self._copy_back_with_revisions(
                     state_key=state_key,
                     source=source_workspace,
                     target=bound.workspace,
                     copy_back_paths=copy_back_paths,
                     deleted_paths=deleted_paths,
                     revisions=state.source_revisions,
+                    found=settled.found,
+                    sent_before=state.unsettled,
                     staging_capacity=self.staging_capacity,
                     allow_idempotent_replay=state.recovered,
+                    publication=publication,
                 )
             else:
                 await _report_sync_lifecycle(
@@ -2415,36 +2601,48 @@ class SyncBinding(WorkspaceBinding):
                     bytes_completed=0,
                     bytes_total=self.max_total_bytes,
                 )
-                # Bulk writes can fail after publishing only some paths. Retain
-                # every possible create so a retry can remove it if the target
-                # reverts it; workspace deletion is safe for missing paths.
-                self._update_conflict_state(
-                    state_key,
-                    source_paths=tuple(sorted(set(state.source_paths).union(copy_back_paths))),
-                    source_revisions=state.source_revisions,
-                )
 
-                async def delete_source_path(path: str) -> None:
-                    # The baseline may include a speculative create that
-                    # never replaced a source directory, or a path whose
-                    # target is now a directory. Copy-back owns files only;
-                    # there is no file at this path left to remove.
+                async def delete_source_path(path: str, *, staged: bool = False) -> None:
+                    if writes_win:
+                        if not await self._delete_given_file(
+                            source_workspace, path, given_files.get(path), publication, staged
+                        ):
+                            kept.append(path)
+                        return
+                    # The baseline may include a path whose target is now a
+                    # directory. Copy-back owns files only; there is no file
+                    # at this path left to remove.
                     with contextlib.suppress(IsADirectoryError):
                         await _await_sync_mutation(
-                            lambda: source_workspace.delete(path),
+                            publication.sending(
+                                lambda: source_workspace.delete(path), {path: None}, deletes=True
+                            ),
                             operation=f"SyncBinding source delete for {path!r}",
                         )
+                    publication.in_flight = {}
 
-                deleted_first, replaced_directories = _sync_replaced_directories(
-                    copy_back_paths, deleted_paths
+                async def make_room() -> None:
+                    # An earlier attempt may have deleted the files of a directory already.
+                    replaced = self._retain_replaced_directories(state_key, replaced_directories)
+                    for path in sorted(deleted_first):
+                        await delete_source_path(path, staged=True)
+                        if kept:
+                            raise SyncBindingSourceConflictError(
+                                path, applied_paths=tuple(sorted(publication.deleted))
+                            )
+                    for path in sorted(replaced.intersection(copy_back_paths)):
+                        await _await_sync_mutation(
+                            lambda path=path: self._prune_replaced_directory(
+                                source_workspace, path
+                            ),
+                            operation=f"SyncBinding source directory removal for {path!r}",
+                        )
+
+                publication.before_write = make_room
+                publication.minimum_transient_bytes = max(
+                    (_given_read_limit(given_files.get(path)) for path in deleted_first),
+                    default=0,
                 )
-                for path in sorted(deleted_first):
-                    await delete_source_path(path)
-                for path in sorted(replaced_directories):
-                    await _await_sync_mutation(
-                        lambda path=path: self._prune_replaced_directory(source_workspace, path),
-                        operation=f"SyncBinding source directory removal for {path!r}",
-                    )
                 copied_bytes = await _copy_paths(
                     source=bound.workspace,
                     target=source_workspace,
@@ -2453,15 +2651,19 @@ class SyncBinding(WorkspaceBinding):
                     max_total_bytes=self.max_total_bytes,
                     max_archive_bytes=self.max_archive_bytes,
                     preserve_git_modes=self.preserve_git_modes,
+                    drop_git_modes=writes_win and not self.preserve_git_modes,
                     staging_capacity=self.staging_capacity,
                     source_observation=None,
                     archive_policy=None,
                     observed=await _observe_sync_transfer_sizes(bound.workspace, copy_back_paths),
+                    publication=publication,
                 )
                 for path in deleted_paths:
                     if path not in deleted_first:
                         await delete_source_path(path)
-                source_revisions = state.source_revisions
+                if kept:
+                    # The snapshot names them, but not every session's events carry it.
+                    _LOGGER.warning("SyncBinding kept %d changed source files.", len(kept))
                 await _report_sync_lifecycle(
                     EnvironmentLifecyclePhase.COPY_BACK_PUBLICATION,
                     EnvironmentLifecycleProgressStatus.COMPLETED,
@@ -2486,13 +2688,33 @@ class SyncBinding(WorkspaceBinding):
                     "delete_missing": self.delete_missing,
                     "copied_files": len(copy_back_paths),
                     "copied_bytes": copied_bytes,
-                    "deleted_files": len(deleted_paths),
+                    "deleted_files": len(deleted_paths) - len(kept),
                     "unchanged_files": unchanged_files,
                     "copy_back_scope": "changed" if changes_only else "all",
+                    **outside,
                 },
             )
-        except BaseException:
+            if settled.left:
+                _LOGGER.warning(
+                    "SyncBinding left %d source files it may have written.", len(settled.left)
+                )
+            if writes_win or settled.left:
+                final_snapshot = replace(
+                    final_snapshot,
+                    metadata=_with_kept_paths(
+                        final_snapshot.metadata, sorted((*kept, *settled.left))
+                    ),
+                )
+            if writes_win:
+                # A file that was kept, or that was gone, isn't the run's either.
+                publication.deleted.update(deleted_paths)
+            source_revisions = self._record_publication(state_key, publication)
+        except BaseException as error:
+            conflict = isinstance(error, SyncBindingSourceConflictError)
+            self._record_publication(state_key, publication)
             self._restore_sync_state(state_key)
+            # A conflict says itself what was applied.
+            publication.note_on(error, only_in_flight=conflict)
             raise
         finally:
             if staging_transfer is not None:
@@ -2503,7 +2725,248 @@ class SyncBinding(WorkspaceBinding):
             target_baseline_paths=target_paths,
             source_revisions=source_revisions,
         )
+        note_workspace_saved()
         return final_snapshot
+
+    def _carried(self, digest: _SyncTargetDigest) -> SentFile:
+        """What of a measured file goes back: a mode that isn't carried is no difference."""
+
+        sha256, size, git_mode = digest
+        return sha256, size, cast("WorkspaceGitMode", git_mode) if self.preserve_git_modes else None
+
+    async def _delete_given_file(
+        self,
+        source: Workspace,
+        path: str,
+        given: _SyncSourceRevision | None,
+        publication: SyncPublication | None = None,
+        staged: bool = False,
+    ) -> bool:
+        """Delete a source file that is still the copy the run was given (``writes_win``).
+
+        Returns whether the source holds nothing of someone else's there. Without a
+        ``publication`` it only looks. ``staged``: the copy under way has reserved the bytes
+        to read."""
+
+        known = None if given is None else self._carried(_given_digests((given,))[path])
+        try:
+            reads = _sync_file_identities(
+                source,
+                (path,),
+                read_limit=source.bounded_read_limit(_given_read_limit(given)),
+                staging_capacity=None if staged else self.staging_capacity,
+                retained_staged_bytes=0,
+            )
+            [current] = [identity async for identity in reads]
+            if known is None:
+                return False
+            match = compare_files(known, (current.sha256, current.total_bytes, current.git_mode))
+            if match is FileMatch.CANT_TELL and publication is None:
+                # One read of this source is shorter than the file, or tells no mode.
+                match = compare_files(
+                    known,
+                    await _sync_whole_file(
+                        source,
+                        path,
+                        current.total_bytes,
+                        preserve_git_modes=self.preserve_git_modes,
+                        staging_capacity=self.staging_capacity,
+                    ),
+                )
+            if publication is None:
+                return match is FileMatch.SAME
+            if match is FileMatch.DIFFERENT:
+                return False
+            # What one read can't tell, the conditional delete checks: the mode, and the
+            # revision that workspaces derive from the content.
+            revision = f"sha256:{known[0]}" if match is FileMatch.CANT_TELL else current.revision
+            if revision is None:
+                raise RuntimeError(f"SyncBinding deletion requires source revisions: {path}")
+            delete = partial(source.delete_if_revision, path, expected_revision=revision)
+            if self.preserve_git_modes:
+                delete = partial(
+                    cast("WorkspaceGitModeMutator", source).delete_if_revision_with_git_mode,
+                    path,
+                    expected_revision=revision,
+                    expected_git_mode=cast("WorkspaceGitMode", known[2]),
+                )
+            await _await_sync_mutation(
+                publication.sending(delete, {path: None}, deletes=True),
+                operation=f"SyncBinding source delete for {path!r}",
+            )
+            return True
+        except (FileNotFoundError, IsADirectoryError):
+            gone = True  # No file is left there to delete.
+        except (WorkspaceRevisionMismatchError, WorkspaceGitModeMismatchError, ValueError):
+            # ValueError: a workspace refuses a path that has become, or leads through, a link.
+            gone = False
+        if publication is not None:
+            publication.in_flight = {}
+        return gone
+
+    def _record_publication(
+        self, state_key: str, publication: SyncPublication
+    ) -> tuple[_SyncSourceRevision, ...]:
+        """What was written is the run's and what was deleted isn't. What is in flight is for
+        the next attempt to settle. Nothing else changes hands."""
+
+        written, deleted = publication.written, publication.deleted
+        # What was written or deleted stops matching what the target measured. What is in
+        # flight may not have arrived, and then its measurement still tells what the run was given.
+        self._forget_target_digests(state_key, (*written, *deleted))
+        with self._state_lock:
+            state = self._states[state_key]
+            unsettled = {
+                path: sent
+                for path, sent in {**state.unsettled, **publication.in_flight}.items()
+                if path not in written and path not in deleted
+            }
+            sent_twice = frozenset(
+                path
+                for path, sent in unsettled.items()
+                if path in state.sent_twice or state.unsettled.get(path, sent) != sent
+            )
+            source_paths = tuple(sorted({*written, *state.source_paths} - deleted))
+            source_revisions = state.source_revisions
+            digests = state.target_digests
+            if self.source_conflict_policy == "writes_win":
+                # A later deletion goes by what the source was last known to hold: what was sent.
+                known = {**(digests or {}), **written}
+                digests = {path: cast("_SyncTargetDigest", known[path]) for path in source_paths}
+                source_revisions = _given_revisions(digests)
+            self._states[state_key] = replace(
+                state, unsettled=unsettled, sent_twice=sent_twice, target_digests=digests
+            )
+        self._update_conflict_state(
+            state_key,
+            source_paths=source_paths,
+            source_revisions=source_revisions,
+        )
+        return source_revisions
+
+    async def _settle_failed_copy_back(
+        self,
+        state_key: str,
+        state: _SyncBindingState,
+        source: Workspace,
+        target_paths: tuple[str, ...],
+    ) -> _SettledCopyBack:
+        """Look up the changes a failed attempt never heard back about, where it matters.
+
+        What the source holds can end the doubt, but it never makes a file the run's: the
+        same file may have been there all along. Only what the run was given, and a write
+        that the source answered, may be deleted."""
+
+        if not state.unsettled:
+            return _SettledCopyBack(state)
+        conditional = self.source_conflict_policy == "require_revision"
+        given, present = set(state.source_paths), set(target_paths)
+        revisions = {item.path: item for item in state.source_revisions}
+        settled = SyncPublication()
+        found: dict[str, _SyncSourceRevision] = {}
+        left: list[str] = []
+        open_changes: dict[str, SentFile | None] = {}
+        for path, sent in state.unsettled.items():
+            if (
+                not conditional
+                and path in present
+                and (path not in given or state.target_digests is None)
+            ):
+                # ``overwrite`` writes it again, whatever is there.
+                open_changes[path] = sent
+                continue
+            ours = path in given
+            needed = ours or path in present
+            match, revision = await self._compare_with_source(
+                source,
+                path,
+                sent,
+                needed=needed,
+                # The run has dropped it, and an earlier write may be the one that arrived.
+                sent_twice=not needed and path in state.sent_twice,
+            )
+            if match is FileMatch.DIFFERENT:
+                continue
+            if sent is None:
+                settled.deleted.add(path)
+                revisions.pop(path, None)
+                continue
+            if not ours:
+                open_changes[path] = sent
+                if path not in present:
+                    left.append(path)
+                    continue
+            else:
+                settled.written[path] = sent
+            if conditional:
+                if revision is None:
+                    raise RuntimeError(f"SyncBinding source gives no revision for {path!r}.")
+                (revisions if ours else found)[path] = _SyncSourceRevision(path, revision, sent[2])
+        source_revisions = self._record_publication(state_key, settled)
+        if conditional:
+            source_revisions = tuple(revisions[path] for path in sorted(revisions))
+        with self._state_lock:
+            state = replace(
+                self._states[state_key],
+                source_revisions=source_revisions,
+                unsettled=open_changes,
+            )
+            self._states[state_key] = state
+        return _SettledCopyBack(state, found, tuple(sorted(left)))
+
+    async def _compare_with_source(
+        self,
+        source: Workspace,
+        path: str,
+        sent: SentFile | None,
+        *,
+        needed: bool,
+        sent_twice: bool,
+    ) -> tuple[FileMatch, str | None]:
+        """Whether the source holds ``sent``, and the file's revision if it has one.
+
+        Raises when nothing can tell and the answer is ``needed``."""
+
+        try:
+            reads = _sync_file_identities(
+                source,
+                (path,),
+                # A larger file isn't the one that was sent.
+                read_limit=source.bounded_read_limit(max(1, sent[1] if sent else 1)),
+                staging_capacity=self.staging_capacity,
+                retained_staged_bytes=0,
+            )
+            [now] = [item async for item in reads]
+        except (FileNotFoundError, NotADirectoryError):
+            return compare_files(sent, None), None
+        except (IsADirectoryError, ValueError):
+            # Someone else's directory, or a link at or above the path.
+            return FileMatch.DIFFERENT, None
+        match = compare_files(sent, (now.sha256, now.total_bytes, now.git_mode))
+        cause: Exception | None = None
+        if match is FileMatch.CANT_TELL:
+            # One read of this source is shorter than the file, or tells no mode.
+            try:
+                match = compare_files(
+                    sent,
+                    await _sync_whole_file(
+                        source,
+                        path,
+                        now.total_bytes,
+                        preserve_git_modes=self.preserve_git_modes,
+                        staging_capacity=self.staging_capacity,
+                    ),
+                )
+            except Exception as error:
+                cause = error
+        if match is FileMatch.CANT_TELL and needed:
+            raise RuntimeError(
+                f"SyncBinding can't tell whether its change to {path!r} arrived: the source "
+                "doesn't show the whole file and its mode."
+            ) from cause
+        if match is FileMatch.DIFFERENT and sent_twice:
+            match = FileMatch.CANT_TELL
+        return match, now.revision
 
     async def _unchanged_target_paths(
         self,
@@ -2531,7 +2994,7 @@ class SyncBinding(WorkspaceBinding):
                 for revision, (digest, size, mode) in zip(
                     observation.revisions, observation.contents, strict=True
                 )
-                if held.get(revision.path) == (digest, size, mode)
+                if compare_files((digest, size, mode), held.get(revision.path)) is FileMatch.SAME
             )
         )
         await _report_sync_lifecycle(
@@ -2559,17 +3022,22 @@ class SyncBinding(WorkspaceBinding):
     async def _capture_target_digests(
         self,
         target: Workspace,
-        paths: tuple[str, ...],
+        paths: tuple[str, ...] | None,
     ) -> dict[str, _SyncTargetDigest] | None:
         """Measure ``paths`` in the target, or return None to copy back everything.
 
         The target hashes its whole guarded tree in place, so no file content
-        leaves it. Any failure only costs the optimization.
+        leaves it. Any failure only costs the optimization, except under
+        ``writes_win``, which can't tell what to delete without it. ``None``
+        for ``paths`` returns every file.
         """
 
         capture = getattr(target, "capture_content_manifest", None)
         max_total_bytes = self.max_total_bytes
         if not callable(capture) or max_total_bytes is None:
+            if self.source_conflict_policy == "writes_win":
+                # A recovery can resolve another kind of workspace than the bind did.
+                raise TypeError("SyncBinding 'writes_win' can't measure its target workspace.")
             return None
         max_file_bytes = (
             max_total_bytes
@@ -2583,6 +3051,8 @@ class SyncBinding(WorkspaceBinding):
                 max_total_bytes=max_total_bytes,
             )
         except Exception as error:
+            if self.source_conflict_policy == "writes_win":
+                raise
             _LOGGER.info(
                 "SyncBinding could not measure target workspace %s (%s); every file is copied.",
                 target.id,
@@ -2590,12 +3060,14 @@ class SyncBinding(WorkspaceBinding):
             )
             return None
         if type(manifest) is not WorkspaceContentManifest:
+            if self.source_conflict_policy == "writes_win":
+                raise TypeError("SyncBinding target returned an invalid content manifest.")
             return None
-        wanted = frozenset(paths)
+        wanted = None if paths is None else frozenset(paths)
         return {
             path: (digest, size, mode)
             for path, digest, size, mode in manifest.entries
-            if path in wanted
+            if wanted is None or path in wanted
         }
 
     async def _changed_copy_back_paths(
@@ -2603,30 +3075,44 @@ class SyncBinding(WorkspaceBinding):
         target: Workspace,
         state: _SyncBindingState,
         copy_back_paths: tuple[str, ...],
-    ) -> tuple[tuple[str, ...], int, bool]:
+    ) -> tuple[tuple[str, ...], int, bool, dict[str, _SyncTargetDigest] | None]:
         """Drop source paths the target still holds as last measured.
 
-        Returns the paths to copy, how many were skipped, and whether the
-        target was compared at all.
+        Returns the paths to copy, how many were skipped, whether the target
+        was compared at all, and what it measured if it was asked to.
         """
 
         baseline = state.target_digests
         if baseline is None:
-            return copy_back_paths, 0, False
+            return copy_back_paths, 0, False, None
         source_paths = frozenset(state.source_paths)
         candidates = tuple(
             path for path in copy_back_paths if path in source_paths and path in baseline
         )
-        if not candidates:
-            return copy_back_paths, 0, True
-        current = await self._capture_target_digests(target, candidates)
+        writes_win = self.source_conflict_policy == "writes_win"
+        if not candidates and not writes_win:
+            return copy_back_paths, 0, True, None
+        current = await self._capture_target_digests(target, None)
         if current is None:
-            return copy_back_paths, 0, False
-        unchanged = frozenset(path for path in candidates if current.get(path) == baseline[path])
+            return copy_back_paths, 0, False, None
+        if writes_win and not current.keys() >= set(copy_back_paths):
+            raise RuntimeError("SyncBinding target didn't measure every file to copy back.")
+        unchanged = frozenset(
+            path
+            for path in candidates
+            if compare_files(
+                # A mode that isn't carried back gives nobody's change away. The other
+                # policies send the file, as they always did.
+                self._carried(baseline[path]) if writes_win else baseline[path],
+                current.get(path),
+            )
+            is FileMatch.SAME
+        )
         return (
             tuple(path for path in copy_back_paths if path not in unchanged),
             len(unchanged),
             True,
+            current,
         )
 
     async def _prune_replaced_directory(self, source: Workspace, path: str) -> None:
@@ -2654,6 +3140,36 @@ class SyncBinding(WorkspaceBinding):
             self._states[state_key] = replace(state, replaced_directories=retained)
             return retained
 
+    async def _write_at(
+        self,
+        source: Workspace,
+        path: str,
+        content: bytes,
+        git_mode: WorkspaceGitMode | None,
+        expected: _SyncSourceRevision | None,
+    ) -> WorkspaceMutationResult:
+        """Replace ``path`` at the ``expected`` revision, or create it."""
+
+        if not self.preserve_git_modes:
+            if expected is None:
+                return await source.create_bytes(path, content)
+            return await source.replace_bytes(path, content, expected_revision=expected.revision)
+        if not isinstance(source, WorkspaceGitModeMutator):
+            raise RuntimeError("SyncBinding Git-mode copy-back requires a mode-aware source.")
+        if git_mode is None:
+            raise AssertionError("SyncBinding validated Git mode authority is unavailable.")
+        if expected is None:
+            return await source.create_bytes_with_git_mode(path, content, git_mode=git_mode)
+        if expected.git_mode is None:
+            raise RuntimeError(f"SyncBinding source omitted Git mode authority: {path}")
+        return await source.replace_bytes_with_git_mode(
+            path,
+            content,
+            expected_revision=expected.revision,
+            expected_git_mode=expected.git_mode,
+            git_mode=git_mode,
+        )
+
     async def _copy_back_with_revisions(
         self,
         *,
@@ -2663,24 +3179,27 @@ class SyncBinding(WorkspaceBinding):
         copy_back_paths: tuple[str, ...],
         deleted_paths: tuple[str, ...],
         revisions: tuple[_SyncSourceRevision, ...],
+        found: dict[str, _SyncSourceRevision],
+        sent_before: SentFiles,
         staging_capacity: SyncBindingStagingCapacity,
         allow_idempotent_replay: bool,
-    ) -> tuple[int, tuple[_SyncSourceRevision, ...]]:
+        publication: SyncPublication,
+    ) -> int:
         max_file_bytes = cast("int", self.max_file_bytes)
         max_total_bytes = cast("int", self.max_total_bytes)
         archive: _SealedTarArchive | None = None
         archive_reader: BinaryIO | None = None
         tar: tarfile.TarFile | None = None
+        # A replay finds files an earlier attempt already published or deleted, and
+        # checks those one by one. No attempt changed any other.
+        touched = {*copy_back_paths, *deleted_paths} if allow_idempotent_replay else set()
+        checked = tuple(item for item in revisions if item.path not in touched)
         # The source revision checks below read one source file at a time;
         # reserve the largest one measured, not the declared per-file limit.
-        revision_read_limit = (
-            0
-            if allow_idempotent_replay
-            else await _sync_revision_read_limit(
-                source,
-                tuple(item.path for item in revisions),
-                max_file_bytes=max_file_bytes,
-            )
+        revision_read_limit = await _sync_revision_read_limit(
+            source,
+            tuple(item.path for item in checked),
+            max_file_bytes=max_file_bytes,
         )
         try:
             members: dict[str, tarfile.TarInfo] = {}
@@ -2747,6 +3266,30 @@ class SyncBinding(WorkspaceBinding):
                     mode="r",
                 )
                 members = {member.name: member for member in tar}
+                for path in sorted(found):
+                    # It may be somebody else's, so only the very same file goes there again.
+                    staged = await _await_sync_mutation(
+                        lambda tar=tar, member=members[path]: asyncio.to_thread(
+                            staged_file,
+                            tar,
+                            member,
+                            _tar_member_git_mode if self.preserve_git_modes else None,
+                        ),
+                        operation=f"SyncBinding revision archive check for {path!r}",
+                    )
+                    if staged != sent_before[path]:
+                        raise SyncBindingSourceConflictError(
+                            path,
+                            what_to_do=(
+                                "An earlier copy-back sent this new file and got no answer. The "
+                                "source has an equal file, and nothing tells whether it is that "
+                                "one or somebody else's, so the version the run has made since "
+                                "wasn't sent. That version is still in the target workspace "
+                                f"{target.id!r}. To use it, move the source's file away; to keep "
+                                "the source's file, rename or delete the run's. Then copy back "
+                                "again."
+                            ),
+                        )
             revision_map = {item.path: item for item in revisions}
             await _report_sync_lifecycle(
                 EnvironmentLifecyclePhase.COPY_BACK_CONFLICT_PREFLIGHT,
@@ -2754,12 +3297,12 @@ class SyncBinding(WorkspaceBinding):
                 items_completed=0,
                 items_total=len(revisions),
             )
-            if not allow_idempotent_replay:
+            if checked:
                 # A partial publication can mix old and new files above the
                 # transfer total. Verify its retained revisions, not its total.
                 await _verify_sync_source_revisions(
                     source,
-                    revisions,
+                    checked,
                     max_file_bytes=max_file_bytes,
                     max_total_bytes=None,
                     preserve_git_modes=self.preserve_git_modes,
@@ -2809,51 +3352,17 @@ class SyncBinding(WorkspaceBinding):
                                     f"SyncBinding revision archive read for {member.name!r}"
                                 ),
                             )
-                            expected = revision_map.get(path)
+                            expected = revision_map.get(path, found.get(path))
                             git_mode = (
                                 _tar_member_git_mode(member) if self.preserve_git_modes else None
                             )
                             if expected is None and path in replaced_directories:
                                 await self._prune_replaced_directory(source, path)
+                            sent = publication.file(path, content, git_mode)
+                            publication.in_flight = sent
+                            write = partial(self._write_at, source, path, content, git_mode)
                             try:
-                                if self.preserve_git_modes:
-                                    if not isinstance(source, WorkspaceGitModeMutator):
-                                        raise RuntimeError(
-                                            "SyncBinding Git-mode copy-back requires a mode-aware "
-                                            "source."
-                                        )
-                                    if git_mode is None:
-                                        raise AssertionError(
-                                            "SyncBinding validated Git mode authority is "
-                                            "unavailable."
-                                        )
-                                    if expected is None:
-                                        result = await source.create_bytes_with_git_mode(
-                                            path,
-                                            content,
-                                            git_mode=git_mode,
-                                        )
-                                    else:
-                                        if expected.git_mode is None:
-                                            raise RuntimeError(
-                                                "SyncBinding source omitted Git mode authority: "
-                                                f"{path}"
-                                            )
-                                        result = await source.replace_bytes_with_git_mode(
-                                            path,
-                                            content,
-                                            expected_revision=expected.revision,
-                                            expected_git_mode=expected.git_mode,
-                                            git_mode=git_mode,
-                                        )
-                                elif expected is None:
-                                    result = await source.create_bytes(path, content)
-                                else:
-                                    result = await source.replace_bytes(
-                                        path,
-                                        content,
-                                        expected_revision=expected.revision,
-                                    )
+                                revision = (await write(expected)).after_revision
                             except Exception:
                                 if not allow_idempotent_replay:
                                     raise
@@ -2867,36 +3376,34 @@ class SyncBinding(WorkspaceBinding):
                                     max_total_bytes=max_total_bytes,
                                     copied_bytes=0,
                                 )
-                                if (
-                                    current.content != content
-                                    or current.revision is None
-                                    or (self.preserve_git_modes and current.git_mode != git_mode)
-                                ):
-                                    raise
-                                result = WorkspaceMutationResult(
-                                    operation="replace" if expected is not None else "create",
-                                    before_revision=(
-                                        current.revision if expected is not None else None
+                                match = compare_files(
+                                    sent[path],
+                                    (
+                                        hashlib.sha256(current.content).hexdigest(),
+                                        current.total_bytes,
+                                        current.git_mode,
                                     ),
-                                    after_revision=current.revision,
-                                    before_sha256=current.sha256 if expected is not None else None,
-                                    after_sha256=current.sha256,
-                                    before_bytes=(
-                                        len(current.content) if expected is not None else None
-                                    ),
-                                    after_bytes=len(current.content),
                                 )
-                            if result.after_revision is None:
+                                if match is not FileMatch.SAME or current.revision is None:
+                                    raise
+                                revision = current.revision
+                                if path not in revision_map:
+                                    # An earlier process wrote it, or somebody else did. Only a
+                                    # write that the source answers makes a new file the run's.
+                                    known = _SyncSourceRevision(path, revision, current.git_mode)
+                                    revision = (await write(known)).after_revision
+                            if revision is None:
                                 raise RuntimeError(
                                     "SyncBinding conditional write returned no resulting revision."
                                 )
                             revision_map[path] = _SyncSourceRevision(
                                 path=path,
-                                revision=result.after_revision,
+                                revision=revision,
                                 git_mode=git_mode,
                             )
                         else:
                             expected = revision_map[path]
+                            publication.in_flight = {path: None}
                             try:
                                 if self.preserve_git_modes:
                                     if not isinstance(source, WorkspaceGitModeMutator):
@@ -2930,6 +3437,7 @@ class SyncBinding(WorkspaceBinding):
                                 # descendants. Leave its directory for their replay.
                             del revision_map[path]
                         applied.append(path)
+                        publication.answered(deletes=path not in members)
                         self._update_conflict_state(
                             state_key,
                             source_paths=tuple(sorted(revision_map)),
@@ -2938,8 +3446,16 @@ class SyncBinding(WorkspaceBinding):
                             ),
                         )
 
+                    async def mutate() -> None:
+                        try:
+                            await mutate_and_record()
+                        except _REFUSED_CHANGES:
+                            # An answer too, whatever error the pass ends with.
+                            publication.in_flight = {}
+                            raise
+
                     await _await_sync_mutation(
-                        mutate_and_record,
+                        mutate,
                         operation=f"SyncBinding conditional source mutation for {path!r}",
                     )
                 except Exception as exc:
@@ -2963,7 +3479,7 @@ class SyncBinding(WorkspaceBinding):
                 bytes_completed=copied_bytes,
                 bytes_total=self.max_total_bytes,
             )
-            return copied_bytes, tuple(sorted(revision_map.values(), key=lambda item: item.path))
+            return copied_bytes
         finally:
             if tar is not None:
                 tar.close()
@@ -3122,6 +3638,8 @@ class SyncBinding(WorkspaceBinding):
                 "target_baseline_paths": target_baseline_paths,
                 "source_revisions": source_revisions,
                 "replaced_directories": replaced_directories,
+                "unsettled": unsettled_to_json(state.unsettled),
+                "sent_twice": sorted(state.sent_twice),
                 "path": bound.path,
                 "metadata": copy_json_value(bound.metadata, "binding metadata"),
                 "snapshot": snapshot,
@@ -3178,6 +3696,7 @@ class SyncBinding(WorkspaceBinding):
             "source_workspace_id": workspace.id,
             "target_workspace_id": target_workspace_id,
             "pattern": self.pattern,
+            "copy_back_pattern": self.copy_back_pattern,
             "max_files": self.max_files,
             "max_file_bytes": self.max_file_bytes,
             "max_total_bytes": self.max_total_bytes,
@@ -3234,6 +3753,10 @@ class SyncBinding(WorkspaceBinding):
         replaced_directories = (
             paths("replaced_directories") if "replaced_directories" in state else ()
         )
+        unsettled = unsettled_from_json(state.get("unsettled", []))
+        if not all(map(_safe_git_observation_path, unsettled)):
+            raise ValueError("SyncBinding recovery unsettled files contain an unsafe path.")
+        sent_twice = frozenset(paths("sent_twice") if "sent_twice" in state else ())
         raw_revisions = state.get("source_revisions")
         if type(raw_revisions) is not list or len(raw_revisions) > self.max_files:
             raise ValueError("SyncBinding recovery source_revisions must be a bounded list.")
@@ -3266,11 +3789,15 @@ class SyncBinding(WorkspaceBinding):
             item.path for item in source_revisions
         ):
             raise ValueError("SyncBinding recovery source revisions must be sorted and unique.")
-        if (
-            self.source_conflict_policy == "require_revision"
-            and tuple(item.path for item in source_revisions) != source_paths
-        ):
+        # A binding that never copies back measured nothing.
+        measured = self.source_conflict_policy == "writes_win" and self.sync_back != "never"
+        if (self.source_conflict_policy == "require_revision" or measured) and tuple(
+            item.path for item in source_revisions
+        ) != source_paths:
             raise ValueError("SyncBinding recovery lost source revision authority.")
+        target_digests = None
+        if measured:
+            target_digests = _given_digests(source_revisions)
         raw_path = state.get("path")
         if raw_path is not None:
             raw_path = require_clean_nonblank(raw_path, "SyncBinding recovery path")
@@ -3303,7 +3830,10 @@ class SyncBinding(WorkspaceBinding):
             target_id=target.id,
             target_resource_key=target_resource_key,
             recovered=True,
+            target_digests=target_digests,
             replaced_directories=frozenset(replaced_directories),
+            unsettled=unsettled,
+            sent_twice=sent_twice,
         )
         with self._state_lock:
             existing = self._states.get(generation)
@@ -3440,6 +3970,8 @@ class SyncBinding(WorkspaceBinding):
                     target_baseline_paths=target_baseline_paths,
                     source_revisions=source_revisions,
                     replaced_directories=frozenset(),
+                    unsettled={},
+                    sent_twice=frozenset(),
                     phase="active",
                 )
             else:
@@ -3629,11 +4161,54 @@ def _validate_sync_back_policy(value: object) -> SyncBackPolicy:
 
 
 def _validate_source_conflict_policy(value: object) -> SyncSourceConflictPolicy:
-    if value not in {"overwrite", "require_revision"}:
+    if value not in {"overwrite", "writes_win", "require_revision"}:
         raise ValueError(
-            "SyncBinding source_conflict_policy must be 'overwrite' or 'require_revision'."
+            "SyncBinding source_conflict_policy must be 'overwrite', 'writes_win' or "
+            "'require_revision'."
         )
     return cast("SyncSourceConflictPolicy", value)
+
+
+def _given_revisions(digests: dict[str, _SyncTargetDigest]) -> tuple[_SyncSourceRevision, ...]:
+    """What the target measured, in the form a binding's saved state keeps revisions in."""
+
+    return tuple(
+        _SyncSourceRevision(
+            path=path, revision=f"{digest}:{size}", git_mode=cast("WorkspaceGitMode", mode)
+        )
+        for path, (digest, size, mode) in sorted(digests.items())
+    )
+
+
+def _given_read_limit(given: _SyncSourceRevision | None) -> int:
+    """Enough to tell a file from the one the run was given: one more byte than it has."""
+
+    return 1 if given is None else int(given.revision.rpartition(":")[2]) + 1
+
+
+def _given_digests(revisions: tuple[_SyncSourceRevision, ...]) -> dict[str, _SyncTargetDigest]:
+    """The reverse of ``_given_revisions``, for a binding recovered from saved state."""
+
+    digests: dict[str, _SyncTargetDigest] = {}
+    for item in revisions:
+        digest, _, size = item.revision.rpartition(":")
+        digests[item.path] = (digest, int(size), cast("str", item.git_mode))
+    return digests
+
+
+def _with_kept_paths(metadata: dict[str, Any], kept: list[str]) -> dict[str, Any]:
+    """Add the files a copy-back kept: all counted, and named as far as metadata has room."""
+
+    end = len(kept)
+    while True:
+        report = {**metadata, "kept_files": len(kept), "kept_paths": kept[:end]}
+        report["kept_paths_cut"] = end < len(kept)
+        try:
+            return copy_durable_metadata(report)
+        except DurableValueError:
+            if end == 0:
+                raise
+            end //= 2
 
 
 async def _sync_revision_read_limit(
@@ -3805,6 +4380,42 @@ async def _sync_file_identities(
         yield identity
 
 
+async def _sync_whole_file(
+    workspace: Workspace,
+    path: str,
+    size: int,
+    *,
+    preserve_git_modes: bool,
+    staging_capacity: SyncBindingStagingCapacity,
+) -> SeenFile | None:
+    """What a file of ``size`` bytes holds, read as a copy reads it, with its Git mode."""
+
+    archive = await _pack_workspace_tar(
+        source=workspace,
+        source_stream=workspace.bounded_tar_stream_reader(),
+        paths=(path,),
+        max_file_bytes=size,
+        max_total_bytes=size,
+        max_archive_bytes=None,
+        archive_reservation=tar_archive_size_bound(size, (path,)),
+        staging_capacity=staging_capacity,
+        preserve_git_modes=preserve_git_modes,
+    )
+    try:
+        files = await _await_sync_mutation(
+            lambda: asyncio.to_thread(
+                SyncPublication().archive,
+                archive.open_reader,
+                (path,),
+                _tar_member_git_mode if preserve_git_modes else None,
+            ),
+            operation=f"SyncBinding digest of {path!r}",
+        )
+    finally:
+        archive.close()
+    return files[path]
+
+
 async def _verify_sync_source_revisions(
     workspace: Workspace,
     revisions: tuple[_SyncSourceRevision, ...],
@@ -3882,6 +4493,8 @@ async def _copy_paths(
     source_observation: _SyncSourceObservation | None,
     archive_policy: _SyncArchivePolicy | None,
     observed: _SyncTransferSizes | None = None,
+    publication: SyncPublication | None = None,
+    drop_git_modes: bool = False,
 ) -> int:
     """Copy files through one capacity-owned, private, immutable tar spool.
 
@@ -3889,6 +4502,8 @@ async def _copy_paths(
     its ceiling.
     """
 
+    if publication is None:
+        publication = SyncPublication(recognizes=False)
     if not paths:
         return 0
     source_stream = source.bounded_tar_stream_reader()
@@ -3913,6 +4528,7 @@ async def _copy_paths(
             max_total_bytes=max_total_bytes,
             preserve_git_modes=preserve_git_modes,
             staging_capacity=staging_capacity,
+            publication=publication,
         )
     plan = _sync_copy_plan(
         source=source,
@@ -3926,6 +4542,7 @@ async def _copy_paths(
         requires_source_observation=source_observation is not None,
         staging_capacity=staging_capacity,
         observed=observed,
+        minimum_transient_bytes=publication.minimum_transient_bytes,
     )
     if plan is None:
         return await _copy_paths_per_file(
@@ -3936,6 +4553,7 @@ async def _copy_paths(
             max_total_bytes=max_total_bytes,
             preserve_git_modes=preserve_git_modes,
             staging_capacity=staging_capacity,
+            publication=publication,
         )
     # The copy runs within the planned limits, so the reservation, the spool
     # and every read stay inside what was measured or what capacity holds.
@@ -3958,6 +4576,7 @@ async def _copy_paths(
                 staging_capacity=staging_capacity,
                 minimum_transient_bytes=minimum_transient_bytes,
                 preserve_git_modes=preserve_git_modes,
+                drop_git_modes=drop_git_modes,
             )
         except RuntimeError as error:
             if limit_note is not None:
@@ -4016,13 +4635,30 @@ async def _copy_paths(
                 staging_capacity=staging_capacity,
                 retained_staged_bytes=archive.archive_bytes,
             )
+        if target_stream is None and isinstance(target, RunnerWorkspace):
+            target._require_tar_fits(archive.archive_bytes)
+        await publication.before_write()
+        sent: SentFiles = {}
+        if target_supports_bulk:
+            sent = await _await_sync_mutation(
+                lambda: asyncio.to_thread(
+                    publication.archive,
+                    archive.open_reader,
+                    paths,
+                    _tar_member_git_mode if preserve_git_modes else None,
+                ),
+                operation="SyncBinding private archive digest",
+            )
         if target_stream is not None:
             reader = archive.open_reader()
             try:
                 await _await_sync_mutation(
-                    lambda: target_stream.write_tar_stream(
-                        reader,
-                        archive_bytes=archive.archive_bytes,
+                    publication.sending(
+                        lambda: target_stream.write_tar_stream(
+                            reader,
+                            archive_bytes=archive.archive_bytes,
+                        ),
+                        sent,
                     ),
                     operation="SyncBinding target tar stream write",
                 )
@@ -4041,7 +4677,10 @@ async def _copy_paths(
                     operation="SyncBinding compatibility archive read",
                 )
                 await _await_sync_mutation(
-                    lambda: target.write_tar_bytes(tar_data),
+                    publication.sending(
+                        lambda: target.write_tar_bytes(tar_data),
+                        sent,
+                    ),
                     operation="SyncBinding target tar write",
                 )
             finally:
@@ -4055,6 +4694,7 @@ async def _copy_paths(
                 staging_capacity=staging_capacity,
                 transient_reserved=reference.is_builder,
                 preserve_git_modes=preserve_git_modes,
+                publication=publication,
             )
         await _report_sync_lifecycle(
             EnvironmentLifecyclePhase.TRANSFER,
@@ -4078,7 +4718,9 @@ async def _copy_paths_per_file(
     max_total_bytes: int | None,
     preserve_git_modes: bool = False,
     staging_capacity: SyncBindingStagingCapacity,
+    publication: SyncPublication,
 ) -> int:
+    await publication.before_write()
     copied_bytes = 0
     for index, path in enumerate(paths, start=1):
         policy_read_limit, _, _ = _copy_read_limit(
@@ -4139,18 +4781,24 @@ async def _copy_paths_per_file(
                     )
                 git_mode = _require_sync_git_mode(result, path)
                 await _await_sync_mutation(
-                    lambda path=path, result=result, git_mode=git_mode: (
-                        target.write_bytes_with_git_mode(
-                            path,
-                            result.content,
-                            git_mode=git_mode,
-                        )
+                    publication.sending(
+                        lambda path=path, result=result, git_mode=git_mode: (
+                            target.write_bytes_with_git_mode(
+                                path,
+                                result.content,
+                                git_mode=git_mode,
+                            )
+                        ),
+                        publication.file(path, result.content, git_mode),
                     ),
                     operation=f"SyncBinding target Git-mode write for {path!r}",
                 )
             else:
                 await _await_sync_mutation(
-                    lambda path=path, content=result.content: target.write_bytes(path, content),
+                    publication.sending(
+                        lambda path=path, content=result.content: target.write_bytes(path, content),
+                        publication.file(path, result.content),
+                    ),
                     operation=f"SyncBinding target write for {path!r}",
                 )
             copied_bytes += len(result.content)
@@ -4200,6 +4848,7 @@ async def _pack_workspace_tar(
     staging_capacity: SyncBindingStagingCapacity,
     minimum_transient_bytes: int = 0,
     preserve_git_modes: bool = False,
+    drop_git_modes: bool = False,
 ) -> _SealedTarArchive:
     archive_overhead_bytes = tar_archive_size_bound(0, paths)
     if max_archive_bytes is not None and archive_overhead_bytes > max_archive_bytes:
@@ -4314,6 +4963,11 @@ async def _pack_workspace_tar(
         active_spool.seek(0, io.SEEK_END)
         if active_spool.tell() != archive_bytes:
             raise RuntimeError("SyncBinding streamed tar byte accounting did not match its spool.")
+        if drop_git_modes:
+            await _await_sync_mutation(
+                lambda: asyncio.to_thread(_drop_tar_git_modes, active_spool),
+                operation="SyncBinding private archive mode removal",
+            )
         copied_bytes = await _await_sync_mutation(
             lambda: asyncio.to_thread(
                 _validate_sync_tar_stream,
@@ -4492,6 +5146,7 @@ async def _extract_tar_to_workspace(
     staging_capacity: SyncBindingStagingCapacity,
     transient_reserved: bool,
     preserve_git_modes: bool = False,
+    publication: SyncPublication,
 ) -> None:
     if preserve_git_modes and not isinstance(target, WorkspaceGitModeMutator):
         raise RuntimeError("SyncBinding Git-mode transfer requires a mode-aware target.")
@@ -4529,12 +5184,15 @@ async def _extract_tar_to_workspace(
                             git_mode = _tar_member_git_mode(member)
                             mode_target = cast("WorkspaceGitModeMutator", target)
                             await _await_sync_mutation(
-                                lambda name=member.name, content=content, git_mode=git_mode, mode_target=mode_target: (
-                                    mode_target.write_bytes_with_git_mode(
-                                        name,
-                                        content,
-                                        git_mode=git_mode,
-                                    )
+                                publication.sending(
+                                    lambda name=member.name, content=content, git_mode=git_mode, mode_target=mode_target: (
+                                        mode_target.write_bytes_with_git_mode(
+                                            name,
+                                            content,
+                                            git_mode=git_mode,
+                                        )
+                                    ),
+                                    publication.file(member.name, content, git_mode),
                                 ),
                                 operation=(
                                     f"SyncBinding target Git-mode write for {member.name!r}"
@@ -4542,8 +5200,11 @@ async def _extract_tar_to_workspace(
                             )
                         else:
                             await _await_sync_mutation(
-                                lambda name=member.name, content=content: target.write_bytes(
-                                    name, content
+                                publication.sending(
+                                    lambda name=member.name, content=content: target.write_bytes(
+                                        name, content
+                                    ),
+                                    publication.file(member.name, content),
                                 ),
                                 operation=f"SyncBinding target write for {member.name!r}",
                             )
@@ -5220,6 +5881,26 @@ def _sync_parent_paths(path: str) -> Iterator[str]:
         yield path
 
 
+def _drop_tar_git_modes(spool: BinaryIO) -> None:
+    """Unmark the modes a workspace put in its archive, so that nobody sets them."""
+
+    spool.seek(0)
+    with tarfile.open(fileobj=spool, mode="r:") as tar:
+        headers = [
+            member.offset_data - tarfile.BLOCKSIZE
+            for member in tar
+            if member.uname == _SYNC_GIT_MODE_TAR_OWNER
+        ]
+    for offset in headers:
+        spool.seek(offset)
+        header = bytearray(spool.read(tarfile.BLOCKSIZE))
+        header[265:297] = bytes(32)  # The owner's name, which is the mark.
+        header[148:156] = b" " * 8  # The checksum counts itself as spaces.
+        header[148:156] = b"%06o\0 " % sum(header)
+        spool.seek(offset)
+        spool.write(header)
+
+
 def _tar_member_git_mode(member: tarfile.TarInfo) -> WorkspaceGitMode:
     if member.uname != _SYNC_GIT_MODE_TAR_OWNER or member.mode not in {0o644, 0o755}:
         raise RuntimeError(
@@ -5327,12 +6008,17 @@ def _reject_reserved_sync_finalize_metadata(metadata: dict[str, Any]) -> None:
         raise ValueError(f"SyncBinding finalize metadata key is reserved: {names}.")
 
 
+# A completed session whose sandbox is parked for egress adoption instead of closed.
+# Cayu passes it to ``finalize``: the sandbox stays, and the edits are final.
+_PARKED_COMPLETED_OUTCOME = "cayu_egress_authority_parked_completed"
+
+
 def _should_sync_back(policy: SyncBackPolicy, outcome: str | None) -> bool:
     if policy == "never":
         return False
     if policy == "always":
         return True
-    return outcome == "completed"
+    return copy_back_outcome(outcome) in ("completed", _PARKED_COMPLETED_OUTCOME)
 
 
 def _binding_copies_back(binding: WorkspaceBinding, outcome: str | None) -> bool:

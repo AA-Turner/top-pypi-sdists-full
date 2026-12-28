@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from typing import Any, TypeVar
+from uuid import UUID
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
@@ -15,26 +16,32 @@ T = TypeVar("T", bound="ConnectContainerCloudflareBody")
 class ConnectContainerCloudflareBody:
     """
     Attributes:
-        api_token (str):
         zone (str): The zone name, e.g. example.com.
         hostname (str): The full hostname, e.g. app.example.com.
+        api_token (str | Unset):
+        connection_id (UUID | Unset): A connected Cloudflare account of this organization, instead of `api_token`.
         proxied (bool | Unset):  Default: False.
         replace (bool | Unset):  Default: False.
     """
 
-    api_token: str
     zone: str
     hostname: str
+    api_token: str | Unset = UNSET
+    connection_id: UUID | Unset = UNSET
     proxied: bool | Unset = False
     replace: bool | Unset = False
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
-        api_token = self.api_token
-
         zone = self.zone
 
         hostname = self.hostname
+
+        api_token = self.api_token
+
+        connection_id: str | Unset = UNSET
+        if not isinstance(self.connection_id, Unset):
+            connection_id = str(self.connection_id)
 
         proxied = self.proxied
 
@@ -44,11 +51,14 @@ class ConnectContainerCloudflareBody:
         field_dict.update(self.additional_properties)
         field_dict.update(
             {
-                "api_token": api_token,
                 "zone": zone,
                 "hostname": hostname,
             }
         )
+        if api_token is not UNSET:
+            field_dict["api_token"] = api_token
+        if connection_id is not UNSET:
+            field_dict["connection_id"] = connection_id
         if proxied is not UNSET:
             field_dict["proxied"] = proxied
         if replace is not UNSET:
@@ -59,20 +69,28 @@ class ConnectContainerCloudflareBody:
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         d = dict(src_dict)
-        api_token = d.pop("api_token")
-
         zone = d.pop("zone")
 
         hostname = d.pop("hostname")
+
+        api_token = d.pop("api_token", UNSET)
+
+        _connection_id = d.pop("connection_id", UNSET)
+        connection_id: UUID | Unset
+        if isinstance(_connection_id, Unset):
+            connection_id = UNSET
+        else:
+            connection_id = UUID(_connection_id)
 
         proxied = d.pop("proxied", UNSET)
 
         replace = d.pop("replace", UNSET)
 
         connect_container_cloudflare_body = cls(
-            api_token=api_token,
             zone=zone,
             hostname=hostname,
+            api_token=api_token,
+            connection_id=connection_id,
             proxied=proxied,
             replace=replace,
         )

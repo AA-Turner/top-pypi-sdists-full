@@ -275,7 +275,6 @@ _HOMES = {
     "NewDecision": "probe.sdk.client.resources.decisions.decisions",
     "TargetEffect": "probe.sdk.client.resources.decisions.decisions",
     "TargetType": "probe.sdk.client.resources.decisions.decisions",
-    "is_decisions_off": "probe.sdk.client.resources.decisions.decisions",
     # probe.sdk.client.resources.plans.plans: a project's plan stages (plan stages PR2)
     "LinkRole": "probe.sdk.client.resources.plans.plans",
     "PLAN_LIMITS": "probe.sdk.values.stage_key",
@@ -318,7 +317,9 @@ _HOMES = {
     "EventsReadClient": "probe.sdk.client.resources.history.events",
     # probe.sdk.client.resources.compute.compute: answers put in a table's or a tool's words (compute-agent-tools)
     "describe_idle_action": "probe.sdk.client.resources.compute.compute",
+    "read_run_compute": "probe.sdk.client.resources.compute.compute",
     "summarize_series": "probe.sdk.client.resources.compute.compute",
+    "group_daemon_updates": "probe.sdk.client.resources.compute.daemon_updates",
 }
 #: `from <old path> import *` takes what the old module's did.
 __all__ = [name for name in _HOMES if not name.startswith("_")]

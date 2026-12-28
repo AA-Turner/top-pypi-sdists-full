@@ -31,11 +31,13 @@ from agilicus_api.exceptions import ApiAttributeError
 
 
 def lazy_import():
+    from agilicus_api.model.captcha_policy_template import CaptchaPolicyTemplate
     from agilicus_api.model.invalid_policy_template import InvalidPolicyTemplate
     from agilicus_api.model.label_group import LabelGroup
     from agilicus_api.model.label_name import LabelName
     from agilicus_api.model.mfa_policy_template import MFAPolicyTemplate
     from agilicus_api.model.rule_action import RuleAction
+    from agilicus_api.model.rule_action_captcha import RuleActionCaptcha
     from agilicus_api.model.simple_resource_policy_template import SimpleResourcePolicyTemplate
     from agilicus_api.model.simple_resource_policy_template_rule import SimpleResourcePolicyTemplateRule
     from agilicus_api.model.simple_resource_policy_template_structure import SimpleResourcePolicyTemplateStructure
@@ -43,11 +45,13 @@ def lazy_import():
     from agilicus_api.model.time_of_day_condition import TimeOfDayCondition
     from agilicus_api.model.timeframe_policy_template import TimeframePolicyTemplate
     from agilicus_api.model.timeperiod_policy_template import TimeperiodPolicyTemplate
+    globals()['CaptchaPolicyTemplate'] = CaptchaPolicyTemplate
     globals()['InvalidPolicyTemplate'] = InvalidPolicyTemplate
     globals()['LabelGroup'] = LabelGroup
     globals()['LabelName'] = LabelName
     globals()['MFAPolicyTemplate'] = MFAPolicyTemplate
     globals()['RuleAction'] = RuleAction
+    globals()['RuleActionCaptcha'] = RuleActionCaptcha
     globals()['SimpleResourcePolicyTemplate'] = SimpleResourcePolicyTemplate
     globals()['SimpleResourcePolicyTemplateRule'] = SimpleResourcePolicyTemplateRule
     globals()['SimpleResourcePolicyTemplateStructure'] = SimpleResourcePolicyTemplateStructure
@@ -82,6 +86,11 @@ class PolicyTemplate(ModelComposed):
     """
 
     allowed_values = {
+        ('mode',): {
+            'LOGIN_FORM': "protect_login_form",
+            'ALL_POSTS': "protect_all_posts",
+            'ENTIRE_SITE': "protect_entire_site",
+        },
         ('action',): {
             'ALLOW': "allow",
             'DENY': "deny",
@@ -89,6 +98,10 @@ class PolicyTemplate(ModelComposed):
     }
 
     validations = {
+        ('path_regex',): {
+            'max_length': 512,
+            'min_length': 1,
+        },
         ('log_message',): {
             'max_length': 64,
             'regex': {
@@ -120,6 +133,30 @@ class PolicyTemplate(ModelComposed):
     @template_type.setter
     def template_type(self, new_value):
        self.template_type = new_value
+
+    @property
+    def mode(self):
+       return self.get("mode")
+
+    @mode.setter
+    def mode(self, new_value):
+       self.mode = new_value
+
+    @property
+    def path_regex(self):
+       return self.get("path_regex")
+
+    @path_regex.setter
+    def path_regex(self, new_value):
+       self.path_regex = new_value
+
+    @property
+    def captcha(self):
+       return self.get("captcha")
+
+    @captcha.setter
+    def captcha(self, new_value):
+       self.captcha = new_value
 
     @property
     def source_subnets(self):
@@ -273,6 +310,8 @@ class PolicyTemplate(ModelComposed):
         lazy_import()
         return {
             'template_type': (str,),  # noqa: E501
+            'path_regex': (str,),  # noqa: E501
+            'captcha': (RuleActionCaptcha,),  # noqa: E501
             'log_message': (str,),  # noqa: E501
             'default_actions': ([RuleAction],),  # noqa: E501
             'start_time_of_day': (TimeOfDayCondition,),  # noqa: E501
@@ -280,6 +319,7 @@ class PolicyTemplate(ModelComposed):
             'label_groups': ([LabelGroup],),  # noqa: E501
             'seconds_since_last_challenge': (int,),  # noqa: E501
             'labels': ([LabelName],),  # noqa: E501
+            'mode': (str,),  # noqa: E501
             'source_subnets': ([str],),  # noqa: E501
             'iso_country_codes': ([str],),  # noqa: E501
             'invert': (bool,),  # noqa: E501
@@ -297,12 +337,14 @@ class PolicyTemplate(ModelComposed):
     def discriminator():
         lazy_import()
         val = {
+            'CaptchaPolicyTemplate': CaptchaPolicyTemplate,
             'InvalidPolicyTemplate': InvalidPolicyTemplate,
             'MFAPolicyTemplate': MFAPolicyTemplate,
             'SimpleResourcePolicyTemplate': SimpleResourcePolicyTemplate,
             'SourceInfoPolicyTemplate': SourceInfoPolicyTemplate,
             'TimeframePolicyTemplate': TimeframePolicyTemplate,
             'TimeperiodPolicyTemplate': TimeperiodPolicyTemplate,
+            'captcha': CaptchaPolicyTemplate,
             'invalid': InvalidPolicyTemplate,
             'mfa': MFAPolicyTemplate,
             'simple_resource': SimpleResourcePolicyTemplate,
@@ -317,6 +359,8 @@ class PolicyTemplate(ModelComposed):
 
     attribute_map = {
         'template_type': 'template_type',  # noqa: E501
+        'path_regex': 'path_regex',  # noqa: E501
+        'captcha': 'captcha',  # noqa: E501
         'log_message': 'log_message',  # noqa: E501
         'default_actions': 'default_actions',  # noqa: E501
         'start_time_of_day': 'start_time_of_day',  # noqa: E501
@@ -324,6 +368,7 @@ class PolicyTemplate(ModelComposed):
         'label_groups': 'label_groups',  # noqa: E501
         'seconds_since_last_challenge': 'seconds_since_last_challenge',  # noqa: E501
         'labels': 'labels',  # noqa: E501
+        'mode': 'mode',  # noqa: E501
         'source_subnets': 'source_subnets',  # noqa: E501
         'iso_country_codes': 'iso_country_codes',  # noqa: E501
         'invert': 'invert',  # noqa: E501
@@ -377,6 +422,8 @@ class PolicyTemplate(ModelComposed):
                                 Animal class but this time we won't travel
                                 through its discriminator because we passed in
                                 _visited_composed_classes = (Animal,)
+            path_regex (str): HTTP path regex matched by the captcha condition. Required for `protect_login_form`; defaults to `/.*` for the other modes. . [optional]  # noqa: E501
+            captcha (RuleActionCaptcha): [optional]  # noqa: E501
             log_message (str): If set, will emit a log message with this avalue on match. [optional]  # noqa: E501
             default_actions ([RuleAction]): The actions to take by default if there is no match for in the main policy. These will only execute in the context of the an HTTP request. If empty, then there is no default. . [optional]  # noqa: E501
             start_time_of_day (TimeOfDayCondition): [optional]  # noqa: E501
@@ -384,6 +431,7 @@ class PolicyTemplate(ModelComposed):
             label_groups ([LabelGroup]): Groupings of scoped labels. Each grouping combines its labels with `cnf` (AND) or `dnf` (OR), and multiple groupings are combined with `dnf` (OR). Takes precedence over `labels` when non-empty. . [optional]  # noqa: E501
             seconds_since_last_challenge (int): Challenge the user if they have not presented a second factor for the current session in the last N seconds. . [optional]  # noqa: E501
             labels ([LabelName]): Restrict the timestamp to accesses for resources or users with one of these labels. Must be supplied (may be empty `[]` when `label_groups` is used). When `label_groups` is non-empty, `label_groups` takes precedence and `labels` is ignored. If both `labels` and `label_groups` are empty, the timeperiod applies to all accesses. . [optional]  # noqa: E501
+            mode (str): The protection preset to apply. `protect_login_form` applies to POST requests to the login form path, `protect_all_posts` applies to POST, PUT, PATCH and DELETE requests, and `protect_entire_site` applies to every HTTP method. . [optional]  # noqa: E501
             source_subnets ([str]): A list of IP subnets. If the request comes from one of them, it will be allowed or denied based on the provided configuration. . [optional]  # noqa: E501
             iso_country_codes ([str]): A list of ISO 3166-1 alpha-2 country codes. If the request comes from one of them, it will be allowed or denied based on the provided configuration. . [optional]  # noqa: E501
             invert (bool): If set to true, will match the request if the source ip is not in the source_subnets list, and the country code is not in the iso_country_codes list. . [optional]  # noqa: E501
@@ -499,6 +547,8 @@ class PolicyTemplate(ModelComposed):
                                 Animal class but this time we won't travel
                                 through its discriminator because we passed in
                                 _visited_composed_classes = (Animal,)
+            path_regex (str): HTTP path regex matched by the captcha condition. Required for `protect_login_form`; defaults to `/.*` for the other modes. . [optional]  # noqa: E501
+            captcha (RuleActionCaptcha): [optional]  # noqa: E501
             log_message (str): If set, will emit a log message with this avalue on match. [optional]  # noqa: E501
             default_actions ([RuleAction]): The actions to take by default if there is no match for in the main policy. These will only execute in the context of the an HTTP request. If empty, then there is no default. . [optional]  # noqa: E501
             start_time_of_day (TimeOfDayCondition): [optional]  # noqa: E501
@@ -506,6 +556,7 @@ class PolicyTemplate(ModelComposed):
             label_groups ([LabelGroup]): Groupings of scoped labels. Each grouping combines its labels with `cnf` (AND) or `dnf` (OR), and multiple groupings are combined with `dnf` (OR). Takes precedence over `labels` when non-empty. . [optional]  # noqa: E501
             seconds_since_last_challenge (int): Challenge the user if they have not presented a second factor for the current session in the last N seconds. . [optional]  # noqa: E501
             labels ([LabelName]): Restrict the timestamp to accesses for resources or users with one of these labels. Must be supplied (may be empty `[]` when `label_groups` is used). When `label_groups` is non-empty, `label_groups` takes precedence and `labels` is ignored. If both `labels` and `label_groups` are empty, the timeperiod applies to all accesses. . [optional]  # noqa: E501
+            mode (str): The protection preset to apply. `protect_login_form` applies to POST requests to the login form path, `protect_all_posts` applies to POST, PUT, PATCH and DELETE requests, and `protect_entire_site` applies to every HTTP method. . [optional]  # noqa: E501
             source_subnets ([str]): A list of IP subnets. If the request comes from one of them, it will be allowed or denied based on the provided configuration. . [optional]  # noqa: E501
             iso_country_codes ([str]): A list of ISO 3166-1 alpha-2 country codes. If the request comes from one of them, it will be allowed or denied based on the provided configuration. . [optional]  # noqa: E501
             invert (bool): If set to true, will match the request if the source ip is not in the source_subnets list, and the country code is not in the iso_country_codes list. . [optional]  # noqa: E501
@@ -585,6 +636,7 @@ class PolicyTemplate(ModelComposed):
           'allOf': [
           ],
           'oneOf': [
+              CaptchaPolicyTemplate,
               InvalidPolicyTemplate,
               MFAPolicyTemplate,
               SimpleResourcePolicyTemplate,

@@ -9,8 +9,29 @@ from cayu.knowledge.records import (
     KnowledgeChunk,
     KnowledgeEntry,
     KnowledgeEvidence,
+    KnowledgeStatus,
     _copy_entry_evidence,
 )
+
+#: Where an archived revision records the reviewer who turned the proposal down, and the one
+#: who took a kept entry out of use.
+REJECTION_METADATA_KEY = "cayu:review_rejection"
+ARCHIVE_METADATA_KEY = "cayu:review_archive"
+
+
+def _records_a_rejection(entry: KnowledgeEntry) -> bool:
+    """Whether this archived revision carries a reviewer's rejection, its own or a copied one.
+
+    Later revisions copy the metadata, so this only narrows the entries down. A proposal was
+    turned down in this very revision when it was published over a pending one: the durable
+    stores ask that in ``_knowledge_note_rules.rejected_sql``, the in-memory one in
+    ``_turned_down``.
+    """
+
+    return (
+        entry.status is KnowledgeStatus.ARCHIVED
+        and entry.metadata.get(REJECTION_METADATA_KEY) is not None
+    )
 
 
 def _validate_revision_successor(
@@ -28,6 +49,21 @@ def _validate_revision_successor(
         raise ValueError("Knowledge revision must preserve the logical creation time.")
     if successor.updated_at < current.updated_at:
         raise ValueError("Knowledge revision `updated_at` cannot move backwards.")
+    if successor.status is KnowledgeStatus.ACTIVE:
+        _refuse_active_retirement(successor)
+
+
+def _refuse_active_retirement(entry: KnowledgeEntry) -> None:
+    """Refuse making ``entry`` active when it proposes to retire a kept entry: its text is
+    that entry's own, so it would keep in use what was to go."""
+
+    from cayu.knowledge.corrections import proposes_retirement
+
+    if proposes_retirement(entry):
+        raise ValueError(
+            f"Knowledge entry {entry.id!r} proposes to retire a kept entry, so it can't become "
+            "active; keep the proposal (`KnowledgeReviewWorkflow.keep`) to archive that entry."
+        )
 
 
 def _copy_evidence_for_revision(

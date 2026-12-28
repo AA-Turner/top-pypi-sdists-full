@@ -74,6 +74,8 @@ from .type_defs import (
     GetBillScenarioRequestTypeDef,
     GetBillScenarioResponseTypeDef,
     GetPreferencesResponseTypeDef,
+    GetUsageLinesEstimatedCostRequestTypeDef,
+    GetUsageLinesEstimatedCostResponseTypeDef,
     GetWorkloadEstimateRequestTypeDef,
     GetWorkloadEstimateResponseTypeDef,
     ListBillEstimateCommitmentsRequestTypeDef,
@@ -346,6 +348,16 @@ class BillingandCostManagementPricingCalculatorClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/bcm-pricing-calculator/client/get_preferences.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_bcm_pricing_calculator/client/#get_preferences)
+        """
+
+    async def get_usage_lines_estimated_cost(
+        self, **kwargs: Unpack[GetUsageLinesEstimatedCostRequestTypeDef]
+    ) -> GetUsageLinesEstimatedCostResponseTypeDef:
+        """
+        Retrieves the estimated cost of a list of usage lines.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/bcm-pricing-calculator/client/get_usage_lines_estimated_cost.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_bcm_pricing_calculator/client/#get_usage_lines_estimated_cost)
         """
 
     async def get_workload_estimate(

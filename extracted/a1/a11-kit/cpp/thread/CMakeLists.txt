@@ -40,6 +40,8 @@ target_sources(
         thread/fiber_diagnostics.h
         thread/internal/stack_walk.h
         thread/internal/native_park.h
+        thread/internal/spinlock.h
+        thread/internal/striped_rw_lock.h
         thread/internal/work_queue.h
         thread/introspect.h
         thread/channel.h
@@ -71,6 +73,9 @@ target_link_libraries(
         Thread PUBLIC
         Boost::fiber
 )
+if(UNIX AND NOT APPLE)
+  target_link_libraries(Thread PRIVATE ${CMAKE_DL_LIBS})
+endif()
 target_compile_options(
         Thread PRIVATE
         $<$<CXX_COMPILER_ID:AppleClang,Clang>:-Wall;-Wextra;-Wno-nullability-completeness;-Wno-sign-compare;-Wthread-safety;-Werror=thread-safety>
@@ -78,7 +83,11 @@ target_compile_options(
 )
 target_compile_features(Thread PUBLIC cxx_std_20)
 if(WIN32)
+  # Use the explicit .lib suffix so CMake does not resolve to Abseil's
+  # `synchronization` target.
+  target_link_libraries(Thread PUBLIC synchronization.lib)
   target_link_libraries(Thread PRIVATE ntdll)
+  target_compile_definitions(Thread PUBLIC NOMINMAX WIN32_LEAN_AND_MEAN)
   # Boost's CMake targets supply the libraries, including MSVC-built archives
   # consumed by Clang. Header auto-link directives select a different toolset.
   target_compile_definitions(Thread PRIVATE BOOST_ALL_NO_LIB)
@@ -131,6 +140,9 @@ if(A11_BUILD_TESTING)
   # Its own main, so absl's symbolizer and log are initialized before any
   # report is formatted.
   add_executable(fiber_introspect_test tests/fiber_introspect_test.cc)
+  if(CMAKE_SYSTEM_NAME STREQUAL "Android")
+    set_target_properties(fiber_introspect_test PROPERTIES ENABLE_EXPORTS ON)
+  endif()
   target_link_libraries(fiber_introspect_test PRIVATE Thread GTest::gtest)
   target_compile_options(
     fiber_introspect_test PRIVATE

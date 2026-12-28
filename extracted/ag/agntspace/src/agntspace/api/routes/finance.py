@@ -506,6 +506,7 @@ async def list_transactions(
         "total": total,
         "has_more": (offset + len(rows)) < total,
         "transactions": transactions,
+        "privacy_filtered": getattr(ledger, "privacy_filtered", False) is True,
     }
 
 
@@ -1177,7 +1178,7 @@ async def suggest_category_description(
     settings = getattr(state, "settings", None)
     try:
         result = await category_describe.suggest_description(
-            llm=getattr(state, "llm", None),
+            llm=getattr(state, "finance_model", getattr(state, "llm", None)),
             skills=getattr(state, "skills", None),
             slug=body.slug,
             categories=categories,
@@ -1348,7 +1349,7 @@ def _serve_finance_file(paths, candidate: Path, *, source_dir: Path) -> FileResp
     return FileResponse(
         path=str(candidate),
         media_type=media_type,
-        headers={"Cache-Control": "private, max-age=300"},
+        headers={"Cache-Control": "private, no-store"},
     )
 
 
@@ -1384,7 +1385,12 @@ async def serve_finance_photo(request: Request, filename: str) -> Response:
         raise HTTPException(status_code=503, detail="Vault paths not wired")
 
     ledger = getattr(request.app.state, "finance_ledger", None)
+    from agntspace.api.private_access import require_visible_file
+
+    require_visible_file(request, f"finance/inbox/{filename}")
     found = await resolve_photo_link(paths, ledger, filename)
+    if found.path is not None:
+        require_visible_file(request, found.path)
     if found.redirect:
         return RedirectResponse(found.redirect, status_code=307)
     if found.path is None:
@@ -5231,7 +5237,8 @@ async def _build_finance_summary(request: Request, period: str) -> dict:
     alerts_today = 0
     latest_anomaly: dict | None = None
     latest_alert: dict | None = None
-    if activity is not None:
+    filtered = getattr(ledger, "privacy_filtered", False) is True
+    if activity is not None and not filtered:
         try:
             events = activity.get_recent_events(
                 categories=["user"], min_importance="low", limit=200,
@@ -5263,7 +5270,7 @@ async def _build_finance_summary(request: Request, period: str) -> dict:
     # down. Drives the dashboard badge + /finance banner.
     quarantine_count = 0
     vp = _vault_paths(request)
-    if vp is not None:
+    if vp is not None and not filtered:
         try:
             from agntspace.finance.quarantine import count_quarantined
             quarantine_count = count_quarantined(vp)
@@ -5273,6 +5280,7 @@ async def _build_finance_summary(request: Request, period: str) -> dict:
     return {
         # period, spend, txn_count, top_categories, top_merchants, coverage
         **core,
+        "privacy_filtered": filtered,
         "drafts_count": drafts_count,
         "merchants_count": merchants_count,
         "budgets_total": len(budgets),

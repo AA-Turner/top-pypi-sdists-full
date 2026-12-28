@@ -18,6 +18,7 @@ use std::time::{Duration, Instant};
 
 use thiserror::Error;
 
+pub mod broker_types;
 /// soldr#941/#2336 — single-source-of-truth for the canonical 9-target list.
 /// Mirror of `[workspace.metadata.soldr].targets` in the root
 /// `Cargo.toml`; a parity test enforces byte-equality.
@@ -25,15 +26,25 @@ pub mod canonical_targets;
 pub mod cargo_target_dir;
 pub mod clud;
 pub mod cpu_topology;
+/// soldr#5420 — shared closed-set domain enums (`OutputFormat`, `CacheOutcome`, etc.).
+pub mod domain_enums;
 /// soldr#4200 — central typed environment-variable key registry (`EnvKey`).
 pub mod env;
 pub mod env_family;
 pub mod env_flag;
-pub mod git;
+pub mod fs_roles;
+pub mod tools;
+// Existing callers still import core::git; keep one adapter implementation.
+pub use tools::git;
 pub mod installer_watchdog;
 /// soldr#1761 — soldr-owned compile concurrency limit, resolved once
 /// and shared by the admission queue and the compile semaphore.
 pub mod jobs;
+pub mod linker_kind;
+/// soldr#4218 — lint priority scheduling tokens shared by CLI and daemon.
+pub mod lint_priority;
+/// soldr#5133 — policy-enforced child-process construction.
+pub mod managed_command;
 /// soldr#3407 — zccache cache-hit delivery mode (`ZCCACHE_MODE`), resolved
 /// once and injected on the cargo child.
 pub mod materialization_mode;
@@ -47,15 +58,24 @@ pub mod scope;
 pub mod spawn_exclusion;
 /// soldr#4780 -- macOS Spotlight `.metadata_never_index` exclusion marker.
 pub mod spotlight;
+pub mod storage_kind;
 mod target_triple;
 mod temp;
 pub mod tool_output;
+pub mod toolchain_channel;
+pub mod toolchain_channels;
 pub mod toolchain_homes;
 pub mod toolchain_install_tripwire;
 mod toolchain_manifest;
+pub mod toolchain_policy;
 mod toolchain_resolve;
 pub mod toolchain_verify;
+/// soldr#5134 — typed root/store directories and platform IPC endpoints.
+pub mod typed_paths;
+pub mod validated_types;
 pub mod wire;
+/// soldr#2545 / soldr#5133 — sealed `RUSTC_WRAPPER` effective-identity mirror.
+pub mod wrapper_identity;
 
 /// Encode bytes as lowercase hexadecimal.
 #[must_use]
@@ -69,8 +89,19 @@ pub fn hex_lower(bytes: &[u8]) -> String {
     out
 }
 
+pub use crate::platform::host::facts::{HostArch, HostLibc, HostOs};
+pub use broker_types::{
+    Blake3Digest, BoundedConcurrency, BrokerServiceName, BrokerVersion, InvalidBlake3Digest,
+    InvalidBrokerServiceName, InvalidSessionId, InvalidVersionToken, ServiceVersion, SessionId,
+    BROKER_SERVICE_NAME_HEX_LEN, BROKER_SERVICE_NAME_PREFIX, MAX_SESSION_ID_LEN,
+};
 pub use canonical_targets::{canonical_targets, is_canonical, CANONICAL_TARGETS};
 pub use clud::{running_under_clud, CLUD_SESSION_ENV_VAR};
+pub use domain_enums::{
+    CacheGcOutcome, CacheOutcome, CiTestStage, CodegenBackend, CompileBackend, CompileJobsSource,
+    DriverMode, LinkMode, LintAttestStep, OutputFormat, ReverseAnomalyClassification, ShimKind,
+    ZccacheBinarySource,
+};
 pub use env::{
     snapshot_vars, snapshot_vars_os, CommandEnvExt, EnvKey, EnvKeyMeta, EnvOwner, EnvParseError,
     EnvValue, EnvValueKind, EnvVisibility,
@@ -80,12 +111,15 @@ pub use env_family::{
     TargetEnvKey,
 };
 pub use env_flag::{flag, flag_value, foreign_flag, foreign_flag_value, is_off_value};
+pub use fs_roles::{BundleLocation, ReadOnlyLowerDir, WritableManagedDir, WritableRustupHome};
 pub use installer_watchdog::{
     installer_safety_timeout, installer_stall_timeout, run_installer_command,
     run_installer_command_output, run_installer_command_with_stderr_tail, InstallerWatchdogConfig,
     DEFAULT_INSTALLER_SAFETY_TIMEOUT_SECS, DEFAULT_INSTALLER_STALL_TIMEOUT_SECS,
     INSTALLER_SAFETY_TIMEOUT_ENV_VAR, INSTALLER_STALL_TIMEOUT_ENV_VAR,
 };
+pub use linker_kind::{InvalidLinkerKind, LinkerKind};
+pub use managed_command::{ChildEnvPolicy, ManagedCommand, WrapperEnvAction};
 pub use paths::{
     default_root, resolve_cargo_home, resolve_rustup_home, AutoGcConfig, CookConfig, GcConfig,
     InstallConfig, PinsConfig, PruneConfig, RustupHomeAnchor, SoldrConfig, SoldrConfigLoadError,
@@ -96,10 +130,19 @@ pub use scope::{
     current_scope, toolchain_lower, ReadOnlyLowerError, ScopeId, SOLDR_SCOPE_ENV_VAR,
     SOLDR_TOOLCHAIN_LOWER_ENV_VAR,
 };
-pub use target_triple::{Arch, Env, Os, TargetTriple};
+pub use storage_kind::{SoldrStorageKind, StorageAccountingEntry};
+pub use target_triple::{Arch, Env, Os, TargetTriple, CANONICAL_TARGET_TRIPLES};
 pub use temp::{
     ensure_temp_root, ensure_temp_root_for, replace_file_with_dir, temp_root, temp_root_for,
     SOLDR_TMPDIR_ENV_VAR,
+};
+pub use toolchain_channel::{ToolchainChannel, ToolchainChannelError};
+pub use toolchain_channels::{
+    embedded_toolchain_channels_json, embedded_toolchain_channels_manifest,
+    embedded_toolchain_channels_sha256, max_semver_channel, ChannelRustSpec, ChannelSpec,
+    ChannelToolsSpec, DriverAssetRef, DylintBundleName, DylintBundleSpec, DylintBundleStatus,
+    ToolchainChannelsManifest, DEFAULT_FLOATING_CHANNEL_NAME, TOOLCHAIN_CHANNELS_ASSET_NAME,
+    TOOLCHAIN_CHANNELS_SCHEMA_VERSION,
 };
 pub use toolchain_install_tripwire::{
     forbid_toolchain_install_tripwire, FORBID_TOOLCHAIN_INSTALL_ENV_VAR, TEST_RUSTUP_BIN_ENV_VAR,
@@ -108,14 +151,31 @@ pub use toolchain_manifest::{
     read_rust_toolchain_manifest, read_rust_toolchain_manifest_from_ancestors, PluginSpec,
     RustToolchainManifest, SoldrCookManifest, SoldrManifestSection, SoldrTestManifest,
 };
+pub use toolchain_policy::{
+    blessed_dylint_alternatives, blessed_rust_alternatives, check_blessed_dylint_selection,
+    check_blessed_rust_channel, check_blessed_rust_std, format_unblessed_error,
+    format_unblessed_warning, is_blessed_rust_channel, is_bundle_blessed_for_host,
+    read_toolchain_policy, read_toolchain_policy_from_ancestors, resolve_toolchain, AxisOverride,
+    DylintChannelPolicy, EffectiveChannelMode, FloatingChannelTrack, ManifestSource, PolicySource,
+    ResolutionSource, ResolvedToolchain, ToolchainChannelMode, ToolchainConformanceMode,
+    ToolchainEnvOverrides, ToolchainPolicy, ToolchainResolutionInputs, UnblessedComponent,
+    UnblessedToolchainDiagnostic, BLESSED_TOOLCHAIN_POLICY_EXPIRES, BLESSED_TOOLCHAIN_POLICY_ID,
+    SOLDR_TOOLCHAIN_CHANNEL_ENV_VAR, SOLDR_TOOLCHAIN_CHANNEL_SHA256_ENV_VAR,
+    UNBLESSED_WARNING_BANNER_PREFIX,
+};
 pub use toolchain_resolve::{
     apply_implicit_rustup_home, apply_implicit_toolchain_homes, find_rust_toolchain_manifest,
     probe_toolchain_binary, suppress_windows_console_window,
 };
+pub use typed_paths::{DaemonStateDir, IpcEndpoint, SoldrRoot, ZccacheStoreDir};
+pub use validated_types::{
+    NonEmptyString, RustcVersionLine, Sha256Hex, TargetSpec, ValidationError, WorkspaceRelPath,
+    WorkspaceRoot,
+};
+pub use wrapper_identity::WrapperOrigin;
 
 pub const CARGO_HOME_ENV_VAR: &str = "CARGO_HOME";
 pub const RUSTUP_HOME_ENV_VAR: &str = "RUSTUP_HOME";
-pub(crate) const RUSTUP_TOOLCHAIN_ENV_VAR: &str = "RUSTUP_TOOLCHAIN";
 pub const COMMAND_OUTPUT_TIMEOUT_ENV_VAR: &str = "SOLDR_COMMAND_OUTPUT_TIMEOUT_SECS";
 /// Compiler-unit report path propagated from `soldr ci-test` stages to the
 /// daemon through each wrapper request.
@@ -152,6 +212,108 @@ pub enum SoldrError {
     ReleaseNotFound(String),
     #[error("archive error: {0}")]
     Archive(String),
+    /// Front-door Cargo wait/inactivity timeout (`SOLDR_CARGO_WAIT_TIMEOUT_SECS`, soldr#5136).
+    #[error("{message}")]
+    CargoTimedOut {
+        timeout_secs: u64,
+        env_var: &'static str,
+        message: String,
+    },
+    /// Failed to spawn a child command (soldr#5136).
+    #[error("failed to invoke {context}: {source}")]
+    CommandSpawn {
+        context: String,
+        #[source]
+        source: std::io::Error,
+    },
+    /// Failed while waiting on a child command (soldr#5136).
+    #[error("wait on {context} failed: {source}")]
+    CommandWait {
+        context: String,
+        #[source]
+        source: std::io::Error,
+    },
+    /// Subprocess or installer watchdog timed out (soldr#5136).
+    #[error("{message}")]
+    CommandTimedOut { message: String },
+    /// Failed to read, capture, forward, or drain a child stdout/stderr pipe (soldr#5136).
+    #[error("{message}")]
+    CommandPipe {
+        context: String,
+        pipe: &'static str,
+        message: String,
+    },
+    /// Child tool exited non-zero or returned unexpected output (soldr#5136).
+    #[error("{message}")]
+    CommandFailed { message: String },
+    /// `SOLDR_CACHE_DIR` points at the `cache/` subdirectory of an existing soldr root (soldr#5136).
+    #[error("{message}")]
+    NestedCacheDir { message: String },
+    /// Another soldr generation/process owns the daemon route or state (soldr#5136).
+    #[error("{message}")]
+    ForeignDaemonOwnership { message: String },
+    /// Shared rustup home lock failure (preserves structured [`rustup_home_lock::RustupHomeLockError`], soldr#5136).
+    #[error(transparent)]
+    RustupHomeLock(#[from] rustup_home_lock::RustupHomeLockError),
+    /// Invalid environment variable value (soldr#5136).
+    #[error("invalid value {value:?} for {key}: {reason}")]
+    InvalidEnvValue {
+        key: &'static str,
+        value: String,
+        reason: String,
+    },
+    /// Failed to read a manifest file from disk (soldr#5136).
+    #[error("failed to read {kind} at {}: {source}", path.display())]
+    ManifestRead {
+        kind: &'static str,
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
+    /// Failed to parse a manifest file (soldr#5136).
+    #[error("failed to parse {kind} at {}: {detail}", path.display())]
+    ManifestParse {
+        kind: &'static str,
+        path: PathBuf,
+        detail: String,
+    },
+    /// Test-only safety tripwire refused an operation (soldr#5136).
+    #[error("{message}")]
+    TripwireBlocked {
+        env_var: &'static str,
+        message: String,
+    },
+    /// Unregistered environment variable encountered in a build plan (soldr#5136).
+    #[error("{message}")]
+    UnregisteredEnvKey { key: String, message: String },
+    /// Invalid relocated daemon binary/package layout (soldr#5136).
+    #[error("{message}")]
+    InvalidDaemonLayout { message: String },
+    /// Failed to serialize structured JSON state (soldr#5136).
+    #[error("failed to serialize {context}: {source}")]
+    JsonSerialize {
+        context: &'static str,
+        #[source]
+        source: serde_json::Error,
+    },
+    /// System clock error (soldr#5136).
+    #[error("system clock is before unix epoch: {detail}")]
+    SystemClock { detail: String },
+    /// Invalid toolchain, plugin, or driver configuration/version pin (soldr#5136).
+    #[error("{message}")]
+    InvalidConfiguration { message: String },
+    /// Requested Rust compiler, target `rust-std`, or Dylint bundle lacks a
+    /// blessed pre-compiled artifact under `POL-TOOLCHAIN-STRICT-Q1-2027`
+    /// (expires `2027-03-31`, soldr#5469).
+    #[error(
+        "{}",
+        toolchain_policy::format_unblessed_error(component, requested, blessed_alternatives)
+    )]
+    UnblessedToolchain {
+        component: UnblessedComponent,
+        requested: String,
+        blessed_alternatives: Vec<String>,
+    },
     #[error("{0}")]
     Other(String),
     /// An install would write into the read-only `SOLDR_TOOLCHAIN_LOWER`
@@ -314,9 +476,10 @@ fn command_output_with_timeout_inner(
     let mut child = {
         // soldr#3098: spawns share, staged writes exclude.
         let _spawn = spawn_exclusion::spawn_shared();
-        command
-            .spawn()
-            .map_err(|err| SoldrError::Other(format!("failed to invoke {context}: {err}")))?
+        command.spawn().map_err(|source| SoldrError::CommandSpawn {
+            context: context.to_owned(),
+            source,
+        })?
     };
     let started = Instant::now();
     // Milliseconds since `started` at which either pipe last produced bytes.
@@ -334,8 +497,10 @@ fn command_output_with_timeout_inner(
         .map(|pipe| read_pipe_async(pipe, Arc::clone(&last_output), started));
     let status = loop {
         match crate::platform::wait::try_wait_for(&mut child, COMMAND_OUTPUT_POLL_INTERVAL)
-            .map_err(|err| SoldrError::Other(format!("wait on {context} failed: {err}")))?
-        {
+            .map_err(|source| SoldrError::CommandWait {
+                context: context.to_owned(),
+                source,
+            })? {
             Some(status) => break status,
             None => {
                 let elapsed = started.elapsed();
@@ -383,7 +548,7 @@ fn command_output_with_timeout_inner(
                     )),
                     Err(err) => message.push_str(&format!("; reap after kill failed: {err}")),
                 }
-                return Err(SoldrError::Other(message));
+                return Err(SoldrError::CommandTimedOut { message });
             }
         }
     };
@@ -435,17 +600,19 @@ where
 fn join_pipe_reader(
     reader: Option<JoinHandle<std::io::Result<Vec<u8>>>>,
     context: &str,
-    pipe_name: &str,
+    pipe_name: &'static str,
 ) -> Result<Vec<u8>, SoldrError> {
     match reader {
         Some(handle) => crate::platform::wait::join_for(handle, crate::platform::wait::HELPER_JOIN)
-            .map_err(|_| {
-                SoldrError::Other(format!(
-                    "{pipe_name} reader panicked or stalled for {context}"
-                ))
+            .map_err(|_| SoldrError::CommandPipe {
+                context: context.to_owned(),
+                pipe: pipe_name,
+                message: format!("{pipe_name} reader panicked or stalled for {context}"),
             })?
-            .map_err(|err| {
-                SoldrError::Other(format!("failed to read {pipe_name} from {context}: {err}"))
+            .map_err(|err| SoldrError::CommandPipe {
+                context: context.to_owned(),
+                pipe: pipe_name,
+                message: format!("failed to read {pipe_name} from {context}: {err}"),
             }),
         None => Ok(Vec::new()),
     }

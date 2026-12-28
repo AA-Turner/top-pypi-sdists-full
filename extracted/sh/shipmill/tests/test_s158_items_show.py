@@ -14,14 +14,16 @@ from pathlib import Path
 import pytest
 
 from shipmill import item_list
-from shipmill.app import Openssl, UrllibApi
 from shipmill.domain.items import item_rules
 from shipmill.errors import ReleaseError
+from shipmill.forge.app_api import UrllibApi
+from shipmill.host.app_key import Openssl
+from shipmill.host.origin_head import state_folder
 from shipmill.model import GateRecord, Holder, ItemFacts, ItemRef, Kind, Known, PullRow, Triaged, Unread, Walk
 from shipmill.ops import item_answer
 from shipmill.store.cache import Cache
 from shipmill.store.codec import DRILL, EXTRACTION
-from shipmill.store.files import NAME, state_folder
+from shipmill.store.files import NAME
 from shipmill.store.gate_records import gate_record, walk_reading
 
 from . import answer_shown, item_commands, triage_rules
@@ -343,7 +345,7 @@ class Unlisted(Forge):
         super().__init__()
         self.gone = gone
 
-    def listing(self, repo: str) -> item_list.Listing:
+    def listing(self, repo: str, recorded: object = None) -> item_list.Listing:
         if repo.casefold() == self.gone:
             self.list_reads.append(repo)
             raise ReleaseError("Could not resolve to a Repository with the name 'other/gone'.")
@@ -411,7 +413,7 @@ def test_s158_11_the_host_and_app_logins_are_kept_answers(
     """#2913: the rules' setup reads the host's login (`gh api user`, with no maintainer configured)
     and the App's bot login (GET /app, with its key on this host) once, then serves both from the
     cache's answers within D-196's hour, so a warm items show reads neither"""
-    from shipmill.app import default_key
+    from shipmill.domain.gate.app_identity import default_key
 
     from .test_app import APP_ID, BOT, FakeApi, FakeSigner
 

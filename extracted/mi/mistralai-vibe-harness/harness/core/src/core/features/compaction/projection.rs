@@ -6,7 +6,7 @@ use crate::core::step_protocol::ToolDefinition;
 use crate::core::wire::completion::TokenUsage;
 use crate::core::wire::content::ContentBlock;
 use crate::core::wire::message::{
-    AssistantPart, Message, StoredMessage, ToolOutcome, tool_calls_from_parts,
+    AssistantPart, Message, StoredMessage, ToolOutcome, UnknownFields, tool_calls_from_parts,
 };
 
 use super::standalone::{standalone_estimate, standalone_messages};
@@ -68,6 +68,8 @@ pub(crate) enum CompactionPhase {
     CutOffRetry {
         attempt: u32,
         partial: Option<PartialSummary>,
+        /// Keys the cut-off retry object carries beyond its attempt and partial.
+        unknown: UnknownFields,
     },
 }
 
@@ -124,6 +126,8 @@ pub(crate) struct CompactionProjection {
     refit_limit: Option<u64>,
     /// The messages this attempt sends.
     request: Vec<StoredMessage>,
+    /// Keys the projection object carries beyond the fields above.
+    unknown: UnknownFields,
 }
 
 pub(crate) enum CompactionProjectionFit {
@@ -196,6 +200,17 @@ impl CompactionProjection {
         self.attempt
     }
 
+    /// Keys the projection object carried beyond its own fields.
+    pub(crate) fn unknown(&self) -> &UnknownFields {
+        &self.unknown
+    }
+
+    /// Sets the keys the projection object carried in the checkpoint it restores from.
+    pub(crate) fn with_unknown(mut self, unknown: UnknownFields) -> Self {
+        self.unknown = unknown;
+        self
+    }
+
     pub(crate) fn phase(&self) -> &CompactionPhase {
         &self.phase
     }
@@ -251,6 +266,7 @@ impl CompactionProjection {
             CompactionPhase::CutOffRetry {
                 attempt,
                 partial: saved,
+                ..
             } => {
                 if *attempt >= SUMMARY_CUT_OFF_RETRIES {
                     return Ok(None);
@@ -259,7 +275,11 @@ impl CompactionProjection {
             }
         };
         self.next_attempt(
-            CompactionPhase::CutOffRetry { attempt, partial },
+            CompactionPhase::CutOffRetry {
+                unknown: Default::default(),
+                attempt,
+                partial,
+            },
             None,
             tools,
             budget,
@@ -347,6 +367,7 @@ impl CompactionProjection {
         if phase == CompactionPhase::InContext {
             if let Some(request) = fit_in_context(&messages, tools, budget, limit)? {
                 return Ok(CompactionProjectionFit::Fitted(Self {
+                    unknown: Default::default(),
                     messages,
                     attempt,
                     phase,
@@ -364,6 +385,7 @@ impl CompactionProjection {
             return Ok(CompactionProjectionFit::TooLarge);
         };
         Ok(CompactionProjectionFit::Fitted(Self {
+            unknown: Default::default(),
             messages,
             attempt,
             phase,
@@ -394,7 +416,7 @@ fn summary_scope(
         .rposition(|stored| matches!(stored.message, Message::Assistant { .. }))
     {
         messages.truncate(reply + 1);
-        let Message::Assistant { content } = &messages[reply].message else {
+        let Message::Assistant { content, .. } = &messages[reply].message else {
             unreachable!("the reply is an assistant message");
         };
         let placeholders = tool_calls_from_parts(content)
@@ -606,21 +628,21 @@ fn validate_projection(messages: &[StoredMessage]) -> Result<(), CoreError> {
 /// and a later assistant message that reuses an ID starts another exchange.
 fn remove_rest_of_exchange(messages: &mut Vec<StoredMessage>, index: usize, removed: &Message) {
     match removed {
-        Message::Assistant { content } => {
+        Message::Assistant { content, .. } => {
             remove_tool_results_from(messages, index, tool_call_ids(content));
         }
         Message::Tool { tool_call_id, .. } => {
             let Some(assistant_index) = messages[..index].iter().rposition(|stored| {
                 matches!(
                     &stored.message,
-                    Message::Assistant { content }
+                    Message::Assistant { content , .. }
                         if tool_call_ids(content).contains(tool_call_id)
                 )
             }) else {
                 return;
             };
             let removed = messages.remove(assistant_index);
-            let Message::Assistant { content } = &removed.message else {
+            let Message::Assistant { content, .. } = &removed.message else {
                 return;
             };
             remove_tool_results_from(messages, assistant_index, tool_call_ids(content));
@@ -646,7 +668,7 @@ fn remove_tool_results_from(
     let mut index = start;
     while index < messages.len() && !call_ids.is_empty() {
         match &messages[index].message {
-            Message::Assistant { content } => {
+            Message::Assistant { content, .. } => {
                 let reused = tool_call_ids(content);
                 call_ids.retain(|call_id| !reused.contains(call_id));
             }

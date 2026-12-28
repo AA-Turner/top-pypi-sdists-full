@@ -305,6 +305,8 @@ from .type_defs import (
     PutParameterResultTypeDef,
     PutResourcePolicyRequestTypeDef,
     PutResourcePolicyResponseTypeDef,
+    RegisterDefaultHostManagementConfigurationRequestTypeDef,
+    RegisterDefaultHostManagementConfigurationResultTypeDef,
     RegisterDefaultPatchBaselineRequestTypeDef,
     RegisterDefaultPatchBaselineResultTypeDef,
     RegisterPatchBaselineForPatchGroupRequestTypeDef,
@@ -833,6 +835,15 @@ class SSMClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ssm/client/delete_resource_policy.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ssm/client/#delete_resource_policy)
+        """
+
+    async def deregister_default_host_management_configuration(self) -> dict[str, Any]:
+        """
+        Removes the Default Host Management Configuration (DHMC) for an Amazon Web
+        Services account and Amazon Web Services Region.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ssm/client/deregister_default_host_management_configuration.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ssm/client/#deregister_default_host_management_configuration)
         """
 
     async def deregister_managed_instance(
@@ -1787,6 +1798,17 @@ class SSMClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ssm/client/put_resource_policy.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ssm/client/#put_resource_policy)
+        """
+
+    async def register_default_host_management_configuration(
+        self, **kwargs: Unpack[RegisterDefaultHostManagementConfigurationRequestTypeDef]
+    ) -> RegisterDefaultHostManagementConfigurationResultTypeDef:
+        """
+        Enables Default Host Management Configuration (DHMC) for the current Amazon Web
+        Services account and Amazon Web Services Region.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ssm/client/register_default_host_management_configuration.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ssm/client/#register_default_host_management_configuration)
         """
 
     async def register_default_patch_baseline(

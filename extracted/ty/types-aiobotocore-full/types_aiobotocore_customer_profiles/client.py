@@ -33,8 +33,10 @@ from .paginator import (
     GetSimilarProfilesPaginator,
     ListDomainLayoutsPaginator,
     ListDomainObjectTypesPaginator,
+    ListDomainReplicaDefinitionsPaginator,
     ListEventStreamsPaginator,
     ListEventTriggersPaginator,
+    ListIntentTypesPaginator,
     ListObjectTypeAttributesPaginator,
     ListRecommenderFiltersPaginator,
     ListRecommenderRecipesPaginator,
@@ -51,6 +53,8 @@ from .type_defs import (
     AssociateStreamForSegmentsRequestTypeDef,
     BatchGetCalculatedAttributeForProfileRequestTypeDef,
     BatchGetCalculatedAttributeForProfileResponseTypeDef,
+    BatchGetIntentForProfileRequestTypeDef,
+    BatchGetIntentForProfileResponseTypeDef,
     BatchGetProfileRequestTypeDef,
     BatchGetProfileResponseTypeDef,
     BatchPutProfileObjectRequestTypeDef,
@@ -59,6 +63,8 @@ from .type_defs import (
     CreateCalculatedAttributeDefinitionResponseTypeDef,
     CreateDomainLayoutRequestTypeDef,
     CreateDomainLayoutResponseTypeDef,
+    CreateDomainReplicaDefinitionRequestTypeDef,
+    CreateDomainReplicaDefinitionResponseTypeDef,
     CreateDomainRequestTypeDef,
     CreateDomainResponseTypeDef,
     CreateEventStreamRequestTypeDef,
@@ -94,6 +100,7 @@ from .type_defs import (
     DeleteEventTriggerResponseTypeDef,
     DeleteIntegrationRequestTypeDef,
     DeleteIntegrationResponseTypeDef,
+    DeleteIntentDefinitionRequestTypeDef,
     DeleteProfileKeyRequestTypeDef,
     DeleteProfileKeyResponseTypeDef,
     DeleteProfileObjectRequestTypeDef,
@@ -125,6 +132,8 @@ from .type_defs import (
     GetDomainLayoutResponseTypeDef,
     GetDomainObjectTypeRequestTypeDef,
     GetDomainObjectTypeResponseTypeDef,
+    GetDomainReplicaDefinitionRequestTypeDef,
+    GetDomainReplicaDefinitionResponseTypeDef,
     GetDomainRequestTypeDef,
     GetDomainResponseTypeDef,
     GetEventStreamRequestTypeDef,
@@ -135,6 +144,8 @@ from .type_defs import (
     GetIdentityResolutionJobResponseTypeDef,
     GetIntegrationRequestTypeDef,
     GetIntegrationResponseTypeDef,
+    GetIntentDefinitionRequestTypeDef,
+    GetIntentDefinitionResponseTypeDef,
     GetMatchesRequestTypeDef,
     GetMatchesResponseTypeDef,
     GetObjectTypeAttributeStatisticsRequestTypeDef,
@@ -185,6 +196,8 @@ from .type_defs import (
     ListDomainLayoutsResponseTypeDef,
     ListDomainObjectTypesRequestTypeDef,
     ListDomainObjectTypesResponseTypeDef,
+    ListDomainReplicaDefinitionsRequestTypeDef,
+    ListDomainReplicaDefinitionsResponseTypeDef,
     ListDomainsRequestTypeDef,
     ListDomainsResponseTypeDef,
     ListEventStreamsRequestTypeDef,
@@ -195,6 +208,8 @@ from .type_defs import (
     ListIdentityResolutionJobsResponseTypeDef,
     ListIntegrationsRequestTypeDef,
     ListIntegrationsResponseTypeDef,
+    ListIntentTypesRequestTypeDef,
+    ListIntentTypesResponseTypeDef,
     ListObjectTypeAttributesRequestTypeDef,
     ListObjectTypeAttributesResponseTypeDef,
     ListObjectTypeAttributeValuesRequestTypeDef,
@@ -235,6 +250,8 @@ from .type_defs import (
     PutDomainObjectTypeResponseTypeDef,
     PutIntegrationRequestTypeDef,
     PutIntegrationResponseTypeDef,
+    PutIntentDefinitionRequestTypeDef,
+    PutIntentDefinitionResponseTypeDef,
     PutProfileObjectRequestTypeDef,
     PutProfileObjectResponseTypeDef,
     PutProfileObjectTypeRequestTypeDef,
@@ -255,6 +272,8 @@ from .type_defs import (
     UpdateCalculatedAttributeDefinitionResponseTypeDef,
     UpdateDomainLayoutRequestTypeDef,
     UpdateDomainLayoutResponseTypeDef,
+    UpdateDomainReplicaDefinitionRequestTypeDef,
+    UpdateDomainReplicaDefinitionResponseTypeDef,
     UpdateDomainRequestTypeDef,
     UpdateDomainResponseTypeDef,
     UpdateEventTriggerRequestTypeDef,
@@ -278,6 +297,7 @@ class Exceptions(BaseClientExceptions):
     AccessDeniedException: type[BotocoreClientError]
     BadRequestException: type[BotocoreClientError]
     ClientError: type[BotocoreClientError]
+    ConflictException: type[BotocoreClientError]
     InternalServerException: type[BotocoreClientError]
     ResourceNotFoundException: type[BotocoreClientError]
     ThrottlingException: type[BotocoreClientError]
@@ -350,6 +370,16 @@ class CustomerProfilesClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_customer_profiles/client/#batch_get_calculated_attribute_for_profile)
         """
 
+    async def batch_get_intent_for_profile(
+        self, **kwargs: Unpack[BatchGetIntentForProfileRequestTypeDef]
+    ) -> BatchGetIntentForProfileResponseTypeDef:
+        """
+        Returns intents for a profile.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/customer-profiles/client/batch_get_intent_for_profile.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_customer_profiles/client/#batch_get_intent_for_profile)
+        """
+
     async def batch_get_profile(
         self, **kwargs: Unpack[BatchGetProfileRequestTypeDef]
     ) -> BatchGetProfileResponseTypeDef:
@@ -400,6 +430,16 @@ class CustomerProfilesClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/customer-profiles/client/create_domain_layout.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_customer_profiles/client/#create_domain_layout)
+        """
+
+    async def create_domain_replica_definition(
+        self, **kwargs: Unpack[CreateDomainReplicaDefinitionRequestTypeDef]
+    ) -> CreateDomainReplicaDefinitionResponseTypeDef:
+        """
+        Creates a replica definition for a domain.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/customer-profiles/client/create_domain_replica_definition.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_customer_profiles/client/#create_domain_replica_definition)
         """
 
     async def create_event_stream(
@@ -586,6 +626,16 @@ class CustomerProfilesClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_customer_profiles/client/#delete_integration)
         """
 
+    async def delete_intent_definition(
+        self, **kwargs: Unpack[DeleteIntentDefinitionRequestTypeDef]
+    ) -> dict[str, Any]:
+        """
+        Deletes the intent definition for an intent domain in a domain.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/customer-profiles/client/delete_intent_definition.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_customer_profiles/client/#delete_intent_definition)
+        """
+
     async def delete_profile(
         self, **kwargs: Unpack[DeleteProfileRequestTypeDef]
     ) -> DeleteProfileResponseTypeDef:
@@ -770,6 +820,16 @@ class CustomerProfilesClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_customer_profiles/client/#get_domain_object_type)
         """
 
+    async def get_domain_replica_definition(
+        self, **kwargs: Unpack[GetDomainReplicaDefinitionRequestTypeDef]
+    ) -> GetDomainReplicaDefinitionResponseTypeDef:
+        """
+        Returns the replica definition of a domain for the specified replica Region.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/customer-profiles/client/get_domain_replica_definition.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_customer_profiles/client/#get_domain_replica_definition)
+        """
+
     async def get_event_stream(
         self, **kwargs: Unpack[GetEventStreamRequestTypeDef]
     ) -> GetEventStreamResponseTypeDef:
@@ -808,6 +868,16 @@ class CustomerProfilesClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/customer-profiles/client/get_integration.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_customer_profiles/client/#get_integration)
+        """
+
+    async def get_intent_definition(
+        self, **kwargs: Unpack[GetIntentDefinitionRequestTypeDef]
+    ) -> GetIntentDefinitionResponseTypeDef:
+        """
+        Returns the intent definition for an intent domain in a domain.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/customer-profiles/client/get_intent_definition.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_customer_profiles/client/#get_intent_definition)
         """
 
     async def get_matches(
@@ -1070,6 +1140,16 @@ class CustomerProfilesClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_customer_profiles/client/#list_domain_object_types)
         """
 
+    async def list_domain_replica_definitions(
+        self, **kwargs: Unpack[ListDomainReplicaDefinitionsRequestTypeDef]
+    ) -> ListDomainReplicaDefinitionsResponseTypeDef:
+        """
+        Returns the replica definitions of a domain.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/customer-profiles/client/list_domain_replica_definitions.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_customer_profiles/client/#list_domain_replica_definitions)
+        """
+
     async def list_domains(
         self, **kwargs: Unpack[ListDomainsRequestTypeDef]
     ) -> ListDomainsResponseTypeDef:
@@ -1118,6 +1198,17 @@ class CustomerProfilesClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/customer-profiles/client/list_integrations.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_customer_profiles/client/#list_integrations)
+        """
+
+    async def list_intent_types(
+        self, **kwargs: Unpack[ListIntentTypesRequestTypeDef]
+    ) -> ListIntentTypesResponseTypeDef:
+        """
+        Returns the Predictive Intent types that you can enable in an intent
+        definition, grouped by intent domain.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/customer-profiles/client/list_intent_types.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_customer_profiles/client/#list_intent_types)
         """
 
     async def list_object_type_attribute_values(
@@ -1325,6 +1416,16 @@ class CustomerProfilesClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_customer_profiles/client/#put_integration)
         """
 
+    async def put_intent_definition(
+        self, **kwargs: Unpack[PutIntentDefinitionRequestTypeDef]
+    ) -> PutIntentDefinitionResponseTypeDef:
+        """
+        Creates or updates the intent definition for an intent domain in a domain.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/customer-profiles/client/put_intent_definition.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_customer_profiles/client/#put_intent_definition)
+        """
+
     async def put_profile_object(
         self, **kwargs: Unpack[PutProfileObjectRequestTypeDef]
     ) -> PutProfileObjectResponseTypeDef:
@@ -1466,6 +1567,16 @@ class CustomerProfilesClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_customer_profiles/client/#update_domain_layout)
         """
 
+    async def update_domain_replica_definition(
+        self, **kwargs: Unpack[UpdateDomainReplicaDefinitionRequestTypeDef]
+    ) -> UpdateDomainReplicaDefinitionResponseTypeDef:
+        """
+        Updates the replica definition of a domain for the specified replica Region.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/customer-profiles/client/update_domain_replica_definition.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_customer_profiles/client/#update_domain_replica_definition)
+        """
+
     async def update_event_trigger(
         self, **kwargs: Unpack[UpdateEventTriggerRequestTypeDef]
     ) -> UpdateEventTriggerResponseTypeDef:
@@ -1532,6 +1643,17 @@ class CustomerProfilesClient(AioBaseClient):
 
     @overload  # type: ignore[override]
     def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_domain_replica_definitions"]
+    ) -> ListDomainReplicaDefinitionsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/customer-profiles/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_customer_profiles/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
         self, operation_name: Literal["list_event_streams"]
     ) -> ListEventStreamsPaginator:
         """
@@ -1545,6 +1667,17 @@ class CustomerProfilesClient(AioBaseClient):
     def get_paginator(  # type: ignore[override]
         self, operation_name: Literal["list_event_triggers"]
     ) -> ListEventTriggersPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/customer-profiles/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_customer_profiles/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_intent_types"]
+    ) -> ListIntentTypesPaginator:
         """
         Create a paginator for an operation.
 

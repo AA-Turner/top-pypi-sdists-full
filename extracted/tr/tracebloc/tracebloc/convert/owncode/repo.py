@@ -13,7 +13,7 @@ import json
 import shutil
 import tempfile
 import zipfile
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import Any, cast
 
@@ -27,6 +27,12 @@ from tracebloc.convert.interfaces import (
     ValueSource,
 )
 from tracebloc.convert.owncode import arguments as args
+from tracebloc.convert.owncode.aliases import (
+    import_paths,
+    module_aliases,
+    names_reaching,
+    rebound,
+)
 from tracebloc.convert.owncode.checkpoint import (
     NO_SOURCE_SUFFIXES,
     WEIGHT_SUFFIXES,
@@ -387,6 +393,18 @@ def _members(members: ClassMembers, body: list[ast.stmt]) -> dict[str, ast.Funct
     return own
 
 
+def _module_functions(stmt: ast.AST) -> Iterator[str]:
+    """Names of the functions a module-level statement defines, one under an ``if``,
+    ``try``, ``with``, loop or ``match`` included; a function or class body is a
+    scope of its own."""
+    if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        yield stmt.name
+    elif not isinstance(stmt, ast.ClassDef):
+        for child in ast.iter_child_nodes(stmt):
+            if isinstance(child, (ast.stmt, ast.match_case, ast.excepthandler)):
+                yield from _module_functions(child)
+
+
 def class_methods(index: ClassIndex, key: str) -> ClassMembers:
     """Every method ``key`` has, its own and its local bases', depth first as
     :meth:`ClassIndex.method` resolves a name, the nearest definition under its
@@ -411,6 +429,7 @@ def class_methods(index: ClassIndex, key: str) -> ClassMembers:
                 found.modules.update((a.asname or a.name).split(".")[0] for a in stmt.names)
             elif isinstance(stmt, ast.ImportFrom):
                 found.modules.update(a.asname or a.name for a in stmt.names if a.name != "*")
+            found.factories.update(_module_functions(stmt))
         found.classes.add(node.name)
         found.classes.update(index.local_base_names(current))
         if index.foreign_bases(current) or node.decorator_list:
@@ -426,6 +445,33 @@ def class_methods(index: ClassIndex, key: str) -> ClassMembers:
             visit(base)
 
     visit(key)
+    # An alias can sit in a module visited early, or in one the walk never reached
+    # and be imported (``from aliases import Alias``): close over every module.
+    skip = frozenset(id(index.classes[k].node) for k in seen)
+    modules = list(index.tree.modules.values())
+    imports = [import_paths(m.tree, m.package) for m in modules]
+    while True:
+        before = len(found.aliases), len(found.holders)
+        for module in modules:
+            aliases, holders, whole = module_aliases(
+                module.tree,
+                found.classes | found.aliases,
+                index.tree.local_tops,
+                skip,
+                found.holders,
+                module.package,
+            )
+            found.aliases |= aliases - found.classes
+            for other in imports:  # one module or object under every name importing it
+                same, holding, keys = names_reaching(other, holders)
+                whole_same, whole_holding, whole_keys = names_reaching(other, whole)
+                found.holders |= same | holding | keys | whole_holding
+                found.aliases |= whole_same | whole_keys
+        if (len(found.aliases), len(found.holders)) == before:
+            break
+    homes = frozenset(k.rsplit(".", 1)[0] for k in seen if "." in k)
+    for module in modules:  # a class name a module binds again may hold something else
+        found.aliases |= rebound(module.tree, found.classes, skip, homes)
     if forked and any("@" in name for name in found):
         found.opaque = True  # multiple bases: Python's order may bind another definition
     return found

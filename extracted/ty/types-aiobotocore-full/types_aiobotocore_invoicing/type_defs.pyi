@@ -25,6 +25,7 @@ from .literals import (
     BillingEntityType,
     BillTypeType,
     ConnectionTestingMethodType,
+    DocumentFormatType,
     EinvoiceDeliveryAttachmentTypeType,
     EinvoiceDeliveryDocumentTypeType,
     EinvoiceDeliveryStatusType,
@@ -34,6 +35,7 @@ from .literals import (
     ProcurementPortalEnvType,
     ProcurementPortalNameType,
     ProcurementPortalPreferenceStatusType,
+    ProtocolType,
     PurchaseOrderDataSourceTypeType,
     ReceiverRoleType,
     SupplementalDocumentTypeType,
@@ -71,6 +73,8 @@ __all__ = (
     "FeesBreakdownAmountTypeDef",
     "FeesBreakdownTypeDef",
     "FiltersTypeDef",
+    "GetEinvoiceDocumentRequestTypeDef",
+    "GetEinvoiceDocumentResponseTypeDef",
     "GetInvoicePDFRequestTypeDef",
     "GetInvoicePDFResponseTypeDef",
     "GetInvoiceUnitRequestTypeDef",
@@ -170,6 +174,7 @@ class TestEnvPreferenceInputTypeDef(TypedDict):
     SupplierIdentifier: str
     ProcurementPortalSharedSecret: NotRequired[str]
     ProcurementPortalInstanceEndpoint: NotRequired[str]
+    EinvoiceDeliveryEmail: NotRequired[str]
 
 class CurrencyExchangeDetailsTypeDef(TypedDict):
     SourceCurrencyCode: NotRequired[str]
@@ -213,6 +218,10 @@ class FiltersTypeDef(TypedDict):
     InvoiceReceivers: NotRequired[Sequence[str]]
     Accounts: NotRequired[Sequence[str]]
     BillSourceAccounts: NotRequired[Sequence[str]]
+
+class GetEinvoiceDocumentRequestTypeDef(TypedDict):
+    EinvoiceId: str
+    DocumentFormat: DocumentFormatType
 
 class GetInvoicePDFRequestTypeDef(TypedDict):
     InvoiceId: str
@@ -292,6 +301,7 @@ class TestEnvPreferenceTypeDef(TypedDict):
     ProcurementPortalSharedSecret: NotRequired[str]
     ProcurementPortalInstanceEndpoint: NotRequired[str]
     PurchaseOrderRetrievalEndpoint: NotRequired[str]
+    EinvoiceDeliveryEmail: NotRequired[str]
 
 class SendProcurementPortalValidationRequestTypeDef(TypedDict):
     ProcurementPortalPreferenceArn: str
@@ -333,6 +343,12 @@ class DeleteInvoiceUnitResponseTypeDef(TypedDict):
 
 class DeleteProcurementPortalPreferenceResponseTypeDef(TypedDict):
     ProcurementPortalPreferenceArn: str
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class GetEinvoiceDocumentResponseTypeDef(TypedDict):
+    EinvoiceId: str
+    DocumentFormat: DocumentFormatType
+    Document: str
     ResponseMetadata: ResponseMetadataTypeDef
 
 class PutProcurementPortalPreferenceResponseTypeDef(TypedDict):
@@ -379,7 +395,7 @@ EinvoiceDeliveryPreferenceOutputTypeDef = TypedDict(
     "EinvoiceDeliveryPreferenceOutputTypeDef",
     {
         "EinvoiceDeliveryDocumentTypes": list[EinvoiceDeliveryDocumentTypeType],
-        "Protocol": Literal["CXML"],
+        "Protocol": ProtocolType,
         "PurchaseOrderDataSources": list[PurchaseOrderDataSourceTypeDef],
         "ConnectionTestingMethod": ConnectionTestingMethodType,
         "EinvoiceDeliveryActivationDate": datetime,
@@ -390,7 +406,7 @@ EinvoiceDeliveryPreferenceTypeDef = TypedDict(
     "EinvoiceDeliveryPreferenceTypeDef",
     {
         "EinvoiceDeliveryDocumentTypes": Sequence[EinvoiceDeliveryDocumentTypeType],
-        "Protocol": Literal["CXML"],
+        "Protocol": ProtocolType,
         "PurchaseOrderDataSources": Sequence[PurchaseOrderDataSourceTypeDef],
         "ConnectionTestingMethod": ConnectionTestingMethodType,
         "EinvoiceDeliveryActivationDate": TimestampTypeDef,
@@ -515,6 +531,7 @@ class ProcurementPortalPreferenceTypeDef(TypedDict):
     Version: int
     CreateDate: datetime
     LastUpdateDate: datetime
+    EinvoiceDeliveryEmail: NotRequired[str]
     Selector: NotRequired[ProcurementPortalPreferenceSelectorOutputTypeDef]
     ProcurementPortalSharedSecret: NotRequired[str]
     ProcurementPortalInstanceEndpoint: NotRequired[str]
@@ -602,7 +619,7 @@ class CreateProcurementPortalPreferenceRequestTypeDef(TypedDict):
     SupplierIdentifier: str
     EinvoiceDeliveryEnabled: bool
     PurchaseOrderRetrievalEnabled: bool
-    Contacts: Sequence[ContactTypeDef]
+    EinvoiceDeliveryEmail: NotRequired[str]
     Selector: NotRequired[ProcurementPortalPreferenceSelectorUnionTypeDef]
     ProcurementPortalSharedSecret: NotRequired[str]
     ProcurementPortalInstanceEndpoint: NotRequired[str]
@@ -610,6 +627,7 @@ class CreateProcurementPortalPreferenceRequestTypeDef(TypedDict):
     EinvoiceDeliveryPreference: NotRequired[EinvoiceDeliveryPreferenceUnionTypeDef]
     MarketplacePunchOutEnabled: NotRequired[bool]
     MarketplacePunchOutPreference: NotRequired[MarketplacePunchOutPreferenceTypeDef]
+    Contacts: NotRequired[Sequence[ContactTypeDef]]
     ResourceTags: NotRequired[Sequence[ResourceTagTypeDef]]
     ClientToken: NotRequired[str]
 
@@ -617,7 +635,6 @@ class PutProcurementPortalPreferenceRequestTypeDef(TypedDict):
     ProcurementPortalPreferenceArn: str
     EinvoiceDeliveryEnabled: bool
     PurchaseOrderRetrievalEnabled: bool
-    Contacts: Sequence[ContactTypeDef]
     Selector: NotRequired[ProcurementPortalPreferenceSelectorUnionTypeDef]
     ProcurementPortalSharedSecret: NotRequired[str]
     ProcurementPortalInstanceEndpoint: NotRequired[str]
@@ -625,6 +642,7 @@ class PutProcurementPortalPreferenceRequestTypeDef(TypedDict):
     EinvoiceDeliveryPreference: NotRequired[EinvoiceDeliveryPreferenceUnionTypeDef]
     MarketplacePunchOutEnabled: NotRequired[bool]
     MarketplacePunchOutPreference: NotRequired[MarketplacePunchOutPreferenceTypeDef]
+    Contacts: NotRequired[Sequence[ContactTypeDef]]
     ClientToken: NotRequired[str]
 
 class ListProcurementPortalsResponseTypeDef(TypedDict):

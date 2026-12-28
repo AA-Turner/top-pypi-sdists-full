@@ -319,6 +319,16 @@ export interface InboxItem {
     matched_taint_labels: string[]
     /** The earliest call that added each matched label; event_id is null within the same round. */
     taint_sources: { tool_name: string; event_id: string | null; taint_labels: string[] }[]
+    /**
+     * Every call this decision settles, in the model's order. Approving runs the "eligible"
+     * ones; `tool_name` is null for a withheld one. Absent when they aren't known: say so,
+     * since approving may run others.
+     */
+    calls?: {
+      tool_name: string | null
+      on_grant: "eligible" | "denied" | "withheld"
+      reason: string | null
+    }[]
   } | null
   /**
    * What an approval is about, from the signed-in person's own human review. Only a list
@@ -334,14 +344,38 @@ export interface InboxItem {
   question: string | null
   options: string[]
   knowledge: { entry_id: string; revision: number; kind: string } | null
-  notice: { key: string; occurrence: number; severity: "info" | "warning" | "error" } | null
+  notice: InboxNotice | null
   /** What the item accepts; empty for recovery items, settled in the Developer dashboard. */
   decisions: InboxDecision[]
+}
+
+/** An application notice. An older server leaves out `role` and what follows it. */
+export interface InboxNotice {
+  key: string
+  occurrence: number
+  severity: "info" | "warning" | "error"
+  /** Who it is for. An address: it hides the item from no one. */
+  role?: string | null
+  /** The Agent it is about. */
+  agent?: string | null
+  /** An https address, or a path on the application's own site. Show where it leads. */
+  link?: string | null
+  /** `value` is exact text: a plain decimal, or YYYY-MM-DD for a date. */
+  fields?: {
+    name: string
+    type: "text" | "number" | "amount" | "date"
+    value: string
+    currency: string | null
+  }[]
+  /** When the question it asks expires. An item that takes `answer` asks one. */
+  answer_by?: string | null
 }
 
 export interface InboxSettlement {
   reason: string | null
   decision: InboxSettledDecision
+  /** The recorded answer to a notice's question, a person's text; absent otherwise. */
+  answer?: string
   /** `null` when the Runtime has no record of the person. */
   decided_by: { subject: string; tenant: string | null; source: string | null } | null
   decided_at: string | null
@@ -472,6 +506,11 @@ export interface InboxFilters {
   session_id?: string
   agent_name?: string
   kind?: InboxItemKind
+  /**
+   * Only the notices raised for this role. A server that doesn't advertise
+   * `inbox_role_filter` would ignore it, so the inbox methods throw `unavailable` there.
+   */
+  role?: string
 }
 
 export interface InboxCounts {
@@ -482,7 +521,10 @@ export interface InboxCounts {
 }
 
 export interface WatchInboxOptions extends InboxFilters {
-  /** Called with the whole inbox whenever an item appears or leaves it. */
+  /**
+   * Called with the whole inbox whenever an item appears, leaves, moves or shows
+   * something else under the same id, such as an open notice raised again.
+   */
   onChange?: (inbox: InboxSnapshot) => void
   /**
    * Called once with the non-retryable error that stopped the watch, including a
@@ -566,6 +608,8 @@ export interface CayuClient {
   getSessionUsage(sessionId: string, options?: { signal?: AbortSignal }): Promise<CayuSessionUsage>
   /** Whether the server serves the agent's inbox. The inbox methods throw `unavailable` otherwise. */
   readonly inboxAvailable: boolean
+  /** Whether the inbox can be filtered by a notice's `role`. */
+  readonly inboxRoleFilterAvailable: boolean
   listInbox(
     options?: InboxFilters & {
       limit?: number

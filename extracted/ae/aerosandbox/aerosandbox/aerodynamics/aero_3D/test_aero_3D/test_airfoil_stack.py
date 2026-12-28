@@ -16,11 +16,11 @@ airfoils = [
     asb.Airfoil("e216"),
 ]
 control_surfaces = [
-    [asb.ControlSurface(deflection=5, hinge_point=0.7)],
+    [asb.ControlSurface(deflection_deg=5, hinge_point=0.7)],
     [],
     [
-        asb.ControlSurface(deflection=-3),
-        asb.ControlSurface(deflection=8, hinge_point=0.9),
+        asb.ControlSurface(deflection_deg=-3),
+        asb.ControlSurface(deflection_deg=8, hinge_point=0.9),
     ],
     [],
 ]
@@ -31,14 +31,14 @@ machs = np.array([0.1, 0.75, 0.3, 0.6])
 
 def test_stack_gives_the_same_results_as_each_airfoil():
     aero = _AirfoilStack(airfoils).get_aero_from_neuralfoil(
-        alpha=alphas,
+        alpha_deg=alphas,
         Re=Res,
         mach=machs,
         control_surfaces=_stack_control_surfaces(control_surfaces),
     )
     for i, airfoil in enumerate(airfoils):
         expected = airfoil.get_aero_from_neuralfoil(
-            alpha=alphas[i],
+            alpha_deg=alphas[i],
             Re=Res[i],
             mach=machs[i],
             control_surfaces=control_surfaces[i],
@@ -54,14 +54,14 @@ def test_no_boundary_layer_at_low_mach_numbers():
     by next to nothing, and the results do not jump at the limit.
     """
     alpha = np.arange(-20.0, 31.0)
-    flap = asb.ControlSurface(hinge_point=0.75, deflection=20)
+    flap = asb.ControlSurface(hinge_point=0.75, deflection_deg=20)
 
     for airfoil in (asb.Airfoil("naca4412"), asb.Airfoil("naca0008")):
 
         def get_aero(mach):
             stack = _AirfoilStack([airfoil] * len(alpha))
             return stack.get_aero_from_neuralfoil(
-                alpha=alpha, Re=1e6, mach=mach, control_surfaces=[flap]
+                alpha_deg=alpha, Re=1e6, mach=mach, control_surfaces=[flap]
             )
 
         below, above = get_aero(0.2), get_aero(0.2 + 1e-9)
@@ -73,11 +73,11 @@ def test_no_boundary_layer_at_low_mach_numbers():
 def test_stack_with_casadi_inputs():
     alphas_sym = cas.MX.sym("alphas", 4)
     deflection_sym = cas.MX.sym("deflection")
-    surfaces = [[asb.ControlSurface(deflection=deflection_sym)], [], [], []]
+    surfaces = [[asb.ControlSurface(deflection_deg=deflection_sym)], [], [], []]
 
     def get_CL(alphas, surfaces):
         return _AirfoilStack(airfoils).get_aero_from_neuralfoil(
-            alpha=alphas, Re=1e6, control_surfaces=_stack_control_surfaces(surfaces)
+            alpha_deg=alphas, Re=1e6, control_surfaces=_stack_control_surfaces(surfaces)
         )["CL"]
 
     CL = get_CL(alphas_sym, surfaces)
@@ -87,7 +87,7 @@ def test_stack_with_casadi_inputs():
     CL_value, gradient = [x.full().reshape(-1) for x in function(alphas, 5)]
 
     CL_low, CL_mid, CL_high = [
-        get_CL(alphas, [[asb.ControlSurface(deflection=d)], [], [], []])
+        get_CL(alphas, [[asb.ControlSurface(deflection_deg=d)], [], [], []])
         for d in (4.99, 5.0, 5.01)
     ]
     assert CL_value == pytest.approx(CL_mid)
@@ -107,18 +107,18 @@ def test_leading_edge_control_surfaces():
     """These used to act as trailing-edge ones in the lifting-line methods."""
     airfoil = asb.Airfoil("naca2412")
     surfaces = [
-        [asb.ControlSurface(deflection=-10, hinge_point=0.15, trailing_edge=False)],
-        [asb.ControlSurface(deflection=5)],
+        [asb.ControlSurface(deflection_deg=-10, hinge_point=0.15, trailing_edge=False)],
+        [asb.ControlSurface(deflection_deg=5)],
         [],
     ]
     together = _AirfoilStack([airfoil] * 3).get_aero_from_neuralfoil(
-        alpha=np.full(3, 4.0),
+        alpha_deg=np.full(3, 4.0),
         Re=1e6,
         control_surfaces=_stack_control_surfaces(surfaces),
     )
     for i, surfs in enumerate(surfaces):
         alone = airfoil.get_aero_from_neuralfoil(
-            alpha=4.0, Re=1e6, control_surfaces=surfs
+            alpha_deg=4.0, Re=1e6, control_surfaces=surfs
         )
         for key in ("CL", "CD", "CM"):
             assert together[key][i] == pytest.approx(alone[key], rel=1e-6, abs=1e-9)
@@ -147,10 +147,10 @@ class AirfoilWithTable(asb.Airfoil):
             super().__init__(name)
         self.more_results = more_results
 
-    def get_aero_from_neuralfoil(self, alpha, Re, mach, **kwargs):
-        if alpha > 20:
+    def get_aero_from_neuralfoil(self, *, alpha_deg, Re, mach, **kwargs):
+        if alpha_deg > 20:
             raise ValueError("Too high.")
-        return {"CL": 0.1 * alpha, "CD": 0.01, "CM": -0.05, **self.more_results}
+        return {"CL": 0.1 * alpha_deg, "CD": 0.01, "CM": -0.05, **self.more_results}
 
 
 @pytest.mark.parametrize("n", [2, 4])  # One or three with their own method
@@ -162,14 +162,14 @@ def test_airfoils_with_their_own_method(n):
         trip(asb.KulfanAirfoil("e216")),
     ][:n]
     aero = _AirfoilStack(stack).get_aero_from_neuralfoil(
-        alpha=alphas[:n] - 5,
+        alpha_deg=alphas[:n] - 5,
         Re=Res[:n],
         mach=machs[:n],
         control_surfaces=_stack_control_surfaces(control_surfaces[:n]),
     )
     for i, airfoil in enumerate(stack):
         inputs = {
-            "alpha": alphas[i] - 5,
+            "alpha_deg": alphas[i] - 5,
             "Re": Res[i],
             "mach": machs[i],
             "control_surfaces": control_surfaces[i],
@@ -187,7 +187,7 @@ def test_airfoils_with_their_own_method(n):
 def test_wrong_results_of_an_airfoils_own_method():
     def analyze(airfoil):
         return _AirfoilStack([airfoil] * 3).get_aero_from_neuralfoil(
-            alpha=np.array([1.0, 2.0, 3.0]), Re=1e6
+            alpha_deg=np.array([1.0, 2.0, 3.0]), Re=1e6
         )
 
     with pytest.raises(ValueError, match="returned 4 values of 'CL' for 1 operating"):
@@ -211,21 +211,21 @@ def test_what_the_method_of_an_airfoil_gets():
     indices = np.array([0, 1, 1, 1, 0, 2])
     surfaces = _stack_control_surfaces([control_surfaces[i] for i in (2, 0, 1)])
     for surf in surfaces:
-        surf.deflection = surf.deflection[indices]
+        surf.deflection_deg = surf.deflection_deg[indices]
         surf.hinge_point = surf.hinge_point[indices]
     _AirfoilStack(
         [asb.Airfoil("naca0012"), Recording("naca2412"), Recording("naca4412")]
     ).take(indices).get_aero_from_neuralfoil(
-        alpha=np.arange(6.0), Re=1e6, control_surfaces=surfaces, model_size="small"
+        alpha_deg=np.arange(6.0), Re=1e6, control_surfaces=surfaces, model_size="small"
     )
     first, second = calls
-    assert first["alpha"].tolist() == [1, 2, 3]
+    assert first["alpha_deg"].tolist() == [1, 2, 3]
     assert first["Re"] == 1e6
     assert first["model_size"] == "small"
     (surf,) = first["control_surfaces"]
-    assert (surf.deflection, surf.hinge_point) == (5, 0.7)
-    assert type(surf.deflection) is float
-    assert np.ndim(second["alpha"]) == 0 and second["alpha"] == 5
+    assert (surf.deflection_deg, surf.hinge_point) == (5, 0.7)
+    assert type(surf.deflection_deg) is float
+    assert np.ndim(second["alpha_deg"]) == 0 and second["alpha_deg"] == 5
     assert second["control_surfaces"] == []
 
 
@@ -248,14 +248,15 @@ def test_own_method_in_analyses_that_blend_airfoils(analysis):
             kwargs = {"include_profile_drag": True}
         return analysis(
             asb.Airplane(wings=[wing]),
-            asb.OperatingPoint(velocity=20, alpha=2),
+            asb.OperatingPoint(velocity=20, alpha_deg=2),
             spanwise_resolution=1,
             **kwargs,
         ).run()["CD"]
 
     clean, tripped = asb.Airfoil("naca2412"), TrippedAirfoil("naca2412")
     airfoil_CDs = [
-        af.get_aero_from_neuralfoil(alpha=1, Re=1.36e6)["CD"] for af in (clean, tripped)
+        af.get_aero_from_neuralfoil(alpha_deg=1, Re=1.36e6)["CD"]
+        for af in (clean, tripped)
     ]
     extra_drag = airfoil_CDs[1] - airfoil_CDs[0]
     assert extra_drag > 0.003
@@ -263,6 +264,86 @@ def test_own_method_in_analyses_that_blend_airfoils(analysis):
     assert get_CD(tripped, tripped) - CD == pytest.approx(extra_drag, rel=0.1)
     with pytest.warns(UserWarning, match="ignored between two cross-sections"):
         assert get_CD(clean, tripped) == pytest.approx(CD, rel=1e-2)
+
+
+@pytest.mark.parametrize(
+    "analysis",
+    [
+        asb.AeroBuildup,
+        asb.LiftingLine,
+        asb.NonlinearLiftingLine,
+        asb.VortexLatticeMethod,
+        asb.BladeElementMomentum,
+    ],
+)
+def test_transition_in_analyses(analysis):
+    """
+    `n_crit`, `xtr_upper` and `xtr_lower` reach NeuralFoil: their defaults change nothing, and an earlier transition
+    adds drag, as in NeuralFoil itself. With a variable `n_crit`, the derivative is exact.
+    """
+    airfoil = asb.Airfoil("naca2412")
+
+    def get_drag(opti=None, **transition):
+        """The drag of a wing at a Reynolds number of about 3e6 [N], or the mean drag coefficient of a propeller's sections."""
+        if analysis is asb.BladeElementMomentum:
+            xsecs = [
+                asb.PropellerXSec(radius=r, chord=c, twist_deg=t, airfoil=airfoil)
+                for r, c, t in [(0.1, 0.12, 40), (0.5, 0.1, 22), (1, 0.06, 12)]
+            ]
+            propeller = asb.Propeller(n_blades=2, xsecs=xsecs)
+            aero = analysis(
+                propeller,
+                asb.OperatingPoint(velocity=30),
+                rpm=2000,
+                **transition,
+                **({} if opti is None else {"opti": opti}),
+            ).run()
+            return np.mean(aero["CD"])
+        xsecs = [
+            asb.WingXSec(xyz_le=[0, 0, 0], chord=1, airfoil=airfoil),
+            asb.WingXSec(xyz_le=[0.1, 4, 0.1], chord=0.6, airfoil=airfoil),
+        ]
+        options = {
+            asb.AeroBuildup: {},
+            asb.VortexLatticeMethod: {
+                "spanwise_resolution": 2,
+                "chordwise_resolution": 3,
+                "include_profile_drag": True,
+            },
+        }.get(analysis, {"spanwise_resolution": 2})
+        if analysis is asb.NonlinearLiftingLine and opti is not None:
+            options["opti"] = opti
+        run = {"solve": False} if "opti" in options else {}
+        aero = analysis(
+            asb.Airplane(wings=[asb.Wing(symmetric=True, xsecs=xsecs)]),
+            asb.OperatingPoint(velocity=50, alpha_deg=3),
+            **options,
+            **transition,
+        ).run(**run)
+        if run:
+            opti.subject_to(aero["residuals"] == 0)
+        return aero["D"]
+
+    drag = get_drag()
+    assert get_drag(n_crit=9.0, xtr_upper=1.0, xtr_lower=1.0) == drag
+    airfoil_CDs = [
+        airfoil.get_aero_from_neuralfoil(alpha_deg=3, Re=3e6, **transition)["CD"]
+        for transition in ({}, {"n_crit": 4}, {"xtr_upper": 0.05, "xtr_lower": 0.05})
+    ]
+    assert airfoil_CDs[1] > 1.2 * airfoil_CDs[0]
+    assert airfoil_CDs[2] > 1.2 * airfoil_CDs[1]
+    assert get_drag(n_crit=4) > drag
+    assert get_drag(xtr_upper=0.05, xtr_lower=0.05) > get_drag(n_crit=4)
+
+    opti = asb.Opti()
+    n_crit = opti.variable(init_guess=6.0, freeze=True)
+    # Implicit analyses have unknowns of their own, which their equations fix
+    drag = get_drag(opti=opti, n_crit=n_crit)
+    opti.minimize(drag)
+    sol = opti.solve(verbose=False)
+    assert sol(drag) == pytest.approx(get_drag(n_crit=6.0), rel=1e-8)
+    slope = (get_drag(n_crit=6.001) - get_drag(n_crit=5.999)) / 0.002
+    assert sol.sensitivity(n_crit) == pytest.approx(slope, rel=1e-5)
 
 
 def test_airfoil_between_two_cross_sections():

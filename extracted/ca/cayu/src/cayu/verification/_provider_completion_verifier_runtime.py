@@ -28,6 +28,7 @@ from cayu.providers._credential_boundary import (
     release_provider_stream_cleanup,
     reserve_provider_stream_cleanup,
 )
+from cayu.providers._retry_codes import policy_retryable_error_code
 from cayu.providers.base import ModelStreamDeadlineError, _copy_auxiliary_request
 from cayu.providers.deadlines import ProviderStreamDeadlineAdmission
 from cayu.providers.response import ModelResponse
@@ -62,6 +63,7 @@ from cayu.tasks.contracts import (
     CompletionVerifierRef,
     copy_completion_verifier_decision,
 )
+from cayu.tasks.handler_cancellation import refuse_model_call_after_task_cancellation
 from cayu.tasks.store import TaskStore
 from cayu.vaults.redaction import SecretRedactor
 from cayu.verification.completion_verifiers import CompletionVerifierRequest
@@ -202,6 +204,7 @@ class ProviderCompletionVerifierRuntime:
                 "The provider verifier execution already used its provider retries."
             )
         for provider_attempt in range(first_attempt, attempts + 1):
+            await refuse_model_call_after_task_cancellation()
             dispatch = await self._record_intent(
                 store,
                 CompletionVerifierDispatchRequest(
@@ -600,6 +603,7 @@ class ProviderCompletionVerifierRuntime:
                 unknown_provider_error=(
                     provider_failure.status_code is None and provider_failure.retryable is None
                 ),
+                error_code=policy_retryable_error_code(provider_failure),
             )
             settlement = unsuccessful(
                 CompletionVerifierDispatchOutcome.FAILED,

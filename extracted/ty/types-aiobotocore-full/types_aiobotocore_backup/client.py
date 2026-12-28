@@ -71,6 +71,8 @@ from .type_defs import (
     CreateFrameworkOutputTypeDef,
     CreateLegalHoldInputTypeDef,
     CreateLegalHoldOutputTypeDef,
+    CreateLocalBackupVaultInputTypeDef,
+    CreateLocalBackupVaultOutputTypeDef,
     CreateLogicallyAirGappedBackupVaultInputTypeDef,
     CreateLogicallyAirGappedBackupVaultOutputTypeDef,
     CreateReportPlanInputTypeDef,
@@ -397,6 +399,16 @@ class BackupClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/backup/client/create_legal_hold.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_backup/client/#create_legal_hold)
+        """
+
+    async def create_local_backup_vault(
+        self, **kwargs: Unpack[CreateLocalBackupVaultInputTypeDef]
+    ) -> CreateLocalBackupVaultOutputTypeDef:
+        """
+        Creates a local backup vault for a backup appliance.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/backup/client/create_local_backup_vault.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_backup/client/#create_local_backup_vault)
         """
 
     async def create_logically_air_gapped_backup_vault(

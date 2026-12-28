@@ -24,15 +24,24 @@ else:
 
 __all__ = (
     "ActionValueType",
+    "AnalyticsModeType",
     "AssociatedResourceTypeType",
     "BlockchainChainType",
     "BodyParsingFallbackBehaviorType",
     "ComparisonOperatorType",
+    "ConfidenceType",
+    "ConnectedAccountChainType",
     "CountryCodeType",
     "CryptoCurrencyType",
     "CurrencyModeType",
     "CurrencyType",
     "DataProtectionActionType",
+    "EventActorSortByType",
+    "EventCategoryType",
+    "EventFilterKeyType",
+    "EventIncludeFieldType",
+    "EventSortByType",
+    "EventStatusType",
     "FailureReasonType",
     "FallbackBehaviorType",
     "FieldToProtectTypeType",
@@ -79,17 +88,22 @@ __all__ = (
 ActionValueType = Literal[
     "ALLOW", "BLOCK", "CAPTCHA", "CHALLENGE", "COUNT", "EXCLUDED_AS_COUNT", "MONETIZE"
 ]
+AnalyticsModeType = Literal["CROSS_REGION", "DISABLED"]
 AssociatedResourceTypeType = Literal[
     "AGENTCORE_GATEWAY",
     "API_GATEWAY",
+    "APPLICATION_LOAD_BALANCER",
     "APP_RUNNER_SERVICE",
     "CLOUDFRONT",
     "COGNITO_USER_POOL",
+    "ELB_PROXY",
     "VERIFIED_ACCESS_INSTANCE",
 ]
 BlockchainChainType = Literal["BASE", "BASE_SEPOLIA", "SOLANA", "SOLANA_DEVNET"]
 BodyParsingFallbackBehaviorType = Literal["EVALUATE_AS_STRING", "MATCH", "NO_MATCH"]
 ComparisonOperatorType = Literal["EQ", "GE", "GT", "LE", "LT", "NE"]
+ConfidenceType = Literal["HIGH", "LOW", "MEDIUM"]
+ConnectedAccountChainType = Literal["BASE", "SOLANA"]
 CountryCodeType = Literal[
     "AD",
     "AE",
@@ -346,6 +360,12 @@ CryptoCurrencyType = Literal["USDC"]
 CurrencyModeType = Literal["REAL", "TEST"]
 CurrencyType = Literal["USDC"]
 DataProtectionActionType = Literal["HASH", "SUBSTITUTION"]
+EventActorSortByType = Literal["EVENT_COUNT"]
+EventCategoryType = Literal["API_SECURITY"]
+EventFilterKeyType = Literal["EVENT_CATEGORY", "RESOURCE_ARN"]
+EventIncludeFieldType = Literal["TIMELINE"]
+EventSortByType = Literal["CONFIDENCE", "END_TIME", "START_TIME"]
+EventStatusType = Literal["EVENT_COMPLETED", "EVENT_ENDED", "EVENT_IN_PROGRESS", "EVENT_STARTED"]
 FailureReasonType = Literal[
     "TOKEN_DOMAIN_MISMATCH", "TOKEN_EXPIRED", "TOKEN_INVALID", "TOKEN_MISSING"
 ]
@@ -385,11 +405,13 @@ RateBasedStatementAggregateKeyTypeType = Literal["CONSTANT", "CUSTOM_KEYS", "FOR
 ResourceTypeType = Literal[
     "AGENTCORE_GATEWAY",
     "AMPLIFY",
+    "AMPLIFY_GEN_3",
     "API_GATEWAY",
     "APPLICATION_LOAD_BALANCER",
     "APPSYNC",
     "APP_RUNNER_SERVICE",
     "COGNITO_USER_POOL",
+    "ELB_PROXY",
     "VERIFIED_ACCESS_INSTANCE",
 ]
 ResponseContentTypeType = Literal["APPLICATION_JSON", "TEXT_HTML", "TEXT_PLAIN"]
@@ -400,7 +422,7 @@ SettlementSortByType = Literal["AMOUNT", "NAME", "STATUS", "TIMESTAMP"]
 SettlementStatusType = Literal[
     "DUPLICATE", "FAILED", "PENDING", "SERVICE_ERROR", "SETTLED", "SKIPPED_ORIGIN_ERROR"
 ]
-SizeInspectionLimitType = Literal["KB_16", "KB_32", "KB_48", "KB_64"]
+SizeInspectionLimitType = Literal["KB_16", "KB_32", "KB_48", "KB_64", "KB_8"]
 SortOrderType = Literal["ASC", "DESC"]
 TextTransformationTypeType = Literal[
     "BASE64_DECODE",
@@ -439,22 +461,28 @@ TimeSeriesStatisticTypeType = Literal["DATE_HISTOGRAM", "PAYMENT_TRAFFIC"]
 UsageOfActionType = Literal["DISABLED", "ENABLED"]
 WAFV2ServiceName = Literal["wafv2"]
 ServiceName = Literal[
+    "abuse-signal",
     "accessanalyzer",
     "account",
     "account-access",
+    "account-access-runtime",
     "acm",
     "acm-pca",
+    "agent-discovery",
     "agent-registry",
     "agent-registry-control",
     "aiops",
     "amp",
     "amplify",
     "amplifybackend",
+    "amplifygen3",
     "amplifyuibuilder",
     "apigateway",
     "apigatewaymanagementapi",
     "apigatewayv2",
+    "apiportal",
     "appconfig",
+    "appconfigcloudextension",
     "appconfigdata",
     "appfabric",
     "appflow",
@@ -464,18 +492,21 @@ ServiceName = Literal[
     "application-signals",
     "applicationcostprofiler",
     "appmesh",
+    "appmonetization",
     "apprunner",
     "appstream",
     "appsync",
     "arc-region-switch",
     "arc-zonal-shift",
     "artifact",
+    "assurance",
     "athena",
     "auditmanager",
     "autoscaling",
     "autoscaling-plans",
     "b2bi",
     "backup",
+    "backup-external",
     "backup-gateway",
     "backupsearch",
     "batch",
@@ -508,6 +539,7 @@ ServiceName = Literal[
     "cloud9",
     "cloudcontrol",
     "clouddirectory",
+    "cloudextensions",
     "cloudformation",
     "cloudfront",
     "cloudfront-keyvaluestore",
@@ -546,9 +578,14 @@ ServiceName = Literal[
     "connectcases",
     "connecthealth",
     "connectparticipant",
+    "connectscheduling",
+    "context",
+    "continuum",
     "controlcatalog",
     "controltower",
     "cost-optimization-hub",
+    "credentialbroker",
+    "credentialbroker-control",
     "cur",
     "customer-profiles",
     "databrew",
@@ -586,6 +623,7 @@ ServiceName = Literal[
     "elasticache",
     "elasticbeanstalk",
     "elb",
+    "elb-proxy",
     "elbv2",
     "elementalinference",
     "emr",
@@ -729,17 +767,21 @@ ServiceName = Literal[
     "odb",
     "omics",
     "opensearch",
+    "opensearchmemory",
     "opensearchserverless",
     "organizations",
     "osis",
     "outposts",
     "partnercentral-account",
+    "partnercentral-analytics",
     "partnercentral-benefits",
     "partnercentral-channel",
+    "partnercentral-marketing",
     "partnercentral-revenue-measurement",
     "partnercentral-selling",
     "payment-cryptography",
     "payment-cryptography-data",
+    "payments",
     "pca-connector-ad",
     "pca-connector-scep",
     "pcs",
@@ -795,7 +837,9 @@ ServiceName = Literal[
     "sagemaker-a2i-runtime",
     "sagemaker-edge",
     "sagemaker-featurestore-runtime",
+    "sagemaker-gateway-runtime",
     "sagemaker-geospatial",
+    "sagemaker-inference-router-runtime",
     "sagemaker-metrics",
     "sagemaker-runtime",
     "sagemakerjobruntime",
@@ -835,6 +879,7 @@ ServiceName = Literal[
     "sso",
     "sso-admin",
     "sso-oidc",
+    "startups",
     "stepfunctions",
     "storagegateway",
     "sts",

@@ -24,7 +24,6 @@
 #ifndef A11_STORES_LOCAL_CHUNK_STORE_H_
 #define A11_STORES_LOCAL_CHUNK_STORE_H_
 
-#include <array>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
@@ -37,9 +36,8 @@
 
 #include <absl/base/nullability.h>
 #include <absl/base/thread_annotations.h>
-#include <absl/container/btree_map.h>
-#include <absl/container/flat_hash_map.h>
 #include <absl/container/inlined_vector.h>
+#include <absl/functional/any_invocable.h>
 #include <absl/status/status.h>
 #include <absl/status/statusor.h>
 #include <absl/time/time.h>
@@ -48,8 +46,8 @@
 #include "a11/data/types.h"
 #include "a11/factory.h"
 #include "a11/stores/chunk_store.h"
-#include "thread/boost_primitives.h"
-#include "thread/selectables.h"
+#include "thread/executor.h"
+#include "thread/internal/spinlock.h"
 
 namespace a11::stores {
 
@@ -61,9 +59,9 @@ namespace a11::stores {
  * This is the store an agent uses when it runs in a single process. It
  * implements the full ChunkStore contract -- reads and writes still return
  * awaitables -- so it composes with the same async reader and writer as
- * remote stores. All fragment state and synchronization live directly inside
- * the instance; instances are created through CreateShared() in a single
- * allocation.
+ * remote stores. Unary streams stay completely inline with zero secondary
+ * allocations; multi-chunk, out-of-order, cleared, and blocking-waiter state is
+ * lazily allocated on demand.
  */
 class LocalChunkStore final
     : public ChunkStore,
@@ -82,7 +80,7 @@ class LocalChunkStore final
       std::string node_id);
 
   LocalChunkStore(PrivateTag, std::string node_id);
-  ~LocalChunkStore() override = default;
+  ~LocalChunkStore() override;
 
   /// Borrowed view of the immutable node identifier (valid for store lifetime).
   [[nodiscard]] std::string_view id_view() const { return node_id_; }
@@ -99,11 +97,30 @@ class LocalChunkStore final
 
   [[nodiscard]] bool SupportsSyncFastPath() const override { return true; }
 
+  [[nodiscard]] bool SupportsDirectRead() const override { return true; }
+
+  std::shared_ptr<void> ReadDirect(
+      bool ordered, std::uint64_t position,
+      absl::AnyInvocable<void(absl::StatusOr<data::NodeFragment>) &&> callback)
+      override;
+  void CancelDirectRead(const std::shared_ptr<void>& handle) override;
+
+  void SetRetentionPolicy(RetentionPolicy policy) override;
+  [[nodiscard]] RetentionPolicy GetRetentionPolicy() const override;
+  void ConsumeThrough(std::uint32_t seq) override;
+
+  /// Number of live (unconsumed, uncleared) fragment payloads currently held
+  /// in memory. Under RetentionPolicy::kConsumeOnce this stays bounded by the
+  /// unread in-flight window.
+  [[nodiscard]] size_t LivePayloadCount() const;
+
   std::optional<absl::StatusOr<data::NodeFragment>> TryGetSync(
       std::uint32_t seq) override;
   std::optional<absl::StatusOr<data::NodeFragment>> TryGetByArrivalOrderSync(
       std::uint64_t arrival_order) override;
   std::optional<absl::StatusOr<std::uint32_t>> TryPutSync(
+      data::NodeFragment* absl_nonnull fragment) override;
+  std::optional<absl::StatusOr<std::uint32_t>> TryPutSyncValidated(
       data::NodeFragment* absl_nonnull fragment) override;
   std::optional<absl::StatusOr<std::vector<std::uint32_t>>> TryPutManySync(
       std::vector<data::NodeFragment>* absl_nonnull fragments) override;
@@ -139,10 +156,15 @@ class LocalChunkStore final
   absl::StatusOr<std::string> GetId() const override;
 
  private:
-  static constexpr std::uint32_t kInlineSlots = 2;
+  static constexpr std::uint32_t kInlineSlots = 1;
+  static constexpr std::uint16_t kHasHighestSeq = 1U << 0;
+  static constexpr std::uint16_t kHasFinalSeq = 1U << 1;
+  static constexpr std::uint16_t kHasStatus = 1U << 2;
+  static constexpr std::uint16_t kSequentialArrivals = 1U << 3;
 
   enum class ReadKind { kSequence, kArrivalOrder };
-  using Payload = std::variant<data::Chunk, data::NodeRef>;
+  using Payload =
+      std::variant<std::monostate, data::Chunk, std::unique_ptr<data::NodeRef>>;
 
   struct ArrivalRun {
     std::uint64_t first_arrival = 0;
@@ -156,26 +178,110 @@ class LocalChunkStore final
   };
 
   struct ReadRequest {
+    using DirectCallback =
+        absl::AnyInvocable<void(absl::StatusOr<data::NodeFragment>) &&>;
+
     ReadRequest(ReadKind read_kind, std::uint64_t read_value)
-        : kind(read_kind), value(read_value) {}
+        : kind(read_kind),
+          value(read_value),
+          sink(std::in_place_type<a11::Promise<data::NodeFragment>>) {}
+
+    ReadRequest(ReadKind read_kind, std::uint64_t read_value,
+                DirectCallback callback)
+        : kind(read_kind),
+          value(read_value),
+          sink(std::in_place_type<DirectCallback>, std::move(callback)) {}
 
     [[nodiscard]] bool TryClaim() {
       return !completed.exchange(true, std::memory_order_acq_rel);
     }
 
+    void Deliver(absl::StatusOr<data::NodeFragment> result) {
+      if (auto* promise = std::get_if<a11::Promise<data::NodeFragment>>(&sink);
+          promise != nullptr) {
+        promise->SetResult(std::move(result)).IgnoreError();
+      } else if (auto* cb = std::get_if<DirectCallback>(&sink);
+                 cb != nullptr && *cb != nullptr) {
+        std::move (*cb)(std::move(result));
+      }
+    }
+
     ReadKind kind;
     std::uint64_t value;
     std::atomic<bool> completed = false;
-    a11::Promise<data::NodeFragment> promise;
+    std::variant<a11::Promise<data::NodeFragment>, DirectCallback> sink;
+    // Guarded by LocalChunkStore::mu_ while the store is alive.
+    thread::Timer timeout_timer;
   };
 
   struct ReadCompletion {
     std::shared_ptr<ReadRequest> request;
     absl::StatusOr<data::NodeFragment> result;
+    thread::Timer timeout_timer;
   };
+
+  struct NextRequest {
+    NextRequest(size_t read_limit,
+                std::vector<std::optional<data::NodeFragment>> partial)
+        : limit(read_limit), fragments(std::move(partial)) {}
+
+    [[nodiscard]] bool TryClaim() {
+      return !completed.exchange(true, std::memory_order_acq_rel);
+    }
+
+    size_t limit;
+    std::atomic<bool> completed = false;
+    // Guarded by LocalChunkStore::mu_ while the store is alive.
+    std::vector<std::optional<data::NodeFragment>> fragments;
+    a11::Promise<std::vector<std::optional<data::NodeFragment>>> promise;
+    // Guarded by LocalChunkStore::mu_ while the store is alive.
+    thread::Timer timeout_timer;
+  };
+
+  struct NextCompletion {
+    std::shared_ptr<NextRequest> request;
+    absl::StatusOr<std::vector<std::optional<data::NodeFragment>>> result;
+    thread::Timer timeout_timer;
+  };
+
+  struct ColdState;
 
   explicit LocalChunkStore(std::string node_id);
   absl::Status Initialize();
+
+  ColdState* absl_nonnull EnsureColdLocked() ABSL_EXCLUSIVE_LOCKS_REQUIRED(mu_);
+
+  [[nodiscard]] bool HasHighestSeqLocked() const
+      ABSL_EXCLUSIVE_LOCKS_REQUIRED(mu_) {
+    return (flags_ & kHasHighestSeq) != 0;
+  }
+
+  [[nodiscard]] bool HasFinalSeqLocked() const
+      ABSL_EXCLUSIVE_LOCKS_REQUIRED(mu_) {
+    return (flags_ & kHasFinalSeq) != 0;
+  }
+
+  [[nodiscard]] bool HasStatusLocked() const
+      ABSL_EXCLUSIVE_LOCKS_REQUIRED(mu_) {
+    return (flags_ & kHasStatus) != 0;
+  }
+
+  [[nodiscard]] bool IsSequentialArrivalsLocked() const
+      ABSL_EXCLUSIVE_LOCKS_REQUIRED(mu_) {
+    return (flags_ & kSequentialArrivals) != 0;
+  }
+
+  [[nodiscard]] std::optional<std::uint32_t> FinalSeqLocked() const
+      ABSL_EXCLUSIVE_LOCKS_REQUIRED(mu_) {
+    return HasFinalSeqLocked() ? std::optional<std::uint32_t>(final_seq_)
+                               : std::nullopt;
+  }
+
+  [[nodiscard]] std::optional<absl::Status> StatusLocked() const
+      ABSL_EXCLUSIVE_LOCKS_REQUIRED(mu_) {
+    return HasStatusLocked() ? std::optional<absl::Status>(status_)
+                             : std::nullopt;
+  }
 
   Payload* absl_nullable FindLivePayloadLocked(std::uint32_t seq)
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(mu_);
@@ -187,12 +293,17 @@ class LocalChunkStore final
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(mu_);
   void EraseLivePayloadLocked(std::uint32_t seq)
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(mu_);
+  void MaybeCompactChunksLocked() ABSL_EXCLUSIVE_LOCKS_REQUIRED(mu_);
+  bool ConsumeThroughLocked(
+      std::uint32_t seq, absl::InlinedVector<Payload, 8>* absl_nonnull dropped)
+      ABSL_EXCLUSIVE_LOCKS_REQUIRED(mu_);
   std::optional<std::uint32_t> SequenceForArrivalLocked(
       std::uint64_t arrival) const ABSL_EXCLUSIVE_LOCKS_REQUIRED(mu_);
   void AppendArrivalLocked(std::uint32_t seq)
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(mu_);
-  void RememberClearedLocked(std::uint32_t seq,
-                             const std::optional<data::ChunkMetadata>& metadata)
+  void RememberClearedLocked(
+      std::uint32_t seq,
+      const data::BoxedOptional<data::ChunkMetadata>& metadata)
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(mu_);
   std::optional<absl::StatusOr<data::NodeFragment>> LookupReadLocked(
       ReadKind kind, std::uint64_t value) const
@@ -200,37 +311,42 @@ class LocalChunkStore final
   void CollectReadsLocked(
       absl::InlinedVector<ReadCompletion, 2>* absl_nonnull completions)
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(mu_);
-  void RemoveRead(const ReadRequest* absl_nonnull request);
+  void CollectWaitersLocked(
+      absl::InlinedVector<ReadCompletion, 2>* absl_nonnull read_completions,
+      absl::InlinedVector<NextCompletion, 2>* absl_nonnull next_completions,
+      absl::InlinedVector<Payload, 8>* absl_nonnull dropped)
+      ABSL_EXCLUSIVE_LOCKS_REQUIRED(mu_);
+  void RemoveRead(ReadRequest* absl_nonnull request);
+  void FinishNextOnCancelOrTimeout(const std::shared_ptr<NextRequest>& request,
+                                   bool is_timeout);
   static void CompleteReads(absl::InlinedVector<ReadCompletion, 2> completions);
+  static void CompleteNexts(absl::InlinedVector<NextCompletion, 2> completions);
 
   a11::Future<data::NodeFragment> Read(ReadKind kind, std::uint64_t value,
                                        absl::Time deadline);
-  std::optional<absl::Status> CollectNext(
+  std::optional<absl::Status> CollectNextLocked(
       std::vector<std::optional<data::NodeFragment>>* absl_nonnull fragments,
-      size_t limit,
-      std::shared_ptr<thread::PermanentEvent>* absl_nonnull waiter)
-      ABSL_LOCKS_EXCLUDED(mu_);
-  absl::StatusOr<std::uint32_t> PutOneSync(data::NodeFragment fragment);
+      size_t limit) ABSL_EXCLUSIVE_LOCKS_REQUIRED(mu_);
+  absl::StatusOr<std::uint32_t> PutOneSync(data::NodeFragment fragment,
+                                           bool already_validated = false);
   absl::StatusOr<std::vector<std::uint32_t>> PutManySync(
       std::vector<data::NodeFragment> fragments);
   absl::StatusOr<absl::Status> CloseWritesSync(
       absl::Status status, bool return_status_if_already_closed);
 
-  mutable thread::Mutex mu_;
   const std::string node_id_;
-  std::array<std::optional<Payload>, kInlineSlots> inline_chunks_
-      ABSL_GUARDED_BY(mu_);
-  absl::InlinedVector<ArrivalRun, 1> arrival_runs_ ABSL_GUARDED_BY(mu_);
-  absl::btree_map<std::uint32_t, ClearedRun> cleared_runs_ ABSL_GUARDED_BY(mu_);
-  absl::flat_hash_map<std::uint32_t, Payload> chunks_ ABSL_GUARDED_BY(mu_);
-  std::optional<std::uint32_t> highest_seq_ ABSL_GUARDED_BY(mu_);
-  std::optional<std::uint32_t> final_seq_ ABSL_GUARDED_BY(mu_);
+  Payload inline_chunk_ ABSL_GUARDED_BY(mu_);
+  std::unique_ptr<ColdState> cold_ ABSL_GUARDED_BY(mu_);
   std::uint64_t total_chunks_put_ ABSL_GUARDED_BY(mu_) = 0;
   std::uint64_t total_chunks_read_ ABSL_GUARDED_BY(mu_) = 0;
   std::uint64_t forgotten_before_ ABSL_GUARDED_BY(mu_) = 0;
-  std::optional<absl::Status> status_ ABSL_GUARDED_BY(mu_);
-  std::vector<std::shared_ptr<ReadRequest>> pending_reads_ ABSL_GUARDED_BY(mu_);
-  std::weak_ptr<thread::PermanentEvent> changed_ ABSL_GUARDED_BY(mu_);
+  absl::Status status_ ABSL_GUARDED_BY(mu_) = absl::OkStatus();
+  std::uint32_t highest_seq_ ABSL_GUARDED_BY(mu_) = 0;
+  std::uint32_t final_seq_ ABSL_GUARDED_BY(mu_) = 0;
+  mutable thread::internal::SpinLock mu_;
+  std::uint16_t flags_ ABSL_GUARDED_BY(mu_) = kSequentialArrivals;
+  std::atomic<std::uint8_t> retention_policy_{
+      static_cast<std::uint8_t>(RetentionPolicy::kReplayable)};
 };
 
 }  // namespace a11::stores

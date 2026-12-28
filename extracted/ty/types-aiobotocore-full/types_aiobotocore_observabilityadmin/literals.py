@@ -24,8 +24,12 @@ else:
 
 __all__ = (
     "ActionType",
+    "AzureEventHubTierType",
+    "AzureTelemetryTypeType",
     "CentralizationFailureReasonType",
+    "CentralizeWithDataProtectionType",
     "CloudWatchObservabilityAdminServiceServiceName",
+    "ConnectorProviderType",
     "ContextGraphStatusType",
     "DeletionProtectionType",
     "DestinationTypeType",
@@ -37,6 +41,7 @@ __all__ = (
     "FilterRequirementType",
     "IntegrationStatusType",
     "ListCentralizationRulesForOrganizationPaginatorName",
+    "ListConnectorsPaginatorName",
     "ListDatasetIntegrationsPaginatorName",
     "ListResourceTelemetryForOrganizationPaginatorName",
     "ListResourceTelemetryPaginatorName",
@@ -44,6 +49,7 @@ __all__ = (
     "ListTelemetryPipelinesPaginatorName",
     "ListTelemetryRulesForOrganizationPaginatorName",
     "ListTelemetryRulesPaginatorName",
+    "ListThirdPartyTelemetryEnrichmentsPaginatorName",
     "LogTypeType",
     "MskEnhancedMonitoringLevelType",
     "OutputFormatType",
@@ -54,6 +60,7 @@ __all__ = (
     "RuleHealthType",
     "SSEAlgorithmType",
     "ServiceName",
+    "SetupFormatType",
     "SignalTypeType",
     "StatusType",
     "TagConflictResolutionStrategyType",
@@ -64,14 +71,20 @@ __all__ = (
     "TelemetrySourceTypeType",
     "TelemetryStateType",
     "TelemetryTypeType",
+    "ThirdPartyTelemetryEnrichmentStatusType",
+    "ThirdPartyTelemetrySourceType",
     "WAFLogTypeType",
 )
 
 
 ActionType = Literal["ALLOW", "BLOCK", "CAPTCHA", "CHALLENGE", "COUNT", "EXCLUDED_AS_COUNT"]
+AzureEventHubTierType = Literal["Premium", "Standard"]
+AzureTelemetryTypeType = Literal["FlowLogs", "Metrics", "ResourceLogs"]
 CentralizationFailureReasonType = Literal[
     "DESTINATION_ACCOUNT_NOT_IN_ORGANIZATION", "INTERNAL_SERVER_ERROR", "TRUSTED_ACCESS_NOT_ENABLED"
 ]
+CentralizeWithDataProtectionType = Literal["DISABLED", "ENABLED"]
+ConnectorProviderType = Literal["AZURE"]
 ContextGraphStatusType = Literal["Healthy", "Provisioning", "Unhealthy"]
 DeletionProtectionType = Literal["ENABLED"]
 DestinationTypeType = Literal["cloud-watch-logs"]
@@ -85,6 +98,7 @@ IntegrationStatusType = Literal["ACTIVE", "DELETING"]
 ListCentralizationRulesForOrganizationPaginatorName = Literal[
     "list_centralization_rules_for_organization"
 ]
+ListConnectorsPaginatorName = Literal["list_connectors"]
 ListDatasetIntegrationsPaginatorName = Literal["list_dataset_integrations"]
 ListResourceTelemetryForOrganizationPaginatorName = Literal[
     "list_resource_telemetry_for_organization"
@@ -94,15 +108,19 @@ ListS3TableIntegrationsPaginatorName = Literal["list_s3_table_integrations"]
 ListTelemetryPipelinesPaginatorName = Literal["list_telemetry_pipelines"]
 ListTelemetryRulesForOrganizationPaginatorName = Literal["list_telemetry_rules_for_organization"]
 ListTelemetryRulesPaginatorName = Literal["list_telemetry_rules"]
+ListThirdPartyTelemetryEnrichmentsPaginatorName = Literal["list_third_party_telemetry_enrichments"]
 LogTypeType = Literal[
     "ACCESS_LOGS",
     "ALB_ACCESS_LOGS",
     "ALB_CONNECTION_LOGS",
     "ALB_HEALTH_CHECK_LOGS",
+    "ALERT_LOGS",
     "APPLICATION_LOGS",
     "CONNECTION_LOGS",
+    "FLOW_LOGS",
     "S3_SERVER_ACCESS_LOGS",
     "SECURITY_FINDING_LOGS",
+    "TLS_LOGS",
     "USAGE_LOGS",
 ]
 MskEnhancedMonitoringLevelType = Literal[
@@ -122,12 +140,14 @@ ResourceTypeType = Literal[
     "AWS::CloudFront::Distribution",
     "AWS::CloudTrail",
     "AWS::CloudWatch::OTelEnrichment",
+    "AWS::CloudWatchOmni",
     "AWS::EC2::Instance",
     "AWS::EC2::VPC",
     "AWS::EKS::Cluster",
     "AWS::ElasticLoadBalancingV2::LoadBalancer",
     "AWS::Lambda::Function",
     "AWS::MSK::Cluster",
+    "AWS::NetworkFirewall::Firewall",
     "AWS::Route53Resolver::ResolverEndpoint",
     "AWS::S3::Bucket",
     "AWS::SecurityHub::Hub",
@@ -137,6 +157,7 @@ ResourceTypeType = Literal[
 ]
 RuleHealthType = Literal["Healthy", "Provisioning", "Unhealthy"]
 SSEAlgorithmType = Literal["AES256", "aws:kms"]
+SetupFormatType = Literal["BICEP"]
 SignalTypeType = Literal["LOG", "METRIC"]
 StatusType = Literal[
     "FAILED_START", "FAILED_STOP", "NOT_STARTED", "RUNNING", "STARTING", "STOPPED", "STOPPING"
@@ -159,25 +180,33 @@ TelemetrySourceTypeType = Literal[
 ]
 TelemetryStateType = Literal["Disabled", "Enabled", "NotApplicable"]
 TelemetryTypeType = Literal["Insights", "Logs", "Metrics", "Traces"]
+ThirdPartyTelemetryEnrichmentStatusType = Literal["Impaired", "Initializing", "Running", "Stopped"]
+ThirdPartyTelemetrySourceType = Literal["Azure"]
 WAFLogTypeType = Literal["WAF_LOGS"]
 CloudWatchObservabilityAdminServiceServiceName = Literal["observabilityadmin"]
 ServiceName = Literal[
+    "abuse-signal",
     "accessanalyzer",
     "account",
     "account-access",
+    "account-access-runtime",
     "acm",
     "acm-pca",
+    "agent-discovery",
     "agent-registry",
     "agent-registry-control",
     "aiops",
     "amp",
     "amplify",
     "amplifybackend",
+    "amplifygen3",
     "amplifyuibuilder",
     "apigateway",
     "apigatewaymanagementapi",
     "apigatewayv2",
+    "apiportal",
     "appconfig",
+    "appconfigcloudextension",
     "appconfigdata",
     "appfabric",
     "appflow",
@@ -187,18 +216,21 @@ ServiceName = Literal[
     "application-signals",
     "applicationcostprofiler",
     "appmesh",
+    "appmonetization",
     "apprunner",
     "appstream",
     "appsync",
     "arc-region-switch",
     "arc-zonal-shift",
     "artifact",
+    "assurance",
     "athena",
     "auditmanager",
     "autoscaling",
     "autoscaling-plans",
     "b2bi",
     "backup",
+    "backup-external",
     "backup-gateway",
     "backupsearch",
     "batch",
@@ -231,6 +263,7 @@ ServiceName = Literal[
     "cloud9",
     "cloudcontrol",
     "clouddirectory",
+    "cloudextensions",
     "cloudformation",
     "cloudfront",
     "cloudfront-keyvaluestore",
@@ -269,9 +302,14 @@ ServiceName = Literal[
     "connectcases",
     "connecthealth",
     "connectparticipant",
+    "connectscheduling",
+    "context",
+    "continuum",
     "controlcatalog",
     "controltower",
     "cost-optimization-hub",
+    "credentialbroker",
+    "credentialbroker-control",
     "cur",
     "customer-profiles",
     "databrew",
@@ -309,6 +347,7 @@ ServiceName = Literal[
     "elasticache",
     "elasticbeanstalk",
     "elb",
+    "elb-proxy",
     "elbv2",
     "elementalinference",
     "emr",
@@ -452,17 +491,21 @@ ServiceName = Literal[
     "odb",
     "omics",
     "opensearch",
+    "opensearchmemory",
     "opensearchserverless",
     "organizations",
     "osis",
     "outposts",
     "partnercentral-account",
+    "partnercentral-analytics",
     "partnercentral-benefits",
     "partnercentral-channel",
+    "partnercentral-marketing",
     "partnercentral-revenue-measurement",
     "partnercentral-selling",
     "payment-cryptography",
     "payment-cryptography-data",
+    "payments",
     "pca-connector-ad",
     "pca-connector-scep",
     "pcs",
@@ -518,7 +561,9 @@ ServiceName = Literal[
     "sagemaker-a2i-runtime",
     "sagemaker-edge",
     "sagemaker-featurestore-runtime",
+    "sagemaker-gateway-runtime",
     "sagemaker-geospatial",
+    "sagemaker-inference-router-runtime",
     "sagemaker-metrics",
     "sagemaker-runtime",
     "sagemakerjobruntime",
@@ -558,6 +603,7 @@ ServiceName = Literal[
     "sso",
     "sso-admin",
     "sso-oidc",
+    "startups",
     "stepfunctions",
     "storagegateway",
     "sts",
@@ -601,6 +647,7 @@ ResourceServiceName = Literal[
 ]
 PaginatorName = Literal[
     "list_centralization_rules_for_organization",
+    "list_connectors",
     "list_dataset_integrations",
     "list_resource_telemetry",
     "list_resource_telemetry_for_organization",
@@ -608,4 +655,5 @@ PaginatorName = Literal[
     "list_telemetry_pipelines",
     "list_telemetry_rules",
     "list_telemetry_rules_for_organization",
+    "list_third_party_telemetry_enrichments",
 ]

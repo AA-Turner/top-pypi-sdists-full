@@ -18,6 +18,7 @@ from ...sandbox_helpers.processes.protocol import (
     MAX_OUTPUT_PAGE_BYTES,
     process_dispose_timeout_seconds,
 )
+from ...session_values import bounded_wait_seconds
 from ..capabilities.mcp_stdio_policy import ALLOW_STDIO_MCP_ENV, stdio_mcp_allowed
 from ..capabilities.models import (
     McpRemoteToolDefinition,
@@ -455,7 +456,7 @@ class _McpStdioProcess:
         # apart from the discoveries of another Host for the same Session.
         self._instance_id = instance_id
         self._discovery_numbers = itertools.count()
-        self._wait_ms = math.ceil(source.startup_timeout_seconds * 1_000)
+        self._wait_ms = math.ceil(bounded_wait_seconds(source.startup_timeout_seconds) * 1_000)
         self._process_id: str | None = None
         self._ready_task: asyncio.Task[str] | None = None
         self._instructions: str | None = None
@@ -1271,7 +1272,9 @@ def bridge_launch(
             "args": [*_HELPER_FLAGS, _bridge_source(), *source.args],
             "env": {
                 **source.env,
-                streamable_http_bridge.TIMEOUT_ENV: str(source.tool_timeout_seconds),
+                streamable_http_bridge.TIMEOUT_ENV: str(
+                    bounded_wait_seconds(source.tool_timeout_seconds)
+                ),
                 **(
                     {streamable_http_bridge.MAX_IN_FLIGHT_ENV: str(max_in_flight)}
                     if max_in_flight is not None

@@ -8,9 +8,9 @@ Copyright 2026 Vlad Emelianov
 Usage::
 
     ```python
-    from types_aiobotocore_route53.type_defs import AccountLimitTypeDef
+    from types_aiobotocore_route53.type_defs import AZAffinityTypeDef
 
-    data: AccountLimitTypeDef = ...
+    data: AZAffinityTypeDef = ...
     ```
 """
 
@@ -24,14 +24,25 @@ from typing import Union
 from .literals import (
     AcceleratedRecoveryStatusType,
     AccountLimitTypeType,
+    AZAffinityLocationTypeType,
     ChangeActionType,
+    ChangeGuardrailNameType,
+    ChangeGuardrailStatusType,
+    ChangeHistoryOperationType,
+    ChangeHistorySortOrderType,
     ChangeStatusType,
     CidrCollectionChangeActionType,
     CloudWatchRegionType,
     ComparisonOperatorType,
+    EndpointTypeType,
+    FeatureEnablementType,
+    FeatureStatusType,
     HealthCheckRegionType,
+    HealthCheckSourceStatusReasonCodeType,
+    HealthCheckSourceStatusType,
     HealthCheckTypeType,
     HostedZoneLimitTypeType,
+    HostedZoneTierType,
     InsufficientDataHealthStatusType,
     ResettableElementNameType,
     ResourceRecordSetFailoverType,
@@ -49,6 +60,7 @@ else:
 
 
 __all__ = (
+    "AZAffinityTypeDef",
     "AccountLimitTypeDef",
     "ActivateKeySigningKeyRequestTypeDef",
     "ActivateKeySigningKeyResponseTypeDef",
@@ -56,10 +68,16 @@ __all__ = (
     "AliasTargetTypeDef",
     "AssociateVPCWithHostedZoneRequestTypeDef",
     "AssociateVPCWithHostedZoneResponseTypeDef",
+    "ChangeBatchOutputTypeDef",
+    "ChangeBatchSummaryTypeDef",
     "ChangeBatchTypeDef",
+    "ChangeBatchUnionTypeDef",
     "ChangeCidrCollectionRequestTypeDef",
     "ChangeCidrCollectionResponseTypeDef",
+    "ChangeGuardrailTypeDef",
+    "ChangeHistoryFeatureTypeDef",
     "ChangeInfoTypeDef",
+    "ChangeOutputTypeDef",
     "ChangeResourceRecordSetsRequestTypeDef",
     "ChangeResourceRecordSetsResponseTypeDef",
     "ChangeTagsForResourceRequestTypeDef",
@@ -75,12 +93,15 @@ __all__ = (
     "CreateCidrCollectionResponseTypeDef",
     "CreateHealthCheckRequestTypeDef",
     "CreateHealthCheckResponseTypeDef",
+    "CreateHealthCheckSourceRequestTypeDef",
+    "CreateHealthCheckSourceResponseTypeDef",
     "CreateHostedZoneRequestTypeDef",
     "CreateHostedZoneResponseTypeDef",
     "CreateKeySigningKeyRequestTypeDef",
     "CreateKeySigningKeyResponseTypeDef",
     "CreateQueryLoggingConfigRequestTypeDef",
     "CreateQueryLoggingConfigResponseTypeDef",
+    "CreateResourceRecordSetProtectionsRequestTypeDef",
     "CreateReusableDelegationSetRequestTypeDef",
     "CreateReusableDelegationSetResponseTypeDef",
     "CreateTrafficPolicyInstanceRequestTypeDef",
@@ -97,11 +118,14 @@ __all__ = (
     "DelegationSetTypeDef",
     "DeleteCidrCollectionRequestTypeDef",
     "DeleteHealthCheckRequestTypeDef",
+    "DeleteHealthCheckSourceRequestTypeDef",
+    "DeleteHealthCheckSourceResponseTypeDef",
     "DeleteHostedZoneRequestTypeDef",
     "DeleteHostedZoneResponseTypeDef",
     "DeleteKeySigningKeyRequestTypeDef",
     "DeleteKeySigningKeyResponseTypeDef",
     "DeleteQueryLoggingConfigRequestTypeDef",
+    "DeleteResourceRecordSetProtectionsRequestTypeDef",
     "DeleteReusableDelegationSetRequestTypeDef",
     "DeleteTrafficPolicyInstanceRequestTypeDef",
     "DeleteTrafficPolicyRequestTypeDef",
@@ -131,8 +155,14 @@ __all__ = (
     "GetHealthCheckLastFailureReasonResponseTypeDef",
     "GetHealthCheckRequestTypeDef",
     "GetHealthCheckResponseTypeDef",
+    "GetHealthCheckSourceRequestTypeDef",
+    "GetHealthCheckSourceRequestWaitExtraTypeDef",
+    "GetHealthCheckSourceRequestWaitTypeDef",
+    "GetHealthCheckSourceResponseTypeDef",
     "GetHealthCheckStatusRequestTypeDef",
     "GetHealthCheckStatusResponseTypeDef",
+    "GetHostedZoneChangeBatchRequestTypeDef",
+    "GetHostedZoneChangeBatchResponseTypeDef",
     "GetHostedZoneCountResponseTypeDef",
     "GetHostedZoneLimitRequestTypeDef",
     "GetHostedZoneLimitResponseTypeDef",
@@ -153,6 +183,10 @@ __all__ = (
     "HealthCheckConfigTypeDef",
     "HealthCheckConfigUnionTypeDef",
     "HealthCheckObservationTypeDef",
+    "HealthCheckSourceConfigOutputTypeDef",
+    "HealthCheckSourceConfigTypeDef",
+    "HealthCheckSourceConfigUnionTypeDef",
+    "HealthCheckSourceTypeDef",
     "HealthCheckTypeDef",
     "HostedZoneConfigTypeDef",
     "HostedZoneFailureReasonsTypeDef",
@@ -174,9 +208,18 @@ __all__ = (
     "ListCidrLocationsResponseTypeDef",
     "ListGeoLocationsRequestTypeDef",
     "ListGeoLocationsResponseTypeDef",
+    "ListHealthCheckSourcesRequestPaginateTypeDef",
+    "ListHealthCheckSourcesRequestTypeDef",
+    "ListHealthCheckSourcesResponseTypeDef",
+    "ListHealthChecksBySourceRequestPaginateTypeDef",
+    "ListHealthChecksBySourceRequestTypeDef",
+    "ListHealthChecksBySourceResponseTypeDef",
     "ListHealthChecksRequestPaginateTypeDef",
     "ListHealthChecksRequestTypeDef",
     "ListHealthChecksResponseTypeDef",
+    "ListHostedZoneChangeBatchesRequestPaginateTypeDef",
+    "ListHostedZoneChangeBatchesRequestTypeDef",
+    "ListHostedZoneChangeBatchesResponseTypeDef",
     "ListHostedZonesByNameRequestTypeDef",
     "ListHostedZonesByNameResponseTypeDef",
     "ListHostedZonesByVPCRequestTypeDef",
@@ -187,6 +230,12 @@ __all__ = (
     "ListQueryLoggingConfigsRequestPaginateTypeDef",
     "ListQueryLoggingConfigsRequestTypeDef",
     "ListQueryLoggingConfigsResponseTypeDef",
+    "ListResourceRecordSetChangesRequestPaginateTypeDef",
+    "ListResourceRecordSetChangesRequestTypeDef",
+    "ListResourceRecordSetChangesResponseTypeDef",
+    "ListResourceRecordSetProtectionsRequestPaginateTypeDef",
+    "ListResourceRecordSetProtectionsRequestTypeDef",
+    "ListResourceRecordSetProtectionsResponseTypeDef",
     "ListResourceRecordSetsRequestPaginateTypeDef",
     "ListResourceRecordSetsRequestTypeDef",
     "ListResourceRecordSetsResponseTypeDef",
@@ -212,14 +261,19 @@ __all__ = (
     "LocationSummaryTypeDef",
     "PaginatorConfigTypeDef",
     "QueryLoggingConfigTypeDef",
+    "ResourceRecordSetChangeTypeDef",
     "ResourceRecordSetOutputTypeDef",
+    "ResourceRecordSetProtectionConfigTypeDef",
+    "ResourceRecordSetProtectionKeyTypeDef",
+    "ResourceRecordSetProtectionTypeDef",
     "ResourceRecordSetTypeDef",
-    "ResourceRecordSetUnionTypeDef",
     "ResourceRecordTypeDef",
     "ResourceTagSetTypeDef",
     "ResponseMetadataTypeDef",
     "ReusableDelegationSetLimitTypeDef",
     "StatusReportTypeDef",
+    "SubnetConfigurationOutputTypeDef",
+    "SubnetConfigurationTypeDef",
     "TagTypeDef",
     "TestDNSAnswerRequestTypeDef",
     "TestDNSAnswerResponseTypeDef",
@@ -231,6 +285,7 @@ __all__ = (
     "UpdateHostedZoneCommentRequestTypeDef",
     "UpdateHostedZoneCommentResponseTypeDef",
     "UpdateHostedZoneFeaturesRequestTypeDef",
+    "UpdateHostedZoneTierRequestTypeDef",
     "UpdateTrafficPolicyCommentRequestTypeDef",
     "UpdateTrafficPolicyCommentResponseTypeDef",
     "UpdateTrafficPolicyInstanceRequestTypeDef",
@@ -238,6 +293,12 @@ __all__ = (
     "VPCTypeDef",
     "WaiterConfigTypeDef",
 )
+
+
+class AZAffinityTypeDef(TypedDict):
+    LocationType: NotRequired[AZAffinityLocationTypeType]
+    LocationId: NotRequired[str]
+
 
 AccountLimitTypeDef = TypedDict(
     "AccountLimitTypeDef",
@@ -284,10 +345,30 @@ class VPCTypeDef(TypedDict):
     VPCId: NotRequired[str]
 
 
+class ChangeBatchSummaryTypeDef(TypedDict):
+    ChangeId: str
+    Operation: ChangeHistoryOperationType
+    SubmittedAt: datetime
+    ChangeCount: int
+    SubmittedBy: NotRequired[str]
+    RequestId: NotRequired[str]
+    Comment: NotRequired[str]
+
+
 class CidrCollectionChangeTypeDef(TypedDict):
     LocationName: str
     Action: CidrCollectionChangeActionType
     CidrList: Sequence[str]
+
+
+class ChangeGuardrailTypeDef(TypedDict):
+    Name: ChangeGuardrailNameType
+    Status: ChangeGuardrailStatusType
+
+
+class ChangeHistoryFeatureTypeDef(TypedDict):
+    Status: NotRequired[FeatureEnablementType]
+    RetentionStartsAt: NotRequired[datetime]
 
 
 class TagTypeDef(TypedDict):
@@ -337,6 +418,7 @@ class CreateCidrCollectionRequestTypeDef(TypedDict):
 class HostedZoneConfigTypeDef(TypedDict):
     Comment: NotRequired[str]
     PrivateZone: NotRequired[bool]
+    HostedZoneTier: NotRequired[HostedZoneTierType]
 
 
 class DelegationSetTypeDef(TypedDict):
@@ -381,6 +463,12 @@ class QueryLoggingConfigTypeDef(TypedDict):
     Id: str
     HostedZoneId: str
     CloudWatchLogsLogGroupArn: str
+
+
+class ResourceRecordSetProtectionConfigTypeDef(TypedDict):
+    RecordName: str
+    RecordType: RRTypeType
+    Comment: NotRequired[str]
 
 
 class CreateReusableDelegationSetRequestTypeDef(TypedDict):
@@ -451,6 +539,10 @@ class DeleteHealthCheckRequestTypeDef(TypedDict):
     HealthCheckId: str
 
 
+class DeleteHealthCheckSourceRequestTypeDef(TypedDict):
+    HealthCheckSourceId: str
+
+
 class DeleteHostedZoneRequestTypeDef(TypedDict):
     Id: str
 
@@ -462,6 +554,11 @@ class DeleteKeySigningKeyRequestTypeDef(TypedDict):
 
 class DeleteQueryLoggingConfigRequestTypeDef(TypedDict):
     Id: str
+
+
+class ResourceRecordSetProtectionKeyTypeDef(TypedDict):
+    RecordName: str
+    RecordType: RRTypeType
 
 
 class DeleteReusableDelegationSetRequestTypeDef(TypedDict):
@@ -535,8 +632,17 @@ class GetHealthCheckRequestTypeDef(TypedDict):
     HealthCheckId: str
 
 
+class GetHealthCheckSourceRequestTypeDef(TypedDict):
+    HealthCheckSourceId: str
+
+
 class GetHealthCheckStatusRequestTypeDef(TypedDict):
     HealthCheckId: str
+
+
+class GetHostedZoneChangeBatchRequestTypeDef(TypedDict):
+    HostedZoneId: str
+    ChangeId: str
 
 
 GetHostedZoneLimitRequestTypeDef = TypedDict(
@@ -597,6 +703,18 @@ class StatusReportTypeDef(TypedDict):
     CheckedTime: NotRequired[datetime]
 
 
+class SubnetConfigurationOutputTypeDef(TypedDict):
+    SubnetId: str
+    AvailabilityZoneId: str
+    SecurityGroupIdList: list[str]
+
+
+class SubnetConfigurationTypeDef(TypedDict):
+    SubnetId: str
+    AvailabilityZoneId: str
+    SecurityGroupIdList: Sequence[str]
+
+
 class LinkedServiceTypeDef(TypedDict):
     ServicePrincipal: NotRequired[str]
     Description: NotRequired[str]
@@ -646,9 +764,30 @@ class ListGeoLocationsRequestTypeDef(TypedDict):
     MaxItems: NotRequired[str]
 
 
+class ListHealthCheckSourcesRequestTypeDef(TypedDict):
+    NextToken: NotRequired[str]
+    MaxResults: NotRequired[str]
+
+
+class ListHealthChecksBySourceRequestTypeDef(TypedDict):
+    HealthCheckSourceId: str
+    Marker: NotRequired[str]
+    MaxItems: NotRequired[str]
+
+
 class ListHealthChecksRequestTypeDef(TypedDict):
     Marker: NotRequired[str]
     MaxItems: NotRequired[str]
+
+
+class ListHostedZoneChangeBatchesRequestTypeDef(TypedDict):
+    HostedZoneId: str
+    SubmittedAfter: NotRequired[str]
+    SubmittedBefore: NotRequired[str]
+    StartAfterChangeId: NotRequired[str]
+    SortOrder: NotRequired[ChangeHistorySortOrderType]
+    MaxResults: NotRequired[str]
+    NextToken: NotRequired[str]
 
 
 class ListHostedZonesByNameRequestTypeDef(TypedDict):
@@ -675,6 +814,31 @@ class ListQueryLoggingConfigsRequestTypeDef(TypedDict):
     HostedZoneId: NotRequired[str]
     NextToken: NotRequired[str]
     MaxResults: NotRequired[str]
+
+
+class ListResourceRecordSetChangesRequestTypeDef(TypedDict):
+    HostedZoneId: str
+    RecordName: NotRequired[str]
+    RecordType: NotRequired[RRTypeType]
+    SubmittedAfter: NotRequired[str]
+    SubmittedBefore: NotRequired[str]
+    SortOrder: NotRequired[ChangeHistorySortOrderType]
+    MaxResults: NotRequired[str]
+    NextToken: NotRequired[str]
+
+
+class ListResourceRecordSetProtectionsRequestTypeDef(TypedDict):
+    HostedZoneId: str
+    StartRecordName: NotRequired[str]
+    StartRecordType: NotRequired[RRTypeType]
+    MaxResults: NotRequired[str]
+    NextToken: NotRequired[str]
+
+
+class ResourceRecordSetProtectionTypeDef(TypedDict):
+    RecordName: str
+    RecordType: RRTypeType
+    Comment: NotRequired[str]
 
 
 class ListResourceRecordSetsRequestTypeDef(TypedDict):
@@ -770,9 +934,10 @@ class UpdateHostedZoneCommentRequestTypeDef(TypedDict):
     Comment: NotRequired[str]
 
 
-class UpdateHostedZoneFeaturesRequestTypeDef(TypedDict):
+class UpdateHostedZoneTierRequestTypeDef(TypedDict):
     HostedZoneId: str
-    EnableAcceleratedRecovery: NotRequired[bool]
+    HostedZoneTier: HostedZoneTierType
+    DryRun: NotRequired[bool]
 
 
 class UpdateTrafficPolicyCommentRequestTypeDef(TypedDict):
@@ -808,8 +973,21 @@ class ChangeResourceRecordSetsResponseTypeDef(TypedDict):
     ResponseMetadata: ResponseMetadataTypeDef
 
 
+class CreateHealthCheckSourceResponseTypeDef(TypedDict):
+    HealthCheckSourceId: str
+    HealthCheckSourceStatus: HealthCheckSourceStatusType
+    Location: str
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
 class DeactivateKeySigningKeyResponseTypeDef(TypedDict):
     ChangeInfo: ChangeInfoTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class DeleteHealthCheckSourceResponseTypeDef(TypedDict):
+    HealthCheckSourceId: str
+    HealthCheckSourceStatus: HealthCheckSourceStatusType
     ResponseMetadata: ResponseMetadataTypeDef
 
 
@@ -902,6 +1080,8 @@ HealthCheckConfigOutputTypeDef = TypedDict(
         "AlarmIdentifier": NotRequired[AlarmIdentifierTypeDef],
         "InsufficientDataHealthStatus": NotRequired[InsufficientDataHealthStatusType],
         "RoutingControlArn": NotRequired[str],
+        "EndpointType": NotRequired[EndpointTypeType],
+        "HealthCheckSourceId": NotRequired[str],
     },
 )
 HealthCheckConfigTypeDef = TypedDict(
@@ -925,6 +1105,8 @@ HealthCheckConfigTypeDef = TypedDict(
         "AlarmIdentifier": NotRequired[AlarmIdentifierTypeDef],
         "InsufficientDataHealthStatus": NotRequired[InsufficientDataHealthStatusType],
         "RoutingControlArn": NotRequired[str],
+        "EndpointType": NotRequired[EndpointTypeType],
+        "HealthCheckSourceId": NotRequired[str],
     },
 )
 
@@ -947,6 +1129,7 @@ class UpdateHealthCheckRequestTypeDef(TypedDict):
     AlarmIdentifier: NotRequired[AlarmIdentifierTypeDef]
     InsufficientDataHealthStatus: NotRequired[InsufficientDataHealthStatusType]
     ResetElements: NotRequired[Sequence[ResettableElementNameType]]
+    HealthCheckSourceId: NotRequired[str]
 
 
 class AssociateVPCWithHostedZoneRequestTypeDef(TypedDict):
@@ -984,10 +1167,24 @@ class ListVPCAssociationAuthorizationsResponseTypeDef(TypedDict):
     NextToken: NotRequired[str]
 
 
+class ListHostedZoneChangeBatchesResponseTypeDef(TypedDict):
+    ChangeBatchSummaries: list[ChangeBatchSummaryTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
+
+
 class ChangeCidrCollectionRequestTypeDef(TypedDict):
     Id: str
     Changes: Sequence[CidrCollectionChangeTypeDef]
     CollectionVersion: NotRequired[int]
+
+
+class UpdateHostedZoneFeaturesRequestTypeDef(TypedDict):
+    HostedZoneId: str
+    EnableAcceleratedRecovery: NotRequired[bool]
+    EnablePublicDNSFallback: NotRequired[bool]
+    ChangeGuardrails: NotRequired[Sequence[ChangeGuardrailTypeDef]]
+    DryRun: NotRequired[bool]
 
 
 class ChangeTagsForResourceRequestTypeDef(TypedDict):
@@ -1049,6 +1246,8 @@ class CreateHostedZoneRequestTypeDef(TypedDict):
     VPC: NotRequired[VPCTypeDef]
     HostedZoneConfig: NotRequired[HostedZoneConfigTypeDef]
     DelegationSetId: NotRequired[str]
+    EnablePublicDNSFallback: NotRequired[bool]
+    ChangeGuardrails: NotRequired[Sequence[ChangeGuardrailTypeDef]]
 
 
 class CreateReusableDelegationSetResponseTypeDef(TypedDict):
@@ -1093,6 +1292,11 @@ class ListQueryLoggingConfigsResponseTypeDef(TypedDict):
     QueryLoggingConfigs: list[QueryLoggingConfigTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
     NextToken: NotRequired[str]
+
+
+class CreateResourceRecordSetProtectionsRequestTypeDef(TypedDict):
+    HostedZoneId: str
+    Protections: Sequence[ResourceRecordSetProtectionConfigTypeDef]
 
 
 class CreateTrafficPolicyInstanceResponseTypeDef(TypedDict):
@@ -1176,6 +1380,11 @@ class GetDNSSECResponseTypeDef(TypedDict):
     ResponseMetadata: ResponseMetadataTypeDef
 
 
+class DeleteResourceRecordSetProtectionsRequestTypeDef(TypedDict):
+    HostedZoneId: str
+    Protections: Sequence[ResourceRecordSetProtectionKeyTypeDef]
+
+
 class GetGeoLocationResponseTypeDef(TypedDict):
     GeoLocationDetails: GeoLocationDetailsTypeDef
     ResponseMetadata: ResponseMetadataTypeDef
@@ -1193,6 +1402,16 @@ class ListGeoLocationsResponseTypeDef(TypedDict):
 
 class GetChangeRequestWaitTypeDef(TypedDict):
     Id: str
+    WaiterConfig: NotRequired[WaiterConfigTypeDef]
+
+
+class GetHealthCheckSourceRequestWaitExtraTypeDef(TypedDict):
+    HealthCheckSourceId: str
+    WaiterConfig: NotRequired[WaiterConfigTypeDef]
+
+
+class GetHealthCheckSourceRequestWaitTypeDef(TypedDict):
+    HealthCheckSourceId: str
     WaiterConfig: NotRequired[WaiterConfigTypeDef]
 
 
@@ -1214,9 +1433,22 @@ class HealthCheckObservationTypeDef(TypedDict):
     StatusReport: NotRequired[StatusReportTypeDef]
 
 
+class HealthCheckSourceConfigOutputTypeDef(TypedDict):
+    VpcId: str
+    SubnetConfigurationList: list[SubnetConfigurationOutputTypeDef]
+
+
+class HealthCheckSourceConfigTypeDef(TypedDict):
+    VpcId: str
+    SubnetConfigurationList: Sequence[SubnetConfigurationTypeDef]
+
+
 class HostedZoneFeaturesTypeDef(TypedDict):
     AcceleratedRecoveryStatus: NotRequired[AcceleratedRecoveryStatusType]
+    PublicDNSFallbackStatus: NotRequired[FeatureStatusType]
+    ChangeHistory: NotRequired[ChangeHistoryFeatureTypeDef]
     FailureReasons: NotRequired[HostedZoneFailureReasonsTypeDef]
+    ChangeGuardrails: NotRequired[list[ChangeGuardrailTypeDef]]
 
 
 class HostedZoneSummaryTypeDef(TypedDict):
@@ -1240,7 +1472,25 @@ class ListCidrLocationsRequestPaginateTypeDef(TypedDict):
     PaginationConfig: NotRequired[PaginatorConfigTypeDef]
 
 
+class ListHealthCheckSourcesRequestPaginateTypeDef(TypedDict):
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+
+class ListHealthChecksBySourceRequestPaginateTypeDef(TypedDict):
+    HealthCheckSourceId: str
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+
 class ListHealthChecksRequestPaginateTypeDef(TypedDict):
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+
+class ListHostedZoneChangeBatchesRequestPaginateTypeDef(TypedDict):
+    HostedZoneId: str
+    SubmittedAfter: NotRequired[str]
+    SubmittedBefore: NotRequired[str]
+    StartAfterChangeId: NotRequired[str]
+    SortOrder: NotRequired[ChangeHistorySortOrderType]
     PaginationConfig: NotRequired[PaginatorConfigTypeDef]
 
 
@@ -1252,6 +1502,23 @@ class ListHostedZonesRequestPaginateTypeDef(TypedDict):
 
 class ListQueryLoggingConfigsRequestPaginateTypeDef(TypedDict):
     HostedZoneId: NotRequired[str]
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+
+class ListResourceRecordSetChangesRequestPaginateTypeDef(TypedDict):
+    HostedZoneId: str
+    RecordName: NotRequired[str]
+    RecordType: NotRequired[RRTypeType]
+    SubmittedAfter: NotRequired[str]
+    SubmittedBefore: NotRequired[str]
+    SortOrder: NotRequired[ChangeHistorySortOrderType]
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+
+class ListResourceRecordSetProtectionsRequestPaginateTypeDef(TypedDict):
+    HostedZoneId: str
+    StartRecordName: NotRequired[str]
+    StartRecordType: NotRequired[RRTypeType]
     PaginationConfig: NotRequired[PaginatorConfigTypeDef]
 
 
@@ -1268,6 +1535,12 @@ class ListVPCAssociationAuthorizationsRequestPaginateTypeDef(TypedDict):
 
 class ListCidrLocationsResponseTypeDef(TypedDict):
     CidrLocations: list[LocationSummaryTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
+
+
+class ListResourceRecordSetProtectionsResponseTypeDef(TypedDict):
+    ResourceRecordSetProtections: list[ResourceRecordSetProtectionTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
     NextToken: NotRequired[str]
 
@@ -1320,6 +1593,7 @@ ResourceRecordSetOutputTypeDef = TypedDict(
         "TrafficPolicyInstanceId": NotRequired[str],
         "CidrRoutingConfig": NotRequired[CidrRoutingConfigTypeDef],
         "GeoProximityLocation": NotRequired[GeoProximityLocationTypeDef],
+        "AZAffinity": NotRequired[AZAffinityTypeDef],
     },
 )
 ResourceRecordSetTypeDef = TypedDict(
@@ -1340,6 +1614,7 @@ ResourceRecordSetTypeDef = TypedDict(
         "TrafficPolicyInstanceId": NotRequired[str],
         "CidrRoutingConfig": NotRequired[CidrRoutingConfigTypeDef],
         "GeoProximityLocation": NotRequired[GeoProximityLocationTypeDef],
+        "AZAffinity": NotRequired[AZAffinityTypeDef],
     },
 )
 
@@ -1352,6 +1627,19 @@ class GetHealthCheckLastFailureReasonResponseTypeDef(TypedDict):
 class GetHealthCheckStatusResponseTypeDef(TypedDict):
     HealthCheckObservations: list[HealthCheckObservationTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
+
+
+class HealthCheckSourceTypeDef(TypedDict):
+    HealthCheckSourceId: str
+    HealthCheckSourceStatus: HealthCheckSourceStatusType
+    HealthCheckSourceConfig: HealthCheckSourceConfigOutputTypeDef
+    StatusReasonCode: NotRequired[HealthCheckSourceStatusReasonCodeType]
+    StatusReason: NotRequired[str]
+
+
+HealthCheckSourceConfigUnionTypeDef = Union[
+    HealthCheckSourceConfigTypeDef, HealthCheckSourceConfigOutputTypeDef
+]
 
 
 class HostedZoneTypeDef(TypedDict):
@@ -1387,6 +1675,15 @@ class GetHealthCheckResponseTypeDef(TypedDict):
     ResponseMetadata: ResponseMetadataTypeDef
 
 
+class ListHealthChecksBySourceResponseTypeDef(TypedDict):
+    HealthChecks: list[HealthCheckTypeDef]
+    Marker: str
+    IsTruncated: bool
+    NextMarker: str
+    MaxItems: str
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
 class ListHealthChecksResponseTypeDef(TypedDict):
     HealthChecks: list[HealthCheckTypeDef]
     Marker: str
@@ -1401,6 +1698,11 @@ class UpdateHealthCheckResponseTypeDef(TypedDict):
     ResponseMetadata: ResponseMetadataTypeDef
 
 
+class ChangeOutputTypeDef(TypedDict):
+    Action: ChangeActionType
+    ResourceRecordSet: ResourceRecordSetOutputTypeDef
+
+
 class ListResourceRecordSetsResponseTypeDef(TypedDict):
     ResourceRecordSets: list[ResourceRecordSetOutputTypeDef]
     IsTruncated: bool
@@ -1411,7 +1713,36 @@ class ListResourceRecordSetsResponseTypeDef(TypedDict):
     ResponseMetadata: ResponseMetadataTypeDef
 
 
-ResourceRecordSetUnionTypeDef = Union[ResourceRecordSetTypeDef, ResourceRecordSetOutputTypeDef]
+class ResourceRecordSetChangeTypeDef(TypedDict):
+    ChangeId: str
+    Operation: ChangeHistoryOperationType
+    SubmittedAt: datetime
+    Action: ChangeActionType
+    ResourceRecordSet: ResourceRecordSetOutputTypeDef
+    SubmittedBy: NotRequired[str]
+    RequestId: NotRequired[str]
+
+
+class ChangeTypeDef(TypedDict):
+    Action: ChangeActionType
+    ResourceRecordSet: ResourceRecordSetTypeDef
+
+
+class GetHealthCheckSourceResponseTypeDef(TypedDict):
+    HealthCheckSource: HealthCheckSourceTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class ListHealthCheckSourcesResponseTypeDef(TypedDict):
+    HealthCheckSources: list[HealthCheckSourceTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
+
+
+class CreateHealthCheckSourceRequestTypeDef(TypedDict):
+    HealthCheckSourceConfig: HealthCheckSourceConfigUnionTypeDef
+    CallerReference: NotRequired[str]
+    Tags: NotRequired[Sequence[TagTypeDef]]
 
 
 class CreateHostedZoneResponseTypeDef(TypedDict):
@@ -1455,9 +1786,15 @@ class UpdateHostedZoneCommentResponseTypeDef(TypedDict):
     ResponseMetadata: ResponseMetadataTypeDef
 
 
-class ChangeTypeDef(TypedDict):
-    Action: ChangeActionType
-    ResourceRecordSet: ResourceRecordSetUnionTypeDef
+class ChangeBatchOutputTypeDef(TypedDict):
+    Changes: list[ChangeOutputTypeDef]
+    Comment: NotRequired[str]
+
+
+class ListResourceRecordSetChangesResponseTypeDef(TypedDict):
+    ResourceRecordSetChanges: list[ResourceRecordSetChangeTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
 
 
 class ChangeBatchTypeDef(TypedDict):
@@ -1465,6 +1802,15 @@ class ChangeBatchTypeDef(TypedDict):
     Comment: NotRequired[str]
 
 
+class GetHostedZoneChangeBatchResponseTypeDef(TypedDict):
+    ChangeBatchSummary: ChangeBatchSummaryTypeDef
+    ChangeBatch: ChangeBatchOutputTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+ChangeBatchUnionTypeDef = Union[ChangeBatchTypeDef, ChangeBatchOutputTypeDef]
+
+
 class ChangeResourceRecordSetsRequestTypeDef(TypedDict):
     HostedZoneId: str
-    ChangeBatch: ChangeBatchTypeDef
+    ChangeBatch: ChangeBatchUnionTypeDef

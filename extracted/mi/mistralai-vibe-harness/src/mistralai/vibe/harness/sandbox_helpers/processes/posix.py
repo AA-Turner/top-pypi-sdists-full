@@ -14,7 +14,7 @@ import sys
 import threading
 import time
 from _thread import LockType
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 
 from ..shell import COMMAND_MARKER_ENV, resolve_command_shell
@@ -23,6 +23,7 @@ from .protocol import (
     CLEAN_ENV_LANG,
     CLEAN_ENV_NETWORK_NAMES,
     CLEAN_ENV_PATH,
+    POSIX_PIPES_BOOTSTRAP_MARKER,
     POSIX_PTY_BOOTSTRAP_MARKER,
     PROCESS_STOP_GRACE_SECONDS,
     STDERR_TAIL_BYTES,
@@ -64,7 +65,57 @@ PROCESS_ENV_DEFAULTS = {
 """What an `inherit` child gets unless the server's environment or its `env` sets it, so a
 pager never waits for input and a terminal-aware program gets a terminal type on any image."""
 
-_CHILD_BOOTSTRAP = """\
+# Locale variables the bootstrap interpreter can add or coerce at startup
+# (LC_CTYPE on Linux, __CF_USER_TEXT_ENCODING on macOS). The launcher passes each
+# one's wanted value, or its absence, after the command so the bootstrap restores
+# what the caller set and removes only what the interpreter added.
+_BOOTSTRAP_LOCALE_ENV_NAMES = ("LC_CTYPE", "__CF_USER_TEXT_ENCODING")
+
+
+# Loader variables the bootstrap interpreter itself may need to start: a Python linked to a
+# shared libpython outside the loader's default paths finds it only through them, and a
+# `clean` child's environment has none. The launcher gives the bootstrap the server's own
+# when the child's environment leaves them unset, and has the bootstrap remove them again
+# before the exec, so the child still gets exactly the environment the caller asked for.
+_BOOTSTRAP_LOADER_ENV_NAMES = ("LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH", "DYLD_FALLBACK_LIBRARY_PATH")
+
+
+def _bootstrap_launch(env: Mapping[str, str]) -> tuple[dict[str, str], list[str]]:
+    """The bootstrap's environment, and the overrides it applies before it execs a child whose
+    environment is ``env``."""
+    loader = {
+        name: value
+        for name in _BOOTSTRAP_LOADER_ENV_NAMES
+        if name not in env and (value := os.environ.get(name))
+    }
+    overrides = [
+        f"{name}={env[name]}" if name in env else name for name in _BOOTSTRAP_LOCALE_ENV_NAMES
+    ]
+    return {**env, **loader}, [*overrides, *loader]
+
+
+# Runs in the child before exec: a Python parent leaves SIGPIPE and SIGXFSZ ignored
+# and its signal mask inherited, and the exec'd shell keeps both. The bootstrap
+# interpreter can also add or coerce locale variables at startup, and starts with loader
+# variables the child may not get (`_bootstrap_launch`); sys.argv[3:] carries each one's
+# wanted value (NAME=VALUE) or its absence (NAME), so the exec'd shell gets exactly the
+# environment the caller asked for.
+_SIGNAL_RESET = """\
+if hasattr(signal, "pthread_sigmask"):
+    signal.pthread_sigmask(signal.SIG_SETMASK, [])
+for name in ("SIGPIPE", "SIGXFSZ"):
+    if sig := getattr(signal, name, None):
+        signal.signal(sig, signal.SIG_DFL)
+for entry in sys.argv[3:]:
+    name, sep, value = entry.partition("=")
+    if sep:
+        os.environ[name] = value
+    else:
+        os.environ.pop(name, None)
+"""
+
+_CHILD_BOOTSTRAP = (
+    """\
 import fcntl
 import os
 import signal
@@ -73,8 +124,23 @@ import termios
 
 signal.signal(signal.SIGHUP, signal.SIG_IGN)
 fcntl.ioctl(0, termios.TIOCSCTTY, 0)
-os.execve(sys.argv[1], [sys.argv[1], "-c", sys.argv[2]], os.environ)
 """
+    + _SIGNAL_RESET
+    + """os.execve(sys.argv[1], [sys.argv[1], "-c", sys.argv[2]], os.environ)
+"""
+)
+
+_PIPES_CHILD_BOOTSTRAP = (
+    """\
+import os
+import signal
+import sys
+
+"""
+    + _SIGNAL_RESET
+    + """os.execve(sys.argv[1], [sys.argv[1], "-c", sys.argv[2]], os.environ)
+"""
+)
 
 
 @dataclass(slots=True)
@@ -322,6 +388,11 @@ class PosixProcessBackend(ProcessBackend):
         flags = fcntl.LOCK_EX if blocking else fcntl.LOCK_EX | fcntl.LOCK_NB
         fcntl.flock(descriptor, flags)
 
+    def watch_parent(self, parent_pid: int) -> Callable[[], bool]:
+        # An orphan is adopted by init or a subreaper, so its parent ID changes when its parent
+        # ends. Comparing with `parent_pid` also covers a parent that ended before this call.
+        return lambda: os.getppid() != parent_pid
+
     def start_process(
         self,
         command: str,
@@ -353,14 +424,23 @@ class PosixProcessBackend(ProcessBackend):
             with self._registry_lock:
                 self._starting += 1
             try:
+                launch_env, overrides = _bootstrap_launch(child_env)
                 if getattr(sys, "frozen", False):
-                    launch_command = [sys.executable, POSIX_PTY_BOOTSTRAP_MARKER, shell, command]
+                    launch_command = [
+                        sys.executable,
+                        POSIX_PTY_BOOTSTRAP_MARKER,
+                        shell,
+                        command,
+                        *overrides,
+                    ]
                 else:
-                    launch_command = helper_python_command("-c", _CHILD_BOOTSTRAP, shell, command)
+                    launch_command = helper_python_command(
+                        "-c", _CHILD_BOOTSTRAP, shell, command, *overrides
+                    )
                 process = subprocess.Popen(
                     launch_command,
                     cwd=cwd or None,
-                    env=child_env,
+                    env=launch_env,
                     stdin=slave_fd,
                     stdout=slave_fd,
                     stderr=slave_fd,
@@ -410,10 +490,23 @@ class PosixProcessBackend(ProcessBackend):
             with self._registry_lock:
                 self._starting += 1
             try:
+                launch_env, overrides = _bootstrap_launch(env)
+                if getattr(sys, "frozen", False):
+                    launch_command = [
+                        sys.executable,
+                        POSIX_PIPES_BOOTSTRAP_MARKER,
+                        shell,
+                        command,
+                        *overrides,
+                    ]
+                else:
+                    launch_command = helper_python_command(
+                        "-c", _PIPES_CHILD_BOOTSTRAP, shell, command, *overrides
+                    )
                 process = subprocess.Popen(
-                    [shell, "-c", command],
+                    launch_command,
                     cwd=cwd or None,
-                    env=env,
+                    env=launch_env,
                     stdin=input_read,
                     stdout=output_write,
                     stderr=stderr_write,

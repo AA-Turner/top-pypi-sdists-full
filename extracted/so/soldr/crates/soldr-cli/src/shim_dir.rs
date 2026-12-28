@@ -25,11 +25,8 @@ use std::path::{Path, PathBuf};
 /// Sentinel that signals "you were invoked under a soldr shim dir;
 /// do NOT install another shim layer for your own children." Read by
 /// `should_install_shims` and set by `apply_to_command`.
+#[cfg(test)]
 pub(crate) const SOLDR_CHILD_SHIMS_ACTIVE_ENV_VAR: &str = "SOLDR_CHILD_SHIMS_ACTIVE";
-
-/// Opt-out toggle. When set to a truthy value, `should_install_shims`
-/// returns false and the external tool runs without a shim layer.
-pub(crate) const SOLDR_DISABLE_CHILD_SHIMS_ENV_VAR: &str = "SOLDR_DISABLE_CHILD_SHIMS";
 
 /// Names installed into the shim dir. These are the child toolchain
 /// processes Soldr can safely proxy back through its front doors when
@@ -291,48 +288,24 @@ fn write_shim_with_ops(
     // main(). A hardlink is no safer than a copy here: it has no "original
     // path" for the loader to resolve against either.
     //
-    // Same failure the daemon path already avoids (soldr#1300), so use the same
-    // predicate: leave the real binary where it is and trampoline to it.
-    if soldr_core::self_relocate::exe_depends_on_bundled_wheel_libs(soldr_bin) {
-        return write_trampoline_shim(&path, soldr_bin);
-    }
     crate::shim_materialize::materialize_multicall_shim_with_ops(ops, soldr_bin, &path).map(|_| ())
 }
 
-/// The exact text of a trampoline shim.
+/// Exact text of a POSIX `#!/bin/sh` trampoline shim.
 ///
-/// Split out so the persistent installer can compare against it for
-/// idempotency instead of byte-comparing a script to a Mach-O, which would
-/// rewrite the shim on every invocation and defeat the memo fast path
-/// (soldr#1831).
+/// Split out so the persistent installer checks idempotency against the script
+/// body directly rather than byte-comparing it to the native binary.
 ///
-/// Single-quoted with `'\''` escaping: a wheel path can sit under a venv with
-/// spaces, and the pre-0.8.10 double-quoted form would still expand `$` and
-/// backticks inside the path.
-///
-/// # Why the identity travels in the environment (soldr#1934)
-///
-/// The obvious body — `exec <soldr> <tool> "$@"` — shipped in 0.8.26 and broke
-/// every wheel install. A hardlinked shim carries its identity in **argv[0]**
-/// and leaves `"$@"` alone; putting the tool name in argv[1] instead shifts
-/// every remaining argument right by one. `RUSTC_WRAPPER` dispatch is
-/// positional on argv[1] (`wrapper.rs`: `tool_arg = raw_args[1]`), so cargo's
-/// `<shim> <real-rustc> <args…>` became `<soldr> rustc <real-rustc> <args…>`
-/// and the compiler path was handed to rustc as a source file:
-/// `error: multiple input filenames provided`.
-///
-/// So the tool name goes out of band and `"$@"` stays untouched.
-/// [`crate::multicall::apply_shim_argv0_override`] puts it back into argv[0],
-/// which makes every downstream index — and the `PATH` scrub, which also reads
-/// argv[0] — identical to the hardlink shape by construction rather than by
-/// remembering to special-case each caller.
-///
-/// `$0` rather than the literal tool name: it is the shim's own path, exactly
-/// what argv[0] would have held. `exec -a` would say the same thing directly
-/// but is not POSIX — `/bin/sh` is `dash` on most Linux distributions.
-///
-/// The body no longer varies by tool — `$0` supplies that — so every
-/// trampoline in a shim dir is byte-identical.
+/// Invariants:
+/// - `soldr_bin` is single-quoted with `'\''` escaping so venv paths with
+///   spaces, `$`, or backticks stay literal.
+/// - Shim identity travels out-of-band via [`crate::multicall::SHIM_ARGV0_ENV`]
+///   (`"$0"`), restored into argv[0] by
+///   [`crate::multicall::apply_shim_argv0_override`]. Putting the tool name in
+///   argv[1] would shift `"$@"` and break positional `RUSTC_WRAPPER` dispatch
+///   (`wrapper.rs`: `raw_args[1]`) and `PATH` scrubbing.
+/// - Uses `$0` instead of non-POSIX `exec -a` (`/bin/sh` is `dash` on many
+///   Linux distros), making every trampoline in a shim dir byte-identical.
 pub(crate) fn trampoline_shim_body(soldr_bin: &Path) -> String {
     let quoted = format!("'{}'", soldr_bin.to_string_lossy().replace('\'', r"'\''"));
     format!(
@@ -340,6 +313,15 @@ pub(crate) fn trampoline_shim_body(soldr_bin: &Path) -> String {
         crate::multicall::SHIM_ARGV0_ENV,
         crate::multicall::SHIM_ARGV0_ENV,
     )
+}
+
+/// True for a trampoline soldr itself wrote, whatever binary it names. 0.9.69
+/// left these behind (soldr#5287), so they are replaceable without `--force`.
+pub(crate) fn is_soldr_trampoline(path: &Path) -> bool {
+    let env = crate::multicall::SHIM_ARGV0_ENV;
+    let prefix = format!("#!/bin/sh\n{env}=\"$0\"\nexport {env}\nexec ");
+    std::fs::symlink_metadata(path).is_ok_and(|meta| meta.is_file() && meta.len() < 8192)
+        && std::fs::read_to_string(path).is_ok_and(|body| body.starts_with(&prefix))
 }
 
 /// Write a `#!/bin/sh` trampoline that re-enters soldr in place.
@@ -440,7 +422,7 @@ mod tests {
     }
 
     #[test]
-    fn repaired_wheel_layout_takes_the_trampoline_path() {
+    fn repaired_wheel_layout_is_not_relocated() {
         let tmp = kernal_api::fs::TemporaryDirectory::new().unwrap();
         let exe = repaired_wheel_layout(tmp.path());
         assert!(
@@ -452,10 +434,17 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         write_shim(&dir, "cargo", &exe).unwrap();
 
-        let written = std::fs::read_to_string(shim_tool_path(&dir, "cargo")).unwrap();
-        assert_eq!(written, trampoline_shim_body(&exe));
-        if let Some(mode) = crate::platform::fs::permissions::mode(&shim_tool_path(&dir, "cargo")) {
-            assert_eq!(mode & 0o777, 0o755, "trampoline must be executable");
+        let shim = shim_tool_path(&dir, "cargo");
+        match crate::platform::host::facts::os() {
+            crate::platform::host::facts::HostOs::Linux => assert_eq!(
+                std::fs::read_link(&shim).unwrap(),
+                std::fs::canonicalize(&exe).unwrap()
+            ),
+            crate::platform::host::facts::HostOs::MacOs => assert_eq!(
+                std::fs::read_to_string(&shim).unwrap(),
+                trampoline_shim_body(&std::fs::canonicalize(&exe).unwrap())
+            ),
+            crate::platform::host::facts::HostOs::Windows => {}
         }
     }
 
@@ -794,11 +783,7 @@ mod tests {
         let temp = kernal_api::fs::TemporaryDirectory::new().expect("tempdir");
         let base = temp.path().join("dylint/shims/v1");
         let bin = temp.path().join("soldr-dev");
-        let mut payload = format!(
-            "#!/bin/sh\nprintf 'SHIM=%s ARGS=%s\\n' \"${}\" \"$*\"\n#",
-            crate::multicall::SHIM_ARGV0_ENV
-        )
-        .into_bytes();
+        let mut payload = b"#!/bin/sh\nprintf 'SHIM=%s ARGS=%s\\n' \"$0\" \"$*\"\n#".to_vec();
         // 2 MiB source: 6 naive copies would total 12 MiB (> 5 MiB ceiling).
         payload.resize(2 * 1024 * 1024, b'a');
         payload.push(b'\n');

@@ -56,6 +56,64 @@ def indexed_decode_logits(
     *, q, k, v, g, beta, state, slots, A_log, dt_bias, lower_bound, use_qk_l2norm_in_kernel
 ):
     """Single-token KDA with 128-wide heads and incoming scalar beta logits."""
+    import torch
+
+    from tkv.libtkv import get_kda_mod, load_capi
+
+    capi, kmod = load_capi(), get_kda_mod()
+    if (
+        capi is not None
+        and kmod is not None
+        and q.is_cuda
+        and q.dtype == torch.bfloat16
+        and v.dtype == torch.bfloat16
+        and state.dtype == torch.float32
+        and q.shape[1] == 1
+        and q.shape[-1] == 128
+        and v.shape[-1] == 128
+    ):
+
+        def _plane(t):
+            return t if t.stride(-1) == 1 and t.stride(-2) == t.shape[-1] else t.contiguous()
+
+        qc, kc, vc, gc = (_plane(t) for t in (q, k, v, g))
+        out = torch.empty_like(vc)
+        batch, _, h, dk = qc.shape
+        hv, dv = vc.shape[-2:]
+        if batch:
+            capi.kda_decode_logits_bf16(
+                kmod,
+                qc,
+                kc,
+                vc,
+                gc,
+                beta,
+                A_log.contiguous(),
+                dt_bias.contiguous(),
+                state,
+                slots,
+                out,
+                batch,
+                h,
+                hv,
+                dk,
+                dv,
+                qc.stride(0),
+                kc.stride(0),
+                vc.stride(0),
+                gc.stride(0),
+                beta.stride(0),
+                beta.stride(2),
+                slots.stride(0),
+                state.stride(0),
+                1 if lower_bound is not None else 0,
+                float(lower_bound or 0.0),
+                1 if use_qk_l2norm_in_kernel else 0,
+                1 if slots.dtype == torch.int64 else 0,
+                torch.cuda.current_stream(qc.device).cuda_stream,
+            )
+        return out
+
     from ._kda_decode_logits import decode
 
     return decode(

@@ -11,14 +11,8 @@
                   its open issues to the lowest stable milestone above it, on a lane with
                   close_milestone (spec 068); exits 1 naming the command of a write left undone
   cleanup         delete a release commit's work branch
-  sync            bring a stable release made off main into main's CHANGELOG (recovery)
-  notes           print a release's notes
   operate         check environment health, promote after the bake, roll back; approve a proposal
   doctor          check that the repository is ready for the bot
-  review          REVIEW.md, the review rubric (spec 024): check exits 1 naming the file, line, and rule
-                  a structured section breaks; show prints the rubric for the files given with --path,
-                  the root's and their directories' merged, as Markdown or --json; add-rule, protect,
-                  set-cap, and retire edit one line (--dir DIR: DIR/REVIEW.md) and print it
   milestones      read-only: with a lane that sets milestone = true, print MILESTONE_WAITING for a goal's
                   milestone waiting on its specs or holds, MILESTONE_OVERTAKEN for an open milestone a
                   stable tag took, with the version to rename it to and the `gh api` rename,
@@ -30,9 +24,6 @@
                   repo's config on its default branch and its shipmill-upgrade issues; the repos of
                   this host's gate jobs, or --repo owner/name (repeatable) and --fleet FILE, with
                   --host adding the gate jobs' back; <id> for one deprecation; --json for one object
-  upgrade         list the config upgrades this repo hasn't decided or declined (spec 014); --apply <id>
-                  makes one's edit in the checkout and commits nothing; --propose opens or updates
-                  one shipmill-upgrade issue per pending upgrade, as land.yml runs it after a release
   init            write a starting policy, the calling workflow, and changelog.d/README.md for changelog
                   fragments (--no-fragments: no fragments; --operate: only the operate workflow,
                   adding rollback and each deploy.<env> to the existing policy's [autonomy];
@@ -75,10 +66,6 @@
                   ~/.config/shipmill/user-<app_id>-<login>.json with mode 0600; prints the login
   app-logout      delete a login's stored user token and revoke it (with SHIPMILL_APP_CLIENT_SECRET
                   set), else say where to revoke the App in GitHub's settings; exit 1 unrevoked
-  product         read the product's direction, docs/product.md (spec 024): check its grammar; add,
-                  edit, and retire an item, printing its line, an added one with an id its history
-                  never held; write, replace, or clear a goal's measure line (measure, spec 027);
-                  plans prints the goals' plan rows (spec 112)
   goal-plan       relay the maintainer's answer to a goal's plan issue (spec 107); not a release's plan
                   (`plan`) nor the plan rows (`product plans`)
   spec            open a spec's pull request (spec 053): `spec open docs/specs/NNN-<slug>.md --issue N`
@@ -89,19 +76,12 @@
                   (then --body-file's text), comments the feature verdict holding #N on it, and
                   prints its URL; run again, it finishes what a failed run left; it never files the
                   feature issue
-  downstream      the downstream repositories' tests on a pull request (spec 032): start writes a
-                  check per [downstream] repository on the head and dispatches each one's workflow
-                  as the App; a fork's pull request waits for a person's workflow_dispatch,
-                  pinned with --sha to the head they read; collect finds each run by its
-                  shipmill-id and concludes its check
 
 Exit codes: 0 done (a plan may skip); 1 doctor found a failure, status found a row that needs
 action, factory found a problem or a check that failed to run, app-create or app-install left
-a repo without the App, app-logout deleted a token it couldn't revoke, deprecations found a
-repo relying on a deprecation, product check found a
-broken rule, review check found a malformed REVIEW.md, or downstream start's --sha is no longer
-the pull request's head; 2 bad input or a refused state, such as an edit of a file its check
-refuses, or a repo deprecations can't read.
+a repo without the App, app-logout deleted a token it couldn't revoke, or deprecations found a
+repo relying on a deprecation; 2 bad input or a refused state, such as an edit of a file its
+check refuses, or a repo deprecations can't read.
 """
 
 import argparse
@@ -129,42 +109,15 @@ from shipmill import (
     cli_command,
     deprecations,
     deprecations_report,
-    fragments,
-    merge_checks,
     model,
     operations,
-    plugin_clean,
-    product,
     refused,
-    review,
     script_commands,
     status,
 )
 from shipmill.agents import (
     AgentsConfig,
-    ProductConfig,
-    WriteAs,
     app_id_of,
-    gh_identity_of,
-    identity_choices,
-)
-from shipmill.app import (
-    CACHE,
-    Api,
-    Narrowing,
-    Openssl,
-    Signer,
-    UrllibApi,
-    app_login,
-    app_token,
-    availability,
-    cache_outside,
-    check_key,
-    credential,
-    default_key,
-    product_cache,
-    product_token,
-    session_key,
 )
 from shipmill.app_create import (
     FLOW_SECONDS,
@@ -183,11 +136,8 @@ from shipmill.app_create import (
 )
 from shipmill.app_install import WAIT_SECONDS, guide
 from shipmill.app_install import check as app_install_check
-from shipmill.app_login import UrllibWeb, UserLogin, Web, remove_login, store_login
-from shipmill.autonomy import Autonomy, AutonomyPolicy, Stage, StageKind
 from shipmill.commands import entry
-from shipmill.config import CONFIG_PATH, Table, config_path
-from shipmill.config import read as read_config
+from shipmill.config import CONFIG_PATH, config_path
 from shipmill.doctor import (
     CALLER,
     DOWNSTREAM_CALLER,
@@ -203,41 +153,31 @@ from shipmill.doctor import (
     session_app_on_host,
     trust_on_host,
 )
+from shipmill.domain.gate.app_identity import default_key, session_key
+from shipmill.domain.gate.app_tokens import product_cache
 from shipmill.domain.gate.credential import KEY_FLAG, TOKEN_FLAG, ClaudeAuth, Token, TokenSource
 from shipmill.domain.grammar import RepoName
-from shipmill.downstream import (
-    AppDispatcher,
-    AppRuns,
-    GhLibrary,
-    GhReader,
-    HeadMoved,
-    Library,
-    Reader,
-    app_on_host,
-    collect,
-    dispatched_sha,
-    key_problem,
-    start,
-)
+from shipmill.domain.release.caller import ENVIRONMENT as LAND_ENVIRONMENT
 from shipmill.errors import ReleaseError
 from shipmill.forge import gh_call
+from shipmill.forge.app_api import Api, UrllibApi
+from shipmill.forge.app_installation import app_login
+from shipmill.forge.branch_rules import GhRules
 from shipmill.forge.command import run_command
+from shipmill.forge.downstream_app import app_on_host
+from shipmill.forge.downstream_setup import GhReader, Reader
 from shipmill.forge.gh_call import Execute
-from shipmill.forge.gh_product import coordinator
 from shipmill.forge.writer import (
     AppReach,
-    Folder,
     as_app,
-    owners_choice,
 )
 from shipmill.forge.writer import Writer as ForgeWriter
 from shipmill.github import (
-    UPGRADE_LABEL,
     GhCli,
     GitHub,
     WriteThrough,
 )
-from shipmill.hooks import HookTest, run_hook, self_test
+from shipmill.host.app_key import Openssl, Signer, check_key
 from shipmill.host.claude import (
     absolute,
     inspect,
@@ -247,9 +187,11 @@ from shipmill.host.claude import (
     read_token,
     token_source,
 )
+from shipmill.host.disk import mounts
 from shipmill.host.gate_checkout import GitCheckout, check_origin
 from shipmill.host.git import Git, state_dir
-from shipmill.host.origin_head import state_folder
+from shipmill.host.hook_test import HookTest, run_hook, self_test
+from shipmill.host.origin_head import kept_folder, state_folder
 from shipmill.host.sandbox import EXPERIMENTAL as SANDBOX_EXPERIMENTAL
 from shipmill.init import RunsOn, init, init_caller, init_downstream, init_operate
 from shipmill.item_rules import RulesFailed
@@ -268,8 +210,6 @@ from shipmill.land import (
 )
 from shipmill.land_job import LOCAL_LAND
 from shipmill.land_job import REFRESH as LOCAL_LAND_REFRESH
-from shipmill.landing import ENVIRONMENT as LAND_ENVIRONMENT
-from shipmill.landing import GhRules, RulesReader
 from shipmill.launchd import (
     CHECK_EVERY_FLAG,
     DEFAULT_CHECK_EVERY,
@@ -288,7 +228,6 @@ from shipmill.leaks import (
     LeakRefused,
     account_home,
 )
-from shipmill.lineedit import LineText
 from shipmill.operate import (
     Http,
     RollbackNotStarted,
@@ -300,26 +239,15 @@ from shipmill.operate import (
     summary,
 )
 from shipmill.ops.checkout import refresh
-from shipmill.ops.upgrade_issue import propose as propose_upgrades
+from shipmill.ops.required_contexts import RulesReader
 from shipmill.planner import Actor, Event, Hotfix, Planner, Proposal
-from shipmill.plugin import (
-    Runner,
-)
 from shipmill.policy import Lane, Policy
-from shipmill.product import DIRECTION, GitRef, GoalEnd, Horizon, Inherited, ItemId, Measure, Section, Serves
-from shipmill.product import check as check_product
-from shipmill.product import read as read_product
-from shipmill.product_home import HomeReach, inherited
 from shipmill.propose import close_released, propose, run_url
 from shipmill.roles import LoginReader
-from shipmill.ruleset import ruleset as branch_ruleset
-from shipmill.stamp import notes, sync
-from shipmill.store import files
 from shipmill.store.answers import StoredReads
 from shipmill.store.cache import Cache, Mode, NoReads
 from shipmill.store.gate_job import gate_cli_of
 from shipmill.store.gates import NEEDS_SANDBOX, job_credential
-from shipmill.upgrades import UpgradeId, apply, find, offers, pending
 from shipmill.version import Version
 
 
@@ -370,12 +298,6 @@ def _parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
 
     sub.add_parser("settle-minutes", help="print the longest quiet_minutes in the policy, 0 when its mode is off")
-
-    sub.add_parser(
-        "ruleset",
-        help="print a branch ruleset that protects the default branch and lets the App land, for"
-        " `gh api -X POST repos/<repo>/rulesets --input -`",
-    )
 
     p = sub.add_parser(
         "plan",
@@ -449,13 +371,6 @@ def _parser() -> argparse.ArgumentParser:
     p = sub.add_parser("cleanup", help="delete a release commit's work branch")
     p.add_argument("--version", required=True, type=Version.parse)
 
-    p = sub.add_parser("sync", help="bring a stable release made off main into the checkout of main")
-    p.add_argument("--version", required=True, type=Version.parse)
-    p.add_argument("--date", type=dt.date.fromisoformat, help="YYYY-MM-DD (default: today, UTC)")
-
-    p = sub.add_parser("notes", help="print a release's notes, from its tag")
-    p.add_argument("--version", required=True, type=Version.parse)
-
     p = sub.add_parser("operate", help="check environment health, promote after the bake")
     p.add_argument("--dry-run", action="store_true", help="report what it would do; write and start nothing")
     approving = p.add_mutually_exclusive_group()
@@ -488,52 +403,6 @@ def _parser() -> argparse.ArgumentParser:
     )
 
     p = sub.add_parser(
-        "merge-checks",
-        help="print the checks a merge to the default branch waits for and what each proves: tests, a type check,"
-        " a lint, or only a build (spec 080)",
-    )
-    p.add_argument("--repo", type=Path, default=argparse.SUPPRESS, help="the repository checkout (default: .)")
-    p.add_argument(
-        "--land",
-        metavar="LEVEL",
-        help="judge the checks as if [autonomy] land were LEVEL: observe, propose, or act (default: the configured"
-        " level, never the one a hold lowers it to)",
-    )
-    p.add_argument("--json", action="store_true", help="print the reading as one JSON object")
-
-    p = sub.add_parser("review", help="check, show, or edit REVIEW.md, the review rubric (spec 024)")
-    reviews = p.add_subparsers(dest="review_command", required=True)
-    for name, about in (
-        ("check", "exit 1 naming the file, line, and rule when a REVIEW.md's structured sections break"),
-        ("show", "print the rubric that applies to the changed files: the root's and their directories' merged"),
-        ("add-rule", "append `- I-n: <text>` to Important, n one above any id the file's history held"),
-        ("protect", "append a Protected areas item, ``- `<glob>`: <why>``; refuses a glob already listed"),
-        ("set-cap", "set Nits' `cap: N` line, the most nits a review raises"),
-        ("retire", "remove an Important rule by its id (I-n) or a Protected areas item by its glob"),
-    ):
-        q = reviews.add_parser(name, help=about)
-        q.add_argument("--repo", type=Path, default=argparse.SUPPRESS, help="the repository checkout (default: .)")
-        if name == "show":
-            q.add_argument("--path", action="append", default=[], metavar="FILE", help="a changed file (repeatable)")
-            q.add_argument("--json", action="store_true", help="print the rubric as JSON")
-        if name in ("check", "show"):
-            continue
-        q.add_argument(
-            "--dir",
-            metavar="DIR",
-            help="edit DIR/REVIEW.md instead of the root's, creating it with only the touched section",
-        )
-        if name == "add-rule":
-            q.add_argument("text", help="the rule, one line")
-        elif name == "protect":
-            q.add_argument("glob", help="the path pattern, such as src/shipmill/land.py or skills/**")
-            q.add_argument("--why", required=True, help="why a change to it needs the maintainer, one line")
-        elif name == "set-cap":
-            q.add_argument("cap", type=int, metavar="N", help="the cap, a whole number from 0")
-        else:
-            q.add_argument("target", metavar="I-n|GLOB", help="the rule's id or the protected glob")
-
-    p = sub.add_parser(
         "milestones",
         help=(
             "print the milestones a lane with milestone = true waits on, a stable tag overtook or shipped,"
@@ -559,22 +428,6 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--fleet", type=Path, metavar="FILE", help="github-ship-watch's fleet file: the repos to read")
     p.add_argument("--host", action="store_true", help="read this host's gate jobs' repos too, with --repo or --fleet")
     p.add_argument("--json", action="store_true", help="print the report as one JSON object")
-
-    p = sub.add_parser("upgrade", help=f"list the config upgrades {CONFIG_PATH} hasn't decided (spec 014)")
-    acts = p.add_mutually_exclusive_group()
-    acts.add_argument(
-        "--apply",
-        metavar="ID",
-        help="make the upgrade's edit in the checkout: the config line and its files; no commit",
-    )
-    acts.add_argument(
-        "--propose",
-        action="store_true",
-        help="open or update one shipmill-upgrade issue per pending upgrade (none under observe), taking"
-        " shipmill-upgrade-later off one whose upgrade is newer than its marker's version, and close the issue"
-        " of each upgrade the config decided",
-    )
-    p.add_argument("--json", action="store_true", help="print the result as JSON")
 
     p = sub.add_parser("init", help=f"write {CONFIG_PATH} and {CALLER}")
     p.add_argument("--ci", default="ci.yml", help="the CI workflow a release commit must pass (default: ci.yml)")
@@ -616,80 +469,9 @@ def _parser() -> argparse.ArgumentParser:
         ' such as \'["self-hosted", "linux"]\' (default: ubuntu-latest)',
     )
 
-    p = sub.add_parser(
-        "app-token",
-        help=(
-            "print an installation token of a GitHub App, limited to one repo; cached in the checkout, "
-            "else in $XDG_CACHE_HOME/shipmill/<owner>/<repo>/ (default ~/.cache)"
-        ),
-    )
-    p.add_argument(
-        "slug", metavar="owner/name", nargs="?", help="the GitHub repo the token is limited to; --repo is its checkout"
-    )
-    p.add_argument("--app-id", type=int, help="the App's id, as [agents] app_id names it; needed but with --check")
-    p.add_argument(
-        "--app-key",
-        type=Path,
-        help="the App's private key (default: $SHIPMILL_APP_KEY when set, else ~/.config/shipmill/app-<app_id>.pem)",
-    )
-    p.add_argument(
-        "--check",
-        action="store_true",
-        help=(
-            "say whether the App is available to this session, as the delivery hook tests it, and nothing more: "
-            "exit 0 with [agents] app_id set and a non-empty SHIPMILL_APP_KEY or a key file at "
-            "~/.config/shipmill/app-<app_id>.pem, else exit 2 naming why; mints, prints, and reads no token or "
-            "key (spec 033)"
-        ),
-    )
-    p.add_argument(
-        "--git-credential",
-        metavar="OPERATION",
-        help=(
-            "answer git's credential protocol on stdin: get prints username=x-access-token and the token "
-            "as password for https://github.com; store, erase, and other operations print nothing"
-        ),
-    )
-    p.add_argument(
-        "--permission",
-        action="append",
-        metavar="NAME=ACCESS",
-        help=(
-            "repeatable: ask for this permission alone instead of a session's whole table, such as "
-            "contents=write; each NAME is one the App's table has, at read or write but no more than the table's "
-            "access (metadata read comes with every token); the token is cached apart in "
-            "app-token-<permissions>.json; with --git-credential too, never with --check or --product (D-90)"
-        ),
-    )
-    p.add_argument(
-        "--product",
-        action="store_true",
-        help=(
-            "in the product's home repo: the coordinator's token over every repo [product] repos lists under "
-            "owner (owner/name must be listed), with contents read, issues write, pull requests read, and "
-            "metadata read, cached in app-token-product-<owner>.json (spec 038, D-47)"
-        ),
-    )
-
     for group in script_commands.COMMANDS:  # spec 148: main hands both to script_commands before parsing
         p = sub.add_parser(group, add_help=False, help=script_commands.HELP[group])
         p.add_argument("words", nargs=argparse.REMAINDER)
-
-    p = sub.add_parser(
-        "plugin-clean",
-        help=(
-            "list the project- and local-scope installs of shipmill@shipmill that shadow the user install;"
-            " with --apply, remove them (spec 039)"
-        ),
-    )
-    p.add_argument(
-        "--apply",
-        action="store_true",
-        help=(
-            "uninstall each in its folder, restoring the folder's .claude/settings.json and settings.local.json;"
-            " only from a terminal, and only with a user-scope install on the host"
-        ),
-    )
 
     p = sub.add_parser("app-create", help="create the gate's GitHub App in one click (spec 006)")
     p.add_argument(
@@ -722,134 +504,6 @@ def _parser() -> argparse.ArgumentParser:
         ),
     )
     p.add_argument("--json", action="store_true", help="print the result as one JSON object")
-
-    p = sub.add_parser(
-        "app-login",
-        help=(
-            "let [agents] app_id's GitHub App write as you: GitHub's device flow, your user access token stored "
-            "in ~/.config/shipmill/user-<app_id>-<login>.json with mode 0600 (spec 051)"
-        ),
-    )
-    p.add_argument(
-        "--app-key",
-        type=Path,
-        help="the App's private key (default: $SHIPMILL_APP_KEY when set, else ~/.config/shipmill/app-<app_id>.pem)",
-    )
-
-    p = sub.add_parser(
-        "app-logout",
-        help=(
-            "delete a login's stored user token and revoke it when SHIPMILL_APP_CLIENT_SECRET is set; else say "
-            "where to revoke the App in GitHub's settings (spec 051)"
-        ),
-    )
-    p.add_argument("login", help="the GitHub login app-login stored, such as octocat")
-
-    p = sub.add_parser("product", help=f"read or edit the product's direction, {DIRECTION} (spec 024)")
-    acting = p.add_subparsers(dest="product", required=True)
-    checking = acting.add_parser("check", help=f"exit 1 naming the file, line, and rule {DIRECTION} breaks")
-    checking.add_argument(
-        "--ref",
-        help=f"read {DIRECTION} and its moved sections' files as committed at this git ref, not the working tree "
-        "(spec 034); exit 2 when git can't resolve it",
-    )
-    adding = acting.add_parser(
-        "add", help="append an item with the next id, one above any the direction's history held; print it"
-    )
-    adding.add_argument("section", choices=[s.option for s in Section if s.prefix is not None])
-    adding.add_argument("text", help="the item's text, one line")
-    editing = acting.add_parser("edit", help="rewrite one item's text; its id stays")
-    editing.add_argument("id", help="the item's id, such as G-3")
-    editing.add_argument("text", help="the item's new text, one line")
-    retiring = acting.add_parser("retire", help="remove one item; its id is never handed out again")
-    retiring.add_argument("id", help="the item's id, such as G-3")
-    measuring = acting.add_parser(
-        "measure", help="write or replace a goal's measure line, or remove it with --clear (spec 027); print it"
-    )
-    measuring.add_argument("id", help="the goal's id, such as G-3")
-    measured = measuring.add_mutually_exclusive_group(required=True)
-    measured.add_argument("measure", nargs="?", help='"<metric> <comparison> <target>", such as "human_touch <= 20%%"')
-    measured.add_argument("--clear", action="store_true", help="remove the goal's measure line")
-    goaling = acting.add_parser(
-        "goal",
-        help="rewrite a goal as `<outcome>. Check: <check>. By: <horizon>`, keeping its outcome (spec 105); print it",
-    )
-    goaling.add_argument("id", help="the goal's id, such as G-3")
-    goaling.add_argument("--check", required=True, help="what shows the goal is met, one line")
-    goaling.add_argument("--by", required=True, help="the horizon: a date, YYYY-MM-DD, or a release, X.Y.Z")
-    holding = acting.add_parser(
-        "held",
-        help="rewrite a goal as a standing measure, `Held: <statement>. Threshold: <threshold>. Source: <source>`, "
-        "keeping its statement and measure line (spec 105); print it",
-    )
-    holding.add_argument("id", help="the goal's id, such as G-3")
-    holding.add_argument("--threshold", required=True, help="the level it is held at, one line")
-    holding.add_argument("--source", required=True, help="where its value is read, one line")
-    serving = acting.add_parser(
-        "serves",
-        help="in a component, write or replace the line naming the product goals a goal serves, or remove it with "
-        "--clear (spec 071); print it",
-    )
-    serving.add_argument("id", help="the component goal's id, such as G-3")
-    served = serving.add_mutually_exclusive_group(required=True)
-    served.add_argument(
-        "goals", nargs="*", default=[], help="the ids of the product home's goals it serves, such as G-2"
-    )
-    served.add_argument("--clear", action="store_true", help="remove the goal's serves line")
-    meeting = acting.add_parser(
-        "met", help="record a goal of kind goal as met: append `. Met: <date>` to its text (spec 106); print it"
-    )
-    meeting.add_argument("id", help="the goal's id, such as G-3")
-    meeting.add_argument("--on", metavar="YYYY-MM-DD", help="the date it was met (default: today in UTC)")
-    dropping = acting.add_parser(
-        "drop",
-        help="record a goal of kind goal as dropped: append `. Dropped: <today>: <reason>` to its text (spec 106); "
-        "print it",
-    )
-    dropping.add_argument("id", help="the goal's id, such as G-3")
-    dropping.add_argument("--reason", required=True, help="why it was dropped, one line")
-    checking.add_argument(
-        "--local",
-        action="store_true",
-        help=f"read only this checkout's {DIRECTION}, never the product home's (spec 071)",
-    )
-    for each in (
-        checking,
-        adding,
-        editing,
-        retiring,
-        measuring,
-        goaling,
-        holding,
-        serving,
-        meeting,
-        dropping,
-    ):  # also after it: `product check --repo DIR`
-        each.add_argument("--repo", type=Path, default=argparse.SUPPRESS, help="the repository checkout (default: .)")
-
-    p = sub.add_parser("downstream", help="run the downstream repositories' tests on a pull request (spec 032)")
-    acting = p.add_subparsers(dest="downstream", required=True)
-    q = acting.add_parser(
-        "start", help="write a check per downstream on the pull request's head and dispatch each one's workflow"
-    )
-    q.add_argument("--repo", type=Path, default=argparse.SUPPRESS, help="the repository checkout (default: .)")
-    q.add_argument("--pr", required=True, type=int, help="the library's pull request")
-    q.add_argument("--app-key", required=True, type=Path, help="the private key of the App in [downstream] app_id")
-    q.add_argument(
-        "--actor",
-        help="who started a workflow_dispatch run ($GITHUB_TRIGGERING_ACTOR); omitted on pull_request_target",
-    )
-    q.add_argument(
-        "--sha",
-        help="with --actor: the full head SHA the person read; start refuses any other head with exit 1",
-    )
-    q = acting.add_parser(
-        "collect", help="read each downstream run start dispatched back into its check, once it ends or times out"
-    )
-    q.add_argument("--repo", type=Path, default=argparse.SUPPRESS, help="the repository checkout (default: .)")
-    q.add_argument("--pr", required=True, type=int, help="the library's pull request")
-    q.add_argument("--head", required=True, help="the full head SHA start wrote the checks on")
-    q.add_argument("--app-key", required=True, type=Path, help="the private key of the App in [downstream] app_id")
 
     p = sub.add_parser("launchd", help="run the gate for a dedicated checkout every few minutes (macOS)")
     p.add_argument("slug", metavar="owner/name", help="the GitHub repo; --repo is its gate checkout")
@@ -915,11 +569,8 @@ def main(
     state: Execute | None = None,
     environ: Mapping[str, str] | None = None,
     home: Path | None = None,
-    library: Library | None = None,
     downstream_reader: Reader | None = None,
     login: LoginReader | None = None,
-    claude: Runner | None = None,
-    web: Web | None = None,
     deprecation_reads: deprecations_report.Reads | None = None,
     today: dt.date | None = None,
     now: dt.datetime | None = None,
@@ -930,12 +581,9 @@ def main(
     """github stands in for gh, http for the health checks, api for GitHub's REST API,
     signer for openssl, stdin for git's credential request, state for watch_state.py (and
     doctor's AGENT_AS_PERSON read), environ for this process's env, home for the user's home,
-    library for the library's repository
-    `downstream start` and `collect` write checks on, downstream_reader for
+    downstream_reader for
     what doctor reads of the secrets and the downstream workflows, login for the
-    host's gh login, claude for the `claude plugin` and `gh api` commands
-    plugin-clean runs, web for github.com's device flow and the token revoke app-login and
-    app-logout send (spec 051), deprecation_reads for what `deprecations` reads of each repo and
+    host's gh login, deprecation_reads for what `deprecations` reads of each repo and
     today for the date its report names (spec 047), now for the moment a command reads
     the clock at, rules_reader for the branch rules doctor's landing row reads (spec 054), git_env
     for the variables `queue`'s refusal runs its checkout's git with over this process's
@@ -958,17 +606,8 @@ def main(
     # S-081-16: the private file's home is the account's, never $HOME, which a session can set
     private_home = home if home is not None else account_home()
 
-    if args.command == "plugin-clean":  # needs no --repo and no config (spec 039)
-        where = stdin or sys.stdin
-        return plugin_clean.clean(claude or run_command, user_home, args.apply, where.isatty(), print)
-    if args.command == "app-token":
-        return _app_token(root, args, api or UrllibApi(), signer or Openssl(), stdin or sys.stdin, env, user_home)
     if args.command == "app-install":
         return _app_install(root, args, api or UrllibApi(), signer or Openssl())
-    if args.command == "app-login":
-        return _user_login(root, args, api or UrllibApi(), web or UrllibWeb(), signer or Openssl(), env, user_home)
-    if args.command == "app-logout":
-        return _user_logout(root, args, web or UrllibWeb(), env, user_home)
     if args.command == "app-create":
         ask = input if sys.stdin.isatty() and not args.owner else None
         return _app_create(root, args, api or UrllibApi(), signer or Openssl(), ask=ask)
@@ -977,19 +616,6 @@ def main(
     if args.command == "deprecations":  # reads GitHub only, never the checkout's config (spec 047)
         reads = deprecation_reads or deprecations_report.GhReads(state or _run_gh)
         return _deprecations(args, reads, user_home, today or dt.datetime.now(dt.UTC).date())
-    if args.command == "upgrade":
-        written = _write_through(root, _settle_login(env, user_home, signer or Openssl(), api or UrllibApi()))
-        return _upgrade(root, args, github or GhCli(root, through=written))
-    if args.command == "product":
-        return _product(root, args, HomeReach(api or UrllibApi(), signer or Openssl(), env, user_home))
-    if args.command == "review":
-        return _review(root, args)
-    if args.command == "merge-checks":
-        return _merge_checks(root, args, rules_reader or (GhRules(root) if shutil.which("gh") is not None else None))
-    if args.command == "downstream":
-        if args.downstream == "collect":
-            return _downstream_collect(root, args, library or GhLibrary(root), api or UrllibApi(), signer or Openssl())
-        return _downstream_start(root, args, library or GhLibrary(root), api or UrllibApi(), signer or Openssl())
     if args.command == "init":
         # checked before any write, on every path (spec 015)
         runs_on = None if args.runs_on is None else RunsOn.parse(args.runs_on)
@@ -1110,7 +736,7 @@ def main(
     policy = Policy.load(config_path(root))
 
     def hub() -> GitHub:
-        """gh, built only by the commands that read GitHub, so settle-minutes, sync, notes, and
+        """gh, built only by the commands that read GitHub, so settle-minutes and
         cleanup run on a host without it (#1000)"""
         if github is not None:
             return github
@@ -1124,8 +750,6 @@ def main(
     today = dt.datetime.now(dt.UTC).date()
     if args.command == "settle-minutes":
         print(policy.settle_minutes)
-    elif args.command == "ruleset":
-        print(json.dumps(branch_ruleset(policy, root), indent=2))
     elif args.command == "plan":
         event = Event(args.event or env.get("GITHUB_EVENT_NAME") or Event.MANUAL.value)
         lane = Lane(args.lane) if args.lane else None
@@ -1203,13 +827,6 @@ def main(
             return 1
     elif args.command == "cleanup":
         print("deleted the work branch" if cleanup(git, args.version) else "no work branch to delete")
-    elif args.command == "sync":
-        released = git.show(args.version.tag, policy.changelog)
-        if released is None:
-            raise ReleaseError(f"no {policy.changelog} at {args.version.tag}")
-        newest = all(t.version <= args.version for t in git.tags() if t.version.is_stable)
-        for changed in sync(git, policy, args.version, released, args.date or today, newest):
-            print(f"synced {changed}")
     elif args.command == "operate":
         operated = hub()  # before git reads the tags: no gh fails first, with the fix
         dispatcher = _app_gh(root, env, policy.changelog, DISPATCH_TOKEN, user_home)
@@ -1233,14 +850,6 @@ def main(
                 out.write(report)
         if not_started is not None:
             raise not_started
-    elif args.command == "notes":
-        text = git.show(args.version.tag, policy.changelog)
-        if text is None:
-            raise ReleaseError(f"no {policy.changelog} at {args.version.tag}")
-        stable = [t.version for t in git.tags() if t.version.is_stable and t.version < args.version]
-        pending = [] if args.version.is_stable else fragments.at_revision(git, policy, args.version.tag)
-        since = max(stable) if stable else None
-        sys.stdout.write(notes(policy, text, args.version, since, fragments.entries(pending)))
     return 0
 
 
@@ -1313,127 +922,6 @@ SWITCH_TIMEOUT = 120.0
 def _switch_run(cmd: list[str], cwd: Path) -> str:
     """run_command with SWITCH_TIMEOUT: a hung read or probe fails like any other (#2497)"""
     return run_command(cmd, cwd, timeout=SWITCH_TIMEOUT)
-
-
-def _cache(root: Path, repo: str, environ: Mapping[str, str], home: Path) -> Path:
-    """Spec 004's cache in a checkout's state folder; spec 012's under XDG_CACHE_HOME with none"""
-    if not root.is_dir():
-        raise ReleaseError(f"--repo {root} is not a folder")
-    git = Git(root)
-    if git.ok("rev-parse", "--git-common-dir"):
-        return state_dir(git) / CACHE
-    return cache_outside(repo, environ, home)
-
-
-def _app_token(
-    root: Path,
-    args: argparse.Namespace,
-    api: Api,
-    signer: Signer,
-    stdin: TextIO,
-    environ: Mapping[str, str],
-    home: Path,
-) -> int:
-    """Specs 004 and 012, Tokens. Never falls back to the host's gh login (D-14): any failure exits 2"""
-    if args.check:
-        return _app_check(root, args, environ, home)
-    if args.slug is None or args.app_id is None:
-        raise ReleaseError("app-token needs owner/name and --app-id, or --check alone")
-    app_id: int = args.app_id
-    if app_id < 1:
-        raise ReleaseError(f"--app-id must be 1 or more, got {app_id}")
-    key: Path = args.app_key if args.app_key is not None else session_key(app_id, environ, home)
-    if args.product:
-        if args.permission is not None:
-            raise ReleaseError(
-                "--permission narrows a token limited to one repo, never --product's, "
-                "whose permissions are fixed (D-90)"
-            )
-        if args.git_credential is not None:
-            raise ReleaseError(
-                "--product's token never goes to git: the coordinator's pushes reach only the home repo, "
-                "through the session's own token (D-47)"
-            )
-        top, _, repos = coordinator(root, args.slug, f"app-token {args.slug} --product")
-        configured = app_id_of(top)
-        if configured != app_id:
-            raise ReleaseError(
-                f"--app-id {app_id} isn't the App the product's token comes from, [agents] app_id {configured}"
-            )
-        cache = state_dir(Git(top)) / product_cache(args.slug.partition("/")[0])
-        print(product_token(cache, repos, app_id, key, dt.datetime.now(dt.UTC), signer, api))
-        return 0
-    narrowing = None if args.permission is None else Narrowing.parse(tuple(args.permission))
-    cache = _cache(root, args.slug, environ, home)
-    _component_token(root, args.slug)
-
-    def token() -> str:
-        return app_token(cache, args.slug, app_id, key, dt.datetime.now(dt.UTC), signer, api, narrowing)
-
-    if args.git_credential is None:
-        print(token())
-        return 0
-    sys.stdout.write(credential(args.git_credential, stdin.read(), token))
-    return 0
-
-
-def _app_check(root: Path, args: argparse.Namespace, environ: Mapping[str, str], home: Path) -> int:
-    """S-033-16: whether the App is available to the session, by the delivery hook's test: the
-    checkout's [agents] app_id, then a non-empty SHIPMILL_APP_KEY or a key file at the default
-    path. One line either way; exit 2 (ReleaseError) when it isn't. Without app_id (S-082-6):
-    exit 0 for [agents] identity = "host", the owner's choice for "none", and the three choices
-    when nothing is chosen. It reads the config and git's origin and stats one path: no token,
-    no network, no key's bytes"""
-    passed = {
-        "owner/name": args.slug,
-        "--app-id": args.app_id,
-        "--app-key": args.app_key,
-        "--git-credential": args.git_credential,
-        "--permission": args.permission,
-        "--product": args.product or None,
-    }
-    given = [flag for flag, value in passed.items() if value is not None]
-    if given:
-        raise ReleaseError(f"app-token --check takes no {', '.join(given)}: it reads [agents] app_id from the checkout")
-    if not root.is_dir():
-        raise ReleaseError(f"--repo {root} is not a folder")
-    git = Git(root)
-    top = Path(git.run("rev-parse", "--show-toplevel").strip()) if git.ok("rev-parse", "--show-toplevel") else None
-    top = top or Folder.of(root).top or root
-    identity = gh_identity_of(top)
-    app_id = identity.app_id
-    if app_id is None:  # S-082-6: the repo's recorded choice, else the three choices
-        if identity.identity is WriteAs.HOST:
-            print(f'writes here go as the host\'s gh login: {top / CONFIG_PATH} sets [agents] identity = "host"')
-            return 0
-        repo = Folder(root, top, git.ok("rev-parse", "--show-toplevel")).named()
-        if identity.identity is WriteAs.NONE:
-            raise owners_choice(repo)
-        lines = [f"the App isn't available here: no [agents] app_id in {top / CONFIG_PATH}", *identity_choices(repo)]
-        raise ReleaseError("\n".join(lines))
-    found = availability(app_id, environ, home)
-    if not found.available:
-        raise ReleaseError(found.reason)
-    print(found.reason)
-    return 0
-
-
-def _component_token(root: Path, repo: str) -> None:
-    """S-065-7: a checkout whose config sets [product] home gets a token only for its origin
-    repo (D-84). Outside a checkout there is no config, so nothing to refuse; a checkout git
-    can't read still has its config, as `shipmill gh` reads it"""
-    git = Git(root)
-    readable = git.ok("rev-parse", "--show-toplevel")
-    top = Path(git.run("rev-parse", "--show-toplevel").strip()) if readable else Folder.of(root).top
-    product = None if top is None else ProductConfig.load(top)
-    if top is None or product is None or not product.component:
-        return
-    if not readable:
-        raise ReleaseError(
-            f"git can't read the checkout at {top}, a component of {product.home}, so its origin repo "
-            f"can't be told; `git -C {top} status` names why"
-        )
-    product.refuse_outside(repo, _origin_repo(top), f"app-token {repo}")
 
 
 @dataclass(frozen=True, slots=True)
@@ -1519,10 +1007,13 @@ def _follow(
 ) -> operations.Done:
     """`operations.settle` on the item cache of the clone root is in; then
     S-158-37's listing drops of a hand-run route, unlisted and texts (`store.cache.Cache.unlist`)"""
-    folder = files.state_folder(root) if done.touched or done.wrote or unlisted or texts else None
-    if folder is None:
+    if not (done.touched or done.wrote or unlisted or texts):
         return done
+    folder: Path | None = None
     try:  # #2934: the writes went through, so a cache that fails here is said, never their result
+        folder = kept_folder(root)
+        if folder is None:
+            return done
         found: list[str | None] = []
 
         def bot() -> str | None:
@@ -1530,7 +1021,7 @@ def _follow(
                 found.append(login(root, cache))
             return found[0]
 
-        cache = Cache(folder, NoReads(), login=bot)
+        cache = Cache(folder, NoReads(), listed_mounts=mounts(), login=bot)
         try:
             if cache.mode is not Mode.WRITE:
                 return done
@@ -1542,8 +1033,9 @@ def _follow(
             cache.close()
     except (ReleaseError, sqlite3.Error, OSError) as error:
         written = ", ".join(str(ref) for ref in done.touched) or ", ".join(unlisted)
+        where = folder or "its state folder"
         print(
-            f"shipmill: {operation} wrote on {written}, but the item cache in {folder} couldn't follow the writes "
+            f"shipmill: {operation} wrote on {written}, but the item cache in {where} couldn't follow the writes "
             f"({error}); their rows age out by a reader's max_age (S-158-12)",
             file=sys.stderr,
         )
@@ -1704,53 +1196,6 @@ def _milestones(root: Path, args: argparse.Namespace, github: GitHub | None) -> 
     return 0
 
 
-def _downstream_start(root: Path, args: argparse.Namespace, library: Library, api: Api, signer: Signer) -> int:
-    """Spec 032: `downstream start`, run by the reusable downstream.yml on the default branch's
-    checkout, never the pull request's"""
-    if args.pr < 1:
-        raise ReleaseError(f"--pr is a pull request's number, got {args.pr}")
-    actor: str | None = args.actor
-    if actor is not None and not actor.strip():
-        raise ReleaseError("--actor names who started the run; omit it on pull_request_target")
-    # a person's start is pinned to the head they read (S-032-19); pull_request_target needs none
-    pinned = dispatched_sha(args.sha) if actor is not None or args.sha is not None else None
-    config = Policy.load(config_path(root)).downstream
-    if config is None:
-        raise ReleaseError(f"{CONFIG_PATH} has no [downstream] section, so no downstream repository to test")
-
-    def clock() -> dt.datetime:
-        return dt.datetime.now(dt.UTC)
-
-    dispatcher = AppDispatcher(config.app_id, args.app_key, signer, api, clock)
-    key = key_problem(config.app_id, args.app_key, signer, api, clock)
-    try:
-        lines = start(config, library, dispatcher, key, args.pr, actor, _doctor_repo(root), clock, pinned)
-    except HeadMoved as exc:
-        print(f"shipmill: {exc}", file=sys.stderr)
-        return 1
-    for line in lines:
-        print(line)
-    return 0
-
-
-def _downstream_collect(root: Path, args: argparse.Namespace, library: Library, api: Api, signer: Signer) -> int:
-    """Spec 032: `downstream collect`, run by the reusable downstream.yml on the default
-    branch's checkout once start has dispatched the downstream runs"""
-    if args.pr < 1:
-        raise ReleaseError(f"--pr is a pull request's number, got {args.pr}")
-    config = Policy.load(config_path(root)).downstream
-    if config is None:
-        raise ReleaseError(f"{CONFIG_PATH} has no [downstream] section, so no downstream run to collect")
-
-    def clock() -> dt.datetime:
-        return dt.datetime.now(dt.UTC)
-
-    runs = AppRuns(config.app_id, args.app_key, signer, api, clock)
-    for line in collect(config, library, runs, args.pr, args.head, clock, time.sleep):
-        print(line, flush=True)
-    return 0
-
-
 def _doctor_repo(root: Path) -> str | None:
     """The repo doctor reads the plugin's installs for: the origin's, or None without a GitHub
     origin, which doctor's remote check reports"""
@@ -1891,88 +1336,6 @@ def _app_install_check(
         print(json.dumps(checked.record() | {"refused": refused.records(refused.in_checkout(root))}, indent=2))
     return 0 if checked.reads else 1
 
-
-def _login_app_id(root: Path, command: str) -> int:
-    """The App app-login and app-logout act for, `[agents] app_id`; exit 2 without it"""
-    app_id = app_id_of(root)
-    if app_id is None:
-        raise ReleaseError(f"{command} needs [agents] app_id in {root / CONFIG_PATH}: it names the App you authorize")
-    return app_id
-
-
-def _user_login(
-    root: Path,
-    args: argparse.Namespace,
-    api: Api,
-    web: Web,
-    signer: Signer,
-    environ: Mapping[str, str],
-    home: Path,
-    clock: Callable[[], dt.datetime] = lambda: dt.datetime.now(dt.UTC),
-    sleep: Callable[[float], None] = time.sleep,
-) -> int:
-    """S-051-5: the device flow's code on stderr, the stored login on stdout; no token reaches either"""
-    app_id = _login_app_id(root, "app-login")
-    key = args.app_key if args.app_key is not None else session_key(app_id, environ, home)
-
-    def say(line: str) -> None:
-        print(line, file=sys.stderr, flush=True)
-
-    login, path = store_login(app_id, key, home, api, web, signer, say, clock, sleep)
-    print(f"stored the user access token of `@{login}` for the App {app_id} in {path}")
-    return 0
-
-
-def _user_logout(root: Path, args: argparse.Namespace, web: Web, environ: Mapping[str, str], home: Path) -> int:
-    """S-051-6: exit 0 once the token is deleted and revoked, 1 when deleted but not revoked"""
-    app_id = _login_app_id(root, "app-logout")
-    login = UserLogin.given(args.login)
-
-    def say(line: str) -> None:
-        print(line, file=sys.stderr, flush=True)
-
-    if not remove_login(app_id, login, home, web, environ, say):
-        return 1
-    print(f"deleted and revoked the user access token of `@{login}` for the App {app_id}")
-    return 0
-
-
-def _merge_checks(root: Path, args: argparse.Namespace, reader: RulesReader | None) -> int:
-    """Spec 080: the required checks on the default branch and what each proves, judged at
-    --land or the configured [autonomy] land, never the hold's; exit 0 whatever the reading says,
-    2 for a --land that isn't a level or a config that doesn't load. Reads no [agents] key"""
-    level = None if args.land is None else merge_checks.land_level(args.land)
-    policy = Policy.load(config_path(root))
-    land = level or policy.autonomy.configured(Stage(StageKind.LAND))
-    found = merge_checks.report(root, _known_origin(root), policy.branch, land, reader)
-    if args.json:
-        print(json.dumps(found.record(), indent=2))
-        return 0
-    for verdict, detail in found.lines():
-        print(f"{verdict} {merge_checks.ROW}: {detail}")
-    return 0
-
-
-def _review(root: Path, args: argparse.Namespace) -> int:
-    if args.review_command == "check":
-        problems = review.check(root)
-        for problem in problems:
-            print(problem)
-        return 1 if problems else 0
-    if args.review_command != "show":
-        file = review.review_file(root, args.dir)
-        if args.review_command == "add-rule":
-            edited = review.add_rule(root, file, LineText(args.text))
-        elif args.review_command == "protect":
-            edited = review.protect(root, file, review.Glob(args.glob), LineText(args.why))
-        elif args.review_command == "set-cap":
-            edited = review.set_cap(root, file, args.cap)
-        else:
-            edited = review.retire(root, file, args.target)
-        print(edited.text)  # the line written, or removed
-        return 0
-    rubric = review.show(root, args.path)
-    sys.stdout.write(json.dumps(rubric.to_json(), indent=2) + "\n" if args.json else rubric.render())
     return 0
 
 
@@ -2002,158 +1365,6 @@ def _queue_dropped(argv: Sequence[str], git_env: Mapping[str, str] | None = None
     if repo is None or not PLAIN_SLUG.fullmatch(repo):  # an origin URL's text reaches no message as is
         repo = "owner/name"
     return f"queue is dropped (spec 161): run `{cli_command()} gate {repo} --dry-run --walk`, the gate's own listing"
-
-
-def _upgrade(root: Path, args: argparse.Namespace, github: GitHub) -> int:
-    """List the pending upgrades, apply one (its edit in the checkout, nothing committed), or
-    propose them as issues; the list and the proposals leave out a declined upgrade"""
-    if args.apply is not None:
-        applied = apply(root, find(UpgradeId(args.apply)))
-        upgrade = applied.upgrade
-        if args.json:
-            record = {
-                "id": str(upgrade.id),
-                "config": CONFIG_PATH.as_posix(),
-                "line": "\n".join(applied.lines) if applied.added else None,
-                "lines": list(applied.lines) if applied.added else [],
-                "into": upgrade.target,  # the table the lines went in
-                "removed": upgrade.removes,
-                "dropped": upgrade.table if upgrade.drops else None,
-                "removed_lines": list(applied.removed),  # as the file wrote them
-                "created": [p.as_posix() for p in applied.created],
-                "kept": [p.as_posix() for p in applied.kept],
-                "refused": refused.records(refused.in_checkout(root)),  # S-052-11: as the edit leaves the config
-            }
-            print(json.dumps(record, indent=2))
-            return 0
-        if upgrade.drops:
-            print(f"removed [{upgrade.table}] from {CONFIG_PATH}, these lines:")
-            for line in applied.removed:
-                print(f"  {line}")
-        elif upgrade.removes is not None:
-            print(f"removed {upgrade.removes} from [{upgrade.table}] in {CONFIG_PATH}")
-        if applied.added:
-            for line in applied.lines:
-                print(f"added {line} to [{upgrade.target}] in {CONFIG_PATH}")
-        elif upgrade.key is None or upgrade.drops:  # a delete-only edit says so
-            print(f"added no line to {CONFIG_PATH}")
-        for path in applied.created:
-            print(f"wrote {path.as_posix()}")
-        for path in applied.kept:
-            print(f"kept {path.as_posix()}: it already exists")
-        print("next: review the diff, commit it on a branch, and open a pull request")
-        return 0
-    raw = read_config(config_path(root))
-    if args.propose:
-        autonomy = Table(raw, str(CONFIG_PATH)).table("autonomy", optional=True)
-        level = AutonomyPolicy.parse(autonomy).upgrade
-        fix = f"grant `issues: write` to the job in {CALLER} that calls shipmill's land.yml"
-        done = propose_upgrades(raw, level, github, fix)
-        if args.json:
-            records = [{"id": str(d.id), "issue": d.issue, "outcome": str(d.outcome)} for d in done]
-            print(json.dumps(records, indent=2))
-            return 0
-        for d in done:
-            print(f"{d.outcome} #{d.issue}: {d.id}")
-        if level is Autonomy.OBSERVE:
-            print("upgrade autonomy is observe: no upgrade issue opened or updated")
-        elif not done:
-            print("no pending upgrades")
-        return 0
-    # GitHub is read only when an upgrade is pending, to leave out the declined ones
-    found = offers(raw, github.labelled_issues(UPGRADE_LABEL)) if pending(raw) else ()
-    if args.json:
-        print(json.dumps([o.upgrade.record(raw) | {"issue": o.issue} for o in found], indent=2))
-        return 0
-    if not found:
-        print("no pending upgrades")
-    for offer in found:
-        upgrade = offer.upgrade
-        print(f"{upgrade.id} (shipmill {upgrade.version}): {upgrade.changes}")
-        if upgrade.drops:
-            print(f"  removes: [{upgrade.table}], the whole table")
-        elif upgrade.removes is not None:
-            print(f"  removes: [{upgrade.table}] {upgrade.removes}")
-        if upgrade.adds(raw):
-            for line in upgrade.lines(raw):
-                print(f"  adds: [{upgrade.target}] {line}")
-        elif upgrade.key is None or upgrade.drops:
-            print("  adds: nothing")
-        print(f"  off: {upgrade.off}")
-        if offer.issue is not None:
-            print(f"  proposed: #{offer.issue}")
-        print(f"  apply: `{cli_command()} upgrade --apply {upgrade.id}`")
-    return 0
-
-
-def _home_of(root: Path, args: argparse.Namespace, reach: HomeReach) -> Callable[[], Inherited] | None:
-    """Spec 071: in a component ([product] home), without --local, what reads its product's
-    direction when called; None elsewhere, so a repo in no product, and the home itself, read
-    only their own direction, as before (S-071-8)"""
-    if args.local:
-        return None
-    config = ProductConfig.load(root)
-    home = None if config is None else config.home
-    if home is None:
-        return None
-
-    def read() -> Inherited:
-        git = Git(root)
-        top = Path(git.run("rev-parse", "--show-toplevel").strip()) if git.ok("rev-parse", "--show-toplevel") else root
-        return inherited(root, home, _known_origin(top), reach, dt.datetime.now(dt.UTC))
-
-    return read
-
-
-def _product(root: Path, args: argparse.Namespace, reach: HomeReach) -> int:
-    """Spec 024: check exits 1 naming each broken rule, and the edits refuse a broken direction.
-    Spec 071: in a component, check reads its product's direction for its serves lines' ids, and
-    exits 2, printing nothing, when it can't be read"""
-    if args.product == "check":
-        at = None if args.ref is None else GitRef.resolve(root, args.ref)  # S-034-1: an unknown ref exits 2
-        problems = check_product(root, at, _home_of(root, args, reach))
-        for problem in problems:
-            print(problem)
-        if problems:
-            return 1
-        direction = read_product(root, at)
-        where = "" if at is None else f" at {at}"
-        print(f"{DIRECTION}{where}: well formed, {len(direction.all_items())} items")
-        return 0
-    if args.product in ("add", "edit", "retire"):
-        if args.product == "add":
-            edited = product.add(root, Section.named(args.section), LineText(args.text))
-        elif args.product == "edit":
-            edited = product.edit(root, ItemId.parse(args.id), LineText(args.text))
-        else:
-            edited = product.retire(root, ItemId.parse(args.id))
-        print(edited.text)  # the line written, or removed
-        return 0
-    if args.product == "measure":
-        goal = ItemId.parse(args.id)
-        written = None if args.clear else Measure.parse(str(LineText(args.measure)))
-        measured = product.measure(root, goal, written)
-        print(f"{goal} has no measure line; nothing written" if measured is None else measured.text)
-        return 0
-    if args.product == "goal":  # S-105-6
-        horizon = Horizon.parse(str(LineText(args.by)))
-        print(product.goal(root, ItemId.parse(args.id), LineText(args.check), horizon).text)
-        return 0
-    if args.product == "held":  # S-105-7
-        threshold, source = LineText(args.threshold), LineText(args.source)
-        print(product.held(root, ItemId.parse(args.id), threshold, source).text)
-        return 0
-    if args.product in ("met", "drop"):  # S-106-2: the maintainer's record that a goal ended
-        today = dt.datetime.now(dt.UTC).date()
-        on = today if getattr(args, "on", None) is None else product.end_day(args.on)
-        reason = str(LineText(args.reason)) if args.product == "drop" else None
-        print(product.end(root, ItemId.parse(args.id), GoalEnd(on, reason)).text)
-        return 0
-    goal = ItemId.parse(args.id)  # serves, the last of them
-    serving = None if args.clear else Serves.of(args.goals)
-    served = product.serves(root, goal, serving)
-    print(f"{goal} has no serves line; nothing written" if served is None else served.text)
-    return 0
 
 
 def _job_key(given: Path | None) -> Path | None:

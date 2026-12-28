@@ -14,6 +14,7 @@ import pathlib
 import shutil
 import sys
 import tempfile
+import threading
 import time
 from importlib.metadata import version as distribution_version
 
@@ -1039,6 +1040,26 @@ def require_nvcc_header_deps() -> None:
         )
 
 
+@functools.cache
+def _split_compile_cflags() -> tuple[str, ...]:
+    """Return ``--split-compile=0`` when the active nvcc is CUDA 12.8+."""
+    from tkv.config import tkv_flags
+
+    env = tkv_flags().nvcc_split_compile.lower()
+    if env in ("0", "false", "no", "off"):
+        return ()
+    from tkv.kernels import _devmod, _nvcc_release
+
+    try:
+        rel = _devmod.device_toolchain()
+    except Exception:
+        return ()
+    if not _nvcc_release.supports_split_compile(rel):
+        return ()
+    threads = env if env.isdigit() else "0"
+    return (f"--split-compile={threads}",)
+
+
 def kernel_cflags(
     defines: dict, derived_defines: dict | None = None, *, torch_extension: bool = False
 ) -> tuple[list[str], list[str]]:
@@ -1059,7 +1080,7 @@ def kernel_cflags(
             v = int(v)
         extra_cuda_cflags.append(f"-D{k}={v}")
     key_cflags = list(extra_cuda_cflags)
-    build_cflags = list(extra_cuda_cflags)
+    build_cflags = [*extra_cuda_cflags, *_split_compile_cflags()]
     for k, (rule, value) in (derived_defines or {}).items():
         key_cflags.append(f"-D{k}=@{rule}")
         if value is None:
@@ -1084,6 +1105,9 @@ def refuse_unresolved(module_name: str, cflags: list[str]) -> None:
             "Its key names the define by rule, so a build without the value would "
             "publish different bytes under the same key."
         )
+
+
+_MODULE_CACHE_LOCK = threading.RLock()
 
 
 def compile_kernel(
@@ -1119,8 +1143,9 @@ def compile_kernel(
         # Its own entry: the in-process build of the same request is another
         # module (suffixed, as the lineinfo build's key is).
         key = (*key, "devmod") if isinstance(key, tuple) else (key, "devmod")
-    if key in cache_dict:
-        return cache_dict[key]
+    with _MODULE_CACHE_LOCK:
+        if key in cache_dict:
+            return cache_dict[key]
 
     if device_variant is not None:
         from tkv.kernels import _devmod
@@ -1143,8 +1168,10 @@ def compile_kernel(
             import types
 
             return types.SimpleNamespace()
-        cache_dict[key] = device_variant(path)
-        return cache_dict[key]
+        mod = device_variant(path)
+        with _MODULE_CACHE_LOCK:
+            cache_dict[key] = mod
+        return mod
 
     require_nvcc_header_deps()
 
@@ -1181,7 +1208,7 @@ def compile_kernel(
     install_bounded_jit_baton()
 
     with build_lock(directory):
-        cache_dict[key] = load_extension(
+        mod = load_extension(
             name=cache_name,
             cpp_sources=[cpp_header],
             cuda_sources=[cuda_source],
@@ -1191,6 +1218,8 @@ def compile_kernel(
             build_directory=directory,
             verbose=False,
         )
+        with _MODULE_CACHE_LOCK:
+            cache_dict[key] = mod
         commit_build(
             cache_name,
             directory,
@@ -1212,4 +1241,4 @@ def compile_kernel(
         extra_include_paths=extra_include_paths,
         derived_defines=derived_defines,
     )
-    return cache_dict[key]
+    return mod

@@ -44,7 +44,7 @@ impl CargoProfileDebugDefault {
                 env_var: EnvKey::CargoProfileTestDebug,
                 value,
             }),
-            _ => None,
+            CargoProfile::Release | CargoProfile::Bench | CargoProfile::Custom(_) => None,
         }
     }
 
@@ -181,7 +181,8 @@ fn configured_targets_msvc(
 }
 
 fn is_msvc_target(target: &str) -> bool {
-    target.trim().ends_with("-pc-windows-msvc")
+    crate::core::TargetTriple::from_triple(target)
+        .is_ok_and(crate::core::TargetTriple::is_windows_msvc)
 }
 
 fn cargo_config_args_build_targets(
@@ -529,15 +530,7 @@ pub(super) fn cargo_invocation_repo_path(args: &[String]) -> std::path::PathBuf 
 }
 
 fn find_git_root(start_dir: &std::path::Path) -> Option<std::path::PathBuf> {
-    let mut current = start_dir.to_path_buf();
-    loop {
-        if current.join(".git").exists() {
-            return Some(current);
-        }
-        if !current.pop() {
-            return None;
-        }
-    }
+    crate::core::git::find_git_worktree_root(start_dir)
 }
 
 fn cargo_debug_default_warning_decision(

@@ -140,7 +140,7 @@ class AuroraDSQLClient(AioBaseClient):
         self, **kwargs: Unpack[CreateStreamInputTypeDef]
     ) -> CreateStreamOutputTypeDef:
         """
-        Creates a new change data capture (CDC) stream for a cluster.
+        Creates a new change data capture (CDC) stream for an Aurora DSQL cluster.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/dsql/client/create_stream.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_dsql/client/#create_stream)

@@ -481,6 +481,59 @@ class TestTPLinkC1200Client(TestCase):
             {'errorcode': 'no such callback', 'success': False},
         )
 
+    @patch('tplinkrouterc6u.client.c6u.post')
+    def test_set_ipv4_dhcps_c5400x_write(self, mock_post) -> None:
+        """C5400X write keeps the pool in a form body and accepts success without data."""
+        setting = {
+            'enable': 'off',
+            'leasetime': '31',
+            'pri_dns': '208.67.222.222',
+            'snd_dns': '4.4.4.4',
+            'gateway': '192.168.1.1',
+            'ipaddr_start': '192.168.1.26',
+            'domain': '',
+            'ipaddr_end': '192.168.1.226',
+        }
+        reads = {'count': 0}
+
+        def fake_post(url, data=None, headers=None, cookies=None, timeout=None, verify=None):
+            response = Mock()
+            if data == 'operation=read':
+                reads['count'] += 1
+                current = dict(setting)
+                if reads['count'] > 1:
+                    current['enable'] = 'on'
+                response.json.return_value = {'success': True, 'data': current}
+                response.text = ''
+            else:
+                response.json.return_value = {'success': True}
+                response.text = '{"success": true}'
+            return response
+
+        mock_post.side_effect = fake_post
+        client = TplinkC5400XRouter('http://192.168.1.1', 'secret')
+        client._logged = True
+        client._stok = 'stok'
+        client._sysauth = 'sysauth'
+        client.set_ipv4_dhcps(True)
+
+        self.assertEqual(mock_post.call_count, 3)
+        write = mock_post.call_args_list[1]
+        self.assertEqual(
+            write.args[0],
+            'http://192.168.1.1/cgi-bin/luci/;stok=stok/admin/dhcps?form=setting')
+        self.assertEqual(write.kwargs['headers']['Content-Type'], 'application/x-www-form-urlencoded')
+        body = dict(parse_qsl(write.kwargs['data'], keep_blank_values=True))
+        self.assertEqual(body['operation'], 'write')
+        self.assertEqual(body['enable'], 'on')
+        self.assertEqual(body['leasetime'], '31')
+        self.assertEqual(body['pri_dns'], '208.67.222.222')
+        self.assertEqual(body['snd_dns'], '4.4.4.4')
+        self.assertEqual(body['gateway'], '192.168.1.1')
+        self.assertEqual(body['ipaddr_start'], '192.168.1.26')
+        self.assertEqual(body['ipaddr_end'], '192.168.1.226')
+        self.assertNotIn('domain', body)
+
     def test_set_wifi(self) -> None:
         class TPLinkRouterTest(TplinkC1200Router):
             def request(
@@ -711,6 +764,45 @@ class TestTPLinkC1200Client(TestCase):
         qos = self._wan_client({settings: {}, dpi: {}}).get_qos()
         self.assertIsNone(qos.enabled)
 
+    def test_get_qos_keeps_c5400x_implementation(self) -> None:
+        from tplinkrouterc6u.client.c6u import TplinkBaseRouter
+        self.assertIs(
+            TplinkC1200Router.get_qos,
+            TplinkC5400XRouter.get_qos)
+        self.assertIsNot(
+            TplinkC5400XRouter.get_qos,
+            TplinkBaseRouter.get_qos)
+
+        class TPLinkRouterTest(TplinkC5400XRouter):
+            def request(
+                self,
+                path: str,
+                data: str,
+                ignore_response: bool = False,
+                ignore_errors: bool = False,
+            ) -> dict | None:
+                self.paths.append(path)
+                if path == "admin/qos?form=settings&operation=read":
+                    return {"enable": "on"}
+                if path == "admin/smart_network?form=dpi_qos&operation=read":
+                    return {
+                        "downstream_bandwidth": 1024000,
+                        "upstream_bandwidth": 102400,
+                        "qos_mode": "custom",
+                        "bandwidth_mode": "auto",
+                    }
+                raise AssertionError("unexpected path {}".format(path))
+
+        client = TPLinkRouterTest("", "x" * 200)
+        client.paths = []
+        qos = client.get_qos()
+        self.assertEqual(client.paths, [
+            "admin/qos?form=settings&operation=read",
+            "admin/smart_network?form=dpi_qos&operation=read",
+        ])
+        self.assertEqual((qos.enabled, qos.mode, qos.bandwidth_mode), (True, "custom", "auto"))
+        self.assertEqual((qos.download_bandwidth, qos.upload_bandwidth), (1000.0, 100.0))
+
     def test_get_security_settings(self) -> None:
         class TPLinkRouterTest(TplinkC1200Router):
             def request(
@@ -804,6 +896,15 @@ class TestTPLinkC1200Client(TestCase):
         self.assertIsNone(settings.access_control)
         self.assertIsNone(settings.access_control_mode)
         self.assertIsNone(settings.access_control_blocked)
+
+    def test_get_security_settings_keeps_c5400x_implementation(self) -> None:
+        from tplinkrouterc6u.client.c6u import TplinkBaseRouter
+        self.assertIs(
+            TplinkC1200Router.get_security_settings,
+            TplinkC5400XRouter.get_security_settings)
+        self.assertIsNot(
+            TplinkC5400XRouter.get_security_settings,
+            TplinkBaseRouter.get_security_settings)
 
     def test_get_homecare_status(self) -> None:
         class TPLinkRouterTest(TplinkC1200Router):

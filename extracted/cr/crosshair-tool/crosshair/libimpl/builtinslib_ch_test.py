@@ -30,6 +30,7 @@ _TRICKY_UNICODE = (
     "\ua770",  # Lm, lower (superscript "9")
     "\u01f2",  # Lt, title-cased but not upper (compound "Dz" like char)
     "\u2165",  # Nl (roman numeral "VI")
+    "A\u03a3",  # capital sigma that lowercases to a final sigma
 )
 
 
@@ -406,11 +407,6 @@ def check_dict_get(dictionary: Dict[int, int], key: int) -> ResultComparison:
     return compare_results(lambda d, k: d.get(k), dictionary, key)
 
 
-def check_dict_iter(dictionary: Dict[int, int]) -> ResultComparison:
-    """post: _"""
-    return compare_results(lambda d: list(d), dictionary)
-
-
 def check_dict_clear(dictionary: Dict[int, int]) -> ResultComparison:
     """post: _"""
 
@@ -547,7 +543,7 @@ def check_set_compare(
 
 def check_set_bool(setobj: Union[Set[int], FrozenSet[int]]) -> ResultComparison:
     """post: _"""
-    return compare_results(lambda s: s, bool(setobj))
+    return compare_results(bool, setobj)
 
 
 def check_seq_concat_and_slice(seq1: List[int], seq2: List[int], slc: slice):
@@ -558,12 +554,10 @@ def check_seq_concat_and_slice(seq1: List[int], seq2: List[int], slc: slice):
 # Check int methods
 
 
-if sys.version_info >= (3, 10):
-
-    def check_int_bit_count(val: int):
-        """post: _"""
-        realize(val in range(-3, 3))
-        return compare_results(lambda v: v.bit_count(), val)
+def check_int_bit_count(val: int):
+    """post: _"""
+    realize(val in range(-3, 3))
+    return compare_results(lambda v: v.bit_count(), val)
 
 
 def check_int_bit_length(val: int):
@@ -588,12 +582,12 @@ def check_int_to_bytes(val: int, big: bool, signed: bool):
 
 def check_str_getitem_index(string: str, idx: int) -> ResultComparison:
     """post: _"""
-    return compare_results(lambda s: s[idx], string)
+    return compare_results(lambda s, i: s[i], string, idx)
 
 
 def check_str_getitem_slice(string: str, start: int, end: int) -> ResultComparison:
     """post: _"""
-    return compare_results(lambda s: s[start:end], string)
+    return compare_results(lambda s, b, e: s[b:e], string, start, end)
 
 
 def check_str_capitalize(string: str) -> ResultComparison:
@@ -703,6 +697,22 @@ def check_str_format(string: str, *args: object, **kwargs: object) -> ResultComp
 def check_str_format_map(string: str, mapping: Mapping) -> ResultComparison:
     """post: _"""
     return compare_results(lambda s, *a: s.format_map(*a), string, mapping)
+
+
+def check_str_percent_format(
+    template: str, args: Union[int, str, Tuple[str, int], Dict[str, str]]
+) -> ResultComparison:
+    """post: _"""
+    return compare_results(lambda t, a: t % a, template, args)
+
+
+def check_str_percent_format_strings(
+    text: str, number: int, use_repr: bool
+) -> ResultComparison:
+    """post: _"""
+    template = "<%4r|%d>" if use_repr else "<%-3s|%.1s>"
+    args = (text, number) if use_repr else (text, text)
+    return compare_results(lambda a: template % a, args)
 
 
 def check_str_index(
@@ -919,20 +929,6 @@ def check_str_strip(string: str, chars: str) -> ResultComparison:
     return compare_results(lambda s, *a: s.strip(*a), string, chars)
 
 
-def check_str_swapcase(string: str):
-    """post: _"""
-    if string not in ("Ab", "\u01f2"):
-        return True
-    return compare_results(lambda s: s.swapcase(), string)
-
-
-def check_str_title(string: str):
-    """post: _"""
-    if string not in ("A\u01f2", "aA"):
-        return True
-    return compare_results(lambda s: s.title(), string)
-
-
 def check_str_translate(
     string: str, tbl: Union[Mapping[int, int], List[str]]
 ) -> ResultComparison:
@@ -969,7 +965,7 @@ def check_str_removesuffix(s: str, suffix: str):
 # Check bytes, bytearray, memoryview methods
 
 
-def check_buffer_getitem_return_type(container: Union[bytes, bytearray, memoryview]):
+def check_memoryview_getitem_return_type(container: memoryview):
     """post: _"""
     return compare_results(lambda c: type(c[:1]), container)
 
@@ -1130,6 +1126,64 @@ def check_memoryview_conversions(view: memoryview):
         pass
     return compare_results(
         lambda mv: (mv.tobytes(), mv.tolist(), mv.hex(), mv.cast("b")), view
+    )
+
+
+def check_buffer_split(
+    buffer: Union[bytes, bytearray], sep: Optional[bytes], maxsplit: int
+):
+    """post: _"""
+    return compare_results(lambda b, *a: b.split(*a), buffer, sep, maxsplit)
+
+
+def check_buffer_rsplit(
+    buffer: Union[bytes, bytearray], sep: Optional[bytes], maxsplit: int
+):
+    """post: _"""
+    return compare_results(lambda b, *a: b.rsplit(*a), buffer, sep, maxsplit)
+
+
+def check_buffer_splitlines(buffer: Union[bytes, bytearray], keepends: bool):
+    """post: _"""
+    return compare_results(lambda b, *a: b.splitlines(*a), buffer, keepends)
+
+
+def check_buffer_padding(
+    buffer: Union[bytes, bytearray], width: int, fill: Union[bytes, bytearray]
+):
+    """post: _"""
+    return compare_results(
+        lambda b, w, f: (b.ljust(w, f), b.rjust(w, f), b.center(w, f), b.zfill(w)),
+        buffer,
+        width,
+        fill,
+    )
+
+
+def check_buffer_expandtabs(buffer: Union[bytes, bytearray], tabsize: int):
+    """post: _"""
+    return compare_results(lambda b, *a: b.expandtabs(*a), buffer, tabsize)
+
+
+def check_buffer_case_transforms(buffer: Union[bytes, bytearray]):
+    """post: _"""
+    return compare_results(lambda b: (b.capitalize(), b.title()), buffer)
+
+
+def check_buffer_predicates(buffer: Union[bytes, bytearray]):
+    """post: _"""
+    return compare_results(
+        lambda b: (
+            b.isalnum(),
+            b.isalpha(),
+            b.isascii(),
+            b.isdigit(),
+            b.islower(),
+            b.isspace(),
+            b.istitle(),
+            b.isupper(),
+        ),
+        buffer,
     )
 
 

@@ -1,80 +1,33 @@
-//! The Dylint *driver* half of what used to be one `dylint_toolchain.rs`
-//! (soldr#2945).
+//! Dylint driver discovery, provisioning, verification, and runtime library
+//! environment (`PATH` / `LD_LIBRARY_PATH` / `DYLD_LIBRARY_PATH`) for a
+//! settled [`DylintToolchainPlan`].
 //!
-//! `dylint_toolchain.rs` answers a single question — *which nightly does this
-//! workspace's Dylint run against, and who decided that?* — and hands back a
-//! [`DylintToolchainPlan`]. Everything in this file starts where that answer
-//! ends: given a settled plan, it locates the matching `dylint-driver` binary
-//! on disk, proves the binary is the one the pinned cargo-dylint expects,
-//! fetches it from the soldr-toolchain catalogue when it is absent, and builds
-//! the runtime environment (`PATH` / `LD_LIBRARY_PATH` / `DYLD_LIBRARY_PATH`)
-//! the driver needs to load the nightly's `rustc_private` shared libraries.
-//! The two halves share only the plan type and the "is this a fully-qualified
-//! nightly name?" predicate, which is what made the seam obvious once the file
-//! had to be cut.
+//! ## Policies
 //!
-//! The cut itself was forced: `.github/scripts/loc_ceiling.py` enforces a
-//! **hard** 1,000-physical-line ceiling on every production source under
-//! `crates/*/src/`, and unlike `loc_ratchet.py` there is no grandfathering and
-//! no "it was already over" escape — a violating file fails the `Lint` job
-//! whether or not the PR touched it. soldr#2945 took `dylint_toolchain.rs` from
-//! 987 lines to 1,265 by threading `ChannelProvenance` through the resolver
-//! and rewriting the driver-gate diagnostic, which put it 265 lines over. This
-//! module is that overage, moved rather than trimmed: nothing here changed
-//! behaviour on the way across.
-//!
-//! Three policies live here and are easy to break by accident, so they are
-//! stated once, loudly:
-//!
-//! * **Binary-or-exit, amended by a cached local build (soldr#2432/#2484,
-//!   soldr#2349).** Upstream cargo-dylint silently builds a missing or stale
-//!   driver from source, uncached, every time. Soldr's original policy was to
-//!   refuse outright; [`require_prebuilt_driver`] preflights the *same*
-//!   version signal cargo-dylint would have checked so the refusal happens at
-//!   Soldr's front door rather than several minutes into a nested build.
-//!   soldr#2349 amends "refuse" to "resolve in two tiers": the catalogue
-//!   prebuilt stays tier 1, unchanged; when it has no asset for this
-//!   (nightly, host) pair — routine on macOS and Windows, since the catalogue
-//!   does not backfill every dated nightly for every triple —
-//!   [`ensure_prebuilt_driver`] now builds the driver itself as tier 2,
-//!   *once*, into the same `driver_root` layout, behind a schema-versioned
-//!   marker keyed on the exact compiler + cargo-dylint + host identity (see
-//!   [`DylintDriverBuildMarker`]) so every later resolution with a matching
-//!   marker and a still-probe-verified binary skips the build entirely. This
-//!   is on by default — `SOLDR_DYLINT_DRIVER_FALLBACK=off` restores the
-//!   original strict binary-or-exit behavior for hosts that must stay
-//!   prebuilt-only. `wrapper::ALLOW_DYLINT_DRIVER_BUILD_ENV_VAR` is
-//!   unchanged and now tier 3: the pre-existing escape that lets
-//!   cargo-dylint build the driver inline, uncached, the moment it runs —
-//!   reached only when tier 2 declined or failed. It is deliberately the same
-//!   variable the nested-build guard in `wrapper.rs` honours, so a user who
-//!   turns that policy off is not stopped a second time by a guard that
-//!   disagrees about which switch turns it off.
-//! * **`DYLINT_DRIVER_PATH` belongs to the caller when the caller sets it.**
-//!   Every path decision in this file consults it first and never clobbers it.
-//! * **A local build's trust is `unverified`, and `SOLDR_TRUST_MODE=strict`
-//!   refuses it (soldr#2349).** See the doc comment on
-//!   [`refuse_local_build_under_strict_trust`] for the full rationale — in
-//!   short, strict's contract is "matches a pinned sha256 of the installed
-//!   bytes", and a local build's output has no such pin even though its
-//!   top-level input version does.
-//!
-//! Unit coverage for this module lives in `dylint_toolchain_tests.rs` beside
-//! the resolver tests it shares its `EnvVarGuard` / sample-plan scaffolding
-//! with, and reaches these items through `crate::dylint_driver::…`. The
-//! soldr#2349 local-build-fallback additions have their own coverage in the
-//! sibling `dylint_driver_tests.rs`, included at the bottom of this file.
+//! * **Tiered resolution (`soldr#2432`, `soldr#2349`):** Tier 1 fetches the
+//!   catalogue prebuilt (`require_prebuilt_driver` preflights the same version
+//!   signal cargo-dylint checks). When no prebuilt exists for `(nightly, host)`,
+//!   Tier 2 (`ensure_prebuilt_driver`) builds the driver once into `driver_root`
+//!   behind a schema-versioned [`DylintDriverBuildMarker`] keyed on compiler +
+//!   cargo-dylint + host; `SOLDR_DYLINT_DRIVER_FALLBACK=off` restores strict
+//!   prebuilt-only behaviour. Tier 3 (`wrapper::ALLOW_DYLINT_DRIVER_BUILD_ENV_VAR`)
+//!   is the inline cargo-dylint escape hatch shared with `wrapper.rs`.
+//! * **`DYLINT_DRIVER_PATH` belongs to the caller:** consulted first and never
+//!   clobbered when set.
+//! * **Strict trust refuses local builds:** local driver outputs have
+//!   `unverified` trust (no pinned sha256) and are refused under
+//!   `SOLDR_TRUST_MODE=strict` ([`refuse_local_build_under_strict_trust`]).
 
 use crate::core::CommandEnvExt as _;
 use std::{
     io::Read,
     path::{Path, PathBuf},
-    process::Stdio,
     time::Duration,
 };
 
-use crate::core::{suppress_windows_console_window, SoldrError, SoldrPaths, TargetTriple};
+use crate::core::{SoldrError, SoldrPaths, TargetTriple, ToolchainConformanceMode};
 use crate::dylint_toolchain::{is_fully_qualified_nightly, DylintToolchainPlan};
+use crate::fetch::{DylintDriverRoot, DylintDriverVersion};
 use crate::resolve_toolchain_binary_for_channel;
 
 /// Why the bounded `-V` probe did not hand back a usable driver.
@@ -94,6 +47,12 @@ pub(crate) enum DriverProbeVerdict {
     /// spawned at all, or one that answered `-V` with a nonzero exit,
     /// unreadable output, or the wrong version.
     NoUsableDriver,
+    /// The probe could not assemble the driver's runtime environment (for
+    /// example, the nightly toolchain's `rustc` is not installed yet or
+    /// library search paths could not be built). The driver binary itself was
+    /// not found corrupt or ABI-mismatched, so it must NOT be evicted or
+    /// escalated to a local source build (soldr#5435, soldr#5667).
+    ToolchainEnvironmentUnavailable,
     /// A driver binary exists and ran, but did not complete the `-V` probe
     /// inside its deadline (or the wait itself failed), so soldr killed and
     /// reaped it.
@@ -101,12 +60,14 @@ pub(crate) enum DriverProbeVerdict {
 }
 
 /// Whether a failed probe should escalate to the tier-2 local driver build
-/// (soldr#2349). See [`DriverProbeVerdict`] for why a timed-out probe must
-/// not.
+/// (soldr#2349). See [`DriverProbeVerdict`] for why timed-out and
+/// toolchain-environment-unavailable probes must not.
 pub(crate) fn local_build_fallback_applies(verdict: DriverProbeVerdict) -> bool {
     match verdict {
         DriverProbeVerdict::NoUsableDriver => true,
-        DriverProbeVerdict::ProbeTimedOut => false,
+        DriverProbeVerdict::ToolchainEnvironmentUnavailable | DriverProbeVerdict::ProbeTimedOut => {
+            false
+        }
     }
 }
 
@@ -116,13 +77,18 @@ pub(crate) fn local_build_fallback_applies(verdict: DriverProbeVerdict) -> bool 
 ///
 /// Only `NoUsableDriver` warrants eviction (for example an ABI-mismatched or
 /// corrupt cached binary whose `-V` exits non-zero or reports the wrong
-/// version). `ProbeTimedOut` means the host failed to answer within the
-/// deadline — evicting and re-fetching would only add latency to a failure
-/// that soldr#2436 requires to remain bounded.
+/// version). `ToolchainEnvironmentUnavailable` means the nightly toolchain
+/// (e.g. `rustc`) was unavailable when constructing the probe environment —
+/// evicting a healthy shared driver breaks sibling workers (soldr#5435).
+/// `ProbeTimedOut` means the host failed to answer within the deadline —
+/// evicting and re-fetching would only add latency to a failure that
+/// soldr#2436 requires to remain bounded.
 pub(crate) fn should_evict_cached_driver(verdict: DriverProbeVerdict) -> bool {
     match verdict {
         DriverProbeVerdict::NoUsableDriver => true,
-        DriverProbeVerdict::ProbeTimedOut => false,
+        DriverProbeVerdict::ToolchainEnvironmentUnavailable | DriverProbeVerdict::ProbeTimedOut => {
+            false
+        }
     }
 }
 
@@ -135,7 +101,7 @@ pub(crate) fn should_evict_cached_driver(verdict: DriverProbeVerdict) -> bool {
 /// on `ProbeTimedOut` (soldr#2436).
 pub(crate) fn evict_cached_driver_if_unusable(
     paths: &SoldrPaths,
-    version: &str,
+    version: DylintDriverVersion,
     channel: &str,
     verdict: DriverProbeVerdict,
     probe_error: &SoldrError,
@@ -199,7 +165,12 @@ pub(crate) fn probe_prebuilt_driver(
     paths: &SoldrPaths,
 ) -> Result<PathBuf, (DriverProbeVerdict, SoldrError)> {
     let unusable = |error: SoldrError| (DriverProbeVerdict::NoUsableDriver, error);
-    let driver_dir = driver_root(paths).join(qualified_driver_channel(plan).map_err(unusable)?);
+    let env_unavailable =
+        |error: SoldrError| (DriverProbeVerdict::ToolchainEnvironmentUnavailable, error);
+    let expected = crate::toolchain_floating::driver_version_for_channel(&plan.channel, paths)
+        .map_err(env_unavailable)?;
+    let driver_dir = driver_root(paths, expected)
+        .toolchain_dir(&qualified_driver_channel(plan).map_err(env_unavailable)?);
     let driver = ["dylint-driver", "dylint-driver.exe", "dylint-driver.cmd"]
         .into_iter()
         .map(|name| driver_dir.join(name))
@@ -212,23 +183,11 @@ pub(crate) fn probe_prebuilt_driver(
             ))
         })?;
 
-    let expected = crate::fetch::known_tools::lookup_by_crate("cargo-dylint")
-        .and_then(|spec| spec.pinned_version)
-        .ok_or_else(|| {
-            unusable(SoldrError::Other(
-                "cargo-dylint must have a registry pin".into(),
-            ))
-        })?;
-    let mut command = std::process::Command::new(&driver);
-    command
-        .arg("-V")
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    apply_driver_runtime_environment(&mut command, plan).map_err(unusable)?;
+    let mut command = crate::core::tools::dylint::render_driver_version_probe(&driver);
+    apply_driver_runtime_environment(&mut command, plan).map_err(env_unavailable)?;
     if cached_driver_probe_matches(&driver_dir, &driver, plan, expected) {
         return Ok(driver);
     }
-    suppress_windows_console_window(&mut command);
     let (mut child, status) = run_version_probe(&mut command, plan, &driver_dir)?;
     let mut stdout = String::new();
     if let Some(mut pipe) = child.stdout.take() {
@@ -247,12 +206,13 @@ pub(crate) fn probe_prebuilt_driver(
             &format!("version probe exited with {status}"),
         )));
     }
-    let actual = dylint_driver_version(&stdout);
+    let actual = DylintDriverVersion::from_driver_banner(&stdout);
     if actual != Some(expected) {
+        let actual = actual.map_or_else(|| format!("{:?}", stdout.trim()), |v| v.to_string());
         return Err(unusable(unavailable_driver_error(
             plan,
             &driver_dir,
-            &format!("driver version is {actual:?}, expected {expected:?}"),
+            &format!("driver version is {actual}, expected {expected}"),
         )));
     }
     write_cached_driver_probe(&driver_dir, &driver, plan, expected);
@@ -274,7 +234,7 @@ struct DriverProbeCache {
 fn driver_probe_stamp(
     driver: &Path,
     plan: &DylintToolchainPlan,
-    version: &str,
+    version: DylintDriverVersion,
 ) -> Option<DriverProbeCache> {
     let meta = std::fs::metadata(driver).ok()?;
     let modified = meta
@@ -296,7 +256,7 @@ fn cached_driver_probe_matches(
     driver_dir: &Path,
     driver: &Path,
     plan: &DylintToolchainPlan,
-    expected_version: &str,
+    expected_version: DylintDriverVersion,
 ) -> bool {
     let Some(expected) = driver_probe_stamp(driver, plan, expected_version) else {
         return false;
@@ -311,7 +271,7 @@ fn write_cached_driver_probe(
     driver_dir: &Path,
     driver: &Path,
     plan: &DylintToolchainPlan,
-    version: &str,
+    version: DylintDriverVersion,
 ) {
     let Some(stamp) = driver_probe_stamp(driver, plan, version) else {
         return;
@@ -409,13 +369,26 @@ fn run_version_probe(
 }
 
 /// Where cargo-dylint keeps its per-toolchain drivers. An explicit
-/// `DYLINT_DRIVER_PATH` always wins; otherwise soldr owns the location.
-fn driver_root(paths: &SoldrPaths) -> PathBuf {
-    crate::core::EnvKey::DylintDriverPath
+/// `DYLINT_DRIVER_PATH` always wins (matching cargo-dylint's own precedence),
+/// followed by an explicit `DYLINT_HOME` (`$DYLINT_HOME/drivers`); otherwise
+/// soldr owns the location, and scopes it to `version`
+/// (`<root>/dylint/drivers/v<version>`), so a soldr pinning another
+/// cargo-dylint never finds, rejects or overwrites this one's drivers
+/// (gh-runner remote gate, 2026-12-19).
+pub(crate) fn driver_root(paths: &SoldrPaths, version: DylintDriverVersion) -> DylintDriverRoot {
+    if let Some(value) = crate::core::EnvKey::DylintDriverPath
         .get_os()
         .filter(|value| !value.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| paths.root.join("dylint").join("drivers"))
+    {
+        return DylintDriverRoot::caller_override(PathBuf::from(value));
+    }
+    if let Some(home) = crate::core::EnvKey::DylintHome
+        .get_os()
+        .filter(|value| !value.is_empty())
+    {
+        return DylintDriverRoot::caller_override(PathBuf::from(home).join("drivers"));
+    }
+    DylintDriverRoot::soldr_owned(&paths.root, version)
 }
 
 /// cargo-dylint's driver directory name: `<nightly>-<host triple>`.
@@ -506,17 +479,53 @@ fn prepend_command_paths(
     Ok(())
 }
 
+/// Validate that `(plan.channel, version)` has a blessed pre-compiled Dylint
+/// driver bundle for the host triple under `POL-TOOLCHAIN-STRICT-Q1-2027`
+/// (expires `2027-03-31`, soldr#5469).
+///
+/// Returns `Ok(true)` if an `allow-unblessed` warning banner was emitted,
+/// `Ok(false)` when blessed, or `Err(SoldrError::UnblessedToolchain)` under
+/// default `StrictBlessed`.
+pub(crate) fn check_blessed_driver_conformance(
+    plan: &DylintToolchainPlan,
+    version: DylintDriverVersion,
+    workspace_root: &Path,
+    paths: &SoldrPaths,
+) -> Result<bool, SoldrError> {
+    let version_str = version.to_string();
+    crate::toolchain_floating::enforce_blessed_dylint_channel_and_version(
+        workspace_root,
+        &plan.channel,
+        Some(&version_str),
+        paths,
+    )
+}
+
 /// Resolve a missing driver from soldr-toolchain before cargo-dylint can
 /// trigger its implicit source-build fallback.
 ///
-/// Binary-or-exit stays the default (soldr#2432/#2484). soldr#2945 adds the
-/// escape hatch the nested wrapper guard already honoured — the *same*
-/// variable, so a user who sets it once is not stopped twice by two guards
-/// that disagree about which switch turns them off.
+/// Under `POL-TOOLCHAIN-STRICT-Q1-2027` (expires `2027-03-31`, soldr#5469),
+/// `StrictBlessed` is the default: an unblessed Dylint bundle or a missing
+/// pre-compiled driver fails immediately with [`SoldrError::UnblessedToolchain`]
+/// instead of silently falling back to a cold source compile. Repositories
+/// opting out via `conformance = "allow-unblessed"` in `Cargo.toml` / `soldr.toml`
+/// emit a loud bold-yellow warning banner and may use Tier 2 / Tier 3 fallbacks.
 pub(crate) async fn ensure_prebuilt_driver(
     plan: &DylintToolchainPlan,
     paths: &SoldrPaths,
 ) -> Result<(), SoldrError> {
+    let workspace_root = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    ensure_prebuilt_driver_in(plan, &workspace_root, paths).await
+}
+
+pub(crate) async fn ensure_prebuilt_driver_in(
+    plan: &DylintToolchainPlan,
+    workspace_root: &Path,
+    paths: &SoldrPaths,
+) -> Result<(), SoldrError> {
+    let version = crate::toolchain_floating::driver_version_for_channel(&plan.channel, paths)?;
+    let warned = check_blessed_driver_conformance(plan, version, workspace_root, paths)?;
+
     // soldr#2436 vs. soldr#2349: classify the entry probe, because the two failure
     // verdicts want opposite responses. A driver that is missing (or
     // answers with the wrong identity) is what the fetch + build tiers
@@ -535,10 +544,7 @@ pub(crate) async fn ensure_prebuilt_driver(
     if !local_build_fallback_applies(verdict) {
         return Err(probe_error);
     }
-    let version = crate::fetch::known_tools::lookup_by_crate("cargo-dylint")
-        .and_then(|spec| spec.pinned_version)
-        .ok_or_else(|| SoldrError::Other("cargo-dylint must have a registry pin".into()))?;
-    let root = driver_root(paths);
+    let root = driver_root(paths, version);
     let (installed_from_catalogue, catalogue_outcome) =
         match crate::fetch::ensure_dylint_driver(paths, version, &plan.channel, &root).await {
             Ok(Some(_)) => (true, probe_prebuilt_driver(plan, paths).map(|_| ())),
@@ -578,7 +584,25 @@ pub(crate) async fn ensure_prebuilt_driver(
         return Err(catalogue_error);
     }
 
-    unpublished_driver_pin_check(plan, version)?;
+    // POL-TOOLCHAIN-STRICT-Q1-2027 (expires 2027-03-31, soldr#5469):
+    // never silently fall back to cold source-building a Dylint driver under
+    // default StrictBlessed mode; require explicit `*.toml` opt-out.
+    let conformance = crate::toolchain_floating::workspace_conformance_mode(workspace_root)?;
+    let missing_diag = crate::toolchain_floating::missing_prebuilt_dylint_diagnostic(
+        &plan.channel,
+        &version.to_string(),
+        paths,
+    );
+    match conformance {
+        ToolchainConformanceMode::StrictBlessed => return Err(missing_diag.into_error()),
+        ToolchainConformanceMode::AllowUnblessed => {
+            if !warned {
+                crate::toolchain_floating::emit_unblessed_warning(&missing_diag);
+            }
+        }
+    }
+
+    unpublished_driver_pin_check(plan, &version.to_string())?;
 
     // Tier 2 (soldr#2349): the catalogue has no asset for this nightly +
     // host — routine on macOS/Windows, where the catalogue does not
@@ -603,7 +627,7 @@ pub(crate) async fn ensure_prebuilt_driver(
     if crate::wrapper::allow_dylint_driver_build() {
         eprintln!(
             "{}",
-            driver_source_build_warning(plan, version, &catalogue_error)
+            driver_source_build_warning(plan, &version.to_string(), &catalogue_error)
         );
         Ok(())
     } else {
@@ -678,7 +702,11 @@ fn unpublished_driver_pin_check(
 ) -> Result<(), SoldrError> {
     let published = crate::fetch::known_tools::DYLINT_DRIVER_NIGHTLY;
     let channel = crate::dylint_libraries::canonical_channel(&plan.channel);
-    if channel == published {
+    if channel == published
+        || SoldrPaths::new().is_ok_and(|paths| {
+            crate::toolchain_floating::is_known_published_driver_nightly(channel, &paths)
+        })
+    {
         return Ok(());
     }
     let message = unpublished_driver_pin_message(plan, version, published);
@@ -739,23 +767,106 @@ pub(crate) fn driver_source_build_warning(
 
 /// Give the dylint driver cargo-dylint builds a stable soldr-owned
 /// home instead of the tool's own unmanaged default (normally
-/// `~/.dylint_drivers` or wherever `$DYLINT_DRIVER_PATH` happens to
+/// `~/.dylint_drivers` or wherever `$DYLINT_HOME/drivers` happens to
 /// point). A fixed path means warm runs reuse the already-built
 /// driver and CI caches have something deterministic to restore.
-/// Respects an explicit caller-set `DYLINT_DRIVER_PATH` — soldr never
-/// clobbers a user override.
-pub(crate) fn apply_dylint_driver_path(command: &mut std::process::Command) {
-    if crate::core::EnvKey::DylintDriverPath.get_os().is_some() {
+///
+/// Exports `DYLINT_HOME` (cargo-dylint 6.6.0's non-deprecated contract,
+/// storing drivers at `$DYLINT_HOME/drivers/<nightly>-<host>/dylint-driver`)
+/// by linking `<soldr_root>/dylint/homes/<slot>/drivers` to the resolved
+/// driver directory and stripping `DYLINT_DRIVER_PATH` from the child
+/// environment so `cargo-dylint` never emits the deprecated-variable warning
+/// (`soldr#5437`).
+///
+/// When the caller sets `DYLINT_DRIVER_PATH` (for example CI runner images
+/// exporting `/opt/forge-cache/dylint`), Soldr preserves that exact target
+/// directory through a `DYLINT_HOME` symlink bridge instead of passing the
+/// deprecated variable through verbatim. Falls back to `DYLINT_DRIVER_PATH`
+/// only if the symlink cannot be created. Respects an explicit caller-set
+/// `DYLINT_HOME` unchanged.
+pub(crate) fn apply_dylint_driver_path_for_channel(
+    command: &mut std::process::Command,
+    channel: Option<&str>,
+) {
+    if let Some(caller_driver_path) = crate::core::EnvKey::DylintDriverPath.get_os() {
+        if !caller_driver_path.is_empty() {
+            if let Ok(paths) = crate::core::SoldrPaths::new() {
+                let caller_dir = PathBuf::from(&caller_driver_path);
+                let abs_dir = if caller_dir.is_absolute() {
+                    caller_dir
+                } else {
+                    std::env::current_dir()
+                        .map(|cwd| cwd.join(&caller_dir))
+                        .unwrap_or(caller_dir)
+                };
+                let mut hasher = kernal_api::hash::Sha256Hasher::new();
+                hasher.update(abs_dir.to_string_lossy().as_bytes());
+                let digest = hasher.finalize().to_hex();
+                let slot = format!("override-{}", &digest[..16]);
+                let _ = apply_dylint_home_bridge_for_driver_dir(command, &paths, &slot, &abs_dir);
+            }
+            return;
+        }
+        command.env_remove_key(crate::core::EnvKey::DylintDriverPath);
+    }
+    if crate::core::EnvKey::DylintHome
+        .get_os()
+        .is_some_and(|value| !value.is_empty())
+    {
         return;
     }
     let Ok(paths) = crate::core::SoldrPaths::new() else {
         return;
     };
-    let driver_dir = paths.root.join("dylint").join("drivers");
-    if std::fs::create_dir_all(&driver_dir).is_err() {
+    let version = match channel {
+        Some(ch) => crate::toolchain_floating::driver_version_for_channel(ch, &paths),
+        None => DylintDriverVersion::pinned(),
+    };
+    let Ok(version) = version else {
+        return;
+    };
+    apply_dylint_home_for_paths(command, &paths, version);
+}
+
+fn apply_dylint_home_bridge_for_driver_dir(
+    command: &mut std::process::Command,
+    paths: &SoldrPaths,
+    home_slot: &str,
+    driver_dir: &Path,
+) -> bool {
+    let dylint_home = paths.root.join("dylint").join("homes").join(home_slot);
+    if std::fs::create_dir_all(&dylint_home).is_ok() {
+        let drivers_link = dylint_home.join("drivers");
+        if let Some(target) = driver_dir.to_str() {
+            if crate::platform::fs::links::create_idempotent(target, &drivers_link, true).is_ok() {
+                command.env_key(crate::core::EnvKey::DylintHome, &dylint_home);
+                command.env_remove_key(crate::core::EnvKey::DylintDriverPath);
+                return true;
+            }
+        }
+    }
+    false
+}
+
+pub(crate) fn apply_dylint_home_for_paths(
+    command: &mut std::process::Command,
+    paths: &SoldrPaths,
+    version: DylintDriverVersion,
+) {
+    let root = DylintDriverRoot::soldr_owned(&paths.root, version);
+    let driver_dir = root.path();
+    if std::fs::create_dir_all(driver_dir).is_err() {
         // Best-effort: if the directory cannot be created, fall back
         // to the tool's own default rather than pointing at a
         // nonexistent path.
+        return;
+    }
+    if apply_dylint_home_bridge_for_driver_dir(
+        command,
+        paths,
+        &version.directory_name(),
+        driver_dir,
+    ) {
         return;
     }
     command.env_key(crate::core::EnvKey::DylintDriverPath, driver_dir);

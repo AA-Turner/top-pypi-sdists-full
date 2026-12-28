@@ -27,7 +27,6 @@ from shipmill import cli_command, ops, policy
 from shipmill.agent_as_person import NAME as AGENT_AS_PERSON
 from shipmill.agent_as_person import Flagged
 from shipmill.agent_as_person import read as read_agent_as_person
-from shipmill.app import Identity
 from shipmill.commands import arguments
 from shipmill.commands.state_triage import Asked as TriageAsked
 from shipmill.commands.state_triage import Triage
@@ -37,7 +36,9 @@ from shipmill.commands.state_watch import Config as WatchConfig
 from shipmill.commands.state_watch import Watched
 from shipmill.commands.state_watch import read as read_watch
 from shipmill.domain.errors import ShipmillError
+from shipmill.domain.gate.app_identity import Identity
 from shipmill.domain.gate.checkout import Main as Main  # the gate's catch-up reads the branch the same way (#886)
+from shipmill.domain.gate.plugin_install import GateCli
 from shipmill.domain.gate.start_record import start_of
 from shipmill.domain.gate.triage_line import TriageIssue, kept_of
 from shipmill.domain.gate.watch_row import WatchRow
@@ -47,15 +48,18 @@ from shipmill.domain.items import label_registry
 from shipmill.domain.items.holder import Holder
 from shipmill.domain.items.item import MergeState
 from shipmill.domain.items.label import Labels
+from shipmill.domain.items.label_registry import UPGRADE
 from shipmill.domain.items.triage_shown import TriageRow
 from shipmill.domain.items.triage_states import ISSUE_BUCKETS, issue_bucket
 from shipmill.domain.reference import ItemRef
+from shipmill.domain.release.version import Version
 from shipmill.forge import gh_call, person_reads
+from shipmill.forge.labelled_issues import labelled_command, parse_labelled
 from shipmill.forge.landing_branch import gh_read as gh_read
 from shipmill.forge.landing_branch import landing_branch
 from shipmill.forge.landing_branch import read_branch as read_branch
 from shipmill.forge.repo_gh import RepoGh
-from shipmill.host import checkout
+from shipmill.host import checkout, workflow_files
 from shipmill.host.claude import inspect
 from shipmill.host.gate_checkout import read_main as read_main
 from shipmill.host.git import Git
@@ -90,8 +94,7 @@ from shipmill.ops.host_checks import prune_check as prune_check
 from shipmill.ops.host_checks import row_fix as row_fix
 from shipmill.ops.host_checks import sessions_check as sessions_check
 from shipmill.ops.host_checks import shipmill_check as shipmill_check
-from shipmill.plugin import GateCli
-from shipmill.policy import role_table
+from shipmill.policy import requires, role_table
 from shipmill.policy.agents import MAINTAINER, AgentsConfig, Filler, Mode, RolesConfig
 from shipmill.policy.autonomy import Autonomy, AutonomyPolicy, EnvironmentName, Hold, Source, StageKind, StageLevel
 from shipmill.policy.gate_job import CHECK_FAILURES as CHECK_FAILURES
@@ -103,6 +106,9 @@ from shipmill.policy.refused_key import RefusedKey
 from shipmill.policy.roles import GATE_MAINTAINER, LoginReader, ResolvedRole, resolve
 from shipmill.policy.table import CONFIG_PATH, raw
 from shipmill.policy.triage_settings import TriageSettings
+from shipmill.policy.upgrade_catalogue import pending
+from shipmill.policy.upgrade_issue import Offer, offers
+from shipmill.policy.workflows_major import Workflows, WorkflowsMajor
 from shipmill.store.gate_job import DECISION as DECISION
 from shipmill.store.gate_job import (
     gate_cli_of,
@@ -114,7 +120,7 @@ from shipmill.store.gate_job import parse_job as parse_job
 from shipmill.store.gate_job import parse_waketime as parse_waketime
 from shipmill.store.gate_records import PRUNE, load_prune
 from shipmill.store.gates import app_login
-from shipmill.upgrades import Offer, offers, pending
+from shipmill.store.token_files import TokenFiles
 
 NAME = "status"
 HELP = "say whether the factory works or is stuck, with a line per thing worth knowing (specs 008, 009)"
@@ -230,6 +236,7 @@ OTHER_ROWS = frozenset(
         "LAND_DUE",  # an action: the land window is open for a queued pull request
         "UPSTREAM_DUE",  # an action: the coordinator routes, closes, or checks upstream reports
         "UPSTREAM_ASKED",  # an action: an upstream report's question waits on the maintainer
+        "UPSTREAM_CHILD_UNREADABLE",  # an action: a report waits on an outside issue no login reads any more
         "UPSTREAM_UNREADABLE",  # an action: the upstream reports weren't read
         "VETOED",  # an action: a veto to take up, a pull request's on no other line
         "PYPI_WAIT",  # report-only: names the reads this report lacks, with the publish fix
@@ -445,16 +452,24 @@ def config_at(root: Path, ref: str = checkout.ORIGIN_HEAD) -> Config:
     return Config(None, None) if text is None else Config(text, policy.load(text, f"{CONFIG_PATH} at {ref}"))
 
 
-def read_upgrades(repo: str, config: Config, run: Runner | None = None) -> tuple[Offer, ...]:
+def read_upgrades(
+    repo: str,
+    config: Config,
+    run: Runner | None = None,
+    workflows: Workflows = dict,
+    running: Callable[[], Version] = requires.running,
+) -> tuple[Offer, ...]:
     """Spec 014: the config's pending upgrades, less the declined ones, each with its open
-    shipmill-upgrade issue; GitHub is read only when one is pending"""
-    from shipmill.github import UPGRADE_LABEL, labelled_command, parse_labelled
-
+    shipmill-upgrade issue; GitHub is read only when one is pending. workflows are the repo's own, at the commit the
+    config was read at"""
     tables = config.raw()
-    if not tables or not pending(tables):
+    if not tables:
         return ()
-    cmd = ["gh", *labelled_command(UPGRADE_LABEL), "-R", repo]
-    return offers(tables, parse_labelled(gh_read(cmd, run, "gh issue list")))
+    major = WorkflowsMajor.of(running(), workflows)
+    if not pending(tables) and (major is None or not major.pending):
+        return ()
+    cmd = ["gh", *labelled_command(UPGRADE), "-R", repo]
+    return offers(tables, parse_labelled(gh_read(cmd, run, "gh issue list")), major)
 
 
 def issue_of(row: TriageRow) -> Issue:
@@ -1123,13 +1138,17 @@ type Settle = Callable[[Path, str], person_reads.PersonReads]
 
 
 def settle(top: Path, repo: str) -> person_reads.PersonReads:
-    return person_reads.settled(top, repo, state_folder(top), os.environ, Path.home())
+    return person_reads.settled(top, repo, state_folder(top), os.environ, Path.home(), TokenFiles())
 
 
 def app_checks(repo: str, state: Path | None, home: Path) -> tuple[Callable[[int, Path], Identity], LoginOf]:
     """The App check the picture reads as (spec 005) and the App bot's login, each signed at the call
     (#694) and reading the gate's cached bot ids (#1034)"""
-    from shipmill.app import BOT_IDS, BotIds, Openssl, UrllibApi, app_check, app_login
+    from shipmill.domain.gate.app_tokens import BOT_IDS
+    from shipmill.forge.app_api import UrllibApi
+    from shipmill.forge.app_installation import app_check, app_login
+    from shipmill.host.app_key import Openssl
+    from shipmill.store.app_files import BotIds
 
     api, signer = UrllibApi(), Openssl()
 
@@ -1293,7 +1312,7 @@ def read(asked: Asked, root: Path, host: Host | None = None) -> Status | StatusR
             checkout=top,
             command=cli_command(),
             agent_as_person=people,
-            upgrades=read_upgrades(repo, config),
+            upgrades=read_upgrades(repo, config, workflows=partial(workflow_files.at_origin_head, root)),
             autonomy=AutonomyPolicy() if settings is None else settings.autonomy,
             environments=() if settings is None else tuple(EnvironmentName(name) for name in settings.environments),
             refused=() if settings is None else settings.refused,  # S-052-9, R-16: as policy.load refused them

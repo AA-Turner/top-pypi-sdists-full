@@ -26,6 +26,8 @@ class EmailMarketingCampaignWrite:
     Attributes:
         name (str | Unset):
         list_id (None | Unset | UUID):
+        segment_id (None | Unset | UUID): Narrows the list to the contacts matching this segment. Null = the whole list;
+            an id that is not one of your segments is a 404, never the whole list.
         sender_id (None | Unset | UUID):
         from_name (str | Unset):
         reply_to (str | Unset):
@@ -56,6 +58,7 @@ class EmailMarketingCampaignWrite:
 
     name: str | Unset = UNSET
     list_id: None | Unset | UUID = UNSET
+    segment_id: None | Unset | UUID = UNSET
     sender_id: None | Unset | UUID = UNSET
     from_name: str | Unset = UNSET
     reply_to: str | Unset = UNSET
@@ -85,6 +88,14 @@ class EmailMarketingCampaignWrite:
             list_id = str(self.list_id)
         else:
             list_id = self.list_id
+
+        segment_id: None | str | Unset
+        if isinstance(self.segment_id, Unset):
+            segment_id = UNSET
+        elif isinstance(self.segment_id, UUID):
+            segment_id = str(self.segment_id)
+        else:
+            segment_id = self.segment_id
 
         sender_id: None | str | Unset
         if isinstance(self.sender_id, Unset):
@@ -151,6 +162,8 @@ class EmailMarketingCampaignWrite:
             field_dict["name"] = name
         if list_id is not UNSET:
             field_dict["list_id"] = list_id
+        if segment_id is not UNSET:
+            field_dict["segment_id"] = segment_id
         if sender_id is not UNSET:
             field_dict["sender_id"] = sender_id
         if from_name is not UNSET:
@@ -211,6 +224,23 @@ class EmailMarketingCampaignWrite:
             return cast(None | Unset | UUID, data)
 
         list_id = _parse_list_id(d.pop("list_id", UNSET))
+
+        def _parse_segment_id(data: object) -> None | Unset | UUID:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                segment_id_type_0 = UUID(data)
+
+                return segment_id_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(None | Unset | UUID, data)
+
+        segment_id = _parse_segment_id(d.pop("segment_id", UNSET))
 
         def _parse_sender_id(data: object) -> None | Unset | UUID:
             if data is None:
@@ -304,6 +334,7 @@ class EmailMarketingCampaignWrite:
         email_marketing_campaign_write = cls(
             name=name,
             list_id=list_id,
+            segment_id=segment_id,
             sender_id=sender_id,
             from_name=from_name,
             reply_to=reply_to,

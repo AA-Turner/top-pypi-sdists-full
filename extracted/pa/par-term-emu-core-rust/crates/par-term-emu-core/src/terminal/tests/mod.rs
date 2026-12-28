@@ -30,6 +30,7 @@ mod cursor;
 mod cursor_look;
 #[cfg(test)]
 mod damage_props;
+mod default_colors;
 #[cfg(test)]
 mod detection;
 #[cfg(test)]
@@ -68,6 +69,7 @@ mod repeat_limits;
 #[cfg(test)]
 mod replay_hyperlinks;
 mod replay_snapshot_tests;
+mod reset_replies;
 #[cfg(test)]
 mod resize_cursor;
 mod restore_round_trip;
@@ -164,3 +166,5 @@ mod state_ris_tabs;
 mod state_semantic_scrollback;
 mod state_shared_cursor;
 mod state_tab_resize;
+#[cfg(test)]
+mod zone_rows;

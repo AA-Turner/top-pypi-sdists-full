@@ -46,6 +46,7 @@ _CLASSIFICATION: list[tuple[str, str, str, str, str, str]] = [
     ("POST", "/api/agent-runtimes/codex/qualify-isolation", "user", "codex_isolation_qualified", "User requested Codex Windows isolation qualification", "high"),
     ("POST", "/api/agent-runtimes/codex/qualify-edit-isolation", "user", "codex_edit_isolation_qualified", "User requested Codex staged-edit isolation qualification", "high"),
     # ── Critical identity / safety — always high importance, user_override ──
+    ("POST",   "/api/contract/private-answer",          "user", "private_read", "User consulted the private reader", "low"),
     ("PUT",    "/api/contract",                        "user_override", "contract_edited",   "User edited CONTRACT.md",            "high"),
     ("PUT",    "/api/vault/file/system/identity/SOUL", "user_override", "soul_edited",       "User edited SOUL.md",                "high"),
     ("PUT",    "/api/vault/file/system/identity/USER", "user_override", "user_profile_edited","User edited USER.md",                "high"),
@@ -929,7 +930,9 @@ _CLASSIFICATION: list[tuple[str, str, str, str, str, str]] = [
 
     # ── Orchestrator dispatch / workflow (user-initiated subagent runs) ──
     ("POST",   "/api/orchestrator/dispatch",           "user",          "subagent_dispatched","User dispatched a subagent",        "medium"),
-    ("POST",   "/api/orchestrator/workflow",           "user",          "workflow_ran",      "User ran a workflow",                "medium"),
+    ("POST",   "/api/workflow-runs",                   "user",          "workflow_ran",      "User started a workflow run",        "medium"),
+    ("POST",   "/api/workflow-runs/{run_id}/cancel",   "user",          "workflow_run_cancel_requested", "User cancelled a workflow run", "medium"),
+    ("POST",   "/api/workflow-runs/{run_id}/retry",    "user",          "workflow_run_retry_requested",  "User ran a workflow run again from a step", "medium"),
     ("POST",   "/api/orchestrator/workflows",          "user",          "workflow_create_requested", "User authored a workflow",   "medium"),
     ("DELETE", "/api/orchestrator/workflows/{workflow_id}", "user",     "workflow_delete_requested", "User removed a workflow",    "medium"),
 

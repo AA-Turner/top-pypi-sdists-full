@@ -218,6 +218,7 @@ class VaultWriter:
     def __init__(self, vault_dir: Path, *, paths: VaultPaths | None = None) -> None:
         self._vault_dir = vault_dir
         self._paths = paths
+        self._privacy_contract = None
         self._write_lock = threading.Lock()  # guards file I/O in write()/append()
         self._pipeline_mode = False  # when True, all writes skip versioning
         # NOTE: the scope-default trust_reason lives in the module-level
@@ -429,6 +430,10 @@ class VaultWriter:
             except Exception:
                 log.exception("failed to emit authorship_violation event")
 
+    def bind_privacy(self, contract) -> None:
+        """Ordinary writes must not replace private data or create fresh history copies."""
+        self._privacy_contract = contract
+
     def _resolve(self, relative_path: str) -> Path:
         """Resolve a logical vault path to a physical path.
 
@@ -441,6 +446,12 @@ class VaultWriter:
         (verified 2026-07-25), so the bare join was a reachable
         arbitrary-WRITE primitive, not a theoretical one.
         """
+        contract = self._privacy_contract
+        from agntspace.security.vault_privacy import reserved_private
+        if reserved_private(relative_path) or (
+            contract is not None and contract.is_strictly_private(relative_path)
+        ):
+            raise PermissionError("Strictly private Vault path. The private reader is read-only.")
         if self._paths:
             return self._paths.resolve(relative_path)
         return confine(self._vault_dir / relative_path, self._vault_dir)
@@ -1211,6 +1222,18 @@ class VaultWriter:
             # Scope-recording must never break a write that already succeeded.
             log.debug("_record_scope_write_if_any failed", exc_info=True)
 
+    def _visible_version(self, path: Path, version: str) -> bool:
+        import re
+
+        if not re.fullmatch(re.escape(path.stem) + r"_(?:scope-[^/\\]{1,8}_)?\d{8}T\d{6,12}\.md", version):
+            return False
+        candidate = path.parent / ".history" / version
+        if candidate.resolve() != candidate or not candidate.is_file():
+            return False
+        logical = (self._paths.to_logical(candidate) if self._paths else
+                   candidate.relative_to(self._vault_dir).as_posix())
+        return not (self._privacy_contract and self._privacy_contract.is_strictly_private(logical))
+
     def list_versions(self, relative_path: str) -> list[dict]:
         """List version history for a file."""
         path = self._resolve(relative_path)
@@ -1220,6 +1243,8 @@ class VaultWriter:
 
         versions = []
         for vf in sorted(history_dir.glob(f"{path.stem}_*.md"), reverse=True):
+            if not self._visible_version(path, vf.name):
+                continue
             parts = vf.stem.rsplit("_", 1)
             timestamp = parts[-1] if len(parts) >= 2 else ""
             versions.append({
@@ -1234,7 +1259,7 @@ class VaultWriter:
         """Read a specific version of a file."""
         path = self._resolve(relative_path)
         version_path = path.parent / ".history" / version
-        if version_path.is_file():
+        if self._visible_version(path, version):
             return version_path.read_text(encoding="utf-8")
         return None
 

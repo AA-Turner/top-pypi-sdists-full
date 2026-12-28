@@ -8,6 +8,7 @@ from tplinkrouterc6u import (
     TplinkRouterSG,
     ClientException,
     ClientError,
+    SessionExpired,
     VpnClientServer,
     VpnClientServerProtocol,
 )
@@ -30,6 +31,150 @@ class TestTPLinkClientSG(TestTPLinkClient):
     pptpd_config_path = 'admin/pptpd?form=config&operation=read'
     vpn_uses_data_param = False
 
+    def _reservation_router(self, *args, **kwargs):
+        """The shared tests stub request(), as a firmware that takes form inserts."""
+        client, calls = super()._reservation_router(*args, **kwargs)
+        client._accepts_json = lambda path: False
+        return client, calls
+
+
+class TestTplinkRouterSGJsonReservations(TestCase):
+    """Archer BE550 v2.0 (1.3.3): its web UI loads and inserts reservations as JSON."""
+    PATH = 'admin/dhcps?form=reservation'
+
+    def _router(self, takes_json: bool = True, empty_table=None):
+        """A fake router with real encryption. Returns the client and the decrypted requests."""
+        client = TplinkRouterSG('http://192.168.0.1', 'testpassword')
+        client._logged, client._stok, client._sysauth = True, 'test_stok', 'test_sysauth'
+        client._aes_key, client._aes_iv, client._seq = '1234567890123456', '6543210987654321', 100
+        rows, sent = [], []
+
+        def fake_post(url, data=None, headers=None, **kwargs):
+            as_json = headers['Content-Type'] == 'application/json'
+            envelope = json.loads(data) if as_json else (data if isinstance(data, dict) else dict(parse_qsl(data)))
+            text = client._aes_decrypt(envelope['data'])
+            query = url.partition('?')[2]
+            body = json.loads(text) if as_json else {**dict(parse_qsl(query)), **dict(parse_qsl(text))}
+            sent.append((url, headers['Content-Type'], envelope, body))
+            response = Mock(status_code=200, text='')
+            if (as_json and not takes_json) or (takes_json and not as_json and body['operation'] == 'insert'):
+                response.text = client._aes_encrypt('not json')
+                response.json.side_effect = ValueError('Expecting value: line 1 column 1 (char 0)')
+                return response
+            if body['operation'] == 'insert':
+                new = body['new'] if as_json else [json.loads(body['new'])]
+                rows.extend(new)
+            data_block = list(rows) if rows or empty_table is None else empty_table
+            answer = {'success': True, 'others': {'max_rules': 256}, 'data': data_block}
+            response.json.return_value = {'data': client._aes_encrypt(json.dumps(answer))}
+            return response
+
+        return client, sent, rows, fake_post
+
+    def test_insert_is_sent_the_way_the_web_ui_does(self) -> None:
+        client, sent, rows, fake_post = self._router()
+        with patch('tplinkrouterc6u.client.sg.post', side_effect=fake_post):
+            client.add_ipv4_reservation('02:00:00:00:00:17', '192.168.0.117', 'printer')
+
+        url, content_type, envelope, body = [s for s in sent if s[3]['operation'] == 'insert'][0]
+        self.assertEqual(url, 'http://192.168.0.1/cgi-bin/luci/;stok=test_stok/' + self.PATH)
+        self.assertEqual(content_type, 'application/json')
+        self.assertEqual(set(envelope), {'sign', 'data'})
+        key = body['new'][0].pop('key')
+        self.assertRegex(key, r'^[A-Za-z0-9_-]{21}$')
+        self.assertEqual(body, {'operation': 'insert', 'index': 0, 'new': [
+            {'hostname': 'printer', 'ip': '192.168.0.117', 'mac': '02-00-00-00-00-17', 'enable': 'on'}]})
+        self.assertEqual(len(rows), 1)
+
+    def test_signature_is_keyed_from_the_json_ciphertext(self) -> None:
+        client, sent, _, fake_post = self._router()
+        with patch('tplinkrouterc6u.client.sg.post', side_effect=fake_post):
+            client.add_ipv4_reservation('02:00:00:00:00:17', '192.168.0.117', verify=False)
+        encrypted = sent[-1][2]['data']
+        self.assertEqual(client._hash, sha256(encrypted.encode()).hexdigest())
+        self.assertEqual(sent[-1][2]['sign'], client._build_request_signature(len(encrypted)))
+
+    def test_firmware_with_json_is_asked_once_and_only_with_a_read(self) -> None:
+        client, sent, _, fake_post = self._router()
+        with patch('tplinkrouterc6u.client.sg.post', side_effect=fake_post):
+            client.add_ipv4_reservation('02:00:00:00:00:17', '192.168.0.117', verify=False)
+            client.add_ipv4_reservation('02:00:00:00:00:18', '192.168.0.118', verify=False)
+        self.assertEqual([s[3]['operation'] for s in sent], ['load', 'insert', 'insert'])
+
+    def test_firmware_without_json_keeps_the_form_insert(self) -> None:
+        client, sent, rows, fake_post = self._router(takes_json=False)
+        with patch('tplinkrouterc6u.client.sg.post', side_effect=fake_post):
+            client.add_ipv4_reservation('02:00:00:00:00:17', '192.168.0.117', 'printer')
+        inserts = [s for s in sent if s[3]['operation'] == 'insert']
+        self.assertEqual([s[1] for s in inserts], ['application/x-www-form-urlencoded'])
+        self.assertEqual(rows[0]['comment'], 'printer')
+
+    def test_firmware_without_json_is_asked_before_every_insert(self) -> None:
+        client, sent, rows, fake_post = self._router(takes_json=False)
+        with patch('tplinkrouterc6u.client.sg.post', side_effect=fake_post):
+            client.add_ipv4_reservation('02:00:00:00:00:17', '192.168.0.117', verify=False)
+            client.add_ipv4_reservation('02:00:00:00:00:18', '192.168.0.118', verify=False)
+        self.assertEqual([s[3]['operation'] for s in sent], ['load', 'insert', 'load', 'insert'])
+        self.assertEqual(len(rows), 2)
+
+    def test_passing_router_error_is_not_remembered(self) -> None:
+        refusal = {'success': False, 'errorcode': 'busy'}
+        for kind in ('unreadable', 'readable', 'readable and encrypted'):
+            with self.subTest(kind):
+                client, sent, rows, fake_post = self._router()
+                response = Mock(status_code=503, text='Service Unavailable')
+                if kind == 'unreadable':
+                    response.json.side_effect = ValueError('Expecting value: line 1 column 1 (char 0)')
+                elif kind == 'readable':
+                    response.json.return_value = refusal
+                else:
+                    response.json.return_value = {'data': client._aes_encrypt(json.dumps(refusal))}
+                failed = []
+
+                def flaky_post(*args, **kwargs):
+                    if not failed:
+                        failed.append(True)
+                        return response
+                    return fake_post(*args, **kwargs)
+
+                with patch('tplinkrouterc6u.client.sg.post', side_effect=flaky_post):
+                    with self.assertRaises(ClientError):
+                        client.add_ipv4_reservation('02:00:00:00:00:17', '192.168.0.117', verify=False)
+                    self.assertEqual(rows, [])
+                    client.add_ipv4_reservation('02:00:00:00:00:17', '192.168.0.117', verify=False)
+                self.assertEqual(sent[-1][1], 'application/json')
+                self.assertEqual(len(rows), 1)
+
+    def test_table_wrapped_in_a_list_key_counts_as_json(self) -> None:
+        client, _, _, _ = self._router()
+        with patch.object(client, '_request_json', return_value={'list': []}):
+            self.assertIs(client._accepts_json(self.PATH), True)
+
+    def test_empty_object_table_counts_as_json(self) -> None:
+        client, _, _, _ = self._router()
+        with patch.object(client, '_request_json', return_value={}):
+            self.assertIs(client._accepts_json(self.PATH), True)
+
+    def test_empty_object_json_load_still_inserts_as_json(self) -> None:
+        client, sent, rows, fake_post = self._router(empty_table={})
+        with patch('tplinkrouterc6u.client.sg.post', side_effect=fake_post):
+            client.add_ipv4_reservation('02:00:00:00:00:17', '192.168.0.117', verify=False)
+        self.assertEqual([s[1] for s in sent if s[3]['operation'] == 'insert'], ['application/json'])
+        self.assertEqual(len(rows), 1)
+        self.assertTrue(client._json_reservations)
+
+    def test_unknown_json_load_object_keeps_the_form_insert(self) -> None:
+        client, _, _, _ = self._router()
+        with patch.object(client, '_request_json', return_value={'success': True}):
+            self.assertIs(client._accepts_json(self.PATH), False)
+
+    def test_expired_session_during_the_check_is_not_taken_for_a_no(self) -> None:
+        client, _, _, _ = self._router()
+        with patch.object(client, '_request_json', side_effect=SessionExpired('timeout')):
+            with self.assertRaises(SessionExpired):
+                client.add_ipv4_reservation('02:00:00:00:00:17', '192.168.0.117', verify=False)
+        self.assertFalse(client._json_reservations)
+
 
 class TestTplinkRouterSGUnit(TestCase):
     """Unit tests specific to TplinkRouterSG authentication and encryption."""
@@ -49,6 +194,29 @@ class TestTplinkRouterSGUnit(TestCase):
             check.assert_not_called()
             auth.assert_called_once()
             logout.assert_called_once()
+
+    def test_supports_false_when_authorize_fails(self) -> None:
+        client = TplinkRouterSG('http://192.168.0.1', 'testpassword')
+        with patch.object(client, 'authorize', side_effect=ClientException('login failed')), \
+             patch.object(client, 'logout') as logout:
+            self.assertFalse(client.supports())
+            logout.assert_not_called()
+
+    def test_supports_true_when_logout_fails_after_authorize(self) -> None:
+        """A proven SG login must not fall through to TplinkRouter (HA #491)."""
+        client = TplinkRouterSG('http://192.168.0.1', 'testpassword')
+
+        def authorize() -> None:
+            client._logged = True
+            client._stok = 'stok-token'
+            client._sysauth = 'cookie'
+
+        with patch.object(client, 'authorize', side_effect=authorize), \
+             patch.object(client, 'logout', side_effect=ClientException('logout failed')):
+            self.assertTrue(client.supports())
+        self.assertFalse(client._logged)
+        self.assertEqual(client._stok, '')
+        self.assertEqual(client._sysauth, '')
 
     def test_build_login_signature_real_key_size(self) -> None:
         """Regression test for #171/#185.
@@ -567,12 +735,13 @@ class TestTplinkRouterSGUnit(TestCase):
         prefix = '{}/cgi-bin/luci/;stok={}/'.format(client.host, client._stok)
         captured['path'] = url[len(prefix):] if url.startswith(prefix) else url
         captured['headers'] = mock_post.call_args[1]['headers']
+        captured['body'] = mock_post.call_args[1]['data']
         return captured
 
     @patch('tplinkrouterc6u.client.sg.post')
     def test_reboot_mesh_node_request(self, mock_post: Mock) -> None:
         """Same request as the web UI: form in the path, operation and MAC in the
-        encrypted body, sent as a form string (not the write-style dict body)."""
+        encrypted body, sent as the BE-series write dict rather than a read string."""
         client = self._logged_in_client()
         response = Mock()
         response.json.return_value = {'data': 'encrypted_blob'}
@@ -591,7 +760,10 @@ class TestTplinkRouterSGUnit(TestCase):
         url = mock_post.call_args[0][0]
         self.assertTrue(url.endswith('/admin/easymesh_network?form=available_mesh_device_manage'))
         self.assertEqual(captured['data'], 'operation=reboot&mac=5C-E9-31-27-C4-46')
-        self.assertEqual(mock_post.call_args[1]['data'], 'sign=mock_sign&data=encrypted_data_b64')
+        body = mock_post.call_args[1]['data']
+        self.assertIsInstance(body, dict)
+        self.assertEqual(body['sign'], 'mock_sign')
+        self.assertEqual(body['data'], 'encrypted_data_b64')
 
     @patch('tplinkrouterc6u.client.sg.post')
     def test_request_read_keeps_params_absent_from_path(self, mock_post: Mock) -> None:
@@ -664,6 +836,75 @@ class TestTplinkRouterSGUnit(TestCase):
 
         self.assertEqual(sent['data'], 'operation=insert&new=%7B%7D')
         self.assertEqual(sent['path'], 'admin/dhcps?form=reservation')
+        self.assertIsInstance(sent['body'], dict)
+
+    @patch('tplinkrouterc6u.client.sg.post')
+    def test_request_read_operations_use_string_body(self, mock_post: Mock) -> None:
+        client = self._logged_in_client()
+        cases = (
+            ('admin/status?form=all', 'operation=read'),
+            ('admin/dhcps?form=reservation', 'operation=load'),
+            ('admin/vpnconn?form=config', 'operation=list&vpntype=openvpn'),
+            ('admin/smart_network?form=game_accelerator', 'operation=loadDevice'),
+        )
+        for path, data in cases:
+            sent = self._make_request(mock_post, client, path, data)
+            self.assertIsInstance(sent['body'], str, data)
+            self.assertTrue(sent['body'].startswith('sign='), data)
+
+    @patch('tplinkrouterc6u.client.sg.post')
+    def test_request_mutations_use_write_dict_body(self, mock_post: Mock) -> None:
+        client = self._logged_in_client()
+        cases = (
+            ('admin/dhcps?form=reservation', 'operation=insert&new=%7B%7D'),
+            ('admin/dhcps?form=reservation', 'operation=remove&key=AA-BB-CC-DD-EE-FF&index=0'),
+            ('admin/access_control?form=black_list', 'operation=insert&new=%7B%7D&index=0'),
+            ('admin/nat?form=vs', 'operation=remove&key=rule&index=0'),
+            ('admin/network?form=wan_ipv4_dynamic&operation=renew', 'operation=renew'),
+            ('admin/network?form=wan_ipv4_dynamic&operation=release', 'operation=release'),
+            ('admin/vpn?form=enable', 'operation=write&enable=on'),
+            ('admin/openvpn?form=config', 'operation=update&key=k&new=%7B%7D&old=%7B%7D'),
+        )
+        for path, data in cases:
+            sent = self._make_request(mock_post, client, path, data)
+            self.assertIsInstance(sent['body'], dict, data)
+            self.assertIn('sign', sent['body'])
+            self.assertIn('data', sent['body'])
+
+    @patch('tplinkrouterc6u.client.sg.post')
+    def test_request_write_when_operation_remains_only_on_path(self, mock_post: Mock) -> None:
+        """A duplicated renew is dropped from the body; the query still names the mutation."""
+        client = self._logged_in_client()
+        sent = self._make_request(
+            mock_post, client,
+            'admin/network?form=wan_ipv4_dynamic&operation=renew',
+            'operation=renew',
+        )
+        self.assertEqual(sent['data'], '')
+        self.assertEqual(sent['path'], 'admin/network?form=wan_ipv4_dynamic&operation=renew')
+        self.assertIsInstance(sent['body'], dict)
+
+    @patch('tplinkrouterc6u.client.sg.post')
+    def test_request_unknown_response_includes_http_status(self, mock_post: Mock) -> None:
+        client = self._logged_in_client()
+        client._aes_key = '1234567890123456'
+        client._aes_iv = '6543210987654321'
+        client._hash = 'fakehash'
+        client._seq = 100
+        response = Mock()
+        response.json.side_effect = ValueError('Expecting value: line 1 column 1 (char 0)')
+        response.text = 'SPnotlRq3IFqGk82'
+        response.status_code = 500
+        mock_post.return_value = response
+
+        with self.assertRaises(ClientError) as ctx:
+            client.request('admin/dhcps?form=reservation', 'operation=insert&new=%7B%7D')
+
+        message = str(ctx.exception)
+        self.assertIn('Unknown response', message)
+        self.assertIn('HTTP 500', message)
+        self.assertIn('SPnotlRq3IFqGk82', message)
+        self.assertIsInstance(mock_post.call_args[1]['data'], dict)
 
 
 class TestTplinkRouterSGVpnClientStatus(TestCase):

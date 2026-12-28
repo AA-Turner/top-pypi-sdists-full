@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: exuvia
-Version: 0.4.200
+Version: 0.4.205
 Summary: An AI-first, file-backed DAG workbench for analysts: Python/SQL nodes, per-node schedules, a live graph UI, and a Claude agent that builds pipelines with you.
 License-Expression: Apache-2.0
 License-File: LICENSE
@@ -16,6 +16,7 @@ Requires-Dist: httpx>=0.27
 Requires-Dist: markdown-it-py>=3
 Requires-Dist: mcp<3,>=2.3
 Requires-Dist: openai>=1.40
+Requires-Dist: openpyxl>=3.1
 Requires-Dist: orjson>=3.10
 Requires-Dist: pandas>=2.2
 Requires-Dist: pyarrow>=17
@@ -235,7 +236,7 @@ on GitHub:
 
 - **Start:** [Getting started](https://exuvia.run/docs/getting-started/) · [Set up with your agent](https://github.com/rlancer/exuvia/blob/main/docs/agent-setup.md) · [Videos](https://exuvia.run/docs/videos/)
 - **Data pipelines:** [Nodes](https://github.com/rlancer/exuvia/blob/main/docs/nodes.md) · [Packages](https://github.com/rlancer/exuvia/blob/main/docs/packages.md) · [Run parameters and replays](https://github.com/rlancer/exuvia/blob/main/docs/run-parameters.md) · [Partitioned nodes](https://github.com/rlancer/exuvia/blob/main/docs/partitioned-nodes.md) · [Keys](https://github.com/rlancer/exuvia/blob/main/docs/keys.md) · [State](https://github.com/rlancer/exuvia/blob/main/docs/state.md) · [Progress](https://github.com/rlancer/exuvia/blob/main/docs/progress.md)
-- **Connecting data:** [Data sources](https://github.com/rlancer/exuvia/blob/main/docs/data-sources.md) · [Attach](https://github.com/rlancer/exuvia/blob/main/docs/attach.md) · [Push nodes](https://github.com/rlancer/exuvia/blob/main/docs/push-nodes.md) · [Document search and RAG](https://github.com/rlancer/exuvia/blob/main/docs/document-search.md) · [Environment and secrets](https://github.com/rlancer/exuvia/blob/main/docs/environment.md)
+- **Connecting data:** [Files](https://github.com/rlancer/exuvia/blob/main/docs/files.md) · [Data sources](https://github.com/rlancer/exuvia/blob/main/docs/data-sources.md) · [Attach](https://github.com/rlancer/exuvia/blob/main/docs/attach.md) · [Push nodes](https://github.com/rlancer/exuvia/blob/main/docs/push-nodes.md) · [Document search and RAG](https://github.com/rlancer/exuvia/blob/main/docs/document-search.md) · [Environment and secrets](https://github.com/rlancer/exuvia/blob/main/docs/environment.md)
 - **Building apps:** [The canvas](https://github.com/rlancer/exuvia/blob/main/docs/canvas.md) · [Views](https://github.com/rlancer/exuvia/blob/main/docs/views.md) · [Static / edge publishing](https://github.com/rlancer/exuvia/blob/main/docs/publish-views.md) · [Live nodes](https://github.com/rlancer/exuvia/blob/main/docs/live-nodes.md) · [Documents](https://github.com/rlancer/exuvia/blob/main/docs/documents.md) · [Downloads](https://github.com/rlancer/exuvia/blob/main/docs/downloads.md)
 - **AI and agents:** [The agent](https://github.com/rlancer/exuvia/blob/main/docs/agent.md) · [MCP](https://github.com/rlancer/exuvia/blob/main/docs/mcp.md)
 - **Automation and delivery:** [Timeline](https://github.com/rlancer/exuvia/blob/main/docs/timeline.md) · [Email from nodes](https://github.com/rlancer/exuvia/blob/main/docs/node-email.md) · [Publishing](https://github.com/rlancer/exuvia/blob/main/docs/publishing.md)

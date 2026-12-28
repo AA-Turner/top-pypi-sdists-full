@@ -134,6 +134,7 @@ def build_default_harness_settings(
     command_environment: core_protocol.CommandEnvironment | None = None,
     large_output: core_protocol.LargeOutputPolicy | None = None,
     bash_timeout: core_protocol.BashTimeoutSettings | None = None,
+    bash: core_protocol.BashSettings | None = None,
     permissions: core_protocol.PermissionPolicy | None = None,
     file_system: bool = True,
     skills: bool = True,
@@ -146,8 +147,9 @@ def build_default_harness_settings(
     ``sessions`` offers the experimental ``tools.sessions`` (it needs ``programmatic``).
 
     ``bash_timeout`` is what the Host runs bash commands with; ``None`` is
-    ``BASH_TIMEOUT``. ``compaction_model`` holds the facts of a separate compaction
-    model; ``None`` when compaction runs on the agent model.
+    ``BASH_TIMEOUT``. ``bash`` is the Host's bash settings, such as whether the
+    bash input offers an optional ``description``. ``compaction_model`` holds the facts of a
+    separate compaction model; ``None`` when compaction runs on the agent model.
     """
 
     return core_protocol.HarnessSettings(
@@ -192,6 +194,7 @@ def build_default_harness_settings(
             ),
             large_output=large_output or core_protocol.DisabledLargeOutputPolicy(),
             bash_timeout=bash_timeout or BASH_TIMEOUT,
+            bash=bash or core_protocol.BashSettings(),
             permissions=permissions,
             sessions=(
                 core_protocol.EnabledRuntimeToolFeature()

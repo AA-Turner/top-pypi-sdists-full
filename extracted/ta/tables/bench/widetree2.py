@@ -13,7 +13,6 @@ class Test(tb.IsDescription):
 
 
 class WideTreeTestCase(unittest.TestCase):
-
     def test00_leafs(self):
 
         # Open a new empty HDF5 file
@@ -30,7 +29,7 @@ class WideTreeTestCase(unittest.TestCase):
 
         for k in range(ngroups):
             # Create the group
-            group = fileh.create_group("/", "group%04d" % k, "Group %d" % k)
+            group = fileh.create_group("/", f"group{k:04d}", f"Group {k}")
 
         fileh.close()
 
@@ -38,16 +37,16 @@ class WideTreeTestCase(unittest.TestCase):
         rowswritten = 0
         for k in range(ngroups):
             print("Filling tables in group:", k)
-            fileh = tb.open_file(filename, mode="a", root_uep="group%04d" % k)
+            fileh = tb.open_file(filename, mode="a", root_uep=f"group{k:04d}")
             # Get the group
             group = fileh.root
             for j in range(ntables):
                 # Create a table
                 table = fileh.create_table(
                     group,
-                    "table%04d" % j,
+                    f"table{j:04d}",
                     Test,
-                    "Table%04d" % j,
+                    f"Table{j:04d}",
                     tb.Filters(complevel, complib),
                     nrows,
                 )
@@ -71,14 +70,14 @@ class WideTreeTestCase(unittest.TestCase):
         rowsread = 0
         for ngroup in range(ngroups):
             fileh = tb.open_file(
-                filename, mode="r", root_uep="group%04d" % ngroup
+                filename, mode="r", root_uep=f"group{ngroup:04d}"
             )
             # Get the group
             group = fileh.root
-            ntable = 0
+
             if verbose:
                 print("Group ==>", group)
-            for table in fileh.list_nodes(group, "Table"):
+            for ntable, table in enumerate(fileh.list_nodes(group, "Table")):
                 if verbose > 1:
                     print("Table ==>", table)
                     print("Max rows in buf:", table.nrowsinbuf)
@@ -86,23 +85,20 @@ class WideTreeTestCase(unittest.TestCase):
                     print("Buffersize:", table.rowsize * table.nrowsinbuf)
                     print("MaxTuples:", table.nrowsinbuf)
 
-                nrow = 0
-                for row in table:
+                for nrow, row in enumerate(table):
                     try:
                         assert row["ngroup"] == ngroup
                         assert row["ntable"] == ntable
                         assert row["nrow"] == nrow
                     except Exception:
                         print(
-                            "Error in group: %d, table: %d, row: %d"
-                            % (ngroup, ntable, nrow)
+                            f"Error in group: {ngroup}, table: {ntable}, "
+                            f"row: {nrow}"
                         )
                         print("Record ==>", row)
-                    nrow += 1
 
                 assert nrow == table.nrows
                 rowsread += table.nrows
-                ntable += 1
 
             # Close the file (eventually destroy the extended type)
             fileh.close()
@@ -111,7 +107,7 @@ class WideTreeTestCase(unittest.TestCase):
 # ----------------------------------------------------------------------
 def suite():
     suite_ = unittest.TestSuite()
-    from tables.tests.common import make_suite
+    from tests.common import make_suite
 
     suite_.addTest(make_suite(WideTreeTestCase))
 

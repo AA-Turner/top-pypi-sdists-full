@@ -23,9 +23,16 @@ else:
 
 __all__ = (
     "ActorTokenContentTypeType",
+    "AgentInsightStoreEnablementStatusType",
+    "AgentInsightStoreEncryptionModeType",
+    "AgentInsightStoreStatusType",
     "AgentManagedRuntimeTypeType",
+    "AgentRuntimeArchitectureType",
     "AgentRuntimeEndpointStatusType",
+    "AgentRuntimeQuarantineStatusType",
     "AgentRuntimeStatusType",
+    "AmazonPayEnvironmentTypeType",
+    "AmazonPayRegionTypeType",
     "ApiKeyCredentialLocationType",
     "AuthorizerTypeType",
     "BedrockAgentCoreControlServiceName",
@@ -36,6 +43,7 @@ __all__ = (
     "CapacityProviderStatusCodeType",
     "CapacityProviderStatusType",
     "CapacityReservationPreferenceType",
+    "CircuitBreakerModeType",
     "ClaimMatchOperatorTypeType",
     "ClientAuthenticationMethodTypeType",
     "ClusteringFrequencyType",
@@ -59,8 +67,10 @@ __all__ = (
     "EvaluatorLevelType",
     "EvaluatorStatusType",
     "EvaluatorTypeType",
+    "ExampleFieldType",
     "ExceptionLevelType",
     "ExtractionTypeType",
+    "FallbackErrorType",
     "FilterOperatorType",
     "FindingTypeType",
     "GatewayInterceptionPointType",
@@ -81,6 +91,7 @@ __all__ = (
     "IncludedDataType",
     "InterceptorPayloadExclusionType",
     "KeyTypeType",
+    "ListAgentInsightStoresPaginatorName",
     "ListAgentRuntimeEndpointsPaginatorName",
     "ListAgentRuntimeVersionsByCapacityProviderPaginatorName",
     "ListAgentRuntimeVersionsPaginatorName",
@@ -121,6 +132,7 @@ __all__ = (
     "ListRegistryRecordsPaginatorName",
     "ListWorkloadIdentitiesPaginatorName",
     "ListingModeType",
+    "MatchOperatorType",
     "MemoryCreatedWaiterName",
     "MemoryStatusType",
     "MemoryStrategyStatusType",
@@ -128,8 +140,10 @@ __all__ = (
     "MemoryViewType",
     "MetadataValueTypeType",
     "MonitoringType",
+    "NestedVirtualizationType",
     "NetworkModeType",
     "OAuthGrantTypeType",
+    "OnBehalfOfClientAuthenticationMethodType",
     "OnBehalfOfTokenExchangeGrantTypeTypeType",
     "OnlineEvaluationConfigStatusType",
     "OnlineEvaluationExecutionStatusType",
@@ -137,6 +151,7 @@ __all__ = (
     "OverrideTypeType",
     "PaginatorName",
     "PassthroughProtocolTypeType",
+    "PayPalEnvironmentTypeType",
     "PaymentConnectorProvisionModeType",
     "PaymentConnectorStatusType",
     "PaymentConnectorTypeType",
@@ -151,9 +166,11 @@ __all__ = (
     "PolicyEngineStatusType",
     "PolicyGenerationCompletedWaiterName",
     "PolicyGenerationStatusType",
+    "PolicyInformationProviderParameterTypeNameType",
     "PolicyStatusType",
     "PolicyValidationModeType",
     "PrincipalMatchOperatorType",
+    "PrivilegeModeType",
     "ProviderType",
     "RecordExpiryActionType",
     "RegistryAuthorizerTypeType",
@@ -163,6 +180,7 @@ __all__ = (
     "RegistryStatusType",
     "ResourceServiceName",
     "ResourceTypeType",
+    "ResponseInterceptionModeType",
     "RestApiMethodType",
     "ResultDestinationType",
     "SchemaTypeType",
@@ -173,6 +191,7 @@ __all__ = (
     "SigningAlgorithmType",
     "StaticQueryParameterConflictResolutionType",
     "StatusType",
+    "SvidSigningAlgorithmType",
     "SynchronizationTypeType",
     "TargetProtocolTypeType",
     "TargetStatusType",
@@ -182,15 +201,22 @@ __all__ = (
 )
 
 ActorTokenContentTypeType = Literal["AWS_IAM_ID_TOKEN_JWT", "M2M", "NONE"]
+AgentInsightStoreEnablementStatusType = Literal["DISABLED", "ENABLED"]
+AgentInsightStoreEncryptionModeType = Literal["AWS_OWNED_KMS_KEY", "CUSTOMER_MANAGED_KMS"]
+AgentInsightStoreStatusType = Literal["ACTIVE", "ERROR", "INACTIVE", "UPDATING"]
 AgentManagedRuntimeTypeType = Literal[
     "NODE_22", "PYTHON_3_10", "PYTHON_3_11", "PYTHON_3_12", "PYTHON_3_13", "PYTHON_3_14"
 ]
+AgentRuntimeArchitectureType = Literal["ARM64", "X86_64"]
 AgentRuntimeEndpointStatusType = Literal[
     "CREATE_FAILED", "CREATING", "DELETE_FAILED", "DELETING", "READY", "UPDATE_FAILED", "UPDATING"
 ]
+AgentRuntimeQuarantineStatusType = Literal["QUARANTINED", "QUARANTINING", "UNQUARANTINING"]
 AgentRuntimeStatusType = Literal[
     "CREATE_FAILED", "CREATING", "DELETE_FAILED", "DELETING", "READY", "UPDATE_FAILED", "UPDATING"
 ]
+AmazonPayEnvironmentTypeType = Literal["LIVE", "SANDBOX"]
+AmazonPayRegionTypeType = Literal["EU", "NA"]
 ApiKeyCredentialLocationType = Literal["HEADER", "QUERY_PARAMETER"]
 AuthorizerTypeType = Literal["AUTHENTICATE_ONLY", "AWS_IAM", "CUSTOM_JWT", "NONE"]
 BrowserEnterprisePolicyTypeType = Literal["MANAGED", "RECOMMENDED"]
@@ -206,6 +232,7 @@ CapacityProviderStatusType = Literal[
     "CREATE_FAILED", "CREATING", "DELETE_FAILED", "DELETING", "READY", "UPDATE_FAILED", "UPDATING"
 ]
 CapacityReservationPreferenceType = Literal["capacity-reservations-only", "none", "open"]
+CircuitBreakerModeType = Literal["DISABLED", "ENABLED"]
 ClaimMatchOperatorTypeType = Literal["CONTAINS", "CONTAINS_ANY", "EQUALS"]
 ClientAuthenticationMethodTypeType = Literal[
     "AWS_IAM_ID_TOKEN_JWT", "CLIENT_SECRET_BASIC", "CLIENT_SECRET_POST", "PRIVATE_KEY_JWT"
@@ -226,7 +253,7 @@ ConsentPortalStatusType = Literal[
 ContentLevelType = Literal["FULL_CONTENT", "METADATA_ONLY"]
 ContentTypeType = Literal["MEMORY_RECORDS"]
 CredentialProviderTypeType = Literal[
-    "API_KEY", "CALLER_IAM_CREDENTIALS", "GATEWAY_IAM_ROLE", "JWT_PASSTHROUGH", "OAUTH"
+    "API_KEY", "CALLER_IAM_CREDENTIALS", "GATEWAY_IAM_ROLE", "JWT_PASSTHROUGH", "JWT_SVID", "OAUTH"
 ]
 CredentialProviderVendorTypeType = Literal[
     "AtlassianOauth2",
@@ -273,8 +300,10 @@ EvaluatorStatusType = Literal[
     "ACTIVE", "CREATE_FAILED", "CREATING", "DELETING", "UPDATE_FAILED", "UPDATING"
 ]
 EvaluatorTypeType = Literal["Builtin", "Custom", "CustomCode", "CustomDerived", "ThirdParty"]
+ExampleFieldType = Literal["ACTOR_PROFILE", "INPUT", "TURNS"]
 ExceptionLevelType = Literal["DEBUG"]
 ExtractionTypeType = Literal["LLM_INFERRED", "STRICTLY_CONSISTENT"]
+FallbackErrorType = Literal["CONNECTION_ERROR", "FIRST_BYTE_TIMEOUT", "UNROUTABLE"]
 FilterOperatorType = Literal[
     "Contains",
     "Equals",
@@ -320,6 +349,7 @@ InboundTokenClaimValueTypeType = Literal["STRING", "STRING_ARRAY"]
 IncludedDataType = Literal["ALL_DATA", "METADATA_ONLY"]
 InterceptorPayloadExclusionType = Literal["RESPONSE_BODY"]
 KeyTypeType = Literal["CustomerManagedKey", "ServiceManagedKey"]
+ListAgentInsightStoresPaginatorName = Literal["list_agent_insight_stores"]
 ListAgentRuntimeEndpointsPaginatorName = Literal["list_agent_runtime_endpoints"]
 ListAgentRuntimeVersionsByCapacityProviderPaginatorName = Literal[
     "list_agent_runtime_versions_by_capacity_provider"
@@ -362,6 +392,7 @@ ListRegistriesPaginatorName = Literal["list_registries"]
 ListRegistryRecordsPaginatorName = Literal["list_registry_records"]
 ListWorkloadIdentitiesPaginatorName = Literal["list_workload_identities"]
 ListingModeType = Literal["DEFAULT", "DYNAMIC"]
+MatchOperatorType = Literal["StringEquals", "StringLike"]
 MemoryCreatedWaiterName = Literal["memory_created"]
 MemoryStatusType = Literal["ACTIVE", "CREATING", "DELETING", "FAILED", "UPDATING"]
 MemoryStrategyStatusType = Literal["ACTIVE", "CREATING", "DELETING", "FAILED"]
@@ -371,8 +402,10 @@ MemoryStrategyTypeType = Literal[
 MemoryViewType = Literal["full", "without_decryption"]
 MetadataValueTypeType = Literal["NUMBER", "STRING", "STRINGLIST"]
 MonitoringType = Literal["BASIC", "DETAILED"]
+NestedVirtualizationType = Literal["DISABLED", "ENABLED"]
 NetworkModeType = Literal["PUBLIC", "VPC"]
 OAuthGrantTypeType = Literal["AUTHORIZATION_CODE", "CLIENT_CREDENTIALS", "TOKEN_EXCHANGE"]
+OnBehalfOfClientAuthenticationMethodType = Literal["NO_CLIENT"]
 OnBehalfOfTokenExchangeGrantTypeTypeType = Literal["JWT_AUTHORIZATION_GRANT", "TOKEN_EXCHANGE"]
 OnlineEvaluationConfigStatusType = Literal[
     "ACTIVE", "CREATE_FAILED", "CREATING", "DELETING", "ERROR", "UPDATE_FAILED", "UPDATING"
@@ -387,6 +420,7 @@ OverrideTypeType = Literal[
     "USER_PREFERENCE_OVERRIDE",
 ]
 PassthroughProtocolTypeType = Literal["A2A", "CUSTOM", "INFERENCE", "MCP"]
+PayPalEnvironmentTypeType = Literal["LIVE", "SANDBOX"]
 PaymentConnectorProvisionModeType = Literal["MANUAL", "QUICK_CREATE"]
 PaymentConnectorStatusType = Literal[
     "AUTHENTICATION_EXPIRED",
@@ -402,8 +436,12 @@ PaymentConnectorStatusType = Literal[
     "UPDATE_FAILED",
     "UPDATING",
 ]
-PaymentConnectorTypeType = Literal["CoinbaseCDP", "StripePrivy"]
-PaymentCredentialProviderVendorTypeType = Literal["CoinbaseCDP", "StripePrivy"]
+PaymentConnectorTypeType = Literal[
+    "AmazonPay", "AwsBilling", "CoinbaseCDP", "PayPal", "Stripe", "StripePrivy"
+]
+PaymentCredentialProviderVendorTypeType = Literal[
+    "AmazonPay", "CoinbaseCDP", "PayPal", "Stripe", "StripePrivy"
+]
 PaymentManagerStatusType = Literal[
     "CREATE_FAILED", "CREATING", "DELETE_FAILED", "DELETING", "READY", "UPDATE_FAILED", "UPDATING"
 ]
@@ -418,11 +456,15 @@ PolicyEngineStatusType = Literal[
 ]
 PolicyGenerationCompletedWaiterName = Literal["policy_generation_completed"]
 PolicyGenerationStatusType = Literal["DELETE_FAILED", "GENERATED", "GENERATE_FAILED", "GENERATING"]
+PolicyInformationProviderParameterTypeNameType = Literal[
+    "bool", "decimal", "integer", "long", "record", "set", "string"
+]
 PolicyStatusType = Literal[
     "ACTIVE", "CREATE_FAILED", "CREATING", "DELETE_FAILED", "DELETING", "UPDATE_FAILED", "UPDATING"
 ]
 PolicyValidationModeType = Literal["FAIL_ON_ANY_FINDINGS", "IGNORE_ALL_FINDINGS"]
 PrincipalMatchOperatorType = Literal["StringEquals", "StringLike"]
+PrivilegeModeType = Literal["PRIVILEGED", "STANDARD"]
 ProviderType = Literal["AWS", "AutoEval", "Custom", "DeepEval"]
 RecordExpiryActionType = Literal["REMOVE"]
 RegistryAuthorizerTypeType = Literal["AWS_IAM", "CUSTOM_JWT"]
@@ -443,6 +485,7 @@ RegistryStatusType = Literal[
     "CREATE_FAILED", "CREATING", "DELETE_FAILED", "DELETING", "READY", "UPDATE_FAILED", "UPDATING"
 ]
 ResourceTypeType = Literal["CUSTOM", "SYSTEM"]
+ResponseInterceptionModeType = Literal["BUFFERED", "STREAM"]
 RestApiMethodType = Literal["DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT"]
 ResultDestinationType = Literal["DEDICATED_LOG_GROUP", "SOURCE_LOG_GROUP"]
 SchemaTypeType = Literal["array", "boolean", "integer", "number", "object", "string"]
@@ -454,6 +497,7 @@ StaticQueryParameterConflictResolutionType = Literal["CLIENT_OVERRIDE", "STATIC_
 StatusType = Literal[
     "CREATE_FAILED", "CREATING", "DELETE_FAILED", "DELETING", "READY", "UPDATE_FAILED", "UPDATING"
 ]
+SvidSigningAlgorithmType = Literal["ES384", "RS256"]
 SynchronizationTypeType = Literal["URL"]
 TargetProtocolTypeType = Literal["HTTP", "MCP"]
 TargetStatusType = Literal[
@@ -484,22 +528,28 @@ TargetTypeType = Literal[
 WafFailureModeType = Literal["FAIL_CLOSE", "FAIL_OPEN"]
 BedrockAgentCoreControlServiceName = Literal["bedrock-agentcore-control"]
 ServiceName = Literal[
+    "abuse-signal",
     "accessanalyzer",
     "account",
     "account-access",
+    "account-access-runtime",
     "acm",
     "acm-pca",
+    "agent-discovery",
     "agent-registry",
     "agent-registry-control",
     "aiops",
     "amp",
     "amplify",
     "amplifybackend",
+    "amplifygen3",
     "amplifyuibuilder",
     "apigateway",
     "apigatewaymanagementapi",
     "apigatewayv2",
+    "apiportal",
     "appconfig",
+    "appconfigcloudextension",
     "appconfigdata",
     "appfabric",
     "appflow",
@@ -509,18 +559,21 @@ ServiceName = Literal[
     "application-signals",
     "applicationcostprofiler",
     "appmesh",
+    "appmonetization",
     "apprunner",
     "appstream",
     "appsync",
     "arc-region-switch",
     "arc-zonal-shift",
     "artifact",
+    "assurance",
     "athena",
     "auditmanager",
     "autoscaling",
     "autoscaling-plans",
     "b2bi",
     "backup",
+    "backup-external",
     "backup-gateway",
     "backupsearch",
     "batch",
@@ -553,6 +606,7 @@ ServiceName = Literal[
     "cloud9",
     "cloudcontrol",
     "clouddirectory",
+    "cloudextensions",
     "cloudformation",
     "cloudfront",
     "cloudfront-keyvaluestore",
@@ -591,9 +645,14 @@ ServiceName = Literal[
     "connectcases",
     "connecthealth",
     "connectparticipant",
+    "connectscheduling",
+    "context",
+    "continuum",
     "controlcatalog",
     "controltower",
     "cost-optimization-hub",
+    "credentialbroker",
+    "credentialbroker-control",
     "cur",
     "customer-profiles",
     "databrew",
@@ -631,6 +690,7 @@ ServiceName = Literal[
     "elasticache",
     "elasticbeanstalk",
     "elb",
+    "elb-proxy",
     "elbv2",
     "elementalinference",
     "emr",
@@ -774,17 +834,21 @@ ServiceName = Literal[
     "odb",
     "omics",
     "opensearch",
+    "opensearchmemory",
     "opensearchserverless",
     "organizations",
     "osis",
     "outposts",
     "partnercentral-account",
+    "partnercentral-analytics",
     "partnercentral-benefits",
     "partnercentral-channel",
+    "partnercentral-marketing",
     "partnercentral-revenue-measurement",
     "partnercentral-selling",
     "payment-cryptography",
     "payment-cryptography-data",
+    "payments",
     "pca-connector-ad",
     "pca-connector-scep",
     "pcs",
@@ -840,7 +904,9 @@ ServiceName = Literal[
     "sagemaker-a2i-runtime",
     "sagemaker-edge",
     "sagemaker-featurestore-runtime",
+    "sagemaker-gateway-runtime",
     "sagemaker-geospatial",
+    "sagemaker-inference-router-runtime",
     "sagemaker-metrics",
     "sagemaker-runtime",
     "sagemakerjobruntime",
@@ -880,6 +946,7 @@ ServiceName = Literal[
     "sso",
     "sso-admin",
     "sso-oidc",
+    "startups",
     "stepfunctions",
     "storagegateway",
     "sts",
@@ -922,6 +989,7 @@ ResourceServiceName = Literal[
     "cloudformation", "cloudwatch", "dynamodb", "ec2", "glacier", "iam", "s3", "sns", "sqs"
 ]
 PaginatorName = Literal[
+    "list_agent_insight_stores",
     "list_agent_runtime_endpoints",
     "list_agent_runtime_versions",
     "list_agent_runtime_versions_by_capacity_provider",

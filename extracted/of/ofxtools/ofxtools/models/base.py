@@ -77,6 +77,10 @@ from ofxtools.Types import (
 from ofxtools.Types import (
     Decimal as DecimalElement,
 )
+
+# Re-exported, since they're raised here too
+from ofxtools.Types import OFXAggregateError as OFXAggregateError
+from ofxtools.Types import OFXSpecError as OFXSpecError
 from ofxtools.utils import override, warn_caller
 
 logger = logging.getLogger(__name__)
@@ -94,14 +98,6 @@ if TYPE_CHECKING:
     _I = TypeVar("_I", default=Any)
 else:
     _I = TypeVar("_I")
-
-
-class OFXAggregateError(ValueError):
-    """Base class for errors in this module."""
-
-
-class OFXSpecError(OFXAggregateError):
-    """Violation of the OFX specification."""
 
 
 class OFXAggregateWarning(UserWarning):
@@ -178,6 +174,13 @@ class Aggregate(list[_I], Generic[_I]):
     # Set by the typed_init() decorator
     _typed_init: ClassVar[bool] = False
 
+    # The OFX tag this class reads and writes: by default its class name.
+    # Declare it in the class body for a class whose tag another class
+    # already has, e.g. where the spec gives one tag different structures in
+    # different parents.  Such a class isn't found by tag alone: only as the
+    # declared type of a parent's attribute.
+    ofxtag: ClassVar[str]
+
     # Validation constraints used by ``validate_args()``.
 
     # Aggregate MAY have at most child from  `optionalMutexes``
@@ -215,6 +218,13 @@ class Aggregate(list[_I], Generic[_I]):
         by class attribute validators.
         """
 
+        # List items count as present elements too, by the name of their
+        # ListAggregate, e.g. an ADDLSTTAXWHAGG list item as "addlsttaxwhagg"
+        present: dict[str, object] = dict(kwargs)
+        for arg in args:
+            if isinstance(arg, Aggregate):
+                present.setdefault(arg.__class__.__name__.lower(), arg)
+
         def enforce_count(
             cls: type,
             kwargs: Mapping[str, object],
@@ -236,7 +246,7 @@ class Aggregate(list[_I], Generic[_I]):
 
         enforce_count(
             cls,
-            kwargs,
+            present,
             errMsg="{cls}({kwargs}): must contain at most 1 of [{mutex}] (not {count})",
             mutexes=cls.optionalMutexes,
             predicate=lambda x: x <= 1,
@@ -244,7 +254,7 @@ class Aggregate(list[_I], Generic[_I]):
 
         enforce_count(
             cls,
-            kwargs,
+            present,
             errMsg="{cls}({kwargs}): must contain exactly 1 of [{mutex}] (not {count})",
             mutexes=cls.requiredMutexes,
             predicate=lambda x: x == 1,
@@ -374,8 +384,12 @@ class Aggregate(list[_I], Generic[_I]):
                 # or <MEMO/>) are handled correctly.
                 value = child.text
             else:
-                # Aggregate - recurse
-                value = Aggregate.from_etree(child)
+                # Aggregate - recurse, with the class this one declares
+                declared = cls.subaggregates[attrname].aggregate_type
+                if issubclass(declared, Aggregate) and declared.ofxtag == child.tag:
+                    value = declared._convert(child)
+                else:
+                    value = Aggregate.from_etree(child)
 
             if is_listmember:
                 args.append(value)
@@ -418,18 +432,20 @@ class Aggregate(list[_I], Generic[_I]):
         Convert self and children to `ElementTree.Element` hierarchy
         """
         cls = self.__class__
-        root = ET.Element(cls.__name__)
-        list_processed = False
+        root = ET.Element(cls.ofxtag)
+        groups = cls._list_groups()
 
         for attr, type_ in self.spec.items():
             if isinstance(type_, (ListAggregate, ListElement)):
-                # All list members are assumed to be contiguous in the class
-                # definition. Process all contained sequence items on first
-                # encounter; skip for subsequent list attrs of the same class.
-                if not list_processed:
+                # List attrs declared next to each other form a group, whose
+                # items are written, in list order, where the group starts
+                group = groups.get(attr)
+                if group is not None:
                     for member in self:
-                        self._listAppend(root, member)
-                    list_processed = True
+                        if len(groups) == 1 or (
+                            member.__class__.__name__.lower() in group
+                        ):
+                            self._listAppend(root, member)
             else:
                 value = getattr(self, attr)
                 if value is None:
@@ -443,6 +459,27 @@ class Aggregate(list[_I], Generic[_I]):
 
         # Hook to modify `ET.ElementTree` after conversion
         return cls.ungroom(root)
+
+    @classmethod
+    def _list_groups(cls) -> dict[str, frozenset[str]]:
+        """
+        Group the list attrs that are declared next to each other, keyed by
+        the first attr of each group
+        """
+        groups: dict[str, frozenset[str]] = {}
+        first: str | None = None
+        names: list[str] = []
+        for attr, type_ in cls.spec.items():
+            if isinstance(type_, (ListAggregate, ListElement)):
+                if first is None:
+                    first = attr
+                names.append(attr)
+            elif first is not None:
+                groups[first] = frozenset(names)
+                first, names = None, []
+        if first is not None:
+            groups[first] = frozenset(names)
+        return groups
 
     def _listAppend(self, root: ET.Element, member: _I) -> None:
         # _apply_args() only admits Aggregates as list items here
@@ -578,7 +615,12 @@ class Aggregate(list[_I], Generic[_I]):
         super().__init_subclass__(**kwargs)
         cls._declare_annotated()
         cls._init_class_attrs()
-        if cls.__module__.startswith("ofxtools.models.") and cls.__name__.isupper():
+        cls.ofxtag = cls.__dict__.get("ofxtag", cls.__name__)
+        if (
+            cls.__module__.startswith("ofxtools.models.")
+            and cls.__name__.isupper()
+            and cls.ofxtag == cls.__name__
+        ):
             _models_by_tag[cls.__name__] = cls
 
     @property
@@ -812,3 +854,5 @@ class ElementList(Aggregate[_I]):
 # cover Aggregate and ElementList since they are not their own subclasses.
 Aggregate._init_class_attrs()  # pyright: ignore[reportPrivateUsage]
 ElementList._init_class_attrs()  # pyright: ignore[reportPrivateUsage]
+Aggregate.ofxtag = "Aggregate"
+ElementList.ofxtag = "ElementList"

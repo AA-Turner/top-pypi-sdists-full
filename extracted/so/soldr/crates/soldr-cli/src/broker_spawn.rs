@@ -1,45 +1,29 @@
-//! soldr#2361 Phase 2: the front door's "spawn the broker" allowlisted
-//! exception. **Unconditional** (soldr#2388): every eligible top-level `soldr`
-//! invocation that may need the broker spawns/confirms it, and the compile hot
-//! path routes through it. Teardown commands never resurrect an absent broker.
-//! There is no env-var opt-out — the broker-fronted daemon is the only
-//! supported topology.
+//! Front-door broker spawner (soldr#2388).
 //!
-//! Per the #2364 design, the front door is the sole broker-spawner, and the
-//! broker is the sole daemon-spawner via `serve_launching_backends`. The
-//! broker→daemon→SESSION compile path is proven end-to-end on the real-process
-//! daemon and wrapper integration suites.
+//! Every eligible top-level `soldr` invocation unconditionally ensures the v2
+//! broker is running (teardown commands never resurrect it; there is no
+//! env-var opt-out). The front door is the sole broker-spawner, and the
+//! broker is the sole daemon-spawner (`serve_launching_backends`).
 //!
-//! The one invariant that must never regress: a `RUSTC_WRAPPER` re-entry
-//! (`soldr /path/to/rustc ...`, cargo calling back into soldr once per
-//! compile unit) must NEVER reach this code. That path is `run_main`'s
-//! `wrapper::is_wrapper_invocation` branch, which returns before this
-//! module's entry point is ever called -- see the call site in
-//! `soldr_main.rs`. If a broker spawn attempt fired on every compile unit
-//! instead of once at the top-level invocation, it would recreate the
-//! spawn-storm this whole redesign exists to kill (soldr#2360: "154x root
-//! ownership is busy"). [`front_door_broker_spawn_eligible`] is a pure,
-//! directly-unit-testable predicate for exactly this reason -- the call site
-//! placement is a second, structural line of defense, not the only one.
+//! ## Invariants
 //!
-//! Spawns via `running_process::spawn_daemon_with_stdio_and_env_policy`
-//! (the single detach machinery for every Soldr-owned long-lived process)
-//! rather than a bare `std::process::Command::spawn()`. A bare spawn on Windows
-//! stays attached to the caller's job object / console, so a shell (or a
-//! sandboxed tool harness) that waits for the whole descendant tree to exit
-//! hangs on the long-lived broker even though the direct child (this `soldr`
-//! invocation) has already returned -- caught by hand while smoke-testing
-//! this against the real binary, not by any written test.
+//! * **Never reached on `RUSTC_WRAPPER` re-entry:** `wrapper::is_wrapper_invocation`
+//!   returns in `soldr_main.rs` before this runs, preventing per-compile-unit
+//!   spawn storms (soldr#2360). [`front_door_broker_spawn_eligible`] enforces
+//!   the same rule as a pure, unit-testable predicate.
+//! * **Detached daemon spawn:** uses
+//!   `running_process::spawn_daemon_with_stdio_and_env_policy`, never bare
+//!   `Command::spawn`, so on Windows the broker detaches from the caller's job
+//!   object/console and waiting shells or harnesses do not hang after `soldr` exits.
 
 use crate::core::CommandEnvExt as _;
 use kernal_api::rt::tokio;
-use running_process::{DaemonStdio, DaemonStdioSource, EnvironmentPolicy};
+use running_process::{DaemonStdio, EnvironmentPolicy};
 use std::time::{Duration, Instant};
 
 #[path = "broker_spawn_staging.rs"]
 mod staging;
-#[allow(unused_imports)]
-use staging::{replace_staged_image, same_file_contents, stage_broker_image, stage_nonce};
+use staging::stage_broker_image;
 
 /// How long the front door actively waits for a freshly-spawned broker's
 /// control listener. Bounded so a wedged or slow-starting broker can never
@@ -48,12 +32,6 @@ const SPAWN_WAIT_TIMEOUT: Duration = Duration::from_secs(5);
 const RESURRECTION_WAIT_TIMEOUT: Duration = Duration::from_secs(12);
 const EXISTING_BROKER_RETRY_TIMEOUT: Duration = Duration::from_secs(1);
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
-
-/// Environment switch that stops the front door from auto-spawning a broker
-/// (soldr#3193). Set to `0` by callers that only need soldr's read-only
-/// surfaces -- a test suite running `soldr shims --json` under a throwaway
-/// `HOME` per test does not want one broker per test left on the host.
-pub(crate) const BROKER_AUTOSPAWN_ENV: &str = "SOLDR_BROKER_AUTOSPAWN";
 
 /// Whether the front door may spawn a broker. The broker-fronted daemon is
 /// the only supported topology (soldr#2388): there is no legacy "direct
@@ -173,7 +151,7 @@ pub(crate) fn front_door_command_shape(raw_args: &[String]) -> bool {
     // through its Cargo child when a local step actually needs it.
     if matches!(
         first_positional.as_str(),
-        "broker" | "replay-nextest" | "lint" | "attestation" | "proxy"
+        "broker" | "replay-nextest" | "lint" | "attestation" | "proxy" | "ui"
     ) {
         return false;
     }
@@ -197,7 +175,7 @@ pub(crate) fn front_door_command_shape(raw_args: &[String]) -> bool {
 /// `soldr --zccache-mode copy cargo build` against a cold root read
 /// `--zccache-mode` as the command, started no broker, and every compile
 /// failed with "could not connect to the soldr daemon".
-fn first_command_positional(raw_args: &[String]) -> Option<&String> {
+pub(crate) fn first_command_positional(raw_args: &[String]) -> Option<&String> {
     let mut iter = raw_args.iter().skip(1);
     while let Some(arg) = iter.next() {
         match arg.as_str() {
@@ -305,9 +283,6 @@ pub(crate) fn maybe_spawn_broker_front_door(raw_args: &[String]) {
 /// freshly-built checkout binary share one broker endpoint) corrupted a
 /// caller's `json.loads()` with the soldr#2549 mismatch warning.
 #[expect(clippy::too_many_lines, reason = "baseline, zackees/ci.yml#229")]
-// soldr#5150: lease acquire per resurrection attempt; remove this allow when the lease/registry
-// owns a reusable connection.
-#[cfg_attr(dylint_lib = "soldr_dylints", allow(ban_sqlite_open_in_loop))]
 fn ensure_stable_broker_ready(diagnostics_eligible: bool) -> Result<(), String> {
     // soldr#2571: the `startup_trace` marks below gate on their own env var,
     // NOT on `diagnostics_eligible` — see that module's doc for why folding
@@ -353,8 +328,11 @@ fn ensure_stable_broker_ready(diagnostics_eligible: bool) -> Result<(), String> 
     let mut resurrection_deadline = resurrection_start + RESURRECTION_WAIT_TIMEOUT;
     let mut extended_resurrection = false;
     let mut final_attempt = false;
+    // One connection serves every resurrection attempt (soldr#5150); the
+    // winning attempt hands it to the lease.
+    let mut lease_database = crate::broker_lease::LeaseDatabase::new(&endpoint.lease_database_path);
     let lease = loop {
-        match crate::broker_lease::BrokerLease::acquire(&endpoint.lease_database_path) {
+        match crate::broker_lease::BrokerLease::acquire_in(&mut lease_database) {
             Ok(lease) => break lease,
             Err(crate::broker_lease::BrokerLeaseError::Fenced) => {
                 if broker_instance_at(&runtime, &endpoint.bind_endpoint).is_some_and(|instance| {
@@ -477,6 +455,7 @@ fn ensure_stable_broker_ready(diagnostics_eligible: bool) -> Result<(), String> 
         );
         let stdio = daemon_stdio(&log_file);
         lease.renew().map_err(|error| error.to_string())?;
+        lease.close_connection();
         let child = running_process::spawn_daemon_with_stdio_and_env_policy(
             &mut command,
             stdio,
@@ -582,9 +561,6 @@ pub(crate) fn resurrection_wait_budget(
     }
 }
 
-// soldr#5150: lease renew per readiness poll; remove this allow when the lease/registry
-// owns a reusable connection.
-#[cfg_attr(dylint_lib = "soldr_dylints", allow(ban_sqlite_open_in_loop))]
 fn wait_for_stable_broker(
     runtime: &tokio::runtime::Runtime,
     endpoint: &str,
@@ -678,11 +654,11 @@ fn stable_broker_is_ready(runtime: &tokio::runtime::Runtime, endpoint: &str) -> 
 }
 
 use crate::broker_skew::warn_on_broker_image_mismatch;
-pub(crate) use crate::broker_skew::{
-    broker_image_mismatch_warning, observed_broker_skew, short_broker_identity, BrokerSkew,
-};
 #[cfg(test)]
-use crate::broker_skew::{skew_already_warned, skew_marker_content, BROKER_SKEW_MARKER};
+use crate::broker_skew::{
+    broker_image_mismatch_warning, skew_already_warned, skew_marker_content, BROKER_SKEW_MARKER,
+};
+pub(crate) use crate::broker_skew::{observed_broker_skew, short_broker_identity, BrokerSkew};
 
 /// The operator-facing recovery command for a broker image/version mismatch.
 /// Named in the front door's warning and asserted by tests so the two cannot

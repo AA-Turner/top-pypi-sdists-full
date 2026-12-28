@@ -31,7 +31,9 @@ from botocore.exceptions import ClientError as BotocoreClientError
 
 from .paginator import (
     CreateHubContentPresignedUrlsPaginator,
+    DescribeResourceAssociationsPaginator,
     DescribeTrainingPlanExtensionHistoryPaginator,
+    GetCapacityReservationUsagePaginator,
     ListActionsPaginator,
     ListAIBenchmarkJobsPaginator,
     ListAIRecommendationJobsPaginator,
@@ -44,8 +46,13 @@ from .paginator import (
     ListAssociationsPaginator,
     ListAutoMLJobsPaginator,
     ListCandidatesForAutoMLJobPaginator,
+    ListCandidatesPaginator,
+    ListCapacityReservationsPaginator,
     ListClusterEventsPaginator,
+    ListClusterExtensionsPaginator,
+    ListClusterExtensionVersionsPaginator,
     ListClusterNodesPaginator,
+    ListClusterOperationsPaginator,
     ListClusterSchedulerConfigsPaginator,
     ListClustersPaginator,
     ListCodeRepositoriesPaginator,
@@ -63,18 +70,22 @@ from .paginator import (
     ListExperimentsPaginator,
     ListFeatureGroupsPaginator,
     ListFlowDefinitionsPaginator,
+    ListGlobalInferenceGatewaysPaginator,
     ListHumanTaskUisPaginator,
     ListHyperParameterTuningJobsPaginator,
     ListImagesPaginator,
     ListImageVersionsPaginator,
     ListInferenceComponentsPaginator,
     ListInferenceExperimentsPaginator,
+    ListInferenceGatewaysPaginator,
     ListInferenceRecommendationsJobsPaginator,
     ListInferenceRecommendationsJobStepsPaginator,
+    ListInferenceRoutersPaginator,
     ListJobSchemaVersionsPaginator,
     ListJobsPaginator,
     ListLabelingJobsForWorkteamPaginator,
     ListLabelingJobsPaginator,
+    ListLeaderboardsPaginator,
     ListLineageGroupsPaginator,
     ListMlflowAppsPaginator,
     ListMlflowTrackingServersPaginator,
@@ -84,6 +95,8 @@ from .paginator import (
     ListModelCardVersionsPaginator,
     ListModelExplainabilityJobDefinitionsPaginator,
     ListModelMetadataPaginator,
+    ListModelMonitorConfigsPaginator,
+    ListModelMonitorExecutionsPaginator,
     ListModelPackageGroupsPaginator,
     ListModelPackagesPaginator,
     ListModelQualityJobDefinitionsPaginator,
@@ -102,6 +115,7 @@ from .paginator import (
     ListPipelinesPaginator,
     ListPipelineVersionsPaginator,
     ListProcessingJobsPaginator,
+    ListProjectsPaginator,
     ListResourceCatalogsPaginator,
     ListSpacesPaginator,
     ListStageDevicesPaginator,
@@ -124,6 +138,10 @@ from .paginator import (
 from .type_defs import (
     AddAssociationRequestTypeDef,
     AddAssociationResponseTypeDef,
+    AddCandidateRequestTypeDef,
+    AddCandidateResponseTypeDef,
+    AddInferenceGatewayRequestTypeDef,
+    AddInferenceGatewayResponseTypeDef,
     AddTagsInputTypeDef,
     AddTagsOutputTypeDef,
     AssociateTrialComponentRequestTypeDef,
@@ -162,6 +180,8 @@ from .type_defs import (
     CreateAutoMLJobResponseTypeDef,
     CreateAutoMLJobV2RequestTypeDef,
     CreateAutoMLJobV2ResponseTypeDef,
+    CreateClusterExtensionRequestTypeDef,
+    CreateClusterExtensionResponseTypeDef,
     CreateClusterRequestTypeDef,
     CreateClusterResponseTypeDef,
     CreateClusterSchedulerConfigRequestTypeDef,
@@ -193,6 +213,8 @@ from .type_defs import (
     CreateFeatureGroupResponseTypeDef,
     CreateFlowDefinitionRequestTypeDef,
     CreateFlowDefinitionResponseTypeDef,
+    CreateGlobalInferenceGatewayRequestTypeDef,
+    CreateGlobalInferenceGatewayResponseTypeDef,
     CreateHubContentPresignedUrlsRequestTypeDef,
     CreateHubContentPresignedUrlsResponseTypeDef,
     CreateHubContentReferenceRequestTypeDef,
@@ -213,10 +235,14 @@ from .type_defs import (
     CreateInferenceExperimentResponseTypeDef,
     CreateInferenceRecommendationsJobRequestTypeDef,
     CreateInferenceRecommendationsJobResponseTypeDef,
+    CreateInferenceRouterInputTypeDef,
+    CreateInferenceRouterOutputTypeDef,
     CreateJobRequestTypeDef,
     CreateJobResponseTypeDef,
     CreateLabelingJobRequestTypeDef,
     CreateLabelingJobResponseTypeDef,
+    CreateLeaderboardRequestTypeDef,
+    CreateLeaderboardResponseTypeDef,
     CreateMlflowAppRequestTypeDef,
     CreateMlflowAppResponseTypeDef,
     CreateMlflowTrackingServerRequestTypeDef,
@@ -230,6 +256,8 @@ from .type_defs import (
     CreateModelExplainabilityJobDefinitionRequestTypeDef,
     CreateModelExplainabilityJobDefinitionResponseTypeDef,
     CreateModelInputTypeDef,
+    CreateModelMonitorConfigRequestTypeDef,
+    CreateModelMonitorConfigResponseTypeDef,
     CreateModelOutputTypeDef,
     CreateModelPackageGroupInputTypeDef,
     CreateModelPackageGroupOutputTypeDef,
@@ -300,6 +328,9 @@ from .type_defs import (
     DeleteArtifactResponseTypeDef,
     DeleteAssociationRequestTypeDef,
     DeleteAssociationResponseTypeDef,
+    DeleteCandidateRequestTypeDef,
+    DeleteClusterExtensionRequestTypeDef,
+    DeleteClusterExtensionResponseTypeDef,
     DeleteClusterRequestTypeDef,
     DeleteClusterResponseTypeDef,
     DeleteClusterSchedulerConfigRequestTypeDef,
@@ -315,10 +346,13 @@ from .type_defs import (
     DeleteEdgeDeploymentStageRequestTypeDef,
     DeleteEndpointConfigInputTypeDef,
     DeleteEndpointInputTypeDef,
+    DeleteEndpointPolicyRequestTypeDef,
     DeleteExperimentRequestTypeDef,
     DeleteExperimentResponseTypeDef,
     DeleteFeatureGroupRequestTypeDef,
     DeleteFlowDefinitionRequestTypeDef,
+    DeleteGlobalInferenceGatewayRequestTypeDef,
+    DeleteGlobalInferenceGatewayResponseTypeDef,
     DeleteHubContentReferenceRequestTypeDef,
     DeleteHubContentRequestTypeDef,
     DeleteHubRequestTypeDef,
@@ -329,7 +363,9 @@ from .type_defs import (
     DeleteInferenceComponentInputTypeDef,
     DeleteInferenceExperimentRequestTypeDef,
     DeleteInferenceExperimentResponseTypeDef,
+    DeleteInferenceRouterInputTypeDef,
     DeleteJobRequestTypeDef,
+    DeleteLeaderboardRequestTypeDef,
     DeleteMlflowAppRequestTypeDef,
     DeleteMlflowAppResponseTypeDef,
     DeleteMlflowTrackingServerRequestTypeDef,
@@ -338,6 +374,7 @@ from .type_defs import (
     DeleteModelCardRequestTypeDef,
     DeleteModelExplainabilityJobDefinitionRequestTypeDef,
     DeleteModelInputTypeDef,
+    DeleteModelMonitorConfigRequestTypeDef,
     DeleteModelPackageGroupInputTypeDef,
     DeleteModelPackageGroupPolicyInputTypeDef,
     DeleteModelPackageInputTypeDef,
@@ -386,10 +423,16 @@ from .type_defs import (
     DescribeAutoMLJobResponseTypeDef,
     DescribeAutoMLJobV2RequestTypeDef,
     DescribeAutoMLJobV2ResponseTypeDef,
+    DescribeCapacityReservationRequestTypeDef,
+    DescribeCapacityReservationResponseTypeDef,
     DescribeClusterEventRequestTypeDef,
     DescribeClusterEventResponseTypeDef,
+    DescribeClusterExtensionRequestTypeDef,
+    DescribeClusterExtensionResponseTypeDef,
     DescribeClusterNodeRequestTypeDef,
     DescribeClusterNodeResponseTypeDef,
+    DescribeClusterOperationRequestTypeDef,
+    DescribeClusterOperationResponseTypeDef,
     DescribeClusterRequestTypeDef,
     DescribeClusterResponseTypeDef,
     DescribeClusterSchedulerConfigRequestTypeDef,
@@ -426,6 +469,8 @@ from .type_defs import (
     DescribeFeatureMetadataResponseTypeDef,
     DescribeFlowDefinitionRequestTypeDef,
     DescribeFlowDefinitionResponseTypeDef,
+    DescribeGlobalInferenceGatewayRequestTypeDef,
+    DescribeGlobalInferenceGatewayResponseTypeDef,
     DescribeHubContentRequestTypeDef,
     DescribeHubContentResponseTypeDef,
     DescribeHubRequestTypeDef,
@@ -444,6 +489,8 @@ from .type_defs import (
     DescribeInferenceExperimentResponseTypeDef,
     DescribeInferenceRecommendationsJobRequestTypeDef,
     DescribeInferenceRecommendationsJobResponseTypeDef,
+    DescribeInferenceRouterInputTypeDef,
+    DescribeInferenceRouterOutputTypeDef,
     DescribeJobRequestTypeDef,
     DescribeJobResponseTypeDef,
     DescribeJobSchemaVersionRequestTypeDef,
@@ -494,6 +541,8 @@ from .type_defs import (
     DescribeProjectOutputTypeDef,
     DescribeReservedCapacityRequestTypeDef,
     DescribeReservedCapacityResponseTypeDef,
+    DescribeResourceAssociationsRequestTypeDef,
+    DescribeResourceAssociationsResponseTypeDef,
     DescribeSpaceRequestTypeDef,
     DescribeSpaceResponseTypeDef,
     DescribeStudioLifecycleConfigRequestTypeDef,
@@ -527,10 +576,22 @@ from .type_defs import (
     EmptyResponseMetadataTypeDef,
     ExtendTrainingPlanRequestTypeDef,
     ExtendTrainingPlanResponseTypeDef,
+    GetCandidateRequestTypeDef,
+    GetCandidateResponseTypeDef,
+    GetCapacityReservationUsageRequestTypeDef,
+    GetCapacityReservationUsageResponseTypeDef,
     GetDeviceFleetReportRequestTypeDef,
     GetDeviceFleetReportResponseTypeDef,
+    GetEndpointPolicyRequestTypeDef,
+    GetEndpointPolicyResponseTypeDef,
+    GetLeaderboardRequestTypeDef,
+    GetLeaderboardResponseTypeDef,
     GetLineageGroupPolicyRequestTypeDef,
     GetLineageGroupPolicyResponseTypeDef,
+    GetModelMonitorConfigRequestTypeDef,
+    GetModelMonitorConfigResponseTypeDef,
+    GetModelMonitorExecutionRequestTypeDef,
+    GetModelMonitorExecutionResponseTypeDef,
     GetModelPackageGroupPolicyInputTypeDef,
     GetModelPackageGroupPolicyOutputTypeDef,
     GetSagemakerServicecatalogPortfolioStatusOutputTypeDef,
@@ -564,10 +625,20 @@ from .type_defs import (
     ListAutoMLJobsResponseTypeDef,
     ListCandidatesForAutoMLJobRequestTypeDef,
     ListCandidatesForAutoMLJobResponseTypeDef,
+    ListCandidatesRequestTypeDef,
+    ListCandidatesResponseTypeDef,
+    ListCapacityReservationsRequestTypeDef,
+    ListCapacityReservationsResponseTypeDef,
     ListClusterEventsRequestTypeDef,
     ListClusterEventsResponseTypeDef,
+    ListClusterExtensionsRequestTypeDef,
+    ListClusterExtensionsResponseTypeDef,
+    ListClusterExtensionVersionsRequestTypeDef,
+    ListClusterExtensionVersionsResponseTypeDef,
     ListClusterNodesRequestTypeDef,
     ListClusterNodesResponseTypeDef,
+    ListClusterOperationsRequestTypeDef,
+    ListClusterOperationsResponseTypeDef,
     ListClusterSchedulerConfigsRequestTypeDef,
     ListClusterSchedulerConfigsResponseTypeDef,
     ListClustersRequestTypeDef,
@@ -602,6 +673,8 @@ from .type_defs import (
     ListFeatureGroupsResponseTypeDef,
     ListFlowDefinitionsRequestTypeDef,
     ListFlowDefinitionsResponseTypeDef,
+    ListGlobalInferenceGatewaysRequestTypeDef,
+    ListGlobalInferenceGatewaysResponseTypeDef,
     ListHubContentsRequestTypeDef,
     ListHubContentsResponseTypeDef,
     ListHubContentVersionsRequestTypeDef,
@@ -620,10 +693,14 @@ from .type_defs import (
     ListInferenceComponentsOutputTypeDef,
     ListInferenceExperimentsRequestTypeDef,
     ListInferenceExperimentsResponseTypeDef,
+    ListInferenceGatewaysRequestTypeDef,
+    ListInferenceGatewaysResponseTypeDef,
     ListInferenceRecommendationsJobsRequestTypeDef,
     ListInferenceRecommendationsJobsResponseTypeDef,
     ListInferenceRecommendationsJobStepsRequestTypeDef,
     ListInferenceRecommendationsJobStepsResponseTypeDef,
+    ListInferenceRoutersInputTypeDef,
+    ListInferenceRoutersOutputTypeDef,
     ListJobSchemaVersionsRequestTypeDef,
     ListJobSchemaVersionsResponseTypeDef,
     ListJobsRequestTypeDef,
@@ -632,6 +709,8 @@ from .type_defs import (
     ListLabelingJobsForWorkteamResponseTypeDef,
     ListLabelingJobsRequestTypeDef,
     ListLabelingJobsResponseTypeDef,
+    ListLeaderboardsRequestTypeDef,
+    ListLeaderboardsResponseTypeDef,
     ListLineageGroupsRequestTypeDef,
     ListLineageGroupsResponseTypeDef,
     ListMlflowAppsRequestTypeDef,
@@ -650,6 +729,10 @@ from .type_defs import (
     ListModelExplainabilityJobDefinitionsResponseTypeDef,
     ListModelMetadataRequestTypeDef,
     ListModelMetadataResponseTypeDef,
+    ListModelMonitorConfigsRequestTypeDef,
+    ListModelMonitorConfigsResponseTypeDef,
+    ListModelMonitorExecutionsRequestTypeDef,
+    ListModelMonitorExecutionsResponseTypeDef,
     ListModelPackageGroupsInputTypeDef,
     ListModelPackageGroupsOutputTypeDef,
     ListModelPackagesInputTypeDef,
@@ -722,11 +805,17 @@ from .type_defs import (
     ListWorkforcesResponseTypeDef,
     ListWorkteamsRequestTypeDef,
     ListWorkteamsResponseTypeDef,
+    MoveClusterNodesRequestTypeDef,
+    MoveClusterNodesResponseTypeDef,
+    PutEndpointPolicyRequestTypeDef,
+    PutEndpointPolicyResponseTypeDef,
     PutModelPackageGroupPolicyInputTypeDef,
     PutModelPackageGroupPolicyOutputTypeDef,
     QueryLineageRequestTypeDef,
     QueryLineageResponseTypeDef,
     RegisterDevicesRequestTypeDef,
+    RemoveInferenceGatewayRequestTypeDef,
+    RemoveInferenceGatewayResponseTypeDef,
     RenderUiTemplateRequestTypeDef,
     RenderUiTemplateResponseTypeDef,
     RetryPipelineExecutionRequestTypeDef,
@@ -783,6 +872,8 @@ from .type_defs import (
     UpdateAppImageConfigResponseTypeDef,
     UpdateArtifactRequestTypeDef,
     UpdateArtifactResponseTypeDef,
+    UpdateClusterExtensionRequestTypeDef,
+    UpdateClusterExtensionResponseTypeDef,
     UpdateClusterRequestTypeDef,
     UpdateClusterResponseTypeDef,
     UpdateClusterSchedulerConfigRequestTypeDef,
@@ -808,6 +899,8 @@ from .type_defs import (
     UpdateFeatureGroupRequestTypeDef,
     UpdateFeatureGroupResponseTypeDef,
     UpdateFeatureMetadataRequestTypeDef,
+    UpdateGlobalInferenceGatewayRequestTypeDef,
+    UpdateGlobalInferenceGatewayResponseTypeDef,
     UpdateHubContentReferenceRequestTypeDef,
     UpdateHubContentReferenceResponseTypeDef,
     UpdateHubContentRequestTypeDef,
@@ -824,12 +917,16 @@ from .type_defs import (
     UpdateInferenceComponentRuntimeConfigOutputTypeDef,
     UpdateInferenceExperimentRequestTypeDef,
     UpdateInferenceExperimentResponseTypeDef,
+    UpdateInferenceRouterInputTypeDef,
+    UpdateInferenceRouterOutputTypeDef,
     UpdateMlflowAppRequestTypeDef,
     UpdateMlflowAppResponseTypeDef,
     UpdateMlflowTrackingServerRequestTypeDef,
     UpdateMlflowTrackingServerResponseTypeDef,
     UpdateModelCardRequestTypeDef,
     UpdateModelCardResponseTypeDef,
+    UpdateModelMonitorConfigRequestTypeDef,
+    UpdateModelMonitorConfigResponseTypeDef,
     UpdateModelPackageInputTypeDef,
     UpdateModelPackageOutputTypeDef,
     UpdateMonitoringAlertRequestTypeDef,
@@ -852,6 +949,8 @@ from .type_defs import (
     UpdateSpaceResponseTypeDef,
     UpdateTrainingJobRequestTypeDef,
     UpdateTrainingJobResponseTypeDef,
+    UpdateTrainingPlanRequestTypeDef,
+    UpdateTrainingPlanResponseTypeDef,
     UpdateTrialComponentRequestTypeDef,
     UpdateTrialComponentResponseTypeDef,
     UpdateTrialRequestTypeDef,
@@ -889,6 +988,7 @@ __all__ = ("SageMakerClient",)
 class Exceptions(BaseClientExceptions):
     ClientError: type[BotocoreClientError]
     ConflictException: type[BotocoreClientError]
+    ResourceAlreadyExists: type[BotocoreClientError]
     ResourceInUse: type[BotocoreClientError]
     ResourceLimitExceeded: type[BotocoreClientError]
     ResourceNotFound: type[BotocoreClientError]
@@ -936,6 +1036,27 @@ class SageMakerClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/add_association.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/client/#add_association)
+        """
+
+    async def add_candidate(
+        self, **kwargs: Unpack[AddCandidateRequestTypeDef]
+    ) -> AddCandidateResponseTypeDef:
+        """
+        Adds a candidate and its evaluation metrics to a leaderboard, or adds
+        evaluation metrics to an existing candidate.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/add_candidate.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/client/#add_candidate)
+        """
+
+    async def add_inference_gateway(
+        self, **kwargs: Unpack[AddInferenceGatewayRequestTypeDef]
+    ) -> AddInferenceGatewayResponseTypeDef:
+        """
+        Adds an in-cluster inference gateway to a global inference gateway.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/add_inference_gateway.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/client/#add_inference_gateway)
         """
 
     async def add_tags(self, **kwargs: Unpack[AddTagsInputTypeDef]) -> AddTagsOutputTypeDef:
@@ -1145,6 +1266,17 @@ class SageMakerClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/client/#create_cluster)
         """
 
+    async def create_cluster_extension(
+        self, **kwargs: Unpack[CreateClusterExtensionRequestTypeDef]
+    ) -> CreateClusterExtensionResponseTypeDef:
+        """
+        Installs an extension, such as <code>sagemaker-observability</code>, on a
+        SageMaker HyperPod cluster orchestrated by Slurm.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/create_cluster_extension.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/client/#create_cluster_extension)
+        """
+
     async def create_cluster_scheduler_config(
         self, **kwargs: Unpack[CreateClusterSchedulerConfigRequestTypeDef]
     ) -> CreateClusterSchedulerConfigResponseTypeDef:
@@ -1306,6 +1438,16 @@ class SageMakerClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/client/#create_flow_definition)
         """
 
+    async def create_global_inference_gateway(
+        self, **kwargs: Unpack[CreateGlobalInferenceGatewayRequestTypeDef]
+    ) -> CreateGlobalInferenceGatewayResponseTypeDef:
+        """
+        Creates a global inference gateway.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/create_global_inference_gateway.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/client/#create_global_inference_gateway)
+        """
+
     async def create_hub(
         self, **kwargs: Unpack[CreateHubRequestTypeDef]
     ) -> CreateHubResponseTypeDef:
@@ -1409,6 +1551,16 @@ class SageMakerClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/client/#create_inference_recommendations_job)
         """
 
+    async def create_inference_router(
+        self, **kwargs: Unpack[CreateInferenceRouterInputTypeDef]
+    ) -> CreateInferenceRouterOutputTypeDef:
+        """
+        Creates an inference router.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/create_inference_router.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/client/#create_inference_router)
+        """
+
     async def create_job(
         self, **kwargs: Unpack[CreateJobRequestTypeDef]
     ) -> CreateJobResponseTypeDef:
@@ -1427,6 +1579,16 @@ class SageMakerClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/create_labeling_job.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/client/#create_labeling_job)
+        """
+
+    async def create_leaderboard(
+        self, **kwargs: Unpack[CreateLeaderboardRequestTypeDef]
+    ) -> CreateLeaderboardResponseTypeDef:
+        """
+        Creates a leaderboard.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/create_leaderboard.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/client/#create_leaderboard)
         """
 
     async def create_mlflow_app(
@@ -1499,6 +1661,16 @@ class SageMakerClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/create_model_explainability_job_definition.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/client/#create_model_explainability_job_definition)
+        """
+
+    async def create_model_monitor_config(
+        self, **kwargs: Unpack[CreateModelMonitorConfigRequestTypeDef]
+    ) -> CreateModelMonitorConfigResponseTypeDef:
+        """
+        Creates a model monitor configuration.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/create_model_monitor_config.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/client/#create_model_monitor_config)
         """
 
     async def create_model_package(
@@ -1662,8 +1834,7 @@ class SageMakerClient(AioBaseClient):
         self, **kwargs: Unpack[CreateProjectInputTypeDef]
     ) -> CreateProjectOutputTypeDef:
         """
-        Creates a machine learning (ML) project that can contain one or more templates
-        that set up an ML pipeline from training to deploying an approved model.
+        Creates a machine learning (ML) project.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/create_project.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/client/#create_project)
@@ -1870,6 +2041,16 @@ class SageMakerClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/client/#delete_association)
         """
 
+    async def delete_candidate(
+        self, **kwargs: Unpack[DeleteCandidateRequestTypeDef]
+    ) -> dict[str, Any]:
+        """
+        Deletes a candidate and all of its evaluation metrics from a leaderboard.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/delete_candidate.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/client/#delete_candidate)
+        """
+
     async def delete_cluster(
         self, **kwargs: Unpack[DeleteClusterRequestTypeDef]
     ) -> DeleteClusterResponseTypeDef:
@@ -1878,6 +2059,16 @@ class SageMakerClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/delete_cluster.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/client/#delete_cluster)
+        """
+
+    async def delete_cluster_extension(
+        self, **kwargs: Unpack[DeleteClusterExtensionRequestTypeDef]
+    ) -> DeleteClusterExtensionResponseTypeDef:
+        """
+        Deletes an extension from a SageMaker HyperPod cluster.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/delete_cluster_extension.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/client/#delete_cluster_extension)
         """
 
     async def delete_cluster_scheduler_config(
@@ -2002,6 +2193,16 @@ class SageMakerClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/client/#delete_endpoint_config)
         """
 
+    async def delete_endpoint_policy(
+        self, **kwargs: Unpack[DeleteEndpointPolicyRequestTypeDef]
+    ) -> dict[str, Any]:
+        """
+        Deletes the resource-based policy that is attached to an endpoint.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/delete_endpoint_policy.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/client/#delete_endpoint_policy)
+        """
+
     async def delete_experiment(
         self, **kwargs: Unpack[DeleteExperimentRequestTypeDef]
     ) -> DeleteExperimentResponseTypeDef:
@@ -2031,6 +2232,17 @@ class SageMakerClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/delete_flow_definition.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/client/#delete_flow_definition)
+        """
+
+    async def delete_global_inference_gateway(
+        self, **kwargs: Unpack[DeleteGlobalInferenceGatewayRequestTypeDef]
+    ) -> DeleteGlobalInferenceGatewayResponseTypeDef:
+        """
+        Delete a global inference gateway and its member inference gateways, which are
+        then free to join another global inference gateway.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/delete_global_inference_gateway.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/client/#delete_global_inference_gateway)
         """
 
     async def delete_hub(
@@ -2121,12 +2333,32 @@ class SageMakerClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/client/#delete_inference_experiment)
         """
 
+    async def delete_inference_router(
+        self, **kwargs: Unpack[DeleteInferenceRouterInputTypeDef]
+    ) -> EmptyResponseMetadataTypeDef:
+        """
+        Deletes an inference router.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/delete_inference_router.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/client/#delete_inference_router)
+        """
+
     async def delete_job(self, **kwargs: Unpack[DeleteJobRequestTypeDef]) -> dict[str, Any]:
         """
         Deletes a job.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/delete_job.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/client/#delete_job)
+        """
+
+    async def delete_leaderboard(
+        self, **kwargs: Unpack[DeleteLeaderboardRequestTypeDef]
+    ) -> dict[str, Any]:
+        """
+        Deletes a leaderboard and its tags.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/delete_leaderboard.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/client/#delete_leaderboard)
         """
 
     async def delete_mlflow_app(
@@ -2187,6 +2419,16 @@ class SageMakerClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/delete_model_explainability_job_definition.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/client/#delete_model_explainability_job_definition)
+        """
+
+    async def delete_model_monitor_config(
+        self, **kwargs: Unpack[DeleteModelMonitorConfigRequestTypeDef]
+    ) -> dict[str, Any]:
+        """
+        Deletes a model monitor configuration.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/delete_model_monitor_config.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/client/#delete_model_monitor_config)
         """
 
     async def delete_model_package(
@@ -2525,6 +2767,17 @@ class SageMakerClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/client/#describe_auto_ml_job_v2)
         """
 
+    async def describe_capacity_reservation(
+        self, **kwargs: Unpack[DescribeCapacityReservationRequestTypeDef]
+    ) -> DescribeCapacityReservationResponseTypeDef:
+        """
+        Returns details about a SageMaker Capacity Reservation, such as its instance
+        type, instance count, Availability Zone, and start and end times.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/describe_capacity_reservation.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/client/#describe_capacity_reservation)
+        """
+
     async def describe_cluster(
         self, **kwargs: Unpack[DescribeClusterRequestTypeDef]
     ) -> DescribeClusterResponseTypeDef:
@@ -2546,6 +2799,17 @@ class SageMakerClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/client/#describe_cluster_event)
         """
 
+    async def describe_cluster_extension(
+        self, **kwargs: Unpack[DescribeClusterExtensionRequestTypeDef]
+    ) -> DescribeClusterExtensionResponseTypeDef:
+        """
+        Retrieves information about an extension installed on a SageMaker HyperPod
+        cluster.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/describe_cluster_extension.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/client/#describe_cluster_extension)
+        """
+
     async def describe_cluster_node(
         self, **kwargs: Unpack[DescribeClusterNodeRequestTypeDef]
     ) -> DescribeClusterNodeResponseTypeDef:
@@ -2555,6 +2819,17 @@ class SageMakerClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/describe_cluster_node.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/client/#describe_cluster_node)
+        """
+
+    async def describe_cluster_operation(
+        self, **kwargs: Unpack[DescribeClusterOperationRequestTypeDef]
+    ) -> DescribeClusterOperationResponseTypeDef:
+        """
+        Retrieves detailed information about a specific operation for a given HyperPod
+        cluster, such as a scaling operation or a deep health check.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/describe_cluster_operation.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/client/#describe_cluster_operation)
         """
 
     async def describe_cluster_scheduler_config(
@@ -2728,6 +3003,17 @@ class SageMakerClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/client/#describe_flow_definition)
         """
 
+    async def describe_global_inference_gateway(
+        self, **kwargs: Unpack[DescribeGlobalInferenceGatewayRequestTypeDef]
+    ) -> DescribeGlobalInferenceGatewayResponseTypeDef:
+        """
+        Retrieves information about a global inference gateway, including its status,
+        endpoints, and routing configuration.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/describe_global_inference_gateway.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/client/#describe_global_inference_gateway)
+        """
+
     async def describe_hub(
         self, **kwargs: Unpack[DescribeHubRequestTypeDef]
     ) -> DescribeHubResponseTypeDef:
@@ -2818,6 +3104,17 @@ class SageMakerClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/describe_inference_recommendations_job.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/client/#describe_inference_recommendations_job)
+        """
+
+    async def describe_inference_router(
+        self, **kwargs: Unpack[DescribeInferenceRouterInputTypeDef]
+    ) -> DescribeInferenceRouterOutputTypeDef:
+        """
+        Returns information about an inference router, including the routing status of
+        each destination.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/describe_inference_router.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/client/#describe_inference_router)
         """
 
     async def describe_job(
@@ -3073,6 +3370,17 @@ class SageMakerClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/client/#describe_reserved_capacity)
         """
 
+    async def describe_resource_associations(
+        self, **kwargs: Unpack[DescribeResourceAssociationsRequestTypeDef]
+    ) -> DescribeResourceAssociationsResponseTypeDef:
+        """
+        Returns the resources in your account that are associated with a SageMaker
+        Capacity Reservation and the status of each association.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/describe_resource_associations.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/client/#describe_resource_associations)
+        """
+
     async def describe_space(
         self, **kwargs: Unpack[DescribeSpaceRequestTypeDef]
     ) -> DescribeSpaceResponseTypeDef:
@@ -3254,6 +3562,28 @@ class SageMakerClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/client/#extend_training_plan)
         """
 
+    async def get_candidate(
+        self, **kwargs: Unpack[GetCandidateRequestTypeDef]
+    ) -> GetCandidateResponseTypeDef:
+        """
+        Returns information about a candidate on a leaderboard, including all of its
+        evaluation metrics.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/get_candidate.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/client/#get_candidate)
+        """
+
+    async def get_capacity_reservation_usage(
+        self, **kwargs: Unpack[GetCapacityReservationUsageRequestTypeDef]
+    ) -> GetCapacityReservationUsageResponseTypeDef:
+        """
+        Returns the number of instances in use from a SageMaker Capacity Reservation,
+        for each account that uses them.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/get_capacity_reservation_usage.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/client/#get_capacity_reservation_usage)
+        """
+
     async def get_device_fleet_report(
         self, **kwargs: Unpack[GetDeviceFleetReportRequestTypeDef]
     ) -> GetDeviceFleetReportResponseTypeDef:
@@ -3264,6 +3594,26 @@ class SageMakerClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/client/#get_device_fleet_report)
         """
 
+    async def get_endpoint_policy(
+        self, **kwargs: Unpack[GetEndpointPolicyRequestTypeDef]
+    ) -> GetEndpointPolicyResponseTypeDef:
+        """
+        Returns the resource-based policy that is attached to an endpoint.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/get_endpoint_policy.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/client/#get_endpoint_policy)
+        """
+
+    async def get_leaderboard(
+        self, **kwargs: Unpack[GetLeaderboardRequestTypeDef]
+    ) -> GetLeaderboardResponseTypeDef:
+        """
+        Returns information about a leaderboard.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/get_leaderboard.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/client/#get_leaderboard)
+        """
+
     async def get_lineage_group_policy(
         self, **kwargs: Unpack[GetLineageGroupPolicyRequestTypeDef]
     ) -> GetLineageGroupPolicyResponseTypeDef:
@@ -3272,6 +3622,26 @@ class SageMakerClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/get_lineage_group_policy.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/client/#get_lineage_group_policy)
+        """
+
+    async def get_model_monitor_config(
+        self, **kwargs: Unpack[GetModelMonitorConfigRequestTypeDef]
+    ) -> GetModelMonitorConfigResponseTypeDef:
+        """
+        Returns information about a model monitor configuration.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/get_model_monitor_config.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/client/#get_model_monitor_config)
+        """
+
+    async def get_model_monitor_execution(
+        self, **kwargs: Unpack[GetModelMonitorExecutionRequestTypeDef]
+    ) -> GetModelMonitorExecutionResponseTypeDef:
+        """
+        Returns information about one execution of a model monitor configuration.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/get_model_monitor_execution.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/client/#get_model_monitor_execution)
         """
 
     async def get_model_package_group_policy(
@@ -3432,6 +3802,16 @@ class SageMakerClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/client/#list_auto_ml_jobs)
         """
 
+    async def list_candidates(
+        self, **kwargs: Unpack[ListCandidatesRequestTypeDef]
+    ) -> ListCandidatesResponseTypeDef:
+        """
+        Lists the candidates on a leaderboard.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/list_candidates.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/client/#list_candidates)
+        """
+
     async def list_candidates_for_auto_ml_job(
         self, **kwargs: Unpack[ListCandidatesForAutoMLJobRequestTypeDef]
     ) -> ListCandidatesForAutoMLJobResponseTypeDef:
@@ -3440,6 +3820,16 @@ class SageMakerClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/list_candidates_for_auto_ml_job.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/client/#list_candidates_for_auto_ml_job)
+        """
+
+    async def list_capacity_reservations(
+        self, **kwargs: Unpack[ListCapacityReservationsRequestTypeDef]
+    ) -> ListCapacityReservationsResponseTypeDef:
+        """
+        Lists the SageMaker Capacity Reservations in your account.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/list_capacity_reservations.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/client/#list_capacity_reservations)
         """
 
     async def list_cluster_events(
@@ -3452,6 +3842,27 @@ class SageMakerClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/client/#list_cluster_events)
         """
 
+    async def list_cluster_extension_versions(
+        self, **kwargs: Unpack[ListClusterExtensionVersionsRequestTypeDef]
+    ) -> ListClusterExtensionVersionsResponseTypeDef:
+        """
+        Lists the versions of an extension that you can install on a SageMaker HyperPod
+        cluster, from the highest version to the lowest.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/list_cluster_extension_versions.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/client/#list_cluster_extension_versions)
+        """
+
+    async def list_cluster_extensions(
+        self, **kwargs: Unpack[ListClusterExtensionsRequestTypeDef]
+    ) -> ListClusterExtensionsResponseTypeDef:
+        """
+        Lists the extensions installed on a SageMaker HyperPod cluster.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/list_cluster_extensions.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/client/#list_cluster_extensions)
+        """
+
     async def list_cluster_nodes(
         self, **kwargs: Unpack[ListClusterNodesRequestTypeDef]
     ) -> ListClusterNodesResponseTypeDef:
@@ -3461,6 +3872,17 @@ class SageMakerClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/list_cluster_nodes.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/client/#list_cluster_nodes)
+        """
+
+    async def list_cluster_operations(
+        self, **kwargs: Unpack[ListClusterOperationsRequestTypeDef]
+    ) -> ListClusterOperationsResponseTypeDef:
+        """
+        Retrieves a list of operation summaries for a specified HyperPod cluster, such
+        as scaling operations and deep health checks.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/list_cluster_operations.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/client/#list_cluster_operations)
         """
 
     async def list_cluster_scheduler_configs(
@@ -3633,6 +4055,16 @@ class SageMakerClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/client/#list_flow_definitions)
         """
 
+    async def list_global_inference_gateways(
+        self, **kwargs: Unpack[ListGlobalInferenceGatewaysRequestTypeDef]
+    ) -> ListGlobalInferenceGatewaysResponseTypeDef:
+        """
+        Lists summaries of the global inference gateways in your account.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/list_global_inference_gateways.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/client/#list_global_inference_gateways)
+        """
+
     async def list_hub_content_versions(
         self, **kwargs: Unpack[ListHubContentVersionsRequestTypeDef]
     ) -> ListHubContentVersionsResponseTypeDef:
@@ -3723,6 +4155,17 @@ class SageMakerClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/client/#list_inference_experiments)
         """
 
+    async def list_inference_gateways(
+        self, **kwargs: Unpack[ListInferenceGatewaysRequestTypeDef]
+    ) -> ListInferenceGatewaysResponseTypeDef:
+        """
+        Lists the in-cluster inference gateways in a global inference gateway, in the
+        order that they were added.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/list_inference_gateways.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/client/#list_inference_gateways)
+        """
+
     async def list_inference_recommendations_job_steps(
         self, **kwargs: Unpack[ListInferenceRecommendationsJobStepsRequestTypeDef]
     ) -> ListInferenceRecommendationsJobStepsResponseTypeDef:
@@ -3741,6 +4184,17 @@ class SageMakerClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/list_inference_recommendations_jobs.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/client/#list_inference_recommendations_jobs)
+        """
+
+    async def list_inference_routers(
+        self, **kwargs: Unpack[ListInferenceRoutersInputTypeDef]
+    ) -> ListInferenceRoutersOutputTypeDef:
+        """
+        Lists the inference routers in your account in the current Amazon Web Services
+        Region.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/list_inference_routers.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/client/#list_inference_routers)
         """
 
     async def list_job_schema_versions(
@@ -3779,6 +4233,16 @@ class SageMakerClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/list_labeling_jobs_for_workteam.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/client/#list_labeling_jobs_for_workteam)
+        """
+
+    async def list_leaderboards(
+        self, **kwargs: Unpack[ListLeaderboardsRequestTypeDef]
+    ) -> ListLeaderboardsResponseTypeDef:
+        """
+        Lists the leaderboards in the caller's account and Region.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/list_leaderboards.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/client/#list_leaderboards)
         """
 
     async def list_lineage_groups(
@@ -3870,6 +4334,27 @@ class SageMakerClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/list_model_metadata.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/client/#list_model_metadata)
+        """
+
+    async def list_model_monitor_configs(
+        self, **kwargs: Unpack[ListModelMonitorConfigsRequestTypeDef]
+    ) -> ListModelMonitorConfigsResponseTypeDef:
+        """
+        Lists the model monitor configurations that are attached to a single target, a
+        SageMaker AI endpoint or an Amazon Bedrock model, in your account.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/list_model_monitor_configs.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/client/#list_model_monitor_configs)
+        """
+
+    async def list_model_monitor_executions(
+        self, **kwargs: Unpack[ListModelMonitorExecutionsRequestTypeDef]
+    ) -> ListModelMonitorExecutionsResponseTypeDef:
+        """
+        Lists the executions of a model monitor configuration, newest first.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/list_model_monitor_executions.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/client/#list_model_monitor_executions)
         """
 
     async def list_model_package_groups(
@@ -4240,6 +4725,26 @@ class SageMakerClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/client/#list_workteams)
         """
 
+    async def move_cluster_nodes(
+        self, **kwargs: Unpack[MoveClusterNodesRequestTypeDef]
+    ) -> MoveClusterNodesResponseTypeDef:
+        """
+        Moves running nodes from one instance group to another instance group.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/move_cluster_nodes.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/client/#move_cluster_nodes)
+        """
+
+    async def put_endpoint_policy(
+        self, **kwargs: Unpack[PutEndpointPolicyRequestTypeDef]
+    ) -> PutEndpointPolicyResponseTypeDef:
+        """
+        Attaches a resource-based policy to an endpoint.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/put_endpoint_policy.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/client/#put_endpoint_policy)
+        """
+
     async def put_model_package_group_policy(
         self, **kwargs: Unpack[PutModelPackageGroupPolicyInputTypeDef]
     ) -> PutModelPackageGroupPolicyOutputTypeDef:
@@ -4269,6 +4774,16 @@ class SageMakerClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/register_devices.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/client/#register_devices)
+        """
+
+    async def remove_inference_gateway(
+        self, **kwargs: Unpack[RemoveInferenceGatewayRequestTypeDef]
+    ) -> RemoveInferenceGatewayResponseTypeDef:
+        """
+        Removes an in-cluster inference gateway from a global inference gateway.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/remove_inference_gateway.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/client/#remove_inference_gateway)
         """
 
     async def render_ui_template(
@@ -4653,6 +5168,17 @@ class SageMakerClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/client/#update_cluster)
         """
 
+    async def update_cluster_extension(
+        self, **kwargs: Unpack[UpdateClusterExtensionRequestTypeDef]
+    ) -> UpdateClusterExtensionResponseTypeDef:
+        """
+        Updates the configuration or the version of an extension installed on a
+        SageMaker HyperPod cluster.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/update_cluster_extension.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/client/#update_cluster_extension)
+        """
+
     async def update_cluster_scheduler_config(
         self, **kwargs: Unpack[UpdateClusterSchedulerConfigRequestTypeDef]
     ) -> UpdateClusterSchedulerConfigResponseTypeDef:
@@ -4787,6 +5313,16 @@ class SageMakerClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/client/#update_feature_metadata)
         """
 
+    async def update_global_inference_gateway(
+        self, **kwargs: Unpack[UpdateGlobalInferenceGatewayRequestTypeDef]
+    ) -> UpdateGlobalInferenceGatewayResponseTypeDef:
+        """
+        Updates the routing configuration of a global inference gateway.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/update_global_inference_gateway.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/client/#update_global_inference_gateway)
+        """
+
     async def update_hub(
         self, **kwargs: Unpack[UpdateHubRequestTypeDef]
     ) -> UpdateHubResponseTypeDef:
@@ -4869,6 +5405,16 @@ class SageMakerClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/client/#update_inference_experiment)
         """
 
+    async def update_inference_router(
+        self, **kwargs: Unpack[UpdateInferenceRouterInputTypeDef]
+    ) -> UpdateInferenceRouterOutputTypeDef:
+        """
+        Updates the routing targets of an inference router.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/update_inference_router.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/client/#update_inference_router)
+        """
+
     async def update_mlflow_app(
         self, **kwargs: Unpack[UpdateMlflowAppRequestTypeDef]
     ) -> UpdateMlflowAppResponseTypeDef:
@@ -4897,6 +5443,16 @@ class SageMakerClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/update_model_card.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/client/#update_model_card)
+        """
+
+    async def update_model_monitor_config(
+        self, **kwargs: Unpack[UpdateModelMonitorConfigRequestTypeDef]
+    ) -> UpdateModelMonitorConfigResponseTypeDef:
+        """
+        Updates a model monitor configuration.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/update_model_monitor_config.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/client/#update_model_monitor_config)
         """
 
     async def update_model_package(
@@ -5023,6 +5579,16 @@ class SageMakerClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/client/#update_training_job)
         """
 
+    async def update_training_plan(
+        self, **kwargs: Unpack[UpdateTrainingPlanRequestTypeDef]
+    ) -> UpdateTrainingPlanResponseTypeDef:
+        """
+        Use this operation to update a training plan.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/update_training_plan.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/client/#update_training_plan)
+        """
+
     async def update_trial(
         self, **kwargs: Unpack[UpdateTrialRequestTypeDef]
     ) -> UpdateTrialResponseTypeDef:
@@ -5086,8 +5652,30 @@ class SageMakerClient(AioBaseClient):
 
     @overload  # type: ignore[override]
     def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["describe_resource_associations"]
+    ) -> DescribeResourceAssociationsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
         self, operation_name: Literal["describe_training_plan_extension_history"]
     ) -> DescribeTrainingPlanExtensionHistoryPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["get_capacity_reservation_usage"]
+    ) -> GetCapacityReservationUsagePaginator:
         """
         Create a paginator for an operation.
 
@@ -5229,6 +5817,28 @@ class SageMakerClient(AioBaseClient):
 
     @overload  # type: ignore[override]
     def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_candidates"]
+    ) -> ListCandidatesPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_capacity_reservations"]
+    ) -> ListCapacityReservationsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
         self, operation_name: Literal["list_cluster_events"]
     ) -> ListClusterEventsPaginator:
         """
@@ -5240,8 +5850,41 @@ class SageMakerClient(AioBaseClient):
 
     @overload  # type: ignore[override]
     def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_cluster_extension_versions"]
+    ) -> ListClusterExtensionVersionsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_cluster_extensions"]
+    ) -> ListClusterExtensionsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
         self, operation_name: Literal["list_cluster_nodes"]
     ) -> ListClusterNodesPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_cluster_operations"]
+    ) -> ListClusterOperationsPaginator:
         """
         Create a paginator for an operation.
 
@@ -5438,6 +6081,17 @@ class SageMakerClient(AioBaseClient):
 
     @overload  # type: ignore[override]
     def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_global_inference_gateways"]
+    ) -> ListGlobalInferenceGatewaysPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
         self, operation_name: Literal["list_human_task_uis"]
     ) -> ListHumanTaskUisPaginator:
         """
@@ -5504,6 +6158,17 @@ class SageMakerClient(AioBaseClient):
 
     @overload  # type: ignore[override]
     def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_inference_gateways"]
+    ) -> ListInferenceGatewaysPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
         self, operation_name: Literal["list_inference_recommendations_job_steps"]
     ) -> ListInferenceRecommendationsJobStepsPaginator:
         """
@@ -5517,6 +6182,17 @@ class SageMakerClient(AioBaseClient):
     def get_paginator(  # type: ignore[override]
         self, operation_name: Literal["list_inference_recommendations_jobs"]
     ) -> ListInferenceRecommendationsJobsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_inference_routers"]
+    ) -> ListInferenceRoutersPaginator:
         """
         Create a paginator for an operation.
 
@@ -5561,6 +6237,17 @@ class SageMakerClient(AioBaseClient):
     def get_paginator(  # type: ignore[override]
         self, operation_name: Literal["list_labeling_jobs"]
     ) -> ListLabelingJobsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_leaderboards"]
+    ) -> ListLeaderboardsPaginator:
         """
         Create a paginator for an operation.
 
@@ -5660,6 +6347,28 @@ class SageMakerClient(AioBaseClient):
     def get_paginator(  # type: ignore[override]
         self, operation_name: Literal["list_model_metadata"]
     ) -> ListModelMetadataPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_model_monitor_configs"]
+    ) -> ListModelMonitorConfigsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_model_monitor_executions"]
+    ) -> ListModelMonitorExecutionsPaginator:
         """
         Create a paginator for an operation.
 
@@ -5858,6 +6567,17 @@ class SageMakerClient(AioBaseClient):
     def get_paginator(  # type: ignore[override]
         self, operation_name: Literal["list_processing_jobs"]
     ) -> ListProcessingJobsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_sagemaker/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_projects"]
+    ) -> ListProjectsPaginator:
         """
         Create a paginator for an operation.
 

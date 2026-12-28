@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: tplinkrouterc6u
-Version: 5.48.0
+Version: 5.49.0
 Summary: TP-Link Router API (supports also Mercusys Router)
 Home-page: https://github.com/AlexandrErohin/TP-Link-Archer-C6U
 Author: Alex Erohin
@@ -152,7 +152,7 @@ try:
     except NotImplementedError:
         pass
 
-    # EasyMesh clients per AP (C6U/SG/C80). Merge onto status.devices by MAC for ap_name / signal
+    # Mesh clients per AP (C6U/SG/C80/Deco/Halo). Merge onto status.devices by MAC for ap_name / signal
     try:
         for ap in router.get_mesh_clients():
             print(f"{(ap.name or ''):24} {ap.macaddr} clients={len(ap.clients)}")
@@ -235,6 +235,9 @@ SG/CE_RED certification (e.g. Archer BE600 US). Discovery therefore leaves a
 answers the encrypted login with `no such callback` and reports `SG CLS L1 STAGE2`
 or `EU CE RED` (Archer AX72 v1.0 firmware 1.4.5) is retried once with a plain form
 body; later polls on that client stay on that transport. HTTP stays encrypted.
+Encrypted `TplinkRouterSG` sends reads (`read` / `load` / `list` / `loadDevice`) as a
+`sign=&data=` string and mutations as a form dict, matching the BE-series write path.
+`add_ipv4_reservation()` uses a JSON body instead when the firmware accepts one (Archer BE550 v2.0). An empty JSON `load` of `{}` counts as support, same as `[]` and `{"list": [...]}`. `update_ipv4_reservation()` and `delete_ipv4_reservation()` stay on the form write; update was not checked on BE550 v2.0.
 Classic LuCI historically
 retries login once after a malformed or 403 response; `get_client_safe`
 disables that second try so a wrong password never burns two attempts — on a
@@ -247,15 +250,15 @@ Not every method is available on every client. Methods below `get_ipv6_status` t
 | Function | Args | Description | Return |
 |---|---|---|---|
 | get_firmware |   | Gets firmware info about the router | [Firmware](#firmware) |
-| get_status |   | Gets status about the router info including wifi statuses and connected devices info. On C6U/SG/AX72/V1_11 this does **not** fill EasyMesh `Device.ap_name` / mesh signal — use `get_mesh_clients()`. On EX, some firmwares fill hosts only after the matching web UI page; the first conclusive miss disables that retry. After hosts or EasyMesh association tables have come back once, a later empty or dropped poll does not permanently hide clients | [Status](#status) |
+| get_status |   | Gets status about the router info including wifi statuses and connected devices info. On C6U/SG/AX72/V1_11 this does **not** fill EasyMesh `Device.ap_name` / mesh signal — use `get_mesh_clients()`. Deco / Halo `get_status()` likewise leaves `Device.ap_name` unset; merge it from `get_mesh_clients()`. On EX, some firmwares fill hosts only after the matching web UI page; the first conclusive miss disables that retry. After hosts or EasyMesh association tables have come back once, a later empty or dropped poll does not permanently hide clients | [Status](#status) |
 | get_ipv4_status |   | Gets WAN and LAN IPv4 status info, gateway, DNS, netmask | [IPv4Status](#IPv4Status) |
-| get_ipv6_status |   | Gets WAN IPv6 status info, gateway, DNS, site prefix (c6u/SG, MR/EX/VR, C80-style; others raise `NotImplementedError`) | [IPv6Status](#IPv6Status) |
+| get_ipv6_status |   | Gets WAN IPv6 status info, gateway, DNS, site prefix (c6u/SG, MR/EX/VR, C80-style; others raise `NotImplementedError`). On C6U / SG / AX72 / V1_11 / C5400X / C1200, `wan_ipv6_conn_status` for `pppoev6` comes from `wan_ipv6_pppoe`; a `ClientError` on that read leaves the status `None` while the address and `ipv6_site_prefix` stay filled. `ipv6_site_prefix` is still read from `wan_ipv6_dynamic`. `SessionExpired` is raised | [IPv6Status](#IPv6Status) |
 | get_mesh_nodes |   | Gets mesh nodes reported by the main router (EasyMesh or OneMesh on C6U/SG/AX72/V1_11/C5400X/C1200; OneMesh cgi OIDs on MR/VR act clients; EasyMesh agents on C80-style; Deco mesh units including the master). On the C6U family the first failed EasyMesh/OneMesh probe returns `[]` and disables that form until a new client; after a successful probe, later scan errors (`ClientError`, timeout, `SessionExpired`) are raised. Other families that implement it return an empty list without mesh; clients that do not implement it (e.g. EX) raise `NotImplementedError` | [[MeshNode]](#MeshNode) |
-| get_mesh_clients |   | Gets mesh clients grouped by access point (EasyMesh or OneMesh on C6U/SG/AX72/V1_11/C5400X/C1200; OneMesh cgi OIDs on MR/VR act clients; inline per agent on C80-style). Merge by MAC onto `get_status()` devices for `ap_name` / satellite signal. Same C6U-family probe/latch rules as `get_mesh_nodes`; a failed per-AP EasyMesh detail skips that AP, while `SessionExpired` is raised. Other families that implement it return an empty list without mesh; clients that do not implement it (e.g. EX) raise `NotImplementedError` | [[MeshApClients]](#MeshApClients) |
+| get_mesh_clients |   | Gets mesh clients grouped by access point (EasyMesh or OneMesh on C6U/SG/AX72/V1_11/C5400X/C1200; OneMesh cgi OIDs on MR/VR act clients; inline per agent on C80-style; per-node `client_list` on Deco / Halo). Merge by MAC onto `get_status()` devices for `ap_name` / satellite signal. Same C6U-family probe/latch rules as `get_mesh_nodes`; a failed per-AP EasyMesh detail or Deco per-node `client_list` skips that AP, while `SessionExpired` is raised. Deco / Halo client rows have no RSSI, so `MeshClient.signal` stays `None`. Other families that implement it return an empty list without mesh; clients that do not implement it (e.g. EX) raise `NotImplementedError` | [[MeshApClients]](#MeshApClients) |
 | get_ipv4_reservations |   | Gets IPv4 reserved addresses (static) | [[IPv4Reservation]](#IPv4Reservation) |
 | get_ipv4_reservations_info |   | Gets IPv4 reserved addresses plus the table capacity (`max_rules`) reported by the router (Archer / LuCI clients) | [IPv4ReservationsInfo](#IPv4ReservationsInfo) |
-| add_ipv4_reservation | macaddr: str, ipaddr: str, comment: str = '', enable: bool = True, verify: bool = True | Adds an IPv4 DHCP address reservation (Archer / LuCI clients). With `verify` it refuses a duplicate MAC/IP or a full table and checks the row was stored, raising `ClientException` otherwise (some firmware answers success without saving) |   |
-| update_ipv4_reservation | old_macaddr: str, macaddr: str = None, ipaddr: str = None, comment: str = None, enable: bool = None, verify: bool = True | Edits a reservation in place with the router's own `update` operation (Archer / LuCI clients); unset fields keep their value. With `verify` it checks the change was stored | [IPv4Reservation](#IPv4Reservation) |
+| add_ipv4_reservation | macaddr: str, ipaddr: str, comment: str = '', enable: bool = True, verify: bool = True | Adds an IPv4 DHCP address reservation (Archer / LuCI clients). With `verify` it refuses a duplicate MAC/IP or a full table and checks the row was stored, raising `ClientException` otherwise (some firmware answers success without saving). On `TplinkRouterSG`, `insert` / `remove` and other mutations use the same write body as `operation=write`, except that `insert` is sent as JSON when the firmware accepts it. The JSON probe accepts `[]`, `{}`, and `{"list": [...]}`. The JSON insert sends `hostname` and omits `comment`. Until JSON has been accepted once, each insert takes one extra read, also with `verify=False` |   |
+| update_ipv4_reservation | old_macaddr: str, macaddr: str = None, ipaddr: str = None, comment: str = None, enable: bool = None, verify: bool = True | Edits a reservation in place with the router's own `update` operation (Archer / LuCI clients); unset fields keep their value. With `verify` it checks the change was stored. On `TplinkRouterSG` this write stays a form dict, including Archer BE550 v2.0; that update path was not checked on BE550 hardware | [IPv4Reservation](#IPv4Reservation) |
 | delete_ipv4_reservation | macaddr: str, verify: bool = True | Deletes an IPv4 DHCP address reservation (Archer / LuCI clients). With `verify` it checks the row is gone and that the other readable MACs did not change; duplicate MACs refuse the remove |   |
 | get_ipv4_port_forwards |   | Gets IPv4 port forwarding (virtual server) rules (Archer / LuCI clients) | [[IPv4PortForward]](#IPv4PortForward) |
 | add_ipv4_port_forward | name: str, external_port: str \| int, internal_port: str \| int, ipaddr: str, protocol: str = 'TCP', enable: bool = True | Adds an IPv4 port forwarding rule; `external_port` accepts a single port or a `start-end` range, `protocol` is TCP/UDP/ALL (Archer / LuCI clients) |   |
@@ -268,10 +271,13 @@ Not every method is available on every client. Methods below `get_ipv6_status` t
 | unblock_device | mac: str | Remove a device from the Access Control blacklist; enable/mode stay as they are (Archer C80 / C24, C6U / SG family). On C6U / SG a MAC that is not listed is left alone; `ClientException` if the router kept the entry, the MAC is ambiguous, or the other readable MACs changed after the indexed remove |   |
 | get_device_isolation |   | Security → Device Isolation enable flag and isolated MAC list (`iot_security`; C6U / SG / AX72 / V1_11). Not guest or AP isolation. Unreadable enable stays `None`. `SessionExpired` if the session ran out. Verified on Archer AX55 v2.0 | [[DeviceIsolationStatus]](#device_isolation_status) |
 | set_device_isolation | enable: bool | Turn Security → Device Isolation on/off (C6U / SG / AX72 / V1_11). Uses `true`/`false` (not LuCI `on`/`off`); re-reads afterwards. `ClientError` if the readback flag is missing/unreadable; `ClientException` if a valid stored flag does not match; `SessionExpired` if the session ran out on the write or the readback |   |
+| led_status |   | Whether the router LEDs are on (C6U / SG / AX72 / V1_11). `None` when the flag is unreadable; `ClientError` when the firmware has no LED form; `SessionExpired` if the session ran out | bool, None |
+| set_led | enable: bool | Turn the router LEDs on or off and re-read the setting (C6U / SG / AX72 / V1_11). A write answer of `{"success": true}` without a `data` block is accepted; the readback decides. `ClientError` if the readback flag is missing/unreadable; `ClientException` if a valid stored flag does not match; `SessionExpired` if the session ran out on the write or the readback |   |
+| led_night_mode_status |   | Whether the LED night schedule is on (C6U / SG / AX72 / V1_11). Read only. `None` when the flag is unreadable; `ClientError` when the firmware has no LED night-mode form; `SessionExpired` if the session ran out | bool, None |
 | get_parental_controls |   | Basic → Parental Controls profiles with their devices, Internet pause flag and time limits (`smart_network` patrol forms; C6U / SG / AX72 / V1_11). Missing optional fields stay `None`. Bedtime fields are the C6 workday/weekend minutes; Archer AX `mon_time`…`sun_time` hour masks are not mapped. Verified on Archer C6 v2.0; SG / AX72 / V1_11 were not confirmed on hardware. C5400X / C1200 raise `NotImplementedError` | [[ParentalControlProfile]](#parental_control_profile) |
 | set_parental_control_internet_blocked | owner_id: str, blocked: bool | Pause (`True`) or resume Internet access of a Parental Controls profile, like the web UI button (C6U / SG / AX72 / V1_11). Re-reads afterwards. `ClientException` for an unknown `owner_id` or when the value was not stored; `ClientError` if the readback flag is unreadable; `SessionExpired` if the session ran out on the read or the write. Verified on Archer C6 v2.0; SG / AX72 / V1_11 were not confirmed on hardware. C5400X / C1200 raise `NotImplementedError` |   |
 | get_ipv4_dhcp_leases |   | Gets IPv4 addresses assigned via DHCP | [[IPv4DHCPLease]](#IPv4DHCPLease) |
-| set_ipv4_dhcps | enable: bool | Turn the LAN IPv4 DHCP server on or off |   |
+| set_ipv4_dhcps | enable: bool | Turn the LAN IPv4 DHCP server on or off (C6U / SG / AX72 / V1_11 / C5400X / C1200). Reads the current pool and writes it back with the new flag; a form without `ipaddr_start` / `ipaddr_end` raises `ClientError` and is not written. Re-reads afterwards. `ClientError` if the readback flag is missing/unreadable; `ClientException` if a valid stored flag does not match; `SessionExpired` if the session ran out. A write answer of `{"success": true}` without a `data` block is accepted. On C5400X / C1200 the write uses the existing form Content-Type and body-only `operation` |   |
 | set_wifi | wifi: [Connection](#connection), enable: bool | Turn on/off host, guest, or IoT wifi bands |   |
 | get_port_modes |   | Whether WAN aggregation, link aggregation and IPTV are on (Archer C5400X) | [PortModes](#port_modes) |
 | nat_boost_status |   | Is NAT Boost (hardware NAT acceleration) on (Archer C5400X); None if the firmware has none. While it is off the Traffic Monitor counts every client's traffic | bool, None |
@@ -281,7 +287,7 @@ Not every method is available on every client. Methods below `get_ipv6_status` t
 | get_speed_test |   | Result of the router's own speed test, Mbit/s (Archer C5400X) | [SpeedTest](#speed_test) |
 | start_speed_test |   | Starts the router's own speed test (Archer C5400X). Loads the WAN for a while — avoid binding to a casual HA button. Call get_speed_test until its status is idle or fail, without logging out in between (like the web page) |   |
 | get_wan_port_speed |   | Internet port Speed & Duplex value (`auto`, `1000F`, …) and the choices the router offers (Archer C5400X) | [WanPortSpeed](#wan_port_speed) |
-| get_qos |   | Whether QoS is on and the total bandwidth it shares out, Mbit/s (Archer C5400X) | [QoSSettings](#qos_settings) |
+| get_qos |   | Whether QoS is on and the total up/download bandwidth it shares out, Mbit/s (C6U / SG / AX72 / V1_11 via `smart_network?form=qos`; C5400X / C1200 via their own forms). `mode` / `bandwidth_mode` stay `None` on the C6U / SG form. A missing or unknown unit leaves that bandwidth `None`. `ClientError` if the form is missing or the reply is unreadable; `SessionExpired` if the session ran out. Verified on Archer AX23 v2.0; C6U / AX72 / V1_11 were not confirmed on hardware. C5400X / C1200 keep their own implementation | [QoSSettings](#qos_settings) |
 | get_firmware_update |   | Installed firmware and, from TP-Link's cloud as the web UI shows it, the newest version and whether it is newer (Archer C5400X). Read only: it never starts the upgrade. Cloud fields stay empty/`None` without WAN or a TP-Link ID (local-only integrations should treat that as expected) | [FirmwareUpdate](#firmware_update) |
 | get_reboot_schedule |   | The scheduled reboot: on/off, time, every day / week / month and which day (Archer C5400X) | [RebootSchedule](#reboot_schedule) |
 | set_reboot_schedule | enable: bool, time: str = None, cycle: str = None, day: str = None | Turn the scheduled reboot on or off (Archer C5400X); what is not given keeps its current value. The router applies it only when its time comes from the internet |   |
@@ -303,7 +309,7 @@ Not every method is available on every client. Methods below `get_ipv6_status` t
 | remove_wifi_off_period |   | Remove the first off period, keeping the others (Archer C5400X) |   |
 | wps_status |   | Is WPS on (Archer C5400X) | bool, None |
 | guest_network_access |   | Whether guests may access each other and the local network (Archer C5400X) | [GuestNetworkAccess](#guest_network_access) |
-| get_security_settings |   | Remote management, local HTTPS, DMZ, UPnP and its port mappings, port forwards, SPI firewall, ping from WAN/LAN and access control (Archer C5400X). Read only; counts, no client names or MACs. Fields of a page the firmware lacks are None | [SecuritySettings](#security_settings) |
+| get_security_settings |   | Remote management, local HTTPS, DMZ, UPnP and its port mappings, port forwards, SPI firewall, ping from WAN/LAN and access control (C6U / SG / AX72 / V1_11 / C5400X / C1200). Read only; counts, no client names or MACs. Fields of a page the firmware lacks are None. Port-forward counts accept a bare list and `data` / `list` envelopes; an unreadable table stays None. `SessionExpired` if the session ran out; other read failures besides a missing form are raised. Verified on Archer AX23 v2.0; C6U / AX72 / V1_11 were not confirmed on hardware. C5400X / C1200 keep their own implementation | [SecuritySettings](#security_settings) |
 | get_homecare_status |   | HomeCare antivirus: its three protections, days protected and its database (Archer C5400X) | [HomeCareStatus](#homecare_status) |
 | get_blocked_threats |   | How many threats HomeCare blocked, by kind, and the newest one's time, kind and category; never the client, owner, site or attacker (Archer C5400X) | [BlockedThreats](#blocked_threats) |
 | get_ip_mac_binding |   | Whether IP & MAC Binding is on and how many ARP entries and bindings there are (Archer C5400X) | [IpMacBinding](#ip_mac_binding) |
@@ -316,17 +322,17 @@ Not every method is available on every client. Methods below `get_ipv6_status` t
 | logout |   | logout after all is done |
 | get_vpn_status |   | Gets VPN info for OpenVPN and PPTPVPN and connected clients amount. On C6U / SG family, server `enabled` uses the shared status-flag parser; missing/unknown flags raise `ClientError`. Client lists accept bare arrays and `{"list": [...]}` | [VPNStatus](#vpn_status) |
 | set_vpn | vpn: [VPN](#vpn), enable: bool | Turn on/off VPN |   |
-| get_vpn_client_status |   | Gets VPN client status including enabled state, configured servers, and whitelisted devices. Accepts bare lists and `{"list": [...]}`; incomplete required fields or row shape raise `ClientError` | [VpnClientStatus](#vpn_client_status) |
-| set_vpn_client | enable: bool | Turn VPN client on or off |   |
-| set_vpn_client_server | server_id: str, enable: bool | Toggle a VPN server on or off; the router handles deactivating all others when one is enabled |   |
-| set_vpn_client_device | mac: str, enable: bool | Enable or disable VPN client access for a device by MAC address. On C6U / SG family the write uses the web UI flat `vpn_user_list` fields; Archer BE550 v1.0 rejected the previous `old`/`new` envelope |   |
+| get_vpn_client_status |   | Gets VPN client status including enabled state, configured servers, and whitelisted devices. Accepts bare lists and `{"list": [...]}`; incomplete required fields or row shape raise `ClientError`. On `TplinkRouterV1_11`, a JSON failure on the VPN client forms is retried as a form-urlencoded body; Archer AX73 V2.0 firmware 1.3.1 needs that form body. `SessionExpired` is raised | [VpnClientStatus](#vpn_client_status) |
+| set_vpn_client | enable: bool | Turn VPN client on or off. `TplinkRouterV1_11` uses the same JSON-then-form VPN transport as `get_vpn_client_status()` |   |
+| set_vpn_client_server | server_id: str, enable: bool | Toggle a VPN server on or off; the router handles deactivating all others when one is enabled. `TplinkRouterV1_11` uses the same JSON-then-form VPN transport as `get_vpn_client_status()` |   |
+| set_vpn_client_device | mac: str, enable: bool | Enable or disable VPN client access for a device by MAC address. The write first uses the web UI flat `vpn_user_list` fields; Archer BE550 v1.0 rejected the previous `old`/`new` envelope. If that flat write fails, the client retries the `old`/`new` envelope used by Archer AX73 V2.0. `TplinkRouterV1_11` uses the same JSON-then-form VPN transport as `get_vpn_client_status()` |   |
 | send_sms | phone_number: str, message: str | Send sms for LTE routers |   |
 | send_ussd | command: str | Send USSD command for LTE routers | str |
 | get_sms | | Get SMS messages for LTE routers. EX reads every inbox page after selecting page 1; MR returns the first page | [[SMS]](#sms) |
 | set_sms_read | sms: [SMS](#sms) | Mark an SMS as read. EX looks the message up across inbox pages; MR sets the message by index |   |
 | delete_sms | sms: [SMS](#sms) | Delete an SMS. EX looks the message up across inbox pages; MR deletes by index |   |
 | get_lte_status | | Get lte info for LTE routers | [LTEStatus](#lte_status)  |
-| get_lte_serving_cells | | Get serving cells info for EX series routers; for MR series routers the serving LTE cell (band, EARFCN, RSRP, RSRQ, RSSI; PCI and cell ID on firmwares with a cell lock, while it is off) | [[ServingCell]](#serving_cell) |
+| get_lte_serving_cells | | Get serving cells info for EX series routers (PCI and cell ID when the firmware returns `PCI` / `cid`); for MR series routers the serving LTE cell (band, EARFCN, RSRP, RSRQ, RSSI; PCI and cell ID on firmwares with a cell lock, while it is off) | [[ServingCell]](#serving_cell) |
 | get_dsl_status | | Get DSL line status: sync rates, SNR margin, attenuation (MR/VR; also inherited by EX/VR1200v, EX DSL path untested on hardware; empty `DSLStatus` when there is no active DSL line) | [DSLStatus](#dsl_status) |
 | get_repeater_status | | Get the wireless backhaul of a range extender in repeater mode: upstream RSSI, PHY rates, BSSID/SSID, internet and mesh state (RE813XE family; upstream RSSI per band, mesh state, backhaul medium and uplink identity on RE300 / RE315 via `TplinkRE330Router`; forms the firmware does not have are skipped) | [RepeaterStatus](#repeater_status) |
 | get_wifi | wifi: Connection | Get wifi info | [WifiStatus](#WifiStatus) |
@@ -405,7 +411,7 @@ Not every method is available on every client. Methods below `get_ipv6_status` t
 | traffic_usage | total traffic usage (bytes) | int, None |
 | signal | Signal strength. EX: dBm from `DEV2_ADT_WIFI_CLIENT.signalStrength` (same number as Wireless > Statistics). Wi-Fi clients only | int, None |
 | active | Is active device | bool |
-| ap_name | Access-point / mesh node name. On C6U/SG/AX72/V1_11 EasyMesh this is **not** set by `get_status()` — merge from `get_mesh_clients()` by MAC. Some other families (e.g. R series) fill it from their own status API | str, None |
+| ap_name | Access-point / mesh node name. On C6U/SG/AX72/V1_11 EasyMesh and on Deco / Halo this is **not** set by `get_status()` — merge from `get_mesh_clients()` by MAC. Some other families (e.g. R series) fill it from their own status API | str, None |
 | ssid | ssid | str |
 | frequency | frequency | str |
 
@@ -436,6 +442,8 @@ firmware error (no mesh) returns `[]` and latches off further probes; network er
 is per-band dBm in `signal_2g` / `signal_5g` (plus rx/tx rates); connection state is in
 `group_status` and is also copied to shared `status` so callers that only read `status` work across
 families. `internet_status`, hardware/firmware versions and `wired_ports` are Deco-only.
+`get_mesh_clients()` asks `client_list` once per unit MAC. The default `get_status()` list has no
+node identity. Client rows have no RSSI.
 
 | Field | Description | Type |
 |---|---|---|
@@ -470,10 +478,11 @@ families. `internet_status`, hardware/firmware versions and `wired_ports` are De
 
 ### <a id="MeshApClients">MeshApClients</a>
 One mesh access point with the clients it reports (EasyMesh `mesh_sclient_detail`
-or OneMesh `mesh_topology` on C6U / SG / AX72 / V1_11, MR/VR cgi `ONEMESH_TOPO`, or
-C80-style inline `mesh_nclient_list` via `get_mesh_clients()`).
+or OneMesh `mesh_topology` on C6U / SG / AX72 / V1_11, MR/VR cgi `ONEMESH_TOPO`,
+C80-style inline `mesh_nclient_list`, or Deco / Halo per-node `client_list` via
+`get_mesh_clients()`).
 Use this to attribute `get_status()` devices to an AP (`ap_name` / satellite signal)
-by matching MAC.
+by matching MAC. Deco / Halo client rows have no per-client RSSI.
 
 | Field | Description | Type |
 |---|---|---|
@@ -488,7 +497,7 @@ by matching MAC.
 | clients | clients associated with this AP | [[MeshClient]](#MeshClient) |
 
 ### <a id="MeshClient">MeshClient</a>
-A client under one mesh AP (`mesh_nclient_list` entry).
+A client under one mesh AP (`mesh_nclient_list` or Deco / Halo `client_list` entry).
 
 | Field | Description | Type |
 |---|---|---|
@@ -497,12 +506,12 @@ A client under one mesh AP (`mesh_nclient_list` entry).
 | ipaddr | client ip address | str, None |
 | ipaddress | client ip address | ipaddress.IPv4Address, None |
 | hostname | client name | str, None |
-| connection_type | connection type, like - `2.4G` (OneMesh main-node clients may use `wire_type`) | str, None |
-| guest | guest flag from the firmware, like - `NON_GUEST` | str, None |
-| device_type | device type from the firmware when present | str, None |
-| signal | signal strength | int, None |
+| connection_type | connection type, like - `2.4G` (OneMesh main-node clients may use `wire_type`; Deco / Halo keep the firmware band, like `band5`) | str, None |
+| guest | guest flag from the firmware, like - `NON_GUEST`. Deco / Halo use `interface` (`main` / `guest` / `iot`) | str, None |
+| device_type | device type from the firmware when present. Deco / Halo map `client_type` | str, None |
+| signal | signal strength. Deco / Halo client rows have no RSSI, so this stays `None` | int, None |
 | rx_rate / tx_rate | PHY rates (Mbps) when present | int, None |
-| is_wired | whether the client is wired | bool, None |
+| is_wired | whether the client is wired. Deco / Halo map `wire_type` (`wired` / `wireless`); missing `wire_type` stays `None` | bool, None |
 
 ### <a id="IPv4Reservation">IPv4Reservation</a>
 | Field | Description | Type |
@@ -627,7 +636,7 @@ A client under one mesh AP (`mesh_nclient_list` entry).
 | Field | Description | Type |
 | --- |---|---|
 | wan_ipv6_enabled | Is WAN IPv6 enabled | bool, None |
-| wan_ipv6_conn_status | WAN IPv6 connection status (e.g. Connected, Disabled) | str, None |
+| wan_ipv6_conn_status | WAN IPv6 connection status (e.g. Connected, Disabled). On C6U-family clients this is `None` when the `pppoev6` status read fails with `ClientError` | str, None |
 | wan_ipv6_conntype | WAN IPv6 connection type | str, None |
 | wan_ipv6_addr_type | WAN IPv6 address acquisition type (e.g. DHCPv6) | str, None |
 | wan_ipv6_addr | router WAN IPv6 address | str, None |
@@ -638,7 +647,7 @@ A client under one mesh AP (`mesh_nclient_list` entry).
 | ipv6_site_prefix_length | IPv6 site prefix length | str, None |
 
 Not all fields are filled by every client:
-- **c6u / SG / C5400X / C1200**: `wan_ipv6_enabled`, `wan_ipv6_conntype`, `wan_ipv6_addr`, `wan_ipv6_gateway`, `wan_ipv6_pridns`, `wan_ipv6_snddns`, `wan_ipv6_conn_status`, `ipv6_site_prefix`
+- **c6u / SG / C5400X / C1200**: `wan_ipv6_enabled`, `wan_ipv6_conntype`, `wan_ipv6_addr`, `wan_ipv6_gateway`, `wan_ipv6_pridns`, `wan_ipv6_snddns`, `wan_ipv6_conn_status`, `ipv6_site_prefix`. For `pppoev6`, `wan_ipv6_conn_status` is taken from the PPPoE form and is `None` if that read fails with `ClientError`. `ipv6_site_prefix` still comes from the dynamic form. The PPPoEv6 status read was verified on Archer AX23 v2.0.
 - **MR / EX / VR / MR200 / C50 / WR841 / C3200**: `wan_ipv6_enabled`, `wan_ipv6_conn_status`, `wan_ipv6_addr_type`, `wan_ipv6_conntype`, `wan_ipv6_addr`, `wan_ipv6_gateway`, `wan_ipv6_pridns`, `wan_ipv6_snddns`, `ipv6_site_prefix`, `ipv6_site_prefix_length` (EX `DEV2_ADT_WAN` exposes prefix length only; `ipv6_site_prefix` stays `None` on observed EX520v firmware)
 - **C80**: `wan_ipv6_enabled`, `wan_ipv6_conn_status`, `wan_ipv6_addr_type`, `wan_ipv6_addr`, `wan_ipv6_gateway`, `wan_ipv6_pridns`, `wan_ipv6_snddns`, `ipv6_site_prefix`, `ipv6_site_prefix_length`
 
@@ -745,7 +754,7 @@ Not all fields are filled by every client:
 | rsrq | dB | int |
 | rssi | dBm (None when the router does not report it) | int, None |
 | pci | physical cell ID | int, None |
-| cell_id | cell identity (ECI: eNodeB ID * 256 + cell number) | int, None |
+| cell_id | LTE: ECI (eNodeB ID * 256 + cell number); NR: NCI | int, None |
 
 ### <a id="repeater_status">RepeaterStatus</a>
 | Field | Description | Type |
@@ -928,11 +937,11 @@ Guest networks only fill `enable`, `ssid`, `hidden` and `encryption`. There is n
 ### <a id="qos_settings">QoSSettings</a>
 | Field | Description | Type |
 | --- |---|---|
-| enabled | QoS is on | bool, None |
-| mode | QoS mode, e.g. `custom` | str, None |
-| bandwidth_mode | `auto` (from the last speed test) or manual | str, None |
-| download_bandwidth | Total download bandwidth, Mbit/s | float, None |
-| upload_bandwidth | Total upload bandwidth, Mbit/s | float, None |
+| enabled | QoS is on. `None` if the flag is missing or unreadable | bool, None |
+| mode | QoS mode, e.g. `custom` (C5400X / C1200). `None` on C6U / SG / AX72 / V1_11 | str, None |
+| bandwidth_mode | `auto` (from the last speed test) or manual (C5400X / C1200). `None` on C6U / SG / AX72 / V1_11 | str, None |
+| download_bandwidth | Total download bandwidth, Mbit/s. `None` if the value or unit is missing or unreadable | float, None |
+| upload_bandwidth | Total upload bandwidth, Mbit/s. `None` if the value or unit is missing or unreadable | float, None |
 
 ### <a id="security_settings">SecuritySettings</a>
 | Field | Description | Type |
@@ -1066,7 +1075,7 @@ Guest networks only fill `enable`, `ssid`, `hidden` and `encryption`. There is n
 - Archer AX1800 v1.20
 - Archer AX20 (v1.0, v3.0)
 - Archer AX21 (v1.20, v3.0, v4.6)
-- Archer AX23 (v1.0, v1.2)
+- Archer AX23 (v1.0, v1.2, v2.0)
 - Archer AX3000 V1
 - Archer AX50 v1.0
 - Archer AX53 (v1.0, v2)

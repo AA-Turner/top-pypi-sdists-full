@@ -892,7 +892,7 @@ class ImageInput(_message.Message):
     def __init__(self, data: _Optional[bytes] = ..., image_handle: _Optional[str] = ...) -> None: ...
 
 class InferencePrompt(_message.Message):
-    __slots__ = ("prompt", "max_tokens", "temperature", "top_p", "top_k", "stop", "seed", "logprobs", "return_prompt_logprobs", "images", "return_expert_routing", "input_ids", "image_inputs", "resolved_image_handles", "return_prompt_token_ids", "kv_cache_namespace", "kv_cache_policy", "top_logprobs_format", "return_sampling_log_mass", "routing_chunk")
+    __slots__ = ("prompt", "max_tokens", "temperature", "top_p", "top_k", "stop", "seed", "logprobs", "return_prompt_logprobs", "images", "return_expert_routing", "input_ids", "image_inputs", "resolved_image_handles", "return_prompt_token_ids", "kv_cache_namespace", "kv_cache_policy", "top_logprobs_format", "return_sampling_log_mass", "routing_chunk", "routing_key")
     PROMPT_FIELD_NUMBER: _ClassVar[int]
     MAX_TOKENS_FIELD_NUMBER: _ClassVar[int]
     TEMPERATURE_FIELD_NUMBER: _ClassVar[int]
@@ -913,6 +913,7 @@ class InferencePrompt(_message.Message):
     TOP_LOGPROBS_FORMAT_FIELD_NUMBER: _ClassVar[int]
     RETURN_SAMPLING_LOG_MASS_FIELD_NUMBER: _ClassVar[int]
     ROUTING_CHUNK_FIELD_NUMBER: _ClassVar[int]
+    ROUTING_KEY_FIELD_NUMBER: _ClassVar[int]
     prompt: str
     max_tokens: int
     temperature: float
@@ -933,7 +934,8 @@ class InferencePrompt(_message.Message):
     top_logprobs_format: int
     return_sampling_log_mass: bool
     routing_chunk: RoutingChunk
-    def __init__(self, prompt: _Optional[str] = ..., max_tokens: _Optional[int] = ..., temperature: _Optional[float] = ..., top_p: _Optional[float] = ..., top_k: _Optional[int] = ..., stop: _Optional[_Iterable[str]] = ..., seed: _Optional[int] = ..., logprobs: _Optional[int] = ..., return_prompt_logprobs: bool = ..., images: _Optional[_Iterable[bytes]] = ..., return_expert_routing: bool = ..., input_ids: _Optional[_Iterable[int]] = ..., image_inputs: _Optional[_Iterable[_Union[ImageInput, _Mapping]]] = ..., resolved_image_handles: _Optional[_Iterable[str]] = ..., return_prompt_token_ids: bool = ..., kv_cache_namespace: _Optional[str] = ..., kv_cache_policy: _Optional[_Union[KvCachePolicy, _Mapping]] = ..., top_logprobs_format: _Optional[int] = ..., return_sampling_log_mass: bool = ..., routing_chunk: _Optional[_Union[RoutingChunk, _Mapping]] = ...) -> None: ...
+    routing_key: str
+    def __init__(self, prompt: _Optional[str] = ..., max_tokens: _Optional[int] = ..., temperature: _Optional[float] = ..., top_p: _Optional[float] = ..., top_k: _Optional[int] = ..., stop: _Optional[_Iterable[str]] = ..., seed: _Optional[int] = ..., logprobs: _Optional[int] = ..., return_prompt_logprobs: bool = ..., images: _Optional[_Iterable[bytes]] = ..., return_expert_routing: bool = ..., input_ids: _Optional[_Iterable[int]] = ..., image_inputs: _Optional[_Iterable[_Union[ImageInput, _Mapping]]] = ..., resolved_image_handles: _Optional[_Iterable[str]] = ..., return_prompt_token_ids: bool = ..., kv_cache_namespace: _Optional[str] = ..., kv_cache_policy: _Optional[_Union[KvCachePolicy, _Mapping]] = ..., top_logprobs_format: _Optional[int] = ..., return_sampling_log_mass: bool = ..., routing_chunk: _Optional[_Union[RoutingChunk, _Mapping]] = ..., routing_key: _Optional[str] = ...) -> None: ...
 
 class RoutingChunk(_message.Message):
     __slots__ = ("start",)

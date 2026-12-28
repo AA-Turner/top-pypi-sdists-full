@@ -28,6 +28,7 @@ from .literals import (
     ArtifactTypeType,
     AuthenticationProviderTypeType,
     CleanUpStrategyType,
+    CodeRemediationJobStatusType,
     CodeRemediationStrategyType,
     CodeRemediationTaskStatusType,
     ConfidenceLevelType,
@@ -41,6 +42,7 @@ from .literals import (
     JobTypeType,
     ManagementTypeType,
     MembershipTypeFilterType,
+    MembershipTypeType,
     NetworkTrafficRuleEffectType,
     PrivateConnectionStatusType,
     PrivateConnectionTypeType,
@@ -84,6 +86,7 @@ __all__ = (
     "ActorMessageTypeDef",
     "ActorOutputTypeDef",
     "ActorTypeDef",
+    "ActorUnionTypeDef",
     "AddArtifactInputTypeDef",
     "AddArtifactOutputTypeDef",
     "AgentSpaceSummaryTypeDef",
@@ -165,6 +168,8 @@ __all__ = (
     "CaCertificateSourceTypeDef",
     "CategoryTypeDef",
     "CiCdConfigurationTypeDef",
+    "ClientCertificateOutputTypeDef",
+    "ClientCertificateTypeDef",
     "CloudWatchLogTypeDef",
     "CodeLocationTypeDef",
     "CodeRemediationTaskDetailsTypeDef",
@@ -249,6 +254,7 @@ __all__ = (
     "GitLabResourceCapabilitiesOutputTypeDef",
     "GitLabResourceCapabilitiesTypeDef",
     "GitLabResourceCapabilitiesUnionTypeDef",
+    "GroupMetadataTypeDef",
     "HttpVerificationTypeDef",
     "IdCConfigurationTypeDef",
     "ImportSecurityRequirementsInputTypeDef",
@@ -366,6 +372,8 @@ __all__ = (
     "ReportFiltersTypeDef",
     "ReportFiltersUnionTypeDef",
     "ResponseMetadataTypeDef",
+    "ResumePentestJobInputTypeDef",
+    "ResumePentestJobOutputTypeDef",
     "ScopeChangeTypeDef",
     "ScopeResultTypeDef",
     "SecurityRequirementArtifactTypeDef",
@@ -508,6 +516,11 @@ ArtifactTypeDef = TypedDict(
     },
 )
 
+class ClientCertificateOutputTypeDef(TypedDict):
+    name: str
+    secretArn: str
+    origins: list[str]
+
 class EndpointTypeDef(TypedDict):
     uri: NotRequired[str]
 
@@ -518,6 +531,11 @@ class IntegratedRepositoryTypeDef(TypedDict):
 
 class SourceCodeRepositoryTypeDef(TypedDict):
     s3Location: NotRequired[str]
+
+class ClientCertificateTypeDef(TypedDict):
+    name: str
+    secretArn: str
+    origins: Sequence[str]
 
 class AzureDevOpsIntegrationInputTypeDef(TypedDict):
     code: str
@@ -738,6 +756,9 @@ class CodeRemediationTaskDetailsTypeDef(TypedDict):
     repoName: NotRequired[str]
     codeDiffLink: NotRequired[str]
     pullRequestLink: NotRequired[str]
+    status: NotRequired[CodeRemediationJobStatusType]
+    statusCode: NotRequired[str]
+    statusReason: NotRequired[str]
 
 class CodeReviewJobSummaryTypeDef(TypedDict):
     codeReviewJobId: str
@@ -881,7 +902,7 @@ class DeleteMembershipRequestTypeDef(TypedDict):
     applicationId: str
     agentSpaceId: str
     membershipId: str
-    memberType: NotRequired[Literal["USER"]]
+    memberType: NotRequired[MembershipTypeType]
 
 class DeletePrivateConnectionInputTypeDef(TypedDict):
     privateConnectionName: str
@@ -981,6 +1002,10 @@ class GitLabRepositoryMetadataTypeDef(TypedDict):
 class GitLabRepositoryResourceTypeDef(TypedDict):
     name: str
     namespace: str
+
+class GroupMetadataTypeDef(TypedDict):
+    displayName: NotRequired[str]
+    description: NotRequired[str]
 
 class HttpVerificationTypeDef(TypedDict):
     token: NotRequired[str]
@@ -1143,6 +1168,7 @@ class PentestJobSummaryTypeDef(TypedDict):
     updatedAt: NotRequired[datetime]
     jobType: NotRequired[JobTypeType]
     reportUrl: NotRequired[str]
+    version: NotRequired[str]
 
 class ListPentestsInputTypeDef(TypedDict):
     agentSpaceId: str
@@ -1342,6 +1368,7 @@ class StopCodeReviewJobInputTypeDef(TypedDict):
 class StopPentestJobInputTypeDef(TypedDict):
     agentSpaceId: str
     pentestJobId: str
+    pause: NotRequired[bool]
 
 class StopThreatModelJobInputTypeDef(TypedDict):
     agentSpaceId: str
@@ -1590,6 +1617,16 @@ class ListActorMessagesOutputTypeDef(TypedDict):
 
 class ListTagsForResourceOutputTypeDef(TypedDict):
     tags: dict[str, str]
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class ResumePentestJobOutputTypeDef(TypedDict):
+    title: str
+    status: JobStatusType
+    createdAt: datetime
+    updatedAt: datetime
+    pentestId: str
+    pentestJobId: str
+    version: str
     ResponseMetadata: ResponseMetadataTypeDef
 
 class StartCodeReviewJobOutputTypeDef(TypedDict):
@@ -2142,6 +2179,7 @@ class ListThreatsOutputTypeDef(TypedDict):
 
 class MemberMetadataTypeDef(TypedDict):
     user: NotRequired[UserMetadataTypeDef]
+    group: NotRequired[GroupMetadataTypeDef]
 
 class MembershipConfigTypeDef(TypedDict):
     user: NotRequired[UserConfigTypeDef]
@@ -2214,6 +2252,7 @@ class UpdateAgentSpaceOutputTypeDef(TypedDict):
     ResponseMetadata: ResponseMetadataTypeDef
 
 AWSResourcesUnionTypeDef = Union[AWSResourcesTypeDef, AWSResourcesOutputTypeDef]
+ActorUnionTypeDef = Union[ActorTypeDef, ActorOutputTypeDef]
 
 class ImportSourceTypeDef(TypedDict):
     documents: NotRequired[Sequence[SecurityRequirementArtifactTypeDef]]
@@ -2277,6 +2316,7 @@ class AssetsOutputTypeDef(TypedDict):
     sourceCode: NotRequired[list[SourceCodeRepositoryTypeDef]]
     integratedRepositories: NotRequired[list[IntegratedRepositoryTypeDef]]
     trustedCaCertificates: NotRequired[list[TrustedCaCertificateTypeDef]]
+    clientCertificates: NotRequired[list[ClientCertificateOutputTypeDef]]
 
 class AssetsTypeDef(TypedDict):
     endpoints: NotRequired[Sequence[EndpointTypeDef]]
@@ -2285,6 +2325,7 @@ class AssetsTypeDef(TypedDict):
     sourceCode: NotRequired[Sequence[SourceCodeRepositoryTypeDef]]
     integratedRepositories: NotRequired[Sequence[IntegratedRepositoryTypeDef]]
     trustedCaCertificates: NotRequired[Sequence[TrustedCaCertificateTypeDef]]
+    clientCertificates: NotRequired[Sequence[ClientCertificateTypeDef]]
 
 class CodeReviewJobTypeDef(TypedDict):
     codeReviewJobId: NotRequired[str]
@@ -2369,14 +2410,14 @@ class CreateMembershipRequestTypeDef(TypedDict):
     applicationId: str
     agentSpaceId: str
     membershipId: str
-    memberType: Literal["USER"]
+    memberType: MembershipTypeType
     config: NotRequired[MembershipConfigTypeDef]
 
 class MembershipSummaryTypeDef(TypedDict):
     membershipId: str
     applicationId: str
     agentSpaceId: str
-    memberType: Literal["USER"]
+    memberType: MembershipTypeType
     createdAt: datetime
     updatedAt: datetime
     createdBy: str
@@ -2406,6 +2447,7 @@ class PentestJobTypeDef(TypedDict):
     errorInformation: NotRequired[ErrorInformationTypeDef]
     integratedRepositories: NotRequired[list[IntegratedRepositoryTypeDef]]
     trustedCaCertificates: NotRequired[list[TrustedCaCertificateTypeDef]]
+    clientCertificates: NotRequired[list[ClientCertificateOutputTypeDef]]
     codeRemediationStrategy: NotRequired[CodeRemediationStrategyType]
     cleanUpStrategy: NotRequired[CleanUpStrategyType]
     disableManagedSkills: NotRequired[list[SkillTypeType]]
@@ -2418,6 +2460,7 @@ class PentestJobTypeDef(TypedDict):
     scopeChanges: NotRequired[list[ScopeChangeTypeDef]]
     cicdConfiguration: NotRequired[CiCdConfigurationTypeDef]
     testScope: NotRequired[TestScopeTypeDef]
+    version: NotRequired[str]
     createdAt: NotRequired[datetime]
     updatedAt: NotRequired[datetime]
 
@@ -2698,6 +2741,15 @@ class BatchGetPentestJobsOutputTypeDef(TypedDict):
     notFound: list[str]
     ResponseMetadata: ResponseMetadataTypeDef
 
+class ResumePentestJobInputTypeDef(TypedDict):
+    agentSpaceId: NotRequired[str]
+    pentestJobId: NotRequired[str]
+    actors: NotRequired[Sequence[ActorUnionTypeDef]]
+    networkTrafficConfig: NotRequired[NetworkTrafficConfigUnionTypeDef]
+    vpcConfig: NotRequired[VpcConfigUnionTypeDef]
+    maxTaskHours: NotRequired[float]
+    copyConfigFromPentest: NotRequired[bool]
+
 class ProviderResourceCapabilitiesOutputTypeDef(TypedDict):
     github: NotRequired[GitHubResourceCapabilitiesOutputTypeDef]
     gitlab: NotRequired[GitLabResourceCapabilitiesOutputTypeDef]
@@ -2770,6 +2822,7 @@ class CreatePentestInputTypeDef(TypedDict):
     vpcConfig: NotRequired[VpcConfigUnionTypeDef]
     networkTrafficConfig: NotRequired[NetworkTrafficConfigUnionTypeDef]
     codeRemediationStrategy: NotRequired[CodeRemediationStrategyType]
+    cleanUpStrategy: NotRequired[CleanUpStrategyType]
     disableManagedSkills: NotRequired[Sequence[SkillTypeType]]
     maxTaskHours: NotRequired[float]
     reportDestination: NotRequired[ReportDestinationTypeDef]
@@ -2811,6 +2864,7 @@ class UpdatePentestInputTypeDef(TypedDict):
     vpcConfig: NotRequired[VpcConfigUnionTypeDef]
     networkTrafficConfig: NotRequired[NetworkTrafficConfigUnionTypeDef]
     codeRemediationStrategy: NotRequired[CodeRemediationStrategyType]
+    cleanUpStrategy: NotRequired[CleanUpStrategyType]
     disableManagedSkills: NotRequired[Sequence[SkillTypeType]]
     maxTaskHours: NotRequired[float]
     reportDestination: NotRequired[ReportDestinationTypeDef]

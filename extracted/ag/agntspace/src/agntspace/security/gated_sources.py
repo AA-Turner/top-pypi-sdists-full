@@ -39,6 +39,8 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import Any
 
+from agntspace.security.vault_privacy import STRICT, reserved_private, strict_enabled
+
 #: Tools that RETURN stored content, by the logical folder they read.
 #: A tool that only writes what the model supplied (``create_task``,
 #: ``journal_write``, ``update_goal``) is not here: nothing leaves the vault
@@ -53,7 +55,7 @@ TOOL_FOLDERS: dict[str, tuple[str, ...]] = {
     "list_projects": ("projects",),
     "list_project_clusters": ("projects",),
     # returns both projects' titles, task counts and what moved
-    "merge_projects": ("projects",),
+    "merge_projects": ("projects", "finance"),
     # a project's workspace / downloads / output files
     "workspace_list": ("projects",),
     "workspace_read": ("projects",),
@@ -78,9 +80,16 @@ TOOL_FOLDERS: dict[str, tuple[str, ...]] = {
     "render_video_edit": ("projects",),
     "list_goals": ("goals",),
     "goal_summary": ("goals",),
-    # The ledger's canonical records are the files under finance/. None of
-    # the default gated names matches this folder ("finances" does not), so
-    # these rows only act when the user gates ``finance`` itself.
+    # Legacy "finances" and "contacts" match at the contract boundary.
+    "set_payment_status": ("finance",),
+    "resolve_merchant": ("finance",),
+    "manage_categories": ("finance",),
+    "ingest_receipt": ("finance",),
+    "upsert_contact": ("collections/contacts",),
+    "collections_update_item": ("collections",),
+    "collections_add_item": ("collections",),
+    "recall_memory": ("memory",),
+    "deep_memory_recall": ("memory",),
     "finance_summary": ("finance",),
     "finance_analytics": ("finance",),
     "list_transactions": ("finance",),
@@ -124,6 +133,8 @@ WRITE_ONLY_TOOLS: frozenset[str] = frozenset({
     "create_goal", "update_goal", "update_goal_status", "delete_goal",
     "report_goal_progress",
     "workspace_write", "workspace_delete",
+    "collections_create",
+    "commit_transaction", "delete_transaction", "update_transaction", "record_transaction",
 })
 
 #: Per-turn prompt blocks, by the folder their content comes from. The key is
@@ -138,6 +149,7 @@ CONTEXT_FOLDERS: dict[str, tuple[str, ...]] = {
     "active_goals": ("goals",),
     "open_loops_text": ("journal",),
     "finance_summary": ("finance",),
+    "portfolio_summary": ("finance",),
 }
 
 #: What each withheld prompt block is called when the model is told about it.
@@ -148,6 +160,7 @@ CONTEXT_LABELS: dict[str, str] = {
     "active_goals": "the goals",
     "open_loops_text": "the open loops taken from the journal",
     "finance_summary": "the spending summary",
+    "portfolio_summary": "the portfolio summary",
 }
 
 
@@ -178,6 +191,12 @@ def withheld_folder(contract: Any, folders: Iterable[str]) -> str | None:
 def refusal(source: str, folder: str) -> dict[str, Any]:
     """What a withheld tool call returns: the cause, that nothing was read,
     and what the user can do (the failure-explanation shape, Rule 26)."""
+    if folder == STRICT:
+        return {
+            "ok": False, "gated": True, "error": "strictly_private",
+            "message": "Withheld. Use the private reader on this computer’s Contract page. "
+                       "Ordinary local chat cannot access strictly private data.",
+        }
     return {
         "ok": False,
         "gated": True,
@@ -196,10 +215,46 @@ def refusal(source: str, folder: str) -> dict[str, Any]:
     }
 
 
-def tool_refusal(contract: Any, tool_name: str) -> dict[str, Any] | None:
+def tool_refusal(contract: Any, tool_name: str, inputs: dict | None = None) -> dict[str, Any] | None:
     """The refusal for ``tool_name`` when the folder it reads is gated for a
     cloud model, else None. The ONE check both tool entry points make."""
     folders = TOOL_FOLDERS.get(tool_name)
+    # Mutations may acknowledge user-supplied data for Protected sources,
+    # but ordinary agents cannot target Strict records even for a write.
+    if tool_name in {"set_budget", "delete_budget", "commit_transaction", "delete_transaction", "update_transaction", "record_transaction"}:
+        if withheld_folder(contract, ("finance",)) == STRICT:
+            return refusal(tool_name, STRICT)
+    if tool_name in {"query_decisions", "list_conversations"} and strict_enabled(getattr(contract, "rules", None)):
+        if tool_name != "list_conversations" or not (inputs or {}).get("conversation_id"):
+            return refusal(tool_name, STRICT)
+    if tool_name == "time_report":
+        folders = ("collections/contacts",)
+    if tool_name == "query_provenance" and inputs and isinstance(inputs.get("path"), str):
+        folders = (inputs["path"],)
+    if tool_name == "update_project" and inputs and inputs.get("client"):
+        folders = ("collections/contacts",)
+    if tool_name == "ingest_receipt" and inputs and isinstance(inputs.get("path"), str):
+        folders = ("finance", inputs["path"])
+    if tool_name.startswith("mcp_") and inputs and contract is not None:
+        # External helpers do not share the reader. Refuse direct requests
+        # naming a protected source, regardless of the chat model's mode.
+        def protected_arg(arg):
+            if isinstance(arg, dict):
+                return any(protected_arg(v) for v in arg.values())
+            if isinstance(arg, list):
+                return any(protected_arg(v) for v in arg)
+            if not isinstance(arg, str) or not arg.strip():
+                return False
+            hit = contract.gated_folder_touching(arg)
+            return isinstance(hit, str) and bool(hit)
+        if protected_arg(inputs):
+            return {"ok": False, "gated": True, "error": "external_private_source",
+                    "message": "External tools cannot access this source. Use the private reader instead."}
+
+    if folders == ("collections",) and tool_name != "collections_list" and inputs:
+        slug = inputs.get("collection")
+        if isinstance(slug, str) and slug and slug.replace("-", "").replace("_", "").isalnum():
+            folders = (f"collections/{slug}",)
     if not folders:
         return None
     folder = withheld_folder(contract, folders)
@@ -241,31 +296,49 @@ class GatedSourceCheck:
     def __init__(self, contract: Any) -> None:
         self._contract = contract
         self._seen: dict[str, bool] = {}
-        self._folders: tuple[str, ...] = ()
+        self._policy_key: tuple | None = None
 
     def cloud(self) -> bool:
         """Whether gated facts are withheld now (privacy mode not local)."""
         if self._contract is None:
             return False
         try:
-            return getattr(self._contract.rules, "privacy_mode", "cloud") != "local"
+            rules = self._contract.rules
+            return strict_enabled(rules) or getattr(rules, "privacy_mode", "cloud") != "local"
         except Exception:  # noqa: BLE001 - an unreadable mode withholds
             return True
 
+    def strict(self) -> bool:
+        return self._contract is not None and strict_enabled(self._contract.rules)
+
     def __call__(self, source: str) -> bool:
+        if reserved_private(source):
+            return True
         if not source or self._contract is None:
             return False
-        folders = tuple(str(f) for f in self._contract.rules.gated_dirs)
-        if folders != self._folders:
-            self._folders = folders
+        rules = self._contract.rules
+        if getattr(rules, "privacy_invalid", False) is True:
+            return True
+        protected = tuple(rules.gated_dirs)
+        private = tuple(getattr(rules, "strictly_private_dirs", None) or ())
+        active = strict_enabled(rules)
+        # A new reserved tree or a change to receipt lineage can invalidate
+        # a previously public fact without changing either editable list.
+        revision = getattr(self._contract, "finance_privacy_revision", None)
+        ledger = revision() if active and callable(revision) else False
+        key = protected, private, active, getattr(rules, "private_root_present", False), ledger
+        if key != self._policy_key:
+            self._policy_key = key
             self._seen = {}
-        if not folders:
+        if not protected and not active:
             return False
-        known = self._seen.get(source)
+        known = self._seen.get(source) if ledger is not None else None
         if known is None:
             path = SOURCE_ALIASES.get(source, source)
-            known = bool(self._contract.is_under_gated_dir(path))
-            self._seen[source] = known
+            known = bool(self._contract.is_under_gated_dir(path)
+                         or ("#" in path and self._contract.is_under_gated_dir(path.split("#", 1)[0])))
+            if ledger is not None:
+                self._seen[source] = known
         return known
 
 
@@ -278,6 +351,8 @@ def any_gated_for_cloud(contract: Any) -> str | None:
         return None
     try:
         rules = contract.rules
+        if strict_enabled(rules):
+            return STRICT
         if getattr(rules, "privacy_mode", "cloud") == "local":
             return None
         gated = [str(d) for d in (getattr(rules, "gated_dirs", None) or []) if str(d).strip()]
@@ -333,3 +408,21 @@ def model_source(contract: Any, service: Any, folder: str, *, refuse: bool = Tru
     if gated is None:
         return service
     return WithheldSource(gated) if refuse else None
+
+
+def visible_proposals(contract: Any, proposals: dict) -> dict:
+    """Drop mixed-source titles and recompute totals over the visible subset."""
+    from collections import Counter
+
+    hidden = set()
+    if not may_send(contract, "finance"):
+        hidden.update(("finance_duplicate", "category_orphan", "uncategorized_line",
+                       "merchant_hint", "receipt_exemplar"))
+    if not may_send(contract, "collections/contacts"):
+        hidden.update(("contact", "contact_candidate"))
+    if not hidden:
+        return proposals
+    counts = {k: v for k, v in (proposals.get("by_kind") or {}).items() if k not in hidden}
+    items = [i for i in proposals.get("items") or [] if i.get("kind") not in hidden]
+    return {**proposals, "total": sum(counts.values()), "by_kind": counts,
+            "items": items, "by_severity": dict(Counter(i.get("severity") for i in items))}

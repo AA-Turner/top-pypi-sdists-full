@@ -1,42 +1,21 @@
-//! `soldr cargo run` trampoline (issue #342).
+//! `soldr cargo run` trampoline.
 //!
-//! Intercepts `soldr cargo run` before the normal cargo front door spawns
-//! cargo. If a sidecar at
-//! `<target-dir>/<target?>/<profile>/.soldr-trampoline/<bin>.toml` proves
-//! that the binary + every recorded source file is content-identical to
-//! the recorded build, the trampoline `exec`s the binary directly. Any
-//! uncertainty falls through to real cargo. After a successful cargo run
-//! on the fall-through path, the sidecar is refreshed by walking the
-//! `.d` dep-info file cargo wrote.
+//! Intercepts `soldr cargo run` before spawning cargo. When a sidecar at
+//! `<target-dir>/<target?>/<profile>/.soldr-trampoline/<bin>.toml` proves the
+//! binary and every recorded source file are content-identical to the recorded
+//! build, the trampoline `exec`s the binary directly; any uncertainty falls
+//! through to cargo and refreshes the sidecar from cargo's `.d` dep-info file.
 //!
-//! **Oracle: content hash, with mtime+size as a fast skip-hint.**
+//! **Oracle: content hash, with `mtime`+`size` as a fast skip-hint only.**
 //!
-//! The earlier slice (#344) used mtime+size as the authoritative
-//! freshness signal — same model cargo uses. Several real-world
-//! scenarios produce mtime orderings that lie about whether the binary
-//! is up-to-date: tarballs that normalize all mtimes to a fixed epoch
-//! (Docker, reproducible builds, distro packagers); clock skew across
-//! machines; filesystem granularity (NTFS 2-second, FAT, network
-//! filesystems); build systems that `touch` outputs post-build;
-//! restored older sources with mtime preserved; cache restore that
-//! rewrites binary mtime but leaves source mtimes fresh. All of these
-//! produce **false hits** if mtime is authoritative.
+//! 1. **Binary:** matching `mtime` and `size` trusts `sidecar.binary_hash`; on
+//!    divergence, re-hash content — refresh `mtime`+`size` on match, fall
+//!    through on mismatch.
+//! 2. **Sources:** same skip-hint + content-hash check per recorded source file.
 //!
-//! New algorithm (issue #342):
-//!
-//! 1. **Binary fast-skip**: if on-disk `mtime` AND `size` both match
-//!    the sidecar, trust the cached `binary_hash` without re-reading.
-//! 2. **Binary slow-check**: if either diverges, compute the binary's
-//!    content hash; compare to `sidecar.binary_hash`. Match → record
-//!    the new mtime+size into the sidecar so the next invocation hits
-//!    the fast-skip path. Mismatch → fall through.
-//! 3. **Source fast-skip**: same pattern per recorded source file.
-//! 4. **Source slow-check**: same pattern — content hash is the
-//!    authority, mtime is only a skip-hint.
-//!
-//! Mtime spoofing (`touch -d 'old date'`), tar-with-`--mtime=epoch`
-//! restores, and same-second edits all stay correct because content
-//! hash is never load-bearing-on-mtime.
+//! Because content hash is authoritative, normalized tar epochs, clock skew,
+//! coarse filesystem mtime granularity, and `touch`/cache-restore mtime shifts
+//! cannot produce false hits.
 
 use crate::core::SoldrError;
 use crate::resolve_toolchain_binary;
@@ -54,9 +33,6 @@ pub(crate) const NO_TRAMPOLINE_FLAG: &str = "--no-trampoline";
 
 /// Env-var opt-out (`SOLDR_NO_TRAMPOLINE=1`).
 pub(crate) const NO_TRAMPOLINE_ENV_VAR: &str = "SOLDR_NO_TRAMPOLINE";
-
-/// Verbose tracing of fall-through reasons (`SOLDR_TRAMPOLINE_LOG=1`).
-pub(crate) const TRAMPOLINE_LOG_ENV_VAR: &str = "SOLDR_TRAMPOLINE_LOG";
 
 /// Outcome of `try_run_trampoline`.
 pub(crate) enum TrampolineDecision {
@@ -643,7 +619,6 @@ fn trailing_user_args(args: &[String]) -> Vec<String> {
 mod layout;
 pub(crate) use layout::{
     compute_layout, effective_target_triple, find_nearest_manifest, resolve_bin_name,
-    resolve_target_dir, Layout,
 };
 
 // ---------------------------------------------------------------------------
@@ -712,7 +687,7 @@ struct FingerprintInputs<'a> {
     manifest_path: String,
     rustflags: String,
     encoded_flags: String,
-    codegen_backend: String,
+    codegen_backend: crate::core::CodegenBackend,
     plugin_pins: &'static str,
     rustc_identity: String,
     /// Digest of every `.cargo/config.toml` (+ legacy `.cargo/config`)
@@ -770,6 +745,8 @@ pub(crate) fn compute_fingerprint(parsed: &ParsedRunArgs) -> Result<String, Sold
             .unwrap_or_default(),
         codegen_backend: crate::core::EnvKey::SoldrCodegenBackend
             .var()
+            .ok()
+            .and_then(|v| crate::core::CodegenBackend::parse(&v))
             .unwrap_or_default(),
         plugin_pins: crate::fetch::forge::PINS,
         rustc_identity,
@@ -803,15 +780,20 @@ pub(crate) fn rustc_identity_with_sinks(
     rustc: &std::path::Path,
     sinks: crate::core::tool_output::ToolSinks<'_>,
 ) -> Result<String, SoldrError> {
-    let mut command = std::process::Command::new(rustc);
-    command.arg("-vV");
+    let mut command = crate::core::tools::rustc::Rustc::new(rustc)
+        .render_request(crate::core::tools::rustc::Request::VerboseVersion);
     let output = crate::core::tool_output::run_small_tool_with_sinks(
         &mut command,
         "rustc -vV",
         None,
         sinks,
     )?;
-    Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    crate::core::tools::rustc::RustcVerboseVersion::parse(&stdout)
+        .map(|info| info.raw)
+        .map_err(|err| SoldrError::CommandFailed {
+            message: format!("rustc -vV: {err}"),
+        })
 }
 
 // ---------------------------------------------------------------------------

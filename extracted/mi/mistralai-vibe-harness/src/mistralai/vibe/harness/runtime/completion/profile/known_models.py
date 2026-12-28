@@ -221,6 +221,10 @@ KNOWN_MODELS: Sequence[KnownModelRow] = (
     ),
     (("mistral-large-4", "mistral-large-4-0"), _MISTRAL_LARGE_4),
     (("mistral-large-2512",), _MISTRAL_LARGE_2512),
+    # No facts of its own: a card that names Ministral 8B 2512 must find a row, or the
+    # alias's row (Mistral Large 4's reasoning and picked sampling, say) would apply to
+    # it. Its image count is the Mistral API's, in `MISTRAL_API_MAX_IMAGES`.
+    (("ministral-8b-2512",), KnownModel()),
     (_MISTRAL_5_IDS, _MISTRAL_5),
     (
         (
@@ -306,10 +310,13 @@ KNOWN_MODELS: Sequence[KnownModelRow] = (
         _openai("gpt-5.6-cyber", "gpt-5-mini", "gpt-5-nano"),
         _openai_model(400_000, None),
     ),
-    # Google's Gemini 4 model pages list a unified 1,048,576-token window, a
-    # 65,536-token single-segment foreground output limit, image input and thinking
-    # levels that cannot be turned off.
-    (("gemini-4-neon", "gemini-4-hydrogen"), _gemini_model(_GEMINI_TO_XHIGH)),
+    # Google's Gemini 4 and Gemini Helium model pages list a unified 1,048,576-token
+    # window, a 65,536-token single-segment foreground output limit, image input and
+    # thinking levels that cannot be turned off.
+    (
+        ("gemini-4-neon", "gemini-4-hydrogen", "gemini-helium"),
+        _gemini_model(_GEMINI_TO_XHIGH),
+    ),
     (("gemini-4-carbon", "gemini-4-argon"), _gemini_model(_GEMINI_LEVELS)),
 )
 
@@ -384,12 +391,7 @@ def find_known_model(
     return _find_row(model, rows)
 
 
-INSTRUCTION_BUNDLES = (
-    (
-        ("mistral-5-flash", "mistral-5-0-flash", "mistral-5-nano", "mistral-5-0-nano"),
-        "mistral_5",
-    ),
-)
+INSTRUCTION_BUNDLES = ((_MISTRAL_5_IDS, "mistral_5"),)
 
 
 def instruction_bundle(model: str) -> str | None:

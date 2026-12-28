@@ -6,10 +6,9 @@ from __future__ import annotations
 
 import bisect
 import functools
-import io
 import itertools
 import re
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from typing import TYPE_CHECKING
 
 from . import redaction
@@ -18,6 +17,7 @@ if TYPE_CHECKING:  # pragma: no cover
     from .credential_scan.credential_scan import Finding
     from .credential_scan.escaped import Level
     from .credential_scan.nested import ScrubLoop, ScrubSteps
+    from .credential_scan.quick import _KeywordIndex
 
 #: The escape a JSON string goes on with after an address (`...?token=x\\"`, `...\\n`), its quote past the match.
 _AFTER_URL = re.compile(r"(?<!\\)\\+(?:[nrt]|\Z)")
@@ -90,9 +90,10 @@ def merge_hidden(value: str, clean: str, before: str) -> str:
         return hide_in_strings(before)
     if "<redacted>" in (clean, before) or not value.count("\n") == clean.count("\n") == before.count("\n"):
         return "<redacted>"
-    lines = zip(read_lines(value), read_lines(clean), read_lines(before), strict=True)
-    return "".join(new if old == line or _ENCODED_CHAR.search(line) is None else hide_in_strings(old)
-                   for line, new, old in lines)
+    lines, old_lines = LineReader(value), LineReader(before)
+    return replace_lines(clean, (
+        (number, hide_in_strings(old_lines.read(number))) for number in find_changed_lines(value, before)
+        if _ENCODED_CHAR.search(lines.read(number)) is not None))
 
 
 def _find_in_strings(value: str) -> list[Finding]:
@@ -108,8 +109,9 @@ def _find_in_strings(value: str) -> list[Finding]:
         yield from read_scan(level)
         yield from read_level_values(level)
 
-    findings = [each for each in find_escaped(value, read_level, more_words=WORDS_IN_STRINGS)
-                if redaction.get_hidden_length(value[each.start:each.end]) is None]
+    findings = list(find_escaped(
+        value, read_level, more_words=WORDS_IN_STRINGS, reader="strings",
+        is_hidden=lambda found: redaction.get_hidden_length(found) is not None))
     # One that opens with an escape (`\\u0022abc\\u0022\\nls`) is a value whose quote is still escaped at that level: the
     # next one read it exactly. Of two that are the same, the one with a rule's name wins.
     exact = _dedupe(sorted((each for each in findings if value[each.start] != "\\"), key=lambda each: not each.rule))
@@ -177,11 +179,13 @@ WORDS_IN_STRINGS = dict.fromkeys((
 ), 16_384)
 
 
-def _find_key_hints(text: str) -> Iterator[int]:
+def _find_key_hints(index: _KeywordIndex) -> Iterator[int]:
     """Where `redaction._SENSITIVE_KEY_HINT` matches, each stretch read once: from each name in a long one that ends in
     no separator, that pattern reads to its end and back."""
+    text = index.text
+    search = index.make_search(redaction._KEY_STEM)
     at = read_to = 0
-    while (stem := redaction._KEY_STEM.search(text, at)) is not None:
+    while (stem := search(text, at, len(text))) is not None:
         at = stem.start() + 1  # not its end: another can start inside it (`aws:accesSecret`)
         if stem.end() > read_to:
             after = redaction._AFTER_STEM.match(text, stem.end())
@@ -197,16 +201,17 @@ def read_level_values(level: Level) -> Iterator[Finding]:
     from .credential_scan.counts import read_pair_count
     from .credential_scan.credential_scan import Finding, is_unfilled
     from .credential_scan.nested import _WRAPPED
+    from .credential_scan.starts import find_led
 
     text = level.text
-    for header in redaction._AUTH_VALUE.finditer(text):
+    for header in find_led(redaction._AUTH_VALUE, text):
         if level.has_escape(*header.span()):
             yield Finding("", *header.span(2))
-    for token in redaction._TOKEN_PREFIXED.finditer(text):
+    for token in find_led(redaction._TOKEN_PREFIXED, text):
         if level.has_escape(*token.span()):
             yield Finding("", *token.span())
     value_end = quote_at = hidden_to = 0
-    for name in filter(None, (_match_name(text, at) for at in _find_key_hints(text))):
+    for name in filter(None, (_match_name(text, at) for at in _find_key_hints(level.index))):
         start = name.end()
         if _has_scheme_credential(scheme := _SCHEME.match(text, start)):
             yield Finding("", *scheme.span(1))  # with no escape in it too: the value before it can take its name
@@ -280,6 +285,34 @@ def _match_name(text: str, at: int) -> re.Match[str] | None:
 _FREE_ESCAPED_CHARS = 10_000
 
 
+def write_typed_addresses(value: str, clean: str) -> str:
+    """`clean` with the addresses of `value` that lost a parameter spelled as a note has them, not `amp%3Bx%5C_y`."""
+    from .credential_scan.decoding import _MARKDOWN_ESCAPE
+    from .credential_scan.starts import find_addresses
+
+    out: list[str] = []
+    cursor, left = 0, redaction._SEEN_SEARCH_CHARS
+    for url in find_addresses(redaction._EMBEDDED_URL, value):
+        if left > 0 and _MARKDOWN_ESCAPE.search(url[0]) and (found := redaction._scrub_url(url[0])) != url[0]:
+            at = clean.find(found, cursor)
+            left -= (at if at >= 0 else len(clean)) - cursor
+            if at >= 0:
+                out += clean[cursor:at], redaction._scrub_url(url[0], is_typed=True)
+                cursor = at + len(found)
+    return "".join([*out, clean[cursor:]])
+
+
+#: Every name `redaction.is_sensitive_key` accepts holds one of these, in lower case (test_finders.py).
+_SECRET_WORDS = ("key", "token", "secret", "passw", "pwd", "credential", "cookie", "authorization", "sig")
+
+
+def find_secret_names(text: str) -> Iterator[re.Match[str]]:
+    """The matches of `redaction._ESCAPED_KEY` in ``text`` that can be a secret's name (1 word in 100), some others too."""
+    from .credential_scan.starts import find_names_with
+
+    return find_names_with(_SECRET_WORDS, redaction._ESCAPED_KEY, text)
+
+
 def hide_encoded_lines(value: str, decoded: str, clean: str, make_loop: Callable[[], ScrubLoop]) -> str:
     """`value`, whose escape view `decoded` scrubs to `clean`, with its credentials hidden.
 
@@ -289,7 +322,7 @@ def hide_encoded_lines(value: str, decoded: str, clean: str, make_loop: Callable
     piece. No pass adds a newline, so equal counts mean the lines pair up. `make_loop` bounds each
     further reading: a text whose escapes break up a long chain costs far more as written than decoded.
     """
-    from .credential_scan.decoding import _ENCODED_CHAR, decode_all, decode_layer
+    from .credential_scan.decoding import decode_all, decode_layer
 
     if "\n" not in value or redaction._is_json(value):
         return "<redacted>"
@@ -317,15 +350,23 @@ def hide_encoded_lines(value: str, decoded: str, clean: str, make_loop: Callable
         text.count("\n") != count for text in (written, *itertools.chain(*views))
     ):
         return "<redacted>"
-    kept = io.StringIO()
-    pairs = (zip(read_lines(view), read_lines(scrubbed), strict=True) for view, scrubbed in views)
-    for line, scrubbed, *seen in zip(read_lines(value), read_lines(written), *pairs, strict=True):
+    return replace_lines(value, _find_hidden_lines([(value, written), *views]))
+
+
+def _find_hidden_lines(pairs: list[tuple[str, str]]) -> Iterator[tuple[int, str]]:
+    """Each line `hide_encoded_lines` changes, by number, as it shows it. ``pairs``: the text and each view of it, before
+    and after its scrub."""
+    from .credential_scan.decoding import _ENCODED_CHAR
+
+    readers = [(LineReader(before), LineReader(after)) for before, after in pairs]
+    # The other lines, nearly all, have nothing to hide in them, escapes or not.
+    for number in sorted({number for before, after in pairs for number in find_changed_lines(before, after)}):
+        (line, scrubbed), *seen = ((before.read(number), after.read(number)) for before, after in readers)
         has_escape = _ENCODED_CHAR.search(line) is not None
         is_hidden = has_escape and scrubbed != line
         for before, after in seen:
             is_hidden = is_hidden or (before != after and (has_escape or scrubbed != after))
-        kept.write("<redacted>" + "\n" * line.endswith("\n") if is_hidden else scrubbed)
-    return kept.getvalue()
+        yield number, "<redacted>" + "\n" * line.endswith("\n") if is_hidden else scrubbed
 
 
 def _scrub_as_written(loop: ScrubLoop, value: str) -> ScrubSteps:
@@ -336,10 +377,72 @@ def _scrub_as_written(loop: ScrubLoop, value: str) -> ScrubSteps:
     return clean
 
 
-def read_lines(text: str) -> Iterator[str]:
-    """Each line with its newline, one at a time: a list of them takes 20 times the text's memory."""
-    start = 0
-    while (end := text.find("\n", start) + 1):
-        yield text[start:end]
-        start = end
-    yield text[start:]
+class LineReader:
+    """The lines of a text by their number, asked for in order. What is between two is skipped in blocks, never much longer
+    than what they skip: a fixed size made texts of empty lines twice as slow."""
+
+    def __init__(self, text: str) -> None:
+        self.text = text
+        self.number = self.start = self.end = 0
+
+    def read(self, number: int) -> str:
+        """Line ``number`` with its newline: `text[self.start:self.end]`."""
+        left = size = number - self.number
+        while left > 4:  # a few lines are found sooner one by one
+            count = self.text.count("\n", self.start, self.start + size)
+            if count < left:
+                self.start += size
+                left -= count
+                size *= 2
+            else:
+                size //= 4  # too far: lines are shorter here
+        for _ in range(left):
+            self.start = self.text.find("\n", self.start) + 1
+        self.number = number
+        self.end = self.text.find("\n", self.start) + 1 or len(self.text)
+        return self.text[self.start:self.end]
+
+
+def find_changed_lines(before: str, after: str) -> Iterator[int]:
+    """The numbers of the lines that differ between two texts of as many lines. What is the same is compared a block at
+    a time: a loop over the lines is 20 times as long."""
+    number = at = there = 0  # both at the start of line `number`
+    while True:
+        same = _count_same(before, at, after, there)
+        if at + same == len(before) and there + same == len(after):
+            return
+        start = before.rfind("\n", at, at + same) + 1 or at
+        number += before.count("\n", at, start)
+        yield number
+        there += start - at
+        at, there = before.find("\n", start) + 1, after.find("\n", there) + 1
+        if not at or not there:
+            return
+        number += 1
+
+
+def _count_same(before: str, at: int, after: str, there: int) -> int:
+    """How many characters `before[at:]` and `after[there:]` have in common at their start."""
+    same, size = 0, 256
+    while (block := before[at + same:at + same + size]) == after[there + same:there + same + size]:
+        same += len(block)
+        if len(block) < size:
+            return same
+        size = min(size * 4, 1_048_576)
+    while size > 1:
+        size //= 2
+        if before[at + same:at + same + size] == after[there + same:there + same + size]:
+            same += size
+    return same
+
+
+def replace_lines(text: str, shown: Iterable[tuple[int, str]]) -> str:
+    """``text`` with each numbered line, in order, as ``shown`` has it."""
+    lines = LineReader(text)
+    out: list[str] = []
+    cursor = 0
+    for number, line in shown:
+        lines.read(number)
+        out += text[cursor:lines.start], line
+        cursor = lines.end
+    return "".join([*out, text[cursor:]])

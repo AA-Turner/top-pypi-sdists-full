@@ -31,8 +31,6 @@ std::string kernel_prefix(int role, int head_dim)
     const std::string d = "Li" + std::to_string(head_dim) + "E";
     switch (role) {
     case kCsStore: return "_Z" + tkv_devmod::ident("fused_compress_store_kernel") + "ILi0EE";
-    case kCsStore16: return "_Z" + tkv_devmod::ident("fused_compress_store_kernel") + "ILi16EE";
-    case kCsStore256: return "_Z" + tkv_devmod::ident("fused_compress_store_kernel") + "ILi256EE";
     case kCsOscarRows: return "_Z" + tkv_devmod::ident("tq_oscar_rotate_rows_kernel") + "I" + d + "E";
     case kCsOscarWide:
         return "_Z" + tkv_devmod::ident("tq_oscar_rotate_rows_wide_kernel") + "I" + d + "E";
@@ -48,8 +46,6 @@ bool role_built(const CsMeta& m, int role)
     const bool oscar = m.head_dim == m.d_pad;
     switch (role) {
     case kCsStore: return true;
-    case kCsStore16:
-    case kCsStore256: return m.page_tail != 0;
     case kCsOscarRows: return oscar;
     case kCsPrc: return oscar && m.head_dim >= 64 && m.head_dim <= 256;
     default: return oscar && m.head_dim <= 256;

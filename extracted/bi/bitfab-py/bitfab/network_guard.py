@@ -18,6 +18,12 @@ from bitfab import service_calls, slack_calls
 from bitfab.child_commands import shell_words, writes_to_github
 from bitfab.github_sandbox import GITHUB_SANDBOX_NAME
 from bitfab.gmail_sandbox import GMAIL_SANDBOX_NAME
+from bitfab.jira_sandbox import (
+    GATEWAY_HOST,
+    JIRA_SANDBOX_NAME,
+    held_back_by_jira,
+    jira_host,
+)
 from bitfab.linear_sandbox import LINEAR_SANDBOX_NAME
 from bitfab.notion_sandbox import NOTION_SANDBOX_NAME
 from bitfab.slack_sandbox import SLACK_SANDBOX_NAME
@@ -40,7 +46,12 @@ GUARDED_HOSTS: tuple[tuple[str, Callable[[str], bool]], ...] = (
     (LINEAR_SANDBOX_NAME, _domain("linear.app")),
     (NOTION_SANDBOX_NAME, lambda host: host == "api.notion.com"),
 )
-GUARDED_SANDBOXES = frozenset(name for name, _owns in GUARDED_HOSTS)
+GUARDED_SANDBOXES = frozenset(
+    [*(name for name, _owns in GUARDED_HOSTS), JIRA_SANDBOX_NAME]
+)
+ADDRESS = re.compile(
+    rf"({HOST_NAME.pattern})(?::\d+)?(/[^\s\"'`?#,;)\]}}>]*)?", re.IGNORECASE
+)
 
 _lock = threading.Lock()
 
@@ -157,12 +168,29 @@ def _words(args: Any, shell: bool = False) -> list[str]:
     return [*shell_words(words[0]), *words[1:]] if shell and words else words
 
 
+def _names_jira(text: str) -> bool:
+    for host, path in ADDRESS.findall(text):
+        host = host.lower().rstrip(".")
+        if not jira_host(host):
+            continue
+        if path not in ("", "/"):
+            if held_back_by_jira(host, path):
+                return True
+        elif host == GATEWAY_HOST:
+            if "/ex/jira" in text:
+                return True
+        elif "/wiki" not in text:
+            return True
+    return False
+
+
 def writes_to(args: Any, shell: bool = False) -> list[str]:
     words = _words(args, shell)
     hosts = HOST_NAME.findall(" ".join(words).lower())
     named = [name for host in hosts for name in _owners(host.rstrip("."))]
     started = [GITHUB_SANDBOX_NAME] if writes_to_github(words) else []
-    return list(dict.fromkeys([*started, *named]))
+    jira = [JIRA_SANDBOX_NAME] if _names_jira(" ".join(words)) else []
+    return list(dict.fromkeys([*started, *named, *jira]))
 
 
 def _check_command(args: Any, shell: bool = False) -> None:

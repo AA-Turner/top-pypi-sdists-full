@@ -442,38 +442,14 @@ fn archive_always_excludes_cache_path(rel: &Path) -> bool {
     path_is_transient_runtime_file(rel)
 }
 
-/// Locks, sockets, PID files, and in-flight staging scratch, at any depth.
+/// Exclude live coordination and in-flight scratch files at any depth.
 ///
-/// The doc above says these are "never cache payload, regardless of the
-/// requested save profile", but only the top-level `soldr-daemon/` tree was
-/// actually excluded that way -- the lock/socket/pid rules lived solely in
-/// the `ci` profile. So a full-profile `soldr save` archived the embedded
-/// cache's live coordination files, and hit the obvious consequence:
-///
-/// ```text
-/// soldr save: io error at .../embedded-v1/v1.12.17/staging/2492-0-.../.active.lock:
-///   No such file or directory (os error 2)
-/// ```
-///
-/// The daemon deleted its own lock between the directory walk and the stat.
-/// Archiving it was never wanted -- restoring a stale lock or socket into a
-/// different root is exactly what the doc warns prevents the compile daemon
-/// from starting -- so the fix is to stop collecting it, not to widen the
-/// error handling around it.
-///
-/// `staging/` is included by directory name because its contents are
-/// partially-written files by construction: a publish in flight is not cache
-/// payload, and its name is not predictable enough to match by suffix.
-///
-/// zccache's atomic-rename scratch files are the same story under another
-/// name (#3533): the daemon writes `.{name}.tmp-<pid>[-<seq>]` (the exact
-/// failure was `.metadata.bin.tmp-2869-6`) and renames it into place, so a
-/// full-profile save used to walk-and-hash a file that could be renamed
-/// away mid-save. These files are by construction half-written and about to
-/// disappear — never payload — so any path component containing `.tmp-`
-/// (which also covers the `.tmp-<id>` staged-store scratch and its
-/// `.tmp-crashed` marker directory) and any `*.tmp` file are excluded at
-/// any depth, before they can be stat'd or hashed at all.
+/// Locks, sockets, PID files, `staging/` trees, `.tmp-` components (zccache
+/// atomic-rename scratch `.{name}.tmp-<pid>[-<seq>]` and `.tmp-crashed`
+/// markers), and `*.tmp` files are transient runtime state, never cache
+/// payload. Filtering them before `stat`/hashing prevents ENOENT races against
+/// a live daemon and avoids restoring stale locks/sockets into another root.
+#[expect(clippy::wildcard_enum_match_arm, reason = "baseline, soldr#5136")]
 fn path_is_transient_runtime_file(rel: &Path) -> bool {
     let parts: Vec<String> = rel
         .components()
@@ -505,11 +481,6 @@ fn manifest_path_is_daemon_runtime(path: &str) -> bool {
         .is_some_and(|rel| archive_always_excludes_cache_path(&rel))
 }
 
-/// Return true when a cache-relative path is intentionally omitted from
-/// the `ci` / `minimal` save profile. This is intentionally conservative:
-/// it only drops runtime diagnostics, scratch files, locks/sockets, and
-/// top-level soldr-managed tool/binary trees that are re-materialized by
-/// the installer rather than consumed by rustc cache lookups.
 /// Cook payload exclusions for a cargo target directory (soldr#2996).
 ///
 /// Keeps the dependency graph: `deps/*.rlib` / `*.rmeta` / `*.so` / `*.dylib`
@@ -526,6 +497,7 @@ fn manifest_path_is_daemon_runtime(path: &str) -> bool {
 /// The executable test is deliberately lexical — "no extension, or `.exe`" —
 /// because the walk classifies paths, not file modes, and a mode check would
 /// disagree between the saving host and a cross-built tree.
+#[expect(clippy::wildcard_enum_match_arm, reason = "baseline, soldr#5136")]
 pub fn cook_profile_excludes_cache_path(rel: &Path) -> bool {
     let parts: Vec<String> = rel
         .components()
@@ -572,6 +544,12 @@ pub fn cook_profile_excludes_cache_path(rel: &Path) -> bool {
     file_name.ends_with(".exe") || !file_name.contains('.')
 }
 
+/// Return true when a cache-relative path is intentionally omitted from
+/// the `ci` / `minimal` save profile. This is intentionally conservative:
+/// it only drops runtime diagnostics, scratch files, locks/sockets, and
+/// top-level soldr-managed tool/binary trees that are re-materialized by
+/// the installer rather than consumed by rustc cache lookups.
+#[expect(clippy::wildcard_enum_match_arm, reason = "baseline, soldr#5136")]
 pub fn ci_profile_excludes_cache_path(rel: &Path) -> bool {
     let parts: Vec<String> = rel
         .components()
@@ -622,6 +600,7 @@ pub fn ci_profile_excludes_cache_path(rel: &Path) -> bool {
 /// Never touches the filesystem — callers separately decide whether the
 /// resolved path must exist (save does; load does not, because the link's
 /// payload may legitimately be extracted after the link is examined).
+#[expect(clippy::wildcard_enum_match_arm, reason = "baseline, soldr#5136")]
 fn resolve_symlink_target_in_root(link_rel: &Path, target: &str) -> Option<PathBuf> {
     if target.is_empty() {
         return None;
@@ -667,6 +646,7 @@ fn symlink_target_to_posix(raw: &Path) -> Option<String> {
     }
 }
 
+#[expect(clippy::wildcard_enum_match_arm, reason = "baseline, soldr#5136")]
 fn rel_to_posix(rel: &Path) -> String {
     rel.components()
         .filter_map(|c| match c {
@@ -691,6 +671,7 @@ fn manifest_rel_to_path(path: &str) -> Result<PathBuf> {
     Ok(out)
 }
 
+#[expect(clippy::wildcard_enum_match_arm, reason = "baseline, soldr#5136")]
 fn archive_rel_to_path(path: &Path) -> Result<PathBuf> {
     let mut out = PathBuf::new();
     for component in path.components() {

@@ -1,23 +1,7 @@
-//! Garbage-collect stale Cargo `target/` directories and orchestrate
-//! the auto-GC tiers. Extracted from `main.rs` as part of issue #339;
-//! split into sub-modules in 2026-05 once the production surface
-//! crossed 2k LOC.
-//!
-//! Sub-module map:
-//!
-//! - [`walks`] — filesystem walkers for `cargo_registry_src` and
-//!   `cargo_git_checkouts` plus the shared directory sizer.
-//! - [`purge`] — confirmation prompt, parallel deletion worker pool,
-//!   `gc purge --registry-src` / `--git-checkouts` commands, and the
-//!   per-summary helpers used by the top-level dispatch entry.
-//! - [`rustup_toolchain`] — `gc purge --kind rustup_toolchain`
-//!   (soldr#3507): enumeration of the caller + managed rustup homes,
-//!   the protected-name selection rails, and the delegation to
-//!   `rustup toolchain uninstall`.
-//! - [`cargo_native`] — `gc cargo`, `gc locations`, `gc sweep` and
-//!   the nightly-cargo wrapper `invoke_cargo_native_gc`.
-//! - [`auto`] — auto-GC background machinery driven by the cargo
-//!   front door (`maybe_kick_auto_gc`).
+//! Garbage-collect stale Cargo `target/` directories, caches, and
+//! toolchains, and orchestrate the auto-GC tiers. See the submodule
+//! declarations below for the individual walkers, purge workers, and
+//! disk-pressure policies.
 
 use crate::cache::print_json;
 use crate::core::{SoldrError, SoldrPaths};
@@ -31,9 +15,11 @@ pub(crate) mod disk;
 mod holding_process;
 mod inventory_sync;
 mod list;
+mod offline_inventory;
 mod orphan_roots;
 mod pressure;
 mod purge;
+mod reclaim_remove;
 mod root_registry;
 mod rustup_toolchain;
 mod stale_versions;
@@ -75,54 +61,43 @@ use purge::{
     print_gc_purge_scan, print_gc_summary, resolve_gc_dev_roots, run_gc_purge_candidates,
 };
 
+/// The target registry: through daemon IPC while a daemon owns the root,
+/// otherwise from `targets.sqlite3` under [`OfflineRootGuard`], held for this
+/// one read only (soldr#5310).
+///
+/// [`OfflineRootGuard`]: crate::daemon::lifecycle::OfflineRootGuard
 pub(super) fn daemon_registry_rows(
     paths: &SoldrPaths,
 ) -> Result<Vec<crate::cache_lib::target_registry::TargetRow>, SoldrError> {
     let sock = crate::daemon::client::default_sock_path(paths);
-    let rows = match crate::daemon::client::list_target_registry(&sock) {
-        Ok(rows) => rows,
-        Err(daemon_error) => match offline_registry_rows(paths)? {
-            Some(rows) => return Ok(rows),
-            None => {
-                return Err(SoldrError::Other(format!(
-                    "daemon target registry unavailable while the daemon owns this root: {daemon_error:?}"
-                )));
-            }
-        },
+    let daemon_error = match crate::daemon::client::list_target_registry(&sock) {
+        Ok(rows) => {
+            return Ok(rows
+                .into_iter()
+                .map(|row| crate::cache_lib::target_registry::TargetRow {
+                    path: std::path::PathBuf::from(row.path),
+                    last_used: row.last_used,
+                })
+                .collect());
+        }
+        Err(daemon_error) => daemon_error,
     };
-    Ok(rows
-        .into_iter()
-        .map(|row| crate::cache_lib::target_registry::TargetRow {
-            path: std::path::PathBuf::from(row.path),
-            last_used: row.last_used,
-        })
-        .collect())
-}
-
-/// Read the registry only when no daemon owns this Soldr root.
-///
-/// `RootOwnershipGuard` is the same OS lock the daemon holds for its full
-/// lifetime. Acquiring it makes this an explicit offline operation: no daemon
-/// can start, and a live daemon cannot be mistaken for an unavailable one
-/// between the failed IPC probe and the redb open.
-fn offline_registry_rows(
-    paths: &SoldrPaths,
-) -> Result<Option<Vec<crate::cache_lib::target_registry::TargetRow>>, SoldrError> {
-    let Some(owner) =
-        crate::daemon::lifecycle::RootOwnershipGuard::try_acquire(paths).map_err(|error| {
+    let Some(guard) =
+        crate::daemon::lifecycle::OfflineRootGuard::try_acquire(paths).map_err(|error| {
             SoldrError::Other(format!("acquire offline registry ownership: {error}"))
         })?
     else {
-        return Ok(None);
+        return Err(SoldrError::Other(format!(
+            "daemon target registry unavailable while the daemon owns this root: {daemon_error:?}"
+        )));
     };
     let db_path = crate::cache_lib::targets_db(paths);
     let registry =
-        crate::daemon::offline_state_db::open_target_registry(owner.state_db_proof(), &db_path)
+        crate::daemon::offline_state_db::open_target_registry(guard.state_db_proof(), &db_path)
             .map_err(|error| SoldrError::Other(format!("open offline target registry: {error}")))?;
-    let rows = registry
+    registry
         .list()
-        .map_err(|error| SoldrError::Other(format!("list offline target registry: {error}")))?;
-    Ok(Some(rows))
+        .map_err(|error| SoldrError::Other(format!("list offline target registry: {error}")))
 }
 
 pub(super) fn daemon_remove_registry_rows(
@@ -137,7 +112,7 @@ pub(super) fn daemon_remove_registry_rows(
     match crate::daemon::client::remove_target_registry(&sock, encoded_paths.clone()) {
         Ok(removed) => Ok(removed as usize),
         Err(daemon_error) => {
-            let Some(owner) = crate::daemon::lifecycle::RootOwnershipGuard::try_acquire(paths)
+            let Some(owner) = crate::daemon::lifecycle::OfflineRootGuard::try_acquire(paths)
                 .map_err(|error| {
                     SoldrError::Other(format!("acquire offline registry ownership: {error}"))
                 })?
@@ -198,25 +173,21 @@ fn remove_target_dir(dir: &std::path::Path) -> std::io::Result<()> {
     }
 }
 
-// Slice 1 of #323: scaffold the kind/purge_safety discriminator on gc JSON
-// entries. Every entry emitted today is a workspace target/ dir, so every
-// entry is tagged `cargo_target` / `derived`. Later slices add walkers that
-// emit entries with other kinds (registry-src, git-checkouts, in-target
-// subtrees, …) without further schema churn.
+// Taxonomy `kind` and `purge_safety` discriminators for gc JSON entries (#323).
 pub(super) const KIND_CARGO_TARGET: &str = "cargo_target";
 pub(super) const KIND_CARGO_TARGET_INCREMENTAL: &str = "cargo_target_incremental";
 pub(super) const KIND_CARGO_TARGET_BUILD_SCRIPT_BINARIES: &str =
     "cargo_target_build_script_binaries";
 pub(super) const KIND_CARGO_TARGET_DOC: &str = "cargo_target_doc";
 pub(super) const KIND_CARGO_TARGET_SUBCOMMAND_CACHES: &str = "cargo_target_subcommand_caches";
-// Slice 2 of #323: `$CARGO_HOME/registry/src/<reg>/<crate>-<vers>/` extracted
-// crate sources. `purge_safety: derived` — cargo regenerates from the
-// matching `.crate` tarball in `registry/cache/` on demand.
+// `$CARGO_HOME/registry/src/<reg>/<crate>-<vers>/` extracted crate sources.
+// `purge_safety: derived` — cargo regenerates from the matching `.crate`
+// tarball in `registry/cache/` on demand.
 pub(super) const KIND_CARGO_REGISTRY_SRC: &str = "cargo_registry_src";
 pub(super) const KIND_CARGO_REGISTRY_CACHE: &str = "cargo_registry_cache";
-// Slice 3 of #323: `$CARGO_HOME/git/checkouts/<repo>/<commit>/` git-source
-// crate checkouts. `purge_safety: derived` — cargo regenerates by re-checking
-// out the bare repo in `$CARGO_HOME/git/db/<repo>/` on demand.
+// `$CARGO_HOME/git/checkouts/<repo>/<commit>/` git-source crate checkouts.
+// `purge_safety: derived` — cargo regenerates by re-checking out the bare
+// repo in `$CARGO_HOME/git/db/<repo>/` on demand.
 pub(super) const KIND_CARGO_GIT_CHECKOUTS: &str = "cargo_git_checkouts";
 pub(super) const KIND_CARGO_GIT_DB: &str = "cargo_git_db";
 pub(super) const KIND_CARGO_INSTALLED_BINARIES: &str = "cargo_installed_binaries";
@@ -224,9 +195,9 @@ pub(super) const KIND_RUSTUP_TOOLCHAIN: &str = "rustup_toolchain";
 pub(super) const PURGE_SAFETY_DERIVED: &str = "derived";
 pub(super) const PURGE_SAFETY_PRIMARY: &str = "primary";
 
-/// Taxonomy kinds accepted by `gc list --kind` / `gc purge --kind`
-/// (#323 slice 2). The CLI's clap `ValueEnum` converts into this so the
-/// gc module owns its own taxonomy without re-exporting clap types.
+/// Taxonomy kinds accepted by `gc list --kind` / `gc purge --kind`.
+/// The CLI's clap `ValueEnum` converts into this so the gc module owns its
+/// own taxonomy without re-exporting clap types.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub(crate) enum GcListKindFilter {
     CargoTarget,
@@ -295,10 +266,8 @@ impl GcListKindFilter {
 }
 
 // gc list / gc summary entries follow their own schema version,
-// independent of the global JSON_SCHEMA_VERSION used by other commands.
-// Bumped from 1 to 2 in #323 slice 1 when kind + purge_safety were added.
-// Bumped to 3 in soldr#2134 when `in_worktree` was added, following the
-// same convention slice 1 used for `kind` + `purge_safety`.
+// independent of the global JSON_SCHEMA_VERSION used by other commands:
+// v2 added `kind` + `purge_safety` (#323); v3 added `in_worktree` (soldr#2134).
 pub(super) const GC_JSON_SCHEMA_VERSION: u32 = 3;
 
 #[derive(Clone, Copy)]
@@ -326,10 +295,9 @@ pub(super) struct GcCandidateOutput {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) skip_reason: Option<&'static str>,
     pub(super) reason: Option<String>,
-    /// Taxonomy discriminator (#323 slice 1). Always `cargo_target` for
-    /// now — later slices emit other kinds from new walkers.
+    /// Taxonomy discriminator (`cargo_target` for target-dir candidates).
     pub(super) kind: &'static str,
-    /// Safety class for purge (#323 slice 1). Always `derived` for now.
+    /// Safety class for purge (`derived` for target-dir candidates).
     pub(super) purge_safety: &'static str,
 }
 
@@ -442,7 +410,10 @@ pub(crate) fn run_gc_command(invocation: GcInvocation) -> Result<(), SoldrError>
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "assembles structured GC report output from independent phase summaries"
+)]
 fn build_gc_output(
     is_summary: bool,
     db_path: &std::path::Path,
@@ -509,10 +480,9 @@ pub(super) struct GcListEntryOutput {
     pub(super) size_bytes: u64,
     pub(super) size_human: String,
     pub(super) file_count: u64,
-    /// Taxonomy discriminator (#323 slice 1). `cargo_target` is the
-    /// only kind today; slice 2 also emits `cargo_registry_src`.
+    /// Taxonomy discriminator (`KIND_*` constant for the entry's walker).
     pub(super) kind: &'static str,
-    /// Safety class for purge (#323 slice 1). Always `derived` for now.
+    /// Safety class for purge (`derived` or `primary`).
     pub(super) purge_safety: &'static str,
     /// Whether this target belongs to a linked git worktree (soldr#2134).
     /// Eviction takes these before primary checkouts, so surfacing it is
@@ -522,7 +492,7 @@ pub(super) struct GcListEntryOutput {
     pub(super) in_worktree: Option<bool>,
     /// `<name>@<version>` parsed from the directory name. Present on
     /// `cargo_registry_src` entries and omitted (via `skip_serializing_if`)
-    /// on `cargo_target` entries that lack the concept (#323 slice 2).
+    /// on `cargo_target` entries that lack the concept.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) owner_crate: Option<String>,
     /// Workspace owning a target-derived entry.
@@ -563,22 +533,14 @@ pub(super) struct GcListEntryOutput {
 pub(crate) fn emit_startup_target_warning_if_due() {
     let Ok(paths) = SoldrPaths::new() else { return };
     let marker = crate::cache_lib::gc_warning_marker_path(&paths);
-    // Check the 24 h throttle before asking the daemon for a registry snapshot
-    // (#1843).
+    // Check the 24 h throttle before reading `config.toml` and asking the
+    // daemon for a registry snapshot (#1843).
     //
-    // `maybe_build_startup_warning` evaluates this same condition, but only
-    // after we have already opened the registry — and `TargetRegistry::open`
-    // is not a read-only open: `init_schema` runs a durable write transaction
-    // (with an fsync) on every open just to ensure the table exists. So on the
-    // ~24-hours-out-of-24 where no warning is due, the front door paid a redb
-    // create + commit, plus a `config.toml` read in `resolve_gc_dev_roots`,
-    // purely to discover it had nothing to say. Measured at 37-42 ms per
-    // `soldr cargo` invocation.
-    //
-    // `startup_warning_due` is a single `fs::metadata`, and treats a missing
-    // or unreadable marker as due, so hoisting it preserves the cold-path
-    // semantics exactly — `maybe_build_startup_warning` still re-checks and
-    // still owns touching the marker.
+    // `startup_warning_due` is a single `fs::metadata` (treating a missing
+    // or unreadable marker as due), so hoisting it avoids `resolve_gc_dev_roots`
+    // and the `daemon_gc_scan` IPC round-trip on the common non-due path
+    // while `maybe_build_startup_warning` still re-checks and owns touching
+    // the marker.
     if !crate::cache_lib::gc::startup_warning_due(&marker).unwrap_or(true) {
         return;
     }
@@ -601,9 +563,6 @@ pub(crate) fn emit_startup_target_warning_if_due() {
 // ---------------------------------------------------------------------------
 // soldr gc target — cross-repo target/ reclamation (#574).
 // ---------------------------------------------------------------------------
-
-/// Env-var override for the walk root used by `soldr gc target`.
-pub(crate) const SOLDR_GC_TARGET_ROOT_ENV_VAR: &str = "SOLDR_GC_TARGET_ROOT";
 
 const GC_TARGET_JSON_SCHEMA_VERSION: u32 = 1;
 

@@ -33,14 +33,19 @@ __all__ = (
     "FirewallDomainImportOperationType",
     "FirewallDomainListStatusType",
     "FirewallDomainRedirectionActionType",
+    "FirewallDomainStatusFilterType",
+    "FirewallDomainStatusType",
     "FirewallDomainUpdateOperationType",
     "FirewallFailOpenStatusType",
+    "FirewallRuleDomainSortByType",
+    "FirewallRuleDomainSortOrderType",
     "FirewallRuleGroupAssociationStatusType",
     "FirewallRuleGroupStatusType",
     "IpAddressStatusType",
     "ListFirewallConfigsPaginatorName",
     "ListFirewallDomainListsPaginatorName",
     "ListFirewallDomainsPaginatorName",
+    "ListFirewallRuleDomainsPaginatorName",
     "ListFirewallRuleGroupAssociationsPaginatorName",
     "ListFirewallRuleGroupsPaginatorName",
     "ListFirewallRuleTypesPaginatorName",
@@ -86,7 +91,7 @@ BlockOverrideDnsTypeType = Literal["CNAME"]
 BlockResponseType = Literal["NODATA", "NXDOMAIN", "OVERRIDE"]
 ConfidenceThresholdType = Literal["HIGH", "LOW", "MEDIUM"]
 DnsThreatProtectionType = Literal["DGA", "DICTIONARY_DGA", "DNS_TUNNELING"]
-DomainListTypeType = Literal["CONTENT", "THREAT"]
+DomainListTypeType = Literal["AUTOALLOWLIST", "CONTENT", "THREAT"]
 FirewallDomainImportOperationType = Literal["REPLACE"]
 FirewallDomainListStatusType = Literal[
     "COMPLETE", "COMPLETE_IMPORT_FAILED", "DELETING", "IMPORTING", "UPDATING"
@@ -94,8 +99,12 @@ FirewallDomainListStatusType = Literal[
 FirewallDomainRedirectionActionType = Literal[
     "INSPECT_REDIRECTION_DOMAIN", "TRUST_REDIRECTION_DOMAIN"
 ]
-FirewallDomainUpdateOperationType = Literal["ADD", "REMOVE", "REPLACE"]
+FirewallDomainStatusFilterType = Literal["ALLOWED", "DENIED", "OBSERVED"]
+FirewallDomainStatusType = Literal["ALLOWED", "DENIED", "OBSERVED", "UNKNOWN"]
+FirewallDomainUpdateOperationType = Literal["ADD", "DENY", "REMOVE", "REPLACE"]
 FirewallFailOpenStatusType = Literal["DISABLED", "ENABLED", "USE_LOCAL_RESOURCE_SETTING"]
+FirewallRuleDomainSortByType = Literal["DAILY_TOTAL", "TIME_ADDED", "TOTAL_REQUESTS"]
+FirewallRuleDomainSortOrderType = Literal["ASC", "DESC"]
 FirewallRuleGroupAssociationStatusType = Literal["COMPLETE", "DELETING", "UPDATING"]
 FirewallRuleGroupStatusType = Literal["COMPLETE", "DELETING", "UPDATING"]
 IpAddressStatusType = Literal[
@@ -117,6 +126,7 @@ IpAddressStatusType = Literal[
 ListFirewallConfigsPaginatorName = Literal["list_firewall_configs"]
 ListFirewallDomainListsPaginatorName = Literal["list_firewall_domain_lists"]
 ListFirewallDomainsPaginatorName = Literal["list_firewall_domains"]
+ListFirewallRuleDomainsPaginatorName = Literal["list_firewall_rule_domains"]
 ListFirewallRuleGroupAssociationsPaginatorName = Literal["list_firewall_rule_group_associations"]
 ListFirewallRuleGroupsPaginatorName = Literal["list_firewall_rule_groups"]
 ListFirewallRuleTypesPaginatorName = Literal["list_firewall_rule_types"]
@@ -182,22 +192,28 @@ SortOrderType = Literal["ASCENDING", "DESCENDING"]
 ValidationType = Literal["DISABLE", "ENABLE", "USE_LOCAL_RESOURCE_SETTING"]
 Route53ResolverServiceName = Literal["route53resolver"]
 ServiceName = Literal[
+    "abuse-signal",
     "accessanalyzer",
     "account",
     "account-access",
+    "account-access-runtime",
     "acm",
     "acm-pca",
+    "agent-discovery",
     "agent-registry",
     "agent-registry-control",
     "aiops",
     "amp",
     "amplify",
     "amplifybackend",
+    "amplifygen3",
     "amplifyuibuilder",
     "apigateway",
     "apigatewaymanagementapi",
     "apigatewayv2",
+    "apiportal",
     "appconfig",
+    "appconfigcloudextension",
     "appconfigdata",
     "appfabric",
     "appflow",
@@ -207,18 +223,21 @@ ServiceName = Literal[
     "application-signals",
     "applicationcostprofiler",
     "appmesh",
+    "appmonetization",
     "apprunner",
     "appstream",
     "appsync",
     "arc-region-switch",
     "arc-zonal-shift",
     "artifact",
+    "assurance",
     "athena",
     "auditmanager",
     "autoscaling",
     "autoscaling-plans",
     "b2bi",
     "backup",
+    "backup-external",
     "backup-gateway",
     "backupsearch",
     "batch",
@@ -251,6 +270,7 @@ ServiceName = Literal[
     "cloud9",
     "cloudcontrol",
     "clouddirectory",
+    "cloudextensions",
     "cloudformation",
     "cloudfront",
     "cloudfront-keyvaluestore",
@@ -289,9 +309,14 @@ ServiceName = Literal[
     "connectcases",
     "connecthealth",
     "connectparticipant",
+    "connectscheduling",
+    "context",
+    "continuum",
     "controlcatalog",
     "controltower",
     "cost-optimization-hub",
+    "credentialbroker",
+    "credentialbroker-control",
     "cur",
     "customer-profiles",
     "databrew",
@@ -329,6 +354,7 @@ ServiceName = Literal[
     "elasticache",
     "elasticbeanstalk",
     "elb",
+    "elb-proxy",
     "elbv2",
     "elementalinference",
     "emr",
@@ -472,17 +498,21 @@ ServiceName = Literal[
     "odb",
     "omics",
     "opensearch",
+    "opensearchmemory",
     "opensearchserverless",
     "organizations",
     "osis",
     "outposts",
     "partnercentral-account",
+    "partnercentral-analytics",
     "partnercentral-benefits",
     "partnercentral-channel",
+    "partnercentral-marketing",
     "partnercentral-revenue-measurement",
     "partnercentral-selling",
     "payment-cryptography",
     "payment-cryptography-data",
+    "payments",
     "pca-connector-ad",
     "pca-connector-scep",
     "pcs",
@@ -538,7 +568,9 @@ ServiceName = Literal[
     "sagemaker-a2i-runtime",
     "sagemaker-edge",
     "sagemaker-featurestore-runtime",
+    "sagemaker-gateway-runtime",
     "sagemaker-geospatial",
+    "sagemaker-inference-router-runtime",
     "sagemaker-metrics",
     "sagemaker-runtime",
     "sagemakerjobruntime",
@@ -578,6 +610,7 @@ ServiceName = Literal[
     "sso",
     "sso-admin",
     "sso-oidc",
+    "startups",
     "stepfunctions",
     "storagegateway",
     "sts",
@@ -623,6 +656,7 @@ PaginatorName = Literal[
     "list_firewall_configs",
     "list_firewall_domain_lists",
     "list_firewall_domains",
+    "list_firewall_rule_domains",
     "list_firewall_rule_group_associations",
     "list_firewall_rule_groups",
     "list_firewall_rule_types",
@@ -669,6 +703,7 @@ RegionName = Literal[
     "me-south-1",
     "mx-central-1",
     "sa-east-1",
+    "sa-west-1",
     "us-east-1",
     "us-east-2",
     "us-west-1",

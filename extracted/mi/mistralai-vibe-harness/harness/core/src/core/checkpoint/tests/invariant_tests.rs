@@ -1,7 +1,7 @@
 use serde_json::json;
 
 use super::cases::{checkpoint_with_turn, restorable_active_tool_checkpoint};
-use crate::core::checkpoint::{Checkpoint, decode_checkpoint};
+use crate::core::checkpoint::Checkpoint;
 use crate::core::features::compaction::{
     CompactionBudgets, CompactionProjection, CompactionProjectionFit, CompactionTrigger,
     PendingCompaction,
@@ -30,7 +30,7 @@ fn rejects_checkpoint_with_pending_queued_requests() {
         }]
     });
     let encoded = checkpoint.to_string();
-    let decoded = decode_checkpoint(&encoded).unwrap();
+    let decoded = Checkpoint::load(&encoded).unwrap();
 
     let error = decoded.restore(config()).unwrap_err();
 
@@ -53,6 +53,7 @@ fn capture_rejects_compaction_state_that_disagrees_with_its_lifecycle() {
                 panic!("expected active turn");
             };
             active.phase = ActivePhase::AwaitingCompaction {
+                unknown: Default::default(),
                 pending: PendingCompaction::in_turn(
                     crate::core::action_id::compaction("task", 1),
                     "different-turn".to_string(),
@@ -67,6 +68,7 @@ fn capture_rejects_compaction_state_that_disagrees_with_its_lifecycle() {
                 panic!("expected active turn");
             };
             active.phase = ActivePhase::AwaitingCompaction {
+                unknown: Default::default(),
                 pending: PendingCompaction::between_turns(
                     crate::core::action_id::compaction("task", 1),
                     CompactionTrigger::Manual,
@@ -77,6 +79,7 @@ fn capture_rejects_compaction_state_that_disagrees_with_its_lifecycle() {
         ("in-turn token between turns", |state| {
             let projection = compaction_projection(state);
             state.turn = TurnState::Compacting {
+                unknown: Default::default(),
                 pending: PendingCompaction::in_turn(
                     crate::core::action_id::compaction("task", 1),
                     "work".to_string(),
@@ -122,7 +125,7 @@ fn compaction_projection(state: &crate::core::HarnessState) -> CompactionProject
 
 #[test]
 fn capture_rejects_duplicate_tool_call_identities() {
-    let mut state = decode_checkpoint(&restorable_active_tool_checkpoint().to_string())
+    let mut state = Checkpoint::load(&restorable_active_tool_checkpoint().to_string())
         .unwrap()
         .restore(config())
         .unwrap();
@@ -147,14 +150,16 @@ fn capture_rejects_duplicate_tool_call_identities() {
     let mut messages = state.context.messages().to_vec();
     {
         let stored = messages.last_mut().unwrap();
-        let Message::Assistant { content } = &mut stored.message else {
+        let Message::Assistant { content, .. } = &mut stored.message else {
             panic!("expected assistant tool-call message");
         };
         for _ in 0..2 {
             content.push(AssistantPart::Semantic(AssistantSemanticPart::ToolCall {
+                unknown: Default::default(),
                 id: "duplicate-call".to_string(),
                 name: "duplicate-tool".to_string(),
                 arguments: ToolArguments::Json {
+                    unknown: Default::default(),
                     raw: "{}".to_string(),
                     value: json!({}),
                 },
@@ -250,7 +255,7 @@ fn restore_rejects_noncanonical_turn_identities() {
     }));
     terminal["last_finished_turn_id"] = json!("");
 
-    let checkpoint = decode_checkpoint(&terminal.to_string()).unwrap();
+    let checkpoint = Checkpoint::load(&terminal.to_string()).unwrap();
     assert!(checkpoint.restore(config()).is_err());
 }
 
@@ -263,7 +268,7 @@ fn restore_rejects_pending_calls_with_invalid_model_arguments() {
         "error": "invalid arguments"
     });
 
-    let checkpoint = decode_checkpoint(&checkpoint.to_string()).unwrap();
+    let checkpoint = Checkpoint::load(&checkpoint.to_string()).unwrap();
     let error = checkpoint.restore(config()).unwrap_err();
     assert!(
         error.contains("invalid arguments must already be completed"),
@@ -297,7 +302,7 @@ fn restore_rejects_noncanonical_control_messages() {
         ("pending steering", steering),
         ("earlier pending steering", earlier_steering),
     ] {
-        let checkpoint = decode_checkpoint(&value.to_string()).unwrap();
+        let checkpoint = Checkpoint::load(&value.to_string()).unwrap();
         let error = checkpoint.restore(config()).unwrap_err();
         assert!(error.contains("visible user messages"), "{label}: {error}");
     }
@@ -305,9 +310,10 @@ fn restore_rejects_noncanonical_control_messages() {
 
 /// *Prepare*: Checkpoints with pending steering while idle and while the pre-agent hook runs.
 /// *Do*: Restore each.
-/// *Assert*: Restore rejects both, because only an active Turn past its pre-agent hook takes steering.
+/// *Assert*: Restore rejects the idle one, because only an active Turn takes steering, and keeps
+/// the steering a Turn took while its pre-agent hook runs.
 #[test]
-fn restore_rejects_pending_steering_without_a_steerable_turn() {
+fn restore_keeps_pending_steering_only_on_an_active_turn() {
     let steering = json!([{
         "type": "steering",
         "message": {
@@ -337,14 +343,18 @@ fn restore_rejects_pending_steering_without_a_steerable_turn() {
     }));
     pre_agent["pending_input"] = steering;
 
-    for (label, value) in [("idle", idle), ("pre-agent hook", pre_agent)] {
-        let checkpoint = decode_checkpoint(&value.to_string()).unwrap();
-        let error = checkpoint.restore(config()).unwrap_err();
-        assert!(
-            error.contains("pending steering requires a steerable active turn"),
-            "{label}: {error}"
-        );
-    }
+    let error = Checkpoint::load(&idle.to_string())
+        .unwrap()
+        .restore(config())
+        .unwrap_err();
+    assert!(
+        error.contains("pending steering requires an active turn"),
+        "idle: {error}"
+    );
+    let restored = Checkpoint::load(&pre_agent.to_string())
+        .unwrap()
+        .restore(config());
+    assert!(restored.is_ok(), "pre-agent hook: {:?}", restored.err());
 }
 
 #[test]
@@ -372,7 +382,7 @@ fn restore_rejects_direct_targets_the_model_could_not_call() {
             "identity must not be empty",
         ),
     ] {
-        let checkpoint = decode_checkpoint(&value.to_string()).unwrap();
+        let checkpoint = Checkpoint::load(&value.to_string()).unwrap();
         let error = checkpoint.restore(config()).unwrap_err();
         assert!(error.contains(expected), "{label}: {error}");
     }
@@ -388,7 +398,7 @@ fn restore_accepts_a_skill_call_awaiting_a_pre_tool_hook() {
     });
     checkpoint["context"]["messages"][1]["message"]["content"][0]["name"] = json!("skill");
 
-    let restored = decode_checkpoint(&checkpoint.to_string())
+    let restored = Checkpoint::load(&checkpoint.to_string())
         .unwrap()
         .restore(config());
 
@@ -412,7 +422,7 @@ fn restore_rejects_success_for_invalid_model_arguments() {
         "error": "invalid JSON"
     });
 
-    let checkpoint = decode_checkpoint(&checkpoint.to_string()).unwrap();
+    let checkpoint = Checkpoint::load(&checkpoint.to_string()).unwrap();
     let error = checkpoint.restore(config()).unwrap_err();
 
     assert!(error.contains("must contain a failure message"), "{error}");
@@ -429,14 +439,14 @@ fn restore_rejects_tool_batch_cardinality_that_differs_from_the_assistant_messag
             "result": { "type": "success", "content": [] }
         }));
 
-    let checkpoint = decode_checkpoint(&checkpoint.to_string()).unwrap();
+    let checkpoint = Checkpoint::load(&checkpoint.to_string()).unwrap();
     let error = checkpoint.restore(config()).unwrap_err();
 
     assert!(error.contains("does not match its assistant"), "{error}");
 }
 
 #[test]
-fn decode_rejects_redundant_internal_program_function_payloads() {
+fn decode_keeps_redundant_internal_program_function_payloads_and_writes_them_back() {
     let mut checkpoint = super::cases::restorable_pending_program_checkpoint();
     let operations =
         checkpoint["turn"]["phase"]["batch"]["executions"][0]["execution"]["operations"]
@@ -452,9 +462,13 @@ fn decode_rejects_redundant_internal_program_function_payloads() {
         }),
     );
 
-    let error = decode_checkpoint(&checkpoint.to_string()).unwrap_err();
+    let decoded = Checkpoint::load(&checkpoint.to_string()).unwrap();
+    let encoded = serde_json::to_value(decoded).unwrap();
 
-    assert!(error.contains("unknown field `function`"), "{error}");
+    assert_eq!(
+        encoded["turn"]["phase"]["batch"]["executions"][0]["execution"]["operations"][0]["function"],
+        json!({ "name": "Date.now", "arguments": {} })
+    );
 }
 
 #[test]
@@ -469,7 +483,7 @@ fn restore_rejects_direct_only_programmatic_targets() {
         "arguments": { "name": "review" }
     });
 
-    let checkpoint = decode_checkpoint(&checkpoint.to_string()).unwrap();
+    let checkpoint = Checkpoint::load(&checkpoint.to_string()).unwrap();
     let error = checkpoint.restore(config()).unwrap_err();
 
     assert!(error.contains("direct-only built-in"), "{error}");
@@ -494,7 +508,7 @@ fn restore_rejects_program_state_without_a_valid_run_typescript_parent() {
         ("wrong name", wrong_name, "must be named"),
         ("missing code", missing_code, "must contain string code"),
     ] {
-        let checkpoint = decode_checkpoint(&value.to_string()).unwrap();
+        let checkpoint = Checkpoint::load(&value.to_string()).unwrap();
         let error = checkpoint.restore(config()).unwrap_err();
         assert!(error.contains(expected), "{label}: {error}");
     }

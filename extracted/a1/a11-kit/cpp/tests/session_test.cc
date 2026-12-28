@@ -14,17 +14,24 @@
 
 #include "a11/service/session.h"
 
+#include <atomic>
 #include <functional>
 #include <memory>
 #include <optional>
+#include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
+#include <vector>
 
+#include <absl/base/nullability.h>
 #include <absl/base/thread_annotations.h>
 #include <absl/status/status.h>
+#include <absl/status/status_macros.h>
 #include <absl/time/clock.h>
 #include <absl/time/time.h>
 #include <gtest/gtest.h>
+#include <nlohmann/json.hpp>
 
 #include "a11/actions/action.h"
 #include "a11/actions/registry.h"
@@ -36,6 +43,7 @@
 #include "a11/net/in_process_wire_stream.h"
 #include "a11/nodes/async_node.h"
 #include "a11/nodes/node_map.h"
+#include "a11/status.h"
 #include "a11/stores/local_chunk_store.h"
 #include "thread/boost_primitives.h"
 #include "thread/fiber.h"
@@ -1012,6 +1020,665 @@ TEST(SessionTest, AbortStatusPrecedesDoneCallback) {
   ASSERT_TRUE(receiver->Done().Await(absl::Now() + absl::Seconds(5)).ok());
   EXPECT_EQ(observed.code(), absl::StatusCode::kAborted);
   EXPECT_TRUE(closed);
+}
+
+TEST(SessionTest, MultiFragmentSyncWireMessageDispatchesWithoutNestedFibers) {
+  (void)thread::Fiber::Current();
+  auto session =
+      *Session::CreateShared("multi-sync", {}, {}, {}, TestOptions());
+  const data::Chunk close_chunk =
+      *data::MakeStatusChunk(absl::OkStatus(), /*closing=*/true);
+  data::WireMessage message;
+  for (int i = 0; i < 4; ++i) {
+    const std::string id = absl::StrCat("stream-", i);
+    message.node_fragments.push_back(data::NodeFragment{
+        .id = id,
+        .data = data::Chunk{.data = absl::StrCat("v0-", i)},
+        .seq = 0,
+        .continued = true,
+    });
+    message.node_fragments.push_back(data::NodeFragment{
+        .id = id,
+        .data = data::Chunk{.data = absl::StrCat("v1-", i)},
+        .seq = 1,
+        .continued = false,
+    });
+    message.node_fragments.push_back(data::NodeFragment{
+        .id = id,
+        .data = close_chunk,
+        .seq = 0,
+        .continued = false,
+    });
+  }
+
+  const size_t created = thread::internal::CreatedFiberCountForTesting();
+  a11::Task dispatched = a11::SubmitTask(
+      [session, message = std::move(message)]() mutable -> absl::Status {
+        return session->DispatchWireMessage(std::move(message), nullptr)
+            .Await()
+            .status();
+      });
+  ASSERT_TRUE(dispatched.Await(absl::Now() + absl::Seconds(5)).ok());
+  // Only the single outer SubmitTask fiber should have been created; zero
+  // nested fibers from RunAllToCompletion for sync LocalChunkStore nodes.
+  EXPECT_EQ(thread::internal::CreatedFiberCountForTesting(), created + 1);
+
+  for (int i = 0; i < 4; ++i) {
+    auto node = *session->GetNodeMap()->Get(absl::StrCat("stream-", i));
+    auto first = node->NextChunk().Await(absl::Now() + absl::Seconds(5));
+    ASSERT_TRUE(first.ok() && first->has_value());
+    EXPECT_EQ((**first).data, absl::StrCat("v0-", i));
+    auto second = node->NextChunk().Await(absl::Now() + absl::Seconds(5));
+    ASSERT_TRUE(second.ok() && second->has_value());
+    EXPECT_EQ((**second).data, absl::StrCat("v1-", i));
+    auto eof = node->NextChunk().Await(absl::Now() + absl::Seconds(5));
+    ASSERT_TRUE(eof.ok());
+    EXPECT_FALSE(eof->has_value());
+  }
+}
+
+class DeferredPutChunkStore final : public stores::ChunkStore {
+ public:
+  DeferredPutChunkStore(
+      std::shared_ptr<stores::ChunkStore> backing, a11::Task gate,
+      std::optional<std::uint32_t> fail_seq,
+      std::vector<std::uint32_t>* absl_nullable put_order = nullptr)
+      : backing_(std::move(backing)),
+        gate_(std::move(gate)),
+        fail_seq_(fail_seq),
+        put_order_(put_order) {}
+
+  bool HoldsObjects() const override { return backing_->HoldsObjects(); }
+
+  Future<data::NodeFragment> Get(std::uint32_t seq,
+                                 absl::Time deadline) override {
+    return backing_->Get(seq, deadline);
+  }
+
+  Future<data::NodeFragment> GetByArrivalOrder(std::uint64_t order,
+                                               absl::Time deadline) override {
+    return backing_->GetByArrivalOrder(order, deadline);
+  }
+
+  Future<std::vector<std::optional<data::NodeFragment>>> Next(
+      absl::Time deadline, size_t limit) override {
+    return backing_->Next(deadline, limit);
+  }
+
+  Future<std::uint32_t> Put(data::NodeFragment fragment) override {
+    return a11::ThenAsync(
+        PutMany({std::move(fragment)}),
+        [](const absl::StatusOr<std::vector<std::uint32_t>>& seqs)
+            -> Future<std::uint32_t> {
+          if (!seqs.ok()) {
+            return FailedFuture<std::uint32_t>(seqs.status());
+          }
+          return ReadyFuture<std::uint32_t>(seqs->front());
+        });
+  }
+
+  Future<std::vector<std::uint32_t>> PutMany(
+      std::vector<data::NodeFragment> fragments) override {
+    return a11::ThenAsync(
+        gate_,
+        [backing = backing_, fail_seq = fail_seq_, put_order = put_order_,
+         fragments = std::move(fragments)](const absl::StatusOr<a11::Unit>&)
+            -> Future<std::vector<std::uint32_t>> {
+          for (const data::NodeFragment& frag : fragments) {
+            if (put_order != nullptr && frag.seq.has_value()) {
+              put_order->push_back(*frag.seq);
+            }
+            if (fail_seq.has_value() && frag.seq == fail_seq) {
+              return FailedFuture<std::vector<std::uint32_t>>(
+                  absl::DataLossError("injected async put failure"));
+            }
+          }
+          return backing->PutMany(std::move(fragments));
+        });
+  }
+
+  Future<data::NodeFragment> ClearData(std::uint32_t seq) override {
+    return backing_->ClearData(seq);
+  }
+
+  Future<std::uint32_t> GetSeqForArrivalOrder(std::uint64_t order) override {
+    return backing_->GetSeqForArrivalOrder(order);
+  }
+
+  Future<std::optional<std::uint32_t>> GetFinalSeq() override {
+    return backing_->GetFinalSeq();
+  }
+
+  Future<std::optional<absl::Status>> GetWriteStatus() override {
+    return backing_->GetWriteStatus();
+  }
+
+  Future<absl::Status> CloseWritesWithStatus(
+      absl::Status status, bool return_status_if_already_closed) override {
+    return backing_->CloseWritesWithStatus(std::move(status),
+                                           return_status_if_already_closed);
+  }
+
+  Future<size_t> Size() override { return backing_->Size(); }
+
+  absl::StatusOr<std::string> GetId() const override {
+    return backing_->GetId();
+  }
+
+ private:
+  std::shared_ptr<stores::ChunkStore> backing_;
+  a11::Task gate_;
+  std::optional<std::uint32_t> fail_seq_;
+  std::vector<std::uint32_t>* absl_nullable put_order_;
+};
+
+TEST(SessionTest, MultiFragmentMixedSyncAndAsyncPreservesOrderAndErrors) {
+  auto async_gate = std::make_shared<a11::Promise<a11::Unit>>();
+  a11::Task gate_future = async_gate->future();
+  std::vector<std::uint32_t> async_a_order;
+  auto node_map = *nodes::NodeMap::CreateShared(
+      [gate_future, &async_a_order](std::string id)
+          -> absl::StatusOr<std::shared_ptr<stores::ChunkStore>> {
+        ABSL_ASSIGN_OR_RETURN(std::shared_ptr<stores::LocalChunkStore> backing,
+                              stores::LocalChunkStore::CreateShared(id));
+        if (id == "async-a") {
+          return std::make_shared<DeferredPutChunkStore>(
+              std::move(backing), gate_future, std::nullopt, &async_a_order);
+        }
+        if (id == "async-b") {
+          return std::make_shared<DeferredPutChunkStore>(
+              std::move(backing), gate_future, /*fail_seq=*/0);
+        }
+        return backing;
+      });
+
+  auto session = *Session::CreateShared("mixed", {}, {}, {}, TestOptions(),
+                                        node_map, nullptr);
+
+  // Track an active action whose input node is already closed so a rejected
+  // fragment cancels it.
+  auto cancelled = std::make_shared<a11::Promise<a11::Unit>>();
+  auto hold = std::make_shared<a11::Promise<a11::Unit>>();
+  actions::ActionSchema schema{.name = "hold"};
+  auto act = *actions::Action::Create(
+      schema, "act-fail",
+      [cancelled, hold](std::shared_ptr<actions::Action> action) {
+        (void)action->SetOnCancelled(
+            [cancelled](std::shared_ptr<actions::Action>) {
+              return cancelled->SetValue(a11::Unit{});
+            });
+        return hold->future();
+      },
+      node_map, nullptr, session);
+  ASSERT_TRUE(act->Run().ok());
+  auto closed_input = *node_map->Get("act-fail#input");
+  ASSERT_TRUE(closed_input->Close().Await().ok());
+
+  data::WireMessage message;
+  // Index 0: async-a seq 0 (succeeds asynchronously after gate)
+  message.node_fragments.push_back(data::NodeFragment{
+      .id = "async-a",
+      .data = data::Chunk{.data = "first"},
+      .seq = 0,
+      .continued = true,
+  });
+  // Index 1: async-b seq 0 (fails asynchronously after gate, AFTER index 4)
+  message.node_fragments.push_back(data::NodeFragment{
+      .id = "async-b",
+      .data = data::Chunk{.data = "bad-async"},
+      .seq = 0,
+      .continued = false,
+  });
+  // Index 2: sync-a seq 0 (succeeds synchronously)
+  message.node_fragments.push_back(data::NodeFragment{
+      .id = "sync-a",
+      .data = data::Chunk{.data = "sync-ok-a"},
+      .seq = 0,
+      .continued = false,
+  });
+  // Index 3: async-a seq 1 (must wait for index 0 on same node and succeed)
+  message.node_fragments.push_back(data::NodeFragment{
+      .id = "async-a",
+      .data = data::Chunk{.data = "second"},
+      .seq = 1,
+      .continued = false,
+  });
+  // Index 4: act-fail#input (fails synchronously before gate, cancels act-fail)
+  message.node_fragments.push_back(data::NodeFragment{
+      .id = "act-fail#input",
+      .data = data::Chunk{.data = "rejected"},
+      .seq = 0,
+      .continued = false,
+  });
+  // Index 5: sync-b seq 0 (succeeds synchronously)
+  message.node_fragments.push_back(data::NodeFragment{
+      .id = "sync-b",
+      .data = data::Chunk{.data = "sync-ok-b"},
+      .seq = 0,
+      .continued = false,
+  });
+
+  // Run DispatchWireMessage on its own fiber so the test fiber can release
+  // async_gate while async fragments are pending.
+  a11::Task dispatched = a11::SubmitTask(
+      [session, message = std::move(message)]() mutable -> absl::Status {
+        return session->DispatchWireMessage(std::move(message), nullptr)
+            .Await()
+            .status();
+      });
+  // Sync failure at index 4 cancels act-fail even before async gate releases.
+  EXPECT_TRUE(cancelled->future().Await(absl::Now() + absl::Seconds(5)).ok());
+  ASSERT_TRUE(async_gate->SetValue(a11::Unit{}).ok());
+  const absl::Status result =
+      dispatched.Await(absl::Now() + absl::Seconds(5)).status();
+  ASSERT_FALSE(result.ok());
+
+  // Deterministic element-order failure reporting: index 1 then index 4,
+  // even though sync index 4 failed before async index 1 settled.
+  const nlohmann::json details = StatusDetails(result);
+  ASSERT_TRUE(details.is_array());
+  ASSERT_EQ(details.size(), 2u);
+  EXPECT_EQ(details[0]["element_type"], "node_fragment");
+  EXPECT_EQ(details[0]["element_index"], 1u);
+  EXPECT_EQ(details[1]["element_type"], "node_fragment");
+  EXPECT_EQ(details[1]["element_index"], 4u);
+
+  hold->SetValue(a11::Unit{}).IgnoreError();
+
+  // Per-node ordering preserved for async-a.
+  EXPECT_EQ(async_a_order, (std::vector<std::uint32_t>{0u, 1u}));
+
+  // Sync and async succeeding fragments were all delivered intact.
+  auto sa = (*node_map->Get("sync-a"))->NextChunk().Await();
+  ASSERT_TRUE(sa.ok() && sa->has_value());
+  EXPECT_EQ((**sa).data, "sync-ok-a");
+  auto sb = (*node_map->Get("sync-b"))->NextChunk().Await();
+  ASSERT_TRUE(sb.ok() && sb->has_value());
+  EXPECT_EQ((**sb).data, "sync-ok-b");
+  auto aa0 = (*node_map->Get("async-a"))->NextChunk().Await();
+  ASSERT_TRUE(aa0.ok() && aa0->has_value());
+  EXPECT_EQ((**aa0).data, "first");
+  auto aa1 = (*node_map->Get("async-a"))->NextChunk().Await();
+  ASSERT_TRUE(aa1.ok() && aa1->has_value());
+  EXPECT_EQ((**aa1).data, "second");
+  session->Abort(absl::CancelledError("Test finished")).IgnoreError();
+}
+
+#if !defined(__EMSCRIPTEN__)
+// Spawns 8 concurrent OS threads; Emscripten runs a single pthread worker.
+TEST(SessionTest,
+     ConcurrentInProcessCallCancelStormKeepsSessionAndWireStreamHealthy) {
+  auto registry = std::make_shared<actions::ActionRegistry>();
+
+  actions::ActionSchema stream_schema;
+  stream_schema.name = "stream_reply";
+  stream_schema.outputs.emplace("result",
+                                actions::ActionPortSchema{
+                                    .name = "result",
+                                    .type = "application/octet-stream",
+                                });
+  ASSERT_TRUE(
+      registry
+          ->Register(
+              stream_schema.name, stream_schema,
+              [](std::shared_ptr<actions::Action> action) -> a11::Task {
+                return a11::SubmitTask([action = std::move(
+                                            action)]() -> absl::Status {
+                  ABSL_ASSIGN_OR_RETURN(std::shared_ptr<nodes::AsyncNode> out,
+                                        action->GetOutput("result"));
+                  for (std::uint32_t seq = 0; seq < 4; ++seq) {
+                    if (action->Cancelled()) {
+                      return absl::CancelledError("Handler cancelled");
+                    }
+                    const absl::Status put =
+                        out->PutChunk(
+                               data::Chunk{.data = absl::StrCat("chunk-", seq)},
+                               seq, /*final=*/seq == 3)
+                            .Await()
+                            .status();
+                    if (!put.ok()) {
+                      return put;
+                    }
+                    if ((seq % 2) == 0) {
+                      thread::SleepFor(absl::Microseconds(100));
+                    }
+                  }
+                  return out->Close().Await().status();
+                });
+              })
+          .ok());
+
+  actions::ActionSchema fast_schema;
+  fast_schema.name = "fast_reply";
+  fast_schema.outputs.emplace("result", actions::ActionPortSchema{
+                                            .name = "result",
+                                            .type = "application/octet-stream",
+                                            .unary = true,
+                                        });
+  ASSERT_TRUE(
+      registry
+          ->Register(fast_schema.name, fast_schema,
+                     [](std::shared_ptr<actions::Action> action) -> a11::Task {
+                       return a11::SubmitTask([action = std::move(
+                                                   action)]() -> absl::Status {
+                         ABSL_ASSIGN_OR_RETURN(
+                             std::shared_ptr<nodes::AsyncNode> out,
+                             action->GetOutput("result"));
+                         return out
+                             ->Finalize(data::Chunk{.data = "fast-ok"},
+                                        {.wait = true, .close = true, .seq = 0})
+                             .Await()
+                             .status();
+                       });
+                     })
+          .ok());
+
+  std::atomic<int> client_stream_done{0};
+  std::atomic<int> server_stream_done{0};
+  auto client = *Session::CreateShared(
+      "client-storm", {},
+      [&](std::shared_ptr<net::WireStream>, std::shared_ptr<Session>) {
+        client_stream_done.fetch_add(1, std::memory_order_relaxed);
+        return a11::ReadyTask();
+      },
+      {}, TestOptions());
+  auto server = *Session::CreateShared(
+      "server-storm", {},
+      [&](std::shared_ptr<net::WireStream>, std::shared_ptr<Session>) {
+        server_stream_done.fetch_add(1, std::memory_order_relaxed);
+        return a11::ReadyTask();
+      },
+      {}, TestOptions(), nullptr, registry);
+
+  const auto pair = *net::InProcessWireStream::CreatePair();
+  ASSERT_TRUE(client->AddStream(pair.first, StreamMode::kStart)
+                  ->Await(absl::Now() + absl::Seconds(5))
+                  .ok());
+  ASSERT_TRUE(server->AddStream(pair.second, StreamMode::kAccept)
+                  ->Await(absl::Now() + absl::Seconds(5))
+                  .ok());
+
+  constexpr int kWorkers = 8;
+  constexpr int kIterationsPerWorker = 40;
+  std::atomic<int> unexpected_call_errors{0};
+  std::atomic<int> cleanup_timeouts{0};
+
+  std::vector<std::thread> workers;
+  workers.reserve(kWorkers);
+  for (int worker = 0; worker < kWorkers; ++worker) {
+    workers.emplace_back([&, worker] {
+      for (int i = 0; i < kIterationsPerWorker; ++i) {
+        const int idx = worker * kIterationsPerWorker + i;
+        const bool fast = (idx % 2) == 0;
+        const actions::ActionSchema& schema =
+            fast ? fast_schema : stream_schema;
+        auto made = actions::Action::Create(
+            schema, absl::StrCat("storm-", worker, "-", i), {},
+            client->GetNodeMap(), pair.first, client);
+        if (!made.ok()) {
+          unexpected_call_errors.fetch_add(1, std::memory_order_relaxed);
+          continue;
+        }
+        std::shared_ptr<actions::Action> action = *std::move(made);
+        if ((idx % 3) == 0) {
+          action->ClearOutputsAfterRun().IgnoreError();
+        }
+        const int race_mode = idx % 3;
+        if (race_mode == 0) {
+          // Concurrent Call() vs Cancel() across threads (kPreparing/kSending).
+          std::atomic<bool> go{false};
+          a11::Task canceller = a11::SubmitTask([action, &go]() {
+            while (!go.load(std::memory_order_acquire)) {}
+            return action->Cancel();
+          });
+          go.store(true, std::memory_order_release);
+          absl::Status call_status =
+              action->Call().Await(absl::Now() + absl::Seconds(5)).status();
+          (void)canceller.Await(absl::Now() + absl::Seconds(5));
+          if (!call_status.ok() && !absl::IsCancelled(call_status)) {
+            unexpected_call_errors.fetch_add(1, std::memory_order_relaxed);
+          }
+        } else if (race_mode == 1) {
+          // Cancel immediately after Call() returns.
+          absl::Status call_status =
+              action->Call().Await(absl::Now() + absl::Seconds(5)).status();
+          if (!call_status.ok()) {
+            unexpected_call_errors.fetch_add(1, std::memory_order_relaxed);
+            continue;
+          }
+          action->Cancel().IgnoreError();
+        } else {
+          // Cancel mid-stream while #result fragments and close markers arrive.
+          absl::Status call_status =
+              action->Call().Await(absl::Now() + absl::Seconds(5)).status();
+          if (!call_status.ok()) {
+            unexpected_call_errors.fetch_add(1, std::memory_order_relaxed);
+            continue;
+          }
+          auto out = action->GetOutput("result");
+          if (out.ok()) {
+            (void)(*out)->NextChunk().Await(absl::Now() +
+                                            absl::Milliseconds(5));
+          }
+          action->Cancel().IgnoreError();
+        }
+        const absl::Status cleaned =
+            action->WaitForCleanup(absl::Seconds(5)).Await().status();
+        if (!cleaned.ok()) {
+          cleanup_timeouts.fetch_add(1, std::memory_order_relaxed);
+        }
+      }
+    });
+  }
+
+  for (std::thread& worker : workers) {
+    worker.join();
+  }
+
+  EXPECT_EQ(unexpected_call_errors.load(), 0);
+  EXPECT_EQ(cleanup_timeouts.load(), 0);
+  EXPECT_EQ(client_stream_done.load(), 0);
+  EXPECT_EQ(server_stream_done.load(), 0);
+  EXPECT_TRUE(pair.first->GetStatus().ok()) << pair.first->GetStatus();
+  EXPECT_TRUE(pair.second->GetStatus().ok()) << pair.second->GetStatus();
+
+  // Verify the multiplexed Session and WireStream still accept normal RPCs.
+  auto follow_up =
+      *actions::Action::Create(fast_schema, "storm-followup", {},
+                               client->GetNodeMap(), pair.first, client);
+  ASSERT_TRUE(follow_up->Call().Await(absl::Now() + absl::Seconds(5)).ok());
+  auto out = *follow_up->GetOutput("result");
+  auto reply = out->NextChunk().Await(absl::Now() + absl::Seconds(5));
+  ASSERT_TRUE(reply.ok()) << reply.status();
+  ASSERT_TRUE(reply->has_value());
+  EXPECT_EQ((**reply).data, "fast-ok");
+  ASSERT_TRUE(follow_up->Wait(absl::Seconds(5)).Await().ok());
+
+  client->Abort(absl::CancelledError("Test finished")).IgnoreError();
+  server->Abort(absl::CancelledError("Test finished")).IgnoreError();
+  pair.first->Abort(absl::CancelledError("Test finished")).IgnoreError();
+  pair.second->Abort(absl::CancelledError("Test finished")).IgnoreError();
+}
+#endif  // !defined(__EMSCRIPTEN__)
+
+TEST(SessionTest,
+     PartialOutgoingSendFailureRetiresActionStatusWithoutAbortingStream) {
+  class FailSecondSendStream final : public net::WireStream {
+   public:
+    explicit FailSecondSendStream(std::shared_ptr<net::WireStream> inner)
+        : inner_(std::move(inner)) {}
+
+    bool PreservesObjects() const override {
+      return inner_->PreservesObjects();
+    }
+
+    absl::Status Send(data::WireMessage message) override {
+      return SendValidated(std::move(message));
+    }
+
+    absl::Status SendValidated(data::WireMessage message) override {
+      const int n = sends_.fetch_add(1, std::memory_order_relaxed);
+      if (fail_next_ && n == fail_index_) {
+        return absl::UnavailableError("Injected second-frame send failure");
+      }
+      return inner_->SendValidated(std::move(message));
+    }
+
+    a11::Task Start(net::OnMessage on_message, net::OnDone on_done) override {
+      return inner_->Start(std::move(on_message), std::move(on_done));
+    }
+
+    a11::Task Accept(net::OnMessage on_message, net::OnDone on_done) override {
+      return inner_->Accept(std::move(on_message), std::move(on_done));
+    }
+
+    absl::Status HalfClose(data::ByteMap trailers) override {
+      return inner_->HalfClose(std::move(trailers));
+    }
+
+    a11::Task DrainOutgoingMessages() override {
+      return inner_->DrainOutgoingMessages();
+    }
+
+    absl::Status Abort(absl::Status status) override {
+      return inner_->Abort(std::move(status));
+    }
+
+    absl::Status SetDeadline(absl::Time deadline) override {
+      return inner_->SetDeadline(deadline);
+    }
+
+    absl::Time deadline() const override { return inner_->deadline(); }
+
+    absl::Status GetStatus() const override { return inner_->GetStatus(); }
+
+    std::optional<data::ByteMap> GetTrailers() const override {
+      return inner_->GetTrailers();
+    }
+
+    std::string GetId() const override { return inner_->GetId(); }
+
+    void* absl_nullable GetImpl() const override { return inner_->GetImpl(); }
+
+    bool ValidatesIncomingMessages() const override {
+      return inner_->ValidatesIncomingMessages();
+    }
+
+    void FailAtSendIndex(int index) {
+      fail_index_ = index;
+      fail_next_ = true;
+    }
+
+   private:
+    std::shared_ptr<net::WireStream> inner_;
+    std::atomic<int> sends_{0};
+    int fail_index_ = -1;
+    bool fail_next_ = false;
+  };
+
+  auto registry = std::make_shared<actions::ActionRegistry>();
+  actions::ActionSchema schema;
+  schema.name = "big_input_echo";
+  schema.inputs.emplace("in", actions::ActionPortSchema{
+                                  .name = "in",
+                                  .type = "application/octet-stream",
+                              });
+  schema.outputs.emplace("out", actions::ActionPortSchema{
+                                    .name = "out",
+                                    .type = "application/octet-stream",
+                                    .unary = true,
+                                });
+  ASSERT_TRUE(
+      registry
+          ->Register(schema.name, schema,
+                     [](std::shared_ptr<actions::Action> action) -> a11::Task {
+                       return a11::SubmitTask([action = std::move(
+                                                   action)]() -> absl::Status {
+                         ABSL_ASSIGN_OR_RETURN(
+                             std::shared_ptr<nodes::AsyncNode> out,
+                             action->GetOutput("out"));
+                         return out
+                             ->Finalize(data::Chunk{.data = "server-done"},
+                                        {.wait = true, .close = true, .seq = 0})
+                             .Await()
+                             .status();
+                       });
+                     })
+          .ok());
+
+  SessionOptions opts = TestOptions();
+  opts.max_single_message_size = 512;
+
+  std::atomic<int> client_stream_done{0};
+  auto client = *Session::CreateShared(
+      "client-partial", {},
+      [&](std::shared_ptr<net::WireStream>, std::shared_ptr<Session>) {
+        client_stream_done.fetch_add(1, std::memory_order_relaxed);
+        return a11::ReadyTask();
+      },
+      {}, opts);
+  auto server = *Session::CreateShared("server-partial", {}, {}, {}, opts,
+                                       nullptr, registry);
+
+  const auto pair = *net::InProcessWireStream::CreatePair();
+  auto wrapped_client_stream =
+      std::make_shared<FailSecondSendStream>(pair.first);
+  ASSERT_TRUE(client->AddStream(wrapped_client_stream, StreamMode::kStart)
+                  ->Await(absl::Now() + absl::Seconds(5))
+                  .ok());
+  ASSERT_TRUE(server->AddStream(pair.second, StreamMode::kAccept)
+                  ->Await(absl::Now() + absl::Seconds(5))
+                  .ok());
+
+  // Populate two chunks whose combined size forces PackFragmentsRespectingLimit
+  // to split outgoing into at least 2 WireMessages (ActionMessage in [0],
+  // piggybacked input fragment in [1]).
+  auto broken =
+      *actions::Action::Create(schema, "partial-call", {}, client->GetNodeMap(),
+                               wrapped_client_stream, client);
+  auto input_node = *broken->GetInput("in");
+  ASSERT_TRUE(
+      input_node->PutChunk(data::Chunk{.data = std::string(300, 'a')}, 0, false)
+          .Await()
+          .ok());
+  ASSERT_TRUE(
+      input_node->PutChunk(data::Chunk{.data = std::string(300, 'b')}, 1, true)
+          .Await()
+          .ok());
+  ASSERT_TRUE(input_node->Close().Await().ok());
+
+  wrapped_client_stream->FailAtSendIndex(1);
+  absl::Status call_status =
+      broken->Call().Await(absl::Now() + absl::Seconds(5)).status();
+  ASSERT_EQ(call_status.code(), absl::StatusCode::kUnavailable);
+
+  // Give the server time to finish "partial-call" and send back its
+  // partial-call#__status__ frame. The client session must absorb it via
+  // retired_action_statuses without aborting the WireStream.
+  thread::SleepFor(absl::Milliseconds(50));
+  EXPECT_EQ(client_stream_done.load(), 0);
+  EXPECT_TRUE(pair.first->GetStatus().ok()) << pair.first->GetStatus();
+
+  // Subsequent action on the same session and stream must succeed cleanly.
+  auto ok_action = *actions::Action::Create(schema, "healthy-after-partial", {},
+                                            client->GetNodeMap(),
+                                            wrapped_client_stream, client);
+  auto ok_input = *ok_action->GetInput("in");
+  ASSERT_TRUE(ok_input->Finalize(data::Chunk{.data = "ok"}, {.wait = true})
+                  .Await()
+                  .ok());
+  ASSERT_TRUE(ok_action->Call().Await(absl::Now() + absl::Seconds(5)).ok());
+  auto out = *ok_action->GetOutput("out");
+  auto reply = out->NextChunk().Await(absl::Now() + absl::Seconds(5));
+  ASSERT_TRUE(reply.ok()) << reply.status();
+  ASSERT_TRUE(reply->has_value());
+  EXPECT_EQ((**reply).data, "server-done");
+  ASSERT_TRUE(ok_action->Wait(absl::Seconds(5)).Await().ok());
+
+  client->Abort(absl::CancelledError("Test finished")).IgnoreError();
+  server->Abort(absl::CancelledError("Test finished")).IgnoreError();
+  pair.first->Abort(absl::CancelledError("Test finished")).IgnoreError();
+  pair.second->Abort(absl::CancelledError("Test finished")).IgnoreError();
 }
 
 }  // namespace

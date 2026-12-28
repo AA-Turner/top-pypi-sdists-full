@@ -23,18 +23,22 @@ else:
 
 __all__ = (
     "BillingPeriodTypeType",
+    "CaseStudyResourceTypeType",
     "DeployedOnAwsStatusType",
     "DimensionLabelTypeType",
     "FulfillmentOptionTypeType",
     "GetOfferTermsPaginatorName",
     "LegalDocumentTypeType",
     "ListFulfillmentOptionsPaginatorName",
+    "ListListingAttributesPaginatorName",
     "ListPurchaseOptionsPaginatorName",
+    "ListingAttributeTypeType",
     "ListingBadgeTypeType",
     "MarketplaceDiscoveryServiceName",
     "PaginatorName",
     "PricingModelTypeType",
     "PricingUnitTypeType",
+    "PurchaseIndicatorTypeType",
     "PurchaseOptionBadgeTypeType",
     "PurchaseOptionFilterTypeType",
     "PurchaseOptionTypeType",
@@ -51,25 +55,36 @@ __all__ = (
     "SearchListingsSortByType",
     "SearchListingsSortOrderType",
     "SelectorTypeType",
+    "SellerComplianceDocumentTypeType",
     "SellerEngagementContentTypeType",
     "SellerEngagementTypeType",
     "ServiceName",
+    "SpecializationTypeType",
     "TermTypeType",
+    "TrustCenterControlDomainType",
+    "TrustCenterDocumentAccessTypeType",
+    "TrustCenterProviderType",
+    "VariablePaymentRequestApprovalStrategyType",
 )
 
 BillingPeriodTypeType = Literal["Monthly"]
+CaseStudyResourceTypeType = Literal["CASE_STUDY_WEBSITE"]
 DeployedOnAwsStatusType = Literal["DEPLOYED", "NOT_APPLICABLE", "NOT_DEPLOYED"]
 DimensionLabelTypeType = Literal["Region", "SagemakerOption"]
 FulfillmentOptionTypeType = Literal[
     "AMAZON_MACHINE_IMAGE",
     "API",
+    "AWS_VPC_SSE_CONNECT",
     "CLOUDFORMATION_TEMPLATE",
     "CONTAINER",
+    "DATA_AS_A_SERVICE",
     "DATA_EXCHANGE",
     "EC2_IMAGE_BUILDER_COMPONENT",
+    "ECR_PUBLIC",
     "EKS_ADD_ON",
     "HELM",
     "PROFESSIONAL_SERVICES",
+    "RTB_MODULE",
     "SAAS",
     "SAGEMAKER_ALGORITHM",
     "SAGEMAKER_MODEL",
@@ -79,14 +94,28 @@ LegalDocumentTypeType = Literal[
     "CustomDsa", "CustomEula", "EnterpriseEula", "StandardDsa", "StandardEula"
 ]
 ListFulfillmentOptionsPaginatorName = Literal["list_fulfillment_options"]
+ListListingAttributesPaginatorName = Literal["list_listing_attributes"]
 ListPurchaseOptionsPaginatorName = Literal["list_purchase_options"]
+ListingAttributeTypeType = Literal[
+    "CASE_STUDY",
+    "SPECIALIZATION_DETAIL",
+    "TRUST_CENTER_CERTIFICATION",
+    "TRUST_CENTER_CONTROL",
+    "TRUST_CENTER_DOCUMENT",
+    "TRUST_CENTER_FAQ",
+    "TRUST_CENTER_SOURCE",
+    "TRUST_CENTER_UPDATE",
+]
 ListingBadgeTypeType = Literal[
     "AWS_FREE_TIER", "DEPLOYED_ON_AWS", "FREE_TRIAL", "MULTI_PRODUCT", "QUICK_LAUNCH"
 ]
 PricingModelTypeType = Literal["BYOL", "CONTRACT", "FREE", "USAGE"]
 PricingUnitTypeType = Literal["BANDWIDTH", "DATA", "HOSTS", "REQUESTS", "TIERS", "UNITS", "USERS"]
+PurchaseIndicatorTypeType = Literal[
+    "AVAILABLE_FOR_USE_WITHOUT_SUBSCRIPTION", "NOT_AVAILABLE_FOR_SUBSCRIPTION"
+]
 PurchaseOptionBadgeTypeType = Literal[
-    "AUTO_RENEW", "FUTURE_DATED", "PRIVATE_PRICING", "REPLACEMENT_OFFER"
+    "AMENDMENT", "AUTO_RENEW", "FUTURE_DATED", "PRIVATE_PRICING", "REPLACEMENT_OFFER"
 ]
 PurchaseOptionFilterTypeType = Literal[
     "AVAILABILITY_STATUS",
@@ -99,21 +128,27 @@ PurchaseOptionTypeType = Literal["OFFER", "OFFERSET"]
 RateCardConstraintTypeType = Literal["Allowed", "Disallowed"]
 ResourceContentTypeType = Literal["EMAIL", "LINK", "OTHER", "PHONE_NUMBER"]
 ResourceTypeType = Literal["MANUFACTURER_INSTRUCTIONS", "MANUFACTURER_SUPPORT"]
-ReviewSourceIdType = Literal["AWS_MARKETPLACE"]
+ReviewSourceIdType = Literal["AWS_MARKETPLACE", "G2", "PEERSPOT"]
 SaasQuickLaunchStatusType = Literal["DISABLED", "ENABLED"]
 SearchFacetTypeType = Literal[
     "AVERAGE_CUSTOMER_RATING",
     "CATEGORY",
+    "CERTIFICATES",
     "DEPLOYED_ON_AWS",
     "FULFILLMENT_OPTION_TYPE",
     "NUMBER_OF_PRODUCTS",
     "PRICING_MODEL",
     "PRICING_UNIT",
     "PUBLISHER",
+    "SELLER_ENGAGEMENT",
+    "SPECIALIZATION",
+    "SPECIALIZATION_CATEGORY",
+    "TRUST_CENTER",
 ]
 SearchFacetsPaginatorName = Literal["search_facets"]
 SearchFilterTypeType = Literal[
     "CATEGORY",
+    "CERTIFICATES",
     "DEPLOYED_ON_AWS",
     "FULFILLMENT_OPTION_TYPE",
     "MAX_AVERAGE_CUSTOMER_RATING",
@@ -121,14 +156,29 @@ SearchFilterTypeType = Literal[
     "NUMBER_OF_PRODUCTS",
     "PRICING_MODEL",
     "PRICING_UNIT",
+    "PRODUCT_ID",
     "PUBLISHER",
+    "SELLER_ENGAGEMENT",
+    "SPECIALIZATION",
+    "SPECIALIZATION_CATEGORY",
+    "TRUST_CENTER",
 ]
 SearchListingsPaginatorName = Literal["search_listings"]
 SearchListingsSortByType = Literal["AVERAGE_CUSTOMER_RATING", "RELEVANCE"]
 SearchListingsSortOrderType = Literal["ASCENDING", "DESCENDING"]
 SelectorTypeType = Literal["Duration"]
+SellerComplianceDocumentTypeType = Literal[
+    "IN_FORM_41", "IN_NO_PERMANENT_ESTABLISHMENT_DECLARATION", "IN_TAX_RESIDENCY_CERTIFICATE"
+]
 SellerEngagementContentTypeType = Literal["LINK"]
-SellerEngagementTypeType = Literal["REQUEST_FOR_DEMO", "REQUEST_FOR_PRIVATE_OFFER"]
+SellerEngagementTypeType = Literal[
+    "BUY_NOW",
+    "EXPRESS_PRIVATE_OFFER",
+    "REQUEST_FOR_DEMO",
+    "REQUEST_FOR_PRIVATE_OFFER",
+    "TRY_FOR_FREE",
+]
+SpecializationTypeType = Literal["INDUSTRY", "SERVICES", "USE_CASE"]
 TermTypeType = Literal[
     "ByolPricingTerm",
     "ConfigurableUpfrontPricingTerm",
@@ -144,24 +194,36 @@ TermTypeType = Literal[
     "ValidityTerm",
     "VariablePaymentTerm",
 ]
+TrustCenterControlDomainType = Literal["AI_GOVERNANCE", "RESILIENCE", "SECURITY"]
+TrustCenterDocumentAccessTypeType = Literal["DOWNLOAD", "REQUEST_ACCESS", "VIEW"]
+TrustCenterProviderType = Literal["DRATA", "OTHER", "VANTA"]
+VariablePaymentRequestApprovalStrategyType = Literal[
+    "AUTO_APPROVE_ON_CREATION", "AUTO_APPROVE_ON_EXPIRATION", "WAIT_FOR_APPROVAL"
+]
 MarketplaceDiscoveryServiceName = Literal["marketplace-discovery"]
 ServiceName = Literal[
+    "abuse-signal",
     "accessanalyzer",
     "account",
     "account-access",
+    "account-access-runtime",
     "acm",
     "acm-pca",
+    "agent-discovery",
     "agent-registry",
     "agent-registry-control",
     "aiops",
     "amp",
     "amplify",
     "amplifybackend",
+    "amplifygen3",
     "amplifyuibuilder",
     "apigateway",
     "apigatewaymanagementapi",
     "apigatewayv2",
+    "apiportal",
     "appconfig",
+    "appconfigcloudextension",
     "appconfigdata",
     "appfabric",
     "appflow",
@@ -171,18 +233,21 @@ ServiceName = Literal[
     "application-signals",
     "applicationcostprofiler",
     "appmesh",
+    "appmonetization",
     "apprunner",
     "appstream",
     "appsync",
     "arc-region-switch",
     "arc-zonal-shift",
     "artifact",
+    "assurance",
     "athena",
     "auditmanager",
     "autoscaling",
     "autoscaling-plans",
     "b2bi",
     "backup",
+    "backup-external",
     "backup-gateway",
     "backupsearch",
     "batch",
@@ -215,6 +280,7 @@ ServiceName = Literal[
     "cloud9",
     "cloudcontrol",
     "clouddirectory",
+    "cloudextensions",
     "cloudformation",
     "cloudfront",
     "cloudfront-keyvaluestore",
@@ -253,9 +319,14 @@ ServiceName = Literal[
     "connectcases",
     "connecthealth",
     "connectparticipant",
+    "connectscheduling",
+    "context",
+    "continuum",
     "controlcatalog",
     "controltower",
     "cost-optimization-hub",
+    "credentialbroker",
+    "credentialbroker-control",
     "cur",
     "customer-profiles",
     "databrew",
@@ -293,6 +364,7 @@ ServiceName = Literal[
     "elasticache",
     "elasticbeanstalk",
     "elb",
+    "elb-proxy",
     "elbv2",
     "elementalinference",
     "emr",
@@ -436,17 +508,21 @@ ServiceName = Literal[
     "odb",
     "omics",
     "opensearch",
+    "opensearchmemory",
     "opensearchserverless",
     "organizations",
     "osis",
     "outposts",
     "partnercentral-account",
+    "partnercentral-analytics",
     "partnercentral-benefits",
     "partnercentral-channel",
+    "partnercentral-marketing",
     "partnercentral-revenue-measurement",
     "partnercentral-selling",
     "payment-cryptography",
     "payment-cryptography-data",
+    "payments",
     "pca-connector-ad",
     "pca-connector-scep",
     "pcs",
@@ -502,7 +578,9 @@ ServiceName = Literal[
     "sagemaker-a2i-runtime",
     "sagemaker-edge",
     "sagemaker-featurestore-runtime",
+    "sagemaker-gateway-runtime",
     "sagemaker-geospatial",
+    "sagemaker-inference-router-runtime",
     "sagemaker-metrics",
     "sagemaker-runtime",
     "sagemakerjobruntime",
@@ -542,6 +620,7 @@ ServiceName = Literal[
     "sso",
     "sso-admin",
     "sso-oidc",
+    "startups",
     "stepfunctions",
     "storagegateway",
     "sts",
@@ -586,6 +665,7 @@ ResourceServiceName = Literal[
 PaginatorName = Literal[
     "get_offer_terms",
     "list_fulfillment_options",
+    "list_listing_attributes",
     "list_purchase_options",
     "search_facets",
     "search_listings",

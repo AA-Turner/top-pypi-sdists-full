@@ -11,9 +11,9 @@ serves when its operator turns it on (with WorkOS or OIDC sign-in):
   keys (`/v1/gateway/delegations/{member_id}`, `_cloud_gateway_delegations`).
 - `providers` lists, adds, removes and turns on or off Cayu and the Organization's own model
   accounts (`/v1/gateway/providers`, `_cloud_gateway_providers`).
-- `models` reads the catalog (`/v1/gateway/catalog`), the models an Organization, Agent or key
-  may use, and the Runtime's model status for an Agent; `models list|use|reset` reads and
-  chooses the models an Agent names in its code (`_cloud_gateway_agent_models`); `models set`
+- `models` reads the catalog (`/v1/gateway/catalog`) and the models an Organization, Agent or key
+  may use; `models list|use|reset` reads and chooses the models an Agent names in its code
+  (`_cloud_gateway_agent_models`); `models set`
   changes the Organization's or an Agent's model policy (`/v1/gateway/policies/{read,edit}`). An
   Organization's policy may follow the catalog (`follows_catalog`) instead of listing models:
   it then admits whatever the catalog serves, so `models show` reads the catalog to say what
@@ -125,7 +125,6 @@ _PERIOD_AMOUNT = re.compile(r"([a-z]+)=(.+)")
 # The `/v1/me` answer's flag for each part of Gateway management.
 _KEYS_FLAG = "gateway_keys_available"
 _POLICY_FLAG = "gateway_policy_available"
-_USAGE_FLAG = "gateway_usage_available"
 _CATALOG_FLAG = "gateway_catalog_available"
 # Where a Gateway key calls models from outside the install: absent from an older Cloud's
 # answer, null where the install has no public address, else an HTTPS origin.
@@ -138,8 +137,7 @@ _PUBLIC_ORIGIN = re.compile(
 _MAX_PUBLIC_HOST = 253
 _PARTS = {
     _KEYS_FLAG: "keys",
-    _POLICY_FLAG: "model policy and limits",
-    _USAGE_FLAG: "usage",
+    _POLICY_FLAG: "model policy, limits and usage",
     _CATALOG_FLAG: "model catalog",
     PERSONAL_FLAG: "personal keys or their delegations",
 }
@@ -404,9 +402,9 @@ def _add_models_parser(areas: argparse._SubParsersAction[argparse.ArgumentParser
         "models",
         help="Read the catalog, choose an Agent's model and set the models it may use.",
         description=(
-            "Read the Gateway's model catalog, the models the Organization, an Agent or a key "
-            "may use, and the Runtime's model status; choose the model an Agent's new sessions "
-            "use; set the Organization's or an Agent's models and default model."
+            "Read the Gateway's model catalog and the models the Organization, an Agent or a "
+            "key may use; choose the model an Agent's new sessions use; set the Organization's "
+            "or an Agent's models and default model."
         ),
     )
     actions = models.add_subparsers(dest="gateway_models_command", required=True)
@@ -509,17 +507,6 @@ def _add_models_parser(areas: argparse._SubParsersAction[argparse.ArgumentParser
     )
     lock.add_argument("--unlock", action="store_true", help="Remove the lock.")
     _add_policy_argument(change)
-
-    status = actions.add_parser(
-        "status",
-        help="Show which model an Agent's Runtime has installed.",
-        description=(
-            "Show each of the Agent's Runtime replicas: the model it installed, whether its "
-            "report is fresh, and why it refused a policy, if it did."
-        ),
-    )
-    status.add_argument("--application", required=True, help=APPLICATION_HELP)
-    _add_page_arguments(status)
 
 
 def _add_limits_parser(areas: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
@@ -1698,15 +1685,6 @@ def _set_models(
         raise _with_message(exc, f"{exc} {explanation}") from None
 
 
-def _model_status(
-    arguments: argparse.Namespace, client: CloudApiClient, agent: str | None
-) -> dict[str, Any]:
-    assert agent is not None
-    return client.request(
-        "GET", f"{_AGENTS}/{quote(agent, safe='')}/replicas", query=_page_query(arguments)
-    )
-
-
 def _show_limits(
     arguments: argparse.Namespace, client: CloudApiClient, agent: str | None
 ) -> dict[str, Any]:
@@ -2363,7 +2341,7 @@ def _agent_month(
             raise
         # Cloud refuses an Agent that isn't the Organization's with 403, never 404, so a
         # missing route is Gateway management turned off or an install older than the summary.
-        explained = _explained(exc, client, _USAGE_FLAG)
+        explained = _explained(exc, client, _POLICY_FLAG)
         if explained is not exc:
             raise explained from None
         raise _error("gateway_usage_summary_unavailable", AGENT_MONTH_UNAVAILABLE) from None
@@ -2427,7 +2405,6 @@ _ACTIONS: dict[tuple[str, str], tuple[_Action, str]] = {
     ("models", "pin"): (_provider_setting, _POLICY_FLAG),
     ("models", "show"): (_show_models, _POLICY_FLAG),
     ("models", "set"): (_set_models, _POLICY_FLAG),
-    ("models", "status"): (_model_status, _USAGE_FLAG),
     **{
         ("providers", action): (_own_providers, _POLICY_FLAG)
         for action in ("list", *PROVIDER_WRITES)
@@ -2437,8 +2414,8 @@ _ACTIONS: dict[tuple[str, str], tuple[_Action, str]] = {
     ("limits", "alerts"): (_set_alerts, _POLICY_FLAG),
     ("timezone", "show"): (_show_timezone, _POLICY_FLAG),
     ("timezone", "set"): (_set_timezone, _POLICY_FLAG),
-    ("usage", "agent"): (_agent_usage, _USAGE_FLAG),
-    ("usage", "agent-month"): (_agent_month, _USAGE_FLAG),
+    ("usage", "agent"): (_agent_usage, _POLICY_FLAG),
+    ("usage", "agent-month"): (_agent_month, _POLICY_FLAG),
     ("usage", "request"): (_request, _KEYS_FLAG),
 }
 

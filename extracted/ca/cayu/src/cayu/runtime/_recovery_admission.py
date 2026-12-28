@@ -197,6 +197,9 @@ class RecoveryAdmission:
             session_id=binding.session_id,
             run_epoch=binding.run_epoch,
             invocation_context=invocation_context,
+            # A stop that cancels this owner, also inside its failure's publication,
+            # has no other publisher.
+            failure_yields_to_stop=True,
         )
 
     async def cleanup_recovery_handoff(
@@ -597,6 +600,9 @@ class RecoveryAdmission:
                 raise RuntimeError("Continuation recovery transition completed without a session.")
             raise transition_failure
 
+        self._session_control.note_admitted_run(
+            session.id, (session.instance_id, session.run_epoch)
+        )
         if on_admitted is not None:
             on_admitted(session)
 

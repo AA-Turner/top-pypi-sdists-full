@@ -1,6 +1,6 @@
 //! Shared compiler capacity for cache misses and resident compiler processes.
 use crate::adaptive_admission::{
-    capacity::{Capacity, Permit},
+    capacity::{Capacity, Demand, Permit},
     codegen_cost, compile_cost, metadata_only, Target,
 };
 use crate::amalgamation::ExclusivePolicy;
@@ -133,7 +133,20 @@ impl ResidentCompileAdmission {
     pub(crate) async fn acquire_compiler(
         &self,
     ) -> Result<CompileAdmissionGuard, HostAdmissionError> {
-        self.acquire_weighted(1, false, 2, AdmissionPriority::Normal, None)
+        self.acquire_compiler_with_priority(false).await
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn acquire_compiler_with_priority(
+        &self,
+        lint: bool,
+    ) -> Result<CompileAdmissionGuard, HostAdmissionError> {
+        let priority = if lint {
+            AdmissionPriority::High
+        } else {
+            AdmissionPriority::Normal
+        };
+        self.acquire_weighted(1, false, 2, priority, None, lint)
             .await
     }
 
@@ -141,10 +154,22 @@ impl ResidentCompileAdmission {
     pub(crate) async fn acquire_resident(
         &self,
         permits: u32,
-    ) -> Result<ResidentPermit, ResidentCapacityError> {
+        lint: bool,
+    ) -> Result<(u32, Option<ResidentPermit>), ResidentCapacityError> {
         let max = self.capacity.target.floor;
         if permits == 0 {
             return Err(ResidentCapacityError::Zero);
+        }
+        if permits == 1 && max == 1 {
+            // Rank the launch, then release the slot so a resident process
+            // can start a nested compiler on a one-slot daemon (soldr#4218).
+            let units = self.capacity.units_per_slot();
+            drop(
+                self.capacity
+                    .acquire_for_session_with_priority(units, false, None, lint)
+                    .await,
+            );
+            return Ok((0, None));
         }
         if permits as usize >= max {
             return Err(ResidentCapacityError::ExhaustsCompilerCapacity {
@@ -152,27 +177,27 @@ impl ResidentCompileAdmission {
                 max,
             });
         }
-        Ok(ResidentPermit {
-            _permit: self
-                .capacity
-                .acquire(permits as usize * self.capacity.units_per_slot(), true)
-                .await,
-        })
+        let permit = self
+            .capacity
+            .acquire_for_session_with_priority(
+                permits as usize * self.capacity.units_per_slot(),
+                true,
+                None,
+                lint,
+            )
+            .await;
+        Ok((permits, Some(ResidentPermit { _permit: permit })))
     }
 
-    /// Estimate against a share of the ceiling. That keeps a slot's memory
-    /// budget stable as the CPU budget grows. Metadata is discounted only if
-    /// it fits within half a share.
+    /// The unit's share of the available memory, in units of the whole
+    /// ceiling. [`Demand`] turns it into units of the limit in force, so the
+    /// share stays the same as the CPU budget grows (soldr#5284). Metadata is
+    /// discounted only if it fits within half a slot's share.
     fn weight_for_args(&self, weighable: bool, args: &[String]) -> u32 {
         if !weighable {
             return 1;
         }
-        let ceiling = self
-            .capacity
-            .target
-            .ceiling
-            .saturating_mul(self.capacity.units_per_slot());
-        let memory_units = u32::try_from(ceiling).unwrap_or(u32::MAX);
+        let memory_units = u32::try_from(self.capacity.ceiling_units()).unwrap_or(u32::MAX);
         let unit_key = crate::memory_estimate::unit_key(args);
         let remembered = match (self.unit_history.as_ref(), unit_key.as_deref()) {
             // soldr#3686: right after a restart, wait (bounded) for the warm
@@ -204,18 +229,22 @@ impl ResidentCompileAdmission {
         codegen: usize,
         priority: AdmissionPriority,
         session: Option<&str>,
+        lint: bool,
     ) -> Result<CompileAdmissionGuard, HostAdmissionError> {
         let codegen = crate::adaptive_admission::cap_codegen_at_low_limit(
             codegen,
             self.capacity.current_limit(),
             self.capacity.units_per_slot(),
         );
-        let units = compile_cost(weight, metadata, self.capacity.target.adaptive(), codegen);
+        let cpu = compile_cost(metadata, self.capacity.target.adaptive(), codegen);
+        let demand = Demand::compile(cpu, weight);
+        let units = self.capacity.units_for(demand);
         crate::admission_progress::queued(units.div_ceil(self.capacity.units_per_slot()) as u32);
         let (mut permit, host_slot) = acquire_budget_then_host(
             &self.capacity,
-            units,
+            demand,
             session,
+            lint,
             |limit| {
                 self.host_pool
                     .as_ref()
@@ -316,15 +345,26 @@ impl HostAdmissionClassifier for ResidentCompileAdmission {
         } else {
             2
         };
-        let priority = AdmissionPriority::resolve(
+        let lint = request.host_admission_class() == Some(crate::core::lint_priority::HOST_CLASS);
+        let mut priority = AdmissionPriority::resolve(
             request.env_value(crate::host_slot_pool::ADMISSION_PRIORITY_ENV_VAR),
         );
+        if lint && priority == AdmissionPriority::Normal {
+            priority = AdmissionPriority::High;
+        }
         let session = request
             .env_value(crate::core::EnvKey::SoldrBuildSessionId.name())
             .map(str::to_owned);
         Box::pin(async move {
             let mut guard = self
-                .acquire_weighted(weight, metadata, codegen, priority, session.as_deref())
+                .acquire_weighted(
+                    weight,
+                    metadata,
+                    codegen,
+                    priority,
+                    session.as_deref(),
+                    lint,
+                )
                 .await?;
             if rust
                 && request.env_value(crate::core::EnvKey::ZccacheFrontendJobs.name())
@@ -370,14 +410,18 @@ pub(crate) enum ResidentCapacityError {
 /// cannot pin the whole (possibly 1-slot) local budget.
 async fn acquire_budget_then_host<H>(
     capacity: &Arc<Capacity>,
-    units: usize,
+    demand: impl Into<Demand>,
     session: Option<&str>,
+    lint: bool,
     mut poll_host: impl FnMut(usize) -> Option<H>,
     (min_poll, max_poll): (std::time::Duration, std::time::Duration),
 ) -> (Permit, H) {
+    let demand = demand.into();
     let mut backoff = min_poll;
     loop {
-        let permit = capacity.acquire_for_session(units, false, session).await;
+        let permit = capacity
+            .acquire_for_session_with_priority(demand, false, session, lint)
+            .await;
         if let Some(host) = poll_host(capacity.current_limit()) {
             return (permit, host);
         }
@@ -425,6 +469,7 @@ mod tests {
                         &capacity,
                         2,
                         None,
+                        false,
                         |_| probe.load(Ordering::SeqCst).then_some(()),
                         POLL,
                     )
@@ -451,7 +496,7 @@ mod tests {
             // Timeout while the host pool never frees up.
             let timed_out = kernal_api::rt::tokio::time::timeout(
                 Duration::from_secs(30),
-                acquire_budget_then_host(&capacity, 2, None, |_| None::<()>, POLL),
+                acquire_budget_then_host(&capacity, 2, None, false, |_| None::<()>, POLL),
             )
             .await;
             assert!(timed_out.is_err());
@@ -463,7 +508,7 @@ mod tests {
             let queued = kernal_api::rt::tokio::spawn({
                 let capacity = capacity.clone();
                 async move {
-                    acquire_budget_then_host(&capacity, 2, None, |_| Some(()), POLL)
+                    acquire_budget_then_host(&capacity, 2, None, false, |_| Some(()), POLL)
                         .await
                         .0
                 }
@@ -481,7 +526,8 @@ mod tests {
                 let capacity = capacity.clone();
                 async move {
                     let _guard =
-                        acquire_budget_then_host(&capacity, 2, None, |_| Some(()), POLL).await;
+                        acquire_budget_then_host(&capacity, 2, None, false, |_| Some(()), POLL)
+                            .await;
                     panic!("compile failed");
                 }
             })
@@ -491,11 +537,12 @@ mod tests {
 
             // Normal completion and a held-then-errored request both end at 0,
             // and a queued request is admitted as soon as the holder drops.
-            let first = acquire_budget_then_host(&capacity, 2, None, |_| Some(()), POLL).await;
+            let first =
+                acquire_budget_then_host(&capacity, 2, None, false, |_| Some(()), POLL).await;
             let next = kernal_api::rt::tokio::spawn({
                 let capacity = capacity.clone();
                 async move {
-                    acquire_budget_then_host(&capacity, 2, None, |_| Some(()), POLL)
+                    acquire_budget_then_host(&capacity, 2, None, false, |_| Some(()), POLL)
                         .await
                         .0
                 }
@@ -523,7 +570,7 @@ mod tests {
     async fn resident_reservation_reduces_and_release_restores_compiler_capacity() {
         let admission = ResidentCompileAdmission::new(5);
         let resident = admission
-            .acquire_resident(2)
+            .acquire_resident(2, false)
             .await
             .expect("resident reservation");
         assert_eq!(admission.available_permits(), 3);
@@ -541,18 +588,62 @@ mod tests {
     }
 
     #[kernal_api::rt::tokio::test(crate = "kernal_api::rt::tokio")]
+    async fn lint_overtakes_queued_ordinary_work_without_preempting_a_running_compile() {
+        use std::task::{Context, Poll, Waker};
+
+        let admission = ResidentCompileAdmission::new(1);
+        let running = admission.acquire_compiler().await.expect("running");
+        let mut ordinary = Box::pin(admission.acquire_compiler());
+        let mut lint = Box::pin(admission.acquire_compiler_with_priority(true));
+        let mut context = Context::from_waker(Waker::noop());
+        assert!(ordinary.as_mut().poll(&mut context).is_pending());
+        assert!(lint.as_mut().poll(&mut context).is_pending());
+
+        drop(running);
+        assert!(ordinary.as_mut().poll(&mut context).is_pending());
+        let Poll::Ready(Ok(lint_permit)) = lint.as_mut().poll(&mut context) else {
+            panic!("lint should receive the first available slot");
+        };
+        drop(lint_permit);
+        assert!(matches!(
+            ordinary.as_mut().poll(&mut context),
+            Poll::Ready(Ok(_))
+        ));
+    }
+
+    #[kernal_api::rt::tokio::test(crate = "kernal_api::rt::tokio")]
+    async fn dropping_queued_lint_returns_the_next_slot_to_ordinary_work() {
+        use std::task::{Context, Poll, Waker};
+
+        let admission = ResidentCompileAdmission::new(1);
+        let running = admission.acquire_compiler().await.expect("running");
+        let mut lint = Box::pin(admission.acquire_compiler_with_priority(true));
+        let mut ordinary = Box::pin(admission.acquire_compiler());
+        let mut context = Context::from_waker(Waker::noop());
+        assert!(lint.as_mut().poll(&mut context).is_pending());
+        assert!(ordinary.as_mut().poll(&mut context).is_pending());
+
+        drop(running);
+        drop(lint);
+        assert!(matches!(
+            ordinary.as_mut().poll(&mut context),
+            Poll::Ready(Ok(_))
+        ));
+    }
+
+    #[kernal_api::rt::tokio::test(crate = "kernal_api::rt::tokio")]
     async fn resident_reservation_rejects_zero_and_the_last_compiler_slot() {
         let admission = ResidentCompileAdmission::new(4);
         assert!(matches!(
-            admission.acquire_resident(0).await,
+            admission.acquire_resident(0, false).await,
             Err(ResidentCapacityError::Zero)
         ));
         assert!(matches!(
-            admission.acquire_resident(4).await,
+            admission.acquire_resident(4, false).await,
             Err(ResidentCapacityError::ExhaustsCompilerCapacity { .. })
         ));
         assert!(matches!(
-            admission.acquire_resident(5).await,
+            admission.acquire_resident(5, false).await,
             Err(ResidentCapacityError::ExhaustsCompilerCapacity { .. })
         ));
         assert_eq!(admission.available_permits(), 4);
@@ -563,7 +654,7 @@ mod tests {
         // soldr#4331: a heavy unit takes 3 of 10 slots, not the whole daemon.
         let admission = ResidentCompileAdmission::new(10);
         let heavy = admission
-            .acquire_weighted(3, false, 2, AdmissionPriority::Normal, None)
+            .acquire_weighted(3, false, 2, AdmissionPriority::Normal, None, false)
             .await
             .expect("weighted permit");
         assert_eq!(admission.available_permits(), 7);
@@ -576,10 +667,107 @@ mod tests {
         assert_eq!(admission.available_permits(), 3);
     }
 
+    const GIB: u64 = 1024 * 1024 * 1024;
+
+    /// An adaptive daemon sitting at its floor, without the host sampler.
+    fn adaptive(floor: usize, ceiling: usize) -> ResidentCompileAdmission {
+        ResidentCompileAdmission {
+            capacity: Arc::new(Capacity::new(Target {
+                floor,
+                ceiling,
+                memory: Default::default(),
+                logical_cpus: ceiling / 4,
+            })),
+            host_pool: None,
+            exclusive_policy: ExclusivePolicy::default(),
+            estimate_log: None,
+            unit_history: None,
+        }
+    }
+
+    /// The weight `weight_for_args` gives a cold heavy unit when `available`
+    /// bytes are free.
+    fn cold_weight(admission: &ResidentCompileAdmission, available: u64) -> u32 {
+        let units = admission.capacity.ceiling_units();
+        crate::history_admission::cold_start_weight(Some(available), units as u32)
+    }
+
+    async fn admit(
+        admission: &ResidentCompileAdmission,
+        weight: u32,
+    ) -> Option<CompileAdmissionGuard> {
+        use std::task::{Context, Poll, Waker};
+        let mut request = Box::pin(admission.acquire_weighted(
+            weight,
+            false,
+            2,
+            AdmissionPriority::Normal,
+            None,
+            false,
+        ));
+        match request
+            .as_mut()
+            .poll(&mut Context::from_waker(Waker::noop()))
+        {
+            Poll::Ready(guard) => Some(guard.expect("admission")),
+            Poll::Pending => None,
+        }
+    }
+
+    #[kernal_api::rt::tokio::test(crate = "kernal_api::rt::tokio")]
+    async fn a_cold_heavy_unit_shares_an_80_thread_host() {
+        // soldr#5284: 84 slots granted of a 320-slot ceiling, 31 GiB usable.
+        // The assumed 9 GiB is under a third of the memory, so it takes under
+        // a third of the slots and three such units fit side by side.
+        let admission = adaptive(84, 320);
+        let weight = cold_weight(&admission, 31 * GIB);
+        let heavy = admit(&admission, weight).await.expect("cold heavy unit");
+        assert!(
+            (48..=50).contains(&heavy.units()),
+            "9 of 31 GiB must hold about 29% of 168 units, held {}",
+            heavy.units()
+        );
+        let mut others = Vec::new();
+        while let Some(light) = admit(&admission, 1).await {
+            others.push(light);
+        }
+        assert_eq!(others.len(), 59, "ordinary compiles run beside it");
+        drop(others);
+
+        let second = admit(&admission, weight).await.expect("18 of 31 GiB");
+        let third = admit(&admission, weight).await.expect("27 of 31 GiB");
+        assert!(admit(&admission, weight).await.is_none(), "36 of 31 GiB");
+        drop((heavy, second, third));
+        assert_eq!(admission.available_permits(), 84);
+    }
+
+    #[kernal_api::rt::tokio::test(crate = "kernal_api::rt::tokio")]
+    async fn a_cold_heavy_unit_still_owns_a_two_slot_runner() {
+        // soldr#4331: 7 GiB cannot hold the assumed 9 GiB, let alone company.
+        for ceiling in [2, 8] {
+            let admission = adaptive(2, ceiling);
+            let weight = cold_weight(&admission, 7 * GIB);
+            let heavy = admit(&admission, weight).await.expect("cold heavy unit");
+            assert_eq!(heavy.units(), 2 * admission.capacity.units_per_slot());
+            assert!(admit(&admission, 1).await.is_none());
+        }
+    }
+
+    #[kernal_api::rt::tokio::test(crate = "kernal_api::rt::tokio")]
+    async fn heavy_units_over_the_memory_budget_never_overlap() {
+        // 9 + 9 GiB does not fit 16 GiB, whatever the slot count is.
+        let admission = adaptive(84, 320);
+        let weight = cold_weight(&admission, 16 * GIB);
+        let first = admit(&admission, weight).await.expect("first");
+        assert!(admit(&admission, weight).await.is_none());
+        drop(first);
+        assert!(admit(&admission, weight).await.is_some());
+    }
+
     #[kernal_api::rt::tokio::test(crate = "kernal_api::rt::tokio")]
     async fn resident_leases_are_tracked_and_released() {
         let admission = ResidentCompileAdmission::new(10);
-        let lease = admission.acquire_resident(4).await.expect("lease");
+        let lease = admission.acquire_resident(4, false).await.expect("lease");
         assert_eq!(admission.capacity.resident_slots(), 4);
         drop(lease);
         assert_eq!(admission.capacity.resident_slots(), 0);
@@ -597,10 +785,10 @@ mod tests {
             .collect();
         let weight = admission.weight_for_args(true, &args);
         assert!((1..=10).contains(&weight));
-        let _lease = admission.acquire_resident(8).await.expect("lease");
+        let _lease = admission.acquire_resident(8, false).await.expect("lease");
         assert!(
             admission
-                .acquire_weighted(weight, false, 2, AdmissionPriority::Normal, None)
+                .acquire_weighted(weight, false, 2, AdmissionPriority::Normal, None, false)
                 .await
                 .unwrap()
                 .units()

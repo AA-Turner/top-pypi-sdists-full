@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: python-sat
-Version: 1.9.dev27
+Version: 1.9.dev28
 Summary: A Python library for prototyping with SAT oracles
 Home-page: https://github.com/pysathq/pysat
 Author: Alexey Ignatiev, Joao Marques-Silva, Antonio Morgado
@@ -16,9 +16,9 @@ Requires-Dist: pyapproxmc>=4.1.8; extra == "approxmc"
 Provides-Extra: cryptosat
 Requires-Dist: pycryptosat>=5.11.18; extra == "cryptosat"
 Provides-Extra: pb
-Requires-Dist: pindakaas>=0.6.1; extra == "pb"
+Requires-Dist: pindakaas>=0.7.0; extra == "pb"
 Provides-Extra: pblib
-Requires-Dist: pindakaas>=0.6.1; extra == "pblib"
+Requires-Dist: pindakaas>=0.7.0; extra == "pblib"
 Provides-Extra: unigen
 Requires-Dist: pyunigen>=4.1.20; extra == "unigen"
 Dynamic: author

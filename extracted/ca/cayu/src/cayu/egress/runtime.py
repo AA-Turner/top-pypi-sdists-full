@@ -47,6 +47,7 @@ from cayu._validation import (
     copy_json_value,
     require_clean_nonblank,
 )
+from cayu._work_areas import WorkArea
 from cayu._workspace_mutation import detached_workspace_mutation_process_signal
 from cayu.artifacts import ArtifactStore
 from cayu.egress import (
@@ -110,7 +111,7 @@ from cayu.egress.credential_kinds import (
 from cayu.egress.destinations import validate_approved_destinations
 from cayu.egress.grants import _normalize_credential_destinations
 from cayu.egress.transitions import (
-    _EGRESS_AUTHORITY_PARKED_OUTCOME,
+    _EGRESS_AUTHORITY_PARKED_OUTCOMES,
     EgressAuthorityAdoptionHandler,
     EgressAuthorityAdoptionResult,
     EgressAuthorityTransitionConflict,
@@ -1650,6 +1651,10 @@ class VirtualEgressEnvironmentFactory(EnvironmentFactory):
                 )
             if allocation is not None:
                 if allocation.state is EnvironmentAllocationState.DISPATCHED:
+                    identity = adapter_reconnect_metadata or {}
+                    allocation.name_resource(
+                        resource_id=identity.get("container_id") or identity.get("microvm_id")
+                    )
                     await allocation.acknowledge(reconnect_metadata)
                 elif allocation.acknowledged_reconnect_metadata != reconnect_metadata:
                     raise RuntimeError(
@@ -2511,6 +2516,9 @@ class _EgressManagedRunner(Runner):
     @property
     def resource_key(self) -> tuple[object, ...] | None:
         return self._runner.resource_key
+
+    def _work_areas(self) -> tuple[WorkArea, ...]:
+        return self._runner._work_areas()
 
     @property
     def max_exec_output_bytes(self) -> int | None:  # type: ignore[override]
@@ -4131,7 +4139,7 @@ class _EgressManagedRunner(Runner):
     ) -> None:
         if type(require_workspace_mutations_quiescent) is not bool:
             raise TypeError("Managed runner quiescence requirement must be a bool.")
-        if outcome == _EGRESS_AUTHORITY_PARKED_OUTCOME:
+        if outcome in _EGRESS_AUTHORITY_PARKED_OUTCOMES:
             if not require_workspace_mutations_quiescent:
                 raise RuntimeError(
                     "Egress authority parking requires workspace mutation quiescence."
@@ -5630,7 +5638,7 @@ class _EgressTeardownBinding(WorkspaceBinding):
         inner_error: BaseException | None = None
         revoke_cancelled = False
         dispatch_cancellation: asyncio.CancelledError | None = None
-        parking_requested = outcome == _EGRESS_AUTHORITY_PARKED_OUTCOME
+        parking_requested = outcome in _EGRESS_AUTHORITY_PARKED_OUTCOMES
         requires_mutation_quiescence = self._inner._requires_mutation_quiescence(bound)
         runner_bound_target = isinstance(
             bound.workspace, RunnerBoundWorkspace
@@ -5950,11 +5958,20 @@ class _EgressTeardownBinding(WorkspaceBinding):
         self._inner._defer_finalize_release(bound)
         self._defer_inner_release = True
 
+    def _source_publisher(self) -> WorkspaceBinding:
+        return self._inner._source_publisher()
+
     def _requires_mutation_quiescence(self, bound: BoundWorkspace) -> bool:
         return self._inner._requires_mutation_quiescence(bound)
 
     def _completion_requires_successful_finalization(self, bound: BoundWorkspace) -> bool:
         return self._inner._completion_requires_successful_finalization(bound)
+
+    def _recovers_completion_finalization(self, bound: BoundWorkspace) -> bool:
+        return (
+            self._runner._adapter.supports_reconnect
+            and self._inner._recovers_completion_finalization(bound)
+        )
 
     def _completion_finalization_recovery_state(
         self,
@@ -6038,7 +6055,7 @@ class _EgressTeardownBinding(WorkspaceBinding):
                 workspace_owner_key=workspace_owner_key,
             )
 
-        if outcome == _EGRESS_AUTHORITY_PARKED_OUTCOME:
+        if outcome in _EGRESS_AUTHORITY_PARKED_OUTCOMES:
             # Parking transfers the exact live allocation to the adoption
             # registry.  Keep caller cancellation owned while that transfer
             # crosses the nested runner-finalization task; re-raising it here

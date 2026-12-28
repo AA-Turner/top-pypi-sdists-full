@@ -1120,7 +1120,9 @@ class TracesClient:
         """Update the scenario built from a trace and return the saved scenario.
 
         ``name``, ``description``, ``trigger``, and ``data`` each replace the
-        saved value whole, and leaving one out keeps it. ``append_data`` adds
+        saved value whole, and leaving one out keeps it. ``name`` and
+        ``description`` say only the situation the run starts in, never what
+        the agent did or should do. ``append_data`` adds
         history entries and missing items after the saved ones. Passing both
         ``data`` and ``append_data`` raises ``ValueError``.
 

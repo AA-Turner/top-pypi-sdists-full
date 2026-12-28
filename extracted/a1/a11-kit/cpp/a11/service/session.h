@@ -34,6 +34,7 @@
 #define A11_SERVICE_SESSION_H_
 
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -42,6 +43,8 @@
 #include <utility>
 #include <vector>
 
+#include <absl/base/nullability.h>
+#include <absl/container/inlined_vector.h>
 #include <absl/status/status.h>
 #include <absl/status/statusor.h>
 #include <absl/time/time.h>
@@ -421,6 +424,8 @@ class Session : public std::enable_shared_from_this<Session>,
   };
   struct State;
   struct StreamState;
+  struct DispatchFailure;
+  struct PiggybackIndex;
 
   Session(std::string session_id, OnSessionStreamMessage on_stream_message,
           OnSessionStreamDone on_stream_done, data::ByteMap headers,
@@ -443,7 +448,30 @@ class Session : public std::enable_shared_from_this<Session>,
 
   absl::Status TrackAction(const std::shared_ptr<actions::Action>& action);
   void UntrackAction(const std::shared_ptr<actions::Action>& action);
+  void UntrackActionAndExpectRetiredStatus(
+      const std::shared_ptr<actions::Action>& action);
+  [[nodiscard]] bool HasCustomActionIds() const;
+  void MarkCustomActionId();
   std::shared_ptr<actions::ActionLimiter> GetActionLimiter(bool nested) const;
+  [[nodiscard]] size_t MaxSingleMessageSize() const;
+
+  a11::Future<std::uint32_t> DispatchNodeFragmentValidated(
+      data::NodeFragment fragment,
+      const std::shared_ptr<nodes::NodeMap>& cached_node_map = nullptr);
+  absl::Status DispatchActionMessageValidated(
+      data::ActionMessage message,
+      std::shared_ptr<net::WireStream> origin_stream,
+      const std::shared_ptr<nodes::NodeMap>& cached_node_map = nullptr,
+      std::vector<data::NodeFragment>* absl_nullable piggybacked_fragments =
+          nullptr,
+      absl::InlinedVector<std::uint8_t, 8>* absl_nullable dispatched_flags =
+          nullptr,
+      std::vector<DispatchFailure>* absl_nullable pre_dispatch_failures =
+          nullptr,
+      const PiggybackIndex* absl_nullable piggybacked_index = nullptr);
+  absl::Status DispatchWireMessageImpl(
+      data::WireMessage message,
+      std::shared_ptr<net::WireStream> origin_stream);
 
   friend class actions::Action;
 };

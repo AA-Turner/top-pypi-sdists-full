@@ -87,6 +87,8 @@ from .type_defs import (
     GetAssociationOutputTypeDef,
     GetBacklogTaskRequestTypeDef,
     GetBacklogTaskResponseTypeDef,
+    GetChatRequestTypeDef,
+    GetChatResponseTypeDef,
     GetOperatorAppInputTypeDef,
     GetOperatorAppOutputTypeDef,
     GetRecommendationRequestTypeDef,
@@ -148,6 +150,8 @@ from .type_defs import (
     UpdateAssociationOutputTypeDef,
     UpdateBacklogTaskRequestTypeDef,
     UpdateBacklogTaskResponseTypeDef,
+    UpdateChatRequestTypeDef,
+    UpdateChatResponseTypeDef,
     UpdateGoalRequestTypeDef,
     UpdateGoalResponseTypeDef,
     UpdateOperatorAppIdpConfigInputTypeDef,
@@ -456,6 +460,15 @@ class DevOpsAgentServiceClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/devops-agent/client/get_backlog_task.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_devops_agent/client/#get_backlog_task)
+        """
+
+    async def get_chat(self, **kwargs: Unpack[GetChatRequestTypeDef]) -> GetChatResponseTypeDef:
+        """
+        Retrieves the details of a chat execution, including its execution ID, summary,
+        timestamps, and archive status.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/devops-agent/client/get_chat.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_devops_agent/client/#get_chat)
         """
 
     async def get_operator_app(
@@ -773,6 +786,16 @@ class DevOpsAgentServiceClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/devops-agent/client/update_backlog_task.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_devops_agent/client/#update_backlog_task)
+        """
+
+    async def update_chat(
+        self, **kwargs: Unpack[UpdateChatRequestTypeDef]
+    ) -> UpdateChatResponseTypeDef:
+        """
+        Updates a chat execution.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/devops-agent/client/update_chat.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_devops_agent/client/#update_chat)
         """
 
     async def update_goal(

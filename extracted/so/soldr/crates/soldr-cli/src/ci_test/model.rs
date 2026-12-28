@@ -13,27 +13,14 @@ use serde::Serialize;
 // is measured from CPUs and available memory instead of frozen at one, so the
 // same `resource_limits.nextest_test_threads` value can now differ by host and
 // the plan carries the measurements it came from.
-pub(crate) const PLAN_SCHEMA_VERSION: u32 = 5;
+pub(crate) const PLAN_SCHEMA_VERSION: u32 = 6;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum OutputFormat {
-    Human,
-    Json,
-}
-
-impl OutputFormat {
-    pub(crate) fn parse(value: &str) -> Option<Self> {
-        match value {
-            "human" | "text" => Some(Self::Human),
-            "json" => Some(Self::Json),
-            _ => None,
-        }
-    }
-}
+pub(crate) use crate::core::OutputFormat;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Scope {
     pub(crate) packages: Vec<String>,
+    pub(crate) exclude: Vec<String>,
     pub(crate) features: Vec<String>,
     pub(crate) all_features: bool,
     pub(crate) no_default_features: bool,
@@ -50,6 +37,9 @@ impl Scope {
         let mut args = Vec::new();
         for package in &self.packages {
             args.extend(["--package".into(), package.clone()]);
+        }
+        for package in &self.exclude {
+            args.extend(["--exclude".into(), package.clone()]);
         }
         if !self.features.is_empty() {
             args.extend(["--features".into(), self.features.join(",")]);
@@ -91,6 +81,7 @@ pub(crate) struct Invocation {
     pub(crate) scope: Scope,
     pub(crate) requested_target: Option<String>,
     pub(crate) no_run: bool,
+    pub(crate) skip_attested_lint: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -99,9 +90,10 @@ pub(crate) struct CiTestPlan {
     pub(crate) command: &'static str,
     pub(crate) workspace_root: String,
     pub(crate) workspace_metadata: WorkspaceMetadata,
-    pub(crate) host_triple: String,
-    pub(crate) target_triple: String,
+    pub(crate) host_triple: crate::core::TargetSpec,
+    pub(crate) target_triple: crate::core::TargetSpec,
     pub(crate) no_run: bool,
+    pub(crate) skip_attested_lint: bool,
     pub(crate) archive_file: Option<String>,
     pub(crate) scope: PlanScope,
     pub(crate) domains: Vec<CompileDomain>,
@@ -124,15 +116,17 @@ pub(crate) struct CiTestPlan {
     pub(crate) test_target_count: u64,
     pub(crate) test_target_warn_threshold: u64,
     pub(crate) dylint_target_trees: DylintTargetTrees,
-    /// Counts are intentionally present before Phase 6 enforces them. Cargo
-    /// remains freshness authority, so explain mode cannot invent outcomes.
+    /// Planned compiler execution groups by compile domain. Cargo remains the
+    /// freshness authority, so explain mode cannot invent outcomes.
     pub(crate) compiler_execution_groups: Vec<CompilerExecutionGroup>,
     pub(crate) observability: Observability,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Default, Serialize)]
 pub(crate) struct PlanScope {
     pub(crate) packages: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) exclude: Vec<String>,
     pub(crate) features: Vec<String>,
     pub(crate) all_features: bool,
     pub(crate) no_default_features: bool,
@@ -162,7 +156,7 @@ pub(crate) struct CompileDomain {
     pub(crate) compiler_release: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) compiler_commit: Option<String>,
-    pub(crate) target_triple: String,
+    pub(crate) target_triple: crate::core::TargetSpec,
     pub(crate) target_directory: String,
     pub(crate) profile: &'static str,
     pub(crate) rustflags: Option<String>,
@@ -174,7 +168,7 @@ pub(crate) struct CompileDomain {
 pub(crate) struct Stage {
     pub(crate) name: String,
     pub(crate) domain: &'static str,
-    pub(crate) kind: &'static str,
+    pub(crate) kind: crate::core::CiTestStage,
     pub(crate) command: Vec<String>,
     pub(crate) working_directory: String,
     pub(crate) depends_on: Vec<String>,

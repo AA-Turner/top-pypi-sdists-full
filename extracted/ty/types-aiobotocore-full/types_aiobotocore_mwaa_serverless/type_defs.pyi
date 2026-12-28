@@ -23,6 +23,8 @@ from typing import Any, Union
 
 from .literals import (
     EncryptionTypeType,
+    IdentityContextStatusValueType,
+    OnBehalfOfIdentityType,
     RunTypeType,
     TaskInstanceStatusType,
     WorkflowRunStatusType,
@@ -36,18 +38,24 @@ else:
 
 __all__ = (
     "CodeTypeDef",
+    "CreateAirflowUiUrlRequestTypeDef",
+    "CreateAirflowUiUrlResponseTypeDef",
     "CreateWorkflowRequestTypeDef",
     "CreateWorkflowResponseTypeDef",
     "DefinitionS3LocationTypeDef",
     "DeleteWorkflowRequestTypeDef",
     "DeleteWorkflowResponseTypeDef",
     "EncryptionConfigurationTypeDef",
+    "EnvironmentOutputTypeDef",
+    "EnvironmentTypeDef",
+    "EnvironmentUnionTypeDef",
     "GetTaskInstanceRequestTypeDef",
     "GetTaskInstanceResponseTypeDef",
     "GetWorkflowRequestTypeDef",
     "GetWorkflowResponseTypeDef",
     "GetWorkflowRunRequestTypeDef",
     "GetWorkflowRunResponseTypeDef",
+    "IdentityContextStatusTypeDef",
     "ListTagsForResourceRequestTypeDef",
     "ListTagsForResourceResponseTypeDef",
     "ListTaskInstancesRequestPaginateTypeDef",
@@ -66,6 +74,7 @@ __all__ = (
     "NetworkConfigurationOutputTypeDef",
     "NetworkConfigurationTypeDef",
     "NetworkConfigurationUnionTypeDef",
+    "OnBehalfOfDetailsTypeDef",
     "PaginatorConfigTypeDef",
     "ResponseMetadataTypeDef",
     "RunDetailSummaryTypeDef",
@@ -91,6 +100,17 @@ class S3LocationTypeDef(TypedDict):
     ObjectKey: str
     VersionId: NotRequired[str]
 
+class CreateAirflowUiUrlRequestTypeDef(TypedDict):
+    ExpiresInSeconds: NotRequired[int]
+    SessionDurationInSeconds: NotRequired[int]
+
+class ResponseMetadataTypeDef(TypedDict):
+    RequestId: str
+    HTTPStatusCode: int
+    HTTPHeaders: dict[str, str]
+    RetryAttempts: int
+    HostId: NotRequired[str]
+
 class DefinitionS3LocationTypeDef(TypedDict):
     Bucket: str
     ObjectKey: str
@@ -107,16 +127,15 @@ EncryptionConfigurationTypeDef = TypedDict(
 class LoggingConfigurationTypeDef(TypedDict):
     LogGroupName: str
 
-class ResponseMetadataTypeDef(TypedDict):
-    RequestId: str
-    HTTPStatusCode: int
-    HTTPHeaders: dict[str, str]
-    RetryAttempts: int
-    HostId: NotRequired[str]
-
 class DeleteWorkflowRequestTypeDef(TypedDict):
     WorkflowArn: str
     WorkflowVersion: NotRequired[str]
+
+class EnvironmentOutputTypeDef(TypedDict):
+    Variables: NotRequired[dict[str, str]]
+
+class EnvironmentTypeDef(TypedDict):
+    Variables: NotRequired[Mapping[str, str]]
 
 class GetTaskInstanceRequestTypeDef(TypedDict):
     WorkflowArn: str
@@ -127,9 +146,17 @@ class GetWorkflowRequestTypeDef(TypedDict):
     WorkflowArn: str
     WorkflowVersion: NotRequired[str]
 
+class IdentityContextStatusTypeDef(TypedDict):
+    Status: NotRequired[IdentityContextStatusValueType]
+    Reason: NotRequired[str]
+    ExpiresAt: NotRequired[datetime]
+
 class NetworkConfigurationOutputTypeDef(TypedDict):
     SecurityGroupIds: NotRequired[list[str]]
     SubnetIds: NotRequired[list[str]]
+
+class OnBehalfOfDetailsTypeDef(TypedDict):
+    Subject: NotRequired[str]
 
 class ScheduleConfigurationTypeDef(TypedDict):
     CronExpression: NotRequired[str]
@@ -231,6 +258,13 @@ class UntagResourceRequestTypeDef(TypedDict):
 class CodeTypeDef(TypedDict):
     S3Location: NotRequired[S3LocationTypeDef]
 
+class CreateAirflowUiUrlResponseTypeDef(TypedDict):
+    AuthorizedUrl: str
+    SessionId: str
+    UrlExpiresAt: datetime
+    SessionExpiresAt: datetime
+    ResponseMetadata: ResponseMetadataTypeDef
+
 class CreateWorkflowResponseTypeDef(TypedDict):
     WorkflowArn: str
     CreatedAt: datetime
@@ -288,6 +322,8 @@ class UpdateWorkflowResponseTypeDef(TypedDict):
     Warnings: list[str]
     ResponseMetadata: ResponseMetadataTypeDef
 
+EnvironmentUnionTypeDef = Union[EnvironmentTypeDef, EnvironmentOutputTypeDef]
+
 class WorkflowVersionSummaryTypeDef(TypedDict):
     WorkflowVersion: str
     WorkflowArn: str
@@ -305,6 +341,7 @@ class GetWorkflowRunResponseTypeDef(TypedDict):
     RunType: RunTypeType
     OverrideParameters: dict[str, dict[str, Any]]
     RunDetail: WorkflowRunDetailTypeDef
+    OnBehalfOf: OnBehalfOfDetailsTypeDef
     ResponseMetadata: ResponseMetadataTypeDef
 
 class ListTaskInstancesRequestPaginateTypeDef(TypedDict):
@@ -362,8 +399,11 @@ class GetWorkflowResponseTypeDef(TypedDict):
     ScheduleConfiguration: ScheduleConfigurationTypeDef
     RoleArn: str
     NetworkConfiguration: NetworkConfigurationOutputTypeDef
+    Environment: EnvironmentOutputTypeDef
     TriggerMode: str
     WorkflowDefinition: str
+    OnBehalfOf: OnBehalfOfDetailsTypeDef
+    IdentityContextStatus: IdentityContextStatusTypeDef
     ResponseMetadata: ResponseMetadataTypeDef
 
 class ListWorkflowVersionsResponseTypeDef(TypedDict):
@@ -382,8 +422,10 @@ class CreateWorkflowRequestTypeDef(TypedDict):
     LoggingConfiguration: NotRequired[LoggingConfigurationTypeDef]
     EngineVersion: NotRequired[int]
     NetworkConfiguration: NotRequired[NetworkConfigurationUnionTypeDef]
+    Environment: NotRequired[EnvironmentUnionTypeDef]
     Tags: NotRequired[Mapping[str, str]]
     TriggerMode: NotRequired[str]
+    OnBehalfOf: NotRequired[OnBehalfOfIdentityType]
 
 class UpdateWorkflowRequestTypeDef(TypedDict):
     WorkflowArn: str
@@ -394,7 +436,9 @@ class UpdateWorkflowRequestTypeDef(TypedDict):
     LoggingConfiguration: NotRequired[LoggingConfigurationTypeDef]
     EngineVersion: NotRequired[int]
     NetworkConfiguration: NotRequired[NetworkConfigurationUnionTypeDef]
+    Environment: NotRequired[EnvironmentUnionTypeDef]
     TriggerMode: NotRequired[str]
+    OnBehalfOf: NotRequired[OnBehalfOfIdentityType]
 
 class ListWorkflowRunsResponseTypeDef(TypedDict):
     WorkflowRuns: list[WorkflowRunSummaryTypeDef]

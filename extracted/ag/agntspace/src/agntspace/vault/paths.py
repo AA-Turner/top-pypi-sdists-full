@@ -71,11 +71,16 @@ class VaultPaths:
     """Maps logical vault-relative paths to physical filesystem paths."""
 
     def __init__(self, root_dir: Path) -> None:
+        from agntspace.security.vault_privacy import PRIVATE_ROOT
+
         self.root_dir = root_dir
         self.internals_dir = root_dir / "agntspace"
 
         # Pairs: (logical_prefix, physical_base).
         self._prefix_map: list[tuple[str, Path]] = [
+            # Resolve for the dedicated reader only. Deliberately absent from
+            # all_content_roots and all_init_dirs: never create or auto-index it.
+            (PRIVATE_ROOT + "/", root_dir / PRIVATE_ROOT),
             ("knowledge/",  root_dir / "agntspace-knowledge"),
             ("journal/",    root_dir / "agntspace-journal"),
             ("inbox/",      root_dir / "agntspace-inbox"),

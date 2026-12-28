@@ -2,17 +2,27 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
 import inspect
+import json
 import logging
 from abc import ABC, abstractmethod
 from collections.abc import Awaitable, Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal
 from uuid import uuid4
 
-from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictInt,
+    TypeAdapter,
+    field_validator,
+)
 
 from cayu._task_wait import await_shielded_task_outcome
 from cayu._validation import (
@@ -43,6 +53,39 @@ class EventWatcherDeliveryStatus(StrEnum):
     PUBLICATION_FAILED = "publication_failed"
 
 
+# The one rule for progress: a delivery that ended so moved the watcher's cursor past its
+# event. Any other ending leaves the event to be delivered again.
+SETTLED_DELIVERY_STATUSES = frozenset(
+    {EventWatcherDeliveryStatus.SUCCEEDED, EventWatcherDeliveryStatus.DEAD_LETTERED}
+)
+
+
+class EventWatcherQuery(BaseModel):
+    """One query that a watcher is known by, and since when.
+
+    Two versions of an application that run side by side can give one watcher name
+    different queries, and storage retention goes by each.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True, hide_input_in_errors=True)
+
+    # As ``event_watcher_query_document`` writes it. A newer version may have written a
+    # filter that this one doesn't know, so it isn't an ``EventQuery`` here.
+    query: dict[str, Any]
+    registered_at: AwareDatetime
+    # Set when a person asked to forget it. It protects as before until they confirm with
+    # the mark, and a process that still uses the query registers it anew in the meantime.
+    forget_mark: str | None = None
+    forget_asked_at: AwareDatetime | None = None
+
+    @property
+    def query_id(self) -> str:
+        """A short name for the query, the same in every process."""
+
+        text = json.dumps(self.query, sort_keys=True, separators=(",", ":"))
+        return hashlib.sha256(text.encode()).hexdigest()[:12]
+
+
 class EventWatcherState(BaseModel):
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
 
@@ -58,6 +101,8 @@ class EventWatcherState(BaseModel):
     lease_expires_at: datetime | None = None
     last_error: str | None = None
     dead_lettered_count: StrictInt = Field(default=0, ge=0, le=MAX_DURABLE_JSON_INTEGER)
+    # What storage retention goes by. ``None`` when no query was registered.
+    queries: tuple[EventWatcherQuery, ...] | None = None
     updated_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
     @field_validator("watcher_name", "pending_event_id", "pending_claim_id", "last_error")
@@ -243,12 +288,82 @@ class EventWatcherRunResult(BaseModel):
         ]
 
 
+class EventWatcherIdleReason(StrEnum):
+    """Why ``run_event_watchers_until_idle`` stopped delivering to a watcher."""
+
+    # A read after the call's last delivery found no event for the watcher.
+    NOTHING_WAITING = "nothing_waiting"
+    # Another process, or another call in this one, is delivering to the watcher.
+    HELD_ELSEWHERE = "held_elsewhere"
+    # A delivery, the watcher or a store failed; ``error`` says what.
+    FAILED = "failed"
+    # Events that arrived during the call, such as ones a handler of this watcher
+    # appended, are left for the next call.
+    LATER_EVENTS = "later_events"
+    # ``stop`` was set or the application is closing; events may be waiting.
+    STOPPED = "stopped"
+
+
+class EventWatcherIdleResult(BaseModel):
+    """What ``run_event_watchers_until_idle`` did for one watcher and why it stopped."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, hide_input_in_errors=True)
+
+    watcher_name: str
+    reason: EventWatcherIdleReason
+    delivered: StrictInt = Field(default=0, ge=0)
+    dead_lettered: StrictInt = Field(default=0, ge=0)
+    error: str | None = None
+
+
 class EventWatcherStore(ABC):
     """Durable delivery state for event watchers."""
 
     @abstractmethod
     async def load_state(self, watcher_name: str) -> EventWatcherState:
         """Load watcher cursor and pending attempt state."""
+
+    async def register_watcher(self, watcher_name: str, query: EventQuery) -> None:
+        """Add what the watcher waits for, so storage retention keeps its events' sessions.
+
+        Runtime calls this before it reads events for a watcher whose ``load_state`` has no
+        entry in ``queries`` that covers this query. ``with_event_watcher_query`` returns
+        the entries to store. A new watcher starts at cursor 0; an existing one keeps its
+        cursor and pending event. A store that Cayu's retention doesn't read has nothing
+        to keep.
+        """
+        return None
+
+    async def list_watchers(self) -> list[EventWatcherState]:
+        """Return the state of every watcher the store knows, by name."""
+        raise NotImplementedError("This event watcher store doesn't list its watchers.")
+
+    async def forget_watcher(self, watcher_name: str) -> bool:
+        """Remove a watcher that no longer runs, with its cursor and dead letters.
+
+        Storage retention then stops keeping sessions for it. Returns False when the store
+        doesn't know it. Raises :class:`ValueError` while the watcher delivers an event. One
+        that runs afterwards, or still does, starts again from the first event.
+        """
+        raise NotImplementedError("This event watcher store doesn't forget watchers.")
+
+    async def forget_watcher_query(
+        self, watcher_name: str, query_id: str, *, confirm: str | None = None
+    ) -> EventWatcherQuery | None:
+        """Remove one of a watcher's queries (``EventWatcherQuery.query_id``), in two calls.
+
+        Several versions of an application can share one query. So the first call only marks
+        it and returns it with its ``forget_mark``: it still protects its events, and the next
+        pass of each process that uses it registers it again. Asking once more changes
+        nothing and returns the same mark. Once every version in use has had a pass that
+        began after the mark, wasn't stopped and reported no error, a call with that mark as
+        ``confirm`` removes what was marked and keeps what was registered since.
+
+        Returns ``None`` when the store doesn't know the query or the mark. Confirming raises
+        :class:`ValueError` while the watcher delivers an event, unless the query was
+        registered again: the pass that delivers may have begun before the mark.
+        """
+        raise NotImplementedError("This event watcher store doesn't forget a watcher's query.")
 
     @abstractmethod
     async def claim_event(
@@ -258,13 +373,47 @@ class EventWatcherStore(ABC):
         record: EventRecord,
         lease_seconds: float,
         max_attempts: int = 3,
+        read_after: int = 0,
+        releases: int | None = None,
     ) -> EventWatcherClaim | EventWatcherDelivery | None:
         """Claim one event for at-least-once processing.
 
         Returns ``None`` when another live claim owns the watcher or the cursor
         already passed the event. Returns a dead-letter delivery when reclaim
         exhausts the maximum; no handler may run for that result.
+
+        ``read_after`` is the cursor after which the caller read the event. A cursor that is
+        behind it belongs to a watcher that was forgotten since: it starts from the first
+        event, so the store returns ``None`` instead of skipping what comes before this one.
+
+        ``releases`` is the sequence of a later event that waits for a retry. The query
+        matches this one too, since it was changed, so the claim takes its place and the later
+        event comes again in its order, its attempts counted anew.
+
+        An event that already has a dead letter under this name isn't delivered again: the
+        cursor moves past it and the store returns ``None``.
         """
+
+    async def settle_pending_event(
+        self,
+        watcher_name: str,
+        *,
+        event_id: str,
+        event_sequence: int,
+        reason: EventWatcherSettleReason,
+        untouched_seconds: float = 0,
+        move_cursor: bool = False,
+    ) -> EventWatcherDelivery | None:
+        """Dead-letter a pending event that this watcher can't deliver any more.
+
+        Runtime calls this when the session store no longer has the event, or the watcher's
+        query no longer matches it. Later events then go on. The cursor stays, because a
+        changed query can match events before this one, unless ``move_cursor`` says that
+        there are none: then it moves to the event. ``None`` when a live claim holds the
+        event, when it is no longer the pending one, or when its state changed within
+        ``untouched_seconds``: a version with another query may still be retrying it.
+        """
+        raise NotImplementedError("This event watcher store can't settle a pending event.")
 
     async def renew_claim(
         self, claim: EventWatcherClaim, *, lease_seconds: float
@@ -369,6 +518,9 @@ def claim_event_watcher_transition(
     now: datetime,
     lease_seconds: float,
     max_attempts: int,
+    read_after: int = 0,
+    releases: int | None = None,
+    settled: bool = False,
 ) -> EventWatcherTransition:
     """Apply admission/exhaustion under the adapter's transaction and clock."""
 
@@ -376,45 +528,27 @@ def claim_event_watcher_transition(
     lease_seconds = require_positive_timedelta_seconds(
         lease_seconds, "lease_seconds", relative_to=now
     )
-    if state.cursor_sequence >= record.sequence:
+    if state.cursor_sequence < read_after or state.cursor_sequence >= record.sequence:
         return EventWatcherTransition(state, None)
-    if (
-        state.delivery_status is EventWatcherDeliveryStatus.LEASED
-        and state.lease_expires_at is not None
-        and state.lease_expires_at > now
-    ):
+    if _lease_is_live(state, now):
         return EventWatcherTransition(state, None)
+    waiting = state.pending_event_sequence
+    if settled and (waiting is None or record.sequence < waiting):
+        return EventWatcherTransition(
+            state.model_copy(update={"cursor_sequence": record.sequence}), None
+        )
     pending = state.pending_event_id is not None
+    if waiting is not None and waiting == releases and record.sequence < waiting:
+        pending = False
     if pending and (
         state.pending_event_id != record.event.id or state.pending_event_sequence != record.sequence
     ):
         raise EventWatcherLeaseLost("An earlier pending watcher event must settle first.")
     if pending and state.pending_attempt >= max_attempts:
-        exhausted = EventWatcherClaim(
-            watcher_name=state.watcher_name,
-            event_id=record.event.id,
-            event_sequence=record.sequence,
-            attempt=state.pending_attempt,
-            claim_id=state.pending_claim_id or str(uuid4()),
-            lease_expires_at=state.lease_expires_at or now,
-        )
-        error = "Event watcher attempt limit exhausted before durable handler acknowledgement."
-        updated = _terminal_watcher_state(
+        return _dead_letter_pending_transition(
             state,
-            exhausted,
-            status=EventWatcherDeliveryStatus.DEAD_LETTERED,
-            error=error,
             now=now,
-        )
-        return EventWatcherTransition(
-            updated,
-            _delivery_from_claim(
-                exhausted,
-                status=EventWatcherDeliveryStatus.DEAD_LETTERED,
-                cursor_sequence=updated.cursor_sequence,
-                error=error,
-            ),
-            _dead_letter_from_claim(exhausted, error=error, now=now),
+            error="Event watcher attempt limit exhausted before durable handler acknowledgement.",
         )
     claim = EventWatcherClaim(
         watcher_name=state.watcher_name,
@@ -438,6 +572,78 @@ def claim_event_watcher_transition(
             deep=True,
         ),
         claim,
+    )
+
+
+#: Why a pending event can't be delivered any more.
+EventWatcherSettleReason = Literal["deleted", "query changed"]
+_SETTLE_ERRORS: dict[EventWatcherSettleReason, str] = {
+    "deleted": "The event was deleted, with its session, before it was delivered.",
+    "query changed": "The watcher's query was changed and no longer matches this event.",
+}
+
+
+def settle_pending_event_transition(
+    state: EventWatcherState,
+    *,
+    event_id: str,
+    event_sequence: int,
+    reason: EventWatcherSettleReason,
+    untouched_seconds: float,
+    move_cursor: bool,
+    now: datetime,
+) -> EventWatcherTransition:
+    """Dead-letter a pending event without a delivery, under the adapter's transaction."""
+
+    if (
+        state.pending_event_id != event_id
+        or state.pending_event_sequence != event_sequence
+        or _lease_is_live(state, now)
+        or (untouched_seconds and state.updated_at + timedelta(seconds=untouched_seconds) > now)
+    ):
+        return EventWatcherTransition(state, None)
+    error = _SETTLE_ERRORS[reason]
+    if state.last_error is not None:
+        error = _clean_error(f"{error} The last attempt failed: {state.last_error}")
+    cursor = None if move_cursor else state.cursor_sequence
+    return _dead_letter_pending_transition(state, now=now, error=error, cursor=cursor)
+
+
+def _lease_is_live(state: EventWatcherState, now: datetime) -> bool:
+    return (
+        state.delivery_status is EventWatcherDeliveryStatus.LEASED
+        and state.lease_expires_at is not None
+        and state.lease_expires_at > now
+    )
+
+
+def _dead_letter_pending_transition(
+    state: EventWatcherState, *, now: datetime, error: str, cursor: int | None = None
+) -> EventWatcherTransition:
+    """Dead-letter the pending event without another delivery.
+
+    The cursor moves to the event, or to ``cursor`` when it is given.
+    """
+
+    assert state.pending_event_id is not None and state.pending_event_sequence is not None
+    claim = EventWatcherClaim(
+        watcher_name=state.watcher_name,
+        event_id=state.pending_event_id,
+        event_sequence=state.pending_event_sequence,
+        attempt=state.pending_attempt,
+        claim_id=state.pending_claim_id or str(uuid4()),
+        lease_expires_at=state.lease_expires_at or now,
+    )
+    status = EventWatcherDeliveryStatus.DEAD_LETTERED
+    updated = _terminal_watcher_state(
+        state, claim, status=status, error=error, now=now, cursor=cursor
+    )
+    return EventWatcherTransition(
+        updated,
+        _delivery_from_claim(
+            claim, status=status, cursor_sequence=updated.cursor_sequence, error=error
+        ),
+        _dead_letter_from_claim(claim, error=error, now=now),
     )
 
 
@@ -502,10 +708,11 @@ def _terminal_watcher_state(
     status: EventWatcherDeliveryStatus,
     error: str | None,
     now: datetime,
+    cursor: int | None = None,
 ) -> EventWatcherState:
     return state.model_copy(
         update={
-            "cursor_sequence": claim.event_sequence,
+            "cursor_sequence": claim.event_sequence if cursor is None else cursor,
             "pending_event_id": None,
             "pending_event_sequence": None,
             "pending_attempt": 0,
@@ -539,6 +746,48 @@ class InMemoryEventWatcherStore(EventWatcherStore):
                 return EventWatcherState(watcher_name=watcher_name)
             return state.model_copy(deep=True)
 
+    async def register_watcher(self, watcher_name: str, query: EventQuery) -> None:
+        watcher_name = require_clean_nonblank(watcher_name, "watcher_name")
+        async with self._lock:
+            now = self._clock()
+            state = self._states.get(watcher_name) or EventWatcherState(
+                watcher_name=watcher_name, updated_at=now
+            )
+            queries = with_event_watcher_query(state.queries, query, now=now)
+            if queries is not None:
+                self._states[watcher_name] = state.model_copy(update={"queries": queries})
+
+    async def list_watchers(self) -> list[EventWatcherState]:
+        async with self._lock:
+            return [state.model_copy(deep=True) for _, state in sorted(self._states.items())]
+
+    async def forget_watcher(self, watcher_name: str) -> bool:
+        watcher_name = require_clean_nonblank(watcher_name, "watcher_name")
+        async with self._lock:
+            state = self._states.get(watcher_name)
+            if state is None:
+                return False
+            refuse_to_forget_a_delivery(state, now=self._clock())
+            del self._states[watcher_name]
+            self._dead_letters.pop(watcher_name, None)
+            for key in [key for key in self._settlements if key[0] == watcher_name]:
+                del self._settlements[key]
+            return True
+
+    async def forget_watcher_query(
+        self, watcher_name: str, query_id: str, *, confirm: str | None = None
+    ) -> EventWatcherQuery | None:
+        watcher_name = require_clean_nonblank(watcher_name, "watcher_name")
+        async with self._lock:
+            state = self._states.get(watcher_name)
+            if state is None:
+                return None
+            found = forget_event_watcher_query(state, query_id, confirm=confirm, now=self._clock())
+            if found is None:
+                return None
+            self._states[watcher_name] = state.model_copy(update={"queries": found[0]})
+            return found[1]
+
     async def claim_event(
         self,
         *,
@@ -546,29 +795,76 @@ class InMemoryEventWatcherStore(EventWatcherStore):
         record: EventRecord,
         lease_seconds: float,
         max_attempts: int = 3,
+        read_after: int = 0,
+        releases: int | None = None,
     ) -> EventWatcherClaim | EventWatcherDelivery | None:
         watcher_name = require_clean_nonblank(watcher_name, "watcher_name")
         record = copy_event_watcher_record(record)
         max_attempts = _validate_max_attempts(max_attempts)
-        async with self._lock:
-            now = self._clock()
-            state = self._states.get(watcher_name)
-            if state is None:
-                state = EventWatcherState(watcher_name=watcher_name, updated_at=now)
-            now = max(now, state.updated_at)
-            transition = claim_event_watcher_transition(
+        transition = await self._transition(
+            watcher_name,
+            lambda state, now, settled: claim_event_watcher_transition(
                 state,
                 record,
                 now=now,
                 lease_seconds=lease_seconds,
                 max_attempts=max_attempts,
-            )
+                read_after=read_after,
+                releases=releases,
+                settled=settled,
+            ),
+            sequence=record.sequence,
+        )
+        return transition.outcome
+
+    async def settle_pending_event(
+        self,
+        watcher_name: str,
+        *,
+        event_id: str,
+        event_sequence: int,
+        reason: EventWatcherSettleReason,
+        untouched_seconds: float = 0,
+        move_cursor: bool = False,
+    ) -> EventWatcherDelivery | None:
+        watcher_name = require_clean_nonblank(watcher_name, "watcher_name")
+        transition = await self._transition(
+            watcher_name,
+            lambda state, now, _settled: settle_pending_event_transition(
+                state,
+                event_id=event_id,
+                event_sequence=event_sequence,
+                reason=reason,
+                untouched_seconds=untouched_seconds,
+                move_cursor=move_cursor,
+                now=now,
+            ),
+        )
+        assert not isinstance(transition.outcome, EventWatcherClaim)
+        return transition.outcome
+
+    async def _transition(
+        self,
+        watcher_name: str,
+        step: Callable[[EventWatcherState, datetime, bool], EventWatcherTransition],
+        *,
+        sequence: int | None = None,
+    ) -> EventWatcherTransition:
+        """Apply ``step``. It is told whether the event ``sequence`` has a dead letter, which
+        is looked up only when the watcher ever had one."""
+
+        async with self._lock:
+            now = self._clock()
+            state = self._states.get(watcher_name)
+            if state is None:
+                state = EventWatcherState(watcher_name=watcher_name, updated_at=now)
+            settled = sequence in self._dead_letters.get(watcher_name, {})
+            transition = step(state, max(now, state.updated_at), settled)
             self._states[watcher_name] = transition.state
-            if transition.dead_letter is not None:
-                self._dead_letters.setdefault(watcher_name, {})[record.sequence] = (
-                    transition.dead_letter
-                )
-            return transition.outcome
+            letter = transition.dead_letter
+            if letter is not None:
+                self._dead_letters.setdefault(watcher_name, {})[letter.event_sequence] = letter
+            return transition
 
     async def renew_claim(
         self, claim: EventWatcherClaim, *, lease_seconds: float
@@ -718,6 +1014,131 @@ def event_query_after_cursor(
             "order_by": EventOrder.SEQUENCE_ASC,
         },
     )
+
+
+def event_watcher_query_document(query: EventQuery) -> dict[str, Any]:
+    """What the watcher waits for, in one spelling. How it reads a page isn't part of it."""
+
+    return copy_event_query(query).model_dump(
+        mode="json", exclude_defaults=True, exclude={"limit", "order_by"}
+    )
+
+
+def event_watcher_query(known: EventWatcherQuery) -> EventQuery | None:
+    """A registered query, or ``None`` for one with a filter that only a newer version knows."""
+
+    try:
+        return EventQuery.model_validate_json(json.dumps(known.query))
+    except ValueError:
+        return None
+
+
+def with_event_watcher_query(
+    queries: tuple[EventWatcherQuery, ...] | None, query: EventQuery, *, now: datetime
+) -> tuple[EventWatcherQuery, ...] | None:
+    """The queries with this one added, or ``None`` when one of them covers it already.
+
+    Queries that differ only in how far back or ahead they look become one that looks as
+    far as both. Otherwise a watcher whose ``since`` is the time its process started would
+    add one with every start.
+    """
+    document = event_watcher_query_document(query)
+    filters, window = _split_window(document)
+    others: list[EventWatcherQuery] = []
+    for known in queries or ():
+        known_filters, known_window = _split_window(known.query)
+        # One that a person asked to forget will go, so it covers nothing.
+        if known_filters != filters or known.forget_mark is not None:
+            others.append(known)
+            continue
+        both = _widest_window(known_window, window)
+        if both == known_window:
+            return None
+        window = both
+    return (*others, EventWatcherQuery(query={**filters, **window}, registered_at=now))
+
+
+def forget_event_watcher_query(
+    state: EventWatcherState, query_id: str, *, confirm: str | None, now: datetime
+) -> tuple[tuple[EventWatcherQuery, ...], EventWatcherQuery] | None:
+    """The queries with this one marked to go, or without it when ``confirm`` is its mark,
+    and the query itself. ``None`` when it, or that mark, isn't there.
+
+    Versions of an application can share one entry, and which of them still run isn't
+    known. Once it is marked, the next pass of each that does registers its query again,
+    so removing the marked one takes nothing from them.
+    """
+    known = state.queries or ()
+    marked = next((q for q in known if q.query_id == query_id and q.forget_mark), None)
+    if confirm is None:
+        if marked is not None:  # Asked before: the same mark, however often it is asked.
+            return known, marked
+        named = next((q for q in known if q.query_id == query_id), None)
+        if named is None:
+            return None
+        asked = named.model_copy(update={"forget_mark": uuid4().hex[:12], "forget_asked_at": now})
+        return tuple(asked if q is named else q for q in known), asked
+    if marked is None or marked.forget_mark != confirm:
+        return None
+    if not any(q.forget_mark is None and _covers(q.query, marked.query) for q in known):
+        # The pass that delivers may have begun before the mark, and registers after it.
+        refuse_to_forget_a_delivery(state, now=now)
+    return tuple(q for q in known if q is not marked), marked
+
+
+def refuse_to_forget_a_delivery(state: EventWatcherState, *, now: datetime) -> None:
+    if (
+        state.delivery_status is EventWatcherDeliveryStatus.LEASED
+        and state.lease_expires_at is not None
+        and state.lease_expires_at > now
+    ):
+        raise ValueError(
+            f"Event watcher {state.watcher_name!r} is delivering an event. Stop the process "
+            "that runs it first."
+        )
+
+
+_WINDOW_STARTS = frozenset({"since"})
+_WINDOW_ENDS = frozenset({"until", "before_sequence"})
+
+
+def _split_window(document: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+    window = _WINDOW_STARTS | _WINDOW_ENDS
+    return (
+        {name: value for name, value in document.items() if name not in window},
+        {name: value for name, value in document.items() if name in window},
+    )
+
+
+def _covers(known: dict[str, Any], query: dict[str, Any]) -> bool:
+    known_filters, known_window = _split_window(known)
+    filters, window = _split_window(query)
+    return known_filters == filters and _widest_window(known_window, window) == known_window
+
+
+def _widest_window(one: dict[str, Any], other: dict[str, Any]) -> dict[str, Any]:
+    # A bound that one of them doesn't have is open.
+    def at(name: str) -> Callable[[dict[str, Any]], Any]:
+        if name == "before_sequence":
+            return lambda window: window[name]
+        return lambda window: datetime.fromisoformat(window[name])
+
+    return {
+        name: (min if name in _WINDOW_STARTS else max)((one, other), key=at(name))[name]
+        for name in one
+        if name in other
+    }
+
+
+def dump_event_watcher_queries(queries: tuple[EventWatcherQuery, ...]) -> str:
+    return _EVENT_WATCHER_QUERIES.dump_json(queries, exclude_none=True).decode()
+
+
+def load_event_watcher_queries(stored: str | None) -> tuple[EventWatcherQuery, ...] | None:
+    return None if stored is None else _EVENT_WATCHER_QUERIES.validate_json(stored)
+
+
+_EVENT_WATCHER_QUERIES = TypeAdapter(tuple[EventWatcherQuery, ...])
 
 
 def copy_event_watcher_record(record: EventRecord) -> EventRecord:
@@ -871,9 +1292,40 @@ def _clean_error(value: str) -> str:
 
 
 _WATCHER_LOOP_LOGGER = logging.getLogger("cayu.observability.watchers")
-_PROGRESS_STATUSES = frozenset(
-    {EventWatcherDeliveryStatus.SUCCEEDED, EventWatcherDeliveryStatus.DEAD_LETTERED}
-)
+
+
+async def _run_watcher_pass(
+    app: CayuApp, watcher: EventWatcher, *, limit: int
+) -> EventWatcherRunResult:
+    """Run one watcher's batch and log what went wrong; only a sealed application raises."""
+    from cayu.runtime.application_lifecycle import ApplicationAdmissionsSealed
+
+    try:
+        [result] = await app.run_event_watchers([watcher], limit=limit)
+    except ApplicationAdmissionsSealed:
+        raise
+    except Exception as exc:
+        return _failed_watcher_pass(watcher, exc)
+    if result.error is not None:
+        _WATCHER_LOOP_LOGGER.warning(
+            "Event watcher %s did not run: %s", result.watcher_name, result.error
+        )
+    for delivery in result.deliveries:
+        if delivery.status not in SETTLED_DELIVERY_STATUSES and delivery.error is not None:
+            _WATCHER_LOOP_LOGGER.warning(
+                "Event watcher %s delivery %s: %s",
+                result.watcher_name,
+                delivery.status.value,
+                delivery.error,
+            )
+    return result
+
+
+def _failed_watcher_pass(watcher: EventWatcher, exc: Exception) -> EventWatcherRunResult:
+    # The type alone: an arbitrary store message may carry secrets.
+    error = type(exc).__name__
+    _WATCHER_LOOP_LOGGER.warning("Event watcher %s pass failed: %s", watcher.name, error)
+    return EventWatcherRunResult(watcher_name=watcher.name, error=error)
 
 
 async def serve_event_watchers(
@@ -921,36 +1373,154 @@ async def serve_event_watchers(
             if resting_until.get(watcher.name, 0.0) > loop.time():
                 continue
             try:
-                [result] = await app.run_event_watchers([watcher], limit=limit)
+                result = await _run_watcher_pass(app, watcher, limit=limit)
             except ApplicationAdmissionsSealed:
                 return
-            except Exception as exc:
-                # The type alone: an arbitrary store message may carry secrets.
-                _WATCHER_LOOP_LOGGER.warning(
-                    "Event watcher %s pass failed: %s", watcher.name, type(exc).__name__
-                )
-                resting_until[watcher.name] = loop.time() + interval
-                continue
             failed = result.error is not None or result.blocked_by_active_lease
-            if result.error is not None:
-                _WATCHER_LOOP_LOGGER.warning(
-                    "Event watcher %s did not run: %s", result.watcher_name, result.error
-                )
             for delivery in result.deliveries:
-                if delivery.status in _PROGRESS_STATUSES:
+                if delivery.status in SETTLED_DELIVERY_STATUSES:
                     progressed = True
-                    continue
-                failed = True
-                if delivery.error is not None:
-                    _WATCHER_LOOP_LOGGER.warning(
-                        "Event watcher %s delivery %s: %s",
-                        result.watcher_name,
-                        delivery.status.value,
-                        delivery.error,
-                    )
+                else:
+                    failed = True
             if failed:
                 resting_until[watcher.name] = loop.time() + interval
         if progressed:
             continue
         with contextlib.suppress(TimeoutError):
             await asyncio.wait_for(stop.wait(), timeout=interval)
+
+
+@dataclass
+class _WatcherTurns:
+    """One watcher's progress in a ``run_event_watchers_until_idle`` call."""
+
+    watcher: EventWatcher
+    # None while the watcher may still have events to deliver.
+    reason: EventWatcherIdleReason | None = None
+    delivered: int = 0
+    dead_lettered: int = 0
+    error: str | None = None
+
+    def record(self, result: EventWatcherRunResult) -> None:
+        if result.blocked_by_active_lease:
+            self.reason = EventWatcherIdleReason.HELD_ELSEWHERE
+        if result.error is not None:
+            self.fail(result.error)
+        for delivery in result.deliveries:
+            if delivery.status not in SETTLED_DELIVERY_STATUSES:
+                self.fail(delivery.error)
+            elif delivery.status is EventWatcherDeliveryStatus.DEAD_LETTERED:
+                self.dead_lettered += 1
+            else:
+                self.delivered += 1
+
+    def fail(self, error: str | None) -> None:
+        self.reason, self.error = EventWatcherIdleReason.FAILED, error
+
+
+async def run_event_watchers_until_idle(
+    app: CayuApp,
+    *,
+    watchers: Iterable[EventWatcher] | None = None,
+    stop: asyncio.Event | None = None,
+    limit: int = 100,
+) -> list[EventWatcherIdleResult]:
+    """Deliver to each event watcher until nothing is waiting, then return.
+
+    For a worker that runs what is due and exits; ``serve_event_watchers`` is
+    the one that keeps running. Without ``watchers`` it takes the ones
+    registered when it is called. Returns one result per watcher, in order,
+    with the ``reason`` its deliveries ended. It never waits or sleeps, and
+    watcher and store errors are logged and reported, not raised.
+
+    A watcher whose delivery failed or that is held elsewhere is left for the
+    next call while the others go on, so one call tries a failing event once.
+    An event that is dead-lettered counts as settled, as everywhere: the
+    watcher continues with the next one.
+
+    The watchers take turns. A turn delivers the events that existed when it
+    began, and there are as many turns each as there are watchers: enough for
+    events that handlers append for other watchers, however they chain, unless
+    the chain comes back to a watcher it already went through. Such a watcher,
+    or one that others keep feeding, ends as ``later_events``. So
+    ``nothing_waiting`` holds for all watchers that report it together: each
+    was looked at again after the call's last delivery.
+
+    ``stop`` and the application's shutdown are noticed between passes of at
+    most ``limit`` deliveries (fewer with a smaller ``batch_size``); the
+    watchers not finished by then report ``stopped``. With nothing waiting a
+    call costs one cursor read and one event query per watcher.
+    """
+    from cayu.runtime._event_watcher_delivery import validate_event_watchers
+    from cayu.runtime.application_lifecycle import ApplicationAdmissionsSealed
+
+    if stop is not None and not isinstance(stop, asyncio.Event):
+        raise TypeError("stop must be an asyncio.Event.")
+    if type(limit) is not int or limit < 1:
+        raise ValueError("limit must be an integer greater than or equal to 1.")
+    selected = validate_event_watchers(
+        app.event_watchers if watchers is None else watchers, redactor=app._secret_redactor
+    )
+    turns = [_WatcherTurns(watcher) for watcher in selected]
+
+    def stopping() -> bool:
+        return stop is not None and stop.is_set()
+
+    async def take_turn(turn: _WatcherTurns, *, deliver: bool) -> None:
+        # The newest event when the turn began to deliver. Without it a watcher whose
+        # handler appends events that match its own query would never end its turn.
+        newest: int | None = None
+        while turn.reason is None and not stopping():
+            waiting = await app._next_event_watcher_sequence(turn.watcher)
+            if waiting is None:
+                turn.reason = EventWatcherIdleReason.NOTHING_WAITING
+                return
+            if not deliver:
+                turn.reason = EventWatcherIdleReason.LATER_EVENTS
+                return
+            if newest is None:
+                newest = max(waiting, await app._newest_event_sequence())
+            elif waiting > newest:
+                return
+            if stopping():  # It may have been set during the reads.
+                return
+            result = await _run_watcher_pass(app, _watcher_up_to(turn.watcher, newest), limit=limit)
+            turn.record(result)
+            if result.deliveries:
+                # A handler ran, and even one that failed may have appended events: look again.
+                for other in turns:
+                    if other.reason is EventWatcherIdleReason.NOTHING_WAITING:
+                        other.reason = None
+
+    async def take_reported_turn(turn: _WatcherTurns, *, deliver: bool) -> None:
+        try:
+            await take_turn(turn, deliver=deliver)
+        except ApplicationAdmissionsSealed:
+            raise
+        except Exception as exc:
+            turn.fail(_failed_watcher_pass(turn.watcher, exc).error)
+
+    with contextlib.suppress(ApplicationAdmissionsSealed):
+        for _ in turns:
+            for turn in turns:
+                await take_reported_turn(turn, deliver=True)
+        for turn in turns:
+            await take_reported_turn(turn, deliver=False)
+    return [
+        EventWatcherIdleResult(
+            watcher_name=turn.watcher.name,
+            reason=turn.reason or EventWatcherIdleReason.STOPPED,
+            delivered=turn.delivered,
+            dead_lettered=turn.dead_lettered,
+            error=turn.error,
+        )
+        for turn in turns
+    ]
+
+
+def _watcher_up_to(watcher: EventWatcher, sequence: int) -> EventWatcher:
+    before = watcher.query.before_sequence
+    bound = sequence + 1 if before is None else min(before, sequence + 1)
+    return replace(
+        watcher, query=copy_event_query(watcher.query, update={"before_sequence": bound})
+    )

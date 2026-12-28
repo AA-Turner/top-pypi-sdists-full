@@ -1,31 +1,18 @@
 //! Memory-aware Nextest admission for `soldr ci-test` (soldr#2885).
 //!
-//! `ci-test` used to freeze Nextest at one test process whenever
-//! `NEXTEST_TEST_THREADS` was unset: a safe floor, but a permanent one, and
-//! blind to the machine. The Bosn report behind soldr#2885 hit `ENOMEM` at
-//! Nextest's host default of four threads on a 4-CPU / 8 GiB Docker Desktop
-//! VM whose container reported `memory.max=max` -- while other containers in
-//! the same VM held the memory. So the admission is now *measured*:
+//! * **Initial concurrency (plan time):** `min(logical CPUs, per-test budgets
+//!   fitting in available memory after a fixed reserve)`, where available
+//!   memory is the tighter of host `MemAvailable` and finite cgroup headroom
+//!   (`memory.max=max` never means unlimited; falls back to 1 when memory is
+//!   unobservable).
+//! * **Run-time pressure (`test_pressure`):** hysteresis marks pause and
+//!   resume new test admissions while Nextest runs.
+//! * **Per-test ceiling:** frozen here and enforced on Unix by
+//!   `crates/soldr-nextest-wrapper`.
 //!
-//! * **Initial concurrency** (this module, at plan time): the smaller of the
-//!   logical CPU count and how many per-test budgets fit in the memory that is
-//!   available right now after a fixed reserve. Available memory is the
-//!   *tighter* of host `MemAvailable` and finite cgroup headroom -- a
-//!   `memory.max` of `max` never means unlimited, and a finite cgroup limit
-//!   never hides a VM that is short. When memory cannot be observed at all,
-//!   the historical one-test fallback is kept.
-//! * **Run-time pressure** (`test_pressure`): hysteresis marks derived from
-//!   the same budget pause and resume new test admissions while Nextest runs.
-//! * **Per-test ceiling**: frozen here, enforced by the Nextest wrapper
-//!   (`crates/soldr-nextest-wrapper`) on Unix.
-//!
-//! An explicit `NEXTEST_TEST_THREADS` stays authoritative and is frozen
-//! verbatim. When the measurement says it cannot fit, planning warns (stderr
-//! and the `--explain-plan` JSON) instead of rewriting the operator's value.
-//!
-//! None of this touches `CARGO_BUILD_JOBS` or `SOLDR_JOBS`: test processes are
-//! outside compiler admission, and compiler work keeps the daemon's canonical
-//! shared/exclusive gate.
+//! Explicit `NEXTEST_TEST_THREADS` stays authoritative verbatim (warning on
+//! stderr and `--explain-plan` JSON if memory cannot fit). Never touches
+//! `CARGO_BUILD_JOBS` or `SOLDR_JOBS`.
 
 use crate::platform::host::resources::HostResourceSnapshot;
 use serde::Serialize;
@@ -34,24 +21,6 @@ pub(crate) const NEXTEST_TEST_THREADS_ENV: &str = "NEXTEST_TEST_THREADS";
 /// Replaces the probed available memory, in MiB -- for a container that can
 /// only see its own cgroup while the VM around it is short, and for tests.
 pub(crate) const MEMORY_AVAILABLE_MIB_ENV: &str = "SOLDR_CI_TEST_MEMORY_AVAILABLE_MIB";
-/// Replaces the logical CPU count used for admission.
-pub(crate) const LOGICAL_CPUS_ENV: &str = "SOLDR_CI_TEST_LOGICAL_CPUS";
-/// Host/runner-supplied logical CPU allocation (e.g. from a container or
-/// self-hosted runner descriptor) when cgroup `cpu.max` is left unbounded.
-pub(crate) const RUNNER_CPUS_ENV: &str = "SOLDR_RUNNER_CPUS";
-/// Upper bound on automatically measured Nextest concurrency; `0` uncapped.
-/// Does not override an explicit `NEXTEST_TEST_THREADS` and never raises
-/// concurrency above measured memory capacity or `logical_cpus`.
-pub(crate) const NEXTEST_MAX_THREADS_ENV: &str = "SOLDR_NEXTEST_MAX_THREADS";
-/// Host-level persistent runner descriptor (e.g. `/etc/forge/setup-soldr.json`)
-/// that may optionally declare `"nextest_max_threads"` or `"runner_cpus"`.
-pub(crate) const PERSISTENT_DESCRIPTOR_ENV: &str = "SETUP_SOLDR_PERSISTENT_DESCRIPTOR";
-/// Memory one ordinary test process tree is budgeted, in MiB.
-pub(crate) const PER_TEST_MEMORY_MIB_ENV: &str = "SOLDR_CI_TEST_PER_TEST_MEMORY_MIB";
-/// Memory held back for the daemon, the overlapping Dylint branch, and the OS.
-pub(crate) const MEMORY_RESERVE_MIB_ENV: &str = "SOLDR_CI_TEST_MEMORY_RESERVE_MIB";
-/// Per-test process-tree ceiling, in MiB; `0` disables it.
-pub(crate) const TEST_MEMORY_CEILING_MIB_ENV: &str = "SOLDR_CI_TEST_TEST_MEMORY_CEILING_MIB";
 
 const MIB: u64 = 1024 * 1024;
 /// The #2885 cook container peaked near 3.08 GiB with four tests resident,
@@ -115,6 +84,7 @@ pub(crate) struct MemoryReading {
 /// preference (`history_admission::available_bytes`): test processes are not
 /// charged to a compiler, and the soldr#2885 failure was a VM that ran short
 /// while the container's own cgroup had room.
+#[cfg(test)]
 pub(crate) fn tightest_available(
     snapshot: &HostResourceSnapshot,
     os_available: Option<u64>,
@@ -171,6 +141,13 @@ pub(crate) fn read_memory(override_mib: Option<u64>) -> MemoryReading {
         pids_current: snapshot.cgroup_pids_current,
         pids_limit: snapshot.cgroup_pids_limit,
     }
+}
+
+/// Whether something finite bounds this process's memory: a visible cgroup
+/// `memory.max` or `memory.high`, or `SOLDR_MEMORY_BUDGET_MIB` (soldr#5373).
+pub(crate) fn has_memory_boundary() -> bool {
+    HostResourceSnapshot::capture_ancestor_headroom().is_some()
+        || crate::platform::host::resources::configured_memory_budget_bytes().is_some()
 }
 
 /// Optional host-level hints read from `SETUP_SOLDR_PERSISTENT_DESCRIPTOR`.

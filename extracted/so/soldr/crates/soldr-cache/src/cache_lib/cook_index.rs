@@ -1,8 +1,8 @@
 //! Cross-repo shared `soldr cook` artifact index (issue #576, meta
-//! #579). This module owns the `cook_index_v2` table inside the shared
-//! `~/.soldr/state.sqlite3` and gives the daemon a per-request-open
+//! #579). This module owns the `cook_index_v2` table inside
+//! `~/.soldr/cook.sqlite3` and gives the daemon a per-request-open
 //! surface to look up, record, touch, and stat cook artifacts. Heavy
-//! I/O (tar+zstd packing) lives in the PR 2 `soldr cook` worker;
+//! I/O (tar+zstd packing) lives in the `soldr cook` worker;
 //! this module never reads or writes the artifact bytes themselves —
 //! it only tracks where they are and how big they are.
 //!
@@ -44,14 +44,14 @@ use std::path::Path;
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct CookKey {
     pub recipe_hash: [u8; 32],
-    pub target_triple: String,
+    pub target_triple: soldr_core::core::TargetSpec,
     pub profile: String,
     pub channel: String,
     pub rustc_version: String,
 }
 
-/// Stored value for a cook artifact entry. PR 2 writes these via
-/// `CookRecord`; PR 3 reads them via `CookLookup` + `CookTouch`.
+/// Stored value for a cook artifact entry. `soldr cook` writes these via
+/// `CookRecord`; pre-flight hydration reads them via `CookLookup` + `CookTouch`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CookEntry {
     pub sha256: [u8; 32],
@@ -83,10 +83,9 @@ fn wire_err(e: WireDecodeError) -> RegistryError {
     RegistryError::Io(std::io::Error::new(std::io::ErrorKind::InvalidData, e))
 }
 
-/// Open the shared state store. The `cook_index_v2` table (with every
-/// other table in the store) is created by the open itself, so there is
-/// no per-module init and no legacy-table migration: a legacy redb file
-/// is deleted whole by `state_store` on first open.
+/// Open the cook-index SQLite store (`cook.sqlite3`). The `cook_index_v2`
+/// table is created on open by `state_store`, so there is no per-module
+/// init; any legacy `state.redb` sibling is removed on first open.
 fn open_db(path: &Path) -> Result<StateDbHandle<CookDomain>, RegistryError> {
     Ok(open_cook_db(path)?)
 }
@@ -111,7 +110,7 @@ pub fn ensure_initialized(db_path: &Path) -> Result<(), RegistryError> {
 fn cook_key_to_wire(key: &CookKey) -> proto::WireCookKey {
     proto::WireCookKey {
         recipe_hash: key.recipe_hash.to_vec(),
-        target_triple: key.target_triple.clone(),
+        target_triple: key.target_triple.triple(),
         profile: key.profile.clone(),
         channel: key.channel.clone(),
         rustc_version: key.rustc_version.clone(),
@@ -126,7 +125,7 @@ fn cook_key_from_wire(wire: proto::WireCookKey) -> Result<CookKey, WireDecodeErr
     recipe_hash.copy_from_slice(&wire.recipe_hash);
     Ok(CookKey {
         recipe_hash,
-        target_triple: wire.target_triple,
+        target_triple: soldr_core::core::TargetSpec::from_stored(&wire.target_triple),
         profile: wire.profile,
         channel: wire.channel,
         rustc_version: wire.rustc_version,
@@ -216,10 +215,18 @@ fn raw_rows(db: &StateDbHandle<CookDomain>) -> Result<Vec<RawRow>, RegistryError
 
 /// Upsert a cook artifact entry.
 pub fn upsert(db_path: &Path, key: &CookKey, entry: &CookEntry) -> Result<(), RegistryError> {
-    let db = open_db(db_path)?;
+    upsert_in(&open_db(db_path)?, key, entry)
+}
+
+/// [`upsert`] on a caller-owned handle (soldr#5149).
+pub fn upsert_in(
+    db: &StateDbHandle<CookDomain>,
+    key: &CookKey,
+    entry: &CookEntry,
+) -> Result<(), RegistryError> {
     let key_bytes = encode_key(key);
     let value_bytes = prost_tagged_bytes(&cook_entry_to_wire(entry));
-    super::sqlite_open::retry_write_txn(&db, super::sqlite_open::DEFAULT_BUSY_TIMEOUT, |tx| {
+    super::sqlite_open::retry_write_txn(db, super::sqlite_open::DEFAULT_BUSY_TIMEOUT, |tx| {
         tx.execute(
             "INSERT INTO cook_index_v2(key, value) VALUES(?1, ?2)
              ON CONFLICT(key) DO UPDATE SET value = excluded.value",
@@ -482,10 +489,14 @@ pub fn evict_in(db: &StateDbHandle<CookDomain>, sha256: &[u8; 32]) -> Result<boo
 /// Aggregate statistics surfaced via `Status` and `soldr daemon
 /// status`: returns `(entry_count, total_size_bytes)`.
 pub fn stats(db_path: &Path) -> Result<(u64, u64), RegistryError> {
-    let db = open_db(db_path)?;
+    stats_in(&open_db(db_path)?)
+}
+
+/// [`stats`] on a caller-owned handle (soldr#5149).
+pub fn stats_in(db: &StateDbHandle<CookDomain>) -> Result<(u64, u64), RegistryError> {
     let mut count: u64 = 0;
     let mut total: u64 = 0;
-    for (_, v_bytes) in raw_rows(&db)? {
+    for (_, v_bytes) in raw_rows(db)? {
         if let Ok(decoded) = decode_entry(&v_bytes) {
             count = count.saturating_add(1);
             total = total.saturating_add(decoded.size_bytes);
@@ -502,7 +513,7 @@ mod tests {
     fn sample_key(recipe_byte: u8) -> CookKey {
         CookKey {
             recipe_hash: [recipe_byte; 32],
-            target_triple: "x86_64-unknown-linux-gnu".into(),
+            target_triple: soldr_core::core::TargetTriple::X86_64_UNKNOWN_LINUX_GNU.into(),
             profile: "release".into(),
             channel: "1.94.1".into(),
             rustc_version: "rustc 1.94.1 (abcdef0)".into(),
@@ -526,7 +537,7 @@ mod tests {
     #[test]
     fn round_trip_upsert_lookup() {
         let dir = TempDir::new().expect("tempdir");
-        let path = dir.path().join("state.sqlite3");
+        let path = dir.path().join("cook.sqlite3");
         let key = sample_key(1);
         let entry = sample_entry(0xAA, 1024, Some("https://github.com/zackees/soldr"));
         upsert(&path, &key, &entry).expect("upsert");
@@ -537,7 +548,7 @@ mod tests {
     #[test]
     fn lookup_returns_none_when_missing() {
         let dir = TempDir::new().expect("tempdir");
-        let path = dir.path().join("state.sqlite3");
+        let path = dir.path().join("cook.sqlite3");
         let key = sample_key(2);
         assert_eq!(lookup(&path, &key).expect("lookup"), None);
     }
@@ -545,11 +556,11 @@ mod tests {
     #[test]
     fn per_target_safety_isolates_rows() {
         let dir = TempDir::new().expect("tempdir");
-        let path = dir.path().join("state.sqlite3");
+        let path = dir.path().join("cook.sqlite3");
         let mut a = sample_key(3);
-        a.target_triple = "x86_64-unknown-linux-gnu".into();
+        a.target_triple = soldr_core::core::TargetTriple::X86_64_UNKNOWN_LINUX_GNU.into();
         let mut b = sample_key(3);
-        b.target_triple = "aarch64-apple-darwin".into();
+        b.target_triple = soldr_core::core::TargetTriple::AARCH64_APPLE_DARWIN.into();
         upsert(&path, &a, &sample_entry(0xAA, 100, None)).expect("upsert a");
         upsert(&path, &b, &sample_entry(0xBB, 200, None)).expect("upsert b");
         let got_a = lookup(&path, &a).expect("lookup a").expect("hit a");
@@ -563,7 +574,7 @@ mod tests {
     #[test]
     fn per_profile_safety_isolates_rows() {
         let dir = TempDir::new().expect("tempdir");
-        let path = dir.path().join("state.sqlite3");
+        let path = dir.path().join("cook.sqlite3");
         let mut release = sample_key(4);
         release.profile = "release".into();
         let mut debug = sample_key(4);
@@ -579,7 +590,7 @@ mod tests {
     #[test]
     fn drift_collects_other_recipe_hashes_with_same_origin_and_target() {
         let dir = TempDir::new().expect("tempdir");
-        let path = dir.path().join("state.sqlite3");
+        let path = dir.path().join("cook.sqlite3");
         let origin = "https://github.com/zackees/soldr";
         let key_a = sample_key(5);
         let key_b = sample_key(6);
@@ -599,13 +610,14 @@ mod tests {
     #[test]
     fn drift_skips_other_targets_and_other_origins() {
         let dir = TempDir::new().expect("tempdir");
-        let path = dir.path().join("state.sqlite3");
+        let path = dir.path().join("cook.sqlite3");
         let origin = "https://github.com/zackees/soldr";
         let mut same_origin_diff_triple = sample_key(10);
-        same_origin_diff_triple.target_triple = "aarch64-apple-darwin".into();
+        same_origin_diff_triple.target_triple =
+            soldr_core::core::TargetTriple::AARCH64_APPLE_DARWIN.into();
         let same_origin_diff_triple_entry = sample_entry(0x11, 1, Some(origin));
         let mut diff_origin = sample_key(11);
-        diff_origin.target_triple = "x86_64-unknown-linux-gnu".into();
+        diff_origin.target_triple = soldr_core::core::TargetTriple::X86_64_UNKNOWN_LINUX_GNU.into();
         let diff_origin_entry = sample_entry(0x22, 1, Some("https://github.com/other/repo"));
         upsert(
             &path,
@@ -615,7 +627,7 @@ mod tests {
         .expect("upsert sodt");
         upsert(&path, &diff_origin, &diff_origin_entry).expect("upsert do");
         let mut miss = sample_key(12);
-        miss.target_triple = "x86_64-unknown-linux-gnu".into();
+        miss.target_triple = soldr_core::core::TargetTriple::X86_64_UNKNOWN_LINUX_GNU.into();
         let drift = drift_recipe_hashes(&path, &miss, Some(origin), 10).expect("drift");
         assert!(drift.is_empty());
     }
@@ -623,7 +635,7 @@ mod tests {
     #[test]
     fn fallback_prefers_branch_lineage_before_newer_unrelated_branch() {
         let dir = TempDir::new().expect("tempdir");
-        let path = dir.path().join("state.sqlite3");
+        let path = dir.path().join("cook.sqlite3");
         let origin = "https://github.com/zackees/soldr";
 
         let main_key = sample_key(60);
@@ -651,7 +663,7 @@ mod tests {
     #[test]
     fn fallback_keeps_legacy_unbranched_entries_when_lineage_is_known() {
         let dir = TempDir::new().expect("tempdir");
-        let path = dir.path().join("state.sqlite3");
+        let path = dir.path().join("cook.sqlite3");
         let origin = "https://github.com/zackees/soldr";
 
         let old_key = sample_key(70);
@@ -677,7 +689,7 @@ mod tests {
     #[test]
     fn fallback_uses_newest_same_origin_when_lineage_is_empty() {
         let dir = TempDir::new().expect("tempdir");
-        let path = dir.path().join("state.sqlite3");
+        let path = dir.path().join("cook.sqlite3");
         let origin = "https://github.com/zackees/soldr";
 
         let old_key = sample_key(80);
@@ -702,7 +714,7 @@ mod tests {
     #[test]
     fn drift_returns_empty_without_origin_hint() {
         let dir = TempDir::new().expect("tempdir");
-        let path = dir.path().join("state.sqlite3");
+        let path = dir.path().join("cook.sqlite3");
         upsert(
             &path,
             &sample_key(20),
@@ -718,7 +730,7 @@ mod tests {
     #[test]
     fn touch_bumps_last_used_ms() {
         let dir = TempDir::new().expect("tempdir");
-        let path = dir.path().join("state.sqlite3");
+        let path = dir.path().join("cook.sqlite3");
         let key = sample_key(30);
         let mut entry = sample_entry(0xFF, 1, None);
         entry.last_used_unix_ms = 1;
@@ -731,14 +743,14 @@ mod tests {
     #[test]
     fn touch_returns_false_when_sha_unknown() {
         let dir = TempDir::new().expect("tempdir");
-        let path = dir.path().join("state.sqlite3");
+        let path = dir.path().join("cook.sqlite3");
         assert!(!touch(&path, &[0x00; 32], 1).expect("touch"));
     }
 
     #[test]
     fn stats_sums_entries_and_sizes() {
         let dir = TempDir::new().expect("tempdir");
-        let path = dir.path().join("state.sqlite3");
+        let path = dir.path().join("cook.sqlite3");
         upsert(&path, &sample_key(40), &sample_entry(0x40, 1_024, None)).expect("a");
         upsert(&path, &sample_key(41), &sample_entry(0x41, 2_048, None)).expect("b");
         upsert(&path, &sample_key(42), &sample_entry(0x42, 4_096, None)).expect("c");
@@ -750,7 +762,7 @@ mod tests {
     #[test]
     fn ensure_initialized_is_idempotent() {
         let dir = TempDir::new().expect("tempdir");
-        let path = dir.path().join("state.sqlite3");
+        let path = dir.path().join("cook.sqlite3");
         ensure_initialized(&path).expect("init 1");
         ensure_initialized(&path).expect("init 2");
         let (count, total) = stats(&path).expect("stats");
@@ -761,7 +773,7 @@ mod tests {
     #[test]
     fn value_blobs_carry_the_prost_tag() {
         let dir = TempDir::new().expect("tempdir");
-        let path = dir.path().join("state.sqlite3");
+        let path = dir.path().join("cook.sqlite3");
         upsert(&path, &sample_key(50), &sample_entry(0x50, 1, None)).expect("upsert");
         let db = open_db(&path).expect("open");
         for (_, value) in raw_rows(&db).expect("rows") {
@@ -776,7 +788,7 @@ mod tests {
         let dir = TempDir::new().expect("tempdir");
         let legacy = dir.path().join("state.redb");
         std::fs::write(&legacy, b"pre-sqlite bytes").expect("seed legacy");
-        let path = dir.path().join("state.sqlite3");
+        let path = dir.path().join("cook.sqlite3");
         ensure_initialized(&path).expect("ensure");
         assert!(
             !legacy.exists(),

@@ -874,6 +874,7 @@ class SpectrumConfigTypeDef(TypedDict):
 class UplinkSpectrumConfigTypeDef(TypedDict):
     centerFrequency: FrequencyTypeDef
     polarization: NotRequired[PolarizationType]
+    bandwidth: NotRequired[FrequencyBandwidthTypeDef]
 
 
 class ListGroundStationsResponseTypeDef(TypedDict):
@@ -1306,6 +1307,7 @@ class DataflowDetailTypeDef(TypedDict):
     source: NotRequired[SourceTypeDef]
     destination: NotRequired[DestinationTypeDef]
     errorMessage: NotRequired[str]
+    dataflowId: NotRequired[str]
 
 
 class DescribeContactResponseTypeDef(TypedDict):

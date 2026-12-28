@@ -65,6 +65,8 @@ async def preview_attachment(request: Request, logical_path: str) -> FileRespons
     # to 400 app-wide, and catching it per route is how that handler goes
     # unexercised (and how one route ends up answering 500 while another
     # answers 403 for the same probe).
+    from agntspace.api.private_access import require_visible_file
+    require_visible_file(request, resolved.path)
     return FileResponse(
         path=str(resolved.path),
         media_type=resolved.media_type,

@@ -49,8 +49,9 @@ __all__ = [
 # The tables the kernels dequantize against, and therefore the ones whose
 # derived tables are cached by revision. ``tkv.runtime.codec_tables.
 # codec_table_sources`` and ``cuda_compress_store._vq2_grid_lut_cached`` read
-# exactly these; ``TkvCodec.__setattr__`` guarantees each carries a version
-# counter no matter who allocated it or under which mode.
+# exactly these; ``TkvCodec.__setattr__`` guarantees that they, as every tensor
+# of the codec, carry a version counter no matter who allocated them or under
+# which mode.
 CODEBOOK_TABLES: frozenset[str] = frozenset(
     {"k_centroids", "v_centroids", "vq_k_centroids", "vq_v_centroids"}
 )
@@ -121,9 +122,10 @@ class TkvCodec(_MLACodecMixin, _NormQuantMixin, _BaseCodecMethods):
     v_per_channel_scale: torch.Tensor = field(init=False, repr=False)
 
     def __setattr__(self, name: str, value) -> None:
-        # The codebooks are the tables every derived table is cached against
-        # (tkv.core.codec_table_revision): the vq2 grid LUT and the wrappers'
-        # staged copies key on the buffer's version counter, which is what an
+        # Derived tables are cached against the codebooks, and launches bound
+        # over a layer against every tensor its codec holds
+        # (tkv.core.codec_table_revision): the vq2 grid LUT, the wrappers'
+        # staged copies and a bound layer key on the version counter, which an
         # in-place refresh bumps. A tensor born under torch.inference_mode()
         # has no counter, and the engines build and migrate their codecs
         # under exactly that mode, so the codec owns the invariant HERE, at
@@ -133,7 +135,7 @@ class TkvCodec(_MLACodecMixin, _NormQuantMixin, _BaseCodecMethods):
         # inference mode. A functional op on an inference tensor outside
         # inference mode yields a normal one; a clone of a few KiB at build
         # or reload time is the whole cost.
-        if name in CODEBOOK_TABLES and isinstance(value, torch.Tensor) and value.is_inference():
+        if isinstance(value, torch.Tensor) and value.is_inference():
             with torch.inference_mode(False):
                 value = value.clone()
         object.__setattr__(self, name, value)
@@ -182,13 +184,15 @@ class TkvCodec(_MLACodecMixin, _NormQuantMixin, _BaseCodecMethods):
         # when split. At rope_head_dim=0 this equals padded_dim(head_dim).
         pd = padded_dim(self._nope_dim)
 
-        # Codebooks: separate when K/V use different bit widths
+        # Codebooks: keep K and V as independent tensors even when bit widths
+        # match, so in-place calibration updates (e.g. TkvAttnOp.update_calibration)
+        # cannot clobber K with V.
         k_c, k_b = compute_codebook(k_bw, pd)
         self.k_centroids = torch.tensor(k_c, dtype=torch.float32, device=dev)
         self.k_boundaries = torch.tensor(k_b, dtype=torch.float32, device=dev)
         if v_bw == k_bw:
-            self.v_centroids = self.k_centroids  # same object — saves memory
-            self.v_boundaries = self.k_boundaries
+            self.v_centroids = self.k_centroids.clone()
+            self.v_boundaries = self.k_boundaries.clone()
         else:
             v_c, v_b = compute_codebook(v_bw, pd)
             self.v_centroids = torch.tensor(v_c, dtype=torch.float32, device=dev)

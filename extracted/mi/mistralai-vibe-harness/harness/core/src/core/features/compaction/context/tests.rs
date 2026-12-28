@@ -3,9 +3,12 @@ use rstest::rstest;
 
 use super::super::{CompactionPhase, CompactionProjection, CompactionProjectionFit};
 use crate::core::prompt::PromptSettings;
-use crate::core::wire::content::{MetaObject, ResourceContents, TextContent};
+use crate::core::wire::content::{
+    CheckpointContentBlock, MetaObject, ResourceContents, TextContent,
+};
 use crate::core::wire::message::{
     AssistantPart, AssistantSemanticPart, InstructionsNote, ToolArguments, ToolOutcome,
+    UnknownFields,
 };
 
 const TRUNCATION_MARKER_END: &str = " tokens truncated here for size</system>";
@@ -34,9 +37,11 @@ fn reply(text: &str, calls: &[(&str, &str)]) -> StoredMessage {
     let mut parts = vec![AssistantPart::Content(ContentBlock::text(text))];
     parts.extend(calls.iter().map(|(id, name)| {
         AssistantPart::Semantic(AssistantSemanticPart::ToolCall {
+            unknown: Default::default(),
             id: id.to_string(),
             name: name.to_string(),
             arguments: ToolArguments::Json {
+                unknown: Default::default(),
                 raw: "{}".to_string(),
                 value: serde_json::json!({}),
             },
@@ -310,6 +315,117 @@ fn a_cut_message_stays_within_the_carry_budget_with_its_framing() {
             );
         }
     }
+}
+
+#[test]
+fn a_cut_message_keeps_the_fields_a_newer_build_wrote_on_it() {
+    let image_cost = budget(None).image_cost;
+    let saved_block = |fields: serde_json::Value| {
+        let mut block = serde_json::json!({
+            "type": "text",
+            "text": format!("Fix the parser {}", "a".repeat(2_000)),
+        });
+        block
+            .as_object_mut()
+            .unwrap()
+            .extend(fields.as_object().unwrap().clone());
+        serde_json::from_value::<CheckpointContentBlock>(block)
+            .expect("a saved text block with fields this build does not know")
+            .into_block()
+    };
+    let blocks = vec![
+        saved_block(serde_json::json!({"block_saved_by_newer_build": "first"})),
+        saved_block(serde_json::json!({
+            "block_saved_by_newer_build": "second",
+            "only_on_the_second_block": 2,
+        })),
+    ];
+    let mut message_unknown = UnknownFields::new();
+    message_unknown.insert(
+        "message_saved_by_newer_build".to_string(),
+        serde_json::json!("kept"),
+    );
+    let mut request = StoredMessage::visible(Message::User {
+        unknown: message_unknown.clone(),
+        content: blocks,
+        context: false,
+    });
+    request.unknown.insert(
+        "saved_by_newer_build".to_string(),
+        serde_json::json!({"priority": 2}),
+    );
+
+    let carried = collect_user_messages(
+        std::slice::from_ref(&request),
+        30,
+        ImageDeliveryMode::Native,
+        image_cost,
+    )
+    .expect("the carry is collected");
+
+    let [cut] = carried.as_slice() else {
+        panic!("expected one carried message, got {carried:?}");
+    };
+    assert_ne!(cut.message, request.message, "the message was cut");
+    assert_eq!(cut.unknown, request.unknown);
+    let Message::User {
+        unknown, content, ..
+    } = &cut.message
+    else {
+        panic!("expected a user message, got {cut:?}");
+    };
+    assert_eq!(unknown, &message_unknown);
+    let [cut_block] = content.as_slice() else {
+        panic!("expected a single text block, got {content:?}");
+    };
+    let saved = serde_json::to_value(CheckpointContentBlock::capture(cut_block)).unwrap();
+    assert_eq!(saved["block_saved_by_newer_build"], "first");
+    assert_eq!(saved["only_on_the_second_block"], 2);
+}
+
+#[test]
+fn the_latest_message_cut_to_fit_keeps_the_fields_a_newer_build_wrote_on_it() {
+    let image_cost = budget(None).image_cost;
+    let mut message_unknown = UnknownFields::new();
+    message_unknown.insert(
+        "message_saved_by_newer_build".to_string(),
+        serde_json::json!("kept"),
+    );
+    let request = StoredMessage::visible(Message::User {
+        unknown: message_unknown.clone(),
+        content: vec![ContentBlock::text(format!(
+            "Fix the parser {}",
+            "a".repeat(4_000)
+        ))],
+        context: false,
+    });
+    let messages = vec![system("agent system prompt"), request, reply("Done.", &[])];
+    let full_size = size(&messages);
+    let short_size = size(&[
+        messages[0].clone(),
+        user("Fix the parser"),
+        messages[2].clone(),
+    ]);
+    let threshold = short_size + (full_size - short_size) / 4;
+
+    let fitted = fit_latest_user_message_to_budget(
+        &messages,
+        &[],
+        threshold,
+        ImageDeliveryMode::Native,
+        image_cost,
+    )
+    .expect("fit succeeds")
+    .expect("user message fits after cut");
+
+    let Message::User { unknown, .. } = &fitted[1].message else {
+        panic!("expected a user message, got {:?}", fitted[1]);
+    };
+    assert_ne!(
+        fitted[1].message, messages[1].message,
+        "the message was cut"
+    );
+    assert_eq!(unknown, &message_unknown);
 }
 
 #[test]
@@ -780,6 +896,7 @@ fn upserted(text: &str, key: &str) -> StoredMessage {
     StoredMessage::instructions(
         InstructionsNote::Upsert {
             key: key.to_string(),
+            unknown: Default::default(),
         },
         text.to_string(),
     )
@@ -789,6 +906,7 @@ fn removed(key: &str) -> StoredMessage {
     StoredMessage::instructions(
         InstructionsNote::Delete {
             key: key.to_string(),
+            unknown: Default::default(),
         },
         format!("{key} no longer applies"),
     )
@@ -948,7 +1066,7 @@ fn meta_object(value: serde_json::Value) -> MetaObject {
 fn text_block_with_meta(text: impl Into<String>, meta: Option<MetaObject>) -> ContentBlock {
     let mut block = TextContent::new(text);
     block.meta = meta;
-    ContentBlock::Text(block)
+    rmcp::model::ContentBlock::Text(block).into()
 }
 
 fn omitted_block(text: impl Into<String>) -> ContentBlock {
@@ -967,10 +1085,16 @@ fn identity_meta() -> MetaObject {
 }
 
 fn single_cut_text(stored: &StoredMessage) -> (&TextContent, bool) {
-    let Message::User { content, context } = &stored.message else {
+    let Message::User {
+        content, context, ..
+    } = &stored.message
+    else {
         panic!("expected a user message, got {stored:?}");
     };
-    let [ContentBlock::Text(block)] = content.as_slice() else {
+    let [content_block] = content.as_slice() else {
+        panic!("expected a single text block, got {content:?}");
+    };
+    let Some(block) = content_block.block().as_text() else {
         panic!("expected a single text block, got {content:?}");
     };
     (block, *context)
@@ -982,6 +1106,7 @@ fn single_cut_text(stored: &StoredMessage) -> (&TextContent, bool) {
 fn a_cut_carried_message_keeps_its_block_meta_and_context(#[case] context: bool) {
     let image_cost = budget(None).image_cost;
     let request = StoredMessage::visible(Message::User {
+        unknown: Default::default(),
         content: vec![text_block_with_meta(
             format!("Fix the parser {}", "a".repeat(4_000)),
             Some(identity_meta()),
@@ -1041,6 +1166,7 @@ fn a_cut_carried_message_omits_marked_blocks(
 ) {
     let image_cost = budget(None).image_cost;
     let request = StoredMessage::visible(Message::User {
+        unknown: Default::default(),
         content,
         context: false,
     });
@@ -1115,6 +1241,7 @@ fn a_cut_carried_message_merges_retained_block_meta(
 ) {
     let image_cost = budget(None).image_cost;
     let request = StoredMessage::visible(Message::User {
+        unknown: Default::default(),
         content,
         context: false,
     });
@@ -1139,6 +1266,7 @@ fn a_cut_carried_message_keeps_blocks_with_omit_from_cut_false() {
     let image_cost = budget(None).image_cost;
     let kept_meta = meta_object(serde_json::json!({ "core.omitFromCut": false }));
     let request = StoredMessage::visible(Message::User {
+        unknown: Default::default(),
         content: vec![
             text_block_with_meta("Keep this prefix", Some(kept_meta.clone())),
             text_block_with_meta("a".repeat(4_000), None),
@@ -1167,6 +1295,7 @@ fn omitted_block_overflow_still_carries_older_fitting_user_message() {
     let image_cost = budget(None).image_cost;
     let older = user("First, inspect the parser");
     let newer = StoredMessage::visible(Message::User {
+        unknown: Default::default(),
         content: vec![
             text_block_with_meta("Then fix the bug", Some(identity_meta())),
             omitted_block("x".repeat(4_000)),
@@ -1198,6 +1327,7 @@ fn omitted_only_user_message_falls_back_to_unfiltered_blocks_and_stays_in_contex
         "client.inputId": "only-omitted",
     }));
     let omitted_only = StoredMessage::visible(Message::User {
+        unknown: Default::default(),
         content: vec![text_block_with_meta(
             format!("Only omitted text {}", "a".repeat(4_000)),
             Some(omitted_meta.clone()),
@@ -1270,6 +1400,7 @@ fn omitted_only_user_message_falls_back_to_unfiltered_blocks_and_stays_in_contex
 fn image_with_omitted_block_is_not_cut_and_newest_stays_whole() {
     let image_cost = budget(None).image_cost;
     let request = StoredMessage::visible(Message::User {
+        unknown: Default::default(),
         content: vec![
             ContentBlock::text("Inspect this screenshot"),
             ContentBlock::image("aW1hZ2U=", "image/png"),
@@ -1303,6 +1434,7 @@ fn fit_latest_user_message_to_budget_preserves_meta_context_and_omits_marked_blo
 ) {
     let image_cost = budget(None).image_cost;
     let request = StoredMessage::visible(Message::User {
+        unknown: Default::default(),
         content: vec![
             text_block_with_meta(format!("Fix the parser {}", "a".repeat(4_000)), None),
             omitted_block("OMITTED_BLOCK_PAYLOAD"),
@@ -1354,6 +1486,7 @@ fn fit_latest_user_message_to_budget_preserves_meta_context_and_omits_marked_blo
 fn empty_or_whitespace_retained_blocks_fall_back_to_all_blocks(#[case] content: Vec<ContentBlock>) {
     let image_cost = budget(None).image_cost;
     let request = StoredMessage::visible(Message::User {
+        unknown: Default::default(),
         content,
         context: false,
     });
@@ -1403,6 +1536,7 @@ fn unmarked_multi_block_overflow_stops_carrying_older_messages() {
     let image_cost = budget(None).image_cost;
     let older = user("Older request");
     let newer = StoredMessage::visible(Message::User {
+        unknown: Default::default(),
         content: (0..12)
             .map(|index| ContentBlock::text(format!("p{index}")))
             .collect(),
@@ -1452,6 +1586,7 @@ fn omitted_only_cut_updates_remaining_budget_for_older_messages() {
     let middle = user("Middle message that fits");
     let newest_plain = user("Newest short");
     let newest = StoredMessage::visible(Message::User {
+        unknown: Default::default(),
         content: vec![
             ContentBlock::text("Newest short"),
             omitted_block("x".repeat(4_000)),
@@ -1480,6 +1615,7 @@ fn fallback_to_all_blocks_on_omitted_only_overflow_stops_carry() {
     let image_cost = budget(None).image_cost;
     let older = user("Older request");
     let newer = StoredMessage::visible(Message::User {
+        unknown: Default::default(),
         content: (0..12)
             .map(|index| omitted_block(format!("o{index}")))
             .collect(),
@@ -1554,25 +1690,26 @@ fn a_context_message_before_a_request_goes_into_the_view_before_the_request_is_c
 /// A text attachment, as an embedded text resource of `chars` filler
 /// characters between its start and its end, with metadata inside and out.
 fn attachment(name: &str, chars: usize) -> ContentBlock {
-    let ContentBlock::Resource(mut embedded) =
+    let rmcp::model::ContentBlock::Resource(mut embedded) =
         ContentBlock::resource(ResourceContents::TextResourceContents {
             uri: format!("file:///tmp/{name}.txt"),
             mime_type: Some("text/plain".to_string()),
             text: format!("{name} starts {} {name} ends", "r".repeat(chars)),
             meta: Some(meta_object(serde_json::json!({ "inner": name }))),
         })
+        .into_block()
     else {
         unreachable!("a resource block");
     };
     embedded.meta = Some(meta_object(serde_json::json!({ "outer": name })));
-    ContentBlock::Resource(embedded)
+    rmcp::model::ContentBlock::Resource(embedded).into()
 }
 
 /// The attachment `block` holds: its URI, its text and its metadata inside and out.
 fn attachment_parts(
     block: &ContentBlock,
 ) -> (&str, &str, Option<&MetaObject>, Option<&MetaObject>) {
-    let ContentBlock::Resource(embedded) = block else {
+    let rmcp::model::ContentBlock::Resource(embedded) = block.block() else {
         panic!("an attachment stays an attachment: {block:?}");
     };
     let ResourceContents::TextResourceContents {
@@ -1581,7 +1718,12 @@ fn attachment_parts(
     else {
         panic!("an attachment keeps its text: {embedded:?}");
     };
-    (uri, text, meta.as_ref(), embedded.meta.as_ref())
+    (
+        uri.as_str(),
+        text.as_str(),
+        meta.as_ref(),
+        embedded.meta.as_ref(),
+    )
 }
 
 #[rstest]
@@ -1653,7 +1795,10 @@ fn a_new_message_with_an_attachment_leaves_out_the_blocks_omitted_from_a_cut() {
     else {
         panic!("the rebuild ends with the cut message");
     };
-    let [ContentBlock::Text(text), report] = content.as_slice() else {
+    let [first, report] = content.as_slice() else {
+        panic!("the hook context is left out: {content:?}");
+    };
+    let rmcp::model::ContentBlock::Text(text) = first.block() else {
         panic!("the hook context is left out: {content:?}");
     };
     assert_eq!(text.text, "Summarize the attached report.");

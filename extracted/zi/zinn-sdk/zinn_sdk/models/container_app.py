@@ -84,7 +84,9 @@ class ContainerApp:
             wake on the next one; paid plans are always on (`sleeps_when_idle` false).
         source (ContainerAppSource | Unset): How the app came to exist: empty for the dashboard, API or MCP form;
             `readme_button` when a visitor clicked a "Deploy to Zinn®" README button; `trial` for a no-sign-up trial app;
-            `import_<platform>` when it was imported from Vercel, Netlify, Render or Heroku.
+            `import_<platform>` when it was imported from Vercel, Netlify, Render or Heroku; `builder_<tool>` when it came
+            from an AI app builder (Lovable, Bolt, v0 or Replit) through the dashboard card or a "Deploy to Zinn®" button
+            made for that tool.
         auto_deploy (bool | Unset): Push to deploy. On: a `git push` to the repository and branch of the app's latest
             build starts a new build and deploy, through the `zinn-deploy` GitHub App installed on that repository's
             account. Default on.

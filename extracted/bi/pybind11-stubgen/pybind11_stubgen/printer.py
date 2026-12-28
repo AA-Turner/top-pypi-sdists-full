@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import dataclasses
 import logging
+import re
 
 from pybind11_stubgen.structs import (
     Alias,
@@ -140,9 +141,11 @@ class Printer:
         self,
         invalid_expr_as_ellipses: bool,
         print_value_comments: bool = False,
+        omit_attribute_values: re.Pattern | None = None,
     ):
         self.invalid_expr_as_ellipses = invalid_expr_as_ellipses
         self.print_value_comments = print_value_comments
+        self.omit_attribute_values = omit_attribute_values
 
     def _order_classes(self, classes: list[Class]) -> list[Class]:
         return _topological_sort_classes(classes)
@@ -247,7 +250,12 @@ class Printer:
         ]
 
     def print_field(self, field: Field) -> list[str]:
-        return self.print_attribute(field.attribute)  # FIXME: modifier
+        result = self.print_attribute(field.attribute)  # FIXME: modifier
+        if field.type_ignore:
+            result[0] += f"  # type: ignore[{field.type_ignore}]"
+        if field.attribute.doc:
+            result.append("")
+        return result
 
     def print_function(self, func: Function) -> list[str]:
         pos_only = False
@@ -259,13 +267,17 @@ class Printer:
                 pos_only = True
                 kw_only = True
             if not pos_only and not arg.pos_only:
+                # First non-positional-only argument
                 pos_only = True
                 args.append("/")
             if not kw_only and arg.kw_only:
+                # First keyword-only argument
                 kw_only = True
                 args.append("*")
             args.append(self.print_argument(arg))
-        if len(args) > 0 and args[0] == "/":
+        if not pos_only and func.args and func.args[-1].pos_only:
+            args.append("/")
+        if args and args[0] == "/":
             args = args[1:]
         signature = [f"def {func.name}"]
 
@@ -343,6 +355,8 @@ class Printer:
         for attr in sorted(module.attributes, key=lambda a: a.name):
             if attr.name == "__all__":
                 result.extend(self.print_attribute(attr))
+                if attr.doc:
+                    result.append("")
                 break
 
         for type_var in sorted(module.type_vars, key=lambda t: t.name):
@@ -356,7 +370,13 @@ class Printer:
 
         for attr in sorted(module.attributes, key=lambda a: a.name):
             if attr.name != "__all__":
+                if self.omit_attribute_values and self.omit_attribute_values.match(
+                    attr.name
+                ):
+                    attr = dataclasses.replace(attr, value=None)
                 result.extend(self.print_attribute(attr))
+                if attr.doc:
+                    result.append("")
 
         for alias in module.aliases:
             result.extend(self.print_alias(alias))

@@ -1,17 +1,23 @@
 """``harmony-v1``: a Harmony-style chat format on a 128,256-token vocabulary.
 
-The seven structural markers are special tokens pinned after the tool-token
-block (``128000``-``128014``), with no vocabulary resize:
+The seven structural markers are special tokens at seven consecutive ids, with
+no vocabulary resize. Where they start depends on the vocabulary, and the
+renderer reads them from the tokenizer (:func:`harmony_v1_token_ids`):
 
-========  ===================
-``128015``  ``<|start|>``
-``128016``  ``<|message|>``
-``128017``  ``<|end|>``
-``128018``  ``<|channel|>``
-``128019``  ``<|constrain|>``
-``128020``  ``<|call|>``
-``128021``  ``<|return|>``
-========  ===================
+=================  ==========================  ===========================
+marker             tool-token block layout     layout after media tokens
+=================  ==========================  ===========================
+``<|start|>``      ``128015``                  ``128022``
+``<|message|>``    ``128016``                  ``128023``
+``<|end|>``        ``128017``                  ``128024``
+``<|channel|>``    ``128018``                  ``128025``
+``<|constrain|>``  ``128019``                  ``128026``
+``<|call|>``       ``128020``                  ``128027``
+``<|return|>``     ``128021``                  ``128028``
+=================  ==========================  ===========================
+
+The first layout follows the tool-token block (``128000``-``128014``); the
+second serves a vocabulary that keeps media tokens at ``128018``-``128021``.
 
 A conversation renders as::
 
@@ -72,16 +78,18 @@ CALL = "<|call|>"
 RETURN = "<|return|>"
 END_OF_TEXT = "<|end_of_text|>"
 
-#: The pinned ids of the seven markers. A tokenizer that disagrees is refused.
-HARMONY_V1_TOKENS: dict[str, int] = {
-    START: 128015,
-    MESSAGE: 128016,
-    END: 128017,
-    CHANNEL: 128018,
-    CONSTRAIN: 128019,
-    CALL: 128020,
-    RETURN: 128021,
-}
+#: The seven markers in id order: a vocabulary keeps them at consecutive ids.
+HARMONY_V1_MARKERS = (START, MESSAGE, END, CHANNEL, CONSTRAIN, CALL, RETURN)
+#: Where a vocabulary may keep ``<|start|>``: after the tool-token block, or
+#: after media tokens at ``128018``-``128021``. A tokenizer whose markers sit
+#: anywhere else is refused.
+HARMONY_V1_FIRST_IDS = (128015, 128022)
+HARMONY_V1_LAYOUTS: tuple[dict[str, int], ...] = tuple(
+    {marker: first + i for i, marker in enumerate(HARMONY_V1_MARKERS)}
+    for first in HARMONY_V1_FIRST_IDS
+)
+#: The tool-token block layout of the seven markers (the first layout).
+HARMONY_V1_TOKENS: dict[str, int] = dict(HARMONY_V1_LAYOUTS[0])
 START_ID = HARMONY_V1_TOKENS[START]
 MESSAGE_ID = HARMONY_V1_TOKENS[MESSAGE]
 END_ID = HARMONY_V1_TOKENS[END]
@@ -90,22 +98,22 @@ CONSTRAIN_ID = HARMONY_V1_TOKENS[CONSTRAIN]
 CALL_ID = HARMONY_V1_TOKENS[CALL]
 RETURN_ID = HARMONY_V1_TOKENS[RETURN]
 
-REASONING_EFFORTS = ("high", "medium", "low", "none")
+REASONING_EFFORTS = ("max", "high", "medium", "low", "none")
 DEFAULT_REASONING_EFFORT = "high"
 _EFFORT_ALIASES = {
     "/nothink": "none",
     "/think": "high",
-    "max": "high",
-    "xhigh": "high",
+    "xhigh": "max",
     "minimal": "low",
 }
 
 
 def normalize_reasoning_effort(effort: str) -> str:
-    """The ``Reasoning:`` level an effort names: ``high``, ``medium``, ``low``
-    or ``none``, case-insensitively, with OpenAI's and other common names
-    (``max``/``xhigh``/``/think`` are ``high``, ``minimal`` is ``low``,
-    ``/nothink`` is ``none``, a ``kimi-`` prefix is dropped)."""
+    """Return ``max``, ``high``, ``medium``, ``low`` or ``none`` for the system message.
+
+    Ignore case and the ``kimi-`` prefix. ``xhigh`` means ``max``, ``/think``
+    means ``high``, ``minimal`` means ``low`` and ``/nothink`` means ``none``.
+    """
     norm = str(effort).strip().lower().removeprefix("kimi-")
     norm = _EFFORT_ALIASES.get(norm, norm)
     if norm not in REASONING_EFFORTS:
@@ -124,15 +132,34 @@ _MAX_PENDING_IDS = 4
 _MAX_INVALID_IDS = 64
 
 
-def is_harmony_v1_tokenizer(tokenizer: Tokenizer) -> bool:
-    """Whether ``tokenizer`` maps all seven markers to their pinned ids."""
+def harmony_v1_token_ids(tokenizer: Tokenizer | None) -> dict[str, int] | None:
+    """The ids ``tokenizer`` gives the seven markers, or None unless they are
+    one of :data:`HARMONY_V1_LAYOUTS`."""
     convert = getattr(tokenizer, "convert_tokens_to_ids", None)
     if convert is None:
-        return False
+        return None
     try:
-        return all(convert(token) == id_ for token, id_ in HARMONY_V1_TOKENS.items())
+        found = {marker: convert(marker) for marker in HARMONY_V1_MARKERS}
     except Exception:  # a foreign tokenizer simply does not match
-        return False
+        return None
+    return found if found in HARMONY_V1_LAYOUTS else None
+
+
+def is_harmony_v1_tokenizer(tokenizer: Tokenizer) -> bool:
+    """Whether ``tokenizer`` maps all seven markers to a harmony-v1 layout."""
+    return harmony_v1_token_ids(tokenizer) is not None
+
+
+def _end_of_text_id(tokenizer: Tokenizer | None) -> int | None:
+    """The id of ``<|end_of_text|>``, else of the tokenizer's EOS token."""
+    if tokenizer is None:
+        return None
+    for token in (END_OF_TEXT, getattr(tokenizer, "eos_token", None)):
+        if isinstance(token, str) and token:
+            id_ = tokenizer.convert_tokens_to_ids(token)
+            if isinstance(id_, int) and id_ >= 0:
+                return id_
+    return None
 
 
 # ─── Tool declarations ───────────────────────────────────────────────────
@@ -460,17 +487,17 @@ def _arguments_text(arguments: Any) -> str:
 
 @dataclass
 class _Segments:
-    """Pieces with a loss weight per piece."""
+    """Pieces with a loss weight per piece; ``markers`` names their ids."""
 
+    markers: dict[int, str]
     pieces: list[tuple[Piece, float]] = field(default_factory=list)
 
     def add(self, *pieces: Piece, weight: float = 0.0) -> None:
         self.pieces.extend((p, weight) for p in pieces if p != "")
 
     def text(self) -> str:
-        id_to_token = {v: k for k, v in HARMONY_V1_TOKENS.items()}
         return "".join(
-            id_to_token.get(p, f"<|id:{p}|>") if isinstance(p, int) else p
+            self.markers.get(p, f"<|id:{p}|>") if isinstance(p, int) else p
             for p, _ in self.pieces
         )
 
@@ -480,11 +507,12 @@ class HarmonyV1Renderer(Renderer):
 
     Args:
         tokenizer: A tokenizer whose vocabulary carries the seven
-            markers at their pinned ids (checked at construction).
+            markers at a harmony-v1 layout (checked at construction); the
+            renderer writes and parses the ids it reads from it.
         thinking: ``False`` is effort ``none``: the system effort line says
             ``none`` and the generation prompt pre-fills an empty analysis
             message, so the model answers or calls a tool without reasoning.
-        reasoning_effort: ``high`` (default), ``medium``, ``low`` or ``none``
+        reasoning_effort: ``max``, ``high`` (default), ``medium``, ``low`` or ``none``
             (see :func:`normalize_reasoning_effort`).
         strip_thinking_from_history: Drop analysis from assistant turns
             before the last user message.
@@ -501,15 +529,23 @@ class HarmonyV1Renderer(Renderer):
         add_bos: bool = True,
     ) -> None:
         super().__init__(tokenizer)
-        if not is_harmony_v1_tokenizer(tokenizer):
+        ids = harmony_v1_token_ids(tokenizer)
+        if ids is None:
             found = {
                 token: tokenizer.convert_tokens_to_ids(token)
-                for token in HARMONY_V1_TOKENS
+                for token in HARMONY_V1_MARKERS
             }
             raise ValueError(
-                "tokenizer does not carry the pinned harmony-v1 markers "
-                f"{HARMONY_V1_TOKENS}; found {found}"
+                "tokenizer does not carry the pinned harmony-v1 markers: "
+                f"<|start|> at one of {HARMONY_V1_FIRST_IDS} and the rest in order "
+                f"after it ({list(HARMONY_V1_MARKERS)}); found {found}"
             )
+        #: The marker ids this renderer writes and parses, read from the tokenizer.
+        self.token_ids: dict[str, int] = ids
+        self._markers = {v: k for k, v in ids.items()}
+        self._start, self._message, self._end = ids[START], ids[MESSAGE], ids[END]
+        self._channel, self._constrain = ids[CHANNEL], ids[CONSTRAIN]
+        self._call, self._return = ids[CALL], ids[RETURN]
         effort = (
             normalize_reasoning_effort(reasoning_effort)
             if reasoning_effort is not None
@@ -521,16 +557,13 @@ class HarmonyV1Renderer(Renderer):
         self._encode_text = _TextEncoder(tokenizer)
         bos = getattr(tokenizer, "bos_token_id", None) if add_bos else None
         self._bos_id: int | None = bos
-        eot = tokenizer.convert_tokens_to_ids(END_OF_TEXT)
-        self.end_of_text_id: int | None = (
-            eot if isinstance(eot, int) and eot >= 0 else None
-        )
+        self.end_of_text_id: int | None = _end_of_text_id(tokenizer)
 
     # ── rendering ────────────────────────────────────────────────────────
 
     def stop_token_ids(self) -> list[int]:
         """Token ids that end a generation: ``<|return|>``, ``<|call|>``, EOT."""
-        ids = [RETURN_ID, CALL_ID]
+        ids = [self._return, self._call]
         if self.end_of_text_id is not None and self.end_of_text_id not in ids:
             ids.append(self.end_of_text_id)
         return ids
@@ -545,7 +578,7 @@ class HarmonyV1Renderer(Renderer):
         *,
         train_indices: frozenset[int] = frozenset(),
     ) -> _Segments:
-        seg = _Segments()
+        seg = _Segments(self._markers)
         messages = list(messages)
         system = ""
         if messages and messages[0].get("role") == "system":
@@ -554,15 +587,19 @@ class HarmonyV1Renderer(Renderer):
         else:
             messages_start = 0
         seg.add(
-            START_ID,
+            self._start,
             "system",
-            MESSAGE_ID,
+            self._message,
             system_text(system, self.reasoning_effort),
-            END_ID,
+            self._end,
         )
         if tools:
             seg.add(
-                START_ID, "developer", MESSAGE_ID, developer_tools_text(tools), END_ID
+                self._start,
+                "developer",
+                self._message,
+                developer_tools_text(tools),
+                self._end,
             )
         last_user = max(
             (i for i, m in enumerate(messages) if m.get("role") == "user"), default=-1
@@ -581,21 +618,21 @@ class HarmonyV1Renderer(Renderer):
             elif role == "tool":
                 name = _tool_result_name(message, call_names)
                 seg.add(
-                    START_ID,
+                    self._start,
                     f"{_FUNCTIONS}{name}{_RECIPIENT}assistant",
-                    CHANNEL_ID,
+                    self._channel,
                     "commentary",
-                    MESSAGE_ID,
+                    self._message,
                     _tool_output_text(message.get("content")),
-                    END_ID,
+                    self._end,
                 )
             else:
                 seg.add(
-                    START_ID,
+                    self._start,
                     role if role in ("system", "developer") else "user",
-                    MESSAGE_ID,
+                    self._message,
                     _content_text(message.get("content")).strip(),
-                    END_ID,
+                    self._end,
                 )
         return seg
 
@@ -619,9 +656,9 @@ class HarmonyV1Renderer(Renderer):
         # too) has weight 0. Everything the model writes after it carries the
         # turn's weight, the headers of its later messages included.
         none = self.reasoning_effort == "none"
-        seg.add(START_ID, "assistant")
+        seg.add(self._start, "assistant")
         seg.add(
-            CHANNEL_ID, "analysis", MESSAGE_ID, reasoning, END_ID,
+            self._channel, "analysis", self._message, reasoning, self._end,
             weight=0.0 if none else weight,
         )  # fmt: skip
         headers = 0
@@ -629,39 +666,39 @@ class HarmonyV1Renderer(Renderer):
         def message(*pieces: Piece) -> None:
             nonlocal headers
             seg.add(
-                START_ID, "assistant", weight=0.0 if none and not headers else weight
+                self._start, "assistant", weight=0.0 if none and not headers else weight
             )
             seg.add(*pieces, weight=weight)
             headers += 1
 
         if calls:
             if content:
-                message(CHANNEL_ID, "commentary", MESSAGE_ID, content, END_ID)
+                message(self._channel, "commentary", self._message, content, self._end)
             # Parallel calls: each closes with <|end|>, the last with the
             # <|call|> stop token that hands the batch to the tools.
             for index, call in enumerate(calls):
                 fn = _call_function(call)
                 name = _required_name(fn.get("name"), "tool call")
                 message(
-                    CHANNEL_ID,
+                    self._channel,
                     f"commentary{_RECIPIENT}{_FUNCTIONS}{name} ",
-                    CONSTRAIN_ID,
+                    self._constrain,
                     "json",
-                    MESSAGE_ID,
+                    self._message,
                     _arguments_text(fn.get("arguments")),
-                    CALL_ID if index == len(calls) - 1 else END_ID,
+                    self._call if index == len(calls) - 1 else self._end,
                 )
         else:
-            message(CHANNEL_ID, "final", MESSAGE_ID, content, RETURN_ID)
+            message(self._channel, "final", self._message, content, self._return)
 
     def _generation_pieces(self) -> list[Piece]:
         # Effort ``none`` pre-fills the empty analysis message; either way the
         # model writes the next header, so it may answer or call a tool.
         if self.thinking:
-            return [START_ID, "assistant"]
+            return [self._start, "assistant"]
         return [
-            START_ID, "assistant", CHANNEL_ID, "analysis", MESSAGE_ID, END_ID,
-            START_ID, "assistant",
+            self._start, "assistant", self._channel, "analysis", self._message,
+            self._end, self._start, "assistant",
         ]  # fmt: skip
 
     def _encode(
@@ -741,23 +778,24 @@ class HarmonyV1Renderer(Renderer):
         """
         if any(m.get("role") == "assistant" for m in messages):
             raise ValueError("continuations accept only new environment messages")
-        seg = _Segments()
+        seg = _Segments(self._markers)
         if last_stop not in (CALL, RETURN):
             called = any(m.get("role") == "tool" for m in messages)
-            seg.add(CALL_ID if called else RETURN_ID)
+            seg.add(self._call if called else self._return)
+        start, message_id, end = self._start, self._message, self._end
         for message in messages:
             if message.get("role") == "tool" and message.get("name"):
                 seg.add(
-                    START_ID, f"{_FUNCTIONS}{message['name']}{_RECIPIENT}assistant",
-                    CHANNEL_ID, "commentary", MESSAGE_ID,
-                    _tool_output_text(message.get("content")), END_ID,
+                    start, f"{_FUNCTIONS}{message['name']}{_RECIPIENT}assistant",
+                    self._channel, "commentary", message_id,
+                    _tool_output_text(message.get("content")), end,
                 )  # fmt: skip
             elif message.get("role") == "tool":
-                seg.add(START_ID, "developer", MESSAGE_ID,
-                        _tool_output_text(message.get("content")), END_ID)  # fmt: skip
+                seg.add(start, "developer", message_id,
+                        _tool_output_text(message.get("content")), end)  # fmt: skip
             else:
-                seg.add(START_ID, message.get("role") or "user", MESSAGE_ID,
-                        _content_text(message.get("content")).strip(), END_ID)  # fmt: skip
+                seg.add(start, message.get("role") or "user", message_id,
+                        _content_text(message.get("content")).strip(), end)  # fmt: skip
         seg.add(*self._generation_pieces())
         bos, self._bos_id = self._bos_id, None
         try:
@@ -787,7 +825,7 @@ class HarmonyV1Renderer(Renderer):
         ids, weights = self._encode(seg.pieces)
         if not train_on_eos:
             weights = [
-                0.0 if token in (RETURN_ID, CALL_ID) else w
+                0.0 if token in (self._return, self._call) else w
                 for token, w in zip(ids, weights, strict=True)
             ]
         if max_length is not None:
@@ -805,7 +843,7 @@ class HarmonyV1Renderer(Renderer):
         generation, so the last message is complete (see
         :meth:`HarmonyV1StreamParser.finish`).
         """
-        parser = HarmonyV1StreamParser(self.tokenizer)
+        parser = HarmonyV1StreamParser(self.tokenizer, token_ids=self.token_ids)
         for token in token_ids:
             parser.feed(token)
         parser.finish(stop_stripped=stop_stripped)
@@ -819,7 +857,7 @@ class HarmonyV1Renderer(Renderer):
         tools: list[ToolSpec] | None = None,
         stop_stripped: bool = False,
     ) -> ParsedResponse:
-        """Parse sampled ids, where only the pinned ids are markers.
+        """Parse sampled ids, where only the marker ids are markers.
 
         Calls carry JSON, so ``tools`` is not needed to decode them.
         """
@@ -874,7 +912,7 @@ class HarmonyV1StreamParser:
     """Incremental ``harmony-v1`` reply parser.
 
     Feed ids one at a time (:meth:`feed`, the token-exact path: only the
-    pinned ids are structure) or decoded text with visible markers
+    marker ids are structure) or decoded text with visible markers
     (:meth:`feed_text`, for OpenAI-compatible servers that return text).
     Each feed returns a :class:`HarmonyV1Delta`.
 
@@ -887,10 +925,17 @@ class HarmonyV1StreamParser:
     ``finish_reason="stop"``; ``<|call|>`` with ``"tool_calls"``;
     ``<|end_of_text|>`` with ``"stop"`` (or ``"tool_calls"`` after a call).
     A reply that ends otherwise finishes with ``"length"``.
+
+    The marker ids are ``token_ids``, else those ``tokenizer`` carries
+    (:func:`harmony_v1_token_ids`), else :data:`HARMONY_V1_TOKENS`.
     """
 
-    def __init__(self, tokenizer: Tokenizer | None) -> None:
+    def __init__(
+        self, tokenizer: Tokenizer | None, *, token_ids: dict[str, int] | None = None
+    ) -> None:
         self._tokenizer = tokenizer
+        ids = token_ids or harmony_v1_token_ids(tokenizer) or HARMONY_V1_TOKENS
+        self._id_to_marker = {v: k for k, v in ids.items()}
         # Every generation prompt ends in ``<|start|>assistant``.
         self._state = _HEADER
         # Whether the header follows a ``<|start|>`` the reply wrote, so it
@@ -912,10 +957,7 @@ class HarmonyV1StreamParser:
         self.tool_calls: list[ToolCall] = []
         self.unparsed_tool_calls: list[UnparsedToolCall] = []
         self.finish_reason: FinishReason | None = None
-        self._eot_id: int | None = None
-        if tokenizer is not None:
-            eot = tokenizer.convert_tokens_to_ids(END_OF_TEXT)
-            self._eot_id = eot if isinstance(eot, int) and eot >= 0 else None
+        self._eot_id: int | None = _end_of_text_id(tokenizer)
 
     @property
     def reasoning_content(self) -> str:
@@ -931,7 +973,7 @@ class HarmonyV1StreamParser:
         delta = HarmonyV1Delta()
         if self._state == _DONE:
             return delta
-        marker = _ID_TO_MARKER.get(token)
+        marker = self._id_to_marker.get(token)
         if marker is None and token == self._eot_id and self._eot_id is not None:
             marker = END_OF_TEXT
         if marker is None:
@@ -1232,8 +1274,7 @@ class HarmonyV1StreamParser:
         return message
 
 
-_ID_TO_MARKER = {v: k for k, v in HARMONY_V1_TOKENS.items()}
-_TEXT_MARKERS = tuple(sorted((*HARMONY_V1_TOKENS, END_OF_TEXT), key=len, reverse=True))
+_TEXT_MARKERS = tuple(sorted((*HARMONY_V1_MARKERS, END_OF_TEXT), key=len, reverse=True))
 
 
 def _parse_call(name: str, raw: str) -> ToolCall | UnparsedToolCall:
@@ -1260,11 +1301,15 @@ def _parse_call(name: str, raw: str) -> ToolCall | UnparsedToolCall:
 __all__ = [
     "FinishReason",
     "DEFAULT_REASONING_EFFORT",
+    "HARMONY_V1_FIRST_IDS",
+    "HARMONY_V1_LAYOUTS",
+    "HARMONY_V1_MARKERS",
     "HARMONY_V1_TOKENS",
     "HarmonyV1Delta",
     "HarmonyV1Renderer",
     "HarmonyV1StreamParser",
     "developer_tools_text",
+    "harmony_v1_token_ids",
     "is_harmony_v1_tokenizer",
     "json_schema_to_typescript",
     "normalize_reasoning_effort",

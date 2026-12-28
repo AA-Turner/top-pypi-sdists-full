@@ -70,16 +70,15 @@ def get_values(filename):
                 qtime = float(tmp[: tmp.index("+-")])
             except ValueError:
                 qtime = float(tmp)
-            if colname in line:
-                if query and "1st" in line:
-                    sizes.append(isize)
-                    values.append(qtime)
-                elif query_cold and "cold" in line:
-                    sizes.append(isize)
-                    values.append(qtime)
-                elif query_warm and "warm" in line:
-                    sizes.append(isize)
-                    values.append(qtime)
+            if colname in line and any(
+                [
+                    query and "1st" in line,
+                    query_cold and "cold" in line,
+                    query_warm and "warm" in line,
+                ]
+            ):
+                sizes.append(isize)
+                values.append(qtime)
     return sizes, values
 
 
@@ -103,12 +102,10 @@ def show_plot(plots, yaxis, legends, gtitle):
 
 
 if __name__ == "__main__":
-
     import sys
     import getopt
 
-    usage = (
-        """usage: %s [-o file] [-t title] [--insert] [--create-index] [--create-total] [--table-size] [--indexes-size] [--total-size] [--query=colname]  [--query-cold=colname] [--query-warm=colname] files
+    usage = f"""usage: {sys.argv[0]} [-o file] [-t title] [--insert] [--create-index] [--create-total] [--table-size] [--indexes-size] [--total-size] [--query=colname]  [--query-cold=colname] [--query-warm=colname] files
  -o filename for output (only .png and .jpg extensions supported)
  -t title of the plot
  --insert -- Insert time for table
@@ -121,8 +118,6 @@ if __name__ == "__main__":
  --query-cold=colname -- Time for querying the specified column (cold cache)
  --query-warm=colname -- Time for querying the specified column (warm cache)
  \n"""
-        % sys.argv[0]
-    )
 
     try:
         opts, pargs = getopt.getopt(

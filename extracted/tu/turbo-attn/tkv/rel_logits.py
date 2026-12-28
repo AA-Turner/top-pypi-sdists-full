@@ -44,15 +44,6 @@ def rel_logits_chain(r_base, p_base, d, d_mask, E, RANK: tl.constexpr):
     return acc
 
 
-@triton.jit
-def _rel_logits_kernel(R, P, OUT, E, RANK: tl.constexpr, BLOCK: tl.constexpr):
-    row = tl.program_id(0)
-    d = tl.program_id(1) * BLOCK + tl.arange(0, BLOCK)
-    mask = d < E
-    acc = rel_logits_chain(R + row * RANK, P, d, mask, E, RANK)
-    tl.store(OUT + row.to(tl.int64) * E + d, acc, mask)
-
-
 def worth_precomputing(num_tokens: int, num_qo_heads: int, extent: int) -> bool:
     "Whether the logits tensor of a call fits the byte budget (the half of the rule that depends on the call)."
     return num_tokens * num_qo_heads * extent * 4 <= MAX_LOGITS_BYTES
@@ -65,7 +56,7 @@ def rel_logits(rel_bias: RelBias, out: torch.Tensor | None = None) -> RelBias:
     addresses fixed).
     """
     r, p = rel_bias.factors, rel_bias.table
-    t, h, rank = r.shape
+    t, h, _ = r.shape
     e = p.shape[1]
     if (
         r.dtype != torch.float32
@@ -76,6 +67,7 @@ def rel_logits(rel_bias: RelBias, out: torch.Tensor | None = None) -> RelBias:
         raise ValueError("rel_logits: factors and table must be contiguous fp32")
     if out is None:
         out = torch.empty((t, h, e), dtype=torch.float32, device=r.device)
-    block = 256
-    _rel_logits_kernel[(t * h, triton.cdiv(e, block))](r, p, out, e, RANK=rank, BLOCK=block)
+    from tkv.kernels.cuda_rows_matmul import rel_logits_cuda
+
+    rel_logits_cuda(r, p, out)
     return from_logits(out)

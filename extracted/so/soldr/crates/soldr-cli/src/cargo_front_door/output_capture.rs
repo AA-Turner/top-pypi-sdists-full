@@ -1,4 +1,3 @@
-use crate::core::CommandEnvExt as _;
 fn resolved_toolchain_is_nightly(explicit_toolchain: Option<&str>) -> bool {
     let candidate = explicit_toolchain
         .map(str::to_owned)
@@ -93,14 +92,15 @@ fn run_command_capturing_cargo_json(
     target_dir: &Path,
     timeout: Option<Duration>,
     guard: Option<&Arc<NestedCargoGuard>>,
+    fresh: &fresh_units::FreshUnits,
 ) -> Result<(std::process::ExitStatus, String, Vec<String>), SoldrError> {
     command.stdout(std::process::Stdio::piped());
     command.stderr(std::process::Stdio::piped());
     let _signals = prepare_cargo_child(command)?;
     let mut child = debug_trace::spawn_traced(command, "cargo JSON capture")
         .map_err(|err| SoldrError::Other(format!("spawn cargo for JSON capture failed: {err}")))?;
-    // soldr#2546 slice 3: capture modes own their pipes, so descendant
-    // observation attaches to the spawned pid post-hoc.
+    // Capture modes own their pipes, so descendant observation attaches to
+    // the spawned pid post-hoc.
     let observation =
         debug_trace::DescendantObservation::attach(child.id(), "cargo JSON capture", guard.cloned());
     let stamp = line_stamp_anchor(std::io::IsTerminal::is_terminal(&std::io::stdout()));
@@ -117,6 +117,7 @@ fn run_command_capturing_cargo_json(
     let stdout = drain_capture_pipe_after_child_exit(&stdout_rx, "cargo JSON stdout");
     let stderr = drain_capture_pipe_after_child_exit(&stderr_rx, "cargo JSON stderr");
     let paths = parse_cargo_artifact_closure(&stdout, target_dir);
+    fresh.record_captured(&stdout);
     Ok((
         status,
         strip_diagnostics::merge_cargo_json_diagnostics(&stderr, &stdout),
@@ -260,6 +261,7 @@ where
                     let _ = terminal.flush();
                     let _ = tx.send(CapturePipeMessage::Chunk(bytes));
                 }
+                Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
                 Err(_) => break,
             }
         }
@@ -271,16 +273,32 @@ where
     rx
 }
 
+/// soldr#5211: pipe stdout only when this run's fresh units are countable.
+fn pipe_stdout_for_fresh_units(command: &mut std::process::Command, fresh: &fresh_units::FreshUnits) {
+    if fresh.mode() != fresh_units::FreshUnitsMode::Off {
+        command.stdout(std::process::Stdio::piped());
+    }
+}
+
+fn start_fresh_unit_relay(
+    child_stdout: Option<std::process::ChildStdout>,
+    fresh: &fresh_units::FreshUnits,
+) -> Option<std::sync::mpsc::Receiver<fresh_units::RelayMessage>> {
+    let strip = fresh.mode() == fresh_units::FreshUnitsMode::Strip;
+    child_stdout.map(|stdout| fresh_units::spawn_stdout_relay(stdout, strip))
+}
+
 fn run_command_inheriting_stdio(
     command: &mut std::process::Command,
     timeout: Option<Duration>,
     guard: Option<&Arc<NestedCargoGuard>>,
+    fresh: &fresh_units::FreshUnits,
 ) -> Result<std::process::ExitStatus, SoldrError> {
     if debug_trace::enabled() {
-        // soldr#2546 slice 2: under --debug the inherited-stdio mode runs
-        // through the running-process observer so the timeline records
-        // descendants (rustc, build scripts) rather than only the direct
-        // cargo child. running-process owns containment for this spawn.
+        // Under `--debug` the inherited-stdio mode runs through the
+        // running-process observer so the timeline records descendants
+        // (rustc, build scripts) rather than only the direct cargo child.
+        // running-process owns containment for this spawn.
         return debug_trace::run_observed_inheriting_stdio(
             command,
             "cargo",
@@ -289,9 +307,11 @@ fn run_command_inheriting_stdio(
             guard.cloned(),
         );
     }
+    pipe_stdout_for_fresh_units(command, fresh);
     let _signals = prepare_cargo_child(command)?;
     let mut child = debug_trace::spawn_traced(command, "cargo")
         .map_err(|err| SoldrError::Other(format!("spawn cargo failed: {err}")))?;
+    let relay = start_fresh_unit_relay(child.stdout.take(), fresh);
     // soldr#2924: the nested-Cargo guard observes the inherited-stdio tree
     // through the same post-hoc attach as the capture modes.
     let observation = debug_trace::DescendantObservation::attach(child.id(), "cargo", guard.cloned());
@@ -302,7 +322,11 @@ fn run_command_inheriting_stdio(
         Duration::from_secs(CARGO_WAIT_HEARTBEAT_SECS),
         guard.map(Arc::as_ref),
     );
-    finish_observation_after_wait(observation, status)
+    let status = finish_observation_after_wait(observation, status)?;
+    if let Some(relay) = relay {
+        fresh.finish_relay(&relay, CAPTURE_PIPE_EOF_GRACE);
+    }
+    Ok(status)
 }
 
 /// Stop a descendant observation once its Cargo child has been reaped or torn
@@ -331,20 +355,23 @@ fn run_command_capturing_diagnostic_tail(
     command: &mut std::process::Command,
     timeout: Option<Duration>,
     guard: Option<&Arc<NestedCargoGuard>>,
+    fresh: &fresh_units::FreshUnits,
 ) -> Result<(std::process::ExitStatus, String), SoldrError> {
     command.stderr(std::process::Stdio::piped());
-    // stdout stays inherited — we don't need its bytes.
+    // stdout stays inherited unless fresh units are read off it (soldr#5211).
+    pipe_stdout_for_fresh_units(command, fresh);
     let _signals = prepare_cargo_child(command)?;
     let mut child = debug_trace::spawn_traced(command, "cargo diagnostic capture").map_err(|err| {
         SoldrError::Other(format!("spawn cargo for diagnostic capture failed: {err}"))
     })?;
-    // soldr#2546 slice 3: same post-hoc descendant attach as JSON capture.
+    // Same post-hoc descendant attach as JSON capture.
     let observation = debug_trace::DescendantObservation::attach(
         child.id(),
         "cargo diagnostic capture",
         guard.cloned(),
     );
     let child_stderr = child.stderr.take().expect("piped");
+    let relay = start_fresh_unit_relay(child.stdout.take(), fresh);
 
     let stderr_rx = spawn_capture_pipe_reader(
         child_stderr,
@@ -360,6 +387,9 @@ fn run_command_capturing_diagnostic_tail(
     );
     let status = finish_observation_after_wait(observation, status)?;
     let bytes = drain_capture_pipe_after_child_exit(&stderr_rx, "cargo diagnostic stderr");
+    if let Some(relay) = relay {
+        fresh.finish_relay(&relay, CAPTURE_PIPE_EOF_GRACE);
+    }
     let captured = String::from_utf8_lossy(&bytes).into_owned();
     Ok((status, captured))
 }
@@ -510,6 +540,7 @@ where
                 Ok(n) => {
                     let _ = tx.send(CapturePipeMessage::Chunk(chunk[..n].to_vec()));
                 }
+                Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
                 Err(_) => break,
             }
         }
@@ -555,6 +586,7 @@ where
                     let _ = terminal.flush();
                     let _ = tx.send(CapturePipeMessage::Chunk(bytes));
                 }
+                Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
                 Err(_) => break,
             }
         }

@@ -62,8 +62,10 @@ Example (Async):
 # Import from Rust core
 import zerobus._zerobus_core as _core
 from zerobus.sdk.shared.arrow import ArrowStreamConfigurationOptions, IPCCompression
-from zerobus.sdk.shared.auth import FederatedToken, PersonalAccessToken
-from zerobus.sdk.sync import ZerobusArrowStream, ZerobusSdk, ZerobusStream
+from zerobus.sdk.shared.auth import FederatedToken, OAuthCredentials, PersonalAccessToken
+from zerobus.sdk.shared.config import UnaryClientOptions
+from zerobus.sdk.shared.oauth import OAuthToken
+from zerobus.sdk.sync import UnaryClient, ZerobusArrowStream, ZerobusSdk, ZerobusStream, get_token
 
 __version__ = "1.6.1"
 
@@ -76,6 +78,7 @@ ZerobusException = _core.ZerobusException
 NonRetriableException = _core.NonRetriableException
 HeadersProvider = _core.HeadersProvider
 RecordAcknowledgment = _core.sync.RecordAcknowledgment
+UnaryIngestResult = _core.UnaryIngestResult
 
 __all__ = [
     # Sync SDK (default)
@@ -89,12 +92,18 @@ __all__ = [
     # Common types
     "TableProperties",
     "StreamConfigurationOptions",
+    "UnaryClient",
+    "UnaryClientOptions",
+    "UnaryIngestResult",
     "RecordType",
     "AckCallback",
     # Authentication
     "HeadersProvider",
     "FederatedToken",
     "PersonalAccessToken",
+    "OAuthCredentials",
+    "OAuthToken",
+    "get_token",
     # Exceptions
     "ZerobusException",
     "NonRetriableException",

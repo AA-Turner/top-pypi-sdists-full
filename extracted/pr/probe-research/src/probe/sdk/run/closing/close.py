@@ -136,6 +136,9 @@ class CloseMixin:
                 except Exception:  # noqa: BLE001
                     pass
                 self._hw_monitor = None
+            disk, self._checkpoint_disk = self._checkpoint_disk, None
+            if disk is not None:
+                disk.finish(timeout=min(0.5, 0.5 * max(0.0, finalize_ceiling - time.monotonic())))
 
     def _close_within(
         self,

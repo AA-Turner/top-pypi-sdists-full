@@ -16,6 +16,7 @@ from urllib.parse import quote, urlencode
 
 import aiosqlite
 
+from agntspace.security.vault_privacy import private_result
 from agntspace.vault.message_docs import (
     MESSAGE_DOC_PREFIX,
     chunked,
@@ -353,6 +354,8 @@ class VaultSearch:
                 relative = str(file_path.relative_to(self._vault.vault_dir)).replace("\\", "/")
 
             # Skip excluded directories
+            if relative.casefold().endswith("contract.md"):
+                continue  # policy paths must never be embedded or indexed
             if any(relative.startswith(f"{d}/") for d in self._exclude_dirs):
                 continue
             # Skip memory summary archives (only index current summaries, not dated copies)
@@ -504,6 +507,8 @@ class VaultSearch:
         authority since the retire. ``limit`` caps a single backfill pass
         (None = all unindexed). Returns the count of newly-indexed messages.
         """
+        if private_result(self._vault, "messages:"):
+            return 0
         if not self._store_available():
             log.warning(
                 "index_messages: no vault_search.db attached — nothing indexed.",
@@ -576,7 +581,7 @@ class VaultSearch:
         Idempotent (delete-then-insert). Fail-soft: returns False on any
         problem, never raises (the caller is on the chat path).
         """
-        if not message_id or not self._store_available():
+        if not message_id or not self._store_available() or private_result(self._vault, "messages:"):
             return False
         try:
             cur = await self._db.execute(
@@ -746,6 +751,8 @@ class VaultSearch:
             await cursor.close()
         results = []
         for row in rows:
+            if private_result(self._vault, row[0]):
+                continue
             meta = _classify_result(row[0], slug=row[4] or None)
             results.append({
                 "path": row[0],
@@ -784,7 +791,7 @@ class VaultSearch:
         except Exception:
             log.debug("search_any failed (returning no results)", exc_info=True)
             return []
-        return [{"path": r[0], "title": r[1], "snippet": r[2], "score": r[3]} for r in rows]
+        return [{"path": r[0], "title": r[1], "snippet": r[2], "score": r[3]} for r in rows if not private_result(self._vault, r[0])]
 
     async def remove_file(self, path: str) -> None:
         """Remove a file from the search index."""

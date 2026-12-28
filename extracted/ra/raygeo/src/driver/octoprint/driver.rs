@@ -18,7 +18,7 @@ use crate::driver::core::driver::{SetupField, SetupKind};
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -26,6 +26,7 @@ use async_trait::async_trait;
 use serde_json::{json, Value};
 use tokio::task::JoinHandle;
 
+use crate::driver::core::dialect::Dialect;
 use crate::driver::core::driver::{
     CancelMode, Driver, DriverError, DriverEvents,
 };
@@ -123,6 +124,9 @@ pub struct OctoPrintDriver {
     config: OctoPrintConfig,
     events: Arc<dyn DriverEvents>,
     state: Mutex<DeviceState>,
+    /// The caller-supplied command templates, used to format
+    /// interactive commands.
+    dialect: RwLock<Dialect>,
     keep_running: AtomicBool,
     job_running: AtomicBool,
     /// Set when the current job reaches a terminal event.
@@ -176,12 +180,14 @@ impl OctoPrintDriver {
     }
     pub fn new(
         config: OctoPrintConfig,
+        dialect: Dialect,
         events: Arc<dyn DriverEvents>,
     ) -> Arc<Self> {
         Arc::new(Self {
             config,
             events,
             state: Mutex::new(DeviceState::default()),
+            dialect: RwLock::new(dialect),
             keep_running: AtomicBool::new(false),
             job_running: AtomicBool::new(false),
             job_done: Mutex::new(JobState {
@@ -200,6 +206,10 @@ impl OctoPrintDriver {
 
     fn api_key(&self) -> String {
         self.config.api_key.clone()
+    }
+
+    fn dialect(&self) -> Dialect {
+        self.dialect.read().unwrap().clone()
     }
 
     fn update_connection_status(
@@ -776,6 +786,9 @@ impl Driver for OctoPrintDriver {
     fn state(&self) -> DeviceState {
         self.state.lock().unwrap().clone()
     }
+    fn update_dialect(&self, dialect: Dialect) {
+        *self.dialect.write().unwrap() = dialect;
+    }
     fn resource_uri(&self) -> Option<String> {
         Some(format!("tcp://{}:{}", self.config.host, self.config.port))
     }
@@ -822,23 +835,14 @@ impl Driver for OctoPrintDriver {
         y: f64,
         z: Option<f64>,
     ) -> Result<(), DriverError> {
-        let p_map: HashMap<&str, i64> = [
-            ("G54", 1),
-            ("G55", 2),
-            ("G56", 3),
-            ("G57", 4),
-            ("G58", 5),
-            ("G59", 6),
-        ]
-        .into_iter()
-        .collect();
-        let p_num = p_map.get(wcs_slot).copied().ok_or_else(|| {
-            DriverError::Device(format!("invalid WCS slot: {wcs_slot}"))
-        })?;
-        let mut command = format!("G10 L2 P{p_num} X{x:.3} Y{y:.3}");
-        if let Some(z) = z {
-            command.push_str(&format!(" Z{z:.3}"));
-        }
+        let p_num = crate::driver::grbl::parser::gcode_to_p_number(wcs_slot)
+            .ok_or_else(|| {
+                DriverError::Device(format!("invalid WCS slot: {wcs_slot}"))
+            })?;
+        let command = self
+            .dialect()
+            .format_wcs_offset(p_num, x, y, z)
+            .map_err(DriverError::Other)?;
         self.execute_command(&command).await.map(|_| ())
     }
     async fn read_wcs_offsets(

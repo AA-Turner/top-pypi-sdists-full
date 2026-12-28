@@ -26,6 +26,7 @@ import sys
 import tempfile
 import threading
 import time
+import types
 import unicodedata
 import uuid
 from collections import deque
@@ -545,7 +546,9 @@ def iter_wikilinks(pattern: re.Pattern[str], text: str) -> Iterator[re.Match[str
 def _markdown_link_stops(pattern: re.Pattern[str]) -> tuple[re.Pattern[str], re.Pattern[str]]:
     """What no label, and what no target, of `pattern` may hold."""
     return (
-        re.compile(r"\]" if pattern.match("[a\na](a)") else r"[\]\n]"),
+        re.compile(
+            "[" + r"\]" + ("" if pattern.match("[a\na](a)") else r"\n") + ("" if pattern.match("[a[a](a)") else r"\[") + "]"
+        ),
         re.compile(r"\)" if pattern.match("[a](a\na)") else r"[)\n]"),
     )
 
@@ -555,7 +558,7 @@ def iter_markdown_links(pattern: re.Pattern[str], text: str) -> Iterator[re.Matc
 
     As for `iter_wikilinks`, a text of unclosed openers costs `finditer` the square of its length.
     `pattern` must let no `]` into a label and no `)` into a target, and refuse either only for being
-    empty: then every `[` before the next stop can only close there.
+    empty or, in a label, for a line end or another `[`: then every `[` before the next stop can only close there.
     """
     position, target_stop = 0, -1
     label_stops, target_stops = _markdown_link_stops(pattern)
@@ -591,6 +594,15 @@ _FM_OPEN = "(?:\ufeff)?---\\r?\\n"
 # An empty YAML block shares the opening fence's newline with the closing fence.
 _FM_CLOSE = r"(?:\r?\n|(?<=\n))---(?:\r?\n|\Z)"
 _FM_PATTERN = re.compile(r"^" + _FM_OPEN + r"(.*?)" + _FM_CLOSE + r"(.*)", re.DOTALL)
+_FM_OPEN_TEXT = re.compile(r"^" + _FM_OPEN)
+
+
+@functools.lru_cache(maxsize=1)
+def frontmatter_match(text: str) -> re.Match[str] | None:
+    """The frontmatter block of `text` and its body, which the parse and the baseline hash of a page both ask for."""
+    return _FM_PATTERN.match(text)
+
+
 _FM_OPEN_BYTES = re.compile((r"^" + _FM_OPEN).encode("utf-8"))
 _BYTE_ORDER_MARK = b"\xef\xbb\xbf"
 _FM_CLOSE_BYTES = re.compile(_FM_CLOSE.encode("utf-8"))
@@ -1881,6 +1893,21 @@ class BatchWriteError(ValueError):
 
     def __reduce__(self) -> tuple[Any, tuple[str, BatchTargetSummary, bool]]:
         return type(self), (self.code, self.summary, self.committed)
+
+
+def log_failed_write(log: logging.Logger, operation: str, error: BaseException) -> None:
+    """Log why a write failed, for the caller that raises `error` again.
+
+    A failed batch puts back what it replaced, so only an incomplete rollback leaves some files updated.
+    An error with a code tells the caller what happened, so its line needs no traceback.
+    """
+    code = getattr(error, "code", None)
+    if code == "BATCH_ROLLBACK_INCOMPLETE":
+        log.error("partial write during %s; some files may be updated", operation, exc_info=error)
+    elif isinstance(code, str):
+        log.warning("%s stopped code=%s", operation, code)
+    else:
+        log.error("%s failed", operation, exc_info=error)
 
 
 #: The codes a `PathGuardError` carries, a closed set this module raises. A
@@ -6136,14 +6163,12 @@ class _CreatedDirectory:
 
 
 def _refused_parent(
-    error: held_fs.HeldFsError | None, changed: set[str], detail: str
+    vault_root: Path, folder: str, error: held_fs.HeldFsError | None, changed: set[str], detail: str
 ) -> PathGuardError:
-    """The guard error for a refused folder creation; a name variant keeps its own code."""
+    """The guard error for a refused creation of `folder`; a name variant keeps its own code."""
     if error is not None and error.code == "PATH_VARIANT_EXISTS":
-        return PathGuardError(
-            "PATH_VARIANT_EXISTS",
-            f"folder already exists as '{error.existing_leaf}'; use that spelling",
-        )
+        twin = str(PurePosixPath(folder).with_name(error.existing_leaf))
+        return PathGuardError("PATH_VARIANT_EXISTS", barred_folder_reason(vault_root, folder, twin))
     code = "PATH_GUARD_CHANGED" if error is not None and error.code in changed else "PATH_GUARD_UNSAFE"
     return PathGuardError(code, detail)
 
@@ -6199,7 +6224,7 @@ def _create_missing_guard_parents(
             )
             if not created.ok:
                 raise _refused_parent(
-                    created.error,
+                    vault_root, relative, created.error,
                     {"DESTINATION_EXISTS", "MISSING"},
                     "guard ancestor creation was refused",
                 )
@@ -6452,17 +6477,20 @@ def folder_split_warnings(vault_root: Path, directory: Path) -> list[str]:
     An old split never blocks a write; it is named so the owner can merge it. In store mode a split is
     two folders that both hold stored pages; an empty folder that a merge left on disk is none.
     The advice is the owner's: a restricted caller could learn from it of a folder that is withheld from it.
+    It names no folder that `_access.yaml` excludes.
     """
     try:
         relative = Path(os.path.abspath(directory)).relative_to(os.path.abspath(vault_root))
     except ValueError:
         return []
+    from . import access
     from .capabilities import active_call_text
     from .governance import egress
     from .vault_store import mode, read
 
     if egress.caller_restricted(vault_root):
         return []
+    indexable = access.indexable_filter(vault_root)[1]
     stored = mode.store_mode_for_reads(vault_root)
     levels: list[dict[str, bool]] = []
     if stored:
@@ -6482,10 +6510,12 @@ def folder_split_warnings(vault_root: Path, directory: Path) -> list[str]:
                     listed = {entry.name: entry.is_dir() for entry in entries}
             except OSError:
                 listed = {}
-        separated = separator_rule_applies("/".join(relative.parts[:index]))
+        above = "/".join(relative.parts[:index])
+        separated = separator_rule_applies(above)
         variants = sorted(
-            set(held_fs.name_variants(listed, part))
+            name for name in set(held_fs.name_variants(listed, part))
             | {name for name in folder_variants(listed, part) if separated and listed[name]}
+            if indexable is None or indexable(f"{above}/{name}" if above else name)
         )
         # A folding volume may answer for a spelling it does not list.
         if variants and (listed[part] if part in listed else not stored and (current / part).is_dir()):
@@ -6496,6 +6526,21 @@ def folder_split_warnings(vault_root: Path, directory: Path) -> list[str]:
             )
         current = current / part
     return warnings
+
+
+def barred_folder_reason(vault_root: Path, folder: str, twin: str) -> str:
+    """Why `folder` cannot be made while `twin`, another spelling of it, stands there.
+
+    A caller limited to some folders may not see `twin`, and nobody hears of one that `_access.yaml` excludes.
+    """
+    from . import access
+    from .governance import egress
+
+    if egress.caller_restricted(vault_root):
+        return "the vault cannot make this folder on disk; ask the vault owner to look at its folder names"
+    if not access.is_indexable(vault_root, twin):
+        return "the vault cannot make this folder on disk, because `_access.yaml` closes one of that name; choose another name"
+    return f"folder already exists as '{twin}'; use that spelling"
 
 
 def _create_parent_dirs_held(
@@ -6542,7 +6587,7 @@ def _create_parent_dirs_held(
             )
             if not created.ok:
                 raise _refused_parent(
-                    created.error, {"DESTINATION_EXISTS"}, "batch directory creation was refused"
+                    root, relative, created.error, {"DESTINATION_EXISTS"}, "batch directory creation was refused"
                 )
             with created.require() as directory:
                 created_dirs.append(
@@ -8046,9 +8091,16 @@ def _validate_batch_write_access(
                         granted=rel in registry_storage and registry_primary in granted_paths,
                         registry_authoring=rel in registry_storage,
                     )
+            if target == write.path or not target.is_dir():
+                text = write.content if target == write.path and isinstance(write.content, str) else None
+                if (refusal := access.rules_refusal(vault_root, rel, text)) is not None:
+                    connector_boundary.require_no_rules(vault_root, (rel,))  # A confined writer hears nothing of the rules.
+                    raise ValueError(f"WRITE_REFUSED: {rel}: {refusal}")
             reason = access.writable_reason(vault_root, rel)
             if reason is not None:
-                raise ValueError(f"WRITE_REFUSED: {rel}: {reason}")
+                # The path can be the spelling of a closed folder, which the caller did not write.
+                named = "" if access.access_tier(vault_root, rel) == access.TIER_EXCLUDED else f"{rel}: "
+                raise ValueError(f"WRITE_REFUSED: {named}{reason}")
     # Decide access before ownership so refused paths reveal no store routing information.
     writer_lease.validate_active_collection_file_paths(
         vault_root, (target for write in writes for target in (write.path, *write.ensure_directories)),
@@ -8297,12 +8349,18 @@ def respell_new_path(
 
     Where the store holds a folder, a spelling that only the disk shows does not count. It counts for a folder that
     holds files a person put there (`holds_outside_files`, the advice for an outside edit).
+
+    A sibling that a restricted caller may not see does not count either (`_siblings_seen`): the write would land in a
+    place that is closed to the caller, and the answer would name it. For an unrestricted caller a folder that
+    `_access.yaml` excludes does count: the write is then refused, and never saves in an open folder what was meant for
+    the closed one.
     """
     parts = [part for part in str(rel).replace("\\", "/").split("/") if part]
     stored = _respell_in_store(Path(vault_root), parts, replacing, leaf_is_folder, holds_outside_files)
     if stored is not None:
         return stored
     root = Path(vault_root)
+    seen = _siblings_seen(root, None)
     current = root
     spelled: list[str] = []
     for index, part in enumerate(parts):
@@ -8317,15 +8375,15 @@ def respell_new_path(
             # A leaf that is a file keeps its spelling, so its folder needs no listing.
             if rest or not _existing_file(current / part):
                 part = _split_spelling(
-                    root, _listed(current), part, "/".join(spelled), replacing,
+                    root, seen(_listed(current), part, "/".join(spelled)), part, "/".join(spelled), replacing,
                     exists=lambda name, base=current, rest=rest: _existing_file(base.joinpath(name, *rest)),
                     entries=lambda name, base=current: _disk_entries(base / name),
                 )
             spelled.append(part)
             current = current / part
             continue
-        names = _listed(current)
         prefix = "/".join(spelled)
+        names = seen(_listed(current), part, prefix)
         variant = _sibling_spelling(names, part, prefix, replacing)
         if variant is None and (index + 1 < len(parts) or leaf_is_folder):
             variant = _steered_folder(
@@ -8528,6 +8586,7 @@ def _respell_in_store(
         return None
     spelled: list[str] = []
     with read.snapshot(vault_root) as view:
+        seen = _siblings_seen(vault_root, view)
 
         def names_in(prefix: str, part: str, rest: list[str]) -> set[str]:
             folder = (bool(rest) or leaf_is_folder) and not (
@@ -8549,7 +8608,7 @@ def _respell_in_store(
         for index, part in enumerate(parts):
             prefix = "/".join(spelled)
             rest = parts[index + 1 :]
-            names = names_in(prefix, part, rest)
+            names = seen(names_in(prefix, part, rest), part, prefix)
             if part in names:
                 part = _split_spelling(
                     vault_root, names, part, prefix, replacing,
@@ -8575,6 +8634,61 @@ def _respell_in_store(
                 break
             spelled.append(variant)
     return "/".join(spelled)
+
+
+def _siblings_seen(vault_root: Path, view: Any) -> Callable[[Iterable[str], str, str], Collection[str]]:
+    """What leaves out of the names in a folder those that are other spellings of a name and hidden from this caller.
+
+    The name as the caller wrote it stays, because the write itself decides what that path answers. Only the other
+    spellings are judged (`_hidden_name`). An unrestricted caller gets every name.
+    """
+    hidden = _hidden_name(vault_root, view)
+    if hidden is None:
+        return lambda names, _part, _prefix: names if isinstance(names, Collection) else list(names)
+
+    def seen(names: Iterable[str], part: str, prefix: str) -> Collection[str]:
+        listed = set(names)
+        spellings = {*held_fs.name_variants(listed, part), *folder_variants(listed, part)} - {part}
+        return listed - {name for name in spellings if hidden(f"{prefix}/{name}" if prefix else name)}
+
+    return seen
+
+
+def _hidden_name(vault_root: Path, view: Any) -> Callable[[str], bool] | None:
+    """Whether a file or folder is hidden from this caller, or None for an unrestricted one.
+
+    A folder is judged as a folder listing judges it, so one that holds only hidden files is hidden too, and a file as
+    a write to it is.
+    """
+    from . import access
+    from .governance import egress
+    from .list_directory import folder_withheld
+
+    if not egress.caller_restricted(vault_root):
+        return None
+    indexable = access.indexable_filter(vault_root)[1]
+    concealed = egress.browse_path_concealment(vault_root, undecided=True)
+
+    def hidden(rel: str) -> bool:
+        if indexable is not None and not indexable(rel):
+            return True
+        if folder_entries(vault_root, view, rel) is not None:
+            return concealed(rel, True) or folder_withheld(vault_root, rel, path_concealed=concealed)
+        return egress.write_target_withheld(vault_root, rel)
+
+    return hidden
+
+
+def folders_seen(vault_root: Path, parent: str, names: Iterable[str]) -> list[str]:
+    """The folders in `names` under `parent` whose spelling a new folder of this caller takes, in their order."""
+    from .vault_store import mode, read
+
+    if not mode.store_mode_for_reads(vault_root):
+        hidden = _hidden_name(vault_root, None)
+        return [name for name in names if hidden is None or not hidden(f"{parent}/{name}")]
+    with read.snapshot(vault_root) as view:
+        hidden = _hidden_name(vault_root, view)
+        return [name for name in names if hidden is None or not hidden(f"{parent}/{name}")]
 
 
 def stored_names(view: Any, prefix: str) -> set[str]:
@@ -9241,6 +9355,7 @@ _SKILL_FRONTMATTER_DEPTH = 64
 # PyYAML builds a list of pairs before it resolves overrides. Bound the total pairs copied by merges in one load.
 _YAML_MERGE_PAIRS = 64 * 1024
 _YAML_MERGE_TAG = "tag:yaml.org,2002:merge"
+_YAML_VALUE_TAG = "tag:yaml.org,2002:value"
 
 
 def _merge_pairs(root: yaml.MappingNode, limit: int) -> int:
@@ -9268,16 +9383,43 @@ def _merge_pairs(root: yaml.MappingNode, limit: int) -> int:
     return count(root)
 
 
+@functools.lru_cache(maxsize=16_384)
+def _plain_scalar_tag(value: str) -> str:
+    """The tag that the safe schema reads from an unquoted scalar's text, which decides it alone."""
+    return _YAML_SAFE_LOADER.resolve(_NO_PATH_RESOLVERS, yaml.ScalarNode, value, (True, False))
+
+
+#: What `resolve` reads of a loader: the schema's patterns, and no resolver by path.
+_NO_PATH_RESOLVERS = types.SimpleNamespace(
+    yaml_implicit_resolvers=_YAML_SAFE_LOADER.yaml_implicit_resolvers, yaml_path_resolvers={},
+    DEFAULT_SCALAR_TAG=yaml.resolver.BaseResolver.DEFAULT_SCALAR_TAG,
+)
+#: Longer scalars are prose, which no page repeats.
+_PLAIN_TAG_CHARS = 64
+
+
 class _BoundedMergeSafeLoader(_YAML_SAFE_LOADER):
     def __init__(self, stream):
         super().__init__(stream)
         self._merge_pairs_left = _YAML_MERGE_PAIRS
 
+    def resolve(self, kind, value, implicit):
+        # The pages of a vault repeat the same keys, types, tags and dates.
+        if kind is yaml.ScalarNode:
+            if not implicit[0]:
+                return self.DEFAULT_SCALAR_TAG
+            if len(value) <= _PLAIN_TAG_CHARS:
+                return _plain_scalar_tag(value)
+        return super().resolve(kind, value, implicit)
+
     def flatten_mapping(self, node):
-        if any(key.tag == _YAML_MERGE_TAG for key, _value in node.value):
+        tags = {key.tag for key, _value in node.value}
+        if _YAML_MERGE_TAG in tags:
             self._merge_pairs_left -= _merge_pairs(node, self._merge_pairs_left)
             if self._merge_pairs_left < 0:
                 raise FrontmatterWorkLimit("frontmatter exceeds its YAML merge limit")
+        elif _YAML_VALUE_TAG not in tags:
+            return  # The base method changes nothing but a merge key and a value key.
         super().flatten_mapping(node)
 
 
@@ -9319,16 +9461,22 @@ class _UniqueKeySafeLoader(_BoundedMergeSafeLoader):
     pass
 
 
+def _construct_member(loader: _UniqueKeySafeLoader, node: yaml.Node, deep: bool) -> Any:
+    """`construct_object` for a key or a value of a mapping. A plain string is its node's own text."""
+    if type(node) is yaml.ScalarNode and node.tag == yaml.resolver.BaseResolver.DEFAULT_SCALAR_TAG:
+        return node.value
+    return loader.construct_object(node, deep=deep)
+
+
 def _construct_unique_mapping(
     loader: _UniqueKeySafeLoader, node: yaml.MappingNode, deep: bool = False
 ) -> dict[Any, Any]:
     loader.flatten_mapping(node)
     result: dict[Any, Any] = {}
-    seen: set[Any] = set()
     for key_node, value_node in node.value:
-        key = loader.construct_object(key_node, deep=deep)
+        key = _construct_member(loader, key_node, deep)
         try:
-            duplicate = key in seen
+            duplicate = key in result
         except TypeError as error:
             raise yaml.constructor.ConstructorError(
                 "while constructing a mapping",
@@ -9338,8 +9486,7 @@ def _construct_unique_mapping(
             ) from error
         if duplicate:
             raise _DuplicateYamlKey("duplicate mapping key", key_node.start_mark)
-        seen.add(key)
-        result[key] = loader.construct_object(value_node, deep=deep)
+        result[key] = _construct_member(loader, value_node, deep)
     return result
 
 
@@ -9401,6 +9548,14 @@ class FrontmatterError(ValueError):
 
     def __post_init__(self) -> None:
         ValueError.__init__(self, f"{self.code}: {self.reason}")
+
+
+class UnterminatedFrontmatter(FrontmatterError):
+    """A header that opens and never closes. `header` is everything the reader read: the whole file, never a part."""
+
+    def __init__(self, header: bytes) -> None:
+        super().__init__("INVALID_FRONTMATTER", "frontmatter block is not terminated")
+        self.header = header
 
 
 # PyYAML's safe constructors raise these errors for bad values such as `2026-02-30` or `!!bool maybe`.
@@ -9502,7 +9657,7 @@ def read_frontmatter_header(
         if closing is not None and (not chunk or header.endswith(b"\n")):
             return bytes(header[:closing.end()])
         if not chunk:
-            raise FrontmatterError("INVALID_FRONTMATTER", "frontmatter block is not terminated")
+            raise UnterminatedFrontmatter(bytes(header))
 
 
 def frontmatter_line_break(text: str, match: re.Match[str]) -> str:
@@ -9539,7 +9694,7 @@ def parse_frontmatter(
     mapping still reads as empty, as in a lenient read.
     """
     strict = strict or custody
-    m = _FM_PATTERN.match(text)
+    m = frontmatter_match(text)
     if not m:
         # These delimiters are the fixed frontmatter format, not a rule about prose meaning.
         if custody and opens_frontmatter_fence(text, custody=True):
@@ -9600,6 +9755,17 @@ def parse_frontmatter(
             raise FrontmatterError("INVALID_FRONTMATTER", "frontmatter root must be a mapping")
         fm = {}
     return fm, body, fm_text
+
+
+def refused_header(text: str) -> str | None:
+    """The header text of a page that the custody parser refused, or None when its fence leaves no certain extent.
+
+    A header that never closes is the whole text. A fence behind repeated byte-order marks or with an unsupported line
+    ending gives None, because no reader of this format can say where that header ends.
+    """
+    if closed := _FM_PATTERN.match(text):
+        return closed.group(1)
+    return text if _FM_OPEN_TEXT.match(text) else None
 
 
 def _frontmatter_line(mark: yaml.Mark | None) -> str:
@@ -10960,6 +11126,19 @@ def _merge_inbound(found: Iterable[list[InboundLink]]) -> list[InboundLink]:
     return merged
 
 
+def every_page(_path: str) -> bool:
+    """A view that hides nothing, for work on the pages themselves: without a view, a lookup skips closed folders."""
+    return True
+
+
+def _counted_view(vault_root: Path, visible: Callable[[str], bool] | None) -> Callable[[str], bool] | None:
+    """`visible`, or the owner's view: a page in an `excluded` folder has no name, and links to nothing."""
+    from . import access
+
+    # A reader's view leaves those pages out itself.
+    return access.request_indexable_filter(vault_root)[1] if visible is None else visible
+
+
 def find_inbound_wikilinks(
     vault_root: Path,
     target_rel_path: str,
@@ -10988,7 +11167,7 @@ def find_inbound_wikilinks(
     cached one, so a caller on a read request uses `cached_inbound_wikilinks`.
 
     `visible` is a reader's view (see `egress.visible_page_filter`; `None`
-    for the owner): uniqueness is then counted over the pages it admits, as
+    for the owner, whose view is every page outside a closed folder): uniqueness is then counted over the pages it admits, as
     in a vault without the others.
 
     `target_has_no_file` says the target is a page that the vault holds but has no file yet (a
@@ -11007,6 +11186,7 @@ def find_inbound_wikilinks(
     they resolve to it. A move or reclassification that plans rewrites of links to the old path
     passes `lineage=False`: the page keeps its lineage, so its prior paths keep resolving.
     """
+    visible = _counted_view(vault_root, visible)
     priors = lineage_link_targets(vault_root, target_rel_path) if lineage else ()
     stored = _store_inbound(
         vault_root, (target_rel_path, *priors), visible, governed=governed, omit_waiting=omit_waiting,
@@ -11055,6 +11235,7 @@ def find_inbound_wikilinks_many(
     reader's view, as for `find_inbound_wikilinks`, which also says what `governed` means; `None` is the
     owner's.
     """
+    visible = _counted_view(vault_root, visible)
     targets = list(targets)
     stored = _store_inbound(vault_root, targets, visible, governed=governed)
     if stored is not None:
@@ -11096,6 +11277,7 @@ def cached_inbound_wikilinks(
     A candidate limit applies to file-mode reads with a current index. The
     bound covers possible candidates before the caller's view reads them.
     """
+    visible = _counted_view(vault_root, visible)
     if candidate_limit is None:
         stored = _store_inbound(vault_root, (target_rel_path,), visible, governed=governed)
         if stored is not None:
@@ -11456,6 +11638,14 @@ def _keyed_title(title: object) -> tuple[str | None, str | None]:
     return title_key(str(title)), str(title).strip()
 
 
+def _resolver_entries(
+    entries: Iterable[tuple[str, str | None]],
+) -> Iterator[tuple[str, str | None, str | None]]:
+    """Each entry as the resolver files it: its path, its title's key, and the title as spelled."""
+    for rel_path, title in entries:
+        yield (str(rel_path).replace("\\", "/").lstrip("/"), *_keyed_title(title))
+
+
 #: The folders that Obsidian shows and the resolver's corpus skips: a name of `CORPUS_EXCLUDED_DIR_NAMES` with
 #: no leading dot, because Obsidian hides a dot-named folder.
 _MACHINERY_FOLDER_NAMES = tuple(
@@ -11711,14 +11901,37 @@ class WikilinkResolver:
             candidates_by_key={},
             link_index={},
         )
-        normalized = sorted(
-            (str(rel_path).replace("\\", "/").lstrip("/"), *_keyed_title(title))
-            for rel_path, title in entries
-        )
-        for rel_path, title_lower, display in normalized:
+        for rel_path, title_lower, display in sorted(_resolver_entries(entries)):
             request_budget.checkpoint()
             resolver._add_entry(rel_path, title_lower, display)
         return resolver
+
+    def holds_build_of(self, entries: Iterable[tuple[str, str | None]]) -> bool:
+        """Whether `from_entries` would build these very maps from `entries`, so the resolver can serve in its place.
+
+        A candidate holds its page's path and title, and every other map follows from the candidates and
+        the managed root's name. A patch may run on another thread meanwhile, which the caller must rule
+        out afterwards.
+        """
+        groups, stripped = dict(self.candidates_by_key), set(self.kb_stripped)
+        held = {candidate.path: candidate for group in groups.values() for candidate in group}
+        asked: set[str] = set()
+        for rel_path, title_lower, display in _resolver_entries(entries):
+            request_budget.checkpoint()
+            candidate = held.get(rel_path)
+            if candidate is None or (candidate.title_key, candidate.display_title) != (
+                title_lower, display
+            ):
+                return False
+            asked.add(rel_path)
+        root = managed_join("")
+        return len(asked) == len(held) and stripped == {key.removeprefix(root) for key in groups}
+
+    def drop_kept_reads(self) -> None:
+        """Drop what was read from the vault or the index beside these maps, which a build of them would lack."""
+        self._prior_claims = None
+        self._link_names = None
+        self.folder_memo = {}
 
     def _build(self) -> None:
         from . import find_corpus, foreground_priority, runtime_resources
@@ -11728,7 +11941,8 @@ class WikilinkResolver:
         machinery_changed(root)
         # A store-mode vault's corpus holds the store's pages and the files that it does not own.
         corpus = find_corpus.corpus_paths(
-            root, "vault", lambda **walk: walk_vault_md(root, **walk)
+            root, "vault", lambda **walk: walk_vault_md(root, **walk),
+            with_closed_pages=True,  # The resolver is kept over a change of the access file. Each lookup filters.
         )
         # One snapshot reads each stored page's body once, as the walk of the disk reads each file.
         with (
@@ -12252,7 +12466,8 @@ def normalize_wikilink(
       forward reference, or to abort.
 
     `visible` (see `writer_link_visibility`) restricts every match to the
-    pages it admits; `None` matches over every page.
+    pages it admits; `None` matches over every page outside a closed folder,
+    and `every_page` over those too.
 
     `targeted_namespace_contains` answers exact resolver keys for explicit
     paths. Bare names use `resolver` or lazily call `resolver_factory`. With it,
@@ -12512,6 +12727,7 @@ def _normalize_wikilink(
 ) -> tuple[str, str | None, WikilinkCandidate | None]:
     """Normalize a link and retain the physical owner for internal consumers."""
 
+    visible = _counted_view(vault_root, visible)
     cleaned, anchor = split_wikilink_target(target)
     cleaned = wikilink_page_key(cleaned)
     if not cleaned:
@@ -12671,6 +12887,9 @@ def _mask_code_spans(text: str, *, check: Callable[[], None] | None = None) -> s
     """
     if check is not None:
         check()
+    # Every region below opens with one of these, so a text without them is its own mask.
+    if "`" not in text and "~~~" not in text:
+        return text
     out = list(text)
     # Fenced code blocks (``` or ~~~), allowing up to 3 leading spaces per CommonMark.
     fence_open = re.compile(r"^( {0,3})(`{3,}|~{3,})[^\n]*$", re.MULTILINE)
@@ -13786,12 +14005,15 @@ def read_log_entries(vault_root: Path, rel_path_no_ext: str) -> list[dict[str, s
     surfacing history is best-effort. Each entry is
     ``{"date": "2026-06-23", "op": "edit", "summary": "<rationale + what changed>"}``.
     """
-    from .vault_store import read as store_read
+    title = managed_relative(rel_path_no_ext.removesuffix(".md"))
+    return [
+        {key: entry[key] for key in ("date", "op", "summary")} for entry in read_log(vault_root) if entry["title"] == title
+    ]
 
-    title = rel_path_no_ext
-    if title.endswith(".md"):
-        title = title[: -len(".md")]
-    title = managed_relative(title)
+
+def read_log(vault_root: Path) -> list[dict[str, str]]:
+    """Return every change entry of `log.md`, newest first, each with the `title` that it stands under."""
+    from .vault_store import read as store_read
 
     log_file = kb_root(vault_root) / "log.md"
     if not store_read.page_exists(vault_root, relative_posix(log_file, vault_root)):
@@ -13806,14 +14028,13 @@ def read_log_entries(vault_root: Path, rel_path_no_ext: str) -> list[dict[str, s
     matches = list(_LOG_ENTRY_HEADER_RE.finditer(text))
     entries: list[dict[str, str]] = []
     for i, m in enumerate(matches):
-        if m.group(3).strip() != title:
-            continue
         body_start = m.end()
         body_end = matches[i + 1].start() if i + 1 < len(matches) else len(text)
         entries.append(
             {
                 "date": m.group(1),
                 "op": m.group(2),
+                "title": m.group(3).strip(),
                 "summary": text[body_start:body_end].strip(),
             }
         )

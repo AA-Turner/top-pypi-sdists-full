@@ -37,7 +37,7 @@
 //! without that preamble.
 //!
 //! Raster engraving uses 1-bit rows for dithered or thresholded
-//! rasters (`*b2M`, one bit per dot, most significant bit first), and
+//! rasters (`*b2M`, MSB-first bytes compressed with PackBits), and
 //! one byte of per-dot power per dot for power-modulated rasters (the
 //! driver's "3D mode", `*b7MLT`), matching how the step's depth mode
 //! presents the image.  Rows are padded to a multiple of eight bytes
@@ -663,6 +663,7 @@ impl<'a> JobEncoder<'a> {
             return Ok(RasterRow {
                 row: row as u32,
                 start_dot: 0,
+                reverse: false,
                 dots: Vec::new(),
             });
         }
@@ -684,16 +685,27 @@ impl<'a> JobEncoder<'a> {
                 u8::from(value > 0)
             });
         }
-        let first = dots.iter().position(|&d| d > 0).unwrap_or(0);
-        let last = dots.iter().rposition(|&d| d > 0).unwrap_or(0);
+        // ScanLine samples follow the direction of travel. Mode 2
+        // packs pixels from the left edge even for right-to-left scans.
+        let reverse = !eight_bit && end.x < start.x;
+        if reverse {
+            dots.reverse();
+        }
         if dots.iter().all(|&d| d == 0) {
             return Ok(RasterRow {
                 row: row as u32,
                 start_dot: 0,
+                reverse: false,
                 dots: Vec::new(),
             });
         }
-        let start_dot = (x0 + step * first as f64).round();
+        let first = dots.iter().position(|&d| d > 0).unwrap_or(0);
+        let last = dots.iter().rposition(|&d| d > 0).unwrap_or(0);
+        let start_dot = if eight_bit {
+            (x0 + step * first as f64).round()
+        } else {
+            (start.x.min(end.x) * dpm).round() + first as f64
+        };
         if start_dot < 0.0 || start_dot > max_x as f64 {
             return Err(format!(
                 "Epilog raster outside the bed: X={:.6} mm",
@@ -703,6 +715,7 @@ impl<'a> JobEncoder<'a> {
         Ok(RasterRow {
             row: row as u32,
             start_dot: start_dot as u32,
+            reverse,
             dots: dots[first..=last].to_vec(),
         })
     }
@@ -719,7 +732,6 @@ impl<'a> JobEncoder<'a> {
         let speed = self.speed_percent()?;
         let dpi = self.ctx.resolution;
         let (width_dots, height_dots) = self.bed_dots();
-        // 2 is uncompressed: the 1-bit path writes plain packed bits.
         let compression = if self.raster_eight_bit() {
             "\x1b*b7MLT"
         } else {
@@ -803,27 +815,33 @@ impl<'a> JobEncoder<'a> {
 
     /// Write one raster row.
     ///
-    /// `*b#W` carries the row length rounded up to a multiple of 8
-    /// (the reference driver's `pcks * 8`), and the row is padded to
-    /// that length with `0x80` fill bytes.
+    /// Mode 2 uses a signed uncompressed byte count (A) and a
+    /// padded transfer length (W). The leftmost X stays fixed.
     fn write_raster_row(&mut self, row: &RasterRow, eight_bit: bool) {
-        let dots = if eight_bit {
+        let (mut data, count) = if eight_bit {
             let power = self.current_power_percent().unwrap_or(0);
-            scale_3d(&row.dots, power)
+            let data = scale_3d(&row.dots, power);
+            let count = data.len().div_ceil(8) * 8;
+            (data, count as i64)
         } else {
-            pack_1bit(&row.dots)
+            let mut bytes = pack_1bit(&row.dots);
+            let mut count = bytes.len() as i64;
+            if row.reverse {
+                bytes.reverse();
+                count = -count;
+            }
+            (packbits(&bytes), count)
         };
-        let len = dots.len();
-        let padded = len.div_ceil(8) * 8;
+        let padded = data.len().div_ceil(8) * 8;
+        data.resize(padded, ROW_FILL_BYTE);
         self.emit(
             format!(
-                "\x1b*p{}X\x1b*p{}Y\x1b*b{padded}A\x1b*b{padded}W",
+                "\x1b*p{}X\x1b*p{}Y\x1b*b{count}A\x1b*b{padded}W",
                 row.start_dot, row.row
             )
             .as_bytes(),
         );
-        self.emit(&dots);
-        self.emit(&vec![ROW_FILL_BYTE; padded - len]);
+        self.emit(&data);
     }
 
     fn current_power_percent(&self) -> Result<u32, String> {
@@ -860,6 +878,7 @@ impl<'a> JobEncoder<'a> {
 struct RasterRow {
     row: u32,
     start_dot: u32,
+    reverse: bool,
     dots: Vec<u8>,
 }
 
@@ -881,6 +900,36 @@ fn pack_1bit(dots: &[u8]) -> Vec<u8> {
     for (i, &dot) in dots.iter().enumerate() {
         if dot > 0 {
             out[i / 8] |= 0x80 >> (i % 8);
+        }
+    }
+    out
+}
+
+/// PCL mode 2. Both literal and repeat packets encode at most 128
+/// bytes. Leave pairs in literal packets to avoid splitting a literal
+/// for no saving. Header 0x80 is reserved for no-op padding.
+fn packbits(bytes: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let start = i;
+        let limit = (i + 128).min(bytes.len());
+        while i < limit
+            && !(i + 2 < bytes.len()
+                && bytes[i] == bytes[i + 1]
+                && bytes[i] == bytes[i + 2])
+        {
+            i += 1;
+        }
+        if i > start {
+            out.push((i - start - 1) as u8);
+            out.extend_from_slice(&bytes[start..i]);
+        } else {
+            while i < limit && bytes[i] == bytes[start] {
+                i += 1;
+            }
+            out.push((257 - (i - start)) as u8);
+            out.push(bytes[start]);
         }
     }
     out

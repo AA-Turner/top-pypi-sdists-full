@@ -26,8 +26,12 @@ import inspect
 import io
 import multiprocessing
 import sys
+import types
 import typing
-from dataclasses import dataclass
+from collections.abc import Callable as ABCCallable
+from collections.abc import Iterator as ABCIterator
+from collections.abc import Sized
+from dataclasses import dataclass, replace
 from typing import (
     Any,
     AsyncIterator,
@@ -37,18 +41,20 @@ from typing import (
     Iterator,
     List,
     Mapping,
+    NamedTuple,
     Optional,
     Sequence,
     Tuple,
 )
 
-from hypothesis import HealthCheck, given, settings
+from hypothesis import HealthCheck, Phase, given, settings
 from hypothesis import seed as hyp_seed
 from hypothesis import strategies as st
 
 from crosshair.auditwall import SideEffectDetected, enabled_auditwall
 from crosshair.behavior_compare import CallSpec
 from crosshair.typeshed_lookup import (
+    constructor_funcdefs,
     method_funcdefs,
     module_funcdefs,
     params,
@@ -206,52 +212,45 @@ def receiver_name(argnames: Sequence[str]) -> str:
     return recv
 
 
-def render_args(
-    argnames: Sequence[str], keywords: Optional[Sequence[bool]] = None
-) -> str:
-    """Render a call's argument list: ``name`` positionally, ``name=name`` where the
-    parallel ``keywords`` flag is set (keyword-only args)."""
-    if keywords is None:
-        keywords = [False] * len(argnames)
-    return ", ".join(f"{n}={n}" if kw else n for n, kw in zip(argnames, keywords))
+def render_args(args: Sequence["Arg"]) -> str:
+    """Render a call's argument list: positional arguments first, then keyword-only
+    ones as ``name=value``.  Each value is :attr:`Arg.source`."""
+    positional = [arg.source for arg in args if not arg.keyword]
+    keyword = [f"{arg.name}={arg.source}" for arg in args if arg.keyword]
+    return ", ".join(positional + keyword)
 
 
-def call_expr(
-    method: str,
-    argnames: Sequence[str],
-    recv: str = "a",
-    keywords: Optional[Sequence[bool]] = None,
-) -> Optional[str]:
-    """The source expression invoking ``method`` on receiver ``recv`` with the
-    given argument names, or None when an operator form needs an argument the
-    signature doesn't supply.  ``keywords`` marks arguments to pass by keyword.
+def call_expr(method: str, args: Sequence["Arg"], recv: str = "a") -> Optional[str]:
+    """The source expression invoking ``method`` on receiver ``recv`` with ``args``,
+    or None when an operator form needs an argument the signature doesn't supply.
 
-    Every name in ``argnames`` appears in the result: the operator syntaxes place
-    exactly one operand, so an overload supplying more (``int.__pow__``'s
-    ``(x, modulo)``) uses the explicit dunder form rather than silently dropping
-    the extra argument.  Callers rely on this to pair an argument tuple with an
-    expression that consumes all of it."""
+    Every argument appears in the result: the operator syntaxes place exactly one
+    operand, so an overload supplying more (``int.__pow__``'s ``(x, modulo)``) uses
+    the explicit dunder form rather than silently dropping the extra argument.
+    Callers rely on this to pair an argument tuple with an expression that consumes
+    all of it."""
     takes_one_operand = method in _BINOP or method in (
         "__divmod__",
         "__contains__",
         "__getitem__",
     )
-    if takes_one_operand and not argnames:  # no operand to apply the operator to
+    if takes_one_operand and not args:  # no operand to apply the operator to
         return None
-    if len(argnames) == 1:
+    if len(args) == 1:
+        operand = args[0].source
         if method in _BINOP:
-            return f"{recv} {_BINOP[method]} {argnames[0]}"
+            return f"{recv} {_BINOP[method]} {operand}"
         if method == "__divmod__":
-            return f"divmod({recv}, {argnames[0]})"
+            return f"divmod({recv}, {operand})"
         if method == "__contains__":
-            return f"{argnames[0]} in {recv}"
+            return f"{operand} in {recv}"
         if method == "__getitem__":
-            return f"{recv}[{argnames[0]}]"
-    if method in _UNARY and not argnames:
+            return f"{recv}[{operand}]"
+    if method in _UNARY and not args:
         return _UNARY[method].format(a=recv)
-    if method in _CALLOP and not argnames:
+    if method in _CALLOP and not args:
         return _CALLOP[method].format(a=recv)
-    return f"{recv}.{method}({render_args(argnames, keywords)})"
+    return f"{recv}.{method}({render_args(args)})"
 
 
 ANN_NS = vars(typing) | {
@@ -785,6 +784,30 @@ def normalize(name: str, binds: Dict[str, str]) -> Optional[str]:
     return _NAME_MAP.get(name)
 
 
+def _map_union_ann(
+    members: Sequence[Any], binds: Dict[str, str], *, callable_only: bool
+) -> str:
+    """Map the first union member that is mappable, skipping ``None``.
+
+    Callable members are skipped when they have no supported choices. With
+    ``callable_only``, non-callable members are skipped too.
+    """
+    for member in members:
+        if isinstance(member, _ast.Constant) and member.value is None:
+            continue
+        try:
+            mapped = _map_ann(member, binds)
+        except _Unsupported:
+            continue
+        if mapped.startswith("Callable["):
+            if _callable_choices(mapped):
+                return mapped
+            continue
+        if not callable_only:
+            return mapped
+    raise _Unsupported("union")
+
+
 def _map_ann(node: Any, binds: Dict[str, str]) -> str:
     """typeshed annotation AST -> a fuzzable annotation string (or raise)."""
     if isinstance(node, _ast.Name):
@@ -799,14 +822,7 @@ def _map_ann(node: Any, binds: Dict[str, str]) -> str:
             raise _Unsupported("None")
         return _map_ann(_ast.Name(id=type(node.value).__name__), binds)
     if isinstance(node, _ast.BinOp) and isinstance(node.op, _ast.BitOr):  # unions
-        for member in (node.left, node.right):
-            if isinstance(member, _ast.Constant) and member.value is None:
-                continue
-            try:
-                return _map_ann(member, binds)
-            except _Unsupported:
-                continue
-        raise _Unsupported("union")
+        return _map_union_ann((node.left, node.right), binds, callable_only=False)
     if isinstance(node, _ast.Subscript):
         base = (
             node.value.id
@@ -815,6 +831,28 @@ def _map_ann(node: Any, binds: Dict[str, str]) -> str:
         )
         sl = node.slice
         elts = sl.elts if isinstance(sl, _ast.Tuple) else [sl]
+        if base == "Callable":
+            if len(elts) != 2:
+                raise _Unsupported("Callable")
+            parameters, result = elts
+            if isinstance(parameters, _ast.List):
+                mapped_parameters = (
+                    "["
+                    + ", ".join(
+                        _map_callback_ann(parameter, binds)
+                        for parameter in parameters.elts
+                    )
+                    + "]"
+                )
+            elif isinstance(parameters, _ast.Constant) and parameters.value is Ellipsis:
+                mapped_parameters = "..."
+            else:
+                raise _Unsupported("Callable parameters")
+            return f"Callable[{mapped_parameters}, {_map_callback_ann(result, binds)}]"
+        if base == "Optional" and len(elts) != 1:
+            raise _Unsupported("Optional")
+        if base in ("Optional", "Union"):
+            return _map_union_ann(elts, binds, callable_only=True)
         if base in (
             "Iterable",
             "Sequence",
@@ -881,6 +919,15 @@ def _map_ann(node: Any, binds: Dict[str, str]) -> str:
     raise _Unsupported(type(node).__name__)
 
 
+def _map_callback_ann(node: Any, binds: Dict[str, str]) -> str:
+    """:func:`_map_ann` for a parameter or result type of a ``Callable``, except that
+    an unbound ``object``/``Any`` stays ``object``."""
+    name = getattr(node, "id", None) or getattr(node, "attr", None)
+    if name in ("object", "Any") and name not in binds:
+        return "object"
+    return _map_ann(node, binds)
+
+
 @dataclass(frozen=True)
 class Arg:
     """One argument of a call shape (the receiver excluded).  ``keyword`` renders it
@@ -890,44 +937,173 @@ class Arg:
     annotation: str
     literals: Tuple[Any, ...]
     keyword: bool
+    fixed_callable: Optional["CallableChoice"] = None
+
+    @property
+    def source(self) -> str:
+        """The expression passed for this argument: its name, or the source of its
+        fixed callable."""
+        return self.fixed_callable.source if self.fixed_callable else self.name
+
+
+def _is_subtype(sub: Any, sup: Any) -> bool:
+    sub = typing.get_origin(sub) or sub
+    sup = typing.get_origin(sup) or sup
+    try:
+        return isinstance(sub, type) and isinstance(sup, type) and issubclass(sub, sup)
+    except TypeError:  # a non-runtime-checkable protocol
+        return False
+
+
+@dataclass(frozen=True)
+class CallableChoice:
+    """A readable callable expression, the argument types it accepts, and the type
+    it returns (None: it returns its argument)."""
+
+    source: str
+    parameter_types: Tuple[type, ...]
+    return_type: Optional[type]
+
+    def fits(self, parameters: Sequence[Any], result: Any) -> bool:
+        """Whether this callable accepts every ``parameters`` type and returns a
+        ``result``."""
+        if len(parameters) != len(self.parameter_types):
+            return False
+        if not all(map(_is_subtype, parameters, self.parameter_types)):
+            return False
+        returned = parameters[0] if self.return_type is None else self.return_type
+        return _is_subtype(returned, result)
+
+
+_CALLABLE_POOL = (
+    CallableChoice("lambda left, right: left + right", (int, int), int),
+    CallableChoice("lambda left, right: left - right", (int, int), int),
+    CallableChoice("max", (int, int), int),
+    CallableChoice("min", (int, int), int),
+    CallableChoice("abs", (int,), int),
+    CallableChoice("lambda value: -value", (int,), int),
+    CallableChoice("lambda value: value", (object,), None),
+    CallableChoice("bool", (object,), bool),
+    CallableChoice("str", (object,), str),
+    CallableChoice("len", (Sized,), int),
+    CallableChoice("str.lower", (str,), str),
+    CallableChoice("str.upper", (str,), str),
+    CallableChoice("bytes.hex", (bytes,), str),
+)
+
+
+def _callable_choices(annotation: str) -> Optional[Tuple[CallableChoice, ...]]:
+    """The pool entries that fit a mapped ``Callable[[...], ...]`` annotation, or
+    None when the annotation is not a Callable."""
+    try:
+        resolved = _ann(annotation)
+    except Exception:
+        return () if annotation.startswith("Callable[") else None
+    if typing.get_origin(resolved) is not ABCCallable:
+        return None
+    parameters, result = typing.get_args(resolved)
+    if not isinstance(parameters, list):
+        return ()
+    return tuple(choice for choice in _CALLABLE_POOL if choice.fits(parameters, result))
+
+
+@dataclass(frozen=True)
+class _ArgChoices:
+    """A mapped argument and the callable expressions its annotation accepts."""
+
+    arg: Arg
+    choices: Tuple[CallableChoice, ...] = ()
+
+
+def _fix_callable_choices(arguments: Tuple[_ArgChoices, ...]) -> List[Tuple[Arg, ...]]:
+    """One copy of ``arguments`` per callable choice: the i-th copy fixes every
+    Callable argument to its i-th choice (its last, when it has fewer)."""
+    count = max((len(argument.choices) for argument in arguments), default=0)
+    if count == 0:
+        return [tuple(argument.arg for argument in arguments)]
+    return [
+        tuple(
+            replace(
+                argument.arg,
+                fixed_callable=argument.choices[min(i, len(argument.choices) - 1)],
+            )
+            if argument.choices
+            else argument.arg
+            for argument in arguments
+        )
+        for i in range(count)
+    ]
+
+
+_CallKey = Tuple[Tuple[str, bool, Optional[str]], ...]
 
 
 @dataclass(frozen=True)
 class Shape:
-    """One way to call an op: an ordered argument list, plus every overload
-    ``variant`` that produces the same call expression (their per-arg types are
-    unioned when generating inputs).
+    """One way to call an op: an ordered argument list (``identity``), plus every
+    overload ``variant`` that produces the same call expression (their per-arg types
+    are unioned when generating inputs).
 
-    ``key`` is ``((name, keyword), ...)``, the identity the expression depends on:
-    overloads differing only in argument types share a shape, overloads differing in
-    argument count or kind are distinct shapes."""
+    ``identity`` is ``((name, keyword, fixed_callable_source), ...)``; a fixed
+    callable source is None for the arguments CrossHair varies.  Callable parameters
+    are fixed to a source-backed choice and remain in ``variants`` so the expression
+    can render them into the call."""
 
-    key: Tuple[Tuple[str, bool], ...]
+    identity: _CallKey
     variants: Tuple[Tuple[Arg, ...], ...]
+
+    @property
+    def key(self) -> Tuple[Tuple[str, bool], ...]:
+        """The ``(name, keyword)`` pairs for the arguments CrossHair can vary."""
+        return tuple(
+            (name, keyword)
+            for name, keyword, fixed_callable in self.identity
+            if fixed_callable is None
+        )
+
+    @property
+    def call_form(self) -> Tuple[Tuple[str, bool, bool], ...]:
+        """The argument slots, ignoring which callable choice fills fixed slots."""
+        return tuple(
+            (name, keyword, fixed_callable is not None)
+            for name, keyword, fixed_callable in self.identity
+        )
 
     @property
     def arg_names(self) -> Tuple[str, ...]:
         return tuple(name for name, _kw in self.key)
 
+    @property
+    def has_fixed_callable(self) -> bool:
+        return any(
+            fixed_callable is not None for _name, _kw, fixed_callable in self.identity
+        )
+
 
 def _arg_of(
     node: Any, binds: Dict[str, str], module: str, keyword: bool
-) -> Optional[Arg]:
-    """Map one typeshed ``ast.arg`` to an :class:`Arg`, or None if its annotation is
-    missing or unsupported."""
+) -> Optional[_ArgChoices]:
+    """Map one typeshed ``ast.arg`` to its :class:`Arg` and callable choices, or None
+    if its annotation is missing or unsupported."""
     if node.annotation is None:
         return None
     try:
         annstr, lits = _map_arg(node.annotation, binds, module)
     except _Unsupported:
         return None
-    return Arg(node.arg, annstr, lits, keyword)
+    choices = _callable_choices(annstr)
+    if choices is not None:
+        if not choices or node.arg.startswith("_"):
+            return None
+        return _ArgChoices(Arg(node.arg, annstr, lits, keyword), choices)
+    return _ArgChoices(Arg(node.arg, annstr, lits, keyword))
 
 
 def _overload_variants(
     fn: Any, binds: Dict[str, str], module: str, is_method: bool
-) -> List[Tuple[Arg, ...]]:
-    """The call-argument lists one overload offers (receiver excluded):
+) -> List[Tuple[Tuple[Arg, ...], bool]]:
+    """The call-argument lists one overload offers (receiver excluded), each paired
+    with whether it is a required form (rather than the maximal shape):
 
     * the REQUIRED shape -- required positionals (rendered positionally) followed by
       required keyword-only args (rendered ``name=name``);
@@ -937,9 +1113,10 @@ def _overload_variants(
       of optional positionals (positionally) plus every mappable optional keyword-only
       arg (``name=name``), or nothing when no optional is mappable.
 
+    Every form is expanded per callable choice (see :func:`_fix_callable_choices`).
     Empty (an overload with an unmappable required arg is not drivable)."""
     p = params(fn, is_method=is_method)
-    base_args: List[Arg] = []
+    base_args: List[_ArgChoices] = []
     for node, keyword in [(a, False) for a in p.required_positional] + [
         (a, True) for a in p.required_kwonly
     ]:
@@ -948,13 +1125,14 @@ def _overload_variants(
             return []
         base_args.append(arg)
     base = tuple(base_args)
-    variants = [base]
+    required: List[Tuple[_ArgChoices, ...]] = [base]
     if p.vararg is not None and p.vararg.annotation is not None:
         va = _arg_of(p.vararg, binds, module, False)
         if va is not None:
             expanded = base + (va,)
-            variants = [expanded] if not base else [base, expanded]
-    optional: List[Arg] = []
+            required = [expanded] if not base else [base, expanded]
+    variants = [(variant, True) for variant in required]
+    optional: List[_ArgChoices] = []
     for a in p.optional_positional:
         arg = _arg_of(a, binds, module, False)
         if arg is None:  # optional positionals render positionally: stop at a gap
@@ -966,36 +1144,55 @@ def _overload_variants(
         if (arg := _arg_of(a, binds, module, True)) is not None
     ]
     if optional:
-        variants.append(base + tuple(optional))
-    return variants
+        variants.append((base + tuple(optional), False))
+    return [
+        (fixed, is_required)
+        for variant, is_required in variants
+        for fixed in _fix_callable_choices(variant)
+    ]
+
+
+def _primary_rank(shape: Shape, required: bool) -> Tuple[bool, bool]:
+    """Rank a shape for primary selection; lower ranks are preferred.
+
+    A required shape that varies an argument comes first, preferring one without
+    a fixed callable.  Maximal and argument-free shapes follow."""
+    if required and shape.arg_names:
+        return (False, shape.has_fixed_callable)
+    return (True, False)
 
 
 def _shapes(
     overloads: List[Any], binds: Dict[str, str], module: str, is_method: bool
 ) -> List[Shape]:
     """The ordered, de-duplicated call shapes across an op's overloads, the primary
-    shape first.  The primary is the first non-empty REQUIRED shape; a maximal
-    (optional-filled) shape never displaces it, and an op whose required form takes no
-    arguments keeps that empty primary.  [] when no overload could be mapped."""
-    groups: Dict[Tuple[Tuple[str, bool], ...], List[Tuple[Arg, ...]]] = {}
-    order: List[Tuple[Tuple[str, bool], ...]] = []
-    primary_key: Optional[Tuple[Tuple[str, bool], ...]] = None
+    shape first.  The primary is the first shape (in overload order) with the best
+    :func:`_primary_rank`, so an op whose required forms vary no arguments keeps its
+    first shape.  [] when no overload could be mapped."""
+    groups: Dict[_CallKey, List[Tuple[Arg, ...]]] = {}
+    required: Dict[_CallKey, bool] = {}
     for fn in overloads:
-        # variants[0] is the required shape; a maximal shape (idx > 0) is never primary.
-        for idx, variant in enumerate(_overload_variants(fn, binds, module, is_method)):
-            key = tuple((a.name, a.keyword) for a in variant)
-            if key not in groups:
-                groups[key] = []
-                order.append(key)
-            if variant not in groups[key]:
-                groups[key].append(variant)
-            if primary_key is None and variant and idx == 0:
-                primary_key = key
-    chosen = primary_key if primary_key is not None else (order[0] if order else None)
-    if chosen is not None:
-        order.remove(chosen)
-        order.insert(0, chosen)
-    return [Shape(key, tuple(groups[key])) for key in order]
+        for variant, is_required in _overload_variants(fn, binds, module, is_method):
+            key = tuple(
+                (
+                    a.name,
+                    a.keyword,
+                    a.fixed_callable.source if a.fixed_callable else None,
+                )
+                for a in variant
+            )
+            group = groups.setdefault(key, [])
+            required[key] = required.get(key, False) or is_required
+            if variant not in group:
+                group.append(variant)
+    shapes = [Shape(key, tuple(variants)) for key, variants in groups.items()]
+    if shapes:
+        primary = min(
+            range(len(shapes)),
+            key=lambda i: _primary_rank(shapes[i], required[shapes[i].identity]),
+        )
+        shapes.insert(0, shapes.pop(primary))
+    return shapes
 
 
 # The reflexive comparison dunders: a user reads these as "compare two of the
@@ -1345,6 +1542,26 @@ def _aliased_pair(specs: List[Any], n: int) -> "st.SearchStrategy[tuple]":
     return vals.map(lambda x: (x, x))
 
 
+def _top_n_inputs(specs: List[Any], n: int) -> "st.SearchStrategy[tuple]":
+    """Give heapq's top-n functions a nonempty result and distinguishable keys."""
+    size = max(n, 1)
+    count = st.integers(min_value=1, max_value=size)
+    endpoints = st.tuples(
+        st.integers(min_value=1, max_value=10),
+        st.integers(min_value=11, max_value=20),
+    )
+    rest = st.lists(
+        st.integers(min_value=-20, max_value=20),
+        min_size=size - 1,
+        max_size=size - 1,
+    )
+    values = st.tuples(endpoints, rest).map(
+        lambda pair: [-pair[0][0], pair[0][1], *pair[1]]
+    )
+    trailing = [_arg_strategy(spec, n) for spec in specs[2:]]
+    return st.tuples(count, values, *trailing)
+
+
 def _truthy_output(
     module: str, func: str
 ) -> Callable[[List[Any], int], "st.SearchStrategy[tuple]"]:
@@ -1458,6 +1675,8 @@ _TRIM_METHODS = ("strip", "lstrip", "rstrip")
 
 CUSTOM_INPUTS: Dict[str, Callable[[List[Any], int], "st.SearchStrategy[tuple]"]] = {
     "builtins.getattr": _getattr_inputs,
+    "heapq.nlargest": _top_n_inputs,
+    "heapq.nsmallest": _top_n_inputs,
     "operator.is_": _aliased_pair,
     "operator.is_not": _aliased_pair,
     "base64.b64decode": _roundtrip("base64", "b64encode", "bytes"),
@@ -1537,8 +1756,22 @@ def _module_funcs(module: str) -> Dict[str, List[Any]]:
 
 
 @functools.lru_cache(maxsize=None)
+def is_iterator_class(module: str, name: str) -> bool:
+    """Whether ``module.name`` is a class whose instances are iterators."""
+    try:
+        obj = getattr(importlib.import_module(module), name, None)
+    except Exception:
+        return False
+    return isinstance(obj, type) and issubclass(obj, ABCIterator)
+
+
+@functools.lru_cache(maxsize=None)
 def _func_candidate_sigs(module: str, func: str) -> List[Shape]:
-    """The call shapes of module.func, one per distinct call form (see :func:`_shapes`)."""
+    """The call shapes of module.func, one per distinct call form (see :func:`_shapes`).
+    An iterator class contributes its constructor's shapes."""
+    if is_iterator_class(module, func):
+        overloads, defining_module = constructor_funcdefs(func, module)
+        return _shapes(overloads, {}, defining_module, True)
     binds = (
         {"object": "object", "Any": "object"} if (module, func) in KIND_TESTS else {}
     )
@@ -1600,62 +1833,89 @@ forward``)."""
     return owner
 
 
-def _sig_for(fn: Any) -> Optional[Tuple[str, Any, str, Any]]:
-    """('method', typ, name, sigs) | ('func', module, name, sigs) | None.
+class _Signature(NamedTuple):
+    """A typeshed signature and its ordered call shapes (primary first).  ``owner``
+    is the class of a method, or None for a free function; ``module`` is the stub
+    its annotations resolve against.  ``takes_receiver`` is whether calls pass an
+    instance of ``owner`` (false for free functions, classmethods and
+    staticmethods)."""
+
+    owner: Optional[type]
+    module: str
+    name: str
+    shapes: List[Shape]
+    takes_receiver: bool
+
+
+def binds_to_class(typ: type, method: str) -> bool:
+    """Whether ``typ.method`` is a classmethod or staticmethod."""
+    attr = inspect.getattr_static(typ, method, None)
+    return isinstance(
+        attr, (classmethod, staticmethod, types.ClassMethodDescriptorType)
+    )
+
+
+def _signature(owner: Optional[type], module: str, name: str) -> Optional[_Signature]:
+    """The signature of ``module.name``, or of method ``name`` on class ``owner``.
+    None for an instance method whose receiver has no construction strategy."""
+    if owner is None:
+        return _Signature(None, module, name, _func_candidate_sigs(module, name), False)
+    takes_receiver = not binds_to_class(owner, name)
+    if takes_receiver and owner not in RECV:
+        return None
+    shapes = _candidate_sigs(owner, name, module)
+    return _Signature(owner, module, name, shapes, takes_receiver)
+
+
+def _sig_for(fn: Any) -> Optional[_Signature]:
+    """The signature of ``fn``, located through its runtime owner, module and name.
 
     A method whose receiver type has no construction strategy resolves to None
-    rather than to the free-function branch: a module often exports a function
-    sharing a method's name (``gettext.install`` beside
-    ``NullTranslations.install``), and borrowing that signature would bind the
-    receiver to an argument of an unrelated function."""
+    rather than to a free function: a module often exports a function sharing a
+    method's name (``gettext.install`` beside ``NullTranslations.install``), and
+    borrowing that signature would bind the receiver to an argument of an
+    unrelated function."""
     name = getattr(fn, "__name__", None)
     if not name:
         return None
     owner = _method_owner(fn)
     if owner is not None:
-        if owner not in RECV:
-            return None
-        module = getattr(owner, "__module__", "builtins")
-        return ("method", owner, name, _candidate_sigs(owner, name, module))
+        return _signature(owner, getattr(owner, "__module__", "builtins"), name)
     module = getattr(fn, "__module__", None)
-    if module:
-        return ("func", module, name, _func_candidate_sigs(module, name))
-    return None
+    return _signature(None, module, name) if module else None
+
+
+def _call_sig(call: CallSpec) -> Optional[_Signature]:
+    """The signature a call spec was built from."""
+    if call.signature is None:
+        return _sig_for(call.fn)
+    return _signature(*call.signature)
 
 
 def op_shapes(fn: Any) -> List[Shape]:
-    """The ordered call shapes of ``fn`` (primary first), or [] if not drivable.
-    A :class:`~crosshair.behavior_compare.CallSpec`'s ``shape`` indexes into this,
-    so building a call and regenerating its inputs pick the SAME shape."""
-    info = _sig_for(fn)
-    return info[3] if info else []
+    """The ordered call shapes of ``fn`` (primary first), or [] if not drivable."""
+    sig = _sig_for(fn)
+    return sig.shapes if sig else []
 
 
-def _candidate_specs_for(fn: Any, shape: int = 0) -> Optional[List[List[Any]]]:
-    """One per-arg fuzz-spec list per overload VARIANT of the op's ``shape`` (index
-    into :func:`op_shapes`), or None.  A shape's variants share a call expression but
-    may differ in argument types (str vs bytes), so each is generated and the caller
-    unions them.  Methods carry a leading receiver spec."""
-    info = _sig_for(fn)
-    if not info or not info[3]:
+def _candidate_specs_for(
+    sig: Optional[_Signature], shape: int = 0
+) -> Optional[List[List[Any]]]:
+    """One per-arg fuzz-spec list per overload VARIANT of ``sig``'s ``shape``, or
+    None.  A shape's variants share a call expression but may differ in argument
+    types (str vs bytes), so each is generated and the caller unions them.  Methods
+    carry a leading receiver spec."""
+    if not sig or shape >= len(sig.shapes):
         return None
-    kind, shapes = info[0], info[3]
-    if shape >= len(shapes):
-        return None
-    if kind == "method":
-        typ, name = info[1], info[2]
-        module = getattr(typ, "__module__", "builtins")
-        prefix = [_ann(RECV[typ][0])]
-    else:
-        module, name = info[1], info[2]
-        prefix = []
+    prefix = [_ann(RECV[sig.owner][0])] if sig.owner and sig.takes_receiver else []
     out = [
         prefix
         + [
-            _resolve_arg(a.name, a.annotation, a.literals, module, name)
+            _resolve_arg(a.name, a.annotation, a.literals, sig.module, sig.name)
             for a in variant
+            if a.fixed_callable is None
         ]
-        for variant in shapes[shape].variants
+        for variant in sig.shapes[shape].variants
     ]
     return out or None
 
@@ -1692,7 +1952,21 @@ def valid_inputs(
     funcs report ``__module__ == "_operator"``) simply omits it.  ``shape`` indexes
     :func:`op_shapes` to select the call shape to generate for (0 = primary).
     Returns [] when no signature can be resolved."""
-    specs_list = _candidate_specs_for(fn, shape)
+    return _generate_inputs(
+        _candidate_specs_for(_sig_for(fn), shape), k, seed, develop, size, seedkey
+    )
+
+
+def _generate_inputs(
+    specs_list: Optional[List[List[Any]]],
+    k: int,
+    seed: int,
+    develop: bool,
+    size: int,
+    seedkey: Optional[str],
+) -> List[Tuple[Any, ...]]:
+    """Up to ``k`` argument tuples drawn from the union of ``specs_list``'s
+    per-variant strategies (see :func:`valid_inputs`)."""
     if not specs_list:
         return []
     if seedkey and seedkey in CUSTOM_INPUTS:
@@ -1711,6 +1985,9 @@ def valid_inputs(
         database=None,
         deadline=None,
         suppress_health_check=list(HealthCheck),
+        # The explain phase traces lines with sys.monitoring, which can make
+        # CrossHair miss calls on Python 3.12 and 3.13.
+        phases=[phase for phase in Phase if phase.name != "explain"],
     )
     @given(strat)
     def run(t):
@@ -1726,7 +2003,7 @@ def valid_inputs(
 def can_synthesize_inputs(call: CallSpec) -> bool:
     """Whether arguments for a call spec's overload shape are constructable at all.
     Static: it resolves the strategies without generating a value."""
-    return _candidate_specs_for(call.fn, call.shape) is not None
+    return _candidate_specs_for(_call_sig(call), call.shape) is not None
 
 
 def inputs_for(
@@ -1739,11 +2016,10 @@ def inputs_for(
     """Up to ``k`` concrete argument tuples fitting a call spec's expression.  Tuples
     the expression can't take are dropped, so a CUSTOM_INPUTS override built for
     another overload shape can't be driven through the wrong one."""
+    specs_list = _candidate_specs_for(_call_sig(call), call.shape)
     return [
         t
-        for t in valid_inputs(
-            call.fn, k=k, seed=seed, size=size, seedkey=seedkey, shape=call.shape
-        )
+        for t in _generate_inputs(specs_list, k, seed, True, size, seedkey)
         if call.accepts(t)
     ]
 
@@ -1753,16 +2029,29 @@ def op_call(
 ) -> Optional[CallSpec]:
     """Call spec for a (type, method), or None if not drivable.  ``module`` is the
     type's owning module (``"builtins"`` for the builtin types).  ``shape`` indexes
-    :func:`op_shapes` to select which call shape to drive (0 = primary)."""
+    the method's call shapes to select which one to drive (0 = primary).  A
+    classmethod or staticmethod is called on the class itself, without a
+    receiver."""
     if method in SKIP_DUNDERS:
         return None
     shapes = _candidate_sigs(typ, method, module)
     if shape >= len(shapes):
         return None
-    argnames = [n for n, _kw in shapes[shape].key]
-    keywords = [kw for _n, kw in shapes[shape].key]
+    call_shape = shapes[shape]
+    argnames = list(call_shape.arg_names)
+    if binds_to_class(typ, method):
+        if not argnames:  # a bare no-argument call exercises nothing worth driving
+            return None
+        return CallSpec(
+            fn=getattr(typ, method),
+            expr=f"_cls.{method}({render_args(call_shape.variants[0])})",
+            arg_names=tuple(argnames),
+            eval_globals={"_cls": typ},
+            shape=shape,
+            signature=(typ, module, method),
+        )
     recv = receiver_name(argnames)
-    expr = call_expr(method, argnames, recv, keywords)
+    expr = call_expr(method, call_shape.variants[0], recv)
     if expr is None:  # operator form needs an arg the signature doesn't supply
         return None
     return CallSpec(
@@ -1771,48 +2060,60 @@ def op_call(
         arg_names=(recv, *argnames),
         eval_globals={},
         shape=shape,
+        signature=(typ, module, method),
     )
 
 
+def func_expr(module: str, name: str, callee: str, args: Sequence[Arg]) -> str:
+    """Render a call to ``module.name`` as ``callee``, consuming an iterator class's
+    instance into a list."""
+    expr = f"{callee}({render_args(args)})"
+    return f"list({expr})" if is_iterator_class(module, name) else expr
+
+
 def func_call(module: str, name: str, shape: int = 0) -> Optional[CallSpec]:
-    """Call spec for a module-level free function, or None if not drivable.
-    ``shape`` indexes :func:`op_shapes` to select which call shape to drive."""
+    """Call spec for a module-level function or iterator class constructor.
+    ``shape`` selects which call form to drive."""
     fn = getattr(importlib.import_module(module), name, None)
     if fn is None:
         return None
     shapes = _func_candidate_sigs(module, name)
     if shape >= len(shapes):
         return None
-    argnames = [n for n, _kw in shapes[shape].key]
+    call_shape = shapes[shape]
+    argnames = list(call_shape.arg_names)
     if not argnames:  # a bare no-argument call exercises nothing worth driving
         return None
-    keywords = [kw for _n, kw in shapes[shape].key]
     return CallSpec(
         fn=fn,
-        expr=f"_fn({render_args(argnames, keywords)})",
+        expr=func_expr(module, name, "_fn", call_shape.variants[0]),
         arg_names=tuple(argnames),
         eval_globals={"_fn": fn},
         shape=shape,
+        signature=(None, module, name),
     )
 
 
 def func_surface(module: str) -> List[str]:
-    """Public free-function names of ``module`` that the catalog targets:
-    typeshed-known, public, present + callable at runtime, and not a type (type
-    constructors belong to the type surface, not here)."""
+    """Public, typeshed-known functions and iterator classes of ``module``.  Other
+    classes belong to the type surface."""
     try:
         mod = importlib.import_module(module)
     except Exception:
         return []
-    out = []
-    for name in sorted(_module_funcs(module)):
-        if name.startswith("_"):
-            continue
-        obj = getattr(mod, name, None)
-        if obj is None or not callable(obj) or isinstance(obj, type):
-            continue
-        out.append(name)
-    return out
+    funcs = [
+        name
+        for name in _module_funcs(module)
+        if not name.startswith("_")
+        and callable(obj := getattr(mod, name, None))
+        and not isinstance(obj, type)
+    ]
+    iterator_classes = [
+        typ.__name__
+        for typ in _module_classes(module)
+        if is_iterator_class(module, typ.__name__)
+    ]
+    return sorted(funcs + iterator_classes)
 
 
 @dataclass
@@ -1903,6 +2204,7 @@ _OS_HANDLE_PARAMS: Dict[str, str] = {
     "fd_high": "takes an OS file descriptor",
     "fd2": "takes an OS file descriptor",
     "pidfd": "takes an OS file descriptor",
+    "handle": "takes an OS handle",
     "pid": "takes an OS process id",
     "pgid": "takes an OS process-group id",
     "thread_id": "takes an OS thread id",
@@ -1986,6 +2288,7 @@ NOT_VALUE_FUNCTION: Dict[str, str] = {
     "re.finditer": "returns an iterator; not value-comparable",
     "heapq.merge": "returns a lazy iterator; not value-comparable",
     "difflib.context_diff": "returns a lazy generator; not value-comparable",
+    "difflib.ndiff": "returns a lazy generator; not value-comparable",
     "difflib.unified_diff": "returns a lazy generator; not value-comparable",
     "codecs.iterencode": "returns a lazy generator; not value-comparable",
     # nondeterministic: draws from os.urandom, so concrete != symbolic by design:
@@ -2009,7 +2312,7 @@ SIDE_EFFECT_OVERRIDES: Dict[str, str] = {
     "os.chmod": "mutates the filesystem (I/O)",
     "os.chown": "mutates the filesystem (I/O)",
     "os.eventfd": "creates an eventfd file descriptor (I/O)",
-    "os.execvp": "spawns a process (I/O)",
+    "os.execvp": "replaces the process image (exec)",
     "os.lchown": "mutates the filesystem (I/O)",
     "os.link": "mutates the filesystem (I/O)",
     "os.makedirs": "mutates the filesystem (I/O)",
@@ -2088,6 +2391,7 @@ SIDE_EFFECT_OVERRIDES: Dict[str, str] = {
     "winreg.CreateKeyEx": "Windows registry access (I/O)",
     "winreg.DeleteKey": "Windows registry access (I/O)",
     "winreg.DeleteKeyEx": "Windows registry access (I/O)",
+    "winreg.DeleteTree": "Windows registry access (I/O)",
     "winreg.DeleteValue": "Windows registry access (I/O)",
     "winreg.DisableReflectionKey": "Windows registry access (I/O)",
     "winreg.EnableReflectionKey": "Windows registry access (I/O)",
@@ -2131,6 +2435,7 @@ SIDE_EFFECT_OVERRIDES: Dict[str, str] = {
     "asyncio.gather": "creates an event loop (opens a socket pair)",
     "logging.basicConfig": "opens a log file (I/O)",
     "tempfile.TemporaryFile": "creates a temporary file (I/O)",
+    "tempfile.SpooledTemporaryFile": "creates a temporary file (I/O)",
     "cProfile.runctx": "writes profile stats to a file (I/O)",
     "profile.runctx": "writes profile stats to a file (I/O)",
     "shutil.copy": "filesystem I/O",
@@ -2144,6 +2449,17 @@ SIDE_EFFECT_OVERRIDES: Dict[str, str] = {
     "os.execle": "replaces the process image (exec)",
     "os.execlp": "replaces the process image (exec)",
     "os.execlpe": "replaces the process image (exec)",
+    "os.execv": "replaces the process image (exec)",
+    "os.execve": "replaces the process image (exec)",
+    "os.execvpe": "replaces the process image (exec)",
+    "posix.execl": "replaces the process image (exec)",
+    "posix.execle": "replaces the process image (exec)",
+    "posix.execlp": "replaces the process image (exec)",
+    "posix.execlpe": "replaces the process image (exec)",
+    "posix.execv": "replaces the process image (exec)",
+    "posix.execve": "replaces the process image (exec)",
+    "posix.execvp": "replaces the process image (exec)",
+    "posix.execvpe": "replaces the process image (exec)",
     "os.spawnle": "spawns a process (I/O)",
     "os.spawnlpe": "spawns a process (I/O)",
     "os.setuid": "changes process credentials",
@@ -2210,6 +2526,12 @@ SIDE_EFFECT_OVERRIDES: Dict[str, str] = {
     "ossaudiodev.open": "opens the audio device for writing (I/O)",
     "pydoc.pipepager": "pipes text to a pager subprocess (I/O)",
     "pydoc.tempfilepager": "writes text to a temp file and launches a pager (I/O)",
+    "pydoc.pipe_pager": "pipes text to a pager subprocess (I/O)",
+    "pydoc.plain_pager": "writes paged text to stdout (I/O)",
+    "calendar.prcal": "prints a year calendar to stdout (I/O)",
+    "calendar.prmonth": "prints a month calendar to stdout (I/O)",
+    "calendar.prweek": "prints a week to stdout (I/O)",
+    "pydoc.tempfile_pager": "writes text to a temp file and launches a pager (I/O)",
     # --- method forms and posix twins the single-input probe misses.  The live
     # sweep (test_uncategorized_ops_probe_cleanly) probes each op with ONE fuzzed
     # input, which errors before the I/O call fires -- but measure_support's real
@@ -2315,6 +2637,7 @@ SIDE_EFFECT_OVERRIDES: Dict[str, str] = {
 # by both consumers still needs the hardcoded entry, so they are named here too.
 GLOBAL_STATE_OVERRIDES: Dict[str, str] = {
     "gc.set_debug": "mutates global GC debug state",
+    "fileinput.input": "installs the module-global FileInput instance",
     "gc.set_threshold": "mutates global GC thresholds",
     "sys.setrecursionlimit": "mutates the interpreter recursion limit",
     "sys.setswitchinterval": "mutates the interpreter switch interval",
@@ -2333,7 +2656,12 @@ GLOBAL_STATE_OVERRIDES: Dict[str, str] = {
     # so driving it with a symbolic codeset leaks a symbolic that later gettext
     # ops in the process (ldgettext, ldngettext) then read outside a statespace.
     "gettext.bind_textdomain_codeset": "mutates the global gettext codeset mapping",
+    "decimal.setcontext": "mutates the current decimal context",
     "signal.signal": "installs a global signal handler",
+    "signal.alarm": "mutates the process alarm timer",
+    "signal.setitimer": "mutates a process interval timer",
+    "signal.siginterrupt": "mutates signal interruption behavior",
+    "signal.raise_signal": "sends a signal to the current process",
     "signal.pthread_sigmask": "mutates the thread signal mask",
     "faulthandler.dump_traceback_later": "arms a global faulthandler timer",
     "faulthandler.register": "installs a global faulthandler",
@@ -2361,6 +2689,8 @@ GLOBAL_STATE_OVERRIDES: Dict[str, str] = {
     "posix.umask": "mutates the process umask",
     "os.setpriority": "changes the process priority",
     "ctypes.set_errno": "mutates the thread errno",
+    "ctypes.set_last_error": "mutates the thread LastError",
+    "msvcrt.SetErrorMode": "mutates the process error mode",
     "logging.addLevelName": "mutates the global logging level registry",
     "logging.captureWarnings": "mutates global warnings->logging redirection",
     # stdlib registries the differential fuzz caught being mutated:
@@ -2414,10 +2744,18 @@ PROBE_HAZARD_OVERRIDES: Dict[str, str] = {
     "gzip.open": "opens a file (blocks the probe)",
     "bz2.open": "opens a file (blocks the probe)",
     "lzma.open": "opens a file (blocks the probe)",
+    "gzip.GzipFile": "opens a file (blocks the probe)",
+    "bz2.BZ2File": "opens a file (blocks the probe)",
+    "fileinput.FileInput": "opens files or reads stdin (blocks the probe)",
+    "itertools.cycle": "an endless iterator (consuming it never ends)",
+    "itertools.repeat": "an endless iterator (consuming it never ends)",
     "codecs.open": "opens a file (blocks the probe)",
     "tokenize.open": "opens a file (blocks the probe)",
     "mimetypes.read_mime_types": "opens a file (blocks the probe)",
     "signal.sigwait": "blocks waiting for a signal",
+    "pydoc.tty_pager": "pages through a terminal and may block",
+    "signal.sigwaitinfo": "blocks waiting for a signal",
+    "signal.sigtimedwait": "waits for a signal for the supplied timeout",
     "builtins.breakpoint": "enters the debugger (blocks on debugger input)",
     # more file/exec blockers surfaced by the exclusion-model isolated sweep
     "dbm.open": "opens/reads a file (blocks the probe)",
@@ -2444,6 +2782,15 @@ PROBE_HAZARD_OVERRIDES: Dict[str, str] = {
     "uu.encode": "opens/reads a file (blocks the probe)",
     "zipapp.get_interpreter": "opens/reads a file (blocks the probe)",
     "zipfile.is_zipfile": "opens/reads a file (blocks the probe)",
+    "tarfile.TarFile.open": "opens/reads a file (blocks the probe)",
+    "tarfile.TarFile.taropen": "opens/reads a file (blocks the probe)",
+    "tarfile.TarFile.gzopen": "opens/reads a file (blocks the probe)",
+    "tarfile.TarFile.bz2open": "opens/reads a file (blocks the probe)",
+    "tarfile.TarFile.xzopen": "opens/reads a file (blocks the probe)",
+    "tarfile.TarFile.zstopen": "opens/reads a file (blocks the probe)",
+    "tracemalloc.Snapshot.load": "opens/reads a file (blocks the probe)",
+    "zipfile.ZipInfo.from_file": "stats a file on disk",
+    "zoneinfo.ZoneInfo.no_cache": "reads time zone files from disk",
     # Removed-module blockers surfaced only on the <=3.12 surface (aifc/imghdr are
     # PEP 594 dead batteries gone in 3.13; imp was removed in 3.12).  The isolated
     # classification sweep ran on 3.13+, where these no longer exist to be found, so
@@ -2666,6 +3013,19 @@ def _classify(
             None,
             None,
         )
+    # Module-level turtle wrappers and Turtle/RawTurtle methods can create or drive
+    # a Tk canvas.
+    if seedkey.startswith("turtle.") and not (
+        seedkey == "turtle.Vec2D" or seedkey.startswith("turtle.Vec2D.")
+    ):
+        return (
+            None,
+            None,
+            None,
+            None,
+            None,
+            "uses the Tk turtle GUI (blocks in headless probes)",
+        )
     nvf = NOT_VALUE_FUNCTION.get(seedkey)
     if nvf is not None:  # drivable, but the forward differential can't judge it
         return (None, None, None, nvf, None, None)
@@ -2688,7 +3048,14 @@ def _alt_calls(
     handle, or that has no synthesizable inputs is left out -- the same bars the
     primary call clears."""
     out = []
+    seen_call_shapes = set()
+    if shapes:
+        seen_call_shapes.add(shapes[0].call_form)
     for idx in range(1, len(shapes)):
+        shape = shapes[idx]
+        if shape.call_form in seen_call_shapes:
+            continue
+        seen_call_shapes.add(shape.call_form)
         call = build(idx)
         if call is None or _out_of_scope_reason(call) is not None:
             continue
@@ -2994,13 +3361,12 @@ _DOCUMENTED_MODULES_LATEST: FrozenSet[str] = frozenset(
 # reconstructed from doc(older_minor + 1) by dropping ``removed`` (modules first
 # documented in the newer version) and adding back ``restored`` (documented in the
 # older version, gone in the newer).  Applied top-down for every running minor
-# <= older_minor, so the chain rebuilds any supported version (down to 3.9).
+# <= older_minor, so the chain rebuilds any supported version (down to 3.10).
 _DOCUMENTED_MODULE_DELTAS: Tuple[Tuple[int, Tuple[str, ...], Tuple[str, ...]], ...] = (
     (13, (), ("annotationlib", "compression")),
     (12, ("lib2to3",), ("encodings",)),
     (11, (), ("xmlrpc",)),
     (10, ("binhex",), ("_tkinter", "sitecustomize", "tomllib", "usercustomize")),
-    (9, ("formatter", "parser", "symbol"), ("idlelib",)),
 )
 
 
@@ -3012,21 +3378,17 @@ def documented_stdlib_modules() -> FrozenSet[str]:
     regenerated).  This is the "is it public/documented" gate for the catalog
     surface -- undocumented internals are absent by construction.
 
-    Where the runtime exposes it (``sys.stdlib_module_names``, 3.10+), the result
-    is intersected with the modules actually PRESENT in this interpreter -- so a
-    "tombstoned" module the docs still index after removal (aifc, cgi, distutils,
-    ...) drops out on a version that no longer ships it.  Below 3.10 no such list
-    exists, so the documented set is returned unfiltered."""
+    The result is intersected with the modules actually PRESENT in this interpreter
+    (``sys.stdlib_module_names``) -- so a "tombstoned" module the docs still index
+    after removal (aifc, cgi, distutils, ...) drops out on a version that no longer
+    ships it."""
     minor = sys.version_info[1]
     mods = set(_DOCUMENTED_MODULES_LATEST)
     for boundary, restored, removed in _DOCUMENTED_MODULE_DELTAS:
         if minor <= boundary:
             mods.difference_update(removed)
             mods.update(restored)
-    present = getattr(sys, "stdlib_module_names", None)
-    if present is not None:
-        mods &= set(present)
-    return frozenset(mods)
+    return frozenset(mods & sys.stdlib_module_names)
 
 
 # The operation surface is an EXCLUSION model: rather than hand-listing the modules
@@ -3075,7 +3437,8 @@ def catalog(*, probe: Any = False) -> Iterator[Operation]:
     :func:`catalog_modules` (``builtins`` included, no special case): each module
     contributes its public classes' methods (:func:`_module_classes`, which yields
     the builtin value types int/str/list/... alongside range/slice/exceptions/...)
-    and its module-level free functions (:func:`func_surface`).
+    and its module-level functions and iterator class constructors
+    (:func:`func_surface`).
 
     ``probe`` selects the LIVE side-effect probe per drivable op (static
     classification -- skip / out_of_scope / hardcoded hazard -- always applies):

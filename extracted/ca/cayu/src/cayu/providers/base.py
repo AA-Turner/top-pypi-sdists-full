@@ -413,6 +413,13 @@ class ModelProviderError(RuntimeError):
     # Only a transport that observed the request can supply this diagnostic.
     _api_request_mode: str | None = None
     _api_transport_origin: str | None = None
+    # True when the code that read the answer has proof that the provider refused the
+    # model request before running it. Without it, a retry policy cannot override
+    # ``retryable``.
+    _request_refused: bool | None = None
+    # How a request got no answer, set only by the transport that sent it. A provider
+    # can write any error type, so the type alone doesn't say this.
+    _transport_failure_kind: Literal["connection", "timeout"] | None = None
 
     def __init__(
         self,
@@ -1034,6 +1041,7 @@ class ModelRequest(BaseModel):
     The runtime sets it for an agent registered with ``model_slot``. ``GatewayProvider``
     sends it in the request's ``cayu`` extension; other adapters ignore it. It never chooses
     or admits a model.
+    ``GatewayProvider(api="responses")`` doesn't send it.
     """
 
     @field_validator("model_slot")
@@ -1344,6 +1352,9 @@ class ModelStreamEvent(BaseModel):
             payload["error_type"] = type(cause).__name__
             if isinstance(cause, ModelProviderError):
                 payload.update(cause.error_payload_fields())
+                if cause._request_refused is True:
+                    # For the runtime's retry decision only; it is not published.
+                    payload["request_refused"] = True
             if isinstance(cause, ModelContextOverflowError):
                 payload["context_overflow"] = True
         return cls(
@@ -1560,6 +1571,25 @@ class ModelProvider(ABC):
     does (``False``), or does not say (``None``). Automatic compaction treats an
     error status that the HTTP response itself carries as a refusal before any
     model work only for an adapter that declares ``True``.
+    """
+    may_repeat_requests: bool = False
+    """Whether one ``stream()`` call may send its model request more than once.
+
+    Set it to ``True`` in an adapter whose client repeats a request by itself: a vendor
+    SDK that retries by default, an HTTP client with transport retries, or a connection
+    that sends the request again when it breaks. A budget then can't tell how many
+    requests one call is billed for, so a limit with a reservation refuses a model whose
+    price has a fee per request. Leave it ``False`` when every repeat is a new
+    ``stream()`` call, as the runtime's own retries are.
+    """
+    reports_request_charge: bool = False
+    """Whether this instance's answers say what each request was charged.
+
+    The completed event then carries ``RequestCharge(...).payload()`` under
+    ``request_charge``. A budget limit that settles at the reported charge
+    (``BudgetReservation(settle="reported")``) refuses a provider without it. Set it on
+    the configured instance, since the same service may report for one key and not for
+    another. Each call whose answer has no charge is charged its whole reservation.
     """
     serves_model_limits: bool = False
     """Whether ``served_model_catalog()`` can give model limits. A context policy that

@@ -5,22 +5,24 @@ from __future__ import annotations
 import json
 import math
 import warnings
-from typing import Any, Literal, NamedTuple, Union, TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 from pathlib import Path
 from functools import lru_cache
 
 import numpy as np
 
+from .atom import DateTime64Atom
 from .node import Node
-from .utils import byteorders, lazyattr, SizeType
-from .flavor import check_flavor, internal_flavor, toarray
+from .utils import SizeType, lazyattr, byteorders
+from .flavor import toarray, check_flavor, internal_flavor
 from .flavor import alias_map as flavor_alias_map
 from .filters import Filters
 from .exceptions import (
-    NoSuchChunkError,
-    NotChunkAlignedError,
+    DataTypeWarning,
     NotChunkedError,
+    NoSuchChunkError,
     PerformanceWarning,
+    NotChunkAlignedError,
 )
 
 if TYPE_CHECKING:
@@ -35,7 +37,7 @@ if TYPE_CHECKING:
 NPByteArray = np.ndarray[tuple[int], np.dtype[np.uint8]]
 
 # ``Buffer`` requires Python >= 3.12.
-BufferLike = Union[bytes, bytearray, memoryview, NPByteArray]
+BufferLike = bytes | bytearray | memoryview | NPByteArray
 
 
 def read_cached_cpu_info() -> dict[str, Any]:
@@ -112,7 +114,7 @@ def calc_chunksize(expected_mb: int) -> int:
     zone = int(math.log10(expected_mb))
     expected_mb = 10**zone
     chunksize = csformula(expected_mb)
-    # XXX: Multiply by 8 seems optimal for sequential access
+    # Multiply by 8 seems optimal for sequential access
     return chunksize * 8
 
 
@@ -330,7 +332,7 @@ class Leaf(Node):
         name: str,
         new: bool = False,
         filters: Filters | None = None,
-        byteorder: Literal["little", "big", None] = None,
+        byteorder: Literal["little", "big"] | None = None,
         _log: bool = True,
         track_times: bool = True,
     ) -> None:
@@ -343,7 +345,7 @@ class Leaf(Node):
         You can change this to fine-tune the speed or memory
         requirements of your application.
         """
-        self._flavor: Literal["numpy", "python", None] = None
+        self._flavor: Literal["numpy", "python"] | None = None
         """Private storage for the `flavor` property."""
 
         if new:
@@ -355,7 +357,7 @@ class Leaf(Node):
             if byteorder not in (None, "little", "big"):
                 raise ValueError(
                     "the byteorder can only take 'little' or 'big' values "
-                    "and you passed: %s" % byteorder
+                    f"and you passed: {byteorder}"
                 )
             self.byteorder = byteorder
             """The byte ordering of the leaf data *on disk*."""
@@ -400,7 +402,9 @@ class Leaf(Node):
     def _g_post_init_hook(self) -> None:
         """Code to be run after node creation and before creation logging.
 
-        This method gets or sets the flavor of the leaf.
+        This method gets or sets the flavor of the leaf.  An existing leaf
+        whose raw data is stored in other files is refused unless the file
+        allows external links.
 
         """
         super()._g_post_init_hook()
@@ -411,11 +415,49 @@ class Leaf(Node):
                 if self._v_file.params["PYTABLES_SYS_ATTRS"]:
                     self._v_attrs._g__setattr("FLAVOR", self._flavor)
         else:  # get flavor of existing node (if any)
+            # The raw data of a leaf may live in other files named by this
+            # one (external storage, virtual datasets).  HDF5 opens them
+            # itself when the leaf is read, so apply the same policy as
+            # ExternalLink before any read can happen.  Raising here makes
+            # the group load the leaf as UnImplemented, which cannot read.
+            allowed = self._v_file.params.get("ALLOW_EXTERNAL_DATA", False)
+            if not allowed and self._c_classid != "UNIMPLEMENTED":
+                external = self._g_external_storage()
+                if external:
+                    raise ValueError(
+                        f"leaf {self._v_pathname!r} stores its data in "
+                        f"other files ({', '.join(external)}); open "
+                        "this file with allow_external_data=True to "
+                        "read it"
+                    )
             if self._v_file.params["PYTABLES_SYS_ATTRS"]:
                 flavor = getattr(self._v_attrs, "FLAVOR", internal_flavor)
                 self._flavor = flavor_alias_map.get(flavor, flavor)
             else:
                 self._flavor = internal_flavor
+
+    def _g_sync_datetime_unit(self) -> None:
+        """Save the unit of a new datetime array, or restore the atom from it.
+
+        The values are plain 64-bit integers for HDF5.  Their meaning depends
+        on this attribute, so it is used even if ``PYTABLES_SYS_ATTRS`` is
+        disabled.
+
+        """
+        atom = self.atom
+        if self._v_new:
+            if atom.kind == "datetime":
+                self._v_attrs._g__setattr("DATETIME_UNIT", atom.unit)
+        elif atom.type == "int64" and "DATETIME_UNIT" in self._v_attrs:
+            unit = self._v_attrs.DATETIME_UNIT
+            try:
+                self.atom = DateTime64Atom(unit, atom.shape, atom.dflt)
+            except ValueError as exc:
+                warnings.warn(
+                    f"{exc}; reading ``{self._v_pathname}`` as integers",
+                    DataTypeWarning,
+                    stacklevel=2,
+                )
 
     def _calc_chunkshape(
         self, expectedrows: int, rowsize: int, itemsize: int
@@ -461,16 +503,18 @@ class Leaf(Node):
                     chunksize = l3_cache_size
             # In Blosc2, the chunksize cannot be larger than 2 GB
             # BLOSC2_MAX_BUFFERSIZE
-            if chunksize > 2**31 - 32:
-                chunksize = 2**31 - 32
+            chunksize = min(chunksize, 2**31 - 32)
 
         maindim = self.maindim
+
         # Compute the chunknitems
         chunknitems = chunksize // itemsize
+
         # Safeguard against itemsizes being extremely large
         if chunknitems == 0:
             chunknitems = 1
         chunkshape = list(self.shape)
+
         # Check whether trimming the main dimension is enough
         chunkshape[maindim] = 1
         newchunknitems = np.prod(chunkshape, dtype=SizeType)
@@ -521,15 +565,16 @@ class Leaf(Node):
                     f"small/large chunksize, you may want to "
                     f"increase/decrease it.",
                     PerformanceWarning,
+                    stacklevel=2,
                 )
         return nrowsinbuf
 
     # This method is appropriate for calls to __getitem__ methods
     def _process_range(
         self,
-        start: int,
-        stop: int,
-        step: int,
+        start: int | None,
+        stop: int | None,
+        step: int | None,
         dim: int | None = None,
         warn_negstep: bool = True,
     ) -> tuple[int, int, int]:
@@ -557,8 +602,8 @@ class Leaf(Node):
             # nrows == 0 is a special case for empty objects
             if 0 < nrows <= start:
                 raise IndexError(
-                    "start of range (%s) is greater than "
-                    "number of rows (%s)" % (start, nrows)
+                    f"start of range ({start}) is greater than "
+                    f"number of rows ({nrows})"
                 )
             step = 1
             if start == -1:  # corner case
@@ -616,9 +661,11 @@ class Leaf(Node):
         # Copy user attributes if requested (or the flavor at least).
         if copyuserattrs:
             self._v_attrs._g_copy(new_node._v_attrs, copyclass=True)
-        elif "FLAVOR" in self._v_attrs:
-            if self._v_file.params["PYTABLES_SYS_ATTRS"]:
-                new_node._v_attrs._g__setattr("FLAVOR", self._flavor)
+        elif (
+            "FLAVOR" in self._v_attrs
+            and self._v_file.params["PYTABLES_SYS_ATTRS"]
+        ):
+            new_node._v_attrs._g__setattr("FLAVOR", self._flavor)
         new_node._flavor = self._flavor  # update cached value
 
         # Update statistics if needed.
@@ -683,11 +730,11 @@ class Leaf(Node):
             if isinstance(key, tuple) and len(key) > len(self.shape):
                 raise IndexError(f"Invalid index or slice: {key!r}")
             # Try to convert key to a numpy array.  If not possible,
-            # a TypeError will be issued (to be catched later on).
+            # a TypeError will be issued (to be caught later on).
             try:
                 key = toarray(key)
-            except ValueError:
-                raise TypeError(f"Invalid index or slice: {key!r}")
+            except ValueError as exc:
+                raise TypeError(f"Invalid index or slice: {key!r}") from exc
         elif not isinstance(key, np.ndarray):
             raise TypeError(f"Invalid index or slice: {key!r}")
 
@@ -696,6 +743,10 @@ class Leaf(Node):
             return np.array([], dtype="i8")
 
         if key.dtype.kind == "b":
+            if len(self.shape) > 1 and key.shape == self.shape[:1]:
+                # A 1-D mask on a multidimensional dataset selects along the
+                # first axis, like in NumPy.  Leave it to the fancy selection.
+                raise TypeError(f"Invalid coordinates: {input_key!r}")
             if not key.shape == self.shape:
                 raise IndexError(
                     "Boolean indexing array has incompatible shape"
@@ -704,11 +755,13 @@ class Leaf(Node):
             coords = np.asarray(key.nonzero(), dtype="i8")
             coords = np.transpose(coords)
         elif key.dtype.kind == "i" or key.dtype.kind == "u":
+            if key.dtype.kind == "u" and np.any(key > np.iinfo(np.int64).max):
+                raise IndexError("Index out of bounds")
             if len(key.shape) > 2:
                 raise IndexError(
                     "Coordinate indexing array has incompatible shape"
                 )
-            elif len(key.shape) == 2:
+            if len(key.shape) == 2:
                 if key.shape[0] != len(self.shape):
                     raise IndexError(
                         "Coordinate indexing array has incompatible shape"
@@ -717,16 +770,19 @@ class Leaf(Node):
                 coords = np.transpose(coords)
             else:
                 # For 1-dimensional datasets
+                if len(self.shape) != 1:
+                    # A 1-D list of indices on a multidimensional dataset
+                    # selects along the first axis, like in NumPy.  Leave it
+                    # to the fancy selection.
+                    raise TypeError(f"Invalid coordinates: {input_key!r}")
                 coords = np.asarray(key, dtype="i8")
 
             # handle negative indices
-            base = coords if coords.base is None else coords.base
-            if base is input_key:
+            idx = coords < 0
+            if np.any(idx):
                 # never modify the original "key" data
                 coords = coords.copy()
-
-            idx = coords < 0
-            coords[idx] = (coords + self.shape)[idx]
+                coords[idx] = (coords + self.shape)[idx]
 
             # bounds check
             if np.any(coords < 0) or np.any(coords >= self.shape):
@@ -748,14 +804,18 @@ class Leaf(Node):
                 f"Chunk coordinates do not match dataset shape: "
                 f"{coords} !~ {self.shape}"
             )
-        if any(c < 0 or c >= s for (c, s) in zip(coords, self.shape)):
+        if any(
+            c < 0 or c >= s for (c, s) in zip(coords, self.shape, strict=False)
+        ):
             raise IndexError(
                 f"Chunk coordinates not within dataset shape: "
                 f"{coords} <> {self.shape}"
             )
 
     def _check_chunk_coords(self, coords: tuple[int, ...]) -> None:
-        if any(c % cs for (c, cs) in zip(coords, self.chunkshape)):
+        if any(
+            c % cs for (c, cs) in zip(coords, self.chunkshape, strict=False)
+        ):
             raise NotChunkAlignedError(
                 f"Coordinates are not multiples of chunk shape: "
                 f"{tuple(coords)} !* {self.chunkshape}"
@@ -829,8 +889,13 @@ class Leaf(Node):
             You can prevent the user attributes from being copied by setting
             this parameter to False. The default is to copy them.
         start, stop, step : int
-            Specify the range of rows to be copied; the default is to copy all
-            the rows.
+            Specify the range of rows to be copied, with the same meaning as
+            in a Python slice; the default is to copy all the rows.
+
+            .. versionchanged:: 3.12
+               A *start* with no *stop* now copies the rows from *start* to
+               the last one.  Previously only one row was copied.
+
         stats
             This argument may be used to collect statistics on the copy
             process. When used, it should be a dictionary with keys 'groups',
@@ -924,7 +989,7 @@ class Leaf(Node):
 
         Return a :class:`ChunkInfo` instance with the information.
 
-        The coordinates need not be aligined with chunk boundaries.  This
+        The coordinates need not be aligned with chunk boundaries.  This
         means that this method may be used to get the start coordinates of the
         chunk that contains the item at the given coordinates, for use with
         other direct chunking operations (see :attr:`ChunkInfo.start`).
@@ -987,12 +1052,16 @@ class Leaf(Node):
 
         if out is not None:
             out = np.ndarray((len(out),), dtype="u1", buffer=out)
+            # An immutable object still exports a buffer, and HDF5 writes
+            # through the raw pointer taken from it.
+            if not out.flags["WRITEABLE"]:
+                raise ValueError("output buffer is read-only")
 
         coords = np.array(coords, dtype=SizeType)
         chunk = self._g_read_chunk(coords, out)
         if chunk is None:
             raise NoSuchChunkError(
-                f"Can't read missing chunk at coordinates " f"{tuple(coords)}"
+                f"Can't read missing chunk at coordinates {tuple(coords)}"
             )
         return chunk.tobytes() if out is None else memoryview(out)
 

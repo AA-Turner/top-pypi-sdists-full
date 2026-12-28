@@ -64,6 +64,19 @@ def _split_labels(raw: str):
     return out
 
 
+#: node_exporter's two gauges behind psutil's `percent`.
+_MEMORY_TOTAL, _MEMORY_AVAILABLE = "node_memory_MemTotal_bytes", "node_memory_MemAvailable_bytes"
+
+
+def _make_memory_samples(gauges: dict[str, float]) -> list[HwSample]:
+    """The machine's memory in use, as `resources/system.py` sends it: a node_exporter turns that source off, and the
+    memory warning reads this key. Empty when the page lacks either gauge."""
+    total, available = gauges.get(_MEMORY_TOTAL, 0.0), gauges.get(_MEMORY_AVAILABLE)
+    if total <= 0 or available is None:
+        return []
+    return [HwSample("hw/mem/used_percent", (total - available) / total * 100.0, {}, "max")]
+
+
 class OpenMetricsResource:
     def __init__(
         self,
@@ -100,12 +113,15 @@ class OpenMetricsResource:
                 text = self._fetch(url)
             except Exception:
                 continue  # breaker upstairs decides when this endpoint is dead
+            memory: dict[str, float] = {}
             for name, labels, value in parse_exposition(text):
                 if any(
                     key in labels and labels[key] != want
                     for key, want in self._filters.items()
                 ):
                     continue  # someone else's pod/container
+                if name in (_MEMORY_TOTAL, _MEMORY_AVAILABLE):
+                    memory[name] = value
                 mapped = self._pack.resolve(name, labels)
                 if mapped is None:
                     continue
@@ -118,4 +134,5 @@ class OpenMetricsResource:
                 samples.append(
                     HwSample(mapped.key, value * mapped.scale, mapped.coords, mapped.agg, mapped.companions)
                 )
+            samples.extend(_make_memory_samples(memory))
         return samples

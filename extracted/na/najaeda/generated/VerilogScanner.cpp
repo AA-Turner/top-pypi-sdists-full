@@ -393,8 +393,8 @@ int yyFlexLexer::yylex()
 /* %% [3.0] code to copy yytext_ptr to yytext[] goes here, if %array \ */\
 	(yy_c_buf_p) = yy_cp;
 /* %% [4.0] data tables for the DFA and the user's section 1 definitions go here */
-#define YY_NUM_RULES 36
-#define YY_END_OF_BUFFER 37
+#define YY_NUM_RULES 37
+#define YY_END_OF_BUFFER 38
 /* This struct is not used in this scanner,
    but its presence is necessary. */
 struct yy_trans_info
@@ -402,22 +402,23 @@ struct yy_trans_info
 	flex_int32_t yy_verify;
 	flex_int32_t yy_nxt;
 	};
-static const flex_int16_t yy_accept[125] =
+static const flex_int16_t yy_accept[134] =
     {   0,
-        0,    0,    0,    0,    0,    0,   37,   35,    1,    2,
-       35,   35,    8,   35,    9,   35,   32,   29,   35,   29,
-       29,   29,   29,   29,   29,   29,   29,   29,   29,   29,
-        6,    1,    5,    6,    6,   36,    1,   34,    2,    0,
-       31,    0,   33,    0,    4,    0,   32,   29,    0,   29,
-       29,   29,   29,   29,   29,   29,   29,   29,   23,   29,
-       29,   29,   29,   29,   29,    5,    7,   34,    0,    3,
-       30,   21,   29,   27,   29,   29,   29,   29,   29,   29,
-       24,   28,   29,   29,   29,   29,   29,   25,   29,   29,
-       29,   29,   29,   29,   22,   29,   29,   29,   15,   26,
+        0,    0,    0,    0,    0,    0,   38,   36,    1,    2,
+       36,   36,    8,   36,    9,   36,   33,   30,   36,   30,
+       30,   30,   30,   30,   30,   30,   30,   30,   30,   30,
+       30,    6,    1,    5,    6,    6,   37,    1,   35,    2,
+        0,   32,    0,   34,    0,    4,    0,   33,   30,    0,
+       30,   30,   30,   30,   30,   30,   30,   30,   30,   24,
+       30,   30,   30,   30,   30,   30,   30,    5,    7,   35,
+        0,    3,   31,   22,   30,   28,   30,   30,   30,   30,
+       30,   30,   25,   29,   30,   30,   30,   30,   30,   30,
+       26,   30,   30,   30,   30,   30,   30,   23,   30,   30,
 
-       29,   29,   29,   14,   12,   29,   29,   29,   29,   19,
-       29,   29,   10,   13,   16,   29,   29,   29,   17,   18,
-       20,   29,   11,    0
+       30,   30,   15,   27,   30,   30,   30,   14,   12,   30,
+       30,   30,   30,   30,   19,   30,   30,   10,   13,   30,
+       16,   30,   30,   30,   30,   17,   18,   21,   30,   30,
+       11,   20,    0
     } ;
 
 static const YY_CHAR yy_ec[256] =
@@ -462,80 +463,82 @@ static const YY_CHAR yy_meta[57] =
         3,    3,    4,    3,    2,    2
     } ;
 
-static const flex_int16_t yy_base[132] =
+static const flex_int16_t yy_base[141] =
     {   0,
-        0,    0,   55,   60,   73,  125,  231,  232,  232,  232,
-      227,   59,  232,   59,  232,   54,   50,    0,    0,   31,
-      178,  189,  182,  181,  179,   42,   33,   40,  182,   57,
-      232,  232,  232,  220,  203,  232,  232,    0,  232,   90,
-      232,  218,  232,   87,  232,  217,   99,    0,  133,  181,
-      169,  177,  176,  177,   60,  176,  168,   66,    0,  162,
-      170,  163,  161,  162,  159,  232,  232,    0,  174,  232,
-      232,    0,  134,    0,  128,  130,  122,  121,  120,  132,
-        0,    0,  122,  123,  120,  127,  112,    0,  118,  122,
-      111,  106,  105,  111,    0,   99,  110,  105,    0,    0,
+        0,    0,   55,   60,   73,  125,  239,  240,  240,  240,
+      235,   59,  240,   59,  240,   54,   50,    0,    0,   31,
+      186,  197,  190,  189,  187,   42,   33,  196,   40,  189,
+       57,  240,  240,  240,  227,  210,  240,  240,    0,  240,
+       90,  240,  225,  240,   87,  240,  224,   99,    0,  133,
+      188,  176,  184,  183,  184,   60,  183,  175,   66,    0,
+      169,  170,  176,  169,  167,  168,  165,  240,  240,    0,
+      209,  240,  240,    0,  169,    0,  163,  165,  157,  156,
+      126,  138,    0,    0,  128,  138,  128,  125,  132,  122,
+        0,  128,  132,  121,  116,  110,  116,    0,  107,  113,
 
-       99,   95,  104,    0,    0,   99,   82,   92,   74,    0,
-       86,   67,    0,    0,    0,  120,   60,   43,    0,    0,
-        0,   44,    0,  232,  178,  183,  188,  191,  194,  196,
-      201
+      117,  112,    0,    0,  109,  102,  111,    0,    0,  109,
+       94,  104,  104,   84,    0,   96,   79,    0,    0,   78,
+        0,  120,   78,   75,   65,    0,    0,    0,   47,   35,
+        0,    0,  240,  178,  183,  188,  191,  194,  196,  201
     } ;
 
-static const flex_int16_t yy_def[132] =
+static const flex_int16_t yy_def[141] =
     {   0,
-      124,    1,  125,  125,  126,  126,  124,  124,  124,  124,
-      124,  127,  124,  124,  124,  124,  124,  128,  129,  128,
-      128,  128,  128,  128,  128,  128,  128,  128,  128,  128,
-      124,  124,  124,  124,  124,  124,  124,  130,  124,  127,
-      124,  127,  124,  124,  124,  131,  124,  128,  129,  128,
-      128,  128,  128,  128,  128,  128,  128,  128,  128,  128,
-      128,  128,  128,  128,  128,  124,  124,  130,  131,  124,
-      124,  128,  128,  128,  128,  128,  128,  128,  128,  128,
-      128,  128,  128,  128,  128,  128,  128,  128,  128,  128,
-      128,  128,  128,  128,  128,  128,  128,  128,  128,  128,
+      133,    1,  134,  134,  135,  135,  133,  133,  133,  133,
+      133,  136,  133,  133,  133,  133,  133,  137,  138,  137,
+      137,  137,  137,  137,  137,  137,  137,  137,  137,  137,
+      137,  133,  133,  133,  133,  133,  133,  133,  139,  133,
+      136,  133,  136,  133,  133,  133,  140,  133,  137,  138,
+      137,  137,  137,  137,  137,  137,  137,  137,  137,  137,
+      137,  137,  137,  137,  137,  137,  137,  133,  133,  139,
+      140,  133,  133,  137,  137,  137,  137,  137,  137,  137,
+      137,  137,  137,  137,  137,  137,  137,  137,  137,  137,
+      137,  137,  137,  137,  137,  137,  137,  137,  137,  137,
 
-      128,  128,  128,  128,  128,  128,  128,  128,  128,  128,
-      128,  128,  128,  128,  128,  128,  128,  128,  128,  128,
-      128,  128,  128,    0,  124,  124,  124,  124,  124,  124,
-      124
+      137,  137,  137,  137,  137,  137,  137,  137,  137,  137,
+      137,  137,  137,  137,  137,  137,  137,  137,  137,  137,
+      137,  137,  137,  137,  137,  137,  137,  137,  137,  137,
+      137,  137,    0,  133,  133,  133,  133,  133,  133,  133
     } ;
 
-static const flex_int16_t yy_nxt[289] =
+static const flex_int16_t yy_nxt[297] =
     {   0,
         8,    9,   10,    9,   11,    9,    8,   12,   13,    8,
        14,   13,   13,   13,   15,   13,   15,   13,   16,   17,
        17,   17,   13,   13,   13,    8,   18,   18,   18,   18,
        18,   13,   19,   13,   18,   20,   21,   22,   23,   18,
-       18,   24,   18,   25,   26,   27,   18,   18,   28,   18,
-       18,   29,   30,   18,   13,   13,   32,   33,   32,   34,
-       32,   32,   33,   32,   34,   32,   41,   45,   35,   47,
-       47,   47,   46,   35,   37,   50,   37,   57,   37,   51,
-       59,   61,  123,   60,   47,  122,   43,   58,   43,   44,
-       62,   42,   38,   38,   38,   43,   43,   41,   38,   38,
+       18,   24,   18,   25,   26,   27,   28,   18,   29,   18,
+       18,   30,   31,   18,   13,   13,   33,   34,   33,   35,
+       33,   33,   34,   33,   35,   33,   42,   46,   36,   48,
+       48,   48,   47,   36,   38,   51,   38,   58,   38,   52,
+       60,   63,  132,   61,   48,  131,   44,   59,   44,   45,
+       64,   43,   39,   39,   39,   44,   44,   42,   39,   39,
 
-       38,   64,   65,  121,   43,   77,   78,   44,   38,   38,
-       38,   38,   38,   81,   43,   82,   43,  118,   47,   47,
-       47,  117,   42,   43,   43,   38,   37,  116,   37,  115,
-       37,  114,   43,   47,   71,   71,   71,  113,   71,  119,
-      120,  112,  111,  110,   38,   38,   38,  109,  108,  107,
-       38,   38,   38,  106,  105,  104,  103,  102,  101,  100,
-       38,   38,   38,   38,   38,   99,   98,   97,   96,   95,
-       94,   93,   92,   91,   90,   89,   70,   38,   31,   31,
-       31,   31,   31,   36,   36,   36,   36,   36,   40,   40,
-       40,   40,   40,   48,   48,   49,   49,   49,   49,   68,
+       39,   66,   67,  130,   44,   79,   80,   45,   39,   39,
+       39,   39,   39,   83,   44,   84,   44,  129,   48,   48,
+       48,  128,   43,   44,   44,   39,   38,  125,   38,  124,
+       38,  123,   44,   48,   73,   73,   73,  122,   73,  126,
+      127,  121,  120,  119,   39,   39,   39,  118,  117,  116,
+       39,   39,   39,  115,  114,  113,  112,  111,  110,  109,
+       39,   39,   39,   39,   39,  108,  107,  106,  105,  104,
+      103,  102,  101,  100,   99,   98,   97,   39,   32,   32,
+       32,   32,   32,   37,   37,   37,   37,   37,   41,   41,
+       41,   41,   41,   49,   49,   50,   50,   50,   50,   70,
 
-       68,   69,   69,   69,   69,   69,   88,   87,   86,   85,
-       84,   83,   80,   79,   76,   75,   74,   73,   72,   70,
-      124,   67,   66,   63,   56,   55,   54,   53,   52,   39,
-      124,    7,  124,  124,  124,  124,  124,  124,  124,  124,
-      124,  124,  124,  124,  124,  124,  124,  124,  124,  124,
-      124,  124,  124,  124,  124,  124,  124,  124,  124,  124,
-      124,  124,  124,  124,  124,  124,  124,  124,  124,  124,
-      124,  124,  124,  124,  124,  124,  124,  124,  124,  124,
-      124,  124,  124,  124,  124,  124,  124,  124
+       70,   71,   71,   71,   71,   71,   96,   95,   94,   93,
+       92,   72,   91,   90,   89,   88,   87,   86,   85,   82,
+       81,   78,   77,   76,   75,   74,   72,  133,   69,   68,
+       65,   62,   57,   56,   55,   54,   53,   40,  133,    7,
+      133,  133,  133,  133,  133,  133,  133,  133,  133,  133,
+      133,  133,  133,  133,  133,  133,  133,  133,  133,  133,
+      133,  133,  133,  133,  133,  133,  133,  133,  133,  133,
+      133,  133,  133,  133,  133,  133,  133,  133,  133,  133,
+      133,  133,  133,  133,  133,  133,  133,  133,  133,  133,
+      133,  133,  133,  133,  133,  133
+
     } ;
 
-static const flex_int16_t yy_chk[289] =
+static const flex_int16_t yy_chk[297] =
     {   0,
         1,    1,    1,    1,    1,    1,    1,    1,    1,    1,
         1,    1,    1,    1,    1,    1,    1,    1,    1,    1,
@@ -545,37 +548,39 @@ static const flex_int16_t yy_chk[289] =
         1,    1,    1,    1,    1,    1,    3,    3,    3,    3,
         3,    4,    4,    4,    4,    4,   12,   16,    3,   17,
        17,   17,   16,    4,    5,   20,    5,   26,    5,   20,
-       27,   28,  122,   27,   17,  118,   14,   26,   14,   14,
-       28,   12,    5,    5,    5,   14,   14,   40,    5,    5,
+       27,   29,  130,   27,   17,  129,   14,   26,   14,   14,
+       29,   12,    5,    5,    5,   14,   14,   41,    5,    5,
 
-        5,   30,   30,  117,   14,   55,   55,   14,    5,    5,
-        5,    5,    5,   58,   44,   58,   44,  112,   47,   47,
-       47,  111,   40,   44,   44,    5,    6,  109,    6,  108,
-        6,  107,   44,   47,   49,   49,   49,  106,   49,  116,
-      116,  103,  102,  101,    6,    6,    6,   98,   97,   96,
-        6,    6,    6,   94,   93,   92,   91,   90,   89,   87,
-        6,    6,    6,    6,    6,   86,   85,   84,   83,   80,
-       79,   78,   77,   76,   75,   73,   69,    6,  125,  125,
-      125,  125,  125,  126,  126,  126,  126,  126,  127,  127,
-      127,  127,  127,  128,  128,  129,  129,  129,  129,  130,
+        5,   31,   31,  125,   14,   56,   56,   14,    5,    5,
+        5,    5,    5,   59,   45,   59,   45,  124,   48,   48,
+       48,  123,   41,   45,   45,    5,    6,  120,    6,  117,
+        6,  116,   45,   48,   50,   50,   50,  114,   50,  122,
+      122,  113,  112,  111,    6,    6,    6,  110,  107,  106,
+        6,    6,    6,  105,  102,  101,  100,   99,   97,   96,
+        6,    6,    6,    6,    6,   95,   94,   93,   92,   90,
+       89,   88,   87,   86,   85,   82,   81,    6,  134,  134,
+      134,  134,  134,  135,  135,  135,  135,  135,  136,  136,
+      136,  136,  136,  137,  137,  138,  138,  138,  138,  139,
 
-      130,  131,  131,  131,  131,  131,   65,   64,   63,   62,
-       61,   60,   57,   56,   54,   53,   52,   51,   50,   46,
-       42,   35,   34,   29,   25,   24,   23,   22,   21,   11,
-        7,  124,  124,  124,  124,  124,  124,  124,  124,  124,
-      124,  124,  124,  124,  124,  124,  124,  124,  124,  124,
-      124,  124,  124,  124,  124,  124,  124,  124,  124,  124,
-      124,  124,  124,  124,  124,  124,  124,  124,  124,  124,
-      124,  124,  124,  124,  124,  124,  124,  124,  124,  124,
-      124,  124,  124,  124,  124,  124,  124,  124
+      139,  140,  140,  140,  140,  140,   80,   79,   78,   77,
+       75,   71,   67,   66,   65,   64,   63,   62,   61,   58,
+       57,   55,   54,   53,   52,   51,   47,   43,   36,   35,
+       30,   28,   25,   24,   23,   22,   21,   11,    7,  133,
+      133,  133,  133,  133,  133,  133,  133,  133,  133,  133,
+      133,  133,  133,  133,  133,  133,  133,  133,  133,  133,
+      133,  133,  133,  133,  133,  133,  133,  133,  133,  133,
+      133,  133,  133,  133,  133,  133,  133,  133,  133,  133,
+      133,  133,  133,  133,  133,  133,  133,  133,  133,  133,
+      133,  133,  133,  133,  133,  133
+
     } ;
 
-static const flex_int16_t yy_rule_linenum[36] =
+static const flex_int16_t yy_rule_linenum[37] =
     {   0,
        71,   72,   77,   79,   88,   89,   90,   92,   96,   98,
        99,  100,  101,  102,  103,  104,  105,  106,  107,  108,
-      109,  110,  111,  112,  113,  114,  115,  116,  118,  119,
-      128,  130,  135,  142,  150
+      109,  110,  111,  112,  113,  114,  115,  116,  117,  119,
+      120,  129,  131,  136,  143,  151
     } ;
 
 /* The intent behind this definition is that it'll catch
@@ -618,7 +623,7 @@ using token = naja::verilog::VerilogParser::token;
 /* update location on matching */
 #define YY_USER_ACTION loc->step(); loc->columns(yyleng);
 
-#line 622 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogScanner.cpp"
+#line 627 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogScanner.cpp"
 /* %option nodefault */
 
 /* Predefined rules */
@@ -626,7 +631,7 @@ using token = naja::verilog::VerilogParser::token;
   Check the escape rule inside character class 
   https://www.regular-expressions.info/charclass.html
 */
-#line 630 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogScanner.cpp"
+#line 635 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogScanner.cpp"
 
 #define INITIAL 0
 #define in_comment 1
@@ -827,7 +832,7 @@ YY_DECL
   yylval = lval;
 
 
-#line 831 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogScanner.cpp"
+#line 836 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogScanner.cpp"
 
 	while ( /*CONSTCOND*/1 )		/* loops until end-of-file is reached */
 		{
@@ -856,13 +861,13 @@ yy_match:
 			while ( yy_chk[yy_base[yy_current_state] + yy_c] != yy_current_state )
 				{
 				yy_current_state = (int) yy_def[yy_current_state];
-				if ( yy_current_state >= 125 )
+				if ( yy_current_state >= 134 )
 					yy_c = yy_meta[yy_c];
 				}
 			yy_current_state = yy_nxt[yy_base[yy_current_state] + yy_c];
 			++yy_cp;
 			}
-		while ( yy_current_state != 124 );
+		while ( yy_current_state != 133 );
 		yy_cp = (yy_last_accepting_cpos);
 		yy_current_state = (yy_last_accepting_state);
 
@@ -881,12 +886,12 @@ do_action:	/* This label is used only to access EOF actions. */
 			{
 			if ( yy_act == 0 )
 				std::cerr << "--scanner backing up\n";
-			else if ( yy_act < 36 )
+			else if ( yy_act < 37 )
 				std::cerr << "--accepting rule at line " << yy_rule_linenum[yy_act] <<
 				         "(\"" << yytext << "\")\n";
-			else if ( yy_act == 36 )
-				std::cerr << "--accepting default rule (\"" << yytext << "\")\n";
 			else if ( yy_act == 37 )
+				std::cerr << "--accepting default rule (\"" << yytext << "\")\n";
+			else if ( yy_act == 38 )
 				std::cerr << "--(end of buffer or a NUL)\n";
 			else
 				std::cerr << "--EOF (start condition " << YY_START << ")\n";
@@ -1018,57 +1023,62 @@ YY_RULE_SETUP
 case 20:
 YY_RULE_SETUP
 #line 108 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogScanner.ll"
-{ return token::DEFPARAM_KW; }
+{ return token::PARAMETER_KW; }
 	YY_BREAK
 case 21:
 YY_RULE_SETUP
 #line 109 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogScanner.ll"
-{ return token::AND_KW; }
+{ return token::DEFPARAM_KW; }
 	YY_BREAK
 case 22:
 YY_RULE_SETUP
 #line 110 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogScanner.ll"
-{ return token::NAND_KW; }
+{ return token::AND_KW; }
 	YY_BREAK
 case 23:
 YY_RULE_SETUP
 #line 111 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogScanner.ll"
-{ return token::OR_KW; }
+{ return token::NAND_KW; }
 	YY_BREAK
 case 24:
 YY_RULE_SETUP
 #line 112 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogScanner.ll"
-{ return token::NOR_KW; }
+{ return token::OR_KW; }
 	YY_BREAK
 case 25:
 YY_RULE_SETUP
 #line 113 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogScanner.ll"
-{ return token::XOR_KW; }
+{ return token::NOR_KW; }
 	YY_BREAK
 case 26:
 YY_RULE_SETUP
 #line 114 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogScanner.ll"
-{ return token::XNOR_KW; }
+{ return token::XOR_KW; }
 	YY_BREAK
 case 27:
 YY_RULE_SETUP
 #line 115 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogScanner.ll"
-{ return token::BUF_KW; }
+{ return token::XNOR_KW; }
 	YY_BREAK
 case 28:
 YY_RULE_SETUP
 #line 116 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogScanner.ll"
-{ return token::NOT_KW; }
+{ return token::BUF_KW; }
 	YY_BREAK
 case 29:
 YY_RULE_SETUP
-#line 118 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogScanner.ll"
-{ yylval->build<std::string>( yytext ); return token::IDENTIFIER_TK; }
+#line 117 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogScanner.ll"
+{ return token::NOT_KW; }
 	YY_BREAK
 case 30:
-/* rule 30 can match eol */
 YY_RULE_SETUP
 #line 119 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogScanner.ll"
+{ yylval->build<std::string>( yytext ); return token::IDENTIFIER_TK; }
+	YY_BREAK
+case 31:
+/* rule 31 can match eol */
+YY_RULE_SETUP
+#line 120 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogScanner.ll"
 {
   //if the character ending the escape identifier is '\n'
   //we need to update the line number
@@ -1079,23 +1089,23 @@ YY_RULE_SETUP
   return token::ESCAPED_IDENTIFIER_TK; 
 }
 	YY_BREAK
-case 31:
-/* rule 31 can match eol */
+case 32:
+/* rule 32 can match eol */
 YY_RULE_SETUP
-#line 128 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogScanner.ll"
+#line 129 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogScanner.ll"
 { yylval->build<std::string>( yytext ); return token::STRING_TK; }
 	YY_BREAK
-case 32:
+case 33:
 YY_RULE_SETUP
-#line 130 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogScanner.ll"
+#line 131 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogScanner.ll"
 {
 	yylval->build<std::string>(yytext);
 	return token::CONSTVAL_TK;
 }
 	YY_BREAK
-case 33:
+case 34:
 YY_RULE_SETUP
-#line 135 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogScanner.ll"
+#line 136 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogScanner.ll"
 {
 	BEGIN(based_const);
   //we don't need the "'" first character and we are sure that yytext is 's?b|o|...
@@ -1103,9 +1113,9 @@ YY_RULE_SETUP
 	return token::BASE_TK;
 }
 	YY_BREAK
-case 34:
+case 35:
 YY_RULE_SETUP
-#line 142 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogScanner.ll"
+#line 143 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogScanner.ll"
 {
 	BEGIN(INITIAL);
 	yylval->build<std::string>(yytext);
@@ -1114,9 +1124,9 @@ YY_RULE_SETUP
 	YY_BREAK
 /* Last rule catches everything */
 /* LCOV_EXCL_START */
-case 35:
+case 36:
 YY_RULE_SETUP
-#line 150 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogScanner.ll"
+#line 151 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogScanner.ll"
 {
   std::ostringstream reason;
   reason << "Failed to match: " << yytext << " at line "
@@ -1125,12 +1135,12 @@ YY_RULE_SETUP
 }
 	YY_BREAK
 /* LCOV_EXCL_STOP */
-case 36:
+case 37:
 YY_RULE_SETUP
-#line 158 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogScanner.ll"
+#line 159 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogScanner.ll"
 ECHO;
 	YY_BREAK
-#line 1134 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogScanner.cpp"
+#line 1144 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogScanner.cpp"
 case YY_STATE_EOF(INITIAL):
 case YY_STATE_EOF(based_const):
 	yyterminate();
@@ -1571,7 +1581,7 @@ int yyFlexLexer::yy_get_next_buffer()
 		while ( yy_chk[yy_base[yy_current_state] + yy_c] != yy_current_state )
 			{
 			yy_current_state = (int) yy_def[yy_current_state];
-			if ( yy_current_state >= 125 )
+			if ( yy_current_state >= 134 )
 				yy_c = yy_meta[yy_c];
 			}
 		yy_current_state = yy_nxt[yy_base[yy_current_state] + yy_c];
@@ -1604,11 +1614,11 @@ int yyFlexLexer::yy_get_next_buffer()
 	while ( yy_chk[yy_base[yy_current_state] + yy_c] != yy_current_state )
 		{
 		yy_current_state = (int) yy_def[yy_current_state];
-		if ( yy_current_state >= 125 )
+		if ( yy_current_state >= 134 )
 			yy_c = yy_meta[yy_c];
 		}
 	yy_current_state = yy_nxt[yy_base[yy_current_state] + yy_c];
-	yy_is_jam = (yy_current_state == 124);
+	yy_is_jam = (yy_current_state == 133);
 
 		return yy_is_jam ? 0 : yy_current_state;
 }
@@ -2250,6 +2260,6 @@ void yyfree (void * ptr )
 
 /* %ok-for-header */
 
-#line 158 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogScanner.ll"
+#line 159 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogScanner.ll"
 
 

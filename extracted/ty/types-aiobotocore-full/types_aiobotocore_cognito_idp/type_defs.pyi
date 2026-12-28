@@ -36,6 +36,8 @@ from .literals import (
     ChallengeNameType,
     ChallengeNameTypeType,
     ChallengeResponseType,
+    CIMDCacheActionTypeType,
+    ClientTypeTypeType,
     ColorSchemeModeTypeType,
     CompromisedCredentialsEventActionTypeType,
     DefaultEmailOptionTypeType,
@@ -53,26 +55,33 @@ from .literals import (
     FeatureTypeType,
     FeedbackValueTypeType,
     IdentityProviderTypeTypeType,
+    IssuedTokenTypeIdentifierTypeType,
     IssuerTypeType,
     LogLevelType,
     MessageActionTypeType,
     OAuthFlowTypeType,
+    OAuthTokenTypeTypeType,
     PasswordHashingAlgorithmTypeType,
     PreTokenGenerationLambdaVersionTypeType,
     PreventUserExistenceErrorTypesType,
     RecoveryOptionNameTypeType,
     ReplicaRoleTypeType,
     ReplicaStatusTypeType,
+    RestoreStatusTypeType,
+    RevokeAssociatedSessionsTypeType,
     RiskDecisionTypeType,
     RiskLevelTypeType,
     SecurityPolicyTypeType,
+    SessionTypeTypeType,
     StatusTypeType,
     TimeUnitsTypeType,
+    TokenTypeIdentifierTypeType,
     UpdateReplicaStatusTypeType,
     UserImportJobStatusTypeType,
     UsernameAttributeTypeType,
     UserPoolMfaTypeType,
     UserPoolTierTypeType,
+    UserSessionTrackingTypeType,
     UserStatusTypeType,
     UserVerificationTypeType,
     VerifiedAttributeTypeType,
@@ -125,10 +134,13 @@ __all__ = (
     "AdminListUserAuthEventsRequestPaginateTypeDef",
     "AdminListUserAuthEventsRequestTypeDef",
     "AdminListUserAuthEventsResponseTypeDef",
+    "AdminListUserSessionsRequestTypeDef",
+    "AdminListUserSessionsResponseTypeDef",
     "AdminRemoveUserFromGroupRequestTypeDef",
     "AdminResetUserPasswordRequestTypeDef",
     "AdminRespondToAuthChallengeRequestTypeDef",
     "AdminRespondToAuthChallengeResponseTypeDef",
+    "AdminRevokeUserSessionRequestTypeDef",
     "AdminSetUserMFAPreferenceRequestTypeDef",
     "AdminSetUserPasswordRequestTypeDef",
     "AdminSetUserSettingsRequestTypeDef",
@@ -148,9 +160,15 @@ __all__ = (
     "AuthEventTypeTypeDef",
     "AuthenticationResultTypeTypeDef",
     "BlobTypeDef",
+    "CIMDPolicySummaryTypeTypeDef",
+    "CIMDPolicyTypeTypeDef",
+    "CancelPointInTimeRecoveryRequestTypeDef",
+    "CancelPointInTimeRecoveryResponseTypeDef",
     "ChallengeResponseTypeTypeDef",
     "ChangePasswordRequestTypeDef",
     "ClientAuthenticationResultTypeTypeDef",
+    "ClientMetadataURLTypeTypeDef",
+    "ClientSSOSessionConfigTypeTypeDef",
     "ClientSecretDescriptorTypeTypeDef",
     "CloudWatchLogsConfigurationTypeTypeDef",
     "CodeDeliveryDetailsTypeTypeDef",
@@ -165,6 +183,8 @@ __all__ = (
     "ConfirmSignUpRequestTypeDef",
     "ConfirmSignUpResponseTypeDef",
     "ContextDataTypeTypeDef",
+    "CreateCIMDPolicyRequestTypeDef",
+    "CreateCIMDPolicyResponseTypeDef",
     "CreateGroupRequestTypeDef",
     "CreateGroupResponseTypeDef",
     "CreateIdentityProviderRequestTypeDef",
@@ -188,6 +208,10 @@ __all__ = (
     "CustomDomainConfigTypeTypeDef",
     "CustomEmailLambdaVersionConfigTypeTypeDef",
     "CustomSMSLambdaVersionConfigTypeTypeDef",
+    "DcrConfigurationTypeOutputTypeDef",
+    "DcrConfigurationTypeTypeDef",
+    "DcrConfigurationTypeUnionTypeDef",
+    "DeleteCIMDPolicyRequestTypeDef",
     "DeleteGroupRequestTypeDef",
     "DeleteIdentityProviderRequestTypeDef",
     "DeleteManagedLoginBrandingRequestTypeDef",
@@ -202,12 +226,16 @@ __all__ = (
     "DeleteUserPoolRequestTypeDef",
     "DeleteUserRequestTypeDef",
     "DeleteWebAuthnCredentialRequestTypeDef",
+    "DescribeCIMDPolicyRequestTypeDef",
+    "DescribeCIMDPolicyResponseTypeDef",
     "DescribeIdentityProviderRequestTypeDef",
     "DescribeIdentityProviderResponseTypeDef",
     "DescribeManagedLoginBrandingByClientRequestTypeDef",
     "DescribeManagedLoginBrandingByClientResponseTypeDef",
     "DescribeManagedLoginBrandingRequestTypeDef",
     "DescribeManagedLoginBrandingResponseTypeDef",
+    "DescribePointInTimeRecoveryRequestTypeDef",
+    "DescribePointInTimeRecoveryResponseTypeDef",
     "DescribeResourceServerRequestTypeDef",
     "DescribeResourceServerResponseTypeDef",
     "DescribeRiskConfigurationRequestTypeDef",
@@ -245,6 +273,8 @@ __all__ = (
     "GetCSVHeaderResponseTypeDef",
     "GetClientTokenRequestTypeDef",
     "GetClientTokenResponseTypeDef",
+    "GetDerivedTokenRequestTypeDef",
+    "GetDerivedTokenResponseTypeDef",
     "GetDeviceRequestTypeDef",
     "GetDeviceResponseTypeDef",
     "GetGroupRequestTypeDef",
@@ -265,8 +295,12 @@ __all__ = (
     "GetUserAttributeVerificationCodeResponseTypeDef",
     "GetUserAuthFactorsRequestTypeDef",
     "GetUserAuthFactorsResponseTypeDef",
+    "GetUserPoolClientSessionConfigurationRequestTypeDef",
+    "GetUserPoolClientSessionConfigurationResponseTypeDef",
     "GetUserPoolMfaConfigRequestTypeDef",
     "GetUserPoolMfaConfigResponseTypeDef",
+    "GetUserPoolSessionConfigurationRequestTypeDef",
+    "GetUserPoolSessionConfigurationResponseTypeDef",
     "GetUserRequestTypeDef",
     "GetUserResponseTypeDef",
     "GlobalSignOutRequestTypeDef",
@@ -276,6 +310,8 @@ __all__ = (
     "InboundFederationLambdaTypeTypeDef",
     "InitiateAuthRequestTypeDef",
     "InitiateAuthResponseTypeDef",
+    "InitiatePointInTimeRecoveryRequestTypeDef",
+    "InitiatePointInTimeRecoveryResponseTypeDef",
     "IssuerConfigurationTypeTypeDef",
     "KeyConfigurationTypeTypeDef",
     "LambdaConfigTypeTypeDef",
@@ -283,6 +319,12 @@ __all__ = (
     "LimitDefinitionTypeTypeDef",
     "LimitDefinitionTypeUnionTypeDef",
     "LimitTypeTypeDef",
+    "ListCIMDPoliciesRequestPaginateTypeDef",
+    "ListCIMDPoliciesRequestTypeDef",
+    "ListCIMDPoliciesResponseTypeDef",
+    "ListClientMetadataURLsRequestPaginateTypeDef",
+    "ListClientMetadataURLsRequestTypeDef",
+    "ListClientMetadataURLsResponseTypeDef",
     "ListDevicesRequestTypeDef",
     "ListDevicesResponseTypeDef",
     "ListGroupsRequestPaginateTypeDef",
@@ -291,6 +333,8 @@ __all__ = (
     "ListIdentityProvidersRequestPaginateTypeDef",
     "ListIdentityProvidersRequestTypeDef",
     "ListIdentityProvidersResponseTypeDef",
+    "ListPointInTimeRecoveriesRequestTypeDef",
+    "ListPointInTimeRecoveriesResponseTypeDef",
     "ListResourceServersRequestPaginateTypeDef",
     "ListResourceServersRequestTypeDef",
     "ListResourceServersResponseTypeDef",
@@ -310,6 +354,8 @@ __all__ = (
     "ListUserPoolsRequestPaginateTypeDef",
     "ListUserPoolsRequestTypeDef",
     "ListUserPoolsResponseTypeDef",
+    "ListUserSessionsRequestTypeDef",
+    "ListUserSessionsResponseTypeDef",
     "ListUsersInGroupRequestPaginateTypeDef",
     "ListUsersInGroupRequestTypeDef",
     "ListUsersInGroupResponseTypeDef",
@@ -341,7 +387,11 @@ __all__ = (
     "RespondToAuthChallengeRequestTypeDef",
     "RespondToAuthChallengeResponseTypeDef",
     "ResponseMetadataTypeDef",
+    "RestorationDescriptionTypeTypeDef",
+    "RestorationTypeTypeDef",
+    "RestorePreviewTypeTypeDef",
     "RevokeTokenRequestTypeDef",
+    "RevokeUserSessionRequestTypeDef",
     "RiskConfigurationTypeTypeDef",
     "RiskExceptionConfigurationTypeOutputTypeDef",
     "RiskExceptionConfigurationTypeTypeDef",
@@ -350,6 +400,8 @@ __all__ = (
     "S3ConfigurationTypeTypeDef",
     "SMSMfaSettingsTypeTypeDef",
     "SchemaAttributeTypeTypeDef",
+    "SessionDescriptionTypeTypeDef",
+    "SessionLocationTypeTypeDef",
     "SetLogDeliveryConfigurationRequestTypeDef",
     "SetLogDeliveryConfigurationResponseTypeDef",
     "SetRiskConfigurationRequestTypeDef",
@@ -357,8 +409,12 @@ __all__ = (
     "SetUICustomizationRequestTypeDef",
     "SetUICustomizationResponseTypeDef",
     "SetUserMFAPreferenceRequestTypeDef",
+    "SetUserPoolClientSessionConfigurationRequestTypeDef",
+    "SetUserPoolClientSessionConfigurationResponseTypeDef",
     "SetUserPoolMfaConfigRequestTypeDef",
     "SetUserPoolMfaConfigResponseTypeDef",
+    "SetUserPoolSessionConfigurationRequestTypeDef",
+    "SetUserPoolSessionConfigurationResponseTypeDef",
     "SetUserSettingsRequestTypeDef",
     "SignInPolicyTypeOutputTypeDef",
     "SignInPolicyTypeTypeDef",
@@ -368,6 +424,8 @@ __all__ = (
     "SmsMfaConfigTypeTypeDef",
     "SoftwareTokenMfaConfigTypeTypeDef",
     "SoftwareTokenMfaSettingsTypeTypeDef",
+    "StartPointInTimeRecoveryRequestTypeDef",
+    "StartPointInTimeRecoveryResponseTypeDef",
     "StartUserImportJobRequestTypeDef",
     "StartUserImportJobResponseTypeDef",
     "StartWebAuthnRegistrationRequestTypeDef",
@@ -378,10 +436,14 @@ __all__ = (
     "TagResourceRequestTypeDef",
     "TermsDescriptionTypeTypeDef",
     "TermsTypeTypeDef",
+    "TimestampTypeDef",
     "TokenValidityUnitsTypeTypeDef",
     "UICustomizationTypeTypeDef",
     "UntagResourceRequestTypeDef",
     "UpdateAuthEventFeedbackRequestTypeDef",
+    "UpdateCIMDPolicyRequestTypeDef",
+    "UpdateCIMDPolicyResponseTypeDef",
+    "UpdateClientMetadataURLStateRequestTypeDef",
     "UpdateDeviceStatusRequestTypeDef",
     "UpdateGroupRequestTypeDef",
     "UpdateGroupResponseTypeDef",
@@ -417,6 +479,7 @@ __all__ = (
     "UserPoolPolicyTypeTypeDef",
     "UserPoolPolicyTypeUnionTypeDef",
     "UserPoolReplicaTypeTypeDef",
+    "UserPoolTokenSessionConfigTypeTypeDef",
     "UserPoolTypeTypeDef",
     "UserTypeTypeDef",
     "UsernameConfigurationTypeTypeDef",
@@ -559,6 +622,11 @@ class AdminListUserAuthEventsRequestTypeDef(TypedDict):
     MaxResults: NotRequired[int]
     NextToken: NotRequired[str]
 
+class AdminListUserSessionsRequestTypeDef(TypedDict):
+    UserPoolId: str
+    Username: str
+    NextToken: NotRequired[str]
+
 class AdminRemoveUserFromGroupRequestTypeDef(TypedDict):
     UserPoolId: str
     Username: str
@@ -568,6 +636,12 @@ class AdminResetUserPasswordRequestTypeDef(TypedDict):
     UserPoolId: str
     Username: str
     ClientMetadata: NotRequired[Mapping[str, str]]
+
+class AdminRevokeUserSessionRequestTypeDef(TypedDict):
+    UserPoolId: str
+    Username: str
+    SessionId: str
+    RevokeAssociatedSessions: NotRequired[RevokeAssociatedSessionsTypeType]
 
 class EmailMfaSettingsTypeTypeDef(TypedDict):
     Enabled: NotRequired[bool]
@@ -654,6 +728,28 @@ class NewDeviceMetadataTypeTypeDef(TypedDict):
     DeviceKey: NotRequired[str]
     DeviceGroupKey: NotRequired[str]
 
+class CIMDPolicySummaryTypeTypeDef(TypedDict):
+    CIMDPolicyId: str
+    PolicyName: str
+    ClientId: NotRequired[str]
+    CacheDuration: NotRequired[int]
+    CreationDate: NotRequired[datetime]
+    LastModifiedDate: NotRequired[datetime]
+
+class CIMDPolicyTypeTypeDef(TypedDict):
+    UserPoolId: str
+    CIMDPolicyId: str
+    PolicyName: str
+    ClientId: NotRequired[str]
+    CacheDuration: NotRequired[int]
+    URLPatterns: NotRequired[list[str]]
+    CreationDate: NotRequired[datetime]
+    LastModifiedDate: NotRequired[datetime]
+
+class CancelPointInTimeRecoveryRequestTypeDef(TypedDict):
+    UserPoolId: str
+    RestoreId: str
+
 class ChangePasswordRequestTypeDef(TypedDict):
     ProposedPassword: str
     AccessToken: str
@@ -663,6 +759,14 @@ class ClientAuthenticationResultTypeTypeDef(TypedDict):
     AccessToken: NotRequired[str]
     ExpiresIn: NotRequired[int]
     TokenType: NotRequired[str]
+
+class ClientMetadataURLTypeTypeDef(TypedDict):
+    URL: str
+    CachedDate: NotRequired[datetime]
+    ExpirationDate: NotRequired[datetime]
+
+class ClientSSOSessionConfigTypeTypeDef(TypedDict):
+    MaxValidityMinutes: int
 
 class CloudWatchLogsConfigurationTypeTypeDef(TypedDict):
     LogGroupArn: NotRequired[str]
@@ -690,6 +794,13 @@ class UserContextDataTypeTypeDef(TypedDict):
 class HttpHeaderTypeDef(TypedDict):
     headerName: NotRequired[str]
     headerValue: NotRequired[str]
+
+class CreateCIMDPolicyRequestTypeDef(TypedDict):
+    UserPoolId: str
+    ClientId: str
+    PolicyName: str
+    URLPatterns: Sequence[str]
+    CacheDuration: NotRequired[int]
 
 class CreateGroupRequestTypeDef(TypedDict):
     GroupName: str
@@ -835,6 +946,24 @@ class CustomSMSLambdaVersionConfigTypeTypeDef(TypedDict):
     LambdaVersion: Literal["V1_0"]
     LambdaArn: str
 
+class DcrConfigurationTypeOutputTypeDef(TypedDict):
+    EnableStatus: NotRequired[StatusTypeType]
+    OpenDcrEnabled: NotRequired[bool]
+    AuthenticatedGrantTypes: NotRequired[list[OAuthFlowTypeType]]
+    OpenDcrGrantTypes: NotRequired[list[OAuthFlowTypeType]]
+    AllowedScopes: NotRequired[list[str]]
+
+class DcrConfigurationTypeTypeDef(TypedDict):
+    EnableStatus: NotRequired[StatusTypeType]
+    OpenDcrEnabled: NotRequired[bool]
+    AuthenticatedGrantTypes: NotRequired[Sequence[OAuthFlowTypeType]]
+    OpenDcrGrantTypes: NotRequired[Sequence[OAuthFlowTypeType]]
+    AllowedScopes: NotRequired[Sequence[str]]
+
+class DeleteCIMDPolicyRequestTypeDef(TypedDict):
+    UserPoolId: str
+    CIMDPolicyId: str
+
 class DeleteGroupRequestTypeDef(TypedDict):
     GroupName: str
     UserPoolId: str
@@ -890,6 +1019,10 @@ class DeleteWebAuthnCredentialRequestTypeDef(TypedDict):
     AccessToken: str
     CredentialId: str
 
+class DescribeCIMDPolicyRequestTypeDef(TypedDict):
+    UserPoolId: str
+    CIMDPolicyId: str
+
 class DescribeIdentityProviderRequestTypeDef(TypedDict):
     UserPoolId: str
     ProviderName: str
@@ -903,6 +1036,10 @@ class DescribeManagedLoginBrandingRequestTypeDef(TypedDict):
     UserPoolId: str
     ManagedLoginBrandingId: str
     ReturnMergedResources: NotRequired[bool]
+
+class DescribePointInTimeRecoveryRequestTypeDef(TypedDict):
+    UserPoolId: str
+    RestoreId: str
 
 class DescribeResourceServerRequestTypeDef(TypedDict):
     UserPoolId: str
@@ -968,6 +1105,20 @@ class GetClientTokenRequestTypeDef(TypedDict):
     Scopes: NotRequired[Sequence[str]]
     ClientMetadata: NotRequired[Mapping[str, str]]
 
+class GetDerivedTokenRequestTypeDef(TypedDict):
+    ClientId: str
+    SubjectToken: str
+    SubjectTokenType: TokenTypeIdentifierTypeType
+    ClientSecret: NotRequired[str]
+    SubjectTokenProviderName: NotRequired[str]
+    ActorToken: NotRequired[str]
+    ActorTokenType: NotRequired[TokenTypeIdentifierTypeType]
+    ActorTokenProviderName: NotRequired[str]
+    Scopes: NotRequired[Sequence[str]]
+    Audiences: NotRequired[Sequence[str]]
+    Resources: NotRequired[Sequence[str]]
+    RequestedTokenType: NotRequired[IssuedTokenTypeIdentifierTypeType]
+
 class GetDeviceRequestTypeDef(TypedDict):
     DeviceKey: str
     AccessToken: NotRequired[str]
@@ -1014,6 +1165,10 @@ class GetUserAttributeVerificationCodeRequestTypeDef(TypedDict):
 class GetUserAuthFactorsRequestTypeDef(TypedDict):
     AccessToken: str
 
+class GetUserPoolClientSessionConfigurationRequestTypeDef(TypedDict):
+    UserPoolId: str
+    ClientId: str
+
 class GetUserPoolMfaConfigRequestTypeDef(TypedDict):
     UserPoolId: str
 
@@ -1025,6 +1180,12 @@ class WebAuthnConfigurationTypeTypeDef(TypedDict):
     UserVerification: NotRequired[UserVerificationTypeType]
     FactorConfiguration: NotRequired[WebAuthnFactorConfigurationTypeType]
 
+class GetUserPoolSessionConfigurationRequestTypeDef(TypedDict):
+    UserPoolId: str
+
+class UserPoolTokenSessionConfigTypeTypeDef(TypedDict):
+    MaxPerUser: int
+
 class GetUserRequestTypeDef(TypedDict):
     AccessToken: str
 
@@ -1034,6 +1195,8 @@ class GlobalSignOutRequestTypeDef(TypedDict):
 class InboundFederationLambdaTypeTypeDef(TypedDict):
     LambdaVersion: Literal["V1_0"]
     LambdaArn: str
+
+TimestampTypeDef = Union[datetime, str]
 
 class PreTokenGenerationVersionConfigTypeTypeDef(TypedDict):
     LambdaVersion: PreTokenGenerationLambdaVersionTypeType
@@ -1046,6 +1209,17 @@ class LimitDefinitionTypeOutputTypeDef(TypedDict):
 class LimitDefinitionTypeTypeDef(TypedDict):
     LimitClass: Literal["API_CATEGORY"]
     Attributes: Mapping[str, str]
+
+class ListCIMDPoliciesRequestTypeDef(TypedDict):
+    UserPoolId: str
+    NextToken: NotRequired[str]
+    MaxResults: NotRequired[int]
+
+class ListClientMetadataURLsRequestTypeDef(TypedDict):
+    UserPoolId: str
+    CIMDPolicyId: str
+    NextToken: NotRequired[str]
+    MaxResults: NotRequired[int]
 
 class ListDevicesRequestTypeDef(TypedDict):
     AccessToken: str
@@ -1067,6 +1241,16 @@ class ProviderDescriptionTypeDef(TypedDict):
     ProviderType: NotRequired[IdentityProviderTypeTypeType]
     LastModifiedDate: NotRequired[datetime]
     CreationDate: NotRequired[datetime]
+
+class ListPointInTimeRecoveriesRequestTypeDef(TypedDict):
+    UserPoolId: str
+    NextToken: NotRequired[str]
+    MaxResults: NotRequired[int]
+
+class RestorationDescriptionTypeTypeDef(TypedDict):
+    RestoreId: NotRequired[str]
+    RestoreStatus: NotRequired[RestoreStatusTypeType]
+    RestoreTimestamp: NotRequired[datetime]
 
 class ListResourceServersRequestTypeDef(TypedDict):
     UserPoolId: str
@@ -1102,6 +1286,7 @@ class ListUserPoolClientsRequestTypeDef(TypedDict):
     UserPoolId: str
     MaxResults: NotRequired[int]
     NextToken: NotRequired[str]
+    ClientType: NotRequired[ClientTypeTypeType]
 
 class UserPoolClientDescriptionTypeDef(TypedDict):
     ClientId: NotRequired[str]
@@ -1114,6 +1299,10 @@ class ListUserPoolReplicasRequestTypeDef(TypedDict):
 
 class ListUserPoolsRequestTypeDef(TypedDict):
     MaxResults: int
+    NextToken: NotRequired[str]
+
+class ListUserSessionsRequestTypeDef(TypedDict):
+    AccessToken: str
     NextToken: NotRequired[str]
 
 class ListUsersInGroupRequestTypeDef(TypedDict):
@@ -1163,10 +1352,22 @@ class PasswordPolicyTypeTypeDef(TypedDict):
     PasswordHistorySize: NotRequired[int]
     TemporaryPasswordValidityDays: NotRequired[int]
 
+class RestorePreviewTypeTypeDef(TypedDict):
+    Entity: NotRequired[str]
+    CreateCount: NotRequired[int]
+    UpdateCount: NotRequired[int]
+    DeleteCount: NotRequired[int]
+
 class RevokeTokenRequestTypeDef(TypedDict):
     Token: str
     ClientId: str
     ClientSecret: NotRequired[str]
+    RevokeAssociatedSessions: NotRequired[RevokeAssociatedSessionsTypeType]
+
+class RevokeUserSessionRequestTypeDef(TypedDict):
+    AccessToken: str
+    SessionId: str
+    RevokeAssociatedSessions: NotRequired[RevokeAssociatedSessionsTypeType]
 
 class RiskExceptionConfigurationTypeOutputTypeDef(TypedDict):
     BlockedIPRangeList: NotRequired[list[str]]
@@ -1180,11 +1381,19 @@ class StringAttributeConstraintsTypeTypeDef(TypedDict):
     MinLength: NotRequired[str]
     MaxLength: NotRequired[str]
 
+class SessionLocationTypeTypeDef(TypedDict):
+    City: NotRequired[str]
+    Country: NotRequired[str]
+
 class SignInPolicyTypeOutputTypeDef(TypedDict):
     AllowedFirstAuthFactors: NotRequired[list[AuthFactorTypeType]]
 
 class SignInPolicyTypeTypeDef(TypedDict):
     AllowedFirstAuthFactors: NotRequired[Sequence[AuthFactorTypeType]]
+
+class StartPointInTimeRecoveryRequestTypeDef(TypedDict):
+    UserPoolId: str
+    RestoreId: str
 
 class StartUserImportJobRequestTypeDef(TypedDict):
     UserPoolId: str
@@ -1211,6 +1420,20 @@ class UpdateAuthEventFeedbackRequestTypeDef(TypedDict):
     EventId: str
     FeedbackToken: str
     FeedbackValue: FeedbackValueTypeType
+
+class UpdateCIMDPolicyRequestTypeDef(TypedDict):
+    UserPoolId: str
+    CIMDPolicyId: str
+    ClientId: str
+    URLPatterns: Sequence[str]
+    PolicyName: NotRequired[str]
+    CacheDuration: NotRequired[int]
+
+class UpdateClientMetadataURLStateRequestTypeDef(TypedDict):
+    UserPoolId: str
+    CIMDPolicyId: str
+    URL: str
+    Action: CIMDCacheActionTypeType
 
 class UpdateDeviceStatusRequestTypeDef(TypedDict):
     AccessToken: str
@@ -1307,6 +1530,14 @@ class EmptyResponseMetadataTypeDef(TypedDict):
 class GetCSVHeaderResponseTypeDef(TypedDict):
     UserPoolId: str
     CSVHeader: list[str]
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class GetDerivedTokenResponseTypeDef(TypedDict):
+    IssuedToken: str
+    IssuedTokenType: IssuedTokenTypeIdentifierTypeType
+    TokenType: OAuthTokenTypeTypeType
+    ExpiresIn: int
+    Scopes: list[str]
     ResponseMetadata: ResponseMetadataTypeDef
 
 class GetSigningCertificateResponseTypeDef(TypedDict):
@@ -1429,6 +1660,15 @@ class AdminListUserAuthEventsRequestPaginateTypeDef(TypedDict):
     Username: str
     PaginationConfig: NotRequired[PaginatorConfigTypeDef]
 
+class ListCIMDPoliciesRequestPaginateTypeDef(TypedDict):
+    UserPoolId: str
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+class ListClientMetadataURLsRequestPaginateTypeDef(TypedDict):
+    UserPoolId: str
+    CIMDPolicyId: str
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
 class ListGroupsRequestPaginateTypeDef(TypedDict):
     UserPoolId: str
     PaginationConfig: NotRequired[PaginatorConfigTypeDef]
@@ -1443,6 +1683,7 @@ class ListResourceServersRequestPaginateTypeDef(TypedDict):
 
 class ListUserPoolClientsRequestPaginateTypeDef(TypedDict):
     UserPoolId: str
+    ClientType: NotRequired[ClientTypeTypeType]
     PaginationConfig: NotRequired[PaginatorConfigTypeDef]
 
 class ListUserPoolsRequestPaginateTypeDef(TypedDict):
@@ -1540,8 +1781,47 @@ class AuthenticationResultTypeTypeDef(TypedDict):
     IdToken: NotRequired[str]
     NewDeviceMetadata: NotRequired[NewDeviceMetadataTypeTypeDef]
 
+class ListCIMDPoliciesResponseTypeDef(TypedDict):
+    CIMDPolicies: list[CIMDPolicySummaryTypeTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
+
+class CreateCIMDPolicyResponseTypeDef(TypedDict):
+    CIMDPolicy: CIMDPolicyTypeTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class DescribeCIMDPolicyResponseTypeDef(TypedDict):
+    CIMDPolicy: CIMDPolicyTypeTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class UpdateCIMDPolicyResponseTypeDef(TypedDict):
+    CIMDPolicy: CIMDPolicyTypeTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
 class GetClientTokenResponseTypeDef(TypedDict):
     ClientAuthenticationResult: ClientAuthenticationResultTypeTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class ListClientMetadataURLsResponseTypeDef(TypedDict):
+    ClientMetadataURLs: list[ClientMetadataURLTypeTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
+
+class GetUserPoolClientSessionConfigurationResponseTypeDef(TypedDict):
+    UserPoolId: str
+    ClientId: str
+    SSOSession: ClientSSOSessionConfigTypeTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class SetUserPoolClientSessionConfigurationRequestTypeDef(TypedDict):
+    UserPoolId: str
+    ClientId: str
+    SSOSession: ClientSSOSessionConfigTypeTypeDef
+
+class SetUserPoolClientSessionConfigurationResponseTypeDef(TypedDict):
+    UserPoolId: str
+    ClientId: str
+    SSOSession: ClientSSOSessionConfigTypeTypeDef
     ResponseMetadata: ResponseMetadataTypeDef
 
 class ForgotPasswordResponseTypeDef(TypedDict):
@@ -1681,6 +1961,7 @@ class ResourceServerTypeTypeDef(TypedDict):
     Identifier: NotRequired[str]
     Name: NotRequired[str]
     Scopes: NotRequired[list[ResourceServerScopeTypeTypeDef]]
+    ManagedBy: NotRequired[Literal["COGNITO"]]
 
 class UpdateResourceServerRequestTypeDef(TypedDict):
     UserPoolId: str
@@ -1750,6 +2031,7 @@ class CreateUserPoolClientRequestTypeDef(TypedDict):
     EnablePropagateAdditionalUserContextData: NotRequired[bool]
     AuthSessionValidity: NotRequired[int]
     RefreshTokenRotation: NotRequired[RefreshTokenRotationTypeTypeDef]
+    PublishSecretsInAWSSecretsManager: NotRequired[bool]
 
 class UpdateUserPoolClientRequestTypeDef(TypedDict):
     UserPoolId: str
@@ -1775,12 +2057,14 @@ class UpdateUserPoolClientRequestTypeDef(TypedDict):
     EnablePropagateAdditionalUserContextData: NotRequired[bool]
     AuthSessionValidity: NotRequired[int]
     RefreshTokenRotation: NotRequired[RefreshTokenRotationTypeTypeDef]
+    PublishSecretsInAWSSecretsManager: NotRequired[bool]
 
 class UserPoolClientTypeTypeDef(TypedDict):
     UserPoolId: NotRequired[str]
     ClientName: NotRequired[str]
     ClientId: NotRequired[str]
     ClientSecret: NotRequired[str]
+    ClientSecretArn: NotRequired[str]
     LastModifiedDate: NotRequired[datetime]
     CreationDate: NotRequired[datetime]
     RefreshTokenValidity: NotRequired[int]
@@ -1803,6 +2087,7 @@ class UserPoolClientTypeTypeDef(TypedDict):
     EnablePropagateAdditionalUserContextData: NotRequired[bool]
     AuthSessionValidity: NotRequired[int]
     RefreshTokenRotation: NotRequired[RefreshTokenRotationTypeTypeDef]
+    ClientType: NotRequired[ClientTypeTypeType]
 
 class CreateUserPoolReplicaResponseTypeDef(TypedDict):
     UserPoolReplica: UserPoolReplicaTypeTypeDef
@@ -1821,6 +2106,10 @@ class UpdateUserPoolReplicaResponseTypeDef(TypedDict):
     UserPoolReplica: UserPoolReplicaTypeTypeDef
     ResponseMetadata: ResponseMetadataTypeDef
 
+DcrConfigurationTypeUnionTypeDef = Union[
+    DcrConfigurationTypeTypeDef, DcrConfigurationTypeOutputTypeDef
+]
+
 class SmsConfigurationTypeTypeDef(TypedDict):
     SnsCallerArn: NotRequired[str]
     ExternalId: NotRequired[str]
@@ -1837,6 +2126,27 @@ class GetUICustomizationResponseTypeDef(TypedDict):
 class SetUICustomizationResponseTypeDef(TypedDict):
     UICustomization: UICustomizationTypeTypeDef
     ResponseMetadata: ResponseMetadataTypeDef
+
+class GetUserPoolSessionConfigurationResponseTypeDef(TypedDict):
+    UserPoolId: str
+    UserSessionTracking: UserSessionTrackingTypeType
+    TokenSession: UserPoolTokenSessionConfigTypeTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class SetUserPoolSessionConfigurationRequestTypeDef(TypedDict):
+    UserPoolId: str
+    UserSessionTracking: UserSessionTrackingTypeType
+    TokenSession: UserPoolTokenSessionConfigTypeTypeDef
+
+class SetUserPoolSessionConfigurationResponseTypeDef(TypedDict):
+    UserPoolId: str
+    UserSessionTracking: UserSessionTrackingTypeType
+    TokenSession: UserPoolTokenSessionConfigTypeTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class InitiatePointInTimeRecoveryRequestTypeDef(TypedDict):
+    UserPoolId: str
+    RestoreTimestamp: TimestampTypeDef
 
 class LambdaConfigTypeTypeDef(TypedDict):
     PreSignUp: NotRequired[str]
@@ -1866,6 +2176,11 @@ LimitDefinitionTypeUnionTypeDef = Union[
 
 class ListIdentityProvidersResponseTypeDef(TypedDict):
     Providers: list[ProviderDescriptionTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
+
+class ListPointInTimeRecoveriesResponseTypeDef(TypedDict):
+    Restorations: list[RestorationDescriptionTypeTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
     NextToken: NotRequired[str]
 
@@ -1899,6 +2214,13 @@ class NotifyConfigurationTypeTypeDef(TypedDict):
     NoActionEmail: NotRequired[NotifyEmailTypeTypeDef]
     MfaEmail: NotRequired[NotifyEmailTypeTypeDef]
 
+class RestorationTypeTypeDef(TypedDict):
+    RestoreId: NotRequired[str]
+    RestoreStatus: NotRequired[RestoreStatusTypeType]
+    RestoreTimestamp: NotRequired[datetime]
+    TriggerTimestamp: NotRequired[datetime]
+    RestorePreview: NotRequired[list[RestorePreviewTypeTypeDef]]
+
 RiskExceptionConfigurationTypeUnionTypeDef = Union[
     RiskExceptionConfigurationTypeTypeDef, RiskExceptionConfigurationTypeOutputTypeDef
 ]
@@ -1914,6 +2236,18 @@ SchemaAttributeTypeTypeDef = TypedDict(
         "StringAttributeConstraints": NotRequired[StringAttributeConstraintsTypeTypeDef],
     },
 )
+
+class SessionDescriptionTypeTypeDef(TypedDict):
+    SessionId: NotRequired[str]
+    SessionType: NotRequired[SessionTypeTypeType]
+    ClientId: NotRequired[str]
+    CreateDate: NotRequired[datetime]
+    LastActiveDate: NotRequired[datetime]
+    DeviceType: NotRequired[str]
+    LastIPAddress: NotRequired[str]
+    LastLocation: NotRequired[SessionLocationTypeTypeDef]
+    OriginSessionId: NotRequired[str]
+    IsCurrentSession: NotRequired[bool]
 
 class UserPoolPolicyTypeOutputTypeDef(TypedDict):
     PasswordPolicy: NotRequired[PasswordPolicyTypeTypeDef]
@@ -2153,9 +2487,35 @@ class AccountTakeoverRiskConfigurationTypeTypeDef(TypedDict):
     Actions: AccountTakeoverActionsTypeTypeDef
     NotifyConfiguration: NotRequired[NotifyConfigurationTypeTypeDef]
 
+class CancelPointInTimeRecoveryResponseTypeDef(TypedDict):
+    Restoration: RestorationTypeTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class DescribePointInTimeRecoveryResponseTypeDef(TypedDict):
+    Restoration: RestorationTypeTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class InitiatePointInTimeRecoveryResponseTypeDef(TypedDict):
+    Restoration: RestorationTypeTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class StartPointInTimeRecoveryResponseTypeDef(TypedDict):
+    Restoration: RestorationTypeTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
 class AddCustomAttributesRequestTypeDef(TypedDict):
     UserPoolId: str
     CustomAttributes: Sequence[SchemaAttributeTypeTypeDef]
+
+class AdminListUserSessionsResponseTypeDef(TypedDict):
+    Sessions: list[SessionDescriptionTypeTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
+
+class ListUserSessionsResponseTypeDef(TypedDict):
+    Sessions: list[SessionDescriptionTypeTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
 
 class UserPoolTypeTypeDef(TypedDict):
     Id: NotRequired[str]
@@ -2188,6 +2548,7 @@ class UserPoolTypeTypeDef(TypedDict):
     CustomDomain: NotRequired[str]
     AdminCreateUserConfig: NotRequired[AdminCreateUserConfigTypeTypeDef]
     UserPoolAddOns: NotRequired[UserPoolAddOnsTypeTypeDef]
+    DcrConfiguration: NotRequired[DcrConfigurationTypeOutputTypeDef]
     UsernameConfiguration: NotRequired[UsernameConfigurationTypeTypeDef]
     Arn: NotRequired[str]
     AccountRecoverySetting: NotRequired[AccountRecoverySettingTypeOutputTypeDef]
@@ -2302,6 +2663,7 @@ class CreateUserPoolRequestTypeDef(TypedDict):
     AdminCreateUserConfig: NotRequired[AdminCreateUserConfigTypeTypeDef]
     Schema: NotRequired[Sequence[SchemaAttributeTypeTypeDef]]
     UserPoolAddOns: NotRequired[UserPoolAddOnsTypeTypeDef]
+    DcrConfiguration: NotRequired[DcrConfigurationTypeUnionTypeDef]
     UsernameConfiguration: NotRequired[UsernameConfigurationTypeTypeDef]
     AccountRecoverySetting: NotRequired[AccountRecoverySettingTypeUnionTypeDef]
     UserPoolTier: NotRequired[UserPoolTierTypeType]
@@ -2328,6 +2690,7 @@ class UpdateUserPoolRequestTypeDef(TypedDict):
     UserPoolTags: NotRequired[Mapping[str, str]]
     AdminCreateUserConfig: NotRequired[AdminCreateUserConfigTypeTypeDef]
     UserPoolAddOns: NotRequired[UserPoolAddOnsTypeTypeDef]
+    DcrConfiguration: NotRequired[DcrConfigurationTypeUnionTypeDef]
     AccountRecoverySetting: NotRequired[AccountRecoverySettingTypeUnionTypeDef]
     PoolName: NotRequired[str]
     UserPoolTier: NotRequired[UserPoolTierTypeType]

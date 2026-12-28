@@ -2137,34 +2137,40 @@ def _adopt_spilled(holder, offset, shape, dtype):
 
 class Adopter:
     """Adopts the files another process sends references to into ``files``'
-    directory, under their own names, once each (``_Unpickler``)."""
+    directory, under their own names (``_Unpickler``).
+
+    Every reference received adopts its file again: a collection deletes an
+    adopted file once nothing here references it, while its writer may still
+    append to it and send references to what it appended. Adopting again
+    links a deleted file back in; a file still here is only marked as used,
+    so a collection running now spares it, and needs its sender's file no
+    more (a worker may exit with references still unread)."""
 
     def __init__(self, files):
         self.files = files
-        self.adopted = set()
-        self.lock = threading.Lock()
 
     def __call__(self, directory, name):
         files = self.files
         path = Path(directory) / v8.segment_file(name)
-        with self.lock:
-            if name not in self.adopted and path.parent != files.directory:
-                # Only a link hands the file over: received references stay
-                # readable after the sender acknowledges and removes its
-                # directory. A copy would be filled only as bytes are read,
-                # possibly after that, so a file that cannot be linked here
-                # (another file system, or a bind mount) is refused while the
-                # message is received, before it is acknowledged.
-                try:
-                    files.store.adopt_linked(path)
-                except ValueError as error:
-                    raise RuntimeError(
-                        f"cannot receive rollout worker file {path}: {error}. "
-                        "Keep the workers' directory on the same file system "
-                        f"(and mount) as {files.directory}"
-                    ) from error
-                self.adopted.add(name)
-            return files.file(name)
+        # The reference first: it pins the file from here on, so a collection
+        # that starts once the file is adopted finds it referenced.
+        file = files.file(name)
+        if path.parent != files.directory:
+            # Only a link hands the file over: received references stay
+            # readable after the sender acknowledges and removes its
+            # directory. A copy would be filled only as bytes are read,
+            # possibly after that, so a file that cannot be linked here
+            # (another file system, or a bind mount) is refused while the
+            # message is received, before it is acknowledged.
+            try:
+                files.store.adopt_linked(path)
+            except ValueError as error:
+                raise RuntimeError(
+                    f"cannot receive rollout worker file {path}: {error}. "
+                    "Keep the workers' directory on the same file system "
+                    f"(and mount) as {files.directory}"
+                ) from error
+        return file
 
 
 class ScratchStore:

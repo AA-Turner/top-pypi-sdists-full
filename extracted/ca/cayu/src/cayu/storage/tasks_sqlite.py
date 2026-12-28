@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager, suppress
+from contextvars import ContextVar
 from datetime import datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, ClassVar, Literal, TypeVar
+from typing import TYPE_CHECKING, Any, ClassVar, Literal, NamedTuple, TypeVar
 from uuid import uuid4
 
 from cayu._resource_store_surface import model_store_surface
@@ -45,6 +47,7 @@ if TYPE_CHECKING:
         TaskGroupQuiescenceResolution,
         TaskGroupSnapshot,
     )
+    from cayu.tasks.handler_cancellation import TaskStopRequest
     from cayu.tasks.operations import TaskCreationOperation
     from cayu.tasks.restart import AbandonedTaskRestartRequest
 
@@ -101,11 +104,18 @@ from cayu.storage import _sqlite_connection as sqlite_connection
 from cayu.storage import _sqlite_records as sqlite_records
 from cayu.storage import _sqlite_support as sqlite_support
 from cayu.storage import migrations as schema
+from cayu.storage._dispatch_order_schema import DISPATCH_ORDER_REVISION, EARLIEST_DISPATCH_SQL
 from cayu.storage._phase_timing import TimedStoreLock
 from cayu.storage._sqlite_connection import _run_off_thread_with_connection_ownership
-from cayu.storage._task_first_start_schema import TASK_FIRST_START_REVISION
 from cayu.storage.targets import require_sqlite_store_allowed
 from cayu.tasks import _verified_work_policy as verified_work_support
+from cayu.tasks._active_keys import (
+    TaskKeyActive,
+    active_key_pointer,
+    active_key_row,
+    key_holder,
+    unscoped_active_key,
+)
 from cayu.tasks._cancellation import (
     _accepts_cancellation_request,
     _deferrable_root,
@@ -451,7 +461,7 @@ def _busy_concurrency_key_sql(prefix: Literal["", "busy."] = "") -> str:
     )
 
 
-_SQLITE_TASK_MIN_REQUIRED_REVISION = TASK_FIRST_START_REVISION
+_SQLITE_TASK_MIN_REQUIRED_REVISION = DISPATCH_ORDER_REVISION
 _CONTINUATION_CANDIDATE_SAVEPOINT = "cayu_continuation_candidate"
 # Statuses whose unadmitted schedule the expiry sweep settles; the wakeup
 # observation must report exactly these.
@@ -471,6 +481,35 @@ def _append_label_clauses(query: TaskQuery, clauses: list[str], params: list[obj
             "WHERE task_label.key = ? AND task_label.value = ?)"
         )
         params.extend([key, value])
+
+
+def _load_active_task(connection: sqlite3.Connection, key: str) -> Task | None:
+    row = connection.execute(
+        "SELECT event.retry_key AS event_key, event.state_json AS event_state_json, task.* "
+        "FROM cayu_task_retry_keys AS held LEFT JOIN cayu_task_retry_keys AS event "
+        "ON event.retry_key = json_extract(held.state_json, '$.event_key') "
+        "LEFT JOIN cayu_tasks AS task "
+        "ON task.id = json_extract(event.state_json, '$.latest_task_id') "
+        "WHERE held.retry_key = ?",
+        (active_key_row(key),),
+    ).fetchone()
+    if row is None:
+        return None
+    return key_holder(
+        key,
+        None
+        if row["event_key"] is None
+        else stored_task_retry_key_state(row["event_state_json"], row["event_key"]),
+        None if row["id"] is None else sqlite_records.task_from_row(row),
+    )
+
+
+class _HeartbeatAttempt(NamedTuple):
+    task_id: str
+    worker_id: str
+    claim_generation: int
+    remaining: Callable[[], float] | None = None
+    error: sqlite3.OperationalError | None = None
 
 
 @model_store_surface("tasks")
@@ -663,6 +702,9 @@ class SQLiteTaskStore(TaskStore):
             self.service_durability = RuntimeStoreDurability.READ_ONLY
 
         self.path = db_path
+        self._sqlite_poll_entry: ContextVar[str | sqlite3.OperationalError | None] = ContextVar(
+            "sqlite_poll_entry", default=None
+        )
         diagnostic_source_missing = sqlite_connection.diagnostic_sqlite_source_missing(db_path)
         self._diagnostic_source_missing = diagnostic_source_missing
         self._schema_mode = schema.SchemaMode.CREATE if diagnostic_source_missing else schema_mode
@@ -670,6 +712,9 @@ class SQLiteTaskStore(TaskStore):
         self._enable_task_admission_wakeups()
         self._ownership_clock = utc_clock(ownership_clock)
         self._lock = TimedStoreLock()
+        self._sqlite_heartbeat_budget: ContextVar[_HeartbeatAttempt | None] = ContextVar(
+            "sqlite_heartbeat_budget", default=None
+        )
         effective_db_path = Path(":memory:") if diagnostic_source_missing else db_path
         self._connection = (
             self._connect_read_only(effective_db_path)
@@ -3790,6 +3835,10 @@ class SQLiteTaskStore(TaskStore):
         refused: TaskRetryKeyState | None = None
         async with self._lock:
             with self._verified_transaction_unlocked():
+                if request._active_key is not None:
+                    active = _load_active_task(self._connection, request._active_key)
+                    if active is not None:
+                        raise TaskKeyActive(active)
                 task_id = request.task_id or str(uuid4())
                 retained = self._connection.execute(
                     "SELECT request_sha256 FROM cayu_task_creation_operations WHERE task_id = ?",
@@ -3844,6 +3893,13 @@ class SQLiteTaskStore(TaskStore):
                 if refused is None:
                     self._insert_task_unlocked(task)
                     self._record_task_transition_unlocked(None, task)
+                    if request._active_key is not None:
+                        self._connection.execute(
+                            "INSERT INTO cayu_task_retry_keys (retry_key, state_json) "
+                            "VALUES (?, ?) ON CONFLICT (retry_key) "
+                            "DO UPDATE SET state_json = excluded.state_json",
+                            (active_key_row(request._active_key), active_key_pointer(task)),
+                        )
                     if operation is not None:
                         self._connection.execute(
                             "INSERT INTO cayu_task_creation_operations (task_id, request_sha256) "
@@ -3970,6 +4026,10 @@ class SQLiteTaskStore(TaskStore):
         retry_key = await unscoped_task_retry_key(retry_key)
         async with self._lock:
             return self._load_task_retry_key_unlocked(retry_key)
+
+    async def load_active_task(self, key: str) -> Task | None:
+        key = await unscoped_active_key(key)
+        return await self._task_readers.run(lambda connection: _load_active_task(connection, key))
 
     def _record_task_transition_unlocked(
         self,
@@ -4563,6 +4623,29 @@ class SQLiteTaskStore(TaskStore):
 
             require_read(task, _access_bounds)
         return task
+
+    async def load_task_stop_request(self, task_id: str) -> TaskStopRequest | None:
+        from cayu.tasks.restart import _task_stop_request
+
+        task_id = require_clean_nonblank(task_id, "task_id")
+
+        def read(connection: sqlite3.Connection) -> TaskStopRequest | None:
+            row = connection.execute(
+                "SELECT status, status_reason, status_payload_json, error_json "
+                "FROM cayu_tasks WHERE id = ?",
+                (task_id,),
+            ).fetchone()
+            if row is None:
+                return None
+            status_payload, error = row["status_payload_json"], row["error_json"]
+            return _task_stop_request(
+                TaskStatus(row["status"]),
+                row["status_reason"],
+                None if status_payload is None else json.loads(status_payload),
+                None if error is None else json.loads(error),
+            )
+
+        return await self._task_readers.run(read)
 
     async def load_tasks(self, task_ids: Sequence[str]) -> list[Task]:
         from cayu.resource_access import current_data_bounds
@@ -5945,11 +6028,16 @@ class SQLiteTaskStore(TaskStore):
         *,
         after: tuple[datetime, str] | None = None,
         limit: int = 100,
+        query: TaskQuery | None = None,
     ) -> list[Task]:
         after, limit = prepare_interrupted_task_handoff_candidate_page(
             after=after,
             limit=limit,
         )
+        query = copy_task_query(query)
+        _ensure_claim_query_supported(query)
+        query_clauses, query_params = self._task_filter_clauses(query)
+        query_sql = "".join(f"AND {clause} " for clause in query_clauses)
         after_clause = ""
         after_params: tuple[str, ...] = ()
         if after is not None:
@@ -5968,12 +6056,14 @@ class SQLiteTaskStore(TaskStore):
                 "WHERE cayu_work_attempt_admissions.task_id = cayu_tasks.id"
                 ") "
                 f"{after_clause}"
+                f"{query_sql}"
                 "ORDER BY lease_expires_at ASC, id ASC LIMIT ?",
                 (
                     str(TaskStatus.RUNNING),
                     sqlite_records.format_datetime(self._ownership_clock()),
                     _TASK_CANCELLATION_REQUESTED_REASON,
                     *after_params,
+                    *query_params,
                     limit,
                 ),
             ).fetchall()
@@ -6009,31 +6099,36 @@ class SQLiteTaskStore(TaskStore):
         limit: int = 100,
     ) -> list[TaskInterruptedHandoffReceipt]:
         after, limit = prepare_parked_handoff_page(after=after, limit=limit)
-        async with self._lock:
-            rows = self._connection.execute(
-                "SELECT receipt.task_id, receipt.handoff_id, receipt.request_sha256, "
-                "receipt.request_json, receipt.task_json, receipt.committed_at "
-                "FROM cayu_task_interrupted_handoff_receipts AS receipt "
-                "JOIN cayu_tasks AS task ON task.id = receipt.task_id "
-                "AND task.interrupted_handoff_id = receipt.handoff_id "
-                "WHERE json_extract(receipt.request_json, '$.parked') IS NOT NULL "
-                "AND task.status = ? AND task.worker_id IS NULL "
-                "AND task.lease_expires_at IS NULL AND receipt.task_id > ? "
-                "ORDER BY receipt.task_id LIMIT ?",
-                (str(TaskStatus.RUNNING), after or "", limit),
-            ).fetchall()
-        receipts = []
-        for row in rows:
-            try:
-                receipts.append(
-                    _sqlite_interrupted_task_handoff_receipt(
-                        task_id=row["task_id"], handoff_id=row["handoff_id"], row=row
+        receipts: list[TaskInterruptedHandoffReceipt] = []
+        while True:
+            missing = limit - len(receipts)
+            async with self._lock:
+                rows = self._connection.execute(
+                    "SELECT receipt.task_id, receipt.handoff_id, receipt.request_sha256, "
+                    "receipt.request_json, receipt.task_json, receipt.committed_at "
+                    "FROM cayu_task_interrupted_handoff_receipts AS receipt "
+                    "JOIN cayu_tasks AS task ON task.id = receipt.task_id "
+                    "AND task.interrupted_handoff_id = receipt.handoff_id "
+                    "WHERE json_extract(receipt.request_json, '$.parked') IS NOT NULL "
+                    "AND task.status = ? AND task.worker_id IS NULL "
+                    "AND task.lease_expires_at IS NULL AND receipt.task_id > ? "
+                    "ORDER BY receipt.task_id LIMIT ?",
+                    (str(TaskStatus.RUNNING), after or "", missing),
+                ).fetchall()
+            for row in rows:
+                after = row["task_id"]
+                try:
+                    receipts.append(
+                        _sqlite_interrupted_task_handoff_receipt(
+                            task_id=row["task_id"], handoff_id=row["handoff_id"], row=row
+                        )
                     )
-                )
-            except TaskInterruptedHandoffConflict:
-                # A malformed receipt is left to the claim that rejects it.
-                continue
-        return receipts
+                except TaskInterruptedHandoffConflict:
+                    # A malformed receipt is left to the claim that rejects it.
+                    continue
+            # Read on past malformed rows: a short page tells the caller it was the last.
+            if len(rows) < missing or len(receipts) == limit:
+                return receipts
 
     async def claim_interrupted_task_continuation(
         self,
@@ -7262,6 +7357,22 @@ class SQLiteTaskStore(TaskStore):
             is None
         )
 
+    def _rollback_poll_unlocked(self, error: BaseException, entering: bool) -> None:
+        # Only a failed BEGIN on a clean connection proves no mutation ran.
+        # Publish that exact failure to this poll only after successful cleanup.
+        busy = None
+        if entering and type(error) is sqlite3.OperationalError:
+            code = getattr(error, "sqlite_errorcode", None)
+            if type(code) is int and code == sqlite3.SQLITE_BUSY:
+                with suppress(sqlite3.Error):
+                    if not self._connection.in_transaction:
+                        busy = error
+        self._connection.rollback()
+        if busy is not None:
+            with suppress(sqlite3.Error):
+                if not self._connection.in_transaction:
+                    self._sqlite_poll_entry.set(busy)
+
     async def claim_task(
         self,
         worker_id: str,
@@ -7294,6 +7405,7 @@ class SQLiteTaskStore(TaskStore):
                 "(concurrency_key IS NULL OR NOT EXISTS (SELECT 1 FROM cayu_tasks AS busy "
                 "WHERE busy.concurrency_key = cayu_tasks.concurrency_key "
                 "AND " + _busy_concurrency_key_sql("busy.") + "))",
+                EARLIEST_DISPATCH_SQL,
                 "(available_at IS NULL OR available_at <= ?)",
                 retry_deadline_clause,
                 "NOT EXISTS (SELECT 1 FROM cayu_local_execution_attempts AS attempt "
@@ -7311,8 +7423,13 @@ class SQLiteTaskStore(TaskStore):
             else sqlite_records.task_order_sql(TaskOrder.CREATED_AT_ASC)
         )
         async with self._lock:
+            entering = (
+                self._sqlite_poll_entry.get() == "claim_task"
+                and not self._connection.in_transaction
+            )
             try:
                 self._connection.execute("BEGIN IMMEDIATE")
+                entering = False
                 availability_now = self._clock()
                 now = self._ownership_clock()
                 lease_expires_at = now + timedelta(seconds=lease_seconds)
@@ -7475,8 +7592,8 @@ class SQLiteTaskStore(TaskStore):
                 self._record_task_transition_unlocked(prior, updated)
                 self._connection.commit()
                 return updated.model_copy(deep=True)
-            except BaseException:
-                self._connection.rollback()
+            except BaseException as error:
+                self._rollback_poll_unlocked(error, entering)
                 raise
 
     def _settle_schedule_nonexecution_unlocked(
@@ -7543,6 +7660,33 @@ class SQLiteTaskStore(TaskStore):
             if eligibility in {TaskScheduleEligibility.EXPIRED, TaskScheduleEligibility.SKIPPED}:
                 self._settle_schedule_nonexecution_unlocked(task, eligibility, now=now)
 
+    @contextmanager
+    def _heartbeat_transaction_unlocked(self, attempt: _HeartbeatAttempt) -> Iterator[None]:
+        # Only failed entry proves that no renewal ran. A failed commit can
+        # leave the connection clean even when the write took effect.
+        clean = not self._connection.in_transaction
+        entered = False
+        try:
+            with self._verified_transaction_unlocked():
+                entered = True
+                yield
+        except sqlite3.OperationalError as error:
+            code = getattr(error, "sqlite_errorcode", None)
+            if (
+                clean
+                and not entered
+                and type(error) is sqlite3.OperationalError
+                and type(code) is int
+                and code == sqlite3.SQLITE_BUSY
+            ):
+                # An unreadable connection cannot establish a safe retry.
+                with suppress(sqlite3.Error):
+                    if not self._connection.in_transaction:
+                        # A callback may raise this same object in a later transaction.
+                        # Publish only in the context of the call whose BEGIN failed.
+                        self._sqlite_heartbeat_budget.set(attempt._replace(error=error))
+            raise
+
     async def heartbeat(
         self,
         task_id: str,
@@ -7553,12 +7697,34 @@ class SQLiteTaskStore(TaskStore):
         handoff_id: str | None = None,
         extend_seconds: int = 300,
     ) -> Task:
+        attempt = self._sqlite_heartbeat_budget.get()
+        if attempt is not None and attempt.error is not None:
+            attempt = attempt._replace(error=None)
+            self._sqlite_heartbeat_budget.set(attempt)
         task_id = require_clean_nonblank(task_id, "task_id")
         worker_id = require_clean_nonblank(worker_id, "worker_id")
         claim_generation = validate_claim_generation(claim_generation)
         extend_seconds = _validate_task_positive_int(extend_seconds, "extend_seconds")
         async with self._lock:
-            with self._verified_transaction_unlocked():
+            if attempt is not None and (
+                attempt.task_id != task_id
+                or attempt.worker_id != worker_id
+                or attempt.claim_generation != claim_generation
+            ):
+                attempt = None
+            if attempt is not None and (remaining := attempt.remaining) is not None:
+                # BEGIN blocks the event loop. After waiting for the store lock,
+                # reserve the writer's full configured wait before trying again.
+                row = self._connection.execute("PRAGMA busy_timeout").fetchone()
+                wait_ms = row[0] if row is not None else None
+                if type(wait_ms) is not int or wait_ms < 0 or remaining() <= wait_ms / 1000:
+                    raise TaskClaimLost("SQLite writer wait exceeds the renewal retry budget.")
+            transaction = (
+                self._verified_transaction_unlocked()
+                if attempt is None
+                else self._heartbeat_transaction_unlocked(attempt)
+            )
+            with transaction:
                 now = self._ownership_clock()
                 renewed_lease = now + timedelta(seconds=extend_seconds)
                 task = self._require_task_unlocked(task_id)
@@ -7895,8 +8061,13 @@ class SQLiteTaskStore(TaskStore):
             ]
         )
         async with self._lock:
+            entering = (
+                self._sqlite_poll_entry.get() == "reclaim_expired"
+                and not self._connection.in_transaction
+            )
             try:
                 self._connection.execute("BEGIN IMMEDIATE")
+                entering = False
                 now = self._ownership_clock()
                 rows = self._connection.execute(
                     f"""
@@ -7942,8 +8113,8 @@ class SQLiteTaskStore(TaskStore):
                     (task.model_copy(deep=True) for task in reclaimed),
                     processed_count=len(task_ids),
                 )
-            except Exception:
-                self._connection.rollback()
+            except Exception as error:
+                self._rollback_poll_unlocked(error, entering)
                 raise
 
     async def close(self) -> None:
@@ -8419,6 +8590,9 @@ class SQLiteTaskStore(TaskStore):
     def _task_filter_clauses(self, query: TaskQuery) -> tuple[list[str], list[object]]:
         clauses: list[str] = []
         params: list[object] = []
+        if query._pass_over_ids:
+            clauses.append("id NOT IN (SELECT value FROM json_each(?))")
+            params.append(json.dumps(sorted(query._pass_over_ids)))
         if query.has_work_contract is not None:
             clauses.append(
                 "work_contract_json IS NOT NULL"

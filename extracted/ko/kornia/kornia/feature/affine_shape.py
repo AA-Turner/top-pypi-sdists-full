@@ -22,7 +22,7 @@ import torch
 from torch import nn
 
 from kornia.core.check import KORNIA_CHECK_LAF, KORNIA_CHECK_SHAPE
-from kornia.core.download import hf_url, load_state_dict_from_url
+from kornia.core.download import _checkpoint_urls, load_state_dict_from_url
 from kornia.filters.kernels import get_gaussian_kernel2d
 from kornia.filters.sobel import SpatialGradient
 
@@ -39,10 +39,11 @@ from .laf import (
 )
 
 urls: Dict[str, str | list[str]] = {}
-urls["affnet"] = [
-    hf_url("affnet", "AffNet.pth"),
+urls["affnet"] = _checkpoint_urls(
+    "affnet",
+    "AffNet.pth",
     "https://github.com/ducha-aiki/affnet/raw/master/pretrained/AffNet.pth",
-]
+)
 
 
 class PatchAffineShapeEstimator(nn.Module):
@@ -289,7 +290,9 @@ class LAFAffineShapeEstimator(nn.Module):
         )
         circular_shape = ellipse_shape.new_tensor([1.0, 0.0, 1.0])
         safe_ellipse_shape = torch.where(bad_shape[..., None], circular_shape, ellipse_shape)
-        ellipses = torch.cat([laf.view(-1, 2, 3)[..., 2].unsqueeze(1), safe_ellipse_shape], dim=2).view(B, N, 5)
+        # A feature slice can leave gaps between image batches. Reshape only the centers, copying them when needed.
+        centers = laf[..., 2].reshape(B * N, 1, 2)
+        ellipses = torch.cat([centers, safe_ellipse_shape], dim=2).view(B, N, 5)
         laf_out = _compose_with_frame(ellipse_to_laf(ellipses), frame)
         bad = bad_shape.view(B, N) | ~laf_is_valid(laf_out)
         return _finalize_laf(laf_out, laf, self.preserve_orientation, bad)
@@ -353,7 +356,10 @@ class LAFAffNetShapeEstimator(nn.Module):
         # use torch.hub to load pretrained model
         if pretrained:
             pretrained_dict = load_state_dict_from_url(urls["affnet"], map_location=torch.device("cpu"))
-            self.load_state_dict(pretrained_dict["state_dict"], strict=False)
+            if "state_dict" in pretrained_dict:
+                self.load_state_dict(pretrained_dict["state_dict"], strict=False)
+            else:
+                self.load_state_dict(pretrained_dict)
             self.eval()
         self.preserve_orientation = preserve_orientation
 

@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: fastdownload
-Version: 0.0.11
+Version: 0.0.12
 Summary: A general purpose data downloading library.
 Author-email: Jeremy Howard <info@fast.ai>
 License-Expression: Apache-2.0
@@ -16,7 +16,7 @@ Requires-Python: >=3.11
 Description-Content-Type: text/markdown
 License-File: LICENSE
 Requires-Dist: fastprogress
-Requires-Dist: fastcore>=2.3.43
+Requires-Dist: fastcore>=2.3.45
 Dynamic: license-file
 
 # fastdownload

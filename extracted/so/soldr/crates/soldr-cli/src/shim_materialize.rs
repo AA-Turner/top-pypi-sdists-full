@@ -6,23 +6,25 @@
 //! argv[0] name, falling back to byte-for-byte copies when hardlinks are
 //! unavailable.
 
-use crate::core::SoldrError;
+use crate::core::{LinkMode, SoldrError};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
-use std::time::UNIX_EPOCH;
 
-pub(crate) const LINK_MODE_HARDLINK: &str = "hardlink";
-pub(crate) const LINK_MODE_COPY: &str = "copy";
+pub(crate) const LINK_MODE_HARDLINK: LinkMode = LinkMode::Hardlink;
+pub(crate) const LINK_MODE_COPY: LinkMode = LinkMode::Copy;
 /// A copy-on-write clone (FICLONE, clonefile): its own inode and no second
 /// copy of the data on disk, for source and target on one filesystem but not
 /// one mount (a bind mount, an overlay), where a hardlink fails with EXDEV.
-pub(crate) const LINK_MODE_REFLINK: &str = "reflink";
-pub(crate) const LINK_MODE_HARDLINK_OR_COPY: &str = "hardlink-or-copy";
+pub(crate) const LINK_MODE_REFLINK: LinkMode = LinkMode::Reflink;
+pub(crate) const LINK_MODE_HARDLINK_OR_COPY: LinkMode = LinkMode::HardlinkOrCopy;
 /// Reported for position-dependent sources (#1908), which get a
 /// `#!/bin/sh` trampoline rather than a hardlink. Distinct from the others
 /// so the slower path is visible in diagnostics instead of silently
 /// masquerading as a hardlink.
-pub(crate) const LINK_MODE_TRAMPOLINE: &str = "trampoline";
+pub(crate) const LINK_MODE_TRAMPOLINE: LinkMode = LinkMode::Trampoline;
+/// A multicall shim that cannot be hard linked or reflinked. The kernel
+/// follows it and keeps the shim's own path as argv[0].
+pub(crate) const LINK_MODE_SYMLINK: LinkMode = LinkMode::Symlink;
 const MATERIALIZATION_MEMO_VERSION: u32 = 1;
 
 /// Stable file identity for the materialization memo. Owned by the
@@ -42,7 +44,7 @@ struct MaterializationMemo {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct MaterializeResult {
     pub created: bool,
-    pub link_mode: &'static str,
+    pub link_mode: LinkMode,
 }
 
 /// Resolve the source `soldr` binary that should be used for installed
@@ -150,6 +152,68 @@ fn materialize_trampoline(source: &Path, target: &Path) -> Result<MaterializeRes
     })
 }
 
+fn host_os() -> crate::platform::host::facts::HostOs {
+    crate::platform::host::facts::os()
+}
+
+/// True when `source` only runs from its own directory (#1908, #3403).
+fn is_position_dependent(source: &Path) -> bool {
+    soldr_core::self_relocate::exe_depends_on_bundled_wheel_libs(source)
+        || has_loader_path_reference(source)
+}
+
+/// True when `target` is a symlink to `source` and `source` still exists.
+fn links_to(target: &Path, source: &Path) -> bool {
+    source.is_file() && std::fs::read_link(target).is_ok_and(|link| link == source)
+}
+
+/// Point the shim `target` at `source` without a shell in between (soldr#5287):
+/// `dash` drops environment names such as `CARGO_BIN_EXE_my-bin`.
+///
+/// A link to a moved or deleted binary does not match and is replaced.
+fn materialize_symlink(
+    ops: &dyn LinkOps,
+    source: &Path,
+    target: &Path,
+) -> Result<MaterializeResult, SoldrError> {
+    let result = |created| MaterializeResult {
+        created,
+        link_mode: LINK_MODE_SYMLINK,
+    };
+    if links_to(target, source) {
+        return Ok(result(false));
+    }
+    let link = source
+        .to_str()
+        .filter(|_| source.is_file())
+        .ok_or_else(|| SoldrError::Other(format!("cannot link a shim to {}", source.display())))?;
+    if let Some(parent) = target.parent() {
+        std::fs::create_dir_all(parent).map_err(SoldrError::Io)?;
+    }
+    let tmp = tmp_path_for(target);
+    let _ = std::fs::remove_file(&tmp);
+    ops.symlink(link, &tmp).map_err(SoldrError::Io)?;
+    std::fs::rename(&tmp, target).map_err(SoldrError::Io)?;
+    Ok(result(true))
+}
+
+/// The last two steps for a shim that cannot be hard linked or reflinked: a
+/// symlink, or where the filesystem has none (exFAT, some SMB mounts) a copy
+/// at `tmp` for the caller to publish.
+fn symlink_or_copy(
+    ops: &dyn LinkOps,
+    source: &Path,
+    tmp: &Path,
+    target: &Path,
+) -> Result<Option<MaterializeResult>, SoldrError> {
+    let _ = std::fs::remove_file(tmp);
+    if let Ok(linked) = materialize_symlink(ops, source, target) {
+        return Ok(Some(linked));
+    }
+    ops.copy(source, tmp).map_err(SoldrError::Io)?;
+    Ok(None)
+}
+
 /// True when `target` is already an up-to-date POSIX trampoline pointing at
 /// `source`. Checks byte length before reading so a large hardlinked binary
 /// is rejected with one `stat` call.
@@ -173,8 +237,15 @@ pub(crate) fn trampoline_matches(target: &Path, source: &Path) -> bool {
 /// as a matching executable (hardlink/reflink/copy) or — on Unix — as a
 /// matching `#!/bin/sh` trampoline.
 pub(crate) fn shim_matches(target: &Path, source: &Path) -> Result<bool, SoldrError> {
-    if crate::platform::host::facts::os() != crate::platform::host::facts::HostOs::Windows
-        && trampoline_matches(target, source)
+    let resolved = std::fs::canonicalize(source).ok();
+    let real = resolved.as_deref().unwrap_or(source);
+    if links_to(target, real) {
+        return Ok(true);
+    }
+    // A script shim is only current where `materialize_symlink` cannot serve.
+    if host_os() == crate::platform::host::facts::HostOs::MacOs
+        && is_position_dependent(real)
+        && trampoline_matches(target, real)
     {
         return Ok(true);
     }
@@ -188,6 +259,9 @@ pub(crate) trait LinkOps {
     fn hard_link(&self, source: &Path, tmp: &Path) -> std::io::Result<()>;
     fn reflink(&self, source: &Path, tmp: &Path) -> std::io::Result<()>;
     fn copy(&self, source: &Path, tmp: &Path) -> std::io::Result<()>;
+    fn symlink(&self, source: &str, link: &Path) -> std::io::Result<()> {
+        crate::platform::fs::links::create(source, link, false)
+    }
 }
 
 pub(crate) struct StdLinkOps;
@@ -210,7 +284,7 @@ pub(crate) fn place_file(
     ops: &dyn LinkOps,
     source: &Path,
     tmp: &Path,
-) -> Result<&'static str, SoldrError> {
+) -> Result<LinkMode, SoldrError> {
     if let Some(mode) = place_file_zero_copy(ops, source, tmp) {
         return Ok(mode);
     }
@@ -221,7 +295,7 @@ pub(crate) fn place_file(
 
 /// Zero-copy placement only: hardlink first, then reflink, returning `None`
 /// when both fail (e.g. `EXDEV` across filesystems/mounts).
-fn place_file_zero_copy(ops: &dyn LinkOps, source: &Path, tmp: &Path) -> Option<&'static str> {
+fn place_file_zero_copy(ops: &dyn LinkOps, source: &Path, tmp: &Path) -> Option<LinkMode> {
     if ops.hard_link(source, tmp).is_ok() {
         return Some(LINK_MODE_HARDLINK);
     }
@@ -231,10 +305,12 @@ fn place_file_zero_copy(ops: &dyn LinkOps, source: &Path, tmp: &Path) -> Option<
     None
 }
 
-/// Install `target` as a hardlink to `source`, falling back to a reflink, then a copy.
-/// Returns `created=false` when the existing target already has identical
-/// bytes.
-pub(crate) fn materialize_executable(
+/// Install a standalone executable binary at `target` from `source`
+/// (hardlink, then reflink, then byte copy; a script only for a loader-path
+/// binary, which cannot be relocated), unlike
+/// [`materialize_multicall_shim`], soldr#5123, soldr#5135).
+/// Returns `created=false` when the existing target already has identical bytes.
+pub(crate) fn install_standalone_binary(
     source: &Path,
     target: &Path,
 ) -> Result<MaterializeResult, SoldrError> {
@@ -244,9 +320,9 @@ pub(crate) fn materialize_executable(
 /// Install a multicall `soldr` shim at `target` pointing to `source`.
 ///
 /// Prefers hardlink then reflink for zero startup overhead. On Unix, when both
-/// zero-copy links fail (for example `EXDEV` between `$RUNNER_TEMP` and an
-/// overlayfs cache), writes a ~100-byte POSIX `#!/bin/sh` trampoline instead
-/// of byte-copying the multi-hundred-MiB `soldr` binary (soldr#5123).
+/// fail (for example `EXDEV` between `$RUNNER_TEMP` and an overlayfs cache),
+/// writes a symlink instead of byte-copying the multi-hundred-MiB `soldr`
+/// binary (soldr#5123). Never a shell script (soldr#5287).
 pub(crate) fn materialize_multicall_shim(
     source: &Path,
     target: &Path,
@@ -267,7 +343,7 @@ fn materialize_executable_inner(
     ops: &dyn LinkOps,
     source: &Path,
     target: &Path,
-    trampoline_on_cross_mount: bool,
+    multicall: bool,
 ) -> Result<MaterializeResult, SoldrError> {
     // A symlinked source must be resolved first: `uv tool install` puts
     // `~/.local/bin/soldr` on PATH as a symlink, and on macOS `current_exe()`
@@ -287,16 +363,23 @@ fn materialize_executable_inner(
     // could look right and then break. An opt-in guard makes every new
     // writer a fresh chance to reintroduce the bug; this makes the safe
     // behaviour the default; the verdict is memoized per image content.
-    if has_loader_path_reference(source) {
-        return materialize_trampoline(source, target);
+    let multicall_link = multicall && host_os() != crate::platform::host::facts::HostOs::Windows;
+    let position_dependent = if multicall_link {
+        is_position_dependent(source)
+    } else {
+        has_loader_path_reference(source)
+    };
+    if position_dependent {
+        // Linux resolves `$ORIGIN` from the real file, so a link works. macOS
+        // keeps the script: its `/bin/sh` is bash, which passes every name on.
+        return if multicall_link && host_os() == crate::platform::host::facts::HostOs::Linux {
+            materialize_symlink(ops, source, target)
+        } else {
+            materialize_trampoline(source, target)
+        };
     }
-    let can_trampoline = trampoline_on_cross_mount
-        && crate::platform::host::facts::os() != crate::platform::host::facts::HostOs::Windows;
-    if can_trampoline && trampoline_matches(target, source) {
-        return Ok(MaterializeResult {
-            created: false,
-            link_mode: LINK_MODE_TRAMPOLINE,
-        });
+    if multicall_link && links_to(target, source) {
+        return materialize_symlink(ops, source, target);
     }
     // Regression for #1831: these shims are large copies on installations
     // where the Soldr binary and cache live on different volumes. Rehashing
@@ -331,12 +414,13 @@ fn materialize_executable_inner(
 
     let tmp = tmp_path_for(target);
     let _ = std::fs::remove_file(&tmp);
-    let link_mode = if can_trampoline {
-        if let Some(mode) = place_file_zero_copy(ops, source, &tmp) {
-            mode
-        } else {
-            let _ = std::fs::remove_file(&tmp);
-            return materialize_trampoline(source, target);
+    let link_mode = if multicall_link {
+        match place_file_zero_copy(ops, source, &tmp) {
+            Some(mode) => mode,
+            None => match symlink_or_copy(ops, source, &tmp, target)? {
+                Some(linked) => return Ok(linked),
+                None => LINK_MODE_COPY,
+            },
         }
     } else {
         place_file(ops, source, &tmp)?
@@ -650,6 +734,15 @@ fn blake3_file(path: &Path) -> Result<[u8; 32], SoldrError> {
     zccache::hash::hash_file(path)
         .map(|hash| *hash.as_bytes())
         .map_err(SoldrError::Io)
+}
+
+/// Alias for [`install_standalone_binary`] kept for existing test callers.
+#[cfg(test)]
+pub(crate) fn materialize_executable(
+    source: &Path,
+    target: &Path,
+) -> Result<MaterializeResult, SoldrError> {
+    install_standalone_binary(source, target)
 }
 
 #[cfg(test)]

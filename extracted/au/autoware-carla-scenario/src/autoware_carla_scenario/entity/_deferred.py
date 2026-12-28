@@ -26,6 +26,10 @@ class Deferrable:
     #: Its box's ``(length, width)`` (m) while pending, read before the clock
     #: started (:func:`~.fit.blueprint_sizes`); ``None`` unknown.
     deferred_size: Optional[tuple[float, float]] = None
+    #: Where its box's centre is off its origin, ``(x, y)`` (m, its own
+    #: frame: ``bounding_box.location``), read with :attr:`deferred_size`
+    #: (:func:`~.fit.blueprint_centres`); ``None`` unknown.
+    deferred_centre: Optional[tuple[float, float]] = None
 
     @property
     def pending(self) -> bool:
@@ -52,7 +56,10 @@ class Deferrable:
             read before the clock starts (:func:`~.fit.blueprint_sizes`).
 
         Raises:
-            ValueError: If the world has no blueprint of its kind.
+            ValueError: If the world has no blueprint of its kind, or not
+                the one it names -- what its ``spawn`` would raise, raised
+                now so that it is refused at setup, as a visible one is,
+                and not when it is brought in mid-run (#4297).
         """
         self.destroy()
         blueprint = self._choose_blueprint(world)

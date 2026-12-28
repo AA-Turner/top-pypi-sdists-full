@@ -213,6 +213,7 @@ struct RingPtrs {
     const int8_t* q = nullptr;
     const float* s = nullptr;
     const int32_t* tag = nullptr;
+    int32_t* mass = nullptr;
     bool on = false;
 };
 
@@ -242,15 +243,17 @@ inline RingPtrs ring_ptrs(const TqDecodeMeta& m, const c10::optional<torch::Tens
                 "ring_s must be (2, rows, num_kv_heads) float32");
     const int64_t want_tag = ring_w < 0 ? (rows + m.ring_map + (m.ring_map >> 5))
                                         : (rows + m.ring_map);
+    const bool has_mass = ring_w < 0 && rt.numel() > want_tag + 4;
     TORCH_CHECK(rt.scalar_type() == torch::kInt32 && rt.is_contiguous()
-                    && rt.numel() == want_tag,
+                    && (rt.numel() == want_tag || has_mass),
                 "ring_tag must be int32: one entry per ring row, chunk map"
-                " (plus kept bitmap when ring_w == -1)");
+                " (plus kept bitmap and optional mass tail when ring_w == -1)");
     TORCH_CHECK((ring_w >= 1 || ring_w == -1) && ring_entries > 0,
                 "s8 ring: w >= 1 (or -1 for arbitrary-position), entries > 0");
     r.q = rq.data_ptr<int8_t>();
     r.s = rs.data_ptr<float>();
     r.tag = rt.data_ptr<int32_t>();
+    r.mass = has_mass ? (rt.data_ptr<int32_t>() + want_tag) : nullptr;
     return r;
 }
 
@@ -512,7 +515,7 @@ inline bool split_reduce(const Variant& v, const torch::Tensor& partial_o,
                          Sink attn_sink, float* lse_ptr, int lse_stride_n,
                          cudaStream_t stream, const void* plan_seq = nullptr,
                          const TqHostRotGate* rg = nullptr, const void* gate_only = nullptr,
-                         int gate_stride = 0)
+                         int gate_stride = 0, int32_t* ring_mass = nullptr)
 {
     const TqDecodeMeta& m = v.m;
     const int rows = batch_size * num_qo_heads;
@@ -535,7 +538,7 @@ inline bool split_reduce(const Variant& v, const torch::Tensor& partial_o,
         const int rot_smem_bytes = (2 * kRotWarps + kRotWarps * 32 * (m.head_dim / 32)) * (int)sizeof(float);
         launch(v, kTqReduceSplitRot, dim3(rows), dim3(32, kRotWarps), rot_smem_bytes, stream, po, pl,
                out_ptr, num_splits, num_qo_heads, po_s0, po_s1, po_s2, pl_s0, pl_s1, pl_s2, out_stride_n,
-               out_stride_h, attn_sink, lse_ptr, lse_stride_n, plan_seq, *rg);
+               out_stride_h, attn_sink, lse_ptr, lse_stride_n, plan_seq, *rg, ring_mass);
         return true;
     }
     if (num_splits <= m.warp_reduce_max_splits) {
@@ -545,7 +548,7 @@ inline bool split_reduce(const Variant& v, const torch::Tensor& partial_o,
         launch(v, reduce_role(v, nchunk == 1 ? kTqReduceWarp : kTqReduceWarpChunked, lse_ptr),
                    grid, block, 0, stream, po, pl, out_ptr, num_splits, num_qo_heads, nchunk,
                    warps, po_s0, po_s1, po_s2, pl_s0, pl_s1, pl_s2, out_stride_n, out_stride_h,
-                   attn_sink, lse_ptr, lse_stride_n, plan_seq, gate_only, gate_stride);
+                   attn_sink, lse_ptr, lse_stride_n, plan_seq, gate_only, gate_stride, ring_mass);
         return gate_only != nullptr;
     }
     // Multi-warp reduce launch: 8 warps per block, block (32, 8).
@@ -557,7 +560,7 @@ inline bool split_reduce(const Variant& v, const torch::Tensor& partial_o,
                dim3(rows * nchunk), dim3(32, kRedWarps), red_smem_bytes, stream, po, pl, out_ptr,
                num_splits, num_qo_heads, po_s0, po_s1, po_s2, pl_s0, pl_s1, pl_s2, out_stride_n,
                out_stride_h, attn_sink, lse_ptr, lse_stride_n, (float*)nullptr, (float*)nullptr, 0,
-               0, 0, 0, 0, 0, 0, plan_seq, gate_only, gate_stride);
+               0, 0, 0, 0, 0, 0, plan_seq, gate_only, gate_stride, ring_mass);
     return gate_only != nullptr;
 }
 
@@ -569,7 +572,8 @@ inline void group_reduce(const Variant& v, const torch::Tensor& partial_o,
                          const torch::Tensor& partial_lse, void* out_ptr, int out_stride_n,
                          int out_stride_h, int batch_size, int num_qo_heads, int num_splits,
                          int groups, Sink attn_sink, float* lse_ptr, int lse_stride_n,
-                         cudaStream_t stream, const void* gate_only = nullptr, int gate_stride = 0)
+                         cudaStream_t stream, const void* gate_only = nullptr, int gate_stride = 0,
+                         int32_t* ring_mass = nullptr)
 {
     const TqDecodeMeta& m = v.m;
     constexpr int kRedWarps = 8;
@@ -586,7 +590,8 @@ inline void group_reduce(const Variant& v, const torch::Tensor& partial_o,
            0, 0, Sink{nullptr, 0}, (float*)nullptr, 0, group_o.data_ptr<float>(),
            group_lse.data_ptr<float>(), (int)group_o.stride(0), (int)group_o.stride(1),
            (int)group_o.stride(2), (int)group_lse.stride(0), (int)group_lse.stride(1),
-           (int)group_lse.stride(2), groups, (const void*)nullptr, (const void*)nullptr, 0);
+           (int)group_lse.stride(2), groups, (const void*)nullptr, (const void*)nullptr, 0,
+           (int32_t*)nullptr);
 
     const int red_smem_bytes =
         (2 * kRedWarps + kRedWarps * 32 * (m.head_dim / 32 / m.reduce_nchunk)) * (int)sizeof(float);
@@ -598,7 +603,7 @@ inline void group_reduce(const Variant& v, const torch::Tensor& partial_o,
            (int)group_o.stride(2), (int)group_lse.stride(0), (int)group_lse.stride(1),
            (int)group_lse.stride(2), out_stride_n, out_stride_h, attn_sink, lse_ptr, lse_stride_n,
            (float*)nullptr, (float*)nullptr, 0, 0, 0, 0, 0, 0, 0, (const void*)nullptr,
-           gate_only, gate_stride);
+           gate_only, gate_stride, ring_mass);
 }
 
 inline const float* q_prescale_ptr(const c10::optional<torch::Tensor>& q_prescale_opt,
@@ -835,6 +840,7 @@ inline torch::Tensor decode_codec(
         /* ring_q = */ ring.q,
         /* ring_s = */ ring.s,
         /* ring_tag = */ ring.tag,
+        /* ring_mass = */ ring.mass,
         /* ring_w = */ ring.on ? ring_w : 0,
         /* ring_entries = */ ring.on ? ring_entries : 1,
     };
@@ -862,8 +868,8 @@ inline torch::Tensor decode_codec(
     // One split: the attend CTA writes the output (and LSE) itself and no
     // reduce is launched (same bits). A planned one-split launch merges its
     // chunks in the attend kernel; with more splits the planned reduce does.
-    const bool single_final = !planned && m.c_single_final && num_splits == 1;
-    const bool plan_merge_here = planned && num_splits == 1 && !rgargs.gate_only;
+    const bool single_final = !planned && m.c_single_final && num_splits == 1 && ring.mass == nullptr;
+    const bool plan_merge_here = planned && num_splits == 1 && !rgargs.gate_only && ring.mass == nullptr;
     const int32_t* plan_ptr = planned ? plan_opt.value().data_ptr<int32_t>() : nullptr;
 
     if (m.headpack) {
@@ -939,15 +945,16 @@ inline torch::Tensor decode_codec(
         g_epilogue_fused = split_reduce(v, partial_o, partial_lse, red_out.data_ptr(),
                      (int)red_out.stride(0), (int)red_out.stride(1), batch_size, num_qo_heads,
                      num_splits, sink, lse_ptr, lse_stride_n, stream, plan_ptr + 4 * plan_items,
-                     rgp);
+                     rgp, nullptr, 0, ring.mass);
     } else if (groups <= 1) {
         g_epilogue_fused = split_reduce(v, partial_o, partial_lse, red_out.data_ptr(),
                      (int)red_out.stride(0), (int)red_out.stride(1), batch_size, num_qo_heads,
-                     num_splits, sink, lse_ptr, lse_stride_n, stream, nullptr, rgp);
+                     num_splits, sink, lse_ptr, lse_stride_n, stream, nullptr, rgp, nullptr, 0,
+                     ring.mass);
     } else {
         group_reduce(v, partial_o, partial_lse, red_out.data_ptr(), (int)red_out.stride(0),
                      (int)red_out.stride(1), batch_size, num_qo_heads, num_splits, groups, sink,
-                     lse_ptr, lse_stride_n, stream);
+                     lse_ptr, lse_stride_n, stream, nullptr, 0, ring.mass);
     }
 
     if (oscar_out_ptr != nullptr) {
@@ -1314,7 +1321,7 @@ inline torch::Tensor decode_mtp_codec(
     TqHostCodecTensors lt = {
         k_centroids.data_ptr<float>(), v_centroids.data_ptr<float>(), k_packed_off, k_norm_off,
         v_packed_off, v_norm_off, k_packed_dim, v_packed_dim, norm_pull, vec_dequant, ring.q,
-        ring.s, ring.tag, ring.on ? ring_w : 0, ring.on ? ring_entries : 1,
+        ring.s, ring.tag, ring.mass, ring.on ? ring_w : 0, ring.on ? ring_entries : 1,
     };
 
     torch::Tensor q_in = q;
@@ -1575,7 +1582,7 @@ inline void block_reduce(const Variant& v, const torch::Tensor& po, const torch:
            (int)po.stride(0), (int)po.stride(1), (int)po.stride(2), (int)pl.stride(0),
            (int)pl.stride(1), (int)pl.stride(2), out_stride_n, out_stride_h, sink, lse_ptr,
            lse_stride_n, (float*)nullptr, (float*)nullptr, 0, 0, 0, 0, 0, 0, 0,
-           (const void*)nullptr, (const void*)nullptr, 0);
+           (const void*)nullptr, (const void*)nullptr, 0, (int32_t*)nullptr);
 }
 
 // The single-token attend of a shared-latent build (role kTqAttendMla or

@@ -681,8 +681,7 @@ def read_in_chat(store, tid, sid, *, direct=False):
             steps = steps[:-1]
         if not flow.only_reads(steps): return None
         if direct:
-            if (not src.get('Active') or ask_of(cfg) or trigger_of(task) == 'mail'
-                    or not yolo.on(store, tid) or gate.theirs(store, tid)): return None
+            if not src.get('Active') or not yolo.on(store, tid): return None
             line = gate._his_last(store, tid)
             if not line: return None
             sources = [s for s in cfg['flow'] if s['kind'] == 'source']
@@ -1001,10 +1000,11 @@ def resume_owed(store) -> None:
     for r in store._rows('SELECT Name FROM setting WHERE Name LIKE ? AND Value<>?', (OWED + '%', '')): _spawn(lambda t=int(r['Name'][len(OWED):]): start_owed(store, t))
 
 
-def settle_run(store, tid: int, said: str) -> None:
+def settle_run(store, tid: int, said: str, failed: bool = False) -> None:
     """A run an agent worked was recorded as it was HANDED OVER, so one that did nothing read as fine and nobody was told (his live routine, 2026-12-24;
     "any real issues then alert user"). As its turn ends a model reads whether its job was done, and the run's own record says so: a failed one
-    is the bell's (problems.collect), and a later turn that does the job clears it. One that did it closes its task (close_run). It starts no turn."""
+    is the bell's (problems.collect), and a later turn that does the job clears it. One that did it closes its task (close_run). It starts no turn.
+    `failed`: the turn itself failed, for the reason `said` - a fact, no model asked."""
     from . import reports
     from .llm import ask_json, build_llm
     from .terminal import fence
@@ -1012,14 +1012,16 @@ def settle_run(store, tid: int, said: str) -> None:
         src = source_of(store, store.get_task(tid) or {})
         run = (store.report_runs(src['SourceId'], 1) or [None])[0] if src else None
         if not run or run.get('taskId') not in (None, tid): return
+        # A raised start recorded no handoff. Older handoffs have a subject but no task id.
+        if run['failed'] and not run.get('taskId') and not run.get('subject'): return
         cfg = cfg_of(src)
         handoff = (run['type'] == 'flow' and isinstance(cfg.get('show_result'), bool) and run['steps']
                    and run['steps'][-1].get('kind') == 'agent' and run['steps'][-1].get('status') == 'ok')
         if not handoff and (run['type'] != 'agent' or run['steps']): return
         # ...his own talk on the task after a run that went well is no run of it
         if not run['failed'] and his_words(store, tid, run['at']): return
-        if not (b := build_llm(store, job='judge')): return
-        v = ask_json(b, NOT_DONE, f"GOAL: {fence(str(cfg.get('goal') or cfg.get('title') or ''))}\nDONE WHEN: {fence(str(cfg.get('done_when') or ''))}\nINSTRUCTIONS: {fence(str(cfg.get('prompt') or '')[:4000])}\nWHAT IT SAID: {fence(str(said or '')[:4000])}",
+        if not failed and not (b := build_llm(store, job='judge')): return
+        v = {'done': False, 'why': said} if failed else ask_json(b, NOT_DONE, f"GOAL: {fence(str(cfg.get('goal') or cfg.get('title') or ''))}\nDONE WHEN: {fence(str(cfg.get('done_when') or ''))}\nINSTRUCTIONS: {fence(str(cfg.get('prompt') or '')[:4000])}\nWHAT IT SAID: {fence(str(said or '')[:4000])}",
                      want={'type': 'object', 'properties': {'done': {'type': 'boolean'}, 'why': {'type': 'string'}, 'show': {'type': 'boolean'}}, 'required': ['done', 'why', 'show']}, need=('done',)).data
         if not isinstance(v, dict) or not isinstance(v.get('done'), bool): return
         failed, why = not v['done'], None if v['done'] else ' '.join(str(v.get('why') or said or '').split())[:600]
@@ -1075,20 +1077,12 @@ def _run(store, src, actor, trigger, context, mail) -> dict:
     text = flow.header(defn, flow.steps_of(cfg_of(src)), trigger, when) if steps else brief(defn, trigger, when, {**(context or {}), **({'mail': mail} if mail else {})} or None)
     # a browser job's run task asks for a browser the way the walk that taught it did: the tag is what
     # general.py reads to launch one, bound to this session and restored from the owner's profile
-    tags = ','.join(x for x in (browserview.WANTS if kind == 'general' and defn.get('browser') else '', f'{TRIGGER_TAG}{trigger}') if x)
+    tags = ','.join(x for x in (browserview.WANTS if kind == 'general' and defn.get('browser') else '', f"{TRIGGER_TAG}{'mail' if mail else trigger}") if x)      # ...a run a mail started asks (yolo.on)
     # ...A ROUTINE'S RUNS REPLACE EACH OTHER (the owner, 2026-11-29: "we should not have duplicates ... by default routines should overwrite each
     # other"): with `replace_runs` on - its default - a run is the next turn of the routine's one task (home), titled by the routine alone
-    # Scheduled and manual runs inherit the routine approval, including linked skill work.
-    from . import yolo
-    from_mail = trigger == 'mail' or bool(mail)
-    asks_no = not from_mail and not ask_of(cfg_of(src))
     if (home := home_of(store, defn['source_id']) if replaces(cfg_of(src)) else None):
         tid = home['TaskId']
         land(store, home, trigger); anew(store, tid)
-        # ...but his own off stands, and a run a mail started always asks first
-        his = (store._one("SELECT Action FROM audit WHERE EntityType='task' AND EntityId=? AND Action IN ('yolo_on','yolo_off') AND Actor<>'workflow' "
-                          "ORDER BY Id DESC LIMIT 1", (tid,)) or {}).get('Action')
-        if yolo.on(store, tid) != (want := not from_mail and (his == 'yolo_on' or asks_no and his != 'yolo_off')): yolo.turn(store, tid, want, 'workflow')
         store.update_task(tid, {'Title': defn['title'], 'Summary': text, 'Kind': kind, 'Tags': tags}, 'workflow')
         # ...the run's own input in the chat, drawn as the first run's opener draws it (chatlog.opener, conversation.started_by)
         from .conversation import started_by
@@ -1096,8 +1090,7 @@ def _run(store, src, actor, trigger, context, mail) -> dict:
         chatlog.put(store, tid, 'arrival', f's:{tid}:{at}', {'who': by['head'], 'head': by['head'], 'channel': by['channel'], 'own': False, 'at': at, 'files': 0,
                                                             'words': by['words']}, src='started')
     else: tid = store.create_task({'Title': defn['title'] if replaces(cfg_of(src)) else f"{defn['title']} - {when}", 'Summary': text, 'Kind': kind,
-                                   'Status': 'open', 'Priority': 'normal', 'Source': 'workflow', 'SourceRef': f"workflow:{defn['source_id']}", 'Tags': tags}, actor,
-                                  yolo=asks_no)
+                                   'Status': 'open', 'Priority': 'normal', 'Source': 'workflow', 'SourceRef': f"workflow:{defn['source_id']}", 'Tags': tags}, actor)
     b = brain(store, cfg_of(src), store.get_task(tid))
     if steps:
         n = len(flow.steps_of(cfg_of(src)))

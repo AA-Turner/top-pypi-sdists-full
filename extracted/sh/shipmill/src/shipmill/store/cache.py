@@ -24,7 +24,7 @@ import os
 import sqlite3
 import time
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
@@ -36,8 +36,7 @@ from shipmill.domain.items.change import CHANGES, Change, Created, apply_change,
 from shipmill.domain.items.goal import GoalFacts, KeptDirection
 from shipmill.domain.items.item import ItemFacts
 from shipmill.domain.items.item_text import extracted
-from shipmill.domain.items.label import TEXT_WAIT, LabelName
-from shipmill.domain.items.listing import Listing, ListingRead
+from shipmill.domain.items.listing import Listing, ListingRead, RecordedWaits
 from shipmill.domain.items.source import AS_IS, Known, Unread
 from shipmill.domain.items.verdict import BaseHead, StoredVerdict, VerdictKey, VerdictStore
 from shipmill.domain.marks.codec import Malformed, Marker
@@ -66,6 +65,7 @@ from shipmill.store.codec import (
     moment,
     moved,
     older,
+    recorded,
     stamp,
 )
 from shipmill.store.connection import CacheLocked, connected
@@ -107,7 +107,9 @@ class Reads(Protocol):
     a call's refs together (#3095), each ref's facts, or `Unread` naming why GitHub couldn't
     give them"""
 
-    def listing(self, repo: str) -> Listing: ...
+    def listing(self, repo: str, recorded: Mapping[int, RecordedWaits]) -> Listing:
+        """recorded: what the cache keeps of the open issues' marks, waits the list read asks no text for"""
+        ...
 
     def items(self, refs: Sequence[ItemRef]) -> Mapping[ItemRef, ItemFacts | Unread]: ...
 
@@ -179,7 +181,7 @@ def schema_of(db: sqlite3.Connection) -> str | None:
     return None if row is None else str(row[0])
 
 
-def open_cache(folder: Path, at: dt.datetime, listed_mounts: str | None = None) -> Opened:
+def open_cache(folder: Path, at: dt.datetime, listed_mounts: str) -> Opened:
     """S-158-1, S-158-4, S-158-10, S-158-12, S-158-13: open items-v<N>.db in folder: WAL, or
     rollback-journal on a network or synced file system; a file of another schema deleted and
     created again; for writing, else read-only, else not at all, naming why"""
@@ -218,7 +220,8 @@ class Cache:
         folder: Path,
         reads: Reads,
         clock: Callable[[], dt.datetime] = now,
-        listed_mounts: str | None = None,
+        *,
+        listed_mounts: str,
         login: Callable[[], str | None] = lambda: None,
         extraction: int = EXTRACTION,
         text: TextRead = extracted,
@@ -293,6 +296,10 @@ class Cache:
     def _identity(self) -> dict[str, object]:
         """S-158-31: what this cache's reads extract facts with, as an items row records it"""
         return {"login": login_key(self._login()), "extraction": self._extraction}
+
+    def recorded(self, repo: str) -> dict[int, RecordedWaits]:
+        """The waits of repo's open issues that this cache's own rows hold and no relation does (D-242)"""
+        return {} if self._opened.db is None else recorded(self._opened.db, repo, self._identity())
 
     def _row(self, ref: ItemRef, *, own: bool = False) -> Known | None:
         """ref's row with its links, texts and marks rows, read in one transaction, so in one
@@ -516,8 +523,8 @@ class Cache:
         """S-158-37: drop the kept listing of each repo in repos, where a hand-run write moved what
         a listing holds and names no change it can follow (a label edit beside another edit, a
         write gh reported failed, a create whose URL wasn't read, a pull request named by branch);
-        and of the repo of each item in texts, a comment's item, whose entry is labelled text-wait,
-        as `follow` drops it, since its blockers are its records. Each repo gets a tombstone, as
+        and of the repo of each item in texts, a comment's item, whose entry has a blocker
+        its marks give, as `follow` drops it. Each repo gets a tombstone, as
         `forget` leaves one, so a list read begun before the write keeps no listing (S-158-36). A
         cache not open for writing drops nothing (S-158-12)"""
         if self._opened.mode is not Mode.WRITE:
@@ -531,7 +538,7 @@ class Cache:
                     continue
                 row = db.execute("SELECT answer FROM answers WHERE key = ?", (listing_key(ref.repo),)).fetchone()
                 entry = None if row is None else listing_of(str(row["answer"])).items.get(ref.number)
-                if entry is not None and TEXT_WAIT in entry.labels:
+                if entry is not None and entry.recorded:
                     dropped.add(folded)
             for folded in dropped:
                 self._listings.pop(folded, None)
@@ -569,7 +576,7 @@ class Cache:
         for change in rest:
             if facts is None:
                 break
-            facts = apply_change(facts, change, self.extract, LabelName(TEXT_WAIT))
+            facts = apply_change(facts, change, self.extract)
         return facts, read_at
 
     # -- spec 159: model.VerdictStore over the verdicts table, its columns verdict_row's alone
@@ -664,7 +671,7 @@ class Cache:
         nothing (S-158-12). S-171-45: the kept listing where a newer list read overtook this one"""
         start = self._clock()
         folded = repo.casefold()
-        listing = self._reads.listing(repo)
+        listing = self._reads.listing(repo, self.recorded(repo))
         self._listings.pop(folded, None)
         if self._keep(repo, listing, start, own=True):
             self._listings[folded] = (listing, start, listing_record(listing))
@@ -690,8 +697,8 @@ class Cache:
         moved, a pull request's whose head or check rollup moved, an open row the list no longer
         names, a closed row it names again, an open issue's whose blocker closed at or after the
         last listed_at, and a closed row no open row links to), each stale row leaving a tombstone
-        at the read's start (#3097); then, only when own, the login the list read picked text-wait
-        blockers by being this cache's own (D-210), and no tombstone of the repo is newer than started
+        at the read's start (#3097); then, only when own, the login whose rows gave the list read its
+        recorded waits being this cache's own (D-210), and no tombstone of the repo is newer than started
         (D-217: a write-through or a forget after the read began), the listing kept with its
         listed_at and the repo's old tombstones folded. S-171-45: a list read begun before the one
         last kept says nothing newer, so it changes nothing. Whether the listing was kept; a cache not
@@ -871,6 +878,7 @@ def read_listing(
     login: str | None,
     read: Callable[[], Listing],
     clock: Callable[[], dt.datetime],
+    mounts: Callable[[], str],
 ) -> ListingRead:
     """A real gate tick's list read of repo, made through the item cache at freshness 0 (S-4): one call of
     read, begun at clock's time, and what it gave kept in the cache of the gate's state folder. The tick
@@ -879,16 +887,39 @@ def read_listing(
     decide on a read it didn't make. A read that fails raises; a cache that fails is said in `unkept`"""
     began = clock()
     listing = read()
-    return ListingRead(listing, _keep_listing(folder, repo, login, listing, began))
+    return ListingRead(listing, _keep_listing(folder, repo, login, listing, began, mounts))
 
 
-def _keep_listing(folder: Path, repo: str, login: str | None, listing: Listing, started: dt.datetime) -> str | None:
+def recorded_waits(folder: Path, repo: str, login: str | None, *, dry_run: bool = False) -> dict[int, RecordedWaits]:
+    """D-242: `Cache.recorded` of the gate's state folder for a tick's list read, opened to read alone, and on a
+    dry run with no file made beside it. None there, or one that doesn't open, records none: the tick's keep says why
+    (`_keep_listing`), and the sweep's full read still finds each wait"""
+    path = folder / NAME
+    if not path.exists():
+        return {}
+    try:
+        with closing(connected(path, read_only=True, traceless=dry_run)) as db:
+            if schema_of(db) != str(SCHEMA):
+                return {}
+            return recorded(db, repo, {"login": login_key(login), "extraction": EXTRACTION})
+    except ShipmillError:
+        return {}
+
+
+def _keep_listing(
+    folder: Path,
+    repo: str,
+    login: str | None,
+    listing: Listing,
+    started: dt.datetime,
+    mounts: Callable[[], str],
+) -> str | None:
     """S-158-38 (D-217): keep a real gate tick's list read of repo, begun at started, as its listing
     in the cache of the gate's state folder, opened with login, the bot login the tick's reads use,
     through `Cache.keep`, with no GitHub call. None once the keep ran (the cache itself leaves the
     listing out after a newer tombstone); else why it kept nothing, which fails no tick"""
     try:
-        cache = Cache(folder, NoReads(), login=lambda: login)
+        cache = Cache(folder, NoReads(), listed_mounts=mounts(), login=lambda: login)
     except (OSError, ShipmillError) as error:
         return f"the item cache kept no listing: {' '.join(str(error).split())}"
     try:
@@ -905,7 +936,7 @@ def _keep_listing(folder: Path, repo: str, login: str | None, listing: Listing, 
 class NoReads:
     """Reads for a cache a writer opens only to write what it read itself: it reads nothing"""
 
-    def listing(self, repo: str) -> Listing:
+    def listing(self, repo: str, recorded: Mapping[int, RecordedWaits]) -> Listing:
         raise ShipmillError(f"this item cache only writes: it lists no repo ({repo})")
 
     def items(self, refs: Sequence[ItemRef]) -> dict[ItemRef, ItemFacts | Unread]:
@@ -919,12 +950,13 @@ def record(
     refused: Iterable[ItemRef] = (),
     *,
     login: str | None,
+    mounts: str,
 ) -> str | None:
     """Spec 158: a reader's full reads written to the cache in folder, each in its own short
     transaction, a write the cache refuses (S-158-29) left out, and the rows of the items whose
     facts the read refused dropped, so none is served stale (#2915); why it couldn't write, or None.
     login is the --bot-login the facts were extracted with, which each row records (S-158-31)"""
-    cache = Cache(folder, NoReads(), login=lambda: login)
+    cache = Cache(folder, NoReads(), listed_mounts=mounts, login=lambda: login)
     try:
         if cache.mode is not Mode.WRITE:
             return cache.why
@@ -939,11 +971,11 @@ def record(
 
 
 @contextmanager
-def verdict_store(folder: Path) -> Iterator[VerdictStore | None]:
+def verdict_store(folder: Path, mounts: str) -> Iterator[VerdictStore | None]:
     """Spec 159, section 4: the cache in folder as a writer's `model.VerdictStore`, closed after;
     None when it can't be opened for writing (S-158-12), and the writer then records nothing"""
     try:
-        cache = Cache(folder, NoReads())
+        cache = Cache(folder, NoReads(), listed_mounts=mounts)
     except ShipmillError, OSError:
         yield None
         return

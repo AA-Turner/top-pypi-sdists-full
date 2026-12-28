@@ -16,6 +16,7 @@ import numpy as np
 from tqdm import tqdm
 
 from omegaconf import DictConfig, ListConfig
+from funasr.utils.datadir_writer import DatadirWriter
 from funasr.utils.misc import deep_update
 from funasr.register import tables
 from funasr.utils.load_utils import load_bytes
@@ -170,6 +171,17 @@ def _join_vad_texts(texts):
             separator = " "
         joined += separator + text
     return joined
+
+
+def _join_vad_languages(languages):
+    """List detected languages in order without consecutive repeats, as qwen-asr does."""
+    joined = []
+    for language in languages:
+        # A segment can already hold several languages: "Chinese,English".
+        for name in language.split(","):
+            if name and joined[-1:] != [name]:
+                joined.append(name)
+    return ",".join(joined)
 
 
 def _vad_segment_sentences(restored_data, vadsegments):
@@ -458,6 +470,15 @@ def prepare_data_iterator(
     key_list = []
     filelist = [".scp", ".txt", ".json", ".jsonl", ".text"]
 
+    # Normalize audio paths before deriving recording keys and routing to VAD or ASR.
+    if data_type in (None, "sound"):
+        if isinstance(data_in, os.PathLike):
+            data_in = os.fsdecode(data_in)
+        elif isinstance(data_in, (list, tuple)) and any(
+            isinstance(item, os.PathLike) for item in data_in
+        ):
+            data_in = [os.fsdecode(item) if isinstance(item, os.PathLike) else item for item in data_in]
+
     chars = string.ascii_letters + string.digits
     if isinstance(data_in, str):
         if data_in.startswith("http://") or data_in.startswith("https://"):  # url
@@ -469,12 +490,12 @@ def prepare_data_iterator(
         _, file_extension = os.path.splitext(data_in)
         file_extension = file_extension.lower()
         if file_extension in filelist:  # filelist: wav.scp, file.jsonl;text.txt;
-            with open(data_in, encoding="utf-8") as fin:
+            with open(data_in, encoding="utf-8-sig") as fin:
                 for line in fin:
                     if not line.strip():
                         continue
                     key = "rand_key_" + "".join(random.choice(chars) for _ in range(13))
-                    if data_in.endswith(".jsonl"):  # file.jsonl: json.dumps({"source": data})
+                    if file_extension == ".jsonl":  # file.jsonl: json.dumps({"source": data})
                         lines = json.loads(line.strip())
                         data = lines["source"]
                         key = lines.get("key", key)
@@ -583,8 +604,8 @@ class AutoModel:
         try:
             from funasr.utils.version_checker import check_for_update
 
-            check_for_update(disable=kwargs.get("disable_update", False))
-        except:
+            check_for_update(disable=kwargs.get("disable_update", False), once=True)
+        except Exception:
             pass
 
         log_level = getattr(logging, kwargs.get("log_level", "INFO").upper())
@@ -602,7 +623,8 @@ class AutoModel:
         if vad_model is not None:
             logging.info("Building VAD model.")
             vad_kwargs["model"] = vad_model
-            vad_kwargs["model_revision"] = kwargs.get("vad_model_revision", "master")
+            if "vad_model_revision" in kwargs:
+                vad_kwargs["model_revision"] = kwargs["vad_model_revision"]
             vad_kwargs.setdefault("device", kwargs["device"])
             vad_kwargs.setdefault("ncpu", kwargs.get("ncpu", 4))
             if "hub" in kwargs:
@@ -615,7 +637,8 @@ class AutoModel:
         if punc_model is not None:
             logging.info("Building punc model.")
             punc_kwargs["model"] = punc_model
-            punc_kwargs["model_revision"] = kwargs.get("punc_model_revision", "master")
+            if "punc_model_revision" in kwargs:
+                punc_kwargs["model_revision"] = kwargs["punc_model_revision"]
             punc_kwargs.setdefault("device", kwargs["device"])
             punc_kwargs.setdefault("ncpu", kwargs.get("ncpu", 4))
             if "hub" in kwargs:
@@ -639,7 +662,8 @@ class AutoModel:
                 ) from _speaker_import_error
             logging.info("Building SPK model.")
             spk_kwargs["model"] = spk_model
-            spk_kwargs["model_revision"] = kwargs.get("spk_model_revision", "master")
+            if "spk_model_revision" in kwargs:
+                spk_kwargs["model_revision"] = kwargs["spk_model_revision"]
             spk_kwargs.setdefault("device", kwargs["device"])
             spk_kwargs.setdefault("ncpu", kwargs.get("ncpu", 4))
             if "hub" in kwargs:
@@ -818,12 +842,17 @@ class AutoModel:
         if init_param is not None:
             if os.path.exists(init_param):
                 logging.info(f"Loading pretrained params from {init_param}")
+                # The original 8 kHz FSMN VAD checkpoint stores bare encoder keys.
+                # Preserve explicit mappings and the normal prefixed checkpoint path.
+                default_scope = []
+                if kwargs["model"] == "FsmnVADStreaming" and model_conf.get("sample_rate") == 8000:
+                    default_scope = ["None", "encoder."]
                 load_pretrained_model(
                     model=model,
                     path=init_param,
                     ignore_init_mismatch=kwargs.get("ignore_init_mismatch", True),
                     oss_bucket=kwargs.get("oss_bucket", None),
-                    scope_map=kwargs.get("scope_map", []),
+                    scope_map=kwargs.get("scope_map", default_scope),
                     excludes=kwargs.get("excludes", None),
                 )
             else:
@@ -877,6 +906,8 @@ class AutoModel:
                 - input_format (str): "auto" (default) or "pcm_s16le" to bypass
                   container detection for mono little-endian PCM16 byte inputs.
                   Use fs for the source sample rate.
+                - output_dir (str): Save recognition results. To also save VAD segments,
+                  set a separate output_dir in vad_kwargs when constructing AutoModel.
                 - hotword (str/list): Keywords to boost recognition accuracy.
                 - postprocess_hotwords (str/list/dict): Text-level hotword correction after
                   decoding. Unlike model-level ``hotword``, this runs on the final text.
@@ -955,6 +986,10 @@ class AutoModel:
             kwargs.pop("cache")
         self._merge_runtime_config(kwargs, cfg)
         model = self.model if model is None else model
+        output_dir = kwargs.get("output_dir")
+        writer = getattr(model, "writer", None)
+        if output_dir is not None and isinstance(writer, DatadirWriter):
+            model.writer = writer.for_directory(output_dir)
 
         batch_size = kwargs.get("batch_size", 1)
         # if kwargs.get("device", "cpu") == "cpu":
@@ -1072,6 +1107,8 @@ class AutoModel:
             "fs": kwargs.get("fs", 16000),
             **cfg,
         }
+        # VAD and ASR both write 1best_recog/text. Keep the VAD's own output_dir.
+        vad_cfg.pop("output_dir", None)
         # FSMN keeps state for one recording, even when ASR accepts a larger batch.
         if self.vad_kwargs.get("model") == "FsmnVADStreaming":
             vad_cfg["batch_size"] = 1
@@ -1241,6 +1278,8 @@ class AutoModel:
                             result[k] = restored_data[j][k]
                         else:
                             result[k] = torch.cat([result[k], restored_data[j][k]], dim=0)
+                    elif k == "language" and isinstance(v, str):
+                        result[k] = _join_vad_languages([result.get(k, ""), v])
                     elif "text" in k:
                         if k not in result:
                             result[k] = restored_data[j][k]
@@ -1358,13 +1397,15 @@ class AutoModel:
             )
             # speaker embedding cluster after resorted
             if self.spk_model is not None and kwargs.get("return_spk_res", True):
-                if partial_timing and self.spk_mode == "punc_segment":
+                # A fallback applies to this recording only, later ones may have timestamps.
+                spk_mode = self.spk_mode
+                if partial_timing and spk_mode == "punc_segment":
                     use_vad_sentences = True
                 if raw_text is None and not use_vad_sentences:
-                    if self.spk_mode == "punc_segment":
+                    if spk_mode == "punc_segment":
                         logging.warning("punc_model is missing, falling back to vad_segment mode for speaker diarization.")
-                        self.spk_mode = "vad_segment"
-                    elif self.spk_mode != "vad_segment":
+                        spk_mode = "vad_segment"
+                    elif spk_mode != "vad_segment":
                         logging.error("Missing punc_model, which is required by spk_model.")
                 all_segments = sorted(all_segments, key=lambda x: x[0])
                 # Reuse one CPU copy for clustering and NumPy speaker centers.
@@ -1386,14 +1427,14 @@ class AutoModel:
                 else:
                     sv_output = postprocess(all_segments, None, labels, spk_embedding_np)
                 if (
-                    not use_vad_sentences and self.spk_mode == "punc_segment"
+                    not use_vad_sentences and spk_mode == "punc_segment"
                     and "timestamp" not in result and "timestamps" not in result
                 ):
                     logging.warning("No timestamps in ASR result (e.g. SenseVoice), falling back to vad_segment mode for speaker diarization.")
-                    self.spk_mode = "vad_segment"
+                    spk_mode = "vad_segment"
                 if use_vad_sentences:
                     sentence_list = _vad_segment_sentences(restored_data, vadsegments)
-                elif self.spk_mode == "vad_segment":  # recover sentence_list
+                elif spk_mode == "vad_segment":  # recover sentence_list
                     sentence_list = []
                     for rest, vadsegment in zip(restored_data, vadsegments):
                         if "timestamp" in rest:
@@ -1415,7 +1456,7 @@ class AutoModel:
                                 "timestamp": ts,
                             }
                         )
-                elif self.spk_mode == "punc_segment":
+                elif spk_mode == "punc_segment":
                     if "timestamp" not in result:
                         logging.error(
                             "Only 'iic/speech_paraformer-large-vad-punc_asr_nat-zh-cn-16k-common-vocab8404-pytorch' \
@@ -1427,6 +1468,8 @@ class AutoModel:
                             "Missing punc_model, which is required for punc_segment speaker diarization."
                         )
                         sentence_list = []
+                    elif punc_alignment_failed:
+                        sentence_list = _vad_segment_sentences(restored_data, vadsegments)
                     elif surface_sentence_list is not None:
                         sentence_list = surface_sentence_list
                     elif kwargs.get("en_post_proc", False):

@@ -21,11 +21,15 @@ from collections.abc import Mapping, Sequence
 from datetime import datetime
 from typing import Any, Union
 
+from aiobotocore.response import StreamingBody
+
 from .literals import (
     CalculationExecutionStateType,
     CapacityAllocationStatusType,
     CapacityReservationStatusType,
     ColumnNullableType,
+    CompatibilityConfidenceType,
+    CompatibilityStatusType,
     ConnectionTypeType,
     DataCatalogStatusType,
     DataCatalogTypeType,
@@ -36,6 +40,7 @@ from .literals import (
     QueryResultTypeType,
     SessionStateType,
     StatementTypeType,
+    TableAttributesType,
     WorkGroupStateType,
 )
 
@@ -75,6 +80,8 @@ __all__ = (
     "CloudWatchLoggingConfigurationUnionTypeDef",
     "ColumnInfoTypeDef",
     "ColumnTypeDef",
+    "CompatibilityContextTypeDef",
+    "CompatibilityResultTypeDef",
     "CreateCapacityReservationInputTypeDef",
     "CreateDataCatalogInputTypeDef",
     "CreateDataCatalogOutputTypeDef",
@@ -85,6 +92,8 @@ __all__ = (
     "CreatePreparedStatementInputTypeDef",
     "CreatePresignedNotebookUrlRequestTypeDef",
     "CreatePresignedNotebookUrlResponseTypeDef",
+    "CreateSystemTableConfigurationInputTypeDef",
+    "CreateSystemTableConfigurationOutputTypeDef",
     "CreateWorkGroupInputTypeDef",
     "CustomerContentEncryptionConfigurationTypeDef",
     "DataCatalogSummaryTypeDef",
@@ -97,6 +106,7 @@ __all__ = (
     "DeleteNamedQueryInputTypeDef",
     "DeleteNotebookInputTypeDef",
     "DeletePreparedStatementInputTypeDef",
+    "DeleteSystemTableConfigurationInputTypeDef",
     "DeleteWorkGroupInputTypeDef",
     "EncryptionConfigurationTypeDef",
     "EngineConfigurationOutputTypeDef",
@@ -129,6 +139,8 @@ __all__ = (
     "GetPreparedStatementOutputTypeDef",
     "GetQueryExecutionInputTypeDef",
     "GetQueryExecutionOutputTypeDef",
+    "GetQueryResultStreamInputTypeDef",
+    "GetQueryResultStreamOutputTypeDef",
     "GetQueryResultsInputPaginateTypeDef",
     "GetQueryResultsInputTypeDef",
     "GetQueryResultsOutputTypeDef",
@@ -142,6 +154,8 @@ __all__ = (
     "GetSessionResponseTypeDef",
     "GetSessionStatusRequestTypeDef",
     "GetSessionStatusResponseTypeDef",
+    "GetSystemTableConfigurationInputTypeDef",
+    "GetSystemTableConfigurationOutputTypeDef",
     "GetTableMetadataInputTypeDef",
     "GetTableMetadataOutputTypeDef",
     "GetWorkGroupInputTypeDef",
@@ -179,6 +193,9 @@ __all__ = (
     "ListQueryExecutionsOutputTypeDef",
     "ListSessionsRequestTypeDef",
     "ListSessionsResponseTypeDef",
+    "ListSystemTableStatusesInputPaginateTypeDef",
+    "ListSystemTableStatusesInputTypeDef",
+    "ListSystemTableStatusesOutputTypeDef",
     "ListTableMetadataInputPaginateTypeDef",
     "ListTableMetadataInputTypeDef",
     "ListTableMetadataOutputTypeDef",
@@ -194,6 +211,7 @@ __all__ = (
     "MonitoringConfigurationOutputTypeDef",
     "MonitoringConfigurationTypeDef",
     "MonitoringConfigurationUnionTypeDef",
+    "NamedQueryCompatibilityResultTypeDef",
     "NamedQueryTypeDef",
     "NotebookMetadataTypeDef",
     "NotebookSessionSummaryTypeDef",
@@ -234,6 +252,7 @@ __all__ = (
     "StopCalculationExecutionRequestTypeDef",
     "StopCalculationExecutionResponseTypeDef",
     "StopQueryExecutionInputTypeDef",
+    "SystemTableStatusTypeDef",
     "TableMetadataTypeDef",
     "TagResourceInputTypeDef",
     "TagTypeDef",
@@ -249,6 +268,8 @@ __all__ = (
     "UpdateNotebookInputTypeDef",
     "UpdateNotebookMetadataInputTypeDef",
     "UpdatePreparedStatementInputTypeDef",
+    "UpdateSystemTableConfigurationInputTypeDef",
+    "UpdateSystemTableConfigurationOutputTypeDef",
     "UpdateWorkGroupInputTypeDef",
     "WorkGroupConfigurationOutputTypeDef",
     "WorkGroupConfigurationTypeDef",
@@ -277,15 +298,6 @@ class AthenaErrorTypeDef(TypedDict):
 
 class BatchGetNamedQueryInputTypeDef(TypedDict):
     NamedQueryIds: Sequence[str]
-
-
-class NamedQueryTypeDef(TypedDict):
-    Name: str
-    Database: str
-    QueryString: str
-    Description: NotRequired[str]
-    NamedQueryId: NotRequired[str]
-    WorkGroup: NotRequired[str]
 
 
 class ResponseMetadataTypeDef(TypedDict):
@@ -422,6 +434,23 @@ ColumnTypeDef = TypedDict(
 )
 
 
+class CompatibilityContextTypeDef(TypedDict):
+    Id: NotRequired[str]
+    SourceQueryExecutionId: NotRequired[str]
+    SourceWorkGroup: NotRequired[str]
+
+
+class CompatibilityResultTypeDef(TypedDict):
+    Id: NotRequired[str]
+    TargetQuery: NotRequired[str]
+    Status: NotRequired[CompatibilityStatusType]
+    Confidence: NotRequired[CompatibilityConfidenceType]
+    SourceQueryExecutionId: NotRequired[str]
+    TargetQueryExecutionId: NotRequired[str]
+    TargetQueryExecutionAttempts: NotRequired[list[str]]
+    ResultSummary: NotRequired[str]
+
+
 class TagTypeDef(TypedDict):
     Key: NotRequired[str]
     Value: NotRequired[str]
@@ -513,6 +542,10 @@ class DeleteNotebookInputTypeDef(TypedDict):
 class DeletePreparedStatementInputTypeDef(TypedDict):
     StatementName: str
     WorkGroup: str
+
+
+class DeleteSystemTableConfigurationInputTypeDef(TypedDict):
+    TableName: Literal["ALL"]
 
 
 class DeleteWorkGroupInputTypeDef(TypedDict):
@@ -608,6 +641,11 @@ class GetQueryExecutionInputTypeDef(TypedDict):
     QueryExecutionId: str
 
 
+class GetQueryResultStreamInputTypeDef(TypedDict):
+    QueryExecutionId: str
+    Range: NotRequired[str]
+
+
 class PaginatorConfigTypeDef(TypedDict):
     MaxItems: NotRequired[int]
     PageSize: NotRequired[int]
@@ -652,6 +690,10 @@ class SessionStatusTypeDef(TypedDict):
 
 class GetSessionStatusRequestTypeDef(TypedDict):
     SessionId: str
+
+
+class GetSystemTableConfigurationInputTypeDef(TypedDict):
+    TableName: Literal["ALL"]
 
 
 class GetTableMetadataInputTypeDef(TypedDict):
@@ -711,6 +753,7 @@ class ListDatabasesInputTypeDef(TypedDict):
     NextToken: NotRequired[str]
     MaxResults: NotRequired[int]
     WorkGroup: NotRequired[str]
+    AttributesToGet: NotRequired[Sequence[Literal["NAME"]]]
 
 
 class ListEngineVersionsInputTypeDef(TypedDict):
@@ -766,6 +809,16 @@ class ListSessionsRequestTypeDef(TypedDict):
     NextToken: NotRequired[str]
 
 
+class ListSystemTableStatusesInputTypeDef(TypedDict):
+    NextToken: NotRequired[str]
+    MaxResults: NotRequired[int]
+
+
+class SystemTableStatusTypeDef(TypedDict):
+    TableName: Literal["QUERY_EXECUTIONS"]
+    Enabled: bool
+
+
 class ListTableMetadataInputTypeDef(TypedDict):
     CatalogName: str
     DatabaseName: str
@@ -773,6 +826,7 @@ class ListTableMetadataInputTypeDef(TypedDict):
     NextToken: NotRequired[str]
     MaxResults: NotRequired[int]
     WorkGroup: NotRequired[str]
+    AttributesToGet: NotRequired[Sequence[TableAttributesType]]
 
 
 class ListTagsForResourceInputTypeDef(TypedDict):
@@ -799,6 +853,14 @@ class S3LoggingConfigurationTypeDef(TypedDict):
     Enabled: bool
     KmsKey: NotRequired[str]
     LogLocation: NotRequired[str]
+
+
+class NamedQueryCompatibilityResultTypeDef(TypedDict):
+    Id: NotRequired[str]
+    TargetQuery: NotRequired[str]
+    Status: NotRequired[CompatibilityStatusType]
+    Confidence: NotRequired[CompatibilityConfidenceType]
+    ResultSummary: NotRequired[str]
 
 
 class QueryExecutionContextTypeDef(TypedDict):
@@ -909,6 +971,11 @@ class UpdatePreparedStatementInputTypeDef(TypedDict):
     Description: NotRequired[str]
 
 
+class UpdateSystemTableConfigurationInputTypeDef(TypedDict):
+    TableName: Literal["ALL"]
+    KmsKeyArn: NotRequired[str]
+
+
 class QueryExecutionStatusTypeDef(TypedDict):
     State: NotRequired[QueryExecutionStateType]
     StateChangeReason: NotRequired[str]
@@ -934,13 +1001,24 @@ class CreatePresignedNotebookUrlResponseTypeDef(TypedDict):
     ResponseMetadata: ResponseMetadataTypeDef
 
 
+class CreateSystemTableConfigurationOutputTypeDef(TypedDict):
+    TableName: Literal["ALL"]
+    KmsKeyArn: str
+    CreatedAt: datetime
+    LastModifiedAt: datetime
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
 class GetCalculationExecutionCodeResponseTypeDef(TypedDict):
     CodeBlock: str
     ResponseMetadata: ResponseMetadataTypeDef
 
 
-class GetNamedQueryOutputTypeDef(TypedDict):
-    NamedQuery: NamedQueryTypeDef
+class GetQueryResultStreamOutputTypeDef(TypedDict):
+    Body: StreamingBody
+    ContentType: str
+    ContentRange: str
+    AcceptRanges: str
     ResponseMetadata: ResponseMetadataTypeDef
 
 
@@ -953,6 +1031,14 @@ class GetSessionEndpointResponseTypeDef(TypedDict):
     EndpointUrl: str
     AuthToken: str
     AuthTokenExpirationTime: datetime
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class GetSystemTableConfigurationOutputTypeDef(TypedDict):
+    TableName: Literal["ALL"]
+    KmsKeyArn: str
+    CreatedAt: datetime
+    LastModifiedAt: datetime
     ResponseMetadata: ResponseMetadataTypeDef
 
 
@@ -1006,9 +1092,11 @@ class TerminateSessionResponseTypeDef(TypedDict):
     ResponseMetadata: ResponseMetadataTypeDef
 
 
-class BatchGetNamedQueryOutputTypeDef(TypedDict):
-    NamedQueries: list[NamedQueryTypeDef]
-    UnprocessedNamedQueryIds: list[UnprocessedNamedQueryIdTypeDef]
+class UpdateSystemTableConfigurationOutputTypeDef(TypedDict):
+    TableName: Literal["ALL"]
+    KmsKeyArn: str
+    CreatedAt: datetime
+    LastModifiedAt: datetime
     ResponseMetadata: ResponseMetadataTypeDef
 
 
@@ -1117,6 +1205,13 @@ CreateDataCatalogInputTypeDef = TypedDict(
         "Tags": NotRequired[Sequence[TagTypeDef]],
     },
 )
+
+
+class CreateSystemTableConfigurationInputTypeDef(TypedDict):
+    TableName: Literal["ALL"]
+    ClientRequestToken: NotRequired[str]
+    KmsKeyArn: NotRequired[str]
+    Tags: NotRequired[Sequence[TagTypeDef]]
 
 
 class ListTagsForResourceOutputTypeDef(TypedDict):
@@ -1252,6 +1347,7 @@ class ListDataCatalogsInputPaginateTypeDef(TypedDict):
 class ListDatabasesInputPaginateTypeDef(TypedDict):
     CatalogName: str
     WorkGroup: NotRequired[str]
+    AttributesToGet: NotRequired[Sequence[Literal["NAME"]]]
     PaginationConfig: NotRequired[PaginatorConfigTypeDef]
 
 
@@ -1265,11 +1361,16 @@ class ListQueryExecutionsInputPaginateTypeDef(TypedDict):
     PaginationConfig: NotRequired[PaginatorConfigTypeDef]
 
 
+class ListSystemTableStatusesInputPaginateTypeDef(TypedDict):
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+
 class ListTableMetadataInputPaginateTypeDef(TypedDict):
     CatalogName: str
     DatabaseName: str
     Expression: NotRequired[str]
     WorkGroup: NotRequired[str]
+    AttributesToGet: NotRequired[Sequence[TableAttributesType]]
     PaginationConfig: NotRequired[PaginatorConfigTypeDef]
 
 
@@ -1304,6 +1405,12 @@ class ListPreparedStatementsOutputTypeDef(TypedDict):
     NextToken: NotRequired[str]
 
 
+class ListSystemTableStatusesOutputTypeDef(TypedDict):
+    Items: list[SystemTableStatusTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
+
+
 class ManagedQueryResultsConfigurationTypeDef(TypedDict):
     Enabled: bool
     EncryptionConfiguration: NotRequired[ManagedQueryResultsEncryptionConfigurationTypeDef]
@@ -1321,6 +1428,16 @@ class MonitoringConfigurationOutputTypeDef(TypedDict):
     S3LoggingConfiguration: NotRequired[S3LoggingConfigurationTypeDef]
 
 
+class NamedQueryTypeDef(TypedDict):
+    Name: str
+    Database: str
+    QueryString: str
+    Description: NotRequired[str]
+    NamedQueryId: NotRequired[str]
+    WorkGroup: NotRequired[str]
+    CompatibilityResult: NotRequired[NamedQueryCompatibilityResultTypeDef]
+
+
 class QueryExecutionStatisticsTypeDef(TypedDict):
     EngineExecutionTimeInMillis: NotRequired[int]
     DataScannedInBytes: NotRequired[int]
@@ -1332,6 +1449,7 @@ class QueryExecutionStatisticsTypeDef(TypedDict):
     ServiceProcessingTimeInMillis: NotRequired[int]
     ResultReuseInformation: NotRequired[ResultReuseInformationTypeDef]
     DpuCount: NotRequired[float]
+    DpuConsumedInMillis: NotRequired[int]
 
 
 class QueryStageTypeDef(TypedDict):
@@ -1454,6 +1572,18 @@ class WorkGroupConfigurationOutputTypeDef(TypedDict):
     QueryResultsS3AccessGrantsConfiguration: NotRequired[
         QueryResultsS3AccessGrantsConfigurationTypeDef
     ]
+    SystemTableStatuses: NotRequired[list[SystemTableStatusTypeDef]]
+
+
+class BatchGetNamedQueryOutputTypeDef(TypedDict):
+    NamedQueries: list[NamedQueryTypeDef]
+    UnprocessedNamedQueryIds: list[UnprocessedNamedQueryIdTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class GetNamedQueryOutputTypeDef(TypedDict):
+    NamedQuery: NamedQueryTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
 
 
 class QueryRuntimeStatisticsTypeDef(TypedDict):
@@ -1479,6 +1609,9 @@ class QueryExecutionTypeDef(TypedDict):
     QueryResultsS3AccessGrantsConfiguration: NotRequired[
         QueryResultsS3AccessGrantsConfigurationTypeDef
     ]
+    EngineConfiguration: NotRequired[EngineConfigurationOutputTypeDef]
+    CompatibilityResult: NotRequired[CompatibilityResultTypeDef]
+    CompatibilityContext: NotRequired[CompatibilityContextTypeDef]
 
 
 EngineConfigurationUnionTypeDef = Union[
@@ -1509,6 +1642,7 @@ class WorkGroupConfigurationTypeDef(TypedDict):
     QueryResultsS3AccessGrantsConfiguration: NotRequired[
         QueryResultsS3AccessGrantsConfigurationTypeDef
     ]
+    SystemTableStatuses: NotRequired[Sequence[SystemTableStatusTypeDef]]
 
 
 class GetQueryResultsOutputTypeDef(TypedDict):
@@ -1552,6 +1686,7 @@ class StartQueryExecutionInputTypeDef(TypedDict):
     ExecutionParameters: NotRequired[Sequence[str]]
     ResultReuseConfiguration: NotRequired[ResultReuseConfigurationTypeDef]
     EngineConfiguration: NotRequired[EngineConfigurationUnionTypeDef]
+    EngineVersion: NotRequired[str]
 
 
 class StartSessionRequestTypeDef(TypedDict):

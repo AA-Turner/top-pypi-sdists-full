@@ -16,6 +16,7 @@ from ..types import UNSET, Unset
 if TYPE_CHECKING:
     from ..models.social_calendar_item_cover_type_0 import SocialCalendarItemCoverType0
     from ..models.social_calendar_item_thread_posted_item import SocialCalendarItemThreadPostedItem
+    from ..models.social_person_required import SocialPersonRequired
 
 
 T = TypeVar("T", bound="SocialCalendarItem")
@@ -32,6 +33,9 @@ class SocialCalendarItem:
         text (str):
         status (str): A SocialVariantStatus, or a syndication PostStatus for content_post.
         editable (bool):
+        person_required (SocialPersonRequired | Unset): Present when a YouTube post was saved but waits. YouTube asks
+            for a person's approval of every video, so a post made by an API key, an AI agent, a feed or a webhook goes out
+            only after someone signed in to the account approves it at `url`.
         connection_id (None | Unset | UUID):
         link (str | Unset):
         when (datetime.datetime | None | Unset):
@@ -68,6 +72,7 @@ class SocialCalendarItem:
     text: str
     status: str
     editable: bool
+    person_required: SocialPersonRequired | Unset = UNSET
     connection_id: None | Unset | UUID = UNSET
     link: str | Unset = UNSET
     when: datetime.datetime | None | Unset = UNSET
@@ -107,6 +112,10 @@ class SocialCalendarItem:
         status = self.status
 
         editable = self.editable
+
+        person_required: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.person_required, Unset):
+            person_required = self.person_required.to_dict()
 
         connection_id: None | str | Unset
         if isinstance(self.connection_id, Unset):
@@ -200,6 +209,8 @@ class SocialCalendarItem:
                 "editable": editable,
             }
         )
+        if person_required is not UNSET:
+            field_dict["person_required"] = person_required
         if connection_id is not UNSET:
             field_dict["connection_id"] = connection_id
         if link is not UNSET:
@@ -249,6 +260,7 @@ class SocialCalendarItem:
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.social_calendar_item_cover_type_0 import SocialCalendarItemCoverType0  # noqa: PLC0415
         from ..models.social_calendar_item_thread_posted_item import SocialCalendarItemThreadPostedItem  # noqa: PLC0415
+        from ..models.social_person_required import SocialPersonRequired  # noqa: PLC0415
 
         d = dict(src_dict)
         id = UUID(d.pop("id"))
@@ -264,6 +276,13 @@ class SocialCalendarItem:
         status = d.pop("status")
 
         editable = d.pop("editable")
+
+        _person_required = d.pop("person_required", UNSET)
+        person_required: SocialPersonRequired | Unset
+        if isinstance(_person_required, Unset):
+            person_required = UNSET
+        else:
+            person_required = SocialPersonRequired.from_dict(_person_required)
 
         def _parse_connection_id(data: object) -> None | Unset | UUID:
             if data is None:
@@ -392,6 +411,7 @@ class SocialCalendarItem:
             text=text,
             status=status,
             editable=editable,
+            person_required=person_required,
             connection_id=connection_id,
             link=link,
             when=when,

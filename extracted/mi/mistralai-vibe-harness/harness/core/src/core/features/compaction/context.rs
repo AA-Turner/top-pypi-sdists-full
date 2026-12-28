@@ -6,7 +6,7 @@ use crate::core::config::{ImageCostRule, ImageDeliveryMode};
 use crate::core::error::CoreError;
 use crate::core::features::instructions::live_notes;
 use crate::core::model_input_budget::{APPROX_BYTES_PER_TOKEN, estimate_model_input_tokens};
-use crate::core::model_input_projection::is_image_content;
+use crate::core::model_input_projection::{image_total, is_image_content};
 use crate::core::step_protocol::ToolDefinition;
 use crate::core::wire::completion::{CompletionCandidate, CompletionFinishReason};
 use crate::core::wire::content::{ContentBlock, ResourceContents, content_blocks_to_text};
@@ -153,7 +153,7 @@ pub(in crate::core) enum SummaryAcceptance {
 pub(in crate::core) enum SummaryRejection {
     /// The reply has no text.
     EmptyReply,
-    /// A `<summary>` delimiter pair is partial, or the first block is empty.
+    /// A `<summary>` delimiter pair is partial, or the envelope is empty.
     MalformedDelimiters,
     ToolCalls,
 }
@@ -195,16 +195,18 @@ pub(in crate::core) fn accept_summary(
         .message
         .content_blocks()
         .iter()
-        .filter_map(|block| match block {
-            ContentBlock::Text(content) if !content.text.is_empty() => Some(content.text.as_str()),
+        .filter_map(|block| match block.block() {
+            rmcp::model::ContentBlock::Text(content) if !content.text.is_empty() => {
+                Some(content.text.as_str())
+            }
             _ => None,
         })
         .collect::<Vec<_>>()
         .join("\n");
     // Bare text is trusted only when the response ended normally: a reply
-    // cut off at the output limit is a summary only if its delimiters closed.
+    // cut off at the output limit is a summary only if its closing tag ends it.
     let cut_off = candidate.finish_reason == CompletionFinishReason::Length;
-    let summary = match extract_summary(&response) {
+    let summary = match extract_summary(&response, cut_off) {
         Ok(ExtractedSummary {
             delimited: false, ..
         })
@@ -300,6 +302,20 @@ pub(in crate::core) fn minimum_replacement_fits(
         return Ok(false);
     };
     Ok(fitter.omitted(cut, token_threshold)?.is_some())
+}
+
+/// The most images a rebuilt history holds, whatever its summary: those of
+/// the live instructions, the carried user messages and the messages after
+/// the last reply. The summary is text, and the rebuild only takes from these
+/// parts to fit.
+pub(in crate::core) fn images_kept_by_rebuild(
+    canonical_messages: &[StoredMessage],
+    generated_system: &StoredMessage,
+    tools: &[ToolDefinition],
+    budget: CompactionBudget,
+) -> Result<usize, CoreError> {
+    let parts = rebuild_parts(canonical_messages, generated_system, tools, budget)?;
+    Ok(image_total(&parts.instructions) + image_total(&parts.carried) + image_total(&parts.kept))
 }
 
 /// The summary a rebuild starts from.
@@ -989,8 +1005,14 @@ fn is_injected_text(stored: &StoredMessage, matches: impl Fn(&str) -> bool) -> b
     stored.source == StoredMessageSource::Injection
         && matches!(
             &stored.message,
-            Message::User { content, context: false }
-                if matches!(content.as_slice(), [ContentBlock::Text(text)] if matches(&text.text))
+            Message::User { content, context: false, .. }
+                if matches!(
+                    content.as_slice(),
+                    [block] if matches!(
+                        block.block(),
+                        rmcp::model::ContentBlock::Text(text) if matches(&text.text)
+                    )
+                )
         )
 }
 
@@ -1021,7 +1043,7 @@ struct ExtractedSummary {
     delimited: bool,
 }
 
-fn extract_summary(response: &str) -> Result<ExtractedSummary, SummaryRejection> {
+fn extract_summary(response: &str, cut_off: bool) -> Result<ExtractedSummary, SummaryRejection> {
     let response = response.trim();
     if response.is_empty() {
         return Err(SummaryRejection::EmptyReply);
@@ -1037,11 +1059,11 @@ fn extract_summary(response: &str) -> Result<ExtractedSummary, SummaryRejection>
             })
         };
     };
-    let content_start = summary_start + SUMMARY_OPEN.len();
-    let Some(relative_end) = response[content_start..].find(SUMMARY_CLOSE) else {
+    let content = &response[summary_start + SUMMARY_OPEN.len()..];
+    let Some(end) = envelope_end(content, cut_off) else {
         return Err(SummaryRejection::MalformedDelimiters);
     };
-    let summary = response[content_start..content_start + relative_end].trim();
+    let summary = content[..end].trim();
     if summary.is_empty() {
         return Err(SummaryRejection::MalformedDelimiters);
     }
@@ -1051,16 +1073,23 @@ fn extract_summary(response: &str) -> Result<ExtractedSummary, SummaryRejection>
     })
 }
 
+/// Where the envelope whose text is `content` closes: at its last
+/// `</summary>`, since a summary may quote the tag. A response cut off at the
+/// output limit stopped inside its envelope unless that tag ends it.
+fn envelope_end(content: &str, cut_off: bool) -> Option<usize> {
+    let end = content.rfind(SUMMARY_CLOSE)?;
+    (!cut_off || content[end + SUMMARY_CLOSE.len()..].trim().is_empty()).then_some(end)
+}
+
 /// The summary text of a cut-off response: what follows an opening
-/// `<summary>`, or the whole response without one, up to a closing
-/// `</summary>`. `None` when empty.
+/// `<summary>`, or the whole response without one, up to the envelope's end.
+/// `None` when empty.
 fn partial_summary(response: &str) -> Option<String> {
     let response = response.trim();
     let partial = response
         .find(SUMMARY_OPEN)
         .map_or(response, |start| &response[start + SUMMARY_OPEN.len()..]);
-    let partial = partial
-        .find(SUMMARY_CLOSE)
+    let partial = envelope_end(partial, true)
         .map_or(partial, |end| &partial[..end])
         .trim();
     (!partial.is_empty()).then(|| partial.to_string())
@@ -1092,6 +1121,7 @@ fn collect_user_messages(
         }
         let mut probe = StoredMessage {
             message: Message::User {
+                unknown: Default::default(),
                 content: Vec::new(),
                 context: false,
             },
@@ -1099,6 +1129,8 @@ fn collect_user_messages(
             turn_index: stored.turn_index,
             turn_id: stored.turn_id.clone(),
             instructions: stored.instructions.clone(),
+            // The cut is the same message, so it keeps the fields it was saved with (ADR 0044).
+            unknown: stored.unknown.clone(),
         };
         let mut cut_cost = 0;
         let cut = longest_fitting_cut(&stored.message, remaining, |candidate| {
@@ -1292,14 +1324,19 @@ fn fit_attachments_to_budget(
     image_delivery: ImageDeliveryMode,
     image_cost: ImageCostRule,
 ) -> Result<Option<(Vec<StoredMessage>, bool)>, CoreError> {
-    let Message::User { content, context } = &messages[index].message else {
+    let Message::User {
+        content,
+        context,
+        unknown,
+    } = &messages[index].message
+    else {
         return Ok(None);
     };
     let Some(attachment_tokens) = content
         .iter()
-        .map(|block| match block {
-            ContentBlock::Text(_) => Some(None),
-            ContentBlock::Resource(embedded) => match &embedded.resource {
+        .map(|block| match block.block() {
+            rmcp::model::ContentBlock::Text(_) => Some(None),
+            rmcp::model::ContentBlock::Resource(embedded) => match &embedded.resource {
                 ResourceContents::TextResourceContents { text, .. } => {
                     Some(Some(approx_token_count(text)))
                 }
@@ -1323,22 +1360,25 @@ fn fit_attachments_to_budget(
         content: content
             .iter()
             .filter(|block| !is_omitted_from_cut(block))
-            .map(|block| match block {
-                ContentBlock::Resource(embedded) => match &embedded.resource {
+            .map(|block| match block.block() {
+                rmcp::model::ContentBlock::Resource(embedded) => match &embedded.resource {
                     ResourceContents::TextResourceContents {
                         uri,
                         mime_type,
                         text,
                         meta,
                     } if approx_token_count(text) > max_tokens => {
-                        let mut cut = embedded.clone();
-                        cut.resource = ResourceContents::TextResourceContents {
-                            uri: uri.clone(),
-                            mime_type: mime_type.clone(),
-                            text: truncate_middle_to_tokens(text, max_tokens),
-                            meta: meta.clone(),
-                        };
-                        ContentBlock::Resource(cut)
+                        // The clone keeps the fields a newer build wrote on the block.
+                        let mut cut = block.clone();
+                        if let rmcp::model::ContentBlock::Resource(cut_embedded) = cut.block_mut() {
+                            cut_embedded.resource = ResourceContents::TextResourceContents {
+                                uri: uri.clone(),
+                                mime_type: mime_type.clone(),
+                                text: truncate_middle_to_tokens(text, max_tokens),
+                                meta: meta.clone(),
+                            };
+                        }
+                        cut
                     }
                     _ => block.clone(),
                 },
@@ -1346,6 +1386,7 @@ fn fit_attachments_to_budget(
             })
             .collect(),
         context: *context,
+        unknown: unknown.clone(),
     };
     let mut candidate = messages.to_vec();
     let mut fits = |max_tokens: usize| {
@@ -1385,8 +1426,9 @@ fn fit_attachments_to_budget(
 /// The longest middle cut of a text user message, in text tokens up to
 /// `max_tokens`, that `fits`. Text blocks marked with `core.omitFromCut: true`
 /// are omitted unless omitting them leaves no non-whitespace text, in which
-/// case all text blocks are kept. Retained block `_meta` is merged in order
-/// (first-seen key wins) and the `context` flag is preserved. The cut counts
+/// case all text blocks are kept. Retained block `_meta`, and the fields a
+/// newer build wrote on the retained blocks, are merged in order (first-seen
+/// key wins); the message's own such fields and its `context` flag are kept. The cut counts
 /// text only while `fits` sees framing and escaping too, so the length is
 /// searched rather than derived. `None` when the message has non-text content
 /// or no cut fits.
@@ -1395,30 +1437,37 @@ fn longest_fitting_cut(
     max_tokens: usize,
     mut fits: impl FnMut(Message) -> Result<bool, CoreError>,
 ) -> Result<Option<CutUserMessage>, CoreError> {
-    let Message::User { content, context } = message else {
+    let Message::User {
+        content,
+        context,
+        unknown,
+    } = message
+    else {
         return Ok(None);
     };
     let Some(all_blocks) = content
         .iter()
-        .map(|block| match block {
-            ContentBlock::Text(text) => Some(text),
+        .map(|block| match block.block() {
+            rmcp::model::ContentBlock::Text(text) => Some((block, text)),
             _ => None,
         })
-        .collect::<Option<Vec<&TextContent>>>()
+        .collect::<Option<Vec<(&ContentBlock, &TextContent)>>>()
     else {
         return Ok(None);
     };
     let retained = all_blocks
         .iter()
         .copied()
-        .filter(|block| !is_marked_omitted_from_cut(block))
+        .filter(|(_, text)| !is_marked_omitted_from_cut(text))
         .collect::<Vec<_>>();
     let omitted_any = retained.len() < all_blocks.len()
-        && retained.iter().any(|block| !block.text.trim().is_empty());
+        && retained
+            .iter()
+            .any(|(_, text)| !text.text.trim().is_empty());
     let blocks = if omitted_any { retained } else { all_blocks };
     let text = blocks
         .iter()
-        .map(|block| block.text.as_str())
+        .map(|(_, text)| text.text.as_str())
         .collect::<Vec<_>>()
         .join("\n");
     if text.is_empty() {
@@ -1428,6 +1477,7 @@ fn longest_fitting_cut(
     let full_tokens = approx_token_count(&text);
     let (winning_text, truncated) = if full_tokens <= max_tokens
         && fits(Message::User {
+            unknown: Default::default(),
             content: vec![ContentBlock::text(text.as_str())],
             context: *context,
         })? {
@@ -1443,6 +1493,7 @@ fn longest_fitting_cut(
                 break;
             }
             if fits(Message::User {
+                unknown: Default::default(),
                 content: vec![ContentBlock::text(candidate_text)],
                 context: *context,
             })? {
@@ -1459,8 +1510,8 @@ fn longest_fitting_cut(
     };
 
     let mut merged_meta = MetaObject::default();
-    for block in blocks {
-        let Some(meta) = &block.meta else {
+    for (_, text) in &blocks {
+        let Some(meta) = &text.meta else {
             continue;
         };
         for (key, value) in &meta.0 {
@@ -1470,11 +1521,19 @@ fn longest_fitting_cut(
                 .or_insert_with(|| value.clone());
         }
     }
-    let mut block = TextContent::new(winning_text);
-    block.meta = (!merged_meta.0.is_empty()).then_some(merged_meta);
+    let mut text_block = TextContent::new(winning_text);
+    text_block.meta = (!merged_meta.0.is_empty()).then_some(merged_meta);
+    let mut block = ContentBlock::from(rmcp::model::ContentBlock::Text(text_block));
+    // The cut is the same message: it keeps the fields a newer build wrote on it and on its kept
+    // blocks (ADR 0044), the first block's value first, as for `_meta`.
+    block.unknown = blocks
+        .iter()
+        .flat_map(|(kept, _)| kept.unknown.iter().cloned())
+        .collect();
     Ok(Some(CutUserMessage {
         message: Message::User {
-            content: vec![ContentBlock::Text(block)],
+            unknown: unknown.clone(),
+            content: vec![block],
             context: *context,
         },
         omitted_only: omitted_any && !truncated,
@@ -1489,9 +1548,9 @@ fn kept_chars(message: &Message) -> usize {
     match message {
         Message::User { content, .. } => content
             .iter()
-            .map(|block| match block {
-                ContentBlock::Text(text) => kept(&text.text),
-                ContentBlock::Resource(embedded) => match &embedded.resource {
+            .map(|block| match block.block() {
+                rmcp::model::ContentBlock::Text(text) => kept(&text.text),
+                rmcp::model::ContentBlock::Resource(embedded) => match &embedded.resource {
                     ResourceContents::TextResourceContents { text, .. } => kept(text),
                     _ => 0,
                 },
@@ -1505,7 +1564,7 @@ fn kept_chars(message: &Message) -> usize {
 /// Whether `block` is a text block marked to be left out of a cut, such as
 /// context a hook added to the user's message.
 fn is_omitted_from_cut(block: &ContentBlock) -> bool {
-    matches!(block, ContentBlock::Text(text) if is_marked_omitted_from_cut(text))
+    matches!(block.block(), rmcp::model::ContentBlock::Text(text) if is_marked_omitted_from_cut(text))
 }
 
 fn is_marked_omitted_from_cut(text: &TextContent) -> bool {

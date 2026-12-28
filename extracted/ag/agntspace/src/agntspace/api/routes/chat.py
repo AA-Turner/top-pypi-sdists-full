@@ -177,7 +177,13 @@ async def get_messages(
     cursor on draft assistant rows."""
     memory = request.app.state.memory
     # Fetch one extra to detect whether older messages remain beyond this page.
-    rows = await memory.get_messages_detailed(conversation_id, limit=limit + 1, before=before)
+    from agntspace.api.private_access import direct_owner
+    from agntspace.security.vault_privacy import strict_enabled
+    contract = getattr(request.app.state, "contract", None)
+    options = {}
+    if strict_enabled(getattr(contract, "rules", None)) and direct_owner(request):
+        options["owner_history"] = True
+    rows = await memory.get_messages_detailed(conversation_id, limit=limit + 1, before=before, **options)
     has_more = len(rows) > limit
     # rows are oldest-first; the extra "peek" row is the oldest → drop it.
     page = rows[1:] if has_more else rows

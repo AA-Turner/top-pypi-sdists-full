@@ -10,8 +10,8 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
 use databricks_zerobus_ingest_sdk::{
-    AckCallback as RustAckCallback, HeadersProvider as RustHeadersProvider, PersistentStream,
-    PersistentStreamBuilder, ZerobusSdk as RustSdk,
+    AckCallback as RustAckCallback, HeadersProvider as RustHeadersProvider, OffsetId,
+    PersistentStream, PersistentStreamBuilder, ZerobusSdk as RustSdk,
 };
 
 use crate::auth::HeadersProviderWrapper;
@@ -31,6 +31,7 @@ pub struct PersistentStreamSettings {
     recovery_timeout_ms: Option<u64>,
     recovery_backoff_ms: Option<u64>,
     recovery_retries: Option<u32>,
+    create_retries: Option<u32>,
     server_lack_of_ack_timeout_ms: Option<u64>,
     flush_timeout_ms: Option<u64>,
     max_inflight_requests: Option<usize>,
@@ -40,6 +41,8 @@ pub struct PersistentStreamSettings {
     /// own flag.
     callback_max_wait_time_ms_set: bool,
     callback_max_wait_time_ms: Option<u64>,
+    /// `None` unless set: the Rust `resume()` rejects any seed, even 0.
+    offset_id_seed: Option<OffsetId>,
 }
 
 #[pymethods]
@@ -54,6 +57,7 @@ impl PersistentStreamSettings {
         recovery_timeout_ms = None,
         recovery_backoff_ms = None,
         recovery_retries = None,
+        create_retries = None,
         server_lack_of_ack_timeout_ms = None,
         flush_timeout_ms = None,
         max_inflight_requests = None,
@@ -61,6 +65,7 @@ impl PersistentStreamSettings {
         ack_callback = None,
         callback_max_wait_time_ms_set = false,
         callback_max_wait_time_ms = None,
+        offset_id_seed = None,
     ))]
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -72,6 +77,7 @@ impl PersistentStreamSettings {
         recovery_timeout_ms: Option<u64>,
         recovery_backoff_ms: Option<u64>,
         recovery_retries: Option<u32>,
+        create_retries: Option<u32>,
         server_lack_of_ack_timeout_ms: Option<u64>,
         flush_timeout_ms: Option<u64>,
         max_inflight_requests: Option<usize>,
@@ -79,6 +85,7 @@ impl PersistentStreamSettings {
         ack_callback: Option<Py<AckCallback>>,
         callback_max_wait_time_ms_set: bool,
         callback_max_wait_time_ms: Option<u64>,
+        offset_id_seed: Option<OffsetId>,
     ) -> Self {
         Self {
             client_id,
@@ -89,6 +96,7 @@ impl PersistentStreamSettings {
             recovery_timeout_ms,
             recovery_backoff_ms,
             recovery_retries,
+            create_retries,
             server_lack_of_ack_timeout_ms,
             flush_timeout_ms,
             max_inflight_requests,
@@ -96,6 +104,7 @@ impl PersistentStreamSettings {
             ack_callback,
             callback_max_wait_time_ms_set,
             callback_max_wait_time_ms,
+            offset_id_seed,
         }
     }
 }
@@ -119,12 +128,14 @@ pub(crate) struct PersistentConfig {
     recovery_timeout_ms: Option<u64>,
     recovery_backoff_ms: Option<u64>,
     recovery_retries: Option<u32>,
+    create_retries: Option<u32>,
     server_lack_of_ack_timeout_ms: Option<u64>,
     flush_timeout_ms: Option<u64>,
     max_inflight_requests: Option<usize>,
     max_ingest_payload_bytes: Option<usize>,
     ack_callback: Option<Arc<dyn RustAckCallback>>,
     callback_max_wait_time_ms: Option<Option<u64>>,
+    offset_id_seed: Option<OffsetId>,
 }
 
 impl PersistentConfig {
@@ -171,6 +182,7 @@ impl PersistentConfig {
             recovery_timeout_ms: settings.recovery_timeout_ms,
             recovery_backoff_ms: settings.recovery_backoff_ms,
             recovery_retries: settings.recovery_retries,
+            create_retries: settings.create_retries,
             server_lack_of_ack_timeout_ms: settings.server_lack_of_ack_timeout_ms,
             flush_timeout_ms: settings.flush_timeout_ms,
             max_inflight_requests: settings.max_inflight_requests,
@@ -181,6 +193,7 @@ impl PersistentConfig {
             callback_max_wait_time_ms: settings
                 .callback_max_wait_time_ms_set
                 .then_some(settings.callback_max_wait_time_ms),
+            offset_id_seed: settings.offset_id_seed,
         })
     }
 
@@ -216,6 +229,9 @@ impl PersistentConfig {
         if let Some(v) = self.recovery_retries {
             b = b.recovery_retries(v);
         }
+        if let Some(v) = self.create_retries {
+            b = b.create_retries(v);
+        }
         if let Some(v) = self.server_lack_of_ack_timeout_ms {
             b = b.server_lack_of_ack_timeout_ms(v);
         }
@@ -233,6 +249,9 @@ impl PersistentConfig {
         }
         if let Some(v) = self.callback_max_wait_time_ms {
             b = b.callback_max_wait_time_ms(v);
+        }
+        if let Some(seed) = self.offset_id_seed {
+            b = b.offset_id_seed(seed);
         }
         b
     }

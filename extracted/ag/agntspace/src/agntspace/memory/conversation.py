@@ -7,7 +7,7 @@ import logging
 import re
 import uuid
 from collections.abc import Sequence
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import aiosqlite
 
@@ -145,6 +145,8 @@ class ConversationMemory:
         db_read: aiosqlite.Connection | None = None,
     ) -> None:
         self._db = db
+        self._privacy_contract = None
+        self._last_message_time: datetime | None = None
         # P2.2 (2026-05-11 night-4): optional read-replica connection. When
         # provided, pure-SELECT methods route through it so they don't queue
         # behind in-flight writes on ``self._db``. Falls back to the writer
@@ -610,6 +612,21 @@ class ConversationMemory:
             log.debug("drain_ws_push_signals failed", exc_info=True)
             return []
 
+    def bind_privacy(self, contract) -> None:
+        self._privacy_contract = contract
+
+    def replay_after(self) -> str:
+        return self._privacy_contract.replay_after() if self._privacy_contract is not None else ""
+
+    def _message_time(self) -> str:
+        # Windows can give consecutive writes the same wall time. Compaction
+        # and replay use a strict timestamp cursor, so a tie loses messages.
+        now = datetime.now(UTC)
+        if self._last_message_time is not None and now <= self._last_message_time:
+            now = self._last_message_time + timedelta(microseconds=1)
+        self._last_message_time = now
+        return now.isoformat(timespec="microseconds")
+
     async def add_message(
         self, conversation_id: str, role: str, content: str,
         provenance: dict | None = None,
@@ -633,7 +650,7 @@ class ConversationMemory:
         import json as _json
 
         mid = message_id or uuid.uuid4().hex
-        now = datetime.now(UTC).isoformat()
+        now = self._message_time()
         token_count = len(content) // 4  # rough approximation
         prov_json = _json.dumps(provenance) if provenance else None
         # The first user message becomes the initial title (ChatGPT default)
@@ -729,7 +746,7 @@ class ConversationMemory:
         leaves the column NULL (unbranched, the common case).
         """
         await self._ensure_schema()
-        now = datetime.now(UTC).isoformat()
+        now = self._message_time()
         streaming_flag = 1 if streaming else 0
         token_count = len(content) // 4
         model_value = model if model is not None else ""
@@ -913,7 +930,7 @@ class ConversationMemory:
         body = _json.dumps(payload)
 
         mid = uuid.uuid4().hex
-        now = datetime.now(UTC).isoformat()
+        now = self._message_time()
         await self._db.execute(
             "INSERT OR IGNORE INTO conversations (id, title, created_at, updated_at) "
             "VALUES (?, ?, ?, ?)",
@@ -950,8 +967,8 @@ class ConversationMemory:
         cursor = await self._db_read.execute(
             "SELECT role, content, provenance FROM messages "
             "WHERE conversation_id = ? AND COALESCE(is_active, 1) = 1 "
-            "ORDER BY created_at ASC LIMIT ?",
-            (conversation_id, limit),
+            "AND created_at > ? ORDER BY created_at ASC LIMIT ?",
+            (conversation_id, self.replay_after(), limit),
         )
         rows = await cursor.fetchall()
         out: list[Message] = []
@@ -964,6 +981,7 @@ class ConversationMemory:
 
     async def get_messages_detailed(
         self, conversation_id: str, limit: int = 100, before: str | None = None,
+        *, owner_history: bool = False,
     ) -> list[dict]:
         """Fetch messages with the metadata the UI needs to render them:
         id, role, content, streaming flag, created_at. The streaming flag
@@ -1015,22 +1033,23 @@ class ConversationMemory:
             "             AND s.role = m.role AND s.branch_group_id = m.branch_group_id"
             "         ) END AS branch_count "
             "  FROM messages m "
-            "  WHERE m.conversation_id = ? AND COALESCE(m.is_active, 1) = 1 "
+            "  WHERE m.conversation_id = ? AND COALESCE(m.is_active, 1) = 1 AND m.created_at > ? "
         )
+        floor = "" if owner_history else self.replay_after()
         if before:
             cursor = await self._db_read.execute(
                 _select
                 + "    AND m.created_at < ? "
                 "  ORDER BY m.created_at DESC LIMIT ?"
                 ") ORDER BY created_at ASC",
-                (conversation_id, before, limit),
+                (conversation_id, floor, before, limit),
             )
         else:
             cursor = await self._db_read.execute(
                 _select
                 + "  ORDER BY m.created_at DESC LIMIT ?"
                 ") ORDER BY created_at ASC",
-                (conversation_id, limit),
+                (conversation_id, floor, limit),
             )
         rows = await cursor.fetchall()
         out: list[dict] = []
@@ -1095,8 +1114,9 @@ class ConversationMemory:
         # separated term (any order, case-insensitive via LIKE). Fully
         # parameterised — no SQL-injection surface. Cap the token count so a
         # pathological query can't build an enormous WHERE clause.
-        clauses = []
-        params: list[object] = []
+        clauses = ["m.created_at > ?", "c.created_at > ?"]
+        floor = self.replay_after()
+        params: list[object] = [floor, floor]
         for tok in tokens[:8]:
             clauses.append("m.content LIKE ? ESCAPE '\\'")
             params.append(f"%{_like_escape(tok)}%")
@@ -1135,8 +1155,8 @@ class ConversationMemory:
         """
         cursor = await self._db.execute(
             "SELECT id, role, content, created_at FROM messages "
-            "WHERE id = ? AND conversation_id = ?",
-            (message_id, conversation_id),
+            "WHERE id = ? AND conversation_id = ? AND created_at > ?",
+            (message_id, conversation_id, self.replay_after()),
         )
         row = await cursor.fetchone()
         if not row:
@@ -1379,7 +1399,7 @@ class ConversationMemory:
 
         # 4. Insert the edited prompt as the new active version at end-of-thread.
         new_id = uuid.uuid4().hex
-        now = datetime.now(UTC).isoformat()
+        now = self._message_time()
         token_count = len(new_content) // 4
         await self._db.execute(
             "INSERT INTO messages "
@@ -1623,8 +1643,8 @@ class ConversationMemory:
         cursor = await self._db.execute(
             "SELECT id, role, content, created_at FROM messages "
             "WHERE conversation_id = ? AND role = 'user' AND COALESCE(is_active, 1) = 1 "
-            "ORDER BY created_at DESC LIMIT 1",
-            (conversation_id,),
+            "AND created_at > ? ORDER BY created_at DESC LIMIT 1",
+            (conversation_id, self.replay_after()),
         )
         row = await cursor.fetchone()
         if not row:
@@ -1654,8 +1674,8 @@ class ConversationMemory:
         cursor = await self._db.execute(
             "SELECT provenance FROM messages "
             "WHERE conversation_id = ? AND role = 'user' AND COALESCE(is_active, 1) = 1 "
-            "ORDER BY created_at DESC LIMIT 20",
-            (conversation_id,),
+            "AND created_at > ? ORDER BY created_at DESC LIMIT 20",
+            (conversation_id, self.replay_after()),
         )
         rows = await cursor.fetchall()
         for row in rows:
@@ -1710,7 +1730,7 @@ class ConversationMemory:
         cursor = await self._db_read.execute(
             "SELECT conversation_id, id, role, content, created_at FROM messages "
             "WHERE created_at >= ? ORDER BY created_at ASC LIMIT ?",
-            (since_iso, limit),
+            (max(since_iso, self.replay_after()), limit),
         )
         rows = await cursor.fetchall()
         return [
@@ -1763,7 +1783,7 @@ class ConversationMemory:
         if max_tokens is None:
             max_tokens = int(cfg.get("window_tokens", 8000)) if cfg else 8000
         summary_message: Message | None = None
-        after = ""
+        after = self.replay_after()
         comp = await self.get_compaction(conversation_id) if cfg and cfg.get("enabled", True) else None
         if comp is not None and not comp["stale"]:
             text = _compaction.render_summary(comp, cfg)
@@ -1772,7 +1792,7 @@ class ConversationMemory:
 
                 text = sanitize_for_llm(text, source="untrusted_channel", context="conversation summary")
             summary_message = Message(role="user", content=text)
-            after = comp["upto_created_at"]
+            after = max(after, comp["upto_created_at"])
         cursor = await self._db_read.execute(
             "SELECT role, content, token_count, provenance FROM messages "
             "WHERE conversation_id = ? AND role IN ('user', 'assistant') "
@@ -1835,8 +1855,8 @@ class ConversationMemory:
         cursor = await self._db_read.execute(
             "SELECT COUNT(*), COALESCE(SUM(LENGTH(content)), 0) FROM messages "
             "WHERE conversation_id = ? AND role IN ('user', 'assistant') "
-            "AND COALESCE(is_active, 1) = 1 AND created_at <= ?",
-            (conversation_id, upto_created_at),
+            "AND COALESCE(is_active, 1) = 1 AND created_at <= ? AND created_at > ?",
+            (conversation_id, upto_created_at, self.replay_after()),
         )
         row = await cursor.fetchone()
         return (int(row[0] or 0), int(row[1] or 0)) if row else (0, 0)
@@ -1855,7 +1875,7 @@ class ConversationMemory:
             row = await cursor.fetchone()
         except aiosqlite.OperationalError:
             return None  # table not created yet on this database
-        if not row:
+        if not row or row[1] <= self.replay_after():
             return None
         comp = {
             "id": row[0], "upto_created_at": row[1], "upto_message_id": row[2],
@@ -1877,7 +1897,7 @@ class ConversationMemory:
             "SELECT id, role, content, created_at, token_count, provenance FROM messages "
             "WHERE conversation_id = ? AND role IN ('user', 'assistant') "
             "AND COALESCE(is_active, 1) = 1 AND created_at > ? ORDER BY created_at ASC",
-            (conversation_id, after_created_at or ""),
+            (conversation_id, max(after_created_at or "", self.replay_after())),
         )
         out: list[dict] = []
         for mid, role, content, created_at, token_count, prov_raw in await cursor.fetchall():
@@ -1927,7 +1947,8 @@ class ConversationMemory:
         """The conversation's "always keep" instruction for summaries ("" = none)."""
         await self._ensure_schema()
         cursor = await self._db.execute(
-            "SELECT compaction_keep FROM conversations WHERE id = ?", (conversation_id,),
+            "SELECT compaction_keep FROM conversations WHERE id = ? AND created_at > ?",
+            (conversation_id, self.replay_after()),
         )
         row = await cursor.fetchone()
         return str(row[0] or "") if row else ""
@@ -2575,10 +2596,13 @@ class ConversationMemory:
         try:
             cursor = await self._db.execute(
                 "SELECT artifact_type, artifact_path, artifact_meta "
-                "FROM conversations WHERE id = ?",
-                (conversation_id,),
+                "FROM conversations WHERE id = ? AND created_at > ?",
+                (conversation_id, self.replay_after()),
             )
             row = await cursor.fetchone()
+            if (row and row[0] and self._privacy_contract is not None
+                    and self._privacy_contract.is_strictly_private(row[1] or "")):
+                return None
             if row and row[0]:
                 return {
                     "type": row[0],

@@ -1355,11 +1355,20 @@ class SuppressedNode:
 _R = TypeVar("_R")
 
 
+_in_replay_hook: ContextVar[bool] = ContextVar("bitfab_in_replay_hook", default=False)
+
+
+def in_replay_hook() -> bool:
+    return _in_replay_hook.get()
+
+
 def unrecorded(fn: Callable[..., _R], *args: Any, **kwargs: Any) -> _R:
     token = _session.set(())
+    hook_token = _in_replay_hook.set(True)
     try:
         return fn(*args, **kwargs)
     finally:
+        _in_replay_hook.reset(hook_token)
         _session.reset(token)
 
 

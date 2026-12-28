@@ -399,6 +399,8 @@ class QuarantineRow:
 
 
 # === Schema migrations =====================================================
+#: The migration that created ``fill_receipts``: no fill before it has a receipt.
+_FILL_RECEIPTS_VERSION: Final = 10
 
 # This list is **append-only** — old tuples are never modified because
 # they already represent state applied in production DBs. A new column
@@ -709,7 +711,7 @@ _MIGRATIONS: list[tuple[int, str, str]] = [
         ALTER TABLE spot_inventory_epoch
             ADD COLUMN reread_until_ms INTEGER;
     """),
-    (10, "fill_receipts table", """
+    (_FILL_RECEIPTS_VERSION, "fill_receipts table", """
         -- The sync engine's durable receipt of every fill it took, keyed by
         -- the venue's fill id on the LOGICAL run_id (a restart is a new
         -- instance of the same run and must see the receipts of the
@@ -957,6 +959,9 @@ class BrokerStore:
         # Holding the reference keeps the lock alive; :meth:`close` releases
         # every lock left, since no run of a closed store can be driven.
         self._owner_locks: set[ProcessLifetimeLock] = set()
+        # Set by :meth:`close`; the closed connection stays referenced so a
+        # late use raises sqlite3's own error instead of touching ``None``.
+        self._closed = False
         # ``isolation_level=""`` = default; we open explicit transactions
         # via :meth:`transaction` (which wraps ``with conn:``). The
         # sqlite3 module's autocommit mode is not what it looks like at
@@ -1148,21 +1153,26 @@ class BrokerStore:
     def close(self) -> None:
         """Release the owner locks of the runs left open and close the connection.
 
+        The connection closes under :attr:`~BrokerStore._lock`, like every other
+        use of it: a read or write still running on the broker event-loop
+        thread finishes first, and one arriving later raises
+        :class:`sqlite3.ProgrammingError` on the closed connection. Closing it
+        under a statement another thread is stepping crashes the interpreter.
+
         Repeated calls are no-ops.
         """
-        if self._conn is None:
-            return
         with self._lock:
+            if self._closed:
+                return
+            self._closed = True
             owner_locks, self._owner_locks = self._owner_locks, set()
         try:
             with contextlib.ExitStack() as releases:
                 for owner_lock in owner_locks:
                     releases.callback(owner_lock.release)
         finally:
-            try:
+            with self._lock:
                 self._conn.close()
-            finally:
-                self._conn = None  # type: ignore[assignment]
 
     def __enter__(self) -> 'BrokerStore':
         return self
@@ -3506,6 +3516,41 @@ class RunContext:
         with self._store.read_lock() as conn:
             rows = conn.execute(
                 sql, (self.run_id, account_id, product_id),
+            ).fetchall()
+        return [_row_to_spot_execution(row) for row in rows]
+
+    # noinspection SqlResolve
+    def untaken_spot_executions(
+            self, account_id: str, product_id: str,
+    ) -> list[SpotExecutionRow]:
+        """The ledger rows of this logical run whose fill the sync engine never took.
+
+        A row without a ``booked`` receipt (:meth:`fill_delivered`), oldest
+        first in the order of :meth:`iter_spot_executions`, whatever its
+        ``delivered`` and ``retired`` markers say: both speak of the
+        inventory, not of the engine's books. Only fills a missing receipt
+        says something about are looked at: those younger than the store's
+        receipts and than :attr:`retention_days` (:meth:`~BrokerStore.purge`
+        deletes older receipts, never the rows of an open inventory).
+
+        :param account_id: The plugin's authenticated account id.
+        :param product_id: Venue product identifier.
+        """
+        with self._store.read_lock() as conn:
+            kept_since = conn.execute(
+                "SELECT applied_ts_ms FROM _migrations WHERE version = ?",
+                (_FILL_RECEIPTS_VERSION,),
+            ).fetchone()['applied_ts_ms']
+            rows = conn.execute(
+                "SELECT * FROM spot_executions "
+                "WHERE run_id = ? AND account_id = ? AND product_id = ? AND ts_ms >= ? "
+                "  AND NOT EXISTS ("
+                "      SELECT 1 FROM fill_receipts r "
+                "      WHERE r.run_id = spot_executions.run_id "
+                "        AND r.fill_id = spot_executions.fill_id AND r.booked = 1) "
+                "ORDER BY ts_ms, COALESCE(venue_seq, 0), fill_id",
+                (self.run_id, account_id, product_id,
+                 max(kept_since, _now_ms() - self.retention_days * 86_400_000)),
             ).fetchall()
         return [_row_to_spot_execution(row) for row in rows]
 

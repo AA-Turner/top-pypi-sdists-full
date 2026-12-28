@@ -2,7 +2,7 @@
 
 Unlike K2, K3 uses separate message/think/response/tools elements. Response
 parsing requires those special tokens to be preserved when decoding samples.
-Images are not supported by the current K3 serving path and are rejected.
+Multimodal image parts are framed with `<|media_begin|>image {width}x{height}<|media_content|><|media_pad|><|media_end|>` for both sampling and chunked supervised training.
 """
 
 from __future__ import annotations
@@ -18,10 +18,21 @@ from river_client.renderers.tool_arguments import (
     find_outside_json_strings,
     standard_json,
 )
+
+from river_client.renderers.kimi import (
+    _ChunkBuilder,
+    _truncate_chunks_to_length,
+    MEDIA_END,
+    MEDIA_PAD,
+    kimi_image_token_count,
+)
 from river_client.renderers.base import (
     append_visible_text,
+    image_part_size,
     rejected_call_text,
     ContentPart,
+    Image,
+    ImagePart,
     Message,
     ParsedResponse,
     Renderer,
@@ -35,6 +46,18 @@ from river_client.renderers.base import (
 )
 
 END_OF_MESSAGE = "<|end_of_msg|>"
+
+_MEDIA_BEGIN = "<|media_begin|>"
+_MEDIA_CONTENT = "<|media_content|>"
+_K3_IN_PATCH_LIMIT = 65536
+_K3_PATCH_LIMIT_ON_ONE_SIDE = 512
+
+
+def _media_image_open(width: int, height: int) -> str:
+    """K3/K3.1 serving image header carrying original `(width, height)` (`http.rs:2827`)."""
+    return f"{_MEDIA_BEGIN}image {width}x{height}{_MEDIA_CONTENT}"
+
+
 _ATTR = re.compile(r'([\w-]+)="([^"]*)"')
 _SEP = "<|sep|>"
 
@@ -90,7 +113,22 @@ def _value_type(value: Any) -> str:
     )
 
 
-def _content(message: Message) -> tuple[str, str]:
+def _has_image_parts(messages: list[Message]) -> bool:
+    for msg in messages:
+        content = msg.get("content")
+        if isinstance(content, list):
+            for part in content:
+                if part.get("type") == "image":
+                    return True
+    return False
+
+
+def _content(
+    message: Message,
+    *,
+    images: list[Image] | None = None,
+    image_formats: list[str] | None = None,
+) -> tuple[str, str]:
     content = message.get("content") or ""
     reasoning = message.get("reasoning_content") or message.get("reasoning") or ""
     if isinstance(content, str):
@@ -99,6 +137,16 @@ def _content(message: Message) -> tuple[str, str]:
     for part in content:
         if part["type"] == "text":
             texts.append(part["text"])
+        elif part["type"] == "image" and message["role"] != "assistant":
+            if message["role"] == "system" and message.get("tools"):
+                raise ValueError(
+                    "Kimi K3 system messages cannot combine tools with image content"
+                )
+            h, w = image_part_size(part)  # type: ignore[arg-type]
+            texts.append(f"{_media_image_open(w, h)}{MEDIA_PAD}{MEDIA_END}")
+            if images is not None and image_formats is not None:
+                images.append(part["image"])
+                image_formats.append(part["format"])
         elif part["type"] == "thinking" and message["role"] == "assistant":
             thoughts.append(part["thinking"])
         else:
@@ -401,7 +449,7 @@ def _controls(tool_choice, response_format, response_schema) -> str:
 
 
 class KimiK3Renderer(Renderer):
-    """Text-only K3 renderer with retained reasoning by default, like serving."""
+    """Multimodal K3/K3.1 renderer with retained reasoning by default, like serving."""
 
     def __init__(
         self,
@@ -448,7 +496,14 @@ class KimiK3Renderer(Renderer):
             )
         return "".join(parts)
 
-    def _render(self, messages: list[Message], *, generated_turn: int | None = None):
+    def _render(
+        self,
+        messages: list[Message],
+        *,
+        generated_turn: int | None = None,
+        images: list[Image] | None = None,
+        image_formats: list[str] | None = None,
+    ):
         messages = _normalize_messages(messages)
         # Training must use the selected target's inference context, not a
         # trailing user turn that has not happened when that target is sampled.
@@ -479,7 +534,9 @@ class KimiK3Renderer(Renderer):
                     )
                 attributes.update(tool=name, index=str(tool_index))
             header = _open("message", **attributes)
-            body, reasoning = _content(message)
+            body, reasoning = _content(
+                message, images=images, image_formats=image_formats
+            )
             if role == "system" and message.get("tools"):
                 header = _open("message", role="system", type="tool-declare")
                 body = (
@@ -533,14 +590,23 @@ class KimiK3Renderer(Renderer):
         response_format: str | dict | None = None,
         response_schema: dict | None = None,
     ) -> SamplePrompt:
-        return SamplePrompt(
-            prompt=self.build_prompt_str(
-                messages,
-                tools=tools,
-                tool_choice=tool_choice,
-                response_format=response_format,
-                response_schema=response_schema,
+        images: list[Image] = []
+        image_formats: list[str] = []
+        prompt = (
+            self._prefix(tools)
+            + "".join(
+                item[1] + item[2] + END_OF_MESSAGE
+                for item in self._render(
+                    messages, images=images, image_formats=image_formats
+                )
             )
+            + _controls(tool_choice, response_format, response_schema)
+            + self._generation_prompt()
+        )
+        return SamplePrompt(
+            prompt=prompt,
+            images=images,
+            image_formats=image_formats,
         )
 
     def get_stop_strings(self) -> list[str]:
@@ -628,21 +694,98 @@ class KimiK3Renderer(Renderer):
             raise ValueError(
                 "Train one assistant turn per example when using K3 request controls or stripping history reasoning"
             )
-        ids, weights = [], []
+        if not _has_image_parts(messages):
+            ids, weights = [], []
 
-        def emit(text: str, weight: float):
-            tokens = self.tokenizer.encode(text, add_special_tokens=False)
-            ids.extend(tokens)
-            weights.extend([weight] * len(tokens))
+            def emit(text: str, weight: float):
+                tokens = self.tokenizer.encode(text, add_special_tokens=False)
+                ids.extend(tokens)
+                weights.extend([weight] * len(tokens))
 
-        emit(self._prefix(tools), 0.0)
+            emit(self._prefix(tools), 0.0)
+            for index, (role, header, body) in enumerate(rendered):
+                trainable = role == "assistant" and (
+                    train_on == TrainOnWhat.ALL_ASSISTANT or index == last
+                )
+                if index == last:
+                    emit(controls, 0.0)
+                emit(header, 0.0)
+                emit(body, float(trainable))
+                emit(END_OF_MESSAGE, float(trainable and train_on_eos))
+            return TrainingExample(
+                input_ids=ids[:max_length], weights=weights[:max_length]
+            )
+
+        pad_toks = self.tokenizer.encode(MEDIA_PAD, add_special_tokens=False)
+        media_pad_id = pad_toks[0] if len(pad_toks) == 1 else 163_605
+        builder = _ChunkBuilder()
+
+        def emit_chunk(text: str, weight: float) -> None:
+            if text:
+                builder.add_text(
+                    self.tokenizer.encode(text, add_special_tokens=False), weight
+                )
+
+        norm_msgs = _normalize_messages(messages)
+        emit_chunk(self._prefix(tools), 0.0)
         for index, (role, header, body) in enumerate(rendered):
             trainable = role == "assistant" and (
                 train_on == TrainOnWhat.ALL_ASSISTANT or index == last
             )
             if index == last:
-                emit(controls, 0.0)
-            emit(header, 0.0)
-            emit(body, float(trainable))
-            emit(END_OF_MESSAGE, float(trainable and train_on_eos))
-        return TrainingExample(input_ids=ids[:max_length], weights=weights[:max_length])
+                emit_chunk(controls, 0.0)
+            emit_chunk(header, 0.0)
+            msg = norm_msgs[index] if index < len(norm_msgs) else None
+            content = msg.get("content") if msg is not None else None
+            if (
+                role != "assistant"
+                and isinstance(content, list)
+                and any(p.get("type") == "image" for p in content)
+            ):
+                if role == "system" and msg is not None and msg.get("tools"):
+                    raise ValueError(
+                        "Kimi K3 system messages cannot combine tools with image content"
+                    )
+                text_buf: list[str] = []
+                for part in content:
+                    if part["type"] == "text":
+                        text_buf.append(part["text"])
+                    elif part["type"] == "image":
+                        if text_buf:
+                            emit_chunk("".join(text_buf), 0.0)
+                            text_buf.clear()
+                        img_part: ImagePart = part  # type: ignore[assignment]
+                        h, w = image_part_size(img_part)
+                        emit_chunk(_media_image_open(w, h), 0.0)
+                        builder.add_image(
+                            data=img_part["image"],
+                            format=img_part["format"],
+                            expected_tokens=kimi_image_token_count(
+                                h,
+                                w,
+                                in_patch_limit=_K3_IN_PATCH_LIMIT,
+                                patch_limit_on_one_side=_K3_PATCH_LIMIT_ON_ONE_SIDE,
+                            ),
+                            placeholder_id=media_pad_id,
+                        )
+                        emit_chunk(MEDIA_END, 0.0)
+                if text_buf:
+                    emit_chunk("".join(text_buf), 0.0)
+                emit_chunk(_close("message"), 0.0)
+            else:
+                emit_chunk(body, float(trainable))
+            emit_chunk(END_OF_MESSAGE, float(trainable and train_on_eos))
+
+        builder.finish()
+        input_ids = builder.flat_ids
+        weights = builder.weights
+        model_input = builder.chunks
+        if max_length is not None and len(input_ids) > max_length:
+            model_input, expanded_length = _truncate_chunks_to_length(
+                model_input, max_length
+            )
+            input_ids = input_ids[:expanded_length]
+            weights = weights[:expanded_length]
+        return TrainingExample(
+            input_ids=input_ids, weights=weights, model_input=model_input
+        )

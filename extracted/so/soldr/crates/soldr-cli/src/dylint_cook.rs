@@ -67,6 +67,7 @@ const LOCK_NAME: &str = ".soldr-dylint-cook.lock";
 const WRAPPER_IDENTITY: &str = "soldr-dylint-dependency-cook-v1";
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[expect(clippy::struct_excessive_bools, reason = "baseline, soldr#5136")]
 struct DylintCookArgs {
     #[serde(skip)]
     json: bool,
@@ -109,6 +110,7 @@ struct CompilerPlan {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[expect(clippy::struct_excessive_bools, reason = "baseline, soldr#5136")]
 struct BuildShape {
     operation: &'static str,
     /// Which of the two Dylint target trees this cook prepared
@@ -390,10 +392,15 @@ async fn run_check_shaped_cook(
         "--recipe-path".into(),
         recipe_path.display().to_string(),
     ];
-    let code = cargo_front_door::run_cargo_front_door(&prepare, cache_enabled, false).await?;
+    let policy = crate::front_door_policy::FrontDoorPolicy::from_flags(cache_enabled, false);
+    let code = cargo_front_door::run_cargo_front_door(&prepare, policy).await?;
     if code != 0 {
         return Ok(code);
     }
+    // soldr#5437: strip cargo-chef's generated `lib.plugin` and deprecated
+    // `[lib] edition = ...` keys before reconstructing manifests so the nightly
+    // cook emits zero `warning: Cargo.toml:` diagnostics.
+    crate::cook::sanitize_cargo_chef_recipe_manifests(recipe_path)?;
     let reconstruct = vec![
         format!("+{}", plan.channel),
         "chef".into(),
@@ -402,16 +409,11 @@ async fn run_check_shaped_cook(
         recipe_path.display().to_string(),
         "--no-build".into(),
     ];
-    let code = cargo_front_door::run_cargo_front_door(&reconstruct, cache_enabled, false).await?;
+    let code = cargo_front_door::run_cargo_front_door(&reconstruct, policy).await?;
     if code != 0 {
         return Ok(code);
     }
-    cargo_front_door::run_cargo_front_door(
-        &build_check_args(args, plan, target_dir),
-        cache_enabled,
-        false,
-    )
-    .await
+    cargo_front_door::run_cargo_front_door(&build_check_args(args, plan, target_dir), policy).await
 }
 
 /// Build the cargo invocation for the cook's final build/check step.
@@ -498,7 +500,14 @@ async fn remove_workspace_dummy_artifacts(
     for package in packages {
         clean.extend(["--package".into(), package]);
     }
-    let code = cargo_front_door::run_cargo_front_door(&clean, false, false).await?;
+    let code = cargo_front_door::run_cargo_front_door(
+        &clean,
+        crate::front_door_policy::FrontDoorPolicy::new(
+            crate::front_door_policy::CacheMode::Disabled,
+            crate::front_door_policy::InheritedEnvTrust::Untrusted,
+        ),
+    )
+    .await?;
     if code != 0 {
         return Err(SoldrError::Other(format!(
             "soldr dylint cook: dummy artifact cleanup failed with exit {code}"
@@ -824,7 +833,9 @@ fn workspace_source_lock_path(root: &Path) -> PathBuf {
                 } else {
                     root.join(git_dir)
                 };
-                return git_dir.join("soldr-dylint-cook.lock");
+                if git_dir.is_dir() {
+                    return git_dir.join("soldr-dylint-cook.lock");
+                }
             }
         }
     }

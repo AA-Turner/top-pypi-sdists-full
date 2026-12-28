@@ -15,7 +15,6 @@ from .commands import (
     AgentMessageAccepted,
     InstructionsCommand,
     SessionCommandAccepted,
-    SessionCommandBusy,
     SessionCommandRejected,
     SessionCommandResult,
 )
@@ -78,8 +77,6 @@ def read_instructions_result(result: SessionCommandResult) -> InstructionsRefusa
     """
     if isinstance(result, SessionCommandAccepted):
         return None
-    if isinstance(result, SessionCommandBusy):
-        return InstructionsRefusal(kind="busy", message="The Session cannot take instructions yet")
     if isinstance(result, AgentMessageAccepted):
         raise RuntimeError("An instructions command returned agent-message admission")
     return _read_rejection(result)

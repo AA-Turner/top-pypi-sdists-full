@@ -5,8 +5,11 @@ from __future__ import annotations
 import logging
 import re
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
+
+from agntspace.api.private_access import direct_owner, require_owner
+from agntspace.security.vault_privacy import PRIVATE_ROOT, canonical, policy_paths, strict_enabled
 
 log = logging.getLogger(__name__)
 
@@ -23,6 +26,7 @@ class ContractUpdate(BaseModel):
     block: list[str] | None = None
     overrides: dict[str, str] | None = None
     gated_dirs: list[str] | None = None
+    strictly_private_dirs: list[str] | None = None
     journal_thinking: str | None = None
     journal_observations: str | None = None
     journal_decisions: str | None = None
@@ -37,6 +41,15 @@ async def get_structured_contract(request: Request) -> dict:
     """Get the contract as structured JSON for the visual editor."""
     contract = request.app.state.contract
     rules = contract.rules
+
+    if strict_enabled(rules):
+        require_owner(request)
+
+    def paths(values):
+        return list(dict.fromkeys(canonical(v) for v in values))
+
+    protected = paths(rules.gated_dirs)
+    private = paths(getattr(rules, "strictly_private_dirs", []))
 
     # Also read the raw contract for non-YAML settings
     vault = request.app.state.vault
@@ -53,7 +66,7 @@ async def get_structured_contract(request: Request) -> dict:
     vault_dirs = _discover_vault_dirs(vault)
     # Include dirs from gated_dirs not yet on disk
     all_known = set(vault_dirs["user"] + vault_dirs["custom"])
-    for d in rules.gated_dirs:
+    for d in dict.fromkeys(protected + private):
         if d not in all_known:
             vault_dirs["custom"].append(d)
     vault_dirs["custom"].sort()
@@ -65,7 +78,9 @@ async def get_structured_contract(request: Request) -> dict:
             "confirm": sorted(rules.confirm),
             "block": sorted(rules.block),
             "overrides": rules.overrides,
-            "gated_dirs": rules.gated_dirs,
+            "gated_dirs": protected,
+            "strictly_private_dirs": private,
+            "reserved_private_dirs": [PRIVATE_ROOT],
         },
         "settings": {
             "privacy_mode": rules.privacy_mode,
@@ -78,9 +93,36 @@ async def get_structured_contract(request: Request) -> dict:
             "reflection_approval": _extract_setting(content, "Reflection approval", "review"),
             "weekly_reflection": _extract_setting(content, "Weekly reflection", "on"),
         },
+        "local_owner": direct_owner(request),
         "all_actions": all_actions,
         "vault_dirs": vault_dirs,
     }
+
+
+class PrivateQuestion(BaseModel):
+    path: str
+    question: str
+
+
+@router.post("/private-answer")
+async def ask_private(request: Request, body: PrivateQuestion):
+    """The owner can consult a single protected source outside shared chat."""
+    from fastapi.responses import JSONResponse
+
+    from agntspace.agent.private_reader import private_answer
+    from agntspace.llm.base import LLMError
+
+    require_owner(request)
+    try:
+        data = await private_answer(request.app.state, body.path, body.question)
+    except (OSError, ValueError):
+        raise HTTPException(
+            422, "Choose an eligible private or protected text file, PDF or DOCX "
+            "with up to 32 KiB of readable text. Scans require local conversion."
+        ) from None
+    except LLMError:
+        raise HTTPException(503, "Verify that an installed model is running on this computer.") from None
+    return JSONResponse(data, headers={"Cache-Control": "no-store"})
 
 
 @router.get("/tier-defaults/{tier}")
@@ -170,12 +212,31 @@ async def update_structured_contract(request: Request, body: ContractUpdate) -> 
     vault = request.app.state.vault
     writer = request.app.state.writer
 
+    # All fields share one YAML document. Never let a remote editor
+    # downgrade privacy by changing mode, saving stale rules or injecting YAML.
+    require_owner(request)
+    if getattr(rules, "privacy_invalid", False) is True:
+        raise HTTPException(409, "Repair the invalid Vault contract before saving changes.")
+    if body.privacy_mode is not None and body.privacy_mode not in ("cloud", "local"):
+        raise HTTPException(422, "Unknown privacy mode.")
+
     # Merge updates into current rules
     allow = set(body.allow) if body.allow is not None else rules.allow
     confirm = set(body.confirm) if body.confirm is not None else rules.confirm
     block = set(body.block) if body.block is not None else rules.block
     overrides = body.overrides if body.overrides is not None else rules.overrides
     gated_dirs = body.gated_dirs if body.gated_dirs is not None else rules.gated_dirs
+
+    private = body.strictly_private_dirs
+    if private is None:
+        private = getattr(rules, "strictly_private_dirs", [])
+    try:
+        private = policy_paths(private)
+        if any(canonical(p).split("/")[0] in {"system", "identity", "contract.md"} for p in private):
+            raise ValueError("The identity and agent definitions must remain available.")
+        gated_dirs = policy_paths(gated_dirs)
+    except ValueError as exc:
+        raise HTTPException(422, "Use a relative Vault file or folder path.") from exc
 
     # Read current contract
     contract_path = vault.resolve_identity_path("CONTRACT.md")
@@ -240,7 +301,7 @@ async def update_structured_contract(request: Request, body: ContractUpdate) -> 
         default=str(getattr(rules, "default", "deny") or "deny"),
         allow=allow, confirm=confirm, block=block,
         overrides=dict(overrides) if overrides else None,
-        gated_dirs=list(gated_dirs or []),
+        gated_dirs=gated_dirs, strictly_private_dirs=private,
     )
     content = replace_permissions_block(content, new_yaml)
 
@@ -249,6 +310,9 @@ async def update_structured_contract(request: Request, body: ContractUpdate) -> 
 
     # Force reload
     contract.reload()
+    ledger = getattr(request.app.state, "finance_ledger", None)
+    if getattr(ledger, "privacy_filtered", False) is True:
+        await ledger.refresh_privacy()
 
     return {"status": "updated"}
 
@@ -348,14 +412,14 @@ def _discover_vault_dirs(vault) -> dict[str, list[str]]:
     _INTERNAL_NAMES = {"system", "memory"}
 
     vault_dir = vault.vault_dir
-    user_dirs = []
+    user_dirs = ["collections/contacts", "finance", "goals", "journal", "projects"]
     custom_dirs = []
 
     for p in vault_dir.iterdir():
         if not p.is_dir() or p.name.startswith("."):
             continue
         name = p.name
-        if name in _INTERNAL_NAMES:
+        if name in _INTERNAL_NAMES or canonical(name) in user_dirs:
             continue
         else:
             custom_dirs.append(name)

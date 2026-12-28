@@ -149,6 +149,8 @@ from .type_defs import (
     DeleteDatasetRequestTypeDef,
     DeleteDatasetResponseTypeDef,
     DeleteGatewayRequestTypeDef,
+    DeletePipelineExecutionArtifactsRequestTypeDef,
+    DeletePipelineExecutionArtifactsResponseTypeDef,
     DeletePipelineRequestTypeDef,
     DeletePipelineResponseTypeDef,
     DeletePortalRequestTypeDef,
@@ -319,6 +321,8 @@ from .type_defs import (
     PutLoggingOptionsRequestTypeDef,
     PutStorageConfigurationRequestTypeDef,
     PutStorageConfigurationResponseTypeDef,
+    RedrivePipelineExecutionRequestTypeDef,
+    RedrivePipelineExecutionResponseTypeDef,
     StartPipelineExecutionRequestTypeDef,
     StartPipelineExecutionResponseTypeDef,
     StartQueryRequestTypeDef,
@@ -851,6 +855,18 @@ class IoTSiteWiseClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/iotsitewise/client/delete_pipeline.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_iotsitewise/client/#delete_pipeline)
+        """
+
+    async def delete_pipeline_execution_artifacts(
+        self, **kwargs: Unpack[DeletePipelineExecutionArtifactsRequestTypeDef]
+    ) -> DeletePipelineExecutionArtifactsResponseTypeDef:
+        """
+        Deletes the retained artifacts of a FAILED pipeline execution before their
+        retention period ends, including the shared storage that its compute nodes
+        used.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/iotsitewise/client/delete_pipeline_execution_artifacts.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_iotsitewise/client/#delete_pipeline_execution_artifacts)
         """
 
     async def delete_portal(
@@ -1736,6 +1752,17 @@ class IoTSiteWiseClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/iotsitewise/client/put_storage_configuration.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_iotsitewise/client/#put_storage_configuration)
+        """
+
+    async def redrive_pipeline_execution(
+        self, **kwargs: Unpack[RedrivePipelineExecutionRequestTypeDef]
+    ) -> RedrivePipelineExecutionResponseTypeDef:
+        """
+        Re-runs the failed compute nodes of a pipeline execution in place, on the same
+        pipeline execution.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/iotsitewise/client/redrive_pipeline_execution.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_iotsitewise/client/#redrive_pipeline_execution)
         """
 
     async def start_pipeline_execution(

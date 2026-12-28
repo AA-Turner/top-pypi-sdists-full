@@ -314,6 +314,17 @@ class SNLDesignModeling {
     static bool isConst(const SNLDesign* design);
     static bool isInv(const SNLDesign* design);
     static bool isBuf(const SNLDesign* design);
+    struct AdderCell {
+      enum class Kind { HalfAdder, FullAdder } kind;
+      std::vector<SNLBitTerm*> inputs;
+      SNLBitTerm* sum;
+      bool sumInverted;
+      SNLBitTerm* carry;
+      bool carryInverted;
+    };
+    /// Recognize parity and carry together, without input inversions.
+    static std::optional<AdderCell> getAdderCell(const SNLDesign* design);
+
     struct GatePolarity {
       SNLTruthTable::GenericType type;
       std::vector<SNLBitTerm*> invertedInputs;
@@ -348,6 +359,16 @@ class SNLDesignModeling {
     static bool isXor(const SNLDesign* design);
     static bool isXnor(const SNLDesign* design);
     static bool isMux(const SNLDesign* design);
+    struct MuxInputs {
+      SNLBitTerm* select;
+      std::vector<SNLBitTerm*> data0;
+      std::vector<SNLBitTerm*> data1;
+    };
+    /// Data bits selected at 0 and 1, respectively, in output bit order.
+    static std::optional<MuxInputs> getMuxInputs(const SNLDesign* design);
+    /// True only for the select input of a design recognized by isMux().
+    static bool isMuxSelect(const SNLBitTerm* term);
+    static bool isMuxSelect(const SNLInstTerm* term);
     static size_t getTruthTableCount(const SNLDesign* design);
     static bool areDependenciesDefined(const SNLBitTerm* term);
     SNLDesignModeling(Type type);

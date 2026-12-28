@@ -7,7 +7,6 @@ from pathlib import Path
 
 import pytest
 
-from shipmill.cli import _parser
 from shipmill.commands import goals_report, script_retro_gather
 from shipmill.commands.script_metrics import Counted
 from shipmill.commands.script_retro_gather import Asked
@@ -18,6 +17,7 @@ from shipmill.forge import gh_call, person_reads
 from shipmill.forge.person_reads import PersonReads
 from shipmill.host.origin_head import state_folder
 from shipmill.policy import goal_report
+from shipmill.store.token_files import TokenFiles
 
 from . import verdicts
 from .test_app import APP_ID, REPO, FakeSigner
@@ -38,11 +38,6 @@ from .test_retro_gather import (
     sources,
 )
 from .test_tick_read import TICK
-
-
-def test_product_plans_leaves_the_other_product_commands() -> None:
-    assert _parser().parse_args(["product", "check"]).product == "check"
-
 
 # -- goals report (spec 169, slice 13) -----------------------------------------------------------
 
@@ -65,7 +60,9 @@ def as_app(root: Path, github: ReadApi, at_home: Path) -> goals_report.Settle:
 
     def settled(checkout: Path, slug: str) -> PersonReads:
         environ = {"PATH": os.environ["PATH"]}
-        return person_reads.settled(checkout, slug, state_folder(checkout), environ, at_home, github, FakeSigner())
+        return person_reads.settled(
+            checkout, slug, state_folder(checkout), environ, at_home, TokenFiles(), github, FakeSigner()
+        )
 
     return settled
 

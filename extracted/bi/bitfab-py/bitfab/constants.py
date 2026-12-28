@@ -53,6 +53,15 @@ def replay_item_is_running() -> bool:
     return any(not seed for _sandboxes, _client, seed in _running_replay_items)
 
 
+def running_sandboxes() -> list[tuple[Any, bool]]:
+    with _replay_items_lock:
+        return [
+            (sandbox, seed)
+            for sandboxes, _client, seed in _running_replay_items
+            for sandbox in sandboxes
+        ]
+
+
 def sandboxed_run_is_running() -> bool:
     return bool(_running_replay_items)
 

@@ -5,7 +5,6 @@ use crate::core::{scope, RustToolchainManifest, SoldrError, SoldrPaths};
 use crate::fetch::extract_cache::{self, rustup::RustupImage};
 use crate::toolchain::{effective_rustup_home, run_toolchain_command};
 use std::path::Path;
-use std::process::Command;
 
 const PUBLIC_DIST: &str = "https://static.rust-lang.org";
 
@@ -37,41 +36,56 @@ pub(crate) fn prepare(
         return Ok(None);
     }
     crate::core::forbid_toolchain_install_tripwire(&format!("rustup toolchain install {channel}"))?;
-    let channel = channel.to_owned();
-    let profile = manifest.profile.clone().unwrap_or_else(|| "minimal".into());
-    let mut components = manifest.components.clone().unwrap_or_default();
-    let mut targets = manifest.targets.clone().unwrap_or_default();
-    components.sort_unstable();
-    components.dedup();
-    targets.sort_unstable();
-    targets.dedup();
-    let shared_root = extract_cache::read_through_root();
-    crate::toolchain_prepare::block_on_thread(async move {
-        let image =
-            match RustupImage::resolve(&origin, &channel, &host, &profile, &components, &targets)
+    // Hold the home lock across lower-cache image installation and re-check
+    // readiness inside so concurrent `prepare` callers never race on
+    // `<home>/toolchains/<name>` (soldr#4836 / soldr#4892).
+    crate::toolchain_funnel::with_home_lock_at(
+        &home,
+        &format!("prepare lower toolchain image {channel}"),
+        |_guard| {
+            if home.join("toolchains").join(&name).exists() || home.join("settings.toml").exists() {
+                return Ok(None);
+            }
+            let channel = channel.to_owned();
+            let profile = manifest.profile.clone().unwrap_or_else(|| "minimal".into());
+            let mut components = manifest.components.clone().unwrap_or_default();
+            let mut targets = manifest.targets.clone().unwrap_or_default();
+            components.sort_unstable();
+            components.dedup();
+            targets.sort_unstable();
+            targets.dedup();
+            let shared_root = extract_cache::read_through_root();
+            let home = home.clone();
+            crate::toolchain_prepare::block_on_thread(async move {
+                let image = match RustupImage::resolve(
+                    &origin,
+                    &channel,
+                    &host,
+                    &profile,
+                    &components,
+                    &targets,
+                )
                 .await
-            {
-                Ok(image) => image,
-                Err(error) => {
-                    eprintln!("soldr: Rustup image lookup unavailable: {error}");
-                    return Ok(None);
+                {
+                    Ok(image) => image,
+                    Err(error) => {
+                        eprintln!("soldr: Rustup image lookup unavailable: {error}");
+                        return Ok(None);
+                    }
+                };
+                if let Some(shared_root) = shared_root {
+                    return image.install_from_shared(&shared_root, &home, &name);
                 }
-            };
-        if let Some(shared_root) = shared_root {
-            return image.install_from_shared(&shared_root, &home, &name);
-        }
-        image.install(&root, &home, &name, |private_home| {
-            install_image(private_home, &channel, &profile, &components, &targets)
-        })
-    })
+                image.install(&root, &home, &name, |private_home| {
+                    install_image(private_home, &channel, &profile, &components, &targets)
+                })
+            })
+        },
+    )
 }
 
 fn pinned_release(channel: &str) -> bool {
-    let segments = channel.split('.').collect::<Vec<_>>();
-    segments.len() == 3
-        && segments
-            .iter()
-            .all(|segment| !segment.is_empty() && segment.bytes().all(|byte| byte.is_ascii_digit()))
+    crate::core::ToolchainChannel::parse(channel).is_ok_and(|parsed| parsed.is_bare_pinned_semver())
 }
 
 fn public_dist_origin() -> Option<String> {
@@ -101,24 +115,30 @@ fn install_image(
     components: &[String],
     targets: &[String],
 ) -> Result<i32, SoldrError> {
-    let mut command = Command::new(crate::rustup_binary());
-    command.args([
-        "toolchain",
-        "install",
-        channel,
-        "--profile",
-        profile,
-        "--no-self-update",
-    ]);
-    for component in components {
-        command.arg("--component").arg(component);
-    }
-    for target in targets {
-        command.arg("--target").arg(target);
-    }
+    let rustup = crate::rustup_binary();
+    let selector = crate::core::tools::rustup::ToolchainSelector::parse(channel).map_err(|e| {
+        SoldrError::InvalidConfiguration {
+            message: format!("invalid toolchain channel `{channel}`: {e}"),
+        }
+    })?;
+    let rustup_profile =
+        crate::core::tools::rustup::RustupProfile::parse(Some(profile)).map_err(|e| {
+            SoldrError::InvalidConfiguration {
+                message: format!("invalid rustup profile `{profile}`: {e}"),
+            }
+        })?;
+    let mut command = crate::core::tools::rustup::Rustup::new(&rustup).render_isolated_install(
+        home,
+        crate::core::tools::rustup::MutationRequest::ToolchainInstall {
+            channel: selector,
+            profile: rustup_profile,
+            components,
+            targets,
+            no_self_update: true,
+        },
+    );
     crate::apply_implicit_toolchain_homes(&mut command);
     command.env_key(crate::core::EnvKey::RustupHome, home);
-    crate::core::suppress_windows_console_window(&mut command);
     let status =
         run_toolchain_command(&mut command, &format!("rustup toolchain install {channel}"))?;
     Ok(status.code().unwrap_or(1))

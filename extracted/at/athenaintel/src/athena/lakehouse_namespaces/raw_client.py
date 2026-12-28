@@ -16,6 +16,7 @@ from ..errors.not_found_error import NotFoundError
 from ..errors.unauthorized_error import UnauthorizedError
 from ..errors.unprocessable_entity_error import UnprocessableEntityError
 from ..types.lakehouse_namespace_sql_response_out import LakehouseNamespaceSqlResponseOut
+from .types.lakehouse_namespace_sql_request_in_dialect import LakehouseNamespaceSqlRequestInDialect
 
 # this is used as the default value for optional parameters
 OMIT = typing.cast(typing.Any, ...)
@@ -30,18 +31,22 @@ class RawLakehouseNamespacesClient:
         asset_id: str,
         *,
         sql: str,
+        dialect: typing.Optional[LakehouseNamespaceSqlRequestInDialect] = OMIT,
         max_rows: typing.Optional[int] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> HttpResponse[LakehouseNamespaceSqlResponseOut]:
         """
-        Run one SELECT over a lakehouse namespace you can view, as yourself, and get its columns and rows. The namespace must be shared with you (VIEW on the namespace asset, in your current workspace), and the statement may read only that namespace's tables: a table of any other namespace is refused (403). The statement is one SELECT in StarRocks SQL (WITH … SELECT and UNION, INTERSECT or EXCEPT of SELECTs included); anything else is refused (403): a write or schema change, SHOW, DESCRIBE, EXPLAIN, or more than one statement. The engine returns at most 2,000 rows for one statement (`truncated` says when more matched) and cancels a statement after 60 s. The public edge closes a connection that has waited about as long, so a statement that runs that long usually ends in a closed connection rather than an answer: keep statements well under a minute. The same read Athena's SQL workbench runs, except that a member's SharePoint projection is not read here. It is a person's read: their session or API key, or staff acting as them. A credential held by a computer, a preview or an agent's session, and a person's key sent from an agent's session, is refused (403).
+        Run one SELECT over a lakehouse namespace you can view, as yourself, and get its columns and rows. The namespace must be shared with you (VIEW on the namespace asset, in your current workspace), and the statement may read only that namespace's tables: a table of any other namespace is refused (403). The statement is one SELECT in StarRocks SQL (WITH … SELECT and UNION, INTERSECT or EXCEPT of SELECTs included); anything else is refused (403): a write or schema change, SHOW, DESCRIBE, EXPLAIN, or more than one statement. A statement written in Databricks SQL runs with `"dialect": "databricks"`: it is translated to StarRocks SQL, every check above reads the translation, and `executed_sql` in the answer is the text that ran. A part with no faithful translation is refused (400) by name, with what to write instead. An error Databricks would raise for a value (a division by zero, a text that is no number) is NULL here. The engine returns at most 2,000 rows for one statement (`truncated` says when more matched) and cancels a statement after 60 s. The public edge closes a connection that has waited about as long, so a statement that runs that long usually ends in a closed connection rather than an answer: keep statements well under a minute. The same read Athena's SQL workbench runs, except that a member's SharePoint projection is not read here. It is a person's read: their session or API key, or staff acting as them. A credential held by a computer, a preview or an agent's session, and a person's key sent from an agent's session, is refused (403).
 
         Parameters
         ----------
         asset_id : str
 
         sql : str
-            One SELECT in StarRocks SQL: a plain SELECT, WITH … SELECT, or SELECTs joined by UNION, INTERSECT or EXCEPT. It may read only this namespace's tables, named `<catalog>.<namespace>.<table>`; a table of any other namespace is refused (403). Any other statement is refused (403): a write or schema change, SHOW, DESCRIBE, EXPLAIN, or more than one statement. A blank statement is refused (422).
+            One SELECT in StarRocks SQL (or in the SQL `dialect` names): a plain SELECT, WITH … SELECT, or SELECTs joined by UNION, INTERSECT or EXCEPT. It may read only this namespace's tables, named `<catalog>.<namespace>.<table>`; a table of any other namespace is refused (403). Any other statement is refused (403): a write or schema change, SHOW, DESCRIBE, EXPLAIN, or more than one statement. A blank statement is refused (422).
+
+        dialect : typing.Optional[LakehouseNamespaceSqlRequestInDialect]
+            The SQL the statement is written in. `starrocks`, the default, runs as sent. `databricks` is translated to StarRocks SQL first, and the answer's `executed_sql` is what ran; a statement with a part that has no faithful translation is refused (400), naming the part and what to write instead.
 
         max_rows : typing.Optional[int]
             Rows to return. Defaults to 1,000; at most 10,000 may be asked for, and the lakehouse engine returns at most 2,000 for one statement. `truncated` in the answer says when more rows matched.
@@ -58,6 +63,7 @@ class RawLakehouseNamespacesClient:
             f"api/v0/lakehouse-namespaces/{jsonable_encoder(asset_id)}/sql",
             method="POST",
             json={
+                "dialect": dialect,
                 "max_rows": max_rows,
                 "sql": sql,
             },
@@ -158,18 +164,22 @@ class AsyncRawLakehouseNamespacesClient:
         asset_id: str,
         *,
         sql: str,
+        dialect: typing.Optional[LakehouseNamespaceSqlRequestInDialect] = OMIT,
         max_rows: typing.Optional[int] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> AsyncHttpResponse[LakehouseNamespaceSqlResponseOut]:
         """
-        Run one SELECT over a lakehouse namespace you can view, as yourself, and get its columns and rows. The namespace must be shared with you (VIEW on the namespace asset, in your current workspace), and the statement may read only that namespace's tables: a table of any other namespace is refused (403). The statement is one SELECT in StarRocks SQL (WITH … SELECT and UNION, INTERSECT or EXCEPT of SELECTs included); anything else is refused (403): a write or schema change, SHOW, DESCRIBE, EXPLAIN, or more than one statement. The engine returns at most 2,000 rows for one statement (`truncated` says when more matched) and cancels a statement after 60 s. The public edge closes a connection that has waited about as long, so a statement that runs that long usually ends in a closed connection rather than an answer: keep statements well under a minute. The same read Athena's SQL workbench runs, except that a member's SharePoint projection is not read here. It is a person's read: their session or API key, or staff acting as them. A credential held by a computer, a preview or an agent's session, and a person's key sent from an agent's session, is refused (403).
+        Run one SELECT over a lakehouse namespace you can view, as yourself, and get its columns and rows. The namespace must be shared with you (VIEW on the namespace asset, in your current workspace), and the statement may read only that namespace's tables: a table of any other namespace is refused (403). The statement is one SELECT in StarRocks SQL (WITH … SELECT and UNION, INTERSECT or EXCEPT of SELECTs included); anything else is refused (403): a write or schema change, SHOW, DESCRIBE, EXPLAIN, or more than one statement. A statement written in Databricks SQL runs with `"dialect": "databricks"`: it is translated to StarRocks SQL, every check above reads the translation, and `executed_sql` in the answer is the text that ran. A part with no faithful translation is refused (400) by name, with what to write instead. An error Databricks would raise for a value (a division by zero, a text that is no number) is NULL here. The engine returns at most 2,000 rows for one statement (`truncated` says when more matched) and cancels a statement after 60 s. The public edge closes a connection that has waited about as long, so a statement that runs that long usually ends in a closed connection rather than an answer: keep statements well under a minute. The same read Athena's SQL workbench runs, except that a member's SharePoint projection is not read here. It is a person's read: their session or API key, or staff acting as them. A credential held by a computer, a preview or an agent's session, and a person's key sent from an agent's session, is refused (403).
 
         Parameters
         ----------
         asset_id : str
 
         sql : str
-            One SELECT in StarRocks SQL: a plain SELECT, WITH … SELECT, or SELECTs joined by UNION, INTERSECT or EXCEPT. It may read only this namespace's tables, named `<catalog>.<namespace>.<table>`; a table of any other namespace is refused (403). Any other statement is refused (403): a write or schema change, SHOW, DESCRIBE, EXPLAIN, or more than one statement. A blank statement is refused (422).
+            One SELECT in StarRocks SQL (or in the SQL `dialect` names): a plain SELECT, WITH … SELECT, or SELECTs joined by UNION, INTERSECT or EXCEPT. It may read only this namespace's tables, named `<catalog>.<namespace>.<table>`; a table of any other namespace is refused (403). Any other statement is refused (403): a write or schema change, SHOW, DESCRIBE, EXPLAIN, or more than one statement. A blank statement is refused (422).
+
+        dialect : typing.Optional[LakehouseNamespaceSqlRequestInDialect]
+            The SQL the statement is written in. `starrocks`, the default, runs as sent. `databricks` is translated to StarRocks SQL first, and the answer's `executed_sql` is what ran; a statement with a part that has no faithful translation is refused (400), naming the part and what to write instead.
 
         max_rows : typing.Optional[int]
             Rows to return. Defaults to 1,000; at most 10,000 may be asked for, and the lakehouse engine returns at most 2,000 for one statement. `truncated` in the answer says when more rows matched.
@@ -186,6 +196,7 @@ class AsyncRawLakehouseNamespacesClient:
             f"api/v0/lakehouse-namespaces/{jsonable_encoder(asset_id)}/sql",
             method="POST",
             json={
+                "dialect": dialect,
                 "max_rows": max_rows,
                 "sql": sql,
             },

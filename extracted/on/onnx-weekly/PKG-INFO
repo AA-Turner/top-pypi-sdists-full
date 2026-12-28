@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: onnx-weekly
-Version: 1.25.0.dev20261221
+Version: 1.25.0.dev20261228
 Summary: Open Neural Network Exchange
 Author-Email: ONNX Contributors <onnx-technical-discuss@lists.lfaidata.foundation>
 License-Expression: Apache-2.0
@@ -12,7 +12,7 @@ Requires-Dist: numpy>=1.26
 Requires-Dist: protobuf>=6.31.1
 Requires-Dist: ml_dtypes>=0.5.4
 Provides-Extra: reference
-Requires-Dist: Pillow>=12.2.0; extra == "reference"
+Requires-Dist: Pillow>=13.0.0; extra == "reference"
 Description-Content-Type: text/markdown
 
 <!--

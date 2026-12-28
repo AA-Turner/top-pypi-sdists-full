@@ -1,9 +1,11 @@
-"""This example shows how to browse the object tree and enlarge tables.
+"""Show how to browse the object tree and enlarge tables.
 
 Before to run this program you need to execute first tutorial1-1.py
 that create the tutorial1.h5 file needed here.
 
 """
+
+import json
 
 import tables as tb
 
@@ -11,7 +13,7 @@ print()
 print("-**-**-**-**- open the previous tutorial file -**-**-**-**-**-")
 
 # Reopen the file in append mode
-h5file = tb.open_file("tutorial1.h5", "a")
+h5file = tb.open_file("tutorial1.h5", "a", allow_pickle=False)
 
 # Print the object tree created from this filename
 print("Object tree from filename:", h5file.filename)
@@ -70,14 +72,15 @@ table.attrs.temp_scale = "Celsius"
 
 # Get a pointer to '/detector' node
 detector = h5file.root.detector
-# Attach a general object to the parent (/detector) group
-detector._v_attrs.stuff = [5, (2.3, 4.5), "Integer and tuple"]
+# Store the detector settings as a native HDF5 string.
+settings = {"channels": [1, 2], "unit": "ms"}
+detector._v_attrs.settings_json = json.dumps(settings)
 
 # Now, get the attributes
 print("gath_date attribute of /detector/readout:", table.attrs.gath_date)
 print("temperature attribute of /detector/readout:", table.attrs.temperature)
 print("temp_scale attribute of /detector/readout:", table.attrs.temp_scale)
-print("stuff attribute in /detector:", detector._v_attrs.stuff)
+print("settings in /detector:", json.loads(detector._v_attrs.settings_json))
 print()
 
 # Delete permanently the attribute gath_date of /detector/readout
@@ -178,7 +181,7 @@ particle = table.row
 
 # Append 5 new particles to table
 for i in range(10, 15):
-    particle["name"] = "Particle: %6d" % (i)
+    particle["name"] = f"Particle: {i:6d}"
     particle["TDCcount"] = i % 256
     particle["ADCcount"] = (i * 256) % (1 << 16)
     particle["grid_i"] = i
@@ -193,16 +196,10 @@ table.flush()
 
 # Print the data using the table iterator:
 for r in table:
+    name = r["name"].decode()
     print(
-        "%-16s | %11.1f | %11.4g | %6d | %6d | %8d |"
-        % (
-            r["name"],
-            r["pressure"],
-            r["energy"],
-            r["grid_i"],
-            r["grid_j"],
-            r["TDCcount"],
-        )
+        f"{name:<16s} | {r['pressure']:11.1f} | {r['energy']:11.4g} | "
+        f"{r['grid_i']:6d} | {r['grid_j']:6d} | {r['TDCcount']:8d} |"
     )
 
 print()
@@ -276,26 +273,18 @@ print("Some columns in final table:")
 print()
 # Print the headers
 print(
-    "%-16s | %11s | %11s | %6s | %6s | %8s |"
-    % ("name", "pressure", "energy", "grid_i", "grid_j", "TDCcount")
+    f"{'name':<16s} | {'pressure':11s} | {'energy':11s} | "
+    f"{'grid_i':6s} | {'grid_j':6s} | {'TDCcount':8s} |"
 )
 
-print(
-    "%-16s + %11s + %11s + %6s + %6s + %8s +"
-    % ("-" * 16, "-" * 11, "-" * 11, "-" * 6, "-" * 6, "-" * 8)
-)
+print("-" * (16 + 11 + 11 + 6 + 6 + 8))
+
 # Print the data using the table iterator:
 for r in table.iterrows():
+    name = r["name"].decode()
     print(
-        "%-16s | %11.1f | %11.4g | %6d | %6d | %8d |"
-        % (
-            r["name"],
-            r["pressure"],
-            r["energy"],
-            r["grid_i"],
-            r["grid_j"],
-            r["TDCcount"],
-        )
+        f"{name:<16s} | {r['pressure']:11.1f} | {r['energy']:11.4g} | "
+        f"{r['grid_i']:6d} | {r['grid_j']:6d} | {r['TDCcount']:8d} |"
     )
 
 print()

@@ -327,18 +327,33 @@ def write_files_to_folder(folder: Path, files: Sequence[ResolvedFile]) -> None:
         target.chmod(file.mode)
 
 
+# Windows refuses to delete a read-only file or folder. On POSIX the mode of the folder that holds
+# an entry decides its delete, never the entry's own, so there a changed mode cannot help, and a
+# link the sandbox swaps in at the name would pass that change to its target.
+_READ_ONLY_REFUSES_DELETE = os.name == "nt"
+
+
 def _make_writable_and_retry(
     function: Callable[..., object], failed_path: str, error: BaseException
 ) -> None:
     if isinstance(error, FileNotFoundError):
         return
-    if not isinstance(error, PermissionError) or function not in (os.unlink, os.rmdir):
+    if (
+        not _READ_ONLY_REFUSES_DELETE
+        or not isinstance(error, PermissionError)
+        or function not in (os.unlink, os.rmdir)
+    ):
         raise error
-    # `os.chmod` follows a link, and the sandbox may own this one: it would change the mode of
-    # whatever the link points to, outside the tree.
+    # A followed link would change the mode of whatever it points to, outside the tree, and the
+    # sandbox may own this one. The check refuses a link already there; where Python can, the
+    # change also does not follow one swapped in after the check.
     if os.path.islink(failed_path) or os.path.isjunction(failed_path):
         raise error
-    os.chmod(failed_path, stat.S_IRWXU if function is os.rmdir else stat.S_IREAD | stat.S_IWRITE)
+    mode = stat.S_IRWXU if function is os.rmdir else stat.S_IREAD | stat.S_IWRITE
+    if os.chmod in os.supports_follow_symlinks:
+        os.chmod(failed_path, mode, follow_symlinks=False)
+    else:
+        os.chmod(failed_path, mode)
     function(failed_path)
 
 

@@ -1,6 +1,7 @@
 """FunASR CLI - Agent-friendly speech recognition from the command line."""
 
 import argparse
+from copy import deepcopy
 import json
 import logging
 import os
@@ -15,7 +16,15 @@ MODEL_CONFIGS = {
     "paraformer": {"model": "paraformer-zh", "vad_model": "fsmn-vad", "punc_model": "ct-punc"},
     "paraformer-en": {"model": "paraformer-en", "vad_model": "fsmn-vad"},
     "fun-asr-nano": {"model": "FunAudioLLM/Fun-ASR-Nano-2512", "vad_model": "fsmn-vad"},
+    "fun-asr-mlt-nano": {
+        "model": "FunAudioLLM/Fun-ASR-MLT-Nano-2512",
+        "vad_model": "fsmn-vad",
+        "vad_kwargs": {"max_single_segment_time": 30000},
+        "trust_remote_code": False,
+    },
 }
+
+NANO_MODELS = {"fun-asr-nano", "fun-asr-mlt-nano"}
 
 SUBTITLE_CONTINUATION_PUNCTUATION = (
     "，",
@@ -67,14 +76,17 @@ def _join_subtitle_text(left, right):
     right = str(right).lstrip()
     if not (left and right and right[0].isalnum()):
         return left + right
+    from funasr.utils.postprocess_utils import _is_unspaced_char
+
+    unspaced = _is_unspaced_char(right[0])
     joins_words = (
-        left[-1].isascii()
-        and left[-1].isalnum()
-        and right[0].isascii()
+        unicodedata.category(left[-1])[0] in "LMN"
+        and not _is_unspaced_char(left[-1])
+        and not unspaced
     )
     # ASCII punctuation, unlike its full-width form, carries no spacing of its own.
-    follows_punctuation = left[-1] in ",.;:!?" and not _is_supported_subtitle_character(
-        right[0]
+    follows_punctuation = left[-1] in ",.;:!?" and not (
+        unspaced and _is_supported_subtitle_character(right[0])
     )
     if joins_words or follows_punctuation:
         return f"{left} {right}"
@@ -376,6 +388,88 @@ def _sentence_timestamp_words(result):
     return mapped_words
 
 
+def _split_nano_pauses(segment, pieces):
+    """Trust a pause only if Nano's tokens reproduce the VAD text and timing."""
+    try:
+        words = [piece["token"] for piece in pieces]
+        times = [
+            [int(piece["start_time"] * 1000), int(piece["end_time"] * 1000)] for piece in pieces
+        ]
+        text = "".join(words).strip()
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return [segment]
+    if (
+        not times
+        or text != segment["text"]
+        or times != segment["timestamp"]
+        or times[0][0] != segment["start"]
+        or times[-1][1] != segment["end"]
+        or segment.get("words")
+    ):
+        return [segment]
+
+    # Punctuation may be instantaneous at the end of the preceding word.
+    cuts = [0]
+    for i, (start, end) in enumerate(times):
+        word = words[i]
+        if not word or start < 0 or end < start:
+            return [segment]
+        if start == end and any(c.isalnum() for c in word):
+            return [segment]
+        if not i:
+            continue
+        gap = start - times[i - 1][1]
+        if gap < 0:
+            return [segment]
+        if gap < 1000 or not word.strip() or not word.lstrip()[0].isalnum():
+            continue
+        left, right = words[i - 1][-1], word[0]
+        if (
+            left.isspace()
+            or right.isspace()
+            or left in "，。！？、；："
+            or all(
+                unicodedata.name(c, "").startswith("CJK UNIFIED IDEOGRAPH") for c in (left, right)
+            )
+        ):
+            cuts.append(i)
+
+    if len(cuts) == 1:
+        return [segment]
+    cues = []
+    cuts.append(len(words))
+    for a, b in zip(cuts, cuts[1:]):
+        part = "".join(words[a:b]).strip()
+        if not any(c.isalnum() for c in part) or times[a][0] >= times[b - 1][1]:
+            return [segment]
+        cues.append(
+            dict(
+                segment,
+                text=part,
+                timestamp=times[a:b],
+                start=times[a][0],
+                end=times[b - 1][1],
+            )
+        )
+    return cues
+
+
+def _nano_subtitle_segments(segments, tokens):
+    if not isinstance(tokens, list):
+        return segments
+
+    cursor = 0
+    cues = []
+    for segment in segments:
+        times = segment.get("timestamp")
+        if not isinstance(times, list):
+            return segments
+        end = cursor + len(times)
+        cues.extend(_split_nano_pauses(segment, tokens[cursor:end]))
+        cursor = end
+    return cues if cursor == len(tokens) else segments
+
+
 def _korean_subtitle_segments(segments):
     """Keep VAD boundaries and split long Korean cues only at spaces in the transcript."""
     cues = []
@@ -588,6 +682,9 @@ def _format_output(text, segments, timestamps, fmt, audio_path, model_name, lang
             audio_dur = None
         obj.update({"file": os.path.basename(audio_path), "model": model_name, "language": language or "auto", "audio_duration_s": audio_dur, "processing_s": round(elapsed, 3)})
         return json.dumps(obj, ensure_ascii=False, indent=2)
+    elif model_name in NANO_MODELS and not text and not segments:
+        # VAD found no speech. Do not invent a cue for the whole recording.
+        return format_tsv([]) if fmt == "tsv" else ""
     elif fmt == "srt":
         if segments:
             return format_srt(segments)
@@ -630,7 +727,7 @@ def main():
     p.add_argument("audio", nargs="+", help="Audio file(s) to transcribe")
     p.add_argument("--model", "-m", default="sensevoice", choices=list(MODEL_CONFIGS), help="Model (default: sensevoice)")
     p.add_argument("--hub", "-H", default="ms", choices=["ms", "hf"], help="Model hub: ms (ModelScope) or hf (Hugging Face). Default: ms")
-    p.add_argument("--language", "-l", default=None, help="Language: zh, en, ja, ko, yue, auto")
+    p.add_argument("--language", "-l", default=None, help="Language hint, e.g. zh, en, ja, ko, yue, auto, or ar with fun-asr-mlt-nano")
     p.add_argument("--device", default=None, help="Device: cuda:0, cpu (default: auto)")
     p.add_argument("--output-format", "-f", default="text", choices=["text", "json", "srt", "tsv"], help="Output format (default: text)")
     p.add_argument(
@@ -648,6 +745,13 @@ def main():
         version = _get_version()
     p.add_argument("--version", action="version", version=f"%(prog)s {version}")
     args = p.parse_args()
+    if args.model == "fun-asr-mlt-nano":
+        from funasr._mlt import mlt_options
+
+        try:
+            args.mlt_options = mlt_options(args.language)
+        except ValueError as exc:
+            p.error(str(exc))
 
     for audio_path in args.audio:
         if not os.path.isfile(audio_path):
@@ -668,7 +772,7 @@ def _transcribe(args, output_stream):
     from funasr import AutoModel
 
     device = args.device or ("cuda:0" if torch.cuda.is_available() else "cpu")
-    config = MODEL_CONFIGS[args.model].copy()
+    config = deepcopy(MODEL_CONFIGS[args.model])
     config["hub"] = args.hub
     if args.spk and "spk_model" not in config:
         config["spk_model"] = "cam++"
@@ -680,7 +784,7 @@ def _transcribe(args, output_stream):
     if args.model == "sensevoice":
         if args.output_format in ("srt", "tsv") and not korean_subtitles:
             config.setdefault("punc_model", "ct-punc")
-    elif args.model != "fun-asr-nano":
+    elif args.model not in NANO_MODELS:
         config.setdefault("punc_model", "ct-punc")
 
     t_load = time.time()
@@ -697,7 +801,9 @@ def _transcribe(args, output_stream):
 
         t0 = time.time()
         gen_kw = {"input": audio_path, "batch_size": 1}
-        if args.language:
+        if args.model == "fun-asr-mlt-nano":
+            gen_kw.update(deepcopy(args.mlt_options))
+        elif args.language:
             gen_kw["language"] = args.language
         if args.hotwords:
             hotwords = [
@@ -709,9 +815,14 @@ def _transcribe(args, output_stream):
                 gen_kw["hotwords"] = hotwords
 
         if args.output_format in ("srt", "tsv"):
+            # Nano supplies punctuation. Speaker mode already uses full VAD turns.
+            use_vad = (
+                korean_subtitles or args.model == "fun-asr-mlt-nano"
+                or (args.model == "fun-asr-nano" and not args.spk)
+            )
             gen_kw.update(
                 {
-                    "sentence_timestamp": "vad" if korean_subtitles else True,
+                    "sentence_timestamp": "vad" if use_vad else True,
                     "output_timestamp": True,
                     "return_time_stamps": True,
                 }
@@ -747,6 +858,8 @@ def _transcribe(args, output_stream):
             if korean_subtitles:
                 segments = _korean_subtitle_segments(segments)
             else:
+                if args.model == "fun-asr-nano" and not args.spk:
+                    segments = _nano_subtitle_segments(segments, result[0].get("timestamps"))
                 segments = merge_subtitle_segments(segments)
 
         timestamps = result[0].get("timestamps") or result[0].get("timestamp")

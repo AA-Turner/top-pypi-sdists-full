@@ -233,6 +233,16 @@ def with_alibi_param(cpp_header: str, alibi: bool) -> str:
 def with_score_mod_params(cpp_header: str, alibi: bool, relbias: bool) -> str:
     """A host-wrapper header with the build's score-mod tensors as every declaration's last
     parameters: the ALiBi slopes, or the relative bias' factors and table."""
+    if "_turbo_attn_decode_inproc_shim.h" in cpp_header:
+        define = (
+            "#define TQ_INPROC_RELBIAS 1\n"
+            if relbias
+            else ("#define TQ_INPROC_ALIBI 1\n" if alibi else "")
+        )
+        return cpp_header.replace(
+            '#include "_turbo_attn_decode_inproc_shim.h"',
+            define + '#include "_turbo_attn_decode_inproc_shim.h"',
+        )
     if relbias:
         return cpp_header.replace(
             ");",

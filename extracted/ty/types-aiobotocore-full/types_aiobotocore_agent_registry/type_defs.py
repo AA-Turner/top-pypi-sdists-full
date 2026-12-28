@@ -23,9 +23,11 @@ from typing import Any
 
 from .literals import (
     BatchGetDiscoverableRegistryRecordErrorCodeType,
+    BotCategoryType,
     RecordTypeType,
     RegistryRecordFilterNameType,
     RegistryRecordStatusType,
+    SearchTypeType,
 )
 
 if sys.version_info >= (3, 12):
@@ -56,12 +58,16 @@ __all__ = (
     "McpServerDescriptorTypeDef",
     "McpToolsDescriptorTypeDef",
     "PaginatorConfigTypeDef",
+    "RegistryRecordArtifactDownloadTypeDef",
     "RegistryRecordFilterTypeDef",
     "RegistryRecordSummaryTypeDef",
     "RegistryRecordsEntryTypeDef",
     "ResponseMetadataTypeDef",
+    "SearchDiscoverableRegistryRecordsRequestPaginateTypeDef",
     "SearchDiscoverableRegistryRecordsRequestTypeDef",
     "SearchDiscoverableRegistryRecordsResponseTypeDef",
+    "SignatureAgentCardAdditionalDataTypeDef",
+    "SignatureAgentCardDescriptorTypeDef",
 )
 
 
@@ -124,11 +130,22 @@ class McpToolsDescriptorTypeDef(TypedDict):
     dataSchemaVersion: NotRequired[str]
 
 
+class RegistryRecordArtifactDownloadTypeDef(TypedDict):
+    sha256: NotRequired[str]
+    downloadUrl: NotRequired[str]
+
+
 class SearchDiscoverableRegistryRecordsRequestTypeDef(TypedDict):
     searchQuery: str
     registryIds: Sequence[str]
     maxResults: NotRequired[int]
     filters: NotRequired[Mapping[str, Any]]
+    searchType: NotRequired[SearchTypeType]
+    nextToken: NotRequired[str]
+
+
+class SignatureAgentCardAdditionalDataTypeDef(TypedDict):
+    category: NotRequired[BotCategoryType]
 
 
 class BatchGetDiscoverableRegistryRecordRequestTypeDef(TypedDict):
@@ -143,6 +160,14 @@ class ListDiscoverableRegistryRecordsResponseTypeDef(TypedDict):
     registryRecords: list[DiscoverableRegistryRecordSummaryTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
     nextToken: NotRequired[str]
+
+
+class SearchDiscoverableRegistryRecordsRequestPaginateTypeDef(TypedDict):
+    searchQuery: str
+    registryIds: Sequence[str]
+    filters: NotRequired[Mapping[str, Any]]
+    searchType: NotRequired[SearchTypeType]
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
 
 
 class ListDiscoverableRegistryRecordsRequestPaginateTypeDef(TypedDict):
@@ -182,6 +207,13 @@ class HttpDescriptorTypeDef(TypedDict):
     source: NotRequired[DescriptorSourceTypeDef]
 
 
+class SignatureAgentCardDescriptorTypeDef(TypedDict):
+    data: NotRequired[str]
+    dataSchemaVersion: NotRequired[str]
+    source: NotRequired[DescriptorSourceTypeDef]
+    additionalData: NotRequired[SignatureAgentCardAdditionalDataTypeDef]
+
+
 class McpServerDescriptorTypeDef(TypedDict):
     data: NotRequired[str]
     dataSchemaVersion: NotRequired[str]
@@ -206,6 +238,7 @@ class DescriptorsTypeDef(TypedDict):
     custom: NotRequired[CustomDescriptorTypeDef]
     http: NotRequired[HttpDescriptorTypeDef]
     agui: NotRequired[AgUiDescriptorTypeDef]
+    signatureAgentCard: NotRequired[SignatureAgentCardDescriptorTypeDef]
 
 
 class RegistryRecordSummaryTypeDef(TypedDict):
@@ -222,6 +255,7 @@ class RegistryRecordSummaryTypeDef(TypedDict):
     description: NotRequired[str]
     displayName: NotRequired[str]
     customMetadata: NotRequired[dict[str, Any]]
+    artifact: NotRequired[RegistryRecordArtifactDownloadTypeDef]
 
 
 class BatchGetDiscoverableRegistryRecordResponseTypeDef(TypedDict):
@@ -232,4 +266,6 @@ class BatchGetDiscoverableRegistryRecordResponseTypeDef(TypedDict):
 
 class SearchDiscoverableRegistryRecordsResponseTypeDef(TypedDict):
     registryRecords: list[RegistryRecordSummaryTypeDef]
+    searchType: SearchTypeType
     ResponseMetadata: ResponseMetadataTypeDef
+    nextToken: NotRequired[str]

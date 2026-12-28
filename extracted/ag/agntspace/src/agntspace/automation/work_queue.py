@@ -28,6 +28,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
@@ -115,6 +116,26 @@ _DEFAULT_HANDLER_WALL_CLOCK_SECONDS: int = 900
 _DEFAULT_LEASE_DURATION_SECONDS: int = 90
 
 
+class JobFailed(Exception):
+    """A handler's way to say: this ran to its end, and the work did not succeed.
+
+    Returning normally marks a job ``completed``, and raising anything else
+    schedules an automatic retry. Neither fits a job whose failure is a result
+    (a team that stopped, a run that produced nothing): repeating it by itself
+    would spend the same money for the same answer, and "completed" hid it and
+    made Retry refuse it. This parks the row as ``dead_letter`` after one
+    attempt, with the reason on it, where a person can run it again.
+
+    ``reason`` is a stable code the failure catalog explains; ``report`` is the
+    handler's own record, kept as the row's result.
+    """
+
+    def __init__(self, reason: str, detail: str = "", *, report: dict | None = None) -> None:
+        super().__init__(f"{reason}: {detail}" if detail else reason)
+        self.reason = reason
+        self.report = {**(report or {}), "ok": False, "reason": reason, "detail": detail}
+
+
 def _await_job_response(
     job_id: int,
     terminal: tuple[str, str | None, str | None],
@@ -145,6 +166,17 @@ def _await_job_response(
         "result": result,
         "error": error,
     }
+
+
+@dataclass
+class _Lane:
+    """A loop of its own for some job types (see ``WorkQueue.add_lane``)."""
+
+    name: str
+    job_types: frozenset[str]
+    poll_seconds: float
+    event: asyncio.Event = field(default_factory=asyncio.Event)
+    task: asyncio.Task | None = None  # type: ignore[type-arg]
 
 
 class WorkQueue:
@@ -260,6 +292,41 @@ class WorkQueue:
         # ``f"{pid}-startup"`` — sufficient for legacy single-process mode
         # where PID-reuse-during-vault-lifetime is vanishingly rare.
         self._worker_id: str = f"{self._worker_pid}-startup"
+        # WFL1-02 (2026-12-27): lanes. A lane claims only its own job types
+        # and looks for work every ``poll_seconds``; the main loop leaves
+        # those types alone. A person's workflow run would otherwise wait
+        # behind every ingest already in line, before each of its steps.
+        # Claiming is a compare-and-swap, so several loops are safe
+        # (test_work_queue_cas.py).
+        self._lanes: dict[str, _Lane] = {}
+
+    def add_lane(self, name: str, job_types: set[str] | frozenset[str], *, poll_seconds: float) -> None:
+        """Give ``job_types`` a loop of their own. Call before :meth:`start`."""
+        types = frozenset(job_types)
+        taken = self._lane_types() - self._lanes.get(name, _Lane(name, frozenset(), 0)).job_types
+        if types & taken:
+            raise ValueError(f"lane {name!r}: {sorted(types & taken)} already belong to another lane")
+        self._lanes[name] = _Lane(name=name, job_types=types, poll_seconds=float(poll_seconds))
+
+    def _lane_types(self) -> frozenset[str]:
+        out: frozenset[str] = frozenset()
+        for lane in self._lanes.values():
+            out |= lane.job_types
+        return out
+
+    def _wake_lanes(self, job_type: str | None = None) -> None:
+        for lane in self._lanes.values():
+            if job_type is None or job_type in lane.job_types:
+                lane.event.set()
+
+    async def has_live_job(self, job_type: str, payload: dict) -> bool:
+        """Whether a job with exactly this payload is waiting, retrying or running."""
+        async with self._db.execute(
+            "SELECT 1 FROM work_queue WHERE job_type = ? AND payload = ? "
+            "AND status IN ('pending', 'failed', 'running') LIMIT 1",
+            (job_type, json.dumps(payload, sort_keys=True)),
+        ) as cursor:
+            return await cursor.fetchone() is not None
 
     def _now(self) -> datetime:
         """Current time — overridable for testing."""
@@ -436,6 +503,7 @@ class WorkQueue:
         if healthy and was_unhealthy:
             log.info("Work queue: LLM available (%s) — draining pending jobs", model or self._active_model)
             self._drain_event.set()
+            self._wake_lanes()
             # Also auto-restore quarantined files so the watcher retries them.
             if self._restore_quarantine_cb:
                 try:
@@ -455,6 +523,7 @@ class WorkQueue:
         self._provider_health = {str(k): bool(v) for k, v in health.items()}
         if recovered:
             self._drain_event.set()
+            self._wake_lanes()
 
     def _provider_ready(self, payload: Any) -> bool:
         """Whether a job's required provider is healthy. A job payload may carry
@@ -587,8 +656,9 @@ class WorkQueue:
                 f"Queued {job_type}: {self._describe_job(job_type, payload)}",
             )
 
-        # Wake the processor
+        # Wake the processor (and the lane that owns this type, if any)
         self._drain_event.set()
+        self._wake_lanes(job_type)
         return job_id
 
     # ── Per-job wait (Phase 2 of the process split) ──
@@ -1059,9 +1129,12 @@ class WorkQueue:
         placeholders = ",".join("?" * len(self._HISTORY_STATUSES))
         # P2.2: pure SELECT — read-replica path.
         async with self._db_read.execute(
-            f"""SELECT id, job_type, payload, status, attempts, completed_at, error, result
+            # A job that gave up never completed, so it has no completed_at. NULL
+            # sorts last: every one of them fell below the finished jobs and off
+            # the page, taking its Retry with it. updated_at is when it ended.
+            f"""SELECT id, job_type, payload, status, attempts, completed_at, error, result, updated_at
                FROM work_queue WHERE status IN ({placeholders})
-               ORDER BY completed_at DESC LIMIT ?""",  # noqa: S608 — placeholders from a private constant, never user input
+               ORDER BY COALESCE(completed_at, updated_at) DESC, id DESC LIMIT ?""",  # noqa: S608 — placeholders from a private constant, never user input
             (*self._HISTORY_STATUSES, limit),
         ) as cursor:
             async for row in cursor:
@@ -1071,6 +1144,7 @@ class WorkQueue:
                     "status": row[3], "attempts": row[4],
                     "completed_at": row[5], "error": row[6],
                     "result": row[7],
+                    "ended_at": row[5] or row[8],
                 })
         return jobs
 
@@ -1150,6 +1224,7 @@ class WorkQueue:
                 return False
         await self._db.commit()
         self._drain_event.set()
+        self._wake_lanes()
         return True
 
     async def retry_all(self) -> int:
@@ -1164,6 +1239,7 @@ class WorkQueue:
         await self._db.commit()
         if count:
             self._drain_event.set()
+            self._wake_lanes()
         return count
 
     async def cancel_job(self, job_id: int) -> bool:
@@ -1229,7 +1305,10 @@ class WorkQueue:
             return
         self._running = True
         self._task = asyncio.create_task(self._run())
-        log.info("Work queue: processor started")
+        for lane in self._lanes.values():
+            if lane.task is None or lane.task.done():
+                lane.task = asyncio.create_task(self._run_lane(lane))
+        log.info("Work queue: processor started (lanes: %s)", ", ".join(self._lanes) or "none")
 
     def stop(self) -> None:
         """Stop the queue processor."""
@@ -1238,7 +1317,29 @@ class WorkQueue:
         if self._task:
             self._task.cancel()
             self._task = None
+        for lane in self._lanes.values():
+            lane.event.set()
+            if lane.task is not None:
+                lane.task.cancel()
+                lane.task = None
         log.info("Work queue: processor stopped")
+
+    async def _run_lane(self, lane: _Lane) -> None:
+        """A lane's loop: only its own job types, looked for every few seconds."""
+        await asyncio.sleep(min(lane.poll_seconds, 2.0))
+        while self._running:
+            try:
+                lane.event.clear()
+                await self._process_batch(only=lane.job_types)
+                try:
+                    await asyncio.wait_for(lane.event.wait(), timeout=lane.poll_seconds)
+                except TimeoutError:
+                    pass
+            except asyncio.CancelledError:
+                break
+            except Exception:
+                log.exception("Work queue: lane %s error", lane.name)
+                await asyncio.sleep(lane.poll_seconds)
 
     async def _run(self) -> None:
         """Main processing loop — runs forever, drains queue when LLM is available."""
@@ -1275,19 +1376,31 @@ class WorkQueue:
                 log.exception("Work queue: processor error")
                 await asyncio.sleep(10)
 
-    async def _process_batch(self) -> int:
-        """Process all jobs that are ready. Returns count of jobs attempted."""
+    async def _process_batch(self, *, only: frozenset[str] | None = None) -> int:
+        """Process all jobs that are ready. Returns count of jobs attempted.
+
+        ``only`` limits the batch to a lane's job types. Without it this is
+        the main loop, which leaves every lane's types to that lane.
+        """
         now = self._now().isoformat()
         processed = 0
+        type_clause, type_params = "", []
+        if only is not None:
+            type_clause = f" AND job_type IN ({', '.join('?' for _ in only)})"
+            type_params = sorted(only)
+        elif self._lanes:
+            lane_types = sorted(self._lane_types())
+            type_clause = f" AND job_type NOT IN ({', '.join('?' for _ in lane_types)})"
+            type_params = lane_types
 
         # Fetch ready jobs: pending with next_retry <= now, or NULL next_retry
         async with self._db.execute(
-            """SELECT id, job_type, payload, attempts, max_attempts
+            f"""SELECT id, job_type, payload, attempts, max_attempts
                FROM work_queue
                WHERE status IN ('pending', 'failed')
-                 AND (next_retry IS NULL OR next_retry <= ?)
+                 AND (next_retry IS NULL OR next_retry <= ?){type_clause}
                ORDER BY created_at ASC""",
-            (now,),
+            (now, *type_params),
         ) as cursor:
             jobs = await cursor.fetchall()
 
@@ -1552,6 +1665,7 @@ class WorkQueue:
                 )
             # Wake the processor so reclaimed rows get picked up promptly
             self._drain_event.set()
+            self._wake_lanes()
 
         return {
             "scanned": scanned,
@@ -1694,11 +1808,24 @@ class WorkQueue:
             self._signal_job_terminal(job_id)
 
         except Exception as exc:
-            error_msg = f"{type(exc).__name__}: {exc}"
+            gave_up = exc if isinstance(exc, JobFailed) else None
+            error_msg = str(exc) if gave_up else f"{type(exc).__name__}: {exc}"
             log.warning(
                 "Work queue: %s failed (id=%d, attempt=%d): %s",
                 job_type, job_id, attempts, error_msg,
             )
+
+            if gave_up:
+                await self._db.execute(
+                    """UPDATE work_queue
+                       SET status = 'dead_letter', error = ?, result = ?, updated_at = ?,
+                           last_heartbeat_at = NULL, lease_until = NULL
+                       WHERE id = ?""",
+                    (error_msg, json.dumps(gave_up.report), self._now().isoformat(), job_id),
+                )
+                await self._db.commit()
+                self._signal_job_terminal(job_id)
+                return
 
             # Check if we should give up (only if max_attempts > 0)
             if max_attempts > 0 and attempts >= max_attempts:

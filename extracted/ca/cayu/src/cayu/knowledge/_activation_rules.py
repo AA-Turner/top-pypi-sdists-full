@@ -15,6 +15,7 @@ from cayu.knowledge.activation_contracts import (
     KnowledgeActivationSource,
     KnowledgeGovernanceMode,
     KnowledgeReviewApproval,
+    _evidence_an_activation_binds,
     copy_knowledge_activation_authority,
     copy_knowledge_activation_receipt,
 )
@@ -49,6 +50,7 @@ def _validate_review_approval_authority(
         or request.access_scope_sha256 != knowledge_access_scope_sha256(access_scope)
     ):
         raise ValueError("Reviewed activation authority is invalid for this operation.")
+    _revision_rules._refuse_active_retirement(request.candidate_entry)
 
 
 def _validate_review_approval_scope(
@@ -104,7 +106,10 @@ def _review_approval_publication_request_sha256(
                 "before": knowledge_entry_without_validity(before).model_dump(mode="json"),
                 "after": knowledge_entry_without_validity(after).model_dump(mode="json"),
                 "chunks": [chunk.model_dump(mode="json") for chunk in chunks],
-                "evidence": [item.model_dump(mode="json") for item in evidence],
+                # Contradicting evidence is left out of the request alike.
+                "evidence": [
+                    item.model_dump(mode="json") for item in _evidence_an_activation_binds(evidence)
+                ],
                 "activation_authority": authority.model_dump(mode="json"),
             },
             "reviewed knowledge activation",

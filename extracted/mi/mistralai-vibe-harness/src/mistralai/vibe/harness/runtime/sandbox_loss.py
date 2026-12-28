@@ -5,6 +5,10 @@ SANDBOX_CANNOT_START_COMMANDS_DETAIL = "sandbox_cannot_start_commands"
 """In the details of a loss's activity failure: the Sandbox still exists, but no command can start
 in it, so its owner deletes it. The failure keeps the loss's type, so a build that does not read the
 detail still handles it as a loss."""
+SANDBOX_CANNOT_START_REASON_DETAIL = "sandbox_cannot_start_reason:"
+"""Prefixes the reason a loss that cannot start commands gives, when it gives one, in one more
+detail of its activity failure, such as ``sandbox_cannot_start_reason:stopped``. A build that does
+not read it ignores it."""
 _SANDBOX_LOST_CONTEXT = (
     "The sandbox workspace no longer exists. Its files and running processes are gone. "
     "If this call reached the sandbox before it was lost, effects outside the sandbox may have "
@@ -90,11 +94,15 @@ def is_sandbox_lost_error(error: BaseException) -> bool:
 
 def sandbox_loss_details(error: BaseException) -> tuple[str, ...]:
     """The details of the failure ``error`` leaves an activity as: Temporal keeps a failure's
-    type and details, not its attributes, so a loss that cannot start commands says so here."""
+    type and details, not its attributes, so a loss that cannot start commands says so here, and
+    why when it knows."""
 
-    if getattr(error, "cannot_start_commands", False) is True:
+    if getattr(error, "cannot_start_commands", False) is not True:
+        return ()
+    reason = getattr(error, "cannot_start_reason", None)
+    if reason is None:
         return (SANDBOX_CANNOT_START_COMMANDS_DETAIL,)
-    return ()
+    return (SANDBOX_CANNOT_START_COMMANDS_DETAIL, f"{SANDBOX_CANNOT_START_REASON_DETAIL}{reason}")
 
 
 def is_sandbox_cannot_start_commands_error(error: BaseException) -> bool:
@@ -104,29 +112,46 @@ def is_sandbox_cannot_start_commands_error(error: BaseException) -> bool:
     loss's type and carries ``SANDBOX_CANNOT_START_COMMANDS_DETAIL`` in its details.
     """
 
+    return SANDBOX_CANNOT_START_COMMANDS_DETAIL in _carried_loss_details(error)
+
+
+def sandbox_cannot_start_reason(error: BaseException) -> str | None:
+    """Why a Sandbox loss says no command can start in the Sandbox (``"full"``, ``"stopped"``), or
+    None when it says nothing, as a build that gives no reason."""
+
+    for detail in _carried_loss_details(error):
+        if isinstance(detail, str) and detail.startswith(SANDBOX_CANNOT_START_REASON_DETAIL):
+            return detail.removeprefix(SANDBOX_CANNOT_START_REASON_DETAIL)
+    return None
+
+
+def _carried_loss_details(error: BaseException) -> tuple[object, ...]:
+    """The details of the first loss in ``error``'s chain that says what it carries: an in-process
+    loss's, as an activity would carry them, or an activity failure's own."""
+
     current: BaseException | None = error
     seen: set[int] = set()
     while current is not None and id(current) not in seen:
         seen.add(id(current))
         if getattr(current, "cannot_start_commands", False) is True:
-            return True
+            return sandbox_loss_details(current)
         if getattr(current, "type", None) == SANDBOX_LOST_ERROR_TYPE:
             details = getattr(current, "details", ())
-            return isinstance(details, tuple | list) and (
-                SANDBOX_CANNOT_START_COMMANDS_DETAIL in details
-            )
+            return tuple(details) if isinstance(details, tuple | list) else ()
         current = current.__cause__
-    return False
+    return ()
 
 
 __all__ = [
     "SANDBOX_CANNOT_START_COMMANDS_DETAIL",
+    "SANDBOX_CANNOT_START_REASON_DETAIL",
     "SANDBOX_LOST_ERROR_TYPE",
     "SANDBOX_LOST_MESSAGE",
     "SANDBOX_REPLACEMENT_PENDING_MESSAGE",
     "SandboxLostError",
     "is_sandbox_cannot_start_commands_error",
     "is_sandbox_lost_error",
+    "sandbox_cannot_start_reason",
     "sandbox_loss_details",
     "sandbox_lost_message",
 ]

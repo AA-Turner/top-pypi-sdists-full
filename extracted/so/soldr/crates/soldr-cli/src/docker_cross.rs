@@ -33,11 +33,6 @@ pub(crate) const CARGO_VOLUME: &str = "soldr-cross-cargo";
 /// + daemon cache) so the glibc-2.17 bundle is fetched once and reused.
 pub(crate) const SOLDR_VOLUME: &str = "soldr-cross-soldr";
 
-/// Escape hatch: `SOLDR_NO_DOCKER_CROSS=1` disables delegation entirely, so the
-/// build falls through to the normal (failing, on Windows) native path -- kept
-/// so the raw failure is still reachable for diagnostics.
-pub(crate) const DISABLE_ENV: &str = "SOLDR_NO_DOCKER_CROSS";
-
 /// The host OS, as an injectable seam so `should_delegate_to_docker` is
 /// testable on Linux CI. `Host::current()` resolves to the real host.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -99,7 +94,8 @@ pub(crate) fn should_delegate_to_docker(host: Host, target: &str, env: &EnvSnaps
     if host != Host::Windows {
         return false;
     }
-    target.ends_with("-unknown-linux-gnu")
+    crate::core::TargetTriple::parse_ignoring_glibc_floor(target)
+        .is_ok_and(crate::core::TargetTriple::is_linux_gnu)
 }
 
 /// The version of soldr to install inside the container.

@@ -5,7 +5,6 @@ import contextlib
 import logging
 import re
 import ssl
-import sys
 from collections.abc import AsyncGenerator, Sequence
 from datetime import datetime
 from pathlib import Path, PurePosixPath
@@ -13,8 +12,11 @@ from types import TracebackType
 from typing import (
     Any,
     Literal,
+    NotRequired,
     Protocol,
+    Self,
     TypedDict,
+    Unpack,
     overload,
 )
 
@@ -39,11 +41,6 @@ from .common import (
     wrap_into_codes,
     wrap_with_container,
 )
-
-if sys.version_info >= (3, 11):
-    from typing import NotRequired, Self, Unpack
-else:
-    from typing_extensions import NotRequired, Self, Unpack
 
 try:
     from siosocks.io.asyncio import open_connection
@@ -145,18 +142,8 @@ UnixListInfo = TypedDict(
         "link_dst": NotRequired[str],
     },
 )
-
-
-class BasicListInfo(TypedDict):
-    modify: str
-    type: str
-    create: NotRequired[str]
-    size: str
-
-
+BasicListInfo = dict[str, str]
 ListInfo = BasicListInfo | UnixListInfo
-
-
 PathWithBasicInfo = tuple[PurePosixPath, BasicListInfo]
 
 
@@ -646,7 +633,7 @@ class BaseClient:
         filename = line[next_space:].lstrip()
         if filename == "." or filename == "..":
             raise ValueError
-        return PurePosixPath(filename), info  # type: ignore[return-value]
+        return PurePosixPath(filename), info
 
     def parse_list_line(self, b: bytes) -> PathWithInfo:
         """
@@ -698,7 +685,7 @@ class BaseClient:
         for fact in facts_found[:-1].split(";"):
             key, _, value = fact.partition("=")
             entry[key.lower()] = value
-        return PurePosixPath(name), entry  # type: ignore[return-value]
+        return PurePosixPath(name), entry
 
 
 ConnType = Literal["I", "A", "E", "L"]
@@ -944,7 +931,7 @@ class Client(BaseClient):
         class AsyncLister(AbstractAsyncLister[PathWithInfo]):
             stream: DataConnectionThrottleStreamIO | None = None
 
-            async def _new_stream(cls, local_path: PathLike) -> DataConnectionThrottleStreamIO:  # type: ignore[return]
+            async def _new_stream(cls, local_path: PathLike) -> DataConnectionThrottleStreamIO:
                 cls.path = local_path
                 cls.parse_line: ParseListLineCallable = self.parse_mlsx_line
                 if raw_command not in [None, "MLSD", "LIST"]:
@@ -985,8 +972,7 @@ class Client(BaseClient):
                             raise StopAsyncIteration
 
                     name, info = cls.parse_line(line)
-                    # skipping . and .. as these are symlinks in Unix
-                    if str(name) in (".", ".."):
+                    if not name.parts or ".." in name.parts:
                         continue
                     stat = cls.path / name, info
                     if info["type"] == "dir" and recursive:

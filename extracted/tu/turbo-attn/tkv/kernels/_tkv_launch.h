@@ -21,7 +21,11 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
+#include <string>
 #include <type_traits>
+#include <utility>
+#include <vector>
 
 namespace tkv_launch {
 
@@ -84,11 +88,6 @@ inline void check_params(const void* func, bool stub, const char* file, int role
     }
 }
 
-// cudaLaunchKernel(func, grid, block, &args..., smem, stream). Each argument
-// must be passed as its parameter's exact type; `checked` records that the
-// role's first launch proved the list. `cooperative` launches through
-// cudaLaunchCooperativeKernel instead, whose guarantee is that every CTA of
-// the grid is resident at once, so the kernel may wait on its own CTAs.
 inline bool pdl_device_ok()
 {
     static const bool ok = [] {
@@ -104,47 +103,15 @@ inline bool pdl_device_ok()
     return ok;
 }
 
-template <typename... A>
-inline void launch_as(bool cooperative, const void* func, bool stub, std::atomic<bool>& checked,
-                      const char* file, int role, dim3 grid, dim3 block, size_t smem,
-                      cudaStream_t stream, A... args)
-{
-    static_assert(((!std::is_same_v<A, std::nullptr_t> && !std::is_same_v<A, bool>
-                    && (std::is_pointer_v<A> || std::is_same_v<A, int> || std::is_same_v<A, int64_t>
-                        || std::is_same_v<A, long long> || std::is_same_v<A, float>
-                        || std::is_class_v<A>)) && ...),
-                  "pass each kernel argument as its exact parameter type");
-    TORCH_CHECK(func != nullptr, "tkv launch: ", file, " has no kernel for role ", role);
-    if (!checked.load(std::memory_order_acquire)) {
-        const size_t sizes[] = {sizeof(A)...};
-        check_params(func, stub, file, role, sizes, sizeof...(A));
-        checked.store(true, std::memory_order_release);
-    }
-    void* params[] = {static_cast<void*>(&args)...};
-    if (cooperative) {
-        const cudaError_t err = cudaLaunchCooperativeKernel(func, grid, block, params, smem, stream);
-        TORCH_CHECK(err == cudaSuccess, "tkv launch: ", file, ": cooperative launch of role ", role,
-                    " (", grid.x, " x ", grid.y, " CTAs) failed: ", cudaGetErrorString(err));
-        return;
-    }
-    cudaLaunchKernel(func, grid, block, params, smem, stream);
-}
+// The call a launch lowers to.
+enum class How : int { kPlain = 0, kCooperative = 1, kPdl = 2 };
 
-template <typename... A>
-inline void launch_pdl(const void* func, bool stub, std::atomic<bool>& checked, const char* file,
-                       int role, dim3 grid, dim3 block, size_t smem, cudaStream_t stream, A... args)
+inline cudaError_t submit(How how, const void* func, dim3 grid, dim3 block, size_t smem,
+                          cudaStream_t stream, void** params)
 {
-    if (!pdl_device_ok()) {
-        launch_as(false, func, stub, checked, file, role, grid, block, smem, stream, args...);
-        return;
-    }
-    TORCH_CHECK(func != nullptr, "tkv launch: ", file, " has no kernel for role ", role);
-    if (!checked.load(std::memory_order_acquire)) {
-        const size_t sizes[] = {sizeof(A)...};
-        check_params(func, stub, file, role, sizes, sizeof...(A));
-        checked.store(true, std::memory_order_release);
-    }
-    void* params[] = {static_cast<void*>(&args)...};
+    if (how == How::kPlain) return cudaLaunchKernel(func, grid, block, params, smem, stream);
+    if (how == How::kCooperative)
+        return cudaLaunchCooperativeKernel(func, grid, block, params, smem, stream);
     cudaLaunchAttribute attr{};
     attr.id = cudaLaunchAttributeProgrammaticStreamSerialization;
     attr.val.programmaticStreamSerializationAllowed = 1;
@@ -155,9 +122,151 @@ inline void launch_pdl(const void* func, bool stub, std::atomic<bool>& checked, 
     cfg.stream = stream;
     cfg.attrs = &attr;
     cfg.numAttrs = 1;
-    const cudaError_t err = cudaLaunchKernelExC(&cfg, func, params);
+    return cudaLaunchKernelExC(&cfg, func, params);
+}
+
+#ifndef __CUDACC__
+// One launch held back from the card: everything but its stream. It owns the
+// bytes of its arguments, so it can be submitted any number of times after the
+// pipeline that built them has returned. The pointers among them must stay
+// valid as long as it does.
+//
+// Host-only (used by _tkv_launch_adapter.cpp / _tkv_bound_adapter.h, never by
+// in-process .cu builds): keeping std::vector<Recorded>::emplace_back out of
+// nvcc avoids a CUDA 13 + GCC 13 -std=c++20 cudafe++ ICE in stl_construct.h.
+struct Recorded {
+    How how;
+    const void* func;
+    dim3 grid, block;
+    size_t smem;
+    std::string file;
+    int role;
+    std::vector<std::max_align_t> bytes;
+    std::vector<size_t> offsets, sizes;
+    std::vector<void*> params;
+
+    Recorded(How how_, const void* func_, dim3 grid_, dim3 block_, size_t smem_, const char* file_,
+             int role_, void* const* args, const size_t* arg_sizes, size_t n)
+        : how(how_), func(func_), grid(grid_), block(block_), smem(smem_), file(file_), role(role_),
+          sizes(arg_sizes, arg_sizes + n)
+    {
+        constexpr size_t kAlign = alignof(std::max_align_t);
+        size_t total = 0;
+        for (size_t i = 0; i < n; ++i) {
+            offsets.push_back(total);
+            total += (sizes[i] + kAlign - 1) / kAlign * kAlign;
+        }
+        bytes.resize(total / sizeof(std::max_align_t) + 1);
+        char* base = reinterpret_cast<char*>(bytes.data());
+        for (size_t i = 0; i < n; ++i) {
+            std::memcpy(base + offsets[i], args[i], sizes[i]);
+            params.push_back(base + offsets[i]);
+        }
+    }
+    // `params` points into `bytes`: a move keeps the block, a copy would not.
+    Recorded(Recorded&&) = default;
+    Recorded(const Recorded&) = delete;
+    Recorded& operator=(const Recorded&) = delete;
+};
+
+// Where this thread's launches go while a step is being bound; null: the card.
+inline thread_local std::vector<Recorded>* recording = nullptr;
+
+// GCC < 14 has a codegen bug in __builtin_clear_padding on structs containing an array of
+// structs with tail padding (CsHostOscarProblems / TqHostOscarProblems: `p[3]` + `int count`):
+// it miscomputes the outer tail padding offset and zeroes bytes 4..7 (the upper 32 bits of
+// `p[0].x`). Clear each array element and the outer tail padding separately.
+template <typename T, typename = void>
+struct HasProblemsArray : std::false_type {};
+
+template <typename T>
+struct HasProblemsArray<T, std::void_t<decltype(std::declval<T&>().p[0]),
+                                       decltype(std::declval<T&>().count)>>
+    : std::is_array<decltype(T::p)> {};
+
+template <typename T>
+inline void clear_padding(T& x)
+{
+    if constexpr (HasProblemsArray<T>::value) {
+        for (auto& e : x.p) __builtin_clear_padding(&e);
+        const size_t tail_off = offsetof(T, count) + sizeof(x.count);
+        if (tail_off < sizeof(T))
+            std::memset(reinterpret_cast<char*>(&x) + tail_off, 0, sizeof(T) - tail_off);
+    } else {
+        __builtin_clear_padding(&x);
+    }
+}
+#endif
+
+// Check a role's first argument list, then submit the launch or hold it back.
+template <typename... A>
+inline cudaError_t launch_how(How how, const void* func, bool stub, std::atomic<bool>& checked,
+                              const char* file, int role, dim3 grid, dim3 block, size_t smem,
+                              cudaStream_t stream, A... args)
+{
+    static_assert(((!std::is_same_v<A, std::nullptr_t> && !std::is_same_v<A, bool>
+                    && (std::is_pointer_v<A> || std::is_same_v<A, int> || std::is_same_v<A, int64_t>
+                        || std::is_same_v<A, long long> || std::is_same_v<A, float>
+                        || std::is_class_v<A>)) && ...),
+                  "pass each kernel argument as its exact parameter type");
+    static_assert((std::is_trivially_copyable_v<A> && ...), "a kernel argument is copied by bytes");
+    TORCH_CHECK(func != nullptr, "tkv launch: ", file, " has no kernel for role ", role);
+    const size_t sizes[] = {sizeof(A)...};
+    if (!checked.load(std::memory_order_acquire)) {
+        check_params(func, stub, file, role, sizes, sizeof...(A));
+        checked.store(true, std::memory_order_release);
+    }
+    void* params[] = {static_cast<void*>(&args)...};
+#ifndef __CUDACC__
+    if (recording != nullptr) {
+        // A held launch is compared by its bytes, and those between a struct's members are arbitrary.
+        (clear_padding(args), ...);
+        recording->emplace_back(how, func, grid, block, smem, file, role, params, sizes, sizeof...(A));
+        return cudaSuccess;
+    }
+#endif
+    return submit(how, func, grid, block, smem, stream, params);
+}
+
+// cudaLaunchKernel(func, grid, block, &args..., smem, stream). Each argument
+// must be passed as its parameter's exact type; `checked` records that the
+// role's first launch proved the list. `cooperative` launches through
+// cudaLaunchCooperativeKernel instead, whose guarantee is that every CTA of
+// the grid is resident at once, so the kernel may wait on its own CTAs.
+template <typename... A>
+inline void launch_as(bool cooperative, const void* func, bool stub, std::atomic<bool>& checked,
+                      const char* file, int role, dim3 grid, dim3 block, size_t smem,
+                      cudaStream_t stream, A... args)
+{
+    const cudaError_t err =
+        launch_how(cooperative ? How::kCooperative : How::kPlain, func, stub, checked, file, role,
+                   grid, block, smem, stream, args...);
+    // A plain launch may report an earlier asynchronous error, which torch raises at its next call.
+    TORCH_CHECK(!cooperative || err == cudaSuccess, "tkv launch: ", file,
+                ": cooperative launch of role ", role, " (", grid.x, " x ", grid.y,
+                " CTAs) failed: ", cudaGetErrorString(err));
+}
+
+// A launch whose kernel waits for its predecessor itself (programmatic dependent launch).
+template <typename... A>
+inline void launch_dependent(const void* func, bool stub, std::atomic<bool>& checked,
+                             const char* file, int role, dim3 grid, dim3 block, size_t smem,
+                             cudaStream_t stream, A... args)
+{
+    const cudaError_t err = launch_how(How::kPdl, func, stub, checked, file, role, grid, block,
+                                       smem, stream, args...);
     TORCH_CHECK(err == cudaSuccess, "tkv launch: ", file, ": PDL launch of role ", role,
                 " failed: ", cudaGetErrorString(err));
+}
+
+template <typename... A>
+inline void launch_pdl(const void* func, bool stub, std::atomic<bool>& checked, const char* file,
+                       int role, dim3 grid, dim3 block, size_t smem, cudaStream_t stream, A... args)
+{
+    if (pdl_device_ok())
+        launch_dependent(func, stub, checked, file, role, grid, block, smem, stream, args...);
+    else
+        launch_as(false, func, stub, checked, file, role, grid, block, smem, stream, args...);
 }
 
 template <typename... A>

@@ -6,8 +6,9 @@ fn fixture(body: &str) -> toml::Value {
 
 #[test]
 fn parse_expands_aliases_without_tools_on_path() {
-    let empty = kernal_api::fs::TemporaryDirectory::new().unwrap();
-    let _path = crate::EnvVarGuard::set(crate::core::EnvKey::Path, empty.path());
+    if crate::test_search_path::rerun_with_search_path("") {
+        return;
+    }
     let mut value = fixture(
         r#"schema = 1
 checks = [{ id = "rust/{target}/clippy", step = "clippy", targets = "cross" }]"#,
@@ -145,9 +146,19 @@ fn dirty_tree_cannot_bind_evidence() {
             "fixture",
         ],
     );
-    assert!(clean_tree(temp.path()).unwrap().is_some());
+    assert!(
+        crate::cli_runtime::drive_sync(clean_tree(temp.path()), crate::platform::wait::PROBE)
+            .expect("drive")
+            .unwrap()
+            .is_some()
+    );
     std::fs::write(temp.path().join("untracked"), "dirty").unwrap();
-    assert!(clean_tree(temp.path()).unwrap().is_none());
+    assert!(
+        crate::cli_runtime::drive_sync(clean_tree(temp.path()), crate::platform::wait::PROBE)
+            .expect("drive")
+            .unwrap()
+            .is_none()
+    );
 }
 
 fn result(ok: bool, exit_code: Option<i32>) -> ResultRow {
@@ -222,7 +233,16 @@ async fn dirty_attestation_exits_three_before_running_commands() {
     let temp = kernal_api::fs::TemporaryDirectory::new().unwrap();
     git_ok(temp.path(), &["init", "--quiet"]);
     std::fs::write(temp.path().join("Cargo.toml"), "[workspace]\n").unwrap();
-    assert_eq!(run_at(temp.path(), true, false, false).await.unwrap(), 3);
+    assert_eq!(
+        run_at(
+            temp.path(),
+            crate::front_door_policy::CacheMode::Enabled,
+            crate::front_door_policy::InheritedEnvTrust::Untrusted,
+        )
+        .await
+        .unwrap(),
+        3
+    );
 }
 
 #[kernal_api::rt::tokio::test(crate = "kernal_api::rt::tokio")]
@@ -233,11 +253,26 @@ async fn bad_declaration_and_usage_exit_two() {
         "[workspace.metadata.soldr.attest]\nschema=2\nchecks=[]\n",
     )
     .unwrap();
-    assert_eq!(run_at(temp.path(), true, false, false).await.unwrap(), 2);
     assert_eq!(
-        run(&["deps".into(), "--attest".into()], true, false)
-            .await
-            .unwrap(),
+        run_at(
+            temp.path(),
+            crate::front_door_policy::CacheMode::Enabled,
+            crate::front_door_policy::InheritedEnvTrust::Untrusted,
+        )
+        .await
+        .unwrap(),
+        2
+    );
+    assert_eq!(
+        run(
+            &["deps".into(), "--attest".into()],
+            crate::front_door_policy::FrontDoorPolicy::new(
+                crate::front_door_policy::CacheMode::Enabled,
+                crate::front_door_policy::InheritedEnvTrust::Untrusted,
+            ),
+        )
+        .await
+        .unwrap(),
         2
     );
     assert_eq!(print_plan(&[]).unwrap(), 2);
@@ -274,7 +309,11 @@ fn execution_transports_verdict_keys_and_persists_each_outcome() {
             "fixture",
         ],
     );
-    let tree = clean_tree(repo.path()).unwrap().unwrap();
+    let tree =
+        crate::cli_runtime::drive_sync(clean_tree(repo.path()), crate::platform::wait::PROBE)
+            .expect("drive")
+            .unwrap()
+            .unwrap();
     let runner = state.path().join("soldr");
     for code in [0, 1, 75] {
         let script = format!("#!/bin/sh\nif [ \"$1\" != cargo ]; then exit 99; fi\nif [ -z \"$SOLDR_ATTEST_KEY_FILE\" ]; then exit 0; fi\nprintf 'existing-verdict-key' > \"$SOLDR_ATTEST_KEY_FILE\"\nexit {code}\n");
@@ -297,26 +336,30 @@ fn execution_transports_verdict_keys_and_persists_each_outcome() {
             },
         ];
         assert_eq!(
-            execute(
-                repo.path(),
-                vec![
-                    crate::lint_steps::PlannedStep::Cargo {
-                        label: "fmt".into(),
-                        args: vec!["fmt".into(), "--check".into()],
-                    },
-                    crate::lint_steps::PlannedStep::Python(crate::lint_steps::ExtraCommand {
-                        label: "python: ruff check".into(),
-                        program: runner.clone(),
-                        args: vec!["cargo".into()],
-                        cwd: repo.path().to_path_buf(),
-                    }),
-                ],
-                work,
-                tree.clone(),
-                state.path(),
-                &runner,
-                (true, false, false)
+            crate::cli_runtime::drive_sync(
+                execute(
+                    repo.path(),
+                    vec![
+                        crate::lint_steps::PlannedStep::Cargo {
+                            label: "fmt".into(),
+                            args: vec!["fmt".into(), "--check".into()],
+                        },
+                        crate::lint_steps::PlannedStep::Python(crate::lint_steps::ExtraCommand {
+                            label: "python: ruff check".into(),
+                            program: runner.clone(),
+                            args: vec!["cargo".into()],
+                            cwd: repo.path().to_path_buf(),
+                        }),
+                    ],
+                    work,
+                    tree.clone(),
+                    state.path(),
+                    &runner,
+                    crate::front_door_policy::FrontDoorPolicy::default(),
+                ),
+                crate::platform::wait::PROBE,
             )
+            .expect("drive")
             .unwrap(),
             code
         );
@@ -340,14 +383,15 @@ fn execution_transports_verdict_keys_and_persists_each_outcome() {
 fn offline_attestation_refuses_missing_plugins_without_fetching() {
     let _lock = crate::TEST_PROCESS_ENV_LOCK.lock();
     let temp = kernal_api::fs::TemporaryDirectory::new().unwrap();
-    let _path = crate::EnvVarGuard::set(crate::core::EnvKey::Path, temp.path());
+    let search = Some(temp.path().as_os_str());
     let _offline = crate::EnvVarGuard::set(crate::core::EnvKey::SoldrAttestOffline, "1");
     let paths = SoldrPaths::with_root(temp.path().join("state"));
     let runtime = kernal_api::rt::tokio::runtime::Runtime::new().unwrap();
     for sub in ["nextest", "dylint"] {
-        let outcome = runtime.block_on(crate::cargo_front_door::ensure_known_subcommand_tool(
+        let outcome = runtime.block_on(crate::cargo_front_door::ensure_known_subcommand_tool_in(
             &[sub.into(), "run".into()],
             &paths,
+            search,
         ));
         let message = match outcome {
             Err(err) => err.to_string(),
@@ -368,9 +412,10 @@ fn offline_attestation_refuses_missing_plugins_without_fetching() {
     ));
     std::fs::write(binary, "local installation").unwrap();
     let outcome = runtime
-        .block_on(crate::cargo_front_door::ensure_known_subcommand_tool(
+        .block_on(crate::cargo_front_door::ensure_known_subcommand_tool_in(
             &["nextest".into(), "run".into()],
             &paths,
+            search,
         ))
         .unwrap();
     assert!(outcome.bin_dirs.contains(&dir));
@@ -426,6 +471,30 @@ fn committed_attestation_repo() -> kernal_api::fs::TemporaryDirectory {
     repo
 }
 
+fn drive_execute(
+    root: &Path,
+    normal_steps: Vec<PlannedStep>,
+    work: Vec<Work>,
+    tree: String,
+    dir: &Path,
+    soldr: &Path,
+) -> i32 {
+    crate::cli_runtime::drive_sync(
+        execute(
+            root,
+            normal_steps,
+            work,
+            tree,
+            dir,
+            soldr,
+            crate::front_door_policy::FrontDoorPolicy::default(),
+        ),
+        crate::platform::wait::PROBE,
+    )
+    .expect("drive")
+    .unwrap()
+}
+
 #[test]
 fn attestation_deduplicates_and_overlaps_disjoint_trees() {
     if crate::platform::host::facts::os() == crate::platform::host::facts::HostOs::Windows {
@@ -435,7 +504,11 @@ fn attestation_deduplicates_and_overlaps_disjoint_trees() {
     let _parallelism = crate::EnvVarGuard::set(crate::core::EnvKey::SoldrLintParallelism, "2");
     let repo = committed_attestation_repo();
     let state = kernal_api::fs::TemporaryDirectory::new().unwrap();
-    let tree = clean_tree(repo.path()).unwrap().unwrap();
+    let tree =
+        crate::cli_runtime::drive_sync(clean_tree(repo.path()), crate::platform::wait::PROBE)
+            .expect("drive")
+            .unwrap()
+            .unwrap();
     let runner = state.path().join("soldr");
     write_overlap_runner(&runner);
     let make_work = |id: &str, args: &[&str]| Work {
@@ -456,16 +529,14 @@ fn attestation_deduplicates_and_overlaps_disjoint_trees() {
         args: work[0].args.clone(),
     }];
     assert_eq!(
-        execute(
+        drive_execute(
             repo.path(),
             normal,
             work,
             tree.clone(),
             state.path(),
-            &runner,
-            (true, false, false)
-        )
-        .unwrap(),
+            &runner
+        ),
         0
     );
     let json: serde_json::Value =
@@ -483,16 +554,14 @@ fn attestation_deduplicates_and_overlaps_disjoint_trees() {
     std::fs::write(&runner, "#!/bin/sh\nexit 0\n").unwrap();
     let no_key = vec![make_work("no-key", &["fmt"])];
     assert_eq!(
-        execute(
+        drive_execute(
             repo.path(),
             Vec::new(),
             no_key,
             tree.clone(),
             fresh.path(),
             &runner,
-            (true, false, false)
-        )
-        .unwrap(),
+        ),
         1
     );
     let json: serde_json::Value =
@@ -504,16 +573,14 @@ fn attestation_deduplicates_and_overlaps_disjoint_trees() {
     std::fs::write(&runner, "#!/bin/sh\nprintf 'changed' >> tracked.txt\n").unwrap();
     let work = vec![make_work("mutating", &["fmt"])];
     assert_eq!(
-        execute(
+        drive_execute(
             repo.path(),
             Vec::new(),
             work,
             tree.clone(),
             changed.path(),
             &runner,
-            (true, false, false)
-        )
-        .unwrap(),
+        ),
         3
     );
     assert!(!changed.path().join(format!("{tree}.json")).exists());

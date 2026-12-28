@@ -22,18 +22,26 @@ from datetime import datetime
 from typing import Union
 
 from .literals import (
+    ActionScopeType,
     AttachmentStatusType,
     ConfigurationSyncStateType,
     ContainerAssociationStatusType,
     ContainerMonitoringTypeType,
+    ContextStoreSyncStatusType,
+    ContextTypeType,
+    DecryptionActionType,
     DNSExpiryExceptionPolicyType,
     EnabledAnalysisTypeType,
     EncryptionTypeType,
     FirewallPolicyErrorCodeType,
+    FirewallRuleActionType,
+    FirewallRuleProtocolType,
     FirewallStatusValueType,
+    FirewallTypeType,
     FlowOperationStatusType,
     FlowOperationTypeType,
     GeneratedRulesTypeType,
+    HookKeyType,
     IdentifiedTypeType,
     IPAddressTypeType,
     ListenerPropertyTypeType,
@@ -41,27 +49,32 @@ from .literals import (
     LogTypeType,
     NatGatewayAttachmentStatusType,
     PerObjectSyncStatusType,
+    PolicyDefaultActionType,
+    PolicyModeType,
     ProxyModifyStateType,
-    ProxyRulePhaseActionType,
     ProxyStateType,
     ResourceManagedStatusType,
     ResourceManagedTypeType,
     ResourceStatusType,
+    ResourceTypeType,
     RevocationCheckActionType,
     Route53ResolvedIPValidationActionType,
-    RuleGroupRequestPhaseType,
     RuleGroupTypeType,
     RuleOrderType,
+    RuleOutputFormatType,
     StatefulActionType,
     StatefulRuleDirectionType,
     StatefulRuleProtocolType,
     StreamExceptionPolicyType,
+    StreamExceptionPolicyV2Type,
     SubscriptionStatusType,
     SummaryRuleOptionType,
     TargetTypeType,
     TCPFlagType,
+    TLSInspectionScopeDeploymentModeType,
     TlsInterceptModeType,
     TransitGatewayAttachmentStatusType,
+    TransparentFilteringNatScopeType,
 )
 
 if sys.version_info >= (3, 12):
@@ -76,6 +89,7 @@ __all__ = (
     "AcceptNetworkFirewallTransitGatewayAttachmentResponseTypeDef",
     "ActionDefinitionOutputTypeDef",
     "ActionDefinitionTypeDef",
+    "AddressTranslationsTypeDef",
     "AddressTypeDef",
     "AnalysisReportTypeDef",
     "AnalysisResultTypeDef",
@@ -86,8 +100,6 @@ __all__ = (
     "AssociateFirewallPolicyResponseTypeDef",
     "AssociateSubnetsRequestTypeDef",
     "AssociateSubnetsResponseTypeDef",
-    "AttachRuleGroupsToProxyConfigurationRequestTypeDef",
-    "AttachRuleGroupsToProxyConfigurationResponseTypeDef",
     "AttachmentTypeDef",
     "AvailabilityZoneMappingTypeDef",
     "AvailabilityZoneMetadataTypeDef",
@@ -99,22 +111,19 @@ __all__ = (
     "ContainerMonitoringConfigurationOutputTypeDef",
     "ContainerMonitoringConfigurationTypeDef",
     "ContainerMonitoringConfigurationUnionTypeDef",
+    "ContextFiltersTypeDef",
+    "ContextSetOutputTypeDef",
+    "ContextSetTypeDef",
+    "ContextStoreSyncStateTypeDef",
+    "ContextStoreTypeDef",
     "CreateContainerAssociationRequestTypeDef",
     "CreateContainerAssociationResponseTypeDef",
     "CreateFirewallPolicyRequestTypeDef",
     "CreateFirewallPolicyResponseTypeDef",
+    "CreateFirewallPolicyV2RequestTypeDef",
+    "CreateFirewallPolicyV2ResponseTypeDef",
     "CreateFirewallRequestTypeDef",
     "CreateFirewallResponseTypeDef",
-    "CreateProxyConfigurationRequestTypeDef",
-    "CreateProxyConfigurationResponseTypeDef",
-    "CreateProxyRequestTypeDef",
-    "CreateProxyResponseTypeDef",
-    "CreateProxyRuleGroupRequestTypeDef",
-    "CreateProxyRuleGroupResponseTypeDef",
-    "CreateProxyRuleTypeDef",
-    "CreateProxyRulesByRequestPhaseTypeDef",
-    "CreateProxyRulesRequestTypeDef",
-    "CreateProxyRulesResponseTypeDef",
     "CreateRuleGroupRequestTypeDef",
     "CreateRuleGroupResponseTypeDef",
     "CreateTLSInspectionConfigurationRequestTypeDef",
@@ -127,18 +136,14 @@ __all__ = (
     "DeleteContainerAssociationResponseTypeDef",
     "DeleteFirewallPolicyRequestTypeDef",
     "DeleteFirewallPolicyResponseTypeDef",
+    "DeleteFirewallPolicyV2RequestTypeDef",
+    "DeleteFirewallPolicyV2ResponseTypeDef",
     "DeleteFirewallRequestTypeDef",
     "DeleteFirewallResponseTypeDef",
     "DeleteNetworkFirewallTransitGatewayAttachmentRequestTypeDef",
     "DeleteNetworkFirewallTransitGatewayAttachmentResponseTypeDef",
-    "DeleteProxyConfigurationRequestTypeDef",
-    "DeleteProxyConfigurationResponseTypeDef",
     "DeleteProxyRequestTypeDef",
     "DeleteProxyResponseTypeDef",
-    "DeleteProxyRuleGroupRequestTypeDef",
-    "DeleteProxyRuleGroupResponseTypeDef",
-    "DeleteProxyRulesRequestTypeDef",
-    "DeleteProxyRulesResponseTypeDef",
     "DeleteResourcePolicyRequestTypeDef",
     "DeleteRuleGroupRequestTypeDef",
     "DeleteRuleGroupResponseTypeDef",
@@ -153,21 +158,17 @@ __all__ = (
     "DescribeFirewallPolicyRequestTypeDef",
     "DescribeFirewallPolicyRequestWaitTypeDef",
     "DescribeFirewallPolicyResponseTypeDef",
+    "DescribeFirewallPolicyV2RequestTypeDef",
+    "DescribeFirewallPolicyV2ResponseTypeDef",
     "DescribeFirewallRequestTypeDef",
     "DescribeFirewallResponseTypeDef",
     "DescribeFlowOperationRequestTypeDef",
     "DescribeFlowOperationResponseTypeDef",
     "DescribeLoggingConfigurationRequestTypeDef",
     "DescribeLoggingConfigurationResponseTypeDef",
-    "DescribeProxyConfigurationRequestTypeDef",
-    "DescribeProxyConfigurationResponseTypeDef",
     "DescribeProxyRequestTypeDef",
     "DescribeProxyResourceTypeDef",
     "DescribeProxyResponseTypeDef",
-    "DescribeProxyRuleGroupRequestTypeDef",
-    "DescribeProxyRuleGroupResponseTypeDef",
-    "DescribeProxyRuleRequestTypeDef",
-    "DescribeProxyRuleResponseTypeDef",
     "DescribeResourcePolicyRequestTypeDef",
     "DescribeResourcePolicyResponseTypeDef",
     "DescribeRuleGroupMetadataRequestTypeDef",
@@ -180,13 +181,13 @@ __all__ = (
     "DescribeTLSInspectionConfigurationResponseTypeDef",
     "DescribeVpcEndpointAssociationRequestTypeDef",
     "DescribeVpcEndpointAssociationResponseTypeDef",
-    "DetachRuleGroupsFromProxyConfigurationRequestTypeDef",
-    "DetachRuleGroupsFromProxyConfigurationResponseTypeDef",
     "DimensionTypeDef",
     "DisassociateAvailabilityZonesRequestTypeDef",
     "DisassociateAvailabilityZonesResponseTypeDef",
     "DisassociateSubnetsRequestTypeDef",
     "DisassociateSubnetsResponseTypeDef",
+    "DomainMatchOutputTypeDef",
+    "DomainMatchTypeDef",
     "EncryptionConfigurationTypeDef",
     "FirewallMetadataTypeDef",
     "FirewallPolicyErrorTypeDef",
@@ -195,6 +196,20 @@ __all__ = (
     "FirewallPolicyResponseTypeDef",
     "FirewallPolicyTypeDef",
     "FirewallPolicyUnionTypeDef",
+    "FirewallPolicyV2MetadataTypeDef",
+    "FirewallPolicyV2OutputTypeDef",
+    "FirewallPolicyV2ResponseTypeDef",
+    "FirewallPolicyV2TypeDef",
+    "FirewallPolicyV2UnionTypeDef",
+    "FirewallRuleGroupEntryOutputTypeDef",
+    "FirewallRuleGroupEntryTypeDef",
+    "FirewallRuleGroupOutputTypeDef",
+    "FirewallRuleGroupTypeDef",
+    "FirewallRuleGroupUnionTypeDef",
+    "FirewallRuleOutputTypeDef",
+    "FirewallRuleTypeDef",
+    "FirewallRulesSourceOutputTypeDef",
+    "FirewallRulesSourceTypeDef",
     "FirewallStatusTypeDef",
     "FirewallTypeDef",
     "FlowFilterOutputTypeDef",
@@ -213,15 +228,29 @@ __all__ = (
     "IPSetOutputTypeDef",
     "IPSetReferenceTypeDef",
     "IPSetTypeDef",
+    "IgwFirewallConfigurationTypeDef",
+    "IpsRuleGroupEntryOutputTypeDef",
+    "IpsRuleGroupEntryTypeDef",
+    "IpsRuleGroupOutputTypeDef",
+    "IpsRuleGroupOverrideTypeDef",
+    "IpsRuleGroupTypeDef",
+    "IpsRuleGroupUnionTypeDef",
+    "IpsRulesSourceTypeDef",
     "ListAnalysisReportsRequestPaginateTypeDef",
     "ListAnalysisReportsRequestTypeDef",
     "ListAnalysisReportsResponseTypeDef",
     "ListContainerAssociationsRequestPaginateTypeDef",
     "ListContainerAssociationsRequestTypeDef",
     "ListContainerAssociationsResponseTypeDef",
+    "ListContextStoresRequestPaginateTypeDef",
+    "ListContextStoresRequestTypeDef",
+    "ListContextStoresResponseTypeDef",
     "ListFirewallPoliciesRequestPaginateTypeDef",
     "ListFirewallPoliciesRequestTypeDef",
     "ListFirewallPoliciesResponseTypeDef",
+    "ListFirewallPoliciesV2RequestPaginateTypeDef",
+    "ListFirewallPoliciesV2RequestTypeDef",
+    "ListFirewallPoliciesV2ResponseTypeDef",
     "ListFirewallsRequestPaginateTypeDef",
     "ListFirewallsRequestTypeDef",
     "ListFirewallsResponseTypeDef",
@@ -231,15 +260,9 @@ __all__ = (
     "ListFlowOperationsRequestPaginateTypeDef",
     "ListFlowOperationsRequestTypeDef",
     "ListFlowOperationsResponseTypeDef",
-    "ListProxiesRequestPaginateTypeDef",
-    "ListProxiesRequestTypeDef",
-    "ListProxiesResponseTypeDef",
-    "ListProxyConfigurationsRequestPaginateTypeDef",
-    "ListProxyConfigurationsRequestTypeDef",
-    "ListProxyConfigurationsResponseTypeDef",
-    "ListProxyRuleGroupsRequestPaginateTypeDef",
-    "ListProxyRuleGroupsRequestTypeDef",
-    "ListProxyRuleGroupsResponseTypeDef",
+    "ListResourcesInContextStoreRequestPaginateTypeDef",
+    "ListResourcesInContextStoreRequestTypeDef",
+    "ListResourcesInContextStoreResponseTypeDef",
     "ListRuleGroupsRequestPaginateTypeDef",
     "ListRuleGroupsRequestTypeDef",
     "ListRuleGroupsResponseTypeDef",
@@ -252,7 +275,6 @@ __all__ = (
     "ListVpcEndpointAssociationsRequestPaginateTypeDef",
     "ListVpcEndpointAssociationsRequestTypeDef",
     "ListVpcEndpointAssociationsResponseTypeDef",
-    "ListenerPropertyRequestTypeDef",
     "ListenerPropertyTypeDef",
     "LogDestinationConfigOutputTypeDef",
     "LogDestinationConfigTypeDef",
@@ -262,7 +284,9 @@ __all__ = (
     "MatchAttributesOutputTypeDef",
     "MatchAttributesTypeDef",
     "NatGatewayAttachmentTypeDef",
-    "NatGatewayMappingTypeDef",
+    "NatGatewayCreateMappingOutputTypeDef",
+    "NatGatewayCreateMappingTypeDef",
+    "NatGatewayCreateMappingUnionTypeDef",
     "PaginatorConfigTypeDef",
     "PerObjectStatusTypeDef",
     "PolicyVariablesOutputTypeDef",
@@ -270,29 +294,9 @@ __all__ = (
     "PortRangeTypeDef",
     "PortSetOutputTypeDef",
     "PortSetTypeDef",
-    "ProxyConfigDefaultRulePhaseActionsRequestTypeDef",
-    "ProxyConfigRuleGroupTypeDef",
-    "ProxyConfigurationMetadataTypeDef",
-    "ProxyConfigurationTypeDef",
-    "ProxyMetadataTypeDef",
-    "ProxyRuleConditionOutputTypeDef",
-    "ProxyRuleConditionTypeDef",
-    "ProxyRuleConditionUnionTypeDef",
-    "ProxyRuleGroupAttachmentTypeDef",
-    "ProxyRuleGroupMetadataTypeDef",
-    "ProxyRuleGroupPriorityResultTypeDef",
-    "ProxyRuleGroupPriorityTypeDef",
-    "ProxyRuleGroupTypeDef",
-    "ProxyRuleOutputTypeDef",
-    "ProxyRulePriorityTypeDef",
-    "ProxyRuleTypeDef",
-    "ProxyRulesByRequestPhaseOutputTypeDef",
-    "ProxyRulesByRequestPhaseTypeDef",
-    "ProxyRulesByRequestPhaseUnionTypeDef",
     "ProxySettingsOutputTypeDef",
     "ProxySettingsTypeDef",
     "ProxySettingsUnionTypeDef",
-    "ProxyTypeDef",
     "PublishMetricActionOutputTypeDef",
     "PublishMetricActionTypeDef",
     "PutResourcePolicyRequestTypeDef",
@@ -300,6 +304,7 @@ __all__ = (
     "ReferenceSetsTypeDef",
     "RejectNetworkFirewallTransitGatewayAttachmentRequestTypeDef",
     "RejectNetworkFirewallTransitGatewayAttachmentResponseTypeDef",
+    "ResourceContextTypeDef",
     "ResponseMetadataTypeDef",
     "Route53ResolvedIPValidationOutputTypeDef",
     "Route53ResolvedIPValidationTypeDef",
@@ -310,6 +315,7 @@ __all__ = (
     "RuleGroupResponseTypeDef",
     "RuleGroupTypeDef",
     "RuleGroupUnionTypeDef",
+    "RuleMetadataTypeDef",
     "RuleOptionOutputTypeDef",
     "RuleOptionTypeDef",
     "RuleSummaryTypeDef",
@@ -332,6 +338,7 @@ __all__ = (
     "StartFlowFlushRequestTypeDef",
     "StartFlowFlushResponseTypeDef",
     "StatefulEngineOptionsTypeDef",
+    "StatefulEngineOptionsV2TypeDef",
     "StatefulRuleGroupOverrideTypeDef",
     "StatefulRuleGroupReferenceTypeDef",
     "StatefulRuleOptionsTypeDef",
@@ -358,7 +365,6 @@ __all__ = (
     "TagResourceRequestTypeDef",
     "TagTypeDef",
     "TlsCertificateDataTypeDef",
-    "TlsInterceptPropertiesRequestTypeDef",
     "TlsInterceptPropertiesTypeDef",
     "TransitGatewayAttachmentSyncStateTypeDef",
     "UniqueSourcesTypeDef",
@@ -379,18 +385,10 @@ __all__ = (
     "UpdateFirewallPolicyChangeProtectionResponseTypeDef",
     "UpdateFirewallPolicyRequestTypeDef",
     "UpdateFirewallPolicyResponseTypeDef",
+    "UpdateFirewallPolicyV2RequestTypeDef",
+    "UpdateFirewallPolicyV2ResponseTypeDef",
     "UpdateLoggingConfigurationRequestTypeDef",
     "UpdateLoggingConfigurationResponseTypeDef",
-    "UpdateProxyConfigurationRequestTypeDef",
-    "UpdateProxyConfigurationResponseTypeDef",
-    "UpdateProxyRequestTypeDef",
-    "UpdateProxyResponseTypeDef",
-    "UpdateProxyRuleGroupPrioritiesRequestTypeDef",
-    "UpdateProxyRuleGroupPrioritiesResponseTypeDef",
-    "UpdateProxyRulePrioritiesRequestTypeDef",
-    "UpdateProxyRulePrioritiesResponseTypeDef",
-    "UpdateProxyRuleRequestTypeDef",
-    "UpdateProxyRuleResponseTypeDef",
     "UpdateProxySettingsRequestTypeDef",
     "UpdateProxySettingsResponseTypeDef",
     "UpdateRuleGroupRequestTypeDef",
@@ -429,6 +427,11 @@ class ResponseMetadataTypeDef(TypedDict):
     HostId: NotRequired[str]
 
 
+class AddressTranslationsTypeDef(TypedDict):
+    PublicIPv6Addresses: NotRequired[list[str]]
+    PublicIPv4Addresses: NotRequired[list[str]]
+
+
 class AddressTypeDef(TypedDict):
     AddressDefinition: str
 
@@ -463,16 +466,12 @@ class AssociateFirewallPolicyRequestTypeDef(TypedDict):
     UpdateToken: NotRequired[str]
     FirewallArn: NotRequired[str]
     FirewallName: NotRequired[str]
+    FirewallType: NotRequired[FirewallTypeType]
 
 
 class SubnetMappingTypeDef(TypedDict):
     SubnetId: str
     IPAddressType: NotRequired[IPAddressTypeType]
-
-
-class ProxyRuleGroupAttachmentTypeDef(TypedDict):
-    ProxyRuleGroupName: NotRequired[str]
-    InsertPosition: NotRequired[int]
 
 
 class AvailabilityZoneMetadataTypeDef(TypedDict):
@@ -498,6 +497,29 @@ class ContainerAttributeTypeDef(TypedDict):
     Value: str
 
 
+class ContextFiltersTypeDef(TypedDict):
+    Region: NotRequired[str]
+    ResourceType: NotRequired[ResourceTypeType]
+
+
+class ContextSetOutputTypeDef(TypedDict):
+    Definition: list[str]
+
+
+class ContextSetTypeDef(TypedDict):
+    Definition: Sequence[str]
+
+
+class ContextStoreSyncStateTypeDef(TypedDict):
+    SyncStatus: NotRequired[ContextStoreSyncStatusType]
+    StatusMessage: NotRequired[str]
+
+
+class ContextStoreTypeDef(TypedDict):
+    ContextStoreId: str
+    ContextStoreOwnerAccountId: str
+
+
 class TagTypeDef(TypedDict):
     Key: str
     Value: str
@@ -512,28 +534,8 @@ EncryptionConfigurationTypeDef = TypedDict(
 )
 
 
-class NatGatewayMappingTypeDef(TypedDict):
-    NatGatewayId: str
-
-
-class ProxyConfigDefaultRulePhaseActionsRequestTypeDef(TypedDict):
-    PreDNS: NotRequired[ProxyRulePhaseActionType]
-    PreREQUEST: NotRequired[ProxyRulePhaseActionType]
-    PostRESPONSE: NotRequired[ProxyRulePhaseActionType]
-
-
-ListenerPropertyRequestTypeDef = TypedDict(
-    "ListenerPropertyRequestTypeDef",
-    {
-        "Port": int,
-        "Type": ListenerPropertyTypeType,
-    },
-)
-
-
-class TlsInterceptPropertiesRequestTypeDef(TypedDict):
-    PcaArn: NotRequired[str]
-    TlsInterceptMode: NotRequired[TlsInterceptModeType]
+class IgwFirewallConfigurationTypeDef(TypedDict):
+    EnforcementMode: Literal["POLICY_CONTROLLED"]
 
 
 class SourceMetadataTypeDef(TypedDict):
@@ -551,35 +553,26 @@ class DeleteFirewallPolicyRequestTypeDef(TypedDict):
     FirewallPolicyArn: NotRequired[str]
 
 
+class DeleteFirewallPolicyV2RequestTypeDef(TypedDict):
+    FirewallPolicyV2Arn: NotRequired[str]
+    FirewallPolicyV2Name: NotRequired[str]
+
+
 class DeleteFirewallRequestTypeDef(TypedDict):
     FirewallName: NotRequired[str]
     FirewallArn: NotRequired[str]
+    FirewallType: NotRequired[FirewallTypeType]
+    DeleteAssociatedNatGateways: NotRequired[bool]
 
 
 class DeleteNetworkFirewallTransitGatewayAttachmentRequestTypeDef(TypedDict):
     TransitGatewayAttachmentId: str
 
 
-class DeleteProxyConfigurationRequestTypeDef(TypedDict):
-    ProxyConfigurationName: NotRequired[str]
-    ProxyConfigurationArn: NotRequired[str]
-
-
 class DeleteProxyRequestTypeDef(TypedDict):
     NatGatewayId: str
     ProxyName: NotRequired[str]
     ProxyArn: NotRequired[str]
-
-
-class DeleteProxyRuleGroupRequestTypeDef(TypedDict):
-    ProxyRuleGroupName: NotRequired[str]
-    ProxyRuleGroupArn: NotRequired[str]
-
-
-class DeleteProxyRulesRequestTypeDef(TypedDict):
-    Rules: Sequence[str]
-    ProxyRuleGroupArn: NotRequired[str]
-    ProxyRuleGroupName: NotRequired[str]
 
 
 class DeleteResourcePolicyRequestTypeDef(TypedDict):
@@ -624,9 +617,16 @@ class WaiterConfigTypeDef(TypedDict):
     MaxAttempts: NotRequired[int]
 
 
+class DescribeFirewallPolicyV2RequestTypeDef(TypedDict):
+    FirewallPolicyV2Arn: NotRequired[str]
+    FirewallPolicyV2Name: NotRequired[str]
+    RuleOutputFormat: NotRequired[RuleOutputFormatType]
+
+
 class DescribeFirewallRequestTypeDef(TypedDict):
     FirewallName: NotRequired[str]
     FirewallArn: NotRequired[str]
+    FirewallType: NotRequired[FirewallTypeType]
 
 
 class DescribeFlowOperationRequestTypeDef(TypedDict):
@@ -641,11 +641,7 @@ class DescribeFlowOperationRequestTypeDef(TypedDict):
 class DescribeLoggingConfigurationRequestTypeDef(TypedDict):
     FirewallArn: NotRequired[str]
     FirewallName: NotRequired[str]
-
-
-class DescribeProxyConfigurationRequestTypeDef(TypedDict):
-    ProxyConfigurationName: NotRequired[str]
-    ProxyConfigurationArn: NotRequired[str]
+    FirewallType: NotRequired[FirewallTypeType]
 
 
 class DescribeProxyRequestTypeDef(TypedDict):
@@ -665,17 +661,6 @@ ListenerPropertyTypeDef = TypedDict(
 class TlsInterceptPropertiesTypeDef(TypedDict):
     PcaArn: NotRequired[str]
     TlsInterceptMode: NotRequired[TlsInterceptModeType]
-
-
-class DescribeProxyRuleGroupRequestTypeDef(TypedDict):
-    ProxyRuleGroupName: NotRequired[str]
-    ProxyRuleGroupArn: NotRequired[str]
-
-
-class DescribeProxyRuleRequestTypeDef(TypedDict):
-    ProxyRuleName: str
-    ProxyRuleGroupName: NotRequired[str]
-    ProxyRuleGroupArn: NotRequired[str]
 
 
 class DescribeResourcePolicyRequestTypeDef(TypedDict):
@@ -703,6 +688,7 @@ DescribeRuleGroupRequestTypeDef = TypedDict(
         "RuleGroupArn": NotRequired[str],
         "Type": NotRequired[RuleGroupTypeType],
         "AnalyzeRuleGroup": NotRequired[bool],
+        "RuleOutputFormat": NotRequired[RuleOutputFormatType],
     },
 )
 DescribeRuleGroupSummaryRequestTypeDef = TypedDict(
@@ -724,14 +710,6 @@ class DescribeVpcEndpointAssociationRequestTypeDef(TypedDict):
     VpcEndpointAssociationArn: str
 
 
-class DetachRuleGroupsFromProxyConfigurationRequestTypeDef(TypedDict):
-    UpdateToken: str
-    ProxyConfigurationName: NotRequired[str]
-    ProxyConfigurationArn: NotRequired[str]
-    RuleGroupNames: NotRequired[Sequence[str]]
-    RuleGroupArns: NotRequired[Sequence[str]]
-
-
 class DimensionTypeDef(TypedDict):
     Value: str
 
@@ -741,6 +719,14 @@ class DisassociateSubnetsRequestTypeDef(TypedDict):
     UpdateToken: NotRequired[str]
     FirewallArn: NotRequired[str]
     FirewallName: NotRequired[str]
+
+
+class DomainMatchOutputTypeDef(TypedDict):
+    Domains: list[str]
+
+
+class DomainMatchTypeDef(TypedDict):
+    Domains: Sequence[str]
 
 
 class FirewallMetadataTypeDef(TypedDict):
@@ -765,10 +751,48 @@ class StatelessRuleGroupReferenceTypeDef(TypedDict):
     Priority: int
 
 
+class FirewallPolicyV2MetadataTypeDef(TypedDict):
+    Name: NotRequired[str]
+    Arn: NotRequired[str]
+
+
+class RuleMetadataTypeDef(TypedDict):
+    RuleEnabled: NotRequired[bool]
+    RuleDescription: NotRequired[str]
+
+
+class RuleOptionOutputTypeDef(TypedDict):
+    Keyword: str
+    Settings: NotRequired[list[str]]
+
+
+class RuleOptionTypeDef(TypedDict):
+    Keyword: str
+    Settings: NotRequired[Sequence[str]]
+
+
+class RulesSourceListOutputTypeDef(TypedDict):
+    Targets: list[str]
+    TargetTypes: list[TargetTypeType]
+    GeneratedRulesType: GeneratedRulesTypeType
+
+
+class RulesSourceListTypeDef(TypedDict):
+    Targets: Sequence[str]
+    TargetTypes: Sequence[TargetTypeType]
+    GeneratedRulesType: GeneratedRulesTypeType
+
+
 class TransitGatewayAttachmentSyncStateTypeDef(TypedDict):
     AttachmentId: NotRequired[str]
     TransitGatewayAttachmentStatus: NotRequired[TransitGatewayAttachmentStatusType]
     StatusMessage: NotRequired[str]
+
+
+class NatGatewayCreateMappingOutputTypeDef(TypedDict):
+    SubnetId: str
+    AllocationIds: NotRequired[list[str]]
+    PrivateIps: NotRequired[list[str]]
 
 
 class FlowOperationMetadataTypeDef(TypedDict):
@@ -821,6 +845,14 @@ class IPSetTypeDef(TypedDict):
     Definition: Sequence[str]
 
 
+class IpsRuleGroupOverrideTypeDef(TypedDict):
+    Action: NotRequired[Literal["DROP_TO_ALERT"]]
+
+
+class IpsRulesSourceTypeDef(TypedDict):
+    RulesString: NotRequired[str]
+
+
 class ListAnalysisReportsRequestTypeDef(TypedDict):
     FirewallName: NotRequired[str]
     FirewallArn: NotRequired[str]
@@ -833,7 +865,17 @@ class ListContainerAssociationsRequestTypeDef(TypedDict):
     NextToken: NotRequired[str]
 
 
+class ListContextStoresRequestTypeDef(TypedDict):
+    NextToken: NotRequired[str]
+    MaxResults: NotRequired[int]
+
+
 class ListFirewallPoliciesRequestTypeDef(TypedDict):
+    NextToken: NotRequired[str]
+    MaxResults: NotRequired[int]
+
+
+class ListFirewallPoliciesV2RequestTypeDef(TypedDict):
     NextToken: NotRequired[str]
     MaxResults: NotRequired[int]
 
@@ -842,6 +884,7 @@ class ListFirewallsRequestTypeDef(TypedDict):
     NextToken: NotRequired[str]
     VpcIds: NotRequired[Sequence[str]]
     MaxResults: NotRequired[int]
+    FirewallType: NotRequired[FirewallTypeType]
 
 
 class ListFlowOperationResultsRequestTypeDef(TypedDict):
@@ -866,34 +909,12 @@ class ListFlowOperationsRequestTypeDef(TypedDict):
     MaxResults: NotRequired[int]
 
 
-class ListProxiesRequestTypeDef(TypedDict):
-    NextToken: NotRequired[str]
-    MaxResults: NotRequired[int]
-
-
-class ProxyMetadataTypeDef(TypedDict):
-    Name: NotRequired[str]
-    Arn: NotRequired[str]
-
-
-class ListProxyConfigurationsRequestTypeDef(TypedDict):
-    NextToken: NotRequired[str]
-    MaxResults: NotRequired[int]
-
-
-class ProxyConfigurationMetadataTypeDef(TypedDict):
-    Name: NotRequired[str]
-    Arn: NotRequired[str]
-
-
-class ListProxyRuleGroupsRequestTypeDef(TypedDict):
-    NextToken: NotRequired[str]
-    MaxResults: NotRequired[int]
-
-
-class ProxyRuleGroupMetadataTypeDef(TypedDict):
-    Name: NotRequired[str]
-    Arn: NotRequired[str]
+class ResourceContextTypeDef(TypedDict):
+    PublicId: str
+    ContextType: NotRequired[ContextTypeType]
+    Region: NotRequired[str]
+    AvailabilityZone: NotRequired[str]
+    AttachmentType: NotRequired[str]
 
 
 ListRuleGroupsRequestTypeDef = TypedDict(
@@ -975,6 +996,12 @@ class NatGatewayAttachmentTypeDef(TypedDict):
     DnsName: NotRequired[str]
 
 
+class NatGatewayCreateMappingTypeDef(TypedDict):
+    SubnetId: str
+    AllocationIds: NotRequired[Sequence[str]]
+    PrivateIps: NotRequired[Sequence[str]]
+
+
 class PerObjectStatusTypeDef(TypedDict):
     SyncStatus: NotRequired[PerObjectSyncStatusType]
     UpdateToken: NotRequired[str]
@@ -986,44 +1013,6 @@ class PortSetOutputTypeDef(TypedDict):
 
 class PortSetTypeDef(TypedDict):
     Definition: NotRequired[Sequence[str]]
-
-
-ProxyConfigRuleGroupTypeDef = TypedDict(
-    "ProxyConfigRuleGroupTypeDef",
-    {
-        "ProxyRuleGroupName": NotRequired[str],
-        "ProxyRuleGroupArn": NotRequired[str],
-        "Type": NotRequired[str],
-        "Priority": NotRequired[int],
-    },
-)
-
-
-class ProxyRuleConditionOutputTypeDef(TypedDict):
-    ConditionOperator: NotRequired[str]
-    ConditionKey: NotRequired[str]
-    ConditionValues: NotRequired[list[str]]
-
-
-class ProxyRuleConditionTypeDef(TypedDict):
-    ConditionOperator: NotRequired[str]
-    ConditionKey: NotRequired[str]
-    ConditionValues: NotRequired[Sequence[str]]
-
-
-class ProxyRuleGroupPriorityResultTypeDef(TypedDict):
-    ProxyRuleGroupName: NotRequired[str]
-    Priority: NotRequired[int]
-
-
-class ProxyRuleGroupPriorityTypeDef(TypedDict):
-    ProxyRuleGroupName: NotRequired[str]
-    NewPosition: NotRequired[int]
-
-
-class ProxyRulePriorityTypeDef(TypedDict):
-    ProxyRuleName: NotRequired[str]
-    NewPosition: NotRequired[int]
 
 
 class PutResourcePolicyRequestTypeDef(TypedDict):
@@ -1039,32 +1028,10 @@ class SummaryConfigurationOutputTypeDef(TypedDict):
     RuleOptions: NotRequired[list[SummaryRuleOptionType]]
 
 
-class RuleOptionOutputTypeDef(TypedDict):
-    Keyword: str
-    Settings: NotRequired[list[str]]
-
-
-class RuleOptionTypeDef(TypedDict):
-    Keyword: str
-    Settings: NotRequired[Sequence[str]]
-
-
 class RuleSummaryTypeDef(TypedDict):
     SID: NotRequired[str]
     Msg: NotRequired[str]
     Metadata: NotRequired[str]
-
-
-class RulesSourceListOutputTypeDef(TypedDict):
-    Targets: list[str]
-    TargetTypes: list[TargetTypeType]
-    GeneratedRulesType: GeneratedRulesTypeType
-
-
-class RulesSourceListTypeDef(TypedDict):
-    Targets: Sequence[str]
-    TargetTypes: Sequence[TargetTypeType]
-    GeneratedRulesType: GeneratedRulesTypeType
 
 
 class ServerCertificateTypeDef(TypedDict):
@@ -1109,6 +1076,7 @@ class UpdateFirewallAnalysisSettingsRequestTypeDef(TypedDict):
     FirewallArn: NotRequired[str]
     FirewallName: NotRequired[str]
     UpdateToken: NotRequired[str]
+    FirewallType: NotRequired[FirewallTypeType]
 
 
 class UpdateFirewallDeleteProtectionRequestTypeDef(TypedDict):
@@ -1116,6 +1084,7 @@ class UpdateFirewallDeleteProtectionRequestTypeDef(TypedDict):
     UpdateToken: NotRequired[str]
     FirewallArn: NotRequired[str]
     FirewallName: NotRequired[str]
+    FirewallType: NotRequired[FirewallTypeType]
 
 
 class UpdateFirewallDescriptionRequestTypeDef(TypedDict):
@@ -1123,6 +1092,7 @@ class UpdateFirewallDescriptionRequestTypeDef(TypedDict):
     FirewallArn: NotRequired[str]
     FirewallName: NotRequired[str]
     Description: NotRequired[str]
+    FirewallType: NotRequired[FirewallTypeType]
 
 
 class UpdateFirewallPolicyChangeProtectionRequestTypeDef(TypedDict):
@@ -1130,6 +1100,7 @@ class UpdateFirewallPolicyChangeProtectionRequestTypeDef(TypedDict):
     UpdateToken: NotRequired[str]
     FirewallArn: NotRequired[str]
     FirewallName: NotRequired[str]
+    FirewallType: NotRequired[FirewallTypeType]
 
 
 class UpdateSubnetChangeProtectionRequestTypeDef(TypedDict):
@@ -1170,22 +1141,10 @@ class DeleteNetworkFirewallTransitGatewayAttachmentResponseTypeDef(TypedDict):
     ResponseMetadata: ResponseMetadataTypeDef
 
 
-class DeleteProxyConfigurationResponseTypeDef(TypedDict):
-    ProxyConfigurationName: str
-    ProxyConfigurationArn: str
-    ResponseMetadata: ResponseMetadataTypeDef
-
-
 class DeleteProxyResponseTypeDef(TypedDict):
     NatGatewayId: str
     ProxyName: str
     ProxyArn: str
-    ResponseMetadata: ResponseMetadataTypeDef
-
-
-class DeleteProxyRuleGroupResponseTypeDef(TypedDict):
-    ProxyRuleGroupName: str
-    ProxyRuleGroupArn: str
     ResponseMetadata: ResponseMetadataTypeDef
 
 
@@ -1338,6 +1297,7 @@ class AssociateAvailabilityZonesRequestTypeDef(TypedDict):
     UpdateToken: NotRequired[str]
     FirewallArn: NotRequired[str]
     FirewallName: NotRequired[str]
+    FirewallType: NotRequired[FirewallTypeType]
 
 
 class AssociateAvailabilityZonesResponseTypeDef(TypedDict):
@@ -1353,6 +1313,7 @@ class DisassociateAvailabilityZonesRequestTypeDef(TypedDict):
     UpdateToken: NotRequired[str]
     FirewallArn: NotRequired[str]
     FirewallName: NotRequired[str]
+    FirewallType: NotRequired[FirewallTypeType]
 
 
 class DisassociateAvailabilityZonesResponseTypeDef(TypedDict):
@@ -1361,13 +1322,6 @@ class DisassociateAvailabilityZonesResponseTypeDef(TypedDict):
     AvailabilityZoneMappings: list[AvailabilityZoneMappingTypeDef]
     UpdateToken: str
     ResponseMetadata: ResponseMetadataTypeDef
-
-
-class AssociateSubnetsRequestTypeDef(TypedDict):
-    SubnetMappings: Sequence[SubnetMappingTypeDef]
-    UpdateToken: NotRequired[str]
-    FirewallArn: NotRequired[str]
-    FirewallName: NotRequired[str]
 
 
 class AssociateSubnetsResponseTypeDef(TypedDict):
@@ -1394,13 +1348,6 @@ class VpcEndpointOutputTypeDef(TypedDict):
 class VpcEndpointTypeDef(TypedDict):
     VpcId: str
     SubnetMappings: Sequence[SubnetMappingTypeDef]
-
-
-class AttachRuleGroupsToProxyConfigurationRequestTypeDef(TypedDict):
-    RuleGroups: Sequence[ProxyRuleGroupAttachmentTypeDef]
-    UpdateToken: str
-    ProxyConfigurationName: NotRequired[str]
-    ProxyConfigurationArn: NotRequired[str]
 
 
 class DescribeFirewallMetadataResponseTypeDef(TypedDict):
@@ -1433,6 +1380,19 @@ class ContainerMonitoringConfigurationOutputTypeDef(TypedDict):
 class ContainerMonitoringConfigurationTypeDef(TypedDict):
     ClusterArn: str
     AttributeFilters: NotRequired[Sequence[ContainerAttributeTypeDef]]
+
+
+class ListResourcesInContextStoreRequestTypeDef(TypedDict):
+    ContextStoreId: str
+    Filters: NotRequired[ContextFiltersTypeDef]
+    MaxResults: NotRequired[int]
+    NextToken: NotRequired[str]
+
+
+class ListContextStoresResponseTypeDef(TypedDict):
+    ContextStores: list[ContextStoreTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
 
 
 class CreateVpcEndpointAssociationRequestTypeDef(TypedDict):
@@ -1469,6 +1429,7 @@ class UpdateFirewallEncryptionConfigurationRequestTypeDef(TypedDict):
     FirewallArn: NotRequired[str]
     FirewallName: NotRequired[str]
     EncryptionConfiguration: NotRequired[EncryptionConfigurationTypeDef]
+    FirewallType: NotRequired[FirewallTypeType]
 
 
 class UpdateFirewallEncryptionConfigurationResponseTypeDef(TypedDict):
@@ -1479,42 +1440,6 @@ class UpdateFirewallEncryptionConfigurationResponseTypeDef(TypedDict):
     ResponseMetadata: ResponseMetadataTypeDef
 
 
-class CreateProxyConfigurationRequestTypeDef(TypedDict):
-    ProxyConfigurationName: str
-    DefaultRulePhaseActions: ProxyConfigDefaultRulePhaseActionsRequestTypeDef
-    Description: NotRequired[str]
-    RuleGroupNames: NotRequired[Sequence[str]]
-    RuleGroupArns: NotRequired[Sequence[str]]
-    Tags: NotRequired[Sequence[TagTypeDef]]
-
-
-class UpdateProxyConfigurationRequestTypeDef(TypedDict):
-    DefaultRulePhaseActions: ProxyConfigDefaultRulePhaseActionsRequestTypeDef
-    UpdateToken: str
-    ProxyConfigurationName: NotRequired[str]
-    ProxyConfigurationArn: NotRequired[str]
-
-
-class CreateProxyRequestTypeDef(TypedDict):
-    ProxyName: str
-    NatGatewayId: str
-    TlsInterceptProperties: TlsInterceptPropertiesRequestTypeDef
-    ProxyConfigurationName: NotRequired[str]
-    ProxyConfigurationArn: NotRequired[str]
-    ListenerProperties: NotRequired[Sequence[ListenerPropertyRequestTypeDef]]
-    Tags: NotRequired[Sequence[TagTypeDef]]
-
-
-class UpdateProxyRequestTypeDef(TypedDict):
-    NatGatewayId: str
-    UpdateToken: str
-    ProxyName: NotRequired[str]
-    ProxyArn: NotRequired[str]
-    ListenerPropertiesToAdd: NotRequired[Sequence[ListenerPropertyRequestTypeDef]]
-    ListenerPropertiesToRemove: NotRequired[Sequence[ListenerPropertyRequestTypeDef]]
-    TlsInterceptProperties: NotRequired[TlsInterceptPropertiesRequestTypeDef]
-
-
 class DescribeFirewallPolicyRequestWaitTypeDef(TypedDict):
     FirewallPolicyName: NotRequired[str]
     FirewallPolicyArn: NotRequired[str]
@@ -1523,10 +1448,14 @@ class DescribeFirewallPolicyRequestWaitTypeDef(TypedDict):
 
 class ProxySettingsOutputTypeDef(TypedDict):
     ListenerProperties: list[ListenerPropertyTypeDef]
+    CertificateArn: NotRequired[str]
+    DomainName: NotRequired[str]
 
 
 class ProxySettingsTypeDef(TypedDict):
     ListenerProperties: Sequence[ListenerPropertyTypeDef]
+    CertificateArn: NotRequired[str]
+    DomainName: NotRequired[str]
 
 
 class DescribeProxyResourceTypeDef(TypedDict):
@@ -1546,24 +1475,6 @@ class DescribeProxyResourceTypeDef(TypedDict):
     UpdateTime: NotRequired[datetime]
     FailureCode: NotRequired[str]
     FailureMessage: NotRequired[str]
-    Tags: NotRequired[list[TagTypeDef]]
-
-
-class ProxyTypeDef(TypedDict):
-    CreateTime: NotRequired[datetime]
-    DeleteTime: NotRequired[datetime]
-    UpdateTime: NotRequired[datetime]
-    FailureCode: NotRequired[str]
-    FailureMessage: NotRequired[str]
-    ProxyState: NotRequired[ProxyStateType]
-    ProxyModifyState: NotRequired[ProxyModifyStateType]
-    NatGatewayId: NotRequired[str]
-    ProxyConfigurationName: NotRequired[str]
-    ProxyConfigurationArn: NotRequired[str]
-    ProxyName: NotRequired[str]
-    ProxyArn: NotRequired[str]
-    ListenerProperties: NotRequired[list[ListenerPropertyTypeDef]]
-    TlsInterceptProperties: NotRequired[TlsInterceptPropertiesTypeDef]
     Tags: NotRequired[list[TagTypeDef]]
 
 
@@ -1616,10 +1527,71 @@ class FirewallPolicyResponseTypeDef(TypedDict):
     LastModifiedTime: NotRequired[datetime]
 
 
+class FirewallPolicyV2ResponseTypeDef(TypedDict):
+    FirewallPolicyV2Name: str
+    FirewallPolicyV2Arn: str
+    FirewallPolicyV2Id: str
+    Description: NotRequired[str]
+    FirewallPolicyV2Status: NotRequired[ResourceStatusType]
+    StatusMessage: NotRequired[str]
+    Tags: NotRequired[list[TagTypeDef]]
+    ConsumedFirewallRuleCapacity: NotRequired[int]
+    ConsumedIpsRuleCapacity: NotRequired[int]
+    ConsumedIpsDomainCapacity: NotRequired[int]
+    NumberOfAssociations: NotRequired[int]
+    EncryptionConfiguration: NotRequired[EncryptionConfigurationTypeDef]
+    Errors: NotRequired[list[FirewallPolicyErrorTypeDef]]
+    LastModifiedTime: NotRequired[datetime]
+
+
 class ListFirewallPoliciesResponseTypeDef(TypedDict):
     FirewallPolicies: list[FirewallPolicyMetadataTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
     NextToken: NotRequired[str]
+
+
+class ListFirewallPoliciesV2ResponseTypeDef(TypedDict):
+    FirewallPoliciesV2: list[FirewallPolicyV2MetadataTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
+
+
+FirewallRuleOutputTypeDef = TypedDict(
+    "FirewallRuleOutputTypeDef",
+    {
+        "Action": FirewallRuleActionType,
+        "ActionScope": ActionScopeType,
+        "Hook": HookKeyType,
+        "Protocol": FirewallRuleProtocolType,
+        "SourceIPs": NotRequired[str],
+        "DestIPs": NotRequired[str],
+        "SourcePorts": NotRequired[str],
+        "DestPorts": NotRequired[str],
+        "RuleOptions": NotRequired[list[RuleOptionOutputTypeDef]],
+        "AcceptPriorHooks": NotRequired[bool],
+        "AlertEnabled": NotRequired[bool],
+        "BypassIPSEnabled": NotRequired[bool],
+        "RuleMetadata": NotRequired[RuleMetadataTypeDef],
+    },
+)
+FirewallRuleTypeDef = TypedDict(
+    "FirewallRuleTypeDef",
+    {
+        "Action": FirewallRuleActionType,
+        "ActionScope": ActionScopeType,
+        "Hook": HookKeyType,
+        "Protocol": FirewallRuleProtocolType,
+        "SourceIPs": NotRequired[str],
+        "DestIPs": NotRequired[str],
+        "SourcePorts": NotRequired[str],
+        "DestPorts": NotRequired[str],
+        "RuleOptions": NotRequired[Sequence[RuleOptionTypeDef]],
+        "AcceptPriorHooks": NotRequired[bool],
+        "AlertEnabled": NotRequired[bool],
+        "BypassIPSEnabled": NotRequired[bool],
+        "RuleMetadata": NotRequired[RuleMetadataTypeDef],
+    },
+)
 
 
 class ListFlowOperationsResponseTypeDef(TypedDict):
@@ -1631,6 +1603,11 @@ class ListFlowOperationsResponseTypeDef(TypedDict):
 class StatefulEngineOptionsTypeDef(TypedDict):
     RuleOrder: NotRequired[RuleOrderType]
     StreamExceptionPolicy: NotRequired[StreamExceptionPolicyType]
+    FlowTimeouts: NotRequired[FlowTimeoutsTypeDef]
+
+
+class StatefulEngineOptionsV2TypeDef(TypedDict):
+    StreamExceptionPolicy: NotRequired[StreamExceptionPolicyV2Type]
     FlowTimeouts: NotRequired[FlowTimeoutsTypeDef]
 
 
@@ -1651,12 +1628,21 @@ class ListContainerAssociationsRequestPaginateTypeDef(TypedDict):
     PaginationConfig: NotRequired[PaginatorConfigTypeDef]
 
 
+class ListContextStoresRequestPaginateTypeDef(TypedDict):
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+
 class ListFirewallPoliciesRequestPaginateTypeDef(TypedDict):
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+
+class ListFirewallPoliciesV2RequestPaginateTypeDef(TypedDict):
     PaginationConfig: NotRequired[PaginatorConfigTypeDef]
 
 
 class ListFirewallsRequestPaginateTypeDef(TypedDict):
     VpcIds: NotRequired[Sequence[str]]
+    FirewallType: NotRequired[FirewallTypeType]
     PaginationConfig: NotRequired[PaginatorConfigTypeDef]
 
 
@@ -1680,15 +1666,9 @@ class ListFlowOperationsRequestPaginateTypeDef(TypedDict):
     PaginationConfig: NotRequired[PaginatorConfigTypeDef]
 
 
-class ListProxiesRequestPaginateTypeDef(TypedDict):
-    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
-
-
-class ListProxyConfigurationsRequestPaginateTypeDef(TypedDict):
-    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
-
-
-class ListProxyRuleGroupsRequestPaginateTypeDef(TypedDict):
+class ListResourcesInContextStoreRequestPaginateTypeDef(TypedDict):
+    ContextStoreId: str
+    Filters: NotRequired[ContextFiltersTypeDef]
     PaginationConfig: NotRequired[PaginatorConfigTypeDef]
 
 
@@ -1718,6 +1698,18 @@ class ListVpcEndpointAssociationsRequestPaginateTypeDef(TypedDict):
     PaginationConfig: NotRequired[PaginatorConfigTypeDef]
 
 
+class StatefulRuleOutputTypeDef(TypedDict):
+    Action: StatefulActionType
+    Header: HeaderTypeDef
+    RuleOptions: list[RuleOptionOutputTypeDef]
+
+
+class StatefulRuleTypeDef(TypedDict):
+    Action: StatefulActionType
+    Header: HeaderTypeDef
+    RuleOptions: Sequence[RuleOptionTypeDef]
+
+
 class PolicyVariablesOutputTypeDef(TypedDict):
     RuleVariables: NotRequired[dict[str, IPSetOutputTypeDef]]
 
@@ -1734,20 +1726,8 @@ class PolicyVariablesTypeDef(TypedDict):
     RuleVariables: NotRequired[Mapping[str, IPSetTypeDef]]
 
 
-class ListProxiesResponseTypeDef(TypedDict):
-    Proxies: list[ProxyMetadataTypeDef]
-    ResponseMetadata: ResponseMetadataTypeDef
-    NextToken: NotRequired[str]
-
-
-class ListProxyConfigurationsResponseTypeDef(TypedDict):
-    ProxyConfigurations: list[ProxyConfigurationMetadataTypeDef]
-    ResponseMetadata: ResponseMetadataTypeDef
-    NextToken: NotRequired[str]
-
-
-class ListProxyRuleGroupsResponseTypeDef(TypedDict):
-    ProxyRuleGroups: list[ProxyRuleGroupMetadataTypeDef]
+class ListResourcesInContextStoreResponseTypeDef(TypedDict):
+    ResourceContexts: list[ResourceContextTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
     NextToken: NotRequired[str]
 
@@ -1784,6 +1764,9 @@ class ServerCertificateScopeOutputTypeDef(TypedDict):
     SourcePorts: NotRequired[list[PortRangeTypeDef]]
     DestinationPorts: NotRequired[list[PortRangeTypeDef]]
     Protocols: NotRequired[list[int]]
+    DomainMatch: NotRequired[DomainMatchOutputTypeDef]
+    DecryptionAction: NotRequired[DecryptionActionType]
+    DeploymentMode: NotRequired[TLSInspectionScopeDeploymentModeType]
 
 
 class ServerCertificateScopeTypeDef(TypedDict):
@@ -1792,6 +1775,9 @@ class ServerCertificateScopeTypeDef(TypedDict):
     SourcePorts: NotRequired[Sequence[PortRangeTypeDef]]
     DestinationPorts: NotRequired[Sequence[PortRangeTypeDef]]
     Protocols: NotRequired[Sequence[int]]
+    DomainMatch: NotRequired[DomainMatchTypeDef]
+    DecryptionAction: NotRequired[DecryptionActionType]
+    DeploymentMode: NotRequired[TLSInspectionScopeDeploymentModeType]
 
 
 class MatchAttributesOutputTypeDef(TypedDict):
@@ -1812,78 +1798,28 @@ class MatchAttributesTypeDef(TypedDict):
     TCPFlags: NotRequired[Sequence[TCPFlagFieldTypeDef]]
 
 
+NatGatewayCreateMappingUnionTypeDef = Union[
+    NatGatewayCreateMappingTypeDef, NatGatewayCreateMappingOutputTypeDef
+]
+
+
 class SyncStateTypeDef(TypedDict):
     Attachment: NotRequired[AttachmentTypeDef]
     Config: NotRequired[dict[str, PerObjectStatusTypeDef]]
+    AddressTranslations: NotRequired[AddressTranslationsTypeDef]
     NatGatewayAttachments: NotRequired[list[NatGatewayAttachmentTypeDef]]
 
 
 class RuleVariablesOutputTypeDef(TypedDict):
     IPSets: NotRequired[dict[str, IPSetOutputTypeDef]]
     PortSets: NotRequired[dict[str, PortSetOutputTypeDef]]
+    ContextSets: NotRequired[dict[str, ContextSetOutputTypeDef]]
 
 
 class RuleVariablesTypeDef(TypedDict):
     IPSets: NotRequired[Mapping[str, IPSetTypeDef]]
     PortSets: NotRequired[Mapping[str, PortSetTypeDef]]
-
-
-class ProxyConfigurationTypeDef(TypedDict):
-    ProxyConfigurationName: NotRequired[str]
-    ProxyConfigurationArn: NotRequired[str]
-    Description: NotRequired[str]
-    CreateTime: NotRequired[datetime]
-    DeleteTime: NotRequired[datetime]
-    RuleGroups: NotRequired[list[ProxyConfigRuleGroupTypeDef]]
-    DefaultRulePhaseActions: NotRequired[ProxyConfigDefaultRulePhaseActionsRequestTypeDef]
-    Tags: NotRequired[list[TagTypeDef]]
-
-
-class ProxyRuleOutputTypeDef(TypedDict):
-    ProxyRuleName: NotRequired[str]
-    Description: NotRequired[str]
-    Action: NotRequired[ProxyRulePhaseActionType]
-    Conditions: NotRequired[list[ProxyRuleConditionOutputTypeDef]]
-
-
-ProxyRuleConditionUnionTypeDef = Union[ProxyRuleConditionTypeDef, ProxyRuleConditionOutputTypeDef]
-
-
-class ProxyRuleTypeDef(TypedDict):
-    ProxyRuleName: NotRequired[str]
-    Description: NotRequired[str]
-    Action: NotRequired[ProxyRulePhaseActionType]
-    Conditions: NotRequired[Sequence[ProxyRuleConditionTypeDef]]
-
-
-class UpdateProxyRuleGroupPrioritiesResponseTypeDef(TypedDict):
-    ProxyRuleGroups: list[ProxyRuleGroupPriorityResultTypeDef]
-    UpdateToken: str
-    ResponseMetadata: ResponseMetadataTypeDef
-
-
-class UpdateProxyRuleGroupPrioritiesRequestTypeDef(TypedDict):
-    RuleGroups: Sequence[ProxyRuleGroupPriorityTypeDef]
-    UpdateToken: str
-    ProxyConfigurationName: NotRequired[str]
-    ProxyConfigurationArn: NotRequired[str]
-
-
-class UpdateProxyRulePrioritiesRequestTypeDef(TypedDict):
-    RuleGroupRequestPhase: RuleGroupRequestPhaseType
-    Rules: Sequence[ProxyRulePriorityTypeDef]
-    UpdateToken: str
-    ProxyRuleGroupName: NotRequired[str]
-    ProxyRuleGroupArn: NotRequired[str]
-
-
-class UpdateProxyRulePrioritiesResponseTypeDef(TypedDict):
-    ProxyRuleGroupName: str
-    ProxyRuleGroupArn: str
-    RuleGroupRequestPhase: RuleGroupRequestPhaseType
-    Rules: list[ProxyRulePriorityTypeDef]
-    UpdateToken: str
-    ResponseMetadata: ResponseMetadataTypeDef
+    ContextSets: NotRequired[Mapping[str, ContextSetTypeDef]]
 
 
 RuleGroupResponseTypeDef = TypedDict(
@@ -1907,18 +1843,6 @@ RuleGroupResponseTypeDef = TypedDict(
         "SummaryConfiguration": NotRequired[SummaryConfigurationOutputTypeDef],
     },
 )
-
-
-class StatefulRuleOutputTypeDef(TypedDict):
-    Action: StatefulActionType
-    Header: HeaderTypeDef
-    RuleOptions: list[RuleOptionOutputTypeDef]
-
-
-class StatefulRuleTypeDef(TypedDict):
-    Action: StatefulActionType
-    Header: HeaderTypeDef
-    RuleOptions: Sequence[RuleOptionTypeDef]
 
 
 class SummaryTypeDef(TypedDict):
@@ -2065,10 +1989,13 @@ class FirewallTypeDef(TypedDict):
     TransitGatewayOwnerAccountId: NotRequired[str]
     AvailabilityZoneMappings: NotRequired[list[AvailabilityZoneMappingTypeDef]]
     AvailabilityZoneChangeProtection: NotRequired[bool]
-    NatGatewayMappings: NotRequired[list[NatGatewayMappingTypeDef]]
+    IgwFirewallConfiguration: NotRequired[IgwFirewallConfigurationTypeDef]
+    NatGatewayCreateMappings: NotRequired[list[NatGatewayCreateMappingOutputTypeDef]]
     ProxySettings: NotRequired[ProxySettingsOutputTypeDef]
-    NoSourcePreservation: NotRequired[bool]
     VpcEndpoint: NotRequired[VpcEndpointOutputTypeDef]
+    ContextStoreId: NotRequired[str]
+    ContextStoreOwnerAccountId: NotRequired[str]
+    TransparentFilteringNatScope: NotRequired[TransparentFilteringNatScopeType]
 
 
 class UpdateProxySettingsResponseTypeDef(TypedDict):
@@ -2084,18 +2011,6 @@ ProxySettingsUnionTypeDef = Union[ProxySettingsTypeDef, ProxySettingsOutputTypeD
 
 class DescribeProxyResponseTypeDef(TypedDict):
     Proxy: DescribeProxyResourceTypeDef
-    UpdateToken: str
-    ResponseMetadata: ResponseMetadataTypeDef
-
-
-class CreateProxyResponseTypeDef(TypedDict):
-    Proxy: ProxyTypeDef
-    UpdateToken: str
-    ResponseMetadata: ResponseMetadataTypeDef
-
-
-class UpdateProxyResponseTypeDef(TypedDict):
-    Proxy: ProxyTypeDef
     UpdateToken: str
     ResponseMetadata: ResponseMetadataTypeDef
 
@@ -2125,6 +2040,35 @@ class UpdateFirewallPolicyResponseTypeDef(TypedDict):
     ResponseMetadata: ResponseMetadataTypeDef
 
 
+class CreateFirewallPolicyV2ResponseTypeDef(TypedDict):
+    UpdateToken: str
+    FirewallPolicyV2Response: FirewallPolicyV2ResponseTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class DeleteFirewallPolicyV2ResponseTypeDef(TypedDict):
+    FirewallPolicyV2Response: FirewallPolicyV2ResponseTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class UpdateFirewallPolicyV2ResponseTypeDef(TypedDict):
+    UpdateToken: str
+    FirewallPolicyV2Response: FirewallPolicyV2ResponseTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class FirewallRulesSourceOutputTypeDef(TypedDict):
+    RulesString: NotRequired[str]
+    FirewallRules: NotRequired[list[FirewallRuleOutputTypeDef]]
+    RulesSourceList: NotRequired[RulesSourceListOutputTypeDef]
+
+
+class FirewallRulesSourceTypeDef(TypedDict):
+    RulesString: NotRequired[str]
+    FirewallRules: NotRequired[Sequence[FirewallRuleTypeDef]]
+    RulesSourceList: NotRequired[RulesSourceListTypeDef]
+
+
 class DescribeLoggingConfigurationResponseTypeDef(TypedDict):
     FirewallArn: str
     LoggingConfiguration: LoggingConfigurationOutputTypeDef
@@ -2150,6 +2094,7 @@ class ServerCertificateConfigurationOutputTypeDef(TypedDict):
     Scopes: NotRequired[list[ServerCertificateScopeOutputTypeDef]]
     CertificateAuthorityArn: NotRequired[str]
     CheckCertificateRevocationStatus: NotRequired[CheckCertificateRevocationStatusActionsTypeDef]
+    DefaultDecryptionBehavior: NotRequired[DecryptionActionType]
 
 
 class ServerCertificateConfigurationTypeDef(TypedDict):
@@ -2157,6 +2102,7 @@ class ServerCertificateConfigurationTypeDef(TypedDict):
     Scopes: NotRequired[Sequence[ServerCertificateScopeTypeDef]]
     CertificateAuthorityArn: NotRequired[str]
     CheckCertificateRevocationStatus: NotRequired[CheckCertificateRevocationStatusActionsTypeDef]
+    DefaultDecryptionBehavior: NotRequired[DecryptionActionType]
 
 
 class RuleDefinitionOutputTypeDef(TypedDict):
@@ -2169,78 +2115,24 @@ class RuleDefinitionTypeDef(TypedDict):
     Actions: Sequence[str]
 
 
-class AttachRuleGroupsToProxyConfigurationResponseTypeDef(TypedDict):
-    ProxyConfiguration: ProxyConfigurationTypeDef
-    UpdateToken: str
-    ResponseMetadata: ResponseMetadataTypeDef
+class AssociateSubnetsRequestTypeDef(TypedDict):
+    SubnetMappings: Sequence[SubnetMappingTypeDef]
+    UpdateToken: NotRequired[str]
+    FirewallArn: NotRequired[str]
+    FirewallName: NotRequired[str]
+    NatGatewayCreateMappings: NotRequired[Sequence[NatGatewayCreateMappingUnionTypeDef]]
 
 
-class CreateProxyConfigurationResponseTypeDef(TypedDict):
-    ProxyConfiguration: ProxyConfigurationTypeDef
-    UpdateToken: str
-    ResponseMetadata: ResponseMetadataTypeDef
+class IpsRuleGroupOutputTypeDef(TypedDict):
+    RulesSource: IpsRulesSourceTypeDef
+    RuleVariables: NotRequired[RuleVariablesOutputTypeDef]
+    ReferenceSets: NotRequired[ReferenceSetsOutputTypeDef]
 
 
-class DescribeProxyConfigurationResponseTypeDef(TypedDict):
-    ProxyConfiguration: ProxyConfigurationTypeDef
-    UpdateToken: str
-    ResponseMetadata: ResponseMetadataTypeDef
-
-
-class DetachRuleGroupsFromProxyConfigurationResponseTypeDef(TypedDict):
-    ProxyConfiguration: ProxyConfigurationTypeDef
-    UpdateToken: str
-    ResponseMetadata: ResponseMetadataTypeDef
-
-
-class UpdateProxyConfigurationResponseTypeDef(TypedDict):
-    ProxyConfiguration: ProxyConfigurationTypeDef
-    UpdateToken: str
-    ResponseMetadata: ResponseMetadataTypeDef
-
-
-class DescribeProxyRuleResponseTypeDef(TypedDict):
-    ProxyRule: ProxyRuleOutputTypeDef
-    UpdateToken: str
-    ResponseMetadata: ResponseMetadataTypeDef
-
-
-class ProxyRulesByRequestPhaseOutputTypeDef(TypedDict):
-    PreDNS: NotRequired[list[ProxyRuleOutputTypeDef]]
-    PreREQUEST: NotRequired[list[ProxyRuleOutputTypeDef]]
-    PostRESPONSE: NotRequired[list[ProxyRuleOutputTypeDef]]
-
-
-class UpdateProxyRuleResponseTypeDef(TypedDict):
-    ProxyRule: ProxyRuleOutputTypeDef
-    RemovedConditions: list[ProxyRuleConditionOutputTypeDef]
-    UpdateToken: str
-    ResponseMetadata: ResponseMetadataTypeDef
-
-
-class CreateProxyRuleTypeDef(TypedDict):
-    ProxyRuleName: NotRequired[str]
-    Description: NotRequired[str]
-    Action: NotRequired[ProxyRulePhaseActionType]
-    Conditions: NotRequired[Sequence[ProxyRuleConditionUnionTypeDef]]
-    InsertPosition: NotRequired[int]
-
-
-class UpdateProxyRuleRequestTypeDef(TypedDict):
-    ProxyRuleName: str
-    UpdateToken: str
-    ProxyRuleGroupName: NotRequired[str]
-    ProxyRuleGroupArn: NotRequired[str]
-    Description: NotRequired[str]
-    Action: NotRequired[ProxyRulePhaseActionType]
-    AddConditions: NotRequired[Sequence[ProxyRuleConditionUnionTypeDef]]
-    RemoveConditions: NotRequired[Sequence[ProxyRuleConditionUnionTypeDef]]
-
-
-class ProxyRulesByRequestPhaseTypeDef(TypedDict):
-    PreDNS: NotRequired[Sequence[ProxyRuleTypeDef]]
-    PreREQUEST: NotRequired[Sequence[ProxyRuleTypeDef]]
-    PostRESPONSE: NotRequired[Sequence[ProxyRuleTypeDef]]
+class IpsRuleGroupTypeDef(TypedDict):
+    RulesSource: IpsRulesSourceTypeDef
+    RuleVariables: NotRequired[RuleVariablesTypeDef]
+    ReferenceSets: NotRequired[ReferenceSetsTypeDef]
 
 
 class CreateRuleGroupResponseTypeDef(TypedDict):
@@ -2343,6 +2235,7 @@ class FirewallStatusTypeDef(TypedDict):
     SyncStates: NotRequired[dict[str, SyncStateTypeDef]]
     CapacityUsageSummary: NotRequired[CapacityUsageSummaryTypeDef]
     TransitGatewayAttachmentSyncState: NotRequired[TransitGatewayAttachmentSyncStateTypeDef]
+    ContextStoreSyncState: NotRequired[ContextStoreSyncStateTypeDef]
 
 
 CreateContainerAssociationRequestTypeDef = TypedDict(
@@ -2384,10 +2277,11 @@ class CreateFirewallRequestTypeDef(TypedDict):
     TransitGatewayId: NotRequired[str]
     AvailabilityZoneMappings: NotRequired[Sequence[AvailabilityZoneMappingTypeDef]]
     AvailabilityZoneChangeProtection: NotRequired[bool]
-    NatGatewayMappings: NotRequired[Sequence[NatGatewayMappingTypeDef]]
+    IgwFirewallConfiguration: NotRequired[IgwFirewallConfigurationTypeDef]
+    NatGatewayCreateMappings: NotRequired[Sequence[NatGatewayCreateMappingUnionTypeDef]]
     ProxySettings: NotRequired[ProxySettingsUnionTypeDef]
-    NoSourcePreservation: NotRequired[bool]
     VpcEndpoint: NotRequired[VpcEndpointUnionTypeDef]
+    TransparentFilteringNatScope: NotRequired[TransparentFilteringNatScopeType]
 
 
 class UpdateProxySettingsRequestTypeDef(TypedDict):
@@ -2407,9 +2301,22 @@ class CustomActionTypeDef(TypedDict):
     ActionDefinition: ActionDefinitionTypeDef
 
 
+class FirewallRuleGroupOutputTypeDef(TypedDict):
+    RulesSource: FirewallRulesSourceOutputTypeDef
+    RuleVariables: NotRequired[RuleVariablesOutputTypeDef]
+    ReferenceSets: NotRequired[ReferenceSetsOutputTypeDef]
+
+
+class FirewallRuleGroupTypeDef(TypedDict):
+    RulesSource: FirewallRulesSourceTypeDef
+    RuleVariables: NotRequired[RuleVariablesTypeDef]
+    ReferenceSets: NotRequired[ReferenceSetsTypeDef]
+
+
 class UpdateLoggingConfigurationRequestTypeDef(TypedDict):
     FirewallArn: NotRequired[str]
     FirewallName: NotRequired[str]
+    FirewallType: NotRequired[FirewallTypeType]
     LoggingConfiguration: NotRequired[LoggingConfigurationUnionTypeDef]
     EnableMonitoringDashboard: NotRequired[bool]
 
@@ -2432,25 +2339,19 @@ class StatelessRuleTypeDef(TypedDict):
     Priority: int
 
 
-class ProxyRuleGroupTypeDef(TypedDict):
-    ProxyRuleGroupName: NotRequired[str]
-    ProxyRuleGroupArn: NotRequired[str]
-    CreateTime: NotRequired[datetime]
-    DeleteTime: NotRequired[datetime]
-    Rules: NotRequired[ProxyRulesByRequestPhaseOutputTypeDef]
-    Description: NotRequired[str]
-    Tags: NotRequired[list[TagTypeDef]]
+class IpsRuleGroupEntryOutputTypeDef(TypedDict):
+    ResourceArn: NotRequired[str]
+    InlineRuleGroup: NotRequired[IpsRuleGroupOutputTypeDef]
+    Override: NotRequired[IpsRuleGroupOverrideTypeDef]
 
 
-class CreateProxyRulesByRequestPhaseTypeDef(TypedDict):
-    PreDNS: NotRequired[Sequence[CreateProxyRuleTypeDef]]
-    PreREQUEST: NotRequired[Sequence[CreateProxyRuleTypeDef]]
-    PostRESPONSE: NotRequired[Sequence[CreateProxyRuleTypeDef]]
+class IpsRuleGroupEntryTypeDef(TypedDict):
+    ResourceArn: NotRequired[str]
+    InlineRuleGroup: NotRequired[IpsRuleGroupTypeDef]
+    Override: NotRequired[IpsRuleGroupOverrideTypeDef]
 
 
-ProxyRulesByRequestPhaseUnionTypeDef = Union[
-    ProxyRulesByRequestPhaseTypeDef, ProxyRulesByRequestPhaseOutputTypeDef
-]
+IpsRuleGroupUnionTypeDef = Union[IpsRuleGroupTypeDef, IpsRuleGroupOutputTypeDef]
 
 
 class CreateFirewallResponseTypeDef(TypedDict):
@@ -2500,6 +2401,21 @@ class FirewallPolicyTypeDef(TypedDict):
     Route53ResolvedIPValidation: NotRequired[Route53ResolvedIPValidationTypeDef]
 
 
+class FirewallRuleGroupEntryOutputTypeDef(TypedDict):
+    Priority: NotRequired[int]
+    ResourceArn: NotRequired[str]
+    InlineRuleGroup: NotRequired[FirewallRuleGroupOutputTypeDef]
+
+
+class FirewallRuleGroupEntryTypeDef(TypedDict):
+    Priority: NotRequired[int]
+    ResourceArn: NotRequired[str]
+    InlineRuleGroup: NotRequired[FirewallRuleGroupTypeDef]
+
+
+FirewallRuleGroupUnionTypeDef = Union[FirewallRuleGroupTypeDef, FirewallRuleGroupOutputTypeDef]
+
+
 class DescribeTLSInspectionConfigurationResponseTypeDef(TypedDict):
     UpdateToken: str
     TLSInspectionConfiguration: TLSInspectionConfigurationOutputTypeDef
@@ -2522,42 +2438,6 @@ class StatelessRulesAndCustomActionsTypeDef(TypedDict):
     CustomActions: NotRequired[Sequence[CustomActionTypeDef]]
 
 
-class CreateProxyRuleGroupResponseTypeDef(TypedDict):
-    ProxyRuleGroup: ProxyRuleGroupTypeDef
-    UpdateToken: str
-    ResponseMetadata: ResponseMetadataTypeDef
-
-
-class CreateProxyRulesResponseTypeDef(TypedDict):
-    ProxyRuleGroup: ProxyRuleGroupTypeDef
-    UpdateToken: str
-    ResponseMetadata: ResponseMetadataTypeDef
-
-
-class DeleteProxyRulesResponseTypeDef(TypedDict):
-    ProxyRuleGroup: ProxyRuleGroupTypeDef
-    ResponseMetadata: ResponseMetadataTypeDef
-
-
-class DescribeProxyRuleGroupResponseTypeDef(TypedDict):
-    ProxyRuleGroup: ProxyRuleGroupTypeDef
-    UpdateToken: str
-    ResponseMetadata: ResponseMetadataTypeDef
-
-
-class CreateProxyRulesRequestTypeDef(TypedDict):
-    Rules: CreateProxyRulesByRequestPhaseTypeDef
-    ProxyRuleGroupArn: NotRequired[str]
-    ProxyRuleGroupName: NotRequired[str]
-
-
-class CreateProxyRuleGroupRequestTypeDef(TypedDict):
-    ProxyRuleGroupName: str
-    Description: NotRequired[str]
-    Rules: NotRequired[ProxyRulesByRequestPhaseUnionTypeDef]
-    Tags: NotRequired[Sequence[TagTypeDef]]
-
-
 class DescribeFirewallPolicyResponseTypeDef(TypedDict):
     UpdateToken: str
     FirewallPolicyResponse: FirewallPolicyResponseTypeDef
@@ -2566,6 +2446,28 @@ class DescribeFirewallPolicyResponseTypeDef(TypedDict):
 
 
 FirewallPolicyUnionTypeDef = Union[FirewallPolicyTypeDef, FirewallPolicyOutputTypeDef]
+
+
+class FirewallPolicyV2OutputTypeDef(TypedDict):
+    FirewallRuleGroupEntries: NotRequired[list[FirewallRuleGroupEntryOutputTypeDef]]
+    IpsRuleGroupEntries: NotRequired[list[IpsRuleGroupEntryOutputTypeDef]]
+    PolicyMode: NotRequired[PolicyModeType]
+    FirewallDefaultAction: NotRequired[PolicyDefaultActionType]
+    StatefulEngineOptions: NotRequired[StatefulEngineOptionsV2TypeDef]
+    TLSInspectionConfigurationArn: NotRequired[str]
+    PolicyVariables: NotRequired[PolicyVariablesOutputTypeDef]
+    Route53ResolvedIPValidation: NotRequired[Route53ResolvedIPValidationOutputTypeDef]
+
+
+class FirewallPolicyV2TypeDef(TypedDict):
+    FirewallRuleGroupEntries: NotRequired[Sequence[FirewallRuleGroupEntryTypeDef]]
+    IpsRuleGroupEntries: NotRequired[Sequence[IpsRuleGroupEntryTypeDef]]
+    PolicyMode: NotRequired[PolicyModeType]
+    FirewallDefaultAction: NotRequired[PolicyDefaultActionType]
+    StatefulEngineOptions: NotRequired[StatefulEngineOptionsV2TypeDef]
+    TLSInspectionConfigurationArn: NotRequired[str]
+    PolicyVariables: NotRequired[PolicyVariablesTypeDef]
+    Route53ResolvedIPValidation: NotRequired[Route53ResolvedIPValidationTypeDef]
 
 
 class CreateTLSInspectionConfigurationRequestTypeDef(TypedDict):
@@ -2618,6 +2520,16 @@ class UpdateFirewallPolicyRequestTypeDef(TypedDict):
     EncryptionConfiguration: NotRequired[EncryptionConfigurationTypeDef]
 
 
+class DescribeFirewallPolicyV2ResponseTypeDef(TypedDict):
+    UpdateToken: str
+    FirewallPolicyV2Response: FirewallPolicyV2ResponseTypeDef
+    FirewallPolicyV2: FirewallPolicyV2OutputTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+FirewallPolicyV2UnionTypeDef = Union[FirewallPolicyV2TypeDef, FirewallPolicyV2OutputTypeDef]
+
+
 class RuleGroupOutputTypeDef(TypedDict):
     RulesSource: RulesSourceOutputTypeDef
     RuleVariables: NotRequired[RuleVariablesOutputTypeDef]
@@ -2632,9 +2544,30 @@ class RuleGroupTypeDef(TypedDict):
     StatefulRuleOptions: NotRequired[StatefulRuleOptionsTypeDef]
 
 
+class CreateFirewallPolicyV2RequestTypeDef(TypedDict):
+    FirewallPolicyV2Name: str
+    FirewallPolicyV2: FirewallPolicyV2UnionTypeDef
+    Description: NotRequired[str]
+    Tags: NotRequired[Sequence[TagTypeDef]]
+    DryRun: NotRequired[bool]
+    EncryptionConfiguration: NotRequired[EncryptionConfigurationTypeDef]
+
+
+class UpdateFirewallPolicyV2RequestTypeDef(TypedDict):
+    UpdateToken: str
+    FirewallPolicyV2: FirewallPolicyV2UnionTypeDef
+    FirewallPolicyV2Arn: NotRequired[str]
+    FirewallPolicyV2Name: NotRequired[str]
+    Description: NotRequired[str]
+    DryRun: NotRequired[bool]
+    EncryptionConfiguration: NotRequired[EncryptionConfigurationTypeDef]
+
+
 class DescribeRuleGroupResponseTypeDef(TypedDict):
     UpdateToken: str
     RuleGroup: RuleGroupOutputTypeDef
+    FirewallRuleGroup: FirewallRuleGroupOutputTypeDef
+    IpsRuleGroup: IpsRuleGroupOutputTypeDef
     RuleGroupResponse: RuleGroupResponseTypeDef
     ResponseMetadata: ResponseMetadataTypeDef
 
@@ -2647,6 +2580,8 @@ CreateRuleGroupRequestTypeDef = TypedDict(
         "Type": RuleGroupTypeType,
         "Capacity": int,
         "RuleGroup": NotRequired[RuleGroupUnionTypeDef],
+        "FirewallRuleGroup": NotRequired[FirewallRuleGroupUnionTypeDef],
+        "IpsRuleGroup": NotRequired[IpsRuleGroupUnionTypeDef],
         "Rules": NotRequired[str],
         "Description": NotRequired[str],
         "Tags": NotRequired[Sequence[TagTypeDef]],
@@ -2664,6 +2599,8 @@ UpdateRuleGroupRequestTypeDef = TypedDict(
         "RuleGroupArn": NotRequired[str],
         "RuleGroupName": NotRequired[str],
         "RuleGroup": NotRequired[RuleGroupUnionTypeDef],
+        "FirewallRuleGroup": NotRequired[FirewallRuleGroupUnionTypeDef],
+        "IpsRuleGroup": NotRequired[IpsRuleGroupUnionTypeDef],
         "Rules": NotRequired[str],
         "Type": NotRequired[RuleGroupTypeType],
         "Description": NotRequired[str],

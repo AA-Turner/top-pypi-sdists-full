@@ -1,0 +1,190 @@
+"""One machine: what is free, the jobs on it now, how the last ones ended, what happened to it, and its health."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
+from typing import Any
+
+from .table import (
+    NO_READING,
+    Table,
+    format_free_gpus,
+    format_gib,
+    format_indexes,
+    format_of,
+    format_percent,
+    format_rate,
+    format_reading,
+    format_span,
+    get_number,
+)
+
+RUNNING_COLUMNS = ["job", "run id", "owner", "GPUs", "VRAM", "RAM (of limit)", "CPU cores", "GPU share", "running for", "pids"]
+ENDED_COLUMNS = ["job", "run id", "how it ended", "peak VRAM", "peak RAM (of limit)", "ran for", "ended"]
+EVENT_COLUMNS = ["when", "what happened"]
+GPU_COLUMNS = ["GPU", "utilization", "free VRAM", "temperature", "power", "slowed in the last hour", "memory errors in 24 h"]
+DISK_COLUMNS = ["disk", "used", "free", "reading", "writing", "busy"]
+CARD_COLUMNS = ["network card", "type", "in", "out", "errors in the last hour", "dropped"]
+#: The server stops counting here.
+MAX_COUNT = 1000
+
+FormatTime = Callable[[Any], Any]
+
+
+@dataclass(frozen=True)
+class MachineView:
+    #: `(label, value)`: free GPUs, VRAM and RAM.
+    free: list[tuple[str, str]]
+    #: None: this machine's Probe, or this server, does not send it.
+    running: Table | None
+    ended: Table | None
+    events: Table | None
+    #: One sentence a part.
+    health: dict[str, str] = field(default_factory=dict)
+    gpus: Table | None = None
+    disks: Table | None = None
+    network_cards: Table | None = None
+    #: Sentences: more rows than shown, what an old Probe cannot show, a right it lacks.
+    notes: list[str] = field(default_factory=list)
+
+
+def build_machine_view(node: Mapping[str, Any], format_time: FormatTime) -> MachineView:
+    """From `GET /v1/compute/nodes/{id}`. `format_time`: an ISO time as this reader shows it."""
+    hardware = node.get("hardware") or {}
+    return MachineView(
+        free=_build_free(node),
+        running=_build_table(RUNNING_COLUMNS, node.get("running_jobs"), _build_running_row),
+        ended=_build_table(ENDED_COLUMNS, node.get("ended_jobs"), lambda job: _build_ended_row(job, format_time)),
+        events=_build_table(EVENT_COLUMNS, node.get("events"), lambda event: [format_time(event.get("at")), event.get("text")]),
+        health={
+            label: part["summary"]
+            for key, label in (("gpus", "GPUs"), ("memory", "CPU and memory"), ("disks", "disks"), ("network", "network"))
+            if (part := hardware.get(key))
+        },
+        gpus=_build_table(GPU_COLUMNS, (hardware.get("gpus") or {}).get("gpus"), _build_gpu_row),
+        disks=_build_table(DISK_COLUMNS, (hardware.get("disks") or {}).get("disks"), _build_disk_row),
+        network_cards=_build_table(CARD_COLUMNS, (hardware.get("network") or {}).get("cards"), _build_card_row),
+        notes=_build_notes(node),
+    )
+
+
+def _build_table(columns: list[str], items: Sequence[Mapping[str, Any]] | None, build_row: Callable[..., list[Any]]) -> Table | None:
+    return None if items is None else Table(columns, [build_row(item) for item in items])
+
+
+def _build_free(node: Mapping[str, Any]) -> list[tuple[str, str]]:
+    room = node.get("room")
+    if not isinstance(room, Mapping):
+        return []
+    lowest = get_number(node, "lowest_free_ram_bytes")
+    return [
+        ("free GPUs", format_free_gpus(room)),
+        ("free VRAM", format_of(get_number(room, "free_vram_bytes"), get_number(room, "vram_bytes"))),
+        ("most free on one GPU", format_gib(get_number(room, "largest_free_vram_bytes"))),
+        ("free RAM", format_of(get_number(room, "free_ram_bytes"), get_number(room, "ram_bytes"))),
+        ("lowest free RAM in the last hour", format_gib(lowest)),
+    ]
+
+
+def _build_running_row(job: Mapping[str, Any]) -> list[Any]:
+    cores, limit = get_number(job, "cpu_cores"), get_number(job, "cpu_limit_cores")
+    return [
+        _get_job_name(job),
+        (job.get("run") or {}).get("id"),
+        job.get("owner_name"),
+        format_indexes(job.get("gpu_indexes") or ()),
+        format_gib(get_number(job, "gpu_memory_bytes")),
+        format_of(get_number(job, "memory_bytes"), get_number(job, "memory_limit_bytes")),
+        NO_READING if cores is None else f"{cores:.1f}" + (f" of {limit:g}" if limit is not None else ""),
+        format_percent(get_number(job, "gpu_share_percent"), is_estimated=bool(job.get("is_gpu_share_estimated"))),
+        format_span(get_number(job, "duration_seconds")),
+        ", ".join(map(str, job.get("gpu_pids") or ())) or None,
+    ]
+
+
+def _build_ended_row(job: Mapping[str, Any], format_time: FormatTime) -> list[Any]:
+    peak = format_gib(get_number(job, "gpu_memory_peak_bytes"))
+    return [
+        _get_job_name(job),
+        (job.get("run") or {}).get("id"),
+        (job.get("end") or {}).get("text"),
+        f"{peak} (estimated)" if job.get("is_gpu_memory_peak_estimated") and peak != NO_READING else peak,
+        format_of(get_number(job, "memory_peak_bytes"), get_number(job, "memory_limit_bytes")),
+        format_span(get_number(job, "duration_seconds")),
+        format_time(job.get("ended_at")),
+    ]
+
+
+def _get_job_name(job: Mapping[str, Any]) -> str:
+    """A run is its name; anything else says what it is on the machine too."""
+    name = str(job.get("name") or "-")
+    return name if job.get("run") or not job.get("program") else f"{name}, {job['program']}"
+
+
+def _build_gpu_row(gpu: Mapping[str, Any]) -> list[Any]:
+    return [
+        gpu.get("index"),
+        format_percent(get_number(gpu, "utilization_percent")),
+        format_gib(get_number(gpu, "free_vram_bytes")),
+        format_reading(get_number(gpu, "temperature_c"), "C"),
+        format_reading(get_number(gpu, "power_watts"), "W"),
+        gpu.get("slowed"),
+        gpu.get("memory_errors"),
+    ]
+
+
+def _build_disk_row(disk: Mapping[str, Any]) -> list[Any]:
+    return [
+        disk.get("mount"),
+        format_percent(get_number(disk, "used_percent")),
+        format_of(get_number(disk, "available_bytes"), get_number(disk, "size_bytes")),
+        format_rate(get_number(disk, "read_bytes_per_second")),
+        format_rate(get_number(disk, "write_bytes_per_second")),
+        format_percent(get_number(disk, "busy_percent")),
+    ]
+
+
+def _build_card_row(card: Mapping[str, Any]) -> list[Any]:
+    return [
+        card.get("name"),
+        card.get("kind"),
+        format_rate(get_number(card, "received_bytes_per_second")),
+        format_rate(get_number(card, "sent_bytes_per_second")),
+        format_count(get_number(card, "error_count")),
+        format_count(get_number(card, "dropped_count")),
+    ]
+
+
+def format_count(value: float | None) -> int | str:
+    return NO_READING if value is None else int(value)
+
+
+def is_quiet(node: Mapping[str, Any]) -> bool:
+    """It does not report now, and the server says so (an older one leaves `room` out)."""
+    return "room" in node and node["room"] is None
+
+
+def _build_notes(node: Mapping[str, Any]) -> list[str]:
+    notes = [note] if (note := (node.get("room") or {}).get("free_ram_note")) else []
+    if is_quiet(node):
+        notes.append("It is not reporting, so what runs there and what is free are unknown.")
+    cannot_show = node.get("cannot_show")
+    if cannot_show and not node.get("daemon_update"):  # with an update, the update says it
+        notes.append(f"Probe is out of date here, so it {describe_missing(cannot_show)}.")
+    elif not cannot_show and "ended_jobs" in node and node["ended_jobs"] is None:
+        notes.append("Probe on this machine doesn't send how jobs ended.")
+    notes += [
+        f"Probe may not read `{right.get('right')}` here, so {right.get('hides')} can't be shown: {right.get('fix') or 'update its Helm chart'}."
+        for right in node.get("missing_rights") or ()
+    ]
+    for key, count_key, noun in (("ended_jobs", "ended_job_count", "ended jobs"), ("events", "event_count", "events")):
+        shown, total = len(node.get(key) or ()), node.get(count_key) or 0
+        if total > shown:
+            notes.append(f"The newest {shown} of {total}{'+' if total >= MAX_COUNT else ''} {noun}.")
+    return notes
+
+
+def describe_missing(readings: Sequence[str]) -> str:
+    """`can't show RAM per job, how jobs ended, disks and GPU health`"""
+    return "can't show " + " and ".join(part for part in (", ".join(readings[:-1]), readings[-1]) if part)

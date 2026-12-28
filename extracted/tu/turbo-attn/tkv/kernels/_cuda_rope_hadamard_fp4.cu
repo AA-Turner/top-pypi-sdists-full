@@ -22,10 +22,6 @@
 // _tkv_aux_adapter.cpp) loads, and in process, where the same pipeline
 // launches this kernel's host stub as the device-only build's reference
 // (tests/kernels/test_aux_devmod_sass.py).
-#ifndef TQ_DEVICE_ONLY
-#include <torch/extension.h>
-#include <c10/cuda/CUDAStream.h>
-#endif
 #include <cuda_runtime.h>
 #include "_tkv_pdl.cuh"
 
@@ -145,19 +141,10 @@ template __global__ void tkv_rhfp4_meta_kernel<TKV_RHFP4_META_FIELDS(TKV_AUX_MET
 // Taking the kernel's address instantiates it, as the in-process launch does.
 [[maybe_unused]] static const void* const tkv_rhfp4_kernel_table[] = {(const void*)fused_rope_hadamard_fp4_kernel};
 #else
-#include "_tkv_aux_host.h"
-
-void fused_rope_hadamard_fp4(torch::Tensor q, torch::Tensor cos_table, torch::Tensor sin_table,
-                          torch::Tensor positions, torch::Tensor out) {
-    static const tkv_aux::Rhfp4Variant* v = [] {
-        auto* r = new tkv_aux::Rhfp4Variant;
-        r->k[0] = (const void*)fused_rope_hadamard_fp4_kernel;
-        r->stubs = true;
-        r->m = TkvRhfp4Meta{TKV_AUX_META_ABI, RHFP4_DIM, RHFP4_ROPE, RHFP4_BF16,
-                            RHFP4_ROWS_PER_BLOCK, RHFP4_BLOCK};
-        r->file = "tkv_rope_hadamard_fp4 (in process)";
-        return r;
-    }();
-    tkv_aux::rope_hadamard_fp4(*v, q, cos_table, sin_table, positions, out);
+void tkv_rhfp4_inproc(TkvRhfp4Meta* m, const void** k)
+{
+    *m = TkvRhfp4Meta{TKV_AUX_META_ABI, RHFP4_DIM, RHFP4_ROPE, RHFP4_BF16,
+                      RHFP4_ROWS_PER_BLOCK, RHFP4_BLOCK};
+    k[0] = (const void*)fused_rope_hadamard_fp4_kernel;
 }
 #endif

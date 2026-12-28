@@ -9,6 +9,7 @@ from django.http import JsonResponse
 from rest_framework.exceptions import Throttled
 from rest_framework.views import APIView
 
+from django_cfg.modules.django_mcp.connections import introduced
 from django_cfg.modules.django_mcp.auth import authenticate, challenge, presented_credential
 from django_cfg.modules.django_mcp.throttling import MCPRateThrottle
 
@@ -27,6 +28,7 @@ from django_cfg.modules.django_mcp.handlers.initialize import InitializeHandler
 from django_cfg.modules.django_mcp.handlers.tools import ToolsHandler
 from django_cfg.modules.django_mcp.handlers.resources import ResourcesHandler
 from django_cfg.modules.django_mcp.handlers.prompts import PromptsHandler
+from django_cfg.modules.django_mcp.connections import calling
 from django_cfg.modules.django_mcp.services.context import MCPContext
 
 logger = logging.getLogger(__name__)
@@ -167,7 +169,8 @@ class MCPView(APIView):
 
         # Step 5: Route to appropriate handler
         try:
-            result = self._route_method(rpc_request.method, rpc_request.params, context)
+            with calling(user):
+                result = self._route_method(rpc_request.method, rpc_request.params, context)
             return self._create_success_response(result, rpc_request.id)
         except MCPPermissionDenied as e:
             return self._create_error_response(
@@ -265,6 +268,7 @@ class MCPView(APIView):
         if method == "initialize":
             result = InitializeHandler.handle_initialize(params, context)
             self._mark_initialized(context.session_key)
+            introduced(context.grant, params)
             return result
 
         elif method == "notifications/initialized":

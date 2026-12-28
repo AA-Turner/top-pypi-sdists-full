@@ -353,13 +353,16 @@ class GetFindingMetricsResponseTypeDef(TypedDict):
     findingsIngestedGuardDuty: int
     findingsTriaged: int
     findingsTriagedFalsePositive: int
+    totalFindingsInvestigated: int
     findingsInvestigated: int
     findingsInvestigatedFalsePositive: int
     findingsEscalated: int
     findingsEscalatedFalsePositive: int
     findingsTruePositive: int
+    findingsTriagedInProgress: int
     findingsInvestigatedInProgress: int
     findingsEscalatedInProgress: int
+    postureFindings: int
     ResponseMetadata: ResponseMetadataTypeDef
 
 class ListTagsForResourceOutputTypeDef(TypedDict):

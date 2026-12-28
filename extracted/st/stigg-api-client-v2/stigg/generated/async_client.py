@@ -2435,6 +2435,7 @@ class AsyncClient(AsyncBaseClient):
                   currency
                 }
                 quantity
+                quantityExact
                 proration
                 price {
                   ...PriceFragment
@@ -2450,6 +2451,7 @@ class AsyncClient(AsyncBaseClient):
                   description
                   costDescription
                   quantity
+                  quantityExact
                   proration
                   usageLimit
                   hasSoftLimit
@@ -6928,6 +6930,7 @@ class AsyncClient(AsyncBaseClient):
                 }
                 lines {
                   quantity
+                  quantityExact
                   period {
                     start
                     end
@@ -7221,6 +7224,12 @@ class AsyncClient(AsyncBaseClient):
               }
               activeSubscription {
                 ...SubscriptionFragment
+                addonPrices: addons {
+                  id
+                  price {
+                    ...PriceFragment
+                  }
+                }
               }
               resource {
                 ...CustomerResourceFragment

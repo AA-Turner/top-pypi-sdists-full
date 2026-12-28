@@ -32,6 +32,7 @@ from .literals import (
     ConfigurationItemStatusType,
     ConformancePackComplianceTypeType,
     ConformancePackStateType,
+    ConformancePackTypeType,
     DeliveryStatusType,
     EvaluationModeType,
     MaximumExecutionFrequencyType,
@@ -43,6 +44,7 @@ from .literals import (
     OrganizationResourceStatusType,
     OrganizationRuleStatusType,
     OwnerType,
+    ProviderType,
     RecorderStatusType,
     RecordingFrequencyType,
     RecordingScopeType,
@@ -124,6 +126,8 @@ __all__ = (
     "ConformancePackEvaluationResultTypeDef",
     "ConformancePackInputParameterTypeDef",
     "ConformancePackRuleComplianceTypeDef",
+    "ConformancePackScopeTypeDef",
+    "ConformancePackSourceTypeDef",
     "ConformancePackStatusDetailTypeDef",
     "ConnectorConfigurationTypeDef",
     "ConnectorFilterTypeDef",
@@ -191,6 +195,7 @@ __all__ = (
     "DescribeConformancePackStatusRequestPaginateTypeDef",
     "DescribeConformancePackStatusRequestTypeDef",
     "DescribeConformancePackStatusResponseTypeDef",
+    "DescribeConformancePacksFiltersTypeDef",
     "DescribeConformancePacksRequestPaginateTypeDef",
     "DescribeConformancePacksRequestTypeDef",
     "DescribeConformancePacksResponseTypeDef",
@@ -243,6 +248,7 @@ __all__ = (
     "FailedRemediationBatchTypeDef",
     "FailedRemediationExceptionBatchTypeDef",
     "FieldInfoTypeDef",
+    "GcpConnectorConfigurationTypeDef",
     "GetAggregateComplianceDetailsByConfigRuleRequestPaginateTypeDef",
     "GetAggregateComplianceDetailsByConfigRuleRequestTypeDef",
     "GetAggregateComplianceDetailsByConfigRuleResponseTypeDef",
@@ -650,7 +656,7 @@ class ConfigurationRecorderSummaryTypeDef(TypedDict):
     name: str
     recordingScope: RecordingScopeType
     servicePrincipal: NotRequired[str]
-    provider: NotRequired[Literal["AZURE"]]
+    provider: NotRequired[ProviderType]
 
 class ScopeConfigurationTypeDef(TypedDict):
     scopeType: str
@@ -678,6 +684,13 @@ class ConformancePackInputParameterTypeDef(TypedDict):
     ParameterName: str
     ParameterValue: str
 
+class ConformancePackScopeTypeDef(TypedDict):
+    TagKey: str
+    TagValue: NotRequired[str]
+
+class ConformancePackSourceTypeDef(TypedDict):
+    SourceIdentifier: str
+
 class TemplateSSMDocumentDetailsTypeDef(TypedDict):
     DocumentName: str
     DocumentVersion: NotRequired[str]
@@ -693,15 +706,25 @@ class ConformancePackRuleComplianceTypeDef(TypedDict):
     ComplianceType: NotRequired[ConformancePackComplianceTypeType]
     Controls: NotRequired[list[str]]
 
-class ConformancePackStatusDetailTypeDef(TypedDict):
-    ConformancePackName: str
-    ConformancePackId: str
-    ConformancePackArn: str
-    ConformancePackState: ConformancePackStateType
-    StackArn: str
-    LastUpdateRequestedTime: datetime
-    ConformancePackStatusReason: NotRequired[str]
-    LastUpdateCompletedTime: NotRequired[datetime]
+ConformancePackStatusDetailTypeDef = TypedDict(
+    "ConformancePackStatusDetailTypeDef",
+    {
+        "ConformancePackName": str,
+        "ConformancePackId": str,
+        "ConformancePackArn": str,
+        "ConformancePackState": ConformancePackStateType,
+        "LastUpdateRequestedTime": datetime,
+        "StackArn": NotRequired[str],
+        "ConformancePackStatusReason": NotRequired[str],
+        "LastUpdateCompletedTime": NotRequired[datetime],
+        "Type": NotRequired[ConformancePackTypeType],
+    },
+)
+
+class GcpConnectorConfigurationTypeDef(TypedDict):
+    serviceAccountEmail: str
+    workloadIdentityPoolProvider: str
+    gcpOrganizationId: NotRequired[str]
 
 class ConnectorFilterTypeDef(TypedDict):
     filterName: NotRequired[Literal["provider"]]
@@ -710,9 +733,11 @@ class ConnectorFilterTypeDef(TypedDict):
 class ConnectorSummaryTypeDef(TypedDict):
     arn: str
     name: str
-    provider: Literal["AZURE"]
-    tenantIdentifier: str
+    provider: ProviderType
     createdTime: datetime
+    tenantIdentifier: NotRequired[str]
+    gcpOrganizationId: NotRequired[str]
+    serviceAccountEmail: NotRequired[str]
 
 class CustomPolicyDetailsTypeDef(TypedDict):
     PolicyRuntime: str
@@ -830,15 +855,8 @@ class DescribeConfigurationRecordersRequestTypeDef(TypedDict):
     ServicePrincipal: NotRequired[str]
     Arn: NotRequired[str]
 
-class DescribeConformancePackStatusRequestTypeDef(TypedDict):
-    ConformancePackNames: NotRequired[Sequence[str]]
-    Limit: NotRequired[int]
-    NextToken: NotRequired[str]
-
-class DescribeConformancePacksRequestTypeDef(TypedDict):
-    ConformancePackNames: NotRequired[Sequence[str]]
-    Limit: NotRequired[int]
-    NextToken: NotRequired[str]
+class DescribeConformancePacksFiltersTypeDef(TypedDict):
+    Types: NotRequired[Sequence[ConformancePackTypeType]]
 
 class DescribeDeliveryChannelStatusRequestTypeDef(TypedDict):
     DeliveryChannelNames: NotRequired[Sequence[str]]
@@ -1349,9 +1367,6 @@ class StartResourceEvaluationResponseTypeDef(TypedDict):
     ResourceEvaluationId: str
     ResponseMetadata: ResponseMetadataTypeDef
 
-class ConnectorConfigurationTypeDef(TypedDict):
-    azure: NotRequired[AzureConnectorConfigurationTypeDef]
-
 class BatchGetAggregateResourceConfigResponseTypeDef(TypedDict):
     BaseConfigurationItems: list[BaseConfigurationItemTypeDef]
     UnprocessedResourceIdentifiers: list[AggregateResourceIdentifierTypeDef]
@@ -1491,16 +1506,23 @@ class OrganizationConformancePackTypeDef(TypedDict):
     ConformancePackInputParameters: NotRequired[list[ConformancePackInputParameterTypeDef]]
     ExcludedAccounts: NotRequired[list[str]]
 
-class ConformancePackDetailTypeDef(TypedDict):
-    ConformancePackName: str
-    ConformancePackArn: str
-    ConformancePackId: str
-    DeliveryS3Bucket: NotRequired[str]
-    DeliveryS3KeyPrefix: NotRequired[str]
-    ConformancePackInputParameters: NotRequired[list[ConformancePackInputParameterTypeDef]]
-    LastUpdateRequestedTime: NotRequired[datetime]
-    CreatedBy: NotRequired[str]
-    TemplateSSMDocumentDetails: NotRequired[TemplateSSMDocumentDetailsTypeDef]
+ConformancePackDetailTypeDef = TypedDict(
+    "ConformancePackDetailTypeDef",
+    {
+        "ConformancePackName": str,
+        "ConformancePackArn": str,
+        "ConformancePackId": str,
+        "DeliveryS3Bucket": NotRequired[str],
+        "DeliveryS3KeyPrefix": NotRequired[str],
+        "ConformancePackInputParameters": NotRequired[list[ConformancePackInputParameterTypeDef]],
+        "LastUpdateRequestedTime": NotRequired[datetime],
+        "CreatedBy": NotRequired[str],
+        "TemplateSSMDocumentDetails": NotRequired[TemplateSSMDocumentDetailsTypeDef],
+        "Type": NotRequired[ConformancePackTypeType],
+        "Source": NotRequired[ConformancePackSourceTypeDef],
+        "Scope": NotRequired[ConformancePackScopeTypeDef],
+    },
+)
 
 class GetConformancePackComplianceDetailsRequestTypeDef(TypedDict):
     ConformancePackName: str
@@ -1518,6 +1540,10 @@ class DescribeConformancePackStatusResponseTypeDef(TypedDict):
     ConformancePackStatusDetails: list[ConformancePackStatusDetailTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
     NextToken: NotRequired[str]
+
+class ConnectorConfigurationTypeDef(TypedDict):
+    azure: NotRequired[AzureConnectorConfigurationTypeDef]
+    gcp: NotRequired[GcpConnectorConfigurationTypeDef]
 
 class ListConnectorsRequestTypeDef(TypedDict):
     MaxResults: NotRequired[int]
@@ -1583,14 +1609,6 @@ class DescribeConfigurationAggregatorsRequestPaginateTypeDef(TypedDict):
 class DescribeConformancePackComplianceRequestPaginateTypeDef(TypedDict):
     ConformancePackName: str
     Filters: NotRequired[ConformancePackComplianceFiltersTypeDef]
-    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
-
-class DescribeConformancePackStatusRequestPaginateTypeDef(TypedDict):
-    ConformancePackNames: NotRequired[Sequence[str]]
-    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
-
-class DescribeConformancePacksRequestPaginateTypeDef(TypedDict):
-    ConformancePackNames: NotRequired[Sequence[str]]
     PaginationConfig: NotRequired[PaginatorConfigTypeDef]
 
 class DescribeOrganizationConfigRuleStatusesRequestPaginateTypeDef(TypedDict):
@@ -1682,6 +1700,28 @@ class DescribeConfigRulesRequestPaginateTypeDef(TypedDict):
 class DescribeConfigRulesRequestTypeDef(TypedDict):
     ConfigRuleNames: NotRequired[Sequence[str]]
     Filters: NotRequired[DescribeConfigRulesFiltersTypeDef]
+    NextToken: NotRequired[str]
+
+class DescribeConformancePackStatusRequestPaginateTypeDef(TypedDict):
+    ConformancePackNames: NotRequired[Sequence[str]]
+    Filters: NotRequired[DescribeConformancePacksFiltersTypeDef]
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+class DescribeConformancePackStatusRequestTypeDef(TypedDict):
+    ConformancePackNames: NotRequired[Sequence[str]]
+    Filters: NotRequired[DescribeConformancePacksFiltersTypeDef]
+    Limit: NotRequired[int]
+    NextToken: NotRequired[str]
+
+class DescribeConformancePacksRequestPaginateTypeDef(TypedDict):
+    ConformancePackNames: NotRequired[Sequence[str]]
+    Filters: NotRequired[DescribeConformancePacksFiltersTypeDef]
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+class DescribeConformancePacksRequestTypeDef(TypedDict):
+    ConformancePackNames: NotRequired[Sequence[str]]
+    Filters: NotRequired[DescribeConformancePacksFiltersTypeDef]
+    Limit: NotRequired[int]
     NextToken: NotRequired[str]
 
 class DescribeOrganizationConfigRuleStatusesResponseTypeDef(TypedDict):
@@ -1895,6 +1935,8 @@ class PutConformancePackRequestTypeDef(TypedDict):
     ConformancePackInputParameters: NotRequired[Sequence[ConformancePackInputParameterTypeDef]]
     TemplateSSMDocumentDetails: NotRequired[TemplateSSMDocumentDetailsTypeDef]
     Tags: NotRequired[Sequence[TagTypeDef]]
+    Source: NotRequired[ConformancePackSourceTypeDef]
+    Scope: NotRequired[ConformancePackScopeTypeDef]
 
 class PutOrganizationConformancePackRequestTypeDef(TypedDict):
     OrganizationConformancePackName: str
@@ -2012,16 +2054,6 @@ class ConfigurationAggregatorTypeDef(TypedDict):
 
 AggregatorFiltersUnionTypeDef = Union[AggregatorFiltersTypeDef, AggregatorFiltersOutputTypeDef]
 
-class ConnectorTypeDef(TypedDict):
-    name: str
-    arn: str
-    connectorConfiguration: ConnectorConfigurationTypeDef
-    createdTime: datetime
-
-class PutConnectorRequestTypeDef(TypedDict):
-    ConnectorConfiguration: ConnectorConfigurationTypeDef
-    Tags: NotRequired[Sequence[TagTypeDef]]
-
 class AggregateComplianceCountTypeDef(TypedDict):
     GroupName: NotRequired[str]
     ComplianceSummary: NotRequired[ComplianceSummaryTypeDef]
@@ -2084,6 +2116,16 @@ class DescribeConformancePacksResponseTypeDef(TypedDict):
     ConformancePackDetails: list[ConformancePackDetailTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
     NextToken: NotRequired[str]
+
+class ConnectorTypeDef(TypedDict):
+    name: str
+    arn: str
+    connectorConfiguration: ConnectorConfigurationTypeDef
+    createdTime: datetime
+
+class PutConnectorRequestTypeDef(TypedDict):
+    ConnectorConfiguration: ConnectorConfigurationTypeDef
+    Tags: NotRequired[Sequence[TagTypeDef]]
 
 class DeleteRemediationExceptionsResponseTypeDef(TypedDict):
     FailedBatches: list[FailedDeleteRemediationExceptionsBatchTypeDef]
@@ -2242,10 +2284,6 @@ class PutConfigurationAggregatorRequestTypeDef(TypedDict):
     Tags: NotRequired[Sequence[TagTypeDef]]
     AggregatorFilters: NotRequired[AggregatorFiltersUnionTypeDef]
 
-class GetConnectorResponseTypeDef(TypedDict):
-    Connector: ConnectorTypeDef
-    ResponseMetadata: ResponseMetadataTypeDef
-
 class GetAggregateConfigRuleComplianceSummaryResponseTypeDef(TypedDict):
     GroupByKey: str
     AggregateComplianceCounts: list[AggregateComplianceCountTypeDef]
@@ -2270,6 +2308,10 @@ class DescribeComplianceByResourceResponseTypeDef(TypedDict):
     ComplianceByResources: list[ComplianceByResourceTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
     NextToken: NotRequired[str]
+
+class GetConnectorResponseTypeDef(TypedDict):
+    Connector: ConnectorTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
 
 class GetAggregateComplianceDetailsByConfigRuleResponseTypeDef(TypedDict):
     AggregateEvaluationResults: list[AggregateEvaluationResultTypeDef]

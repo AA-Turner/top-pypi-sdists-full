@@ -113,7 +113,7 @@ class Enum:
         mydict["_names"] = {}
         mydict["_values"] = {}
 
-        if isinstance(enum, list) or isinstance(enum, tuple):
+        if isinstance(enum, (list, tuple)):
             for value, name in enumerate(enum):  # values become 0, 1, 2...
                 self._check_and_set_pair(name, value)
         elif isinstance(enum, dict):
@@ -167,13 +167,13 @@ class Enum:
         --------
         Let ``enum`` be an enumerated type defined as:
 
-        >>> enum = Enum({'T0': 0, 'T1': 2, 'T2': 5})
+        >>> enum = Enum({"T0": 0, "T1": 2, "T2": 5})
 
         then:
 
-        >>> enum['T1']
+        >>> enum["T1"]
         2
-        >>> enum['foo']
+        >>> enum["foo"]
         Traceback (most recent call last):
           ...
         KeyError: "no enumerated value with that name: 'foo'"
@@ -181,8 +181,10 @@ class Enum:
         """
         try:
             return self._names[name]
-        except KeyError:
-            raise KeyError(f"no enumerated value with that name: {name!r}")
+        except KeyError as exc:
+            raise KeyError(
+                f"no enumerated value with that name: {name!r}"
+            ) from exc
 
     def __setitem__(self, name: Any, value: Any) -> NoReturn:
         """Forbidden operation."""
@@ -202,7 +204,7 @@ class Enum:
         --------
         Let ``enum`` be an enumerated type defined as:
 
-        >>> enum = Enum({'T0': 0, 'T1': 2, 'T2': 5})
+        >>> enum = Enum({"T0": 0, "T1": 2, "T2": 5})
 
         then:
 
@@ -216,8 +218,8 @@ class Enum:
         """
         try:
             return self[name]
-        except KeyError as ke:
-            raise AttributeError(*ke.args)
+        except KeyError as exc:
+            raise AttributeError(*exc.args) from exc
 
     def __setattr__(self, name: Any, value: Any) -> NoReturn:
         """Forbidden operation."""
@@ -240,13 +242,13 @@ class Enum:
         --------
         Let ``enum`` be an enumerated type defined as:
 
-        >>> enum = Enum({'T0': 0, 'T1': 2, 'T2': 5})
+        >>> enum = Enum({"T0": 0, "T1": 2, "T2": 5})
 
         then:
 
-        >>> 'T1' in enum
+        >>> "T1" in enum
         True
-        >>> 'foo' in enum
+        >>> "foo" in enum
         False
         >>> 0 in enum
         Traceback (most recent call last):
@@ -278,7 +280,7 @@ class Enum:
         --------
         Let ``enum`` be an enumerated type defined as:
 
-        >>> enum = Enum({'T0': 0, 'T1': 2, 'T2': 5})
+        >>> enum = Enum({"T0": 0, "T1": 2, "T2": 5})
 
         then:
 
@@ -294,19 +296,19 @@ class Enum:
         """
         try:
             return self._values[value]
-        except KeyError:
+        except KeyError as exc:
             if len(default) > 0:
                 return default[0]
             raise ValueError(
                 f"no enumerated value with that concrete value: {value!r}"
-            )
+            ) from exc
 
     def __len__(self) -> int:
         """Return the number of enumerated values in the enumerated type.
 
         Examples
         --------
-        >>> len(Enum(['e%d' % i for i in range(10)]))
+        >>> len(Enum([f"e{i}" for i in range(10)]))
         10
 
         """
@@ -320,7 +322,7 @@ class Enum:
 
         Examples
         --------
-        >>> enumvals = {'red': 4, 'green': 2, 'blue': 1}
+        >>> enumvals = {"red": 4, "green": 2, "blue": 1}
         >>> enum = Enum(enumvals)
         >>> enumdict = dict([(name, value) for (name, value) in enum])
         >>> enumvals == enumdict
@@ -339,12 +341,12 @@ class Enum:
         --------
         Let ``enum*`` be enumerated types defined as:
 
-        >>> enum1 = Enum({'T0': 0, 'T1': 2})
+        >>> enum1 = Enum({"T0": 0, "T1": 2})
         >>> enum2 = Enum(enum1)
-        >>> enum3 = Enum({'T1': 2, 'T0': 0})
-        >>> enum4 = Enum({'T0': 0, 'T1': 2, 'T2': 5})
-        >>> enum5 = Enum({'T0': 0})
-        >>> enum6 = Enum({'T0': 10, 'T1': 20})
+        >>> enum3 = Enum({"T1": 2, "T0": 0})
+        >>> enum4 = Enum({"T0": 0, "T1": 2, "T2": 5})
+        >>> enum5 = Enum({"T0": 0})
+        >>> enum6 = Enum({"T0": 10, "T1": 20})
 
         then:
 
@@ -362,9 +364,9 @@ class Enum:
         Comparing enumerated types with other kinds of objects produces
         a false result:
 
-        >>> enum1 == {'T0': 0, 'T1': 2}
+        >>> enum1 == {"T0": 0, "T1": 2}
         False
-        >>> enum1 == ['T0', 'T1']
+        >>> enum1 == ["T0", "T1"]
         False
         >>> enum1 == 2
         False
@@ -385,12 +387,12 @@ class Enum:
         --------
         Let ``enum*`` be enumerated types defined as:
 
-        >>> enum1 = Enum({'T0': 0, 'T1': 2})
+        >>> enum1 = Enum({"T0": 0, "T1": 2})
         >>> enum2 = Enum(enum1)
-        >>> enum3 = Enum({'T1': 2, 'T0': 0})
-        >>> enum4 = Enum({'T0': 0, 'T1': 2, 'T2': 5})
-        >>> enum5 = Enum({'T0': 0})
-        >>> enum6 = Enum({'T0': 10, 'T1': 20})
+        >>> enum3 = Enum({"T1": 2, "T0": 0})
+        >>> enum4 = Enum({"T0": 0, "T1": 2, "T2": 5})
+        >>> enum5 = Enum({"T0": 0})
+        >>> enum6 = Enum({"T0": 10, "T1": 20})
 
         then:
 
@@ -408,10 +410,6 @@ class Enum:
         """
         return not self.__eq__(other)
 
-    # XXX: API incompatible change for PyTables 3 line
-    # Overriding __eq__ blocks inheritance of __hash__ in 3.x
-    # def __hash__(self):
-    #    return hash((self.__class__, tuple(self._names.items())))
     def __repr__(self) -> str:
         """Return the canonical string representation of the enumeration.
 
@@ -420,18 +418,13 @@ class Enum:
 
         Examples
         --------
-        >>> repr(Enum({'name': 10}))
+        >>> repr(Enum({"name": 10}))
         "Enum({'name': 10})"
 
         """
         return f"Enum({self._names})"
 
-
-def _test():
-    import doctest
-
-    return doctest.testmod()
-
-
-if __name__ == "__main__":
-    _test()
+    def __reduce__(self) -> tuple[Any, ...]:
+        # The default protocol fails: `__getattr__` recurses on `_names`
+        # while the instance is still empty.
+        return type(self), (self._names,)

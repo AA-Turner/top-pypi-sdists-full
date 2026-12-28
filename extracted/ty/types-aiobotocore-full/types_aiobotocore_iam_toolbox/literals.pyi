@@ -8,9 +8,9 @@ Copyright 2026 Vlad Emelianov
 Usage::
 
     ```python
-    from types_aiobotocore_iam_toolbox.literals import EvaluatedEffectType
+    from types_aiobotocore_iam_toolbox.literals import CheckEffectType
 
-    data: EvaluatedEffectType = "ALLOW"
+    data: CheckEffectType = "ALLOW"
     ```
 """
 
@@ -22,6 +22,8 @@ else:
     from typing_extensions import Literal
 
 __all__ = (
+    "CheckEffectType",
+    "CheckTypeType",
     "EvaluatedEffectType",
     "GetRequestAuthorizationDetailsPaginatorName",
     "IAMToolboxPreviewServiceName",
@@ -32,6 +34,16 @@ __all__ = (
     "StatementEffectType",
 )
 
+CheckEffectType = Literal["ALLOW", "EXPLICIT_DENY", "IMPLICIT_DENY", "NO_IMPACT"]
+CheckTypeType = Literal[
+    "PERMISSIONS_BOUNDARY",
+    "PRINCIPAL",
+    "RESOURCE",
+    "RESOURCE_CONTROL_POLICY",
+    "SERVICE_CONTROL_POLICY",
+    "SESSION",
+    "VPC_ENDPOINT",
+]
 EvaluatedEffectType = Literal["ALLOW", "EXPLICIT_DENY", "IMPLICIT_DENY"]
 GetRequestAuthorizationDetailsPaginatorName = Literal["get_request_authorization_details"]
 PolicyTypeType = Literal[
@@ -46,22 +58,28 @@ PolicyTypeType = Literal[
 StatementEffectType = Literal["ALLOW", "DENY"]
 IAMToolboxPreviewServiceName = Literal["iam-toolbox"]
 ServiceName = Literal[
+    "abuse-signal",
     "accessanalyzer",
     "account",
     "account-access",
+    "account-access-runtime",
     "acm",
     "acm-pca",
+    "agent-discovery",
     "agent-registry",
     "agent-registry-control",
     "aiops",
     "amp",
     "amplify",
     "amplifybackend",
+    "amplifygen3",
     "amplifyuibuilder",
     "apigateway",
     "apigatewaymanagementapi",
     "apigatewayv2",
+    "apiportal",
     "appconfig",
+    "appconfigcloudextension",
     "appconfigdata",
     "appfabric",
     "appflow",
@@ -71,18 +89,21 @@ ServiceName = Literal[
     "application-signals",
     "applicationcostprofiler",
     "appmesh",
+    "appmonetization",
     "apprunner",
     "appstream",
     "appsync",
     "arc-region-switch",
     "arc-zonal-shift",
     "artifact",
+    "assurance",
     "athena",
     "auditmanager",
     "autoscaling",
     "autoscaling-plans",
     "b2bi",
     "backup",
+    "backup-external",
     "backup-gateway",
     "backupsearch",
     "batch",
@@ -115,6 +136,7 @@ ServiceName = Literal[
     "cloud9",
     "cloudcontrol",
     "clouddirectory",
+    "cloudextensions",
     "cloudformation",
     "cloudfront",
     "cloudfront-keyvaluestore",
@@ -153,9 +175,14 @@ ServiceName = Literal[
     "connectcases",
     "connecthealth",
     "connectparticipant",
+    "connectscheduling",
+    "context",
+    "continuum",
     "controlcatalog",
     "controltower",
     "cost-optimization-hub",
+    "credentialbroker",
+    "credentialbroker-control",
     "cur",
     "customer-profiles",
     "databrew",
@@ -193,6 +220,7 @@ ServiceName = Literal[
     "elasticache",
     "elasticbeanstalk",
     "elb",
+    "elb-proxy",
     "elbv2",
     "elementalinference",
     "emr",
@@ -336,17 +364,21 @@ ServiceName = Literal[
     "odb",
     "omics",
     "opensearch",
+    "opensearchmemory",
     "opensearchserverless",
     "organizations",
     "osis",
     "outposts",
     "partnercentral-account",
+    "partnercentral-analytics",
     "partnercentral-benefits",
     "partnercentral-channel",
+    "partnercentral-marketing",
     "partnercentral-revenue-measurement",
     "partnercentral-selling",
     "payment-cryptography",
     "payment-cryptography-data",
+    "payments",
     "pca-connector-ad",
     "pca-connector-scep",
     "pcs",
@@ -402,7 +434,9 @@ ServiceName = Literal[
     "sagemaker-a2i-runtime",
     "sagemaker-edge",
     "sagemaker-featurestore-runtime",
+    "sagemaker-gateway-runtime",
     "sagemaker-geospatial",
+    "sagemaker-inference-router-runtime",
     "sagemaker-metrics",
     "sagemaker-runtime",
     "sagemakerjobruntime",
@@ -442,6 +476,7 @@ ServiceName = Literal[
     "sso",
     "sso-admin",
     "sso-oidc",
+    "startups",
     "stepfunctions",
     "storagegateway",
     "sts",

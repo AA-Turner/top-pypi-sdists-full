@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 
@@ -11,21 +12,32 @@ from cayu.observability.watchers import (
     EventWatcherDeadLetter,
     EventWatcherDelivery,
     EventWatcherDeliveryStatus,
+    EventWatcherQuery,
     EventWatcherSettlement,
+    EventWatcherSettleReason,
     EventWatcherState,
     EventWatcherStore,
+    EventWatcherTransition,
     claim_event_watcher_transition,
     copy_event_watcher_claim,
     copy_event_watcher_record,
+    dump_event_watcher_queries,
+    forget_event_watcher_query,
+    load_event_watcher_queries,
+    refuse_to_forget_a_delivery,
     renew_event_watcher_transition,
     replay_event_watcher_settlement,
     settle_event_watcher_transition,
+    settle_pending_event_transition,
+    with_event_watcher_query,
 )
 from cayu.observability.watchers import _clean_error as clean_watcher_error
 from cayu.observability.watchers import _validate_max_attempts as validate_watcher_max_attempts
+from cayu.sessions.event_queries import EventQuery
 from cayu.sessions.records import EventRecord
 from cayu.storage import _postgres_base as postgres_base
 from cayu.storage import _postgres_support as pg_support
+from cayu.storage._event_watcher_schema import EVENT_WATCHER_QUERY_REVISION
 from cayu.storage._phase_timing import PostgresTimingScope
 
 
@@ -49,7 +61,8 @@ class PostgresEventWatcherStore(postgres_base._PostgresStoreBase, EventWatcherSt
                     lease_expires_at,
                     last_error,
                     dead_lettered_count,
-                    updated_at
+                    updated_at,
+                    queries_json
                 FROM cayu_event_watcher_state
                 WHERE watcher_name = %s
                 """,
@@ -60,7 +73,121 @@ class PostgresEventWatcherStore(postgres_base._PostgresStoreBase, EventWatcherSt
                 return EventWatcherState(watcher_name=watcher_name)
             return _event_watcher_state_from_row(row)
 
-    _min_required_revision = 81
+    async def register_watcher(self, watcher_name: str, query: EventQuery) -> None:
+        watcher_name = require_clean_nonblank(watcher_name, "watcher_name")
+        await self._ensure_ready()
+        async with PostgresTimingScope(self._pool.connection()) as conn, conn.cursor() as cur:
+            now = await self._watcher_database_now(cur)
+            state = await self._load_watcher_state_for_update(cur, watcher_name, now=now)
+            queries = with_event_watcher_query(state.queries, query, now=now)
+            if queries is not None:
+                await cur.execute(
+                    "UPDATE cayu_event_watcher_state SET queries_json = %s WHERE watcher_name = %s",
+                    (dump_event_watcher_queries(queries), watcher_name),
+                )
+            await conn.commit()
+
+    async def list_watchers(self) -> list[EventWatcherState]:
+        await self._ensure_ready()
+        async with PostgresTimingScope(self._pool.connection()) as conn, conn.cursor() as cur:
+            await cur.execute(
+                """
+                SELECT
+                    watcher_name,
+                    cursor_sequence,
+                    pending_event_id,
+                    pending_event_sequence,
+                    pending_attempt,
+                    pending_claim_id,
+                    delivery_status,
+                    lease_expires_at,
+                    last_error,
+                    dead_lettered_count,
+                    updated_at,
+                    queries_json
+                FROM cayu_event_watcher_state
+                ORDER BY watcher_name COLLATE "C"
+                """
+            )
+            return [_event_watcher_state_from_row(row) for row in await cur.fetchall()]
+
+    async def forget_watcher(self, watcher_name: str) -> bool:
+        watcher_name = require_clean_nonblank(watcher_name, "watcher_name")
+        await self._ensure_ready()
+        async with PostgresTimingScope(self._pool.connection()) as conn, conn.cursor() as cur:
+            await cur.execute(
+                """
+                SELECT delivery_status, lease_expires_at
+                FROM cayu_event_watcher_state
+                WHERE watcher_name = %s
+                FOR UPDATE
+                """,
+                (watcher_name,),
+            )
+            row = await cur.fetchone()
+            if row is None:
+                return False
+            refuse_to_forget_a_delivery(
+                EventWatcherState(
+                    watcher_name=watcher_name,
+                    delivery_status=None if row[0] is None else EventWatcherDeliveryStatus(row[0]),
+                    lease_expires_at=pg_support.to_utc_optional(row[1]),
+                ),
+                now=await self._watcher_database_now(cur),
+            )
+            await cur.execute(
+                "DELETE FROM cayu_event_watcher_settlements WHERE watcher_name = %s",
+                (watcher_name,),
+            )
+            await cur.execute(
+                "DELETE FROM cayu_event_watcher_dead_letters WHERE watcher_name = %s",
+                (watcher_name,),
+            )
+            await cur.execute(
+                "DELETE FROM cayu_event_watcher_state WHERE watcher_name = %s", (watcher_name,)
+            )
+            await conn.commit()
+            return True
+
+    async def forget_watcher_query(
+        self, watcher_name: str, query_id: str, *, confirm: str | None = None
+    ) -> EventWatcherQuery | None:
+        watcher_name = require_clean_nonblank(watcher_name, "watcher_name")
+        await self._ensure_ready()
+        async with PostgresTimingScope(self._pool.connection()) as conn, conn.cursor() as cur:
+            await cur.execute(
+                """
+                SELECT delivery_status, lease_expires_at, queries_json
+                FROM cayu_event_watcher_state
+                WHERE watcher_name = %s
+                FOR UPDATE
+                """,
+                (watcher_name,),
+            )
+            row = await cur.fetchone()
+            if row is None:
+                return None
+            found = forget_event_watcher_query(
+                EventWatcherState(
+                    watcher_name=watcher_name,
+                    delivery_status=None if row[0] is None else EventWatcherDeliveryStatus(row[0]),
+                    lease_expires_at=pg_support.to_utc_optional(row[1]),
+                    queries=load_event_watcher_queries(row[2]),
+                ),
+                query_id,
+                confirm=confirm,
+                now=await self._watcher_database_now(cur),
+            )
+            if found is None:
+                return None
+            await cur.execute(
+                "UPDATE cayu_event_watcher_state SET queries_json = %s WHERE watcher_name = %s",
+                (dump_event_watcher_queries(found[0]), watcher_name),
+            )
+            await conn.commit()
+            return found[1]
+
+    _min_required_revision = EVENT_WATCHER_QUERY_REVISION
 
     @staticmethod
     async def _watcher_database_now(cur: Any) -> datetime:
@@ -77,28 +204,84 @@ class PostgresEventWatcherStore(postgres_base._PostgresStoreBase, EventWatcherSt
         record: EventRecord,
         lease_seconds: float,
         max_attempts: int = 3,
+        read_after: int = 0,
+        releases: int | None = None,
     ) -> EventWatcherClaim | EventWatcherDelivery | None:
         watcher_name = require_clean_nonblank(watcher_name, "watcher_name")
         record = copy_event_watcher_record(record)
         max_attempts = validate_watcher_max_attempts(max_attempts)
-        await self._ensure_ready()
-        async with PostgresTimingScope(self._pool.connection()) as conn, conn.cursor() as cur:
-            state = await self._load_watcher_state_for_update(
-                cur, watcher_name, now=await self._watcher_database_now(cur)
-            )
-            now = max(await self._watcher_database_now(cur), state.updated_at)
-            transition = claim_event_watcher_transition(
+        transition = await self._transition(
+            watcher_name,
+            lambda state, now, settled: claim_event_watcher_transition(
                 state,
                 record,
                 now=now,
                 lease_seconds=lease_seconds,
                 max_attempts=max_attempts,
+                read_after=read_after,
+                releases=releases,
+                settled=settled,
+            ),
+            sequence=record.sequence,
+        )
+        return transition.outcome
+
+    async def settle_pending_event(
+        self,
+        watcher_name: str,
+        *,
+        event_id: str,
+        event_sequence: int,
+        reason: EventWatcherSettleReason,
+        untouched_seconds: float = 0,
+        move_cursor: bool = False,
+    ) -> EventWatcherDelivery | None:
+        watcher_name = require_clean_nonblank(watcher_name, "watcher_name")
+        transition = await self._transition(
+            watcher_name,
+            lambda state, now, _settled: settle_pending_event_transition(
+                state,
+                event_id=event_id,
+                event_sequence=event_sequence,
+                reason=reason,
+                untouched_seconds=untouched_seconds,
+                move_cursor=move_cursor,
+                now=now,
+            ),
+        )
+        assert not isinstance(transition.outcome, EventWatcherClaim)
+        return transition.outcome
+
+    async def _transition(
+        self,
+        watcher_name: str,
+        step: Callable[[EventWatcherState, datetime, bool], EventWatcherTransition],
+        *,
+        sequence: int | None = None,
+    ) -> EventWatcherTransition:
+        """Apply ``step``. It is told whether the event ``sequence`` has a dead letter, which
+        is looked up only when the watcher ever had one."""
+
+        await self._ensure_ready()
+        async with PostgresTimingScope(self._pool.connection()) as conn, conn.cursor() as cur:
+            state = await self._load_watcher_state_for_update(
+                cur, watcher_name, now=await self._watcher_database_now(cur)
             )
+            settled = False
+            if sequence is not None and state.dead_lettered_count > 0:
+                await cur.execute(
+                    "SELECT 1 FROM cayu_event_watcher_dead_letters "
+                    "WHERE watcher_name = %s AND event_sequence = %s",
+                    (watcher_name, sequence),
+                )
+                settled = await cur.fetchone() is not None
+            now = max(await self._watcher_database_now(cur), state.updated_at)
+            transition = step(state, now, settled)
             await self._upsert_watcher_state(cur, transition.state)
             if transition.dead_letter is not None:
                 await self._insert_dead_letter(cur, transition.dead_letter)
             await conn.commit()
-            return transition.outcome
+            return transition
 
     async def renew_claim(
         self, claim: EventWatcherClaim, *, lease_seconds: float
@@ -332,7 +515,8 @@ class PostgresEventWatcherStore(postgres_base._PostgresStoreBase, EventWatcherSt
                 lease_expires_at,
                 last_error,
                 dead_lettered_count,
-                updated_at
+                updated_at,
+                queries_json
             FROM cayu_event_watcher_state
             WHERE watcher_name = %s
             FOR UPDATE
@@ -402,6 +586,7 @@ def _event_watcher_state_from_row(row: tuple[Any, ...]) -> EventWatcherState:
         last_error=row[8],
         dead_lettered_count=row[9],
         updated_at=pg_support.to_utc(row[10]),
+        queries=load_event_watcher_queries(row[11]),
     )
 
 

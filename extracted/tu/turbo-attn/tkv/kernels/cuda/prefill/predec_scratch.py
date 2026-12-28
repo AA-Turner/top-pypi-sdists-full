@@ -3,22 +3,26 @@
 
 from __future__ import annotations
 
+import ctypes
 import logging
 from typing import NamedTuple
 
 import torch
+
+from tkv.kernels.cuda.prefill import choice
+from tkv.kernels.cuda.prefill.split_scratch import device_key
 
 logger = logging.getLogger(__name__)
 
 
 def predec_tile_keys(keys: int) -> int:
     "Return the tile-rounded number of keys needed for scratch."
-    return -(-max(1, int(keys)) // WALK_TILE_KEYS) * WALK_TILE_KEYS
+    return choice.library().tile_keys(int(keys))
 
 
 def predec_bytes_per_key(num_kv_heads: int, head_dim: int) -> int:
     """Scratch bytes one key costs: an s8 K row, an s8 V row and two fp32 norms per KV head."""
-    return int(num_kv_heads) * (2 * int(head_dim) + 8)
+    return choice.library().key_bytes(int(num_kv_heads), int(head_dim))
 
 
 class _Arena:
@@ -32,7 +36,7 @@ class _Arena:
         self.window_keys = int(window_keys)
 
 
-#: Per device (``str(device)``).
+#: Per device (:func:`~tkv.kernels.cuda.prefill.split_scratch.device_key`).
 _ARENAS: dict[str, _Arena] = {}
 #: Refusals already logged, so a long request stream says it once per reason.
 _WARNED: set[tuple[str, str]] = set()
@@ -47,7 +51,7 @@ def _warn_once(device: str, reason: str, msg: str, *args, level: int = logging.W
 def reserve_predec_scratch(nbytes: int, device, *, window_keys: int = 0) -> None:
     "Reserve at least ``nbytes`` of scratch on ``device``."
     device = torch.device(device)
-    key = str(device)
+    key = device_key(device)
     arena = _ARENAS.get(key)
     if arena is not None and arena.buf.numel() >= nbytes:
         arena.boot_reserved = True
@@ -61,7 +65,7 @@ def reserve_predec_scratch(nbytes: int, device, *, window_keys: int = 0) -> None
 def get_predec_scratch(nbytes: int, device) -> torch.Tensor | None:
     "Return an arena view, or ``None`` to use the in-loop build."
     device = torch.device(device)
-    key = str(device)
+    key = device_key(device)
     arena = _ARENAS.get(key)
     if arena is not None and arena.buf.numel() >= nbytes:
         return arena.buf[: int(nbytes)]
@@ -95,14 +99,26 @@ def get_predec_scratch(nbytes: int, device) -> torch.Tensor | None:
 
 def predec_scratch_holds(nbytes: int, device) -> bool:
     "Return whether the arena can hold the requested scratch."
-    arena = _ARENAS.get(str(torch.device(device)))
+    arena = _ARENAS.get(device_key(device))
     return arena is None or not arena.boot_reserved or arena.buf.numel() >= int(nbytes)
+
+
+def predec_scratch_reserved(device) -> int | None:
+    """Bytes a boot reserved on ``device``, which is all a launch may take; None before one did."""
+    arena = _ARENAS.get(device_key(device))
+    return int(arena.buf.numel()) if arena is not None and arena.boot_reserved else None
 
 
 def predec_scratch_capacity(device) -> int:
     """Bytes the arena on ``device`` holds (0 = none)."""
-    arena = _ARENAS.get(str(torch.device(device)))
+    arena = _ARENAS.get(device_key(device))
     return int(arena.buf.numel()) if arena is not None else 0
+
+
+def reserved_window_keys(device) -> int:
+    """The walk window a boot widened its reservation on ``device`` to (0 = not widened)."""
+    arena = _ARENAS.get(device_key(device))
+    return arena.window_keys if arena is not None and arena.boot_reserved else 0
 
 
 def release_predec_scratch() -> None:
@@ -214,8 +230,12 @@ def walk_pieces(total_keys: int, window: int) -> list[tuple[int, int]]:
     w = int(window)
     if w <= 0 or w % WALK_TILE_KEYS:
         raise ValueError(f"a walk window is a positive multiple of {WALK_TILE_KEYS}, got {window}")
-    n = max(1, -(-int(total_keys) // w))
-    return [(i * w, (i + 1) * w if i + 1 < n else 0) for i in range(n)]
+    lib, piece = choice.library(), (ctypes.c_int64 * 2)()
+    n, out = lib.pieces(int(total_keys), w), []
+    for i in range(n):
+        lib.piece(i, n, w, piece)
+        out.append((piece[0], piece[1]))
+    return out
 
 
 class PredecPlan(NamedTuple):
@@ -238,59 +258,38 @@ def acquire_predec_scratch(
     extra_bytes: int = 0,
 ) -> PredecPlan:
     "Choose a scratch arena plan for a pre-decoded launch."
-    batch = max(1, int(batch))
-    per = int(bytes_per_key)
-    keys = max(1, int(keys))
-    extra = (max(0, int(extra_bytes)) + 15) & ~15
-    # A sequence's whole walk takes whole tiles (the NI8_VT V slabs).
-    tile_keys = predec_tile_keys(keys)
-    full = batch * tile_keys * per + extra
-    w = predec_window_keys() if window is None else int(window)
-    if not pieceable:
-        w = 0
-    key = str(torch.device(device))
+    batch, per = max(1, int(batch)), int(bytes_per_key)
+    key = device_key(device)
     arena = _ARENAS.get(key)
-    if arena is None or not arena.boot_reserved:
-        # Nothing to protect: the arena grows to hold the batch at once.
-        slab = tile_keys if w <= 0 or keys <= w else w
-        return PredecPlan(
-            0 if slab == tile_keys else w,
-            get_predec_scratch(batch * slab * per + extra, device),
-            batch,
+    # An arena no boot reserved has nothing to protect: it grows to hold the batch at once.
+    reserved = arena is not None and arena.boot_reserved
+    ask = choice.WalkAsk(
+        keys=int(keys), batch=batch, key_bytes=per,
+        window=predec_window_keys() if window is None else int(window),
+        pieceable=int(pieceable), groupable=int(groupable), extra_bytes=int(extra_bytes),
+        capacity=arena.buf.numel() if reserved else -1,
+        # Widened at boot (predec_window_for_spare): piece at its width.
+        widened_window=arena.window_keys
+        if reserved and window is None and predec_window_is_auto()
+        else 0,
+    )  # fmt: skip
+    plan = choice.WalkPlan()
+    choice.library().walk(ask, plan)
+    if not reserved:
+        return PredecPlan(plan.window, get_predec_scratch(plan.bytes, device), batch)
+    if plan.bytes:
+        return PredecPlan(plan.window, arena.buf[: plan.bytes], plan.group)
+    if pieceable and ask.window > 0 and ask.capacity < WALK_TILE_KEYS * per:
+        _warn_once(
+            key,
+            "window",
+            "TKV int8 prefill: the boot pre-decode reservation on %s (%d bytes) holds "
+            "no whole %d-key tile; prefill takes the in-loop decode build (same output, slower).",
+            key,
+            ask.capacity,
+            WALK_TILE_KEYS,
+            level=logging.INFO,
         )
-    cap = arena.buf.numel()
-    if w <= 0:
-        # Unpieced: each sequence's whole walk, or none.
-        slab = tile_keys if cap >= tile_keys * per else 0
-    else:
-        held = cap // per // WALK_TILE_KEYS * WALK_TILE_KEYS
-        if window is None and arena.window_keys > w and predec_window_is_auto():
-            # Widened at boot (predec_window_for_spare): piece at its width.
-            w = arena.window_keys
-        if held <= 0:
-            _warn_once(
-                key,
-                "window",
-                "TKV int8 prefill: the boot pre-decode reservation on %s (%d bytes) holds "
-                "no whole %d-key tile; prefill takes the in-loop decode build (same output, slower).",
-                key,
-                cap,
-                WALK_TILE_KEYS,
-                level=logging.INFO,
-            )
-            return PredecPlan(0, None, batch)
-        w = min(w, held)
-        slab = tile_keys if keys <= w else w
-    if slab and groupable:
-        group = min(batch, cap // (slab * per))
-    else:
-        group = batch if slab and cap >= batch * slab * per else 0
-    if group <= 0:
-        # A sequence's unpieced walk is wider than the reservation.
-        return PredecPlan(0, get_predec_scratch(full, device), batch)
-    end = group * slab * per
-    return PredecPlan(
-        0 if slab == tile_keys else w,
-        arena.buf[: end + (extra if end + extra <= cap else 0)],
-        group,
-    )
+        return PredecPlan(0, None, batch)
+    # A sequence's unpieced walk is wider than the reservation.
+    return PredecPlan(0, get_predec_scratch(plan.wanted, device), batch)

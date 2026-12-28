@@ -7,13 +7,13 @@ from ... import errors
 from ...client import AuthenticatedClient, Client
 from ...models.error import Error
 from ...models.signup_link_state import SignupLinkState
-from ...models.signup_token_request import SignupTokenRequest
+from ...models.signup_verify_request import SignupVerifyRequest
 from ...types import Response
 
 
 def _get_kwargs(
     *,
-    body: SignupTokenRequest,
+    body: SignupVerifyRequest,
 ) -> dict[str, Any]:
     headers: dict[str, Any] = {}
 
@@ -73,16 +73,18 @@ def _build_response(
 def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
-    body: SignupTokenRequest,
+    body: SignupVerifyRequest,
 ) -> Response[Error | SignupLinkState]:
     """Read what state a sign-up link is in.
 
      Unauthenticated (no permission: the token is the credential), throttled per trusted client
     (`signup_token`, 60/hour). `POST`, not `GET ?token=`, so the token stays out of access logs and
-    referrers. Reading never consumes the link.
+    referrers. Reading never consumes the link. `after` says that the page's own password step failed;
+    on a used link the engine then logs one line without the address or the token. The answer is the
+    same with and without it.
 
     Args:
-        body (SignupTokenRequest):
+        body (SignupVerifyRequest):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -106,16 +108,18 @@ def sync_detailed(
 def sync(
     *,
     client: AuthenticatedClient | Client,
-    body: SignupTokenRequest,
+    body: SignupVerifyRequest,
 ) -> Error | SignupLinkState | None:
     """Read what state a sign-up link is in.
 
      Unauthenticated (no permission: the token is the credential), throttled per trusted client
     (`signup_token`, 60/hour). `POST`, not `GET ?token=`, so the token stays out of access logs and
-    referrers. Reading never consumes the link.
+    referrers. Reading never consumes the link. `after` says that the page's own password step failed;
+    on a used link the engine then logs one line without the address or the token. The answer is the
+    same with and without it.
 
     Args:
-        body (SignupTokenRequest):
+        body (SignupVerifyRequest):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -134,16 +138,18 @@ def sync(
 async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
-    body: SignupTokenRequest,
+    body: SignupVerifyRequest,
 ) -> Response[Error | SignupLinkState]:
     """Read what state a sign-up link is in.
 
      Unauthenticated (no permission: the token is the credential), throttled per trusted client
     (`signup_token`, 60/hour). `POST`, not `GET ?token=`, so the token stays out of access logs and
-    referrers. Reading never consumes the link.
+    referrers. Reading never consumes the link. `after` says that the page's own password step failed;
+    on a used link the engine then logs one line without the address or the token. The answer is the
+    same with and without it.
 
     Args:
-        body (SignupTokenRequest):
+        body (SignupVerifyRequest):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -165,16 +171,18 @@ async def asyncio_detailed(
 async def asyncio(
     *,
     client: AuthenticatedClient | Client,
-    body: SignupTokenRequest,
+    body: SignupVerifyRequest,
 ) -> Error | SignupLinkState | None:
     """Read what state a sign-up link is in.
 
      Unauthenticated (no permission: the token is the credential), throttled per trusted client
     (`signup_token`, 60/hour). `POST`, not `GET ?token=`, so the token stays out of access logs and
-    referrers. Reading never consumes the link.
+    referrers. Reading never consumes the link. `after` says that the page's own password step failed;
+    on a used link the engine then logs one line without the address or the token. The answer is the
+    same with and without it.
 
     Args:
-        body (SignupTokenRequest):
+        body (SignupVerifyRequest):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

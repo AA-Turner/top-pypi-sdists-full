@@ -6,7 +6,6 @@ import tables as tb
 
 
 class PyTablesDB(DB):
-
     def __init__(
         self,
         nrows,
@@ -41,8 +40,7 @@ class PyTablesDB(DB):
     def open_db(self, remove=0):
         if remove and Path(self.filename).is_file():
             Path(self.filename).unlink()
-        con = tb.open_file(self.filename, "a")
-        return con
+        return tb.open_file(self.filename, "a")
 
     def close_db(self, con):
         # Remove first the table_cache attribute if it exists
@@ -66,18 +64,17 @@ class PyTablesDB(DB):
         )
 
     def fill_table(self, con):
-        "Fills the table"
+        """Fill the table."""
         table = con.root.table
-        j = 0
-        for i in range(0, self.nrows, self.step):
+
+        for j, i in enumerate(range(0, self.nrows, self.step)):
             stop = (j + 1) * self.step
-            if stop > self.nrows:
-                stop = self.nrows
+            stop = min(stop, self.nrows)
             arr_i4, arr_f8 = self.fill_arrays(i, stop)
-            #             recarr = records.fromarrays([arr_i4, arr_i4, arr_f8, arr_f8])
-            #             table.append(recarr)
+            # recarr = records.fromarrays([arr_i4, arr_i4, arr_f8, arr_f8])
+            # table.append(recarr)
             table.append([arr_i4, arr_i4, arr_f8, arr_f8])
-            j += 1
+
         table.flush()
 
     def index_col(self, con, column, kind, optlevel, verbose):
@@ -166,7 +163,6 @@ class PyTablesDB(DB):
         # condvars = {"col": colobj}
         # c = self.condvars
         # print "condvars-->", c['inf'], c['sup'], c['inf2'], c['sup2']
-        ncoords = 0
         if colobj.is_indexed:
             results = [
                 r[column] for r in table.where(condition, self.condvars)
@@ -204,11 +200,10 @@ class PyTablesDB(DB):
                 )
             ]
 
-        ncoords = len(results)
+        return len(results)
 
         # return coords
         # print "results-->", results
         # return results
-        return ncoords
         # self.tprof.append( self.colobj.index.tprof )
         # return ncoords, self.tprof

@@ -6,6 +6,10 @@ from pydantic import Field, JsonValue, model_validator
 
 from ....agent_messages import AgentInput
 from ....app_server.session import SessionEvent, SessionTokenUsage, ToolKind
+
+# From the eager re-export: the package's own is lazy and types as Any, which a field cannot
+# validate with.
+from ....app_server.session.models.content import ContentBlock as SessionContentBlock
 from ....core import protocol as core_protocol
 from ...model import RuntimeModel
 from ..commands import ContextMessage
@@ -17,6 +21,11 @@ class SessionEventBatch(RuntimeModel):
     batch_id: str
     emitted_at: int
     events: Annotated[list[SessionEvent], Field(min_length=1)]
+    # The id of the command each user message in `events` came with, by entry id, for a
+    # transport that ties the message to its command. Omitted when empty.
+    message_commands: dict[str, str] = Field(
+        default_factory=dict, exclude_if=lambda commands: not commands
+    )
 
 
 class OpenAssistantEntry(RuntimeModel):
@@ -178,10 +187,37 @@ type OpenHistoryEntry = (
 )
 
 
+class HeldInputEntry(RuntimeModel):
+    """A user message entry the Turn's pre_agent_turn Hook holds, published open: what its
+    completion needs beyond the message's text, which Core's `turn_input_settled` carries."""
+
+    id: str
+    index: int
+    turn_id: str
+    created_at: int
+    # A steer the Turn took while the Hook decides, not the Turn's own message. Omitted when
+    # false.
+    steer: bool = Field(default=False, exclude_if=lambda steer: not steer)
+    # What the entry shows when not the text Core settles, and its annotations. Omitted when
+    # unset.
+    content: list[SessionContentBlock] | None = Field(
+        default=None, exclude_if=lambda content: content is None
+    )
+    annotations: dict[str, JsonValue] = Field(
+        default_factory=dict, exclude_if=lambda annotations: not annotations
+    )
+
+
 class ProducerTurnState(RuntimeModel):
     turn_id: str
     started_at: int
     history_entry_ids: list[str] = Field(default_factory=list)
+    # The user messages, the Turn's own and its steering, that its pre_agent_turn Hook holds,
+    # as published open. They complete when Core says the Hook passed the input on, or as
+    # discarded when the Turn ends first. Omitted when empty.
+    held_input_entries: list[HeldInputEntry] = Field(
+        default_factory=list, exclude_if=lambda entries: not entries
+    )
     # The Turn's usage last published. Omitted until Core reports usage for this Turn.
     usage: SessionTokenUsage | None = Field(default=None, exclude_if=lambda usage: usage is None)
 
@@ -192,6 +228,15 @@ class PublicUserMessage(RuntimeModel):
     turn_id: str
     entry_id: str | None = None
     content: Annotated[list[core_protocol.ContentBlock], Field(min_length=1)]
+    # The id the caller gave the command, its idempotency key. Omitted when unset.
+    command_id: str | None = Field(default=None, exclude_if=lambda command_id: command_id is None)
+    # What the message's entry shows, when not `content`, and its annotations. Omitted when unset.
+    entry_content: list[SessionContentBlock] | None = Field(
+        default=None, exclude_if=lambda content: content is None
+    )
+    entry_annotations: dict[str, JsonValue] = Field(
+        default_factory=dict, exclude_if=lambda annotations: not annotations
+    )
     capability_context: dict[str, ContextMessage] = Field(
         default_factory=dict, exclude_if=lambda context: not context
     )
@@ -203,7 +248,7 @@ class PublicUserMessage(RuntimeModel):
 
 
 class PublicAgentMessage(RuntimeModel):
-    """Typed agent input retained through pre-agent Hooks until Turn admission."""
+    """Typed agent input retained until its Turn is published."""
 
     turn_id: str | None
     message: AgentInput
@@ -214,8 +259,8 @@ class PublicAgentMessage(RuntimeModel):
 
 
 class PublicContextInput(RuntimeModel):
-    """Context sent alone that starts a Turn, retained through pre-agent Hooks until the Turn
-    starts, whose history it begins."""
+    """Context sent alone that starts a Turn, retained until the Turn starts, whose history it
+    begins."""
 
     turn_id: str
     # Not `context_messages`: `PublicUserMessage` has that field, so a required field of its
@@ -234,7 +279,7 @@ class PublicContextInput(RuntimeModel):
 
 class PublicNotificationInput(RuntimeModel):
     """A notification, such as a background process's end, that starts a Turn, retained
-    through pre-agent Hooks until the Turn starts, whose history it begins."""
+    until the Turn starts, whose history it begins."""
 
     turn_id: str
     notification: core_protocol.HarnessNotification
@@ -262,6 +307,11 @@ class EventProducerState(RuntimeModel):
     open_entries: dict[str, OpenHistoryEntry] = Field(default_factory=dict)
     completion_events: dict[str, CompletionEventState] = Field(default_factory=dict)
     active_turn: ProducerTurnState | None = None
+    # The command each user message came with, by entry id, from its entry's start until the
+    # batch that completes it. Omitted when empty.
+    message_commands: dict[str, str] = Field(
+        default_factory=dict, exclude_if=lambda commands: not commands
+    )
     # The usage and context size last published, so a change is published once. Each is
     # omitted until Core reports usage.
     usage: SessionTokenUsage | None = Field(default=None, exclude_if=lambda usage: usage is None)

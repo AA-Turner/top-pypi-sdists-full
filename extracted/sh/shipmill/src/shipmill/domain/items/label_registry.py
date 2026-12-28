@@ -26,7 +26,6 @@ from shipmill.domain.items.label import (
     NEEDS_DECISION,
     QUEUED,
     ROLE,
-    TEXT_WAIT,
     LabelName,
 )
 
@@ -315,16 +314,6 @@ REGISTRY = Registry(
             wanted=Wanted.ALWAYS,
         ),
         Label(
-            LabelName(TEXT_WAIT),
-            "An open issue whose record of a wait names an item no blocked-by relation records (spec 126, S-160-23).",
-            _writer([C], "shipmill link, unlink and wait"),
-            ("label_waits.py", "doctor.py", "item_list.py", "ops/link.py"),
-            public=True,
-            color=Color("c2e0c6"),
-            description=Description(f"A wait no blocked-by relation records ({WRITTEN})"),
-            wanted=Wanted.ALWAYS,
-        ),
-        Label(
             LabelName(HOLD),
             "While an issue carrying it is open, no lane releases except a hotfix started by hand.",
             _writer([P]),
@@ -406,7 +395,7 @@ REGISTRY = Registry(
         Label(
             LabelName(UPGRADE),
             "An issue shipmill opened proposing a config upgrade for the maintainer to decide.",
-            _writer([C], "the upgrade workflow", "upgrades.py through github.py"),
+            _writer([C], "the upgrade workflow", "upgrade_issue.py through github.py and upgrade_issues.py"),
             ("triage_state.py", "doctor.py"),
             public=True,
             color=Color("c5def5"),

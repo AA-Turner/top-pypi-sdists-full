@@ -26,23 +26,23 @@ def create_file(
 
     for k in range(ngroups):
         # Create the group
-        group = fileh.create_group("/", "group%04d" % k, "Group %d" % k)
+        group = fileh.create_group("/", f"group{k:04d}", f"Group {k}")
 
     fileh.close()
 
     # Now, create the tables
     rowswritten = 0
     for k in range(ngroups):
-        fileh = tb.open_file(filename, mode="a", root_uep="group%04d" % k)
+        fileh = tb.open_file(filename, mode="a", root_uep=f"group{k:04d}")
         # Get the group
         group = fileh.root
         for j in range(ntables):
             # Create a table
             table = fileh.create_table(
                 group,
-                "table%04d" % j,
+                f"table{j:04d}",
                 Test,
-                "Table%04d" % j,
+                f"Table{j:04d}",
                 complevel,
                 complib,
                 nrows,
@@ -72,13 +72,13 @@ def read_file(filename, ngroups, recsize, verbose):
 
     rowsread = 0
     for ngroup in range(ngroups):
-        fileh = tb.open_file(filename, mode="r", root_uep="group%04d" % ngroup)
+        fileh = tb.open_file(filename, mode="r", root_uep=f"group{ngroup:04d}")
         # Get the group
         group = fileh.root
-        ntable = 0
+
         if verbose:
             print("Group ==>", group)
-        for table in fileh.list_nodes(group, "Table"):
+        for ntable, table in enumerate(fileh.list_nodes(group, "Table")):
             rowsize = table.rowsize
             buffersize = table.rowsize * table.nrowsinbuf
             if verbose > 1:
@@ -88,9 +88,8 @@ def read_file(filename, ngroups, recsize, verbose):
                 print("Buffersize:", table.rowsize * table.nrowsinbuf)
                 print("MaxTuples:", table.nrowsinbuf)
 
-            nrow = 0
             time_1 = 0.0
-            for row in table:
+            for nrow, row in enumerate(table):
                 try:
                     # print "row['ngroup'], ngroup ==>", row["ngroup"], ngroup
                     assert row["ngroup"] == ngroup
@@ -102,16 +101,14 @@ def read_file(filename, ngroups, recsize, verbose):
                     assert 100 <= row["random"] <= 140
                 except Exception:
                     print(
-                        "Error in group: %d, table: %d, row: %d"
-                        % (ngroup, ntable, nrow)
+                        f"Error in group: {ngroup}, table: {ntable}, "
+                        f"row: {nrow}"
                     )
                     print("Record ==>", row)
                 time_1 = row["time"]
-                nrow += 1
 
             assert nrow == table.nrows
             rowsread += table.nrows
-            ntable += 1
 
         # Close the file (eventually destroy the extended type)
         fileh.close()
@@ -120,7 +117,7 @@ def read_file(filename, ngroups, recsize, verbose):
 
 
 def dump_garbage():
-    """show us waht the garbage is about."""
+    """Show us what the garbage is about."""
     # Force collection
     print("\nGARBAGE:")
     gc.collect()
@@ -217,7 +214,7 @@ if __name__ == "__main__":
         cpu1 = cpuclock()
         if psyco_imported and usepsyco:
             psyco.bind(create_file)
-        (rowsw, rowsz) = create_file(
+        rowsw, rowsz = create_file(
             file, ngroups, ntables, nrows, complevel, complib, recsize
         )
         t2 = clock()
@@ -237,7 +234,7 @@ if __name__ == "__main__":
         cpu1 = cpuclock()
         if psyco_imported and usepsyco:
             psyco.bind(read_file)
-        (rowsr, rowsz, bufsz) = read_file(file, ngroups, recsize, verbose)
+        rowsr, rowsz, bufsz = read_file(file, ngroups, recsize, verbose)
         t2 = clock()
         cpu2 = cpuclock()
         treadrows = t2 - t1

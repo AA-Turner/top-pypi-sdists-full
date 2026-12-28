@@ -47,7 +47,7 @@ from .kiosk_config import DesktopRuntime, Kiosk, MCPServer as MCPServer
 DEFAULT_VM_BASE_IMAGE = (
     "ubuntu:24.04@sha256:534baea6a22c03a63003dbc8dbe78fe34bc0d7e595d9a9dc9834884ff530eb55"
 )
-DEFAULT_VM_GPU_BASE_IMAGE = "public.ecr.aws/n4e0e1y0/beta9-microvm:ba9894fd3fd5-nvidia"
+DEFAULT_VM_GPU_BASE_IMAGE = "public.ecr.aws/n4e0e1y0/beta9-microvm:3a235566ba78-nvidia"
 
 # How long wait() asks one container for exec before it reads the VM again.
 CONTAINER_WAIT = 5.0
@@ -304,7 +304,12 @@ class VM:
 
         self._spec = {key: value for key, value in self._spec.items() if value is not None}
 
-    def _api(self, method, path="", *, timeout=240, **kwargs):
+    def _api(self, method, path="", *, timeout=None, **kwargs):
+        if timeout is None:
+            # A periodic snapshot can hold the VM lock for 3 minutes before
+            # a 12-minute pause or stop. Start may need to finish that stop.
+            lifecycle = method == "POST" and path.endswith(("/pause", "/stop", "/start"))
+            timeout = 16 * 60 if lifecycle else 240
         deadline = time.monotonic() + timeout
         transport_retries = 0
         body = kwargs.get("json") or {}

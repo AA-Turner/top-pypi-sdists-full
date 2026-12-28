@@ -8,10 +8,12 @@ import sys
 import types
 from unittest.mock import Mock
 
+import numpy as np
 import pytest
 import torch
 import torch.nn as nn
 
+from funasr.auto.auto_model import prepare_data_iterator
 from funasr.models.fun_asr_nano import model as funasr_model
 from funasr.register import tables
 
@@ -104,7 +106,31 @@ def test_audio_loading(model_class, monkeypatch, options, fail):
     else:
         output = model_class.data_load_speech(*args, meta_data={}, **options)
         assert output["speech"].shape == (1, 4, 80)
-    loader.assert_called_once_with("sample.wav", **{**options, "fs": 16000})
+    source_fs = options.get("fs", 16000)
+    loader.assert_called_once_with("sample.wav", **{"audio_fs": source_fs, **options, "fs": 16000})
+
+
+@pytest.mark.parametrize(
+    "options, samples", [({}, 800), ({"fs": 8000}, 1600), ({"fs": 48000, "audio_fs": 8000}, 1600)]
+)
+def test_audio_tensor_is_resampled_from_its_sample_rate(
+    model_class, monkeypatch, options, samples
+):
+    module = sys.modules[model_class.__module__]
+    extract = Mock(return_value=(torch.zeros(1, 4, 80), torch.tensor([4])))
+    monkeypatch.setattr(module, "extract_fbank", extract)
+    user = ("<|startofspeech|>!!<|endofspeech|>", torch.zeros(800))
+
+    model_class.data_load_speech(
+        types.SimpleNamespace(use_low_frame_rate=False),
+        {"system": [""], "user": [user], "assistant": [""]},
+        types.SimpleNamespace(encode=lambda text: [1]),
+        types.SimpleNamespace(fs=16000, frame_shift=10, lfr_n=1),
+        meta_data={},
+        **options,
+    )
+
+    assert extract.call_args.args[0].shape == (samples,)
 
 
 @pytest.fixture
@@ -179,3 +205,54 @@ def test_recipe_declares_the_torch_floor_its_options_need():
         assert declared, f"{recipe} sets sdpa_backends but requirements.txt pins no torch floor"
         floor = (int(declared.group(1)), int(declared.group(2)))
         assert floor >= (2, 3), f"{recipe} sets sdpa_backends; torch floor is {floor}, needs >= 2.3"
+
+
+@pytest.mark.parametrize(
+    "audio",
+    [
+        torch.full((800,), 0.5),
+        np.full(800, 0.5, dtype=np.float32),
+        np.full(800, 0.5),  # float64, as soundfile reads audio
+        np.full(800, 16384, dtype=np.int16),
+        np.full((2, 800), 0.5, dtype=np.float32),
+        np.full(800, 16384, dtype="<i2").tobytes(),
+    ],
+    ids=["tensor", "float32", "float64", "int16", "stereo", "pcm-bytes"],
+)
+def test_inference_reads_waveforms(model_class, monkeypatch, audio):
+    module = sys.modules[model_class.__module__]
+    extract = Mock(return_value=(torch.zeros(1, 4, 80), torch.tensor([4])))
+    monkeypatch.setattr(module, "extract_fbank", extract)
+    _, data_list = prepare_data_iterator(audio, input_format="pcm_s16le")
+
+    [messages] = [model_class.generate_chatml(None, "", data) for data in data_list]
+    model_class.data_load_speech(
+        types.SimpleNamespace(use_low_frame_rate=False),
+        model_class.data_template(None, messages),
+        types.SimpleNamespace(encode=lambda text: [1]),
+        types.SimpleNamespace(fs=16000, frame_shift=10, lfr_n=1),
+        meta_data={},
+    )
+
+    speech = extract.call_args.args[0]
+    assert speech.shape == (800,)
+    assert torch.all(speech == 0.5)
+
+
+@pytest.mark.parametrize("name", ["!sample.wav", "!"])
+def test_leading_bang_is_a_filename_without_attached_audio(model_class, monkeypatch, name):
+    module = sys.modules[model_class.__module__]
+    loader = Mock(return_value=torch.zeros(160))
+    monkeypatch.setattr(module, "load_audio_text_image_video", loader)
+    monkeypatch.setattr(
+        module, "extract_fbank", Mock(return_value=(torch.zeros(1, 4, 80), torch.tensor([4])))
+    )
+    messages = model_class.generate_chatml(None, "", name)
+    model_class.data_load_speech(
+        types.SimpleNamespace(use_low_frame_rate=False),
+        model_class.data_template(None, messages),
+        types.SimpleNamespace(encode=lambda text: [1]),
+        types.SimpleNamespace(fs=16000, frame_shift=10, lfr_n=1),
+        meta_data={},
+    )
+    assert loader.call_args.args[0] == name

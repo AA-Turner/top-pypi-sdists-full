@@ -24,7 +24,7 @@ use super::tree::TO_AN_ELEMENT;
 use super::*;
 use crate::check::ctx::{MAX_RECURSION_DEPTH, MAX_WALK_DEPTH};
 use crate::check::index::float_operand;
-use crate::check::index::{BoundOperand, Exact, ValidatorIndex};
+use crate::check::index::{BoundOperand, Exact, REFUSAL_TEXTS_HELD, RefusalTexts, ValidatorIndex};
 use crate::check::{WalkMode, WalkState, build_index};
 
 /// Decide membership of a Python value against a schema, through the real
@@ -361,12 +361,160 @@ fn a_union_names_its_branches_by_their_constants() {
             mode: WalkMode::Explain,
         };
         let mut labels = BranchLabels::new();
-        push_branch_label(&schema, ctx, py, &mut labels);
+        push_branch_label(&schema, &Naming::new(ctx, py), &mut labels);
         assert_eq!(
             labels.render(),
             "one of: the literal 'torch', the literal 'jax', int",
             "each branch names itself, and the nested union names its members"
         );
+    });
+}
+
+/// The text a union refuses by is kept where each part of it is one no caller's code answers:
+/// a kind, a pattern, a length, a builtin scalar of a word, and the name a function or a class
+/// `type` made stores. A `repr` of the caller's, a name a metaclass or a callable object
+/// answers, and an integer whose digits the interpreter's limit may refuse are read again.
+#[test]
+fn a_unions_text_is_kept_where_no_part_of_it_is_the_callers() {
+    Python::attach(|py| {
+        let names = PyDict::new(py);
+        py.run(
+            c"
+import enum
+class Plain: pass
+class Meta(type): pass
+class Made(metaclass=Meta): pass
+class Rule:
+    def __call__(self, value): return False
+class Spelled(enum.Enum):
+    ONE = 1
+class Sub(str): pass
+def rule(value): return False
+",
+            Some(&names),
+            None,
+        )
+        .expect("the module runs");
+        let literal = Schema::Literal(ConstIx::new(0));
+        let class = Schema::Instance(ClassIx::new(0));
+        let refined = |constraint| Schema::Refine {
+            base: Arc::new(Schema::Str),
+            constraints: vec![constraint].into(),
+        };
+        let bound = refined(Constraint::Ge(OperandIx::new(0)));
+        let asked = refined(Constraint::Predicate(PredIx::new(0)));
+        for (schema, object, kept) in [
+            (&literal, c"'x'", true),
+            (&literal, c"b'x'", true),
+            (&literal, c"True", true),
+            (&literal, c"None", true),
+            (&literal, c"1.5", true),
+            (&literal, c"2**63 - 1", true),
+            (&literal, c"2**63", false),
+            (&literal, c"Sub('x')", false),
+            (&literal, c"Spelled.ONE", false),
+            (&bound, c"'x'", true),
+            (&bound, c"Sub('x')", false),
+            (&class, c"Plain", true),
+            (&class, c"Made", false),
+            (&asked, c"rule", true),
+            (&asked, c"Rule()", false),
+        ] {
+            let object = py.eval(object, Some(&names), None).expect("an object");
+            let pool = [object.clone().unbind()];
+            for schema in [schema.clone(), schema.clone().complement()] {
+                let union = Schema::Union(vec![Schema::Int, schema].into());
+                let Schema::Union(members) = &union else {
+                    unreachable!("built as a union");
+                };
+                let index = build_index(py, &union, &[], &pool);
+                let state = WalkState::new();
+                let ctx = Ctx {
+                    pool: &pool,
+                    defs: &[],
+                    index: &index,
+                    state: &state,
+                    mode: WalkMode::Explain,
+                };
+                let node = members.as_ptr() as usize;
+                // Read while a signal unwinds the walk, no text is kept.
+                state.keep_fatal(pyo3::exceptions::PyKeyboardInterrupt::new_err(()));
+                union_text(members, ctx, py);
+                assert_eq!(index.texts.held(node, py), None, "{object:?}");
+                let state = WalkState::new();
+                let ctx = Ctx {
+                    state: &state,
+                    ..ctx
+                };
+                let text = union_text(members, ctx, py);
+                assert!(text.starts_with("one of: "), "{text}");
+                let held = index.texts.held(node, py);
+                assert_eq!(held, kept.then_some(text), "{object:?}");
+            }
+        }
+    });
+}
+
+/// A pattern's refusal is told by the text its first one wrote, under the address its program is
+/// held by, and one no table holds is written.
+#[test]
+fn a_patterns_refusal_reads_the_text_its_first_one_wrote() {
+    Python::attach(|py| {
+        let schema = refined_by(Schema::Str, vec![Constraint::Regex("a+".into())]);
+        let Schema::Refine { constraints, .. } = &schema else {
+            unreachable!("built as a refinement");
+        };
+        let Some(Constraint::Regex(pattern)) = constraints.first() else {
+            unreachable!("built with a pattern");
+        };
+        let node = pattern.as_ptr() as usize;
+        let index = build_index(py, &schema, &[], &[]);
+        assert!(index.regexes.contains_key(&node));
+        let state = WalkState::new();
+        let ctx = Ctx {
+            pool: &[],
+            defs: &[],
+            index: &index,
+            state: &state,
+            mode: WalkMode::Explain,
+        };
+        let refused = |index| {
+            let value = eval(py, "'b'");
+            let (mut path, mut out) = (Vec::new(), Vec::new());
+            let mut frame = Frame::new(&mut path, &mut out, Ctx { index, ..ctx });
+            assert!(!member(&schema, &Value::Py(&value), &mut frame));
+            out.pop().map(|v| v.expected)
+        };
+        let written = Some("a string matching 'a+'".to_owned());
+        assert_eq!(index.texts.held(node, py), None);
+        assert_eq!(refused(&index), written);
+        assert_eq!(index.texts.held(node, py), written);
+        let kept = build_index(py, &schema, &[], &[]);
+        kept.texts.keep(node, "the first text", py);
+        assert_eq!(refused(&kept).as_deref(), Some("the first text"));
+    });
+}
+
+/// A validator keeps the texts of its unions to [`REFUSAL_TEXTS_HELD`] bytes together, the last
+/// among them, and the first text written for a union. One past the bound is kept nowhere, so
+/// its union is named at each refusal, and a shorter one after it still is kept.
+#[test]
+fn a_validator_keeps_its_refusal_texts_within_a_bound() {
+    Python::attach(|py| {
+        let texts = RefusalTexts::default();
+        let half = "a".repeat(REFUSAL_TEXTS_HELD / 2);
+        assert_eq!(texts.held(1, py), None);
+        texts.keep(1, &half, py);
+        texts.keep(1, "another", py);
+        assert_eq!(texts.held(1, py).as_deref(), Some(&*half));
+        // Counted once, however often it was written.
+        texts.keep(1, &half, py);
+        texts.keep(2, &format!("{half}b"), py);
+        assert_eq!(texts.held(2, py), None, "a byte past the bound");
+        texts.keep(3, &half, py);
+        assert_eq!(texts.held(3, py).as_deref(), Some(&*half), "to the bound");
+        texts.keep(4, "c", py);
+        assert_eq!(texts.held(4, py), None);
     });
 }
 
@@ -887,7 +1035,7 @@ fn a_union_names_a_class_branch_by_its_class() {
             mode: WalkMode::Explain,
         };
         let mut labels = BranchLabels::new();
-        push_branch_label(&schema, ctx, py, &mut labels);
+        push_branch_label(&schema, &Naming::new(ctx, py), &mut labels);
         assert_eq!(
             labels.render(),
             "one of: Point, Other, Pair, Other and object, list and Other, tuple and Row, \
@@ -924,7 +1072,7 @@ fn a_complement_names_the_set_it_excludes() {
             mode: WalkMode::Explain,
         };
         let mut labels = BranchLabels::new();
-        push_branch_label(&schema, ctx, py, &mut labels);
+        push_branch_label(&schema, &Naming::new(ctx, py), &mut labels);
         assert_eq!(
             labels.render(),
             "one of: str and not the literal 'admin', not (int or str), \
@@ -2554,18 +2702,28 @@ fn walk_json(
     mode: WalkMode,
 ) -> (bool, Vec<Violation>) {
     let index = build_index(py, schema, &[], pool);
+    walk_over((schema, &index), &Value::Json(py, json), pool, mode)
+}
+
+/// Walk `value` in `mode` over an index built once for its schema.
+fn walk_over(
+    (schema, index): (&Schema, &ValidatorIndex),
+    value: &Value<'_, '_>,
+    pool: &[Py<PyAny>],
+    mode: WalkMode,
+) -> (bool, Vec<Violation>) {
     let state = WalkState::new();
     let ctx = Ctx {
         pool,
         defs: &[],
-        index: &index,
+        index,
         state: &state,
         mode,
     };
     let mut out = Vec::new();
     let ok = member(
         schema,
-        &Value::Json(py, json),
+        value,
         &mut Frame::new(&mut Vec::new(), &mut out, ctx),
     );
     (ok, out)
@@ -5961,7 +6119,7 @@ fn a_fatal_signal_from_a_branch_label_is_recorded() {
                 state: &state,
                 mode: WalkMode::Explain,
             };
-            push_branch_label(&schema, ctx, py, &mut BranchLabels::new());
+            push_branch_label(&schema, &Naming::new(ctx, py), &mut BranchLabels::new());
             assert!(state.take_fatal().is_some(), "{site} was not carried out");
         }
 
@@ -6359,7 +6517,7 @@ fn a_sequence_of_a_union_of_scalars_is_read_as_its_tests() {
 /// comparison does, alone and inside a union's table.
 #[test]
 fn the_constant_itself_is_its_literal() {
-    use super::scalar::is_the_constant;
+    use crate::check::index::is_the_constant;
     Python::attach(|py| {
         let module = PyModule::from_code(
             py,
@@ -11272,8 +11430,8 @@ fn a_branch_read_by_its_entries_ranks_by_how_far_it_got() {
 /// A union no branch admits summarizes the value once, in the error that
 /// stands for every branch: a branch refusing the value at the union's own
 /// location -- a scalar kind, a literal, a container kind, a class, a class
-/// met with its attributes -- is decided without a report of its own, so its
-/// mismatch never renders it.
+/// met with its attributes, a bound, a meet or a complement of bounds -- is
+/// decided without a report of its own, so its mismatch never renders it.
 #[test]
 fn a_refused_union_summarizes_the_value_once() {
     Python::attach(|py| {
@@ -11281,6 +11439,8 @@ fn a_refused_union_summarizes_the_value_once() {
             py,
             "class Seen:\n\
              \x20   reprs = 0\n\
+             \x20   def __len__(self):\n\
+             \x20       return 2\n\
              \x20   def __repr__(self):\n\
              \x20       Seen.reprs += 1\n\
              \x20       return 'Seen()'\n\
@@ -11291,6 +11451,7 @@ fn a_refused_union_summarizes_the_value_once() {
             "summarized_once",
         );
         let seen = module.getattr("Seen").expect("the class");
+        let longer = |n: usize| refined_by(Schema::ANYTHING, vec![Constraint::MinLen(n)]);
         let pool: Vec<Py<PyAny>> = vec![
             module.getattr("Other").expect("the class").unbind(),
             PyInt::new(py, 0i64).into_any().unbind(),
@@ -11310,6 +11471,11 @@ fn a_refused_union_summarizes_the_value_once() {
                         fields: vec![attribute("x", Schema::Int)].into(),
                     },
                 ]),
+                longer(3),
+                Schema::Intersection(
+                    vec![longer(1), Schema::Complement(Arc::new(longer(2)))].into(),
+                ),
+                Schema::Complement(Arc::new(longer(1))),
             ]
             .into(),
         );
@@ -11323,6 +11489,99 @@ fn a_refused_union_summarizes_the_value_once() {
                 ["union_error"]
             );
             assert_eq!(count_of(&module, "Seen", "reprs") - before, 1, "{mode:?}");
+        }
+    });
+}
+
+/// A branch decided without being explained answers as its walk does, and refuses where the
+/// union does, with a mismatch: a report reads such a failure only as the union's label.
+/// Read over the bounds, their meets and their complements, from starts near the depth
+/// bound, where the branch is left to its walk.
+#[test]
+fn a_branch_decided_quietly_fails_where_its_union_does() {
+    Python::attach(|py| {
+        let (values, mut pool) = meet_values(py, c"meet_values_quietly");
+        let at = OperandIx::new;
+        let mut bounds = Vec::new();
+        for base in [Schema::ANYTHING, Schema::Int, Schema::Float, Schema::Str] {
+            bounds.extend([
+                refined_by(base.clone(), vec![Constraint::Ge(at(1))]),
+                refined_by(base.clone(), vec![Constraint::MultipleOf(at(1))]),
+                refined_by(base.clone(), vec![Constraint::Regex("a+".into())]),
+                refined_by(base, vec![Constraint::MinLen(1), Constraint::MaxLen(2)]),
+            ]);
+        }
+        let complement = |test: &Schema| Schema::Complement(Arc::new(test.clone()));
+        let complements: Vec<Schema> = bounds.iter().map(complement).collect();
+        let not_a_literal = complement(&Schema::Literal(ConstIx::new(1)));
+        let mut tests = bounded_meets();
+        tests.extend([
+            Schema::Intersection(complements.clone().into()),
+            Schema::Intersection(vec![Schema::Int, not_a_literal.clone()].into()),
+            not_a_literal,
+        ]);
+        tests.extend(bounds.into_iter().chain(complements));
+        // A predicate may raise, which is reported: a refinement asking one is decided by
+        // its base alone, and a complement and a meet of one are walked. A refinement of a
+        // class asks the class again in its walk, so it is walked where the class admits.
+        let raises = helpers(
+            py,
+            "def raises(x):\n    raise KeyError(x)\n",
+            "raises_quietly",
+        );
+        pool.push(raises.getattr("raises").expect("the predicate").unbind());
+        pool.push(py.get_type::<PyAny>().into_any().unbind());
+        let object = Schema::Instance(ClassIx::new(pool.len() - 1));
+        let asked = refined_by(
+            Schema::Int,
+            vec![Constraint::Predicate(PredIx::new(pool.len() - 2))],
+        );
+        let walked = [
+            asked.clone(),
+            refined_by(object, vec![Constraint::MinLen(1)]),
+            Schema::Complement(Arc::new(asked.clone())),
+            Schema::Intersection(vec![Schema::Int, asked].into()),
+        ];
+        let settled = tests.len();
+        for (place, schema) in tests.iter().chain(&walked).enumerate() {
+            let index = build_index(py, schema, &[], &pool);
+            for value in &values {
+                for depth in [
+                    0,
+                    MAX_WALK_DEPTH - 3,
+                    MAX_WALK_DEPTH - 2,
+                    MAX_WALK_DEPTH - 1,
+                ] {
+                    let state = WalkState::new();
+                    state.depth.set(depth);
+                    let ctx = Ctx {
+                        pool: &pool,
+                        defs: &[],
+                        index: &index,
+                        state: &state,
+                        mode: WalkMode::Explain,
+                    };
+                    let quiet = decided_quietly(schema, &Value::Py(value), ctx);
+                    let (mut path, mut out) = (Vec::new(), Vec::new());
+                    let mut frame = Frame::new(&mut path, &mut out, ctx);
+                    let admits = member(schema, &Value::Py(value), &mut frame);
+                    let case = format!("{schema:?} of {value} from {depth}");
+                    // Each is told by the union, wherever its walk did not stop.
+                    assert!(fails_where_it_stands(schema, &mut 64), "{case}");
+                    let stopped = state.signals.stopped.get().is_some();
+                    let declined = out.iter().any(|v| walk_declined(v.code));
+                    assert!(out.iter().all(|v| v.path.is_empty()), "{case}");
+                    assert!(stopped || !declined, "{case}");
+                    if depth == 0 {
+                        let base_refuses = place == settled && !value.is_instance_of::<PyInt>();
+                        assert_eq!(quiet.is_some(), place < settled || base_refuses, "{case}");
+                    }
+                    let Some(quiet) = quiet else { continue };
+                    assert_eq!(quiet, admits, "{case}");
+                    let there = |v: &Violation| v.path.is_empty() && !walk_declined(v.code);
+                    assert!(out.iter().all(there) && out.is_empty() == admits, "{case}");
+                }
+            }
         }
     });
 }
@@ -11369,6 +11628,102 @@ fn a_union_explains_a_lone_walked_branch_once() {
             assert_eq!(calls(&module) - before, 1, "{mode:?}");
         }
     });
+}
+
+/// A branch the union's own error tells of is decided and not explained, so a predicate in it
+/// that refuses is called once, however the branch holds it and whether or not it is the only
+/// one. One that raises is called again for what it raised, which is reported. A dict's
+/// branches are explained, since its report reads the tags off them, and so is a list.
+#[test]
+fn a_branch_its_union_tells_of_is_asked_once() {
+    Python::attach(|py| {
+        let module = helpers(
+            py,
+            "calls = 0\n\
+             def refuse(x):\n\
+             \x20   global calls\n\
+             \x20   calls += 1\n\
+             \x20   return False\n\
+             def raises(x):\n\
+             \x20   global calls\n\
+             \x20   calls += 1\n\
+             \x20   raise KeyError(x)\n\
+             def admit(x):\n\
+             \x20   global calls\n\
+             \x20   calls += 1\n\
+             \x20   return True\n",
+            "told_by_the_union",
+        );
+        let pool: Vec<Py<PyAny>> = ["refuse", "raises", "admit"]
+            .map(|name| module.getattr(name).expect("a predicate").unbind())
+            .into();
+        let of = |base: Schema, at: usize| {
+            refined_by(base, vec![Constraint::Predicate(PredIx::new(at))])
+        };
+        let asks = |at| of(Schema::Str, at);
+        let any = |at| of(Schema::ANYTHING, at);
+        let letters = refined_by(Schema::Str, vec![Constraint::Regex("[a-z]+".into())]);
+        let digits = refined_by(Schema::Str, vec![Constraint::Regex("[0-9]+".into())]);
+        let union = |members: Vec<Schema>| Schema::Union(members.into());
+        let meet = |members: Vec<Schema>| Schema::Intersection(members.into());
+        let list = |element| Schema::list(SeqShape::homogeneous(element));
+        let (told, raised) = ("union_error", "predicate_error");
+        for (branches, value, asked, code) in [
+            (vec![asks(0)], c"'z'", 1, told),
+            (vec![asks(0), any(0)], c"'z'", 2, told),
+            (vec![asks(1)], c"'z'", 2, raised),
+            (vec![asks(0), any(1)], c"'z'", 3, raised),
+            (
+                vec![meet(vec![letters, union(vec![digits, asks(0)])])],
+                c"'z'",
+                1,
+                told,
+            ),
+            (vec![asks(2).complement()], c"'z'", 1, told),
+            (vec![asks(1).complement()], c"'z'", 2, raised),
+            (vec![any(0)], c"{}", 1, told),
+            (vec![any(0), any(0)], c"{}", 4, told),
+            (vec![list(asks(0))], c"['z']", 1, "predicate_failed"),
+        ] {
+            let mut members = vec![Schema::Int];
+            members.extend(branches);
+            let schema = union(members);
+            let value = py.eval(value, None, None).expect("the value");
+            for mode in [WalkMode::Explain, WalkMode::ExplainFailFast] {
+                let before = calls(&module);
+                let (admitted, report) = explain_in(py, &schema, &value, &pool, &[], mode);
+                assert!(!admitted, "{schema:?}");
+                assert_eq!(report.len(), 1, "{schema:?}");
+                assert_eq!(report.first().map(|v| v.code), Some(code), "{schema:?}");
+                assert_eq!(calls(&module) - before, asked, "{schema:?} in {mode:?}");
+            }
+        }
+    });
+}
+
+/// Whether a union tells of a branch is read of sixty-four parts of it at most, and of no
+/// part a value holds: an element, a field, an attribute or what a definition names.
+#[test]
+fn a_branch_told_by_its_union_is_read_to_a_bound() {
+    let told = |schema: &Schema| fails_where_it_stands(schema, &mut { CLOSEST_BRANCH_PROBE_LIMIT });
+    let of = |parts: usize| {
+        let at = |place| Schema::Literal(ConstIx::new(place));
+        Schema::Union((0..parts).map(at).collect::<Vec<_>>().into())
+    };
+    // The union is a part, and each of its members.
+    assert!(told(&of(CLOSEST_BRANCH_PROBE_LIMIT - 1)));
+    assert!(!told(&of(CLOSEST_BRANCH_PROBE_LIMIT)));
+    let list = Schema::list(SeqShape::homogeneous(Schema::Int));
+    let within = |schema: &Schema| Schema::Intersection(vec![Schema::Int, schema.clone()].into());
+    for part in [list, Schema::Ref(DefIx::new(0))] {
+        assert!(!told(&part) && !told(&within(&part)), "{part:?}");
+        assert!(!told(&refined_by(
+            part.clone(),
+            vec![Constraint::MinLen(1)]
+        )));
+        assert!(told(&Schema::Complement(Arc::new(part))));
+    }
+    assert!(told(&within(&Schema::Instance(ClassIx::new(0)))));
 }
 
 /// A value a union admits builds no report whatever its earlier branches are:
@@ -12654,8 +13009,10 @@ def moving_map():\n\
 /// The leaves a list is read through, over the operands of [`LEAF_VALUES`]:
 /// JSON Schema's `integer` and `number`, an `integer` from 0 to a million, the
 /// complement of `int | str`, `int` in `(-5, 5)` or `None`, `int` from 1 or
-/// `None`, which a `bool` meets on both sides, a float below 0 or above 1, and a
-/// float the bound `>= 0` refuses, `nan` among them.
+/// `None`, which a `bool` meets on both sides, a float below 0 or above 1, a
+/// float the bound `>= 0` refuses, `nan` among them, and three over the top's
+/// refinement by order bounds, which holds the numbers inside them whatever
+/// their type: met with `int`, met with `int | float`, and its complement.
 fn leaves() -> Vec<Schema> {
     let at = OperandIx::new;
     let refined = |base: Schema, constraints: Vec<Constraint>| Schema::Refine {
@@ -12746,14 +13103,30 @@ fn leaves() -> Vec<Schema> {
         ),
     ]
     .into_iter()
+    .chain(top_leaves())
     .chain(built_leaves())
     .collect()
 }
 
-/// The leaves [`leaves`] holds beside the ones a translation writes: a float in
-/// an interval, which order bounds alone make two comparisons, and the top and
-/// the bottom as parts of a leaf, which construction folds away and a term
-/// built by hand keeps.
+/// The leaves [`leaves`] holds over the top's refinement by order bounds.
+fn top_leaves() -> [Schema; 3] {
+    let at = OperandIx::new;
+    let top = |constraints: Vec<Constraint>| Schema::Refine {
+        base: Arc::new(Schema::ANYTHING),
+        constraints: constraints.into(),
+    };
+    let range = || top(vec![Constraint::Ge(at(2)), Constraint::Le(at(3))]);
+    let numbers = Schema::Union(vec![Schema::Int, Schema::Float].into());
+    [
+        Schema::Intersection(vec![Schema::Int, range()].into()),
+        Schema::Intersection(vec![numbers, top(vec![Constraint::Gt(at(4))])].into()),
+        Schema::Complement(Arc::new(range())),
+    ]
+}
+
+/// The leaves [`leaves`] holds beside the numbers of the JSON values: a float in an interval,
+/// which order bounds alone make two comparisons, and the top and the bottom as parts of a
+/// leaf, which construction folds away and a term built by hand keeps.
 fn built_leaves() -> [Schema; 3] {
     let not_bool = || Schema::Complement(Arc::new(Schema::Bool));
     [
@@ -12964,9 +13337,9 @@ fn a_list_of_leaves_is_read_where_its_levels_are_free() {
 }
 
 /// The leaves holding a reference to the JSON values ([`trees`]' first, at
-/// definition 0), over the operands of [`TREE_VALUES`], as a JSON Schema
-/// translation writes them: `if: integer, then: minimum 1`, `not: string`,
-/// `minimum: 1` with no `type`, and a union and a complement of the tree.
+/// definition 0), over the operands of [`TREE_VALUES`], as JSON Schema means
+/// them: `if: integer, then: minimum 1`, `not: string`, `minimum: 1` with no
+/// `type`, and a union and a complement of the tree.
 fn leaves_holding_a_tree() -> Vec<Schema> {
     let at = OperandIx::new;
     let tree = || Schema::Ref(DefIx::new(0));
@@ -13464,9 +13837,8 @@ fn a_mapping_of_leaves_is_read_where_its_levels_are_free() {
 /// reads each key's type test and walks each value, and answers as the
 /// scan does in both modes: a key that is no `str`, or a value the walk
 /// refuses, refuses the mapping. It declines a reference, which the tree's
-/// reader reads, a walk that explains, a mapping with no level free under it,
-/// where the scan refuses the key at the bound, and a mapping of another
-/// clause.
+/// reader reads, a mapping with no level free under it, where the scan refuses
+/// the key at the bound, and a mapping of another clause.
 #[test]
 fn a_mapping_of_str_keys_walks_each_value() {
     use super::record::str_keyed_dict_read;
@@ -13526,7 +13898,6 @@ fn a_mapping_of_str_keys_walks_each_value() {
         for (root, defs, depth, mode, want) in [
             (&lists, &[][..], 0, WalkMode::Fast, Some(true)),
             (&lists, &[], 0, WalkMode::Settle, Some(true)),
-            (&lists, &[], 0, WalkMode::Explain, None),
             (&lists, &[], MAX_WALK_DEPTH - 1, WalkMode::Fast, Some(false)),
             (&lists, &[], MAX_WALK_DEPTH, WalkMode::Fast, None),
             (&tree, &defs, 0, WalkMode::Fast, None),
@@ -13546,92 +13917,202 @@ fn a_mapping_of_str_keys_walks_each_value() {
                 mode,
             };
             let (mut path, mut out) = (Vec::new(), Vec::new());
-            let read =
-                str_keyed_dict_read(defaults, dict, &mut Frame::new(&mut path, &mut out, ctx));
+            let mut frame = Frame::new(&mut path, &mut out, ctx);
+            let read = str_keyed_dict_read(defaults, dict, &mut frame, None);
             assert_eq!(read, want, "{root:?} from {depth} in {mode:?}");
         }
     });
 }
 
-/// The text values the meet of `str` and its length refinements is read over:
-/// strings of every length around the bounds, two lone surrogates, a `str`
-/// subclass and values of other types.
-const TEXT_VALUES: &std::ffi::CStr = c"class S(str): pass\n\
-VALUES = ['', 'x', 'ab', 'abc', '\\ud800\\ud800', S('ab'), S(''), 1, None, b'ab', 2.5, ['ab']]\n";
+/// The values a meet of one scalar kind and its bounds is read over: strings of
+/// every length around the bounds, two lone surrogates, numbers around them, at
+/// the edges of a machine word and past it, `nan`, subclasses comparing by
+/// methods of their own, and values of other types.
+const MEET_VALUES: &std::ffi::CStr = c"class S(str): pass\n\
+class I(int):\n\
+\x20   def __ge__(self, other): return False\n\
+\x20   __gt__ = __le__ = __lt__ = __ge__\n\
+class F(float):\n\
+\x20   def __ge__(self, other): return False\n\
+\x20   __gt__ = __le__ = __lt__ = __ge__\n\
+class Below(int): pass\n\
+TOP = 2 ** 63 - 1\n\
+OPERANDS = [0, 4, Below(4)]\n\
+VALUES = ['', 'x', 'ab', 'abc', '\\ud800\\ud800', S('ab'), S(''), None, b'ab', ['ab'], 0, 1, 4, 5,\n\
+\x20         -1, True, False, TOP, TOP + 1, -TOP - 1, -TOP - 2, I(3), I(9), 0.0, -0.0, 0.5, 2.5, 4.0,\n\
+\x20         4.5, -0.5, float('inf'), float('nan'), F(2.5), F(9.5)]\n";
 
-/// A meet of `str` and its length refinements, as a translation writes
-/// `minLength` beside `maxLength`, over a list of strings.
-fn text_meet() -> Schema {
-    let lengths = |constraint: Constraint| Schema::Refine {
-        base: Arc::new(Schema::Str),
+/// The meets of one scalar kind and its bounds a list reads by one range, over the
+/// operands of [`MEET_VALUES`]: `str` and its length refinements, what JSON Schema means by
+/// `minLength` beside `maxLength`; and each kind met with refinements of the top, of the
+/// kind, and of both, each kind standing alone or by its refinements alone; and `str` met
+/// with one pattern, beside lengths and alone.
+fn bounded_meets() -> Vec<Schema> {
+    let at = OperandIx::new;
+    let refined = |base: Schema, constraint: Constraint| Schema::Refine {
+        base: Arc::new(base),
         constraints: vec![constraint].into(),
     };
-    Schema::Intersection(
+    let top = |constraint: Constraint| refined(Schema::ANYTHING, constraint);
+    let mut meets = vec![
         vec![
             Schema::Str,
-            lengths(Constraint::MaxLen(2)),
-            lengths(Constraint::MinLen(1)),
-        ]
-        .into(),
-    )
+            refined(Schema::Str, Constraint::MaxLen(2)),
+            refined(Schema::Str, Constraint::MinLen(1)),
+        ],
+        vec![Schema::Str, top(Constraint::MinLen(1))],
+        vec![
+            top(Constraint::MaxLen(2)),
+            refined(Schema::Str, Constraint::MinLen(1)),
+        ],
+    ];
+    for kind in [Schema::Int, Schema::Float] {
+        meets.extend([
+            vec![kind.clone(), top(Constraint::Ge(at(0)))],
+            vec![
+                kind.clone(),
+                top(Constraint::Gt(at(0))),
+                top(Constraint::Lt(at(1))),
+            ],
+            vec![
+                refined(kind.clone(), Constraint::Ge(at(0))),
+                refined(kind.clone(), Constraint::Le(at(1))),
+            ],
+            vec![
+                top(Constraint::Le(at(1))),
+                refined(kind, Constraint::Ge(at(0))),
+            ],
+        ]);
+    }
+    // A pattern beside lengths, and one alone, whose program the index holds.
+    let word = || Constraint::Regex("[a-cx]+|é".into());
+    meets.extend([
+        vec![Schema::Str, top(Constraint::MinLen(2)), top(word())],
+        vec![top(Constraint::MaxLen(2)), refined(Schema::Str, word())],
+        vec![Schema::Str, refined(Schema::Str, word())],
+    ]);
+    let meet = |members: Vec<Schema>| Schema::Intersection(members.into());
+    meets.into_iter().map(meet).collect()
 }
 
-/// A list of a meet of `str` and its length refinements read by each exact
-/// `str`'s length answers as the walk of a tuple of the same elements, which
-/// no reader takes: the verdict, the stop, the moves, the fatal signal and the
-/// report, for a list of each value and of all of them, from starts near the
-/// depth bound, in every mode. The list is read alone, where the index holds
-/// no reading, as a translation writes it, and beside a list of a leaf, where
-/// it holds one.
+/// The meets a list's reader leaves to the walk, or to a leaf's: a refinement of the top
+/// beside no kind, kinds of two types, a kind with no such range, a bound no machine word or
+/// float holds, and one of another sort.
+fn unread_meets() -> Vec<Schema> {
+    let at = OperandIx::new;
+    let refined = |base: Schema, constraint: Constraint| Schema::Refine {
+        base: Arc::new(base),
+        constraints: vec![constraint].into(),
+    };
+    let top = |constraint: Constraint| refined(Schema::ANYTHING, constraint);
+    let meet = |members: Vec<Schema>| Schema::Intersection(members.into());
+    vec![
+        meet(vec![top(Constraint::Ge(at(0))), top(Constraint::Le(at(1)))]),
+        meet(vec![
+            Schema::Str,
+            refined(Schema::Bytes, Constraint::MinLen(1)),
+        ]),
+        meet(vec![
+            Schema::Int,
+            refined(Schema::Float, Constraint::Ge(at(0))),
+        ]),
+        meet(vec![Schema::Bytes, top(Constraint::MinLen(1))]),
+        meet(vec![Schema::Int, top(Constraint::Ge(at(2)))]),
+        meet(vec![Schema::Float, top(Constraint::Ge(at(2)))]),
+        meet(vec![Schema::Int, top(Constraint::MultipleOf(at(1)))]),
+        meet(vec![
+            Schema::Int,
+            top(Constraint::Ge(at(0))),
+            Schema::Complement(Arc::new(Schema::Bool)),
+        ]),
+    ]
+}
+
+/// The values and the operands of [`MEET_VALUES`], in a module of this `name`.
+fn meet_values<'py>(
+    py: Python<'py>,
+    name: &std::ffi::CStr,
+) -> (Vec<Bound<'py, PyAny>>, Vec<Py<PyAny>>) {
+    let module =
+        PyModule::from_code(py, MEET_VALUES, c"meet_values.py", name).expect("the corpus compiles");
+    let listed = |name: &str| -> Vec<Bound<'py, PyAny>> {
+        let listed = module.getattr(name).expect("the corpus");
+        listed.extract().expect("a list")
+    };
+    let pool = listed("OPERANDS").into_iter().map(Bound::unbind).collect();
+    (listed("VALUES"), pool)
+}
+
+/// A list of a leaf, so a validator holding it beside another list has a reading.
+fn list_of_a_leaf() -> Schema {
+    let leaf = Schema::Complement(Arc::new(Schema::Bytes));
+    Schema::list(SeqShape::homogeneous(leaf))
+}
+
+/// A tuple of one `element` or more, each in the same set, which no reader takes: the first
+/// has a place of its own, so each is walked. The walk a reader's answers are held to.
+fn walked_one_by_one(element: &Schema) -> SeqShape {
+    SeqShape {
+        prefix: SeqShape::fixed([element.clone()]).prefix,
+        ..SeqShape::homogeneous(element.clone())
+    }
+}
+
+// THEORY: a-refinement-narrows-its-base
+/// A list of a meet of one scalar kind and its bounds, read by the one range they admit,
+/// answers as the walk of a tuple of the same elements ([`walked_one_by_one`]): the
+/// verdict, the stop, the moves, the fatal signal and the report, for a list of each value
+/// and of all of them, from starts near the depth bound, in every mode. The list is read
+/// alone, where the index may hold no reading, and beside a list of a leaf, where it holds
+/// one. The meets the reader declines answer as the walk does too.
 #[test]
-fn a_list_of_a_meet_of_lengths_is_read_as_the_walk_reads_it() {
+fn a_list_of_a_meet_of_bounds_is_read_as_the_walk_reads_it() {
     Python::attach(|py| {
-        let module = PyModule::from_code(py, TEXT_VALUES, c"text_values.py", c"text_values")
-            .expect("the corpus compiles");
-        let values: Vec<Bound<'_, PyAny>> = module
-            .getattr("VALUES")
-            .expect("the corpus")
-            .try_iter()
-            .expect("a list")
-            .map(|item| item.expect("an element"))
-            .collect();
-        let leaves = Schema::list(SeqShape::homogeneous(Schema::Complement(Arc::new(
-            Schema::Bytes,
-        ))));
+        let (values, pool) = meet_values(py, c"meet_values_walked");
         let empty = PyList::empty(py).into_any();
         let mut cases: Vec<Vec<&Bound<'_, PyAny>>> = values.iter().map(|v| vec![v]).collect();
         cases.push(values.iter().collect());
         let mut starts = vec![0];
         starts.extend((0..8).map(|below| MAX_WALK_DEPTH - below));
-        for beside in [false, true] {
-            let root = |inner: Schema| {
-                if beside {
-                    Schema::tuple(SeqShape::fixed([inner, leaves.clone()]))
-                } else {
-                    inner
-                }
-            };
-            let listed_root = root(Schema::list(SeqShape::homogeneous(text_meet())));
-            let tupled_root = root(Schema::tuple(SeqShape::homogeneous(text_meet())));
-            let read = build_index(py, &listed_root, &[], &[]);
-            let walked = build_index(py, &tupled_root, &[], &[]);
-            assert_eq!(read.has_readings(), beside);
-            for case in &cases {
-                let listed = PyList::new(py, case).expect("a list").into_any();
-                let tupled = PyTuple::new(py, case).expect("a tuple").into_any();
-                let (listed, tupled) = if beside {
-                    let pair = |inner| PyTuple::new(py, [inner, empty.clone()]).expect("a tuple");
-                    (pair(listed).into_any(), pair(tupled).into_any())
-                } else {
-                    (listed, tupled)
+        for meet in bounded_meets().into_iter().chain(unread_meets()) {
+            for beside in [false, true] {
+                let root = |inner: Schema| {
+                    if beside {
+                        Schema::tuple(SeqShape::fixed([inner, list_of_a_leaf()]))
+                    } else {
+                        inner
+                    }
                 };
-                for &depth in &starts {
-                    for mode in [WalkMode::Fast, WalkMode::Explain, WalkMode::Settle] {
-                        assert_eq!(
-                            walked_in(&read, (&listed_root, &[], &[]), &listed, (depth, 0), mode),
-                            walked_in(&walked, (&tupled_root, &[], &[]), &tupled, (depth, 0), mode),
-                            "{listed:?} from {depth} in {mode:?}"
-                        );
+                let listed_root = root(Schema::list(SeqShape::homogeneous(meet.clone())));
+                let tupled_root = root(Schema::tuple(walked_one_by_one(&meet)));
+                let read = build_index(py, &listed_root, &[], &pool);
+                let walked = build_index(py, &tupled_root, &[], &pool);
+                assert_eq!(walked.has_readings(), beside);
+                for case in &cases {
+                    let listed = PyList::new(py, case).expect("a list").into_any();
+                    let tupled = PyTuple::new(py, case).expect("a tuple").into_any();
+                    let (listed, tupled) = if beside {
+                        let pair =
+                            |inner| PyTuple::new(py, [inner, empty.clone()]).expect("a tuple");
+                        (pair(listed).into_any(), pair(tupled).into_any())
+                    } else {
+                        (listed, tupled)
+                    };
+                    for &depth in &starts {
+                        for mode in [WalkMode::Fast, WalkMode::Explain, WalkMode::Settle] {
+                            let start = (depth, 0);
+                            assert_eq!(
+                                walked_in(&read, (&listed_root, &[], &pool), &listed, start, mode),
+                                walked_in(
+                                    &walked,
+                                    (&tupled_root, &[], &pool),
+                                    &tupled,
+                                    start,
+                                    mode
+                                ),
+                                "{meet:?} at {listed:?} from {depth} in {mode:?}"
+                            );
+                        }
                     }
                 }
             }
@@ -13639,123 +14120,97 @@ fn a_list_of_a_meet_of_lengths_is_read_as_the_walk_reads_it() {
     });
 }
 
-/// The reader of a list of a meet of lengths reads where the three levels to
-/// its base's type test are free below the list's, with no prefix, in every
-/// mode, and declines elsewhere.
+/// What the list arm's reader answers for `list` of `element` in `mode`, from `depth`
+/// behind `prefix`, over `index`, with a fatal signal recorded before it or not.
+fn list_read(
+    (index, pool): (&ValidatorIndex, &[Py<PyAny>]),
+    (prefix, element): (&[Schema], &Schema),
+    list: &Bound<'_, PyList>,
+    (depth, mode, fatal): (usize, WalkMode, bool),
+) -> Option<bool> {
+    let state = WalkState::new();
+    state.depth.set(depth);
+    state.signals.fatal_seen.set(fatal);
+    let ctx = Ctx {
+        pool,
+        defs: &[],
+        index,
+        state: &state,
+        mode,
+    };
+    let (mut path, mut out) = (Vec::new(), Vec::new());
+    let mut frame = Frame::new(&mut path, &mut out, ctx);
+    super::sequence::element_list_matches(
+        list,
+        prefix,
+        element,
+        &Value::Py(list.as_any()),
+        &mut frame,
+    )
+}
+
+/// The reader of a list of a meet of bounds reads where the three levels to its kind's type
+/// test are free below the list's, with no prefix, in every mode, whether the index holds a
+/// reading or not, and declines elsewhere, and a meet with no one range of one kind it
+/// declines everywhere.
 #[test]
-fn a_list_of_a_meet_of_lengths_is_read_where_its_levels_are_free() {
-    use super::sequence::element_list_matches;
+fn a_list_of_a_meet_of_bounds_is_read_where_its_levels_are_free() {
     Python::attach(|py| {
-        let element = text_meet();
-        let root = Schema::tuple(SeqShape::fixed([
-            Schema::list(SeqShape::homogeneous(element.clone())),
-            Schema::list(SeqShape::homogeneous(Schema::Complement(Arc::new(
-                Schema::Bytes,
-            )))),
-        ]));
-        let index = build_index(py, &root, &[], &[]);
-        let value = evaluate(py, "['ab', 'x', 'abc']");
-        let list = value.cast::<PyList>().expect("a list");
-        let read_at = |depth: usize, mode: WalkMode, prefix: &[Schema]| {
-            let state = WalkState::new();
-            state.depth.set(depth);
-            let ctx = Ctx {
-                pool: &[],
-                defs: &[],
-                index: &index,
-                state: &state,
-                mode,
+        let (_, pool) = meet_values(py, c"meet_values_levels");
+        let list = PyList::empty(py);
+        let none = ValidatorIndex::default();
+        for element in bounded_meets() {
+            // The float operands and the programs are the index's.
+            let alone = Schema::list(SeqShape::homogeneous(element.clone()));
+            let alone = build_index(py, &alone, &[], &pool);
+            let read_at = |depth: usize, mode: WalkMode, prefix: &[Schema]| {
+                list_read(
+                    (&alone, &pool),
+                    (prefix, &element),
+                    &list,
+                    (depth, mode, false),
+                )
             };
-            let (mut path, mut out) = (Vec::new(), Vec::new());
-            let mut frame = Frame::new(&mut path, &mut out, ctx);
-            element_list_matches(list, prefix, &element, &Value::Py(&value), &mut frame)
-        };
-        assert_eq!(read_at(0, WalkMode::Fast, &[]), Some(false));
-        assert_eq!(read_at(0, WalkMode::Settle, &[]), Some(false));
-        assert_eq!(read_at(0, WalkMode::Explain, &[]), Some(false));
-        assert_eq!(read_at(0, WalkMode::Fast, &[Schema::Str]), None);
-        assert_eq!(read_at(0, WalkMode::Explain, &[Schema::Str]), None);
-        for mode in [WalkMode::Fast, WalkMode::Explain] {
-            assert_eq!(read_at(MAX_WALK_DEPTH - 3, mode, &[]), Some(false));
-            assert_eq!(read_at(MAX_WALK_DEPTH - 2, mode, &[]), None);
+            for mode in [WalkMode::Fast, WalkMode::Settle, WalkMode::Explain] {
+                assert_eq!(read_at(0, mode, &[]), Some(true), "{element:?}");
+                assert_eq!(read_at(0, mode, &[Schema::Str]), None, "{element:?}");
+                assert_eq!(read_at(MAX_WALK_DEPTH - 3, mode, &[]), Some(true));
+                assert_eq!(read_at(MAX_WALK_DEPTH - 2, mode, &[]), None, "{element:?}");
+            }
         }
-        // Alone, the list's index holds no reading, and the meet is read all the
-        // same.
-        let alone = build_index(
-            py,
-            &Schema::list(SeqShape::homogeneous(element.clone())),
-            &[],
-            &[],
-        );
-        assert!(!alone.has_readings());
-        let state = WalkState::new();
-        let ctx = Ctx {
-            pool: &[],
-            defs: &[],
-            index: &alone,
-            state: &state,
-            mode: WalkMode::Fast,
-        };
-        let (mut path, mut out) = (Vec::new(), Vec::new());
-        let mut frame = Frame::new(&mut path, &mut out, ctx);
-        let read = element_list_matches(list, &[], &element, &Value::Py(&value), &mut frame);
-        assert_eq!(read, Some(false));
-        // A length refinement of another base is no string's: the meet with
-        // a refinement of `bytes` holds no `str`, and is left to the walk.
-        let bytes = Schema::Intersection(
-            vec![
-                Schema::Str,
-                Schema::Refine {
-                    base: Arc::new(Schema::Bytes),
-                    constraints: vec![Constraint::MinLen(1)].into(),
-                },
-            ]
-            .into(),
-        );
-        let state = WalkState::new();
-        let ctx = Ctx {
-            pool: &[],
-            defs: &[],
-            index: &index,
-            state: &state,
-            mode: WalkMode::Fast,
-        };
-        let (mut path, mut out) = (Vec::new(), Vec::new());
-        let mut frame = Frame::new(&mut path, &mut out, ctx);
-        let read = element_list_matches(list, &[], &bytes, &Value::Py(&value), &mut frame);
-        assert_eq!(read, None);
+        for element in unread_meets() {
+            let read = list_read(
+                (&none, &pool),
+                (&[], &element),
+                &list,
+                (0, WalkMode::Fast, false),
+            );
+            assert_eq!(read, None, "{element:?}");
+        }
     });
 }
 
-/// An explaining walk reads a list of a meet of lengths by each exact `str`'s
-/// length, and reports what it reports of a tuple of the same values, which it
-/// walks element by element: each value of the text corpus alone and all of
-/// them in one list, alone and beside a list of a leaf, in the full report, the
-/// first failure and a count of two, with each failure's location, code,
+/// An explaining walk reads a list of a meet of bounds by its range, and reports what it
+/// reports of a tuple of the same values, which it walks element by element: each value of
+/// the corpus alone and all of them in one list, alone and beside a list of a leaf, in the
+/// full report, the first failure and a count of two, with each failure's location, code,
 /// expectation and summary.
 #[test]
-fn an_explained_list_of_a_meet_of_lengths_reports_as_the_walk_does() {
+fn an_explained_list_of_a_meet_of_bounds_reports_as_the_walk_does() {
     Python::attach(|py| {
-        let module = PyModule::from_code(py, TEXT_VALUES, c"text_values.py", c"text_values")
-            .expect("the corpus compiles");
-        let values: Vec<Bound<'_, PyAny>> = module
-            .getattr("VALUES")
-            .expect("the corpus")
-            .try_iter()
-            .expect("a list")
-            .map(|item| item.expect("an element"))
-            .collect();
-        let report = |schema: &Schema, value: &Bound<'_, PyAny>, reported: usize| {
-            let index = build_index(py, schema, &[], &[]);
+        let (values, pool) = meet_values(py, c"meet_values_explained");
+        let report = |(schema, index): (&Schema, &ValidatorIndex),
+                      value: &Bound<'_, PyAny>,
+                      reported: usize| {
             let mode = WalkMode::explaining(reported);
             let mut state = WalkState::new();
             if mode == WalkMode::ExplainLimited {
                 state.limit_to(NonZeroUsize::new(reported).expect("a limited walk counts two"));
             }
             let ctx = Ctx {
-                pool: &[],
+                pool: &pool,
                 defs: &[],
-                index: &index,
+                index,
                 state: &state,
                 mode,
             };
@@ -13771,81 +14226,92 @@ fn an_explained_list_of_a_meet_of_lengths_reports_as_the_walk_does() {
                 .collect();
             (ok, fields)
         };
-        let leaves = Schema::list(SeqShape::homogeneous(Schema::Complement(Arc::new(
-            Schema::Bytes,
-        ))));
         let empty = PyList::empty(py).into_any();
         let mut cases: Vec<Vec<&Bound<'_, PyAny>>> = values.iter().map(|v| vec![v]).collect();
         cases.push(values.iter().collect());
-        for beside in [false, true] {
-            let root = |inner: Schema| {
-                if beside {
-                    Schema::tuple(SeqShape::fixed([inner, leaves.clone()]))
-                } else {
-                    inner
-                }
-            };
-            let listed_root = root(Schema::list(SeqShape::homogeneous(text_meet())));
-            let tupled_root = root(Schema::tuple(SeqShape::homogeneous(text_meet())));
-            for case in &cases {
-                let listed = PyList::new(py, case).expect("a list").into_any();
-                let tupled = PyTuple::new(py, case).expect("a tuple").into_any();
-                let (listed, tupled) = if beside {
-                    let pair = |inner| PyTuple::new(py, [inner, empty.clone()]).expect("a tuple");
-                    (pair(listed).into_any(), pair(tupled).into_any())
-                } else {
-                    (listed, tupled)
+        for meet in bounded_meets() {
+            for beside in [false, true] {
+                let root = |inner: Schema| {
+                    if beside {
+                        Schema::tuple(SeqShape::fixed([inner, list_of_a_leaf()]))
+                    } else {
+                        inner
+                    }
                 };
-                for reported in [usize::MAX, 1, 2] {
-                    assert_eq!(
-                        report(&listed_root, &listed, reported),
-                        report(&tupled_root, &tupled, reported),
-                        "{listed:?}, reporting {reported}"
-                    );
+                let listed_root = root(Schema::list(SeqShape::homogeneous(meet.clone())));
+                let tupled_root = root(Schema::tuple(walked_one_by_one(&meet)));
+                let read = build_index(py, &listed_root, &[], &pool);
+                let walked = build_index(py, &tupled_root, &[], &pool);
+                for case in &cases {
+                    let listed = PyList::new(py, case).expect("a list").into_any();
+                    let tupled = PyTuple::new(py, case).expect("a tuple").into_any();
+                    let (listed, tupled) = if beside {
+                        let pair =
+                            |inner| PyTuple::new(py, [inner, empty.clone()]).expect("a tuple");
+                        (pair(listed).into_any(), pair(tupled).into_any())
+                    } else {
+                        (listed, tupled)
+                    };
+                    for reported in [usize::MAX, 1, 2] {
+                        assert_eq!(
+                            report((&listed_root, &read), &listed, reported),
+                            report((&tupled_root, &walked), &tupled, reported),
+                            "{meet:?} at {listed:?}, reporting {reported}"
+                        );
+                    }
                 }
             }
         }
     });
 }
 
-/// The explaining reader of a list of a meet of lengths answers by the range
-/// alone. Read with a fatal signal recorded, an element the range does not
-/// admit is walked and refused at its base, so the reader admits each string
-/// inside the range, its ends among them, and no value outside it: a difference
-/// the report cannot show, since the walk admits what the reader leaves it.
+/// The reader of a list of a meet of bounds answers by the range alone. Read with a fatal
+/// signal recorded, an element the range says nothing of is walked and refused at its base,
+/// so the reader admits each value of the kind inside the range, its ends among them, and no
+/// other: a difference the verdict cannot show, since the walk admits what the reader leaves
+/// it. An `int` past a machine word is left to it.
 #[test]
-fn an_explained_list_of_a_meet_of_lengths_is_read_by_its_range() {
-    use super::sequence::element_list_matches;
+fn a_list_of_a_meet_of_bounds_is_read_by_its_range() {
     Python::attach(|py| {
-        let module = PyModule::from_code(py, TEXT_VALUES, c"text_values.py", c"text_values")
-            .expect("the corpus compiles");
-        let element = text_meet();
-        let index = build_index(
-            py,
-            &Schema::list(SeqShape::homogeneous(element.clone())),
-            &[],
-            &[],
-        );
-        let reading = |source: &str| {
-            let value = evaluated(&module, source);
-            let list = value.cast::<PyList>().expect("a list");
-            let state = WalkState::new();
-            state.signals.fatal_seen.set(true);
-            let ctx = Ctx {
-                pool: &[],
-                defs: &[],
-                index: &index,
-                state: &state,
-                mode: WalkMode::Explain,
+        let (values, pool) = meet_values(py, c"meet_values_ranged");
+        for element in bounded_meets() {
+            let schema = Schema::list(SeqShape::homogeneous(element.clone()));
+            let index = build_index(py, &schema, &[], &pool);
+            let read = |items: &[&Bound<'_, PyAny>], mode: WalkMode| {
+                let list = PyList::new(py, items).expect("a list");
+                list_read((&index, &pool), (&[], &element), &list, (0, mode, true))
             };
-            let (mut path, mut out) = (Vec::new(), Vec::new());
-            let mut frame = Frame::new(&mut path, &mut out, ctx);
-            element_list_matches(list, &[], &element, &Value::Py(&value), &mut frame)
-        };
-        assert_eq!(reading("['x', 'ab', '\\ud800\\ud800']"), Some(true));
-        for refused in ["['']", "['abc']", "[S('ab')]", "[b'ab']", "[1]"] {
-            assert_eq!(reading(refused), Some(false), "{refused}");
+            let mut admitted = Vec::new();
+            for value in &values {
+                let of_the_kind = value.is_exact_instance_of::<PyString>()
+                    || value.is_exact_instance_of::<PyFloat>()
+                    || value.extract::<i64>().is_ok();
+                let inside = of_the_kind && decide(py, &element, value, &pool, &[]);
+                for mode in [WalkMode::Fast, WalkMode::Settle, WalkMode::Explain] {
+                    assert_eq!(
+                        read(&[value], mode),
+                        Some(inside),
+                        "{element:?} at {value:?}"
+                    );
+                }
+                if inside {
+                    admitted.push(value);
+                }
+            }
+            assert!(admitted.len() > 1, "{element:?} holds two values");
+            assert_eq!(read(&admitted, WalkMode::Fast), Some(true), "{element:?}");
         }
+        let past = evaluate(py, "[2 ** 63, 1]");
+        let [past, one] = [0, 1].map(|at| past.get_item(at).expect("an item"));
+        let integers = bounded_meets().swap_remove(3);
+        let schema = Schema::list(SeqShape::homogeneous(integers.clone()));
+        let index = build_index(py, &schema, &[], &pool);
+        let list = PyList::new(py, [&one, &past, &one]).expect("a list");
+        let read = |fatal| {
+            let start = (0, WalkMode::Fast, fatal);
+            list_read((&index, &pool), (&[], &integers), &list, start)
+        };
+        assert_eq!((read(false), read(true)), (Some(true), Some(false)));
     });
 }
 
@@ -13969,6 +14435,261 @@ fn a_parsed_array_of_leaves_is_read_as_the_walk_reads_it() {
                     );
                 }
             }
+        }
+    });
+}
+
+/// Every element [`Bounded`] reads: the meets of [`bounded_meets`], and one refinement of
+/// each kind by its bounds, a pattern among them.
+fn bounded_elements() -> Vec<Schema> {
+    let at = OperandIx::new;
+    let word = || Constraint::Regex("[a-cx]+|é".into());
+    let mut elements = bounded_meets();
+    elements.extend([
+        refined_by(Schema::Int, vec![Constraint::Ge(at(0))]),
+        refined_by(
+            Schema::Int,
+            vec![Constraint::Gt(at(0)), Constraint::Lt(at(1))],
+        ),
+        refined_by(
+            Schema::Float,
+            vec![Constraint::Ge(at(0)), Constraint::Le(at(1))],
+        ),
+        refined_by(
+            Schema::Str,
+            vec![Constraint::MinLen(1), Constraint::MaxLen(2)],
+        ),
+        refined_by(Schema::Str, vec![word()]),
+        refined_by(Schema::Str, vec![Constraint::MaxLen(2), word()]),
+    ]);
+    elements
+}
+
+/// A mapping of `str` keys to one scalar kind under bounds, read once for the mapping,
+/// answers as the walk of a tuple of the same values ([`walked_one_by_one`]): the verdict,
+/// the stop and the fatal signal, for a mapping of each value and of all of them, from
+/// starts near the depth bound. A key that is no `str` refuses it.
+#[test]
+fn a_mapping_of_bounds_is_read_as_the_walk_reads_it() {
+    Python::attach(|py| {
+        let (values, pool) = meet_values(py, c"meet_values_mapped");
+        let mut cases: Vec<Vec<&Bound<'_, PyAny>>> = values.iter().map(|v| vec![v]).collect();
+        cases.push(values.iter().collect());
+        for element in bounded_elements() {
+            let clause = MapClause {
+                key: Schema::Str,
+                value: element.clone(),
+            };
+            let mapping = Schema::keyed_map(Vec::new(), vec![clause]);
+            let tuple = Schema::tuple(walked_one_by_one(&element));
+            let read = build_index(py, &mapping, &[], &pool);
+            let walked = build_index(py, &tuple, &[], &pool);
+            let keyed = evaluate(py, "{1: 1}");
+            for mode in [WalkMode::Fast, WalkMode::Settle] {
+                let answer = |index: &ValidatorIndex,
+                              schema: &Schema,
+                              value: &Bound<'_, PyAny>,
+                              depth: usize| {
+                    let walk = walked_in(index, (schema, &[], &pool), value, (depth, 0), mode);
+                    (walk.0, walk.1, walk.3, walk.4)
+                };
+                assert!(
+                    !answer(&read, &mapping, &keyed, 0).0,
+                    "{element:?} by an int"
+                );
+                for case in &cases {
+                    let map = PyDict::new(py);
+                    for (at, value) in case.iter().enumerate() {
+                        map.set_item(format!("k{at}"), value).expect("a key");
+                    }
+                    let held = PyTuple::new(py, case).expect("a tuple").into_any();
+                    for depth in std::iter::once(0).chain(MAX_WALK_DEPTH - 5..=MAX_WALK_DEPTH) {
+                        assert_eq!(
+                            answer(&read, &mapping, map.as_any(), depth),
+                            answer(&walked, &tuple, &held, depth),
+                            "{element:?} at {map:?} from {depth} in {mode:?}"
+                        );
+                    }
+                }
+            }
+        }
+    });
+}
+
+/// An object past `SMALL_OBJECT`, whose every key holds `first` but `k0`, repeated to hold
+/// `last`: the document's value there is the last alone.
+fn repeating(first: &str, last: &str) -> String {
+    let keys = (0..SMALL_OBJECT).map(|at| format!("\"k{at}\": {first}"));
+    let keys: Vec<String> = keys.collect();
+    format!("{{{}, \"k0\": {last}}}", keys.join(", "))
+}
+
+/// A parsed number or text is compared with its bounds where it lies, and answers as the
+/// object `json.loads` builds from it: alone, in an array, in an object, and with every
+/// other one, for the bounds one range holds and for those it does not.
+#[test]
+fn a_parsed_value_under_bounds_answers_as_the_object_it_loads_to() {
+    Python::attach(|py| {
+        let (_, pool) = meet_values(py, c"meet_values_parsed");
+        let at = OperandIx::new;
+        let mut elements = bounded_elements();
+        elements.extend([
+            refined_by(Schema::ANYTHING, vec![Constraint::Ge(at(0))]),
+            refined_by(Schema::ANYTHING, vec![Constraint::MinLen(1)]),
+            // A bound with a subclass's operand, and a step, are asked of the object.
+            refined_by(Schema::Int, vec![Constraint::Le(at(2))]),
+            refined_by(
+                Schema::Int,
+                vec![Constraint::Ge(at(0)), Constraint::MultipleOf(at(1))],
+            ),
+            Schema::Union(
+                vec![
+                    refined_by(Schema::Int, vec![Constraint::Lt(at(1))]),
+                    refined_by(Schema::Str, vec![Constraint::MaxLen(1)]),
+                ]
+                .into(),
+            ),
+        ]);
+        let mut items = documents();
+        items.extend(
+            [
+                "\"é\"",
+                "\"ab\"",
+                "\"abc\"",
+                "\"𝄞𝄞\"",
+                "4",
+                "4.0",
+                "4.5",
+                "-1",
+            ]
+            .map(String::from),
+        );
+        let loads = py
+            .import("json")
+            .and_then(|json| json.getattr("loads"))
+            .expect("loads");
+        for element in &elements {
+            let array = Schema::list(SeqShape::homogeneous(element.clone()));
+            let object = Schema::keyed_map(
+                Vec::new(),
+                vec![MapClause {
+                    key: Schema::Str,
+                    value: element.clone(),
+                }],
+            );
+            // One index a schema: each builds the pattern's program.
+            let index = |schema: &Schema| build_index(py, schema, &[], &pool);
+            let indexes = [index(element), index(&array), index(&object)];
+            let [alone, listed, mapped] = &indexes;
+            let holds = |value: &Bound<'_, PyAny>| {
+                walk_over((element, alone), &Value::Py(value), &pool, WalkMode::Fast).0
+            };
+            for item in &items {
+                let expected = loads
+                    .call1((item,))
+                    .map(|value| holds(&value))
+                    .expect("a document");
+                let of_all = |others: &str| {
+                    let other = loads.call1((others,)).expect("a document");
+                    expected && holds(&other)
+                };
+                let mut texts = vec![
+                    ((element, alone), item.clone(), expected),
+                    ((&array, listed), format!("[{item}]"), expected),
+                    ((&object, mapped), format!("{{\"k\": {item}}}"), expected),
+                    ((&object, mapped), repeating(item, item), expected),
+                ];
+                for other in ["1", "0.5", "\"ab\""] {
+                    let replaced = format!("{{\"k0\": {item}, {}", &repeating(other, other)[1..]);
+                    let other_holds = loads
+                        .call1((other,))
+                        .map(|value| holds(&value))
+                        .expect("a document");
+                    texts.push(((&object, mapped), replaced, other_holds));
+                    texts.push(((&object, mapped), repeating(other, item), of_all(other)));
+                    texts.push((
+                        (&array, listed),
+                        format!("[{other}, {item}]"),
+                        of_all(other),
+                    ));
+                }
+                for (schema, text, expected) in &texts {
+                    let document = JsonValue::parse(text.as_bytes(), false).expect("a document");
+                    for mode in [WalkMode::Fast, WalkMode::Explain] {
+                        let document = Value::Json(py, &document);
+                        let (admitted, report) = walk_over(*schema, &document, &pool, mode);
+                        let case = format!("{:?} at {text} in {mode:?}", schema.0);
+                        assert_eq!(admitted, *expected, "{case}");
+                        // A refusal is reported where the walk explains.
+                        let is_reported = mode == WalkMode::Explain && !admitted;
+                        assert_eq!(!report.is_empty(), is_reported, "{case}");
+                    }
+                }
+            }
+        }
+    });
+}
+
+/// A number or a text the bounds' one range answers builds no object, and an array and a
+/// mapping are read by it where the three levels to the kind's type test are free below
+/// them.
+#[test]
+fn bounds_are_read_once_where_their_levels_are_free() {
+    use super::scalar::Bounded;
+    Python::attach(|py| {
+        let (_, pool) = meet_values(py, c"meet_values_once");
+        for element in bounded_elements() {
+            let index = build_index(py, &element, &[], &pool);
+            let state = WalkState::new();
+            let ctx = Ctx {
+                pool: &pool,
+                defs: &[],
+                index: &index,
+                state: &state,
+                mode: WalkMode::Fast,
+            };
+            for depth in [0, MAX_WALK_DEPTH - 3, MAX_WALK_DEPTH - 2] {
+                state.depth.set(depth);
+                let read = Bounded::of_element(&element, ctx, py);
+                assert_eq!(
+                    read.is_some(),
+                    depth < MAX_WALK_DEPTH - 2,
+                    "{element:?} from {depth}"
+                );
+                let Some(read) = read else { continue };
+                let answered = [
+                    JsonValue::Int(1),
+                    JsonValue::Float(0.5),
+                    JsonValue::Str("ab".into()),
+                ]
+                .iter()
+                .filter(|item| read.admits_parsed(item).is_some())
+                .count();
+                assert_eq!(answered, 1, "{element:?} reads its own kind");
+                let answered = ["1", "0.5", "'ab'"]
+                    .iter()
+                    .filter(|source| read.admits(&evaluate(py, source)).is_some())
+                    .count();
+                assert_eq!(answered, 1, "{element:?} reads an object of its kind");
+            }
+        }
+        // A kind no range reads, and a refinement of no one kind.
+        let bytes = refined_by(Schema::Bytes, vec![Constraint::MinLen(1)]);
+        let top = refined_by(Schema::ANYTHING, vec![Constraint::MinLen(1)]);
+        let index = ValidatorIndex::default();
+        let state = WalkState::new();
+        let ctx = Ctx {
+            pool: &pool,
+            defs: &[],
+            index: &index,
+            state: &state,
+            mode: WalkMode::Fast,
+        };
+        for element in [bytes, top, Schema::Int] {
+            assert!(
+                Bounded::of_element(&element, ctx, py).is_none(),
+                "{element:?}"
+            );
         }
     });
 }

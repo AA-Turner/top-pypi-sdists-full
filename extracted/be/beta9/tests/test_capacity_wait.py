@@ -397,6 +397,22 @@ def test_a_call_within_its_limit_runs(monkeypatch, output):
     assert stopped(function) == []
 
 
+def test_a_call_that_was_interrupted_is_never_given_up(monkeypatch, output):
+    monkeypatch.setenv(LIMIT, "2m")
+    resuming = FunctionInvokeResponse(
+        task_id="task-1",
+        pending_phase="resuming",
+        pending_reason="no_capacity",
+        pending_waited_seconds=3000,
+        pending_message="Interrupted, and continuing on another machine: no capacity",
+    )
+    function = function_on([[ACCEPTED, says("starting"), resuming, resuming, RESULT]])
+
+    assert function() == 1998
+    assert stopped(function) == []
+    assert output.getvalue().count("Interrupted, and continuing on another machine") == 1
+
+
 def test_a_call_with_no_limit_keeps_waiting_and_says_once_what_can_be_done(monkeypatch, output):
     monkeypatch.delenv(LIMIT, raising=False)
     function = function_on(

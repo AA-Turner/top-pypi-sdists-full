@@ -1,7 +1,6 @@
 import copy
 import copyreg
 import pickle
-import tempfile
 import unittest
 from textwrap import dedent
 
@@ -497,11 +496,7 @@ class TestSerialize(unittest.TestCase):
             {"id": 1, "form": "a", "field": "x"},
             {"id": 2, "form": "dog", "field": "x"},
         ], metadata={"text": "a dog"})
-        sink = tempfile.NamedTemporaryFile("wb", suffix=".pkl", delete=False)
-        pickle.dump(tokenlist, sink)
-        sink.close()
-        with open(sink.name, "rb") as source:
-            tokenlist_copy = pickle.load(source)
+        tokenlist_copy = pickle.loads(pickle.dumps(tokenlist))
         self.assertEqual(tokenlist, tokenlist_copy)
 
 class TestFilter(unittest.TestCase):
@@ -713,7 +708,24 @@ class TestTokenTree(unittest.TestCase):
         self.assertNotEqual(tokentree1, tokentree2)
 
         tokentree2.children = [TokenTree(token={"id": 2}, children=[])]
+        self.assertEqual(tokentree1, tokentree1)
         self.assertEqual(tokentree1, tokentree2)
+
+    def test_eq_handles_back_edges_without_skipping_other_children(self):
+        left = TokenTree(Token(id=1), [])
+        right = TokenTree(Token(id=1), [])
+        left.children = [TokenTree(Token(id=2), []), left]
+        right.children = [TokenTree(Token(id=2), []), right]
+        self.assertEqual(left, right)
+        right.children[0].token["id"] = 3
+        self.assertNotEqual(left, right)
+
+    def test_eq_preserves_child_order(self):
+        first = TokenTree(token={"id": 1}, children=[])
+        second = TokenTree(token={"id": 2}, children=[])
+        left = TokenTree(token={"id": 3}, children=[first, second])
+        right = TokenTree(token={"id": 3}, children=[second, first])
+        self.assertNotEqual(left, right)
 
     def test_metadata(self):
         tree = TokenTree(token={"id": 1, "form": "hej"}, children=[])
@@ -762,6 +774,15 @@ class TestSerializeTree(unittest.TestCase):
 
             """)
         )
+
+    def test_multiple_root_nodes(self):
+        tokenlist = TokenList([
+            Token([("id", 1), ("form", "Yes"), ("head", 0), ("deprel", "root")]),
+            Token([("id", 2), ("form", "."), ("head", 0), ("deprel", "root")]),
+        ])
+        tree = tokenlist.to_tree()
+        self.assertEqual(tree.to_list(), tokenlist)
+        self.assertEqual(tree.serialize(), tokenlist.serialize())
 
 
 class TestPrintTree(unittest.TestCase):
@@ -937,14 +958,25 @@ class TestDeepTrees(unittest.TestCase):
         flat = tree.to_list()
         self.assertEqual(len(flat), 1200)
 
+    def test_equality_handles_deep_chains(self):
+        left = self._deep_chain(1200).to_tree()
+        right = self._deep_chain(1200).to_tree()
+        self.assertEqual(left, right)
+
+        leaf = right
+        while leaf.children:
+            leaf = leaf.children[0]
+        leaf.set_metadata(Metadata(note="different"))
+        self.assertNotEqual(left, right)
+
     def test_to_tree_handles_deep_chains_with_multiple_roots(self):
         tokenlist = self._deep_chain(1200)
         tokenlist.append(Token([("id", 1201), ("form", "r2"), ("head", 0), ("deprel", "root")]))
         tree = tokenlist.to_tree()
         # The fake root is the parent of both real roots.
         self.assertEqual(tree.token["id"], 0)
-        # The fake root is itself a token in the flattened list.
-        self.assertEqual(len(tree.to_list()), 1202)
+        # The fake root is not a word, so it is left out of the flattened list.
+        self.assertEqual(len(tree.to_list()), 1201)
 
     def test_print_tree_handles_deep_chains(self):
         tree = self._deep_chain(1200).to_tree()

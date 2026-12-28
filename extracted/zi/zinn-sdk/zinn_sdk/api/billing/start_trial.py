@@ -100,6 +100,10 @@ def sync_detailed(
     zeabur`) is refused with `refusal.trial.cardRequired` until a verified card is on file; the card is
     never charged.
 
+    It spends the account's one trial of that line, so it requires `billing.payment.manage` (the key
+    checkout requires); `billing.view` alone is refused with 403. Audit-logged as `trial.started`, with
+    who started it.
+
     Args:
         body (TrialStart):
 
@@ -146,6 +150,10 @@ def sync(
     zeabur`) is refused with `refusal.trial.cardRequired` until a verified card is on file; the card is
     never charged.
 
+    It spends the account's one trial of that line, so it requires `billing.payment.manage` (the key
+    checkout requires); `billing.view` alone is refused with 403. Audit-logged as `trial.started`, with
+    who started it.
+
     Args:
         body (TrialStart):
 
@@ -186,6 +194,10 @@ async def asyncio_detailed(
     ⚖️ 2026-10-21 (ZEAB2): a card-required trial (Developer Hosting — 14 days, or 30 with `campaign:
     zeabur`) is refused with `refusal.trial.cardRequired` until a verified card is on file; the card is
     never charged.
+
+    It spends the account's one trial of that line, so it requires `billing.payment.manage` (the key
+    checkout requires); `billing.view` alone is refused with 403. Audit-logged as `trial.started`, with
+    who started it.
 
     Args:
         body (TrialStart):
@@ -230,6 +242,10 @@ async def asyncio(
     ⚖️ 2026-10-21 (ZEAB2): a card-required trial (Developer Hosting — 14 days, or 30 with `campaign:
     zeabur`) is refused with `refusal.trial.cardRequired` until a verified card is on file; the card is
     never charged.
+
+    It spends the account's one trial of that line, so it requires `billing.payment.manage` (the key
+    checkout requires); `billing.view` alone is refused with 403. Audit-logged as `trial.started`, with
+    who started it.
 
     Args:
         body (TrialStart):

@@ -31,6 +31,7 @@ from cayu.approvals.user_input import (
     public_pending_user_input_prompt,
     user_input_lifecycle_authority_from_checkpoint,
 )
+from cayu.context.structured_output import public_structured_output_payload
 from cayu.events import Event, EventType
 from cayu.execution_units import ToolRoundIdentity
 from cayu.sessions import _pending_approval_reader as pending_approval_reader
@@ -50,6 +51,7 @@ from cayu.sessions.pending_action_contracts import (
     DelegatedActionReference,
     PendingActionQuery,
     PendingActionRecord,
+    PendingApprovalCall,
     _PendingActionSourceLinkage,
 )
 from cayu.sessions.records import (
@@ -419,12 +421,18 @@ def pending_action_checkpoint_metrics(
     # A wake, asleep or handed over to the shared pause, sets only its own bit:
     # it never counts as input a person is waited on for.
     wake = checkpoint.get("pending_wake") is not None or _checkpoint_wake_id(checkpoint) is not None
+    decided = (
+        checkpoint.get(pending_approval_reader.APPROVAL_RESOLUTION_INTENT_CHECKPOINT_KEY)
+        is not None
+    )
     flags = (
         (1 if checkpoint.get("pending_tool_approval") is not None else 0)
         | (2 if checkpoint.get("pending_user_input") is not None and not wake else 0)
         | (4 if checkpoint.get("pending_tool_round") is not None else 0)
         | (8 if checkpoint.get("foreground_child_wait") is not None else 0)
         | (16 if wake else 0)
+        # An approval whose decision is stored: a process that starts looks for these.
+        | (32 if checkpoint.get("pending_tool_approval") is not None and decided else 0)
     )
     projected = {
         key: checkpoint[key]
@@ -663,7 +671,9 @@ def _terminal_result_payload_is_valid(payload: dict[str, Any]) -> bool:
     result = payload.get("result")
     if type(result) is not dict:
         return False
-    if set(result) - {"content", "structured", "artifacts", "is_error"}:
+    if set(result) - {"content", "structured", "artifacts", "is_error", "no_outside_content"}:
+        return False
+    if type(result.get("no_outside_content", False)) is not bool:
         return False
     if "content" in result and type(result["content"]) is not str:
         return False
@@ -765,6 +775,8 @@ def _approval_event_matches_checkpoint(
         payload.pop("run_limit_accounting", None)
         payload.pop("max_steps_unbounded", None)
         payload.pop("execution_profile_fingerprint", None)
+        # Events leave it out. The run continues with the checkpoint's own.
+        payload["structured_output"] = public_structured_output_payload(approval.structured_output)
         if omit_arguments:
             payload.pop("arguments", None)
         tool_calls = payload.get("tool_calls")
@@ -986,6 +998,7 @@ def _action_from_record(
     wake_id: str | None = None,
     wake_at: datetime | None = None,
     approval_context: ApprovalContext | None = None,
+    approval_calls: tuple[PendingApprovalCall, ...] | None = None,
 ) -> PendingActionRecord:
     # Pending actions are public control-plane projections. Their private
     # checkpoints retain executable arguments, but no invocation has yet
@@ -1023,6 +1036,7 @@ def _action_from_record(
         wake_id=wake_id,
         wake_at=wake_at,
         approval_context=approval_context,
+        approval_calls=approval_calls,
     )
 
 
@@ -1062,6 +1076,7 @@ def _pending_approval_checkpoint_call(
                 )
             ),
             "approval_context": pending.approval_context,
+            "approval_calls": pending_approval_reader.approval_calls(pending),
         }
     if gating_only and pending.tool_call_id != tool_call_id:
         return None
@@ -1081,6 +1096,7 @@ def _pending_approval_checkpoint_call(
                 "approval_context": (
                     pending.approval_context if call.tool_call_id == pending.tool_call_id else None
                 ),
+                "approval_calls": pending_approval_reader.approval_calls(pending),
             }
     return None
 
@@ -1613,6 +1629,7 @@ def _current_action_from_records(
                             policy_evidence=checkpoint_call.get("policy_evidence"),
                             arguments=_object_payload(checkpoint_call.get("arguments")) or {},
                             approval_context=checkpoint_call.get("approval_context"),
+                            approval_calls=checkpoint_call.get("approval_calls"),
                         )
 
             if event_type == "session.awaiting_user_input":
@@ -1738,6 +1755,7 @@ def _current_action_from_records(
                             tool_call_id=_optional_payload_string(checkpoint_call, "tool_call_id"),
                             arguments=_object_payload(checkpoint_call.get("arguments")) or {},
                             approval_context=checkpoint_call.get("approval_context"),
+                            approval_calls=checkpoint_call.get("approval_calls"),
                         )
 
             if interruption_type == "user_input_required":

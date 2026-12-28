@@ -19,10 +19,12 @@ from __future__ import annotations
 
 import json
 from collections.abc import AsyncIterator
+from decimal import Decimal
 from typing import Any
 
 from cayu._validation import copy_durable_json_object, require_clean_nonblank
 from cayu.budgets.billing import BillingIdentity
+from cayu.budgets.request_charges import REQUEST_CHARGE_KEY, RequestCharge
 from cayu.context.base import (
     ContextPolicy,
     ContextRequest,
@@ -37,7 +39,10 @@ from cayu.providers.base import (
     ModelStreamEvent,
     UsageDialect,
 )
-from cayu.sessions.queries import TOOL_PROPOSAL_PROVIDER_NAME
+from cayu.sessions.queries import (
+    HELD_TOOL_PROPOSAL_PROVIDER_NAME,
+    TOOL_PROPOSAL_PROVIDER_NAME,
+)
 from cayu.vaults.redaction import REDACTED_SECRET
 
 TOOL_CALL_PROPOSAL_PROVIDER_NAME = TOOL_PROPOSAL_PROVIDER_NAME
@@ -47,7 +52,10 @@ _BILLING_PROVIDER_NAME = "cayu-tool-dispatch"
 _BILLING_RESOURCE_ID = "tool-dispatch"
 _PROPOSAL_KEY = "cayu_tool_call_proposal"
 _PROPOSAL_VERSION = 1
-_ZERO_USAGE = {"usage": {"input_tokens": 0, "output_tokens": 0}}
+_ZERO_USAGE = {
+    "usage": {"input_tokens": 0, "output_tokens": 0},
+    REQUEST_CHARGE_KEY: RequestCharge(Decimal(0)).payload(),
+}
 # JSON text never has a "[" right after a backslash, so this escape only ever
 # rewrites the marker inside a string and never changes what it decodes to.
 _ESCAPED_REDACTED_SECRET = "\\u005b" + REDACTED_SECRET[1:]
@@ -130,6 +138,11 @@ class ToolCallProposalProvider(ModelProvider):
     name = TOOL_CALL_PROPOSAL_PROVIDER_NAME
     billing_provider_name = _BILLING_PROVIDER_NAME
     usage_dialect = UsageDialect.GENERIC
+    reports_request_charge = True
+
+    def __init__(self, *, held: bool = False) -> None:
+        if held:
+            self.name = HELD_TOOL_PROPOSAL_PROVIDER_NAME
 
     async def billing_identity_for_request(self, request: ModelRequest) -> BillingIdentity:
         return BillingIdentity(

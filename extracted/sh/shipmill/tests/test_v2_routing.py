@@ -103,14 +103,14 @@ def test_s169_1_s169_3_a_run_loads_its_own_view_alone(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     "argv",
     [
-        ("product", "check"),
+        ("operate",),
         ("--repo", ".", "settle-minutes"),
-        ("state", "setup", "--help"),
+        ("script", "gh-call", "--help"),
         ("--version",),
-        ("downstream", "--help"),
+        ("deprecations", "--help"),
         ("no-such-command",),
         ("--repo",),
-        ("--repo", ".", "state", "setup"),
+        ("--repo", ".", "script", "gh-call"),
         ("--repo", "no-such-folder", "settle-minutes"),
     ],
     ids=" ".join,
@@ -198,9 +198,9 @@ def test_s169_1_python_m_shipmill_runs_a_moved_command_too(tmp_path: Path) -> No
 
 
 def test_s169_2_moved_names_exactly_the_command_modules() -> None:
-    """S-169-2: `MOVED` is `commands/`'s files by their names' words, the entry point
-    and the write frame left out, and can't be changed in place"""
-    files = {path.stem for path in FOLDER.glob("*.py")} - {"__init__", "entry", "frame"}
+    """S-169-2: `MOVED` is `commands/`'s files by their names' words, the entry point,
+    the write frame and the item read commands share left out, and can't be changed in place"""
+    files = {path.stem for path in FOLDER.glob("*.py")} - {"__init__", "entry", "frame", "item_read"}
     assert set(commands.MOVED.values()) == files
     assert all("_".join(words).replace("-", "__") == name for words, name in commands.MOVED.items())
     assert ("budget", "spend") in commands.MOVED
@@ -243,7 +243,7 @@ def test_s169_2_the_old_cli_accepts_no_moved_words(words: Words) -> None:
 
 
 def test_s169_2_knows_reads_the_old_parser() -> None:
-    for words in ((), ("milestones",), ("product",), ("product", "check"), ("state",)):
+    for words in ((), ("milestones",), ("operate",), ("script",), ("script", "gh-call")):
         assert cli.knows(words), words
     for words in (("nope",), ("product", "nope"), ("status", "nope")):
         assert not cli.knows(words), words
@@ -276,7 +276,7 @@ def test_s169_7_help_lists_moved_and_unmoved_commands(tmp_path: Path) -> None:
         ran, _ = console(*flags, home=tmp_path)
         assert ran.returncode == 0
         old, _, more = ran.stdout.partition("\nmore commands, each with its own --help:\n")
-        assert "\n    milestones " in old and "\n    product " in old
+        assert "\n    milestones " in old and "\n    deprecations " in old
         assert [line.split("  ")[1] for line in more.splitlines()] == [" ".join(words) for words in commands.MOVED]
 
 

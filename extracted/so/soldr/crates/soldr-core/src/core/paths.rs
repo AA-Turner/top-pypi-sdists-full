@@ -62,13 +62,8 @@ pub fn default_root() -> Result<PathBuf, SoldrError> {
 }
 
 /// The soldr version segment used by per-version `~/.soldr/v<X.Y.Z>/**`
-/// state. Source of truth for `SoldrPaths::versioned_root` and
-/// `SoldrPaths::versioned_shims_dir`. See zackees/soldr#743 for the
-/// layout RFC and zackees/soldr#742 for the first consumer.
-///
-/// Lives in `core` (not `fetch`, its historical home) so that `core`
-/// has no upward edge into `fetch` (#1490 Phase 0, edge E1);
-/// `fetch::MANAGED_SHIM_VERSION` remains as a re-export.
+/// state (`SoldrPaths::versioned_root`, `SoldrPaths::versioned_shims_dir`).
+/// Re-exported as `fetch::MANAGED_SHIM_VERSION`.
 pub const MANAGED_SHIM_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 #[derive(Clone)]
@@ -429,8 +424,6 @@ impl SoldrPaths {
     /// A missing file intentionally keeps the historical default behavior,
     /// but an unreadable or malformed file is an error. Cleanup callers must
     /// never mistake a broken config for an absent one.
-    // Cold path (config load happens once); boxing the error is not worth it.
-    #[allow(clippy::result_large_err)]
     pub fn load_config(&self) -> Result<SoldrConfig, SoldrConfigLoadError> {
         SoldrConfig::load(&self.config_file)
     }
@@ -477,14 +470,14 @@ fn reject_nested_cache_dir(env_root: &Path, home_root: Option<&Path>) -> Result<
 }
 
 fn nested_cache_dir_error(env_root: &Path, parent_root: &Path) -> SoldrError {
-    SoldrError::Other(format!(
-        "{SOLDR_CACHE_DIR_ENV_VAR} points to '{}', which is the cache/ subdirectory of the \
-         soldr root '{}'; set {SOLDR_CACHE_DIR_ENV_VAR} to '{}' (or unset it) instead to avoid \
-         nesting a duplicate soldr root",
-        env_root.display(),
-        parent_root.display(),
-        parent_root.display(),
-    ))
+    let (env, parent) = (env_root.display(), parent_root.display());
+    SoldrError::NestedCacheDir {
+        message: format!(
+            "{SOLDR_CACHE_DIR_ENV_VAR} points to '{env}', which is the cache/ subdirectory of the \
+             soldr root '{parent}'; set {SOLDR_CACHE_DIR_ENV_VAR} to '{parent}' (or unset it) instead to avoid \
+             nesting a duplicate soldr root"
+        ),
+    }
 }
 
 fn is_cache_leaf(path: &Path) -> bool {
@@ -518,7 +511,9 @@ fn normalize_lexical(path: &Path) -> PathBuf {
                     out.push(component.as_os_str());
                 }
             }
-            other => out.push(other.as_os_str()),
+            other @ (Component::Prefix(_) | Component::RootDir | Component::Normal(_)) => {
+                out.push(other.as_os_str())
+            }
         }
     }
     out
@@ -600,7 +595,7 @@ pub struct SoldrConfig {
     /// Accepted values: `default`, `ld`, `mold`, `rust-lld`, `reld`, `fast`.
     /// Unset defaults to `fast`, which resolves to reld (soldr#3262).
     #[serde(default)]
-    pub linker: Option<String>,
+    pub linker: Option<crate::core::LinkerKind>,
     /// Cross-repo shared `soldr cook` artifact cache (issue #578, meta
     /// #579).
     #[serde(default)]
@@ -770,7 +765,7 @@ pub struct CookConfig {
     pub keep_per_origin: u32,
     /// zstd compression level for cook artifacts. The default matches
     /// `cache_lib::cook_archive::COOK_ZSTD_LEVEL`. Surface here lets
-    /// power users tune the trade-off; PR 3 reads the constant.
+    /// power users tune the trade-off.
     #[serde(default = "CookConfig::default_zstd_level")]
     pub zstd_level: i32,
     /// zstd `--long=N` window log. The default matches
@@ -927,8 +922,6 @@ impl Default for AutoGcConfig {
 }
 
 impl SoldrConfig {
-    // Cold path (config load happens once); boxing the error is not worth it.
-    #[allow(clippy::result_large_err)]
     pub fn load(path: &Path) -> Result<Self, SoldrConfigLoadError> {
         let text = match std::fs::read_to_string(path) {
             Ok(text) => text,

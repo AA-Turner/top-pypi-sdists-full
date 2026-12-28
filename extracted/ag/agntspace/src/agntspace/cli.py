@@ -6792,6 +6792,7 @@ def contract() -> None:
     console.print("\n[bold]Contract[/bold]")
     console.print(f"  Privacy: {settings.get('privacy_mode', '?')}  |  Proactivity: {settings.get('proactivity', '?')}")
     console.print(f"  Allowed: {len(perms.get('allow', []))}  |  Confirm: {len(perms.get('confirm', []))}  |  Blocked: {len(perms.get('block', []))}")
+    console.print(f"  Protected paths: {len(perms.get('gated_dirs', []))}  |  Strictly private paths: {len(perms.get('strictly_private_dirs', []))}")
     if perms.get("block"):
         console.print(f"  Blocked: {', '.join(perms['block'])}")
     console.print()
@@ -8163,24 +8164,199 @@ def logs_stats_cli() -> None:
     )
 
 
+# Stored workflow runs (WFL1-02). `run` starts one and, unless --detach, follows
+# it: one line per step as it changes, until the run ends. Ctrl+C stops the
+# printing, not the run.
+_RUN_POLL_SECONDS = 2.0
+_RUN_ENDED = ("done", "failed", "cancelled", "stopped")  # arch:deterministic — the run states that end following
+
+
+def _run_inputs(pairs: list[str]) -> dict:
+    """``--input key=value`` pairs; a key given twice becomes a list."""
+    out: dict = {}
+    for pair in pairs:
+        key, sep, value = pair.partition("=")
+        if not sep or not key.strip():
+            console.print(f"[red]--input needs key=value, not {pair!r}[/red]")
+            raise typer.Exit(2)
+        key = key.strip()
+        if key in out:
+            out[key] = (out[key] if isinstance(out[key], list) else [out[key]]) + [value]
+        else:
+            out[key] = value
+    return out
+
+
+def _run_step_line(step: dict) -> str:
+    """One step as a line: its state, and why when it failed or was skipped."""
+    line = f"  {step.get('state', '?'):<8} {step.get('label') or step.get('id')}"
+    if step.get("turn", 1) and int(step.get("turn") or 1) > 1:
+        line += f" (turn {step['turn']})"
+    why = step.get("detail") or step.get("reason") or ""
+    if step.get("state") in ("failed", "skipped") and why:
+        line += f" - {' '.join(str(why).split())[:160]}"
+    return line
+
+
+def _print_run(run: dict) -> None:
+    counts = run.get("counts") or {}
+    console.print(
+        f"{run.get('id')}  {run.get('workflow_name') or run.get('workflow_id')}  {run.get('status')}  "
+        f"{counts.get('passed', 0)} of {counts.get('total', 0)} steps",
+        markup=False,
+    )
+    for step in run.get("steps") or []:
+        if step.get("counted", True):
+            console.print(_console_safe(_run_step_line(step)), markup=False)
+    if run.get("end_note") and run.get("status") != "done":
+        console.print(f"  {_console_safe(str(run['end_note']))[:300]}", markup=False)
+
+
+def _http_problem(exc) -> str:  # noqa: ANN001
+    """The route's own words for a refusal, with every problem it named."""
+    try:
+        detail = exc.response.json().get("detail") or {}
+    except Exception:  # noqa: BLE001
+        return _console_safe(exc.response.text)
+    if not isinstance(detail, dict):
+        return _console_safe(str(detail))
+    lines = [str(detail.get("message") or detail.get("error") or "")]
+    lines += [f"  - {p}" for p in detail.get("problems") or []]
+    return _console_safe("\n".join(lines))
+
+
 @workflow_app.command("run")
 def workflow_run_cli(
     workflow_id: str = typer.Argument(..., help="Workflow id (see `agntspace workflow list`)"),
-    context: str = typer.Option("", help="Additional context for the workflow"),
+    context: str = typer.Option("", help="Free text for the run: the target, the question, any instruction"),
+    inputs: list[str] = typer.Option([], "--input", help="A declared input as key=value; repeat a key for a list"),
+    detach: bool = typer.Option(False, "--detach", help="Start the run and return at once"),
 ) -> None:
-    """Run a workflow through its supervisor."""
+    """Start a stored workflow run and follow it. The run goes on without this command."""
+    base = _get_base_url()
+    if not _check_server(base):
+        raise typer.Exit(1)
+    import time
+
+    import httpx
+    try:
+        run = _post("/api/workflow-runs", {"workflow_id": workflow_id, "inputs": _run_inputs(inputs), "context": context})
+    except httpx.HTTPStatusError as exc:
+        console.print(f"[red]Not started:[/red] {_http_problem(exc)}", markup=True)
+        raise typer.Exit(1) from None
+    console.print(f"Started {run['id']} ({run.get('workflow_name') or workflow_id}).", markup=False)
+    if detach:
+        console.print(f"Follow it with: agntspace workflow show {run['id']}", markup=False)
+        return
+    seen: dict[str, tuple] = {}
+    try:
+        while True:
+            for step in run.get("steps") or []:
+                key = (step.get("state"), step.get("turn"))
+                if step.get("counted", True) and seen.get(step["id"]) != key and step.get("state") != "todo":
+                    seen[step["id"]] = key
+                    console.print(_console_safe(_run_step_line(step)), markup=False)
+            if run.get("status") in _RUN_ENDED:
+                break
+            time.sleep(_RUN_POLL_SECONDS)
+            run = _get(f"/api/workflow-runs/{run['id']}")
+    except KeyboardInterrupt:
+        console.print(f"\nStopped following. The run goes on: agntspace workflow show {run['id']}", markup=False)
+        return
+    counts = run.get("counts") or {}
+    status = str(run.get("status"))
+    color = "green" if status == "done" else "yellow"
+    console.print(f"[{color}]{status}[/{color}] {counts.get('passed', 0)} of {counts.get('total', 0)} steps")
+    if status != "done":
+        if run.get("end_note"):
+            console.print(f"  {_console_safe(str(run['end_note']))[:300]}", markup=False)
+        if status in ("failed", "cancelled", "stopped"):
+            console.print(f"Run it again from where it ended: agntspace workflow retry {run['id']}", markup=False)
+        raise typer.Exit(1)
+
+
+@workflow_app.command("runs")
+def workflow_runs_cli(
+    workflow_id: str = typer.Option("", "--workflow", help="Only runs of this workflow"),
+    status: str = typer.Option("", "--status", help="queued, running, done, failed, cancelled or stopped"),
+    limit: int = typer.Option(20, help="How many to show"),
+    offset: int = typer.Option(0, help="How many to skip"),
+) -> None:
+    """Stored workflow runs, newest first."""
+    base = _get_base_url()
+    if not _check_server(base):
+        raise typer.Exit(1)
+    page = _get("/api/workflow-runs", {"workflow_id": workflow_id, "status": status, "limit": limit, "offset": offset})
+    items = page.get("items") or []
+    for run in items:
+        counts = run.get("counts") or {}
+        console.print(
+            f"{run['id']}  {str(run.get('status')):<9} {counts.get('passed', 0)}/{counts.get('total', 0)}  "
+            f"{run.get('workflow_name') or run.get('workflow_id')}  {str(run.get('created_at') or '')[:16]}",
+            markup=False,
+        )
+    total = int(page.get("total") or 0)
+    shown = f"showing {offset + 1}-{offset + len(items)} of {total}" if items else f"none of {total}"
+    by_status = ", ".join(f"{k} {v}" for k, v in sorted((page.get("counts") or {}).items()))
+    console.print(f"{shown}" + (f" ({by_status})" if by_status else ""), markup=False)
+
+
+@workflow_app.command("show")
+def workflow_show_cli(run_id: str = typer.Argument(..., help="The run id (wfr-...)")) -> None:
+    """One stored run: every step with its state, and the supervisor's moves."""
     base = _get_base_url()
     if not _check_server(base):
         raise typer.Exit(1)
     import httpx
     try:
-        data = _post(f"/api/orchestrator/workflow/{workflow_id}", {"context": context}, timeout=300)
+        run = _get(f"/api/workflow-runs/{run_id}")
     except httpx.HTTPStatusError as exc:
-        console.print(f"[red]Failed:[/red] {_console_safe(exc.response.text)}")
+        console.print(f"[red]Not found:[/red] {_http_problem(exc)}")
         raise typer.Exit(1) from None
-    console.print(f"[green]{data.get('status')}[/green] {workflow_id}: {data.get('steps_executed', 0)} step(s) in {data.get('iterations', 0)} iteration(s)")
-    for r in data.get("results") or []:
-        console.print(f"  - {r.get('step')} ({r.get('agent')}): {_console_safe(str(r.get('summary') or ''))[:160]}")
+    _print_run(run)
+    moves = [e for e in run.get("events") or [] if e.get("what") == "move" and e.get("who") == "supervisor"]
+    for event in moves[-5:]:
+        data = event.get("data") or {}
+        console.print(
+            _console_safe(f"  supervisor: {data.get('move')} {event.get('step_id') or ''} {event.get('reason') or ''}".rstrip()),
+            markup=False,
+        )
+
+
+@workflow_app.command("cancel")
+def workflow_cancel_cli(run_id: str = typer.Argument(..., help="The run id (wfr-...)")) -> None:
+    """Cancel a stored run; a running step stops within a few seconds."""
+    base = _get_base_url()
+    if not _check_server(base):
+        raise typer.Exit(1)
+    import httpx
+    try:
+        run = _post(f"/api/workflow-runs/{run_id}/cancel", {})
+    except httpx.HTTPStatusError as exc:
+        console.print(f"[red]Not cancelled:[/red] {_http_problem(exc)}")
+        raise typer.Exit(1) from None
+    if run.get("cancelling"):
+        console.print(f"Cancelling {run_id}: its running step stops within a few seconds.", markup=False)
+    else:
+        console.print(f"Cancelled {run_id}.", markup=False)
+
+
+@workflow_app.command("retry")
+def workflow_retry_cli(
+    run_id: str = typer.Argument(..., help="The run id (wfr-...)"),
+    step: str = typer.Option("", "--step", help="The step to run again from (default: the failed or cancelled one)"),
+) -> None:
+    """Run an ended run again from a step, keeping the results before it."""
+    base = _get_base_url()
+    if not _check_server(base):
+        raise typer.Exit(1)
+    import httpx
+    try:
+        run = _post(f"/api/workflow-runs/{run_id}/retry", {"step_id": step})
+    except httpx.HTTPStatusError as exc:
+        console.print(f"[red]Not retried:[/red] {_http_problem(exc)}")
+        raise typer.Exit(1) from None
+    console.print(f"Running {run_id} again from {run.get('retried_from')}. Follow it with: agntspace workflow show {run_id}", markup=False)
 
 
 @workflow_app.command("list")
@@ -18262,10 +18438,13 @@ def runs_ci(
         if today:
             rate = today.get("success_rate")
             loc = today.get("locations") or {}
+            elsewhere = (loc.get('machine') or {}).get('minutes', 0)
             console.print(
                 f"  Today: {today.get('runs')} runs, {today.get('passed')} passed, {today.get('failed')} failed"
                 f"{f', {round(rate * 100)}% pass rate' if rate is not None else ''}; job time "
-                f"This PC {loc.get('pc', {}).get('minutes', 0)}m, GitHub cloud {loc.get('cloud', {}).get('minutes', 0)}m",
+                f"This PC {loc.get('pc', {}).get('minutes', 0)}m, "
+                f"{f'your other machines {elsewhere}m, ' if elsewhere else ''}"
+                f"GitHub cloud {loc.get('cloud', {}).get('minutes', 0)}m",
                 markup=False,
             )
         table = Table(title="In progress")

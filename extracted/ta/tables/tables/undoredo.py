@@ -16,7 +16,7 @@ Misc variables:
 
 """
 
-from typing import Literal, TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from .path import split_path
 
@@ -45,9 +45,8 @@ def undo(
         undo_del_attr(file_, args[0], args[1])
     else:
         raise NotImplementedError(
-            "the requested unknown operation %r can "
-            "not be undone; please report this to the "
-            "authors" % operation
+            f"the requested unknown operation {operation!r} can not be undone; "
+            "please report this to the authors"
         )
 
 
@@ -69,9 +68,8 @@ def redo(
         redo_del_attr(file_, args[0], args[1])
     else:
         raise NotImplementedError(
-            "the requested unknown operation %r can "
-            "not be redone; please report this to the "
-            "authors" % operation
+            f"the requested unknown operation {operation!r} can not be redone; "
+            "please report this to the authors"
         )
 
 
@@ -84,7 +82,7 @@ def move_to_shadow(file_: "File", path: str) -> None:
 
 
 def move_from_shadow(file_: "File", path: str) -> None:
-    """Move a node fro the set of shadowe dones back to foreground."""
+    """Move a node for the set of shadowe dones back to foreground."""
     shparent, shname = file_._shadow_name()
     node = shparent._f_get_child(shname)
 

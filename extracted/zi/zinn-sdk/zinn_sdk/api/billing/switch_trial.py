@@ -89,7 +89,9 @@ def sync_detailed(
     trial has a live site (`refusal.trial.switch.liveSite`) — remove the site, then switch. The new
     trial does not carry an auto-convert consent. Each refusal names its reason as
     `refusal.trial.switch.<code>`. X1214: a reseller's client may not switch onto our `reseller` line (a
-    sub-reseller and a direct customer may), refused with `refusal.cart.planNotFromProvider`.
+    sub-reseller and a direct customer may), refused with `refusal.cart.planNotFromProvider`. Requires
+    `billing.payment.manage` on the trial's own account; a trial of an account where the caller lacks it
+    answers 404.
 
     Args:
         trial_id (UUID):
@@ -128,7 +130,9 @@ def sync(
     trial has a live site (`refusal.trial.switch.liveSite`) — remove the site, then switch. The new
     trial does not carry an auto-convert consent. Each refusal names its reason as
     `refusal.trial.switch.<code>`. X1214: a reseller's client may not switch onto our `reseller` line (a
-    sub-reseller and a direct customer may), refused with `refusal.cart.planNotFromProvider`.
+    sub-reseller and a direct customer may), refused with `refusal.cart.planNotFromProvider`. Requires
+    `billing.payment.manage` on the trial's own account; a trial of an account where the caller lacks it
+    answers 404.
 
     Args:
         trial_id (UUID):
@@ -162,7 +166,9 @@ async def asyncio_detailed(
     trial has a live site (`refusal.trial.switch.liveSite`) — remove the site, then switch. The new
     trial does not carry an auto-convert consent. Each refusal names its reason as
     `refusal.trial.switch.<code>`. X1214: a reseller's client may not switch onto our `reseller` line (a
-    sub-reseller and a direct customer may), refused with `refusal.cart.planNotFromProvider`.
+    sub-reseller and a direct customer may), refused with `refusal.cart.planNotFromProvider`. Requires
+    `billing.payment.manage` on the trial's own account; a trial of an account where the caller lacks it
+    answers 404.
 
     Args:
         trial_id (UUID):
@@ -199,7 +205,9 @@ async def asyncio(
     trial has a live site (`refusal.trial.switch.liveSite`) — remove the site, then switch. The new
     trial does not carry an auto-convert consent. Each refusal names its reason as
     `refusal.trial.switch.<code>`. X1214: a reseller's client may not switch onto our `reseller` line (a
-    sub-reseller and a direct customer may), refused with `refusal.cart.planNotFromProvider`.
+    sub-reseller and a direct customer may), refused with `refusal.cart.planNotFromProvider`. Requires
+    `billing.payment.manage` on the trial's own account; a trial of an account where the caller lacks it
+    answers 404.
 
     Args:
         trial_id (UUID):

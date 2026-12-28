@@ -305,14 +305,16 @@ def list_trash(root: Path) -> list[TrashEntry]:
             entry = TrashEntry(**{k: data[k] for k in TrashEntry.__dataclass_fields__})
         except (OSError, ValueError, KeyError, TypeError):
             continue
-        if not (trash_root / entry.trash_id).exists():
+        if (not isinstance(entry.trash_id, str)
+                or manifest.name != entry.trash_id + _MANIFEST_SUFFIX
+                or not (trash_root / entry.trash_id).exists()):
             continue
         out.append(entry)
     out.sort(key=lambda e: e.trashed_at, reverse=True)
     return out
 
 
-def restore_from_trash(root: Path, trash_id: str) -> str:
+def restore_from_trash(root: Path, trash_id: str, *, hidden=None) -> str:
     """Put a binned entry back where it came from (or, if that folder is
     gone, recreate it). Returns the restored logical path. A same-named
     file that appeared there since gets the restored one suffixed rather
@@ -326,11 +328,15 @@ def restore_from_trash(root: Path, trash_id: str) -> str:
     try:
         data = json.loads(manifest.read_text(encoding="utf-8"))
         original = str(data["original_path"])
+        if hidden and (data.get("trash_id") != tid or hidden(data["original_path"])):
+            raise FileOpError(404, "not_found", "Unavailable trash entry")
     except (OSError, ValueError, KeyError) as exc:
         raise FileOpError(500, "bad_manifest", "Trash record is unreadable") from exc
     dest = resolve_inside(root, original)  # confinement even for our own manifest
-    dest.parent.mkdir(parents=True, exist_ok=True)
     final = dest if not dest.exists() else _unique_child(dest.parent, dest.name)
+    if hidden and hidden(to_logical(root, final)):
+        raise FileOpError(404, "not_found", "Unavailable trash entry")
+    dest.parent.mkdir(parents=True, exist_ok=True)
     try:
         from agntspace.vault.article_guard import guard_move
         with guard_move(payload, final):
@@ -341,7 +347,7 @@ def restore_from_trash(root: Path, trash_id: str) -> str:
     return to_logical(root, final)
 
 
-def empty_trash_entry(root: Path, trash_id: str) -> TrashEntry:
+def empty_trash_entry(root: Path, trash_id: str, *, hidden=None) -> TrashEntry:
     """PERMANENTLY delete one binned entry. The only unlink in this module.
 
     Not agent-reachable by construction — see the module docstring.
@@ -361,6 +367,8 @@ def empty_trash_entry(root: Path, trash_id: str) -> TrashEntry:
             trash_id=tid, name=tid, original_path="", kind="dir" if payload.is_dir() else "file",
             size=0, trashed_at="",
         )
+    if hidden and (entry.trash_id != tid or hidden(entry.original_path)):
+        raise FileOpError(404, "not_found", "Unavailable trash entry")
     try:
         if payload.is_dir():
             shutil.rmtree(payload)

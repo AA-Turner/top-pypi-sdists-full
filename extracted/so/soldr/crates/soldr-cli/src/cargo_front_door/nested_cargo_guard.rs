@@ -1,58 +1,24 @@
-//! soldr#2924 — fail fast when a direct nested Cargo would self-lock.
+//! Fail-fast guard for direct nested Cargo invocations that would deadlock on
+//! the outer Cargo's build-directory lock (soldr#2924).
 //!
-//! A build script (or a compiler it drives) that runs
-//! `Command::new($CARGO) build` against the outer build's target directory
-//! waits forever: the outer Cargo holds the build-directory lock for its whole
-//! compile phase, and the nested Cargo blocks on it. The nested process runs
-//! the real toolchain Cargo, never Soldr, so the `IN_SOLDR_PID` entry guard
-//! ([`crate::reentrancy_guard`]) is structurally unable to see it — that guard
-//! owns nested *Soldr* entries; this one owns direct Cargo descendants that
-//! bypass Soldr entirely.
+//! Direct `$CARGO` calls from build scripts or compilers bypass Soldr (and
+//! thus [`crate::reentrancy_guard`]). Using the descendant observer shared
+//! with `--debug`, a descendant is a hazard when all three hold:
+//! 1. Its Cargo verb may take the build lock ([`super::nested_cargo::classify_cargo_descendant`];
+//!    unknown verbs/aliases fail closed).
+//! 2. Its ancestry reaches a lock-held phase (build script or compiler under
+//!    Cargo) with no intervening Soldr process — keeping `cargo clippy -> cargo check`,
+//!    nested Soldr fixtures, and test binaries (run after Cargo releases the lock)
+//!    out of scope.
+//! 3. Its argv lacks an explicit `--target-dir` distinct from every lock holder's
+//!    target dir (derived from the build script path or compiler `--out-dir`;
+//!    `CARGO_TARGET_DIR` and `--config` are not portably observable and never guessed safe).
 //!
-//! # What counts as a hazard
-//!
-//! The front door already observes its Cargo child's tree through the
-//! running-process descendant monitor (the same backend `--debug` tracing
-//! uses; one observer per run feeds both). A descendant is a hazard when all
-//! of these hold:
-//!
-//! 1. it is a Cargo invocation whose verb may take the build lock
-//!    ([`super::nested_cargo::classify_cargo_descendant`]; unknown verbs and
-//!    aliases fail closed);
-//! 2. its ancestry reaches a *lock-held phase* — a build script or compiler
-//!    whose parent is a Cargo process — with no Soldr process in between. A
-//!    Soldr process owns its own subtree: the nested front door runs its own
-//!    guard and the re-entrancy guard;
-//! 3. its command line does not prove a target directory distinct from every
-//!    such lock holder's. Only an explicit `--target-dir` is proof; the lock
-//!    holder's target is read from the build script's own path (or the
-//!    compiler's `--out-dir`), which always lies inside it. An env-only
-//!    `CARGO_TARGET_DIR` or a `--config` override is not observable portably
-//!    and is never guessed as safe.
-//!
-//! Anchoring on the lock-held phase, rather than on "any Cargo below the
-//! direct child", keeps three legitimate shapes out: `cargo clippy` running
-//! `cargo check` through `$CARGO` (no build script between them), nested Soldr
-//! fixtures (a Soldr boundary), and test bodies that build a scratch project
-//! (a test binary is not a lock-held phase — Cargo releases the build lock
-//! before it runs test binaries, verified on Linux with Cargo 1.88/1.94/1.98).
-//!
-//! # Modes
-//!
-//! `SOLDR_NESTED_CARGO` on the outer invocation selects the response:
-//! unset / `enforce` terminates the Cargo tree and fails the run with exit 1;
-//! `report` records and warns without terminating; `allow` is the explicit
-//! permit for a nested build isolated some way the observer cannot prove.
-//! Every hazard writes a redacted record under `<soldr root>/logs/nested-cargo/`.
-//! The front door strips the variable from Cargo's environment, so the permit
-//! is scoped to one outer Cargo run and never reaches a nested Soldr entry.
-//!
-//! # Platform coverage
-//!
-//! Linux and macOS report each descendant's parent pid, which the ancestry
-//! rule needs. Windows discovers descendants through the Job Object wired at
-//! spawn: the post-hoc attach used by the capture modes observes nothing there
-//! and its events carry no parent pid, so the guard is not armed on Windows.
+//! `SOLDR_NESTED_CARGO` selects action: unset/`enforce` kills the tree and
+//! exits 1; `report` warns; `allow` permits (stripped from child env so it
+//! never leaks into nested Soldr runs). Hazards write redacted records under
+//! `<soldr root>/logs/nested-cargo/`. Active on Linux/macOS only; Windows
+//! post-hoc Job Object attach provides no parent PIDs, so the guard is unarmed there.
 
 use crate::core::CommandEnvExt as _;
 use crate::platform::sync::Mutex;
@@ -214,14 +180,16 @@ impl Role {
         matches!(self, Self::Cargo(_))
     }
 
-    fn hop_kind(&self) -> Option<&'static str> {
+    #[expect(clippy::wildcard_enum_match_arm, reason = "baseline, soldr#5136")]
+    fn hop_kind(&self) -> Option<NestedPhaseKind> {
         match self {
-            Self::BuildScript { .. } => Some("build script"),
-            Self::Compiler { .. } => Some("compiler"),
+            Self::BuildScript { .. } => Some(NestedPhaseKind::BuildScript),
+            Self::Compiler { .. } => Some(NestedPhaseKind::Compiler),
             _ => None,
         }
     }
 
+    #[expect(clippy::wildcard_enum_match_arm, reason = "baseline, soldr#5136")]
     fn hop_evidence(&self) -> Option<&Path> {
         match self {
             Self::BuildScript { evidence } | Self::Compiler { evidence } => evidence.as_deref(),
@@ -300,6 +268,35 @@ impl HazardReason {
     }
 }
 
+/// The kind of Cargo phase sitting between an outer Cargo and a nested Cargo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum NestedPhaseKind {
+    BuildScript,
+    Compiler,
+}
+
+impl NestedPhaseKind {
+    #[must_use]
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            Self::BuildScript => "build script",
+            Self::Compiler => "compiler",
+        }
+    }
+}
+
+impl std::fmt::Display for NestedPhaseKind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl serde::Serialize for NestedPhaseKind {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
 /// A nested Cargo that will wait on an ancestor Cargo's build lock.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Hazard {
@@ -309,7 +306,7 @@ pub(crate) struct Hazard {
     /// The build script or compiler between the lock holder and the nested
     /// Cargo.
     pub(crate) phase_pid: u32,
-    pub(crate) phase_kind: &'static str,
+    pub(crate) phase_kind: NestedPhaseKind,
     pub(crate) exe_name: String,
     pub(crate) verb: String,
     pub(crate) head: String,
@@ -500,6 +497,7 @@ impl ProcessTree {
 
     /// Assess one observed process. `cwd_of` answers a process's working
     /// directory (only consulted for a relative `--target-dir`).
+    #[expect(clippy::wildcard_enum_match_arm, reason = "baseline, soldr#5136")]
     pub(crate) fn assess(&self, pid: u32, cwd_of: &dyn Fn(u32) -> Option<PathBuf>) -> Assessment {
         let Some(node) = self.nodes.get(&pid) else {
             return Assessment::NotCandidate;
@@ -518,7 +516,7 @@ impl ProcessTree {
         struct Phase<'a> {
             pid: u32,
             holder: u32,
-            kind: &'static str,
+            kind: NestedPhaseKind,
             evidence: Option<&'a Path>,
         }
         let mut phases: Vec<Phase<'_>> = Vec::new();
@@ -696,6 +694,7 @@ impl NestedCargoGuard {
     }
 
     /// Feed one observer event.
+    #[expect(clippy::wildcard_enum_match_arm, reason = "baseline, soldr#5136")]
     pub(crate) fn observe(&self, event: &running_process::ObserverEvent) {
         use running_process::ObserverEventKind;
         if self.walk {
@@ -736,6 +735,7 @@ impl NestedCargoGuard {
     /// children they took longer than that (soldr#4198). So the lock is only
     /// taken to copy the tree out and to merge and claim results back; every
     /// probe and every write runs on the copy, with the lock released.
+    #[expect(clippy::wildcard_enum_match_arm, reason = "baseline, soldr#5136")]
     fn tick_with(&self, probes: &Probes<'_>) {
         if self.tripped.load(Ordering::Acquire) {
             return;
@@ -860,11 +860,15 @@ impl NestedCargoGuard {
     pub(crate) fn kill_nested_if_alive(violation: &Violation) {
         use crate::platform::process::inspect::{is_alive, process_start_token};
         let pid = violation.hazard.nested_pid;
+        // Opened before the check, so the signal reaches what was checked.
+        let Ok(nested) = crate::platform::process::terminate::ProcessHandle::open(pid) else {
+            return;
+        };
         if violation.nested_start_token.is_some()
             && is_alive(pid)
             && process_start_token(pid) == violation.nested_start_token
         {
-            let _ = crate::platform::process::terminate::signal_pid(pid, true);
+            let _ = nested.signal(true);
         }
     }
 

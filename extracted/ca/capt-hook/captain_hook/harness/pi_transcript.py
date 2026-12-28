@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import re
 import threading
 from collections import OrderedDict
@@ -10,15 +11,28 @@ from typing import TYPE_CHECKING, Any
 
 import orjson
 from cc_transcript.parser import parse_events_from_bytes
-
-from captain_hook.harness.pi import extract_pi_content_text, normalize_pi_tool
+from cc_transcript.query import Session
+from cc_transcript.tools import expand_tool_names, matches_names
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Collection, Sequence
 
+    from cc_transcript.activity import ToolUse
     from cc_transcript.models import TranscriptEvent
-    from cc_transcript.query import Session
+    from cc_transcript.notifications import Notifications
 
+PI_TOOL_ALIASES: dict[str, str] = {
+    "bash": "Bash",
+    "powershell": "Bash",
+    "read": "Read",
+    "write": "Write",
+    "edit": "Edit",
+    "grep": "Grep",
+    "find": "Glob",
+    "ls": "LS",
+}
+BACKGROUND_TOOLS: frozenset[str] = expand_tool_names("Agent|Task|Bash") | frozenset({"exec_command"})
+TASK_TOOLS: frozenset[str] = frozenset({"Agent", "Task"})
 PI_SKILL_BLOCK_RE = re.compile(
     r'\A<skill name="([^"]+)" location="([^"]+)">\n([\s\S]*?)\n</skill>(?:\n\n([\s\S]+))?\Z'
 )
@@ -29,6 +43,130 @@ PI_SYSTEM_SKILL_RE = re.compile(
 PI_INDEX_MAX_ENTRIES = 32
 PI_INDEX_LOCK = threading.Lock()
 PI_INDEXES: OrderedDict[Path, PiTranscriptIndex] = OrderedDict()
+
+
+def parse_json_payload(value: Any) -> Any:
+    if not isinstance(value, str):
+        return value
+    stripped = value.strip()
+    if not stripped or stripped[0] not in "{[":
+        return value
+    try:
+        parsed = json.loads(stripped)
+    except (json.JSONDecodeError, ValueError):
+        return value
+    return parsed if isinstance(parsed, dict | list) else value
+
+
+def extract_pi_content_text(content: Any) -> str:
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "\n".join(
+            block["text"]
+            for block in content
+            if isinstance(block, dict) and block.get("type") == "text" and isinstance(block.get("text"), str)
+        )
+    return ""
+
+
+def normalize_pi_edit_span(span: Any) -> dict[str, Any]:
+    if not isinstance(span, dict):
+        return {}
+    out = dict(span)
+    if "oldText" in out and "old_string" not in out:
+        out["old_string"] = out.pop("oldText")
+    if "newText" in out and "new_string" not in out:
+        out["new_string"] = out.pop("newText")
+    return out
+
+
+def normalize_pi_mcp_tool(raw_name: str) -> str:
+    if not raw_name.startswith("mcp__"):
+        return raw_name
+    parts = raw_name.split("__", 2)
+    if len(parts) != 3 or not parts[1] or not parts[2]:
+        return raw_name
+    server, tool = parts[1], parts[2]
+    if "-" not in server and "_" in server and not server.startswith("plugin_"):
+        return f"mcp__{server.replace('_', '-')}__{tool}"
+    return raw_name
+
+
+def normalize_pi_tool(raw_name: str, raw_input: Any) -> tuple[str, dict[str, Any]]:
+    canonical = PI_TOOL_ALIASES.get(raw_name) or normalize_pi_mcp_tool(raw_name)
+    parsed = parse_json_payload(raw_input) if isinstance(raw_input, str) else raw_input
+    if not isinstance(parsed, dict):
+        return canonical, {}
+    inp: dict[str, Any] = dict(parsed)
+    if canonical in ("Read", "Write"):
+        if "path" in inp and "file_path" not in inp:
+            inp["file_path"] = inp.pop("path")
+        return canonical, inp
+    if canonical == "Edit":
+        if "path" in inp and "file_path" not in inp:
+            inp["file_path"] = inp.pop("path")
+        raw_edits = inp.get("edits")
+        if isinstance(raw_edits, list) and len(raw_edits) == 1 and isinstance(raw_edits[0], dict):
+            span = normalize_pi_edit_span(raw_edits[0])
+            inp.pop("edits")
+            inp.update(span)
+            return "Edit", inp
+        if isinstance(raw_edits, list):
+            inp["edits"] = [normalize_pi_edit_span(item) for item in raw_edits]
+            return "MultiEdit", inp
+        if "oldText" in inp and "old_string" not in inp:
+            inp["old_string"] = inp.pop("oldText")
+        if "newText" in inp and "new_string" not in inp:
+            inp["new_string"] = inp.pop("newText")
+        return "Edit", inp
+    if canonical == "Grep":
+        if "ignoreCase" in inp and "-i" not in inp:
+            inp["-i"] = inp.pop("ignoreCase")
+        if "context" in inp and "-C" not in inp:
+            inp["-C"] = inp.pop("context")
+        if "limit" in inp and "head_limit" not in inp:
+            inp["head_limit"] = inp.pop("limit")
+        return canonical, inp
+    return canonical, inp
+
+
+def ephemeral_wait(use: ToolUse, waiting_tools: frozenset[str]) -> bool:
+    name = use.call.name
+    if matches_names(name, waiting_tools):
+        return True
+    raw = use.call.raw
+    if matches_names(name, BACKGROUND_TOOLS) and raw.get("run_in_background") is True:
+        return True
+    return matches_names(name, TASK_TOOLS) and not isinstance(raw.get("subagent_type"), str)
+
+
+def pending_async(use: ToolUse, notifications: Notifications) -> bool:
+    tool_use_id = use.ref.tool_use_id
+    if tool_use_id is None:
+        return False
+    if use.call.name in TASK_TOOLS:
+        return use.result is not None and use.result.is_async and not notifications.completed(tool_use_id)
+    return use.call.name == "Workflow" and not notifications.completed(tool_use_id)
+
+
+class PiSession(Session):
+    __slots__ = ()
+
+    def activity_probe(
+        self,
+        *,
+        waiting_tools: Collection[str],
+        tool_registry_generation: str,
+        human_facing_tools: Collection[str] = (),
+    ) -> bool:
+        waiting = frozenset(waiting_tools)
+        notifications = self.notifications
+        return (
+            notifications.has_pending
+            or any(ephemeral_wait(use, waiting) for use in self.current_turn.tool_calls)
+            or any(pending_async(use, notifications) for use in self.tool_calls)
+        )
 
 
 @dataclass(slots=True)
@@ -50,8 +188,8 @@ class PiTranscriptIndex:
     skill_locations: dict[str, str] = field(default_factory=dict)
     synthetic_skill_ids: set[str] = field(default_factory=set)
     branch_events: list[TranscriptEvent] = field(default_factory=list)
-    full_session: Session | None = None
-    tail_sessions: dict[int, Session] = field(default_factory=dict)
+    full_session: PiSession | None = None
+    tail_sessions: dict[int, PiSession] = field(default_factory=dict)
     lock: threading.Lock = field(default_factory=threading.Lock)
 
 
@@ -354,17 +492,18 @@ def translate_pi_entry(
             result_blocks.append(
                 {"type": "tool_result", "tool_use_id": skill_id, "content": "", "is_error": is_error}
             )
-        return [
-            {
-                "type": "user",
-                "uuid": entry_id,
-                "parentUuid": parent_id,
-                "sessionId": session_id,
-                "timestamp": msg_ts,
-                "cwd": cwd,
-                "message": {"role": "user", "content": result_blocks},
-            }
-        ]
+        line: dict[str, Any] = {
+            "type": "user",
+            "uuid": entry_id,
+            "parentUuid": parent_id,
+            "sessionId": session_id,
+            "timestamp": msg_ts,
+            "cwd": cwd,
+            "message": {"role": "user", "content": result_blocks},
+        }
+        if isinstance(details := msg.get("details"), dict):
+            line["toolUseResult"] = details
+        return [line]
 
     if role == "bashExecution" and isinstance(command := msg.get("command"), str):
         bash_id = f"pi-bash-{entry_id}"
@@ -663,20 +802,25 @@ def get_pi_index(path: Path) -> PiTranscriptIndex:
         return index
 
 
-def load_pi_transcript(path: Path, *, tail: int | None = None) -> Session:
-    """Load a pi v3 session JSONL file into a ``cc_transcript.query.Session``."""
+def lift_pi_session(events: Sequence[TranscriptEvent], *, path: Path) -> PiSession:
     from captain_hook.transcripts import lift_session
 
+    session = lift_session(events, path=path)
+    return PiSession(session.turns, session.path, session.attachments)
+
+
+def load_pi_transcript(path: Path, *, tail: int | None = None) -> PiSession:
+    """Load a pi v3 session JSONL file into a :class:`PiSession`."""
     index = get_pi_index(path)
     with index.lock:
         sync_pi_index(index)
         if tail is None or tail <= 0 or len(index.branch_events) <= tail:
             if index.full_session is None:
-                index.full_session = lift_session(index.branch_events, path=path)
+                index.full_session = lift_pi_session(index.branch_events, path=path)
             return index.full_session
         cached = index.tail_sessions.get(tail)
         if cached is not None:
             return cached
-        session = lift_session(index.branch_events[-tail:], path=path)
+        session = lift_pi_session(index.branch_events[-tail:], path=path)
         index.tail_sessions[tail] = session
         return session

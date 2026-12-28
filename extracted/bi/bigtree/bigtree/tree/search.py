@@ -3,15 +3,6 @@ from typing import Any, Callable, Iterable, TypeVar
 from bigtree.node import basenode, dagnode, node
 from bigtree.utils import exceptions, iterators
 
-try:
-    import re
-
-except ImportError:  # pragma: no cover
-    from unittest.mock import MagicMock
-
-    re = MagicMock()
-
-
 __all__ = [
     "findall",
     "find",
@@ -45,7 +36,7 @@ def __check_result_count(
         min_count: checks for minimum number of occurrences, raise exceptions.SearchError if the number of results do
             not meet min_count
         max_count: checks for maximum number of occurrences, raise exceptions.SearchError if the number of results do
-            not meet min_count
+            not meet max_count
     """
     if min_count and len(result) < min_count:
         raise exceptions.SearchError(
@@ -85,7 +76,7 @@ def findall(
         min_count: checks for minimum number of occurrences, raise exceptions.SearchError if the number of results do
             not meet min_count
         max_count: checks for maximum number of occurrences, raise exceptions.SearchError if the number of results do
-            not meet min_count
+            not meet max_count
 
     Returns:
         Search results
@@ -114,7 +105,7 @@ def find(tree: T, condition: Callable[[T], bool], max_depth: int = 0) -> T | Non
         >>> tree.find(lambda node: node.age > 5)
         Traceback (most recent call last):
             ...
-        bigtree.utils.exceptions.exceptions.SearchError: Expected less than or equal to 1 element(s), found 4 elements
+        bigtree.utils.exceptions.SearchError: Expected less than or equal to 1 element(s), found 4 elements
         (Node(/a, age=90), Node(/a/b, age=65), Node(/a/c, age=60), Node(/a/c/d, age=40))
 
     Args:
@@ -156,6 +147,8 @@ def find_name(
         Search result
     """
     if regex:
+        import re
+
         pattern = re.compile(name)
         return find(
             tree, lambda _node: bool(re.search(pattern, _node.node_name)), max_depth
@@ -192,6 +185,8 @@ def find_names(
         Search results
     """
     if regex:
+        import re
+
         pattern = re.compile(name)
         return findall(
             tree, lambda _node: bool(re.search(pattern, _node.node_name)), max_depth
@@ -219,7 +214,7 @@ def find_relative_path(tree: NodeT, path_name: str) -> NodeT | None:
         >>> find_relative_path(d, "../../*")
         Traceback (most recent call last):
             ...
-        bigtree.utils.exceptions.exceptions.SearchError: Expected less than or equal to 1 element(s), found 2 elements
+        bigtree.utils.exceptions.SearchError: Expected less than or equal to 1 element(s), found 2 elements
         (Node(/a/b, age=65), Node(/a/c, age=60))
 
     Args:
@@ -264,7 +259,7 @@ def find_relative_paths(
         min_count: checks for minimum number of occurrences, raise exceptions.SearchError if the number of results do
             not meet min_count
         max_count: checks for maximum number of occurrences, raise exceptions.SearchError if the number of results do
-            not meet min_count
+            not meet max_count
 
     Returns:
         Search results
@@ -518,7 +513,7 @@ def find_children(
         min_count: checks for minimum number of occurrences, raise exceptions.SearchError if the number of results do
             not meet min_count
         max_count: checks for maximum number of occurrences, raise exceptions.SearchError if the number of results do
-            not meet min_count
+            not meet max_count
 
     Returns:
         Search results

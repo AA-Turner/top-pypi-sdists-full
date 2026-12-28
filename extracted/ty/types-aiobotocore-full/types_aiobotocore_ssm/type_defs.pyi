@@ -40,6 +40,7 @@ from .literals import (
     AutomationTypeType,
     CalendarStateType,
     CloudConnectorFilterKeyType,
+    CloudProviderType,
     CommandFilterKeyType,
     CommandInvocationStatusType,
     CommandPluginStatusType,
@@ -51,6 +52,7 @@ from .literals import (
     ConnectionStatusType,
     DeletionModeType,
     DescribeActivationsFilterKeysType,
+    DHMCPermissionModelType,
     DocumentFilterKeyType,
     DocumentFormatType,
     DocumentHashTypeType,
@@ -103,6 +105,7 @@ from .literals import (
     PatchSetType,
     PingStatusType,
     PlatformTypeType,
+    ProviderType,
     RebootOptionType,
     ResourceTypeForTaggingType,
     ResourceTypeType,
@@ -345,6 +348,11 @@ __all__ = (
     "ExecutionPreviewTypeDef",
     "FailedCreateAssociationTypeDef",
     "FailureDetailsTypeDef",
+    "GcpConfigurationOutputTypeDef",
+    "GcpConfigurationTargetsOutputTypeDef",
+    "GcpConfigurationTargetsTypeDef",
+    "GcpConfigurationTypeDef",
+    "GcpProjectTypeDef",
     "GetAccessTokenRequestTypeDef",
     "GetAccessTokenResponseTypeDef",
     "GetAutomationExecutionRequestTypeDef",
@@ -581,6 +589,8 @@ __all__ = (
     "PutParameterResultTypeDef",
     "PutResourcePolicyRequestTypeDef",
     "PutResourcePolicyResponseTypeDef",
+    "RegisterDefaultHostManagementConfigurationRequestTypeDef",
+    "RegisterDefaultHostManagementConfigurationResultTypeDef",
     "RegisterDefaultPatchBaselineRequestTypeDef",
     "RegisterDefaultPatchBaselineResultTypeDef",
     "RegisterPatchBaselineForPatchGroupRequestTypeDef",
@@ -646,6 +656,7 @@ __all__ = (
     "TargetPreviewTypeDef",
     "TargetTypeDef",
     "TargetUnionTypeDef",
+    "TargetsSummaryTypeDef",
     "TerminateSessionRequestTypeDef",
     "TerminateSessionResponseTypeDef",
     "TimestampTypeDef",
@@ -784,6 +795,13 @@ class ProgressCountersTypeDef(TypedDict):
     CancelledSteps: NotRequired[int]
     TimedOutSteps: NotRequired[int]
 
+class TargetsSummaryTypeDef(TypedDict):
+    TotalCount: NotRequired[int]
+    StartedCount: NotRequired[int]
+    CompletedCount: NotRequired[int]
+    SuccessfulCount: NotRequired[int]
+    FailedCount: NotRequired[int]
+
 class AzureSubscriptionTypeDef(TypedDict):
     Id: str
     DisplayName: NotRequired[str]
@@ -808,6 +826,8 @@ class CloudConnectorSummaryTypeDef(TypedDict):
     RoleArn: NotRequired[str]
     CreatedAt: NotRequired[datetime]
     UpdatedAt: NotRequired[datetime]
+    Provider: NotRequired[ProviderType]
+    ConfigConnectorArn: NotRequired[str]
 
 class CloudWatchOutputConfigTypeDef(TypedDict):
     CloudWatchLogGroupName: NotRequired[str]
@@ -1250,6 +1270,7 @@ class DocumentVersionInfoTypeDef(TypedDict):
     Status: NotRequired[DocumentStatusType]
     StatusInformation: NotRequired[str]
     ReviewStatus: NotRequired[ReviewStatusType]
+    CloudProviders: NotRequired[list[CloudProviderType]]
 
 class PatchStatusTypeDef(TypedDict):
     DeploymentStatus: NotRequired[PatchDeploymentStatusType]
@@ -1260,6 +1281,10 @@ class FailureDetailsTypeDef(TypedDict):
     FailureStage: NotRequired[str]
     FailureType: NotRequired[str]
     Details: NotRequired[dict[str, list[str]]]
+
+class GcpProjectTypeDef(TypedDict):
+    ProjectId: str
+    ProjectDisplayName: NotRequired[str]
 
 class GetAccessTokenRequestTypeDef(TypedDict):
     AccessRequestId: str
@@ -1629,6 +1654,11 @@ class PutResourcePolicyRequestTypeDef(TypedDict):
     PolicyId: NotRequired[str]
     PolicyHash: NotRequired[str]
 
+class RegisterDefaultHostManagementConfigurationRequestTypeDef(TypedDict):
+    PermissionModel: DHMCPermissionModelType
+    RoleArn: NotRequired[str]
+    Overwrite: NotRequired[bool]
+
 class RegisterDefaultPatchBaselineRequestTypeDef(TypedDict):
     BaselineId: str
 
@@ -1988,6 +2018,10 @@ class PutResourcePolicyResponseTypeDef(TypedDict):
     PolicyHash: str
     ResponseMetadata: ResponseMetadataTypeDef
 
+class RegisterDefaultHostManagementConfigurationResultTypeDef(TypedDict):
+    RoleArn: str
+    ResponseMetadata: ResponseMetadataTypeDef
+
 class RegisterDefaultPatchBaselineResultTypeDef(TypedDict):
     BaselineId: str
     ResponseMetadata: ResponseMetadataTypeDef
@@ -2147,6 +2181,7 @@ class UpdateDocumentRequestTypeDef(TypedDict):
     DocumentVersion: NotRequired[str]
     DocumentFormat: NotRequired[DocumentFormatType]
     TargetType: NotRequired[str]
+    CloudProviders: NotRequired[Sequence[CloudProviderType]]
 
 class DescribeAutomationExecutionsRequestTypeDef(TypedDict):
     Filters: NotRequired[Sequence[AutomationExecutionFilterTypeDef]]
@@ -2302,6 +2337,7 @@ class CreateDocumentRequestTypeDef(TypedDict):
     DocumentFormat: NotRequired[DocumentFormatType]
     TargetType: NotRequired[str]
     Tags: NotRequired[Sequence[TagTypeDef]]
+    CloudProviders: NotRequired[Sequence[CloudProviderType]]
 
 class DocumentIdentifierTypeDef(TypedDict):
     Name: NotRequired[str]
@@ -2319,6 +2355,7 @@ class DocumentIdentifierTypeDef(TypedDict):
     Requires: NotRequired[list[DocumentRequiresTypeDef]]
     ReviewStatus: NotRequired[ReviewStatusType]
     Author: NotRequired[str]
+    CloudProviders: NotRequired[list[CloudProviderType]]
 
 class GetDocumentResultTypeDef(TypedDict):
     Name: str
@@ -2846,6 +2883,7 @@ class DocumentDescriptionTypeDef(TypedDict):
     ReviewStatus: NotRequired[ReviewStatusType]
     Category: NotRequired[list[str]]
     CategoryEnum: NotRequired[list[str]]
+    CloudProviders: NotRequired[list[CloudProviderType]]
 
 class ListDocumentsRequestPaginateTypeDef(TypedDict):
     DocumentFilterList: NotRequired[Sequence[DocumentFilterTypeDef]]
@@ -2877,6 +2915,12 @@ class ListDocumentVersionsResultTypeDef(TypedDict):
 class EffectivePatchTypeDef(TypedDict):
     Patch: NotRequired[PatchTypeDef]
     PatchStatus: NotRequired[PatchStatusTypeDef]
+
+class GcpConfigurationTargetsOutputTypeDef(TypedDict):
+    Projects: NotRequired[list[GcpProjectTypeDef]]
+
+class GcpConfigurationTargetsTypeDef(TypedDict):
+    Projects: NotRequired[Sequence[GcpProjectTypeDef]]
 
 class GetCommandInvocationRequestWaitTypeDef(TypedDict):
     CommandId: str
@@ -3436,6 +3480,18 @@ class DescribeEffectivePatchesForPatchBaselineResultTypeDef(TypedDict):
     ResponseMetadata: ResponseMetadataTypeDef
     NextToken: NotRequired[str]
 
+class GcpConfigurationOutputTypeDef(TypedDict):
+    WorkloadIdentityPoolProvider: str
+    ServiceAccountEmail: str
+    OrganizationId: NotRequired[str]
+    Targets: NotRequired[GcpConfigurationTargetsOutputTypeDef]
+
+class GcpConfigurationTypeDef(TypedDict):
+    WorkloadIdentityPoolProvider: str
+    ServiceAccountEmail: str
+    OrganizationId: NotRequired[str]
+    Targets: NotRequired[GcpConfigurationTargetsTypeDef]
+
 class InventoryAggregatorPaginatorTypeDef(TypedDict):
     Expression: NotRequired[str]
     Aggregators: NotRequired[Sequence[Mapping[str, Any]]]
@@ -3824,12 +3880,6 @@ class GetExecutionPreviewResponseTypeDef(TypedDict):
     ExecutionPreview: ExecutionPreviewTypeDef
     ResponseMetadata: ResponseMetadataTypeDef
 
-class CloudConnectorConfigurationOutputTypeDef(TypedDict):
-    AzureConfiguration: NotRequired[AzureConfigurationOutputTypeDef]
-
-class CloudConnectorConfigurationTypeDef(TypedDict):
-    AzureConfiguration: NotRequired[AzureConfigurationTypeDef]
-
 class GetMaintenanceWindowTaskResultTypeDef(TypedDict):
     WindowId: str
     WindowTaskId: str
@@ -3884,6 +3934,14 @@ class ListDocumentMetadataHistoryResponseTypeDef(TypedDict):
     Metadata: DocumentMetadataResponseInfoTypeDef
     ResponseMetadata: ResponseMetadataTypeDef
     NextToken: NotRequired[str]
+
+class CloudConnectorConfigurationOutputTypeDef(TypedDict):
+    AzureConfiguration: NotRequired[AzureConfigurationOutputTypeDef]
+    GcpConfiguration: NotRequired[GcpConfigurationOutputTypeDef]
+
+class CloudConnectorConfigurationTypeDef(TypedDict):
+    AzureConfiguration: NotRequired[AzureConfigurationTypeDef]
+    GcpConfiguration: NotRequired[GcpConfigurationTypeDef]
 
 class GetInventoryRequestPaginateTypeDef(TypedDict):
     Filters: NotRequired[Sequence[InventoryFilterTypeDef]]
@@ -4039,6 +4097,7 @@ class AutomationExecutionTypeDef(TypedDict):
     AssociationId: NotRequired[str]
     ChangeRequestName: NotRequired[str]
     Variables: NotRequired[dict[str, list[str]]]
+    TargetsSummary: NotRequired[TargetsSummaryTypeDef]
 
 class DescribeAutomationStepExecutionsResultTypeDef(TypedDict):
     StepExecutions: list[StepExecutionTypeDef]
@@ -4285,8 +4344,8 @@ class CreateCloudConnectorRequestTypeDef(TypedDict):
     DisplayName: str
     RoleArn: str
     Configuration: CloudConnectorConfigurationUnionTypeDef
-    ConfigConnectorArn: str
     Description: NotRequired[str]
+    ConfigConnectorArn: NotRequired[str]
     Tags: NotRequired[Sequence[TagTypeDef]]
 
 class UpdateCloudConnectorRequestTypeDef(TypedDict):

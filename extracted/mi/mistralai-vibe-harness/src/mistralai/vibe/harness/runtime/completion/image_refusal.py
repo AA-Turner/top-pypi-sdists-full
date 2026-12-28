@@ -2,8 +2,10 @@
 
 `classify_image_refusal` reads a failed reply's HTTP status and body, and returns an
 `ImageRefusal` for every 400, 413 or 422: its `kind` names the refusal when the provider's
-text is one this module knows, and is `unrecognized` otherwise. It only describes the
-refusal, for the logs (`image_refusal_telemetry`): no Runtime behavior depends on it.
+text is one this module knows, and is `unrecognized` otherwise. The logs read it
+(`image_refusal_telemetry`). The Mistral provider also takes the limit of the Mistral API's own
+`count` refusal from it, and lowers the Session's image limit to that limit. No other kind
+changes the Runtime's behavior.
 
 Each known text is matched whole, as its producer writes it:
 
@@ -18,6 +20,9 @@ Each known text is matched whole, as its producer writes it:
   {size} bytes > {limit} bytes", and an image over its side limit with "At least one of the
   image dimensions exceed max allowed size: {limit} pixels" (or "... for many-image
   requests: ...") and the details `image_dimensions_too_large`;
+- an endpoint that takes no image in a message with role `tool` refuses it with one of the
+  texts `tool_message_images` knows, such as OpenAI's "Image URLs are only allowed for
+  messages with role 'user', but this message with role 'tool' contains an image URL.";
 - a LiteLLM proxy puts the upstream provider's error in its own message, as
   "litellm.{Error}: {Upstream}Exception - {upstream body}", which is read in turn.
 
@@ -38,6 +43,7 @@ from typing import Literal
 
 from ..http import shown_origin
 from ..model import RuntimeModel
+from .tool_message_images import refuses_tool_message_images
 
 type ImageRefusalKind = Literal[
     # More images than the route takes.
@@ -52,6 +58,8 @@ type ImageRefusalKind = Literal[
     "image_unreadable",
     # A model that takes no image input.
     "image_unsupported",
+    # An endpoint that takes no image in a message with role `tool`.
+    "tool_message_image",
     # A 400, 413 or 422 whose text is not one of the above.
     "unrecognized",
 ]
@@ -230,6 +238,8 @@ def _known_refusal(error: _ProviderError) -> dict[str, object] | None:
     message = error.message
     if message is None:
         return None
+    if refuses_tool_message_images(message):
+        return {"kind": "tool_message_image"}
     if error.type == _INVALID_ARGS_TYPE:
         if match := _MISTRAL_TOO_MANY_IMAGES.fullmatch(message):
             return _fields("count", "images", limit=int(match.group(1)))

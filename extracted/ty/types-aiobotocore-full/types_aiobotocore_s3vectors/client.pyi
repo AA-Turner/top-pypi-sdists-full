@@ -47,6 +47,8 @@ from .type_defs import (
     GetIndexInputTypeDef,
     GetIndexOutputTypeDef,
     GetVectorBucketInputTypeDef,
+    GetVectorBucketLoggingInputTypeDef,
+    GetVectorBucketLoggingOutputTypeDef,
     GetVectorBucketOutputTypeDef,
     GetVectorBucketPolicyInputTypeDef,
     GetVectorBucketPolicyOutputTypeDef,
@@ -61,6 +63,7 @@ from .type_defs import (
     ListVectorsInputTypeDef,
     ListVectorsOutputTypeDef,
     PutVectorBucketDefaultIndexModeInputTypeDef,
+    PutVectorBucketLoggingInputTypeDef,
     PutVectorBucketPolicyInputTypeDef,
     PutVectorsInputTypeDef,
     QueryVectorsInputTypeDef,
@@ -68,6 +71,8 @@ from .type_defs import (
     TagResourceInputTypeDef,
     UntagResourceInputTypeDef,
     UpdateIndexModeInputTypeDef,
+    UpdateMetadataConfigurationInputTypeDef,
+    UpdateMetadataConfigurationOutputTypeDef,
 )
 
 if sys.version_info >= (3, 12):
@@ -203,6 +208,16 @@ class S3VectorsClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_s3vectors/client/#get_vector_bucket)
         """
 
+    async def get_vector_bucket_logging(
+        self, **kwargs: Unpack[GetVectorBucketLoggingInputTypeDef]
+    ) -> GetVectorBucketLoggingOutputTypeDef:
+        """
+        Gets the server access logging configuration for a vector bucket.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/s3vectors/client/get_vector_bucket_logging.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_s3vectors/client/#get_vector_bucket_logging)
+        """
+
     async def get_vector_bucket_policy(
         self, **kwargs: Unpack[GetVectorBucketPolicyInputTypeDef]
     ) -> GetVectorBucketPolicyOutputTypeDef:
@@ -274,6 +289,17 @@ class S3VectorsClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_s3vectors/client/#put_vector_bucket_default_index_mode)
         """
 
+    async def put_vector_bucket_logging(
+        self, **kwargs: Unpack[PutVectorBucketLoggingInputTypeDef]
+    ) -> dict[str, Any]:
+        """
+        Sets, updates, or removes the server access logging configuration for a vector
+        bucket.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/s3vectors/client/put_vector_bucket_logging.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_s3vectors/client/#put_vector_bucket_logging)
+        """
+
     async def put_vector_bucket_policy(
         self, **kwargs: Unpack[PutVectorBucketPolicyInputTypeDef]
     ) -> dict[str, Any]:
@@ -296,8 +322,8 @@ class S3VectorsClient(AioBaseClient):
         self, **kwargs: Unpack[QueryVectorsInputTypeDef]
     ) -> QueryVectorsOutputTypeDef:
         """
-        Performs an approximate nearest neighbor search query in a vector index using a
-        query vector.
+        Returns matching vector keys from a vector index ranked by vector similarity,
+        full-text relevance, or both.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/s3vectors/client/query_vectors.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_s3vectors/client/#query_vectors)
@@ -328,6 +354,16 @@ class S3VectorsClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/s3vectors/client/update_index_mode.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_s3vectors/client/#update_index_mode)
+        """
+
+    async def update_metadata_configuration(
+        self, **kwargs: Unpack[UpdateMetadataConfigurationInputTypeDef]
+    ) -> UpdateMetadataConfigurationOutputTypeDef:
+        """
+        Adds or deletes text search configurations on a vector index.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/s3vectors/client/update_metadata_configuration.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_s3vectors/client/#update_metadata_configuration)
         """
 
     @overload  # type: ignore[override]

@@ -91,6 +91,8 @@ from .type_defs import (
     GetBucketAnalyticsConfigurationRequestTypeDef,
     GetBucketCorsOutputTypeDef,
     GetBucketCorsRequestTypeDef,
+    GetBucketDefaultStorageClassOutputTypeDef,
+    GetBucketDefaultStorageClassRequestTypeDef,
     GetBucketEncryptionOutputTypeDef,
     GetBucketEncryptionRequestTypeDef,
     GetBucketIntelligentTieringConfigurationOutputTypeDef,
@@ -147,6 +149,8 @@ from .type_defs import (
     GetObjectTaggingRequestTypeDef,
     GetObjectTorrentOutputTypeDef,
     GetObjectTorrentRequestTypeDef,
+    GetPartOutputTypeDef,
+    GetPartRequestTypeDef,
     GetPublicAccessBlockOutputTypeDef,
     GetPublicAccessBlockRequestTypeDef,
     HeadBucketOutputTypeDef,
@@ -184,6 +188,7 @@ from .type_defs import (
     PutBucketAclRequestTypeDef,
     PutBucketAnalyticsConfigurationRequestTypeDef,
     PutBucketCorsRequestTypeDef,
+    PutBucketDefaultStorageClassRequestTypeDef,
     PutBucketEncryptionRequestTypeDef,
     PutBucketIntelligentTieringConfigurationRequestTypeDef,
     PutBucketInventoryConfigurationRequestTypeDef,
@@ -269,6 +274,7 @@ class Exceptions(BaseClientExceptions):
     NoSuchAnnotation: type[BotocoreClientError]
     NoSuchBucket: type[BotocoreClientError]
     NoSuchKey: type[BotocoreClientError]
+    NoSuchPart: type[BotocoreClientError]
     NoSuchUpload: type[BotocoreClientError]
     ObjectAlreadyInActiveTierError: type[BotocoreClientError]
     ObjectNotInActiveTierError: type[BotocoreClientError]
@@ -483,7 +489,7 @@ class S3Client(AioBaseClient):
     ) -> EmptyResponseMetadataTypeDef:
         """
         We recommend that you delete your S3 Metadata configurations by using the V2 <a
-        href="https://docs.aws.amazon.com/AmazonS3/latest/API/API_DeleteBucketMetadataTableConfiguration.html">DeleteBucketMetadataTableConfiguration</a>
+        href="https://docs.aws.amazon.com/AmazonS3/latest/API/API_DeleteBucketMetadataConfiguration.html">DeleteBucketMetadataConfiguration</a>
         API operation.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/s3/client/delete_bucket_metadata_table_configuration.html)
@@ -653,6 +659,16 @@ class S3Client(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_s3/client/#get_bucket_cors)
         """
 
+    async def get_bucket_default_storage_class(
+        self, **kwargs: Unpack[GetBucketDefaultStorageClassRequestTypeDef]
+    ) -> GetBucketDefaultStorageClassOutputTypeDef:
+        """
+        This operation is not supported for directory buckets.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/s3/client/get_bucket_default_storage_class.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_s3/client/#get_bucket_default_storage_class)
+        """
+
     async def get_bucket_encryption(
         self, **kwargs: Unpack[GetBucketEncryptionRequestTypeDef]
     ) -> GetBucketEncryptionOutputTypeDef:
@@ -741,7 +757,7 @@ class S3Client(AioBaseClient):
         """
         We recommend that you retrieve your S3 Metadata configurations by using the V2
         <a
-        href="https://docs.aws.amazon.com/AmazonS3/latest/API/API_GetBucketMetadataTableConfiguration.html">GetBucketMetadataTableConfiguration</a>
+        href="https://docs.aws.amazon.com/AmazonS3/latest/API/API_GetBucketMetadataConfiguration.html">GetBucketMetadataConfiguration</a>
         API operation.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/s3/client/get_bucket_metadata_table_configuration.html)
@@ -948,6 +964,14 @@ class S3Client(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_s3/client/#get_object_torrent)
         """
 
+    async def get_part(self, **kwargs: Unpack[GetPartRequestTypeDef]) -> GetPartOutputTypeDef:
+        """
+        Retrieves a single part of an in-progress or completed multipart upload.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/s3/client/get_part.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_s3/client/#get_part)
+        """
+
     async def get_public_access_block(
         self, **kwargs: Unpack[GetPublicAccessBlockRequestTypeDef]
     ) -> GetPublicAccessBlockOutputTypeDef:
@@ -1149,6 +1173,16 @@ class S3Client(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/s3/client/put_bucket_cors.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_s3/client/#put_bucket_cors)
+        """
+
+    async def put_bucket_default_storage_class(
+        self, **kwargs: Unpack[PutBucketDefaultStorageClassRequestTypeDef]
+    ) -> EmptyResponseMetadataTypeDef:
+        """
+        This operation is not supported for directory buckets.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/s3/client/put_bucket_default_storage_class.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_s3/client/#put_bucket_default_storage_class)
         """
 
     async def put_bucket_encryption(

@@ -2180,6 +2180,32 @@ def test_creation_retry_freezes_caller_owned_metadata_and_lists():
     assert submitted["spec"]["allow_list"] == ["1.1.1.1/32"]
 
 
+@pytest.mark.parametrize(
+    "action,options,body",
+    [
+        ("pause", {}, {}),
+        ("stop", {"no_snapshot": True}, {"no_snapshot": True}),
+        ("start", {"wait": False}, {}),
+        ("start", {"wait": False, "cold": True}, {"cold": True}),
+    ],
+)
+def test_vm_lifecycle_allows_for_lock_wait_and_snapshot(monkeypatch, action, options, body):
+    selected = service()
+    selected.http.json.side_effect = [
+        GatewayHTTPError(409, "VM operation already in progress"),
+        {"name": "dev"},
+    ]
+    vm = VM("dev", _service=selected)
+    clock = MagicMock()
+    clock.monotonic.side_effect = [0, 0, 180, 180]
+    monkeypatch.setattr(vm_module, "time", clock)
+    getattr(vm, action)(**options)
+    first, retry = selected.http.json.call_args_list
+    assert first.args == retry.args == ("POST", f"/api/v1/vm/{{ws}}/dev/{action}")
+    assert first.kwargs == {"json": body, "timeout": 16 * 60}
+    assert retry.kwargs == {"json": body, "timeout": 13 * 60}
+
+
 def test_activity_touch_retries_transient_lifecycle_lock():
     selected = service()
     selected.http.json.side_effect = [

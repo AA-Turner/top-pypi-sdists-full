@@ -60,7 +60,8 @@ from bitfab.sandbox import (
     SandboxStartCtx,
     combine_sandboxes,
     is_sandbox_off,
-    without_sandbox,
+    sandbox_off,
+    warn_of_blocks_used_as_settings,
 )
 from bitfab.service_calls import ACCOUNTS, REPLIES, WHOLE_OBJECTS
 from bitfab.slack_calls import install as install_slack_interception
@@ -763,7 +764,7 @@ def _configured(service: str, setting: Any, where: str = "sandboxes") -> Sandbox
             f"{', '.join(repr(s) for s in [*SERVICE_MODES, POSTGRES_SANDBOX_NAME])}."
         )
     if setting is False:
-        return without_sandbox(found.sandbox_name)
+        return sandbox_off(found.sandbox_name)
     if setting is True:
         return found.modes[found.default_mode]()
     if not isinstance(setting, str):
@@ -1143,6 +1144,7 @@ def resolve_client_sandboxes(
                 f"mode, which records what that mode needs. Drop one of them."
             )
         parsed[service] = (value, recorded)
+    warn_of_blocks_used_as_settings(value for value, _recorded in parsed.values())
     parsed.update(_sandboxes_from_env(in_code, turned_off))
     if parsed.get(BROWSERBASE_SERVICE, (False, None))[0] is not False:
         install_browserbase_sandbox()
@@ -1216,6 +1218,7 @@ def replay_sandbox_settings(
                 modes[service] = value
     else:
         listed = list(sandboxes or [])
+    warn_of_blocks_used_as_settings(listed)
     modes.update(sandbox_modes or {})
     for service, value in (client_sandboxes or {}).items():
         if value is False and service != POSTGRES_SANDBOX_NAME:

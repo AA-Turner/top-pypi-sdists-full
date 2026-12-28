@@ -16,11 +16,12 @@
 //! transformers through `Transformer`. All three traits take their
 //! callbacks from [`crate::ops::callbacks`].
 //!
-//! Machine-code encoders (G-code dialects, Epilog print jobs, Ruida
-//! rpascript) are converters like the ones above: they consume [`Ops`]
-//! plus caller-supplied configuration and produce a device format.
-//! They live under this module (`gcode`, `epilog`, `ruida`) because
-//! they do not own transports or device sessions.
+//! Machine-code encoders (G-code dialects, Epilog print jobs, HPGL
+//! plotter output and Ruida rpascript) are converters like the ones
+//! above: they consume [`Ops`] plus caller-supplied configuration and
+//! produce a device format. They live under this module (`gcode`,
+//! `epilog`, `hpgl`, `ruida`) because they do not own transports or
+//! device sessions.
 
 use serde::Serialize;
 
@@ -34,6 +35,7 @@ pub mod gcode;
 pub mod gcode_types;
 pub mod geometry;
 pub(crate) mod gluescript;
+pub mod hpgl;
 pub mod image;
 pub mod polyline;
 pub mod ruida;

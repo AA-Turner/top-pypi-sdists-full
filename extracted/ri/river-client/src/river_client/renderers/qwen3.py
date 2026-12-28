@@ -49,7 +49,7 @@ QWEN_VALUE_ENDS = (
 
 # ── qwen3_coder tool-call grammar ────────────────────────────────────────
 # Qwen3.5/3.6 emit tool calls in the qwen3_coder XML dialect (this is also
-# what sglang parses server-side via ``--tool-call-parser qwen3_coder``):
+# what River Serve parses server-side via ``--tool-call-parser qwen3_coder``):
 #
 #   <tool_call>
 #   <function=NAME>
@@ -714,7 +714,7 @@ class Qwen35Renderer(Renderer):
         """Format tool calls into qwen3_coder ``<tool_call>`` XML blocks.
 
         Emits the ``<function=..><parameter=..>`` dialect that Qwen3.5/3.6
-        were trained on and that sglang parses via
+        were trained on and that River Serve parses via
         ``--tool-call-parser qwen3_coder``. Scalar argument values are
         rendered verbatim; objects/arrays are JSON-serialized.
         """

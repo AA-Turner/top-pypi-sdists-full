@@ -22,6 +22,7 @@ from pydantic import ConfigDict
 from ...capabilities import carried_catalog
 from ...model import RuntimeModel, validate_carried_state
 from ...sandbox import SandboxContinuation
+from ...session import runtime_state
 from ...session.state import RuntimeSessionState
 
 LATEST_VERSION = 1
@@ -49,25 +50,35 @@ def save(state: ContinuationState) -> dict[str, Any]:
     """The payload a Continue-As-New carries for ``state``: the latest version, with each listed
     copy carried once (``carried_catalog``). The only writer."""
 
-    body = state.model_dump(mode="json", by_alias=True)
-    body["runtime"] = carried_catalog.without_tool_copies(body["runtime"])
+    body = state.model_dump(mode="json", by_alias=True, exclude={"runtime"})
+    body["runtime"] = runtime_state.save(state.runtime, carry=carried_catalog.without_tool_copies)
     return {VERSION_KEY: LATEST_VERSION, STATE_KEY: body}
 
 
 def load(payload: Mapping[str, Any]) -> ContinuationState:
     """The Continuation State a payload holds. The only reader: it migrates the body to the latest
-    version, puts back the copies the latest version leaves out, then validates once. Validation
-    is the last step, so a migrated or restored body is checked as the model it becomes."""
+    version, then loads the runtime part through ``runtime_state`` with the copies put back, and
+    validates the rest. The runtime part is validated by its own reader, so a migrated body is
+    checked as the model it becomes. Both parts are read with ``validate_carried_state``: the
+    state goes forward only and is never written back with ``saved_state_json`` (ADR 0050)."""
 
     version, body = _version_and_body(payload)
     for migrate in MIGRATIONS[version:]:
         body = migrate(body)
-    # Every version from 1 on leaves the listed copies out, so a migrated body is restored too.
-    if version >= 1 and "runtime" in body:
-        body["runtime"] = carried_catalog.with_tool_copies(body["runtime"])
+    if "runtime" in body:
+        # Every version from 1 on leaves the listed copies out, so the runtime part is restored too.
+        restore = carried_catalog.with_tool_copies if version >= 1 else _unchanged
+        # The Continuation State goes forward only, so its runtime part is read as carried state.
+        body["runtime"] = runtime_state.load(
+            body["runtime"], restore=restore, read=validate_carried_state
+        )
     loaded = validate_carried_state(ContinuationState, body)
     carried_catalog.share_tool_catalog(loaded.runtime)
     return loaded
+
+
+def _unchanged(body: Body) -> Body:
+    return body
 
 
 def _version_and_body(payload: Mapping[str, Any]) -> tuple[int, Body]:

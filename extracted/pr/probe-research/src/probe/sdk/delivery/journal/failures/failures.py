@@ -317,7 +317,7 @@ class FailuresMixin:
                 op.pop(AUTO_RETRY_KEY, None)
                 _set_first_refusal_kept(op, should_restart_clock)
                 op.pop(NOTE_REFUSAL_KEY, None)
-                op.pop(SETTING_REFUSAL_KEY, None)
+                forget_setting_refusal(op)
                 op.pop(PAGE_REFUSAL_KEY, None)
                 op.pop(SHAPE_REFUSAL_KEY, None)
                 op.pop(RENAME_PENDING_KEY, None)
@@ -451,7 +451,7 @@ def _set_first_refusal_kept(op: dict, should_restart_clock: bool) -> None:
         op[KEEPS_FIRST_REFUSAL_KEY] = True
 
 
-from probe.sdk.delivery.ops.ops import CREATE_DISCARDED_KEY, FIRST_SENT_KEY, KEY_EXPIRED_KEY, KEYED_HTTP, NOTE_REFUSAL_KEY, PAGE_REFUSAL_KEY, RENAME_PENDING_KEY, SETTING_REFUSAL_KEY, SHAPE_REFUSAL_KEY, WAITS_FOR_RUN_KEY, SentWrite, get_set_aside_text, keep_text_on_retry, op_meta  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.ops.ops import CREATE_DISCARDED_KEY, FIRST_SENT_KEY, KEY_EXPIRED_KEY, KEYED_HTTP, NOTE_REFUSAL_KEY, PAGE_REFUSAL_KEY, RENAME_PENDING_KEY, SETTING_REFUSAL_KEY, SHAPE_REFUSAL_KEY, WAITS_FOR_RUN_KEY, SentWrite, forget_setting_refusal, get_set_aside_text, keep_text_on_retry, op_meta  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.journal.failures.dead_letters import UNREPORTED, RefusalReason, make_dead_letter  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.journal.failures.auto_retries import AUTO_RETRY_KEY, COUNTED_AT_GIVE_UP_KEY, FIRST_REFUSED_KEY, KEEPS_FIRST_REFUSAL_KEY  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk import errors, routes  # noqa: E402 -- pieces need each other; the front door loads this one first

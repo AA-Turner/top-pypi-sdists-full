@@ -4,7 +4,7 @@ Provides integration with Ultralytics YOLO models for object detection,
 instance segmentation, and oriented bounding box detection.
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from contextlib import nullcontext
 from functools import partial
 from typing import TYPE_CHECKING, Any
@@ -15,11 +15,21 @@ import numpy as np
 from sahi.logger import logger
 from sahi.models.base import DetectionModel
 from sahi.prediction import ObjectPrediction
-from sahi.utils.compatibility import fix_full_shape_list, fix_shift_amount_list
 from sahi.utils.cv import get_coco_segmentation_from_bool_mask, rgb_to_bgr
 
 if TYPE_CHECKING:
+    import torch
+
     from sahi.slicing import SlicedImage
+
+
+def _filled_parts(masks: "torch.Tensor") -> Iterator[tuple[np.ndarray, tuple[int, int]]]:
+    """Copy only the filled part of each GPU mask, with its (x, y) in the mask. Most of a mask is empty."""
+    for mask, columns, rows in zip(masks, masks.any(dim=1).cpu().numpy(), masks.any(dim=2).cpu().numpy()):
+        # argmax finds the first filled one, and counted from the end the last one
+        x, y = int(columns.argmax()), int(rows.argmax())
+        right, bottom = len(columns) - columns[::-1].argmax(), len(rows) - rows[::-1].argmax()
+        yield mask[y:bottom, x:right].cpu().numpy(), (x, y)
 
 
 class UltralyticsDetectionModel(DetectionModel):
@@ -416,10 +426,6 @@ class UltralyticsDetectionModel(DetectionModel):
         if getattr(self, "_category_mapping_from_model", False):
             self.category_mapping = self._category_mapping_from_model_names()
 
-        # compatibility for sahi v0.8.15
-        shift_amount_list_typed: list[list[int | float]] = fix_shift_amount_list(shift_amount_list)
-        full_shape_list_typed: list[list[int | float]] | None = fix_full_shape_list(full_shape_list)
-
         # handle all predictions
         has_mask = self.has_mask
         is_obb = self.is_obb
@@ -434,40 +440,34 @@ class UltralyticsDetectionModel(DetectionModel):
                 continue
 
             boxes = box_tensor.cpu().detach().numpy()
-            masks_or_points = image_predictions[1].cpu().detach().numpy() if (has_mask or is_obb) else None
-            shift_amount = [int(x) for x in shift_amount_list_typed[image_ind]]
-            full_shape = None if full_shape_list_typed is None else [int(x) for x in full_shape_list_typed[image_ind]]
-            max_h, max_w = full_shape if full_shape is not None else (None, None)
+            masks_or_points = filled_parts = None
+            if has_mask or is_obb:
+                masks_or_points = image_predictions[1].detach()
+                on_gpu = masks_or_points.device.type != "cpu"
+                if has_mask and on_gpu and masks_or_points.shape[1:] == self._original_shapes[image_ind][:2]:
+                    filled_parts = list(_filled_parts(masks_or_points))
+                else:
+                    masks_or_points = masks_or_points.cpu().numpy()
+            shift_amount, full_shape = self._shift_and_full_shape(shift_amount_list, full_shape_list, image_ind)
             image_shape = self._original_shapes[image_ind]
             object_prediction_list: list[ObjectPrediction] = []
 
             # Process each prediction
             for pred_ind, prediction in enumerate(boxes.tolist()):
-                x1, y1, x2, y2 = prediction[:4]
                 score = prediction[4]
                 category_id = int(prediction[5])
                 category_name = category_mapping[str(category_id)]
 
-                # Fix box coordinates
-                if max_w is not None and max_h is not None:
-                    bbox = [
-                        min(max_w, max(0, x1)),
-                        min(max_h, max(0, y1)),
-                        min(max_w, max(0, x2)),
-                        min(max_h, max(0, y2)),
-                    ]
-                else:
-                    bbox = [max(0, x1), max(0, y1), max(0, x2), max(0, y2)]
-
-                # Ignore invalid predictions
-                if not (bbox[0] < bbox[2]) or not (bbox[1] < bbox[3]):
-                    logger.warning(f"ignoring invalid prediction with bbox: {bbox}")
+                bbox = self._clip_bbox(prediction[:4], full_shape)
+                if bbox is None:
                     continue
 
                 # Get segmentation or OBB points
                 segmentation = None
                 if masks_or_points is not None:
-                    if has_mask:
+                    if filled_parts is not None:
+                        segmentation = get_coco_segmentation_from_bool_mask(*filled_parts[pred_ind])
+                    elif has_mask:
                         bool_mask = masks_or_points[pred_ind]
                         # The mask is in the letterboxed model input frame, cut the padding off first
                         mask_height, mask_width = bool_mask.shape[:2]
@@ -477,8 +477,9 @@ class UltralyticsDetectionModel(DetectionModel):
                         top = round((mask_height - content_height) / 2 - 0.1)
                         left = round((mask_width - content_width) / 2 - 0.1)
                         bool_mask = bool_mask[top : top + content_height, left : left + content_width]
-                        # Resize mask to original image size
-                        bool_mask = cv2.resize(bool_mask.astype(np.uint8), (image_shape[1], image_shape[0]))
+                        if bool_mask.shape != image_shape[:2]:
+                            # Resize mask to original image size
+                            bool_mask = cv2.resize(bool_mask.astype(np.uint8), (image_shape[1], image_shape[0]))
                         segmentation = get_coco_segmentation_from_bool_mask(bool_mask)
                     else:  # is_obb
                         obb_points = masks_or_points[pred_ind]  # Get OBB points for this prediction

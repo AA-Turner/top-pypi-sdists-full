@@ -45,6 +45,10 @@ const ALLOWED: &[(&str, &str)] = &[
         "restores a route-claim file in the daemon state dir",
     ),
     (
+        "crates/soldr-daemon/src/zccache_embedded_adopt.rs",
+        "copies an idle sibling zccache store into a staging dir under daemon-state during EXDEV adoption",
+    ),
+    (
         "crates/soldr-cli/src/shim_materialize.rs",
         "multicall shim names next to the soldr binary",
     ),
@@ -67,11 +71,9 @@ fn walk_rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// Lines outside `#[cfg(test)] mod` blocks that call `hard_link(`. The
-/// in-file test module convention is a trailing `#[cfg(test)]`, so
-/// everything after the first one is treated as test code.
+/// Non-test lines that call `hard_link(`, preserving 1-based line numbers.
 fn production_hard_link_lines(text: &str) -> Vec<usize> {
-    let production = text.split("#[cfg(test)]").next().unwrap_or(text);
+    let production = crate::cfg_test_strip::strip_cfg_test_items(text);
     production
         .lines()
         .enumerate()
@@ -82,6 +84,32 @@ fn production_hard_link_lines(text: &str) -> Vec<usize> {
         })
         .map(|(index, _)| index + 1)
         .collect()
+}
+
+/// A `#[cfg(test)]` on a single item (a test-only helper, thread_local, or
+/// external `mod tests;`) strips only that item: production code after it must
+/// still be scanned, while calls inside `#[cfg(test)]` items/modules are skipped.
+#[test]
+fn a_cfg_test_item_does_not_hide_later_production_hard_links() {
+    let text = "\
+#[cfg(test)]
+fn helper() { fs::hard_link(x, y); }
+
+fn store() {
+    fs::hard_link(a, b)?;
+}
+
+#[cfg(test)]
+#[path = \"x_tests.rs\"]
+mod tests;
+fn after() { fs::hard_link(c, d); }
+
+#[cfg(test)]
+mod inline_tests {
+    fn t() { fs::hard_link(e, f); }
+}
+";
+    assert_eq!(production_hard_link_lines(text), vec![5, 11]);
 }
 
 #[test]

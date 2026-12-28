@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: pyclibrary
-Version: 0.4.1
+Version: 0.4.2
 Summary: C binding automation
 Project-URL: homepage, https://github.com/MatthieuDartiailh/pyclibrary
 Project-URL: documentation, https://pyclibrary.readthedocs.io/en/latest/
@@ -44,7 +44,7 @@ Classifier: Programming Language :: Python :: 3.14
 Classifier: Programming Language :: Python :: Implementation :: CPython
 Classifier: Topic :: Software Development :: Libraries :: Python Modules
 Requires-Python: >=3.10
-Requires-Dist: pyparsing<4,>=2.3.1
+Requires-Dist: pyparsing<4,>=3.1.0
 Description-Content-Type: text/x-rst
 
 PyClibrary

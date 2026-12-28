@@ -43,6 +43,7 @@ __all__ = (
     "DevOpsAgentInvestigationStatusType",
     "DevOpsAgentVerdictType",
     "EksLabelSelectorOperatorType",
+    "EnablementStatusType",
     "FailureCategoryType",
     "FailureModeAssessmentSuccessWaiterName",
     "FindingSeverityType",
@@ -61,6 +62,7 @@ __all__ = (
     "ListResourcesPaginatorName",
     "ListServiceEventsPaginatorName",
     "ListServiceFunctionsPaginatorName",
+    "ListServiceScoreEventsPaginatorName",
     "ListServiceTopologyEdgesPaginatorName",
     "ListServicesPaginatorName",
     "ListSystemEventsPaginatorName",
@@ -71,6 +73,7 @@ __all__ = (
     "ListTestRunSourcesPaginatorName",
     "ListTestRunsPaginatorName",
     "ListTestSourcesPaginatorName",
+    "ListTestTemplatesPaginatorName",
     "ListTestsPaginatorName",
     "ListUserJourneysPaginatorName",
     "MultiAzDisasterRecoveryApproachType",
@@ -91,16 +94,23 @@ __all__ = (
     "ResourceDiscoveryErrorCodeType",
     "ResourceDiscoveryRunStatusType",
     "ResourceServiceName",
+    "ScoreBandType",
+    "ScoreSignalNameType",
+    "ScoreSignalStatusType",
+    "ScoringConfigurationScopeType",
+    "ScoringConfigurationSourceType",
     "ServiceAssessmentCompletedWaiterName",
     "ServiceEventTypeType",
     "ServiceFunctionCriticalityType",
     "ServiceFunctionSourceType",
     "ServiceName",
     "ServiceResourceDiscoveryCompletedWaiterName",
+    "ServiceScoreEventTypeType",
     "SortOrderType",
     "StopConditionSourceType",
     "SystemEventTypeType",
     "TestRunDependencySourceType",
+    "TestRunReasonCodeType",
     "TestRunSourceEventErrorCodeType",
     "TestRunSourceEventTypeType",
     "TestRunSourceTypeType",
@@ -152,6 +162,7 @@ DevOpsAgentInvestigationStatusType = Literal[
 ]
 DevOpsAgentVerdictType = Literal["FAIL", "PASS"]
 EksLabelSelectorOperatorType = Literal["DOES_NOT_EXIST", "EXISTS", "IN", "NOT_IN"]
+EnablementStatusType = Literal["DISABLED", "ENABLED"]
 FailureCategoryType = Literal[
     "EXCESSIVE_LATENCY",
     "EXCESSIVE_LOAD",
@@ -178,6 +189,7 @@ ListResolvedTestRunTargetResourcesPaginatorName = Literal["list_resolved_test_ru
 ListResourcesPaginatorName = Literal["list_resources"]
 ListServiceEventsPaginatorName = Literal["list_service_events"]
 ListServiceFunctionsPaginatorName = Literal["list_service_functions"]
+ListServiceScoreEventsPaginatorName = Literal["list_service_score_events"]
 ListServiceTopologyEdgesPaginatorName = Literal["list_service_topology_edges"]
 ListServicesPaginatorName = Literal["list_services"]
 ListSystemEventsPaginatorName = Literal["list_system_events"]
@@ -188,6 +200,7 @@ ListTestRunSourceEventsPaginatorName = Literal["list_test_run_source_events"]
 ListTestRunSourcesPaginatorName = Literal["list_test_run_sources"]
 ListTestRunsPaginatorName = Literal["list_test_runs"]
 ListTestSourcesPaginatorName = Literal["list_test_sources"]
+ListTestTemplatesPaginatorName = Literal["list_test_templates"]
 ListTestsPaginatorName = Literal["list_tests"]
 ListUserJourneysPaginatorName = Literal["list_user_journeys"]
 MultiAzDisasterRecoveryApproachType = Literal[
@@ -230,6 +243,17 @@ ResourceDiscoveryErrorCodeType = Literal[
 ResourceDiscoveryRunStatusType = Literal[
     "COMPLETED_WITH_FAILURES", "FAILED", "NOT_STARTED", "RUNNING", "SUCCEEDED"
 ]
+ScoreBandType = Literal["FAIR", "GOOD", "NEEDS_ATTENTION"]
+ScoreSignalNameType = Literal[
+    "FAILURE_MODE_ASSESSMENT_RECENCY",
+    "FAILURE_MODE_FINDING_RESOLUTION_RATE",
+    "FAILURE_MODE_FINDING_SEVERITY",
+    "POLICY_ACHIEVABILITY",
+    "TEST_RUN_SUCCESS_RATE",
+]
+ScoreSignalStatusType = Literal["INSUFFICIENT_DATA", "SCORED"]
+ScoringConfigurationScopeType = Literal["ACCOUNT", "ORG_STANDARD"]
+ScoringConfigurationSourceType = Literal["ORG", "SELF"]
 ServiceAssessmentCompletedWaiterName = Literal["service_assessment_completed"]
 ServiceEventTypeType = Literal[
     "ASSERTION_CREATED",
@@ -255,6 +279,13 @@ ServiceEventTypeType = Literal[
 ServiceFunctionCriticalityType = Literal["PRIMARY", "SUPPLEMENTAL"]
 ServiceFunctionSourceType = Literal["AI_GENERATED", "USER"]
 ServiceResourceDiscoveryCompletedWaiterName = Literal["service_resource_discovery_completed"]
+ServiceScoreEventTypeType = Literal[
+    "FAILURE_MODE_ASSESSMENT_COMPLETED",
+    "FAILURE_MODE_ASSESSMENT_RECENCY_THRESHOLD_CROSSED",
+    "FAILURE_MODE_FINDING_CHANGED",
+    "SCORING_CONFIGURATION_CHANGED",
+    "TEST_RUN_COMPLETED",
+]
 SortOrderType = Literal["ASC", "DESC"]
 StopConditionSourceType = Literal["aws:cloudwatch:alarm", "none"]
 SystemEventTypeType = Literal[
@@ -269,33 +300,58 @@ SystemEventTypeType = Literal[
     "SYSTEM_USER_JOURNEY_UPDATED",
 ]
 TestRunDependencySourceType = Literal["DISCOVERED", "MANUAL"]
+TestRunReasonCodeType = Literal[
+    "INTERNAL_ERROR",
+    "INVALID_CONFIGURATION",
+    "PERMISSION_DENIED",
+    "POLICY_NOT_CONFIGURED",
+    "POLICY_RTO_MISMATCH",
+    "QUOTA_EXCEEDED",
+    "STOP_CONDITION_NOT_OK",
+    "SUCCESS_CRITERIA_NOT_MET",
+    "TARGET_NOT_FOUND",
+    "TIMEOUT",
+]
 TestRunSourceEventErrorCodeType = Literal["ACCESS_DENIED", "INTERNAL_ERROR"]
 TestRunSourceEventTypeType = Literal["ALARM"]
 TestRunSourceTypeType = Literal["OBSERVABILITY", "SUCCESS_CRITERIA"]
 TestRunStatusType = Literal[
-    "ERROR", "FAILED", "INITIALIZING", "PASSED", "RUNNING", "STOPPED", "STOPPING"
+    "ERROR",
+    "FAILED",
+    "FAILED_TO_COMPLETE",
+    "INITIALIZING",
+    "PASSED",
+    "RUNNING",
+    "STOPPED",
+    "STOPPING",
 ]
 TestSourceOutcomeType = Literal["ERROR", "FAILED", "PASSED"]
 TestSourceTypeType = Literal["OBSERVABILITY", "SUCCESS_CRITERIA"]
 TopologyTypeType = Literal["CONTAINMENT", "DATA_FLOW", "OBSERVABILITY", "PERMISSIONS"]
 ResilienceHubV2ServiceName = Literal["resiliencehubv2"]
 ServiceName = Literal[
+    "abuse-signal",
     "accessanalyzer",
     "account",
     "account-access",
+    "account-access-runtime",
     "acm",
     "acm-pca",
+    "agent-discovery",
     "agent-registry",
     "agent-registry-control",
     "aiops",
     "amp",
     "amplify",
     "amplifybackend",
+    "amplifygen3",
     "amplifyuibuilder",
     "apigateway",
     "apigatewaymanagementapi",
     "apigatewayv2",
+    "apiportal",
     "appconfig",
+    "appconfigcloudextension",
     "appconfigdata",
     "appfabric",
     "appflow",
@@ -305,18 +361,21 @@ ServiceName = Literal[
     "application-signals",
     "applicationcostprofiler",
     "appmesh",
+    "appmonetization",
     "apprunner",
     "appstream",
     "appsync",
     "arc-region-switch",
     "arc-zonal-shift",
     "artifact",
+    "assurance",
     "athena",
     "auditmanager",
     "autoscaling",
     "autoscaling-plans",
     "b2bi",
     "backup",
+    "backup-external",
     "backup-gateway",
     "backupsearch",
     "batch",
@@ -349,6 +408,7 @@ ServiceName = Literal[
     "cloud9",
     "cloudcontrol",
     "clouddirectory",
+    "cloudextensions",
     "cloudformation",
     "cloudfront",
     "cloudfront-keyvaluestore",
@@ -387,9 +447,14 @@ ServiceName = Literal[
     "connectcases",
     "connecthealth",
     "connectparticipant",
+    "connectscheduling",
+    "context",
+    "continuum",
     "controlcatalog",
     "controltower",
     "cost-optimization-hub",
+    "credentialbroker",
+    "credentialbroker-control",
     "cur",
     "customer-profiles",
     "databrew",
@@ -427,6 +492,7 @@ ServiceName = Literal[
     "elasticache",
     "elasticbeanstalk",
     "elb",
+    "elb-proxy",
     "elbv2",
     "elementalinference",
     "emr",
@@ -570,17 +636,21 @@ ServiceName = Literal[
     "odb",
     "omics",
     "opensearch",
+    "opensearchmemory",
     "opensearchserverless",
     "organizations",
     "osis",
     "outposts",
     "partnercentral-account",
+    "partnercentral-analytics",
     "partnercentral-benefits",
     "partnercentral-channel",
+    "partnercentral-marketing",
     "partnercentral-revenue-measurement",
     "partnercentral-selling",
     "payment-cryptography",
     "payment-cryptography-data",
+    "payments",
     "pca-connector-ad",
     "pca-connector-scep",
     "pcs",
@@ -636,7 +706,9 @@ ServiceName = Literal[
     "sagemaker-a2i-runtime",
     "sagemaker-edge",
     "sagemaker-featurestore-runtime",
+    "sagemaker-gateway-runtime",
     "sagemaker-geospatial",
+    "sagemaker-inference-router-runtime",
     "sagemaker-metrics",
     "sagemaker-runtime",
     "sagemakerjobruntime",
@@ -676,6 +748,7 @@ ServiceName = Literal[
     "sso",
     "sso-admin",
     "sso-oidc",
+    "startups",
     "stepfunctions",
     "storagegateway",
     "sts",
@@ -730,6 +803,7 @@ PaginatorName = Literal[
     "list_resources",
     "list_service_events",
     "list_service_functions",
+    "list_service_score_events",
     "list_service_topology_edges",
     "list_services",
     "list_system_events",
@@ -740,6 +814,7 @@ PaginatorName = Literal[
     "list_test_run_sources",
     "list_test_runs",
     "list_test_sources",
+    "list_test_templates",
     "list_tests",
     "list_user_journeys",
 ]

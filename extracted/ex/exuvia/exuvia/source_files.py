@@ -3,6 +3,7 @@
 Every file produced by a Python node (``exuvia.attach_file`` / ``exuvia.file``)
 or uploaded by an authorized push publisher (``POST /api/nodes/{name}/files``)
 is stored byte-for-byte untouched under ``.exuvia/artifacts/<node>/files/``
+(what is uploaded, in ``.exuvia/artifacts/.files/``, once a project: folders.py)
 and recorded in the project store's ``source_files`` table with an opaque
 versioned ID (``exf_<16hex>``).
 
@@ -29,6 +30,7 @@ import html as html_lib
 import io
 import json
 import mimetypes
+import os
 import posixpath
 import re
 import struct
@@ -39,7 +41,9 @@ from pathlib import Path
 from typing import Any
 
 STORED_NAME = re.compile(r"[0-9a-f]{16}(\.[a-z0-9]{1,16})?")  # write_bytes_to_dir: the start of the sha256, and an extension
-MAX_SOURCE_FILE_BYTES = 100 * 1024 * 1024  # 100 MB per attached file
+MAX_SOURCE_FILE_BYTES = 100 * 1024 * 1024  # 100 MB per file a node attaches: it is held in memory
+MAX_PREVIEW_BYTES = 100 * 1024 * 1024  # a bigger file is downloaded, not previewed
+UPLOAD_MAX_MB = 500  # a file a person uploads (EXUVIA_FILE_MAX_MB): it goes straight to disk
 MAX_PREVIEW_TEXT_CHARS = 250_000
 MAX_PREVIEW_ROWS = 500
 MAX_PREVIEW_COLS = 100
@@ -63,6 +67,15 @@ _SAFE_RASTER_IMAGES = frozenset({
     "image/bmp",
     "image/avif",
 })
+
+
+def upload_max_bytes() -> int:
+    """The biggest file that may be uploaded: ``EXUVIA_FILE_MAX_MB``, at least what a node may attach."""
+    try:
+        mb = float(os.environ.get("EXUVIA_FILE_MAX_MB") or UPLOAD_MAX_MB)
+    except ValueError:
+        mb = UPLOAD_MAX_MB
+    return max(MAX_SOURCE_FILE_BYTES, int(mb * (1 << 20)))
 
 
 class SourceFileError(ValueError):
@@ -93,6 +106,13 @@ def clean_filename(raw: str | None, default: str = "file.bin") -> str:
     base = _SAFE_FILENAME_CHARS.sub("_", base).strip(". ")
     if not base:
         return default
+    if len(base) <= 240:
+        return base
+    ext = Path(base).suffix
+    if ext and len(ext) <= 16 and len(ext) < len(base):
+        stem = base[: -len(ext)][: 240 - len(ext)].rstrip(". ")
+        if stem:
+            return f"{stem}{ext}"
     return base[:240]
 
 
@@ -234,6 +254,8 @@ def resolve_authorized_file(
     rec = ws.store.source_file(file_id)
     if rec is None:
         raise SourceFileNotFoundError(f"source file version {file_id!r} was not found")
+    if rec.get("erased_at") is not None:
+        raise SourceFileExpiredError(f"{rec['filename']} was deleted for good and is no longer available")
     if rec.get("expired_at") is not None:
         raise SourceFileExpiredError(f"source file version {file_id!r} has expired and is no longer available")
     run = ws.store.run(rec["run_id"])
@@ -385,11 +407,13 @@ def _preview_csv(raw: bytes, filename: str, media_type: str) -> dict[str, Any]:
     reader = csv.reader(io.StringIO(text), delimiter=delim)
     rows: list[list[str]] = []
     max_cols = 0
+    total_rows = 0
     truncated_rows = False
     for r in reader:
+        total_rows += 1
         if len(rows) >= MAX_PREVIEW_ROWS:
             truncated_rows = True
-            break
+            continue
         clipped = r[:MAX_PREVIEW_COLS]
         max_cols = max(max_cols, len(clipped))
         rows.append(clipped)
@@ -406,7 +430,7 @@ def _preview_csv(raw: bytes, filename: str, media_type: str) -> dict[str, Any]:
                 "name": filename,
                 "columns": columns,
                 "rows": rows,
-                "row_count": len(rows),
+                "row_count": total_rows,
                 "col_count": max_cols,
                 "truncated": truncated_rows,
             }
@@ -460,12 +484,16 @@ def _preview_xlsx(raw: bytes) -> dict[str, Any]:
             sroot = _safe_xml_root(zf.read(spath))
             grid: dict[int, dict[int, str]] = {}
             max_r = 0
+            total_max_r = 0
+            seen_rows = 0
             max_c = 0
             truncated = False
             for row_el in sroot.iter():
                 if not (row_el.tag.endswith("}row") or row_el.tag == "row"):
                     continue
-                r_num = int(row_el.attrib.get("r", len(grid) + 1))
+                seen_rows += 1
+                r_num = int(row_el.attrib.get("r", seen_rows))
+                total_max_r = max(total_max_r, r_num)
                 if r_num > MAX_PREVIEW_ROWS:
                     truncated = True
                     continue
@@ -507,14 +535,14 @@ def _preview_xlsx(raw: bytes) -> dict[str, Any]:
                 "name": sname,
                 "columns": [_col_letters(i) for i in range(max_c)],
                 "rows": rows_out,
-                "row_count": len(rows_out),
+                "row_count": total_max_r,
                 "col_count": max_c,
                 "truncated": truncated,
             })
         return {"kind": "spreadsheet", "format": "xlsx", "sheets": sheets}
 
 
-def _preview_docx(raw: bytes) -> dict[str, Any]:
+def _preview_docx(raw: bytes, *, max_chars: int = MAX_PREVIEW_TEXT_CHARS) -> dict[str, Any]:
     with zipfile.ZipFile(io.BytesIO(raw)) as zf:
         if "word/document.xml" not in zf.namelist():
             raise ValueError("not a valid DOCX file (missing word/document.xml)")
@@ -557,13 +585,13 @@ def _preview_docx(raw: bytes) -> dict[str, Any]:
                 if cells:
                     trows.append(cells)
             if trows:
-                blocks.append({"id": f"b-{len(blocks) + 1}", "type": "table", "rows": trows[:200]})
-        if total_chars >= MAX_PREVIEW_TEXT_CHARS:
+                blocks.append({"id": f"b-{len(blocks) + 1}", "type": "table", "rows": trows[:200] if max_chars == MAX_PREVIEW_TEXT_CHARS else trows})
+        if total_chars >= max_chars:
             break
     return {"kind": "word", "blocks": blocks, "headings": headings}
 
 
-def _preview_pptx(raw: bytes) -> dict[str, Any]:
+def _preview_pptx(raw: bytes, *, max_slides: int = MAX_PREVIEW_SLIDES) -> dict[str, Any]:
     with zipfile.ZipFile(io.BytesIO(raw)) as zf:
         slide_paths = [
             n for n in zf.namelist()
@@ -573,7 +601,7 @@ def _preview_pptx(raw: bytes) -> dict[str, Any]:
             raise ValueError("not a valid PPTX deck (no slides found)")
         slide_paths.sort(key=lambda p: int(re.search(r"slide(\d+)\.xml$", p).group(1)))  # type: ignore[union-attr]
         slides: list[dict[str, Any]] = []
-        for idx, spath in enumerate(slide_paths[:MAX_PREVIEW_SLIDES], 1):
+        for idx, spath in enumerate(slide_paths[:max_slides], 1):
             root = _safe_xml_root(zf.read(spath))
             title = ""
             blocks: list[str] = []
@@ -1009,6 +1037,13 @@ def _preview_image(raw: bytes, media_type: str) -> dict[str, Any]:
     except (ImportError, OSError, ValueError):
         pass
     return {"kind": "image", "media_type": media_type, "width": width, "height": height}
+
+
+def preview_file(path: Path, filename: str, media_type: str) -> dict[str, Any]:
+    """``extract_preview`` of a stored file, unless it is too big to read into memory for one."""
+    if path.stat().st_size > MAX_PREVIEW_BYTES:
+        return {"kind": "fallback", "reason": f"over {MAX_PREVIEW_BYTES // (1 << 20)} MB: download it to look at it"}
+    return extract_preview(path.read_bytes(), filename, media_type)
 
 
 def extract_preview(raw: bytes, filename: str, media_type: str) -> dict[str, Any]:

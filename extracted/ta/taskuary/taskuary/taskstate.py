@@ -103,10 +103,13 @@ def browser_acts(store, tid: int) -> list:
             if proposals._action(r) in proposals.HELD_ACTS and proposals._action(r) != 'page_step']
 
 
-def _chat_resting(store, t: dict) -> str | None:
-    "An open chat task with no live agent: 'blocked' while its question is open, 'agentdone' once it has answered, else None."
-    from .general import ASSISTANT_TYPE, handles, is_dock
-    if not handles(t) or is_dock(t) or t.get('Status') not in ('open', 'in_progress'): return None
+def _chat_resting(store, t: dict, last) -> str | None:
+    """An open chat task with no live agent: 'blocked' while its question is open, 'agentdone' once it has answered, else None. A coding task whose
+    session closed for being idle rests the same way: read by its assignee alone, finished work turned into "waiting to start" half an hour on.
+    `last`: its newest worker event, read when asked (TaskState.last)."""
+    from .general import handles, is_dock
+    if is_dock(t) or t.get('Status') not in ('open', 'in_progress'): return None
+    if not handles(t) and (last() or {}).get('Kind') != 'idled': return None
     if open_question(store, t['TaskId']): return 'blocked'
     if his_press(store, t['TaskId']): return 'approve'          # an email it set up waits for your Send, never "agent done"
     return turn_outcome(store, t['TaskId'])
@@ -391,11 +394,10 @@ class TaskState:
             if not (parked and never_ran(store, t, session)):
                 # ...AND ONE HE STOPPED IS STOPPED, never "waiting on you" (the walk, 2026-11-22: the chat said "You stopped the agent", the chip
                 # and the rail's hand said it waited on him - nothing did)
-                if parked and not session.get('request') and last_word(store, tid, session.get('sid')) == 'stopped': return 'stopped'
+                if parked and not session.get('request') and last_word(store, tid, session.get('sid')) in ('stopped', 'failed'): return 'stopped'
                 # ...and an agent whose turn asked nothing is done for now, never waiting on you (the owner, 2026-11-07) - as it reads once idled out
                 if not done_for_now(store, t, session): return 'blocked'
-                from .general import handles
-                return (turn_outcome(store, tid) or 'agentdone') if handles(t) else 'agentdone'
+                return turn_outcome(store, tid) or 'agentdone'
         st = t.get('Status')
         if st == 'dropped': return 'dropped'
         # ...and a start in flight for his line is at work from the press, whichever agent comes up (turnend.starting - one mark for every kind): a
@@ -430,7 +432,7 @@ class TaskState:
         if left: return left
         # A CHAT AGENT NOT RUNNING - idled out, or the server restarted - reads as it did live (the owner, 2026-11-07): its open question still
         # waits on you, and a turn that asked nothing is done for now. Read off the task's saved record, never the in-memory IDLED
-        if (chat := _chat_resting(store, t)): return chat
+        if (chat := _chat_resting(store, t, self.last)): return chat
         if str(t.get('Assignee') or '').startswith('agent:') or _general_waiting(store, t): return 'queued'
         if st == 'waiting': return 'theirs'
         # ...AND A TASK NO AGENT WORKS WHOSE ONE ASK HE ANSWERED IS ANSWERED, never "on you" (walk 25, 2026-11-26: Accept pressed on an invite,
@@ -550,7 +552,6 @@ def status(store, t: dict, session=None, queued=None, key: str = None, said_: bo
     k = key or state(store, t, session, queued)
     out = _status(store, t, k, queued)
     return {**out, 'working': out['key'] == 'working', 'on_you': lanes.key_on_you(out['key']), 'column': column(out['key']), 'state': k,
-            'left': standing(store, t['TaskId'], k)['left'] if t.get('TaskId') and str(t.get('SourceRef') or '').startswith('batch:') else [],
             'said': said(standing(store, t['TaskId'], k)) if said_ and t.get('TaskId') else ''}
 
 
@@ -670,7 +671,12 @@ def _status(store, t: dict, k: str, queued) -> dict:
     if k == 'watching': out['hint'] = standing(store, t['TaskId'], k)['watch'] or out['hint']
     if handles(t) and not is_dock(t):
         if k in CHAT_READY: out = {**out, 'word': lanes.word('chat_ready'), 'hint': lanes.hint('chat_ready'), 'mark': lanes.MARK.get('chat_ready', '')}
-        elif k in CHAT_DONE: out = {**words('chat_done'), 'spins': False}
+        elif k in CHAT_DONE:
+            from . import debate
+            # ...on a task two agents share, an answer the other has not reviewed says so: never as one they agreed on
+            out = {**words('chat_done'), 'spins': False, **(debate.not_agreed(store, t if 'AgentPair' in t else store.get_task(t['TaskId'])) if t.get('Status') != 'done' else {})}
+    # ...A TURN THAT ENDED IS ALL THAT IS KNOWN OF AN OPEN TASK'S AGENT (the owner, 2026-12-27): "agent finished" is said of a task it closed
+    elif k == 'agentdone' and t.get('Status') != 'done': out.update(word=lanes.word('chat_done'), hint=lanes.hint('chat_done'))
     return out
 
 

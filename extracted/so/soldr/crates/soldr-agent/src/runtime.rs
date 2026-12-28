@@ -52,7 +52,10 @@ pub async fn run(config: Config, key: HostKey, mut shutdown: watch::Receiver<boo
             Status::write(&config.state_dir, "disconnected", &url, &detail)?;
             kernal_api::rt::tokio::time::sleep(delay).await;
         }
-        #[allow(unreachable_code)]
+        #[expect(
+            unreachable_code,
+            reason = "type-inference anchor for infinite reconnect loop returning Result<(), Error>"
+        )]
         Ok::<(), crate::Error>(())
     };
     kernal_api::rt::tokio::select! {
@@ -112,10 +115,11 @@ async fn connect(config: &Config, key: &HostKey, url: &str) -> Result<Socket> {
         send(&mut socket, &FromHost::Hello(hello)).await?;
         Ok(socket)
     };
-    kernal_api::rt::tokio::time::timeout(Duration::from_secs(5), handshake)
+    kernal_api::rt::tokio::time::timeout(Duration::from_secs(15), handshake)
         .await
-        .map_err(|_| "signal handshake timed out after 5s")?
+        .map_err(|_| "signal handshake timed out after 15s")?
 }
+#[expect(clippy::wildcard_enum_match_arm, reason = "baseline, soldr#5136")]
 fn connection_error(error: tokio_tungstenite::tungstenite::Error) -> crate::Error {
     use tokio_tungstenite::tungstenite::Error;
     match error {
@@ -254,8 +258,10 @@ async fn open_socket(url: &str) -> Result<Socket> {
 mod tests {
     use super::*;
 
-    // The test server callback has a fixed tungstenite error type.
-    #[allow(clippy::result_large_err)]
+    #[expect(
+        clippy::result_large_err,
+        reason = "test server callback has a fixed tungstenite error type"
+    )]
     #[kernal_api::rt::tokio::test(crate = "kernal_api::rt::tokio")]
     async fn rejects_an_upgrade_with_the_wrong_accept_key() {
         use tokio_tungstenite::tungstenite::{

@@ -10,7 +10,7 @@ from cayu.events import EventType
 from cayu.session_metadata import TASK_METADATA_KEY, TITLE_METADATA_KEY
 from cayu.sessions.event_queries import EventOrder, EventQuery, copy_event_query
 from cayu.sessions.queries import (
-    TOOL_PROPOSAL_PROVIDER_NAME,
+    TOOL_PROPOSAL_PROVIDER_NAMES,
     LabelSelectorOperator,
     LabelSelectorRequirement,
     SessionDebugState,
@@ -333,8 +333,9 @@ def build_session_query_sql(
         value=query.provider_name,
     )
     if not query.include_tool_proposals:
-        clauses.append(f"provider_name <> {dialect.placeholder}")
-        params.append(TOOL_PROPOSAL_PROVIDER_NAME)
+        names = TOOL_PROPOSAL_PROVIDER_NAMES
+        clauses.append(f"provider_name NOT IN ({dialect.placeholders(len(names))})")
+        params.extend(names)
     _append_session_field_filter(
         clauses,
         params,
@@ -807,6 +808,22 @@ def _fork_lineage_entries_name(dialect: SessionStoreSqlDialect, metadata: str) -
         f"{_json_text(dialect, metadata, *named)} = {dialect.placeholder}) OR "
         f"(NOT {record} AND {_json_type(dialect, metadata, *owner)} = {string} AND "
         f"{_json_text(dialect, metadata, *owner)} = {dialect.placeholder}))"
+    )
+
+
+def controller_fork_count_sql(dialect: SessionStoreSqlDialect) -> str:
+    """Count the forks one controller created that still exist.
+
+    Each fork keeps the ``session.forked`` event it was created with, which names its
+    controller, until it is deleted. The event-type index finds those events, so the
+    count reads the store's forks and no other session.
+    """
+
+    payload = "payload_json" if dialect.contains_style == "sqlite_nocase_like" else "payload"
+    controller = _json_text(dialect, payload, "fork_overlay_controller")
+    return (
+        "SELECT COUNT(*) FROM cayu_events WHERE event_type = 'session.forked' "
+        f"AND {controller} = {dialect.placeholder}"
     )
 
 

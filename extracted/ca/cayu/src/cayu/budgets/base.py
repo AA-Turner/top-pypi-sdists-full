@@ -6,9 +6,11 @@ from abc import ABC, abstractmethod
 from bisect import bisect_right, insort
 from collections import Counter, OrderedDict
 from collections.abc import Callable, Iterable, Mapping
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
-from decimal import Decimal, DecimalException, Inexact, localcontext
+from decimal import MAX_PREC, Decimal, DecimalException, Inexact, localcontext
 from hashlib import sha256
+from heapq import nsmallest
 from itertools import chain
 from pathlib import Path
 from threading import Lock
@@ -38,6 +40,12 @@ from cayu._validation import (
 from cayu._validation import (
     require_durable_clean_nonblank as require_clean_nonblank,
 )
+from cayu.budgets._managed_amounts import (
+    ManagedAmount,
+    ManagedAmountAnswer,
+    holding_answer,
+    kept_answers,
+)
 from cayu.budgets._price_book_identity import price_book_for_identity
 from cayu.budgets.billing import (
     UNRESOLVED_BILLING_IDENTITY,
@@ -65,6 +73,7 @@ from cayu.budgets.pricing import (
     resolve_price_book,
     session_cost_totals,
 )
+from cayu.budgets.request_charges import reported_amount, request_charge_from_payload
 from cayu.budgets.usage import ModelCompletionPurpose
 from cayu.events import (
     Event,
@@ -84,6 +93,13 @@ from cayu.runtime._cost_accounting import CostAccountingSnapshot
 BudgetScope = Literal["app", "agent", "causal", "session", "run"]
 if TYPE_CHECKING:
     from cayu.budgets._batch import BudgetBatchMember, BudgetBatchResult
+    from cayu.budgets.reservation_reads import (
+        BudgetKeyTotal,
+        BudgetReservationCursor,
+        BudgetReservationPage,
+        ReservationListQuery,
+        ReservationRows,
+    )
 BudgetWindowKind = Literal["all_time", "rolling", "calendar"]
 BudgetCalendarPeriod = Literal["day", "week", "month"]
 BudgetAction = Literal["interrupt", "notify"]
@@ -1145,6 +1161,11 @@ class BudgetReservation(BaseModel):
     ``max_web_search_calls`` holds a provider's own hosted searches, at the price
     book's search price. A book without a search price for the model can't price
     such a reservation, so the step is refused.
+
+    ``settle="reported"`` settles a call at what the provider says it charged, not at
+    what the price book makes of its usage. A provider that isn't declared to report a
+    charge in its answers (``ModelProvider.reports_request_charge``) is refused before
+    the call, and an answer without a charge settles at the whole reservation.
     """
 
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
@@ -1159,6 +1180,10 @@ class BudgetReservation(BaseModel):
         ge=0,
         le=MAX_DURABLE_JSON_INTEGER,
         exclude_if=lambda value: value == 0,
+    )
+    # Left out at its default for the same reason.
+    settle: Literal["estimate", "reported"] = Field(
+        default="estimate", exclude_if=lambda value: value == "estimate"
     )
 
     @model_validator(mode="after")
@@ -1365,13 +1390,14 @@ class _EffectiveBudgetLimit(BudgetLimit):
     )
 
     budget_limit_id: str
-    # The identity of the exact definition, amount included, which execution profiles
-    # record: a changed cap is a changed authority for a paused session.
+    # The identity of the exact definition, amount included.
     definition_id: str = Field(exclude=True, repr=False)
     identity_namespace: str = Field(exclude=True, repr=False)
     identity_definition_sha256: str = Field(exclude=True, repr=False)
     identity_occurrences: StrictInt = Field(ge=1, exclude=True, repr=False)
     identity_occurrence: StrictInt = Field(ge=0, exclude=True, repr=False)
+    # What this process knows of the amount Cayu Cloud manages, for a ledger to compare.
+    managed_amount: ManagedAmount | None = Field(default=None, exclude=True, repr=False)
 
     @field_validator("budget_limit_id", "definition_id")
     @classmethod
@@ -2070,8 +2096,13 @@ class BudgetStore(ABC):
         now: datetime | None = None,
         additional_events: tuple[Event, ...] = (),
         previous: CostAccountingSnapshot | None = None,
+        reported_charges: bool = False,
     ) -> CostAccountingSnapshot:
-        """Read exact budget totals with bounded memory; unsupported stores fail closed."""
+        """Read exact budget totals with bounded memory; unsupported stores fail closed.
+
+        ``reported_charges`` is only passed, as ``True``, for a limit that settles at the
+        reported charge; ``SessionStore.read_cost_accounting`` says what it does.
+        """
         raise NotImplementedError("This BudgetStore does not support bounded cost accounting.")
 
 
@@ -2086,6 +2117,32 @@ class BudgetLedger(ABC):
     """
 
     _producer_budget_readback_version = 0
+    # Set by a class whose own ``reserve`` admits by the latest answer any process gave it.
+    _reads_managed_amounts = False
+
+    def _keeps_managed_amounts(self) -> bool:
+        """Whether this ledger may answer with another amount than the limit it was given.
+
+        One that replaces a method of a bundled ledger is the application's own: it gets
+        the amount its process read last, and has to answer with that.
+        """
+
+        return all(
+            name not in vars(self)
+            and next(owner for owner in type(self).__mro__ if name in owner.__dict__).__dict__.get(
+                "_reads_managed_amounts"
+            )
+            is True
+            for name in ("reserve", "reserve_batch", "_learn_managed_amounts")
+        )
+
+    async def _learn_managed_amounts(self, limits: tuple[_EffectiveBudgetLimit, ...]) -> None:
+        """Keep each limit's ``managed_amount`` answer, unless it can't hold any more.
+
+        ``reserve`` and ``reserve_batch`` only read what this kept.
+        """
+
+        raise NotImplementedError("This BudgetLedger does not keep managed amounts.")
 
     def _supports_producer_budget_readback(self) -> bool:
         if (
@@ -2365,6 +2422,63 @@ class BudgetLedger(ABC):
         """
         raise NotImplementedError("Budget reservation inventory is not qualified.")
 
+    async def total_reservations(self, *, scope: BudgetScope, key: str | None) -> BudgetKeyTotal:
+        """Total what is settled and still reserved under one budget key, per limit.
+
+        Amounts are what the ledger itself counts when it admits a reservation, read
+        from one consistent snapshot. The read changes nothing: a hold whose lease ran
+        out before dispatch is reported as ``expired`` and left for the next reservation
+        to release. ``key`` is ``None`` for the scopes whose limits have no key.
+        A custom ledger that doesn't implement this read raises ``NotImplementedError``.
+        """
+
+        from cayu.budgets.reservation_reads import key_total, reservation_read_key
+
+        scope, key = reservation_read_key(scope, key)
+        return key_total(scope, key, await self._count_key_reservations(scope, key))
+
+    async def _count_key_reservations(
+        self, scope: BudgetScope, key: str | None
+    ) -> dict[tuple[str, str, str], _CountedReservations]:
+        """Count a key's reservations by limit id, stored window and currency."""
+
+        raise NotImplementedError("This budget ledger does not total reservations by key.")
+
+    async def list_reservations(
+        self,
+        *,
+        scope: BudgetScope,
+        key: str | None,
+        agent_name: str | None = None,
+        status: BudgetReservationStatus | None = None,
+        after: BudgetReservationCursor | None = None,
+        limit: int = 100,
+    ) -> BudgetReservationPage:
+        """List the reservations under one budget key, oldest first.
+
+        Pass a page's ``next_cursor`` as ``after`` for the next one. A walk returns every
+        reservation that existed when it began exactly once, whatever is reserved or
+        settled meanwhile, and one added during the walk at most once. A ``status``
+        filter reads each reservation's status as its page is read.
+        A custom ledger that doesn't implement this read raises ``NotImplementedError``.
+        """
+
+        from cayu.budgets.reservation_reads import reservation_list_query, reservation_page
+
+        query = reservation_list_query(
+            scope=scope, key=key, agent_name=agent_name, status=status, after=after, limit=limit
+        )
+        return reservation_page(
+            await self._read_key_reservations(query),
+            limit=query.limit,
+            ttl_seconds=self.reservation_ttl_seconds,
+        )
+
+    async def _read_key_reservations(self, query: ReservationListQuery) -> ReservationRows:
+        """Read a page's rows and, when there is a next page, that page's first row."""
+
+        raise NotImplementedError("This budget ledger does not list reservations by key.")
+
     @abstractmethod
     async def load_settlement(self, settlement_id: str) -> BudgetSettlementRecord | None:
         """Load one exact durable terminal transition by stable identity."""
@@ -2462,6 +2576,7 @@ class InMemoryBudgetStore(BudgetStore):
         now: datetime | None = None,
         additional_events: tuple[Event, ...] = (),
         previous: CostAccountingSnapshot | None = None,
+        reported_charges: bool = False,
     ) -> CostAccountingSnapshot:
         from cayu.runtime._cost_accounting import (
             COST_ACCOUNTING_PAGE_SIZE,
@@ -2494,6 +2609,7 @@ class InMemoryBudgetStore(BudgetStore):
                 currency=currency,
                 additional_events=pending,
                 previous=previous,
+                reported_charges=reported_charges,
                 authority=self._cost_accounting_authority,
                 through_sequence=len(self._events),
             )
@@ -2587,6 +2703,7 @@ class SessionBudgetStore(BudgetStore):
         now: datetime | None = None,
         additional_events: tuple[Event, ...] = (),
         previous: CostAccountingSnapshot | None = None,
+        reported_charges: bool = False,
     ) -> CostAccountingSnapshot:
         return await self._session_store.read_cost_accounting(
             _budget_cost_query(scope=scope, key=key, window=window, now=now),
@@ -2594,6 +2711,7 @@ class SessionBudgetStore(BudgetStore):
             currency=currency,
             additional_events=additional_events,
             previous=previous,
+            **({"reported_charges": True} if reported_charges else {}),
         )
 
 
@@ -2619,6 +2737,7 @@ class InMemoryBudgetLedger(BudgetLedger):
     """In-memory reservation ledger for single-process apps and tests."""
 
     _producer_budget_readback_version = 1
+    _reads_managed_amounts = True
 
     def __init__(
         self,
@@ -2628,6 +2747,8 @@ class InMemoryBudgetLedger(BudgetLedger):
     ) -> None:
         self._records: dict[str, BudgetReservationRecord] = {}
         self._reservation_ids_by_session: dict[str, list[str]] = {}
+        # The latest amount given for a managed limit, by application and limit.
+        self._managed_amounts: dict[tuple[str, str], tuple[ManagedAmountAnswer, ...]] = {}
         self._settlements: dict[str, BudgetSettlementRecord] = {}
         self._lock = asyncio.Lock()
         self._clock = utc_clock(clock)
@@ -2704,6 +2825,10 @@ class InMemoryBudgetLedger(BudgetLedger):
                         )
                     pending_binding_consumption = (cast("str", binding_consumption_id), consumed)
             projected_usage: list[Decimal] = []
+            members = tuple(
+                replace(member, limit=self._at_stored_amount_unlocked(member.limit, now))
+                for member in members
+            )
             for member in members:
                 self._reap_expired_unlocked(now, limit=member.limit)
                 used = _ledger_used_amount(self._records.values(), limit=member.limit, now=now)
@@ -2805,6 +2930,7 @@ class InMemoryBudgetLedger(BudgetLedger):
                 now=now,
             )
             projected = current + request
+            limit = self._at_stored_amount_unlocked(limit, now)
             if projected > limit.max_estimated_cost:
                 return _reservation_result(
                     limit=limit,
@@ -3061,6 +3187,57 @@ class InMemoryBudgetLedger(BudgetLedger):
             keys = indexed[start : start + limit]
             return tuple(self._records[key].model_copy(deep=True) for key in keys)
 
+    async def _count_key_reservations(
+        self, scope: BudgetScope, key: str | None
+    ) -> dict[tuple[str, str, str], _CountedReservations]:
+        async with self._lock:
+            now = self._clock()
+            by_limit: dict[tuple[str, str, str], list[BudgetReservationRecord]] = {}
+            for record in self._records.values():
+                if record.scope == scope and record.key == key:
+                    limit = (record.budget_limit_id, record.window.storage_key, record.currency)
+                    by_limit.setdefault(limit, []).append(record)
+            return {
+                limit: _counted_reservations(
+                    records,
+                    window=records[0].window,
+                    now=now,
+                    expired_before=_expired_before(now, self._reservation_ttl_seconds),
+                )
+                for limit, records in by_limit.items()
+            }
+
+    async def _read_key_reservations(self, query: ReservationListQuery) -> ReservationRows:
+        from cayu.budgets.reservation_reads import ReservationRows
+
+        def position(record: BudgetReservationRecord) -> tuple[datetime, str]:
+            return record.created_at, record.reservation_id
+
+        async with self._lock:
+            now = self._clock()
+            records = nsmallest(
+                query.limit + 1,
+                (
+                    record
+                    for record in self._records.values()
+                    if record.scope == query.scope
+                    and record.key == query.key
+                    and query.agent_name in (None, record.agent_name)
+                    and query.status in (None, record.status)
+                    and (
+                        query.after is None
+                        or position(record) > (query.after.created_at, query.after.reservation_id)
+                    )
+                ),
+                key=position,
+            )
+            rows = []
+            for record in records:
+                settled = self._settlements.get(budget_settlement_id(record.reservation_id))
+                kind = None if settled is None else settled.settlement_kind
+                rows.append((record.model_copy(deep=True), kind))
+            return ReservationRows(rows, accounting_now=now, lease_now=now)
+
     async def list_pending_settlements(
         self,
         *,
@@ -3115,6 +3292,27 @@ class InMemoryBudgetLedger(BudgetLedger):
                 settlement = settlement.model_copy(update={"event_published": True}, deep=True)
                 self._settlements[settlement_id] = settlement
             return settlement.model_copy(deep=True)
+
+    async def _learn_managed_amounts(self, limits: tuple[_EffectiveBudgetLimit, ...]) -> None:
+        async with self._lock:
+            now = self._clock()
+            for limit in limits:
+                managed = limit.managed_amount
+                if managed is None or managed.answer is None:
+                    continue
+                key = (managed.application_id, limit.budget_limit_id)
+                self._managed_amounts[key] = kept_answers(
+                    self._managed_amounts.get(key, ()), managed.answer, now=now
+                )
+
+    def _at_stored_amount_unlocked(
+        self, limit: _EffectiveBudgetLimit, now: datetime
+    ) -> _EffectiveBudgetLimit:
+        managed = limit.managed_amount
+        if managed is None:
+            return limit
+        key = (managed.application_id, limit.budget_limit_id)
+        return _limit_at_stored_amount(limit, self._managed_amounts.get(key, ()), now=now)
 
     def _store_settlement_unlocked(self, settlement: BudgetSettlementRecord) -> None:
         existing = self._settlements.get(settlement.settlement_id)
@@ -3198,7 +3396,12 @@ def copy_budget_reservation(reservation: BudgetReservation) -> BudgetReservation
         max_cache_read_input_tokens=reservation.max_cache_read_input_tokens,
         max_cache_write_input_tokens=reservation.max_cache_write_input_tokens,
         max_web_search_calls=reservation.max_web_search_calls,
+        settle=reservation.settle,
     )
+
+
+def settles_at_reported_charge(limit: BudgetLimit) -> bool:
+    return limit.reservation is not None and limit.reservation.settle == "reported"
 
 
 def copy_budget_window(value: BudgetWindow | Mapping[str, Any] | str | None) -> BudgetWindow:
@@ -3517,6 +3720,37 @@ def request_budget_limits_for_session(
         causal_budget_id=causal_budget_id,
     )
     return effective_limits
+
+
+def app_budget_execution_profile_ids(
+    *, policy: BudgetPolicy | None, agent_name: str, causal_budget_id: str
+) -> tuple[str, ...]:
+    """What an execution profile records of the application's limits.
+
+    The amount of one that reserves is read at each reservation, so it is left out: a
+    paused session resumes under the amount the limit has then. Limits that differ in
+    amount alone count here in the policy's order. The ledger's order goes by amount.
+    """
+
+    ids: list[str] = []
+    earlier: Counter[str] = Counter()
+    for limit in budget_limits_for_session(
+        policy=policy, agent_name=agent_name, causal_budget_id=causal_budget_id
+    ):
+        if limit.reservation is None:
+            ids.append(limit.definition_id)
+            continue
+        digests = _budget_limit_digests(limit, namespace=limit.identity_namespace)
+        ids.append(
+            _budget_limit_ledger_id(
+                namespace=limit.identity_namespace,
+                digests=digests,
+                occurrences=limit.identity_occurrences,
+                occurrence=earlier[digests.ledger],
+            )
+        )
+        earlier[digests.ledger] += 1
+    return tuple(ids)
 
 
 def request_budget_execution_profile_ids(
@@ -3839,6 +4073,46 @@ def _copy_effective_budget_limit(limit: _EffectiveBudgetLimit) -> _EffectiveBudg
         identity_definition_sha256=limit.identity_definition_sha256,
         identity_occurrences=limit.identity_occurrences,
         identity_occurrence=limit.identity_occurrence,
+        managed_amount=limit.managed_amount,
+    )
+
+
+def _with_managed_amount(
+    limit: _EffectiveBudgetLimit, managed: ManagedAmount | None, amount: Decimal
+) -> _EffectiveBudgetLimit:
+    """``limit`` at ``amount``, in the same ledger entry, which leaves the amount out."""
+
+    fields = _copy_budget_limit_fields(limit)
+    fields["max_estimated_cost"] = amount
+    namespace = limit.identity_namespace
+    digests = _budget_limit_digests(BudgetLimit(**fields), namespace=namespace)
+    return _EffectiveBudgetLimit(
+        **fields,
+        budget_limit_id=limit.budget_limit_id,
+        definition_id=_budget_limit_id_from_material(
+            namespace=namespace, digest=digests.definition, occurrences=1, occurrence=0
+        ),
+        identity_namespace=namespace,
+        identity_definition_sha256=digests.definition,
+        identity_occurrences=limit.identity_occurrences,
+        identity_occurrence=limit.identity_occurrence,
+        managed_amount=managed,
+    )
+
+
+def _limit_at_stored_amount(
+    limit: _EffectiveBudgetLimit, stored: tuple[ManagedAmountAnswer, ...], *, now: datetime
+) -> _EffectiveBudgetLimit:
+    """The limit at the amount that holds in its ledger, or else at the one its process knows."""
+
+    managed = limit.managed_amount
+    if managed is None:
+        return limit
+    amount = managed.amount(holding_answer(stored, now=now) or managed.answer)
+    return (
+        limit
+        if amount == limit.max_estimated_cost
+        else _with_managed_amount(limit, managed, amount)
     )
 
 
@@ -4554,21 +4828,44 @@ def budget_reconciliation_pricing(
     )
 
 
+class RequestChargeMissing(ValueError):
+    """A limit settles at the reported charge, and the call's answer has none it can use."""
+
+
 class _BudgetActualCost(NamedTuple):
     amount: Decimal
-    line_item: CostLineItem
+    # None for a reported charge: no price of the book made that amount.
+    line_item: CostLineItem | None
+
+    @property
+    def pricing(self) -> BudgetReconciliationPricing | None:
+        return None if self.line_item is None else budget_reconciliation_pricing(self.line_item)
+
+    @property
+    def billing_identity(self) -> BillingIdentity | None:
+        return None if self.line_item is None else self.line_item.billing_identity
 
 
 def budget_actual_cost_for_event(
     *, limit: BudgetLimit, event: Event, pricing: PriceBook | None = None
 ) -> _BudgetActualCost:
     """What ``event`` cost against ``limit``, at ``pricing`` when given (the book its
-    reservation was priced with) and else at the limit's own."""
+    reservation was priced with) and else at the limit's own. A limit that settles at the
+    reported charge takes that, and never falls back to a price."""
 
     if type(limit) not in {BudgetLimit, _EffectiveBudgetLimit}:
         raise TypeError("limit must be a BudgetLimit.")
     if type(event) is not Event:
         raise TypeError("event must be an Event.")
+    if settles_at_reported_charge(limit):
+        amount = reported_amount(event.payload, limit.currency)
+        if amount is None:
+            raise RequestChargeMissing(
+                "no request charge was reported; charged reserved amount"
+                if request_charge_from_payload(event.payload) is None
+                else "the reported charge is in another currency; charged reserved amount"
+            )
+        return _BudgetActualCost(amount, None)
     summary = estimate_session_cost(
         session_id=_budget_summary_id(limit),
         events=[event],
@@ -4635,12 +4932,27 @@ def _budget_reservation_amount(
     effective_at: datetime,
     billing_identity: BillingIdentity | None = None,
     allowance: BudgetReservation | None = None,
+    may_repeat_requests: bool = False,
+    reports_request_charge: bool | None = None,
 ) -> Decimal:
-    """Price one worst case by the limit's book: ``allowance``, or the limit's own reservation."""
+    """Price one worst case by the limit's book: ``allowance``, or the limit's own reservation.
+
+    ``may_repeat_requests`` is the provider's own: one attempt may then be several billed
+    requests, so a price with a fee per request bounds nothing and is refused.
+    ``reports_request_charge`` is too, and ``None`` where no provider sends the call.
+    """
 
     reservation = limit.reservation if allowance is None else allowance
     if reservation is None:
         raise ValueError("Budget limit does not define a reservation policy.")
+    if reports_request_charge is False and settles_at_reported_charge(limit):
+        raise ValueError(
+            f"Budget limit settles at the provider's reported charge, and {provider_name} is "
+            "not declared to report one. Declare it on the provider: request_charge=... on "
+            "ChatCompletionsProvider, reports_request_charge=True on GatewayProvider or on "
+            "a provider of your own. Declare it only where every answer carries its charge: "
+            "each call without one is charged its whole reservation."
+        )
     reserved_input_tokens = (
         reservation.max_input_tokens
         + reservation.max_cache_read_input_tokens
@@ -4662,6 +4974,14 @@ def _budget_reservation_amount(
         if price.currency.upper() != limit.currency.upper():
             raise ValueError(
                 f"Budget reservation currency {price.currency} does not match {limit.currency}."
+            )
+        if may_repeat_requests and price.per_request:
+            raise ValueError(
+                f"Budget reservation cannot be priced for {provider_name}/{model}: its price "
+                "has a fee per request, and the provider's client may send one request more "
+                "than once. Configure the client not to repeat requests and set "
+                "may_repeat_requests = False on the provider, or use a limit without a "
+                "reservation."
             )
         cache_read_price = (
             price.input_per_million
@@ -4694,6 +5014,8 @@ def _budget_reservation_amount(
             + _token_cost(reservation.max_cache_read_input_tokens, cache_read_price)
             + _token_cost(reservation.max_cache_write_input_tokens, cache_write_price)
             + _web_search_cost(reservation.max_web_search_calls, price.web_search_per_thousand)
+            # A reservation covers one model attempt, which is one request.
+            + price.per_request
         )
     return max(amounts)
 
@@ -4744,26 +5066,98 @@ def budget_price(
     )
 
 
+class _CountedReservations(NamedTuple):
+    """What a limit's reservations come to, by how each one counts."""
+
+    settled: Decimal
+    reserved: Decimal
+    expired: Decimal
+
+    @property
+    def used(self) -> Decimal:
+        """What counts against the limit."""
+
+        return _exact_sum((self.settled, self.reserved))
+
+
+def _exact_sum(amounts: Iterable[Decimal]) -> Decimal:
+    """Add amounts without rounding to the caller's Decimal precision."""
+
+    with localcontext(prec=MAX_PREC):
+        return sum(amounts, Decimal("0"))
+
+
+def _reservation_share(
+    record: BudgetReservationRecord,
+    *,
+    since: datetime | None,
+    until: datetime | None,
+    expired_before: datetime | None,
+) -> tuple[Literal["settled", "reserved", "expired", "none"], Decimal]:
+    """How one reservation counts against its limit, and for how much.
+
+    The SQL ledgers apply the same rule in ``_counted_reservations``. ``expired_before``
+    is ``None`` where expired holds were already released, as admission does first.
+    """
+
+    if record.status == "active":
+        if (
+            expired_before is not None
+            and record.dispatch_id is None
+            and record.updated_at <= expired_before
+        ):
+            return "expired", record.reserved_amount
+        return "reserved", record.reserved_amount
+    if (
+        record.status != "reconciled"
+        or (since is not None and record.updated_at < since)
+        or (until is not None and record.updated_at >= until)
+    ):
+        return "none", Decimal("0")
+    return "settled", record.actual_amount or Decimal("0")
+
+
+def _counted_reservations(
+    records: Iterable[BudgetReservationRecord],
+    *,
+    window: BudgetWindow,
+    now: datetime | None,
+    expired_before: datetime | None = None,
+) -> _CountedReservations:
+    since, until = window.bounds(now=now)
+    totals = dict.fromkeys(("settled", "reserved", "expired", "none"), Decimal("0"))
+    with localcontext(prec=MAX_PREC):
+        for record in records:
+            share, amount = _reservation_share(
+                record, since=since, until=until, expired_before=expired_before
+            )
+            totals[share] += amount
+    return _CountedReservations(totals["settled"], totals["reserved"], totals["expired"])
+
+
+def _require_limit_identities(unidentified: bool) -> None:
+    if unidentified:
+        raise RuntimeError(
+            "Budget ledger contains pre-identity reservations for this key; "
+            "exact totals cannot be verified."
+        )
+
+
+def _expired_before(now: datetime, ttl_seconds: int | None) -> datetime | None:
+    return None if ttl_seconds is None else utc_duration_cutoff(now, ttl_seconds)
+
+
 def _ledger_used_amount(
     records: Iterable[BudgetReservationRecord],
     *,
     limit: _EffectiveBudgetLimit,
     now: datetime | None = None,
 ) -> Decimal:
-    total = Decimal("0")
-    since, until = limit.window.bounds(now=now)
-    for record in records:
-        if not _reservation_matches_limit(record, limit):
-            continue
-        if record.status == "active":
-            total += record.reserved_amount
-        elif record.status == "reconciled":
-            if since is not None and record.updated_at < since:
-                continue
-            if until is not None and record.updated_at >= until:
-                continue
-            total += record.actual_amount or Decimal("0")
-    return total
+    return _counted_reservations(
+        (record for record in records if _reservation_matches_limit(record, limit)),
+        window=limit.window,
+        now=now,
+    ).used
 
 
 def _reservation_matches_limit(record: BudgetReservationRecord, limit: BudgetLimit) -> bool:

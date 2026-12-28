@@ -1,38 +1,25 @@
-//! `soldr wheel` honours `[tool.soldr.pep517] bundle-bins` (zackees/soldr#3468).
+//! Stages `[tool.soldr.pep517] bundle-bins` binaries into wheels built by
+//! `soldr wheel`.
 //!
-//! The PEP 517 backend (`src/soldr/__init__.py`) has staged auxiliary Cargo
-//! `[[bin]]` targets into its wheels since soldr#3239: after maturin writes the
-//! extension wheel, each entry is built through `soldr build` and added under
-//! `<dist>.data/scripts/` (or its `dest`) with a regenerated `RECORD`.
-//! `soldr wheel` used to skip that step, so a release wheel had the glibc-2.17
-//! floor from soldr#3432 but not the bundled CLI, and a consumer could not get
-//! both.
+//! After maturin writes the wheel, each declared Cargo `[[bin]]` is built via
+//! `soldr build` and added under `<dist>.data/scripts/` (or its `dest`) with a
+//! regenerated `RECORD`.
 //!
-//! # One implementation, not two
-//!
-//! The staging logic lives in `src/soldr/_bundle_bins.py` and nowhere else.
-//! This module embeds that exact file and, after a successful maturin build,
-//! runs its `stage` command with a Python interpreter. Re-implementing the
-//! `bundle-bins` parser, the Cargo JSON scan and the `RECORD` rewrite in Rust
-//! would give the two entry points two readings of one configuration table,
-//! which is the drift CLAUDE.md warns about ("a green CI lane only proves the
-//! verb CI runs").
-//!
-//! A Python interpreter is required only when `bundle-bins` is declared;
-//! projects without it never start one. It is found as `$PYO3_PYTHON`, then
-//! `python3`, then `python`.
-//!
-//! # Matching the extension's toolchain
-//!
-//! [`BundleBuild`] is decided by the pure wheel planner: when the maturin path
-//! prepared the target (a cross build, or a host-target release `*-linux-gnu`
-//! wheel built against the catalogue glibc 2.17 sysroot), each bin is built
-//! with `soldr build --target <triple>`, which prepares the same catalogue
-//! target, so the bundled executable has the same glibc floor as the
-//! extension the wheel tag describes. Otherwise both are native host builds.
+//! - **Single implementation:** embeds `src/soldr/_bundle_bins.py` verbatim and
+//!   invokes its `stage` command so `soldr wheel` and the PEP 517 backend
+//!   cannot drift. Python (`$PYO3_PYTHON`, then `python3`, then `python`) is
+//!   only invoked when `bundle-bins` is declared.
+//! - **Toolchain matching:** [`BundleBuild`] builds each bin with
+//!   `soldr build --target <triple>` whenever the extension prepared a
+//!   catalogue target (preserving its glibc floor), or natively on the host
+//!   otherwise.
 
-use crate::core::CommandEnvExt as _;
 use std::path::{Path, PathBuf};
+
+use soldr_cli_build::tools::python::{
+    default_interpreter_candidates, stage_bundle_bins_with_candidates, BundleBinsStageRequest,
+};
+use soldr_cli_build::tools::ToolError;
 
 use crate::core::SoldrError;
 use crate::platform::sync::Mutex;
@@ -146,43 +133,21 @@ pub(crate) fn request_for_workspace(
 }
 
 /// The `stage` command line for `_bundle_bins.py`, minus the interpreter.
+#[cfg(test)]
 fn stage_args(script: &Path, wheel: &Path, soldr: &Path, request: &BundleRequest) -> Vec<String> {
-    let mut args = vec![
-        script.display().to_string(),
-        "stage".to_string(),
-        "--wheel".to_string(),
-        wheel.display().to_string(),
-        "--pyproject".to_string(),
-        request.pyproject.display().to_string(),
-        "--soldr".to_string(),
-        soldr.display().to_string(),
-    ];
-    if let Some(manifest) = &request.manifest_path {
-        args.push("--manifest-path".to_string());
-        args.push(manifest.display().to_string());
-    }
-    if let Some(target) = &request.build.target {
-        args.push("--target".to_string());
-        args.push(target.clone());
-    }
-    for profile in &request.build.profile_args {
-        // `=` form: argparse would read a bare `--release` as a new option.
-        args.push(format!("--profile-arg={profile}"));
-    }
-    args
-}
-
-fn python_candidates() -> Vec<std::ffi::OsString> {
-    let mut candidates = Vec::new();
-    if let Some(explicit) = crate::core::EnvKey::Pyo3Python
-        .get_os()
-        .filter(|value| !value.is_empty())
-    {
-        candidates.push(explicit);
-    }
-    candidates.push("python3".into());
-    candidates.push("python".into());
-    candidates
+    use soldr_cli_build::tools::python::{PythonOptions, PythonRequest, PythonTool};
+    let tool = PythonTool::new(PythonOptions::new("python3").with_self_spawn_edge(true));
+    tool.plan_argv(PythonRequest::StageBundleBins(BundleBinsStageRequest {
+        script,
+        wheel,
+        pyproject: &request.pyproject,
+        soldr,
+        manifest_path: request.manifest_path.as_deref(),
+        target: request.build.target.as_deref(),
+        profile_args: &request.build.profile_args,
+    }))
+    .to_utf8_args()
+    .expect("test paths are UTF-8")
 }
 
 /// Run the registered `bundle-bins` staging against `wheel`, if `soldr wheel`
@@ -220,37 +185,32 @@ pub(crate) fn stage_requested(wheel: &Path) -> Result<(), SoldrError> {
     ] {
         std::fs::write(package.join(name), source).map_err(|error| failure(error.to_string()))?;
     }
-    let args = stage_args(&script, wheel, &soldr, &request);
-    for python in python_candidates() {
-        // The interpreter's `soldr build` children are soldr's own sequential
-        // build step, not a recursive chain: mark them with the one-hop
-        // self-spawn edge the reentrancy guard sanctions and each child
-        // consumes on entry (soldr#2739), as gc and output capture do.
-        let status = crate::platform::wait::status_for(
-            std::process::Command::new(&python)
-                .args(&args)
-                .env_key(crate::core::EnvKey::SoldrInternalSelfSpawnEdge, "1"),
-            crate::platform::wait::LONG_CHILD,
-        );
-        match status {
-            Ok(status) if status.success() => return Ok(()),
-            Ok(status) => {
-                return Err(failure(format!(
-                    "`{} {}` exited with {status}",
-                    python.to_string_lossy(),
-                    args.join(" ")
-                )))
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(error) => return Err(failure(error.to_string())),
-        }
+    let stage_req = BundleBinsStageRequest {
+        script: &script,
+        wheel,
+        pyproject: &request.pyproject,
+        soldr: &soldr,
+        manifest_path: request.manifest_path.as_deref(),
+        target: request.build.target.as_deref(),
+        profile_args: &request.build.profile_args,
+    };
+    let candidates = default_interpreter_candidates();
+    match stage_bundle_bins_with_candidates(&candidates, stage_req) {
+        Ok(()) => Ok(()),
+        Err(ToolError::NotFound { .. }) => Err(failure(
+            "bundle-bins staging runs soldr's `_bundle_bins.py` and needs a Python \
+             interpreter; none was found as $PYO3_PYTHON, `python3` or `python`. \
+             Install Python 3.10+ or set PYO3_PYTHON."
+                .to_string(),
+        )),
+        Err(
+            error @ (ToolError::Timeout { .. }
+            | ToolError::UnexpectedExit { .. }
+            | ToolError::MalformedOutput { .. }
+            | ToolError::InvalidInput { .. }
+            | ToolError::Io { .. }),
+        ) => Err(failure(error.to_string())),
     }
-    Err(failure(
-        "bundle-bins staging runs soldr's `_bundle_bins.py` and needs a Python \
-         interpreter; none was found as $PYO3_PYTHON, `python3` or `python`. \
-         Install Python 3.10+ or set PYO3_PYTHON."
-            .to_string(),
-    ))
 }
 
 #[cfg(test)]

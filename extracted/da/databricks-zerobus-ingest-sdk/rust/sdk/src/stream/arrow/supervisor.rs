@@ -6,7 +6,7 @@
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::Arc;
 
-use tokio::sync::{mpsc, watch, Mutex};
+use tokio::sync::{mpsc, Mutex};
 use tokio::task::{spawn, AbortHandle, JoinError, JoinHandle};
 use tokio::time::{sleep, sleep_until, timeout_at, Duration, Instant};
 use tracing::{debug, error, info, warn};
@@ -21,11 +21,13 @@ use super::{
     configured_deadline, ArrowStreamConfigurationOptions, ArrowTableProperties, BatchItem,
     BatchSender, FlightConnectionParameters, OutboundBatch, ZerobusArrowStream,
 };
+use crate::backoff::{retry_delay, rotation_backoff_delay};
 use crate::errors::ZerobusError;
 use crate::grpc_status::GrpcStatus;
 use crate::headers_provider::HeadersProvider;
 use crate::proxy::ConnectorFactory;
 use crate::stats::{ReconnectReason, StatsExporter, StreamStat};
+use crate::stream_stats::{ServerErrorSender, StreamStatsState};
 use crate::tls_config::TlsConfig;
 use crate::ZerobusResult;
 
@@ -44,7 +46,8 @@ pub(super) struct Supervisor {
     request_bodies: RequestBodyRegistry,
     pending_batches: Arc<Mutex<Vec<PendingBatch>>>,
     recovery_attempts: Arc<AtomicU32>,
-    server_error_tx: watch::Sender<Option<ZerobusError>>,
+    server_error_tx: ServerErrorSender,
+    stream_stats: Arc<StreamStatsState>,
     cumulative_records_assigned: Arc<AtomicU64>,
     submitted_records: Arc<AtomicU64>,
     last_acked_records: Arc<AtomicU64>,
@@ -95,6 +98,7 @@ impl Supervisor {
             pending_batches: Arc::clone(&stream.pending_batches),
             recovery_attempts: Arc::clone(&stream.recovery_attempts),
             server_error_tx: stream.server_error_tx.clone(),
+            stream_stats: Arc::clone(&stream.stream_stats),
             cumulative_records_assigned: Arc::clone(&stream.cumulative_records_assigned),
             submitted_records: Arc::clone(&stream.submitted_records),
             last_acked_records: Arc::clone(&stream.last_acked_records),
@@ -254,6 +258,9 @@ impl Supervisor {
             };
             // Preserve failures for retry gating and finalization; a clean rotation
             // uses the retryable rotation sentinel.
+            if let ReconnectReason::TransientFailure(error) = &reconnect_reason {
+                self.stream_stats.record_error(error);
+            }
             let active_error = AckProcessor::recovery_error(&reconnect_reason);
 
             if !reconnect_auth_retry {
@@ -313,9 +320,22 @@ impl Supervisor {
                         return self.finish(Err(error.clone())).await;
                     }
 
+                    // Jittered so lanes and clients that lose their connections together
+                    // don't reconnect together. A rotation that wound down without error is
+                    // routine: the old connection is already closed and anything unacknowledged
+                    // is replayed, so it waits only a short jitter. If that reconnect fails it
+                    // becomes a transient failure and backs off normally. A failure waits at
+                    // least the server's RetryInfo delay (or token endpoint Retry-After),
+                    // when it sent one.
+                    let backoff = if matches!(reconnect_reason, ReconnectReason::ServerRotation) {
+                        rotation_backoff_delay(self.options.recovery_backoff_ms)
+                    } else {
+                        retry_delay(self.options.recovery_backoff_ms, error.server_retry_delay())
+                    };
                     info!(target: super::LOG_TARGET,
                         attempt = attempts + 1,
                         max_retries = self.options.recovery_retries,
+                        backoff_ms = backoff.as_millis() as u64,
                         error = %error,
                         "Supervisor: Attempting recovery after retriable error"
                     );
@@ -329,19 +349,31 @@ impl Supervisor {
                     // failure is accepted below, that failure becomes the next trigger.
                     let recovery_error = error.clone();
 
+                    #[cfg(feature = "test-hooks")]
+                    if let Some(notify) =
+                        self.test_hooks.recovery_backoff_started.lock().await.take()
+                    {
+                        notify.notify_one();
+                    }
                     let close_during_backoff = tokio::select! {
                         biased;
                         request = self.close.wait_for_request(&mut close_rx) => request.is_some(),
-                        _ = sleep(Duration::from_millis(self.options.recovery_backoff_ms)) => false,
+                        _ = sleep(backoff) => false,
                     };
                     if close_during_backoff {
                         return self.finish(Err(recovery_error)).await;
+                    }
+                    #[cfg(feature = "test-hooks")]
+                    if let Some(notify) =
+                        self.test_hooks.recovery_backoff_elapsed.lock().await.take()
+                    {
+                        notify.notify_one();
                     }
                     if matches!(self.close.state(), CloseState::Finalized(_)) {
                         return self.finalized_result();
                     }
 
-                    self.server_error_tx.send_replace(None);
+                    self.server_error_tx.send_replace_unrecorded(None);
                     let recovery_deadline = match configured_deadline(
                         Instant::now(),
                         Duration::from_millis(self.options.recovery_timeout_ms),
@@ -374,6 +406,7 @@ impl Supervisor {
                     match reconnect_result {
                         Some(Ok(Some(connection))) => {
                             info!(target: super::LOG_TARGET, "Supervisor: Recovery successful, resuming");
+                            self.stream_stats.record_reconnect();
                             self.recovery_attempts.store(0, Ordering::Relaxed);
                             if let Some(exporter) = &self.stats_exporter {
                                 crate::stats::dispatch(

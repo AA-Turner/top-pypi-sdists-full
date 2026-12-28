@@ -6,7 +6,7 @@ import contextlib
 import itertools
 import json
 import threading
-from collections.abc import Awaitable, Callable, Coroutine
+from collections.abc import Awaitable, Callable, Collection, Coroutine
 from dataclasses import dataclass
 from typing import Any, TypeVar, Union
 
@@ -35,10 +35,24 @@ class CdpError(RuntimeError):
     pass
 
 
+class CdpRefusedError(CdpError):
+    pass
+
+
+def _nothing() -> None:
+    return None
+
+
 class CdpConnection:
-    def __init__(self, socket: Any, on_event: EventHandler) -> None:
+    def __init__(
+        self,
+        socket: Any,
+        on_event: EventHandler,
+        on_closed: Callable[[], None] = _nothing,
+    ) -> None:
         self._socket = socket
         self._on_event = on_event
+        self._on_closed = on_closed
         self._ids = itertools.count(1)
         self._waiting: dict[int, asyncio.Future[dict[str, Any]]] = {}
         self._tasks: set[asyncio.Task[Any]] = set()
@@ -46,10 +60,17 @@ class CdpConnection:
         self.closed = asyncio.Event()
 
     @classmethod
-    async def open(cls, url: str, on_event: EventHandler) -> CdpConnection:
+    async def open(
+        cls,
+        url: str,
+        on_event: EventHandler,
+        on_closed: Callable[[], None] = _nothing,
+    ) -> CdpConnection:
         from websockets.asyncio.client import connect
 
-        return cls(await connect(url, max_size=None, ping_interval=None), on_event)
+        return cls(
+            await connect(url, max_size=None, ping_interval=None), on_event, on_closed
+        )
 
     async def _read(self) -> None:
         try:
@@ -68,7 +89,7 @@ class CdpConnection:
                     continue
                 if "error" in message:
                     answer.set_exception(
-                        CdpError(str(message["error"].get("message", "refused")))
+                        CdpRefusedError(str(message["error"].get("message", "refused")))
                     )
                 else:
                     answer.set_result(message.get("result") or {})
@@ -81,6 +102,7 @@ class CdpConnection:
                     answer.set_exception(CdpError("The browser connection closed."))
                     answer.exception()
             self._waiting.clear()
+            self._on_closed()
 
     async def send(
         self,
@@ -133,18 +155,30 @@ class BrowserTarget:
 
 
 Commands = list[tuple[str, dict[str, Any]]]
+AUTO_ATTACH = "Target.setAutoAttach"
+
+
+@dataclass(frozen=True)
+class RequiredCommands:
+    of: Callable[[BrowserTarget], Collection[str]]
+    on_failure: Callable[[BrowserTarget], None]
 
 
 class BrowserTargets:
-    def __init__(self, prepare: Callable[[BrowserTarget], Commands]) -> None:
+    def __init__(
+        self,
+        prepare: Callable[[BrowserTarget], Commands],
+        required: RequiredCommands | None = None,
+    ) -> None:
         self._prepare = prepare
+        self._required = required
         self._connection: CdpConnection | None = None
         self._attached: dict[str, BrowserTarget] = {}
         self._preparing: set[asyncio.Task[Any]] = set()
 
     async def start(self, connection: CdpConnection) -> None:
         self._connection = connection
-        await connection.send("Target.setAutoAttach", self._auto_attach())
+        await connection.send(AUTO_ATTACH, self._auto_attach())
         await self.prepared()
 
     def _auto_attach(self) -> dict[str, Any]:
@@ -186,15 +220,32 @@ class BrowserTargets:
 
     async def _attach(self, target: BrowserTarget) -> None:
         assert self._connection is not None
-        commands = [
-            *self._prepare(target),
-            ("Target.setAutoAttach", self._auto_attach()),
-            ("Runtime.runIfWaitingForDebugger", {}),
-        ]
+        connection = self._connection
+        sent = {
+            method: asyncio.create_task(connection.send(method, params, target.session))
+            for method, params in [
+                *self._prepare(target),
+                (AUTO_ATTACH, self._auto_attach()),
+            ]
+        }
+        answered = asyncio.gather(*sent.values(), return_exceptions=True)
+        if self._required is not None:
+            answers = await asyncio.gather(
+                *(sent[method] for method in self._required.of(target)),
+                return_exceptions=True,
+            )
+            if any(isinstance(answer, BaseException) for answer in answers):
+                if await self._is_still_attached(target):
+                    self._required.on_failure(target)
+                return
         await asyncio.gather(
-            *(
-                self._connection.send(method, params, target.session)
-                for method, params in commands
-            ),
+            answered,
+            connection.send("Runtime.runIfWaitingForDebugger", session=target.session),
             return_exceptions=True,
         )
+
+    async def _is_still_attached(self, target: BrowserTarget) -> bool:
+        assert self._connection is not None
+        with contextlib.suppress(Exception):
+            await self._connection.send("Target.getTargets")
+        return target.session in self._attached

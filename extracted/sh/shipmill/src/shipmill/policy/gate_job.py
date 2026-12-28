@@ -9,15 +9,15 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
-from shipmill.app import Identity
 from shipmill.domain.errors import ShipmillError
+from shipmill.domain.gate.app_identity import Identity
 from shipmill.domain.gate.credential import Credential
 from shipmill.domain.gate.gate_records import (
     PruneRecord,
     TickRecord,
 )
+from shipmill.domain.gate.plugin_install import GateCli
 from shipmill.domain.gate.sweep_writes import Proposals
-from shipmill.plugin import GateCli
 from shipmill.policy.agents import AgentsConfig
 
 

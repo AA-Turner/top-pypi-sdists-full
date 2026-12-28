@@ -20,6 +20,14 @@ use crate::primitives::greedy::descending_score_key;
 use crate::primitives::sim::worth_parallel;
 use crate::types::{Annotation, Category, Dataset, Image, Rle, Segmentation, bbox_within_image};
 
+/// The ids [`COCO::merge_with`] offsets so that none collides. It keeps the
+/// others as they are.
+#[derive(Clone, Copy)]
+pub(crate) struct OffsetIds {
+    pub images: bool,
+    pub annotations: bool,
+}
+
 /// The COCO dataset API for loading, querying, and indexing annotations.
 #[derive(Clone)]
 pub struct COCO {
@@ -1699,6 +1707,20 @@ impl COCO {
     /// All datasets must share the same category taxonomy (same names + supercategories).
     /// Image and annotation IDs are remapped to ensure global uniqueness.
     pub fn merge(datasets: &[&Dataset]) -> crate::error::Result<Dataset> {
+        let offset = OffsetIds {
+            images: true,
+            annotations: true,
+        };
+        Self::merge_with(datasets, offset)
+    }
+
+    /// [`merge`](Self::merge), offsetting only the ids `offset` names and
+    /// keeping the others. The caller has checked that a kind of id it keeps
+    /// does not collide.
+    pub(crate) fn merge_with(
+        datasets: &[&Dataset],
+        offset: OffsetIds,
+    ) -> crate::error::Result<Dataset> {
         if datasets.is_empty() {
             return Ok(Dataset {
                 info: None,
@@ -1761,8 +1783,12 @@ impl COCO {
             ))
         };
         for (i, ds) in datasets.iter().enumerate() {
-            let img_offset = current_max_img_id;
-            let ann_offset = current_max_ann_id;
+            let img_offset = if offset.images { current_max_img_id } else { 0 };
+            let ann_offset = if offset.annotations {
+                current_max_ann_id
+            } else {
+                0
+            };
             let cat_remap = &cat_remaps[i];
 
             let mut max_img_id = 0u64;
@@ -1772,6 +1798,13 @@ impl COCO {
                     .id
                     .checked_add(img_offset)
                     .ok_or_else(|| id_overflow("image", img.id, img_offset))?;
+                let lists = [
+                    &mut new_img.neg_category_ids,
+                    &mut new_img.not_exhaustive_category_ids,
+                ];
+                for id in lists.into_iter().flatten() {
+                    *id = *cat_remap.get(id).unwrap_or(id);
+                }
                 all_images.push(new_img);
                 max_img_id = max_img_id.max(img.id);
             }

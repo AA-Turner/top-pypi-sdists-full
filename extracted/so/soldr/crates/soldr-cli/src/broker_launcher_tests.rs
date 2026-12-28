@@ -46,22 +46,31 @@ fn claim_probe_error(
     )
 }
 
-fn seeded_claim(temp: &kernal_api::fs::TemporaryDirectory) -> (crate::core::SoldrPaths, PathBuf) {
+fn seeded_claim(
+    temp: &kernal_api::fs::TemporaryDirectory,
+) -> (
+    crate::core::SoldrPaths,
+    PathBuf,
+    crate::daemon::backend_handle_adoption::RouteClaimSnapshot,
+) {
     let paths = crate::core::SoldrPaths::with_root(temp.path().join("root"));
     let claim = crate::daemon::backend_handle_adoption::broker_route_claim_path(&paths);
     std::fs::create_dir_all(claim.parent().expect("claim parent")).expect("claim dir");
     std::fs::write(&claim, b"claim").expect("write claim");
-    (paths, claim)
+    let snapshot = crate::daemon::backend_handle_adoption::read_broker_route_claim_snapshot(&paths)
+        .expect("read snapshot")
+        .expect("claim snapshot present");
+    (paths, claim, snapshot)
 }
 
 #[test]
 fn probe_timeout_keeps_route_claim() {
     use running_process::broker::backend_lifecycle::probe::EndpointProbeError;
     let temp = kernal_api::fs::TemporaryDirectory::new().expect("tempdir");
-    let (paths, claim) = seeded_claim(&temp);
+    let (paths, claim, snapshot) = seeded_claim(&temp);
     let pruned = prune_route_claim_after_probe_failure(
         &paths,
-        b"claim",
+        &snapshot,
         &claim_probe_error(EndpointProbeError::Timeout),
         true,
     );
@@ -73,12 +82,12 @@ fn probe_timeout_keeps_route_claim() {
 fn definitive_probe_failure_prunes_route_claim() {
     use running_process::broker::backend_lifecycle::probe::EndpointProbeError;
     let temp = kernal_api::fs::TemporaryDirectory::new().expect("tempdir");
-    let (paths, claim) = seeded_claim(&temp);
+    let (paths, claim, snapshot) = seeded_claim(&temp);
     let refused =
         EndpointProbeError::Connect(std::io::Error::from(std::io::ErrorKind::ConnectionRefused));
     assert!(prune_route_claim_after_probe_failure(
         &paths,
-        b"claim",
+        &snapshot,
         &claim_probe_error(refused),
         true
     ));
@@ -109,6 +118,31 @@ fn changed_registered_image_is_rejected_before_spawn() {
     );
 }
 
+// soldr#5251: once the spawn budget is exhausted no launch is running, so the
+// refusal must still name why the earlier launches failed.
+#[test]
+fn an_idle_route_reports_why_its_last_launch_failed() {
+    let temp = kernal_api::fs::TemporaryDirectory::new().expect("tempdir");
+    let binary = temp.path().join("soldr-daemon");
+    std::fs::write(&binary, b"changed image").expect("write image");
+    let root = temp.path().join("root");
+    let (definition, key, trace_context) = request_parts(&root, &binary, &"0".repeat(64));
+    let request = BackendLaunchRequest {
+        key: &key,
+        service_definition: &definition,
+        trace_context: &trace_context,
+        session_token: None,
+    };
+    let launcher = SoldrBackendLauncher::new();
+    assert!(launcher.launch(&request).is_err());
+
+    let diagnostic = launcher.spawner_diagnostic("soldr-daemon-test");
+    assert!(
+        diagnostic.contains("changed before broker launch"),
+        "{diagnostic}"
+    );
+}
+
 #[test]
 fn daemon_launch_failure_surfaces_the_startup_log() {
     let temp = kernal_api::fs::TemporaryDirectory::new().expect("tempdir");
@@ -132,6 +166,20 @@ fn daemon_launch_failure_surfaces_the_startup_log() {
     );
 }
 
+fn write_test_broker_route_claim(
+    paths: &crate::core::SoldrPaths,
+    daemon: &running_process::broker::backend_handle::DaemonProcess,
+) {
+    let claim_path = crate::daemon::backend_handle_adoption::broker_route_claim_path(paths);
+    std::fs::create_dir_all(claim_path.parent().expect("claim parent"))
+        .expect("create route claim directory");
+    let mut encoded = Vec::new();
+    daemon
+        .encode_probe_identity(&mut encoded)
+        .expect("encode daemon probe identity");
+    std::fs::write(&claim_path, encoded).expect("write route claim fixture");
+}
+
 #[test]
 fn foreign_live_route_claim_survives_replacement_preflight() {
     let temp = kernal_api::fs::TemporaryDirectory::new().expect("tempdir");
@@ -151,8 +199,7 @@ fn foreign_live_route_claim_survives_replacement_preflight() {
     let incumbent =
         running_process::broker::backend_handle::DaemonProcess::current_process(endpoint, None)
             .expect("incumbent claim");
-    crate::daemon::backend_handle_adoption::publish_broker_route_claim(&paths, &incumbent)
-        .expect("publish incumbent claim");
+    write_test_broker_route_claim(&paths, &incumbent);
 
     let replacement = temp.path().join("replacement").join("soldr-daemon");
     std::fs::create_dir_all(replacement.parent().expect("replacement parent"))

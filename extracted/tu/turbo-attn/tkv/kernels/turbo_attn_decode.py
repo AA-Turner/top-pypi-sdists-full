@@ -7,6 +7,7 @@ from __future__ import annotations
 import logging
 import operator
 import os
+import threading
 from dataclasses import dataclass
 from functools import lru_cache
 
@@ -59,6 +60,7 @@ from tkv.rel_bias import RelBias, prepare_rel_bias, rel_bias_form, require_rel_b
 from tkv.route_spec import LayerRouteSpec
 
 ensure_cuda_home()
+_CACHE_LOCK = threading.RLock()
 _unified_splitk_cache: dict = {}
 _unified_splitk_mtp_cache: dict = {}
 
@@ -581,9 +583,12 @@ def _device_name_cached(device: torch.device) -> str:
     if torch.compiler.is_compiling():
         return str(torch.cuda.get_device_name(device))
     idx = device.index if device.index is not None else torch.cuda.current_device()
-    name = _DEVICE_NAME_CACHE.get(idx)
+    with _CACHE_LOCK:
+        name = _DEVICE_NAME_CACHE.get(idx)
     if name is None:
-        name = _DEVICE_NAME_CACHE[idx] = str(torch.cuda.get_device_name(idx))
+        name = str(torch.cuda.get_device_name(idx))
+        with _CACHE_LOCK:
+            _DEVICE_NAME_CACHE[idx] = name
     return name
 
 
@@ -1036,10 +1041,16 @@ def verify_mma_keep_decision(
         if f.verify_mma_max_k is not None
         else f"timed for head_dim {head_dim} on {_arch_name(spec.capability)}"
     )
+    if k > max_k and f.verify_mma_max_k is None and head_dim not in _PREFILL_HEAD_DIMS:
+        return True, f"no native prefill kernel takes a verify at head_dim {head_dim}"
     if k > max_k:
         return False, f"k={k} is past the tensor-core crossover k<={max_k} ({source})"
     return True, f"k={k} is within the tensor-core crossover k<={max_k} ({source})"
 
+
+#: Head dims at which the int8 prefill takes a verify the tensor cores decline
+#: (``turbo_attn_int8.HEAD_DIMS``). The wide body's (512) is timed against its own rival.
+_PREFILL_HEAD_DIMS = (128, 256, 512)
 
 #: The shapes the narrow tensor-core verify body covers: head_dim 64, 128 and
 #: 256 (as vec sizes), the head dims of the single-token narrow body, and up
@@ -1693,18 +1704,23 @@ def _capability_cached(device: torch.device) -> tuple[int, int]:
     if torch.compiler.is_compiling():
         return tuple(torch.cuda.get_device_capability(device))
     idx = device.index if device.index is not None else torch.cuda.current_device()
-    cap = _CAPABILITY_CACHE.get(idx)
+    with _CACHE_LOCK:
+        cap = _CAPABILITY_CACHE.get(idx)
     if cap is None:
-        cap = _CAPABILITY_CACHE[idx] = tuple(torch.cuda.get_device_capability(idx))
+        cap = tuple(torch.cuda.get_device_capability(idx))
+        with _CACHE_LOCK:
+            _CAPABILITY_CACHE[idx] = cap
     return cap
 
 
 def _num_sms_cached(device: torch.device) -> int:
     idx = device.index if device.index is not None else 0
-    n = _NUM_SMS_CACHE.get(idx)
+    with _CACHE_LOCK:
+        n = _NUM_SMS_CACHE.get(idx)
     if n is None:
         n = int(torch.cuda.get_device_properties(idx).multi_processor_count)
-        _NUM_SMS_CACHE[idx] = n
+        with _CACHE_LOCK:
+            _NUM_SMS_CACHE[idx] = n
     return n
 
 
@@ -1842,47 +1858,7 @@ def _tq_pick_num_splits(
 # ────────────────────────────────────────────────────────────────────
 _UNIFIED_CPP_HEADER = r"""
 #include <torch/extension.h>
-torch::Tensor tq_decode_unified_splitk(
-    torch::Tensor q, torch::Tensor kv_cache,
-    torch::Tensor k_centroids, torch::Tensor v_centroids,
-    torch::Tensor page_indices, torch::Tensor page_indptr,
-    torch::Tensor last_page_len, int num_kv_heads, int page_size,
-    int k_packed_off, int k_norm_off, int v_packed_off, int v_norm_off,
-    int k_packed_dim, int v_packed_dim,
-    int num_splits, c10::optional<torch::Tensor> out_opt,
-    int sliding_window,
-    c10::optional<torch::Tensor> aging_scores_out_opt,
-    int aging_window_start,
-    int w_track,
-    c10::optional<torch::Tensor> lse_out_opt,
-    c10::optional<torch::Tensor> attn_sink_opt,
-    c10::optional<torch::Tensor> q_prescale_opt,
-    c10::optional<torch::Tensor> oscar_q_opt,
-    c10::optional<torch::Tensor> oscar_out_opt,
-    int vec_dequant,
-    int reduce_groups,
-    c10::optional<torch::Tensor> ring_q_opt,
-    c10::optional<torch::Tensor> ring_s_opt,
-    c10::optional<torch::Tensor> ring_tag_opt,
-    int ring_w,
-    int ring_entries,
-    bool q_prerotated,
-    int norm_stride,
-    c10::optional<torch::Tensor> plan_opt);
-
-torch::Tensor tq_decode_unified_splitk_bypass(
-    torch::Tensor q, torch::Tensor kv_cache,
-    torch::Tensor page_indices, torch::Tensor page_indptr,
-    torch::Tensor last_page_len, int num_kv_heads, int page_size,
-    int k_off, int v_off,
-    int num_splits, c10::optional<torch::Tensor> out_opt,
-    int sliding_window,
-    c10::optional<torch::Tensor> lse_out_opt,
-    c10::optional<torch::Tensor> attn_sink_opt,
-    c10::optional<torch::Tensor> q_prescale_opt,
-    int reduce_groups,
-    c10::optional<torch::Tensor> plan_opt,
-    float q_scale);
+#include "_turbo_attn_decode_inproc_shim.h"
 """.strip()
 
 
@@ -1891,45 +1867,7 @@ torch::Tensor tq_decode_unified_splitk_bypass(
 # single-token wrappers above are M=1-only and live in their own .so.
 _UNIFIED_MTP_CPP_HEADER = r"""
 #include <torch/extension.h>
-torch::Tensor tq_decode_splitk_mtp(
-    torch::Tensor q, torch::Tensor kv_cache,
-    torch::Tensor k_centroids, torch::Tensor v_centroids,
-    torch::Tensor page_indices, torch::Tensor page_indptr,
-    torch::Tensor last_page_len, int num_kv_heads, int page_size,
-    int k_packed_off, int k_norm_off, int v_packed_off, int v_norm_off,
-    int k_packed_dim, int v_packed_dim,
-    int num_splits, c10::optional<torch::Tensor> out_opt,
-    int sliding_window,
-    c10::optional<torch::Tensor> aging_scores_out_opt,
-    int aging_window_start,
-    int w_track,
-    c10::optional<torch::Tensor> lse_out_opt,
-    c10::optional<torch::Tensor> attn_sink_opt,
-    c10::optional<torch::Tensor> q_prescale_opt,
-    c10::optional<torch::Tensor> oscar_q_opt,
-    c10::optional<torch::Tensor> oscar_out_opt,
-    int vec_dequant,
-    c10::optional<torch::Tensor> ring_q_opt,
-    c10::optional<torch::Tensor> ring_s_opt,
-    c10::optional<torch::Tensor> ring_tag_opt,
-    int ring_w,
-    int ring_entries,
-    int norm_stride,
-    int reduce_nwarps,
-    c10::optional<torch::Tensor> page_token_mask_opt);
-
-torch::Tensor tq_decode_splitk_mtp_bypass(
-    torch::Tensor q, torch::Tensor kv_cache,
-    torch::Tensor page_indices, torch::Tensor page_indptr,
-    torch::Tensor last_page_len, int num_kv_heads, int page_size,
-    int k_off, int v_off,
-    int num_splits, c10::optional<torch::Tensor> out_opt,
-    int sliding_window,
-    c10::optional<torch::Tensor> lse_out_opt,
-    c10::optional<torch::Tensor> attn_sink_opt,
-    c10::optional<torch::Tensor> q_prescale_opt,
-    float q_scale,
-    int reduce_nwarps);
+#include "_turbo_attn_decode_inproc_shim.h"
 """.strip()
 
 
@@ -3873,7 +3811,8 @@ def tq_splitk_batch_decode(
             min_blocks_per_sm, int(q.shape[0]), sh_flag, rc_flag, pf_flag, nsmem_override,
             headpack, hpw, softcap, alibi_t is not None, rel_bias_form(rb_t), would_mma, _codec_layout_key(loader),
         )  # fmt: skip
-        hit = _SPLITK_BUILD_MEMO.get(memo_key)
+        with _CACHE_LOCK:
+            hit = _SPLITK_BUILD_MEMO.get(memo_key)
         state = _splitk_build_state()
         if hit is not None and hit[0] is _flags and all(map(operator.is_, hit[3], state)):
             mod, layout_ok = hit[1], hit[2]
@@ -3917,9 +3856,10 @@ def tq_splitk_batch_decode(
             mod = _get_unified_splitk_module(
                 *compile_args.positional(), **compile_args.as_get_module_kwargs()
             )
-            if len(_SPLITK_BUILD_MEMO) >= _SPLITK_BUILD_MEMO_MAX:
-                _SPLITK_BUILD_MEMO.clear()
-            _SPLITK_BUILD_MEMO[memo_key] = (_flags, mod, layout_ok, state)
+            with _CACHE_LOCK:
+                if len(_SPLITK_BUILD_MEMO) >= _SPLITK_BUILD_MEMO_MAX:
+                    _SPLITK_BUILD_MEMO.clear()
+                _SPLITK_BUILD_MEMO[memo_key] = (_flags, mod, layout_ok, state)
         if balance and plan is None and _pins is None and q.shape[0] > 1:
             from tkv.kernels.page_metadata import build_decode_plan_cuda
 

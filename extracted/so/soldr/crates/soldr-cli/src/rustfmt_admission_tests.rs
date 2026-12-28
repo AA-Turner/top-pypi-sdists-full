@@ -285,8 +285,30 @@ fn config_path_value_is_not_captured_as_a_source_file() {
     assert!(snapshot.files.is_empty());
 }
 
+#[test]
+fn check_only_detection_recognizes_check_and_ignores_mutating_or_flag_values() {
+    let vecs = |items: &[&str]| items.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+    assert!(is_check_only_args(&vecs(&["--check", "src/lib.rs"])));
+    assert!(is_check_only_args(&vecs(&[
+        "--edition",
+        "2021",
+        "--check",
+        "src/lib.rs"
+    ])));
+    // `-l` without `--check` still formats in place!
+    assert!(!is_check_only_args(&vecs(&["-l", "src/lib.rs"])));
+    assert!(!is_check_only_args(&vecs(&["src/lib.rs"])));
+    // Value following a value-taking flag is not a `--check` switch.
+    assert!(!is_check_only_args(&vecs(&[
+        "--config",
+        "--check",
+        "src/lib.rs"
+    ])));
+    assert!(SourceSnapshot::empty().files.is_empty());
+}
+
 mod daemon_start {
-    use super::super::{acquire_starting_daemon, lease_unavailable_message};
+    use super::super::{acquire_starting_daemon, lease_unavailable_message, LeaseAcquireError};
     use crate::daemon::client::ClientError;
     use std::cell::Cell;
 
@@ -311,7 +333,7 @@ mod daemon_start {
                 Ok(())
             },
         );
-        assert_eq!(lease, Ok("lease"));
+        assert_eq!(lease.expect("lease acquired after daemon start"), "lease");
         assert_eq!(attempts.get(), 2);
         assert_eq!(starts.get(), 1);
     }
@@ -326,21 +348,26 @@ mod daemon_start {
                 Ok(())
             },
         );
-        assert_eq!(lease, Ok(7));
+        assert_eq!(lease.expect("lease acquired from running daemon"), 7);
         assert_eq!(starts.get(), 0);
     }
 
     #[test]
     fn failed_start_reports_the_cause() {
         let attempts = Cell::new(0);
-        let lease = acquire_starting_daemon(
+        let err = acquire_starting_daemon(
             || {
                 attempts.set(attempts.get() + 1);
                 Err::<(), _>(ClientError::NotRunning)
             },
             || Err("broker unreachable".to_string()),
+        )
+        .unwrap_err();
+        assert!(
+            matches!(err, LeaseAcquireError::DaemonStartFailed(ref msg) if msg == "broker unreachable"),
+            "unexpected error variant: {err:?}"
         );
-        let reason = lease.unwrap_err();
+        let reason = err.to_string();
         assert!(
             reason.contains("starting one failed: broker unreachable"),
             "{reason}"
@@ -350,8 +377,16 @@ mod daemon_start {
 
     #[test]
     fn retry_failure_after_start_is_reported() {
-        let reason = acquire_starting_daemon(|| Err::<(), _>(ClientError::NotRunning), || Ok(()))
+        let err = acquire_starting_daemon(|| Err::<(), _>(ClientError::NotRunning), || Ok(()))
             .unwrap_err();
+        assert!(
+            matches!(
+                err,
+                LeaseAcquireError::RetryAfterStartFailed(ClientError::NotRunning)
+            ),
+            "unexpected error variant: {err:?}"
+        );
+        let reason = err.to_string();
         assert!(reason.contains("started soldr-daemon but"), "{reason}");
     }
 
@@ -360,7 +395,7 @@ mod daemon_start {
     #[test]
     fn other_errors_never_start_a_daemon() {
         let starts = Cell::new(0);
-        let reason = acquire_starting_daemon(
+        let err = acquire_starting_daemon(
             || Err::<(), _>(ClientError::Protocol("refused".to_string())),
             || {
                 starts.set(starts.get() + 1);
@@ -369,6 +404,14 @@ mod daemon_start {
         )
         .unwrap_err();
         assert_eq!(starts.get(), 0);
+        assert!(
+            matches!(
+                err,
+                LeaseAcquireError::DaemonRefused(ClientError::Protocol(ref msg)) if msg == "refused"
+            ),
+            "unexpected error variant: {err:?}"
+        );
+        let reason = err.to_string();
         assert!(reason.contains("refused"), "{reason}");
     }
 

@@ -46,6 +46,7 @@ from .paginator import (
     ListFindingAggregationsPaginator,
     ListFindingsPaginator,
     ListMembersPaginator,
+    ListOnDemandScansPaginator,
     ListUsageTotalsPaginator,
     SearchVulnerabilitiesPaginator,
 )
@@ -128,6 +129,8 @@ from .type_defs import (
     GetFindingsReportStatusResponseTypeDef,
     GetMemberRequestTypeDef,
     GetMemberResponseTypeDef,
+    GetOnDemandScanStatusRequestTypeDef,
+    GetOnDemandScanStatusResponseTypeDef,
     GetSbomExportRequestTypeDef,
     GetSbomExportResponseTypeDef,
     ListAccountPermissionsRequestTypeDef,
@@ -164,6 +167,8 @@ from .type_defs import (
     ListFindingsResponseTypeDef,
     ListMembersRequestTypeDef,
     ListMembersResponseTypeDef,
+    ListOnDemandScansRequestTypeDef,
+    ListOnDemandScansResponseTypeDef,
     ListTagsForResourceRequestTypeDef,
     ListTagsForResourceResponseTypeDef,
     ListUsageTotalsRequestTypeDef,
@@ -176,6 +181,8 @@ from .type_defs import (
     StartCisSessionRequestTypeDef,
     StartCodeSecurityScanRequestTypeDef,
     StartCodeSecurityScanResponseTypeDef,
+    StartOnDemandScanRequestTypeDef,
+    StartOnDemandScanResponseTypeDef,
     StopCisSessionRequestTypeDef,
     TagResourceRequestTypeDef,
     UntagResourceRequestTypeDef,
@@ -672,6 +679,16 @@ class Inspector2Client(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_inspector2/client/#get_member)
         """
 
+    async def get_on_demand_scan_status(
+        self, **kwargs: Unpack[GetOnDemandScanStatusRequestTypeDef]
+    ) -> GetOnDemandScanStatusResponseTypeDef:
+        """
+        Retrieves the status of a specific on-demand scan for a resource.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/inspector2/client/get_on_demand_scan_status.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_inspector2/client/#get_on_demand_scan_status)
+        """
+
     async def get_sbom_export(
         self, **kwargs: Unpack[GetSbomExportRequestTypeDef]
     ) -> GetSbomExportResponseTypeDef:
@@ -855,6 +872,16 @@ class Inspector2Client(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_inspector2/client/#list_members)
         """
 
+    async def list_on_demand_scans(
+        self, **kwargs: Unpack[ListOnDemandScansRequestTypeDef]
+    ) -> ListOnDemandScansResponseTypeDef:
+        """
+        Lists the on-demand scans for a resource.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/inspector2/client/list_on_demand_scans.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_inspector2/client/#list_on_demand_scans)
+        """
+
     async def list_tags_for_resource(
         self, **kwargs: Unpack[ListTagsForResourceRequestTypeDef]
     ) -> ListTagsForResourceResponseTypeDef:
@@ -933,6 +960,17 @@ class Inspector2Client(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/inspector2/client/start_code_security_scan.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_inspector2/client/#start_code_security_scan)
+        """
+
+    async def start_on_demand_scan(
+        self, **kwargs: Unpack[StartOnDemandScanRequestTypeDef]
+    ) -> StartOnDemandScanResponseTypeDef:
+        """
+        Starts an on-demand scan of the specified resource, such as an Amazon Machine
+        Image (AMI).
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/inspector2/client/start_on_demand_scan.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_inspector2/client/#start_on_demand_scan)
         """
 
     async def stop_cis_session(
@@ -1244,6 +1282,17 @@ class Inspector2Client(AioBaseClient):
     def get_paginator(  # type: ignore[override]
         self, operation_name: Literal["list_members"]
     ) -> ListMembersPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/inspector2/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_inspector2/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_on_demand_scans"]
+    ) -> ListOnDemandScansPaginator:
         """
         Create a paginator for an operation.
 

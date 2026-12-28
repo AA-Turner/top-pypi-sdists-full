@@ -98,6 +98,17 @@ _IMAGE_EXTENSIONS = frozenset(_IMAGE_MEDIA_TYPES)
 # every other caller.
 _EMBEDDABLE_MEDIA_TYPES = {  # arch:deterministic — file-format technical identifiers (not strategy)
     ".pdf": "application/pdf",
+    ".mp4": "video/mp4",
+    ".webm": "video/webm",
+    ".mov": "video/quicktime",
+    ".m4v": "video/mp4",
+    ".mp3": "audio/mpeg",
+    ".m4a": "audio/mp4",
+    ".wav": "audio/wav",
+    ".flac": "audio/flac",
+    ".ogg": "audio/ogg",
+    ".opus": "audio/ogg",
+    ".aac": "audio/aac",
 }
 
 # Subdirectories hidden from top-level listings (user can navigate in if they
@@ -178,6 +189,23 @@ def _resolve_target(request: Request, root: Path, rel: str) -> Path:
     return mapped
 
 
+def _private(request: Request, root: Path, target: Path, *, tree: bool = False) -> bool:
+    from agntspace.api.private_access import direct_owner
+    from agntspace.security.vault_privacy import reserved_private, strict_enabled
+    from agntspace.vault.paths import VaultPaths
+    from agntspace.vault.reader import private_trash_entry
+
+    if reserved_private(_to_logical(root, target)):
+        return True
+    gate = getattr(request.app.state, "contract", None)
+    if gate is not None and target.name.casefold() == "contract.md" and not direct_owner(request):
+        return True
+    if gate is None or not strict_enabled(gate.rules):
+        return private_trash_entry(root, target)
+    paths = getattr(request.app.state, "vault_paths", None) or VaultPaths(root)
+    return gate.is_strictly_private(paths.to_logical(target.resolve()), tree=tree) is True
+
+
 def _to_logical(root: Path, absolute: Path) -> str:
     """Convert absolute path back to forward-slash relative path."""
     try:
@@ -221,6 +249,8 @@ async def list_directory(request: Request, path: str = "") -> BrowseListing:
     """List immediate children of a directory. Empty path = vault root."""
     root = _root_dir(request)
     target = _resolve_target(request, root, path)
+    if _private(request, root, target):
+        raise HTTPException(404, "Unavailable")
 
     if not target.exists():
         raise HTTPException(status_code=404, detail=f"Not found: {path or '/'}")
@@ -241,6 +271,8 @@ async def list_directory(request: Request, path: str = "") -> BrowseListing:
         raise HTTPException(status_code=403, detail="Permission denied") from exc
 
     for child in children:
+        if _private(request, root, child):
+            continue
         name = child.name
         # Hide known-noisy dirs at top level only.
         if is_root and name in _TOP_LEVEL_HIDDEN:
@@ -276,7 +308,7 @@ async def read_file(request: Request, path: str, raw: bool = False):
 
     Text files under 8 MiB return ``{text, encoding, size, modified}``.
     Images return the raw bytes via FileResponse (for inline ``<img>``).
-    With ``raw=1`` a PDF returns its bytes too, for the browser's own viewer.
+    With ``raw=1`` PDFs and playable audio/video return bytes for native viewers.
     Everything else returns ``{binary: true, size, modified}`` — the UI
     should then fall back to ``POST /api/wiki/open-file`` for the OS handler.
 
@@ -285,6 +317,8 @@ async def read_file(request: Request, path: str, raw: bool = False):
     """
     root = _root_dir(request)
     target = _resolve_target(request, root, path)
+    if _private(request, root, target):
+        raise HTTPException(404, "Unavailable")
 
     if not target.exists():
         raise HTTPException(status_code=404, detail=f"Not found: {path}")
@@ -410,8 +444,13 @@ def _mutate_files(request: Request, operation, *args, source: str = ""):
         before = []
         if source:
             path = file_ops.resolve_inside(root, source)
+            if _private(request, root, path, tree=True):
+                raise HTTPException(403, "Private source")
             before = _articles(path) if path.is_dir() else [path]
-        result = operation(*args)
+        if operation is file_ops.restore_from_trash:
+            result = operation(*args, hidden=_trash_filter(request, root))
+        else:
+            result = operation(*args)
         service = getattr(request.app.state, "kb_service", None)
         if service is not None:
             for path in before:
@@ -440,6 +479,8 @@ def _raise(exc: file_ops.FileOpError) -> None:
 async def make_directory(request: Request, body: MkdirRequest) -> dict:
     root = _root_dir(request)
     try:
+        if _private(request, root, file_ops.resolve_inside(root, body.parent) / body.name):
+            raise HTTPException(403, "Private destination")
         created = file_ops.make_directory(root, body.parent, body.name)
     except file_ops.FileOpError as exc:
         _raise(exc)
@@ -451,6 +492,8 @@ async def make_directory(request: Request, body: MkdirRequest) -> dict:
 async def rename_entry(request: Request, body: RenameRequest) -> dict:
     root = _root_dir(request)
     try:
+        if _private(request, root, file_ops.resolve_inside(root, body.path).parent / body.new_name, tree=True):
+            raise HTTPException(403, "Private destination")
         new_path = await run_sync_service(_mutate_files, request, file_ops.rename_path, root, body.path, body.new_name, source=body.path)
     except file_ops.FileOpError as exc:
         _raise(exc)
@@ -465,6 +508,10 @@ async def rename_entry(request: Request, body: RenameRequest) -> dict:
 async def move_entry(request: Request, body: MoveRequest) -> dict:
     root = _root_dir(request)
     try:
+        source = file_ops.resolve_inside(root, body.path)
+        destination = file_ops.resolve_inside(root, body.destination) / source.name
+        if _private(request, root, destination, tree=True):
+            raise HTTPException(403, "Private destination")
         new_path = await run_sync_service(_mutate_files, request, file_ops.move_path, root, body.path, body.destination, source=body.path)
     except file_ops.FileOpError as exc:
         _raise(exc)
@@ -491,6 +538,24 @@ async def trash_entry(request: Request, body: PathRequest) -> dict:
     return {"ok": True, "trash_id": entry.trash_id, "restorable": True}
 
 
+def _trash_filter(request: Request, root: Path):
+    from agntspace.security.vault_privacy import reserved_private, strict_enabled
+    contract = getattr(request.app.state, "contract", None)
+    strict = contract is not None and strict_enabled(contract.rules)
+
+    def hidden(original):
+        if not isinstance(original, str) or not original.strip() or reserved_private(original):
+            return True
+        if not strict:
+            return False
+        try:
+            return _private(request, root, file_ops.resolve_inside(root, original), tree=True)
+        except (ValueError, OSError, file_ops.FileOpError):
+            return True
+
+    return hidden
+
+
 @router.get("/trash")
 async def list_trash(request: Request) -> dict:
     """Everything restorable, newest first. Bounded by what is in the bin —
@@ -498,7 +563,8 @@ async def list_trash(request: Request) -> dict:
     small working set, and a cap here would hide something they are
     looking for)."""
     root = _root_dir(request)
-    entries = file_ops.list_trash(root)
+    hidden = _trash_filter(request, root)
+    entries = [e for e in file_ops.list_trash(root) if not hidden(e.original_path)]
     return {"total": len(entries), "entries": [e.__dict__ for e in entries]}
 
 
@@ -520,7 +586,7 @@ async def empty_trash_entry(request: Request, trash_id: str) -> dict:
     block:), so the only caller is a person past a confirm dialog."""
     root = _root_dir(request)
     try:
-        entry = file_ops.empty_trash_entry(root, trash_id)
+        entry = file_ops.empty_trash_entry(root, trash_id, hidden=_trash_filter(request, root))
     except file_ops.FileOpError as exc:
         _raise(exc)
     _emit(
@@ -536,6 +602,8 @@ async def upload_file(
     request: Request, destination: str = "", file: UploadFile = File(...),
 ) -> dict:
     root = _root_dir(request)
+    if _private(request, root, _resolve_safe(root, destination) / Path(file.filename or "upload").name):
+        raise HTTPException(403, "Private destination")
     data = await file.read()
     if len(data) > _MAX_UPLOAD_BYTES:
         raise HTTPException(

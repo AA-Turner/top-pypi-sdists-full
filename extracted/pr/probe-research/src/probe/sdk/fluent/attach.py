@@ -326,6 +326,7 @@ def _start_hardware(client: Client, run: "Run", should_collect: bool | None) -> 
 
     with without_patience():  # best-effort capture, never part of the join's budget
         run._hw_monitor = hw_wiring.maybe_start(client, run, should_collect)
+        hw_wiring.watch_checkpoint_disk(client, run, should_collect)
 
 
 def _apply_script_choices(client: Client, run: "Run", *, name: str | None, read_name: str | None,

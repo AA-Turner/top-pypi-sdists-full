@@ -21,6 +21,8 @@ pub type Rgb = (u8, u8, u8);
 /// The colors a preset supplies to the attach chrome.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Palette {
+    /// The scheme's own editor background: what blank pane cells take.
+    pub bg: Rgb,
     /// Focused borders, the active tab block, overlay rings.
     pub accent: Rgb,
     /// The tab bar, and the text on accent-filled blocks.
@@ -173,6 +175,11 @@ pub struct ThemeSelection {
     pub appearance: Option<Appearance>,
     /// Whether `appearance` came from an explicit mode-2031 report.
     pub appearance_explicit: bool,
+    /// The appearance of a configured `background-color`, which `auto`
+    /// picks by ahead of anything the host says.
+    pub configured: Option<Appearance>,
+    /// The config file's `[themes]`.
+    pub custom: CustomThemes,
 }
 
 impl Default for ThemeSelection {
@@ -183,28 +190,63 @@ impl Default for ThemeSelection {
             light: DEFAULT_LIGHT.to_string(),
             appearance: None,
             appearance_explicit: false,
+            configured: None,
+            custom: CustomThemes::new(),
         }
     }
 }
 
 impl ThemeSelection {
-    /// The preset in force. `auto` picks `dark`/`light` by the host
+    /// The preset or custom theme a spelling names.
+    #[must_use]
+    pub fn lookup(&self, name: &str) -> Option<&str> {
+        canonical(name).or_else(|| {
+            self.custom
+                .get_key_value(&normalize(name))
+                .map(|(name, _)| name.as_str())
+        })
+    }
+
+    /// The theme in force. `auto` picks `dark`/`light` by the host
     /// appearance, and an unknown host (no probe answer) counts as dark.
     /// Unknown names, and `auto` named as a light/dark choice, are the
     /// built-in look.
     #[must_use]
-    pub fn effective(&self) -> &'static str {
-        let theme = canonical(&self.theme).unwrap_or(DEFAULT);
+    pub fn effective(&self) -> &str {
+        let theme = self.lookup(&self.theme).unwrap_or(DEFAULT);
         if theme != AUTO {
             return theme;
         }
-        let pick = match self.appearance.unwrap_or(Appearance::Dark) {
-            Appearance::Dark => &self.dark,
-            Appearance::Light => &self.light,
-        };
-        match canonical(pick) {
+        match self.lookup(self.auto_pick()) {
             Some(AUTO) | None => DEFAULT,
             Some(name) => name,
+        }
+    }
+
+    /// `theme-dark` or `theme-light` as spelled: the one `auto` reads.
+    fn auto_pick(&self) -> &str {
+        match self.auto_key() {
+            "theme-dark" => &self.dark,
+            _ => &self.light,
+        }
+    }
+
+    /// The `[client]` key `auto` reads on this host.
+    #[must_use]
+    pub(crate) fn auto_key(&self) -> &'static str {
+        match self.configured.or(self.appearance) {
+            Some(Appearance::Light) => "theme-light",
+            _ => "theme-dark",
+        }
+    }
+
+    /// The colours of the theme in force; `None` is the built-in look.
+    #[must_use]
+    pub fn palette(&self) -> Option<Palette> {
+        let name = self.effective();
+        match self.custom.get(name) {
+            Some(theme) => Some(theme.palette()),
+            None => palette(name),
         }
     }
 
@@ -230,26 +272,219 @@ impl ThemeSelection {
     }
 }
 
+/// A custom theme's colour keys, in [`Palette`] slot order.
+pub const COLOR_KEYS: [&str; 11] = [
+    "bg",
+    "text",
+    "accent",
+    "panel-bg",
+    "active-row-bg",
+    "surface0",
+    "overlay0",
+    "green",
+    "yellow",
+    "red",
+    "teal",
+];
+
+/// The longest custom theme name: `auto (<name>)` still fits a dialog row.
+pub const MAX_THEME_NAME: usize = 24;
+/// The most custom themes a config file defines.
+pub const MAX_CUSTOM_THEMES: usize = 32;
+/// The preset a theme with no `base` starts from.
+pub const DEFAULT_BASE: &str = "catppuccin";
+
+impl Palette {
+    /// The colour in [`COLOR_KEYS`] slot `slot`.
+    pub(crate) fn slot_mut(&mut self, slot: usize) -> &mut Rgb {
+        match slot {
+            0 => &mut self.bg,
+            1 => &mut self.text,
+            2 => &mut self.accent,
+            3 => &mut self.panel_bg,
+            4 => &mut self.active_row_bg,
+            5 => &mut self.surface0,
+            6 => &mut self.overlay0,
+            7 => &mut self.green,
+            8 => &mut self.yellow,
+            9 => &mut self.red,
+            _ => &mut self.teal,
+        }
+    }
+}
+
+/// One `[themes.<name>]` table as written.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct ThemeEntry {
+    /// The preset the unnamed colours come from. Default `catppuccin`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<String>,
+    /// Pane background, `#rrggbb` like every colour here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bg: Option<String>,
+    /// Main text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    /// Focused borders, the active tab block, overlay rings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accent: Option<String>,
+    /// The tab bar.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub panel_bg: Option<String>,
+    /// The side panel's active-entry band.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_row_bg: Option<String>,
+    /// Inactive tab blocks and the status row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub surface0: Option<String>,
+    /// Muted text and unfocused borders.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overlay0: Option<String>,
+    /// Idle agents.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub green: Option<String>,
+    /// Working agents.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub yellow: Option<String>,
+    /// Blocked agents.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub red: Option<String>,
+    /// Done agents.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub teal: Option<String>,
+}
+
+/// A validated custom theme.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CustomTheme {
+    /// The canonical preset name it starts from.
+    pub base: &'static str,
+    /// The colours it names, in [`COLOR_KEYS`] order.
+    pub colors: [Option<Rgb>; 11],
+}
+
+/// The custom themes by name.
+pub type CustomThemes = std::collections::BTreeMap<String, CustomTheme>;
+
+impl CustomTheme {
+    /// The base preset with this theme's colours over it.
+    #[must_use]
+    pub fn palette(&self) -> Palette {
+        let mut out = palette(self.base).unwrap_or(PRESETS[0].1);
+        for (slot, color) in self.colors.iter().enumerate() {
+            if let Some(color) = color {
+                *out.slot_mut(slot) = *color;
+            }
+        }
+        out
+    }
+}
+
+/// A theme name as it is looked up: lower case, spaces and underscores
+/// read as dashes.
+#[must_use]
+pub fn normalize(name: &str) -> String {
+    name.trim().to_lowercase().replace([' ', '_'], "-")
+}
+
+/// Text from the file or the keyboard, quoted, escaped and cut short for
+/// a message.
+pub(crate) fn quoted(text: &str) -> String {
+    let short: String = text.chars().take(40).collect();
+    format!("{short:?}")
+}
+
+/// Whether `name` may name a custom theme; `Err` says why not.
+pub fn check_name(name: &str) -> Result<(), &'static str> {
+    let plain = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-';
+    if name.is_empty() || name.len() > MAX_THEME_NAME || !name.chars().all(plain) {
+        Err("use 1 to 24 of a-z, 0-9 and -")
+    } else if canonical(name).is_some() {
+        Err("is a built-in name")
+    } else {
+        Ok(())
+    }
+}
+
+impl ThemeEntry {
+    /// The written colours, in [`COLOR_KEYS`] order.
+    fn written(&self) -> [&Option<String>; 11] {
+        [
+            &self.bg,
+            &self.text,
+            &self.accent,
+            &self.panel_bg,
+            &self.active_row_bg,
+            &self.surface0,
+            &self.overlay0,
+            &self.green,
+            &self.yellow,
+            &self.red,
+            &self.teal,
+        ]
+    }
+
+    /// Validate the entry; `Err` says what is wrong with it.
+    pub fn resolve(&self) -> Result<CustomTheme, String> {
+        let base = self.base.as_deref().unwrap_or(DEFAULT_BASE);
+        let base = canonical(base)
+            .filter(|name| palette(name).is_some())
+            .ok_or_else(|| format!("base {} is not a preset", quoted(base)))?;
+        let mut colors = [None; 11];
+        for ((out, value), key) in colors.iter_mut().zip(self.written()).zip(COLOR_KEYS) {
+            if let Some(value) = value {
+                *out = Some(
+                    crate::mux::config::parse_hex_color(value)
+                        .ok_or_else(|| format!("{key} {} is not #rrggbb", quoted(value)))?,
+                );
+            }
+        }
+        Ok(CustomTheme { base, colors })
+    }
+}
+
+/// The valid themes of a parsed file.
+#[must_use]
+pub fn custom_themes(entries: &std::collections::BTreeMap<String, ThemeEntry>) -> CustomThemes {
+    entries
+        .iter()
+        .filter(|(name, _)| check_name(name).is_ok())
+        .filter_map(|(name, entry)| Some((name.clone(), entry.resolve().ok()?)))
+        .take(MAX_CUSTOM_THEMES)
+        .collect()
+}
+
 /// One warning per theme key that names no preset — what the launch
 /// prints and a reload flashes; the renderer uses `default` for it.
 #[must_use]
 pub fn theme_warnings(chords: &crate::mux::config::Chords) -> Vec<String> {
     let mut warnings = Vec::new();
-    if canonical(&chords.theme).is_none() {
+    let custom = |value: &str| chords.themes.contains_key(&normalize(value));
+    let valid = |names: &[&str]| {
+        let mut list = names.join(", ");
+        for name in chords.themes.keys() {
+            list.push_str(", ");
+            list.push_str(name);
+        }
+        list
+    };
+    if canonical(&chords.theme).is_none() && !custom(&chords.theme) {
         warnings.push(format!(
-            "[client] theme {:?} unknown — using default (valid: {})",
-            chords.theme,
-            THEME_NAMES.join(", ")
+            "[client] theme {} unknown — using default (valid: {})",
+            quoted(&chords.theme),
+            valid(THEME_NAMES)
         ));
     }
     for (key, value) in [
         ("theme-dark", &chords.theme_dark),
         ("theme-light", &chords.theme_light),
     ] {
-        if !matches!(canonical(value), Some(name) if name != AUTO) {
+        if !custom(value) && !matches!(canonical(value), Some(name) if name != AUTO) {
             warnings.push(format!(
-                "[client] {key} {value:?} unknown — using default (valid: {})",
-                PRESET_NAMES.join(", ")
+                "[client] {key} {} unknown — using default (valid: {})",
+                quoted(value),
+                valid(PRESET_NAMES)
             ));
         }
     }
@@ -271,6 +506,7 @@ const PRESETS: &[(&str, Palette)] = &[
     (
         "catppuccin",
         Palette {
+            bg: rgb(30, 30, 46),
             accent: rgb(137, 180, 250),
             panel_bg: rgb(24, 24, 37),
             active_row_bg: rgb(30, 30, 46),
@@ -286,6 +522,7 @@ const PRESETS: &[(&str, Palette)] = &[
     (
         "catppuccin-latte",
         Palette {
+            bg: rgb(239, 241, 245),
             accent: rgb(30, 102, 245),
             panel_bg: rgb(239, 241, 245),
             active_row_bg: rgb(230, 233, 239),
@@ -301,6 +538,7 @@ const PRESETS: &[(&str, Palette)] = &[
     (
         "tokyo-night",
         Palette {
+            bg: rgb(26, 27, 38),
             accent: rgb(122, 162, 247),
             panel_bg: rgb(26, 27, 38),
             active_row_bg: rgb(35, 38, 54),
@@ -316,6 +554,7 @@ const PRESETS: &[(&str, Palette)] = &[
     (
         "tokyo-night-day",
         Palette {
+            bg: rgb(225, 226, 231),
             accent: rgb(46, 125, 233),
             panel_bg: rgb(225, 226, 231),
             active_row_bg: rgb(210, 211, 218),
@@ -331,6 +570,7 @@ const PRESETS: &[(&str, Palette)] = &[
     (
         "dracula",
         Palette {
+            bg: rgb(40, 42, 54),
             accent: rgb(189, 147, 249),
             panel_bg: rgb(40, 42, 54),
             active_row_bg: rgb(55, 60, 82),
@@ -346,6 +586,7 @@ const PRESETS: &[(&str, Palette)] = &[
     (
         "nord",
         Palette {
+            bg: rgb(46, 52, 64),
             accent: rgb(136, 192, 208),
             panel_bg: rgb(46, 52, 64),
             active_row_bg: rgb(67, 76, 94),
@@ -361,6 +602,7 @@ const PRESETS: &[(&str, Palette)] = &[
     (
         "gruvbox",
         Palette {
+            bg: rgb(40, 40, 40),
             accent: rgb(215, 153, 33),
             panel_bg: rgb(40, 40, 40),
             active_row_bg: rgb(50, 49, 48),
@@ -376,6 +618,7 @@ const PRESETS: &[(&str, Palette)] = &[
     (
         "gruvbox-light",
         Palette {
+            bg: rgb(251, 241, 199),
             accent: rgb(7, 102, 120),
             panel_bg: rgb(251, 241, 199),
             active_row_bg: rgb(242, 229, 188),
@@ -391,6 +634,7 @@ const PRESETS: &[(&str, Palette)] = &[
     (
         "one-dark",
         Palette {
+            bg: rgb(40, 44, 52),
             accent: rgb(97, 175, 239),
             panel_bg: rgb(40, 44, 52),
             active_row_bg: rgb(49, 54, 64),
@@ -406,6 +650,7 @@ const PRESETS: &[(&str, Palette)] = &[
     (
         "one-light",
         Palette {
+            bg: rgb(250, 250, 250),
             accent: rgb(64, 120, 242),
             panel_bg: rgb(250, 250, 250),
             active_row_bg: rgb(216, 219, 226),
@@ -421,6 +666,7 @@ const PRESETS: &[(&str, Palette)] = &[
     (
         "solarized",
         Palette {
+            bg: rgb(0, 43, 54),
             accent: rgb(38, 139, 210),
             panel_bg: rgb(0, 43, 54),
             active_row_bg: rgb(22, 75, 87),
@@ -436,6 +682,7 @@ const PRESETS: &[(&str, Palette)] = &[
     (
         "solarized-light",
         Palette {
+            bg: rgb(253, 246, 227),
             accent: rgb(38, 139, 210),
             panel_bg: rgb(253, 246, 227),
             active_row_bg: rgb(238, 232, 213),
@@ -451,6 +698,7 @@ const PRESETS: &[(&str, Palette)] = &[
     (
         "kanagawa",
         Palette {
+            bg: rgb(31, 31, 40),
             accent: rgb(126, 156, 216),
             panel_bg: rgb(31, 31, 40),
             active_row_bg: rgb(54, 54, 70),
@@ -466,6 +714,7 @@ const PRESETS: &[(&str, Palette)] = &[
     (
         "kanagawa-lotus",
         Palette {
+            bg: rgb(242, 236, 188),
             accent: rgb(77, 105, 155),
             panel_bg: rgb(242, 236, 188),
             active_row_bg: rgb(213, 206, 163),
@@ -481,6 +730,7 @@ const PRESETS: &[(&str, Palette)] = &[
     (
         "rose-pine",
         Palette {
+            bg: rgb(25, 23, 36),
             accent: rgb(196, 167, 231),
             panel_bg: rgb(25, 23, 36),
             active_row_bg: rgb(38, 35, 58),
@@ -496,6 +746,7 @@ const PRESETS: &[(&str, Palette)] = &[
     (
         "rose-pine-dawn",
         Palette {
+            bg: rgb(250, 244, 237),
             accent: rgb(144, 122, 169),
             panel_bg: rgb(250, 244, 237),
             active_row_bg: rgb(227, 217, 207),
@@ -511,6 +762,7 @@ const PRESETS: &[(&str, Palette)] = &[
     (
         "vesper",
         Palette {
+            bg: rgb(16, 16, 16),
             accent: rgb(255, 199, 153),
             panel_bg: rgb(26, 26, 26),
             active_row_bg: rgb(16, 16, 16),
@@ -573,6 +825,8 @@ mod tests {
                 Appearance::Dark
             };
             assert_eq!(appearance_of(palette.panel_bg), want, "{name}");
+            assert_eq!(appearance_of(palette.bg), want, "{name}");
+            assert_ne!(appearance_of(palette.text), want, "{name}");
         }
     }
 

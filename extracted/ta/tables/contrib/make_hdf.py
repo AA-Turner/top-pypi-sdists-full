@@ -28,11 +28,10 @@ def is_dict(item):
 
 
 def make_col(row_type, row_name, row_item, str_len):
-    """for strings it will always make at least 80 char or twice mac char size"""
+    """Make the string at least 80 char or twice mac char size."""
     set_len = 80
     if str_len:
-        if 2 * str_len > set_len:
-            set_len = 2 * str_len
+        set_len = max(set_len, 2 * str_len)
         row_type[row_name] = tb.StringCol(set_len)
     else:
         type_matrix = {
@@ -56,28 +55,26 @@ def make_row(data):
             # get max length
             the_max = 0
             for i in data:
-                if len(i) > the_max:
-                    the_max = len(i)
+                the_max = max(the_max, len(i))
             make_col(row_type, "col", data[0], the_max)
         elif the_type:
             make_col(row_type, "col", data[0], 0)
         else:  # list within the list, make many columns
             make_col(row_type, "col_depth", 0, 0)
-            count = 0
-            for col in data:
+
+            for count, col in enumerate(data):
                 the_type = is_scalar(col[0])
                 if the_type == "str":
                     # get max length
                     the_max = 0
                     for i in data:
-                        if len(i) > the_max:
-                            the_max = len(i)
+                        the_max = max(the_max, len(i))
                     make_col(row_type, "col_" + str(count), col[0], the_max)
                 elif the_type:
                     make_col(row_type, "col_" + str(count), col[0], 0)
                 else:
                     raise ValueError("too many nested levels of lists")
-                count += 1
+
     return row_type
 
 
@@ -97,8 +94,7 @@ def add_table(fileh, group_obj, data, table_name):
                 row["col"] = i
                 row.append()
         else:
-            count = 0
-            for col in data:
+            for count, col in enumerate(data):
                 row["col_depth"] = len(col)
                 for the_row in col:
                     if is_scalar(the_row):
@@ -106,7 +102,7 @@ def add_table(fileh, group_obj, data, table_name):
                         row.append()
                     else:
                         raise ValueError("too many levels of lists")
-                count += 1
+
     table1.flush()
 
 
@@ -125,7 +121,6 @@ def add_cache(fileh, cache):
             cache_pieces.append(cache_part)
     row_type = {}
     row_type["col_0"] = tb.StringCol(8000)
-    #
     table_cache = fileh.create_table(group_obj, table_name, row_type, "H")
     for piece in cache_pieces:
         print(len(piece))
@@ -145,7 +140,7 @@ def save2(hdf_file, data):
     count = 0
 
     while stack:
-        (group_obj_path, data, cache) = stack.pop()
+        group_obj_path, data, cache = stack.pop()
         for grp_name in data:
             count += 1
             cache[grp_name] = {}
@@ -165,6 +160,8 @@ def save2(hdf_file, data):
 
 
 class HdfDict(dict):
+    """HDF dictionary."""
+
     def __init__(self, hdf_file, hdf_dict=None, stack=None):
         if hdf_dict is None:
             hdf_dict = {}
@@ -224,40 +221,36 @@ class HdfDict(dict):
                 return HdfDict(
                     self.hdf_file, hdf_dict=self.cur_dict[k], stack=new_stack
                 )
-            else:
-                new_stack = self.stack[:]
-                new_stack.append(k)
-                fileh = tb.open_file(
-                    self.hdf_file, root_uep="/".join(new_stack)
-                )
-                for table in fileh.root:
+            new_stack = self.stack[:]
+            new_stack.append(k)
+            fileh = tb.open_file(self.hdf_file, root_uep="/".join(new_stack))
+            for table in fileh.root:
+                try:
+                    for item in table["scalar"]:
+                        return item
+                except Exception:
+                    # otherwise they stored a list of data
                     try:
-                        for item in table["scalar"]:
-                            return item
+                        return list(table["col"])
                     except Exception:
-                        # otherwise they stored a list of data
-                        try:
-                            return list(table["col"])
-                        except Exception:
-                            cur_column = []
-                            total_columns = []
-                            col_num = 0
-                            cur_row = 0
-                            num_rows = 0
-                            for row in table:
-                                if not num_rows:
-                                    num_rows = row["col_depth"]
-                                if cur_row == num_rows:
-                                    cur_row = num_rows = 0
-                                    col_num += 1
-                                    total_columns.append(cur_column)
-                                    cur_column = []
-                                cur_column.append(row["col_" + str(col_num)])
-                                cur_row += 1
-                            total_columns.append(cur_column)
-                            return total_columns
-        else:
-            raise KeyError(k)
+                        cur_column = []
+                        total_columns = []
+                        col_num = 0
+                        cur_row = 0
+                        num_rows = 0
+                        for row in table:
+                            if not num_rows:
+                                num_rows = row["col_depth"]
+                            if cur_row == num_rows:
+                                cur_row = num_rows = 0
+                                col_num += 1
+                                total_columns.append(cur_column)
+                                cur_column = []
+                            cur_column.append(row["col_" + str(col_num)])
+                            cur_row += 1
+                        total_columns.append(cur_column)
+                        return total_columns
+        raise KeyError(k)
 
     def iterkeys(self):
         yield from self.keys()
@@ -300,7 +293,7 @@ class HdfDict(dict):
             del self[k]
             return k, v
         except StopIteration:
-            raise KeyError("Hdf Dict is empty")
+            raise KeyError("Hdf Dict is empty") from None
 
     def __setitem__(self, key, value):
         raise NotImplementedError
@@ -309,7 +302,7 @@ class HdfDict(dict):
         raise NotImplementedError
 
     def __hash__(self):
-        raise TypeError("Hdf dict bjects are unhashable")
+        raise TypeError("Hdf dict objects are unhashable")
 
 
 if __name__ == "__main__":

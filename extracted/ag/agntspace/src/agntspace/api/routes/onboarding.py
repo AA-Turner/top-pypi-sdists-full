@@ -256,7 +256,24 @@ async def onboarding_chat(request: Request, body: OnboardingRequest) -> Onboardi
                 log.warning("Onboarding: LLM profile too short (%d chars), keeping default", len(profile_content))
 
             if contract_content and "```yaml" in contract_content:
-                await writer.awrite("system/identity/CONTRACT.md", contract_content)
+                # A generated contract cannot replace the owner's privacy assignments.
+                import yaml
+
+                from agntspace.security.contract_tiers import (
+                    parse_permissions_block,
+                    replace_permissions_block,
+                )
+                existing = getattr(request.app.state, "contract", None)
+                if existing is not None:
+                    data = parse_permissions_block(contract_content)
+                    if data is None or existing.rules.privacy_invalid:
+                        raise ValueError("Invalid contract permissions")
+                    data["gated_dirs"] = existing.rules.gated_dirs
+                    data["strictly_private_dirs"] = existing.rules.strictly_private_dirs
+                    saved_contract = replace_permissions_block(contract_content, yaml.safe_dump(data))
+                else:
+                    saved_contract = contract_content
+                await writer.awrite("system/identity/CONTRACT.md", saved_contract)
                 log.info("Onboarding: saved system/identity/CONTRACT.md")
             elif contract_content:
                 log.warning("Onboarding: LLM contract missing YAML block, keeping default")
@@ -502,38 +519,12 @@ def _apply_tier_permissions(content: str, proactivity: str) -> str:
             allow.discard(action)
             confirm.add(action)
 
-    # Rebuild YAML text preserving the other fields (default, overrides, gated_dirs)
-    lines = [f"default: {rules.get('default', 'deny')}"]
-    lines.append("")
-    lines.append("allow:")
-    for a in sorted(allow):
-        lines.append(f"  - {a}")
-    lines.append("")
-    lines.append("confirm:")
-    for a in sorted(confirm):
-        lines.append(f"  - {a}")
-    lines.append("")
-    lines.append("block:")
-    for a in sorted(block):
-        lines.append(f"  - {a}")
-
-    # Preserve overrides and gated_dirs
-    overrides = rules.get("overrides") or {}
-    lines.append("")
-    lines.append("overrides:")
-    if overrides and isinstance(overrides, dict):
-        for k, v in overrides.items():
-            lines.append(f"  {k}: {v}")
-    else:
-        lines.append("  # Per-integration overrides (uncomment and edit as needed):")
-
-    gated = rules.get("gated_dirs") or []
-    lines.append("")
-    lines.append("gated_dirs:")
-    for d in gated:
-        lines.append(f"  - {d}")
-
-    new_yaml = "\n".join(lines)
+    from agntspace.security.contract_tiers import render_permissions_block
+    new_yaml = render_permissions_block(
+        default=rules.get("default") or "deny", allow=allow, confirm=confirm,
+        block=block, overrides=rules.get("overrides"), gated_dirs=rules.get("gated_dirs"),
+        strictly_private_dirs=rules.get("strictly_private_dirs"),
+    )
     content = content[:m.start(1)] + new_yaml + "\n" + content[m.end(1):]
     return content
 

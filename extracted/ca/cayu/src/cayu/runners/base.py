@@ -56,6 +56,7 @@ from cayu._validation import (
     require_durable_text,
     require_nonblank,
 )
+from cayu._work_areas import WorkArea, areas_of_key
 from cayu.runners._adapter_identity import trusted_runner_adapter_name
 from cayu.runners._cleanup import (
     RunnerCleanupPolicy,
@@ -695,6 +696,10 @@ class _CommandValidationModel(BaseModel):
             _raise_clean_command_validation_failure(validation_failure)
 
 
+class RunnerClosedError(RuntimeError):
+    """A command or file operation reached a runner that is closed, or closing."""
+
+
 class RunnerUnavailableError(RuntimeError):
     """A runner cannot execute commands until it is reconnected or replaced."""
 
@@ -1038,6 +1043,11 @@ class CommandEndedBy(BaseModel):
 
 class ExecResult(BaseModel):
     """Observed command outcome, including bounded capture and full byte totals.
+
+    ``stdout`` and ``stderr`` are each cut at the call's ``output_limit_bytes``
+    (1 MiB by default), or at the runner's own cap when that is lower. The exit
+    code does not change, so a command whose output was cut can still return 0.
+    Check ``stdout_truncated`` or ``stderr_truncated`` before trusting the text.
 
     ``runner_command`` is the backend's record of the command when the runner
     has one (see ``RunnerCommandRecord``). It stays in process: serializing a
@@ -1591,6 +1601,16 @@ class Runner(ABC):
 
         return None
 
+    def _work_areas(self) -> tuple[WorkArea, ...]:
+        """What commands of this runner work on; a wrapper answers with its runner's."""
+
+        return areas_of_key(self.resource_key, self, answered=self._answered_resource_key())
+
+    def _answered_resource_key(self) -> tuple[object, ...] | None:
+        """``resource_key`` as the service gave it, where the public one may hold a caller's."""
+
+        return None
+
     @property
     def is_closed(self) -> bool:
         """Whether terminal runner finalization has completed."""
@@ -1716,12 +1736,12 @@ class Runner(ABC):
 
     def _ensure_exec_open(self) -> None:
         if self._closed:
-            raise RuntimeError(f"{type(self).__name__} is closed.")
+            raise RunnerClosedError(f"{type(self).__name__} is closed.")
         if self._closing or self._command_cleanups_pending:
-            raise RuntimeError(f"{type(self).__name__} is closed for cleanup.")
+            raise RunnerClosedError(f"{type(self).__name__} is closed for cleanup.")
         if self._exec_closed:
             reason = self._exec_closed_reason or "runner exec path is closed"
-            raise RuntimeError(f"{type(self).__name__} is closed: {reason}")
+            raise RunnerClosedError(f"{type(self).__name__} is closed: {reason}")
 
     def _close_exec(self, reason: str) -> None:
         self._exec_closed = True
@@ -1860,8 +1880,12 @@ class Runner(ABC):
         action: str,
         timeout_s: float | None,
         progress: RunnerFailureProgress | None = None,
+        waiting_for: str | None = None,
     ) -> None:
-        """Single-flight terminal cleanup; interruption never abandons ownership."""
+        """Single-flight terminal cleanup; interruption never abandons ownership.
+
+        ``waiting_for`` names what the operation waits for in the deadline's error.
+        """
 
         if self._closed:
             return
@@ -1891,7 +1915,8 @@ class Runner(ABC):
         if outcome.timed_out:
             self._poison_exec()
             failure = (owned_progress or RunnerFailureProgress()).with_timeout(
-                "Runner finalization has not settled within its deadline."
+                "Runner finalization has not settled within its deadline. "
+                f"After {timeout_s:g} s it is still waiting for: {waiting_for or action}."
             )
         elif captured is not None:
             self._record_terminal_lifecycle(task)

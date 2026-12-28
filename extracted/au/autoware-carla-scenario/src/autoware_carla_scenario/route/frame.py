@@ -31,13 +31,14 @@ from .geometry import (
     _segment_intersection,
     shared_lead,
 )
-from .model import RouteMatch
+from .model import JunctionSegmentSpec, KerbPassSpec, RouteMatch
+from .stop_index import light_clearance_m
 
 if TYPE_CHECKING:
     from lanelet2.core import ConstLanelet, LaneletMap
     from lanelet2.routing import RoutingGraph
 
-__all__ = ["RouteFrame"]
+__all__ = ["RouteFrame", "kerb_pass_fits", "road_users_fit"]
 
 #: How far (m) either side of the last answer :meth:`RouteFrame.project` looks
 #: when it is given one.
@@ -65,6 +66,14 @@ class RouteFrame:
     _arc: list[float]
     #: Route s of the anchors placed on the map (route.positions), by text.
     anchors: dict[str, float]
+    #: The route search's road user passing the ego on its kerb side
+    #: (``route.kerb_pass``): what a pose's ``offset=kerb_pass`` reads.
+    kerb_pass: Optional[KerbPassSpec]
+    #: The length (m) of the ego the route stops (the route search's
+    #: ``ego_length_m``; ``None`` the nominal car): how far short of a lane
+    #: segment's end a stop line it ends at may lie
+    #: (:func:`~.stop_index.light_clearance_m`), read as the search reads it.
+    ego_length_m: Optional[float]
 
     def __init__(
         self,
@@ -73,8 +82,12 @@ class RouteFrame:
         routing_graph: RoutingGraph,
         *,
         features: Optional[MapFeatures] = None,
+        kerb_pass: Optional[KerbPassSpec] = None,
+        ego_length_m: Optional[float] = None,
     ) -> None:
         self.match = match
+        self.kerb_pass = kerb_pass
+        self.ego_length_m = ego_length_m
         self.map = lanelet_map
         self.graph = routing_graph
         # The map's own, where it has them (MapManager.features), so the
@@ -125,15 +138,19 @@ class RouteFrame:
 
     # -- route s to the map ----------------------------------------------------
 
-    def locate(self, s: float) -> tuple[int, float]:
+    def locate(self, s: float, *, one_way_ahead: bool = False) -> tuple[int, float]:
         """``(lanelet_id, s)`` of route s *s*.
 
         Before the route's start the lane is followed backwards from it, past
         its end forwards, the straightest way (as a
         :class:`~autoware_carla_scenario.trajectory.RelativeLanePose` is).
+        With *one_way_ahead*, past the end only while one lanelet follows
+        (:func:`~autoware_carla_scenario.trajectory.relative_lane.advance_along_lane`):
+        a route pose there is placed on the way the lane goes on, or refused.
 
         Raises:
-            ValueError: If that runs off the map.
+            ValueError: If that runs off the map, or, with *one_way_ahead*,
+                past the end comes to a lanelet that several follow.
         """
         if s < 0.0:
             return advance_along_lane(
@@ -146,6 +163,7 @@ class RouteFrame:
                 self.match.lanelet_ids[-1],
                 self.match.end_s,
                 s - self.length,
+                one_way_ahead=one_way_ahead,
             )
         index = max(0, bisect.bisect_right(self._offsets, s) - 1)
         lanelet = self.lanelets[index]
@@ -159,6 +177,36 @@ class RouteFrame:
         points = _centreline(self.map.laneletLayer[lanelet_id])
         x, y = _point_at(points, along)
         return x, y, _heading_at(points, along)
+
+    def narrowest_lane(
+        self, start: float, end: float
+    ) -> Optional[tuple[float, int, float]]:
+        """``(width, lanelet_id, route s)`` of the narrowest point of the
+        route's lanes between route s *start* and *end*, outside junctions;
+        ``None`` where there is none (all junction).
+
+        A lane's width is measured at each point of its centreline (the
+        map's own points, no sampling of ours) in range: the distance to its
+        left bound plus that to its right bound.
+        """
+        best: Optional[tuple[float, int, float]] = None
+        for index, lanelet in enumerate(self.lanelets):
+            if self.features.is_junction(lanelet):
+                continue
+            points = _centreline(lanelet)
+            along = 0.0
+            for i, (x, y) in enumerate(points):
+                if i:
+                    along += math.hypot(x - points[i - 1][0], y - points[i - 1][1])
+                s = self._offsets[index] + along
+                if s < start - 1e-9 or s > end + 1e-9:
+                    continue
+                lx, ly = self.features.nearest_on(lanelet.leftBound, x, y)
+                rx, ry = self.features.nearest_on(lanelet.rightBound, x, y)
+                width = math.hypot(lx - x, ly - y) + math.hypot(rx - x, ry - y)
+                if best is None or width < best[0]:
+                    best = (width, int(lanelet.id), s)
+        return best
 
     def route_s_of(self, lanelet_id: int, s: float) -> float:
         """Route s of the lanelet pose ``(lanelet_id, s)``, clamped to the route.
@@ -428,6 +476,8 @@ def ego_placement(
     *,
     d_lane: int = 0,
     side: str = "left",
+    ego_width_m: Optional[float] = None,
+    ego_length_m: Optional[float] = None,
 ) -> tuple[tuple[int, float], Optional[tuple[int, float]]]:
     """``((lanelet, s) of the ego's spawn, (lanelet, s) of its goal or None)``.
 
@@ -436,14 +486,17 @@ def ego_placement(
     :data:`~.model.PLACEMENT_SIDES`, read at the spawn), as a ``lane`` route
     vertex's ``d_lane`` and ``side`` are; the goal *goal_margin* before the
     route's end, or further back, clear of a traffic light's stop line ahead
-    (:func:`goal_clear_of_stop_lines`). A spawn across the lanes must still reach the goal: the
+    for an ego *ego_length_m* long (:func:`goal_clear_of_stop_lines`). A spawn across the lanes must still reach the goal: the
     routing graph must have a route (lane changes included) from the one to
-    the other.
+    the other.  With *ego_width_m*, every lane of the route between the
+    spawn and the goal (the route's end without one), outside junctions, must
+    be at least that wide (:meth:`RouteFrame.narrowest_lane`, #4295).
 
     Raises:
         ValueError: If the spawn is not on the route, not before the goal, has
             no lane *d_lane* across, or cannot reach the goal from there; or
-            *side* is named by the traffic where nothing tells it.
+            *side* is named by the traffic where nothing tells it; or a
+            lane of the route is narrower than *ego_width_m*.
     """
     # Every comparison with a NaN is false: without this, a NaN spawn_s
     # passes both checks below and locate() puts it on the last lanelet.
@@ -467,14 +520,18 @@ def ego_placement(
         sign = _towards(frame, side, *spawn)
         spawn = _shift(frame, spawn[0], spawn[1], sign * d_lane)
     if not goal:
+        _check_lane_width(frame, spawn_s, frame.length, ego_width_m)
         no_goal: Optional[tuple[int, float]] = None
         return spawn, no_goal
-    goal_s = goal_clear_of_stop_lines(frame, max(0.0, frame.length - goal_margin))
+    goal_s = goal_clear_of_stop_lines(
+        frame, max(0.0, frame.length - goal_margin), ego_length_m
+    )
     if goal_s <= spawn_s:
         raise ValueError(
             f"the goal ({goal_s:.1f} m along the route) is not ahead of the "
             f"spawn ({spawn_s:g} m)"
         )
+    _check_lane_width(frame, spawn_s, goal_s, ego_width_m)
     goal_at: Optional[tuple[int, float]] = frame.locate(goal_s)
     if d_lane and goal_at is not None:
         layer = frame.map.laneletLayer
@@ -504,6 +561,209 @@ def ego_placement(
                 f"goal (lanelet {goal_at[0]}) without changing lanes"
             )
     return spawn, goal_at
+
+
+def _check_lane_width(
+    frame: RouteFrame, start: float, end: float, ego_width_m: Optional[float]
+) -> None:
+    """Refuse a route a lane of which, between route s *start* and *end*
+    outside junctions, is narrower than *ego_width_m* (``None``: no check)."""
+    if ego_width_m is None:
+        return
+    narrowest = frame.narrowest_lane(start, end)
+    if narrowest is not None and narrowest[0] < ego_width_m:
+        width, lanelet_id, s = narrowest
+        raise ValueError(
+            f"lanelet {lanelet_id} is {width:.2f} m wide at route s {s:.1f} m, "
+            f"narrower than the ego ({ego_width_m:.3f} m): it cannot be driven "
+            "inside its lane"
+        )
+
+
+def _lane_widths(
+    features: MapFeatures, lanelet: ConstLanelet
+) -> list[tuple[float, float, float]]:
+    """``(x, y, width)`` at each point of *lanelet*'s centreline (the map's
+    own points): the distance to its left bound plus that to its right
+    bound, as :meth:`RouteFrame.narrowest_lane` measures a lane."""
+    out: list[tuple[float, float, float]] = []
+    for x, y in _centreline(lanelet):
+        lx, ly = features.nearest_on(lanelet.leftBound, x, y)
+        rx, ry = features.nearest_on(lanelet.rightBound, x, y)
+        out.append((x, y, math.hypot(lx - x, ly - y) + math.hypot(rx - x, ry - y)))
+    return out
+
+
+def _interior_foot(
+    points: list[tuple[float, float]], x: float, y: float
+) -> Optional[tuple[float, float]]:
+    """``(distance, heading)`` from ``(x, y)`` to the polyline *points*, where
+    its foot falls inside the polyline (not clamped to either end): a point
+    beyond either end is not beside it.  ``None`` when it is beyond."""
+    best: Optional[tuple[float, float]] = None
+    last = len(points) - 2
+    for k, ((x0, y0), (x1, y1)) in enumerate(zip(points, points[1:])):
+        f, _px, _py, gap = _project_on_segment(x0, y0, x1, y1, x, y)
+        # Clamped to the polyline's first or last point: beyond its end.
+        if (k == 0 and f <= 0.0) or (k == last and f >= 1.0):
+            continue
+        if best is None or gap < best[0]:
+            best = (gap, math.atan2(y1 - y0, x1 - x0))
+    return best
+
+
+def road_users_fit(
+    frame: RouteFrame,
+    segments: tuple[object, ...],
+    spawn_s: float,
+    goal_s: float,
+    ego_width_m: Optional[float],
+    road_user_width_m: Optional[float],
+) -> None:
+    """Refuse a match on which a road user the scenario drives does not fit.
+
+    * One along the ego's own lanes (*road_user_width_m*): a lane of the
+      route between route s *spawn_s* and *goal_s*, outside junctions, is
+      narrower than it (:meth:`RouteFrame.narrowest_lane`).
+    * One along a junction path (a :class:`~.model.JunctionPathSpec` of
+      *segments* with a ``width_m``; the path a crossing pose takes,
+      :func:`~.positions.crossing_path`): a lane of the path (the lanelet it
+      enters from, its junction lanelets, the one it leaves onto), outside
+      the junction, is narrower than it; or, with *ego_width_m*, a lanelet
+      of the path is a neighbour of one of the ego's route (they share a
+      bound, either way: the lane beside it, oncoming or alongside) and a
+      point of its centreline beside that lanelet's centreline (its foot
+      not past either end) is nearer it than half the two widths: the two
+      cannot pass side by side there.  Lanes that only cross, fork or merge
+      share no bound, and meet in time, not abreast.
+
+    Raises:
+        ValueError: Naming the road user, the lanelet and the widths.
+    """
+    if road_user_width_m is not None:
+        narrowest = frame.narrowest_lane(spawn_s, goal_s)
+        if narrowest is not None and narrowest[0] < road_user_width_m:
+            width, lanelet_id, s = narrowest
+            raise ValueError(
+                f"lanelet {lanelet_id} is {width:.2f} m wide at route s {s:.1f} m, "
+                f"narrower than the road user on the ego's lanes "
+                f"({road_user_width_m:.3f} m)"
+            )
+    # Imported here: positions imports this module.
+    from .positions import _chosen_member, _ego_lanelets  # noqa: PLC0415
+
+    features = frame.features
+    junction = -1
+    for segment in segments:
+        if not isinstance(segment, JunctionSegmentSpec):
+            continue
+        junction += 1
+        for path in segment.paths:
+            if path.width_m is None:
+                continue
+            chosen = _chosen_member(
+                frame, junction, path.approach, path.turn, path.path, path.private
+            )
+            lanelets, _before = features.path_lanelets(
+                chosen.lanelet, _ego_lanelets(frame, junction)
+            )
+            where = f"the road user on the path from the {path.approach} turning {path.turn}"
+            for lanelet in lanelets:
+                if features.is_junction(lanelet):
+                    continue
+                for _x, _y, width in _lane_widths(features, lanelet):
+                    if width < path.width_m:
+                        raise ValueError(
+                            f"lanelet {int(lanelet.id)} is {width:.2f} m wide, narrower "
+                            f"than {where} ({path.width_m:.3f} m)"
+                        )
+            if ego_width_m is None:
+                continue
+            need = 0.5 * (ego_width_m + path.width_m)
+            ours_all = [(o, _bound_ids(o), _centreline(o)) for o in frame.lanelets]
+            for theirs in lanelets:
+                bounds = _bound_ids(theirs)
+                points = _centreline(theirs)
+                for ours, our_bounds, centre in ours_all:
+                    if int(ours.id) == int(theirs.id) or not bounds & our_bounds:
+                        continue
+                    for x, y in points:
+                        foot = _interior_foot(centre, x, y)
+                        if foot is None or foot[0] >= need:
+                            continue
+                        raise ValueError(
+                            f"{where} ({path.width_m:.3f} m) runs abreast of the ego "
+                            f"({ego_width_m:.3f} m) on lanelets {int(theirs.id)} and "
+                            f"{int(ours.id)} {foot[0]:.2f} m apart, centre to centre: "
+                            f"nearer than half the two widths ({need:.2f} m)"
+                        )
+
+
+def kerb_pass_fits(
+    frame: RouteFrame, kerb_pass: KerbPassSpec, spawn_s: float, goal_s: float
+) -> None:
+    """Refuse a match on which a road user passing the ego on its kerb side
+    does not have the room *kerb_pass* asks for.
+
+    The stretch is the ego's route from *kerb_pass*'s ``from_anchor`` plus
+    ``from_ds`` (the spawn, route s *spawn_s*, without one) to its
+    ``to_anchor`` plus ``to_ds`` (the goal, route s *goal_s*), held to the
+    spawn and the goal.  At each point of
+    the centreline of a lanelet of the route there (the map's own points,
+    as :meth:`RouteFrame.narrowest_lane` measures), outside junctions, the
+    room on the kerb side (:func:`~.positions.kerb_room`) must be at least
+    :attr:`~.model.KerbPassSpec.need_m`.
+
+    Raises:
+        ValueError: Naming the lanelet, the route s and the two rooms, or
+            saying the stretch is empty on this match.
+    """
+    # Imported here: positions imports this module.
+    from .positions import kerb_room, route_anchor_s  # noqa: PLC0415
+
+    start, end = spawn_s, goal_s
+    if kerb_pass.from_anchor is not None:
+        start = max(
+            start, route_anchor_s(frame, kerb_pass.from_anchor) + kerb_pass.from_ds
+        )
+    if kerb_pass.to_anchor is not None:
+        end = min(end, route_anchor_s(frame, kerb_pass.to_anchor) + kerb_pass.to_ds)
+    if end < start:
+        raise ValueError(
+            f"the kerb pass's stretch is empty on this match: it would end at "
+            f"route s {end:.1f} m, before it starts ({start:.1f} m)"
+        )
+    need = kerb_pass.need_m
+    features = frame.features
+    for index, lanelet in enumerate(frame.lanelets):
+        if features.is_junction(lanelet):
+            continue
+        points = _centreline(lanelet)
+        along = 0.0
+        for i, (x, y) in enumerate(points):
+            if i:
+                along += math.hypot(x - points[i - 1][0], y - points[i - 1][1])
+            s = frame._offsets[index] + along
+            if s < start - 1e-9 or s > end + 1e-9:
+                continue
+            room = kerb_room(features, lanelet, along, kerb_pass.side)
+            if room is not None and room < need:
+                raise ValueError(
+                    f"lanelet {int(lanelet.id)} has {room:.2f} m of room on its "
+                    f"{kerb_pass.side} side at route s {s:.1f} m, less than the "
+                    "kerb pass "
+                    f"needs ({need:.3f} m: the ego's offset "
+                    f"{kerb_pass.ego_offset_m:.3f} m, its half width "
+                    f"{0.5 * kerb_pass.ego_width_m:.3f} m, the clearance "
+                    f"{kerb_pass.clearance_m:.3f} m and the road user's width "
+                    f"{kerb_pass.width_m:.3f} m)"
+                )
+
+
+def _bound_ids(lanelet: ConstLanelet) -> set[int]:
+    """The ids of *lanelet*'s left and right bounds: a lanelet sharing one
+    is its neighbour, either way."""
+    return {int(lanelet.leftBound.id), int(lanelet.rightBound.id)}
 
 
 def _lane_route(
@@ -613,11 +873,14 @@ def _off_the_route(
     return None
 
 
-def goal_clear_of_stop_lines(frame: RouteFrame, goal_s: float) -> float:
+def goal_clear_of_stop_lines(
+    frame: RouteFrame, goal_s: float, ego_length_m: Optional[float] = None
+) -> float:
     """*goal_s* (route s), or as far back from it as keeps where a vehicle
-    stops for a traffic light at least :data:`~.stop_index.STOP_LINE_WINDOW_M`
-    ahead of the goal: a vehicle comes to rest as far as that short of a red
-    light, so with the light nearer it would never reach its goal (#3776).
+    stops for a traffic light at least
+    :func:`~.stop_index.light_clearance_m` of *ego_length_m* ahead of the
+    goal: the ego comes to rest as far as that short of a red light, so with
+    the light nearer it would never reach its goal (#3776).
 
     The light is looked for along the route and, past its end, along any way
     on (:meth:`~.stop_index.StopLineIndex.clear_of_lights`): its stop line
@@ -626,6 +889,8 @@ def goal_clear_of_stop_lines(frame: RouteFrame, goal_s: float) -> float:
     """
     start = frame.match.start_s
     return (
-        frame.features.stop_lines.clear_of_lights(frame.lanelets, start + goal_s)
+        frame.features.stop_lines.clear_of_lights(
+            frame.lanelets, start + goal_s, light_clearance_m(ego_length_m)
+        )
         - start
     )

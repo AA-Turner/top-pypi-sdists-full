@@ -37,6 +37,7 @@ from cayu.workspaces.base import WorkspaceMoveFidelity as WorkspaceMoveFidelity
 from cayu.workspaces.base import WorkspaceMoveResult as WorkspaceMoveResult
 from cayu.workspaces.base import WorkspaceMoveUnsupportedError as WorkspaceMoveUnsupportedError
 from cayu.workspaces.base import WorkspaceMutationResult as WorkspaceMutationResult
+from cayu.workspaces.base import WorkspacePathExcludedError as WorkspacePathExcludedError
 from cayu.workspaces.base import (
     WorkspacePreconditionUnsupportedError as WorkspacePreconditionUnsupportedError,
 )
@@ -138,11 +139,27 @@ from cayu.workspaces.e2b import (
     DEFAULT_E2B_WORKSPACE_READ_LIMIT_BYTES as DEFAULT_E2B_WORKSPACE_READ_LIMIT_BYTES,
 )
 from cayu.workspaces.e2b import E2BWorkspace as E2BWorkspace
+from cayu.workspaces.git_revisions import GitRevision as GitRevision
+from cayu.workspaces.git_revisions import GitRevisionFile as GitRevisionFile
+from cayu.workspaces.git_revisions import GitRevisionFileProblem as GitRevisionFileProblem
 from cayu.workspaces.local import LocalWorkspace as LocalWorkspace
+from cayu.workspaces.local_branches import LocalBranch as LocalBranch
+from cayu.workspaces.local_branches import LocalBranchChange as LocalBranchChange
+from cayu.workspaces.local_branches import LocalBranchExistsError as LocalBranchExistsError
+from cayu.workspaces.local_branches import LocalBranchList as LocalBranchList
 from cayu.workspaces.references import WorkspaceReferenceBinding as WorkspaceReferenceBinding
 from cayu.workspaces.references import (
     WorkspaceReferenceBindingError as WorkspaceReferenceBindingError,
 )
+from cayu.workspaces.revision_store import LocalRevision as LocalRevision
+from cayu.workspaces.revision_store import LocalRevisionDamagedError as LocalRevisionDamagedError
+from cayu.workspaces.revision_store import LocalRevisionFile as LocalRevisionFile
+from cayu.workspaces.revision_store import LocalRevisionLeftovers as LocalRevisionLeftovers
+from cayu.workspaces.revision_store import LocalRevisionList as LocalRevisionList
+from cayu.workspaces.revision_store import LocalRevisionNotFoundError as LocalRevisionNotFoundError
+from cayu.workspaces.revision_store import LocalRevisionRetryError as LocalRevisionRetryError
+from cayu.workspaces.revision_store import LocalRevisionStore as LocalRevisionStore
+from cayu.workspaces.revision_store import LocalRevisionStoreError as LocalRevisionStoreError
 from cayu.workspaces.revisions import (
     WorkspaceDirectMutationReconciliation as WorkspaceDirectMutationReconciliation,
 )

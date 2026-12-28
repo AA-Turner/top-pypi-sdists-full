@@ -10,7 +10,7 @@ Usage::
     ```python
     from types_aiobotocore_kafkaconnect.literals import ConnectorOperationStateType
 
-    data: ConnectorOperationStateType = "PENDING"
+    data: ConnectorOperationStateType = "PAUSE_COMPLETE"
     ```
 """
 
@@ -47,10 +47,16 @@ __all__ = (
 
 
 ConnectorOperationStateType = Literal[
+    "PAUSE_COMPLETE",
+    "PAUSE_FAILED",
+    "PAUSE_IN_PROGRESS",
     "PENDING",
     "RESTART_COMPLETE",
     "RESTART_FAILED",
     "RESTART_IN_PROGRESS",
+    "RESUME_COMPLETE",
+    "RESUME_FAILED",
+    "RESUME_IN_PROGRESS",
     "ROLLBACK_COMPLETE",
     "ROLLBACK_FAILED",
     "ROLLBACK_IN_PROGRESS",
@@ -70,12 +76,24 @@ ConnectorOperationStepTypeType = Literal[
 ]
 ConnectorOperationTypeType = Literal[
     "ISOLATE_CONNECTOR",
+    "PAUSE_CONNECTOR",
     "RESTART_CONNECTOR",
     "RESTORE_CONNECTOR",
+    "RESUME_CONNECTOR",
     "UPDATE_CONNECTOR_CONFIGURATION",
     "UPDATE_WORKER_SETTING",
 ]
-ConnectorStateType = Literal["CREATING", "DELETING", "FAILED", "RESTARTING", "RUNNING", "UPDATING"]
+ConnectorStateType = Literal[
+    "CREATING",
+    "DELETING",
+    "FAILED",
+    "PAUSED",
+    "PAUSING",
+    "RESTARTING",
+    "RESUMING",
+    "RUNNING",
+    "UPDATING",
+]
 CustomPluginContentTypeType = Literal["JAR", "ZIP"]
 CustomPluginStateType = Literal[
     "ACTIVE", "CREATE_FAILED", "CREATING", "DELETING", "UPDATE_FAILED", "UPDATING"
@@ -90,22 +108,28 @@ NetworkTypeType = Literal["DUAL", "IPV4"]
 WorkerConfigurationStateType = Literal["ACTIVE", "DELETING"]
 KafkaConnectServiceName = Literal["kafkaconnect"]
 ServiceName = Literal[
+    "abuse-signal",
     "accessanalyzer",
     "account",
     "account-access",
+    "account-access-runtime",
     "acm",
     "acm-pca",
+    "agent-discovery",
     "agent-registry",
     "agent-registry-control",
     "aiops",
     "amp",
     "amplify",
     "amplifybackend",
+    "amplifygen3",
     "amplifyuibuilder",
     "apigateway",
     "apigatewaymanagementapi",
     "apigatewayv2",
+    "apiportal",
     "appconfig",
+    "appconfigcloudextension",
     "appconfigdata",
     "appfabric",
     "appflow",
@@ -115,18 +139,21 @@ ServiceName = Literal[
     "application-signals",
     "applicationcostprofiler",
     "appmesh",
+    "appmonetization",
     "apprunner",
     "appstream",
     "appsync",
     "arc-region-switch",
     "arc-zonal-shift",
     "artifact",
+    "assurance",
     "athena",
     "auditmanager",
     "autoscaling",
     "autoscaling-plans",
     "b2bi",
     "backup",
+    "backup-external",
     "backup-gateway",
     "backupsearch",
     "batch",
@@ -159,6 +186,7 @@ ServiceName = Literal[
     "cloud9",
     "cloudcontrol",
     "clouddirectory",
+    "cloudextensions",
     "cloudformation",
     "cloudfront",
     "cloudfront-keyvaluestore",
@@ -197,9 +225,14 @@ ServiceName = Literal[
     "connectcases",
     "connecthealth",
     "connectparticipant",
+    "connectscheduling",
+    "context",
+    "continuum",
     "controlcatalog",
     "controltower",
     "cost-optimization-hub",
+    "credentialbroker",
+    "credentialbroker-control",
     "cur",
     "customer-profiles",
     "databrew",
@@ -237,6 +270,7 @@ ServiceName = Literal[
     "elasticache",
     "elasticbeanstalk",
     "elb",
+    "elb-proxy",
     "elbv2",
     "elementalinference",
     "emr",
@@ -380,17 +414,21 @@ ServiceName = Literal[
     "odb",
     "omics",
     "opensearch",
+    "opensearchmemory",
     "opensearchserverless",
     "organizations",
     "osis",
     "outposts",
     "partnercentral-account",
+    "partnercentral-analytics",
     "partnercentral-benefits",
     "partnercentral-channel",
+    "partnercentral-marketing",
     "partnercentral-revenue-measurement",
     "partnercentral-selling",
     "payment-cryptography",
     "payment-cryptography-data",
+    "payments",
     "pca-connector-ad",
     "pca-connector-scep",
     "pcs",
@@ -446,7 +484,9 @@ ServiceName = Literal[
     "sagemaker-a2i-runtime",
     "sagemaker-edge",
     "sagemaker-featurestore-runtime",
+    "sagemaker-gateway-runtime",
     "sagemaker-geospatial",
+    "sagemaker-inference-router-runtime",
     "sagemaker-metrics",
     "sagemaker-runtime",
     "sagemakerjobruntime",
@@ -486,6 +526,7 @@ ServiceName = Literal[
     "sso",
     "sso-admin",
     "sso-oidc",
+    "startups",
     "stepfunctions",
     "storagegateway",
     "sts",

@@ -18,14 +18,17 @@ from ...completion.models import (
 from ...completion.policy import is_standalone_compaction
 from ...completion.request import materialize_completion_request, plan_completion_history
 from ...completion.retry import REPEATED_PROVIDER_ERROR_REASON
+from ...completion.route_catalogue import refused_image_limit
 from ...completion.state import CompletionHistoryHead, CompletionHistoryMode
 from ...genai import (
     GenAIAgentOperation,
     GenAISpanParent,
+    GenAIToolOperation,
     derive_span_id,
 )
 from ..commands import TurnLineage
 from ..events.state import CompletionEventState
+from ..programs import parse_programmatic_tool_call_id
 from ..state import (
     PendingAction,
     PendingFailedLLMAction,
@@ -93,7 +96,6 @@ def build_pending_action(
     genai_operation = (
         state.genai_agent_operations.get(action.turn_id) if action.turn_id is not None else None
     )
-    genai_parent = genai_operation.span_parent() if genai_operation is not None else None
     if not isinstance(
         action,
         core_protocol.AgentLLMCallAction
@@ -104,7 +106,7 @@ def build_pending_action(
         return PendingHostAction(
             action=action,
             capability_revision=state.active_capability_revision,
-            genai_parent=_genai_tool_parent(state, action, genai_parent),
+            genai_parent=_genai_action_parent(state, action, genai_operation),
             genai_tool_span_id=genai_tool_span_id,
             genai_tool_started_at_unix_ms=(
                 time_unix_ms
@@ -147,7 +149,7 @@ def build_pending_action(
     return PendingLLMAction(
         action=action,
         completion_request=request,
-        genai_parent=genai_parent,
+        genai_parent=genai_operation.span_parent() if genai_operation is not None else None,
         completion_history=completion_history,
     )
 
@@ -167,6 +169,57 @@ def _child_turn_lineage(
     return TurnLineage(root_turn_id=sender.root_turn_id, parent_turn_id=action.turn_id)
 
 
+def genai_not_run_tool_operation(
+    state: RuntimeSessionState,
+    *,
+    turn_id: str,
+    call_id: str,
+    arguments: core_protocol.JsonObject,
+    started_at_unix_ms: int,
+    connector_id: str | None,
+) -> GenAIToolOperation | None:
+    """The operation of a traced Turn's tool call that Core settled without running it.
+
+    It has the span id and parent the call's tool call Action would have had, so read it
+    before the Turn's next model call moves the agent operation's iteration.
+    """
+    operation = state.genai_agent_operations.get(turn_id)
+    if operation is None:
+        return None
+    program_call_id = _program_call_id_in(call_id)
+    program_parent = (
+        None if program_call_id is None else _genai_program_parent(state, turn_id, program_call_id)
+    )
+    return GenAIToolOperation(
+        parent=program_parent or operation.span_parent(),
+        span_id=_genai_tool_call_span_id(state.session_id, turn_id, operation, call_id),
+        arguments=arguments,
+        started_at_unix_ms=started_at_unix_ms,
+        connector_id=connector_id,
+    )
+
+
+def _genai_action_parent(
+    state: RuntimeSessionState,
+    action: core_protocol.Action,
+    operation: GenAIAgentOperation | None,
+) -> GenAISpanParent | None:
+    """The span parent of a host Action: the agent's, or for a programmatic tool call its
+    program's. A tool Hook's is the span of the call it runs for, whose id it derives as
+    the call's Action does."""
+    if operation is None:
+        return None
+    if isinstance(
+        action,
+        core_protocol.PreToolCallHookAction | core_protocol.PostToolCallHookAction,
+    ):
+        tool_span_id = _genai_tool_call_span_id(
+            state.session_id, action.turn_id, operation, action.input.tool_call.call_id
+        )
+        return operation.span_parent().span_parent(tool_span_id)
+    return _genai_tool_parent(state, action, operation.span_parent())
+
+
 def _genai_tool_span_id(
     session_id: str,
     action: core_protocol.Action,
@@ -183,13 +236,17 @@ def _genai_tool_span_id(
         core_protocol.RuntimeBuiltinToolCallAction | core_protocol.ProvidedToolCallAction,
     ):
         return None
+    return _genai_tool_call_span_id(session_id, action.turn_id, operation, action.call_id)
+
+
+def _genai_tool_call_span_id(
+    session_id: str, turn_id: str, operation: GenAIAgentOperation, call_id: str
+) -> str:
     # A later iteration of the Turn may reuse a call id, and Core derives the
     # action id from the call id, so the iteration is what keeps spans apart.
     # The session id keeps them apart when Sessions with colliding turn ids
     # share a trace.
-    return derive_span_id(
-        "tool", session_id, action.turn_id, str(operation.iteration), action.call_id
-    )
+    return derive_span_id("tool", session_id, turn_id, str(operation.iteration), call_id)
 
 
 def tool_call_revisions(pending_actions: list[PendingAction]) -> dict[str, int]:
@@ -233,25 +290,43 @@ def _genai_tool_parent(
     agent_parent: GenAISpanParent | None,
 ) -> GenAISpanParent | None:
     """Parent a programmatic tool call on the `run_typescript` call that issued it."""
-    if agent_parent is None or not isinstance(
-        action,
-        core_protocol.RuntimeBuiltinToolCallAction | core_protocol.ProvidedToolCallAction,
-    ):
-        return agent_parent
-    program_call_id = action.parent_call_id
+    if agent_parent is None:
+        return None
+    program_call_id = _program_call_id(action)
     if program_call_id is None:
         return agent_parent
+    return _genai_program_parent(state, action.turn_id, program_call_id) or agent_parent
+
+
+def _genai_program_parent(
+    state: RuntimeSessionState, turn_id: str | None, program_call_id: str
+) -> GenAISpanParent | None:
+    """The span parent of the calls a `run_typescript` call's program makes, while it runs."""
     program = next(
         (
             operation.operation
             for operation in state.genai_core_tool_operations.values()
-            if operation.turn_id == action.turn_id and operation.call_id == program_call_id
+            if operation.turn_id == turn_id and operation.call_id == program_call_id
         ),
         None,
     )
-    if program is None:
-        return agent_parent
-    return program.parent.span_parent(program.span_id)
+    return None if program is None else program.parent.span_parent(program.span_id)
+
+
+def _program_call_id(action: core_protocol.Action) -> str | None:
+    """The `run_typescript` call whose program made this tool call."""
+    if isinstance(
+        action,
+        core_protocol.RuntimeBuiltinToolCallAction | core_protocol.ProvidedToolCallAction,
+    ):
+        return action.parent_call_id
+    return None
+
+
+def _program_call_id_in(call_id: str) -> str | None:
+    """The `run_typescript` call a program's tool call id names; None for a direct call."""
+    nested = parse_programmatic_tool_call_id(call_id)
+    return nested.parent_call_id if nested is not None else None
 
 
 def _failure_details(failure: CompletionFailure) -> JsonValue:
@@ -318,6 +393,7 @@ def completion_outcome_to_action_result(
         completion_events=completion_events,
         completion_history=completion_history,
         completion_history_mode=completion_history_mode,
+        refused_image_limit=refused_image_limit(action.purpose, outcome),
     )
 
 

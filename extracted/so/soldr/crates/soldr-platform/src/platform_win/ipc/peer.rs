@@ -13,12 +13,23 @@ use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
 /// facade functions below and the generic async frame codec.
 pub type PipeServer = kernal_api::rt::tokio::net::windows::named_pipe::NamedPipeServer;
 
-/// Create the owner-only named-pipe server for the private control
-/// endpoint. `first` marks the first pool instance (Windows then fails
-/// a second create under the same name while this instance is not
-/// connected). Owner+SYSTEM access is enforced through a security
-/// descriptor so other users cannot dial the daemon control endpoint.
-pub fn create_owner_only_windows_pipe(endpoint: &str, first: bool) -> io::Result<PipeServer> {
+/// Create the **initial** owner-only named-pipe server instance
+/// (`first_pipe_instance = true`; soldr#4688, soldr#5134).
+///
+/// Called synchronously during endpoint claim *before* route publication so
+/// the pipe exists before any client dials and Windows fails a second initial
+/// bind under the same name.
+pub fn create_initial_owner_only_windows_pipe(endpoint: &str) -> io::Result<PipeServer> {
+    create_owner_only_windows_pipe_inner(endpoint, true)
+}
+
+/// Create a subsequent accept-loop owner-only named-pipe server instance
+/// (`first_pipe_instance = false`; soldr#4688, soldr#5134).
+pub fn create_accept_owner_only_windows_pipe(endpoint: &str) -> io::Result<PipeServer> {
+    create_owner_only_windows_pipe_inner(endpoint, false)
+}
+
+fn create_owner_only_windows_pipe_inner(endpoint: &str, first: bool) -> io::Result<PipeServer> {
     use kernal_api::rt::tokio::net::windows::named_pipe::ServerOptions;
 
     let descriptor = ParsedPipeSecurityDescriptor::new("D:P(A;;GA;;;OW)(A;;GA;;;SY)")?;
@@ -51,7 +62,7 @@ pub async fn pipe_server_connect(server: &mut PipeServer) -> io::Result<()> {
 /// Observe the client process id at the other end of a connected pipe
 /// (`GetNamedPipeClientProcessId`). Best-effort telemetry: a failure
 /// yields `None` and the peer is reported unknown.
-#[allow(clippy::upper_case_acronyms, non_snake_case)]
+#[expect(clippy::upper_case_acronyms, reason = "Win32 FFI type spelling")]
 pub fn peer_identity_of_pipe_server(server: &mut PipeServer) -> Option<u32> {
     use std::os::windows::io::AsRawHandle;
     use std::os::windows::raw::HANDLE;
@@ -74,7 +85,7 @@ pub fn peer_identity_of_pipe_server(server: &mut PipeServer) -> Option<u32> {
 /// Resolve the executable path of `pid`, used to attribute a shutdown
 /// request to the requesting process. `None` when the process cannot be
 /// opened or its image name queried (already exited, access denied).
-#[allow(clippy::upper_case_acronyms, non_snake_case)]
+#[expect(clippy::upper_case_acronyms, reason = "Win32 FFI type spelling")]
 pub fn process_executable(pid: u32) -> Option<String> {
     use std::os::windows::raw::HANDLE;
     type BOOL = i32;

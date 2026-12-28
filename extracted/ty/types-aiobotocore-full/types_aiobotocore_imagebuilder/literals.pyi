@@ -30,8 +30,10 @@ __all__ = (
     "ContainerTypeType",
     "DiskImageFormatType",
     "EbsVolumeTypeType",
+    "ImageAvailableWaiterName",
     "ImageConfigurationStepType",
     "ImageScanStatusType",
+    "ImageScanningTypeType",
     "ImageSourceType",
     "ImageStatusType",
     "ImageTypeType",
@@ -66,6 +68,7 @@ __all__ = (
     "ListWorkflowStepExecutionsPaginatorName",
     "ListWorkflowsPaginatorName",
     "MarketplaceResourceTypeType",
+    "MaximumSeverityLabelType",
     "OnWorkflowFailureType",
     "OwnershipType",
     "PaginatorName",
@@ -79,6 +82,7 @@ __all__ = (
     "ServiceName",
     "SsmParameterDataTypeType",
     "TenancyTypeType",
+    "WaiterName",
     "WorkflowExecutionStatusType",
     "WorkflowStatusType",
     "WorkflowStepActionTypeType",
@@ -95,6 +99,7 @@ ContainerRepositoryServiceType = Literal["ECR"]
 ContainerTypeType = Literal["DOCKER"]
 DiskImageFormatType = Literal["RAW", "VHD", "VMDK"]
 EbsVolumeTypeType = Literal["gp2", "gp3", "io1", "io2", "sc1", "st1", "standard"]
+ImageAvailableWaiterName = Literal["image_available"]
 ImageConfigurationStepType = Literal[
     "ASSOCIATE_LICENSES",
     "EXPORT_AMI",
@@ -105,6 +110,7 @@ ImageConfigurationStepType = Literal[
 ImageScanStatusType = Literal[
     "ABANDONED", "COLLECTING", "COMPLETED", "FAILED", "PENDING", "SCANNING", "TIMED_OUT"
 ]
+ImageScanningTypeType = Literal["ON_DEMAND_AMI_CVE", "TEST_INSTANCE_CVE"]
 ImageSourceType = Literal["AMAZON_MANAGED", "AWS_MARKETPLACE", "CUSTOM", "IMPORTED"]
 ImageStatusType = Literal[
     "AVAILABLE",
@@ -153,6 +159,7 @@ ListWorkflowExecutionsPaginatorName = Literal["list_workflow_executions"]
 ListWorkflowStepExecutionsPaginatorName = Literal["list_workflow_step_executions"]
 ListWorkflowsPaginatorName = Literal["list_workflows"]
 MarketplaceResourceTypeType = Literal["COMPONENT_ARTIFACT", "COMPONENT_DATA"]
+MaximumSeverityLabelType = Literal["HIGH", "INFORMATIONAL", "LOW", "MEDIUM"]
 OnWorkflowFailureType = Literal["ABORT", "CONTINUE"]
 OwnershipType = Literal["AWSMarketplace", "Amazon", "Self", "Shared", "ThirdParty"]
 PipelineExecutionStartConditionType = Literal[
@@ -184,22 +191,28 @@ WorkflowStepExecutionStatusType = Literal[
 WorkflowTypeType = Literal["BUILD", "DISTRIBUTION", "TEST"]
 ImagebuilderServiceName = Literal["imagebuilder"]
 ServiceName = Literal[
+    "abuse-signal",
     "accessanalyzer",
     "account",
     "account-access",
+    "account-access-runtime",
     "acm",
     "acm-pca",
+    "agent-discovery",
     "agent-registry",
     "agent-registry-control",
     "aiops",
     "amp",
     "amplify",
     "amplifybackend",
+    "amplifygen3",
     "amplifyuibuilder",
     "apigateway",
     "apigatewaymanagementapi",
     "apigatewayv2",
+    "apiportal",
     "appconfig",
+    "appconfigcloudextension",
     "appconfigdata",
     "appfabric",
     "appflow",
@@ -209,18 +222,21 @@ ServiceName = Literal[
     "application-signals",
     "applicationcostprofiler",
     "appmesh",
+    "appmonetization",
     "apprunner",
     "appstream",
     "appsync",
     "arc-region-switch",
     "arc-zonal-shift",
     "artifact",
+    "assurance",
     "athena",
     "auditmanager",
     "autoscaling",
     "autoscaling-plans",
     "b2bi",
     "backup",
+    "backup-external",
     "backup-gateway",
     "backupsearch",
     "batch",
@@ -253,6 +269,7 @@ ServiceName = Literal[
     "cloud9",
     "cloudcontrol",
     "clouddirectory",
+    "cloudextensions",
     "cloudformation",
     "cloudfront",
     "cloudfront-keyvaluestore",
@@ -291,9 +308,14 @@ ServiceName = Literal[
     "connectcases",
     "connecthealth",
     "connectparticipant",
+    "connectscheduling",
+    "context",
+    "continuum",
     "controlcatalog",
     "controltower",
     "cost-optimization-hub",
+    "credentialbroker",
+    "credentialbroker-control",
     "cur",
     "customer-profiles",
     "databrew",
@@ -331,6 +353,7 @@ ServiceName = Literal[
     "elasticache",
     "elasticbeanstalk",
     "elb",
+    "elb-proxy",
     "elbv2",
     "elementalinference",
     "emr",
@@ -474,17 +497,21 @@ ServiceName = Literal[
     "odb",
     "omics",
     "opensearch",
+    "opensearchmemory",
     "opensearchserverless",
     "organizations",
     "osis",
     "outposts",
     "partnercentral-account",
+    "partnercentral-analytics",
     "partnercentral-benefits",
     "partnercentral-channel",
+    "partnercentral-marketing",
     "partnercentral-revenue-measurement",
     "partnercentral-selling",
     "payment-cryptography",
     "payment-cryptography-data",
+    "payments",
     "pca-connector-ad",
     "pca-connector-scep",
     "pcs",
@@ -540,7 +567,9 @@ ServiceName = Literal[
     "sagemaker-a2i-runtime",
     "sagemaker-edge",
     "sagemaker-featurestore-runtime",
+    "sagemaker-gateway-runtime",
     "sagemaker-geospatial",
+    "sagemaker-inference-router-runtime",
     "sagemaker-metrics",
     "sagemaker-runtime",
     "sagemakerjobruntime",
@@ -580,6 +609,7 @@ ServiceName = Literal[
     "sso",
     "sso-admin",
     "sso-oidc",
+    "startups",
     "stepfunctions",
     "storagegateway",
     "sts",
@@ -644,3 +674,4 @@ PaginatorName = Literal[
     "list_workflow_step_executions",
     "list_workflows",
 ]
+WaiterName = Literal["image_available"]

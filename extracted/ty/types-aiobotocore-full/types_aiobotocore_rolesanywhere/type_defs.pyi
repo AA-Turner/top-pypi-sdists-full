@@ -23,7 +23,14 @@ from typing import IO, Any, Union
 
 from aiobotocore.response import StreamingBody
 
-from .literals import CertificateFieldType, NotificationEventType, TrustAnchorTypeType
+from .literals import (
+    CertificateFieldType,
+    NotificationEventType,
+    TipStatusType,
+    TipSubjectSourceType,
+    TipSubjectTypeType,
+    TrustAnchorTypeType,
+)
 
 if sys.version_info >= (3, 12):
     from typing import Literal, NotRequired, TypedDict
@@ -90,6 +97,7 @@ __all__ = (
     "SubjectSummaryTypeDef",
     "TagResourceRequestTypeDef",
     "TagTypeDef",
+    "TipConfigurationTypeDef",
     "TrustAnchorDetailResponseTypeDef",
     "TrustAnchorDetailTypeDef",
     "UntagResourceRequestTypeDef",
@@ -106,6 +114,11 @@ BlobTypeDef = Union[str, bytes, IO[Any], StreamingBody]
 class TagTypeDef(TypedDict):
     key: str
     value: str
+
+class TipConfigurationTypeDef(TypedDict):
+    status: TipStatusType
+    subjectType: NotRequired[TipSubjectTypeType]
+    subjectSource: NotRequired[TipSubjectSourceType]
 
 class NotificationSettingTypeDef(TypedDict):
     enabled: bool
@@ -130,6 +143,9 @@ class CrlDetailTypeDef(TypedDict):
     trustAnchorArn: NotRequired[str]
     createdAt: NotRequired[datetime]
     updatedAt: NotRequired[datetime]
+    aliasName: NotRequired[str]
+    aliasArn: NotRequired[str]
+    previousAliasName: NotRequired[str]
 
 class ResponseMetadataTypeDef(TypedDict):
     RequestId: str
@@ -239,15 +255,6 @@ class UntagResourceRequestTypeDef(TypedDict):
     resourceArn: str
     tagKeys: Sequence[str]
 
-class UpdateProfileRequestTypeDef(TypedDict):
-    profileId: str
-    name: NotRequired[str]
-    sessionPolicy: NotRequired[str]
-    roleArns: NotRequired[Sequence[str]]
-    managedPolicyArns: NotRequired[Sequence[str]]
-    durationSeconds: NotRequired[int]
-    acceptRoleSessionName: NotRequired[bool]
-
 class AttributeMappingTypeDef(TypedDict):
     certificateField: NotRequired[CertificateFieldType]
     mappingRules: NotRequired[list[MappingRuleTypeDef]]
@@ -261,6 +268,19 @@ class UpdateCrlRequestTypeDef(TypedDict):
     crlId: str
     name: NotRequired[str]
     crlData: NotRequired[BlobTypeDef]
+    aliasName: NotRequired[str]
+
+class ImportCrlRequestTypeDef(TypedDict):
+    name: str
+    crlData: BlobTypeDef
+    trustAnchorArn: str
+    enabled: NotRequired[bool]
+    tags: NotRequired[Sequence[TagTypeDef]]
+    aliasName: NotRequired[str]
+
+class TagResourceRequestTypeDef(TypedDict):
+    resourceArn: str
+    tags: Sequence[TagTypeDef]
 
 class CreateProfileRequestTypeDef(TypedDict):
     name: str
@@ -272,17 +292,19 @@ class CreateProfileRequestTypeDef(TypedDict):
     enabled: NotRequired[bool]
     tags: NotRequired[Sequence[TagTypeDef]]
     acceptRoleSessionName: NotRequired[bool]
+    aliasName: NotRequired[str]
+    tipConfiguration: NotRequired[TipConfigurationTypeDef]
 
-class ImportCrlRequestTypeDef(TypedDict):
-    name: str
-    crlData: BlobTypeDef
-    trustAnchorArn: str
-    enabled: NotRequired[bool]
-    tags: NotRequired[Sequence[TagTypeDef]]
-
-class TagResourceRequestTypeDef(TypedDict):
-    resourceArn: str
-    tags: Sequence[TagTypeDef]
+class UpdateProfileRequestTypeDef(TypedDict):
+    profileId: str
+    name: NotRequired[str]
+    sessionPolicy: NotRequired[str]
+    roleArns: NotRequired[Sequence[str]]
+    managedPolicyArns: NotRequired[Sequence[str]]
+    durationSeconds: NotRequired[int]
+    acceptRoleSessionName: NotRequired[bool]
+    aliasName: NotRequired[str]
+    tipConfiguration: NotRequired[TipConfigurationTypeDef]
 
 class PutNotificationSettingsRequestTypeDef(TypedDict):
     trustAnchorId: str
@@ -356,6 +378,10 @@ class ProfileDetailTypeDef(TypedDict):
     durationSeconds: NotRequired[int]
     acceptRoleSessionName: NotRequired[bool]
     attributeMappings: NotRequired[list[AttributeMappingTypeDef]]
+    aliasName: NotRequired[str]
+    aliasArn: NotRequired[str]
+    tipConfiguration: NotRequired[TipConfigurationTypeDef]
+    previousAliasName: NotRequired[str]
 
 class SubjectDetailResponseTypeDef(TypedDict):
     subject: SubjectDetailTypeDef
@@ -365,8 +391,10 @@ class CreateTrustAnchorRequestTypeDef(TypedDict):
     name: str
     source: SourceTypeDef
     enabled: NotRequired[bool]
+    crlDpRevocationEnabled: NotRequired[bool]
     tags: NotRequired[Sequence[TagTypeDef]]
     notificationSettings: NotRequired[Sequence[NotificationSettingTypeDef]]
+    aliasName: NotRequired[str]
 
 class TrustAnchorDetailTypeDef(TypedDict):
     trustAnchorId: NotRequired[str]
@@ -374,14 +402,20 @@ class TrustAnchorDetailTypeDef(TypedDict):
     name: NotRequired[str]
     source: NotRequired[SourceTypeDef]
     enabled: NotRequired[bool]
+    crlDpRevocationEnabled: NotRequired[bool]
     createdAt: NotRequired[datetime]
     updatedAt: NotRequired[datetime]
     notificationSettings: NotRequired[list[NotificationSettingDetailTypeDef]]
+    aliasName: NotRequired[str]
+    aliasArn: NotRequired[str]
+    previousAliasName: NotRequired[str]
 
 class UpdateTrustAnchorRequestTypeDef(TypedDict):
     trustAnchorId: str
     name: NotRequired[str]
     source: NotRequired[SourceTypeDef]
+    crlDpRevocationEnabled: NotRequired[bool]
+    aliasName: NotRequired[str]
 
 class DeleteAttributeMappingResponseTypeDef(TypedDict):
     profile: ProfileDetailTypeDef

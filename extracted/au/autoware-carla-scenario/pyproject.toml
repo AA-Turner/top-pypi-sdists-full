@@ -1,6 +1,6 @@
 [project]
 name = "autoware-carla-scenario"
-version = "36.9.47"
+version = "37.0.7"
 description = "CARLA scenario testing framework for Autoware"
 readme = "README.md"
 license = "Apache-2.0"
@@ -48,6 +48,7 @@ dependencies = [
     "orjson>=3.11; sys_platform == 'emscripten'",
     "scipy>=1.10",
     "sentry-sdk>=2.20,<4",
+    "detect-secrets>=1.5; sys_platform != 'emscripten'",
     "hilspy>=0.19.5,<0.20; sys_platform != 'emscripten'",
 ]
 
@@ -69,6 +70,7 @@ sumo = [
     "sumolib>=1.23",
     "traci>=1.23",
     "roadgen>=0.48.0",
+    "rtree>=1.0",
 ]
 map = ["roadgen>=0.48.0; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')"]
 ros2 = ["cyclonedds>=11.0.1; sys_platform == 'linux' and platform_machine == 'x86_64' and python_version < '3.14'"]

@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: turbo-attn
-Version: 0.107.2
+Version: 0.108.0
 Summary: Optimized CUDAgraph-enabled kernels and attention backend for vLLM, SGLang and more based on TurboQuant near-lossless KV cache compression.
 Author-email: "Dmitri Evseev (Arbi City)" <dmitri.evseev@arbi.city>
 Maintainer-email: "Dmitri Evseev (Arbi City)" <dmitri.evseev@arbi.city>
@@ -172,11 +172,11 @@ Pin with `turbo-attn~=0.65` (see
 
 ## Serve with a GPU engine
 
-Serving with vLLM or SGLang requires the project's engine forks
-([`arbicity/vllm-turbo`](https://github.com/arbicity/vllm-turbo) or
-[`arbicity/sglang-turbo`](https://github.com/arbicity/sglang-turbo) — stock
-upstream vLLM and SGLang cannot yet register a custom KV-cache dtype and
-attention backend at runtime), or use [`arbi-serve`](https://pypi.org/project/arbi-serve/).
+Serving with **SGLang** runs on stock upstream SGLang `v1.0.0` via its
+`HookRegistry` with zero fork; serving with **vLLM** requires the project's
+fork ([`arbicity/vllm-turbo`](https://github.com/arbicity/vllm-turbo) — stock
+upstream vLLM cannot yet register a custom KV-cache dtype and attention backend
+at runtime); or use [`arbi-serve`](https://pypi.org/project/arbi-serve/).
 Needs one NVIDIA GPU of compute capability 8.x, 9.x, 10.x, or 12.x (Ampere,
 Ada, Hopper, or Blackwell — RTX 30/40/50-series, A-series, L40, H100/H200,
 B200/GB10; 9.x and 10.x run the SM80 `mma.sync` kernels, with native
@@ -194,8 +194,7 @@ repository for the compose files.
 ```bash
 mkdir tkv && cd tkv
 git clone https://github.com/arbicity/turbo-attn
-git clone https://github.com/arbicity/vllm-turbo   vllm-fork     # for vLLM
-git clone https://github.com/arbicity/sglang-turbo sglang-fork   # for SGLang
+git clone https://github.com/arbicity/vllm-turbo   vllm-fork     # for vLLM only (SGLang uses stock upstream v1.0.0)
 mkdir -p ~/models
 hf download Qwen/Qwen3.5-0.8B --local-dir ~/models/Qwen3.5-0.8B
 cp turbo-attn/calibrations/qwen3.5-0.8b_v59.json ~/models/
@@ -216,7 +215,7 @@ VLLM_PLUGINS=tkv TKV_BITS=4 TKV_CALIBRATION_FILE="$(python -c 'import tkv.calibr
   vllm serve openbmb/MiniCPM5-2B --kv-cache-dtype tkv --attention-backend TURBO_ATTN
 ```
 
-**SGLang** ([sglang-turbo](https://github.com/arbicity/sglang-turbo)):
+**SGLang** (stock upstream `v1.0.0`, no fork):
 
 ```bash
 TKV_MODELS_ROOT=~/models TKV_CALIBRATION_FILE=/models/qwen3.5-0.8b_v59.json TKV_CUDA_ARCH=8.9 \
@@ -226,7 +225,7 @@ TKV_MODELS_ROOT=~/models TKV_CALIBRATION_FILE=/models/qwen3.5-0.8b_v59.json TKV_
 **arbi-serve** ([PyPI](https://pypi.org/project/arbi-serve/)):
 
 ```bash
-uvx --python 3.12 arbi-serve run Qwen/Qwen3.5-0.8B
+uvx arbi-serve Qwen/Qwen3.5-0.8B
 ```
 
 `TKV_CUDA_ARCH`: `8.0`/`8.6` Ampere, `8.9` RTX 40/L40, `9.0` Hopper, `10.0` datacenter Blackwell, `12.0` RTX 50. All knobs:
@@ -330,12 +329,14 @@ with third-party attention by decompressing to bf16
 | Engine | How tkv attaches |
 |---|---|
 | vLLM (v0.31.0, [vllm-turbo](https://github.com/arbicity/vllm-turbo)) | `vllm.general_plugins` entry point `tkv`; `--kv-cache-dtype tkv` or `tkv-bypass`, backend `TURBO_ATTN`. |
-| SGLang (v0.5.21, [sglang-turbo](https://github.com/arbicity/sglang-turbo)) | `tkv.integrations.sglang.register()` in the server process (the image's entrypoint does it); `--kv-cache-dtype tkv`, backend `turbo-attn`. |
+| SGLang (stock upstream v1.0.0, zero fork) | `tkv.integrations.sglang.register()` via SGLang's `HookRegistry` in the server process (the image's entrypoint does it); `--kv-cache-dtype tkv`, backend `turbo-attn`. |
 | arbi-serve | Embeds tkv's runtime in its own engine (not through a plugin); `--kv-cache-dtype tkv`. |
 
-Why forks: neither upstream vLLM nor upstream SGLang lets a plugin register a
-new KV cache dtype and attention backend at runtime yet. Both forks are thin
-overlays on tagged releases ([`docker/PATCHES.md`](docker/PATCHES.md)).
+Why vLLM still needs a fork: stock upstream vLLM does not yet let a plugin
+register a new KV cache dtype and attention backend at runtime, so `vllm-turbo`
+carries a thin overlay on a tagged release ([`docker/PATCHES.md`](docker/PATCHES.md)).
+SGLang `v1.0.0` exposes `HookRegistry` and plugin registries upstream, so TKV
+runs on stock upstream SGLang with zero fork.
 
 - **GPUs:** compute capability 8.x (Ampere, Ada), 9.x (Hopper), 10.x
   (datacenter Blackwell), and 12.x (consumer Blackwell, incl. GB10). All

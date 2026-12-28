@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: finance-datareader
-Version: 0.9.208
+Version: 0.9.211
 Summary: Financial data reader (price, stock list of markets)
 Project-URL: Repository, https://github.com/financedata/financedatareader
 Author-email: "FinanceData.KR" <plusjune@gmail.com>
@@ -123,6 +123,51 @@ fdr price AAPL -s 2024 -f markdown         # Markdown 테이블
 fdr listing KRX -f csv > krx_stocks.csv    # 파일로 저장
 ```
 
+# AI에서 활용하기
+Claude Code, Codex CLI, Gemini CLI처럼 터미널 명령을 실행할 수 있는 AI 도구는 `fdr` 명령어로 금융 데이터를 직접 가져와 분석할 수 있습니다. API 키나 별도의 서버 설정은 필요 없습니다.
+
+### 바로 요청하기
+`fdr`를 설치한 뒤(`uv tool install finance-datareader`) AI에게 다음과 같이 요청합니다.
+
+```text
+fdr 명령어로 삼성전자(005930)와 SK하이닉스(000660)의 2024년 이후 주가를 받아서 수익률을 비교해줘.
+사용법은 fdr --help 로 확인해.
+```
+
+```text
+fdr 로 원/달러 환율(USD/KRW)과 코스피(KS11)를 2024년부터 받아서 월별 상관관계를 분석하고 차트로 그려줘.
+```
+
+```text
+fdr snap NAVER/FINSTATE/005930 으로 삼성전자 재무제표를 받아서 최근 실적 변화를 요약해줘.
+```
+
+### 프로젝트에 사용법 알려주기
+아래 내용을 프로젝트의 `AGENTS.md`(Codex 등)나 `CLAUDE.md`(Claude Code), `GEMINI.md`(Gemini CLI)에 넣어 두면, 매번 설명하지 않아도 AI가 `fdr`를 사용합니다.
+
+```markdown
+## 금융 데이터 조회
+금융 데이터가 필요하면 `fdr` 명령어를 사용한다. 설치되어 있지 않으면 `uvx --from finance-datareader fdr` 로 실행한다.
+
+- 가격, 지수, 환율, 경제지표: `fdr price 심볼 -s 시작일 -e 종료일 -f csv`
+  - 심볼 예: 005930(삼성전자), AAPL, KS11(코스피), "S&P500", USD/KRW, BTC/USD, FRED:DGS10
+- 종목 목록: `fdr listing KRX -f csv` (KOSPI, KOSDAQ, NASDAQ, NYSE, "S&P500", ETF/KR 등)
+- 재무제표: `fdr snap NAVER/FINSTATE/005930`
+- 가격은 CSV로 받는다. 0.9.210 이하 버전의 JSON 출력에는 날짜가 들어 있지 않다.
+- 시작일을 항상 지정한다. 결과가 길면 파일로 저장하고 필요한 부분만 읽는다.
+- 저장한 CSV를 pandas로 읽을 때 종목코드는 문자열로 읽는다: `dtype={'Code': str}`
+- KRX 데이터(`fdr listing KRX`, KS11, `KRX:` 심볼 등)는 한 번에 하나씩 조회하고 받은 파일을 다시 쓴다.
+  접속 제한 오류가 나면 다시 시도하지 않는다.
+- 조회에 실패하면(종료 코드 1) 값을 추측하지 말고 오류를 그대로 알린다.
+```
+
+`S&P500`처럼 `&`가 들어간 심볼은 셸에서 따옴표로 감싸야 합니다(`"S&P500"`).
+
+### 알아 두기
+* AI 도구가 클라우드에서 실행되면 네트워크 정책 때문에 데이터 소스에 접속하지 못할 수 있습니다. 이때는 PC에서 실행하세요.
+* AI가 짧은 시간에 여러 번 조회하면 KRX가 IP를 제한할 수 있습니다. 받은 데이터는 저장해서 다시 쓰세요.
+* AI의 분석에는 오류가 있을 수 있습니다. 중요한 수치는 원본 데이터와 비교해 확인하세요.
+
 # 라이브러리 사용하기
 지원하는 거래소: KRX(한국거래소), NYSE(뉴욕증권거래소), NASDAQ(나스닥), AMEX(아멕스), SSE(상해), SZSE(심천), HKEX(홍콩), TSE(도쿄), HOSE(호치민)
 
@@ -155,7 +200,7 @@ df = fdr.DataReader('FTSE') # 영국 FTSE100 (FTSE 100 - Financial Times Stock E
 df = fdr.DataReader('FCHI') # 프랑스 FCHI 지수 (CAC 40 - CAC quarante)
 df = fdr.DataReader('GDAXI') # 독일 닥스지수  (DAX30 - germany-30)
 
-# KRX stock price 국내 시장 개별종목 (네이버, 최근 3,000 거래일)
+# KRX stock price 국내 시장 개별종목 (네이버, 1990년 이후 전체)
 df = fdr.DataReader('005930') # 삼성전자
 df = fdr.DataReader('000660') # SK하이닉스
 df = fdr.DataReader('068270') # 셀트리온
@@ -201,15 +246,16 @@ df = fdr.DataReader('NAVER:OIL_GSL') # 휘발유 전국 평균가 원/L (2008-04
 df = fdr.DataReader('NAVER:OIL_LO') # 경유 전국 평균가 원/L (2008-04-15 ~ 현재)
 df = fdr.DataReader('NAVER:OIL_GSL,OIL_LO') # 휘발유, 경유 종가 한번에
 
-# 환율: 여러 조합 가능(지원 심볼: ['KRW', 'EUR', 'CNY', 'JPY', 'CHF'])
+# 환율: 여러 조합 가능(KRW, USD, EUR, CNY, JPY, CHF, GBP, HKD, AUD 등 주요 통화)
 df = fdr.DataReader('USD/KRW') # 달러 원화
 df = fdr.DataReader('USD/EUR') # 달러 유로화
 df = fdr.DataReader('USD/CNY') # 달러 위엔화
 df = fdr.DataReader('CNY/KRW') # 위엔화 원화
 df = fdr.DataReader('EUR/CNY') # 유로화 위엔화
+df = fdr.DataReader('GBP/USD') # 파운드 달러
 
 # 암호화폐 가격 데이터 (원화, 달러)
-# (지원 심볼: ['BTC', 'ETH', 'USDT', 'BNB', 'USDC', 'XRP', 'BUSD', 'ADA', 'SOL', 'DOGE'])
+# ('코인/통화' 형식. Yahoo Finance 에 있는 코인을 지원합니다. 통화와 코드가 같은 코인은 'MNT-USD' 처럼 '-' 로 조회합니다)
 df = fdr.DataReader('BTC/KRW') # 비트코인/원화
 df = fdr.DataReader('ETH/KRW') # 이더리움/원화
 df = fdr.DataReader('BTC/USD') # 비트코인/달러
@@ -297,13 +343,13 @@ fs = fdr.SnapDataReader('NAVER/FINSTATE-3Q/005930') # 분기 K-GAAP 개별
 fs = fdr.SnapDataReader('NAVER/FINSTATE-4Q/005930') # 분기 K-GAAP 연결
 
 ## 데이터 소스 지정
-# 지정하지 않은 경우 (네이버, 최근 3,000 거래일)
+# 지정하지 않은 경우 (네이버, 1990년 이후 전체)
 fdr.DataReader('000100') # (기간 지정 하지 않은 경우)
 fdr.DataReader('000100', '2023') # 2023년 ~ 현재까지 가격 데이터
 fdr.DataReader('000100', '2023', '2024') # 2023년 데이터
 
-# NAVER (최근 3,000 거래일)
-fdr.DataReader('NAVER:000100') # 최근 3,000 거래일
+# NAVER (1990년 이후 전체)
+fdr.DataReader('NAVER:000100') # 1990년 이후 전체
 fdr.DataReader('NAVER:000100', '2023') # 2023년 ~ 현재까지 가격 데이터
 fdr.DataReader('NAVER:000100', '2023', '2024') # 2023년 데이터
 
@@ -313,20 +359,16 @@ fdr.DataReader('YAHOO:000100.KS', '2023') # 2023년 ~ 현재까지 가격 데이
 fdr.DataReader('YAHOO:000100.KS', '2023', '2024') # 2023년 데이터
 ```
 
-## KRX 데이터와 알려진 제한
-* KRX 데이터는 [fdr_krx_data_cache](https://github.com/FinanceData/fdr_krx_data_cache)를 통해 가져오므로 별도 로그인이나 인증 없이 사용할 수 있습니다. 캐시에 있는 데이터는 다음과 같습니다.
-  * 종목 리스팅: `KRX`, `KOSPI`, `KOSDAQ`, `KONEX`, `KRX-DESC`, `KRX-MARCAP`, `KRX-DELISTING` 등
-  * 지수 가격: 코스피(`KS11`, `KRX-INDEX:1001`), 코스닥(`KQ11`, `KRX-INDEX:2001`), 코스피 200(`KS200`, `KRX-INDEX:1028`)
-  * 지수 목록(`KRX/INDEX/LIST`), 코스피 구성종목(`KRX/INDEX/STOCK/1001`)
-* 캐시에 없는 아래 데이터는 대체 방법을 알려주는 오류(`ValueError`)를 냅니다.
-  * `KRX:005930`, `KRX-DETAIL:005930` 개별종목 가격: 기본 소스(`005930`)나 `YAHOO:005930.KS`를 사용하세요.
-  * `KRX-DELISTING:036360` 상장폐지 종목 가격
-  * 위 세 지수 외의 `KRX-INDEX:` 지수 가격과 코스피 외의 지수 구성종목
-* 국내 종목 가격의 기본 소스(네이버)는 최근 3,000 거래일까지만 제공합니다. 그보다 오래된 데이터는 `YAHOO:005930.KS`(코스닥 종목은 `.KQ`)처럼 야후 파이낸스를 지정하세요.
+## KRX 데이터관련 주요 사항
+* KRX 데이터는 [KRX Data Marketplace](https://data.krx.co.kr)에서 직접 조회합니다. 로그인이나 인증은 필요 없습니다(2026-12-25부터 KRX 통계 조회에 로그인이 필요 없습니다).
+* `KRX-DESC` 등 `-DESC` 목록의 업종, 주요제품, 상장일, 결산월, 대표자, 홈페이지, 지역은 [KIND](https://kind.krx.co.kr)에서 조회합니다. 클라우드 등 일부 환경에서는 KIND 접속이 거부되며, 이때는 경고를 내고 해당 컬럼을 빈 값으로 반환합니다.
+* `KRX:005930`, `KRX-DELISTING:036360` 개별종목 가격은 액면분할 등이 반영되지 않은 원주가이며 1995-05-02부터 제공됩니다. 여러 종목이나 긴 기간의 수정주가는 기본 소스(`005930`)를 사용하세요.
+* 국내 종목 가격의 기본 소스(네이버)는 1990년 이후(그 뒤에 상장한 종목은 상장일부터) 전체 기간을 제공합니다. `NAVER:KOSPI` 같은 네이버 지수 심볼은 최근 3,000 거래일까지만 제공합니다.
 
 ## Using FinanceDataReader
-* [Users-Guide](https://github.com/FinanceData/FinanceDataReader/wiki/Users-Guide)
+* [Quick-Start](https://github.com/FinanceData/FinanceDataReader/wiki/Quick-Start)
 * [Quick-Reference (Symbol List)](https://github.com/FinanceData/FinanceDataReader/wiki/Quick-Reference)
+* [Release Notes](https://github.com/FinanceData/FinanceDataReader/wiki/Release-Notes)
 
 ## Tutorials
 * [FRED 주요 경기 선행 지표](https://financedata.notion.site/FRED-FinanceDataReader-bfb0779c50254b138cb96416583130b9?pvs=4)
@@ -337,4 +379,4 @@ fdr.DataReader('YAHOO:000100.KS', '2023', '2024') # 2023년 데이터
 * [S&P500 팩터 데이터 수집과 분석](https://nbviewer.jupyter.org/35a1b0d5248bc9b09513e53be437ac42)
 
 ---
-**2018-2026 [FinanceData.KR]()**
+**2018-2026 [FinanceData.KR](https://financedata.github.io/)**

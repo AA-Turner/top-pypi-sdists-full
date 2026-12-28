@@ -3732,6 +3732,69 @@ TOOL_DEFINITIONS = [
         },
     },
     {
+        "name": "list_workflow_runs",
+        "description": (
+            "Stored workflow runs, newest first: each run's workflow, status (queued, running, done, "
+            "failed, cancelled, stopped) and its steps' states. Call this BEFORE saying anything about "
+            "a workflow run's progress or outcome; NEVER claim a run finished, failed or is running "
+            "from memory. The result carries a true `total` and a count per status — NEVER report the "
+            "number of returned rows as the number of runs; page with offset."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "workflow_id": {"type": "string", "description": "Only runs of this workflow"},
+                "status": {"type": "string", "enum": ["queued", "running", "done", "failed", "cancelled", "stopped"],
+                           "description": "Only runs in this state"},
+                "limit": {"type": "integer", "description": "Max runs to return (default 20). NOT the total", "default": 20},
+                "offset": {"type": "integer", "description": "Skip this many runs for pagination (default 0)", "default": 0},
+            },
+        },
+    },
+    {
+        "name": "get_workflow_run",
+        "description": (
+            "One stored workflow run in full: every step with its state, turn, attempts and the start "
+            "of its result, why a step failed, the supervisor's moves and the files produced. Use the "
+            "run id that run_workflow or list_workflow_runs returned."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {"run_id": {"type": "string", "description": "The run id (wfr-...)"}},
+            "required": ["run_id"],
+        },
+    },
+    {
+        "name": "cancel_workflow_run",
+        "description": (
+            "Cancel a stored workflow run. A step that is running stops within a few seconds; the run "
+            "ends as cancelled. Only say the run was cancelled when this returned status cancelled, or "
+            "cancelling true (then it ends within seconds)."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {"run_id": {"type": "string", "description": "The run id (wfr-...)"}},
+            "required": ["run_id"],
+        },
+    },
+    {
+        "name": "retry_workflow_run",
+        "description": (
+            "Run an ended workflow run again from a step, keeping the results before it. Without step_id "
+            "it starts again from the step that failed or was cancelled; a run that finished needs a "
+            "step_id. It is a new start of that step, carried out in the background: NEVER claim it "
+            "finished; read it with get_workflow_run."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "run_id": {"type": "string", "description": "The run id (wfr-...)"},
+                "step_id": {"type": "string", "description": "The step to run again from (optional)"},
+            },
+            "required": ["run_id"],
+        },
+    },
+    {
         "name": "query_provenance",
         "description": (
             "Per-write provenance for one vault file: WHICH agents, skills, and "
@@ -4611,6 +4674,12 @@ TOOL_CONTRACT_MAP = {
     "list_error_logs": "search",
     "manage_error_log": "manage_error_log",
     "query_decisions": "search",
+    # Stored workflow runs (WFL1-02): reading is `search`; cancelling and
+    # retrying change a run a person started, like running one.
+    "list_workflow_runs": "search",
+    "get_workflow_run": "search",
+    "cancel_workflow_run": "delegate_task",
+    "retry_workflow_run": "delegate_task",
     "query_provenance": "search",
     "llm_costs": "search",
     "app_usage": "search",
@@ -5289,7 +5358,7 @@ class ToolExecutor:
         # contract check: nothing is asked of the user for a call that
         # will not happen.
         from agntspace.security.gated_sources import tool_refusal  # noqa: PLC0415
-        _withheld = tool_refusal(getattr(self, "_contract", None), tool_name)
+        _withheld = tool_refusal(getattr(self, "_contract", None), tool_name, tool_input)
         if _withheld is not None:
             return _withheld
         # Contract check
@@ -6751,6 +6820,11 @@ class ToolExecutor:
         if contract is None:
             return None
         try:
+            from agntspace.security.vault_privacy import strict_enabled
+            if (getattr(contract, "is_strictly_private", lambda _: False)(target) is True or
+                    (target.casefold().endswith("contract.md") and strict_enabled(contract.rules))):
+                from agntspace.security.gated_sources import refusal
+                return dict(refusal("read_vault_file", "strictly_private"), content="")
             gated = contract.is_gated_for_cloud(target)
         except Exception:
             gated = True  # fail-closed on privacy
@@ -7085,10 +7159,8 @@ class ToolExecutor:
         contract = getattr(self, "_contract", None)
         if contract is None:
             return False
-        try:
-            return getattr(contract.rules, "privacy_mode", "cloud") != "local"
-        except Exception:
-            return True
+        from agntspace.security.gated_sources import GatedSourceCheck
+        return GatedSourceCheck(contract).cloud()
 
     def _exec_query_memory_graph(self, inp: dict) -> dict:
         """Query the knowledge graph for entity info and relationships."""
@@ -8084,6 +8156,11 @@ class ToolExecutor:
             }
 
         dest_logical = router.inbox_path(destination, target)
+        from agntspace.security.gated_sources import tool_refusal
+        for location in (record.logical_path, f"{dest_logical}/{record.filename}"):
+            denied = tool_refusal(self._contract, "query_provenance", {"path": location})
+            if denied:
+                return denied
         try:
             src = Path(paths.resolve(record.logical_path))
             dest_dir = Path(paths.resolve(dest_logical))
@@ -18062,6 +18139,8 @@ class ToolExecutor:
             semantics=self._self_state("proposal_semantics"),
         )
         limit = max(1, int(inp.get("limit") or 20))
+        from agntspace.security.gated_sources import visible_proposals
+        agg = visible_proposals(getattr(self, "_contract", None), agg)
         # Compact item view — titles + deep links, never the raw payloads
         # (some carry full skill bodies). Counts stay TRUE totals (Rule 20).
         #
@@ -18276,6 +18355,81 @@ class ToolExecutor:
             "id": error_id,
             "state": (updated or {}).get("state"),
         }
+
+    # ── Stored workflow runs (WFL1-02) ───────────────────────────────
+    # The same service the route and the command call (Rule 20). Texts of a
+    # run are withheld from a cloud model while a folder is gated, the same
+    # rule as agent runs: a step's result can quote whatever its tools read.
+
+    def _workflow_runs(self):
+        return self._self_state("workflow_runs")
+
+    def _workflow_run_gate(self) -> str | None:
+        from agntspace.security.gated_sources import any_gated_for_cloud
+
+        return any_gated_for_cloud(self._contract)
+
+    def _exec_list_workflow_runs(self, inp: dict) -> dict:
+        return _run_async(self._async_list_workflow_runs(inp))
+
+    async def _async_list_workflow_runs(self, inp: dict) -> dict:
+        from agntspace.workflow_runs.service import for_model
+
+        svc = self._workflow_runs()
+        if svc is None:
+            return {"ok": False, "error": "Workflow runs are not available in this process."}
+        page = await svc.list(
+            workflow_id=str(inp.get("workflow_id") or ""), status=str(inp.get("status") or ""),
+            limit=max(1, int(inp.get("limit") or 20)), offset=max(0, int(inp.get("offset") or 0)),
+        )
+        return for_model({"ok": True, **page}, self._workflow_run_gate())
+
+    def _exec_get_workflow_run(self, inp: dict) -> dict:
+        return _run_async(self._async_get_workflow_run(inp))
+
+    async def _async_get_workflow_run(self, inp: dict) -> dict:
+        from agntspace.workflow_runs.service import RunProblem, for_model
+
+        svc = self._workflow_runs()
+        if svc is None:
+            return {"ok": False, "error": "Workflow runs are not available in this process."}
+        try:
+            run = await svc.read(str(inp.get("run_id") or "").strip())
+        except RunProblem as exc:
+            return {"ok": False, "reason": exc.code, "error": exc.message}
+        return for_model({"ok": True, "run": run}, self._workflow_run_gate())
+
+    def _exec_cancel_workflow_run(self, inp: dict) -> dict:
+        return _run_async(self._async_cancel_workflow_run(inp))
+
+    async def _async_cancel_workflow_run(self, inp: dict) -> dict:
+        from agntspace.workflow_runs.service import RunProblem
+
+        svc = self._workflow_runs()
+        if svc is None:
+            return {"ok": False, "error": "Workflow runs are not available in this process."}
+        try:
+            run = await svc.cancel(str(inp.get("run_id") or "").strip(), who="agent")
+        except RunProblem as exc:
+            return {"ok": False, "reason": exc.code, "error": exc.message}
+        return {"ok": True, "run_id": run["id"], "status": run["status"], "cancelling": run["cancelling"]}
+
+    def _exec_retry_workflow_run(self, inp: dict) -> dict:
+        return _run_async(self._async_retry_workflow_run(inp))
+
+    async def _async_retry_workflow_run(self, inp: dict) -> dict:
+        from agntspace.workflow_runs.service import RunProblem
+
+        svc = self._workflow_runs()
+        if svc is None:
+            return {"ok": False, "error": "Workflow runs are not available in this process."}
+        try:
+            run = await svc.retry(str(inp.get("run_id") or "").strip(), step_id=str(inp.get("step_id") or ""),
+                                  who="agent")
+        except RunProblem as exc:
+            return {"ok": False, "reason": exc.code, "error": exc.message, "problems": exc.problems}
+        return {"ok": True, "run_id": run["id"], "status": run["status"], "retried_from": run["retried_from"],
+                "note": "Started again in the background; it has not finished."}
 
     def _exec_query_decisions(self, inp: dict) -> dict:
         return _run_async(self._async_query_decisions(inp))

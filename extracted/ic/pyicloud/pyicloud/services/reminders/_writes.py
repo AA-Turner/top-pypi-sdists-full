@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 from collections.abc import Callable, Sequence
 from datetime import datetime, timedelta, timezone
 import hashlib
@@ -10,6 +11,7 @@ import logging
 import time
 from typing import Any, cast
 import uuid
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pyicloud.common.cloudkit import (
     CKErrorItem,
@@ -37,6 +39,7 @@ from ._protocol import (
     _encode_urgent_presentation_alarms,
     _generate_resolution_token_map,
     _merge_resolution_token_map,
+    _ref_name,
 )
 from ._recurrence import (
     encode_days_of_week_field,
@@ -52,6 +55,9 @@ from ._support import (
 from .exceptions import CRDTDecodeError, CRDTStructureError, RemindersApiError
 from .models import (
     Alarm,
+    AlarmWithTrigger,
+    DateComponents,
+    DateTrigger,
     EarlyReminder,
     Hashtag,
     ImageAttachment,
@@ -61,6 +67,7 @@ from .models import (
     RecurrenceFrequency,
     RecurrenceRule,
     Reminder,
+    RemindersList,
     UrgentPresentationAlarms,
     URLAttachment,
 )
@@ -121,6 +128,89 @@ def _filled_time_zone(reminder: Reminder) -> str | None:
     return _zone_key(reminder.due_date)
 
 
+def _due_date_field(due_date: datetime) -> dict[str, Any]:
+    """Encode a due date; naive values are treated as UTC."""
+    if due_date.tzinfo is None:
+        due_date = due_date.replace(tzinfo=timezone.utc)
+    return {"type": "TIMESTAMP", "value": int(due_date.timestamp() * 1000)}
+
+
+def _date_alarm_time(
+    due_date: datetime | None, all_day: bool, time_zone: str | None
+) -> datetime:
+    """Return the due date in its own time zone, for a date alarm.
+
+    Apple's date alarm repeats the due date as calendar components in the
+    reminder's time zone, so it needs a timed due date and an IANA zone name.
+    Naive due dates are treated as UTC, as for the due date itself.
+    """
+    if due_date is None or all_day:
+        raise ValueError("A date alarm needs a timed due date")
+    if not time_zone:
+        raise ValueError("A date alarm needs an IANA time zone")
+    try:
+        zone = ZoneInfo(time_zone)
+    except (ZoneInfoNotFoundError, ValueError, OSError) as exc:
+        raise ValueError(f"Unknown time zone for a date alarm: {time_zone}") from exc
+    if due_date.tzinfo is None:
+        due_date = due_date.replace(tzinfo=timezone.utc)
+    return due_date.astimezone(zone)
+
+
+def reminder_date_alarm_time(reminder: Reminder) -> datetime:
+    """Return when a date alarm of ``reminder`` fires, in its own time zone.
+
+    Raises ``ValueError`` when the reminder cannot have a date alarm: no timed
+    due date, or no known IANA time zone.
+    """
+    time_zone = reminder.time_zone or _default_time_zone(
+        reminder.due_date, reminder.all_day
+    )
+    return _date_alarm_time(reminder.due_date, reminder.all_day, time_zone)
+
+
+def _date_alarm_components(value: datetime) -> dict[str, Any]:
+    """Encode ``value`` as the JSON ``DateComponentsData`` Reminders writes."""
+    zone = cast(ZoneInfo, value.tzinfo)
+    components = {
+        "era": 1,
+        "year": value.year,
+        "month": value.month,
+        "day": value.day,
+        "hour": value.hour,
+        "minute": value.minute,
+        "second": value.second,
+        "isLeapMonth": False,
+        "timeZone": {"identifier": zone.key},
+    }
+    encoded = json.dumps(components, separators=(",", ":")).encode("utf-8")
+    return {"type": "BYTES", "value": base64.b64encode(encoded).decode("ascii")}
+
+
+def _due_date_nonce(token_map: object) -> float:
+    """Return the due-date revision a date alarm belongs to.
+
+    Reminders written by Apple devices store the ``dueDate`` resolution token
+    in the alarm as ``counter * 100_000_000_000 + modificationTime``.
+    """
+    token: object = None
+    if isinstance(token_map, str):
+        try:
+            parsed = json.loads(token_map)
+        except ValueError:
+            parsed = None
+        if isinstance(parsed, dict) and isinstance(parsed.get("map"), dict):
+            token = parsed["map"].get("dueDate")
+    if isinstance(token, dict):
+        try:
+            return int(token["counter"]) * 100_000_000_000 + float(
+                token["modificationTime"]
+            )
+        except (KeyError, TypeError, ValueError):
+            pass
+    return 100_000_000_000 + time.time() - _APPLE_EPOCH_OFFSET
+
+
 class RemindersWriteAPI:
     """Encapsulates mutation behavior for the Reminders service."""
 
@@ -152,6 +242,15 @@ class RemindersWriteAPI:
     def _reminder_record_name(reminder_id: str) -> str:
         """Normalize reminder IDs so writes accept shorthand and canonical forms."""
         return _as_record_name(reminder_id, "Reminder")
+
+    @property
+    def route(self) -> tuple[str, str, str | None]:
+        """Return this writer's ``(scope, zone_name, zone_owner)`` route."""
+        return (
+            self._route["scope"],
+            self._route["zone_name"],
+            self._route["zone_owner"],
+        )
 
     @staticmethod
     def _validated_location_trigger(
@@ -283,20 +382,17 @@ class RemindersWriteAPI:
         token_field_name: str,
         raw_ids: list[str],
     ) -> CKModifyOperation:
-        """Build a Reminder update operation for an ID-list field."""
+        """Build a Reminder update operation for an ID-list field.
+
+        The server's current ResolutionTokenMap is read and only the tokens of
+        the written fields are bumped, so the other fields' tokens (due date,
+        title, hashtags, ...) survive the write.
+        """
         now_ms = int(time.time() * 1000)
-        modified_fields = [token_field_name, "lastModifiedDate"]
         reminder_record_name = self._reminder_record_name(reminder.id)
-        if field_name == "HashtagIDs":
-            current_fields = self._lookup_current_fields(reminder_record_name)
-            token_map = _merge_resolution_token_map(
-                current_fields.get_value("ResolutionTokenMap")
-                if current_fields is not None
-                else None,
-                modified_fields,
-            )
-        else:
-            token_map = _generate_resolution_token_map(modified_fields)
+        token_map = self._merged_token_map(
+            reminder_record_name, [token_field_name, "lastModifiedDate"]
+        )
         return CKModifyOperation(
             operationType="update",
             record=self._write_record(
@@ -309,6 +405,16 @@ class RemindersWriteAPI:
                     "LastModifiedDate": {"type": "TIMESTAMP", "value": now_ms},
                 },
             ),
+        )
+
+    def _merged_token_map(self, record_name: str, fields_modified: list[str]) -> str:
+        """Return the server's ResolutionTokenMap with ``fields_modified`` bumped."""
+        current_fields = self._lookup_current_fields(record_name)
+        return _merge_resolution_token_map(
+            current_fields.get_value("ResolutionTokenMap")
+            if current_fields is not None
+            else None,
+            fields_modified,
         )
 
     def _submit_single_record_update(
@@ -434,12 +540,7 @@ class RemindersWriteAPI:
             getattr(child, "zone_name", "Reminders"),
             getattr(child, "zone_owner", None),
         )
-        writer_route = (
-            self._route["scope"],
-            self._route["zone_name"],
-            self._route["zone_owner"],
-        )
-        if child_route != writer_route:
+        if child_route != self.route:
             raise ValueError(
                 f"{prefix} child {child_record_name} has a different zone route"
             )
@@ -511,13 +612,22 @@ class RemindersWriteAPI:
     def _build_list_order_update(
         self, record: CKRecord, reminder_uuid: str
     ) -> CKModifyOperation:
-        """Keep the existing order representation and advance its sync token."""
+        """Append ``reminder_uuid`` to a manual list's order."""
+        reminder_ids = self._mapper.reminder_ids_for_list_record(record)
+        reminder_ids.append(reminder_uuid)
+        return self._list_order_operation(record, reminder_ids)
+
+    def _list_order_operation(
+        self, record: CKRecord, reminder_ids: list[str]
+    ) -> CKModifyOperation:
+        """Write ``reminder_ids`` as a manual list's order.
+
+        Keeps the existing order representation and advances its sync token.
+        """
         if not record.recordChangeTag:
             raise RemindersApiError(
                 f"Manual reminder list {record.recordName} has no change tag"
             )
-        reminder_ids = self._mapper.reminder_ids_for_list_record(record)
-        reminder_ids.append(reminder_uuid)
         payload = json.dumps(reminder_ids, separators=(",", ":"))
         current_fields = record.fields
         field_name = "ReminderIDs"
@@ -571,8 +681,16 @@ class RemindersWriteAPI:
         all_day: bool = False,
         time_zone: str | None = None,
         parent_reminder_id: str | None = None,
+        *,
+        alarm: bool = False,
     ) -> Reminder:
-        """Create a new Reminder inside a List, optionally as a child reminder."""
+        """Create a new Reminder inside a List, optionally as a child reminder.
+
+        With ``alarm=True``, a date alarm at the due date is created in the
+        same atomic request, so the reminder alerts on Apple devices.
+        """
+        time_zone = time_zone or _default_time_zone(due_date, all_day)
+        alarm_time = _date_alarm_time(due_date, all_day, time_zone) if alarm else None
         reminder_uuid = str(uuid.uuid4()).upper()
         record_name = f"Reminder/{reminder_uuid}"
 
@@ -596,6 +714,9 @@ class RemindersWriteAPI:
             "dueDate",
             "timeZone",
         ]
+        alarm_uuid = str(uuid.uuid4()).upper()
+        if alarm_time is not None:
+            fields_mod.append("alarmIDs")
         token_map = _generate_resolution_token_map(fields_mod)
         now_ms = int(time.time() * 1000)
 
@@ -622,16 +743,11 @@ class RemindersWriteAPI:
         }
 
         if due_date is not None:
-            if due_date.tzinfo is None:
-                due_date = due_date.replace(tzinfo=timezone.utc)
-            record_fields["DueDate"] = {
-                "type": "TIMESTAMP",
-                "value": int(due_date.timestamp() * 1000),
-            }
-
-        time_zone = time_zone or _default_time_zone(due_date, all_day)
+            record_fields["DueDate"] = _due_date_field(due_date)
         if time_zone:
             record_fields["TimeZone"] = {"type": "STRING", "value": time_zone}
+        if alarm_time is not None:
+            record_fields["AlarmIDs"] = {"type": "STRING_LIST", "value": [alarm_uuid]}
 
         if parent_reminder_id:
             record_fields["ParentReminder"] = {
@@ -657,6 +773,16 @@ class RemindersWriteAPI:
             order_update = self._manual_list_order_update(list_id, reminder_uuid)
             if order_update is not None:
                 operations.append(order_update)
+        if alarm_time is not None:
+            operations.extend(
+                self._date_alarm_operations(
+                    reminder_record_name=record_name,
+                    alarm_uuid=alarm_uuid,
+                    trigger_uuid=str(uuid.uuid4()).upper(),
+                    alarm_time=alarm_time,
+                    nonce=_due_date_nonce(token_map),
+                )
+            )
 
         modify_response = self._get_raw().modify(
             operations=operations,
@@ -674,8 +800,21 @@ class RemindersWriteAPI:
         lookup error is raised, so an update never replaces the server's CRDT
         state with a fresh document by mistake.
         """
+        record = self._lookup_records(
+            [record_name], "Lookup reminder before update"
+        ).get(record_name)
+        return record.fields if record is not None else None
+
+    def _lookup_records(
+        self, record_names: list[str], operation_name: str
+    ) -> dict[str, CKRecord]:
+        """Return the server's current records by name.
+
+        Records the server reports as ``NOT_FOUND`` are left out; any other
+        lookup error is raised.
+        """
         resp = self._get_raw().lookup(
-            record_names=[record_name],
+            record_names=record_names,
             zone_id=self._zone_id,
         )
         records = getattr(resp, "records", None) or []
@@ -685,12 +824,423 @@ class RemindersWriteAPI:
                 for rec in records
                 if isinstance(rec, CKErrorItem) and rec.serverErrorCode != "NOT_FOUND"
             ],
-            "Lookup reminder before update",
+            operation_name,
         )
-        for rec in records:
-            if isinstance(rec, CKRecord) and rec.recordName == record_name:
-                return rec.fields
-        return None
+        return {rec.recordName: rec for rec in records if isinstance(rec, CKRecord)}
+
+    def _validate_move(self, reminder: Reminder, target_list: RemindersList) -> None:
+        """Reject a move the local models already rule out.
+
+        Only top-level reminders move (their subtasks follow them), and only to
+        a list in this writer's scope and zone.
+        """
+        if reminder.parent_reminder_id:
+            raise self._subtask_move_error(reminder.parent_reminder_id)
+        self._check_move_zone(target_list)
+
+    def _subtask_move_error(self, parent_id: str) -> ValueError:
+        """Build the error for an attempt to move a subtask on its own."""
+        return ValueError(
+            "A subtask moves with its parent reminder; move "
+            f"{self._reminder_record_name(parent_id)} instead"
+        )
+
+    def _check_move_zone(self, target_list: RemindersList) -> None:
+        """Reject a target list outside this writer's scope and zone.
+
+        CloudKit cannot move a record between zones.
+        """
+        target_route = (
+            target_list.scope,
+            target_list.zone_name,
+            target_list.zone_owner,
+        )
+        if target_route != self.route:
+            raise ValueError(
+                f"Cannot move a reminder to {target_list.id} in another zone; "
+                "reminders only move between lists of the same scope and zone"
+            )
+
+    def _movable_list_id(self, record: CKRecord | None, record_name: str) -> str:
+        """Return the list the server has a top-level reminder in.
+
+        Reads the server's copy, as the local model can be out of date: a
+        reminder the server has as a subtask is refused.
+        """
+        if record is None:
+            raise LookupError(f"Reminder not found: {record_name}")
+        parent_id = _ref_name(record.fields, "ParentReminder")
+        if parent_id:
+            raise self._subtask_move_error(parent_id)
+        list_id = _ref_name(record.fields, "List")
+        if not list_id:
+            raise ValueError("The reminder's current list is unknown")
+        return list_id
+
+    @staticmethod
+    def _move_target(record: CKRecord | None, list_id: str) -> CKRecord:
+        """Return a target list's record, refusing list groups and deleted lists."""
+        if record is None or record.recordType != "List":
+            raise LookupError(f"Reminder list not found: {list_id}")
+        if record.fields.get_value("IsGroup"):
+            raise ValueError(f"Cannot move a reminder to {list_id}: it is a list group")
+        if record.fields.get_value("Deleted"):
+            raise ValueError(
+                f"Cannot move a reminder to {list_id}: it is a deleted list"
+            )
+        return record
+
+    def _check_subtasks(
+        self,
+        subtasks: Sequence[Reminder],
+        reminder_id: str,
+        ancestors: Sequence[str] = (),
+    ) -> None:
+        """Require each subtask's parent to be moved before it.
+
+        The parent must be ``reminder_id``, one of ``ancestors``, or an earlier
+        subtask in ``subtasks``.
+        """
+        known = {self._reminder_record_name(name) for name in (reminder_id, *ancestors)}
+        for child in subtasks:
+            parent_name = self._reminder_record_name(child.parent_reminder_id or "")
+            if parent_name not in known:
+                raise ValueError(
+                    f"{child.id} is not a subtask of a reminder moved before it"
+                )
+            known.add(self._reminder_record_name(child.id))
+
+    def move_source(self, reminder: Reminder, target_list: RemindersList) -> str:
+        """Check a move before anything is sent and return its source list.
+
+        The source is the list the server has ``reminder`` in, which can differ
+        from the local ``list_id``. Raises ``ValueError`` for a subtask (on the
+        server or locally), an unknown current list, a target list in another
+        scope or zone, a list group or a deleted list, and ``LookupError``
+        when the server has no such reminder or target list.
+        """
+        self._validate_move(reminder, target_list)
+        record_name = self._reminder_record_name(reminder.id)
+        records = self._lookup_records(
+            [record_name, target_list.id], "Look up records before moving reminder"
+        )
+        source_list_id = self._movable_list_id(records.get(record_name), record_name)
+        self._move_target(records.get(target_list.id), target_list.id)
+        return source_list_id
+
+    def move(
+        self,
+        reminder: Reminder,
+        target_list: RemindersList,
+        source_list_id: str,
+        subtasks: Sequence[Reminder] = (),
+    ) -> None:
+        """Move a top-level reminder and its subtasks to ``target_list``.
+
+        ``source_list_id`` is the list the server has the reminder in, from
+        ``move_source()``. ``subtasks`` are the reminder's live descendants,
+        each listed after its own parent. Every moved reminder gets a ``List``
+        reference and a CloudKit parent pointing at the target list, with its
+        ``list`` resolution token bumped on top of the server's current map.
+        A manually sorted source list drops the moved reminders from its
+        order and a manually sorted target list appends the top-level
+        reminder. Everything is written in one atomic request. Moving to the
+        source list does nothing. Moved models take the new list, change tag
+        and this writer's route, so later writes do not depend on a cached
+        list route.
+        """
+        self._validate_move(reminder, target_list)
+        if target_list.id == source_list_id:
+            return
+        self._check_subtasks(subtasks, reminder.id)
+        moved = [reminder, *subtasks]
+        moved_names = [self._reminder_record_name(item.id) for item in moved]
+        records = self._lookup_records(
+            list(dict.fromkeys([*moved_names, source_list_id, target_list.id])),
+            "Look up records before moving reminder",
+        )
+        target_record = self._move_target(records.get(target_list.id), target_list.id)
+        current_list_id = self._movable_list_id(
+            records.get(moved_names[0]), moved_names[0]
+        )
+        if current_list_id != source_list_id:
+            raise ValueError(
+                f"{moved_names[0]} is in {current_list_id}, not {source_list_id}"
+            )
+
+        now_ms = int(time.time() * 1000)
+        operations = [
+            self._move_reminder_operation(
+                item, record_name, target_list.id, records.get(record_name), now_ms
+            )
+            for item, record_name in zip(moved, moved_names, strict=True)
+        ]
+        operations.extend(
+            self._move_order_updates(
+                records.get(source_list_id), target_record, moved_names
+            )
+        )
+        modify_response = self._get_raw().modify(
+            operations=operations,
+            zone_id=self._zone_id,
+            atomic=len(operations) > 1,
+        )
+        _assert_modify_success(modify_response, "Move reminder")
+        self._apply_move_result(
+            modify_response, moved, moved_names, target_list.id, now_ms
+        )
+
+    def move_descendants(
+        self,
+        reminder: Reminder,
+        target_list: RemindersList,
+        source_list_id: str,
+        moved: Sequence[Reminder],
+        subtasks: Sequence[Reminder],
+    ) -> None:
+        """Move subtasks that appeared in ``source_list_id`` after the main move.
+
+        ``moved`` are the descendants already moved with ``reminder``;
+        ``subtasks`` are the newly discovered live descendants, parents before
+        children. Every parent must already be in ``target_list`` or earlier in
+        ``subtasks``; reject the batch otherwise rather than split a hierarchy.
+        Their removal from a manually sorted source list order and model fields
+        are updated just as in ``move()``.
+        """
+        self._validate_move(reminder, target_list)
+        self._check_subtasks(
+            subtasks, reminder.id, ancestors=[item.id for item in moved]
+        )
+        reminder_name = self._reminder_record_name(reminder.id)
+        moved_names = [self._reminder_record_name(item.id) for item in subtasks]
+        guarded_names = sorted(
+            self._late_ancestor_names(moved, subtasks, reminder_name)
+        )
+        records = self._lookup_records(
+            list(
+                dict.fromkeys([
+                    *moved_names,
+                    *guarded_names,
+                    source_list_id,
+                    target_list.id,
+                ])
+            ),
+            "Look up records before moving late subtasks",
+        )
+        self._move_target(records.get(target_list.id), target_list.id)
+        parent_guards = self._reconcile_parent_guards(
+            records, guarded_names, reminder_name, target_list.id
+        )
+        now_ms = int(time.time() * 1000)
+        operations = [
+            *parent_guards,
+            *(
+                self._move_reminder_operation(
+                    item, record_name, target_list.id, records.get(record_name), now_ms
+                )
+                for item, record_name in zip(subtasks, moved_names, strict=True)
+            ),
+        ]
+        source_update = self._source_order_update(
+            records.get(source_list_id), moved_names
+        )
+        if source_update is not None:
+            operations.append(source_update)
+        modify_response = self._get_raw().modify(
+            operations=operations,
+            zone_id=self._zone_id,
+            atomic=len(operations) > 1,
+        )
+        _assert_modify_success(modify_response, "Move late subtasks")
+        self._apply_move_result(
+            modify_response, subtasks, moved_names, target_list.id, now_ms
+        )
+        guarded_set = set(guarded_names)
+        for item in (reminder, *moved):
+            item_name = self._reminder_record_name(item.id)
+            if item_name in guarded_set:
+                _refresh_record_change_tag(modify_response, item, item_name)
+
+    def _late_ancestor_names(
+        self,
+        moved: Sequence[Reminder],
+        subtasks: Sequence[Reminder],
+        reminder_name: str,
+    ) -> set[str]:
+        """Return every already-moved ancestor of ``subtasks`` and the root.
+
+        Walking the full chain, rather than only the immediate parents, ensures
+        a late descendant cannot be moved beneath a deleted intermediate
+        ancestor. Late subtasks themselves are excluded because they are part
+        of the same atomic write.
+        """
+        parents = {
+            self._reminder_record_name(item.id): self._reminder_record_name(
+                item.parent_reminder_id or ""
+            )
+            for item in (*moved, *subtasks)
+        }
+        pending = {
+            self._reminder_record_name(item.parent_reminder_id or "")
+            for item in subtasks
+        }
+        ancestors = pending | {reminder_name}
+        while pending:
+            parent = parents.get(pending.pop())
+            if parent and parent not in ancestors:
+                ancestors.add(parent)
+                pending.add(parent)
+        return ancestors - {self._reminder_record_name(item.id) for item in subtasks}
+
+    def _reconcile_parent_guards(
+        self,
+        records: dict[str, CKRecord],
+        guarded_names: Sequence[str],
+        reminder_name: str,
+        target_list_id: str,
+    ) -> list[CKModifyOperation]:
+        """Validate external ancestors in ``target_list_id`` and guard them."""
+        allowed_parents = set(guarded_names)
+        guards: list[CKModifyOperation] = []
+        for name in guarded_names:
+            parent = self._check_reconcile_ancestor(
+                records.get(name),
+                name,
+                reminder_name,
+                allowed_parents,
+                target_list_id,
+            )
+            guards.append(
+                CKModifyOperation(
+                    operationType="update",
+                    record=self._write_record(
+                        record_name=name,
+                        record_type=parent.recordType,
+                        fields={},
+                        record_change_tag=parent.recordChangeTag,
+                    ),
+                )
+            )
+        return guards
+
+    def _check_reconcile_ancestor(
+        self,
+        parent: CKRecord | None,
+        name: str,
+        reminder_name: str,
+        allowed_parents: set[str],
+        target_list_id: str,
+    ) -> CKRecord:
+        """Require an external ancestor to be live, in target and not re-parented."""
+        parent_list = _ref_name(parent.fields, "List") if parent else None
+        if parent is None or parent_list != target_list_id:
+            raise ValueError(
+                f"Cannot move {name} to {target_list_id}: its parent is in "
+                f"{parent_list or 'an unknown list'}"
+            )
+        if parent.fields.get_value("Deleted"):
+            raise ValueError(f"Cannot move subtasks under deleted reminder {name}")
+        server_parent = _ref_name(parent.fields, "ParentReminder")
+        if name == reminder_name:
+            if server_parent:
+                raise self._subtask_move_error(server_parent)
+        elif server_parent not in allowed_parents:
+            raise ValueError(
+                f"Cannot move subtasks under {name}: it was re-parented to "
+                f"{server_parent or 'root'}"
+            )
+        return parent
+
+    def _apply_move_result(
+        self,
+        modify_response: CKModifyResponse,
+        moved: Sequence[Reminder],
+        moved_names: Sequence[str],
+        target_list_id: str,
+        now_ms: int,
+    ) -> None:
+        """Update moved models with their new list, route, timestamp and tag."""
+        modified = datetime.fromtimestamp(now_ms / 1000.0, tz=timezone.utc)
+        scope, zone_name, zone_owner = self.route
+        for item, record_name in zip(moved, moved_names, strict=True):
+            item.list_id = target_list_id
+            item.modified = modified
+            item.scope = scope
+            item.zone_name = zone_name
+            item.zone_owner = zone_owner
+            _refresh_record_change_tag(modify_response, item, record_name)
+
+    def _move_reminder_operation(
+        self,
+        reminder: Reminder,
+        record_name: str,
+        target_list_id: str,
+        current: CKRecord | None,
+        now_ms: int,
+    ) -> CKModifyOperation:
+        """Point one reminder's ``List`` reference and parent at a new list."""
+        token_map = _merge_resolution_token_map(
+            current.fields.get_value("ResolutionTokenMap")
+            if current is not None
+            else None,
+            ["list", "lastModifiedDate"],
+        )
+        return CKModifyOperation(
+            operationType="update",
+            record=self._write_record(
+                record_name=record_name,
+                record_type="Reminder",
+                record_change_tag=reminder.record_change_tag,
+                fields={
+                    "List": {
+                        "type": "REFERENCE",
+                        "value": {"recordName": target_list_id, "action": "VALIDATE"},
+                    },
+                    "ResolutionTokenMap": {"type": "STRING", "value": token_map},
+                    "LastModifiedDate": {"type": "TIMESTAMP", "value": now_ms},
+                },
+                parent_record_name=target_list_id,
+            ),
+        )
+
+    def _move_order_updates(
+        self,
+        source: CKRecord | None,
+        target: CKRecord,
+        moved_names: list[str],
+    ) -> list[CKModifyOperation]:
+        """Keep manual list orders consistent with a move.
+
+        The moved reminders leave the source list's order, and the top-level
+        reminder (the first moved one) is appended to the target list's
+        order. Lists sorted any other way are left alone, as is an order that
+        already has the wanted membership.
+        """
+        operations: list[CKModifyOperation] = []
+        source_update = self._source_order_update(source, moved_names)
+        if source_update is not None:
+            operations.append(source_update)
+        if target.fields.get_value("SortingStyle") == "manual":
+            moved_id = _as_raw_id(moved_names[0], "Reminder")
+            order = self._mapper.reminder_ids_for_list_record(target)
+            if moved_id not in order:
+                operations.append(
+                    self._list_order_operation(target, [*order, moved_id])
+                )
+        return operations
+
+    def _source_order_update(
+        self,
+        source: CKRecord | None,
+        moved_names: Sequence[str],
+    ) -> CKModifyOperation | None:
+        """Remove moved reminders from a manually sorted source list order."""
+        if source is None or source.fields.get_value("SortingStyle") != "manual":
+            return None
+        moved_ids = {_as_raw_id(name, "Reminder") for name in moved_names}
+        order = self._mapper.reminder_ids_for_list_record(source)
+        kept = [raw_id for raw_id in order if raw_id not in moved_ids]
+        return self._list_order_operation(source, kept) if kept != order else None
 
     @staticmethod
     def _text_document_for_update(
@@ -803,8 +1353,18 @@ class RemindersWriteAPI:
             ),
         }
 
-    def update(self, reminder: Reminder) -> None:
-        """Update an existing reminder, refusing unreadable text documents."""
+    def update(
+        self,
+        reminder: Reminder,
+        date_alarms: Sequence[AlarmWithTrigger] = (),
+    ) -> None:
+        """Update an existing reminder, refusing unreadable text documents.
+
+        ``date_alarms`` are the reminder's date alarms. Every update writes a
+        new due-date revision, which a date alarm must follow: they are moved
+        to the new timed due date in the same atomic request, or deleted when
+        the reminder no longer has one.
+        """
         if reminder.undecodable_text_fields:
             # A changed text document is written as an edit on top of the
             # server copy, which cannot be done safely for an unreadable value.
@@ -851,31 +1411,133 @@ class RemindersWriteAPI:
             **self._update_base_fields(
                 reminder, completion_date_ms, now_ms, fields_mod, time_zone
             ),
-            "ResolutionTokenMap": {
-                "type": "STRING",
-                "value": _merge_resolution_token_map(
-                    current_fields.get_value("ResolutionTokenMap")
-                    if current_fields is not None
-                    else None,
-                    fields_mod,
-                ),
-            },
         }
-
-        self._submit_single_record_update(
-            operation_name="Update reminder",
-            record_name=reminder_record_name,
-            record_type="Reminder",
-            record_change_tag=reminder.record_change_tag,
-            fields=fields,
-            model_obj=reminder,
+        alarm_time = (
+            _date_alarm_time(reminder.due_date, False, time_zone)
+            if date_alarms and reminder.due_date is not None and not reminder.all_day
+            else None
         )
+        kept_alarm_ids: list[str] | None = None
+        if date_alarms and alarm_time is None:
+            dropped = {_as_raw_id(pair.alarm.id, "Alarm") for pair in date_alarms}
+            kept_alarm_ids = [
+                raw_id
+                for raw_id in (_as_raw_id(x, "Alarm") for x in reminder.alarm_ids)
+                if raw_id not in dropped
+            ]
+            fields["AlarmIDs"] = {"type": "STRING_LIST", "value": kept_alarm_ids}
+            fields_mod.append("alarmIDs")
+        token_map = _merge_resolution_token_map(
+            current_fields.get_value("ResolutionTokenMap")
+            if current_fields is not None
+            else None,
+            fields_mod,
+        )
+        fields["ResolutionTokenMap"] = {"type": "STRING", "value": token_map}
+
+        if date_alarms:
+            self._update_with_date_alarms(
+                reminder,
+                fields,
+                date_alarms,
+                alarm_time=alarm_time,
+                nonce=_due_date_nonce(token_map),
+            )
+            if kept_alarm_ids is not None:
+                reminder.alarm_ids = kept_alarm_ids
+        else:
+            self._submit_single_record_update(
+                operation_name="Update reminder",
+                record_name=reminder_record_name,
+                record_type="Reminder",
+                record_change_tag=reminder.record_change_tag,
+                fields=fields,
+                model_obj=reminder,
+            )
         if filled_zone is not None:
             reminder.time_zone = filled_zone
         reminder.completed_date = completion_date
         reminder.modified = datetime.fromtimestamp(now_ms / 1000.0, tz=timezone.utc)
         reminder.server_title = reminder.title
         reminder.server_desc = reminder.desc or ""
+
+    def _update_with_date_alarms(
+        self,
+        reminder: Reminder,
+        fields: dict[str, Any],
+        date_alarms: Sequence[AlarmWithTrigger],
+        *,
+        alarm_time: datetime | None,
+        nonce: float,
+    ) -> None:
+        """Write a reminder update together with its moved or deleted alarms."""
+        reminder_record_name = self._reminder_record_name(reminder.id)
+        operations = [
+            CKModifyOperation(
+                operationType="update",
+                record=self._write_record(
+                    record_name=reminder_record_name,
+                    record_type="Reminder",
+                    record_change_tag=reminder.record_change_tag,
+                    fields=fields,
+                ),
+            )
+        ]
+        linked: list[tuple[Alarm | DateTrigger, str, dict[str, Any]]] = []
+        for pair in date_alarms:
+            trigger = cast(DateTrigger, pair.trigger)
+            if alarm_time is None:
+                deleted = {"Deleted": {"value": 1, "type": "INT64"}}
+                linked.append((trigger, "AlarmTrigger", deleted))
+                linked.append((pair.alarm, "Alarm", deleted))
+                continue
+            linked.append((
+                pair.alarm,
+                "Alarm",
+                {"DueDateResolutionTokenAsNonce": {"value": nonce, "type": "DOUBLE"}},
+            ))
+            linked.append((
+                trigger,
+                "AlarmTrigger",
+                {"DateComponentsData": _date_alarm_components(alarm_time)},
+            ))
+        for record, record_type, record_fields in linked:
+            operations.append(
+                CKModifyOperation(
+                    operationType="update",
+                    record=self._write_record(
+                        record_name=_as_record_name(record.id, record_type),
+                        record_type=record_type,
+                        record_change_tag=record.record_change_tag,
+                        fields=record_fields,
+                    ),
+                )
+            )
+        modify_response = self._get_raw().modify(
+            operations=operations,
+            zone_id=self._zone_id,
+            atomic=True,
+        )
+        _assert_modify_success(modify_response, "Update reminder")
+        _refresh_record_change_tag(modify_response, reminder, reminder_record_name)
+        for record, record_type, _ in linked:
+            record.record_change_tag = _response_record_change_tag(
+                modify_response, _as_record_name(record.id, record_type)
+            )
+        if alarm_time is not None:
+            for pair in date_alarms:
+                trigger = cast(DateTrigger, pair.trigger)
+                trigger.date_components = DateComponents(
+                    era=1,
+                    year=alarm_time.year,
+                    month=alarm_time.month,
+                    day=alarm_time.day,
+                    hour=alarm_time.hour,
+                    minute=alarm_time.minute,
+                    second=alarm_time.second,
+                    leap_month=False,
+                    time_zone=cast(ZoneInfo, alarm_time.tzinfo).key,
+                )
 
     def delete(self, reminder: Reminder) -> None:
         """Delete a reminder using soft-update (Deleted: 1)."""
@@ -1128,7 +1790,9 @@ class RemindersWriteAPI:
             _as_raw_id(x, "Alarm") for x in (reminder.alarm_ids or [])
         ]
         existing_alarm_ids.append(alarm_uuid)
-        token_map = _generate_resolution_token_map(["alarmIDs", "lastModifiedDate"])
+        token_map = self._merged_token_map(
+            reminder_record_name, ["alarmIDs", "lastModifiedDate"]
+        )
         reminder_op = CKModifyOperation(
             operationType="update",
             record=self._write_record(
@@ -1245,6 +1909,153 @@ class RemindersWriteAPI:
         trigger.scope = self._route["scope"]
         trigger.zone_name = self._route["zone_name"]
         trigger.zone_owner = self._route["zone_owner"]
+        return alarm, trigger
+
+    def _date_alarm_operations(
+        self,
+        *,
+        reminder_record_name: str,
+        alarm_uuid: str,
+        trigger_uuid: str,
+        alarm_time: datetime,
+        nonce: float,
+    ) -> list[CKModifyOperation]:
+        """Build the Alarm and Date AlarmTrigger records of a date alarm."""
+        alarm_record_name = f"Alarm/{alarm_uuid}"
+        return [
+            CKModifyOperation(
+                operationType="create",
+                record=self._write_record(
+                    record_name=alarm_record_name,
+                    record_type="Alarm",
+                    fields={
+                        "AlarmUID": {"value": alarm_uuid, "type": "STRING"},
+                        "Deleted": {"value": 0, "type": "INT64"},
+                        "Imported": {"value": 0, "type": "INT64"},
+                        "Reminder": {
+                            "type": "REFERENCE",
+                            "value": {
+                                "recordName": reminder_record_name,
+                                "action": "VALIDATE",
+                            },
+                        },
+                        "TriggerID": {"value": trigger_uuid, "type": "STRING"},
+                        "DueDateResolutionTokenAsNonce": {
+                            "value": nonce,
+                            "type": "DOUBLE",
+                        },
+                    },
+                    parent_record_name=reminder_record_name,
+                ),
+            ),
+            CKModifyOperation(
+                operationType="create",
+                record=self._write_record(
+                    record_name=f"AlarmTrigger/{trigger_uuid}",
+                    record_type="AlarmTrigger",
+                    fields={
+                        "Alarm": {
+                            "type": "REFERENCE",
+                            "value": {
+                                "recordName": alarm_record_name,
+                                "action": "VALIDATE",
+                            },
+                        },
+                        "DateComponentsData": _date_alarm_components(alarm_time),
+                        "Deleted": {"value": 0, "type": "INT64"},
+                        "Imported": {"value": 0, "type": "INT64"},
+                        "Type": {"value": "Date", "type": "STRING"},
+                    },
+                    parent_record_name=alarm_record_name,
+                ),
+            ),
+        ]
+
+    def add_date_alarm(self, reminder: Reminder) -> tuple[Alarm, DateTrigger]:
+        """Attach a date alarm at the reminder's current due date."""
+        alarm_time = reminder_date_alarm_time(reminder)
+        alarm_uuid = str(uuid.uuid4()).upper()
+        trigger_uuid = str(uuid.uuid4()).upper()
+        alarm_record_name = f"Alarm/{alarm_uuid}"
+        trigger_record_name = f"AlarmTrigger/{trigger_uuid}"
+        reminder_record_name = self._reminder_record_name(reminder.id)
+        current_fields = self._lookup_current_fields(reminder_record_name)
+        current_tokens = (
+            current_fields.get_value("ResolutionTokenMap")
+            if current_fields is not None
+            else None
+        )
+
+        alarm_ids = [_as_raw_id(x, "Alarm") for x in (reminder.alarm_ids or [])]
+        alarm_ids.append(alarm_uuid)
+        reminder_op = CKModifyOperation(
+            operationType="update",
+            record=self._write_record(
+                record_name=reminder_record_name,
+                record_type="Reminder",
+                record_change_tag=reminder.record_change_tag,
+                fields={
+                    "AlarmIDs": {"type": "STRING_LIST", "value": alarm_ids},
+                    "ResolutionTokenMap": {
+                        "type": "STRING",
+                        "value": _merge_resolution_token_map(
+                            current_tokens, ["alarmIDs", "lastModifiedDate"]
+                        ),
+                    },
+                    "LastModifiedDate": {
+                        "type": "TIMESTAMP",
+                        "value": int(time.time() * 1000),
+                    },
+                },
+            ),
+        )
+        modify_response = self._get_raw().modify(
+            operations=[
+                reminder_op,
+                *self._date_alarm_operations(
+                    reminder_record_name=reminder_record_name,
+                    alarm_uuid=alarm_uuid,
+                    trigger_uuid=trigger_uuid,
+                    alarm_time=alarm_time,
+                    nonce=_due_date_nonce(current_tokens),
+                ),
+            ],
+            zone_id=self._zone_id,
+            atomic=True,
+        )
+        _assert_modify_success(modify_response, "Add date alarm")
+
+        reminder.alarm_ids = alarm_ids
+        _refresh_record_change_tag(modify_response, reminder, reminder_record_name)
+        alarm = Alarm(
+            **self._route,
+            id=alarm_record_name,
+            alarm_uid=alarm_uuid,
+            reminder_id=reminder_record_name,
+            trigger_id=trigger_uuid,
+            record_change_tag=_response_record_change_tag(
+                modify_response, alarm_record_name
+            ),
+        )
+        trigger = DateTrigger(
+            **self._route,
+            id=trigger_record_name,
+            alarm_id=alarm_record_name,
+            date_components=DateComponents(
+                era=1,
+                year=alarm_time.year,
+                month=alarm_time.month,
+                day=alarm_time.day,
+                hour=alarm_time.hour,
+                minute=alarm_time.minute,
+                second=alarm_time.second,
+                leap_month=False,
+                time_zone=cast(ZoneInfo, alarm_time.tzinfo).key,
+            ),
+            record_change_tag=_response_record_change_tag(
+                modify_response, trigger_record_name
+            ),
+        )
         return alarm, trigger
 
     def create_hashtag(self, reminder: Reminder, name: str) -> Hashtag:
@@ -1526,22 +2337,7 @@ class RemindersWriteAPI:
                     "type": "INT64",
                     "value": int(validated_rule.first_day_of_week),
                 },
-                "DaysOfTheWeek": encode_days_of_week_field(
-                    validated_rule.days_of_the_week
-                ),
-                "DaysOfTheMonth": encode_int_selector_field(
-                    validated_rule.days_of_the_month
-                ),
-                "MonthsOfTheYear": encode_int_selector_field(
-                    validated_rule.months_of_the_year
-                ),
-                "WeeksOfTheYear": encode_int_selector_field(
-                    validated_rule.weeks_of_the_year
-                ),
-                "DaysOfTheYear": encode_int_selector_field(
-                    validated_rule.days_of_the_year
-                ),
-                "SetPositions": encode_int_selector_field(validated_rule.set_positions),
+                **self._recurrence_selector_fields(validated_rule),
                 "Imported": {"type": "INT64", "value": 0},
                 "Deleted": {"type": "INT64", "value": 0},
             },
@@ -1613,6 +2409,21 @@ class RemindersWriteAPI:
         if frequency is not None:
             # An explicit frequency repairs an unrecognised mapped value.
             recurrence_rule.frequency_invalid = False
+
+    @staticmethod
+    def _recurrence_selector_fields(rule: RecurrenceRule) -> dict[str, Any]:
+        """Encode the non-empty selectors of a new rule.
+
+        Unset selectors are omitted, the way Reminders itself creates rules.
+        """
+        fields: dict[str, Any] = {}
+        if rule.days_of_the_week:
+            fields["DaysOfTheWeek"] = encode_days_of_week_field(rule.days_of_the_week)
+        for attr, field_name in _INT_SELECTOR_FIELDS.items():
+            values = getattr(rule, attr)
+            if values:
+                fields[field_name] = encode_int_selector_field(values)
+        return fields
 
     def _recurrence_update_fields(
         self, recurrence_rule: RecurrenceRule, provided: dict[str, Any]

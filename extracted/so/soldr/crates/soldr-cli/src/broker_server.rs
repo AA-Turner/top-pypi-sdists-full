@@ -16,8 +16,7 @@ use running_process::broker::protocol::{
 };
 use running_process::broker::server::{
     AdminSnapshot, BackendRegistry, BrokerInstanceKey, CombinedServiceDefinitionLoader,
-    FdPressureGuard, HelloResponder, HelloRouter, PeerCredentialPolicy, ServeHandoffContext,
-    SpawnCoordinator,
+    FdPressureGuard, HelloRouter, PeerCredentialPolicy, ServeHandoffContext, SpawnCoordinator,
 };
 use std::io;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -26,8 +25,6 @@ use std::time::{Duration, Instant};
 
 use crate::broker_deadlines::BrokerDeadlines;
 use crate::broker_debug::broker_debug_enabled;
-
-pub(crate) const BROKER_INSTANCE_ID_ENV: &str = "SOLDR_INTERNAL_BROKER_INSTANCE_ID";
 
 pub(crate) fn broker_image_instance_id() -> io::Result<String> {
     let executable = std::env::current_exe()?;
@@ -171,6 +168,20 @@ impl BrokerState {
         peer: running_process::broker::server::PeerIdentity,
     ) -> HelloReply {
         if let Ok(hello) = Hello::decode(frame.payload.as_slice()) {
+            // soldr#5665: never hand a client a backend whose daemon is
+            // currently draining graceful shutdown; retryable refusal lets
+            // `handle_connection` wait cleanly with progress frames until the
+            // stopping daemon exits and is pruned.
+            if self.route_owners.lock().is_quarantined(&hello.service_name) {
+                return refused(
+                    ErrorCode::ErrorRateLimited,
+                    format!(
+                        "backend for route {} is draining graceful shutdown; retrying after exit",
+                        hello.service_name
+                    ),
+                    100,
+                );
+            }
             prune_dead_or_zombie_route(&self.registry, &hello.service_name);
         }
         let router = HelloRouter::with_lifecycle_monitor(&self.loader, &self.registry)
@@ -247,6 +258,11 @@ impl BrokerState {
     fn private_control_endpoint_for_service(&self, service_name: &str) -> Option<String> {
         let debug = broker_debug_enabled();
         let started = Instant::now();
+        // soldr#5665: do not dial or re-adopt a backend quarantined for
+        // graceful shutdown; its accept loops are already aborted.
+        if self.route_owners.lock().is_quarantined(service_name) {
+            return None;
+        }
         prune_dead_or_zombie_route(&self.registry, service_name);
         {
             let mut registry = self
@@ -294,6 +310,9 @@ impl BrokerState {
                 "soldr broker: control route {service_name} re-adopted endpoint={endpoint} elapsed={:?}",
                 started.elapsed()
             );
+        }
+        if self.route_owners.lock().is_quarantined(service_name) {
+            return None;
         }
         self.registry
             .lock()
@@ -389,6 +408,11 @@ fn serve_on_runtime_thread(
     let listener = bind_listener(endpoint)?;
     drop(runtime_context);
     bringup.phase(phase::BIND_LISTENER);
+    // soldr#5251: this broker now owns the endpoint; what an older one refused
+    // no longer applies.
+    crate::daemon::service_definition::forget_refused_daemon_env_keys(
+        &running_process::broker::server::service_definition_dir(),
+    );
     println!(
         "soldr broker: stable endpoint bound at {} (admin+hello+session)",
         endpoint.bind_endpoint
@@ -777,32 +801,23 @@ async fn handle_daemon_control_tunnel(
         } else {
             None
         };
-    let (reply, backend) = if request.machine_id != local.machine_id
-        || request.boot_id != local.boot_id
-    {
-        (
-            DaemonControlTunnelReply {
-                accepted: false,
-                error_detail: "shared Soldr home points at a broker from another machine or boot; use a machine-local home".into(),
-                not_running: false,
-            },
-            None,
-        )
+    let decision = if request.machine_id != local.machine_id || request.boot_id != local.boot_id {
+        ControlTunnelDecision::Rejected(DaemonControlTunnelReply::reject(
+            "shared Soldr home points at a broker from another machine or boot; use a machine-local home",
+            false,
+        ))
     } else if let Some(endpoint) = existing_endpoint {
         dial_control_tunnel_backend(&state, &request.service_name, &endpoint).await
     } else {
-        (
-            DaemonControlTunnelReply {
-                accepted: false,
-                error_detail: format!(
-                    "daemon route {} is not running in the broker registry",
-                    request.service_name
-                ),
-                not_running: true,
-            },
-            None,
-        )
+        ControlTunnelDecision::Rejected(DaemonControlTunnelReply::reject(
+            format!(
+                "daemon route {} is not running in the broker registry",
+                request.service_name
+            ),
+            true,
+        ))
     };
+    let (reply, backend) = decision.into_parts();
     write_frame_async(
         &mut stream,
         &Frame {
@@ -818,9 +833,10 @@ async fn handle_daemon_control_tunnel(
         },
     )
     .await?;
-    let Some(mut backend) = backend else {
+    let Some(backend) = backend else {
         return Ok(());
     };
+    let mut backend = backend.into_inner();
     tokio::io::copy_bidirectional(&mut stream, &mut backend).await?;
     Ok(())
 }

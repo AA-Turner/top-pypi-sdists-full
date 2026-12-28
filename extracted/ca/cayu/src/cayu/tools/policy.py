@@ -84,6 +84,10 @@ class ToolPolicyRequest(BaseModel):
     workspace_id: str | None = None
     #: Whether the application named the workspace (see ``Workspace.workspace_id_explicit``).
     workspace_id_explicit: StrictBool = False
+    #: The name of the ``ToolPlace`` when another tool runs this one there; ``None`` for a
+    #: model's own call. ``environment_name`` stays the session's, and ``workspace_id`` is
+    #: the place's. No remembered answer of a person covers a request with a place.
+    place: str | None = Field(default=None, exclude_if=lambda value: value is None)
     metadata: dict[str, Any] = Field(default_factory=dict)
 
     @field_validator("tool_name", "tool_call_id")
@@ -91,7 +95,7 @@ class ToolPolicyRequest(BaseModel):
     def validate_nonblank_fields(cls, value: str, info) -> str:
         return require_durable_clean_nonblank(value, info.field_name)
 
-    @field_validator("environment_name", "workspace_id", "tool_round_id")
+    @field_validator("environment_name", "workspace_id", "tool_round_id", "place")
     @classmethod
     def validate_optional_names(
         cls,
@@ -217,8 +221,11 @@ class RequiredArguments:
         }
 
     async def check(self, request: ToolPolicyRequest) -> ToolPolicyResult | None:
-        for path in self._rules.get(request.tool_name, ()):
-            value = _get_argument_path(request.arguments, path)
+        return self._check(request.tool_name, request.arguments)
+
+    def _check(self, tool_name: str, arguments: dict[str, Any]) -> ToolPolicyResult | None:
+        for path in self._rules.get(tool_name, ()):
+            value = _get_argument_path(arguments, path)
             if value is _MISSING or _is_empty_parameter_value(value):
                 return ToolPolicyResult(
                     decision=ToolPolicyDecision.DENY,
@@ -805,27 +812,33 @@ class ParameterConstrainedToolPolicy(ToolPolicy):
         return result
 
     async def authorize(self, request: ToolPolicyRequest) -> ToolPolicyResult:
-        rules = self.rules.get(request.tool_name)
-        if rules is None:
-            return ToolPolicyResult(decision=ToolPolicyDecision.ALLOW)
+        return self._decide(
+            request.tool_name, request.arguments, self.rules.get(request.tool_name, ())
+        )
+
+    def _decide(
+        self, tool_name: str, arguments: dict[str, Any], rules: Iterable[ParameterRule]
+    ) -> ToolPolicyResult:
+        """What ``rules`` make of the arguments, with this policy's decision for a violation."""
+
         authority_result: ToolPolicyResult | None = None
         for index, rule in enumerate(rules):
-            violation = rule.check(request.arguments)
+            violation = rule.check(arguments)
             if violation is not None:
                 metadata = {
                     POLICY_NAME_METADATA_KEY: "parameter_constrained",
-                    "tool_name": request.tool_name,
+                    "tool_name": tool_name,
                     "parameter": rule.parameter,
                     "rule": type(rule).__name__,
                     "rule_index": index,
                 }
                 metadata.update(
                     copy_durable_json_value(
-                        rule.violation_metadata(request.arguments),
+                        rule.violation_metadata(arguments),
                         "violation_metadata",
                     )
                 )
-                invalid = rule.is_validity_violation(request.arguments)
+                invalid = rule.is_validity_violation(arguments)
                 if (
                     not invalid
                     and self.decision == ToolPolicyDecision.REQUIRE_APPROVAL
@@ -862,6 +875,9 @@ class TaintAwareToolPolicy(ToolPolicy):
     Cayu's runtime supplies durable prior labels through
     ``request.metadata["cayu:taint_labels"]`` and adds same-round labels while
     planning a batch of tool calls.
+
+    Every call of a source tool adds its labels, a failed one too, since an error can carry
+    outside text. A call whose result says ``no_outside_content`` adds none.
     """
 
     def __init__(

@@ -1469,6 +1469,17 @@ class ReceiptIngest:
     # ────────────────────────────────────────────────────────────────────
     # Public API
     # ────────────────────────────────────────────────────────────────────
+    @property
+    def privacy_withheld(self) -> bool:
+        return getattr(self._ledger, "privacy_withheld", False) is True
+
+    async def private_receipt(self, source: str, digest: str = "") -> bool:
+        if self.privacy_withheld:
+            return True
+        if getattr(self._ledger, "privacy_filtered", False) is True:
+            return await self._ledger.private_receipt(source, digest)
+        return False
+
     async def ingest(
         self, path: Path, *, source_logical_path: str = "",
         _split_depth: int = 0, _split_flags: tuple[str, ...] = (),
@@ -1480,6 +1491,9 @@ class ReceiptIngest:
         crop is never re-detected and carries its ``split_from_multi_receipt``
         lineage flag. Callers never pass them.
         """
+        if (await self.private_receipt(str(path))
+                or (source_logical_path and await self.private_receipt(source_logical_path))):
+            return IngestResult(error="strictly_private")
         try:
             if not path.exists() or not path.is_file():
                 return IngestResult(error=f"file_not_found: {path}")
@@ -1490,6 +1504,8 @@ class ReceiptIngest:
 
             # 1. Hash for idempotent dedup
             content_hash = self._hash_file(path)
+            if await self.private_receipt(str(path), content_hash):
+                return IngestResult(error="strictly_private")
 
             # 2. Check ledger for existing transaction with this hash
             if self._ledger is not None:

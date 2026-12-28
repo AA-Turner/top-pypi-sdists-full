@@ -1,6 +1,6 @@
-Metadata-Version: 2.4
+Metadata-Version: 2.5
 Name: posebusters
-Version: 0.6.5
+Version: 0.7.1
 Summary: PoseBusters: Plausibility checks for generated molecule poses.
 Keywords: posebusters,docking,tests,metric
 Author-email: Martin Buttenschoen <martin.buttenschoen@stats.ox.ac.uk>
@@ -11,11 +11,11 @@ Classifier: Topic :: Scientific/Engineering :: Bio-Informatics
 Classifier: Intended Audience :: Science/Research
 Classifier: License :: OSI Approved :: BSD License
 Classifier: Programming Language :: Python :: 3 :: Only
-Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
 Classifier: Operating System :: OS Independent
 License-File: LICENSE
 Requires-Dist: rdkit >= 2024.9
@@ -25,6 +25,7 @@ Requires-Dist: pyyaml
 Project-URL: Documentation, https://posebusters.readthedocs.io/en/latest/
 Project-URL: Source, https://github.com/maabuu/posebusters/
 Project-URL: Tracker, https://github.com/maabuu/posebusters/issues/
+Import-Name: posebusters
 
 ![posebusters_banner](https://github.com/maabuu/posebusters/blob/b5f4c2caed1499c2b73f5297a08e60ec7d263c61/docs/source/_static/logo_banner.png?raw=true "PoseBusters")
 

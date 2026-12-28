@@ -75,6 +75,7 @@ from .orchestrator import (
 )
 from .output_files import OutputFile
 from .tables import binary_dependency_status, binary_dependency_table
+from .services.base import process_ready_record
 
 
 class ProgressConsole(Console):
@@ -868,7 +869,7 @@ class LiveBusUI:
     """Present hook progress and results without changing the hook protocol.
 
     Historical trap: background hooks gained a first-stdout readiness boundary
-    (plugins 1ff2e065 / downloader 8701183e). The older stdout-first completion
+    (abx-plugins 1ff2e065 / abx-dl 8701183e). The older stdout-first completion
     fallback then mistook "started" for the final result and hid later stderr
     diagnostics. Readiness is a scheduling signal, not a display-priority rule.
     Keep channel provenance until choosing the summary; neither merging streams
@@ -1287,6 +1288,8 @@ class LiveBusUI:
         # the process record retains the complete text, including earlier lines.
         lines = event.line.split("\n") if isinstance(event, ProcessStderrEvent) else [event.line]
         line = next((value.strip() for value in reversed(lines) if value.strip() and not value.lstrip().startswith("{")), "")
+        if not line and isinstance(event, ProcessStdoutEvent) and (ready := process_ready_record(event.line)):
+            line = str(ready.get("output_str") or "").strip()
         if not line:
             return
         existing = self.live_results.get(row_key)
@@ -1568,7 +1571,7 @@ def dl(
 
     disabled = [plugin.strip() for plugin in disable_list.split(",") if plugin.strip()] if disable_list else []
     selected_catalog = catalog.select(selected, disabled_names=disabled)
-    user_config = {**get_explicit_user_env(), **config_overrides, "ABX_RUNTIME": "abx-dl"}
+    user_config = {**get_explicit_user_env(catalog), **config_overrides, "ABX_RUNTIME": "abx-dl"}
     for plugin in catalog.values():
         if plugin.name not in selected_catalog and plugin.enabled_key in plugin.config.properties:
             user_config[plugin.enabled_key] = False
@@ -1828,7 +1831,7 @@ def _run_plugin_install(
     selected_plugin_config = {plugin.enabled_key: True for plugin in selected.values() if plugin.enabled_key in plugin.config.properties}
     if dry_run:
         selected_plugin_config["DRY_RUN"] = True
-    user_config = {**get_explicit_user_env(), **selected_plugin_config, "ABX_RUNTIME": os.environ.get("ABX_RUNTIME", "abx-dl")}
+    user_config = {**get_explicit_user_env(selected), **selected_plugin_config, "ABX_RUNTIME": os.environ.get("ABX_RUNTIME", "abx-dl")}
     install_timeout = compute_install_phase_timeout(get_install_plugins(selected), user_config)
     bus = create_bus(total_timeout=install_timeout)
     live = None

@@ -42,20 +42,14 @@ use super::held::{Hypotheses, Keyed};
 use super::literals::{FiniteMeet, a_meet_read_by_its_constants, misses_a_fresh_object};
 use super::records::{
     empty_without_the_maps_unread, keyed_map_meet_verdict, keyed_map_minus_keyed_maps,
-    maps_meeting_in_nothing_beside_a_member,
+    maps_apart_at_a_name, maps_meeting_in_nothing_beside_a_member, the_required_names_verdict,
 };
 use super::{
     Budget, Cx, DECISION_BUDGET, DISTRIBUTING, LEAF_READING, LeafRelations, NARROWING,
-    NoLeafRelations, Question, READINGS_HELD, a_bound_is_met, a_meet_holding_a_union, asked_again,
-    asked_distributed, asks_again, bounds_met, descending, has_complementary_pair,
+    NODES_A_STEP, NoLeafRelations, Question, READINGS_HELD, a_bound_is_met, a_meet_holding_a_union,
+    asked_again, asked_distributed, asks_again, bounds_met, descending, has_complementary_pair,
     has_disjoint_pair, pushed_complement_is_placed, respelling, spend, spend_at_once,
 };
-
-/// The nodes of a refinement the sets read for a value that one step of the query
-/// pays for. A two-node refinement, a bound over a kind, is one step; a wide one is
-/// read for what it holds. At [`LEAF_READING`] apiece the asking lost 44 answers in
-/// 1,119 gained to its own small refinements, and at this figure 3 in 1,127.
-pub(super) const NODES_A_STEP: usize = 8;
 
 impl Schema {
     /// Whether this schema is provably empty — denotes no value. Complete on the
@@ -128,11 +122,12 @@ impl Schema {
     /// `R ∧ ¬(¬(A ∪ B) ∪ C)` is read as `R ∧ (A ∪ B) ∧ ¬C`
     /// ([`Schema::complements_pushed_to_ask`]).
     ///
-    /// A meet holding the complements of two sets of one container is asked by its leaves
-    /// first: `R ∧ ¬I ∧ ¬J` is empty where `R ⊆ I ∪ J` [FCB08, §4.1], which no reading of a
-    /// complement at a time asks ([`Schema::below_the_set_it_complements`]) and the asking by
-    /// leaves does. The union is a term no member wrote, so it is asked here, once a question
-    /// and under steps of its own, and in no goal below.
+    /// A meet less a set of a container it holds, or less two sets of one container, is asked
+    /// by its leaves first: `R ∧ ¬I ∧ ¬J` is empty where `R ⊆ I ∪ J` [FCB08, §4.1], which the
+    /// reading of a complement at a time asks of the rules alone
+    /// ([`Schema::below_the_set_it_complements`]) and the asking by leaves of every goal under
+    /// it. The union is a term no member wrote, so it is asked here, once a question and under
+    /// steps of its own, and in no goal below.
     ///
     /// Out of line and cold, as the relation's own further asking is, so `is_empty` holds one
     /// test for it.
@@ -171,7 +166,7 @@ impl Schema {
             self.complements_pushed_to_ask()
         };
         let read = pushed.as_ref().unwrap_or(self);
-        if read.leaves_out_two_of_one_container(oracle, defs) {
+        if read.is_below_what_it_leaves_out(oracle, defs) {
             let verdict = asked(&|budget| {
                 let mut cx = Cx::asked_further(oracle, defs, budget);
                 cx.reads_leaves = true;
@@ -321,17 +316,26 @@ impl Schema {
     /// spelled.
     pub(super) fn emptiness_as_spelled(&self, cx: &mut Cx<'_>) -> Verdict {
         match self.emptiness_under(cx) {
-            Verdict::Unknown if self.the_sets_find_a_value(cx) => Verdict::Inhabited,
-            Verdict::Unknown
-                if (matches!(self, Schema::Intersection(_))
-                    && self.below_the_set_it_complements(cx).holds())
-                    || (matches!(self, Schema::Complement(_))
-                        && self.complement_of_the_universe(cx).holds())
-                    || (matches!(self, Schema::Union(_)) && self.read_as_a_relation_empty(cx)) =>
-            {
-                Verdict::Empty
-            }
+            Verdict::Unknown => self.emptiness_past_the_rules(cx),
             verdict => verdict,
+        }
+    }
+
+    /// The readings of a set its rules and its one lowering left open, asked of it with the
+    /// products it leaves out joined ([`Self::with_its_complements_joined`]). Out of line, so
+    /// a question the rules answer pays one test for them: written in their caller, they cost
+    /// `--decision` 1.2% more instructions.
+    #[inline(never)]
+    fn emptiness_past_the_rules(&self, cx: &mut Cx<'_>) -> Verdict {
+        let joined = self.with_its_complements_joined(cx);
+        let read = joined.as_ref().unwrap_or(self);
+        if read.the_sets_find_a_value(cx) {
+            return Verdict::Inhabited;
+        }
+        if *read == Schema::Nothing || read.read_as_a_relation_empty(cx) {
+            Verdict::Empty
+        } else {
+            Verdict::Unknown
         }
     }
 
@@ -380,6 +384,31 @@ impl Schema {
                 .any(|member| matches!(member, Schema::Union(_)));
         (complements >= COMPLEMENTS_READ_DEARLY || read_again)
             && cx.below_by_the_sets(self, &Schema::Nothing) == Relation::Fails
+    }
+
+    /// This meet with the products it complements joined where they agree in every part but
+    /// one ([`products_joined`](super::products_joined)), or `None` where no two do. The
+    /// complement of a union is the meet of its members' complements [FCB08, Lem. 6.2], so
+    /// `¬(s₁ × t) ∩ ¬(s₂ × t)` is `¬((s₁ ∪ s₂) × t)`, one complement to ask of the other
+    /// members where each set was. A complement of what runs a callback stays as it is,
+    /// being no set's.
+    #[inline(never)]
+    pub(super) fn with_its_complements_joined(&self, cx: &Cx<'_>) -> Option<Schema> {
+        let Schema::Intersection(members) = self else {
+            return None;
+        };
+        let (mut left_out, mut beside) = (Vec::new(), Vec::new());
+        for member in members.iter() {
+            match member {
+                Schema::Complement(inner) if cx.denotes_a_set(inner) => {
+                    left_out.push((**inner).clone());
+                }
+                member => beside.push(member.clone()),
+            }
+        }
+        let joined = super::products_joined(&left_out, cx.defs)?;
+        beside.extend(joined.into_iter().map(Schema::complement));
+        Some(Schema::meet_within(beside, cx.defs))
     }
 
     /// A meet holding complements, read as the relations it is, at the root of
@@ -446,7 +475,8 @@ impl Schema {
     /// about any schema but a meet pays the one test.
     #[inline(never)]
     pub(super) fn below_the_set_it_complements(&self, cx: &Cx<'_>) -> Relation {
-        let Schema::Intersection(members) = self else {
+        let joined = self.with_its_complements_joined(cx);
+        let Schema::Intersection(members) = joined.as_ref().unwrap_or(self) else {
             return Relation::Unknown;
         };
         let (mut taken, mut at_the_least) = (Vec::new(), Vec::new());
@@ -465,6 +495,12 @@ impl Schema {
             taken.len() + at_the_least.len(),
             super::respelling(),
         ));
+        if taken.len() >= COMPLEMENTS_READ_DEARLY {
+            let answer = below_the_sets_left_out(members, &taken, cx);
+            if answer != Relation::Unknown {
+                return answer;
+            }
+        }
         for (at, inner) in taken {
             let answer = Self::below_one_complement(members, at, inner, cx, &allowance);
             if answer != Relation::Unknown {
@@ -666,15 +702,18 @@ impl Schema {
     /// of the whole is refused where one component is past the build's bounds: a
     /// string of at most 584 code points is a table past the state bound, so
     /// `tuple[Annotated[str, MaxLen(584)], E]` for a meet `E` only the sets empty
-    /// is read empty here and nowhere else. A component the rules place is not
-    /// lowered, and a product with no component the rules leave open is not read.
+    /// is read empty here, and past here by a further asking alone
+    /// ([`a_part_is_empty_alone`](Self::a_part_is_empty_alone)). A component the
+    /// rules place is not lowered, and a product with no component the rules leave
+    /// open is not read.
     /// `is_empty` asks it, and so does the relation of a product subject, last of
     /// what follows the reading of the whole pair
     /// ([`decided_past_the_whole_pair`](Self::decided_past_the_whole_pair)), so the
     /// two answer one set alike.
     ///
     /// A meet is read here for the part its keyed maps are, empty where they meet in
-    /// nothing ([`maps_meeting_in_nothing_beside_a_member`]).
+    /// nothing ([`maps_meeting_in_nothing_beside_a_member`]) or one requires a name
+    /// another leaves out ([`maps_apart_at_a_name`]).
     pub(super) fn a_part_read_empty(&self, cx: &mut Cx<'_>) -> bool {
         if !matches!(
             self,
@@ -695,7 +734,10 @@ impl Schema {
             Schema::AttrRecord { fields } => {
                 fields.iter().any(|field| field.schema.empty_under(cx))
             }
-            Schema::Intersection(members) => maps_meeting_in_nothing_beside_a_member(members, cx),
+            Schema::Intersection(members) => {
+                maps_meeting_in_nothing_beside_a_member(members, cx)
+                    || maps_apart_at_a_name(members, cx)
+            }
             _ => false,
         })
     }
@@ -1289,6 +1331,7 @@ fn intersection_verdict(meet: &Schema, members: &[Schema], cx: &mut Cx<'_>) -> (
                 }
             })
             .or_else(|| meet.a_value_the_leaves_read(cx))
+            .or_else(|| the_required_names_verdict(members, cx))
             .or_else(|| the_meet_respelled_s_verdict(meet, cx)),
         settled => settled,
     };
@@ -1428,11 +1471,11 @@ fn the_empty_container_in_every_member(members: &[Schema]) -> Verdict {
 /// `A ∩ (B ∪ C)` is `(A ∩ B) ∪ (A ∩ C)` [FCB08, Def. 4.1], which is `A ∩ C`
 /// where `A ∩ B` is empty, so the narrowed meet is the same set and its verdict
 /// is the meet's, either way. A branch is dropped where a complement says so
-/// ([`shares_nothing_beside`]), which is what the guard a translation from
-/// JSON Schema writes needs: `~K | X` met with `K` is `X` met with `K`,
-/// with no clause distributed, where three guards distributed are eight
-/// clauses and past [`MAX_DISTRIBUTED_TERMS`]. A union is narrowed only by the
-/// members beside it, never by itself: a branch meets its own union in itself.
+/// ([`shares_nothing_beside`]), which is what a guard needs: `~K | X` met with
+/// `K` is `X` met with `K`, with no clause distributed, where three guards
+/// distributed are eight clauses and past [`MAX_DISTRIBUTED_TERMS`]. A union is
+/// narrowed only by the members beside it, never by itself: a branch meets its
+/// own union in itself.
 ///
 /// A query asks one narrowed meet many times over where the rules decline it,
 /// since every goal that reaches it reads it again, so its verdict is read
@@ -1756,25 +1799,23 @@ impl Pushed {
     }
 }
 
-/// The members with each complement pushed in where it reads as no wider a
-/// set of members, which is what the drops after it read ([`Pushed`]). The
-/// complement of a union is the meet of its branches' complements
-/// [FCB08, Lem. 6.2]. The complement of a meet all of whose conjuncts but one
-/// are members is that one conjunct's complement: within a universe `u`,
-/// `u ∧ ¬(s ∧ u)` is `u ∧ ¬s` [FCB08, Def. 4.1], which is what a translation's
-/// `not` writes, `~X & J` with `J` the JSON values, so `not not X` beside `J`
-/// reads as `X`. A complement of a meet with more conjuncts outside is left as
-/// written: pushed into the union of their complements, it widens the normal
-/// form every later reading distributes. `None` where nothing is pushed in, or
-/// where the set complemented is no set, a predicate obeying neither law.
+/// The members with each complement pushed in where it reads as no wider a set of members, which is
+/// what the drops after it read ([`Pushed`]). The complement of a union is the meet of its
+/// branches' complements [FCB08, Lem. 6.2]. The complement of a meet all of whose conjuncts but one
+/// are members is that one conjunct's complement: within a universe `u`, `u ∧ ¬(s ∧ u)` is `u ∧ ¬s`
+/// [FCB08, Def. 4.1], which is what `not` means in JSON Schema, `~X & J` with `J` the JSON values,
+/// so `not not X` beside `J` reads as `X`. A complement of a meet with more conjuncts outside is
+/// left as written: pushed into the union of their complements, it widens the normal form every
+/// later reading distributes. `None` where nothing is pushed in, or where the set complemented is
+/// no set, a predicate obeying neither law.
 ///
 /// The narrowed meet holds a member pushed in or as written, never both: a meet
 /// holding a complement beside what it reads as keeps the complement in every
 /// clause the reading's union is distributed into, the complement is read so
 /// again, and the clause is met again on its own path with no constructor
 /// crossed, which emptiness answers by hypothesis -- `¬(t ∩ i ∩ J) ∩ J`, the
-/// translation's `if i then t` complemented, would be read empty while it holds
-/// `-20`.
+/// complement of JSON Schema's `if i then t`, would be read empty while it
+/// holds `-20`.
 fn complements_pushed_in(members: &[Schema], cx: &Cx<'_>) -> Option<Pushed> {
     fn push(member: &Schema, members: &[Schema], pushed: &mut Pushed, cx: &Cx<'_>) -> bool {
         if let Schema::Complement(inner) = member
@@ -1862,6 +1903,34 @@ fn shares_nothing_beside(branch: &Schema, members: &[Schema], at: usize, cx: &Cx
                 || defined_holding(inner, branch, cx.defs));
         complements && a_set(member)
     })
+}
+
+/// The members of a meet but the complements `taken`, by their places, asked below the
+/// union of the sets those leave out, by the rules and then by the sets:
+/// `R ∩ ¬I₁ ∩ … ∩ ¬Iₙ` is empty exactly where `R ⊆ I₁ ∪ … ∪ Iₙ` [FCB08, §4.1]. One relation,
+/// where [`below_one_complement`](Schema::below_one_complement) is one a complement, each
+/// of a rest holding the others.
+fn below_the_sets_left_out(
+    members: &[Schema],
+    taken: &[(usize, &Schema)],
+    cx: &Cx<'_>,
+) -> Relation {
+    let allowance = Budget::new(complements_allowance(
+        cx.budget.left(),
+        1,
+        super::respelling(),
+    ));
+    let beside = members
+        .iter()
+        .enumerate()
+        .filter(|(at, _)| taken.iter().all(|(place, _)| place != at))
+        .map(|(_, member)| member.clone());
+    let left_out = taken.iter().map(|(_, inner)| (*inner).clone());
+    let beside = Schema::meet_within(beside, cx.defs);
+    let left_out = Schema::union_within(left_out, cx.defs);
+    beside
+        .is_subtype_rec(&left_out, &mut cx.within_this_query(&allowance))
+        .or_else(|| cx.below_by_the_sets(&beside, &left_out))
 }
 
 /// Whether `schema` is a reference whose definition is a union holding `held`,
@@ -1993,7 +2062,7 @@ fn has_a_pattern_and_its_complement(members: &[Schema], cx: &mut Cx<'_>) -> bool
 /// it is read by its clauses lazily, a clause's unions distributed in its own
 /// turn [BBC+26, §6], a branch that is a meet holding a union spliced into its
 /// clause, as the relation's further asking reads a meet subject: the meet of two
-/// translations of an `anyOf` of records, each branch `(R | ~dict) & dict`, is
+/// unions of guarded records, each branch `(R | ~dict) & dict`, is
 /// read empty clause by clause.
 ///
 /// Asked only where the rules decline, so a meet they decide keeps its answer.
@@ -2517,12 +2586,11 @@ fn repeats_a_member(base: &Schema) -> bool {
     matches!(base, Schema::Seq { .. })
 }
 
-/// What a meet of refinements of one base is as one refinement of it,
-/// `⟦b⟧ ∩ ⟦c1⟧ ∩ ⟦c2⟧` [JV20, §3.2], whose bounds a reading of a refinement reads
-/// together: `Annotated[int, Ge(5)]` met with `Annotated[int, Le(5)]` holds 5. A member
-/// that is the base narrows the others by nothing, as the `str` a translation from JSON
-/// Schema writes beside a `pattern` and a `maxLength` does. `None` where a member refines
-/// another base or is of another shape, and of a meet with no refinement.
+/// What a meet of refinements of one base is as one refinement of it, `⟦b⟧ ∩ ⟦c1⟧ ∩ ⟦c2⟧`
+/// [JV20, §3.2], whose bounds a reading of a refinement reads together: `Annotated[int, Ge(5)]`
+/// met with `Annotated[int, Le(5)]` holds 5. A member that is the base narrows the others by
+/// nothing, as `str` beside a pattern and a length does. `None` where a member refines another
+/// base or is of another shape, and of a meet with no refinement.
 ///
 /// A reading rather than a fold: a meet keeps its members, which a rule reads one
 /// at a time, as `A <= (A & ~B) | (A & B)` reads the `A` in each branch.

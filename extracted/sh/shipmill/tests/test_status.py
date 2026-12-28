@@ -11,7 +11,6 @@ from typing import Any
 
 import pytest
 
-from shipmill.app import INSTEAD_OF, SSH_REMOTES
 from shipmill.bundle import skills_dir
 from shipmill.commands import status as commands_status
 from shipmill.commands.state_watch import Asked as WatchAsked
@@ -22,12 +21,13 @@ from shipmill.domain.gate.watch_facts import WatchRefused
 from shipmill.domain.gate.watch_row import GateRead, GateReadFailed, made
 from shipmill.errors import ReleaseError
 from shipmill.reconcile.state_read import StateRead, watch_words
+from shipmill.store.session_helpers import INSTEAD_OF, SSH_REMOTES
 
 from . import watch_out
-from .old_tick import watch_state
 from .test_s169_status import Ran, Reads, shipmill
 from .test_s169_status import checkout as released
 from .test_s169_status import host as new_host
+from .tick_parts import watch_state
 
 NOW = dt.datetime(2026, 10, 27, 12, 0, tzinfo=dt.UTC)
 CHANGES = Changes("x", known={"default_branch": "main", "held": False, "prs": [], "incidents": [], "runs": []})

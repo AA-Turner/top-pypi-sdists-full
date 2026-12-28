@@ -220,6 +220,7 @@ fn tool_catalog_revision_overflow_rejects_without_committing_candidate() {
         description: "Workspace tools".to_string(),
         metadata: None,
         icon_url: None,
+        skills: Vec::new(),
         tools: vec![ProvidedToolDefinition {
             name: "lookup".to_string(),
             description: "Lookup".to_string(),
@@ -1252,8 +1253,10 @@ fn process_notification(id: &str) -> HarnessCommand {
     };
     HarnessCommand::Notification {
         notification: Notification {
+            unknown: Default::default(),
             id: id.to_string(),
             source: NotificationSource::BackgroundProcess {
+                unknown: Default::default(),
                 process_id: "process".to_string(),
                 status: ProcessTerminalStatus::Completed,
                 exit_code: None,
@@ -1340,11 +1343,13 @@ fn pending_model_input_matches_commit_order_and_drains_on_commit_and_finish() {
         pending,
         vec![
             Message::User {
+                unknown: Default::default(),
                 content: vec![ContentBlock::text("alone")],
                 context: true,
             },
             Message::user_text("only the README"),
             Message::User {
+                unknown: Default::default(),
                 content: vec![ContentBlock::text("after the steer")],
                 context: true,
             },
@@ -1371,8 +1376,8 @@ fn pending_model_input_matches_commit_order_and_drains_on_commit_and_finish() {
     assert!(matches!(
         &messages[3],
         Message::User { content, .. } if content.iter().any(|block| matches!(
-            block,
-            ContentBlock::Text(text) if text.text.contains("process")
+            block.block(),
+            rmcp::model::ContentBlock::Text(text) if text.text.contains("process")
         ))
     ));
     assert_eq!(messages[4], pending[2]);
@@ -1386,6 +1391,7 @@ fn pending_model_input_matches_commit_order_and_drains_on_commit_and_finish() {
     assert_eq!(
         session.pending_model_input(),
         vec![Message::User {
+            unknown: Default::default(),
             content: vec![ContentBlock::text("late context")],
             context: true,
         }]
@@ -1485,6 +1491,7 @@ fn pending_model_input_tracks_context_buffered_during_pre_agent_hook_and_drains_
         "{accepted:?}"
     );
     let expected_context = Message::User {
+        unknown: Default::default(),
         content: vec![ContentBlock::text("hook context")],
         context: true,
     };
@@ -1511,4 +1518,151 @@ fn pending_model_input_tracks_context_buffered_during_pre_agent_hook_and_drains_
         &messages[messages.len() - 2..],
         &[expected_context, Message::user_text("tidy the docs")]
     );
+}
+
+/// A checkpoint of `session` whose turn object holds a field a newer build wrote.
+fn with_a_newer_field_on_its_turn(session: &HarnessSession) -> Checkpoint {
+    let mut saved = serde_json::to_value(session.checkpoint().unwrap()).unwrap();
+    saved["turn"]["saved_by_newer_build"] = json!(1);
+    Checkpoint::load(&saved.to_string()).expect("a newer field on an idle turn loads")
+}
+
+fn turn_field_saved_by_newer_build(session: &HarnessSession) -> serde_json::Value {
+    serde_json::to_value(session.checkpoint().unwrap()).unwrap()["turn"]["saved_by_newer_build"]
+        .clone()
+}
+
+/// *Prepare*: An idle Session restored from a checkpoint whose turn holds a field a newer build
+/// wrote.
+/// *Do*: Give it context, which leaves it idle.
+/// *Assert*: The next checkpoint still holds the field (ADR 0044).
+#[test]
+fn an_idle_session_given_context_keeps_the_fields_a_newer_build_wrote_on_its_turn() {
+    // Prepare
+    let config = crate::core::testing::config();
+    let saved = with_a_newer_field_on_its_turn(&HarnessSession::create(config.clone()).unwrap());
+    let mut restored = HarnessSession::restore(config, saved, 0).unwrap();
+
+    // Do
+    let result = restored.apply(input(1, context_message("background")));
+
+    // Assert
+    assert!(matches!(result, HarnessApplyResult::Accepted { .. }));
+    assert_eq!(turn_field_saved_by_newer_build(&restored), json!(1));
+}
+
+/// *Prepare*: An idle Session with context, restored from a checkpoint whose turn holds a field
+/// a newer build wrote.
+/// *Do*: Rewind its conversation to the start.
+/// *Assert*: The next checkpoint still holds the field (ADR 0044).
+#[test]
+fn an_idle_session_rewound_keeps_the_fields_a_newer_build_wrote_on_its_turn() {
+    // Prepare
+    let config = crate::core::testing::config();
+    let mut session = HarnessSession::create(config.clone()).unwrap();
+    session.apply(input(1, context_message("background")));
+    let mut restored =
+        HarnessSession::restore(config, with_a_newer_field_on_its_turn(&session), 1).unwrap();
+
+    // Do
+    restored
+        .rewind_conversation(
+            serde_json::from_value(json!({"user_messages": 0, "context_messages": 0})).unwrap(),
+        )
+        .expect("an idle conversation rewinds");
+
+    // Assert
+    assert_eq!(turn_field_saved_by_newer_build(&restored), json!(1));
+}
+
+/// *Prepare*: An idle Session on a 32,000-token model whose provider counted its requests at
+/// eight times their estimate, so no compaction request fits, restored from a checkpoint whose
+/// turn holds a field a newer build wrote.
+/// *Do*: Ask for a compaction, which cannot start and leaves the Session idle.
+/// *Assert*: The next checkpoint still holds the field (ADR 0044).
+#[test]
+fn an_idle_session_whose_compaction_cannot_start_keeps_the_fields_a_newer_build_wrote_on_its_turn()
+{
+    // Prepare
+    let config = small_model_config();
+    let mut session = HarnessSession::create(config.clone()).unwrap();
+    session.state.estimate_correction = crate::core::testing::correction(8.0);
+    let saved = with_a_newer_field_on_its_turn(&session);
+    let mut restored = HarnessSession::restore(config, saved, 0).unwrap();
+
+    // Do
+    let result = restored.apply(input(
+        1,
+        HarnessCommand::Compact {
+            extra_instructions: String::new(),
+        },
+    ));
+
+    // Assert
+    assert!(
+        matches!(result, HarnessApplyResult::Accepted { .. }),
+        "{result:?}"
+    );
+    assert!(matches!(restored.state.turn, TurnState::Idle { .. }));
+    assert_eq!(turn_field_saved_by_newer_build(&restored), json!(1));
+}
+
+/// *Prepare*: A Session whose turn, asked for a typed answer, waits on its pre-agent hook,
+/// restored from a checkpoint whose turn, queued-turn and output-type objects each hold a field a
+/// newer build wrote.
+/// *Do*: The hook lets the turn go on.
+/// *Assert*: The next checkpoint still holds each field: the turn past its hook is the same turn,
+/// with the same queued-turn and output-type objects (ADR 0044).
+#[test]
+fn a_turn_past_its_pre_agent_hook_keeps_the_fields_a_newer_build_wrote_on_it() {
+    use crate::core::hooks::{HookPoint, HookResult, PreAgentTurnOutput, hook_action_id};
+
+    // Prepare
+    let mut config = crate::core::testing::config();
+    crate::core::testing::add_always_hook(&mut config, HookPoint::PreAgentTurn);
+    let mut session = HarnessSession::create(config.clone()).unwrap();
+    session.apply(input(
+        1,
+        HarnessCommand::UserMessage {
+            turn_id: "turn-1".to_string(),
+            content: vec![ContentBlock::text("tidy the docs")],
+            mode: UserMessageMode::Queue,
+            output_type: Some(crate::core::wire::user_message::OutputType {
+                name: "Summary".to_string(),
+                schema: json!({"type": "object"}),
+            }),
+        },
+    ));
+    let mut saved = serde_json::to_value(session.checkpoint().unwrap()).unwrap();
+    for object in ["/turn", "/turn/queued", "/turn/output_type"] {
+        saved.pointer_mut(object).unwrap()["saved_by_newer_build"] = json!(1);
+    }
+    let saved = Checkpoint::load(&saved.to_string()).expect("the newer fields load");
+    let mut restored = HarnessSession::restore(config, saved, 1).unwrap();
+
+    // Do
+    let result = restored.apply(input(
+        2,
+        HarnessCommand::HookCompleted {
+            action_id: hook_action_id("turn-1", HookPoint::PreAgentTurn),
+            result: HookResult::PreAgentTurn(PreAgentTurnOutput::Continue {
+                user_content: vec![ContentBlock::text("tidy the docs")],
+            }),
+        },
+    ));
+
+    // Assert
+    assert!(
+        matches!(result, HarnessApplyResult::Accepted { .. }),
+        "{result:?}"
+    );
+    assert!(matches!(restored.state.turn, TurnState::Active(_)));
+    let next = serde_json::to_value(restored.checkpoint().unwrap()).unwrap();
+    for object in ["/turn", "/turn/queued", "/turn/output_type"] {
+        assert_eq!(
+            next.pointer(object).unwrap()["saved_by_newer_build"],
+            json!(1),
+            "{object}"
+        );
+    }
 }

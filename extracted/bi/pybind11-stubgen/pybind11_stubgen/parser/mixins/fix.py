@@ -328,6 +328,14 @@ class FixBuiltinTypes(IParser):
 
             return QualifiedName(result[1:])
 
+        if result in {
+            ("types", "GenericAlias"),
+            ("typing", "Union"),
+            ("typing", "_UnionGenericAlias"),
+            ("types", "UnionType"),
+        }:
+            return QualifiedName(("typing", "TypeAlias"))
+
         return result
 
     def report_error(self, error: ParserError):
@@ -356,6 +364,9 @@ class FixMissingNoneHashFieldAnnotation(IParser):
             result.attribute.annotation = self.parse_annotation_str(
                 "typing.ClassVar[None]"
             )
+            result.attribute.value = None
+            # Marking a class unhashable overrides object.__hash__.
+            result.type_ignore = "assignment"
         return result
 
 
@@ -425,6 +436,11 @@ class FixTypingTypeNames(IParser):
             "Buffer",
         )
     )
+    # Filtered out of module stubs by `FilterPybind11ViewClasses`, so references
+    # stripped from the current module must still map to `typing.*`.
+    __pybind11_view_names: set[Identifier] = {
+        Identifier(name) for name in ("ItemsView", "KeysView", "ValuesView")
+    }
 
     def parse_annotation_str(
         self, annotation_str: str
@@ -448,6 +464,8 @@ class FixTypingTypeNames(IParser):
             return result
 
         word = result.name[0]
+        if result.from_current_module and word not in self.__pybind11_view_names:
+            return result
         if word in self.__typing_names:
             package = "typing"
             if word in self.__typing_extensions_names:
@@ -526,7 +544,10 @@ class FixCurrentModulePrefixInTypeNames(IParser):
         if not isinstance(annotation, ResolvedType):
             return annotation
 
-        annotation.name = self._strip_current_module(annotation.name)
+        stripped_name = self._strip_current_module(annotation.name)
+        if stripped_name != annotation.name:
+            annotation.name = stripped_name
+            annotation.from_current_module = True
         if annotation.parameters is not None:
             annotation.parameters = [
                 self._strip_current_module_prefix(parameter)
@@ -582,6 +603,7 @@ class FixNumpyArrayDimAnnotation(IParser):
                 *map(
                     lambda name: f"numpy.{name}",
                     (
+                        "bool_",
                         "uint8",
                         "int8",
                         "uint16",
@@ -695,10 +717,62 @@ class FixNumpyArrayDimAnnotation(IParser):
         super().report_error(error)
 
 
-class FixNumpyArrayDimTypeVar(IParser):
-    __array_names: set[QualifiedName] = {QualifiedName.from_str("numpy.ndarray")}
+class _FixNumpyArray(IParser):
+    """Normalize pybind11 3 arrays only for options that replace their annotations."""
+
+    _ndarray = QualifiedName.from_str("numpy.ndarray")
+    _remove_parameters = False
     numpy_primitive_types = FixNumpyArrayDimAnnotation.numpy_primitive_types
 
+    def parse_generic_type(
+        self, name: QualifiedName, parameters: list[str]
+    ) -> ResolvedType:
+        # Read the shape before recursively rewriting the inner NDArray.
+        if name == ("typing", "Annotated") and len(parameters) >= 2:
+            array = self._parse_annotated_array(*parameters)
+            if array is not None:
+                return array
+
+        return super().parse_generic_type(name, parameters)
+
+    def _parse_annotated_array(self, base: str, *metadata: str) -> ResolvedType | None:
+        if not base.lstrip().startswith("numpy.typing."):
+            return None
+        # Inputs: Annotated[ArrayLike, T, ...]; outputs: Annotated[NDArray[T], ...].
+        array = self.parse_type_str(base)
+        match array:
+            case ResolvedType(name=("numpy", "typing", "ArrayLike"), parameters=None):
+                array_name = array.name
+                scalar = self.parse_annotation_str(metadata[0])
+                metadata = metadata[1:]
+            case ResolvedType(name=("numpy", "typing", "NDArray"), parameters=[scalar]):
+                array_name = self._ndarray
+            case _:
+                return None
+
+        if (
+            not isinstance(scalar, ResolvedType)
+            or scalar.name not in self.numpy_primitive_types
+        ):
+            return None
+        if metadata:
+            shape, *flags = (item.strip() for item in metadata)
+            if not re.fullmatch(r'"\[(?:[mn]|\d+)(?:, *(?:[mn]|\d+))*\]"', shape):
+                return None
+            if any(flag not in FixNumpyArrayFlags.quoted_flags for flag in flags):
+                return None
+            if not self._remove_parameters:
+                scalar.parameters = [
+                    self.parse_annotation_str(dim) for dim in shape[2:-2].split(",")
+                ]
+
+        if self._remove_parameters:
+            return ResolvedType(array_name)
+        # Reuse the pybind11 2 TypeVar formatter: ndarray[scalar[m, 4]].
+        return ResolvedType(self._ndarray, [scalar])
+
+
+class FixNumpyArrayDimTypeVar(_FixNumpyArray):
     __DIM_VARS: set[str] = set()
     __local_types: set[str] = set()
 
@@ -755,7 +829,10 @@ class FixNumpyArrayDimTypeVar(IParser):
             result.name = QualifiedName.from_str(result.name[0].upper())
             self.__DIM_VARS.add(result.name[0])
 
-        if result.name not in self.__array_names:
+        if result.name == ("numpy", "typing", "NDArray"):
+            if not result.parameters or len(result.parameters) != 1:
+                return result
+        elif result.name != self._ndarray:
             return result
 
         # ndarray is generic and should have 2 type arguments
@@ -777,6 +854,7 @@ class FixNumpyArrayDimTypeVar(IParser):
         ):
             return result
 
+        result.name = self._ndarray
         name = scalar_with_dims.name
         # Pybind annotates a bool Python type, which cannot be used with
         # numpy.dtype because it does not inherit from numpy.generic.
@@ -842,14 +920,18 @@ class FixNumpyArrayDimTypeVar(IParser):
         super().report_error(error)
 
 
-class FixNumpyArrayRemoveParameters(IParser):
-    __ndarray_name = QualifiedName.from_str("numpy.ndarray")
+class FixNumpyArrayRemoveParameters(_FixNumpyArray):
+    _remove_parameters = True
 
     def parse_annotation_str(
         self, annotation_str: str
     ) -> ResolvedType | InvalidExpression | Value:
         result = super().parse_annotation_str(annotation_str)
-        if isinstance(result, ResolvedType) and result.name == self.__ndarray_name:
+        if isinstance(result, ResolvedType) and result.name in (
+            self._ndarray,
+            ("numpy", "typing", "NDArray"),
+        ):
+            result.name = self._ndarray
             result.parameters = None
         return result
 
@@ -879,7 +961,15 @@ class FixNumpyDtype(IParser):
     ) -> ResolvedType | InvalidExpression | Value:
         result = super().parse_annotation_str(annotation_str)
 
-        if not isinstance(result, ResolvedType) or result.parameters:
+        if not isinstance(result, ResolvedType):
+            return result
+
+        # pybind11 3 spells this numpy.bool, which is missing in NumPy 1.24–1.26.
+        # Resolve the portable name before FixMissingImports looks it up.
+        if result.name == ("numpy", "bool"):
+            result.name = QualifiedName.from_str("numpy.bool_")
+
+        if result.parameters:
             return result
 
         # numpy.dtype is generic and should have a type argument
@@ -897,6 +987,7 @@ class FixNumpyArrayFlags(IParser):
         QualifiedName.from_str("flags.c_contiguous"),
         QualifiedName.from_str("flags.f_contiguous"),
     }
+    quoted_flags = {f'"{flag}"' for flag in __flags}
 
     def parse_annotation_str(
         self, annotation_str: str

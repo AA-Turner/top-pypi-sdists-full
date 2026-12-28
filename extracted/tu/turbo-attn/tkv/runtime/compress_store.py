@@ -16,6 +16,7 @@ from tkv.runtime.codec_tables import (
 )
 from tkv.runtime.memory_plan import device_cast_into, host_master, persistent_cast
 from tkv.runtime.rotation import (
+    _captured,
     _invariant_rotation,
     _oscar_matmul,
     _rotation_accum_dtype,
@@ -156,7 +157,7 @@ class CompressStoreState:
         mats = self._oscar_mats(side, accum, pre)
         if accum != x.dtype:
             return _oscar_matmul(x.float(), mats).to(x.dtype)
-        if not torch.cuda.is_current_stream_capturing():
+        if not _captured(x):
             return _oscar_matmul(x, mats)
         return oscar_matmul_captured(self._oscar_bufs, side, x, mats)
 

@@ -16,6 +16,7 @@ never imports it; only a live scenario run does.
 from __future__ import annotations
 
 import logging
+import math
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -67,6 +68,11 @@ if TYPE_CHECKING:
     from .route.model import EgoStopSpec, RouteMatch
 
 logger = logging.getLogger(__name__)
+
+#: CARLA's float's relative precision (single precision, 2^-23): a width
+#: read from a box agrees with the same width written to it
+#: (``_check_ego_width``).
+_SINGLE_PRECISION = 2.0**-23
 
 __all__ = [
     "DeclarativeScenario",
@@ -584,7 +590,11 @@ class DeclarativeScenario(BaseScenario):
 
         manager = MapManager.get_instance()
         lanelet_map, routing_graph = manager.lanelet_map, manager.routing_graph
-        spec = parse_route_search(search.to_sweep_dict())
+        # With the anchors the document reads on its route, as the
+        # expansion's sweep.route has them: the matches skipped agree.
+        spec = parse_route_search(self._document.route_search_dict() or {})
+        if spec.ego_width_m is not None:
+            self._check_ego_width(spec.ego_width_m)
         match = RouteMatch.from_config(self._config.route or {})
         # How many cases the expansion found on this map: what a gate's case
         # coverage is counted against (docs/gate.md).  A whole number, 0 or
@@ -674,7 +684,14 @@ class DeclarativeScenario(BaseScenario):
             )
             if goal is not None and self.goal_pose is None:
                 self.goal_pose = Lanelet2Pose(lanelet_id=goal[0], s=goal[1])
-        set_scenario_route(match, lanelet_map, routing_graph, frame=placed_on)
+        set_scenario_route(
+            match,
+            lanelet_map,
+            routing_graph,
+            frame=placed_on,
+            kerb_pass=spec.kerb_pass,
+            ego_length_m=spec.ego_length_m,
+        )
         self._route_match = match
         logger.info(
             "DeclarativeScenario '%s': route match %d through lanelets %s "
@@ -687,6 +704,55 @@ class DeclarativeScenario(BaseScenario):
         )
         self._plan_ego_stops(spec.ego_stops, match, placed_at)
         self._send_ego_along(match, placed_at)
+
+    def _check_ego_width(self, declared: float) -> None:
+        """Say how a route search's ``ego_width_m`` compares with the vehicle
+        the ego is driven as on this server (``ego.vehicle_type``, its box read
+        as :func:`~.entity.fit.blueprint_sizes` reads it).
+
+        The width is the one the route has to hold -- a specified ego's,
+        which the vehicle a server has nearest it need not match (#4306).
+        An expansion and a run read it from the same document, so both count
+        the same list of matches whatever the vehicle (``match_index``);
+        nothing is refused.  A vehicle wider than *declared* is warned of: it
+        may drive out of a lane the search kept for the narrower width.
+        """
+        from .entity.fit import blueprint_sizes  # noqa: PLC0415
+
+        blueprint = str(self.ego_config.vehicle_type)
+        sizes = blueprint_sizes(self.world, [blueprint])
+        if blueprint not in sizes:
+            logger.warning(
+                "DeclarativeScenario '%s': route.ego_width_m is %g m; this "
+                "server has no %s (ego.vehicle_type) to compare it with",
+                self._document.id,
+                declared,
+                blueprint,
+            )
+            return
+        width = sizes[blueprint][1]
+        if width > declared and not math.isclose(
+            width, declared, rel_tol=_SINGLE_PRECISION
+        ):
+            logger.warning(
+                "DeclarativeScenario '%s': the ego (%s, ego.vehicle_type) is "
+                "%g m wide, %g m wider than the route's ego_width_m (%g m): it "
+                "may leave a lane the route search kept",
+                self._document.id,
+                blueprint,
+                width,
+                width - declared,
+                declared,
+            )
+            return
+        logger.info(
+            "DeclarativeScenario '%s': route.ego_width_m %g m, the ego (%s) "
+            "%g m wide",
+            self._document.id,
+            declared,
+            blueprint,
+            width,
+        )
 
     def _restore_configured_route(self) -> None:
         """Start laying the route from the ego's spawn, goal and waypoints as
@@ -1259,11 +1325,14 @@ class DeclarativeScenario(BaseScenario):
                 entity.spawn.s.value,
             )
         if len(deferred) > 0:
-            from .entity.fit import blueprint_sizes  # noqa: PLC0415
+            from .entity.fit import blueprint_centres, blueprint_sizes  # noqa: PLC0415
 
-            sizes = blueprint_sizes(world, [blueprint for _, blueprint in deferred])
+            ids = [blueprint for _, blueprint in deferred]
+            sizes = blueprint_sizes(world, ids)
+            centres = blueprint_centres(world, ids)
             for declared, blueprint in deferred:
                 declared.deferred_size = sizes.get(blueprint)
+                declared.deferred_centre = centres.get(blueprint)
 
     def _place_prop(
         self, entity: Entity, world: "carla.World"
@@ -1379,25 +1448,49 @@ def entity_color(entity: Entity) -> Optional[str]:
     return color_attribute(entity.color)
 
 
+#: The blueprint a motorcycle or a bicycle of ``vehicle_type: auto`` with no
+#: size is spawned as -- whichever of its kind the server has, which its
+#: entity picks when it spawns -- by kind; a size chooses among its kind's
+#: blueprints (``base_type``) instead.
+_ANY_TWO_WHEELER = {"motorcycle": ANY_MOTORCYCLE, "bicycle": ANY_BICYCLE}
+
+
 def _vehicle_type(entity: Entity, world: "carla.World") -> str:
     """*entity*'s blueprint: the one it names, or with ``vehicle_type: auto``
     the vehicle of *world* nearest its size (the kind's default where there
-    is none)."""
+    is none).  A motorcycle or a bicycle is chosen so among its kind's
+    blueprints (their ``base_type``), and with no size is whichever of its
+    kind the server has."""
     from .authoring.models import AUTO_MODEL, DEFAULT_MODELS  # noqa: PLC0415
 
     if entity.blueprint != AUTO_MODEL:
         return entity.blueprint
-    if entity.concrete_kind == "motorcycle":
-        # MotorcycleEntity picks the server's motorcycle when it spawns.
-        return ANY_MOTORCYCLE
-    if entity.concrete_kind == "bicycle":
-        # BicycleEntity picks the server's bicycle when it spawns.
-        return ANY_BICYCLE
-    from .entity.fit import fitted_vehicle  # noqa: PLC0415
+    kind = entity.concrete_kind
+    two_wheeler = _ANY_TWO_WHEELER.get(kind)
+    if two_wheeler is not None and entity.size is None:
+        # Its entity picks the server's motorcycle or bicycle when it spawns.
+        return two_wheeler
+    base_type = None if two_wheeler is None else kind
+    from .entity.fit import bounded_vehicle, fitted_vehicle  # noqa: PLC0415
 
+    if entity.size is not None and entity.size.bounds.ranged:
+        bounds = entity.size.bounds
+        picked = bounded_vehicle(world, *bounds, base_type=base_type)
+        if picked is None:
+            raise ValueError(
+                f"no blueprint fits {entity.id} on this server: no "
+                f"{base_type or 'vehicle'}'s box lies in {_bounds_text(bounds)}"
+            )
+        logger.info(
+            "%s: %s, the vehicle nearest the middle of %s",
+            entity.id,
+            picked,
+            _bounds_text(bounds),
+        )
+        return picked
     if entity.size is not None:
         length, width = entity.size.metres
-        chosen = fitted_vehicle(world, length, width)
+        chosen = fitted_vehicle(world, length, width, base_type=base_type)
         if chosen is not None:
             logger.info(
                 "%s: %s, the vehicle nearest %.2f x %.2f m",
@@ -1407,6 +1500,13 @@ def _vehicle_type(entity: Entity, world: "carla.World") -> str:
                 width,
             )
             return chosen
+    if two_wheeler is not None:
+        logger.warning(
+            "%s: this server has no %s to fit its size; spawned as whichever " "it has",
+            entity.id,
+            kind,
+        )
+        return two_wheeler
     fallback = DEFAULT_MODELS[entity.concrete_kind]
     logger.warning(
         "%s: no vehicle of this server fits its size; spawned as %s",
@@ -1414,6 +1514,22 @@ def _vehicle_type(entity: Entity, world: "carla.World") -> str:
         fallback,
     )
     return fallback
+
+
+def _bounds_text(bounds: Any) -> str:
+    """*bounds* (:class:`~.authoring.models.SizeBounds`) as said in a log:
+    ``length 6.00-12.00 m, width <= 2.50 m``."""
+    parts = []
+    for name, (target, low, high) in zip(("length", "width", "height"), bounds):
+        if low is not None and high is not None:
+            parts.append(f"{name} {low:.2f}-{high:.2f} m")
+        elif low is not None:
+            parts.append(f"{name} >= {low:.2f} m")
+        elif high is not None:
+            parts.append(f"{name} <= {high:.2f} m")
+        elif target is not None:
+            parts.append(f"{name} ~{target:.2f} m")
+    return ", ".join(parts)
 
 
 def _spawn_pose(entity: Entity) -> Lanelet2Pose:

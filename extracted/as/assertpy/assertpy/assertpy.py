@@ -78,6 +78,7 @@ from ._engine._operations import (
 )
 from ._engine._path import _ROOT, _Path
 from ._engine._require import argument, refuse, verdict
+from ._soft import _soft_ctx, _soft_err, _soft_group
 from .async_assertions import AsyncAssertionBuilder, SyncAssertionBuilder, _normalize_ignoring
 from .base import BaseMixin
 from .bytes_mixin import BytesMixin
@@ -112,7 +113,7 @@ from .snapshot import SnapshotMixin
 from .string import StringMixin
 from .warning import WarningMixin
 
-__version__ = "2.36.1"
+__version__ = "2.37.0"
 
 # the tracked value type of the generic AssertionBuilder fallback (_U appears only in narrowing stubs)
 _T = TypeVar("_T")
@@ -317,12 +318,6 @@ def _collecting() -> _SoftBlock | None:
         return None
     block = _soft_err.get(None)
     return block if block is not None and block.active else None
-
-
-_soft_ctx: contextvars.ContextVar[int] = contextvars.ContextVar("assertpy_soft_ctx", default=0)
-# nothing about a soft failure is flattened until the aggregate message is rendered
-_soft_err: contextvars.ContextVar[_SoftBlock | None] = contextvars.ContextVar("assertpy_soft_err", default=None)
-_soft_group: contextvars.ContextVar[str | None] = contextvars.ContextVar("assertpy_soft_group", default=None)
 
 
 class _Group:
@@ -2210,7 +2205,6 @@ class AssertionBuilder(
         def single(self) -> Any:  # overload impl stub, never executed
             ...
 
-        # a `TypeIs` predicate narrows the chain; PyCharm does not solve TypeVars through it yet (PY-89124)
         @overload
         def satisfies(self, matcher: Callable[[Any], TypeIs[_U]]) -> AssertionBuilder[_U]: ...
         @overload
@@ -2482,8 +2476,8 @@ class AssertionBuilder(
         signals "not ready yet" by raising something else (a connection refused while a service boots,
         a record not yet visible) can be retried too by listing those types in ``ignoring``.
 
-        Polling itself is always strict - retrying *requires* hard failures - but the final timeout
-        failure honors the builder's mode: inside
+        Each attempt runs in strict mode, including assertions made by the probe itself.
+        Only the final timeout failure honors the builder's mode. Inside
         [`soft_assertions()`][assertpy.assertpy.soft_assertions] it is collected instead of raised,
         and under [`assert_warn()`][assertpy.assertpy.assert_warn] it is logged.
 

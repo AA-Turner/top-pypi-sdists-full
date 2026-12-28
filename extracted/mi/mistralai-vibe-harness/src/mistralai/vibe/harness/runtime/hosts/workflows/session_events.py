@@ -136,6 +136,7 @@ class WorkflowTaskLifecycleEmitter(Protocol):
 
 class _OpenHistoryTask(RuntimeModel):
     entry: harness_session.HistoryEntry
+    task_id: str
     projection: WorkflowTaskProjection | None
     task_started: bool
 
@@ -764,7 +765,7 @@ class WorkflowSessionEventPublisher(SessionEventPublisher):
         )
 
     async def _publish_events(self, batch: SessionEventBatch) -> None:
-        for event_index, event in enumerate(batch.events):
+        for event_index, event in self._publication_order(batch):
             batcher = self._batcher
             if batcher is None or isinstance(
                 event,
@@ -787,15 +788,32 @@ class WorkflowSessionEventPublisher(SessionEventPublisher):
         event: harness_session.SessionEvent,
     ) -> None:
         if isinstance(event, harness_session.HistoryEntryAddedEvent):
-            await self._publish_added_entry(event.entry)
+            await self._publish_added_entry(
+                event.entry, task_id=self.history_task_id(batch, event.entry)
+            )
         elif isinstance(event, harness_session.HistoryEntryPatchedEvent):
             await self._publish_entry_patch(event)
         elif isinstance(event, harness_session.ToolCallArgumentsAppendedEvent):
             await self._publish_tool_call_arguments(event)
         elif isinstance(event, harness_session.HistoryEntryCompletedEvent):
-            await self._publish_completed_entry(event.entry)
+            await self._publish_completed_entry(
+                event.entry, task_id=self.history_task_id(batch, event.entry)
+            )
         else:
             await self._publish_one_shot_event(batch, event_index, event)
+
+    def _publication_order(
+        self, batch: SessionEventBatch
+    ) -> list[tuple[int, harness_session.SessionEvent]]:
+        """The batch's events, each with its index in the batch, in the order they go out."""
+
+        return list(enumerate(batch.events))
+
+    def history_task_id(self, batch: SessionEventBatch, entry: harness_session.HistoryEntry) -> str:
+        """The id of the task that carries `entry` from its start to its end: the entry's id."""
+
+        del batch
+        return entry.id
 
     def project_history_entry(
         self,
@@ -890,6 +908,7 @@ class WorkflowSessionEventPublisher(SessionEventPublisher):
                 raise RuntimeError(f"Harness cannot adopt unprojectable entry {task.entry.id!r}")
             self._open_history_tasks[task.entry.id] = _OpenHistoryTask(
                 entry=task.entry.model_copy(deep=True),
+                task_id=task.entry.id,
                 projection=projection,
                 task_started=True,
             )
@@ -1070,18 +1089,21 @@ class WorkflowSessionEventPublisher(SessionEventPublisher):
             )
         return reduced
 
-    async def _publish_added_entry(self, entry: harness_session.HistoryEntry) -> None:
+    async def _publish_added_entry(
+        self, entry: harness_session.HistoryEntry, *, task_id: str
+    ) -> None:
         projection = self._project_public_entry(entry, task_started=False)
         if entry.generation_status == "generating":
             self._open_history_tasks[entry.id] = _OpenHistoryTask(
                 entry=entry.model_copy(deep=True),
+                task_id=task_id,
                 projection=projection,
                 task_started=False,
             )
             if projection is None:
                 return
             await self._emit_lifecycle(
-                task_id=entry.id,
+                task_id=task_id,
                 task_type=self.workflow_task_type,
                 initial_state=projection.state,
                 in_progress_states=(),
@@ -1094,7 +1116,7 @@ class WorkflowSessionEventPublisher(SessionEventPublisher):
         if projection is None:
             return
         await self._emit_lifecycle(
-            task_id=entry.id,
+            task_id=task_id,
             task_type=self.workflow_task_type,
             initial_state=projection.state,
             in_progress_states=(),
@@ -1172,7 +1194,7 @@ class WorkflowSessionEventPublisher(SessionEventPublisher):
                     f"Harness open history entry {entry_id!r} has no projected baseline"
                 )
             await self._emit_lifecycle(
-                task_id=entry_id,
+                task_id=opened.task_id,
                 task_type=self.workflow_task_type,
                 initial_state=opened.projection.state,
                 in_progress_states=[projection.state],
@@ -1183,7 +1205,7 @@ class WorkflowSessionEventPublisher(SessionEventPublisher):
             )
         else:
             await self._emit_lifecycle(
-                task_id=entry_id,
+                task_id=opened.task_id,
                 task_type=self.workflow_task_type,
                 initial_state=projection.state,
                 in_progress_states=(),
@@ -1195,8 +1217,15 @@ class WorkflowSessionEventPublisher(SessionEventPublisher):
         opened.projection = projection
         opened.task_started = True
 
-    async def _publish_completed_entry(self, entry: harness_session.HistoryEntry) -> None:
+    async def _publish_completed_entry(
+        self, entry: harness_session.HistoryEntry, *, task_id: str | None = None
+    ) -> None:
+        """Complete `entry` on the task it started on, else on `task_id`, else its own id."""
+
         opened = self._open_history_tasks.get(entry.id)
+        if opened is not None:
+            task_id = opened.task_id
+        completed_task_id: str = entry.id if task_id is None else task_id
         if opened is not None and opened.entry.index != entry.index:
             raise RuntimeError(
                 f"Harness completion index {entry.index} does not match "
@@ -1213,7 +1242,7 @@ class WorkflowSessionEventPublisher(SessionEventPublisher):
         task_started = opened is not None and opened.task_started
         initial_projection = opened.projection if opened is not None else None
         await self._emit_lifecycle(
-            task_id=entry.id,
+            task_id=completed_task_id,
             task_type=self.workflow_task_type,
             initial_state=(initial_projection or projection).state,
             in_progress_states=(),

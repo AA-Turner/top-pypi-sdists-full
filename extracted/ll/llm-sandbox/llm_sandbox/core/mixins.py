@@ -185,7 +185,7 @@ class FileOperationsMixin:
         if self.verbose:
             self.logger.info("Copying %s to %s", src, dest)
 
-        dest_dir = str(Path(dest).parent)
+        dest_dir = str(PurePosixPath(dest).parent)
         if dest_dir:
             self._ensure_directory_exists(dest_dir)
 
@@ -200,8 +200,8 @@ class FileOperationsMixin:
         if self.verbose:
             self.logger.info("Copying %s to %s", src, dest)
 
-        bits, stat = self.container_api.copy_from_container(self.container, src)
-        if stat.get("size", 0) == 0:
+        bits, _ = self.container_api.copy_from_container(self.container, src)
+        if not bits:
             msg = f"File {src} not found in container"
             raise FileNotFoundError(msg)
 

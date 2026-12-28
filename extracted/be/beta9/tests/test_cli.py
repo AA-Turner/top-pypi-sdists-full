@@ -1,5 +1,6 @@
 import datetime
 import json
+import os
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -15,6 +16,7 @@ from beta9.cli import database as database_cli
 from beta9.cli import container as container_cli
 from beta9.cli import extraclick
 from beta9.cli import run as run_cli
+from beta9.cli import status as status_cli
 from beta9.cli.main import load_cli
 from beta9.config import SDKSettings
 from beta9.exceptions import ImageBuildError
@@ -118,6 +120,35 @@ def test_run_runtime_prepare_failure_exits_nonzero(monkeypatch):
     result = CliRunner().invoke(run_cli.common, ["run", "--entrypoint", "echo hi"])
 
     assert result.exit_code == 1
+
+
+@pytest.mark.parametrize("command", ["whoami", "status"])
+def test_trailing_json_flag_prints_json(monkeypatch, command):
+    class FakeServiceClient:
+        def __init__(self, _config):
+            self.channel = object()
+            self._config = SimpleNamespace(gateway_host="gw", gateway_port=443, token="token")
+            self.http = SimpleNamespace(workspace_id="ws-1", base_url="https://gw")
+            self.gateway = SimpleNamespace(
+                list_deployments=lambda _req: SimpleNamespace(ok=True, deployments=[]),
+                list_containers=lambda _req: SimpleNamespace(ok=True, containers=[]),
+            )
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+    monkeypatch.delenv("BETA9_JSON", raising=False)
+    monkeypatch.setattr(extraclick, "ServiceClient", FakeServiceClient)
+    monkeypatch.setattr(extraclick, "get_config_context", lambda _context: SimpleNamespace())
+
+    result = CliRunner().invoke(status_cli.common, [command, "--json"])
+
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output)["workspace_id"] == "ws-1"
+    assert "BETA9_JSON" not in os.environ
 
 
 def test_wrapping_cli_reports_an_image_build_failure_as_json(monkeypatch, capsys):

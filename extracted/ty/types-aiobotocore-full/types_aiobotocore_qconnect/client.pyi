@@ -180,6 +180,10 @@ from .type_defs import (
     PutFeedbackResponseTypeDef,
     QueryAssistantRequestTypeDef,
     QueryAssistantResponseTypeDef,
+    RegisterAssistantReplicaKeyRequestTypeDef,
+    RegisterAssistantReplicaKeyResponseTypeDef,
+    RegisterKnowledgeBaseReplicaKeyRequestTypeDef,
+    RegisterKnowledgeBaseReplicaKeyResponseTypeDef,
     RemoveAssistantAIAgentRequestTypeDef,
     RemoveKnowledgeBaseTemplateUriRequestTypeDef,
     RenderMessageTemplateRequestTypeDef,
@@ -992,6 +996,26 @@ class QConnectClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/qconnect/client/query_assistant.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_qconnect/client/#query_assistant)
+        """
+
+    async def register_assistant_replica_key(
+        self, **kwargs: Unpack[RegisterAssistantReplicaKeyRequestTypeDef]
+    ) -> RegisterAssistantReplicaKeyResponseTypeDef:
+        """
+        Registers a replica Region KMS key for an Amazon Q in Connect assistant.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/qconnect/client/register_assistant_replica_key.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_qconnect/client/#register_assistant_replica_key)
+        """
+
+    async def register_knowledge_base_replica_key(
+        self, **kwargs: Unpack[RegisterKnowledgeBaseReplicaKeyRequestTypeDef]
+    ) -> RegisterKnowledgeBaseReplicaKeyResponseTypeDef:
+        """
+        Registers a replica Region KMS key for an Amazon Q in Connect knowledge base.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/qconnect/client/register_knowledge_base_replica_key.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_qconnect/client/#register_knowledge_base_replica_key)
         """
 
     async def remove_assistant_ai_agent(

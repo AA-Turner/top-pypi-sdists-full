@@ -8,7 +8,7 @@ from pydantic import Field, JsonValue, TypeAdapter
 from ...app_server.session.models.configuration import ToolAnnotations
 from ...core import protocol as core_protocol
 from ..model import RuntimeModel
-from .models import McpIntegrationMetadata
+from .models import McpIntegrationMetadata, SessionMaterialization
 
 MCP_TOOL_MODEL_VISIBILITY: Final[Literal["model"]] = "model"
 MCP_TOOL_APP_VISIBILITY: Final[Literal["app"]] = "app"
@@ -143,6 +143,19 @@ def mcp_integration_connector_id(annotations: Mapping[str, JsonValue]) -> str | 
         return None
     connector_id = payload.get("id")
     return connector_id if isinstance(connector_id, str) else None
+
+
+def provided_tool_connector_id(
+    materialization: SessionMaterialization | None,
+    call: core_protocol.ProvidedToolCall,
+) -> str | None:
+    """The connector a provided tool call belongs to in `materialization`, if any."""
+    if materialization is None:
+        return None
+    route = materialization.provided_tool_route(call.group_name, call.tool_name)
+    if route is None:
+        return None
+    return mcp_integration_connector_id(route.running_annotations)
 
 
 def merge_mcp_app_route_annotations(

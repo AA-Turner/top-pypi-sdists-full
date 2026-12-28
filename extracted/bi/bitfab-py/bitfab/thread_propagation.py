@@ -18,7 +18,8 @@ loop can never pin the context of whichever trace happened to spawn it.
 Callables that already carry a context (``asyncio.to_thread`` submits
 ``Context.run``) pass through untouched. Only Bitfab's own variables are
 carried (the span stack, the keys of the trace functions around a nested
-trace root, the replay context, the seed context, and the submit origin: the identity of the thread that called submit()/start(), recorded onto
+trace root, the replay context, the seed context, the services a
+``without_sandbox`` block names, and the submit origin: the identity of the thread that called submit()/start(), recorded onto
 worker spans as ``runtime.submit_thread_id``), so no other library's
 contextvars change behavior.
 
@@ -52,6 +53,8 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Callable
 
 from bitfab.constants import _replay_context, _seed_context, _submit_origin
+from bitfab.real_services import RealServicesBlock
+from bitfab.real_services import _block as _real_services_block
 
 _install_lock = threading.Lock()
 _installed = False
@@ -59,7 +62,9 @@ _carries_everything = False
 _original_submit: Callable[..., Any] | None = None
 _original_thread_start: Callable[..., Any] | None = None
 
-_CapturedState = tuple[Any, tuple[str, ...], Any, Any, dict[str, Any]]
+_CapturedState = tuple[
+    Any, tuple[str, ...], Any, Any, dict[str, Any], "RealServicesBlock | None"
+]
 
 
 def _span_stack_var() -> contextvars.ContextVar[Any]:
@@ -88,12 +93,13 @@ def _capture() -> _CapturedState | None:
     origin = {"thread_id": submitter.ident, "thread_name": submitter.name}
     if not _carries_everything and not replay_ctx:
         return None
-    return (stack, enclosing_keys, replay_ctx, seed_ctx, origin)
+    real_services = _real_services_block.get()
+    return (stack, enclosing_keys, replay_ctx, seed_ctx, origin, real_services)
 
 
 @contextlib.contextmanager
 def _entered(state: _CapturedState) -> Any:
-    stack, enclosing_keys, replay_ctx, seed_ctx, origin = state
+    stack, enclosing_keys, replay_ctx, seed_ctx, origin, real_services = state
     span_var = _span_stack_var()
     keys_var = _enclosing_keys_var()
     span_token = span_var.set(stack)
@@ -101,6 +107,7 @@ def _entered(state: _CapturedState) -> Any:
     replay_token = _replay_context.set(replay_ctx)
     seed_token = _seed_context.set(seed_ctx)
     origin_token = _submit_origin.set(origin)
+    real_token = _real_services_block.set(real_services)
     try:
         yield
     finally:
@@ -109,6 +116,7 @@ def _entered(state: _CapturedState) -> Any:
         _replay_context.reset(replay_token)
         _seed_context.reset(seed_token)
         _submit_origin.reset(origin_token)
+        _real_services_block.reset(real_token)
 
 
 def _bind(state: _CapturedState, fn: Callable[..., Any]) -> Callable[..., Any]:

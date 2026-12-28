@@ -145,6 +145,7 @@ __all__ = (
     "ControlPlanePlacementResponseTypeDef",
     "ControlPlaneScalingConfigTypeDef",
     "ControlPlaneScalingTierInfoTypeDef",
+    "CrdManagementConfigurationTypeDef",
     "CreateAccessConfigRequestTypeDef",
     "CreateAccessEntryRequestTypeDef",
     "CreateAccessEntryResponseTypeDef",
@@ -247,6 +248,7 @@ __all__ = (
     "FargateProfileSelectorTypeDef",
     "FargateProfileSelectorUnionTypeDef",
     "FargateProfileTypeDef",
+    "GatewayApiConfigurationTypeDef",
     "HorizontalPodAutoscalerControllerConfigRequestTypeDef",
     "HorizontalPodAutoscalerControllerConfigResponseTypeDef",
     "HorizontalPodAutoscalerControllerVersionConfigTypeDef",
@@ -417,6 +419,8 @@ __all__ = (
     "VpcConfigResponseTypeDef",
     "WaiterConfigTypeDef",
     "WarmPoolConfigTypeDef",
+    "WorkloadIdentityConfigRequestTypeDef",
+    "WorkloadIdentityConfigResponseTypeDef",
     "ZonalShiftConfigRequestTypeDef",
     "ZonalShiftConfigResponseTypeDef",
 )
@@ -666,6 +670,9 @@ class ControlPlanePlacementResponseTypeDef(TypedDict):
     groupName: NotRequired[str]
     spreadLevel: NotRequired[SpreadLevelType]
 
+class CrdManagementConfigurationTypeDef(TypedDict):
+    managed: NotRequired[bool]
+
 class CreateAccessConfigRequestTypeDef(TypedDict):
     bootstrapClusterCreatorAdminPermissions: NotRequired[bool]
     authenticationMode: NotRequired[AuthenticationModeType]
@@ -736,32 +743,10 @@ class WarmPoolConfigTypeDef(TypedDict):
     poolState: NotRequired[WarmPoolStateType]
     reuseOnScaleIn: NotRequired[bool]
 
-class CreatePodIdentityAssociationRequestTypeDef(TypedDict):
-    clusterName: str
-    namespace: str
-    serviceAccount: str
-    roleArn: str
-    clientRequestToken: NotRequired[str]
-    tags: NotRequired[Mapping[str, str]]
-    disableSessionTags: NotRequired[bool]
-    targetRoleArn: NotRequired[str]
-    policy: NotRequired[str]
-
-class PodIdentityAssociationTypeDef(TypedDict):
-    clusterName: NotRequired[str]
-    namespace: NotRequired[str]
-    serviceAccount: NotRequired[str]
-    roleArn: NotRequired[str]
-    associationArn: NotRequired[str]
-    associationId: NotRequired[str]
-    tags: NotRequired[dict[str, str]]
-    createdAt: NotRequired[datetime]
-    modifiedAt: NotRequired[datetime]
-    ownerArn: NotRequired[str]
-    disableSessionTags: NotRequired[bool]
-    targetRoleArn: NotRequired[str]
-    externalId: NotRequired[str]
-    policy: NotRequired[str]
+class WorkloadIdentityConfigRequestTypeDef(TypedDict):
+    enabled: NotRequired[bool]
+    templateArn: NotRequired[str]
+    providerArn: NotRequired[str]
 
 class DeleteAccessEntryRequestTypeDef(TypedDict):
     clusterName: str
@@ -924,9 +909,6 @@ LicenseTypeDef = TypedDict(
         "token": NotRequired[str],
     },
 )
-
-class ElasticLoadBalancingTypeDef(TypedDict):
-    enabled: NotRequired[bool]
 
 class ProviderTypeDef(TypedDict):
     keyArn: NotRequired[str]
@@ -1124,6 +1106,11 @@ class RemoteAccessConfigOutputTypeDef(TypedDict):
     ec2SshKey: NotRequired[str]
     sourceSecurityGroups: NotRequired[list[str]]
 
+class WorkloadIdentityConfigResponseTypeDef(TypedDict):
+    enabled: NotRequired[bool]
+    templateArn: NotRequired[str]
+    providerArn: NotRequired[str]
+
 class RemoteAccessConfigTypeDef(TypedDict):
     ec2SshKey: NotRequired[str]
     sourceSecurityGroups: NotRequired[Sequence[str]]
@@ -1192,15 +1179,6 @@ UpdateParamTypeDef = TypedDict(
         "value": NotRequired[str],
     },
 )
-
-class UpdatePodIdentityAssociationRequestTypeDef(TypedDict):
-    clusterName: str
-    associationId: str
-    roleArn: NotRequired[str]
-    clientRequestToken: NotRequired[str]
-    disableSessionTags: NotRequired[bool]
-    targetRoleArn: NotRequired[str]
-    policy: NotRequired[str]
 
 class AssociatedAccessPolicyTypeDef(TypedDict):
     policyArn: NotRequired[str]
@@ -1387,6 +1365,9 @@ class RegisterClusterRequestTypeDef(TypedDict):
     clientRequestToken: NotRequired[str]
     tags: NotRequired[Mapping[str, str]]
 
+class GatewayApiConfigurationTypeDef(TypedDict):
+    crds: NotRequired[CrdManagementConfigurationTypeDef]
+
 class CreateEksAnywhereSubscriptionRequestTypeDef(TypedDict):
     name: str
     term: EksAnywhereSubscriptionTermTypeDef
@@ -1409,21 +1390,27 @@ class UpdateTaintsPayloadTypeDef(TypedDict):
     addOrUpdateTaints: NotRequired[Sequence[TaintTypeDef]]
     removeTaints: NotRequired[Sequence[TaintTypeDef]]
 
-class CreatePodIdentityAssociationResponseTypeDef(TypedDict):
-    association: PodIdentityAssociationTypeDef
-    ResponseMetadata: ResponseMetadataTypeDef
+class CreatePodIdentityAssociationRequestTypeDef(TypedDict):
+    clusterName: str
+    namespace: str
+    serviceAccount: str
+    roleArn: str
+    clientRequestToken: NotRequired[str]
+    tags: NotRequired[Mapping[str, str]]
+    disableSessionTags: NotRequired[bool]
+    targetRoleArn: NotRequired[str]
+    policy: NotRequired[str]
+    workloadIdentityConfig: NotRequired[WorkloadIdentityConfigRequestTypeDef]
 
-class DeletePodIdentityAssociationResponseTypeDef(TypedDict):
-    association: PodIdentityAssociationTypeDef
-    ResponseMetadata: ResponseMetadataTypeDef
-
-class DescribePodIdentityAssociationResponseTypeDef(TypedDict):
-    association: PodIdentityAssociationTypeDef
-    ResponseMetadata: ResponseMetadataTypeDef
-
-class UpdatePodIdentityAssociationResponseTypeDef(TypedDict):
-    association: PodIdentityAssociationTypeDef
-    ResponseMetadata: ResponseMetadataTypeDef
+class UpdatePodIdentityAssociationRequestTypeDef(TypedDict):
+    clusterName: str
+    associationId: str
+    roleArn: NotRequired[str]
+    clientRequestToken: NotRequired[str]
+    disableSessionTags: NotRequired[bool]
+    targetRoleArn: NotRequired[str]
+    policy: NotRequired[str]
+    workloadIdentityConfig: NotRequired[WorkloadIdentityConfigRequestTypeDef]
 
 class DescribeAddonRequestWaitExtraTypeDef(TypedDict):
     clusterName: str
@@ -1587,17 +1574,6 @@ EksAnywhereSubscriptionTypeDef = TypedDict(
     },
 )
 
-class KubernetesNetworkConfigRequestTypeDef(TypedDict):
-    serviceIpv4Cidr: NotRequired[str]
-    ipFamily: NotRequired[IpFamilyType]
-    elasticLoadBalancing: NotRequired[ElasticLoadBalancingTypeDef]
-
-class KubernetesNetworkConfigResponseTypeDef(TypedDict):
-    serviceIpv4Cidr: NotRequired[str]
-    serviceIpv6Cidr: NotRequired[str]
-    ipFamily: NotRequired[IpFamilyType]
-    elasticLoadBalancing: NotRequired[ElasticLoadBalancingTypeDef]
-
 class EncryptionConfigOutputTypeDef(TypedDict):
     resources: NotRequired[list[str]]
     provider: NotRequired[ProviderTypeDef]
@@ -1731,6 +1707,23 @@ class NodeRepairConfigTypeDef(TypedDict):
     maxParallelNodesRepairedPercentage: NotRequired[int]
     nodeRepairConfigOverrides: NotRequired[Sequence[NodeRepairConfigOverridesTypeDef]]
 
+class PodIdentityAssociationTypeDef(TypedDict):
+    clusterName: NotRequired[str]
+    namespace: NotRequired[str]
+    serviceAccount: NotRequired[str]
+    roleArn: NotRequired[str]
+    associationArn: NotRequired[str]
+    associationId: NotRequired[str]
+    tags: NotRequired[dict[str, str]]
+    createdAt: NotRequired[datetime]
+    modifiedAt: NotRequired[datetime]
+    ownerArn: NotRequired[str]
+    disableSessionTags: NotRequired[bool]
+    targetRoleArn: NotRequired[str]
+    externalId: NotRequired[str]
+    policy: NotRequired[str]
+    workloadIdentityConfig: NotRequired[WorkloadIdentityConfigResponseTypeDef]
+
 RemoteAccessConfigUnionTypeDef = Union[RemoteAccessConfigTypeDef, RemoteAccessConfigOutputTypeDef]
 
 class RemoteNetworkConfigResponseTypeDef(TypedDict):
@@ -1842,6 +1835,10 @@ class InsightCategorySpecificSummaryTypeDef(TypedDict):
     deprecationDetails: NotRequired[list[DeprecationDetailTypeDef]]
     addonCompatibilityDetails: NotRequired[list[AddonCompatibilityDetailTypeDef]]
 
+class ElasticLoadBalancingTypeDef(TypedDict):
+    enabled: NotRequired[bool]
+    gatewayApi: NotRequired[GatewayApiConfigurationTypeDef]
+
 class HorizontalPodAutoscalerControllerVersionConfigTypeDef(TypedDict):
     horizontalPodAutoscalerSyncPeriod: NotRequired[DurationParameterConfigTypeDef]
 
@@ -1939,6 +1936,22 @@ class NodegroupTypeDef(TypedDict):
     warmPoolConfig: NotRequired[WarmPoolConfigTypeDef]
 
 NodeRepairConfigUnionTypeDef = Union[NodeRepairConfigTypeDef, NodeRepairConfigOutputTypeDef]
+
+class CreatePodIdentityAssociationResponseTypeDef(TypedDict):
+    association: PodIdentityAssociationTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class DeletePodIdentityAssociationResponseTypeDef(TypedDict):
+    association: PodIdentityAssociationTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class DescribePodIdentityAssociationResponseTypeDef(TypedDict):
+    association: PodIdentityAssociationTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class UpdatePodIdentityAssociationResponseTypeDef(TypedDict):
+    association: PodIdentityAssociationTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
 
 class RemoteNetworkConfigRequestTypeDef(TypedDict):
     remoteNodeNetworks: NotRequired[Sequence[RemoteNodeNetworkUnionTypeDef]]
@@ -2058,6 +2071,17 @@ InsightTypeDef = TypedDict(
         "categorySpecificSummary": NotRequired[InsightCategorySpecificSummaryTypeDef],
     },
 )
+
+class KubernetesNetworkConfigRequestTypeDef(TypedDict):
+    serviceIpv4Cidr: NotRequired[str]
+    ipFamily: NotRequired[IpFamilyType]
+    elasticLoadBalancing: NotRequired[ElasticLoadBalancingTypeDef]
+
+class KubernetesNetworkConfigResponseTypeDef(TypedDict):
+    serviceIpv4Cidr: NotRequired[str]
+    serviceIpv6Cidr: NotRequired[str]
+    ipFamily: NotRequired[IpFamilyType]
+    elasticLoadBalancing: NotRequired[ElasticLoadBalancingTypeDef]
 
 class AssociateEncryptionConfigRequestTypeDef(TypedDict):
     clusterName: str

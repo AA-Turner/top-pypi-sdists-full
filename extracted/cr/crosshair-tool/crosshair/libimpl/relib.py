@@ -32,12 +32,10 @@ from crosshair.core import (
     register_type,
     with_realized_args,
 )
-from crosshair.libimpl.builtinslib import (
-    AnySymbolicStr,
-    BytesLike,
-    SymbolicInt,
-    split_parts_lazy,
-)
+from crosshair.libimpl.builtinslib import SymbolicInt
+from crosshair.libimpl.builtinslib.byteslike import BytesLike
+from crosshair.libimpl.builtinslib.strings import AnySymbolicStr
+from crosshair.libimpl.builtinslib.text import split_parts_lazy
 from crosshair.statespace import IgnoreAttempt, context_statespace
 from crosshair.tracers import NoTracing, ResumedTracing, is_tracing
 from crosshair.unicode_categories import CharMask, get_char_set, get_unicode_categories
@@ -59,6 +57,7 @@ AT_BOUNDARY = re_parser.AT_BOUNDARY
 AT_END = re_parser.AT_END
 AT_END_STRING = re_parser.AT_END_STRING
 AT_NON_BOUNDARY = re_parser.AT_NON_BOUNDARY
+ATOMIC_GROUP = getattr(re_parser, "ATOMIC_GROUP", None)  # Python 3.11+
 BRANCH = re_parser.BRANCH
 CATEGORY = re_parser.CATEGORY
 CATEGORY_DIGIT = re_parser.CATEGORY_DIGIT
@@ -75,6 +74,7 @@ MAXREPEAT = re_parser.MAXREPEAT
 MIN_REPEAT = re_parser.MIN_REPEAT
 NEGATE = re_parser.NEGATE
 NOT_LITERAL = re_parser.NOT_LITERAL
+POSSESSIVE_REPEAT = getattr(re_parser, "POSSESSIVE_REPEAT", None)  # Python 3.11+
 RANGE = re_parser.RANGE
 SUBPATTERN = re_parser.SUBPATTERN
 parse = re_parser.parse
@@ -135,7 +135,7 @@ def unicode_ignorecase_mask(cp: int) -> CharMask:
     mask = _UNICODE_IGNORECASE_MASKS.get(cp)
     if mask is None:
         chars = caseable_chars()
-        matches = re.compile(chr(cp), re.IGNORECASE).findall(chars)
+        matches = re.compile(re.escape(chr(cp)), re.IGNORECASE).findall(chars)
         mask = CharMask([ord(c) for c in matches])
         _UNICODE_IGNORECASE_MASKS[cp] = mask
     return mask
@@ -240,8 +240,9 @@ def _traced_binop(a, op, b):
 
 
 class _MatchPart:
-    def __init__(self, groups: List[Optional[Span]]):
+    def __init__(self, groups: List[Optional[Span]], last_closed: Optional[int] = None):
         self._groups = groups
+        self._last_closed = last_closed
 
     def _fullspan(self) -> Span:
         span = self._groups[0]
@@ -282,7 +283,10 @@ class _MatchPart:
         my_start = self._fullspan()[0]
         suffix_end = suffix_match._fullspan()[1]
         groups[0] = (my_start, suffix_end)
-        return _MatchPart(groups)
+        last_closed = suffix_match._last_closed
+        if last_closed is None:
+            last_closed = self._last_closed
+        return _MatchPart(groups, last_closed)
 
     def start(self, group=0):
         return self._groups[group][0]
@@ -302,48 +306,38 @@ class _MatchPart:
         return captures
 
 
-_BACKREF_RE_SOURCE = rb"""
-    (?P<prefix> .*?)
-    \\
-    (?:
-        # Note that earlier matches are preferred in regex unions like this:
-            (?P<num>        [1-9][0-9]? )    |
-        g\< (?P<namednum>  \s*\+?\d+\s* ) \> |
-        g\< (?P<named>              \w+ ) \> |
-        g\< (?P<namedother>          .* ) \>
-    )
-    (?P<suffix> .*)
-"""
-_BACKREF_BYTES_RE = re.compile(_BACKREF_RE_SOURCE, re.VERBOSE | re.MULTILINE)
-_BACKREF_STR_RE = re.compile(
-    str(_BACKREF_RE_SOURCE, "ascii"), re.VERBOSE | re.MULTILINE
-)
+def _parse_template(
+    template: Union[str, bytes], pattern: re.Pattern
+) -> List[Union[str, bytes, int]]:
+    """Split an `expand()` template into literal parts and group numbers."""
+    parsed = re_parser.parse_template(template, pattern)
+    if isinstance(parsed, tuple):  # Python < 3.12
+        group_positions, parts = parsed
+        parts = list(parts)
+        for position, group_number in group_positions:
+            parts[position] = group_number
+        return [part for part in parts if part is not None]
+    return parsed
 
 
-class _Match(_MatchPart):
-    def __init__(self, groups, pos, endpos, regex, orig_str):
+class _Match(_MatchPart, CrossHairValue):
+    def __init__(self, groups, pos, endpos, regex, orig_str, last_closed):
         # fill None in unmatched groups:
         while len(groups) < regex.groups + 1:
             groups.append(None)
-        super().__init__(groups)
+        super().__init__(groups, last_closed)
         self.pos = pos
-        if endpos is None:
-            with ResumedTracing():
-                self.endpos = len(orig_str)
-        else:
-            self.endpos = endpos
+        self.endpos = endpos
         self.re = regex
         self.string = orig_str
+        self.lastindex = last_closed
+        self.lastgroup = None
+        for name, num in regex.groupindex.items():
+            if num == last_closed:
+                self.lastgroup = name
 
-        # Compute lastindex & lastgroup:
-        self.lastindex, self.lastgroup = None, None
-        _idx_to_name = {num: name for (name, num) in regex.groupindex.items()}
-        for idx, grp in enumerate(groups):
-            if grp is None:
-                continue
-            self.lastindex = idx
-            if idx in _idx_to_name:
-                self.lastgroup = _idx_to_name[idx]
+    def __ch_pytype__(self):
+        return re.Match
 
     def __ch_deep_realize__(self, memo):
         # We cannot manually create realistic Match instances.
@@ -354,26 +348,43 @@ class _Match(_MatchPart):
             realize(self.endpos),
             deep_realize(self.re, memo),
             realize(self.string),
+            self.lastindex,
         )
 
     def __getitem__(self, idx):
         return self.group(idx)
 
+    def _group_index(self, group: Union[int, str]) -> int:
+        group = realize(group)
+        if isinstance(group, str):
+            if group in self.re.groupindex:
+                return self.re.groupindex[group]
+        elif isinstance(group, int) and 0 <= group < len(self._groups):
+            return group
+        raise IndexError("no such group")
+
+    def span(self, group=0):
+        span = self._groups[self._group_index(group)]
+        return (-1, -1) if span is None else span
+
+    def start(self, group=0):
+        return self.span(group)[0]
+
+    def end(self, group=0):
+        return self.span(group)[1]
+
     def expand(self, template):
-        backref_re = _BACKREF_STR_RE if isinstance(template, str) else _BACKREF_BYTES_RE
         with NoTracing():
-            template = realize(template)  # Usually this is a literal string
-            match = backref_re.fullmatch(template)
-            if match is None:
-                return template
-            prefix, num, namednum, named, _, suffix = match.groups()
-        if num or namednum:
-            replacement = self.group(int(num or namednum))
-        elif named:
-            replacement = self.group(named)
-        else:
-            raise re.error
-        return prefix + replacement + self.expand(suffix)
+            parts = _parse_template(realize(template), self.re)
+        empty = template[:0]
+        pieces = []
+        for part in parts:
+            if isinstance(part, int):
+                value = self.group(part)
+                pieces.append(empty if value is None else value)
+            else:
+                pieces.append(part)
+        return empty.join(pieces)
 
     def group(
         self, *nums: Union[int, str]
@@ -382,9 +393,7 @@ class _Match(_MatchPart):
             nums = (0,)
         ret: List[Optional[str]] = []
         for num in nums:
-            if isinstance(num, str):
-                num = self.re.groupindex[num]
-            group = self._groups[num]
+            group = self._groups[self._group_index(num)]
             if group is None:
                 ret.append(None)
             else:
@@ -395,21 +404,21 @@ class _Match(_MatchPart):
         else:
             return tuple(ret)
 
-    def groups(self):
-        indicies = range(1, len(self._groups))
-        if indicies:
-            return tuple(self.group(i) for i in indicies)
-        else:
-            return ()
+    def _group_or_default(self, idx: int, default: object) -> object:
+        if self._groups[idx] is None:
+            return default
+        return self.group(idx)
+
+    def groups(self, default=None):
+        return tuple(
+            self._group_or_default(idx, default) for idx in range(1, len(self._groups))
+        )
 
     def groupdict(self, default=None):
-        groups = self._groups
-        ret = {}
-        for name, idx in self.re.groupindex.items():
-            group_range = groups[idx]
-            if group_range is not None:
-                ret[name] = group_range
-        return ret
+        return {
+            name: self._group_or_default(idx, default)
+            for name, idx in self.re.groupindex.items()
+        }
 
 
 _REMOVE = object()
@@ -441,6 +450,26 @@ def _patt_replace(list_tree: List, from_obj: object, to_obj: object = _REMOVE) -
 
 
 _END_GROUP_MARKER = object()
+_REPETITIONS = object()
+
+
+def _matches_at_most_one_way(patterns: Iterable[Any]) -> bool:
+    """
+    Return whether `patterns` can match in at most one way at a given offset.
+
+    >>> import sre_parse
+    >>> _matches_at_most_one_way(sre_parse.parse('a[bc](d)'))
+    True
+    >>> _matches_at_most_one_way(sre_parse.parse('ab?'))
+    False
+    """
+    for op, arg in patterns:
+        if op is SUBPATTERN:
+            if not _matches_at_most_one_way(arg[3]):
+                return False
+        elif op in (BRANCH, MIN_REPEAT, MAX_REPEAT):
+            return False
+    return True
 
 
 def _internal_match_patterns(
@@ -468,8 +497,13 @@ def _internal_match_patterns(
 
     - List-shaped recursion: ``p :: rest`` — consume ``p``, recurse on ``rest``
       at ``prefix.end()`` (see ``continue_matching``).
-    - Choice recursion: repeats try "more repetitions" vs "stop here"; branches
-      try the first alternative then peel alternatives with ``_patt_replace``.
+    - Choice recursion: repeats try "more repetitions" vs "stop here" (and stop
+      after a zero-width optional repetition); branches try the first alternative
+      then peel alternatives with ``_patt_replace``.
+    - Rewriting recursion: a repetition is unrolled in front of the remaining
+      patterns, so that a later failure can retry other matches of its contents.
+    - Committed recursion: atomic groups and possessive repeats match their
+      contents in isolation, then continue without retrying other matches.
 
     captures:
         Group spans that backreferences resolve against: groups set before
@@ -482,7 +516,7 @@ def _internal_match_patterns(
 
     >>> import sre_parse
     >>> from crosshair.core_and_libs import standalone_statespace, NoTracing
-    >>> from crosshair.libimpl.builtinslib import LazyIntSymbolicStr
+    >>> from crosshair.libimpl.builtinslib.strings import LazyIntSymbolicStr
     >>> with standalone_statespace, NoTracing():
     ...     string = LazyIntSymbolicStr(list(map(ord, 'aabb')))
     ...     _internal_match_patterns(sre_parse.parse('a+'), 0, string, 0, {}).span()
@@ -497,7 +531,7 @@ def _internal_match_patterns(
     pattern = top_patterns[0]
 
     # Note: do not type local functions (see the fork_on TODO)
-    def continue_matching(prefix, suffix_captures):
+    def continue_matching(prefix):
         """Call this once you've matched top_patterns[0] and want to match the rest."""
         sub_allow_empty = allow_empty if prefix.isempty() else True
         suffix = _internal_match_patterns(
@@ -505,7 +539,7 @@ def _internal_match_patterns(
             flags,
             string,
             prefix.end(),
-            suffix_captures,
+            prefix.captures_over(captures),
             sub_allow_empty,
             ord=ord,
             chr=chr,
@@ -514,6 +548,38 @@ def _internal_match_patterns(
             return None
         return prefix._add_match(suffix)
 
+    def isolated_repetitions(subpattern, min_repeat, max_repeat):
+        """
+        Match repetitions one after another, never retrying an earlier one.
+
+        Yields the combined match for each allowed number of repetitions, in
+        increasing order. Stops at the first failure or, once `min_repeat` is
+        reached, after a zero-width repetition.
+        """
+        reps = 0
+        overall_match = _MatchPart([(offset, offset)])
+        if min_repeat == 0:
+            yield overall_match
+        while reps < max_repeat:
+            submatch = _internal_match_patterns(
+                subpattern,
+                flags,
+                string,
+                overall_match.end(),
+                overall_match.captures_over(captures),
+                True,
+                ord=ord,
+                chr=chr,
+            )
+            if submatch is None:
+                return
+            overall_match = overall_match._add_match(submatch)
+            reps += 1
+            if reps >= min_repeat:
+                yield overall_match
+                if submatch.isempty():
+                    return
+
     # TODO: Using a typed internal function triggers __hash__es inside the typing
     # module. Seems like this casues nondeterminism due to a global LRU cache used by
     # the typing module.
@@ -521,8 +587,7 @@ def _internal_match_patterns(
         """Attempt to match `sz` chars with an SMT expression."""
         if space.smt_fork(expr):
             return continue_matching(
-                _MatchPart([(offset, _traced_binop(offset, operator.add, sz))]),
-                captures,
+                _MatchPart([(offset, _traced_binop(offset, operator.add, sz))])
             )
         else:
             return None
@@ -536,8 +601,7 @@ def _internal_match_patterns(
         if isinstance(char, int):  # Concrete int? Just check it!
             if mask.covers(char):
                 return continue_matching(
-                    _MatchPart([(offset, _traced_binop(offset, operator.add, 1))]),
-                    captures,
+                    _MatchPart([(offset, _traced_binop(offset, operator.add, 1))])
                 )
             else:
                 return None
@@ -547,63 +611,96 @@ def _internal_match_patterns(
     op, arg = pattern
     if op in (MIN_REPEAT, MAX_REPEAT):
         min_repeat, max_repeat, subpattern = arg
-        if max_repeat < min_repeat:
+        if _matches_at_most_one_way(subpattern):
+            candidates = isolated_repetitions(subpattern, min_repeat, max_repeat)
+            if op is MAX_REPEAT:
+                candidates = reversed(list(candidates))
+            for candidate in candidates:
+                overall_match = continue_matching(candidate)
+                if overall_match is not None:
+                    return overall_match
             return None
-        reps = 0
-        overall_match = _MatchPart([(offset, offset)])
-        repeat_captures = captures
-        while reps < min_repeat:
-            submatch = _internal_match_patterns(
-                subpattern,
-                flags,
-                string,
-                overall_match.end(),
-                repeat_captures,
-                True,
-                ord=ord,
-                chr=chr,
-            )
-            if submatch is None:
-                return None
-            overall_match = overall_match._add_match(submatch)
-            repeat_captures = submatch.captures_over(repeat_captures)
-            reps += 1
-        if max_repeat != MAXREPEAT and reps >= max_repeat:
-            return continue_matching(overall_match, repeat_captures)
-
-        if max_repeat == MAXREPEAT:
-            remaining_reps = max_repeat
-        else:
-            remaining_reps = max_repeat - min_repeat
-
-        if op is MIN_REPEAT:
-            # Non-greedy match: try the shortest possible match first.
-            short_match = continue_matching(overall_match, repeat_captures)
-            if short_match is not None:
-                return short_match
-
-        remaining_matcher = _patt_replace(
-            top_patterns, arg, (1, remaining_reps, subpattern)
-        )
-        remainder_allow_empty = allow_empty or not overall_match.isempty()
-        remainder_match = _internal_match_patterns(
-            remaining_matcher,
+        return _internal_match_patterns(
+            [(_REPETITIONS, (op, min_repeat, max_repeat, subpattern, None, set()))]
+            + list(top_patterns)[1:],
             flags,
             string,
-            overall_match.end(),
-            repeat_captures,
-            remainder_allow_empty,
+            offset,
+            captures,
+            allow_empty,
             ord=ord,
             chr=chr,
         )
-        if remainder_match is not None:
-            return overall_match._add_match(remainder_match)
-
-        if op is MAX_REPEAT:
-            # Greedy match: didn't match more repetitions - try from here.
-            return continue_matching(overall_match, repeat_captures)
-
+    elif op is _REPETITIONS:
+        repeat_op, min_repeat, max_repeat, subpattern, prior_offset, failures = arg
+        repeated_nothing = prior_offset is not None and bool(
+            _traced_binop(offset, operator.eq, prior_offset)
+        )
+        state = None
+        if isinstance(offset, int):
+            state = (
+                offset,
+                min_repeat,
+                max_repeat,
+                repeated_nothing,
+                allow_empty,
+                *captures.items(),
+            )
+            if state in failures:
+                return None
+        rest = list(top_patterns)[1:]
+        one_more = [
+            *subpattern,
+            (
+                _REPETITIONS,
+                (
+                    repeat_op,
+                    max(min_repeat - 1, 0),
+                    max_repeat if max_repeat == MAXREPEAT else max_repeat - 1,
+                    subpattern,
+                    offset if min_repeat == 0 else None,
+                    failures,
+                ),
+            ),
+            *rest,
+        ]
+        if min_repeat > 0:
+            attempts = [one_more]
+        elif max_repeat == 0 or repeated_nothing:
+            attempts = [rest]
+        elif repeat_op is MIN_REPEAT:
+            attempts = [rest, one_more]
+        else:
+            attempts = [one_more, rest]
+        for attempt in attempts:
+            matched = _internal_match_patterns(
+                attempt,
+                flags,
+                string,
+                offset,
+                captures,
+                allow_empty,
+                ord=ord,
+                chr=chr,
+            )
+            if matched is not None:
+                return matched
+        if state is not None:
+            failures.add(state)
         return None
+    elif op is ATOMIC_GROUP:
+        matched = _internal_match_patterns(
+            arg, flags, string, offset, captures, True, ord=ord, chr=chr
+        )
+        if matched is None:
+            return None
+        return continue_matching(matched)
+    elif op is POSSESSIVE_REPEAT:
+        min_repeat, max_repeat, subpattern = arg
+        repetitions = list(isolated_repetitions(subpattern, min_repeat, max_repeat))
+        if not repetitions:
+            return None
+        return continue_matching(repetitions[-1])
     elif op is BRANCH and arg[0] is None:
         # NOTE: order matters - earlier branches are more greedily matched than later branches.
         branches = arg[1]
@@ -640,21 +737,26 @@ def _internal_match_patterns(
             return None
         with ResumedTracing():
             remaining_len = len(string) - offset
-        ends_string = space.smt_fork(
-            smt.le(SymbolicInt._coerce_to_smt_sort(remaining_len), smt.int_val(0))
-        )
+        smt_remaining_len = SymbolicInt._coerce_to_smt_sort(remaining_len)
+        ends_string = space.smt_fork(smt.le(smt_remaining_len, smt.int_val(0)))
         if arg in (AT_END, AT_END_STRING):
             if ends_string:
-                return continue_matching(_MatchPart([(offset, offset)]), captures)
-            if arg is AT_END and re.MULTILINE & flags:
-                with ResumedTracing():
-                    next_char = ord(string[offset])
-                return fork_on(_is_newline(next_char), 0)
-            return None
+                return continue_matching(_MatchPart([(offset, offset)]))
+            if arg is AT_END_STRING:
+                return None
+            multiline = bool(re.MULTILINE & flags)
+            if not multiline and isinstance(remaining_len, int) and remaining_len != 1:
+                return None
+            with ResumedTracing():
+                next_char = ord(string[offset])
+            at_end = _is_newline(next_char)
+            if not multiline:
+                at_end = smt.and_(smt.eq(smt_remaining_len, smt.int_val(1)), at_end)
+            return fork_on(at_end, 0)
         elif arg in (AT_BOUNDARY, AT_NON_BOUNDARY):
             if ends_string or offset == 0:
                 if arg == AT_BOUNDARY:
-                    return continue_matching(_MatchPart([(offset, offset)]), captures)
+                    return continue_matching(_MatchPart([(offset, offset)]))
                 else:
                     assert arg == AT_NON_BOUNDARY
                     return None
@@ -689,9 +791,11 @@ def _internal_match_patterns(
         if bool(matched) != bool(positive_look):
             return None
         if matched is None:
-            return continue_matching(_MatchPart([(offset, offset)]), captures)
-        lookaround = _MatchPart([(offset, offset), *matched._groups[1:]])
-        return continue_matching(lookaround, matched.captures_over(captures))
+            return continue_matching(_MatchPart([(offset, offset)]))
+        lookaround = _MatchPart(
+            [(offset, offset), *matched._groups[1:]], matched._last_closed
+        )
+        return continue_matching(lookaround)
     elif op is SUBPATTERN:
         groupnum, _a, _b, subpatterns = arg
         if (_a, _b) != (0, 0):
@@ -706,9 +810,9 @@ def _internal_match_patterns(
         )
     elif op is _END_GROUP_MARKER:
         group_num, begin = arg
-        group = _MatchPart([(offset, offset)] + [None] * group_num)
+        group = _MatchPart([(offset, offset)] + [None] * group_num, group_num)
         group._groups[group_num] = (begin, offset)
-        return continue_matching(group, group.captures_over(captures))
+        return continue_matching(group)
     elif op is GROUPREF:
         if re.IGNORECASE & flags:
             raise ReUnhandled("case-insensitive backreference")
@@ -747,25 +851,28 @@ def _match_pattern(
     allow_empty=True,
     ord=ord,
     chr=chr,
+    start: Optional[int] = None,
 ) -> Optional[_Match]:
+    """
+    Match `compiled_regex` at `start` (default: `pos`) within `orig_str`.
+
+    `pos` and `endpos` are clamped like `re` does and reported on the match.
+    """
     if subpattern is None:
         subpattern = cast(List, parse(compiled_regex.pattern, compiled_regex.flags))
     with ResumedTracing():
-        if pos < 0:
-            pos = 0
-        if endpos is None:
-            trimmed_str = orig_str
-        else:
-            if endpos < 0:
-                endpos = 0
-            trimmed_str = orig_str[:endpos]
-            if pos > endpos and endpos < len(orig_str):
-                return None
+        has_endpos = endpos is not None
+        pos, endpos = _clamp_bounds(pos, endpos, len(orig_str))
+        trimmed_str = orig_str[:endpos] if has_endpos else orig_str
+        if start is None:
+            start = pos
+        if start > endpos:
+            return None
     matchpart = _internal_match_patterns(
         subpattern,
         compiled_regex.flags,
         trimmed_str,
-        pos,
+        start,
         {},
         allow_empty,
         ord=ord,
@@ -778,7 +885,21 @@ def _match_pattern(
         with ResumedTracing():
             orig_len = len(orig_str)
         matchpart._clamp_all_spans(0, orig_len)
-    return _Match(matchpart._groups, pos, endpos, compiled_regex, orig_str)
+    return _Match(
+        matchpart._groups,
+        pos,
+        endpos,
+        compiled_regex,
+        orig_str,
+        matchpart._last_closed,
+    )
+
+
+def _clamp_bounds(pos: int, endpos: Optional[int], length: int) -> Tuple[int, int]:
+    """Clamp `pos` and `endpos` into ``[0, length]``, as `re` does."""
+    pos = min(max(pos, 0), length)
+    endpos = length if endpos is None else min(max(endpos, 0), length)
+    return pos, endpos
 
 
 def _compile(*a):
@@ -805,20 +926,36 @@ def _check_str_or_bytes(patt: re.Pattern, obj: Any):
 
 
 def _finditer_symbolic(
-    patt: re.Pattern, string: AnySymbolicStr, pos: int, endpos: int, chr=chr, ord=ord
+    patt: re.Pattern,
+    string: Union[AnySymbolicStr, BytesLike],
+    pos: int,
+    endpos: int,
+    chr=chr,
+    ord=ord,
 ) -> Iterable[_Match]:
+    with NoTracing():
+        subpattern = cast(List, parse(patt.pattern, patt.flags))
     last_match_was_empty = False
+    start = pos
     while True:
         with NoTracing():
-            if pos > endpos:
+            if start > endpos:
                 break
             allow_empty = not last_match_was_empty
             match = _match_pattern(
-                patt, string, pos, endpos, allow_empty=allow_empty, chr=chr, ord=ord
+                patt,
+                string,
+                pos,
+                endpos,
+                subpattern,
+                allow_empty=allow_empty,
+                chr=chr,
+                ord=ord,
+                start=start,
             )
             last_match_was_empty = False
             if not match:
-                pos += 1
+                start += 1
                 continue
         yield match
         with NoTracing():
@@ -827,7 +964,7 @@ def _finditer_symbolic(
                     raise CrossHairInternal("Unexpected empty match")
                 last_match_was_empty = True
             else:
-                pos = match.end()
+                start = match.end()
 
 
 def _finditer(
@@ -844,8 +981,8 @@ def _finditer(
     pos, endpos = realize(pos), realize(endpos)
     strlen = len(string)
     with NoTracing():
-        if isinstance(string, AnySymbolicStr):
-            pos, endpos, _ = slice(pos, endpos, 1).indices(realize(strlen))
+        if isinstance(string, (AnySymbolicStr, BytesLike)):
+            pos, endpos = _clamp_bounds(pos, endpos, realize(strlen))
             with ResumedTracing():
                 try:
                     yield from _finditer_symbolic(
@@ -929,13 +1066,22 @@ def _search(
     mylen = string.__len__()
     with NoTracing():
         if isinstance(string, (AnySymbolicStr, BytesLike)):
-            pos, endpos, _ = slice(pos, endpos, 1).indices(realize(mylen))
+            pos, endpos = _clamp_bounds(pos, endpos, realize(mylen))
             try:
-                while pos < endpos:
-                    match = _match_pattern(self, string, pos, endpos, chr=chr, ord=ord)
+                subpattern = cast(List, parse(self.pattern, self.flags))
+                for start in range(pos, endpos + 1):
+                    match = _match_pattern(
+                        self,
+                        string,
+                        pos,
+                        endpos,
+                        subpattern,
+                        chr=chr,
+                        ord=ord,
+                        start=start,
+                    )
                     if match:
                         return match
-                    pos += 1
                 return None
             except ReUnhandled as e:
                 debug("Unsupported symbolic regex", self.pattern, e)
@@ -969,18 +1115,18 @@ def _subn(
     _check_str_or_bytes(self, string)
     if not isinstance(count, int):
         raise TypeError
-    match = self.search(string)
-    if match is None:
-        return (string, 0)
-    result_prefix = string[: match.start()] + replfn(match)
-    if count == 1:
-        return (result_prefix + string[match.end() :], 1)
-    if match.end() == match.start():
-        remaining = string[match.end() + 1 :]
-    else:
-        remaining = string[match.end() :]
-    result_suffix, suffix_replacements = _subn(self, repl, remaining, count - 1)
-    return (result_prefix + result_suffix, suffix_replacements + 1)
+    pieces = []
+    replacements = 0
+    unreplaced_start = 0
+    for match in self.finditer(string):
+        if count != 0 and replacements >= count:
+            break
+        pieces.append(string[unreplaced_start : match.start()])
+        pieces.append(replfn(match))
+        unreplaced_start = match.end()
+        replacements += 1
+    pieces.append(string[unreplaced_start:])
+    return (string[:0].join(pieces), replacements)
 
 
 # A few concrete patterns tried first (forked over) to curate the path tree

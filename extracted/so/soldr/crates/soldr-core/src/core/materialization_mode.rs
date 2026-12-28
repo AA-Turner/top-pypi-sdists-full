@@ -1,53 +1,25 @@
-//! zccache cache-hit delivery mode (soldr#3407, zackees/zccache#1683,
-//! soldr#3440, zackees/zccache#1792).
+//! Cache-hit delivery mode resolution for the embedded zccache service.
 //!
-//! zccache reads `ZCCACHE_MODE` (`AUTO` | `LINK` | `COPY` | `REFLINK` |
-//! `REFLINK_OR_LINK_OR_COPY`) per request from the environment the rustc
-//! wrapper forwards. soldr's job is only to decide which value that is and
-//! put it on the cargo child, so the embedded service sees it on every
-//! compile.
+//! Resolves the `ZCCACHE_MODE` (`AUTO`, `LINK`, `COPY`, `REFLINK`, or
+//! `REFLINK_OR_LINK_OR_COPY`) forwarded to the cargo child process.
 //!
 //! # Precedence
-//!
-//! 1. `SOLDR_ZCCACHE_MODE` — soldr's own knob; `--zccache-mode` publishes it.
+//! 1. `SOLDR_ZCCACHE_MODE` (also populated by `--zccache-mode`).
 //! 2. `[zccache] mode` in `config.toml`.
-//! 3. The user's own `ZCCACHE_MODE` — honored as-is for an explicit `LINK`,
-//!    `COPY`, `REFLINK`, or `REFLINK_OR_LINK_OR_COPY`, and never rewritten.
+//! 3. Caller's `ZCCACHE_MODE` (forwarded unchanged for explicit modes).
 //! 4. Unset.
 //!
-//! # `AUTO` and unset: soldr probes once and picks the explicit mode (zccache#1792)
+//! When the resolved mode is `AUTO` or unset, soldr probes the
+//! `(cache_dir, target_dir)` pair once via
+//! `soldr_platform::fs::delivery_probe::probe_delivery_capability` and emits an
+//! explicit `REFLINK` or `COPY` (hardlink-capable pairs resolve to `COPY` so
+//! rustc never attempts to overwrite read-only store inodes). Explicit `LINK`,
+//! `COPY`, `REFLINK`, and `REFLINK_OR_LINK_OR_COPY` values are forwarded
+//! unchanged; see [`ResolvedZccacheMode::child_env_value`] and
+//! [`child_env_value_for`].
 //!
-//! As of zccache 1.15.0 (zccache#1792), zccache's own `AUTO` means reflink,
-//! else an independent copy, for Rust outputs — it never hardlinks a Rust
-//! artifact, closing the read-only-artifact bug in zccache#1791. (C/C++
-//! outputs keep the older reflink → hardlink → copy chain under `AUTO`;
-//! this soldr change is about the Rust-artifact path soldr itself wraps.)
-//! Rather than ask zccache to retry a chain
-//! (reflink → hardlink → copy) on every cache hit, soldr probes **once**,
-//! before the build starts, whether the specific `(zccache cache dir,
-//! cargo target dir)` pair supports a reflink or a hardlink
-//! (`soldr_platform::fs::delivery_probe::probe_delivery_capability`),
-//! and puts the single, explicit answer — `REFLINK` or `COPY` — on the cargo
-//! child. A hardlink-capable pair gets `COPY`: a hardlinked Rust output is
-//! the store's read-only inode and rustc cannot rebuild it (soldr#4219). This applies whenever the resolved mode is `AUTO` —
-//! from *any* tier, including the user's own literal `ZCCACHE_MODE=AUTO` —
-//! or nothing is configured at all. An explicit `LINK`, `COPY`, `REFLINK`,
-//! or `REFLINK_OR_LINK_OR_COPY` is honored unchanged. See
-//! [`ResolvedZccacheMode::child_env_value`] and [`child_env_value_for`].
-//!
-//! `REFLINK_OR_LINK_OR_COPY` ships in zccache 1.15.0 as the new explicit
-//! spelling of the old `AUTO` chain; soldr accepts it as a valid explicit
-//! user/soldr value and simply forwards it, but never *injects* it itself
-//! (it injects the probed, single mode instead). `REFLINK`, `LINK`, and
-//! `COPY` already exist in the pinned zccache `=1.14.14`, so probing and
-//! injecting one of those three needs no zccache version bump — see
-//! soldr#3440 for the compatibility finding.
-//!
-//! Unlike [`crate::core::jobs`], an unrecognised value is an error rather
-//! than a fall-through: silently delivering hardlinks to someone who asked
-//! for `COPY` defeats the reason they asked. The embedded service only logs
-//! an invalid `ZCCACHE_MODE`, so soldr rejects every tier, including the
-//! user's own variable, before the build starts.
+//! Unlike [`crate::core::jobs`], unrecognized values at any tier fail before
+//! the build starts so delivery-mode guarantees are never silently downgraded.
 
 use serde::Deserialize;
 use std::fmt;
@@ -213,11 +185,27 @@ impl ResolvedZccacheMode {
     /// probed answer applies there too (zccache#1792). Any other mode keeps
     /// the original rule: only a soldr-owned source is injected; the user's
     /// own explicit `ZCCACHE_MODE` already reaches zccache unaided.
-    pub fn child_env_value(self, probe: impl FnOnce() -> ZccacheMode) -> Option<&'static str> {
+    pub fn child_env_mode(self, probe: impl FnOnce() -> ZccacheMode) -> Option<ZccacheMode> {
         if self.mode == ZccacheMode::Auto {
-            return Some(probe().as_str());
+            return Some(probe());
         }
-        self.source.soldr_owned().then(|| self.mode.as_str())
+        self.source.soldr_owned().then_some(self.mode)
+    }
+
+    pub fn child_env_value(self, probe: impl FnOnce() -> ZccacheMode) -> Option<&'static str> {
+        self.child_env_mode(probe).map(ZccacheMode::as_str)
+    }
+}
+
+/// [`ResolvedZccacheMode::child_env_mode`], extended to the "nothing
+/// configured at all" case: unset also means "soldr decides" (zccache#1792).
+pub fn child_env_mode_for(
+    resolved: Option<ResolvedZccacheMode>,
+    probe: impl FnOnce() -> ZccacheMode,
+) -> Option<ZccacheMode> {
+    match resolved {
+        None => Some(probe()),
+        Some(resolved) => resolved.child_env_mode(probe),
     }
 }
 
@@ -229,10 +217,7 @@ pub fn child_env_value_for(
     resolved: Option<ResolvedZccacheMode>,
     probe: impl FnOnce() -> ZccacheMode,
 ) -> Option<&'static str> {
-    match resolved {
-        None => Some(probe().as_str()),
-        Some(resolved) => resolved.child_env_value(probe),
-    }
+    child_env_mode_for(resolved, probe).map(ZccacheMode::as_str)
 }
 
 /// A configured value that is not one of the five modes.

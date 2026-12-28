@@ -64,6 +64,8 @@ from .type_defs import (
     AttachLoadBalancerTlsCertificateResultTypeDef,
     AttachStaticIpRequestTypeDef,
     AttachStaticIpResultTypeDef,
+    CheckSubdomainAvailabilityRequestTypeDef,
+    CheckSubdomainAvailabilityResultTypeDef,
     CloseInstancePublicPortsRequestTypeDef,
     CloseInstancePublicPortsResultTypeDef,
     ContainerServicesListResultTypeDef,
@@ -116,6 +118,8 @@ from .type_defs import (
     CreateRelationalDatabaseResultTypeDef,
     CreateRelationalDatabaseSnapshotRequestTypeDef,
     CreateRelationalDatabaseSnapshotResultTypeDef,
+    CreateSubdomainRequestTypeDef,
+    CreateSubdomainResultTypeDef,
     DeleteAlarmRequestTypeDef,
     DeleteAlarmResultTypeDef,
     DeleteAutoSnapshotRequestTypeDef,
@@ -156,6 +160,8 @@ from .type_defs import (
     DeleteRelationalDatabaseResultTypeDef,
     DeleteRelationalDatabaseSnapshotRequestTypeDef,
     DeleteRelationalDatabaseSnapshotResultTypeDef,
+    DeleteSubdomainRequestTypeDef,
+    DeleteSubdomainResultTypeDef,
     DetachCertificateFromDistributionRequestTypeDef,
     DetachCertificateFromDistributionResultTypeDef,
     DetachDiskRequestTypeDef,
@@ -298,6 +304,8 @@ from .type_defs import (
     GetStaticIpResultTypeDef,
     GetStaticIpsRequestTypeDef,
     GetStaticIpsResultTypeDef,
+    GetSubdomainsRequestTypeDef,
+    GetSubdomainsResultTypeDef,
     ImportKeyPairRequestTypeDef,
     ImportKeyPairResultTypeDef,
     IsVpcPeeredResultTypeDef,
@@ -365,6 +373,8 @@ from .type_defs import (
     UpdateRelationalDatabaseParametersResultTypeDef,
     UpdateRelationalDatabaseRequestTypeDef,
     UpdateRelationalDatabaseResultTypeDef,
+    UpdateSubdomainAssociationRequestTypeDef,
+    UpdateSubdomainAssociationResultTypeDef,
 )
 
 if sys.version_info >= (3, 12):
@@ -480,6 +490,16 @@ class LightsailClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/lightsail/client/attach_static_ip.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_lightsail/client/#attach_static_ip)
+        """
+
+    async def check_subdomain_availability(
+        self, **kwargs: Unpack[CheckSubdomainAvailabilityRequestTypeDef]
+    ) -> CheckSubdomainAvailabilityResultTypeDef:
+        """
+        Checks whether a Lightsail subdomain is available to create.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/lightsail/client/check_subdomain_availability.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_lightsail/client/#check_subdomain_availability)
         """
 
     async def close_instance_public_ports(
@@ -752,6 +772,17 @@ class LightsailClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_lightsail/client/#create_relational_database_snapshot)
         """
 
+    async def create_subdomain(
+        self, **kwargs: Unpack[CreateSubdomainRequestTypeDef]
+    ) -> CreateSubdomainResultTypeDef:
+        """
+        Creates a Lightsail subdomain, such as <code>mysite</code>, with the web
+        address <code>mysite.amazonlightsail.com</code>.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/lightsail/client/create_subdomain.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_lightsail/client/#create_subdomain)
+        """
+
     async def delete_alarm(
         self, **kwargs: Unpack[DeleteAlarmRequestTypeDef]
     ) -> DeleteAlarmResultTypeDef:
@@ -963,6 +994,16 @@ class LightsailClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/lightsail/client/delete_relational_database_snapshot.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_lightsail/client/#delete_relational_database_snapshot)
+        """
+
+    async def delete_subdomain(
+        self, **kwargs: Unpack[DeleteSubdomainRequestTypeDef]
+    ) -> DeleteSubdomainResultTypeDef:
+        """
+        Deletes a Lightsail subdomain.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/lightsail/client/delete_subdomain.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_lightsail/client/#delete_subdomain)
         """
 
     async def detach_certificate_from_distribution(
@@ -1718,6 +1759,16 @@ class LightsailClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_lightsail/client/#get_static_ips)
         """
 
+    async def get_subdomains(
+        self, **kwargs: Unpack[GetSubdomainsRequestTypeDef]
+    ) -> GetSubdomainsResultTypeDef:
+        """
+        Returns information about one or more of your Lightsail subdomains.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/lightsail/client/get_subdomains.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_lightsail/client/#get_subdomains)
+        """
+
     async def import_key_pair(
         self, **kwargs: Unpack[ImportKeyPairRequestTypeDef]
     ) -> ImportKeyPairResultTypeDef:
@@ -2070,6 +2121,17 @@ class LightsailClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/lightsail/client/update_relational_database_parameters.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_lightsail/client/#update_relational_database_parameters)
+        """
+
+    async def update_subdomain_association(
+        self, **kwargs: Unpack[UpdateSubdomainAssociationRequestTypeDef]
+    ) -> UpdateSubdomainAssociationResultTypeDef:
+        """
+        Associates a Lightsail subdomain with a resource, disassociates it from a
+        resource, or moves it from one resource to another resource.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/lightsail/client/update_subdomain_association.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_lightsail/client/#update_subdomain_association)
         """
 
     @overload  # type: ignore[override]

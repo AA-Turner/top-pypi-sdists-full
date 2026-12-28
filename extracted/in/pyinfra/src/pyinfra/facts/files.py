@@ -12,11 +12,10 @@ from __future__ import annotations
 
 import re
 import stat
-from datetime import datetime, timezone
-from typing import TYPE_CHECKING
+from datetime import datetime, UTC
+from typing import TYPE_CHECKING, Literal, NotRequired
 
-from typing_extensions import NotRequired, TypedDict, override
-from typing import Literal
+from typing_extensions import TypedDict, override
 
 from pyinfra.api import StringCommand
 from pyinfra.api.command import QuoteString, make_formatted_string_command
@@ -26,7 +25,8 @@ from pyinfra.facts.util.units import parse_size
 
 LINUX_STAT_COMMAND = "stat -c 'user=%U group=%G mode=%A atime=%X mtime=%Y ctime=%Z size=%s %N'"
 BSD_STAT_COMMAND = "stat -f 'user=%Su group=%Sg mode=%Sp atime=%a mtime=%m ctime=%c size=%z %N%SY'"
-LS_COMMAND = "ls -ld"
+# Match the UTC timestamps returned by both stat commands.
+LS_COMMAND = "TZ=UTC0 ls -ld"
 
 STAT_REGEX = (
     r"user=(.*) group=(.*) mode=(.*) "
@@ -103,7 +103,7 @@ def _parse_mode(mode: str) -> int:
 def _parse_datetime(value: str) -> datetime | None:
     value = try_int(value)
     if isinstance(value, int):
-        return datetime.fromtimestamp(value, timezone.utc).replace(tzinfo=None)
+        return datetime.fromtimestamp(value, UTC).replace(tzinfo=None)
     return None
 
 
@@ -432,7 +432,7 @@ class HashFileFactBase(FactBaseOptionalStr):
 class Sha1File(HashFileFactBase, digits=40, cmds=["sha1sum", "shasum", "sha1"]):
     """
     Returns a SHA1 hash of a file. Works with both sha1sum and sha1. Returns
-    ``None`` if the file doest not exist.
+    ``None`` if the file does not exist.
     """
 
 
@@ -565,7 +565,7 @@ class FindFilesBase(FactBase):
 
             if size is not None:
                 command.append("-size")
-                command.append(f"{size}c")
+                command.append(f"{parse_size(size)}c")
 
         if maxdepth is not None and "-maxdepth" not in args:
             command.append("-maxdepth")
@@ -686,9 +686,16 @@ class Block(FactBase):
             QuoteString(f"{MISSING}{path}"),
         )
 
+        # markers are passed as arguments and matched literally (not as regexes) so that
+        # characters like ``/`` or ``'`` in them can't break the awk program
         cmd = StringCommand(
-            f"awk '/{end}/{{ f=0}} f; /{start}/{{ f=1}} ' ",
+            'awk \'BEGIN {s=ARGV[2]; e=ARGV[3]; ARGV[2]=ARGV[3]=""} '
+            "index($0, e) {f=0} f; index($0, s) {f=1}' ",
             QuoteString(path),
+            " ",
+            QuoteString(start),
+            " ",
+            QuoteString(end),
             " || ",
             backstop,
             _separator="",

@@ -137,6 +137,7 @@ def validate_tool_result(result: ToolResult) -> ToolResult:
         structured=copy_durable_json_value(result.structured, "structured"),
         artifacts=copy_durable_json_value(result.artifacts, "artifacts"),
         is_error=result.is_error,
+        no_outside_content=result.no_outside_content,
     )
 
 
@@ -213,6 +214,7 @@ def redact_tool_result(result: ToolResult, redactor: SecretRedactor) -> ToolResu
         structured=redactor.redact_json(result.structured),
         artifacts=redactor.redact_json(result.artifacts),
         is_error=result.is_error,
+        no_outside_content=result.no_outside_content,
     )
 
 
@@ -294,6 +296,7 @@ def redact_tool_result_event(
             structured=structured,
             artifacts=redacted_result.artifacts,
             is_error=redacted_result.is_error,
+            no_outside_content=redacted_result.no_outside_content,
         )
     if event_controls:
         payload.update(event_controls)
@@ -480,6 +483,7 @@ def _tool_result_without_terminal_controls(
         structured=structured,
         artifacts=result.artifacts,
         is_error=result.is_error,
+        no_outside_content=result.no_outside_content,
     )
 
 
@@ -541,6 +545,7 @@ def redact_runtime_owned_tool_call_outcomes(
                 structured=redacted_structured,
                 artifacts=redacted_result.artifacts,
                 is_error=redacted_result.is_error,
+                no_outside_content=redacted_result.no_outside_content,
             )
         redacted_outcomes.append(
             runtime_records.ToolCallOutcome(
@@ -646,6 +651,7 @@ def portable_result_evidence(
     value: Any,
     *,
     redactor: SecretRedactor | None = None,
+    max_bytes: int = _MAX_PORTABLE_EVIDENCE_UTF8_BYTES,
 ) -> _PortableEvidence:
     """Project portable siblings from an untrusted result under fixed limits."""
 
@@ -654,7 +660,7 @@ def portable_result_evidence(
     try:
         salvaged = _salvage_portable_value(
             value,
-            max_bytes=_MAX_PORTABLE_EVIDENCE_UTF8_BYTES,
+            max_bytes=max_bytes,
             depth=0,
             active_container_ids=set(),
             state=state,
@@ -666,7 +672,7 @@ def portable_result_evidence(
         return _PortableEvidence(value=None, included=False, incomplete=True)
     if not json_utf8_size_within_limit(
         salvaged,
-        _MAX_PORTABLE_EVIDENCE_UTF8_BYTES,
+        max_bytes,
         ensure_ascii=False,
     ):
         # The recursive accounting is exact for ordinary JSON values. Keep this
@@ -919,6 +925,7 @@ def _redact_terminal_result(result: ToolResult, redactor: SecretRedactor) -> Too
         structured=redacted_structured,
         artifacts=redactor.redact_json(result.artifacts),
         is_error=result.is_error,
+        no_outside_content=result.no_outside_content,
     )
 
 

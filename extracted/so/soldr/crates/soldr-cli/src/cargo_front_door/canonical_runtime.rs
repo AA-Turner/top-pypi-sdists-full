@@ -23,6 +23,26 @@ pub(super) struct CanonicalRun {
 }
 
 pub(super) fn prepare(args: &[String], cache_enabled: bool) -> Result<CanonicalRun, SoldrError> {
+    prepare_in(args, &std::env::current_dir()?, cache_enabled)
+}
+
+/// Resolve the canonical cargo argv for an in-process verdict probe (`soldr#5559`).
+/// Returns `None` when canonical enforcement would refuse or cannot be evaluated,
+/// so the caller falls through to the normal child `soldr cargo` invocation.
+pub(crate) fn verdict_args_for(
+    args: &[String],
+    cwd: &Path,
+    cache_enabled: bool,
+) -> Option<Vec<String>> {
+    let run = prepare_in(args, cwd, cache_enabled).ok()?;
+    (!run.refused).then_some(run.args)
+}
+
+fn prepare_in(
+    args: &[String],
+    cwd: &Path,
+    cache_enabled: bool,
+) -> Result<CanonicalRun, SoldrError> {
     let mut run = CanonicalRun {
         args: args.to_vec(),
         unify: false,
@@ -36,11 +56,11 @@ pub(super) fn prepare(args: &[String], cache_enabled: bool) -> Result<CanonicalR
     let Some(verb) = CompilingVerb::from_args(&stripped) else {
         return Ok(run);
     };
-    let start = invocation_directory(&stripped)?;
+    let start = invocation_directory(&stripped, cwd);
     let Some((mut profile, manifest)) = profile_from(&start)? else {
         return Ok(run);
     };
-    let channel = build_channel(explicit_toolchain.as_deref(), &std::env::current_dir()?)?;
+    let channel = build_channel(explicit_toolchain.as_deref(), cwd)?;
     run.unify = unifies(profile.unify, channel.as_deref());
     // The comparator sees the effective mode, never an unresolved Auto.
     profile.unify = if run.unify {
@@ -102,7 +122,7 @@ fn enforcement(
     }
 }
 
-fn invocation_directory(args: &[String]) -> Result<PathBuf, SoldrError> {
+fn invocation_directory(args: &[String], cwd: &Path) -> PathBuf {
     let mut iter = args.iter().take_while(|arg| arg.as_str() != "--");
     while let Some(arg) = iter.next() {
         let value = if arg == "--manifest-path" {
@@ -111,11 +131,11 @@ fn invocation_directory(args: &[String]) -> Result<PathBuf, SoldrError> {
             arg.strip_prefix("--manifest-path=")
         };
         if let Some(value) = value {
-            let path = std::env::current_dir()?.join(value);
-            return Ok(path.parent().unwrap_or(Path::new(".")).to_path_buf());
+            let path = cwd.join(value);
+            return path.parent().unwrap_or(Path::new(".")).to_path_buf();
         }
     }
-    Ok(std::env::current_dir()?)
+    cwd.to_path_buf()
 }
 
 pub(crate) fn build_channel(
@@ -198,17 +218,56 @@ fn build_canonical_metadata_command(
     channel: Option<&str>,
     globals: &[String],
 ) -> std::process::Command {
-    let mut command = std::process::Command::new(cargo);
-    command
-        .args([
-            "metadata",
-            "--no-deps",
-            "--format-version",
-            "1",
-            "--manifest-path",
-        ])
-        .arg(manifest)
-        .args(globals);
+    let mut offline = false;
+    let mut locked = false;
+    let mut frozen = false;
+    let mut config_overrides = Vec::new();
+    let mut iter = globals.iter();
+    while let Some(arg) = iter.next() {
+        match arg.as_str() {
+            "--offline" => offline = true,
+            "--locked" => locked = true,
+            "--frozen" => frozen = true,
+            "--config" => {
+                if let Some(value) = iter.next() {
+                    config_overrides.push(value.clone());
+                }
+            }
+            _ => {
+                if let Some(value) = arg.strip_prefix("--config=") {
+                    config_overrides.push(value.to_owned());
+                }
+            }
+        }
+    }
+    let offline_policy = if frozen {
+        crate::core::tools::cargo::OfflinePolicy::Frozen
+    } else if offline && locked {
+        crate::core::tools::cargo::OfflinePolicy::OfflineLocked
+    } else if offline {
+        crate::core::tools::cargo::OfflinePolicy::Offline
+    } else if locked {
+        crate::core::tools::cargo::OfflinePolicy::Locked
+    } else {
+        crate::core::tools::cargo::OfflinePolicy::Online
+    };
+    let mut command =
+        crate::core::tools::cargo::Cargo::with_options(crate::core::tools::cargo::CargoOptions {
+            executable: crate::core::tools::cargo::CargoExecutable::Path(cargo),
+            env_kind: crate::core::tools::cargo::CargoEnvKind::Probe {
+                scrub_rustflags: true,
+            },
+            ..crate::core::tools::cargo::CargoOptions::default()
+        })
+        .render_request(crate::core::tools::cargo::CargoRequest::Metadata(
+            crate::core::tools::cargo::MetadataRequest {
+                no_deps: true,
+                offline: offline_policy,
+                manifest_path: Some(manifest),
+                config_overrides,
+                ..crate::core::tools::cargo::MetadataRequest::default()
+            },
+        ));
     crate::binaries::apply_resolved_toolchain_homes(&mut command, cargo);
     crate::toolchain_dir_name::carry_toolchain_into_probe(
         &mut command,
@@ -217,14 +276,6 @@ fn build_canonical_metadata_command(
     if let Some(channel) = channel {
         command.env_key(crate::core::EnvKey::RustupToolchain, channel);
     }
-    // Metadata is observational: never inherit build wrappers, cross-target
-    // rustflags, or porcelain mode into the probe (soldr#4175, #4597, #4195).
-    command
-        .env_remove_key(crate::core::EnvKey::RustcWrapper)
-        .env_remove_key(crate::core::EnvKey::RustcWorkspaceWrapper)
-        .env_remove_key(crate::core::EnvKey::CargoEncodedRustflags)
-        .env_remove_key(crate::core::EnvKey::Rustflags)
-        .env_remove_key(crate::core::EnvKey::SoldrPorcelain);
     command
 }
 

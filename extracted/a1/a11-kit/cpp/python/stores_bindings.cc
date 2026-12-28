@@ -21,6 +21,7 @@
 #include <utility>
 #include <vector>
 
+#include <Python.h>
 #include <absl/status/status.h>
 #include <absl/status/statusor.h>
 #include <absl/time/time.h>
@@ -229,7 +230,144 @@ void ValidateWriterOptions(const stores::ChunkStoreWriterOptions& options) {
   }
 }
 
+constexpr const char* kDeferredStartCapsuleName =
+    "a11._native._writer_deferred_start";
+
+struct WriterDeferredStart {
+  std::shared_ptr<stores::ChunkStoreWriter> pending_owner;
+  PyObject* absl_nullable scheduled_loop = nullptr;
+};
+
+void DestroyWriterDeferredStart(PyObject* capsule) {
+  auto* state = static_cast<WriterDeferredStart*>(
+      PyCapsule_GetPointer(capsule, kDeferredStartCapsuleName));
+  if (state == nullptr) {
+    PyErr_Clear();
+    return;
+  }
+  delete state;
+}
+
+PyObject* absl_nullable WriterStartCallbackFn() {
+  static PyObject* callback = nullptr;
+  if (callback != nullptr) {
+    return callback;
+  }
+  if (InterpreterIsGoingAway()) {
+    return nullptr;
+  }
+  py::object fn = py::cpp_function([](py::handle capsule) {
+    auto* state = static_cast<WriterDeferredStart*>(
+        PyCapsule_GetPointer(capsule.ptr(), kDeferredStartCapsuleName));
+    if (state == nullptr) {
+      PyErr_Clear();
+      return;
+    }
+    std::shared_ptr<stores::ChunkStoreWriter> writer =
+        std::move(state->pending_owner);
+    state->scheduled_loop = nullptr;
+    if (writer != nullptr) {
+      WithoutGil([&] {
+        if (writer->queue_size() > 0) {
+          writer->EnsureStarted();
+        }
+      });
+    }
+  });
+  callback = fn.release().ptr();
+  RegisterAtexitCacheSlot(&callback);
+  return callback;
+}
+
 }  // namespace
+
+void ScheduleWriterEnsureStarted(
+    py::handle owner_obj,
+    const std::shared_ptr<stores::ChunkStoreWriter>& writer, py::handle loop) {
+  static PyObject* key_deferred_start = nullptr;
+  static PyObject* name_call_soon = nullptr;
+  bool owned_key = false;
+  PyObject* key = GetOrInternNameCached(&key_deferred_start,
+                                        "_a11_deferred_start", &owned_key);
+  PyObject* fn = WriterStartCallbackFn();
+  if (key == nullptr || fn == nullptr) {
+    if (owned_key) {
+      Py_XDECREF(key);
+    }
+    py::object fallback = py::cpp_function(
+        [writer] { WithoutGil([&] { writer->EnsureStarted(); }); });
+    loop.attr("call_soon")(std::move(fallback));
+    return;
+  }
+
+  PyObject** dict_ptr = _PyObject_GetDictPtr(owner_obj.ptr());
+  PyObject* dict = dict_ptr != nullptr ? *dict_ptr : nullptr;
+  if (dict == nullptr) {
+    dict = PyObject_GenericGetDict(owner_obj.ptr(), nullptr);
+    if (dict == nullptr) {
+      PyErr_Clear();
+      if (owned_key) {
+        Py_DECREF(key);
+      }
+      py::object fallback = py::cpp_function(
+          [writer] { WithoutGil([&] { writer->EnsureStarted(); }); });
+      loop.attr("call_soon")(std::move(fallback));
+      return;
+    }
+  } else {
+    Py_INCREF(dict);
+  }
+
+  PyObject* cap = PyDict_GetItem(dict, key);
+  if (cap == nullptr) {
+    auto* state = new WriterDeferredStart();
+    cap = PyCapsule_New(state, kDeferredStartCapsuleName,
+                        DestroyWriterDeferredStart);
+    if (cap == nullptr) {
+      delete state;
+      Py_DECREF(dict);
+      if (owned_key) {
+        Py_DECREF(key);
+      }
+      throw py::error_already_set();
+    }
+    const int set_rc = PyDict_SetItem(dict, key, cap);
+    Py_DECREF(cap);
+    if (set_rc < 0) {
+      Py_DECREF(dict);
+      if (owned_key) {
+        Py_DECREF(key);
+      }
+      throw py::error_already_set();
+    }
+    cap = PyDict_GetItem(dict, key);
+  }
+  if (owned_key) {
+    Py_DECREF(key);
+  }
+
+  auto* state = static_cast<WriterDeferredStart*>(
+      PyCapsule_GetPointer(cap, kDeferredStartCapsuleName));
+  if (state == nullptr) {
+    Py_DECREF(dict);
+    throw py::error_already_set();
+  }
+  if (state->scheduled_loop == loop.ptr() && state->pending_owner == writer) {
+    Py_DECREF(dict);
+    return;
+  }
+  state->pending_owner = writer;
+  state->scheduled_loop = loop.ptr();
+  PyObject* res = CallMethodTwoArgsCached(loop.ptr(), &name_call_soon,
+                                          "call_soon", fn, cap);
+  Py_DECREF(dict);
+  if (res == nullptr) {
+    state->pending_owner.reset();
+    state->scheduled_loop = nullptr;
+    throw py::error_already_set();
+  }
+  Py_DECREF(res);
+}
 
 void BindStores(py::module_& module) {
   py::class_<stores::ChunkStoreReaderOptions>(module, "ChunkStoreReaderOptions")
@@ -351,14 +489,14 @@ void BindStores(py::module_& module) {
            "returns an awaitable so callers never block the event loop.")
       .def(
           "get",
-          [](const std::shared_ptr<ChunkStore>& self, std::uint32_t seq,
+          [](ChunkStore& self, std::uint32_t seq,
              const py::typing::Optional<NativeTime>& deadline) {
             absl::StatusOr<absl::Time> converted = PythonDeadline(deadline);
             if (!converted.ok()) {
               return StoreFuture(
                   InvalidFuture<data::NodeFragment>(converted.status()));
             }
-            return StoreFuture(self->Get(seq, *converted));
+            return StoreFuture(self.Get(seq, *converted));
           },
           R"doc(Await the fragment stored at a sequence number. The future resolves when the fragment is available or the optional deadline elapses.
 
@@ -372,8 +510,7 @@ Examples:
           py::arg("seq"), py::arg("deadline") = py::none())
       .def(
           "get_by_arrival_order",
-          [](const std::shared_ptr<ChunkStore>& self,
-             std::uint64_t arrival_order,
+          [](ChunkStore& self, std::uint64_t arrival_order,
              const py::typing::Optional<NativeTime>& deadline) {
             absl::StatusOr<absl::Time> converted = PythonDeadline(deadline);
             if (!converted.ok()) {
@@ -381,7 +518,7 @@ Examples:
                   InvalidFuture<data::NodeFragment>(converted.status()));
             }
             return StoreFuture(
-                self->GetByArrivalOrder(arrival_order, *converted));
+                self.GetByArrivalOrder(arrival_order, *converted));
           },
           "Await the fragment identified by the order in which it arrived "
           "rather than its sequence number. The future resolves when the "
@@ -389,15 +526,15 @@ Examples:
           py::arg("arrival_order"), py::arg("deadline") = py::none())
       .def(
           "next",
-          [](const std::shared_ptr<ChunkStore>& self,
-             const py::typing::Optional<NativeTime>& deadline, size_t limit) {
+          [](ChunkStore& self, const py::typing::Optional<NativeTime>& deadline,
+             size_t limit) {
             absl::StatusOr<absl::Time> converted = PythonDeadline(deadline);
             if (!converted.ok()) {
               return StoreFuture(
                   InvalidFuture<std::vector<std::optional<data::NodeFragment>>>(
                       converted.status()));
             }
-            return StoreFuture(self->Next(*converted, limit));
+            return StoreFuture(self.Next(*converted, limit));
           },
           "Await up to `limit` of the next available fragments as a stream. "
           "This is the primary way an agent reads chunks as they are "
@@ -407,9 +544,8 @@ Examples:
           py::arg("deadline") = py::none(), py::arg("limit") = 1)
       .def(
           "put",
-          [](const std::shared_ptr<ChunkStore>& self,
-             data::NodeFragment fragment) {
-            return StoreFuture(self->Put(std::move(fragment)));
+          [](ChunkStore& self, data::NodeFragment fragment) {
+            return StoreFuture(self.Put(std::move(fragment)));
           },
           R"doc(Append a single fragment and await its assigned sequence number. The future resolves once the backing store accepts the write.
 
@@ -423,9 +559,8 @@ Examples:
           py::arg("fragment"))
       .def(
           "put_many",
-          [](const std::shared_ptr<ChunkStore>& self,
-             std::vector<data::NodeFragment> fragments) {
-            return StoreFuture(self->PutMany(std::move(fragments)));
+          [](ChunkStore& self, std::vector<data::NodeFragment> fragments) {
+            return StoreFuture(self.PutMany(std::move(fragments)));
           },
           "Append several fragments in one batch and await their assigned "
           "sequence numbers. Prefer this over repeated `put` calls when an "
@@ -433,41 +568,36 @@ Examples:
           py::arg("fragments"))
       .def(
           "clear_data",
-          [](const std::shared_ptr<ChunkStore>& self, std::uint32_t seq) {
-            return StoreFuture(self->ClearData(seq));
+          [](ChunkStore& self, std::uint32_t seq) {
+            return StoreFuture(self.ClearData(seq));
           },
           "Erase the payload of the fragment at a sequence number while "
           "keeping its slot, and await the resulting fragment.",
           py::arg("seq"))
       .def(
           "get_seq_for_arrival_order",
-          [](const std::shared_ptr<ChunkStore>& self,
-             std::uint64_t arrival_order) {
-            return StoreFuture(self->GetSeqForArrivalOrder(arrival_order));
+          [](ChunkStore& self, std::uint64_t arrival_order) {
+            return StoreFuture(self.GetSeqForArrivalOrder(arrival_order));
           },
           "Await the sequence number that corresponds to a given arrival "
           "order.",
           py::arg("arrival_order"))
       .def(
           "get_final_seq",
-          [](const std::shared_ptr<ChunkStore>& self) {
-            return StoreFuture(self->GetFinalSeq());
-          },
+          [](ChunkStore& self) { return StoreFuture(self.GetFinalSeq()); },
           "Await the explicitly marked final sequence, or None if no "
           "fragment has declared finality. Finality is independent of write "
           "closure: closing the store does not create a final sequence.")
       .def(
           "get_write_status",
-          [](const std::shared_ptr<ChunkStore>& self) {
-            return StoreFuture(self->GetWriteStatus());
-          },
+          [](ChunkStore& self) { return StoreFuture(self.GetWriteStatus()); },
           "Read write-closure status without consuming fragments; None while "
           "open.")
       .def(
           "close_writes_with_status",
-          [](const std::shared_ptr<ChunkStore>& self,
-             const PyLike<NativeStatus>& status, bool return_existing) {
-            return StoreFuture(self->CloseWritesWithStatus(
+          [](ChunkStore& self, const PyLike<NativeStatus>& status,
+             bool return_existing) {
+            return StoreFuture(self.CloseWritesWithStatus(
                 StatusFromPython(status), return_existing));
           },
           R"doc(Seal the store against further writes with a terminal status and await completion. Waiting readers are released. With `return_status_if_already_closed`, a repeated close returns the status recorded by the first.
@@ -481,11 +611,94 @@ Examples:
 )doc",
           py::arg("status"), py::arg("return_status_if_already_closed") = false)
       .def(
-          "size",
-          [](const std::shared_ptr<ChunkStore>& self) {
-            return StoreFuture(self->Size());
-          },
+          "size", [](ChunkStore& self) { return StoreFuture(self.Size()); },
           "Await the number of fragments currently in the store.")
+      .def(
+          "_fast_get",
+          [](ChunkStore& self, std::uint32_t seq,
+             const py::typing::Optional<NativeTime>& deadline)
+              -> PyAwaitable<data::NodeFragment> {
+            absl::StatusOr<absl::Time> converted = PythonDeadline(deadline);
+            if (!converted.ok()) {
+              return PyAwaitable<data::NodeFragment>(
+                  MakeFastCoroutineError(converted.status()));
+            }
+            return FutureToFastCoroutine(self.Get(seq, *converted));
+          },
+          "Internal helper: fast-coroutine get.", py::arg("seq"),
+          py::arg("deadline") = py::none())
+      .def(
+          "_fast_get_by_arrival_order",
+          [](ChunkStore& self, std::uint64_t arrival_order,
+             const py::typing::Optional<NativeTime>& deadline)
+              -> PyAwaitable<data::NodeFragment> {
+            absl::StatusOr<absl::Time> converted = PythonDeadline(deadline);
+            if (!converted.ok()) {
+              return PyAwaitable<data::NodeFragment>(
+                  MakeFastCoroutineError(converted.status()));
+            }
+            return FutureToFastCoroutine(
+                self.GetByArrivalOrder(arrival_order, *converted));
+          },
+          "Internal helper: fast-coroutine get_by_arrival_order.",
+          py::arg("arrival_order"), py::arg("deadline") = py::none())
+      .def(
+          "_fast_next",
+          [](ChunkStore& self, const py::typing::Optional<NativeTime>& deadline,
+             size_t limit)
+              -> PyAwaitable<std::vector<std::optional<data::NodeFragment>>> {
+            absl::StatusOr<absl::Time> converted = PythonDeadline(deadline);
+            if (!converted.ok()) {
+              return PyAwaitable<
+                  std::vector<std::optional<data::NodeFragment>>>(
+                  MakeFastCoroutineError(converted.status()));
+            }
+            return FutureToFastCoroutine(self.Next(*converted, limit));
+          },
+          "Internal helper: fast-coroutine next.",
+          py::arg("deadline") = py::none(), py::arg("limit") = 1)
+      .def(
+          "_fast_put",
+          [](ChunkStore& self, data::NodeFragment fragment) {
+            return FutureToFastCoroutine(self.Put(std::move(fragment)));
+          },
+          "Internal helper: fast-coroutine put.", py::arg("fragment"))
+      .def(
+          "_fast_put_many",
+          [](ChunkStore& self, std::vector<data::NodeFragment> fragments) {
+            return FutureToFastCoroutine(self.PutMany(std::move(fragments)));
+          },
+          "Internal helper: fast-coroutine put_many.", py::arg("fragments"))
+      .def(
+          "_fast_clear_data",
+          [](ChunkStore& self, std::uint32_t seq) {
+            return FutureToFastCoroutine(self.ClearData(seq));
+          },
+          "Internal helper: fast-coroutine clear_data.", py::arg("seq"))
+      .def(
+          "_fast_get_seq_for_arrival_order",
+          [](ChunkStore& self, std::uint64_t arrival_order) {
+            return FutureToFastCoroutine(
+                self.GetSeqForArrivalOrder(arrival_order));
+          },
+          "Internal helper: fast-coroutine get_seq_for_arrival_order.",
+          py::arg("arrival_order"))
+      .def(
+          "_fast_get_final_seq",
+          [](ChunkStore& self) {
+            return FutureToFastCoroutine(self.GetFinalSeq());
+          },
+          "Internal helper: fast-coroutine get_final_seq.")
+      .def(
+          "_fast_get_write_status",
+          [](ChunkStore& self) {
+            return FutureToFastCoroutine(self.GetWriteStatus());
+          },
+          "Internal helper: fast-coroutine get_write_status.")
+      .def(
+          "_fast_size",
+          [](ChunkStore& self) { return FutureToFastCoroutine(self.Size()); },
+          "Internal helper: fast-coroutine size.")
       .def(
           "get_id",
           [](const ChunkStore& self) { return ValueOrThrow(self.GetId()); },
@@ -1104,9 +1317,10 @@ Examples:
           py::arg("final") = false)
       .def(
           "enqueue_chunk",
-          [](const std::shared_ptr<stores::ChunkStoreWriter>& self,
-             data::Chunk chunk, const py::typing::Optional<py::int_>& seq,
-             bool final) {
+          [](py::handle py_self, data::Chunk chunk,
+             const py::typing::Optional<py::int_>& seq, bool final) {
+            auto self =
+                py_self.cast<std::shared_ptr<stores::ChunkStoreWriter>>();
             const std::optional<std::uint64_t> converted =
                 OptionalUnsignedOption(
                     seq, std::numeric_limits<std::uint32_t>::max(), "seq");
@@ -1116,21 +1330,33 @@ Examples:
                           static_cast<std::uint32_t>(*converted))
                     : std::nullopt;
             // Enqueue only.
-            stores::ChunkStoreWrite write = WithoutGil([&] {
-              return self->EnqueueChunk(std::move(chunk), seq_number, final,
-                                        false);
-            });
-            py::object confirmation = StoreFuture(write.confirmation);
-            py::object admission = py::none();
-            if (write.admitted.IsReady()) {
-              absl::StatusOr<a11::Unit> result = write.admitted.Await();
-              if (!result.ok()) {
-                confirmation.attr("cancel")();
-                ThrowStatus(result.status());
+            stores::ChunkStoreWrite write;
+            std::optional<absl::StatusOr<a11::Unit>> admitted_result;
+            WithoutGil([&] {
+              write = self->EnqueueChunk(std::move(chunk), seq_number, final,
+                                         false);
+              if (write.admitted.IsReady()) {
+                admitted_result.emplace(write.admitted.Await());
+                if (!admitted_result->ok()) {
+                  write.confirmation.Cancel().IgnoreError();
+                }
               }
-              py::module_::import("asyncio").attr("get_running_loop")().attr(
-                  "call_soon")(
-                  py::cpp_function([self] { self->EnsureStarted(); }));
+            });
+            if (admitted_result.has_value() && !admitted_result->ok()) {
+              ThrowStatus(admitted_result->status());
+            }
+            py::object loop = GetRunningLoop();
+            py::object confirmation =
+                write.confirmation.TryGetReady() != nullptr
+                    ? StoreFuture(std::move(write.confirmation))
+                    : future_internal::FutureToPythonPendingConverted(
+                          loop, std::move(write.confirmation),
+                          [](const std::uint32_t& value) -> py::object {
+                            return py::cast(value);
+                          });
+            py::object admission = py::none();
+            if (admitted_result.has_value()) {
+              ScheduleWriterEnsureStarted(py_self, self, loop);
             } else {
               admission = StoreFuture(std::move(write.admitted));
             }

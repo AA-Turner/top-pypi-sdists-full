@@ -13,6 +13,7 @@ import itertools
 import json
 import re
 from collections.abc import Callable, Iterable, Iterator
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
@@ -126,7 +127,7 @@ def is_sensitive_key(key: str) -> bool:
 
 
 def _make_name_check() -> Callable[[str], bool]:
-    """`is_sensitive_key` for one pass over every word of a text: each word is read once, and forgotten with the pass."""
+    """`is_sensitive_key` for one scrub or pass over a text: each name is judged once, and forgotten with it."""
     return functools.lru_cache(maxsize=65_536)(is_sensitive_key)
 
 
@@ -203,8 +204,10 @@ def _scrub_string(value: str, *, _depth: int = 0) -> str:
     from probe.foundation.transcripts.credential_scan.nested import ScrubLoop
     from probe.sdk.escaped_secrets import hide_in_strings, merge_hidden
 
+    is_sensitive = _make_name_check()
+
     def scrub(text: str, *, is_nested: bool = False) -> str:
-        loop = ScrubLoop(can_skip=_ENCODED_ESCAPE.search(text) is None)
+        loop = ScrubLoop(is_sensitive=is_sensitive, can_skip=_ENCODED_ESCAPE.search(text) is None)
         steps = _scrub_steps(loop, text, depth=_depth, is_whole=_depth > 0, is_nested=is_nested)
         return _hide_escaped(text, loop.run(steps))
 
@@ -220,10 +223,6 @@ def _scrub_steps(
 ) -> ScrubSteps:
     """`scrub_string`, step by step. `is_whole`: an encoded credential hides the text, never its lines alone.
     `is_nested`: its strings were read already, in the whole text."""
-    from probe.foundation.transcripts.credential_scan.decoding import decode_layer
-    from probe.foundation.transcripts.credential_scan.nested import ScrubLoop
-    from probe.sdk.escaped_secrets import hide_encoded_lines, hide_in_strings
-
     # Inspect the original credential before ordinary scrubbing can remove
     # its prefix and leave a NUL-separated suffix behind. The inspection view
     # is never returned. Recursive JSON/encoded-text inspection uses this too.
@@ -235,6 +234,10 @@ def _scrub_steps(
     if _ENCODED_ESCAPE.search(value):
         if depth >= 4:
             raise ValueError("encoded content exceeds scrubber nesting limit")
+        from probe.foundation.transcripts.credential_scan.decoding import decode_layer
+        from probe.foundation.transcripts.credential_scan.nested import ScrubLoop
+        from probe.sdk.escaped_secrets import hide_encoded_lines, hide_in_strings
+
         view = decode_layer(value)
         decoded = view if is_nested else hide_in_strings(view)
         already_read = loop.read
@@ -245,7 +248,7 @@ def _scrub_steps(
                 return "<redacted>"
             limit = 3 * len(value) + 2 * (loop.read - already_read)
             return hide_encoded_lines(value, view, clean, functools.partial(
-                ScrubLoop, free_levels=0, limit=limit, unchanged=loop.unchanged))
+                ScrubLoop, free_levels=0, limit=limit, unchanged=loop.unchanged, is_sensitive=loop.is_sensitive))
 
     # Parse embedded serialized objects so key context survives JSON escaping.
     if value.lstrip().startswith(("{", "[")):
@@ -266,30 +269,42 @@ def _scrub_steps(
 
 def _scrub_addresses(value: str, *, is_typed: bool = False, known: dict[tuple[bool, str], str] | None = None) -> str:
     """The first passes: the credentials in addresses and `Authorization` headers. `known`: `scrub_embedded_url`."""
+    scanner = _get_scanner()
+    starts = scanner.starts
+    value = starts.replace_matches(
+        value, starts.find_addresses(_EMBEDDED_URL, value),
+        lambda m: scanner.scrub_embedded_url(m.group(0), is_typed=is_typed, known=known))
+    return starts.replace_matches(value, starts.find_led(_AUTH_VALUE, value), lambda m: m.group(1) + "<redacted>")
+
+
+@functools.lru_cache(maxsize=1)
+def _get_scanner() -> SimpleNamespace:
+    """What the regex passes call of the scanner, imported at the first text: a long one holds 200,000 values, each a
+    text of its own, and an `import` statement takes a microsecond."""
+    from probe.foundation.transcripts.credential_scan import counts, credential_scan, events, nested, starts
     from probe.sdk.escaped_secrets import scrub_embedded_url
 
-    value = _EMBEDDED_URL.sub(lambda m: scrub_embedded_url(m.group(0), is_typed=is_typed, known=known), value)
-    return _AUTH_VALUE.sub(lambda m: m.group(1) + "<redacted>", value)
+    return SimpleNamespace(
+        counts=counts, credential_scan=credential_scan, events=events, nested=nested, starts=starts,
+        scrub_embedded_url=scrub_embedded_url)
 
 
 def _scrub_prose(
     loop: ScrubLoop, value: str, scrub_nested: Callable[[str], ScrubSteps], *, should_decode: bool = True
 ) -> ScrubSteps:
     """The regex passes over one text. `scrub_nested` scrubs the value of an ordinary `key: value`."""
-    from probe.foundation.transcripts.credential_scan.counts import read_pair_count
-    from probe.foundation.transcripts.credential_scan.credential_scan import scan
-    from probe.foundation.transcripts.credential_scan.events import _replaced
-    from probe.foundation.transcripts.credential_scan.nested import find_nested_start
-
+    scanner = _get_scanner()
+    starts = scanner.starts
     scrubbed = _scrub_addresses(value, known=loop.addresses)
-    scrubbed, _ = _replaced(scrubbed, scan(
+    scrubbed, _ = scanner.events._replaced(scrubbed, scanner.credential_scan.scan(
         scrubbed, _decode=should_decode, should_read_markdown=False, should_read_escaped=False))
+    is_sensitive_name = loop.is_sensitive or is_sensitive_key
     out: list[str] = []
     cursor = at = 0
-    # `search`, not `finditer`: a waiting iterator keeps ~200 bytes per character it matched, at every link.
-    while (name := _KEYED_NAME.search(scrubbed, max(at, cursor))) is not None:
-        is_sensitive = is_sensitive_key(name["key"])
-        if is_sensitive and (count := read_pair_count(name)):
+    # A search, not `finditer`: a waiting iterator keeps ~200 bytes per character it matched, at every link.
+    while (name := starts.search_name(_KEYED_NAME, scrubbed, max(at, cursor))) is not None:
+        is_sensitive = is_sensitive_name(name["key"])
+        if is_sensitive and (count := scanner.counts.read_pair_count(name)):
             at = name.end() + count  # before its value is read: that can be the rest of the line
             continue
         if is_sensitive and (hidden_end := _find_marker_end(scrubbed, name.end())):
@@ -303,7 +318,7 @@ def _scrub_prose(
         if is_sensitive:
             out += scrubbed[cursor:match.start()], _keyed(match)
         else:
-            start = find_nested_start(scrubbed, *match.span("value")) if loop.can_skip else match.start("value")
+            start = scanner.nested.find_nested_start(scrubbed, *match.span("value")) if loop.can_skip else match.start("value")
             nested = scrubbed[start:match.end()]
             out.append(scrubbed[cursor:start])
             if not nested or nested in loop.unchanged:
@@ -314,7 +329,8 @@ def _scrub_prose(
     out.append(scrubbed[cursor:])
     # Vendor prefixes, short synthetic credentials included. Never a global entropy sweep: UUIDs and model words are
     # content, not evidence of a secret.
-    return _TOKEN_PREFIXED.sub("<redacted>", "".join(out))
+    scrubbed = "".join(out)
+    return starts.replace_matches(scrubbed, starts.find_led(_TOKEN_PREFIXED, scrubbed), lambda _: "<redacted>")
 
 
 #: A key found in the text as sent is looked for in the scrubbed one, through this many characters in all. One that could
@@ -337,7 +353,7 @@ def _hide_escaped(value: str, clean: str) -> str:
         hide_rests,
     )
     from probe.foundation.transcripts.credential_scan.values import is_token_shaped
-    from probe.sdk.escaped_secrets import read_lines
+    from probe.sdk.escaped_secrets import find_changed_lines, replace_lines, write_typed_addresses
 
     is_typed, is_encoded = (escape.search(value) is not None for escape in (_MARKDOWN_ESCAPE, _ENCODED_ESCAPE))
     if clean == "<redacted>" or not (is_typed or is_encoded) or _is_json(value):
@@ -348,7 +364,7 @@ def _hide_escaped(value: str, clean: str) -> str:
     text = clean[:_ESCAPED_LIMIT]
     if is_typed:
         source = _scrub_addresses(value[:_ESCAPED_LIMIT], is_typed=True)
-        text = _spell_addresses(value[:_ESCAPED_LIMIT], text)
+        text = write_typed_addresses(value[:_ESCAPED_LIMIT], text)
         # Where more was hidden, a rule may no longer find what it finds in `source`.
         keys = find_typed(source) if text != source else []
         if text != source:
@@ -362,40 +378,25 @@ def _hide_escaped(value: str, clean: str) -> str:
     if is_encoded and _MARKDOWN_ESCAPE.search(decoded := decode_layer(text)):
         typed = _hide_typed(decoded)
         if typed != decoded:  # as in `hide_encoded_lines`: such a key costs its line
-            if not text.count("\n") == decoded.count("\n") == typed.count("\n"):
+            if not (count := text.count("\n")) == decoded.count("\n") == typed.count("\n"):
                 return "<redacted>"
-            lines = zip(read_lines(text), read_lines(decoded), read_lines(typed), strict=True)
-            text = "".join(line if before == after else "<redacted>" + "\n" * line.endswith("\n")
-                           for line, before, after in lines)
+            hidden = find_changed_lines(decoded, typed)
+            text = replace_lines(text, ((number, "<redacted>" + "\n" * (number < count)) for number in hidden))
     return text + clean[_ESCAPED_LIMIT:]
-
-
-def _spell_addresses(value: str, clean: str) -> str:
-    """`clean` with the addresses of `value` that lost a parameter spelled as a note has them, not `amp%3Bx%5C_y`."""
-    from probe.foundation.transcripts.credential_scan.decoding import _MARKDOWN_ESCAPE
-
-    out: list[str] = []
-    cursor, left = 0, _SEEN_SEARCH_CHARS
-    for url in _EMBEDDED_URL.finditer(value):
-        if left > 0 and _MARKDOWN_ESCAPE.search(url[0]) and (found := _scrub_url(url[0])) != url[0]:
-            at = clean.find(found, cursor)
-            left -= (at if at >= 0 else len(clean)) - cursor
-            if at >= 0:
-                out += clean[cursor:at], _scrub_url(url[0], is_typed=True)
-                cursor = at + len(found)
-    return "".join([*out, clean[cursor:]])
 
 
 def _hide_typed(text: str) -> str:
     """``text`` with each key it holds behind Markdown escapes hidden in place."""
     from probe.foundation.transcripts.credential_scan.decoding import find_typed
     from probe.foundation.transcripts.credential_scan.events import _replaced
+    from probe.foundation.transcripts.credential_scan.starts import find_led, replace_matches
+    from probe.sdk.escaped_secrets import find_secret_names
 
     clean, _ = _replaced(text, find_typed(text))
-    clean = _ESCAPED_TOKEN_PREFIXED.sub("<redacted>", clean)
+    clean = replace_matches(clean, find_led(_ESCAPED_TOKEN_PREFIXED, clean), lambda _: "<redacted>")
     out: list[str] = []
     cursor = 0
-    for start, end, shown in _find_escaped_values(clean, _ESCAPED_KEY.finditer(clean)):
+    for start, end, shown in _find_escaped_values(clean, find_secret_names(clean)):
         out += clean[cursor:start], shown
         cursor = end
     return "".join([*out, clean[cursor:]])
@@ -406,6 +407,7 @@ def _find_rests(value: str, keys: list[Finding]) -> Iterator[tuple[int, int]]:
     the next secret's name and leaves that one's value (`<redacted>"key"`)."""
     from probe.foundation.transcripts.credential_scan.counts import read_pair_count
     from probe.foundation.transcripts.credential_scan.decoding import _MARKDOWN_ESCAPE
+    from probe.sdk.escaped_secrets import find_secret_names
 
     tokens = (token.span() for token in _ESCAPED_TOKEN_PREFIXED.finditer(value))
     for start, end in itertools.chain(((key.start, key.end) for key in keys), tokens):
@@ -415,7 +417,7 @@ def _find_rests(value: str, keys: list[Finding]) -> Iterator[tuple[int, int]]:
                 yield escape.end() - 1, end  # `&amp` was read as the key's own, up to its `;`
     cursor = 0
     is_sensitive = _make_name_check()
-    for key in _ESCAPED_KEY.finditer(value):
+    for key in find_secret_names(value):
         if key.start() < cursor or not is_sensitive(key["key"]):
             continue
         name = _ESCAPED_NAME.match(value, key.start())

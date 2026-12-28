@@ -33,14 +33,13 @@ def get_nrows(nrows_str):
     powers = {"k": 3, "m": 6, "g": 9}
     try:
         return int(float(nrows_str[:-1]) * 10 ** powers[nrows_str[-1]])
-    except KeyError:
+    except KeyError as exc:
         raise ValueError(
             "value of nrows must end with either 'k', 'm' or 'g' suffixes."
-        )
+        ) from exc
 
 
 class DB:
-
     def __init__(self, nrows, rng, userandom):
         self.step = STEP
         self.scale = SCALE
@@ -51,7 +50,10 @@ class DB:
 
     def get_db_size(self):
         sout = subprocess.run(
-            "sync;du -s %s" % self.filename, shell=True, stdout=subprocess.PIPE
+            f"sync;du -s {self.filename}",
+            shell=True,
+            stdout=subprocess.PIPE,
+            check=True,
         ).stdout
         return int(sout.split(maxsplit=1)[0])
 
@@ -69,7 +71,7 @@ class DB:
         print(f"Mrows/s (cached): {self.nrows / MROW / qtime2:.6f}")
 
     def norm_times(self, ltimes):
-        "Get the mean and stddev of ltimes, avoiding the extreme values."
+        """Get the mean and stddev of ltimes, avoiding the extreme values."""
         lmean = ltimes.mean()
         lstd = ltimes.std()
         ntimes = ltimes[ltimes < lmean + lstd]
@@ -142,7 +144,7 @@ class DB:
         for colname in idx_cols:
             t1 = clock()
             self.index_col(self.con, colname, kind, optlevel, verbose)
-            self.print_mtime(t1, "Index time (%s)" % colname)
+            self.print_mtime(t1, f"Index time ({colname})")
 
     def query_db(
         self,
@@ -247,8 +249,7 @@ if __name__ == "__main__":
     except Exception:
         psyco_imported = 0
 
-    usage = (
-        """usage: %s [-T] [-P] [-v] [-f] [-k] [-p] [-m] [-c] [-q] [-i] [-I] [-S] [-x] [-z complevel] [-l complib] [-R range] [-N niter] [-n nrows] [-d datadir] [-O level] [-t kind] [-s] col -Q [suplim]
+    usage = f"""usage: {sys.argv[0]} [-T] [-P] [-v] [-f] [-k] [-p] [-m] [-c] [-q] [-i] [-I] [-S] [-x] [-z complevel] [-l complib] [-R range] [-N niter] [-n nrows] [-d datadir] [-O level] [-t kind] [-s] col -Q [suplim]
             -T use Pytables
             -P use Postgres
             -v verbose
@@ -273,8 +274,6 @@ if __name__ == "__main__":
             -s select a type column for operations ('int' or 'float'. def all)
             -Q do a repeteated query up to 10**value
             \n"""
-        % sys.argv[0]
-    )
 
     try:
         opts, pargs = getopt.getopt(
@@ -411,11 +410,11 @@ if __name__ == "__main__":
 
     if docreate:
         if verbose:
-            print("writing %s rows" % krows)
+            print(f"writing {krows} rows")
         db.create_db(dtype, kind, optlevel, verbose)
 
     if doquery:
-        print("Calling query_db() %s times" % niter)
+        print(f"Calling query_db() {niter} times")
         if doprofile:
             import pstats
             import cProfile

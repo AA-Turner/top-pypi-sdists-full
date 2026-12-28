@@ -119,7 +119,8 @@ class SiteMigrationDetail:
         started_at (datetime.datetime | None | Unset):
         finished_at (datetime.datetime | None | Unset):
         estimate (MigrationEstimate | None | Unset): How long this move should take and whether it is running long.
-            `null` unless the move is running (pending through verifying).
+            `null` unless the move is running (pending through verifying), and `null` while too few finished moves have been
+            measured.
         cron_carried (list[MigrationCarriedCronJob] | Unset): The scheduled tasks this move recreated on the site, as
             they are now. They are recreated switched OFF (the old host still runs the same lines until the domain moves);
             the customer switches each on under Scheduled tasks. What could not be carried was listed on the preview

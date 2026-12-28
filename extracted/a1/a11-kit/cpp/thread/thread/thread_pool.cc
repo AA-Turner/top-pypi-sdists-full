@@ -72,6 +72,7 @@
 #include "thread/fiber.h"
 #include "thread/fiber_diagnostics.h"
 #include "thread/internal/native_park.h"
+#include "thread/internal/spinlock.h"
 #include "thread/internal/stack_walk.h"
 #include "thread/internal/work_queue.h"
 #include "thread/introspect.h"
@@ -634,16 +635,25 @@ class InstrumentedRoundRobin final : public boost::fibers::algo::algorithm {
     // Release a host runtime lock for the park. See thread/executor.h.
     const ParkWithoutHostLock without_host_lock;
     std::unique_lock lock(mu_);
+    parked_.store(true, std::memory_order_seq_cst);
+    if (WakePending()) {
+      parked_.store(false, std::memory_order_release);
+      consumed_wake_seq_ = wake_seq_.load(std::memory_order_acquire);
+      return;
+    }
     if (cv_.WaitUntil(&lock, std::min(time_point, cap),
                       [this] { return WakePending(); })) {
-      consumed_wake_seq_ = wake_seq_;
+      consumed_wake_seq_ = wake_seq_.load(std::memory_order_acquire);
     }
+    parked_.store(false, std::memory_order_release);
   }
 
   void notify() noexcept override ABSL_NO_THREAD_SAFETY_ANALYSIS {
-    std::unique_lock lock(mu_);
-    ++wake_seq_;
-    lock.unlock();
+    wake_seq_.fetch_add(1, std::memory_order_seq_cst);
+    if (!parked_.load(std::memory_order_seq_cst)) {
+      return;
+    }
+    { std::unique_lock lock(mu_); }
     cv_.Notify();
   }
 
@@ -651,7 +661,7 @@ class InstrumentedRoundRobin final : public boost::fibers::algo::algorithm {
   using ReadyQueue = boost::fibers::scheduler::ready_queue_type;
 
   bool WakePending() const ABSL_NO_THREAD_SAFETY_ANALYSIS {
-    return wake_seq_ != consumed_wake_seq_;
+    return wake_seq_.load(std::memory_order_seq_cst) != consumed_wake_seq_;
   }
 
   ReadyQueue ready_queue_;
@@ -660,7 +670,8 @@ class InstrumentedRoundRobin final : public boost::fibers::algo::algorithm {
   // another OS thread.
   std::mutex mu_;
   internal::NativePark cv_;
-  std::uint64_t wake_seq_ = 0;
+  std::atomic<bool> parked_{false};
+  std::atomic<std::uint64_t> wake_seq_{0};
   std::uint64_t consumed_wake_seq_ = 0;
 };
 
@@ -711,7 +722,17 @@ bool AffinitySpecIsAll(absl::string_view spec) {
 
 // Pins a worker to `cpu` from its own thread.
 bool SetThisThreadCpu(int cpu) {
-#if defined(__linux__)
+#if defined(__ANDROID__)
+  cpu_set_t set;
+  CPU_ZERO(&set);
+  CPU_SET(cpu, &set);
+  if (sched_setaffinity(0, sizeof(set), &set) != 0) {
+    LOG(WARNING) << "Worker pool could not pin a thread to CPU " << cpu << ": "
+                 << std::strerror(errno) << ". Continuing unpinned.";
+    return false;
+  }
+  return true;
+#elif defined(__linux__)
   cpu_set_t set;
   CPU_ZERO(&set);
   CPU_SET(cpu, &set);
@@ -744,6 +765,24 @@ bool SetThisThreadCpu(int cpu) {
 }  // namespace
 
 namespace internal {
+
+struct TimerEntry {
+  enum class State : std::uint8_t {
+    kPending = 0,
+    kFired = 1,
+    kCancelled = 2,
+  };
+
+  explicit TimerEntry(absl::AnyInvocable<void() &&> cb) noexcept
+      : work(std::move(cb)) {}
+
+  // Protects `work` extraction/destruction against concurrent Cancel() and
+  // firing. Never held while invoking or destroying `work`.
+  SpinLock mu;
+  std::atomic<State> state{State::kPending};
+  std::atomic<size_t>* absl_nullable shard_cancelled = nullptr;
+  absl::AnyInvocable<void() &&> work ABSL_GUARDED_BY(mu);
+};
 
 // Read the process mask to respect taskset, cgroup and container CPU limits.
 std::vector<int> ProcessAllowedCpus() {
@@ -923,6 +962,7 @@ struct alignas(kCacheLine) WorkerSlot {
   // taking park_mu.
   alignas(kCacheLine) std::mutex park_mu;
   internal::NativePark park_cv;
+  std::atomic<bool> parked{false};
   std::atomic<std::uint64_t> wake_seq{0};
   // The deadline this worker's park is armed to, and int64 max whenever it is
   // not parked.
@@ -931,8 +971,8 @@ struct alignas(kCacheLine) WorkerSlot {
   // Only ever read or written by this slot's own worker.
   std::uint64_t consumed_seq = 0;
 
-  bool WakePending() const {
-    return wake_seq.load(std::memory_order_acquire) != consumed_seq;
+  bool WakePending(std::memory_order order = std::memory_order_acquire) const {
+    return wake_seq.load(order) != consumed_seq;
   }
 
   std::thread thread;
@@ -1148,12 +1188,14 @@ class PoolState {
   void Signal(size_t index) {
     WorkerSlot& target = slots_[index];
     Count(target.signals);
-    {
-      // The lock is what orders this against a worker deciding to park; the
-      // increment itself is atomic so a spinner can watch it lock-free.
-      std::lock_guard<std::mutex> lock(target.park_mu);
-      target.wake_seq.fetch_add(1, std::memory_order_release);
+    // seq_cst pairs with `parked.store(true, seq_cst)` + `WakePending(seq_cst)`
+    // in PoolAlgorithm::suspend_until: if the target worker is not parked, skip
+    // the mutex lock and pthread_cond_signal completely.
+    target.wake_seq.fetch_add(1, std::memory_order_seq_cst);
+    if (!target.parked.load(std::memory_order_seq_cst)) {
+      return;
     }
+    { std::lock_guard<std::mutex> lock(target.park_mu); }
     target.park_cv.Notify();
   }
 
@@ -1185,6 +1227,8 @@ class PoolState {
   }
 
   void PostAt(absl::Time deadline, PoolWork work);
+  void ScheduleAt(absl::Time deadline,
+                  std::shared_ptr<internal::TimerEntry> entry);
   // Moves every due timer into `index`'s callback queue. Returns whether any
   // moved.
   bool CollectDueTimers(size_t index);
@@ -1232,7 +1276,10 @@ class PoolState {
     absl::Time deadline;
     std::uint64_t sequence = 0;
     PoolWork work;
+    std::shared_ptr<internal::TimerEntry> entry;
   };
+
+  void EnqueueTimedWork(TimedWork item);
 
   struct LaterDeadline {
     bool operator()(const TimedWork& left, const TimedWork& right) const {
@@ -1321,32 +1368,63 @@ class PoolState {
   std::atomic<std::uint32_t> next_victim_{0};
   std::atomic<bool> shutdown_{false};
 
-  mutable std::mutex timed_mu_;
-  std::vector<TimedWork> timed_work_;
-  std::uint64_t next_timed_sequence_ = 0;
-  // The head of `timed_work_`, so a worker can bound its park without taking
-  // `timed_mu_`.
-  std::atomic<std::int64_t> earliest_timer_ns_{
-      std::numeric_limits<std::int64_t>::max()};
+  static constexpr size_t kTimerShards = 16;
+
+  struct alignas(kCacheLine) TimerShard {
+    mutable std::mutex mu;
+    std::vector<TimedWork> heap;
+    std::uint64_t next_sequence = 0;
+    std::atomic<std::int64_t> earliest_ns{
+        std::numeric_limits<std::int64_t>::max()};
+    std::atomic<size_t> cancelled{0};
+  };
+
+  size_t SelectTimerShard() {
+    const int index = ThisWorkerIndex();
+    if (index >= 0) {
+      return static_cast<size_t>(index) & (kTimerShards - 1);
+    }
+    return next_timer_shard_.fetch_add(1, std::memory_order_relaxed) &
+           (kTimerShards - 1);
+  }
+
+  std::array<TimerShard, kTimerShards> timer_shards_;
+  std::atomic<std::uint32_t> active_timer_shards_{0};
+  std::atomic<size_t> next_timer_shard_{0};
 };
 
-void PoolState::PostAt(absl::Time deadline, PoolWork work) {
+void PoolState::EnqueueTimedWork(TimedWork item) {
+  const size_t shard_idx = SelectTimerShard();
+  TimerShard& shard = timer_shards_[shard_idx];
+  if (item.entry != nullptr) {
+    item.entry->shard_cancelled = &shard.cancelled;
+  }
   bool became_head = false;
   std::int64_t head = 0;
   {
-    std::lock_guard<std::mutex> lock(timed_mu_);
-    timed_work_.push_back(TimedWork{
-        .deadline = deadline,
-        .sequence = next_timed_sequence_++,
-        .work = std::move(work),
-    });
-    std::push_heap(timed_work_.begin(), timed_work_.end(), LaterDeadline{});
-    head = absl::ToUnixNanos(timed_work_.front().deadline);
+    std::lock_guard<std::mutex> lock(shard.mu);
+    const size_t approx_cancelled =
+        shard.cancelled.load(std::memory_order_relaxed);
+    if (approx_cancelled >= 64 && approx_cancelled * 2 >= shard.heap.size()) {
+      std::erase_if(shard.heap, [](const TimedWork& entry) {
+        return entry.entry != nullptr &&
+               entry.entry->state.load(std::memory_order_relaxed) !=
+                   internal::TimerEntry::State::kPending;
+      });
+      std::make_heap(shard.heap.begin(), shard.heap.end(), LaterDeadline{});
+      shard.cancelled.store(0, std::memory_order_relaxed);
+    }
+    item.sequence = shard.next_sequence++;
+    shard.heap.push_back(std::move(item));
+    std::push_heap(shard.heap.begin(), shard.heap.end(), LaterDeadline{});
+    head = absl::ToUnixNanos(shard.heap.front().deadline);
     // seq_cst, and paired with the seq_cst read of it on the park path: the
     // new head has to be visible to anyone who parks after this point, or the
     // signal below has to reach them.
+    active_timer_shards_.fetch_or(std::uint32_t{1} << shard_idx,
+                                  std::memory_order_seq_cst);
     became_head =
-        head != earliest_timer_ns_.exchange(head, std::memory_order_seq_cst);
+        head != shard.earliest_ns.exchange(head, std::memory_order_seq_cst);
   }
   // Only a timer that moved the head can shorten anybody's park, and only a
   // worker that is actually parked has a deadline to shorten.
@@ -1355,46 +1433,118 @@ void PoolState::PostAt(absl::Time deadline, PoolWork work) {
   }
 }
 
+void PoolState::PostAt(absl::Time deadline, PoolWork work) {
+  EnqueueTimedWork(TimedWork{
+      .deadline = deadline,
+      .work = std::move(work),
+  });
+}
+
+void PoolState::ScheduleAt(absl::Time deadline,
+                           std::shared_ptr<internal::TimerEntry> entry) {
+  EnqueueTimedWork(TimedWork{
+      .deadline = deadline,
+      .entry = std::move(entry),
+  });
+}
+
 absl::Time PoolState::EarliestTimer() const {
-  const std::int64_t nanos = earliest_timer_ns_.load(std::memory_order_seq_cst);
-  if (nanos == std::numeric_limits<std::int64_t>::max()) {
+  std::uint32_t mask = active_timer_shards_.load(std::memory_order_seq_cst);
+  if (mask == 0) {
     return absl::InfiniteFuture();
   }
-  return absl::FromUnixNanos(nanos);
+  std::int64_t best = std::numeric_limits<std::int64_t>::max();
+  while (mask != 0) {
+    const int shard_idx = std::countr_zero(mask);
+    mask &= mask - 1;
+    const std::int64_t nanos =
+        timer_shards_[static_cast<size_t>(shard_idx)].earliest_ns.load(
+            std::memory_order_seq_cst);
+    if (nanos < best) {
+      best = nanos;
+    }
+  }
+  if (best == std::numeric_limits<std::int64_t>::max()) {
+    return absl::InfiniteFuture();
+  }
+  return absl::FromUnixNanos(best);
 }
 
 bool PoolState::CollectDueTimers(size_t index) {
-  if (absl::ToUnixNanos(absl::Now()) <
-      earliest_timer_ns_.load(std::memory_order_acquire)) {
+  std::uint32_t mask = active_timer_shards_.load(std::memory_order_acquire);
+  if (mask == 0) {
     return false;
   }
-
-  absl::InlinedVector<PoolWork, 4> due;
-  {
-    std::lock_guard<std::mutex> lock(timed_mu_);
-    const absl::Time now = absl::Now();
-    while (!timed_work_.empty() && timed_work_.front().deadline <= now) {
-      std::pop_heap(timed_work_.begin(), timed_work_.end(), LaterDeadline{});
-      due.push_back(std::move(timed_work_.back().work));
-      timed_work_.pop_back();
+  const std::int64_t now_ns = absl::ToUnixNanos(absl::Now());
+  absl::InlinedVector<TimedWork, 4> popped;
+  while (mask != 0) {
+    const int shard_idx = std::countr_zero(mask);
+    mask &= mask - 1;
+    TimerShard& shard = timer_shards_[static_cast<size_t>(shard_idx)];
+    const std::int64_t earliest =
+        shard.earliest_ns.load(std::memory_order_acquire);
+    if (earliest == std::numeric_limits<std::int64_t>::max() ||
+        now_ns < earliest) {
+      continue;
     }
-    earliest_timer_ns_.store(
-        timed_work_.empty() ? std::numeric_limits<std::int64_t>::max()
-                            : absl::ToUnixNanos(timed_work_.front().deadline),
-        std::memory_order_release);
+    std::lock_guard<std::mutex> lock(shard.mu);
+    const absl::Time now = absl::FromUnixNanos(now_ns);
+    while (!shard.heap.empty() && shard.heap.front().deadline <= now) {
+      std::pop_heap(shard.heap.begin(), shard.heap.end(), LaterDeadline{});
+      TimedWork top = std::move(shard.heap.back());
+      shard.heap.pop_back();
+      if (top.entry != nullptr &&
+          top.entry->state.load(std::memory_order_relaxed) !=
+              internal::TimerEntry::State::kPending) {
+        continue;
+      }
+      popped.push_back(std::move(top));
+    }
+    if (shard.heap.empty()) {
+      shard.earliest_ns.store(std::numeric_limits<std::int64_t>::max(),
+                              std::memory_order_release);
+      shard.cancelled.store(0, std::memory_order_relaxed);
+      active_timer_shards_.fetch_and(
+          ~(std::uint32_t{1} << static_cast<size_t>(shard_idx)),
+          std::memory_order_release);
+    } else {
+      shard.earliest_ns.store(absl::ToUnixNanos(shard.heap.front().deadline),
+                              std::memory_order_release);
+    }
   }
 
-  if (due.empty()) {
+  if (popped.empty()) {
     return false;
   }
   // Into this worker's own slot, so the timer runs here unless somebody else
   // is idle enough to steal it. Due timers keep their deadline order, which the
   // queue preserves.
-  for (PoolWork& work : due) {
-    slots_[index].callbacks.Push(std::move(work));
-    Published(slots_[index].callback_depth);
+  bool pushed_any = false;
+  for (TimedWork& item : popped) {
+    PoolWork work;
+    if (item.entry != nullptr) {
+      if (item.entry->state.load(std::memory_order_acquire) !=
+          internal::TimerEntry::State::kPending) {
+        continue;
+      }
+      internal::SpinLockGuard lock(&item.entry->mu);
+      if (item.entry->state.load(std::memory_order_relaxed) !=
+          internal::TimerEntry::State::kPending) {
+        continue;
+      }
+      item.entry->state.store(internal::TimerEntry::State::kFired,
+                              std::memory_order_release);
+      work = std::move(item.entry->work);
+    } else {
+      work = std::move(item.work);
+    }
+    if (work != nullptr) {
+      slots_[index].callbacks.Push(std::move(work));
+      Published(slots_[index].callback_depth);
+      pushed_any = true;
+    }
   }
-  return true;
+  return pushed_any;
 }
 
 // The pool's scheduling algorithm. One instance per worker thread, all sharing
@@ -1459,22 +1609,40 @@ class PoolAlgorithm final : public boost::fibers::algo::algorithm {
   void suspend_until(const std::chrono::steady_clock::time_point&
                          time_point) noexcept override {
     WorkerSlot& self = state_->slot(index_);
+    // Brief lock-free spin before taking park_mu / reading clocks / calling
+    // pthread_cond_wait: catches microsecond cross-thread wakeups (e.g.
+    // TcpIoLoop -> Receiver -> ProcessStreamMessages -> client worker) in L1
+    // cache without kernel park/signal overhead.
+    if (SpinBudget() > absl::ZeroDuration()) {
+      for (int round = 0; round < 64; ++round) {
+        if (self.WakePending(std::memory_order_acquire) ||
+            state_->AnyContexts(std::memory_order_relaxed)) {
+          self.consumed_seq = self.wake_seq.load(std::memory_order_acquire);
+          return;
+        }
+        cpu_relax();
+      }
+    }
     // Construction precedes the slot lock, making destruction restore the host
     // lock after the slot lock is released.
     const ParkWithoutHostLock without_host_lock;
     std::unique_lock<std::mutex> lock(self.park_mu);
+    self.parked.store(true, std::memory_order_seq_cst);
     // Contexts, not all work: a pending stackless callback is not something a
     // dispatcher can run, and treating it as a reason to stay awake spins this
     // thread between here and dispatch() until somebody else takes it.
-    if (self.WakePending() || state_->AnyContexts()) {
+    if (self.WakePending(std::memory_order_seq_cst) || state_->AnyContexts()) {
+      self.parked.store(false, std::memory_order_release);
       self.consumed_seq = self.wake_seq.load(std::memory_order_acquire);
       return;
     }
     const auto cap =
         std::chrono::steady_clock::now() +
         std::chrono::nanoseconds(absl::ToInt64Nanoseconds(kMaxPark));
-    self.park_cv.WaitUntil(&lock, std::min(time_point, cap),
-                           [&self] { return self.WakePending(); });
+    self.park_cv.WaitUntil(&lock, std::min(time_point, cap), [&self] {
+      return self.WakePending(std::memory_order_seq_cst);
+    });
+    self.parked.store(false, std::memory_order_release);
     self.consumed_seq = self.wake_seq.load(std::memory_order_acquire);
   }
 
@@ -1512,6 +1680,8 @@ class WorkerThreadPool {
   void Schedule(const boost::intrusive_ptr<boost::fibers::context>& context);
   void Post(PoolWork work);
   void PostAt(absl::Time deadline, PoolWork work);
+  void ScheduleAt(absl::Time deadline,
+                  std::shared_ptr<internal::TimerEntry> entry);
 
   static WorkerThreadPool& Instance();
 
@@ -1524,6 +1694,8 @@ class WorkerThreadPool {
 void PoolState::Start(size_t num_threads) {
   num_workers_ = num_threads;
   slots_ = std::make_unique<WorkerSlot[]>(num_threads);
+  max_spinners_ = std::clamp<std::uint32_t>(
+      static_cast<std::uint32_t>(num_threads / 6), 1, 2);
   if (const std::optional<int> spinners = EnvironmentInt("A11_POOL_SPINNERS");
       spinners.has_value()) {
     max_spinners_ = static_cast<std::uint32_t>(std::max(0, *spinners));
@@ -1814,6 +1986,13 @@ void WorkerThreadPool::PostAt(absl::Time deadline, PoolWork work) {
   state_.PostAt(deadline, std::move(work));
 }
 
+void WorkerThreadPool::ScheduleAt(absl::Time deadline,
+                                  std::shared_ptr<internal::TimerEntry> entry) {
+  CHECK(!state_.shutting_down())
+      << "Cannot schedule timed work after worker-pool shutdown.";
+  state_.ScheduleAt(deadline, std::move(entry));
+}
+
 WorkerThreadPool& WorkerThreadPool::Instance() {
   static absl::NoDestructor<WorkerThreadPool> instance;
   static const bool started = [] {
@@ -1906,7 +2085,7 @@ Fiber* absl_nullable GetScheduledFiberPtr() {
   }
 
   const auto* properties =
-      dynamic_cast<const FiberProperties*>(context->get_properties());
+      static_cast<const FiberProperties*>(context->get_properties());
   return properties == nullptr ? nullptr : properties->GetFiber();
 }
 
@@ -1917,7 +2096,7 @@ FiberDiagnostics* absl_nullable CurrentFiberDiagnostics() {
     return nullptr;
   }
   const auto* properties =
-      dynamic_cast<const FiberProperties*>(context->get_properties());
+      static_cast<const FiberProperties*>(context->get_properties());
   return properties == nullptr ? nullptr
                                : &properties->GetFiber()->Diagnostics();
 }
@@ -1943,6 +2122,51 @@ void SetSchedulerParkGuard(SchedulerParkGuard guard) {
   ParkGuard().store(installed, std::memory_order_release);
 }
 
+Timer::Timer(std::shared_ptr<internal::TimerEntry> entry) noexcept
+    : entry_(std::move(entry)) {}
+
+Timer::Timer(Timer&& other) noexcept : entry_(std::move(other.entry_)) {}
+
+Timer& Timer::operator=(Timer&& other) noexcept {
+  if (this != &other) {
+    Cancel();
+    entry_ = std::move(other.entry_);
+  }
+  return *this;
+}
+
+void Timer::Cancel() noexcept {
+  std::shared_ptr<internal::TimerEntry> entry = std::move(entry_);
+  if (entry == nullptr) {
+    return;
+  }
+  absl::AnyInvocable<void() &&> discarded;
+  bool cancelled_now = false;
+  {
+    internal::SpinLockGuard lock(&entry->mu);
+    if (entry->state.load(std::memory_order_relaxed) ==
+        internal::TimerEntry::State::kPending) {
+      entry->state.store(internal::TimerEntry::State::kCancelled,
+                         std::memory_order_release);
+      discarded = std::move(entry->work);
+      cancelled_now = true;
+    }
+  }
+  if (cancelled_now && entry->shard_cancelled != nullptr) {
+    entry->shard_cancelled->fetch_add(1, std::memory_order_relaxed);
+  }
+  // `discarded` is destroyed here, outside `entry->mu`.
+}
+
+void Timer::Detach() noexcept {
+  entry_.reset();
+}
+
+bool Timer::Active() const noexcept {
+  return entry_ != nullptr && entry_->state.load(std::memory_order_acquire) ==
+                                  internal::TimerEntry::State::kPending;
+}
+
 void Post(absl::AnyInvocable<void() &&> work) {
   EnsureWorkerThreadPool();
   WorkerThreadPool::Instance().Post(std::move(work));
@@ -1951,6 +2175,16 @@ void Post(absl::AnyInvocable<void() &&> work) {
 void PostAt(absl::Time deadline, absl::AnyInvocable<void() &&> work) {
   EnsureWorkerThreadPool();
   WorkerThreadPool::Instance().PostAt(deadline, std::move(work));
+}
+
+Timer ScheduleAt(absl::Time deadline, absl::AnyInvocable<void() &&> work) {
+  if (work == nullptr) {
+    return Timer{};
+  }
+  EnsureWorkerThreadPool();
+  auto entry = std::make_shared<internal::TimerEntry>(std::move(work));
+  WorkerThreadPool::Instance().ScheduleAt(deadline, entry);
+  return Timer(std::move(entry));
 }
 
 }  // namespace thread

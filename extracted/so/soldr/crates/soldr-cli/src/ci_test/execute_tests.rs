@@ -1,12 +1,11 @@
 use super::*;
-use crate::core::CommandEnvExt as _;
 use std::collections::BTreeMap;
 
-fn test_stage(name: &str) -> Stage {
+pub(super) fn test_stage(name: &str) -> Stage {
     Stage {
         name: name.into(),
         domain: "policy",
-        kind: "test",
+        kind: crate::core::CiTestStage::Test,
         command: Vec::new(),
         working_directory: String::new(),
         depends_on: Vec::new(),
@@ -33,13 +32,13 @@ fn shell_child(script: &str, fixture_dir: Option<&std::path::Path>) -> Child {
         .expect("spawn process fixture")
 }
 
-fn posix_fixture_available() -> bool {
+pub(super) fn posix_fixture_available() -> bool {
     crate::platform::host::facts::os() != crate::platform::host::facts::HostOs::Windows
 }
 
-struct ScriptSpawner<'a> {
-    directory: &'a std::path::Path,
-    scripts: BTreeMap<String, String>,
+pub(super) struct ScriptSpawner<'a> {
+    pub(super) directory: &'a std::path::Path,
+    pub(super) scripts: BTreeMap<String, String>,
 }
 
 impl StageSpawner for ScriptSpawner<'_> {
@@ -55,7 +54,14 @@ impl StageSpawner for ScriptSpawner<'_> {
         }
         Ok(shell_child(script, Some(self.directory)))
     }
+
+    async fn audit_finding_blocks(&self, _stage: &Stage) -> bool {
+        !self.scripts.contains_key(AUDIT_REPORT_ONLY)
+    }
 }
+
+/// Fixture key marking the soldr#3785 report-only audit decision.
+pub(super) const AUDIT_REPORT_ONLY: &str = "__audit_report_only__";
 
 struct NoopVerifier;
 
@@ -86,28 +92,6 @@ fn fixture_compile_branch<'a>(libraries: &'a [Stage], workspace: &'a Stage) -> D
 fn nonzero_stage_code_stops_the_dag() {
     assert_eq!(failure_code(0), None);
     assert_eq!(failure_code(73), Some(73));
-}
-
-#[test]
-fn tail_dependency_validation_pins_every_stage_to_the_shared_join() {
-    let last_ui = "dylint-test-final";
-    let dependencies = ["nextest", last_ui];
-    let mut stages = [
-        test_stage("doctests"),
-        test_stage("cargo-deny-bans"),
-        test_stage("cargo-audit"),
-        test_stage("cargo-machete"),
-    ];
-    for stage in &mut stages {
-        stage.depends_on = dependencies.iter().map(|value| (*value).into()).collect();
-    }
-
-    validate_tail_dependencies(&stages, last_ui).expect("shared join is valid");
-
-    stages[2].depends_on = vec!["doctests".into()];
-    let error = validate_tail_dependencies(&stages, last_ui)
-        .expect_err("the historical serial policy edge must be rejected");
-    assert!(error.to_string().contains("cargo-audit"), "{error}");
 }
 
 #[test]
@@ -232,7 +216,7 @@ fn only_nextest_execution_receives_the_memory_admission_controls() {
             "{key}: {execution:?}"
         );
     }
-    for stage in ["nextest-compile", "doctests", "dylint-test-soldr_dylints"] {
+    for stage in ["nextest-compile", "dylint-test-soldr_dylints"] {
         assert!(
             admission_keys(stage).is_empty(),
             "{stage} must not be gated"
@@ -260,8 +244,8 @@ fn cargo_restoring_runner_is_not_injected_into_nextest_compilation() {
         .any(|(key, _)| key.to_string_lossy().ends_with("_RUNNER")));
 }
 
-#[test]
-fn parallel_failure_cancels_the_sibling_process_tree() {
+#[kernal_api::rt::tokio::test(crate = "kernal_api::rt::tokio")]
+async fn parallel_failure_cancels_the_sibling_process_tree() {
     if !posix_fixture_available() {
         // The fixture uses the POSIX shell. Windows process-tree
         // cancellation is covered by soldr-platform's native tests.
@@ -276,23 +260,26 @@ fn parallel_failure_cancels_the_sibling_process_tree() {
         (&sibling, shell_child("sleep 30", None)),
     ];
 
-    assert_eq!(wait_parallel(&mut children).unwrap(), 73);
+    let spawner = ScriptSpawner {
+        directory: std::path::Path::new("."),
+        scripts: BTreeMap::new(),
+    };
+    assert_eq!(wait_parallel(&spawner, &mut children).await.unwrap(), 73);
     assert!(
         started.elapsed() < Duration::from_secs(5),
         "the sibling process tree was not canceled promptly"
     );
 }
 
-/// RED for soldr#3024: after the Nextest + Dylint join, doctests and the
-/// independent policy tools must all enter the tail before any one can finish.
-#[test]
-fn doctests_and_policy_tail_really_overlap() {
+/// RED for soldr#3024: after the Nextest + Dylint join, the independent policy
+/// tools must all enter the tail before any one can finish.
+#[kernal_api::rt::tokio::test(crate = "kernal_api::rt::tokio")]
+async fn policy_tail_really_overlaps() {
     if !posix_fixture_available() {
         return;
     }
     let directory = kernal_api::fs::TemporaryDirectory::new().expect("barrier directory");
     let stages = [
-        test_stage("doctests"),
         test_stage("cargo-deny-bans"),
         test_stage("cargo-audit"),
         test_stage("cargo-machete"),
@@ -320,7 +307,7 @@ fn doctests_and_policy_tail_really_overlap() {
     };
     let stage_refs = stages.iter().collect::<Vec<_>>();
 
-    assert_eq!(run_stage_group(&spawner, &stage_refs).unwrap(), 0);
+    assert_eq!(run_stage_group(&spawner, &stage_refs).await.unwrap(), 0);
     for stage in &stages {
         assert!(directory
             .path()
@@ -329,21 +316,21 @@ fn doctests_and_policy_tail_really_overlap() {
     }
 }
 
-#[test]
-fn failed_policy_tail_stage_cancels_doctest_process_tree() {
+#[kernal_api::rt::tokio::test(crate = "kernal_api::rt::tokio")]
+async fn failed_policy_tail_stage_cancels_sibling_process_tree() {
     if !posix_fixture_available() {
         return;
     }
     let directory = kernal_api::fs::TemporaryDirectory::new().expect("cancellation directory");
-    let stages = [test_stage("doctests"), test_stage("cargo-audit")];
+    let stages = [test_stage("cargo-deny-bans"), test_stage("cargo-audit")];
     let scripts = BTreeMap::from([
         (
-            "doctests".into(),
-            "touch \"$FIXTURE_DIR/doctests-started\"; sleep 30; touch \"$FIXTURE_DIR/doctests-finished\"".into(),
+            "cargo-deny-bans".into(),
+            "touch \"$FIXTURE_DIR/peer-started\"; sleep 30; touch \"$FIXTURE_DIR/peer-finished\"".into(),
         ),
         (
             "cargo-audit".into(),
-            "i=0; while [ \"$i\" -lt 100 ]; do [ -f \"$FIXTURE_DIR/doctests-started\" ] && exit 73; i=$((i + 1)); sleep 0.02; done; exit 74".into(),
+            "i=0; while [ \"$i\" -lt 100 ]; do [ -f \"$FIXTURE_DIR/peer-started\" ] && exit 73; i=$((i + 1)); sleep 0.02; done; exit 74".into(),
         ),
     ]);
     let spawner = ScriptSpawner {
@@ -353,9 +340,57 @@ fn failed_policy_tail_stage_cancels_doctest_process_tree() {
     let stage_refs = stages.iter().collect::<Vec<_>>();
     let started = Instant::now();
 
-    assert_eq!(run_stage_group(&spawner, &stage_refs).unwrap(), 73);
+    assert_eq!(run_stage_group(&spawner, &stage_refs).await.unwrap(), 73);
     assert!(started.elapsed() < Duration::from_secs(5));
-    assert!(!directory.path().join("doctests-finished").exists());
+    assert!(!directory.path().join("peer-finished").exists());
+}
+
+/// RED for soldr#4134: a `cargo-audit` finding on a PR that owns no
+/// dependency manifest is reported, not blocking (soldr#3785), and must not
+/// cancel the policy tail's peers.
+#[kernal_api::rt::tokio::test(crate = "kernal_api::rt::tokio")]
+async fn report_only_audit_finding_does_not_fail_the_policy_tail() {
+    if !posix_fixture_available() {
+        return;
+    }
+    let directory = kernal_api::fs::TemporaryDirectory::new().expect("audit directory");
+    let stages = [
+        test_stage("cargo-deny-bans"),
+        test_stage("cargo-audit"),
+        test_stage("cargo-machete"),
+    ];
+    let scripts = BTreeMap::from([
+        (
+            "cargo-deny-bans".into(),
+            "sleep 0.3; touch \"$FIXTURE_DIR/bans-finished\"".into(),
+        ),
+        ("cargo-audit".into(), "exit 1".into()),
+        ("cargo-machete".into(), "exit 0".into()),
+        (AUDIT_REPORT_ONLY.into(), String::new()),
+    ]);
+    let spawner = ScriptSpawner {
+        directory: directory.path(),
+        scripts,
+    };
+    let stage_refs = stages.iter().collect::<Vec<_>>();
+
+    assert_eq!(run_stage_group(&spawner, &stage_refs).await.unwrap(), 0);
+    assert!(directory.path().join("bans-finished").is_file());
+    assert_eq!(run_stage_group(&spawner, &[&stages[1]]).await.unwrap(), 0);
+}
+
+#[kernal_api::rt::tokio::test(crate = "kernal_api::rt::tokio")]
+async fn blocking_audit_finding_still_fails_a_lone_stage() {
+    if !posix_fixture_available() {
+        return;
+    }
+    let directory = kernal_api::fs::TemporaryDirectory::new().expect("audit directory");
+    let stage = test_stage("cargo-audit");
+    let spawner = ScriptSpawner {
+        directory: directory.path(),
+        scripts: BTreeMap::from([("cargo-audit".into(), "exit 1".into())]),
+    };
+    assert_eq!(run_stage_group(&spawner, &[&stage]).await.unwrap(), 1);
 }
 
 /// RED for soldr#3024: compiler-bearing stable and nightly branches may run
@@ -677,9 +712,9 @@ fn dylint_branch_cooks_between_the_libraries_and_the_analysis() {
 
 /// Records the peer chain's hook calls in order, and can refuse a stage.
 #[derive(Default)]
-struct RecordingHooks {
-    events: Vec<String>,
-    refuse: Option<&'static str>,
+pub(super) struct RecordingHooks {
+    pub(super) events: Vec<String>,
+    pub(super) refuse: Option<&'static str>,
 }
 
 impl PeerStageHooks for RecordingHooks {
@@ -1116,4 +1151,263 @@ fn tree_populated_sees_either_cargo_layout() {
     std::fs::create_dir_all(debug.join("build/dep/0123456789abcdef/out")).expect("build tree");
     assert!(super::tree_populated(&debug.join("build")));
     assert!(!super::tree_populated(&debug.join("deps")));
+}
+
+pub(super) fn fixture_plan_with_dylint_trees(
+    workspace_root: &std::path::Path,
+    libraries: &std::path::Path,
+    analysis: &std::path::Path,
+    tests: &std::path::Path,
+) -> CiTestPlan {
+    use super::super::model::*;
+    CiTestPlan {
+        schema_version: PLAN_SCHEMA_VERSION,
+        command: "ci-test",
+        workspace_root: workspace_root.display().to_string(),
+        workspace_metadata: WorkspaceMetadata {
+            manifest_path: workspace_root.join("Cargo.toml").display().to_string(),
+            lockfile_path: workspace_root.join("Cargo.lock").display().to_string(),
+            cargo_config: Vec::new(),
+            fingerprint: "fixture".into(),
+        },
+        host_triple: crate::core::TargetTriple::X86_64_UNKNOWN_LINUX_GNU.into(),
+        target_triple: crate::core::TargetTriple::X86_64_UNKNOWN_LINUX_GNU.into(),
+        no_run: false,
+        skip_attested_lint: false,
+        archive_file: None,
+        scope: PlanScope::default(),
+        domains: Vec::new(),
+        stages: Vec::new(),
+        subsumed_steps: Vec::new(),
+        cook: CookDecision {
+            action: "skip",
+            reason: "fixture",
+        },
+        resource_limits: ResourceLimits {
+            cargo_build_jobs: None,
+            soldr_jobs: None,
+            nextest_test_threads: Some("2".into()),
+        },
+        test_admission: super::super::test_admission::resolve(
+            &super::super::test_admission::AdmissionInputs::from_process(),
+        ),
+        test_target_count: 0,
+        test_target_warn_threshold: 100,
+        dylint_target_trees: DylintTargetTrees {
+            libraries: libraries.display().to_string(),
+            analysis: analysis.display().to_string(),
+            tests: tests.display().to_string(),
+        },
+        compiler_execution_groups: Vec::new(),
+        observability: Observability {
+            freshness_authority: "cargo",
+            zccache_counters: "fixture",
+            stage_wall_time: "fixture",
+            stage_bytes: "fixture",
+        },
+    }
+}
+
+/// soldr#5393: when `dylint-workspace` takes a passing verdict hit, cargo-dylint
+/// never runs so `target/dylint/target/<nightly>` stays empty. The verifier must
+/// allow that genuine verdict replay so `dylint-test-*` and `nextest` finish.
+#[test]
+fn verdict_replayed_dylint_workspace_allows_empty_analysis_tree_and_finishes_dag() {
+    if !posix_fixture_available() {
+        return;
+    }
+    let directory = kernal_api::fs::TemporaryDirectory::new().expect("fixture dir");
+    let workspace_root = directory.path().join("workspace");
+    let libraries_dir = directory.path().join("dylint/libraries");
+    let analysis_dir = directory.path().join("dylint/analysis");
+    let tests_dir = directory.path().join("dylint/tests");
+    let report_path = directory.path().join("compiler-events.jsonl");
+    std::fs::create_dir_all(workspace_root.join("dylints")).expect("dylints dir");
+    std::fs::create_dir_all(&libraries_dir).expect("libraries dir");
+    std::fs::write(libraries_dir.join("liblint.so"), b"lint").expect("library artifact");
+    std::fs::create_dir_all(tests_dir.join("debug/deps")).expect("tests deps dir");
+    std::fs::write(tests_dir.join("debug/deps/libdep.rlib"), b"dep").expect("test dep");
+
+    let plan =
+        fixture_plan_with_dylint_trees(&workspace_root, &libraries_dir, &analysis_dir, &tests_dir);
+    let marker = crate::verdict::gate::ci_test_replay_marker_path(&report_path, "dylint-workspace");
+
+    let nextest_compile = test_stage("nextest-compile");
+    let nextest = test_stage("nextest");
+    let libraries = [test_stage("dylint-library-one")];
+    let workspace = test_stage("dylint-workspace");
+    let ui_tests = [test_stage("dylint-test-one")];
+    let scripts = BTreeMap::from([
+        ("nextest-compile".into(), "exit 0".into()),
+        (
+            "nextest".into(),
+            "sleep 0.2; touch \"$FIXTURE_DIR/nextest-done\"".into(),
+        ),
+        ("dylint-library-one".into(), "exit 0".into()),
+        (
+            "dylint-workspace".into(),
+            format!("printf 'dylint\\ndeadbeef\\n' > \"{}\"", marker.display()),
+        ),
+        (
+            "dylint-test-one".into(),
+            "touch \"$FIXTURE_DIR/ui-test-ran\"".into(),
+        ),
+    ]);
+    let spawner = ScriptSpawner {
+        directory: directory.path(),
+        scripts,
+    };
+    let mut branch = fixture_full_branch(&libraries, &workspace, &ui_tests);
+    let verifier = PlanDylintVerifier {
+        plan: &plan,
+        report_path: &report_path,
+    };
+
+    let code = supervise_peer_chain_and_dylint(
+        &spawner,
+        &[&nextest_compile, &nextest],
+        &mut NoPeerHooks,
+        &mut branch,
+        &verifier,
+    )
+    .expect("verdict-replayed dylint-workspace must not fail on an empty analysis tree");
+
+    assert_eq!(code, 0);
+    assert!(
+        directory.path().join("ui-test-ran").is_file(),
+        "dylint-test-one must still run after a verdict-replayed dylint-workspace"
+    );
+    assert!(
+        directory.path().join("nextest-done").is_file(),
+        "nextest must finish without being canceled"
+    );
+    assert!(
+        !tree_populated(&analysis_dir),
+        "fixture must keep analysis_dir empty to exercise the verdict-replay path"
+    );
+}
+
+/// soldr#5393 invariant: if `dylint-workspace` actually ran (no verdict replay
+/// marker, or a replay recorded for another tool) and exited 0 without
+/// populating `dylint_target_trees.analysis`, `analysis_complete()` must still
+/// fail closed.
+#[test]
+fn non_replayed_dylint_workspace_with_empty_analysis_tree_still_fails_closed() {
+    if !posix_fixture_available() {
+        return;
+    }
+    for (case, write_wrong_tool_marker) in [("no-marker", false), ("wrong-tool-marker", true)] {
+        let directory = kernal_api::fs::TemporaryDirectory::new().expect("fixture dir");
+        let workspace_root = directory.path().join("workspace");
+        let libraries_dir = directory.path().join("dylint/libraries");
+        let analysis_dir = directory.path().join("dylint/analysis");
+        let tests_dir = directory.path().join("dylint/tests");
+        let report_path = directory.path().join("compiler-events.jsonl");
+        std::fs::create_dir_all(workspace_root.join("dylints")).expect("dylints dir");
+        std::fs::create_dir_all(&libraries_dir).expect("libraries dir");
+        std::fs::write(libraries_dir.join("liblint.so"), b"lint").expect("library artifact");
+        std::fs::create_dir_all(tests_dir.join("debug/deps")).expect("tests deps dir");
+        std::fs::write(tests_dir.join("debug/deps/libdep.rlib"), b"dep").expect("test dep");
+
+        let plan = fixture_plan_with_dylint_trees(
+            &workspace_root,
+            &libraries_dir,
+            &analysis_dir,
+            &tests_dir,
+        );
+        let marker =
+            crate::verdict::gate::ci_test_replay_marker_path(&report_path, "dylint-workspace");
+        let workspace_script = if write_wrong_tool_marker {
+            format!("printf 'check\\ndeadbeef\\n' > \"{}\"", marker.display())
+        } else {
+            "exit 0".into()
+        };
+        let nextest_compile = test_stage("nextest-compile");
+        let nextest = test_stage("nextest");
+        let libraries = [test_stage("dylint-library-one")];
+        let workspace = test_stage("dylint-workspace");
+        let ui_tests = [test_stage("dylint-test-one")];
+        let scripts = BTreeMap::from([
+            ("nextest-compile".into(), "exit 0".into()),
+            ("nextest".into(), "sleep 30".into()),
+            ("dylint-library-one".into(), "exit 0".into()),
+            ("dylint-workspace".into(), workspace_script),
+            ("dylint-test-one".into(), "exit 0".into()),
+        ]);
+        let spawner = ScriptSpawner {
+            directory: directory.path(),
+            scripts,
+        };
+        let mut branch = fixture_full_branch(&libraries, &workspace, &ui_tests);
+        let verifier = PlanDylintVerifier {
+            plan: &plan,
+            report_path: &report_path,
+        };
+
+        let error = match supervise_peer_chain_and_dylint(
+            &spawner,
+            &[&nextest_compile, &nextest],
+            &mut NoPeerHooks,
+            &mut branch,
+            &verifier,
+        ) {
+            Ok(code) => panic!(
+                "{case}: non-replayed dylint-workspace with empty analysis tree must fail closed (got exit {code})"
+            ),
+            Err(error) => error,
+        };
+
+        assert!(
+            error
+                .to_string()
+                .contains("Dylint analysis target tree was not populated"),
+            "{case}: unexpected error: {error}"
+        );
+    }
+}
+
+pub(super) fn stage_with_deps(name: &str, deps: &[&str], executes_compiler: bool) -> Stage {
+    let mut stage = test_stage(name);
+    stage.depends_on = deps.iter().map(|value| (*value).into()).collect();
+    stage.executes_compiler = executes_compiler;
+    stage
+}
+
+#[kernal_api::rt::tokio::test(crate = "kernal_api::rt::tokio")]
+async fn run_stage_with_hooks_brackets_nextest_and_closes_on_error() {
+    if !posix_fixture_available() {
+        return;
+    }
+    let directory = kernal_api::fs::TemporaryDirectory::new().expect("fixture dir");
+    let nextest = test_stage("nextest");
+
+    // Success path
+    let spawner = ScriptSpawner {
+        directory: directory.path(),
+        scripts: BTreeMap::from([("nextest".into(), "exit 0".into())]),
+    };
+    let mut hooks = RecordingHooks::default();
+    assert_eq!(
+        run_stage_with_hooks(&spawner, &nextest, &mut hooks)
+            .await
+            .expect("ok"),
+        0
+    );
+    assert_eq!(hooks.events, ["before nextest", "after nextest"]);
+
+    // Spawn error and refused hook both close the hook cleanly.
+    for (script, refuse) in [("__spawn_error__", None), ("exit 0", Some("nextest"))] {
+        let spawner = ScriptSpawner {
+            directory: directory.path(),
+            scripts: BTreeMap::from([("nextest".into(), script.into())]),
+        };
+        let mut hooks = RecordingHooks {
+            refuse,
+            ..RecordingHooks::default()
+        };
+        run_stage_with_hooks(&spawner, &nextest, &mut hooks)
+            .await
+            .expect_err("stage start should fail");
+        assert_eq!(hooks.events, ["before nextest", "after nextest"]);
+    }
 }

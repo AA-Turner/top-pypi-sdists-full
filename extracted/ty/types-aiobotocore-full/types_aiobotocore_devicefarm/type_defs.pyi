@@ -31,9 +31,11 @@ from .literals import (
     DeviceFormFactorType,
     DevicePlatformType,
     DevicePoolTypeType,
+    DeviceTypeType,
     ExecutionResultCodeType,
     ExecutionResultType,
     ExecutionStatusType,
+    InsightsTypeType,
     InstanceStatusType,
     InteractionModeType,
     NetworkProfileTypeType,
@@ -1238,28 +1240,33 @@ class UpdateDevicePoolResultTypeDef(TypedDict):
     devicePool: DevicePoolTypeDef
     ResponseMetadata: ResponseMetadataTypeDef
 
-class DeviceTypeDef(TypedDict):
-    arn: NotRequired[str]
-    name: NotRequired[str]
-    manufacturer: NotRequired[str]
-    model: NotRequired[str]
-    modelId: NotRequired[str]
-    formFactor: NotRequired[DeviceFormFactorType]
-    platform: NotRequired[DevicePlatformType]
-    os: NotRequired[str]
-    cpu: NotRequired[CPUTypeDef]
-    resolution: NotRequired[ResolutionTypeDef]
-    heapSize: NotRequired[int]
-    memory: NotRequired[int]
-    image: NotRequired[str]
-    carrier: NotRequired[str]
-    radio: NotRequired[str]
-    remoteAccessEnabled: NotRequired[bool]
-    remoteDebugEnabled: NotRequired[bool]
-    fleetType: NotRequired[str]
-    fleetName: NotRequired[str]
-    instances: NotRequired[list[DeviceInstanceTypeDef]]
-    availability: NotRequired[DeviceAvailabilityType]
+DeviceTypeDef = TypedDict(
+    "DeviceTypeDef",
+    {
+        "arn": NotRequired[str],
+        "name": NotRequired[str],
+        "manufacturer": NotRequired[str],
+        "model": NotRequired[str],
+        "modelId": NotRequired[str],
+        "formFactor": NotRequired[DeviceFormFactorType],
+        "platform": NotRequired[DevicePlatformType],
+        "type": NotRequired[DeviceTypeType],
+        "os": NotRequired[str],
+        "cpu": NotRequired[CPUTypeDef],
+        "resolution": NotRequired[ResolutionTypeDef],
+        "heapSize": NotRequired[int],
+        "memory": NotRequired[int],
+        "image": NotRequired[str],
+        "carrier": NotRequired[str],
+        "radio": NotRequired[str],
+        "remoteAccessEnabled": NotRequired[bool],
+        "remoteDebugEnabled": NotRequired[bool],
+        "fleetType": NotRequired[str],
+        "fleetName": NotRequired[str],
+        "instances": NotRequired[list[DeviceInstanceTypeDef]],
+        "availability": NotRequired[DeviceAvailabilityType],
+    },
+)
 
 class GetDeviceInstanceResultTypeDef(TypedDict):
     deviceInstance: DeviceInstanceTypeDef
@@ -1297,7 +1304,7 @@ class ScheduleRunConfigurationTypeDef(TypedDict):
     billingMethod: NotRequired[BillingMethodType]
     environmentVariables: NotRequired[Sequence[EnvironmentVariableTypeDef]]
     executionRoleArn: NotRequired[str]
-    insightsTypes: NotRequired[Sequence[Literal["TEST_REPORT"]]]
+    insightsTypes: NotRequired[Sequence[InsightsTypeType]]
 
 class DeviceSelectionConfigurationTypeDef(TypedDict):
     filters: Sequence[DeviceFilterUnionTypeDef]
@@ -1507,11 +1514,12 @@ RunTypeDef = TypedDict(
         "webUrl": NotRequired[str],
         "skipAppResign": NotRequired[bool],
         "testSpecArn": NotRequired[str],
+        "testPackageArn": NotRequired[str],
         "deviceSelectionResult": NotRequired[DeviceSelectionResultTypeDef],
         "vpcConfig": NotRequired[VpcConfigOutputTypeDef],
         "executionRoleArn": NotRequired[str],
         "environmentVariables": NotRequired[list[EnvironmentVariableTypeDef]],
-        "insightsTypes": NotRequired[list[Literal["TEST_REPORT"]]],
+        "insightsTypes": NotRequired[list[InsightsTypeType]],
         "insights": NotRequired[RunInsightsTypeDef],
     },
 )

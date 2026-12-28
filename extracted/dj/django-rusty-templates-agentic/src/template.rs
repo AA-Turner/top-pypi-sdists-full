@@ -26,8 +26,8 @@ pub mod django_rusty_templates {
         AppDirsLoader, CachedLoader, ExternalLoader, FileSystemLoader, Loader, LocMemLoader, Lookup,
     };
     use crate::parse::{Fallback, Parser, PartialDefinition, Tag, TokenTree};
+    use crate::render::RenderResult;
     use crate::render::types::{Context, PyContext};
-    use crate::render::{Render, RenderResult};
     use crate::utils::PyResultMethods;
     use dtl_lexer::types::TemplateString;
 
@@ -37,6 +37,11 @@ pub mod django_rusty_templates {
     import_exception!(django.template.exceptions, TemplateSyntaxError);
     import_exception!(django.template.library, InvalidTemplateLibrary);
     import_exception!(django.urls, NoReverseMatch);
+
+    #[pyfunction]
+    fn _record_body_inspection() {
+        crate::fallbacks::record("parser", "body_inspection");
+    }
 
     #[pyfunction]
     fn _start_fallbacks() {
@@ -57,6 +62,8 @@ pub mod django_rusty_templates {
     static IMPORT_STRING: PyOnceLock<Py<PyAny>> = PyOnceLock::new();
 
     static SAFE_STRING: PyOnceLock<Py<PyAny>> = PyOnceLock::new();
+    const CSRF_PROCESSOR: &str = "django.template.context_processors.csrf";
+
     static WEAKREF: PyOnceLock<Py<PyAny>> = PyOnceLock::new();
 
     /// Experimental JSON-only runtime sharing its parser/renderer with browser Wasm.
@@ -308,11 +315,7 @@ pub mod django_rusty_templates {
                 .into_any());
             }
             if self.name(py) == "django.template.loaders.app_directories.Loader" {
-                return Ok(PyList::new(
-                    py,
-                    crate::loaders::get_app_template_dirs(py, "templates")?,
-                )?
-                .into_any());
+                return crate::loaders::get_app_template_dirs(py);
             }
             let dirs = PyList::empty(py);
             for loader in self.loaders(py) {
@@ -334,8 +337,23 @@ pub mod django_rusty_templates {
             }
         }
 
+        /// Send later lookups through the Python loader objects.
+        fn _customized(&self) {
+            self.engine
+                .loaders_customized
+                .store(true, Ordering::Relaxed);
+        }
+
+        /// The cache as a dict. The caller can edit it, which the native
+        /// lookup would not see.
         #[getter(get_template_cache)]
         fn get_template_cache<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
+            self._customized();
+            self._template_cache(py)
+        }
+
+        /// `get_template_cache` for our own code, which only reads it.
+        fn _template_cache<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
             self.with_loader(py, |loader| match loader {
                 Loader::Cached(loader) => loader.view(py, &self.path, &self.engine),
                 _ => Ok(PyDict::new(py)),
@@ -855,6 +873,9 @@ pub mod django_rusty_templates {
         debug: AtomicBool,
         template_loaders: Mutex<Vec<Loader>>,
         source_lookup: SourceLookup,
+        /// Set once Python code may have changed a loader object, so lookups
+        /// must go through those objects. See `needs_django_get_template`.
+        loaders_customized: AtomicBool,
         string_if_invalid: String,
         pub file_charset: String,
         configuration: Option<Py<PyDict>>,
@@ -982,6 +1003,7 @@ pub mod django_rusty_templates {
                 debug: AtomicBool::new(false),
                 template_loaders: Mutex::new(Vec::new()),
                 source_lookup: SourceLookup::Native,
+                loaders_customized: AtomicBool::new(false),
                 string_if_invalid: String::new(),
                 file_charset: "utf-8".to_string(),
                 configuration: None,
@@ -1152,8 +1174,10 @@ pub mod django_rusty_templates {
         /// It always does once a test or tool has replaced `find_template`
         /// on the engine. From Django 6.0 it also does for `name#partial`,
         /// which gives one of Django's partial templates, and once anything
-        /// has asked for the Python loader objects, which it may have
-        /// patched. Any other lookup is native.
+        /// has set an attribute on a Python loader object, changed a list of
+        /// loaders or asked for a loader's cache. Reading the loaders, as
+        /// Django's autoreloader does, changes nothing. Any other lookup is
+        /// native.
         fn needs_django_get_template(
             slf: &Bound<'_, Self>,
             template_name: &Bound<'_, PyAny>,
@@ -1162,13 +1186,17 @@ pub mod django_rusty_templates {
             if dict.contains(intern!(slf.py(), "find_template"))? {
                 return Ok(true);
             }
-            if slf.borrow().engine.django_series < (6, 0) {
-                return Ok(false);
-            }
+            let customized = {
+                let engine = &slf.borrow().engine;
+                if engine.django_series < (6, 0) {
+                    return Ok(false);
+                }
+                engine.loaders_customized.load(Ordering::Relaxed)
+            };
             let partial = template_name
                 .cast::<PyString>()
                 .is_ok_and(|name| name.to_str().is_ok_and(|name| name.contains('#')));
-            Ok(partial || dict.contains(intern!(slf.py(), "_template_loaders"))?)
+            Ok(partial || customized)
         }
     }
 
@@ -1259,15 +1287,17 @@ pub mod django_rusty_templates {
                 None => Vec::new(),
             };
 
-            let mut processors = vec!["django.template.context_processors.csrf".to_string()];
-            if let Some(context_processors) = context_processors {
-                processors.append(&mut context_processors.extract()?);
-            }
+            let processors: Vec<String> = match context_processors {
+                Some(context_processors) => context_processors.extract()?,
+                None => Vec::new(),
+            };
 
             let import_string =
                 IMPORT_STRING.import(py, "django.utils.module_loading", "import_string")?;
-            let loaded_context_processors = processors
-                .iter()
+            // Django always runs its CSRF processor first, and leaves it out of
+            // `Engine.context_processors`.
+            let loaded_context_processors = std::iter::once(CSRF_PROCESSOR)
+                .chain(processors.iter().map(String::as_str))
                 .map(|name| import_string.call1((name,)).map(pyo3::Bound::unbind))
                 .collect::<PyResult<Vec<_>>>()?;
 
@@ -1341,6 +1371,7 @@ pub mod django_rusty_templates {
                 } else {
                     SourceLookup::Native
                 },
+                loaders_customized: AtomicBool::new(false),
                 template_loaders: template_loaders.into(),
                 string_if_invalid,
                 file_charset,
@@ -1586,7 +1617,7 @@ pub mod django_rusty_templates {
             Some((
                 Template {
                     api: Api::Engine,
-                    template: Arc::from(source),
+                    template: source,
                     filename: None,
                     template_name,
                     nodes: Gc::new(nodes),
@@ -1657,7 +1688,7 @@ pub mod django_rusty_templates {
                 parser.compiler_parser.is_some() || !parser.python_nodes.is_empty();
             Ok(Template {
                 api: Api::Engine,
-                template: Arc::from(parser.source()),
+                template: parser.finish_source(),
                 filename,
                 template_name,
                 nodes: Gc::new(nodes),
@@ -1889,16 +1920,17 @@ pub mod django_rusty_templates {
                 .lock_py_attached(py)
                 .expect("Mutex should not be poisoned")
                 .len();
-            let wrap = py
-                .import("django_rusty_templates.loaders")?
-                .getattr("wrap_loader")?;
-            let loaders = PyList::empty(py);
-            for index in 0..count {
-                loaders.append(wrap.call1((LoaderView {
+            let views: Vec<_> = (0..count)
+                .map(|index| LoaderView {
                     engine: engine.clone(),
                     path: vec![index],
-                },))?)?;
-            }
+                })
+                .collect();
+            let loaders = py
+                .import("django_rusty_templates.loaders")?
+                .getattr("wrap_loaders")?
+                .call1((views,))?
+                .cast_into::<PyList>()?;
             dict.set_item("_template_loaders", &loaders)?;
             Ok(loaders)
         }
@@ -2300,7 +2332,7 @@ pub mod django_rusty_templates {
             let has_python_callbacks =
                 parser.compiler_parser.is_some() || !parser.python_nodes.is_empty();
             Ok(Self {
-                template: Arc::from(parser.source()),
+                template: parser.finish_source(),
                 filename,
                 template_name,
                 loader_path: Vec::new(),
@@ -2635,6 +2667,18 @@ pub mod django_rusty_templates {
                     signal.call_method("send", (), Some(&kwargs))?;
                 }
             }
+            // A caller-owned Context or inheritance chain can already be
+            // observed. Only a private root can postpone binding its stack.
+            if self.has_python_callbacks
+                && context.current_template.is_none()
+                && context.callback_input.is_none()
+                && context.formatting_context.is_none()
+                && !self.has_inheritance()
+            {
+                return context.render_mixed(py, |context| {
+                    self.render_body_with_owner_into(py, &self.nodes, context, output, owner)
+                });
+            }
             if context.formatting_context.is_none() && self.has_python_callbacks {
                 let direct_input =
                     context.current_template.is_none() && context.callback_input.is_some();
@@ -2755,58 +2799,27 @@ pub mod django_rusty_templates {
             let result = (|| {
                 let template = TemplateString(&self.template);
                 let mut join = crate::render::JoinResults::default();
-                let mut index = 0;
-                let mut run_end = 0;
-                while let Some(node) = nodes.get(index) {
-                    // A sequence of output expressions has no assignments.
-                    // Read formatting flags once if Python cannot reach the
-                    // context. Short runs cost less than the reference check.
-                    let mut result = None;
-                    if context.formatting_context.is_some()
-                        && index >= run_end
-                        && nodes.len() - index >= 8
-                        && !matches!(node, TokenTree::Tag(_))
-                    {
-                        run_end = index
-                            + nodes[index..]
-                                .iter()
-                                .take_while(|n| !matches!(n, TokenTree::Tag(_)))
-                                .count();
-                        if run_end - index >= 8 {
-                            result = context.shadowed(py, |context| {
-                                for next in &nodes[index..run_end] {
-                                    next.render_into(py, template, context, output)?;
-                                }
-                                index = run_end - 1;
+                match join.render_nodes(py, template, context, output, nodes, 0) {
+                    Err(PyRenderError::PyErr(error)) => {
+                        if self.engine.debug.load(Ordering::Relaxed) && !self.interop_fragment {
+                            let _ = (|| -> PyResult<()> {
+                                py.import("django_rusty_templates.diagnostics")?
+                                    .getattr("attach_debug")?
+                                    .call1((
+                                        self.template.as_ref(),
+                                        error.value(py),
+                                        self.filename
+                                            .as_ref()
+                                            .map(|path| path.to_string_lossy().into_owned()),
+                                        self.engine.allow_multiline_tags,
+                                    ))?;
                                 Ok(())
-                            })?;
+                            })();
                         }
+                        return Err(error.into());
                     }
-                    match result.unwrap_or_else(|| node.render_into(py, template, context, output))
-                    {
-                        Err(PyRenderError::InvalidTagResult(value)) => join.push(index, value),
-                        Err(PyRenderError::PyErr(error)) => {
-                            if self.engine.debug.load(Ordering::Relaxed) && !self.interop_fragment {
-                                let _ = (|| -> PyResult<()> {
-                                    py.import("django_rusty_templates.diagnostics")?
-                                        .getattr("attach_debug")?
-                                        .call1((
-                                            self.template.as_ref(),
-                                            error.value(py),
-                                            self.filename
-                                                .as_ref()
-                                                .map(|path| path.to_string_lossy().into_owned()),
-                                            self.engine.allow_multiline_tags,
-                                        ))?;
-                                    Ok(())
-                                })();
-                            }
-                            return Err(error.into());
-                        }
-                        Err(error) => return Err(self.render_error(error).into()),
-                        Ok(()) => {}
-                    }
-                    index += 1;
+                    Err(error) => return Err(self.render_error(error).into()),
+                    Ok(()) => {}
                 }
                 join.finish(py)
             })();
@@ -2839,6 +2852,17 @@ pub mod django_rusty_templates {
             self.render_chain(py, context)
                 .map(Cow::into_owned)
                 .map_err(|error| self.render_error(error))
+        }
+
+        /// `_render_fragment` on a context that is already rendering.
+        pub(crate) fn render_fragment_into(
+            &self,
+            py: Python<'_>,
+            context: &mut Context,
+            output: &mut String,
+        ) -> crate::render::RenderIntoResult {
+            self.render_body_into(py, &self.nodes, context, output)
+                .map_err(|error| self.render_error(error).into())
         }
 
         pub(crate) fn render_error(&self, error: PyRenderError) -> PyErr {
@@ -3525,351 +3549,5 @@ pub mod django_rusty_templates {
             }
             result
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use crate::gc::Gc;
-    use pyo3::types::PyAnyMethods;
-
-    use super::django_rusty_templates::*;
-
-    use pyo3::Python;
-    use pyo3::types::{PyDict, PyDictMethods, PyList, PyString};
-
-    #[test]
-    fn test_syntax_error() {
-        Python::initialize();
-
-        Python::attach(|py| {
-            let mut filename = std::env::current_dir().unwrap();
-            filename.push("tests");
-            filename.push("templates");
-            filename.push("parse_error.txt");
-
-            let expected = format!(
-                "TemplateSyntaxError:   × Empty variable tag
-   ╭─[{}:1:28]
- 1 │ This is an empty variable: {{{{ }}}}
-   ·                            ──┬──
-   ·                              ╰── here
-   ╰────
-",
-                filename.display(),
-            );
-
-            let engine = Gc::new(Engine::empty());
-            let template_string = std::fs::read_to_string(&filename).unwrap();
-            let error = temp_env::with_var("NO_COLOR", Some("1"), || {
-                Template::new(
-                    py,
-                    &template_string,
-                    filename,
-                    "parse_error.txt",
-                    engine,
-                    (&[], &[]),
-                )
-                .unwrap_err()
-            });
-
-            let error_string = format!(
-                "TemplateSyntaxError: {}",
-                error.value(py).getattr("rusty_diagnostic").unwrap()
-            );
-            assert_eq!(error_string, expected);
-        });
-    }
-
-    #[test]
-    fn test_syntax_error_from_string() {
-        Python::initialize();
-
-        Python::attach(|py| {
-            let engine = Gc::new(Engine::empty());
-            let template_string = "{{ foo.bar|title'foo' }}".to_string();
-            let error = temp_env::with_var("NO_COLOR", Some("1"), || {
-                Template::new_from_string(py, template_string, engine).unwrap_err()
-            });
-
-            let expected = "TemplateSyntaxError:   × Could not parse the remainder
-   ╭────
- 1 │ {{ foo.bar|title'foo' }}
-   ·                 ──┬──
-   ·                   ╰── here
-   ╰────
-";
-
-            let error_string = format!(
-                "TemplateSyntaxError: {}",
-                error.value(py).getattr("rusty_diagnostic").unwrap()
-            );
-            assert_eq!(error_string, expected);
-        });
-    }
-
-    #[test]
-    fn test_render_empty_template() {
-        Python::initialize();
-
-        Python::attach(|py| {
-            let engine = Gc::new(Engine::empty());
-            let template_string = String::new();
-            let template = Template::new_from_string(py, template_string, engine).unwrap();
-            let context = PyDict::new(py).into_any();
-
-            assert_eq!(template.py_render(py, Some(context), None).unwrap(), "");
-        });
-    }
-
-    #[test]
-    fn test_render_template_variable() {
-        Python::initialize();
-
-        Python::attach(|py| {
-            let engine = Gc::new(Engine::empty());
-            let template_string = "Hello {{ user }}!".to_string();
-            let template = Template::new_from_string(py, template_string, engine).unwrap();
-            let context = PyDict::new(py);
-            context.set_item("user", "Lily").unwrap();
-
-            assert_eq!(
-                template
-                    .py_render(py, Some(context.into_any()), None)
-                    .unwrap(),
-                "Hello Lily!"
-            );
-        });
-    }
-
-    #[test]
-    fn test_render_template_unknown_variable() {
-        Python::initialize();
-
-        Python::attach(|py| {
-            let engine = Gc::new(Engine::empty());
-            let template_string = "Hello {{ user }}!".to_string();
-            let template = Template::new_from_string(py, template_string, engine).unwrap();
-            let context = PyDict::new(py).into_any();
-
-            assert_eq!(
-                template.py_render(py, Some(context), None).unwrap(),
-                "Hello !"
-            );
-        });
-    }
-
-    #[test]
-    fn test_render_template_variable_nested() {
-        Python::initialize();
-
-        Python::attach(|py| {
-            let engine = Gc::new(Engine::empty());
-            let template_string = "Hello {{ user.profile.names.0 }}!".to_string();
-            let template = Template::new_from_string(py, template_string, engine).unwrap();
-            let locals = PyDict::new(py);
-            py.run(
-                cr#"
-class User:
-    def __init__(self, names):
-        self.profile = {"names": names}
-
-user = User(["Lily"])
-"#,
-                None,
-                Some(&locals),
-            )
-            .unwrap();
-            let user = locals.get_item("user").unwrap().unwrap();
-            let context = PyDict::new(py);
-            context.set_item("user", user.into_any()).unwrap();
-
-            assert_eq!(
-                template
-                    .py_render(py, Some(context.into_any()), None)
-                    .unwrap(),
-                "Hello Lily!"
-            );
-        });
-    }
-
-    #[test]
-    fn test_engine_from_string() {
-        Python::initialize();
-
-        Python::attach(|py| {
-            let engine = PyEngine::new(
-                py,
-                None,
-                false,
-                None,
-                false,
-                None,
-                String::new(),
-                "utf-8".to_string(),
-                None,
-                None,
-                false,
-                None,
-            )
-            .unwrap();
-            let template_string = PyString::new(py, "Hello {{ user }}!");
-            let template = engine.from_string(template_string).unwrap();
-            let context = PyDict::new(py).into_any();
-
-            assert_eq!(
-                template.py_render(py, Some(context), None).unwrap(),
-                "Hello !"
-            );
-        });
-    }
-
-    #[test]
-    fn test_clone_template() {
-        use std::collections::HashMap;
-
-        use pyo3::IntoPyObject;
-        use pyo3::types::{PyAnyMethods, PyListMethods};
-
-        Python::initialize();
-
-        Python::attach(|py| {
-            let cwd = std::env::current_dir().unwrap();
-            let sys_path = py.import("sys").unwrap().getattr("path").unwrap();
-            let sys_path = sys_path.cast().unwrap();
-            sys_path.append(cwd.to_string_lossy()).unwrap();
-            let engine = PyEngine::new(
-                py,
-                Some(vec!["tests/templates"].into_pyobject(py).unwrap()),
-                false,
-                None,
-                false,
-                None,
-                String::new(),
-                "utf-8".to_string(),
-                Some(
-                    HashMap::from([("custom_filters", "tests.templatetags.custom_filters")])
-                        .into_pyobject(py)
-                        .unwrap()
-                        .into_any(),
-                ),
-                None,
-                false,
-                None,
-            )
-            .unwrap();
-            let template = engine
-                .get_template_native(py, Some(PyString::new(py, "full_example.html").into_any()))
-                .unwrap();
-            let cloned = template.clone();
-            assert_eq!(cloned.filename, template.filename);
-            assert_eq!(cloned.template, template.template);
-            assert_eq!(cloned.nodes, template.nodes);
-            assert_eq!(cloned.engine.autoescape, template.engine.autoescape);
-        });
-    }
-
-    #[test]
-    fn test_engine_attributes() {
-        use std::collections::HashMap;
-
-        use pyo3::IntoPyObject;
-        use pyo3::types::{PyAnyMethods, PyListMethods};
-
-        Python::initialize();
-
-        Python::attach(|py| {
-            let cwd = std::env::current_dir().unwrap();
-            let sys_path = py.import("sys").unwrap().getattr("path").unwrap();
-            let sys_path = sys_path.cast().unwrap();
-            sys_path.append(cwd.to_string_lossy()).unwrap();
-
-            let engine = PyEngine::new(
-                py,
-                Some(
-                    vec!["tests/templates", "other/templates"]
-                        .into_pyobject(py)
-                        .unwrap(),
-                ),
-                true,
-                Some(
-                    vec!["django.template.context_processors.debug"]
-                        .into_pyobject(py)
-                        .unwrap(),
-                ),
-                true,
-                None,
-                "INVALID".to_string(),
-                "utf-8".to_string(),
-                Some(
-                    HashMap::from([("custom_filters", "tests.templatetags.custom_filters")])
-                        .into_pyobject(py)
-                        .unwrap()
-                        .into_any(),
-                ),
-                None,
-                false,
-                None,
-            )
-            .unwrap();
-
-            let py_engine = engine.into_pyobject(py).unwrap();
-            py_engine.getattr("dirs").unwrap();
-            py_engine.getattr("app_dirs").unwrap();
-            py_engine.getattr("context_processors").unwrap();
-            py_engine.getattr("debug").unwrap();
-            py_engine.getattr("string_if_invalid").unwrap();
-            py_engine.getattr("file_charset").unwrap();
-            py_engine.getattr("builtins").unwrap();
-            py_engine.getattr("libraries").unwrap();
-            py_engine.getattr("autoescape").unwrap();
-
-            // Non-trivial getters
-            let dirs: Vec<String> = py_engine.getattr("dirs").unwrap().extract().unwrap();
-            assert_eq!(dirs.len(), 2);
-            assert!(dirs[0].ends_with("tests/templates"));
-            assert!(dirs[1].ends_with("other/templates"));
-
-            let file_charset: String = py_engine
-                .getattr("file_charset")
-                .unwrap()
-                .extract()
-                .unwrap();
-            assert_eq!(file_charset, "utf-8");
-
-            // TODO: support this once #89 lands
-            // let loaders: Vec<String> = py_engine.getattr("loaders").unwrap().extract().unwrap();
-            // assert_eq!(loaders.len(), 1);
-            // assert_eq!(loaders[0], "django.template.loaders.cached.Loader");
-        });
-    }
-
-    #[test]
-    fn test_engine_app_dirs_with_loaders() {
-        Python::initialize();
-
-        Python::attach(|py| {
-            let loaders = PyList::empty(py).into_any();
-            let app_dirs = true;
-            let engine_error = PyEngine::new(
-                py,
-                None,
-                app_dirs,
-                None,
-                false,
-                Some(loaders),
-                String::new(),
-                "utf-8".to_string(),
-                None,
-                None,
-                false,
-                None,
-            )
-            .unwrap_err();
-
-            assert!(engine_error.is_instance_of::<ImproperlyConfigured>(py));
-            let message = "app_dirs must not be set when loaders is defined.";
-            assert_eq!(engine_error.value(py).to_string(), message);
-        });
     }
 }

@@ -3,16 +3,20 @@ from __future__ import annotations
 import asyncio
 import base64
 import contextlib
+from collections.abc import Callable, Collection
 from typing import Any
 from urllib.parse import urlsplit
 
 from bitfab.browserbase_cdp import (
+    AUTO_ATTACH,
     EXTENSION_URL,
     BrowserTarget,
     BrowserTargets,
     CdpConnection,
     CdpError,
+    CdpRefusedError,
     Commands,
+    RequiredCommands,
 )
 from bitfab.browserbase_recorder import WORLD_NAME, read_page, run_beside_page
 from bitfab.browserbase_web_data import (
@@ -34,6 +38,21 @@ from bitfab.browserbase_web_data import (
 LOAD_SECONDS = 20.0
 QUIET_SECONDS = 0.5
 MAX_QUIET_WAIT_SECONDS = 5.0
+CHECK_EVERY_SECONDS = 5.0
+CHECK_ANSWER_SECONDS = 10.0
+_BLOCKS_REQUESTS = ("Fetch.enable", AUTO_ATTACH)
+_BLOCKS_EVERYTHING = (*_BLOCKS_REQUESTS, "Network.emulateNetworkConditions")
+_BLOCKS_A_PAGE = (
+    *_BLOCKS_EVERYTHING,
+    "Network.setBypassServiceWorker",
+    "Page.addScriptToEvaluateOnNewDocument",
+)
+_REQUIRED_BY_TYPE: dict[str, Collection[str]] = {
+    "page": _BLOCKS_A_PAGE,
+    "iframe": _BLOCKS_A_PAGE,
+    "worker": (AUTO_ATTACH,),
+    "service_worker": _BLOCKS_REQUESTS,
+}
 _NO_SOCKETS_SCRIPT = """(() => {
   const refused = (name) => class {
     constructor() { throw new DOMException(name + " is off in a Bitfab replay", "NetworkError") }
@@ -45,6 +64,18 @@ _NO_SOCKETS_SCRIPT = """(() => {
 })()"""
 
 
+def _required_commands(target: BrowserTarget) -> Collection[str]:
+    return _REQUIRED_BY_TYPE.get(target.type, _BLOCKS_EVERYTHING)
+
+
+def _nobody_told(_what_happened: str) -> None:
+    return None
+
+
+class BlockLostError(RuntimeError):
+    pass
+
+
 class ReplayBrowser:
     def __init__(
         self,
@@ -54,7 +85,11 @@ class ReplayBrowser:
         unkeyed_hash_redact: Redact | None = None,
         ignores_hashes: bool = False,
         max_listed: int = MAX_LISTED_REQUESTS,
+        on_lost: Callable[[str], None] = _nobody_told,
     ) -> None:
+        self.lost: str | None = None
+        self._on_lost = on_lost
+        self._ending = False
         self._redact = redact
         self._max_listed = max_listed
         self._body_key = body_key
@@ -68,7 +103,10 @@ class ReplayBrowser:
         )
         self.ignores_hashes = ignores_hashes
         self._connection: CdpConnection | None = None
-        self._targets = BrowserTargets(self._commands)
+        self._targets = BrowserTargets(
+            self._commands,
+            RequiredCommands(of=_required_commands, on_failure=self._could_not_block),
+        )
         self._loaded = asyncio.Event()
         self._last_request = 0.0
         self._serves_snapshot = False
@@ -104,9 +142,56 @@ class ReplayBrowser:
             ]
         return commands
 
-    async def open(self, url: str) -> None:
-        self._connection = await CdpConnection.open(url, self._on_event)
+    async def _connect(self, url: str) -> None:
+        self._connection = await CdpConnection.open(
+            url, self._on_event, self._on_closed
+        )
         await self._targets.start(self._connection)
+        self._raise_if_lost()
+        self._connection.spawn(self._keep_checking(self._connection))
+
+    def _on_closed(self) -> None:
+        self._lose("closed")
+
+    def _could_not_block(self, target: BrowserTarget) -> None:
+        self._lose(f"could not block the network of a new {target.type}")
+
+    def _lose(self, what_happened: str) -> None:
+        if self._ending or self.lost is not None:
+            return
+        self.lost = what_happened
+        self._on_lost(what_happened)
+
+    def _raise_if_lost(self) -> None:
+        if self.lost is not None:
+            raise BlockLostError(f"Bitfab's browser connection {self.lost}")
+
+    def expect_close(self) -> None:
+        self._ending = True
+
+    async def check(self) -> None:
+        if self._connection is None or self._ending or self.lost is not None:
+            return
+        try:
+            await self._connection.send(
+                "Browser.getVersion", timeout=CHECK_ANSWER_SECONDS
+            )
+        except CdpRefusedError:
+            return
+        except CdpError:
+            self._lose(
+                "closed" if self._connection.closed.is_set() else "stopped answering"
+            )
+        except Exception:
+            self._lose("closed")
+
+    async def _keep_checking(self, connection: CdpConnection) -> None:
+        while not connection.closed.is_set() and self.lost is None:
+            await asyncio.sleep(CHECK_EVERY_SECONDS)
+            await self.check()
+
+    async def open(self, url: str) -> None:
+        await self._connect(url)
         if not self._targets.pages():
             await self._connection.send("Target.createTarget", {"url": "about:blank"})
             await self._targets.prepared()
@@ -118,6 +203,7 @@ class ReplayBrowser:
             with contextlib.suppress(CdpError):
                 self._globals_before[target.session] = await self._globals(target)
         self._reached = False
+        self._raise_if_lost()
 
     async def mark_pages(self, marker: str) -> None:
         assert self._connection is not None
@@ -170,6 +256,7 @@ class ReplayBrowser:
         return set(answer["result"].get("value") or [])
 
     async def close(self) -> None:
+        self._ending = True
         if self._connection is not None:
             await self._connection.close()
 
@@ -366,9 +453,7 @@ def _preflight_headers(request_headers: dict[str, str]) -> dict[str, str]:
 
 class SessionReplayBrowser(ReplayBrowser):
     async def open(self, url: str) -> None:
-        self._connection = await CdpConnection.open(url, self._on_event)
-        await self._targets.start(self._connection)
-        await self._targets.prepared()
+        await self._connect(url)
         self._responses.step_running = True
 
     def use_redact(self, redact: Redact | None) -> None:

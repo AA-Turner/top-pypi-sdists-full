@@ -33,6 +33,8 @@ from tensor_grep.cli.symbols_cache_io import (
 )
 
 _SCHEMA = 1
+# Bump when an extractor reads the same bytes differently: cached `imports` are its output.
+_EXTRACTOR_VERSION = 2
 _DATABASE_LIMIT = 32 * 1024 * 1024
 _ENTRY_LIMIT = 2 * 1024 * 1024
 _MAX_ENTRIES = 8192
@@ -225,8 +227,36 @@ def read_content_bytes(path: str | Path) -> bytes:
     return content
 
 
+# Digests of Python texts whose authenticated cache entry proves that they parsed.
+_PARSED_PYTHON_TEXTS: set[bytes] = set()
+
+
+def python_text_known_to_parse(text: str) -> bool:
+    """Whether a cache hit in this process already proved that exactly ``text`` parses."""
+    return hashlib.sha256(text.encode("utf-8")).digest() in _PARSED_PYTHON_TEXTS
+
+
+def _record_parsed_python(content: bytes) -> None:
+    if len(_PARSED_PYTHON_TEXTS) >= _MAX_ENTRIES:
+        _PARSED_PYTHON_TEXTS.clear()
+    text = lang_registry.decode_source_text(content)
+    _PARSED_PYTHON_TEXTS.add(hashlib.sha256(text.encode("utf-8")).digest())
+
+
 def _json(value: Any) -> str:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+
+
+def _limit_work(connection: sqlite3.Connection, deadline: float | None) -> None:
+    """Interrupt SQLite after 0.25 s of work, or at the caller's own deadline."""
+    # CPU time, not wall time: a busy machine must not make a healthy cache look corrupt.
+    end = time.thread_time() + 0.25
+    connection.set_progress_handler(
+        lambda: int(
+            time.thread_time() >= end or (deadline is not None and time.monotonic() >= deadline)
+        ),
+        1000,
+    )
 
 
 def _database(
@@ -237,10 +267,7 @@ def _database(
     connection.setlimit(sqlite3.SQLITE_LIMIT_SQL_LENGTH, 65536)
     connection.setlimit(sqlite3.SQLITE_LIMIT_TRIGGER_DEPTH, 0)
     connection.setlimit(sqlite3.SQLITE_LIMIT_ATTACHED, 0)
-    end = time.monotonic() + 0.25
-    if deadline is not None:
-        end = min(end, deadline)
-    connection.set_progress_handler(lambda: int(time.monotonic() >= end), 1000)
+    _limit_work(connection, deadline)
     try:
         if not rebuild and path.exists():
             connection.deserialize(read_confined(root, path, _DATABASE_LIMIT))
@@ -331,6 +358,7 @@ def entry_key_for_digest(
     )
     options = {
         "schema": _SCHEMA,
+        "extractor": _EXTRACTOR_VERSION,
         "parser_versions": parser_versions or _parser_versions(),
         "scope": str(scope),
         "suffix": path.suffix.lower(),
@@ -464,6 +492,7 @@ class SymbolGeneration:
             self._parser_available_cache[parser_key] = available
         options: dict[str, Any] = {
             "schema": _SCHEMA,
+            "extractor": _EXTRACTOR_VERSION,
             "parser_versions": self.versions,
             "scope": self.scope,
             "suffix": suffix,
@@ -504,6 +533,15 @@ class SymbolGeneration:
                 else:
                     self.hits += 1
                     self.files[str(path)] = (digest, key)
+                    # The Python extractor returns an empty product for a file that does not parse,
+                    # and the key binds the content and the interpreter version, but not `-W error`,
+                    # which can turn a warning into a syntax error.
+                    if (
+                        path.suffix.lower() == ".py"
+                        and (result[0] or result[1])
+                        and not sys.warnoptions
+                    ):
+                        _record_parsed_python(content)
                     return result
             self.misses += 1
             with lang_registry.source_snapshot(path, content, digest):
@@ -627,15 +665,14 @@ class SymbolGeneration:
                 try:
                     connection = _database(self.root, self.path, deadline=self.deadline)
                 except (sqlite3.Error, ValueError):
+                    if self.deadline is not None and time.monotonic() >= self.deadline:
+                        raise  # out of time, not corrupt: keep the published cache
                     rebuilt = True
                     connection = _database(
                         self.root, self.path, rebuild=True, deadline=self.deadline
                     )
                 try:
-                    end = time.monotonic() + 0.25
-                    if self.deadline is not None:
-                        end = min(end, self.deadline)
-                    connection.set_progress_handler(lambda: int(time.monotonic() >= end), 1000)
+                    _limit_work(connection, self.deadline)
                     # Skip rewriting an unchanged warm DB so its SHA-256 fingerprint stays
                     # aligned with manifest_v1.json across read-only warm `map` runs.
                     if (

@@ -63,3 +63,36 @@ def test_comp_valid():
 
 def test_comp_empty():
     assert complement('') == ''
+
+
+@pytest.mark.parametrize("code,bases", [
+    ("A", "A"), ("C", "C"), ("G", "G"), ("T", "T"),
+    ("R", "AG"), ("Y", "CT"), ("S", "CG"), ("W", "AT"),
+    ("K", "GT"), ("M", "AC"), ("B", "CGT"), ("D", "AGT"),
+    ("H", "ACT"), ("V", "ACG"), ("N", "ACGT"),
+])
+def test_gc_iupac_matches_concrete_bases(code, bases):
+    expected = sum(base in "GC" for base in bases) / len(bases)
+    assert Sequence(seq=code + code.lower()).gc_iupac == pytest.approx(expected)
+
+
+def test_gc_strict_ignores_ambiguous_bases_and_gaps():
+    assert Sequence(seq="aCgGtNnRys-").gc_strict == 3 / 5
+
+
+@pytest.mark.parametrize("seq", ["", "NnRys-"])
+def test_gc_strict_no_canonical_bases(seq):
+    with pytest.raises(ZeroDivisionError):
+        Sequence(seq=seq).gc_strict
+
+
+def test_orientation_without_coordinates():
+    assert Sequence('chr1', 'ACGT').orientation is None
+    assert Sequence('chr1', 'ACGT', start=1, end=None).orientation is None
+    assert Sequence('chr1', 'ACGT', start=None, end=4).orientation is None
+    assert Sequence('chr1', 'ACGT', start=1, end=4)[::2].orientation is None
+    assert Sequence('chr1', 'ACGT').complement.orientation is None
+    # zero-based half-open coordinates (one_based_attributes=False) can start at 0
+    zero = Sequence('chr1', 'ACGT', start=0, end=4)
+    assert zero.orientation == 1
+    assert (-zero).orientation == -1

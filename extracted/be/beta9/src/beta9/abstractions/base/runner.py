@@ -84,6 +84,11 @@ POD_DEPLOYMENT_STUB_TYPE = "pod/deployment"
 POD_RUN_STUB_TYPE = "pod/run"
 SANDBOX_STUB_TYPE = "sandbox"
 
+# The checkpoint trigger type of a function whose tasks are saved while they
+# run, and the shortest interval, in seconds, one may ask for.
+PERIODIC_CHECKPOINT_TRIGGER = "periodic"
+MIN_SNAPSHOT_INTERVAL = 60
+
 # Sentinel error message for prepare_runtime failures. prepare_runtime prints
 # the specific reason itself, so callers seeing this message should not print
 # another generic error on top of it.
@@ -147,6 +152,8 @@ class RunnerAbstraction(BaseAbstraction):
         checkpoint_readiness_timeout: int = 600,
         checkpoint_readiness_interval: int = 1,
         cpu_tier: Optional[CpuTier] = None,
+        periodic_snapshots: bool = False,
+        snapshot_interval: int = 0,
     ) -> None:
         super().__init__()
 
@@ -207,6 +214,14 @@ class RunnerAbstraction(BaseAbstraction):
         self.checkpoint_readiness_port = checkpoint_readiness_port
         self.checkpoint_readiness_timeout = checkpoint_readiness_timeout
         self.checkpoint_readiness_interval = checkpoint_readiness_interval
+        if snapshot_interval and snapshot_interval < MIN_SNAPSHOT_INTERVAL:
+            raise ValueError(
+                f"snapshot_interval must be 0 or at least {MIN_SNAPSHOT_INTERVAL} seconds"
+            )
+        if snapshot_interval and not periodic_snapshots:
+            raise ValueError("snapshot_interval has no effect without periodic_snapshots=True")
+        self.periodic_snapshots = periodic_snapshots
+        self.snapshot_interval = snapshot_interval
         self.docker_enabled = docker_enabled
         self.use_vm = use_vm
         self.is_service = False
@@ -756,6 +771,12 @@ class RunnerAbstraction(BaseAbstraction):
         )
 
     def _checkpoint_trigger_proto(self) -> Optional[CheckpointTrigger]:
+        if self.periodic_snapshots:
+            return CheckpointTrigger(
+                type=PERIODIC_CHECKPOINT_TRIGGER,
+                interval_seconds=int(self.snapshot_interval),
+            )
+
         if not self.checkpoint_enabled or not self.checkpoint_readiness_path:
             return None
 

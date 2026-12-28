@@ -39,7 +39,14 @@
 #include "a11/data/types.h"
 #include "python/bindings.h"
 #include "python/interop.h"
+#include "python/local_chunk_object.h"
 #include "python/native_types.h"
+
+namespace pybind11::detail {
+template <typename T>
+struct type_caster<a11::data::BoxedOptional<T>>
+    : public optional_caster<a11::data::BoxedOptional<T>> {};
+}  // namespace pybind11::detail
 
 namespace a11::python {
 namespace {
@@ -121,8 +128,8 @@ std::string BytesFromPython(const py::handle& value, std::string_view field) {
     }
     if (py::isinstance<py::bytearray>(value) ||
         py::isinstance<py::memoryview>(value)) {
-      return py::module_::import("builtins")
-          .attr("bytes")(value)
+      static PyObject* builtins_bytes = nullptr;
+      return CachedImportAttr(&builtins_bytes, "builtins", "bytes")(value)
           .cast<std::string>();
     }
   } catch (py::error_already_set& error) {
@@ -241,7 +248,9 @@ std::optional<absl::Time> TimestampFromPython(const py::handle& value) {
     return value.cast<const NativeTime&>().value();
   }
   try {
-    py::object datetime = py::module_::import("datetime").attr("datetime");
+    static PyObject* datetime_cls = nullptr;
+    py::object datetime =
+        CachedImportAttr(&datetime_cls, "datetime", "datetime");
     if (!py::isinstance(value, datetime)) {
       ThrowStatus(absl::InvalidArgumentError(
           "timestamp must be a datetime, timing.Time, or None"));
@@ -267,12 +276,26 @@ py::object TimestampToPython(const std::optional<absl::Time>& value) {
   if (!value.has_value()) {
     return py::none();
   }
-  py::module_ datetime = py::module_::import("datetime");
-  py::object epoch = datetime.attr("datetime")(
-      1970, 1, 1, 0, 0, 0,
-      py::arg("tzinfo") = datetime.attr("timezone").attr("utc"));
-  return epoch + datetime.attr("timedelta")(py::arg("microseconds") =
-                                                absl::ToUnixMicros(*value));
+  static PyObject* utc_epoch = nullptr;
+  static PyObject* timedelta_cls = nullptr;
+  py::object epoch;
+  if (!InterpreterIsGoingAway() && utc_epoch != nullptr) {
+    epoch = py::reinterpret_borrow<py::object>(utc_epoch);
+  } else {
+    static PyObject* datetime_mod = nullptr;
+    py::object datetime = CachedImportModule(&datetime_mod, "datetime");
+    epoch = datetime.attr("datetime")(
+        1970, 1, 1, 0, 0, 0,
+        py::arg("tzinfo") = datetime.attr("timezone").attr("utc"));
+    if (!InterpreterIsGoingAway() && utc_epoch == nullptr) {
+      utc_epoch = epoch.inc_ref().ptr();
+      RegisterAtexitCacheSlot(&utc_epoch);
+    }
+  }
+  py::object timedelta =
+      CachedImportAttr(&timedelta_cls, "datetime", "timedelta");
+  return epoch +
+         timedelta(py::arg("microseconds") = absl::ToUnixMicros(*value));
 }
 
 template <typename T>
@@ -1304,6 +1327,63 @@ void BindData(py::module_& module) {
       },
       "Build a half-close wire message carrying the given trailers.",
       py::arg("trailers") = py::dict());
+  module.def(
+      "_fast_make_chunk",
+      [](std::string mimetype, const py::bytes& data) {
+        char* buf = nullptr;
+        Py_ssize_t len = 0;
+        if (PyBytes_AsStringAndSize(data.ptr(), &buf, &len) < 0) {
+          throw py::error_already_set();
+        }
+        data::Chunk chunk;
+        chunk.metadata.emplace();
+        chunk.metadata->mimetype = std::move(mimetype);
+        chunk.data.assign(buf, static_cast<size_t>(len));
+        return chunk;
+      },
+      "Internal helper: construct a validated Chunk from exact mimetype and "
+      "bytes.",
+      py::arg("mimetype"), py::arg("data"));
+  module.def(
+      "_fast_make_text_chunk",
+      [](const py::str& text) {
+        Py_ssize_t len = 0;
+        const char* utf8 = PyUnicode_AsUTF8AndSize(text.ptr(), &len);
+        if (utf8 == nullptr) {
+          throw py::error_already_set();
+        }
+        data::Chunk chunk;
+        chunk.metadata.emplace();
+        chunk.metadata->mimetype = "text/plain";
+        chunk.data.assign(utf8, static_cast<size_t>(len));
+        return chunk;
+      },
+      "Internal helper: construct a text/plain Chunk directly from a str.",
+      py::arg("text"));
+  module.def(
+      "_fast_chunk_decode_info",
+      [](data::Chunk& chunk)
+          -> py::typing::Optional<py::typing::Tuple<py::str, py::bytes>> {
+        if (!chunk.ref.empty() || data::IsStatusChunk(chunk) ||
+            PythonObjectIn(chunk) != nullptr) {
+          return py::none();
+        }
+        if (chunk.HasObject()) {
+          const absl::Status status = chunk.Materialize();
+          if (!status.ok()) {
+            ThrowStatus(status);
+          }
+        }
+        const std::string mimetype = chunk.GetMimetype();
+        if (mimetype.empty()) {
+          return py::none();
+        }
+        return py::make_tuple(py::str(mimetype),
+                              py::bytes(chunk.data.data(), chunk.data.size()));
+      },
+      "Internal helper: return (mimetype, data_bytes) for a plain chunk, or "
+      "None when slow-path decoding is required.",
+      py::arg("chunk"));
 }
 
 }  // namespace a11::python

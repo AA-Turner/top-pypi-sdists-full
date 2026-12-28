@@ -41,6 +41,28 @@ def prepare_query(x, pe, scale):
     batch, heads, width = x.shape
     scaled = torch.empty(x.shape, device=x.device, dtype=torch.float32)
     rotary = torch.empty(pe.shape, device=pe.device, dtype=torch.bfloat16)
+    if x.dtype == torch.bfloat16 and pe.dtype == torch.bfloat16 and scale.dtype == torch.float32:
+        from tkv.libtkv import get_mla_glue, load_capi
+
+        capi, glue = load_capi(), get_mla_glue()
+        if capi is not None and glue is not None:
+            capi.mla_prepare_query_bf16(
+                glue,
+                x,
+                pe,
+                scale,
+                scaled,
+                rotary,
+                batch,
+                heads,
+                width,
+                pe.shape[2],
+                *x.stride(),
+                *pe.stride(),
+                scale.stride(0),
+                torch.cuda.current_stream(x.device).cuda_stream,
+            )
+            return scaled, rotary
     with torch.cuda.device(x.device):
         _prepare_query[(heads, batch)](
             x,

@@ -36,7 +36,7 @@ def native_fixture(tmp_path_factory):
             self.register_buffer("bias", torch.tensor([0.0, 0.0, 0.0, 5.0, 0.0]))
 
         def forward(self, speech, lengths):
-            return speech[:, :2] @ self.weight + self.bias, torch.full_like(lengths, 2)
+            return speech[:, :2] @ self.weight + self.bias, lengths.clamp(max=2)
 
     model = AcousticFixture().eval()
     speech = torch.zeros(2, 10, 4)
@@ -257,6 +257,59 @@ def hotword_fixture(tmp_path_factory):
     return directory, paths
 
 
+@pytest.mark.parametrize("backend", ["onnx", "torch"])
+@pytest.mark.parametrize("wrapper", ["Paraformer", "ContextualParaformer", "SeacoParaformer"])
+@pytest.mark.usefixtures("native_fixture")
+def test_decode_ignores_token_padding(monkeypatch, backend, wrapper):
+    np = pytest.importorskip("numpy")
+    location = "libtorch" if backend == "torch" else "onnxruntime"
+    monkeypatch.syspath_prepend(str(ROOT / "runtime/python" / location))
+    module = importlib.import_module("funasr_" + backend + ".paraformer_bin")
+    cls = getattr(module, wrapper)
+    model = cls.__new__(cls)
+    model.converter = module.TokenIDConverter(["<blank>", "<s>", "</s>", "你", "好", "pad"])
+    # Token 5 is a nonblank logit in the padded tail. Removing blanks or EOS
+    # must never pull it into a shorter row.
+    scores = np.eye(6, dtype=np.float32)[[[5, 5, 5, 5], [3, 0, 2, 5], [3, 4, 3, 4]]]
+    lengths = np.array([0, 3, 4], dtype=np.int32)
+    if backend == "torch":
+        torch = pytest.importorskip("torch")
+        scores, lengths = torch.from_numpy(scores), torch.from_numpy(lengths)
+    for bias in (0, 1):
+        model.pred_bias = bias
+        expected = [[], ["你"], ["你", "好", "你", "好"][:4 - bias]]
+        assert model.decode(scores, lengths) == expected
+
+
+@pytest.mark.parametrize("backend", ["onnx", "torch"])
+@pytest.mark.parametrize("wrapper", ["Paraformer", "ContextualParaformer", "SeacoParaformer"])
+def test_one_frame_token_count_in_a_mixed_batch(
+    native_fixture, hotword_fixture, monkeypatch, tmp_path, backend, wrapper
+):
+    if wrapper == "Paraformer":
+        directory, paths, _ = native_fixture
+        paths = [str(path) for path in paths]
+        args = ()
+        expected = ["fixture", "fixture fixture"]
+    else:
+        directory, paths = hotword_fixture
+        args = ("魔搭 你好",)
+        expected = ["", "你" * 4]
+    location = "libtorch" if backend == "torch" else "onnxruntime"
+    monkeypatch.syspath_prepend(str(ROOT / "runtime/python" / location))
+    module = importlib.import_module("funasr_" + backend + ".paraformer_bin")
+    model = getattr(module, wrapper)(str(directory), batch_size=2, intra_op_num_threads=1)
+    # One frame yields one token in the base fixture and zero in the hotword fixture.
+    short = str(tmp_path / "one-frame.wav")
+    with wave.open(short, "wb") as output:
+        output.setparams((1, 2, 16000, 0, "NONE", ""))
+        output.writeframes(bytes(400 * 2))
+    separate = [model(path, *args)[0] for path in (short, paths[0])]
+    assert [row["preds"][0] for row in separate] == expected
+    assert model([short, paths[0]], *args) == separate
+    assert model([paths[0], short], *args) == separate[::-1]
+
+
 @pytest.mark.parametrize("backend", ["torch", "onnx"])
 @pytest.mark.parametrize("wrapper", ["ContextualParaformer", "SeacoParaformer"])
 @pytest.mark.parametrize("batch_size", [1, 2])
@@ -274,6 +327,49 @@ def test_hotword_wrappers_decode_every_batch(
     assert [row["preds"][0] for row in alone] == ["你" * 4, "你" * 11, "你" * 17]
     # More files than batch_size: every batch must return its results.
     assert model(paths, hotwords) == alone
+
+
+@pytest.mark.parametrize("wrapper", ["Paraformer", "ContextualParaformer", "SeacoParaformer"])
+def test_torch_empty_and_failed_rows_keep_their_positions(
+    native_fixture, hotword_fixture, monkeypatch, tmp_path, wrapper
+):
+    monkeypatch.syspath_prepend(str(ROOT / "runtime/python/libtorch"))
+    module = importlib.import_module("funasr_torch.paraformer_bin")
+    if wrapper == "Paraformer":
+        directory, paths, _ = native_fixture
+        args = ()
+        target = "ort_infer"
+    else:
+        directory, paths = hotword_fixture
+        args = ("魔搭",)
+        target = "ort_infer_bb"
+    model = getattr(module, wrapper)(str(directory), batch_size=2)
+    first, last = map(str, paths[:2])
+    expected = [model(path, *args)[0] for path in (first, last)]
+    short = str(tmp_path / "short.wav")
+    with wave.open(short, "wb") as output:
+        output.setparams((1, 2, 16000, 0, "NONE", ""))
+        output.writeframes(bytes(399 * 2))
+
+    calls = []
+    acoustic = getattr(model, target)
+
+    def infer(feats, lengths, *extra):
+        calls.append(lengths.tolist())
+        if len(calls) == 2:
+            raise RuntimeError("one failed batch")
+        return acoustic(feats, lengths, *extra)
+
+    monkeypatch.setattr(model, target, infer)
+    empty = {"preds": ("", [])}
+    assert model([short, first, first, last, last], *args) == [
+        empty, expected[0], empty, empty, expected[1]
+    ]
+    assert [len(batch) for batch in calls] == [1, 2, 1]
+    assert all(length > 0 for batch in calls for length in batch)
+    calls.clear()
+    assert model([short, short], *args) == [empty, empty]
+    assert not calls
 
 
 @pytest.fixture(scope="module")
@@ -312,6 +408,69 @@ def timestamp_fixture(hotword_fixture, tmp_path_factory):
             output.writeframes(tone.astype("<i2").tobytes())
         paths.append(str(path))
     return directory, paths
+
+
+@pytest.mark.parametrize("wrapper", ["Paraformer", "ContextualParaformer", "SeacoParaformer"])
+@pytest.mark.parametrize("batch_size", [1, 2, 4])
+def test_onnx_subframe_rows_keep_their_positions(
+    timestamp_fixture, tmp_path, monkeypatch, wrapper, batch_size
+):
+    directory, paths = timestamp_fixture
+    monkeypatch.syspath_prepend(str(ROOT / "runtime/python/onnxruntime"))
+    module = importlib.import_module("funasr_onnx.paraformer_bin")
+    model = getattr(module, wrapper)(str(directory), batch_size=batch_size, intra_op_num_threads=1)
+    short = str(tmp_path / "short.wav")
+    with wave.open(short, "wb") as output:
+        output.setparams((1, 2, 16000, 0, "NONE", ""))
+        output.writeframes(bytes(399 * 2))
+
+    calls = []
+
+    def infer(inputs):
+        feats, lengths = inputs[:2]
+        assert (lengths > 0).all()
+        if len(inputs) == 3:
+            assert len(inputs[2]) == len(lengths)
+        calls.append(len(lengths))
+        return timestamp_outputs(feats, lengths)
+
+    infer.get_output_names = lambda: ["scores", "lengths", "alphas", "peaks"]
+    session_attr = "ort_infer" if wrapper == "Paraformer" else "ort_infer_bb"
+    monkeypatch.setattr(model, session_attr, infer)
+    args = () if wrapper == "Paraformer" else ("魔搭",)
+    expected = [model(path, *args)[0] for path in paths]
+    empty = {"preds": "", "timestamp": [], "raw_tokens": []}
+    calls.clear()
+    assert model([short, paths[0], short, paths[1], short], *args) == [
+        empty, expected[0], empty, expected[1], empty,
+    ]
+    assert sum(calls) == 2
+    calls.clear()
+    assert model([short, short], *args) == [empty, empty]
+    assert not calls
+
+
+def test_torch_subframe_with_timestamps(timestamp_fixture, tmp_path, monkeypatch):
+    torch = pytest.importorskip("torch")
+    source, paths = timestamp_fixture
+    directory = tmp_path / "bicif"
+    shutil.copytree(source, directory)
+    config = directory / "config.yaml"
+    config.write_text(json.dumps({**json.loads(config.read_text()), "model": "BiCifParaformer"}))
+    monkeypatch.syspath_prepend(str(ROOT / "runtime/python/libtorch"))
+    module = importlib.import_module("funasr_torch.paraformer_bin")
+    model = module.Paraformer(str(directory), batch_size=2)
+    model.ort_infer = lambda feats, lengths: tuple(
+        torch.from_numpy(output) for output in timestamp_outputs(feats, lengths)
+    )
+    short = str(tmp_path / "subframe.wav")
+    with wave.open(short, "wb") as output:
+        output.setparams((1, 2, 16000, 0, "NONE", ""))
+        output.writeframes(bytes(399 * 2))
+    empty = {"preds": "", "raw_tokens": [], "timestamp": []}
+    assert model([short, short]) == [empty, empty]
+    expected = [model(path)[0] for path in paths]
+    assert model([short, paths[0], short, paths[1]]) == [empty, expected[0], empty, expected[1]]
 
 
 def timestamp_outputs(feats, feats_len):
@@ -367,6 +526,45 @@ def test_batched_timestamps_ignore_padding(timestamp_fixture, monkeypatch, backe
     ]
     # Batched with the 3 s tone, the 1 s tone must not take on the padded frames.
     assert model(paths, *hotwords) == alone
+
+
+@pytest.mark.parametrize(
+    "backend, wrapper",
+    [
+        ("onnx", "Paraformer"),
+        ("onnx", "ContextualParaformer"),
+        ("onnx", "SeacoParaformer"),
+        ("torch", "Paraformer"),
+    ],
+)
+def test_timestamps_when_a_special_token_was_removed(
+    timestamp_fixture, monkeypatch, backend, wrapper
+):
+    torch = pytest.importorskip("torch")
+    directory, paths = timestamp_fixture
+    location = "libtorch" if backend == "torch" else "onnxruntime"
+    monkeypatch.syspath_prepend(str(ROOT / "runtime/python" / location))
+    module = importlib.import_module("funasr_" + backend + ".paraformer_bin")
+    model = getattr(module, wrapper)(str(directory), batch_size=2, intra_op_num_threads=1)
+
+    def outputs(feats, feats_len):
+        result = timestamp_outputs(feats, feats_len)
+        result[0][0, 1] = result[0][0, 2]  # the first file decodes to 你 </s> </s>
+        return result
+
+    if backend == "torch":
+        model.ort_infer = lambda *inputs: tuple(map(torch.from_numpy, outputs(*inputs)))
+    else:
+        session = "ort_infer" if wrapper == "Paraformer" else "ort_infer_bb"
+        monkeypatch.setattr(model, session, lambda inputs: outputs(*inputs[:2]))
+    first, second = model(paths, *(() if wrapper == "Paraformer" else ("魔搭",)))
+
+    # The three peaks no longer match one token, so its span comes from the alphas. It ends
+    # with the last of the file's 51 frames of 20 ms.
+    assert first["raw_tokens"] == ["你"]
+    assert first["timestamp"] == [[470, 1020]]
+    assert second["raw_tokens"] == ["你", "好"]
+    assert second["timestamp"] == [[70, 670], [1450, 2925]]
 
 
 @pytest.mark.parametrize("extension", ["flac", "ogg", "mp3"])

@@ -26,6 +26,7 @@ from cayu.budgets.base import (
 )
 from cayu.budgets.billing import BillingIdentity, copy_billing_identity, resolved_billing_identity
 from cayu.budgets.binding import BudgetBinding, copy_budget_binding
+from cayu.budgets.request_charges import REQUEST_CHARGE_KEY, request_charge_from_payload
 from cayu.budgets.usage import normalize_usage_metrics, usage_metrics_payload
 from cayu.deadlines import ExecutionDeadline, execution_deadline_scope, expired_execution_deadline
 from cayu.events import (
@@ -55,6 +56,7 @@ from cayu.providers._credential_boundary import (
     release_provider_stream_cleanup,
     reserve_provider_stream_cleanup,
 )
+from cayu.providers._retry_codes import policy_retryable_error_code
 from cayu.providers.base import _copy_auxiliary_request
 from cayu.providers.deadlines import ProviderStreamDeadlineAdmission
 from cayu.providers.response import ModelResponse
@@ -103,6 +105,7 @@ from cayu.sessions._model_stage import (
 from cayu.sessions._runtime_publication import RuntimePublicationRequest
 from cayu.sessions.records import Session, SessionStatus
 from cayu.sessions.store import SessionStore
+from cayu.tasks.handler_cancellation import refuse_model_call_after_task_cancellation
 from cayu.tools.inference import InferenceLimits, copy_inference_limits, validate_inference_purpose
 from cayu.vaults.redaction import SecretRedactor
 
@@ -562,6 +565,8 @@ class AuxiliaryInferenceOwner:
             execution_profile_fingerprint=invocation.profile.fingerprint,
             settlement_event_payload={"interaction_id": binding.interaction_id},
             billing_identity=billing_identity,
+            may_repeat_requests=provider.may_repeat_requests,
+            reports_request_charge=provider.reports_request_charge,
             binding=budget_binding,
             rejection_release_reason="Auxiliary inference admission was rejected before dispatch.",
             accepted_record_error="Auxiliary inference reservation lost its durable identity.",
@@ -823,6 +828,7 @@ class AuxiliaryInferenceOwner:
             terminal_seen = False
             terminal_completed = False
             metrics = None
+            charge = None
             usage_status = "missing"
             failure: BaseException | None = None
             provider_failure: ModelProviderError | None = None
@@ -851,6 +857,7 @@ class AuxiliaryInferenceOwner:
                 invocation._validate()
 
             cleanup = reserve_provider_stream_cleanup(admission.max_concurrent_streams)
+            await refuse_model_call_after_task_cancellation()
         except BaseException as preparation_failure:
             if admission is not None:
                 admission.close()
@@ -933,11 +940,9 @@ class AuxiliaryInferenceOwner:
                                 and not terminal_seen
                             ):
                                 terminal_seen = True
-                                raw_usage = (
-                                    event.payload.get("usage")
-                                    if type(event.payload) is dict
-                                    else None
-                                )
+                                payload = event.payload if type(event.payload) is dict else {}
+                                raw_usage = payload.get("usage")
+                                charge = request_charge_from_payload(payload)
                                 metrics = normalize_usage_metrics(
                                     provider_name=provider.billing_provider_name
                                     or binding.provider_name,
@@ -1055,6 +1060,7 @@ class AuxiliaryInferenceOwner:
                     unknown_provider_error=(
                         provider_failure.status_code is None and provider_failure.retryable is None
                     ),
+                    error_code=policy_retryable_error_code(provider_failure),
                 )
                 if conclusive_failure and provider_failure is not None
                 else None
@@ -1083,6 +1089,7 @@ class AuxiliaryInferenceOwner:
                     "attempt": stage.dispatch_ordinal + 1,
                     "usage_status": usage_status,
                     "usage_metrics": usage_metrics_payload(metrics),
+                    **({} if charge is None else {REQUEST_CHARGE_KEY: charge.payload()}),
                     **(
                         {"retry_decision": decision.model_dump(mode="json")}
                         if decision is not None

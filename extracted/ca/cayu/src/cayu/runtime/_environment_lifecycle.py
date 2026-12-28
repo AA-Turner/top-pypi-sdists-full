@@ -14,7 +14,7 @@ import inspect
 import json
 import logging
 import weakref
-from collections.abc import Awaitable, Callable, Coroutine, Iterator
+from collections.abc import Awaitable, Callable, Collection, Coroutine, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import datetime
@@ -55,9 +55,6 @@ from cayu.configuration import DEFAULT_MAX_ENVIRONMENT_LIFECYCLE_OWNERS
 from cayu.egress.transitions import (
     _EGRESS_AUTHORITY_PARKED_OUTCOME,
     EgressAuthorityAdoptionHandler,
-    _complete_egress_authority_allocation_parking,
-    _discard_egress_authority_allocation_parking_reservation,
-    _reserve_egress_authority_allocation_parking,
 )
 from cayu.environments._cleanup_handoff import KeptTeardowns, keep_cleanup_owners
 from cayu.environments._finalization_disposal import finalization_disposal_checkpoint
@@ -81,6 +78,7 @@ from cayu.environments.base import (
     load_workspace_instructions,
 )
 from cayu.environments.bindings import (
+    _PARKED_COMPLETED_OUTCOME,
     BoundWorkspace,
     WorkspaceBinding,
     WorkspaceSnapshot,
@@ -146,6 +144,7 @@ from cayu.runtime import _environment_operation_boundary as environment_operatio
 from cayu.runtime import _fork_workspaces
 from cayu.runtime import _invocation_secrets as invocation_secrets
 from cayu.runtime import _runtime_records as runtime_records
+from cayu.runtime import _stopped_turn_copy_back as stopped_turn
 from cayu.runtime._allocation_fingerprints import (
     _checkpoint_allocation_fingerprint as _checkpoint_allocation_fingerprint,
 )
@@ -178,12 +177,18 @@ from cayu.runtime._binding_cleanup import (
     binding_finalize_safe_payload,
     binding_finalize_workspace_output_committed,
 )
+from cayu.runtime._completed_producer_turn import CompletedProducerTurn, copying_back
 from cayu.runtime._diagnostics import (
     ExceptionDiagnostic,
     _attach_runtime_exception_payload,
     _runtime_exception_payload,
     bound_diagnostic_text,
     exception_diagnostic,
+)
+from cayu.runtime._egress_allocation_parking import (
+    EgressAllocationParking,
+    FinalizedAllocation,
+    finalize_allocation,
 )
 from cayu.runtime._environment_allocation import (
     ENVIRONMENT_FACTORY_ALLOCATION_IDENTITY_BINDING_CHECKPOINT_KEY,
@@ -196,6 +201,7 @@ from cayu.runtime._environment_allocation import (
     EnvironmentAllocationCoordinator,
     EnvironmentAllocationReceipt,
     EnvironmentAllocationRecord,
+    checkpoint_object_map,
     environment_allocation_parent_session_id,
     environment_allocation_source_owner_session_id,
     set_checkpoint_allocation_identity,
@@ -212,6 +218,7 @@ from cayu.runtime._environment_allocation import (
 from cayu.runtime._environment_allocation import (
     require_bounded_reconnect_metadata as _require_bounded_reconnect_metadata,
 )
+from cayu.runtime._environment_egress_parking import parks_for_egress_adoption
 from cayu.runtime._environment_exit_ownership import EnvironmentExitOwnership
 from cayu.runtime._environment_exposure import (
     ExposureAdmissionSettlementPending,
@@ -241,6 +248,18 @@ from cayu.runtime._invocation_lifecycle import (
     _release_invocation_command_with_cleanup_authority,
 )
 from cayu.runtime._outcome_decision_settlement import checkpoint_with_completion_decision
+from cayu.runtime._owed_copy_back import (
+    cancelled_finalization_retained_for_retry,
+    clear_finished_copy_back,
+    copied_back_by_a_retry,
+    decided_outcome,
+    failed_finalization_retained_for_retry,
+    marks_end,
+    owes_failed_finalization,
+    settle_ended_marker,
+    settle_swept_copy_back,
+    start_cut_copy_back,
+)
 from cayu.runtime._retained_environment_end import (
     RetainedEnvironmentEndWatches,
     release_is_retained,
@@ -573,16 +592,6 @@ class EnvironmentBindingFinalizeResult:
     cancellation_requests_consumed: int = 0
 
 
-def _same_completion_marker(left: dict[str, Any] | None, right: dict[str, Any]) -> bool:
-    if left is None:
-        return False
-    if "disposal_state" in right and left.get("disposal_state") != right["disposal_state"]:
-        return False
-    return {key: value for key, value in left.items() if key != "disposal_state"} == {
-        key: value for key, value in right.items() if key != "disposal_state"
-    }
-
-
 @dataclass(frozen=True)
 class _CompletionRecoveryAuthority:
     """Process-local proof for exact completion cleanup, never execution admission."""
@@ -647,7 +656,13 @@ class _ActiveEnvironmentSetup:
     # Set once the binding proved the environment is gone for good.
     environment_end_reason: str | None = None
     pending_completion_marker_clear: dict[str, Any] | None = field(default=None, repr=False)
+    # A stop from this process cancelled the copy-back of a turn that had completed.
+    stop_cut_copy_back: bool = False
+    # The generation whose copy-back a retry finished and has not recorded yet.
+    unrecorded_copy_back: str | None = None
     cleanup_retry_outcome: str | None = None
+    completed_turn: CompletedProducerTurn | None = field(default=None, repr=False)
+    egress_parking: EgressAllocationParking | None = field(default=None, repr=False)
     cleanup_retry_metadata: dict[str, Any] | None = None
     cleanup_settlement_task: asyncio.Task[_EnvironmentCleanupSettlementOutcome] | None = None
     admission_settlement_task: asyncio.Task[None] | None = None
@@ -664,27 +679,6 @@ class _ActiveEnvironmentSetup:
         return self.cleanup_finished and (
             self.cleanup_started or self.admission_settlement_task is not None
         )
-
-
-def _cancelled_finalization_retained_for_retry(owner: _ActiveEnvironmentSetup) -> bool:
-    """Return whether an earlier finalization's cancellation is now retry state.
-
-    A cancelled binding finalization whose failure evidence is durable keeps
-    its exact owner for a later bounded retry. Its cancellation belonged to the
-    cancelled caller; replaying it into a later terminal publication (such as
-    an interruption elected while completion copy-back waited) would strand
-    that publication instead of letting the retained owner retry.
-    """
-
-    error = owner.cleanup_error
-    return (
-        error is not None
-        and binding_finalize_fatal_signal(error) is None
-        and binding_finalize_explicit_cancellation(error) is not None
-        and owner.cleanup_release_safe
-        and owner.pending_finalize_failure_event is None
-        and owner.cleanup_requires_finalize_retry
-    )
 
 
 def _retain_cleanup_execution_profile(
@@ -1416,11 +1410,11 @@ class EnvironmentLifecycle(EnvironmentExitOwnership):
             if (
                 current.instance_id != session.instance_id
                 or current.run_epoch != session.run_epoch
-                or current.status
-                is not (
-                    SessionStatus.INTERRUPTED
-                    if marker is not None and marker["outcome"] == "interrupted"
-                    else SessionStatus.FAILED
+                or current.status is not session.status
+                or (
+                    marker is not None
+                    and current.status
+                    not in completion_finalization.completion_finalization_statuses(marker)
                 )
             ):
                 raise SessionRunFenced("Completion recovery lost its session epoch or status.")
@@ -2622,6 +2616,7 @@ class EnvironmentLifecycle(EnvironmentExitOwnership):
         async def release_when_quiescent() -> None:
             while self._has_retained_environment_cleanup(session_id):
                 state_changed.clear()
+                await start_cut_copy_back(self, session_id)
                 if not self._has_retained_environment_cleanup(session_id):
                     break
                 await state_changed.wait()
@@ -2898,42 +2893,20 @@ class EnvironmentLifecycle(EnvironmentExitOwnership):
         await registered_environment.workspace_mutation_fence.wait_until_available()
         return await load_workspace_instructions(registered_environment.environment)
 
-    async def _settle_retained_environment_cleanups(
-        self, saves: WorkspaceSaveRetries | None = None
-    ) -> None:
-        """Start and poll a bounded batch of process-local cleanup owners.
-
-        Normal runtime activity is the delivery mechanism for cleanup retained
-        after an ambiguous durable write or incomplete managed teardown. A
-        cleanup task remains owned by its exact setup until it reaches a
-        terminal outcome; admission never cancels or waits indefinitely for
-        dispatched mutation-capable work. A drain passes its ``saves`` so that a
-        save that failed during the drain is harvested but not started again.
-        """
-
-        self._harvest_deferred_factory_cleanups()
-        eligible = tuple(
-            (session_id, setup_owner)
-            for session_id, setup_owner in self._active_environment_setups.items()
-            if setup_owner.cleanup_ready_for_retry
-        )
-
-        async def settle_one(
-            session_id: str,
-            expected_owner: _ActiveEnvironmentSetup,
-        ) -> _EnvironmentCleanupSettlementOutcome:
+    def _start_retained_cleanup(self, session_id: str, owner: _ActiveEnvironmentSetup) -> None:
+        async def settle() -> _EnvironmentCleanupSettlementOutcome:
             try:
                 if self._active_environment_setups.get(
                     session_id
-                ) is not expected_owner or self._retained_environment_ends.attempting(session_id):
+                ) is not owner or self._retained_environment_ends.attempting(session_id):
                     return _EnvironmentCleanupSettlementOutcome()
                 async with self._retained_environment_ends.attempt(session_id):
                     await self.abort_environment_setup(
                         session_id=session_id,
                         original_error=None,
                         allow_deferred_settlement=True,
-                        execution_profile=expected_owner.execution_profile,
-                        invocation_context=expected_owner.invocation_context,
+                        execution_profile=owner.execution_profile,
+                        invocation_context=owner.invocation_context,
                     )
             except asyncio.CancelledError as error:
                 task = asyncio.current_task()
@@ -2946,6 +2919,32 @@ class EnvironmentLifecycle(EnvironmentExitOwnership):
             finally:
                 self._signal_environment_cleanup_state_changed(session_id)
             return _EnvironmentCleanupSettlementOutcome()
+
+        owner.stop_cut_copy_back = False
+        owner.cleanup_settlement_task = asyncio.create_task(
+            settle(), name=f"cayu-environment-cleanup-{session_id}"
+        )
+
+    async def _settle_retained_environment_cleanups(
+        self, saves: WorkspaceSaveRetries | None = None, *, only: Collection[str] | None = None
+    ) -> None:
+        """Start and poll a bounded batch of process-local cleanup owners.
+
+        Normal runtime activity is the delivery mechanism for cleanup retained
+        after an ambiguous durable write or incomplete managed teardown. A
+        cleanup task remains owned by its exact setup until it reaches a
+        terminal outcome; admission never cancels or waits indefinitely for
+        dispatched mutation-capable work. A drain passes its ``saves`` so that a
+        save that failed during the drain is harvested but not started again.
+        ``only`` limits this to the named sessions.
+        """
+
+        self._harvest_deferred_factory_cleanups()
+        eligible = tuple(
+            (session_id, setup_owner)
+            for session_id, setup_owner in self._active_environment_setups.items()
+            if setup_owner.cleanup_ready_for_retry and (only is None or session_id in only)
+        )
 
         def harvest_completed(
             setup_owner: _ActiveEnvironmentSetup,
@@ -3017,10 +3016,7 @@ class EnvironmentLifecycle(EnvironmentExitOwnership):
                 continue
             if saves is not None and saves.failed(setup_owner):
                 continue
-            setup_owner.cleanup_settlement_task = asyncio.create_task(
-                settle_one(session_id, setup_owner),
-                name=f"cayu-environment-cleanup-{session_id}",
-            )
+            self._start_retained_cleanup(session_id, setup_owner)
             available_slots -= 1
             polled.append((session_id, setup_owner))
 
@@ -3488,6 +3484,8 @@ class EnvironmentLifecycle(EnvironmentExitOwnership):
         result: EnvironmentFactoryResult | None = adopted_factory_result
         environment: Environment | None = None
         allocation_context: DurableEnvironmentAllocationContext | None = None
+        # The allocation this invocation creates or reconnects to, when it is a named one.
+        allocation_id: str | None = None
         allocation_checkpointed = False
         allocation_checkpoint_may_be_committed = False
         effective_operation = operation
@@ -3677,6 +3675,11 @@ class EnvironmentLifecycle(EnvironmentExitOwnership):
                 EnvironmentLifecyclePhase.OWNERSHIP_ADMISSION,
                 EnvironmentLifecycleProgressStatus.COMPLETED,
             )
+            if (
+                effective_operation is EnvironmentFactoryOperation.RECONNECT
+                and allocation_receipt is not None
+            ):
+                allocation_id = allocation_receipt.intent.allocation_id
             if adopted_factory_result is not None:
                 if operation is not EnvironmentFactoryOperation.RECONNECT:
                     raise ValueError(
@@ -3725,6 +3728,7 @@ class EnvironmentLifecycle(EnvironmentExitOwnership):
                         scope=allocation_scope,
                         existing=allocation_record,
                     )
+                    allocation_id = allocation_context.intent.allocation_id
                     result = await invoke_factory(
                         lambda: factory.create_recoverable(request, allocation_context),
                         phase=EnvironmentLifecyclePhase.FACTORY_PROVISIONING,
@@ -3896,15 +3900,11 @@ class EnvironmentLifecycle(EnvironmentExitOwnership):
                         "result_metadata",
                     ),
                     "reconnect_metadata": reconnect_metadata,
-                    **(
-                        {}
-                        if allocation_context is None
-                        else {"allocation_id": (allocation_context.intent.allocation_id)}
-                    ),
+                    **({} if allocation_id is None else {"allocation_id": allocation_id}),
                     **_phase_timings_payload(phase_timer, include_unfinished=False),
                 },
             )
-            if allocation_context is not None:
+            if allocation_id is not None:
                 completed_event = event_with_runtime_payload_authority(
                     completed_event,
                     "allocation_id",
@@ -4123,10 +4123,8 @@ class EnvironmentLifecycle(EnvironmentExitOwnership):
                                 **base_payload,
                                 **(
                                     {}
-                                    if allocation_context is None
-                                    else {
-                                        "allocation_id": (allocation_context.intent.allocation_id)
-                                    }
+                                    if allocation_id is None
+                                    else {"allocation_id": allocation_id}
                                 ),
                                 **exception_failure_payload(
                                     exc,
@@ -4135,7 +4133,7 @@ class EnvironmentLifecycle(EnvironmentExitOwnership):
                                 **_phase_timings_payload(phase_timer, include_unfinished=True),
                             },
                         )
-                        if allocation_context is not None:
+                        if allocation_id is not None:
                             failed_event = event_with_runtime_payload_authority(
                                 failed_event,
                                 "allocation_id",
@@ -4293,7 +4291,12 @@ class EnvironmentLifecycle(EnvironmentExitOwnership):
                     copied.pop(key, None)
             return copied
 
-        await self._session_store.transform_checkpoint(session.id, retire)
+        await self._allocation_coordinator.retire_disposed(
+            session_id=session.id,
+            environment_name=environment_name,
+            transform=retire,
+            proof="attested",
+        )
         self._retire_preserved_factory_runners(
             session.id, session.instance_id, environment_name, reconnect
         )
@@ -4395,7 +4398,12 @@ class EnvironmentLifecycle(EnvironmentExitOwnership):
                     copied.pop(key, None)
             return copied
 
-        await self._session_store.transform_checkpoint(session_id, retire)
+        await self._allocation_coordinator.retire_disposed(
+            session_id=session_id,
+            environment_name=environment_name,
+            transform=retire,
+            proof="finalized",
+        )
         self._retire_preserved_factory_runners(
             session_id, session_instance_id, environment_name, expected["reconnect_metadata"]
         )
@@ -4408,19 +4416,29 @@ class EnvironmentLifecycle(EnvironmentExitOwnership):
         *,
         outcome: str | None,
         metadata: dict[str, Any] | None,
+        turn: CompletedProducerTurn | None = None,
     ) -> WorkspaceSnapshot | None:
         session_id = None if metadata is None else metadata.get("session_id")
         if type(session_id) is not str:
             raise RuntimeError("Binding finalization lost its session identity.")
+        if (
+            outcome == "interrupted"
+            and not registered_environment.preserve_factory_allocation
+            and binding._completion_requires_successful_finalization(bound_workspace)
+        ):
+            # A stop does not cut a completed turn short: its work is final. Neither does an
+            # abort keep the sandbox of a run that is stored as failed.
+            outcome = await decided_outcome(self._session_store, session_id, registered_environment)
         setup_owner = self._active_environment_setups.get(session_id)
         if setup_owner is not None and setup_owner.pending_disposal_retirement is not None:
             return await setup_owner.pending_disposal_retirement()
         await self._leftover_teardown.await_settled((session_id, registered_environment.spec.name))
         pending_disposal: dict[str, Any] | None = None
         disposal_context: InvocationContext | None = None
+        completed_disposal: dict[str, Any] | None = None
 
         async def checkpoint_disposal(state: dict[str, Any]) -> None:
-            nonlocal pending_disposal, disposal_context
+            nonlocal pending_disposal, disposal_context, completed_disposal
             checkpoint = await self._session_store.load_checkpoint(session_id)
             expected = completion_finalization.pending_completion_finalization_from_checkpoint(
                 checkpoint
@@ -4452,7 +4470,7 @@ class EnvironmentLifecycle(EnvironmentExitOwnership):
                             current
                         )
                     )
-                    if not _same_completion_marker(marker, expected):
+                    if not completion_finalization.same_completion_marker(marker, expected):
                         raise RuntimeError("Disposal checkpoint lost its finalization authority.")
                     assert marker is not None
                     existing = marker.get("disposal_state")
@@ -4524,6 +4542,7 @@ class EnvironmentLifecycle(EnvironmentExitOwnership):
                 return advance(current)
 
             await self._session_store.transform_checkpoint(session_id, retain_completion)
+            completed_disposal = state
 
         token = (
             finalization_disposal_checkpoint.set(checkpoint_disposal)
@@ -4531,13 +4550,20 @@ class EnvironmentLifecycle(EnvironmentExitOwnership):
             else None
         )
         try:
-            snapshot = await _finalize_binding_after_mutation_quiescence(
-                registered_environment,
-                binding,
-                bound_workspace,
-                outcome=outcome,
-                metadata=metadata,
-            )
+            async with copying_back(turn, binding, bound_workspace):
+                snapshot = await _finalize_binding_after_mutation_quiescence(
+                    registered_environment,
+                    binding,
+                    bound_workspace,
+                    outcome=outcome,
+                    metadata=metadata,
+                )
+            if completed_disposal is not None:
+                await self._allocation_coordinator.record_finalized_disposal(
+                    session_id=session_id,
+                    environment_name=registered_environment.spec.name,
+                    state=completed_disposal,
+                )
             if pending_disposal is not None:
                 assert disposal_context is not None
 
@@ -4765,6 +4791,20 @@ class EnvironmentLifecycle(EnvironmentExitOwnership):
                 session_instance_id=session.instance_id,
                 run_epoch=session.run_epoch,
             )
+        else:
+            await self._allocation_coordinator.record_finalized_disposal(
+                session_id=session.id, environment_name=environment_name, state=state
+            )
+            await stopped_turn.record_finished_copy_back(
+                self,
+                session.id,
+                binding_generation_id=marker["binding_generation_id"],
+                outcome=marker["outcome"],
+                registered_environment=registered_environment,
+                invocation_context=invocation_context,
+                execution_profile=execution_profile,
+                released=True,
+            )
         return True
 
     async def checkpoint_completion_finalization(
@@ -4775,6 +4815,8 @@ class EnvironmentLifecycle(EnvironmentExitOwnership):
         execution_profile: ExecutionProfileIdentity,
         task_id: str | None,
         outcome: Literal["completed", "failed", "interrupted"] = "completed",
+        turn_completed: bool = False,
+        refresh: bool = False,
     ) -> dict[str, Any]:
         """Persist exact private retry state before completion can be published."""
 
@@ -4784,6 +4826,8 @@ class EnvironmentLifecycle(EnvironmentExitOwnership):
             task_id=task_id,
             outcome=outcome,
         )
+        if turn_completed:
+            marker[completion_finalization.TURN_COMPLETED_KEY] = True
 
         binding = registered_environment.environment.binding
         bound = registered_environment.bound_workspace
@@ -4805,6 +4849,8 @@ class EnvironmentLifecycle(EnvironmentExitOwnership):
             existing = completion_finalization.pending_completion_finalization_from_checkpoint(
                 copied
             )
+            if existing is None and refresh:
+                return copied
             if existing is not None:
                 for field_name in (
                     "version",
@@ -4907,7 +4953,7 @@ class EnvironmentLifecycle(EnvironmentExitOwnership):
         checkpoint = await self._session_store.load_checkpoint(session_id)
         marker = completion_finalization.pending_completion_finalization_from_checkpoint(checkpoint)
         if marker is not None:
-            await self.clear_completion_finalization(session_id=session_id, expected_marker=marker)
+            await settle_ended_marker(self, session_id, marker, saved=False)
 
     async def clear_completion_finalization(
         self,
@@ -4934,7 +4980,7 @@ class EnvironmentLifecycle(EnvironmentExitOwnership):
             )
             if current is None:
                 return checkpoint
-            if not _same_completion_marker(current, expected):
+            if not completion_finalization.same_completion_marker(current, expected):
                 raise RuntimeError("Completion finalization marker changed before cleanup.")
             copied = copy_durable_record(checkpoint, "checkpoint")
             copied.pop(completion_finalization.PENDING_COMPLETION_FINALIZATION_CHECKPOINT_KEY)
@@ -4971,7 +5017,7 @@ class EnvironmentLifecycle(EnvironmentExitOwnership):
             current = completion_finalization.pending_completion_finalization_from_checkpoint(
                 checkpoint
             )
-            if not _same_completion_marker(current, expected):
+            if not completion_finalization.same_completion_marker(current, expected):
                 raise RuntimeError("Completion finalization marker changed before commit.")
             if completion_decision is not None:
                 copied = checkpoint_with_completion_decision(
@@ -6949,63 +6995,6 @@ class EnvironmentLifecycle(EnvironmentExitOwnership):
                 type(error).__name__,
             )
 
-    async def _retarget_retained_completion_finalization(
-        self,
-        *,
-        session: Session,
-        setup_owner: _ActiveEnvironmentSetup,
-        event: Event,
-    ) -> None:
-        """Carry a retained completion copy-back over to a later interruption.
-
-        A completed-outcome marker is only recoverable while the session is
-        RUNNING or FAILED. When an interruption is published instead, the
-        retained copy-back must be owed by that interruption, both for the
-        process-local retry and for durable recovery after a worker loss.
-        """
-
-        if _binding_outcome_for_terminal_event(event.type) != "interrupted":
-            return
-        checkpoint = await self._session_store.load_checkpoint(session.id)
-        marker = completion_finalization.pending_completion_finalization_from_checkpoint(checkpoint)
-        if marker is not None and marker["outcome"] == "completed":
-
-            def retarget_marker(
-                current_session: Session,
-                current_checkpoint: dict[str, Any] | None,
-            ) -> dict[str, Any]:
-                if (
-                    current_session.instance_id != session.instance_id
-                    or current_session.run_epoch != session.run_epoch
-                ):
-                    raise SessionRunFenced(
-                        "Session changed before completion finalization was retargeted."
-                    )
-                copied = (
-                    {}
-                    if current_checkpoint is None
-                    else copy_durable_record(current_checkpoint, "checkpoint")
-                )
-                current = completion_finalization.pending_completion_finalization_from_checkpoint(
-                    copied
-                )
-                if not _same_completion_marker(current, marker):
-                    raise RuntimeError("Completion finalization marker changed before retarget.")
-                retargeted = copy_json_value(marker, "pending completion finalization")
-                retargeted["outcome"] = "interrupted"
-                copied[completion_finalization.PENDING_COMPLETION_FINALIZATION_CHECKPOINT_KEY] = (
-                    retargeted
-                )
-                return copied
-
-            await self._session_store.transform_checkpoint(session.id, retarget_marker)
-        if marker is not None and marker["outcome"] in ("completed", "interrupted"):
-            setup_owner.cleanup_retry_outcome = "interrupted"
-            setup_owner.cleanup_retry_metadata = {
-                "event_type": str(event.type),
-                "session_id": session.id,
-            }
-
     async def _finalize_terminal_event_once(
         self,
         *,
@@ -7026,14 +7015,28 @@ class EnvironmentLifecycle(EnvironmentExitOwnership):
             execution_profile = setup_owner.execution_profile
         if setup_owner is not None:
             if setup_owner.cleanup_started:
-                if setup_owner.cleanup_error is not None:
-                    if not _cancelled_finalization_retained_for_retry(setup_owner):
-                        raise setup_owner.cleanup_error
-                    await self._retarget_retained_completion_finalization(
-                        session=session,
-                        setup_owner=setup_owner,
-                        event=event,
+                stops = _binding_outcome_for_terminal_event(event.type) == "interrupted"
+                finalize_error = setup_owner.cleanup_error
+                if finalize_error is None:
+                    if stops and setup_owner.cleanup_finished:
+                        await clear_finished_copy_back(self, session.id, setup_owner)
+                elif stops and copied_back_by_a_retry(setup_owner):
+                    setup_owner.stop_cut_copy_back = True
+                elif not cancelled_finalization_retained_for_retry(setup_owner):
+                    if not stops or not failed_finalization_retained_for_retry(setup_owner):
+                        raise finalize_error
+                    # The copy-back failed before the stop won. It stays owed, and the
+                    # stop says so instead of being lost to that failure.
+                    terminal_payload = copy_json_value(event.payload, "payload")
+                    terminal_payload["binding_finalize_error"] = _binding_finalize_error_payload(
+                        finalize_error,
+                        outcome=setup_owner.cleanup_retry_outcome or "interrupted",
+                        redactor=self._secret_redactor,
+                        registered_environment=setup_owner.registered_environment,
                     )
+                    event = _copy_event_with_payload(event, terminal_payload)
+                else:
+                    setup_owner.stop_cut_copy_back = stops
                 return EnvironmentBindingFinalizeResult(event=event, events=[])
             setup_owner.cleanup_started = True
             registered_environment = setup_owner.registered_environment
@@ -7084,51 +7087,36 @@ class EnvironmentLifecycle(EnvironmentExitOwnership):
         bound_workspace = registered_environment.bound_workspace
 
         terminal_outcome = _binding_outcome_for_terminal_event(event.type)
+        if (
+            setup_owner is None
+            and terminal_outcome == "interrupted"
+            and await settle_swept_copy_back(self, session.id, registered_environment)
+        ):
+            return EnvironmentBindingFinalizeResult(event=event, events=events)
+        turn = CompletedProducerTurn(self._session_store, event)
         preserve_factory_allocation = registered_environment.preserve_factory_allocation
         parked_factory_result = registered_environment.retained_factory_result
-        park_for_egress_adoption = (
-            self._egress_authority_adoption_handler is not None
-            and parked_factory_result is not None
-            and registered_environment.live_allocation_fingerprint is not None
-            and execution_profile is not None
-            and execution_profile.egress_authority is not None
+        park_for_egress_adoption = parks_for_egress_adoption(
+            self, registered_environment, execution_profile
         )
-        parking_reservation = None
-        parking_managed_runner: Runner | None = None
-        parking_handler: EgressAuthorityAdoptionHandler | None = None
-        parking_environment_name: str | None = None
-        parking_fingerprint: str | None = None
-        take_parking_cancellation: (
-            Callable[[], tuple[asyncio.CancelledError | None, int]] | None
-        ) = None
+        parking: EgressAllocationParking | None = None
         if park_for_egress_adoption:
-            if parked_factory_result is None:
-                raise AssertionError("Egress parking lost its exact factory result.")
-            fingerprint = registered_environment.live_allocation_fingerprint
-            if fingerprint is None:
-                raise AssertionError("Egress parking lost its allocation fingerprint.")
-            environment_name = _environment_name(registered_environment)
-            if environment_name is None:
-                raise AssertionError("Egress parking lost its environment name.")
             handler = self._egress_authority_adoption_handler
-            if handler is None:
-                raise AssertionError("Egress parking lost its adoption handler.")
-            parking_handler = handler
-            parking_environment_name = environment_name
-            parking_fingerprint = fingerprint
-            parking_managed_runner = parked_factory_result.environment.runner
-            if not isinstance(parking_managed_runner, Runner):
-                raise TypeError("Parked egress allocation lost its managed runner.")
-            raw_take_parking_cancellation = getattr(
-                parking_managed_runner,
-                "_take_authority_parking_cancellation",
-                None,
+            fingerprint = registered_environment.live_allocation_fingerprint
+            if parked_factory_result is None or handler is None or fingerprint is None:
+                raise AssertionError("Egress parking lost its preflight authority.")
+            parking = EgressAllocationParking(
+                handler,
+                session_id=session.id,
+                environment_name=_environment_name(registered_environment),
+                fingerprint=fingerprint,
+                factory_result=parked_factory_result,
+                max_parked_allocations=self._max_environment_lifecycle_owners,
             )
-            if not callable(raw_take_parking_cancellation):
-                raise TypeError("Parked egress allocation lost its cancellation owner.")
-            take_parking_cancellation = raw_take_parking_cancellation
         outcome = (
-            _EGRESS_AUTHORITY_PARKED_OUTCOME
+            _PARKED_COMPLETED_OUTCOME
+            if park_for_egress_adoption and terminal_outcome == "completed"
+            else _EGRESS_AUTHORITY_PARKED_OUTCOME
             if park_for_egress_adoption
             else "interrupted"
             if preserve_factory_allocation
@@ -7141,6 +7129,8 @@ class EnvironmentLifecycle(EnvironmentExitOwnership):
         }
         if setup_owner is not None:
             setup_owner.cleanup_retry_outcome = outcome
+            setup_owner.completed_turn = turn
+            setup_owner.egress_parking = parking
             setup_owner.cleanup_retry_metadata = copy_json_value(
                 finalize_metadata,
                 "binding finalize metadata",
@@ -7164,12 +7154,10 @@ class EnvironmentLifecycle(EnvironmentExitOwnership):
             # allocation action.
             "outcome": terminal_outcome,
         }
-        if park_for_egress_adoption:
+        if park_for_egress_adoption or preserve_factory_allocation:
+            action = "park" if park_for_egress_adoption else "preserve"
             base_payload["terminal_outcome"] = terminal_outcome
-            base_payload["factory_allocation_action"] = "park"
-        elif preserve_factory_allocation:
-            base_payload["terminal_outcome"] = terminal_outcome
-            base_payload["factory_allocation_action"] = "preserve"
+            base_payload["factory_allocation_action"] = action
         progress_reporter = self._progress_reporter(
             operation=EnvironmentLifecycleOperation.FINALIZATION,
             session_id=session.id,
@@ -7208,12 +7196,11 @@ class EnvironmentLifecycle(EnvironmentExitOwnership):
         final_revision: WorkspaceRevisionObservation | None = None
         finalization_delta: dict[str, Any] | None = None
         terminal_marker: dict[str, Any] | None = None
+        completes_stopped_turn = False
         finalization_succeeded = False
         try:
             if (
                 terminal_outcome in ("failed", "interrupted")
-                and not preserve_factory_allocation
-                and not park_for_egress_adoption
                 and execution_profile is not None
                 and binding._completion_requires_successful_finalization(bound_workspace)
             ):
@@ -7222,7 +7209,26 @@ class EnvironmentLifecycle(EnvironmentExitOwnership):
                         await self._session_store.load_checkpoint(session.id)
                     )
                 )
-                if existing_marker is None:
+                if terminal_outcome == "interrupted" and stopped_turn.owes_completed_copy_back(
+                    existing_marker, registered_environment
+                ):
+                    # A stop landed after the turn completed and before its copy-back
+                    # began. This finalization does that copy-back, so it clears its marker.
+                    terminal_marker = existing_marker
+                    completes_stopped_turn = True
+                elif (
+                    (
+                        existing_marker is None
+                        # The transition to ``failed`` stored it. Recovery clears it itself.
+                        or (
+                            owes_failed_finalization(existing_marker, registered_environment)
+                            and event.payload.get("completion_finalization_recovery") is not True
+                        )
+                    )
+                    and not preserve_factory_allocation
+                    and not park_for_egress_adoption
+                    and marks_end(registered_environment, terminal_outcome)
+                ):
                     # Failed/interrupted copy-back owns output just as completed
                     # copy-back does. Retain its original binding before effects;
                     # process-local retry flags cannot survive a worker restart.
@@ -7232,6 +7238,7 @@ class EnvironmentLifecycle(EnvironmentExitOwnership):
                         execution_profile=execution_profile,
                         task_id=None,
                         outcome="failed" if terminal_outcome == "failed" else "interrupted",
+                        turn_completed=await turn.resolve(),
                     )
             await _report_environment_lifecycle(
                 progress_reporter,
@@ -7261,28 +7268,8 @@ class EnvironmentLifecycle(EnvironmentExitOwnership):
                 binding_generation_id=registered_environment.binding_generation_id,
                 final_observation=final_revision,
             )
-            if park_for_egress_adoption:
-                if (
-                    parking_handler is None
-                    or parking_environment_name is None
-                    or parking_fingerprint is None
-                    or parked_factory_result is None
-                ):
-                    raise AssertionError("Egress parking lost its preflight authority.")
-                parking_reservation = _reserve_egress_authority_allocation_parking(
-                    parking_handler,
-                    session_id=session.id,
-                    environment_name=parking_environment_name,
-                    fingerprint=parking_fingerprint,
-                    factory_result=parked_factory_result,
-                    max_parked_allocations=self._max_environment_lifecycle_owners,
-                )
 
-            async def finalize_and_transfer_parked_allocation() -> tuple[
-                WorkspaceSnapshot | None,
-                asyncio.CancelledError | None,
-                int,
-            ]:
+            async def finalize_binding() -> WorkspaceSnapshot | None:
                 nonlocal finalization_succeeded
                 final_snapshot_value = await self._finalize_binding_with_disposal_checkpoint(
                     registered_environment,
@@ -7290,6 +7277,7 @@ class EnvironmentLifecycle(EnvironmentExitOwnership):
                     bound_workspace,
                     outcome=outcome,
                     metadata=finalize_metadata,
+                    turn=turn,
                 )
                 # Retain settlement before the operation boundary can restore
                 # caller cancellation and discard the successful return value.
@@ -7300,22 +7288,7 @@ class EnvironmentLifecycle(EnvironmentExitOwnership):
                     # A lost clear acknowledgement must retry the clear, not finalize
                     # an already disposed binding a second time.
                     setup_owner.pending_completion_marker_clear = terminal_marker
-                final_snapshot = copy_workspace_snapshot(final_snapshot_value)
-                if parking_reservation is None:
-                    return final_snapshot, None, 0
-                handler = self._egress_authority_adoption_handler
-                if handler is None or take_parking_cancellation is None:
-                    raise AssertionError("Egress parking lost its reserved handoff owner.")
-                _complete_egress_authority_allocation_parking(
-                    handler,
-                    reservation=parking_reservation,
-                )
-                parking_cancellation, parking_cancellation_requests = take_parking_cancellation()
-                return (
-                    final_snapshot,
-                    parking_cancellation,
-                    parking_cancellation_requests,
-                )
+                return copy_workspace_snapshot(final_snapshot_value)
 
             (
                 final_snapshot,
@@ -7324,7 +7297,7 @@ class EnvironmentLifecycle(EnvironmentExitOwnership):
             ) = await _await_with_environment_lifecycle_reporter(
                 progress_reporter,
                 lambda: environment_operation_boundary.await_environment_operation(
-                    finalize_and_transfer_parked_allocation,
+                    lambda: finalize_allocation(parking, finalize_binding),
                     operation_name="Environment binding finalization",
                     redactor=self._secret_redactor,
                 ),
@@ -7344,25 +7317,6 @@ class EnvironmentLifecycle(EnvironmentExitOwnership):
                     "Environment finalization lifecycle failure publication also failed: "
                     f"{type(progress_error).__name__}.",
                 )
-            if (
-                parking_reservation is not None
-                and not parking_reservation.ready
-                and (
-                    parking_managed_runner is None
-                    or getattr(
-                        parking_managed_runner,
-                        "is_parked_for_authority_adoption",
-                        False,
-                    )
-                    is not True
-                )
-            ):
-                handler = self._egress_authority_adoption_handler
-                if handler is not None:
-                    _discard_egress_authority_allocation_parking_reservation(
-                        handler,
-                        reservation=parking_reservation,
-                    )
             if start_publication_error is not None:
                 exc = BaseExceptionGroup(
                     "Binding finalization and start-event publication failed.",
@@ -7394,6 +7348,7 @@ class EnvironmentLifecycle(EnvironmentExitOwnership):
                 error_payload = {
                     **base_payload,
                     **finalize_error_payload,
+                    **turn.saved_payload(),
                     **_phase_timings_payload(phase_timer, include_unfinished=True),
                 }
                 if final_revision_payload is not None:
@@ -7628,6 +7583,15 @@ class EnvironmentLifecycle(EnvironmentExitOwnership):
                                 environment_name=environment_name,
                                 payload={
                                     **base_payload,
+                                    **turn.saved_payload(),
+                                    **(
+                                        {
+                                            "outcome": "completed",
+                                            "terminal_outcome": terminal_outcome,
+                                        }
+                                        if completes_stopped_turn
+                                        else {}
+                                    ),
                                     "final_snapshot": _final_workspace_snapshot_payload(
                                         final_snapshot,
                                         registered_environment=registered_environment,
@@ -7703,7 +7667,7 @@ class EnvironmentLifecycle(EnvironmentExitOwnership):
             terminal_payload["binding_finalize_publication_error"] = (
                 _binding_finalize_publication_failure_payload(
                     publication_failures,
-                    outcome=terminal_outcome,
+                    outcome=turn.saved_payload().get("outcome", terminal_outcome),
                     redactor=self._secret_redactor,
                 )
             )
@@ -7974,6 +7938,7 @@ class EnvironmentLifecycle(EnvironmentExitOwnership):
                 if (
                     setup_owner.cleanup_release_safe
                     and setup_owner.pending_completion_marker_clear is None
+                    and setup_owner.unrecorded_copy_back is None
                     and setup_owner.pending_disposal_retirement is None
                 ):
                     try:
@@ -7981,6 +7946,7 @@ class EnvironmentLifecycle(EnvironmentExitOwnership):
                             registered_environment,
                             binding,
                             bound_workspace,
+                            egress_parking=setup_owner.egress_parking,
                         )
                         if released is _BINDING_ABANDON_BLOCKED_BY_MUTATION_FENCE:
                             setup_owner.cleanup_settlement_started = False
@@ -8010,41 +7976,69 @@ class EnvironmentLifecycle(EnvironmentExitOwnership):
             settlement_error: BaseException | None = None
 
             async def retry_binding_finalize() -> BaseException | None:
+                nonlocal settlement_error
+                cancellation: asyncio.CancelledError | None = None
+                required = True
                 try:
                     if setup_owner.cleanup_requires_finalize_retry:
+                        # Read before the copy: a failure here has nothing to repeat.
+                        required = await stopped_turn.is_stopping(self._session_store, session_id)
                         checkpoint = await self._session_store.load_checkpoint(session_id)
                         marker = (
                             completion_finalization.pending_completion_finalization_from_checkpoint(
                                 checkpoint
                             )
                         )
-                        await environment_operation_boundary.await_environment_operation(
-                            lambda: self._finalize_binding_with_disposal_checkpoint(
-                                registered_environment,
-                                binding,
-                                bound_workspace,
-                                outcome=setup_owner.cleanup_retry_outcome,
-                                metadata=setup_owner.cleanup_retry_metadata,
-                            ),
+
+                        async def finalize_again() -> FinalizedAllocation:
+                            finalized = await finalize_allocation(
+                                setup_owner.egress_parking,
+                                lambda: self._finalize_binding_with_disposal_checkpoint(
+                                    registered_environment,
+                                    binding,
+                                    bound_workspace,
+                                    outcome=setup_owner.cleanup_retry_outcome,
+                                    metadata=setup_owner.cleanup_retry_metadata,
+                                    turn=setup_owner.completed_turn,
+                                ),
+                            )
+                            # The effect settled, even if the caller is cancelled now. A
+                            # failed acknowledgement clear must retain this exact marker,
+                            # not redispatch finalize.
+                            setup_owner.cleanup_requires_finalize_retry = False
+                            setup_owner.pending_completion_marker_clear = marker
+                            setup_owner.unrecorded_copy_back = stopped_turn.owed_generation(
+                                setup_owner, marker
+                            )
+                            return finalized
+
+                        (
+                            _,
+                            cancellation,
+                            requests,
+                        ) = await environment_operation_boundary.await_environment_operation(
+                            finalize_again,
                             operation_name="Environment binding cleanup retry",
                             redactor=self._secret_redactor,
                         )
-                        # The effect settled. A failed acknowledgement clear
-                        # must retain this exact marker, not redispatch finalize.
-                        setup_owner.cleanup_requires_finalize_retry = False
-                        setup_owner.pending_completion_marker_clear = marker
+                    # Before the clear: recovery must not repeat this copy-back.
+                    await stopped_turn.record_retried_copy_back(
+                        self, session_id, setup_owner, invocation_context, required
+                    )
                     marker = setup_owner.pending_completion_marker_clear
                     if marker is not None:
-                        await self.clear_completion_finalization(
-                            session_id=session_id,
-                            expected_marker=marker,
-                        )
+                        await settle_ended_marker(self, session_id, marker, saved=True)
                         setup_owner.pending_completion_marker_clear = None
                 except BaseException as retry_error:
                     setup_owner.cleanup_error = retry_error
                     setup_owner.finalize_retry_failures += 1
                     return retry_error
                 setup_owner.cleanup_requires_finalize_retry = False
+                if cancellation is not None:
+                    # The runner held it back until its sandbox had an owner. Nothing
+                    # is awaited from here on, so it can't interrupt the cleanup.
+                    restore_workspace_observation_cancellation_requests(requests)
+                    settlement_error = settlement_error or cancellation
                 return None
 
             pending_failure_event = setup_owner.pending_finalize_failure_event
@@ -8055,6 +8049,7 @@ class EnvironmentLifecycle(EnvironmentExitOwnership):
                 and (
                     setup_owner.cleanup_requires_finalize_retry
                     or setup_owner.pending_completion_marker_clear is not None
+                    or setup_owner.unrecorded_copy_back is not None
                 )
             ):
                 retry_error = await retry_binding_finalize()
@@ -8115,6 +8110,7 @@ class EnvironmentLifecycle(EnvironmentExitOwnership):
             if (
                 setup_owner.cleanup_requires_finalize_retry
                 or setup_owner.pending_completion_marker_clear is not None
+                or setup_owner.unrecorded_copy_back is not None
             ):
                 retry_error = await retry_binding_finalize()
             if retry_error is None:
@@ -8125,6 +8121,7 @@ class EnvironmentLifecycle(EnvironmentExitOwnership):
                         registered_environment,
                         binding,
                         bound_workspace,
+                        egress_parking=setup_owner.egress_parking,
                     )
                     if released is _BINDING_ABANDON_BLOCKED_BY_MUTATION_FENCE:
                         setup_owner.cleanup_settlement_started = False
@@ -8146,6 +8143,7 @@ class EnvironmentLifecycle(EnvironmentExitOwnership):
                                 registered_environment,
                                 binding,
                                 bound_workspace,
+                                egress_parking=setup_owner.egress_parking,
                             )
                             if released is _BINDING_ABANDON_BLOCKED_BY_MUTATION_FENCE:
                                 setup_owner.cleanup_settlement_started = False
@@ -8237,6 +8235,7 @@ class EnvironmentLifecycle(EnvironmentExitOwnership):
             "event_type": "environment_setup_aborted",
             "session_id": session_id,
         }
+        setup_owner.completed_turn = stopped_turn.TurnBeforeStop(self._session_store, session_id)
         cleanup_error: BaseException | None = None
         try:
             await environment_operation_boundary.await_environment_operation(
@@ -8246,9 +8245,13 @@ class EnvironmentLifecycle(EnvironmentExitOwnership):
                     bound_workspace,
                     outcome="interrupted",
                     metadata=setup_owner.cleanup_retry_metadata,
+                    turn=setup_owner.completed_turn,
                 ),
                 operation_name="Environment binding cleanup finalization",
                 redactor=self._secret_redactor,
+            )
+            await stopped_turn.record_aborted_setup_copy_back(
+                self, session_id, setup_owner, invocation_context
             )
         except BaseException as exc:
             cleanup_error = exc
@@ -8419,39 +8422,32 @@ class EnvironmentLifecycle(EnvironmentExitOwnership):
         reconnect_metadata: dict[str, Any],
         allocation_fingerprint: str | None,
     ) -> None:
-        checkpoint = await self._session_store.load_checkpoint(session_id)
-        copied_checkpoint = (
-            {} if checkpoint is None else copy_durable_record(checkpoint, "checkpoint")
-        )
-        state = copied_checkpoint.get(ENVIRONMENT_FACTORY_RECONNECT_CHECKPOINT_KEY)
-        if state is None:
-            state = {}
-        elif type(state) is not dict:
-            raise ValueError("Environment factory reconnect checkpoint must be an object.")
-        else:
-            state = copy_durable_record(state, "environment_factory_reconnect")
-        state[environment_name] = copy_durable_metadata(reconnect_metadata, "reconnect_metadata")
-        copied_checkpoint[ENVIRONMENT_FACTORY_RECONNECT_CHECKPOINT_KEY] = state
-        owners = copied_checkpoint.get(ENVIRONMENT_FACTORY_ALLOCATION_OWNER_CHECKPOINT_KEY)
-        if owners is None:
-            owners = {}
-        elif type(owners) is not dict:
-            raise ValueError("Environment factory allocation owners must be an object.")
-        else:
-            owners = copy_durable_record(owners, "environment_factory_allocation_owner")
-        owners[environment_name] = session_id
-        copied_checkpoint[ENVIRONMENT_FACTORY_ALLOCATION_OWNER_CHECKPOINT_KEY] = owners
-        set_checkpoint_allocation_identity(
-            copied_checkpoint,
-            environment_name=environment_name,
-            allocation_fingerprint=allocation_fingerprint,
-            reconnect_metadata=state[environment_name],
-        )
-        try:
-            await self._session_store.transform_checkpoint(
-                session_id,
-                self._checkpoint_transform(copied_checkpoint),
+        def record(session: Session, current: dict[str, Any] | None) -> dict[str, Any] | None:
+            # Change only what the transform is given. A copy loaded earlier could
+            # undo newer writes, and holds entries the store hides from transforms.
+            checkpoint = {} if current is None else copy_durable_record(current, "checkpoint")
+            reconnects = checkpoint_object_map(
+                checkpoint, ENVIRONMENT_FACTORY_RECONNECT_CHECKPOINT_KEY
             )
+            reconnects[environment_name] = copy_durable_metadata(
+                reconnect_metadata, "reconnect_metadata"
+            )
+            checkpoint[ENVIRONMENT_FACTORY_RECONNECT_CHECKPOINT_KEY] = reconnects
+            owners = checkpoint_object_map(
+                checkpoint, ENVIRONMENT_FACTORY_ALLOCATION_OWNER_CHECKPOINT_KEY
+            )
+            owners[environment_name] = session_id
+            checkpoint[ENVIRONMENT_FACTORY_ALLOCATION_OWNER_CHECKPOINT_KEY] = owners
+            set_checkpoint_allocation_identity(
+                checkpoint,
+                environment_name=environment_name,
+                allocation_fingerprint=allocation_fingerprint,
+                reconnect_metadata=reconnects[environment_name],
+            )
+            return self._checkpoint_transform(checkpoint)(session, current)
+
+        try:
+            await self._session_store.transform_checkpoint(session_id, record)
         except BaseException as exc:
             current_task = asyncio.current_task()
             caller_cancellation = (
@@ -9088,6 +9084,8 @@ def _abandon_binding_after_mutation_quiescence(
     registered_environment: runtime_records.RegisteredEnvironment,
     binding: WorkspaceBinding,
     bound_workspace: BoundWorkspace,
+    *,
+    egress_parking: EgressAllocationParking | None = None,
 ) -> bool | None | _BindingAbandonBlockedByMutationFence:
     try:
         registered_environment.workspace_mutation_fence.require_available_nowait()
@@ -9095,7 +9093,10 @@ def _abandon_binding_after_mutation_quiescence(
         # Keep the runtime-owned guard state structurally separate from an
         # extension binding that happens to raise the same public exception.
         return _BINDING_ABANDON_BLOCKED_BY_MUTATION_FENCE
-    return binding.abandon(bound_workspace)
+    released = binding.abandon(bound_workspace)
+    if released is not False and egress_parking is not None:
+        egress_parking.binding_released()
+    return released
 
 
 def _binding_finalize_error_payload(

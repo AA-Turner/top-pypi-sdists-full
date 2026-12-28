@@ -7,9 +7,12 @@ import functools
 import importlib
 import importlib.util
 import inspect
+import os
+import re
+import threading
 import time
 import weakref
-from collections.abc import Awaitable, Callable, Iterator
+from collections.abc import Awaitable, Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -40,6 +43,7 @@ from bitfab.browserbase_sandbox import (
     BrowserbaseSandbox,
     BrowserbaseSandboxOptions,
     CapturedStep,
+    SandboxOwner,
     calling_browserbase,
     captured_step,
     on_install,
@@ -50,7 +54,7 @@ from bitfab.browserbase_sandbox import (
 )
 from bitfab.browserbase_web_data import body_key, body_key_id
 from bitfab.client import _active_span_context, get_current_span, get_current_trace
-from bitfab.constants import _replay_context, _seed_context
+from bitfab.constants import _replay_context, _seed_context, running_sandboxes
 from bitfab.integration_fixture import extract_integration_fixtures
 from bitfab.recording_trace import RecordingTraceError, linked_recorded_spans
 from bitfab.redact_text import (
@@ -63,6 +67,7 @@ from bitfab.sandbox import (
     RECORDING_TRACE_KEY,
     SandboxSession,
     current_session,
+    is_sandbox_off,
     leaves_calls_to_the_service,
     sandbox_state,
     serves_recording_in_seed,
@@ -71,6 +76,7 @@ from bitfab.service_calls import (
     ServiceCallHeldBackError,
     _alive_clients,
     _inside_trace,
+    lost_replay_context,
     refuse,
     replaying,
 )
@@ -80,6 +86,7 @@ CONNECT_SECONDS = 10.0
 STEP_CAPTURE_SECONDS = 8.0
 OPEN_SECONDS = 90.0
 RELEASE_SECONDS = 30.0
+RELEASE_AGAIN_AFTER_SECONDS = (1.0, 3.0, 10.0)
 MAX_REFUSED_LISTED = 1000
 DIVERGED = "browserbase.diverged"
 _MARKER = "_bitfab_browserbase_sandbox"
@@ -88,13 +95,19 @@ _END = "end"
 _START = "start"
 KEPT_ON = "webDataKeptOn"
 _READ_TOOLS = frozenset({"observe", "extract", "screenshot"})
+_BROWSER_TOOLS = _READ_TOOLS | {"navigate", "act", _END}
+_SERVER_NAMES = ("browserbase", "stagehand")
+_CONNECT_URL = re.compile(r"wss?://[^\s\"'<>]+", re.IGNORECASE)
 
 
 class BrowserbaseNotRecordedError(ServiceCallHeldBackError):
-    """Raised during a replay when a Browserbase session has no recording to replay from.
+    """Raised during a replay when a Browserbase call cannot be served from the recording.
 
-    The replay item fails even if your code catches this error, and the live
-    site is never reached.
+    The session has no recording, Bitfab could not put the browser on it, the
+    call names no session this replay has open, or the connection that keeps
+    the browser on the recording was lost. The message says which, and whether
+    the call was sent. The replay item fails even if your code catches this
+    error.
     """
 
 
@@ -145,6 +158,7 @@ async def _through(
             return await call()
         turn.via = integration_used
         return await turn.call(owner, tool, arguments, call)
+    _refuse_if_replay_unknown(owner, tool, arguments)
     if replaying():
         return await call()
     found = _recording_client(integration_used._client)
@@ -166,9 +180,48 @@ async def _through(
 on_tool_call(_through)
 
 
-def _is_another_server(owner: Any) -> bool:
+def _server_name(owner: Any) -> str | None:
     name = getattr(getattr(owner, "server_info", None), "name", None)
-    return isinstance(name, str) and "browserbase" not in name.lower()
+    return name.lower() if isinstance(name, str) else None
+
+
+def _is_browserbase(owner: Any) -> bool:
+    if isinstance(owner, SandboxOwner):
+        return True
+    name = _server_name(owner)
+    return name is not None and any(known in name for known in _SERVER_NAMES)
+
+
+def _is_another_server(owner: Any) -> bool:
+    return _server_name(owner) is not None and not _is_browserbase(owner)
+
+
+def _refuse_if_replay_unknown(
+    owner: Any, tool: str, arguments: Mapping[str, Any]
+) -> None:
+    if not lost_replay_context():
+        return
+    if tool not in _BROWSER_TOOLS | {_START} and arguments.get("sessionId") is None:
+        return
+    serving = [
+        sandbox
+        for sandbox, seed in running_sandboxes()
+        if isinstance(sandbox, BrowserbaseSandbox)
+        and not is_sandbox_off(sandbox)
+        and not leaves_calls_to_the_service(sandbox)
+        and (not seed or serves_recording_in_seed(sandbox))
+    ]
+    known = _is_browserbase(owner)
+    if not any(known or sandbox.options.given for sandbox in serving):
+        return
+    raise _not_recorded(
+        f"The Browserbase {tool} call was not sent, because it could have reached "
+        "the live site: a replay is running, and the call came from work started "
+        "outside the replayed function, such as a queue, pool or worker created "
+        "before the replay, so Bitfab cannot tell which replayed trace it belongs "
+        "to. Make the call from inside the replayed function, or turn the "
+        'Browserbase sandbox off with sandboxes={"browserbase": False}.'
+    )
 
 
 async def _call(owner: Any, tool: str, arguments: Any, call: Call) -> Any:
@@ -183,6 +236,7 @@ async def _call(owner: Any, tool: str, arguments: Any, call: Call) -> Any:
     turn = _replay_turn()
     if turn is not None:
         return await turn.call(owner, tool, dict(arguments or {}), call)
+    _refuse_if_replay_unknown(owner, tool, dict(arguments or {}))
     if replaying():
         return await call()
     found = _recording_client()
@@ -679,8 +733,20 @@ class _ReplaySession:
     report: dict[str, Any]
     browser: SessionReplayBrowser | None = None
     listed: int = 0
-    released: bool = False
+    serving: bool = False
+    lost: BrowserbaseNotRecordedError | None = None
+    release: concurrent.futures.Future[None] | None = None
+    end_result: Any = None
     loop: asyncio.AbstractEventLoop | None = None
+    lock: threading.Lock = field(default_factory=threading.Lock)
+
+    @property
+    def is_open(self) -> bool:
+        return self.release is None
+
+    async def check(self) -> None:
+        if self.browser is not None:
+            await asyncio.wrap_future(on_browser_loop(self.browser.check()))
 
 
 async def _on_loop(
@@ -722,6 +788,29 @@ on_load_recording(_load_recording)
 
 def _not_recorded(message: str) -> BrowserbaseNotRecordedError:
     return refuse(BrowserbaseNotRecordedError(message))
+
+
+def _described(error: BaseException, browserbase_client: Any) -> str:
+    said = _without_browser_keys(_CONNECT_URL.sub("[connect URL]", str(error)))
+    for key in (
+        getattr(browserbase_client, "api_key", None),
+        os.environ.get("BROWSERBASE_API_KEY"),
+    ):
+        if isinstance(key, str) and key:
+            said = said.replace(key, "[removed]")
+    return f"{type(error).__name__}: {said}" if said else type(error).__name__
+
+
+def _already_ended(session_id: str | None) -> Any:
+    if importlib.util.find_spec("mcp") is None:
+        return None
+    types = importlib.import_module("mcp.types")
+    which = (
+        "No Browserbase session is" if session_id is None else f"{session_id} is not"
+    )
+    return types.CallToolResult(
+        content=[types.TextContent(type="text", text=f"{which} open in this replay.")]
+    )
 
 
 class _ReplayTurn:
@@ -775,15 +864,28 @@ class _ReplayTurn:
         if self._recorded is None:
             linked = self._linked_trace_id()
             if linked is None:
-                spans = self._session.make_start_ctx(self._sandbox).recorded_spans(
-                    prefix=SPAN_PREFIX
-                )
-                self._recorded = recorded_sessions([span.output for span in spans])
+                self._recorded = self._own_recordings()
             else:
                 self._recorded = self._linked_recordings(linked)
                 self._recorded_on = f"trace {linked}, the linked recording,"
                 self._linked = linked
         return self._recorded
+
+    def _own_recordings(self) -> list[_RecordedSession]:
+        try:
+            spans = self._session.make_start_ctx(self._sandbox).recorded_spans(
+                prefix=SPAN_PREFIX
+            )
+        except Exception as error:
+            raise _not_recorded(
+                "Bitfab could not read this trace's browser recording "
+                f"({self._describe(error)}), so the replay stopped before its "
+                "browser reached any site. Run the replay again."
+            ) from error
+        return recorded_sessions([span.output for span in spans])
+
+    def _describe(self, error: BaseException) -> str:
+        return _described(error, self.options.browserbase_client)
 
     def _linked_trace_id(self) -> str | None:
         if self._sandbox.recording_trace_id is not None:
@@ -832,12 +934,97 @@ class _ReplayTurn:
     def _session_for(
         self, owner: Any, arguments: dict[str, Any]
     ) -> _ReplaySession | None:
-        open_ones = [s for s in self._sessions if not s.released and s.owner() is owner]
+        open_ones = [s for s in self._sessions if s.is_open]
         named = arguments.get("sessionId")
-        found = next((s for s in open_ones if s.session_id == named), None)
-        if found is not None or named is not None:
-            return found
-        return open_ones[-1] if open_ones else None
+        if named is not None:
+            return next((s for s in open_ones if s.session_id == named), None)
+        return next((s for s in reversed(open_ones) if s.owner() is owner), None)
+
+    def _closed_session_for(self, owner: Any, named: Any) -> _ReplaySession | None:
+        return next(
+            (
+                s
+                for s in reversed(self._sessions)
+                if not s.is_open
+                and (s.session_id == named if named is not None else s.owner() is owner)
+            ),
+            None,
+        )
+
+    def _is_recorded_id(self, session_id: Any) -> bool:
+        return any(s.session_id == session_id for s in self._recordings())
+
+    def _uses_a_browser(self, owner: Any, tool: str, named: Any) -> bool:
+        if tool not in _BROWSER_TOOLS and named is None:
+            return False
+        if _is_browserbase(owner) or any(s.owner() is owner for s in self._sessions):
+            return True
+        if named is not None and any(s.session_id == named for s in self._sessions):
+            return True
+        return self.has_recordings() and (
+            tool in _BROWSER_TOOLS or self._is_recorded_id(named)
+        )
+
+    async def _without_open_session(
+        self, owner: Any, tool: str, arguments: dict[str, Any], call: Call
+    ) -> Any:
+        named = arguments.get("sessionId")
+        if not self._uses_a_browser(owner, tool, named):
+            return await call()
+        closed = self._closed_session_for(owner, named)
+        if tool == _END and (closed is not None or named is None):
+            return await self._ended_before(closed)
+        return await self._refused(
+            tool, arguments, self._why_not_open(tool, named, closed)
+        )
+
+    async def _ended_before(self, closed: _ReplaySession | None) -> Any:
+        if closed is None:
+            return _already_ended(None)
+        await self._release(closed)
+        if closed.end_result is not None:
+            return closed.end_result
+        return _already_ended(closed.session_id)
+
+    def _why_not_open(
+        self, tool: str, named: Any, closed: _ReplaySession | None
+    ) -> str:
+        not_sent = (
+            f"The Browserbase {tool} call was not sent, because it could have "
+            "reached the live site: "
+        )
+        if closed is not None and closed.lost is not None:
+            return f"The Browserbase {tool} call was not sent. {closed.lost}"
+        if closed is not None:
+            return (
+                f"{not_sent}session {closed.session_id} was already closed in this "
+                "replay. Call start for a new session before using the browser again."
+            )
+        if named is None:
+            return (
+                f"{not_sent}this replay has no Browserbase session open on this MCP "
+                "connection. Call start, and wait for it to return, before using "
+                "the browser."
+            )
+        return (
+            f"{not_sent}this replay never opened session {named}. A session ID saved "
+            "from the original run names that run's browser. Use the ID that start "
+            "returned in this run."
+        )
+
+    async def _refused(self, tool: str, arguments: dict[str, Any], message: str) -> Any:
+        async def refusing() -> Any:
+            raise _not_recorded(message)
+
+        return await _traced(
+            self._session.client,
+            tool,
+            arguments,
+            self._redact(_context(tool, arguments, None)),
+            self._keeps_objects(),
+            refusing,
+            lambda: None,
+        )
 
     async def call(
         self, owner: Any, tool: str, arguments: dict[str, Any], call: Call
@@ -846,20 +1033,52 @@ class _ReplayTurn:
             return await self._start(owner, arguments, call)
         target = self._session_for(owner, arguments)
         if target is None:
-            return await call()
+            return await self._without_open_session(owner, tool, arguments, call)
+        if not target.serving:
+            return await self._refused(
+                tool,
+                arguments,
+                f"The Browserbase {tool} call was not sent, because session "
+                f"{target.session_id} is not on its recording yet and the call could "
+                "have reached the live site. Wait for start to return before using "
+                "the browser.",
+            )
         redact = self._redact(_context(tool, arguments, target.recorded.session_id))
         if target.browser is not None:
             target.browser.use_redact(redact)
 
-        async def step() -> Any:
+        async def end() -> Any:
+            assert target.browser is not None
+            target.browser.expect_close()
             try:
-                return await call()
+                target.end_result = await call()
+                return target.end_result
             finally:
-                if tool != _END:
-                    await self._settled(target)
                 self._list_refused(target)
+                await self._release(target)
+
+        async def step() -> Any:
+            await target.check()
+            if not target.is_open:
                 if tool == _END:
-                    await self._release(target)
+                    return await self._ended_before(target)
+                raise _not_recorded(self._why_not_open(tool, None, target))
+            if tool == _END:
+                return await end()
+            failure: Exception | None = None
+            result: Any = None
+            try:
+                result = await call()
+            except Exception as error:
+                failure = error
+            finally:
+                await self._settled(target)
+                self._list_refused(target)
+            if target.lost is not None:
+                raise target.lost from failure
+            if failure is not None:
+                raise failure
+            return result
 
         return await _traced(
             self._session.client,
@@ -872,6 +1091,18 @@ class _ReplayTurn:
         )
 
     async def _start(self, owner: Any, arguments: dict[str, Any], call: Call) -> Any:
+        named = arguments.get("sessionId")
+        if named is not None and (
+            self._is_recorded_id(named)
+            or self._closed_session_for(owner, named) is not None
+        ):
+            return await self._refused(
+                _START,
+                arguments,
+                f"The Browserbase start call was not sent, because session {named} "
+                "belongs to the original run or was already closed in this replay. "
+                "Leave sessionId out so the replay opens a session of its own.",
+            )
         redact = self._redact(_context(_START, arguments, None))
 
         async def start() -> Any:
@@ -918,7 +1149,19 @@ class _ReplayTurn:
         try:
             self._check_recorded(index, recordings, recorded)
             await self._load_kept_on_steps(index, target.recorded)
-            target.browser = await self._opened(target)
+            await self._open(target)
+            target.serving = True
+        except BrowserbaseNotRecordedError:
+            await self._release(target)
+            raise
+        except Exception as error:
+            await self._release(target)
+            raise _not_recorded(
+                f"Bitfab could not put Browserbase session {session_id} on its "
+                f"recording ({self._describe(error)}), so it asked Browserbase to "
+                "release the session before any call used it. Check the Browserbase API key and that "
+                "Browserbase is up, then run the replay again."
+            ) from error
         except BaseException:
             await self._release(target)
             raise
@@ -998,35 +1241,41 @@ class _ReplayTurn:
         get_current_trace().set_metadata({"browserbase.request_hash_ignored": True})
         return key, True
 
-    async def _opened(self, target: _ReplaySession) -> SessionReplayBrowser:
+    async def _open(self, target: _ReplaySession) -> None:
         target.loop = asyncio.get_running_loop()
         url = _connect_url(
             await _without_blocking(_sessions(self.options).retrieve, target.session_id)
         )
         web_data = target.recorded.web_data()
         key, ignores_hashes = self._hashes(web_data)
+        target.browser = SessionReplayBrowser(
+            web_data,
+            _without_browser_keys,
+            key,
+            ignores_hashes=ignores_hashes,
+            max_listed=MAX_REFUSED_LISTED,
+            on_lost=functools.partial(self._when_lost, target),
+        )
+        await asyncio.wrap_future(
+            on_browser_loop(asyncio.wait_for(target.browser.open(url), OPEN_SECONDS))
+        )
 
-        async def opened() -> SessionReplayBrowser:
-            browser = SessionReplayBrowser(
-                web_data,
-                _without_browser_keys,
-                key,
-                ignores_hashes=ignores_hashes,
-                max_listed=MAX_REFUSED_LISTED,
-            )
-            try:
-                await asyncio.wait_for(browser.open(url), OPEN_SECONDS)
-            except BaseException:
-                await browser.close()
-                raise
-            return browser
-
-        return await asyncio.wrap_future(on_browser_loop(opened()))
+    def _when_lost(self, target: _ReplaySession, what_happened: str) -> None:
+        target.lost = BrowserbaseNotRecordedError(
+            f"The connection that keeps Browserbase session {target.session_id} on "
+            f"its recording {what_happened}, so its pages may have been able to "
+            "reach the live site. Bitfab asked Browserbase to release the session at "
+            "once and failed this replay item. Check for anything the page could "
+            "have changed on the live site, then run the replay again."
+        )
+        self._session.fail(target.lost)
+        self._begin_release(target)
 
     async def _settled(self, target: _ReplaySession) -> None:
         if target.browser is not None:
             with contextlib.suppress(Exception):
                 await asyncio.wrap_future(on_browser_loop(target.browser.settle()))
+            await target.check()
 
     def _list_refused(self, target: _ReplaySession) -> None:
         browser = target.browser
@@ -1041,37 +1290,55 @@ class _ReplayTurn:
         get_current_span().add_context({"browser": {"refusedRequests": refused}})
         get_current_trace().set_metadata({DIVERGED: True})
 
+    def _begin_release(self, target: _ReplaySession) -> concurrent.futures.Future[None]:
+        with target.lock:
+            if target.release is None:
+                target.release = on_browser_loop(self._release_now(target))
+            return target.release
+
     async def _release(self, target: _ReplaySession) -> None:
-        if target.released:
-            return
-        target.released = True
-        browser, target.browser = target.browser, None
+        await asyncio.shield(asyncio.wrap_future(self._begin_release(target)))
+
+    async def _release_now(self, target: _ReplaySession) -> None:
+        browser = target.browser
         if browser is not None:
-            with contextlib.suppress(Exception):
-                await asyncio.wait_for(
-                    asyncio.wrap_future(on_browser_loop(browser.close())),
-                    RELEASE_SECONDS,
-                )
+            browser.expect_close()
         try:
-            await asyncio.wait_for(
-                _on_loop(target.loop, self._request_release(target.session_id)),
-                RELEASE_SECONDS,
-            )
+            await asyncio.wait_for(self._request_release(target), RELEASE_SECONDS)
         except Exception as error:
             warn_once(
                 f"browserbase-sandbox-release-failed:{target.session_id}",
                 f"could not release Browserbase session {target.session_id} "
-                f"({type(error).__name__}: {error}). It ends on its own when "
-                "it times out.",
+                f"({self._describe(error)}). It ends on its own when it times out.",
             )
             return
         target.report["released"] = True
+        if browser is not None:
+            with contextlib.suppress(Exception):
+                await asyncio.wait_for(browser.close(), RELEASE_SECONDS)
 
-    async def _request_release(self, session_id: str) -> None:
-        await _without_blocking(
-            _sessions(self.options).update, session_id, status="REQUEST_RELEASE"
-        )
+    async def _request_release(self, target: _ReplaySession) -> None:
+        waits = iter(RELEASE_AGAIN_AFTER_SECONDS if target.lost is not None else ())
+        while True:
+            try:
+                await self._send_release(target)
+                return
+            except Exception:
+                wait = next(waits, None)
+                if wait is None:
+                    raise
+            await asyncio.sleep(wait)
+
+    async def _send_release(self, target: _ReplaySession) -> None:
+        update = _sessions(self.options).update
+        sending = _without_blocking(update, target.session_id, status="REQUEST_RELEASE")
+        if inspect.iscoroutinefunction(update):
+            await _on_loop(target.loop, sending)
+        else:
+            await sending
 
     async def release_all(self) -> None:
         for target in self._sessions:
+            if target.is_open:
+                await target.check()
             await self._release(target)

@@ -6,7 +6,16 @@ import logging
 import math
 import time
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Collection, Dict, Optional, Union, cast
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    Callable,
+    Collection,
+    Dict,
+    Optional,
+    Union,
+    cast,
+)
 
 import typesafe_carla.carla as carla
 
@@ -107,7 +116,7 @@ from .trajectory_recorder import TrajectoryRecorder
 
 if TYPE_CHECKING:
     from .driver.control_output import ControlOutput
-    from .npc_collisions import NpcCollisionMonitor
+    from .collision_events import CollisionEventMonitor
     from .prepare import BackendPreparer
 
 logger = logging.getLogger(__name__)
@@ -472,13 +481,13 @@ def _condition_statuses(
     return statuses
 
 
-def _npc_collision_monitor(backend: TrafficBackend) -> "NpcCollisionMonitor":
-    """The run's :class:`~autoware_carla_scenario.npc_collisions.NpcCollisionMonitor`:
+def _collision_event_monitor(backend: TrafficBackend) -> "CollisionEventMonitor":
+    """The run's :class:`~autoware_carla_scenario.collision_events.CollisionEventMonitor`:
     the road users' own collisions and falls, logged, not judged; a fallen
     walker *backend* put in the world is taken back from it."""
-    from .npc_collisions import NpcCollisionMonitor  # noqa: PLC0415
+    from .collision_events import CollisionEventMonitor  # noqa: PLC0415
 
-    return NpcCollisionMonitor(traffic_backend=backend)
+    return CollisionEventMonitor(traffic_backend=backend)
 
 
 def _prepare_conditions(
@@ -510,11 +519,41 @@ def _prepare_conditions(
 
 def _metric_recorder(scenario: BaseScenario) -> Optional[FrameRecorder]:
     """What records the run's frames for its MetricConditions, judged once it
-    is over (:mod:`~autoware_carla_scenario.metric_batch`); ``None`` when it
-    has none."""
-    if not any(is_post_run(c) for c in scenario._fail_conditions):
+    is over (:mod:`~autoware_carla_scenario.metric_batch`), and for the metrics
+    it records unjudged (``metrics.record``,
+    :attr:`BaseScenario._recorded_metrics`); ``None`` when it has neither."""
+    if not scenario._recorded_metrics and not any(
+        is_post_run(c) for c in scenario._fail_conditions
+    ):
         return None
     return FrameRecorder()
+
+
+def _recorded_keys(
+    scenario: BaseScenario,
+    judged_keys: list[str],
+    evaluates: Callable[[str], bool],
+    scenario_name: str,
+) -> list[str]:
+    """The metrics *scenario* records unjudged (``metrics.record``,
+    :attr:`BaseScenario._recorded_metrics`) that are not among *judged_keys*:
+    computed best effort beside them (docs/metrics.md, "Recording metrics
+    without judging them").  A heavy one with the heavy metrics off
+    (*evaluates* says) is left out with a warning."""
+    keys: list[str] = []
+    for key in scenario._recorded_metrics:
+        if key in judged_keys:
+            continue
+        if evaluates(key):
+            keys.append(key)
+        else:
+            logger.warning(
+                "[%s] Metric %s not recorded: it is a heavy metric, and the "
+                "heavy metrics are off (metrics.heavy)",
+                scenario_name,
+                key,
+            )
+    return keys
 
 
 def _as_bool(value: Optional[float]) -> Optional[bool]:
@@ -636,6 +675,49 @@ def _judge_metrics(
             condition.mark_not_judged("no frame recorded")
         skipped.extend(judged)
         judged = []
+    keys = [c.metric for _, c in judged]
+    recorded = (
+        _recorded_keys(scenario, keys, settings.evaluates, scenario_name)
+        if recorder.frames
+        else []
+    )
+    series: dict[str, Any] = {}
+    if keys or recorded:
+        logger.info(
+            "[%s] Computing %d metric(s) over %d recorded frames: %s",
+            scenario_name,
+            len(set(keys)) + len(recorded),
+            len(recorder.frames),
+            ", ".join(sorted(set(keys + recorded))),
+        )
+        # The route a route metric reads, placed on the run's map (still
+        # loaded) when it was given in the map frame.  A route that cannot be
+        # placed errs a judged run; one only recording leaves its route
+        # metrics out.
+        route = scenario.reference_route()
+        placed = None
+        try:
+            placed = None if route is None else route.resolve()
+        except ValueError as error:
+            if judged:
+                raise MetricEvaluationError(
+                    f"the reference route of the route metrics cannot be "
+                    f"placed on the run's map: {error}"
+                ) from error
+            logger.warning(
+                "[%s] The reference route cannot be placed on the run's map: %s",
+                scenario_name,
+                error,
+            )
+        series = evaluate_metrics(
+            recorder.frames,
+            run_carla_map(world),
+            keys + recorded,
+            placed,
+            best_effort=recorded,
+        )
+        if trajectory is not None:
+            _record_metrics(trajectory, recorder.frames, series, judged)
     if not judged:
         statuses = _condition_statuses(
             scenario, world, result.elapsed_seconds, scenario_name
@@ -649,27 +731,6 @@ def _judge_metrics(
             statuses,
             ended_by_condition=ended_by_condition,
         )
-    keys = [c.metric for _, c in judged]
-    logger.info(
-        "[%s] Computing %d metric(s) over %d recorded frames: %s",
-        scenario_name,
-        len(set(keys)),
-        len(recorder.frames),
-        ", ".join(sorted(set(keys))),
-    )
-    # The route a route metric reads, placed on the run's map (still loaded)
-    # when it was given in the map frame.
-    route = scenario.reference_route()
-    try:
-        placed = None if route is None else route.resolve()
-    except ValueError as error:
-        raise MetricEvaluationError(
-            f"the reference route of the route metrics cannot be placed on the "
-            f"run's map: {error}"
-        ) from error
-    series = evaluate_metrics(recorder.frames, run_carla_map(world), keys, placed)
-    if trajectory is not None:
-        _record_metrics(trajectory, recorder.frames, series, judged)
     # The run's end, in the frames' time base: a metric sampled less often
     # than every tick counts its last sample until then.
     end: Optional[float] = recorder.frames[-1].t if recorder.frames else None
@@ -2263,7 +2324,7 @@ class ScenarioRunner:
         ended_by_condition = False
         coverage: Optional[CoverageCollector] = None
         t4_recording: Optional[T4Recording] = None
-        npc_events: Optional["NpcCollisionMonitor"] = None
+        event_monitor: Optional["CollisionEventMonitor"] = None
         # The scenario time and world frame of the last tick, which the
         # contacts still under way when the run ends are ended at (-1: no
         # tick yet).
@@ -2464,8 +2525,8 @@ class ScenarioRunner:
                 # (#3122).
                 _prepare_conditions(scenario, world, scenario_name)
                 # The road users' own collisions and falls, logged (not judged).
-                npc_events = _npc_collision_monitor(backend)
-                npc_events.prepare(world)
+                event_monitor = _collision_event_monitor(backend)
+                event_monitor.prepare(world)
                 self._release_vehicles(world)
                 # ... and are let come off: a vehicle's inputs follow its control
                 # at Chaos's rates (a full brake falls at 10/s, the handbrake at
@@ -2689,8 +2750,10 @@ class ScenarioRunner:
                                 trajectory.record_despawn(
                                     action.label, entity, actor_id
                                 )
-                    if npc_events is not None:
-                        collisions, falls, fallen_gone = npc_events.tick(world, elapsed)
+                    if event_monitor is not None:
+                        collisions, falls, fallen_gone = event_monitor.tick(
+                            world, elapsed
+                        )
                         for collision in collisions:
                             trajectory.record_collision(collision)
                         for fall in falls:
@@ -2978,11 +3041,11 @@ class ScenarioRunner:
                     scenario_name,
                     exc_info=True,
                 )
-            if npc_events is not None:
+            if event_monitor is not None:
                 # The contacts still under way end with the run, however it
                 # ended, while the trajectory log is still open to take them.
                 try:
-                    for collision in npc_events.finish(last_elapsed, last_frame):
+                    for collision in event_monitor.finish(last_elapsed, last_frame):
                         trajectory.record_collision(collision)
                 except Exception:
                     logger.warning(
@@ -2991,7 +3054,7 @@ class ScenarioRunner:
                         exc_info=True,
                     )
                 # Its sensors, through their own handles, as the conditions'.
-                npc_events.close()
+                event_monitor.close()
             # And the props a SpawnAction placed: the leftovers' sweep takes
             # vehicles, walkers and sensors, not static props.
             clear_props()

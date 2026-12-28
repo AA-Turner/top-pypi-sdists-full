@@ -111,6 +111,19 @@ ENVIRONMENT_NAMES = frozenset(
     }
 )
 
+#: Library members that hand an upload what the gate keeps from it, refused by
+#: name on any receiver: ``numpy.lib.stride_tricks`` views memory past an
+#: array's end, and sklearn's ``get_equivalent_estimator`` builds a LightGBM
+#: estimator from a string.
+LIBRARY_ESCAPE_NAMES = frozenset(
+    {
+        "_hist_gradient_boosting",
+        "_stride_tricks_impl",
+        "get_equivalent_estimator",
+        "stride_tricks",
+    }
+)
+
 #: Members of the admitted standard-library modules that evaluate strings as
 #: code or fetch by a string name, refused on any receiver.
 STDLIB_ESCAPE_NAMES = frozenset(

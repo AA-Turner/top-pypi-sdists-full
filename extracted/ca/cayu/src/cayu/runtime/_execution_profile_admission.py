@@ -12,6 +12,7 @@ from typing import Any, Literal, cast
 from uuid import uuid4
 from weakref import ReferenceType, ref
 
+from cayu._request_refusals import never_starts
 from cayu._validation import canonical_durable_json_bytes, revalidate_model_input
 from cayu.approvals.user_input import (
     pause_belongs_to_invocation,
@@ -487,6 +488,15 @@ def resolve_execution_profile_identity(
     )
     context_components = _context_component_materials(
         registered_agent=registered_agent,
+        request_model=_RequestModel(
+            provider_name=provider_name,
+            billing_provider_name=(
+                None
+                if registered_provider is None
+                else registered_provider.provider.billing_provider_name
+            ),
+            model=model,
+        ),
         runtime_version=runtime_version,
         process_identity=process_identity,
         redactor=redactor,
@@ -768,8 +778,8 @@ def require_matching_recovery_failover_policy(
             for target in binding.plan.candidates[1:]
         )
     ):
-        raise RuntimeError(
-            "A failover policy cannot change while model or tool recovery is pending."
+        raise never_starts(
+            RuntimeError("A failover policy cannot change while model or tool recovery is pending.")
         )
 
 
@@ -1013,7 +1023,7 @@ def tool_execution_behavior_material(
 ) -> tuple[dict[str, Any], bool]:
     """Single runtime classification used by admission and read-only diagnostics."""
     profile_tool = runtime_replay_profile_source(tool.tool)
-    return _behavior_identity_material(
+    entry, process_local = _behavior_identity_material(
         identity=tool.execution_profile_identity,
         value=profile_tool,
         runtime_version=runtime_version,
@@ -1024,6 +1034,45 @@ def tool_execution_behavior_material(
             redactor=redactor,
         ),
     )
+    if not tool.runs_tools:
+        return entry, process_local
+    # A tool this one runs in another place changes what a call can do as much as its own
+    # code does, so its declaration, code and command policy join this tool's identity.
+    from cayu._application_registration import _registered_tool_descriptor
+
+    inner_tools = []
+    for position, inner in enumerate(tool.runs_tools):
+        slot = f"{index}:{tool.name}:runs_tools:{position}"
+        material, inner_local = tool_execution_behavior_material(
+            replace(inner, name=f"{tool.name}/{inner.name}"),
+            index=index,
+            runtime_version=runtime_version,
+            process_identity=process_identity,
+            redactor=redactor,
+        )
+        policy = getattr(inner.tool, "command_policy", None)
+        policy_material = None
+        if policy is not None:
+            policy_material, policy_local = _behavior_identity_material(
+                identity=inner.command_policy_execution_profile_identity,
+                value=policy,
+                runtime_version=runtime_version,
+                process_identity=process_identity,
+                slot=f"command-policy:{slot}",
+                cayu_owned_material=_secret_safe_cayu_owned_material(
+                    _cayu_policy_material(policy), redactor=redactor
+                ),
+            )
+            inner_local |= policy_local
+        inner_tools.append(
+            {
+                "tool": _registered_tool_descriptor(inner).execution_profile_material(),
+                "implementation": material,
+                "command_policy": policy_material,
+            }
+        )
+        process_local |= inner_local
+    return {**entry, "runs_tools": inner_tools}, process_local
 
 
 def undeclared_execution_identity_components(
@@ -1050,6 +1099,9 @@ def undeclared_execution_identity_components(
                 redactor=redactor,
             )
             entries.append((f"tool:{registered_agent.spec.name}/{tool.name}", material))
+            for inner, part in zip(tool.runs_tools, material.get("runs_tools", ()), strict=True):
+                name = f"tool:{registered_agent.spec.name}/{tool.name}/{inner.name}"
+                entries.append((name, part["implementation"]))
     if registered_provider is not None:
         material, _, _ = _provider_adapter_material(
             registered_provider=registered_provider,
@@ -1409,9 +1461,19 @@ class _ContextComponentMaterials:
     compaction_application_versioned: bool = False
 
 
+@dataclass(frozen=True)
+class _RequestModel:
+    """The model a profile's requests go to, as a context policy looks it up."""
+
+    provider_name: str
+    billing_provider_name: str | None
+    model: str
+
+
 def _context_component_materials(
     *,
     registered_agent: runtime_records.RegisteredAgentState,
+    request_model: _RequestModel,
     runtime_version: str | None,
     process_identity: str,
     redactor: SecretRedactor,
@@ -1420,6 +1482,7 @@ def _context_component_materials(
         registered_agent.context_policy,
         identity=registered_agent.context_policy_execution_profile_identity,
         behavior_identities=(registered_agent.context_behavior_execution_profile_identities),
+        request_model=request_model,
         runtime_version=runtime_version,
         process_identity=process_identity,
         slot="context-policy",
@@ -1437,6 +1500,7 @@ def _context_component_materials(
             overflow_policy,
             identity=registered_agent.context_overflow_policy_execution_profile_identity,
             behavior_identities=(registered_agent.context_behavior_execution_profile_identities),
+            request_model=request_model,
             runtime_version=runtime_version,
             process_identity=process_identity,
             slot="context-overflow-policy",
@@ -1477,6 +1541,7 @@ def _project_context_policy(
     *,
     identity: ExecutionProfileBehaviorIdentity | None,
     behavior_identities: Mapping[int, ExecutionProfileBehaviorIdentity | None],
+    request_model: _RequestModel,
     runtime_version: str | None,
     process_identity: str,
     slot: str,
@@ -1503,6 +1568,7 @@ def _project_context_policy(
     projected = _cayu_context_policy_material(
         policy,
         behavior_identities=behavior_identities,
+        request_model=request_model,
         process_identity=process_identity,
     )
     if projected is None:
@@ -1573,6 +1639,7 @@ def _cayu_context_policy_material(
     policy: object,
     *,
     behavior_identities: Mapping[int, ExecutionProfileBehaviorIdentity | None],
+    request_model: _RequestModel,
     process_identity: str,
 ) -> _ContextComponentMaterials | None:
     from cayu.context.adaptive import AdaptiveCompactionContextPolicy
@@ -1660,6 +1727,7 @@ def _cayu_context_policy_material(
         base = _cayu_context_policy_material(
             policy.base_policy,
             behavior_identities=behavior_identities,
+            request_model=request_model,
             process_identity=process_identity,
         )
         if base is None:
@@ -1679,6 +1747,7 @@ def _cayu_context_policy_material(
         base = _cayu_context_policy_material(
             policy.base_policy,
             behavior_identities=behavior_identities,
+            request_model=request_model,
             process_identity=process_identity,
         )
         if base is None:
@@ -1688,11 +1757,13 @@ def _cayu_context_policy_material(
         base = _cayu_context_policy_material(
             policy.base_policy,
             behavior_identities=behavior_identities,
+            request_model=request_model,
             process_identity=process_identity,
         )
         triggered = _cayu_context_policy_material(
             policy.triggered_policy,
             behavior_identities=behavior_identities,
+            request_model=request_model,
             process_identity=process_identity,
         )
         if base is None or triggered is None:
@@ -1740,8 +1811,16 @@ def _cayu_context_policy_material(
                 process_identity=process_identity,
             )
         )
+        adaptive_selection = policy.configuration_material()
+        model_limits = policy.bundled_model_limits(
+            provider_name=request_model.provider_name,
+            billing_provider_name=request_model.billing_provider_name,
+            model=request_model.model,
+        )
+        if model_limits is not None:
+            adaptive_selection["model_limits"] = model_limits
         return _ContextComponentMaterials(
-            selection=policy.configuration_material(),
+            selection=adaptive_selection,
             recall={"kind": "none", "version": 1},
             compaction=compaction,
             compaction_process_local=compaction_process_local,
@@ -2170,7 +2249,9 @@ def resolve_model_failover_execution_profile(
     for target in targets:
         for value in (target.provider_name, target.model):
             if redactor.redact_text(value) != value:
-                raise ValueError("Failover target identity contains a workload secret.")
+                raise never_starts(
+                    ValueError("Failover target identity contains a workload secret.")
+                )
     providers = (
         registered_primary,
         *(resolve_provider(item.provider_name) for item in targets[1:]),
@@ -2453,6 +2534,9 @@ def provider_identity_supersedes_process_local(
         return False
     source = runtime_replay_profile_source(registered_provider.provider)
     if type(source) not in _providers_with_superseded_process_local_identity():
+        return False
+    if getattr(source, "api", None) != "chat_completions":
+        # Earlier builds spoke only Chat Completions, so theirs is never this identity.
         return False
     if _cayu_provider_material(source) is None:
         return False

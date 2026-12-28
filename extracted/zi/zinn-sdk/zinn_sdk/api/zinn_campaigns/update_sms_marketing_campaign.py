@@ -74,6 +74,11 @@ def _parse_response(
 
         return response_409
 
+    if response.status_code == 422:
+        response_422 = Error.from_dict(response.json())
+
+        return response_422
+
     if client.raise_on_unexpected_status:
         raise errors.UnexpectedStatus(response.status_code, response.content)
     else:
@@ -101,7 +106,7 @@ def sync_detailed(
     """Edit a draft (or a refused campaign, which returns to draft).
 
      Gated on `email_marketing.manage`. A campaign that is sending, paused or sent cannot be edited
-    (`409`).
+    (`409`). A `segment_id` is a 422: segments narrow e-mail campaigns only.
 
     Args:
         campaign_id (UUID):
@@ -140,7 +145,7 @@ def sync(
     """Edit a draft (or a refused campaign, which returns to draft).
 
      Gated on `email_marketing.manage`. A campaign that is sending, paused or sent cannot be edited
-    (`409`).
+    (`409`). A `segment_id` is a 422: segments narrow e-mail campaigns only.
 
     Args:
         campaign_id (UUID):
@@ -174,7 +179,7 @@ async def asyncio_detailed(
     """Edit a draft (or a refused campaign, which returns to draft).
 
      Gated on `email_marketing.manage`. A campaign that is sending, paused or sent cannot be edited
-    (`409`).
+    (`409`). A `segment_id` is a 422: segments narrow e-mail campaigns only.
 
     Args:
         campaign_id (UUID):
@@ -211,7 +216,7 @@ async def asyncio(
     """Edit a draft (or a refused campaign, which returns to draft).
 
      Gated on `email_marketing.manage`. A campaign that is sending, paused or sent cannot be edited
-    (`409`).
+    (`409`). A `segment_id` is a 422: segments narrow e-mail campaigns only.
 
     Args:
         campaign_id (UUID):

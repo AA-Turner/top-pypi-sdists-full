@@ -3,12 +3,17 @@
 
 from __future__ import annotations
 
+import asyncio
 import importlib.util
 import json
 import os
 import subprocess
 import sys
-from collections.abc import Callable
+import threading
+import time
+from collections.abc import Callable, Sequence
+from contextlib import contextmanager, suppress
+from contextvars import ContextVar, Token
 from dataclasses import dataclass
 from importlib import metadata, resources
 from pathlib import Path
@@ -16,6 +21,9 @@ from typing import Any
 
 import numpy as np
 import typer
+from rich.console import Console
+from rich.status import Status
+from rich.text import Text
 
 from dreamscale import errors
 from dreamscale.config import (
@@ -215,13 +223,14 @@ def _check_cameras(config, prober, interactive: bool, input_fn, print_fn,
             "camera", "fail", f"side and wrist both index {side_index}",
             error=errors.catalog("camera_pair_not_configured"),
         )
-    frame = prober.capture_preview(side_index)
-    if frame is None:
-        return _camera_capture_failure("side", side_index, prober)
-    wrist_frame = prober.capture_preview(wrist_index)
-    if wrist_frame is None:
-        return _camera_capture_failure("wrist", wrist_index, prober)
-    preview = compose_coach_preview(frame)
+    with doctor_step("Checking cameras…"):
+        frame = prober.capture_preview(side_index)
+        if frame is None:
+            return _camera_capture_failure("side", side_index, prober)
+        wrist_frame = prober.capture_preview(wrist_index)
+        if wrist_frame is None:
+            return _camera_capture_failure("wrist", wrist_index, prober)
+        preview = compose_coach_preview(frame)
     detail = f"side index {side_index}; wrist index {wrist_index}; coach preview: {preview}"
     if interactive:
         print_fn(f"Coach preview saved to {preview} (left: reference, right: yours)")
@@ -238,17 +247,21 @@ def _check_cameras(config, prober, interactive: bool, input_fn, print_fn,
 
 def _hardware_checks(*, config, interactive, port_probe, prober, calibrate_runner,
                      input_fn, print_fn, open_viewer, model=None) -> list[CheckResult]:
-    results = [
-        _check_robot_port(config, port_probe),
-        _check_calibration(config),
-    ]
-    if results[-1].status == "fail" and interactive:
+    results: list[CheckResult] = []
+    with doctor_step("Checking robot port…"):
+        port_result = _check_robot_port(config, port_probe)
+    record_check(results, port_result)
+
+    cal_result = _check_calibration(config)
+    if cal_result.status == "fail" and interactive:
         if input_fn(
             "Run dreamscale robots so101 calibrate now? [y/N] "
         ).strip().lower() == "y":
             runner = calibrate_runner if calibrate_runner is not None else _run_calibrate
             runner()
-            results[-1] = _check_calibration(config)
+            cal_result = _check_calibration(config)
+    record_check(results, cal_result)
+
     from dreamscale.hardware.rig_file import rig_file_path
 
     if rig_file_path("so101").exists():
@@ -259,7 +272,7 @@ def _hardware_checks(*, config, interactive, port_probe, prober, calibrate_runne
             camera = CheckResult(camera.name, "warn", camera.detail + "; cameras are saved "
                                  "by index, which can change: rerun dreamscale robots so101 "
                                  "setup to save them by identity")
-        results.append(camera)
+        record_check(results, camera)
     return results
 
 
@@ -273,24 +286,29 @@ def _check_rig_cameras(model, interactive, input_fn, print_fn, open_viewer,
     from dreamscale.hardware.so101_config import load_config as load_rig
 
     rig = load_rig()
+    results: list[CheckResult] = []
     try:
         roles = SO101.roles_for(model or SO101.policy_models[0], rig.roles)
     except ValueError:
-        return [CheckResult("camera", "fail", "side and wrist not configured",
-                            error=errors.catalog("camera_pair_not_configured"))]
-    results = camera_checks(rig, roles, model=model)
+        record_check(results, CheckResult(
+            "camera", "fail", "side and wrist not configured",
+            error=errors.catalog("camera_pair_not_configured"),
+        ))
+        return results
+    record_checks(results, camera_checks(rig, roles, model=model))
     if not interactive or any(r.status == "fail" for r in results):
         return results
-    frame = (prober or RigCameraProber()).capture_preview(rig.camera("side"))
-    if frame is None:
+    with doctor_step("Capturing side camera preview…"):
+        frame = (prober or RigCameraProber()).capture_preview(rig.camera("side"))
+        preview = compose_coach_preview(frame) if frame is not None else None
+    if preview is None:
         return results
-    preview = compose_coach_preview(frame)
     print_fn(f"Coach preview saved to {preview} (left: reference, right: yours)")
     open_viewer(preview)
     answer = input_fn("Does your framing roughly match the reference "
                       "(side angle, whole arm in frame)? [y/N] ")
     if answer.strip().lower() != "y":
-        results.append(CheckResult(
+        record_check(results, CheckResult(
             "camera framing", "fail", f"framing mismatch — placement guide: {GOLDEN_PATH_URL}",
         ))
     return results
@@ -332,11 +350,212 @@ def format_overall(results: list[CheckResult], *, label: str = "",
     return typer.style(line, fg=fg, bold=True) if color else line
 
 
-def _print_results(results: list[CheckResult], *, print_fn, color: bool) -> None:
-    for result in results:
-        print_fn(format_check(result, color=color))
-        if result.error is not None:
-            print_fn(result.error.render())
+_ACTIVE_REPORTER: ContextVar[DoctorReporter | None] = ContextVar(
+    "dreamscale_doctor_reporter", default=None,
+)
+
+
+class _StepStatus:
+    """Rich renderable for an active doctor check; shows elapsed seconds after 2 s."""
+
+    def __init__(self, label: str, *, clock: Callable[[], float] = time.monotonic) -> None:
+        self.label = label
+        self._clock = clock
+        self._started_at = clock()
+
+    def text(self) -> Text:
+        elapsed = int(max(0.0, self._clock() - self._started_at))
+        if elapsed >= 2:
+            return Text(f"{self.label} ({elapsed}s)")
+        return Text(self.label)
+
+    def __rich_console__(self, _console: Console, _options: Any) -> Any:
+        yield self.text()
+
+    def __str__(self) -> str:
+        return self.text().plain
+
+
+class DoctorReporter:
+    """Streams doctor check results as they complete, with a live spinner on interactive
+    terminals and plain streamed lines when piped or given a custom ``print_fn``."""
+
+    def __init__(
+        self,
+        *,
+        print_fn: Callable[[str], None] | None = None,
+        console: Console | None = None,
+        clock: Callable[[], float] = time.monotonic,
+        show_errors: bool = False,
+    ) -> None:
+        self._custom_console = console is not None
+        self._print_fn = print_fn
+        # Color only the default terminal output; typer.echo drops it when piped.
+        self.color = print_fn is None
+        self._clock = clock
+        self._show_errors = show_errors
+        self._console = (
+            console if console is not None
+            else (
+                Console(highlight=False, soft_wrap=True, force_terminal=sys.stdout.isatty())
+                if print_fn is None else None
+            )
+        )
+        self._lock = threading.RLock()
+        self._status: Status | None = None
+        self._steps: list[_StepStatus] = []
+        self._emitted_ids: set[int] = set()
+        self._emitted_refs: list[CheckResult] = []
+        self._closed = False
+        self._token: Token[DoctorReporter | None] | None = None
+
+    def __enter__(self) -> DoctorReporter:
+        self._token = _ACTIVE_REPORTER.set(self)
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        try:
+            self.close()
+        finally:
+            if self._token is not None:
+                _ACTIVE_REPORTER.reset(self._token)
+                self._token = None
+
+    def _is_terminal(self) -> bool:
+        return self._console is not None and bool(self._console.is_terminal)
+
+    def _write_line(self, line: str) -> None:
+        if self._print_fn is not None:
+            self._print_fn(line)
+        elif self._custom_console and self._console is not None:
+            self._console.print(Text.from_ansi(line))
+        else:
+            typer.echo(line)
+
+    def _stop_status_locked(self) -> None:
+        if self._status is None:
+            return
+        with suppress(Exception):
+            self._status.stop()
+        self._status = None
+
+    def _sync_status_locked(self) -> None:
+        if self._closed or not self._is_terminal() or self._console is None:
+            return
+        if not self._steps:
+            self._stop_status_locked()
+            return
+        current = self._steps[-1]
+        if self._status is None:
+            self._status = self._console.status(
+                current,
+                spinner="line",
+                spinner_style="bold cyan",
+                refresh_per_second=12.5,
+            )
+            self._status.start()
+        else:
+            self._status.update(current)
+
+    def print_line(self, line: str) -> None:
+        with self._lock:
+            if self._closed:
+                return
+            self._stop_status_locked()
+            self._write_line(line)
+            self._sync_status_locked()
+
+    def emit(self, result: CheckResult) -> None:
+        with self._lock:
+            if self._closed:
+                return
+            result_id = id(result)
+            if result_id in self._emitted_ids:
+                return
+            self._emitted_ids.add(result_id)
+            self._emitted_refs.append(result)
+            self._stop_status_locked()
+            self._write_line(format_check(result, color=self.color))
+            if self._show_errors and result.error is not None:
+                self._write_line(result.error.render())
+            self._sync_status_locked()
+
+    def emit_many(self, results: Sequence[CheckResult]) -> None:
+        for result in results:
+            self.emit(result)
+
+    def flush(self, results: Sequence[CheckResult]) -> None:
+        """Emit any checks not already streamed (for example from a test stub)."""
+        self.emit_many(results)
+
+    @contextmanager
+    def step(self, label: str):
+        entry = _StepStatus(label, clock=self._clock)
+        with self._lock:
+            if self._closed:
+                yield
+                return
+            self._steps.append(entry)
+            self._sync_status_locked()
+        try:
+            yield
+        finally:
+            with self._lock:
+                for idx in range(len(self._steps) - 1, -1, -1):
+                    if self._steps[idx] is entry:
+                        del self._steps[idx]
+                        break
+                self._sync_status_locked()
+
+    def run_async(self, coro):
+        """Run an async doctor coroutine, closing and disabling progress immediately on
+        cancellation or error before ``asyncio.run`` waits for any ``to_thread`` worker."""
+        async def _guarded():
+            try:
+                return await coro
+            except BaseException:
+                self.close()
+                raise
+
+        return asyncio.run(_guarded())
+
+    def close(self) -> None:
+        with self._lock:
+            self._closed = True
+            self._steps.clear()
+            self._stop_status_locked()
+
+
+@contextmanager
+def doctor_step(label: str):
+    """Show live terminal status while a slow doctor check runs; no-op without a reporter."""
+    reporter = _ACTIVE_REPORTER.get()
+    if reporter is None:
+        yield
+        return
+    with reporter.step(label):
+        yield
+
+
+def record_check(results: list[CheckResult], result: CheckResult) -> CheckResult:
+    """Append a check result and stream it to the active doctor reporter, if any."""
+    results.append(result)
+    reporter = _ACTIVE_REPORTER.get()
+    if reporter is not None:
+        reporter.emit(result)
+    return result
+
+
+def record_checks(
+    results: list[CheckResult], items: Sequence[CheckResult],
+) -> list[CheckResult]:
+    """Append check results and stream each to the active doctor reporter, if any."""
+    items_list = list(items)
+    results.extend(items_list)
+    reporter = _ACTIVE_REPORTER.get()
+    if reporter is not None:
+        reporter.emit_many(items_list)
+    return items_list
 
 
 def run_doctor(*, mode: str = "core",
@@ -346,11 +565,8 @@ def run_doctor(*, mode: str = "core",
                calibrate_runner: Callable[[], None] | None = None,
                input_fn: Callable[[str], str] = input,
                print_fn: Callable[[str], None] | None = None,
-    open_viewer: Callable[[Path], None] = _open_viewer,
+               open_viewer: Callable[[Path], None] = _open_viewer,
                model: str | None = None) -> list[CheckResult]:
-    # Color only the default terminal output; typer.echo drops it when piped.
-    color = print_fn is None
-    print_fn = print_fn or typer.echo
     mode = mode.lower()
     if mode == "hardware":
         mode = "so101"
@@ -363,58 +579,72 @@ def run_doctor(*, mode: str = "core",
         ))
     config = load_config()
     prober = prober if prober is not None else OpenCVCameraProber()
-    results: list[CheckResult] = [
-        _check_python(),
-        _check_api_key(config),
-    ]
-    if config.camera_codec.get("device"):  # only robots with a camera codec device
-        results.append(_check_camera_codec(config))
+    results: list[CheckResult] = []
+    with DoctorReporter(print_fn=print_fn, show_errors=True) as reporter:
+        emit_line = reporter.print_line
+        if mode in {"so101", "all"}:
+            emit_line("Dreamscale doctor (SO-101 hardware)")
+        elif mode == "sim":
+            emit_line("Dreamscale doctor (LIBERO sim)")
 
-    if mode in {"so101", "all"}:
-        print_fn("Dreamscale doctor (SO-101 hardware)")
-        results += [_check_lerobot_pin(), *_hardware_checks(
-            config=config,
-            model=model,
-            interactive=interactive,
-            port_probe=port_probe,
-            prober=prober,
-            calibrate_runner=calibrate_runner,
-            input_fn=input_fn,
-            print_fn=print_fn,
-            open_viewer=open_viewer,
-        )]
+        record_check(results, _check_python())
+        record_check(results, _check_api_key(config))
+        if config.camera_codec.get("device"):  # only robots with a camera codec device
+            with doctor_step("Checking camera codec…"):
+                codec = _check_camera_codec(config)
+            record_check(results, codec)
 
-    if model is not None:
-        import asyncio
+        if mode in {"so101", "all"}:
+            record_check(results, _check_lerobot_pin())
+            results += _hardware_checks(
+                config=config,
+                model=model,
+                interactive=interactive,
+                port_probe=port_probe,
+                prober=prober,
+                calibrate_runner=calibrate_runner,
+                input_fn=input_fn,
+                print_fn=emit_line,
+                open_viewer=open_viewer,
+            )
 
-        from dreamscale.attended.model_check import cloud_checks, local_checks
-        from dreamscale.embodiments import SO101
-        from dreamscale.model_names import resolve_llm_model
+        if model is not None:
+            from dreamscale.attended.model_check import cloud_checks, local_checks
+            from dreamscale.embodiments import SO101
+            from dreamscale.model_names import resolve_llm_model
 
-        model = resolve_llm_model(model)
-        results += local_checks(SO101, model)
-        results += asyncio.run(cloud_checks(SO101, model, auth_config=config))
+            model = resolve_llm_model(model)
+            record_checks(results, local_checks(SO101, model))
+            with doctor_step(f"Checking cloud access ({public_model(model)})…"):
+                cloud = reporter.run_async(cloud_checks(SO101, model, auth_config=config))
+            record_checks(results, cloud)
 
-    if mode in {"sim", "all"}:
-        if mode == "all":
-            print_fn("")
-        print_fn("Dreamscale doctor (LIBERO sim)")
-        results.append(_check_sim_extra())
+        if mode in {"sim", "all"}:
+            if mode == "all":
+                emit_line("")
+                emit_line("Dreamscale doctor (LIBERO sim)")
+            with doctor_step("Checking sim dependencies…"):
+                sim = _check_sim_extra()
+            record_check(results, sim)
 
-    _print_results(results, print_fn=print_fn, color=color)
-    if (
-        not (os.environ.get(HOME_ENV) or os.environ.get(LEGACY_HOME_ENV))
-        and legacy_home_in_use()
-    ):
-        print_fn(f"Using {LEGACY_HOME} from before the rename; new installs use {DEFAULT_HOME}.")
+        if (
+            not (os.environ.get(HOME_ENV) or os.environ.get(LEGACY_HOME_ENV))
+            and legacy_home_in_use()
+        ):
+            emit_line(
+                f"Using {LEGACY_HOME} from before the rename; new installs use {DEFAULT_HOME}."
+            )
 
-    all_passed = all(result.status != "fail" for result in results)
-    label = {"so101": "hardware", "all": ""}.get(mode, mode)
-    print_fn("")
-    print_fn(format_overall(results, label=label, color=color))
-    if not all_passed:
-        rerun = f"dreamscale doctor {mode}" + (f" --model {public_model(model)}" if model else "")
-        print_fn(f"Fix the failures above, then re-run: {rerun}")
+        all_passed = all(result.status != "fail" for result in results)
+        label = {"so101": "hardware", "all": ""}.get(mode, mode)
+        emit_line("")
+        emit_line(format_overall(results, label=label, color=reporter.color))
+        if not all_passed:
+            rerun = (
+                f"dreamscale doctor {mode}"
+                + (f" --model {public_model(model)}" if model else "")
+            )
+            emit_line(f"Fix the failures above, then re-run: {rerun}")
     return results
 
 

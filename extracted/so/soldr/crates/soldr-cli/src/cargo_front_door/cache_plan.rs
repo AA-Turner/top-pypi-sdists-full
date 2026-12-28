@@ -1,5 +1,4 @@
 use crate::build_cache_session::BuildCacheSession;
-use crate::cargo_front_door::profile_debug::CargoProfileDebugDefault;
 use crate::core::CommandEnvExt as _;
 use crate::core::{SoldrError, SoldrPaths};
 use crate::native_cc;
@@ -10,21 +9,13 @@ pub(crate) struct CargoCachePlan {
     rustc_wrapper: Option<RustcWrapperPlan>,
 }
 
-/// Handle to an in-flight zccache wrapper-plan prefetch, kicked off at
-/// the earliest decision point in the cargo front door so the binary
-/// fetch + extract + redb init overlaps cargo's own startup (manifest
-/// parse, dep-graph resolution).
+/// Handle to an in-flight wrapper-plan preparation, kicked off at the
+/// earliest decision point in the cargo front door so cache-root setup,
+/// broker route resolution, and session-plan construction overlap with
+/// subcommand bootstrap and environment preparation (soldr#980).
 ///
-/// L3 optimization from soldr#980: on cold builds where the managed
-/// zccache binary is not yet on disk, [`prepare_rustc_wrapper_plan`]
-/// can spend ~14 s pulling the GitHub release and initializing the
-/// daemon. None of that work depends on the cargo manifest, so we
-/// background it the moment we know a build is going to spawn.
-/// The `.await` happens just before the wrapper env is injected,
-/// which is also just before cargo is spawned.
-///
-/// Warm path (binary already cached): the inner future resolves
-/// effectively immediately, so the join is free.
+/// The `.await` happens just before the wrapper env is injected onto the
+/// cargo command. On the warm path the inner future resolves immediately.
 pub(crate) enum CargoCachePlanPrefetch {
     /// Caching disabled — no fetch was scheduled.
     Disabled,
@@ -35,15 +26,15 @@ pub(crate) enum CargoCachePlanPrefetch {
 impl CargoCachePlanPrefetch {
     /// Kick off zccache wrapper-plan resolution on a background tokio
     /// task. Call this at the earliest point in the front door where we
-    /// know a child cargo will be spawned. The returned handle is
-    /// awaited by [`CargoCachePlan::finalize`] just before the wrapper
-    /// env is injected onto the cargo command.
+    /// know a child cargo will be spawned. Pure non-compiling subcommands
+    /// (`soldr#5466`) bypass daemon/broker attachment completely.
     pub(crate) fn start(
         cache_enabled_for_cargo: bool,
+        subcommand_kind: super::subcommand::CargoSubcommandKind,
         paths: &SoldrPaths,
         cargo_args: &[String],
     ) -> Self {
-        if !cache_enabled_for_cargo {
+        if !cache_enabled_for_cargo || !subcommand_kind.attaches_to_daemon() {
             return Self::Disabled;
         }
         // soldr#2188: once per build, before any crate compiles. Recorded
@@ -123,26 +114,6 @@ impl CargoCachePlan {
         })
     }
 
-    /// Test-only constructor that bypasses the background prefetch.
-    /// Production callers should go through
-    /// [`CargoCachePlanPrefetch::start`] +
-    /// [`CargoCachePlan::finalize`].
-    #[cfg(test)]
-    pub(crate) async fn prepare(
-        cache_enabled_for_cargo: bool,
-        paths: &SoldrPaths,
-    ) -> Result<Self, SoldrError> {
-        let rustc_wrapper = if cache_enabled_for_cargo {
-            Some(prepare_rustc_wrapper_plan(paths, &[]).await?)
-        } else {
-            None
-        };
-        Ok(Self {
-            cache_enabled_for_cargo,
-            rustc_wrapper,
-        })
-    }
-
     /// Caching disabled, no wrapper. The aborted-run cleanup path resolves
     /// its target directory from the cargo args, so this is all it needs.
     #[cfg(test)]
@@ -185,6 +156,8 @@ impl CargoCachePlan {
         &self,
         command_lifetime_shutdown_timeout: Option<std::time::Duration>,
         scoped: Option<crate::daemon::protocol::CompileStatsInfo>,
+        cargo_args: &[String],
+        build_succeeded: bool,
     ) -> Result<(), SoldrError> {
         if self.zccache_session().is_none() {
             return Ok(());
@@ -223,8 +196,17 @@ impl CargoCachePlan {
                 }
             }
         }
-        if let Some(session) = self.zccache_session() {
-            crate::cache::finalize_build_session_stats(session, scoped);
+        // soldr#5437: non-compiling commands (e.g., `cargo --version`, `fmt`,
+        // `deny`, `audit`, `machete`) never invoke rustc; when no scoped stats
+        // were returned (e.g., daemon was never started), skip warning about a
+        // missing `last-session-stats.json`.
+        let compiling_command = soldr_core::cargo_args::ParsedCargoInvocation::parse(cargo_args)
+            .effective_profile()
+            .is_some();
+        if scoped.is_some() || compiling_command {
+            if let Some(session) = self.zccache_session() {
+                crate::cache::finalize_build_session_stats(session, scoped, build_succeeded);
+            }
         }
         Ok(())
     }
@@ -239,11 +221,10 @@ impl CargoCachePlan {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::platform::sync::Mutex;
     use crate::zccache::{ManagedZccacheWrapperPlan, ZccacheChildEnv};
     use std::ffi::{OsStr, OsString};
 
-    static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    use crate::TEST_PROCESS_ENV_LOCK as ENV_LOCK;
 
     type EnvGuard = soldr_core::test_util::ScopedEnv;
 
@@ -263,6 +244,7 @@ mod tests {
             session_id: "session-1".into(),
             session_log_path: std::path::PathBuf::from("/tmp/soldr-zccache/log"),
             journal_path: std::path::PathBuf::from("/tmp/soldr-zccache/journal"),
+            fresh_units: Default::default(),
             final_stats: Default::default(),
             session_stats_path: std::path::PathBuf::from("/tmp/soldr-zccache/stats.json"),
         }
@@ -527,6 +509,50 @@ mod tests {
         assert_eq!(
             command_env_override(&command, "RUSTC_WRAPPER"),
             Some(Some(OsString::from("inherited-wrapper")))
+        );
+    }
+
+    #[test]
+    fn non_compiling_subcommand_bypasses_daemon_prefetch_while_preserving_cache_enabled_env() {
+        let temp = kernal_api::fs::TemporaryDirectory::new().expect("tempdir");
+        let paths = SoldrPaths::with_root(temp.path().join("soldr"));
+        let args = vec!["fmt".to_string(), "--all".to_string()];
+        let kind = super::super::subcommand::classify_subcommand_kind(&args);
+        assert_eq!(
+            kind,
+            super::super::subcommand::CargoSubcommandKind::NonCompiling
+        );
+
+        let prefetch = CargoCachePlanPrefetch::start(true, kind, &paths, &args);
+        assert!(
+            matches!(prefetch, CargoCachePlanPrefetch::Disabled),
+            "non-compiling subcommands must not spawn broker/daemon prefetch"
+        );
+
+        let runtime = kernal_api::rt::tokio::runtime::Runtime::new().expect("tokio runtime");
+        let plan = runtime
+            .block_on(CargoCachePlan::finalize(true, prefetch))
+            .expect("finalize bypassed cache plan");
+        assert!(!plan.uses_managed_zccache());
+        assert!(plan.zccache_session().is_none());
+
+        let mut command = std::process::Command::new("cargo");
+        plan.apply_to_command(&mut command, None)
+            .expect("apply bypassed cache plan");
+        assert_eq!(
+            command_env_override(&command, crate::cache_lib::CACHE_ENABLED_ENV_VAR),
+            Some(Some(OsString::from(
+                crate::cache_lib::cache_enabled_env_value(true)
+            ))),
+            "SOLDR_CACHE_ENABLED=1 stays exported for formatter/unmodeled consumers"
+        );
+        assert_eq!(
+            command_env_override(
+                &command,
+                crate::daemon::backend_handle_adoption::SOLDR_BROKER_SERVICE_ENV_VAR
+            ),
+            None,
+            "non-compiling subcommands must not attach a broker route"
         );
     }
 }

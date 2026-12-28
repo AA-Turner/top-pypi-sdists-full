@@ -58,6 +58,8 @@ def build_stable_prefix(
     always produce same output.
     """
     # Resolve [[wikilinks]] in SOUL.md to actual identity content
+    from agntspace.security.vault_privacy import without_private_rules
+    contract = without_private_rules(contract)
     soul = _resolve_identity_links(soul, user=user, profile=profile or "", contract=contract)
 
     sections = [
@@ -285,6 +287,11 @@ def render_withheld_block(withheld_context: dict[str, str] | None) -> str:
         return ""
     from agntspace.security.gated_sources import CONTEXT_LABELS  # noqa: PLC0415
 
+    if "strictly_private" in withheld_context.values():
+        return ("# Withheld From This Model\nThe contract withholds these sources: "
+                + ", ".join(CONTEXT_LABELS.get(str(key), str(key)) for key in withheld_context)
+                + ". Do not guess their contents. Strictly private sources require the private reader "
+                  "on the Contract page of this computer, even in local mode.")
     by_folder: dict[str, list[str]] = {}
     for key, folder in withheld_context.items():
         by_folder.setdefault(str(folder), []).append(CONTEXT_LABELS.get(str(key), str(key)))

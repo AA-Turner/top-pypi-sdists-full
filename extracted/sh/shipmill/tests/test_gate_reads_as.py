@@ -11,39 +11,34 @@ import stat
 import subprocess
 import sys
 import threading
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import pytest
 
-from shipmill.agents import AgentsConfig, Mode
-from shipmill.app import TICK_CACHE, ProductToken, load_product_token, save_product_token
 from shipmill.autonomy import Hold
-from shipmill.commands.gate import Prechecker, host_login
-from shipmill.domain.gate.credential import Credential
-from shipmill.domain.gate.gate_records import ERROR, NO_APP, Action, Reader, ReadsAs, TickRecord
+from shipmill.commands.gate import Prechecker
+from shipmill.domain.gate.app_tokens import TICK_CACHE, ProductToken
+from shipmill.domain.gate.gate_records import ERROR, NO_APP, Reader, ReadsAs, TickRecord
 from shipmill.domain.gate.precheck import KeptRead, PrecheckReads
 from shipmill.domain.gate.watch_row import GateRead
-from shipmill.domain.gate.watch_row import WatchRow as Finding
 from shipmill.errors import ReleaseError
 from shipmill.forge import gh_call
 from shipmill.forge.command import run_command
 from shipmill.forge.precheck import through_tick
-from shipmill.forge.tick_read import AS_APP, WITHOUT_APP, TickReads, settle
-from shipmill.host.claude_session import ClaudeCli
+from shipmill.forge.tick_read import AS_APP, TickReads, settle
 from shipmill.host.git import Git, state_dir
 from shipmill.reconcile.state_read import StateRead
+from shipmill.store.app_files import load_product_token, save_product_token
 from shipmill.store.gate_records import TICK, save_tick
+from shipmill.store.token_files import TokenFiles
 
-from .gate_wiring import credential as credential_of
-from .gate_wiring import exit_of
-from .old_tick import Decision, load_tick, tick_hold, tick_lines, tick_record, tick_state
 from .test_app import APP_ID, FakeSigner, key_file
-from .test_gate import ISSUES, NO_PRUNE, NOW, FakeClaude, cfg, checkout, host
+from .test_gate import NOW, checkout
 from .test_gate_walk import graphql_answer
 from .test_tick_read import WITH_APP, TickApi
-from .tick_cases import gate
+from .tick_parts import load_tick, tick_hold, tick_state
 
 __all__ = ["checkout"]  # the fixture, imported for the tests below
 
@@ -56,10 +51,6 @@ LATER = NOW + dt.timedelta(minutes=15)
 
 def as_app() -> tuple[ReadsAs, str | None]:
     return AS_APP, TOKEN
-
-
-def as_host() -> tuple[ReadsAs, str | None]:
-    return WITHOUT_APP, None
 
 
 @dataclass
@@ -190,103 +181,6 @@ def test_s093_2_watch_state_and_the_scripts_it_runs_inherit_the_env_given() -> N
     assert os.environ.get("GH_TOKEN") != TOKEN
 
 
-# -- S-093-3 ---------------------------------------------------------------------------------
-
-
-@dataclass
-class Bg:
-    """ClaudeCli's runner for an interactive tick, and host_login's, recording os.environ at each
-    call: `gh api user`, `claude agents`, and `claude --bg` run in the gate's own environment"""
-
-    seen: list[tuple[str, str | None]] = field(default_factory=list)
-
-    def __call__(self, cmd: list[str], cwd: Path) -> str:
-        self.seen.append((" ".join(cmd[:3]), os.environ.get("GH_TOKEN")))
-        if cmd[:3] == ["gh", "api", "user"]:
-            return "amy\n"
-        if cmd[:2] == ["claude", "agents"]:
-            return "[]"
-        if cmd[:2] == ["claude", "--bg"]:
-            assert not any(TOKEN in arg for arg in cmd)
-            return "started; claude attach s9\n"
-        raise AssertionError(f"unexpected command {cmd}")
-
-
-@pytest.mark.parametrize("settled", [as_app, as_host], ids=["as the app", "as the host"])
-def test_s093_3_gh_api_user_and_the_session_run_without_the_token_and_os_environ_is_unchanged(
-    checkout: Git, settled: Callable[[], tuple[ReadsAs, str | None]]
-) -> None:
-    before = dict(os.environ)
-    reads = TickReads(settled)
-    issues = Issues()
-    used: list[Mapping[str, str] | None] = []
-
-    def findings(read: StateRead) -> list[Finding]:
-        used.append(reads.env())
-        return [ISSUES]
-
-    runner = Bg()
-    decision, launched, _, _ = gate(
-        checkout,
-        REPO,
-        cfg,
-        ClaudeCli(run=runner),
-        findings,
-        NOW,
-        tick_hold(checkout.root, reads, issues),
-        NO_PRUNE,
-        login=lambda: host_login(checkout.root, runner),
-        reads=reads,
-    )
-    assert (decision.action, launched) == (Action.LAUNCH, "s9")
-    assert [what for what, _ in runner.seen] == ["claude agents --json", "gh api user", "claude --bg -n"]
-    assert all(token != TOKEN for _, token in runner.seen)
-    assert dict(os.environ) == before
-    token = TOKEN if settled is as_app else None
-    assert [None if e is None else e.get("GH_TOKEN") for e in [*issues.envs, *used]] == [token, token]
-    assert TOKEN not in json.dumps(json.loads((state_dir(checkout) / TICK).read_text(encoding="utf-8")))
-
-
-def test_s093_3_a_headless_session_starts_without_the_token(checkout: Git) -> None:
-    started: list[tuple[list[str], Mapping[str, str]]] = []
-
-    def spawn(cmd: list[str], cwd: Path, log: Path, env: Mapping[str, str]) -> int:
-        started.append((cmd, env))
-        return os.getpid()
-
-    reads = TickReads(as_app)
-
-    def findings(read: StateRead) -> list[Finding]:
-        reads.env()
-        return [ISSUES]
-
-    headless = AgentsConfig(prompt="/t", prs=False, retry_hours=24, mode=Mode.HEADLESS)
-    claude = ClaudeCli(run=Bg(), spawn=spawn)
-    decision, launched, _, _ = gate(
-        checkout, REPO, lambda: headless, claude, findings, NOW, Hold, NO_PRUNE, login=host, reads=reads
-    )
-    assert decision.action is Action.LAUNCH and launched is not None
-    [(cmd, env)] = started
-    assert env.get("GH_TOKEN") != TOKEN and not any(TOKEN in arg for arg in cmd)
-
-
-# -- S-093-8 ---------------------------------------------------------------------------------
-
-
-def test_s093_8_without_app_id_the_reads_keep_the_gates_env_and_record_why(checkout: Git, tmp_path: Path) -> None:
-    api = TickApi()
-    reads = TickReads(
-        settle(checkout.root, REPO, state_dir(checkout), None, tmp_path, lambda: NOW, FakeSigner(), api, True)
-    )
-    gh, run = all_reads(reads, watched(checkout.root), state_dir(checkout))
-    assert [env for _, env in gh.seen + run.seen] == [None] * 6  # None: the gate's own env, nothing added
-    assert api.calls == [] and api.posts == []
-    assert reads.reads_as == ReadsAs(Reader.HOST, "no [agents] app_id")
-    decision = tick(checkout, reads)
-    assert written(checkout)["reads_as"] == {"identity": "host", "why": "no [agents] app_id"}
-    assert "reads as" not in tick_lines(decision, None, (), (), dry_run=False)[0]
-
-
 # -- S-093-9 ---------------------------------------------------------------------------------
 
 
@@ -300,57 +194,10 @@ def app_checkout(root: Path) -> Git:
     return git
 
 
-def tick(
-    git: Git,
-    reads: TickReads,
-    findings: Callable[[StateRead], Sequence[Finding]] | None = None,
-    credential: Callable[[], Credential] | None = None,
-) -> Decision:
-    """A real tick whose hold check and findings read through reads, as the CLI's do"""
-
-    def read_issues(read: StateRead) -> list[Finding]:
-        reads.env()
-        return [ISSUES]
-
-    decision, _, _, _ = gate(
-        git,
-        REPO,
-        cfg,
-        FakeClaude(),
-        read_issues if findings is None else findings,
-        NOW,
-        tick_hold(git.root, reads, Issues()),
-        NO_PRUNE,
-        login=host,
-        credential=credential,
-        reads=reads,
-    )
-    return decision
-
-
 def written(git: Git) -> dict[str, object]:
     found = json.loads((state_dir(git) / TICK).read_text(encoding="utf-8"))
     assert isinstance(found, dict)
     return found
-
-
-def test_s093_9_a_failed_mint_reads_as_the_host_with_the_same_decision_and_exit(tmp_path: Path) -> None:
-    failed = app_checkout(tmp_path / "failed")
-    api = TickApi()
-    missing = tmp_path / "missing.pem"
-    reads = TickReads(
-        settle(failed.root, REPO, state_dir(failed), missing, tmp_path, lambda: NOW, FakeSigner(), api, True)
-    )
-    decision = tick(failed, reads)
-    why = f"no App private key at {missing}; download it from the App's settings to that path"
-    assert reads.reads_as == ReadsAs(Reader.HOST, why) and reads.env() is None
-    assert api.posts == []
-    hosted = app_checkout(tmp_path / "hosted")
-    same = tick(hosted, TickReads(as_host))
-    assert (decision.action, decision.reason, exit_of(decision)) == (same.action, same.reason, exit_of(same))
-    assert written(failed)["reads_as"] == {"identity": "host", "why": why}
-    assert tick_lines(decision, "s1", (), (), dry_run=False)[0].endswith(f"; reads as host: {why}")
-    assert "reads as" not in tick_lines(same, "s1", (), (), dry_run=False)[0]  # no App: the line as before
 
 
 def test_s093_9_a_product_of_another_owner_reads_as_the_host_naming_it(tmp_path: Path) -> None:
@@ -359,41 +206,28 @@ def test_s093_9_a_product_of_another_owner_reads_as_the_host_naming_it(tmp_path:
     config.write_text(WITH_APP + '\n[product]\nrepos = ["other/web"]\n', encoding="utf-8")
     api = TickApi()
     key = key_file(tmp_path)
-    reads = TickReads(settle(git.root, REPO, state_dir(git), key, tmp_path, lambda: NOW, FakeSigner(), api, True))
+    reads = TickReads(
+        settle(git.root, REPO, state_dir(git), key, tmp_path, lambda: NOW, FakeSigner(), api, TokenFiles(), True)
+    )
     assert reads.env() is None and api.calls == []
     assert reads.reads_as == ReadsAs(Reader.HOST, "the product lists other/web of another owner")
 
 
-def test_s093_9_a_malformed_tick_cache_is_no_failed_mint_and_ends_the_tick_error(tmp_path: Path) -> None:
-    """Q-1, as S-004-8's app-token.json: a malformed app-token-tick.json stops the tick naming its
-    path, rather than reading as the host on every tick while the file stays as it is"""
-    git = app_checkout(tmp_path / "demo")
-    state_dir(git).mkdir(parents=True, exist_ok=True)
-    (state_dir(git) / "app-token-tick.json").write_text("{", encoding="utf-8")
-    api = TickApi(now=NOW)
+def test_s093_5_a_malformed_kept_token_fails_the_tick_naming_its_file(tmp_path: Path) -> None:
+    git, api = app_checkout(tmp_path / "home"), TickApi()
+    path = state_dir(git) / TICK_CACHE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("{", encoding="utf-8")
     key = key_file(tmp_path)
-    reads = TickReads(settle(git.root, REPO, state_dir(git), key, tmp_path, lambda: NOW, FakeSigner(), api, True))
-    with pytest.raises(ReleaseError, match="app-token-tick.json"):
-        tick(git, reads)
-    assert api.posts == [] and written(git)["action"] == ERROR
+    reads = TickReads(
+        settle(git.root, REPO, state_dir(git), key, tmp_path, lambda: NOW, FakeSigner(), api, TokenFiles(), True)
+    )
+    with pytest.raises(ReleaseError) as refused:
+        reads.env()
+    assert str(path) in str(refused.value) and api.calls == [] and path.read_text(encoding="utf-8") == "{"
 
 
 # -- S-093-10 --------------------------------------------------------------------------------
-
-
-def test_s093_10_a_minted_token_records_reads_as_app_and_no_reads_as_on_the_line(tmp_path: Path) -> None:
-    git = app_checkout(tmp_path / "demo")
-    api = TickApi(now=NOW)
-    key = key_file(tmp_path)
-    reads = TickReads(settle(git.root, REPO, state_dir(git), key, tmp_path, lambda: NOW, FakeSigner(), api, True))
-    decision = tick(git, reads)
-    assert reads.reads_as == AS_APP and api.minted() == [["demo"]]
-    env = reads.env()
-    assert env is not None and env["GH_TOKEN"] == "token-1"
-    assert written(git)["reads_as"] == {"identity": "app", "why": None}
-    assert tick_record(decision, "s1", (), (), dry_run=False)["reads_as"] == {"identity": "app", "why": None}
-    assert "reads as" not in tick_lines(decision, "s1", (), (), dry_run=False)[0]
-    assert "token-1" not in json.dumps(written(git)) and "token-1" not in repr(reads)
 
 
 def test_s093_6_a_ticks_reads_run_with_a_fresh_token_though_the_cached_one_has_20_minutes_left(
@@ -406,7 +240,9 @@ def test_s093_6_a_ticks_reads_run_with_a_fresh_token_though_the_cached_one_has_2
     save_product_token(cache, ProductToken("cached", NOW + dt.timedelta(minutes=20), (REPO,), APP_ID))
     api = TickApi(now=NOW)
     key = key_file(tmp_path)
-    reads = TickReads(settle(git.root, REPO, state_dir(git), key, tmp_path, lambda: NOW, FakeSigner(), api, True))
+    reads = TickReads(
+        settle(git.root, REPO, state_dir(git), key, tmp_path, lambda: NOW, FakeSigner(), api, TokenFiles(), True)
+    )
     gh, run = all_reads(reads, watched(tmp_path / "watched"), state_dir(git))
     assert api.minted() == [["demo"]]
     assert [env["GH_TOKEN"] for _, env in gh.seen + run.seen if env is not None] == ["token-1"] * 6
@@ -466,7 +302,9 @@ def precheck_at(
 ) -> tuple[PrecheckReads, TickReads]:
     """One tick's pre-check at `at`, its reads settled as the CLI settles a tick's (spec 093)"""
     key = key_file(git.root.parent)
-    settled = settle(git.root, REPO, state_dir(git), key, git.root.parent, lambda: at, FakeSigner(), api, True)
+    settled = settle(
+        git.root, REPO, state_dir(git), key, git.root.parent, lambda: at, FakeSigner(), api, TokenFiles(), True
+    )
     reads = TickReads(settled, environ)
     prechecker = Prechecker(through_tick(git.root, reads), lambda: (), lambda: "main")
     return prechecker.read(REPO, "main", kept), reads
@@ -499,7 +337,9 @@ def test_2482_a_tick_reuses_a_cached_token_past_its_margin_and_mints_within_it(t
     for left, minted in ((35, []), (25, [["demo"]])):
         save_product_token(cache, ProductToken("cached", NOW + dt.timedelta(minutes=left), (REPO,), APP_ID))
         api = TickApi(now=NOW, answer={"token": "fresh"})
-        reads = TickReads(settle(git.root, REPO, state_dir(git), key, tmp_path, lambda: NOW, FakeSigner(), api, True))
+        reads = TickReads(
+            settle(git.root, REPO, state_dir(git), key, tmp_path, lambda: NOW, FakeSigner(), api, TokenFiles(), True)
+        )
         env = reads.env()
         assert env is not None and api.minted() == minted, left
         assert env["GH_TOKEN"] == ("cached" if not minted else "fresh"), left
@@ -539,22 +379,6 @@ def test_2482_the_prechecks_reads_run_concurrently(tmp_path: Path) -> None:
 # -- S-093-11 --------------------------------------------------------------------------------
 
 
-def test_s093_11_a_failed_read_as_the_app_ends_the_tick_error_and_is_not_read_as_the_host(checkout: Git) -> None:
-    reads = TickReads(as_app)
-    envs: list[Mapping[str, str] | None] = []
-
-    def limited(read: StateRead) -> Sequence[Finding]:
-        envs.append(reads.env())
-        raise ReleaseError("gh api graphql failed: API rate limit already exceeded for installation ID 55")
-
-    with pytest.raises(ReleaseError, match="rate limit"):
-        tick(checkout, reads, findings=limited)
-    assert len(envs) == 1 and envs[0] is not None and envs[0]["GH_TOKEN"] == TOKEN  # read once, as the App
-    record = written(checkout)
-    assert (record["action"], record["reads_as"]) == (ERROR, {"identity": "app", "why": None})
-    assert record["reason"] == "gh api graphql failed: API rate limit already exceeded for installation ID 55"
-
-
 def test_s093_12_the_cli_records_null_for_an_error_before_any_read(checkout: Git, tmp_path: Path) -> None:
     """The CLI end to end: the checkout's origin is another repo, so the tick ends on its error,
     exit 2, as a failed read as the App ends it, and read nothing from GitHub"""
@@ -566,18 +390,6 @@ def test_s093_12_the_cli_records_null_for_an_error_before_any_read(checkout: Git
 
 
 # -- S-093-12 --------------------------------------------------------------------------------
-
-
-def test_s093_12_a_tick_that_reads_nothing_records_reads_as_null(checkout: Git, tmp_path: Path) -> None:
-    def unread() -> tuple[ReadsAs, str | None]:
-        raise AssertionError("a CLAUDE_AUTH refusal reads nothing from GitHub")
-
-    reads = TickReads(unread)
-    refused = credential_of(tmp_path / "missing-token", tmp_path)
-    decision = tick(checkout, reads, credential=lambda: refused)
-    assert decision.action is Action.CLAUDE_AUTH and reads.reads_as is None
-    assert written(checkout)["reads_as"] is None
-    assert tick_record(decision, None, (), (), dry_run=False)["reads_as"] is None
 
 
 def test_s093_12_a_tick_json_without_reads_as_loads_as_null(tmp_path: Path) -> None:

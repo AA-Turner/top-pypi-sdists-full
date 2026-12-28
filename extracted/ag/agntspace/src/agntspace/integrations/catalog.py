@@ -14,6 +14,7 @@ not an absent connection (Rule 16).
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import sys
 from collections.abc import Awaitable, Callable
@@ -188,14 +189,19 @@ async def _probe_perplexity(state: Any, _arg: str) -> ProbeResult:
 
 
 async def _probe_browser(state: Any, _arg: str) -> ProbeResult:
-    from agntspace.integrations.computer_status import build_computer_status
+    from agntspace.integrations.browser_screens import chromium_status
 
-    status = build_computer_status(state)
-    if not (status.get("chromium") or {}).get("ok"):
+    # A cold Playwright probe starts a driver. Keep the existing 20 s wait
+    # bound without joining its thread on the web loop. The catalog needs
+    # neither FFmpeg nor the other probes in the full computer status.
+    chromium = await asyncio.wait_for(asyncio.to_thread(chromium_status), timeout=20)
+    if not chromium.get("ok"):
         return ProbeResult(NOT_CONNECTED, "browser_not_installed")
+    profile = getattr(state, "browser_profile", None)
+    sites = await asyncio.to_thread(profile.sites) if profile is not None else []
     accounts = [
         {"id": str(s.get("host") or ""), "label": str(s.get("host") or ""), "connected": True}
-        for s in status.get("sites") or []
+        for s in sites or []
         if isinstance(s, dict) and s.get("host")
     ]
     return ProbeResult(CONNECTED, "", accounts)

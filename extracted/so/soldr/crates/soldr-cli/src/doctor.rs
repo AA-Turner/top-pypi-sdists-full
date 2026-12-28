@@ -48,7 +48,7 @@ struct DoctorOutput {
     drift: bool,
     missing_components: Vec<String>,
     missing_targets: Vec<String>,
-    /// Effective value and provenance of every timeout with an env override (soldr#1838 Phase 3).
+    /// Effective value and provenance of every timeout with an env override (soldr#1838).
     timeouts: Vec<crate::timeout_registry::DoctorTimeout>,
     /// Stable-broker route acquisition deadlines and their environment provenance (soldr#2476).
     broker_deadlines: Vec<crate::broker_deadlines::DoctorBrokerDeadline>,
@@ -61,8 +61,8 @@ struct DoctorOutput {
     /// other than the invoking one (soldr#3193). `None` when HOME is unset.
     leaked_processes: Option<crate::broker_inventory::DoctorInventory>,
     /// Rollup of compile-daemon fallback events -- builds that ran
-    /// uncached via direct rustc (soldr#1838 Phase 4). Empty means the
-    /// cache was never bypassed.
+    /// uncached via direct rustc (soldr#1838). Empty means the cache
+    /// was never bypassed.
     fallbacks: crate::compile_fallback_rollup::FallbackRollup,
     /// Embedded zccache backend + version (soldr#1368).
     zccache: DoctorZccache,
@@ -78,7 +78,7 @@ struct DoctorOutput {
     /// paths). Otherwise populated with whatever subset was
     /// available. (#590)
     cook: Option<DoctorCookStats>,
-    /// Degenerate-cache detectors (soldr#2436 phase 4, D10).
+    /// Degenerate-cache detectors (soldr#2436).
     cache_health: crate::cache_health::CacheHealth,
     /// Most recent `daemon_exit` event in `lifecycle.jsonl` (soldr#4196).
     last_daemon_exit: Option<crate::daemon::lifecycle::DaemonExitRecord>,
@@ -353,8 +353,8 @@ pub(crate) fn run_doctor(
 }
 
 /// Read the compile-daemon fallback journal for the running soldr root
-/// (soldr#1838 Phase 4). Best-effort: if the soldr paths cannot be
-/// resolved, report an empty rollup rather than failing `doctor`.
+/// (soldr#1838). Best-effort: if the soldr paths cannot be resolved,
+/// report an empty rollup rather than failing `doctor`.
 fn collect_fallback_rollup() -> crate::compile_fallback_rollup::FallbackRollup {
     match SoldrPaths::new() {
         Ok(paths) => crate::compile_fallback_rollup::collect(
@@ -533,17 +533,6 @@ fn collect_zccache_bundle() -> Result<DoctorZccache, SoldrError> {
         maintenance: crate::daemon::maintenance::read_status(&paths),
     })
 }
-
-/// Test seam (soldr#1467): overrides the directory scanned for stale
-/// `*/runtime-binaries/zccache-daemon*` copies. Production default is
-/// the parent of `zccache::core::config::default_cache_dir()` (the
-/// top-level `~/.zccache/` above the per-version subdir).
-pub(crate) const SOLDR_TEST_ZCCACHE_SCAN_ROOT_ENV: &str = "SOLDR_TEST_ZCCACHE_SCAN_ROOT";
-
-/// Test seam (soldr#1467): when set, points at a file with one
-/// `pid name` pair per line that is used INSTEAD of the real process
-/// scan (`tasklist` / `ps`).
-pub(crate) const SOLDR_TEST_PROCESS_LIST_FILE_ENV: &str = "SOLDR_TEST_PROCESS_LIST_FILE";
 
 /// Image-name prefix that identifies a standalone zccache daemon, both
 /// as a process name and as a per-launch runtime-binaries copy.
@@ -735,7 +724,10 @@ fn target_is_installed(declared: &str, installed: &[String]) -> bool {
     installed.iter().any(|entry| entry == declared)
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "human doctor report renderer prints independent diagnostic sections"
+)]
 fn print_doctor_human(
     manifest_path: &std::path::Path,
     channel: &str,
@@ -849,10 +841,10 @@ fn print_doctor_human(
 }
 
 fn rustup_toolchain_is_installed(channel: &str) -> Result<bool, SoldrError> {
-    let mut command = std::process::Command::new(rustup_binary());
-    command.args(["toolchain", "list"]);
+    let rustup = rustup_binary();
+    let mut command = crate::core::tools::rustup::Rustup::new(&rustup)
+        .render_request(crate::core::tools::rustup::Request::ToolchainList);
     apply_implicit_toolchain_homes(&mut command);
-    suppress_windows_console_window(&mut command);
     let output = command_output_with_timeout(&mut command, "rustup toolchain list")?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
@@ -862,19 +854,24 @@ fn rustup_toolchain_is_installed(channel: &str) -> Result<bool, SoldrError> {
         )));
     }
     let stdout = String::from_utf8_lossy(&output.stdout);
-    Ok(stdout.lines().any(|line| {
-        let trimmed = line.trim();
-        trimmed == channel
-            || trimmed.starts_with(&format!("{channel} "))
-            || trimmed.starts_with(&format!("{channel}-"))
-    }))
+    Ok(crate::core::tools::rustup::parse_toolchain_list(&stdout)
+        .iter()
+        .any(|tc| tc.matches_channel(channel)))
 }
 
 fn rustup_installed_components(channel: &str) -> Result<Vec<String>, SoldrError> {
-    let mut command = std::process::Command::new(rustup_binary());
-    command.args(["component", "list", "--installed", "--toolchain", channel]);
+    let rustup = rustup_binary();
+    let selector = crate::core::tools::rustup::ToolchainSelector::parse(channel).map_err(|e| {
+        SoldrError::InvalidConfiguration {
+            message: format!("invalid toolchain channel `{channel}`: {e}"),
+        }
+    })?;
+    let mut command = crate::core::tools::rustup::Rustup::new(&rustup).render_request(
+        crate::core::tools::rustup::Request::InstalledComponents {
+            toolchain: Some(selector),
+        },
+    );
     apply_implicit_toolchain_homes(&mut command);
-    suppress_windows_console_window(&mut command);
     let output = command_output_with_timeout(&mut command, "rustup component list --installed")?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
@@ -887,10 +884,18 @@ fn rustup_installed_components(channel: &str) -> Result<Vec<String>, SoldrError>
 }
 
 fn rustup_installed_targets(channel: &str) -> Result<Vec<String>, SoldrError> {
-    let mut command = std::process::Command::new(rustup_binary());
-    command.args(["target", "list", "--installed", "--toolchain", channel]);
+    let rustup = rustup_binary();
+    let selector = crate::core::tools::rustup::ToolchainSelector::parse(channel).map_err(|e| {
+        SoldrError::InvalidConfiguration {
+            message: format!("invalid toolchain channel `{channel}`: {e}"),
+        }
+    })?;
+    let mut command = crate::core::tools::rustup::Rustup::new(&rustup).render_request(
+        crate::core::tools::rustup::Request::InstalledTargets {
+            toolchain: Some(selector),
+        },
+    );
     apply_implicit_toolchain_homes(&mut command);
-    suppress_windows_console_window(&mut command);
     let output = command_output_with_timeout(&mut command, "rustup target list --installed")?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
@@ -903,11 +908,7 @@ fn rustup_installed_targets(channel: &str) -> Result<Vec<String>, SoldrError> {
 }
 
 fn parse_rustup_list_output(bytes: &[u8]) -> Vec<String> {
-    String::from_utf8_lossy(bytes)
-        .lines()
-        .map(|line| line.trim().to_string())
-        .filter(|line| !line.is_empty())
-        .collect()
+    crate::core::tools::rustup::parse_installed_list(&String::from_utf8_lossy(bytes))
 }
 
 fn print_doctor_broker_skew(skew: Option<&crate::broker_skew::BrokerSkew>) {

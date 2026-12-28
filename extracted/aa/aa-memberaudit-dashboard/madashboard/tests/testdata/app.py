@@ -1,8 +1,10 @@
 # Third Party
 import factory
+from memberaudit.models import Character
+
+# Alliance Auth (External Libs)
 from evesde_factory.allianceauth import EveCharacterFactory, UserFactory
 from evesde_factory.utils import add_character_to_user
-from memberaudit.models import Character
 
 
 class UserMainFactory(UserFactory):

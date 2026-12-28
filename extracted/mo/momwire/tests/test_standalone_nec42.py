@@ -745,6 +745,230 @@ def test_feed_break_answers_as_the_launcher(deck, tmp_path):
     assert on_body != off_body
 
 
+# The guard where the exact kernel runs, and line 2 where the break acts
+# (momwire#2407, 12-23; tests/test_feed_break_guard_kernel_2407.py holds the
+# in-process hook to the Python slot on the same invented decks): 61
+# segments, 5 mm, the 1.64-radii halves engage "auto", so the break is kept
+# and line 2 names it; 29 segments, the 3.45-radii halves do not, so the
+# guard declines and the printout is the off one byte for byte, line 2
+# included.
+_GUARD_DECKS = {
+    "kept61": (
+        "CM momwire#2407 invented 61-segment 5 mm dipole\nCE\n"
+        "GW 1,61,0.,-.5,10.,0.,.5,10.,.005\nGE 0\nFR 0,1,0,0,140.\n"
+        "EX 0,1,31,0,1.,0.\nXQ 0\nEN\n"
+    ),
+    "declined29": (
+        "CM momwire#2407 invented 29-segment 5 mm dipole\nCE\n"
+        "GW 1,29,0.,-.5,10.,0.,.5,10.,.005\nGE 0\nFR 0,1,0,0,140.\n"
+        "EX 0,1,15,0,1.,0.\nXQ 0\nEN\n"
+    ),
+}
+
+
+@pytest.mark.reach(9)
+@pytest.mark.parametrize("name", sorted(_GUARD_DECKS))
+def test_feed_break_guard_and_line_2_as_the_launcher(name, tmp_path):
+    if BASIS != "bs2":
+        pytest.skip("nec42-bs2's route")
+    deck = tmp_path / f"{name}.nec"
+    deck.write_text(_GUARD_DECKS[name], encoding="latin-1")
+    outs = {}
+    for who, prog, state in (
+        ("exe", EXE, "1"),
+        ("launcher", _launcher(), "1"),
+        ("off", EXE, "0"),
+    ):
+        out = tmp_path / f"{who}.out"
+        r = subprocess.run(
+            [prog, str(deck), str(out)],
+            env=_no_feature_env(**{_FEED_BREAK: state}),
+            capture_output=True,
+        )
+        assert r.returncode == 0 and r.stdout == b"", r
+        outs[who] = out.read_bytes()
+    assert _mask(outs["exe"]) == _mask(outs["launcher"])
+    line2 = outs["exe"].split(b"\n")[1].rstrip(b"\r")
+    if name == "kept61":
+        assert line2.endswith(b" +feed_break"), line2
+        assert (
+            _mask(outs["exe"])[0].split(b"\n")[2:]
+            != (_mask(outs["off"])[0].split(b"\n")[2:])
+        )
+    else:
+        assert b"feed_break" not in line2, line2
+        assert _mask(outs["exe"]) == _mask(outs["off"])
+
+
+# --- momwire#2494 / #2497: bend_exact_kernel (reach 9 since 2026-12-26, on by
+# default since 2026-12-27) ----------------------------------------------------
+#
+# nec42-bs2 runs it with MOMWIRE_X_BEND_EXACT_KERNEL unset, as its launcher
+# does, and under "1" (EXE_FEATURES): bs2's solve adds the exact ring kernel
+# on the near non-coaxial pairs (`_bend_bs2_core.h`), so the printout is the
+# launcher's bytes under the time mask, line 2 naming neither the feature
+# nor "uncertified", and the answer moves against "0" on every deck but the
+# buried ones, where bs2 steps aside (as Python does). nec42-sinusoidal
+# (level 10, past its reach; the sinusoidal family does not honour it)
+# refuses it on by name. The decks are the invented ones of
+# tests/data/bend_exact_kernel_exe_2494 and
+# tests/data/razor_bend_exact_kernel_exe_2494.
+_BEND = "MOMWIRE_X_BEND_EXACT_KERNEL"
+_BEND_DECKS = sorted(
+    p
+    for d in ("bend_exact_kernel_exe_2494", "razor_bend_exact_kernel_exe_2494")
+    for p in (ROOT / "tests" / "data" / d).glob("*.nec")
+)
+
+
+@pytest.mark.reach(9)
+@pytest.mark.parametrize(
+    "deck", _BEND_DECKS, ids=lambda p: f"{p.parent.name.split('_')[0]}-{p.stem}"
+)
+def test_bend_exact_kernel_answers_as_the_launcher(deck, tmp_path):
+    from momwire import _features
+
+    env = _no_feature_env(**{_BEND: "1"})
+    exe_out = tmp_path / "exe.out"
+    r = subprocess.run([EXE, str(deck), str(exe_out)], env=env, capture_output=True)
+    if BASIS != "bs2":
+        assert r.returncode == 2, r
+        assert (
+            r.stderr
+            == (_features.EXE_REFUSAL.format(name="bend_exact_kernel") + "\n").encode()
+        ), r.stderr
+        assert not exe_out.exists()
+        return
+    assert r.returncode == 0 and r.stdout == b"", r
+    exe = exe_out.read_bytes()
+    ref_out = tmp_path / "launcher.out"
+    r2 = subprocess.run(
+        [_launcher(), str(deck), str(ref_out)], env=env, capture_output=True
+    )
+    assert r2.returncode == 0 and r2.stdout == b"", r2
+    assert _mask(exe) == _mask(ref_out.read_bytes())
+    line2 = exe.split(b"\n")[1].rstrip(b"\r")
+    assert b"uncertified" not in line2, line2
+    assert b"bend_exact_kernel" not in line2, line2
+    # unset is "1": on by default (2026-12-27), on the launcher too
+    dflt_out, dflt_ref = tmp_path / "default.out", tmp_path / "default_ref.out"
+    env0 = _no_feature_env()
+    r4 = subprocess.run([EXE, str(deck), str(dflt_out)], env=env0, capture_output=True)
+    assert r4.returncode == 0 and r4.stdout == b"", r4
+    r5 = subprocess.run(
+        [_launcher(), str(deck), str(dflt_ref)], env=env0, capture_output=True
+    )
+    assert r5.returncode == 0 and r5.stdout == b"", r5
+    assert _mask(dflt_out.read_bytes()) == _mask(exe)
+    assert _mask(dflt_ref.read_bytes()) == _mask(exe)
+    # the correction ran wherever Python's does: off, another answer
+    off_out = tmp_path / "off.out"
+    r3 = subprocess.run(
+        [EXE, str(deck), str(off_out)],
+        env=_no_feature_env(**{_BEND: "0"}),
+        capture_output=True,
+    )
+    assert r3.returncode == 0, r3
+    on_body = _mask(exe)[0].split(b"\n")[2:]
+    off_body = _mask(off_out.read_bytes())[0].split(b"\n")[2:]
+    if deck.stem.startswith("buried"):
+        assert on_body == off_body
+    else:
+        assert on_body != off_body
+
+
+# --- momwire#1173 / #2513: crossing_cheb (on by default since 2026-12-09, reach 9
+# since 2026-12-27) ---------------------------------------------------------------
+#
+# nec42-bs2 runs bs2's crossing table (`bspline_crossing_cheb`, the C++ serve
+# the Python NEC-4.2 drop-in hands its matrix to) by default and under "1",
+# as its launcher does: the launcher's bytes under the time mask, line 2 never
+# naming it (default-on) and never "uncertified", the table built
+# (MW_EXE_TIMES) exactly when it is not set off on a deck over the size
+# scope. The table moves Zin by about 1e-9, under the printout's five
+# figures, so the bytes alone cannot tell table from shipped serve: the
+# `crossing_cheb fills` line is what proves the route ran. rod2r is under the
+# scope, so it takes the shipped serve whatever is asked. nec42-sinusoidal
+# (level 10, past its reach, no bs2 crossing serve) refuses "1" by name and
+# answers unset as with "0". The decks are the invented ones of
+# tests/data/crossing_cheb_1173.
+_CHEB = "MOMWIRE_X_CROSSING_CHEB"
+_CHEB_DECKS = ROOT / "tests" / "data" / "crossing_cheb_1173"
+# over the scope: hub8 on both counts, hub8_one on one radius, rod2r_field on
+# its node pairs alone, hub3 on its plane pairs alone; rod2r under both
+_CHEB_OVER = ("hub8", "hub8_one", "rod2r_field", "hub3")
+_CHEB_UNDER = ("rod2r",)
+
+
+def _cheb_counts(stderr: bytes) -> tuple[int, int, int]:
+    m = re.search(
+        rb"cxx: crossing_cheb fills (\d+), declined (\d+), table rows \d+, "
+        rb"twin rows \d+, small (\d+)",
+        stderr,
+    )
+    assert m, stderr
+    return int(m[1]), int(m[2]), int(m[3])
+
+
+@pytest.mark.reach(9)
+@pytest.mark.parametrize("state", [None, "1", "0"], ids=["default", "on", "off"])
+@pytest.mark.parametrize("name", _CHEB_OVER + _CHEB_UNDER)
+def test_crossing_cheb_answers_as_the_launcher(name, state, tmp_path):
+    from momwire import _features
+
+    deck = _CHEB_DECKS / f"{name}.nec"
+    env = _no_feature_env()
+    if state is not None:
+        env[_CHEB] = state
+    exe_out = tmp_path / "exe.out"
+    r = subprocess.run(
+        [EXE, str(deck), str(exe_out)],
+        env=dict(env, MW_EXE_TIMES="1"),
+        capture_output=True,
+    )
+    if BASIS != "bs2" and state == "1":
+        assert r.returncode == 2, r
+        err = b"".join(
+            line
+            for line in r.stderr.splitlines(keepends=True)
+            if not line.startswith(b"cxx: ")
+        )
+        assert (
+            err == (_features.EXE_REFUSAL.format(name="crossing_cheb") + "\n").encode()
+        )
+        assert not exe_out.exists()
+        return
+    assert r.returncode == 0 and r.stdout == b"", r
+    exe = exe_out.read_bytes()
+    line2 = exe.split(b"\n")[1].rstrip(b"\r")
+    assert b"crossing_cheb" not in line2 and b"uncertified" not in line2, line2
+    if BASIS != "bs2":
+        # unset, past its reach: the printout set off, byte for byte
+        if state is None:
+            off_out = tmp_path / "off.out"
+            r3 = subprocess.run(
+                [EXE, str(deck), str(off_out)],
+                env=dict(env, **{_CHEB: "0"}),
+                capture_output=True,
+            )
+            assert r3.returncode == 0, r3
+            assert _mask(exe) == _mask(off_out.read_bytes())
+        return
+    ref_out = tmp_path / "launcher.out"
+    r2 = subprocess.run(
+        [_launcher(), str(deck), str(ref_out)], env=env, capture_output=True
+    )
+    assert r2.returncode == 0 and r2.stdout == b"", r2
+    assert _mask(exe) == _mask(ref_out.read_bytes())
+    # the table ran exactly where the launcher's does
+    if state == "0":
+        assert _cheb_counts(r.stderr) == (0, 0, 0), r.stderr
+    elif name in _CHEB_UNDER:
+        assert _cheb_counts(r.stderr) == (0, 0, 1), r.stderr
+    else:
+        assert _cheb_counts(r.stderr) == (1, 0, 0), r.stderr
+
+
 # --- the transmitted grid's store (momwire#1752 T1) ----------------------------
 # Moved from test_standalone_nopython.py at momwire#2354, when bs2's detached
 # decks left the transmitted grid for the crossing serve: the sinusoidal

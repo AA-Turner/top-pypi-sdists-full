@@ -37,8 +37,12 @@
 #include "a11/concurrency/executor.h"
 #include "a11/concurrency/future.h"
 #include "a11/data/types.h"
+#include "a11/net/channel_wire_stream.h"
+#include "a11/net/compressing_wire_stream.h"
 #include "a11/net/describe_endpoint.h"
 #include "a11/net/in_process_wire_stream.h"
+#include "a11/net/tcp_wire_stream.h"
+#include "a11/net/udp_wire_stream.h"
 #include "a11/net/websocket_wire_stream.h"
 #include "a11/net/wire_stream.h"
 #include "a11/net/wire_stream_with_recv.h"
@@ -194,9 +198,10 @@ class PyWireStream : public net::WireStream,
     try {
       py::object self = py::cast(const_cast<PyWireStream*>(this),
                                  py::return_value_policy::reference);
+      static PyObject* get_override_attr = nullptr;
       py::object value =
-          py::module_::import("a11._asyncio")
-              .attr("_get_python_override_attribute")(self, "deadline");
+          CachedImportAttr(&get_override_attr, "a11._asyncio",
+                           "_get_python_override_attribute")(self, "deadline");
       absl::StatusOr<absl::Time> converted = TimeFromPython(value, false);
       if (!converted.ok()) {
         SetOverrideStatus(converted.status());
@@ -376,8 +381,9 @@ class PyWireStream : public net::WireStream,
           py::cpp_function([callback = std::move(on_done)]() mutable {
             return FutureToPython(callback());
           });
-      py::object wrap =
-          py::module_::import("a11._asyncio").attr("_wrap_async_callback");
+      static PyObject* wrap_async_cb = nullptr;
+      py::object wrap = CachedImportAttr(&wrap_async_cb, "a11._asyncio",
+                                         "_wrap_async_callback");
       py::object py_on_message = wrap(std::move(native_on_message));
       py::object py_on_done = wrap(std::move(native_on_done));
       return CallPythonAsync<a11::Unit>(
@@ -407,6 +413,19 @@ class PyWireStream : public net::WireStream,
   mutable absl::Status override_status_;
 };
 
+// ChannelWireStream::Start/Accept runs open_operation() / channel->Open()
+// synchronously before returning its startup future, which blocks on
+// transport handshakes and deadlocks when client and server share one Python
+// asyncio event loop. Non-blocking streams (InProcessWireStream,
+// HttpSseWireStream, PyWireStream) start directly without a proxy fiber.
+bool StartMayBlockCaller(const net::WireStream* absl_nullable stream) {
+  while (const auto* wrapped =
+             dynamic_cast<const net::WireStreamWithRecv*>(stream)) {
+    stream = wrapped->wrapped_stream().get();
+  }
+  return dynamic_cast<const net::ChannelWireStream*>(stream) != nullptr;
+}
+
 PyFuture<py::none> StartStream(const std::shared_ptr<net::WireStream>& stream,
                                bool accept, const py::object& on_message,
                                const py::object& on_done) {
@@ -415,14 +434,25 @@ PyFuture<py::none> StartStream(const std::shared_ptr<net::WireStream>& stream,
   if (!callbacks.ok()) {
     return FutureToPython(a11::FailedTask(callbacks.status()));
   }
-  a11::Task task = a11::SubmitTask(
-      [stream, accept, callbacks = std::move(*callbacks)]() mutable {
+  if (StartMayBlockCaller(stream.get())) {
+    a11::Task task = WithoutGil([&] {
+      return a11::SubmitTask([stream, accept,
+                              callbacks = std::move(*callbacks)]() mutable {
         a11::Task started = accept ? stream->Accept(std::move(callbacks.first),
                                                     std::move(callbacks.second))
                                    : stream->Start(std::move(callbacks.first),
                                                    std::move(callbacks.second));
-        return started.Await().status();
+        return a11::Await(started).status();
       });
+    });
+    return FutureToPython(std::move(task));
+  }
+  a11::Task task = WithoutGil([&] {
+    return accept ? stream->Accept(std::move(callbacks->first),
+                                   std::move(callbacks->second))
+                  : stream->Start(std::move(callbacks->first),
+                                  std::move(callbacks->second));
+  });
   return FutureToPython(std::move(task));
 }
 
@@ -780,8 +810,10 @@ Examples:
           [](std::optional<net::WireStreamOptions> options,
              std::optional<net::WireStreamOptions> first_options,
              std::optional<net::WireStreamOptions> second_options) {
-            return ValueOrThrow(net::InProcessWireStream::CreatePair(
-                options, first_options, second_options));
+            return ValueWithoutGil([&] {
+              return net::InProcessWireStream::CreatePair(
+                  options, first_options, second_options);
+            });
           },
           "Create a connected pair of in-process wire streams that talk to "
           "each other directly in memory, with no network involved. One "
@@ -806,8 +838,10 @@ Examples:
       [](std::optional<net::WireStreamOptions> options,
          std::optional<net::WireStreamOptions> first_options,
          std::optional<net::WireStreamOptions> second_options) {
-        return ValueOrThrow(net::InProcessWireStream::CreatePair(
-            options, first_options, second_options));
+        return ValueWithoutGil([&] {
+          return net::InProcessWireStream::CreatePair(options, first_options,
+                                                      second_options);
+        });
       },
       "Create a connected pair of in-process wire streams (free-function form "
       "of InProcessWireStream.create_pair).",
@@ -831,16 +865,26 @@ Examples:
       .def(
           "start",
           [](const std::shared_ptr<net::WireStreamWithRecv>& self) {
-            return FutureToPython(a11::SubmitTask(
-                [self] { return self->Start().Await().status(); }));
+            if (StartMayBlockCaller(self.get())) {
+              return FutureToPython(WithoutGil([&] {
+                return a11::SubmitTask(
+                    [self] { return a11::Await(self->Start()).status(); });
+              }));
+            }
+            return FutureToPython(WithoutGil([&] { return self->Start(); }));
           },
           "Start the wrapped stream as the initiating side; returns an "
           "awaitable.")
       .def(
           "accept",
           [](const std::shared_ptr<net::WireStreamWithRecv>& self) {
-            return FutureToPython(a11::SubmitTask(
-                [self] { return self->Accept().Await().status(); }));
+            if (StartMayBlockCaller(self.get())) {
+              return FutureToPython(WithoutGil([&] {
+                return a11::SubmitTask(
+                    [self] { return a11::Await(self->Accept()).status(); });
+              }));
+            }
+            return FutureToPython(WithoutGil([&] { return self->Accept(); }));
           },
           "Accept on the wrapped stream as the responding side; returns an "
           "awaitable.")
@@ -1055,6 +1099,74 @@ Examples:
           },
           "Return an opaque native handle to the underlying implementation, or "
           "None. Intended for advanced interop.");
+
+  module.def(
+      "create_tcp_wire_stream",
+      [](const std::string& host, std::uint16_t port,
+         bool compact_envelopes,
+         net::WireStreamOptions options) -> std::shared_ptr<net::WireStream> {
+        net::TcpWireOptions tcp_opts;
+        tcp_opts.compact_envelopes = compact_envelopes;
+        return ValueWithoutGil([&] {
+          return net::TcpWireStream::CreateClient(host, port,
+                                                  std::move(options), tcp_opts);
+        });
+      },
+      "Create a framed direct TCP WireStream targeting host and port.",
+      py::arg("host"), py::arg("port"), py::arg("compact_envelopes") = true,
+      py::arg("options") = net::WireStreamOptions{});
+
+  module.def(
+      "create_udp_wire_stream",
+      [](const std::string& host, std::uint16_t port, bool reliable,
+         bool compact_envelopes,
+         net::WireStreamOptions options) -> std::shared_ptr<net::WireStream> {
+        net::UdpWireOptions udp_opts;
+        udp_opts.reliable = reliable;
+        udp_opts.compact_envelopes = compact_envelopes;
+        return ValueWithoutGil([&] {
+          return net::UdpWireStream::CreateClient(host, port,
+                                                  std::move(options), udp_opts);
+        });
+      },
+      "Create a direct UDP WireStream targeting host and port.",
+      py::arg("host"), py::arg("port"), py::arg("reliable") = true,
+      py::arg("compact_envelopes") = true,
+      py::arg("options") = net::WireStreamOptions{});
+
+  module.def(
+      "wrap_compressing_wire_stream",
+      [](std::shared_ptr<net::WireStream> inner, const std::string& algorithm,
+         bool streaming) -> std::shared_ptr<net::WireStream> {
+        net::CompressingWireStreamOptions opts;
+        if (algorithm == "zstd") {
+          opts.preferred = net::CompressionAlgorithm::kZstd;
+          opts.activation_headers[std::string(net::kCompressionHeader)] =
+              "zstd";
+        } else if (algorithm == "gzip") {
+          opts.preferred = net::CompressionAlgorithm::kGzip;
+          opts.activation_headers[std::string(net::kCompressionHeader)] =
+              "gzip";
+        } else if (algorithm == "auto") {
+          opts.preferred = net::CompressionAlgorithm::kAuto;
+          opts.activation_headers[std::string(net::kCompressionHeader)] =
+              "zstd, gzip";
+        } else if (algorithm == "none") {
+          opts.preferred = net::CompressionAlgorithm::kNone;
+        } else {
+          ThrowStatus(absl::InvalidArgumentError(
+              "algorithm must be one of 'auto', 'zstd', 'gzip', or 'none'"));
+        }
+        opts.mode = streaming ? net::CompressionMode::kStreaming
+                              : net::CompressionMode::kPerMessage;
+        return ValueWithoutGil([&] {
+          return net::CompressingWireStream::CreateShared(std::move(inner),
+                                                          std::move(opts));
+        });
+      },
+      "Wrap an existing WireStream with transparent zstd or gzip compression.",
+      py::arg("inner"), py::arg("algorithm") = "auto",
+      py::arg("streaming") = true);
 }
 
 }  // namespace a11::python

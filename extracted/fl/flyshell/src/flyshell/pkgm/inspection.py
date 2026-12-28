@@ -40,7 +40,7 @@ def check_all_plugin_dependencies() -> dict[str, list[str]]:
             continue
         plugins_with_deps = True
         installed, missing = verify_plugin_dependencies(plugin)
-        stdout(f"\nPlugin: {plugin.name} ({identifier})")
+        stdout(f"Plugin: {plugin.name} ({identifier})")
         for dep in installed:
             stdout(f"✅ {dep} - Dependency found")
         for dep in missing:

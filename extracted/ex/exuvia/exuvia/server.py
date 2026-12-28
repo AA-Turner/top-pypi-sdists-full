@@ -56,6 +56,7 @@ from .routes_mirrors import _mirror_routes
 from .routes_auth import _browser_open, _install_common, _operator_or_admin, _token_ok
 from .routes_base import Ctx, _AppContextMiddleware, _StateProxy, _origin, current_state, state_call
 from .routes_data import QueryReq, _deny_link_if_policy_protected, data_routes, query_routes
+from .routes_folders import folder_routes
 from .routes_hub import _hub_routes, _visible_projects_for
 from .integrations import IntegrationStore
 from .isolation import Isolation
@@ -170,6 +171,7 @@ def project_router(
     # within an area the order is as it always was.
     project_routes(r, get_ctx)
     run_routes(r, get_ctx)
+    folder_routes(r, get_ctx)
     data = data_routes(r, get_ctx)
     view_routes(r, get_ctx, data, cache=view_cache)
 
@@ -643,7 +645,10 @@ _PROJECT_API_REST = re.compile(r"^/p/[^/]+/api(/.*)?$")
 _PROJECT_API = re.compile(r"^(?:/p/[^/]+)?/api(/.*)?$")
 # POSTs that read and change nothing: SQL over outputs (DuckDB, read-only),
 # and the same result as a download.
-_READ_POSTS = re.compile(r"^/(query(/export)?|views/[^/]+/(query(/export)?|external-link)|agent/[^/]+/shown/[^/]+/query|timeline/[^/]+/query(/export)?)$|^/presence$")
+_READ_POSTS = re.compile(
+    r"^/(query(/export)?|nodes/[^/]+/search|views/[^/]+/(query(/export)?|search/[^/]+|external-link)"
+    r"|agent/[^/]+/shown/[^/]+/query|timeline/[^/]+/query(/export)?)$|^/presence$"
+)
 # Opening a view re-runs its live nodes (see Workspace.refresh_view): their
 # author made them live so whoever looks at the view sees current data.
 _VIEW_REFRESH = re.compile(r"^/views/[^/]+/refresh$")
@@ -654,7 +659,7 @@ _APP_READER_GETS = re.compile(
     r"^(/project|/view-runtime/runtime\.js"
     r"|/views/[^/]+/(bundle|data/[^/]+(/export)?|query|docs/.+|source-files/[^/]+(/(preview|download|attachments/[^/]+(/(preview|download))?))?))$"
 )
-_APP_READER_POSTS = re.compile(r"^/views/[^/]+/(query(/export)?|refresh|external-link)$")
+_APP_READER_POSTS = re.compile(r"^/views/[^/]+/(query(/export)?|search/[^/]+|refresh|external-link)$")
 
 
 def _is_push_request(request: Request) -> bool:
@@ -825,7 +830,7 @@ def create_hub_app(root: str | Path, templates: str | Path | None = None) -> Fas
 
     # MCP over HTTP (mcp_http.py): /mcp for every project, /p/<id>/mcp for one.
     hub_mcp = mcp_http.hub_endpoint(hub, role_on)
-    project_mcp = mcp_http.project_endpoint(path_project, path_role)
+    project_mcp = mcp_http.project_endpoint(path_project, path_role, app_access=hub.app_access)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):

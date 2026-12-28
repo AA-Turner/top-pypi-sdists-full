@@ -5,6 +5,8 @@ from http import HTTPStatus
 from threading import Lock
 from typing import Iterable, Optional
 
+import jwt
+
 from descope._auth_base import AuthBase
 from descope.common import (
     REFRESH_SESSION_COOKIE_NAME,
@@ -68,12 +70,19 @@ class Auth(AuthBase):
         }
         server_response = self._http.post(uri, body=body, pswd=access_key)
         json_body = server_response.json()
-        return self._generate_auth_info(
-            response_body=json_body,
-            refresh_token=None,
-            user_jwt=False,
-            audience=audience,
-        )
+        validation_audience = self._access_key_audience(audience, login_options)
+        try:
+            return self._generate_auth_info(
+                response_body=json_body,
+                refresh_token=None,
+                user_jwt=False,
+                audience=validation_audience,
+            )
+        except (jwt.InvalidAudienceError, jwt.MissingRequiredClaimError) as e:
+            # An explicit audience is the caller's choice, so its error is left as is
+            if audience is not None:
+                raise
+            raise self._access_key_audience_error(e, login_options) from e
 
     def _fetch_public_keys(self) -> None:
         # This function called under mutex protection so no need to acquire it once again
@@ -189,6 +198,7 @@ class Auth(AuthBase):
         tenant_id: str,
         refresh_token: str,
         audience: str | None | Iterable[str] = None,
+        sso_app_id: str | None = None,
     ) -> dict:
         if not refresh_token:
             raise AuthException(
@@ -197,8 +207,11 @@ class Auth(AuthBase):
                 "Refresh token is required to refresh a session",
             )
 
+        body: dict = {"tenant": tenant_id}
+        if sso_app_id:
+            body["ssoAppId"] = sso_app_id
         uri = EndpointsV1.select_tenant_path
-        response = self._http.post(uri, body={"tenant": tenant_id}, pswd=refresh_token)
+        response = self._http.post(uri, body=body, pswd=refresh_token)
 
         resp = response.json()
         jwt_response = self.generate_jwt_response(

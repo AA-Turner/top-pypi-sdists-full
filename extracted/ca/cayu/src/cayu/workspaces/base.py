@@ -4,13 +4,15 @@ import posixpath
 import re
 from abc import ABC, abstractmethod
 from bisect import insort
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from functools import lru_cache
+from pathlib import Path
 from typing import TYPE_CHECKING, BinaryIO, Literal
 from uuid import uuid4
 
 from cayu._validation import require_clean_nonblank, require_nonblank
+from cayu._work_areas import HostFolder, WorkArea, areas_of_key
 from cayu.runners.base import Runner
 
 if TYPE_CHECKING:
@@ -393,6 +395,10 @@ class WorkspacePreconditionUnsupportedError(RuntimeError):
     """A workspace cannot authoritatively evaluate a required precondition."""
 
 
+class WorkspacePathExcludedError(ValueError):
+    """The workspace leaves this path out, so it refused before reading or writing it."""
+
+
 class WorkspaceContentTransferError(RuntimeError):
     """File content did not reach the workspace intact, so nothing was changed.
 
@@ -696,6 +702,25 @@ class Workspace(ABC):
             f"{type(self).__name__} does not support authoritative absence preconditions."
         )
 
+    async def find_write_obstacle(
+        self, paths: tuple[str, ...], *, removed: Collection[str] = ()
+    ) -> tuple[str | None, tuple[str, ...]]:
+        """What would keep files from being written at ``paths``, once ``removed`` are gone.
+
+        Returns the first obstacle, or ``None``, and the ``paths`` that are now directories.
+        A file above a path, any file below it, a link, a special file and an excluded path
+        are obstacles; a regular file at the path and empty directories aren't. So is
+        whatever else this workspace's own writes and deletes refuse: permissions, and where
+        it writes in place, a file with several hard links. Both kinds of path are read as
+        those methods read them, and one that is in both is deleted first. Nothing is followed or changed.
+        An optional capability, as :meth:`require_absent` is.
+        """
+
+        del paths, removed
+        raise WorkspacePreconditionUnsupportedError(
+            f"{type(self).__name__} does not support looking for write obstacles."
+        )
+
     async def move_if_revision(
         self,
         source_path: str,
@@ -752,6 +777,11 @@ class Workspace(ABC):
         ``Workspace`` to return a stable identity token and enable that safety check.
         """
         return None
+
+    def _work_areas(self) -> tuple[WorkArea, ...]:
+        """What this workspace reads and writes, for telling two workspaces apart."""
+
+        return areas_of_key(self.resource_key, self)
 
     def tar_copy_policy_identity(self) -> tuple[object, ...] | None:
         """Return an exact, content-free identity for tar copy security policy.
@@ -947,6 +977,15 @@ class RunnerBoundWorkspace(Workspace):
     @abstractmethod
     def bound_runner_resource_key(self) -> tuple[object, ...] | None:
         """Stable runner resource identity used by workspace operations."""
+
+    def _work_areas(self) -> tuple[WorkArea, ...]:
+        """The runner's areas: whoever holds the runner reaches every folder it does."""
+
+        areas = self._control_plane_runner()._work_areas()
+        if len(areas) == 1 and isinstance(areas[0], HostFolder) and areas[0].path is not None:
+            # Commands run on this host itself, where the workspace is one folder.
+            return (HostFolder(Path(self.runner_cwd)),)
+        return areas
 
 
 class BoundedTarReader(ABC):

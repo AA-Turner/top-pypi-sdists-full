@@ -78,29 +78,7 @@ class ServerFeaturesMixin:
             listed = data.get("features") if isinstance(data, dict) else None
             feats = frozenset(listed) if isinstance(listed, list) else frozenset()
             self._team_features_cache = feats
-            if isinstance(listed, list):  # only a listing reaches the chat rules: an empty one means decisions off
-                self._save_team_features(feats)
         return feats
-
-    def _save_team_features(self, feats: frozenset[str]) -> None:
-        """Copy an answer to the team-features cache the chat rules read (project-preview fixes F7)."""
-        from .. import session_marker
-
-        settings = getattr(self, "settings", None)
-        session_marker.save_team_features(str(getattr(settings, "base_url", "") or ""),
-                                          str(getattr(settings, "token", "") or ""), feats)
-
-    def _save_team_feature(self, name: str, is_on: bool) -> None:
-        """A call's own answer gave one team switch (a decision call: done, or 403 `decisions_off`): keep it in
-        this client's listing, when it holds one, and in the team-features cache the chat rules read (D1)."""
-        from .. import session_marker
-
-        feats = getattr(self, "_team_features_cache", None)
-        if feats is not None:
-            self._team_features_cache = feats | {name} if is_on else feats - {name}
-        settings = getattr(self, "settings", None)
-        session_marker.save_team_feature(str(getattr(settings, "base_url", "") or ""),
-                                         str(getattr(settings, "token", "") or ""), name, is_on)
 
     def _require_feature(self, name: str, message: str) -> None:
         """Preflight gate: refuse BEFORE any state changes, with the fix named.

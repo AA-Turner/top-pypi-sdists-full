@@ -3,7 +3,7 @@ from decimal import Decimal
 
 import pytest
 
-from biip import ParseError
+from biip import ParseConfig, ParseError
 from biip.gln import Gln
 from biip.gs1_application_identifiers import GS1ApplicationIdentifier
 from biip.gs1_element_strings import GS1ElementString, GS1ElementStrings
@@ -262,8 +262,14 @@ def test_parse_fails_when_not_matching_full_pattern(
         ("70030701021415", dt.date(2007, 1, 2), dt.datetime(2007, 1, 2, 14, 15)),  # noqa: DTZ001
         ("7006030102", dt.date(2003, 1, 2), None),
         ("7007030102", dt.date(2003, 1, 2), None),
+        ("7007030102030115", dt.date(2003, 1, 2), None),
+        ("7007250901251031", dt.date(2025, 9, 1), None),
         ("7011030102", dt.date(2003, 1, 2), None),
         ("70110301021430", dt.date(2003, 1, 2), dt.datetime(2003, 1, 2, 14, 30)),  # noqa: DTZ001
+        ("725019230102", dt.date(1923, 1, 2), None),
+        ("725020240229", dt.date(2024, 2, 29), None),
+        ("7251192301021430", dt.date(1923, 1, 2), dt.datetime(1923, 1, 2, 14, 30)),  # noqa: DTZ001
+        ("7251202402290000", dt.date(2024, 2, 29), dt.datetime(2024, 2, 29, 0, 0)),  # noqa: DTZ001
         ("800800010214", dt.date(2000, 1, 2), dt.datetime(2000, 1, 2, 14, 0)),  # noqa: DTZ001
         ("80080001021415", dt.date(2000, 1, 2), dt.datetime(2000, 1, 2, 14, 15)),  # noqa: DTZ001
         ("8008000102141516", dt.date(2000, 1, 2), dt.datetime(2000, 1, 2, 14, 15, 16)),  # noqa: DTZ001
@@ -279,12 +285,56 @@ def test_extract_date_and_datetime(
 
 
 @pytest.mark.parametrize(
+    ("value", "expected_date", "expected_date_end"),
+    [
+        # Best before date
+        ("15250901", dt.date(2025, 9, 1), None),
+        # Harvest date
+        ("7007250901", dt.date(2025, 9, 1), None),
+        # Harvest date range
+        ("7007250901251031", dt.date(2025, 9, 1), dt.date(2025, 10, 31)),
+        ("7007251231260101", dt.date(2025, 12, 31), dt.date(2026, 1, 1)),
+    ],
+)
+def test_extract_date_range(
+    value: str, expected_date: dt.date, expected_date_end: dt.date | None
+) -> None:
+    element_string = GS1ElementString.extract(value)
+
+    assert element_string.date == expected_date
+    assert element_string.date_end == expected_date_end
+    assert element_string.datetime is None
+
+
+@pytest.mark.parametrize(
     ("ai_code", "bad_value"),
     [
         # Bad production date
         ("11", "120230"),
         # Bad best before date
         ("15", "990229"),
+        # First freeze date without day
+        ("7006", "250900"),
+        # Harvest date without day
+        ("7007", "250900"),
+        ("7007", "250900251031"),
+        ("7007", "250901251000"),
+        # Bad harvest date range end
+        ("7007", "250901251399"),
+        # Harvest date range where the end is not after the start
+        ("7007", "250901250901"),
+        ("7007", "251031250901"),
+        # Test by date without day
+        ("7011", "250900"),
+        ("7011", "2509001430"),
+        # Bad date of birth
+        ("7250", "20230229"),
+        # Date of birth without day
+        ("7250", "20230200"),
+        # Bad date and time of birth
+        ("7251", "202302291430"),
+        # Date and time of birth without day
+        ("7251", "202302001430"),
     ],
 )
 def test_extract_fails_with_invalid_date(ai_code: str, bad_value: str) -> None:
@@ -293,10 +343,40 @@ def test_extract_fails_with_invalid_date(ai_code: str, bad_value: str) -> None:
     with pytest.raises(ParseError) as exc_info:
         GS1ElementString.extract(f"{ai_code}{bad_value}")
 
-    assert (
-        str(exc_info.value)
-        == f"Failed to parse GS1 AI {ai} date/time from {bad_value!r}."
+    assert str(exc_info.value).startswith(
+        f"Failed to parse GS1 AI {ai} date/time from {bad_value!r}: "
     )
+
+
+@pytest.mark.parametrize(
+    ("value", "reason"),
+    [
+        # The first two reasons are from the standard library, and the exact
+        # wording depends on the Python version.
+        ("7006251301", "month must be in 1..12"),
+        ("70032509012500", "hour must be in 0..23"),
+        (
+            "7007251031250901",
+            "Expected end date to be after 2025-10-31, got 2025-09-01.",
+        ),
+    ],
+)
+def test_extract_with_invalid_date_includes_reason(value: str, reason: str) -> None:
+    with pytest.raises(ParseError) as exc_info:
+        GS1ElementString.extract(value)
+
+    assert reason in str(exc_info.value)
+
+
+def test_extract_with_invalid_date_range_when_not_verifying_dates() -> None:
+    element_string = GS1ElementString.extract(
+        "7007251031250901",
+        config=ParseConfig(gs1_element_strings_verify_date=False),
+    )
+
+    assert element_string.value == "251031250901"
+    assert element_string.date is None
+    assert element_string.date_end is None
 
 
 THIS_YEAR = dt.datetime.now(tz=dt.UTC).year

@@ -1,7 +1,7 @@
 #[cfg(test)]
 mod journal_hygiene_tests {
-    //! soldr#2436 phase 2: rotation bound, successor-side unclean-shutdown
-    //! detection, and the identity fields on start records.
+    //! soldr#2436: rotation bound, successor-side unclean-shutdown detection,
+    //! and identity fields on start records.
 
     use crate::core::SoldrPaths;
     use crate::daemon::lifecycle::*;
@@ -257,11 +257,14 @@ mod journal_hygiene_tests {
 
             let appender_paths = paths.clone();
             let appender = std::thread::spawn(move || {
-                for i in 0..2000 {
+                for i in 0..2000u32 {
                     append_lifecycle_event_with(
                         &appender_paths,
-                        &format!("race-{i}"),
-                        LifecycleDetails::default(),
+                        LifecycleEventKind::Spawn,
+                        LifecycleDetails {
+                            target_pid: Some(i),
+                            ..LifecycleDetails::default()
+                        },
                     );
                 }
             });
@@ -269,8 +272,8 @@ mod journal_hygiene_tests {
             appender.join().expect("appender thread");
 
             let raw = std::fs::read_to_string(&path).unwrap_or_default();
-            let missing: Vec<usize> = (0..2000)
-                .filter(|i| !raw.contains(&format!("\"event\":\"race-{i}\"")))
+            let missing: Vec<u32> = (0..2000u32)
+                .filter(|i| !raw.contains(&format!("\"target_pid\":{i}")))
                 .collect();
             assert!(
                 missing.is_empty(),

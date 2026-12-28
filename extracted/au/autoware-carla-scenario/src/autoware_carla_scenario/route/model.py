@@ -48,7 +48,10 @@ __all__ = [
     "EgoStopSpec",
     "JunctionPathSpec",
     "JunctionSegmentSpec",
+    "KERB_PASS",
     "KERB_SIDE",
+    "PASS_SIDES",
+    "KerbPassSpec",
     "LaneSegmentSpec",
     "MAX_MATCHES_LIMIT",
     "OPPOSITE_SIDE",
@@ -453,9 +456,13 @@ class LaneSegmentSpec:
         shape: ``straight``, ``curved_left`` or ``curved_right`` by its net
             heading change (:data:`STRAIGHT_MAX_TURN_DEG`); ``any``.
         stop_line: Whether the segment ends at a stop line no traffic
-            light governs (a stop sign's or a road marking's): one within
-            :data:`~.stop_index.STOP_LINE_WINDOW_M` either side of its end
-            (:meth:`~.stop_index.StopLineIndex.next_stop_line`).
+            light governs (a stop sign's or a road marking's)
+            (:meth:`~.stop_index.StopLineIndex.ending_at`): the line of the
+            way into the junction it leads into (a junction entry line, or
+            one across its last lanelet whose element that lanelet or the
+            junction's first lanelet holds), or another lying no more than
+            :func:`~.stop_index.light_clearance_m` of the ego's length short
+            of its end, and not past it.
         traffic_light_stop_line: Whether it ends at a traffic light's stop
             line, read the same way.
         private: Whether its lanelets lie in a private area (a car park, a
@@ -530,6 +537,15 @@ class JunctionPathSpec:
             junction from a private area (its first junction lanelet lies in
             one, :meth:`~.geometry.MapFeatures.is_private`): a car park's or
             a site's exit onto the road.  Only such paths count as the path.
+        width_m: The width (m) of the widest road user the scenario drives
+            along that one path (the one a crossing pose takes): the most a
+            ``size.width`` range lets it be, or its width.  A match on which
+            that road user does not fit cannot place it
+            (:func:`~.frame.road_users_fit`): a lane of the path, outside the
+            junction, narrower than this, or, with the route's
+            ``ego_width_m``, a stretch where the path runs abreast of the
+            ego's way nearer it than half the two widths.  ``None`` checks
+            no width.
     """
 
     approach: str = "left"
@@ -539,6 +555,7 @@ class JunctionPathSpec:
     path: Optional[int] = None
     crosses: str = "any"
     private: str = "any"
+    width_m: Optional[float] = None
 
 
 @dataclass(frozen=True)
@@ -721,7 +738,16 @@ def _parse_paths(where: str, raw: Any) -> tuple[JunctionPathSpec, ...]:
             raise ValueError(f"{at} must be a mapping, got {item!r}")
         unknown = sorted(
             set(item)
-            - {"approach", "turn", "before", "after", "path", "crosses", "private"}
+            - {
+                "approach",
+                "turn",
+                "before",
+                "after",
+                "path",
+                "crosses",
+                "private",
+                "width_m",
+            }
         )
         if unknown:
             raise ValueError(f"{at}: a path does not take {unknown}")
@@ -750,6 +776,7 @@ def _parse_paths(where: str, raw: Any) -> tuple[JunctionPathSpec, ...]:
                 path=which,
                 crosses=_tristate(f"{at}.crosses", item.get("crosses")),
                 private=_tristate(f"{at}.private", item.get("private")),
+                width_m=_width(f"{at}.width_m", item.get("width_m")),
             )
         )
     return tuple(out)
@@ -1047,6 +1074,170 @@ def _parse_route_timeout(raw: Any) -> Optional[RouteTimeoutSpec]:
     )
 
 
+#: The ``offset`` of a ``lane`` or ``crossing`` route pose that rides its road
+#: user in the middle of the room the ego leaves on the kerb side
+#: (:attr:`RouteSearchSpec.kerb_pass`).
+KERB_PASS = "kerb_pass"
+
+
+@dataclass(frozen=True)
+class KerbPassSpec:
+    """A road user that passes the ego on its kerb side, and the room it needs.
+
+    A cyclist overtaking the ego from behind on the kerb side (the left
+    hook at a junction, a bus at its stop) keeps *clearance_m* from the
+    ego, box to box.  With the ego *ego_offset_m* from its lane's
+    centreline towards the kerb, the room the pair need on the kerb side of
+    the centreline is ``ego_offset_m + ego_width_m / 2 + clearance_m +
+    width_m`` (:attr:`need_m`): a match whose drivable room
+    there (:func:`~.frame.kerb_room`) is less, on the ego's lanes from
+    *from_anchor* to *to_anchor* outside junctions, is skipped
+    (:func:`~.frame.kerb_pass_fits`).  A ``lane`` or ``crossing`` route
+    pose with ``offset=kerb_pass`` rides the road user in the middle of the
+    room that leaves it (:meth:`offset_m`).
+
+    Attributes:
+        width_m: The road user's width (m): the most its ``size.width``
+            range lets it be.
+        clearance_m: The gap (m) it keeps from the ego, box to box.
+        ego_width_m: The ego's width (m): the route search's
+            ``ego_width_m``.
+        ego_offset_m: How far (m) the ego is from its lane's centreline
+            towards *side* while it is passed: a bus pulled in at its
+            stop (``ego_stops``' ``offset`` with ``side: kerb``), passed on
+            the kerb side.  0 by default: on the centreline.
+        from_anchor: Where along the route the pass may start (an anchor,
+            :func:`parse_anchor`); ``None``: the ego's spawn.  Held to the
+            spawn when it is before it.
+        to_anchor: Where it ends; ``None``: the ego's goal (the route's
+            end without one).  Held to the goal when it is past it.
+        from_ds: Metres along the route from *from_anchor* the stretch
+            starts at (negative: back from it), as an ego stop's ``ds``
+            counts from its anchor; needs *from_anchor*.
+        to_ds: Likewise from *to_anchor*.
+        side: The side of the ego it passes on: ``kerb`` (default), or
+            ``opposite`` -- one overtaking a bus that pulls out of its stop
+            -- as the map names them by its traffic
+            (:data:`PASS_SIDES`).  *ego_offset_m* is towards this side.
+    """
+
+    width_m: float
+    clearance_m: float
+    ego_width_m: float
+    from_anchor: Optional[str] = None
+    to_anchor: Optional[str] = None
+    ego_offset_m: float = 0.0
+    from_ds: float = 0.0
+    to_ds: float = 0.0
+    side: str = "kerb"
+
+    @property
+    def need_m(self) -> float:
+        """The room (m) the ego and the road user need on the kerb side of
+        the lane's centreline."""
+        return self._inner_m + self.width_m
+
+    @property
+    def _inner_m(self) -> float:
+        """How far (m) from the lane's centreline the road user's room
+        starts: the ego's kerb-side side, plus the clearance."""
+        return self.ego_offset_m + 0.5 * self.ego_width_m + self.clearance_m
+
+    def offset_m(self, room_m: Optional[float]) -> float:
+        """The road user's offset (m) from the lane's centreline, kerb-wards:
+        the middle of the free room, from the ego's side plus the clearance
+        (``ego_offset_m + ego_width_m / 2 + clearance_m``) out to *room_m*.
+        Never nearer the ego than that plus ``width_m / 2``, the
+        middle at the least room (:attr:`need_m`), which is also what a room
+        the map does not bound (``None``: in a junction) takes."""
+        inner = self._inner_m
+        least = inner + 0.5 * self.width_m
+        if room_m is None:
+            return least
+        return max(least, 0.5 * (inner + room_m))
+
+
+_KERB_PASS_KEYS = {
+    "width_m",
+    "clearance_m",
+    "ego_offset_m",
+    "from_anchor",
+    "from_ds",
+    "to_anchor",
+    "to_ds",
+    "side",
+}
+
+#: The sides a kerb pass is on (:attr:`KerbPassSpec.side`), named by the
+#: traffic.
+PASS_SIDES: tuple[str, ...] = ("kerb", "opposite")
+
+
+def _parse_kerb_pass(raw: Any, ego_width_m: Optional[float]) -> Optional[KerbPassSpec]:
+    """A route search's ``kerb_pass`` (:class:`KerbPassSpec`); ``None`` when
+    missing or null.
+
+    Raises:
+        ValueError: On one that is not a mapping, with an unknown key, a
+            missing or bad width or clearance, an anchor that is none, or
+            no ``ego_width_m`` to measure it from.
+    """
+    if raw is None:
+        return None
+    if not isinstance(raw, Mapping):
+        raise ValueError(f"kerb_pass must be a mapping, got {raw!r}")
+    unknown = sorted(set(raw) - _KERB_PASS_KEYS)
+    if unknown:
+        raise ValueError(f"kerb_pass does not take {unknown}")
+    width = _width("kerb_pass.width_m", raw.get("width_m"))
+    if width is None:
+        raise ValueError("kerb_pass.width_m is required")
+    if raw.get("clearance_m") is None:
+        raise ValueError("kerb_pass.clearance_m is required")
+    clearance = _distance("kerb_pass.clearance_m", raw.get("clearance_m"))
+    ego_offset = _distance("kerb_pass.ego_offset_m", raw.get("ego_offset_m"))
+    anchors: list[Optional[str]] = []
+    offsets: list[float] = []
+    for end in ("from", "to"):
+        key = f"{end}_anchor"
+        anchor = raw.get(key)
+        if anchor is not None:
+            anchor = str(anchor).strip() or None
+        if anchor is not None:
+            try:
+                parse_anchor(anchor)
+            except ValueError as exc:
+                raise ValueError(f"kerb_pass.{key}: {exc}") from None
+        ds = _finite(f"kerb_pass.{end}_ds", raw.get(f"{end}_ds"), 0.0)
+        if ds and anchor is None:
+            # Without an anchor the end is the spawn (the goal), not a point
+            # a distance counts from.
+            raise ValueError(f"kerb_pass.{end}_ds needs kerb_pass.{key}")
+        anchors.append(anchor)
+        offsets.append(ds)
+    side = _placement_side("kerb_pass.side", raw.get("side") or "kerb")
+    if side not in PASS_SIDES:
+        raise ValueError(
+            f"kerb_pass.side must be one of {list(PASS_SIDES)}, got {raw.get('side')!r}"
+        )
+    if ego_width_m is None:
+        raise ValueError(
+            "kerb_pass needs ego_width_m: the room on the kerb side is the "
+            "ego's half width, the clearance and the road user's width"
+        )
+    return KerbPassSpec(
+        width_m=width,
+        clearance_m=clearance,
+        ego_width_m=ego_width_m,
+        from_anchor=anchors[0],
+        to_anchor=anchors[1],
+        ego_offset_m=ego_offset,
+        from_ds=offsets[0],
+        to_ds=offsets[1],
+        side=side,
+    )
+
+
 @dataclass(frozen=True)
 class RouteSearchSpec:
     """A route search: the segment pattern, and how the ego is put on a match.
@@ -1077,6 +1268,39 @@ class RouteSearchSpec:
         timeout: How each case's ``scenario.timeout_seconds`` is worked out
             from its match (:class:`RouteTimeoutSpec`); ``None`` leaves the
             document's own.
+        ego_width_m: The width (m) of the ego the route has to hold: a
+            specified ego's, or the box of the vehicle the ego is driven as
+            (#4295, #4306).  A match on which a lane the ego drives in
+            between its spawn and its goal, outside junctions, is narrower
+            than this cannot place the ego (:func:`~.frame.ego_placement`): no
+            vehicle that wide is driven inside its lane there.  ``None``
+            checks no width.
+        road_user_width_m: The width (m) of the widest road user the
+            scenario drives along the ego's own lanes (a vehicle ahead of it
+            or behind): the most a ``size.width`` range lets it be, or its
+            width.  A match on which a lane of the route between the ego's
+            spawn and its goal, outside junctions, is narrower than this
+            cannot place that road user (:func:`~.frame.road_users_fit`).
+            ``None`` checks no width.
+        ego_length_m: The length (m) of the ego the route has to stop: a
+            specified ego's, or the box of the vehicle the ego is driven as,
+            set the same way.  The route's end and the ego's goal are kept
+            half of it, plus the gap the driver may settle short of its stop,
+            short of where the ego stops for a traffic light
+            (:func:`~.stop_index.light_clearance_m`): where its origin, which
+            the route's checks measure, comes to rest with its front at the
+            line.  ``None`` takes the driver's nominal 4.7 m car.
+        kerb_pass: A road user passing the ego on its kerb side, and the
+            room a match must have for it (:class:`KerbPassSpec`); ``None``
+            checks no room.  Needs *ego_width_m*.
+        anchors: The anchors whose route s needs the map
+            (:func:`anchor_needs_map`) that the scenario's actions,
+            conditions and assertions read
+            (:meth:`~autoware_carla_scenario.authoring.models.ScenarioDocument.route_search_dict`).
+            A match on which one of them does not resolve
+            (:func:`~.positions.route_anchor_s`) cannot run the scenario, and
+            is skipped as one the ego cannot be placed on is
+            (:func:`~autoware_carla_scenario.sweeper.expand.find_placed_route_matches`).
     """
 
     segments: tuple["LaneSegmentSpec | JunctionSegmentSpec", ...]
@@ -1090,6 +1314,11 @@ class RouteSearchSpec:
     seed: Optional[int] = None
     ego_stops: tuple[EgoStopSpec, ...] = ()
     timeout: Optional[RouteTimeoutSpec] = None
+    ego_width_m: Optional[float] = None
+    road_user_width_m: Optional[float] = None
+    ego_length_m: Optional[float] = None
+    kerb_pass: Optional[KerbPassSpec] = None
+    anchors: tuple[str, ...] = ()
 
     def timeout_seconds(self, match: "RouteMatch") -> Optional[float]:
         """The timeout of a case on *match* (:attr:`timeout`), from the
@@ -1150,6 +1379,11 @@ _SEARCH_KEYS = {
     "seed",
     "ego_stops",
     "timeout",
+    "ego_width_m",
+    "road_user_width_m",
+    "ego_length_m",
+    "kerb_pass",
+    "anchors",
 }
 
 
@@ -1187,6 +1421,7 @@ def parse_route_search(raw: Mapping[str, Any]) -> RouteSearchSpec:
     if not 1 <= max_matches <= MAX_MATCHES_LIMIT:
         raise ValueError(f"max_matches must be between 1 and {MAX_MATCHES_LIMIT}")
     goal = raw.get("ego_goal")
+    ego_width = _ego_width(raw.get("ego_width_m"))
     return RouteSearchSpec(
         segments=segments,
         ego_spawn_s=spawn_s,
@@ -1201,7 +1436,52 @@ def parse_route_search(raw: Mapping[str, Any]) -> RouteSearchSpec:
         seed=_search_number("seed", raw.get("seed")),
         ego_stops=_parse_ego_stops(raw.get("ego_stops")),
         timeout=_parse_route_timeout(raw.get("timeout")),
+        ego_width_m=ego_width,
+        road_user_width_m=_width("road_user_width_m", raw.get("road_user_width_m")),
+        ego_length_m=_width("ego_length_m", raw.get("ego_length_m")),
+        kerb_pass=_parse_kerb_pass(raw.get("kerb_pass"), ego_width),
+        anchors=_parse_search_anchors(raw.get("anchors")),
     )
+
+
+def _parse_search_anchors(raw: Any) -> tuple[str, ...]:
+    """The ``anchors`` of a route search: a list of anchors
+    (:func:`parse_anchor`), each kept once, in order; null is none."""
+    if raw is None:
+        return ()
+    if not isinstance(raw, Sequence) or isinstance(raw, str):
+        raise ValueError(f"anchors must be a list, got {raw!r}")
+    anchors: list[str] = []
+    for index, item in enumerate(raw):
+        if not isinstance(item, str) or not item.strip():
+            raise ValueError(f"anchors[{index}] must be an anchor, got {item!r}")
+        anchor = item.strip()
+        parse_anchor(anchor)
+        if anchor not in anchors:
+            anchors.append(anchor)
+    return tuple(anchors)
+
+
+def _ego_width(value: Any) -> Optional[float]:
+    """The ego's width (m) a route search reads: ``None`` when missing or
+    null; else finite and above 0 (no boolean, no blank)."""
+    return _width("ego_width_m", value)
+
+
+def _width(name: str, value: Any) -> Optional[float]:
+    """A width (m) a route search reads under *name*: ``None`` when missing
+    or null; else finite and above 0 (no boolean, no blank)."""
+    if value is None:
+        return None
+    if isinstance(value, bool) or (isinstance(value, str) and not value.strip()):
+        raise ValueError(f"{name} must be a number, got {value!r}")
+    try:
+        size = float(value)
+    except (TypeError, ValueError):
+        raise ValueError(f"{name} must be a number, got {value!r}") from None
+    if not math.isfinite(size) or size <= 0.0:
+        raise ValueError(f"{name} must be finite and above 0, got {value!r}")
+    return size
 
 
 def _search_number(name: str, value: Any) -> Optional[int]:

@@ -48,7 +48,7 @@ const WS_MAX_MESSAGE_SIZE: usize = 16 * 1024 * 1024;
 const WS_MAX_FRAME_SIZE: usize = 16 * 1024 * 1024;
 
 /// Maximum accepted `Input` message payload (SEC-005). Larger payloads are
-/// logged and dropped — the WS frame cap (16 MiB) bounds transport memory,
+/// dropped and reported — the WS frame cap (16 MiB) bounds transport memory,
 /// this bounds how much a single message can push at the PTY.
 /// cap: Bytes accepted in one Input message payload from a streaming client.
 const MAX_INPUT_PAYLOAD_BYTES: usize = 64 * 1024;
@@ -85,7 +85,7 @@ use stall::{Bounded, Progress, ProgressIo};
 
 mod http;
 use http::*;
-pub use http::{normalize_origin, validate_csp_connect_origin};
+pub use http::{is_loopback_ip, normalize_origin, validate_csp_connect_origin};
 
 /// Request/response types for the tungstenite WS handshake header callback,
 /// aliased for readability (the `Callback` trait fixes these exactly).
@@ -401,6 +401,8 @@ struct ConnNotices {
     read_only: bool,
     /// When the last `input_dropped` error was sent.
     input_dropped: Option<std::time::Instant>,
+    /// When the last `payload_too_large` error was sent.
+    payload_too_large: Option<std::time::Instant>,
 }
 
 /// The fields of a decoded `ClientMessage::Mouse` that
@@ -623,6 +625,9 @@ pub struct StreamingServer {
     /// Cookie sessions for the web page's WebSocket (RC-031)
     #[cfg(feature = "streaming")]
     page_sessions: page_session::PageSessions,
+    /// Web-root file bytes shared between the responses now sending them
+    #[cfg(feature = "streaming")]
+    web_files: http::WebFileCache,
     /// par-mux roster watcher; when set, every client receives the roster on connect
     #[cfg(feature = "mux")]
     roster: std::sync::OnceLock<Arc<crate::streaming::RosterWatcher>>,
@@ -678,6 +683,8 @@ impl StreamingServer {
             sessions,
             session_lifecycle: Mutex::new(()),
             busy_ids: Arc::default(),
+            #[cfg(feature = "streaming")]
+            web_files: Default::default(),
             session_factory: None,
             theme: None,
             pending_handshakes: Mutex::default(),
@@ -707,6 +714,8 @@ impl StreamingServer {
             sessions,
             session_lifecycle: Mutex::new(()),
             busy_ids: Arc::default(),
+            #[cfg(feature = "streaming")]
+            web_files: Default::default(),
             session_factory: Some(factory),
             theme: None,
             pending_handshakes: Mutex::default(),

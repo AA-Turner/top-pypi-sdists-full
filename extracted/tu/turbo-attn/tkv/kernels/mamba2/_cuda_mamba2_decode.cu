@@ -9,16 +9,15 @@
 // coalesced state loads/stores, pure warp-shuffle reductions, fused softplus,
 // D skip, SiLU(z) gate, and zero-copy stride support.
 
-#include <ATen/ATen.h>
-#include <c10/cuda/CUDAException.h>
-#include <c10/cuda/CUDAGuard.h>
-#include <c10/cuda/CUDAStream.h>
+#include "_mamba2_decode_args.h"
+
 #include <cuda_bf16.h>
 #include <cuda_fp16.h>
-#include <torch/extension.h>
+#include <cuda_runtime.h>
 
 #include <cmath>
 #include <cstdint>
+#include <type_traits>
 
 namespace tkv::mamba2 {
 namespace {
@@ -208,17 +207,10 @@ __device__ __forceinline__ float group_reduce_sum(float val) {
 // ── Scalar-pointer reader for arbitrary float/fp16/bf16 param tensors ─────────
 
 enum ScalarTag : int {
-    TAG_F32 = 0,
-    TAG_F16 = 1,
-    TAG_BF16 = 2,
+    TAG_F32 = TKV_M2_TAG_F32,
+    TAG_F16 = TKV_M2_TAG_F16,
+    TAG_BF16 = TKV_M2_TAG_BF16,
 };
-
-inline int scalar_tag(at::ScalarType t) {
-    if (t == at::kFloat) return TAG_F32;
-    if (t == at::kHalf) return TAG_F16;
-    if (t == at::kBFloat16) return TAG_BF16;
-    TORCH_CHECK(false, "mamba2_ssd_decode supports float32, float16, bfloat16; got ", t);
-}
 
 __device__ __forceinline__ float load_tagged(const void* ptr, int64_t idx, int tag) {
     if (tag == TAG_F32) return reinterpret_cast<const float*>(ptr)[idx];
@@ -578,69 +570,41 @@ inline bool is_aligned(const void* ptr, size_t align_bytes) {
 }
 
 template <typename StateT, typename InT>
-void dispatch_typed(
-    const at::Tensor& state,
-    const at::Tensor& x,
-    const at::Tensor& dt,
-    const at::Tensor& A,
-    const at::Tensor& B,
-    const at::Tensor& C,
-    const c10::optional<at::Tensor>& D,
-    const c10::optional<at::Tensor>& z,
-    const c10::optional<at::Tensor>& dt_bias,
-    const c10::optional<at::Tensor>& state_batch_indices,
-    at::Tensor& out,
-    int batch,
-    int steps,
-    bool dt_softplus,
-    bool round_state_between_steps,
-    cudaStream_t stream) {
-    const int nheads = static_cast<int>(state.size(1));
-    const int dim = static_cast<int>(state.size(2));
-    const int dstate = static_cast<int>(state.size(3));
-    const int ngroups = static_cast<int>(B.size(1));
-    const int ratio = nheads / ngroups;
+int dispatch_typed(const TkvMamba2DecodeArgs& a) {
+    const int batch = a.batch;
+    const int steps = a.steps;
+    const int nheads = a.nheads;
+    const int dim = a.dim;
+    const int dstate = a.dstate;
+    const int ratio = nheads / a.ngroups;
 
-    const int dt_tag = scalar_tag(dt.scalar_type());
-    const int A_tag = scalar_tag(A.scalar_type());
-    const int D_tag = D.has_value() ? scalar_tag(D->scalar_type()) : TAG_F32;
-    const int dt_bias_tag = dt_bias.has_value() ? scalar_tag(dt_bias->scalar_type()) : TAG_F32;
-    const bool idx_is_i64 =
-        state_batch_indices.has_value() && state_batch_indices->scalar_type() == at::kLong;
+    auto* s_ptr = reinterpret_cast<StateT*>(a.state);
+    const auto* x_ptr = reinterpret_cast<const InT*>(a.x);
+    const void* dt_ptr = a.dt;
+    const void* A_ptr = a.A;
+    const auto* B_ptr = reinterpret_cast<const InT*>(a.B);
+    const auto* C_ptr = reinterpret_cast<const InT*>(a.C);
+    const void* D_ptr = a.D;
+    const auto* z_ptr = reinterpret_cast<const InT*>(a.z);
+    const void* dt_bias_ptr = a.dt_bias;
+    const void* idx_ptr = a.state_batch_indices;
+    auto* o_ptr = reinterpret_cast<InT*>(a.out);
 
-    auto* s_ptr = reinterpret_cast<StateT*>(state.data_ptr());
-    const auto* x_ptr = reinterpret_cast<const InT*>(x.data_ptr());
-    const void* dt_ptr = dt.data_ptr();
-    const void* A_ptr = A.data_ptr();
-    const auto* B_ptr = reinterpret_cast<const InT*>(B.data_ptr());
-    const auto* C_ptr = reinterpret_cast<const InT*>(C.data_ptr());
-    const void* D_ptr = D.has_value() ? D->data_ptr() : nullptr;
-    const auto* z_ptr = z.has_value() ? reinterpret_cast<const InT*>(z->data_ptr()) : nullptr;
-    const void* dt_bias_ptr = dt_bias.has_value() ? dt_bias->data_ptr() : nullptr;
-    const void* idx_ptr =
-        state_batch_indices.has_value() ? state_batch_indices->data_ptr() : nullptr;
-    auto* o_ptr = reinterpret_cast<InT*>(out.data_ptr());
+    const int64_t ss_b = a.ss_b, ss_h = a.ss_h, ss_m = a.ss_m, ss_n = a.ss_n;
+    const int64_t sx_t = a.sx_t, sx_h = a.sx_h, sx_m = a.sx_m;
+    const int64_t sdt_t = a.sdt_t, sdt_h = a.sdt_h, sdt_m = a.sdt_m;
+    const int64_t sA_h = a.sA_h, sA_m = a.sA_m, sA_n = a.sA_n;
+    const int64_t sB_t = a.sB_t, sB_g = a.sB_g, sB_n = a.sB_n;
+    const int64_t sC_t = a.sC_t, sC_g = a.sC_g, sC_n = a.sC_n;
+    const int64_t sD_h = a.sD_h, sD_m = a.sD_m;
+    const int64_t sz_t = a.sz_t, sz_h = a.sz_h, sz_m = a.sz_m;
+    const int64_t sdb_h = a.sdb_h, sdb_m = a.sdb_m;
+    const int64_t so_t = a.so_t, so_h = a.so_h, so_m = a.so_m;
 
-    const int64_t ss_b = state.stride(0), ss_h = state.stride(1), ss_m = state.stride(2),
-                  ss_n = state.stride(3);
-    const int64_t sx_t = x.stride(0), sx_h = x.stride(1), sx_m = x.stride(2);
-    const int64_t sdt_t = dt.stride(0), sdt_h = dt.stride(1), sdt_m = dt.stride(2);
-    const int64_t sA_h = A.stride(0), sA_m = A.stride(1), sA_n = A.stride(2);
-    const int64_t sB_t = B.stride(0), sB_g = B.stride(1), sB_n = B.stride(2);
-    const int64_t sC_t = C.stride(0), sC_g = C.stride(1), sC_n = C.stride(2);
-    const int64_t sD_h = D.has_value() ? D->stride(0) : 0;
-    const int64_t sD_m = D.has_value() ? D->stride(1) : 0;
-    const int64_t sz_t = z.has_value() ? z->stride(0) : 0;
-    const int64_t sz_h = z.has_value() ? z->stride(1) : 0;
-    const int64_t sz_m = z.has_value() ? z->stride(2) : 0;
-    const int64_t sdb_h = dt_bias.has_value() ? dt_bias->stride(0) : 0;
-    const int64_t sdb_m = dt_bias.has_value() ? dt_bias->stride(1) : 0;
-    const int64_t so_t = out.stride(0), so_h = out.stride(1), so_m = out.stride(2);
+    const bool tie_hdim = a.tie_hdim;
+    const cudaStream_t stream = a.stream;
 
-    const bool tie_hdim =
-        (sA_m == 0 && sA_n == 0 && sdt_m == 0 && (!dt_bias.has_value() || sdb_m == 0));
-
-    auto launch_vec = [&]<int GRP, int VEC, int GPB, int RPG>() {
+    auto launch_vec = [&]<int GRP, int VEC, int GPB, int RPG>() -> int {
         constexpr int ROWS_PER_BLK = GPB * RPG;
         constexpr int THREADS = GRP * GPB;
         const dim3 grid((dim + ROWS_PER_BLK - 1) / ROWS_PER_BLK, batch, nheads);
@@ -649,13 +613,16 @@ void dispatch_typed(
                 s_ptr, x_ptr, dt_ptr, A_ptr, B_ptr, C_ptr, D_ptr, z_ptr, dt_bias_ptr, idx_ptr,
                 o_ptr, batch, steps, nheads, dim, ratio, ss_b, ss_h, ss_m, sx_t, sx_h, sx_m,
                 sdt_t, sdt_h, sA_h, sB_t, sB_g, sC_t, sC_g, sD_h, sD_m, sz_t, sz_h, sz_m, sdb_h,
-                so_t, so_h, so_m, dt_tag, A_tag, D_tag, dt_bias_tag, idx_is_i64, dt_softplus,
-                round_state_between_steps);
-        C10_CUDA_KERNEL_LAUNCH_CHECK();
+                so_t, so_h, so_m, a.dt_tag, a.A_tag, a.D_tag, a.dt_bias_tag, a.idx_is_i64,
+                a.dt_softplus, a.round_state_between_steps);
+        return static_cast<int>(cudaGetLastError());
     };
 
     auto can_vec = [&](int vec_elems) -> bool {
         if (!tie_hdim || ss_n != 1 || sB_n != 1 || sC_n != 1) return false;
+        // A warp reduces up to four rows, two per half-warp: a tail that ends inside
+        // them would leave one half in a reduction the other half skipped.
+        if (dim % 4 != 0) return false;
         const size_t s_align = static_cast<size_t>(vec_elems) * sizeof(StateT);
         const size_t in_align = static_cast<size_t>(vec_elems) * sizeof(InT);
         return is_aligned(s_ptr, s_align) && is_aligned(B_ptr, in_align) &&
@@ -667,211 +634,71 @@ void dispatch_typed(
     };
 
     if constexpr (!std::is_same_v<StateT, float> && !std::is_same_v<InT, float>) {
-        // 16-bit state + 16-bit activations (bf16/fp16): primary Nemotron-3 / Mamba-2 path.
         if (dstate == 128 && can_vec(8)) {
             if (batch <= 2 && steps == 1) {
-                // 8 rows/blk (128 threads = 8 half-warps) -> 8*128 = 1024 blocks at M=1!
-                launch_vec.template operator()<16, 8, 8, 1>();
-            } else {
-                // 16 rows/blk (128 threads, 2 rows/half-warp) -> reuses B, C in registers!
-                launch_vec.template operator()<16, 8, 8, 2>();
+                return launch_vec.template operator()<16, 8, 8, 1>();
             }
-            return;
+            return launch_vec.template operator()<16, 8, 8, 2>();
         }
         if (dstate == 64 && can_vec(4)) {
-            launch_vec.template operator()<16, 4, 8, 2>();
-            return;
+            return launch_vec.template operator()<16, 4, 8, 2>();
         }
         if (dstate == 256 && can_vec(8)) {
-            launch_vec.template operator()<32, 8, 4, 2>();
-            return;
+            return launch_vec.template operator()<32, 8, 4, 2>();
         }
     } else if constexpr (std::is_same_v<StateT, float> && std::is_same_v<InT, float>) {
         if (dstate == 128 && can_vec(4)) {
             if (batch <= 2 && steps == 1) {
-                launch_vec.template operator()<32, 4, 4, 1>();
-            } else {
-                launch_vec.template operator()<32, 4, 4, 2>();
+                return launch_vec.template operator()<32, 4, 4, 1>();
             }
-            return;
+            return launch_vec.template operator()<32, 4, 4, 2>();
         }
         if (dstate == 64 && can_vec(4)) {
-            launch_vec.template operator()<16, 4, 8, 2>();
-            return;
+            return launch_vec.template operator()<16, 4, 8, 2>();
         }
     } else if constexpr (std::is_same_v<StateT, float> && !std::is_same_v<InT, float>) {
-        // fp32 state + bf16/fp16 activations: very common when state slab is fp32!
         if (dstate == 128 && can_vec(4)) {
             if (batch <= 2 && steps == 1) {
-                launch_vec.template operator()<32, 4, 4, 1>();
-            } else {
-                launch_vec.template operator()<32, 4, 4, 2>();
+                return launch_vec.template operator()<32, 4, 4, 1>();
             }
-            return;
+            return launch_vec.template operator()<32, 4, 4, 2>();
         }
         if (dstate == 64 && can_vec(4)) {
-            launch_vec.template operator()<16, 4, 8, 2>();
-            return;
+            return launch_vec.template operator()<16, 4, 8, 2>();
         }
     }
 
-    // Generic fallback for any other dstate / alignment / non-TIE_HDIM.
     constexpr int WARPS_PER_BLK = 4;
     const dim3 grid((dim + WARPS_PER_BLK - 1) / WARPS_PER_BLK, batch, nheads);
     mamba2_ssd_decode_generic_kernel<StateT, InT><<<grid, WARPS_PER_BLK * 32, 0, stream>>>(
         s_ptr, x_ptr, dt_ptr, A_ptr, B_ptr, C_ptr, D_ptr, z_ptr, dt_bias_ptr, idx_ptr, o_ptr,
         batch, steps, nheads, dim, dstate, ratio, ss_b, ss_h, ss_m, ss_n, sx_t, sx_h, sx_m, sdt_t,
         sdt_h, sdt_m, sA_h, sA_m, sA_n, sB_t, sB_g, sB_n, sC_t, sC_g, sC_n, sD_h, sD_m, sz_t, sz_h,
-        sz_m, sdb_h, sdb_m, so_t, so_h, so_m, dt_tag, A_tag, D_tag, dt_bias_tag, idx_is_i64,
-        dt_softplus);
-    C10_CUDA_KERNEL_LAUNCH_CHECK();
-}
-
-void run_mamba2_ssd_update(
-    at::Tensor state,
-    at::Tensor x,
-    at::Tensor dt,
-    at::Tensor A,
-    at::Tensor B,
-    at::Tensor C,
-    c10::optional<at::Tensor> D,
-    c10::optional<at::Tensor> z,
-    c10::optional<at::Tensor> dt_bias,
-    c10::optional<at::Tensor> state_batch_indices,
-    bool dt_softplus,
-    int64_t steps,
-    bool round_state_between_steps,
-    at::Tensor out) {
-    const at::cuda::OptionalCUDAGuard guard(x.device());
-    TORCH_CHECK(state.is_cuda() && x.is_cuda() && out.is_cuda(),
-                "mamba2_ssd_decode requires CUDA tensors");
-    TORCH_CHECK(state.dim() == 4, "state must be 4D (slab, nheads, headdim, dstate)");
-    TORCH_CHECK(x.dim() == 3 && out.dim() == 3, "x and out must be 3D (B*T, nheads, headdim)");
-    TORCH_CHECK(dt.dim() == 3, "dt must be 3D (B*T, nheads, headdim)");
-    TORCH_CHECK(A.dim() == 3, "A must be 3D (nheads, headdim, dstate)");
-    TORCH_CHECK(B.dim() == 3 && C.dim() == 3, "B and C must be 3D (B*T, ngroups, dstate)");
-    TORCH_CHECK(steps >= 1, "steps must be >= 1");
-    const int64_t total_tok = x.size(0);
-    TORCH_CHECK(total_tok % steps == 0, "x.size(0) must be divisible by steps");
-    const int batch = static_cast<int>(total_tok / steps);
-    if (batch == 0) return;
-
-    TORCH_CHECK(x.scalar_type() == B.scalar_type() && x.scalar_type() == C.scalar_type() &&
-                    x.scalar_type() == out.scalar_type(),
-                "x, B, C, and out must share the same dtype");
-    if (z.has_value()) {
-        TORCH_CHECK(z->scalar_type() == x.scalar_type(), "z must match x dtype");
-    }
-
-    cudaStream_t stream = at::cuda::getCurrentCUDAStream(x.device().index());
-    const at::ScalarType st = state.scalar_type();
-    const at::ScalarType xt = x.scalar_type();
-
-    if (st == at::kBFloat16 && xt == at::kBFloat16) {
-        dispatch_typed<__nv_bfloat16, __nv_bfloat16>(
-            state, x, dt, A, B, C, D, z, dt_bias, state_batch_indices, out, batch,
-            static_cast<int>(steps), dt_softplus, round_state_between_steps, stream);
-    } else if (st == at::kHalf && xt == at::kHalf) {
-        dispatch_typed<__half, __half>(
-            state, x, dt, A, B, C, D, z, dt_bias, state_batch_indices, out, batch,
-            static_cast<int>(steps), dt_softplus, round_state_between_steps, stream);
-    } else if (st == at::kFloat && xt == at::kBFloat16) {
-        dispatch_typed<float, __nv_bfloat16>(
-            state, x, dt, A, B, C, D, z, dt_bias, state_batch_indices, out, batch,
-            static_cast<int>(steps), dt_softplus, round_state_between_steps, stream);
-    } else if (st == at::kFloat && xt == at::kHalf) {
-        dispatch_typed<float, __half>(
-            state, x, dt, A, B, C, D, z, dt_bias, state_batch_indices, out, batch,
-            static_cast<int>(steps), dt_softplus, round_state_between_steps, stream);
-    } else if (st == at::kFloat && xt == at::kFloat) {
-        dispatch_typed<float, float>(
-            state, x, dt, A, B, C, D, z, dt_bias, state_batch_indices, out, batch,
-            static_cast<int>(steps), dt_softplus, round_state_between_steps, stream);
-    } else {
-        TORCH_CHECK(false, "mamba2_ssd_decode unsupported (state, x) dtype pair: (", st, ", ", xt,
-                    ")");
-    }
-}
-
-void mamba2_ssd_decode(
-    at::Tensor state,
-    at::Tensor x,
-    at::Tensor dt,
-    at::Tensor A,
-    at::Tensor B,
-    at::Tensor C,
-    c10::optional<at::Tensor> D,
-    c10::optional<at::Tensor> z,
-    c10::optional<at::Tensor> dt_bias,
-    c10::optional<at::Tensor> state_batch_indices,
-    bool dt_softplus,
-    at::Tensor out) {
-    run_mamba2_ssd_update(
-        std::move(state), std::move(x), std::move(dt), std::move(A), std::move(B), std::move(C),
-        std::move(D), std::move(z), std::move(dt_bias), std::move(state_batch_indices),
-        dt_softplus, /*steps=*/1, /*round_state_between_steps=*/false, std::move(out));
-}
-
-void mamba2_ssd_verify_scan(
-    at::Tensor state,
-    at::Tensor x,
-    at::Tensor dt,
-    at::Tensor A,
-    at::Tensor B,
-    at::Tensor C,
-    c10::optional<at::Tensor> D,
-    c10::optional<at::Tensor> z,
-    c10::optional<at::Tensor> dt_bias,
-    c10::optional<at::Tensor> state_batch_indices,
-    bool dt_softplus,
-    int64_t steps,
-    bool round_state_between_steps,
-    at::Tensor out) {
-    run_mamba2_ssd_update(
-        std::move(state), std::move(x), std::move(dt), std::move(A), std::move(B), std::move(C),
-        std::move(D), std::move(z), std::move(dt_bias), std::move(state_batch_indices),
-        dt_softplus, steps, round_state_between_steps, std::move(out));
+        sz_m, sdb_h, sdb_m, so_t, so_h, so_m, a.dt_tag, a.A_tag, a.D_tag, a.dt_bias_tag,
+        a.idx_is_i64, a.dt_softplus);
+    return static_cast<int>(cudaGetLastError());
 }
 
 }  // namespace
 }  // namespace tkv::mamba2
 
-void tkv_mamba2_ssd_decode(
-    torch::Tensor state,
-    torch::Tensor x,
-    torch::Tensor dt,
-    torch::Tensor A,
-    torch::Tensor B,
-    torch::Tensor C,
-    c10::optional<torch::Tensor> D,
-    c10::optional<torch::Tensor> z,
-    c10::optional<torch::Tensor> dt_bias,
-    c10::optional<torch::Tensor> state_batch_indices,
-    bool dt_softplus,
-    torch::Tensor out) {
-    tkv::mamba2::mamba2_ssd_decode(
-        std::move(state), std::move(x), std::move(dt), std::move(A), std::move(B), std::move(C),
-        std::move(D), std::move(z), std::move(dt_bias), std::move(state_batch_indices),
-        dt_softplus, std::move(out));
-}
-
-void tkv_mamba2_ssd_verify_scan(
-    torch::Tensor state,
-    torch::Tensor x,
-    torch::Tensor dt,
-    torch::Tensor A,
-    torch::Tensor B,
-    torch::Tensor C,
-    c10::optional<torch::Tensor> D,
-    c10::optional<torch::Tensor> z,
-    c10::optional<torch::Tensor> dt_bias,
-    c10::optional<torch::Tensor> state_batch_indices,
-    bool dt_softplus,
-    int64_t steps,
-    bool round_state_between_steps,
-    torch::Tensor out) {
-    tkv::mamba2::mamba2_ssd_verify_scan(
-        std::move(state), std::move(x), std::move(dt), std::move(A), std::move(B), std::move(C),
-        std::move(D), std::move(z), std::move(dt_bias), std::move(state_batch_indices),
-        dt_softplus, steps, round_state_between_steps, std::move(out));
+extern "C" int tkv_mamba2_ssd_update_launch(const TkvMamba2DecodeArgs* a) {
+    const int st = a->state_tag;
+    const int xt = a->in_tag;
+    if (st == TKV_M2_TAG_BF16 && xt == TKV_M2_TAG_BF16) {
+        return tkv::mamba2::dispatch_typed<__nv_bfloat16, __nv_bfloat16>(*a);
+    }
+    if (st == TKV_M2_TAG_F16 && xt == TKV_M2_TAG_F16) {
+        return tkv::mamba2::dispatch_typed<__half, __half>(*a);
+    }
+    if (st == TKV_M2_TAG_F32 && xt == TKV_M2_TAG_BF16) {
+        return tkv::mamba2::dispatch_typed<float, __nv_bfloat16>(*a);
+    }
+    if (st == TKV_M2_TAG_F32 && xt == TKV_M2_TAG_F16) {
+        return tkv::mamba2::dispatch_typed<float, __half>(*a);
+    }
+    if (st == TKV_M2_TAG_F32 && xt == TKV_M2_TAG_F32) {
+        return tkv::mamba2::dispatch_typed<float, float>(*a);
+    }
+    return static_cast<int>(cudaErrorInvalidValue);
 }

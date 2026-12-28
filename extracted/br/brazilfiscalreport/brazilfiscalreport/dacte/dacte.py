@@ -31,6 +31,7 @@ from .dacte_conf import (
     TP_CODIGO_MEDIDA,
     TP_CODIGO_MEDIDA_REDUZIDO,
     TP_CTE,
+    TP_DOC_OUTROS,
     TP_FERROV_EMITENTE,
     TP_ICMS,
     TP_MANUSEIO,
@@ -41,9 +42,31 @@ from .dacte_conf import (
     URL,
 )
 
+# Linhas que cabem no quadro OBSERVAÇÕES antes do quadro do modal.
+OBS_MAX_LINES = 2
+
 
 def extract_text(node: Element, tag: str) -> str:
     return get_tag_text(node, URL, tag)
+
+
+def _extract_cnpj_cpf(node: Element) -> str:
+    """CNPJ formatado de `node` ou, para pessoa física, o CPF."""
+    return format_cpf_cnpj(extract_text(node, "CNPJ") or extract_text(node, "CPF"))
+
+
+def _read_origin_document(doc: Element, rem: Element) -> tuple:
+    """Lê um filho de infDoc: (tipo, CNPJ/chave, série/número do documento)."""
+    if doc.tag == f"{NS}infNF":
+        # Nota em papel: não tem chave, identifica-se pelo emitente (remetente).
+        number = f"{extract_text(doc, 'serie')}/{extract_text(doc, 'nDoc')}"
+        return "NF", _extract_cnpj_cpf(rem), number
+    if doc.tag == f"{NS}infOutros":
+        kind = TP_DOC_OUTROS.get(extract_text(doc, "tpDoc"), "OUTROS")
+        return kind, extract_text(doc, "descOutros"), extract_text(doc, "nDoc")
+    key = extract_text(doc, "chave")
+    kind = "DCE" if doc.tag == f"{NS}infDCe" else "NFE"
+    return kind, key, f"{key[22:25]}/{key[25:34]}"
 
 
 def _direct_text(node: Element, *path: str) -> str:
@@ -58,20 +81,6 @@ def _direct_text(node: Element, *path: str) -> str:
 
 def _format_amount(raw: str) -> str:
     return format_number(raw, precision=2) if raw else ""
-
-
-def _split_obs(text: str, limit: int) -> tuple:
-    """Divide `text` em (início, resto), com o início em até `limit` caracteres.
-
-    O corte cai no último espaço dentro do limite, para não partir uma palavra.
-    Sem espaço no limite (palavra maior que `limit`), o corte é feito em `limit`.
-    """
-    if len(text) <= limit:
-        return text, ""
-    head = text[: text.rfind(" ", 0, limit + 1) + 1].rstrip()
-    if not head:
-        return text[:limit], text[limit:]
-    return head, text[len(head) :].lstrip()
 
 
 def read_ibs_cbs(ibscbs: Element) -> dict:
@@ -158,7 +167,11 @@ class Dacte(xFPDF):
         self.obs_dacte_list = []
         if self.compl is not None:
             for obs in self.compl:
-                self.x_texto = extract_text(obs, "xTexto")
+                # xObs traz o texto direto na tag; ObsCont e ObsFisco, em xTexto.
+                if obs.tag == f"{NS}xObs":
+                    self.x_texto = obs.text or ""
+                else:
+                    self.x_texto = extract_text(obs, "xTexto")
                 self.x_texto = " ".join(
                     re.split(r"\s+", self.x_texto.strip(), flags=re.UNICODE)
                 )
@@ -175,9 +188,8 @@ class Dacte(xFPDF):
 
         self.inf_doc_list = []
         if self.inf_doc is not None:
-            for chave in self.inf_doc:
-                self.chave = extract_text(chave, "chave")
-                self.inf_doc_list.append(self.chave)
+            for doc in self.inf_doc:
+                self.inf_doc_list.append(_read_origin_document(doc, self.rem))
 
         self.comp_list = []
         for comp in self.v_prest.findall(f"{URL}Comp"):
@@ -396,9 +408,10 @@ class Dacte(xFPDF):
         self.dh_recebto, hr_recebto = get_date_utc(
             extract_text(self.prot_cte, "dhRecbto")
         )
-        self.emit_cnpj = format_cpf_cnpj(extract_text(self.emit, "CNPJ"))
+        self.emit_cnpj = _extract_cnpj_cpf(self.emit)
+        emit_id_label = "CNPJ" if extract_text(self.emit, "CNPJ") else "CPF"
         address = (
-            f"CNPJ: {self.emit_cnpj} IE: {extract_text(self.emit, 'IE')}\n"
+            f"{emit_id_label}: {self.emit_cnpj} IE: {extract_text(self.emit, 'IE')}\n"
             f"{extract_text(self.emit, 'xLgr')}, "
             f"{extract_text(self.emit, 'nro')}\n"
             f"{extract_text(self.emit, 'xBairro')}\n"
@@ -697,7 +710,7 @@ class Dacte(xFPDF):
             setattr(self, f"{prefix}_nro", extract_text(node, "nro"))
             setattr(self, f"{prefix}_bairro", extract_text(node, "xBairro"))
             setattr(self, f"{prefix}_mun", extract_text(node, "xMun"))
-            setattr(self, f"{prefix}_cnpj", format_cpf_cnpj(extract_text(node, "CNPJ")))
+            setattr(self, f"{prefix}_cnpj", _extract_cnpj_cpf(node))
             setattr(self, f"{prefix}_pais", extract_text(node, "xPais"))
             setattr(self, f"{prefix}_cep", format_cep(extract_text(node, "CEP")))
             setattr(self, f"{prefix}_ie", extract_text(node, "IE"))
@@ -1369,18 +1382,32 @@ class Dacte(xFPDF):
         y_margin = self.y
         page_width = self.epw
         self.cst = extract_text(self.icms, "CST")
-        self.vbc = format_number(extract_text(self.icms, "vBC"), precision=2)
-        self.p_icms = format_number(extract_text(self.icms, "pICMS"), precision=2)
-        self.v_icms = format_number(extract_text(self.icms, "vICMS"), precision=2)
+        # No grupo ICMSOutraUF (imposto devido à UF de origem da prestação, quando
+        # diferente da UF do emitente) as tags levam o sufixo OutraUF.
+        icms_suffix = (
+            "OutraUF"
+            if self.icms is not None and self.icms.tag == f"{NS}ICMSOutraUF"
+            else ""
+        )
+        self.vbc = format_number(
+            extract_text(self.icms, f"vBC{icms_suffix}"), precision=2
+        )
+        self.p_icms = format_number(
+            extract_text(self.icms, f"pICMS{icms_suffix}"), precision=2
+        )
+        self.v_icms = format_number(
+            extract_text(self.icms, f"vICMS{icms_suffix}"), precision=2
+        )
         # vICMSSTRet (grupo ICMS60) é o único campo de ST do leiaute do CT-e —
         # aqui vinha o vICMS, ou seja, o ICMS próprio impresso na coluna ICMS ST.
         # Ausente (CST 00, 20, 45, 90...), format_number devolve "0,00".
         self.v_icms_st = format_number(
             extract_text(self.icms, "vICMSSTRet"), precision=2
         )
-        self.p_red_bc = format_number(extract_text(self.icms, "pRedBC"), precision=2)
+        self.p_red_bc = format_number(
+            extract_text(self.icms, f"pRedBC{icms_suffix}"), precision=2
+        )
         self.rntrc = extract_text(self.inf_modal, "RNTRC")
-        self.x_obs = extract_text(self.compl, "compl")
         self.v_tpprest = format_number(
             extract_text(self.v_prest, "vTPrest"), precision=2
         )
@@ -1623,7 +1650,7 @@ class Dacte(xFPDF):
         current_line_right = 0
         in_right_block = False
 
-        for index, chave in enumerate(self.inf_doc_list):
+        for index, (doc_type, doc_id, doc_number) in enumerate(self.inf_doc_list):
             self.page_lines = index
             if self.page_lines >= self.max_lines_per_page:
                 break
@@ -1642,18 +1669,14 @@ class Dacte(xFPDF):
 
             self.set_xy(x_start, y_offset)
             self.set_font(self.default_font, "B", 6)
-            self.multi_cell(w=half_col_width, h=4, text="NFE", align="L")
+            self.multi_cell(w=half_col_width, h=4, text=doc_type, align="L")
 
             self.set_xy(x_start + half_col_width - 20, y_offset)
-            self.multi_cell(w=half_col_width + 23, h=4, text=chave, align="L")
-
-            key_nfe_1 = chave[22:25]
-            key_nfe_2 = chave[25:34]
-            key_nfe_format = f"{key_nfe_1}/{key_nfe_2}"
+            self.multi_cell(w=half_col_width + 23, h=4, text=doc_id, align="L")
 
             self.set_font(self.default_font, "B", 6)
             self.set_xy(x_start + 2 * half_col_width + 3, y_offset)
-            self.multi_cell(w=half_col_width, h=4, text=key_nfe_format, align="L")
+            self.multi_cell(w=half_col_width, h=4, text=doc_number, align="L")
 
             y_offset += 3
             if in_right_block:
@@ -1672,14 +1695,23 @@ class Dacte(xFPDF):
 
         self.set_font(self.default_font, "", 7)
         text_width = page_width - 0.1 * x_margin
-        max_characters = 350
         combined_obs = " ".join(self.obs_dacte_list)
         section_start_y = self.draw_section(section_start_y, 18, "OBSERVAÇÕES")
         initial_y = section_start_y - 15
 
         self.set_xy(x_margin, initial_y)
-        text_to_draw, self.remaining_text = _split_obs(combined_obs, max_characters)
-        self.text_exceeds_limit = len(combined_obs) > max_characters
+        # Medido em linhas, e não em caracteres: em maiúsculas cabem bem menos.
+        lines = self.multi_cell(
+            w=text_width,
+            h=3,
+            text=combined_obs,
+            align="L",
+            dry_run=True,
+            output="LINES",
+        )
+        text_to_draw = "\n".join(lines[:OBS_MAX_LINES])
+        self.remaining_text = " ".join(lines[OBS_MAX_LINES:])
+        self.text_exceeds_limit = bool(self.remaining_text)
 
         self.multi_cell(w=text_width, h=3, text=text_to_draw, align="L")
         calculated_height = self.get_y() - initial_y
@@ -2663,7 +2695,7 @@ class Dacte(xFPDF):
                 w=half_col_width, h=0, text="SÉRIE/NRO. DOCUMENTO", align="L"
             )
 
-            for i, chave in enumerate(self.inf_doc_list):
+            for i, (doc_type, doc_id, doc_number) in enumerate(self.inf_doc_list):
                 if i < self.page_lines:
                     continue
 
@@ -2681,21 +2713,19 @@ class Dacte(xFPDF):
 
                 self.set_xy(x_start, y_offset)
                 self.set_font(self.default_font, "B", 6)
-                self.multi_cell(w=half_col_width, h=line_height, text="NFE", align="L")
+                self.multi_cell(
+                    w=half_col_width, h=line_height, text=doc_type, align="L"
+                )
 
                 self.set_xy(x_start + half_col_width - 20, y_offset)
                 self.multi_cell(
-                    w=half_col_width + 23, h=line_height, text=chave, align="L"
+                    w=half_col_width + 23, h=line_height, text=doc_id, align="L"
                 )
-
-                key_nfe_1 = chave[22:25]
-                key_nfe_2 = chave[25:34]
-                key_nfe_format = f"{key_nfe_1}/{key_nfe_2}"
 
                 self.set_font(self.default_font, "B", 6)
                 self.set_xy(x_start + 2 * half_col_width + 5, y_offset)
                 self.multi_cell(
-                    w=half_col_width, h=line_height, text=key_nfe_format, align="L"
+                    w=half_col_width, h=line_height, text=doc_number, align="L"
                 )
 
                 y_offset += line_height

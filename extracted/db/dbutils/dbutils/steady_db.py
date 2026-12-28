@@ -548,14 +548,26 @@ class SteadyDBConnection:
         """Cancel a long-running transaction.
 
         If the underlying driver supports this method, it will be called.
+        Note that this does not end the transaction, you still need to
+        roll it back.
         """
-        self._transaction = False
         try:
             cancel = self._con.cancel
         except AttributeError:
             pass
         else:
             cancel()
+
+    def _abandon_transaction(self):
+        """End a transaction after an error if reconnecting has failed.
+
+        The old connection stays in use in this case.  If it is still alive,
+        then the transaction is still open on it, so it must be rolled back
+        before it is marked as ended.
+        """
+        with suppress(Exception):
+            self._con.rollback()
+        self._transaction = False
 
     def ping(self, *args, **kwargs):
         """Ping connection."""
@@ -602,7 +614,7 @@ class SteadyDBConnection:
                 with suppress(Exception):
                     con.close()
             if transaction:
-                self._transaction = False
+                self._abandon_transaction()
             raise error  # re-raise the original error again
         return cursor
 
@@ -771,6 +783,7 @@ class SteadyDBCursor:
                         else:
                             self.close()
                             self._cursor = cursor2
+                            self._closed = False
                             con._usage += 1
                             return result
                         with suppress(Exception):
@@ -791,6 +804,7 @@ class SteadyDBCursor:
                             con._close()
                             con._store(con2)
                             self._cursor = cursor2
+                            self._closed = False
                             raise error  # raise the original error again
                         error2 = None
                         try:  # try one more time to execute
@@ -815,6 +829,7 @@ class SteadyDBCursor:
                             con._close()
                             con._store(con2)
                             self._cursor = cursor2
+                            self._closed = False
                             con._usage += 1
                             if error2:
                                 raise error2  # raise the other error
@@ -824,7 +839,7 @@ class SteadyDBCursor:
                     with suppress(Exception):
                         con2.close()
                 if transaction:
-                    con._transaction = False
+                    con._abandon_transaction()
                 raise error  # re-raise the original error again
             else:
                 con._usage += 1

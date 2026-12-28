@@ -127,6 +127,8 @@ from .type_defs import (
     RevokeVpcEndpointAccessRequestTypeDef,
     StartElasticsearchServiceSoftwareUpdateRequestTypeDef,
     StartElasticsearchServiceSoftwareUpdateResponseTypeDef,
+    UpdateCloneRequestTypeDef,
+    UpdateCloneResponseTypeDef,
     UpdateElasticsearchDomainConfigRequestTypeDef,
     UpdateElasticsearchDomainConfigResponseTypeDef,
     UpdatePackageRequestTypeDef,
@@ -682,6 +684,16 @@ class ElasticsearchServiceClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/es/client/start_elasticsearch_service_software_update.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_es/client/#start_elasticsearch_service_software_update)
+        """
+
+    async def update_clone(
+        self, **kwargs: Unpack[UpdateCloneRequestTypeDef]
+    ) -> UpdateCloneResponseTypeDef:
+        """
+        Manages a cloned blue/green upgrade that is in progress on a domain.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/es/client/update_clone.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_es/client/#update_clone)
         """
 
     async def update_elasticsearch_domain_config(

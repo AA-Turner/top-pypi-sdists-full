@@ -34,6 +34,7 @@ from .literals import (
     IsraelCustomerTypeType,
     IsraelDealerTypeType,
     MalaysiaServiceTaxCodeType,
+    NorwayTaxRegistrationNumberTypeType,
     PersonTypeType,
     PolandTaxRegistrationNumberTypeType,
     RegistrationTypeType,
@@ -42,6 +43,7 @@ from .literals import (
     TaxRegistrationNumberTypeType,
     TaxRegistrationStatusType,
     TaxRegistrationTypeType,
+    UaeTaxRegistrationNumberTypeType,
     UkraineTrnTypeType,
     UzbekistanTaxRegistrationNumberTypeType,
 )
@@ -72,6 +74,7 @@ __all__ = (
     "BrazilAdditionalInfoTypeDef",
     "CanadaAdditionalInfoTypeDef",
     "ChileAdditionalInfoTypeDef",
+    "ColombiaAdditionalInfoTypeDef",
     "DeleteSupplementalTaxRegistrationRequestTypeDef",
     "DeleteTaxRegistrationRequestTypeDef",
     "DestinationS3LocationTypeDef",
@@ -80,6 +83,7 @@ __all__ = (
     "ExemptionCertificateTypeDef",
     "FranceAdditionalInfoTypeDef",
     "GeorgiaAdditionalInfoTypeDef",
+    "GermanyAdditionalInfoTypeDef",
     "GetTaxExemptionTypesResponseTypeDef",
     "GetTaxInheritanceResponseTypeDef",
     "GetTaxRegistrationDocumentRequestTypeDef",
@@ -105,7 +109,10 @@ __all__ = (
     "MalaysiaAdditionalInfoOutputTypeDef",
     "MalaysiaAdditionalInfoTypeDef",
     "MalaysiaAdditionalInfoUnionTypeDef",
+    "MexicoAdditionalInfoTypeDef",
     "MonacoAdditionalInfoTypeDef",
+    "NewZealandAdditionalInfoTypeDef",
+    "NorwayAdditionalInfoTypeDef",
     "PaginatorConfigTypeDef",
     "PhilippinesAdditionalInfoTypeDef",
     "PolandAdditionalInfoTypeDef",
@@ -132,10 +139,12 @@ __all__ = (
     "TaxRegistrationDocFileTypeDef",
     "TaxRegistrationDocumentTypeDef",
     "TaxRegistrationEntryTypeDef",
+    "TaxRegistrationStatusReasonTypeDef",
     "TaxRegistrationTypeDef",
     "TaxRegistrationWithJurisdictionTypeDef",
     "TurkeyAdditionalInfoTypeDef",
     "UkraineAdditionalInfoTypeDef",
+    "UnitedArabEmiratesAdditionalInfoTypeDef",
     "UzbekistanAdditionalInfoTypeDef",
     "VerificationDetailsTypeDef",
     "VietnamAdditionalInfoTypeDef",
@@ -198,6 +207,11 @@ class GeorgiaAdditionalInfoTypeDef(TypedDict):
     personType: PersonTypeType
 
 
+class GermanyAdditionalInfoTypeDef(TypedDict):
+    economicIdentificationNumber: NotRequired[str]
+    steuernummer: NotRequired[str]
+
+
 class GreeceAdditionalInfoTypeDef(TypedDict):
     contractingAuthorityCode: NotRequired[str]
 
@@ -225,8 +239,23 @@ class KenyaAdditionalInfoTypeDef(TypedDict):
     personType: PersonTypeType
 
 
+class MexicoAdditionalInfoTypeDef(TypedDict):
+    taxRegime: NotRequired[str]
+    taxRegimeFullName: NotRequired[str]
+    cfdiUsageCode: NotRequired[str]
+
+
 class MonacoAdditionalInfoTypeDef(TypedDict):
     businessNumber: str
+
+
+class NewZealandAdditionalInfoTypeDef(TypedDict):
+    peppolId: NotRequired[str]
+
+
+class NorwayAdditionalInfoTypeDef(TypedDict):
+    taxRegistrationNumberType: NotRequired[NorwayTaxRegistrationNumberTypeType]
+    peppolId: NotRequired[str]
 
 
 class PhilippinesAdditionalInfoTypeDef(TypedDict):
@@ -268,6 +297,13 @@ class UkraineAdditionalInfoTypeDef(TypedDict):
     ukraineTrnType: UkraineTrnTypeType
 
 
+class UnitedArabEmiratesAdditionalInfoTypeDef(TypedDict):
+    taxRegistrationNumberType: NotRequired[UaeTaxRegistrationNumberTypeType]
+    peppolId: NotRequired[str]
+    tradeLicenseNumber: NotRequired[str]
+    emiratesId: NotRequired[str]
+
+
 class UzbekistanAdditionalInfoTypeDef(TypedDict):
     taxRegistrationNumberType: NotRequired[UzbekistanTaxRegistrationNumberTypeType]
     vatRegistrationNumber: NotRequired[str]
@@ -278,11 +314,18 @@ class VietnamAdditionalInfoTypeDef(TypedDict):
     electronicTransactionCodeNumber: NotRequired[str]
     paymentVoucherNumber: NotRequired[str]
     paymentVoucherNumberDate: NotRequired[str]
+    vatCreditMethod: NotRequired[bool]
 
 
 class BrazilAdditionalInfoTypeDef(TypedDict):
     ccmCode: NotRequired[str]
     legalNatureCode: NotRequired[str]
+
+
+class ColombiaAdditionalInfoTypeDef(TypedDict):
+    responsibilityCodes: NotRequired[list[str]]
+    taxpayerTypeCode: NotRequired[str]
+    issueDate: NotRequired[str]
 
 
 class IndiaAdditionalInfoTypeDef(TypedDict):
@@ -389,6 +432,11 @@ class SourceS3LocationTypeDef(TypedDict):
     key: str
 
 
+class TaxRegistrationStatusReasonTypeDef(TypedDict):
+    code: NotRequired[str]
+    message: NotRequired[str]
+
+
 class SupplementalTaxRegistrationEntryTypeDef(TypedDict):
     registrationId: str
     registrationType: Literal["VAT"]
@@ -440,6 +488,12 @@ class AdditionalInfoResponseTypeDef(TypedDict):
     chileAdditionalInfo: NotRequired[ChileAdditionalInfoTypeDef]
     franceAdditionalInfo: NotRequired[FranceAdditionalInfoTypeDef]
     monacoAdditionalInfo: NotRequired[MonacoAdditionalInfoTypeDef]
+    germanyAdditionalInfo: NotRequired[GermanyAdditionalInfoTypeDef]
+    mexicoAdditionalInfo: NotRequired[MexicoAdditionalInfoTypeDef]
+    colombiaAdditionalInfo: NotRequired[ColombiaAdditionalInfoTypeDef]
+    unitedArabEmiratesAdditionalInfo: NotRequired[UnitedArabEmiratesAdditionalInfoTypeDef]
+    norwayAdditionalInfo: NotRequired[NorwayAdditionalInfoTypeDef]
+    newZealandAdditionalInfo: NotRequired[NewZealandAdditionalInfoTypeDef]
 
 
 class TaxExemptionTypeTypeDef(TypedDict):
@@ -538,6 +592,7 @@ class TaxRegistrationTypeDef(TypedDict):
     taxDocumentMetadatas: NotRequired[list[TaxDocumentMetadataTypeDef]]
     certifiedEmailId: NotRequired[str]
     additionalTaxInformation: NotRequired[AdditionalInfoResponseTypeDef]
+    statusReason: NotRequired[TaxRegistrationStatusReasonTypeDef]
 
 
 class TaxRegistrationWithJurisdictionTypeDef(TypedDict):
@@ -550,6 +605,7 @@ class TaxRegistrationWithJurisdictionTypeDef(TypedDict):
     taxDocumentMetadatas: NotRequired[list[TaxDocumentMetadataTypeDef]]
     certifiedEmailId: NotRequired[str]
     additionalTaxInformation: NotRequired[AdditionalInfoResponseTypeDef]
+    statusReason: NotRequired[TaxRegistrationStatusReasonTypeDef]
 
 
 class GetTaxExemptionTypesResponseTypeDef(TypedDict):
@@ -603,6 +659,11 @@ class AdditionalInfoRequestTypeDef(TypedDict):
     chileAdditionalInfo: NotRequired[ChileAdditionalInfoTypeDef]
     franceAdditionalInfo: NotRequired[FranceAdditionalInfoTypeDef]
     monacoAdditionalInfo: NotRequired[MonacoAdditionalInfoTypeDef]
+    germanyAdditionalInfo: NotRequired[GermanyAdditionalInfoTypeDef]
+    mexicoAdditionalInfo: NotRequired[MexicoAdditionalInfoTypeDef]
+    unitedArabEmiratesAdditionalInfo: NotRequired[UnitedArabEmiratesAdditionalInfoTypeDef]
+    norwayAdditionalInfo: NotRequired[NorwayAdditionalInfoTypeDef]
+    newZealandAdditionalInfo: NotRequired[NewZealandAdditionalInfoTypeDef]
 
 
 class GetTaxRegistrationResponseTypeDef(TypedDict):

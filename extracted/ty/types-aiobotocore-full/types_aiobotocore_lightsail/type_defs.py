@@ -19,7 +19,7 @@ from __future__ import annotations
 import sys
 from collections.abc import Mapping, Sequence
 from datetime import datetime
-from typing import Union
+from typing import Any, Union
 
 from .literals import (
     AccessDirectionType,
@@ -57,11 +57,14 @@ from .literals import (
     InstanceAccessProtocolType,
     InstanceHealthReasonType,
     InstanceHealthStateType,
+    InstanceHealthStatusDetailValueType,
+    InstanceHealthStatusValueType,
     InstanceMetadataStateType,
     InstanceMetricNameType,
     InstancePlatformType,
     InstanceSnapshotStateType,
     IpAddressTypeType,
+    LightsailDistributionSubdomainStateEnumType,
     LoadBalancerAttributeNameType,
     LoadBalancerMetricNameType,
     LoadBalancerProtocolType,
@@ -98,9 +101,13 @@ from .literals import (
     SetupStatusType,
     StatusType,
     StatusTypeType,
+    SubdomainAssociationActionType,
+    SubdomainStateType,
     TierNameType,
     TreatMissingDataType,
     ViewerMinimumTlsProtocolVersionEnumType,
+    WafInspectionLevelEnumType,
+    WafPayloadTypeEnumType,
 )
 
 if sys.version_info >= (3, 12):
@@ -151,6 +158,8 @@ __all__ = (
     "CacheSettingsUnionTypeDef",
     "CertificateSummaryTypeDef",
     "CertificateTypeDef",
+    "CheckSubdomainAvailabilityRequestTypeDef",
+    "CheckSubdomainAvailabilityResultTypeDef",
     "CloseInstancePublicPortsRequestTypeDef",
     "CloseInstancePublicPortsResultTypeDef",
     "CloudFormationStackRecordSourceInfoTypeDef",
@@ -224,6 +233,8 @@ __all__ = (
     "CreateRelationalDatabaseResultTypeDef",
     "CreateRelationalDatabaseSnapshotRequestTypeDef",
     "CreateRelationalDatabaseSnapshotResultTypeDef",
+    "CreateSubdomainRequestTypeDef",
+    "CreateSubdomainResultTypeDef",
     "DeleteAlarmRequestTypeDef",
     "DeleteAlarmResultTypeDef",
     "DeleteAutoSnapshotRequestTypeDef",
@@ -264,6 +275,8 @@ __all__ = (
     "DeleteRelationalDatabaseResultTypeDef",
     "DeleteRelationalDatabaseSnapshotRequestTypeDef",
     "DeleteRelationalDatabaseSnapshotResultTypeDef",
+    "DeleteSubdomainRequestTypeDef",
+    "DeleteSubdomainResultTypeDef",
     "DestinationInfoTypeDef",
     "DetachCertificateFromDistributionRequestTypeDef",
     "DetachCertificateFromDistributionResultTypeDef",
@@ -444,6 +457,8 @@ __all__ = (
     "GetStaticIpsRequestPaginateTypeDef",
     "GetStaticIpsRequestTypeDef",
     "GetStaticIpsResultTypeDef",
+    "GetSubdomainsRequestTypeDef",
+    "GetSubdomainsResultTypeDef",
     "HeaderObjectOutputTypeDef",
     "HeaderObjectTypeDef",
     "HostKeyAttributesTypeDef",
@@ -451,8 +466,11 @@ __all__ = (
     "ImportKeyPairResultTypeDef",
     "InputOriginTypeDef",
     "InstanceAccessDetailsTypeDef",
+    "InstanceAttributeUpdatesTypeDef",
     "InstanceEntryTypeDef",
     "InstanceHardwareTypeDef",
+    "InstanceHealthStatusDetailTypeDef",
+    "InstanceHealthStatusTypeDef",
     "InstanceHealthSummaryTypeDef",
     "InstanceMetadataOptionsTypeDef",
     "InstanceNetworkingTypeDef",
@@ -464,6 +482,7 @@ __all__ = (
     "InstanceTypeDef",
     "IsVpcPeeredResultTypeDef",
     "KeyPairTypeDef",
+    "LightsailDistributionSubdomainTypeDef",
     "LightsailDistributionTypeDef",
     "LoadBalancerTlsCertificateDnsRecordCreationStateTypeDef",
     "LoadBalancerTlsCertificateDomainValidationOptionTypeDef",
@@ -551,6 +570,8 @@ __all__ = (
     "StopInstanceResultTypeDef",
     "StopRelationalDatabaseRequestTypeDef",
     "StopRelationalDatabaseResultTypeDef",
+    "SubdomainAttachableResourceTypeDef",
+    "SubdomainTypeDef",
     "TagResourceRequestTypeDef",
     "TagResourceResultTypeDef",
     "TagTypeDef",
@@ -581,6 +602,22 @@ __all__ = (
     "UpdateRelationalDatabaseParametersResultTypeDef",
     "UpdateRelationalDatabaseRequestTypeDef",
     "UpdateRelationalDatabaseResultTypeDef",
+    "UpdateSubdomainAssociationRequestTypeDef",
+    "UpdateSubdomainAssociationResultTypeDef",
+    "WafAcfpConfigOutputTypeDef",
+    "WafAcfpConfigTypeDef",
+    "WafAcfpConfigUnionTypeDef",
+    "WafAtpConfigOutputTypeDef",
+    "WafAtpConfigTypeDef",
+    "WafAtpConfigUnionTypeDef",
+    "WafBotControlConfigTypeDef",
+    "WafConfigTypeDef",
+    "WafResponseInspectionOutputTypeDef",
+    "WafResponseInspectionTypeDef",
+    "WafResponseInspectionUnionTypeDef",
+    "WafRuleOutputTypeDef",
+    "WafRuleTypeDef",
+    "WafRuleUnionTypeDef",
 )
 
 
@@ -807,6 +844,11 @@ class HeaderObjectTypeDef(TypedDict):
 class QueryStringObjectTypeDef(TypedDict):
     option: NotRequired[bool]
     queryStringsAllowList: NotRequired[Sequence[str]]
+
+
+class CheckSubdomainAvailabilityRequestTypeDef(TypedDict):
+    subdomainName: str
+    reserve: NotRequired[bool]
 
 
 class PortInfoTypeDef(TypedDict):
@@ -1042,6 +1084,10 @@ class DeleteRelationalDatabaseSnapshotRequestTypeDef(TypedDict):
     relationalDatabaseSnapshotName: str
 
 
+class DeleteSubdomainRequestTypeDef(TypedDict):
+    subdomainName: str
+
+
 class DetachCertificateFromDistributionRequestTypeDef(TypedDict):
     distributionName: str
 
@@ -1275,6 +1321,7 @@ class InstancePortStateTypeDef(TypedDict):
 
 class GetInstanceRequestTypeDef(TypedDict):
     instanceName: str
+    includeHealthStatus: NotRequired[bool]
 
 
 class GetInstanceSnapshotRequestTypeDef(TypedDict):
@@ -1296,6 +1343,7 @@ class InstanceStateTypeDef(TypedDict):
 
 class GetInstancesRequestTypeDef(TypedDict):
     pageToken: NotRequired[str]
+    includeHealthStatus: NotRequired[bool]
 
 
 class GetKeyPairRequestTypeDef(TypedDict):
@@ -1457,6 +1505,11 @@ class GetStaticIpsRequestTypeDef(TypedDict):
     pageToken: NotRequired[str]
 
 
+class GetSubdomainsRequestTypeDef(TypedDict):
+    subdomainName: NotRequired[str]
+    pageToken: NotRequired[str]
+
+
 class HostKeyAttributesTypeDef(TypedDict):
     algorithm: NotRequired[str]
     publicKey: NotRequired[str]
@@ -1475,6 +1528,16 @@ class ImportKeyPairRequestTypeDef(TypedDict):
 class PasswordDataTypeDef(TypedDict):
     ciphertext: NotRequired[str]
     keyPairName: NotRequired[str]
+
+
+class InstanceAttributeUpdatesTypeDef(TypedDict):
+    bundleId: NotRequired[str]
+
+
+class InstanceHealthStatusDetailTypeDef(TypedDict):
+    name: NotRequired[Literal["reachability"]]
+    status: NotRequired[InstanceHealthStatusDetailValueType]
+    impairedSince: NotRequired[datetime]
 
 
 class InstanceHealthSummaryTypeDef(TypedDict):
@@ -1506,6 +1569,13 @@ class InstancePortInfoTypeDef(TypedDict):
 
 class MonthlyTransferTypeDef(TypedDict):
     gbPerMonthAllocated: NotRequired[int]
+
+
+class LightsailDistributionSubdomainTypeDef(TypedDict):
+    name: str
+    state: LightsailDistributionSubdomainStateEnumType
+    errorCode: NotRequired[str]
+    errorDetails: NotRequired[str]
 
 
 class OriginTypeDef(TypedDict):
@@ -1632,10 +1702,6 @@ class StartGUISessionRequestTypeDef(TypedDict):
     resourceName: str
 
 
-class StartInstanceRequestTypeDef(TypedDict):
-    instanceName: str
-
-
 class StartRelationalDatabaseRequestTypeDef(TypedDict):
     relationalDatabaseName: str
 
@@ -1652,6 +1718,12 @@ class StopInstanceRequestTypeDef(TypedDict):
 class StopRelationalDatabaseRequestTypeDef(TypedDict):
     relationalDatabaseName: str
     relationalDatabaseSnapshotName: NotRequired[str]
+
+
+class SubdomainAttachableResourceTypeDef(TypedDict):
+    arn: NotRequired[str]
+    name: NotRequired[str]
+    attachedAt: NotRequired[datetime]
 
 
 class TestAlarmRequestTypeDef(TypedDict):
@@ -1701,6 +1773,26 @@ class UpdateRelationalDatabaseRequestTypeDef(TypedDict):
     applyImmediately: NotRequired[bool]
     caCertificateIdentifier: NotRequired[str]
     relationalDatabaseBlueprintId: NotRequired[str]
+
+
+class UpdateSubdomainAssociationRequestTypeDef(TypedDict):
+    subdomainName: str
+    action: SubdomainAssociationActionType
+    targetResourceArn: NotRequired[str]
+
+
+class WafResponseInspectionOutputTypeDef(TypedDict):
+    successCodes: NotRequired[list[int]]
+    failureCodes: NotRequired[list[int]]
+
+
+class WafBotControlConfigTypeDef(TypedDict):
+    inspectionLevel: NotRequired[WafInspectionLevelEnumType]
+
+
+class WafResponseInspectionTypeDef(TypedDict):
+    successCodes: NotRequired[Sequence[int]]
+    failureCodes: NotRequired[Sequence[int]]
 
 
 class AccessKeyTypeDef(TypedDict):
@@ -1876,6 +1968,11 @@ class CreateRelationalDatabaseSnapshotRequestTypeDef(TypedDict):
     tags: NotRequired[Sequence[TagTypeDef]]
 
 
+class CreateSubdomainRequestTypeDef(TypedDict):
+    subdomainName: str
+    tags: NotRequired[Sequence[TagTypeDef]]
+
+
 class DiskSnapshotTypeDef(TypedDict):
     name: NotRequired[str]
     arn: NotRequired[str]
@@ -1963,6 +2060,13 @@ class TagResourceRequestTypeDef(TypedDict):
     resourceName: str
     tags: Sequence[TagTypeDef]
     resourceArn: NotRequired[str]
+
+
+class CheckSubdomainAvailabilityResultTypeDef(TypedDict):
+    available: bool
+    reservationExpiresAt: datetime
+    subdomainName: str
+    ResponseMetadata: ResponseMetadataTypeDef
 
 
 class DownloadDefaultKeyPairResultTypeDef(TypedDict):
@@ -2321,6 +2425,7 @@ class GetInstanceSnapshotsRequestPaginateTypeDef(TypedDict):
 
 
 class GetInstancesRequestPaginateTypeDef(TypedDict):
+    includeHealthStatus: NotRequired[bool]
     PaginationConfig: NotRequired[PaginatorConfigTypeDef]
 
 
@@ -2477,6 +2582,16 @@ class InstanceAccessDetailsTypeDef(TypedDict):
     hostKeys: NotRequired[list[HostKeyAttributesTypeDef]]
 
 
+class StartInstanceRequestTypeDef(TypedDict):
+    instanceName: str
+    attributeUpdates: NotRequired[InstanceAttributeUpdatesTypeDef]
+
+
+class InstanceHealthStatusTypeDef(TypedDict):
+    status: NotRequired[InstanceHealthStatusValueType]
+    details: NotRequired[list[InstanceHealthStatusDetailTypeDef]]
+
+
 class InstanceNetworkingTypeDef(TypedDict):
     monthlyTransfer: NotRequired[MonthlyTransferTypeDef]
     ports: NotRequired[list[InstancePortInfoTypeDef]]
@@ -2558,6 +2673,41 @@ class RelationalDatabaseTypeDef(TypedDict):
     masterEndpoint: NotRequired[RelationalDatabaseEndpointTypeDef]
     pendingMaintenanceActions: NotRequired[list[PendingMaintenanceActionTypeDef]]
     caCertificateIdentifier: NotRequired[str]
+
+
+class SubdomainTypeDef(TypedDict):
+    subdomainName: NotRequired[str]
+    arn: NotRequired[str]
+    fqdn: NotRequired[str]
+    depth: NotRequired[int]
+    state: NotRequired[SubdomainStateType]
+    attachedResource: NotRequired[SubdomainAttachableResourceTypeDef]
+    attachingResource: NotRequired[SubdomainAttachableResourceTypeDef]
+    location: NotRequired[ResourceLocationTypeDef]
+    createdAt: NotRequired[datetime]
+    parentFqdn: NotRequired[str]
+    children: NotRequired[list[dict[str, Any]]]
+    tags: NotRequired[list[TagTypeDef]]
+
+
+class WafAcfpConfigOutputTypeDef(TypedDict):
+    payloadType: NotRequired[WafPayloadTypeEnumType]
+    creationPath: NotRequired[str]
+    registrationPagePath: NotRequired[str]
+    responseInspection: NotRequired[WafResponseInspectionOutputTypeDef]
+
+
+class WafAtpConfigOutputTypeDef(TypedDict):
+    loginPath: NotRequired[str]
+    payloadType: NotRequired[WafPayloadTypeEnumType]
+    usernameField: NotRequired[str]
+    passwordField: NotRequired[str]
+    responseInspection: NotRequired[WafResponseInspectionOutputTypeDef]
+
+
+WafResponseInspectionUnionTypeDef = Union[
+    WafResponseInspectionTypeDef, WafResponseInspectionOutputTypeDef
+]
 
 
 class GetBucketAccessKeysResultTypeDef(TypedDict):
@@ -3185,34 +3335,6 @@ class BucketTypeDef(TypedDict):
 
 
 BucketCorsConfigUnionTypeDef = Union[BucketCorsConfigTypeDef, BucketCorsConfigOutputTypeDef]
-
-
-class LightsailDistributionTypeDef(TypedDict):
-    name: NotRequired[str]
-    arn: NotRequired[str]
-    supportCode: NotRequired[str]
-    createdAt: NotRequired[datetime]
-    location: NotRequired[ResourceLocationTypeDef]
-    resourceType: NotRequired[ResourceTypeType]
-    alternativeDomainNames: NotRequired[list[str]]
-    status: NotRequired[str]
-    isEnabled: NotRequired[bool]
-    domainName: NotRequired[str]
-    bundleId: NotRequired[str]
-    certificateName: NotRequired[str]
-    origin: NotRequired[OriginTypeDef]
-    originPublicDNS: NotRequired[str]
-    defaultCacheBehavior: NotRequired[CacheBehaviorTypeDef]
-    cacheBehaviorSettings: NotRequired[CacheSettingsOutputTypeDef]
-    cacheBehaviors: NotRequired[list[CacheBehaviorPerPathTypeDef]]
-    ableToUpdateBundle: NotRequired[bool]
-    ipAddressType: NotRequired[IpAddressTypeType]
-    tags: NotRequired[list[TagTypeDef]]
-    viewerMinimumTlsProtocolVersion: NotRequired[str]
-    defaultRootObject: NotRequired[str]
-    customErrorResponses: NotRequired[list[DistributionCustomErrorResponseTypeDef]]
-
-
 CacheSettingsUnionTypeDef = Union[CacheSettingsTypeDef, CacheSettingsOutputTypeDef]
 
 
@@ -3357,6 +3479,52 @@ class GetRelationalDatabasesResultTypeDef(TypedDict):
     ResponseMetadata: ResponseMetadataTypeDef
 
 
+class CreateSubdomainResultTypeDef(TypedDict):
+    subdomain: SubdomainTypeDef
+    operation: OperationTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class DeleteSubdomainResultTypeDef(TypedDict):
+    subdomain: SubdomainTypeDef
+    operation: OperationTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class GetSubdomainsResultTypeDef(TypedDict):
+    subdomains: list[SubdomainTypeDef]
+    nextPageToken: str
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class UpdateSubdomainAssociationResultTypeDef(TypedDict):
+    subdomain: SubdomainTypeDef
+    operation: OperationTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class WafRuleOutputTypeDef(TypedDict):
+    name: str
+    atpConfig: NotRequired[WafAtpConfigOutputTypeDef]
+    acfpConfig: NotRequired[WafAcfpConfigOutputTypeDef]
+    botControlConfig: NotRequired[WafBotControlConfigTypeDef]
+
+
+class WafAcfpConfigTypeDef(TypedDict):
+    payloadType: NotRequired[WafPayloadTypeEnumType]
+    creationPath: NotRequired[str]
+    registrationPagePath: NotRequired[str]
+    responseInspection: NotRequired[WafResponseInspectionUnionTypeDef]
+
+
+class WafAtpConfigTypeDef(TypedDict):
+    loginPath: NotRequired[str]
+    payloadType: NotRequired[WafPayloadTypeEnumType]
+    usernameField: NotRequired[str]
+    passwordField: NotRequired[str]
+    responseInspection: NotRequired[WafResponseInspectionUnionTypeDef]
+
+
 class GetSetupHistoryResultTypeDef(TypedDict):
     setupHistory: list[SetupHistoryTypeDef]
     nextPageToken: str
@@ -3386,6 +3554,8 @@ class InstanceTypeDef(TypedDict):
     username: NotRequired[str]
     sshKeyName: NotRequired[str]
     metadataOptions: NotRequired[InstanceMetadataOptionsTypeDef]
+    instanceStatus: NotRequired[InstanceHealthStatusTypeDef]
+    systemStatus: NotRequired[InstanceHealthStatusTypeDef]
 
 
 class GetInstanceSnapshotResultTypeDef(TypedDict):
@@ -3425,49 +3595,6 @@ class UpdateBucketRequestTypeDef(TypedDict):
     readonlyAccessAccounts: NotRequired[Sequence[str]]
     accessLogConfig: NotRequired[BucketAccessLogConfigTypeDef]
     cors: NotRequired[BucketCorsConfigUnionTypeDef]
-
-
-class CreateDistributionResultTypeDef(TypedDict):
-    distribution: LightsailDistributionTypeDef
-    operation: OperationTypeDef
-    ResponseMetadata: ResponseMetadataTypeDef
-
-
-class GetDistributionsResultTypeDef(TypedDict):
-    distributions: list[LightsailDistributionTypeDef]
-    nextPageToken: str
-    ResponseMetadata: ResponseMetadataTypeDef
-
-
-class CreateDistributionRequestTypeDef(TypedDict):
-    distributionName: str
-    origin: InputOriginTypeDef
-    defaultCacheBehavior: CacheBehaviorTypeDef
-    bundleId: str
-    cacheBehaviorSettings: NotRequired[CacheSettingsUnionTypeDef]
-    cacheBehaviors: NotRequired[Sequence[CacheBehaviorPerPathTypeDef]]
-    ipAddressType: NotRequired[IpAddressTypeType]
-    tags: NotRequired[Sequence[TagTypeDef]]
-    certificateName: NotRequired[str]
-    viewerMinimumTlsProtocolVersion: NotRequired[ViewerMinimumTlsProtocolVersionEnumType]
-    enablePrivateOriginAccess: NotRequired[bool]
-    defaultRootObject: NotRequired[str]
-    customErrorResponses: NotRequired[Sequence[DistributionCustomErrorResponseTypeDef]]
-
-
-class UpdateDistributionRequestTypeDef(TypedDict):
-    distributionName: str
-    origin: NotRequired[InputOriginTypeDef]
-    defaultCacheBehavior: NotRequired[CacheBehaviorTypeDef]
-    cacheBehaviorSettings: NotRequired[CacheSettingsUnionTypeDef]
-    cacheBehaviors: NotRequired[Sequence[CacheBehaviorPerPathTypeDef]]
-    isEnabled: NotRequired[bool]
-    viewerMinimumTlsProtocolVersion: NotRequired[ViewerMinimumTlsProtocolVersionEnumType]
-    certificateName: NotRequired[str]
-    useDefaultCertificate: NotRequired[bool]
-    enablePrivateOriginAccess: NotRequired[bool]
-    defaultRootObject: NotRequired[str]
-    customErrorResponses: NotRequired[Sequence[DistributionCustomErrorResponseTypeDef]]
 
 
 class ContainerServiceTypeDef(TypedDict):
@@ -3566,6 +3693,15 @@ class GetDomainsResultTypeDef(TypedDict):
     ResponseMetadata: ResponseMetadataTypeDef
 
 
+class WafConfigTypeDef(TypedDict):
+    isWafEnabled: NotRequired[bool]
+    wafRules: NotRequired[list[WafRuleOutputTypeDef]]
+
+
+WafAcfpConfigUnionTypeDef = Union[WafAcfpConfigTypeDef, WafAcfpConfigOutputTypeDef]
+WafAtpConfigUnionTypeDef = Union[WafAtpConfigTypeDef, WafAtpConfigOutputTypeDef]
+
+
 class GetInstanceResultTypeDef(TypedDict):
     instance: InstanceTypeDef
     ResponseMetadata: ResponseMetadataTypeDef
@@ -3616,6 +3752,41 @@ class GetCostEstimateResultTypeDef(TypedDict):
     ResponseMetadata: ResponseMetadataTypeDef
 
 
+class LightsailDistributionTypeDef(TypedDict):
+    name: NotRequired[str]
+    arn: NotRequired[str]
+    supportCode: NotRequired[str]
+    createdAt: NotRequired[datetime]
+    location: NotRequired[ResourceLocationTypeDef]
+    resourceType: NotRequired[ResourceTypeType]
+    alternativeDomainNames: NotRequired[list[str]]
+    status: NotRequired[str]
+    isEnabled: NotRequired[bool]
+    domainName: NotRequired[str]
+    bundleId: NotRequired[str]
+    certificateName: NotRequired[str]
+    origin: NotRequired[OriginTypeDef]
+    originPublicDNS: NotRequired[str]
+    defaultCacheBehavior: NotRequired[CacheBehaviorTypeDef]
+    cacheBehaviorSettings: NotRequired[CacheSettingsOutputTypeDef]
+    cacheBehaviors: NotRequired[list[CacheBehaviorPerPathTypeDef]]
+    ableToUpdateBundle: NotRequired[bool]
+    ipAddressType: NotRequired[IpAddressTypeType]
+    tags: NotRequired[list[TagTypeDef]]
+    viewerMinimumTlsProtocolVersion: NotRequired[str]
+    defaultRootObject: NotRequired[str]
+    customErrorResponses: NotRequired[list[DistributionCustomErrorResponseTypeDef]]
+    waf: NotRequired[WafConfigTypeDef]
+    subdomain: NotRequired[LightsailDistributionSubdomainTypeDef]
+
+
+class WafRuleTypeDef(TypedDict):
+    name: str
+    atpConfig: NotRequired[WafAtpConfigUnionTypeDef]
+    acfpConfig: NotRequired[WafAcfpConfigUnionTypeDef]
+    botControlConfig: NotRequired[WafBotControlConfigTypeDef]
+
+
 class CreateCertificateResultTypeDef(TypedDict):
     certificate: CertificateSummaryTypeDef
     operations: list[OperationTypeDef]
@@ -3626,3 +3797,54 @@ class GetCertificatesResultTypeDef(TypedDict):
     certificates: list[CertificateSummaryTypeDef]
     nextPageToken: str
     ResponseMetadata: ResponseMetadataTypeDef
+
+
+class CreateDistributionResultTypeDef(TypedDict):
+    distribution: LightsailDistributionTypeDef
+    operation: OperationTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class GetDistributionsResultTypeDef(TypedDict):
+    distributions: list[LightsailDistributionTypeDef]
+    nextPageToken: str
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+WafRuleUnionTypeDef = Union[WafRuleTypeDef, WafRuleOutputTypeDef]
+
+
+class CreateDistributionRequestTypeDef(TypedDict):
+    distributionName: str
+    origin: InputOriginTypeDef
+    defaultCacheBehavior: CacheBehaviorTypeDef
+    bundleId: str
+    cacheBehaviorSettings: NotRequired[CacheSettingsUnionTypeDef]
+    cacheBehaviors: NotRequired[Sequence[CacheBehaviorPerPathTypeDef]]
+    ipAddressType: NotRequired[IpAddressTypeType]
+    tags: NotRequired[Sequence[TagTypeDef]]
+    certificateName: NotRequired[str]
+    viewerMinimumTlsProtocolVersion: NotRequired[ViewerMinimumTlsProtocolVersionEnumType]
+    enablePrivateOriginAccess: NotRequired[bool]
+    defaultRootObject: NotRequired[str]
+    customErrorResponses: NotRequired[Sequence[DistributionCustomErrorResponseTypeDef]]
+    enableWaf: NotRequired[bool]
+    wafRules: NotRequired[Sequence[WafRuleUnionTypeDef]]
+    subdomainName: NotRequired[str]
+
+
+class UpdateDistributionRequestTypeDef(TypedDict):
+    distributionName: str
+    origin: NotRequired[InputOriginTypeDef]
+    defaultCacheBehavior: NotRequired[CacheBehaviorTypeDef]
+    cacheBehaviorSettings: NotRequired[CacheSettingsUnionTypeDef]
+    cacheBehaviors: NotRequired[Sequence[CacheBehaviorPerPathTypeDef]]
+    isEnabled: NotRequired[bool]
+    viewerMinimumTlsProtocolVersion: NotRequired[ViewerMinimumTlsProtocolVersionEnumType]
+    certificateName: NotRequired[str]
+    useDefaultCertificate: NotRequired[bool]
+    enablePrivateOriginAccess: NotRequired[bool]
+    defaultRootObject: NotRequired[str]
+    customErrorResponses: NotRequired[Sequence[DistributionCustomErrorResponseTypeDef]]
+    enableWaf: NotRequired[bool]
+    wafRules: NotRequired[Sequence[WafRuleUnionTypeDef]]

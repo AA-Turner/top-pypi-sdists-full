@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import logging
-import re
 from pathlib import Path
 from typing import Literal
 
@@ -12,7 +11,6 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from agntspace.agent.definitions import build_agent_md, create_agent_definition
-from agntspace.infra.sync_offload import run_sync_service
 
 log = logging.getLogger(__name__)
 
@@ -476,177 +474,10 @@ def _build_agent_md(body: AgentSaveRequest, existing_meta: dict | None = None) -
     )
 
 
-# ── Workflow execution (supervisor-driven) ──
-
-
-class WorkflowRunRequest(BaseModel):
-    context: str = ""
-
-
-# Match ``goal:<slug>`` or ``goal=<slug>`` in the workflow context so a
-# workflow run invoked against a specific goal can feed per-goal
-# bookkeeping + Bayesian trust on completion. Slug format matches the
-# one used by CoachService.create_goal (lowercase, alnum + hyphen).
-_GOAL_IN_CONTEXT_RE = re.compile(r"\bgoal\s*[:=]\s*([a-z0-9][a-z0-9-]{0,80})\b", re.IGNORECASE)
-
-
-def _extract_goal_slug(context: str) -> str:
-    """Return the goal slug referenced in the workflow context, or empty string."""
-    if not context:
-        return ""
-    m = _GOAL_IN_CONTEXT_RE.search(context)
-    return m.group(1).lower() if m else ""
-
-
-def _latest_dispatch_outcome(execution) -> dict:
-    """Walk step_results newest-first and return the first parseable
-    ``dispatch-outcome`` block. Empty dict when none present — the caller
-    falls open to "no Bayesian signal this run", which is fine: a workflow
-    that didn't produce a structured outcome shouldn't move the posterior.
-    """
-    from agntspace.coach.dispatch_outcome import parse_dispatch_outcome
-    for r in reversed(execution.step_results):
-        parsed = parse_dispatch_outcome(r.content or "")
-        if parsed:
-            return parsed
-    return {}
-
-
-@router.post("/workflow/{workflow_id}")
-async def run_workflow(request: Request, workflow_id: str, body: WorkflowRunRequest | None = None) -> dict:
-    """Execute a workflow through the supervisor.
-
-    The supervisor adaptively decides step order, feedback loops, parallelism,
-    and skips based on results from each step.
-
-    **Per-goal Bayesian feed (2026-04-19)**: when ``context`` references a
-    specific goal via ``goal:<slug>`` and any step produced a structured
-    ``dispatch-outcome`` block (see ``goal-pursue`` skill), this endpoint
-    records a pursuit attempt on the goal and feeds the outcome into the
-    per-goal Bayesian trust posterior — same semantics as the
-    heartbeat-driven ``_wq_pursue_goal`` path, so whether pursuit is
-    driven implicitly (heartbeat) or explicitly (this workflow) both
-    accumulate evidence on the same posterior.
-    """
-    supervisor = getattr(request.app.state, "supervisor", None)
-    if not supervisor:
-        raise HTTPException(status_code=503, detail="Workflow supervisor not initialized")
-
-    # Resolve workflow definition from UI-registered workflows
-    workflow_defs = getattr(request.app.state, "workflow_defs", {})
-    workflow = workflow_defs.get(workflow_id)
-    if not workflow:
-        # Phase 2 of main-agent-orchestrator rule (2026-04-28): the user
-        # asked for a workflow that doesn't exist. Surface it as a
-        # capability miss + decision row before raising the 404 so the
-        # gap shows up in /decisions and the activity feed.
-        from agntspace.activity.capability_miss import record_capability_miss
-        try:
-            await record_capability_miss(
-                getattr(request.app.state, "activity_logger", None),
-                getattr(request.app.state, "decisions", None),
-                kind="workflow",
-                target=workflow_id,
-                available=list(workflow_defs.keys()),
-                requested_by="run_workflow_route",
-                fallback_action="returned 404 to caller — no fallback",
-            )
-        except Exception:  # noqa: BLE001 — observability must never break the request
-            pass
-        raise HTTPException(status_code=404, detail=f"Unknown workflow: {workflow_id}")
-
-    context = body.context if body else ""
-    goal_slug = _extract_goal_slug(context)
-
-    execution = await supervisor.execute(workflow, context=context)
-
-    # Post-execution: feed structured outcome to per-goal Bayesian trust.
-    # Fail-open — a broken feed must not corrupt the HTTP response.
-    bayesian_feed: dict = {"attempted": False}
-    if goal_slug:
-        parsed = _latest_dispatch_outcome(execution)
-        if parsed.get("outcome"):
-            outcome = parsed["outcome"]
-            coach = getattr(request.app.state, "coach", None)
-            trust_svc = getattr(request.app.state, "trust_service", None)
-            bayesian_feed = {
-                "attempted": True,
-                "goal_slug": goal_slug,
-                "outcome": outcome,
-                "pursuit_recorded": False,
-                "trust_signal_sent": False,
-            }
-            if coach is not None:
-                # record_pursuit_attempt writes to goals/<slug>.md with
-                # contract_action="create_task". The workflow HTTP route
-                # only pre-authorized "delegate_task" (that's what the
-                # user triggered), so the bookkeeping write gets blocked
-                # by the VaultWriter runtime guard. Mark "create_task"
-                # authorized in THIS correlation scope — this is internal
-                # bookkeeping on a resource the user already owns, not a
-                # privilege escalation. Live-verified as the blocking
-                # cause of an aborted Bayesian feed on 2026-04-19 (run 6).
-                from agntspace.activity.decisions import (
-                    mark_actions_authorized,
-                )
-                mark_actions_authorized(["create_task"])
-                try:
-                    coach.record_pursuit_attempt(
-                        goal_slug,
-                        succeeded=(outcome == "keep"),
-                        cost=0.0,  # Cost lives in cost_tracker already
-                        outcome=outcome,
-                        hypothesis=parsed.get("hypothesis", ""),
-                        action=parsed.get("action", ""),
-                        observation=parsed.get("observation", ""),
-                        metric_delta=parsed.get("metric_delta", ""),
-                        reason=parsed.get("reason", ""),
-                    )
-                    bayesian_feed["pursuit_recorded"] = True
-                except FileNotFoundError:
-                    # Goal referenced in context doesn't exist — not an error,
-                    # workflow may be targeting an ad-hoc question.
-                    bayesian_feed["pursuit_recorded"] = False
-                except Exception as exc:  # pragma: no cover
-                    bayesian_feed["pursuit_error"] = str(exc)[:200]
-            if trust_svc is not None and coach is not None and bayesian_feed["pursuit_recorded"]:
-                rating = {
-                    "keep": "good",
-                    "discard": "needs_improvement",
-                    "crash": "redo",
-                }.get(outcome)
-                if rating:
-                    try:
-                        g_status = coach.get_pursuit_status(goal_slug)
-                        goal_domain = g_status.get("domain") or "general"
-                        await run_sync_service(trust_svc.record_feedback, 
-                            goal_domain, rating, goal_key=goal_slug,
-                        )
-                        bayesian_feed["trust_signal_sent"] = True
-                        bayesian_feed["trust_domain"] = goal_domain
-                        bayesian_feed["trust_rating"] = rating
-                    except Exception as exc:  # pragma: no cover
-                        bayesian_feed["trust_error"] = str(exc)[:200]
-
-    return {
-        "workflow_id": execution.workflow_id,
-        "status": execution.status,
-        "total_iterations": execution.total_iterations,
-        "steps_executed": len(execution.step_results),
-        "results": [
-            {
-                "step_id": r.step_id,
-                "agent": r.agent_key,
-                "content": r.content[:500],
-                "tokens": r.input_tokens + r.output_tokens,
-                "duration_ms": r.duration_ms,
-                "iteration": r.iteration,
-            }
-            for r in execution.step_results
-        ],
-        "supervisor_log": execution.supervisor_log,
-        "bayesian_feed": bayesian_feed,
-    }
+# ── Workflow catalog ──
+# Running a workflow moved to POST /api/workflow-runs (WFL1-02): a stored
+# run, carried out by the work queue, instead of one request held open for
+# the whole run with nothing kept.
 
 
 def _catalog(request: Request):
@@ -671,7 +502,13 @@ class WorkflowCreate(BaseModel):
     description: str = ""
     icon: str = ""
     supervisor: str = Field(..., description="Agent key of the supervisor that runs it")
-    steps: list[dict] = Field(..., description="[{id, agent_key, label, description?, skills?, tools?, critique?, model?}]")
+    steps: list[dict] = Field(..., description="[{id, agent_key, label, description?, skills?, tools?, critique?, model?, phase?, kind?, produces?, needs?, optional?}]")
+    # WFL1-02. Without these fields the model dropped the keys before the
+    # catalog's check ran, so a file with phases was refused as "phase not
+    # declared" and inputs and ways back vanished (found on a live server).
+    phases: list[dict] = Field(default_factory=list, description="[{id, label}] in order")
+    inputs: list[dict] = Field(default_factory=list, description="[{id, label, type, required?, options?, default?, description?}]")
+    ways_back: list[dict] = Field(default_factory=list, description="[{from, to, label, when}]")
 
 
 @router.post("/workflows")

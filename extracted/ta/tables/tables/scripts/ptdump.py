@@ -1,13 +1,14 @@
-"""This utility lets you look into the data and metadata of your data files.
+"""Utility to look into the data and metadata of your data files.
 
 Pass the flag -h to this for help on usage.
 
 """
 
+import ast
 import argparse
-import operator
 
 import tables as tb
+from tables.scripts import _split_file_node
 
 # default options
 options = argparse.Namespace(
@@ -17,6 +18,7 @@ options = argparse.Namespace(
     dump=0,
     colinfo=0,
     idxinfo=0,
+    allow_pickle=False,
 )
 
 
@@ -33,23 +35,10 @@ def dump_leaf(leaf):
         # print((leaf.read(options.rng.start, options.rng.stop,
         #        options.rng.step))
         # This is better for large objects
-        if options.rng.start is None:
-            start = 0
-        else:
-            start = options.rng.start
-        if options.rng.stop is None:
-            if leaf.shape != ():
-                stop = leaf.shape[0]
-        else:
-            stop = options.rng.stop
-        if options.rng.step is None:
-            step = 1
-        else:
-            step = options.rng.step
         if leaf.shape == ():
-            print("[SCALAR] %s" % (leaf[()]))
+            print(f"[SCALAR] {leaf[()]}")
         else:
-            for i in range(start, stop, step):
+            for i in range(*options.rng.indices(leaf.shape[0])):
                 print(f"[{i}] {leaf[i]}")
 
     if isinstance(leaf, tb.table.Table) and options.colinfo:
@@ -69,13 +58,15 @@ def dump_leaf(leaf):
 def dump_group(pgroup, sort=False):
     """Dump an HDF5 group."""
     node_kinds = pgroup._v_file._node_kinds[1:]
-    what = pgroup._f_walk_groups()
+    what = pgroup._g_walk_groups()
     if sort:
-        what = sorted(what, key=operator.attrgetter("_v_pathname"))
-    for group in what:
+        what = sorted(what, key=lambda item: item[0]._v_pathname)
+    for group, descend in what:
         print(str(group))
         if options.showattrs:
             print(f"  {group._v_attrs!r}")
+        if not descend:
+            continue
         for kind in node_kinds:
             for node in group._f_list_nodes(kind):
                 if options.verbose or options.dump:
@@ -145,6 +136,14 @@ def _get_parser():
         ),
     )
     parser.add_argument(
+        "--allow-pickle",
+        action="store_true",
+        help=(
+            "allow automatic unpickling while reading; use only for files "
+            "from trusted sources"
+        ),
+    )
+    parser.add_argument(
         "src",
         metavar="filename[:nodepath]",
         help="name of the HDF5 file to dump",
@@ -162,26 +161,18 @@ def main():
     # Get the options
     if isinstance(args.rng, str):
         try:
-            options.rng = eval("slice(" + args.rng + ")")
-        except Exception:
-            parser.error("Error when getting the range parameter.")
+            options.rng = slice(*ast.literal_eval(args.rng))
+        except Exception as exc:
+            parser.error(f"Error when getting the range parameter: {exc}.")
         else:
             args.dump = 1
 
-    # Catch the files passed as the last arguments
-    src = args.src.rsplit(":", 1)
-    if len(src) == 1:
-        filename, nodename = src[0], "/"
-    else:
-        filename, nodename = src
-        if nodename == "":
-            # case where filename == "filename:" instead of "filename:/"
-            nodename = "/"
+    filename, nodename = _split_file_node(args.src)
 
     try:
-        h5file = tb.open_file(filename, "r")
-    except Exception as e:
-        return f"Cannot open input file: {e}"
+        h5file = tb.open_file(filename, "r", allow_pickle=args.allow_pickle)
+    except Exception as exc:
+        return f"Cannot open input file: {exc}"
 
     with h5file:
         # Check whether the specified node is a group or a leaf
@@ -195,3 +186,4 @@ def main():
         else:
             # This should never happen
             print("Unrecognized object:", nodeobject)
+    return 0

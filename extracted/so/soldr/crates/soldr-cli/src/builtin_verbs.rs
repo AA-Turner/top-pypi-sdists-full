@@ -1,26 +1,10 @@
-//! Built-in verb lists, split out of `cli_args.rs` (soldr#2361 Phase 2 --
-//! `cli_args.rs` is over the repo's loc_ratchet ceiling and adding
-//! `Commands::Broker` there needed room; this pair of consts plus their
-//! predicate is self-contained enough to relocate without touching the
-//! `Commands` enum itself).
+//! Built-in verb lists for `soldr` and `cargo` subcommand routing.
 
-/// Flat list of every built-in soldr verb that clap recognizes,
-/// PLUS aliases (for example, `purge-targets` for `gc`). Used by the
-/// fuzzy-match suggestion
-/// path in `Commands::External` (issue #412) to detect typos /
-/// pre-rename verbs that fell through to the external-tool fetch.
-///
-/// Must stay in sync with the `Commands` enum + `#[command(alias = ...)]`
-/// attributes below. A unit test in `main_tests.rs` walks the const
-/// against clap's discovered subcommands and fails when they drift,
-/// so adding a new verb here without updating the enum (or vice
-/// versa) trips the build.
 /// Cargo's own first-party verbs that — when typed bare as
 /// `soldr <verb>` — should be routed through soldr's cargo front
 /// door (`soldr cargo <verb> ...`) instead of falling through
 /// `Commands::External` and attempting a doomed crates.io fetch
-/// for a literally-named crate (`build`, `test`, etc. are not
-/// real crates). Issue #685, phase 2 of #682.
+/// for a literally-named crate (issue #685).
 ///
 /// The collision verbs `clean`, `config`, and `version` are
 /// deliberately EXCLUDED — those map to soldr-native built-ins
@@ -33,12 +17,10 @@
 /// output of first-party commands; new cargo verbs (rare) need an
 /// explicit add here.
 pub(crate) const CARGO_BUILTIN_VERBS: &[&str] = &[
-    // `build` is intentionally NOT here. As of soldr#1012 PR 1, `build`
-    // is a soldr-native verb (`Commands::Build`) — clap captures it
-    // before the External arm runs. It joins `clean`, `config`, and
-    // `version` as a collision verb whose meaning is owned by soldr.
-    // `soldr cargo build` is the explicit legacy-passthrough escape
-    // hatch; `soldr build` is the blessed default.
+    // `build` is intentionally NOT here: `build` is a soldr-native verb
+    // (`Commands::Build`, soldr#1012), captured by clap before External runs.
+    // `soldr cargo build` is the explicit legacy-passthrough escape hatch;
+    // `soldr build` is the blessed default.
     // `test` is intentionally NOT here: soldr#4811 promoted `test` to
     // `Commands::Test` (with `ci-test` as an alias). `soldr cargo test`
     // remains the explicit passthrough escape hatch.
@@ -83,6 +65,15 @@ pub(crate) fn is_cargo_builtin_verb(verb: &str) -> bool {
     CARGO_BUILTIN_VERBS.contains(&verb)
 }
 
+/// Flat list of every built-in soldr verb that clap recognizes,
+/// PLUS aliases (for example, `purge-targets` for `gc`). Used by the
+/// fuzzy-match suggestion path in `Commands::External` (issue #412) to
+/// detect typos / pre-rename verbs that fell through to external-tool
+/// fetch.
+///
+/// Must stay in sync with the `Commands` enum + `#[command(alias = ...)]`
+/// attributes in `cli_args.rs`. A unit test in `main_tests.rs` walks the
+/// const against clap's discovered subcommands and fails when they drift.
 pub(crate) const SOLDR_BUILTIN_VERBS: &[&str] = &[
     // soldr#1012: `build` is a soldr-native verb (the blessed-default
     // surface). It layers catalogue-driven sysroot prep on top of the
@@ -110,11 +101,13 @@ pub(crate) const SOLDR_BUILTIN_VERBS: &[&str] = &[
     // soldr#3924 — the machine-readable capability document a consumer
     // (clud) negotiates the failure-first contract with.
     "agent",
+    "host-contract",
     "test",
     "ci-test",
     // soldr#1059 — PATH-prepending escape hatch for cargo extensions.
     "exec",
     "replay-nextest",
+    "test-capacity-runner",
     "rustc",
     "rustfmt",
     "clippy-driver",
@@ -122,12 +115,13 @@ pub(crate) const SOLDR_BUILTIN_VERBS: &[&str] = &[
     "rust-gdb",
     "rust-lldb",
     "rust-analyzer",
+    "ui",
     "status",
     "clean",
     "purge",
     "config",
     "cache",
-    // soldr#820 phase 1 — `soldr logs` discoverable runtime-log API
+    // soldr#820 — `soldr logs` discoverable runtime-log API
     "logs",
     // soldr#3813 — `soldr dumps` cooperative stall-dump inspection/ack
     "dumps",
@@ -147,9 +141,6 @@ pub(crate) const SOLDR_BUILTIN_VERBS: &[&str] = &[
     "shims",
     "optimize",
     "defender-exclusions",
-    // pre-existing drift caught by the SOLDR_BUILTIN_VERBS gate while
-    // landing soldr#1012 PR 1 — `Commands::Env` was added but never
-    // registered in this const. Belongs here next to other verbs.
     "env",
     "session-start",
     "session-end",
@@ -163,6 +154,6 @@ pub(crate) const SOLDR_BUILTIN_VERBS: &[&str] = &[
     "prepare",
     "build-from-source",
     "daemon",
-    "broker", // soldr#2361 Phase 2 (Commands::Broker)
+    "broker", // Commands::Broker
     "shims",
 ];

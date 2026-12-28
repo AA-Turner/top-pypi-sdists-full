@@ -463,7 +463,6 @@ CAPABILITIES: tuple[CapabilitySpec, ...] = (
             "database/__init__.py",
             "database/models.py",
             "database/session.py",
-            "database/locks.py",
             "migrations/env.py",
             "migrations/script.py.mako",
             "migrations/versions/0001_app_tables.py",
@@ -477,8 +476,8 @@ CAPABILITIES: tuple[CapabilitySpec, ...] = (
             "/cayu/: Overview, Settings and the Agent's own areas, such as Task runs, with "
             "links to Cayu's Inbox. Its people are the Agent's operators: Cayu Cloud's, with "
             "their Cloud roles, when deployed, and you under `cayu serve --dev`; with "
-            "organizations, the organizations' members instead. Leave it out with --without "
-            "web-app."
+            "organizations, the organizations' members instead, without those links. Leave "
+            "it out with --without web-app."
         ),
         status="selectable",
         supported_presets=("agent", "coding", "b2b"),
@@ -594,6 +593,18 @@ class ApplicationPlan:
     def provider_alias(self) -> str | None:
         return None if self.provider == "neutral" else self.provider
 
+    def installs_ruff(self) -> bool:
+        """Whether the project's dev dependencies include Ruff, which its CI then runs."""
+
+        return self.preset == "service" or (self.preset == "coding" and self.execution == "docker")
+
+    def ci_style_commands(self) -> tuple[str, ...]:
+        """The format and lint commands the generated CI runs, for a project with Ruff."""
+
+        if not self.installs_ruff():
+            return ()
+        return ("uv run --no-sync ruff format --check .", "uv run --no-sync ruff check .")
+
     def check_command(self) -> str:
         """The `cayu check` a fresh checkout of this plan passes as it is, without `--json`.
 
@@ -626,6 +637,24 @@ class ApplicationPlan:
                 '{"local-customer-token":{"tenant_id":"local-tenant","subject_id":"local-user"}}',
             ),
             ("CAYU_OPERATOR_BEARER_TOKEN", "local-operator-token"),
+        )
+
+    def ci_deploy_commands(self) -> tuple[tuple[str, str], ...]:
+        """The deploy checks a coding project's CI runs after `cayu check`, by step name.
+
+        `--deploy` keeps only the findings that gate a deployment, so it doesn't replace the
+        plain check. `cayu new` writes no Cayu Cloud manifest, so that check starts once the
+        project has one.
+        """
+
+        if self.preset != "coding":
+            return ()
+        return (
+            ("cayu check --deploy", "uv run --no-sync cayu check --deploy --fail-on warning"),
+            (
+                "Cayu Cloud manifest",
+                "if [ -f cayu-cloud.toml ]; then uv run --no-sync cayu cloud init --check; fi",
+            ),
         )
 
     def verification_commands(self) -> tuple[str, ...]:

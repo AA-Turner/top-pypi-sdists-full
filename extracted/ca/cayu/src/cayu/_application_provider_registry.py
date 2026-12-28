@@ -7,16 +7,14 @@ from fnmatch import fnmatchcase
 from types import MappingProxyType
 
 from cayu._application_registration import _validate_provider_model_patterns
+from cayu._request_refusals import missing_here
 from cayu._validation import require_clean_nonblank
 from cayu.providers.base import ModelProvider, copy_usage_dialect
 from cayu.runtime import _runtime_records as runtime_records
 from cayu.runtime._execution_profile_identity_validation import (
     copy_secret_free_execution_profile_behavior_identity,
 )
-from cayu.runtime._tool_call_proposals import (
-    TOOL_CALL_PROPOSAL_PROVIDER_NAME,
-    ToolCallProposalProvider,
-)
+from cayu.runtime._tool_call_proposals import ToolCallProposalProvider
 from cayu.vaults.redaction import SecretRedactor
 
 
@@ -51,12 +49,12 @@ class ApplicationProviderRegistry:
         self._secret_redactor = secret_redactor
         self._providers: dict[str, runtime_records.RegisteredProvider] = {}
         self._default_name: str | None = None
-        proposal_provider = ToolCallProposalProvider()
-        self._tool_call_proposal_provider = runtime_records.RegisteredProvider(
-            name=TOOL_CALL_PROPOSAL_PROVIDER_NAME,
-            provider=proposal_provider,
-            usage_dialect=proposal_provider.usage_dialect,
-        )
+        self._tool_call_proposal_providers = {
+            provider.name: runtime_records.RegisteredProvider(
+                name=provider.name, provider=provider, usage_dialect=provider.usage_dialect
+            )
+            for provider in (ToolCallProposalProvider(), ToolCallProposalProvider(held=True))
+        }
 
     @property
     def registrations(self) -> Mapping[str, runtime_records.RegisteredProvider]:
@@ -91,7 +89,7 @@ class ApplicationProviderRegistry:
         stored_model_patterns = _validate_provider_model_patterns(model_patterns)
         provider_name = require_clean_nonblank(provider.name, "provider.name")
         usage_dialect = copy_usage_dialect(provider.usage_dialect, "provider.usage_dialect")
-        if provider_name == TOOL_CALL_PROPOSAL_PROVIDER_NAME:
+        if provider_name in self._tool_call_proposal_providers:
             raise ValueError(f"Provider name is runtime-owned: {provider_name}")
         if provider_name in self._providers:
             raise ValueError(f"Provider already registered: {provider_name}")
@@ -126,12 +124,12 @@ class ApplicationProviderRegistry:
             provider_name = self._default_name
         if provider_name is None:
             raise RuntimeError("No model provider registered.")
-        if provider_name == TOOL_CALL_PROPOSAL_PROVIDER_NAME:
-            return self._tool_call_proposal_provider
+        if provider_name in self._tool_call_proposal_providers:
+            return self._tool_call_proposal_providers[provider_name]
         try:
             return self._providers[provider_name]
         except KeyError as exc:
-            raise ProviderNotRegistered(provider_name) from exc
+            raise missing_here(ProviderNotRegistered(provider_name)) from exc
 
     def matching(self, *, model: str) -> tuple[runtime_records.RegisteredProvider, ...]:
         """Find pattern matches in registration order, including ambiguous matches."""

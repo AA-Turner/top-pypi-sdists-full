@@ -47,26 +47,8 @@ inline void launch(const void* func, bool stub, std::atomic<bool>& checked, cons
         tkv_launch::launch(func, stub, checked, file, role, grid, block, smem, stream, args...);
         return;
     }
-    TORCH_CHECK(func != nullptr, "tkv launch: ", file, " has no kernel for role ", role);
-    if (!checked.load(std::memory_order_acquire)) {
-        const size_t sizes[] = {sizeof(A)...};
-        tkv_launch::check_params(func, stub, file, role, sizes, sizeof...(A));
-        checked.store(true, std::memory_order_release);
-    }
-    void* params[] = {static_cast<void*>(&args)...};
-    cudaLaunchAttribute attr{};
-    attr.id = cudaLaunchAttributeProgrammaticStreamSerialization;
-    attr.val.programmaticStreamSerializationAllowed = 1;
-    cudaLaunchConfig_t cfg{};
-    cfg.gridDim = grid;
-    cfg.blockDim = block;
-    cfg.dynamicSmemBytes = smem;
-    cfg.stream = stream;
-    cfg.attrs = &attr;
-    cfg.numAttrs = 1;
-    const cudaError_t err = cudaLaunchKernelExC(&cfg, func, params);
-    TORCH_CHECK(err == cudaSuccess, "tkv launch: ", file, ": PDL launch of role ", role,
-                " failed: ", cudaGetErrorString(err));
+    tkv_launch::launch_dependent(func, stub, checked, file, role, grid, block, smem, stream,
+                                 args...);
 }
 
 }  // namespace tkv_pdl

@@ -14,6 +14,8 @@ def _get_kwargs(
     *,
     repo: str,
     lang: str | Unset = UNSET,
+    ref: str | Unset = UNSET,
+    from_: str | Unset = UNSET,
 ) -> dict[str, Any]:
 
     params: dict[str, Any] = {}
@@ -21,6 +23,10 @@ def _get_kwargs(
     params["repo"] = repo
 
     params["lang"] = lang
+
+    params["ref"] = ref
+
+    params["from"] = from_
 
     params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
 
@@ -68,6 +74,8 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     repo: str,
     lang: str | Unset = UNSET,
+    ref: str | Unset = UNSET,
+    from_: str | Unset = UNSET,
 ) -> Response[DeployButtonSnippets | GetDeployButtonResponse400]:
     """Paste-ready "Deploy to Zinn®" button snippets for a repository.
 
@@ -79,6 +87,8 @@ def sync_detailed(
     Args:
         repo (str):  Example: https://github.com/acme/shop.
         lang (str | Unset):  Example: en.
+        ref (str | Unset):  Example: ZABCDEFGH2.
+        from_ (str | Unset):  Example: lovable.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -91,6 +101,8 @@ def sync_detailed(
     kwargs = _get_kwargs(
         repo=repo,
         lang=lang,
+        ref=ref,
+        from_=from_,
     )
 
     response = client.get_httpx_client().request(
@@ -105,6 +117,8 @@ def sync(
     client: AuthenticatedClient | Client,
     repo: str,
     lang: str | Unset = UNSET,
+    ref: str | Unset = UNSET,
+    from_: str | Unset = UNSET,
 ) -> DeployButtonSnippets | GetDeployButtonResponse400 | None:
     """Paste-ready "Deploy to Zinn®" button snippets for a repository.
 
@@ -116,6 +130,8 @@ def sync(
     Args:
         repo (str):  Example: https://github.com/acme/shop.
         lang (str | Unset):  Example: en.
+        ref (str | Unset):  Example: ZABCDEFGH2.
+        from_ (str | Unset):  Example: lovable.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -129,6 +145,8 @@ def sync(
         client=client,
         repo=repo,
         lang=lang,
+        ref=ref,
+        from_=from_,
     ).parsed
 
 
@@ -137,6 +155,8 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     repo: str,
     lang: str | Unset = UNSET,
+    ref: str | Unset = UNSET,
+    from_: str | Unset = UNSET,
 ) -> Response[DeployButtonSnippets | GetDeployButtonResponse400]:
     """Paste-ready "Deploy to Zinn®" button snippets for a repository.
 
@@ -148,6 +168,8 @@ async def asyncio_detailed(
     Args:
         repo (str):  Example: https://github.com/acme/shop.
         lang (str | Unset):  Example: en.
+        ref (str | Unset):  Example: ZABCDEFGH2.
+        from_ (str | Unset):  Example: lovable.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -160,6 +182,8 @@ async def asyncio_detailed(
     kwargs = _get_kwargs(
         repo=repo,
         lang=lang,
+        ref=ref,
+        from_=from_,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -172,6 +196,8 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     repo: str,
     lang: str | Unset = UNSET,
+    ref: str | Unset = UNSET,
+    from_: str | Unset = UNSET,
 ) -> DeployButtonSnippets | GetDeployButtonResponse400 | None:
     """Paste-ready "Deploy to Zinn®" button snippets for a repository.
 
@@ -183,6 +209,8 @@ async def asyncio(
     Args:
         repo (str):  Example: https://github.com/acme/shop.
         lang (str | Unset):  Example: en.
+        ref (str | Unset):  Example: ZABCDEFGH2.
+        from_ (str | Unset):  Example: lovable.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -197,5 +225,7 @@ async def asyncio(
             client=client,
             repo=repo,
             lang=lang,
+            ref=ref,
+            from_=from_,
         )
     ).parsed

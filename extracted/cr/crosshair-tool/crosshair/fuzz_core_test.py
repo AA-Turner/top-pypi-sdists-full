@@ -57,6 +57,7 @@ PIN_TIMEOUT = 4.0
 # (XPASS) and prune this list.
 KNOWN_FAILURES = {
     "str.__format__": "format(symbolic_str) diverges from concrete",
+    "csv.DictReader": "the C csv reader rejects symbolic str lines",
     # Exact reals don't absorb small values the way IEEE rounding does:
     # `(x - 0.5) + 0.5` is 0.0 under IEEE but stays x under reals.
     "statistics.median_grouped": "real-based symbolic floats diverge from concrete on cancellation",
@@ -78,6 +79,23 @@ KNOWN_FAILURES = {
     "decimal.IEEEContext": "[3.14+] symbolic int rejected by the C context helper",
     # Symbolic str operations diverge from concrete.
     "inspect.getblock": "symbolic source tokenization diverges (TypeError)",
+    # int methods that bool inherits, unmodeled on SymbolicBool.
+    "bool.as_integer_ratio": "SymbolicBool has no as_integer_ratio -> AttributeError",
+    "bool.bit_length": "SymbolicBool has no bit_length -> AttributeError",
+    "bool.is_integer": "[3.12+] SymbolicBool has no is_integer -> AttributeError",
+    "bool.to_bytes": "SymbolicBool has no to_bytes -> AttributeError",
+    # C classmethods that reject symbolic arguments instead of realizing them.
+    "datetime.date.fromisoformat": "symbolic str rejected: argument must be str",
+    "datetime.datetime.fromisoformat": "symbolic str rejected: argument must be str",
+    "datetime.time.fromisoformat": "symbolic str rejected: argument must be str",
+    "datetime.datetime.combine": "symbolic date rejected: must be datetime.date",
+    "datetime.datetime.fromtimestamp": "symbolic timezone rejected as tzinfo",
+    "decimal.Decimal.from_float": "symbolic float rejected: argument must be int or float",
+    "decimal.Decimal.from_number": "[3.14+] symbolic Decimal rejected: conversion from Decimal to Decimal is not supported",
+    "frozendict.fromkeys": "[3.15+] compares symbolic keys while not tracing (CrossHairInternal)",
+    # Subclass fromkeys results misbehave when unrealized.
+    "collections.OrderedDict.fromkeys": "repr of the unrealized result raises TypeError",
+    "collections.defaultdict.fromkeys": "repr of the unrealized result raises TypeError",
 }
 
 # Container probes (see behavior_compare.probe_container_behavior) on which an
@@ -85,30 +103,9 @@ KNOWN_FAILURES = {
 # fails the test; a divergence only on these xfails it.
 KNOWN_PROBE_DIVERGENCES: dict[str, frozenset[str]] = {}
 
-# Divergences that surface only on Windows (issue #467, the Windows op triage).
-# Scoped to win32 -- not folded into KNOWN_FAILURES -- so they don't muddy the
-# Linux signal, where these ops pass (the Linux differential draws different
-# inputs and/or these are genuinely platform-specific). xfail NON-strict like
-# KNOWN_FAILURES; prune with `pytest -rX` on Windows as models catch up. These
-# reproduce with AND without the CI rlimit budget, so they're real model gaps,
-# not solver-budget artifacts.
-WINDOWS_KNOWN_FAILURES = {
-    # Windows-only C surface: symbolic int/handle rejected or wrong value returned.
-    "msvcrt.SetErrorMode": "[win32] symbolic msvcrt.SetErrorMode returns the wrong mode",
-    "msvcrt.open_osfhandle": "[win32] symbolic open_osfhandle raises TypeError vs concrete OSError",
-    "ctypes.set_last_error": "[win32] symbolic ctypes.set_last_error returns 0, not the prior error",
-    # os.*_handle_inheritable are Windows-only (operate on handles, not fds); the
-    # symbolic int isn't realized before the C helper, same as waitstatus below.
-    "os.get_handle_inheritable": "[win32] symbolic int rejected by the C helper ('an integer is required')",
-    "os.set_handle_inheritable": "[win32] symbolic int rejected by the C helper ('an integer is required')",
-    # Platform-divergent ops (behave differently / only on Windows).
-    "select.select": "[win32] select() rejects non-socket fds (WinError 10038); symbolic raises TypeError",
-    "os.waitstatus_to_exitcode": "symbolic int rejected by the C helper ('an integer is required')",
-    # Cross-platform ops that only DIVERGE on Windows here (pass on Linux CI).
-    "operator.pow": "[win32] symbolic pow() of large ints returns None (unmodeled)",
-    "operator.ipow": "[win32] symbolic ipow() of large ints returns None (unmodeled)",
-    "statistics.linear_regression": "[win32] symbolic float arithmetic diverges (last-ULP)",
-}
+# Divergences that surface only on Windows: seedkey -> reason, xfailed (non-strict,
+# like KNOWN_FAILURES) only on win32. Prune with `pytest -rX` on Windows.
+WINDOWS_KNOWN_FAILURES: dict[str, str] = {}
 
 # Ops SKIPPED (not xfail'd) on Windows: these CRASH the interpreter/worker, so an
 # xfail is unsafe -- they must not run at all. Keyed by module prefix so sibling

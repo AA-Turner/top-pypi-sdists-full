@@ -146,10 +146,6 @@ inline CsKernels cs_kernel_table()
 {
     CsKernels t;
     t.k[kCsStore] = (const void*)fused_compress_store_kernel<0>;
-#if PAGE_TAIL
-    t.k[kCsStore16] = (const void*)fused_compress_store_kernel<16>;
-    t.k[kCsStore256] = (const void*)fused_compress_store_kernel<256>;
-#endif
 #if CS_OSCAR
     t.k[kCsOscarRows] = (const void*)tq_oscar_rotate_rows_kernel<HEAD_DIM>;
 #if HEAD_DIM <= 256

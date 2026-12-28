@@ -6,27 +6,33 @@
 //! endpoint. Readers verify the live process before acting on that claim.
 
 mod displacement_policy;
+pub mod event_kind;
 mod exit_record;
 mod journal_hygiene;
 mod legacy_endpoint;
 mod readiness;
+pub(crate) mod root_offline;
 mod root_ownership;
 mod shutdown_wait;
 mod spawn_env;
 pub(crate) use displacement_policy::{
     current_version_claim_matches, current_version_claim_matches_service,
     displacement_drain_timeout, displacement_enabled, ephemeral_displacement_blocked,
-    SOLDR_DAEMON_DISPLACE_ENV,
 };
 pub use displacement_policy::{
     ALLOW_EPHEMERAL_DISPLACE_ENV_VAR, DISPLACEMENT_DRAIN_TIMEOUT_ENV_VAR,
 };
+pub use event_kind::LifecycleEventKind;
 pub use exit_record::{
-    current_route_name, has_daemon_exit_for_pid, install_daemon_panic_hook, read_last_daemon_exit,
-    read_previous_generation_exit, record_daemon_exit, record_graceful_exit, DaemonExitReason,
-    DaemonExitRecord, ExitIdentity, ShutdownCause, DAEMON_EXIT_EVENT, SIGKILL_OOM_HINT,
+    current_route_name, daemon_lifecycle_shows_clean_shutdown, has_daemon_exit_for_pid,
+    install_daemon_panic_hook, read_last_daemon_exit, read_previous_generation_exit,
+    record_daemon_exit, record_graceful_exit, DaemonExitReason, DaemonExitRecord, ExitIdentity,
+    ShutdownCause, DAEMON_EXIT_EVENT, SIGKILL_OOM_HINT,
 };
-pub use journal_hygiene::{detect_unclean_shutdown, rotate_lifecycle_journal};
+pub use journal_hygiene::{
+    append_lifecycle_event, append_lifecycle_event_with, detect_unclean_shutdown,
+    rotate_lifecycle_journal,
+};
 pub use readiness::{
     status_after_negotiated_route, status_after_route_ready, NegotiatedRouteError,
     START_STATUS_READY_TIMEOUT, STATUS_RETIRING_RETRY_TIMEOUT,
@@ -36,8 +42,9 @@ pub(crate) use readiness::{
     status_after_negotiated_route_with_liveness, status_with_retiring_retry,
     status_with_retiring_retry_and_liveness,
 };
+pub use root_offline::OfflineRootGuard;
 pub(crate) use root_ownership::root_owner_lock_path;
-pub use root_ownership::{RootAcquireOutcome, RootOwnershipGuard};
+pub use root_ownership::{RootAcquireOutcome, RootLockStatus, RootOwnershipGuard};
 #[cfg(test)]
 pub(crate) use shutdown_wait::latest_shutdown_phase;
 pub(crate) use shutdown_wait::wait_for_pid_exit;
@@ -49,7 +56,7 @@ use crate::core::SoldrPaths;
 use crate::platform::process::inspect::find_file_holders;
 use kernal_api::log::tracing;
 use serde::Serialize;
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -222,26 +229,58 @@ pub fn describe_root_ownership_conflict(paths: &SoldrPaths) -> String {
 /// daemon from an older route-claim format. It must never authenticate a broker
 /// route; every caller here verifies the live executable before using the PID.
 pub fn read_route_claim_identity(paths: &SoldrPaths) -> Option<(u32, PathBuf)> {
+    read_route_claim_owner(paths)
+        .map(|owner| (owner.pid().get(), owner.exe().as_path().to_path_buf()))
+}
+
+pub(crate) fn read_route_claim_owner(
+    paths: &SoldrPaths,
+) -> Option<crate::daemon::verified_process::UnverifiedClaimOwner> {
     crate::daemon::backend_handle_adoption::read_broker_route_claim_owner_identity(paths)
         .ok()
         .flatten()
+        .filter(|owner| !claim_pid_was_recycled(paths, owner.pid().get()))
 }
 
-/// Read the daemon identity recorded by a release predating route claims.
-///
-/// Soldr 0.8.29 and earlier wrote two lines (`pid`, then executable path) to
-/// `daemon.pid`. Keep this reader private and read-only: new daemons publish a
-/// route claim, but an upgraded broker still needs enough verified identity to
-/// displace the old process that owns the version-independent root lock.
-fn read_legacy_daemon_pid_identity(paths: &SoldrPaths) -> Option<(u32, PathBuf)> {
+/// How much later than its claim a process may appear to have started and still
+/// be its author. The start time is derived from the boot time, which moves
+/// when the wall clock is stepped.
+const CLAIM_START_SLACK_SECS: u64 = 60;
+
+/// True when the process now holding `pid` started after the route claim was
+/// written, so it cannot have written it (soldr#5309). Unknown times prove
+/// nothing.
+fn claim_pid_was_recycled(paths: &SoldrPaths, pid: u32) -> bool {
+    let Ok(Some(claim)) = crate::daemon::backend_handle_adoption::read_broker_route_claim(paths)
+    else {
+        return false;
+    };
+    let claimed_ms = claim.started_at_unix_ms;
+    claimed_ms != 0
+        && crate::platform::process::metadata::start_time_unix(pid)
+            .is_some_and(|started| started > claimed_ms / 1000 + CLAIM_START_SLACK_SECS)
+}
+
+/// Read the daemon identity recorded by a release predating route claims as a
+/// discovery-only [`crate::daemon::verified_process::UnverifiedClaimOwner`]
+/// with [`crate::daemon::verified_process::ClaimSource::LegacyPidFile`]
+/// (soldr#5134).
+fn read_legacy_daemon_pid_owner(
+    paths: &SoldrPaths,
+) -> Option<crate::daemon::verified_process::UnverifiedClaimOwner> {
     let raw = fs::read_to_string(soldr_daemon_dir(paths).join("daemon.pid")).ok()?;
     let mut lines = raw.lines();
-    let pid = lines.next()?.trim().parse().ok()?;
-    let exe = lines.next()?.trim();
-    if exe.is_empty() {
-        return None;
-    }
-    Some((pid, PathBuf::from(exe)))
+    let raw_pid: u32 = lines.next()?.trim().parse().ok()?;
+    let pid = crate::daemon::verified_process::ProcessId::try_from_raw(raw_pid)?;
+    let exe = crate::daemon::verified_process::ExecutablePath::try_new(PathBuf::from(
+        lines.next()?.trim(),
+    ))?;
+    Some(crate::daemon::verified_process::UnverifiedClaimOwner::from_legacy_pid_file(pid, exe))
+}
+
+fn read_legacy_daemon_pid_identity(paths: &SoldrPaths) -> Option<(u32, PathBuf)> {
+    let owner = read_legacy_daemon_pid_owner(paths)?;
+    Some((owner.pid().get(), owner.exe().as_path().to_path_buf()))
 }
 
 fn legacy_daemon_identity_is_verified(identity: &(u32, PathBuf)) -> bool {
@@ -370,20 +409,20 @@ pub fn claimed_daemon_occupies_route(paths: &SoldrPaths) -> Option<u32> {
         .map(|(pid, _)| pid)
 }
 
-/// Only a route claim may authorize the protocol-mismatch signal fallback.
-/// A legacy PID file has no nonce or boot identity, so it is discovery-only:
-/// it may lead us to the old endpoint for graceful shutdown, never to signal a
-/// PID that the operating system could have recycled.
-fn force_terminable_claimed_daemon(paths: &SoldrPaths) -> Option<u32> {
-    let (pid, _exe) = read_route_claim_identity(paths)?;
-    pid_is_soldr_daemon(pid).then_some(pid)
+/// Only a verified route claim may authorize the protocol-mismatch signal
+/// fallback (soldr#5134). A legacy PID file has no nonce or boot identity, so
+/// [`UnverifiedClaimOwner::verify_killable`] rejects it unconditionally.
+fn force_terminable_claimed_daemon(
+    paths: &SoldrPaths,
+) -> Option<crate::daemon::verified_process::VerifiedKillableDaemon> {
+    read_route_claim_owner(paths)?.verify_killable()
 }
 
 /// PID-recycling-safe identity gate for a signalled kill: the PID must be
 /// alive, not the current process (container PID-namespace collisions on
 /// persisted node caches can hand our CLI the stale route-claim PID), and its
 /// running image must look like one of soldr's own daemon process names.
-fn pid_is_soldr_daemon(pid: u32) -> bool {
+pub(crate) fn pid_is_soldr_daemon(pid: u32) -> bool {
     pid != std::process::id()
         && pid_is_alive(pid)
         && (pid_exe_stem_matches(
@@ -430,7 +469,7 @@ fn classify_shutdown_observation(
 /// its graceful flush for the whole D7 drain budget
 /// (`SOLDR_DISPLACEMENT_DRAIN_TIMEOUT_SECS`, default 120 s); only on
 /// budget expiry — recorded as `drain-timeout` — does the kill fallback
-/// engage (soldr#2436 phase 3).
+/// engage (soldr#2436).
 /// `source` attributes the request, so two `displace-kill-fallback`
 /// records from different entry points stay distinguishable (soldr#1808).
 pub fn displace_stale_daemon(paths: &SoldrPaths, source: Option<LifecycleSource>) -> bool {
@@ -448,7 +487,7 @@ fn displace_stale_daemon_for_service(
     let recorded_live_pid = recorded_pid.filter(|pid| pid_is_alive(*pid));
     append_lifecycle_event_with(
         paths,
-        "displace-stale-requested",
+        LifecycleEventKind::DisplaceStaleRequested,
         LifecycleDetails::requested(LifecycleReason::StaleVersion).from_current_process(source),
     );
 
@@ -465,12 +504,11 @@ fn displace_stale_daemon_for_service(
     };
     match crate::daemon::client::shutdown(&sock) {
         Ok(responder) => {
-            // soldr#2436 phase 3 (D7): an acknowledged shutdown gets the
-            // whole drain budget, not a 5 s proof-wait — a real drain
-            // (depgraph snapshot, event flush) can take minutes, and
-            // racing it was the #1814 two-daemons window that loses
-            // in-memory compile contexts. On expiry, record the timeout
-            // and fall through to the existing kill fallback below.
+            // soldr#2436 (D7): an acknowledged shutdown gets the whole drain
+            // budget, not a 5 s proof-wait — a real drain (depgraph snapshot,
+            // event flush) can take minutes, and racing it risks two daemons
+            // dropping in-memory compile contexts. On expiry, record the
+            // timeout and fall through to the kill fallback below.
             if wait_for_shutdown_responder(paths, &sock, responder, displacement_drain_timeout())
                 .is_complete()
             {
@@ -478,7 +516,7 @@ fn displace_stale_daemon_for_service(
             }
             append_lifecycle_event_with(
                 paths,
-                "drain-timeout",
+                LifecycleEventKind::DrainTimeout,
                 LifecycleDetails::requested(LifecycleReason::StaleVersion)
                     .from_current_process(source),
             );
@@ -486,7 +524,7 @@ fn displace_stale_daemon_for_service(
         Err(crate::daemon::client::ClientError::NotRunning) if recorded_live_pid.is_none() => {
             append_lifecycle_event_with(
                 paths,
-                "previous-daemon-vanished-without-ack",
+                LifecycleEventKind::PreviousDaemonVanishedWithoutAck,
                 LifecycleDetails::vanished_without_ack(recorded_pid, LifecycleReason::StaleVersion)
                     .from_current_process(source),
             );
@@ -504,7 +542,7 @@ fn displace_stale_daemon_for_service(
         if wait_for_pid_exit(pid, Duration::from_millis(500)) {
             append_lifecycle_event_with(
                 paths,
-                "previous-daemon-vanished-without-ack",
+                LifecycleEventKind::PreviousDaemonVanishedWithoutAck,
                 LifecycleDetails::vanished_without_ack(
                     Some(pid),
                     LifecycleReason::ProtocolMismatch,
@@ -517,14 +555,15 @@ fn displace_stale_daemon_for_service(
 
     // No acknowledgement: a protocol-mismatched daemon can only be stopped
     // through a currently verified Soldr process identity.
-    let Some(pid) = verified_pid else {
+    let Some(verified_target) = verified_pid else {
         return false;
     };
+    let pid = verified_target.raw_pid();
     if !pid_is_soldr_daemon(pid) {
         if !pid_is_alive(pid) {
             append_lifecycle_event_with(
                 paths,
-                "previous-daemon-vanished-without-ack",
+                LifecycleEventKind::PreviousDaemonVanishedWithoutAck,
                 LifecycleDetails::vanished_without_ack(
                     Some(pid),
                     LifecycleReason::ProtocolMismatch,
@@ -547,11 +586,11 @@ fn displace_stale_daemon_for_service(
     ) {
         return draining && wait_for_pid_exit(pid, displacement_drain_timeout());
     }
-    terminate_pid(pid, None);
+    terminate_verified_daemon(verified_target, None);
     let exited = wait_for_pid_exit(pid, Duration::from_secs(5));
     append_lifecycle_event_with(
         paths,
-        "displace-kill-fallback",
+        LifecycleEventKind::DisplaceKillFallback,
         LifecycleDetails::forced(pid, LifecycleReason::ProtocolMismatch)
             .with_outcome(if exited {
                 LifecycleOutcome::Forced
@@ -625,12 +664,12 @@ fn preflight_displace_stale_daemon_inner(paths: &SoldrPaths, service: Option<&st
     let route_claim_exists =
         crate::daemon::backend_handle_adoption::broker_route_claim_path(paths).exists();
     let recorded_process_is_alive = recorded_live_pid.is_some();
-    if preflight_should_displace(
-        claim_proves_current.is_some(),
-        claimed_daemon_occupies_route(paths).is_some(),
+    if preflight_should_displace(PreflightDisplaceInput {
+        claim_proves_current: claim_proves_current.is_some(),
+        stale_daemon_occupies: claimed_daemon_occupies_route(paths).is_some(),
         recorded_process_is_alive,
-        route_claim_exists,
-    ) {
+        endpoint_artifact_exists: route_claim_exists,
+    }) {
         if ephemeral_displacement_blocked() {
             eprintln!(
                 "soldr: not displacing the running daemon: this soldr runs from a \
@@ -660,16 +699,25 @@ fn preflight_displace_stale_daemon_inner(paths: &SoldrPaths, service: Option<&st
 /// claimed process is nonetheless alive, one of ours, and publishing this
 /// exact version. When it is, no amount of endpoint occupancy justifies a
 /// displacement — the daemon is current, just unresponsive right now.
-fn preflight_should_displace(
+/// Named evidence inputs for [`preflight_should_displace`] (soldr#5136).
+#[derive(Debug, Clone, Copy)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "pure 4-input decision matrix"
+)]
+struct PreflightDisplaceInput {
     claim_proves_current: bool,
     stale_daemon_occupies: bool,
     recorded_process_is_alive: bool,
     endpoint_artifact_exists: bool,
-) -> bool {
-    if claim_proves_current {
+}
+
+fn preflight_should_displace(input: PreflightDisplaceInput) -> bool {
+    if input.claim_proves_current {
         return false;
     }
-    stale_daemon_occupies || (recorded_process_is_alive && endpoint_artifact_exists)
+    input.stale_daemon_occupies
+        || (input.recorded_process_is_alive && input.endpoint_artifact_exists)
 }
 
 /// Wait until a daemon PID is no longer alive. A zero timeout is an
@@ -680,7 +728,20 @@ pub fn wait_for_daemon_exit(pid: u32, timeout: Duration) -> bool {
     wait_for_pid_exit(pid, timeout)
 }
 
-fn terminate_pid(pid: u32, deadline: Option<Instant>) {
+/// Terminate a [`crate::daemon::verified_process::VerifiedKillableDaemon`]
+/// with SIGTERM followed by SIGKILL after grace (soldr#5134).
+pub fn terminate_verified_daemon(
+    target: crate::daemon::verified_process::VerifiedKillableDaemon,
+    deadline: Option<Instant>,
+) {
+    terminate_pid(target, deadline);
+}
+
+fn terminate_pid(
+    target: crate::daemon::verified_process::VerifiedKillableDaemon,
+    deadline: Option<Instant>,
+) {
+    let pid = target.raw_pid();
     if pid == std::process::id() {
         return;
     }
@@ -690,26 +751,43 @@ fn terminate_pid(pid: u32, deadline: Option<Instant>) {
     // bookkeeping is lifecycle policy; the platform crate owns the
     // signaling.
     let decision = crate::daemon::kill_decisions::record(
-        "terminate-pid",
+        crate::daemon::kill_decisions::KillDecisionKind::TerminatePid,
         Some(pid),
         "lifecycle terminate: SIGTERM then SIGKILL after grace".to_string(),
     );
-    let _ = crate::platform::process::terminate::signal_pid(pid, false);
+    // Open before verifying, so both signals reach the process that was
+    // checked even if its number is recycled meanwhile (soldr#5309).
+    let process = crate::platform::process::terminate::ProcessHandle::open(pid)
+        .ok()
+        .filter(|_| pid_is_soldr_daemon(pid));
+    let Some(process) = process else {
+        decision.resolve(
+            crate::daemon::kill_decisions::KillDecisionOutcome::PidNoLongerSoldrDaemonBeforeSigterm,
+        );
+        return;
+    };
+    let _ = process.signal(false);
     let grace = deadline
         .map(|deadline| deadline.saturating_duration_since(Instant::now()))
         .unwrap_or(Duration::from_secs(3))
         .min(Duration::from_secs(3));
     if grace.is_zero() || wait_for_pid_exit(pid, grace) {
-        decision.resolve("exited-within-grace");
+        decision.resolve(crate::daemon::kill_decisions::KillDecisionOutcome::ExitedWithinGrace);
         return;
     }
     if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
-        decision.resolve("deadline-expired");
+        decision.resolve(crate::daemon::kill_decisions::KillDecisionOutcome::DeadlineExpired);
+        return;
+    }
+    if !pid_is_soldr_daemon(pid) {
+        decision.resolve(
+            crate::daemon::kill_decisions::KillDecisionOutcome::PidNoLongerSoldrDaemonBeforeSigkill,
+        );
         return;
     }
     decision.mark_escalated();
-    let _ = crate::platform::process::terminate::signal_pid(pid, true);
-    decision.resolve("sigkill-sent");
+    let _ = process.signal(true);
+    decision.resolve(crate::daemon::kill_decisions::KillDecisionOutcome::SigkillSent);
 }
 
 /// Why a lifecycle transition happened.
@@ -729,8 +807,8 @@ pub enum LifecycleReason {
     ProtocolMismatch,
     /// A spawn deadline expired while a stale daemon still held the endpoint.
     StartupDeadline,
-    /// The daemon process panicked (soldr#2436 phase 2: every restart must
-    /// be attributable; a panic previously left no exit record at all).
+    /// The daemon process panicked (soldr#2436: every restart must be
+    /// attributable).
     Panic,
 }
 
@@ -823,7 +901,7 @@ impl LifecycleDetails {
     }
 
     /// Version + executable identity of the recording daemon, for the
-    /// `spawn` and panic exit records (soldr#2436 phase 2).
+    /// `spawn` and panic exit records (soldr#2436).
     pub fn recording_daemon_identity() -> Self {
         Self {
             requester_pid: Some(std::process::id()),
@@ -903,47 +981,6 @@ impl LifecycleDetails {
             ..Self::default()
         }
     }
-}
-
-#[derive(Serialize)]
-struct LifecycleEvent<'a> {
-    ts_ms: i64,
-    pid: u32,
-    event: &'a str,
-    #[serde(flatten)]
-    details: LifecycleDetails,
-}
-
-/// Record a lifecycle event carrying no attribution.
-pub fn append_lifecycle_event(paths: &SoldrPaths, event: &str) {
-    append_lifecycle_event_with(paths, event, LifecycleDetails::default());
-}
-
-/// Record a lifecycle event with typed attribution (soldr#1808).
-pub fn append_lifecycle_event_with(paths: &SoldrPaths, event: &str, details: LifecycleDetails) {
-    let pid = std::process::id();
-    let ts_ms = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0);
-    let line = match serde_json::to_string(&LifecycleEvent {
-        ts_ms,
-        pid,
-        event,
-        details,
-    }) {
-        Ok(s) => s,
-        Err(_) => return,
-    };
-    let path = daemon_lifecycle_log_path(paths);
-    if let Some(parent) = path.parent() {
-        let _ = fs::create_dir_all(parent);
-    }
-    journal_hygiene::with_lifecycle_journal_lock(&path, || {
-        if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(&path) {
-            let _ = writeln!(f, "{line}");
-        }
-    });
 }
 
 pub(crate) fn pid_is_alive(pid: u32) -> bool {

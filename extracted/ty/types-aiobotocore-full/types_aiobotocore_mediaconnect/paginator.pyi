@@ -13,6 +13,7 @@ Usage::
     from types_aiobotocore_mediaconnect.client import MediaConnectClient
     from types_aiobotocore_mediaconnect.paginator import (
         ListBridgesPaginator,
+        ListDestinationEndpointsPaginator,
         ListEntitlementsPaginator,
         ListFlowsPaginator,
         ListGatewayInstancesPaginator,
@@ -22,6 +23,7 @@ Usage::
         ListRouterInputsPaginator,
         ListRouterNetworkInterfacesPaginator,
         ListRouterOutputsPaginator,
+        ListSourceEndpointsPaginator,
     )
 
     session = get_session()
@@ -29,6 +31,7 @@ Usage::
         client: MediaConnectClient
 
         list_bridges_paginator: ListBridgesPaginator = client.get_paginator("list_bridges")
+        list_destination_endpoints_paginator: ListDestinationEndpointsPaginator = client.get_paginator("list_destination_endpoints")
         list_entitlements_paginator: ListEntitlementsPaginator = client.get_paginator("list_entitlements")
         list_flows_paginator: ListFlowsPaginator = client.get_paginator("list_flows")
         list_gateway_instances_paginator: ListGatewayInstancesPaginator = client.get_paginator("list_gateway_instances")
@@ -38,6 +41,7 @@ Usage::
         list_router_inputs_paginator: ListRouterInputsPaginator = client.get_paginator("list_router_inputs")
         list_router_network_interfaces_paginator: ListRouterNetworkInterfacesPaginator = client.get_paginator("list_router_network_interfaces")
         list_router_outputs_paginator: ListRouterOutputsPaginator = client.get_paginator("list_router_outputs")
+        list_source_endpoints_paginator: ListSourceEndpointsPaginator = client.get_paginator("list_source_endpoints")
     ```
 """
 
@@ -51,6 +55,8 @@ from aiobotocore.paginate import AioPageIterator, AioPaginator
 from .type_defs import (
     ListBridgesRequestPaginateTypeDef,
     ListBridgesResponseTypeDef,
+    ListDestinationEndpointsRequestPaginateTypeDef,
+    ListDestinationEndpointsResponseTypeDef,
     ListEntitlementsRequestPaginateTypeDef,
     ListEntitlementsResponseTypeDef,
     ListFlowsRequestPaginateTypeDef,
@@ -69,6 +75,8 @@ from .type_defs import (
     ListRouterNetworkInterfacesResponseTypeDef,
     ListRouterOutputsRequestPaginateTypeDef,
     ListRouterOutputsResponseTypeDef,
+    ListSourceEndpointsRequestPaginateTypeDef,
+    ListSourceEndpointsResponseTypeDef,
 )
 
 if sys.version_info >= (3, 12):
@@ -78,6 +86,7 @@ else:
 
 __all__ = (
     "ListBridgesPaginator",
+    "ListDestinationEndpointsPaginator",
     "ListEntitlementsPaginator",
     "ListFlowsPaginator",
     "ListGatewayInstancesPaginator",
@@ -87,6 +96,7 @@ __all__ = (
     "ListRouterInputsPaginator",
     "ListRouterNetworkInterfacesPaginator",
     "ListRouterOutputsPaginator",
+    "ListSourceEndpointsPaginator",
 )
 
 if TYPE_CHECKING:
@@ -105,6 +115,24 @@ class ListBridgesPaginator(_ListBridgesPaginatorBase):
         """
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/mediaconnect/paginator/ListBridges.html#MediaConnect.Paginator.ListBridges.paginate)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_mediaconnect/paginators/#listbridgespaginator)
+        """
+
+if TYPE_CHECKING:
+    _ListDestinationEndpointsPaginatorBase = AioPaginator[ListDestinationEndpointsResponseTypeDef]
+else:
+    _ListDestinationEndpointsPaginatorBase = AioPaginator  # type: ignore[assignment]
+
+class ListDestinationEndpointsPaginator(_ListDestinationEndpointsPaginatorBase):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/mediaconnect/paginator/ListDestinationEndpoints.html#MediaConnect.Paginator.ListDestinationEndpoints)
+    [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_mediaconnect/paginators/#listdestinationendpointspaginator)
+    """
+    def paginate(  # type: ignore[override]
+        self, **kwargs: Unpack[ListDestinationEndpointsRequestPaginateTypeDef]
+    ) -> AioPageIterator[ListDestinationEndpointsResponseTypeDef]:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/mediaconnect/paginator/ListDestinationEndpoints.html#MediaConnect.Paginator.ListDestinationEndpoints.paginate)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_mediaconnect/paginators/#listdestinationendpointspaginator)
         """
 
 if TYPE_CHECKING:
@@ -269,4 +297,22 @@ class ListRouterOutputsPaginator(_ListRouterOutputsPaginatorBase):
         """
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/mediaconnect/paginator/ListRouterOutputs.html#MediaConnect.Paginator.ListRouterOutputs.paginate)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_mediaconnect/paginators/#listrouteroutputspaginator)
+        """
+
+if TYPE_CHECKING:
+    _ListSourceEndpointsPaginatorBase = AioPaginator[ListSourceEndpointsResponseTypeDef]
+else:
+    _ListSourceEndpointsPaginatorBase = AioPaginator  # type: ignore[assignment]
+
+class ListSourceEndpointsPaginator(_ListSourceEndpointsPaginatorBase):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/mediaconnect/paginator/ListSourceEndpoints.html#MediaConnect.Paginator.ListSourceEndpoints)
+    [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_mediaconnect/paginators/#listsourceendpointspaginator)
+    """
+    def paginate(  # type: ignore[override]
+        self, **kwargs: Unpack[ListSourceEndpointsRequestPaginateTypeDef]
+    ) -> AioPageIterator[ListSourceEndpointsResponseTypeDef]:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/mediaconnect/paginator/ListSourceEndpoints.html#MediaConnect.Paginator.ListSourceEndpoints.paginate)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_mediaconnect/paginators/#listsourceendpointspaginator)
         """

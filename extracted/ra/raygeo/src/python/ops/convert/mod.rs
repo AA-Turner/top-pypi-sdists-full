@@ -19,8 +19,8 @@ pub(crate) use self::view::lut_to_array;
 /// Try to extract an encoder spec from a Python object.
 ///
 /// The object may be one of this module's spec classes, one of the
-/// machine-code specs (`GcodeSpec`, `EpilogSpec`, `RuidaSpec`), or a
-/// [`PyPythonEncoder`].
+/// machine-code specs (`GcodeSpec`, `EpilogSpec`, `HpglSpec`,
+/// `RuidaSpec`), or a [`PyPythonEncoder`].
 ///
 /// Returns `PyTypeError` if the object is not a known encoder.
 pub fn extract_encoder(ob: &Bound<'_, PyAny>) -> PyResult<Box<dyn Encoder>> {
@@ -28,6 +28,9 @@ pub fn extract_encoder(ob: &Bound<'_, PyAny>) -> PyResult<Box<dyn Encoder>> {
         return Ok(Box::new(bound.borrow().to_core(ob.py())));
     }
     if let Ok(bound) = ob.cast::<machine::PyEpilogSpec>() {
+        return Ok(Box::new(bound.borrow().to_core()));
+    }
+    if let Ok(bound) = ob.cast::<machine::PyHpglSpec>() {
         return Ok(Box::new(bound.borrow().to_core()));
     }
     if let Ok(bound) = ob.cast::<machine::PyRuidaSpec>() {
@@ -63,8 +66,8 @@ pub fn extract_encoder(ob: &Bound<'_, PyAny>) -> PyResult<Box<dyn Encoder>> {
 /// Construct as ``Encoder(spec)`` where `spec` is an encoder spec:
 /// one of the classes under `raygeo.ops.convert` (e.g.
 /// :class:`~raygeo.ops.convert.VertexSpec`), a machine-code spec
-/// (`GcodeSpec`, `EpilogSpec`, `RuidaSpec`). Callers that drive the
-/// `Encoder` trait hold an
+/// (`GcodeSpec`, `EpilogSpec`, `HpglSpec`, `RuidaSpec`). Callers that
+/// drive the `Encoder` trait hold an
 /// `Encoder` instance.
 #[gen_stub_pyclass(module = "raygeo.ops.convert")]
 #[pyclass(name = "Encoder", module = "raygeo.ops.convert", skip_from_py_object)]

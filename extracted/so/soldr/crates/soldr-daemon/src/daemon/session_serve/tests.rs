@@ -1,14 +1,9 @@
-//! End-to-end test for the SESSION codec-bridge (soldr#2388 Step 6c): a **real
-//! rustc compile** driven client → `serve_session_compile` → embedded zccache →
-//! `SessionFrame`s, over an in-memory duplex. The executable form of fable5's
-//! answer-A ruling: the SESSION compile flows through the embedded service and
-//! its output comes back as SessionFrames carrying `cache_outcome`/`compile_id`
-//! — with **no spawned child at the session layer** (zccache owns any rustc
-//! child internally).
+//! End-to-end test for the SESSION codec-bridge (soldr#2388): drives a real
+//! rustc compile client → `serve_session_compile` → embedded zccache →
+//! `SessionFrame`s over an in-memory duplex, verifying `cache_outcome` and
+//! `compile_id` metadata with no child process spawned at the session layer.
 
 use kernal_api::rt::tokio::io::{AsyncReadExt, AsyncWriteExt};
-use running_process::broker::backend_handle::DaemonProcess;
-use running_process::broker::protocol::Endpoint;
 use running_process::broker::protocol_v2::{
     session_frame, SessionEnvVar, SessionExit, SessionFrame,
 };
@@ -22,14 +17,6 @@ use crate::zccache_embedded::SoldrZccacheService;
 
 /// Build session the e2e compile reports its lifecycle under.
 const SESSION_ID: u64 = 3224;
-
-fn test_daemon_identity() -> DaemonProcess {
-    let endpoint = Endpoint {
-        namespace_id: "shared".into(),
-        path: "rpb-session-e2e".into(),
-    };
-    DaemonProcess::current_process(endpoint, Some(30)).expect("current-process identity")
-}
 
 /// Drain every `SessionFrame` off `client` until EOF, reporting whether a
 /// terminal `Exit` frame ever arrived. Used by the disconnect test: a compile
@@ -354,11 +341,14 @@ fn session_compile_panic_emits_infra_stderr_and_exit_instead_of_silent_close() {
 
             let panic_fut = Box::pin(async {
                 panic!("simulated internal compile task panic for soldr#4763");
-                #[allow(unreachable_code)]
+                #[expect(
+                    unreachable_code,
+                    reason = "type-inference anchor after intentional panic in regression test"
+                )]
                 Ok(crate::zccache_embedded::CompileDone {
                     exit_code: 0,
                     cached: false,
-                    cache_outcome: 0,
+                    cache_outcome: crate::daemon::protocol::CacheOutcome::Unknown,
                 })
             });
             let (_output_tx, output_rx) = kernal_api::rt::tokio::sync::mpsc::unbounded_channel();

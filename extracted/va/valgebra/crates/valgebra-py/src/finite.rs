@@ -5,8 +5,8 @@
 //! a value outside refutes the pair, and every value inside proves it. The
 //! relation asks this where the rules decline, before the readings past them,
 //! of a subject built from constants -- a literal, `None`, `bool`, and fixed
-//! sequences, closed records and unions of them -- the shape a translation from
-//! JSON Schema writes for `const` and `enum`.
+//! sequences, closed records and unions of them -- the shape JSON Schema means
+//! by `const` and `enum`.
 //!
 //! A value stands for its literal's whole set only where the constant is that
 //! set alone (`docs/explanation/soundness.md`, "A literal is its constant's class under
@@ -39,11 +39,10 @@ use crate::oracle::{PoolRelations, is_exact_rational};
 
 /// The values a subject may hold for this reading to enumerate them.
 ///
-/// **This bound is cost.** Each value is built as a Python object and walked
-/// through the supertype, where the deciders spend no step: a `const` of a
-/// translation from JSON Schema is one value, an `enum` a handful, and a fixed
-/// sequence of choices multiplies them. A predicate is asked of as many
-/// constants to be read at its bounds ([`bounds_of_code`]).
+/// **This bound is cost.** Each value is built as a Python object and walked through the
+/// supertype, where the deciders spend no step: one constant is one value, a `Literal` a
+/// handful, and a fixed sequence of choices multiplies them. A predicate is asked of as
+/// many constants to be read at its bounds ([`bounds_of_code`]).
 pub(crate) const FINITE_VALUES: usize = 64;
 
 /// The parts -- items or fields -- one value may hold for this reading to
@@ -100,9 +99,9 @@ pub(crate) fn values_of<'py>(
             }
             sequences(py, *container, &positions)?
         }
-        // A sequence of one item schema met with a length bound fixing its
-        // length: the spelling a translation from JSON Schema writes for an
-        // array constant, `list[X] & Annotated[list[Any], Len(n, n)]`.
+        // A sequence of one item schema met with a length bound fixing its length: an
+        // array constant spelled as its items and its length,
+        // `list[X] & Annotated[list[Any], Len(n, n)]`.
         Schema::Intersection(members) => match exact_length(members) {
             Some((container, item, length)) if length <= FINITE_PARTS => {
                 match values_of(py, item, literals)? {
@@ -418,7 +417,9 @@ pub(crate) fn bounded_by_facts(
 /// it answered here is no proof.
 ///
 /// The pairs that part it hold none of the code, so the rules and the values mostly answer
-/// them, for less than the readings past the rules spend to decline the pair. One that
+/// them, for less than the readings past the rules spend to decline the pair. A meet they
+/// leave open is asked them again below what it leaves out as well
+/// ([`Schema::beside_what_it_leaves_out`]), which a set less itself is answered by. One that
 /// is open at the least is left to its own readings, with nothing asked at the most: the most
 /// holds the least, so a proof there is one the least was owed. One that
 /// holds at the least and is open at the most is asked past the rules there, by the readings
@@ -462,17 +463,26 @@ pub(crate) fn read_at_the_bounds_of_its_code(
             side.assigned(&set_of).unwrap_or_else(|| side.clone())
         })
     };
-    let read_at = |the_most: bool, to_stand: bool, past_the_rules: bool| {
-        let [below, above] = &pair_at(the_most, to_stand);
+    let by_rules_and_values = |[below, above]: &[Schema; 2]| {
         let mut read = Ok(Relation::Unknown);
         let by_the_rules = below.subtype_relation_beside(above, oracle, definitions, || {
             read = by_values(below, above);
             Some(Relation::Unknown)
         });
-        let answer = match by_the_rules {
-            Relation::Unknown => read?,
-            answer => oracle.answer(answer)?,
-        };
+        match by_the_rules {
+            Relation::Unknown => read,
+            answer => oracle.answer(answer),
+        }
+    };
+    let read_at = |the_most: bool, to_stand: bool, past_the_rules: bool| {
+        let pair = pair_at(the_most, to_stand);
+        let mut answer = by_rules_and_values(&pair)?;
+        let [below, above] = &pair;
+        if answer == Relation::Unknown
+            && let Some(across) = below.beside_what_it_leaves_out(above, oracle, definitions)
+        {
+            answer = by_rules_and_values(&across)?;
+        }
         if answer == Relation::Unknown && past_the_rules {
             return oracle.answer(below.relation_past_the_rules(above, oracle, definitions));
         }

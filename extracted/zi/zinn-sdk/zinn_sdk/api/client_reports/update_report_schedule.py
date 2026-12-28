@@ -91,7 +91,8 @@ def sync_detailed(
 ) -> Response[Error | ReportSchedule]:
     """Change a schedule between weekly and monthly.
 
-     The next report goes out the next day. Requires `sites.create`.
+     The next report goes out the next day. If the address already has a schedule with the new cadence,
+    that one goes on and is returned (its `id` differs) and this one stops. Requires `sites.create`.
 
     Args:
         schedule_id (UUID):
@@ -125,7 +126,8 @@ def sync(
 ) -> Error | ReportSchedule | None:
     """Change a schedule between weekly and monthly.
 
-     The next report goes out the next day. Requires `sites.create`.
+     The next report goes out the next day. If the address already has a schedule with the new cadence,
+    that one goes on and is returned (its `id` differs) and this one stops. Requires `sites.create`.
 
     Args:
         schedule_id (UUID):
@@ -154,7 +156,8 @@ async def asyncio_detailed(
 ) -> Response[Error | ReportSchedule]:
     """Change a schedule between weekly and monthly.
 
-     The next report goes out the next day. Requires `sites.create`.
+     The next report goes out the next day. If the address already has a schedule with the new cadence,
+    that one goes on and is returned (its `id` differs) and this one stops. Requires `sites.create`.
 
     Args:
         schedule_id (UUID):
@@ -186,7 +189,8 @@ async def asyncio(
 ) -> Error | ReportSchedule | None:
     """Change a schedule between weekly and monthly.
 
-     The next report goes out the next day. Requires `sites.create`.
+     The next report goes out the next day. If the address already has a schedule with the new cadence,
+    that one goes on and is returned (its `id` differs) and this one stops. Requires `sites.create`.
 
     Args:
         schedule_id (UUID):

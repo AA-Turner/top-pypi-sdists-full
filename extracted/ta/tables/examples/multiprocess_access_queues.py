@@ -1,5 +1,4 @@
-"""Example showing how to access a PyTables file from multiple processes using
-queues."""
+"""How to access a PyTables file from multiple processes using queues."""
 
 import time
 import queue
@@ -29,7 +28,6 @@ def make_file(file_path, n):
 # The write_queue is used for requests to modify the HDF5 file.
 # One end of a pipe (shutdown) is used to signal the process to terminate.
 class FileAccess(multiprocessing.Process):
-
     def __init__(
         self, h5_path, read_queue, result_queues, write_queue, shutdown
     ):
@@ -46,7 +44,6 @@ class FileAccess(multiprocessing.Process):
         self.array = self.h5_file.get_node("/array")
         another_loop = True
         while another_loop:
-
             # Check if the process has received the shutdown signal.
             if self.shutdown.poll():
                 another_loop = False
@@ -59,11 +56,7 @@ class FileAccess(multiprocessing.Process):
                 # look up the appropriate result_queue for this data processor
                 # instance
                 result_queue = self.result_queues[proc_num]
-                print(
-                    "processor {} reading from row {}".format(
-                        proc_num, row_num
-                    )
-                )
+                print(f"processor {proc_num} reading from row {row_num}")
                 result_queue.put(self.read_data(row_num))
                 another_loop = True
             except queue.Empty:
@@ -94,7 +87,6 @@ class FileAccess(multiprocessing.Process):
 # the result_queue.
 # Its actions are logged to a text file.
 class DataProcessor(multiprocessing.Process):
-
     def __init__(
         self,
         read_queue,
@@ -113,26 +105,26 @@ class DataProcessor(multiprocessing.Process):
         super().__init__()
 
     def run(self):
-        self.output_file = open(self.output_file, "w")
-        # read a random row from the file
-        row_num = random.randrange(self.array_size)
-        self.read_queue.put((row_num, self.proc_num))
-        self.output_file.write(str(row_num) + "\n")
-        self.output_file.write(str(self.result_queue.get()) + "\n")
+        with open(self.output_file, "w") as fd:
+            self.output_file = fd
+            # read a random row from the file
+            row_num = random.randrange(self.array_size)
+            self.read_queue.put((row_num, self.proc_num))
+            self.output_file.write(str(row_num) + "\n")
+            self.output_file.write(str(self.result_queue.get()) + "\n")
 
-        # modify a random row to equal 11 * (self.proc_num + 1)
-        row_num = random.randrange(self.array_size)
-        new_data = np.zeros((1, self.array_size), "i8") + 11 * (
-            self.proc_num + 1
-        )
-        self.write_queue.put((row_num, new_data))
+            # modify a random row to equal 11 * (self.proc_num + 1)
+            row_num = random.randrange(self.array_size)
+            new_data = np.zeros((1, self.array_size), "i8") + 11 * (
+                self.proc_num + 1
+            )
+            self.write_queue.put((row_num, new_data))
 
-        # pause, then read the modified row
-        time.sleep(0.015)
-        self.read_queue.put((row_num, self.proc_num))
-        self.output_file.write(str(row_num) + "\n")
-        self.output_file.write(str(self.result_queue.get()) + "\n")
-        self.output_file.close()
+            # pause, then read the modified row
+            time.sleep(0.015)
+            self.read_queue.put((row_num, self.proc_num))
+            self.output_file.write(str(row_num) + "\n")
+            self.output_file.write(str(self.result_queue.get()) + "\n")
 
 
 # this function starts the FileAccess class instance and
@@ -158,7 +150,7 @@ if __name__ == "__main__":
     make_file(file_path, n)
 
     num_processors = 3
-    (read_queue, result_queues, write_queue, shutdown_send) = make_queues(
+    read_queue, result_queues, write_queue, shutdown_send = make_queues(
         num_processors
     )
 
@@ -187,9 +179,10 @@ if __name__ == "__main__":
     # print out contents of log files and delete them
     print()
     for output_file in output_files:
+        output_file = Path(output_file)
         print()
         print(f"contents of log file {output_file}")
-        print(open(output_file).read())
-        Path(output_file).unlink()
+        print(output_file.read_text())
+        output_file.unlink()
 
     Path("test.h5").unlink()

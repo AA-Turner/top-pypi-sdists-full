@@ -12,9 +12,11 @@ Usage::
     from types_aiobotocore_sagemaker import (
         Client,
         CreateHubContentPresignedUrlsPaginator,
+        DescribeResourceAssociationsPaginator,
         DescribeTrainingPlanExtensionHistoryPaginator,
         EndpointDeletedWaiter,
         EndpointInServiceWaiter,
+        GetCapacityReservationUsagePaginator,
         ImageCreatedWaiter,
         ImageDeletedWaiter,
         ImageUpdatedWaiter,
@@ -32,8 +34,13 @@ Usage::
         ListAssociationsPaginator,
         ListAutoMLJobsPaginator,
         ListCandidatesForAutoMLJobPaginator,
+        ListCandidatesPaginator,
+        ListCapacityReservationsPaginator,
         ListClusterEventsPaginator,
+        ListClusterExtensionVersionsPaginator,
+        ListClusterExtensionsPaginator,
         ListClusterNodesPaginator,
+        ListClusterOperationsPaginator,
         ListClusterSchedulerConfigsPaginator,
         ListClustersPaginator,
         ListCodeRepositoriesPaginator,
@@ -51,18 +58,22 @@ Usage::
         ListExperimentsPaginator,
         ListFeatureGroupsPaginator,
         ListFlowDefinitionsPaginator,
+        ListGlobalInferenceGatewaysPaginator,
         ListHumanTaskUisPaginator,
         ListHyperParameterTuningJobsPaginator,
         ListImageVersionsPaginator,
         ListImagesPaginator,
         ListInferenceComponentsPaginator,
         ListInferenceExperimentsPaginator,
+        ListInferenceGatewaysPaginator,
         ListInferenceRecommendationsJobStepsPaginator,
         ListInferenceRecommendationsJobsPaginator,
+        ListInferenceRoutersPaginator,
         ListJobSchemaVersionsPaginator,
         ListJobsPaginator,
         ListLabelingJobsForWorkteamPaginator,
         ListLabelingJobsPaginator,
+        ListLeaderboardsPaginator,
         ListLineageGroupsPaginator,
         ListMlflowAppsPaginator,
         ListMlflowTrackingServersPaginator,
@@ -72,6 +83,8 @@ Usage::
         ListModelCardsPaginator,
         ListModelExplainabilityJobDefinitionsPaginator,
         ListModelMetadataPaginator,
+        ListModelMonitorConfigsPaginator,
+        ListModelMonitorExecutionsPaginator,
         ListModelPackageGroupsPaginator,
         ListModelPackagesPaginator,
         ListModelQualityJobDefinitionsPaginator,
@@ -90,6 +103,7 @@ Usage::
         ListPipelineVersionsPaginator,
         ListPipelinesPaginator,
         ListProcessingJobsPaginator,
+        ListProjectsPaginator,
         ListResourceCatalogsPaginator,
         ListSpacesPaginator,
         ListStageDevicesPaginator,
@@ -138,7 +152,9 @@ Usage::
     transform_job_completed_or_stopped_waiter: TransformJobCompletedOrStoppedWaiter = client.get_waiter("transform_job_completed_or_stopped")
 
     create_hub_content_presigned_urls_paginator: CreateHubContentPresignedUrlsPaginator = client.get_paginator("create_hub_content_presigned_urls")
+    describe_resource_associations_paginator: DescribeResourceAssociationsPaginator = client.get_paginator("describe_resource_associations")
     describe_training_plan_extension_history_paginator: DescribeTrainingPlanExtensionHistoryPaginator = client.get_paginator("describe_training_plan_extension_history")
+    get_capacity_reservation_usage_paginator: GetCapacityReservationUsagePaginator = client.get_paginator("get_capacity_reservation_usage")
     list_ai_benchmark_jobs_paginator: ListAIBenchmarkJobsPaginator = client.get_paginator("list_ai_benchmark_jobs")
     list_ai_recommendation_jobs_paginator: ListAIRecommendationJobsPaginator = client.get_paginator("list_ai_recommendation_jobs")
     list_ai_workload_configs_paginator: ListAIWorkloadConfigsPaginator = client.get_paginator("list_ai_workload_configs")
@@ -151,8 +167,13 @@ Usage::
     list_associations_paginator: ListAssociationsPaginator = client.get_paginator("list_associations")
     list_auto_ml_jobs_paginator: ListAutoMLJobsPaginator = client.get_paginator("list_auto_ml_jobs")
     list_candidates_for_auto_ml_job_paginator: ListCandidatesForAutoMLJobPaginator = client.get_paginator("list_candidates_for_auto_ml_job")
+    list_candidates_paginator: ListCandidatesPaginator = client.get_paginator("list_candidates")
+    list_capacity_reservations_paginator: ListCapacityReservationsPaginator = client.get_paginator("list_capacity_reservations")
     list_cluster_events_paginator: ListClusterEventsPaginator = client.get_paginator("list_cluster_events")
+    list_cluster_extension_versions_paginator: ListClusterExtensionVersionsPaginator = client.get_paginator("list_cluster_extension_versions")
+    list_cluster_extensions_paginator: ListClusterExtensionsPaginator = client.get_paginator("list_cluster_extensions")
     list_cluster_nodes_paginator: ListClusterNodesPaginator = client.get_paginator("list_cluster_nodes")
+    list_cluster_operations_paginator: ListClusterOperationsPaginator = client.get_paginator("list_cluster_operations")
     list_cluster_scheduler_configs_paginator: ListClusterSchedulerConfigsPaginator = client.get_paginator("list_cluster_scheduler_configs")
     list_clusters_paginator: ListClustersPaginator = client.get_paginator("list_clusters")
     list_code_repositories_paginator: ListCodeRepositoriesPaginator = client.get_paginator("list_code_repositories")
@@ -170,18 +191,22 @@ Usage::
     list_experiments_paginator: ListExperimentsPaginator = client.get_paginator("list_experiments")
     list_feature_groups_paginator: ListFeatureGroupsPaginator = client.get_paginator("list_feature_groups")
     list_flow_definitions_paginator: ListFlowDefinitionsPaginator = client.get_paginator("list_flow_definitions")
+    list_global_inference_gateways_paginator: ListGlobalInferenceGatewaysPaginator = client.get_paginator("list_global_inference_gateways")
     list_human_task_uis_paginator: ListHumanTaskUisPaginator = client.get_paginator("list_human_task_uis")
     list_hyper_parameter_tuning_jobs_paginator: ListHyperParameterTuningJobsPaginator = client.get_paginator("list_hyper_parameter_tuning_jobs")
     list_image_versions_paginator: ListImageVersionsPaginator = client.get_paginator("list_image_versions")
     list_images_paginator: ListImagesPaginator = client.get_paginator("list_images")
     list_inference_components_paginator: ListInferenceComponentsPaginator = client.get_paginator("list_inference_components")
     list_inference_experiments_paginator: ListInferenceExperimentsPaginator = client.get_paginator("list_inference_experiments")
+    list_inference_gateways_paginator: ListInferenceGatewaysPaginator = client.get_paginator("list_inference_gateways")
     list_inference_recommendations_job_steps_paginator: ListInferenceRecommendationsJobStepsPaginator = client.get_paginator("list_inference_recommendations_job_steps")
     list_inference_recommendations_jobs_paginator: ListInferenceRecommendationsJobsPaginator = client.get_paginator("list_inference_recommendations_jobs")
+    list_inference_routers_paginator: ListInferenceRoutersPaginator = client.get_paginator("list_inference_routers")
     list_job_schema_versions_paginator: ListJobSchemaVersionsPaginator = client.get_paginator("list_job_schema_versions")
     list_jobs_paginator: ListJobsPaginator = client.get_paginator("list_jobs")
     list_labeling_jobs_for_workteam_paginator: ListLabelingJobsForWorkteamPaginator = client.get_paginator("list_labeling_jobs_for_workteam")
     list_labeling_jobs_paginator: ListLabelingJobsPaginator = client.get_paginator("list_labeling_jobs")
+    list_leaderboards_paginator: ListLeaderboardsPaginator = client.get_paginator("list_leaderboards")
     list_lineage_groups_paginator: ListLineageGroupsPaginator = client.get_paginator("list_lineage_groups")
     list_mlflow_apps_paginator: ListMlflowAppsPaginator = client.get_paginator("list_mlflow_apps")
     list_mlflow_tracking_servers_paginator: ListMlflowTrackingServersPaginator = client.get_paginator("list_mlflow_tracking_servers")
@@ -191,6 +216,8 @@ Usage::
     list_model_cards_paginator: ListModelCardsPaginator = client.get_paginator("list_model_cards")
     list_model_explainability_job_definitions_paginator: ListModelExplainabilityJobDefinitionsPaginator = client.get_paginator("list_model_explainability_job_definitions")
     list_model_metadata_paginator: ListModelMetadataPaginator = client.get_paginator("list_model_metadata")
+    list_model_monitor_configs_paginator: ListModelMonitorConfigsPaginator = client.get_paginator("list_model_monitor_configs")
+    list_model_monitor_executions_paginator: ListModelMonitorExecutionsPaginator = client.get_paginator("list_model_monitor_executions")
     list_model_package_groups_paginator: ListModelPackageGroupsPaginator = client.get_paginator("list_model_package_groups")
     list_model_packages_paginator: ListModelPackagesPaginator = client.get_paginator("list_model_packages")
     list_model_quality_job_definitions_paginator: ListModelQualityJobDefinitionsPaginator = client.get_paginator("list_model_quality_job_definitions")
@@ -209,6 +236,7 @@ Usage::
     list_pipeline_versions_paginator: ListPipelineVersionsPaginator = client.get_paginator("list_pipeline_versions")
     list_pipelines_paginator: ListPipelinesPaginator = client.get_paginator("list_pipelines")
     list_processing_jobs_paginator: ListProcessingJobsPaginator = client.get_paginator("list_processing_jobs")
+    list_projects_paginator: ListProjectsPaginator = client.get_paginator("list_projects")
     list_resource_catalogs_paginator: ListResourceCatalogsPaginator = client.get_paginator("list_resource_catalogs")
     list_spaces_paginator: ListSpacesPaginator = client.get_paginator("list_spaces")
     list_stage_devices_paginator: ListStageDevicesPaginator = client.get_paginator("list_stage_devices")
@@ -233,7 +261,9 @@ Usage::
 from .client import SageMakerClient
 from .paginator import (
     CreateHubContentPresignedUrlsPaginator,
+    DescribeResourceAssociationsPaginator,
     DescribeTrainingPlanExtensionHistoryPaginator,
+    GetCapacityReservationUsagePaginator,
     ListActionsPaginator,
     ListAIBenchmarkJobsPaginator,
     ListAIRecommendationJobsPaginator,
@@ -246,8 +276,13 @@ from .paginator import (
     ListAssociationsPaginator,
     ListAutoMLJobsPaginator,
     ListCandidatesForAutoMLJobPaginator,
+    ListCandidatesPaginator,
+    ListCapacityReservationsPaginator,
     ListClusterEventsPaginator,
+    ListClusterExtensionsPaginator,
+    ListClusterExtensionVersionsPaginator,
     ListClusterNodesPaginator,
+    ListClusterOperationsPaginator,
     ListClusterSchedulerConfigsPaginator,
     ListClustersPaginator,
     ListCodeRepositoriesPaginator,
@@ -265,18 +300,22 @@ from .paginator import (
     ListExperimentsPaginator,
     ListFeatureGroupsPaginator,
     ListFlowDefinitionsPaginator,
+    ListGlobalInferenceGatewaysPaginator,
     ListHumanTaskUisPaginator,
     ListHyperParameterTuningJobsPaginator,
     ListImagesPaginator,
     ListImageVersionsPaginator,
     ListInferenceComponentsPaginator,
     ListInferenceExperimentsPaginator,
+    ListInferenceGatewaysPaginator,
     ListInferenceRecommendationsJobsPaginator,
     ListInferenceRecommendationsJobStepsPaginator,
+    ListInferenceRoutersPaginator,
     ListJobSchemaVersionsPaginator,
     ListJobsPaginator,
     ListLabelingJobsForWorkteamPaginator,
     ListLabelingJobsPaginator,
+    ListLeaderboardsPaginator,
     ListLineageGroupsPaginator,
     ListMlflowAppsPaginator,
     ListMlflowTrackingServersPaginator,
@@ -286,6 +325,8 @@ from .paginator import (
     ListModelCardVersionsPaginator,
     ListModelExplainabilityJobDefinitionsPaginator,
     ListModelMetadataPaginator,
+    ListModelMonitorConfigsPaginator,
+    ListModelMonitorExecutionsPaginator,
     ListModelPackageGroupsPaginator,
     ListModelPackagesPaginator,
     ListModelQualityJobDefinitionsPaginator,
@@ -304,6 +345,7 @@ from .paginator import (
     ListPipelinesPaginator,
     ListPipelineVersionsPaginator,
     ListProcessingJobsPaginator,
+    ListProjectsPaginator,
     ListResourceCatalogsPaginator,
     ListSpacesPaginator,
     ListStageDevicesPaginator,
@@ -344,9 +386,11 @@ Client = SageMakerClient
 __all__ = (
     "Client",
     "CreateHubContentPresignedUrlsPaginator",
+    "DescribeResourceAssociationsPaginator",
     "DescribeTrainingPlanExtensionHistoryPaginator",
     "EndpointDeletedWaiter",
     "EndpointInServiceWaiter",
+    "GetCapacityReservationUsagePaginator",
     "ImageCreatedWaiter",
     "ImageDeletedWaiter",
     "ImageUpdatedWaiter",
@@ -364,8 +408,13 @@ __all__ = (
     "ListAssociationsPaginator",
     "ListAutoMLJobsPaginator",
     "ListCandidatesForAutoMLJobPaginator",
+    "ListCandidatesPaginator",
+    "ListCapacityReservationsPaginator",
     "ListClusterEventsPaginator",
+    "ListClusterExtensionVersionsPaginator",
+    "ListClusterExtensionsPaginator",
     "ListClusterNodesPaginator",
+    "ListClusterOperationsPaginator",
     "ListClusterSchedulerConfigsPaginator",
     "ListClustersPaginator",
     "ListCodeRepositoriesPaginator",
@@ -383,18 +432,22 @@ __all__ = (
     "ListExperimentsPaginator",
     "ListFeatureGroupsPaginator",
     "ListFlowDefinitionsPaginator",
+    "ListGlobalInferenceGatewaysPaginator",
     "ListHumanTaskUisPaginator",
     "ListHyperParameterTuningJobsPaginator",
     "ListImageVersionsPaginator",
     "ListImagesPaginator",
     "ListInferenceComponentsPaginator",
     "ListInferenceExperimentsPaginator",
+    "ListInferenceGatewaysPaginator",
     "ListInferenceRecommendationsJobStepsPaginator",
     "ListInferenceRecommendationsJobsPaginator",
+    "ListInferenceRoutersPaginator",
     "ListJobSchemaVersionsPaginator",
     "ListJobsPaginator",
     "ListLabelingJobsForWorkteamPaginator",
     "ListLabelingJobsPaginator",
+    "ListLeaderboardsPaginator",
     "ListLineageGroupsPaginator",
     "ListMlflowAppsPaginator",
     "ListMlflowTrackingServersPaginator",
@@ -404,6 +457,8 @@ __all__ = (
     "ListModelCardsPaginator",
     "ListModelExplainabilityJobDefinitionsPaginator",
     "ListModelMetadataPaginator",
+    "ListModelMonitorConfigsPaginator",
+    "ListModelMonitorExecutionsPaginator",
     "ListModelPackageGroupsPaginator",
     "ListModelPackagesPaginator",
     "ListModelQualityJobDefinitionsPaginator",
@@ -422,6 +477,7 @@ __all__ = (
     "ListPipelineVersionsPaginator",
     "ListPipelinesPaginator",
     "ListProcessingJobsPaginator",
+    "ListProjectsPaginator",
     "ListResourceCatalogsPaginator",
     "ListSpacesPaginator",
     "ListStageDevicesPaginator",

@@ -1,4 +1,4 @@
-#!/usr/bin/env -S abxpkg run --script --deps-from=./config.json:required_binaries python3
+#!/usr/bin/env -S abxpkg run --script python3
 # /// script
 # requires-python = ">=3.12"
 # ///
@@ -25,8 +25,10 @@ signal.signal(signal.SIGTERM, signal.SIG_IGN)
 # consume a meaningful part of that budget on cold or busy machines.
 STARTED_AT = time.monotonic()
 
+from abx_plugins.plugins.base.utils import emit_process_ready
+
 if any(arg == "--url" or arg.startswith("--url=") for arg in sys.argv[1:]):
-    print("favicon extraction started", flush=True)
+    emit_process_ready("favicon extraction started")
 
 import hashlib
 import json

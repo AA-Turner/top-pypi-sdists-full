@@ -22,7 +22,7 @@ pub(super) fn ensure_zig_wrappers(
     triple: &str,
 ) -> Result<ZigWrappers, SoldrError> {
     let zig_target = rust_target_to_zig_target(triple)?;
-    let dir = paths.bin.join(SHIM_DIR_BASENAME).join(triple);
+    let dir = paths.bin.join(SHIM_DIR_BASENAME).join(triple.trim());
     std::fs::create_dir_all(&dir)?;
 
     let ext = crate::platform::executable::name::script_suffix();
@@ -31,9 +31,10 @@ pub(super) fn ensure_zig_wrappers(
     let ar = dir.join(format!("ar{ext}"));
     let ranlib = dir.join(format!("ranlib{ext}"));
 
-    let is_darwin = triple.ends_with("-apple-darwin");
-    write_wrapper(&cc, &render_cc_wrapper("cc", zig_target, is_darwin))?;
-    write_wrapper(&cxx, &render_cc_wrapper("c++", zig_target, is_darwin))?;
+    let is_darwin = crate::core::TargetTriple::from_triple(triple)
+        .is_ok_and(crate::core::TargetTriple::is_darwin);
+    write_wrapper(&cc, &render_cc_wrapper("cc", &zig_target, is_darwin))?;
+    write_wrapper(&cxx, &render_cc_wrapper("c++", &zig_target, is_darwin))?;
     write_wrapper(&ar, &render_tool_wrapper("ar"))?;
     write_wrapper(&ranlib, &render_tool_wrapper("ranlib"))?;
 
@@ -45,19 +46,34 @@ pub(super) fn ensure_zig_wrappers(
     })
 }
 
-fn rust_target_to_zig_target(triple: &str) -> Result<&'static str, SoldrError> {
-    match triple {
-        "x86_64-unknown-linux-gnu" => Ok("x86_64-linux-gnu"),
-        "aarch64-unknown-linux-gnu" => Ok("aarch64-linux-gnu"),
-        "x86_64-unknown-linux-musl" => Ok("x86_64-linux-musl"),
-        "aarch64-unknown-linux-musl" => Ok("aarch64-linux-musl"),
-        "x86_64-pc-windows-gnu" => Ok("x86_64-windows-gnu"),
-        "x86_64-apple-darwin" => Ok("x86_64-macos-none"),
-        "aarch64-apple-darwin" => Ok("aarch64-macos-none"),
-        _ => Err(SoldrError::UnsupportedPlatform(format!(
-            "soldr cargo zigbuild env bootstrap does not support target `{triple}`"
-        ))),
-    }
+fn rust_target_to_zig_target(triple: &str) -> Result<String, SoldrError> {
+    use crate::core::TargetTriple;
+
+    let (parsed, glibc_floor) =
+        TargetTriple::parse_with_optional_glibc_floor(triple).map_err(|_| {
+            SoldrError::UnsupportedPlatform(format!(
+                "soldr cargo zigbuild env bootstrap does not support target `{triple}`"
+            ))
+        })?;
+
+    let base = match parsed {
+        TargetTriple::X86_64_UNKNOWN_LINUX_GNU => "x86_64-linux-gnu",
+        TargetTriple::AARCH64_UNKNOWN_LINUX_GNU => "aarch64-linux-gnu",
+        TargetTriple::X86_64_UNKNOWN_LINUX_MUSL => "x86_64-linux-musl",
+        TargetTriple::AARCH64_UNKNOWN_LINUX_MUSL => "aarch64-linux-musl",
+        TargetTriple::X86_64_PC_WINDOWS_GNU => "x86_64-windows-gnu",
+        TargetTriple::X86_64_APPLE_DARWIN => "x86_64-macos-none",
+        TargetTriple::AARCH64_APPLE_DARWIN => "aarch64-macos-none",
+        _ => {
+            return Err(SoldrError::UnsupportedPlatform(format!(
+                "soldr cargo zigbuild env bootstrap does not support target `{triple}`"
+            )));
+        }
+    };
+    Ok(match glibc_floor {
+        Some(floor) => format!("{base}.{floor}"),
+        None => base.to_owned(),
+    })
 }
 
 fn render_cc_wrapper(subcommand: &str, zig_target: &str, is_darwin: bool) -> String {
@@ -170,6 +186,26 @@ mod tests {
             rust_target_to_zig_target("x86_64-pc-windows-gnu").unwrap(),
             "x86_64-windows-gnu"
         );
+    }
+
+    #[test]
+    fn maps_linux_gnu_targets_with_glibc_floor_suffix() {
+        assert_eq!(
+            rust_target_to_zig_target("aarch64-unknown-linux-gnu.2.17").unwrap(),
+            "aarch64-linux-gnu.2.17"
+        );
+        assert_eq!(
+            rust_target_to_zig_target("x86_64-unknown-linux-gnu.2.17").unwrap(),
+            "x86_64-linux-gnu.2.17"
+        );
+        assert!(matches!(
+            rust_target_to_zig_target("aarch64-unknown-linux-musl.2.17"),
+            Err(SoldrError::UnsupportedPlatform(_))
+        ));
+        assert!(matches!(
+            rust_target_to_zig_target("aarch64-unknown-linux-gnu.2..17"),
+            Err(SoldrError::UnsupportedPlatform(_))
+        ));
     }
 
     #[test]

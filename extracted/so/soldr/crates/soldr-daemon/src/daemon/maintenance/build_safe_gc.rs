@@ -61,13 +61,22 @@ pub(super) fn sweep_pep517(
     paths: &SoldrPaths,
     now: SystemTime,
     policy_actions: &[crate::cache_lib::gc_policy::EvictionAction],
+    should_stop: &dyn Fn() -> bool,
 ) -> (ComponentOutcome, ComponentOutcome) {
+    if should_stop() {
+        return (ComponentOutcome::default(), ComponentOutcome::default());
+    }
     let max_age = policy_actions
         .iter()
-        .find(|action| action.category_id == "pep517_targets")
+        .find(|action| {
+            action.category_id == crate::cache_lib::gc_policy::GcCategoryId::Pep517Targets
+        })
         .and_then(|action| action.older_than)
         .unwrap_or(crate::cache_lib::pep517_gc::PRESSURE_MAX_AGE);
     let targets = sweep_pep517_targets(paths, now, policy_actions);
+    if should_stop() {
+        return (targets, ComponentOutcome::default());
+    }
     let wheels = crate::cache_lib::pep517_gc::sweep_wheels(paths, now, max_age);
     let wheels_outcome = ComponentOutcome {
         items_removed: wheels.removed as u64,
@@ -84,7 +93,9 @@ pub(super) fn sweep_pep517_targets(
 ) -> ComponentOutcome {
     let max_age = policy_actions
         .iter()
-        .find(|action| action.category_id == "pep517_targets")
+        .find(|action| {
+            action.category_id == crate::cache_lib::gc_policy::GcCategoryId::Pep517Targets
+        })
         .and_then(|action| action.older_than)
         .unwrap_or(crate::cache_lib::pep517_gc::PRESSURE_MAX_AGE);
     let pep = crate::cache_lib::pep517_gc::sweep(paths, now, max_age);
@@ -135,8 +146,8 @@ pub(super) fn run_if_due(
     let protected_exes: Vec<PathBuf> =
         crate::daemon::other_generations::recorded_generation_owners(paths)
             .into_iter()
-            .filter(|owner| crate::daemon::lifecycle::pid_is_alive(owner.pid))
-            .map(|owner| owner.exe)
+            .filter(|owner| crate::daemon::lifecycle::pid_is_alive(owner.pid.get()))
+            .map(|owner| owner.exe.into_path_buf())
             .collect();
     let retired = crate::cache_lib::retired_versions_gc::sweep_default(paths, now, &protected_exes);
     out.retired_versions = ComponentOutcome {
@@ -174,17 +185,30 @@ pub(super) async fn run_deferred_build_safe_pass(
     force: bool,
     status: &mut MaintenanceStatus,
 ) {
+    if context.shutdown.is_requested() {
+        return;
+    }
     if run_store && status.zccache_measured_at_ms.is_none() && status.zccache_error.is_none() {
         measure_store(context, false, now, status).await;
+    }
+    if context.shutdown.is_requested() {
+        return;
     }
     let paths = context.paths.clone();
     let shutdown = Arc::clone(&context.shutdown);
     let work = context
         .activity
         .worker(None, move || {
+            if shutdown.is_requested() {
+                return (
+                    None,
+                    ComponentOutcome::default(),
+                    BuildSafeGcOutcomes::default(),
+                );
+            }
             let config = paths.load_config().unwrap_or_default();
             let policy_actions = daemon_policy_actions(config, kind);
-            let legacy = run_store
+            let legacy = (run_store && !shutdown.is_requested())
                 .then(|| legacy_zccache_outcome(&paths, kind, now, &policy_actions))
                 .flatten();
             let toolchain =
@@ -220,7 +244,7 @@ pub(super) async fn run_deferred_build_safe_pass(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::daemon::maintenance::tests::{completed_pass, store_test_daemon_identity};
+    use crate::daemon::maintenance::tests::completed_pass;
     use crate::daemon::maintenance::{run_once, MaintenanceActivity, ShutdownSignal};
     use crate::zccache_embedded::SoldrZccacheService;
     use std::path::Path;

@@ -18,12 +18,20 @@ The supervisor can:
 
 from __future__ import annotations
 
+import inspect
 import logging
 import time
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
+from agntspace.agent.step_handoff import (
+    HandoffLimits,
+    earlier_results_block,
+    load_limits,
+    own_draft_block,
+    step_failed,
+)
 from agntspace.llm.base import Message
 
 if TYPE_CHECKING:
@@ -35,6 +43,10 @@ log = logging.getLogger(__name__)
 
 # Maximum supervisor iterations to prevent runaway loops
 MAX_ITERATIONS = 15
+
+# Times the supervisor may start one step in a run. The prompt asks it to stop
+# earlier; this is the engine's own bound.
+MAX_STEP_ATTEMPTS = 3
 
 # Per-step timeout (seconds). Prevents a stuck agent (hung LLM call,
 # slow scrape, etc.) from blocking the whole workflow indefinitely.
@@ -81,6 +93,48 @@ DECIDE_TIMEOUT_SECONDS = 60.0
 STEP_RETRY_BASE_SECONDS = 2.0
 STEP_RETRY_CAP_SECONDS = 30.0
 
+# What ``on_step`` is told about a step. One vocabulary, owned here: the chat's
+# team job used to count two words of its own ("done" / "failed") that the
+# supervisor never said, and so reported every run as having done nothing.
+STEP_RUNNING = "running"
+STEP_COMPLETED = "completed"
+STEP_FAILED = "failed"
+STEP_SKIPPED = "skipped"
+
+
+# arch:deterministic — the grammar of a decision line, not a judgement about it.
+_QUOTES = "\"“”„«»"
+_AROUND_AN_ID = "`*<>[](),;:'." + _QUOTES
+
+
+def _split_step_args(args: str) -> tuple[list[str], str]:
+    """The step ids of a decision line, and the quoted words after them.
+
+    ``tell "the code word"`` names the step ``tell``. Models add a note where
+    the format has none, and dress an id up as code or in bold; read as one
+    string that was a step nobody had defined.
+    """
+    cut = next((i for i, ch in enumerate(args) if ch in _QUOTES), len(args))
+    ids = [t for t in (raw.strip(_AROUND_AN_ID) for raw in args[:cut].replace(",", " ").split()) if t]
+    note = args[cut:].strip()
+    return ids, note[1:].rstrip().rstrip(_QUOTES).strip() if note else ""
+
+
+async def notify_step(on_step: Any | None, step_id: str, status: str, result: str | None = None) -> None:
+    """Tell a listener about a step. The callback may be plain or async.
+
+    Progress is a courtesy to whoever is watching, so a listener that breaks
+    is logged and never ends the run it was only observing.
+    """
+    if on_step is None:
+        return
+    try:
+        outcome = on_step(step_id, status, result)
+        if inspect.isawaitable(outcome):
+            await outcome
+    except Exception:
+        log.warning("step listener failed for %s (%s)", step_id, status, exc_info=True)
+
 
 @dataclass
 class CritiqueSpec:
@@ -106,6 +160,14 @@ class CritiqueSpec:
     rubric: list[str] = field(default_factory=list)  # extra dimensions beyond default
 
 
+# WFL1-02: what kind of work a step is. Only ``agent`` and ``link`` can be
+# carried out by a stored run today; the other three are accepted in a file so
+# a workflow can be written before the package that moves such a step ships.
+# arch:deterministic — schema vocabulary, not strategy.
+STEP_KINDS = ("agent", "person", "approval", "automatic", "link")
+RUNNABLE_STEP_KINDS = frozenset({"agent", "link"})
+
+
 @dataclass
 class WorkflowStep:
     """A step in a workflow definition."""
@@ -118,6 +180,49 @@ class WorkflowStep:
     tools: list[str] = field(default_factory=list)
     critique: CritiqueSpec | None = None  # optional review loop (opt-in per step)
     model: str | None = None  # per-step model override (workflow author pins this step's model)
+    # WFL1-02. ``needs`` and ``optional`` are None when the file does not
+    # declare them: a declared ``optional: false`` still ends today's freedom.
+    phase: str = ""
+    kind: str = "agent"
+    produces: str = ""
+    needs: list[str] | None = None
+    optional: bool | None = None
+
+    @property
+    def output_name(self) -> str:
+        """The name the step's result is known by: ``produces``, else its id."""
+        return self.produces or self.id
+
+
+@dataclass
+class WorkflowPhase:
+    """A named stage of a workflow; its steps stand together, in phase order."""
+
+    id: str
+    label: str
+
+
+@dataclass
+class WorkflowInput:
+    """A value a person gives when starting a run."""
+
+    id: str
+    label: str
+    type: str
+    required: bool = False
+    options: list[str] = field(default_factory=list)
+    default: Any = None
+    description: str = ""
+
+
+@dataclass
+class WayBack:
+    """A declared return to an earlier step, read by the supervisor."""
+
+    from_step: str
+    to_step: str
+    label: str
+    when: str
 
 
 @dataclass
@@ -135,6 +240,23 @@ class WorkflowDef:
     # Agents page shows (was a field only the TypeScript copy had).
     origin: str = "shipped"
     icon: str = ""
+    phases: list[WorkflowPhase] = field(default_factory=list)
+    inputs: list[WorkflowInput] = field(default_factory=list)
+    ways_back: list[WayBack] = field(default_factory=list)
+
+    @property
+    def keeps_freedom(self) -> bool:
+        """True when the file declares none of the keys that fix the order.
+
+        Such a workflow keeps the judgment it had before stored runs: the
+        supervisor may skip any coming step and return to any finished one.
+        Without this the shipped workflows would lose skipping the day they
+        became runs.
+        """
+        return not (
+            self.phases or self.ways_back
+            or any(s.optional is not None or s.needs is not None for s in self.steps)
+        )
 
 
 @dataclass
@@ -284,7 +406,7 @@ class WorkflowSupervisor:
         self,
         workflow: WorkflowDef,
         context: str = "",
-        on_step: Any | None = None,  # callback(step_id, status, result)
+        on_step: Any | None = None,  # callback(step_id, STEP_*, result), plain or async
     ) -> WorkflowExecution:
         """Execute a workflow adaptively under supervisor control.
 
@@ -363,20 +485,21 @@ class WorkflowSupervisor:
             if decision.action == "skip":
                 for sid in decision.steps:
                     step_attempts[sid] = -1  # mark as skipped
-                    if on_step:
-                        on_step(sid, "skipped", decision.reason)
+                    await notify_step(on_step, sid, STEP_SKIPPED, decision.reason)
                 continue
 
             if decision.action in ("dispatch", "loop"):
                 for sid in decision.steps:
                     step = step_map.get(sid)
                     if not step:
-                        log.warning("Supervisor referenced unknown step: %s", sid)
+                        self._not_carried_out(execution, sid, "there is no step with that id")
                         continue
 
                     step_attempts[sid] = step_attempts.get(sid, 0) + 1
-                    if step_attempts[sid] > 3:
-                        log.warning("Step %s exceeded max attempts, skipping", sid)
+                    if step_attempts[sid] > MAX_STEP_ATTEMPTS:
+                        self._not_carried_out(
+                            execution, sid, f"it has already run {MAX_STEP_ATTEMPTS} times, which is the limit",
+                        )
                         continue
 
                     # G4: pace retries — a re-dispatch of a step that already
@@ -385,28 +508,20 @@ class WorkflowSupervisor:
                     if step_attempts[sid] >= 2:
                         await self._retry_backoff(step_attempts[sid], sid, workflow.id)
 
-                    if on_step:
-                        on_step(sid, "running", None)
+                    await notify_step(on_step, sid, STEP_RUNNING)
 
-                    # Build task prompt. The workflow-level ``context``
-                    # (e.g. ``goal:<slug>`` or an ad-hoc question) gets
-                    # prepended so the dispatched agent actually sees the
-                    # target — without this the agent would have to guess
-                    # from the step description alone, and the planner
-                    # would ask "what's the target?" (real bug seen in
-                    # live autoresearch run 6). Revision feedback is
-                    # layered on top when the supervisor chose ``loop``.
-                    task_parts: list[str] = []
-                    if context and context.strip():
-                        task_parts.append(f"Workflow target:\n{context.strip()}")
-                    task_parts.append(step.description)
-                    task = "\n\n".join(task_parts)
+                    # Revision feedback is layered on top of the step's task
+                    # when the supervisor chose ``loop``; the agent also gets
+                    # its own draft back, since "improve it" needs the "it".
+                    task = self._step_task(workflow, step, context, execution)
                     if decision.action == "loop" and decision.feedback:
                         original = task
+                        draft = self._own_draft(workflow, step, execution)
                         task = (
                             f"REVISION REQUESTED — previous output was insufficient.\n\n"
                             f"Feedback: {decision.feedback}\n\n"
-                            f"Original task: {original}\n\n"
+                            + (f"{draft}\n\n" if draft else "")
+                            + f"Original task: {original}\n\n"
                             f"Please address the feedback and produce an improved result."
                         )
 
@@ -427,8 +542,8 @@ class WorkflowSupervisor:
                     for r in results:
                         execution.step_results.append(r)
 
-                    if on_step and results:
-                        on_step(sid, "completed", results[-1].content[:200])
+                    if results:
+                        await self._notify_result(on_step, results[-1])
 
             elif decision.action == "parallel":
                 # Dispatch multiple steps concurrently
@@ -438,19 +553,21 @@ class WorkflowSupervisor:
                 for sid in decision.steps:
                     step = step_map.get(sid)
                     if not step:
+                        self._not_carried_out(execution, sid, "there is no step with that id")
                         continue
                     step_attempts[sid] = step_attempts.get(sid, 0) + 1
-                    if on_step:
-                        on_step(sid, "running", None)
-                    tasks.append(self._dispatch_step(step, step.description, context, step_attempts[sid], workflow_id=workflow.id))
+                    await notify_step(on_step, sid, STEP_RUNNING)
+                    tasks.append(self._dispatch_step(
+                        step, self._step_task(workflow, step, context, execution),
+                        context, step_attempts[sid], workflow_id=workflow.id,
+                    ))
 
                 if tasks:
                     results = await asyncio.gather(*tasks, return_exceptions=True)
                     for r in results:
                         if isinstance(r, StepResult):
                             execution.step_results.append(r)
-                            if on_step:
-                                on_step(r.step_id, "completed", r.content[:200])
+                            await self._notify_result(on_step, r)
                         elif isinstance(r, Exception):
                             log.exception("Parallel step failed: %s", r)
         else:
@@ -463,6 +580,56 @@ class WorkflowSupervisor:
 
         await self._record_execution(workflow, execution)
         return execution
+
+    @staticmethod
+    def _not_carried_out(execution: WorkflowExecution, step_id: str, why: str) -> None:
+        """Keep, on the decision itself, why the engine did not act on it.
+
+        ``_decide`` shows it to the supervisor. Without that the supervisor saw
+        an unchanged history, made the same choice again, and used up its turns
+        without one step running.
+        """
+        log.warning("Supervisor decision not carried out: step %r, %s", step_id, why)
+        if execution.supervisor_log:
+            execution.supervisor_log[-1].setdefault("not_carried_out", []).append({"step": step_id, "why": why})
+
+    async def _notify_result(self, on_step: Any | None, result: StepResult) -> None:
+        """Report a finished step as what it was: a failure is not "completed"."""
+        status = STEP_FAILED if step_failed(result.content) else STEP_COMPLETED
+        await notify_step(on_step, result.step_id, status, result.content[:200])
+
+    def _handoff_limits(self, step: WorkflowStep, workflow_id: str) -> HandoffLimits:
+        """How much earlier material fits the model this step will run on."""
+        local = str(self._step_model(step, workflow_id) or "").startswith("ollama/")
+        return load_limits(self._skill_loader, local=local)
+
+    def _step_task(
+        self, workflow: WorkflowDef, step: WorkflowStep, context: str, execution: WorkflowExecution,
+    ) -> str:
+        """Everything a step is asked with, for every way a step can be started.
+
+        The workflow-level ``context`` (``goal:<slug>``, an ad-hoc question)
+        comes first so the agent knows the target; without it the planner asked
+        "what's the target?" (live autoresearch run 6). Then what the other
+        steps produced, then the step's own instruction last, where a model
+        reads it best.
+        """
+        parts: list[str] = []
+        if context and context.strip():
+            parts.append(f"Workflow target:\n{context.strip()}")
+        earlier = earlier_results_block(
+            execution.step_results, {s.id: s.label for s in workflow.steps},
+            step_id=step.id, limits=self._handoff_limits(step, workflow.id),
+        )
+        if earlier:
+            parts.append(earlier)
+        parts.append(step.description)
+        return "\n\n".join(parts)
+
+    def _own_draft(self, workflow: WorkflowDef, step: WorkflowStep, execution: WorkflowExecution) -> str:
+        """The step's own last result, or "" when it has none worth improving."""
+        mine = [r for r in execution.step_results if r.step_id == step.id]
+        return own_draft_block(mine[-1].content, self._handoff_limits(step, workflow.id)) if mine else ""
 
     async def _retry_backoff(self, attempt: int, step_id: str, workflow_id: str) -> None:
         """Sleep before re-dispatching a step (G4). Exponential with ±25%
@@ -917,6 +1084,10 @@ class WorkflowSupervisor:
         """
         if self._decisions is None:
             return
+        # The one that decided: the step's own, or the skill's default. Reading
+        # ``spec.threshold`` here formatted None as a number whenever a step
+        # used the default, and the row was lost in the except below.
+        threshold = self._resolve_threshold(spec)
         try:
             await self._decisions.record(
                 actor=spec.agent,
@@ -928,7 +1099,7 @@ class WorkflowSupervisor:
                 rationale=(
                     f"Critique of step '{step.id}' "
                     + (f"failed: {error[:120]}" if error
-                       else f"scored {score:.2f} (threshold {spec.threshold:.2f}, "
+                       else f"scored {score:.2f} (threshold {threshold:.2f}, "
                             f"{'pass' if passed else 'revise'})")
                 ),
                 result_status="failed" if error else ("pass" if passed else "revise"),
@@ -939,7 +1110,7 @@ class WorkflowSupervisor:
                     "step": step.id,
                     "critic": spec.agent,
                     "score": score,
-                    "threshold": spec.threshold,
+                    "threshold": threshold,
                     "parse_ok": parse_ok,
                     "error": error[:300] if error else "",
                 },
@@ -1009,7 +1180,7 @@ class WorkflowSupervisor:
             critique = await self._run_critique(
                 step=step,
                 primary_result=result,
-                original_task=step.description,
+                original_task=task,
                 context=context,
                 execution=execution,
             )
@@ -1060,12 +1231,14 @@ class WorkflowSupervisor:
             attempt += 1
             reflections_block = self._reflexion_block_for(step, result.agent_key)
             reflections_suffix = f"\n\n{reflections_block}" if reflections_block else ""
+            draft = own_draft_block(result.content, self._handoff_limits(step, workflow_id))
+            draft_suffix = f"\n\n{draft}" if draft else ""
             current_task = (
                 f"REVISION REQUESTED — a reviewer scored your previous output "
                 f"{critique.score:.2f}, below the threshold of {threshold:.2f}.\n\n"
                 f"{self._format_revision_feedback(critique)}"
-                f"{reflections_suffix}\n\n"
-                f"Original task: {step.description}\n\n"
+                f"{reflections_suffix}{draft_suffix}\n\n"
+                f"Original task: {task}\n\n"
                 f"Produce an improved version addressing the concerns above."
             )
 
@@ -1077,18 +1250,22 @@ class WorkflowSupervisor:
         Fail-open to the cloud number: an orchestrator that cannot answer
         leaves the behaviour exactly as it was before this existed.
         """
+        return step_timeout_for(self._step_model(step, workflow_id))
+
+    def _step_model(self, step: WorkflowStep, workflow_id: str = "") -> str | None:
+        """The model this step will run on, by the orchestrator's own resolver.
+        None when it cannot say; callers then take the cloud numbers."""
         resolve = getattr(self._orchestrator, "resolve_model_for_agent", None)
         if not callable(resolve):
-            return STEP_TIMEOUT_SECONDS
+            return None
         try:
-            model = resolve(
+            return resolve(
                 step.agent_key, workflow=workflow_id or None,
                 model_override=step.model,
             )
         except Exception:
-            log.debug("step timeout: model unresolvable for %s", step.agent_key, exc_info=True)
-            return STEP_TIMEOUT_SECONDS
-        return step_timeout_for(model)
+            log.debug("model unresolvable for %s", step.agent_key, exc_info=True)
+            return None
 
     async def _dispatch_step(
         self,
@@ -1166,6 +1343,121 @@ class WorkflowSupervisor:
                 iteration=attempt,
             )
 
+    # ─── Stored runs (WFL1-02) ────────────────────────────────────────
+    #
+    # A stored run (workflow_runs/engine.py) carries a workflow out one step
+    # per work-queue job, with the order fixed by the definition. It needs
+    # three things from the supervisor: who it is, one bounded question, and
+    # one step with its critique and revisions. ``execute`` stays for the
+    # chat's team job until WFL1-03 makes that a run too.
+
+    def persona(self, workflow: WorkflowDef) -> dict[str, Any]:
+        """The supervisor's name, role, character, expertise and team, as the
+        prompts present it. ``installed`` is False when the workflow names a
+        supervisor that is not an installed agent (the generic coordinator
+        stands in)."""
+        sup_agent = self._orchestrator.agents.get(workflow.supervisor) if workflow.supervisor else None
+        if sup_agent:
+            team = "\n".join(
+                f"- **{self._orchestrator.agents[k].name}** ({k})" if k in self._orchestrator.agents
+                else f"- {k} (not loaded)"
+                for k in sup_agent.team
+            ) or "No team defined."
+            return {
+                "installed": True, "name": sup_agent.name, "role": sup_agent.role,
+                "personality": sup_agent.personality, "expertise": sup_agent.capabilities, "team": team,
+            }
+        return {
+            "installed": False, "name": "Workflow Supervisor", "role": "workflow coordinator",
+            "personality": "Efficient and adaptive. Makes routing decisions based on results.",
+            "expertise": "", "team": "Team members defined per workflow step.",
+        }
+
+    def report_missing_supervisor(self, workflow: WorkflowDef) -> None:
+        """B4: a workflow naming a supervisor that is not installed used to run
+        under the generic persona with no trace — a user-authored workflow with
+        a typo produced a plausible-looking run. Say so, once per run."""
+        log.warning(
+            "workflow %s names supervisor %r, which is not an installed agent; using the generic coordinator",
+            workflow.id, workflow.supervisor,
+        )
+        if self._activity is not None:
+            try:
+                self._activity.log(
+                    category="agent", action="workflow_supervisor_missing",
+                    summary=f"Workflow {workflow.id} names supervisor {workflow.supervisor!r}, which is not installed — ran with the generic coordinator",
+                    details={"workflow": workflow.id, "supervisor": workflow.supervisor}, importance="medium",
+                )
+            except Exception:  # noqa: BLE001
+                log.debug("workflow_supervisor_missing event failed", exc_info=True)
+
+    async def ask(self, system: str, question: str, *, timeout: float, max_tokens: int = 300) -> str | None:
+        """One bounded question to the supervisor's model.
+
+        None when it does not answer in time or fails: the caller has an order
+        to fall back on and records that it did (no silent default).
+        """
+        import asyncio as _asyncio
+
+        try:
+            response = await _asyncio.wait_for(
+                self._llm.complete(
+                    messages=[Message(role="user", content=question)],
+                    system=system, max_tokens=max_tokens, temperature=0.1,
+                ),
+                timeout=timeout,
+            )
+        except TimeoutError:
+            log.warning("supervisor question timed out after %.0fs", timeout)
+            return None
+        except Exception:
+            log.warning("supervisor question failed", exc_info=True)
+            return None
+        return str(getattr(response, "content", "") or "")
+
+    def step_model(self, step: WorkflowStep, workflow_id: str = "") -> str | None:
+        """The model a step will run on, by the orchestrator's resolver."""
+        return self._step_model(step, workflow_id)
+
+    async def run_step(
+        self,
+        workflow: WorkflowDef,
+        step: WorkflowStep,
+        *,
+        context: str,
+        earlier: list[StepResult],
+        note: str = "",
+        own_draft: str = "",
+        attempt: int = 1,
+    ) -> tuple[list[StepResult], list[dict[str, Any]]]:
+        """Carry out one step of a stored run, with its critique and revisions.
+
+        ``earlier`` holds the results the step is handed (already chosen by
+        the run: only the current turn, only what the step ``needs``).
+        ``note`` is the reason it is done again (a way back or a retry), and
+        ``own_draft`` its last result. Returns the results — the last is the
+        accepted one — and the critique entries the review loop logged.
+        """
+        self._reset_reflexion()
+        execution = WorkflowExecution(
+            workflow_id=workflow.id, started_at=datetime.now(UTC).isoformat(), step_results=list(earlier),
+        )
+        task = self._step_task(workflow, step, context, execution)
+        if note:
+            draft = own_draft_block(own_draft, self._handoff_limits(step, workflow.id)) if own_draft else ""
+            task = (
+                f"REVISION REQUESTED — previous output was insufficient.\n\n"
+                f"Feedback: {note}\n\n"
+                + (f"{draft}\n\n" if draft else "")
+                + f"Original task: {task}\n\n"
+                f"Please address the feedback and produce an improved result."
+            )
+        results = await self._dispatch_step_with_critique(
+            step=step, task=task, context=context, first_attempt=attempt,
+            execution=execution, workflow_id=workflow.id,
+        )
+        return results, list(execution.supervisor_log)
+
     async def _decide(
         self,
         workflow: WorkflowDef,
@@ -1210,47 +1502,29 @@ class WorkflowSupervisor:
                     f"Result:\n{content_preview}"
                 )
 
-        # Resolve supervisor agent personality
-        sup_agent = self._orchestrator.agents.get(workflow.supervisor) if workflow.supervisor else None
-        if sup_agent:
-            sup_name = sup_agent.name
-            sup_role = sup_agent.role
-            sup_personality = sup_agent.personality
-            sup_expertise = sup_agent.capabilities
-            team_desc = "\n".join(
-                f"- **{self._orchestrator.agents[k].name}** ({k})" if k in self._orchestrator.agents
-                else f"- {k} (not loaded)"
-                for k in sup_agent.team
-            ) or "No team defined."
-        else:
-            # B4: a workflow naming a supervisor that is not installed used to run
-            # under this generic persona with no trace — a user-authored workflow
-            # with a typo produced a plausible-looking run. Say so, once per run.
-            if workflow.supervisor and not execution.supervisor_log:
-                log.warning("workflow %s names supervisor %r, which is not an installed agent; using the generic coordinator", workflow.id, workflow.supervisor)
-                if self._activity is not None:
-                    try:
-                        self._activity.log(
-                            category="agent", action="workflow_supervisor_missing",
-                            summary=f"Workflow {workflow.id} names supervisor {workflow.supervisor!r}, which is not installed — ran with the generic coordinator",
-                            details={"workflow": workflow.id, "supervisor": workflow.supervisor}, importance="medium",
-                        )
-                    except Exception:  # noqa: BLE001
-                        log.debug("workflow_supervisor_missing event failed", exc_info=True)
-            sup_name = "Workflow Supervisor"
-            sup_role = "workflow coordinator"
-            sup_personality = "Efficient and adaptive. Makes routing decisions based on results."
-            sup_expertise = ""
-            team_desc = "Team members defined per workflow step."
+        refused = [
+            f"- {entry.get('action')} {item['step']}: {item['why']}."
+            for entry in execution.supervisor_log for item in entry.get("not_carried_out") or []
+        ]
+        if refused:
+            ids = ", ".join(s.id for s in workflow.steps)
+            history_parts.append(
+                "### Decisions that were NOT carried out\n" + "\n".join(refused)
+                + f"\nDo not repeat them. The step ids are: {ids}."
+            )
+
+        persona = self.persona(workflow)
+        if not persona["installed"] and workflow.supervisor and not execution.supervisor_log:
+            self.report_missing_supervisor(workflow)
 
         prompt = _SUPERVISOR_PROMPT.format(
-            supervisor_name=sup_name,
-            supervisor_role=sup_role,
-            supervisor_personality=sup_personality,
-            supervisor_expertise=sup_expertise,
+            supervisor_name=persona["name"],
+            supervisor_role=persona["role"],
+            supervisor_personality=persona["personality"],
+            supervisor_expertise=persona["expertise"],
             workflow_name=workflow.name,
             workflow_description=workflow.description,
-            team_description=team_desc,
+            team_description=persona["team"],
             steps_description="\n".join(steps_desc),
             execution_history="\n\n".join(history_parts),
         )
@@ -1358,35 +1632,12 @@ class WorkflowSupervisor:
         if action == "abort":
             return SupervisorDecision(action="abort", reason=reason or args.strip('" '))
 
-        if action == "dispatch":
-            return SupervisorDecision(action="dispatch", steps=[args.strip()], reason=reason)
-
-        if action == "parallel":
-            step_ids = args.split()
-            return SupervisorDecision(action="parallel", steps=step_ids, reason=reason)
-
-        if action == "loop":
-            # loop step_id "feedback text"
-            loop_match = re.match(r'(\S+)\s+"(.+)"', args)
-            if loop_match:
-                return SupervisorDecision(
-                    action="loop",
-                    steps=[loop_match.group(1)],
-                    feedback=loop_match.group(2),
-                    reason=reason,
-                )
-            # Fallback: just step_id
-            return SupervisorDecision(action="loop", steps=[args.split()[0]] if args else [], reason=reason)
-
-        if action == "skip":
-            skip_match = re.match(r'(\S+)\s+"(.+)"', args)
-            if skip_match:
-                return SupervisorDecision(
-                    action="skip",
-                    steps=[skip_match.group(1)],
-                    reason=reason or skip_match.group(2),
-                )
-            return SupervisorDecision(action="skip", steps=[args.split()[0]] if args else [], reason=reason)
+        if action in ("dispatch", "parallel", "loop", "skip"):
+            steps, note = _split_step_args(args)
+            return SupervisorDecision(
+                action=action, steps=steps, feedback=note,
+                reason=reason or (note if action == "skip" else ""),
+            )
 
         # G4 (2026-07-20): the fallback used to treat any unrecognized output
         # as `dispatch <first-token>` — fabricating a step id from garbage.

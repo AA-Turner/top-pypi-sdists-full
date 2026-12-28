@@ -8,11 +8,10 @@ import os
 import socket
 import ssl
 import stat
-import sys
 import time
 from collections.abc import Awaitable, Callable, Iterable, Sequence
 from pathlib import Path, PurePosixPath
-from typing import Any, Literal, TypedDict, TypeVar
+from typing import Any, Concatenate, Literal, ParamSpec, TypedDict, TypeVar, Unpack
 
 from . import errors, pathio
 from .common import (
@@ -26,14 +25,6 @@ from .common import (
     setlocale,
     wrap_with_container,
 )
-
-if sys.version_info >= (3, 11):
-    from typing import Concatenate, ParamSpec, Unpack  # type: ignore[assignment,unused-ignore]
-else:
-    from typing import Concatenate
-
-    from typing_extensions import ParamSpec, Unpack
-
 
 __all__ = (
     "Permission",
@@ -157,7 +148,9 @@ class User:
 
     async def get_permissions(self, path: str | PurePosixPath) -> Permission:
         """
-        Return nearest parent permission for `path`.
+        Return nearest parent permission for `path`. When no permission covers
+        `path` at all, access is denied, so an explicit, but incomplete
+        permission list can't silently grant more than it describes.
 
         :param path: path which permission you want to know
         :type path: :py:class:`str` or :py:class:`pathlib.PurePosixPath`
@@ -166,12 +159,16 @@ class User:
         """
         path = PurePosixPath(path)
         parents = filter(lambda p: p.is_parent(path), self.permissions)
-        perm = min(
+        permissions = min(
             parents,
             key=lambda p: len(path.relative_to(p.path).parts),
-            default=Permission(),
+            default=Permission(path, readable=False, writable=False),
         )
-        return perm
+        return permissions
+
+    async def is_path_readable(self, path: str | PurePosixPath) -> bool:
+        permissions = await self.get_permissions(path)
+        return permissions.readable
 
     def __repr__(self) -> str:
         return (
@@ -426,7 +423,7 @@ class ConnectionConditions:
                     asyncio.shield(aggregate),
                     timeout,
                 )
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 for future, message in futures.items():
                     if not future.done():
                         if self.fail_info is None:
@@ -527,6 +524,8 @@ class PathPermissions:
     writable = "writable"
 
     def __init__(self, *permissions: str) -> None:
+        if not permissions:
+            raise ValueError("You have to provide permissions. i.e. ('readable', 'writable')")
         self.permissions = permissions
 
     def __call__(
@@ -555,8 +554,7 @@ class PathPermissions:
                 if not getattr(current_permission, permission):
                     connection.response("550", "permission denied")
                     return True
-                return await f(cls, connection, rest, *args, **kwargs)
-            raise ValueError("You have to provide permissions. i.e. ('readable', 'writable')")
+            return await f(cls, connection, rest, *args, **kwargs)
 
         return wrapper  # type: ignore[return-value]
 
@@ -1119,6 +1117,7 @@ class Server:
             await self.user_manager.notify_logout(connection.user)
         del connection.user
         del connection.logged
+        del connection.rename_from
         state, user, info = await self.user_manager.get_user(rest)
         if state == AbstractUserManager.GetUserResponse.OK:
             code = "230"
@@ -1245,18 +1244,22 @@ class Server:
     @PathConditions(PathConditions.path_must_exists)
     @PathPermissions(PathPermissions.readable)
     async def mlsd(self, connection: Connection, rest: str | PurePosixPath) -> bool:
+        @worker
         @ConnectionConditions(
             ConnectionConditions.data_connection_made,
             wait=True,
             fail_code="425",
             fail_info="Can't open data connection",
         )
-        @worker
         async def mlsd_worker(self: "Server", connection: Connection, rest: str | PurePosixPath) -> bool:
             stream = connection.data_connection
             del connection.data_connection
             async with stream:
                 async for path in connection.path_io.list(real_path):
+                    current_virtual_path = virtual_path / path.name
+                    if not (await connection.user.is_path_readable(current_virtual_path)):
+                        logger.warning("path %s is not readable", current_virtual_path)
+                        continue
                     s = await self.build_mlsx_string(connection, path)
                     b = (s + END_OF_LINE).encode(encoding=self.encoding)
                     await stream.write(b)
@@ -1304,13 +1307,13 @@ class Server:
     @PathConditions(PathConditions.path_must_exists)
     @PathPermissions(PathPermissions.readable)
     async def list(self, connection: Connection, rest: str | PurePosixPath) -> bool:
+        @worker
         @ConnectionConditions(
             ConnectionConditions.data_connection_made,
             wait=True,
             fail_code="425",
             fail_info="Can't open data connection",
         )
-        @worker
         async def list_worker(self: "Server", connection: Connection, rest: str | PurePosixPath) -> bool:
             stream = connection.data_connection
             del connection.data_connection
@@ -1318,6 +1321,10 @@ class Server:
                 async for path in connection.path_io.list(real_path):
                     if not (await connection.path_io.exists(path)):
                         logger.warning("path %r does not exists", path)
+                        continue
+                    current_virtual_path = virtual_path / path.name
+                    if not (await connection.user.is_path_readable(current_virtual_path)):
+                        logger.warning("path %s is not readable", current_virtual_path)
                         continue
                     s = await self.build_list_string(connection, path)
                     b = (s + END_OF_LINE).encode(encoding=self.encoding)
@@ -1382,13 +1389,13 @@ class Server:
     )
     @PathPermissions(PathPermissions.writable)
     async def stor(self, connection: Connection, rest: str | PurePosixPath, mode: str = "wb") -> bool:
+        @worker
         @ConnectionConditions(
             ConnectionConditions.data_connection_made,
             wait=True,
             fail_code="425",
             fail_info="Can't open data connection",
         )
-        @worker
         async def stor_worker(self: "Server", connection: Connection, rest: str | PurePosixPath) -> bool:
             stream = connection.data_connection
             del connection.data_connection
@@ -1426,13 +1433,13 @@ class Server:
     )
     @PathPermissions(PathPermissions.readable)
     async def retr(self, connection: Connection, rest: str | PurePosixPath) -> bool:
+        @worker
         @ConnectionConditions(
             ConnectionConditions.data_connection_made,
             wait=True,
             fail_code="425",
             fail_info="Can't open data connection",
         )
-        @worker
         async def retr_worker(self: "Server", connection: Connection, rest: str | PurePosixPath) -> bool:
             stream = connection.data_connection
             del connection.data_connection

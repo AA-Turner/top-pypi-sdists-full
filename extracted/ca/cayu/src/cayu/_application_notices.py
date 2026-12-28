@@ -2,9 +2,17 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, TypeVar, cast
+from collections.abc import Mapping
+from typing import TYPE_CHECKING, Any, TypeVar, cast
 
-from cayu.notices import Notice, NoticeSeverity, NoticeStore
+from cayu._notice_details import redacted_details
+from cayu.notices import (
+    Notice,
+    NoticeFieldValue,
+    NoticeQuestion,
+    NoticeSeverity,
+    NoticeStore,
+)
 from cayu.runtime.application_lifecycle import _tracked_entrance
 
 _T = TypeVar("_T")
@@ -49,6 +57,11 @@ class NoticeEntrances:
         severity: NoticeSeverity = "warning",
         reopen: int | None = None,
         text_audience: str | None = None,
+        role: str | None = None,
+        agent: str | None = None,
+        link: str | None = None,
+        fields: Mapping[str, NoticeFieldValue] | None = None,
+        question: NoticeQuestion | None = None,
     ) -> Notice:
         """Tell a person about something, with no session to pause: an inbox notice.
 
@@ -58,11 +71,25 @@ class NoticeEntrances:
         pass through the app's secret redactor before the store sees them, so a cut to
         fit the record never keeps part of a secret the redactor would have hidden.
 
+        ``role`` names who it is for, ``agent`` what it is about, ``link`` the page to deal
+        with it on, and ``fields`` a few values the inbox shows (``cayu.notices``). Text in
+        ``fields`` is redacted; a configured secret anywhere else in them is refused.
+
+        ``question`` asks a person for an answer, which ``answer_notice`` records and the
+        returned notice carries on a later pass (``NoticeStore.raise_notice``). A choice
+        that holds a configured secret is refused.
+
         The notice store remembers that ``key`` was raised, across a restart when it is
         durable, so call this on every pass instead of storing that you already did.
         ``notice_store.get_notice(key)`` reads the notice and who acknowledged it.
         """
 
+        if isinstance(question, NoticeQuestion):
+            for choice in question.choices:
+                if _redacted(self, choice) != choice:
+                    raise ValueError("A question's choice holds a configured secret.")
+        # Only when given, so a store that overrides this without it still works.
+        asks: dict[str, Any] = {} if question is None else {"question": question}
         notice = await self._require_notice_store().raise_notice(
             key,
             _redacted(self, title),
@@ -70,19 +97,24 @@ class NoticeEntrances:
             severity=severity,
             reopen=reopen,
             text_audience=text_audience,
+            **asks,
+            **redacted_details(self.redact_json, role=role, agent=agent, link=link, fields=fields),
         )
         self._notices_changed()
         return notice
 
     @_tracked_entrance
     async def resolve_notice(
-        self: CayuApp, key: str, *, seen: Notice | None = None
+        self: CayuApp, key: str, *, seen: Notice | None = None, reason: str | None = None
     ) -> Notice | None:
         """Take the notice out of the inbox; ``None`` when it was never raised. With
         ``seen``, only while it is still the notice the caller read; otherwise raises
-        ``NoticeConflict`` (``NoticeStore``)."""
+        ``NoticeConflict`` (``NoticeStore``). This withdraws a question nobody answered;
+        ``reason`` says why."""
 
-        notice = await self._require_notice_store().resolve_notice(key, seen=seen)
+        notice = await self._require_notice_store().resolve_notice(
+            key, seen=seen, **({} if reason is None else {"reason": _redacted(self, reason)})
+        )
         self._notices_changed(settled=key)
         return notice
 
@@ -99,6 +131,20 @@ class NoticeEntrances:
 
         notice = await self._require_notice_store().acknowledge_notice(
             key, occurrence, by=by, reason=_redacted(self, reason)
+        )
+        self._notices_changed(settled=key)
+        return notice
+
+    @_tracked_entrance
+    async def answer_notice(
+        self: CayuApp, key: str, occurrence: int, text: str, *, by: str | None = None
+    ) -> Notice:
+        """Record a person's answer to the question this occurrence of the notice asks
+        (``NoticeStore``). Free text is redacted before it is stored. A call asleep on the
+        notice wakes early, as for an acknowledgement."""
+
+        notice = await self._require_notice_store().answer_notice(
+            key, occurrence, _redacted(self, text), by=by
         )
         self._notices_changed(settled=key)
         return notice

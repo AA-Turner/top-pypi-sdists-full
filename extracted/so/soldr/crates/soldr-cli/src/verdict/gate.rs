@@ -101,6 +101,79 @@ pub(crate) enum Gate {
     Armed(Box<Armed>),
 }
 
+/// Outcome of an in-process verdict replay before target preparation or child
+/// `soldr cargo` spawning (`soldr#5559`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ReplayedVerdict {
+    pub(crate) key: String,
+    pub(crate) output: Vec<u8>,
+}
+
+/// Shared in-process verdict prober for a lint wave (`soldr#5559`).
+///
+/// Discovers the git snapshot and workspace configuration once per wave, then
+/// probes each Cargo step against the verdict store before any target
+/// provisioning (`provision_before_fanout`, `soldr prepare --target`) or child
+/// `soldr cargo` spawn.
+pub(crate) struct WaveVerdictProber {
+    cwd: PathBuf,
+    store: Store,
+    context: Context,
+}
+
+impl WaveVerdictProber {
+    pub(crate) fn open(cwd: &Path) -> Option<Self> {
+        let mode = Mode::from_env();
+        if mode == Mode::Off || crate::core::EnvKey::SoldrVerdictNested.get_os().is_some() {
+            return None;
+        }
+        let store = Store::default_location()?;
+        let context = Context::discover(cwd).ok()?;
+        Some(Self {
+            cwd: cwd.to_path_buf(),
+            store,
+            context,
+        })
+    }
+
+    pub(crate) fn probe_replay(
+        &self,
+        args: &[String],
+        cache_enabled: bool,
+    ) -> Option<ReplayedVerdict> {
+        let effective_args = crate::cargo_front_door::canonical_runtime::verdict_args_for(
+            args,
+            &self.cwd,
+            cache_enabled,
+        )?;
+        let derivation = self.context.derive(&effective_args, &self.cwd).ok()?;
+        let record = self.store.lookup(&derivation.key)?;
+        if record.tool == "dylint"
+            && crate::dylint_libraries::hollow_pass_reason(&self.cwd, record.output.as_deref())
+                .is_some()
+        {
+            eprintln!(
+                "soldr: ignoring poisoned hollow dylint verdict {} (soldr#4175)",
+                record.key
+            );
+            return None;
+        }
+        let seen_hit = Seen {
+            tool: derivation.tool,
+            args: effective_args,
+            cwd: derivation.cwd,
+            key: derivation.key.clone(),
+            hit: true,
+            env: Some(derivation.env),
+        };
+        let _ = self.store.note_seen(&seen_hit);
+        Some(ReplayedVerdict {
+            key: derivation.key,
+            output: format_replay_output(&record).into_bytes(),
+        })
+    }
+}
+
 pub(crate) struct Armed {
     store: Store,
     derivation: Derivation,
@@ -211,6 +284,7 @@ fn open_top_level(args: &[String], mode: Mode) -> Gate {
     };
     let (seen_hit, seen_miss) = (seen(true), seen(false));
     if try_replay_stored_verdict(&store, &derivation.key, &cwd, &seen_hit) {
+        record_ci_test_verdict_replay(&derivation.tool, &derivation.key);
         return Gate::Replayed(0);
     }
     // soldr#3897: a workspace run whose members mostly kept their verdicts
@@ -236,7 +310,10 @@ fn open_top_level(args: &[String], mode: Mode) -> Gate {
             crate_keys.len()
         );
         // Every member passed under these inputs, so the workspace did too.
+        let tool = armed.derivation.tool.clone();
+        let key = armed.derivation.key.clone();
         armed.record_all(None);
+        record_ci_test_verdict_replay(&tool, &key);
         return Gate::Replayed(0);
     }
     let _ = armed.store.note_seen(&seen_miss);
@@ -304,20 +381,78 @@ fn has_user_rows() -> bool {
         .is_some_and(|config| !config.tools.is_empty())
 }
 
-fn replay(record: &Record) {
+fn format_replay_output(record: &Record) -> String {
+    let mut rendered = String::new();
     if let Some(output) = &record.output {
         // Also sanitize existing records written before telemetry was filtered.
-        eprint!("{}", strip_cargo_status(output));
+        rendered.push_str(&strip_cargo_status(output));
     }
     let note = if record.output_captured {
         ""
     } else {
         " (no output was recorded for it: the run wrote to a terminal, or was assembled from per-member verdicts)"
     };
-    eprintln!(
-        "soldr: {} skipped: inputs match a passing run (verdict {}){note}; SOLDR_VERDICTS=off forces a run",
+    rendered.push_str(&format!(
+        "soldr: {} skipped: inputs match a passing run (verdict {}){note}; SOLDR_VERDICTS=off forces a run\n",
         record.tool, record.key
-    );
+    ));
+    rendered
+}
+
+fn replay(record: &Record) {
+    eprint!("{}", format_replay_output(record));
+}
+
+/// Path of the per-stage replay marker written when a `soldr ci-test` stage
+/// replays a passing verdict without launching its underlying tool (soldr#5393).
+pub(crate) fn ci_test_replay_marker_path(report_path: &Path, stage: &str) -> PathBuf {
+    let mut path = report_path.as_os_str().to_os_string();
+    path.push(".");
+    path.push(stage);
+    path.push(".verdict-replayed");
+    PathBuf::from(path)
+}
+
+/// Returns `true` when `stage` recorded a verdict replay for `expected_tool`
+/// under `report_path` (soldr#5393).
+pub(crate) fn stage_replayed_verdict(report_path: &Path, stage: &str, expected_tool: &str) -> bool {
+    let marker = ci_test_replay_marker_path(report_path, stage);
+    std::fs::read_to_string(marker)
+        .ok()
+        .and_then(|contents| contents.lines().next().map(|line| line == expected_tool))
+        .unwrap_or(false)
+}
+
+fn write_ci_test_replay_marker(report_path: &Path, stage: &str, tool: &str, key: &str) {
+    let marker = ci_test_replay_marker_path(report_path, stage);
+    if let Some(parent) = marker.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if let Err(error) = std::fs::write(&marker, format!("{tool}\n{key}\n")) {
+        debug(|| {
+            format!(
+                "could not write ci-test replay marker {}: {error}",
+                marker.display()
+            )
+        });
+    }
+}
+
+fn record_ci_test_verdict_replay(tool: &str, key: &str) {
+    let (Some(report_path), Some(stage)) = (
+        crate::core::EnvKey::SoldrCiTestReportPath
+            .get_os()
+            .filter(|value| !value.is_empty()),
+        crate::core::EnvKey::SoldrCiTestStage
+            .get_os()
+            .filter(|value| !value.is_empty()),
+    ) else {
+        return;
+    };
+    let Some(stage) = stage.to_str() else {
+        return;
+    };
+    write_ci_test_replay_marker(Path::new(&report_path), stage, tool, key);
 }
 
 impl Armed {

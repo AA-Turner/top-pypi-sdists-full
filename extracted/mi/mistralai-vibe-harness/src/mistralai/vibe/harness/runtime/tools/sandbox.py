@@ -176,11 +176,18 @@ class _SandboxToolSpec:
     retry_mode: SandboxToolRetryMode
     # Whether a call may change what the sandbox holds, so that a checkpoint must follow it.
     changes_sandbox: bool
+    write_path_argument: Literal["path", "file_path"] | None = field(kw_only=True)
 
 
 _SANDBOX_TOOL_SPECS: tuple[_SandboxToolSpec, ...] = (
     _SandboxToolSpec(
-        "file_system.read_file", "read_file", "read_file", _ReadFileArguments, "retry_safe", False
+        "file_system.read_file",
+        "read_file",
+        "read_file",
+        _ReadFileArguments,
+        "retry_safe",
+        False,
+        write_path_argument=None,
     ),
     _SandboxToolSpec(
         "file_system.write_file",
@@ -189,9 +196,26 @@ _SANDBOX_TOOL_SPECS: tuple[_SandboxToolSpec, ...] = (
         _WriteFileArguments,
         "at_most_once",
         True,
+        write_path_argument="path",
     ),
-    _SandboxToolSpec("file_system.edit", "edit", "edit", _EditArguments, "at_most_once", True),
-    _SandboxToolSpec("file_system.bash", "bash", "bash", _BashArguments, "at_most_once", True),
+    _SandboxToolSpec(
+        "file_system.edit",
+        "edit",
+        "edit",
+        _EditArguments,
+        "at_most_once",
+        True,
+        write_path_argument="file_path",
+    ),
+    _SandboxToolSpec(
+        "file_system.bash",
+        "bash",
+        "bash",
+        _BashArguments,
+        "at_most_once",
+        True,
+        write_path_argument=None,
+    ),
 )
 _WORKSPACE_FILE_TOOL_NAMES: tuple[FilesystemToolName, ...] = (
     "file_system.read_file",
@@ -248,10 +272,6 @@ class _FileWriteLocks:
                 del self._locks[key]
 
 
-_WRITE_PATH_ARGUMENT: dict[FilesystemToolName, str] = {
-    "file_system.write_file": "path",
-    "file_system.edit": "file_path",
-}
 # Explicit single-path allowlist for one-call outside-default-scope opt-in, kept
 # separate from _WORKSPACE_FILE_TOOL_NAMES so new workspace tools fail closed.
 OUTSIDE_DEFAULT_SCOPE_FILE_TOOL_PATH_ARGUMENTS: Mapping[str, str] = MappingProxyType(
@@ -382,7 +402,7 @@ class SandboxToolHandler(BuiltinToolHandler):
             allow_outside_default_scope=allow_outside,
             authorized_path=str(authorized) if authorized is not None else None,
         )
-        path_argument = _WRITE_PATH_ARGUMENT.get(self._name)
+        path_argument = self._spec.write_path_argument
         if path_argument is None:
             return await self._executor.execute(request)
         path = request.authorized_path or arguments[path_argument]

@@ -32,7 +32,9 @@ from .literals import (
     AacSpecType,
     AacVbrQualityType,
     AbWatermarkerIdLengthType,
+    AbWatermarkingFrequencyModeType,
     AbWatermarkingProfileType,
+    AbWatermarkingVmaskPresetType,
     Ac3AttenuationControlType,
     Ac3BitstreamModeType,
     Ac3CodingModeType,
@@ -129,6 +131,7 @@ from .literals import (
     EbuTtDFillLineGapControlType,
     EmbeddedConvert608To708Type,
     EmbeddedDestinationStyleControlType,
+    EmbeddedModeTypeType,
     EmbeddedScte20DetectionType,
     EventBridgeRuleTemplateEventTypeType,
     FeatureActivationsInputPrepareScheduleActionsType,
@@ -144,6 +147,7 @@ from .literals import (
     GlobalConfigurationOutputLockingModeType,
     GlobalConfigurationOutputTimingSourceType,
     H264AdaptiveQuantizationType,
+    H264AllowExplicitWeightedPredictionType,
     H264ColorMetadataType,
     H264EntropyEncodingType,
     H264FlickerAqType,
@@ -275,6 +279,7 @@ from .literals import (
     M3u8TimedMetadataBehaviorType,
     MaintenanceDayType,
     MediaConnectRouterOutputEncryptionTypeType,
+    MediaPackageV2CaptionLanguageSettingType,
     MotionGraphicsInsertionType,
     Mp2CodingModeType,
     Mpeg2AdaptiveQuantizationType,
@@ -299,6 +304,7 @@ from .literals import (
     NodeRoleType,
     NodeStateType,
     OutputUsageType,
+    PerceptualFilterStrengthType,
     PipelineIdType,
     PipelineLockingMethodType,
     PreferredChannelPipelineType,
@@ -372,6 +378,7 @@ else:
 __all__ = (
     "AacSettingsTypeDef",
     "AbWatermarkingCustomProfileTypeDef",
+    "AbWatermarkingVmaskProfileTypeDef",
     "Ac3SettingsTypeDef",
     "AcceptInputDeviceTransferRequestTypeDef",
     "AccountConfigurationTypeDef",
@@ -426,6 +433,8 @@ __all__ = (
     "AutomaticInputFailoverSettingsUnionTypeDef",
     "Av1ColorSpaceSettingsOutputTypeDef",
     "Av1ColorSpaceSettingsTypeDef",
+    "Av1FilterSettingsOutputTypeDef",
+    "Av1FilterSettingsTypeDef",
     "Av1SettingsOutputTypeDef",
     "Av1SettingsTypeDef",
     "AvailBlankingTypeDef",
@@ -661,11 +670,13 @@ __all__ = (
     "GlobalConfigurationTypeDef",
     "H264ColorSpaceSettingsOutputTypeDef",
     "H264ColorSpaceSettingsTypeDef",
+    "H264FilterSettingsOutputTypeDef",
     "H264FilterSettingsTypeDef",
     "H264SettingsOutputTypeDef",
     "H264SettingsTypeDef",
     "H265ColorSpaceSettingsOutputTypeDef",
     "H265ColorSpaceSettingsTypeDef",
+    "H265FilterSettingsOutputTypeDef",
     "H265FilterSettingsTypeDef",
     "H265SettingsOutputTypeDef",
     "H265SettingsTypeDef",
@@ -735,6 +746,7 @@ __all__ = (
     "IpPoolCreateRequestTypeDef",
     "IpPoolTypeDef",
     "IpPoolUpdateRequestTypeDef",
+    "JpegXsInputSpecificationTypeDef",
     "KeyProviderSettingsTypeDef",
     "LinkedChannelSettingsTypeDef",
     "ListAlertsRequestPaginateTypeDef",
@@ -837,9 +849,14 @@ __all__ = (
     "MediaResourceNeighborTypeDef",
     "MediaResourceTypeDef",
     "MonitorDeploymentTypeDef",
+    "MotionGraphicsActivateScheduleActionSettingsOutputTypeDef",
     "MotionGraphicsActivateScheduleActionSettingsTypeDef",
+    "MotionGraphicsActivateScheduleActionSettingsUnionTypeDef",
     "MotionGraphicsConfigurationOutputTypeDef",
     "MotionGraphicsConfigurationTypeDef",
+    "MotionGraphicsOverlayActivateSettingsTypeDef",
+    "MotionGraphicsOverlayOutputTypeDef",
+    "MotionGraphicsOverlayTypeDef",
     "MotionGraphicsSettingsOutputTypeDef",
     "MotionGraphicsSettingsTypeDef",
     "Mp2SettingsTypeDef",
@@ -903,6 +920,7 @@ __all__ = (
     "PauseStateScheduleActionSettingsOutputTypeDef",
     "PauseStateScheduleActionSettingsTypeDef",
     "PauseStateScheduleActionSettingsUnionTypeDef",
+    "PerceptualFilterSettingsTypeDef",
     "PipelineDetailTypeDef",
     "PipelineLockingSettingsTypeDef",
     "PipelinePauseStateSettingsTypeDef",
@@ -1079,6 +1097,7 @@ __all__ = (
     "WaiterConfigTypeDef",
     "WavSettingsTypeDef",
     "WebvttDestinationSettingsTypeDef",
+    "WebvttSourceSettingsTypeDef",
 )
 
 class AacSettingsTypeDef(TypedDict):
@@ -1096,6 +1115,18 @@ class AbWatermarkingCustomProfileTypeDef(TypedDict):
     EmbeddingFrequency: float
     SceneCut: float
     TargetPsnr: float
+    FrequencyMode: NotRequired[AbWatermarkingFrequencyModeType]
+    InitialOffset: NotRequired[int]
+
+class AbWatermarkingVmaskProfileTypeDef(TypedDict):
+    EmbeddingFrequency: float
+    Preset: AbWatermarkingVmaskPresetType
+    SceneCut: float
+    FrequencyMode: NotRequired[AbWatermarkingFrequencyModeType]
+    InitialOffset: NotRequired[int]
+    PsnrHf: NotRequired[float]
+    PsnrLf: NotRequired[float]
+    Strength: NotRequired[float]
 
 class Ac3SettingsTypeDef(TypedDict):
     Bitrate: NotRequired[float]
@@ -1206,6 +1237,9 @@ class Hdr10SettingsTypeDef(TypedDict):
     MaxCll: NotRequired[int]
     MaxFall: NotRequired[int]
 
+class PerceptualFilterSettingsTypeDef(TypedDict):
+    Strength: PerceptualFilterStrengthType
+
 class TimecodeBurninSettingsTypeDef(TypedDict):
     FontSize: TimecodeBurninFontSizeType
     Position: TimecodeBurninPositionType
@@ -1312,6 +1346,10 @@ class SmartSubtitleSourceSettingsTypeDef(TypedDict):
     CaptionSynchronizationMode: NotRequired[CaptionSynchronizationModeType]
     InferenceFeedOutput: NotRequired[str]
 
+class WebvttSourceSettingsTypeDef(TypedDict):
+    GroupId: NotRequired[str]
+    Name: NotRequired[str]
+
 class CdiInputSpecificationTypeDef(TypedDict):
     Resolution: NotRequired[CdiInputResolutionType]
 
@@ -1342,6 +1380,11 @@ class InputSpecificationTypeDef(TypedDict):
     Codec: NotRequired[InputCodecType]
     MaximumBitrate: NotRequired[InputMaximumBitrateType]
     Resolution: NotRequired[InputResolutionType]
+
+class JpegXsInputSpecificationTypeDef(TypedDict):
+    Codec: NotRequired[InputCodecType]
+    MaximumBitrate: NotRequired[Literal["MAX_500_MBPS"]]
+    Resolution: NotRequired[Literal["HD"]]
 
 class MaintenanceStatusTypeDef(TypedDict):
     MaintenanceDay: NotRequired[MaintenanceDayType]
@@ -2250,14 +2293,22 @@ class MediaResourceNeighborTypeDef(TypedDict):
     Arn: str
     Name: NotRequired[str]
 
-class MotionGraphicsActivateScheduleActionSettingsTypeDef(TypedDict):
-    Duration: NotRequired[int]
+class MotionGraphicsOverlayActivateSettingsTypeDef(TypedDict):
+    Name: str
+    Url: str
     PasswordParam: NotRequired[str]
-    Url: NotRequired[str]
     Username: NotRequired[str]
+
+class MotionGraphicsOverlayOutputTypeDef(TypedDict):
+    Name: str
+    VideoDescriptionNames: list[str]
 
 class MotionGraphicsSettingsOutputTypeDef(TypedDict):
     HtmlMotionGraphicsSettings: NotRequired[dict[str, Any]]
+
+class MotionGraphicsOverlayTypeDef(TypedDict):
+    Name: str
+    VideoDescriptionNames: Sequence[str]
 
 class MotionGraphicsSettingsTypeDef(TypedDict):
     HtmlMotionGraphicsSettings: NotRequired[Mapping[str, Any]]
@@ -2272,14 +2323,20 @@ class MulticastInputSettingsTypeDef(TypedDict):
 class MulticastSourceCreateRequestTypeDef(TypedDict):
     Url: str
     SourceIp: NotRequired[str]
+    SecondarySourceIp: NotRequired[str]
+    SecondaryUrl: NotRequired[str]
 
 class MulticastSourceTypeDef(TypedDict):
     Url: str
     SourceIp: NotRequired[str]
+    SecondarySourceIp: NotRequired[str]
+    SecondaryUrl: NotRequired[str]
 
 class MulticastSourceUpdateRequestTypeDef(TypedDict):
     Url: str
     SourceIp: NotRequired[str]
+    SecondarySourceIp: NotRequired[str]
+    SecondaryUrl: NotRequired[str]
 
 class MultiplexM2tsSettingsTypeDef(TypedDict):
     AbsentInputAudioBehavior: NotRequired[M2tsAbsentInputAudioBehaviorType]
@@ -2612,6 +2669,7 @@ class CmafIngestAbWatermarkerIrdetoSettingsOutputTypeDef(TypedDict):
     License: NotRequired[str]
     PolyPeriod: NotRequired[int]
     WatermarkIdLength: NotRequired[AbWatermarkerIdLengthType]
+    VmaskProfile: NotRequired[AbWatermarkingVmaskProfileTypeDef]
 
 class CmafIngestAbWatermarkerIrdetoSettingsTypeDef(TypedDict):
     AlternateDestination: OutputLocationRefTypeDef
@@ -2622,6 +2680,7 @@ class CmafIngestAbWatermarkerIrdetoSettingsTypeDef(TypedDict):
     License: NotRequired[str]
     PolyPeriod: NotRequired[int]
     WatermarkIdLength: NotRequired[AbWatermarkerIdLengthType]
+    VmaskProfile: NotRequired[AbWatermarkingVmaskProfileTypeDef]
 
 class MediaPackageAdditionalDestinationsTypeDef(TypedDict):
     Destination: OutputLocationRefTypeDef
@@ -2635,6 +2694,7 @@ class MediaPackageV2AbWatermarkerIrdetoSettingsOutputTypeDef(TypedDict):
     License: NotRequired[str]
     PolyPeriod: NotRequired[int]
     WatermarkIdLength: NotRequired[AbWatermarkerIdLengthType]
+    VmaskProfile: NotRequired[AbWatermarkingVmaskProfileTypeDef]
 
 class MediaPackageV2AbWatermarkerIrdetoSettingsTypeDef(TypedDict):
     AlternateDestination: OutputLocationRefTypeDef
@@ -2645,6 +2705,7 @@ class MediaPackageV2AbWatermarkerIrdetoSettingsTypeDef(TypedDict):
     License: NotRequired[str]
     PolyPeriod: NotRequired[int]
     WatermarkIdLength: NotRequired[AbWatermarkerIdLengthType]
+    VmaskProfile: NotRequired[AbWatermarkingVmaskProfileTypeDef]
 
 class MsSmoothGroupSettingsTypeDef(TypedDict):
     Destination: OutputLocationRefTypeDef
@@ -2839,6 +2900,7 @@ class H265ColorSpaceSettingsOutputTypeDef(TypedDict):
     Rec601Settings: NotRequired[dict[str, Any]]
     Rec709Settings: NotRequired[dict[str, Any]]
     Hlg2020Settings: NotRequired[dict[str, Any]]
+    DolbyVision84Settings: NotRequired[dict[str, Any]]
 
 class H265ColorSpaceSettingsTypeDef(TypedDict):
     ColorSpacePassthroughSettings: NotRequired[Mapping[str, Any]]
@@ -2847,9 +2909,20 @@ class H265ColorSpaceSettingsTypeDef(TypedDict):
     Rec601Settings: NotRequired[Mapping[str, Any]]
     Rec709Settings: NotRequired[Mapping[str, Any]]
     Hlg2020Settings: NotRequired[Mapping[str, Any]]
+    DolbyVision84Settings: NotRequired[Mapping[str, Any]]
 
 class VideoSelectorColorSpaceSettingsTypeDef(TypedDict):
     Hdr10Settings: NotRequired[Hdr10SettingsTypeDef]
+
+class Av1FilterSettingsOutputTypeDef(TypedDict):
+    AutoFilterSettings: NotRequired[dict[str, Any]]
+    NoneFilterSettings: NotRequired[dict[str, Any]]
+    PerceptualFilterSettings: NotRequired[PerceptualFilterSettingsTypeDef]
+
+class Av1FilterSettingsTypeDef(TypedDict):
+    AutoFilterSettings: NotRequired[Mapping[str, Any]]
+    NoneFilterSettings: NotRequired[Mapping[str, Any]]
+    PerceptualFilterSettings: NotRequired[PerceptualFilterSettingsTypeDef]
 
 class FrameCaptureSettingsTypeDef(TypedDict):
     CaptureInterval: NotRequired[int]
@@ -3733,6 +3806,8 @@ class M2tsSettingsTypeDef(TypedDict):
 class EmbeddedDestinationSettingsTypeDef(TypedDict):
     Position: NotRequired[EmbeddedCaptionPositionSettingsTypeDef]
     StyleControl: NotRequired[EmbeddedDestinationStyleControlType]
+    CaptionServiceChannel: NotRequired[int]
+    EmbeddedMode: NotRequired[EmbeddedModeTypeType]
 
 class ListEventBridgeRuleTemplateGroupsResponseTypeDef(TypedDict):
     EventBridgeRuleTemplateGroups: list[EventBridgeRuleTemplateGroupSummaryTypeDef]
@@ -3762,13 +3837,33 @@ class ScheduleActionStartSettingsTypeDef(TypedDict):
 class FrameCaptureCdnSettingsTypeDef(TypedDict):
     FrameCaptureS3Settings: NotRequired[FrameCaptureS3SettingsTypeDef]
 
+class H264FilterSettingsOutputTypeDef(TypedDict):
+    TemporalFilterSettings: NotRequired[TemporalFilterSettingsTypeDef]
+    BandwidthReductionFilterSettings: NotRequired[BandwidthReductionFilterSettingsTypeDef]
+    AutoFilterSettings: NotRequired[dict[str, Any]]
+    NoneFilterSettings: NotRequired[dict[str, Any]]
+    PerceptualFilterSettings: NotRequired[PerceptualFilterSettingsTypeDef]
+
 class H264FilterSettingsTypeDef(TypedDict):
     TemporalFilterSettings: NotRequired[TemporalFilterSettingsTypeDef]
     BandwidthReductionFilterSettings: NotRequired[BandwidthReductionFilterSettingsTypeDef]
+    AutoFilterSettings: NotRequired[Mapping[str, Any]]
+    NoneFilterSettings: NotRequired[Mapping[str, Any]]
+    PerceptualFilterSettings: NotRequired[PerceptualFilterSettingsTypeDef]
+
+class H265FilterSettingsOutputTypeDef(TypedDict):
+    TemporalFilterSettings: NotRequired[TemporalFilterSettingsTypeDef]
+    BandwidthReductionFilterSettings: NotRequired[BandwidthReductionFilterSettingsTypeDef]
+    AutoFilterSettings: NotRequired[dict[str, Any]]
+    NoneFilterSettings: NotRequired[dict[str, Any]]
+    PerceptualFilterSettings: NotRequired[PerceptualFilterSettingsTypeDef]
 
 class H265FilterSettingsTypeDef(TypedDict):
     TemporalFilterSettings: NotRequired[TemporalFilterSettingsTypeDef]
     BandwidthReductionFilterSettings: NotRequired[BandwidthReductionFilterSettingsTypeDef]
+    AutoFilterSettings: NotRequired[Mapping[str, Any]]
+    NoneFilterSettings: NotRequired[Mapping[str, Any]]
+    PerceptualFilterSettings: NotRequired[PerceptualFilterSettingsTypeDef]
 
 class Mpeg2FilterSettingsTypeDef(TypedDict):
     TemporalFilterSettings: NotRequired[TemporalFilterSettingsTypeDef]
@@ -3888,13 +3983,29 @@ class MediaResourceTypeDef(TypedDict):
     Name: NotRequired[str]
     Sources: NotRequired[list[MediaResourceNeighborTypeDef]]
 
+class MotionGraphicsActivateScheduleActionSettingsOutputTypeDef(TypedDict):
+    Duration: NotRequired[int]
+    PasswordParam: NotRequired[str]
+    Url: NotRequired[str]
+    Username: NotRequired[str]
+    Overlays: NotRequired[list[MotionGraphicsOverlayActivateSettingsTypeDef]]
+
+class MotionGraphicsActivateScheduleActionSettingsTypeDef(TypedDict):
+    Duration: NotRequired[int]
+    PasswordParam: NotRequired[str]
+    Url: NotRequired[str]
+    Username: NotRequired[str]
+    Overlays: NotRequired[Sequence[MotionGraphicsOverlayActivateSettingsTypeDef]]
+
 class MotionGraphicsConfigurationOutputTypeDef(TypedDict):
     MotionGraphicsSettings: MotionGraphicsSettingsOutputTypeDef
     MotionGraphicsInsertion: NotRequired[MotionGraphicsInsertionType]
+    MotionGraphicsOverlays: NotRequired[list[MotionGraphicsOverlayOutputTypeDef]]
 
 class MotionGraphicsConfigurationTypeDef(TypedDict):
     MotionGraphicsSettings: MotionGraphicsSettingsTypeDef
     MotionGraphicsInsertion: NotRequired[MotionGraphicsInsertionType]
+    MotionGraphicsOverlays: NotRequired[Sequence[MotionGraphicsOverlayTypeDef]]
 
 class NetworkInputSettingsTypeDef(TypedDict):
     HlsInputSettings: NotRequired[HlsInputSettingsTypeDef]
@@ -4123,6 +4234,7 @@ class Av1SettingsOutputTypeDef(TypedDict):
     TemporalAq: NotRequired[Av1TemporalAqType]
     TimecodeInsertion: NotRequired[Av1TimecodeInsertionBehaviorType]
     BitDepth: NotRequired[Av1BitDepthType]
+    FilterSettings: NotRequired[Av1FilterSettingsOutputTypeDef]
 
 class Av1SettingsTypeDef(TypedDict):
     FramerateDenominator: int
@@ -4149,6 +4261,7 @@ class Av1SettingsTypeDef(TypedDict):
     TemporalAq: NotRequired[Av1TemporalAqType]
     TimecodeInsertion: NotRequired[Av1TimecodeInsertionBehaviorType]
     BitDepth: NotRequired[Av1BitDepthType]
+    FilterSettings: NotRequired[Av1FilterSettingsTypeDef]
 
 class AvailConfigurationTypeDef(TypedDict):
     AvailSettings: NotRequired[AvailSettingsTypeDef]
@@ -4163,6 +4276,7 @@ class CaptionSelectorSettingsOutputTypeDef(TypedDict):
     Scte27SourceSettings: NotRequired[Scte27SourceSettingsTypeDef]
     TeletextSourceSettings: NotRequired[TeletextSourceSettingsTypeDef]
     SmartSubtitleSourceSettings: NotRequired[SmartSubtitleSourceSettingsTypeDef]
+    WebvttSourceSettings: NotRequired[WebvttSourceSettingsTypeDef]
 
 class CaptionSelectorSettingsTypeDef(TypedDict):
     AncillarySourceSettings: NotRequired[AncillarySourceSettingsTypeDef]
@@ -4173,6 +4287,7 @@ class CaptionSelectorSettingsTypeDef(TypedDict):
     Scte27SourceSettings: NotRequired[Scte27SourceSettingsTypeDef]
     TeletextSourceSettings: NotRequired[TeletextSourceSettingsTypeDef]
     SmartSubtitleSourceSettings: NotRequired[SmartSubtitleSourceSettingsTypeDef]
+    WebvttSourceSettings: NotRequired[WebvttSourceSettingsTypeDef]
 
 class CreateClusterRequestTypeDef(TypedDict):
     ClusterType: NotRequired[Literal["ON_PREMISES"]]
@@ -4315,7 +4430,7 @@ class H264SettingsOutputTypeDef(TypedDict):
     ColorMetadata: NotRequired[H264ColorMetadataType]
     ColorSpaceSettings: NotRequired[H264ColorSpaceSettingsOutputTypeDef]
     EntropyEncoding: NotRequired[H264EntropyEncodingType]
-    FilterSettings: NotRequired[H264FilterSettingsTypeDef]
+    FilterSettings: NotRequired[H264FilterSettingsOutputTypeDef]
     FixedAfd: NotRequired[FixedAfdType]
     FlickerAq: NotRequired[H264FlickerAqType]
     ForceFieldPictures: NotRequired[H264ForceFieldPicturesType]
@@ -4351,6 +4466,7 @@ class H264SettingsOutputTypeDef(TypedDict):
     TimecodeBurninSettings: NotRequired[TimecodeBurninSettingsTypeDef]
     MinQp: NotRequired[int]
     MinBitrate: NotRequired[int]
+    AllowExplicitWeightedPrediction: NotRequired[H264AllowExplicitWeightedPredictionType]
 
 class H264SettingsTypeDef(TypedDict):
     AdaptiveQuantization: NotRequired[H264AdaptiveQuantizationType]
@@ -4397,6 +4513,7 @@ class H264SettingsTypeDef(TypedDict):
     TimecodeBurninSettings: NotRequired[TimecodeBurninSettingsTypeDef]
     MinQp: NotRequired[int]
     MinBitrate: NotRequired[int]
+    AllowExplicitWeightedPrediction: NotRequired[H264AllowExplicitWeightedPredictionType]
 
 class H265SettingsOutputTypeDef(TypedDict):
     FramerateDenominator: int
@@ -4408,7 +4525,7 @@ class H265SettingsOutputTypeDef(TypedDict):
     BufSize: NotRequired[int]
     ColorMetadata: NotRequired[H265ColorMetadataType]
     ColorSpaceSettings: NotRequired[H265ColorSpaceSettingsOutputTypeDef]
-    FilterSettings: NotRequired[H265FilterSettingsTypeDef]
+    FilterSettings: NotRequired[H265FilterSettingsOutputTypeDef]
     FixedAfd: NotRequired[FixedAfdType]
     FlickerAq: NotRequired[H265FlickerAqType]
     GopClosedCadence: NotRequired[int]
@@ -4721,6 +4838,11 @@ class StartUpdateSignalMapResponseTypeDef(TypedDict):
     Tags: dict[str, str]
     ResponseMetadata: ResponseMetadataTypeDef
 
+MotionGraphicsActivateScheduleActionSettingsUnionTypeDef = Union[
+    MotionGraphicsActivateScheduleActionSettingsTypeDef,
+    MotionGraphicsActivateScheduleActionSettingsOutputTypeDef,
+]
+
 class MultiplexOutputSettingsTypeDef(TypedDict):
     Destination: OutputLocationRefTypeDef
     ContainerSettings: NotRequired[MultiplexContainerSettingsTypeDef]
@@ -4938,6 +5060,7 @@ class MediaPackageV2GroupSettingsOutputTypeDef(TypedDict):
     TimedMetadataPassthrough: NotRequired[CmafTimedMetadataPassthroughType]
     AdditionalDestinations: NotRequired[list[MediaPackageAdditionalDestinationsTypeDef]]
     WatermarkingSettings: NotRequired[MediaPackageV2WatermarkingSettingsOutputTypeDef]
+    CaptionLanguageSetting: NotRequired[MediaPackageV2CaptionLanguageSettingType]
 
 class MediaPackageV2GroupSettingsTypeDef(TypedDict):
     CaptionLanguageMappings: NotRequired[Sequence[CaptionLanguageMappingTypeDef]]
@@ -4952,6 +5075,7 @@ class MediaPackageV2GroupSettingsTypeDef(TypedDict):
     TimedMetadataPassthrough: NotRequired[CmafTimedMetadataPassthroughType]
     AdditionalDestinations: NotRequired[Sequence[MediaPackageAdditionalDestinationsTypeDef]]
     WatermarkingSettings: NotRequired[MediaPackageV2WatermarkingSettingsTypeDef]
+    CaptionLanguageSetting: NotRequired[MediaPackageV2CaptionLanguageSettingType]
 
 class AudioPreMixerSettingsOutputTypeDef(TypedDict):
     AudioNormalizationSettings: NotRequired[AudioNormalizationSettingsTypeDef]
@@ -5520,7 +5644,7 @@ class ScheduleActionSettingsOutputTypeDef(TypedDict):
     InputPrepareSettings: NotRequired[InputPrepareScheduleActionSettingsOutputTypeDef]
     InputSwitchSettings: NotRequired[InputSwitchScheduleActionSettingsOutputTypeDef]
     MotionGraphicsImageActivateSettings: NotRequired[
-        MotionGraphicsActivateScheduleActionSettingsTypeDef
+        MotionGraphicsActivateScheduleActionSettingsOutputTypeDef
     ]
     MotionGraphicsImageDeactivateSettings: NotRequired[dict[str, Any]]
     PauseStateSettings: NotRequired[PauseStateScheduleActionSettingsOutputTypeDef]
@@ -5575,7 +5699,7 @@ class ScheduleActionSettingsTypeDef(TypedDict):
     InputPrepareSettings: NotRequired[InputPrepareScheduleActionSettingsUnionTypeDef]
     InputSwitchSettings: NotRequired[InputSwitchScheduleActionSettingsUnionTypeDef]
     MotionGraphicsImageActivateSettings: NotRequired[
-        MotionGraphicsActivateScheduleActionSettingsTypeDef
+        MotionGraphicsActivateScheduleActionSettingsUnionTypeDef
     ]
     MotionGraphicsImageDeactivateSettings: NotRequired[Mapping[str, Any]]
     PauseStateSettings: NotRequired[PauseStateScheduleActionSettingsUnionTypeDef]
@@ -5721,6 +5845,7 @@ class ChannelSummaryTypeDef(TypedDict):
     LinkedChannelSettings: NotRequired[DescribeLinkedChannelSettingsTypeDef]
     ChannelSecurityGroups: NotRequired[list[str]]
     InferenceSettings: NotRequired[DescribeInferenceSettingsTypeDef]
+    JpegXsInputSpecification: NotRequired[JpegXsInputSpecificationTypeDef]
 
 class ChannelTypeDef(TypedDict):
     Arn: NotRequired[str]
@@ -5746,6 +5871,7 @@ class ChannelTypeDef(TypedDict):
     LinkedChannelSettings: NotRequired[DescribeLinkedChannelSettingsTypeDef]
     ChannelSecurityGroups: NotRequired[list[str]]
     InferenceSettings: NotRequired[DescribeInferenceSettingsTypeDef]
+    JpegXsInputSpecification: NotRequired[JpegXsInputSpecificationTypeDef]
 
 class DeleteChannelResponseTypeDef(TypedDict):
     Arn: str
@@ -5771,6 +5897,7 @@ class DeleteChannelResponseTypeDef(TypedDict):
     LinkedChannelSettings: DescribeLinkedChannelSettingsTypeDef
     ChannelSecurityGroups: list[str]
     InferenceSettings: DescribeInferenceSettingsTypeDef
+    JpegXsInputSpecification: JpegXsInputSpecificationTypeDef
     ResponseMetadata: ResponseMetadataTypeDef
 
 class DescribeChannelResponseTypeDef(TypedDict):
@@ -5797,6 +5924,7 @@ class DescribeChannelResponseTypeDef(TypedDict):
     LinkedChannelSettings: DescribeLinkedChannelSettingsTypeDef
     ChannelSecurityGroups: list[str]
     InferenceSettings: DescribeInferenceSettingsTypeDef
+    JpegXsInputSpecification: JpegXsInputSpecificationTypeDef
     ResponseMetadata: ResponseMetadataTypeDef
 
 class RestartChannelPipelinesResponseTypeDef(TypedDict):
@@ -5824,6 +5952,7 @@ class RestartChannelPipelinesResponseTypeDef(TypedDict):
     LinkedChannelSettings: DescribeLinkedChannelSettingsTypeDef
     ChannelSecurityGroups: list[str]
     InferenceSettings: DescribeInferenceSettingsTypeDef
+    JpegXsInputSpecification: JpegXsInputSpecificationTypeDef
     ResponseMetadata: ResponseMetadataTypeDef
 
 class StartChannelResponseTypeDef(TypedDict):
@@ -5850,6 +5979,7 @@ class StartChannelResponseTypeDef(TypedDict):
     LinkedChannelSettings: DescribeLinkedChannelSettingsTypeDef
     ChannelSecurityGroups: list[str]
     InferenceSettings: DescribeInferenceSettingsTypeDef
+    JpegXsInputSpecification: JpegXsInputSpecificationTypeDef
     ResponseMetadata: ResponseMetadataTypeDef
 
 class StopChannelResponseTypeDef(TypedDict):
@@ -5876,6 +6006,7 @@ class StopChannelResponseTypeDef(TypedDict):
     LinkedChannelSettings: DescribeLinkedChannelSettingsTypeDef
     ChannelSecurityGroups: list[str]
     InferenceSettings: DescribeInferenceSettingsTypeDef
+    JpegXsInputSpecification: JpegXsInputSpecificationTypeDef
     ResponseMetadata: ResponseMetadataTypeDef
 
 AudioPidSelectionUnionTypeDef = Union[AudioPidSelectionTypeDef, AudioPidSelectionOutputTypeDef]
@@ -5969,6 +6100,7 @@ class CreateChannelRequestTypeDef(TypedDict):
     LinkedChannelSettings: NotRequired[LinkedChannelSettingsTypeDef]
     ChannelSecurityGroups: NotRequired[Sequence[str]]
     InferenceSettings: NotRequired[InferenceSettingsTypeDef]
+    JpegXsInputSpecification: NotRequired[JpegXsInputSpecificationTypeDef]
 
 class UpdateChannelRequestTypeDef(TypedDict):
     ChannelId: str
@@ -5988,3 +6120,4 @@ class UpdateChannelRequestTypeDef(TypedDict):
     ChannelSecurityGroups: NotRequired[Sequence[str]]
     InferenceSettings: NotRequired[InferenceSettingsTypeDef]
     SpecialRouterSettings: NotRequired[SpecialRouterSettingsTypeDef]
+    JpegXsInputSpecification: NotRequired[JpegXsInputSpecificationTypeDef]

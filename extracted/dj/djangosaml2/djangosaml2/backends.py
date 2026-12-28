@@ -100,6 +100,28 @@ class Saml2Backend(ModelBackend):
 
         return user_lookup_key, self.clean_user_main_attribute(user_lookup_value)
 
+    def _lookup_values_from_assertion(
+        self,
+        user_lookup_key: str,
+        user_lookup_value: Any,
+        attributes: dict,
+        attribute_mapping: dict,
+    ) -> Optional[dict]:
+        """Collect the rewritten values used by the lookup query."""
+        lookup_values = {user_lookup_key: user_lookup_value}
+        mapping = attribute_mapping or {}
+        assertion_attributes = attributes or {}
+        extra = getattr(settings, "SAML_DJANGO_USER_LOOKUP_ATTRIBUTES", ())
+        for field in extra:
+            if field == user_lookup_key:
+                continue
+            value = self._get_attribute_value(field, assertion_attributes, mapping)
+            if not value:
+                logger.error(f"Could not determine lookup attribute {field}")
+                return None
+            lookup_values[field] = value
+        return lookup_values
+
     def _get_attribute_value(
         self, django_field: str, attributes: dict, attribute_mapping: dict
     ):
@@ -332,6 +354,15 @@ class Saml2Backend(ModelBackend):
         """Hook to clean the extracted user-identifying value. No-op by default."""
         return main_attribute
 
+    def clean_user_lookup_attributes(
+        self, lookup_values: dict, attributes: dict, idp_entityid: str
+    ) -> dict:
+        """Rewrite lookup values before the user query. No-op by default.
+
+        ``idp_entityid`` is context for the rewrite. It is not stored on the user.
+        """
+        return lookup_values
+
     def get_or_create_user(
         self,
         user_lookup_key: str,
@@ -343,12 +374,30 @@ class Saml2Backend(ModelBackend):
         request,
     ) -> tuple[Optional[settings.AUTH_USER_MODEL], bool]:
         """Look up the user to authenticate. If they doesn't exist, this method creates them (if so desired).
-        The default implementation looks only at the user_identifier. Override this method in order to do more complex behaviour,
+        The default implementation matches the rewritten lookup attributes.
+        A unique match authenticates that user. Several matches fail closed.
+        Override this method in order to do more complex behaviour,
         e.g. customize this per IdP.
         """
         UserModel = self._user_model
+        lookup_values = self._lookup_values_from_assertion(
+            user_lookup_key,
+            user_lookup_value,
+            attributes,
+            attribute_mapping,
+        )
+        if lookup_values is None:
+            return None, False
+        lookup_values = self.clean_user_lookup_attributes(
+            lookup_values, attributes or {}, idp_entityid
+        )
+        user_lookup_value = lookup_values.get(user_lookup_key, user_lookup_value)
         user_query = self.get_user_query(
-            user_lookup_key, user_lookup_value, attributes
+            user_lookup_key,
+            user_lookup_value,
+            attributes,
+            idp_entityid=idp_entityid,
+            lookup_values=lookup_values,
         )
 
         # Lookup existing user
@@ -377,16 +426,30 @@ class Saml2Backend(ModelBackend):
 
         return user, created
 
-    def get_user_query(self, user_lookup_key, user_lookup_value, attributes):
+    def get_user_query(
+        self,
+        user_lookup_key,
+        user_lookup_value,
+        attributes,
+        idp_entityid=None,
+        lookup_values=None,
+    ):
         """Return the query that finds the user.
 
         A dict is passed as keyword arguments.
         A Q object is passed as the positional query.
+        ``idp_entityid`` is available to subclasses and is not a user field.
         """
-        lookup = user_lookup_key + getattr(
-            settings, "SAML_DJANGO_USER_MAIN_ATTRIBUTE_LOOKUP", ""
-        )
-        return {lookup: user_lookup_value}
+        suffix = getattr(settings, "SAML_DJANGO_USER_MAIN_ATTRIBUTE_LOOKUP", "")
+        if not lookup_values:
+            lookup = user_lookup_key + suffix
+            return {lookup: user_lookup_value}
+
+        query = {}
+        for field, value in lookup_values.items():
+            lookup = field + suffix if field == user_lookup_key else field
+            query[lookup] = value
+        return query
 
     def save_user(
         self, user: settings.AUTH_USER_MODEL, *args, **kwargs

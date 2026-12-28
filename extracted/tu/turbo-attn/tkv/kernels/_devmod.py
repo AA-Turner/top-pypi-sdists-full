@@ -401,9 +401,11 @@ def compile_device_unit(
 MARKER_KERNELS = (
     "_Z21tq_decode_meta_kernel",
     "_Z23ni8_prefill_meta_kernel",
+    "_Z20tkv_bf16_meta_kernel",
     "_Z14cs_meta_kernel",
     "_Z29tkv_page_metadata_meta_kernel",
     "_Z29tkv_split_combine_meta_kernel",
+    "_Z27tkv_rows_matmul_meta_kernel",
     "_Z23tkv_compact_meta_kernel",
     "_Z27tkv_sparse_topk_meta_kernel",
     "_Z26tkv_mla_gather_meta_kernel",
@@ -490,7 +492,10 @@ def launch_host():
         cpp = fh.read()
     # load_inline gives a .cpp no optimization level, and this one is the
     # launch pipeline on every call: built as the extension's nvcc host pass is.
-    cflags = ["-O3", jc.TORCH_CUDA_CXX_FLAG, *jc.BINDING_CFLAGS]
+    # No contracted multiply-adds: the prefill choice compares float64 times,
+    # and an Arm host would otherwise break a tie the other way.
+    host = ["-O3", "-ffp-contract=off"]
+    cflags = [*host, jc.TORCH_CUDA_CXX_FLAG, *jc.BINDING_CFLAGS]
     name = "tkv_launch_host"
     directory, roots = jc.plan_build(
         name, src_dirs=[here, prefill], sources={"main.cpp": cpp}, cflags=cflags
@@ -506,7 +511,7 @@ def launch_host():
             cpp_sources=[cpp],
             extra_include_paths=[*roots, cuda_include],
             extra_cuda_cflags=cflags,
-            extra_cflags=["-O3"],
+            extra_cflags=host,
             build_directory=directory,
             with_cuda=True,
             verbose=False,
@@ -564,11 +569,43 @@ def prefill_variant(path: str):
     with _VARIANTS_LOCK:
         got = _PREFILL_VARIANTS.get(path)
         if got is None:
-            host = prefill_host()
-            if not hasattr(host, "bind"):
-                return types.SimpleNamespace(__file__=path)
-            got = host.bind(path)
+            from tkv.libtkv import bind_prefill_int8_variant
+
+            got = bind_prefill_int8_variant(path)
+            if got is None:
+                host = prefill_host()
+                if not hasattr(host, "bind"):
+                    return types.SimpleNamespace(__file__=path)
+                got = host.bind(path)
             _PREFILL_VARIANTS[path] = got
+    return got
+
+
+def bf16_host():
+    """The bf16 prefill's launch pipeline (cuda/prefill/_turbo_attn_bf16_adapter.h)."""
+    return _family("bf16")
+
+
+_BF16_VARIANTS: dict[str, object] = {}
+
+
+def bf16_variant(path: str):
+    "Bind a bf16 prefill fatbin as an in-process module stand-in."
+    got = _BF16_VARIANTS.get(path)
+    if got is not None:
+        return got
+    with _VARIANTS_LOCK:
+        got = _BF16_VARIANTS.get(path)
+        if got is None:
+            from tkv.libtkv import bind_bf16_variant
+
+            got = bind_bf16_variant(path)
+            if got is None:
+                host = bf16_host()
+                if not hasattr(host, "bind"):
+                    return types.SimpleNamespace(__file__=path)
+                got = host.bind(path)
+            _BF16_VARIANTS[path] = got
     return got
 
 
@@ -636,6 +673,7 @@ def install_standin_binders(*, plan_hosts: bool) -> None:
         # binder name, the family's host, the position of the module path in its arguments
         ("decode_variant", decode_host, 0),
         ("prefill_variant", prefill_host, 0),
+        ("bf16_variant", bf16_host, 0),
         ("aux_variant", aux_host, 1),
         ("compress_store_variant", compress_store_host, 0),
     )
@@ -660,6 +698,7 @@ def preload_bound_modules() -> int:
         bound = [
             *_VARIANTS.values(),
             *_PREFILL_VARIANTS.values(),
+            *_BF16_VARIANTS.values(),
             *_CS_VARIANTS.values(),
             *_AUX_VARIANTS.values(),
         ]

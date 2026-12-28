@@ -109,6 +109,8 @@ class WordPressFleetSiteDetail:
         admins (list[WordPressAdmin]):
         site_mode (None | Unset | WordPressFleetSiteSiteModeType0): The site is showing its coming-soon or maintenance
             page. `null` when live.
+        preview_only (bool | Unset): True while the site answers only on a platform preview hostname; the dashboard then
+            offers "Connect your domain". The same predicate as `Site.preview_only`.
         adopted_installs (list[WordPressAdoptedInstallSummary] | Unset): The WordPress copies in this site's sub-folders
             that are managed here, by path. Empty for most sites. Manage them with `scanWordPressInstalls`,
             `adoptWordPressInstall` and `detachWordPressInstall`.
@@ -143,6 +145,7 @@ class WordPressFleetSiteDetail:
     themes: list[WordPressComponent]
     admins: list[WordPressAdmin]
     site_mode: None | Unset | WordPressFleetSiteSiteModeType0 = UNSET
+    preview_only: bool | Unset = UNSET
     adopted_installs: list[WordPressAdoptedInstallSummary] | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -235,6 +238,8 @@ class WordPressFleetSiteDetail:
         else:
             site_mode = self.site_mode
 
+        preview_only = self.preview_only
+
         adopted_installs: list[dict[str, Any]] | Unset = UNSET
         if not isinstance(self.adopted_installs, Unset):
             adopted_installs = []
@@ -278,6 +283,8 @@ class WordPressFleetSiteDetail:
         )
         if site_mode is not UNSET:
             field_dict["site_mode"] = site_mode
+        if preview_only is not UNSET:
+            field_dict["preview_only"] = preview_only
         if adopted_installs is not UNSET:
             field_dict["adopted_installs"] = adopted_installs
 
@@ -419,6 +426,8 @@ class WordPressFleetSiteDetail:
 
         site_mode = _parse_site_mode(d.pop("site_mode", UNSET))
 
+        preview_only = d.pop("preview_only", UNSET)
+
         _adopted_installs = d.pop("adopted_installs", UNSET)
         adopted_installs: list[WordPressAdoptedInstallSummary] | Unset = UNSET
         if _adopted_installs is not UNSET:
@@ -458,6 +467,7 @@ class WordPressFleetSiteDetail:
             themes=themes,
             admins=admins,
             site_mode=site_mode,
+            preview_only=preview_only,
             adopted_installs=adopted_installs,
         )
 

@@ -20,7 +20,6 @@
 //! not actually exclude those readers (`env_lock_lint.rs`'s whole point).
 
 use super::*;
-use crate::core::CommandEnvExt as _;
 use crate::TEST_PROCESS_ENV_LOCK as ENV_LOCK;
 
 fn sample_plan() -> DylintToolchainPlan {
@@ -137,7 +136,179 @@ fn marker_mismatches_on_schema_version_change() {
 /// wrong reason. `sample_plan()`'s channel is already fully qualified, so
 /// this needs no host-triple lookup and is deterministic on any machine.
 fn sample_driver_dir(paths: &SoldrPaths, plan: &DylintToolchainPlan) -> PathBuf {
-    driver_root(paths).join(qualified_driver_channel(plan).expect("qualified channel"))
+    driver_root(paths, pinned_version())
+        .toolchain_dir(&qualified_driver_channel(plan).expect("qualified channel"))
+}
+
+fn pinned_version() -> crate::fetch::DylintDriverVersion {
+    crate::fetch::DylintDriverVersion::pinned().expect("cargo-dylint pin parses")
+}
+
+/// gh-runner remote gate, 2026-12-19: a soldr pinning cargo-dylint 6.2.0
+/// shared a home with one pinning 6.6.0, both used
+/// `dylint/drivers/<nightly>-<host>/`, and each kept finding the other's
+/// driver. Soldr's own root is now scoped by the typed version.
+#[test]
+fn soldr_owned_driver_root_is_keyed_by_the_dylint_version() {
+    use crate::fetch::DylintDriverVersion;
+    let _g = ENV_LOCK.lock();
+    let _unset = crate::EnvVarGuard::remove(crate::core::EnvKey::DylintDriverPath);
+    let temp = kernal_api::fs::TemporaryDirectory::new().unwrap();
+    let paths = SoldrPaths::with_root(temp.path().join("soldr"));
+    let old = driver_root(&paths, DylintDriverVersion::new(6, 2, 0));
+    let new = driver_root(&paths, DylintDriverVersion::new(6, 6, 0));
+    assert_eq!(old.path(), paths.root.join("dylint/drivers/v6.2.0"));
+    assert_eq!(new.path(), paths.root.join("dylint/drivers/v6.6.0"));
+    let channel = "nightly-2026-11-13-x86_64-unknown-linux-gnu";
+    assert_ne!(old.toolchain_dir(channel), new.toolchain_dir(channel));
+}
+
+#[test]
+fn caller_driver_path_overrides_the_versioned_root() {
+    let _g = ENV_LOCK.lock();
+    let _unset_home = crate::EnvVarGuard::remove(crate::core::EnvKey::DylintHome);
+    let temp = kernal_api::fs::TemporaryDirectory::new().unwrap();
+    let chosen = temp.path().join("chosen");
+    let _set = crate::EnvVarGuard::set(crate::core::EnvKey::DylintDriverPath, &chosen);
+    let paths = SoldrPaths::with_root(temp.path().join("soldr"));
+    let root = driver_root(&paths, pinned_version());
+    assert_eq!(root.path(), chosen.as_path());
+    assert_eq!(root.version(), None);
+}
+
+#[test]
+fn caller_dylint_home_resolves_drivers_subdir_when_driver_path_unset() {
+    let _g = ENV_LOCK.lock();
+    let _unset_driver = crate::EnvVarGuard::remove(crate::core::EnvKey::DylintDriverPath);
+    let temp = kernal_api::fs::TemporaryDirectory::new().unwrap();
+    let home = temp.path().join("custom-home");
+    let _set_home = crate::EnvVarGuard::set(crate::core::EnvKey::DylintHome, &home);
+    let paths = SoldrPaths::with_root(temp.path().join("soldr"));
+    let root = driver_root(&paths, pinned_version());
+    assert_eq!(root.path(), home.join("drivers").as_path());
+    assert_eq!(root.version(), None);
+}
+
+#[test]
+fn apply_dylint_home_exports_non_deprecated_dylint_home_and_links_drivers() {
+    let _g = ENV_LOCK.lock();
+    let _unset_driver = crate::EnvVarGuard::remove(crate::core::EnvKey::DylintDriverPath);
+    let _unset_home = crate::EnvVarGuard::remove(crate::core::EnvKey::DylintHome);
+    let temp = kernal_api::fs::TemporaryDirectory::new().unwrap();
+    let paths = SoldrPaths::with_root(temp.path().join("soldr"));
+    let version = pinned_version();
+    let mut command = std::process::Command::new("cargo-dylint");
+    apply_dylint_home_for_paths(&mut command, &paths, version);
+
+    let envs: std::collections::HashMap<_, _> = command.get_envs().collect();
+    let home_val = envs
+        .get(std::ffi::OsStr::new("DYLINT_HOME"))
+        .and_then(|v| *v)
+        .expect("DYLINT_HOME should be exported instead of deprecated DYLINT_DRIVER_PATH");
+    assert!(
+        envs.get(std::ffi::OsStr::new("DYLINT_DRIVER_PATH"))
+            .copied()
+            .flatten()
+            .is_none(),
+        "DYLINT_DRIVER_PATH must not be set when DYLINT_HOME link succeeded"
+    );
+    let expected_home = paths
+        .root
+        .join("dylint")
+        .join("homes")
+        .join(version.directory_name());
+    assert_eq!(Path::new(home_val), expected_home.as_path());
+    let linked_drivers = expected_home.join("drivers");
+    assert!(
+        linked_drivers.is_dir(),
+        "$DYLINT_HOME/drivers must resolve to an accessible directory"
+    );
+    let expected_storage = DylintDriverRoot::soldr_owned(&paths.root, version);
+    assert_eq!(
+        std::fs::canonicalize(&linked_drivers).unwrap(),
+        std::fs::canonicalize(expected_storage.path()).unwrap()
+    );
+}
+
+#[test]
+fn apply_dylint_driver_path_bridges_caller_override_to_dylint_home() {
+    let _g = ENV_LOCK.lock();
+    let temp = kernal_api::fs::TemporaryDirectory::new().unwrap();
+    let soldr_root = temp.path().join("soldr");
+    let caller_dir = temp.path().join("forge-cache-dylint");
+    std::fs::create_dir_all(&caller_dir).unwrap();
+    let _cache = crate::EnvVarGuard::set(crate::core::EnvKey::SoldrCacheDir, &soldr_root);
+    let _unset_home = crate::EnvVarGuard::remove(crate::core::EnvKey::DylintHome);
+    let _set_driver = crate::EnvVarGuard::set(crate::core::EnvKey::DylintDriverPath, &caller_dir);
+
+    let mut command = std::process::Command::new("cargo-dylint");
+    apply_dylint_driver_path_for_channel(&mut command, None);
+
+    let envs: std::collections::HashMap<_, _> = command.get_envs().collect();
+    let home_val = envs
+        .get(std::ffi::OsStr::new("DYLINT_HOME"))
+        .and_then(|v| *v)
+        .expect("caller DYLINT_DRIVER_PATH should bridge to DYLINT_HOME");
+    assert_eq!(
+        envs.get(std::ffi::OsStr::new("DYLINT_DRIVER_PATH"))
+            .copied(),
+        Some(None),
+        "DYLINT_DRIVER_PATH must be explicitly removed from child env so cargo-dylint 6.6.0 does not warn"
+    );
+    let linked_drivers = Path::new(home_val).join("drivers");
+    assert!(
+        linked_drivers.is_dir(),
+        "bridged $DYLINT_HOME/drivers must resolve to caller directory"
+    );
+    assert_eq!(
+        std::fs::canonicalize(&linked_drivers).unwrap(),
+        std::fs::canonicalize(&caller_dir).unwrap()
+    );
+}
+
+/// A driver staged for a different cargo-dylint in the *legacy* unversioned
+/// slot must be invisible: the probe reports "no driver binary", never
+/// "driver version is 6.6.0, expected 6.2.0".
+#[test]
+fn a_legacy_unversioned_driver_is_not_picked_up() {
+    let _g = ENV_LOCK.lock();
+    let _unset = crate::EnvVarGuard::remove(crate::core::EnvKey::DylintDriverPath);
+    let temp = kernal_api::fs::TemporaryDirectory::new().unwrap();
+    let paths = SoldrPaths::with_root(temp.path().join("soldr"));
+    let plan = sample_plan();
+    let channel = qualified_driver_channel(&plan).expect("qualified channel");
+    let legacy = paths.root.join("dylint").join("drivers").join(&channel);
+    std::fs::create_dir_all(&legacy).unwrap();
+    std::fs::write(
+        legacy.join("dylint-driver"),
+        b"#!/bin/sh\necho dylint-driver 0.0.1\n",
+    )
+    .unwrap();
+    let (verdict, error) = probe_prebuilt_driver(&plan, &paths).unwrap_err();
+    assert_eq!(verdict, DriverProbeVerdict::NoUsableDriver);
+    let message = error.to_string();
+    assert!(
+        message.contains("no driver binary at that path"),
+        "{message}"
+    );
+    assert!(
+        message.contains(&format!("v{}", pinned_version())),
+        "{message}"
+    );
+}
+
+#[test]
+fn an_unbuildable_driver_source_is_refused_before_any_build() {
+    use crate::fetch::DylintDriverVersion;
+    let mut plan = sample_plan();
+    plan.channel = "nightly-2026-11-13-x86_64-unknown-linux-gnu".into();
+    let message = refuse_unbuildable_driver_source(&plan, DylintDriverVersion::new(6, 2, 0))
+        .unwrap_err()
+        .to_string();
+    assert!(message.contains("rust-clippy at `master`"), "{message}");
+    assert!(message.contains("Upgrade soldr"), "{message}");
+    refuse_unbuildable_driver_source(&plan, DylintDriverVersion::new(6, 6, 0))
+        .expect("6.6.0 checks out `main`");
 }
 
 #[test]
@@ -540,7 +711,7 @@ fn unusable_driver_verdict_evicts_cached_driver_for_single_retry() {
     assert!(
         evict_cached_driver_if_unusable(
             &paths,
-            "6.6.0",
+            crate::fetch::DylintDriverVersion::new(6, 6, 0),
             "nightly-2026-05-28-x86_64-unknown-linux-gnu",
             DriverProbeVerdict::NoUsableDriver,
             &probe_err,
@@ -554,7 +725,7 @@ fn unusable_driver_verdict_evicts_cached_driver_for_single_retry() {
     assert!(
         !evict_cached_driver_if_unusable(
             &paths,
-            "6.6.0",
+            crate::fetch::DylintDriverVersion::new(6, 6, 0),
             "nightly-2026-05-28-x86_64-unknown-linux-gnu",
             DriverProbeVerdict::NoUsableDriver,
             &probe_err,
@@ -578,7 +749,7 @@ fn timed_out_probe_verdict_never_evicts_cached_driver() {
     assert!(
         !evict_cached_driver_if_unusable(
             &paths,
-            "6.6.0",
+            crate::fetch::DylintDriverVersion::new(6, 6, 0),
             "nightly-2026-05-28-x86_64-unknown-linux-gnu",
             DriverProbeVerdict::ProbeTimedOut,
             &probe_err,
@@ -588,6 +759,100 @@ fn timed_out_probe_verdict_never_evicts_cached_driver() {
     assert!(
         cached_dir.exists(),
         "cached driver directory must remain intact on ProbeTimedOut"
+    );
+}
+
+#[test]
+fn toolchain_environment_unavailable_verdict_never_evicts_or_escalates() {
+    assert!(!should_evict_cached_driver(
+        DriverProbeVerdict::ToolchainEnvironmentUnavailable
+    ));
+    assert!(!local_build_fallback_applies(
+        DriverProbeVerdict::ToolchainEnvironmentUnavailable
+    ));
+
+    let temp = kernal_api::fs::TemporaryDirectory::new().unwrap();
+    let paths = SoldrPaths::with_root(temp.path().join("soldr"));
+    let cached_dir = paths.bin.join("dylint-driver-6.6.0-nightly-2026-11-13");
+    std::fs::create_dir_all(&cached_dir).unwrap();
+    std::fs::write(cached_dir.join("dylint-driver"), b"healthy-driver").unwrap();
+    let probe_err = SoldrError::Other(
+        "failed to resolve rustc via rustup: error: 'rustc' is not installed for the toolchain"
+            .into(),
+    );
+
+    assert!(
+        !evict_cached_driver_if_unusable(
+            &paths,
+            crate::fetch::DylintDriverVersion::new(6, 6, 0),
+            "nightly-2026-11-13-x86_64-unknown-linux-gnu",
+            DriverProbeVerdict::ToolchainEnvironmentUnavailable,
+            &probe_err,
+        ),
+        "missing-rustc probe error must never evict a healthy cached driver"
+    );
+    assert!(
+        cached_dir.join("dylint-driver").is_file(),
+        "healthy cached driver binary must remain intact when rustc is missing"
+    );
+}
+
+#[test]
+fn missing_rustc_during_driver_probe_returns_env_unavailable_and_preserves_healthy_driver() {
+    if is_windows() {
+        return;
+    }
+    let _g = ENV_LOCK.lock();
+    let temp = kernal_api::fs::TemporaryDirectory::new().unwrap();
+    let paths = SoldrPaths::with_root(temp.path().join("soldr"));
+    let plan = sample_plan();
+    let _unset_driver = crate::EnvVarGuard::remove(crate::core::EnvKey::DylintDriverPath);
+    let _unset_dylint_home = crate::EnvVarGuard::remove(crate::core::EnvKey::DylintHome);
+    let _unset_rustc = crate::EnvVarGuard::remove(crate::core::EnvKey::SoldrTestRustcBin);
+    let _unset_real_rustc = crate::EnvVarGuard::remove(crate::core::EnvKey::SoldrRealRustc);
+    let _disable_bin_cache =
+        crate::EnvVarGuard::set(crate::core::EnvKey::SoldrToolchainBinCache, "off");
+    let _rustup_home =
+        crate::EnvVarGuard::set(crate::core::EnvKey::RustupHome, temp.path().join("rustup"));
+
+    let fake_rustup = temp.path().join("fake-rustup");
+    std::fs::write(
+        &fake_rustup,
+        "#!/bin/sh\necho \"error: 'rustc' is not installed for the toolchain\" >&2\nexit 1\n",
+    )
+    .unwrap();
+    crate::platform::fs::permissions::make_executable(&fake_rustup).unwrap();
+    let _rustup_bin =
+        crate::EnvVarGuard::set(crate::core::EnvKey::SoldrTestRustupBin, &fake_rustup);
+
+    // Place a healthy driver binary in the expected driver dir AND in paths.bin.
+    let driver_dir = sample_driver_dir(&paths, &plan);
+    std::fs::create_dir_all(&driver_dir).unwrap();
+    let driver = driver_dir.join("dylint-driver");
+    std::fs::write(&driver, "#!/bin/sh\necho 'dylint-driver 6.6.0'\n").unwrap();
+    crate::platform::fs::permissions::make_executable(&driver).unwrap();
+    let cached_bin_dir = paths.bin.join(format!(
+        "dylint-driver-{}-{}",
+        pinned_version(),
+        plan.channel
+    ));
+    std::fs::create_dir_all(&cached_bin_dir).unwrap();
+    std::fs::write(cached_bin_dir.join("dylint-driver"), b"healthy-driver").unwrap();
+
+    let (verdict, error) = probe_prebuilt_driver(&plan, &paths)
+        .expect_err("missing rustc must fail runtime env setup");
+    assert_eq!(
+        verdict,
+        DriverProbeVerdict::ToolchainEnvironmentUnavailable,
+        "missing rustc must classify as ToolchainEnvironmentUnavailable, not NoUsableDriver: {error}"
+    );
+    assert!(
+        !evict_cached_driver_if_unusable(&paths, pinned_version(), &plan.channel, verdict, &error),
+        "must not evict healthy cached driver on missing rustc"
+    );
+    assert!(
+        driver.is_file() && cached_bin_dir.join("dylint-driver").is_file(),
+        "healthy driver binaries must survive a missing-rustc probe"
     );
 }
 
@@ -849,4 +1114,106 @@ fn unpublished_driver_pin_only_warns_outside_clud() {
     let _lock = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let _clud = crate::EnvVarGuard::remove(crate::core::EnvKey::CludSessionId);
     unpublished_driver_pin_check(&sample_plan(), "6.6.0").expect("warning, not error");
+}
+
+// ---------------------------------------------------------------------
+// POL-TOOLCHAIN-STRICT-Q1-2027 (expires 2027-03-31, soldr#5469):
+// StrictBlessed refuses unsupported/legacy Dylint bundles before cold
+// source builds; *.toml `conformance = "allow-unblessed"` opts out.
+// ---------------------------------------------------------------------
+
+#[test]
+fn strict_blessed_driver_conformance_rejects_legacy_6_2_and_allows_active_6_6() {
+    let temp = kernal_api::fs::TemporaryDirectory::new().unwrap();
+    let workspace = temp.path().join("ws");
+    std::fs::create_dir_all(&workspace).unwrap();
+    std::fs::write(workspace.join("Cargo.toml"), "[workspace]\nmembers = []\n").unwrap();
+    let paths = SoldrPaths::with_root(temp.path().join("soldr"));
+
+    // Active blessed 6.6.0-nightly-2026-11-13 passes with zero warnings.
+    let active_plan = DylintToolchainPlan::identity(
+        "nightly-2026-11-13-x86_64-unknown-linux-gnu".to_string(),
+        "1.102.0-nightly".to_string(),
+        "0123456789abcdef0123456789abcdef01234567".to_string(),
+    );
+    assert!(
+        !check_blessed_driver_conformance(
+            &active_plan,
+            DylintDriverVersion::new(6, 6, 0),
+            &workspace,
+            &paths,
+        )
+        .expect("blessed active bundle must succeed"),
+        "blessed active bundle must emit zero warnings"
+    );
+
+    // Legacy 6.2.0-nightly-2026-08-15 fails immediately with UnblessedToolchain.
+    let legacy_plan = DylintToolchainPlan::identity(
+        "nightly-2026-08-15-x86_64-unknown-linux-gnu".to_string(),
+        "1.99.0-nightly".to_string(),
+        "0123456789abcdef0123456789abcdef01234567".to_string(),
+    );
+    let err = check_blessed_driver_conformance(
+        &legacy_plan,
+        DylintDriverVersion::new(6, 2, 0),
+        &workspace,
+        &paths,
+    )
+    .expect_err("legacy 6.2.0 must fail under default StrictBlessed");
+    assert!(matches!(
+        err,
+        SoldrError::UnblessedToolchain {
+            component: crate::core::UnblessedComponent::DylintBundle,
+            ..
+        }
+    ));
+    let msg = err.to_string();
+    assert!(msg.contains("POL-TOOLCHAIN-STRICT-Q1-2027"), "{msg}");
+    assert!(msg.contains("6.6.0-nightly-2026-11-13"), "{msg}");
+
+    // Explicit Cargo.toml opt-out permits legacy 6.2.0 and reports warning emitted.
+    std::fs::write(
+        workspace.join("Cargo.toml"),
+        "[workspace]\nmembers = []\n\n[workspace.metadata.soldr.toolchain]\nconformance = \"allow-unblessed\"\n",
+    )
+    .unwrap();
+    assert!(
+        check_blessed_driver_conformance(
+            &legacy_plan,
+            DylintDriverVersion::new(6, 2, 0),
+            &workspace,
+            &paths,
+        )
+        .expect("AllowUnblessed must permit legacy 6.2.0"),
+        "AllowUnblessed must emit warning for legacy 6.2.0"
+    );
+}
+
+#[test]
+fn ensure_prebuilt_driver_refuses_legacy_6_2_before_network_or_source_build() {
+    let temp = kernal_api::fs::TemporaryDirectory::new().unwrap();
+    let workspace = temp.path().join("ws");
+    std::fs::create_dir_all(&workspace).unwrap();
+    std::fs::write(workspace.join("Cargo.toml"), "[workspace]\nmembers = []\n").unwrap();
+    let paths = SoldrPaths::with_root(temp.path().join("soldr"));
+
+    let legacy_plan = DylintToolchainPlan::identity(
+        "nightly-2026-08-15-x86_64-unknown-linux-gnu".to_string(),
+        "1.99.0-nightly".to_string(),
+        "0123456789abcdef0123456789abcdef01234567".to_string(),
+    );
+    let rt = kernal_api::rt::tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let err = rt
+        .block_on(ensure_prebuilt_driver_in(&legacy_plan, &workspace, &paths))
+        .expect_err("ensure_prebuilt_driver_in must fail closed for unblessed 6.2.0");
+    assert!(matches!(
+        err,
+        SoldrError::UnblessedToolchain {
+            component: crate::core::UnblessedComponent::DylintBundle,
+            ..
+        }
+    ));
 }

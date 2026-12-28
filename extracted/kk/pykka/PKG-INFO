@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: pykka
-Version: 4.5.0
+Version: 4.6.0
 Summary: Pykka is a Python implementation of the actor model
 Project-URL: Source code, https://github.com/jodal/pykka
 Project-URL: Documentation, https://pykka.readthedocs.io/

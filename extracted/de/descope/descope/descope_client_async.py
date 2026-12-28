@@ -228,9 +228,13 @@ class DescopeClientAsync(DescopeClientBase):
                     response.status_code,
                 )
                 return
-            tier = response.json().get("rateLimitTier")
+            data = response.json()
+            tier = data.get("rateLimitTier")
             if tier:
                 mgmt_http.rate_limit_tier = tier
+            fga_license = data.get("fgaLicenseType")
+            if fga_license:
+                mgmt_http.fga_license_type = fga_license
         except Exception as e:
             logger.warning("License handshake failed: %s", e)
 
@@ -335,14 +339,22 @@ class DescopeClientAsync(DescopeClientBase):
         audience: Iterable[str] | str | None = None,
         login_options: AccessKeyLoginOptions | None = None,
     ) -> dict:
-        """Return a new session token for the given access key."""
+        """Return a new session token for the given access key.
+
+        For a key bound to a resource, the token's aud is the resource's URIs: pass one of them as
+        audience, or set login_options.resource, which is used as the audience when audience is not passed.
+        """
         self._require_access_key(access_key)
         return await self._auth.exchange_access_key(access_key, audience, login_options)
 
-    async def select_tenant(self, tenant_id: str, refresh_token: str) -> dict:
-        """Add a selected tenant claim to the JWT."""
+    async def select_tenant(self, tenant_id: str, refresh_token: str, sso_app_id: str | None = None) -> dict:
+        """Add a selected tenant claim to the JWT.
+
+        sso_app_id is optional: the application the selection is remembered for when the project's
+        restoreLastTenant setting is on. Without it, the selection is not remembered.
+        """
         self._ensure_present(refresh_token, "Refresh token is required to refresh a session", ERROR_TYPE_INVALID_TOKEN)
-        return await self._auth.select_tenant(tenant_id, refresh_token)
+        return await self._auth.select_tenant(tenant_id, refresh_token, sso_app_id=sso_app_id)
 
     def get_last_response(self):
         """Get the last HTTP response when verbose mode is enabled.

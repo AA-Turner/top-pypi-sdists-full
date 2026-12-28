@@ -432,8 +432,7 @@ class TurboPrefillAttend:
         self, raw_query, raw_key, raw_value, attn_metadata, out_3d, num_actual_tokens
     ) -> bool:
         "Run first-chunk attention on fresh bf16 K/V."
-        from tkv.kernels.cuda.prefill.turbo_prefill_dispatch import turbo_prefill
-        from tkv.kernels.loaders import BypassLoader
+        from tkv.kernels.cuda.prefill.turbo_attn_bf16_paged import bf16_paged_prefill
 
         impl = self._impl
         core = self._core
@@ -455,43 +454,37 @@ class TurboPrefillAttend:
         H_q = core._num_heads
         H_kv = core._num_kv_heads
         D = core._head_size
-        # (total, H, D) → (1, total, H, D) varlen layout. .contiguous()
-        # is required — upstream views are not guaranteed contiguous.
-        q4 = raw_query[:n].contiguous().view(1, n, H_q, D)
-        k4 = raw_key[:n].contiguous().view(1, n, H_kv, D)
-        v4 = raw_value[:n].contiguous().view(1, n, H_kv, D)
+        # Upstream views are not guaranteed contiguous.
+        q, k, v = (
+            x[:n].contiguous().view(n, h, D)
+            for x, h in ((raw_query, H_q), (raw_key, H_kv), (raw_value, H_kv))
+        )
         wsl = wsr = None
         if core._sliding_window:
             wsl = int(core._sliding_window) - 1
             wsr = 0
         qsl = attn_metadata.query_start_loc
-        max_q = int(attn_metadata.max_query_len)
-        loader = BypassLoader.from_bf16(k4, v4)
-        # tkv sinks: backend stored fp32 [num_heads_local] or None — same
-        # extraction as the unified path in __call__ above.
-        _attn_sink = getattr(impl, "_attn_sink", None)
         # The kernel writes the engine's buffer in place when that buffer is
         # one it can write (the launch's shape, dtype and a contiguous slice);
         # anything else gets a fresh output and the one copy into ``out_3d``.
         dst = out_3d[:n]
         direct = (
             dst
-            if dst.is_contiguous() and tuple(dst.shape) == (n, H_q, D) and dst.dtype == q4.dtype
+            if dst.is_contiguous() and tuple(dst.shape) == (n, H_q, D) and dst.dtype == q.dtype
             else None
         )
-        out_bypass = turbo_prefill(
-            q4,
-            loader=loader,
-            causal=True,
-            softmax_scale=core._scale,
-            window_size_left=wsl,
-            window_size_right=wsr,
+        out_bypass = bf16_paged_prefill(
+            q,
+            k,
+            v,
             cu_seqlens_q=qsl,
             cu_seqlens_k=qsl,
-            max_seqlen_q=max_q,
-            max_seqlen_k=max_q,
-            learnable_sink=_attn_sink,
-            **score_mod_kwargs(core, impl, q4.device),
+            softmax_scale=core._scale,
+            causal=True,
+            window_size_left=wsl,
+            window_size_right=wsr,
+            attn_sink=getattr(impl, "_attn_sink", None),
+            **score_mod_kwargs(core, impl, q.device),
             out=direct,
         )
         if direct is None:

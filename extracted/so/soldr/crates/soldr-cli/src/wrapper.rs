@@ -232,15 +232,11 @@ pub(crate) fn run_rustc_wrapper(
     }
 
     // Per-build target/ tracking for `soldr gc`. Best-effort: if we
-    // can't resolve a workspace target dir cheaply, or the redb
+    // can't resolve a workspace target dir cheaply, or the registry
     // upsert fails for any reason, skip silently — never fail a build.
-    //
-    // The phase emitted afterwards tells SOLDR_PROFILE_STARTUP=1
-    // consumers which routing path fired — explicitly distinguishing
-    // the daemon path from the fast direct-redb path proves the
-    // Option-A invariant from #474: outside a soldr-cargo session,
-    // no `daemon`/`is_live`/`socket`/`record_target_touch_or_fallback`
-    // phase appears in the profile.
+    // The phase emitted afterwards tells `SOLDR_PROFILE_STARTUP=1`
+    // consumers which target-touch path fired (`no_target`, `no_paths`,
+    // `daemon`, or `memo`).
     if tool_stem == "rustc" {
         let path = record_target_dir_in_registry(&raw_args[2..]);
         let mark = match path {
@@ -265,7 +261,7 @@ pub(crate) fn run_rustc_wrapper(
     // rustc see a stable real path. This keeps zccache in the loop (it can
     // hash the file normally) while preserving the correct exit code, and it
     // lets identical feature probes converge on the same cache key.
-    let stdin_tempfile = if raw_args[2..].iter().any(|a| a == "-") {
+    let stdin_tempfile = if reads_stdin_source(&raw_args[2..]) {
         Some(spill_stdin_to_content_addressed_file()?)
     } else {
         None
@@ -275,12 +271,7 @@ pub(crate) fn run_rustc_wrapper(
     // Build the effective arg list, replacing "-" with the temp file path.
     let effective_args: std::borrow::Cow<[String]> = if let Some(ref tmp) = stdin_tempfile {
         let tmp_str = tmp.path().to_string_lossy().into_owned();
-        let replaced: Vec<String> = raw_args
-            .iter()
-            .cloned()
-            .map(|a| if a == "-" { tmp_str.clone() } else { a })
-            .collect();
-        std::borrow::Cow::Owned(replaced)
+        std::borrow::Cow::Owned(replace_stdin_source(raw_args, &tmp_str))
     } else {
         std::borrow::Cow::Borrowed(raw_args)
     };
@@ -306,10 +297,12 @@ pub(crate) fn run_rustc_wrapper(
         None => compile_args,
     };
 
-    let compile_args = if tool_stem == "rustc" {
+    // soldr#5173: the backend reaches code-generating units only, and each
+    // such unit's dep-info records which backend built it.
+    let (compile_args, backend_identity) = if tool_stem == "rustc" {
         crate::codegen::inject(compile_args)
     } else {
-        compile_args
+        (compile_args, None)
     };
     // L2 cold-build skip (issue #980): some rustc invocations cargo
     // issues through RUSTC_WRAPPER can NEVER hit the cache — `--print
@@ -347,10 +340,29 @@ pub(crate) fn run_rustc_wrapper(
         //
         // Cacheable rustc invocations always use the broker SESSION route.
         // The broker owns daemon acquisition and placement; failure is hard.
-        return crate::compile_dispatch::compile_via_daemon(&daemon_args);
+        let code = crate::compile_dispatch::compile_via_daemon(&daemon_args)?;
+        return record_backend_identity(code, backend_identity.as_ref());
     }
 
-    direct_exec_tool(tool_arg, tool_stem, &compile_args, Some(profile))
+    let code = direct_exec_tool(tool_arg, tool_stem, &compile_args, Some(profile))?;
+    record_backend_identity(code, backend_identity.as_ref())
+}
+
+/// Stamp the backend into a successfully compiled unit's dep-info. Failing
+/// to write it would let Cargo treat this unit as fresh for the other
+/// backend, so the error fails the unit (soldr#5173).
+fn record_backend_identity(
+    code: i32,
+    identity: Option<&crate::codegen::DepInfoIdentity>,
+) -> Result<i32, SoldrError> {
+    if code == 0 {
+        if let Some(identity) = identity {
+            identity.record().map_err(|error| {
+                SoldrError::Other(format!("record the codegen backend in dep-info: {error}"))
+            })?;
+        }
+    }
+    Ok(code)
 }
 
 /// Direct (uncached) exec of the wrapped tool — the non-daemon path.
@@ -440,6 +452,35 @@ impl StdinSourceFile {
     fn path(&self) -> &std::path::Path {
         &self.path
     }
+}
+
+/// Whether `args[index]` is a `-` naming stdin as the *source*.
+///
+/// soldr#5186: in `-o -` the `-` is the output operand (stdout). Redirecting it
+/// to the shared content-addressed source made rustc overwrite that source with
+/// its output, so a concurrent identical feature probe read rmeta, failed, and
+/// reported the feature missing.
+fn is_stdin_source_operand(args: &[String], index: usize) -> bool {
+    args[index] == "-" && (index == 0 || args[index - 1] != "-o")
+}
+
+/// Whether the compiler arguments name stdin (`-`) as the source.
+fn reads_stdin_source(args: &[String]) -> bool {
+    (0..args.len()).any(|index| is_stdin_source_operand(args, index))
+}
+
+/// `args` with the stdin source operand replaced by `path`; an `-o -` output
+/// operand is kept, so the output still goes to stdout.
+fn replace_stdin_source(args: &[String], path: &str) -> Vec<String> {
+    (0..args.len())
+        .map(|index| {
+            if is_stdin_source_operand(args, index) {
+                path.to_string()
+            } else {
+                args[index].clone()
+            }
+        })
+        .collect()
 }
 
 /// Read all of stdin into a content-addressed source file and return it.
@@ -632,22 +673,8 @@ fn try_publish_stdin_source(path: &std::path::Path, bytes: &[u8]) -> Result<bool
 
 // Routing logic + `TargetTouchPath` live in `wrapper_target.rs` so the
 // integration tests in `tests/cargo_front_door/cli_wrapper_perf.rs` can drive
-// `record_target_dir_in_registry` in-process via the lib's
-// `pub mod wrapper_target;` declaration. Re-exported here so existing
-// bin-side call sites in this file keep working unchanged.
+// `record_target_dir_in_registry` in-process via `pub mod wrapper_target;`.
 pub(crate) use crate::wrapper_target::{record_target_dir_in_registry, TargetTouchPath};
-
-// =========================================================================
-// L1 daemon-embedded compile path (issue #977 / #980 L1)
-// =========================================================================
-//
-// As of issue #1081 the `compile_via_daemon` body and the
-// `is_compile_env_var` env filter were lifted into
-// `crate::compile_dispatch` so multicall `zccache-soldr` dispatch can
-// share them. The wrapper-entry dispatch site above now calls
-// `compile_dispatch::compile_via_daemon` directly. Nothing remains in
-// this file beyond the cargo-arg-shape predicates + stdin spill
-// helper.
 
 #[cfg(test)]
 mod tests {
@@ -708,6 +735,39 @@ mod tests {
             "{message}"
         );
         assert!(message.contains("DYLINT_DRIVER_PATH"), "{message}");
+    }
+
+    /// soldr#5186: a build-script feature probe (cap-primitives, cap-std,
+    /// rustix) runs `rustc --emit=metadata -o - -`. Only the trailing `-` is
+    /// the stdin source; `-o -` sends the rmeta to stdout. Replacing both made
+    /// rustc write its rmeta over the shared content-addressed source, so a
+    /// concurrent probe of the same feature read rmeta instead of Rust and
+    /// reported the feature missing.
+    #[test]
+    fn stdin_spill_replaces_the_source_operand_not_the_output_operand() {
+        let probe = args(&[
+            "soldr",
+            "/toolchain/bin/rustc",
+            "--crate-type=rlib",
+            "--emit=metadata",
+            "--target",
+            "x86_64-pc-windows-gnu",
+            "-o",
+            "-",
+            "-",
+        ]);
+        assert!(reads_stdin_source(&probe[2..]));
+        let replaced = replace_stdin_source(&probe, "/tmp/soldr-stdin-abc.rs");
+        assert_eq!(
+            replaced[6..],
+            args(&["-o", "-", "/tmp/soldr-stdin-abc.rs"])[..],
+            "only the source operand may be redirected to the shared stdin file"
+        );
+
+        // `-o -` alone writes to stdout; the source is a real file, so stdin
+        // is not read and nothing is replaced.
+        let to_stdout = args(&["--emit=metadata", "-o", "-", "src/lib.rs"]);
+        assert!(!reads_stdin_source(&to_stdout));
     }
 
     #[test]

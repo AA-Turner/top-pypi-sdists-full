@@ -13,6 +13,7 @@ if importlib.util.find_spec("funasr_onnx") is None:
 
 import soundfile
 from funasr_onnx.utils.frontend import WavFrontend
+from funasr_onnx.utils.utils import ONNXRuntimeError
 from funasr_onnx.vad_bin import Fsmn_vad
 
 # frontend_conf of funasr/models/fsmn_vad_streaming/template.yaml
@@ -79,6 +80,17 @@ class FsmnVadMultipleInputsTest(unittest.TestCase):
                 self.assertEqual(model(self.wav[name]), [SEGMENTS[name]])
                 audio, _ = soundfile.read(self.wav[name], dtype="float32")
                 self.assertEqual(model(audio), [SEGMENTS[name]])
+
+    def test_inference_windows_do_not_repeat_the_final_frame(self):
+        for frames, expected in ((6000, [6000]), (6001, [6000, 1]), (12001, [6000, 6000, 1])):
+            with self.subTest(frames=frames):
+                model = make_model()
+                model.infer = Mock(side_effect=fake_infer)
+                # A 25 ms first frame followed by 10 ms shifts at 16 kHz.
+                waveform = np.zeros(400 + (frames - 1) * 160, dtype=np.float32)
+                self.assertEqual(model(waveform), [[]])
+                sizes = [call.args[0][0].shape[1] for call in model.infer.call_args_list]
+                self.assertEqual(sizes, expected)
 
     def test_list_input(self):
         # A list of paths gives one segment list per file, in input order.
@@ -152,6 +164,24 @@ class FsmnVadMultipleInputsTest(unittest.TestCase):
                             model.infer.call_count, sum(name != "short" for name in names)
                         )
                         self.assertEqual(len({id(segments) for segments in result}), len(result))
+
+    def test_inference_error_keeps_other_results_in_input_order(self):
+        names = ["a", "b", "a"]
+        for failed_index in range(len(names)):
+            with self.subTest(failed_index=failed_index):
+                model = make_model()
+                indices = iter(range(len(names)))
+
+                def infer(inputs):
+                    if next(indices) == failed_index:
+                        raise ONNXRuntimeError("failed inference")
+                    return fake_infer(inputs)
+
+                model.infer = infer
+                result = model([self.wav[name] for name in names])
+                expected = [SEGMENTS[name] for name in names]
+                expected[failed_index] = []
+                self.assertEqual(result, expected)
 
     def test_extract_feat_with_empty_frames(self):
         for lfr_m, lfr_n in ((1, 1), (5, 1), (3, 2)):

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import warnings
-from typing import Any, Literal, TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 import numpy as np
 from packaging.version import Version
@@ -114,16 +114,22 @@ class Filters:
         import numpy as np
         import tables as tb
 
-        fileh = tb.open_file('test5.h5', mode='w')
+        fileh = tb.open_file("test5.h5", mode="w")
         atom = Float32Atom()
-        filters = Filters(complevel=1, complib='blosc', fletcher32=True)
-        arr = fileh.create_earray(fileh.root, 'earray', atom, (0,2),
-                                 "A growable array", filters=filters)
+        filters = Filters(complevel=1, complib="blosc", fletcher32=True)
+        arr = fileh.create_earray(
+            fileh.root,
+            "earray",
+            atom,
+            (0, 2),
+            "A growable array",
+            filters=filters,
+        )
 
         # Append several rows in only one call
-        arr.append(np.array([[1., 2.],
-                             [2., 3.],
-                             [3., 4.]], dtype=np.float32))
+        arr.append(
+            np.array([[1.0, 2.0], [2.0, 3.0], [3.0, 4.0]], dtype=np.float32)
+        )
 
         # Print information on that enlargeable array
         print("Result Array:")
@@ -181,6 +187,10 @@ class Filters:
             return 1
         if self.bitshuffle:
             return 2
+        return RuntimeError(
+            f"Inconsstent status: shuffle={self.shuffle}, "
+            f"bitshuffle={self.bitshuffle}."
+        )
 
     @classmethod
     def _from_leaf(cls, leaf: Leaf) -> Filters:
@@ -218,10 +228,10 @@ class Filters:
                     if len(values) > 6:
                         if name == "blosc":
                             cname = blosc_compcode_to_compname(values[6])
-                            kwargs["complib"] = "blosc:%s" % cname
+                            kwargs["complib"] = f"blosc:{cname}"
                         else:
                             cname = blosc2_compcode_to_compname(values[6])
-                            kwargs["complib"] = "blosc2:%s" % cname
+                            kwargs["complib"] = f"blosc2:{cname}"
                 else:
                     kwargs["complevel"] = values[0]
             elif name in foreign_complibs:
@@ -302,7 +312,7 @@ bitshuffle=False, fletcher32=True, least_significant_digit=None)
             packed |= _bitshuffle_flag
         if self.fletcher32:
             packed |= _fletcher32_flag
-        if self.least_significant_digit:
+        if self.least_significant_digit is not None:
             packed |= _rounding_flag
         packed <<= 8
 
@@ -336,15 +346,15 @@ bitshuffle=False, fletcher32=True, least_significant_digit=None)
             # These checks are not performed when loading filters from disk.
             if complib not in all_complibs:
                 raise ValueError(
-                    "compression library ``%s`` is not supported; "
-                    "it must be one of: %s"
-                    % (complib, ", ".join(all_complibs))
+                    f"compression library ``{complib}`` is not supported; "
+                    f"it must be one of: {', '.join(all_complibs)}"
                 )
             if utilsextension.which_lib_version(complib) is None:
                 warnings.warn(
-                    "compression library ``%s`` is not available; "
-                    "using ``%s`` instead" % (complib, default_complib),
+                    f"compression library ``{complib}`` is not available; "
+                    f"using ``{default_complib}`` instead",
                     FiltersWarning,
+                    stacklevel=2,
                 )
                 complib = default_complib  # always available
 
@@ -406,24 +416,18 @@ bitshuffle=False, fletcher32=True, least_significant_digit=None)
         args.append(f"bitshuffle={self.bitshuffle}")
         args.append(f"fletcher32={self.fletcher32}")
         args.append(f"least_significant_digit={self.least_significant_digit}")
-        return f'{self.__class__.__name__}({", ".join(args)})'
+        return f"{self.__class__.__name__}({', '.join(args)})"
 
     def __str__(self) -> str:
         return repr(self)
 
-    def __eq__(self, other: Any) -> bool:
+    def __eq__(self, other: object) -> bool:
         if not isinstance(other, self.__class__):
             return False
         for attr in self.__dict__:
             if getattr(self, attr) != getattr(other, attr):
                 return False
         return True
-
-    # XXX: API incompatible change for PyTables 3 line
-    # Overriding __eq__ blocks inheritance of __hash__ in 3.x
-    # def __hash__(self):
-    #    return hash((self.__class__, self.complevel, self.complib,
-    #                 self.shuffle, self.bitshuffle, self.fletcher32))
 
     def copy(self, **override) -> Filters:
         """Get a copy of the filters, possibly overriding some arguments.
@@ -461,14 +465,3 @@ bitshuffle=False, fletcher32=False, least_significant_digit=None)
         newargs = self.__dict__.copy()
         newargs.update(override)
         return self.__class__(**newargs)
-
-
-def _test() -> None:
-    """Run ``doctest`` on this module."""
-    import doctest
-
-    doctest.testmod()
-
-
-if __name__ == "__main__":
-    _test()

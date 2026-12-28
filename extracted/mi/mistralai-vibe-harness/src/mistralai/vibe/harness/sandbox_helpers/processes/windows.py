@@ -6,6 +6,7 @@ import ctypes
 import errno
 import functools
 import importlib
+import logging
 import os
 import subprocess
 import threading
@@ -56,6 +57,8 @@ _WINDOWS_CTYPES = cast(Any, ctypes)
 _WINDOWS_DLL = cast(Callable[..., Any], _WINDOWS_CTYPES.WinDLL)
 _GET_LAST_ERROR = cast(Callable[[], int], _WINDOWS_CTYPES.get_last_error)
 _WIN_ERROR = cast(Callable[[int], OSError], _WINDOWS_CTYPES.WinError)
+logger = logging.getLogger(__name__)
+
 _KERNEL32 = _WINDOWS_DLL("kernel32", use_last_error=True)
 _CREATE_JOB_OBJECT = _KERNEL32.CreateJobObjectW
 _CREATE_JOB_OBJECT.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR]
@@ -282,6 +285,7 @@ _PROCESS_TERMINATE = 0x0001
 _PROCESS_SET_QUOTA = 0x0100
 _PROCESS_DUP_HANDLE = 0x0040
 _PROCESS_CREATE_PROCESS = 0x0080
+_SYNCHRONIZE = 0x00100000
 _PROC_THREAD_ATTRIBUTE_PARENT_PROCESS = 0x00020000
 _PROC_THREAD_ATTRIBUTE_HANDLE_LIST = 0x00020002
 _EXTENDED_STARTUPINFO_PRESENT = 0x00080000
@@ -296,6 +300,7 @@ _INFINITE = 0xFFFFFFFF
 _THREAD_SUSPEND_RESUME = 0x0002
 _TH32CS_SNAPTHREAD = 0x00000004
 _INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
+_ERROR_INVALID_PARAMETER = 87
 _ERROR_BROKEN_PIPE = 109
 _ERROR_NO_DATA = 232
 _ERROR_PIPE_NOT_CONNECTED = 233
@@ -865,6 +870,25 @@ class WindowsProcessBackend(ProcessBackend):
                     raise BlockingIOError(error.errno, str(error)) from error
                 time.sleep(0.05)
 
+    def watch_parent(self, parent_pid: int) -> Callable[[], bool]:
+        # Windows does not reparent a process whose parent ends: wait on the parent's handle,
+        # kept open for the life of this process. A parent ID reused in the moment before this
+        # call leaves the server running, as before.
+        handle = _OPEN_PROCESS(_SYNCHRONIZE, False, parent_pid)
+        if handle:
+            return lambda: _WAIT_FOR_SINGLE_OBJECT(handle, 0) == _WAIT_OBJECT_0
+        error = _GET_LAST_ERROR()
+        if error == _ERROR_INVALID_PARAMETER:
+            # No process has this ID: the parent already ended.
+            return lambda: True
+        # Any other refusal says nothing of the parent: the server runs on without the watch.
+        logger.warning(
+            "process server cannot watch its parent: parent_pid=%s error=%s",
+            parent_pid,
+            _WIN_ERROR(error),
+        )
+        return lambda: False
+
     def start_process(
         self,
         command: str,
@@ -1079,7 +1103,10 @@ def _command_argv(
             "unsupported_command_environment",
             f"Windows does not support the {command_environment} command environment",
         )
-    return windows_shell_args(command_environment, command, env=env)
+    # A background process keeps its stdin pipe open for `process.write`, so the
+    # model can answer its prompts: no `-NonInteractive` (the local runtime does
+    # the same for its background processes).
+    return windows_shell_args(command_environment, command, env=env, interactive=True)
 
 
 @functools.lru_cache(maxsize=1)

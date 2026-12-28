@@ -370,6 +370,17 @@ def _decouple(data, proximal_logprobs, *, max_importance_weight):
     )
 
 
+def normalization_scale(normalize, metrics):
+    """Global optimizer scale corresponding to ``defer_normalization=True``."""
+    if normalize == "token":
+        return 1.0 / max(1, metrics["train/active_tokens"])
+    if normalize == "prompt":
+        return 1.0 / max(1, metrics["train/active_groups"])
+    if normalize in {"sequence", "batch"}:
+        return 1.0 / max(1, metrics["train/active_sequences"])
+    return 1.0
+
+
 def accumulation_scale(
     groups, *, estimator, truncation, min_members, normalize, metrics
 ):
@@ -388,10 +399,4 @@ def accumulation_scale(
         ]
         if len(values) > 1:
             scale /= max(float(np.std(values)), estimator.eps)
-    if normalize == "token":
-        scale /= max(1, metrics["train/active_tokens"])
-    elif normalize == "prompt":
-        scale /= max(1, metrics["train/active_groups"])
-    elif normalize in {"sequence", "batch"}:
-        scale /= max(1, metrics["train/active_sequences"])
-    return scale
+    return scale * normalization_scale(normalize, metrics)

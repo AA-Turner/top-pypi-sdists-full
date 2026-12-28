@@ -505,6 +505,7 @@ class FinanceLedger:
         db: aiosqlite.Connection | None = None,
         db_read: aiosqlite.Connection | None = None,
     ) -> None:
+        self._privacy = None
         self._db = db
         # P2.2 wave 2: optional read-replica connection for finance.db read
         # paths (list_transactions, list_pending, get_budget, list_budgets,
@@ -544,6 +545,54 @@ class FinanceLedger:
     # ────────────────────────────────────────────────────────────────────
     # Lifecycle
     # ────────────────────────────────────────────────────────────────────
+    def bind_privacy(self, contract, merchants=None) -> None:
+        from agntspace.finance.privacy import FinancePrivacy, ScopedConnection
+
+        if self._privacy is not None:
+            self._db, self._db_read = self._privacy.writer, self._privacy.reader
+        self._privacy = FinancePrivacy(self, contract)
+        if hasattr(contract, "bind_finance_privacy"):
+            contract.bind_finance_privacy(self._privacy)
+        self._snapshot = None
+        if self._db is not None:
+            shared = self._db is self._db_read
+            self._db = ScopedConnection(self._db, self._privacy)
+            self._db_read = self._db if shared else ScopedConnection(self._db_read, self._privacy)
+            if merchants is not None:
+                merchants.bind_privacy(self._privacy)
+
+    async def refresh_privacy(self) -> None:
+        if self._privacy:
+            await self._privacy.probe_history()
+            if self.privacy_filtered:
+                await self._privacy.refresh()
+
+    @property
+    def privacy_withheld(self) -> bool:
+        return self._privacy is not None and self._privacy.all_private()
+
+    @property
+    def privacy_filtered(self) -> bool:
+        return self._privacy is not None and self._privacy.mixed
+
+    def _visible(self, records):
+        if not self.privacy_filtered:
+            return records
+        blocked = self._privacy.current().hidden
+        return {key: value for key, value in records.items() if key not in blocked}
+
+    async def private_receipt(
+        self, source: str, digest: str = "", *, txn_id: str = "", date: str = "",
+    ) -> bool:
+        if not self._privacy:
+            return False
+        return await self._privacy.refuses(txn_id, source, digest, date)
+
+    def _require_visible(self) -> None:
+        if self.privacy_withheld:
+            self._snapshot = None
+            raise PermissionError("Finance includes strictly private records")
+
     async def initialize(self) -> None:
         """Create tables. Safe to call multiple times."""
         if self._initialized:
@@ -588,6 +637,7 @@ class FinanceLedger:
             Exception: Any other unexpected failure is re-raised after
                 bookkeeping so callers can choose how to handle it.
         """
+        self._require_visible()
         self._record_attempts += 1
         if not self._initialized:
             await self.initialize()
@@ -680,6 +730,10 @@ class FinanceLedger:
             extraction_model=txn.extraction_model,
         )
 
+        if self._privacy and await self._privacy.refuses(
+            normalized.txn_id, normalized.source_file, normalized.content_hash, normalized.txn_date
+        ):
+            raise PermissionError("Strictly private transaction")
         if self._db is None:
             return self._commit_in_memory(normalized)
 
@@ -810,7 +864,7 @@ class FinanceLedger:
     def _commit_in_memory(self, txn: Transaction) -> str:
         """Test-mode write — same idempotency contract as the SQLite path."""
         if txn.content_hash:
-            for existing in self._mem_txns.values():
+            for existing in self._visible(self._mem_txns).values():
                 if (
                     existing.get("content_hash") == txn.content_hash
                     and existing.get("status") != "archived"
@@ -891,6 +945,9 @@ class FinanceLedger:
         ``commit_transaction``) so lock contention is visible, never a silent
         no-op.
         """
+        self._require_visible()
+        if await self.private_receipt(txn.source_file, txn.content_hash, txn_id=txn.txn_id):
+            return False
         if not self._initialized:
             await self.initialize()
         txn_id = txn.txn_id
@@ -928,7 +985,7 @@ class FinanceLedger:
         audit_flags_json = json.dumps(list(txn.audit_flags), ensure_ascii=False)
 
         if self._db is None:
-            existing = self._mem_txns.get(txn_id)
+            existing = self._visible(self._mem_txns).get(txn_id)
             if existing is None or existing.get("status") != "draft":
                 return False
             existing.update({
@@ -1036,13 +1093,14 @@ class FinanceLedger:
     # ────────────────────────────────────────────────────────────────────
     async def get_transaction(self, txn_id: str) -> Transaction | None:
         """Fetch one transaction with its line items, or None if not found."""
+        self._require_visible()
         if not self._initialized:
             await self.initialize()
         if self._db is None:
-            row = self._mem_txns.get(txn_id)
+            row = self._visible(self._mem_txns).get(txn_id)
             if row is None:
                 return None
-            items = self._mem_items.get(txn_id, [])
+            items = self._visible(self._mem_items).get(txn_id, [])
             return self._row_to_transaction(row, items)
         try:
             # P2.2: pure SELECT — read-replica path.
@@ -1092,6 +1150,7 @@ class FinanceLedger:
         Returns 0 on database error (matches list_transactions's
         defensive behavior — never raises into the route layer).
         """
+        self._require_visible()
         if not self._initialized:
             await self.initialize()
 
@@ -1144,6 +1203,7 @@ class FinanceLedger:
         ``{"oldest": "YYYY-MM-DD"|"", "newest": "YYYY-MM-DD"|"", "count": int}``.
         Never raises — returns zeros on error.
         """
+        self._require_visible()
         if not self._initialized:
             await self.initialize()
 
@@ -1439,6 +1499,7 @@ class FinanceLedger:
         ``finance_summary`` tool, the ``# Finances`` prompt block, and
         ``GET /api/finance/summary`` all agree. Never raises.
         """
+        self._require_visible()
         if not self._initialized:
             await self.initialize()
 
@@ -1503,6 +1564,7 @@ class FinanceLedger:
         quietly. DB-side MIN(created_at) over status='draft' (Rule 20 —
         never derived from a sliced list). Never raises.
         """
+        self._require_visible()
         if not self._initialized:
             await self.initialize()
         oldest_iso: str | None = None
@@ -1562,6 +1624,7 @@ class FinanceLedger:
         dicts (the join shape doesn't map cleanly to a single dataclass).
         Never raises into the route — returns [] on database error.
         """
+        self._require_visible()
         if not self._initialized:
             await self.initialize()
 
@@ -1628,6 +1691,7 @@ class FinanceLedger:
         negative discount lines. Read errors propagate rather than looking like
         a genuine zero spend. Decimal keeps monetary sums out of SQLite floats.
         """
+        self._require_visible()
         if not self._initialized:
             await self.initialize()
         filters = dict(since=since, until=until, merchant_slug=merchant_slug,
@@ -1684,6 +1748,7 @@ class FinanceLedger:
         ``items_here == 0`` is the invisible case worth naming first. Ordered
         newest-first. Never raises into a caller — [] on database error.
         """
+        self._require_visible()
         target = (project_slug or "").strip()
         if not target or target == self.UNATTRIBUTED:
             return []
@@ -1715,8 +1780,8 @@ class FinanceLedger:
             }
 
         if self._db is None:
-            for txn_id, items in self._mem_items.items():
-                txn = self._mem_txns.get(txn_id)
+            for txn_id, items in self._visible(self._mem_items).items():
+                txn = self._visible(self._mem_txns).get(txn_id)
                 if txn is None:
                     continue
                 if (txn.get("project_slug") or "") != target:
@@ -1771,6 +1836,7 @@ class FinanceLedger:
     ) -> int:
         """True total for the same filter as ``list_line_items`` (Rule 20).
         Returns 0 on database error."""
+        self._require_visible()
         if not self._initialized:
             await self.initialize()
 
@@ -1820,8 +1886,8 @@ class FinanceLedger:
         needle = search.strip().lower() if search and search.strip() else ""
         cur_upper = currency.upper() if currency else ""
         flat: list[tuple[str, str, dict]] = []  # (txn_date, created_at, row)
-        for txn_id, items in self._mem_items.items():
-            txn = self._mem_txns.get(txn_id)
+        for txn_id, items in self._visible(self._mem_items).items():
+            txn = self._visible(self._mem_txns).get(txn_id)
             if txn is None:
                 continue
             t_status = txn.get("status", "")
@@ -1889,6 +1955,7 @@ class FinanceLedger:
         transaction. Lets the unified ledger UI offer a single search box
         covering the receipt identity, merchant, and what was purchased.
         """
+        self._require_visible()
         if not self._initialized:
             await self.initialize()
 
@@ -1993,7 +2060,9 @@ class FinanceLedger:
         existed in SQL would return unfiltered rows in every test and the
         suite would agree with itself while the feature was broken.
         """
-        rows = list(self._mem_txns.values())
+        rows = list(self._visible(self._mem_txns).values())
+        visible_items = self._visible(self._mem_items)
+        projects = project_filter_slugs(project_slug)
         needle = (search or "").strip().lower()
 
         def keep(r: dict) -> bool:
@@ -2012,15 +2081,12 @@ class FinanceLedger:
                 return False
             if currency and r["currency"] != currency.upper():
                 return False
-            if project_slug:
-                wanted = project_filter_slugs(project_slug)
-                items = self._mem_items.get(r["txn_id"], [])
-                if r["project_slug"] not in wanted and not any(
-                    item.get("project_slug") in wanted for item in items
-                ):
-                    return False
+            items = visible_items.get(r["txn_id"], [])
+            if projects and r["project_slug"] not in projects and not any(
+                item.get("project_slug") in projects for item in items
+            ):
+                return False
             if category_slug:
-                items = self._mem_items.get(r["txn_id"], [])
                 wanted = "" if category_slug == UNCATEGORIZED_FILTER else category_slug
                 if not any((item.get("category_slug") or "") == wanted for item in items):
                     return False
@@ -2028,7 +2094,6 @@ class FinanceLedger:
                 txn_id_match = needle in (r.get("txn_id", "") or "").lower()
                 merchant_match = needle in (r.get("merchant_slug", "") or "").lower()
                 desc_match = False
-                items = self._mem_items.get(r["txn_id"], [])
                 for item in items:
                     if needle in (item.get("description", "") or "").lower():
                         desc_match = True
@@ -2060,7 +2125,7 @@ class FinanceLedger:
         )
         page = filtered[offset : offset + limit]
         return [
-            self._row_to_transaction(row, self._mem_items.get(row["txn_id"], []))
+            self._row_to_transaction(row, visible_items.get(row["txn_id"], []))
             for row in page
         ]
 
@@ -2075,11 +2140,12 @@ class FinanceLedger:
         verified_at: str = "",
     ) -> bool:
         """Flip a transaction's status. Used for verify, reject, archive, supersede."""
+        self._require_visible()
         if not self._initialized:
             await self.initialize()
         ts = verified_at or (_now_iso() if status == TransactionStatus.VERIFIED else "")
         if self._db is None:
-            row = self._mem_txns.get(txn_id)
+            row = self._visible(self._mem_txns).get(txn_id)
             if row is None:
                 return False
             row["status"] = status.value
@@ -2136,6 +2202,7 @@ class FinanceLedger:
         counted as assigned, and NOT in ``txn_ids``, so the number the user is
         shown is the number of rows that actually moved.
         """
+        self._require_visible()
         target = (project_slug or "").strip()
         ids = [i.strip() for i in item_ids if i and i.strip()]
         out: dict = {"assigned": 0, "cleared": 0, "unchanged": 0,
@@ -2185,7 +2252,7 @@ class FinanceLedger:
         found: dict[str, tuple[str, str]] = {}
         if self._db is None:
             wanted = set(item_ids)
-            for txn_id, items in self._mem_items.items():
+            for txn_id, items in self._visible(self._mem_items).items():
                 for item in items:
                     iid = item.get("item_id", "")
                     if iid in wanted:
@@ -2221,6 +2288,11 @@ class FinanceLedger:
         ledgers return None so readers bypass caches instead of retaining stale
         data. Conservatively invalidates on other writes in a shared database.
         """
+        self._require_visible()
+        if self.privacy_filtered:
+            # No cached totals, revision tokens or verified rows from an older scope.
+            self._snapshot = None
+            return None
         if self._db is None:
             return None
         async with self._db.execute("PRAGMA data_version") as cursor:
@@ -2251,6 +2323,7 @@ class FinanceLedger:
         share. In-memory ledgers (no revision) load fresh every time. A failed
         load returns ``()`` and is not cached.
         """
+        self._require_visible()
         if not self._initialized:
             await self.initialize()
         revision = await self.cache_revision()
@@ -2328,6 +2401,7 @@ class FinanceLedger:
         ``"llm"``) and by the user-edit path (``"user"`` / ``"user_override"``).
         Empty string means "unassigned"; same as the slug column itself.
         """
+        self._require_visible()
         if not self._initialized:
             await self.initialize()
 
@@ -2366,7 +2440,7 @@ class FinanceLedger:
             return True
 
         if self._db is None:
-            for items in self._mem_items.values():
+            for items in self._visible(self._mem_items).values():
                 for item in items:
                     if item.get("item_id") == item_id:
                         if category_slug is not None:
@@ -2433,13 +2507,14 @@ class FinanceLedger:
         Returns the number of lines actually changed (Rule 20 — the caller
         reports this to the user, so it comes from ``rowcount``).
         """
+        self._require_visible()
         if not self._initialized:
             await self.initialize()
 
         owned = tuple(sorted(_USER_DECIDED_SOURCES))
         if self._db is None:
             changed = 0
-            for item in self._mem_items.get(txn_id, []):
+            for item in self._visible(self._mem_items).get(txn_id, []):
                 if str(item.get("project_source", "") or "") in owned:
                     continue
                 current = str(item.get("project_slug", "") or "")
@@ -2489,6 +2564,7 @@ class FinanceLedger:
         Empty-string slugs (unassigned) are excluded; the UI has its own
         "uncategorised" affordance on the ledger.
         """
+        self._require_visible()
         if not self._initialized:
             await self.initialize()
 
@@ -2503,7 +2579,7 @@ class FinanceLedger:
             row[surface] += n
 
         if self._db is None:
-            for items in self._mem_items.values():
+            for items in self._visible(self._mem_items).values():
                 for item in items:
                     bump(item.get("category_slug", "") or "", "line_items", 1)
             return usage
@@ -2551,6 +2627,7 @@ class FinanceLedger:
         as Decimal, not float: money that renders as 412890.00000001 is worse
         than no figure at all.
         """
+        self._require_visible()
         if not self._initialized:
             await self.initialize()
 
@@ -2568,8 +2645,8 @@ class FinanceLedger:
             bucket[cur] = bucket.get(cur, Decimal("0")) + amount
 
         if self._db is None:
-            for txn_id, items in self._mem_items.items():
-                txn = self._mem_txns.get(txn_id) or {}
+            for txn_id, items in self._visible(self._mem_items).items():
+                txn = self._visible(self._mem_txns).get(txn_id) or {}
                 if str(txn.get("status", "")) != TransactionStatus.VERIFIED.value:
                     continue
                 for item in items:
@@ -2622,6 +2699,7 @@ class FinanceLedger:
         Returns ``{"collapsed": [...], "conflicts": [...]}`` — both true
         lists, so the caller reports what happened rather than asserting it.
         """
+        self._require_visible()
         if not self._initialized:
             await self.initialize()
         if not category_slug:
@@ -2699,6 +2777,7 @@ class FinanceLedger:
         line item — thousands, not millions — and it is read once per
         suggest run, so it is always current with no cache to invalidate.
         """
+        self._require_visible()
         if not self._initialized:
             await self.initialize()
 
@@ -2719,8 +2798,8 @@ class FinanceLedger:
                 bucket[slug] = bucket.get(slug, 0.0) + weight
 
         if self._db is None:
-            for txn_id, items in self._mem_items.items():
-                txn = self._mem_txns.get(txn_id) or {}
+            for txn_id, items in self._visible(self._mem_items).items():
+                txn = self._visible(self._mem_txns).get(txn_id) or {}
                 if str(txn.get("status", "")) != TransactionStatus.VERIFIED.value:
                     continue
                 for item in items:
@@ -2808,6 +2887,7 @@ class FinanceLedger:
         all, so the caller can tell "no project" apart from "not in the
         list" and compute a share over the right denominator.
         """
+        self._require_visible()
         if not self._initialized:
             await self.initialize()
         merchant = (merchant_slug or "").strip()
@@ -2816,7 +2896,7 @@ class FinanceLedger:
 
         if self._db is None:
             out: list[tuple[str, str]] = []
-            for txn_id, txn in self._mem_txns.items():
+            for txn_id, txn in self._visible(self._mem_txns).items():
                 if str(txn.get("status", "")) != TransactionStatus.VERIFIED.value:
                     continue
                 if str(txn.get("merchant_slug", "") or "") != merchant:
@@ -2832,7 +2912,7 @@ class FinanceLedger:
                     continue
                 slugs = {
                     str(i.get("project_slug", "") or "")
-                    for i in self._mem_items.get(txn_id, [])
+                    for i in self._visible(self._mem_items).get(txn_id, [])
                     if str(i.get("project_slug", "") or "")
                     and str(i.get("project_source", "") or "")
                     not in _ENGINE_LINE_SOURCES
@@ -2908,6 +2988,7 @@ class FinanceLedger:
         nothing. Reads verified AND draft siblings — a sibling the user
         approved a minute ago is precisely the signal.
         """
+        self._require_visible()
         if not self._initialized:
             await self.initialize()
         key = (parent_hash12 or "").strip()
@@ -2917,7 +2998,7 @@ class FinanceLedger:
 
         if self._db is None:
             out: list[tuple[str, str]] = []
-            for txn_id, txn in self._mem_txns.items():
+            for txn_id, txn in self._visible(self._mem_txns).items():
                 if txn_id == exclude_txn_id:
                     continue
                 # Same column the SQL branch reads (`audit_flags_json`), so the
@@ -2940,7 +3021,7 @@ class FinanceLedger:
                     continue
                 slugs = {
                     str(i.get("project_slug", "") or "")
-                    for i in self._mem_items.get(txn_id, [])
+                    for i in self._visible(self._mem_items).get(txn_id, [])
                     if str(i.get("project_slug", "") or "")
                     and str(i.get("project_source", "") or "") not in _ENGINE_LINE_SOURCES
                 }
@@ -2992,6 +3073,7 @@ class FinanceLedger:
         VERIFIED child too, because an undo that quietly rejected a receipt
         the user had already approved would destroy a decision.
         """
+        self._require_visible()
         if not self._initialized:
             await self.initialize()
         key = (parent_hash12 or "").strip()
@@ -3000,7 +3082,7 @@ class FinanceLedger:
         needle = f"split_from_multi_receipt:{key}:"
         if self._db is None:
             out: list[tuple[str, str]] = []
-            for txn_id, txn in self._mem_txns.items():
+            for txn_id, txn in self._visible(self._mem_txns).items():
                 try:
                     flags = json.loads(txn.get("audit_flags_json") or "[]")
                 except (TypeError, ValueError):
@@ -3031,6 +3113,10 @@ class FinanceLedger:
     ) -> bool:
         """Remember that the file which arrived as ``intake_name`` now lives
         at ``logical_path``. The latest filing wins for a reused name."""
+        self._require_visible()
+        if (await self.private_receipt(logical_path, txn_id=txn_id)
+                or await self.private_receipt(f"finance/inbox/{intake_name}")):
+            return False
         if not self._initialized:
             await self.initialize()
         name = (intake_name or "").strip()
@@ -3062,6 +3148,9 @@ class FinanceLedger:
 
     async def intake_name_target(self, intake_name: str) -> dict | None:
         """``{logical_path, txn_id}`` recorded for ``intake_name``, or None."""
+        self._require_visible()
+        if await self.private_receipt(f"finance/inbox/{intake_name}"):
+            return None
         if not self._initialized:
             await self.initialize()
         name = (intake_name or "").strip()
@@ -3089,6 +3178,7 @@ class FinanceLedger:
         """``(txn_id, source_file)`` for every row of any status whose
         receipt file has exactly this SHA-256 — the rows a byte-identical
         second copy was deduplicated onto."""
+        self._require_visible()
         if not self._initialized:
             await self.initialize()
         digest = (content_hash or "").strip()
@@ -3097,7 +3187,7 @@ class FinanceLedger:
         if self._db is None:
             return [
                 (tid, str(txn.get("source_file", "") or ""))
-                for tid, txn in self._mem_txns.items()
+                for tid, txn in self._visible(self._mem_txns).items()
                 if str(txn.get("content_hash", "") or "") == digest
             ]
         try:
@@ -3118,13 +3208,14 @@ class FinanceLedger:
         PARENT, resolved from a child's lineage flag. ``""`` when none or
         ambiguous (a 12-hex prefix collision is astronomically unlikely, but
         "" beats a guess). Any status."""
+        self._require_visible()
         if not self._initialized:
             await self.initialize()
         pfx = (prefix12 or "").strip()
         if len(pfx) < 8:
             return ""
         if self._db is None:
-            hits = [tid for tid, txn in self._mem_txns.items()
+            hits = [tid for tid, txn in self._visible(self._mem_txns).items()
                     if str(txn.get("content_hash", "") or "").startswith(pfx)]
             return hits[0] if len(hits) == 1 else ""
         try:
@@ -3160,13 +3251,14 @@ class FinanceLedger:
         the shop you have not visited this quarter, and "silently" is the
         problem (Rule 20).
         """
+        self._require_visible()
         if not self._initialized:
             await self.initialize()
 
         rows: list[tuple[str, str, str]] = []
         if self._db is None:
-            for txn_id, items in self._mem_items.items():
-                txn = self._mem_txns.get(txn_id) or {}
+            for txn_id, items in self._visible(self._mem_items).items():
+                txn = self._visible(self._mem_txns).get(txn_id) or {}
                 if str(txn.get("status", "")) != TransactionStatus.VERIFIED.value:
                     continue
                 merchant = str(txn.get("merchant_slug", "") or "")
@@ -3225,13 +3317,14 @@ class FinanceLedger:
         learner can tell which decision came last. Older rows stay in the
         corpus; a lifetime majority still outranks that recent run.
         """
+        self._require_visible()
         if not self._initialized:
             await self.initialize()
 
         rows: list[ProjectTrainingRow] = []
         if self._db is None:
-            for txn_id, items in self._mem_items.items():
-                txn = self._mem_txns.get(txn_id) or {}
+            for txn_id, items in self._visible(self._mem_items).items():
+                txn = self._visible(self._mem_txns).get(txn_id) or {}
                 if str(txn.get("status", "")) != TransactionStatus.VERIFIED.value:
                     continue
                 rows.extend(_project_rows_for_txn(
@@ -3316,6 +3409,7 @@ class FinanceLedger:
         Returns per-surface retagged counts (Rule 20 — the caller reports
         these to the user, so they come from ``rowcount``, not guesses).
         """
+        self._require_visible()
         if not self._initialized:
             await self.initialize()
 
@@ -3324,7 +3418,7 @@ class FinanceLedger:
             return counts
 
         if self._db is None:
-            for items in self._mem_items.values():
+            for items in self._visible(self._mem_items).values():
                 for item in items:
                     if item.get("category_slug") == old_slug:
                         item["category_slug"] = new_slug
@@ -3384,6 +3478,7 @@ class FinanceLedger:
         link), so the caller refuses and offers a merge instead. True counts
         from ``COUNT(*)``, never a sliced list (Rule 20).
         """
+        self._require_visible()
         if not self._initialized:
             await self.initialize()
         counts = {"transactions": 0, "budgets": 0}
@@ -3393,7 +3488,7 @@ class FinanceLedger:
             # ``_mem_txns`` values are DICTS, not Transaction objects — the
             # same shape ``retag_category`` walks for ``_mem_items``.
             counts["transactions"] = sum(
-                1 for t in self._mem_txns.values()
+                1 for t in self._visible(self._mem_txns).values()
                 if t.get("merchant_slug") == merchant_slug
             )
             return counts
@@ -3433,6 +3528,7 @@ class FinanceLedger:
         Returns per-surface counts from ``rowcount`` (Rule 20 — the caller
         reports these to the user, so they are measured, not estimated).
         """
+        self._require_visible()
         if not self._initialized:
             await self.initialize()
 
@@ -3441,7 +3537,7 @@ class FinanceLedger:
             return counts
 
         if self._db is None:
-            for txn in self._mem_txns.values():
+            for txn in self._visible(self._mem_txns).values():
                 if txn.get("merchant_slug") == old_slug:
                     txn["merchant_slug"] = new_slug
                     counts["transactions"] += 1
@@ -3501,6 +3597,7 @@ class FinanceLedger:
         markdown mirrors. Empty or identical slugs change nothing, so an
         unassigned receipt (``project_slug`` "") is never swept in.
         """
+        self._require_visible()
         if not self._initialized:
             await self.initialize()
 
@@ -3575,17 +3672,17 @@ class FinanceLedger:
             raise
 
     def _retag_project_memory(self, old_slug: str, new_slug: str, counts: dict) -> None:
-        for txn_id, txn in self._mem_txns.items():
+        for txn_id, txn in self._visible(self._mem_txns).items():
             if txn.get("project_slug") == old_slug:
                 counts["txn_dates"][txn_id] = str(txn.get("txn_date") or "")
                 txn["project_slug"] = new_slug
                 counts["transactions"] += 1
-        for txn_id, items in self._mem_items.items():
+        for txn_id, items in self._visible(self._mem_items).items():
             for item in items:
                 if item.get("project_slug") == old_slug:
                     item["project_slug"] = new_slug
                     counts["line_items"] += 1
-                    txn = self._mem_txns.get(txn_id) or {}
+                    txn = self._visible(self._mem_txns).get(txn_id) or {}
                     counts["txn_dates"].setdefault(
                         txn_id, str(txn.get("txn_date") or ""),
                     )
@@ -3784,6 +3881,7 @@ class FinanceLedger:
         between reporting periods, so the caller invalidates the summary
         cache.
         """
+        self._require_visible()
         if not self._initialized:
             await self.initialize()
 
@@ -3817,7 +3915,7 @@ class FinanceLedger:
             return True
 
         if self._db is None:
-            row = self._mem_txns.get(txn_id)
+            row = self._visible(self._mem_txns).get(txn_id)
             if row is None:
                 return False
             if project_slug is not None:
@@ -3881,6 +3979,7 @@ class FinanceLedger:
         (``types.is_overdue``), because a stored one is correct on the day it
         is written and wrong every day after.
         """
+        self._require_visible()
         if not self._initialized:
             await self.initialize()
 
@@ -3930,7 +4029,7 @@ class FinanceLedger:
             return True
 
         if self._db is None:
-            row = self._mem_txns.get(txn_id)
+            row = self._visible(self._mem_txns).get(txn_id)
             if row is None:
                 return False
             row.update(mem)
@@ -3974,6 +4073,7 @@ class FinanceLedger:
         tuple/list of ``TaxLine`` serialized to JSON here. Returns True iff a
         row was updated.
         """
+        self._require_visible()
         if not self._initialized:
             await self.initialize()
 
@@ -4003,7 +4103,7 @@ class FinanceLedger:
             return True
 
         if self._db is None:
-            row = self._mem_txns.get(txn_id)
+            row = self._visible(self._mem_txns).get(txn_id)
             if row is None:
                 return False
             if tax is not None:
@@ -4064,6 +4164,7 @@ class FinanceLedger:
         is given: the caller decides WHETHER a value may be written (a fill
         only ever targets a blank). Returns True iff a row changed.
         """
+        self._require_visible()
         if not self._initialized:
             await self.initialize()
 
@@ -4087,12 +4188,12 @@ class FinanceLedger:
             return True
 
         if self._db is None:
-            row = self._mem_txns.get(txn_id)
+            row = self._visible(self._mem_txns).get(txn_id)
             if row is None:
                 return False
             changed = False
             if line:
-                for item in self._mem_items.get(txn_id, []):
+                for item in self._visible(self._mem_items).get(txn_id, []):
                     if item.get("item_id") == item_id:
                         item.update(line)
                         changed = True
@@ -4143,12 +4244,15 @@ class FinanceLedger:
         can be re-pointed at the new ``library/`` location after the file
         is moved. Idempotent — re-applying the same value is a no-op.
         """
+        self._require_visible()
+        if await self.private_receipt(source_file, txn_id=txn_id):
+            return False
         if not txn_id:
             return False
         if not self._initialized:
             await self.initialize()
         if self._db is None:
-            row = self._mem_txns.get(txn_id)
+            row = self._visible(self._mem_txns).get(txn_id)
             if row is None:
                 return False
             row["source_file"] = source_file
@@ -4176,6 +4280,7 @@ class FinanceLedger:
         We never DELETE rows from ``finance_transactions`` in the normal flow.
         Hard delete is exposed only via privacy/forget endpoints (Phase 1.4).
         """
+        self._require_visible()
         return await self.update_transaction_status(txn_id, TransactionStatus.ARCHIVED)
 
     # ────────────────────────────────────────────────────────────────────
@@ -4186,7 +4291,10 @@ class FinanceLedger:
         self, group_key: str, member_txn_ids: list[str], note: str = ""
     ) -> bool:
         """Record that the owner judged this group NOT a duplicate."""
+        self._require_visible()
         if not group_key:
+            return False
+        if self.privacy_filtered and (await self._privacy.visible()).hidden.intersection(member_txn_ids or []):
             return False
         row = {
             "group_key": group_key,
@@ -4213,6 +4321,7 @@ class FinanceLedger:
 
     async def remove_duplicate_suppression(self, group_key: str) -> bool:
         """Reverse a suppression (Rule 29 — a remembered verdict stays revisable)."""
+        self._require_visible()
         if self._db is None:
             return self._mem_dup_suppressions.pop(group_key, None) is not None
         try:
@@ -4230,8 +4339,11 @@ class FinanceLedger:
 
     async def list_duplicate_suppressions(self) -> list[dict]:
         """All suppression rows, newest first. Empty list on any failure."""
+        self._require_visible()
+        hidden = (await self._privacy.visible()).hidden if self.privacy_filtered else set()
         if self._db is None:
-            rows = list(self._mem_dup_suppressions.values())
+            rows = [row for row in self._mem_dup_suppressions.values()
+                    if not hidden.intersection(row["member_txn_ids"])]
             return sorted(rows, key=lambda r: r.get("created_at") or "", reverse=True)
         try:
             db = self._db_read or self._db
@@ -4245,6 +4357,8 @@ class FinanceLedger:
                     member_ids = json.loads(member_json or "[]")
                 except (ValueError, TypeError):
                     member_ids = []
+                if hidden and (not member_ids or hidden.intersection(member_ids)):
+                    continue
                 out.append(
                     {
                         "group_key": group_key,
@@ -4277,6 +4391,8 @@ class FinanceLedger:
         if not txn_id or not values:
             return False
         values["updated_at"] = _now_iso()
+        if await self.private_receipt("", txn_id=txn_id):
+            return False
         if self._db is None:
             row = self._mem_txn_evidence.setdefault(txn_id, {"txn_id": txn_id})
             row.update(values)
@@ -4308,6 +4424,7 @@ class FinanceLedger:
         source_item: str = "",
     ) -> bool:
         """What an import's source says about one ledger row."""
+        self._require_visible()
         return await self._upsert_evidence(txn_id, {
             "source_kind": source_kind,
             "entered_at": entered_at,
@@ -4325,6 +4442,7 @@ class FinanceLedger:
         fingerprint: str = "",
     ) -> bool:
         """What an optical read of the row's document image found."""
+        self._require_visible()
         return await self._upsert_evidence(txn_id, {
             "identity_json": json.dumps(identity or {}, ensure_ascii=False, sort_keys=True),
             "identity_file_hash": file_hash,
@@ -4337,6 +4455,7 @@ class FinanceLedger:
         """Evidence rows keyed by txn_id (all rows when ``txn_ids`` is None),
         with ``identity`` decoded. Empty dict on any failure — the audit then
         runs on its evidence-free rules, never on a partial guess."""
+        self._require_visible()
         wanted = set(txn_ids) if txn_ids is not None else None
 
         def _decode(row: dict) -> dict:
@@ -4349,7 +4468,7 @@ class FinanceLedger:
 
         if self._db is None:
             return {
-                k: _decode(v) for k, v in self._mem_txn_evidence.items()
+                k: _decode(v) for k, v in self._visible(self._mem_txn_evidence).items()
                 if wanted is None or k in wanted
             }
         cols = ("txn_id", *self._SOURCE_EVIDENCE_COLUMNS, *self._IDENTITY_COLUMNS, "updated_at")
@@ -4374,6 +4493,7 @@ class FinanceLedger:
     async def txn_ids_with_flag_prefixes(self, prefixes: list[str]) -> list[str]:
         """Active rows (draft or verified) carrying an audit flag that starts
         with any of ``prefixes`` — the rows the dedup re-check revisits."""
+        self._require_visible()
         if not self._initialized:
             await self.initialize()
         wanted = [p for p in prefixes if p]
@@ -4382,7 +4502,7 @@ class FinanceLedger:
         active = (TransactionStatus.VERIFIED.value, TransactionStatus.DRAFT.value)
         if self._db is None:
             out = []
-            for txn_id, txn in self._mem_txns.items():
+            for txn_id, txn in self._visible(self._mem_txns).items():
                 if str(txn.get("status", "")) not in active:
                     continue
                 try:
@@ -4410,11 +4530,12 @@ class FinanceLedger:
 
     async def set_audit_flags(self, txn_id: str, flags: list[str]) -> bool:
         """Replace one row's audit flags, and nothing else on the row."""
+        self._require_visible()
         if not self._initialized:
             await self.initialize()
         payload = json.dumps(list(flags), ensure_ascii=False)
         if self._db is None:
-            row = self._mem_txns.get(txn_id)
+            row = self._visible(self._mem_txns).get(txn_id)
             if row is None:
                 return False
             row["audit_flags_json"] = payload
@@ -4447,11 +4568,12 @@ class FinanceLedger:
         wiring) so re-approval re-consumes against current budgets — never
         double-counted.
         """
+        self._require_visible()
         if not self._initialized:
             await self.initialize()
 
         if self._db is None:
-            row = self._mem_txns.get(txn_id)
+            row = self._visible(self._mem_txns).get(txn_id)
             if row is None:
                 return False
             current = row.get("status", "")
@@ -4521,6 +4643,7 @@ class FinanceLedger:
         groceries budget for May", not "budget #42".
         """
 
+        self._require_visible()
         if not self._initialized:
             await self.initialize()
 
@@ -4614,6 +4737,7 @@ class FinanceLedger:
 
     async def get_budget(self, budget_id: str) -> Budget | None:
         """Fetch one budget by id, or None if not found."""
+        self._require_visible()
         if not self._initialized:
             await self.initialize()
         if self._db is None:
@@ -4659,6 +4783,7 @@ class FinanceLedger:
         category_slug: str = "",
     ) -> list[Budget]:
         """List budgets, optionally filtered. Returns newest-first."""
+        self._require_visible()
         if not self._initialized:
             await self.initialize()
 
@@ -4726,6 +4851,7 @@ class FinanceLedger:
         per-connection (``PRAGMA foreign_keys=ON``) and not on by default.
         Cleaning up here makes the behaviour independent of PRAGMA state.
         """
+        self._require_visible()
         if not self._initialized:
             await self.initialize()
         if self._db is None:
@@ -4780,6 +4906,7 @@ class FinanceLedger:
         (Phase 2 stays single-currency per budget; FX conversion is Phase 2.2).
         Returns a summary dict with the consumed budget ids and amounts.
         """
+        self._require_visible()
         if not self._initialized:
             await self.initialize()
 
@@ -4859,10 +4986,13 @@ class FinanceLedger:
         txn_ids: [...]}``. Spent is a decimal string for parity with
         Transaction.total. Empty dict shape on missing budget.
         """
+        self._require_visible()
         if not self._initialized:
             await self.initialize()
         if self._db is None:
-            rows = [c for c in self._mem_consumed if c["budget_id"] == budget_id]
+            visible = self._visible(self._mem_txns)
+            rows = [c for c in self._mem_consumed if c["budget_id"] == budget_id
+                    and (not self.privacy_filtered or c["txn_id"] in visible)]
             if not rows:
                 return {"spent": "0.00", "currency": "", "txn_count": 0, "txn_ids": []}
             currency = rows[0].get("currency", "")
@@ -4905,6 +5035,9 @@ class FinanceLedger:
         Used by reopen and reject flows so re-approval re-consumes against
         current budgets. Returns the count of released rows.
         """
+        self._require_visible()
+        if await self.private_receipt("", txn_id=txn_id):
+            return 0
         if not self._initialized:
             await self.initialize()
         if self._db is None:

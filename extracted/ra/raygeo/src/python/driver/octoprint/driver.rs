@@ -12,7 +12,9 @@ use crate::driver::core::driver::Driver;
 use crate::driver::octoprint::driver::{OctoPrintConfig, OctoPrintDriver};
 use crate::python::driver::core::json::{value_to_dict, JsonDict};
 use crate::python::driver::events::PyEvents;
-use crate::python::driver::grbl::driver::{get_f64, get_i64, get_str};
+use crate::python::driver::grbl::driver::{
+    get_f64, get_i64, get_str, parse_dialect,
+};
 use crate::python::driver::octoprint::probe::OctoPrintDeviceInfo;
 use crate::python::driver::pyfuture::{spawn_future, PyAwait};
 
@@ -68,10 +70,12 @@ pub struct PyOctoPrintDriver {
 impl PyOctoPrintDriver {
     fn initializer(
         config: OctoPrintConfig,
+        dialect: Option<Bound<'_, PyDict>>,
         event_callback: Option<Py<PyAny>>,
     ) -> PyResult<PyClassInitializer<Self>> {
+        let dialect = parse_dialect(dialect.as_ref())?;
         let events = Arc::new(PyEvents::new(event_callback));
-        let core = OctoPrintDriver::new(config, events.clone());
+        let core = OctoPrintDriver::new(config, dialect, events.clone());
         let base =
             crate::python::driver::base::PyDriver::new(core.clone(), events);
         Ok(PyClassInitializer::from(base).add_subclass(Self { core }))
@@ -103,11 +107,10 @@ impl PyOctoPrintDriver {
         ))]
         event_callback: Option<Py<PyAny>>,
     ) -> PyResult<PyClassInitializer<Self>> {
-        let _ = dialect;
         let config =
             crate::python::driver::config::config_dict(config.as_ref())?;
         let config = build_config(config.as_ref())?;
-        Self::initializer(config, event_callback)
+        Self::initializer(config, dialect, event_callback)
     }
 
     /// Move to an absolute position through the printhead jog API.

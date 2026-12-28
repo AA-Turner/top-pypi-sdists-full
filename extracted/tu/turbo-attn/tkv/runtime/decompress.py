@@ -113,9 +113,6 @@ class DecompressState:
         # triton/cuda kernels need GPU pointers.
         self._k_centroids_dev: torch.Tensor | None = None
         self._v_centroids_dev: torch.Tensor | None = None
-        # Per-shape remap cache (B, actual_max_pages -> remapped index).
-        self._remap_cache: torch.Tensor | None = None
-        self._remap_key: tuple | None = None
 
     def _k_centroids(self, device: torch.device) -> torch.Tensor:
         """Return K centroids on ``device``, migrating + caching on first use."""
@@ -244,21 +241,9 @@ class DecompressState:
                 self._ops.decompress_v(vp, vn).to(dtype).view(P, BS, H, D_out)
             )
 
-        # Build / reuse the remapped block table.
-        remap_key = (P, B, actual_max_pages)
-        if self._remap_cache is None or self._remap_key != remap_key:
-            remapped = torch.arange(
-                1,
-                P + 1,
-                dtype=block_table.dtype,
-                device=block_table.device,
-            ).reshape(B, actual_max_pages)
-            valid_mask_trimmed = valid_mask[:, :actual_max_pages]
-            remapped = remapped * valid_mask_trimmed.to(remapped.dtype)
-            self._remap_cache = remapped
-            self._remap_key = remap_key
-        else:
-            remapped = self._remap_cache
+        # Page 0 of the workspace stands for no page. Which entries that is follows the step's lengths.
+        remapped = torch.arange(1, P + 1, dtype=block_table.dtype, device=block_table.device)
+        remapped = remapped.view(B, actual_max_pages) * valid_mask[:, :actual_max_pages]
 
         compact_k, compact_v, compact_kv = SharedDecompressBuffers.get_kv(P)
         return compact_k, compact_v, compact_kv, remapped

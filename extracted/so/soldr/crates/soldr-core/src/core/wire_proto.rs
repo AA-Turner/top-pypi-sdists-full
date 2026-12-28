@@ -1,9 +1,7 @@
-//! Prost wire message + oneof definitions for the daemon IPC schema
-//! (soldr#580). Extracted from `wire.rs` (soldr#1368) to keep files under
-//! the 1,000-LOC guard; moved to `core` with the rest of the pure wire
-//! schema in #1490 Phase 0. Declared as `#[path = "wire_proto.rs"] pub mod
-//! proto;` from `core/wire.rs`; the `.proto` schema lives beside it as
-//! `wire.proto`.
+//! Prost wire message and oneof definitions for the daemon IPC schema.
+//!
+//! Declared as `#[path = "wire_proto.rs"] pub mod proto;` from `core/wire.rs`;
+//! the `.proto` schema lives beside it as `wire.proto`.
 
 use prost::{Message, Oneof};
 
@@ -78,6 +76,8 @@ pub enum WireRequestKind {
 pub struct WireAcquireResidentCapacity {
     #[prost(uint32, tag = "1")]
     pub permits: u32,
+    #[prost(bool, tag = "2")]
+    pub lint: bool,
 }
 
 #[derive(Clone, PartialEq, Message)]
@@ -265,15 +265,14 @@ pub enum WireResponseKind {
     /// v17 — structured reply to FlushCaches.
     #[prost(message, tag = "14")]
     CacheFlushed(WireCacheFlush),
-    /// v19 / soldr#1814 slice 2a — build-log inputs served by the daemon so
-    /// the CLI stops opening the daemon tables in state.sqlite3 directly.
+    /// Build-log inputs served by the daemon so the CLI does not open
+    /// `builds.sqlite3` and `events.sqlite3` directly.
     #[prost(message, tag = "15")]
     BuildLogInputs(WireBuildLogInputs),
-    /// v19 / soldr#1814 slice 2c — reply to ShouldWarnCargoDebugDefault.
+    /// Reply to `ShouldWarnCargoDebugDefault`.
     #[prost(message, tag = "16")]
     CargoDebugWarning(WireCargoDebugWarning),
-    /// v20 / soldr#1838 Phase 2 — the daemon is retiring and will not serve
-    /// this request.
+    /// The daemon is retiring and will not serve this request.
     #[prost(message, tag = "17")]
     Retiring(WireRetiring),
     /// v21 / soldr#2023 — the acknowledgement for `BuildSessionStart`,
@@ -494,6 +493,18 @@ pub struct WireStatusInfo {
     pub maintenance_active: Option<bool>,
     #[prost(message, optional, tag = "14")]
     pub admission: Option<WireAdmissionProgress>,
+    /// soldr#5210 -- the daemon's package version. `None` from an image
+    /// that predates the field.
+    #[prost(string, optional, tag = "15")]
+    pub package_version: Option<String>,
+    /// soldr#5665 -- count of clients queued for or holding a resident-capacity
+    /// lease. `None` from an image that predates the field (unknown, never idle).
+    #[prost(uint32, optional, tag = "16")]
+    pub active_resident_leases: Option<u32>,
+    /// soldr#5665 -- whether a front-door build currently holds (or waits on)
+    /// `BuildRootLease`. `None` from an image that predates the field.
+    #[prost(bool, optional, tag = "17")]
+    pub has_active_build_lease: Option<bool>,
 }
 
 #[derive(Clone, PartialEq, Message)]

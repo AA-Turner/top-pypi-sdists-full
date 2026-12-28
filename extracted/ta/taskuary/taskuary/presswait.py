@@ -109,6 +109,14 @@ def holding(rid=None, at=None, row=...) -> bool:
     return False
 
 
+def left(store, tid, rid) -> bool:
+    """Did the call that waited at card `rid` as his press began end while the act ran - its row gone, not answered? What came of the press is then
+    nobody's answer, and its agent is woken with it as for any press no call waits on (the loop review, 2026-12-27: a post went out, its session
+    ended in those seconds, and nobody was told)."""
+    from . import cardrow
+    return not holding(rid, (store, tid)) and cardrow.held(store, tid, rid) == cardrow.GONE
+
+
 # A HELD CALL IS WOKEN BY WHAT SETTLES ITS CARD, NEVER LOOKS FOR IT (the owner, 2026-12-10: "no duplicate code or dumb design looping, calling
 # things not needed"; a call can wait at its card for hours, twenty at once, and each read its task's whole card line twice a second): his
 # press, his no, his line, a card set aside or taken back and its turn's end each say the task changed where they are written (store._poke
@@ -202,6 +210,8 @@ def wait(token: str, timeout: float = None, gone=None, *, approval=None) -> tupl
 
 def release(token, answer: str, said: str = '', *, review=None) -> bool:
     "His press on the card: True when a call was waiting on it and now has his answer - else the card is deferred and its press runs the act."
+    w = _W.get(str(token or '')) or {}
+    if (at := w.get('at')) and (gs := _mine(*at[:2], f'r:{at[2]}')) and not any(map(_on, gs)): return False      # ...its caller left since its last look
     with _LOCK:
         w = _W.get(str(token or ''))
         if not w or not w['live'] or w['ev'].is_set(): return False        # ...nobody waits now: the card is deferred
@@ -221,12 +231,12 @@ def release(token, answer: str, said: str = '', *, review=None) -> bool:
 RAISED = contextvars.ContextVar('presswait_raised', default=None)
 class Raised(list):
     "The cards one call raised; `over` once it returned - a thread it left behind (a call past its deadline) raises for nobody's wait."
-    over = False
+    over, waits = False, True          # `waits`: the call has a turn at work to wait in - else its cards are ones no call waits at, from their filing
 def raised(rid) -> bool:
-    "Card `rid` raised inside a call (RAISED): kept for that call, which waits at it. -> was it."
-    if (got := RAISED.get()) is None or not rid or getattr(got, 'over', False): return False
+    "Card `rid` raised inside a call (RAISED): kept for that call, which waits at it. -> does a call wait at it - None: no call raised it."
+    if (got := RAISED.get()) is None or not rid or getattr(got, 'over', False): return None
     got.append(rid if isinstance(rid, str) else int(rid))
-    return True
+    return getattr(got, 'waits', True)
 def land(store, tid) -> str:
     "The key the landing question of task `tid` is held at - its card's own row key (chatlog._land_row): a card with no review row."
     from . import landing

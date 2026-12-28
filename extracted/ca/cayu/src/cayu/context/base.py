@@ -50,6 +50,7 @@ from cayu.artifacts.attachments import (
     file_attachment_from_payload,
 )
 from cayu.budgets.billing import BillingIdentity
+from cayu.budgets.request_charges import REQUEST_CHARGE_KEY, request_charge_from_payload
 from cayu.budgets.usage import (
     ModelCompletionPurpose,
     UsageMetrics,
@@ -83,6 +84,7 @@ from cayu.messages import (
     copy_message_part,
 )
 from cayu.providers._api_error_diagnostics import PRE_OUTPUT_REFUSAL_STATUS_CODES, is_http_refusal
+from cayu.providers._retry_codes import policy_retryable_error_code
 from cayu.providers.base import (
     ModelCompletion,
     ModelContextOverflowError,
@@ -135,6 +137,7 @@ from cayu.sessions.checkpoints import (
 )
 from cayu.sessions.records import Session, copy_session
 from cayu.sessions.requests import COMPACTION_INSTRUCTIONS_MAX_CHARS
+from cayu.tasks.handler_cancellation import refuse_model_call_after_task_cancellation
 from cayu.tools.base import ToolSpec
 from cayu.vaults.redaction import SecretRedactor
 
@@ -148,6 +151,11 @@ _COMPACTION_PROGRESS_KEY = "key"
 # flag instead of a summary. It keeps the exhaustion marker without placing a
 # summary that represents nothing into model-facing context.
 _COMPACTION_NO_PROGRESS_KEY = "no_progress"
+# The first message the summary covers. Those before it are sent verbatim beside it.
+_COMPACTION_SUMMARY_START_KEY = "summary_start"
+# True only on a summary that also stands for text this session doesn't have: the one a
+# rolled-over session starts from, and every later one made from it.
+_COMPACTION_HANDED_OVER_KEY = "handed_over"
 _CONTEXT_CHECKPOINT_EVENT_STRUCTURE_KEYS = frozenset(
     {
         "checkpoint",
@@ -1365,6 +1373,8 @@ def _compaction_usage_metrics(
             sanitized_metrics["billing_identity"] = metrics_identity
         if not has_usage_counter:
             return None, False, metrics_identity
+        if supplied_metrics.get("counts_as_request") is False:
+            sanitized_metrics["counts_as_request"] = False
         return UsageMetrics(**sanitized_metrics), False, metrics_identity
     raw_usage, invalid = _compaction_raw_usage(payload.get("usage"))
     if invalid:
@@ -1427,6 +1437,9 @@ def sanitize_context_compaction_telemetry(
         payload["purpose"] = ModelCompletionPurpose.CONTEXT_COMPACTION.value
         if billing_identity is not None:
             payload["billing_identity"] = billing_identity.model_dump(mode="json")
+        charge = request_charge_from_payload(source)
+        if charge is not None:
+            payload[REQUEST_CHARGE_KEY] = charge.payload()
         raw_usage, invalid_raw_usage = _compaction_raw_usage(source.get("usage"))
         usage_metrics_rejected = source.get("usage_metrics_rejected")
         rejected_usage_evidence: dict[str, Any] | None = None
@@ -5139,6 +5152,8 @@ async def _run_compaction_model(
             try:
                 run_dispatch = _AUTOMATIC_COMPACTION_DISPATCH_RUNNER.get()
                 if run_dispatch is None:
+                    # Called outside a runtime compaction, whose runner asks this itself.
+                    await refuse_model_call_after_task_cancellation()
                     summary, completed_metadata = await dispatch()
                 else:
                     summary, completed_metadata = await run_dispatch(
@@ -5220,6 +5235,7 @@ async def _run_compaction_model(
                         elapsed_s=max(
                             0.0, asyncio.get_running_loop().time() - retry_window_started_at
                         ),
+                        error_code=policy_retryable_error_code(provider_error),
                     )
                 # Classify every provider failure (except stream deadlines) so terminal
                 # compaction and session failure records retain provider_error_code even
@@ -5951,6 +5967,7 @@ def _durable_compaction_completion_evidence(
             "usage_unavailable_reason",
             "usage_metrics_rejected",
             "rejected_usage_evidence",
+            REQUEST_CHARGE_KEY,
         )
         source = {key: copied[key] for key in projection_fields if key in copied}
         # Forced projection intentionally drops provider-owned auxiliary
@@ -6051,6 +6068,7 @@ def _failed_compaction_provider_attempt_payload(
                         provider_name=provider_name,
                         requested_model=model,
                         model=payload["model"],
+                        counts_as_request=False,
                     )
                 ),
             }
@@ -6414,6 +6432,26 @@ class CheckpointCompactionContextPolicy(RuntimeManagedContextPolicy):
         system_prefix, _ = _split_system_prefix(request.messages, True)
         if self.compact_after_estimated_context_tokens is not None:
             system_prefix = _preserve_original_user_task(request.messages, system_prefix)
+        policy_prefix = system_prefix
+        covered = _summary_range(previous, request.messages)
+        # Nothing else holds what a handed-over summary does, so no selection drops it.
+        handed_over = covered is not None and covered.handed_over
+        if covered is None:
+            previous_summary = None
+        elif handed_over or covered.end >= len(policy_prefix):
+            # What the summary left out is sent verbatim, whichever policy reads it.
+            previous_cursor = covered.end
+            first_verbatim = 0 if handed_over else len(policy_prefix)
+            system_prefix = request.messages[: max(covered.start, first_verbatim)]
+        if any(type(part) is FilePart for message in system_prefix for part in message.content):
+            # A summary may take the answer's place, so the whole transcript says which of
+            # these files were answered. All of them were when the summary was handed over: a
+            # rollover starts from a completed session, whose answers aren't in this one.
+            answered = [Message.text("assistant", "answered"), Message.text("user", "next")]
+            system_prefix = strip_old_file_attachments(
+                [*system_prefix, *answered] if handed_over else request.messages,
+                max_attachment_results=self.max_attachment_results,
+            )[: len(system_prefix)]
         first_compactable_cursor = len(system_prefix)
         size_selection_triggered = False
         size_selection_target_satisfied = True
@@ -6428,8 +6466,6 @@ class CheckpointCompactionContextPolicy(RuntimeManagedContextPolicy):
             previous_summary is None
             or type(previous_cursor) is not int
             or previous_cursor < first_compactable_cursor
-            or previous_cursor > len(request.messages)
-            or not _is_compaction_boundary(request.messages, previous_cursor)
         ):
             previous_cursor = first_compactable_cursor
             previous_summary = None
@@ -6443,7 +6479,7 @@ class CheckpointCompactionContextPolicy(RuntimeManagedContextPolicy):
             size_selection_target_satisfied = continuation_target_satisfied
         elif self.compact_after_estimated_context_tokens is None:
             (
-                system_prefix,
+                _,
                 compactable_messages,
                 recent_messages,
                 compactable_cursor,
@@ -6451,7 +6487,13 @@ class CheckpointCompactionContextPolicy(RuntimeManagedContextPolicy):
                 request.messages,
                 max_user_turns=self.max_user_turns,
             )
-            if previous_cursor > compactable_cursor:
+            if handed_over:
+                compactable_cursor = max(compactable_cursor, previous_cursor)
+                compactable_messages = request.messages[first_compactable_cursor:compactable_cursor]
+                recent_messages = request.messages[compactable_cursor:]
+            elif previous_cursor > compactable_cursor:
+                system_prefix = policy_prefix
+                first_compactable_cursor = len(system_prefix)
                 previous_cursor = first_compactable_cursor
                 previous_summary = None
                 previous_progress = {}
@@ -6696,6 +6738,15 @@ class CheckpointCompactionContextPolicy(RuntimeManagedContextPolicy):
                     }
                     if represents_no_source:
                         compaction_checkpoint[_COMPACTION_NO_PROGRESS_KEY] = True
+                    else:
+                        # A summary made from an earlier one covers what that one did.
+                        compaction_checkpoint[_COMPACTION_SUMMARY_START_KEY] = (
+                            first_compactable_cursor
+                            if previous_summary is None or covered is None
+                            else covered.start
+                        )
+                    if handed_over:
+                        compaction_checkpoint[_COMPACTION_HANDED_OVER_KEY] = True
                     if result.progress_exhausted:
                         compaction_checkpoint[_COMPACTION_PROGRESS_STATE_KEY] = {
                             _COMPACTION_PROGRESS_EXHAUSTED_KEY: True,
@@ -7852,6 +7903,52 @@ def _compaction_checkpoint(checkpoint: dict[str, Any]) -> dict[str, Any] | None:
     if value.get("version") != _COMPACTION_CHECKPOINT_VERSION:
         return None
     return copy_json_value(value, _COMPACTION_CHECKPOINT_KEY)
+
+
+@dataclass(frozen=True, slots=True)
+class _SummaryRange:
+    """The messages a stored summary covers; those before ``start`` are sent verbatim."""
+
+    start: int
+    end: int
+    handed_over: bool
+
+
+def _summary_range(
+    compaction: dict[str, Any] | None, messages: list[Message]
+) -> _SummaryRange | None:
+    """What a stored summary covers here, or None when there is none to use.
+
+    An ordinary summary's messages are all in the transcript, so a policy may drop it and
+    read them. A handed-over one also stands for text the transcript doesn't have, so it is
+    always kept.
+    """
+
+    if compaction is None or type(compaction.get("summary")) is not str:
+        return None
+    system = _split_system_prefix(messages, True)[0]
+    handed_over = compaction.get(_COMPACTION_HANDED_OVER_KEY) is True
+    end = compaction.get("compacted_transcript_cursor")
+    start = compaction.get(_COMPACTION_SUMMARY_START_KEY)
+    if start is None and type(end) is int:
+        # An earlier release didn't say whether its policy left the user's task out.
+        # Repeating the task is harmless; losing it is not.
+        start = min(end, len(_preserve_original_user_task(messages, system)))
+    if (
+        type(start) is not int
+        or type(end) is not int
+        or not 0 <= start <= end
+        or not _is_compaction_boundary(messages, end)
+    ):
+        if not handed_over:
+            return None
+        # It no longer says what it covers here, so every message is sent beside it.
+        start = end = 0
+    if handed_over:
+        # A system message sent with the session's first input lands behind the handover.
+        start = max(start, len(system))
+        end = max(start, end)
+    return _SummaryRange(start, end, handed_over)
 
 
 def project_compaction_invocation_checkpoint(

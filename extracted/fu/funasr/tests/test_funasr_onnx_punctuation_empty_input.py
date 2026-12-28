@@ -10,7 +10,7 @@ from unittest.mock import Mock
 import numpy as np
 
 from funasr_onnx.punc_bin import CT_Transformer, CT_Transformer_VadRealtime
-from funasr_onnx.utils.utils import TokenIDConverter, code_mix_split_words_jieba
+from funasr_onnx.utils.utils import ONNXRuntimeError, TokenIDConverter, code_mix_split_words_jieba
 
 
 EMPTY_TEXTS = ("", "   ", "\t\n", " \t\r\n\u3000")
@@ -33,6 +33,25 @@ def make_model(model_class, segmenter=None):
 
     model.infer = Mock(side_effect=infer)
     return model
+
+
+class OnnxPunctuationFailureTest(unittest.TestCase):
+    def test_failed_chunk_does_not_reuse_punctuation(self):
+        # A period after word three leaves one word for the next chunk. Its
+        # three words would fit the previous predictions if inference fails.
+        logits = np.eye(len(PUNC_LIST), dtype=np.float32)[[1, 1, 3, 1]][None, ...]
+        for cls in (CT_Transformer, CT_Transformer_VadRealtime):
+            for first_chunk in (True, False):
+                with self.subTest(model=cls.__name__, first_chunk=first_chunk):
+                    model = make_model(cls)
+                    error = ONNXRuntimeError("failed to run punctuation model")
+                    model.infer.side_effect = [error] if first_chunk else [[logits], error]
+                    params = {"cache": ["你"]}
+                    args = ("你好世界你好",) if cls is CT_Transformer else ("好世界你好", params)
+                    with self.assertRaises(ONNXRuntimeError) as caught:
+                        model(*args, split_size=4)
+                    self.assertIs(caught.exception, error)
+                    self.assertEqual(params["cache"], ["你"])
 
 
 class OnnxPunctuationEmptyInputTest(unittest.TestCase):
@@ -104,6 +123,21 @@ class OnnxPunctuationEmptyInputTest(unittest.TestCase):
                     ):
                         for actual_arg, expected_arg in zip(actual.args, expected.args):
                             np.testing.assert_array_equal(actual_arg, expected_arg)
+
+    def test_streaming_punctuation_only_describes_new_words(self):
+        model = make_model(CT_Transformer_VadRealtime)
+        params = {"cache": []}
+        model("你好", params)
+        self.assertEqual(params["cache"], ["你", "好"])
+
+        # The cached 好 gains a comma. The final question mark is held back.
+        labels = ["_", "，", "。", "？"]
+        logits = np.eye(len(PUNC_LIST), dtype=np.float32)[[PUNC_LIST.index(p) for p in labels]]
+        model.infer.side_effect = [[logits[None, ...]]]
+        text, punctuation, cache = model("世界", params)
+        self.assertEqual(text, "，世。界")
+        self.assertEqual(punctuation, ["。", "_"])
+        self.assertEqual(cache, ["界"])
 
     def test_streaming_requires_cache_key_even_for_empty_text(self):
         model = make_model(CT_Transformer_VadRealtime)

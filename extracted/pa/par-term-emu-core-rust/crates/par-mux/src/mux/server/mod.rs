@@ -199,6 +199,10 @@ const PARTIAL_LINE_STALL: Duration = Duration::from_secs(10);
 /// (SEC-133).
 const PROBE_JOIN_BOUND: Duration = Duration::from_secs(1);
 
+/// How long shutdown waits for replies still owed to clients. Only a client
+/// that does not read costs any of it.
+const REPLY_FLUSH_BOUND: Duration = Duration::from_secs(2);
+
 /// The badge refresher's shutdown join bound: a `git status` read may be
 /// in flight (bounded at 2 s), plus slack.
 const BADGE_JOIN_BOUND: Duration = Duration::from_secs(3);
@@ -341,7 +345,7 @@ pub struct MuxServer {
     /// raises it, so the shutdown save can order itself after every
     /// acknowledged command and mutating commands are fenced once the
     /// shutdown is requested.
-    in_flight: Arc<std::sync::atomic::AtomicUsize>,
+    in_flight: Arc<InFlight>,
     /// Test seam: how many times each idle loop was ended by its backstop
     /// rather than by a wake, and the passes the cadence worker ran.
     #[cfg(test)]
@@ -507,6 +511,7 @@ impl MuxServer {
         if let Err(err) = self.run_with_state_path(None) {
             log::error!("par-mux: {err}");
         }
+        self.in_flight.wait_for_replies(REPLY_FLUSH_BOUND);
         release_socket_path(&self.path);
     }
 
@@ -532,6 +537,14 @@ impl MuxServer {
     /// worker threads. It has served nothing then, the state file is left as
     /// it was, and the socket is released.
     pub fn try_run_persisting(self, state_path: PathBuf) -> std::io::Result<()> {
+        self.try_run_persisting_in_place(state_path)
+    }
+
+    /// [`Self::try_run_persisting`] that leaves the server alive. Dropping a
+    /// pane waits up to 2 s for its reader thread, which cannot finish while
+    /// a detached child holds the pane's terminal, so a process about to exit
+    /// must not drop them.
+    pub fn try_run_persisting_in_place(&self, state_path: PathBuf) -> std::io::Result<()> {
         let exit = self.run_with_state_path(Some(state_path.clone()));
         let exit = match exit {
             Ok(exit) => exit,
@@ -565,7 +578,7 @@ impl MuxServer {
         // shutdown is requested, so this window only drains work that
         // started before it.
         let drain_deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while self.in_flight.load(Ordering::Relaxed) > 0
+        while self.in_flight.dispatching.load(Ordering::Relaxed) > 0
             && std::time::Instant::now() < drain_deadline
         {
             std::thread::sleep(std::time::Duration::from_millis(5));
@@ -580,6 +593,9 @@ impl MuxServer {
         }
         // Every pane's kill escalation finishes before the process can exit.
         kill_panes(&self.tree);
+        // The writer threads die with the process, and the `kill-server`
+        // reply may still be in one's queue.
+        self.in_flight.wait_for_replies(REPLY_FLUSH_BOUND);
         // The socket path is released only AFTER the final save is on disk.
         // `par-mux --stop`/`--restart` waits for the socket to stop
         // accepting, so an unlink inside the accept-loop teardown made that
@@ -1432,20 +1448,31 @@ fn run_cadence_loop(handles: &CadenceHandles) {
 /// Dropping the panes at exit cannot be relied on: a process that ignores
 /// SIGHUP outlived the daemon, and the next start ran a second copy.
 fn kill_panes(tree: &Mutex<MuxTree>) {
-    crate::mux::tree::with_tree_mut(tree, |guard| {
+    let kills = crate::mux::tree::with_tree_mut(tree, |guard| {
+        let mut unkilled = Vec::new();
         std::thread::scope(|scope| {
-            for pane in guard.panes.values_mut() {
+            for (&id, pane) in &mut guard.panes {
                 let spawned = std::thread::Builder::new()
                     .name("par-mux-pane-kill".into())
                     .spawn_scoped(scope, move || {
                         let _ = pane.kill();
                     });
                 if let Err(err) = spawned {
-                    log::warn!("par-mux: cannot spawn a pane kill thread ({err})");
+                    log::warn!("par-mux: cannot spawn a pane kill thread ({err}); killing inline");
+                    unkilled.push(id);
                 }
             }
         });
+        for id in unkilled {
+            if let Some(pane) = guard.panes.get_mut(&id) {
+                let _ = pane.kill();
+            }
+        }
+        Arc::clone(&guard.kills)
     });
+    // A pane killed just before the stop has left the tree with its kill
+    // still running.
+    kills.wait(std::time::Duration::from_secs(2));
 }
 
 /// Spawn the persist worker (ARC-003): the one thread that serializes and

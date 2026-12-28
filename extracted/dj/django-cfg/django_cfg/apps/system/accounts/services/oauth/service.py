@@ -159,21 +159,29 @@ class OAuthService:
         if row.link_user_id is not None:
             # A link attempt never signs anyone in: it belongs to complete_link and its user.
             raise OAuthError(OAuthErrorCode.INVALID_STATE)
-        tokens = provider.exchange_code(
-            code=code, redirect_uri=row.redirect_uri, code_verifier=row.code_verifier
-        )
-        identity = provider.fetch_identity(tokens, nonce=row.nonce)
+        tokens, identity = cls._person(provider, code, row)
         return cls._finish_identity(provider, identity, tokens, source_url=row.source_url, existing_only=existing_only)
+
+    @staticmethod
+    def _person(provider: OAuthProvider, code: str, row: OAuthState) -> Tuple[TokenSet, OAuthIdentity]:
+        """Trade the code, read who it is, and give the token back, also when the reading failed."""
+        tokens = provider.exchange_code(code=code, redirect_uri=row.redirect_uri, code_verifier=row.code_verifier)
+        try:
+            return tokens, provider.fetch_identity(tokens, nonce=row.nonce)
+        finally:
+            provider.give_back(tokens)
 
     # ------------------------------------------------------------- explicit link
 
     @staticmethod
-    def confirm_second_factor(user, code: str) -> None:
+    def confirm_second_factor(user, code: str, *, just_confirmed: bool = False) -> None:
         """The signed-in user re-proves a second factor before connecting a sign-in method.
 
         Sign-in matching never links a staff or superuser account by email (a mailbox would become an
         admin login). An explicit link is the owner's own act: with an authenticator it needs a fresh code;
         staff and superusers must have one; other users without one link on their session alone.
+        ``just_confirmed``: this session signed in with a code minutes ago (``second_factor_is_fresh``), so no code is needed; one that is
+        given all the same has to be right.
         """
         from django_cfg.apps.system.totp.services.totp_service import TOTPService
 
@@ -185,17 +193,19 @@ class OAuthService:
                     "Turn on two-factor authentication before connecting a sign-in method to this account",
                 )
             return
+        if not code and just_confirmed:
+            return
         if not code or not TOTPService.verify_code(device, code):
             raise OAuthError(OAuthErrorCode.SECOND_FACTOR_REQUIRED)
 
     @classmethod
-    def start_link(cls, provider: OAuthProvider, user, *, redirect_uri: str, code: str) -> Tuple[str, str]:
+    def start_link(cls, provider: OAuthProvider, user, *, redirect_uri: str, code: str, just_confirmed: bool = False) -> Tuple[str, str]:
         """An explicit link for the signed-in ``user``: second factor first, then a user-bound state."""
         if not user.is_active:
             raise OAuthError(OAuthErrorCode.ACCOUNT_INACTIVE)
         if fixed_code(user) is not None:  # several people share it: nobody connects a sign-in of their own
             raise OAuthError(OAuthErrorCode.LINK_NOT_ALLOWED)
-        cls.confirm_second_factor(user, code)
+        cls.confirm_second_factor(user, code, just_confirmed=just_confirmed)
         if OAuthConnection.objects.filter(user=user, provider=provider.id).exists():
             raise OAuthError(OAuthErrorCode.ALREADY_LINKED)
         return cls.start(provider, redirect_uri=redirect_uri, link_user_id=user.pk)
@@ -208,10 +218,7 @@ class OAuthService:
         row = cls.consume_state(state, provider.id)
         if row.link_user_id is None or row.link_user_id != user.pk:
             raise OAuthError(OAuthErrorCode.INVALID_STATE)
-        tokens = provider.exchange_code(
-            code=code, redirect_uri=row.redirect_uri, code_verifier=row.code_verifier
-        )
-        identity = provider.fetch_identity(tokens, nonce=row.nonce)
+        tokens, identity = cls._person(provider, code, row)
         provider.check_policy(identity)
         email = CustomUser.objects.clean_email(identity.email) if identity.email else ""
         with transaction.atomic():
@@ -330,12 +337,12 @@ class OAuthService:
             raise OAuthError(OAuthErrorCode.REGISTRATION_CLOSED, email=email if verified else "")
         if email and not provider.owns_email(identity) and (user is not None or not provider.opens_accounts_for_foreign_email):
             # "Sign in with a code by email, then connect it in the settings": the code asks whoever has the mailbox today.
-            raise OAuthError(OAuthErrorCode.LINK_NOT_ALLOWED)
+            raise OAuthError(OAuthErrorCode.LINK_NOT_ALLOWED, email=email if verified else "")
         if user is not None:
             if not user.is_active:
                 raise OAuthError(OAuthErrorCode.ACCOUNT_INACTIVE)
             if user.is_staff or user.is_superuser:
-                raise OAuthError(OAuthErrorCode.LINK_NOT_ALLOWED)
+                raise OAuthError(OAuthErrorCode.LINK_NOT_ALLOWED, email=email if verified else "")
             if not user.is_email_verified:
                 # A password set before the email was ever proven must not survive the proof.
                 user.set_unusable_password()

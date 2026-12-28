@@ -24,6 +24,11 @@ from cayu.failure_evidence import FailureEvidence, exception_evidence
 from cayu.knowledge.access import agent_knowledge_scope, session_knowledge_labels
 from cayu.resource_access import model_data_access
 from cayu.runners._adapter_identity import trusted_runner_adapter_name
+from cayu.runners._diagnostics import (
+    trusted_runner_error_type_name,
+    trusted_runner_exception_type_name,
+    trusted_runner_unavailable_reason,
+)
 from cayu.runners.base import (
     RunnerExecutionError,
     RunnerUnavailableError,
@@ -62,6 +67,7 @@ from cayu.tools._runner import (
 from cayu.tools.base import Tool, ToolContext, ToolEffect, ToolResult
 from cayu.tools.isolated import ProcessIsolatedTool
 from cayu.tools.policy import ToolPolicyResult
+from cayu.tools.tool_runs import tool_runs_lifetime
 from cayu.vaults.redaction import REDACTED_SECRET, SecretRedactor
 
 if TYPE_CHECKING:
@@ -297,6 +303,7 @@ class ToolExecutionOutcome:
             ),
             artifacts=validated_result.artifacts,
             is_error=validated_result.is_error,
+            no_outside_content=validated_result.no_outside_content,
         )
         copied_payload = copy_durable_json_object(
             terminal_payload,
@@ -803,6 +810,7 @@ async def _run_tool(
                                 async with (
                                     model_data_access(),
                                     invocation_interactive_processes(ctx.runner),
+                                    tool_runs_lifetime(ctx.tools),
                                 ):
                                     with (
                                         session_knowledge_labels(ctx.session_labels),
@@ -815,6 +823,7 @@ async def _run_tool(
                             async with (
                                 model_data_access(),
                                 invocation_interactive_processes(ctx.runner),
+                                tool_runs_lifetime(ctx.tools),
                             ):
                                 with (
                                     session_knowledge_labels(ctx.session_labels),
@@ -1254,8 +1263,12 @@ def _runner_failure_result(
             "type": "cayu.runner_unavailable.v1",
             "adapter": trusted_runner_adapter_name(adapter),
             "status": "unavailable",
-            "error_type": "RunnerUnavailableError",
+            # A tool gets the runner's own failure already renamed; a workspace's comes as it is.
+            "error_type": trusted_runner_error_type_name(source.get("error_type"))
+            or trusted_runner_exception_type_name(error),
         }
+        if reason := trusted_runner_unavailable_reason(source.get("reason")):
+            diagnostic["reason"] = reason
         error_code = "runner_unavailable"
     else:
         diagnostic = copy_durable_json_object(

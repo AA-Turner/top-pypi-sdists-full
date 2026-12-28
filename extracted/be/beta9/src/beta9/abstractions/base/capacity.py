@@ -45,8 +45,12 @@ DEFAULT_ONDEMAND_NODES = 1
 # 'beta9 pool extend').
 INDEFINITE_TTL = "720h"
 MAX_OFFER_CHOICES = 10
-PROVISION_TIMEOUT_S = 15 * 60
+# Long enough for a spot bid to go unfilled (6m), be replaced, and for the
+# replacement to boot (20m), as the gateway allows each.
+PROVISION_TIMEOUT_S = 30 * 60
 PROVISION_POLL_INTERVAL_S = 5
+# Reservations whose machine is on its way or running.
+OPEN_RESERVATION_STATUSES = ("pending", "active")
 
 
 def requested_gpus(stub_request: GetOrCreateStubRequest) -> List[str]:
@@ -123,6 +127,24 @@ def offer_hardware_label(offer: PoolOffer, nodes: int = 1) -> str:
     if nodes > 1:
         hardware = f"{nodes} nodes of {hardware}"
     return hardware
+
+
+def offer_price_limit(offer: PoolOffer) -> float:
+    """
+    The most a machine of an offer can be billed per hour, in USD. A spot
+    machine whose price follows its market is billed that price, up to this.
+    """
+    return max(offer.hourly_cost_micros, offer.max_hourly_cost_micros) / 1_000_000
+
+
+def offer_price_label(offer: PoolOffer, nodes: int = 1) -> str:
+    """What an offer costs per hour: '~$2.10/hr', or '~$2.10/hr now, at most $4.20/hr'."""
+    hourly = offer.hourly_cost_micros / 1_000_000
+    limit = offer_price_limit(offer)
+    label = f"~${hourly * nodes:.2f}/hr"
+    if limit > hourly:
+        label += f" now, at most ${limit * nodes:.2f}/hr"
+    return label
 
 
 def no_offers_error(gpu_label: str, pricing: str = "on_demand") -> None:
@@ -347,7 +369,11 @@ def _offer_columns(offer: PoolOffer) -> tuple:
     hardware = offer_hardware_label(offer)
     details = []
     if offer.spot:
-        details.append("spot, can be taken back")
+        limit = offer_price_limit(offer)
+        if limit > hourly:
+            details.append(f"spot, market price up to ${limit:.2f}/hr")
+        else:
+            details.append("spot, can be taken back")
     if offer.cpu_millicores:
         details.append(f"{offer.cpu_millicores // 1000} vCPU")
     if offer.memory_mb:
@@ -402,6 +428,8 @@ def pool_config_for_offer(
         offer_id=offer.id,
         # A machine that is sold both ways is two offers with one ID.
         pricing=PRICING_SPOT if offer.spot else PRICING_ON_DEMAND,
+        # The launch keeps to the price limit shown with the offer.
+        max_hourly_cost_micros=offer.max_hourly_cost_micros,
     )
 
 
@@ -482,10 +510,14 @@ def wait_for_pool_ready(
     """
     Block with live progress until the pool has at least one ready machine.
     Milestones (reservation → booting → ready) print with elapsed times as
-    they are observed.
+    they are observed, and so does each machine that is lost and what Beam
+    does about it. Gives up early once the gateway has stopped trying.
     """
     start = time.monotonic()
     milestones_seen = set()
+    told = set()
+    latest = ""
+    gave_up = False
 
     def milestone(name: str, label: str):
         if name in milestones_seen:
@@ -495,12 +527,37 @@ def wait_for_pool_ready(
             f"[bold green]✓[/bold green] {label} [dim]({time.monotonic() - start:.0f}s)[/dim]"
         )
 
+    def tell(reservation) -> None:
+        """Say once what became of a machine that was lost."""
+        machine = reservation.machine_id or reservation.id
+        if (machine, reservation.status_message) in told:
+            return
+        told.add((machine, reservation.status_message))
+        terminal.warn(f"{machine}: {reservation.status_message}")
+
     try:
         with terminal.progress("Provisioning node...") as status:
             while time.monotonic() - start < timeout_s:
                 pool = _find_pool(gateway_stub, pool_name)
                 if pool is not None:
-                    if pool.reservations or pool.reserved_nodes > 0:
+                    reservations = sorted(pool.reservations, key=_created_at)
+                    if reservations:
+                        latest = reservations[-1].status_message or latest
+                    for reservation in reservations:
+                        if reservation.status_message and (
+                            reservation.replaced_by or reservation.replacement_pending
+                        ):
+                            tell(reservation)
+                    awaiting = [r for r in reservations if _awaiting_capacity(r)]
+                    if awaiting:
+                        bid = awaiting[-1]
+                        milestone(
+                            "bid",
+                            f"Spot bid placed with {provider_title(bid.provider)} "
+                            "(not billed until it is allocated)",
+                        )
+                        status.update(_sentence(bid.status_message) + "...")
+                    elif pool.reservations or pool.reserved_nodes > 0:
                         milestone("reserved", "Node reserved")
                         status.update("Waiting for instance to boot...")
                     if pool.machine_count > 0:
@@ -509,18 +566,55 @@ def wait_for_pool_ready(
                     if pool.ready_machine_count > 0:
                         milestone("ready", "Machine ready")
                         return True
+                    if reservations and not any(_still_trying(r) for r in reservations):
+                        gave_up = True
+                        break
                 time.sleep(PROVISION_POLL_INTERVAL_S)
     except KeyboardInterrupt:
         terminal.warn(f"Interrupted; pool '{pool_name}' keeps provisioning in the background.")
         terminal.detail(f"  hint: check progress with '{cli_name()} pool machines {pool_name}'")
         return False
 
+    if gave_up:
+        terminal.error(
+            f"Pool '{pool_name}' could not get a machine" + (f": {latest}." if latest else "."),
+            exit=False,
+            hint=f"see '{cli_name()} machine list' for other offers, then reserve again",
+        )
+        return False
     terminal.error(
-        f"Timed out waiting for pool '{pool_name}' to become ready; it may still be provisioning.",
+        f"Pool '{pool_name}' has no ready machine after {timeout_s / 60:.0f} minutes; "
+        "Beam keeps trying in the background." + (f" Latest: {latest}." if latest else ""),
         exit=False,
-        hint=f"check progress with '{cli_name()} pool machines {pool_name}' and re-run once a machine is ready",
+        hint=f"check progress with '{cli_name()} pool machines {pool_name}'",
     )
     return False
+
+
+def provider_title(name: str) -> str:
+    """A provider's name as it is written: AWS, GCP, Mithril."""
+    if name in ("aws", "gcp"):
+        return name.upper()
+    return name[:1].upper() + name[1:] if name else "the provider"
+
+
+def _sentence(text: str) -> str:
+    return text[:1].upper() + text[1:]
+
+
+def _created_at(reservation) -> float:
+    created_at = getattr(reservation, "created_at", None)
+    # betterproto renders unset timestamps as the epoch, not None.
+    return created_at.timestamp() if created_at and created_at.year > 1970 else 0.0
+
+
+def _awaiting_capacity(reservation) -> bool:
+    return bool(reservation.awaiting_capacity) and reservation.status in OPEN_RESERVATION_STATUSES
+
+
+def _still_trying(reservation) -> bool:
+    """Whether the gateway is still getting this reservation a machine."""
+    return reservation.status in OPEN_RESERVATION_STATUSES or bool(reservation.replacement_pending)
 
 
 def _find_pool(gateway_stub, pool_name: str):
@@ -553,6 +647,8 @@ QUEUED = "queued"
 PROVISIONING = "provisioning"
 WAITING_FOR_CAPACITY = "waiting_for_capacity"
 STARTING = "starting"
+# A call that was interrupted after it had run waits for another machine.
+RESUMING = "resuming"
 
 WAIT, RESERVE, CANCEL = "wait", "reserve", "cancel"
 
@@ -692,6 +788,12 @@ class CapacityWait:
         """
         phase, reason = response.pending_phase, response.pending_reason
         now = time.monotonic()
+        if phase == RESUMING:
+            # To give this call up would lose the work it has done.
+            if (phase, response.pending_message) != self._shown:
+                self._shown = (phase, response.pending_message)
+                self._show(response.pending_message, now - response.pending_waited_seconds)
+            return
         if phase == STARTING:
             # Only a call that was said to wait is said to have stopped.
             if self._shown is not None and self._shown[0] != STARTING:

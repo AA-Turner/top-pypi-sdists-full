@@ -1,5 +1,8 @@
-"""Benchmark to help choosing the best chunksize so as to optimize the access
-time in random lookups."""
+"""Chunk size benchmark.
+
+Benchmark to help choosing the best chunksize so as to optimize the access
+time in random lookups.
+"""
 
 import subprocess
 from time import perf_counter as clock
@@ -19,14 +22,13 @@ def get_nrows(nrows_str):
     powers = {"k": 3, "m": 6, "g": 9}
     try:
         return int(float(nrows_str[:-1]) * 10 ** powers[nrows_str[-1]])
-    except KeyError:
+    except KeyError as exc:
         raise ValueError(
             "value of nrows must end with either 'k', 'm' or 'g' suffixes."
-        )
+        ) from exc
 
 
 class DB:
-
     def __init__(
         self,
         nrows,
@@ -57,7 +59,7 @@ class DB:
 
     def get_db_size(self):
         sout = subprocess.Popen(
-            "sync;du -s %s" % self.filename, shell=True, stdout=subprocess.PIPE
+            f"sync;du -s {self.filename}", shell=True, stdout=subprocess.PIPE
         ).stdout
         line = sout[0]
         return int(line.split()[0])
@@ -74,8 +76,7 @@ class DB:
     def open_db(self, remove=0):
         if remove and Path(self.filename).is_file():
             Path(self.filename).unlink()
-        con = tb.open_file(self.filename, "a")
-        return con
+        return tb.open_file(self.filename, "a")
 
     def create_db(self, verbose):
         self.con = self.open_db(remove=1)
@@ -103,25 +104,21 @@ class DB:
         )
 
     def fill_array(self):
-        "Fills the array"
+        """Fill the array."""
         earray = self.con.root.earray
-        j = 0
         arr = self.get_array(0, self.step)
-        for i in range(0, self.nrows, self.step):
+        for j, i in enumerate(range(0, self.nrows, self.step)):
             stop = (j + 1) * self.step
-            if stop > self.nrows:
-                stop = self.nrows
+            stop = min(stop, self.nrows)
             # ##arr = self.get_array(i, stop, dtype)
             earray.append(arr)
-            j += 1
         earray.flush()
 
     def get_array(self, start, stop):
         arr = np.arange(start, stop, dtype="float")
         if self.userandom:
             arr += np.random.normal(0, stop * self.scale, size=stop - start)
-        arr = arr.astype(self.dtype)
-        return arr
+        return arr.astype(self.dtype)
 
     def print_qtime(self, ltimes):
         ltimes = np.array(ltimes)
@@ -166,8 +163,7 @@ if __name__ == "__main__":
     import sys
     import getopt
 
-    usage = (
-        """usage: %s [-v] [-m] [-c] [-q] [-x] [-z complevel] [-l complib] [-N niter] [-n nrows] [-d datadir] [-t] type [-s] chunksize
+    usage = f"""usage: {sys.argv[0]} [-v] [-m] [-c] [-q] [-x] [-z complevel] [-l complib] [-N niter] [-n nrows] [-d datadir] [-t] type [-s] chunksize
             -v verbose
             -m use random values to fill the array
             -q do a (random) lookup
@@ -181,8 +177,6 @@ if __name__ == "__main__":
             -t select the type for array ('int' or 'float'. def 'float')
             -s select the chunksize for array
             \n"""
-        % sys.argv[0]
-    )
 
     try:
         opts, pargs = getopt.getopt(sys.argv[1:], "vmcqxz:l:N:n:d:t:s:")
@@ -241,17 +235,16 @@ if __name__ == "__main__":
         # in order to always generate the same random sequence
         np.random.seed(20)
 
-    if verbose:
-        if userandom:
-            print("using random values")
+    if verbose and userandom:
+        print("using random values")
 
     db = DB(krows, dtype, chunksize, userandom, datadir, docompress, complib)
 
     if docreate:
         if verbose:
-            print("writing %s rows" % krows)
+            print(f"writing {krows} rows")
         db.create_db(verbose)
 
     if doquery:
-        print("Calling query_db() %s times" % niter)
+        print(f"Calling query_db() {niter} times")
         db.query_db(niter, avoidfscache, verbose)

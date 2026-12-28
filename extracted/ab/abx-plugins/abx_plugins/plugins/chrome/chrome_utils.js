@@ -596,8 +596,6 @@ function getOption(options, key, fallback) {
 function resolveChromeLaunchOptions(options = {}) {
   const activePersona = getOption(options, "ACTIVE_PERSONA", getEnv("ACTIVE_PERSONA", "Default")) || "Default";
   const personaDir = path.join(getOption(options, "PERSONAS_DIR", getPersonasDir()), activePersona);
-  const linuxWithoutDisplay =
-    process.platform === "linux" && !String(process.env.DISPLAY || "").trim();
   return {
     CRAWL_DIR: path.resolve(getOption(options, "CRAWL_DIR", getCrawlDir())),
     CHROME_USER_DATA_DIR: path.resolve(getOption(options, "CHROME_USER_DATA_DIR", path.join(personaDir, "chrome_profile"))),
@@ -618,13 +616,11 @@ function resolveChromeLaunchOptions(options = {}) {
       "CHROME_HEADLESS",
       getEnvBool("CHROME_HEADLESS", getEnvBool("IN_DOCKER", false))
     ),
-    CHROME_SANDBOX:
-      !linuxWithoutDisplay &&
-      getOption(
-        options,
-        "CHROME_SANDBOX",
-        getEnvBool("CHROME_SANDBOX", !getEnvBool("IN_DOCKER", false))
-      ),
+    CHROME_SANDBOX: getOption(
+      options,
+      "CHROME_SANDBOX",
+      getEnvBool("CHROME_SANDBOX", !getEnvBool("IN_DOCKER", false))
+    ),
     CHROME_CHECK_SSL_VALIDITY: getOption(
       options,
       "CHROME_CHECK_SSL_VALIDITY",
@@ -1573,6 +1569,7 @@ async function launchChromium(options = {}) {
     let chromiumProcess = null;
     let chromePid = null;
     let recentStderr = "";
+    let sandboxUnavailable = false;
     let recentStdout = "";
     let releaseLaunchLock = null;
 
@@ -1612,6 +1609,14 @@ async function launchChromium(options = {}) {
         }
       });
       chromiumProcess.stderr.on("data", (data) => {
+        // Capture Chromium's specific startup failure before its crash dump
+        // pushes the first line out of the bounded stderr buffer. A signal
+        // alone cannot distinguish sandbox setup from unrelated crashes.
+        if (CHROME_SANDBOX && !sandboxUnavailable) {
+          sandboxUnavailable = /No usable sandbox!|The SUID sandbox helper binary was found, but is not configured correctly|Failed to move to new namespace:[^\n]*Operation not permitted/.test(
+            recentStderr.slice(-512) + String(data)
+          );
+        }
         recentStderr = `${recentStderr}${String(data)}`.slice(-4000);
         if (logSubprocessOutput) {
           process.stderr.write(`[chromium:stderr] ${data}`);
@@ -1733,6 +1738,7 @@ async function launchChromium(options = {}) {
       return {
         success: false,
         error: launchError,
+        sandboxUnavailable,
       };
     } finally {
       if (releaseLaunchLock) {
@@ -2202,17 +2208,17 @@ async function closeExtensionPage(page) {
   );
 }
 
-async function openExtensionPage(browser, url, timeoutMs = 10000) {
+async function openExtensionPage(browser, url, timeoutMs = 10000, extensions) {
   const timeout = Math.min(timeoutMs, 10000);
   return await withTimeout(
-    () => attachExtensionPage(browser, url, timeout),
+    () => attachExtensionPage(browser, url, timeout, extensions),
     timeout,
     "Extension helper did not become ready",
     closeExtensionPage
   );
 }
 
-async function attachExtensionPage(browser, url, timeoutMs) {
+async function attachExtensionPage(browser, url, timeoutMs, extensions) {
   // Create the extension URL directly: newPage() first emits about:blank, which
   // active recorders can claim and reload after our subsequent goto(). That
   // destroys in-flight extension calls and can pollute the recorded archive.
@@ -2222,7 +2228,9 @@ async function attachExtensionPage(browser, url, timeoutMs) {
   // Query Chrome's live inventory so an uninstalled extension fails immediately
   // instead of creating an error page and spending the entire readiness budget.
   const extensionId = getExtensionIdFromUrl(url);
-  if (!(await browser.extensions()).has(extensionId)) {
+  // Reuse the live inventory when the caller already looked up this extension.
+  const installed = extensions ?? await browser.extensions();
+  if (!installed.has(extensionId)) {
     throw new Error(`Extension ${extensionId} is not installed`);
   }
   const { targetId } = await sendBrowserCommand(browser, "Target.createTarget", {
@@ -2658,23 +2666,27 @@ async function loadUnpackedExtensionsIntoBrowser(
           path.join(runtimeExtensionsDir, ".copy-")
         );
         try {
-          // Request CoW cloning where supported, with ordinary copying otherwise.
-          // Hardlinks/symlinks would let writes reach the cache or another browser.
-          // Exclude generated/signed-store metadata from the source without ever
-          // deleting it there. Chrome will build its own indexes in this copy.
-          // Filter only the root, so Node can copy each subtree natively.
-          // An async filter walks thousands of files through JS and can
-          // consume the whole Chrome startup budget on emulated CPUs.
-          for (const name of fs.readdirSync(sourcePath)) {
-            if (name === "_metadata") continue;
-            fs.cpSync(path.join(sourcePath, name), path.join(stagingPath, name), {
-              recursive: true,
-              dereference: true,
-              mode: fs.constants.COPYFILE_FICLONE,
-            });
+          // Node's cpSync can call fchown even for same-owner files, killing
+          // Chrome setup under systemd's @chown filter. Copy only the bytes
+          // into private, writable files, keeping browser writes off the cache.
+          function copyExtension(source, destination) {
+            for (const entry of fs.readdirSync(source, { withFileTypes: true })) {
+              // Chrome regenerates store metadata in the private copy.
+              if (source === sourcePath && entry.name === "_metadata") continue;
+              const src = path.join(source, entry.name);
+              const dst = path.join(destination, entry.name);
+              const type = entry.isSymbolicLink() ? fs.statSync(src) : entry;
+              if (type.isDirectory()) {
+                fs.mkdirSync(dst, { mode: 0o700 });
+                copyExtension(src, dst);
+              } else if (type.isFile()) {
+                fs.writeFileSync(dst, fs.readFileSync(src), { mode: 0o600 });
+              } else {
+                throw new Error(`Invalid extension file: ${src}`);
+              }
+            }
           }
-          // A read-only cache must still produce a writable private install.
-          await fs.promises.chmod(stagingPath, 0o700);
+          copyExtension(sourcePath, stagingPath);
           const manifestPath = path.join(stagingPath, "manifest.json");
           const manifest = JSON.parse(await fs.promises.readFile(manifestPath, "utf8"));
           if (!Object.hasOwn(manifest, "key")) {
@@ -2707,18 +2719,6 @@ async function loadUnpackedExtensionsIntoBrowser(
               });
             } finally {
               await session.detach();
-            }
-          }
-          // Writable subdirectories also let shutdown remove the private tree.
-          // Finish the private tree before loading extension workers. Yielding
-          // once per directory here lets the first busy worker starve setup
-          // of larger extensions on a single CPU.
-          for (const entry of fs.readdirSync(stagingPath, {
-            recursive: true,
-            withFileTypes: true,
-          })) {
-            if (entry.isDirectory()) {
-              fs.chmodSync(path.join(entry.parentPath, entry.name), 0o700);
             }
           }
           // Publish only a complete copy. Reinvocation must neither accept a
@@ -6148,6 +6148,8 @@ async function ensureChromeSession(options = {}) {
       onSpawn,
     });
     if (!result.success) {
+      // An explicit sandbox requirement must survive a failed launch.
+      if (result.sandboxUnavailable) throw startupValidationError("sandbox_unavailable");
       throw new Error(result.error || "Failed to launch Chromium");
     }
 

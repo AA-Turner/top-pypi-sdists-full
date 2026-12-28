@@ -24,7 +24,7 @@ from importlib import metadata
 from pathlib import Path
 from typing import Any, AsyncIterator, NamedTuple
 
-from . import asked, auth, datafiles, docs, feedback, shown, timeline
+from . import asked, auth, datafiles, docs, feedback, folders, shown, timeline
 from .agent_mcp import McpServers, Toolbox
 from .agent_mcp import enabled as mcp_enabled
 from .llm import DYNAMIC_SYSTEM_SPLIT, AnthropicProvider, OpenAICompatProvider, Provider, resolve_provider
@@ -661,6 +661,29 @@ TOOL_SPECS: list[dict[str, Any]] = [
         },
     },
     {
+        "name": "search_data",
+        "read_only": True,
+        "handler": "_tool_search_data",
+        "description": (
+            "Full-text BM25 / exact-phrase search over a table node that declares `search=...`. "
+            "Supports quoted phrases in `q` (or `phrase=true`), structured pre-ranking `filters` on declared filter columns, "
+            "and returns ranked hits with scores and snippets."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "node": {"type": "string", "description": "Name of the searchable node"},
+                "q": {"type": "string", "description": "Search query (supports quoted phrases like '\"supply chain\"')"},
+                "filters": {"type": "object", "description": "Optional pre-ranking filters on declared search.filters columns"},
+                "phrase": {"type": "boolean", "description": "Treat the entire query as an exact ordered phrase"},
+                "limit": {"type": "integer", "description": "Max hits to return (1-50, default 10)"},
+                "params": {"type": "object", "description": "Optional run parameters"},
+            },
+            "required": ["node", "q"],
+            "additionalProperties": False,
+        },
+    },
+    {
         "name": "read_data_file",
         "read_only": True,
         "editor_only": True,
@@ -672,6 +695,26 @@ TOOL_SPECS: list[dict[str, Any]] = [
         "input_schema": {
             "type": "object",
             "properties": {"path": {"type": "string", "description": "e.g. data/orders.csv"}},
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "read_source_file",
+        "read_only": True,
+        "editor_only": True,
+        "handler": "_tool_read_source_file",
+        "description": (
+            "Read what people uploaded to a folder of files (a node with `files=True`). `folder` alone lists its files; "
+            "with `name`, the text of one, by page (`from_page` for more), or a spreadsheet's sheets, column types and "
+            "first rows (`sheet`). Do this before writing a node that reads the folder."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "folder": {"type": "string"}, "name": {"type": "string", "description": "e.g. rates.xlsx"},
+                "sheet": {"type": "string"}, "from_page": {"type": "integer"},
+            },
+            "required": ["folder"],
             "additionalProperties": False,
         },
     },
@@ -1927,6 +1970,62 @@ class Agent:
                 "than reading them all)"
             )
         return True, text, {}
+
+    async def _tool_search_data(self, name: str, args: dict[str, Any], origin: str) -> tuple[bool, str, dict[str, Any]]:
+        ws = self.ws
+        node = str(args.get("node") or "").strip()
+        q = str(args.get("q") or "")
+        try:
+            raw_limit = args.get("limit")
+            if raw_limit is None:
+                limit = 10
+            elif isinstance(raw_limit, bool):
+                raise ValueError("limit must be an integer between 1 and 50")
+            else:
+                try:
+                    parsed = int(raw_limit)
+                except (TypeError, ValueError) as e:
+                    raise ValueError("limit must be an integer between 1 and 50") from e
+                if parsed < 1:
+                    raise ValueError("limit must be an integer between 1 and 50")
+                limit = min(50, parsed)
+            res = await asyncio.to_thread(
+                ws.search,
+                node,
+                q,
+                filters=args.get("filters"),
+                phrase=bool(args.get("phrase", False)),
+                limit=limit,
+                params=args.get("params"),
+                snippets=True,
+            )
+        except Exception as e:  # noqa: BLE001
+            return False, f"{type(e).__name__}: {e}", {}
+        hits = res.get("hits") or []
+        shown = _leading_rows(hits, ANSWER_MAX - 250)
+        payload = {
+            "node": res["node"],
+            "run_id": res["run_id"],
+            "backend": res["backend"],
+            "total_hits": res["total_hits"],
+            "hits": shown,
+        }
+        text = json.dumps(payload, default=str, separators=(",", ":"))
+        if len(shown) < len(hits):
+            text += f"\n(the first {len(shown)} of {len(hits)} returned hits; narrow `filters` or reduce `limit`)"
+        return True, text, {}
+
+    async def _tool_read_source_file(self, name: str, args: dict[str, Any], origin: str) -> tuple[bool, str, dict[str, Any]]:
+        try:
+            said = await asyncio.to_thread(
+                folders.read_for_agent, self.ws, str(args.get("folder") or ""), args.get("name"),
+                sheet=args.get("sheet"), from_page=int(args.get("from_page") or 1),
+            )
+        except KeyError as e:
+            return False, f"{e.args[0]}. Folders of files here: {', '.join(folders.folder_names(self.ws)) or 'none'}.", {}
+        except (ValueError, LookupError) as e:
+            return False, str(e), {}
+        return True, json.dumps(said, ensure_ascii=False, default=str), {}
 
     async def _tool_read_data_file(self, name: str, args: dict[str, Any], origin: str) -> tuple[bool, str, dict[str, Any]]:
         root = self.ws.project.root

@@ -53,6 +53,9 @@ constexpr std::string_view kDefaultUserAgent = "a11-net/1";
  * covers a gigabit path at 100 ms.
  */
 constexpr size_t kBulkTransferBufferSize = 16 * 1024 * 1024;
+// Upper bound on initial body pre-reservation from an untrusted Content-Length
+// header even when a caller raises max_response_body_size well above this.
+constexpr size_t kMaxInitialReserveBytes = 64 * 1024 * 1024;
 
 template <class T>
 absl::StatusOr<T> AwaitControlled(const Future<T>& future,
@@ -60,9 +63,9 @@ absl::StatusOr<T> AwaitControlled(const Future<T>& future,
                                   absl::Time deadline) {
   ABSL_RETURN_IF_ERROR(control.Check());
   if (future.IsReady()) {
-    return future.Await(deadline);
+    return future.Await();
   }
-  thread::CaseArray cases{future.OnReadyCase()};
+  thread::CaseArray cases;
   for (const auto* current = &control; current != nullptr;
        current = current->parent) {
     deadline = std::min(deadline, current->deadline);
@@ -70,15 +73,17 @@ absl::StatusOr<T> AwaitControlled(const Future<T>& future,
       cases.push_back(current->cancel->OnEvent());
     }
   }
-  if (cases.size() == 1) {
-    return future.Await(deadline);
+  if (cases.empty()) {
+    return a11::Await(future, CancellationToken::None(), deadline);
   }
+  const int ready_index = static_cast<int>(cases.size());
+  cases.push_back(future.OnReadyCase());
   if (thread::GetPerThreadFiberPtr() != nullptr) {
     cases.push_back(thread::OnCancel());
   }
   const int selected = thread::SelectUntil(deadline, cases);
-  if (selected == 0) {
-    return future.Await(deadline);
+  if (selected == ready_index) {
+    return future.Await();
   }
   future.Cancel().IgnoreError();
   auto status = control.Check();
@@ -299,6 +304,19 @@ a11::Future<HttpResponse> Fetch(std::string url, FetchOptions options) {
       [url = std::move(url), options = std::move(options),
        limit]() mutable -> absl::StatusOr<HttpResponse> {
         HttpResponse response;
+        bool reserved = false;
+        OnFetchProgress on_progress = [&response, &reserved, limit](
+                                          std::uint64_t /*done*/,
+                                          std::uint64_t total) {
+          if (!reserved && total > 0) {
+            reserved = true;
+            const std::uint64_t cap = std::min<std::uint64_t>(
+                std::min<std::uint64_t>(limit, kMaxInitialReserveBytes),
+                response.body.max_size());
+            response.body.reserve(
+                static_cast<size_t>(std::min<std::uint64_t>(total, cap)));
+          }
+        };
         FetchSink sink = [&response,
                           limit](std::string_view chunk) -> absl::Status {
           if (response.body.size() > limit ||
@@ -311,7 +329,8 @@ a11::Future<HttpResponse> Fetch(std::string url, FetchOptions options) {
         };
         ABSL_ASSIGN_OR_RETURN(
             response.head,
-            internal::FetchBlocking(std::move(url), std::move(options), sink));
+            internal::FetchBlocking(std::move(url), std::move(options), sink,
+                                    on_progress));
         return response;
       });
 }

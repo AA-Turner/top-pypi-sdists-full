@@ -182,6 +182,8 @@ def _state(
 def _kind(name: str) -> str:
     if name.endswith(".manifest.json"):
         return "multi"
+    if name.endswith((".search.parquet", ".search.xvs")):
+        return "other"
     ext = name.rpartition(".")[2]
     return {"parquet": "parquet", "json": "json", "zip": "multi"}.get(ext, "other")
 
@@ -239,6 +241,22 @@ def report(
     recorded: dict[str, dict[str, Any]] = {}  # rel path -> {node, kind, partitions, rows, finished_at, artifact_id}
     current: set[str] = set()
     latest: dict[tuple[str, str], dict[str, Any]] = {}
+
+    def _search_rel(raw_si: Any) -> tuple[str | None, str | None]:
+        if not raw_si:
+            return None, None
+        si = raw_si
+        if isinstance(si, str):
+            try:
+                si = json.loads(si)
+            except ValueError:
+                return None, None
+        if not isinstance(si, dict):
+            return None, None
+        rel = si.get("rel_path")
+        aid = si.get("artifact_id")
+        return (rel if isinstance(rel, str) and rel else None), (str(aid) if aid else None)
+
     for r in store.output_records():
         if r["artifact_path"]:
             recorded[r["artifact_path"]] = {
@@ -248,6 +266,16 @@ def report(
                 "rows": r.get("rows"),
                 "finished_at": r.get("finished_at"),
                 "artifact_id": r.get("artifact_id"),
+            }
+        si_rel, si_aid = _search_rel(r.get("search_index"))
+        if si_rel:
+            recorded[si_rel] = {
+                "node": r["node"],
+                "kind": _kind(si_rel),
+                "partitions": None,
+                "rows": None,
+                "finished_at": r.get("finished_at"),
+                "artifact_id": si_aid or Path(si_rel).stem,
             }
         latest[(r["node"], r["params_key"] or "")] = r
     chunks = store.chunk_records()
@@ -259,6 +287,18 @@ def report(
             "rows": None,
             "finished_at": None,
             "artifact_id": Path(c["file"]).stem,
+        }
+    # Source files: attached by a run, or uploaded to a folder. Stored once however many
+    # records name one (folders.py), so it counts for the node of the latest.
+    source_files = store.active_source_files()
+    for sf in source_files:
+        recorded[sf["rel_path"]] = {
+            "node": sf["node"],
+            "kind": "other",
+            "partitions": None,
+            "rows": None,
+            "finished_at": sf["created_at"],
+            "artifact_id": sf["sha256"][:16],
         }
     by_output: dict[tuple[str, str], list[dict[str, Any]]] = {}
     for c in chunks:
@@ -278,8 +318,8 @@ def report(
     for d in node_dirs:
         scan_dirs = [d.path]
         parts_dir = os.path.join(d.path, "parts")
-        if os.path.isdir(parts_dir) and not os.path.islink(parts_dir):
-            scan_dirs.append(parts_dir)
+        files_dir = os.path.join(d.path, "files")
+        scan_dirs += [p for p in (parts_dir, files_dir) if os.path.isdir(p) and not os.path.islink(p)]
         for cur in scan_dirs:
             try:
                 entries = [f for f in os.scandir(cur) if f.is_file(follow_symlinks=False)]
@@ -292,7 +332,12 @@ def report(
 
     # -- partitioned outputs & live chunks -----------------------------------
     outputs_partitioned: list[dict[str, Any]] = []
+    newest = {r["id"] for r in latest.values()}
+    current.update(sf["rel_path"] for sf in source_files if sf["run_id"] in newest)
     for (node, key), r in latest.items():
+        si_rel, _ = _search_rel(r.get("search_index"))
+        if si_rel:
+            current.add(si_rel)
         if r["version"] is None:
             if r["artifact_path"]:
                 current.add(r["artifact_path"])
@@ -442,7 +487,7 @@ def report(
         owners = part_owners.get(rel) or []
         name = rec["node"] if rec is not None else (recorded[owners[0]]["node"] if owners else dir_name)
         n = row(name)
-        kind = _kind(full_path.name)
+        kind = rec["kind"] if rec is not None else _kind(full_path.name)
         n["files"] += 1
         n["bytes"] += size
         n["local_files"] += 1

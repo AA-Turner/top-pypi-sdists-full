@@ -5,20 +5,18 @@ const COOK_REPLY_TIMEOUT: Duration =
     crate::cache_lib::state_store::REQUIRED_BUSY_TIMEOUT.saturating_mul(4)
         .saturating_add(REPLY_TIMEOUT);
 
-/// PR 1 cook-index client surface (#576). PR 2 (`soldr cook`) and PR 3
-/// (cargo-front-door pre-flight) consume these; PR 1 ships dormant so
-/// the helpers here are unused outside integration tests.
+/// Cook-index client surface (#576), consumed by `soldr cook` and the
+/// cargo-front-door hydration pre-flight.
 ///
 /// The reply is a [`CookLookupOutcome`]:
-/// * `Hit { sha256, path, size_bytes, origin_url_normalized }` — PR 3
-///   verifies `sha256` against the bytes at `path` before extracting.
+/// * `Hit { sha256, path, size_bytes, origin_url_normalized, .. }` — the
+///   caller verifies `sha256` against the bytes at `path` before extracting.
 /// * `Miss { previous_origin_recipe_hashes }` — used as a drift
 ///   diagnostic when the pre-flight misses.
 ///
 /// `Err(ClientError::NotRunning)` means the daemon endpoint is not
 /// reachable — caller must NOT treat this as a hard error; the hot
 /// path falls through to a normal cargo run.
-#[allow(clippy::too_many_arguments)]
 pub fn cook_lookup(
     sock_path: &Path,
     recipe_hash: [u8; 32],
@@ -40,7 +38,11 @@ pub fn cook_lookup(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "cook lookup with branch lineage wire RPC passes flat request parameters"
+)]
+#[expect(clippy::wildcard_enum_match_arm, reason = "baseline, soldr#5136")]
 pub fn cook_lookup_with_branch_lineage(
     sock_path: &Path,
     recipe_hash: [u8; 32],
@@ -94,7 +96,7 @@ pub fn cook_lookup_with_branch_lineage(
     }
 }
 
-/// Strongly-typed reply for [`cook_lookup`] / [`cook_lookup_full`].
+/// Strongly-typed reply for [`cook_lookup`] / [`cook_lookup_with_branch_lineage`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CookLookupOutcome {
     Hit {
@@ -113,12 +115,14 @@ pub enum CookLookupOutcome {
     },
 }
 
-/// Register a cook artifact with the daemon. PR 2's `soldr cook`
-/// worker calls this after writing `<sha256>.tar.zst` to
-/// `~/.soldr/cache/cook/`. Blocks for the daemon's `Ack` reply
-/// because PR 2 wants to know whether the indexing succeeded before
-/// emitting its `soldr cook: indexed` line.
-#[allow(clippy::too_many_arguments)]
+/// Register a cook artifact with the daemon. `soldr cook` calls this
+/// after writing `<sha256>.tar.zst` to `~/.soldr/cache/cook/`. Blocks
+/// for the daemon's `Ack` reply before emitting its `soldr cook: indexed`
+/// line.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "cook record wire RPC passes flat request parameters"
+)]
 pub fn cook_record(
     sock_path: &Path,
     recipe_hash: [u8; 32],
@@ -146,7 +150,10 @@ pub fn cook_record(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "cook record with branch wire RPC passes flat request parameters"
+)]
 pub fn cook_record_with_branch(
     sock_path: &Path,
     recipe_hash: [u8; 32],
@@ -180,7 +187,11 @@ pub fn cook_record_with_branch(
 /// Register a cook artifact with the wall-time observations used by the
 /// restore cost gate. The compatibility wrapper above intentionally leaves
 /// these at zero for old callers, which makes hydration skip conservatively.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "cook record with branch timing wire RPC passes flat request parameters"
+)]
+#[expect(clippy::wildcard_enum_match_arm, reason = "baseline, soldr#5136")]
 pub fn cook_record_with_branch_timing(
     sock_path: &Path,
     recipe_hash: [u8; 32],

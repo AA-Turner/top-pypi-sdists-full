@@ -38,11 +38,14 @@ import functools
 import importlib
 import inspect
 import json
+import warnings
 from typing import Any
 
 import casadi as cas
 import numpy as np
 
+from aerosandbox import _version5
+from aerosandbox._version5 import AeroSandboxFutureWarning
 from aerosandbox.numpy import cosspace, geomspace, linspace, logspace, sinspace
 
 # Increase this if older versions of AeroSandbox cannot read the new files.
@@ -86,7 +89,11 @@ def _get_classes() -> dict[str, type]:
     from aerosandbox.common import AeroSandboxObject
 
     for module in _OTHER_MODULES:
-        importlib.import_module(module)
+        with (
+            warnings.catch_warnings()
+        ):  # That `linear_potential_flow` is gone in AeroSandbox 5.0
+            warnings.simplefilter("ignore", AeroSandboxFutureWarning)
+            importlib.import_module(module)
 
     classes = {}
 
@@ -154,7 +161,15 @@ def dumps(obj, metadata: dict[str, str]) -> str:
     ValueError
         If the object contains CasADi expressions, which have no value yet.
     """
-    from aerosandbox.common import AeroSandboxObject, ImplicitAnalysis
+    from aerosandbox.common import (
+        _NOT_DATA,
+        AeroSandboxObject,
+        ImplicitAnalysis,
+        _PartsList,
+        _Results,
+        _VectorList,
+        _VectorTuple,
+    )
     from aerosandbox.optimization import Opti, OptiSol
 
     classes = _get_classes()
@@ -211,11 +226,16 @@ def dumps(obj, metadata: dict[str, str]) -> str:
         if x is None or type(x) in (bool, int, float, str):
             return x
 
-        if type(x) is list:
-            return [encode(v, f"{path}[{i}]") for i, v in enumerate(x)]
+        # Also vectors of results, written as before AeroSandbox 4.6
+        if type(x) in (list, _VectorList, _PartsList):
+            return [encode(v, f"{path}[{i}]") for i, v in enumerate(_version5.items(x))]
 
-        if type(x) is tuple:
-            return {"$tuple": [encode(v, f"{path}[{i}]") for i, v in enumerate(x)]}
+        if type(x) in (tuple, _VectorTuple):
+            items = enumerate(_version5.items(x))
+            return {"$tuple": [encode(v, f"{path}[{i}]") for i, v in items]}
+
+        if type(x) is _Results:  # As a dictionary, as before AeroSandbox 4.6
+            x = dict(x)
 
         if type(x) is dict:
             if all(type(k) is str and not k.startswith("$") for k in x):
@@ -262,7 +282,7 @@ def dumps(obj, metadata: dict[str, str]) -> str:
 
             encoded = encoded_objects[id(x)] = {"$object": name}
             for k, v in x.__dict__.items():
-                if k == "_asb_metadata":
+                if k in _NOT_DATA:
                     continue
                 if not _is_attribute_name(k, type(x)):
                     raise TypeError(
@@ -352,6 +372,8 @@ def loads(text: str | bytes) -> tuple[Any, dict[str, str]]:
     ValueError
         If the text is not a valid `.asb` file, or if it needs a newer version of AeroSandbox.
     """
+    from aerosandbox.common import _VECTORS, _get_renamed, _vector
+
     classes = _get_classes()
     objects = {}  # The objects that are used in several places, by their `$id`
 
@@ -385,7 +407,9 @@ def loads(text: str | bytes) -> tuple[Any, dict[str, str]]:
         if _is_place_for_function(name) and type(x) is dict and "$function" in x:
             check(x.keys() == {"$function"}, "a function has unknown parts")
             return _FUNCTIONS[x["$function"]]
-        return decode(x)
+        value = decode(x)
+        # Vectors of results, as AeroSandbox 4.6 gives them, see `aerosandbox.common._Vector`
+        return _vector(value) if name in _VECTORS else value
 
     def decode_analysis(x):
         """Decode the attribute `Trim.analysis`."""
@@ -425,17 +449,23 @@ def loads(text: str | bytes) -> tuple[Any, dict[str, str]]:
             check(type(id_) is int and id_ not in objects, "a `$id` is wrong")
             objects[id_] = obj
 
+        # Files of before AeroSandbox 4.6 name angles in degrees without `_deg`
+        renamed = _get_renamed(cls)
+        state = {}
         for k, v in attributes.items():
+            k = renamed.get(k, k)
             check(
                 _is_attribute_name(k, cls),
                 f"{k!r} is not a valid attribute of `{name}`",
             )
-            # Not `setattr()`, which would call the setters of properties
-            obj.__dict__[k] = (
+            state[k] = (
                 decode_analysis(v)
                 if _is_place_for_analysis(k, cls)
                 else decode_named(k, v)
             )
+        # As from a pickle, such as the lists of an airplane's parts. (Not `setattr()`, which would call the setters of
+        # properties.)
+        obj.__setstate__(state)
         return obj
 
     def decode(x):

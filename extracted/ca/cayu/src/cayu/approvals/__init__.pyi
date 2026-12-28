@@ -144,6 +144,7 @@ from cayu.approvals.proposals import ToolCallPreview as ToolCallPreview
 from cayu.approvals.proposals import ToolCallProposalOutcome as ToolCallProposalOutcome
 from cayu.approvals.proposals import ToolCallProposalStatus as ToolCallProposalStatus
 from cayu.approvals.proposals import tool_call_proposal_request as tool_call_proposal_request
+from cayu.approvals.review import DecidedApprovalView as DecidedApprovalView
 from cayu.approvals.review import HumanReviewCall as HumanReviewCall
 from cayu.approvals.review import HumanReviewConflict as HumanReviewConflict
 from cayu.approvals.review import HumanReviewContext as HumanReviewContext
@@ -193,6 +194,8 @@ from cayu.approvals.tools import (
 )
 from cayu.approvals.tools import ToolApprovalArgumentsRefused as ToolApprovalArgumentsRefused
 from cayu.approvals.tools import ToolApprovalDecision as ToolApprovalDecision
+from cayu.approvals.tools import ToolApprovalFinishRefusal as ToolApprovalFinishRefusal
+from cayu.approvals.tools import ToolApprovalFinishRefused as ToolApprovalFinishRefused
 from cayu.approvals.tools import (
     ToolApprovalProfileAdoptionRefused as ToolApprovalProfileAdoptionRefused,
 )

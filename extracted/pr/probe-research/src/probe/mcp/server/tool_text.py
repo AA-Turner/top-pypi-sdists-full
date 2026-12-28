@@ -423,23 +423,23 @@ _EP_AFTER_DOC = """live_turns: the last seq you read (`next_after`)."""
 
 _EP_LIMIT_DOC = """Rows per answer for list and step_tasks (at most 500: a larger one reads 500, noted in `limit_note`), live and live_turns."""
 
-COMPUTE_DESCRIPTION = """The team's GPUs in the Compute page's words: clusters, nodes (machines), GPUs, jobs and the job queue. Read-only: to register GPUs or set up a job queue, follow the `compute-setup` skill (`probe compute connect`).
+COMPUTE_DESCRIPTION = """The team's GPUs: clusters, nodes (machines), GPUs, jobs and the job queue. Read-only: to register GPUs or set up a job queue, follow the `compute-setup` skill (`probe compute connect`).
 
 ### VIEWS (`view`):
-- `clusters`: start here for how the GPUs are doing: each cluster, how many of its expected machines report (machines in no cluster show only in `nodes`). With `cluster`: its expected machines, each reporting or not.
-- `nodes` (`state`, `capacity`, `provider`, `cluster`): the team's nodes, each with its GPUs and last report; retired ones only with `state`=`retired`, so an empty list does not mean none are registered.
-- `node` (`node`): one node, each GPU and who is on it.
-- `history` (`node`; `keys`, `gpu`, `since`, `until`): each metric as last/min/mean/max and at most 60 points (default the last hour, at most 7 days).
-- `queue` (`cluster`, `run`): jobs of runs still waiting (with `run`, that run's jobs whatever its status), and each queue reader's freshness. An empty list means empty only when a reader `is_current` and `is_complete`.
+- `clusters`: start here for how the GPUs are doing: each cluster, how many of its expected machines report (machines in no cluster: only in `nodes`), and `daemon_updates`: machines whose Probe is out of date, and how to update them (tell the person; run a command only if they agree, a `probe` one with `--directed`). With `cluster`: its expected machines, each reporting or not.
+- `nodes` (`state`, `capacity`, `provider`, `cluster`): which machine has room, a row each: free GPUs, free VRAM (all, most on one GPU), free RAM. Retired ones only with `state`=`retired`, so empty does not mean none registered.
+- `node` (`node`): one machine: what is free, its jobs now (runs or not), how its last ones ended, events, GPUs, disks, network. "no reading" is not 0; an event is a fact, not why a run ended.
+- `history` (`node`; `keys`, `gpu`, `since`, `until`): each metric's last/min/mean/max, up to 60 points (default last hour, at most 7 days).
+- `queue` (`cluster`, `run`): jobs of runs still waiting (with `run`, all that run's jobs), and each queue reader's freshness. An empty list means empty only when a reader `is_current` and `is_complete`.
 - `idle` (`include_cleared`): open idle alerts and what Probe does when a machine goes idle.
-- `usage` (`since`, `until`, `bucket`, `cluster`): GPU-hours, utilization and estimated cost over a window (default the last 7 days): `totals` for everything read, then each cluster's (`cluster` null: machines in no cluster), whole on every page even when it is cut; only the per-bucket `series` pages by `cursor` (to page one fixed window, give `since` and `until` from the first call).
-- `run` (`run`): the nodes and GPUs a run used."""
+- `usage` (`since`, `until`, `bucket`, `cluster`): GPU-hours, utilization and estimated cost (default last 7 days): `totals` for everything read, then each cluster's (`cluster` null: in no cluster), whole on every page; only the per-bucket `series` pages by `cursor` (for one fixed window, give `since` and `until` from the first call).
+- `run` (`run`): the nodes and GPUs a run used; `curves`: GPU, RAM and power its machines measured, for metrics the run did not send (`note`: what else is in it)."""
 
 _CP_VIEW_DOC = """What to read (see the tool description)."""
 
 _CP_CLUSTER_DOC = """A cluster key or id: clusters (its machines), nodes, queue, usage."""
 
-_CP_NODE_DOC = """node / history: a node id (from view=nodes)."""
+_CP_NODE_DOC = """node / history: a machine's name or id (from view=nodes)."""
 
 _CP_RUN_DOC = """run / queue: a run id or slug."""
 

@@ -85,9 +85,12 @@ from ._quadrature import leggauss
 from . import _aca
 from . import _below_geometry
 from . import _below_interface
+from . import _bend_exact_kernel
+from . import _bend_exact_kernel_bs2
 from . import _buried_quadrature
 from . import _bspline_close_pairs
 from . import _bspline_kernels
+from . import _congruent_elements
 from . import _crossing_fill
 from . import _exact_kernel
 from . import _exact_kernel_base
@@ -107,6 +110,7 @@ from . import _quadrature
 from . import _remainder_graded
 from . import _rotational_symmetry
 from . import _schedule
+from . import _served
 from . import _sommerfeld
 from . import _sommerfeld_below
 from . import _wire_loading
@@ -461,6 +465,25 @@ def _same_edge_band(arc, a):
     return None if b >= n - 1 else b
 
 
+def _same_edge_groups(edges):
+    """Indices into `edges` (`(.., arc, radius)` entries, the arc and the
+    radius last) grouped by identical same-edge inputs: the same arc bytes
+    and the same radius, first appearance first, members in list order.
+
+    An edge's same-edge moments are a function of its own arc and radius
+    alone, so the edges of a group are one block computed once (momwire#2407:
+    a broken array has four edges an element, most of them copies of one
+    another — the 4x4 grid's 64 edges are 6 distinct ones). Bytes, not a
+    tolerance: two arcs that differ in the last bit are two blocks, and a
+    shared block is bit for bit the one each edge would have computed."""
+    groups: dict = {}
+    for e, entry in enumerate(edges):
+        arc = np.asarray(entry[-2], dtype=np.float64)
+        key = (arc.shape, arc.tobytes(), float(entry[-1]))
+        groups.setdefault(key, []).append(e)
+    return list(groups.values())
+
+
 # momwire#1411: the exact-kernel correction walks each coaxial group in
 # observer-row windows (`swept_mem_mb` each) rather than building the group's
 # whole (d+1)²·n² block. Off restores the whole-group route, the reference the
@@ -713,7 +736,8 @@ class FeedBreakDeclined(UserWarning):
     """`feed_break` is on, but a point port does not sit on one of its
     wire's interior knots or segment centres (the middle of a segment off
     its centre, or a wire's end), or the segments beside its break would be
-    under `FEED_BREAK_MIN_H_OVER_A` radii long (momwire#2407). That port is
+    under `FEED_BREAK_MIN_H_OVER_A` radii long where the exact ring kernel
+    does not run (momwire#2407). That port is
     solved as the flag-off route solves it. Warned only when the feature
     was asked for (its keyword True, or its variable on), not when it is
     merely on by default: a decline is then the rule, not news."""
@@ -729,6 +753,14 @@ class FeedBreakDeclined(UserWarning):
 # 7.15 MHz); at 3.79 radii it stops (flat), and at 3.37 and below the cut
 # spelling's own short-segment fault takes over (bs2's reduced kernel on a
 # node gap's segments). 4 sits in that gap.
+#
+# Since 2026-12-23 the guard holds only where the exact ring kernel does NOT
+# run on the deck as broken (`_feed_break_kernel_runs`). The fault it guards
+# is the reduced kernel's; with the exact kernel at the break, a ladder run
+# past the guard continues the curve it was on (an inverted V to h/a 1.3, a
+# crossing rod to 2.08, a buried dipole to 1.56), where the guard put a step
+# in it (24 ohm on the rod). Without the kernel the excess still grows as the
+# segments shorten (momwire#2407, the 12-23 study).
 FEED_BREAK_MIN_H_OVER_A = 4.0
 
 
@@ -1407,21 +1439,41 @@ class _ObserverRows(_schedule.ObserverRows):
         )
 
 
-def _exact_kernel_refusals(use_singular_enrichment, rotational_symmetry):
+# Why `bend_exact_kernel` steps aside where the coaxial correction is off.
+_BEND_NOT_RUN = "the coaxial exact-kernel correction does not run on this fill"
+
+
+def _exact_kernel_held_rows(M, row_of, supp_loc, live, r0, r1):
+    """`M` less the bases a restricted target does not hold (momwire#2407,
+    the exact-kernel twin of the buried fill's `_held`). Such a basis can
+    touch the group window ``[r0, r1)`` only through a padded support slot,
+    which adds an exact zero; a LIVE touch would be a basis the caller's
+    `rows=` split, and is refused by name."""
+    keep = row_of[M] >= 0
+    if keep.all():
+        return M
+    drop = M[~keep]
+    sd = supp_loc[drop]
+    if np.any((sd >= r0) & (sd < r1) & live[drop]):
+        raise ValueError(
+            "row_of: a basis with live support in this exact-kernel window "
+            "has no row in the restricted Z (momwire#2407)"
+        )
+    return M[keep]
+
+
+def _exact_kernel_refusals(use_singular_enrichment):
     """``[(condition, message)]``: bs2's own refusals of `exact_kernel=True`
-    (`_exact_kernel_seam.ExactKernelOption._exact_kernel_family_refusals`)."""
+    (`_exact_kernel_seam.ExactKernelOption._exact_kernel_family_refusals`).
+    The sector routes are not one: their restricted-row fills take the
+    correction on the rows they fill (`_add_exact_kernel_correction`'s
+    `restrict`, momwire#2407)."""
     return [
         (
             bool(use_singular_enrichment),
             "exact_kernel=True + use_singular_enrichment=True is "
             "refused: the enrichment blocks have no exact-kernel "
             "correction (momwire#1408)",
-        ),
-        (
-            bool(rotational_symmetry),
-            "exact_kernel=True + rotational_symmetry=True is refused: "
-            "the sector route fills restricted rows, which the "
-            "exact-kernel correction does not serve (momwire#1408)",
         ),
     ]
 
@@ -1778,21 +1830,26 @@ class BSplineSolver(
         (`_exact_kernel_seam.BURIED_BOTH_MEDIA`). A wholly buried deck is
         served.
 
-        Not served: a complex free-space wavenumber or
-        permittivity, `use_singular_enrichment`, `rotational_symmetry` and
-        the H-matrix/array subclasses (refused by name). A junction of three or
-        more wires is not excluded: its collinear through-pair takes the
+        Not served: a complex free-space wavenumber or permittivity,
+        `use_singular_enrichment` and the H-matrix/array subclasses (refused
+        by name). The sector routes (`rotational_symmetry`,
+        `partial_rotational_symmetry`) are served since momwire#2407: their
+        restricted-row fills take the correction on the rows they fill, as
+        the dense fill puts it there. A junction of three or more wires is
+        not excluded: its collinear through-pair takes the
         exact kernel, though the ring-uniform current it assumes is no
         better there than for the thin-wire kernels.
 
         **"auto"** (momwire#1408 follow-up) resolves once, at construction,
         to True iff (i) this route serves the kernel -- not a subclass that
-        refuses it, not `use_singular_enrichment`, not `rotational_symmetry`,
-        no complex free-space wavenumber or permittivity -- and either
-        (ii) some segment it can correct is fat for its length, h/a <
+        refuses it, not `use_singular_enrichment`, no complex free-space
+        wavenumber or permittivity -- and either (ii) some segment it can
+        correct is fat for its length, h/a <
         `EXACT_KERNEL_AUTO_H_OVER_A` (3), or (iii) a C0 gap the fill gives
         the reduced kernel predicts a relative error over
-        `EXACT_KERNEL_AUTO_GAP_ERROR` (momwire#2418). Every segment is in a
+        `EXACT_KERNEL_AUTO_GAP_ERROR` (momwire#2418) -- on a buried gap
+        segment, over `EXACT_KERNEL_AUTO_BURIED_GAP_ERROR` (momwire#2498).
+        Every segment is in a
         coaxial group (its own, at least), so (ii) is "the correction would
         act on a segment that short". Its threshold is the kernel-error
         table's: the extended kernel's error is 2.1e-3 at |z|/a = 3 and
@@ -1801,14 +1858,19 @@ class BSplineSolver(
         break) the reduced kernel adds a shunt susceptance w|eps|a f(h/a)
         there, and the estimate is 10 |k a| f(h/a) on the gap's segments
         (a buried one, at |k_m|; an above-ground one only when
-        `extended_kernel=False`), measured on the solved mesh, so
-        `feed_break`'s halves are what it sees
-        (`_exact_kernel_gap_estimate`, kept as `exact_kernel_gap_estimate`;
+        `extended_kernel=False`, and at a `feed_break` break only under
+        `EXACT_KERNEL_AUTO_BREAK_H_OVER_A`, 20 radii, momwire#2407: above
+        it the kernel's move at a break is well inside the mesh's own
+        error), measured on the solved mesh, so `feed_break`'s halves are
+        what it sees
+        (`_exact_kernel_gap_estimates`, kept as
+        `exact_kernel_gap_estimate_above` / `_below`;
         `_exact_kernel_seam.gap_excess` holds f). Where (i) fails, "auto"
         resolves False silently -- it never raises where True would refuse
-        -- and a restricted-row fill reached under "auto" skips the
-        correction rather than refusing it. `exact_kernel_requested` holds
-        what was asked for and `exact_kernel` what runs (a bool, after
+        -- and a fill route found unserved only at fill time, reached under
+        "auto", skips the correction rather than refusing it.
+        `exact_kernel_requested` holds what was asked for and `exact_kernel`
+        what runs (a bool, after
         resolution), which is what a reader should report. Under "auto" a
         point-gap feed does not warn; True still does. The mesh advisories
         read the resolved value (momwire#1412): where the exact kernel runs,
@@ -2053,6 +2115,7 @@ class BSplineSolver(
         pair_reuse=None,
         mixed_lu=None,
         feed_break=None,
+        bend_exact_kernel=None,
         factored_columns=None,
         height_sheet_recal=None,
         # Retired in 0.110.0 (momwire#1878): accepted and ignored, an
@@ -2142,6 +2205,7 @@ class BSplineSolver(
             snap_congruent=snap_congruent,
             mixed_lu=mixed_lu,
             feed_break=feed_break,
+            bend_exact_kernel=bend_exact_kernel,
             rotational_symmetry=(
                 None if rotational_symmetry is None else bool(rotational_symmetry)
             ),
@@ -2152,6 +2216,22 @@ class BSplineSolver(
             ),
         )
         self._rotational_bound = bound["rotational_symmetry"]
+        # momwire#2497: the exact ring kernel on the near non-coaxial pairs
+        # (`_bend_exact_kernel_bs2`, the bspline row of `bend_exact_kernel`).
+        # It acts on exactly the fills the coaxial correction acts on
+        # (`_add_bend_exact_kernel`); elsewhere it steps aside and
+        # `bend_exact_kernel_declined` says why. Off is the fill as it
+        # always was, bit for bit.
+        self._bend_exact_kernel = bound["bend_exact_kernel"]
+        # Asked for (the keyword or the variable), not on by its default
+        # (since 2026-12-27): only a request is warned about where it steps
+        # aside, as a declined default-on feature is silent elsewhere.
+        self._bend_asked = (
+            _features.requested("bend_exact_kernel", bend_exact_kernel) is True
+        )
+        self._bend_warned = False
+        self.bend_exact_kernel_declined = None
+        self.bend_exact_kernel_pairs = 0
         self._reuse_on = bool(bound["pair_reuse"])
         # Whether the registry (env var, deck pragma) asked, not the keyword:
         # only that request is advised when it is declined (momwire#2186).
@@ -2237,6 +2317,8 @@ class BSplineSolver(
         # only then is a decline worth a warning (`FeedBreakDeclined`).
         self._feed_break_asked = _features.requested("feed_break", feed_break) is True
         self._feed_break_cache = None
+        # the sibling breaks `_feed_refine_sites` places (momwire#2407)
+        self._feed_break_siblings = ()
         # momwire#1664: the far field integrates the solved current along
         # each segment (`_ElementCurrents.far_elements`). Not on bs1: a
         # degree-1 current is linear inside a segment, so the trapezoid
@@ -2337,13 +2419,10 @@ class BSplineSolver(
         # (`_exact_kernel_seam`, momwire#1433); "auto" is resolved at the end
         # of __init__ (`_resolve_exact_kernel_auto`), once the geometry and
         # the ground are known, and is off until then. The two refusals of
-        # this family's own are `_exact_kernel_family_refusals`.
+        # this family's own is `_exact_kernel_family_refusals`.
         self._exact_kernel_init(
             exact_kernel,
-            _exact_kernel_refusals(
-                use_singular_enrichment,
-                rotational_symmetry or partial_rotational_symmetry,
-            ),
+            _exact_kernel_refusals(use_singular_enrichment),
             # the seam's wire indices, onto the wires solved (a dropped copy
             # is not one)
             auto_skip=_solved_wires(exact_kernel_auto_skip, self._wire_dedup),
@@ -2672,8 +2751,9 @@ class BSplineSolver(
         # momwire#1338: the keyword insists (a deck the route does not serve
         # is refused), while None defers to MOMWIRE_X_ROTATIONAL_SYMMETRY,
         # which asks for the route where it serves and otherwise declines,
-        # naming why (`rotational_symmetry_declined`). exact_kernel=True is
-        # one such reason: with the keyword it is refused above.
+        # naming why (`rotational_symmetry_declined`). The exact kernel is
+        # not a reason: the route's restricted-row fills take it on the rows
+        # they fill (momwire#2407, `_add_exact_kernel_correction`).
         # A `feed_break` break the map cannot carry is not a refusal but a step
         # aside (momwire#2407): the deck is solved densely, which does carry
         # it, whether the keyword or the variable asked for the route. A break
@@ -2684,12 +2764,6 @@ class BSplineSolver(
             rotational_symmetry,
             self._rotational_bound,
             self._rotational_check,
-            extra_refusal=(
-                "rotational symmetry: exact_kernel=True does not serve the sector"
-                " route's restricted rows (momwire#1408)."
-                if self.exact_kernel_requested is True
-                else None
-            ),
             step_aside=self._feed_break_step_aside,
             partial=(
                 None
@@ -2701,11 +2775,15 @@ class BSplineSolver(
         )
         if self.exact_kernel_requested == "auto":
             self.exact_kernel = self._resolve_exact_kernel_auto()
+        if self._bend_exact_kernel and not self.exact_kernel:
+            # "auto" resolved off (no segment under 3 radii), False, or a
+            # subclass that never serves the coaxial correction (H-matrix,
+            # array block): no fill will act on it.
+            self._bend_exact_kernel_steps_aside(_BEND_NOT_RUN)
         # The advisories below read the RESOLVED kernel (momwire#1412), so they
-        # follow "auto" -- which is why they come after it. The fill can still
-        # drop the correction under "auto" for a restricted-row route, but the
-        # only one is the rotational sector route, which "auto" already
-        # resolves False for here.
+        # follow "auto" -- which is why they come after it. The sector routes'
+        # restricted-row fills serve the correction (momwire#2407), so "auto"
+        # resolves on them as on the dense solve.
         # True with a route the fill will refuse (buried, lossy) counts as
         # not running: the fill raises before any number comes out
         # (`_exact_kernel_resolved`).
@@ -2750,19 +2828,26 @@ class BSplineSolver(
                 RuntimeWarning,
                 stacklevel=2,
             )
+        # momwire#2407: whether the break acts on this deck, for a printout's
+        # line 2, which names `feed_break` only where it does (a declined or
+        # inert break is the off answer bit for bit). Recorded only inside a
+        # drop-in's `_served.scope`, and only with the feature on.
+        if self._feed_break:
+            _served.record_feature(self, "feed_break", self._feed_break_acts())
 
     # -- the exact-kernel option's hooks (`_exact_kernel_seam`, momwire#1433)
     def _exact_kernel_family_refusals(self):
-        """The two refusals of `exact_kernel=True` this family adds to the
-        shared ones, on the solver's current flags; either also makes "auto"
-        resolve False."""
-        return _exact_kernel_refusals(
-            self.use_singular_enrichment, self.rotational_symmetry
-        )
+        """The refusal of `exact_kernel=True` this family adds to the shared
+        ones, on the solver's current flags; it also makes "auto" resolve
+        False."""
+        return _exact_kernel_refusals(self.use_singular_enrichment)
 
     def _exact_kernel_buried(self):
         return self.ground_z is not None and self._has_buried_wires()
 
+    # momwire#2407: the restricted-row fills (the sector routes) take the
+    # correction on the rows they fill (`_add_exact_kernel_correction`).
+    _serves_exact_kernel_rows = True
     # momwire#1619 stage 1: the coaxial pairs whose two segments are both
     # above the ground take the correction after the buried fill.
     _serves_exact_kernel_above_buried = True
@@ -2788,18 +2873,23 @@ class BSplineSolver(
             return h[above], a[above], wire[above]
         return h, a, wire
 
-    def _exact_kernel_gap_estimate(self):
+    def _exact_kernel_gap_estimates(self):
         """momwire#2418: the largest `_exact_kernel_seam.gap_error_estimate`
-        over the C0 gaps' segments that the fill gives the REDUCED kernel --
-        a buried segment always, an above-ground one when
+        over the C0 gaps' segments that the fill gives the REDUCED kernel,
+        as ``(above, below)`` -- above-ground segments and buried ones apart,
+        each against its own threshold
+        (`_exact_kernel_seam.gap_estimates_engage`, momwire#2498) -- a buried
+        segment always, an above-ground one when
         `extended_kernel=False`. The C0 gaps are each node gap's and each
         junction port's junction (every member's end segment) and each
         `feed_break` break (its two segments on the SOLVED mesh, so a fed
-        segment centre is measured on its halves). k is the segment's
-        medium's: |k_m| below. The wires "auto" skips are skipped here too.
-        The executables' C++ mirrors the node-gap and `feed_break` halves
-        (`bspline::exact_kernel_gap_estimate`): their seams spell no junction
-        port."""
+        segment centre is measured on its halves; an above-ground one only
+        under `EXACT_KERNEL_AUTO_BREAK_H_OVER_A` radii,
+        `_exact_kernel_seam.break_segment_asked`, momwire#2407). k is the
+        segment's medium's: |k_m| below. The wires "auto" skips are skipped
+        here too. The executables' C++ mirrors the node-gap and `feed_break`
+        halves (`bspline::exact_kernel_gap_estimate`): their seams spell no
+        junction port."""
         geom = self._build_geometry()
         # `_exact_kernel_h_and_a`'s lengths, which the C++ twin reproduces
         h_all = norm3(geom["seg_r"] - geom["seg_l"])
@@ -2831,15 +2921,22 @@ class BSplineSolver(
             if len(self.junctions[j]) >= 2:
                 groups.append(self.junctions[j])
         for group in groups:
-            segs.extend((int(m), end_seg(int(m), e)) for m, e in group)
+            segs.extend((int(m), end_seg(int(m), e), False) for m, e in group)
         for w, knots in self._feed_break_sites(geom).items():
             for kk in knots:
                 segs.extend(
-                    ((int(w), int(off[w]) + kk - 1), (int(w), int(off[w]) + kk))
+                    (
+                        (int(w), int(off[w]) + kk - 1, True),
+                        (int(w), int(off[w]) + kk, True),
+                    )
                 )
-        est = 0.0
-        for w, q in segs:
+        est = [0.0, 0.0]
+        for w, q, at_break in segs:
             if w in skip:
+                continue
+            if at_break and not _exact_kernel_seam.break_segment_asked(
+                h_all[q], self._radius_per_wire[w], below[q]
+            ):
                 continue
             if below[q]:
                 if k_below is None:
@@ -2851,8 +2948,9 @@ class BSplineSolver(
                 k_abs = abs(complex(self.k))
             h = float(h_all[q])
             a = float(self._radius_per_wire[w])
-            est = max(est, _exact_kernel_seam.gap_error_estimate(k_abs, a, h))
-        return est
+            i = int(bool(below[q]))
+            est[i] = max(est[i], _exact_kernel_seam.gap_error_estimate(k_abs, a, h))
+        return est[0], est[1]
 
     def _rotational_ground_kind(self):
         """The ground's name for the rotational-symmetry rule (momwire#1029
@@ -3819,8 +3917,21 @@ class BSplineSolver(
           rule, not a refusal.
         - a port neither on a knot nor on a segment centre, or on a wire's
           end, and a port whose solved segments beside the break would be
-          under `FEED_BREAK_MIN_H_OVER_A` radii (the guard): declined, warned
-          once when the feature was asked for (`FeedBreakDeclined`).
+          under `FEED_BREAK_MIN_H_OVER_A` radii where the exact ring kernel
+          does not run on the deck as broken (the guard,
+          `_feed_break_kernel_runs`): declined, warned once when the feature
+          was asked for (`FeedBreakDeclined`).
+
+        Every element congruent to one the break acts on (a translate of it,
+        `_congruent_elements`) is broken alike: the same segment centre
+        halved, or the same knot raised, with no source there
+        (`_feed_break_siblings`), so ArrayBlock still sees one shape and the
+        pair-reuse census one congruence; +2 unknowns an element for a halved
+        centre, +1 for a knot. Then every break's images under the deck's
+        own symmetry group (rotations about a vertical axis, reflections in
+        vertical planes through it, `_congruent_elements.image_sites`) are
+        broken alike, or none is, so the sector route sees breaks that map
+        onto themselves and solves the dense solve's basis.
 
         Read off the wires, counts, radii and feeds alone."""
         cached = getattr(self, "_feed_refine_cache", None)
@@ -3862,9 +3973,9 @@ class BSplineSolver(
                 FeedBreakDeclined,
                 stacklevel=4,
             )
-        ports = set()
-        kept: dict[int, int] = {}
-        sites: dict[int, set] = {}
+        # Per broken port: (feed index, wire, u). `short` holds the ports the
+        # guard reads under FEED_BREAK_MIN_H_OVER_A radii, with that ratio.
+        clear = []
         short = []
         for i, p in enumerate(placed):
             if p is None:
@@ -3883,34 +3994,127 @@ class BSplineSolver(
                 else min(float(h[u // 2 - 1]), float(h[u // 2]))
             )
             if h_s < FEED_BREAK_MIN_H_OVER_A * a:
-                short.append((w, h_s / a))
-                continue
-            ports.add(i)
-            kept[i] = u
-            if u % 2:
-                sites.setdefault(w, set()).add((u - 1) // 2)
+                short.append((i, w, u, h_s / a))
             else:
-                self._feed_on_knot = True
+                clear.append((i, w, u))
+        if short:
+            # The guard holds only where the exact ring kernel does NOT run
+            # (momwire#2407, 12-23 study): with the kernel, a break between
+            # short segments continues the converging curve; without it,
+            # bs2's reduced kernel adds an excess on the break's own
+            # segments that grows as they shorten. Whether the kernel runs
+            # can depend on the break itself ("auto" asks the break's halves,
+            # which are short here, in its gap estimate), so the order is
+            # explicit: the break is
+            # formed first, every short port with it, and "auto" is asked
+            # on that solved mesh (`_feed_break_kernel_runs`). The kernel is
+            # one decision for the whole deck, so the short ports are kept
+            # or declined together. Declined, the mesh is the guarded one,
+            # whose segments are never shorter than the trial's and whose
+            # gaps are a subset of its, so "auto" engages there no more
+            # readily (the solver asks it again, on that mesh).
+            out = self._feed_refine_commit(clear + [s[:3] for s in short], placed)
+            if self._feed_break_kernel_runs():
+                return out
+            # what the trial formed, on the trial mesh, is dropped with it
+            self._cached_geometry = None
+            self._feed_break_cache = None
+        out = self._feed_refine_commit(clear, placed)
         if short and asked:
             warnings.warn(
                 "feed_break: "
                 + ", ".join(
                     f"the port on wire {w} would break between segments "
                     f"{r:.3g} radii long"
-                    for w, r in short
+                    for _i, w, _u, r in short
                 )
                 + f", under the {FEED_BREAK_MIN_H_OVER_A:g} below which the break "
-                "stops helping, so it is solved without the break (momwire#2407)",
+                "stops helping without the exact kernel, which does not run "
+                "here, so it is solved without the break (momwire#2407)",
                 FeedBreakDeclined,
                 stacklevel=4,
             )
+        return out
+
+    def _feed_refine_commit(self, broken, placed):
+        """`_feed_refine_sites`' result for the ports `broken` (``[(feed
+        index, wire, u)]``), kept as this solver's: `_feed_break_ports`,
+        `_feed_break_at`, `_feed_on_knot`, the sibling breaks of exactly
+        these ports (`_feed_break_siblings`; `placed` is every feed's
+        placement, for the rule that keeps a sibling break off a port of the
+        sibling's own) and the cache. Called again when the short ports are
+        declined, so a declined port's siblings are not broken."""
+        ports = set()
+        kept: dict[int, int] = {}
+        sites: dict[int, set] = {}
+        self._feed_on_knot = False
+        for i, w, u in broken:
+            ports.add(i)
+            kept[i] = u
+            if u % 2:
+                sites.setdefault(w, set()).add((u - 1) // 2)
+            else:
+                self._feed_on_knot = True
         self._feed_break_ports = frozenset(ports)
         # Each kept port's half-segment position, for the sector route's
         # check that the breaks map onto themselves (`_feed_break_step_aside`).
         self._feed_break_at = kept
+        # The congruent siblings of each broken element are broken alike, at
+        # the corresponding site with no source there (`_congruent_elements`,
+        # momwire#2407), so an array of identical elements stays one shape.
+        siblings = _congruent_elements.sibling_sites(
+            self.wires_polylines,
+            self.n_per_edge_per_wire,
+            self._radius_per_wire,
+            [(int(self.feeds[i][0]), u) for i, u in sorted(kept.items())],
+            [
+                (q[0], q[1]) if q is not None else (int(self.feeds[i][0]), None)
+                for i, q in enumerate(placed)
+            ],
+        )
+        # ... and every break's images under the deck's own symmetry, so a
+        # load on one radial of eight breaks all eight alike and the sector
+        # route, which pairs each wire's bases with its image's, carries the
+        # deck; the dense solve breaks the same sites (`image_sites`).
+        siblings = siblings + _congruent_elements.image_sites(
+            self.wires_polylines,
+            self.n_per_edge_per_wire,
+            self._radius_per_wire,
+            [(int(self.feeds[i][0]), u) for i, u in sorted(kept.items())]
+            + [(w, u) for w, u, _s in siblings],
+            [
+                (q[0], q[1]) if q is not None else (int(self.feeds[i][0]), None)
+                for i, q in enumerate(placed)
+            ],
+        )
+        self._feed_break_siblings = siblings
+        for w, u, _s in siblings:
+            if u % 2:
+                sites.setdefault(w, set()).add((u - 1) // 2)
         out = {w: tuple(sorted(v)) for w, v in sorted(sites.items())}
         self._feed_refine_cache = out
         return out
+
+    def _feed_break_kernel_runs(self):
+        """Whether the exact ring kernel runs on the DENSE solve of this deck
+        as `_feed_refine_sites` has broken it so far: the guard's question
+        (momwire#2407). Route-independent: the sector routes serve the
+        kernel on their restricted rows as the dense fill does.
+        `exact_kernel=False`: no; True on a route that serves it: yes;
+        "auto": its engagement test on the solved mesh (`_exact_kernel_auto_engages`), which keeps its
+        estimate for the solver's own resolution to recompute."""
+        requested = self.exact_kernel_requested
+        if requested is False:
+            return False
+        if not self._serves_exact_kernel or self.use_singular_enrichment:
+            return False
+        if self._exact_kernel_buried() and not self._exact_kernel_buried_served():
+            return False
+        if self._exact_kernel_lossy():
+            return False
+        if requested is True:
+            return True
+        return bool(self._exact_kernel_auto_engages())
 
     def _feed_break_acts(self):
         """Whether `feed_break` breaks the basis anywhere on this deck: a
@@ -3932,9 +4136,12 @@ class BSplineSolver(
         exactly when each break's image is a break
         (`_rotational_symmetry.unlike_images`): a break on the axis (a feed on
         the mast) always is, and so is a load repeated on every radial, which
-        the harmonic route's condition 4 already demands of the port set; a
-        lone fed radial under the split or a mirror group is not, so it steps
-        aside.
+        the harmonic route's condition 4 already demands of the port set. A
+        lone fed radial under the split or a mirror group is too, since
+        `_feed_refine_commit` breaks every break's images under the deck's
+        own symmetry alike (`_congruent_elements.image_sites`); it steps
+        aside where an image cannot take its break (a port of its own beside
+        the site), which leaves the images all unbroken.
 
         The breaks were placed on the deck's own wires, before the map was
         read. A map that solves a symmetric idealisation moves each wire by up
@@ -3942,19 +4149,19 @@ class BSplineSolver(
         its knot or centre (`_feed_half_position`), so each kept port is
         placed again on the model and must land where it did.
 
-        Last, `exact_kernel="auto"`: the sector route fills restricted rows,
-        which the exact ring kernel does not serve, so "auto" resolves False
-        on it. A break on a segment the fill gives the reduced kernel engages
-        "auto" on the dense solve (`_exact_kernel_gap_estimate` asks the
-        break's segments, momwire#2418), so there the route would answer
-        without the kernel the dense solve takes, 1e-3 off it on a NEC-2
-        radial screen fed on the mast: it steps aside instead."""
+        The exact ring kernel is not a reason: where `exact_kernel` ("auto"
+        or True) gives the dense solve the kernel at a break, the route's
+        restricted rows take it too (`_add_exact_kernel_correction`'s
+        `restrict`), so the route carries the break with the kernel."""
         if not self._feed_break_acts():
             return None
         at = getattr(self, "_feed_break_at", {})
+        siblings = getattr(self, "_feed_break_siblings", ())
         sites: dict[int, set] = {}
         for i, u in at.items():
             sites.setdefault(int(self.feeds[i][0]), set()).add(int(u))
+        for w, u, _s in siblings:
+            sites.setdefault(int(w), set()).add(int(u))
         n_seg = [int(sum(npe)) for npe in self.n_per_edge_per_wire]
         pair = _rotational_symmetry.unlike_images(smap, sites, n_seg)
         if pair is not None:
@@ -3965,8 +4172,9 @@ class BSplineSolver(
                 "whose images under the deck's symmetry are not broken alike."
             )
         if smap.symmetric is not None:
-            for i, u in at.items():
-                w_i, arc_i, _v = self.feeds[i]
+            placed = [(i, self.feeds[i][0], self.feeds[i][1], u) for i, u in at.items()]
+            placed += [(None, w, s, u) for w, u, s in siblings]
+            for _i, w_i, arc_i, u in placed:
                 got, _h, _s = _feed_half_position(
                     smap.symmetric[w_i], self.n_per_edge_per_wire[w_i], arc_i
                 )
@@ -3978,13 +4186,6 @@ class BSplineSolver(
                         "the deck's symmetric idealisation moves off its knot "
                         "or segment centre."
                     )
-        if self._feed_break_engages_exact_kernel():
-            return (
-                "rotational symmetry: feed_break (momwire#2407) breaks the "
-                "basis where exact_kernel='auto' gives the dense solve the "
-                "exact ring kernel, which the sector route's restricted rows "
-                "do not serve."
-            )
         return None
 
     def _far_halved(self):
@@ -4003,21 +4204,6 @@ class BSplineSolver(
             for pw in geom["per_wire"]
         ]
 
-    def _feed_break_engages_exact_kernel(self):
-        """Whether `exact_kernel="auto"` would take the exact kernel on the
-        dense solve of this deck while a `feed_break` break acts on it: the
-        route-independent half of `_resolve_exact_kernel_auto` (servable with
-        no sector route asked) and its engagement test."""
-        if self.exact_kernel_requested != "auto" or not self._feed_break_acts():
-            return False
-        if not self._serves_exact_kernel or self.use_singular_enrichment:
-            return False
-        if self._exact_kernel_buried() and not self._exact_kernel_buried_served():
-            return False
-        if self._exact_kernel_lossy():
-            return False
-        return bool(self._exact_kernel_auto_engages())
-
     def _inserted_knots(self, geom, w_idx):
         """The knots of wire `w_idx` that `feed_break` added to the solved
         mesh (each fed segment centre, momwire#2407), as indices into its
@@ -4029,7 +4215,8 @@ class BSplineSolver(
     def _feed_break_sites(self, geom):
         """``{wire: (knot index, ...)}``: where `feed_break` (momwire#2407)
         puts a C0 break in the basis: every point port `_feed_refine_sites`
-        keeps (`_feed_break_ports`), on an interior knot of the SOLVED mesh,
+        keeps (`_feed_break_ports`) and every sibling break
+        (`_feed_break_siblings`), on an interior knot of the SOLVED mesh,
         which includes each segment centre it halved. Empty when the feature cannot act
         (`_feed_break_active`)."""
         if not self._feed_break_active():
@@ -4047,6 +4234,12 @@ class BSplineSolver(
             wire_arc = float(arc[-1])
             s_f = float(arc_i) if arc_i is not None else wire_arc / 2.0
             slack = 1e-9 * max(wire_arc, 1.0)
+            k = int(np.argmin(np.abs(arc - s_f)))
+            if 0 < k < arc.shape[0] - 1 and abs(float(arc[k]) - s_f) <= slack:
+                sites.setdefault(int(w_i), set()).add(k)
+        for w_i, _u, s_f in getattr(self, "_feed_break_siblings", ()):
+            arc = geom["per_wire"][w_i]["arc_at_knot"]
+            slack = 1e-9 * max(float(arc[-1]), 1.0)
             k = int(np.argmin(np.abs(arc - s_f)))
             if 0 < k < arc.shape[0] - 1 and abs(float(arc[k]) - s_f) <= slack:
                 sites.setdefault(int(w_i), set()).add(k)
@@ -5910,13 +6103,21 @@ class BSplineSolver(
         in its entirety (`_EK_SAME_EDGE`). Consumers recompute the SAME
         `_EK_SAME_EDGE if self.extended_kernel else None` spec that built
         `A_static` here, so EK rides through unchanged.
+
+        Edges with identical inputs (`_same_edge_groups`) share ONE
+        `A_static` array, built once (momwire#2407): every consumer reads
+        it (`A_st + A_reg`, windows of it), none writes it.
         """
         d = self.degree
         ek = _EK_SAME_EDGE if self.extended_kernel else None
-        return [
-            (sl, _seg_seg_static_moments(arc, a_w, max_d=d, ek=ek), arc, a_w)
-            for _w, sl, arc, a_w in self._edge_ingredients(geom)
-        ]
+        ing = self._edge_ingredients(geom)
+        a_static = [None] * len(ing)
+        for group in _same_edge_groups(ing):
+            _w, _sl, arc, a_w = ing[group[0]]
+            A_st = _seg_seg_static_moments(arc, a_w, max_d=d, ek=ek)
+            for e in group:
+                a_static[e] = A_st
+        return [(sl, a_static[e], arc, a_w) for e, (_w, sl, arc, a_w) in enumerate(ing)]
 
     def _edge_ingredients(self, geom):
         """`(wire, global_slice, edge_arc, radius)` per edge, in wire order:
@@ -5996,12 +6197,16 @@ class BSplineSolver(
         # A checkpoint before each chunk's batched reg-moment build.
         for c0, c1 in _schedule.k_chunks(n_k, chunk, self._checkpoint):
             ks = k_array[c0:c1]
-            reg_chunk = [
-                _seg_seg_reg_moments_from_geometry_swept(
+            # One block per group of identical edges (momwire#2407), shared
+            # by its members: read-only downstream, as `A_st` is.
+            reg_chunk = [None] * len(prep)
+            for group in _same_edge_groups(prep):
+                _sl, _A_st, ed_arc, a_w = prep[group[0]]
+                blk = _seg_seg_reg_moments_from_geometry_swept(
                     _seg_seg_reg_geometry(ed_arc, a_w, max_d=d, n_qp=n_qp, ek=ek), ks
                 )
-                for _sl, _A_st, ed_arc, a_w in prep
-            ]
+                for e in group:
+                    reg_chunk[e] = blk
             for i in range(ks.shape[0]):
                 same_edge_k = [
                     (sl, A_st, reg_chunk[e][i])
@@ -10266,6 +10471,10 @@ class BSplineSolver(
         # the solver says so (`_exact_kernel_seam`, momwire#1433).
         use_exact = self._exact_kernel_fill_gate(rows, compact)
         if self.ground_z is not None and self._has_buried_wires():
+            if self._bend_exact_kernel:
+                # momwire#2497: the buried fill's per-medium blocks are not
+                # the plan's; stepped aside, named, as razor2p's.
+                self._bend_exact_kernel_steps_aside("a deck with buried wires")
             # Per-segment media (momwire#553 U5). Structurally a different
             # fill, not a flag inside this one: three pair classes, two
             # wavenumbers, two permittivities and three field-form blocks.
@@ -10274,30 +10483,27 @@ class BSplineSolver(
             if rows is None and not compact:
                 Z = self._compute_Z_operator_buried(geom, supp_seg, polys)
                 if use_exact:
-                    # momwire#1619 stage 1: the above/above coaxial pairs,
-                    # after the whole buried fill (its loading included).
-                    self._checkpoint()
-                    self._add_exact_kernel_correction(
-                        Z, geom, supp_seg, polys, self.k, medium="above"
-                    )
-                    if self._serves_exact_kernel_below_buried:
-                        # momwire#2418: then the below/below ones, at Re(k_m)
-                        # in the lower medium's permittivity.
-                        self._checkpoint()
-                        _eps_t, eps_m, _k_p, k_m, _c2, _a_m = self._buried_medium()
-                        self._add_exact_kernel_correction(
-                            Z,
-                            geom,
-                            supp_seg,
-                            polys,
-                            _exact_kernel_seam.below_kernel_wavenumber(k_m),
-                            medium="below",
-                            eps=eps_m,
-                        )
+                    self._add_exact_kernel_correction_buried(Z, geom, supp_seg, polys)
                 return Z
-            return self._compute_Z_operator_buried(
+            out = self._compute_Z_operator_buried(
                 geom, supp_seg, polys, rows=rows, compact=compact
             )
+            if use_exact:
+                # momwire#2407: the dense route's two corrections, on the
+                # requested rows only.
+                Z = out[0] if compact else out
+                restrict = _ObserverRows(
+                    rows, supp_seg, polys, geom["n_segs_total"], compact=compact
+                )
+                if compact and not np.array_equal(restrict.basis_rows, out[1]):
+                    raise AssertionError(
+                        "the buried fill held a different row set than the "
+                        "exact-kernel restriction names"
+                    )
+                self._add_exact_kernel_correction_buried(
+                    Z, geom, supp_seg, polys, restrict=restrict
+                )
+            return out
         if rows is not None:
             return self._compute_Z_operator_rows(
                 geom,
@@ -10306,6 +10512,7 @@ class BSplineSolver(
                 rows,
                 compact=compact,
                 same_edge_prep=same_edge_prep,
+                use_exact=use_exact,
             )
         if compact:
             raise ValueError("compact=True restricts rows: pass rows= as well")
@@ -10338,6 +10545,7 @@ class BSplineSolver(
         if use_exact:
             self._checkpoint()
             self._add_exact_kernel_correction(Z, geom, supp_seg, polys, self.k)
+        self._bend_exact_kernel_fill(Z, geom, supp_seg, polys, use_exact)
 
         ground = _potential_ground.potential_ground_for(self, geom, self.k, self.omega)
         if ground is not None:
@@ -10392,6 +10600,32 @@ class BSplineSolver(
         # Distributed series wire loading (independent of ground: it's a
         # wire property, added once to the final Z).
         return self._apply_loading(Z)
+
+    def _add_exact_kernel_correction_buried(
+        self, Z, geom, supp_seg, polys, restrict=None
+    ):
+        """The buried fill's exact-kernel corrections, after the whole fill
+        (its loading included): the above/above coaxial pairs (momwire#1619
+        stage 1), then, where this family serves them, the below/below ones
+        at Re(k_m) in the lower medium's permittivity (momwire#2418).
+        `restrict` as `_add_exact_kernel_correction`'s (momwire#2407)."""
+        self._checkpoint()
+        self._add_exact_kernel_correction(
+            Z, geom, supp_seg, polys, self.k, medium="above", restrict=restrict
+        )
+        if self._serves_exact_kernel_below_buried:
+            self._checkpoint()
+            _eps_t, eps_m, _k_p, k_m, _c2, _a_m = self._buried_medium()
+            self._add_exact_kernel_correction(
+                Z,
+                geom,
+                supp_seg,
+                polys,
+                _exact_kernel_seam.below_kernel_wavenumber(k_m),
+                medium="below",
+                eps=eps_m,
+                restrict=restrict,
+            )
 
     def _exact_kernel_groups(self, geom):
         """[(segment indices, [(slice, arc, radius) per edge])] per coaxial
@@ -10588,7 +10822,7 @@ class BSplineSolver(
         return int(self.swept_mem_mb * 1024 * 1024) // 16
 
     def _add_exact_kernel_correction(
-        self, Z, geom, supp_seg, polys, k, medium=None, eps=None
+        self, Z, geom, supp_seg, polys, k, medium=None, eps=None, restrict=None
     ):
         """Z += Z_exact - Z_base over every coaxial group (momwire#1408),
         and over the cross-radius pairs of every line with a radius step
@@ -10626,11 +10860,29 @@ class BSplineSolver(
         (`_exact_kernel_seam.below_kernel_wavenumber`) and `eps` the lower
         medium's permittivity, which the assembly divides the scalar
         potential by. A pair spanning the interface keeps the fill's kernel.
+
+        `restrict` (momwire#2407: the sector routes' observer restriction,
+        an `_ObserverRows`) corrects only the requested rows: each group
+        window is cut to the observer segments inside it, at the dense
+        walk's chunk boundaries, and assembled at `loading_map`'s rows, so
+        a requested row takes the dense correction's addends (to the dedup
+        caches' roundoff: a window evaluates a pair class from whichever of
+        its pairs it meets first) and an unrequested row none. A group with
+        no requested segment is skipped whole. The correction depends on a
+        pair's geometry along its line alone, so congruent sectors take
+        congruent corrections and the harmonic algebra the restricted fill
+        stands on is kept.
         """
         if not _EXACT_KERNEL_ROW_WINDOWS:
+            if restrict is not None:
+                raise ValueError(
+                    "the whole-group exact-kernel reference has no observer "
+                    "restriction (momwire#2407)"
+                )
             return self._add_exact_kernel_correction_whole(
                 Z, geom, supp_seg, polys, k, medium, eps
             )
+        row_of = None if restrict is None else restrict.loading_map
         d = self.degree
         nd = d + 1
         seg_l, seg_r = geom["seg_l"], geom["seg_r"]
@@ -10645,7 +10897,10 @@ class BSplineSolver(
             _HAVE_BSPLINE_WINDOWED_ASSEMBLE_ACCEL
             and d <= _BSPLINE_ASSEMBLE_ACCEL_MAX_D
             and (not in_medium or _HAVE_BSPLINE_WINDOWED_CPLX_EPS_ACCEL)
+            and (row_of is None or _HAVE_WINDOWED_ROW_OF)
         )
+        row_kw = {} if row_of is None else {"row_of": row_of}
+        live = None if row_of is None else np.any(polys_c != 0.0, axis=2)
         assemble = (
             _acc.assemble_Z_bspline_windowed_cplx_eps
             if accel and in_medium
@@ -10658,6 +10913,11 @@ class BSplineSolver(
         ek_se = _EK_SAME_EDGE if self.extended_kernel and medium != "below" else None
         for S, g_edges, lab in self._exact_kernel_jobs(geom, medium):
             n = S.size
+            observed = None
+            if restrict is not None:
+                observed = np.flatnonzero(restrict.seg_mask[S])
+                if observed.size == 0:
+                    continue
             _axis, x0, sgn, h = _exact_kernel_seam.group_frame(S, seg_l, seg_r, tang)
             budget = self.swept_mem_mb * 1024 * 1024
             if lab is None:
@@ -10723,8 +10983,21 @@ class BSplineSolver(
             chunk = _schedule.mb_rows(window_mb, self._exact_kernel_row_bytes(n))
             if _EXACT_KERNEL_ROWS_OVERRIDE is not None:
                 chunk = int(_EXACT_KERNEL_ROWS_OVERRIDE)
-            for r0 in range(0, n, chunk):
-                r1 = min(n, r0 + chunk)
+            # The dense walk's chunks; under `restrict` each is cut to the
+            # observed runs inside it (`_schedule.runs` on the group's local
+            # order, where a requested wire's segments are consecutive).
+            spans = None if observed is None else _schedule.runs(observed)
+            windows = []
+            for c0 in range(0, n, chunk):
+                c1 = min(n, c0 + chunk)
+                if spans is None:
+                    windows.append((c0, c1))
+                    continue
+                for s0, s1 in spans:
+                    w0, w1 = max(s0, c0), min(s1, c1)
+                    if w0 < w1:
+                        windows.append((w0, w1))
+            for r0, r1 in windows:
                 self._checkpoint()
                 dJ = exact.rows(r0, r1)
                 if base is not None:
@@ -10740,6 +11013,11 @@ class BSplineSolver(
                     del bJ
                 sB = supp_loc[B]
                 M = B[np.any((sB >= r0) & (sB < r1), axis=1)]
+                if row_of is not None:
+                    M = _exact_kernel_held_rows(M, row_of, supp_loc, live, r0, r1)
+                    if M.size == 0:
+                        del dJ
+                        continue
                 if accel:
                     assemble(
                         np.ascontiguousarray(dJ),
@@ -10757,12 +11035,90 @@ class BSplineSolver(
                         float(self.mu),
                         Z,
                         self._cancel_flag,
+                        **row_kw,
                     )
                 else:
                     self._assemble_Z_window_numpy(
-                        Z, dJ, supp_loc, polys_c, tan_loc, M, B, r0, r1, n, eps=eps
+                        Z,
+                        dJ,
+                        supp_loc,
+                        polys_c,
+                        tan_loc,
+                        M,
+                        B,
+                        r0,
+                        r1,
+                        n,
+                        eps=eps,
+                        row_of=row_of,
                     )
                 del dJ
+
+    def _bend_exact_kernel_fill(self, Z, geom, supp_seg, polys, use_exact, row_of=None):
+        """The bend correction's place in a fill (momwire#2497): after the
+        coaxial correction on the free-space block, where that one ran;
+        otherwise stepped aside, named. `row_of`: an observer restriction's
+        row map (the sector routes), whose rows take the dense addends."""
+        if not self._bend_exact_kernel:
+            return
+        if not use_exact:
+            self._bend_exact_kernel_steps_aside(_BEND_NOT_RUN)
+            return
+        self._checkpoint()
+        self._add_bend_exact_kernel(Z, geom, supp_seg, polys, self.k, row_of=row_of)
+
+    def _add_bend_exact_kernel(self, Z, geom, supp_seg, polys, k, row_of=None):
+        """Z += the Galerkin assembly of (exact - base) moments over the
+        near non-coaxial pairs (`_bend_exact_kernel_bs2`: the kernel, the
+        base, the observer rule and the algebra). The plan is per geometry
+        and basis, kept across solvers; the moments per wavenumber."""
+        plan = self._bend_plan_of(geom, supp_seg, polys)
+        self.bend_exact_kernel_declined = None
+        self.bend_exact_kernel_pairs = plan.n_pairs
+        if plan.n_pairs == 0:
+            return
+        dN = _bend_exact_kernel_bs2.moment_difference(
+            plan, k, bool(self.extended_kernel)
+        )
+        self._checkpoint()
+        _bend_exact_kernel_bs2.apply(
+            plan, dN, self.omega, self.eps, self.mu, Z, row_of=row_of
+        )
+        _bend_exact_kernel_bs2.STATS["corrections"] += 1
+        _bend_exact_kernel_bs2.STATS["pairs"] += plan.n_pairs
+
+    def _bend_plan_of(self, geom, supp_seg, polys):
+        """This geometry's and basis's pair plan (cached across solvers)."""
+        seg_a = np.asarray(self._seg_radius(geom), dtype=float)
+        return _bend_exact_kernel_bs2.plan_for(
+            geom["seg_l"], geom["seg_r"], geom["tangents"], seg_a, supp_seg, polys
+        )
+
+    def _has_bent_pairs(self):
+        """Whether the correction would have pairs on this geometry."""
+        geom = self._build_geometry()
+        return _bend_exact_kernel_bs2.has_pairs(
+            geom["seg_l"], geom["seg_r"], geom["tangents"], self._seg_radius(geom)
+        )
+
+    def _bend_exact_kernel_steps_aside(self, why):
+        """Record why `bend_exact_kernel` did not act on this fill, and warn,
+        once per solver, only where that loses something: bent fat pairs,
+        and only when it was asked for rather than on by its default."""
+        self.bend_exact_kernel_declined = why
+        self.bend_exact_kernel_pairs = 0
+        if (
+            self._bend_asked
+            and not self._bend_warned
+            and _bend_exact_kernel.coaxial_wanted(self)
+            and self._has_bent_pairs()
+        ):
+            self._bend_warned = True
+            warnings.warn(
+                f"bend_exact_kernel: not applied: {why} (momwire#2497)",
+                _bend_exact_kernel.BendExactKernelDeclined,
+                stacklevel=3,
+            )
 
     def _close_pair_census(self, geom):
         """The close off-edge pairs of this geometry (momwire#2296), i < j:
@@ -11048,13 +11404,14 @@ class BSplineSolver(
         _bspline_close_pairs.scatter(Z, rows, cols, vals, row_of=row_of)
 
     def _assemble_Z_window_numpy(
-        self, Z, J, supp, polys, tan, M, N, r0, r1, n, eps=None
+        self, Z, J, supp, polys, tan, M, N, r0, r1, n, eps=None, row_of=None
     ):
         """Z[M, N] += the assembly of one observer-row window J (d+1, d+1,
         r1 - r0, n) whose source window is [0, n): the numpy twin of
         `assemble_Z_bspline_windowed`, wings outside either window skipped
         (`_assemble_Z`'s own loop, restricted). For the degrees and media
-        the C++ assembler does not take."""
+        the C++ assembler does not take. `row_of` (the C++ twin's): basis
+        row m lands at Z row ``row_of[m]``."""
         d = self.degree
         n_wings = d + 1
         p_vec = np.arange(1, d + 1, dtype=np.float64)
@@ -11081,7 +11438,8 @@ class BSplineSolver(
                         "mp,pPmn,nP->mn", deriv_m, J_blk[:d, :d], deriv_n
                     )
                 del J_blk
-        Z[np.ix_(M, N)] += 1j * self.omega * self.mu * Z_A + Z_Phi / (
+        at = M if row_of is None else row_of[M]
+        Z[np.ix_(at, N)] += 1j * self.omega * self.mu * Z_A + Z_Phi / (
             1j * self.omega * (self.eps if eps is None else eps)
         )
 
@@ -11137,7 +11495,15 @@ class BSplineSolver(
             Z[np.ix_(B, B)] += dZ
 
     def _compute_Z_operator_rows(
-        self, geom, supp_seg, polys, rows, *, compact=False, same_edge_prep=None
+        self,
+        geom,
+        supp_seg,
+        polys,
+        rows,
+        *,
+        compact=False,
+        same_edge_prep=None,
+        use_exact=False,
     ):
         """The above-ground Z restricted to observer `rows` (momwire#1131),
         which is what lets the sector route (momwire#1029) serve an elevated
@@ -11169,6 +11535,10 @@ class BSplineSolver(
         or `n_qp_pair` they do not take, no row-compact twin for
         `compact=True`), the dense Z is filled and sliced: the same numbers,
         none of the saving.
+
+        `use_exact` (the caller's `_exact_kernel_fill_gate`, momwire#2407):
+        the exact ring kernel's correction, on the requested rows, where the
+        dense route adds it (after the close pairs, before the image term).
         """
         n_basis = int(supp_seg.shape[0])
         restrict = _ObserverRows(
@@ -11205,6 +11575,14 @@ class BSplineSolver(
         # momwire#2296, on the requested rows
         self._add_close_pair_correction(
             Z, geom, supp_seg, polys, self.k, row_of=restrict.loading_map
+        )
+        if use_exact:
+            self._checkpoint()
+            self._add_exact_kernel_correction(
+                Z, geom, supp_seg, polys, self.k, restrict=restrict
+            )
+        self._bend_exact_kernel_fill(
+            Z, geom, supp_seg, polys, use_exact, row_of=restrict.loading_map
         )
         if ground is not None:
             self._checkpoint()  # between fills: before the image J-block fill
@@ -12316,13 +12694,19 @@ class BSplineSolver(
             # same inputs, bit-identical result, but only one edge's table
             # is alive at a time instead of every edge's riding in `prep`
             # for the whole sweep.
-            for sl, A_st, ed_arc, a_w in prep:
+            # One block per group of identical edges (momwire#2407), written
+            # into each member's slice: bit for bit what each would compute.
+            for group in _same_edge_groups(prep):
+                _sl, A_st, ed_arc, a_w = prep[group[0]]
                 reg_geo = _seg_seg_reg_geometry(
                     ed_arc, a_w, max_d=d, n_qp=n_qp, ek=ek_se
                 )
-                J[:, :, :, sl, sl] = A_st[
-                    None
-                ] + _seg_seg_reg_moments_from_geometry_swept(reg_geo, ks)
+                blk = A_st[None] + _seg_seg_reg_moments_from_geometry_swept(reg_geo, ks)
+                del reg_geo
+                for e in group:
+                    sl = prep[e][0]
+                    J[:, :, :, sl, sl] = blk
+                del blk
             Z = _assemble_swept(J, tangents, tangents, omega_chunk)
             # momwire#2296: per frequency, as the per-k fill adds it
             for i_k in range(ks.shape[0]):

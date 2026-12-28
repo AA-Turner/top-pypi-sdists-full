@@ -21,14 +21,19 @@ from typing import (
     NoReturn,
     Optional,
     Sequence,
+    Set,
     TextIO,
     Union,
     cast,
 )
 
 from crosshair import env_info
-from crosshair.auditwall import disable_auditwall, engage_auditwall
-from crosshair.core import Checkable, CheckTarget
+from crosshair.auditwall import (
+    SideEffectDetected,
+    disable_auditwall,
+    engage_auditwall,
+)
+from crosshair.core import Checkable, CheckTarget, function_target
 from crosshair.core_and_libs import (
     AnalysisMessage,
     MessageType,
@@ -52,6 +57,7 @@ from crosshair.options import (
 )
 from crosshair.path_cover import (
     CoverageType,
+    import_statements_for_references,
     output_argument_dictionary_paths,
     output_eval_exression_paths,
     output_pytest_paths,
@@ -62,6 +68,7 @@ from crosshair.pure_importer import prefer_pure_python_imports
 from crosshair.register_contract import REGISTERED_CONTRACTS
 from crosshair.util import (
     ErrorDuringImport,
+    ReferencedIdentifier,
     add_to_pypath,
     debug,
     format_boundargs,
@@ -613,7 +620,7 @@ def long_describe_message(
     elif state == MessageType.CANNOT_CONFIRM:
         intro = "I wasn't able to find a counterexample."
     elif message.state == MessageType.PRE_UNSAT:
-        intro = "I am having trouble finding any inputs that meet your preconditions."
+        intro = "I am having trouble finding any valid inputs."
     elif message.state == MessageType.POST_ERR:
         intro = "I got an error while checking your postcondition."
     elif message.state == MessageType.EXEC_ERR:
@@ -659,7 +666,9 @@ def checked_fn_load(qualname: str, stderr: TextIO) -> Optional[FunctionInfo]:
         print(f'"{qualname}" does not target a function.', file=stderr)
         return None
     if obj.get_callable() is None:
-        print(f'Cannot determine signature of "{qualname}"', file=stderr)
+        signature_error = obj.signature_error()
+        detail = "" if signature_error is None else f": {signature_error}"
+        print(f'Cannot determine signature of "{qualname}"{detail}', file=stderr)
         return None
     return obj
 
@@ -699,6 +708,10 @@ class NondeterminismNotice:
             print("Re-run in verbose mode for debugging information.", file=stderr)
 
 
+def report_side_effect(target: str, exc: SideEffectDetected, stderr: TextIO) -> None:
+    print(f"Stopped exploring {target}: {exc}", file=stderr)
+
+
 def diffbehavior(
     args: argparse.Namespace, options: AnalysisOptions, stdout: TextIO, stderr: TextIO
 ) -> int:
@@ -710,9 +723,13 @@ def diffbehavior(
         return 2
     options.stats = Counter()
     nondeterminism = NondeterminismNotice()
-    diffs = diff_behavior(
-        fn1, fn2, options, exception_equivalence, on_nondeterminism=nondeterminism
-    )
+    try:
+        diffs = diff_behavior(
+            fn1, fn2, options, exception_equivalence, on_nondeterminism=nondeterminism
+        )
+    except SideEffectDetected as exc:
+        report_side_effect(f"{fn_name1} and {fn_name2}", exc, stderr)
+        return 2
     debug("stats", options.stats)
     nondeterminism.report(stderr)
     if isinstance(diffs, str):
@@ -776,42 +793,56 @@ def cover(
     example_output_format = args.example_output_format
     options.stats = Counter()
     nondeterminism = NondeterminismNotice()
-    imports, lines = set(), []
+    references: Set[ReferencedIdentifier] = set()
+    lines: List[str] = []
+    side_effect_seen = False
     for ctxfn in fns:
         debug("Begin cover on", ctxfn.name)
         pair = ctxfn.get_callable()
         if pair is None:
+            signature_error = ctxfn.signature_error()
+            if signature_error is not None:
+                print(
+                    f"Skipping {function_target(ctxfn).name}: "
+                    f"cannot determine signature: {signature_error}",
+                    file=stderr,
+                )
             continue
         fn = pair[0]
 
-        paths = path_cover(
-            ctxfn,
-            options,
-            args.coverage_type,
-            arg_formatter=(
-                format_boundargs_as_dictionary
-                if example_output_format == ExampleOutputFormat.ARG_DICTIONARY
-                else format_boundargs
-            ),
-            on_nondeterminism=nondeterminism,
-        )
+        try:
+            paths = path_cover(
+                ctxfn,
+                options,
+                args.coverage_type,
+                arg_formatter=(
+                    format_boundargs_as_dictionary
+                    if example_output_format == ExampleOutputFormat.ARG_DICTIONARY
+                    else format_boundargs
+                ),
+                on_nondeterminism=nondeterminism,
+            )
+        except SideEffectDetected as exc:
+            report_side_effect(fn.__qualname__, exc, stderr)
+            side_effect_seen = True
+            continue
         if example_output_format == ExampleOutputFormat.ARG_DICTIONARY:
             output_argument_dictionary_paths(fn, paths, stdout, stderr)
         elif example_output_format == ExampleOutputFormat.EVAL_EXPRESSION:
             output_eval_exression_paths(fn, paths, stdout, stderr)
         elif example_output_format == ExampleOutputFormat.PYTEST:
-            cur_imports, cur_lines = output_pytest_paths(fn, paths)
-            imports |= cur_imports
-            # imports.add(f"import {fn.__qualname__}")
+            cur_references, cur_lines = output_pytest_paths(fn, paths)
+            references |= cur_references
             lines.extend(cur_lines)
         else:
             assert False, "unexpected output format"
     if example_output_format == ExampleOutputFormat.PYTEST:
+        imports = import_statements_for_references(references)
         stdout.write("\n".join(sorted(imports) + [""] + lines) + "\n")
         stdout.flush()
 
     nondeterminism.report(stderr)
-    return 2 if nondeterminism.seen else 0
+    return 2 if nondeterminism.seen or side_effect_seen else 0
 
 
 def search(
@@ -843,15 +874,19 @@ def search(
         final_example = example
 
     nondeterminism = NondeterminismNotice()
-    path_search(
-        ctxfn,
-        options,
-        argument_formatter,
-        optimization_kind,
-        score,
-        on_example,
-        on_nondeterminism=nondeterminism,
-    )
+    try:
+        path_search(
+            ctxfn,
+            options,
+            argument_formatter,
+            optimization_kind,
+            score,
+            on_example,
+            on_nondeterminism=nondeterminism,
+        )
+    except SideEffectDetected as exc:
+        report_side_effect(args.fn, exc, stderr)
+        return 2
     nondeterminism.report(stderr)
     if final_example is None:
         stderr.write("No input found.\n")

@@ -31,7 +31,8 @@ const DS_OBSERVE: u64 = 1;
 const DS_POW_NONCE: u64 = 4;
 
 /// The nonces a grind tries: the specification's `grindTries` (`formal/Spec/Prover/Run.lean`). All of them miss a
-/// window of `QUERY_GRINDING_BITS` bits, the only grind, with negligible probability.
+/// window of `QUERY_GRINDING_BITS` bits, the most a grind takes (leanPCS's fold rounds grind no more), with negligible
+/// probability.
 pub const GRIND_TRIES: u64 = 1 << 25;
 
 /// No nonce below [`GRIND_TRIES`] passed a grind: the specification's prover then gives no proof.
@@ -122,8 +123,8 @@ impl FiatShamirState {
     /// Prover-side PoW grind: find the smallest nonce below [`GRIND_TRIES`] whose permutation, the one drawing the
     /// next challenge, leaves the low `bits` bits of its output's fourth lane zero; bind it, and keep that challenge
     /// for the next [`Self::sample`]. `bits = 0` is no grind at all (`Ok(None)`). A CONTIGUOUS low-bit window, so a
-    /// recursive verifier re-checks it with one bit decomposition (`grind_check` in `guests/lean_ethereum.py`). A
-    /// long search runs on the pool.
+    /// recursive verifier re-checks it with one bit decomposition (`grindCheck`, in the guest's
+    /// `formal/Proofs/lean_vm/LeanVM/Guest/Program/BitsLogsAndTheExponent.lean`). A long search runs on the pool.
     ///
     /// # Errors
     ///

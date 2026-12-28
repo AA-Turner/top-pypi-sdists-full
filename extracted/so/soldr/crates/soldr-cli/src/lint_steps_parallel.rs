@@ -8,12 +8,11 @@
 //! store.
 
 use crate::cargo_front_door;
-use crate::cargo_front_door::porcelain_lint::{self, StepOutcome};
+use crate::cargo_front_door::porcelain_lint::StepOutcome;
 use crate::core::CommandEnvExt as _;
 use crate::core::SoldrError;
-use crate::lint_steps::{
-    cargo_step_command, describe_command, spawn_guarded, target_arg_value, PlannedStep,
-};
+use crate::lint_memory::LintPlan;
+use crate::lint_steps::{cargo_step_command, describe_command, spawn_guarded, PlannedStep};
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{Read as _, Seek as _, SeekFrom};
@@ -23,12 +22,39 @@ use std::thread::{Scope, ScopedJoinHandle};
 use std::time::{Duration, Instant};
 
 const GIB: u64 = 1024 * 1024 * 1024;
-const ESTIMATED_CROSS_TARGET_DIR_BYTES: u64 = GIB;
+/// Finished Dylint directories of large workspaces reach 2.1 GiB (soldr#5338).
+pub(crate) const ESTIMATED_CROSS_TARGET_DIR_BYTES: u64 = 3 * GIB;
 const WORKSPACE_DISK_HEADROOM_BYTES: u64 = 2 * GIB;
 const CI_MAX_CROSS_TARGETS: usize = 2;
+/// Free space from which `CI_MAX_CROSS_TARGETS` no longer applies on small
+/// hosted runners. Forge Dell and high-vCPU hosts use `disk_cap` directly
+/// instead of this threshold (soldr#5558).
+const AMPLE_CI_DISK_BYTES: u64 = 128 * GIB;
+const HIGH_VCPU_THRESHOLD: usize = 16;
 const DEFAULT_MAX_CROSS_TARGETS: usize = 3;
 const POLL_INTERVAL: Duration = Duration::from_millis(20);
-pub(crate) const LINT_PARALLELISM_ENV: &str = "SOLDR_LINT_PARALLELISM";
+
+/// Typed cross-target concurrency policy thresholds (soldr#5122, soldr#5338,
+/// soldr#5479, soldr#5558).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct CrossTargetConcurrencyPolicy {
+    pub(crate) estimated_dir_bytes: u64,
+    pub(crate) disk_headroom_bytes: u64,
+    pub(crate) ample_ci_disk_bytes: u64,
+    pub(crate) high_vcpu_threshold: usize,
+    pub(crate) ci_max_cross_targets: usize,
+    pub(crate) default_max_cross_targets: usize,
+}
+
+pub(crate) const DEFAULT_CROSS_TARGET_POLICY: CrossTargetConcurrencyPolicy =
+    CrossTargetConcurrencyPolicy {
+        estimated_dir_bytes: ESTIMATED_CROSS_TARGET_DIR_BYTES,
+        disk_headroom_bytes: WORKSPACE_DISK_HEADROOM_BYTES,
+        ample_ci_disk_bytes: AMPLE_CI_DISK_BYTES,
+        high_vcpu_threshold: HIGH_VCPU_THRESHOLD,
+        ci_max_cross_targets: CI_MAX_CROSS_TARGETS,
+        default_max_cross_targets: DEFAULT_MAX_CROSS_TARGETS,
+    };
 
 /// A completed step from a parallel wave, preserving its original index in the
 /// wave so callers can record and report steps in deterministic planned order.
@@ -50,7 +76,7 @@ pub(crate) struct AttestationChild {
 }
 
 pub(crate) enum WaveMode<'a> {
-    Standard(bool),
+    Standard(crate::front_door_policy::ProgressVerbosity),
     Attestation(&'a mut [AttestationChild]),
 }
 
@@ -101,46 +127,6 @@ pub(crate) fn is_parallelizable_step(step: &PlannedStep) -> bool {
     )
 }
 
-/// Compute bounded concurrency for a parallel lint wave from explicit override,
-/// host CPUs, and tightest available memory (cgroup + physical).
-pub(crate) fn resolve_lint_parallelism(wave_len: usize) -> usize {
-    if wave_len <= 1 {
-        return wave_len;
-    }
-    if let Some(explicit) = crate::core::EnvKey::SoldrLintParallelism
-        .var()
-        .ok()
-        .and_then(|value| value.trim().parse::<usize>().ok())
-        .filter(|&value| value > 0)
-    {
-        return explicit.min(wave_len);
-    }
-    let cpus = std::thread::available_parallelism()
-        .map(std::num::NonZeroUsize::get)
-        .unwrap_or(2);
-    let available_mem_bytes = crate::ci_test::test_admission::read_memory(None).available_bytes;
-    compute_lint_parallelism(wave_len, cpus, available_mem_bytes)
-}
-
-pub(crate) fn compute_lint_parallelism(
-    wave_len: usize,
-    cpus: usize,
-    available_mem_bytes: Option<u64>,
-) -> usize {
-    if wave_len <= 1 || cpus < 4 {
-        return wave_len.min(1);
-    }
-    // soldr#4778: drop the static `min(6, (cpus + 1) / 3)` worker cap so all
-    // ready lint checks can launch concurrently while `soldr-daemon` IPC
-    // admission (`Capacity` + PSI + `UnitMemoryHistory` + `HostSlotPool`)
-    // governs CPU and memory, keeping only the 4 GiB-per-worker memory floor.
-    let mem_cap = match available_mem_bytes {
-        Some(bytes) => usize::try_from((bytes / (4 * GIB)).max(1)).unwrap_or(usize::MAX),
-        None => 2,
-    };
-    mem_cap.min(wave_len).max(1)
-}
-
 /// Decide whether completed ephemeral `target/lint-targets/<tool>-<target>`
 /// directories should be deleted immediately on check exit (soldr#5122).
 ///
@@ -164,32 +150,83 @@ fn prune_lint_targets_enabled() -> bool {
     should_prune_lint_targets(explicit.as_deref(), ci.as_deref())
 }
 
+/// Eagerly parsed hardware & environment snapshot for cross-target concurrency
+/// (soldr#5479, soldr#5558).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct CrossTargetConcurrencyInput {
+    pub(crate) concurrency: usize,
+    pub(crate) cpu_count: usize,
+    pub(crate) available_disk_bytes: Option<u64>,
+    pub(crate) is_ci: bool,
+    pub(crate) is_forge_dell: bool,
+    pub(crate) explicit: Option<usize>,
+}
+
+/// Bound simultaneous disjoint `target/lint-targets/*` directories (soldr#5122,
+/// soldr#5338, soldr#5479, soldr#5558) from workspace free space, CI/Dell/vCPU
+/// policy, and explicit override.
+///
+/// On a Forge Dell (whose `@soldr-gates` volume carries a 96 GiB `DISK_LIMIT`)
+/// or high-vCPU (`>= 16`) host with known free space, `disk_cap` and
+/// `concurrency` govern directly instead of gating on the `128 GiB` cliff;
+/// small hosted CI runners still require `>= 128 GiB` free to lift
+/// `CI_MAX_CROSS_TARGETS`.
+pub(crate) fn compute_max_cross_targets_from_input(input: CrossTargetConcurrencyInput) -> usize {
+    compute_max_cross_targets_with_policy(input, DEFAULT_CROSS_TARGET_POLICY)
+}
+
+pub(crate) fn compute_max_cross_targets_with_policy(
+    input: CrossTargetConcurrencyInput,
+    policy: CrossTargetConcurrencyPolicy,
+) -> usize {
+    let concurrency = input.concurrency.max(1);
+    if let Some(cap) = input.explicit.filter(|&value| value > 0) {
+        return cap.min(concurrency).max(1);
+    }
+    let has_disk_probe = input.available_disk_bytes.is_some();
+    let ample_ci_disk = input
+        .available_disk_bytes
+        .is_some_and(|bytes| bytes >= policy.ample_ci_disk_bytes);
+    let high_vcpu = input.cpu_count >= policy.high_vcpu_threshold;
+    let policy_cap =
+        if has_disk_probe && (input.is_forge_dell || high_vcpu || (input.is_ci && ample_ci_disk)) {
+            concurrency
+        } else if input.is_ci {
+            policy.ci_max_cross_targets
+        } else {
+            policy.default_max_cross_targets
+        };
+    let disk_cap = match input.available_disk_bytes {
+        Some(bytes) => {
+            let usable = bytes.saturating_sub(policy.disk_headroom_bytes);
+            usize::try_from((usable / policy.estimated_dir_bytes.max(1)).max(1))
+                .unwrap_or(usize::MAX)
+        }
+        None => policy_cap,
+    };
+    concurrency.min(policy_cap).min(disk_cap).max(1)
+}
+
 /// Bound simultaneous disjoint `target/lint-targets/*` directories (soldr#5122)
 /// from workspace free space, CI vs local policy, and explicit override.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "used by lint_steps_parallel unit tests")
+)]
 pub(crate) fn compute_max_cross_targets(
     concurrency: usize,
     available_disk_bytes: Option<u64>,
     is_ci: bool,
     explicit: Option<usize>,
 ) -> usize {
-    let concurrency = concurrency.max(1);
-    if let Some(cap) = explicit.filter(|&value| value > 0) {
-        return cap.min(concurrency).max(1);
-    }
-    let policy_cap = if is_ci {
-        CI_MAX_CROSS_TARGETS
-    } else {
-        DEFAULT_MAX_CROSS_TARGETS
-    };
-    let disk_cap = match available_disk_bytes {
-        Some(bytes) => {
-            let usable = bytes.saturating_sub(WORKSPACE_DISK_HEADROOM_BYTES);
-            usize::try_from((usable / ESTIMATED_CROSS_TARGET_DIR_BYTES).max(1))
-                .unwrap_or(usize::MAX)
-        }
-        None => policy_cap,
-    };
-    concurrency.min(policy_cap).min(disk_cap).max(1)
+    compute_max_cross_targets_from_input(CrossTargetConcurrencyInput {
+        concurrency,
+        cpu_count: 4,
+        available_disk_bytes,
+        is_ci,
+        is_forge_dell: false,
+        explicit,
+    })
 }
 
 fn resolve_max_cross_targets(concurrency: usize, base_target_dir: &Path) -> usize {
@@ -202,9 +239,30 @@ fn resolve_max_cross_targets(concurrency: usize, base_target_dir: &Path) -> usiz
         .var()
         .ok()
         .is_some_and(|value| crate::core::env_flag::foreign_flag_value(&value));
+    let is_forge_dell = [
+        crate::core::EnvKey::ForgeCi,
+        crate::core::EnvKey::SoldrRemoteGate,
+        crate::core::EnvKey::SoldrForgeWorkerBuild,
+    ]
+    .iter()
+    .any(|key| {
+        key.var()
+            .ok()
+            .is_some_and(|value| crate::core::env_flag::flag_value(&value))
+    });
+    let cpu_count = std::thread::available_parallelism()
+        .map(std::num::NonZeroUsize::get)
+        .unwrap_or(4);
     let probe = cargo_front_door::existing_filesystem_probe_path(base_target_dir);
     let available_disk_bytes = cargo_front_door::available_space(&probe).ok();
-    compute_max_cross_targets(concurrency, available_disk_bytes, is_ci, explicit)
+    compute_max_cross_targets_from_input(CrossTargetConcurrencyInput {
+        concurrency,
+        cpu_count,
+        available_disk_bytes,
+        is_ci,
+        is_forge_dell,
+        explicit,
+    })
 }
 
 fn disjoint_target_dir_for_step(step: &PlannedStep, base_target_dir: &Path) -> Option<PathBuf> {
@@ -231,10 +289,12 @@ fn prune_ephemeral_target_dir(base_target_dir: &Path, target_dir: &Path) {
 
 /// Resolve the workspace's base target directory without spawning `cargo metadata`.
 pub(crate) fn find_base_target_dir(cwd: &Path) -> PathBuf {
-    if let Some(explicit) = crate::core::EnvKey::CargoTargetDir
-        .get_os()
-        .filter(|v| !v.is_empty())
-    {
+    find_base_target_dir_from(cwd, crate::core::EnvKey::CargoTargetDir.get_os())
+}
+
+/// [`find_base_target_dir`] with `CARGO_TARGET_DIR` as an argument.
+fn find_base_target_dir_from(cwd: &Path, explicit: Option<std::ffi::OsString>) -> PathBuf {
+    if let Some(explicit) = explicit.filter(|v| !v.is_empty()) {
         let path = PathBuf::from(explicit);
         return if path.is_absolute() {
             path
@@ -261,19 +321,8 @@ pub(crate) fn find_base_target_dir(cwd: &Path) -> PathBuf {
         .join("target")
 }
 
-/// Assign a disjoint `CARGO_TARGET_DIR` for cross-target lint steps so sibling
-/// Cargo invocations never contend on `.cargo-lock`.
-///
-/// Host `clippy` keeps the base target dir warm; host `dylint` already uses
-/// `<base>/dylint/target/<toolchain>` (disjoint from host `clippy`).
-pub(crate) fn disjoint_target_dir(base_target_dir: &Path, args: &[String]) -> Option<PathBuf> {
-    let parsed = soldr_core::cargo_args::ParsedCargoInvocation::parse(args);
-    if parsed.has_target_dir_flag {
-        return None;
-    }
-    let target = parsed.first_target()?;
-    let subcommand = parsed.raw_subcommand(args)?;
-    let sanitized: String = target
+fn sanitize_target_segment(target: &str) -> String {
+    target
         .chars()
         .map(|ch| {
             if ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' {
@@ -282,11 +331,39 @@ pub(crate) fn disjoint_target_dir(base_target_dir: &Path, args: &[String]) -> Op
                 '_'
             }
         })
-        .collect();
+        .collect()
+}
+
+/// Assign a disjoint `CARGO_TARGET_DIR` for cross-target lint steps so sibling
+/// Cargo invocations never contend on `.cargo-lock`.
+///
+/// Host `clippy` keeps the base target dir warm; host `dylint` already uses
+/// `<base>/dylint/target/<toolchain>` (disjoint from host `clippy`).
+/// Multi-target batched steps get a deterministic `batch-*` directory so they
+/// never collide with single-target steps.
+pub(crate) fn disjoint_target_dir(base_target_dir: &Path, args: &[String]) -> Option<PathBuf> {
+    let parsed = soldr_core::cargo_args::ParsedCargoInvocation::parse(args);
+    if parsed.has_target_dir_flag {
+        return None;
+    }
+    let targets = parsed.effective_targets();
+    if targets.is_empty() {
+        return None;
+    }
+    let subcommand = parsed.raw_subcommand(args)?;
+    let suffix = if targets.len() == 1 {
+        sanitize_target_segment(&targets[0])
+    } else {
+        let joined: Vec<String> = targets
+            .iter()
+            .map(|target| sanitize_target_segment(target))
+            .collect();
+        format!("batch-{}", joined.join("__"))
+    };
     Some(
         base_target_dir
             .join("lint-targets")
-            .join(format!("{subcommand}-{sanitized}")),
+            .join(format!("{subcommand}-{suffix}")),
     )
 }
 
@@ -353,10 +430,10 @@ impl RunningStep {
 struct WaveLaunchContext<'a> {
     soldr: &'a Path,
     base_target_dir: &'a Path,
-    cache_enabled: bool,
-    trust_inherited_soldr_env: bool,
+    policy: crate::front_door_policy::FrontDoorPolicy,
     concurrency: usize,
     max_cross_targets: usize,
+    max_dylint_steps: usize,
     prune_ephemeral_targets: bool,
     verbose_progress: bool,
 }
@@ -393,12 +470,7 @@ fn spawn_wave_step(
             &mut child.command
         }
     } else {
-        standard_command = cargo_step_command(
-            ctx.soldr,
-            args,
-            ctx.cache_enabled,
-            ctx.trust_inherited_soldr_env,
-        );
+        standard_command = cargo_step_command(ctx.soldr, args, ctx.policy);
         if let Some(target_dir) = &ephemeral_target_dir {
             standard_command.env_key(crate::core::EnvKey::CargoTargetDir, target_dir);
         }
@@ -447,6 +519,48 @@ fn spawn_wave_step(
     })
 }
 
+fn probe_wave_verdicts(
+    wave: &[&PlannedStep],
+    soldr: &Path,
+    cwd: &Path,
+    policy: crate::front_door_policy::FrontDoorPolicy,
+    verbose_progress: bool,
+) -> (Vec<ParallelStepResult>, Vec<usize>) {
+    let mut replayed_results: Vec<ParallelStepResult> = Vec::new();
+    let mut uncached_indices: Vec<usize> = Vec::with_capacity(wave.len());
+    let prober = crate::verdict::gate::WaveVerdictProber::open(cwd);
+    for (index, step) in wave.iter().enumerate() {
+        if let (Some(prober), PlannedStep::Cargo { label, args }) = (prober.as_ref(), step) {
+            let started = Instant::now();
+            if let Some(replayed) = prober.probe_replay(args, policy.cache_enabled()) {
+                let elapsed = started.elapsed();
+                if verbose_progress {
+                    eprintln!(
+                        "soldr lint: `{label}` replayed from verdict ledger in {:.2}s",
+                        elapsed.as_secs_f64()
+                    );
+                }
+                replayed_results.push(ParallelStepResult {
+                    index,
+                    label: label.clone(),
+                    command_line: describe_command(&cargo_step_command(soldr, args, policy)),
+                    args: args.clone(),
+                    outcome: StepOutcome {
+                        name: label.clone(),
+                        exit_code: 0,
+                        duration_ms: u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX),
+                    },
+                    output: replayed.output,
+                    evidence_key: replayed.key,
+                });
+                continue;
+            }
+        }
+        uncached_indices.push(index);
+    }
+    (replayed_results, uncached_indices)
+}
+
 /// Execute a wave of independent `clippy`/`dylint` steps concurrently with
 /// bounded parallelism and file-backed output. SDK preparation runs outside
 /// the check slots, and its result is shared by both lints for the target.
@@ -454,59 +568,79 @@ pub(crate) fn run_parallel_wave(
     wave: &[&PlannedStep],
     soldr: &Path,
     cwd: &Path,
-    cache_enabled: bool,
-    trust_inherited_soldr_env: bool,
-    concurrency: usize,
+    policy: crate::front_door_policy::FrontDoorPolicy,
+    plan: &LintPlan,
     mut mode: WaveMode<'_>,
 ) -> Result<ParallelWaveOutcome, SoldrError> {
     let attesting = matches!(mode, WaveMode::Attestation(_));
-    let verbose_progress = matches!(mode, WaveMode::Standard(true));
-    let concurrency = concurrency.max(1);
+    let verbose_progress = matches!(
+        mode,
+        WaveMode::Standard(crate::front_door_policy::ProgressVerbosity::Verbose)
+    );
+    let concurrency = plan.lanes.max(1);
     let base_target_dir = find_base_target_dir(cwd);
     let max_cross_targets = resolve_max_cross_targets(concurrency, &base_target_dir);
     let prune_ephemeral_targets = prune_lint_targets_enabled();
     let ctx = WaveLaunchContext {
         soldr,
         base_target_dir: &base_target_dir,
-        cache_enabled,
-        trust_inherited_soldr_env,
+        policy,
         concurrency,
         max_cross_targets,
+        max_dylint_steps: plan.dylint,
         prune_ephemeral_targets,
         verbose_progress,
     };
 
-    // soldr#4838: one provisioning pass for the whole wave, so the per-target
-    // `soldr prepare` children below only find the toolchain and targets
-    // already present. The attestation callers run the same pass themselves.
-    if !attesting {
+    // soldr#5559: probe the verdict ledger in-process before provisioning
+    // targets or spawning `soldr prepare --target` / child `soldr cargo`.
+    let (replayed_results, uncached_indices) = if !attesting {
+        let pair = probe_wave_verdicts(wave, soldr, cwd, policy, verbose_progress);
+        if pair.1.is_empty() {
+            let mut results = pair.0;
+            results.sort_by_key(|item| item.index);
+            return Ok(ParallelWaveOutcome {
+                results,
+                failed_result_index: None,
+            });
+        }
         crate::lint_steps::provision_before_fanout(
-            wave.iter()
-                .filter_map(|step| crate::lint_steps::cargo_step_args(step)),
+            pair.1
+                .iter()
+                .filter_map(|&index| crate::lint_steps::cargo_step_args(wave[index])),
         )?;
-    }
+        pair
+    } else {
+        (Vec::new(), (0..wave.len()).collect())
+    };
 
-    std::thread::scope(|scope| {
+    let mut outcome = std::thread::scope(|scope| {
         let mut preparations = HashMap::new();
-        let mut pending: Vec<_> = wave
+        let host = crate::pyo3_detect::host_triple();
+        let prep_enabled = !attesting && !crate::core::flag("CARGO_NET_OFFLINE");
+        let mut pending: Vec<_> = uncached_indices
             .iter()
-            .enumerate()
-            .map(|(index, step)| {
-                let target = match step {
-                    PlannedStep::Cargo { args, .. } => target_arg_value(args),
-                    PlannedStep::Extra(_) | PlannedStep::Python(_) | PlannedStep::Check(_) => None,
+            .map(|&index| {
+                let mut targets: Vec<String> = Vec::new();
+                if prep_enabled {
+                    if let PlannedStep::Cargo { args, .. } = wave[index] {
+                        let parsed = soldr_core::cargo_args::ParsedCargoInvocation::parse(args);
+                        for target in parsed.effective_targets() {
+                            if target != host && !targets.iter().any(|seen| seen == target) {
+                                targets.push(target.clone());
+                            }
+                        }
+                    }
                 }
-                .filter(|target| target != crate::pyo3_detect::host_triple())
-                .filter(|_| !attesting && !crate::core::flag("CARGO_NET_OFFLINE"));
-                if let Some(target) = &target {
+                for target in &targets {
                     preparations
                         .entry(target.clone())
                         .or_insert_with(|| start_target_prep(scope, soldr, target.clone()));
                 }
-                (index, target)
+                (index, targets)
             })
             .collect();
-        pending.sort_by_key(|(_, target)| target.is_some());
+        pending.sort_by_key(|(_, targets)| !targets.is_empty());
         run_ready_steps(
             wave,
             &ctx,
@@ -521,7 +655,22 @@ pub(crate) fn run_parallel_wave(
                 spawn_wave_step(index, step, ctx, child)
             },
         )
-    })
+    })?;
+
+    if !replayed_results.is_empty() {
+        let failed_step_index = outcome
+            .failed_result_index
+            .map(|pos| outcome.results[pos].index);
+        outcome.results.extend(replayed_results);
+        outcome.results.sort_by_key(|item| item.index);
+        outcome.failed_result_index = failed_step_index.and_then(|failed_idx| {
+            outcome
+                .results
+                .iter()
+                .position(|item| item.index == failed_idx)
+        });
+    }
+    Ok(outcome)
 }
 
 enum Preparation<'scope> {
@@ -556,22 +705,12 @@ fn start_target_prep<'scope, 'env>(
     let spawn = std::thread::Builder::new().spawn_scoped(scope, move || {
         // Keep staging under the normal prepare locks. The Cargo child still
         // resolves its own features and target-scoped compiler environment.
-        let mut command = Command::new(soldr);
-        command.args(["prepare", "--target", &target]);
-        command.env_key(crate::core::EnvKey::SoldrInternalSelfSpawnEdge, "1");
-        porcelain_lint::scrub_child_env(&mut command);
-        let output =
-            crate::platform::wait::output_for(&mut command, crate::platform::wait::WHOLE_COMMAND);
-        match output {
-            Ok(output) if output.status.success() => Ok(()),
-            Ok(output) => Err(format!(
-                "{}\n{}{}",
-                output.status,
-                String::from_utf8_lossy(&output.stdout),
-                String::from_utf8_lossy(&output.stderr),
-            )),
-            Err(error) => Err(error.to_string()),
-        }
+        let tool = soldr_cli_build::tools::soldr::SoldrTool::new(
+            soldr_cli_build::tools::soldr::SoldrOptions::new(soldr)
+                .with_timeout(soldr_cli_build::tools::TimeoutProfile::WholeCommand),
+        );
+        tool.prepare_target(&target)
+            .map_err(|error| error.to_string())
     });
     match spawn {
         Ok(worker) => Preparation::Running(worker),
@@ -598,6 +737,14 @@ fn prep_failure(index: usize, step: &PlannedStep, target: &str, error: &str) -> 
     }
 }
 
+fn is_dylint_step(step: &PlannedStep) -> bool {
+    matches!(
+        step,
+        PlannedStep::Cargo { args, .. }
+            if cargo_front_door::first_cargo_subcommand(args) == Some("dylint")
+    )
+}
+
 fn can_launch_step(
     step: &PlannedStep,
     wave: &[&PlannedStep],
@@ -605,6 +752,15 @@ fn can_launch_step(
     ctx: &WaveLaunchContext<'_>,
     attesting: bool,
 ) -> bool {
+    if is_dylint_step(step) {
+        let active_dylint = active
+            .iter()
+            .filter(|child| is_dylint_step(wave[child.index]))
+            .count();
+        if active_dylint >= ctx.max_dylint_steps.max(1) {
+            return false;
+        }
+    }
     if disjoint_target_dir_for_step(step, ctx.base_target_dir).is_some() {
         let active_cross = active
             .iter()
@@ -622,10 +778,44 @@ fn can_launch_step(
         }))
 }
 
+enum PrepPollState {
+    Ready,
+    Waiting,
+    Failed { target: String, error: String },
+}
+
+fn poll_step_preparations(
+    targets: &[String],
+    preparations: &mut HashMap<String, Preparation<'_>>,
+) -> PrepPollState {
+    let mut waiting = false;
+    for target in targets {
+        match preparations
+            .get_mut(target)
+            .expect("scheduled target")
+            .poll()
+        {
+            None => waiting = true,
+            Some(Err(error)) => {
+                return PrepPollState::Failed {
+                    target: target.clone(),
+                    error: error.clone(),
+                };
+            }
+            Some(Ok(())) => {}
+        }
+    }
+    if waiting {
+        PrepPollState::Waiting
+    } else {
+        PrepPollState::Ready
+    }
+}
+
 fn run_ready_steps<F>(
     wave: &[&PlannedStep],
     ctx: &WaveLaunchContext<'_>,
-    mut pending: Vec<(usize, Option<String>)>,
+    mut pending: Vec<(usize, Vec<String>)>,
     preparations: &mut HashMap<String, Preparation<'_>>,
     mode: &mut WaveMode<'_>,
     mut launch: F,
@@ -651,30 +841,24 @@ where
                 && active.len() < concurrency
                 && position < pending.len()
             {
-                let (index, target) = &pending[position];
+                let (index, targets) = &pending[position];
                 let index = *index;
                 if !can_launch_step(wave[index], wave, &active, ctx, attesting) {
                     position += 1;
                     continue;
                 }
-                if let Some(target) = target {
-                    match preparations
-                        .get_mut(target)
-                        .expect("scheduled target")
-                        .poll()
-                    {
-                        None => {
-                            position += 1;
-                            continue;
-                        }
-                        Some(Err(error)) => {
-                            first_failed_index.get_or_insert(index);
-                            completed.push(prep_failure(index, wave[index], target, error));
-                            pending.remove(position);
-                            continue;
-                        }
-                        Some(Ok(())) => {}
+                match poll_step_preparations(targets, preparations) {
+                    PrepPollState::Failed { target, error } => {
+                        first_failed_index.get_or_insert(index);
+                        completed.push(prep_failure(index, wave[index], &target, &error));
+                        pending.remove(position);
+                        continue;
                     }
+                    PrepPollState::Waiting => {
+                        position += 1;
+                        continue;
+                    }
+                    PrepPollState::Ready => {}
                 }
                 pending.remove(position);
                 active.push(launch(index, wave[index], ctx, mode)?);

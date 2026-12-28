@@ -59,6 +59,7 @@ from cayu.tools._terminal_bounds import (
     MAX_TOOL_TERMINAL_PAYLOAD_BYTES,
     TERMINAL_PAYLOAD_FIT_MARGIN_BYTES,
     bounded_terminal_result,
+    call_payload_bound,
     spec_with_terminal_payload_bound,
     tool_result_fits,
 )
@@ -73,6 +74,7 @@ from cayu.workspaces.base import (
     WorkspaceLineRead,
     WorkspaceLineReader,
     WorkspaceLineSpan,
+    WorkspacePathExcludedError,
     WorkspaceReadOffsetError,
     WorkspaceReadResult,
     WorkspaceRevisionMismatchError,
@@ -396,6 +398,7 @@ def _read_file_tool_spec(
 
 
 class ReadFileTool(Tool):
+    runs_in_place = True
     spec = _read_file_tool_spec(
         default_attachment_limit_bytes=DEFAULT_ATTACHMENT_LIMIT_BYTES,
         max_attachment_limit_bytes=DEFAULT_MAX_ATTACHMENT_LIMIT_BYTES,
@@ -590,7 +593,7 @@ class ReadFileTool(Tool):
         # A page never asks for more text than the result may hold. Escaped
         # text can still outgrow it, so read a smaller page until the result
         # fits; its next_offset and truncated fields then stay accurate.
-        terminal_bound = self.spec.max_terminal_payload_bytes
+        terminal_bound = call_payload_bound(self, ctx)
         if terminal_bound is not None:
             framing = min(_READ_RESULT_FRAMING_BYTES, terminal_bound // 4)
             max_bytes = min(max_bytes, terminal_bound - framing)
@@ -2662,6 +2665,7 @@ def _validate_artifact_readers(
 class EditFileTool(Tool):
     """Apply exact text replacements to one existing workspace file."""
 
+    runs_in_place = True
     spec = ToolSpec(
         display=ToolDisplay(verb="Edited", noun="file"),
         name="edit_file",
@@ -2803,11 +2807,9 @@ class EditFileTool(Tool):
                     )
                 read = edited.read
         except FileNotFoundError:
-            return ToolResult(
-                content=f"Edit refused: workspace file not found: {path}.",
-                structured={"path": path, "reason": "not_found"},
-                is_error=True,
-            )
+            return _missing_mutation_target_result("Edit", path)
+        except WorkspacePathExcludedError:
+            return _excluded_path_result("Edit", path)
         except WorkspaceRevisionMismatchError as exc:
             return _stale_mutation_result("Edit", path, exc)
         planned = _plan_text_edit(
@@ -2853,7 +2855,7 @@ class EditFileTool(Tool):
             except WorkspaceRevisionMismatchError as exc:
                 return _stale_mutation_result("Edit", path, exc)
             except FileNotFoundError:
-                return _missing_workspace_file_result("Edit", path)
+                return _missing_mutation_target_result("Edit", path)
             except WorkspaceContentTransferError:
                 return _content_transfer_failed_result("Edit", path)
         after_sha256 = mutation.after_sha256
@@ -2907,6 +2909,7 @@ def _plan_text_edit(
                 "total_bytes": read.total_bytes,
                 "max_bytes": max_bytes,
                 "reason": "file_truncated",
+                "mutated": False,
             },
             is_error=True,
         )
@@ -2921,6 +2924,7 @@ def _plan_text_edit(
                 "expected_revision": expected_revision,
                 "actual_revision": read.revision,
                 "reason": "stale_content",
+                "mutated": False,
             },
             is_error=True,
         )
@@ -2929,7 +2933,12 @@ def _plan_text_edit(
     except UnicodeDecodeError:
         return ToolResult(
             content=f"Edit refused: {path} is not valid UTF-8 text.",
-            structured={"path": path, "encoding": "utf-8", "reason": "invalid_encoding"},
+            structured={
+                "path": path,
+                "encoding": "utf-8",
+                "reason": "invalid_encoding",
+                "mutated": False,
+            },
             is_error=True,
         )
 
@@ -2950,6 +2959,7 @@ def _plan_text_edit(
                     "edit_index": index,
                     "expected_replacements": edit.expected_replacements,
                     "actual_replacements": actual_replacements,
+                    "mutated": False,
                 },
                 is_error=True,
             )
@@ -2970,6 +2980,7 @@ def _plan_text_edit(
                     "first_edit_index": previous[3],
                     "second_edit_index": current[3],
                     "reason": "overlapping_edits",
+                    "mutated": False,
                 },
                 is_error=True,
             )
@@ -2990,6 +3001,7 @@ def _plan_text_edit(
                 "after_bytes": projected_bytes,
                 "max_bytes": max_bytes,
                 "reason": "result_too_large",
+                "mutated": False,
             },
             is_error=True,
         )
@@ -3010,6 +3022,7 @@ def _plan_text_edit(
 class DeleteFileTool(Tool):
     """Delete one workspace file only when its content precondition matches."""
 
+    runs_in_place = True
     spec = ToolSpec(
         display=ToolDisplay(verb="Deleted", noun="file"),
         name="delete_file",
@@ -3082,11 +3095,9 @@ class DeleteFileTool(Tool):
         try:
             read = await workspace.read_bytes(path, max_bytes=max_bytes)
         except FileNotFoundError:
-            return ToolResult(
-                content=f"Delete refused: workspace file not found: {path}.",
-                structured={"path": path, "reason": "not_found"},
-                is_error=True,
-            )
+            return _missing_mutation_target_result("Delete", path)
+        except WorkspacePathExcludedError:
+            return _excluded_path_result("Delete", path)
         if read.truncated:
             return ToolResult(
                 content=(
@@ -3098,6 +3109,7 @@ class DeleteFileTool(Tool):
                     "total_bytes": read.total_bytes,
                     "max_bytes": max_bytes,
                     "reason": "file_truncated",
+                    "mutated": False,
                 },
                 is_error=True,
             )
@@ -3113,6 +3125,7 @@ class DeleteFileTool(Tool):
                     "expected_revision": expected_revision,
                     "actual_revision": read.revision,
                     "reason": "stale_content",
+                    "mutated": False,
                 },
                 is_error=True,
             )
@@ -3124,7 +3137,7 @@ class DeleteFileTool(Tool):
         except WorkspaceRevisionMismatchError as exc:
             return _stale_mutation_result("Delete", path, exc)
         except FileNotFoundError:
-            return _missing_workspace_file_result("Delete", path)
+            return _missing_mutation_target_result("Delete", path)
         return ToolResult(
             content=f"Deleted {path} ({len(read.content)} bytes).",
             structured={
@@ -3150,6 +3163,7 @@ class WriteFileTool(Tool):
     on ``CayuApp()`` don't catch this: its default in-memory store makes its own key.
     """
 
+    runs_in_place = True
     spec = ToolSpec(
         display=ToolDisplay(verb="Wrote", noun="file"),
         name="write_file",
@@ -3250,6 +3264,7 @@ class WriteFileTool(Tool):
                     "bytes": len(encoded),
                     "max_bytes": max_bytes,
                     "encoding": "utf-8",
+                    "mutated": False,
                 },
                 is_error=True,
             )
@@ -3266,13 +3281,20 @@ class WriteFileTool(Tool):
         except FileExistsError:
             return ToolResult(
                 content=f"Write refused: workspace file already exists: {path}.",
-                structured={"path": path, "mode": mode, "reason": "already_exists"},
+                structured={
+                    "path": path,
+                    "mode": mode,
+                    "reason": "already_exists",
+                    "mutated": False,
+                },
                 is_error=True,
             )
+        except WorkspacePathExcludedError:
+            return _excluded_path_result("Write", path)
         except WorkspaceRevisionMismatchError as exc:
             return _stale_mutation_result("Write", path, exc)
         except FileNotFoundError:
-            return _missing_workspace_file_result("Write", path)
+            return _missing_mutation_target_result("Write", path)
         except WorkspaceContentTransferError:
             return _content_transfer_failed_result("Write", path)
         return ToolResult(
@@ -3289,6 +3311,7 @@ class WriteFileTool(Tool):
 
 
 class ListFilesTool(Tool):
+    runs_in_place = True
     spec = ToolSpec(
         display=ToolDisplay(verb="Listed files"),
         name="list_files",
@@ -3393,7 +3416,7 @@ class ListFilesTool(Tool):
                 raise ValueError("Tool argument `max_result_bytes` must be at least 4096.")
             # Pages are fitted before next_offset is computed, so the declared
             # terminal bound limits the page rather than cutting it afterwards.
-            terminal_bound = self.spec.max_terminal_payload_bytes
+            terminal_bound = call_payload_bound(self, ctx)
             if terminal_bound is not None:
                 max_result_bytes = min(
                     max_result_bytes, terminal_bound - TERMINAL_PAYLOAD_FIT_MARGIN_BYTES - 1024
@@ -3838,6 +3861,9 @@ def _require_revision(args: dict, key: str) -> str:
     return value
 
 
+# ``mutated: False`` in the results below, and in every refusal of edit_file,
+# write_file and delete_file, records that the tool returned before it changed
+# the workspace. A run's evidence reads it, so set it only where that is certain.
 def _stale_mutation_result(
     operation: str,
     path: str,
@@ -3853,6 +3879,7 @@ def _stale_mutation_result(
             "expected_revision": error.expected_revision,
             "actual_revision": error.actual_revision,
             "reason": "stale_content",
+            "mutated": False,
         },
         is_error=True,
     )
@@ -3866,6 +3893,25 @@ def _missing_workspace_file_result(operation: str, path: str) -> ToolResult:
     )
 
 
+def _missing_mutation_target_result(operation: str, path: str) -> ToolResult:
+    return ToolResult(
+        content=f"{operation} refused: workspace file not found: {path}.",
+        structured={"path": path, "reason": "not_found", "mutated": False},
+        is_error=True,
+    )
+
+
+def _excluded_path_result(operation: str, path: str) -> ToolResult:
+    return ToolResult(
+        content=(
+            f"{operation} refused: {path} is outside this workspace's source, which leaves "
+            "that path out. Nothing was changed."
+        ),
+        structured={"path": path, "reason": "path_excluded", "mutated": False},
+        is_error=True,
+    )
+
+
 def _content_transfer_failed_result(operation: str, path: str) -> ToolResult:
     # The workspace refused before its only mutation, so the outcome is known.
     return ToolResult(
@@ -3873,7 +3919,7 @@ def _content_transfer_failed_result(operation: str, path: str) -> ToolResult:
             f"{operation} refused: the content for {path} did not reach the workspace intact. "
             "Nothing was changed; the same call can be retried."
         ),
-        structured={"path": path, "reason": "content_transfer_failed"},
+        structured={"path": path, "reason": "content_transfer_failed", "mutated": False},
         is_error=True,
     )
 

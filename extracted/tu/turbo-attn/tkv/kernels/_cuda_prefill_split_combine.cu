@@ -26,6 +26,10 @@
 // Every row with m == -inf (no split saw any KV) writes zeros, matching
 // the all-masked convention of the single-CTA path.
 //
+// A learnable sink is one more split of the row, with o = 0 and the sink's
+// logit for its LSE: it adds to the denominator and nothing to the numerator,
+// so it is read from the sink itself and has no partial.
+//
 // D-SPLIT CONTRACT (what this kernel assumes about the partial layout).
 // At padded head_dim >= 512 the mainloop computes O in ``o_dsplit``
 // disjoint column passes (Route 1, TurboAttnCute._resolve_o_dsplit).
@@ -86,10 +90,6 @@
 // _tkv_aux_adapter.cpp) loads, and in process, where the same pipeline
 // launches this kernel's host stub as the device-only build's reference
 // (tests/kernels/test_aux_devmod_sass.py).
-#ifndef TQ_DEVICE_ONLY
-#include <c10/cuda/CUDAStream.h>
-#include <torch/extension.h>
-#endif
 #include <cuda_bf16.h>
 #include <cuda_runtime.h>
 #include "_tkv_pdl.cuh"
@@ -104,6 +104,7 @@
 namespace {
 
 constexpr int kThreads = TQ_COMBINE_THREADS;
+constexpr int kConsume = 1, kFold = 2;
 
 // Loads of one column issued ahead of its FMA chain. The chain itself stays
 // one fmaf per finite split in split order, so unrolling changes when the
@@ -134,7 +135,7 @@ __device__ __forceinline__ float fma_splits(float acc, const float* __restrict__
 __global__ __launch_bounds__(kThreads) void tq_prefill_split_combine_kernel(
     const float* __restrict__ o_accum,    // (S, T, H, D)
     const float* __restrict__ lse_accum,  // (S, T, H)
-    __nv_bfloat16* __restrict__ out,      // (T, H, D)
+    void* out,                            // (T, H, D): bf16, or fp32 under kFold
     float* __restrict__ lse_out,          // (T, H) or nullptr
     const int num_splits,
     const int num_tokens,
@@ -151,12 +152,20 @@ __global__ __launch_bounds__(kThreads) void tq_prefill_split_combine_kernel(
     const long long out_stride_head,
     const long long lse_out_stride_tok,
     const long long lse_out_stride_head,
-    // Nonzero: discard each consumed o_accum line from L2 (see the header).
+    // kConsume: discard each consumed o_accum line from L2 (see the header).
     // The host sets it only for a layout where every line lies in one row.
-    const int consume)
+    // kFold: the output is a partial again, which may be split 0 itself: a row's
+    // LSEs are read before one is written, and a column before it is written.
+    const int mode,
+    // The sink's logits, or null; strides in elements, 0 across tokens for one
+    // logit per head.
+    const float* __restrict__ sink,
+    const long long sink_stride_tok,
+    const long long sink_stride_head)
 {
-    // Dynamic smem: the row's num_splits LSEs, padded by the host to a whole
-    // number of float4s (_tkv_aux_host.h, prefill_split_combine): the
+    const bool consume = mode == kConsume, fold = mode == kFold;
+    // Dynamic smem: the row's num_splits LSEs and a sink's behind them, padded
+    // by the host to a whole number of float4s (_tkv_combine_emit.h): the
     // compiler's vector loads of the split tail read up to the next 16 bytes.
     extern __shared__ float lse_s[];
 
@@ -173,6 +182,9 @@ __global__ __launch_bounds__(kThreads) void tq_prefill_split_combine_kernel(
     // ── Pass 1: the row's LSEs, read from global memory once per CTA. ──
     for (int s = threadIdx.x; s < num_splits; s += kThreads) {
         lse_s[s] = lse_base[(long long)s * lse_stride_split];
+    }
+    if (sink != nullptr && threadIdx.x == 0) {
+        lse_s[num_splits] = sink[(long long)tok * sink_stride_tok + (long long)head * sink_stride_head];
     }
     __syncthreads();
 
@@ -194,11 +206,14 @@ __global__ __launch_bounds__(kThreads) void tq_prefill_split_combine_kernel(
         m = fmaxf(m, __shfl_xor_sync(0xffffffffu, m, o));
         live = max(live, __shfl_xor_sync(0xffffffffu, live, o));
     }
+    const float sink_lse = sink != nullptr ? lse_s[num_splits] : -CUDART_INF_F;
+    m = fmaxf(m, sink_lse);
     const bool empty = !isfinite(m);
 
     float sum_w = 0.0f;
     if (!empty) {
         for (int s = 0; s < live; ++s) sum_w += __expf(lse_s[s] - m);
+        if (sink != nullptr) sum_w += __expf(sink_lse - m);
     }
     // sum_w >= 1 whenever any split is finite (its own term is exp(0)),
     // so the reciprocal is safe on the non-empty branch.
@@ -210,12 +225,15 @@ __global__ __launch_bounds__(kThreads) void tq_prefill_split_combine_kernel(
             empty ? -CUDART_INF_F : (m + __logf(sum_w));
     }
 
-    __nv_bfloat16* __restrict__ out_row =
-        out + (long long)tok * out_stride_tok + (long long)head * out_stride_head;
+    const long long row_at = (long long)tok * out_stride_tok + (long long)head * out_stride_head;
+    auto write = [&](int d, float x) {
+        if (fold) static_cast<float*>(out)[row_at + d] = x;
+        else static_cast<__nv_bfloat16*>(out)[row_at + d] = __float2bfloat16(x);
+    };
 
     if (empty) {
         for (int d = threadIdx.x; d < head_dim; d += kThreads) {
-            out_row[d] = __float2bfloat16(0.0f);
+            write(d, 0.0f);
         }
         tkv_pdl_launch_dependents();
         return;
@@ -235,7 +253,7 @@ __global__ __launch_bounds__(kThreads) void tq_prefill_split_combine_kernel(
             s += kUnroll / 2;
         }
         for (; s < live; ++s) acc = fma_splits<1>(acc, o_base, lse_s, s, m, o_stride_split, d);
-        out_row[d] = __float2bfloat16(acc * inv_sum);
+        write(d, acc * inv_sum);
         if (consume) {
             // The warp's 32 columns of every split are one 128-byte line per
             // split (head_dim % 32 == 0 keeps the trip count warp-uniform).
@@ -272,23 +290,9 @@ tkv_split_combine_meta_kernel<TKV_COMBINE_META_FIELDS(TKV_COMBINE_META_ARG) TKV_
 [[maybe_unused]] static const void* const tkv_split_combine_kernel_table[] = {
     (const void*)tq_prefill_split_combine_kernel};
 #else
-#include "_tkv_aux_host.h"
-
-void tq_prefill_split_combine(
-    torch::Tensor o_accum,
-    torch::Tensor lse_accum,
-    torch::Tensor out,
-    c10::optional<torch::Tensor> lse_out,
-    bool consume)
+void tkv_split_combine_inproc(TkvCombineMeta* m, const void** k)
 {
-    static const tkv_aux::CombineVariant* v = [] {
-        auto* c = new tkv_aux::CombineVariant;
-        c->k[0] = (const void*)tq_prefill_split_combine_kernel;
-        c->stubs = true;
-        c->m = TkvCombineMeta{TKV_AUX_META_ABI, kThreads};
-        c->file = "tkv_prefill_split_combine (in process)";
-        return c;
-    }();
-    tkv_aux::prefill_split_combine(*v, o_accum, lse_accum, out, lse_out, consume);
+    *m = TkvCombineMeta{TKV_AUX_META_ABI, kThreads};
+    k[0] = (const void*)tq_prefill_split_combine_kernel;
 }
 #endif

@@ -97,6 +97,7 @@ from agntspace.api.routes.video_edit import router as video_edit_router
 from agntspace.api.routes.watcher import router as watcher_router
 from agntspace.api.routes.wiki import router as wiki_router
 from agntspace.api.routes.work_queue import router as work_queue_router
+from agntspace.api.routes.workflow_runs import router as workflow_runs_router
 from agntspace.api.websocket.browser import ws_browser_handler
 from agntspace.api.websocket.canvas import CanvasService, ws_canvas_handler
 from agntspace.api.websocket.handler import ws_chat_handler
@@ -1349,6 +1350,9 @@ async def lifespan(app: FastAPI):
     vault_paths = VaultPaths(settings.root_dir)
     vault = VaultReader(vault_path, paths=vault_paths)
     writer = VaultWriter(vault_path, paths=vault_paths)
+    contract = ContractEnforcer(vault_path, paths=vault_paths)
+    vault.bind_privacy(contract)
+    writer.bind_privacy(contract)
 
     # 2026-05-12 perf: turn on the VaultReader's ``list_files`` TTL cache
     # for boot-time consumer fan-out. On Wolf's 1700-article Windows
@@ -1368,6 +1372,7 @@ async def lifespan(app: FastAPI):
 
     # Core services
     memory = ConversationMemory(db, db_read=db_read)
+    memory.bind_privacy(contract)
     # Clean up any legacy empty conversation rows left behind by earlier versions
     # that auto-created a row on WebSocket connect.
     try:
@@ -1832,6 +1837,8 @@ async def lifespan(app: FastAPI):
             "in finance.db only (rows still in agntspace.db are read-only fallback "
             "and will be picked up on the next boot).",
         )
+    finance_ledger.bind_privacy(contract, merchant_resolver)
+    await finance_ledger.refresh_privacy()
     app.state.finance_db = finance_db
     app.state.finance_db_read = finance_db_read
     app.state.finance_ledger = finance_ledger
@@ -2131,7 +2138,6 @@ async def lifespan(app: FastAPI):
 
     task_service = TaskService(vault, writer)
     trust_service = TrustService(vault, writer)
-    contract = ContractEnforcer(vault_path, paths=vault_paths)
 
     # Focus sessions — deterministic user timer (no LLM anywhere). Lives on
     # agntspace.db via service-owned schema (ErrorLogger pattern). Session
@@ -4145,9 +4151,12 @@ async def lifespan(app: FastAPI):
     # ``prompt_focus`` from YAML (Rule #12).
     from agntspace.finance.ingest import ReceiptIngest
     from agntspace.finance.suggestions import SuggestionEngine
+    from agntspace.llm.device_private import DeviceOnlyProvider, FinanceModel
 
+    app.state.private_provider = DeviceOnlyProvider(settings.llm)
+    app.state.finance_model = FinanceModel(contract, llm, app.state.private_provider)
     receipt_ingest = ReceiptIngest(
-        llm=llm,
+        llm=app.state.finance_model,
         merchants=merchant_resolver,
         writer=writer,
         ledger=finance_ledger,
@@ -4170,7 +4179,7 @@ async def lifespan(app: FastAPI):
         ledger=finance_ledger,
         merchants=merchant_resolver,
         project_service=project_service,
-        llm=llm,
+        llm=app.state.finance_model,
         skill_loader=skills,
     )
     receipt_ingest._suggestions = suggestion_engine  # noqa: SLF001
@@ -4952,29 +4961,38 @@ async def lifespan(app: FastAPI):
         contract_action="search",
     )
 
-    # Register generic workflow execution tool (supervisor-driven)
+    # The run_workflow tool starts a STORED run (WFL1-02) and returns at once:
+    # the run is carried out by the work queue and reports its end into the
+    # conversation it was started from. It never waits for the run.
     async def _run_workflow_handler(inp: dict) -> dict:
-        wf_id = inp.get("workflow", "")
+        wf_id = str(inp.get("workflow") or "").strip()
         wf_defs = app.state.workflow_defs
         if not wf_id:
             return {"available_workflows": list(wf_defs.keys())}
-        wf = wf_defs.get(wf_id)
-        if not wf:
-            return {"error": f"Unknown workflow: {wf_id}", "available": list(wf_defs.keys())}
-        execution = await supervisor.execute(wf, context=inp.get("context", ""))
+        runs = getattr(app.state, "workflow_runs", None)
+        if runs is None:
+            return {"ok": False, "error": "Workflow runs are not available in this process."}
+        from agntspace.agent.agent import current_conversation_id
+        from agntspace.workflow_runs.service import RunProblem
+
+        try:
+            run = await runs.start(
+                wf_id, inputs=inp.get("inputs") if isinstance(inp.get("inputs"), dict) else None,
+                context=str(inp.get("context") or ""), started_by="agent",
+                conversation_id=current_conversation_id(),
+            )
+        except RunProblem as exc:
+            out = {"ok": False, "reason": exc.code, "error": exc.message, "problems": exc.problems}
+            if exc.code == "unknown_workflow":
+                out["available"] = list(wf_defs.keys())
+            return out
         return {
-            "workflow": execution.workflow_id,
-            "status": execution.status,
-            "iterations": execution.total_iterations,
-            "steps_executed": len(execution.step_results),
-            "results": [
-                {"step": r.step_id, "agent": r.agent_key, "summary": r.content[:300], "attempt": r.iteration}
-                for r in execution.step_results
-            ],
-            "supervisor_decisions": [
-                {"action": d["action"], "steps": d["steps"], "reason": d["reason"]}
-                for d in execution.supervisor_log
-            ],
+            "ok": True, "started": True, "run_id": run["id"], "workflow": run["workflow_id"],
+            "status": run["status"], "steps": [s["label"] for s in run["steps"] if s["counted"]],
+            "note": (
+                "The run started in the background and has NOT finished. It reports its end in this "
+                "conversation. Read its progress with get_workflow_run; never claim it finished."
+            ),
         }
 
     def _run_workflow_sync(inp: dict) -> dict:
@@ -4993,16 +5011,19 @@ async def lifespan(app: FastAPI):
         # literal version had dropped receipt-processing). The catalog is built
         # later in the lifespan, so the description is resolved lazily.
         description=(
-            "Execute a multi-agent workflow through its supervisor (adaptive step order, feedback loops, "
-            "parallelism, skips). The available workflow ids are the keys returned when this tool is called "
-            "with no workflow; pass the target as context (autoresearch: 'goal:<slug>' / 'task:<slug>' or a "
-            "question). NEVER claim a workflow ran unless this tool returned a status."
+            "Start a multi-agent workflow as a stored run, carried out in the background step by step under "
+            "its supervisor. Returns the run id at once; the run reports its end in this conversation. The "
+            "available workflow ids are the keys returned when this tool is called with no workflow; pass "
+            "the target as context (autoresearch: 'goal:<slug>' / 'task:<slug>' or a question) and the "
+            "workflow's declared inputs as inputs. NEVER claim a workflow started unless this tool returned "
+            "started, and NEVER claim it finished: read it with get_workflow_run."
         ),
         input_schema={
             "type": "object",
             "properties": {
                 "workflow": {"type": "string", "description": "Workflow ID (e.g., 'wiki-management', 'autoresearch')"},
-                "context": {"type": "string", "description": "Additional context for the workflow. For autoresearch: pass the target as 'goal:<slug>' or 'task:<slug>' or an ad-hoc question string.", "default": ""},
+                "context": {"type": "string", "description": "Free text for the run: the target or question. For autoresearch: 'goal:<slug>', 'task:<slug>' or an ad-hoc question.", "default": ""},
+                "inputs": {"type": "object", "description": "Values for the workflow's declared inputs, by input id"},
             },
             "required": ["workflow"],
         },
@@ -11164,7 +11185,7 @@ async def lifespan(app: FastAPI):
     for _wf_warning in workflow_catalog.supervisor_drift(orchestrator.agents):
         log.warning("workflow catalog: %s", _wf_warning)
     app.state.workflow_catalog = workflow_catalog
-    app.state.workflow_defs = workflow_catalog.defs  # the same dict the route, tool and CLI read
+    app.state.workflow_defs = workflow_catalog.defs  # a live view: what the route, the tool and the job read
 
     # ── Deliverable jobs (2026-09-10) ────────────────────────────────────
     # The chat front-door gate (agent/deliverable_gate.py) turns "research X
@@ -11250,7 +11271,7 @@ async def lifespan(app: FastAPI):
         # opens the `wq-deliverable-*` correlation scope, so every dispatch,
         # tool call and decision the workflow makes is one causal tree in
         # /decisions (Rule 17).
-        return await _wq_call(deliverable_runner.run, p, job_type=_DELIVERABLE_JOB)
+        return await _wq_call(deliverable_runner.run_job, p, job_type=_DELIVERABLE_JOB)
 
     # The queue's own wall clock must not be TIGHTER than the budget the YAML
     # promises, or a configured 1800s is silently a 900s (the queue's default)
@@ -11271,6 +11292,69 @@ async def lifespan(app: FastAPI):
     )
     # The gate can only enqueue once the agent can see the queue.
     agent._work_queue = work_queue  # noqa: SLF001
+
+    # ── Stored workflow runs (WFL1-02, 2026-12-27) ───────────────────────
+    # A run is kept in automation.db (its own connection — a transaction on
+    # the shared one can be split by another service's commit) and carried
+    # out one step per ``workflow_step`` job, on a queue lane of its own so a
+    # person's run never waits behind every ingest already in line. The route,
+    # ``agntspace workflow run`` and the agent's run tools share one service.
+    from agntspace.workflow_runs.engine import JOB_TYPE as _WF_STEP_JOB
+    from agntspace.workflow_runs.engine import LANE as _WF_LANE
+    from agntspace.workflow_runs.engine import WorkflowRunEngine
+    from agntspace.workflow_runs.goal_feed import make_goal_feed
+    from agntspace.workflow_runs.service import WorkflowRunService
+    from agntspace.workflow_runs.store import WorkflowRunStore
+
+    workflow_run_store = await WorkflowRunStore.open(settings.automation_db_path)
+    await workflow_run_store.init_schema()
+    app.state.workflow_run_store = workflow_run_store
+
+    def _make_run_supervisor() -> WorkflowSupervisor:
+        # A fresh supervisor per step: its review and self-correction state
+        # belongs to one step, never to whatever ran before it.
+        return WorkflowSupervisor(
+            orchestrator, llm, skill_loader=skills, decisions=decision_logger, activity=activity_logger,
+        )
+
+    async def _report_run_end(conversation_id: str, text: str) -> None:
+        # The path the chat's team job already uses: persisted in the
+        # conversation, and sent on to its channel when it came from one.
+        await deliverable_runner.say(conversation_id, text)
+
+    _run_slug = re.compile(r"^[a-z0-9][a-z0-9_-]{0,80}$")
+
+    def _run_input_exists(kind: str, value: str) -> bool:
+        if not _run_slug.match(value or ""):
+            return False
+        try:
+            if kind == "project":
+                return vault_paths.resolve(f"projects/{value}/PROJECT.md").is_file()
+            if kind == "knowledge_base":
+                return vault_paths.resolve(f"knowledge/{value}").is_dir()
+        except Exception:  # noqa: BLE001 — a path that does not resolve does not exist
+            return False
+        return False
+
+    workflow_run_engine = WorkflowRunEngine(
+        store=workflow_run_store, queue=work_queue, make_supervisor=_make_run_supervisor,
+        agent_installed=lambda key: key in orchestrator.agents, skill_loader=skills,
+        decisions=decision_logger, activity=activity_logger, notify=_report_run_end,
+        on_end=make_goal_feed(coach=coach, trust_service=trust_service),
+    )
+    work_queue.register_handler(
+        _WF_STEP_JOB, workflow_run_engine.handle, wall_clock_seconds=workflow_run_engine.config.job_wall_clock,
+    )
+    work_queue.add_lane(_WF_LANE, {_WF_STEP_JOB}, poll_seconds=workflow_run_engine.config.lane_poll)
+    app.state.workflow_run_engine = workflow_run_engine
+    app.state.workflow_runs = WorkflowRunService(
+        store=workflow_run_store, engine=workflow_run_engine, catalog=workflow_catalog,
+        exists=_run_input_exists, activity=activity_logger,
+    )
+    if _process_mode.should_dispatch_jobs(_proc_mode):
+        # Only the process that drains the queue puts back what a crash left
+        # in line without a job; its call is pinned by a test.
+        workflow_run_engine.start_sweeper()
 
     # Graph curator tools — Tier-A chat-driven entity-dedup curation.
     # The user can ask the librarian/philosopher to "audit my graph for
@@ -13234,6 +13318,15 @@ This skill was flagged as missing from **{agent_name}** during a health check.
     daily_cycle.stop()
     cron.stop()
     work_queue.stop()
+    _wf_engine = getattr(app.state, "workflow_run_engine", None)
+    if _wf_engine is not None:
+        _wf_engine.stop_sweeper()
+    _wf_store = getattr(app.state, "workflow_run_store", None)
+    if _wf_store is not None:
+        try:
+            await _wf_store.close()
+        except Exception:
+            log.debug("workflow run store close failed (non-fatal)", exc_info=True)
     # v2 (2026-05-11 evening) — cancel kanban reclaim loop. Idempotent
     # no-op when the service wasn't constructed or the loop didn't start.
     _kanban = getattr(app.state, "kanban", None)
@@ -13710,6 +13803,7 @@ def create_app() -> FastAPI:
     app.include_router(heartbeat_router, prefix="/api")
     app.include_router(watcher_router, prefix="/api")
     app.include_router(work_queue_router, prefix="/api")
+    app.include_router(workflow_runs_router, prefix="/api")
     from agntspace.api.routes.blueprints import router as blueprints_router
     app.include_router(blueprints_router, prefix="/api")
     from agntspace.api.routes.routines import router as routines_router
@@ -13836,7 +13930,12 @@ def create_app() -> FastAPI:
     from fastapi.responses import JSONResponse as _JSONResponse
 
     from agntspace.infra.path_security import PathEscape
+    from agntspace.security.vault_privacy import PrivateSourceUnavailable
     from agntspace.vault.article_guard import DuplicateArticleError
+
+    @app.exception_handler(PrivateSourceUnavailable)
+    async def unavailable_private_source(request: _Request, exc: PrivateSourceUnavailable):
+        return _JSONResponse({"detail": "File not found"}, status_code=404, headers={"Cache-Control": "no-store"})
 
     @app.exception_handler(DuplicateArticleError)
     async def duplicate_article_handler(request: _Request, exc: DuplicateArticleError):

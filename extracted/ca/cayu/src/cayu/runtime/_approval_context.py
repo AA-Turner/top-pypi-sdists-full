@@ -8,12 +8,12 @@ arguments or the policy's free-form metadata.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from typing import Any
 
 from cayu.approvals.authorization_grants import is_mandatory_approval
 from cayu.approvals.tools import ApprovalContext, ApprovalPolicyKind, ApprovalTaintSource
-from cayu.events import EventType
+from cayu.events import Event, EventType
 from cayu.runtime._session_queries import query_all_event_records
 from cayu.sessions.event_queries import EventQuery
 from cayu.sessions.store import SessionStore
@@ -36,6 +36,16 @@ TAINT_SOURCE_EVENT_TYPES = (
 )
 
 
+def brings_taint(event: Event) -> bool:
+    """Whether a source tool's event adds its labels: always, unless its result says otherwise.
+
+    A failed call counts too, since an error can carry outside text.
+    """
+
+    result = event.payload.get("result")
+    return not (isinstance(result, Mapping) and result.get("no_outside_content") is True)
+
+
 async def approval_context(
     *,
     session_store: SessionStore,
@@ -46,11 +56,13 @@ async def approval_context(
     taint_policy: TaintAwareToolPolicy | None,
     active_taint_labels: Iterable[str],
     same_round_sources: Iterable[str],
+    source_names: Callable[[str], Iterable[str]],
 ) -> ApprovalContext:
     """The context of the approval ``policy_result`` asks for on ``tool_name``.
 
     ``same_round_sources`` names the earlier calls in the same round whose labels
-    the gating call was authorized with, in order.
+    the gating call was authorized with, in order. ``source_names`` gives the names
+    whose labels a call of a tool brings.
     """
 
     matched: set[str] = set()
@@ -68,6 +80,7 @@ async def approval_context(
             taint_policy=taint_policy,
             labels=matched,
             same_round_sources=same_round_sources,
+            source_names=source_names,
         )
         if matched and taint_policy is not None
         else []
@@ -98,6 +111,7 @@ async def _taint_sources(
     taint_policy: TaintAwareToolPolicy,
     labels: set[str],
     same_round_sources: Iterable[str],
+    source_names: Callable[[str], Iterable[str]],
 ) -> list[ApprovalTaintSource]:
     """The earliest call that added each label: at most one source per matched label."""
 
@@ -112,7 +126,11 @@ async def _taint_sources(
     remaining = set(labels)
     sources: list[ApprovalTaintSource] = []
     candidates = [
-        *((record.event.tool_name, record.sequence) for record in sorted(records, key=_sequence)),
+        *(
+            (record.event.tool_name, record.sequence)
+            for record in sorted(records, key=_sequence)
+            if brings_taint(record.event)
+        ),
         *((name, None) for name in same_round_sources),
     ]
     for name, sequence in candidates:
@@ -120,7 +138,11 @@ async def _taint_sources(
             break
         if name is None:
             continue
-        added = remaining.intersection(taint_policy.labels_for_source_tool(name))
+        added = remaining.intersection(
+            label
+            for source in source_names(name)
+            for label in taint_policy.labels_for_source_tool(source)
+        )
         if added:
             sources.append(
                 ApprovalTaintSource(

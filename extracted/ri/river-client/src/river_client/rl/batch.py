@@ -74,6 +74,12 @@ class TrainingBatch(Sequence):
     def with_items(self, **changes):
         return TrainingBatch(replace(item, **changes) for item in self._items)
 
+    def scaled(self, scale):
+        """Fold a positive gradient_scale into each datum's normalization denominator."""
+        return TrainingBatch(
+            replace(item, denominator=item.denominator / scale) for item in self._items
+        )
+
     def with_proximal(self, rows, max_importance_weight):
         return TrainingBatch(
             replace(item, proximal=(row, max_importance_weight))
@@ -97,6 +103,21 @@ class TrainingBatch(Sequence):
             )
             for item in self._items
         ]
+
+
+def scale_batch(batch, scale):
+    """Fold a positive optimizer gradient_scale into a replay batch's advantages."""
+    if isinstance(batch, TrainingBatch):
+        return batch.scaled(scale)
+    return [
+        {
+            **datum,
+            "advantages": (
+                np.asarray(datum["advantages"], dtype=np.float64) * scale
+            ).astype(np.float32),
+        }
+        for datum in batch
+    ]
 
 
 def admission_window(order, count, max_skipped, uncounted=()):

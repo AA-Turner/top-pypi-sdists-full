@@ -1,4 +1,5 @@
-"""
+"""File splitter.
+
 Split out a monolithic file with many different runs of
 indexed_search.py. The resulting files are meant for use in
 get-figures.py.
@@ -34,6 +35,6 @@ for line in Path(filename).read_text().splitlines():
                 sfilename = f"{prefix}-O{optlevel}.out"
         else:
             sfilename = f"{prefix}.out"
-        sf = open(sfilename, "a")
+        sf = open(sfilename, "a")  # noqa: SIM115
     if sf:
         sf.write(line)

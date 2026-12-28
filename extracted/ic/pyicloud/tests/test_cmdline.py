@@ -15,6 +15,7 @@ from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock, PropertyMock, call, patch
 from uuid import uuid4
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import click
 import pytest
@@ -61,15 +62,18 @@ from pyicloud.services.notes.models.write import (
 )
 from pyicloud.services.notes.service import NoteLockedError, NoteNotFound
 from pyicloud.services.photos import (
+    PhotosServiceException,
     PhotoSyncOptions,
     PhotoSyncResult,
     run_photo_sync,
     watch_photo_sync,
 )
+from pyicloud.services.reminders import RemindersService
 from pyicloud.services.reminders.client import RemindersApiError, RemindersAuthError
 from pyicloud.services.reminders.models import (
     Alarm,
     AlarmWithTrigger,
+    DateTrigger,
     EarlyReminder,
     Hashtag,
     ListRemindersResult,
@@ -96,6 +100,10 @@ app = cli_module.app
 TEST_BASE = Path(tempfile.gettempdir()) / "python-test-results"
 TEST_BASE.mkdir(parents=True, exist_ok=True)
 TEST_ROOT = Path(tempfile.mkdtemp(prefix="test_cmdline-", dir=TEST_BASE))
+# Built at import time: ZoneInfo caches them, and tests may not read tzdata.
+TIME_ZONES = tuple(
+    ZoneInfo(name) for name in ("America/Montreal", "Europe/Luxembourg", "UTC")
+)
 
 
 class FakeDevice:
@@ -273,11 +281,24 @@ class FakePhotoAlbum:
         self.name = name
         self.fullname = f"{name}"
         self._photos = photos
+        self.date_ranges: list[tuple[datetime | None, datetime | None]] = []
 
     @property
     def photos(self) -> Iterator[FakePhoto]:
         """Return an iterator over the album's photos."""
         return iter(self._photos)
+
+    def photos_between(
+        self, start: datetime | None, end: datetime | None
+    ) -> Iterator[FakePhoto]:
+        """Record the requested range and return the photos captured in it."""
+        self.date_ranges.append((start, end))
+        return iter([
+            photo
+            for photo in self._photos
+            if (start is None or photo.asset_date >= start.astimezone(timezone.utc))
+            and (end is None or photo.asset_date < end.astimezone(timezone.utc))
+        ])
 
     def __len__(self) -> int:
         return len(self._photos)
@@ -800,6 +821,7 @@ class FakeReminders:
                 modified=datetime(2026, 3, 4, tzinfo=timezone.utc),
             ),
         }
+        self.reminder_updates = 0
         self.alarm_rows = {
             "Alarm/A": Alarm(
                 id="Alarm/A",
@@ -808,7 +830,7 @@ class FakeReminders:
                 trigger_id="Trigger/A",
             )
         }
-        self.trigger_rows: dict[str, LocationTrigger | VehicleTrigger] = {
+        self.trigger_rows: dict[str, LocationTrigger | DateTrigger | VehicleTrigger] = {
             "Trigger/A": LocationTrigger(
                 id="Trigger/A",
                 alarm_id="Alarm/A",
@@ -957,6 +979,8 @@ class FakeReminders:
         all_day: bool = False,
         time_zone: str | None = None,
         parent_reminder_id: str | None = None,
+        *,
+        alarm: bool = False,
     ) -> Reminder:
         """Create and store a new reminder, returning it."""
         next_id = f"Reminder/CREATED-{len(self.reminder_rows) + 1}"
@@ -975,11 +999,21 @@ class FakeReminders:
             created=datetime(2026, 3, 30, tzinfo=timezone.utc),
             modified=datetime(2026, 3, 30, tzinfo=timezone.utc),
         )
+        if alarm:
+            self.check_date_alarm(reminder)
         self.reminder_rows[reminder.id] = reminder
+        if alarm:
+            self.add_date_alarm(reminder)
         return reminder
+
+    @staticmethod
+    def check_date_alarm(reminder: Reminder) -> None:
+        """Validate a date alarm as the real service does."""
+        RemindersService.check_date_alarm(reminder)
 
     def update(self, reminder: Reminder) -> None:
         """Store the updated reminder."""
+        self.reminder_updates += 1
         self.reminder_rows[reminder.id] = reminder
 
     def delete(self, reminder: Reminder) -> None:
@@ -1016,6 +1050,21 @@ class FakeReminders:
             proximity=proximity,
             location_uid=f"location-{index}",
         )
+        self.alarm_rows[alarm.id] = alarm
+        self.trigger_rows[trigger.id] = trigger
+        reminder.alarm_ids.append(alarm.id)
+        return alarm, trigger
+
+    def add_date_alarm(self, reminder: Reminder) -> tuple[Alarm, DateTrigger]:
+        """Add and return a date alarm."""
+        index = len(self.alarm_rows) + 1
+        alarm = Alarm(
+            id=f"Alarm/{index}",
+            alarm_uid=f"alarm-{index}",
+            reminder_id=reminder.id,
+            trigger_id=f"Trigger/{index}",
+        )
+        trigger = DateTrigger(id=f"Trigger/{index}", alarm_id=alarm.id)
         self.alarm_rows[alarm.id] = alarm
         self.trigger_rows[trigger.id] = trigger
         reminder.alarm_ids.append(alarm.id)
@@ -5246,6 +5295,96 @@ def test_photos_extended_commands() -> None:
     assert json.loads(cursor_result.stdout)["sync_cursor"] == "photo-sync-root"
 
 
+class FakeSharedAlbumLibrary:
+    """New-style shared album fixture that records added photos."""
+
+    def __init__(self, title: str, *, error: Exception | None = None) -> None:
+        self.scope = "shared-album"
+        self.zone_id = {"zoneName": f"SharedCollection-{title}"}
+        self.title = title
+        self.added: list[Any] = []
+        self._error = error
+
+    def add_photos(  # pylint: disable=unused-argument
+        self, photos: list[Any], batch_id: str | None = None
+    ) -> list[Any]:
+        """Record the photos, or fail like the service would."""
+        if self._error is not None:
+            raise self._error
+        self.added.extend(photos)
+        return [
+            SimpleNamespace(
+                model_dump=lambda mode: {"jobID": "job-1", "status": "COMPLETED"}
+            )
+        ]
+
+
+def test_photos_add_to_shared_album() -> None:
+    """Photos are looked up in their library and added to the album by title."""
+
+    fake_api = FakeAPI()
+    libraries: dict[str, Any] = fake_api.photos.libraries
+    album = FakeSharedAlbumLibrary("Album Test")
+    libraries["SharedCollection-Other"] = FakeSharedAlbumLibrary("Other")
+    libraries["SharedCollection-Album Test"] = album
+
+    result = _invoke(
+        fake_api,
+        "photos",
+        "add-to-shared-album",
+        "photo-1",
+        "--shared-album",
+        "Album Test",
+        output_format="json",
+    )
+    text_result = _invoke(
+        fake_api,
+        "photos",
+        "add-to-shared-album",
+        "photo-1",
+        "--shared-album",
+        "Album Test",
+    )
+
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout) == {
+        "shared_album": "Album Test",
+        "photo_ids": ["photo-1"],
+        "jobs": [{"jobID": "job-1", "status": "COMPLETED"}],
+    }
+    assert text_result.exit_code == 0
+    assert "Added 1 photo(s) to shared album 'Album Test'." in text_result.stdout
+    assert [photo.id for photo in album.added] == ["photo-1", "photo-1"]
+
+
+def test_photos_add_to_shared_album_reports_errors() -> None:
+    """Unknown albums, unknown photos and service failures abort cleanly."""
+
+    fake_api = FakeAPI()
+    libraries: dict[str, Any] = fake_api.photos.libraries
+    libraries["SharedCollection-Broken"] = FakeSharedAlbumLibrary(
+        "Broken", error=PhotosServiceException("copy failed")
+    )
+
+    def add(photo_id: str, title: str) -> Result:
+        return _invoke(
+            fake_api,
+            "photos",
+            "add-to-shared-album",
+            photo_id,
+            "--shared-album",
+            title,
+        )
+
+    missing_album = add("photo-1", "Nope")
+    missing_photo = add("nope", "Broken")
+    failed = add("photo-1", "Broken")
+
+    assert str(missing_album.exception) == "No shared album named 'Nope' was found."
+    assert str(missing_photo.exception) == "No photo matched 'nope'."
+    assert str(failed.exception) == "copy failed"
+
+
 def test_photos_read_commands_accept_shared_library_keys() -> None:
     """List/get/download/changes should target explicit Shared Library keys."""
 
@@ -5335,6 +5474,64 @@ def test_photos_read_commands_accept_supported_shared_library_album_filters() ->
     assert json.loads(list_result.stdout)[0]["id"] == "shared-photo-1"
     assert get_result.exit_code == 0
     assert json.loads(get_result.stdout)["filename"] == "shared.jpg"
+
+
+def test_photos_list_filters_by_capture_date() -> None:
+    """--since and --until select a range; a bare --until date is inclusive."""
+
+    fake_api = FakeAPI()
+    album = fake_api.photos.all
+    inside = _invoke(
+        fake_api,
+        "photos",
+        "list",
+        "--since",
+        "2026-02-28",
+        "--until",
+        "2026-03-01",
+        output_format="json",
+    )
+    outside = _invoke(
+        fake_api,
+        "photos",
+        "list",
+        "--until",
+        "2026-02-28T23:00+00:00",
+        output_format="json",
+    )
+
+    assert inside.exit_code == 0
+    assert [photo["id"] for photo in json.loads(inside.stdout)] == ["photo-1"]
+    assert album.date_ranges[0] == (datetime(2026, 2, 28), datetime(2026, 3, 2))
+    assert outside.exit_code == 0
+    assert json.loads(outside.stdout) == []
+    assert album.date_ranges[1] == (
+        None,
+        datetime(2026, 2, 28, 23, tzinfo=timezone.utc),
+    )
+
+
+def test_photos_list_accepts_the_maximum_until_date() -> None:
+    """The last ISO date does not overflow when computing an exclusive end."""
+
+    fake_api = FakeAPI()
+    album = fake_api.photos.all
+    result = _invoke(
+        fake_api, "photos", "list", "--until", "9999-12-31", output_format="json"
+    )
+
+    assert result.exit_code == 0
+    assert [photo["id"] for photo in json.loads(result.stdout)] == ["photo-1"]
+    assert album.date_ranges == [(None, datetime.max.replace(tzinfo=timezone.utc))]
+
+
+def test_photos_list_rejects_an_invalid_date() -> None:
+    """A malformed --since or --until value is reported, not passed through."""
+
+    result = _invoke(FakeAPI(), "photos", "list", "--since", "2026-13-01")
+
+    assert result.exit_code != 0
+    assert "--since expects an ISO date or datetime" in str(result.exception)
 
 
 def test_photos_cloudkit_read_commands_reject_legacy_shared_stream_library() -> None:
@@ -6101,6 +6298,141 @@ def test_reminders_core_commands() -> None:
 
 
 @pytest.mark.timeout(10)
+def test_reminders_date_alarm_commands() -> None:
+    """--alarm adds a date alarm on create and update, after validating it."""
+
+    fake_api = FakeAPI()
+
+    created = _invoke(
+        fake_api,
+        "reminders",
+        "create",
+        "--list-id",
+        "INBOX",
+        "--title",
+        "Call mom",
+        "--due-date",
+        "2026-04-01T09:30:00-04:00",
+        "--time-zone",
+        "America/Montreal",
+        "--alarm",
+        output_format="json",
+    )
+    assert created.exit_code == 0
+    assert len(json.loads(created.stdout)["alarm_ids"]) == 1
+
+    rejected = _invoke(
+        fake_api,
+        "reminders",
+        "create",
+        "--list-id",
+        "INBOX",
+        "--title",
+        "No date",
+        "--alarm",
+    )
+    assert rejected.exit_code == 2
+    assert "--alarm needs a timed --due-date." in _plain_output(rejected)
+
+    before = list(fake_api.reminders.reminder_rows["Reminder/A"].alarm_ids)
+    updated = _invoke(
+        fake_api,
+        "reminders",
+        "update",
+        "Reminder/A",
+        "--due-date",
+        "2026-04-02T10:00:00+00:00",
+        "--alarm",
+        output_format="json",
+    )
+    assert updated.exit_code == 0
+    assert len(json.loads(updated.stdout)["alarm_ids"]) == len(before) + 1
+
+    alarm_only = _invoke(fake_api, "reminders", "update", "Reminder/A", "--alarm")
+    assert alarm_only.exit_code == 0
+
+    cleared = _invoke(
+        fake_api,
+        "reminders",
+        "update",
+        "Reminder/A",
+        "--clear-due-date",
+        "--alarm",
+    )
+    assert cleared.exit_code == 2
+    assert "--alarm needs a timed due date." in _plain_output(cleared)
+
+
+def _unknown_time_zones() -> Any:
+    """Make every zone lookup fail, as tests may not read the system tzdata."""
+    return patch(
+        "pyicloud.services.reminders._writes.ZoneInfo",
+        side_effect=ZoneInfoNotFoundError("no such zone"),
+    )
+
+
+@pytest.mark.parametrize(
+    ("zone_args", "message"),
+    [
+        (["--time-zone", "Mars/Olympus"], "Unknown time zone for a date alarm"),
+        (["--clear-time-zone"], "A date alarm needs an IANA time zone"),
+    ],
+)
+def test_reminders_alarm_is_validated_before_any_write(
+    zone_args: list[str], message: str
+) -> None:
+    """An alarm that cannot be written leaves the combined update unsaved."""
+
+    fake_api = FakeAPI()
+    before = list(fake_api.reminders.reminder_rows["Reminder/A"].alarm_ids)
+
+    with _unknown_time_zones():
+        result = _invoke(
+            fake_api,
+            "reminders",
+            "update",
+            "Reminder/A",
+            "--title",
+            "New title",
+            "--due-date",
+            "2026-04-02T10:00:00-04:00",
+            *zone_args,
+            "--alarm",
+        )
+
+    assert result.exit_code == 1
+    assert message in str(result.exception)
+    assert fake_api.reminders.reminder_updates == 0
+    assert fake_api.reminders.reminder_rows["Reminder/A"].alarm_ids == before
+
+
+def test_reminders_create_reports_an_invalid_alarm_time_zone() -> None:
+    """Creating with an alarm in an unknown zone fails cleanly, saving nothing."""
+
+    fake_api = FakeAPI()
+    before = set(fake_api.reminders.reminder_rows)
+
+    with _unknown_time_zones():
+        result = _invoke(
+            fake_api,
+            "reminders",
+            "create",
+            "--list-id",
+            "INBOX",
+            "--title",
+            "Call mom",
+            "--due-date",
+            "2026-04-01T09:30:00-04:00",
+            "--time-zone",
+            "Mars/Olympus",
+            "--alarm",
+        )
+
+    assert result.exit_code == 1
+    assert "Unknown time zone for a date alarm" in str(result.exception)
+    assert set(fake_api.reminders.reminder_rows) == before
+
+
 def test_reminders_subgroup_commands() -> None:
     """Reminder subgroup commands should expose alarm, hashtag, attachment, and
     recurrence flows.

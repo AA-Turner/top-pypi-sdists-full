@@ -15,9 +15,14 @@ Usage::
         ListCidrBlocksPaginator,
         ListCidrCollectionsPaginator,
         ListCidrLocationsPaginator,
+        ListHealthCheckSourcesPaginator,
+        ListHealthChecksBySourcePaginator,
         ListHealthChecksPaginator,
+        ListHostedZoneChangeBatchesPaginator,
         ListHostedZonesPaginator,
         ListQueryLoggingConfigsPaginator,
+        ListResourceRecordSetChangesPaginator,
+        ListResourceRecordSetProtectionsPaginator,
         ListResourceRecordSetsPaginator,
         ListVPCAssociationAuthorizationsPaginator,
     )
@@ -29,9 +34,14 @@ Usage::
         list_cidr_blocks_paginator: ListCidrBlocksPaginator = client.get_paginator("list_cidr_blocks")
         list_cidr_collections_paginator: ListCidrCollectionsPaginator = client.get_paginator("list_cidr_collections")
         list_cidr_locations_paginator: ListCidrLocationsPaginator = client.get_paginator("list_cidr_locations")
+        list_health_check_sources_paginator: ListHealthCheckSourcesPaginator = client.get_paginator("list_health_check_sources")
+        list_health_checks_by_source_paginator: ListHealthChecksBySourcePaginator = client.get_paginator("list_health_checks_by_source")
         list_health_checks_paginator: ListHealthChecksPaginator = client.get_paginator("list_health_checks")
+        list_hosted_zone_change_batches_paginator: ListHostedZoneChangeBatchesPaginator = client.get_paginator("list_hosted_zone_change_batches")
         list_hosted_zones_paginator: ListHostedZonesPaginator = client.get_paginator("list_hosted_zones")
         list_query_logging_configs_paginator: ListQueryLoggingConfigsPaginator = client.get_paginator("list_query_logging_configs")
+        list_resource_record_set_changes_paginator: ListResourceRecordSetChangesPaginator = client.get_paginator("list_resource_record_set_changes")
+        list_resource_record_set_protections_paginator: ListResourceRecordSetProtectionsPaginator = client.get_paginator("list_resource_record_set_protections")
         list_resource_record_sets_paginator: ListResourceRecordSetsPaginator = client.get_paginator("list_resource_record_sets")
         list_vpc_association_authorizations_paginator: ListVPCAssociationAuthorizationsPaginator = client.get_paginator("list_vpc_association_authorizations")
     ```
@@ -51,12 +61,22 @@ from .type_defs import (
     ListCidrCollectionsResponseTypeDef,
     ListCidrLocationsRequestPaginateTypeDef,
     ListCidrLocationsResponseTypeDef,
+    ListHealthChecksBySourceRequestPaginateTypeDef,
+    ListHealthChecksBySourceResponseTypeDef,
+    ListHealthCheckSourcesRequestPaginateTypeDef,
+    ListHealthCheckSourcesResponseTypeDef,
     ListHealthChecksRequestPaginateTypeDef,
     ListHealthChecksResponseTypeDef,
+    ListHostedZoneChangeBatchesRequestPaginateTypeDef,
+    ListHostedZoneChangeBatchesResponseTypeDef,
     ListHostedZonesRequestPaginateTypeDef,
     ListHostedZonesResponseTypeDef,
     ListQueryLoggingConfigsRequestPaginateTypeDef,
     ListQueryLoggingConfigsResponseTypeDef,
+    ListResourceRecordSetChangesRequestPaginateTypeDef,
+    ListResourceRecordSetChangesResponseTypeDef,
+    ListResourceRecordSetProtectionsRequestPaginateTypeDef,
+    ListResourceRecordSetProtectionsResponseTypeDef,
     ListResourceRecordSetsRequestPaginateTypeDef,
     ListResourceRecordSetsResponseTypeDef,
     ListVPCAssociationAuthorizationsRequestPaginateTypeDef,
@@ -72,9 +92,14 @@ __all__ = (
     "ListCidrBlocksPaginator",
     "ListCidrCollectionsPaginator",
     "ListCidrLocationsPaginator",
+    "ListHealthCheckSourcesPaginator",
+    "ListHealthChecksBySourcePaginator",
     "ListHealthChecksPaginator",
+    "ListHostedZoneChangeBatchesPaginator",
     "ListHostedZonesPaginator",
     "ListQueryLoggingConfigsPaginator",
+    "ListResourceRecordSetChangesPaginator",
+    "ListResourceRecordSetProtectionsPaginator",
     "ListResourceRecordSetsPaginator",
     "ListVPCAssociationAuthorizationsPaginator",
 )
@@ -134,6 +159,42 @@ class ListCidrLocationsPaginator(_ListCidrLocationsPaginatorBase):
         """
 
 if TYPE_CHECKING:
+    _ListHealthCheckSourcesPaginatorBase = AioPaginator[ListHealthCheckSourcesResponseTypeDef]
+else:
+    _ListHealthCheckSourcesPaginatorBase = AioPaginator  # type: ignore[assignment]
+
+class ListHealthCheckSourcesPaginator(_ListHealthCheckSourcesPaginatorBase):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/route53/paginator/ListHealthCheckSources.html#Route53.Paginator.ListHealthCheckSources)
+    [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_route53/paginators/#listhealthchecksourcespaginator)
+    """
+    def paginate(  # type: ignore[override]
+        self, **kwargs: Unpack[ListHealthCheckSourcesRequestPaginateTypeDef]
+    ) -> AioPageIterator[ListHealthCheckSourcesResponseTypeDef]:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/route53/paginator/ListHealthCheckSources.html#Route53.Paginator.ListHealthCheckSources.paginate)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_route53/paginators/#listhealthchecksourcespaginator)
+        """
+
+if TYPE_CHECKING:
+    _ListHealthChecksBySourcePaginatorBase = AioPaginator[ListHealthChecksBySourceResponseTypeDef]
+else:
+    _ListHealthChecksBySourcePaginatorBase = AioPaginator  # type: ignore[assignment]
+
+class ListHealthChecksBySourcePaginator(_ListHealthChecksBySourcePaginatorBase):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/route53/paginator/ListHealthChecksBySource.html#Route53.Paginator.ListHealthChecksBySource)
+    [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_route53/paginators/#listhealthchecksbysourcepaginator)
+    """
+    def paginate(  # type: ignore[override]
+        self, **kwargs: Unpack[ListHealthChecksBySourceRequestPaginateTypeDef]
+    ) -> AioPageIterator[ListHealthChecksBySourceResponseTypeDef]:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/route53/paginator/ListHealthChecksBySource.html#Route53.Paginator.ListHealthChecksBySource.paginate)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_route53/paginators/#listhealthchecksbysourcepaginator)
+        """
+
+if TYPE_CHECKING:
     _ListHealthChecksPaginatorBase = AioPaginator[ListHealthChecksResponseTypeDef]
 else:
     _ListHealthChecksPaginatorBase = AioPaginator  # type: ignore[assignment]
@@ -149,6 +210,26 @@ class ListHealthChecksPaginator(_ListHealthChecksPaginatorBase):
         """
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/route53/paginator/ListHealthChecks.html#Route53.Paginator.ListHealthChecks.paginate)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_route53/paginators/#listhealthcheckspaginator)
+        """
+
+if TYPE_CHECKING:
+    _ListHostedZoneChangeBatchesPaginatorBase = AioPaginator[
+        ListHostedZoneChangeBatchesResponseTypeDef
+    ]
+else:
+    _ListHostedZoneChangeBatchesPaginatorBase = AioPaginator  # type: ignore[assignment]
+
+class ListHostedZoneChangeBatchesPaginator(_ListHostedZoneChangeBatchesPaginatorBase):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/route53/paginator/ListHostedZoneChangeBatches.html#Route53.Paginator.ListHostedZoneChangeBatches)
+    [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_route53/paginators/#listhostedzonechangebatchespaginator)
+    """
+    def paginate(  # type: ignore[override]
+        self, **kwargs: Unpack[ListHostedZoneChangeBatchesRequestPaginateTypeDef]
+    ) -> AioPageIterator[ListHostedZoneChangeBatchesResponseTypeDef]:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/route53/paginator/ListHostedZoneChangeBatches.html#Route53.Paginator.ListHostedZoneChangeBatches.paginate)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_route53/paginators/#listhostedzonechangebatchespaginator)
         """
 
 if TYPE_CHECKING:
@@ -185,6 +266,46 @@ class ListQueryLoggingConfigsPaginator(_ListQueryLoggingConfigsPaginatorBase):
         """
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/route53/paginator/ListQueryLoggingConfigs.html#Route53.Paginator.ListQueryLoggingConfigs.paginate)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_route53/paginators/#listqueryloggingconfigspaginator)
+        """
+
+if TYPE_CHECKING:
+    _ListResourceRecordSetChangesPaginatorBase = AioPaginator[
+        ListResourceRecordSetChangesResponseTypeDef
+    ]
+else:
+    _ListResourceRecordSetChangesPaginatorBase = AioPaginator  # type: ignore[assignment]
+
+class ListResourceRecordSetChangesPaginator(_ListResourceRecordSetChangesPaginatorBase):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/route53/paginator/ListResourceRecordSetChanges.html#Route53.Paginator.ListResourceRecordSetChanges)
+    [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_route53/paginators/#listresourcerecordsetchangespaginator)
+    """
+    def paginate(  # type: ignore[override]
+        self, **kwargs: Unpack[ListResourceRecordSetChangesRequestPaginateTypeDef]
+    ) -> AioPageIterator[ListResourceRecordSetChangesResponseTypeDef]:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/route53/paginator/ListResourceRecordSetChanges.html#Route53.Paginator.ListResourceRecordSetChanges.paginate)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_route53/paginators/#listresourcerecordsetchangespaginator)
+        """
+
+if TYPE_CHECKING:
+    _ListResourceRecordSetProtectionsPaginatorBase = AioPaginator[
+        ListResourceRecordSetProtectionsResponseTypeDef
+    ]
+else:
+    _ListResourceRecordSetProtectionsPaginatorBase = AioPaginator  # type: ignore[assignment]
+
+class ListResourceRecordSetProtectionsPaginator(_ListResourceRecordSetProtectionsPaginatorBase):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/route53/paginator/ListResourceRecordSetProtections.html#Route53.Paginator.ListResourceRecordSetProtections)
+    [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_route53/paginators/#listresourcerecordsetprotectionspaginator)
+    """
+    def paginate(  # type: ignore[override]
+        self, **kwargs: Unpack[ListResourceRecordSetProtectionsRequestPaginateTypeDef]
+    ) -> AioPageIterator[ListResourceRecordSetProtectionsResponseTypeDef]:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/route53/paginator/ListResourceRecordSetProtections.html#Route53.Paginator.ListResourceRecordSetProtections.paginate)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_route53/paginators/#listresourcerecordsetprotectionspaginator)
         """
 
 if TYPE_CHECKING:

@@ -5,23 +5,24 @@ from __future__ import annotations
 import os
 import weakref
 import warnings
-from typing import Any, Literal, NoReturn, TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, Literal, NoReturn
 from collections.abc import Iterator
 
 from . import hdf5extension, utilsextension
 from .leaf import Leaf
 from .link import Link, SoftLink, ExternalLink
 from .node import Node, NotLoggedMixin
-from .path import check_name_validity, join_path, isvisiblename
+from .path import join_path, isvisiblename, check_name_validity
 from .filters import Filters
 from .registry import class_id_dict, get_class_by_name
 from .exceptions import (
     NodeError,
+    HDF5ExtError,
     NoSuchNodeError,
     NaturalNameWarning,
     PerformanceWarning,
 )
-from .unimplemented import UnImplemented, Unknown
+from .unimplemented import Unknown, UnImplemented
 from .misc.proxydict import ProxyDict
 
 if TYPE_CHECKING:
@@ -107,14 +108,14 @@ class Group(hdf5extension.Group, Node):
         nchild = group._v_nchildren
 
         # Add a Table child called 'table' under 'group'.
-        h5file.create_table(group, 'table', myDescription)
-        table = group.table          # get the table child instance
-        group.table = 'foo'          # set a Python attribute
+        h5file.create_table(group, "table", myDescription)
+        table = group.table  # get the table child instance
+        group.table = "foo"  # set a Python attribute
 
         # (PyTables warns you here about using the name of a child node.)
-        foo = group.table            # get a Python attribute
-        del group.table              # delete a Python attribute
-        table = group.table          # get the table child instance again
+        foo = group.table    # get a Python attribute
+        del group.table      # delete a Python attribute
+        table = group.table  # get the table child instance again
 
     Additionally, on interactive python sessions you may get autocompletions
     of children named as *valid python identifiers* by pressing the  `[Tab]`
@@ -276,8 +277,14 @@ class Group(hdf5extension.Group, Node):
     def __del__(self) -> None:
         if (
             self._v_isopen
-            and self._v_pathname in self._v_file._node_manager.registry
             and "_v_children" in self.__dict__
+            and (
+                manager := getattr(
+                    getattr(self, "_v_file", None), "_node_manager", None
+                )
+            )
+            is not None
+            and self._v_pathname in manager.registry
         ):
             # The group is going to be killed.  Rebuild weak references
             # (that Python cancelled just before calling this method) so
@@ -304,8 +311,7 @@ class Group(hdf5extension.Group, Node):
 
         if child_cid in class_id_dict:
             return class_id_dict[child_cid]  # look up group class
-        else:
-            return Group  # default group class
+        return Group  # default group class
 
     def _g_get_child_leaf_class(
         self, childname: str, warn: bool = True
@@ -327,30 +333,27 @@ class Group(hdf5extension.Group, Node):
 
         if child_cid in class_id_dict:
             return class_id_dict[child_cid]  # look up leaf class
-        else:
-            # Unknown or no ``CLASS`` attribute, try a guess.
-            child_cid2 = utilsextension.which_class(
-                self._v_objectid, childname
-            )
-            if child_cid2 == "UNSUPPORTED":
-                if warn:
-                    if child_cid is None:
-                        warnings.warn(
-                            "leaf ``%s`` is of an unsupported type; "
-                            "it will become an ``UnImplemented`` node"
-                            % self._g_join(childname)
-                        )
-                    else:
-                        warnings.warn(
-                            (
-                                "leaf ``%s`` has an unknown class ID ``%s``; "
-                                "it will become an ``UnImplemented`` node"
-                            )
-                            % (self._g_join(childname), child_cid)
-                        )
-                return UnImplemented
-            assert child_cid2 in class_id_dict
-            return class_id_dict[child_cid2]  # look up leaf class
+        # Unknown or no ``CLASS`` attribute, try a guess.
+        child_cid2 = utilsextension.which_class(self._v_objectid, childname)
+        if child_cid2 == "UNSUPPORTED":
+            if warn:
+                if child_cid is None:
+                    warnings.warn(
+                        f"leaf ``{self._g_join(childname)}`` is of an "
+                        f"unsupported type; it will become an "
+                        "``UnImplemented`` node",
+                        stacklevel=2,
+                    )
+                else:
+                    warnings.warn(
+                        f"leaf ``{self._g_join(childname)}`` has an "
+                        f"unknown class ID ``{child_cid}``; "
+                        "it will become an ``UnImplemented`` node",
+                        stacklevel=2,
+                    )
+            return UnImplemented
+        assert child_cid2 in class_id_dict
+        return class_id_dict[child_cid2]  # look up leaf class
 
     def _g_add_children_names(self) -> None:
         """Add children names to the group.
@@ -389,7 +392,6 @@ class Group(hdf5extension.Group, Node):
             (link_names, links),
             (unknown_names, unknown),
         ):
-
             for childname in childnames:
                 # See whether the name implies that the node is hidden.
                 # (Assigned values are entirely irrelevant.)
@@ -419,8 +421,8 @@ class Group(hdf5extension.Group, Node):
         node_type = self._g_get_objinfo(name)
         if node_type == "NoSuchNode":
             raise NoSuchNodeError(
-                "group ``%s`` does not have a child named ``%s``"
-                % (self._v_pathname, name)
+                f"group ``{self._v_pathname}`` does not have a child "
+                f"named ``{name}``"
             )
         return node_type
 
@@ -462,8 +464,8 @@ class Group(hdf5extension.Group, Node):
         """
         try:
             return self._f_get_child(childname)
-        except NoSuchNodeError:
-            raise IndexError(childname)
+        except NoSuchNodeError as exc:
+            raise IndexError(childname) from exc
 
     def _f_walknodes(self, classname: str | None = None) -> Iterator[Node]:
         """Iterate over descendant nodes.
@@ -483,7 +485,7 @@ class Group(hdf5extension.Group, Node):
 
             # Recursively print all the arrays hanging from '/'
             print("Arrays in the object tree '/':")
-            for array in h5file.root._f_walknodes('Array', recursive=True):
+            for array in h5file.root._f_walknodes("Array", recursive=True):
                 print(array)
 
         """
@@ -497,8 +499,9 @@ class Group(hdf5extension.Group, Node):
             # Recursive algorithm
             yield from self._f_walk_groups()
         else:
-            for group in self._f_walk_groups():
-                yield from group._f_iter_nodes(classname)
+            for group, descend in self._g_walk_groups():
+                if descend:
+                    yield from group._f_iter_nodes(classname)
 
     def _g_join(self, name: str) -> str:
         """Concatenate a name child object with the pathname of this group."""
@@ -510,11 +513,12 @@ class Group(hdf5extension.Group, Node):
     def _g_width_warning(self) -> None:
         """Issue a :exc:`PerformanceWarning` on too many children."""
         warnings.warn(
-            """\
-group ``%s`` is exceeding the recommended maximum number of children (%d); \
-be ready to see PyTables asking for *lots* of memory and possibly slow I/O."""
-            % (self._v_pathname, self._v_max_group_width),
+            f"group ``{self._v_pathname}`` is exceeding the recommended "
+            f"maximum number of children ({self._v_max_group_width}); "
+            "be ready to see PyTables asking for *lots* of memory and "
+            "possibly slow I/O.",
             PerformanceWarning,
+            stacklevel=2,
         )
 
     def _g_refnode(
@@ -541,8 +545,8 @@ be ready to see PyTables asking for *lots* of memory and possibly slow I/O."""
         # using ``File.get_node`` so they already exist in `self`.
         if (not isinstance(childnode, Link)) and childname in self:
             raise NodeError(
-                "group ``%s`` already has a child node named ``%s``"
-                % (self._v_pathname, childname)
+                f"group ``{self._v_pathname}`` already has a child node "
+                f"named ``{childname}``"
             )
 
         # Show a warning if there is an object attribute with that name.
@@ -552,6 +556,7 @@ be ready to see PyTables asking for *lots* of memory and possibly slow I/O."""
                 f"named ``{childname}``; you will not be able to use "
                 f"natural naming to access the child node",
                 NaturalNameWarning,
+                stacklevel=2,
             )
 
         # Check group width limits.
@@ -587,7 +592,8 @@ be ready to see PyTables asking for *lots* of memory and possibly slow I/O."""
 
         """
         # This can *not* be triggered because of the user.
-        assert childname in self, (
+        # The node need not be in the file: its creation may have failed.
+        assert childname in self._v_children or childname in self._v_hidden, (
             f"group ``{self._v_pathname}`` does not have a child node "
             f"named ``{childname}``"
         )
@@ -789,21 +795,34 @@ be ready to see PyTables asking for *lots* of memory and possibly slow I/O."""
         recursively iterate over all child groups in alphanumerical order, top
         to bottom (preorder), following the same procedure.
 
+        A group hard-linked to an ancestor is yielded, but its children are
+        not traversed again. Other hard links are traversed at each path.
+
         """
+        for group, _ in self._g_walk_groups():
+            yield group
+
+    def _g_walk_groups(self) -> Iterator[tuple[Group, bool]]:
+        """Yield groups and whether their children should be traversed."""
         self._g_check_open()
 
-        stack = [self]
-        yield self
+        ancestors = frozenset({self._get_obj_info().addr})
+        stack = [(self, ancestors)]
+        yield self, True
         # Iterate over the descendants
         while stack:
-            objgroup = stack.pop()
+            objgroup, ancestors = stack.pop()
             groupnames = sorted(objgroup._v_groups)
             # Sort the groups before delivering. This uses the groups names
             # for groups in tree (in order to sort() can classify them).
             for groupname in groupnames:
-                # TODO: check recursion
-                stack.append(objgroup._v_groups[groupname])
-                yield objgroup._v_groups[groupname]
+                group = objgroup._v_groups[groupname]
+                address = group._get_obj_info().addr
+                descend = address not in ancestors
+                if descend:
+                    # Per-path identities preserve non-cyclic alias branches.
+                    stack.append((group, ancestors | {address}))
+                yield group, descend
 
     def __delattr__(self, name: str) -> None:
         """Delete a Python attribute called name.
@@ -822,9 +841,9 @@ be ready to see PyTables asking for *lots* of memory and possibly slow I/O."""
         """
         try:
             super().__delattr__(name)  # nothing particular
-        except AttributeError as ae:
+        except AttributeError as exc:
             hint = " (use ``node._f_remove()`` if you want to remove a node)"
-            raise ae.__class__(str(ae) + hint)
+            raise exc.__class__(str(exc) + hint) from exc
 
     def __dir__(self) -> list[str]:
         """Autocomplete only children named as valid python identifiers.
@@ -886,10 +905,11 @@ be ready to see PyTables asking for *lots* of memory and possibly slow I/O."""
         mydict = self.__dict__
         if "__members__" in mydict and name in self.__members__:
             warnings.warn(
-                "group ``%s`` already has a child node named ``%s``; "
-                "you will not be able to use natural naming "
-                "to access the child node" % (self._v_pathname, name),
+                f"group ``{self._v_pathname}`` already has a child node "
+                f"named ``{name}``; you will not be able to use natural naming "
+                "to access the child node",
                 NaturalNameWarning,
+                stacklevel=2,
             )
 
         super().__setattr__(name, value)
@@ -952,9 +972,8 @@ be ready to see PyTables asking for *lots* of memory and possibly slow I/O."""
         if self._v_nchildren > 0:
             if not (recursive or force):
                 raise NodeError(
-                    "group ``%s`` has child nodes; "
-                    "please set `recursive` or `force` to true "
-                    "to remove it" % (self._v_pathname,)
+                    f"group ``{self._v_pathname}`` has child nodes; "
+                    "please set `recursive` or `force` to true to remove it"
                 )
 
             # First close all the descendents hanging from this group,
@@ -1053,10 +1072,9 @@ be ready to see PyTables asking for *lots* of memory and possibly slow I/O."""
             for childname in self._v_children:
                 if childname in dstparent:
                     raise NodeError(
-                        "destination group ``%s`` already has "
-                        "a node named ``%s``; "
+                        f"destination group ``{dstparent._v_pathname}`` "
+                        f"already has a node named ``{childname}``; "
                         "you may want to use the ``overwrite`` argument"
-                        % (dstparent._v_pathname, childname)
                     )
 
         use_hardlinks = kwargs.get("use_hardlinks", False)
@@ -1099,15 +1117,14 @@ be ready to see PyTables asking for *lots* of memory and possibly slow I/O."""
         ::
 
             >>> import tables
-            >>> f = tables.open_file('tables/tests/Tables_lzo2.h5')
+            >>> f = tables.open_file('tests/data/Tables_lzo2.h5')
             >>> print(f.root.group0)
             /group0 (Group) ''
             >>> f.close()
 
         """
         return (
-            f"{self._v_pathname} ({self.__class__.__name__}) "
-            f"{self._v_title!r}"
+            f"{self._v_pathname} ({self.__class__.__name__}) {self._v_title!r}"
         )
 
     def __repr__(self) -> str:
@@ -1118,7 +1135,7 @@ be ready to see PyTables asking for *lots* of memory and possibly slow I/O."""
         ::
 
             >>> import tables
-            >>> f = tables.open_file('tables/tests/Tables_lzo2.h5')
+            >>> f = tables.open_file('tests/data/Tables_lzo2.h5')
             >>> f.root.group0
             /group0 (Group) ''
               children := ['group1' (Group), 'tuple1' (Table)]
@@ -1129,7 +1146,7 @@ be ready to see PyTables asking for *lots* of memory and possibly slow I/O."""
             f"{childname!r} ({child.__class__.__name__})"
             for (childname, child) in self._v_children.items()
         ]
-        return f'{self!s}\n  children := [{", ".join(rep)}]'
+        return f"{self!s}\n  children := [{', '.join(rep)}]"
 
 
 # Special definition for group root
@@ -1170,7 +1187,12 @@ class RootGroup(Group):
         #   Update node attributes.
         self._g_new(ptfile, name, init=True)
         #   Open the node and get its object ID.
-        self._v_objectid = self._g_open()
+        self._v_objectid = None
+        try:
+            self._v_objectid = self._g_open()
+        except HDF5ExtError:
+            ptfile.close()
+            raise
 
         # Set disk attributes and read children names.
         #
@@ -1209,19 +1231,19 @@ class RootGroup(Group):
                 # Default is a Group class
                 child_class = Group
             return child_class(self, childname, new=False)
-        elif node_type == "Leaf":
+        if node_type == "Leaf":
             child_class = self._g_get_child_leaf_class(childname, warn=True)
             # Building a leaf may still fail because of unsupported types
             # and other causes.
             # return ChildClass(self, childname)  # uncomment for debugging
             try:
                 return child_class(self, childname)
-            except Exception as exc:  # XXX
+            except Exception as exc:
                 warnings.warn(
-                    "problems loading leaf ``%s``::\n\n"
-                    "  %s\n\n"
-                    "The leaf will become an ``UnImplemented`` node."
-                    % (self._g_join(childname), exc)
+                    f"problems loading leaf ``{self._g_join(childname)}``::\n\n"
+                    f"  {exc}\n\n"
+                    "The leaf will become an ``UnImplemented`` node.",
+                    stacklevel=2,
                 )
                 # If not, associate an UnImplemented object to it
                 return UnImplemented(self, childname)
@@ -1258,6 +1280,7 @@ class TransactionGroupG(NotLoggedMixin, Group):
             f"maximum ({self._v_max_group_width}); be ready to see PyTables "
             f"asking for *lots* of memory and possibly slow I/O",
             PerformanceWarning,
+            stacklevel=2,
         )
 
 
@@ -1273,6 +1296,7 @@ class TransactionG(NotLoggedMixin, Group):
             f"({self._v_max_group_width}); be ready to see PyTables "
             f"asking for *lots* of memory and possibly slow I/O",
             PerformanceWarning,
+            stacklevel=2,
         )
 
 
@@ -1293,6 +1317,7 @@ class MarkG(NotLoggedMixin, Group):
             f"be ready to see PyTables asking for *lots* of memory and "
             f"possibly slow I/O",
             PerformanceWarning,
+            stacklevel=2,
         )
 
     def _g_reset(self) -> None:

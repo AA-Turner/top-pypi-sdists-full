@@ -28,8 +28,9 @@ class FakeInvoke:
     def run(cmd, *args, **kwargs):
         result = FakeInvokeResult()
 
+        cmd = [environ.get("SHELL", "/bin/sh"), "-c", cmd]
+
         try:
-            cmd = [environ["SHELL"], cmd]
             try:
                 code = check_call(cmd)
             except CalledProcessError as e:

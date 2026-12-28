@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: DBUtils
-Version: 3.2.0
+Version: 3.2.1
 Summary: Database connections for multi-threaded environments.
 Author-email: Christoph Zwerschke <cito@online.de>
 License-Expression: MIT
@@ -25,6 +25,7 @@ Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
 Classifier: Topic :: Database
 Classifier: Topic :: Internet :: WWW/HTTP :: Dynamic Content
 Classifier: Topic :: Software Development :: Libraries :: Python Modules
@@ -49,7 +50,7 @@ to a database that can be used in all kinds of multi-threaded environments.
 The suite supports DB-API 2 compliant database interfaces
 and the classic PyGreSQL interface.
 
-The current version 3.2.0 of DBUtils supports Python versions 3.7 to 3.14.
+The current version 3.2.1 of DBUtils supports Python versions 3.7 to 3.15.
 
 **Please have a look at the [changelog](https://webwareforpython.github.io/DBUtils/changelog.html), because there were some breaking changes in version 2.0.**
 

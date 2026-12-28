@@ -48,6 +48,7 @@ from kornia.augmentation.container.ops import DataType
 from kornia.augmentation.container.params import ParamItem
 from kornia.augmentation.container.patch import PatchSequential
 from kornia.augmentation.container.video import VideoSequential
+from kornia.augmentation.utils.box_frames import _BOX_KEYS, _KEYPOINT_KEYS
 from kornia.constants import DataKey
 from kornia.geometry.boxes import Boxes
 from kornia.geometry.keypoints import Keypoints
@@ -58,7 +59,6 @@ if TYPE_CHECKING:
 __all__ = ["AugmentationAuditReport", "AugmentationAuditStep", "SpatialAudit", "audit"]
 
 _T = TypeVar("_T")
-_BOX_MODES = {DataKey.BBOX: "vertices_plus", DataKey.BBOX_XYXY: "xyxy_plus", DataKey.BBOX_XYWH: "xywh"}
 
 
 def _snapshot(value: _T) -> _T:
@@ -137,9 +137,12 @@ class SpatialAudit:
     """Hold the per-sample out-of-frame counts and round-trip errors of one keypoint or box input.
 
     ``report.spatial`` of an :class:`AugmentationAuditReport` has one entry per keypoint or box input, and each of its
-    tensor fields is ``(B,)``, one value per sample. ``out_of_frame_fraction`` divides by the total item count, so an
-    empty input has a NaN fraction. The round-trip statistics cover only finite errors, in pixels; a sample with no
-    finite error has NaN statistics and a zero ``roundtrip_valid_count``.
+    tensor fields is ``(B,)``, one value per sample. ``count`` holds the items present, and ``out_of_frame_fraction``
+    divides by it, so an empty input has a NaN fraction. ``out_of_frame`` and ``nonfinite`` count present items too.
+    A returned box row that holds no box is not present: a row the returned ``Boxes`` object marks invalid, or a
+    zero-extent row under a frame-named box key or ``"bbox_xywh"``. The
+    round-trip statistics cover only finite errors of present items, in pixels; a sample with no such error has NaN
+    statistics and a zero ``roundtrip_valid_count``.
 
     Convention:
         See :ref:`augmentation-audit`.
@@ -274,21 +277,75 @@ def _capture_warnings(sequence: AugmentationSequential, steps: list[Augmentation
     return []
 
 
-def _coordinates(value: DataType, key: DataKey) -> Tensor:
-    if (isinstance(value, Boxes) and key not in _BOX_MODES) or (
-        isinstance(value, Keypoints) and key != DataKey.KEYPOINTS
+def _coordinates(value: DataType, key: DataKey) -> tuple[Tensor, float, Tensor | None]:
+    """Return the stored coordinates, their offset from the pixel-centre frame of the image matrices, and box presence.
+
+    Edge-frame coordinates, the exclusive vertices of a ``Boxes`` object and the tensors of the edge-frame keys, are
+    half a pixel from that frame: the offset is ``0.5``. The pixel-centre keys and keypoints have offset ``0``.
+
+    The ``(B, N)`` presence mask is ``False`` for rows that hold no box: the rows a ``Boxes`` object marks invalid, and
+    the zero-extent rows of a tensor under a frame-named box key or ``"bbox_xywh"``, which the container removes and
+    exports as all-zero rows. It is ``None`` for keypoints and the bare box keys, whose zero rows the container
+    transforms as coordinates.
+    """
+    if (isinstance(value, Boxes) and key not in _BOX_KEYS) or (
+        isinstance(value, Keypoints) and key not in _KEYPOINT_KEYS
     ):
         raise ValueError("audit Boxes/Keypoints objects must match their data key.")
     if isinstance(value, (Boxes, Keypoints)):
         if value._N is not None:
             raise ValueError("audit does not support ragged Boxes or Keypoints constructed from lists.")
-        return value.data
+        if isinstance(value, Keypoints):
+            return value.data, 0.0, None
+        return value.data, 0.0 if value._inclusive else 0.5, value._valid
     if not isinstance(value, Tensor):
         raise ValueError("audit requires batched tensors, Boxes or Keypoints; ragged inputs are unsupported.")
-    if key in _BOX_MODES:
+    if key in _BOX_KEYS:
         # Match the container's public representation, including axis-aligned tensor exports.
-        return Boxes.from_tensor(value, mode=_BOX_MODES[key], validate_boxes=False).data
-    return value
+        spec = _BOX_KEYS[key]
+        if spec.bare:
+            legacy = Boxes._from_tensor(value, mode=spec.mode, validate_boxes=False, inclusive=True)
+            return legacy.data, 0.0, None
+        # The corners are built in at least float32, as ``x + w`` rounds in half precision; the pipeline's own labels
+        # keep their dtype. Zero extents are removed as the container removes them.
+        value = value.to(torch.promote_types(value.dtype, torch.float32))
+        boxes = Boxes._from_tensor(value, mode=spec.mode, validate_boxes=False, allow_empty=True)
+        return boxes.data, 0.0 if spec.pixel_centre else 0.5, boxes._valid
+    return value, 0.5 if key == DataKey.KEYPOINTS_EDGE else 0.0, None
+
+
+def _spatial_audits(
+    sources: dict[int, Tensor],
+    values: list[Any],
+    keys: list[DataKey],
+    shape: tuple[int, ...],
+    inverse: Tensor | None,
+    dtype: torch.dtype,
+) -> list[SpatialAudit]:
+    audits = []
+    for index, source in sources.items():
+        # A row the pipeline returns without a box has no round trip to measure; the pipeline removes the rows that
+        # hold no box in its input as well.
+        value = values[index]
+        result, offset, present = _coordinates(value, keys[index])
+        # Only continuous box bounds reach half a pixel beyond the first and last pixel centres.
+        # Legacy pickled Boxes still store inclusive endpoints.
+        region = keys[index] in _BOX_KEYS and not (isinstance(value, Boxes) and value._inclusive)
+        audits.append(
+            _spatial_audit(
+                source,
+                result,
+                keys[index],
+                index,
+                shape,
+                inverse,
+                dtype,
+                offset=offset,
+                present=present,
+                margin=0.5 if region else 0.0,
+            )
+        )
+    return audits
 
 
 def _capture(
@@ -367,33 +424,43 @@ def _spatial_audit(
     shape: tuple[int, ...],
     inverse: Tensor | None,
     dtype: torch.dtype,
+    offset: float = 0.0,
+    present: Tensor | None = None,
+    margin: float = 0.0,
 ) -> SpatialAudit:
     if source.shape != result.shape:
         raise ValueError("audit requires spatial outputs to preserve the source shape and label cardinality.")
-    source, result = source.to(dtype=dtype), result.detach().to(dtype=dtype)
+    result = result.detach()
     batch, count = result.shape[:2]
-    finite = result.isfinite().flatten(2).all(-1)
+    # The frame is checked on the coordinates as returned, in float32 or wider: the float32 diagnostic dtype would
+    # round a float64 edge at ``4 + 1e-7`` onto 4. Edges of exclusive boxes are checked unshifted, since shifting by
+    # ``offset`` would round an edge just below 0 onto -0.5.
+    returned = result.to(torch.promote_types(result.dtype, torch.float32))
+    finite = returned.isfinite().flatten(2).all(-1)
     outside = (
-        (result[..., 0] < 0)
-        | (result[..., 0] > shape[-1] - 1)
-        | (result[..., 1] < 0)
-        | (result[..., 1] > shape[-2] - 1)
+        (returned[..., 0] < offset - margin)
+        | (returned[..., 0] > shape[-1] - 1 + offset + margin)
+        | (returned[..., 1] < offset - margin)
+        | (returned[..., 1] > shape[-2] - 1 + offset + margin)
     )
-    if key in _BOX_MODES:
+    if key in _BOX_KEYS:
         outside = outside.any(-1)
-    counts = torch.full((batch,), count, device=result.device, dtype=torch.long)
+    present = torch.ones_like(finite) if present is None else present.to(finite.device)
+    # The inverse matrix maps pixel centres, so the round trip runs in that frame, in the diagnostic dtype.
+    source, result = source.to(dtype=dtype) - offset, result.to(dtype=dtype) - offset
+    counts = present.sum(-1)
     errors = torch.full((batch, count), float("nan"), device=result.device, dtype=dtype)
     if inverse is not None and count:
         flat = result.reshape(batch, -1, 2)
         homogeneous = torch.cat((flat, torch.ones_like(flat[..., :1])), dim=-1) @ inverse.transpose(-1, -2)
         # Exact division exposes points at projective infinity instead of replacing the divisor by one.
         restored = (homogeneous[..., :2] / homogeneous[..., 2:]).reshape_as(result)
-        if key in _BOX_MODES:
+        if key in _BOX_KEYS:
             distances = torch.cdist(restored, source)
             errors = torch.maximum(distances.amin(-1).amax(-1), distances.amin(-2).amax(-1))
         else:
             errors = torch.linalg.vector_norm(restored - source, dim=-1)
-    valid = errors.isfinite()
+    valid = errors.isfinite() & present
     errors = torch.where(valid, errors, torch.full_like(errors, float("nan")))
     valid_count = valid.sum(-1)
     mean = errors.nansum(-1) / valid_count
@@ -403,14 +470,14 @@ def _spatial_audit(
         maximum = torch.where(valid_count > 0, maximum, torch.full_like(maximum, float("nan")))
     else:
         median, maximum = mean.clone(), mean.clone()
-    out_of_frame = (outside & finite).sum(-1)
+    out_of_frame = (outside & finite & present).sum(-1)
     return SpatialAudit(
         index,
         key.name,
-        "corner_hausdorff" if key in _BOX_MODES else "euclidean",
+        "corner_hausdorff" if key in _BOX_KEYS else "euclidean",
         counts,
         out_of_frame,
-        (~finite).sum(-1),
+        (~finite & present).sum(-1),
         out_of_frame / counts,
         valid_count,
         mean,
@@ -486,11 +553,11 @@ def audit(
     sources: dict[int, Tensor] = {}
     metadata = []
     for index, (value, key) in enumerate(zip(args, keys)):
-        if key not in (DataKey.INPUT, DataKey.MASK, DataKey.KEYPOINTS, *_BOX_MODES):
+        if key not in (DataKey.INPUT, DataKey.MASK, *_KEYPOINT_KEYS, *_BOX_KEYS):
             raise ValueError(f"audit does not support the data key {key.name}.")
-        tensor = _coordinates(value, key)
+        tensor, _, _ = _coordinates(value, key)
         # All box coordinates have been converted to (B, N, 4, 2).
-        expected_ndims = (3,) if key == DataKey.KEYPOINTS else (3, 4) if key == DataKey.MASK else (4,)
+        expected_ndims = (3,) if key in _KEYPOINT_KEYS else (3, 4) if key == DataKey.MASK else (4,)
         if tensor.ndim not in expected_ndims or tensor.shape[0] != image.shape[0] or tensor.device != image.device:
             raise ValueError("audit inputs must be batched with the same batch size and device as the image.")
         original = value.data if isinstance(value, (Boxes, Keypoints)) else cast(Tensor, value)
@@ -502,7 +569,7 @@ def audit(
                 "device": original.device,
             }
         )
-        if key == DataKey.KEYPOINTS or key in _BOX_MODES:
+        if key in _KEYPOINT_KEYS or key in _BOX_KEYS:
             sources[index] = _snapshot(tensor)
     steps: list[AugmentationAuditStep] = []
     handles = [
@@ -528,18 +595,7 @@ def audit(
             "unsupported" if matrix is None else "available" if bool(valid.all()) else "singular"
         )
         diagnostic_dtype = torch.float64 if image.dtype == torch.float64 else torch.float32
-        spatial = [
-            _spatial_audit(
-                source,
-                _coordinates(values[index], keys[index]),
-                keys[index],
-                index,
-                output_shape,
-                inverse,
-                diagnostic_dtype,
-            )
-            for index, source in sources.items()
-        ]
+        spatial = _spatial_audits(sources, values, keys, output_shape, inverse, diagnostic_dtype)
         warnings = capture_warnings + [
             f"{step.name}: {step.unsupported_reason}." for step in steps if step.unsupported_reason
         ]

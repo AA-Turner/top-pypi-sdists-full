@@ -547,7 +547,9 @@ using PFrag = PFragT<__half>;
 // unscaled weights exp(s - m_new) (0 off `live`) into `p`, and returns head
 // g's rescale factor sc = exp(m_old - m_new).
 __device__ __forceinline__ float softmax_update(const float (&s)[4], unsigned live,
-                                                float& m_run, float& d_run, float (&p)[4])
+                                                float& m_run, float& d_run, float (&p)[4],
+                                                bool emit_lse = false,
+                                                float* chunk_lse_out = nullptr)
 {
     const int qd = threadIdx.x & 3;
     bool in[4];
@@ -564,9 +566,17 @@ __device__ __forceinline__ float softmax_update(const float (&s)[4], unsigned li
     m_run = m_new;
     #pragma unroll
     for (int i = 0; i < 4; ++i) p[i] = in[i] ? __expf(s[i] - m_new) : 0.0f;
+    const float p_sum = (p[0] + p[1]) + (p[2] + p[3]);
     // One rounding, spelled out: left to ptxas, the contraction differs
     // between instantiations that must agree bit for bit.
-    d_run = __fmaf_rn(d_run, sc, (p[0] + p[1]) + (p[2] + p[3]));
+    d_run = __fmaf_rn(d_run, sc, p_sum);
+    if (emit_lse) {
+        float ps = p_sum;
+        ps += __shfl_xor_sync(kFull, ps, 1);
+        ps += __shfl_xor_sync(kFull, ps, 2);
+        if (qd == 0 && chunk_lse_out != nullptr)
+            *chunk_lse_out = (ps > 0.0f) ? (m_new + __logf(ps)) : -1e10f;
+    }
     return sc;
 }
 
@@ -581,11 +591,13 @@ struct PFrag3 {
 // into three terms of T.
 template <typename T>
 __device__ __forceinline__ PFrag3 softmax_tile3(const float (&s)[4], unsigned live,
-                                                float& m_run, float& d_run, const float (&pw)[4])
+                                                float& m_run, float& d_run, const float (&pw)[4],
+                                                bool emit_lse = false,
+                                                float* chunk_lse_out = nullptr)
 {
     const int qd = threadIdx.x & 3;
     float p[4];
-    const float sc = softmax_update(s, live, m_run, d_run, p);
+    const float sc = softmax_update(s, live, m_run, d_run, p, emit_lse, chunk_lse_out);
     PFrag3 f;
     split3<T>(p[0] * pw[0] * kPScale, p[1] * pw[1] * kPScale, f.h0, f.m0, f.l0);
     split3<T>(p[2] * pw[2] * kPScale, p[3] * pw[3] * kPScale, f.h1, f.m1, f.l1);
@@ -606,11 +618,13 @@ template <typename T = __half>
 __device__ __forceinline__ PFragT<T> softmax_tile(const float (&s)[4], unsigned live,
                                                   float& m_run, float& d_run,
                                                   const float* pscale = nullptr,
-                                                  float* sc_own = nullptr)
+                                                  float* sc_own = nullptr,
+                                                  bool emit_lse = false,
+                                                  float* chunk_lse_out = nullptr)
 {
     const int qd = threadIdx.x & 3;
     float p[4];
-    const float sc = softmax_update(s, live, m_run, d_run, p);
+    const float sc = softmax_update(s, live, m_run, d_run, p, emit_lse, chunk_lse_out);
     // Head g's own rescale, for a caller whose O rows are this lane's heads.
     if (sc_own != nullptr) *sc_own = sc;
     if (pscale != nullptr) {

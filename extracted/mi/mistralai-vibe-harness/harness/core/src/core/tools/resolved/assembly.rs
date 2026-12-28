@@ -278,14 +278,10 @@ pub(crate) fn builtin_direct_tools(config: &HarnessConfig) -> Vec<ToolDefinition
                 parameters: tool.descriptor.input_schema,
             }),
     );
-    if let Some(spec) = skills::direct_tool(
-        config.settings.tools.skills,
-        config.skills(),
-        config.settings.context.catalogs,
-    ) {
+    if let Some(spec) = skills::direct_tool(config) {
         tools.push(ToolDefinition {
             name: spec.name.direct_name().to_string(),
-            description: spec.description.to_string(),
+            description: spec.description,
             parameters: spec.input_schema,
         });
     }
@@ -557,7 +553,7 @@ Example:
         let image_text = descriptions(&image_text);
 
         // Assert
-        let text = "Read a text file with optional zero-indexed line offset and limit. When `was_truncated` is true, read on from `next_offset`. An offset past the end of the file is an error. A directory reads as a listing of its entries, one per line with `/` after each subdirectory, at most 500 at a time.";
+        let text = "Read a text file with optional zero-based line `offset` and line `limit`. If `was_truncated` is true, continue at `next_offset` if numeric, stop if null, or use `offset + lines_read` if the field is absent. Advancing skips the rest of a cut line. Past EOF, expect empty text or an error. Some runtimes reject directories; others list up to 500 entries per call, marking subdirectories with `/`.";
         let documents = "PDF, Word, PowerPoint, and email files return their extracted text.";
         assert_eq!(
             documents_and_native_images,
@@ -848,11 +844,44 @@ Example:
         );
         assert!(
             child.contains(
-                "<guidance>Tools to create and coordinate independent agents.</guidance>"
+                "<guidance>Message existing agents in this Session Tree. You cannot start child agents.</guidance>"
             ),
             "{child}"
         );
         assert!(!child.contains("spawn:"), "{child}");
+    }
+
+    #[test]
+    fn restored_depth_limited_spawning_agent_suppresses_positive_spawn_search_guidance() {
+        let mut restored = config();
+        restored.settings.tools.subagents = serde_json::from_value(json!({
+            "mode": "enabled",
+            "operations": ["list_configs", "list", "spawn", "send_message", "interrupt"],
+            "concurrent_child_turn_limit": 4,
+            "max_depth": 1,
+            "current_depth": 1,
+        }))
+        .expect("restored depth-limited subagents config is valid");
+
+        let result = search(
+            &restored,
+            SearchRequest {
+                mode: SearchMode::BestMatch,
+                query: Some("agents".to_string()),
+                ..SearchRequest::default()
+            },
+        );
+
+        assert!(
+            result.contains(
+                "<guidance>Message existing agents in this Session Tree. You cannot start child agents.\n- interrupt: stop a child's current Turn; the child stays available.\n- list: your children.</guidance>"
+            ),
+            "{result}"
+        );
+        assert!(!result.contains("Start child agents"), "{result}");
+        assert!(!result.contains("spawn:"), "{result}");
+        assert!(!result.contains("Spawn only for new work."), "{result}");
+        assert!(!result.contains("list_configs:"), "{result}");
     }
 
     ///

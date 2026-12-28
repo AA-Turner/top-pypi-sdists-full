@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: fasttransport
-Version: 0.0.9
+Version: 0.0.10
 Summary: Sync and async HTTP transports over httpx2, plus base classes for small REST clients
 Author-email: Jeremy Howard <github@jhoward.fastmail.fm>
 License-Expression: Apache-2.0
@@ -11,7 +11,7 @@ Classifier: Programming Language :: Python :: 3 :: Only
 Requires-Python: >=3.11
 Description-Content-Type: text/markdown
 License-File: LICENSE
-Requires-Dist: fastcore>=2.3.21
+Requires-Dist: fastcore>=2.3.37
 Requires-Dist: httpx2>=2.9.1
 Provides-Extra: dev
 Requires-Dist: pytest; extra == "dev"

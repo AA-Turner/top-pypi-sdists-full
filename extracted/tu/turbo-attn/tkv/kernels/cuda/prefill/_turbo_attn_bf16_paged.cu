@@ -13,15 +13,14 @@
 //   * Q is register-resident for the entire KV loop (0 SMEM Q loads).
 //   * D in {64, 128, 256}: 3-buffer K/V ring in swizzled SMEM (XOR-3 on 16B
 //     chunks -> 0 bank conflicts on cp.async, ldmatrix.x4, ldmatrix.x4.trans),
-//     overlapping K[j+1] with Q.K[j]^T + softmax and V[j+1] with P.V[j].
+//     overlapping K[j-1] with Q.K[j]^T + softmax and V[j-1] with P.V[j].
 //   * D = 512: 4 warp pairs (8 warps, TILE_M = 64, TILE_N = 32), each pair
 //     owning 16 rows split across half-0 (dims 0..255) and half-1 (dims
 //     256..511), exchanging only the 16x32 FP32 score tile via SMEM.
 
-#ifndef TQ_DEVICE_ONLY
-#include <torch/extension.h>
-#include <c10/cuda/CUDAStream.h>
-#endif
+#include "_turbo_attn_bf16_meta.h"
+#include "_turbo_attn_bf16_params.h"
+
 #include <cuda_bf16.h>
 #include <cuda_fp16.h>
 #include <cuda_runtime.h>
@@ -46,7 +45,7 @@
 #define BF16_TILE_N 64
 #endif
 #endif
-// 0 = BF16, 1 = FP16, 2 = FP8 E4M3 (unpacked to BF16 in SMEM)
+// 0 = BF16, 1 = FP16, 2 = FP8 E4M3 (unpacked to BF16 in SMEM), 3 = stored codes (_turbo_attn_bf16_codec.cuh)
 #ifndef BF16_KV_FMT
 #define BF16_KV_FMT 0
 #endif
@@ -59,6 +58,14 @@
 // 0 = none, 1 = low-rank factors (total_q, Hq, 16) x (16, E), 2 = logits (total_q, Hq, E)
 #ifndef BF16_RELBIAS
 #define BF16_RELBIAS 0
+#endif
+// Warps that only decode stored codes, ahead of the ones that multiply. 0: every warp does both.
+#ifndef BF16_DECODE_WARPS
+#define BF16_DECODE_WARPS 0
+#endif
+// K and V tiles in shared memory at a time
+#ifndef BF16_RING
+#define BF16_RING 3
 #endif
 #ifndef BF16_MINB
 #if BF16_HEAD_DIM == 512 || BF16_TILE_M >= 128
@@ -88,6 +95,12 @@ constexpr int TM = BF16_TILE_M;
 constexpr int TN = BF16_TILE_N;
 constexpr int NWARPS = SPLIT_D ? (TM / 16) * 2 : (TM / 16);
 constexpr int NTHREADS = NWARPS * 32;
+constexpr bool DECODES_AHEAD = BF16_DECODE_WARPS > 0;
+constexpr int LAUNCH_THREADS = NTHREADS + BF16_DECODE_WARPS * 32;
+constexpr int RING = BF16_RING;
+static_assert(!DECODES_AHEAD || (BF16_KV_FMT == 3 && BF16_DECODE_WARPS == NWARPS && RING <= 6 && !SPLIT_D),
+              "as many warps decode as multiply");
+static_assert(RING == 3 || (DECODES_AHEAD && RING > 3), "warps that also decode turn three buffers");
 constexpr int BF_ROW = D * 2;          // bytes per key row in SMEM (16-bit elements)
 constexpr int CHUNKS = D / 8;          // 16-byte chunks per key row
 constexpr int KSTEPS = DV / 16;        // m16n8k16 k-steps per warp
@@ -100,12 +113,16 @@ constexpr int NPAIRS = SPLIT_D ? (NWARPS / 2) : 0;
 // For non-SPLIT_D: 3 buffers (K/V ring).
 constexpr int SXCHG_FLOATS_PER_WARP = SPLIT_D ? (32 * NT_S * 4) : 0;
 constexpr int SXCHG_BYTES = SPLIT_D ? (NWARPS * SXCHG_FLOATS_PER_WARP * 4) : 0;
-constexpr int SMEM_BYTES = SPLIT_D ? (2 * BUF_BYTES + SXCHG_BYTES) : (3 * BUF_BYTES);
+constexpr int SMEM_BYTES = SPLIT_D ? (2 * BUF_BYTES + SXCHG_BYTES) : (RING * BUF_BYTES);
 
 static_assert(D == 64 || D == 128 || D == 256 || D == 512, "D must be 64, 128, 256, or 512");
 static_assert(TN % 16 == 0 && TN >= 16, "TN must be a multiple of 16");
 static_assert(TM % 16 == 0 && NTHREADS >= CHUNKS && (NTHREADS % CHUNKS == 0), "producer geometry");
 static_assert(SMEM_BYTES <= TKV_SMEM_OPTIN, "SMEM exceeds opt-in limit");
+constexpr tkv_bf16::Shape PLANNED = tkv_bf16::shape_of(D);
+static_assert(DECODES_AHEAD || TM != PLANNED.tile_m || TN != PLANNED.tile_n ||
+                  (NTHREADS == PLANNED.threads && SMEM_BYTES == (int)PLANNED.smem),
+              "the planner launches this tile with another block or shared memory size");
 static_assert(!(BF16_RELBIAS && (BF16_SOFTCAP || BF16_ALIBI)),
               "rel_bias is exclusive with softcap and alibi");
 
@@ -152,6 +169,19 @@ __device__ __forceinline__ void cp_async_wait_1() {
   asm volatile("cp.async.wait_group 1;\n" ::);
 }
 
+// Named barriers. 0 is __syncthreads'.
+__device__ __forceinline__ void bar_sync(int id, int threads) {
+  asm volatile("bar.sync %0, %1;\n" ::"r"(id), "r"(threads) : "memory");
+}
+
+__device__ __forceinline__ void bar_arrive(int id, int threads) {
+  asm volatile("bar.arrive %0, %1;\n" ::"r"(id), "r"(threads) : "memory");
+}
+
+// Of a ring buffer that warps of its own fill
+__device__ __forceinline__ int ring_full(int at) { return 1 + at; }
+__device__ __forceinline__ int ring_empty(int at) { return 1 + RING + at; }
+
 // Accurate tanh under --use_fast_math (avoids hardware tanh.approx 2^-11 error).
 __device__ __forceinline__ float accurate_tanh(float x) {
   const float t = exp2f(-2.f * LOG2E_F * fabsf(x));
@@ -164,6 +194,7 @@ __device__ __forceinline__ float accurate_tanh(float x) {
 struct Bf16KvLoader {
   static constexpr bool CP_ASYNC_DIRECT = true;
   static constexpr int KV_ELEM_BYTES = 2;
+  static constexpr bool FILLS_TILE = false;
 
   __device__ __forceinline__ static void mma_f32(float (&c)[4], const uint32_t (&a)[4],
                                                  uint32_t b0, uint32_t b1) {
@@ -188,6 +219,7 @@ struct Bf16KvLoader {
 struct Fp16KvLoader {
   static constexpr bool CP_ASYNC_DIRECT = true;
   static constexpr int KV_ELEM_BYTES = 2;
+  static constexpr bool FILLS_TILE = false;
 
   __device__ __forceinline__ static void mma_f32(float (&c)[4], const uint32_t (&a)[4],
                                                  uint32_t b0, uint32_t b1) {
@@ -213,6 +245,7 @@ struct Fp16KvLoader {
 struct Fp8E4M3KvLoader {
   static constexpr bool CP_ASYNC_DIRECT = false;
   static constexpr int KV_ELEM_BYTES = 1;
+  static constexpr bool FILLS_TILE = false;
 
   __device__ __forceinline__ static void mma_f32(float (&c)[4], const uint32_t (&a)[4],
                                                  uint32_t b0, uint32_t b1) {
@@ -244,65 +277,22 @@ using ActiveLoader = Bf16KvLoader;
 using ActiveLoader = Fp16KvLoader;
 #elif BF16_KV_FMT == 2
 using ActiveLoader = Fp8E4M3KvLoader;
+#elif BF16_KV_FMT == 3
+#include "_turbo_attn_bf16_codec.cuh"
+using ActiveLoader = CodecKvLoader;
 #else
 #error "Unsupported BF16_KV_FMT"
+#endif
+
+#if BF16_KV_FMT == 3
+constexpr int LAUNCH_BYTES = SMEM_BYTES + codec::LUT_BYTES;
+#else
+constexpr int LAUNCH_BYTES = SMEM_BYTES;
 #endif
 
 // ---------------------------------------------------------------------------
 // Kernel parameters
 // ---------------------------------------------------------------------------
-struct Bf16Params {
-  const uint8_t* __restrict__ q;   // (total_q, Hq, D) 16-bit elements
-  const uint8_t* __restrict__ k;   // paged (NB, BS, Hkv, D) or flat (total_k, Hkv, D)
-  const uint8_t* __restrict__ v;
-  const int* __restrict__ block_table;  // (B, max_pages) or nullptr for unpaged
-  const int* __restrict__ cu_q;         // (B+1,)
-  const int* __restrict__ cu_k;         // (B+1,)
-  uint8_t* __restrict__ out;            // (total_q, Hq, D) 16-bit elements
-  float* __restrict__ lse;              // (total_q, Hq) or nullptr
-  float* __restrict__ o_accum;          // (S, total_q, Hq, D) or nullptr
-  float* __restrict__ lse_accum;        // (S, total_q, Hq) or nullptr
-  // Strides in BYTES
-  long long q_tok_bytes;
-  long long q_head_bytes;
-  long long k_page_bytes;
-  long long k_tok_bytes;
-  long long k_head_bytes;
-  long long v_page_bytes;
-  long long v_tok_bytes;
-  long long v_head_bytes;
-  long long out_tok_bytes;
-  long long out_head_bytes;
-  int bt_row_stride;
-  int num_q_heads;
-  int num_kv_heads;
-  int gqa;
-  int num_seqs;
-  int num_m_blocks;
-  int num_splits;
-  int q_rows_total;
-  int page_size;
-  int page_shift;  // >= 0 if power of 2, else -1
-  int page_mask;
-  // Masking & score modifiers
-  int causal;
-  int wsl;  // left window (keys >= q_pos - wsl), -1 = none
-  int wsr;  // right window (keys <= q_pos + wsr), -1 = none
-  float scale_log2e;
-  float softcap_l2;
-  float inv_softcap_l2;
-  const float* __restrict__ alibi_slopes;  // (Hq,) natural-log slopes
-  const float* __restrict__ rel_r;         // (total_q, Hq, 16 or E)
-  const float* __restrict__ rel_p;         // (16, E) for mode 1
-  int rel_e;
-  const float* __restrict__ sink;          // (Hq,) or (total_q, Hq)
-  int sink_tok;
-  const int* __restrict__ ancestor;        // (Bm, M, M)
-  int ancestor_m;
-  int ancestor_seq_stride;
-  float k_scale;
-  float v_scale;
-};
 
 // Map flat m-block index fm -> (sequence b, descending m-block mb).
 __device__ __forceinline__ bool m_block_coord(const Bf16Params& p, int fm, int& b_out,
@@ -325,7 +315,7 @@ __device__ __forceinline__ bool m_block_coord(const Bf16Params& p, int fm, int& 
 }
 
 template <typename Loader, bool PAGED>
-__global__ void __launch_bounds__(NTHREADS, BF16_MINB)
+__global__ void __launch_bounds__(LAUNCH_THREADS, BF16_MINB)
     bf16_paged_prefill_kernel(const Bf16Params p) {
   extern __shared__ __align__(128) uint8_t smem[];
   const uint32_t smem_base = smem_u32(smem);
@@ -382,19 +372,35 @@ __global__ void __launch_bounds__(NTHREADS, BF16_MINB)
 
   const int rmax = min(r0 + TM - 1, rows_total - 1);
   const int n_keys = max(lim_hi(rmax) + 1, 0);
-  const int n_tiles_all = (n_keys + TN - 1) / TN;
-  const int t_first = n_keys > 0 ? (lim_lo(r0) / TN) : 0;
+  int n_tiles_all = (n_keys + TN - 1) / TN;
+  int t_first = n_keys > 0 ? (lim_lo(r0) / TN) : 0;
+  if (p.key_count > 0) {
+    const long long from = p.key_first - k0, to = from + p.key_count;
+    // Up: a sequence that goes on is cut at a whole tile, one whose keys ended before `from` has none left.
+    t_first = max(t_first, from > 0 ? static_cast<int>((from + TN - 1) / TN) : 0);
+    n_tiles_all = min(n_tiles_all, to > 0 ? static_cast<int>((to + TN - 1) / TN) : 0);
+  }
 
   const int total_tiles = max(n_tiles_all - t_first, 0);
   const int per_split = (total_tiles + p.num_splits - 1) / p.num_splits;
   const int t_begin = t_first + split * per_split;
   const int t_end = min(t_begin + per_split, n_tiles_all);
 
+#if BF16_DECODE_WARPS > 0
+  if (threadIdx.x >= NTHREADS) {
+    if (t_begin < t_end) {
+      codec::decode_ahead<PAGED>(p, PAGED ? p.block_table + (long long)b * p.bt_row_stride : nullptr, b, kvh, seq_len,
+                                 t_end - 1, t_end - t_begin, smem_base, threadIdx.x - NTHREADS);
+    }
+    return;
+  }
+#endif
+
   // Empty split or empty sequence: write -inf LSE (split) or zero O (unsplit).
   if (t_begin >= t_end) {
     const long long qrow_g = (long long)(q0 + tok_g) * p.num_q_heads + qh_g;
     const long long qrow_g8 = (long long)(q0 + tok_g8) * p.num_q_heads + qh_g8;
-    if (p.num_splits > 1) {
+    if (p.o_accum != nullptr) {
       if (c == 0 && d_half == 0) {
         float* ls = p.lse_accum + (long long)split * p.q_rows_total;
         if (valid_g) {
@@ -563,6 +569,13 @@ __global__ void __launch_bounds__(NTHREADS, BF16_MINB)
   // passes that land in the same page (2x fewer LDGs and 4x fewer 64-bit IMADs).
   auto issue_load = [&](int tile_j, uint32_t buf_addr, const uint8_t* base_h, long long page_bytes,
                         long long tok_bytes, float scale) {
+#if BF16_KV_FMT == 3
+    if constexpr (Loader::FILLS_TILE) {
+      codec::fill_tile<PAGED>(p, bt_row, b, kvh, tile_j, seq_len, base_h == v_base_h, buf_addr,
+                              smem_base + SMEM_BYTES);
+      return;
+    }
+#endif
     const int key0 = tile_j * TN;
     const bool interior = (key0 + TN) <= seq_len;
     if constexpr (PAGED && (ROWS_PER_PASS == 8) && (PASSES % 2 == 0)) {
@@ -800,26 +813,42 @@ __global__ void __launch_bounds__(NTHREADS, BF16_MINB)
   };
 
   // ---- Mainloop ----
+  // Tiles run from the last to the first. Under a causal mask the last tile is
+  // the short one: its largest weight is stored as exactly 1 before the full
+  // tiles rescale it, so the row's rounding error is smaller than when the walk
+  // ends there.
   const int n_iter = t_end - t_begin;
+  const int j_first = t_end - 1;
+#if BF16_KV_FMT == 3 && BF16_DECODE_WARPS == 0
+  codec::stage(p, smem_base + SMEM_BYTES, tid);
+#endif
 
   if constexpr (!SPLIT_D) {
-    // 3-buffer K/V ring: K[j] in buf[k_buf], V[j] in buf[v_buf], K[j+1] in buf[nxt_buf].
-    issue_load(t_begin, smem_base, k_base_h, p.k_page_bytes, p.k_tok_bytes, p.k_scale);
-    issue_load(t_begin, smem_base + BUF_BYTES, v_base_h, p.v_page_bytes, p.v_tok_bytes, p.v_scale);
+    // 3-buffer K/V ring: K[j] in buf[k_buf], V[j] in buf[v_buf], K[j-1] in buf[nxt_buf].
+    if constexpr (!DECODES_AHEAD) {
+      issue_load(j_first, smem_base, k_base_h, p.k_page_bytes, p.k_tok_bytes, p.k_scale);
+      issue_load(j_first, smem_base + BUF_BYTES, v_base_h, p.v_page_bytes, p.v_tok_bytes, p.v_scale);
+    }
 
     int k_buf = 0, v_buf = 1, nxt_buf = 2;
 
     for (int step = 0; step < n_iter; ++step) {
-      const int j = t_begin + step;
+      const int j = j_first - step;
       const bool has_next = (step + 1 < n_iter);
 
-      if constexpr (Loader::CP_ASYNC_DIRECT) {
-        cp_async_wait_1();
+      if constexpr (DECODES_AHEAD) {
+        k_buf = 2 * step % RING;
+        v_buf = (2 * step + 1) % RING;
+        bar_sync(ring_full(k_buf), LAUNCH_THREADS);
+      } else {
+        if constexpr (Loader::CP_ASYNC_DIRECT) {
+          cp_async_wait_1();
+        }
+        __syncthreads();
       }
-      __syncthreads();
 
-      if (has_next) {
-        issue_load(j + 1, smem_base + nxt_buf * BUF_BYTES, k_base_h, p.k_page_bytes, p.k_tok_bytes,
+      if (has_next && !DECODES_AHEAD) {
+        issue_load(j - 1, smem_base + nxt_buf * BUF_BYTES, k_base_h, p.k_page_bytes, p.k_tok_bytes,
                    p.k_scale);
       }
 
@@ -869,6 +898,10 @@ __global__ void __launch_bounds__(NTHREADS, BF16_MINB)
         }
       }
 
+      if constexpr (DECODES_AHEAD) {
+        if (2 * step + RING < 2 * n_iter) bar_arrive(ring_empty(k_buf), LAUNCH_THREADS);
+      }
+
       // Mask, max, and O rescale
       float neg_mg = 0.f, neg_mg8 = 0.f;
       apply_mask_and_rescale(j, s_f, neg_mg, neg_mg8);
@@ -881,15 +914,19 @@ __global__ void __launch_bounds__(NTHREADS, BF16_MINB)
       }
 
       // Wait for V[j]
-      if constexpr (Loader::CP_ASYNC_DIRECT) {
-        if (has_next) cp_async_wait_1();
-        else cp_async_wait_all();
+      if constexpr (DECODES_AHEAD) {
+        bar_sync(ring_full(v_buf), LAUNCH_THREADS);
+      } else {
+        if constexpr (Loader::CP_ASYNC_DIRECT) {
+          if (has_next) cp_async_wait_1();
+          else cp_async_wait_all();
+        }
+        __syncthreads();
       }
-      __syncthreads();
 
-      // Issue V[j+1] into k_buf (now free!)
-      if (has_next) {
-        issue_load(j + 1, smem_base + k_buf * BUF_BYTES, v_base_h, p.v_page_bytes, p.v_tok_bytes,
+      // Issue V[j-1] into k_buf (now free!)
+      if (has_next && !DECODES_AHEAD) {
+        issue_load(j - 1, smem_base + k_buf * BUF_BYTES, v_base_h, p.v_page_bytes, p.v_tok_bytes,
                    p.v_scale);
       }
 
@@ -930,21 +967,25 @@ __global__ void __launch_bounds__(NTHREADS, BF16_MINB)
         }
       }
 
-      const int old_v = v_buf;
-      v_buf = k_buf;
-      k_buf = nxt_buf;
-      nxt_buf = old_v;
+      if constexpr (DECODES_AHEAD) {
+        if (2 * step + 1 + RING < 2 * n_iter) bar_arrive(ring_empty(v_buf), LAUNCH_THREADS);
+      } else {
+        const int old_v = v_buf;
+        v_buf = k_buf;
+        k_buf = nxt_buf;
+        nxt_buf = old_v;
+      }
     }
   } else {
     // SPLIT_D (D = 512): 2 buffers (K at 0, V at BUF_BYTES) + score exchange at 2 * BUF_BYTES.
     float* const sxchg = reinterpret_cast<float*>(smem + 2 * BUF_BYTES);
     const int chunk_base = d_half * (DV / 8);  // 0 or 32
 
-    issue_load(t_begin, smem_base, k_base_h, p.k_page_bytes, p.k_tok_bytes, p.k_scale);
-    issue_load(t_begin, smem_base + BUF_BYTES, v_base_h, p.v_page_bytes, p.v_tok_bytes, p.v_scale);
+    issue_load(j_first, smem_base, k_base_h, p.k_page_bytes, p.k_tok_bytes, p.k_scale);
+    issue_load(j_first, smem_base + BUF_BYTES, v_base_h, p.v_page_bytes, p.v_tok_bytes, p.v_scale);
 
     for (int step = 0; step < n_iter; ++step) {
-      const int j = t_begin + step;
+      const int j = j_first - step;
       const bool has_next = (step + 1 < n_iter);
 
       if constexpr (Loader::CP_ASYNC_DIRECT) {
@@ -983,9 +1024,9 @@ __global__ void __launch_bounds__(NTHREADS, BF16_MINB)
       }
       __syncthreads();
 
-      // K[j] is now free: issue K[j+1] while reducing S + softmax!
+      // K[j] is now free: issue K[j-1] while reducing S + softmax!
       if (has_next) {
-        issue_load(j + 1, smem_base, k_base_h, p.k_page_bytes, p.k_tok_bytes, p.k_scale);
+        issue_load(j - 1, smem_base, k_base_h, p.k_page_bytes, p.k_tok_bytes, p.k_scale);
       }
 
       // Reduce S = S_0 + S_1
@@ -1029,7 +1070,7 @@ __global__ void __launch_bounds__(NTHREADS, BF16_MINB)
 
       __syncthreads();
       if (has_next) {
-        issue_load(j + 1, smem_base + BUF_BYTES, v_base_h, p.v_page_bytes, p.v_tok_bytes,
+        issue_load(j - 1, smem_base + BUF_BYTES, v_base_h, p.v_page_bytes, p.v_tok_bytes,
                    p.v_scale);
       }
     }
@@ -1047,7 +1088,7 @@ __global__ void __launch_bounds__(NTHREADS, BF16_MINB)
   float m_l2_g = (!HAS_SCORE_MOD && m_g > -1e29f) ? (m_g * p.scale_log2e) : m_g;
   float m_l2_g8 = (!HAS_SCORE_MOD && m_g8 > -1e29f) ? (m_g8 * p.scale_log2e) : m_g8;
 
-  if (p.sink != nullptr && (p.num_splits == 1 || split == 0)) {
+  if (p.sink != nullptr && split == 0) {
     if (valid_g) {
       const float s_l2 = p.sink[p.sink_tok ? qrow_g : qh_g] * LOG2E_F;
       if (l_g == 0.f) {
@@ -1071,7 +1112,7 @@ __global__ void __launch_bounds__(NTHREADS, BF16_MINB)
   const float inv_g = l_g > 0.f ? (1.f / l_g) : 0.f;
   const float inv_g8 = l_g8 > 0.f ? (1.f / l_g8) : 0.f;
 
-  if (p.num_splits > 1) {
+  if (p.o_accum != nullptr) {
     float* const oa = p.o_accum + (long long)split * p.q_rows_total * D;
     float* const ls = p.lse_accum + (long long)split * p.q_rows_total;
     if (valid_g) {
@@ -1126,164 +1167,50 @@ __global__ void __launch_bounds__(NTHREADS, BF16_MINB)
   }
 }
 
-#ifdef TQ_DEVICE_ONLY
-template __global__ void bf16_paged_prefill_kernel<ActiveLoader, true>(const Bf16Params);
-template __global__ void bf16_paged_prefill_kernel<ActiveLoader, false>(const Bf16Params);
+#if BF16_KV_FMT == 3
+__global__ void __launch_bounds__(NTHREADS) bf16_decode_keys_kernel(const Bf16Shared a) {
+  extern __shared__ __align__(128) uint8_t smem[];
+  const Bf16Params& p = a.params;
+  const int kvh = blockIdx.y, tid = threadIdx.x;
+  if (p.key_first + (long long)blockIdx.x * codec::SHARED_KEYS >= p.cu_k[p.num_seqs]) return;
+  codec::Side k = codec::side_of(p, false, kvh, smem_u32(smem)), v = codec::side_of(p, true, kvh, smem_u32(smem));
+  if constexpr (codec::SHARED_LUT_BYTES > 0) {
+    v.lut = k.lut + codec::K_LUT_BYTES;
+    codec::stage_side(k.levels, k.lut_bytes, k.lut, tid);
+    codec::stage_side(v.levels, v.lut_bytes, v.lut, tid);
+    __syncthreads();
+  }
+  const int part = tid % codec::GROUPS, row0 = tid / codec::GROUPS;
+  codec::decode_shared<BF16_BW_K, BF16_PAIR_K>(p, k, kvh, part, row0, a.k);
+  codec::decode_shared<BF16_BW_V, BF16_PAIR_V>(p, v, kvh, part, row0, a.v);
+}
 #endif
+
 }  // namespace
 
-#ifndef TQ_DEVICE_ONLY
-void bf16_paged_prefill_forward(
-    torch::Tensor q, torch::Tensor k, torch::Tensor v,
-    c10::optional<torch::Tensor> block_table, torch::Tensor cu_q, torch::Tensor cu_k,
-    torch::Tensor out, c10::optional<torch::Tensor> lse, double softmax_scale, bool causal,
-    int64_t window_left, int64_t window_right, c10::optional<torch::Tensor> sink,
-    c10::optional<torch::Tensor> ancestor_mask, int64_t num_splits,
-    c10::optional<torch::Tensor> o_accum, c10::optional<torch::Tensor> lse_accum, double softcap,
-    c10::optional<torch::Tensor> alibi_slopes, c10::optional<torch::Tensor> rel_r,
-    c10::optional<torch::Tensor> rel_p, double k_scale, double v_scale) {
-  TORCH_CHECK(q.is_cuda() && k.is_cuda() && v.is_cuda() && out.is_cuda(),
-              "q, k, v, out must be CUDA tensors");
-  TORCH_CHECK(q.dim() == 3 && out.dim() == 3, "q and out must be (total_q, Hq, D)");
-  TORCH_CHECK(q.size(2) == D && out.size(2) == D, "head_dim mismatch");
-  TORCH_CHECK(q.stride(2) == 1 && out.stride(2) == 1, "q and out must be contiguous in D");
-  const bool is_paged = block_table.has_value() && block_table->defined();
-  if (is_paged) {
-    TORCH_CHECK(k.dim() == 4 && v.dim() == 4, "paged k/v must be (NB, BS, Hkv, D)");
-    TORCH_CHECK(k.stride(3) == 1 && v.stride(3) == 1, "paged k/v must be contiguous in D");
-  } else {
-    TORCH_CHECK(k.dim() == 3 && v.dim() == 3, "unpaged k/v must be (total_k, Hkv, D)");
-    TORCH_CHECK(k.stride(2) == 1 && v.stride(2) == 1, "unpaged k/v must be contiguous in D");
-  }
+// The constants ride in the fatbin as the template arguments of this empty,
+// never-launched kernel; the host reads them off its name.
+template <int... V>
+__global__ void tkv_bf16_meta_kernel() {}
+#if BF16_KV_FMT != 3
+#define BF16_BW_K 0
+#define BF16_BW_V 0
+#define BF16_PAIR_K 0
+#define BF16_PAIR_V 0
+#endif
+constexpr TkvBf16Meta kTkvBf16Meta{TKV_BF16_META_ABI, D,         BF16_KV_FMT,   TM,
+                                   TN,                LAUNCH_THREADS, LAUNCH_BYTES,    BF16_SOFTCAP,
+                                   BF16_ALIBI,        BF16_RELBIAS, (int)sizeof(Bf16Params),
+                                   BF16_BW_K,         BF16_BW_V, BF16_PAIR_K, BF16_PAIR_V};
+#define TKV_BF16_META_ARG(name) kTkvBf16Meta.name,
+template __global__ void
+tkv_bf16_meta_kernel<TKV_BF16_META_FIELDS(TKV_BF16_META_ARG) TKV_BF16_META_END>();
+#undef TKV_BF16_META_ARG
 
-  const int total_q = static_cast<int>(q.size(0));
-  const int num_q_heads = static_cast<int>(q.size(1));
-  const int num_kv_heads = static_cast<int>(is_paged ? k.size(2) : k.size(1));
-  TORCH_CHECK(num_q_heads % num_kv_heads == 0, "num_q_heads must be divisible by num_kv_heads");
-  const int gqa = num_q_heads / num_kv_heads;
-  const int num_seqs = static_cast<int>(cu_q.size(0)) - 1;
-  if (total_q == 0 || num_seqs == 0) return;
-
-  Bf16Params p{};
-  p.q = reinterpret_cast<const uint8_t*>(q.data_ptr());
-  p.k = reinterpret_cast<const uint8_t*>(k.data_ptr());
-  p.v = reinterpret_cast<const uint8_t*>(v.data_ptr());
-  p.block_table = is_paged ? block_table->data_ptr<int>() : nullptr;
-  p.cu_q = cu_q.data_ptr<int>();
-  p.cu_k = cu_k.data_ptr<int>();
-  p.out = reinterpret_cast<uint8_t*>(out.data_ptr());
-  p.lse = (lse.has_value() && lse->defined()) ? lse->data_ptr<float>() : nullptr;
-  p.o_accum = (o_accum.has_value() && o_accum->defined()) ? o_accum->data_ptr<float>() : nullptr;
-  p.lse_accum =
-      (lse_accum.has_value() && lse_accum->defined()) ? lse_accum->data_ptr<float>() : nullptr;
-
-  const int q_eb = static_cast<int>(q.element_size());
-  const int kv_eb = static_cast<int>(k.element_size());
-  const int o_eb = static_cast<int>(out.element_size());
-  p.q_tok_bytes = q.stride(0) * q_eb;
-  p.q_head_bytes = q.stride(1) * q_eb;
-  if (is_paged) {
-    p.k_page_bytes = k.stride(0) * kv_eb;
-    p.k_tok_bytes = k.stride(1) * kv_eb;
-    p.k_head_bytes = k.stride(2) * kv_eb;
-    p.v_page_bytes = v.stride(0) * kv_eb;
-    p.v_tok_bytes = v.stride(1) * kv_eb;
-    p.v_head_bytes = v.stride(2) * kv_eb;
-    p.bt_row_stride = static_cast<int>(block_table->stride(0));
-    p.page_size = static_cast<int>(k.size(1));
-    if (p.page_size > 0 && (p.page_size & (p.page_size - 1)) == 0) {
-      int sh = 0;
-      while ((1 << sh) < p.page_size) ++sh;
-      p.page_shift = sh;
-      p.page_mask = p.page_size - 1;
-    } else {
-      p.page_shift = -1;
-      p.page_mask = 0;
-    }
-  } else {
-    p.k_page_bytes = 0;
-    p.k_tok_bytes = k.stride(0) * kv_eb;
-    p.k_head_bytes = k.stride(1) * kv_eb;
-    p.v_page_bytes = 0;
-    p.v_tok_bytes = v.stride(0) * kv_eb;
-    p.v_head_bytes = v.stride(1) * kv_eb;
-    p.bt_row_stride = 0;
-    p.page_size = 1;
-    p.page_shift = 0;
-    p.page_mask = 0;
-  }
-  p.out_tok_bytes = out.stride(0) * o_eb;
-  p.out_head_bytes = out.stride(1) * o_eb;
-
-  p.num_q_heads = num_q_heads;
-  p.num_kv_heads = num_kv_heads;
-  p.gqa = gqa;
-  p.num_seqs = num_seqs;
-  p.num_m_blocks = (total_q * gqa) / TM + num_seqs;
-  p.num_splits = static_cast<int>(num_splits);
-  p.q_rows_total = total_q * num_q_heads;
-
-  p.causal = causal ? 1 : 0;
-  p.wsl = static_cast<int>(window_left);
-  p.wsr = static_cast<int>(window_right);
-  p.scale_log2e = static_cast<float>(softmax_scale * static_cast<double>(LOG2E_F));
-  p.softcap_l2 = static_cast<float>(softcap * static_cast<double>(LOG2E_F));
-  p.inv_softcap_l2 = softcap > 0.0 ? (1.f / p.softcap_l2) : 0.f;
-  p.alibi_slopes = (alibi_slopes.has_value() && alibi_slopes->defined())
-                       ? alibi_slopes->data_ptr<float>()
-                       : nullptr;
-  p.rel_r = (rel_r.has_value() && rel_r->defined()) ? rel_r->data_ptr<float>() : nullptr;
-  p.rel_p = (rel_p.has_value() && rel_p->defined()) ? rel_p->data_ptr<float>() : nullptr;
-  if (BF16_RELBIAS == 2 && p.rel_r != nullptr) {
-    p.rel_e = static_cast<int>(rel_r->size(rel_r->dim() - 1));
-  } else if (BF16_RELBIAS == 1 && p.rel_p != nullptr) {
-    p.rel_e = static_cast<int>(rel_p->size(1));
-  } else {
-    p.rel_e = 0;
-  }
-  if (sink.has_value() && sink->defined()) {
-    p.sink = sink->data_ptr<float>();
-    p.sink_tok = (sink->dim() == 2) ? 1 : 0;
-  } else {
-    p.sink = nullptr;
-    p.sink_tok = 0;
-  }
-  if (ancestor_mask.has_value() && ancestor_mask->defined()) {
-    TORCH_CHECK(ancestor_mask->dim() == 3, "ancestor_mask must be (Bm, M, M)");
-    p.ancestor = ancestor_mask->data_ptr<int>();
-    p.ancestor_m = static_cast<int>(ancestor_mask->size(1));
-    p.ancestor_seq_stride =
-        (ancestor_mask->size(0) == num_seqs) ? (p.ancestor_m * p.ancestor_m) : 0;
-  } else {
-    p.ancestor = nullptr;
-    p.ancestor_m = 0;
-    p.ancestor_seq_stride = 0;
-  }
-  p.k_scale = static_cast<float>(k_scale);
-  p.v_scale = static_cast<float>(v_scale);
-
-  auto stream = at::cuda::getCurrentCUDAStream(q.get_device()).stream();
-  const dim3 grid(p.num_kv_heads * p.num_m_blocks, p.num_splits, 1);
-  const dim3 block(NTHREADS);
-
-  const int dev = q.get_device();
-  const uint64_t dev_bit = (dev >= 0 && dev < 64) ? (1ull << dev) : 0ull;
-  static uint64_t smem_configured_paged = 0;
-  static uint64_t smem_configured_flat = 0;
-  if (is_paged) {
-    if (SMEM_BYTES > 48 * 1024 && (dev_bit == 0ull || !(smem_configured_paged & dev_bit))) {
-      cudaFuncSetAttribute(bf16_paged_prefill_kernel<ActiveLoader, true>,
-                           cudaFuncAttributeMaxDynamicSharedMemorySize, SMEM_BYTES);
-      smem_configured_paged |= dev_bit;
-    }
-    bf16_paged_prefill_kernel<ActiveLoader, true><<<grid, block, SMEM_BYTES, stream>>>(p);
-  } else {
-    if (SMEM_BYTES > 48 * 1024 && (dev_bit == 0ull || !(smem_configured_flat & dev_bit))) {
-      cudaFuncSetAttribute(bf16_paged_prefill_kernel<ActiveLoader, false>,
-                           cudaFuncAttributeMaxDynamicSharedMemorySize, SMEM_BYTES);
-      smem_configured_flat |= dev_bit;
-    }
-    bf16_paged_prefill_kernel<ActiveLoader, false><<<grid, block, SMEM_BYTES, stream>>>(p);
-  }
-}
-#endif  // TQ_DEVICE_ONLY
+// Taking a kernel's address instantiates it.
+[[maybe_unused]] static const void* const tkv_bf16_kernel_table[] = {
+#if BF16_KV_FMT == 3
+    (const void*)bf16_decode_keys_kernel,
+#endif
+    (const void*)bf16_paged_prefill_kernel<ActiveLoader, true>,
+    (const void*)bf16_paged_prefill_kernel<ActiveLoader, false>};

@@ -1,9 +1,10 @@
-"""This utility lets you repack your data files in a flexible way.
+"""Utility for repacking your data files in a flexible way.
 
 Pass the flag -h to this for help on usage.
 
 """
 
+import ast
 import sys
 import argparse
 import warnings
@@ -12,6 +13,7 @@ from time import process_time as cpuclock
 from pathlib import Path
 
 import tables as tb
+from tables.scripts import _split_file_node
 
 # Global variables
 verbose = False
@@ -65,7 +67,7 @@ def recreate_indexes(table, dstfileh, dsttable):
             )
         for colname in listoldindexes:
             if verbose:
-                print("[I]Indexing column: '%s'. Please wait..." % colname)
+                print(f"[I]Indexing column: '{colname}'. Please wait...")
             colobj = dsttable.cols._f_col(colname)
             # We don't specify the filters for the indexes
             colobj.create_index(filters=None)
@@ -91,10 +93,13 @@ def copy_leaf(
     propindexes,
     upgradeflavors,
     allow_padding,
+    allow_pickle=False,
 ):
     """Copy a leaf node."""
     # Open the source file
-    srcfileh = tb.open_file(srcfile, "r", allow_padding=allow_padding)
+    srcfileh = tb.open_file(
+        srcfile, "r", allow_padding=allow_padding, allow_pickle=allow_pickle
+    )
     # Get the source node (that should exist)
     srcnode = srcfileh.get_node(srcnode)
 
@@ -121,7 +126,7 @@ def copy_leaf(
         )
         try:
             dstgroup = dstfileh.get_node(dstgroup)
-        except Exception:
+        except (NameError, TypeError, tb.NoSuchNodeError):
             # The dstgroup does not seem to exist. Try creating it.
             dstgroup = newdst_group(dstfileh, dstgroup, title, filters)
         else:
@@ -172,8 +177,8 @@ def copy_leaf(
             check_CSI=check_CSI,
             propindexes=propindexes,
         )
-    except Exception:
-        type_, value, traceback = sys.exc_info()
+    except Exception as exc:
+        type_, value, _ = sys.exc_info()
         print(
             f"Problems doing the copy from '{srcfile}:{srcnode}' to "
             f"'{dstfile}:{dstnode}'"
@@ -187,16 +192,18 @@ def copy_leaf(
             "Please check that the node names are not "
             "duplicated in destination, and if so, add "
             "the --overwrite-nodes flag if desired."
-        )
+        ) from exc
 
     # Upgrade flavors in dstnode, if required
     if upgradeflavors:
         if srcfileh.format_version.startswith("1"):
             # Remove original flavor in case the source file has 1.x format
             dstnode.del_attr("FLAVOR")
-        elif srcfileh.format_version < "2.1":
-            if dstnode.get_attr("FLAVOR") in numpy_aliases:
-                dstnode.set_attr("FLAVOR", tb.flavor.internal_flavor)
+        elif (
+            srcfileh.format_version < "2.1"
+            and dstnode.get_attr("FLAVOR") in numpy_aliases
+        ):
+            dstnode.set_attr("FLAVOR", tb.flavor.internal_flavor)
 
     # Recreate possible old indexes in destination node
     if srcnode._c_classid == "TABLE":
@@ -229,11 +236,16 @@ def copy_children(
     upgradeflavors,
     allow_padding,
     use_hardlinks=True,
+    allow_pickle=False,
 ):
     """Copy the children from source group to destination group."""
     # Open the source file with srcgroup as root_uep
     srcfileh = tb.open_file(
-        srcfile, "r", root_uep=srcgroup, allow_padding=allow_padding
+        srcfile,
+        "r",
+        root_uep=srcgroup,
+        allow_padding=allow_padding,
+        allow_pickle=allow_pickle,
     )
     #  Assign the root to srcgroup
     srcgroup = srcfileh.root
@@ -307,11 +319,11 @@ def copy_children(
             propindexes=propindexes,
             use_hardlinks=use_hardlinks,
         )
-    except Exception:
-        type_, value, traceback = sys.exc_info()
+    except Exception as exc:
+        type_, value, _ = sys.exc_info()
         print(
-            "Problems doing the copy from '%s:%s' to '%s:%s'"
-            % (srcfile, srcgroup, dstfile, dstgroup)
+            f"Problems doing the copy from '{srcfile}:{srcgroup}' to "
+            f"'{dstfile}:{dstgroup}'"
         )
         print(f"The error was --> {type_}: {value}")
         print("The destination file looks like:\n", dstfileh)
@@ -324,7 +336,7 @@ def copy_children(
             "--overwrite-nodes flag if desired. In "
             "particular, pay attention that root_uep is not "
             "fooling you."
-        )
+        ) from exc
 
     # Upgrade flavors in dstnode, if required
     if upgradeflavors:
@@ -332,12 +344,19 @@ def copy_children(
             if srcfileh.format_version.startswith("1"):
                 # Remove original flavor in case the source file has 1.x format
                 dstnode.del_attr("FLAVOR")
-            elif srcfileh.format_version < "2.1":
-                if dstnode.get_attr("FLAVOR") in numpy_aliases:
-                    dstnode.set_attr("FLAVOR", tb.flavor.internal_flavor)
+            elif (
+                srcfileh.format_version < "2.1"
+                and dstnode.get_attr("FLAVOR") in numpy_aliases
+            ):
+                dstnode.set_attr("FLAVOR", tb.flavor.internal_flavor)
 
     # Convert the remaining tables with old indexes (if any)
-    for table in srcgroup._f_walknodes("Table"):
+    # (only the tables that have been copied)
+    if recursive:
+        tables = srcgroup._f_walknodes("Table")
+    else:
+        tables = srcgroup._f_list_nodes("Table")
+    for table in tables:
         dsttable = dstfileh.get_node(dstgroup, table._v_pathname)
         recreate_indexes(table, dstfileh, dsttable)
 
@@ -556,6 +575,14 @@ def _get_parser():
         ),
     )
     parser.add_argument(
+        "--allow-pickle",
+        action="store_true",
+        help=(
+            "allow automatic unpickling while reading the source file; "
+            "use only for files from trusted sources"
+        ),
+    )
+    parser.add_argument(
         "src",
         metavar="sourcefile:sourcegroup",
         help="source file/group",
@@ -581,37 +608,20 @@ def main():
     # check arguments
     if args.rng:
         try:
-            args.rng = eval("slice(" + args.rng + ")")
+            args.rng = slice(*ast.literal_eval(args.rng))
         except Exception:
             parser.error("Error when getting the range parameter.")
 
     if args.chunkshape.isdigit() or args.chunkshape.startswith("("):
-        args.chunkshape = eval(args.chunkshape)
+        args.chunkshape = ast.literal_eval(args.chunkshape)
 
     if args.complevel < 0 or args.complevel > 9:
         parser.error(
-            'invalid "complevel" value, it sould be in te range [0, 9]'
+            'invalid "complevel" value, it should be in the range [0, 9]'
         )
 
-    # Catch the files passed as the last arguments
-    src = args.src.rsplit(":", 1)
-    dst = args.dst.rsplit(":", 1)
-    if len(src) == 1:
-        srcfile, srcnode = src[0], "/"
-    else:
-        srcfile, srcnode = src
-    if len(dst) == 1:
-        dstfile, dstnode = dst[0], "/"
-    else:
-        dstfile, dstnode = dst
-
-    if srcnode == "":
-        # case where filename == "filename:" instead of "filename:/"
-        srcnode = "/"
-
-    if dstnode == "":
-        # case where filename == "filename:" instead of "filename:/"
-        dstnode = "/"
+    srcfile, srcnode = _split_file_node(args.src)
+    dstfile, dstnode = _split_file_node(args.dst)
 
     # Ignore the warnings for tables that contains oldindexes
     # (these will be handled by the copying routines)
@@ -684,7 +694,12 @@ def main():
 
     allow_padding = not args.dont_allow_padding
     # Check whether the specified source node is a group or a leaf
-    h5srcfile = tb.open_file(srcfile, "r", allow_padding=allow_padding)
+    h5srcfile = tb.open_file(
+        srcfile,
+        "r",
+        allow_padding=allow_padding,
+        allow_pickle=args.allow_pickle,
+    )
     srcnodeobject = h5srcfile.get_node(srcnode)
 
     # Close the file again
@@ -714,6 +729,7 @@ def main():
             upgradeflavors=args.upgradeflavors,
             allow_padding=allow_padding,
             use_hardlinks=True,
+            allow_pickle=args.allow_pickle,
         )
     else:
         # If not a Group, it should be a Leaf
@@ -737,6 +753,7 @@ def main():
             propindexes=args.propindexes,
             upgradeflavors=args.upgradeflavors,
             allow_padding=allow_padding,
+            allow_pickle=args.allow_pickle,
         )
 
     # Gather some statistics

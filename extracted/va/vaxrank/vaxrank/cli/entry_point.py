@@ -15,7 +15,6 @@
 
 from contextlib import contextmanager, nullcontext
 from importlib import import_module
-from importlib.resources import files
 import json
 import logging
 import logging.config
@@ -40,6 +39,7 @@ from .vaccine_config_args import (
 )
 
 _UNSET = object()
+_LAZY_ORIGINALS: dict[str, object] = {}
 _LAZY_IMPORTS = {
     "serializable": ("serializable", None),
     "VariantCollection": ("varcode", "VariantCollection"),
@@ -89,21 +89,35 @@ _LAZY_IMPORTS = {
 }
 
 
-def _lazy(name):
-    """Resolve a lazily imported symbol while respecting module-level monkeypatches."""
-    value = globals().get(name, _UNSET)
-    if value is not _UNSET:
-        return value
+def _resolve_upstream(name):
     module_name, attr_name = _LAZY_IMPORTS[name]
     mod = import_module(module_name, package=__package__)
-    value = mod if attr_name is None else getattr(mod, attr_name)
-    globals()[name] = value
-    return value
+    return mod if attr_name is None else getattr(mod, attr_name)
+
+
+def _lazy(name):
+    """Resolve a lazily imported symbol without leaking monkeypatches across calls.
+
+    Explicit overrides placed directly on this module (such as
+    ``monkeypatch.setattr(entry_point, name, fake)``) take precedence over the
+    upstream module attribute. When ``monkeypatch`` later restores the original
+    symbol onto ``entry_point`` during teardown, the restored value matches the
+    upstream default recorded by ``__getattr__``, so subsequent patches on the
+    upstream module (``monkeypatch.setattr(varcode.cli, name, fake)``) continue
+    to take effect cleanly.
+    """
+    upstream = _resolve_upstream(name)
+    local = globals().get(name, _UNSET)
+    if local is _UNSET or local is _LAZY_ORIGINALS.get(name, _UNSET):
+        return upstream
+    return local
 
 
 def __getattr__(name):
     if name in _LAZY_IMPORTS:
-        return _lazy(name)
+        value = _resolve_upstream(name)
+        _LAZY_ORIGINALS.setdefault(name, value)
+        return value
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 logger = logging.getLogger(__name__)
@@ -981,6 +995,8 @@ def emit_outputs(args, ranked, source, *, state=None):
         _lazy("make_csv_report")(ranked, excel_report_path=args.output_xlsx_report,
                         csv_report_path=args.output_csv,
                         source_evidence=(dataset.selection.get('source_evidence', {})
+                            if dataset is not None else None),
+                        mhc_allele_status=(dataset.selection.get('mhc_allele_status')
                             if dataset is not None else None))
 
     if args.output_neoepitope_report and source == 'pipeline':
@@ -1082,18 +1098,27 @@ _OUTPUT_FILE_FLAGS = tuple(
 ) + _SECONDARY_OUTPUT_FILE_FLAGS
 
 
+_PRIMARY_OUTPUT_FLAG_BY_ATTR = {
+    attr: flag for flag, attr, _ in _PRIMARY_OUTPUT_FLAGS
+}
+
+
+def _output_flag_name(attr):
+    return _PRIMARY_OUTPUT_FLAG_BY_ATTR.get(attr, '--' + attr.replace('_', '-'))
+
+
 def _collect_output_destinations(args):
     """Return ``(dir_targets, file_targets)`` as ``(flag, path)`` pairs for *args*."""
     dir_targets = []
     for attr in _OUTPUT_DIRECTORY_FLAGS:
         path = getattr(args, attr, None)
         if path and isinstance(path, str):
-            dir_targets.append(('--' + attr.replace('_', '-'), path))
+            dir_targets.append((_output_flag_name(attr), path))
     file_targets = []
     for attr in _OUTPUT_FILE_FLAGS:
         path = getattr(args, attr, None)
         if path and isinstance(path, str):
-            file_targets.append(('--' + attr.replace('_', '-'), path))
+            file_targets.append((_output_flag_name(attr), path))
     return dir_targets, file_targets
 
 
@@ -1172,7 +1197,7 @@ def collect_planned_output_files(args):
     for attr in _OUTPUT_FILE_FLAGS:
         path = getattr(args, attr, None)
         if path and isinstance(path, str):
-            file_owners.append(('--' + attr.replace('_', '-'), path))
+            file_owners.append((_output_flag_name(attr), path))
 
     log_path = getattr(args, 'log_path', None)
     if log_path and isinstance(log_path, str):
@@ -1935,7 +1960,7 @@ def write_run_summary(
             ("native evidence", "output_epitopes"),
             ("policy exports", "output_policy_dir"),
             ("input predictions", "output_input_predictions"),
-            ("tumor board dossier", "output_tumor_board_dossier"),
+            ("tumor board report", "output_tumor_board_dossier"),
             ("JSON data", "output_json_file"),
             ("HTML report", "output_html_report"),
             ("ASCII report", "output_ascii_report"),
@@ -2062,15 +2087,80 @@ def preserve_logging_state():
 
 
 def configure_logging(args):
-    logging.config.fileConfig(
-        str(files('vaxrank').joinpath('logging.conf')),
-        defaults={'logfilename': args.log_path})
-    if getattr(args, 'verbose', False):
-        for name in ['vaxrank', 'isovar', 'varcode', 'pyensembl', 'mhctools']:
-            for handler in logging.getLogger(name).handlers:
-                if isinstance(handler, logging.StreamHandler) \
-                        and not isinstance(handler, logging.FileHandler):
-                    handler.setLevel(logging.DEBUG)
+    log_path = os.fspath(args.log_path)
+    log_dir = os.path.dirname(log_path)
+    if log_dir:
+        os.makedirs(log_dir, exist_ok=True)
+
+    console_level = "DEBUG" if getattr(args, "verbose", False) else "INFO"
+    logging.config.dictConfig(
+        {
+            "version": 1,
+            "disable_existing_loggers": True,
+            "formatters": {
+                "simpleFormatter": {
+                    "format": "%(asctime)s - %(name)s:%(lineno)s - %(levelname)s - %(message)s",
+                },
+            },
+            "handlers": {
+                "consoleHandler": {
+                    "class": "logging.StreamHandler",
+                    "level": console_level,
+                    "formatter": "simpleFormatter",
+                    "stream": "ext://sys.stderr",
+                },
+                "consoleHandlerCritical": {
+                    "class": "logging.StreamHandler",
+                    "level": "CRITICAL",
+                    "formatter": "simpleFormatter",
+                    "stream": "ext://sys.stderr",
+                },
+                "fileHandler": {
+                    "class": "logging.FileHandler",
+                    "level": "DEBUG",
+                    "formatter": "simpleFormatter",
+                    "filename": log_path,
+                    "mode": "w",
+                },
+            },
+            "root": {
+                "level": "INFO",
+                "handlers": ["consoleHandlerCritical"],
+            },
+            "loggers": {
+                "vaxrank": {
+                    "level": "DEBUG",
+                    "handlers": ["consoleHandler", "fileHandler"],
+                    "propagate": False,
+                },
+                "isovar": {
+                    "level": "DEBUG",
+                    "handlers": ["consoleHandler", "fileHandler"],
+                    "propagate": False,
+                },
+                "varcode": {
+                    "level": "DEBUG",
+                    "handlers": ["consoleHandler", "fileHandler"],
+                    "propagate": False,
+                },
+                "pyensembl": {
+                    "level": "DEBUG",
+                    "handlers": ["consoleHandler"],
+                    "propagate": False,
+                },
+                "mhctools": {
+                    "level": "DEBUG",
+                    "handlers": ["consoleHandler", "fileHandler"],
+                    "propagate": False,
+                },
+                "datacache": {
+                    "level": "DEBUG",
+                    "handlers": ["consoleHandler", "fileHandler"],
+                    "propagate": False,
+                },
+            },
+        }
+    )
 
 
 def resolve_ensembl_release(args):
@@ -2435,7 +2525,7 @@ def _run_parsed_cli(args, args_list):
     # can force either way via the explicit flags. Reuse
     # ``resolve_vaccine_types`` so the shape-tolerance and dedup
     # logic lives in exactly one place.
-    if getattr(args, 'manufacturability', None) is None:
+    if getattr(args, 'manufacturability', None) is None and not getattr(args, 'input_json_file', None):
         args.manufacturability = 'peptide' in resolve_vaccine_types(args)
     # When ``--output-dir`` is set, auto-fill the canonical
     # CSV / JSON output paths inside the directory so a user
@@ -3037,7 +3127,7 @@ def _run_parsed_cli(args, args_list):
             )
         if dossier_path and tumor_board_dossier is not None:
             write_tumor_board_dossier(tumor_board_dossier, dossier_path)
-            logger.info("Wrote tumor board dossier to %s", dossier_path)
+            logger.info("Wrote tumor board report to %s", dossier_path)
     prediction_configuration = effective_prediction_configuration(
         args, ranked_variants_with_vaccine_peptides, predictions, products,
         processing_predictions_by_key, state=state)
@@ -3197,6 +3287,71 @@ def run_vaxrank_from_parsed_args(
     )
 
 
+_REPLAY_RESTORABLE_ARGS = frozenset({
+    'vaccine_type', 'manufacturability', 'wt_epitopes',
+    'antigen_content', 'epitopes_per_antigen', 'candidates_per_slot',
+    'min_antigen_length_aa', 'max_antigen_length_aa',
+    'max_constructs', 'antigens_per_construct',
+    'cancer_type', 'cancer_lineage',
+})
+
+
+def merge_replay_args(saved_args, args) -> dict:
+    """Merge explicit replay CLI overrides onto saved JSON run args (#1163, #1164, #1291).
+
+    Preserves saved design settings (such as ``vaccine_type``, ``manufacturability``,
+    ``wt_epitopes``, and construct knobs) whenever the replay parser only supplied
+    its own defaults, and syncs restored settings back onto ``args`` (and
+    ``_parser_defaults`` so downstream config loading does not mistake a restored
+    value for a new CLI override).
+    """
+    merged_args = (
+        public_serializable_args(saved_args)
+        if isinstance(saved_args, dict)
+        else {}
+    )
+    explicit_cli = set(getattr(args, '_explicit_cli_args', ()))
+    parser_defaults = getattr(args, '_parser_defaults', None)
+    has_parser_metadata = bool(explicit_cli or parser_defaults)
+    defaults_map = dict(parser_defaults) if isinstance(parser_defaults, dict) else {}
+
+    for key, value in public_serializable_args(args).items():
+        if not has_parser_metadata:
+            if (
+                key == 'input_json_file'
+                or (key.startswith('output_') and value)
+                or key not in merged_args
+            ):
+                merged_args[key] = value
+            continue
+        if (
+            key in explicit_cli
+            or key == 'input_json_file'
+            or key not in merged_args
+            or (key in defaults_map and value != defaults_map[key])
+        ):
+            merged_args[key] = value
+        elif hasattr(args, key) and (
+            key in _REPLAY_RESTORABLE_ARGS
+            or key.startswith(('peptide_', 'mrna_'))
+        ):
+            saved_val = merged_args[key]
+            setattr(args, key, saved_val)
+            # Keep parser_defaults aligned so load_vaxrank_config() still sees
+            # this key as un-overridden on the replay CLI.
+            if isinstance(parser_defaults, dict) and key in parser_defaults:
+                parser_defaults[key] = saved_val
+
+    if merged_args.get('manufacturability') is None:
+        resolved_mfg = 'peptide' in resolve_vaccine_types(
+            merged_args.get('vaccine_type')
+        )
+        merged_args['manufacturability'] = resolved_mfg
+        if getattr(args, 'manufacturability', None) is None:
+            args.manufacturability = resolved_mfg
+    return merged_args
+
+
 def ranked_vaccine_peptides_with_metadata_from_parsed_args(args, *, state=None):
     """
     Computes all the data needed for report generation.
@@ -3225,15 +3380,7 @@ def ranked_vaccine_peptides_with_metadata_from_parsed_args(args, *, state=None):
                         validate_peptide_alleles(
                             epitope, f"{args.input_json_file}, variant {variant_index}, "
                             f"vaccine peptide {peptide_index}")
-            # Merge only public output/report options from this replay run onto
-            # the saved args dict, stripping any private runtime keys (#1163, #1164).
-            saved_args = data.get('args')
-            if isinstance(saved_args, dict):
-                merged_args = public_serializable_args(saved_args)
-            else:
-                merged_args = {}
-            merged_args.update(public_serializable_args(args))
-            data['args'] = merged_args
+            data['args'] = merge_replay_args(data.get('args'), args)
 
             max_sources = getattr(args, 'max_sources', None)
             if max_sources is not None:

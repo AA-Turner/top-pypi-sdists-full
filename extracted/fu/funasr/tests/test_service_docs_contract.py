@@ -24,10 +24,10 @@ WORKFLOW_DOCS = [EXAMPLE / name for name in ("WORKFLOWS.md", "WORKFLOWS_zh.md")]
 JAVASCRIPT_DOCS = [EXAMPLE / name for name in ("JAVASCRIPT.md", "JAVASCRIPT_zh.md")]
 SECURITY_DOCS = [EXAMPLE / name for name in ("SECURITY.md", "SECURITY_zh.md")]
 
-# Frozen from the two pre-edit workflow guides, not translated from one language.
+# Preserve the heading sequence in each workflow guide, including its existing HTTP anchors.
 WORKFLOW_HEADINGS = {
-    "WORKFLOWS.md": "Low-code Workflow Recipes for the FunASR OpenAI-Compatible API|Server preflight|Postman smoke test|Multipart HTTP request|Dify custom tool or HTTP node|Direct file upload path|Audio URL path|n8n HTTP Request node|n8n OpenAI Audio node|Webhook worker pattern|Production guardrails|Troubleshooting",
-    "WORKFLOWS_zh.md": "FunASR OpenAI 兼容 API 低代码工作流配方|服务预检|Postman smoke test|Multipart HTTP 请求|Dify 自定义工具或 HTTP 节点|直接上传文件|音频 URL 转写|n8n HTTP Request 节点|n8n OpenAI Audio 节点|Webhook worker 模式|生产环境护栏|故障排查",
+    "WORKFLOWS.md": "Low-code Workflow Recipes for the FunASR OpenAI-Compatible API|Dify speech to text|Server preflight|Postman smoke test|Multipart HTTP request|Dify custom tool or HTTP node|Direct file upload path|Audio URL path|n8n HTTP Request node|n8n OpenAI Audio node|Webhook worker pattern|Production guardrails|Troubleshooting",
+    "WORKFLOWS_zh.md": "FunASR OpenAI 兼容 API 低代码工作流配方|Dify 语音转文字|服务预检|Postman smoke test|Multipart HTTP 请求|Dify 自定义工具或 HTTP 节点|直接上传文件|音频 URL 转写|n8n HTTP Request 节点|n8n OpenAI Audio 节点|Webhook worker 模式|生产环境护栏|故障排查",
 }
 
 # Frozen from the pre-edit README inventory, excluding fenced code comments.
@@ -63,12 +63,15 @@ def function(path, name):
                 and node.name == name)
 
 
-def form_defaults(node):
+def form_defaults(node, *, use_mlt=False):
     defaults = {}
     for arg, value in zip(node.args.args[-len(node.args.defaults):], node.args.defaults):
         if isinstance(value, ast.Call) and isinstance(value.func, ast.Name) and value.func.id == "Form":
-            defaults[arg.arg] = ast.literal_eval(next(
-                keyword.value for keyword in value.keywords if keyword.arg == "default"))
+            default = next(keyword.value for keyword in value.keywords if keyword.arg == "default")
+            if isinstance(default, ast.IfExp):
+                assert isinstance(default.test, ast.Name) and default.test.id == "use_mlt"
+                default = default.body if use_mlt else default.orelse
+            defaults[arg.arg] = ast.literal_eval(default)
     return defaults
 
 
@@ -237,6 +240,8 @@ class ServiceDocsContract(unittest.TestCase):
         self.assertNotIn("spk", example)
         self.assertEqual(packaged["model"], "fun-asr-nano")
         self.assertIs(packaged["spk"], False)
+        mlt = form_defaults(function(PACKAGED, "transcribe"), use_mlt=True)
+        self.assertEqual(mlt["model"], "fun-asr-mlt-nano")
         for path, name, expected in ((EXAMPLE / "server.py", "MODEL_CONFIGS", True),
                                      (PACKAGED, "FALLBACK_CONFIGS", False)):
             assignment = next(node for node in ast.walk(tree(path))
@@ -244,6 +249,7 @@ class ServiceDocsContract(unittest.TestCase):
                                   isinstance(target, ast.Name) and target.id == name for target in node.targets))
             aliases = [ast.literal_eval(key) for key in assignment.value.keys]
             self.assertEqual("paraformer-en" in aliases, expected)
+            self.assertEqual("fun-asr-mlt-nano" in aliases, path == PACKAGED)
 
     def test_example_serializes_sentence_info_not_raw_sdk_timestamps(self):
         handler = function(EXAMPLE / "server.py", "transcribe")
@@ -332,6 +338,57 @@ class ServiceDocsContract(unittest.TestCase):
 
 
 class WorkflowDocsContract(unittest.TestCase):
+    def test_dify_provider_routes_users_to_the_cpu_server_and_sample(self):
+        provider = "https://marketplace.dify.ai/plugin/langgenius/funasr"
+        sample = "web-pages/product-site/assets/audio/speech-sample.wav"
+        self.assertTrue((ROOT / sample).is_file())
+        for workflow, suffix in zip(WORKFLOW_DOCS, ("", "_zh")):
+            with self.subTest(language=suffix or "en"):
+                guide = ROOT / "examples/dify" / f"README{suffix}.md"
+                text = guide.read_text(encoding="utf-8")
+                workflow_text = workflow.read_text(encoding="utf-8")
+                for page in (text, workflow_text):
+                    self.assertIn(f"]({provider})", page)
+                    self.assertIn(f"](../../{sample})", page)
+                    self.assertIn("http://127.0.0.1:8000/v1", page)
+                self.assertIn(f"../dify/README{suffix}.md", workflow_text)
+                launch = next(line for line in text.splitlines() if line.startswith("funasr-server "))
+                args = shlex.split(launch)
+                for flag, expected in (("--host", "127.0.0.1"), ("--device", "cpu"), ("--model", "sensevoice")):
+                    self.assertEqual(args[args.index(flag) + 1], expected)
+
+    def test_n8n_audio_form_passes_binary_audio_and_returns_only_the_transcript(self):
+        filename = "n8n-transcribe.json"
+        for doc in WORKFLOW_DOCS:
+            self.assertIn(f"]({filename})", doc.read_text(encoding="utf-8"))
+        flow = json.loads((EXAMPLE / filename).read_text(encoding="utf-8"))
+        self.assertFalse(flow["active"])
+        nodes = {node["type"].split(".")[-1]: node for node in flow["nodes"]}
+        route = [nodes[key] for key in ("formTrigger", "httpRequest", "convertToFile", "form")]
+        self.assertEqual(len(flow["nodes"]), len(route))
+        for source, target in zip(route, route[1:]):
+            link = flow["connections"][source["name"]]["main"]
+            self.assertEqual(link, [[{"node": target["name"], "type": "main", "index": 0}]])
+        for node in route:
+            self.assertNotIn("credentials", node)
+        upload, request, convert, download = (node["parameters"] for node in route)
+        (field,) = upload["formFields"]["values"]
+        self.assertEqual(field["fieldType"], "file")
+        self.assertFalse(field["multipleFiles"])
+        self.assertEqual(upload["responseMode"], "lastNode")
+        self.assertEqual(request["method"], "POST")
+        self.assertEqual(request["url"], "http://127.0.0.1:8000/v1/audio/transcriptions")
+        self.assertEqual(request["contentType"], "multipart-form-data")
+        fields = {p["name"]: p for p in request["bodyParameters"]["parameters"]}
+        self.assertEqual(fields["file"]["parameterType"], "formBinaryData")
+        self.assertEqual(fields["file"]["inputDataFieldName"], field["fieldName"])
+        self.assertEqual(fields["model"]["value"], "sensevoice")
+        self.assertEqual(fields["response_format"]["value"], "verbose_json")
+        self.assertEqual(convert["sourceProperty"], "text")
+        self.assertEqual(convert["options"]["fileName"], "transcript.txt")
+        self.assertEqual(download["respondWith"], "returnBinary")
+        self.assertEqual(download["inputDataFieldName"], convert["binaryPropertyName"])
+
     def test_workflow_explanatory_sections_use_complete_readable_lists(self):
         sections = [
             (("Multipart HTTP request", "Multipart HTTP 请求"),
@@ -380,7 +437,7 @@ class WorkflowDocsContract(unittest.TestCase):
             source = re.sub(r"^```[^\n]*\n.*?^```[^\n]*$", "", text, flags=re.M | re.S)
             actual = re.findall(r"^(#{1,6}) (.+)$", source, re.M)
             titles = WORKFLOW_HEADINGS[path.name].split("|")
-            levels = [1, 2, 2, 2, 2, 3, 3, 2, 3, 2, 2, 2]
+            levels = [1, 2, 2, 2, 2, 2, 3, 3, 2, 3, 2, 2, 2]
             self.assertEqual([(len(level), title) for level, title in actual], list(zip(levels, titles)))
             suffix = "_zh" if path.stem.endswith("_zh") else ""
             preserved = {"WORKFLOWS.md" if suffix else "WORKFLOWS_zh.md",

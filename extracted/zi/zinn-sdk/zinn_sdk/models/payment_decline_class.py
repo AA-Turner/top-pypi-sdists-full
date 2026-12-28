@@ -12,6 +12,7 @@ class PaymentDeclineClass(StrEnum):
     INSUFFICIENT_FUNDS = "insufficient_funds"
     LIMIT = "limit"
     NO_METHOD = "no_method"
+    OTHER_METHOD = "other_method"
     PROCESSING = "processing"
     UNKNOWN = "unknown"
 

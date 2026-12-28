@@ -1,85 +1,22 @@
-//! Optional daemon/broker RSS ceiling, fail-fast (soldr#3038 / soldr#3057).
+//! Optional fail-fast RSS ceiling watchdog for `soldr-daemon` and
+//! `soldr-broker` (soldr#3038 / soldr#3057).
 //!
-//! A canonical `soldr-daemon` reached 11.7 GiB of private anonymous memory
-//! on production hardware, and a follow-up host audit found the leak is
-//! two-tier: 118 `soldr-daemon` processes holding 14.57 GiB (one at 12.4
-//! GiB after 43 hours) *and* 180 `soldr-broker` processes holding 3.61 GiB.
-//! This module is the opt-in watchdog that samples a process's own resident
-//! set on a short cadence and, on breach, writes a legible memory dump and
-//! terminates the process immediately.
-//!
-//! ## This module used to "never exit" -- that decision was reversed
-//!
-//! The original soldr#3038 landing recorded a breach in a status file and
-//! kept the daemon running, reasoning that an in-flight-build-killing exit
-//! would surface as an illegible `connection refused` naming neither the
-//! daemon, the ceiling, nor the observed RSS. That tradeoff was overruled:
-//! a daemon (or broker) that is already outside its memory budget is not
-//! trustworthy to keep serving builds, and staying up let the two-tier leak
-//! above accumulate for 43 hours undetected. The fix for illegibility is not
-//! "never exit" -- it is "dump first, then exit, and teach the caller to
-//! check for the dump before blaming the transport". See
-//! `crates/soldr-cli/tests/daemon/daemon_rss_ceiling.rs` for the caller side
-//! of that contract.
-//!
-//! ## Design decisions
-//!
-//! - **Env var, not a config field.** `config.toml` is meant for durable,
-//!   human-authored policy; this is a diagnostic knob a CI job or a
-//!   developer flips for one run. Every other single-run diagnostic knob in
-//!   this codebase (`SOLDR_TEST_DISK_FREE_BYTES`,
-//!   `SOLDR_COMPILE_REPLY_TIMEOUT_SECS`, ...) is an env var — see
-//!   `docs/API.md`'s Environment Variables table.
-//! - **Unset means genuinely no behaviour change.** [`ceiling_bytes_from_env`]
-//!   is the only thing that runs unconditionally, and it is one env lookup.
-//!   The sampling task itself is spawned only when a positive ceiling is
-//!   configured (see `server_runtime.rs` for the daemon, `broker_server.rs`
-//!   for the broker), so an ordinary run pays no extra timer, no extra file
-//!   write, no extra `zccache::mimalloc_pprof::prof::stats()` call, and — see below —
-//!   no sampled-profiler overhead either.
-//! - **A dedicated, fast cadence — not the existing 5-minute maintenance
-//!   loop.** `maintenance::PRESSURE_INTERVAL` (5 min) exists to bound how
-//!   often an expensive disk/cache sweep runs, and piggybacking an RSS check
-//!   on it would either wait up to 5 minutes to notice a spike (useless for
-//!   a test that must fit a nextest budget) or force every pressure tick to
-//!   fire needlessly often, dragging real cache-maintenance work along with
-//!   it. [`RSS_SAMPLE_INTERVAL`] is a separate, independent task so tightening
-//!   it costs nothing but the read itself — `/proc/<pid>/status` on Linux —
-//!   and never perturbs `maintenance::run_loop`'s own scheduling.
-//! - **Dump first, then die — never a graceful drain.** A breach means the
-//!   process is already over budget; attempting the ordinary graceful
-//!   shutdown sequence (`shutdown_phase("shutdown-phase-maintenance")` and
-//!   friends in `server_runtime.rs`) would run more code, allocate more, and
-//!   delay the exit the ceiling exists to force. [`die_on_breach`] calls
-//!   `std::process::exit` directly, bypassing `ShutdownSignal` entirely.
-//! - **The dump names the compiles it was killed for, not just the process
-//!   it killed.** Alongside the `/proc/self/*` copies (this process only),
-//!   the dump also writes `cgroup.json`: the cgroup-wide memory counters
-//!   *and* the identities of the compiles that were in flight at breach time
-//!   (soldr#3053). The second half exists because cgroup OOM counters alone
-//!   are not sufficient evidence -- CLAUDE.md's "Diagnosing before capping"
-//!   records that the kills which motivated `SOLDR_HEAVY_TEST_LINKS` did not
-//!   increment those counters at all. A reader needs the unit that caused
-//!   the growth, and cgroup numbers alone cannot name it.
-//! - **The sampled profiler is opt-in at runtime, gated on the same env
-//!   var.** `zccache::mimalloc_pprof::prof::dump_file` only produces a useful heap
-//!   profile if `prof::start` was called first. Starting it unconditionally
-//!   would tax every ordinary build with sampling overhead for a dump that
-//!   is thrown away 99.9% of the time, so [`start_sampled_profiler_if_configured`]
-//!   is called once at process startup and only starts sampling when
-//!   [`ceiling_bytes_from_env`] returned `Some` — mirroring the watchdog
-//!   task's own gating. The *exact* counters (`prof::stats().heap`) are
-//!   always available regardless — see `soldr-cli/Cargo.toml`'s
-//!   `mimalloc-pprof` dependency comment for why the `pprof` build feature
-//!   stays unconditionally on.
-//! - **The broker watches its own RSS, not the daemon's.** See
-//!   `broker_server.rs`'s call site and its comment for the full rationale:
-//!   in short, the second finding above shows the broker leaks
-//!   independently of any one daemon, self-monitoring needs no new
-//!   cross-process plumbing (the broker's own `Child`/wait() story is
-//!   already broken per that finding, so anything relying on it would
-//!   inherit the same gap), and it reuses this exact, already-tested
-//!   sample/dump/die primitive unmodified.
+//! Contract and invariants:
+//! - **Env-gated, zero cost when unset:** [`ceiling_bytes_from_env`] reads
+//!   `SOLDR_DAEMON_RSS_CEILING_BYTES`. When unset or non-positive, neither the
+//!   sampler task nor the sampled heap profiler is started.
+//! - **Dedicated fast cadence:** samples this process's RSS (and exact mimalloc
+//!   heap counters) on [`RSS_SAMPLE_INTERVAL`], independent of the 5-minute
+//!   cache-maintenance loop.
+//! - **Dump first, then fail-fast exit:** on breach, writes `/proc/self/*`,
+//!   exact/sampled allocator profiles, and `cgroup.json` (cgroup counters plus
+//!   in-flight compile identities, soldr#3053), then terminates immediately via
+//!   `std::process::exit` in [`die_on_breach`], bypassing graceful drain.
+//! - **Opt-in sampled profiler:** [`start_sampled_profiler_if_configured`] is
+//!   gated on the same env var; exact `prof::stats().heap` counters remain
+//!   always available.
+//! - **Self-monitoring per process:** both `soldr-daemon` and `soldr-broker`
+//!   run this watchdog against their own RSS independently.
 
 use crate::core::SoldrPaths;
 use crate::daemon::maintenance::ShutdownSignal;
@@ -671,7 +608,7 @@ enum Tick {
 /// Sample `pid`'s memory usage once, fold it into `status`, and report whether
 /// this tick is a (new) breach. Enforces `ceiling_bytes` against
 /// `usage.private_bytes` (`RssAnon + RssShmem` on Linux, `PrivateUsage` on
-/// Windows, `VmRSS` fallback elsewhere, soldr#5009) while recording `VmRSS`
+/// Windows, `phys_footprint` on macOS, soldr#5009) while recording `VmRSS`
 /// and Linux `Rss*` counters for forensics. Pure aside from the one `/proc`
 /// read and the mimalloc stats call -- no I/O to `paths`, no process exit --
 /// so it is exercised directly by
@@ -685,6 +622,32 @@ fn sample_tick(pid: u32, ceiling_bytes: u64, status: &mut RssCeilingStatus) -> T
     )
 }
 
+/// Evaluate whether private non-file memory (`RssAnon + RssShmem` on Linux,
+/// `PrivateUsage` on Windows) exceeds the configured RSS ceiling (soldr#5009 /
+/// soldr#5136).
+///
+/// Accepts only [`soldr_platform::host::resources::PrivateAnonBytes`] so a
+/// caller cannot accidentally enforce the ceiling against file-backed
+/// [`soldr_platform::host::resources::TotalRssBytes`]:
+///
+/// Enforced by `soldr-daemon/tests/daemon_integration/compile_boundaries.rs`.
+///
+/// ```compile_fail,E0308
+/// use soldr_daemon::daemon::rss_ceiling::enforce_rss_ceiling;
+/// use soldr_platform::host::resources::{PrivateAnonBytes, TotalRssBytes};
+///
+/// let vm_rss = TotalRssBytes::new(8 * 1024 * 1024 * 1024);
+/// let ceiling = PrivateAnonBytes::new(4 * 1024 * 1024 * 1024);
+/// let _ = enforce_rss_ceiling(vm_rss, ceiling);
+/// ```
+#[must_use]
+pub const fn enforce_rss_ceiling(
+    private_anon: crate::platform::host::resources::PrivateAnonBytes,
+    ceiling: crate::platform::host::resources::PrivateAnonBytes,
+) -> bool {
+    private_anon.as_bytes() > ceiling.as_bytes()
+}
+
 fn sample_tick_with_usage(
     usage: Option<crate::platform::host::resources::ProcessMemoryUsage>,
     ceiling_bytes: u64,
@@ -693,7 +656,9 @@ fn sample_tick_with_usage(
     let Some(usage) = usage else {
         return Tick::Unreadable;
     };
-    let rss = usage.private_bytes;
+    let private_anon = usage.private_anon();
+    let ceiling = crate::platform::host::resources::PrivateAnonBytes::new(ceiling_bytes);
+    let rss = private_anon.as_bytes();
     status.sample_count += 1;
     status.last_rss_bytes = rss;
     status.peak_rss_bytes = status.peak_rss_bytes.max(rss);
@@ -705,7 +670,7 @@ fn sample_tick_with_usage(
     status.mimalloc_heap_committed_bytes = Some(mimalloc.heap.committed as u64);
     status.mimalloc_stats_detailed = mimalloc.heap.detailed;
     status.updated_at_ms = unix_millis();
-    if rss > ceiling_bytes && !status.breached {
+    if enforce_rss_ceiling(private_anon, ceiling) && !status.breached {
         status.breached = true;
         status.first_breach_at_ms = Some(unix_millis());
         Tick::Breach {

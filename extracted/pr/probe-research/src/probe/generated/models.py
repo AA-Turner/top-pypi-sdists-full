@@ -152,6 +152,7 @@ from .enums import (  # noqa: F401 - re-exported
     ExperimentOutcome,
     ExportFormat,
     Nonfinite,
+    FactRole,
     FailureEvidence,
     FailureGap,
     FailureKind,
@@ -185,8 +186,11 @@ from .enums import (  # noqa: F401 - re-exported
     Role4,
     InviteBatchStatus,
     InviteStatus,
+    JobEndKind,
+    JobEndSource,
     JobPhase,
     JobRunMatch,
+    JobScope,
     JobState,
     KeyDropFailure,
     KeyDropOutcome,
@@ -234,7 +238,9 @@ from .enums import (  # noqa: F401 - re-exported
     MetricReadErrorCode,
     MetricReduce,
     MirrorSource,
+    NetworkCardKind,
     NextStep,
+    NodeEventKind,
     NodeKeySource,
     NodeKind,
     NodeState,
@@ -1196,16 +1202,6 @@ class CanvasGroupAssignmentsIn(BaseModel):
         ..., max_length=1000, min_length=1, title='Project Ids'
     )
     target: AssignmentTarget
-
-
-class CanvasGroupProjectsIn(BaseModel):
-    """
-    Projects selected on one board.
-    """
-
-    project_ids: list[UUID] = Field(
-        ..., max_length=1000, min_length=1, title='Project Ids'
-    )
 
 
 class CanvasGroupsOut(BaseModel):
@@ -2200,6 +2196,18 @@ class CurvePoint(BaseModel):
     values: dict[str, float | None] | None = Field(None, title='Values')
 
 
+class DaemonUpdateOut(BaseModel):
+    """
+    A machine's probe-node is older than the newest release, and how to update it.
+    """
+
+    command: str | None = Field(..., title='Command')
+    has_failed: bool | None = Field(False, title='Has Failed')
+    latest_version: str = Field(..., title='Latest Version')
+    note: str = Field(..., title='Note')
+    token_command: str | None = Field(..., title='Token Command')
+
+
 class DatasetFilesSummary(BaseModel):
     """
     The version's first page of files as facts: `count` of them (`has_more` past it) and their distinct
@@ -2596,6 +2604,49 @@ class DirectiveReplyIn(BaseModel):
     )
     body: str = Field(..., max_length=2000, min_length=1, title='Body')
     kind: Kind1 | None = Field('reply', title='Kind')
+
+
+class Device(RootModel[str]):
+    root: str = Field(..., max_length=128, title='Device')
+
+
+class Filesystem(RootModel[str]):
+    root: str = Field(..., max_length=32, title='Filesystem')
+
+
+class SizeBytes2(RootModel[int]):
+    root: int = Field(..., ge=0, title='Size Bytes')
+
+
+class DiskFact(BaseModel):
+    """
+    One real disk of the machine. The mount path is shown to its own team only (D34).
+    """
+
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    device: Device | None = Field(None, title='Device')
+    filesystem: Filesystem | None = Field(None, title='Filesystem')
+    mount: str = Field(..., max_length=64, min_length=1, title='Mount')
+    size_bytes: SizeBytes2 | None = Field(None, title='Size Bytes')
+
+
+class DiskOut(BaseModel):
+    available_bytes: int | None = Field(..., title='Available Bytes')
+    busy_percent: float | None = Field(..., title='Busy Percent')
+    device: str | None = Field(..., title='Device')
+    filesystem: str | None = Field(..., title='Filesystem')
+    mount: str = Field(..., title='Mount')
+    read_bytes_per_second: float | None = Field(..., title='Read Bytes Per Second')
+    size_bytes: int | None = Field(..., title='Size Bytes')
+    used_percent: float | None = Field(..., title='Used Percent')
+    write_bytes_per_second: float | None = Field(..., title='Write Bytes Per Second')
+
+
+class DiskPartOut(BaseModel):
+    disks: list[DiskOut] = Field(..., title='Disks')
+    summary: str = Field(..., title='Summary')
 
 
 class DocsSectionOut(BaseModel):
@@ -4040,8 +4091,29 @@ class GoogleDocsAdd(BaseModel):
     doc_ids: list[str] = Field(..., max_length=20, min_length=1, title='Doc Ids')
 
 
+class GpuHealthOut(BaseModel):
+    corrected_memory_errors: int | None = Field(..., title='Corrected Memory Errors')
+    free_vram_bytes: int | None = Field(..., title='Free Vram Bytes')
+    gpu_uuid: str = Field(..., title='Gpu Uuid')
+    heat_slowed_percent: float | None = Field(..., title='Heat Slowed Percent')
+    index: int = Field(..., title='Index')
+    memory_errors: str = Field(..., title='Memory Errors')
+    power_capped_percent: float | None = Field(..., title='Power Capped Percent')
+    power_watts: float | None = Field(..., title='Power Watts')
+    slowed: str = Field(..., title='Slowed')
+    temperature_c: float | None = Field(..., title='Temperature C')
+    uncorrected_memory_errors: int | None = Field(
+        ..., title='Uncorrected Memory Errors'
+    )
+    utilization_percent: float | None = Field(..., title='Utilization Percent')
+
+
 class Architecture(RootModel[str]):
     root: str = Field(..., max_length=32, title='Architecture')
+
+
+class Capability(RootModel[str]):
+    root: str = Field(..., max_length=64, min_length=1)
 
 
 class FabricCliqueId(RootModel[int]):
@@ -4060,6 +4132,18 @@ class MigProfile(RootModel[str]):
     root: str = Field(..., max_length=64, title='Mig Profile')
 
 
+class PcieMaxGeneration(RootModel[int]):
+    root: int = Field(..., ge=0, title='Pcie Max Generation')
+
+
+class PcieMaxWidth(RootModel[int]):
+    root: int = Field(..., ge=0, title='Pcie Max Width')
+
+
+class PowerLimitWatts(RootModel[float]):
+    root: float = Field(..., ge=0.0, title='Power Limit Watts')
+
+
 class GpuInventory(BaseModel):
     """
     One physical GPU or MIG slice, keyed by its UUID (globally unique, burned into the hardware).
@@ -4069,6 +4153,9 @@ class GpuInventory(BaseModel):
         extra='forbid',
     )
     architecture: Architecture | None = Field(None, title='Architecture')
+    capabilities: list[Capability] | None = Field(
+        None, max_length=32, title='Capabilities'
+    )
     fabric_clique_id: FabricCliqueId | None = Field(None, title='Fabric Clique Id')
     fabric_cluster_uuid: FabricClusterUuid | None = Field(
         None, title='Fabric Cluster Uuid'
@@ -4078,7 +4165,17 @@ class GpuInventory(BaseModel):
     mig_parent_uuid: MigParentUuid | None = Field(None, title='Mig Parent Uuid')
     mig_profile: MigProfile | None = Field(None, title='Mig Profile')
     model: str = Field(..., max_length=128, title='Model')
+    pcie_max_generation: PcieMaxGeneration | None = Field(
+        None, title='Pcie Max Generation'
+    )
+    pcie_max_width: PcieMaxWidth | None = Field(None, title='Pcie Max Width')
+    power_limit_watts: PowerLimitWatts | None = Field(None, title='Power Limit Watts')
     uuid: str = Field(..., max_length=128, min_length=4, title='Uuid')
+
+
+class GpuPartOut(BaseModel):
+    gpus: list[GpuHealthOut] = Field(..., title='Gpus')
+    summary: str = Field(..., title='Summary')
 
 
 class ConsumedStep(RootModel[int]):
@@ -4568,6 +4665,11 @@ class ItemTagsOut(BaseModel):
     revision: int | None = Field(0, title='Revision')
     tags: list[str] | None = Field(None, title='Tags')
     updated_at: AwareDatetime | None = Field(None, title='Updated At')
+
+
+class JobEndOut(BaseModel):
+    kind: JobEndKind
+    text: str = Field(..., title='Text')
 
 
 class TaskId(RootModel[int]):
@@ -5127,6 +5229,21 @@ class MachineListAck(BaseModel):
     listed: int = Field(..., title='Listed')
 
 
+class MachineRoomOut(BaseModel):
+    """
+    What is free on a machine now. VRAM is GPU memory, RAM is the machine's. Null: it does not send it, never 0.
+    """
+
+    free_gpu_count: int | None = Field(..., title='Free Gpu Count')
+    free_ram_bytes: int | None = Field(..., title='Free Ram Bytes')
+    free_ram_note: str | None = Field(None, title='Free Ram Note')
+    free_vram_bytes: int | None = Field(..., title='Free Vram Bytes')
+    gpu_count: int = Field(..., title='Gpu Count')
+    largest_free_vram_bytes: int | None = Field(..., title='Largest Free Vram Bytes')
+    ram_bytes: int | None = Field(..., title='Ram Bytes')
+    vram_bytes: int | None = Field(..., title='Vram Bytes')
+
+
 class Member(BaseModel):
     """
     An active member of the team (`GET /v1/people`); pending invites are not people yet (D14).
@@ -5137,6 +5254,17 @@ class Member(BaseModel):
     name: str | None = Field(None, title='Name')
     role: str = Field(..., title='Role')
     user_id: UUID = Field(..., title='User Id')
+
+
+class MemoryPartOut(BaseModel):
+    """
+    The CPU and RAM.
+    """
+
+    cpu_percent: float | None = Field(..., title='Cpu Percent')
+    summary: str = Field(..., title='Summary')
+    swap_used_bytes: int | None = Field(..., title='Swap Used Bytes')
+    waited_percent: float | None = Field(..., title='Waited Percent')
 
 
 class MergedInto(BaseModel):
@@ -5401,6 +5529,17 @@ class ExpectedRevision(RootModel[int]):
     root: int = Field(..., ge=0, title='Expected Revision')
 
 
+class MissingRightOut(BaseModel):
+    """
+    Something this install of Probe may not read (an older chart, a machine that refuses it), what cannot be shown
+    without it, and what a person can do.
+    """
+
+    fix: str = Field(..., title='Fix')
+    hides: str = Field(..., title='Hides')
+    right: str = Field(..., title='Right')
+
+
 class MixturePart(BaseModel):
     share: float = Field(..., title='Share')
     target: str = Field(..., max_length=2048, min_length=1, title='Target')
@@ -5464,9 +5603,52 @@ class NamedToolChoice(BaseModel):
     type: Literal['function'] = Field(..., title='Type')
 
 
+class NetworkCardOut(BaseModel):
+    dropped_count: int | None = Field(..., title='Dropped Count')
+    error_count: int | None = Field(..., title='Error Count')
+    kind: NetworkCardKind
+    name: str = Field(..., title='Name')
+    received_bytes_per_second: float | None = Field(
+        ..., title='Received Bytes Per Second'
+    )
+    sent_bytes_per_second: float | None = Field(..., title='Sent Bytes Per Second')
+
+
+class NetworkPartOut(BaseModel):
+    cards: list[NetworkCardOut] = Field(..., title='Cards')
+    received_bytes_per_second: float | None = Field(
+        ..., title='Received Bytes Per Second'
+    )
+    sent_bytes_per_second: float | None = Field(..., title='Sent Bytes Per Second')
+    summary: str = Field(..., title='Summary')
+
+
 class NextToOut(BaseModel):
     next_to: str = Field(..., title='Next To')
     score: float = Field(..., title='Score')
+
+
+class NodeEventOut(BaseModel):
+    """
+    One thing that happened to a machine.
+    """
+
+    at: AwareDatetime = Field(..., title='At')
+    detail: dict[str, Any] = Field(..., title='Detail')
+    gpu_uuid: str | None = Field(..., title='Gpu Uuid')
+    id: int = Field(..., title='Id')
+    job_key: str | None = Field(..., title='Job Key')
+    kind: NodeEventKind
+    received_at: AwareDatetime = Field(..., title='Received At')
+    text: str = Field(..., title='Text')
+
+
+class MissingRight(RootModel[str]):
+    root: str = Field(..., max_length=64, min_length=1)
+
+
+class SwapBytes(RootModel[int]):
+    root: int = Field(..., ge=0, title='Swap Bytes')
 
 
 class NodeInventory(BaseModel):
@@ -5479,12 +5661,17 @@ class NodeInventory(BaseModel):
     )
     cpu_count: int | None = Field(None, title='Cpu Count')
     cuda_driver_version: str | None = Field(None, title='Cuda Driver Version')
+    disks: list[DiskFact] | None = Field(None, max_length=16, title='Disks')
     driver_version: str | None = Field(None, title='Driver Version')
     ip_addresses: list[str] | None = Field(None, max_length=32, title='Ip Addresses')
     kernel: str | None = Field(None, title='Kernel')
     memory_bytes: int | None = Field(None, title='Memory Bytes')
+    missing_rights: list[MissingRight] | None = Field(
+        None, max_length=16, title='Missing Rights'
+    )
     nvlink_pairs: list[str] | None = Field(None, title='Nvlink Pairs')
     os: str | None = Field(None, title='Os')
+    swap_bytes: SwapBytes | None = Field(None, title='Swap Bytes')
 
 
 class NodeSeriesPoint(BaseModel):
@@ -6859,6 +7046,10 @@ class ProjectAncestorOut(BaseModel):
     slug: str = Field(..., title='Slug')
 
 
+class SizeBytes3(RootModel[int]):
+    root: int = Field(..., ge=0, le=9223372036854776000, title='Size Bytes')
+
+
 class ProjectArtifactCreate(BaseModel):
     """
     Project-anchored artifact (fold #22); same shape as the experiment-anchored one.
@@ -6876,7 +7067,7 @@ class ProjectArtifactCreate(BaseModel):
         description='Deprecated and ignored: notes on files and sweep groups were removed on 2026-10-16. Accepted so installed clients keep working; never stored.',
         title='Notes',
     )
-    size_bytes: SizeBytes | None = Field(None, title='Size Bytes')
+    size_bytes: SizeBytes3 | None = Field(None, title='Size Bytes')
     uri: str | None = Field(None, title='Uri')
 
 
@@ -8229,7 +8420,7 @@ class ReferenceSpec(BaseModel):
     identity: IdentityStrength | None = None
     local_path: LocalPath | None = Field(None, title='Local Path')
     meta: dict[str, Any] | None = Field(None, title='Meta')
-    size_bytes: SizeBytes | None = Field(None, title='Size Bytes')
+    size_bytes: SizeBytes3 | None = Field(None, title='Size Bytes')
     uri: str = Field(..., max_length=4096, min_length=1, title='Uri')
 
 
@@ -8683,7 +8874,7 @@ class RunFileSpec(BaseModel):
     meta: dict[str, Any] | None = Field(None, title='Meta')
     name: str = Field(..., title='Name')
     run_id: str = Field(..., max_length=512, min_length=1, title='Run Id')
-    size_bytes: SizeBytes | None = Field(None, title='Size Bytes')
+    size_bytes: SizeBytes3 | None = Field(None, title='Size Bytes')
     uri: str = Field(..., max_length=4096, min_length=1, title='Uri')
 
 
@@ -8766,7 +8957,7 @@ class Rows1(RootModel[int]):
     root: int = Field(..., ge=0, title='Rows')
 
 
-class SizeBytes5(RootModel[int]):
+class SizeBytes6(RootModel[int]):
     root: int = Field(..., ge=0, title='Size Bytes')
 
 
@@ -8782,7 +8973,7 @@ class RunInputIn(BaseModel):
     observation_id: str | None = Field(None, title='Observation Id')
     path: str = Field(..., max_length=4096, min_length=1, title='Path')
     rows: Rows1 | None = Field(None, title='Rows')
-    size_bytes: SizeBytes5 | None = Field(None, title='Size Bytes')
+    size_bytes: SizeBytes6 | None = Field(None, title='Size Bytes')
     stable: bool | None = Field(True, title='Stable')
 
 
@@ -8888,6 +9079,21 @@ class RunLoss(BaseModel):
     kind: str = Field(..., title='Kind')
 
 
+class RunMachineFact(BaseModel):
+    """
+    One thing the run's machine reported near its end (`app/runs/exits/machine_cause.py`).
+    """
+
+    at: AwareDatetime = Field(..., title='At')
+    gpu_uuid: str | None = Field(None, title='Gpu Uuid')
+    id: str = Field(..., title='Id')
+    kind: str = Field(..., title='Kind')
+    node_id: UUID = Field(..., title='Node Id')
+    node_name: str = Field(..., title='Node Name')
+    role: FactRole
+    text: str = Field(..., title='Text')
+
+
 class RunMetricFieldOut(BaseModel):
     """
     One metric key with a final value on the runs (`metric.<key>`, `metric_min.<key>`, `metric_max.<key>`),
@@ -8968,7 +9174,7 @@ class RunOutputIn(BaseModel):
     observation_id: str = Field(..., min_length=1, title='Observation Id')
     path: str = Field(..., max_length=4096, min_length=1, title='Path')
     rows: Rows1 | None = Field(None, title='Rows')
-    size_bytes: SizeBytes5 | None = Field(None, title='Size Bytes')
+    size_bytes: SizeBytes6 | None = Field(None, title='Size Bytes')
 
 
 class RunOutputOut(BaseModel):
@@ -9604,7 +9810,7 @@ class ScopeOptionsOut(BaseModel):
     options: list[ScopeItem] = Field(..., title='Options')
 
 
-class SizeBytes7(RootModel[int]):
+class SizeBytes8(RootModel[int]):
     root: int = Field(..., ge=0, le=9223372036854776000, title='Size Bytes')
 
 
@@ -11605,7 +11811,7 @@ class Kind5(RootModel[str]):
     root: str = Field(..., max_length=32, title='Kind')
 
 
-class SizeBytes8(RootModel[int]):
+class SizeBytes9(RootModel[int]):
     root: int = Field(..., ge=0, title='Size Bytes')
 
 
@@ -11619,7 +11825,7 @@ class TrialFile(BaseModel):
     path: str = Field(..., max_length=1024, title='Path')
     role: str = Field(..., max_length=64, title='Role')
     sha256: Sha256 | None = Field(None, title='Sha256')
-    size_bytes: SizeBytes8 | None = Field(None, title='Size Bytes')
+    size_bytes: SizeBytes9 | None = Field(None, title='Size Bytes')
 
 
 class TurnToolCall(BaseModel):
@@ -11747,6 +11953,18 @@ class UpdatesInStep(RootModel[int]):
     root: int = Field(..., ge=1, title='Updates In Step')
 
 
+class UpdateOrder(BaseModel):
+    """
+    The server offers this machine a newer probe-node (host mode only, D11-D13).
+    """
+
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    sha256: str = Field(..., pattern='^[0-9a-f]{64}$', title='Sha256')
+    version: str = Field(..., max_length=64, min_length=1, title='Version')
+
+
 class UpdateReportAccepted(BaseModel):
     recorded: bool = Field(..., title='Recorded')
 
@@ -11809,7 +12027,7 @@ class UploadManyResponse(BaseModel):
     run_id: UUID = Field(..., title='Run Id')
 
 
-class SizeBytes9(RootModel[int]):
+class SizeBytes10(RootModel[int]):
     root: int = Field(..., ge=0, le=9223372036854776000, title='Size Bytes')
 
 
@@ -11831,7 +12049,7 @@ class UploadRequest(BaseModel):
         description='Deprecated and ignored: notes on files and sweep groups were removed on 2026-10-16. Accepted so installed clients keep working; never stored.',
         title='Notes',
     )
-    size_bytes: SizeBytes9 | None = Field(None, title='Size Bytes')
+    size_bytes: SizeBytes10 | None = Field(None, title='Size Bytes')
     span_id: UUID | None = Field(None, title='Span Id')
     step_index: int | None = Field(None, title='Step Index')
 
@@ -15612,6 +15830,44 @@ class LocationCheck(BaseModel):
     write: AccessResult | None = 'skipped'
 
 
+class MachineCurve(BaseModel):
+    """
+    `count`, `min`, `mean` and `max` are over every minute the run held it, not over `points`.
+    """
+
+    agg: str = Field(..., title='Agg')
+    breaks: list[AwareDatetime] = Field(..., title='Breaks')
+    count: int = Field(..., title='Count')
+    gpu_index: int | None = Field(..., title='Gpu Index')
+    gpu_uuid: str = Field(..., title='Gpu Uuid')
+    key: str = Field(..., title='Key')
+    max: float = Field(..., title='Max')
+    mean: float = Field(..., title='Mean')
+    min: float = Field(..., title='Min')
+    node: str = Field(..., title='Node')
+    node_id: UUID = Field(..., title='Node Id')
+    note: str = Field(..., title='Note')
+    points: list[NodeSeriesPoint] = Field(..., title='Points')
+
+
+class MachineCurvesOut(BaseModel):
+    """
+    No curve: the run held no GPU Probe watched, sent these metrics itself, or its machines reported none.
+    """
+
+    bucket_seconds: int | None = Field(..., title='Bucket Seconds')
+    curves: list[MachineCurve] = Field(..., title='Curves')
+    from_at: AwareDatetime | None = Field(..., title='From At')
+    to_at: AwareDatetime | None = Field(..., title='To At')
+
+
+class MachineHardwareOut(BaseModel):
+    disks: DiskPartOut
+    gpus: GpuPartOut
+    memory: MemoryPartOut
+    network: NetworkPartOut
+
+
 class MachineKeyIn(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -15797,6 +16053,52 @@ class NodeAccess(BaseModel):
     write: ProjectSetting | None = 'inherit'
 
 
+class NodeJobOut(BaseModel):
+    """
+    One GPU job on a machine, a run or not. A run the reader cannot read is `is_redacted`, its owner still shown.
+    `memory_*` is RAM, `gpu_memory_*` VRAM. A reading the machine does not send is null.
+    """
+
+    closed_by: str | None = Field(..., title='Closed By')
+    container_id: str | None = Field(..., title='Container Id')
+    cpu_cores: float | None = Field(None, title='Cpu Cores')
+    cpu_limit_cores: float | None = Field(..., title='Cpu Limit Cores')
+    cpu_throttled_percent: float | None = Field(None, title='Cpu Throttled Percent')
+    duration_seconds: int = Field(..., title='Duration Seconds')
+    end: JobEndOut | None
+    end_reason: str | None = Field(..., title='End Reason')
+    end_source: JobEndSource | None
+    ended_at: AwareDatetime | None = Field(..., title='Ended At')
+    exit_code: int | None = Field(..., title='Exit Code')
+    exit_signal: str | None = Field(..., title='Exit Signal')
+    first_seen_at: AwareDatetime = Field(..., title='First Seen At')
+    gpu_indexes: list[int] = Field(..., title='Gpu Indexes')
+    gpu_memory_bytes: int | None = Field(None, title='Gpu Memory Bytes')
+    gpu_memory_peak_bytes: int | None = Field(None, title='Gpu Memory Peak Bytes')
+    gpu_pids: list[int] | None = Field(None, title='Gpu Pids')
+    gpu_share_percent: float | None = Field(None, title='Gpu Share Percent')
+    gpu_uuids: list[str] = Field(..., title='Gpu Uuids')
+    id: int | None = Field(..., title='Id')
+    is_gpu_memory_peak_estimated: bool | None = Field(
+        False, title='Is Gpu Memory Peak Estimated'
+    )
+    is_gpu_share_estimated: bool | None = Field(False, title='Is Gpu Share Estimated')
+    is_redacted: bool | None = Field(False, title='Is Redacted')
+    key: str = Field(..., title='Key')
+    memory_bytes: int | None = Field(None, title='Memory Bytes')
+    memory_limit_bytes: int | None = Field(..., title='Memory Limit Bytes')
+    memory_peak_bytes: int | None = Field(..., title='Memory Peak Bytes')
+    name: str = Field(..., title='Name')
+    owner: str | None = Field(None, title='Owner')
+    owner_name: str | None = Field(None, title='Owner Name')
+    pod_uid: str | None = Field(..., title='Pod Uid')
+    program: str = Field(..., title='Program')
+    run: OccupantRun | None = None
+    scope: JobScope
+    slurm_job_id: str | None = Field(..., title='Slurm Job Id')
+    started_at: AwareDatetime | None = Field(..., title='Started At')
+
+
 class NodeOrigin(BaseModel):
     """
     Where a node came from, DERIVED at read time and never stored: its lineage parent when it has one, else its
@@ -15821,8 +16123,10 @@ class NodeReportAck(BaseModel):
     idle_scan: IdleScanRequest | None = None
     min_daemon_version: str = Field(..., title='Min Daemon Version')
     node_state: NodeState
+    report_features: list[str] | None = Field(None, title='Report Features')
     server_time: AwareDatetime = Field(..., title='Server Time')
     uninstall: UninstallOrder | None = None
+    update: UpdateOrder | None = None
 
 
 class NodeSeriesOut(BaseModel):
@@ -17230,6 +17534,7 @@ class RunFailure(BaseModel):
     exit_reason: str | None = Field(None, title='Exit Reason')
     exit_source: str | None = Field(None, title='Exit Source')
     log_tails: list[FailureLogTail] | None = Field(None, title='Log Tails')
+    machine_facts: list[RunMachineFact] | None = Field(None, title='Machine Facts')
     missing: list[FailureGap] | None = Field(None, title='Missing')
     run_id: UUID = Field(..., title='Run Id')
     status: RunStatus | None = None
@@ -17879,7 +18184,7 @@ class ScopedUploadRequest(BaseModel):
         description='Deprecated and ignored: notes on files and sweep groups were removed on 2026-10-16. Accepted so installed clients keep working; never stored.',
         title='Notes',
     )
-    size_bytes: SizeBytes7 | None = Field(None, title='Size Bytes')
+    size_bytes: SizeBytes8 | None = Field(None, title='Size Bytes')
 
 
 class Scorer(BaseModel):
@@ -19441,6 +19746,7 @@ class GallerySeriesResult(BaseModel):
 
 class GpuOut(BaseModel):
     architecture: str | None = Field(None, title='Architecture')
+    capabilities: list[str] | None = Field(None, title='Capabilities')
     fabric_clique_id: int | None = Field(None, title='Fabric Clique Id')
     fabric_cluster_uuid: str | None = Field(None, title='Fabric Cluster Uuid')
     gpu_uuid: str = Field(..., title='Gpu Uuid')
@@ -19451,6 +19757,9 @@ class GpuOut(BaseModel):
     mig_profile: str | None = Field(..., title='Mig Profile')
     model: str | None = Field(..., title='Model')
     occupants: list[OccupantOut] | None = Field(None, title='Occupants')
+    pcie_max_generation: int | None = Field(None, title='Pcie Max Generation')
+    pcie_max_width: int | None = Field(None, title='Pcie Max Width')
+    power_limit_watts: float | None = Field(None, title='Power Limit Watts')
     power_watts: float | None = Field(None, title='Power Watts')
     temperature_c: float | None = Field(None, title='Temperature C')
     utilization_percent: float | None = Field(None, title='Utilization Percent')
@@ -19599,13 +19908,20 @@ class MixtureOut(BaseModel):
 
 
 class NodeDetailOut(BaseModel):
+    cannot_show: list[str] | None = Field(None, title='Cannot Show')
     capacity: Capacity | None
     cluster: ClusterRef | None
+    daemon_update: DaemonUpdateOut | None = None
     daemon_version: str | None = Field(..., title='Daemon Version')
     display_name: str | None = Field(None, title='Display Name')
+    ended_job_count: int = Field(..., title='Ended Job Count')
+    ended_jobs: list[NodeJobOut] | None = Field(..., title='Ended Jobs')
     enrolled_at: AwareDatetime = Field(..., title='Enrolled At')
     ephemeral: bool = Field(..., title='Ephemeral')
+    event_count: int = Field(..., title='Event Count')
+    events: list[NodeEventOut] = Field(..., title='Events')
     gpus: list[GpuOut] = Field(..., title='Gpus')
+    hardware: MachineHardwareOut | None
     health: dict[str, Any] | None = Field(..., title='Health')
     held: MachineHold | None = None
     hostname: str | None = Field(..., title='Hostname')
@@ -19618,6 +19934,8 @@ class NodeDetailOut(BaseModel):
     labels: dict[str, str] = Field(..., title='Labels')
     last_report_at: AwareDatetime | None = Field(..., title='Last Report At')
     last_report_seq: int | None = Field(..., title='Last Report Seq')
+    lowest_free_ram_bytes: int | None = Field(None, title='Lowest Free Ram Bytes')
+    missing_rights: list[MissingRightOut] = Field(..., title='Missing Rights')
     node_key: str = Field(..., title='Node Key')
     node_key_source: NodeKeySource
     pricing: Pricing | None
@@ -19625,6 +19943,8 @@ class NodeDetailOut(BaseModel):
     rate_source: str | None = Field(..., title='Rate Source')
     region: str | None = Field(..., title='Region')
     retired_at: AwareDatetime | None = Field(..., title='Retired At')
+    room: MachineRoomOut | None = None
+    running_jobs: list[NodeJobOut] | None = Field(..., title='Running Jobs')
     state: NodeState
     state_changed_at: AwareDatetime = Field(..., title='State Changed At')
     state_reason: str | None = Field(..., title='State Reason')
@@ -19634,8 +19954,10 @@ class NodeDetailOut(BaseModel):
 
 
 class NodeOut(BaseModel):
+    cannot_show: list[str] | None = Field(None, title='Cannot Show')
     capacity: Capacity | None
     cluster: ClusterRef | None
+    daemon_update: DaemonUpdateOut | None = None
     daemon_version: str | None = Field(..., title='Daemon Version')
     display_name: str | None = Field(None, title='Display Name')
     enrolled_at: AwareDatetime = Field(..., title='Enrolled At')
@@ -19657,6 +19979,7 @@ class NodeOut(BaseModel):
     rate_source: str | None = Field(..., title='Rate Source')
     region: str | None = Field(..., title='Region')
     retired_at: AwareDatetime | None = Field(..., title='Retired At')
+    room: MachineRoomOut | None = None
     state: NodeState
     state_changed_at: AwareDatetime = Field(..., title='State Changed At')
     state_reason: str | None = Field(..., title='State Reason')
@@ -20930,6 +21253,7 @@ class RunPageDetailOut(BaseModel):
     summary_metrics: dict[str, Any] | None = Field(None, title='Summary Metrics')
     tags: list[str] | None = Field(None, title='Tags')
     total_steps: int | None = Field(None, title='Total Steps')
+    unregistered_gpu_machine: str | None = Field(None, title='Unregistered Gpu Machine')
     unswept_hosts: list[str] | None = Field(None, title='Unswept Hosts')
     updated_at: AwareDatetime = Field(..., title='Updated At')
     waiting_again_since: AwareDatetime | None = Field(None, title='Waiting Again Since')

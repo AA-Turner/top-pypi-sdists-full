@@ -106,24 +106,20 @@ fn command_output(
         let names = par_mux::mux::command::command_names();
         return Ok(format!("{}\n", names.join("\n")));
     }
-    let mut client = par_mux::mux::MuxClient::connect(path).map_err(|err| {
-        (
-            1,
-            format!(
-                "no daemon running on {} ({err}) — start one with `par-mux` (or \
-                 `par-mux --socket {}` for this socket)",
-                path.display(),
-                path.display()
-            ),
-        )
-    })?;
-    client.discard_notifications();
     let budget = par_mux::mux::command::reply_timeout(command)
         .or(default_budget)
         .unwrap_or(par_mux::mux::client::REPLY_TIMEOUT);
     let deadline = std::time::Instant::now() + budget;
     let remaining = || deadline.saturating_duration_since(std::time::Instant::now());
-    let liveness = LivenessProbe::start(path, budget);
+    // A command that may block for hours still gives up on the connect after
+    // the ordinary reply budget.
+    let connect_budget = budget.min(par_mux::mux::client::REPLY_TIMEOUT);
+    let mut client = connect_within(path, connect_budget).map_err(|err| match err {
+        ConnectFailure::Busy(message) => (2, format!("{message}; command not sent")),
+        ConnectFailure::NoDaemon(message) => (1, message),
+    })?;
+    client.discard_notifications();
+    let liveness = LivenessProbe::start(path, remaining());
     match client.send_checked_timeout(par_mux::mux::client::COMMAND_ONLY_PRELUDE, remaining()) {
         Ok(reply) if reply.ok => {}
         Ok(reply) => {
@@ -199,6 +195,36 @@ fn command_output(
         return Err((1, reply.body.join("\n")));
     }
     Ok(body_text(&reply.body))
+}
+
+/// Why a client command has no connection, with the message that says so.
+enum ConnectFailure {
+    /// A daemon is there and did not take the connection in time.
+    Busy(String),
+    NoDaemon(String),
+}
+
+fn connect_within(
+    path: &std::path::Path,
+    budget: std::time::Duration,
+) -> Result<par_mux::mux::MuxClient, ConnectFailure> {
+    let deadline = std::time::Instant::now() + budget;
+    par_mux::mux::MuxClient::connect_bounded(path, deadline).map_err(|err| {
+        if err.kind() == std::io::ErrorKind::TimedOut {
+            ConnectFailure::Busy(format!(
+                "the daemon on {} is there but did not take the connection within {}ms",
+                path.display(),
+                budget.as_millis()
+            ))
+        } else {
+            ConnectFailure::NoDaemon(format!(
+                "no daemon running on {} ({err}) — start one with `par-mux` (or \
+                 `par-mux --socket {}` for this socket)",
+                path.display(),
+                path.display()
+            ))
+        }
+    })
 }
 
 /// The two endings of a "command not sent" message.
@@ -289,7 +315,7 @@ pub(super) fn emit_stdout(text: &str) -> std::process::ExitCode {
     match write_text(&mut std::io::stdout().lock(), text) {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(message) => {
-            eprintln!("par-mux: {message}");
+            note!("par-mux: {message}");
             std::process::ExitCode::from(2)
         }
     }
@@ -357,7 +383,7 @@ fn prelude_refusal(path: &std::path::Path, budget: std::time::Duration) -> Optio
     use std::io::{BufRead, BufReader, Write as _};
     use std::sync::mpsc;
 
-    let stream = par_mux::mux::connect_local_stream(path).ok()?;
+    let stream = par_mux::mux::ipc::connect_local_stream_bounded(path, deadline).ok()?;
     let Ok(mut writer) = stream.try_clone() else {
         return None;
     };
@@ -435,8 +461,12 @@ pub(super) fn resolve_cli_socket(cli: &Cli) -> std::path::PathBuf {
 /// does and uses the platform default. `Err` when a daemon is there but did
 /// not say.
 pub(super) fn daemon_state_dir(socket: &std::path::Path) -> std::io::Result<Option<String>> {
-    let Ok(mut client) = par_mux::mux::client::MuxClient::connect(socket) else {
-        return Ok(None);
+    let deadline = std::time::Instant::now() + par_mux::mux::client::REPLY_TIMEOUT;
+    let mut client = match par_mux::mux::client::MuxClient::connect_bounded(socket, deadline) {
+        Ok(client) => client,
+        // A daemon too busy to take the connection is there and did not say.
+        Err(err) if err.kind() == std::io::ErrorKind::TimedOut => return Err(err),
+        Err(_) => return Ok(None),
     };
     let reply = client.send_checked("show-options");
     // `--restart` forks next, which needs this process single-threaded.
@@ -473,23 +503,23 @@ fn run_status_budgeted(
     path: &std::path::Path,
     budget: std::time::Duration,
 ) -> std::process::ExitCode {
-    let mut client = match par_mux::mux::MuxClient::connect(path) {
+    // One deadline bounds the connect and every section.
+    let deadline = std::time::Instant::now() + budget;
+    let mut client = match connect_within(path, budget) {
         Ok(client) => client,
-        Err(err) => {
-            eprintln!(
-                "par-mux: no daemon running on {} ({err}) — start one with `par-mux` (or \
-                 `par-mux --socket {}` for this socket)",
-                path.display(),
-                path.display()
-            );
+        Err(ConnectFailure::Busy(message)) => {
+            eprintln!("par-mux: {message}");
+            return std::process::ExitCode::from(2);
+        }
+        Err(ConnectFailure::NoDaemon(message)) => {
+            eprintln!("par-mux: {message}");
             return std::process::ExitCode::from(1);
         }
     };
     // Best-effort sections: each query's failure degrades to `?` so one
-    // missing section never hides the rest. One deadline bounds them all,
-    // and the first failure skips the remaining queries: an unresponsive
-    // daemon costs `budget` instead of the reply budget per section.
-    let deadline = std::time::Instant::now() + budget;
+    // missing section never hides the rest. The first failure skips the
+    // remaining queries: an unresponsive daemon costs `budget` instead of the
+    // reply budget per section.
     let mut failed = false;
     let mut section = |client: &mut par_mux::mux::MuxClient, command: &str| -> Vec<String> {
         if failed {
@@ -666,8 +696,7 @@ pub(super) fn run_gen_config(cli: &Cli) -> std::process::ExitCode {
         eprintln!("par-mux: {err}");
         return std::process::ExitCode::FAILURE;
     }
-    println!("par-mux: wrote {}", path.display());
-    std::process::ExitCode::SUCCESS
+    emit_stdout(&format!("par-mux: wrote {}\n", path.display()))
 }
 
 /// --install-skill: write the embedded agent skill and exit — no
@@ -678,10 +707,10 @@ pub(super) fn run_install_skill(cli: &Cli) -> std::process::ExitCode {
         None => par_mux::mux::skill_installer::install_skill(),
     };
     match result {
-        Ok(path) => {
-            println!("par-mux: installed agent skill to {}", path.display());
-            std::process::ExitCode::SUCCESS
-        }
+        Ok(path) => emit_stdout(&format!(
+            "par-mux: installed agent skill to {}\n",
+            path.display()
+        )),
         Err(err) => {
             eprintln!("par-mux: {err}");
             std::process::ExitCode::FAILURE
@@ -801,6 +830,36 @@ mod run_command_tests {
         assert_eq!(body_text(&[]), "");
         assert_eq!(body_text(&["a".to_string(), "b".to_string()]), "a\nb\n");
         assert_eq!(body_text(&[String::new()]), "\n", "a blank line is kept");
+    }
+
+    /// A daemon too busy to accept is there: `-c` and `status` give up at
+    /// their budgets and say so, never "no daemon running".
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_daemon_that_does_not_accept_is_reported_busy_within_the_budget() {
+        let base = tempfile::tempdir().unwrap();
+        let path = base.path().join("full.sock");
+        let _full = crate::daemon::full_backlog::listener(&path);
+        // Off this thread, so an unbounded connect fails the test instead of
+        // hanging it.
+        let (answer, answered) = mpsc::channel();
+        std::thread::spawn(move || {
+            let command = command_output(&path, "list-panes", Some(TEST_BUDGET));
+            let status = format!("{:?}", run_status_budgeted(&path, TEST_BUDGET));
+            let _ = answer.send((command, status));
+        });
+        let (command, status) = answered
+            .recv_timeout(Duration::from_secs(5))
+            .expect("the connect ignored its budget");
+        let (code, message) = command.expect_err("nothing answers");
+        assert_eq!(code, 2, "{message}");
+        assert!(
+            message.contains("is there but did not take the connection"),
+            "{message}"
+        );
+        assert!(message.contains("command not sent"), "{message}");
+        assert!(!message.contains("no daemon running"), "{message}");
+        assert_eq!(status, format!("{:?}", std::process::ExitCode::from(2)));
     }
 
     use interprocess::local_socket::traits::Listener as _;

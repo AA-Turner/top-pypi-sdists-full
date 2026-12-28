@@ -82,6 +82,9 @@ CORE_SOURCES = (
     # momwire#1454: the k-series' twin, which the correction calls when
     # `exact_kernel_series` is on.
     "_exact_kernel_series_core.cpp",
+    # momwire#2494: razor2p's bent-pair correction (`bend_exact_kernel`),
+    # which the front's fill calls when the inputs ask for it.
+    "_razor_bend_core.cpp",
     # The B-spline basis' exact kernel: the coaxial pair moments and their
     # row windows (momwire#1517 step 0), the extension's 1410 text.
     "_exact_kernel_coaxial_core.cpp",
@@ -176,6 +179,8 @@ CORE_SOURCES = (
     # `pair_reuse`'s census, which the fill reads (momwire#2063).
     "_bspline_pair_reuse_core.cpp",
     "_bspline_crossing_core.cpp",
+    # `bend_exact_kernel`'s plan, moments and assembly (momwire#2497)
+    "_bend_bs2_core.cpp",
     "_nec5_bspline_printout_core.cpp",
 )
 DECK = ROOT / "tests" / "fixtures" / "razor_front_deck.txt"
@@ -2035,9 +2040,11 @@ def _bspline_printouts(driver, decks, tmp_path, basis="bs2"):
             key = ans["seam"] + ("|frame" if ans["raised"] else "")
             counts[key] = counts.get(key, 0) + 1
             py_runs = []
+            bent_before = pc._bend_bs2.STATS["corrections"]
             ref = pc.python_printout(
                 path.read_bytes().decode("latin-1"), basis=basis, runs=py_runs
             )
+            bent = pc._bend_bs2.STATS["corrections"] > bent_before
             assert ans["printout"] == ref, (
                 f"{path}: {pc.first_difference(ref, ans['printout'])}"
             )
@@ -2047,7 +2054,11 @@ def _bspline_printouts(driver, decks, tmp_path, basis="bs2"):
             for k, (cx, py) in enumerate(zip(ans["runs"], py_runs, strict=True)):
                 for name in pc.ARRAYS:
                     mine = np.ascontiguousarray(py[name], dtype=np.complex128)
-                    assert cx[name] == mine.tobytes(), f"{path} run {k}: {name}"
+                    # a bs2 bend correction agrees to its rounding
+                    # (`printout_compare.BEND_ROUNDING_REL`), not bit for bit
+                    assert cx[name] == mine.tobytes() or (
+                        bent and pc._within_bend_rounding(mine, cx[name])
+                    ), f"{path} run {k}: {name}"
                 counts["runs"] = counts.get("runs", 0) + 1
     return counts, reasons
 

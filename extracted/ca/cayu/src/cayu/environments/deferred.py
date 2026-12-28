@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, BinaryIO, Literal
 
 from cayu._validation import require_clean_nonblank
+from cayu._work_areas import UnknownArea, WorkArea
 from cayu.environments._cleanup_handoff import (
     KEPT_TEARDOWN_TIMEOUT_S,
     KeptTeardownStillRunning,
@@ -129,7 +130,11 @@ class EnvironmentMaterializationError(RunnerUnavailableError):
     def __init__(self, message: str, *, reason: str) -> None:
         super().__init__(
             message,
-            diagnostic={"kind": "environment_materialization_failed", "reason": reason},
+            diagnostic={
+                "kind": "environment_materialization_failed",
+                "reason": reason,
+                "error_type": "EnvironmentMaterializationError",
+            },
         )
         self.reason = reason
 
@@ -769,6 +774,17 @@ class DeferredRunner(Runner):
         live = self._live()
         return None if live is None else live.resource_key
 
+    def _work_areas(self) -> tuple[WorkArea, ...]:
+        live = self._live()
+        if live is not None:
+            return live._work_areas()
+        return (
+            UnknownArea(
+                "a sandbox that is made on first use does not exist yet; read a file or run a "
+                "command in it first"
+            ),
+        )
+
     def workspace_capability(self, capability_type):
         live = self._live()
         if live is None:
@@ -879,6 +895,12 @@ class DeferredWorkspaceBinding(WorkspaceBinding):
         if state is None or state.binding is None or state.bound is None:
             return False
         return state.binding._completion_requires_successful_finalization(state.bound)
+
+    def _recovers_completion_finalization(self, bound: BoundWorkspace) -> bool:
+        state = self._materialized()
+        if state is None or state.binding is None or state.bound is None:
+            return False
+        return state.binding._recovers_completion_finalization(state.bound)
 
     def _completion_finalization_recovery_state(
         self, bound: BoundWorkspace

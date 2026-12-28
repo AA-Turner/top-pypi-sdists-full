@@ -27,6 +27,7 @@ from cayu.connections import (
     LocalSlot,
     Query,
 )
+from cayu.connectors.github._api import GitHubApiConnections
 from cayu.connectors.github._errors import GitHubAppNotInstalled, error_text, github_words
 from cayu.connectors.github.client import (
     _ALWAYS_HELD,
@@ -45,6 +46,7 @@ from cayu.connectors.github.client import (
     _parsed_permissions,
     _rate_limit,
 )
+from cayu.vaults import SecretRedactor
 
 TOKEN_ENVIRONMENT = "GITHUB_TOKEN"
 APP_ID_ENVIRONMENT = "GITHUB_APP_ID"
@@ -56,6 +58,7 @@ MAX_CACHED_REPOSITORIES = 256
 #: An App's sign-in token is issued a minute in the past, for clock drift, and lasts ten.
 _JWT_BACKDATE_SECONDS = 60
 _JWT_LIFETIME_SECONDS = 540
+
 if TYPE_CHECKING:
     import httpx
 
@@ -85,6 +88,7 @@ def token_connections(
         raise ValueError("login, when given, is the token's GitHub login.")
     return _TokenConnections(
         {slot: LocalSlot(api_url, {"authorization": f"Bearer {token.strip()}"})},
+        redactor=SecretRedactor(token.strip()),
         login=None if login is None else login.strip(),
         transport=transport,
     )
@@ -120,9 +124,11 @@ def connections_from_environment(
     *,
     permissions: Mapping[str, str],
     slot: str = DEFAULT_SLOT,
+    api_url: str = API_URL,
 ) -> ConnectionClient | None:
     """Cayu Cloud's broker when this process has one; else ``GITHUB_TOKEN``; else the App of
     ``GITHUB_APP_ID`` and ``GITHUB_APP_PRIVATE_KEY`` with ``permissions``; else None.
+    ``api_url`` is where the token or App calls GitHub; the broker's connection has its own.
 
     A token and an App both set is an error rather than a choice: they sign comments in
     different names, and a marker trusted by its author's login depends on which.
@@ -141,7 +147,7 @@ def connections_from_environment(
             f"{APP_PRIVATE_KEY_ENVIRONMENT}, not both: they act in different names."
         )
     if token:
-        return token_connections(token, slot=slot)
+        return token_connections(token, slot=slot, api_url=api_url)
     if not (app_id or private_key):
         return None
     if not (app_id and private_key):
@@ -150,10 +156,10 @@ def connections_from_environment(
         )
     if "\n" not in private_key:
         private_key = private_key.replace("\\n", "\n")
-    return app_connections(app_id, private_key, permissions=permissions, slot=slot)
+    return app_connections(app_id, private_key, permissions=permissions, slot=slot, api_url=api_url)
 
 
-class _TokenConnections(LocalConnections):
+class _TokenConnections(GitHubApiConnections):
     """A token's slot, dropping the repository and permissions headers: GitHub never sees
     them, and a token can't be narrowed. ``login`` is the token's login, when its caller named
     it."""
@@ -162,10 +168,12 @@ class _TokenConnections(LocalConnections):
         self,
         slots: Mapping[str, LocalSlot],
         *,
+        redactor: SecretRedactor,
         login: str | None,
         transport: httpx.AsyncBaseTransport | None,
     ) -> None:
         super().__init__(slots, transport=transport)
+        self.redactor = redactor
         self.login = login
 
     async def request(
@@ -259,7 +267,7 @@ class GitHubAppConnections:
         )
         self._slot = slot
         self._api_url = api_url
-        self._github = LocalConnections({slot: LocalSlot(api_url)}, transport=transport)
+        self._github = GitHubApiConnections({slot: LocalSlot(api_url)}, transport=transport)
         self._entries: OrderedDict[str, _Repository] = OrderedDict()
         self._login: str | None = None
 

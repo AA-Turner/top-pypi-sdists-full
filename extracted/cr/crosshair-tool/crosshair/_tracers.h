@@ -31,12 +31,13 @@ int PUSHNAME (N * vec, T item) \
     if (count >= capacity) \
     { \
         size_t halfsize = sizeof(T) * capacity; \
-        vec->capacity = (capacity *= 2); \
+        int new_capacity = capacity * 2; \
         items = PyMem_Realloc(vec->items, halfsize << 1); \
         if (items == NULL) \
         { \
             return RET_ERROR; \
         } \
+        vec->capacity = new_capacity; \
         memset(((unsigned char *) items) + halfsize, 0, halfsize); \
         vec->items = items; \
     } \
@@ -84,6 +85,8 @@ typedef struct CTracer {
     int monitoring_tool_id;
     PyObject *set_local_events;
     int instruction_event;
+    PyObject *deadline_check;
+    int deadline_check_countdown;
 } CTracer;
 
 extern PyTypeObject CTracerType;

@@ -42,6 +42,11 @@ _HOST_LOCAL_LOCK_FSTYPES = frozenset({
     "beegfs",  # tuneUseGlobalFileLocks defaults to false, and the mount does not say
 })
 
+#: A bucket mounted as a folder: it has no disk, so the free space it reports is made up.
+OBJECT_STORE_FSTYPES = frozenset({
+    "fuse.s3fs", "fuse.gcsfuse", "fuse.goofys", "fuse.mountpoint-s3", "fuse.blobfuse", "fuse.blobfuse2", "fuse.rclone",
+})
+
 #: A disk only one machine can have mounted: whoever sees the same file here asks the same kernel for its locks.
 #: Named one by one, so a type nobody checked counts as not known. Not `overlay`: a file under one is another inode to
 #: whoever opens it on the disk below, whose lock then reads as free.

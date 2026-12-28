@@ -1,49 +1,34 @@
-//! Segmented-download experiment harness (setup-soldr feat/segmented-download-experiment).
-//!
-//! Standalone measurement tool -- deliberately NOT wired into the
-//! production `syslib_common.rs` / `xwin_cache.rs` paths. It answers one
-//! empirical question: does N-way HTTP Range segmentation beat soldr's
-//! current single-stream download against the CDNs soldr actually talks
-//! to (media.githubusercontent.com LFS-style assets, GitHub release
-//! signed-URL redirects)?
+//! Standalone download benchmark comparing single-stream, N-way HTTP `Range`
+//! segmentation, and `aria2c` against CDN origins (LFS assets and GitHub
+//! release signed-URL redirects).
 //!
 //! Run with:
-//!   CMAKE_GENERATOR=Ninja soldr --no-cache cargo run -p soldr-fetch \
-//!     --example dl_bench -- [--repeats N] [--urls all|xwin|musl|mingw] \
-//!     [--n-list 2,4,8,16] [--skip-aria2] [--skip-segmented]
+//! ```text
+//! CMAKE_GENERATOR=Ninja soldr --no-cache cargo run -p soldr-fetch \
+//!   --example dl_bench -- [--repeats N] [--urls all|xwin|musl|mingw] \
+//!   [--n-list 2,4,8,16] [--skip-aria2] [--skip-segmented]
+//! ```
 //!
-//! Methodology notes (see module docs in the PR description for the full
-//! writeup):
-//! - Every request (probe + segment + single-stream) goes through the
-//!   ORIGINAL url and follows redirects. This means
-//!   a per-request signed URL (GitHub release assets redirect to
-//!   objects.githubusercontent.com with a short-lived SAS token) is
-//!   re-resolved independently for every single HTTP request, which is
-//!   the safe thing to do -- no stale-token risk from caching a resolved
-//!   URL across segments or across repeats.
-//! - Configs are interleaved per repeat (all configs run once, then the
-//!   cycle repeats) rather than run back-to-back, to spread CDN warm/cold
-//!   effects evenly across methods instead of concentrating them on
-//!   whichever config runs last.
-//! - The timed window covers the transfer AND a `sync_all()` durability
-//!   flush. sha256 verification happens strictly after the clock stops,
-//!   identically for every method, so hashing cost never enters the
-//!   measurement and every method's output is checked against the same
-//!   reference digest.
-//! - The one-time Range/Accept-Ranges/Content-Length preflight probe for
-//!   segmented configs IS counted in that config's total (it's a real
-//!   cost a production caller would pay every invocation in this
-//!   prototype -- no cross-run caching).
+//! Methodology:
+//! - Every request resolves redirects independently from the original URL so
+//!   short-lived signed redirect URLs are never reused across requests.
+//! - Configurations are interleaved per repeat to spread CDN caching effects.
+//! - Timed windows cover the HTTP transfer plus `sync_all()`; SHA-256
+//!   verification runs after the clock stops.
+//! - Segmented runs include the initial `Range` / `Content-Length` preflight.
 
 use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use kernal_api::hash::Sha256Hasher;
 use kernal_api::http::{Client, Limits, Request, Response};
+use soldr_fetch::fetch::tools::aria2::{
+    Aria2Connections, Aria2Options, Aria2Tool, IpFamilyPolicy, OverwritePolicy, SplitSizeMiB,
+};
+use soldr_fetch::fetch::tools::HttpUrl;
 
 type BoxError = Box<dyn std::error::Error + Send + Sync>;
 type Result<T> = std::result::Result<T, BoxError>;
@@ -165,13 +150,7 @@ fn parse_args() -> Args {
 }
 
 fn aria2c_available() -> bool {
-    Command::new("aria2c")
-        .arg("--version")
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false)
+    Aria2Tool::new(Aria2Options::default()).is_available()
 }
 
 fn sha256_file(path: &Path) -> Result<String> {
@@ -430,55 +409,24 @@ async fn run_segmented(client: &Client, url: &str, out: &Path, n: u32) -> Result
 }
 
 fn run_aria2c(url: &str, out: &Path, n: u32) -> Result<RunOutcome> {
-    let dir = out.parent().ok_or("out path has no parent dir")?;
-    let filename = out
-        .file_name()
-        .ok_or("out path has no file name")?
-        .to_string_lossy()
-        .to_string();
-
+    let parsed_url = HttpUrl::parse(url)?;
+    let tool = Aria2Tool::new(Aria2Options {
+        connections: Aria2Connections::new(n)?,
+        split_size_mib: SplitSizeMiB::default(),
+        // This runner's IPv6 route to GitHub's CDN edges is flaky even though
+        // IPv4 works every time; force IPv4 so aria2c is a fair reference point.
+        ip_policy: IpFamilyPolicy::Ipv4Only,
+        overwrite: OverwritePolicy::AllowOverwrite,
+        deadline: Duration::from_secs(6 * 60 * 60),
+    });
     let started = Instant::now();
-    let status = Command::new("aria2c")
-        .arg(format!("-x{n}"))
-        .arg(format!("-s{n}"))
-        .arg("-k")
-        .arg("1M")
-        .arg("--min-split-size=1M")
-        .arg("--allow-overwrite=true")
-        .arg("--auto-file-renaming=false")
-        // This runner's IPv6 route to GitHub's CDN edges is flaky
-        // (`AbstractCommand.cc:312 ... unreachable network`) even though
-        // IPv4 works every time; force IPv4 so aria2c is a fair
-        // reference point instead of an unrelated network-stack failure.
-        .arg("--disable-ipv6=true")
-        .arg("--summary-interval=0")
-        .arg("--console-log-level=warn")
-        .arg("-d")
-        .arg(dir)
-        .arg("-o")
-        .arg(&filename)
-        .arg(url)
-        .stdout(std::process::Stdio::null())
-        .status()?;
-    if !status.success() {
-        return Err(format!("aria2c exited with {status}").into());
-    }
-    // aria2c writes the file itself; there is no separate fsync hook we
-    // control, but the process has already exited by the time .status()
-    // returns, which on every supported OS means its writes are visible
-    // to us (the OS does not report process exit before close()/fclose()
-    // complete). We do an explicit read-open + sync of our own handle
-    // for symmetry with the other two methods before stopping the clock.
-    let f = std::fs::File::open(out)?;
-    f.sync_all().ok(); // best-effort; read-only handles may not need this
+    let receipt = tool.download(&parsed_url, out)?;
     let elapsed = started.elapsed();
 
-    let bytes = std::fs::metadata(out)?.len();
-    let sha256 = sha256_file(out)?;
     Ok(RunOutcome {
         elapsed,
-        bytes,
-        sha256,
+        bytes: receipt.bytes,
+        sha256: receipt.sha256.as_str().to_owned(),
     })
 }
 

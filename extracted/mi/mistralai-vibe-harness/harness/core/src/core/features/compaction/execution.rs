@@ -182,7 +182,7 @@ pub(crate) enum CompactionAttemptResolution {
 }
 
 pub(crate) enum CompactionStartResolution {
-    Pending(PendingCompaction),
+    Pending(Box<PendingCompaction>),
     Failed(Box<CompactionResolution>),
 }
 
@@ -579,9 +579,9 @@ pub(crate) fn start_compaction(
         }
     };
     context.mark_projection_replacement();
-    Ok(CompactionStartResolution::Pending(
+    Ok(CompactionStartResolution::Pending(Box::new(
         PendingCompaction::from_parts(compaction_id, continuation, projection),
-    ))
+    )))
 }
 
 /// Why a compaction cannot start under its budgets.

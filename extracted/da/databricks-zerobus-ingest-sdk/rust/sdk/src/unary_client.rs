@@ -9,12 +9,15 @@
 
 use std::fmt;
 use std::sync::Arc;
+#[cfg(feature = "test-hooks")]
+use std::sync::Mutex;
 use std::time::Duration;
 
-use tokio_retry::strategy::FixedInterval;
-use tokio_retry::RetryIf;
+#[cfg(feature = "test-hooks")]
+use tokio::sync::{oneshot, Notify};
 use tracing::{debug, instrument, warn};
 
+use crate::backoff::retry_with_delays;
 use crate::builder::HeadersProviderFactory;
 use crate::databricks::zerobus::InsertRecordsRequest;
 use crate::errors::should_retry_initial_connection;
@@ -40,6 +43,9 @@ pub(crate) struct UnaryOptions {
 #[derive(Debug, Default)]
 #[non_exhaustive]
 pub struct UnaryIngestResult {}
+
+#[cfg(feature = "test-hooks")]
+type RetryBackoffNotifications = (Arc<Notify>, Arc<Notify>, oneshot::Sender<ZerobusError>);
 
 /// A client that ingests JSON records into one table without opening a stream.
 ///
@@ -83,6 +89,8 @@ pub struct UnaryClient {
     /// only the token that call was served.
     headers_provider_factory: HeadersProviderFactory,
     options: UnaryOptions,
+    #[cfg(feature = "test-hooks")]
+    retry_backoff_notifications: Mutex<Option<RetryBackoffNotifications>>,
 }
 
 impl fmt::Debug for UnaryClient {
@@ -105,7 +113,23 @@ impl UnaryClient {
             table_name,
             headers_provider_factory,
             options,
+            #[cfg(feature = "test-hooks")]
+            retry_backoff_notifications: Mutex::new(None),
         }
+    }
+
+    /// Test-only: observes the next retry's error and its backoff starting and ending.
+    #[cfg(feature = "test-hooks")]
+    #[doc(hidden)]
+    pub fn arm_retry_backoff_notifications(
+        &self,
+    ) -> (Arc<Notify>, Arc<Notify>, oneshot::Receiver<ZerobusError>) {
+        let started = Arc::new(Notify::new());
+        let ended = Arc::new(Notify::new());
+        let (error_tx, error_rx) = oneshot::channel();
+        *self.retry_backoff_notifications.lock().unwrap() =
+            Some((Arc::clone(&started), Arc::clone(&ended), error_tx));
+        (started, ended, error_rx)
     }
 
     /// Sends a single record; the same as [`ingest_records`](Self::ingest_records)
@@ -157,8 +181,12 @@ impl UnaryClient {
     ///
     /// * `InvalidArgument` - A record that is not JSON (e.g. `ProtoMessage`), a
     ///   record that is not exactly one valid JSON object, or a batch whose
-    ///   request body is larger than `max_ingest_payload_bytes`. For a bad record,
-    ///   the message names its 0-based index. It is also returned for settings
+    ///   request body is larger than `max_ingest_payload_bytes`. The body check
+    ///   counts the whole request body (brackets and commas included) and stops
+    ///   at the first record that exceeds the limit; the message names the
+    ///   0-based index of that record and the total size up to it, so don't
+    ///   resend only the records from that index on. For a bad record, the
+    ///   message names its 0-based index. It is also returned for settings
     ///   the SDK can't use: on the first call, a TLS file that is missing or
     ///   can't be read, TLS material passed as PEM data that the SDK can't use, or
     ///   a proxy URL that can't be parsed; on any call, a custom header from the
@@ -219,16 +247,17 @@ impl UnaryClient {
         Ok(UnaryIngestResult::default())
     }
 
-    /// Sends the request, retrying retryable errors `recovery_backoff_ms` apart up
-    /// to `recovery_retries` times. One auth rejection may spend a retry so the
+    /// Sends the request, retrying retryable errors up to `recovery_retries` times.
+    /// Each retry waits `recovery_backoff_ms` plus jitter, or at least the server's
+    /// `RetryInfo` delay after a `ResourceExhausted` rejection (or the token
+    /// endpoint's `Retry-After` after a 408 or 429), as stream retries do
+    /// (see `crate::backoff`). One auth rejection may spend a retry so the
     /// invalidated credential is re-minted, unless the headers provider cannot
     /// refresh its credential.
     async fn send_with_retries(&self, request: &InsertRecordsRequest) -> ZerobusResult<()> {
         let options = &self.options;
         let headers_provider = (self.headers_provider_factory)();
         let headers_provider = headers_provider.as_ref();
-        let strategy = FixedInterval::from_millis(options.recovery_backoff_ms)
-            .take(options.recovery_retries as usize);
         let mut auth_retry_available =
             options.recovery_retries > 0 && headers_provider.can_refresh();
         let max_attempts = if options.recovery {
@@ -236,8 +265,14 @@ impl UnaryClient {
         } else {
             1
         };
+        #[cfg(feature = "test-hooks")]
+        let backoff_ended = Mutex::new(None::<Arc<Notify>>);
         let mut attempts = 0u32;
         let attempt = || {
+            #[cfg(feature = "test-hooks")]
+            if let Some(ended) = backoff_ended.lock().unwrap().take() {
+                ended.notify_one();
+            }
             attempts += 1;
             let attempt_no = attempts;
             async move {
@@ -256,9 +291,29 @@ impl UnaryClient {
             }
         };
         let should_retry = |e: &ZerobusError| {
-            should_retry_initial_connection(e, options.recovery, &mut auth_retry_available)
+            let retry =
+                should_retry_initial_connection(e, options.recovery, &mut auth_retry_available);
+            #[cfg(feature = "test-hooks")]
+            if retry {
+                if let Some((started, ended, error_tx)) =
+                    self.retry_backoff_notifications.lock().unwrap().take()
+                {
+                    let _ = error_tx.send(e.clone());
+                    *backoff_ended.lock().unwrap() = Some(ended);
+                    // No await separates this signal from arming the retry sleep,
+                    // or the end signal above from its completion.
+                    started.notify_one();
+                }
+            }
+            retry
         };
-        RetryIf::spawn(strategy, attempt, should_retry).await
+        retry_with_delays(
+            options.recovery_backoff_ms,
+            options.recovery_retries,
+            attempt,
+            should_retry,
+        )
+        .await
     }
 
     /// One attempt, bounded by `server_lack_of_ack_timeout_ms`. After an auth
@@ -310,7 +365,7 @@ impl UnaryClient {
         let mut request = tonic::Request::new(request);
         *request.metadata_mut() = grpc_metadata_from_headers(headers, &self.table_name)?;
         // Asking the source on every attempt picks up rotated TLS certificates.
-        let mut channel = self.channel_source.client().await?;
+        let mut channel = self.channel_source.client().await?.client;
         channel
             .insert_records(request)
             .await
@@ -321,31 +376,37 @@ impl UnaryClient {
 
 /// Builds the `records_json` body: the records joined into one JSON array.
 /// Returns `None` for an empty batch, which is not sent.
+///
+/// The server limits the whole body, so the commas and brackets count, and a
+/// body exactly at the limit passes. The size is added up while the records are
+/// converted, and the build stops at the first record that takes the body over
+/// `max_payload_bytes`, so the rest of the iterator is never pulled. Validation,
+/// which parses every record, runs only after the whole body is within the
+/// limit.
 #[allow(clippy::result_large_err)]
 fn build_request_body<I, T>(records: I, max_payload_bytes: usize) -> ZerobusResult<Option<Vec<u8>>>
 where
     I: IntoIterator<Item = T>,
     T: Into<PreparedInput>,
 {
-    let records = records
-        .into_iter()
-        .enumerate()
-        .map(|(index, record)| json_record(index, record.into()))
-        .collect::<ZerobusResult<Vec<String>>>()?;
-    if records.is_empty() {
+    let mut texts = Vec::new();
+    // Starts at 2 for the brackets; each record after the first adds a comma.
+    let mut body_len = 2usize;
+    for (index, record) in records.into_iter().enumerate() {
+        let record = json_record(index, record.into())?;
+        body_len += record.len() + usize::from(index > 0);
+        if body_len > max_payload_bytes {
+            return Err(ZerobusError::InvalidArgument(format!(
+                "Ingest payload too large: {body_len} bytes (the records joined into a JSON array) after record {index} exceeds the configured limit of {max_payload_bytes} bytes"
+            )));
+        }
+        texts.push(record);
+    }
+    if texts.is_empty() {
         return Ok(None);
     }
 
-    // The server limits the whole body, so the commas and brackets count.
-    // Checked before validation, which parses every record.
-    let body_len = records.iter().map(String::len).sum::<usize>() + records.len() + 1;
-    if body_len > max_payload_bytes {
-        return Err(ZerobusError::InvalidArgument(format!(
-            "Ingest payload too large: {body_len} bytes (the records joined into a JSON array) exceeds the configured limit of {max_payload_bytes} bytes"
-        )));
-    }
-
-    records.iter().enumerate().try_for_each(|(index, record)| {
+    texts.iter().enumerate().try_for_each(|(index, record)| {
         validate_json_object(record).map_err(|problem| {
             ZerobusError::InvalidArgument(format!(
                 "record {index} is not a single JSON object: {problem}"
@@ -355,7 +416,7 @@ where
 
     let mut body = Vec::with_capacity(body_len);
     body.push(b'[');
-    records.iter().enumerate().for_each(|(index, record)| {
+    texts.iter().enumerate().for_each(|(index, record)| {
         if index > 0 {
             body.push(b',');
         }
@@ -399,7 +460,7 @@ fn validate_json_object(record: &str) -> Result<(), String> {
 mod tests {
     use super::*;
     use crate::headers_provider::tests::MockTokenEndpoint;
-    use crate::{JsonString, JsonValue, ProtoBytes};
+    use crate::{IdpTokenSupplier, JsonString, JsonValue, ProtoBytes, UnaryClientBuilder};
 
     fn invalid_argument(result: ZerobusResult<Option<Vec<u8>>>) -> String {
         match result {
@@ -466,7 +527,10 @@ mod tests {
     fn size_limit_is_checked_before_records_are_parsed() {
         let records: Vec<PreparedInput> = vec![JsonString("{not json".to_string()).into()];
         let msg = invalid_argument(build_request_body(records, 5));
-        assert!(msg.contains("payload too large"), "{msg}");
+        assert_eq!(
+            msg,
+            "Ingest payload too large: 11 bytes (the records joined into a JSON array) after record 0 exceeds the configured limit of 5 bytes"
+        );
     }
 
     #[test]
@@ -480,9 +544,26 @@ mod tests {
         };
         assert!(build_request_body(records(), 7).unwrap().is_some());
         let msg = invalid_argument(build_request_body(records(), 6));
-        assert!(
-            msg.contains("7 bytes") && msg.contains("limit of 6 bytes"),
-            "{msg}"
+        assert_eq!(
+            msg,
+            "Ingest payload too large: 7 bytes (the records joined into a JSON array) after record 1 exceeds the configured limit of 6 bytes"
+        );
+    }
+
+    #[test]
+    fn an_iterator_over_the_limit_is_not_read_past_the_failing_record() {
+        let pulled = std::cell::Cell::new(0);
+        let records = (0..1000).map(|_| {
+            pulled.set(pulled.get() + 1);
+            JsonString("x".repeat(10))
+        });
+
+        let msg = invalid_argument(build_request_body(records, 25));
+
+        assert_eq!(pulled.get(), 3, "records 0 and 1 fit, record 2 exceeds");
+        assert_eq!(
+            msg,
+            "Ingest payload too large: 34 bytes (the records joined into a JSON array) after record 2 exceeds the configured limit of 25 bytes"
         );
     }
 
@@ -492,6 +573,21 @@ mod tests {
     /// token too and mint a third.
     #[tokio::test]
     async fn concurrent_rejections_of_one_token_mint_one_new_token() {
+        assert_concurrent_rejections_mint_one_new_token(|b| b.oauth("id", "secret")).await;
+    }
+
+    /// Like [`concurrent_rejections_of_one_token_mint_one_new_token`], with
+    /// federated auth. The mock token endpoint answers the token exchange too.
+    #[tokio::test]
+    async fn concurrent_federated_rejections_of_one_token_mint_one_new_token() {
+        let supplier =
+            IdpTokenSupplier::new(Arc::new(|| Box::pin(async { Ok("idp-jwt".to_string()) })));
+        assert_concurrent_rejections_mint_one_new_token(|b| b.federated_auth(supplier, None)).await;
+    }
+
+    async fn assert_concurrent_rejections_mint_one_new_token(
+        auth: impl FnOnce(UnaryClientBuilder<'_>) -> UnaryClientBuilder<'_>,
+    ) {
         let mock = MockTokenEndpoint::start();
         let sdk = crate::ZerobusSdk::new_with_config(
             "http://localhost:1234".to_string(),
@@ -504,10 +600,7 @@ mod tests {
             crate::token_cache::DEFAULT_REFRESH_BUFFER,
             true,
         );
-        let client = sdk
-            .unary_client_builder()
-            .table("cat.sch.tbl")
-            .oauth("id", "secret")
+        let client = auth(sdk.unary_client_builder().table("cat.sch.tbl"))
             .json()
             .build()
             .await
@@ -526,6 +619,19 @@ mod tests {
         assert_eq!(second.get_headers().await.unwrap(), retried);
         assert_ne!(retried, sent);
         assert_eq!(mock.mint_count(), 2);
+    }
+
+    #[test]
+    fn size_limit_counts_bytes_not_chars() {
+        // `[{"a":"é"}]` is 11 chars but 12 bytes: `é` is 2 bytes in UTF-8.
+        let records =
+            || -> Vec<PreparedInput> { vec![JsonString(r#"{"a":"é"}"#.to_string()).into()] };
+        assert!(build_request_body(records(), 12).unwrap().is_some());
+        let msg = invalid_argument(build_request_body(records(), 11));
+        assert!(
+            msg.contains("12 bytes") && msg.contains("limit of 11 bytes"),
+            "{msg}"
+        );
     }
 
     #[test]

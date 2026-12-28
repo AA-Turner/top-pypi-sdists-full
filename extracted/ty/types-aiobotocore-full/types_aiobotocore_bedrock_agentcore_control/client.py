@@ -30,6 +30,7 @@ from botocore.errorfactory import BaseClientExceptions
 from botocore.exceptions import ClientError as BotocoreClientError
 
 from .paginator import (
+    ListAgentInsightStoresPaginator,
     ListAgentRuntimeEndpointsPaginator,
     ListAgentRuntimesPaginator,
     ListAgentRuntimeVersionsByCapacityProviderPaginator,
@@ -186,6 +187,8 @@ from .type_defs import (
     DeleteRegistryResponseTypeDef,
     DeleteResourcePolicyRequestTypeDef,
     DeleteWorkloadIdentityRequestTypeDef,
+    GetAgentInsightStoreRequestTypeDef,
+    GetAgentInsightStoreResponseTypeDef,
     GetAgentRuntimeEndpointRequestTypeDef,
     GetAgentRuntimeEndpointResponseTypeDef,
     GetAgentRuntimeRequestTypeDef,
@@ -256,6 +259,8 @@ from .type_defs import (
     GetTokenVaultResponseTypeDef,
     GetWorkloadIdentityRequestTypeDef,
     GetWorkloadIdentityResponseTypeDef,
+    ListAgentInsightStoresRequestTypeDef,
+    ListAgentInsightStoresResponseTypeDef,
     ListAgentRuntimeEndpointsRequestTypeDef,
     ListAgentRuntimeEndpointsResponseTypeDef,
     ListAgentRuntimesRequestTypeDef,
@@ -338,6 +343,8 @@ from .type_defs import (
     ListWorkloadIdentitiesResponseTypeDef,
     PutResourcePolicyRequestTypeDef,
     PutResourcePolicyResponseTypeDef,
+    ResetTokenVaultKeyMaterialRequestTypeDef,
+    ResetTokenVaultKeyMaterialResponseTypeDef,
     RotatePaymentConnectorCredentialsRequestTypeDef,
     RotatePaymentConnectorCredentialsResponseTypeDef,
     SetTokenVaultCMKRequestTypeDef,
@@ -350,6 +357,8 @@ from .type_defs import (
     SynchronizeGatewayTargetsResponseTypeDef,
     TagResourceRequestTypeDef,
     UntagResourceRequestTypeDef,
+    UpdateAgentInsightStoreRequestTypeDef,
+    UpdateAgentInsightStoreResponseTypeDef,
     UpdateAgentRuntimeEndpointRequestTypeDef,
     UpdateAgentRuntimeEndpointResponseTypeDef,
     UpdateAgentRuntimeRequestTypeDef,
@@ -1093,6 +1102,16 @@ class BedrockAgentCoreControlClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_bedrock_agentcore_control/client/#delete_workload_identity)
         """
 
+    async def get_agent_insight_store(
+        self, **kwargs: Unpack[GetAgentInsightStoreRequestTypeDef]
+    ) -> GetAgentInsightStoreResponseTypeDef:
+        """
+        Returns the account's service-defined default Agent Insight Store.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/bedrock-agentcore-control/client/get_agent_insight_store.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_bedrock_agentcore_control/client/#get_agent_insight_store)
+        """
+
     async def get_agent_runtime(
         self, **kwargs: Unpack[GetAgentRuntimeRequestTypeDef]
     ) -> GetAgentRuntimeResponseTypeDef:
@@ -1448,6 +1467,16 @@ class BedrockAgentCoreControlClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/bedrock-agentcore-control/client/get_workload_identity.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_bedrock_agentcore_control/client/#get_workload_identity)
+        """
+
+    async def list_agent_insight_stores(
+        self, **kwargs: Unpack[ListAgentInsightStoresRequestTypeDef]
+    ) -> ListAgentInsightStoresResponseTypeDef:
+        """
+        Lists the account's service-defined default Agent Insight Store.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/bedrock-agentcore-control/client/list_agent_insight_stores.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_bedrock_agentcore_control/client/#list_agent_insight_stores)
         """
 
     async def list_agent_runtime_endpoints(
@@ -1872,6 +1901,18 @@ class BedrockAgentCoreControlClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_bedrock_agentcore_control/client/#put_resource_policy)
         """
 
+    async def reset_token_vault_key_material(
+        self, **kwargs: Unpack[ResetTokenVaultKeyMaterialRequestTypeDef]
+    ) -> ResetTokenVaultKeyMaterialResponseTypeDef:
+        """
+        Resets the key material for a token vault whose customer managed KMS key has
+        been deleted, and re-encrypts the token vault with an Amazon Web Services
+        managed key so that you can use the token vault again.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/bedrock-agentcore-control/client/reset_token_vault_key_material.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_bedrock_agentcore_control/client/#reset_token_vault_key_material)
+        """
+
     async def rotate_payment_connector_credentials(
         self, **kwargs: Unpack[RotatePaymentConnectorCredentialsRequestTypeDef]
     ) -> RotatePaymentConnectorCredentialsResponseTypeDef:
@@ -1939,6 +1980,17 @@ class BedrockAgentCoreControlClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/bedrock-agentcore-control/client/untag_resource.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_bedrock_agentcore_control/client/#untag_resource)
+        """
+
+    async def update_agent_insight_store(
+        self, **kwargs: Unpack[UpdateAgentInsightStoreRequestTypeDef]
+    ) -> UpdateAgentInsightStoreResponseTypeDef:
+        """
+        Updates the enablement status or encryption configuration of an Agent Insight
+        Store.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/bedrock-agentcore-control/client/update_agent_insight_store.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_bedrock_agentcore_control/client/#update_agent_insight_store)
         """
 
     async def update_agent_runtime(
@@ -2212,6 +2264,17 @@ class BedrockAgentCoreControlClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/bedrock-agentcore-control/client/update_workload_identity.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_bedrock_agentcore_control/client/#update_workload_identity)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_agent_insight_stores"]
+    ) -> ListAgentInsightStoresPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/bedrock-agentcore-control/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_bedrock_agentcore_control/client/#get_paginator)
         """
 
     @overload  # type: ignore[override]

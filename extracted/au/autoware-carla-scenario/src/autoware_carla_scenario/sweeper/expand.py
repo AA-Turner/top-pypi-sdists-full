@@ -1525,7 +1525,9 @@ def check_sweep_keys(sweep: Mapping[Any, Any]) -> None:
     Raises:
         ValueError: If *sweep* has a key not in :data:`SWEEP_KEYS`.
     """
-    unknown = [str(key) for key in sweep if key not in SWEEP_KEYS]
+    from ..odd.sampler import key_name  # noqa: PLC0415
+
+    unknown = [key_name(key) for key in sweep if key not in SWEEP_KEYS]
     if not unknown:
         return
     named = []
@@ -1579,7 +1581,9 @@ def sweep_section(sweep_cfg: Any) -> dict[str, Any] | None:
     else:
         container = dict(sweep_cfg)
     assert isinstance(container, dict)  # a DictConfig's container is a dict
-    return {str(key): value for key, value in container.items()}
+    from ..odd.sampler import key_name  # noqa: PLC0415
+
+    return {key_name(key): value for key, value in container.items()}
 
 
 def check_constraint_keys(
@@ -2419,12 +2423,25 @@ def _route_placer(
 ) -> Callable[["RouteMatch"], Optional[PlacedRoute]]:
     """What places a route match for :func:`placed_route_matches`: the match
     as a case, or ``None`` when it is skipped (and logged)."""
-    from ..route.frame import RouteFrame, ego_placement  # noqa: PLC0415
+    from ..route.frame import (  # noqa: PLC0415
+        RouteFrame,
+        ego_placement,
+        kerb_pass_fits,
+        road_users_fit,
+    )
+    from ..route.positions import route_anchor_s  # noqa: PLC0415
 
     excluded = _excluded_overrides({"exclude": exclude})
 
     def place(match: "RouteMatch") -> Optional[PlacedRoute]:
-        frame = RouteFrame(match, lanelet_map, routing_graph, features=features)
+        frame = RouteFrame(
+            match,
+            lanelet_map,
+            routing_graph,
+            features=features,
+            kerb_pass=spec.kerb_pass,
+            ego_length_m=spec.ego_length_m,
+        )
         try:
             spawn, goal = ego_placement(
                 frame,
@@ -2433,6 +2450,8 @@ def _route_placer(
                 spec.ego_goal_margin,
                 d_lane=spec.ego_spawn_d_lane,
                 side=spec.ego_spawn_side,
+                ego_width_m=spec.ego_width_m,
+                ego_length_m=spec.ego_length_m,
             )
         except ValueError as exc:
             if quiet:
@@ -2447,6 +2466,40 @@ def _route_placer(
                     list(match.lanelet_ids),
                     exc_info=True,
                 )
+            return None
+        try:
+            goal_s = frame.length if goal is None else frame.route_s_of(*goal)
+            road_users_fit(
+                frame,
+                spec.segments,
+                spec.ego_spawn_s,
+                goal_s,
+                spec.ego_width_m,
+                spec.road_user_width_m,
+            )
+            if spec.kerb_pass is not None:
+                kerb_pass_fits(frame, spec.kerb_pass, spec.ego_spawn_s, goal_s)
+        except ValueError as exc:
+            logger.log(
+                logging.DEBUG if quiet else logging.INFO,
+                "Route match %s has no room for its road users (%s); skipping it.",
+                list(match.lanelet_ids),
+                exc,
+            )
+            return None
+        try:
+            # Every anchor the scenario reads on the map resolves on this
+            # match, as the run will resolve it: else no case of it runs.
+            for anchor in spec.anchors:
+                route_anchor_s(frame, anchor)
+        except ValueError as exc:
+            logger.log(
+                logging.DEBUG if quiet else logging.INFO,
+                "Route match %s cannot place an anchor the scenario reads (%s); "
+                "skipping it.",
+                list(match.lanelet_ids),
+                exc,
+            )
             return None
         values: dict[str, Any] = {
             "ego.spawn_lanelet_id": spawn[0],

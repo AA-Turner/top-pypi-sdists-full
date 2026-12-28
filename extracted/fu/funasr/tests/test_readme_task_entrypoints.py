@@ -241,7 +241,7 @@ def test_jev_news_opens_the_instrument_example(name):
     links = {a["href"] for a in render(item).select("a[href]")}
     prefix = "" if name == "README_zh.md" else "en/"
     guide = "README_zh.md" if name == "README_zh.md" else "README.md"
-    assert "https://huggingface.co/spaces/FunAudioLLM/qwen-audio-jev?demo=tiny-instrument" in links
+    assert "https://funaudiollm-qwen-audio-jev.hf.space/?demo=tiny-instrument" in links
     assert f"https://www.funasr.com/{prefix}blog/jev-instrument-choice.html" in links
     assert "https://github.com/QwenAudio/Qwen-Audio-Jev" in links
     assert f"./examples/qwen_audio_jev/{guide}" in links
@@ -265,3 +265,43 @@ def test_arabic_news_starts_with_arabic_text_for_auto_direction():
     first = next(line for line in news.splitlines() if line.startswith("- "))
     directions = (unicodedata.bidirectional(c) for c in render(first).get_text())
     assert next(d for d in directions if d in {"L", "R", "AL"}) == "AL"
+
+
+@pytest.mark.parametrize("name", [*LANGUAGES, "README_ar.md"])
+def test_online_examples_and_docs_use_the_readme_language(name):
+    prefix = "" if name == "README_zh.md" else "en/"
+    site = f"https://www.funasr.com/{prefix}"
+    intro = render(read(name).split("## ", 1)[0])
+    demo, = intro.find_all("a", href=site + "models.html#try-online")
+    assert demo.get_text(strip=True)
+    assert intro.find("a", href=site)
+    badge = intro.find("img", alt="Docs")
+    assert badge.find_parent("a")["href"] == site + "docs/"
+
+
+@pytest.mark.parametrize(("name", "heading", "query"), [
+    ("README.md", "Quick Start", ""),
+    ("README_zh.md", "快速开始", "?lang=zh"),
+])
+def test_quickstart_links_to_local_browser_transcription(name, heading, query):
+    quickstart = section(name, heading)
+    url = "https://funaudiollm-sensevoice-web.static.hf.space/" + query
+    link, = quickstart.find_all("a", href=url)
+    text = link.find_parent("p").get_text(" ", strip=True)
+    for detail in ("SenseVoice", "TXT", "SRT", "256 MB"):
+        assert detail in text
+
+
+@pytest.mark.parametrize(("suffix", "pages"), [("", ""), ("_zh", "zh/")])
+def test_ollama_dictation_links_use_the_packaged_speech_endpoint(suffix, pages):
+    guide = f"docs/agent_integration{suffix}.md"
+    readme = render(read(f"README{suffix}.md"))
+    hub = BeautifulSoup(read(f"gh-pages-output/{pages}index.html"), "html.parser")
+    for source, target in ((readme, f"./{guide}#open-webui"), (hub, "agent.html#open-webui")):
+        link, = source.find_all("a", href=target)
+        assert "Ollama" in link.get_text() and "Open WebUI" in link.get_text()
+    assert render(read(guide)).select_one("h3#open-webui")
+    settings = section(guide, "Open WebUI").find("table").get_text(" ", strip=True)
+    assert "http://127.0.0.1:8000/v1" in settings
+    assert "http://127.0.0.1:8000/v1/" not in settings
+    assert "Multipart Upload" in settings and "sensevoice" in settings

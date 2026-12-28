@@ -478,7 +478,7 @@ class _EncodedRoute(APIRoute):
             if not {'GET', 'HEAD'} & set(kw.get('methods') or ['GET']):
                 @functools.wraps(f)
                 async def endpoint(**k):
-                    if _SESSION_ASKS.get(): return await asyncio.wrap_future(_PERMIT_POOL.submit(contextvars.copy_context().run, functools.partial(answer, **k)))
+                    if _SESSION_ASKS.get(): return await _attended(next((x for x in k.values() if isinstance(x, Request)), None), functools.partial(answer, **k))
                     return await run_in_threadpool(answer, **k)
         super().__init__(path, endpoint, **kw)
 
@@ -1684,7 +1684,6 @@ class StartBody(BaseModel):
     pick: str = ''                   # ...and the AI he chose on its chooser (SwitchAi), '' for Auto: `cli:<key>` / `connector:<id>`
     model: str = ''
     picked: list[dict] = []          # the things he picked in the box: facts under his words for its agent (suggest.facts)
-    yolo: bool = False               # ...his "Run without asking" (yolo.py): every card of the task pressed for him but what sends or pays
 
 @app.get('/api/swarm-available')
 def swarm_available(pick: str):
@@ -1725,20 +1724,9 @@ def start_from_words(body: StartBody):
         except ValueError as exc: raise HTTPException(422, str(exc)) from exc
     if body.pick: _ready_ai(body.pick)
     try: made = concierge.handoff_task(store, general.with_picked(words, _picked(body)), 'general', ACTOR, said=words, files=prompt_images(body.images), door='New',
-                                       pick=body.pick or None, model=body.model or None, yolo=body.yolo, **debate)
+                                       pick=body.pick or None, model=body.model or None, **debate)
     except ValueError as e: _start_refused(None, None, e)
     return {'taskId': made['taskId'], 'ref': made['ref'], 'started': bool(made.get('started')), 'joined': bool(made.get('joined'))}
-
-
-class YoloBody(BaseModel): on: bool
-
-
-@app.post('/api/tasks/{tid}/yolo')
-def task_yolo(tid: int, body: YoloBody):
-    "His \"Run without asking\" on one task (yolo.py) - his alone: no agent door lists it (guard.AGENT_WRITES)."
-    if not store.get_task(tid): raise HTTPException(404, 'task not found')
-    from . import yolo
-    return {'yolo': yolo.turn(store, tid, body.on, ACTOR)}
 
 
 @app.post('/api/assistant/dock')
@@ -1752,47 +1740,6 @@ def assistant_dock():
     task, created = dock_task(store, ACTOR)
     return {'task': task, 'ref': task_ref(task['TaskId']), 'created': created}
 
-
-@app.post('/api/assistant/dock/new')
-def assistant_dock_new(background: BackgroundTasks):
-    from .processing_navigation import chat_change
-    with chat_change(store):
-        return _assistant_dock_new(background)
-
-
-def _assistant_dock_new(background: BackgroundTasks):
-    """Archive the current dock conversation and return a genuinely fresh one.
-
-    A client-side clear is dishonest here: the model session and the task comments would still
-    carry the old context. The old hidden task remains the durable record, while its replacement
-    starts with no messages. Reviews and tasks are separate workspace state and remain available.
-    """
-    from . import general
-    old = _archive_dock(background)
-    task, created = general.dock_task(store, ACTOR)
-    _warm_assistant()              # the new chat's CLI starts now, not on its first ask
-    return {'task': task, 'ref': task_ref(task['TaskId']), 'created': created,
-            'archivedTaskId': old['TaskId']}
-
-
-def _archive_dock(background: BackgroundTasks) -> dict:
-    """Put the live guide conversation away - New chat, and Continue on an earlier one."""
-    from . import general
-    old, _created = general.dock_task(store, ACTOR)
-    session = general.session_for(old['TaskId'])
-    if session and session.busy:
-        raise HTTPException(409, 'Taskuary is still answering. Stop it or wait before starting a new chat.')
-    store.update_task(old['TaskId'], {'Status': 'done'}, ACTOR)
-    store.audit('task', old['TaskId'], 'archive_assistant_dock', ACTOR)
-    from . import funnel, concierge
-    funnel.reset_walk(store)       # the new chat walks the pipe afresh; what was decided stands
-    store.set_setting(f"{concierge.SID_KEY}:{old['TaskId']}", '', ACTOR)   # a new chat is a new CLI conversation too
-    from . import clipool; clipool.close(f"{concierge.LIVE_KEY}:{old['TaskId']}")   # ...and its live CLI process goes with it
-    if session:
-        # Closing is also the conservative point where the Hub may retain hard-earned knowledge.
-        # That can call an AI, so it belongs after the response rather than delaying New chat.
-        background.add_task(session.close)
-    return old
 
 class ChecklistTick(BaseModel):
     done: bool = True
@@ -2202,12 +2149,12 @@ def _run_kind(op: dict, background: BackgroundTasks):
     # the assistant's proposals (concierge.PROPOSALS): each runs the same code the page's own button runs
     if kind == 'task.create_from_text':
         from . import concierge
-        # ...Dual and Run without asking, as he said them to the Assistant or his own phone chat - New's two switches, set in words
+        # ...Dual, as he said it to the Assistant or his own phone chat - New's switch, set in words
         from .debate import auto
         try: duo = {'debate': auto(store)} if p.get('dual') else {}
         except ValueError as e: raise HTTPException(422, str(e)) from e
         return concierge.handoff_task(store, str(p.get('text') or ''), str(p.get('kind') or 'coding'), ACTOR, title=p.get('title'),
-                                      repo=str(p.get('repo') or '') or None, said=p.get('said'), yolo=bool(p.get('yolo')), **duo,
+                                      repo=str(p.get('repo') or '') or None, said=p.get('said'), **duo,
                                       files=p.get('files'))     # ...saved uploads, as the door that took them checked (prompt_images)
     if kind == 'task.setup':
         from . import concierge
@@ -2380,10 +2327,10 @@ def _run_kind(op: dict, background: BackgroundTasks):
         return {**out, 'title': title, 'type': cfg.get('type'), 'enabled': enabled, 'link': f"#report={out['sourceId']}"}
     if kind == 'connection.create':
         # the same road the Connections tab takes; a secret never rides a proposal, and the card stays off until authorized (PW-196)
-        # ...by the one rule that says what a secret's key is (pageview.secretish - the page's and the setup's own)
-        from . import pageview
+        # ...by the one rule that says what a secret's key is (build.secretish - the setup's own)
+        from .build import secretish
         typ, name = str(p.get('type') or ''), str(p.get('name') or '')
-        cfg = {k: v for k, v in (p.get('config') or {}).items() if not pageview.secretish(k)}
+        cfg = {k: v for k, v in (p.get('config') or {}).items() if not secretish(k)}
         body = (ConnectorBody(ConnectorId=tid, ConfigJson=json.dumps(cfg) if cfg else None, Scope=p.get('scope') or None) if tid
                 else ConnectorBody(Type=typ, Name=name, ConfigJson=json.dumps(cfg) if cfg else None, Scope=p.get('scope') or None, Active=False))
         out = save_connector(body)
@@ -3012,6 +2959,7 @@ def _task_read(task_id: int, whole: bool = False):
             # (Warn: what ranking judged its text tries to make an agent do - a warning on the row, rank._order)
             'batch': [{k: i.get(k) for k in ('Place', 'Title', 'Link', 'State', 'Result', 'Overlap', 'EndedWhy', 'Propose', 'Fix', 'FixLink', 'Warn')}
                       | {'reviewed': bool(i.get('Sha')), 'canFix': True} for i in batch_rows] or None,
+            'batchLine': _batch.progress(store, task_id, batch_rows),
             # ...and whether that ended session can be REOPENED rather than replaced. The id itself
             # stays here: the page needs to know a conversation is waiting, not how to address it.
             'resumable': {'sid': rs['Sid'], 'agent': rs['Agent'], 'cwd': rs['Cwd'], 'at': rs['CreatedAt']} if rs else None,
@@ -6414,7 +6362,7 @@ def task_record(tid: int):
 
 
 @app.post('/api/hooks/claude/ask')
-async def cli_hook_ask(payload: dict):
+async def cli_hook_ask(payload: dict, request: Request = None):
     """Claude's AskUserQuestion, BEFORE it draws its form (hooks.ask): his one questions card, and the call waits at it on the permits' threads
     for his answer - this hook's reply. Not a pane of ours: {}, Claude's own form."""
     from . import hooks
@@ -6425,7 +6373,7 @@ async def cli_hook_ask(payload: dict):
         try: return hooks.ask(payload)
         except Exception as e:
             logger.warning(f'ask hook failed: {e}'); return no(f'Your questions were not put to the owner ({type(e).__name__}) - ask them again.') if t else {}
-    return await _parked(int(getattr(t, 'task_id', 0) or 0), go, lambda: no(f'{PARK_MAX} asks of this task already wait for the owner - ask again once one is answered.'))
+    return await _parked(request, int(getattr(t, 'task_id', 0) or 0), go, lambda: no(f'{PARK_MAX} asks of this task already wait for the owner - ask again once one is answered.'))
 
 
 @app.post('/api/hooks/claude/reason')
@@ -6439,7 +6387,7 @@ def cli_hook_reason(payload: dict):
 
 
 @app.post('/api/hooks/claude/browser')
-async def cli_hook_browser(payload: dict, sid: str = '', task: str = '', own: str = ''):
+async def cli_hook_browser(payload: dict, sid: str = '', task: str = '', own: str = '', request: Request = None):
     """Before one of our sessions runs a shell command (hooks.browser -> browsergate.check): a browser act that can't be undone is
     refused and held on the task for the owner's press. On the gate's own threads (_GATE_POOL) - a snapshot and a model verdict take
     seconds, and on anyio's shared forty they would queue behind every other sync route. A judging that fails or does not answer in
@@ -6457,7 +6405,7 @@ async def cli_hook_browser(payload: dict, sid: str = '', task: str = '', own: st
         bare = {k: v for k, v in out.items() if k not in hooks.OURS}
         go = partial(hooks.behind, payload, sid, task, bool(own), out.get('behind') or ()) if later else partial(hooks.pressed, payload, out.get('wait'), out, sid, task)
         full = (lambda: hooks.unjudged(payload, sid, task, f'{PARK_MAX} calls of this task already wait for the owner', own=bool(own))) if later else (lambda: bare)
-        return await _parked(int(out.get('task') or 0), go, full)
+        return await _parked(request, int(out.get('task') or 0), go, full)
     return out
 
 
@@ -6516,7 +6464,20 @@ def _close_permits():
     "Shutdown: each held one lets go at STOP (presswait.hold); the count starts again (one process may start the app again - tests do)."
     with _PARKED_LOCK: _PARKED.clear()
 
-async def _parked(tid: int, go, full):
+async def _attended(request, go, left=None):
+    "go()'s answer, off the permits' threads - its caller hanging up first is written where every wait inside looks (agenttools.LEFT)."
+    from .agenttools import LEFT
+    left, ctx = left or threading.Event(), contextvars.copy_context()
+    ctx.run(LEFT.set, left)
+    work = asyncio.wrap_future(_PERMIT_POOL.submit(ctx.run, go))
+    async def gone():
+        while (await request.receive()).get('type') != 'http.disconnect': pass
+        left.set()
+    g = asyncio.ensure_future(gone()) if request is not None else None
+    try: return await asyncio.shield(work)
+    finally: g and g.cancel()
+
+async def _parked(request, tid: int, go, full):
     """go() parked on the permits' threads for task `tid`; full() at once where PARK_MAX of that task's waits already stand there. The
     place is given back when the wait itself ends - never when its caller hangs up, which would leave the thread taken and uncounted."""
     with _PARKED_LOCK:
@@ -6528,13 +6489,21 @@ async def _parked(tid: int, go, full):
             with _PARKED_LOCK:
                 if (n := _PARKED.get(tid, 0) - 1) > 0: _PARKED[tid] = n
                 else: _PARKED.pop(tid, None)
-    return await asyncio.get_running_loop().run_in_executor(_PERMIT_POOL, run)
+    return await _attended(request, run)
 
 async def _judged(go, wait: float, held):
     "go() on the gate's own threads. No answer in `wait` seconds, or a judging that failed: held(why) - what a gate that cannot answer says."
-    f = asyncio.get_running_loop().run_in_executor(_GATE_POOL, go)
-    try: return await asyncio.wait_for(f, wait)
-    except asyncio.TimeoutError: why = 'it had no answer in time'
+    f = _GATE_POOL.submit(go)
+    try: return await asyncio.wait_for(asyncio.shield(asyncio.wrap_future(f)), wait)
+    # ...a card it files after that stands for his press, no call waiting at it (presswait.wait over at once: its row says so)
+    except asyncio.TimeoutError:
+        from . import cardrow, presswait
+        def late(f):
+            r = {} if f.exception() or not isinstance(f.result(), dict) else f.result()
+            if r.get('wait'): presswait.wait(r['wait'], gone=lambda: True)
+            if r.get('hold') and r.get('task'): cardrow.gone(store, int(r['task']), r['hold'])
+        f.add_done_callback(late)
+        why = 'it had no answer in time'
     except Exception as e:
         logger.warning(f'the gate failed judging a step - {type(e).__name__}: {e}'); why = 'judging it failed'
     return held(why)
@@ -6547,7 +6516,7 @@ async def cli_hook_permit(payload: dict, task: int, request: Request):
     _own_task_only(request, task)
     full = lambda: {'hookSpecificOutput': {'hookEventName': 'PermissionRequest', 'decision': {
         'behavior': 'deny', 'message': f'{PARK_MAX} requests of this task already wait for the owner, so this one is refused. Ask again once one is answered.'}}}
-    return await _parked(task, partial(hooks.permit, payload if isinstance(payload, dict) else {}, task, store=store), full)
+    return await _parked(request, task, partial(hooks.permit, payload if isinstance(payload, dict) else {}, task, store=store), full)
 
 async def _hook_off_loop(f, *args, **kw):
     """Run f on the hook worker. Shielded: a curl that hangs up must not cancel a hook still queued - on the loop it ran
@@ -7646,20 +7615,21 @@ async def mcp_rpc(request: Request, task: int = 0, via: str = ''):
     named = lambda m: (m.get('params') or {}).get('name') if isinstance(m, dict) and m.get('method') == 'tools/call' else None
     ms = msg if isinstance(msg, list) else [msg]
     what = ', '.join(str(named(m) or m.get('method')) for m in ms if isinstance(m, dict))     # ...named on its slow line (slowwhere.here)
+    box = []                                                                                    # answers acknowledged by the transport
     def go():                                                                                   # the doors are sync
         from . import slowwhere
-        with slowwhere.here(request.scope, what): return [r for r in map(one, ms) if r is not None]
+        tok = agenttools.GIVEN.set(box)
+        try:
+            with slowwhere.here(request.scope, what): return [r for r in map(one, ms) if r is not None]
+        finally: agenttools.GIVEN.reset(tok)
     # ...A CALL THAT WAITS FOR HIS PRESS (agenttools.held) PARKS ON THE PERMITS' THREADS: it may wait days, and never on the shared pool
     # ...by the tool it runs: a find_tools call with `run` is that tool's own call (agenttools.runs)
     # ...and any call made while a card of its task waits: it waits at its own call until that card is settled (agenttools.in_line)
-    holds = await off(lambda: any(agenttools.holder(store, task, 'run_system' if via else agenttools.runs(n, (m.get('params') or {}).get('arguments')))
-                for m in ms if (n := named(m))) or any(map(named, ms)) and agenttools.busy(store, task) and agenttools.turn(store, task) is not None)
-    tok = agenttools.GIVEN.set(box := []) if holds else None        # ...each answer a held call gives, marked delivered once it goes back
-    try: work = asyncio.wrap_future(_PERMIT_POOL.submit(contextvars.copy_context().run, go)) if holds else None
-    finally:
-        if tok is not None: agenttools.GIVEN.reset(tok)
-    events = lambda xs: ''.join(f'event: message\ndata: {json.dumps(x)}\n\n' for x in xs)
+    holds = any(map(named, ms)) and await off(agenttools.turn, store, task) is not None
     streams = 'text/event-stream' in request.headers.get('accept', '')
+    left = threading.Event()
+    work = asyncio.ensure_future(_attended(None if streams else request, go, left)) if holds else None
+    events = lambda xs: ''.join(f'event: message\ndata: {json.dumps(x)}\n\n' for x in xs)
     # ...A HELD CALL SAYS IT IS ALIVE WHILE IT WAITS FOR HIS PRESS, ON THE STREAM ITS CLIENT TAKES (walk 11: Claude Code ended a call held at a
     # hand-off card at 90 s, its turn failing under the card - a silent call reads as lost to its MCP client, 300 s idle or 90 s after any
     # transport error, whatever MCP_TOOL_TIMEOUT says): a progress notification every HELD_BEAT seconds, then its answer
@@ -7673,17 +7643,22 @@ async def mcp_rpc(request: Request, task: int = 0, via: str = ''):
                     n += 1
                     yield events([{'jsonrpc': '2.0', 'method': 'notifications/progress', 'params': {'progressToken': token, 'progress': n,
                                                                                                     'message': 'waiting for the owner'}}]) if token is not None else ': waiting\n\n'
-            yield events([*told, *work.result()])
+            yield events([*told, *work.result()]); took.append(1)
+        took = []
         resp = StreamingResponse(beats(), media_type='text/event-stream', headers={'Cache-Control': 'no-cache'})
-        return _Handed(resp, lambda ok: agenttools.delivered(store, task, box, not ok))
+        def end(ok):
+            "The stream is over: whole, or its caller hung up - the call it leaves waits for nobody from here on (Turn.alive)."
+            if not (ok and took): left.set()
+            agenttools.delivered(store, task, box, left.is_set())
+        return _Handed(resp, end)
     out = await (work if work is not None else off(go))
     # ...A CALL THAT FOUND TOOLS SAYS THE LIST CHANGED, AHEAD OF ITS ANSWER, ON THE STREAM THE CLIENT TAKES (Streamable HTTP): it lists them again
     resp = Response(status_code=202) if not out else Response(events([*told, *out]), media_type='text/event-stream') \
         if told and streams else JSONResponse(out if isinstance(msg, list) else out[0])
     # ...A HELD CALL'S ANSWER IS TOLD ONCE THE TRANSPORT TOOK ITS REPLY (agenttools.delivered): one whose caller has gone - its request dropped
     # while it waited, or the reply not taken - is untold, and reaches the agent as such
-    if not (holds and box): return resp
-    gone = bool(out) and await request.is_disconnected()
+    if not box: return resp
+    gone = left.is_set() or bool(out) and await request.is_disconnected()
     return _Handed(resp, lambda ok: agenttools.delivered(store, task, box, gone or not ok))
 HELD_BEAT = 20.0             # seconds between a held call's progress notifications - well inside every MCP client's idle limit
 
@@ -7985,9 +7960,6 @@ class RailWalkBody(BaseModel):
     away: bool = False                  # a close whose row is no longer the one on the page's table: the act, and no move (railwalk.leave)
     have: dict[str, str] | None = None  # {task id: the name of the open the page holds of it} - a move onto it sends none (_walk_answer)
     back: bool = False                  # a search pick: an item off the rail comes back onto it, unread (railwalk.open)
-class ConciergeSayBody(BaseModel):
-    text: str; key: str | None = None; open_card: str | None = None; images: list[str] = []
-    view: dict | None = None
 class ConciergeActBody(BaseModel): key: str; verb: str; hours: float | None = None
 
 def _encoded(content) -> Response:
@@ -8090,19 +8062,11 @@ def funnel_settle(body: SettleBody):
         out = {**out, 'pile': _pile_along(only=body.only, fyi=body.fyi, force=False, since=body.since) if funnel.warm(store) else None}
     return _encoded(out)
 
-def _warm_assistant():
-    """The Assistant's CLI started before it is asked (concierge.warm) - on a thread of its own, so nothing here waits on it."""
-    if frozen.enabled(): return                # ...a frozen copy starts no CLI, asked or not (frozen.py)
-    from . import concierge
-    concierge.warm(store, ACTOR)
-
-
 @app.get('/api/concierge')
 def concierge_state():
     """The conversation as it stands: the dock task, its turns with their cards, the AI choices."""
     from . import concierge, general
     task, _ = general.dock_task(store, ACTOR)
-    _warm_assistant()              # the page is open: its first ask finds the CLI already running
     options = general.provider_options(store)
     pick = concierge.pick(store)
     chosen = next((o for o in options if o['pick'] == pick), None)
@@ -8121,8 +8085,6 @@ def concierge_state():
             'current': cur,
             'providers': general.brain_options(store, keep=pick), 'pick': pick,
             'provider': (chosen or {}).get('label') or pick, 'model': model,
-            # ...and whether this chat chose its own (the composer's picker) or speaks with the Assistant's default, and which that is
-            'chatPick': bool(concierge.chat_choice(store)), 'defaultPick': concierge.default_pick(store),
             # the chats this walk can be handed to, and the one it is in right now
             'doorways': remote_assistant.doorways(store), 'handoff': remote_assistant.walk_status(store),
             # the demo's own brain is a script (demo.brain): "No AI connected" over a chat that answered was a lie (the UX walk, 2026-10-22)
@@ -8164,24 +8126,7 @@ def concierge_ai(body: ConciergeAiBody):
     task, _ = general.dock_task(store, ACTOR)
     store.set_setting(f"{concierge.SID_KEY}:{task['TaskId']}", '', ACTOR)
     from . import clipool; clipool.close(f"{concierge.LIVE_KEY}:{task['TaskId']}")   # a new brain is a new process
-    _warm_assistant()              # ...started now, on the brain just chosen
     return {'pick': concierge.pick(store), 'model': body.model or ''}
-
-class ConciergeChatAiBody(BaseModel): pick: str | None = None; model: str | None = None
-
-@app.post('/api/concierge/chat-ai')
-def concierge_chat_ai(body: ConciergeChatAiBody):
-    """Which AI speaks in THIS chat (the owner, 2026-10-29: the composer's model picker, "per chat and never changes Settings"): kept on
-    the dock task, so a New chat is back on the Assistant's default. Empty pick = the default again. A change starts a fresh CLI
-    conversation, as a change of the default does."""
-    from . import concierge, general
-    task, _ = general.dock_task(store, ACTOR)
-    pick = str(body.pick or '').strip()
-    store.set_setting(f"{concierge.CHAT_AI}:{task['TaskId']}", json.dumps({'pick': pick, 'model': str(body.model or '')}) if pick else '', ACTOR)
-    store.set_setting(f"{concierge.SID_KEY}:{task['TaskId']}", '', ACTOR)
-    from . import clipool; clipool.close(f"{concierge.LIVE_KEY}:{task['TaskId']}")   # a new brain is a new process
-    _warm_assistant()
-    return {'pick': concierge.pick(store), 'model': concierge.model_of(store), 'chatPick': bool(concierge.chat_choice(store))}
 
 @app.get('/api/funnel/mutes')
 def funnel_mutes():
@@ -8200,42 +8145,6 @@ def funnel_unmute(idx: int):
     funnel.invalidate()
     store.audit('setting', 0, 'funnel_unmute', ACTOR, 'human', {'rule': gone})
     return {'ok': True, 'data': rules}
-
-@app.get('/api/concierge/chats')
-def concierge_chats(limit: int = 25, before: int = None):
-    """Past chats, newest first, a page at a time; `next` is the cursor for the page before this one. Reading
-    the list writes nothing (PW-157)."""
-    from . import concierge
-    limit = max(1, min(int(limit or 25), 100))
-    rows = concierge.chats(store, ACTOR, limit=limit, before=before)
-    return {'data': rows, 'next': rows[-1]['taskId'] if len(rows) >= limit else None}
-
-@app.get('/api/concierge/chats/{tid}')
-def concierge_chat(tid: int):
-    from . import concierge, general
-    t = store.get_task(tid)
-    if not t or not general.is_dock(t): raise HTTPException(404, 'no such chat')
-    return {'task': t, 'messages': concierge.history(store, tid)}
-
-@app.post('/api/concierge/chats/{tid}/continue')
-def concierge_chat_continue(tid: int, background: BackgroundTasks):
-    """Pick an earlier chat back up: today's is archived and that one is the live chat again. An earlier chat could only be
-    read, and the one way forward on the panel was the Advisor's "New task" - going back to where a conversation left off
-    meant making a task of it (TQ-1161). Its model session went with the archive; every turn carries CONVERSATION SO FAR
-    from the chat's own rows, so the next one picks up from what was said."""
-    from . import general
-    from .processing_navigation import chat_change
-    t = store.get_task(tid)
-    if not t or not general.is_dock(t): raise HTTPException(404, 'no such chat')
-    with chat_change(store):
-        live, _ = general.dock_task(store, ACTOR)
-        if live['TaskId'] == tid: return {'task': live, 'ref': task_ref(tid), 'archivedTaskId': None}
-        old = _archive_dock(background)
-        store.update_task(tid, {'Status': 'open'}, ACTOR)
-        store.set_setting('assistant_dock_task_id', str(tid), ACTOR)
-        store.audit('task', tid, 'continue_assistant_dock', ACTOR)
-        _warm_assistant()
-        return {'task': store.get_task(tid), 'ref': task_ref(tid), 'archivedTaskId': old['TaskId']}
 
 @app.post('/api/concierge/next')
 def concierge_next(body: SurfaceBody = None):
@@ -8364,22 +8273,6 @@ def walk_leave(body: RailWalkBody):
         concierge._stamp_next(store, general.dock_task(store, ACTOR)[0]['TaskId'], body.key, body.pressed)
     return _walk_answer(out, body)
 
-@app.post('/api/concierge/open')
-def concierge_open():
-    """The first line of a new chat: the day in a breath, and the buttons that start the walk."""
-    from . import concierge
-    return concierge.open_day(store, actor=ACTOR)
-
-_ANSWERING = set()        # the cancel Event of every answer being written in the Assistant tab (concierge_stream)
-
-@app.post('/api/concierge/stop')
-def concierge_stop():
-    """The Stop beside the typing dots. An answer that hung had no way out: New chat is refused while one is being
-    written. A CLI brain is killed by its cancel; the page also stops waiting, so the owner has the chat back either way."""
-    live = list(_ANSWERING)
-    for c in live: c.set()
-    return {'stopped': len(live)}
-
 class ArriveBody(BaseModel): leaving: bool = False; keep: bool = False
 
 @app.post('/api/concierge/arrive')
@@ -8388,78 +8281,6 @@ def concierge_arrive(body: ArriveBody = ArriveBody()):
     day, or back after a long gap, the chat opens with the day in a breath (welcome.arrive) - code, never a model call."""
     from . import welcome
     return welcome.arrive(store, actor=ACTOR, leaving=body.leaving, keep=body.keep)
-
-class ConciergeStreamBody(BaseModel):
-    mode: str = 'say'; text: str | None = None; key: str | None = None; only: str | None = None
-    open_card: str | None = None                  # the card browsed open in the canvas, said in words
-    images: list[str] = []                        # pictures sent with the line (/api/prompt-image)
-    view: dict | None = None                      # the page on screen, read when the owner asked (pageview.py) - secrets as their state only
-    from_key: str | None = None                   # the row the page had on screen: Next and Back move from it (railwalk)
-    press: str | None = None
-    read: list[str] = []
-    fyi: int | None = None
-
-
-@app.post('/api/concierge/stream')
-async def concierge_stream(body: ConciergeStreamBody):
-    """One turn of the assistant, streamed: the CLI's tool calls and progress as they happen, then
-    `done` with the same payload the plain endpoints return. Same shape as the task assistant's
-    stream; the browser walking away detaches, and the page's Stop sets `cancel` (/api/concierge/stop)."""
-    from . import concierge, railwalk
-    loop, events, cancel = asyncio.get_running_loop(), asyncio.Queue(), threading.Event()
-    rides = [False]                     # set before `done` is queued: the stream then ends on the `pile` that follows it
-    def put(e):
-        # encoded here, on the turn's thread: the `done` of a Next carries the whole rail, and json.dumps of it on the loop
-        # held every other request (perf 2026-10-19). What cannot be encoded goes as it is and fails where it always did.
-        try: e = (e.get('type'), json.dumps(e, default=str) + '\n')
-        except Exception: pass
-        try: loop.call_soon_threadsafe(events.put_nowait, e)
-        except RuntimeError: pass
-    def trace(kind, name, detail):
-        if kind == 'prompt' or (kind == 'tool' and name == 'cli'): return    # the prompt and the launch line are ours, not news
-        put({'type': kind, 'name': name, 'detail': detail if isinstance(detail, (dict, str)) else str(detail)})
-    def work():
-        _ANSWERING.add(cancel)
-        try:
-            # A MOVE OR A LINE ASKS NO PROVIDER FIRST (the owner, 2026-12-09: "if anything changes it comes in on the agent canvas. no need to
-            # reload or check the task"): what arrives comes through its own write and is pushed; an ACTION - a reply, an approval, an agent -
-            # still reads the provider before it acts (_refresh_chat_context's gate)
-            if body.mode == 'open': out = concierge.open_day(store, actor=ACTOR)
-            elif body.mode == 'next':
-                out = concierge.surface(store, body.key, actor=ACTOR, from_key=body.from_key, press=body.press, read=body.read)
-            elif body.mode == 'back': out = railwalk.back(store, body.from_key, ACTOR, press=body.press)
-            elif body.mode == 'start': out = railwalk.start(store, ACTOR, press=body.press)
-            else: out = concierge.say(store, body.text or '', body.key, actor=ACTOR, trace=trace, cancel=cancel, 
-                                      open_card=body.open_card, images=prompt_images(body.images), view=body.view)
-            # THE CARD FIRST, THE RAIL AFTER IT (the owner, 2026-10-20): the rail that rides along (design B) is read after the
-            # turn's writes, and that read was most of a press - the card waited on it. `done` goes now and says the rail
-            # follows; the rail comes as its own `pile` event, and the page keeps the rail it has until that one lands.
-            walking = body.mode in ('next', 'back', 'start')
-            if walking and _pile_rides(out, body):
-                rides[0] = True
-                put({'type': 'done', **out, 'pile_follows': True})
-                put({'type': 'pile', 'pile': _with_pile(out, body).get('pile')})
-            else: put({'type': 'done', **out})
-        except processing_all.AllError as error:      # the page retries on this code once membership settles
-            put({'type': 'error', 'code': error.detail['code'], 'detail': error.detail, 'error': str(error)})
-        except concierge.Stopped:                     # the page stopped waiting already; nothing of the turn was kept
-            put({'type': 'error', 'code': 'stopped', 'error': 'Stopped.'})
-        except Exception as e:
-            logger.warning(f'concierge stream failed: {e}')
-            put({'type': 'error', 'error': str(e)})
-        finally:
-            _ANSWERING.discard(cancel)
-    # ...with the request's context: the turn's writes are the page's own press (live.TAB), as they would be on the request's thread
-    ctx, turn = contextvars.copy_context(), work
-    def work(): ctx.run(turn)               # (named as the turn it runs: a thread is told apart by its target's name)
-    threading.Thread(target=work, daemon=True).start()
-    async def generate():
-        while True:
-            e = await events.get()
-            kind, line = e if isinstance(e, tuple) else (e.get('type'), json.dumps(e, default=str) + '\n')
-            yield line
-            if kind in ('pile', 'error') or (kind == 'done' and not rides[0]): break
-    return StreamingResponse(generate(), media_type='application/x-ndjson', headers={'Cache-Control': 'no-cache, no-transform'})
 
 @app.post('/api/reports/{sid}/rerun')
 def report_rerun(sid: int, request: Request):
@@ -8531,33 +8352,6 @@ def _rerun_report(sid: int, asked: dict | None = None, by: str = 'manual') -> di
     except ValueError: cfg = {}
     from .reports import run_lands
     return {'queued': True, 'sourceId': sid, 'title': cfg.get('title') or src.get('Address'), 'lands': run_lands(cfg)}
-
-@app.post('/api/concierge/say')
-def concierge_say(body: ConciergeSayBody):
-    from . import concierge
-    try:
-        # A TYPED TURN POLLS NOTHING. The freshness check belongs where the item is LOADED into the
-        # chat - surfaced or pulled - and that is where it still runs. Doing it again on every prompt
-        # re-triaged the same item it had just checked, and announced it: asking "can you remove all
-        # the reports in the funnel?" answered "New message from Process Error Check arrived... I sent
-        # it through triage before continuing" (the owner, 2026-09-07: "that is the retriage, not a
-        # actual triage of the same item again? what's the point of that").
-        #
-        # Nothing is lost. The act boundary guards itself: operations.propose pins ContextRevision and
-        # execute refuses a moved one (409), and verdicts.decide re-checks before a reply can leave.
-        return concierge.say(store, body.text, body.key, actor=ACTOR, open_card=body.open_card, images=prompt_images(body.images),
-                             view=body.view)
-    except ValueError as e: raise HTTPException(422, str(e))
-
-class ConciergeLineBody(BaseModel): text: str = ''; status: str = ''; steps: list[dict] = []
-
-@app.post('/api/concierge/line')
-def concierge_line(body: ConciergeLineBody):
-    """A line the page drew once the act it names had happened - a receipt, or an answer's steps on the page - kept in the conversation
-    (concierge.keep_line), so a reload draws it again and the next turn reads it."""
-    from . import concierge
-    try: return concierge.keep_line(store, body.text, body.status, body.steps, ACTOR)
-    except ValueError as e: raise HTTPException(422, str(e))
 
 @app.get('/api/concierge/chips')
 def concierge_chips(key: str):
@@ -9245,7 +9039,9 @@ def connectors(request: Request):
         rows = [guard.without_config_secrets(c) for c in rows]
     rows = [guard.masked_config(c) for c in rows]
     from .connectorcatalog import connected_count
-    return {'data': rows, 'connected': connected_count(store, cfg.get('cli_connections'))}
+    # `clis`: how many connected CLIs start here - what the AI CLI agents card reads as on, known before the CLIs themselves are read (cliCard.js)
+    return {'data': rows, 'connected': connected_count(store, cfg.get('cli_connections')),
+            'clis': sum(hub_agents.runs_here(c) for c in (cfg.get('cli_connections') or {}).values())}
 
 @app.get('/api/scopes')
 def scope_catalog():

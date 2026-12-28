@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 from collections.abc import Callable, Mapping, Sequence
@@ -19,13 +20,27 @@ from cayu.knowledge._activation_rules import (
     _validate_review_approval_scope,
 )
 from cayu.knowledge.access import runtime_knowledge_operation
+from cayu.knowledge.maintenance_erasure import (
+    PROPOSAL_ERASED,
+    KnowledgeMaintenanceErasure,
+    erased_maintenance_proposal_from_json,
+    erasures_in_order,
+    may_erase_left_proposals,
+    require_one_erasure_key,
+)
 from cayu.storage import _knowledge_order_schema as knowledge_order_schema
 from cayu.storage import _postgres_base as postgres_base
 from cayu.storage import _postgres_support as pg_support
-from cayu.storage._knowledge_validity_schema import (
-    KNOWLEDGE_CHECK_RENEWALS_REVISION,
-    KNOWLEDGE_VALIDITY_REVISION,
+from cayu.storage._knowledge_erasure_schema import LATEST_REMOVAL_SQL, REMOVALS_SQL
+from cayu.storage._knowledge_evidence_schema import (
+    POSTGRES_ALL_EVIDENCE,
+    evidence_by_table,
 )
+from cayu.storage._knowledge_maintenance_erasure_schema import (
+    KNOWLEDGE_MAINTENANCE_ERASURE_REVISION,
+    PROPOSAL_TABLES,
+)
+from cayu.storage._knowledge_validity_schema import KNOWLEDGE_VALIDITY_REVISION
 
 if TYPE_CHECKING:
     from cayu.knowledge.maintenance_governance import (
@@ -84,6 +99,7 @@ from cayu.knowledge._maintenance_rules import (
     _require_knowledge_maintenance_current_replacement,
     _require_knowledge_maintenance_publication_boundary,
     _require_knowledge_maintenance_source_evidence,
+    _retires_rejected_replacement,
 )
 from cayu.knowledge._query_rules import _validate_knowledge_search_frontier
 from cayu.knowledge._relation_queries import (
@@ -110,6 +126,7 @@ from cayu.knowledge.activation_contracts import (
     KnowledgeActivationReceipt,
     KnowledgeActivationSource,
     KnowledgeReviewApproval,
+    _evidence_an_activation_binds,
     _knowledge_activation_receipt_json,
     _knowledge_activation_retirement,
     _knowledge_activation_retirement_json,
@@ -127,6 +144,8 @@ from cayu.knowledge.changes import (
     KnowledgeChangeConsumerConflict,
     KnowledgeChangeConsumerState,
     KnowledgeChangeKind,
+    KnowledgeRemoval,
+    _erasure_note,
     _initialize_knowledge_change_consumer_state,
     _knowledge_change_claim_sha256,
     _knowledge_change_identity,
@@ -170,6 +189,11 @@ from cayu.knowledge.maintenance_contracts import (
     copy_knowledge_maintenance_decision_receipt,
     copy_knowledge_maintenance_proposal,
     prepare_knowledge_maintenance_decision,
+)
+from cayu.knowledge.note_rules import (
+    KnowledgeNoteRules,
+    note_checks,
+    proposes_rejected_again,
 )
 from cayu.knowledge.publication_contracts import (
     MAX_REVISION_PUBLICATION_RECEIPTS,
@@ -267,15 +291,9 @@ from cayu.storage._knowledge_closure import (
     KnowledgeClosureQuery,
     copy_knowledge_closure_query,
 )
-
-_MAINTENANCE_REJECTED_REPLACEMENT_RETIREMENT_TRANSITIONS = frozenset(
-    {
-        (KnowledgeStatus.PENDING, KnowledgeStatus.ARCHIVED),
-        (KnowledgeStatus.PENDING, KnowledgeStatus.DELETED),
-        (KnowledgeStatus.ARCHIVED, KnowledgeStatus.DELETED),
-    }
-)
-
+from cayu.storage._knowledge_note_rules import note_check_sql, rejected_sql
+from cayu.storage._knowledge_rejection import records_only_a_rejection
+from cayu.storage.knowledge_indexer import DEFAULT_KNOWLEDGE_INDEX_ENTRY_TEXT_MAX_BYTES
 
 _KNOWLEDGE_SEARCH_PAGE_SIZE = 500
 _KNOWLEDGE_SEARCH_TOKEN_RE = re.compile(r"\w+")
@@ -297,6 +315,7 @@ async def _lock_knowledge_write_identities(
     relation_ids: tuple[str, ...] = (),
     relation_semantics: tuple[str, ...] = (),
     maintenance_proposal_ids: tuple[str, ...] = (),
+    note_groups: tuple[str, ...] = (),
 ) -> None:
     """Serialize overlapping knowledge writes in one global lock order."""
 
@@ -311,6 +330,7 @@ async def _lock_knowledge_write_identities(
             f"knowledge-maintenance-proposal:{proposal_id}"
             for proposal_id in maintenance_proposal_ids
         ),
+        *(f"knowledge-note-group:{group}" for group in note_groups),
     }
     if not identities:
         return
@@ -483,11 +503,12 @@ class PostgresKnowledgeStore(postgres_base._PostgresStoreBase, KnowledgeStore):
     """Postgres-backed durable knowledge store with full-text search."""
 
     resource_knowledge_access_version = 1
+    enforces_note_rules = True
 
     # Lists drive from cayu_knowledge_entry_order.
     # What revisions rest on, and their confirmations, live in revision-166 tables.
     # Who made a confirmation is a revision-167 column; check renewals, a revision-168 table.
-    _min_required_revision = KNOWLEDGE_CHECK_RENEWALS_REVISION
+    _min_required_revision = KNOWLEDGE_MAINTENANCE_ERASURE_REVISION
     # Inspection (`cayu knowledge`) reads through a store whose every transaction is read-only.
     _supports_read_only = True
 
@@ -645,6 +666,27 @@ class PostgresKnowledgeStore(postgres_base._PostgresStoreBase, KnowledgeStore):
                 await conn.rollback()
                 raise
         return copy_knowledge_entry(entry)
+
+    @runtime_knowledge_operation("read")
+    async def load_revision_before_proposal(
+        self,
+        proposal: KnowledgeEntry,
+        *,
+        access_scope: KnowledgeAccessScope | None = None,
+    ) -> KnowledgeEntry | None:
+        entry_id = _knowledge_entry_id(proposal.id)
+        _validate_knowledge_revision(proposal.revision, "revision")
+        await self._ensure_ready()
+        async with self._connection() as conn, conn.cursor() as cur:
+            await cur.execute(
+                "SELECT MAX(revision) FROM cayu_knowledge_revisions "
+                "WHERE entry_id = %s AND revision < %s AND status <> 'pending'",
+                (entry_id, proposal.revision),
+            )
+            [revision] = await cur.fetchone()
+        if revision is None:
+            return None
+        return await self.get_entry(entry_id, revision=revision, access_scope=access_scope)
 
     @runtime_knowledge_operation("read")
     async def get_entry(
@@ -806,16 +848,35 @@ class PostgresKnowledgeStore(postgres_base._PostgresStoreBase, KnowledgeStore):
         expected_revision: int,
         access_scope: KnowledgeAccessScope | None = None,
         hard: bool = False,
+        erased_by: str | None = None,
+        reason: str | None = None,
+        merge_index: bool = True,
     ) -> KnowledgeEntry | None:
         scope = self._operation_access_scope(access_scope)
         entry_id = _knowledge_entry_id(entry_id)
         _validate_knowledge_revision(expected_revision, "expected_revision")
         if type(hard) is not bool:
             raise ValueError("`hard` must be a boolean.")
+        note = _erasure_note(hard=hard, erased_by=erased_by, reason=reason)
         await self._ensure_ready()
         async with self._connection() as conn:
             try:
                 async with conn.cursor() as cur:
+                    if hard:
+                        # Before the entry, in the order every maintenance write takes them.
+                        # No proposal can be published for an entry that exists, and one that
+                        # is decided without having been published locks the entry.
+                        await cur.execute(
+                            "SELECT proposal_id FROM cayu_knowledge_maintenance_proposals "
+                            "WHERE replacement_entry_id = %s",
+                            (entry_id,),
+                        )
+                        await _lock_knowledge_write_identities(
+                            cur,
+                            maintenance_proposal_ids=tuple(
+                                str(row[0]) for row in await cur.fetchall()
+                            ),
+                        )
                     await _lock_knowledge_entry(cur, entry_id)
                     entry = await self._load_entry(cur, entry_id)
                     if entry is None:
@@ -824,6 +885,11 @@ class PostgresKnowledgeStore(postgres_base._PostgresStoreBase, KnowledgeStore):
                             return None
                         retirement = await self._load_activation_retirement(cur, entry_id)
                         if retirement is None:
+                            if await self._may_erase_left_proposals(
+                                cur, entry_id, expected_revision=expected_revision, scope=scope
+                            ):
+                                await self._erase_maintenance_proposals(cur, entry_id)
+                                await self._insert_erasure(cur, entry_id, note)
                             await conn.commit()
                             return None
                         _require_knowledge_activation_retirement_access(
@@ -853,6 +919,8 @@ class PostgresKnowledgeStore(postgres_base._PostgresStoreBase, KnowledgeStore):
                             "DELETE FROM cayu_knowledge_activation_retirements WHERE entry_id = %s",
                             (entry_id,),
                         )
+                        await self._erase_maintenance_proposals(cur, entry_id)
+                        await self._insert_erasure(cur, entry_id, note)
                         await conn.commit()
                         return None
                     if await self._load_activation_retirement(cur, entry_id) is not None:
@@ -865,18 +933,14 @@ class PostgresKnowledgeStore(postgres_base._PostgresStoreBase, KnowledgeStore):
                             actual_revision=entry.revision,
                         )
                     if hard:
-                        await self._require_maintenance_replacement_mutation_allowed(
-                            cur,
-                            entry_id=entry_id,
-                            entry_revision=entry.revision,
-                            preserve_history=True,
-                        )
+                        await self._erase_maintenance_proposals(cur, entry_id)
                         await self._insert_change(
                             cur,
                             before_entry=entry,
                             after_entry=None,
                             kind=KnowledgeChangeKind.HARD_DELETED,
                         )
+                        await self._insert_erasure(cur, entry_id, note)
                         await cur.execute(
                             "DELETE FROM cayu_knowledge_activation_receipts WHERE entry_id = %s",
                             (entry_id,),
@@ -1024,6 +1088,7 @@ class PostgresKnowledgeStore(postgres_base._PostgresStoreBase, KnowledgeStore):
         operation_id: str,
         expected_revision: int | None = None,
         activation_authority: KnowledgeActivationAuthority | None = None,
+        note_rules: KnowledgeNoteRules | None = None,
     ) -> KnowledgePublicationReceipt:
         scope = self._operation_access_scope(access_scope)
         (
@@ -1060,10 +1125,15 @@ class PostgresKnowledgeStore(postgres_base._PostgresStoreBase, KnowledgeStore):
                 expected_revision=expected_revision,
                 access_scope=self._presented_access_scope(access_scope),
             )
+        read_scope = await self._note_rules_scope(access_scope) if note_rules else None
         await self._ensure_ready()
         async with self._connection() as conn:
             try:
                 async with conn.cursor() as cur:
+                    if note_rules:
+                        # The rules read what the group's last writer committed, after waiting
+                        # for it, even under a stronger session default.
+                        await cur.execute("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
                     await _lock_knowledge_write_identities(cur, operation_ids=(operation_id,))
                     await _lock_knowledge_entry(cur, copied_entry.id)
                     await _lock_knowledge_write_identities(
@@ -1124,6 +1194,16 @@ class PostgresKnowledgeStore(postgres_base._PostgresStoreBase, KnowledgeStore):
                     if existing_activation is not None:
                         raise KnowledgePublicationConflict("operation_occupied")
                     existing_entry = await self._load_entry(cur, copied_entry.id)
+                    if (
+                        note_rules is not None
+                        and read_scope is not None
+                        and existing_entry is not None
+                        and proposes_rejected_again(note_rules, existing_entry)
+                        and not _knowledge_scope_allows_entry(scope, existing_entry)
+                    ):
+                        await self._require_note_rules(
+                            conn, cur, note_rules, copied_entry, existing_entry, read_scope
+                        )
                     # The current revision, or the new entry in full when there is none.
                     _require_knowledge_entry_access(
                         scope,
@@ -1148,11 +1228,10 @@ class PostgresKnowledgeStore(postgres_base._PostgresStoreBase, KnowledgeStore):
                     if existing_entry is not None:
                         await self._require_maintenance_replacement_mutation_allowed(
                             cur,
-                            entry_id=existing_entry.id,
-                            entry_revision=existing_entry.revision,
-                            current_status=existing_entry.status,
-                            successor_status=copied_entry.status,
+                            current=existing_entry,
+                            successor=copied_entry,
                             operation="publish_entry_revision",
+                            material=(copied_chunks, copied_evidence),
                         )
                         _validate_revision_successor(existing_entry, copied_entry)
                         self._require_basis(copied_entry, existing_entry)
@@ -1162,6 +1241,10 @@ class PostgresKnowledgeStore(postgres_base._PostgresStoreBase, KnowledgeStore):
                             and await self._has_activation_receipts(cur, copied_entry.id)
                         ):
                             _require_knowledge_activation_retirement_capacity(copied_entry)
+                    if note_rules is not None and read_scope is not None:
+                        await self._require_note_rules(
+                            conn, cur, note_rules, copied_entry, existing_entry, read_scope
+                        )
                     await self._require_chunk_ids_available(
                         cur,
                         copied_chunks,
@@ -1456,10 +1539,9 @@ class PostgresKnowledgeStore(postgres_base._PostgresStoreBase, KnowledgeStore):
                         current.id,
                         revision=current.revision,
                     )
-                    if (
-                        list(request.chunks) != current_chunks
-                        or list(request.evidence) != current_evidence
-                    ):
+                    if list(request.chunks) != current_chunks or list(
+                        request.evidence
+                    ) != _evidence_an_activation_binds(current_evidence):
                         raise KnowledgeActivationConflict("candidate_material_mismatch")
                     activated = current.model_copy(
                         update={
@@ -2061,6 +2143,10 @@ class PostgresKnowledgeStore(postgres_base._PostgresStoreBase, KnowledgeStore):
                         chunk_ids=tuple(chunk.id for chunk in copied_chunks),
                         evidence_ids=tuple(item.id for item in copied_evidence),
                     )
+                    if await self._maintenance_proposal_was_erased(
+                        cur, copied_proposal.id, access_scope=scope, operation=operation
+                    ):
+                        raise KnowledgeMaintenanceProposalPublicationConflict(PROPOSAL_ERASED)
                     existing = await self._load_maintenance_proposal_record(
                         cur,
                         operation_id,
@@ -2315,6 +2401,13 @@ class PostgresKnowledgeStore(postgres_base._PostgresStoreBase, KnowledgeStore):
                         operation_ids=(copied.request.operation_id,),
                         maintenance_proposal_ids=(proposal.id,),
                     )
+                    if await self._maintenance_proposal_was_erased(
+                        cur,
+                        proposal.id,
+                        access_scope=scope,
+                        operation="record_maintenance_governance_route",
+                    ):
+                        raise KnowledgeMaintenanceConflict(PROPOSAL_ERASED)
                     publication = await self._load_maintenance_proposal_record(
                         cur,
                         copied.request.publication_operation_id,
@@ -2598,6 +2691,10 @@ class PostgresKnowledgeStore(postgres_base._PostgresStoreBase, KnowledgeStore):
                         proposal=proposal,
                         decision=decision,
                     )
+                    if await self._maintenance_proposal_was_erased(
+                        cur, proposal.id, access_scope=scope, operation=operation
+                    ):
+                        raise KnowledgeMaintenanceConflict(PROPOSAL_ERASED)
                     await cur.execute(
                         "SELECT operation_id FROM cayu_knowledge_maintenance_proposals "
                         "WHERE proposal_id = %s OR replacement_entry_id = %s "
@@ -2989,9 +3086,11 @@ class PostgresKnowledgeStore(postgres_base._PostgresStoreBase, KnowledgeStore):
                 uri_types = [pair[0] for pair in uri_batch]
                 source_uris = [pair[1] for pair in uri_batch]
                 await cur.execute(
-                    """
+                    cast(
+                        "LiteralString",
+                        f"""
                     SELECT COUNT(*), MAX(octet_length(e.locator::text) + octet_length(e.metadata::text))
-                    FROM cayu_knowledge_evidence e
+                    FROM {POSTGRES_ALL_EVIDENCE} e
                     WHERE EXISTS (
                         SELECT 1 FROM unnest(%s::text[], %s::text[]) AS selected(source_type, source_id)
                         WHERE e.source_type = selected.source_type AND e.source_id = selected.source_id
@@ -3000,6 +3099,7 @@ class PostgresKnowledgeStore(postgres_base._PostgresStoreBase, KnowledgeStore):
                         WHERE e.source_type = selected.source_type AND e.source_uri = selected.source_uri
                     )
                     """,
+                    ),
                     (source_types, source_ids, uri_types, source_uris),
                 )
                 sizes = await cur.fetchone()
@@ -3010,11 +3110,13 @@ class PostgresKnowledgeStore(postgres_base._PostgresStoreBase, KnowledgeStore):
                 ):
                     raise ValueError("Knowledge closure inventory exceeds its bounds.")
                 await cur.execute(
-                    """
+                    cast(
+                        "LiteralString",
+                        f"""
                     SELECT e.id, e.entry_id, e.entry_revision, e.chunk_id, e.role,
                            e.source_type, e.source_id, e.source_uri, e.source_revision,
                            e.source_hash, e.locator, e.disposition, e.created_at, e.metadata
-                    FROM cayu_knowledge_evidence e
+                    FROM {POSTGRES_ALL_EVIDENCE} e
                     WHERE EXISTS (
                         SELECT 1 FROM unnest(%s::text[], %s::text[]) AS selected(source_type, source_id)
                         WHERE e.source_type = selected.source_type AND e.source_id = selected.source_id
@@ -3024,6 +3126,7 @@ class PostgresKnowledgeStore(postgres_base._PostgresStoreBase, KnowledgeStore):
                     )
                     ORDER BY e.id LIMIT %s
                     """,
+                    ),
                     (
                         source_types,
                         source_ids,
@@ -3165,11 +3268,14 @@ class PostgresKnowledgeStore(postgres_base._PostgresStoreBase, KnowledgeStore):
             if entry is None:
                 return None
             await cur.execute(
-                """
+                cast(
+                    "LiteralString",
+                    f"""
                 SELECT COUNT(*)
-                FROM cayu_knowledge_evidence
+                FROM {POSTGRES_ALL_EVIDENCE} AS evidence
                 WHERE entry_id = %s AND entry_revision = %s
                 """,
+                ),
                 (entry.id, entry.revision),
             )
             total_row = await cur.fetchone()
@@ -3452,6 +3558,37 @@ class PostgresKnowledgeStore(postgres_base._PostgresStoreBase, KnowledgeStore):
             truncated=truncated,
             limit=limit,
         )
+
+    @runtime_knowledge_operation("read")
+    async def read_removals(
+        self, entry_id: str, *, access_scope: KnowledgeAccessScope | None = None
+    ) -> list[KnowledgeRemoval]:
+        scope = self._operation_access_scope(access_scope)
+        entry_id = _knowledge_entry_id(entry_id)
+        access_sql, access_params = _postgres_knowledge_change_access_scope_filter_sql(scope)
+        await self._ensure_ready()
+        async with self._connection() as conn, conn.cursor() as cur:
+            await cur.execute(
+                cast(
+                    "LiteralString",
+                    f"{REMOVALS_SQL} change_record.entry_id = %s {access_sql} "
+                    "ORDER BY change_record.sequence",
+                ),
+                (entry_id, *access_params),
+            )
+            rows = await cur.fetchall()
+            await conn.commit()
+        return [
+            KnowledgeRemoval(
+                entry_id=row[0],
+                entry_revision=row[1],
+                kind=KnowledgeChangeKind(row[2]),
+                removed_at=row[3],
+                erased_by=row[4],
+                reason=row[5],
+            )
+            for row in rows
+        ]
 
     @runtime_knowledge_operation("modify")
     async def claim_change(
@@ -4358,6 +4495,53 @@ class PostgresKnowledgeStore(postgres_base._PostgresStoreBase, KnowledgeStore):
             total_entries_known=total_entries_known,
         )
 
+    async def _require_note_rules(
+        self,
+        conn: Any,
+        cur: Any,
+        rules: KnowledgeNoteRules,
+        note: KnowledgeEntry,
+        previous: KnowledgeEntry | None,
+        scope: KnowledgeAccessScope,
+    ) -> None:
+        """Check ``rules`` inside the write's transaction.
+
+        An advisory lock per group (the namespace and the rule's label values), held to the
+        commit, makes a second writer of the same group wait here; its read below starts
+        after the first one committed and sees it. Writers of other groups, and writes
+        without rules, don't wait. The lock comes after the operation, entry, chunk and
+        evidence locks and before the change sequence's, in every write that takes it.
+        """
+
+        checks = note_checks(rules, note, previous, now=datetime.now(UTC))
+        await _lock_knowledge_write_identities(
+            cur, note_groups=tuple(check.lock_identity for check in checks)
+        )
+        for check in checks:
+            sql, params = note_check_sql(
+                check,
+                scope,
+                metadata_filter=_postgres_knowledge_metadata_filter_sql,
+                access_filter=_postgres_knowledge_access_scope_filter_sql,
+                postgres=True,
+            )
+            if check.cap is not None:
+                await cur.execute(cast("LiteralString", sql), params)
+                check.require_room((await cur.fetchone())[0])
+                continue
+            # The longest texts first, so no later row is longer than the last one read and
+            # a batch holds at most one text, or as much as one document the indexer takes.
+            sql += " ORDER BY octet_length(e.text) DESC"
+            best = None
+            size = 1
+            async with conn.cursor(name=f"note_rules_{uuid4().hex}") as rows:
+                await rows.execute(cast("LiteralString", sql), params)
+                while batch := await rows.fetchmany(size):
+                    best = await asyncio.to_thread(check.closest, batch, best)
+                    longest_left = len(batch[-1][3].encode("utf-8"))
+                    size = max(1, DEFAULT_KNOWLEDGE_INDEX_ENTRY_TEXT_MAX_BYTES // longest_left)
+            check.require_none(best)
+
     async def _insert_entry(self, cur: Any, entry: KnowledgeEntry) -> None:
         # Every new entry is inserted here: a revision 1 must meet the basis requirement.
         self._require_basis(entry)
@@ -4526,10 +4710,8 @@ class PostgresKnowledgeStore(postgres_base._PostgresStoreBase, KnowledgeStore):
         if not allow_pending_maintenance_replacement:
             await self._require_maintenance_replacement_mutation_allowed(
                 cur,
-                entry_id=current.id,
-                entry_revision=current.revision,
-                current_status=current.status,
-                successor_status=entry.status,
+                current=current,
+                successor=entry,
                 operation=operation,
             )
         _validate_revision_successor(current, entry)
@@ -4612,13 +4794,14 @@ class PostgresKnowledgeStore(postgres_base._PostgresStoreBase, KnowledgeStore):
         self,
         cur: Any,
         *,
-        entry_id: str,
-        entry_revision: int,
-        current_status: KnowledgeStatus | None = None,
-        successor_status: KnowledgeStatus | None = None,
-        operation: str | None = None,
-        preserve_history: bool = False,
+        current: KnowledgeEntry,
+        successor: KnowledgeEntry,
+        operation: str,
+        material: tuple[list[KnowledgeChunk], list[KnowledgeEvidence]] | None = None,
     ) -> None:
+        """Refuse a change that a maintenance proposal owns. ``material`` is the chunks and
+        evidence a publication brings."""
+
         if self._min_required_revision < 67:
             return
         await cur.execute(
@@ -4629,13 +4812,11 @@ class PostgresKnowledgeStore(postgres_base._PostgresStoreBase, KnowledgeStore):
             "LEFT JOIN cayu_knowledge_maintenance_decisions AS decision "
             "ON decision.proposal_id = proposal.proposal_id "
             "WHERE proposal.replacement_entry_id = %s",
-            (entry_id,),
+            (current.id,),
         )
         row = await cur.fetchone()
         if row is None:
             return
-        if preserve_history:
-            raise KnowledgeMaintenanceConflict("maintenance_replacement_history_owned")
         proposal_id = str(row[0])
         replacement_revision = int(row[1])
         decision_operation_id = row[3]
@@ -4648,7 +4829,7 @@ class PostgresKnowledgeStore(postgres_base._PostgresStoreBase, KnowledgeStore):
             if (
                 proposal.id != proposal_id
                 or proposal.fingerprint != str(row[2])
-                or proposal.replacement.entry_id != entry_id
+                or proposal.replacement.entry_id != current.id
                 or proposal.replacement.revision != replacement_revision
                 or decision.operation_id != str(decision_operation_id)
                 or decision.proposal_id != proposal_id
@@ -4660,14 +4841,23 @@ class PostgresKnowledgeStore(postgres_base._PostgresStoreBase, KnowledgeStore):
         except Exception:
             raise KnowledgeMaintenanceConflict("malformed_proposal_publication") from None
         if decision.kind is KnowledgeMaintenanceDecisionKind.APPROVE:
-            if entry_revision > replacement_revision:
+            if current.revision > replacement_revision:
                 return
             raise KnowledgeMaintenanceConflict("pending_replacement_lifecycle_owned")
-        if (
-            operation in {"delete_entry", "transition_entry_status"}
-            and (current_status, successor_status)
-            in _MAINTENANCE_REJECTED_REPLACEMENT_RETIREMENT_TRANSITIONS
-        ):
+        if material is not None:
+            chunks, evidence = material
+            if records_only_a_rejection(
+                current,
+                successor,
+                current_chunks=await self._load_chunks(cur, current.id, revision=current.revision),
+                chunks=chunks,
+                current_evidence=await self._load_evidence(
+                    cur, current.id, revision=current.revision
+                ),
+                evidence=evidence,
+            ):
+                return
+        elif _retires_rejected_replacement(current, successor, operation=operation):
             return
         raise KnowledgeMaintenanceConflict("rejected_replacement_lifecycle_owned")
 
@@ -5073,33 +5263,35 @@ class PostgresKnowledgeStore(postgres_base._PostgresStoreBase, KnowledgeStore):
         cur: Any,
         evidence: list[KnowledgeEvidence],
     ) -> None:
-        if not evidence:
-            return
-        await cur.executemany(
-            """
-            INSERT INTO cayu_knowledge_evidence (
-                id,
-                entry_id,
-                entry_revision,
-                chunk_id,
-                role,
-                source_type,
-                source_id,
-                source_uri,
-                source_revision,
-                source_hash,
-                locator,
-                disposition,
-                created_at,
-                metadata
+        for table, items in evidence_by_table(evidence):
+            await cur.executemany(
+                cast(
+                    "LiteralString",
+                    f"""
+                INSERT INTO {table} (
+                    id,
+                    entry_id,
+                    entry_revision,
+                    chunk_id,
+                    role,
+                    source_type,
+                    source_id,
+                    source_uri,
+                    source_revision,
+                    source_hash,
+                    locator,
+                    disposition,
+                    created_at,
+                    metadata
+                )
+                VALUES (
+                    %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
+                    %s::jsonb, %s, %s, %s::jsonb
+                )
+                """,
+                ),
+                [_knowledge_evidence_row_values(item) for item in items],
             )
-            VALUES (
-                %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-                %s::jsonb, %s, %s, %s::jsonb
-            )
-            """,
-            [_knowledge_evidence_row_values(item) for item in evidence],
-        )
 
     async def _load_evidence(
         self,
@@ -5116,7 +5308,7 @@ class PostgresKnowledgeStore(postgres_base._PostgresStoreBase, KnowledgeStore):
         await cur.execute(
             cast(
                 "LiteralString",
-                """
+                f"""
             SELECT
                 id,
                 entry_id,
@@ -5132,7 +5324,7 @@ class PostgresKnowledgeStore(postgres_base._PostgresStoreBase, KnowledgeStore):
                 disposition,
                 created_at,
                 metadata
-            FROM cayu_knowledge_evidence
+            FROM {POSTGRES_ALL_EVIDENCE} AS evidence
             WHERE entry_id = %s AND entry_revision = %s
             ORDER BY id COLLATE "C"
             """
@@ -5160,7 +5352,7 @@ class PostgresKnowledgeStore(postgres_base._PostgresStoreBase, KnowledgeStore):
                 f"""
                 WITH occupied AS (
                     SELECT DISTINCT entry_id
-                    FROM cayu_knowledge_evidence
+                    FROM {POSTGRES_ALL_EVIDENCE} AS evidence
                     WHERE id = ANY(%s)
                 )
                 SELECT
@@ -5182,6 +5374,19 @@ class PostgresKnowledgeStore(postgres_base._PostgresStoreBase, KnowledgeStore):
             raise KnowledgeAccessDenied(operation)
         if occupied:
             raise KnowledgeEvidenceConflict(operation)
+
+    async def _insert_erasure(
+        self, cur: Any, entry_id: str, note: tuple[str | None, str | None] | None
+    ) -> None:
+        """Keep who erased the entry and why with its latest change, the one that removed it."""
+
+        if note is not None:
+            await cur.execute(
+                "INSERT INTO cayu_knowledge_erasures (change_sequence, erased_by, reason) "
+                "SELECT MAX(sequence), %s::text, %s::text FROM cayu_knowledge_changes "
+                "WHERE entry_id = %s HAVING MAX(sequence) IS NOT NULL ON CONFLICT DO NOTHING",
+                (*note, entry_id),
+            )
 
     async def _insert_change(
         self,
@@ -5533,6 +5738,125 @@ class PostgresKnowledgeStore(postgres_base._PostgresStoreBase, KnowledgeStore):
                 pg_support.to_utc(receipt.committed_at),
                 pg_support._dumps(snapshots),
             ),
+        )
+
+    async def _maintenance_proposals_of(self, cur: Any, entry_id: str) -> list[Any]:
+        """The published proposals whose replacement is ``entry_id``, then the decided ones."""
+
+        await cur.execute(
+            "SELECT proposal_id, proposal::text, NULL, NULL, access_snapshot::text "
+            "FROM cayu_knowledge_maintenance_proposals WHERE replacement_entry_id = %s",
+            (entry_id,),
+        )
+        rows = await cur.fetchall()
+        await cur.execute(
+            "SELECT proposal_id, proposal::text, decision::text, receipt::text, "
+            "access_snapshot::text FROM cayu_knowledge_maintenance_decisions "
+            "WHERE proposal -> 'replacement' ->> 'entry_id' = %s",
+            (entry_id,),
+        )
+        return [*rows, *await cur.fetchall()]
+
+    async def _may_erase_left_proposals(
+        self, cur: Any, entry_id: str, *, expected_revision: int, scope: KnowledgeAccessScope
+    ) -> bool:
+        await cur.execute(
+            f"{LATEST_REMOVAL_SQL} entry_id = %s ORDER BY sequence DESC LIMIT 1", (entry_id,)
+        )
+        removed = await cur.fetchone()
+        visible = None
+        if removed is not None:
+            access_sql, access_params = _postgres_knowledge_change_access_scope_filter_sql(scope)
+            await cur.execute(
+                cast(
+                    "LiteralString",
+                    "SELECT 1 FROM cayu_knowledge_changes AS change_record "
+                    f"WHERE change_record.sequence = %s {access_sql}",
+                ),
+                (removed[0], *access_params),
+            )
+            visible = await cur.fetchone()
+        return may_erase_left_proposals(
+            entry_id,
+            [
+                _parse_knowledge_maintenance_access_snapshot_json(row[4])
+                for row in await self._maintenance_proposals_of(cur, entry_id)
+            ],
+            removed_revision=None if removed is None else int(removed[1]),
+            removal_visible=visible is not None,
+            expected_revision=expected_revision,
+            scope=scope,
+        )
+
+    async def _erase_maintenance_proposals(self, cur: Any, entry_id: str) -> None:
+        """Erase every proposal whose replacement is ``entry_id``, and keep that it existed."""
+
+        rows = await self._maintenance_proposals_of(cur, entry_id)
+        erased_at = self._clock()
+        # The decision of a published proposal comes after it and has more to say.
+        for row in {str(row[0]): row for row in rows}.values():
+            erasure = erased_maintenance_proposal_from_json(
+                row[1], row[2], row[3], erased_at=erased_at
+            )
+            for table in PROPOSAL_TABLES:
+                await cur.execute(
+                    f"DELETE FROM {table} WHERE proposal_id = %s",
+                    (erasure.proposal_id,),
+                )
+            await cur.execute(
+                "INSERT INTO cayu_knowledge_maintenance_erasures "
+                "(proposal_id, replacement_entry_id, erasure, access_snapshot) "
+                "VALUES (%s, %s, %s::jsonb, %s::jsonb) "
+                "ON CONFLICT(proposal_id) DO UPDATE SET "
+                "replacement_entry_id = excluded.replacement_entry_id, "
+                "erasure = excluded.erasure, access_snapshot = excluded.access_snapshot",
+                (erasure.proposal_id, entry_id, erasure.model_dump_json(), row[4]),
+            )
+
+    async def _maintenance_proposal_was_erased(
+        self, cur: Any, proposal_id: str, *, access_scope: KnowledgeAccessScope, operation: str
+    ) -> bool:
+        await cur.execute(
+            "SELECT access_snapshot::text FROM cayu_knowledge_maintenance_erasures "
+            "WHERE proposal_id = %s",
+            (proposal_id,),
+        )
+        row = await cur.fetchone()
+        if row is None:
+            return False
+        snapshot = _parse_knowledge_maintenance_access_snapshot_json(row[0])
+        if not _knowledge_scope_allows_maintenance_access_snapshot(access_scope, snapshot):
+            raise KnowledgeAccessDenied(operation)
+        return True
+
+    @runtime_knowledge_operation("read")
+    async def read_maintenance_erasures(
+        self,
+        *,
+        entry_id: str | None = None,
+        proposal_id: str | None = None,
+        access_scope: KnowledgeAccessScope | None = None,
+    ) -> list[KnowledgeMaintenanceErasure]:
+        scope = self._operation_access_scope(access_scope)
+        column, value = require_one_erasure_key(entry_id=entry_id, proposal_id=proposal_id)
+        await self._ensure_ready()
+        async with self._connection() as conn, conn.cursor() as cur:
+            await cur.execute(
+                cast(
+                    "LiteralString",
+                    "SELECT erasure::text, access_snapshot::text "
+                    f"FROM cayu_knowledge_maintenance_erasures WHERE {column} = %s",
+                ),
+                (value,),
+            )
+            rows = await cur.fetchall()
+            await conn.commit()
+        return erasures_in_order(
+            KnowledgeMaintenanceErasure.model_validate_json(row[0])
+            for row in rows
+            if _knowledge_scope_allows_maintenance_access_snapshot(
+                scope, _parse_knowledge_maintenance_access_snapshot_json(row[1])
+            )
         )
 
     async def _load_maintenance_proposal_record(
@@ -7380,6 +7704,8 @@ def _postgres_knowledge_list_filter_sql(
             )
         """
         params.append(json.dumps([{"kind": query.basis_kind, "reference": query.basis_reference}]))
+    if query.rejected:
+        where_sql += f" AND {rejected_sql(postgres=True)}"
     if query.cursor is not None:
         importance, updated_at, entry_id = decode_knowledge_list_cursor(query.cursor)
         where_sql += """

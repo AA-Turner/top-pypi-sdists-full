@@ -3,6 +3,7 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 
 use pyo3::prelude::*;
+use pyo3::types::PyString;
 use pyo3::{PyTraverseError, PyVisit};
 use pyo3_async_runtimes::tokio::future_into_py;
 use tokio::sync::RwLock;
@@ -20,6 +21,7 @@ use crate::common::{
     map_error, RecordFormat, StreamConfigurationOptions, TableProperties, SDK_IDENTIFIER_PREFIX,
 };
 use crate::persistent::{PersistentConfig, PersistentStreamSettings};
+use crate::unary::{build_unary_client_async, UnaryAuthArgs, UnaryClientOptions};
 
 // =============================================================================
 // STREAM-BUILDER HELPERS
@@ -211,6 +213,9 @@ impl ZerobusStream {
         let stream = self.inner.clone();
 
         future_into_py(py, async move {
+            if record_payloads.is_empty() {
+                return Ok(None);
+            }
             let guard = stream.read().await;
             let offset = guard
                 .ingest_records_offset(record_payloads)
@@ -326,7 +331,8 @@ impl PersistentStream {
     }
 
     /// The offset the server had committed when the stream opened, or `None` if nothing was
-    /// committed yet (always `None` for a new stream).
+    /// committed yet. A new stream created with an `offset_id_seed` above 0 reports
+    /// `offset_id_seed - 1`, and so does a resume before its first commit.
     #[getter]
     fn resume_watermark(&self) -> Option<i64> {
         self.resume_watermark
@@ -425,12 +431,13 @@ pub struct ZerobusSdk {
 #[pymethods]
 impl ZerobusSdk {
     #[new]
-    #[pyo3(signature = (host, unity_catalog_url, application_name = None, connection_per_stream = true))]
+    #[pyo3(signature = (host, unity_catalog_url, application_name = None, connection_per_stream = true, producer_id = None))]
     fn new(
         host: String,
         unity_catalog_url: String,
         application_name: Option<String>,
         connection_per_stream: bool,
+        producer_id: Option<Bound<'_, PyString>>,
     ) -> PyResult<Self> {
         let py_version = env!("CARGO_PKG_VERSION");
         let sdk_identifier = format!("{}/{}", SDK_IDENTIFIER_PREFIX, py_version);
@@ -442,6 +449,14 @@ impl ZerobusSdk {
             .connection_per_stream(connection_per_stream);
         let builder = match application_name {
             Some(application_name) => builder.application_name(application_name),
+            None => builder,
+        };
+        let builder = match producer_id {
+            Some(producer_id) => {
+                // A lone surrogate becomes U+FFFD, which build() rejects, so a bad
+                // id raises NonRetriableException instead of UnicodeEncodeError.
+                builder.producer_id(producer_id.to_string_lossy().into_owned())
+            }
             None => builder,
         };
         let sdk = builder.build().map_err(map_error)?;
@@ -599,6 +614,38 @@ impl ZerobusSdk {
                 idp_holder: Some(idp_holder),
             })
         })
+    }
+
+    /// Create a unary client without opening a stream.
+    #[pyo3(signature = (table_name, options = None, *, client_id = None, client_secret = None, headers_provider = None, personal_access_token = None, idp_supplier = None, databricks_client_id = None))]
+    // One keyword argument per auth mode; the Python layer passes exactly one.
+    #[allow(clippy::too_many_arguments)]
+    fn create_unary_client<'py>(
+        &self,
+        py: Python<'py>,
+        table_name: String,
+        options: Option<UnaryClientOptions>,
+        client_id: Option<String>,
+        client_secret: Option<String>,
+        headers_provider: Option<Py<PyAny>>,
+        personal_access_token: Option<String>,
+        idp_supplier: Option<Py<IdpSupplier>>,
+        databricks_client_id: Option<String>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        build_unary_client_async(
+            py,
+            self.inner.clone(),
+            table_name,
+            options,
+            UnaryAuthArgs {
+                client_id,
+                client_secret,
+                headers_provider,
+                personal_access_token,
+                idp_supplier,
+                databricks_client_id,
+            },
+        )
     }
 
     /// Open a new persistent (Eos) stream, or resume one when `resume_stream_id` is set (async)

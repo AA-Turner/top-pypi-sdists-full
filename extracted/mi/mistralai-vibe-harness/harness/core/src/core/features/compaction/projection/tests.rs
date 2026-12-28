@@ -28,9 +28,11 @@ fn reply(text: &str, calls: &[(&str, &str)]) -> StoredMessage {
     let mut parts = vec![AssistantPart::Content(ContentBlock::text(text))];
     parts.extend(calls.iter().map(|(id, name)| {
         AssistantPart::Semantic(AssistantSemanticPart::ToolCall {
+            unknown: Default::default(),
             id: id.to_string(),
             name: name.to_string(),
             arguments: ToolArguments::Json {
+                unknown: Default::default(),
                 raw: "{}".to_string(),
                 value: serde_json::json!({}),
             },
@@ -262,6 +264,7 @@ fn a_cut_off_summary_is_asked_for_again_with_the_instruction() {
         assert_eq!(
             retry.phase(),
             &CompactionPhase::CutOffRetry {
+                unknown: Default::default(),
                 attempt: 1,
                 partial: partial("partial"),
             }
@@ -281,6 +284,7 @@ fn an_empty_cut_off_text_is_no_partial() {
     assert_eq!(
         retry.phase(),
         &CompactionPhase::CutOffRetry {
+            unknown: Default::default(),
             attempt: 1,
             partial: None,
         }
@@ -447,6 +451,7 @@ fn restore_renders_the_phase_and_rejects_an_impossible_attempt() {
         restore(
             2,
             CompactionPhase::CutOffRetry {
+                unknown: Default::default(),
                 attempt: 1,
                 partial: None,
             },
@@ -463,6 +468,7 @@ fn restore_renders_the_phase_and_rejects_an_impossible_attempt() {
         restore(
             1,
             CompactionPhase::CutOffRetry {
+                unknown: Default::default(),
                 attempt: 2,
                 partial: None,
             },
@@ -474,6 +480,7 @@ fn restore_renders_the_phase_and_rejects_an_impossible_attempt() {
         restore(
             0,
             CompactionPhase::CutOffRetry {
+                unknown: Default::default(),
                 attempt: 1,
                 partial: None,
             },

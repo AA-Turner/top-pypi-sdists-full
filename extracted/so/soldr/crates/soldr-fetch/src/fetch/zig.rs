@@ -1,21 +1,18 @@
-//! Auto-bootstrap a `zig` binary for `cargo zigbuild` to consume.
+//! Auto-bootstrap a managed `zig` binary for cross-compilation.
 //!
-//! cargo-zigbuild shells out to a `zig` executable to do the cross-link
-//! step. Until this module existed, `soldr cargo zigbuild ...` would
-//! fetch `cargo-zigbuild` from `known_tools` but leave zig itself
-//! missing — every cross-compile lane on a fresh runner exploded with
-//! `Error: Failed to find zig / cannot find binary path` (observed in
-//! `cross-compile-all-targets.yml` run 27893281530). The fix lives in
-//! soldr, not the workflow, because soldr advertises itself as the
-//! bootstrapper for cross builds (CLAUDE.md "Pre-built first") and
-//! every consumer of `soldr cargo zigbuild` benefits.
+//! Used by both:
+//! * blessed GNU-Linux cross-builds (`soldr build --target *-unknown-linux-gnu`),
+//!   which invoke managed `zig` directly through soldr-generated compiler/linker
+//!   wrappers; and
+//! * the explicit legacy `soldr cargo zigbuild` passthrough.
 //!
-//! Resolution order, mirroring cargo-zigbuild's own logic:
-//!   1. `ZIG` env var pointing at an existing file → use it.
-//!   2. `zig` (or `zig.exe`) already on `PATH` → use it.
-//!   3. Managed fetch from `https://ziglang.org/download/...`, cached
-//!      at `~/.soldr/bin/zig-<MANAGED_ZIG_VERSION>/`.
+//! Resolution order:
+//! 1. `ZIG` env var pointing at an existing file.
+//! 2. `zig` (or `zig.exe`) on `PATH`.
+//! 3. Managed fetch from `https://ziglang.org/download/...`, cached under
+//!    `~/.soldr/bin/zig-<MANAGED_ZIG_VERSION>/`.
 
+use crate::fetch::host_contract::BUNDLE_STAMP;
 use kernal_api::archive::streaming;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -42,7 +39,6 @@ use super::trust;
 /// zigbuild whenever zig 0.15+ becomes the floor downstream needs.
 pub const MANAGED_ZIG_VERSION: &str = "0.14.1";
 
-const ZIG_ENV_VAR: &str = "ZIG";
 const ZIG_DOWNLOAD_ATTEMPTS: u32 = 4;
 const ZIG_DOWNLOAD_INITIAL_BACKOFF: Duration = Duration::from_secs(5);
 
@@ -63,7 +59,7 @@ pub async fn ensure_zig(paths: &SoldrPaths) -> Result<PathBuf, SoldrError> {
     // before touching writable dirs or the network.
     for lower_dir in super::toolchain_lower::bin_candidates(paths, &install_dir) {
         let lower_bin = managed_zig_binary_path(&lower_dir);
-        if lower_dir.join(".complete").is_file() && lower_bin.is_file() {
+        if lower_dir.join(BUNDLE_STAMP).is_file() && lower_bin.is_file() {
             if let Some(parent) = lower_bin.parent() {
                 return Ok(parent.to_path_buf());
             }
@@ -72,7 +68,7 @@ pub async fn ensure_zig(paths: &SoldrPaths) -> Result<PathBuf, SoldrError> {
     super::toolchain_lower::record_lower_miss(paths, "zig", MANAGED_ZIG_VERSION, &install_dir);
     paths.ensure_dirs()?;
 
-    let stamp = install_dir.join(".complete");
+    let stamp = install_dir.join(BUNDLE_STAMP);
     let cached_bin = managed_zig_binary_path(&install_dir);
     if stamp.is_file() && cached_bin.is_file() {
         if let Some(parent) = cached_bin.parent() {
@@ -186,7 +182,7 @@ async fn install_pinned_zig(
             resolved.display()
         )));
     }
-    std::fs::write(staging.path().join(".complete"), MANAGED_ZIG_VERSION)?;
+    std::fs::write(staging.path().join(BUNDLE_STAMP), MANAGED_ZIG_VERSION)?;
     let staging_path = staging.persist();
     if let Err(error) = super::archive::promote_staged_tool_dir(&staging_path, install_dir) {
         let _ = std::fs::remove_dir_all(&staging_path);
@@ -322,7 +318,7 @@ fn install_zig_archive(bin_dir: &Path, archive: &Path, asset: &str) -> Result<Pa
     // Windows, where Unix mode bits are meaningless).
     let source = std::fs::metadata(&resolved)?.permissions();
     crate::platform::fs::permissions::make_executable_from(&resolved, &source)?;
-    std::fs::write(staging.path().join(".complete"), MANAGED_ZIG_VERSION)?;
+    std::fs::write(staging.path().join(BUNDLE_STAMP), MANAGED_ZIG_VERSION)?;
 
     let staging_path = staging.persist();
     if let Err(error) = super::archive::promote_staged_tool_dir(&staging_path, &install_dir) {
@@ -339,7 +335,7 @@ fn install_zig_archive(bin_dir: &Path, archive: &Path, asset: &str) -> Result<Pa
 
 fn completed_zig_dir(install_dir: &Path) -> Option<PathBuf> {
     let bin = managed_zig_binary_path(install_dir);
-    if install_dir.join(".complete").is_file() && bin.is_file() {
+    if install_dir.join(BUNDLE_STAMP).is_file() && bin.is_file() {
         bin.parent().map(Path::to_path_buf)
     } else {
         None
@@ -426,7 +422,9 @@ fn managed_zig_binary_path(install_dir: &Path) -> PathBuf {
 /// branching used by `zig_download_url` so the extracted directory
 /// name is found on the first try without scanning.
 fn managed_zig_archive_root() -> String {
-    let (os, arch) = host_zig_os_arch().unwrap_or(("linux", "x86_64"));
+    use crate::platform::host::facts::{HostArch, HostOs};
+
+    let (os, arch) = host_zig_os_arch().unwrap_or((HostOs::Linux, HostArch::X86_64));
     let pre_0_14 = matches!(
         MANAGED_ZIG_VERSION,
         "0.13.0" | "0.12.0" | "0.11.0" | "0.10.1" | "0.10.0"
@@ -457,29 +455,36 @@ fn scan_for_zig_binary(install_dir: &Path) -> Option<PathBuf> {
     None
 }
 
-fn host_zig_os_arch() -> Option<(&'static str, &'static str)> {
-    use crate::platform::host::facts::{arch, os, HostArch, HostOs};
+fn host_zig_os_arch() -> Option<(
+    crate::platform::host::facts::HostOs,
+    crate::platform::host::facts::HostArch,
+)> {
+    use crate::platform::host::facts::{arch, os, HostArch};
 
-    match (os(), arch()) {
-        (HostOs::Linux, HostArch::X86_64) => Some(("linux", "x86_64")),
-        (HostOs::Linux, HostArch::Aarch64) => Some(("linux", "aarch64")),
-        (HostOs::MacOs, HostArch::X86_64) => Some(("macos", "x86_64")),
-        (HostOs::MacOs, HostArch::Aarch64) => Some(("macos", "aarch64")),
-        (HostOs::Windows, HostArch::X86_64) => Some(("windows", "x86_64")),
-        (HostOs::Windows, HostArch::Aarch64) => Some(("windows", "aarch64")),
-        _ => None,
+    let host_arch = arch();
+    match host_arch {
+        HostArch::X86_64 | HostArch::Aarch64 => Some((os(), host_arch)),
+        HostArch::Unknown(_) => None,
     }
 }
 
 fn zig_download_url(version: &str) -> Result<(String, String), SoldrError> {
-    let Some((os, arch)) = host_zig_os_arch() else {
+    use crate::platform::host::facts::HostOs;
+
+    let Some((host_os, host_arch)) = host_zig_os_arch() else {
         return Err(SoldrError::Other(format!(
             "unsupported host for zig bootstrap: arch={} os={}",
-            std::env::consts::ARCH,
-            std::env::consts::OS,
+            crate::platform::host::facts::arch(),
+            crate::platform::host::facts::os(),
         )));
     };
-    let ext = if os == "windows" { "zip" } else { "tar.xz" };
+    let os = host_os.as_str();
+    let arch = host_arch.as_str();
+    let ext = if host_os == HostOs::Windows {
+        "zip"
+    } else {
+        "tar.xz"
+    };
     // Asset-naming swap landed in zig 0.14.0: pre-0.14 used
     // `zig-{os}-{arch}-{ver}.tar.xz`; 0.14+ uses
     // `zig-{arch}-{os}-{ver}.tar.xz`. Branch on the major/minor here

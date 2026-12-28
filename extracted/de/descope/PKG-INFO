@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: descope
-Version: 2.20.0
+Version: 2.21.0
 Summary: Descope Python SDK
 Author: Descope
 Author-email: Descope <info@descope.com>
@@ -108,22 +108,23 @@ These sections show how to use the SDK to perform permission and user management
 2. [Manage Users](#manage-users)
 3. [Manage Families](#manage-families)
 4. [Manage Access Keys](#manage-access-keys)
-5. [Manage SSO Setting](#manage-sso-setting)
-6. [Manage Permissions](#manage-permissions)
-7. [Manage Roles](#manage-roles)
-8. [Query SSO Groups](#query-sso-groups)
-9. [Manage Flows](#manage-flows-and-theme)
-10. [Manage JWTs](#manage-jwts)
-11. [Impersonate](#impersonate)
-12. [Embedded links](#embedded-links)
-13. [Audit](#audit)
-14. [Manage FGA (Fine-grained Authorization)](#manage-fga-fine-grained-authorization)
-15. [Manage Project](#manage-project)
-16. [Manage SSO Applications](#manage-sso-applications)
-17. [Manage Outbound Applications](#manage-outbound-applications)
-18. [Manage Descopers](#manage-descopers)
-19. [Manage Management Keys](#manage-management-keys)
-20. [Manage Engines](#manage-engines)
+5. [Manage SCIM Access Keys](#manage-scim-access-keys)
+6. [Manage SSO Setting](#manage-sso-setting)
+7. [Manage Permissions](#manage-permissions)
+8. [Manage Roles](#manage-roles)
+9. [Query SSO Groups](#query-sso-groups)
+10. [Manage Flows](#manage-flows-and-theme)
+11. [Manage JWTs](#manage-jwts)
+12. [Impersonate](#impersonate)
+13. [Embedded links](#embedded-links)
+14. [Audit](#audit)
+15. [Manage FGA (Fine-grained Authorization)](#manage-fga-fine-grained-authorization)
+16. [Manage Project](#manage-project)
+17. [Manage SSO Applications](#manage-sso-applications)
+18. [Manage Outbound Applications](#manage-outbound-applications)
+19. [Manage Descopers](#manage-descopers)
+20. [Manage Management Keys](#manage-management-keys)
+21. [Manage Engines](#manage-engines)
 
 If you wish to run any of our code samples and play with them, check out our [Code Samples](#code-samples) section.
 
@@ -545,6 +546,20 @@ tenant_id_ = "t1"
 jwt_response = descope_client.select_tenant(tenant_id, refresh_token)
 ```
 
+When the project's `restoreLastTenant` setting is on and the selection names an application, the selected tenant is
+remembered for that application, and selected again at the user's next sign-in to it when no tenant is specified.
+To name the application, pass its ID:
+
+```python
+jwt_response = descope_client.select_tenant(tenant_id, refresh_token, sso_app_id="appId1")
+```
+
+To sign in to a specific application and get the tenant the user last selected in it, pass its ID as `sso_app_id` in `LoginOptions`:
+
+```python
+masked_email = descope_client.otp.sign_in(DeliveryMethod.EMAIL, login_id, LoginOptions(sso_app_id="appId1"))
+```
+
 ### Logging Out
 
 You can log out a user from an active session by providing their `refresh_token` for that session.
@@ -739,6 +754,38 @@ sso_link = descope_client.mgmt.tenant.generate_sso_configuration_link(
     expire_time=21600,
     actor_id="my-admin-actor-id",
 )
+
+# Verify ownership of a tenant's SSO domain with a DNS TXT record.
+# First get the TXT value(s) and publish one of them on the domain.
+record = descope_client.mgmt.tenant.get_domain_verification_record(
+    tenant_id="my-custom-id",
+    domain="acme.com",
+)
+txt_values = record["txtValues"]
+
+# Once the TXT record is published, verify the domain.
+# Raises AuthException if the TXT record is not found. Nothing is saved: when the project
+# requires verified SSO domains, the record is checked again when the domain is added to
+# the tenant, so keep it published until then.
+result = descope_client.mgmt.tenant.verify_domain(
+    tenant_id="my-custom-id",
+    domain="acme.com",
+)
+verified = result["verified"]
+
+# To skip the TXT record check for the domains a request adds, pass
+# ignore_domain_verification=True to tenant.update_settings, sso.configure_saml_settings,
+# sso.configure_saml_settings_by_metadata or sso.configure_oidc_settings.
+# Only a project-wide management key may set it: tenant-scoped keys get an error.
+# update_settings replaces the tenant's settings, so keep the current domains (and pass
+# any other setting you have changed from its default).
+current = descope_client.mgmt.tenant.load_settings("my-custom-id")
+descope_client.mgmt.tenant.update_settings(
+    "my-custom-id",
+    self_provisioning_domains=current.get("selfProvisioningDomains", []),
+    domains=current.get("domains", []) + ["acme.com"],
+    ignore_domain_verification=True,
+)
 ```
 
 ### Manage Users
@@ -852,6 +899,19 @@ user = descope_client.mgmt.user.remove_sso_apps(
 	sso_app_ids=["appId1", "appId2"]
 )
 
+# Manage the tenant a user last selected in each application. When the project's
+# restoreLastTenant setting is on, that tenant is selected again at the user's next
+# sign-in to the application when no tenant is specified.
+last_tenants_resp = descope_client.mgmt.user.list_last_tenants("desmond@descope.com")
+for last_tenant in last_tenants_resp["lastTenants"]:
+    # Do something with last_tenant["appId"], last_tenant["tenantId"] and last_tenant["modifiedTime"]
+    pass
+# The user must be a member of the tenant
+descope_client.mgmt.user.set_last_tenant("desmond@descope.com", app_id="appId1", tenant_id="tenantId1")
+descope_client.mgmt.user.delete_last_tenant("desmond@descope.com", app_id="appId1")
+# Omit the application ID to delete the user's values for all applications
+descope_client.mgmt.user.delete_last_tenant("desmond@descope.com")
+
 # User deletion cannot be undone. Use carefully.
 descope_client.mgmt.user.delete("desmond@descope.com")
 
@@ -897,6 +957,14 @@ users_resp = descope_client.mgmt.user.search_all(tenant_ids=["my-tenant-id"])
 users = users_resp["users"]
     for user in users:
         # Do something
+
+# Search the users disabled in a tenant: status_tenant_id matches each user's status in that tenant
+# instead of the project status
+users_resp = descope_client.mgmt.user.search_all(
+    tenant_ids=["my-tenant-id"],
+    statuses=["disabled"],
+    status_tenant_id="my-tenant-id",
+)
 
 # Get users' authentication history
 users_history_resp = descope_client.mgmt.user.history(["user-id-1", "user-id-2"])
@@ -1052,6 +1120,16 @@ create_resp = descope_client.mgmt.access_key.create(
 key = create_resp["key"]
 cleartext = create_resp["cleartext"] # make sure to save the returned cleartext securely. It will not be returned again.
 
+# An access key can be bound to a resource and a selection of the resource's permission scopes.
+# Every exchange puts the permissions the selected scopes resolve to in the session token, with
+# the token's aud set to the resource's URIs. For a key bound to a user, the permissions are capped
+# by the user's current permissions. A key bound to a resource has no roles. To bind the key to a
+# user too, add user_id="user-id"; the resource of such a key can't be removed later.
+create_resp = descope_client.mgmt.access_key.create(
+    name="name",
+    resource=AccessKeyResource("resource-id", ["read", "write"]),
+)
+
 # Load a specific access key
 access_key_resp = descope_client.mgmt.access_key.load("key-id")
 access_key = access_key_resp["key"]
@@ -1072,6 +1150,29 @@ descope_client.mgmt.access_key.update(
     custom_attributes={'attrName': 'attrValue'},
 )
 
+# Update can change the key's resource. Leaving it out keeps the resource and scopes as they are.
+# Replace the scopes of the key's current resource:
+descope_client.mgmt.access_key.update(
+    id="key-id",
+    name="name",
+    resource=AccessKeyResource(scopes=["read"]),
+)
+# Bind the key to another resource (or a key without roles to a resource). update cannot change roles,
+# so a key that has roles cannot be bound to a resource; create a new key with the resource instead:
+descope_client.mgmt.access_key.update(
+    id="key-id",
+    name="name",
+    resource=AccessKeyResource("other-resource-id", ["read"]),
+)
+# Remove the resource explicitly, turning the key back into a regular key without roles (update
+# cannot add roles). Not allowed for a key bound to a user. An empty AccessKeyResource() or an
+# empty scopes list never removes the resource.
+descope_client.mgmt.access_key.update(
+    id="key-id",
+    name="name",
+    remove_resource=True,
+)
+
 # Access keys can be deactivated to prevent usage. This can be undone using "activate".
 descope_client.mgmt.access_key.deactivate("key-id")
 
@@ -1087,6 +1188,77 @@ Exchange the access key and provide optional access key login options:
 ```python
 loc = AccessKeyLoginOptions(custom_claims={"k1": "v1"})
 jwt_response = descope_client.exchange_access_key(access_key="accessKey", login_options=loc)
+
+# A key bound to a resource gets a token whose aud is the resource's URIs, so the token
+# must be validated against one of them. Pass one of the resource's URIs as the resource
+# option: it must match exactly, or the exchange fails, and it is then used as the audience.
+loc = AccessKeyLoginOptions(resource="https://api.example.com")
+jwt_response = descope_client.exchange_access_key(access_key="accessKey", login_options=loc)
+
+# Without the resource option, pass the audience to validate against yourself.
+jwt_response = descope_client.exchange_access_key(access_key="accessKey", audience="https://api.example.com")
+```
+
+### Manage SCIM Access Keys
+
+You can create, rotate, update, revoke, activate and load the SCIM access keys of a tenant. Each key
+belongs to one SSO configuration of the tenant: omitting `sso_id` targets the tenant's default
+configuration, not every configuration (except for `load`, which then returns the keys of every
+configuration).
+
+```python
+from descope import SCIMKeyRevokeMode
+
+# Create a SCIM access key. The cleartext is the bearer token to configure in the identity
+# provider, alongside the returned scimUrl. It is only visible once. Save it immediately.
+# expire_time is in epoch seconds, omitted or 0 means the key never expires.
+resp = descope_client.mgmt.scim_key.create(
+    tenant_id="tenant-id",
+    sso_id="sso-id",
+    name="okta",
+    permitted_ips=["10.0.0.0/8"],
+)
+cleartext = resp["cleartext"]
+scim_url = resp["scimUrl"]
+key = resp["key"]
+
+# Rotate: create a new key and revoke the existing keys of the same SSO configuration.
+# permitted_ips=None keeps the IPs of the replaced key, [] clears them, a list replaces them.
+# expire_time is never inherited from the replaced key.
+# SCIMKeyRevokeMode.DEACTIVATE keeps the replaced keys so they can be activated again later,
+# the default SCIMKeyRevokeMode.DELETE deletes them.
+resp = descope_client.mgmt.scim_key.rotate(
+    tenant_id="tenant-id",
+    sso_id="sso-id",
+    revoke_mode=SCIMKeyRevokeMode.DEACTIVATE,
+)
+revoked_key_ids = resp.get("revokedKeyIds", [])
+
+# Update the expiry and permitted IPs of a key. Arguments left as None keep their current value.
+# expire_time=0 makes the key never expire, permitted_ips=[] removes the key's own IPs.
+descope_client.mgmt.scim_key.update(
+    tenant_id="tenant-id",
+    key_id="key-id",
+    sso_id="sso-id",
+    expire_time=0,
+    permitted_ips=[],
+)
+
+# Load the SCIM keys of a tenant, metadata only.
+keys_resp = descope_client.mgmt.scim_key.load(tenant_id="tenant-id", sso_id="sso-id")
+for scim_key in keys_resp.get("keys", []):
+    key = scim_key["key"]
+    sso_id = scim_key["ssoId"]
+
+# Revoke every SCIM key of the SSO configuration. This stops SCIM provisioning for it.
+descope_client.mgmt.scim_key.revoke(
+    tenant_id="tenant-id",
+    sso_id="sso-id",
+    revoke_mode=SCIMKeyRevokeMode.DEACTIVATE,
+)
+
+# Activate keys that were deactivated. Deleted keys cannot be restored.
+descope_client.mgmt.scim_key.activate(tenant_id="tenant-id", key_ids=["key-id"], sso_id="sso-id")
 ```
 
 ### Manage SSO Setting

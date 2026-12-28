@@ -219,7 +219,10 @@ pub fn run_cli(args: SnapshotArgs) -> io::Result<i32> {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "assembles attestation snapshot key from independent CLI flags"
+)]
 fn build_key(
     repo: String,
     tree_hash: String,
@@ -234,7 +237,7 @@ fn build_key(
         repo,
         tree_hash,
         toolchain_hash,
-        target_triple,
+        target_triple: soldr_core::core::TargetSpec::from_stored(&target_triple),
         feature_set: features.into_iter().filter(|f| !f.is_empty()).collect(),
         lockfile_hash,
         dylint_driver_abi,
@@ -403,7 +406,7 @@ pub fn maybe_freeze_worker_target(
         repo: repo.to_owned(),
         tree_hash: tree_id.to_owned(),
         toolchain_hash,
-        target_triple: host,
+        target_triple: soldr_core::core::TargetSpec::from_stored(&host),
         feature_set: BTreeSet::from(["default".to_owned()]),
         lockfile_hash,
         dylint_driver_abi: None,

@@ -448,7 +448,26 @@ class TestCommands:
         session, emulator, events = rig
         await session.set_wcs_offset("G55", 10.0, 20.0, 1.5)
         assert {
-            "command": "G10 L2 P2 X10.000 Y20.000 Z1.500"
+            "command": "G10 L2 P2 X10.0 Y20.0 Z1.5"
+        } in emulator.commands
+
+    async def test_set_wcs_offset_omits_z_without_z(self, rig):
+        session, emulator, events = rig
+        await session.set_wcs_offset("G55", 10.0, 20.0, None)
+        assert {"command": "G10 L2 P2 X10.0 Y20.0"} in emulator.commands
+
+    async def test_set_wcs_offset_uses_dialect(self, rig):
+        session, emulator, events = rig
+        session.update_dialect(
+            {
+                "set_wcs_offset": (
+                    "G10 L20 P{p_num} X{x:.3f} Y{y:.3f} Z{z:.3f}"
+                )
+            }
+        )
+        await session.set_wcs_offset("G55", 10.0, 20.0, 1.5)
+        assert {
+            "command": "G10 L20 P2 X10.000 Y20.000 Z1.500"
         } in emulator.commands
 
     async def test_set_wcs_offset_rejects_unknown_slot(self, rig):

@@ -1,40 +1,40 @@
-Metadata-Version: 2.1
+Metadata-Version: 2.4
 Name: gsheets
-Version: 0.6.1
+Version: 0.6.2
 Summary: Pythonic wrapper for the Google Sheets API
-Home-page: https://github.com/xflr6/gsheets
-Author: Sebastian Bank
-Author-email: sebastian.bank@uni-leipzig.de
-License: MIT
+Author-email: Sebastian Bank <sebastian.bank@uni-leipzig.de>
+License-Expression: MIT
+Project-URL: Homepage, https://github.com/xflr6/gsheets
 Project-URL: Documentation, https://gsheets.readthedocs.io
 Project-URL: Changelog, https://gsheets.readthedocs.io/en/latest/changelog.html
 Project-URL: Issue Tracker, https://github.com/xflr6/gsheets/issues
 Project-URL: CI, https://github.com/xflr6/gsheets/actions
-Project-URL: Coverage, https://codecov.io/gh/xflr6/gsheets
-Keywords: spreadhseets google api v4 wrapper csv pandas
+Project-URL: Coverage, https://app.codecov.io/gh/xflr6/gsheets
+Keywords: spreadhseets,google,api,v4,wrapper,csv,pandas
 Platform: any
 Classifier: Development Status :: 4 - Beta
 Classifier: Intended Audience :: Developers
 Classifier: Intended Audience :: Science/Research
-Classifier: License :: OSI Approved :: MIT License
 Classifier: Operating System :: OS Independent
 Classifier: Programming Language :: Python :: 3
-Classifier: Programming Language :: Python :: 3.7
-Classifier: Programming Language :: Python :: 3.8
-Classifier: Programming Language :: Python :: 3.9
-Classifier: Programming Language :: Python :: 3.10
+Classifier: Programming Language :: Python :: 3.11
+Classifier: Programming Language :: Python :: 3.12
+Classifier: Programming Language :: Python :: 3.13
+Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
 Classifier: Topic :: Internet :: WWW/HTTP
 Classifier: Topic :: Office/Business :: Financial :: Spreadsheet
-Requires-Python: >=3.7
-Provides-Extra: dev
-Provides-Extra: test
-Provides-Extra: docs
+Requires-Python: >=3.11
+Description-Content-Type: text/x-rst
 License-File: LICENSE.txt
+Requires-Dist: google-api-python-client
+Requires-Dist: oauth2client>=1.5.0
+Dynamic: license-file
 
 gsheets
 =======
 
-|PyPI version| |License| |Supported Python| |Wheel|
+|PyPI version| |License| |Supported Python| |Downloads|
 
 |Build| |Codecov| |Readthedocs-stable| |Readthedocs-latest|
 
@@ -70,9 +70,9 @@ Links
 Installation
 ------------
 
-This package runs under Python 3.7+, use pip_ to install:
+This package runs under Python 3.11+, use pip_ to install:
 
-.. code:: bash
+.. code:: shell
 
     $ pip install gsheets
 
@@ -150,7 +150,7 @@ worksheet title):
 
 .. code:: python
 
-    >>> csv_name = lambda infos: '%(title)s - %(sheet)s.csv' % infos
+    >>> csv_name = '{title} - {sheet}.csv'.format_map
     >>> s.to_csv(make_filename=csv_name)
 
 Load the worksheet data into a pandas DataFrame (requires ``pandas``):
@@ -173,7 +173,7 @@ See also
   Spreadsheet to CSV or convert any subsheet to a pandas DataFrame (Python 2
   prototype for this library)
 - gspread_ |--| Google Spreadsheets Python API (more mature and featureful
-  Python wrapper, currently using the XML-based `legacy v3 API`_)
+  Python wrapper, updated to API v4)
 - `example Jupyter notebook`_ using gspread_ to fetch a sheet into a pandas
   DataFrame
 - df2gspread_ |--| Transfer data between Google Spreadsheets and Pandas (build
@@ -193,10 +193,10 @@ License
 This package is distributed under the `MIT license`_.
 
 
-.. _Google Sheets API: https://developers.google.com/sheets/
+.. _Google Sheets API: https://developers.google.com/workspace/sheets
 .. _Google Sheets: https://sheets.google.com
 .. _Google Drive: https://drive.google.com
-.. _Turn on the API: https://developers.google.com/sheets/quickstart/python#step_1_turn_on_the_api_name
+.. _Turn on the API: https://developers.google.com/workspace/sheets/api/quickstart/python#enable_the_api
 
 .. _pip: https://pip.readthedocs.io
 .. _google-api-python-client: https://pypi.org/project/google-api-python-client/
@@ -231,9 +231,9 @@ This package is distributed under the `MIT license`_.
 .. |Supported Python| image:: https://img.shields.io/pypi/pyversions/gsheets.svg
     :target: https://pypi.org/project/gsheets/
     :alt: Supported Python Versions
-.. |Wheel| image:: https://img.shields.io/pypi/wheel/gsheets.svg
-    :target: https://pypi.org/project/gsheets/#files
-    :alt: Wheel format
+.. |Downloads| image:: https://img.shields.io/pypi/dm/gsheets.svg
+    :target: https://pypistats.org/packages/gsheets
+    :alt: Monthly downloads
 
 .. |Build| image:: https://github.com/xflr6/gsheets/actions/workflows/build.yaml/badge.svg?branch=master
     :target: https://github.com/xflr6/gsheets/actions/workflows/build.yaml?query=branch%3Amaster

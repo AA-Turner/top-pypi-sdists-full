@@ -65,6 +65,7 @@ EVENT_CATALOG: dict[str, EventSpec] = {
     "lease_released": EventSpec(),
     "lease_acquired": EventSpec(),
     "lease_reclaimed": EventSpec(),
+    "lease_renew_failed": EventSpec(),
     "lease_renew_rejected": EventSpec(),
     "prevalidated_commit": EventSpec(),
     "latency_ceiling_exceeded": EventSpec(),
@@ -81,6 +82,10 @@ EVENT_CATALOG: dict[str, EventSpec] = {
     "cloud_service_notice_ignored": EventSpec(),
     "release_notes_unreadable": EventSpec(),
     "app_update_state_unwritable": EventSpec(),
+    "cell_store_create_unfinished": EventSpec(),
+    "cell_store_held": EventSpec(),
+    "cell_store_import_unfinished": EventSpec(),
+    "cell_store_not_opened": EventSpec(),
 }
 
 

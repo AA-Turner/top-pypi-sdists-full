@@ -27,20 +27,29 @@ from aiobotocore.response import StreamingBody
 from .literals import (
     ABTestExecutionStatusType,
     ABTestStatusType,
+    AgentInsightArchiveStatusType,
+    AgentInsightCustomerMetadataStatusType,
+    AmountModeType,
     AutomationStreamStatusType,
     BatchEvaluationStatusType,
     BlockchainChainIdType,
     BrowserActionStatusType,
     BrowserEnterprisePolicyTypeType,
     BrowserSessionStatusType,
+    BuyerApprovalStatusType,
     CapacityProviderSessionStatusType,
+    CaptureStatusType,
+    CaptureStrategyType,
     CloudWatchLogsFilterOperatorType,
     CodeInterpreterSessionStatusType,
     CommandExecutionStatusType,
     ContentBlockTypeType,
     CryptoWalletNetworkType,
+    DatasetGenerationStatusType,
     DescriptorTypeType,
     FindingTargetTypeType,
+    GenerationFilterOperatorType,
+    GroundTruthFieldType,
     HarnessBedrockApiFormatType,
     HarnessConversationRoleType,
     HarnessHookDecisionType,
@@ -51,6 +60,7 @@ from .literals import (
     HarnessToolUseStatusType,
     HarnessToolUseTypeType,
     InsightsFailureCategoryType,
+    JwkEllipticCurveType,
     LanguageRuntimeType,
     MemoryRecordOperatorTypeType,
     MemoryRecordStatusType,
@@ -60,15 +70,21 @@ from .literals import (
     OperatorTypeType,
     PaymentHttpMethodTypeType,
     PaymentInstrumentStatusType,
+    PaymentIntentCurrencyType,
+    PaymentIntentStatusType,
     PaymentSessionStatusType,
     PaymentTypeType,
+    PayPalEnvironmentTypeType,
     ProgrammingLanguageType,
     RecommendationStatusType,
     RecommendationTypeType,
+    RedactionIdentifierType,
     RegistryRecordStatusType,
     ResourceContentTypeType,
+    ResultAggregationType,
     ResultDestinationType,
     RoleType,
+    ScenarioTypeType,
     SessionStatusType,
     TaskStatusType,
     ToolNameType,
@@ -91,18 +107,29 @@ __all__ = (
     "ActorSummaryTypeDef",
     "AffectedSessionTypeDef",
     "AgentCardDefinitionTypeDef",
+    "AgentCoreRuntimeInvocationDetailsTypeDef",
+    "AgentCoreRuntimeInvocationTypeDef",
+    "AgentInsightSummaryTypeDef",
+    "AgentInvocationConfigTypeDef",
+    "AgentInvocationDetailsTypeDef",
     "AgentSkillsDescriptorTypeDef",
     "AgentTracesConfigOutputTypeDef",
     "AgentTracesConfigTypeDef",
     "AmountTypeDef",
+    "AuthorizePaymentIntentRequestTypeDef",
+    "AuthorizePaymentIntentResponseTypeDef",
     "AutomationStreamTypeDef",
     "AutomationStreamUpdateTypeDef",
     "AvailableLimitsTypeDef",
+    "AwsBillingPaymentOptionsTypeDef",
+    "AwsBillingX402PaymentInputTypeDef",
+    "AwsBillingX402PaymentOutputTypeDef",
     "BasicAuthTypeDef",
     "BatchCreateMemoryRecordsInputTypeDef",
     "BatchCreateMemoryRecordsOutputTypeDef",
     "BatchDeleteMemoryRecordsInputTypeDef",
     "BatchDeleteMemoryRecordsOutputTypeDef",
+    "BatchEvaluationSourceConfigTypeDef",
     "BatchEvaluationSummaryTypeDef",
     "BatchEvaluationTraceConfigTypeDef",
     "BatchUpdateMemoryRecordsInputTypeDef",
@@ -117,6 +144,11 @@ __all__ = (
     "BrowserProfileConfigurationTypeDef",
     "BrowserSessionStreamTypeDef",
     "BrowserSessionSummaryTypeDef",
+    "CancelPaymentIntentRequestTypeDef",
+    "CancelPaymentIntentResponseTypeDef",
+    "CapturePaymentIntentRequestTypeDef",
+    "CapturePaymentIntentResponseTypeDef",
+    "CaptureTypeDef",
     "CertificateLocationTypeDef",
     "CertificateTypeDef",
     "CloudWatchFilterConfigOutputTypeDef",
@@ -124,6 +156,9 @@ __all__ = (
     "CloudWatchLogsFilterTypeDef",
     "CloudWatchLogsRuleOutputTypeDef",
     "CloudWatchLogsRuleTypeDef",
+    "CloudWatchLogsSourceConfigOutputTypeDef",
+    "CloudWatchLogsSourceConfigTypeDef",
+    "CloudWatchLogsSourceConfigUnionTypeDef",
     "CloudWatchLogsSourceOutputTypeDef",
     "CloudWatchLogsSourceTypeDef",
     "CloudWatchLogsTraceConfigOutputTypeDef",
@@ -149,24 +184,36 @@ __all__ = (
     "ConversationalTypeDef",
     "CreateABTestRequestTypeDef",
     "CreateABTestResponseTypeDef",
+    "CreateBuyerApprovalUrlRequestTypeDef",
+    "CreateBuyerApprovalUrlResponseTypeDef",
     "CreateEventInputTypeDef",
     "CreateEventOutputTypeDef",
     "CreatePaymentInstrumentRequestTypeDef",
     "CreatePaymentInstrumentResponseTypeDef",
+    "CreatePaymentIntentRequestTypeDef",
+    "CreatePaymentIntentResponseTypeDef",
     "CreatePaymentSessionRequestTypeDef",
     "CreatePaymentSessionResponseTypeDef",
     "CryptoX402PaymentInputTypeDef",
     "CryptoX402PaymentOutputTypeDef",
+    "CustomDataIdentifierTypeDef",
     "CustomDescriptorTypeDef",
     "DataSourceConfigOutputTypeDef",
     "DataSourceConfigTypeDef",
     "DataSourceConfigUnionTypeDef",
+    "DatasetDetailsTypeDef",
+    "DatasetExecutionConfigTypeDef",
+    "DatasetExecutionDetailsTypeDef",
+    "DatasetGenerationSummaryTypeDef",
+    "DatasetSourceTypeDef",
     "DeleteABTestRequestTypeDef",
     "DeleteABTestResponseTypeDef",
     "DeleteBatchEvaluationRequestTypeDef",
     "DeleteBatchEvaluationResponseTypeDef",
     "DeleteCapacityProviderSessionRequestTypeDef",
     "DeleteCapacityProviderSessionResponseTypeDef",
+    "DeleteDatasetGenerationRequestTypeDef",
+    "DeleteDatasetGenerationResponseTypeDef",
     "DeleteEventInputTypeDef",
     "DeleteEventOutputTypeDef",
     "DeleteMemoryRecordInputTypeDef",
@@ -178,6 +225,8 @@ __all__ = (
     "DeleteRecommendationRequestTypeDef",
     "DeleteRecommendationResponseTypeDef",
     "DescriptorsTypeDef",
+    "DomainFilterTypeDef",
+    "DpopJwkTypeDef",
     "EfsConfigurationTypeDef",
     "EmbeddedCryptoWalletOutputTypeDef",
     "EmbeddedCryptoWalletTypeDef",
@@ -191,6 +240,7 @@ __all__ = (
     "EvaluationReferenceInputTypeDef",
     "EvaluationResultContentTypeDef",
     "EvaluationTargetTypeDef",
+    "EvaluatorFilterTypeDef",
     "EvaluatorMetricTypeDef",
     "EvaluatorStatisticsTypeDef",
     "EvaluatorSummaryTypeDef",
@@ -216,16 +266,34 @@ __all__ = (
     "GatewayFilterOutputTypeDef",
     "GatewayFilterTypeDef",
     "GatewayFilterUnionTypeDef",
+    "GenerationAttributeFilterTypeDef",
+    "GenerationErrorDetailTypeDef",
+    "GenerationFilterValueTypeDef",
+    "GenerationFiltersOutputTypeDef",
+    "GenerationFiltersTypeDef",
+    "GenerationFiltersUnionTypeDef",
+    "GenerationIdentifierCountsTypeDef",
+    "GenerationIdentifiersTypeDef",
+    "GenerationResultsTypeDef",
+    "GenerationSamplingConfigTypeDef",
+    "GenerationSelectionRecordTypeDef",
+    "GenerationSelectionTypeDef",
+    "GenerationSourceRecordTypeDef",
+    "GenerationSourceTypeDef",
     "GetABTestRequestTypeDef",
     "GetABTestResponseTypeDef",
     "GetAgentCardRequestTypeDef",
     "GetAgentCardResponseTypeDef",
+    "GetAgentInsightRequestTypeDef",
+    "GetAgentInsightResponseTypeDef",
     "GetBatchEvaluationRequestTypeDef",
     "GetBatchEvaluationResponseTypeDef",
     "GetBrowserSessionRequestTypeDef",
     "GetBrowserSessionResponseTypeDef",
     "GetCodeInterpreterSessionRequestTypeDef",
     "GetCodeInterpreterSessionResponseTypeDef",
+    "GetDatasetGenerationRequestTypeDef",
+    "GetDatasetGenerationResponseTypeDef",
     "GetEventInputTypeDef",
     "GetEventOutputTypeDef",
     "GetMemoryRecordInputTypeDef",
@@ -234,6 +302,8 @@ __all__ = (
     "GetPaymentInstrumentBalanceResponseTypeDef",
     "GetPaymentInstrumentRequestTypeDef",
     "GetPaymentInstrumentResponseTypeDef",
+    "GetPaymentIntentRequestTypeDef",
+    "GetPaymentIntentResponseTypeDef",
     "GetPaymentSessionRequestTypeDef",
     "GetPaymentSessionResponseTypeDef",
     "GetRecommendationRequestTypeDef",
@@ -250,6 +320,9 @@ __all__ = (
     "GetWorkloadAccessTokenForUserIdResponseTypeDef",
     "GetWorkloadAccessTokenRequestTypeDef",
     "GetWorkloadAccessTokenResponseTypeDef",
+    "GroundTruthConfigOutputTypeDef",
+    "GroundTruthConfigTypeDef",
+    "GroundTruthConfigUnionTypeDef",
     "GroundTruthSourceTypeDef",
     "GroundTruthTurnInputTypeDef",
     "GroundTruthTurnTypeDef",
@@ -278,6 +351,7 @@ __all__ = (
     "HarnessReasoningContentBlockTypeDef",
     "HarnessReasoningTextBlockTypeDef",
     "HarnessRemoteMcpConfigTypeDef",
+    "HarnessRemoteMcpOutboundAuthTypeDef",
     "HarnessSkillAwsSkillsSourceTypeDef",
     "HarnessSkillGitAuthTypeDef",
     "HarnessSkillGitSourceTypeDef",
@@ -296,9 +370,12 @@ __all__ = (
     "HarnessToolUseBlockDeltaTypeDef",
     "HarnessToolUseBlockStartTypeDef",
     "HarnessToolUseBlockTypeDef",
+    "IamCredentialProviderTypeDef",
     "IngestDataInputTypeDef",
     "IngestDataOutputTypeDef",
     "IngestPayloadTypeTypeDef",
+    "InitiatePaymentIntentRequestTypeDef",
+    "InitiatePaymentIntentResponseTypeDef",
     "InlineGroundTruthTypeDef",
     "InlineMemoryContentTypeDef",
     "InputContentBlockTypeDef",
@@ -320,6 +397,8 @@ __all__ = (
     "InvokeHarnessRequestTypeDef",
     "InvokeHarnessResponseTypeDef",
     "InvokeHarnessStreamOutputTypeDef",
+    "InvokeWebSearchInputTypeDef",
+    "InvokeWebSearchOutputTypeDef",
     "KeyPressArgumentsTypeDef",
     "KeyPressResultTypeDef",
     "KeyShortcutArgumentsTypeDef",
@@ -338,6 +417,9 @@ __all__ = (
     "ListActorsInputPaginateTypeDef",
     "ListActorsInputTypeDef",
     "ListActorsOutputTypeDef",
+    "ListAgentInsightsRequestPaginateTypeDef",
+    "ListAgentInsightsRequestTypeDef",
+    "ListAgentInsightsResponseTypeDef",
     "ListBatchEvaluationsRequestPaginateTypeDef",
     "ListBatchEvaluationsRequestTypeDef",
     "ListBatchEvaluationsResponseTypeDef",
@@ -345,6 +427,9 @@ __all__ = (
     "ListBrowserSessionsResponseTypeDef",
     "ListCodeInterpreterSessionsRequestTypeDef",
     "ListCodeInterpreterSessionsResponseTypeDef",
+    "ListDatasetGenerationsRequestPaginateTypeDef",
+    "ListDatasetGenerationsRequestTypeDef",
+    "ListDatasetGenerationsResponseTypeDef",
     "ListEventsInputPaginateTypeDef",
     "ListEventsInputTypeDef",
     "ListEventsOutputTypeDef",
@@ -384,6 +469,7 @@ __all__ = (
     "MemoryRecordSummaryTypeDef",
     "MemoryRecordTypeDef",
     "MemoryRecordUpdateInputTypeDef",
+    "MerchantTypeDef",
     "MessageMetadataTypeDef",
     "MetadataValueTypeDef",
     "MouseClickArgumentsTypeDef",
@@ -400,10 +486,14 @@ __all__ = (
     "OAuthCredentialProviderTypeDef",
     "OnlineEvaluationConfigSourceOutputTypeDef",
     "OnlineEvaluationConfigSourceTypeDef",
+    "OnlineEvaluationSourceConfigOutputTypeDef",
+    "OnlineEvaluationSourceConfigTypeDef",
+    "OnlineEvaluationSourceConfigUnionTypeDef",
     "OnlineEvaluationTraceConfigOutputTypeDef",
     "OnlineEvaluationTraceConfigTypeDef",
     "OutputConfigTypeDef",
     "PaginatorConfigTypeDef",
+    "PayPalTokenResponseOutputTypeDef",
     "PayloadTypeOutputTypeDef",
     "PayloadTypeTypeDef",
     "PayloadTypeUnionTypeDef",
@@ -413,6 +503,13 @@ __all__ = (
     "PaymentInstrumentDetailsUnionTypeDef",
     "PaymentInstrumentSummaryTypeDef",
     "PaymentInstrumentTypeDef",
+    "PaymentIntentAmountBreakdownTypeDef",
+    "PaymentIntentAmountTypeDef",
+    "PaymentIntentCheckoutDetailsOutputTypeDef",
+    "PaymentIntentCheckoutDetailsTypeDef",
+    "PaymentIntentCheckoutDetailsUnionTypeDef",
+    "PaymentIntentTypeDef",
+    "PaymentLineItemTypeDef",
     "PaymentOutputTypeDef",
     "PaymentSessionSummaryTypeDef",
     "PaymentSessionTypeDef",
@@ -429,6 +526,7 @@ __all__ = (
     "ProxyCredentialsTypeDef",
     "ProxyOutputTypeDef",
     "ProxyTypeDef",
+    "PublishedDateFilterTypeDef",
     "RecommendationConfigOutputTypeDef",
     "RecommendationConfigTypeDef",
     "RecommendationConfigUnionTypeDef",
@@ -439,6 +537,10 @@ __all__ = (
     "RecommendationResultTypeDef",
     "RecommendationSummaryTypeDef",
     "RecordExpirySpecificationTypeDef",
+    "RedactionConfigurationOutputTypeDef",
+    "RedactionConfigurationTypeDef",
+    "RedactionConfigurationUnionTypeDef",
+    "RedactionSummaryTypeDef",
     "RegistryRecordSummaryTypeDef",
     "ResourceContentTypeDef",
     "ResourceLocationTypeDef",
@@ -482,6 +584,8 @@ __all__ = (
     "StartBrowserSessionResponseTypeDef",
     "StartCodeInterpreterSessionRequestTypeDef",
     "StartCodeInterpreterSessionResponseTypeDef",
+    "StartDatasetGenerationRequestTypeDef",
+    "StartDatasetGenerationResponseTypeDef",
     "StartMemoryExtractionJobInputTypeDef",
     "StartMemoryExtractionJobOutputTypeDef",
     "StartRecommendationRequestTypeDef",
@@ -497,6 +601,7 @@ __all__ = (
     "StreamUpdateTypeDef",
     "StripePrivyTokenRequestInputTypeDef",
     "StripePrivyTokenResponseOutputTypeDef",
+    "StripeTokenResponseOutputTypeDef",
     "SystemPromptConfigTypeDef",
     "SystemPromptConfigurationBundleTypeDef",
     "SystemPromptRecommendationConfigOutputTypeDef",
@@ -523,8 +628,16 @@ __all__ = (
     "ToolResultStructuredContentTypeDef",
     "ToolsDefinitionTypeDef",
     "ToolsFileSystemConfigurationTypeDef",
+    "TraceGenerationRecordTypeDef",
+    "TraceGenerationSourceTypeDef",
+    "TraceSourceConfigOutputTypeDef",
+    "TraceSourceConfigTypeDef",
+    "TraceSourceConfigUnionTypeDef",
+    "TurnCountRangeTypeDef",
     "UpdateABTestRequestTypeDef",
     "UpdateABTestResponseTypeDef",
+    "UpdateAgentInsightRequestTypeDef",
+    "UpdateAgentInsightResponseTypeDef",
     "UpdateBrowserStreamRequestTypeDef",
     "UpdateBrowserStreamResponseTypeDef",
     "UserIdentifierTypeDef",
@@ -537,6 +650,9 @@ __all__ = (
     "VariantResultTypeDef",
     "VariantTypeDef",
     "ViewPortTypeDef",
+    "WebSearchFiltersTypeDef",
+    "WebSearchResultTypeDef",
+    "WebSearchUserLocationTypeDef",
 )
 
 class AgentCardDefinitionTypeDef(TypedDict):
@@ -564,6 +680,33 @@ class AccessDeniedExceptionTypeDef(TypedDict):
 class ActorSummaryTypeDef(TypedDict):
     actorId: str
 
+class AgentCoreRuntimeInvocationDetailsTypeDef(TypedDict):
+    agentRuntimeEndpointArn: str
+    agentRuntimeVersion: str
+    requestTemplate: NotRequired[str]
+
+class AgentCoreRuntimeInvocationTypeDef(TypedDict):
+    agentRuntimeEndpointArn: str
+    requestTemplate: NotRequired[str]
+
+AgentInsightSummaryTypeDef = TypedDict(
+    "AgentInsightSummaryTypeDef",
+    {
+        "type": Literal["FAILURE"],
+        "name": str,
+        "description": str,
+        "createdAt": datetime,
+        "agentInsightId": str,
+        "applicationName": str,
+        "customerMetadataStatus": AgentInsightCustomerMetadataStatusType,
+        "updatedAt": datetime,
+        "archiveStatus": AgentInsightArchiveStatusType,
+        "affectedSessionCount": NotRequired[int],
+        "batchEvaluationId": NotRequired[str],
+        "lastSeenAt": NotRequired[datetime],
+    },
+)
+
 class SkillDefinitionTypeDef(TypedDict):
     schemaVersion: NotRequired[str]
     inlineContent: NotRequired[str]
@@ -583,12 +726,37 @@ class AmountTypeDef(TypedDict):
     value: str
     currency: Literal["USD"]
 
+class AuthorizePaymentIntentRequestTypeDef(TypedDict):
+    paymentManagerArn: str
+    paymentIntentId: str
+    userId: NotRequired[str]
+    agentName: NotRequired[str]
+    partnerCallbackResult: NotRequired[str]
+    clientToken: NotRequired[str]
+
+class ResponseMetadataTypeDef(TypedDict):
+    RequestId: str
+    HTTPStatusCode: int
+    HTTPHeaders: dict[str, str]
+    RetryAttempts: int
+    HostId: NotRequired[str]
+
 class AutomationStreamTypeDef(TypedDict):
     streamEndpoint: str
     streamStatus: AutomationStreamStatusType
 
 class AutomationStreamUpdateTypeDef(TypedDict):
     streamStatus: NotRequired[AutomationStreamStatusType]
+
+class DpopJwkTypeDef(TypedDict):
+    kty: Literal["EC"]
+    crv: JwkEllipticCurveType
+    x: str
+    y: str
+
+class AwsBillingX402PaymentOutputTypeDef(TypedDict):
+    version: str
+    paymentToken: str
 
 class BasicAuthTypeDef(TypedDict):
     secretArn: str
@@ -604,16 +772,12 @@ class MemoryRecordOutputTypeDef(TypedDict):
     errorCode: NotRequired[int]
     errorMessage: NotRequired[str]
 
-class ResponseMetadataTypeDef(TypedDict):
-    RequestId: str
-    HTTPStatusCode: int
-    HTTPHeaders: dict[str, str]
-    RetryAttempts: int
-    HostId: NotRequired[str]
-
 class MemoryRecordDeleteInputTypeDef(TypedDict):
     memoryRecordId: str
     namespace: NotRequired[str]
+
+class BatchEvaluationSourceConfigTypeDef(TypedDict):
+    batchEvaluationArn: str
 
 class EvaluatorTypeDef(TypedDict):
     evaluatorId: str
@@ -718,6 +882,17 @@ class BrowserSessionSummaryTypeDef(TypedDict):
     name: NotRequired[str]
     lastUpdatedAt: NotRequired[datetime]
 
+class CancelPaymentIntentRequestTypeDef(TypedDict):
+    paymentManagerArn: str
+    paymentIntentId: str
+    userId: NotRequired[str]
+    agentName: NotRequired[str]
+    clientToken: NotRequired[str]
+
+class PaymentIntentAmountTypeDef(TypedDict):
+    value: str
+    currency: PaymentIntentCurrencyType
+
 class SecretsManagerLocationTypeDef(TypedDict):
     secretArn: str
 
@@ -737,6 +912,13 @@ class FilterValueTypeDef(TypedDict):
     stringValue: NotRequired[str]
     doubleValue: NotRequired[float]
     booleanValue: NotRequired[bool]
+
+class CloudWatchLogsSourceConfigOutputTypeDef(TypedDict):
+    serviceNames: list[str]
+    logGroupNames: NotRequired[list[str]]
+    logGroupNamePrefixes: NotRequired[list[str]]
+    startTime: NotRequired[datetime]
+    endTime: NotRequired[datetime]
 
 TimestampTypeDef = Union[datetime, str]
 
@@ -836,6 +1018,14 @@ class ControlStatsTypeDef(TypedDict):
     sampleSize: int
     mean: float
 
+class CreateBuyerApprovalUrlRequestTypeDef(TypedDict):
+    paymentManagerArn: str
+    paymentIntentId: str
+    parentOrigin: str
+    userId: NotRequired[str]
+    agentName: NotRequired[str]
+    clientToken: NotRequired[str]
+
 class ExtractionConfigTypeDef(TypedDict):
     namespaceVariables: NotRequired[Mapping[str, str]]
 
@@ -851,8 +1041,30 @@ class CryptoX402PaymentOutputTypeDef(TypedDict):
     version: str
     payload: dict[str, Any]
 
+class CustomDataIdentifierTypeDef(TypedDict):
+    name: str
+    regex: str
+
 class CustomDescriptorTypeDef(TypedDict):
     inlineContent: NotRequired[str]
+
+class DatasetDetailsTypeDef(TypedDict):
+    datasetId: str
+    datasetVersion: str
+
+class DatasetSourceTypeDef(TypedDict):
+    datasetId: str
+    datasetVersion: NotRequired[str]
+
+class DatasetGenerationSummaryTypeDef(TypedDict):
+    generationId: str
+    datasetId: str
+    name: str
+    scenarioType: ScenarioTypeType
+    status: DatasetGenerationStatusType
+    createdAt: datetime
+    description: NotRequired[str]
+    completedAt: NotRequired[datetime]
 
 class DeleteABTestRequestTypeDef(TypedDict):
     abTestId: str
@@ -863,6 +1075,10 @@ class DeleteBatchEvaluationRequestTypeDef(TypedDict):
 class DeleteCapacityProviderSessionRequestTypeDef(TypedDict):
     capacityProviderId: str
     sessionId: str
+
+class DeleteDatasetGenerationRequestTypeDef(TypedDict):
+    datasetId: str
+    generationId: str
 
 class DeleteEventInputTypeDef(TypedDict):
     memoryId: str
@@ -889,6 +1105,10 @@ class DeletePaymentSessionRequestTypeDef(TypedDict):
 class DeleteRecommendationRequestTypeDef(TypedDict):
     recommendationId: str
 
+class DomainFilterTypeDef(TypedDict):
+    include: NotRequired[Sequence[str]]
+    exclude: NotRequired[Sequence[str]]
+
 class EfsConfigurationTypeDef(TypedDict):
     accessPointArn: str
     mountPath: str
@@ -911,6 +1131,11 @@ class TokenUsageTypeDef(TypedDict):
     inputTokens: NotRequired[int]
     outputTokens: NotRequired[int]
     totalTokens: NotRequired[int]
+
+class GenerationFilterValueTypeDef(TypedDict):
+    stringValue: NotRequired[str]
+    doubleValue: NotRequired[float]
+    booleanValue: NotRequired[bool]
 
 class EvaluatorStatisticsTypeDef(TypedDict):
     averageScore: NotRequired[float]
@@ -947,6 +1172,41 @@ class GatewayFilterOutputTypeDef(TypedDict):
 class GatewayFilterTypeDef(TypedDict):
     targetPaths: NotRequired[Sequence[str]]
 
+class GenerationErrorDetailTypeDef(TypedDict):
+    errorCode: NotRequired[str]
+    errorMessage: NotRequired[str]
+    count: NotRequired[int]
+    sessionIds: NotRequired[list[str]]
+
+TurnCountRangeTypeDef = TypedDict(
+    "TurnCountRangeTypeDef",
+    {
+        "min": NotRequired[int],
+        "max": NotRequired[int],
+    },
+)
+
+class GenerationIdentifierCountsTypeDef(TypedDict):
+    sessionIdCount: NotRequired[int]
+    traceIdCount: NotRequired[int]
+
+class GenerationIdentifiersTypeDef(TypedDict):
+    sessionIds: NotRequired[Sequence[str]]
+    traceIds: NotRequired[Sequence[str]]
+
+class GenerationResultsTypeDef(TypedDict):
+    sessionsMatched: NotRequired[int]
+    sessionsSelected: NotRequired[int]
+    sessionsUnscored: NotRequired[int]
+    sessionsFailed: NotRequired[int]
+    scenariosGenerated: NotRequired[int]
+    scenariosDeduplicated: NotRequired[int]
+    examplesWritten: NotRequired[int]
+    examplesWithGroundTruth: NotRequired[int]
+
+class GenerationSamplingConfigTypeDef(TypedDict):
+    maxScenarios: NotRequired[int]
+
 class GetABTestRequestTypeDef(TypedDict):
     abTestId: str
 
@@ -954,6 +1214,10 @@ class GetAgentCardRequestTypeDef(TypedDict):
     agentRuntimeArn: str
     runtimeSessionId: NotRequired[str]
     qualifier: NotRequired[str]
+
+class GetAgentInsightRequestTypeDef(TypedDict):
+    applicationName: str
+    agentInsightId: str
 
 class GetBatchEvaluationRequestTypeDef(TypedDict):
     batchEvaluationId: str
@@ -969,6 +1233,14 @@ class ViewPortTypeDef(TypedDict):
 class GetCodeInterpreterSessionRequestTypeDef(TypedDict):
     codeInterpreterIdentifier: str
     sessionId: str
+
+class GetDatasetGenerationRequestTypeDef(TypedDict):
+    datasetId: str
+    generationId: str
+
+class RedactionSummaryTypeDef(TypedDict):
+    scenariosScanned: NotRequired[int]
+    findingCounts: NotRequired[dict[str, int]]
 
 class GetEventInputTypeDef(TypedDict):
     memoryId: str
@@ -1003,6 +1275,12 @@ class GetPaymentInstrumentRequestTypeDef(TypedDict):
     userId: NotRequired[str]
     agentName: NotRequired[str]
     paymentConnectorId: NotRequired[str]
+
+class GetPaymentIntentRequestTypeDef(TypedDict):
+    paymentManagerArn: str
+    paymentIntentId: str
+    userId: NotRequired[str]
+    agentName: NotRequired[str]
 
 class GetPaymentSessionRequestTypeDef(TypedDict):
     paymentManagerArn: str
@@ -1175,9 +1453,9 @@ class HarnessReasoningTextBlockTypeDef(TypedDict):
     text: str
     signature: NotRequired[str]
 
-class HarnessRemoteMcpConfigTypeDef(TypedDict):
-    url: str
-    headers: NotRequired[Mapping[str, str]]
+class IamCredentialProviderTypeDef(TypedDict):
+    service: str
+    region: NotRequired[str]
 
 class HarnessSkillAwsSkillsSourceTypeDef(TypedDict):
     paths: NotRequired[Sequence[str]]
@@ -1196,12 +1474,28 @@ class HarnessToolResultContentBlockTypeDef(TypedDict):
     text: NotRequired[str]
     json: NotRequired[Mapping[str, Any]]
 
+class InitiatePaymentIntentRequestTypeDef(TypedDict):
+    paymentManagerArn: str
+    paymentIntentId: str
+    userId: NotRequired[str]
+    agentName: NotRequired[str]
+    clientToken: NotRequired[str]
+
 class InvokeAgentRuntimeCommandRequestBodyTypeDef(TypedDict):
     command: str
     timeout: NotRequired[int]
 
 class RuntimeClientErrorTypeDef(TypedDict):
     message: NotRequired[str]
+
+class WebSearchUserLocationTypeDef(TypedDict):
+    country: NotRequired[str]
+
+class WebSearchResultTypeDef(TypedDict):
+    text: str
+    title: NotRequired[str]
+    url: NotRequired[str]
+    publishedAt: NotRequired[datetime]
 
 class LinkedAccountDeveloperJwtTypeDef(TypedDict):
     kid: str
@@ -1233,6 +1527,13 @@ class ListActorsInputTypeDef(TypedDict):
     maxResults: NotRequired[int]
     nextToken: NotRequired[str]
 
+class ListAgentInsightsRequestTypeDef(TypedDict):
+    applicationName: NotRequired[str]
+    batchEvaluationId: NotRequired[str]
+    archiveStatus: NotRequired[AgentInsightArchiveStatusType]
+    maxResults: NotRequired[int]
+    nextToken: NotRequired[str]
+
 class ListBatchEvaluationsRequestTypeDef(TypedDict):
     maxResults: NotRequired[int]
     nextToken: NotRequired[str]
@@ -1248,6 +1549,11 @@ class ListCodeInterpreterSessionsRequestTypeDef(TypedDict):
     maxResults: NotRequired[int]
     nextToken: NotRequired[str]
     status: NotRequired[CodeInterpreterSessionStatusType]
+
+class ListDatasetGenerationsRequestTypeDef(TypedDict):
+    datasetId: str
+    maxResults: NotRequired[int]
+    nextToken: NotRequired[str]
 
 class ListPaymentInstrumentsRequestTypeDef(TypedDict):
     paymentManagerArn: str
@@ -1335,6 +1641,10 @@ class MemoryRecordMetadataValueOutputTypeDef(TypedDict):
     numberValue: NotRequired[float]
     dateTimeValue: NotRequired[datetime]
 
+class MerchantTypeDef(TypedDict):
+    name: str
+    website: NotRequired[str]
+
 class MppPaymentInputTypeDef(TypedDict):
     version: str
     wwwAuthenticateHeaders: Sequence[str]
@@ -1344,6 +1654,17 @@ class MppPaymentOutputTypeDef(TypedDict):
     version: str
     selectedPaymentId: str
     paymentCredential: str
+
+class OnlineEvaluationSourceConfigOutputTypeDef(TypedDict):
+    onlineEvaluationConfigArn: str
+    startTime: NotRequired[datetime]
+    endTime: NotRequired[datetime]
+
+class PayPalTokenResponseOutputTypeDef(TypedDict):
+    bearerToken: str
+    tokenExpiry: NotRequired[int]
+    scope: NotRequired[str]
+    environment: NotRequired[PayPalEnvironmentTypeType]
 
 class StripePrivyTokenRequestInputTypeDef(TypedDict):
     requestPath: str
@@ -1356,6 +1677,10 @@ class StripePrivyTokenResponseOutputTypeDef(TypedDict):
     basicAuthToken: str
     authorizationSignature: NotRequired[str]
     requestExpiry: NotRequired[int]
+
+class StripeTokenResponseOutputTypeDef(TypedDict):
+    bearerToken: str
+    publishableKey: NotRequired[str]
 
 class ProxyBypassOutputTypeDef(TypedDict):
     domainPatterns: NotRequired[list[str]]
@@ -1440,6 +1765,11 @@ class ToolDescriptionOutputTypeDef(TypedDict):
     recommendedToolDescription: NotRequired[str]
     explanation: NotRequired[str]
 
+class UpdateAgentInsightRequestTypeDef(TypedDict):
+    applicationName: str
+    agentInsightId: str
+    archiveStatus: AgentInsightArchiveStatusType
+
 class UserIntentAffectedSessionTypeDef(TypedDict):
     sessionId: str
     userMessages: list[str]
@@ -1459,6 +1789,12 @@ class ABTestEvaluationConfigTypeDef(TypedDict):
     onlineEvaluationConfigArn: NotRequired[str]
     perVariantOnlineEvaluationConfig: NotRequired[Sequence[PerVariantOnlineEvaluationConfigTypeDef]]
 
+class AgentInvocationDetailsTypeDef(TypedDict):
+    agentCoreRuntime: NotRequired[AgentCoreRuntimeInvocationDetailsTypeDef]
+
+class AgentInvocationConfigTypeDef(TypedDict):
+    agentCoreRuntime: NotRequired[AgentCoreRuntimeInvocationTypeDef]
+
 class AgentSkillsDescriptorTypeDef(TypedDict):
     skillMd: SkillMdDefinitionTypeDef
     skillDefinition: NotRequired[SkillDefinitionTypeDef]
@@ -1470,27 +1806,6 @@ class AvailableLimitsTypeDef(TypedDict):
 class SessionLimitsTypeDef(TypedDict):
     maxSpendAmount: AmountTypeDef
 
-class StreamUpdateTypeDef(TypedDict):
-    automationStreamUpdate: NotRequired[AutomationStreamUpdateTypeDef]
-
-class ProxyCredentialsTypeDef(TypedDict):
-    basicAuth: NotRequired[BasicAuthTypeDef]
-
-class BatchCreateMemoryRecordsOutputTypeDef(TypedDict):
-    successfulRecords: list[MemoryRecordOutputTypeDef]
-    failedRecords: list[MemoryRecordOutputTypeDef]
-    ResponseMetadata: ResponseMetadataTypeDef
-
-class BatchDeleteMemoryRecordsOutputTypeDef(TypedDict):
-    successfulRecords: list[MemoryRecordOutputTypeDef]
-    failedRecords: list[MemoryRecordOutputTypeDef]
-    ResponseMetadata: ResponseMetadataTypeDef
-
-class BatchUpdateMemoryRecordsOutputTypeDef(TypedDict):
-    successfulRecords: list[MemoryRecordOutputTypeDef]
-    failedRecords: list[MemoryRecordOutputTypeDef]
-    ResponseMetadata: ResponseMetadataTypeDef
-
 class CreateABTestResponseTypeDef(TypedDict):
     abTestId: str
     abTestArn: str
@@ -1498,6 +1813,13 @@ class CreateABTestResponseTypeDef(TypedDict):
     status: ABTestStatusType
     executionStatus: ABTestExecutionStatusType
     createdAt: datetime
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class CreateBuyerApprovalUrlResponseTypeDef(TypedDict):
+    paymentIntentId: str
+    paymentIntentVersion: int
+    buyerApprovalUrl: str
+    expiresAt: datetime
     ResponseMetadata: ResponseMetadataTypeDef
 
 class DeleteABTestResponseTypeDef(TypedDict):
@@ -1516,6 +1838,11 @@ class DeleteCapacityProviderSessionResponseTypeDef(TypedDict):
     capacityProviderArn: str
     sessionId: str
     status: CapacityProviderSessionStatusType
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class DeleteDatasetGenerationResponseTypeDef(TypedDict):
+    generationId: str
+    status: DatasetGenerationStatusType
     ResponseMetadata: ResponseMetadataTypeDef
 
 class DeleteEventOutputTypeDef(TypedDict):
@@ -1572,8 +1899,17 @@ class IngestDataOutputTypeDef(TypedDict):
     sessionId: str
     ResponseMetadata: ResponseMetadataTypeDef
 
+class InitiatePaymentIntentResponseTypeDef(TypedDict):
+    paymentManagerArn: str
+    paymentConnectorId: str
+    paymentIntentId: str
+    partnerIntentReference: str
+    partnerIntentData: dict[str, Any]
+    ResponseMetadata: ResponseMetadataTypeDef
+
 class InvokeAgentRuntimeResponseTypeDef(TypedDict):
     runtimeSessionId: str
+    sessionEndpointUrl: str
     mcpSessionId: str
     mcpProtocolVersion: str
     traceId: str
@@ -1595,6 +1931,11 @@ class ListActorsOutputTypeDef(TypedDict):
     ResponseMetadata: ResponseMetadataTypeDef
     nextToken: NotRequired[str]
 
+class ListAgentInsightsResponseTypeDef(TypedDict):
+    agentInsights: list[AgentInsightSummaryTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    nextToken: NotRequired[str]
+
 class SaveBrowserSessionProfileResponseTypeDef(TypedDict):
     profileIdentifier: str
     browserIdentifier: str
@@ -1605,6 +1946,14 @@ class SaveBrowserSessionProfileResponseTypeDef(TypedDict):
 class StartCodeInterpreterSessionResponseTypeDef(TypedDict):
     codeInterpreterIdentifier: str
     sessionId: str
+    createdAt: datetime
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class StartDatasetGenerationResponseTypeDef(TypedDict):
+    generationId: str
+    name: str
+    datasetId: str
+    status: DatasetGenerationStatusType
     createdAt: datetime
     ResponseMetadata: ResponseMetadataTypeDef
 
@@ -1642,6 +1991,36 @@ class UpdateABTestResponseTypeDef(TypedDict):
     status: ABTestStatusType
     executionStatus: ABTestExecutionStatusType
     updatedAt: datetime
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class UpdateAgentInsightResponseTypeDef(TypedDict):
+    agentInsightId: str
+    archiveStatus: AgentInsightArchiveStatusType
+    updatedAt: datetime
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class StreamUpdateTypeDef(TypedDict):
+    automationStreamUpdate: NotRequired[AutomationStreamUpdateTypeDef]
+
+class AwsBillingPaymentOptionsTypeDef(TypedDict):
+    dpopJwk: NotRequired[DpopJwkTypeDef]
+
+class ProxyCredentialsTypeDef(TypedDict):
+    basicAuth: NotRequired[BasicAuthTypeDef]
+
+class BatchCreateMemoryRecordsOutputTypeDef(TypedDict):
+    successfulRecords: list[MemoryRecordOutputTypeDef]
+    failedRecords: list[MemoryRecordOutputTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class BatchDeleteMemoryRecordsOutputTypeDef(TypedDict):
+    successfulRecords: list[MemoryRecordOutputTypeDef]
+    failedRecords: list[MemoryRecordOutputTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class BatchUpdateMemoryRecordsOutputTypeDef(TypedDict):
+    successfulRecords: list[MemoryRecordOutputTypeDef]
+    failedRecords: list[MemoryRecordOutputTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
 
 class BatchDeleteMemoryRecordsInputTypeDef(TypedDict):
@@ -1700,6 +2079,32 @@ class ListBrowserSessionsResponseTypeDef(TypedDict):
     ResponseMetadata: ResponseMetadataTypeDef
     nextToken: NotRequired[str]
 
+class CapturePaymentIntentRequestTypeDef(TypedDict):
+    paymentManagerArn: str
+    paymentIntentId: str
+    userId: NotRequired[str]
+    agentName: NotRequired[str]
+    captureAmount: NotRequired[PaymentIntentAmountTypeDef]
+    clientToken: NotRequired[str]
+
+class CaptureTypeDef(TypedDict):
+    captureId: str
+    captureAmount: PaymentIntentAmountTypeDef
+    status: CaptureStatusType
+    createdAt: datetime
+    updatedAt: datetime
+    partnerCaptureReference: NotRequired[str]
+
+class PaymentIntentAmountBreakdownTypeDef(TypedDict):
+    shipping: NotRequired[PaymentIntentAmountTypeDef]
+    tax: NotRequired[PaymentIntentAmountTypeDef]
+    discount: NotRequired[PaymentIntentAmountTypeDef]
+
+class PaymentLineItemTypeDef(TypedDict):
+    sku: str
+    quantity: int
+    amount: PaymentIntentAmountTypeDef
+
 class CertificateLocationTypeDef(TypedDict):
     secretsManager: NotRequired[SecretsManagerLocationTypeDef]
 
@@ -1721,16 +2126,32 @@ CloudWatchLogsFilterTypeDef = TypedDict(
     },
 )
 
+class CloudWatchLogsSourceConfigTypeDef(TypedDict):
+    serviceNames: Sequence[str]
+    logGroupNames: NotRequired[Sequence[str]]
+    logGroupNamePrefixes: NotRequired[Sequence[str]]
+    startTime: NotRequired[TimestampTypeDef]
+    endTime: NotRequired[TimestampTypeDef]
+
 class MemoryRecordMetadataValueTypeDef(TypedDict):
     stringValue: NotRequired[str]
     stringListValue: NotRequired[Sequence[str]]
     numberValue: NotRequired[float]
     dateTimeValue: NotRequired[TimestampTypeDef]
 
+class OnlineEvaluationSourceConfigTypeDef(TypedDict):
+    onlineEvaluationConfigArn: str
+    startTime: NotRequired[TimestampTypeDef]
+    endTime: NotRequired[TimestampTypeDef]
+
 class OnlineEvaluationTraceConfigTypeDef(TypedDict):
     onlineEvaluationConfigArn: str
     startTime: TimestampTypeDef
     endTime: TimestampTypeDef
+
+class PublishedDateFilterTypeDef(TypedDict):
+    publishedAfter: NotRequired[TimestampTypeDef]
+    publishedBefore: NotRequired[TimestampTypeDef]
 
 class SessionFilterConfigTypeDef(TypedDict):
     startTime: NotRequired[TimestampTypeDef]
@@ -1798,8 +2219,41 @@ class ContextTypeDef(TypedDict):
 class RightExpressionTypeDef(TypedDict):
     metadataValue: NotRequired[MetadataValueTypeDef]
 
+class RedactionConfigurationOutputTypeDef(TypedDict):
+    identifiers: NotRequired[list[RedactionIdentifierType]]
+    customDataIdentifiers: NotRequired[list[CustomDataIdentifierTypeDef]]
+
+class RedactionConfigurationTypeDef(TypedDict):
+    identifiers: NotRequired[Sequence[RedactionIdentifierType]]
+    customDataIdentifiers: NotRequired[Sequence[CustomDataIdentifierTypeDef]]
+
+class ListDatasetGenerationsResponseTypeDef(TypedDict):
+    datasetGenerations: list[DatasetGenerationSummaryTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    nextToken: NotRequired[str]
+
+EvaluatorFilterTypeDef = TypedDict(
+    "EvaluatorFilterTypeDef",
+    {
+        "evaluatorId": str,
+        "operator": GenerationFilterOperatorType,
+        "value": GenerationFilterValueTypeDef,
+        "evaluationDimensionName": NotRequired[str],
+        "aggregation": NotRequired[ResultAggregationType],
+    },
+)
+GenerationAttributeFilterTypeDef = TypedDict(
+    "GenerationAttributeFilterTypeDef",
+    {
+        "key": str,
+        "operator": GenerationFilterOperatorType,
+        "value": GenerationFilterValueTypeDef,
+    },
+)
+
 class EvaluatorSummaryTypeDef(TypedDict):
     evaluatorId: NotRequired[str]
+    evaluationDimensionName: NotRequired[str]
     statistics: NotRequired[EvaluatorStatisticsTypeDef]
     totalEvaluated: NotRequired[int]
     totalFailed: NotRequired[int]
@@ -1879,6 +2333,10 @@ class HarnessReasoningContentBlockTypeDef(TypedDict):
     reasoningText: NotRequired[HarnessReasoningTextBlockTypeDef]
     redactedContent: NotRequired[BlobTypeDef]
 
+class HarnessRemoteMcpOutboundAuthTypeDef(TypedDict):
+    awsIam: NotRequired[IamCredentialProviderTypeDef]
+    none: NotRequired[Mapping[str, Any]]
+
 class HarnessSkillGitSourceTypeDef(TypedDict):
     url: str
     path: NotRequired[str]
@@ -1907,6 +2365,10 @@ class InvokeAgentRuntimeCommandRequestTypeDef(TypedDict):
     qualifier: NotRequired[str]
     accountId: NotRequired[str]
 
+class InvokeWebSearchOutputTypeDef(TypedDict):
+    results: list[WebSearchResultTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+
 class LinkedAccountOAuth2TypeDef(TypedDict):
     google: NotRequired[OAuth2AuthenticationTypeDef]
     apple: NotRequired[OAuth2AuthenticationTypeDef]
@@ -1921,7 +2383,17 @@ class ListActorsInputPaginateTypeDef(TypedDict):
     memoryId: str
     PaginationConfig: NotRequired[PaginatorConfigTypeDef]
 
+class ListAgentInsightsRequestPaginateTypeDef(TypedDict):
+    applicationName: NotRequired[str]
+    batchEvaluationId: NotRequired[str]
+    archiveStatus: NotRequired[AgentInsightArchiveStatusType]
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
 class ListBatchEvaluationsRequestPaginateTypeDef(TypedDict):
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+class ListDatasetGenerationsRequestPaginateTypeDef(TypedDict):
+    datasetId: str
     PaginationConfig: NotRequired[PaginatorConfigTypeDef]
 
 ListMemoryExtractionJobsInputPaginateTypeDef = TypedDict(
@@ -2016,21 +2488,27 @@ class MemoryRecordTypeDef(TypedDict):
     metadata: NotRequired[dict[str, MemoryRecordMetadataValueOutputTypeDef]]
     expiresAt: NotRequired[datetime]
 
-class PaymentInputTypeDef(TypedDict):
-    cryptoX402: NotRequired[CryptoX402PaymentInputTypeDef]
-    mpp: NotRequired[MppPaymentInputTypeDef]
-
 class PaymentOutputTypeDef(TypedDict):
     cryptoX402: NotRequired[CryptoX402PaymentOutputTypeDef]
     mpp: NotRequired[MppPaymentOutputTypeDef]
+    awsBillingX402: NotRequired[AwsBillingX402PaymentOutputTypeDef]
+
+class TraceSourceConfigOutputTypeDef(TypedDict):
+    cloudWatchLogs: NotRequired[CloudWatchLogsSourceConfigOutputTypeDef]
+    onlineEvaluation: NotRequired[OnlineEvaluationSourceConfigOutputTypeDef]
+    batchEvaluation: NotRequired[BatchEvaluationSourceConfigTypeDef]
 
 class PaymentTokenRequestInputTypeDef(TypedDict):
     coinbaseCdpTokenRequest: NotRequired[CoinbaseCdpTokenRequestInputTypeDef]
     stripePrivyTokenRequest: NotRequired[StripePrivyTokenRequestInputTypeDef]
+    stripeTokenRequest: NotRequired[Mapping[str, Any]]
+    payPalTokenRequest: NotRequired[Mapping[str, Any]]
 
 class PaymentTokenResponseOutputTypeDef(TypedDict):
     coinbaseCdpTokenResponse: NotRequired[CoinbaseCdpTokenResponseOutputTypeDef]
     stripePrivyTokenResponse: NotRequired[StripePrivyTokenResponseOutputTypeDef]
+    stripeTokenResponse: NotRequired[StripeTokenResponseOutputTypeDef]
+    payPalTokenResponse: NotRequired[PayPalTokenResponseOutputTypeDef]
 
 class RecommendationEvaluationConfigOutputTypeDef(TypedDict):
     evaluators: list[RecommendationEvaluatorReferenceTypeDef]
@@ -2091,6 +2569,14 @@ ABTestEvaluationConfigUnionTypeDef = Union[
     ABTestEvaluationConfigTypeDef, ABTestEvaluationConfigOutputTypeDef
 ]
 
+class DatasetExecutionDetailsTypeDef(TypedDict):
+    dataset: DatasetDetailsTypeDef
+    agentInvocation: AgentInvocationDetailsTypeDef
+
+class DatasetExecutionConfigTypeDef(TypedDict):
+    dataset: DatasetSourceTypeDef
+    agentInvocation: AgentInvocationConfigTypeDef
+
 class CreatePaymentSessionRequestTypeDef(TypedDict):
     paymentManagerArn: str
     expiryTimeInMinutes: int
@@ -2114,6 +2600,11 @@ class UpdateBrowserStreamRequestTypeDef(TypedDict):
     sessionId: str
     streamUpdate: StreamUpdateTypeDef
     clientToken: NotRequired[str]
+
+class AwsBillingX402PaymentInputTypeDef(TypedDict):
+    version: str
+    payload: Mapping[str, Any]
+    options: NotRequired[AwsBillingPaymentOptionsTypeDef]
 
 class ExternalProxyOutputTypeDef(TypedDict):
     server: str
@@ -2163,6 +2654,24 @@ class UpdateBrowserStreamResponseTypeDef(TypedDict):
     updatedAt: datetime
     ResponseMetadata: ResponseMetadataTypeDef
 
+class PaymentIntentCheckoutDetailsOutputTypeDef(TypedDict):
+    totalAmount: PaymentIntentAmountTypeDef
+    merchant: MerchantTypeDef
+    lineItems: NotRequired[list[PaymentLineItemTypeDef]]
+    amountBreakdown: NotRequired[PaymentIntentAmountBreakdownTypeDef]
+    amountMode: NotRequired[AmountModeType]
+    returnUrl: NotRequired[str]
+    referenceId: NotRequired[str]
+
+class PaymentIntentCheckoutDetailsTypeDef(TypedDict):
+    totalAmount: PaymentIntentAmountTypeDef
+    merchant: MerchantTypeDef
+    lineItems: NotRequired[Sequence[PaymentLineItemTypeDef]]
+    amountBreakdown: NotRequired[PaymentIntentAmountBreakdownTypeDef]
+    amountMode: NotRequired[AmountModeType]
+    returnUrl: NotRequired[str]
+    referenceId: NotRequired[str]
+
 class CertificateTypeDef(TypedDict):
     location: CertificateLocationTypeDef
 
@@ -2178,9 +2687,19 @@ class CloudWatchLogsRuleOutputTypeDef(TypedDict):
 class CloudWatchLogsRuleTypeDef(TypedDict):
     filters: NotRequired[Sequence[CloudWatchLogsFilterTypeDef]]
 
+CloudWatchLogsSourceConfigUnionTypeDef = Union[
+    CloudWatchLogsSourceConfigTypeDef, CloudWatchLogsSourceConfigOutputTypeDef
+]
 MemoryRecordMetadataValueUnionTypeDef = Union[
     MemoryRecordMetadataValueTypeDef, MemoryRecordMetadataValueOutputTypeDef
 ]
+OnlineEvaluationSourceConfigUnionTypeDef = Union[
+    OnlineEvaluationSourceConfigTypeDef, OnlineEvaluationSourceConfigOutputTypeDef
+]
+
+class WebSearchFiltersTypeDef(TypedDict):
+    domainFilter: NotRequired[DomainFilterTypeDef]
+    publishedDateFilter: NotRequired[PublishedDateFilterTypeDef]
 
 class CloudWatchFilterConfigTypeDef(TypedDict):
     sessionIds: NotRequired[Sequence[str]]
@@ -2231,6 +2750,7 @@ class EvaluationResultContentTypeDef(TypedDict):
     evaluatorId: str
     evaluatorName: str
     context: ContextTypeDef
+    evaluationDimensionName: NotRequired[str]
     explanation: NotRequired[str]
     value: NotRequired[float]
     label: NotRequired[str]
@@ -2247,6 +2767,27 @@ EventMetadataFilterExpressionTypeDef = TypedDict(
         "right": NotRequired[RightExpressionTypeDef],
     },
 )
+RedactionConfigurationUnionTypeDef = Union[
+    RedactionConfigurationTypeDef, RedactionConfigurationOutputTypeDef
+]
+
+class GroundTruthConfigOutputTypeDef(TypedDict):
+    fields: list[GroundTruthFieldType]
+    qualityFilters: NotRequired[list[EvaluatorFilterTypeDef]]
+
+class GroundTruthConfigTypeDef(TypedDict):
+    fields: Sequence[GroundTruthFieldType]
+    qualityFilters: NotRequired[Sequence[EvaluatorFilterTypeDef]]
+
+class GenerationFiltersOutputTypeDef(TypedDict):
+    attributeFilters: NotRequired[list[GenerationAttributeFilterTypeDef]]
+    turnCount: NotRequired[TurnCountRangeTypeDef]
+    evaluatorFilters: NotRequired[list[EvaluatorFilterTypeDef]]
+
+class GenerationFiltersTypeDef(TypedDict):
+    attributeFilters: NotRequired[Sequence[GenerationAttributeFilterTypeDef]]
+    turnCount: NotRequired[TurnCountRangeTypeDef]
+    evaluatorFilters: NotRequired[Sequence[EvaluatorFilterTypeDef]]
 
 class EvaluationJobResultsTypeDef(TypedDict):
     numberOfSessionsCompleted: NotRequired[int]
@@ -2291,6 +2832,11 @@ class HarnessContentBlockStartEventTypeDef(TypedDict):
 class HarnessAgentCoreGatewayConfigTypeDef(TypedDict):
     gatewayArn: str
     outboundAuth: NotRequired[HarnessGatewayOutboundAuthTypeDef]
+
+class HarnessRemoteMcpConfigTypeDef(TypedDict):
+    url: str
+    headers: NotRequired[Mapping[str, str]]
+    outboundAuth: NotRequired[HarnessRemoteMcpOutboundAuthTypeDef]
 
 class HarnessSkillTypeDef(TypedDict):
     path: NotRequired[str]
@@ -2338,16 +2884,6 @@ class RetrieveMemoryRecordsOutputTypeDef(TypedDict):
 class GetMemoryRecordOutputTypeDef(TypedDict):
     memoryRecord: MemoryRecordTypeDef
     ResponseMetadata: ResponseMetadataTypeDef
-
-class ProcessPaymentRequestTypeDef(TypedDict):
-    paymentManagerArn: str
-    paymentSessionId: str
-    paymentInstrumentId: str
-    paymentType: PaymentTypeType
-    paymentInput: PaymentInputTypeDef
-    userId: NotRequired[str]
-    agentName: NotRequired[str]
-    clientToken: NotRequired[str]
 
 class ProcessPaymentResponseTypeDef(TypedDict):
     processPaymentId: str
@@ -2424,6 +2960,11 @@ class GetPaymentSessionResponseTypeDef(TypedDict):
     paymentSession: PaymentSessionTypeDef
     ResponseMetadata: ResponseMetadataTypeDef
 
+class PaymentInputTypeDef(TypedDict):
+    cryptoX402: NotRequired[CryptoX402PaymentInputTypeDef]
+    mpp: NotRequired[MppPaymentInputTypeDef]
+    awsBillingX402: NotRequired[AwsBillingX402PaymentInputTypeDef]
+
 class ProxyOutputTypeDef(TypedDict):
     externalProxy: NotRequired[ExternalProxyOutputTypeDef]
 
@@ -2437,6 +2978,27 @@ class InvokeCodeInterpreterRequestTypeDef(TypedDict):
     traceId: NotRequired[str]
     traceParent: NotRequired[str]
     arguments: NotRequired[ToolArgumentsTypeDef]
+
+class PaymentIntentTypeDef(TypedDict):
+    paymentIntentId: str
+    paymentManagerArn: str
+    version: int
+    buyerApprovalStatus: BuyerApprovalStatusType
+    paymentConnectorId: str
+    checkoutDetails: PaymentIntentCheckoutDetailsOutputTypeDef
+    status: PaymentIntentStatusType
+    createdAt: datetime
+    updatedAt: datetime
+    captureStrategy: NotRequired[CaptureStrategyType]
+    authorizedAmount: NotRequired[PaymentIntentAmountTypeDef]
+    capturedAmount: NotRequired[PaymentIntentAmountTypeDef]
+    partnerIntentReference: NotRequired[str]
+    partnerAuthorizationReference: NotRequired[str]
+    captures: NotRequired[list[CaptureTypeDef]]
+
+PaymentIntentCheckoutDetailsUnionTypeDef = Union[
+    PaymentIntentCheckoutDetailsTypeDef, PaymentIntentCheckoutDetailsOutputTypeDef
+]
 
 class GetCodeInterpreterSessionResponseTypeDef(TypedDict):
     codeInterpreterIdentifier: str
@@ -2497,6 +3059,18 @@ class MemoryRecordUpdateInputTypeDef(TypedDict):
     memoryStrategyId: NotRequired[str]
     metadata: NotRequired[Mapping[str, MemoryRecordMetadataValueUnionTypeDef]]
 
+class TraceSourceConfigTypeDef(TypedDict):
+    cloudWatchLogs: NotRequired[CloudWatchLogsSourceConfigUnionTypeDef]
+    onlineEvaluation: NotRequired[OnlineEvaluationSourceConfigUnionTypeDef]
+    batchEvaluation: NotRequired[BatchEvaluationSourceConfigTypeDef]
+
+class InvokeWebSearchInputTypeDef(TypedDict):
+    webSearchId: str
+    searchQuery: str
+    maxResults: NotRequired[int]
+    filters: NotRequired[WebSearchFiltersTypeDef]
+    userLocation: NotRequired[WebSearchUserLocationTypeDef]
+
 class CloudWatchLogsSourceTypeDef(TypedDict):
     serviceNames: Sequence[str]
     logGroupNames: NotRequired[Sequence[str]]
@@ -2540,6 +3114,14 @@ class EvaluateResponseTypeDef(TypedDict):
 class FilterInputTypeDef(TypedDict):
     branch: NotRequired[BranchFilterTypeDef]
     eventMetadata: NotRequired[Sequence[EventMetadataFilterExpressionTypeDef]]
+
+GroundTruthConfigUnionTypeDef = Union[GroundTruthConfigTypeDef, GroundTruthConfigOutputTypeDef]
+
+class GenerationSelectionRecordTypeDef(TypedDict):
+    filters: NotRequired[GenerationFiltersOutputTypeDef]
+    identifiers: NotRequired[GenerationIdentifierCountsTypeDef]
+
+GenerationFiltersUnionTypeDef = Union[GenerationFiltersTypeDef, GenerationFiltersOutputTypeDef]
 
 class BatchEvaluationSummaryTypeDef(TypedDict):
     batchEvaluationId: str
@@ -2623,6 +3205,26 @@ class InlineMemoryContentTypeDef(TypedDict):
     payload: Sequence[IngestPayloadTypeTypeDef]
 
 PayloadTypeUnionTypeDef = Union[PayloadTypeTypeDef, PayloadTypeOutputTypeDef]
+GetAgentInsightResponseTypeDef = TypedDict(
+    "GetAgentInsightResponseTypeDef",
+    {
+        "type": Literal["FAILURE"],
+        "name": str,
+        "description": str,
+        "createdAt": datetime,
+        "affectedSessionCount": int,
+        "sampleSessions": list[SampleSessionTypeDef],
+        "rootCauses": list[InsightRootCauseTypeDef],
+        "agentInsightId": str,
+        "applicationName": str,
+        "batchEvaluationId": str,
+        "customerMetadataStatus": AgentInsightCustomerMetadataStatusType,
+        "updatedAt": datetime,
+        "archiveStatus": AgentInsightArchiveStatusType,
+        "lastSeenAt": datetime,
+        "ResponseMetadata": ResponseMetadataTypeDef,
+    },
+)
 InsightResultTypeDef = TypedDict(
     "InsightResultTypeDef",
     {
@@ -2678,6 +3280,16 @@ class InvokeAgentRuntimeCommandResponseTypeDef(TypedDict):
     stream: AioEventStream[InvokeAgentRuntimeCommandStreamOutputTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
 
+class ProcessPaymentRequestTypeDef(TypedDict):
+    paymentManagerArn: str
+    paymentSessionId: str
+    paymentInstrumentId: str
+    paymentType: PaymentTypeType
+    paymentInput: PaymentInputTypeDef
+    userId: NotRequired[str]
+    agentName: NotRequired[str]
+    clientToken: NotRequired[str]
+
 class ProxyConfigurationOutputTypeDef(TypedDict):
     proxies: list[ProxyOutputTypeDef]
     bypass: NotRequired[ProxyBypassOutputTypeDef]
@@ -2685,6 +3297,37 @@ class ProxyConfigurationOutputTypeDef(TypedDict):
 class ProxyConfigurationTypeDef(TypedDict):
     proxies: Sequence[ProxyTypeDef]
     bypass: NotRequired[ProxyBypassTypeDef]
+
+class AuthorizePaymentIntentResponseTypeDef(TypedDict):
+    paymentIntent: PaymentIntentTypeDef
+    capture: CaptureTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class CancelPaymentIntentResponseTypeDef(TypedDict):
+    paymentIntent: PaymentIntentTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class CapturePaymentIntentResponseTypeDef(TypedDict):
+    paymentIntent: PaymentIntentTypeDef
+    capture: CaptureTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class CreatePaymentIntentResponseTypeDef(TypedDict):
+    paymentIntent: PaymentIntentTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class GetPaymentIntentResponseTypeDef(TypedDict):
+    paymentIntent: PaymentIntentTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class CreatePaymentIntentRequestTypeDef(TypedDict):
+    paymentManagerArn: str
+    paymentConnectorId: str
+    checkoutDetails: PaymentIntentCheckoutDetailsUnionTypeDef
+    captureStrategy: CaptureStrategyType
+    userId: NotRequired[str]
+    agentName: NotRequired[str]
+    clientToken: NotRequired[str]
 
 class AgentTracesConfigOutputTypeDef(TypedDict):
     sessionSpans: NotRequired[list[dict[str, Any]]]
@@ -2717,6 +3360,8 @@ class BatchUpdateMemoryRecordsInputTypeDef(TypedDict):
     memoryId: str
     records: Sequence[MemoryRecordUpdateInputTypeDef]
     recordExpirySpecification: NotRequired[RecordExpirySpecificationTypeDef]
+
+TraceSourceConfigUnionTypeDef = Union[TraceSourceConfigTypeDef, TraceSourceConfigOutputTypeDef]
 
 class DataSourceConfigTypeDef(TypedDict):
     cloudWatchLogs: NotRequired[CloudWatchLogsSourceTypeDef]
@@ -2785,6 +3430,17 @@ ListEventsInputTypeDef = TypedDict(
         "nextToken": NotRequired[str],
     },
 )
+
+class TraceGenerationRecordTypeDef(TypedDict):
+    sourceConfig: NotRequired[TraceSourceConfigOutputTypeDef]
+    selection: NotRequired[GenerationSelectionRecordTypeDef]
+    sampling: NotRequired[GenerationSamplingConfigTypeDef]
+    groundTruth: NotRequired[GroundTruthConfigOutputTypeDef]
+    redactionConfiguration: NotRequired[RedactionConfigurationOutputTypeDef]
+
+class GenerationSelectionTypeDef(TypedDict):
+    filters: NotRequired[GenerationFiltersUnionTypeDef]
+    identifiers: NotRequired[GenerationIdentifiersTypeDef]
 
 class ListBatchEvaluationsResponseTypeDef(TypedDict):
     batchEvaluations: list[BatchEvaluationSummaryTypeDef]
@@ -2906,6 +3562,16 @@ class SearchCriteriaTypeDef(TypedDict):
 
 DataSourceConfigUnionTypeDef = Union[DataSourceConfigTypeDef, DataSourceConfigOutputTypeDef]
 
+class GenerationSourceRecordTypeDef(TypedDict):
+    traceGeneration: NotRequired[TraceGenerationRecordTypeDef]
+
+class TraceGenerationSourceTypeDef(TypedDict):
+    sourceConfig: TraceSourceConfigUnionTypeDef
+    selection: NotRequired[GenerationSelectionTypeDef]
+    sampling: NotRequired[GenerationSamplingConfigTypeDef]
+    groundTruth: NotRequired[GroundTruthConfigUnionTypeDef]
+    redactionConfiguration: NotRequired[RedactionConfigurationUnionTypeDef]
+
 class FailureCategoryClusterTypeDef(TypedDict):
     clusterId: int
     name: str
@@ -3001,6 +3667,26 @@ class RetrieveMemoryRecordsInputTypeDef(TypedDict):
     nextToken: NotRequired[str]
     maxResults: NotRequired[int]
 
+class GetDatasetGenerationResponseTypeDef(TypedDict):
+    generationId: str
+    name: str
+    description: str
+    datasetId: str
+    scenarioType: ScenarioTypeType
+    status: DatasetGenerationStatusType
+    failureReason: str
+    createdAt: datetime
+    updatedAt: datetime
+    completedAt: datetime
+    source: GenerationSourceRecordTypeDef
+    generationResults: GenerationResultsTypeDef
+    redactionSummary: RedactionSummaryTypeDef
+    errorDetails: list[GenerationErrorDetailTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class GenerationSourceTypeDef(TypedDict):
+    traceGeneration: NotRequired[TraceGenerationSourceTypeDef]
+
 class FailureAnalysisResultContentTypeDef(TypedDict):
     failures: list[FailureCategoryClusterTypeDef]
 
@@ -3015,6 +3701,7 @@ class StartBatchEvaluationRequestTypeDef(TypedDict):
     kmsKeyArn: NotRequired[str]
     description: NotRequired[str]
     outputConfig: NotRequired[OutputConfigTypeDef]
+    datasetExecutionConfig: NotRequired[DatasetExecutionConfigTypeDef]
 
 class CreatePaymentInstrumentResponseTypeDef(TypedDict):
     paymentInstrument: PaymentInstrumentTypeDef
@@ -3069,6 +3756,14 @@ RecommendationConfigUnionTypeDef = Union[
     RecommendationConfigTypeDef, RecommendationConfigOutputTypeDef
 ]
 
+class StartDatasetGenerationRequestTypeDef(TypedDict):
+    datasetId: str
+    name: str
+    source: GenerationSourceTypeDef
+    description: NotRequired[str]
+    scenarioType: NotRequired[ScenarioTypeType]
+    clientToken: NotRequired[str]
+
 class GetBatchEvaluationResponseTypeDef(TypedDict):
     batchEvaluationId: str
     batchEvaluationArn: str
@@ -3088,6 +3783,7 @@ class GetBatchEvaluationResponseTypeDef(TypedDict):
     description: str
     updatedAt: datetime
     kmsKeyArn: str
+    datasetExecutionDetails: DatasetExecutionDetailsTypeDef
     ResponseMetadata: ResponseMetadataTypeDef
 
 StartRecommendationRequestTypeDef = TypedDict(

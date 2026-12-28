@@ -50,6 +50,7 @@ ROUTE_CONTRACT_MAP: list[tuple[str, str, str]] = [
     ("DELETE", "/api/video/golden", "edit_video"),
     # === CRITICAL — always enforced ===
     ("PUT", "/api/contract", "modify_contract"),
+    ("POST", "/api/contract/private-answer", "read_vault"),
     ("PUT", "/api/vault/file/system/identity/SOUL", "modify_soul"),
     ("PUT", "/api/vault/file/system/identity/CONTRACT", "modify_contract"),
     ("POST", "/api/emergency", "override_security"),
@@ -298,15 +299,14 @@ ROUTE_CONTRACT_MAP: list[tuple[str, str, str]] = [
     ("PUT", "/api/orchestrator/agents", "delegate_task"),
     ("DELETE", "/api/orchestrator/agents", "delegate_task"),
     ("POST", "/api/orchestrator/dispatch", "delegate_task"),
-    # B4: authoring a workflow writes a vault file. Listed BEFORE the
-    # `/workflow` (run) prefix: `_find_action` is first-match over LIST ORDER
-    # and `/api/orchestrator/workflows`.startswith("/api/orchestrator/workflow")
-    # is True, so below it these rows would never fire and POST /workflows
-    # would be authorized as `delegate_task` — the VaultWriter guard then
-    # refuses the write (caught by test_workflow_catalog_routes).
+    # B4: authoring a workflow writes a vault file. The old run route
+    # `/api/orchestrator/workflow/{id}` (a prefix of this one, which is why
+    # these rows were kept above it) was replaced by /api/workflow-runs.
     ("POST", "/api/orchestrator/workflows", "write_vault"),
     ("DELETE", "/api/orchestrator/workflows", "write_vault"),
-    ("POST", "/api/orchestrator/workflow", "delegate_task"),
+    # WFL1-02: starting, cancelling and retrying a stored run is running a
+    # workflow, as before. One prefix covers the start and its two actions.
+    ("POST", "/api/workflow-runs", "delegate_task"),
 
     # === Skills ===
     ("POST", "/api/skills/create", "write_vault"),
@@ -531,6 +531,48 @@ class ContractMiddleware(BaseHTTPMiddleware):
         # gating on the same value keeps the contract check aligned with the
         # executed route regardless of the installed starlette version.
         path = request.scope.get("path") or request.url.path
+
+        # A paired device is a separate principal even with a full token.
+        from agntspace.api.private_access import direct_owner
+        from agntspace.security.vault_privacy import strict_enabled
+        gate = getattr(request.app.state, "contract", None)
+        route = normalize_for_match(path).casefold()
+        if route.startswith("/api/") and gate is not None and strict_enabled(getattr(gate, "rules", None)):
+            area = route.removeprefix("/api/").split("/", 1)[0]
+            service = {"contacts": "collections/contacts", "tasks": "projects",
+                       "people": "collections/contacts", "imports": "finance"}.get(area, area)
+            # SQL joins, rollups and unsourced historical rows cannot be
+            # filtered safely at this boundary, even for an owner session.
+            graph_route = route.removeprefix("/api/graph/")
+            if (area == "graph" and method == "GET" and graph_route not in {"query", "search", "stats"}
+                    and not graph_route.startswith(("entity/", "path/"))):
+                return Response("Full graph includes records without source paths. Use a filtered query.",
+                                status_code=403)
+            if gate.is_strictly_private("finance", tree=True) is True:
+                ledger = getattr(request.app.state, "finance_ledger", None)
+                if getattr(ledger, "privacy_filtered", False) is True:
+                    await ledger.refresh_privacy()
+                if area in {"finance", "imports"}:
+                    part = route.removeprefix("/api/finance/").split("/", 1)[0]
+                    # Stored exports, raw imports and training artifacts can
+                    # predate a rule and lack reliable transaction identifiers.
+                    if (gate.is_strictly_private("finance") is True
+                            or getattr(ledger, "privacy_filtered", False) is not True
+                            or area == "imports" or part in {
+                                "reports", "activity", "hint-proposals", "exemplar-proposals",
+                                "quarantine", "learning",
+                            }):
+                        return Response("This view includes private source material.", status_code=403)
+            if (area in {"time", "time-reports", "people", "contacts"}
+                        and gate.is_strictly_private("collections/contacts", tree=True)):
+                return Response("This view includes strictly private records. Use the private reader.",
+                                status_code=403)
+            if not direct_owner(request) and (
+                area in {"vault", "contract", "onboarding", "graph", "memory", "agent-runs",
+                         "conversations", "search", "decisions", "activity"}
+                or (area != "finance" and gate.is_strictly_private(service, tree=True) is True)
+            ):
+                return Response("Available only directly on this computer", status_code=403)
 
         # Only check write methods
         if method not in ("POST", "PUT", "PATCH", "DELETE"):

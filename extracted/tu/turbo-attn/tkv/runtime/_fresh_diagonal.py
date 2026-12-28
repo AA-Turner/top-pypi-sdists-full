@@ -97,10 +97,15 @@ class _FreshDiagonalMixin:
             return ("relative-bias", "the hybrid fill has no relative-bias build")
         return None
 
-    def emit_rotated_for(self, attn_metadata: Any) -> bool:
-        "Whether compression should emit the rotated chunk for this step."
+    def emit_rotated_for(self, attn_metadata: Any, num_tokens: int | None = None) -> bool:
+        """Whether compression should emit the rotated chunk for this step.
+
+        A verify step of ``num_tokens`` rows reads its own rows back as codes on every route, so
+        the chunk would be written for nobody.
+        """
         return (
             int(attn_metadata.max_query_len) > 1
+            and not (num_tokens is not None and self._is_verify(attn_metadata, int(num_tokens)))
             and self._head_size == self._d_pad
             and self._fresh_diagonal_eligible()
         )

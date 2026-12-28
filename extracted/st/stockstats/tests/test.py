@@ -217,6 +217,22 @@ class StockDataFrameTest(TestCase):
         assert_that(stock["cr_26-ma2"].loc[20110331], near_to(117.1488))
         assert_that(stock["cr_26-ma3"].loc[20110331], near_to(111.5195))
 
+    def test_cr_gap_up_run_is_nan_not_inf(self):
+        # Every low stays above yesterday's middle price, so the CR
+        # denominator is 0 and CR is undefined: NaN, not inf.
+        closes = [10.0 + 2 * i for i in range(40)]
+        stock = StockDataFrame(pd.DataFrame({
+            "open": closes,
+            "high": [c + 0.5 for c in closes],
+            "low": [c - 0.5 for c in closes],
+            "close": closes,
+            "volume": [1000] * len(closes),
+        }))
+        cr = stock["cr"]
+        # Once the 26-day window is full of gap-up days, CR is NaN, not inf.
+        assert_that(cr.iloc[26:].notna().any(), equal_to(False))
+        assert_that(stock["cr-ma1"].iloc[-5:].notna().any(), equal_to(False))
+
     def test_column_permutation(self):
         stock = self.get_stock_20days()
         amount_p = stock["volume_-1_d_-3,-2,-1_p"]
@@ -390,6 +406,57 @@ class StockDataFrameTest(TestCase):
         cross = stock["kdjk_3_xd_kdjd_3"]
         assert_that(sum(cross), equal_to(1))
         assert_that(cross.loc[20110114], equal_to(True))
+
+    def test_column_compare_number(self):
+        stock = self.get_stock_30days()
+        close = stock["close"]
+        for op, expected in (
+            ("ge", close >= 12.5),
+            ("gt", close > 12.5),
+            ("le", close <= 12.5),
+            ("lt", close < 12.5),
+            ("eq", close == 12.5),
+            ("ne", close != 12.5),
+        ):
+            result = stock[f"close_{op}_12.5"]
+            assert_that(list(result), equal_to(list(expected)))
+        assert_that(0 < sum(stock["close_ge_12.5"]) < len(close))
+
+    def test_column_compare_number_after_indicator(self):
+        stock = self.get_stock_30days()
+        rsi = stock["rsi_6"]
+        overbought = stock["rsi_6_ge_70"]
+        assert_that(list(overbought), equal_to(list(rsi >= 70)))
+        assert_that(list(stock["rsi_ge_70"]),
+                    equal_to(list(stock["rsi"] >= 70)))
+
+    def test_column_compare_negative_number(self):
+        stock = self.get_stock_30days()
+        assert_that(sum(stock["close_gt_-1"]), equal_to(len(stock)))
+        assert_that(sum(stock["close_lt_-1"]), equal_to(0))
+
+    def test_column_compare_columns(self):
+        stock = self.get_stock_30days()
+        result = stock["close_ge_open"]
+        assert_that(list(result),
+                    equal_to(list(stock["close"] >= stock["open"])))
+
+    def test_column_compare_num_column(self):
+        stock = self.get_stock_30days()
+        assert_that(list(stock["close_ge_num_12"]),
+                    equal_to(list(stock["close"] >= 12)))
+
+    def test_column_cross_number(self):
+        stock = self.get_stock_30days()
+        above = stock["close"] > 12.5
+        up = stock["close_xu_12.5"]
+        down = stock["close_xd_12.5"]
+        either = stock["close_x_12.5"]
+        crossed = above.astype(int).diff().fillna(0)
+        assert_that(list(up), equal_to(list(crossed > 0)))
+        assert_that(list(down), equal_to(list(crossed < 0)))
+        assert_that(list(either), equal_to(list(crossed != 0)))
+        assert_that(sum(either), greater_than(0))
 
     def test_column_sma(self):
         stock = self.get_stock_20days()
@@ -880,6 +947,14 @@ class StockDataFrameTest(TestCase):
         stock = self.get_stock_90days()
         kama_2 = stock["close_2_kama"]
         assert_that(kama_2.loc[20110331], near_to(13.2778))
+
+    @staticmethod
+    def test_kama_carries_over_missing_close():
+        close = [float("nan"), 2.0, 3.0, 4.0, float("nan"), 6.0, 7.0]
+        kama = stockstats.wrap(pd.DataFrame({"close": close}))["close_2_kama"]
+        assert_that(bool(isnan(kama.iloc[0])), equal_to(True))
+        assert_that(kama.iloc[4], equal_to(kama.iloc[3]))
+        assert_that(kama.iloc[2:].isna().any(), equal_to(False))
 
     @staticmethod
     def test_kama_straight_line():
@@ -1438,6 +1513,15 @@ class StockDataFrameTest(TestCase):
         assert_that(cti[20110118], near_to(-0.006))
         assert_that(cti[20110131], near_to(-0.043))
         assert_that(cti[20110215], near_to(0.5006))
+
+    @staticmethod
+    def test_cti_of_large_integer_volume():
+        import numpy as np
+        volume = [31, 45, 38, 42, 49, 33, 47, 36, 44, 39, 48, 41]
+        volume = np.array(volume, dtype=np.int64) * 100_000_000
+        stock = StockDataFrame.retype(pd.DataFrame(dict(volume=volume)))
+        expected = np.corrcoef(np.arange(12), volume)[0, 1]
+        assert_that(stock["volume_12_cti"].iloc[-1], near_to(expected))
 
     def test_ftr(self):
         stock = self.get_stock_90days()

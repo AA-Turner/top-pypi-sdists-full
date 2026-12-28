@@ -138,10 +138,13 @@ HOLD_PULL = re.compile(r"#(?P<number>[1-9]\d*)")
 START_NUMBER = re.compile(r"[1-9]\d*")
 # The start predicate (`domain.gate.start`): a head branch a `Stack on:` line may name, a ref-safe token with
 # no `..`, `//`, `@{`, leading `-` or `/`; a state note that lists the item's linked pull requests and nothing
-# else (`#P:open #Q:merged(part)`, #3119), and its first open one
+# else (`#P:open #Q:merged(part)`, `#P:draft(needs-decision)`, #3119, #3131), its first open one, and the App's
+# drafts it lists, with whether one waits on a decision
 STACK_BRANCH = re.compile(r"(?!-)(?!/)(?!.*\.\.)(?!.*//)[A-Za-z0-9._/-]+")
-PULL_LIST = re.compile(r"#[1-9]\d*:[a-z_]+(?:\(part\))?(?: #[1-9]\d*:[a-z_]+(?:\(part\))?)*")
+_LISTED = r"#[1-9]\d*:[a-z_]+(?:\((?:part|needs-decision)\))?"
+PULL_LIST = re.compile(rf"{_LISTED}(?: {_LISTED})*")
 OPEN_LISTED = re.compile(r"#(?P<number>[1-9]\d*):open\b")
+DRAFT_LISTED = re.compile(r"#(?P<number>[1-9]\d*):draft\b(?P<asks>\(needs-decision\))?")
 # A state note's waits (`domain.gate.triage_line.note_waits`): an open or draft pull request of an issue in
 # progress, and an item a blocked one waits on with its state
 NOTE_PULL = re.compile(r"(?<![\w/])#(\d+):(?:open|draft)\b")
@@ -252,6 +255,9 @@ NETWORK = re.compile(
     r"|Network is unreachable|error connecting to|connection timed out|TLS handshake timeout",
     re.IGNORECASE,
 )
+# #3719: Claude Code's own error when the network keeps it from Claude's API, read nowhere else, so the ENOTFOUND
+# of a project's own command never counts
+CLAUDE_UNREACHED = re.compile(rf"{NETWORK.pattern}|\bENOTFOUND\b|Can['\u2019]t reach the API server", re.IGNORECASE)
 # #2493 (D-183): a part that runs git, gh, or shipmill (plain or through uvx), read as GITHUB_CALL
 # reads one: the calls whose network failure is the host's, never a project's own command's output;
 # a git part counts only when its subcommand talks to a remote (git_remote)
@@ -286,6 +292,11 @@ GITHUB_LIMITED = re.compile(
     # spec 114 (S-114-5): the budget's refusal, github_budget.Refusal.line, is GitHub's limit too
     r"API rate limit (?:already )?exceeded|secondary rate limit|budget of \S+ is at its \w+ reserve",
     re.IGNORECASE,
+)
+# S-155-12: shipmill's own refusals of a call, forge.budget's GH_SPENT and BudgetHold.line
+GITHUB_SPENT = re.compile(
+    rf"GitHub's (?P<resource>core|graphql) (?:limit|budget) of (?P<bucket>{BUCKET.pattern}) "
+    r"is (?:spent|at its \w+ reserve) until (?P<until>\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d)"
 )
 DISK_FULL = re.compile(r"No space left on device")
 # A tool call Claude Code refused, as its result reads, and a character no printed line holds
@@ -612,5 +623,20 @@ OPPORTUNITY_PART = re.compile(
 
 REFS_NAMED = re.compile(rf"#({NUMBER})(?!\d)")  # each `#N` a row names
 REFS_ONLY = re.compile(rf"#{NUMBER}(?: #{NUMBER})*")  # a row's detail that is only `#N` tokens (#1972)
-MARKDOWN_LEAD = re.compile(r"(?:#+|[>*-]) ")  # one leading markdown marker (S-138-2)
+MARKDOWN_LEAD = re.compile(r"\A(?:#+|[>*-]) ")
 UNPRINTED = re.compile(r"[\x00-\x1f\x7f-\x9f]")  # control characters, C0 and C1
+
+# Downstream tests (spec 032): what a job's name and a check's title are cleaned of, so neither breaks a code span
+# or a line of a log, and a workflow file's comments and its workflow_dispatch block, read as text
+LINE_UNSAFE = re.compile(r"[`\x00-\x1f\x7f]+")
+YAML_COMMENT = re.compile(r"(?:^|\s)#.*$", re.MULTILINE)
+DISPATCH_BLOCK = re.compile(
+    r"^(?P<indent>[ \t]*)workflow_dispatch:[ \t]*$(?P<body>(?:\n(?:(?P=indent)[ \t]+.*|[ \t]*$))*)", re.MULTILINE
+)
+SHA_INPUT = re.compile(r"^\s+sha:", re.MULTILINE)
+
+
+def run_named(shipmill_id: str) -> re.Pattern[str]:
+    """A run-name that carries the shipmill-id: not the id of a downstream named longer, nor of a library whose
+    owner's name ends with this one's"""
+    return re.compile(rf"(?<![A-Za-z0-9-]){re.escape(shipmill_id)}(?![a-z0-9-])")

@@ -40,7 +40,7 @@ class Portfolios(Client):
     together, indexed the same way.
     """
 
-    @sp_endpoint('/adsApi/v1/create/portfolios', method='POST')
+    @sp_endpoint('/adsApi/v1/create/portfolios', method='POST', headers=['Amazon-Ads-AccountId', 'Amazon-Advertising-API-Scope'])
     def create_portfolios(self, **kwargs) -> ApiResponse:
         r"""
         create_portfolios(body: dict) -> ApiResponse
@@ -78,6 +78,14 @@ class Portfolios(Client):
 
         This writes into the account. A 207 is not all or nothing: read both
         lists before assuming every portfolio was created.
+
+        Headers
+            | **Amazon-Ads-AccountId** (string) : [optional] The identifier of an Amazon Ads Advertiser Account.
+            | **Amazon-Ads-ClientId** (string) : [required] The identifier of a client associated with a 'Login with Amazon' account.
+            | **Amazon-Advertising-API-Scope** (string) : [optional] The identifier of a profile associated with the advertiser account. Use GET method on Profiles resource to list profiles associated with the access token passed in the HTTP Authorization header and choose profile id profileId from the response to pass it as input.
+
+        Requires one of these permissions:
+            advertiser_campaign_edit
         """
         schema_version = 'application/json'
         headers = {"Accept": schema_version, "Content-Type": schema_version}
@@ -94,7 +102,7 @@ class Portfolios(Client):
         return self._request(kwargs.pop('path'), data=Utils.convert_body(body, False),
                              params=kwargs, headers=headers)
 
-    @sp_endpoint('/adsApi/v1/query/portfolios', method='POST')
+    @sp_endpoint('/adsApi/v1/query/portfolios', method='POST', headers=['Amazon-Ads-AccountId', 'Amazon-Advertising-API-Scope'])
     def query_portfolios(self, **kwargs) -> ApiResponse:
         r"""
         query_portfolios(body: dict) -> ApiResponse
@@ -130,6 +138,14 @@ class Portfolios(Client):
             | **marketplaces** (list<string>), **marketplaceScope**
             | **marketplaceConfigurations** (list<dict>) : the per marketplace
               overrides, 0..30
+
+        Headers
+            | **Amazon-Ads-AccountId** (string) : [optional] The identifier of an Amazon Ads Advertiser Account.
+            | **Amazon-Ads-ClientId** (string) : [required] The identifier of a client associated with a 'Login with Amazon' account.
+            | **Amazon-Advertising-API-Scope** (string) : [optional] The identifier of a profile associated with the advertiser account. Use GET method on Profiles resource to list profiles associated with the access token passed in the HTTP Authorization header and choose profile id profileId from the response to pass it as input.
+
+        Requires one of these permissions:
+            advertiser_campaign_edit, advertiser_campaign_view
         """
         schema_version = 'application/json'
         headers = {"Accept": schema_version, "Content-Type": schema_version}
@@ -155,7 +171,7 @@ class Portfolios(Client):
 
         return self._request(kwargs.pop('path'), data=data, params=kwargs, headers=headers)
 
-    @sp_endpoint('/adsApi/v1/update/portfolios', method='POST')
+    @sp_endpoint('/adsApi/v1/update/portfolios', method='POST', headers=['Amazon-Ads-AccountId', 'Amazon-Advertising-API-Scope'])
     def update_portfolios(self, **kwargs) -> ApiResponse:
         r"""
         update_portfolios(body: dict) -> ApiResponse
@@ -187,6 +203,14 @@ class Portfolios(Client):
         ARCHIVED is terminal: a portfolio set to ARCHIVED cannot be
         reactivated. With no delete route, archiving is how a portfolio is
         retired.
+
+        Headers
+            | **Amazon-Ads-AccountId** (string) : [optional] The identifier of an Amazon Ads Advertiser Account.
+            | **Amazon-Ads-ClientId** (string) : [required] The identifier of a client associated with a 'Login with Amazon' account.
+            | **Amazon-Advertising-API-Scope** (string) : [optional] The identifier of a profile associated with the advertiser account. Use GET method on Profiles resource to list profiles associated with the access token passed in the HTTP Authorization header and choose profile id profileId from the response to pass it as input.
+
+        Requires one of these permissions:
+            advertiser_campaign_edit
         """
         schema_version = 'application/json'
         headers = {"Accept": schema_version, "Content-Type": schema_version}

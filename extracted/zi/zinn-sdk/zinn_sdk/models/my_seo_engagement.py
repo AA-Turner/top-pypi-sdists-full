@@ -35,8 +35,8 @@ class MySeoEngagement:
         keyword_count (int):
         periods (list[MySeoEngagementPeriodsItem]):
         reports (list[MySeoEngagementReportsItem]):
-        onboarding_open (bool | Unset): True while the customer still owes the onboarding answers for an engagement
-            their subscription opened (getMySeoOnboarding / saveMySeoOnboarding).
+        onboarding_open (bool | Unset): True until the onboarding answers are complete, for every linked client: opened
+            by a subscription or entered by hand (getMySeoOnboarding / saveMySeoOnboarding).
         messages (list[MySeoEngagementMessagesItem] | Unset): The chat thread with the SEO team, oldest first (never
             says which staff member wrote).
     """

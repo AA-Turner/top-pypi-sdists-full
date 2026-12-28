@@ -197,8 +197,11 @@ tag_regex = "^v(?P<version>[0-9].*)$"
 
 [tool.setuptools.packages.find]
 include = ["tkv*"]
+exclude = ["tkv.*.tests*"]
 # Note: top-level tests/, benchmarks/, scripts/, and docker/
-# are intentionally excluded from the wheel by the include= filter above.
+# are intentionally excluded from the wheel by the include= filter above,
+# and in-tree test suites (e.g. tkv.kernels.cuda.prefill.tests) are
+# excluded by exclude=.
 # `tkv.debug` IS shipped — the vLLM plugin uses `tkv.debug.oom_snapshot`
 # as a runtime diagnostic. Sdist exclusion is via MANIFEST.in.
 

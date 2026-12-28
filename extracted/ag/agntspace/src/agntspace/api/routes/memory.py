@@ -854,6 +854,9 @@ async def retrieval_trace(request: Request) -> dict:
     Memories` were surfaced for the most recent chat turn, with scores +
     signal breakdown. ``trace`` is null until the first auto-injecting turn."""
     agent = getattr(request.app.state, "agent", None)
+    from agntspace.security.vault_privacy import strict_enabled
+    if strict_enabled(getattr(getattr(request.app.state, "contract", None), "rules", None)):
+        return {"trace": None}
     return {"trace": getattr(agent, "_last_retrieval_trace", None) if agent else None}
 
 

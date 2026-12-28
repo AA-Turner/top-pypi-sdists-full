@@ -1045,7 +1045,11 @@ class TemplateDataCreator(object):
         from .antigen_origin import biology_origin
         from .coding_context import isovar_candidates
         from .ms_report import summarize_window_ms
-        from .normal_observations import summarize_normal_assessment
+        from .normal_observations import (
+            STATE_OBSERVED_ALT,
+            STATE_ZERO_ALT_ADEQUATE,
+            summarize_normal_assessment,
+        )
 
         target_eps = list(getattr(top, 'target_epitopes', ()) or ())
         epitope_count = len(target_eps)
@@ -1124,11 +1128,11 @@ class TemplateDataCreator(object):
         normals = getattr(top.antigen, 'normal_observations', ()) or ()
         if normals and ts is not None:
             summary = summarize_normal_assessment(ts, normals)
-            if (summary['normal_dna_state'] == 'observed_alt_support'
-                    or summary['normal_rna_state'] == 'observed_alt_support'):
+            if (summary['normal_dna_state'] == STATE_OBSERVED_ALT
+                    or summary['normal_rna_state'] == STATE_OBSERVED_ALT):
                 normal_badge = 'Normal review'
                 normal_flag = 'review'
-            elif summary['normal_dna_state'] == 'zero_alt_at_adequate_coverage':
+            elif summary['normal_dna_state'] == STATE_ZERO_ALT_ADEQUATE:
                 normal_badge = 'Normal DNA clean'
                 normal_flag = 'clean'
 
@@ -2120,7 +2124,8 @@ def new_columns():
         'gene_name', 'gene_ids', 'transcript_ids', 'protein_ids', 'source_species',
         'amino_acids', 'targetable_intervals', 'chr', 'pos', 'ref', 'alt',
         'mutation_start', 'mutation_end', 'combined_score', 'expression_score',
-        'target_epitope_score', *ManufacturabilityScores._fields,
+        'target_epitope_score', 'active_mhc_alleles', 'masked_mhc_alleles',
+        *ManufacturabilityScores._fields,
     ]
     return OrderedDict((name, []) for name in names)
 
@@ -2294,13 +2299,23 @@ def recorded_source_ranking(ranked, source_evidence):
 def make_csv_report(
         ranked_variants_with_vaccine_peptides,
         excel_report_path=None,
-        csv_report_path=None, *, source_evidence=None):
+        csv_report_path=None, *, source_evidence=None, mhc_allele_status=None):
     """Write ranked source windows with one schema for every input route.
 
     Rows describe candidate windows, not emitted products. Missing mutation
     coordinates/RNA evidence remain empty for antigen-only sources. Empty
     results still write headers and an empty ``All`` workbook sheet.
     """
+    from .mhc_allele_status import normalize_mhc_allele_name
+
+    masked_status_alleles: set[str] = set()
+    if isinstance(mhc_allele_status, dict):
+        for entry in mhc_allele_status.get('alleles') or ():
+            if isinstance(entry, dict) and entry.get('masked') and entry.get('allele'):
+                masked_status_alleles.add(normalize_mhc_allele_name(entry['allele']))
+        for allele in mhc_allele_status.get('masked_alleles') or ():
+            if allele:
+                masked_status_alleles.add(normalize_mhc_allele_name(allele))
     columns = list(new_columns())
     frames = OrderedDict()
     for i, (source, peptides) in enumerate(ranked_variants_with_vaccine_peptides, 1):
@@ -2315,6 +2330,28 @@ def make_csv_report(
                 genes.add(antigen.gene_id)
             genes.update(t.gene_id for t in getattr(fragment, 'supporting_reference_transcripts', ())
                          if getattr(t, 'gene_id', None))
+            active_alleles: set[str] = set()
+            masked_alleles_here: set[str] = set()
+            for ep in getattr(peptide, 'target_epitopes', ()) or ():
+                per_allele = getattr(ep, 'per_allele_scores', None) or {}
+                if per_allele:
+                    for allele, score in per_allele.items():
+                        if not allele:
+                            continue
+                        norm_a = normalize_mhc_allele_name(allele)
+                        if norm_a in masked_status_alleles:
+                            masked_alleles_here.add(norm_a)
+                        elif score is not None and float(score) > 0.0:
+                            active_alleles.add(norm_a)
+                else:
+                    for pred in ep.predictions_flat():
+                        if not pred.allele:
+                            continue
+                        norm_a = normalize_mhc_allele_name(pred.allele)
+                        if norm_a in masked_status_alleles:
+                            masked_alleles_here.add(norm_a)
+                        else:
+                            active_alleles.add(norm_a)
             from .antigen_origin import origin_dict
             row = dict(
                 **_source_rank_fields(source, peptide, i, biology),
@@ -2331,6 +2368,8 @@ def make_csv_report(
                 targetable_intervals=json.dumps([[r.start, r.end] for r in antigen.targetable_mask.intervals]),
                 mutation_start=fragment.mutant_amino_acid_start_offset if fragment is not None else None,
                 mutation_end=fragment.mutant_amino_acid_end_offset if fragment is not None else None,
+                active_mhc_alleles=';'.join(sorted(active_alleles)),
+                masked_mhc_alleles=';'.join(sorted(masked_alleles_here)),
             )
             row.update({name: getattr(peptide.manufacturability_scores, name)
                         for name in ManufacturabilityScores._fields})

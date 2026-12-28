@@ -79,7 +79,7 @@ pub(crate) fn render(item: &Item, detail: Detail) -> String {
 /// turn that produced it and is left out, as is blank assistant text.
 pub(super) fn message_items(message: &Message) -> Vec<Item<'_>> {
     match message {
-        Message::System { content } => vec![Item::SystemMessage { content }],
+        Message::System { content, .. } => vec![Item::SystemMessage { content }],
         Message::User { content, .. } => vec![Item::UserMessage { content }],
         Message::Tool {
             outcome, content, ..
@@ -87,10 +87,15 @@ pub(super) fn message_items(message: &Message) -> Vec<Item<'_>> {
             outcome: *outcome,
             content,
         }],
-        Message::Assistant { content } => content
+        Message::Assistant { content, .. } => content
             .iter()
             .filter_map(|part| match part {
-                AssistantPart::Content(ContentBlock::Text(text)) if text.text.trim().is_empty() => {
+                AssistantPart::Content(block)
+                    if block
+                        .block()
+                        .as_text()
+                        .is_some_and(|text| text.text.trim().is_empty()) =>
+                {
                     None
                 }
                 AssistantPart::Content(block) => Some(Item::AssistantText {
@@ -311,14 +316,14 @@ pub(super) fn render_blocks(content: &[ContentBlock]) -> String {
 }
 
 fn render_block(block: &ContentBlock) -> String {
-    match block {
-        ContentBlock::Text(content) => content.text.clone(),
-        block if is_image_content(block) => image_placeholder(
+    match block.block() {
+        rmcp::model::ContentBlock::Text(content) => content.text.clone(),
+        _ if is_image_content(block) => image_placeholder(
             ImageSource::of(block).map(|ImageSource::Uri(uri)| uri),
             ImagePlaceholderStyle::Transcript,
         ),
-        ContentBlock::Audio(_) => "[audio]".to_string(),
-        block => render_resource(block),
+        rmcp::model::ContentBlock::Audio(_) => "[audio]".to_string(),
+        _ => render_resource(block),
     }
 }
 
@@ -343,6 +348,7 @@ mod tests {
 
     fn json_arguments(value: Value) -> ToolArguments {
         ToolArguments::Json {
+            unknown: Default::default(),
             raw: value.to_string(),
             value,
         }
@@ -391,6 +397,7 @@ mod tests {
     #[test]
     fn a_call_without_an_argument_object_renders_its_raw_arguments() {
         let invalid = ToolArguments::InvalidJson {
+            unknown: Default::default(),
             raw: "{\"path\": ".to_string(),
             error: "EOF".to_string(),
         };

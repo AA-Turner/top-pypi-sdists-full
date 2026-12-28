@@ -16,7 +16,7 @@
 #include <cstdint>
 
 // Moves whenever a field, a mirror or a kernel role below changes meaning.
-#define CS_META_ABI 4
+#define CS_META_ABI 5
 #define CS_META_END 0x3c51
 
 #define CS_META_FIELDS(X)                                                          \
@@ -33,15 +33,13 @@ struct CsMeta {
 #undef CS_META_DECLARE
 };
 
-// The kernels the entries launch, by role; null where the build has none. A
-// page-tail build has a store kernel per served page size (16, 256) and one
-// that reads it at run time; a flat build only the last. The OSCAR roles
-// exist at a power-of-two head dim only, the wide ones, rotate+compress and the
-// prefill rotate+compress at head_dim <= 256.
+// The kernels the entries launch, by role; null where the build has none.
+// fused_compress_store_kernel<0> dispatches page sizes 16 and 256 via a
+// uniform warp-level branch to compile-time shifts, so one store kernel serves
+// every page size. The OSCAR roles exist at a power-of-two head dim only, the
+// wide ones, rotate+compress and the prefill rotate+compress at head_dim <= 256.
 enum CsRole : int {
     kCsStore = 0,     // fused_compress_store_kernel<0>
-    kCsStore16,       // fused_compress_store_kernel<16>
-    kCsStore256,      // fused_compress_store_kernel<256>
     kCsOscarRows,     // tq_oscar_rotate_rows_kernel<HEAD_DIM>
     kCsOscarWide,     // tq_oscar_rotate_rows_wide_kernel<HEAD_DIM>
     kCsRcRows,        // tkv_rotate_compress_kernel<HEAD_DIM, false>

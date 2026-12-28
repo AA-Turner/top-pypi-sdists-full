@@ -26,14 +26,18 @@ from .literals import (
     AIPromptAPIFormatType,
     AIPromptTypeType,
     AssistantCapabilityTypeType,
+    AssistantGlobalResiliencyStatusType,
     AssistantStatusType,
     AssociationTypeType,
     ChannelSubtypeType,
     ChunkingStrategyType,
     ContentStatusType,
+    ContextFulfillmentTimingType,
     ConversationStatusReasonType,
     ConversationStatusType,
     CrossRegionStatusType,
+    DataRequestTypeType,
+    GlobalResiliencyStatusType,
     GuardrailActionType,
     GuardrailContentFilterTypeType,
     GuardrailContextualGroundingFilterTypeType,
@@ -160,6 +164,11 @@ __all__ = (
     "ContentFeedbackDataTypeDef",
     "ContentReferenceTypeDef",
     "ContentSummaryTypeDef",
+    "ContextConfigurationEntryTypeDef",
+    "ContextConfigurationOutputTypeDef",
+    "ContextConfigurationTypeDef",
+    "ContextDataDestinationConfigurationTypeDef",
+    "ContextFulfillmentConfigurationTypeDef",
     "ConversationContextTypeDef",
     "ConversationStateTypeDef",
     "CreateAIAgentRequestTypeDef",
@@ -196,9 +205,11 @@ __all__ = (
     "CreateSessionResponseTypeDef",
     "CustomerProfileAttributesOutputTypeDef",
     "CustomerProfileAttributesTypeDef",
+    "DataConfigurationTypeDef",
     "DataDetailsPaginatorTypeDef",
     "DataDetailsTypeDef",
     "DataReferenceTypeDef",
+    "DataRequestFulfillmentConfigurationTypeDef",
     "DataSummaryPaginatorTypeDef",
     "DataSummaryTypeDef",
     "DeactivateMessageTemplateRequestTypeDef",
@@ -220,6 +231,8 @@ __all__ = (
     "DeleteMessageTemplateAttachmentRequestTypeDef",
     "DeleteMessageTemplateRequestTypeDef",
     "DeleteQuickResponseRequestTypeDef",
+    "DestinationConfigurationTypeDef",
+    "DestinationTypeConfigurationTypeDef",
     "DocumentTextTypeDef",
     "DocumentTypeDef",
     "EmailGenerativeAnswerAIAgentConfigurationOutputTypeDef",
@@ -412,6 +425,10 @@ __all__ = (
     "ParsingConfigurationTypeDef",
     "ParsingPromptTypeDef",
     "ProactiveRecommendationDataDetailsTypeDef",
+    "ProfileCatalogItemOutputTypeDef",
+    "ProfileCatalogItemTypeDef",
+    "ProfileRecommendationOutputTypeDef",
+    "ProfileRecommendationTypeDef",
     "PushADMMessageTemplateContentTypeDef",
     "PushAPNSMessageTemplateContentTypeDef",
     "PushBaiduMessageTemplateContentTypeDef",
@@ -442,11 +459,16 @@ __all__ = (
     "RecommendationDataTypeDef",
     "RecommendationTriggerDataTypeDef",
     "RecommendationTriggerTypeDef",
+    "RegisterAssistantReplicaKeyRequestTypeDef",
+    "RegisterAssistantReplicaKeyResponseTypeDef",
+    "RegisterKnowledgeBaseReplicaKeyRequestTypeDef",
+    "RegisterKnowledgeBaseReplicaKeyResponseTypeDef",
     "RemoveAssistantAIAgentRequestTypeDef",
     "RemoveKnowledgeBaseTemplateUriRequestTypeDef",
     "RenderMessageTemplateRequestTypeDef",
     "RenderMessageTemplateResponseTypeDef",
     "RenderingConfigurationTypeDef",
+    "ReplicaKmsKeyTypeDef",
     "ResponseMetadataTypeDef",
     "ResultDataPaginatorTypeDef",
     "ResultDataTypeDef",
@@ -480,7 +502,9 @@ __all__ = (
     "SemanticChunkingConfigurationTypeDef",
     "SendMessageRequestTypeDef",
     "SendMessageResponseTypeDef",
+    "ServerSideEncryptionConfigurationOutputTypeDef",
     "ServerSideEncryptionConfigurationTypeDef",
+    "ServerSideEncryptionConfigurationUnionTypeDef",
     "SessionDataTypeDef",
     "SessionIntegrationConfigurationTypeDef",
     "SessionSummaryTypeDef",
@@ -638,6 +662,8 @@ class AIGuardrailSummaryTypeDef(TypedDict):
     aiGuardrailArn: str
     visibilityStatus: VisibilityStatusType
     modifiedTime: NotRequired[datetime]
+    lastModifiedTime: NotRequired[datetime]
+    lastModifiedRegion: NotRequired[str]
     description: NotRequired[str]
     status: NotRequired[StatusType]
     tags: NotRequired[dict[str, str]]
@@ -694,6 +720,8 @@ AIPromptSummaryTypeDef = TypedDict(
         "apiFormat": AIPromptAPIFormatType,
         "visibilityStatus": VisibilityStatusType,
         "modifiedTime": NotRequired[datetime],
+        "lastModifiedTime": NotRequired[datetime],
+        "lastModifiedRegion": NotRequired[str],
         "origin": NotRequired[OriginType],
         "description": NotRequired[str],
         "status": NotRequired[StatusType],
@@ -776,10 +804,6 @@ class OrchestratorConfigurationEntryTypeDef(TypedDict):
     aiAgentId: NotRequired[str]
 
 
-class ServerSideEncryptionConfigurationTypeDef(TypedDict):
-    kmsKeyId: NotRequired[str]
-
-
 class ParsingPromptTypeDef(TypedDict):
     parsingPromptText: str
 
@@ -833,6 +857,9 @@ class ContentDataTypeDef(TypedDict):
     urlExpiry: datetime
     tags: NotRequired[dict[str, str]]
     linkOutUri: NotRequired[str]
+    lastModifiedTime: NotRequired[datetime]
+    lastModifiedRegion: NotRequired[str]
+    fileHash: NotRequired[str]
 
 
 class GenerativeContentFeedbackDataTypeDef(TypedDict):
@@ -860,6 +887,18 @@ class ContentSummaryTypeDef(TypedDict):
     status: ContentStatusType
     metadata: dict[str, str]
     tags: NotRequired[dict[str, str]]
+    lastModifiedTime: NotRequired[datetime]
+    lastModifiedRegion: NotRequired[str]
+    fileHash: NotRequired[str]
+
+
+class ContextDataDestinationConfigurationTypeDef(TypedDict):
+    key: str
+
+
+class DataRequestFulfillmentConfigurationTypeDef(TypedDict):
+    dataRequestType: DataRequestTypeType
+    maxSingleContextCharacters: NotRequired[int]
 
 
 class ConversationStateTypeDef(TypedDict):
@@ -911,128 +950,6 @@ class CreateMessageTemplateVersionRequestTypeDef(TypedDict):
 
 class QuickResponseDataProviderTypeDef(TypedDict):
     content: NotRequired[str]
-
-
-class CustomerProfileAttributesOutputTypeDef(TypedDict):
-    profileId: NotRequired[str]
-    profileARN: NotRequired[str]
-    firstName: NotRequired[str]
-    middleName: NotRequired[str]
-    lastName: NotRequired[str]
-    accountNumber: NotRequired[str]
-    emailAddress: NotRequired[str]
-    phoneNumber: NotRequired[str]
-    additionalInformation: NotRequired[str]
-    partyType: NotRequired[str]
-    businessName: NotRequired[str]
-    birthDate: NotRequired[str]
-    gender: NotRequired[str]
-    mobilePhoneNumber: NotRequired[str]
-    homePhoneNumber: NotRequired[str]
-    businessPhoneNumber: NotRequired[str]
-    businessEmailAddress: NotRequired[str]
-    address1: NotRequired[str]
-    address2: NotRequired[str]
-    address3: NotRequired[str]
-    address4: NotRequired[str]
-    city: NotRequired[str]
-    county: NotRequired[str]
-    country: NotRequired[str]
-    postalCode: NotRequired[str]
-    province: NotRequired[str]
-    state: NotRequired[str]
-    shippingAddress1: NotRequired[str]
-    shippingAddress2: NotRequired[str]
-    shippingAddress3: NotRequired[str]
-    shippingAddress4: NotRequired[str]
-    shippingCity: NotRequired[str]
-    shippingCounty: NotRequired[str]
-    shippingCountry: NotRequired[str]
-    shippingPostalCode: NotRequired[str]
-    shippingProvince: NotRequired[str]
-    shippingState: NotRequired[str]
-    mailingAddress1: NotRequired[str]
-    mailingAddress2: NotRequired[str]
-    mailingAddress3: NotRequired[str]
-    mailingAddress4: NotRequired[str]
-    mailingCity: NotRequired[str]
-    mailingCounty: NotRequired[str]
-    mailingCountry: NotRequired[str]
-    mailingPostalCode: NotRequired[str]
-    mailingProvince: NotRequired[str]
-    mailingState: NotRequired[str]
-    billingAddress1: NotRequired[str]
-    billingAddress2: NotRequired[str]
-    billingAddress3: NotRequired[str]
-    billingAddress4: NotRequired[str]
-    billingCity: NotRequired[str]
-    billingCounty: NotRequired[str]
-    billingCountry: NotRequired[str]
-    billingPostalCode: NotRequired[str]
-    billingProvince: NotRequired[str]
-    billingState: NotRequired[str]
-    custom: NotRequired[dict[str, str]]
-
-
-class CustomerProfileAttributesTypeDef(TypedDict):
-    profileId: NotRequired[str]
-    profileARN: NotRequired[str]
-    firstName: NotRequired[str]
-    middleName: NotRequired[str]
-    lastName: NotRequired[str]
-    accountNumber: NotRequired[str]
-    emailAddress: NotRequired[str]
-    phoneNumber: NotRequired[str]
-    additionalInformation: NotRequired[str]
-    partyType: NotRequired[str]
-    businessName: NotRequired[str]
-    birthDate: NotRequired[str]
-    gender: NotRequired[str]
-    mobilePhoneNumber: NotRequired[str]
-    homePhoneNumber: NotRequired[str]
-    businessPhoneNumber: NotRequired[str]
-    businessEmailAddress: NotRequired[str]
-    address1: NotRequired[str]
-    address2: NotRequired[str]
-    address3: NotRequired[str]
-    address4: NotRequired[str]
-    city: NotRequired[str]
-    county: NotRequired[str]
-    country: NotRequired[str]
-    postalCode: NotRequired[str]
-    province: NotRequired[str]
-    state: NotRequired[str]
-    shippingAddress1: NotRequired[str]
-    shippingAddress2: NotRequired[str]
-    shippingAddress3: NotRequired[str]
-    shippingAddress4: NotRequired[str]
-    shippingCity: NotRequired[str]
-    shippingCounty: NotRequired[str]
-    shippingCountry: NotRequired[str]
-    shippingPostalCode: NotRequired[str]
-    shippingProvince: NotRequired[str]
-    shippingState: NotRequired[str]
-    mailingAddress1: NotRequired[str]
-    mailingAddress2: NotRequired[str]
-    mailingAddress3: NotRequired[str]
-    mailingAddress4: NotRequired[str]
-    mailingCity: NotRequired[str]
-    mailingCounty: NotRequired[str]
-    mailingCountry: NotRequired[str]
-    mailingPostalCode: NotRequired[str]
-    mailingProvince: NotRequired[str]
-    mailingState: NotRequired[str]
-    billingAddress1: NotRequired[str]
-    billingAddress2: NotRequired[str]
-    billingAddress3: NotRequired[str]
-    billingAddress4: NotRequired[str]
-    billingCity: NotRequired[str]
-    billingCounty: NotRequired[str]
-    billingCountry: NotRequired[str]
-    billingPostalCode: NotRequired[str]
-    billingProvince: NotRequired[str]
-    billingState: NotRequired[str]
-    custom: NotRequired[Mapping[str, str]]
 
 
 class EmailGenerativeAnswerChunkDataDetailsPaginatorTypeDef(TypedDict):
@@ -1470,6 +1387,7 @@ class ModelSummaryTypeDef(TypedDict):
     modelLifecycle: NotRequired[ModelLifecycleType]
     legacyTimestamp: NotRequired[datetime]
     endOfLifeTimestamp: NotRequired[datetime]
+    globalResiliencyStatus: NotRequired[GlobalResiliencyStatusType]
 
 
 class ListQuickResponsesRequestTypeDef(TypedDict):
@@ -1488,6 +1406,7 @@ class QuickResponseSummaryTypeDef(TypedDict):
     status: QuickResponseStatusType
     createdTime: datetime
     lastModifiedTime: datetime
+    lastModifiedRegion: NotRequired[str]
     description: NotRequired[str]
     lastModifiedBy: NotRequired[str]
     isActive: NotRequired[bool]
@@ -1588,6 +1507,44 @@ class TagConditionTypeDef(TypedDict):
     value: NotRequired[str]
 
 
+ProfileCatalogItemOutputTypeDef = TypedDict(
+    "ProfileCatalogItemOutputTypeDef",
+    {
+        "id": NotRequired[str],
+        "name": NotRequired[str],
+        "code": NotRequired[str],
+        "type": NotRequired[str],
+        "category": NotRequired[str],
+        "description": NotRequired[str],
+        "additionalInformation": NotRequired[str],
+        "imageLink": NotRequired[str],
+        "link": NotRequired[str],
+        "createdAt": NotRequired[str],
+        "updatedAt": NotRequired[str],
+        "price": NotRequired[str],
+        "attributes": NotRequired[dict[str, str]],
+    },
+)
+ProfileCatalogItemTypeDef = TypedDict(
+    "ProfileCatalogItemTypeDef",
+    {
+        "id": NotRequired[str],
+        "name": NotRequired[str],
+        "code": NotRequired[str],
+        "type": NotRequired[str],
+        "category": NotRequired[str],
+        "description": NotRequired[str],
+        "additionalInformation": NotRequired[str],
+        "imageLink": NotRequired[str],
+        "link": NotRequired[str],
+        "createdAt": NotRequired[str],
+        "updatedAt": NotRequired[str],
+        "price": NotRequired[str],
+        "attributes": NotRequired[Mapping[str, str]],
+    },
+)
+
+
 class QueryConditionItemTypeDef(TypedDict):
     field: Literal["RESULT_TYPE"]
     comparator: Literal["EQUALS"]
@@ -1632,6 +1589,10 @@ QuickResponseQueryFieldTypeDef = TypedDict(
         "priority": NotRequired[PriorityType],
     },
 )
+
+
+class ReplicaKmsKeyTypeDef(TypedDict):
+    arn: str
 
 
 class RemoveAssistantAIAgentRequestTypeDef(TypedDict):
@@ -1900,53 +1861,6 @@ class AssistantAssociationOutputDataTypeDef(TypedDict):
     externalBedrockKnowledgeBaseConfig: NotRequired[ExternalBedrockKnowledgeBaseConfigTypeDef]
 
 
-AssistantDataTypeDef = TypedDict(
-    "AssistantDataTypeDef",
-    {
-        "assistantId": str,
-        "assistantArn": str,
-        "name": str,
-        "type": Literal["AGENT"],
-        "status": AssistantStatusType,
-        "description": NotRequired[str],
-        "tags": NotRequired[dict[str, str]],
-        "serverSideEncryptionConfiguration": NotRequired[ServerSideEncryptionConfigurationTypeDef],
-        "integrationConfiguration": NotRequired[AssistantIntegrationConfigurationTypeDef],
-        "capabilityConfiguration": NotRequired[AssistantCapabilityConfigurationTypeDef],
-        "aiAgentConfiguration": NotRequired[dict[AIAgentTypeType, AIAgentConfigurationDataTypeDef]],
-        "orchestratorConfigurationList": NotRequired[list[OrchestratorConfigurationEntryTypeDef]],
-    },
-)
-AssistantSummaryTypeDef = TypedDict(
-    "AssistantSummaryTypeDef",
-    {
-        "assistantId": str,
-        "assistantArn": str,
-        "name": str,
-        "type": Literal["AGENT"],
-        "status": AssistantStatusType,
-        "description": NotRequired[str],
-        "tags": NotRequired[dict[str, str]],
-        "serverSideEncryptionConfiguration": NotRequired[ServerSideEncryptionConfigurationTypeDef],
-        "integrationConfiguration": NotRequired[AssistantIntegrationConfigurationTypeDef],
-        "capabilityConfiguration": NotRequired[AssistantCapabilityConfigurationTypeDef],
-        "aiAgentConfiguration": NotRequired[dict[AIAgentTypeType, AIAgentConfigurationDataTypeDef]],
-        "orchestratorConfigurationList": NotRequired[list[OrchestratorConfigurationEntryTypeDef]],
-    },
-)
-CreateAssistantRequestTypeDef = TypedDict(
-    "CreateAssistantRequestTypeDef",
-    {
-        "name": str,
-        "type": Literal["AGENT"],
-        "clientToken": NotRequired[str],
-        "description": NotRequired[str],
-        "tags": NotRequired[Mapping[str, str]],
-        "serverSideEncryptionConfiguration": NotRequired[ServerSideEncryptionConfigurationTypeDef],
-    },
-)
-
-
 class BedrockFoundationModelConfigurationForParsingTypeDef(TypedDict):
     modelArn: str
     parsingPrompt: NotRequired[ParsingPromptTypeDef]
@@ -2011,6 +1925,14 @@ class SearchContentResponseTypeDef(TypedDict):
     contentSummaries: list[ContentSummaryTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
     nextToken: NotRequired[str]
+
+
+class DestinationTypeConfigurationTypeDef(TypedDict):
+    contextData: NotRequired[ContextDataDestinationConfigurationTypeDef]
+
+
+class ContextFulfillmentConfigurationTypeDef(TypedDict):
+    dataRequestFulfillmentConfiguration: NotRequired[DataRequestFulfillmentConfigurationTypeDef]
 
 
 class CreateAIAgentVersionRequestTypeDef(TypedDict):
@@ -2348,6 +2270,16 @@ class OrConditionTypeDef(TypedDict):
     tagCondition: NotRequired[TagConditionTypeDef]
 
 
+class ProfileRecommendationOutputTypeDef(TypedDict):
+    score: NotRequired[float]
+    catalogItem: NotRequired[ProfileCatalogItemOutputTypeDef]
+
+
+class ProfileRecommendationTypeDef(TypedDict):
+    score: NotRequired[float]
+    catalogItem: NotRequired[ProfileCatalogItemTypeDef]
+
+
 class QueryConditionTypeDef(TypedDict):
     single: NotRequired[QueryConditionItemTypeDef]
 
@@ -2371,6 +2303,28 @@ class QuickResponseSearchExpressionTypeDef(TypedDict):
     queries: NotRequired[Sequence[QuickResponseQueryFieldTypeDef]]
     filters: NotRequired[Sequence[QuickResponseFilterFieldTypeDef]]
     orderOnField: NotRequired[QuickResponseOrderFieldTypeDef]
+
+
+class RegisterAssistantReplicaKeyRequestTypeDef(TypedDict):
+    assistantId: str
+    replicaKmsKey: ReplicaKmsKeyTypeDef
+    clientToken: NotRequired[str]
+
+
+class RegisterKnowledgeBaseReplicaKeyRequestTypeDef(TypedDict):
+    knowledgeBaseId: str
+    replicaKmsKey: ReplicaKmsKeyTypeDef
+    clientToken: NotRequired[str]
+
+
+class ServerSideEncryptionConfigurationOutputTypeDef(TypedDict):
+    kmsKeyId: NotRequired[str]
+    replicaKmsKeys: NotRequired[list[ReplicaKmsKeyTypeDef]]
+
+
+class ServerSideEncryptionConfigurationTypeDef(TypedDict):
+    kmsKeyId: NotRequired[str]
+    replicaKmsKeys: NotRequired[Sequence[ReplicaKmsKeyTypeDef]]
 
 
 class RetrieveResponseTypeDef(TypedDict):
@@ -2466,6 +2420,8 @@ class AIGuardrailDataTypeDef(TypedDict):
     tags: NotRequired[dict[str, str]]
     status: NotRequired[StatusType]
     modifiedTime: NotRequired[datetime]
+    lastModifiedTime: NotRequired[datetime]
+    lastModifiedRegion: NotRequired[str]
 
 
 AIGuardrailWordPolicyConfigUnionTypeDef = Union[
@@ -2495,6 +2451,8 @@ AIPromptDataTypeDef = TypedDict(
         "visibilityStatus": VisibilityStatusType,
         "inferenceConfiguration": NotRequired[AIPromptInferenceConfigurationTypeDef],
         "modifiedTime": NotRequired[datetime],
+        "lastModifiedTime": NotRequired[datetime],
+        "lastModifiedRegion": NotRequired[str],
         "description": NotRequired[str],
         "tags": NotRequired[dict[str, str]],
         "origin": NotRequired[OriginType],
@@ -2580,6 +2538,8 @@ class AssistantAssociationDataTypeDef(TypedDict):
     associationType: AssociationTypeType
     associationData: AssistantAssociationOutputDataTypeDef
     tags: NotRequired[dict[str, str]]
+    lastModifiedTime: NotRequired[datetime]
+    lastModifiedRegion: NotRequired[str]
 
 
 class AssistantAssociationSummaryTypeDef(TypedDict):
@@ -2590,27 +2550,8 @@ class AssistantAssociationSummaryTypeDef(TypedDict):
     associationType: AssociationTypeType
     associationData: AssistantAssociationOutputDataTypeDef
     tags: NotRequired[dict[str, str]]
-
-
-class CreateAssistantResponseTypeDef(TypedDict):
-    assistant: AssistantDataTypeDef
-    ResponseMetadata: ResponseMetadataTypeDef
-
-
-class GetAssistantResponseTypeDef(TypedDict):
-    assistant: AssistantDataTypeDef
-    ResponseMetadata: ResponseMetadataTypeDef
-
-
-class UpdateAssistantAIAgentResponseTypeDef(TypedDict):
-    assistant: AssistantDataTypeDef
-    ResponseMetadata: ResponseMetadataTypeDef
-
-
-class ListAssistantsResponseTypeDef(TypedDict):
-    assistantSummaries: list[AssistantSummaryTypeDef]
-    ResponseMetadata: ResponseMetadataTypeDef
-    nextToken: NotRequired[str]
+    lastModifiedTime: NotRequired[datetime]
+    lastModifiedRegion: NotRequired[str]
 
 
 class ParsingConfigurationTypeDef(TypedDict):
@@ -2651,6 +2592,16 @@ class PutFeedbackResponseTypeDef(TypedDict):
     targetType: TargetTypeType
     contentFeedback: ContentFeedbackDataTypeDef
     ResponseMetadata: ResponseMetadataTypeDef
+
+
+class DestinationConfigurationTypeDef(TypedDict):
+    destinationType: Literal["CONTEXT_DATA"]
+    destination: DestinationTypeConfigurationTypeDef
+
+
+class DataConfigurationTypeDef(TypedDict):
+    contextFulfillmentTiming: ContextFulfillmentTimingType
+    contextFulfillmentConfiguration: ContextFulfillmentConfigurationTypeDef
 
 
 class ConversationContextTypeDef(TypedDict):
@@ -2859,6 +2810,132 @@ class TagFilterTypeDef(TypedDict):
     orConditions: NotRequired[Sequence[OrConditionTypeDef]]
 
 
+class CustomerProfileAttributesOutputTypeDef(TypedDict):
+    profileId: NotRequired[str]
+    profileARN: NotRequired[str]
+    firstName: NotRequired[str]
+    middleName: NotRequired[str]
+    lastName: NotRequired[str]
+    accountNumber: NotRequired[str]
+    emailAddress: NotRequired[str]
+    phoneNumber: NotRequired[str]
+    additionalInformation: NotRequired[str]
+    partyType: NotRequired[str]
+    businessName: NotRequired[str]
+    birthDate: NotRequired[str]
+    gender: NotRequired[str]
+    mobilePhoneNumber: NotRequired[str]
+    homePhoneNumber: NotRequired[str]
+    businessPhoneNumber: NotRequired[str]
+    businessEmailAddress: NotRequired[str]
+    address1: NotRequired[str]
+    address2: NotRequired[str]
+    address3: NotRequired[str]
+    address4: NotRequired[str]
+    city: NotRequired[str]
+    county: NotRequired[str]
+    country: NotRequired[str]
+    postalCode: NotRequired[str]
+    province: NotRequired[str]
+    state: NotRequired[str]
+    shippingAddress1: NotRequired[str]
+    shippingAddress2: NotRequired[str]
+    shippingAddress3: NotRequired[str]
+    shippingAddress4: NotRequired[str]
+    shippingCity: NotRequired[str]
+    shippingCounty: NotRequired[str]
+    shippingCountry: NotRequired[str]
+    shippingPostalCode: NotRequired[str]
+    shippingProvince: NotRequired[str]
+    shippingState: NotRequired[str]
+    mailingAddress1: NotRequired[str]
+    mailingAddress2: NotRequired[str]
+    mailingAddress3: NotRequired[str]
+    mailingAddress4: NotRequired[str]
+    mailingCity: NotRequired[str]
+    mailingCounty: NotRequired[str]
+    mailingCountry: NotRequired[str]
+    mailingPostalCode: NotRequired[str]
+    mailingProvince: NotRequired[str]
+    mailingState: NotRequired[str]
+    billingAddress1: NotRequired[str]
+    billingAddress2: NotRequired[str]
+    billingAddress3: NotRequired[str]
+    billingAddress4: NotRequired[str]
+    billingCity: NotRequired[str]
+    billingCounty: NotRequired[str]
+    billingCountry: NotRequired[str]
+    billingPostalCode: NotRequired[str]
+    billingProvince: NotRequired[str]
+    billingState: NotRequired[str]
+    custom: NotRequired[dict[str, str]]
+    recommendations: NotRequired[list[ProfileRecommendationOutputTypeDef]]
+    calculatedAttributes: NotRequired[dict[str, str]]
+
+
+class CustomerProfileAttributesTypeDef(TypedDict):
+    profileId: NotRequired[str]
+    profileARN: NotRequired[str]
+    firstName: NotRequired[str]
+    middleName: NotRequired[str]
+    lastName: NotRequired[str]
+    accountNumber: NotRequired[str]
+    emailAddress: NotRequired[str]
+    phoneNumber: NotRequired[str]
+    additionalInformation: NotRequired[str]
+    partyType: NotRequired[str]
+    businessName: NotRequired[str]
+    birthDate: NotRequired[str]
+    gender: NotRequired[str]
+    mobilePhoneNumber: NotRequired[str]
+    homePhoneNumber: NotRequired[str]
+    businessPhoneNumber: NotRequired[str]
+    businessEmailAddress: NotRequired[str]
+    address1: NotRequired[str]
+    address2: NotRequired[str]
+    address3: NotRequired[str]
+    address4: NotRequired[str]
+    city: NotRequired[str]
+    county: NotRequired[str]
+    country: NotRequired[str]
+    postalCode: NotRequired[str]
+    province: NotRequired[str]
+    state: NotRequired[str]
+    shippingAddress1: NotRequired[str]
+    shippingAddress2: NotRequired[str]
+    shippingAddress3: NotRequired[str]
+    shippingAddress4: NotRequired[str]
+    shippingCity: NotRequired[str]
+    shippingCounty: NotRequired[str]
+    shippingCountry: NotRequired[str]
+    shippingPostalCode: NotRequired[str]
+    shippingProvince: NotRequired[str]
+    shippingState: NotRequired[str]
+    mailingAddress1: NotRequired[str]
+    mailingAddress2: NotRequired[str]
+    mailingAddress3: NotRequired[str]
+    mailingAddress4: NotRequired[str]
+    mailingCity: NotRequired[str]
+    mailingCounty: NotRequired[str]
+    mailingCountry: NotRequired[str]
+    mailingPostalCode: NotRequired[str]
+    mailingProvince: NotRequired[str]
+    mailingState: NotRequired[str]
+    billingAddress1: NotRequired[str]
+    billingAddress2: NotRequired[str]
+    billingAddress3: NotRequired[str]
+    billingAddress4: NotRequired[str]
+    billingCity: NotRequired[str]
+    billingCounty: NotRequired[str]
+    billingCountry: NotRequired[str]
+    billingPostalCode: NotRequired[str]
+    billingProvince: NotRequired[str]
+    billingState: NotRequired[str]
+    custom: NotRequired[Mapping[str, str]]
+    recommendations: NotRequired[Sequence[ProfileRecommendationTypeDef]]
+    calculatedAttributes: NotRequired[Mapping[str, str]]
+
+
 class QueryAssistantRequestPaginateTypeDef(TypedDict):
     assistantId: str
     queryText: NotRequired[str]
@@ -2902,6 +2979,7 @@ class QuickResponseDataTypeDef(TypedDict):
     status: QuickResponseStatusType
     createdTime: datetime
     lastModifiedTime: datetime
+    lastModifiedRegion: NotRequired[str]
     contents: NotRequired[QuickResponseContentsTypeDef]
     description: NotRequired[str]
     groupingConfiguration: NotRequired[GroupingConfigurationOutputTypeDef]
@@ -2925,6 +3003,7 @@ class QuickResponseSearchResultDataTypeDef(TypedDict):
     createdTime: datetime
     lastModifiedTime: datetime
     isActive: bool
+    lastModifiedRegion: NotRequired[str]
     description: NotRequired[str]
     groupingConfiguration: NotRequired[GroupingConfigurationOutputTypeDef]
     shortcutKey: NotRequired[str]
@@ -2949,6 +3028,54 @@ class SearchQuickResponsesRequestTypeDef(TypedDict):
     nextToken: NotRequired[str]
     maxResults: NotRequired[int]
     attributes: NotRequired[Mapping[str, str]]
+
+
+AssistantDataTypeDef = TypedDict(
+    "AssistantDataTypeDef",
+    {
+        "assistantId": str,
+        "assistantArn": str,
+        "name": str,
+        "type": Literal["AGENT"],
+        "status": AssistantStatusType,
+        "description": NotRequired[str],
+        "tags": NotRequired[dict[str, str]],
+        "serverSideEncryptionConfiguration": NotRequired[
+            ServerSideEncryptionConfigurationOutputTypeDef
+        ],
+        "integrationConfiguration": NotRequired[AssistantIntegrationConfigurationTypeDef],
+        "capabilityConfiguration": NotRequired[AssistantCapabilityConfigurationTypeDef],
+        "aiAgentConfiguration": NotRequired[dict[AIAgentTypeType, AIAgentConfigurationDataTypeDef]],
+        "orchestratorConfigurationList": NotRequired[list[OrchestratorConfigurationEntryTypeDef]],
+        "lastModifiedTime": NotRequired[datetime],
+        "lastModifiedRegion": NotRequired[str],
+        "assistantGlobalResiliencyStatus": NotRequired[AssistantGlobalResiliencyStatusType],
+    },
+)
+AssistantSummaryTypeDef = TypedDict(
+    "AssistantSummaryTypeDef",
+    {
+        "assistantId": str,
+        "assistantArn": str,
+        "name": str,
+        "type": Literal["AGENT"],
+        "status": AssistantStatusType,
+        "description": NotRequired[str],
+        "tags": NotRequired[dict[str, str]],
+        "serverSideEncryptionConfiguration": NotRequired[
+            ServerSideEncryptionConfigurationOutputTypeDef
+        ],
+        "integrationConfiguration": NotRequired[AssistantIntegrationConfigurationTypeDef],
+        "capabilityConfiguration": NotRequired[AssistantCapabilityConfigurationTypeDef],
+        "aiAgentConfiguration": NotRequired[dict[AIAgentTypeType, AIAgentConfigurationDataTypeDef]],
+        "orchestratorConfigurationList": NotRequired[list[OrchestratorConfigurationEntryTypeDef]],
+        "lastModifiedTime": NotRequired[datetime],
+        "lastModifiedRegion": NotRequired[str],
+    },
+)
+ServerSideEncryptionConfigurationUnionTypeDef = Union[
+    ServerSideEncryptionConfigurationTypeDef, ServerSideEncryptionConfigurationOutputTypeDef
+]
 
 
 class UpdateSessionDataRequestTypeDef(TypedDict):
@@ -2994,20 +3121,6 @@ class SpanMessageValueTypeDef(TypedDict):
     toolUse: NotRequired[SpanToolUseValueTypeDef]
     toolResult: NotRequired[SpanToolResultValueTypeDef]
     reasoning: NotRequired[SpanReasoningValueTypeDef]
-
-
-class MessageTemplateAttributesOutputTypeDef(TypedDict):
-    systemAttributes: NotRequired[SystemAttributesTypeDef]
-    agentAttributes: NotRequired[AgentAttributesTypeDef]
-    customerProfileAttributes: NotRequired[CustomerProfileAttributesOutputTypeDef]
-    customAttributes: NotRequired[dict[str, str]]
-
-
-class MessageTemplateAttributesTypeDef(TypedDict):
-    systemAttributes: NotRequired[SystemAttributesTypeDef]
-    agentAttributes: NotRequired[AgentAttributesTypeDef]
-    customerProfileAttributes: NotRequired[CustomerProfileAttributesTypeDef]
-    customAttributes: NotRequired[Mapping[str, str]]
 
 
 class ToolOverrideInputValueTypeDef(TypedDict):
@@ -3177,6 +3290,11 @@ class StartImportJobRequestTypeDef(TypedDict):
     externalSourceConfiguration: NotRequired[ExternalSourceConfigurationTypeDef]
 
 
+class ContextConfigurationEntryTypeDef(TypedDict):
+    destinationConfiguration: DestinationConfigurationTypeDef
+    dataConfiguration: DataConfigurationTypeDef
+
+
 class ContentDataDetailsTypeDef(TypedDict):
     textData: TextDataTypeDef
     rankingData: RankingDataTypeDef
@@ -3264,6 +3382,22 @@ class KnowledgeBaseAssociationConfigurationDataTypeDef(TypedDict):
 TagFilterUnionTypeDef = Union[TagFilterTypeDef, TagFilterOutputTypeDef]
 
 
+class MessageTemplateAttributesOutputTypeDef(TypedDict):
+    systemAttributes: NotRequired[SystemAttributesTypeDef]
+    agentAttributes: NotRequired[AgentAttributesTypeDef]
+    customerProfileAttributes: NotRequired[CustomerProfileAttributesOutputTypeDef]
+    customAttributes: NotRequired[dict[str, str]]
+    caseAttributes: NotRequired[dict[str, str]]
+
+
+class MessageTemplateAttributesTypeDef(TypedDict):
+    systemAttributes: NotRequired[SystemAttributesTypeDef]
+    agentAttributes: NotRequired[AgentAttributesTypeDef]
+    customerProfileAttributes: NotRequired[CustomerProfileAttributesTypeDef]
+    customAttributes: NotRequired[Mapping[str, str]]
+    caseAttributes: NotRequired[Mapping[str, str]]
+
+
 class CreateQuickResponseResponseTypeDef(TypedDict):
     quickResponse: QuickResponseDataTypeDef
     ResponseMetadata: ResponseMetadataTypeDef
@@ -3283,6 +3417,47 @@ class SearchQuickResponsesResponseTypeDef(TypedDict):
     results: list[QuickResponseSearchResultDataTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
     nextToken: NotRequired[str]
+
+
+class CreateAssistantResponseTypeDef(TypedDict):
+    assistant: AssistantDataTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class GetAssistantResponseTypeDef(TypedDict):
+    assistant: AssistantDataTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class RegisterAssistantReplicaKeyResponseTypeDef(TypedDict):
+    assistant: AssistantDataTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class UpdateAssistantAIAgentResponseTypeDef(TypedDict):
+    assistant: AssistantDataTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class ListAssistantsResponseTypeDef(TypedDict):
+    assistantSummaries: list[AssistantSummaryTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    nextToken: NotRequired[str]
+
+
+CreateAssistantRequestTypeDef = TypedDict(
+    "CreateAssistantRequestTypeDef",
+    {
+        "name": str,
+        "type": Literal["AGENT"],
+        "clientToken": NotRequired[str],
+        "description": NotRequired[str],
+        "tags": NotRequired[Mapping[str, str]],
+        "serverSideEncryptionConfiguration": NotRequired[
+            ServerSideEncryptionConfigurationUnionTypeDef
+        ],
+    },
+)
 
 
 class ManagedSourceConfigurationOutputTypeDef(TypedDict):
@@ -3305,11 +3480,6 @@ class SpanMessageTypeDef(TypedDict):
     participant: ParticipantType
     timestamp: datetime
     values: list[SpanMessageValueTypeDef]
-
-
-MessageTemplateAttributesUnionTypeDef = Union[
-    MessageTemplateAttributesTypeDef, MessageTemplateAttributesOutputTypeDef
-]
 
 
 class ToolConfigurationOutputTypeDef(TypedDict):
@@ -3371,6 +3541,16 @@ class ListImportJobsResponseTypeDef(TypedDict):
     nextToken: NotRequired[str]
 
 
+class ContextConfigurationOutputTypeDef(TypedDict):
+    entries: list[ContextConfigurationEntryTypeDef]
+    maxMergedContextCharacters: NotRequired[int]
+
+
+class ContextConfigurationTypeDef(TypedDict):
+    entries: Sequence[ContextConfigurationEntryTypeDef]
+    maxMergedContextCharacters: NotRequired[int]
+
+
 class DataDetailsPaginatorTypeDef(TypedDict):
     contentData: NotRequired[ContentDataDetailsTypeDef]
     generativeData: NotRequired[GenerativeDataDetailsPaginatorTypeDef]
@@ -3403,53 +3583,6 @@ class DataDetailsTypeDef(TypedDict):
     notesData: NotRequired[NotesDataDetailsTypeDef]
     notesChunkData: NotRequired[NotesChunkDataDetailsTypeDef]
     proactiveRecommendationData: NotRequired[ProactiveRecommendationDataDetailsTypeDef]
-
-
-class ExtendedMessageTemplateDataTypeDef(TypedDict):
-    messageTemplateArn: str
-    messageTemplateId: str
-    knowledgeBaseArn: str
-    knowledgeBaseId: str
-    name: str
-    channelSubtype: ChannelSubtypeType
-    createdTime: datetime
-    lastModifiedTime: datetime
-    lastModifiedBy: str
-    messageTemplateContentSha256: str
-    channel: NotRequired[str]
-    content: NotRequired[MessageTemplateContentProviderOutputTypeDef]
-    description: NotRequired[str]
-    language: NotRequired[str]
-    sourceConfigurationSummary: NotRequired[MessageTemplateSourceConfigurationSummaryTypeDef]
-    groupingConfiguration: NotRequired[GroupingConfigurationOutputTypeDef]
-    defaultAttributes: NotRequired[MessageTemplateAttributesOutputTypeDef]
-    attributeTypes: NotRequired[list[MessageTemplateAttributeTypeType]]
-    attachments: NotRequired[list[MessageTemplateAttachmentTypeDef]]
-    isActive: NotRequired[bool]
-    versionNumber: NotRequired[int]
-    tags: NotRequired[dict[str, str]]
-
-
-class MessageTemplateDataTypeDef(TypedDict):
-    messageTemplateArn: str
-    messageTemplateId: str
-    knowledgeBaseArn: str
-    knowledgeBaseId: str
-    name: str
-    channelSubtype: ChannelSubtypeType
-    createdTime: datetime
-    lastModifiedTime: datetime
-    lastModifiedBy: str
-    messageTemplateContentSha256: str
-    channel: NotRequired[str]
-    content: NotRequired[MessageTemplateContentProviderOutputTypeDef]
-    description: NotRequired[str]
-    language: NotRequired[str]
-    sourceConfigurationSummary: NotRequired[MessageTemplateSourceConfigurationSummaryTypeDef]
-    groupingConfiguration: NotRequired[GroupingConfigurationOutputTypeDef]
-    defaultAttributes: NotRequired[MessageTemplateAttributesOutputTypeDef]
-    attributeTypes: NotRequired[list[MessageTemplateAttributeTypeType]]
-    tags: NotRequired[dict[str, str]]
 
 
 class RenderMessageTemplateResponseTypeDef(TypedDict):
@@ -3516,6 +3649,58 @@ class UpdateSessionRequestTypeDef(TypedDict):
     aiAgentConfiguration: NotRequired[Mapping[AIAgentTypeType, AIAgentConfigurationDataTypeDef]]
     orchestratorConfigurationList: NotRequired[Sequence[OrchestratorConfigurationEntryTypeDef]]
     removeOrchestratorConfigurationList: NotRequired[bool]
+
+
+class ExtendedMessageTemplateDataTypeDef(TypedDict):
+    messageTemplateArn: str
+    messageTemplateId: str
+    knowledgeBaseArn: str
+    knowledgeBaseId: str
+    name: str
+    channelSubtype: ChannelSubtypeType
+    createdTime: datetime
+    lastModifiedTime: datetime
+    lastModifiedBy: str
+    messageTemplateContentSha256: str
+    channel: NotRequired[str]
+    content: NotRequired[MessageTemplateContentProviderOutputTypeDef]
+    description: NotRequired[str]
+    language: NotRequired[str]
+    sourceConfigurationSummary: NotRequired[MessageTemplateSourceConfigurationSummaryTypeDef]
+    groupingConfiguration: NotRequired[GroupingConfigurationOutputTypeDef]
+    defaultAttributes: NotRequired[MessageTemplateAttributesOutputTypeDef]
+    attributeTypes: NotRequired[list[MessageTemplateAttributeTypeType]]
+    attachments: NotRequired[list[MessageTemplateAttachmentTypeDef]]
+    isActive: NotRequired[bool]
+    versionNumber: NotRequired[int]
+    tags: NotRequired[dict[str, str]]
+
+
+class MessageTemplateDataTypeDef(TypedDict):
+    messageTemplateArn: str
+    messageTemplateId: str
+    knowledgeBaseArn: str
+    knowledgeBaseId: str
+    name: str
+    channelSubtype: ChannelSubtypeType
+    createdTime: datetime
+    lastModifiedTime: datetime
+    lastModifiedBy: str
+    messageTemplateContentSha256: str
+    channel: NotRequired[str]
+    content: NotRequired[MessageTemplateContentProviderOutputTypeDef]
+    description: NotRequired[str]
+    language: NotRequired[str]
+    sourceConfigurationSummary: NotRequired[MessageTemplateSourceConfigurationSummaryTypeDef]
+    groupingConfiguration: NotRequired[GroupingConfigurationOutputTypeDef]
+    defaultAttributes: NotRequired[MessageTemplateAttributesOutputTypeDef]
+    attributeTypes: NotRequired[list[MessageTemplateAttributeTypeType]]
+    tags: NotRequired[dict[str, str]]
+
+
+MessageTemplateAttributesUnionTypeDef = Union[
+    MessageTemplateAttributesTypeDef, MessageTemplateAttributesOutputTypeDef
+]
 
 
 class SourceConfigurationOutputTypeDef(TypedDict):
@@ -3612,34 +3797,6 @@ class SpanAttributesTypeDef(TypedDict):
     guardrailAssessments: NotRequired[list[SpanGuardrailAssessmentTypeDef]]
 
 
-class RenderMessageTemplateRequestTypeDef(TypedDict):
-    knowledgeBaseId: str
-    messageTemplateId: str
-    attributes: MessageTemplateAttributesUnionTypeDef
-
-
-class OrchestrationAIAgentConfigurationOutputTypeDef(TypedDict):
-    orchestrationAIPromptId: NotRequired[str]
-    orchestrationAIGuardrailId: NotRequired[str]
-    toolConfigurations: NotRequired[list[ToolConfigurationOutputTypeDef]]
-    multiAgentConfigurations: NotRequired[list[MultiAgentConfigurationOutputTypeDef]]
-    connectInstanceArn: NotRequired[str]
-    locale: NotRequired[str]
-    inputSchemas: NotRequired[list[dict[str, Any]]]
-    outputSchemas: NotRequired[list[dict[str, Any]]]
-
-
-class OrchestrationAIAgentConfigurationTypeDef(TypedDict):
-    orchestrationAIPromptId: NotRequired[str]
-    orchestrationAIGuardrailId: NotRequired[str]
-    toolConfigurations: NotRequired[Sequence[ToolConfigurationTypeDef]]
-    multiAgentConfigurations: NotRequired[Sequence[MultiAgentConfigurationTypeDef]]
-    connectInstanceArn: NotRequired[str]
-    locale: NotRequired[str]
-    inputSchemas: NotRequired[Sequence[Mapping[str, Any]]]
-    outputSchemas: NotRequired[Sequence[Mapping[str, Any]]]
-
-
 GetNextMessageResponseTypeDef = TypedDict(
     "GetNextMessageResponseTypeDef",
     {
@@ -3664,6 +3821,30 @@ class ListMessagesResponseTypeDef(TypedDict):
 MessageDataUnionTypeDef = Union[MessageDataTypeDef, MessageDataOutputTypeDef]
 
 
+class OrchestrationAIAgentConfigurationOutputTypeDef(TypedDict):
+    orchestrationAIPromptId: NotRequired[str]
+    orchestrationAIGuardrailId: NotRequired[str]
+    toolConfigurations: NotRequired[list[ToolConfigurationOutputTypeDef]]
+    contextConfiguration: NotRequired[ContextConfigurationOutputTypeDef]
+    multiAgentConfigurations: NotRequired[list[MultiAgentConfigurationOutputTypeDef]]
+    connectInstanceArn: NotRequired[str]
+    locale: NotRequired[str]
+    inputSchemas: NotRequired[list[dict[str, Any]]]
+    outputSchemas: NotRequired[list[dict[str, Any]]]
+
+
+class OrchestrationAIAgentConfigurationTypeDef(TypedDict):
+    orchestrationAIPromptId: NotRequired[str]
+    orchestrationAIGuardrailId: NotRequired[str]
+    toolConfigurations: NotRequired[Sequence[ToolConfigurationTypeDef]]
+    contextConfiguration: NotRequired[ContextConfigurationTypeDef]
+    multiAgentConfigurations: NotRequired[Sequence[MultiAgentConfigurationTypeDef]]
+    connectInstanceArn: NotRequired[str]
+    locale: NotRequired[str]
+    inputSchemas: NotRequired[Sequence[Mapping[str, Any]]]
+    outputSchemas: NotRequired[Sequence[Mapping[str, Any]]]
+
+
 class DataSummaryPaginatorTypeDef(TypedDict):
     reference: DataReferenceTypeDef
     details: DataDetailsPaginatorTypeDef
@@ -3672,6 +3853,18 @@ class DataSummaryPaginatorTypeDef(TypedDict):
 class DataSummaryTypeDef(TypedDict):
     reference: DataReferenceTypeDef
     details: DataDetailsTypeDef
+
+
+class AssociationConfigurationOutputTypeDef(TypedDict):
+    associationId: NotRequired[str]
+    associationType: NotRequired[Literal["KNOWLEDGE_BASE"]]
+    associationConfigurationData: NotRequired[AssociationConfigurationDataOutputTypeDef]
+
+
+class AssociationConfigurationTypeDef(TypedDict):
+    associationId: NotRequired[str]
+    associationType: NotRequired[Literal["KNOWLEDGE_BASE"]]
+    associationConfigurationData: NotRequired[AssociationConfigurationDataTypeDef]
 
 
 class CreateMessageTemplateVersionResponseTypeDef(TypedDict):
@@ -3713,6 +3906,12 @@ class CreateMessageTemplateRequestTypeDef(TypedDict):
     tags: NotRequired[Mapping[str, str]]
 
 
+class RenderMessageTemplateRequestTypeDef(TypedDict):
+    knowledgeBaseId: str
+    messageTemplateId: str
+    attributes: MessageTemplateAttributesUnionTypeDef
+
+
 class UpdateMessageTemplateRequestTypeDef(TypedDict):
     knowledgeBaseId: str
     messageTemplateId: str
@@ -3720,18 +3919,6 @@ class UpdateMessageTemplateRequestTypeDef(TypedDict):
     language: NotRequired[str]
     sourceConfiguration: NotRequired[MessageTemplateSourceConfigurationUnionTypeDef]
     defaultAttributes: NotRequired[MessageTemplateAttributesUnionTypeDef]
-
-
-class AssociationConfigurationOutputTypeDef(TypedDict):
-    associationId: NotRequired[str]
-    associationType: NotRequired[Literal["KNOWLEDGE_BASE"]]
-    associationConfigurationData: NotRequired[AssociationConfigurationDataOutputTypeDef]
-
-
-class AssociationConfigurationTypeDef(TypedDict):
-    associationId: NotRequired[str]
-    associationType: NotRequired[Literal["KNOWLEDGE_BASE"]]
-    associationConfigurationData: NotRequired[AssociationConfigurationDataTypeDef]
 
 
 class KnowledgeBaseDataTypeDef(TypedDict):
@@ -3744,11 +3931,13 @@ class KnowledgeBaseDataTypeDef(TypedDict):
     vectorIngestionConfiguration: NotRequired[VectorIngestionConfigurationOutputTypeDef]
     sourceConfiguration: NotRequired[SourceConfigurationOutputTypeDef]
     renderingConfiguration: NotRequired[RenderingConfigurationTypeDef]
-    serverSideEncryptionConfiguration: NotRequired[ServerSideEncryptionConfigurationTypeDef]
+    serverSideEncryptionConfiguration: NotRequired[ServerSideEncryptionConfigurationOutputTypeDef]
     description: NotRequired[str]
     tags: NotRequired[dict[str, str]]
     ingestionStatus: NotRequired[SyncStatusType]
     ingestionFailureReasons: NotRequired[list[str]]
+    lastModifiedTime: NotRequired[datetime]
+    lastModifiedRegion: NotRequired[str]
 
 
 class KnowledgeBaseSummaryTypeDef(TypedDict):
@@ -3760,9 +3949,11 @@ class KnowledgeBaseSummaryTypeDef(TypedDict):
     sourceConfiguration: NotRequired[SourceConfigurationOutputTypeDef]
     vectorIngestionConfiguration: NotRequired[VectorIngestionConfigurationOutputTypeDef]
     renderingConfiguration: NotRequired[RenderingConfigurationTypeDef]
-    serverSideEncryptionConfiguration: NotRequired[ServerSideEncryptionConfigurationTypeDef]
+    serverSideEncryptionConfiguration: NotRequired[ServerSideEncryptionConfigurationOutputTypeDef]
     description: NotRequired[str]
     tags: NotRequired[dict[str, str]]
+    lastModifiedTime: NotRequired[datetime]
+    lastModifiedRegion: NotRequired[str]
 
 
 SourceConfigurationUnionTypeDef = Union[
@@ -3925,6 +4116,11 @@ class GetKnowledgeBaseResponseTypeDef(TypedDict):
     ResponseMetadata: ResponseMetadataTypeDef
 
 
+class RegisterKnowledgeBaseReplicaKeyResponseTypeDef(TypedDict):
+    knowledgeBase: KnowledgeBaseDataTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
 class UpdateKnowledgeBaseTemplateUriResponseTypeDef(TypedDict):
     knowledgeBase: KnowledgeBaseDataTypeDef
     ResponseMetadata: ResponseMetadataTypeDef
@@ -3943,7 +4139,7 @@ class CreateKnowledgeBaseRequestTypeDef(TypedDict):
     sourceConfiguration: NotRequired[SourceConfigurationUnionTypeDef]
     renderingConfiguration: NotRequired[RenderingConfigurationTypeDef]
     vectorIngestionConfiguration: NotRequired[VectorIngestionConfigurationUnionTypeDef]
-    serverSideEncryptionConfiguration: NotRequired[ServerSideEncryptionConfigurationTypeDef]
+    serverSideEncryptionConfiguration: NotRequired[ServerSideEncryptionConfigurationUnionTypeDef]
     description: NotRequired[str]
     tags: NotRequired[Mapping[str, str]]
 
@@ -4040,6 +4236,8 @@ AIAgentDataTypeDef = TypedDict(
         "configuration": AIAgentConfigurationOutputTypeDef,
         "visibilityStatus": VisibilityStatusType,
         "modifiedTime": NotRequired[datetime],
+        "lastModifiedTime": NotRequired[datetime],
+        "lastModifiedRegion": NotRequired[str],
         "description": NotRequired[str],
         "tags": NotRequired[dict[str, str]],
         "origin": NotRequired[OriginType],
@@ -4057,6 +4255,8 @@ AIAgentSummaryTypeDef = TypedDict(
         "aiAgentArn": str,
         "visibilityStatus": VisibilityStatusType,
         "modifiedTime": NotRequired[datetime],
+        "lastModifiedTime": NotRequired[datetime],
+        "lastModifiedRegion": NotRequired[str],
         "configuration": NotRequired[AIAgentConfigurationOutputTypeDef],
         "origin": NotRequired[OriginType],
         "description": NotRequired[str],

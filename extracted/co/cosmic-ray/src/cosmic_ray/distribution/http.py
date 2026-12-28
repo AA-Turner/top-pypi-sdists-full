@@ -109,6 +109,7 @@ async def send_request(url, work_item: WorkItem, test_command, timeout):
                 "module_path": str(mutation.module_path),
                 "operator": mutation.operator_name,
                 "occurrence": mutation.occurrence,
+                "operator_args": mutation.operator_args,
             }
             for mutation in work_item.mutations
         ],
@@ -139,6 +140,8 @@ async def handle_mutate_and_test(request):
                 module_path=Path(mutation["module_path"]),
                 operator_name=mutation["operator"],
                 occurrence=mutation["occurrence"],
+                # Coordinators from before operator_args was sent omit it.
+                operator_args=mutation.get("operator_args", {}),
                 # TODO: These are not really used, but we have to provide
                 # them because MutationSpec requires them. This is the genesis of the old
                 # distinction between MutationSpec and ResolvedMutationSpec. How should we
@@ -163,7 +166,7 @@ async def handle_mutate_and_test(request):
     )
 
 
-def run_worker(port=None, path=None):
+def run_worker(port=None, path=None, host=None):
     """Run the worker HTTP server.
 
     You must specify either `port` or `path`, but not both.
@@ -171,9 +174,13 @@ def run_worker(port=None, path=None):
     Args:
         port: The TCP port on which to listen.
         path: Path to Unix domain socket on which to listen.
+        host: The host address on which to listen when using `port`, e.g. ``127.0.0.1``. If `None`, the worker
+            listens on all interfaces. Not valid with `path`.
     """
     if port is None and path is None:
         raise ValueError("Worker requires either a port or domain socket path")
+    if host is not None and path is not None:
+        raise ValueError("Worker host can only be used with a port, not a domain socket path")
     app = web.Application()
     app.add_routes([web.post("/", handle_mutate_and_test)])
-    web.run_app(app, port=port, path=path)
+    web.run_app(app, host=host, port=port, path=path)

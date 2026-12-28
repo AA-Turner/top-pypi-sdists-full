@@ -351,10 +351,108 @@ async fn a_server_stall_does_not_drop_an_answering_viewer() {
 /// sa-07: the guard stays on for every spelling of a loopback bind.
 #[test]
 fn a_loopback_bind_keeps_the_host_guard() {
-    for addr in ["127.0.0.1:80", "localhost:0", "[::1]:80", "::1:80"] {
+    for addr in [
+        "127.0.0.1:80",
+        "localhost:0",
+        "[::1]:80",
+        "::1:80",
+        "[::ffff:127.0.0.1]:80",
+    ] {
         let guard = http::StaticHostGuard::from_bind_addr(addr);
         assert!(guard.is_enabled(), "{addr}");
     }
+}
+
+/// s-01: an IPv4-mapped loopback bind skips auth, so both guarded routes must
+/// refuse a foreign Host and admit every spelling of the bind's own.
+#[tokio::test]
+async fn a_mapped_loopback_bind_holds_both_routes_to_the_host_guard() {
+    use tower::ServiceExt;
+    let root = tempfile::tempdir().expect("web root");
+    std::fs::write(root.path().join("a.js"), "1").expect("file");
+    let app = Arc::new(StreamingServer::with_config(
+        Arc::new(RwLock::new(Terminal::new(80, 24))),
+        "[::ffff:127.0.0.1]:8099".to_string(),
+        StreamingConfig {
+            enable_http: true,
+            web_root: root.path().to_string_lossy().into_owned(),
+            ..StreamingConfig::default()
+        },
+    ))
+    .build_http_app();
+    for path in ["/sessions", "/a.js"] {
+        for (host, expected) in [
+            ("evil.test:8099", 403),
+            ("[::ffff:192.168.1.5]:8099", 403),
+            ("127.0.0.1:8099", 200),
+            ("localhost:8099", 200),
+            ("[::ffff:127.0.0.1]:8099", 200),
+            ("[::ffff:7f00:1]:8099", 200),
+            ("[0:0:0:0:0:0:0:1]:8099", 200),
+        ] {
+            let request = axum::http::Request::builder()
+                .uri(path)
+                .header("host", host)
+                .body(axum::body::Body::empty())
+                .expect("request");
+            let response = app.clone().oneshot(request).await.expect("infallible");
+            assert_eq!(response.status().as_u16(), expected, "{host} {path}");
+        }
+    }
+}
+
+/// s-02: a client that opens no window holds its response bodies, so
+/// concurrent responses for one file share one copy of it.
+#[tokio::test]
+async fn concurrent_responses_for_one_file_share_its_bytes() {
+    use tower::ServiceExt;
+    let root = tempfile::tempdir().expect("web root");
+    let file = root.path().join("a.js");
+    std::fs::write(&file, vec![b'1'; 4096]).expect("file");
+    let app = Arc::new(StreamingServer::with_config(
+        Arc::new(RwLock::new(Terminal::new(80, 24))),
+        "127.0.0.1:8099".to_string(),
+        StreamingConfig {
+            enable_http: true,
+            web_root: root.path().to_string_lossy().into_owned(),
+            ..StreamingConfig::default()
+        },
+    ))
+    .build_http_app();
+    let fetch = || async {
+        let request = axum::http::Request::builder()
+            .uri("/a.js")
+            .body(axum::body::Body::empty())
+            .expect("request");
+        let response = app.clone().oneshot(request).await.expect("infallible");
+        assert_eq!(response.status().as_u16(), 200);
+        let length = response.headers()["content-length"].clone();
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("body");
+        assert_eq!(length.to_str().expect("text"), body.len().to_string());
+        body
+    };
+    let first = fetch().await;
+    let second = fetch().await;
+    assert_eq!(first.as_ptr(), second.as_ptr(), "a copy per response");
+
+    // Another length, so the change shows however coarse the mtime is.
+    std::fs::write(&file, vec![b'2'; 5000]).expect("rewrite");
+    let changed = fetch().await;
+    assert_eq!(&changed[..], &vec![b'2'; 5000][..]);
+    assert_eq!(&first[..], &vec![b'1'; 4096][..]);
+
+    // The same length, told apart by the mtime alone.
+    let later = std::time::SystemTime::now() + Duration::from_secs(60);
+    std::fs::write(&file, vec![b'3'; 5000]).expect("rewrite");
+    std::fs::File::options()
+        .write(true)
+        .open(&file)
+        .and_then(|file| file.set_modified(later))
+        .expect("mtime");
+    assert_eq!(&fetch().await[..], &vec![b'3'; 5000][..]);
+    assert_eq!(&changed[..], &vec![b'2'; 5000][..]);
 }
 
 /// sa-07
@@ -591,6 +689,49 @@ async fn a_viewer_that_stops_reading_is_dropped() {
         let session = running.server.default_session().expect("default session");
         assert_eq!(session.client_count(), 0, "http={enable_http}");
     }
+}
+
+/// s3-01: a socket takes more only after much of its buffer has drained, so a
+/// slow viewer can leave it accepting nothing for longer than the limit while
+/// it reads all along.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_slow_viewer_that_keeps_reading_stays() {
+    // A limit of 10 s.
+    let running = start(|c| c.keepalive_interval = 1);
+    let socket = tokio::net::TcpSocket::new_v4().expect("socket");
+    socket.set_recv_buffer_size(32 * 1024).expect("buffer");
+    let stream = socket
+        .connect(([127, 0, 0, 1], running.port).into())
+        .await
+        .expect("connect");
+    let url = format!("ws://127.0.0.1:{}/ws", running.port);
+    let (mut ws, _) = tokio_tungstenite::client_async(url, stream)
+        .await
+        .expect("upgrade");
+    settles_at(&running.server, 1, Duration::from_secs(5)).await;
+
+    let server = Arc::clone(&running.server);
+    let output = tokio::spawn(async move {
+        let data = noise(10_000);
+        loop {
+            server.broadcast(ServerMessage::output(data.clone()));
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    });
+    // About 50 kB/s, past three limits.
+    let until = tokio::time::Instant::now() + Duration::from_secs(32);
+    while tokio::time::Instant::now() < until {
+        let mut read = 0;
+        while read < 10_000 {
+            let message = ws.next().await.expect("open").expect("no reset");
+            assert!(!message.is_close(), "closed: {message:?}");
+            read += message.len();
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    output.abort();
+    assert_eq!(running.server.default_session().unwrap().client_count(), 1);
 }
 
 /// STREAMCONN-03: shutdown must not wait for the peer to read.
@@ -1739,31 +1880,46 @@ async fn unread_input_does_not_cost_the_client_the_shutdown_code() {
     }
 }
 
+/// Over the client cap, both listeners answer 503 instead of upgrading. The
+/// request goes alone: input behind it may meet a server that has already
+/// closed, which fails the send and can lose the reply.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn unread_input_does_not_cost_a_refused_client_the_close_code() {
-    for (enable_http, path) in [(false, "/ws"), (true, "/ws")] {
+async fn a_client_over_the_cap_is_refused_before_the_upgrade() {
+    for enable_http in [false, true] {
         let running = start(|c| {
             c.enable_http = enable_http;
             c.max_clients = 1;
         });
         let _first = stalled_viewer(&running, "").await;
         settles_at(&running.server, 1, Duration::from_secs(5)).await;
-        let mut request = upgrade(path, running.port, "").into_bytes();
-        request = followed_by_input(&request);
-        let mut stream = TcpStream::connect(("127.0.0.1", running.port))
-            .await
-            .expect("connect");
-        stream.write_all(&request).await.expect("send");
-        let mut head = Vec::new();
-        while !head.ends_with(b"\r\n\r\n") {
-            head.push(stream.read_u8().await.expect("head"));
-        }
-        if !head.starts_with(b"HTTP/1.1 101") {
-            continue; // the websocket-only listener refuses before upgrading
-        }
-        let code = close_code_then_end(&mut stream).await;
-        assert_eq!(code, 1013, "http={enable_http} {path}");
+        let (head, _stream) = open(&running, upgrade("/ws", running.port, "")).await;
+        assert_eq!(status(&head), "503", "http={enable_http}: {head}");
     }
+}
+
+/// A full session refuses after the upgrade, with input unread. HTTP listener
+/// only: the websocket-only one fails a handshake with bytes behind it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn unread_input_does_not_cost_a_refused_client_the_close_code() {
+    let running = start(|c| {
+        c.enable_http = true;
+        c.max_clients_per_session = 1;
+    });
+    let mut first = stalled_viewer(&running, "").await;
+    // The server sends nothing before the viewer holds its session seat.
+    first.read_u8().await.expect("first frame");
+    let request = followed_by_input(upgrade("/ws", running.port, "").as_bytes());
+    let mut stream = TcpStream::connect(("127.0.0.1", running.port))
+        .await
+        .expect("connect");
+    stream.write_all(&request).await.expect("send");
+    let mut head = Vec::new();
+    while !head.ends_with(b"\r\n\r\n") {
+        head.push(stream.read_u8().await.expect("head"));
+    }
+    let head = String::from_utf8_lossy(&head);
+    assert_eq!(status(&head), "101", "{head}");
+    assert_eq!(close_code_then_end(&mut stream).await, 1013);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

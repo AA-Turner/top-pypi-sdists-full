@@ -50,6 +50,7 @@ from shipmill.commands.window import NoWindow
 from shipmill.commands.window import read as read_window
 from shipmill.domain.errors import ShipmillError
 from shipmill.domain.gate import (
+    spec_format,
     watch_chains,
     watch_expedite,
     watch_facts,
@@ -669,10 +670,10 @@ def direction_check_command(root: Path, branch: str, tool: str | None) -> list[s
 
 
 def direction_problems(root: Path, branch: str, tool: str | None, execute: Spawn = spawn) -> list[str]:
-    """The problems `shipmill product check --ref origin/<branch> --local` names, one per line; none
-    for a well-formed direction (exit 0). An exit 1 that names none, or any other exit, stops
-    the watch, never read as a direction; PyPI's wait for the pinned CLI raises
-    PypiWait (#597)"""
+    """The problems `shipmill product check --ref origin/<branch> --local` names in its JSON; none
+    for a well-formed direction (exit 0). An exit 1 whose answer names none, a crash's included, or
+    any other exit, stops the watch, never read as a direction; PyPI's wait for the pinned CLI
+    raises PypiWait (#597)"""
     cmd = direction_check_command(root, branch, tool)
     proc = pinned(cmd, lambda c: execute(c, root, None))
     version = unserved(cmd, proc)
@@ -680,10 +681,22 @@ def direction_problems(root: Path, branch: str, tool: str | None, execute: Spawn
         raise PypiWait(version)
     if proc.returncode == 0:
         return []
-    problems = [line.strip() for line in proc.stdout.splitlines() if line.strip()]
-    if proc.returncode == 1 and problems:
+    problems = broken_rules(proc.stdout) if proc.returncode == 1 else []
+    if problems:
         return problems
-    raise WatchRefused(f"{' '.join(cmd)}: exit {proc.returncode}: {(proc.stderr or proc.stdout).strip()}")
+    raise WatchRefused(f"{' '.join(cmd)}: exit {proc.returncode}: {child_failure(proc) or proc.stdout.strip()}")
+
+
+def broken_rules(printed: str) -> list[str]:
+    """The problems of the check's answer; none for a refusal, a crash, or what is no answer of it"""
+    try:
+        answer = json.loads(printed)
+    except ValueError:
+        return []
+    if not isinstance(answer, dict) or answer.get("ok") is not True:
+        return []
+    problems = answer.get("problems")
+    return [str(problem) for problem in problems] if isinstance(problems, list) else []
 
 
 def direction_state(w: Watch, branch: str, execute: Spawn = spawn, read: watch_reads.Read = output) -> Direction:
@@ -892,17 +905,11 @@ def spec_rows(
     none reads BLOCKED or UNBLOCKED on the pull request that added it. The pull request is read
     (one git log and one gh read) only for a spec the first two leave, so a repo whose
     approved specs are split reads nothing of GitHub here. A spec reads as `script specs check` reads it"""
-    from shipmill.scripts import specs  # noqa: PLC0415 - loaded the first time a spec is read (S-148-9)
-
     environ = gh_call.environ()
-
-    def named(name: str) -> bool:
-        return name not in specs.NOT_SPECS and specs.NAME.match(name) is not None
-
     linked = watch_issues.linked_specs(issues)
     rows: list[WatchRow] = []
-    for path, text in watch_checkout.branch_specs(root, branch, environ, named):
-        spec, _ = specs.parse(Path(path), text)
+    for path, text in watch_checkout.branch_specs(root, branch, environ, spec_format.is_spec):
+        spec, _ = spec_format.parse(Path(path), text)
         if spec is None or spec.status != "approved" or spec.issues or path in linked:
             continue
         sha = watch_checkout.adding_commit(root, branch, path, environ)
@@ -1072,7 +1079,7 @@ def upstream_rows(w: Watch, read: UpstreamRead = read_upstream) -> list[WatchRow
         if waits is not None and waits == plugin_version():
             return [pypi_wait_row(waits, "upstream reports")]
         return [watch_upstream.upstream_unreadable_row(w.repo, w.root, f"error: {reason(exc)}", UPSTREAM_STATE)]
-    return watch_upstream.upstream_report_rows(w.repo, found.rows)
+    return watch_upstream.upstream_report_rows(w.repo, found.rows, " ".join(shipmill_cli(w.asked.tool)))
 
 
 # -- this host: its sessions, its gate and its plugin -----------------------------------------------
@@ -1235,7 +1242,7 @@ def path_cli(
 def shipmill_rows(repo: str, root: Path, *, host_wide: bool, home: Path | None = None) -> list[WatchRow]:
     """The host's shipmill plugin against shipmill's latest release, the marketplace's (S-031-2).
     host_wide counts every keyed install on the host in PLUGIN_SHADOWING, as shipmill factory
-    reports it; a repo's report (doctor, setup_state.py, status, the watch) counts only those
+    reports it; a repo's report (doctor, `state setup`, status, the watch) counts only those
     keyed on the repo's folders (repo_folders, #764). home: the home folder (default: this
     process's)"""
     environ = gh_call.environ()

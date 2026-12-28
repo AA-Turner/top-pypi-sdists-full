@@ -140,7 +140,7 @@ def calculate_induced_velocity_horseshoe(
     # Handle the special case where the field point is on one of the legs (either bound or trailing)
     def smoothed_inv(x, radius=vortex_core_radius):
         """Approximate 1/x with a function that sharply goes to 0 in the x -> 0 limit."""
-        if np.is_casadi_type(radius) or np.any(radius != 0):
+        if np.is_symbolic(radius) or np.any(radius != 0):
             return x / (x**2 + radius**2)
         else:
             return 1 / x
@@ -169,7 +169,17 @@ def calculate_induced_velocity_horseshoe(
 
     ### Calculate Vij
 
-    term1 = (norm_a_inv + norm_b_inv) * smoothed_inv(norm_a * norm_b + a_dot_b)
+    # |a||b| + a.b is about 2 d^2 at a distance d from the middle of the bound leg: an area, so its core is the square.
+    # On the leg, a and b point opposite ways and |a||b| + a.b cancels, so compute it as |v|^2 / (2 |a||b|), with
+    # v = |b| a + |a| b, which is near 0 there without cancellation.
+    v_x = norm_b * a_x + norm_a * b_x
+    v_y = norm_b * a_y + norm_a * b_y
+    v_z = norm_b * a_z + norm_a * b_z
+    term1 = (norm_a_inv + norm_b_inv) * smoothed_inv(
+        (v_x**2 + v_y**2 + v_z**2)
+        * smoothed_inv(2 * norm_a * norm_b, vortex_core_radius**2),
+        vortex_core_radius**2,
+    )
     term2 = norm_a_inv * smoothed_inv(norm_a - a_dot_u, trailing_vortex_core_radius)
     term3 = norm_b_inv * smoothed_inv(norm_b - b_dot_u, trailing_vortex_core_radius)
     if bound_solid_core_radius is not None:

@@ -68,6 +68,12 @@ const uint8_t _ch_TRACABLE_INSTRUCTIONS[256] = {
     [CONVERT_VALUE] = 1,
     [LOAD_COMMON_CONSTANT] = 1,
 #endif
+#ifdef FORMAT_SIMPLE
+    [FORMAT_SIMPLE] = 1,
+#endif
+#ifdef FORMAT_WITH_SPEC
+    [FORMAT_WITH_SPEC] = 1,
+#endif
     [UNARY_NOT] = 1,
     [SET_ADD] = 1,
     [IS_OP] = 1,
@@ -102,26 +108,17 @@ pyint_as_int(PyObject * pyint, int *pint)
 
 static void trace_frame(PyFrameObject *frame)
 {
-#if PY_VERSION_HEX >= 0x03000000
     PyObject_SetAttrString((PyObject*)frame, "f_trace_opcodes", Py_True);
     PyObject_SetAttrString((PyObject*)frame, "f_trace_lines", Py_False);
-#else
-    frame->f_trace_lines = 0;
-    frame->f_trace_opcodes = 1;
-#endif
 }
 
 static void dont_trace_frame(PyFrameObject *frame)
 {
-#if PY_VERSION_HEX >= 0x03000000
     PyObject_SetAttrString((PyObject*)frame, "f_trace_opcodes", Py_False);
     PyObject_SetAttrString((PyObject*)frame, "f_trace_lines", Py_False);
-#else
-    frame->f_trace = NULL;
-    frame->f_trace_lines = 0;
-    frame->f_trace_opcodes = 0;
-#endif
 }
+
+#define CH_DEADLINE_CHECK_INTERVAL 64
 
 static int
 CTracer_init(CTracer *self, PyObject *args_unused, PyObject *kwds_unused)
@@ -139,6 +136,8 @@ CTracer_init(CTracer *self, PyObject *args_unused, PyObject *kwds_unused)
     self->monitoring_tool_id = -1;
     self->set_local_events = NULL;
     self->instruction_event = 0;
+    self->deadline_check = NULL;
+    self->deadline_check_countdown = CH_DEADLINE_CHECK_INTERVAL;
     return RET_OK;
 }
 
@@ -146,12 +145,14 @@ static void
 CTracer_dealloc(CTracer *self)
 {
     Py_XDECREF(self->set_local_events);
+    Py_XDECREF(self->deadline_check);
     ModuleVec* modules = &self->modules;
     for(int i=0; i< modules->count; i++) {
         Py_DECREF(modules->items[i]);
     }
     FrameNextIandCallbackVec* callbacks = &self->postop_callbacks;
     for(int i=0; i< callbacks->count; i++) {
+        Py_XDECREF(callbacks->items[i].frame);
         Py_XDECREF(callbacks->items[i].callback);
     }
     PyMem_Free(self->postop_callbacks.items);
@@ -405,29 +406,60 @@ static void repr_print(PyObject *obj) {
     Py_XDECREF(str);
 }
 
+// Whether the instruction at `lasti` can jump backward.
+static BOOL
+is_loop_back_edge(const unsigned char *code_bytes, int lasti)
+{
+    int opcode = code_bytes[lasti];
+#if PY_VERSION_HEX >= 0x030C0000
+    return opcode == JUMP_BACKWARD;
+#elif PY_VERSION_HEX >= 0x030B0000
+    return (opcode == JUMP_BACKWARD ||
+            opcode == POP_JUMP_BACKWARD_IF_FALSE ||
+            opcode == POP_JUMP_BACKWARD_IF_TRUE ||
+            opcode == POP_JUMP_BACKWARD_IF_NONE ||
+            opcode == POP_JUMP_BACKWARD_IF_NOT_NONE);
+#else
+    if (opcode != JUMP_ABSOLUTE && opcode != POP_JUMP_IF_FALSE && opcode != POP_JUMP_IF_TRUE) {
+        return FALSE;
+    }
+    int target = code_bytes[lasti + 1];
+    int shift = 8;
+    for (int i = lasti - 2; i >= 0 && code_bytes[i] == EXTENDED_ARG; i -= 2) {
+        target |= code_bytes[i + 1] << shift;
+        shift += 8;
+    }
+    target *= 2;  // Python 3.10 jump targets count instructions, not bytes
+    return target <= lasti;
+#endif
+}
+
 static int
 CTracer_handle_opcode(CTracer *self, PyCodeObject* pCode, int lasti)
 {
+    PyObject* code_bytes_object = PyCode_GetCode(pCode);
+    unsigned char * code_bytes = (unsigned char *)PyBytes_AS_STRING(code_bytes_object);
+    BOOL at_loop_back_edge = is_loop_back_edge(code_bytes, lasti);
 
 #if CH_STACK_COMPUTATION
-if (!self->trace_all_opcodes) {
-    int64_t *stacks = _ch_get_stacks(pCode);
-    uint8_t at_enabled_position = stacks[lasti / 2] & 1;
-    if (!at_enabled_position) {
-        return RET_DISABLE_TRACING;
+    if (!self->trace_all_opcodes && !at_loop_back_edge) {
+        int64_t *stacks = _ch_get_stacks(pCode);
+        uint8_t at_enabled_position = stacks[lasti / 2] & 1;
+        if (!at_enabled_position) {
+            Py_DECREF(code_bytes_object);
+            return RET_DISABLE_TRACING;
+        }
     }
-}
 #elif PY_VERSION_HEX >= 0x030E0000
 // Python 3.14+
-    if (!self->trace_all_opcodes) {
-        PyBytesObject *code_bytes = (PyBytesObject *)PyCode_GetCode(pCode);
-        int opcode = code_bytes->ob_sval[lasti];
+    if (!self->trace_all_opcodes && !at_loop_back_edge) {
+        int opcode = code_bytes[lasti];
         int last_opcode = 255;
         uint8_t at_enabled_position = _ch_TRACABLE_INSTRUCTIONS[opcode];
         uint8_t last_instr_enabled = 0;
         if (lasti > 1) {
             // TODO: This seems wrong; it doesn't account for extended args or cache entries;
-            last_opcode = code_bytes->ob_sval[lasti - 2];
+            last_opcode = code_bytes[lasti - 2];
             last_instr_enabled = _ch_TRACABLE_INSTRUCTIONS[last_opcode];
         }
         // printf("lasti: %d, func: %s, opcode: %s, last opcode (%s) enabled: %d -> %d\n",  lasti,
@@ -439,6 +471,7 @@ if (!self->trace_all_opcodes) {
         //     );
 
         if ((!last_instr_enabled) && (!at_enabled_position)) {
+            Py_DECREF(code_bytes_object);
             return RET_DISABLE_TRACING;
         }
     }
@@ -447,12 +480,35 @@ if (!self->trace_all_opcodes) {
     int ret = RET_OK;
 
     PyFrameObject* frame = PyEval_GetFrame();
-    PyObject* code_bytes_object = PyCode_GetCode(pCode);
-    unsigned char * code_bytes = (unsigned char *)PyBytes_AS_STRING(code_bytes_object);
 
     self->handling = TRUE;
 
     FrameNextIandCallbackVec* vec = &self->postop_callbacks;
+    while (vec->count > 0) {
+        FrameNextIandCallback stale = vec->items[vec->count - 1];
+        if (stale.frame == frame) {
+            break;
+        }
+        PyFrameObject *ancestor = frame;
+        Py_XINCREF(ancestor);
+        BOOL is_active_ancestor = FALSE;
+        while (ancestor != NULL) {
+            if (ancestor == stale.frame) {
+                is_active_ancestor = TRUE;
+                Py_DECREF(ancestor);
+                break;
+            }
+            PyFrameObject *back = PyFrame_GetBack(ancestor);
+            Py_DECREF(ancestor);
+            ancestor = back;
+        }
+        if (is_active_ancestor) {
+            break;
+        }
+        vec->count--;
+        Py_DECREF(stale.frame);
+        Py_DECREF(stale.callback);
+    }
     int cb_count = vec->count;
     if (cb_count > 0)
     {
@@ -462,7 +518,16 @@ if (!self->trace_all_opcodes) {
         {
             if (fcb.expected_i != PyFrame_GetLasti(frame)) {
                 // Most likely, we fell into an exception handler and should not execute the callback.
-                // fprintf(stderr, "UNEXPECTED lasti: %x %d %d, dropping callback\n", fcb.frame, fcb.expected_i, PyFrame_GetLasti(frame));
+                int lasti = PyFrame_GetLasti(frame);
+                while (vec->count > 0) {
+                    FrameNextIandCallback stale = vec->items[vec->count - 1];
+                    if (stale.frame != frame || stale.expected_i == lasti) {
+                        break;
+                    }
+                    vec->count--;
+                    Py_DECREF(stale.frame);
+                    Py_DECREF(stale.callback);
+                }
             } else {
                 PyObject* cb = fcb.callback;
                 PyObject* result = NULL;
@@ -472,14 +537,32 @@ if (!self->trace_all_opcodes) {
                     self->handling = FALSE;
                     Py_XDECREF(code_bytes_object);
                     vec->count--;
+                    Py_DECREF(fcb.frame);
                     Py_DECREF(cb);
                     return RET_ERROR;
                 }
                 Py_DECREF(result);
                 vec->count--;
+                Py_DECREF(fcb.frame);
                 Py_DECREF(cb);
             }
         }
+    }
+
+    if (self->deadline_check_countdown > 0) {
+        self->deadline_check_countdown--;
+    }
+    if (self->deadline_check != NULL && self->deadline_check_countdown == 0
+            && at_loop_back_edge) {
+        self->deadline_check_countdown = CH_DEADLINE_CHECK_INTERVAL;
+        PyObject* result = PyObject_CallObject(self->deadline_check, NULL);
+        if (result == NULL) {
+            Py_CLEAR(self->deadline_check);
+            self->handling = FALSE;
+            Py_XDECREF(code_bytes_object);
+            return RET_ERROR;
+        }
+        Py_DECREF(result);
     }
 
     int opcode = code_bytes[lasti];
@@ -681,9 +764,14 @@ CTracer_push_postop_callback(CTracer *self, PyObject *args)
     }
 #endif
     Py_INCREF(callback);
+    Py_INCREF(frame);
     // TODO: if we add branching opcodes, there will be two possible next instruction locations:
     FrameNextIandCallback fcb = {frame, PyFrame_GetLasti(frame) + 2, callback};
-    push_framecb(&self->postop_callbacks, fcb);
+    if (push_framecb(&self->postop_callbacks, fcb) < 0) {
+        Py_DECREF(frame);
+        Py_DECREF(callback);
+        return PyErr_NoMemory();
+    }
     Py_RETURN_NONE;
 }
 
@@ -777,17 +865,10 @@ CTracer_start_internal(CTracer *self, BOOL all_frames)
 #else
     // Enable opcode tracing in all callers:
     PyFrameObject * frame = PyEval_GetFrame();
-#if PY_VERSION_HEX < 0x03000000
-    while(frame != NULL && frame->f_trace_opcodes != 1) {
-        trace_frame(frame);
-        frame = _PyFrame_GetBackBorrow(frame);
-    }
-#else
     while(frame != NULL) {
         trace_frame(frame);
         frame = _PyFrame_GetBackBorrow(frame);
     }
-#endif
     PyEval_SetTrace((Py_tracefunc)CTracer_trace, (PyObject*)self);
     self->enabled = TRUE;
     return 0;
@@ -966,6 +1047,25 @@ CTracer_instruction_monitor(CTracer *self, PyObject *args)
 }
 
 static PyObject *
+CTracer_set_deadline_check(CTracer *self, PyObject *args)
+{
+    PyObject *check;
+    if (!PyArg_ParseTuple(args, "O", &check)) {
+        return NULL;
+    }
+    if (check == Py_None) {
+        check = NULL;
+    } else if (!PyCallable_Check(check)) {
+        PyErr_SetString(PyExc_TypeError, "expected a callable or None");
+        return NULL;
+    }
+    Py_XINCREF(check);
+    Py_XSETREF(self->deadline_check, check);
+    self->deadline_check_countdown = CH_DEADLINE_CHECK_INTERVAL;
+    Py_RETURN_NONE;
+}
+
+static PyObject *
 CTracer_is_handling(CTracer *self, PyObject *args_unused)
 {
     return PyBool_FromLong(self->handling);
@@ -1009,6 +1109,9 @@ CTracer_methods[] = {
 
     { "is_handling", (PyCFunction) CTracer_is_handling, METH_VARARGS,
             PyDoc_STR("Check if the tracer is currently handling an opcode") },
+
+    { "set_deadline_check", (PyCFunction) CTracer_set_deadline_check, METH_VARARGS,
+            PyDoc_STR("Set a callable (or None) to run periodically at loop back-edges while tracing; it is cleared after it raises") },
 
     { "push_postop_callback", (PyCFunction) CTracer_push_postop_callback, METH_VARARGS,
             PyDoc_STR("Add a post-op callback") },
@@ -1214,15 +1317,10 @@ static PyObject **crosshair_tracers_stack_lookup(PyFrameObject *frame, int index
     int stacktop = interpreterFrame->stacktop;
     return &(interpreterFrame->localsplus[stacktop + index]);
 }
-#elif PY_VERSION_HEX >= 0x030A0000
+#else
 // Python 3.10
 static PyObject **crosshair_tracers_stack_lookup(PyFrameObject *frame, int index) {
     return &(frame->f_valuestack[frame->f_stackdepth + index]);
-}
-#else
-// Python 3.9
-static PyObject **crosshair_tracers_stack_lookup(PyFrameObject *frame, int index) {
-    return &(frame->f_stacktop[index]);
 }
 #endif
 
@@ -1667,10 +1765,25 @@ crosshair_tracers_normalize_call_target_impl(
             if (target_name == NULL) {
                 goto error;
             }
-            PyObject *typelevel_target = PyObject_GetAttr(
-                (PyObject *)Py_TYPE(bound_self),
-                target_name
+            // A method-wrapper's __objclass__ is the class that defines the slot,
+            // which differs from the type of __self__ when bound via super().
+            PyObject *lookup_type = NULL;
+            int has_objclass = crosshair_tracers_generic_getattr_optional(
+                target_obj,
+                "__objclass__",
+                &lookup_type
             );
+            if (has_objclass < 0) {
+                Py_DECREF(target_name);
+                goto error;
+            }
+            if (!has_objclass || !PyType_Check(lookup_type)) {
+                Py_XDECREF(lookup_type);
+                lookup_type = (PyObject *)Py_TYPE(bound_self);
+                Py_INCREF(lookup_type);
+            }
+            PyObject *typelevel_target = PyObject_GetAttr(lookup_type, target_name);
+            Py_DECREF(lookup_type);
             Py_DECREF(target_name);
             if (typelevel_target == NULL) {
                 if (PyErr_ExceptionMatches(PyExc_AttributeError)) {

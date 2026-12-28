@@ -4,9 +4,11 @@
 
 from __future__ import annotations
 
-import heapq
+import ctypes
 from collections.abc import Sequence
 from dataclasses import dataclass
+
+from tkv.kernels.cuda.prefill import choice
 
 #: Plan names, also the probe arms' pins (``tile["wave_plan"]``).
 NARROW, WIDE, COMPOSED = "narrow", "wide", "composed"
@@ -25,18 +27,13 @@ class WaveCosts:
     def time(self, m_tiles: Sequence[int], items_per_mb: int, sms: int) -> float:
         """Makespan of a launch of the m-blocks ``m_tiles`` (key tiles each, in
         hand-out order), ``items_per_mb`` CTAs per m-block, on this build's slots."""
-        if not m_tiles:
-            return 0.0
-        slots = max(1, int(sms) * max(1, int(self.ctas_per_sm)))
-        free = [0.0] * slots  # a heap of the times each slot frees
-        end = 0.0
-        for t in m_tiles:
-            cost = self.per_cta + self.per_tile * max(0, int(t))
-            for _ in range(max(1, int(items_per_mb))):
-                done = heapq.heappop(free) + cost
-                heapq.heappush(free, done)
-                end = max(end, done)
-        return end
+        tiles = choice.int64s(m_tiles)
+        return choice.library().makespan(
+            tiles, len(tiles), int(items_per_mb), int(sms), self._struct()
+        )
+
+    def _struct(self) -> choice.WaveCosts:
+        return choice.WaveCosts(self.per_tile, self.per_cta, int(self.ctas_per_sm))
 
 
 @dataclass(frozen=True)
@@ -56,9 +53,9 @@ class WavePlan:
 
 def composed_wide_m_blocks(m_blocks: int, items_per_mb: int, wide_slots: int) -> int:
     "Returns the number of m-blocks assigned to WIDE in a composed plan."
-    m, ipm, slots = int(m_blocks), max(1, int(items_per_mb)), max(1, int(wide_slots))
-    f = (m * ipm // slots) * slots // ipm
-    return f if 0 < f < m else 0
+    return choice.library().composed_wide_m_blocks(
+        int(m_blocks), int(items_per_mb), int(wide_slots)
+    )
 
 
 def choose_wave_plan(
@@ -70,25 +67,14 @@ def choose_wave_plan(
     wide: WaveCosts,
 ) -> WavePlan:
     "Chooses the lowest-cost layout plan for the given grid."
-    tiles = list(m_tiles)
-    m, ipm = len(tiles), max(1, int(items_per_mb))
-    wide_slots = int(sms) * max(1, int(wide.ctas_per_sm))
-    opts = [(NARROW, narrow.time(tiles, ipm, sms), 0)]
-    # A WIDE grid runs alone only in whole WIDE waves: a part-empty last wave
-    # leaves its SMs one CTA, half the rows the wave was priced at, which a
-    # per-CTA price cannot see (and the cost measurement cannot resolve the
-    # few percent it decides). A grid that is not whole waves is composed.
-    if (m * ipm) % wide_slots == 0:
-        opts.append((WIDE, wide.time(tiles, ipm, sms), 0))
-    f = composed_wide_m_blocks(m, ipm, wide_slots)
-    if f:
-        t = wide.time(tiles[:f], ipm, sms) + narrow.time(tiles[f:], ipm, sms) + narrow.per_cta
-        opts.append((COMPOSED, t, f))
-    best = min(opts, key=lambda o: o[1])  # min keeps the first of equal times
+    tiles, got = choice.int64s(m_tiles), choice.WavePlan()
+    choice.library().waves(
+        tiles, len(tiles), int(items_per_mb), int(sms), narrow._struct(), wide._struct(), got
+    )
     return WavePlan(
-        kind=best[0],
-        wide_m_blocks=best[2],
-        predicted_us=tuple((name, round(t, 3)) for name, t, _ in opts),
+        kind=PLANS[got.kind],
+        wide_m_blocks=got.wide_m_blocks,
+        predicted_us=tuple((PLANS[i], round(us, 3)) for i, us in enumerate(got.us) if us >= 0),
     )
 
 
@@ -106,21 +92,15 @@ def m_block_tiles(
     splits: int = 1,
 ) -> list[int]:
     "Returns key-tile counts for each m-block in launch order."
-    q0 = int(keys) - int(total_q)
-    m = -(-int(total_q) * int(gqa) // int(tile_m))
-    end = int(kv_hi) if int(kv_hi) > 0 else int(keys)
-    out = []
-    for fm in range(m):
-        r0 = (m - 1 - fm) * int(tile_m)
-        t_first = r0 // int(gqa)
-        t_last = min(int(total_q), -(-(r0 + int(tile_m)) // int(gqa)))
-        hi = min(end, q0 + t_last if causal else int(keys))
-        lo = int(kv_lo)
-        if int(window_left) >= 0:
-            lo = max(lo, q0 + t_first - int(window_left))
-        tiles = max(0, -(-hi // int(tile_n)) - max(0, lo) // int(tile_n))
-        out.append(-(-tiles // max(1, int(splits))))
-    return out
+    ask = choice.Walk(
+        int(total_q), int(gqa), int(keys), int(causal), int(window_left), int(kv_lo), int(kv_hi),
+        int(splits), int(tile_m), int(tile_n),
+    )  # fmt: skip
+    n = -(-ask.total_q * ask.gqa // ask.tile_m)
+    out = (ctypes.c_int64 * n)()
+    if choice.library().m_block_tiles(ask, out, n) != n:
+        raise RuntimeError(f"the grid of {total_q} rows does not hold {n} m-blocks")
+    return list(out)
 
 
 __all__ = [

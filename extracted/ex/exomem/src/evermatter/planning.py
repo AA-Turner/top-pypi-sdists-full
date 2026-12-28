@@ -365,6 +365,69 @@ def _missing_parent_rule(
     return rule, f"with lifecycle archived and a finished status ({finished}) it needs none"
 
 
+def _parent_refusal_rule(
+    planning_values: PlanningValues, values: Mapping[str, Any], parents: Sequence[str],
+    stored: Mapping[str, Any] | None,
+) -> str:
+    """What the refusal of a committed item without a parent says beside its base, in whole reasons.
+
+    The inbox comes first, because there the item stays the promise that the person made.
+    """
+    rule, *way = _missing_parent_rule(planning_values, values, parents)
+    room = collections.REFUSAL_MESSAGE_MAX_BYTES - len(f"{_RELATION_REFUSAL}; ".encode())
+    for reason in (
+        *_inbox_reason(planning_values, values, stored), *_commitment_cause(planning_values, values, stored), *way,
+    ):
+        if len(f"{rule}; {reason}".encode()) <= room:
+            rule = f"{rule}; {reason}"
+    return rule
+
+
+def inbox_way(
+    planning_values: PlanningValues, values: Mapping[str, Any], stored: Mapping[str, Any] | None = None,
+) -> tuple[str, tuple[str, ...]] | None:
+    """The horizon and up to two open statuses with which an item of these values stands without a parent, or None."""
+    horizon = next((name for name in planning_values.values("horizon") if _in_inbox({"horizon": name})), None)
+    if horizon is None:
+        return None
+    statuses = tuple(
+        name for name in planning_values.values("status") if planning_values.planning_class(name) == "open"
+        and not _status_needs(planning_values, {**values, "horizon": horizon, "status": name}, {}, stored)
+    )
+    return (horizon, statuses[:2]) if statuses else None
+
+
+def _inbox_reason(
+    planning_values: PlanningValues, values: Mapping[str, Any], stored: Mapping[str, Any] | None,
+) -> tuple[str, ...]:
+    """The way into the inbox for an open item. One that is finished does not open again for want of a parent."""
+    try:
+        if planning_values.planning_class(values.get("status")) != "open":
+            return ()
+        way = inbox_way(planning_values, values, stored)
+    except (Unavailable, CollectionError):
+        return ()
+    return (f"with horizon {way[0]} and status {' or '.join(way[1])} it needs none",) if way else ()
+
+
+def _commitment_cause(
+    planning_values: PlanningValues, values: Mapping[str, Any], stored: Mapping[str, Any] | None,
+) -> tuple[str, ...]:
+    """That an edit made the item committed, when its other fields stand with the commitment that is stored.
+
+    An add gets no such reason: another commitment would store a promise as something that nobody agreed.
+    """
+    if stored is None:
+        return ()
+    before = {**values, COMMITMENT_FIELD: stored.get(COMMITMENT_FIELD)}
+    try:
+        lands = not _committed(before) and not _status_needs(planning_values, before, {}, stored)
+    except (Unavailable, CollectionError):
+        return ()
+    cause = f"{COMMITMENT_FIELD} {values.get(COMMITMENT_FIELD)} needs a parent here"
+    return (f"{cause}; without that field the change saves",) if lands else ()
+
+
 def _governed(
     planning_values: PlanningValues,
     values: Mapping[str, Any],
@@ -531,7 +594,7 @@ def new_item_parent_refusal(
     except Unavailable:
         return None
     parents = () if definition is None else tuple(definition.attributes.get("parents") or ())
-    return _rule_refusal(True, "; ".join(_missing_parent_rule(planning_values, values, parents))) if parents else None
+    return _rule_refusal(True, _parent_refusal_rule(planning_values, values, parents, None)) if parents else None
 
 
 def _governed_refusal(
@@ -854,22 +917,22 @@ def _with_default_scaffold(
             additions.append(f"  relationships: [{', '.join(relationships)}]")
     if "views" not in declared:
         # Kept explicit so the ordinary YAML remains obvious to a human editor.
+        from .collection_store import types
+
+        shipped = {view["name"]: view["filters"] for view in types.builtin_types()["planning"].views}
         additions.append("views:")
-        for value in PlanningValues(vault_root).values("horizon"):
-            horizon = _yaml_scalar(value)
-            additions.extend(
-                (
-                    f"  {horizon}:",
-                    "    query:",
-                    "      filters:",
-                    "        - column: lifecycle",
-                    "          op: eq",
-                    "          value: active",
-                    "        - column: horizon",
-                    "          op: eq",
-                    f"          value: {horizon}",
-                )
-            )
+        for horizon in PlanningValues(vault_root).values("horizon"):
+            # The vault's own horizon selects its active items, as most shipped views do.
+            filters = shipped.get(horizon) or [
+                {"column": column, "op": "eq", "value": value}
+                for column, value in (("lifecycle", "active"), ("horizon", horizon))
+            ]
+            additions.extend((f"  {_yaml_scalar(horizon)}:", "    query:", "      filters:"))
+            for each in filters:
+                value = each["value"]
+                written = _yaml_scalar(value) if isinstance(value, str) else f"[{', '.join(map(_yaml_scalar, value))}]"
+                additions.extend(
+                    (f"        - column: {each['column']}", f"          op: {each['op']}", f"          value: {written}"))
     if not additions:
         return manifest_text
     insertion = newline.join(additions) + newline
@@ -2153,18 +2216,18 @@ def _status_needs(
     A refused value meets no rule. A refused status names no rule, so this names those that a planned and a
     committed status set, which the caller would meet next.
     """
-    # The candidate, planned, active, blocked and completed rules name shipped
-    # statuses, which are fixed; a vault status takes only its class rule below.
+    # The candidate, planned, active and blocked rules name shipped statuses,
+    # which are fixed; a vault status takes only its class rule below.
     status = values.get("status")
     lifecycle = values.get("lifecycle")
     commitment = None if "commitment" in refused else values.get("commitment")
     horizon = None if "horizon" in refused else values.get("horizon")
 
-    def lacking(*commitments: str, live: bool, inbox: bool = False) -> list[str]:
+    def lacking(*commitments: str, live: bool) -> list[str]:
         found = ["lifecycle active"] if live and lifecycle != "active" else []
         if commitment not in commitments:
             found.append("commitment " + " or ".join(commitments))
-        if horizon is None or (horizon == "inbox" and not inbox):
+        if horizon in (None, "inbox"):
             found.append(outside_inbox())
         return found
 
@@ -2175,19 +2238,19 @@ def _status_needs(
 
     if "status" in refused:
         rules = [] if commitment in ("considering", "committed") else ["planned needs commitment considering or committed"]
-        rules += [] if commitment == "committed" else ["active, blocked, and completed need committed"]
-        return rules + ([f"each needs {outside_inbox()}"] if horizon in (None, "inbox") else [])
+        rules += [] if commitment == "committed" else ["active and blocked need committed"]
+        return rules + ([f"planned, active and blocked need {outside_inbox()}"] if horizon in (None, "inbox") else [])
     needs: list[str] = []
     if status == "candidate":
         needs = ["lifecycle active"] if lifecycle != "active" else []
-        needs += [] if commitment in ("uncommitted", "committed") else ["commitment uncommitted"]
+        needs += [] if commitment in ("uncommitted", "committed") else ["commitment uncommitted or committed"]
         needs += ["horizon inbox"] if horizon != "inbox" else []
     elif status == "planned":
         needs = lacking("considering", "committed", live=True)
+    # A finished item takes any commitment and horizon, as a cancelled one does: what was done needs no plan first.
     # nosemgrep: ep-word-membership -- shipped statuses, whose rules are fixed; a vault status takes its class rule below (old debt, C4)
-    elif status in {"active", "blocked", "completed"}:
-        # A promise that was kept may stay in the inbox: nobody named a horizon for it.
-        needs = lacking("committed", live=status != "completed", inbox=status == "completed")
+    elif status in {"active", "blocked"}:
+        needs = lacking("committed", live=True)
     reasons = [f"status {status} needs " + " and ".join(needs)] if needs else []
     if lifecycle == "archived":
         unchanged = stored is not None and all(
@@ -2459,8 +2522,8 @@ def validate_hierarchy(
                 _rule_error(own, _item_parent_rule(write, key, values, allowed, own))
         elif parent is None:
             if required_parent:
-                _rule_error(
-                    own, "; ".join(_missing_parent_rule(_kind_values(write, key, values), values, allowed)) if own else "")
+                _rule_error(own, _parent_refusal_rule(
+                    _kind_values(write, key, values), values, allowed, write.stored) if own else "")
         else:
             target = plans.get(parent)
             if (

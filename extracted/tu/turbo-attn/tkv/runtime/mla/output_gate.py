@@ -59,6 +59,25 @@ def apply_output_gate(value: torch.Tensor, logits: torch.Tensor) -> torch.Tensor
 
     output = torch.empty(value.shape, device=value.device, dtype=value.dtype)
     if value.numel():
+        if value.dtype == torch.bfloat16 and logits.dtype == torch.bfloat16:
+            from tkv.libtkv import get_mla_glue, load_capi
+
+            capi, glue = load_capi(), get_mla_glue()
+            if capi is not None and glue is not None:
+                capi.mla_output_gate_bf16(
+                    glue,
+                    value,
+                    logits,
+                    output,
+                    value.shape[0],
+                    value.shape[1],
+                    value.shape[2],
+                    *value.stride(),
+                    *logits.stride(),
+                    1 if logits.shape[-1] == 1 else 0,
+                    torch.cuda.current_stream(value.device).cuda_stream,
+                )
+                return output
         with torch.cuda.device(value.device):
             _mla_output_gate[(triton.cdiv(value.numel(), 256),)](
                 value,

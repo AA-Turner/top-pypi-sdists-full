@@ -22,6 +22,19 @@ from typing import Any
 import torch
 import torch.nn.functional as F
 
+from tkv.kernels.loaders._importance_prefill import (
+    KeptPoolSnapshot,
+    PrefixS8Cache,
+)
+from tkv.kernels.loaders._importance_prefill import (
+    export_kept_chunks as _export_kept_chunks,
+)
+from tkv.kernels.loaders._importance_prefill import (
+    import_kept_chunks as _import_kept_chunks,
+)
+from tkv.kernels.loaders._importance_prefill import (
+    seed_prefill_batch as _seed_prefill_batch,
+)
 from tkv.kernels.loaders.ring import CHUNK, MAP, RingLayer, S8Ring, chunks_per_lane
 
 try:
@@ -39,6 +52,13 @@ ARBITRARY_RING_W = -1
 #: 1-bit-per-MAP-entry kept-bitmap appended to ``tag`` (``MAP // 32 = 2048`` int32s
 #: = ``1024`` uint64s = 8 KB L1-resident; 1 uint64 covers 64 chunks = 1,024 tokens).
 BITMAP_WORDS = MAP // 32
+
+#: On-device mass-emit header length in int32 words appended after the kept-bitmap
+#: in ``tag``: ``[k_chunks, max_qo_heads, lanes, max_seqs]``.
+MASS_HEADER_WORDS = 4
+
+#: Default per-chunk query-head stride for the on-device ``chunk_lse`` emit buffer.
+DEFAULT_MAX_QO_HEADS = 64
 
 
 def s8_quantize_rows(x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
@@ -106,8 +126,10 @@ if triton is not None:
         mass_sum_ptr,
         mass_cnt_ptr,
         is_win_ptr,
+        seq_lanes_ptr,
         dst_ptr,
         b_seqs,
+        max_seqs,
         rows,
         k_chunks,
         win_chunks,
@@ -120,6 +142,8 @@ if triton is not None:
         if seq >= b_seqs:
             return
         lane = tl.load(lanes_ptr + seq).to(tl.int64)
+        if seq < max_seqs:
+            tl.store(seq_lanes_ptr + seq, lane.to(tl.int32))
         slot = tl.load(slot_ptr + seq).to(tl.int64)
         if lane < 0 or slot < 0:
             tl.store(dst_ptr + seq, -1)
@@ -265,18 +289,6 @@ def _pow2(n: int) -> int:
 
 
 @dataclass
-class KeptPoolSnapshot:
-    """Radix-prefix-persistable snapshot of one lane's kept ``s8`` pool chunks."""
-
-    slot0: torch.Tensor  # [n_kept] int64
-    pos0: torch.Tensor  # [n_kept] int64
-    mass_sum: torch.Tensor  # [n_kept] float32
-    mass_cnt: torch.Tensor  # [n_kept] float32
-    # Per-layer (q_chunks: [2, n_kept * CHUNK, H_kv, D] int8, s_chunks: [2, n_kept * CHUNK, H_kv] fp32)
-    layer_rows: dict[Any, tuple[torch.Tensor, torch.Tensor]]
-
-
-@dataclass
 class ImportanceRingLayer:
     """Per-layer s8 storage backed by an :class:`ImportanceRing`."""
 
@@ -318,9 +330,12 @@ class ImportanceRing:
     pool_chunks: int
     chunk_slot0: torch.Tensor  # [lanes, k_chunks] int64
     chunk_pos0: torch.Tensor  # [lanes, k_chunks] int64
-    chunk_mass_sum: torch.Tensor  # [lanes, k_chunks] float32
-    chunk_mass_cnt: torch.Tensor  # [lanes, k_chunks] float32
+    chunk_mass_sum: torch.Tensor  # [lanes, k_chunks] float32 (view into tag tail)
+    chunk_mass_cnt: torch.Tensor  # [lanes, k_chunks] float32 (view into tag tail)
     chunk_is_win: torch.Tensor  # [lanes, k_chunks] int8
+    seq_lanes: torch.Tensor  # [lanes] int32 (view into tag tail)
+    chunk_lse: torch.Tensor  # [lanes * k_chunks, max_qo_heads] float32 (view into tag tail)
+    max_qo_heads: int = DEFAULT_MAX_QO_HEADS
 
     @property
     def w(self) -> int:
@@ -339,23 +354,64 @@ class ImportanceRing:
         return self.base.k_chunks
 
     @property
+    def lane_rows(self) -> int:
+        return self.base.lane_rows
+
+    @property
     def rows(self) -> int:
         return self.base.rows
+
+    @property
+    def entries(self) -> int:
+        return self.base.entries
+
+    def held_rows(self, slots: torch.Tensor) -> torch.Tensor:
+        return self.base.held_rows(slots)
 
     @property
     def tag(self) -> torch.Tensor:
         return self.base.tag
 
     @classmethod
-    def with_lanes(cls, *, w: int, lanes: int, device: Any, drafts: int = 0) -> ImportanceRing:
+    def with_lanes(
+        cls,
+        *,
+        w: int,
+        lanes: int,
+        device: Any,
+        drafts: int = 0,
+        max_qo_heads: int = DEFAULT_MAX_QO_HEADS,
+    ) -> ImportanceRing:
         base = S8Ring.with_lanes(w=w, lanes=lanes, device=device, drafts=drafts)
-        # Extend tag with the 8 KB L1-resident kept-bitmap (rows + MAP + BITMAP_WORDS)
-        ext_tag = torch.empty(base.rows + MAP + BITMAP_WORDS, dtype=torch.int32, device=device)
+        k_chunks = base.k_chunks
+        total_chunks = lanes * k_chunks
+        mqh = max(1, int(max_qo_heads))
+        base_tag = base.rows + MAP + BITMAP_WORDS
+        off_sum = base_tag + MASS_HEADER_WORDS
+        off_cnt = off_sum + total_chunks
+        off_lanes = off_cnt + total_chunks
+        off_lse = off_lanes + lanes
+        off_end = off_lse + total_chunks * mqh
+
+        # Extend tag with the 8 KB L1-resident kept-bitmap + on-device mass-emit tail:
+        # [rows tags | MAP map | BITMAP_WORDS bitmap | 4-word header | mass_sum | mass_cnt | seq_lanes | chunk_lse]
+        ext_tag = torch.empty(off_end, dtype=torch.int32, device=device)
         ext_tag[: base.rows].zero_()
         ext_tag[base.rows : base.rows + MAP].fill_(-1)
-        ext_tag[base.rows + MAP :].zero_()
+        ext_tag[base.rows + MAP : base_tag].zero_()
+        ext_tag[base_tag : base_tag + MASS_HEADER_WORDS] = torch.tensor(
+            [k_chunks, mqh, lanes, lanes], dtype=torch.int32, device=device
+        )
+        chunk_mass_sum = ext_tag[off_sum:off_cnt].view(torch.float32).view(lanes, k_chunks)
+        chunk_mass_cnt = ext_tag[off_cnt:off_lanes].view(torch.float32).view(lanes, k_chunks)
+        seq_lanes = ext_tag[off_lanes:off_lse]
+        chunk_lse = ext_tag[off_lse:off_end].view(torch.float32).view(total_chunks, mqh)
+        chunk_mass_sum.zero_()
+        chunk_mass_cnt.zero_()
+        seq_lanes.fill_(-1)
+        chunk_lse.fill_(-1e30)
+
         base.tag = ext_tag
-        k_chunks = base.k_chunks
         win_chunks = max(1, k_chunks // 4)
         pool_chunks = max(0, k_chunks - win_chunks)
         return cls(
@@ -364,9 +420,12 @@ class ImportanceRing:
             pool_chunks=pool_chunks,
             chunk_slot0=torch.full((lanes, k_chunks), -1, dtype=torch.int64, device=device),
             chunk_pos0=torch.full((lanes, k_chunks), -1, dtype=torch.int64, device=device),
-            chunk_mass_sum=torch.zeros((lanes, k_chunks), dtype=torch.float32, device=device),
-            chunk_mass_cnt=torch.zeros((lanes, k_chunks), dtype=torch.float32, device=device),
+            chunk_mass_sum=chunk_mass_sum,
+            chunk_mass_cnt=chunk_mass_cnt,
             chunk_is_win=torch.zeros((lanes, k_chunks), dtype=torch.int8, device=device),
+            seq_lanes=seq_lanes,
+            chunk_lse=chunk_lse,
+            max_qo_heads=mqh,
         )
 
     @classmethod
@@ -377,21 +436,35 @@ class ImportanceRing:
         return ImportanceRingLayer(ring=self, layer=self.base.layer(num_kv_heads, head_dim, device))
 
     def tensors(self) -> list[torch.Tensor]:
+        # chunk_mass_sum, chunk_mass_cnt, seq_lanes, chunk_lse are zero-copy views
+        # into self.base.tag, so base.tensors() already accounts for their bytes.
         return [
             *self.base.tensors(),
             self.chunk_slot0,
             self.chunk_pos0,
-            self.chunk_mass_sum,
-            self.chunk_mass_cnt,
             self.chunk_is_win,
         ]
 
     @staticmethod
-    def state_bytes(w: int, lanes: int, drafts: int = 0) -> int:
+    def state_bytes(
+        w: int,
+        lanes: int,
+        drafts: int = 0,
+        max_qo_heads: int = DEFAULT_MAX_QO_HEADS,
+    ) -> int:
         k_chunks = chunks_per_lane(w, drafts)
-        # int64 slot0 + int64 pos0 + fp32 mass_sum + fp32 mass_cnt + int8 is_win = 25 B/chunk
-        # plus fixed 8 KB (BITMAP_WORDS * 4 B) L1-resident kept-bitmap in tag
-        return lanes * k_chunks * (8 + 8 + 4 + 4 + 1) + BITMAP_WORDS * 4
+        total_chunks = lanes * k_chunks
+        # Separate tensors: int64 slot0 + int64 pos0 + int8 is_win = 17 B/chunk
+        # Tag tail: BITMAP_WORDS + 4 header + 2*total_chunks (mass_sum/cnt) + lanes (seq_lanes)
+        #           + total_chunks * max_qo_heads (chunk_lse), all 4 B/word.
+        tail_words = (
+            BITMAP_WORDS
+            + MASS_HEADER_WORDS
+            + 2 * total_chunks
+            + lanes
+            + total_chunks * max(1, int(max_qo_heads))
+        )
+        return total_chunks * (8 + 8 + 1) + tail_words * 4
 
     def _set_bitmap_bit(self, h: int) -> None:
         w_idx = self.rows + MAP + (h >> 5)
@@ -409,12 +482,14 @@ class ImportanceRing:
         "Clear all ring tags, map entries, kept bitmap, and importance metadata across every lane."
         self.tag[: self.rows].zero_()
         self.tag[self.rows : self.rows + MAP].fill_(-1)
-        self.tag[self.rows + MAP :].zero_()
+        self.tag[self.rows + MAP : self.rows + MAP + BITMAP_WORDS].zero_()
         self.chunk_slot0.fill_(-1)
         self.chunk_pos0.fill_(-1)
         self.chunk_mass_sum.zero_()
         self.chunk_mass_cnt.zero_()
         self.chunk_is_win.zero_()
+        self.seq_lanes.fill_(-1)
+        self.chunk_lse.fill_(-1e30)
         if self.base.page_lane is not None:
             self.base.page_lane.fill_(-1)
             self.base.page_claim.zero_()
@@ -598,6 +673,7 @@ class ImportanceRing:
         self.chunk_mass_sum[li].zero_()
         self.chunk_mass_cnt[li].zero_()
         self.chunk_is_win[li].zero_()
+        self.chunk_lse[li * self.k_chunks : (li + 1) * self.k_chunks].fill_(-1e30)
 
     def update_mass_from_lse(
         self,
@@ -679,8 +755,10 @@ class ImportanceRing:
                 self.chunk_mass_sum,
                 self.chunk_mass_cnt,
                 self.chunk_is_win,
+                self.seq_lanes,
                 dst,
                 b_seqs,
+                int(self.seq_lanes.shape[0]),
                 self.rows,
                 self.k_chunks,
                 self.win_chunks,
@@ -692,6 +770,8 @@ class ImportanceRing:
         # Pure-PyTorch CPU/reference fallback
         for seq in range(b_seqs):
             li = int(lanes[seq].item())
+            if seq < int(self.seq_lanes.shape[0]):
+                self.seq_lanes[seq] = li
             slot = int(slot_mapping[seq].item())
             if li < 0 or slot < 0:
                 dst[seq] = -1
@@ -916,28 +996,48 @@ class ImportanceRing:
         self.chunk_mass_cnt[lane, ci] = mass_cnt
         self.chunk_is_win[lane, ci] = is_win
 
+    def seed_prefill_batch(
+        self,
+        q: torch.Tensor,
+        k: torch.Tensor,
+        slot_mapping: torch.Tensor,
+        cu_seqlens_q: torch.Tensor,
+        seq_lens: torch.Tensor,
+        *,
+        page_size: int,
+        block_table: torch.Tensor | None = None,
+        out: torch.Tensor | None = None,
+        scale: float | None = None,
+        n_obs: int = 32,
+        pool_kernel: int = 7,
+    ) -> torch.Tensor:
+        """Incremental chunk-by-chunk SnapKV seeding returning ``ring_dst`` for ``compress_store``."""
+        return _seed_prefill_batch(
+            self,
+            q,
+            k,
+            slot_mapping,
+            cu_seqlens_q,
+            seq_lens,
+            page_size=page_size,
+            block_table=block_table,
+            out=out,
+            scale=scale,
+            n_obs=n_obs,
+            pool_kernel=pool_kernel,
+        )
+
     def export_kept_chunks(
-        self, lane: int, layer_rings: dict[Any, ImportanceRingLayer]
+        self,
+        lane: int,
+        layer_rings: dict[Any, ImportanceRingLayer],
+        *,
+        pin_memory: bool = False,
+        non_blocking: bool = False,
     ) -> KeptPoolSnapshot:
         """Export a lane's kept ``s8`` pool chunks for radix prefix persistence."""
-        li = int(lane)
-        kept = (self.chunk_slot0[li] >= 0).nonzero(as_tuple=False).view(-1)
-        layer_rows: dict[Any, tuple[torch.Tensor, torch.Tensor]] = {}
-        row_idx = (
-            (li * self.k_chunks + kept).unsqueeze(1) * CHUNK
-            + torch.arange(CHUNK, device=kept.device).unsqueeze(0)
-        ).reshape(-1)
-        for key, lr in layer_rings.items():
-            layer_rows[key] = (
-                lr.q[:, row_idx].clone(),
-                lr.s[:, row_idx].clone(),
-            )
-        return KeptPoolSnapshot(
-            slot0=self.chunk_slot0[li, kept].clone(),
-            pos0=self.chunk_pos0[li, kept].clone(),
-            mass_sum=self.chunk_mass_sum[li, kept].clone(),
-            mass_cnt=self.chunk_mass_cnt[li, kept].clone(),
-            layer_rows=layer_rows,
+        return _export_kept_chunks(
+            self, lane, layer_rings, pin_memory=pin_memory, non_blocking=non_blocking
         )
 
     def import_kept_chunks(
@@ -945,43 +1045,21 @@ class ImportanceRing:
         lane: int,
         snapshot: KeptPoolSnapshot,
         layer_rings: dict[Any, ImportanceRingLayer],
+        *,
+        non_blocking: bool = True,
     ) -> int:
         """Restore a lane's kept ``s8`` pool from a radix prefix snapshot (turn-2+ hit)."""
-        li = int(lane)
-        self.reset_lane(li)
-        n = min(int(snapshot.slot0.numel()), self.k_chunks)
-        if n == 0:
-            return 0
-        for ci in range(n):
-            slot0 = int(snapshot.slot0[ci].item())
-            loc = li * self.k_chunks + ci
-            r0 = loc * CHUNK
-            h = (slot0 // CHUNK) % MAP
-            self.tag[self.rows + h] = loc
-            self._set_bitmap_bit(h)
-            self.tag[r0 : r0 + CHUNK] = torch.arange(
-                slot0 + 1, slot0 + CHUNK + 1, dtype=torch.int32, device=self.tag.device
-            )
-            self.chunk_slot0[li, ci] = slot0
-            self.chunk_pos0[li, ci] = snapshot.pos0[ci]
-            self.chunk_mass_sum[li, ci] = snapshot.mass_sum[ci]
-            self.chunk_mass_cnt[li, ci] = snapshot.mass_cnt[ci]
-            self.chunk_is_win[li, ci] = 0
-        dst_r0 = li * self.k_chunks * CHUNK
-        dst_r1 = dst_r0 + n * CHUNK
-        for key, lr in layer_rings.items():
-            if key in snapshot.layer_rows:
-                q_src, s_src = snapshot.layer_rows[key]
-                lr.q[:, dst_r0:dst_r1].copy_(q_src[:, : n * CHUNK])
-                lr.s[:, dst_r0:dst_r1].copy_(s_src[:, : n * CHUNK])
-        return n
+        return _import_kept_chunks(self, lane, snapshot, layer_rings, non_blocking=non_blocking)
 
 
 __all__ = [
     "ARBITRARY_RING_W",
     "BITMAP_WORDS",
+    "DEFAULT_MAX_QO_HEADS",
+    "MASS_HEADER_WORDS",
     "ImportanceRing",
     "ImportanceRingLayer",
     "KeptPoolSnapshot",
+    "PrefixS8Cache",
     "s8_quantize_rows",
 ]

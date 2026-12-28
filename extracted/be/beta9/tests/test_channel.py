@@ -22,6 +22,7 @@ from beta9.channel import (
     request_metadata,
     retry_operation,
     rpc_timeout,
+    transient_error,
 )
 from beta9.clients.function import FunctionInvokeRequest, FunctionInvokeResponse
 from beta9.clients.gateway import GatewayServiceStub, ListMachinesRequest, ListMachinesResponse
@@ -549,6 +550,22 @@ def test_filesystem_upload_recovers_after_thirty_seconds(monkeypatch, caller_tim
             SandboxFileSystem(instance).write_bytes("/file", b"payload")
             assert len(attempts) == 2
             assert attempts[0] is attempts[1]
+
+
+@pytest.mark.parametrize(
+    "details, transient",
+    [
+        ("Received RST_STREAM with error code 2", True),
+        ("Stream removed (RST_STREAM (Received RST_STREAM with error code 2))", True),
+        ("invalid application response", False),
+        (None, False),
+    ],
+)
+def test_reset_streams_are_transient(details, transient):
+    error = grpc.RpcError()
+    error.code = lambda: grpc.StatusCode.INTERNAL
+    error.details = lambda: details
+    assert transient_error(error) is transient
 
 
 @pytest.mark.parametrize("supports_resume", [True, False])

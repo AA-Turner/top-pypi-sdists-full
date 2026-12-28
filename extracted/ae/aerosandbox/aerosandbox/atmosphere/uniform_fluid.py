@@ -22,7 +22,7 @@ class UniformFluid(Atmosphere):
     ...     speed_of_sound=1507,
     ...     pressure=101325 + 1026 * 9.81 * 1,
     ... )
-    >>> op_point = asb.OperatingPoint(atmosphere=water, velocity=10, alpha=3)
+    >>> op_point = asb.OperatingPoint(atmosphere=water, velocity=10, alpha_deg=3)
     >>> foil = asb.Wing(
     ...     symmetric=True,
     ...     xsecs=[
@@ -36,7 +36,7 @@ class UniformFluid(Atmosphere):
     lowest pressure coefficient on the airfoil with the one at which the water boils:
 
     >>> aero = asb.Airfoil("naca0012").get_aero_from_neuralfoil(
-    ...     alpha=op_point.alpha, Re=op_point.reynolds(0.12), mach=op_point.mach()
+    ...     alpha_deg=op_point.alpha_deg, Re=op_point.reynolds(0.12), mach=op_point.mach()
     ... )
     >>> vapor_pressure = 1700  # Pa, for sea water at 15 degrees Celsius
     >>> Cp_cavitation = (vapor_pressure - water.pressure()) / op_point.dynamic_pressure()
@@ -78,7 +78,7 @@ class UniformFluid(Atmosphere):
             "speed_of_sound": speed_of_sound,
             "pressure": pressure,
         }.items():
-            if not np.is_casadi_type(value) and not np.all(np.array(value) > 0):
+            if not np.is_symbolic(value) and not np.all(np.array(value) > 0):
                 raise ValueError(f"`{name}` must be positive, but got {value}.")
 
         self._density = density

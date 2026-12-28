@@ -28,10 +28,12 @@ same mask to LAFs, responses and descriptors.
 
 Which function to use:
 
-- Match images: :class:`LoFTR` without a detector; :class:`LocalFeatureMatcher` with a local feature and a
-  descriptor-only matcher; :meth:`~kornia.feature.XFeat.match_xfeat` or :meth:`~kornia.feature.XFeat.match_xfeat_star`.
+- Match images: :class:`LoFTR` or :class:`EfficientLoFTR` without a detector; :class:`LocalFeatureMatcher` with a
+  local feature and a descriptor-only matcher; :meth:`~kornia.feature.XFeat.match_xfeat` or
+  :meth:`~kornia.feature.XFeat.match_xfeat_star`.
 - Detect and describe learned keypoints: :class:`ALIKED` (subpixel), :class:`DISK` (integer pixels), :class:`XFeat`
-  (64-D descriptors) or :class:`DeDoDe` (separate detector and descriptor networks); load with ``from_pretrained``.
+  (64-D descriptors), :class:`CLIDD` (very small networks, 48- to 128-D descriptors) or :class:`DeDoDe` (separate
+  detector and descriptor networks); load with ``from_pretrained``.
 - Store per-image learned features: :class:`ALIKEDFeatures` and :class:`DISKFeatures` hold keypoints and descriptors.
 - Compose a detector and a LAF descriptor: :class:`LocalFeature`; the presets below return the same output tuple.
 - Extract SIFT features: :class:`SIFTFeatureScaleSpace` refines scale-space extrema;
@@ -72,13 +74,13 @@ Which function to use:
   directly.
 - Process line segments: :class:`SOLD2` detects, describes and matches; :class:`SOLD2_detector` detects only.
 - Reuse network components: :class:`FilterResponseNorm2d` and :class:`TLU` from HyNet; :class:`XFeatModel` and
-  :class:`InterpolateSparse2d` from XFeat.
+  :class:`InterpolateSparse2d` from XFeat; :class:`CLIDDModel` from CLIDD.
 - Deblur a fast-moving object: :class:`DeFMO` produces RGBA sub-frames.
 
 :class:`LocalFeatureMatcher` accepts descriptor-only matchers. To use :class:`LightGlueMatcher`, extract features
 first and pass their descriptors and LAFs to it directly. For learned keypoints, construct LAFs with
-:func:`laf_from_center_scale_ori`; subtract 0.5 from DeDoDe coordinates first and match XFeat outputs with gradients
-disabled. See the model and matcher docstrings for complete recipes.
+:func:`laf_from_center_scale_ori`, subtracting 0.5 from DeDoDe coordinates first. See the model and matcher docstrings
+for complete recipes.
 
 Choosing an implementation by device. Kornia's local-feature pipelines run at their authors' speed or faster on
 CUDA, x86 and Apple M1 CPUs and Apple MPS, and are as accurate on the cohorts measured. Choose differently here:
@@ -98,9 +100,11 @@ https://kornia.readthedocs.io/en/latest/applications/image_matching.html#feature
 
 from .affine_shape import LAFAffineShapeEstimator, LAFAffNetShapeEstimator, PatchAffineShapeEstimator
 from .aliked import ALIKED, ALIKEDFeatures
+from .clidd import CLIDD, CLIDDModel
 from .dedode import DeDoDe
 from .defmo import DeFMO
 from .disk import DISK, DISKFeatures
+from .efficient_loftr import EfficientLoFTR
 from .hardnet import HardNet, HardNet8
 from .hynet import TLU, FilterResponseNorm2d, HyNet
 from .integrated import (
@@ -180,6 +184,7 @@ from .xfeat import InterpolateSparse2d, XFeat, XFeatModel
 
 __all__ = [
     "ALIKED",
+    "CLIDD",
     "DISK",
     "KORNIA_CHECK_LAF",
     "SOLD2",
@@ -188,6 +193,7 @@ __all__ = [
     "BlobDoG",
     "BlobDoGSingle",
     "BlobHessian",
+    "CLIDDModel",
     "CornerGFTT",
     "CornerHarris",
     "DISKFeatures",
@@ -197,6 +203,7 @@ __all__ = [
     "DescriptorMatcher",
     "DoGAffNetHardNet",
     "DoGHardNet",
+    "EfficientLoFTR",
     "FilterResponseNorm2d",
     "GFTTAffNetHardNet",
     "GeometryAwareDescriptorMatcher",

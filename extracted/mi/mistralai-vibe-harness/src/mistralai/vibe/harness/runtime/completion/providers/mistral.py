@@ -24,6 +24,7 @@ from pydantic import (
 )
 
 from ....core import protocol as core_protocol
+from ....session_values import OptionalPositiveFiniteSeconds
 from ...http import shown_origin
 from ...http_pool import UNUSED_SYNC_HTTP_CLIENT, HttpTransportPool
 from ...logging import get_logger
@@ -35,7 +36,7 @@ from ..credentials import (
     ProviderCredentialProvider,
     ProviderCredentialSnapshot,
 )
-from ..image_refusal import classify_image_refusal
+from ..image_refusal import ImageRefusal, classify_image_refusal
 from ..model_facts import ModelFactSettings
 from ..models import (
     PROVIDER_STATUS_KINDS,
@@ -68,6 +69,7 @@ from ..profile import (
     wire_reasoning,
 )
 from ..profile import finish_reason as map_finish_reason
+from ..profile.bounds import MAXIMUM_IMAGE_LIMIT
 from ..provider import DescribedCompletionProvider
 from ..retry import RetryConfig, provider_error_detail, provider_failure_message
 from . import utils
@@ -160,7 +162,7 @@ class MistralCompletionConfig(RuntimeModel, ModelFactSettings):
     bypass_guardrails: bool = Field(default=False, exclude_if=lambda value: value is False)
     # A standard setting (off, low, medium, high, xhigh, max) or the provider's own name.
     reasoning_effort: str | None = None
-    api_timeout: Annotated[float | None, Field(gt=0)] = None
+    api_timeout: OptionalPositiveFiniteSeconds = None
     # Core drops a reply cut off at max_tokens and asks again for a shorter one, up to the turn
     # policy's output_limit_retries (6 by default). Then a cut-off answer ends the turn with stop
     # reason "output_limit".
@@ -406,6 +408,33 @@ def _gateway_error_details(error: MistralError) -> JsonValue:
     if error.status_code == 402 and isinstance(body.message, str):
         return {"reason": body.type, "message": body.message}
     return {"reason": body.type}
+
+
+def _refused_image_limit(refusal: ImageRefusal | None) -> int | None:
+    """The image limit the Mistral API names when it refuses too many images, else `None`.
+
+    Only the Mistral API's own count refusal gives it: an HTTP 400 with the type
+    `invalid_request_invalid_args` and the sentence "Total number of images exceeds the maximum
+    allowed of {limit}.", which `classify_image_refusal` reads as a `count` refusal. A count
+    refusal from another provider, or from the Mistral API behind a LiteLLM proxy, lowers
+    nothing, and neither does a `count_unparsed` one.
+    """
+    # shortcut: the limit is parsed from the English message; the API has no typed field for it.
+    # A reworded message parses to nothing and lowers no limit.
+    if (
+        refusal is None
+        or refusal.kind != "count"
+        or refusal.http_status != 400
+        or refusal.upstream is not None
+        or refusal.provider_error_type != _INVALID_ARGS_TYPE
+        or refusal.limit is None
+    ):
+        return None
+    # Core reads the limit as a u32, and a limit of 0 would refuse every image.
+    return refusal.limit if 0 < refusal.limit <= MAXIMUM_IMAGE_LIMIT else None
+
+
+_INVALID_ARGS_TYPE = "invalid_request_invalid_args"
 
 
 def _route_origin(error: MistralError) -> str | None:
@@ -734,7 +763,11 @@ class MistralCompletionProvider(DescribedCompletionProvider):
         self._model = model
         self._reasoning: ReasoningSetting | None = reasoning
         self._reasoning_support = reasoning_support
-        self._api_timeout = api_timeout
+        self._api_timeout = (
+            None
+            if api_timeout is None
+            else utils.bounded_wait_from_timeout(api_timeout, name="api_timeout")
+        )
         self._max_tokens = max_tokens
         self._temperature = temperature
         self._top_p = top_p
@@ -979,6 +1012,9 @@ class MistralCompletionProvider(DescribedCompletionProvider):
                 raise
             status_code = _get_mistral_status_code(error)
             kind = utils.failure_kind(status_code, error.body)
+            refusal = classify_image_refusal(
+                status_code, error.body, route_origin=_route_origin(error)
+            )
             raise CompletionError(
                 CompletionFailure(
                     kind=kind,
@@ -987,9 +1023,8 @@ class MistralCompletionProvider(DescribedCompletionProvider):
                     and _is_retryable_mistral_exception(error),
                     details=_gateway_error_details(error),
                     status_code=status_code if kind in PROVIDER_STATUS_KINDS else None,
-                    image_refusal=classify_image_refusal(
-                        status_code, error.body, route_origin=_route_origin(error)
-                    ),
+                    image_limit=_refused_image_limit(refusal),
+                    image_refusal=refusal,
                 )
             ) from error
 

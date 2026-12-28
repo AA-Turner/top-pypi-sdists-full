@@ -33,9 +33,14 @@ from .paginator import (
     ListCidrBlocksPaginator,
     ListCidrCollectionsPaginator,
     ListCidrLocationsPaginator,
+    ListHealthChecksBySourcePaginator,
+    ListHealthCheckSourcesPaginator,
     ListHealthChecksPaginator,
+    ListHostedZoneChangeBatchesPaginator,
     ListHostedZonesPaginator,
     ListQueryLoggingConfigsPaginator,
+    ListResourceRecordSetChangesPaginator,
+    ListResourceRecordSetProtectionsPaginator,
     ListResourceRecordSetsPaginator,
     ListVPCAssociationAuthorizationsPaginator,
 )
@@ -53,12 +58,15 @@ from .type_defs import (
     CreateCidrCollectionResponseTypeDef,
     CreateHealthCheckRequestTypeDef,
     CreateHealthCheckResponseTypeDef,
+    CreateHealthCheckSourceRequestTypeDef,
+    CreateHealthCheckSourceResponseTypeDef,
     CreateHostedZoneRequestTypeDef,
     CreateHostedZoneResponseTypeDef,
     CreateKeySigningKeyRequestTypeDef,
     CreateKeySigningKeyResponseTypeDef,
     CreateQueryLoggingConfigRequestTypeDef,
     CreateQueryLoggingConfigResponseTypeDef,
+    CreateResourceRecordSetProtectionsRequestTypeDef,
     CreateReusableDelegationSetRequestTypeDef,
     CreateReusableDelegationSetResponseTypeDef,
     CreateTrafficPolicyInstanceRequestTypeDef,
@@ -73,11 +81,14 @@ from .type_defs import (
     DeactivateKeySigningKeyResponseTypeDef,
     DeleteCidrCollectionRequestTypeDef,
     DeleteHealthCheckRequestTypeDef,
+    DeleteHealthCheckSourceRequestTypeDef,
+    DeleteHealthCheckSourceResponseTypeDef,
     DeleteHostedZoneRequestTypeDef,
     DeleteHostedZoneResponseTypeDef,
     DeleteKeySigningKeyRequestTypeDef,
     DeleteKeySigningKeyResponseTypeDef,
     DeleteQueryLoggingConfigRequestTypeDef,
+    DeleteResourceRecordSetProtectionsRequestTypeDef,
     DeleteReusableDelegationSetRequestTypeDef,
     DeleteTrafficPolicyInstanceRequestTypeDef,
     DeleteTrafficPolicyRequestTypeDef,
@@ -102,8 +113,12 @@ from .type_defs import (
     GetHealthCheckLastFailureReasonResponseTypeDef,
     GetHealthCheckRequestTypeDef,
     GetHealthCheckResponseTypeDef,
+    GetHealthCheckSourceRequestTypeDef,
+    GetHealthCheckSourceResponseTypeDef,
     GetHealthCheckStatusRequestTypeDef,
     GetHealthCheckStatusResponseTypeDef,
+    GetHostedZoneChangeBatchRequestTypeDef,
+    GetHostedZoneChangeBatchResponseTypeDef,
     GetHostedZoneCountResponseTypeDef,
     GetHostedZoneLimitRequestTypeDef,
     GetHostedZoneLimitResponseTypeDef,
@@ -128,8 +143,14 @@ from .type_defs import (
     ListCidrLocationsResponseTypeDef,
     ListGeoLocationsRequestTypeDef,
     ListGeoLocationsResponseTypeDef,
+    ListHealthChecksBySourceRequestTypeDef,
+    ListHealthChecksBySourceResponseTypeDef,
+    ListHealthCheckSourcesRequestTypeDef,
+    ListHealthCheckSourcesResponseTypeDef,
     ListHealthChecksRequestTypeDef,
     ListHealthChecksResponseTypeDef,
+    ListHostedZoneChangeBatchesRequestTypeDef,
+    ListHostedZoneChangeBatchesResponseTypeDef,
     ListHostedZonesByNameRequestTypeDef,
     ListHostedZonesByNameResponseTypeDef,
     ListHostedZonesByVPCRequestTypeDef,
@@ -138,6 +159,10 @@ from .type_defs import (
     ListHostedZonesResponseTypeDef,
     ListQueryLoggingConfigsRequestTypeDef,
     ListQueryLoggingConfigsResponseTypeDef,
+    ListResourceRecordSetChangesRequestTypeDef,
+    ListResourceRecordSetChangesResponseTypeDef,
+    ListResourceRecordSetProtectionsRequestTypeDef,
+    ListResourceRecordSetProtectionsResponseTypeDef,
     ListResourceRecordSetsRequestTypeDef,
     ListResourceRecordSetsResponseTypeDef,
     ListReusableDelegationSetsRequestTypeDef,
@@ -165,12 +190,17 @@ from .type_defs import (
     UpdateHostedZoneCommentRequestTypeDef,
     UpdateHostedZoneCommentResponseTypeDef,
     UpdateHostedZoneFeaturesRequestTypeDef,
+    UpdateHostedZoneTierRequestTypeDef,
     UpdateTrafficPolicyCommentRequestTypeDef,
     UpdateTrafficPolicyCommentResponseTypeDef,
     UpdateTrafficPolicyInstanceRequestTypeDef,
     UpdateTrafficPolicyInstanceResponseTypeDef,
 )
-from .waiter import ResourceRecordSetsChangedWaiter
+from .waiter import (
+    HealthCheckSourceCreatedWaiter,
+    HealthCheckSourceDeletedWaiter,
+    ResourceRecordSetsChangedWaiter,
+)
 
 if sys.version_info >= (3, 12):
     from typing import Literal, Self, Unpack
@@ -194,8 +224,10 @@ class Exceptions(BaseClientExceptions):
     DelegationSetInUse: type[BotocoreClientError]
     DelegationSetNotAvailable: type[BotocoreClientError]
     DelegationSetNotReusable: type[BotocoreClientError]
+    FeatureNotEnabled: type[BotocoreClientError]
     HealthCheckAlreadyExists: type[BotocoreClientError]
     HealthCheckInUse: type[BotocoreClientError]
+    HealthCheckSourceAlreadyExists: type[BotocoreClientError]
     HealthCheckVersionMismatch: type[BotocoreClientError]
     HostedZoneAlreadyExists: type[BotocoreClientError]
     HostedZoneNotEmpty: type[BotocoreClientError]
@@ -212,6 +244,7 @@ class Exceptions(BaseClientExceptions):
     InvalidKeySigningKeyName: type[BotocoreClientError]
     InvalidKeySigningKeyStatus: type[BotocoreClientError]
     InvalidPaginationToken: type[BotocoreClientError]
+    InvalidResourceRecordSetProtectionBatch: type[BotocoreClientError]
     InvalidSigningStatus: type[BotocoreClientError]
     InvalidTrafficPolicyDocument: type[BotocoreClientError]
     InvalidVPCId: type[BotocoreClientError]
@@ -228,6 +261,7 @@ class Exceptions(BaseClientExceptions):
     NoSuchDelegationSet: type[BotocoreClientError]
     NoSuchGeoLocation: type[BotocoreClientError]
     NoSuchHealthCheck: type[BotocoreClientError]
+    NoSuchHealthCheckSource: type[BotocoreClientError]
     NoSuchHostedZone: type[BotocoreClientError]
     NoSuchKeySigningKey: type[BotocoreClientError]
     NoSuchQueryLoggingConfig: type[BotocoreClientError]
@@ -235,9 +269,11 @@ class Exceptions(BaseClientExceptions):
     NoSuchTrafficPolicyInstance: type[BotocoreClientError]
     NotAuthorizedException: type[BotocoreClientError]
     PriorRequestNotComplete: type[BotocoreClientError]
+    ProtectionAlreadyExists: type[BotocoreClientError]
     PublicZoneVPCAssociation: type[BotocoreClientError]
     QueryLoggingConfigAlreadyExists: type[BotocoreClientError]
     ThrottlingException: type[BotocoreClientError]
+    TooManyHealthCheckSources: type[BotocoreClientError]
     TooManyHealthChecks: type[BotocoreClientError]
     TooManyHostedZones: type[BotocoreClientError]
     TooManyKeySigningKeys: type[BotocoreClientError]
@@ -331,7 +367,8 @@ class Route53Client(AioBaseClient):
         self, **kwargs: Unpack[ChangeTagsForResourceRequestTypeDef]
     ) -> dict[str, Any]:
         """
-        Adds, edits, or deletes tags for a health check or a hosted zone.
+        Adds, edits, or deletes tags for a health check, a health check source, or a
+        hosted zone.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/route53/client/change_tags_for_resource.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_route53/client/#change_tags_for_resource)
@@ -355,6 +392,18 @@ class Route53Client(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/route53/client/create_health_check.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_route53/client/#create_health_check)
+        """
+
+    async def create_health_check_source(
+        self, **kwargs: Unpack[CreateHealthCheckSourceRequestTypeDef]
+    ) -> CreateHealthCheckSourceResponseTypeDef:
+        """
+        Creates a health check source, which defines the virtual private cloud (VPC),
+        subnets, and security groups from which Route 53 sends private endpoint health
+        check requests.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/route53/client/create_health_check_source.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_route53/client/#create_health_check_source)
         """
 
     async def create_hosted_zone(
@@ -385,6 +434,16 @@ class Route53Client(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/route53/client/create_query_logging_config.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_route53/client/#create_query_logging_config)
+        """
+
+    async def create_resource_record_set_protections(
+        self, **kwargs: Unpack[CreateResourceRecordSetProtectionsRequestTypeDef]
+    ) -> dict[str, Any]:
+        """
+        Creates one or more resource record set protections in a hosted zone.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/route53/client/create_resource_record_set_protections.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_route53/client/#create_resource_record_set_protections)
         """
 
     async def create_reusable_delegation_set(
@@ -475,6 +534,16 @@ class Route53Client(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_route53/client/#delete_health_check)
         """
 
+    async def delete_health_check_source(
+        self, **kwargs: Unpack[DeleteHealthCheckSourceRequestTypeDef]
+    ) -> DeleteHealthCheckSourceResponseTypeDef:
+        """
+        Deletes a health check source.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/route53/client/delete_health_check_source.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_route53/client/#delete_health_check_source)
+        """
+
     async def delete_hosted_zone(
         self, **kwargs: Unpack[DeleteHostedZoneRequestTypeDef]
     ) -> DeleteHostedZoneResponseTypeDef:
@@ -503,6 +572,16 @@ class Route53Client(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/route53/client/delete_query_logging_config.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_route53/client/#delete_query_logging_config)
+        """
+
+    async def delete_resource_record_set_protections(
+        self, **kwargs: Unpack[DeleteResourceRecordSetProtectionsRequestTypeDef]
+    ) -> dict[str, Any]:
+        """
+        Deletes one or more resource record set protections from a hosted zone.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/route53/client/delete_resource_record_set_protections.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_route53/client/#delete_resource_record_set_protections)
         """
 
     async def delete_reusable_delegation_set(
@@ -660,6 +739,17 @@ class Route53Client(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_route53/client/#get_health_check_last_failure_reason)
         """
 
+    async def get_health_check_source(
+        self, **kwargs: Unpack[GetHealthCheckSourceRequestTypeDef]
+    ) -> GetHealthCheckSourceResponseTypeDef:
+        """
+        Gets information about a specified health check source, including its status
+        and the virtual private cloud (VPC), subnets, and security groups that it uses.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/route53/client/get_health_check_source.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_route53/client/#get_health_check_source)
+        """
+
     async def get_health_check_status(
         self, **kwargs: Unpack[GetHealthCheckStatusRequestTypeDef]
     ) -> GetHealthCheckStatusResponseTypeDef:
@@ -679,6 +769,17 @@ class Route53Client(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/route53/client/get_hosted_zone.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_route53/client/#get_hosted_zone)
+        """
+
+    async def get_hosted_zone_change_batch(
+        self, **kwargs: Unpack[GetHostedZoneChangeBatchRequestTypeDef]
+    ) -> GetHostedZoneChangeBatchResponseTypeDef:
+        """
+        Returns one change batch from the change history of a hosted zone, including
+        every change in the batch.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/route53/client/get_hosted_zone_change_batch.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_route53/client/#get_hosted_zone_change_batch)
         """
 
     async def get_hosted_zone_count(self) -> GetHostedZoneCountResponseTypeDef:
@@ -806,6 +907,17 @@ class Route53Client(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_route53/client/#list_geo_locations)
         """
 
+    async def list_health_check_sources(
+        self, **kwargs: Unpack[ListHealthCheckSourcesRequestTypeDef]
+    ) -> ListHealthCheckSourcesResponseTypeDef:
+        """
+        Retrieves a list of the health check sources that are associated with the
+        current Amazon Web Services account.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/route53/client/list_health_check_sources.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_route53/client/#list_health_check_sources)
+        """
+
     async def list_health_checks(
         self, **kwargs: Unpack[ListHealthChecksRequestTypeDef]
     ) -> ListHealthChecksResponseTypeDef:
@@ -815,6 +927,26 @@ class Route53Client(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/route53/client/list_health_checks.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_route53/client/#list_health_checks)
+        """
+
+    async def list_health_checks_by_source(
+        self, **kwargs: Unpack[ListHealthChecksBySourceRequestTypeDef]
+    ) -> ListHealthChecksBySourceResponseTypeDef:
+        """
+        Retrieves a list of the health checks that use a specified health check source.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/route53/client/list_health_checks_by_source.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_route53/client/#list_health_checks_by_source)
+        """
+
+    async def list_hosted_zone_change_batches(
+        self, **kwargs: Unpack[ListHostedZoneChangeBatchesRequestTypeDef]
+    ) -> ListHostedZoneChangeBatchesResponseTypeDef:
+        """
+        Lists the change batches in an Amazon Route 53 hosted zone.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/route53/client/list_hosted_zone_change_batches.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_route53/client/#list_hosted_zone_change_batches)
         """
 
     async def list_hosted_zones(
@@ -860,6 +992,26 @@ class Route53Client(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/route53/client/list_query_logging_configs.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_route53/client/#list_query_logging_configs)
+        """
+
+    async def list_resource_record_set_changes(
+        self, **kwargs: Unpack[ListResourceRecordSetChangesRequestTypeDef]
+    ) -> ListResourceRecordSetChangesResponseTypeDef:
+        """
+        Lists the individual changes in the change history of a hosted zone.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/route53/client/list_resource_record_set_changes.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_route53/client/#list_resource_record_set_changes)
+        """
+
+    async def list_resource_record_set_protections(
+        self, **kwargs: Unpack[ListResourceRecordSetProtectionsRequestTypeDef]
+    ) -> ListResourceRecordSetProtectionsResponseTypeDef:
+        """
+        Lists the resource record set protections in a hosted zone.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/route53/client/list_resource_record_set_protections.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_route53/client/#list_resource_record_set_protections)
         """
 
     async def list_resource_record_sets(
@@ -1010,6 +1162,16 @@ class Route53Client(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_route53/client/#update_hosted_zone_features)
         """
 
+    async def update_hosted_zone_tier(
+        self, **kwargs: Unpack[UpdateHostedZoneTierRequestTypeDef]
+    ) -> dict[str, Any]:
+        """
+        Changes the tier of a hosted zone.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/route53/client/update_hosted_zone_tier.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_route53/client/#update_hosted_zone_tier)
+        """
+
     async def update_traffic_policy_comment(
         self, **kwargs: Unpack[UpdateTrafficPolicyCommentRequestTypeDef]
     ) -> UpdateTrafficPolicyCommentResponseTypeDef:
@@ -1067,8 +1229,41 @@ class Route53Client(AioBaseClient):
 
     @overload  # type: ignore[override]
     def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_health_check_sources"]
+    ) -> ListHealthCheckSourcesPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/route53/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_route53/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_health_checks_by_source"]
+    ) -> ListHealthChecksBySourcePaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/route53/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_route53/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
         self, operation_name: Literal["list_health_checks"]
     ) -> ListHealthChecksPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/route53/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_route53/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_hosted_zone_change_batches"]
+    ) -> ListHostedZoneChangeBatchesPaginator:
         """
         Create a paginator for an operation.
 
@@ -1100,6 +1295,28 @@ class Route53Client(AioBaseClient):
 
     @overload  # type: ignore[override]
     def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_resource_record_set_changes"]
+    ) -> ListResourceRecordSetChangesPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/route53/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_route53/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_resource_record_set_protections"]
+    ) -> ListResourceRecordSetProtectionsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/route53/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_route53/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
         self, operation_name: Literal["list_resource_record_sets"]
     ) -> ListResourceRecordSetsPaginator:
         """
@@ -1120,6 +1337,29 @@ class Route53Client(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_route53/client/#get_paginator)
         """
 
+    @overload  # type: ignore[override]
+    def get_waiter(  # type: ignore[override]
+        self, waiter_name: Literal["health_check_source_created"]
+    ) -> HealthCheckSourceCreatedWaiter:
+        """
+        Returns an object that can wait for some condition.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/route53/client/get_waiter.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_route53/client/#get_waiter)
+        """
+
+    @overload  # type: ignore[override]
+    def get_waiter(  # type: ignore[override]
+        self, waiter_name: Literal["health_check_source_deleted"]
+    ) -> HealthCheckSourceDeletedWaiter:
+        """
+        Returns an object that can wait for some condition.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/route53/client/get_waiter.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_route53/client/#get_waiter)
+        """
+
+    @overload  # type: ignore[override]
     def get_waiter(  # type: ignore[override]
         self, waiter_name: Literal["resource_record_sets_changed"]
     ) -> ResourceRecordSetsChangedWaiter:

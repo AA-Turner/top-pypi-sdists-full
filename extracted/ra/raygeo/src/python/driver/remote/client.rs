@@ -683,12 +683,12 @@ fn decode_wcs_offsets(
                 "WCS offset {slot:?} is not an [x, y, z] triple"
             ))
         };
-        let coords = triple.as_array().ok_or_else(&mismatch)?;
+        let coords = triple.as_array().ok_or_else(mismatch)?;
         let read = |index: usize| -> PyResult<f64> {
             coords
                 .get(index)
                 .and_then(Value::as_f64)
-                .ok_or_else(&mismatch)
+                .ok_or_else(mismatch)
         };
         offsets.insert(slot.clone(), (read(0)?, read(1)?, read(2)?));
     }

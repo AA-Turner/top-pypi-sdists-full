@@ -7,6 +7,7 @@ from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from ..compat import StrEnum
 from .compute import (
     ENV_ALLOWLIST,
     MAX_GPUS_PER_NODE,
@@ -16,6 +17,9 @@ from .compute import (
     NodeState,
 )
 from .enrollment import GpuInventory, NodeInventory
+from .events import MAX_EVENTS_PER_REPORT, NodeEventIn
+from .jobs import MAX_JOBS_PER_REPORT, JobReading
+from .self_update import SelfUpdate
 
 
 class OccupantEvidence(BaseModel):
@@ -152,6 +156,23 @@ class NodeReportIn(BaseModel):
     health: DaemonHealth = Field(default_factory=DaemonHealth)
     #: Experiment (agent-monitoring-spec 2a): absent from daemons that do not read it.
     activity: NodeActivity | None = None
+    #: Plain servers only: whether this install can update itself, and an update that failed.
+    self_update: SelfUpdate | None = None
+    #: Sent only to a server whose last ack listed `events`, `jobs` (ReportFeature).
+    events: list[NodeEventIn] = Field(default_factory=list, max_length=MAX_EVENTS_PER_REPORT)
+    jobs: list[JobReading] = Field(default_factory=list, max_length=MAX_JOBS_PER_REPORT)
+
+
+class ReportFeature(StrEnum):
+    """The optional parts of a report. A machine sends one only while the last ack lists it (D36): this body forbids
+    unknown fields, so an older or rolled-back server would refuse the whole report."""
+
+    EVENTS = "events"
+    JOBS = "jobs"
+    #: The newer inventory fields (GpuInventory, NodeInventory). Never on an enrollment: no ack came before it.
+    FACTS = "facts"
+    #: `NodeReportIn.self_update`.
+    SELF_UPDATE = "self_update"
 
 
 #: The largest spin-down scan a node may attach to an idle alert (`POST /v1/nodes/{id}/idle-scan`).
@@ -196,6 +217,16 @@ class UninstallOrder(BaseModel):
     whole_cluster: bool = False
 
 
+class UpdateOrder(BaseModel):
+    """The server offers this machine a newer probe-node (host mode only, D11-D13)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    version: str = Field(min_length=1, max_length=64)
+    #: Of this machine's binary (its architecture), lower-case hex.
+    sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
 class NodeReportAck(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -207,6 +238,10 @@ class NodeReportAck(BaseModel):
     idle_scan: IdleScanRequest | None = None
     #: Present only while `node_state` is `uninstalling`: the report was not stored.
     uninstall: UninstallOrder | None = None
+    #: The optional report parts this server takes (`ReportFeature` values). Absent on an older server.
+    report_features: list[str] = Field(default_factory=list)
+    #: Present only when it is this machine's turn to update.
+    update: UpdateOrder | None = None
 
 
 #: The longest error a node may attach to its "uninstalled" answer.

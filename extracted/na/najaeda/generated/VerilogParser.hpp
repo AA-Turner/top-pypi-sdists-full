@@ -566,22 +566,23 @@ namespace naja { namespace verilog {
     WIRE_KW = 265,                 // WIRE_KW
     SIGNED_KW = 266,               // SIGNED_KW
     ASSIGN_KW = 267,               // ASSIGN_KW
-    DEFPARAM_KW = 268,             // DEFPARAM_KW
-    AND_KW = 269,                  // AND_KW
-    NAND_KW = 270,                 // NAND_KW
-    OR_KW = 271,                   // OR_KW
-    NOR_KW = 272,                  // NOR_KW
-    XOR_KW = 273,                  // XOR_KW
-    XNOR_KW = 274,                 // XNOR_KW
-    BUF_KW = 275,                  // BUF_KW
-    NOT_KW = 276,                  // NOT_KW
-    IDENTIFIER_TK = 277,           // IDENTIFIER_TK
-    ESCAPED_IDENTIFIER_TK = 278,   // ESCAPED_IDENTIFIER_TK
-    STRING_TK = 279,               // STRING_TK
-    CONSTVAL_TK = 280,             // CONSTVAL_TK
-    BASE_TK = 281,                 // BASE_TK
-    BASED_CONSTVAL_TK = 282,       // BASED_CONSTVAL_TK
-    SIGN_TK = 283                  // SIGN_TK
+    PARAMETER_KW = 268,            // PARAMETER_KW
+    DEFPARAM_KW = 269,             // DEFPARAM_KW
+    AND_KW = 270,                  // AND_KW
+    NAND_KW = 271,                 // NAND_KW
+    OR_KW = 272,                   // OR_KW
+    NOR_KW = 273,                  // NOR_KW
+    XOR_KW = 274,                  // XOR_KW
+    XNOR_KW = 275,                 // XNOR_KW
+    BUF_KW = 276,                  // BUF_KW
+    NOT_KW = 277,                  // NOT_KW
+    IDENTIFIER_TK = 278,           // IDENTIFIER_TK
+    ESCAPED_IDENTIFIER_TK = 279,   // ESCAPED_IDENTIFIER_TK
+    STRING_TK = 280,               // STRING_TK
+    CONSTVAL_TK = 281,             // CONSTVAL_TK
+    BASE_TK = 282,                 // BASE_TK
+    BASED_CONSTVAL_TK = 283,       // BASED_CONSTVAL_TK
+    SIGN_TK = 284                  // SIGN_TK
       };
       /// Backward compatibility alias (Bison 3.6).
       typedef token_kind_type yytokentype;
@@ -598,7 +599,7 @@ namespace naja { namespace verilog {
     {
       enum symbol_kind_type
       {
-        YYNTOKENS = 42, ///< Number of tokens.
+        YYNTOKENS = 43, ///< Number of tokens.
         S_YYEMPTY = -2,
         S_YYEOF = 0,                             // "end of file"
         S_YYerror = 1,                           // error
@@ -613,130 +614,134 @@ namespace naja { namespace verilog {
         S_WIRE_KW = 10,                          // WIRE_KW
         S_SIGNED_KW = 11,                        // SIGNED_KW
         S_ASSIGN_KW = 12,                        // ASSIGN_KW
-        S_DEFPARAM_KW = 13,                      // DEFPARAM_KW
-        S_AND_KW = 14,                           // AND_KW
-        S_NAND_KW = 15,                          // NAND_KW
-        S_OR_KW = 16,                            // OR_KW
-        S_NOR_KW = 17,                           // NOR_KW
-        S_XOR_KW = 18,                           // XOR_KW
-        S_XNOR_KW = 19,                          // XNOR_KW
-        S_BUF_KW = 20,                           // BUF_KW
-        S_NOT_KW = 21,                           // NOT_KW
-        S_IDENTIFIER_TK = 22,                    // IDENTIFIER_TK
-        S_ESCAPED_IDENTIFIER_TK = 23,            // ESCAPED_IDENTIFIER_TK
-        S_STRING_TK = 24,                        // STRING_TK
-        S_CONSTVAL_TK = 25,                      // CONSTVAL_TK
-        S_BASE_TK = 26,                          // BASE_TK
-        S_BASED_CONSTVAL_TK = 27,                // BASED_CONSTVAL_TK
-        S_SIGN_TK = 28,                          // SIGN_TK
-        S_29_ = 29,                              // '['
-        S_30_ = 30,                              // ':'
-        S_31_ = 31,                              // ']'
-        S_32_ = 32,                              // '='
-        S_33_ = 33,                              // ';'
-        S_34_ = 34,                              // '{'
-        S_35_ = 35,                              // '}'
-        S_36_ = 36,                              // ','
-        S_37_ = 37,                              // '.'
-        S_38_ = 38,                              // '('
-        S_39_ = 39,                              // ')'
-        S_40_ = 40,                              // '#'
-        S_41_ = 41,                              // '*'
-        S_YYACCEPT = 42,                         // $accept
-        S_source_text = 43,                      // source_text
-        S_list_of_descriptions = 44,             // list_of_descriptions
-        S_description = 45,                      // description
-        S_identifier = 46,                       // identifier
-        S_primary = 47,                          // primary
-        S_constant_primary = 48,                 // constant_primary
-        S_unary_operator = 49,                   // unary_operator
-        S_constant_expression = 50,              // constant_expression
-        S_range = 51,                            // range
-        S_52_range_opt = 52,                     // range.opt
-        S_port_declaration = 53,                 // port_declaration
-        S_internal_ports_declaration = 54,       // internal_ports_declaration
-        S_port_type_io = 55,                     // port_type_io
-        S_non_port_module_item = 56,             // non_port_module_item
-        S_hierarchical_parameter_identifier = 57, // hierarchical_parameter_identifier
-        S_constant_mintypmax_expression = 58,    // constant_mintypmax_expression
-        S_defparam_assignment = 59,              // defparam_assignment
-        S_list_of_defparam_assignments = 60,     // list_of_defparam_assignments
-        S_parameter_override = 61,               // parameter_override
-        S_hierarchical_net_identifier = 62,      // hierarchical_net_identifier
-        S_net_lvalue = 63,                       // net_lvalue
-        S_list_of_net_lvalues = 64,              // list_of_net_lvalues
-        S_net_assignment = 65,                   // net_assignment
-        S_list_of_net_assignments = 66,          // list_of_net_assignments
-        S_continuous_assign = 67,                // continuous_assign
-        S_module_or_generate_item = 68,          // module_or_generate_item
-        S_module_or_generate_item_declaration = 69, // module_or_generate_item_declaration
-        S_net_declaration = 70,                  // net_declaration
-        S_71_signed_opt = 71,                    // signed.opt
-        S_list_of_identifiers = 72,              // list_of_identifiers
-        S_net_identifier = 73,                   // net_identifier
-        S_net_type = 74,                         // net_type
-        S_list_of_module_instances = 75,         // list_of_module_instances
-        S_number = 76,                           // number
-        S_hierarchical_identifier = 77,          // hierarchical_identifier
-        S_78_constant_range_expression_opt = 78, // constant_range_expression.opt
-        S_list_of_expressions = 79,              // list_of_expressions
-        S_concatenation = 80,                    // concatenation
-        S_expression = 81,                       // expression
-        S_82_expression_opt = 82,                // expression.opt
-        S_ordered_port_connection = 83,          // ordered_port_connection
-        S_list_of_ordered_port_connections = 84, // list_of_ordered_port_connections
-        S_port_identifier = 85,                  // port_identifier
-        S_named_port_connection = 86,            // named_port_connection
-        S_list_of_named_port_connections = 87,   // list_of_named_port_connections
-        S_list_of_port_connections = 88,         // list_of_port_connections
-        S_89_1 = 89,                             // $@1
-        S_90_list_of_port_connections_opt = 90,  // list_of_port_connections.opt
-        S_name_of_module_instance = 91,          // name_of_module_instance
-        S_module_instance = 92,                  // module_instance
-        S_93_2 = 93,                             // $@2
-        S_parameter_identifier = 94,             // parameter_identifier
-        S_mintypmax_expression = 95,             // mintypmax_expression
-        S_96_mintypmax_expression_opt = 96,      // mintypmax_expression.opt
-        S_named_parameter_assignment = 97,       // named_parameter_assignment
-        S_list_of_named_parameter_assignments = 98, // list_of_named_parameter_assignments
-        S_list_of_parameter_assignments = 99,    // list_of_parameter_assignments
-        S_parameter_value_assignment = 100,      // parameter_value_assignment
-        S_module_instantiation = 101,            // module_instantiation
-        S_102_3 = 102,                           // $@3
-        S_module_identifier = 103,               // module_identifier
-        S_port = 104,                            // port
-        S_module_item = 105,                     // module_item
-        S_list_of_module_items = 106,            // list_of_module_items
-        S_107_list_of_module_items_opt = 107,    // list_of_module_items.opt
-        S_module_arg = 108,                      // module_arg
-        S_list_of_module_args = 109,             // list_of_module_args
-        S_110_list_of_module_args_opt = 110,     // list_of_module_args.opt
-        S_module_declaration = 111,              // module_declaration
-        S_112_4 = 112,                           // $@4
-        S_113_5 = 113,                           // $@5
-        S_attr_spec_value = 114,                 // attr_spec_value
-        S_attr_spec = 115,                       // attr_spec
-        S_list_of_attr_spec = 116,               // list_of_attr_spec
-        S_attribute_instance = 117,              // attribute_instance
-        S_list_of_attribute_instance = 118,      // list_of_attribute_instance
-        S_119_list_of_attribute_instance_opt = 119, // list_of_attribute_instance.opt
-        S_120_name_of_gate_instance_opt = 120,   // name_of_gate_instance.opt
-        S_input_terminal = 121,                  // input_terminal
-        S_output_terminal = 122,                 // output_terminal
-        S_list_of_input_terminals = 123,         // list_of_input_terminals
-        S_n_input_gate_instance = 124,           // n_input_gate_instance
-        S_125_6 = 125,                           // $@6
-        S_n_output_gate_instance = 126,          // n_output_gate_instance
-        S_127_7 = 127,                           // $@7
-        S_list_of_n_output_gate_instances = 128, // list_of_n_output_gate_instances
-        S_list_of_n_input_gate_instances = 129,  // list_of_n_input_gate_instances
-        S_n_input_gatetype = 130,                // n_input_gatetype
-        S_n_output_gatetype = 131,               // n_output_gatetype
-        S_gate_instantiation = 132,              // gate_instantiation
-        S_133_8 = 133,                           // $@8
-        S_134_9 = 134,                           // $@9
-        S_135_10 = 135,                          // $@10
-        S_136_11 = 136                           // $@11
+        S_PARAMETER_KW = 13,                     // PARAMETER_KW
+        S_DEFPARAM_KW = 14,                      // DEFPARAM_KW
+        S_AND_KW = 15,                           // AND_KW
+        S_NAND_KW = 16,                          // NAND_KW
+        S_OR_KW = 17,                            // OR_KW
+        S_NOR_KW = 18,                           // NOR_KW
+        S_XOR_KW = 19,                           // XOR_KW
+        S_XNOR_KW = 20,                          // XNOR_KW
+        S_BUF_KW = 21,                           // BUF_KW
+        S_NOT_KW = 22,                           // NOT_KW
+        S_IDENTIFIER_TK = 23,                    // IDENTIFIER_TK
+        S_ESCAPED_IDENTIFIER_TK = 24,            // ESCAPED_IDENTIFIER_TK
+        S_STRING_TK = 25,                        // STRING_TK
+        S_CONSTVAL_TK = 26,                      // CONSTVAL_TK
+        S_BASE_TK = 27,                          // BASE_TK
+        S_BASED_CONSTVAL_TK = 28,                // BASED_CONSTVAL_TK
+        S_SIGN_TK = 29,                          // SIGN_TK
+        S_30_ = 30,                              // '['
+        S_31_ = 31,                              // ':'
+        S_32_ = 32,                              // ']'
+        S_33_ = 33,                              // '='
+        S_34_ = 34,                              // ';'
+        S_35_ = 35,                              // '{'
+        S_36_ = 36,                              // '}'
+        S_37_ = 37,                              // ','
+        S_38_ = 38,                              // '.'
+        S_39_ = 39,                              // '('
+        S_40_ = 40,                              // ')'
+        S_41_ = 41,                              // '#'
+        S_42_ = 42,                              // '*'
+        S_YYACCEPT = 43,                         // $accept
+        S_source_text = 44,                      // source_text
+        S_list_of_descriptions = 45,             // list_of_descriptions
+        S_description = 46,                      // description
+        S_identifier = 47,                       // identifier
+        S_primary = 48,                          // primary
+        S_constant_primary = 49,                 // constant_primary
+        S_unary_operator = 50,                   // unary_operator
+        S_constant_expression = 51,              // constant_expression
+        S_range = 52,                            // range
+        S_53_range_opt = 53,                     // range.opt
+        S_port_declaration = 54,                 // port_declaration
+        S_internal_ports_declaration = 55,       // internal_ports_declaration
+        S_port_type_io = 56,                     // port_type_io
+        S_non_port_module_item = 57,             // non_port_module_item
+        S_hierarchical_parameter_identifier = 58, // hierarchical_parameter_identifier
+        S_constant_mintypmax_expression = 59,    // constant_mintypmax_expression
+        S_defparam_assignment = 60,              // defparam_assignment
+        S_list_of_defparam_assignments = 61,     // list_of_defparam_assignments
+        S_parameter_override = 62,               // parameter_override
+        S_hierarchical_net_identifier = 63,      // hierarchical_net_identifier
+        S_net_lvalue = 64,                       // net_lvalue
+        S_list_of_net_lvalues = 65,              // list_of_net_lvalues
+        S_net_assignment = 66,                   // net_assignment
+        S_list_of_net_assignments = 67,          // list_of_net_assignments
+        S_continuous_assign = 68,                // continuous_assign
+        S_module_or_generate_item = 69,          // module_or_generate_item
+        S_module_or_generate_item_declaration = 70, // module_or_generate_item_declaration
+        S_parameter_declaration = 71,            // parameter_declaration
+        S_list_of_parameter_declarations = 72,   // list_of_parameter_declarations
+        S_parameter_declaration_assignment = 73, // parameter_declaration_assignment
+        S_net_declaration = 74,                  // net_declaration
+        S_75_signed_opt = 75,                    // signed.opt
+        S_list_of_identifiers = 76,              // list_of_identifiers
+        S_net_identifier = 77,                   // net_identifier
+        S_net_type = 78,                         // net_type
+        S_list_of_module_instances = 79,         // list_of_module_instances
+        S_number = 80,                           // number
+        S_hierarchical_identifier = 81,          // hierarchical_identifier
+        S_82_constant_range_expression_opt = 82, // constant_range_expression.opt
+        S_list_of_expressions = 83,              // list_of_expressions
+        S_concatenation = 84,                    // concatenation
+        S_expression = 85,                       // expression
+        S_86_expression_opt = 86,                // expression.opt
+        S_ordered_port_connection = 87,          // ordered_port_connection
+        S_list_of_ordered_port_connections = 88, // list_of_ordered_port_connections
+        S_port_identifier = 89,                  // port_identifier
+        S_named_port_connection = 90,            // named_port_connection
+        S_list_of_named_port_connections = 91,   // list_of_named_port_connections
+        S_list_of_port_connections = 92,         // list_of_port_connections
+        S_93_1 = 93,                             // $@1
+        S_94_list_of_port_connections_opt = 94,  // list_of_port_connections.opt
+        S_name_of_module_instance = 95,          // name_of_module_instance
+        S_module_instance = 96,                  // module_instance
+        S_97_2 = 97,                             // $@2
+        S_parameter_identifier = 98,             // parameter_identifier
+        S_mintypmax_expression = 99,             // mintypmax_expression
+        S_100_mintypmax_expression_opt = 100,    // mintypmax_expression.opt
+        S_named_parameter_assignment = 101,      // named_parameter_assignment
+        S_list_of_named_parameter_assignments = 102, // list_of_named_parameter_assignments
+        S_list_of_parameter_assignments = 103,   // list_of_parameter_assignments
+        S_parameter_value_assignment = 104,      // parameter_value_assignment
+        S_module_instantiation = 105,            // module_instantiation
+        S_106_3 = 106,                           // $@3
+        S_module_identifier = 107,               // module_identifier
+        S_port = 108,                            // port
+        S_module_item = 109,                     // module_item
+        S_list_of_module_items = 110,            // list_of_module_items
+        S_111_list_of_module_items_opt = 111,    // list_of_module_items.opt
+        S_module_arg = 112,                      // module_arg
+        S_list_of_module_args = 113,             // list_of_module_args
+        S_114_list_of_module_args_opt = 114,     // list_of_module_args.opt
+        S_module_declaration = 115,              // module_declaration
+        S_116_4 = 116,                           // $@4
+        S_117_5 = 117,                           // $@5
+        S_attr_spec_value = 118,                 // attr_spec_value
+        S_attr_spec = 119,                       // attr_spec
+        S_list_of_attr_spec = 120,               // list_of_attr_spec
+        S_attribute_instance = 121,              // attribute_instance
+        S_list_of_attribute_instance = 122,      // list_of_attribute_instance
+        S_123_list_of_attribute_instance_opt = 123, // list_of_attribute_instance.opt
+        S_124_name_of_gate_instance_opt = 124,   // name_of_gate_instance.opt
+        S_input_terminal = 125,                  // input_terminal
+        S_output_terminal = 126,                 // output_terminal
+        S_list_of_input_terminals = 127,         // list_of_input_terminals
+        S_n_input_gate_instance = 128,           // n_input_gate_instance
+        S_129_6 = 129,                           // $@6
+        S_n_output_gate_instance = 130,          // n_output_gate_instance
+        S_131_7 = 131,                           // $@7
+        S_list_of_n_output_gate_instances = 132, // list_of_n_output_gate_instances
+        S_list_of_n_input_gate_instances = 133,  // list_of_n_input_gate_instances
+        S_n_input_gatetype = 134,                // n_input_gatetype
+        S_n_output_gatetype = 135,               // n_output_gatetype
+        S_gate_instantiation = 136,              // gate_instantiation
+        S_137_8 = 137,                           // $@8
+        S_138_9 = 138,                           // $@9
+        S_139_10 = 139,                          // $@10
+        S_140_11 = 140                           // $@11
       };
     };
 
@@ -773,7 +778,7 @@ namespace naja { namespace verilog {
       {
         switch (this->kind ())
     {
-      case symbol_kind::S_71_signed_opt: // signed.opt
+      case symbol_kind::S_75_signed_opt: // signed.opt
         value.move< bool > (std::move (that.value));
         break;
 
@@ -795,9 +800,9 @@ namespace naja { namespace verilog {
 
       case symbol_kind::S_primary: // primary
       case symbol_kind::S_expression: // expression
-      case symbol_kind::S_82_expression_opt: // expression.opt
+      case symbol_kind::S_86_expression_opt: // expression.opt
       case symbol_kind::S_mintypmax_expression: // mintypmax_expression
-      case symbol_kind::S_96_mintypmax_expression_opt: // mintypmax_expression.opt
+      case symbol_kind::S_100_mintypmax_expression_opt: // mintypmax_expression.opt
         value.move< naja::verilog::Expression > (std::move (that.value));
         break;
 
@@ -814,7 +819,7 @@ namespace naja { namespace verilog {
       case symbol_kind::S_module_instance: // module_instance
       case symbol_kind::S_parameter_identifier: // parameter_identifier
       case symbol_kind::S_module_identifier: // module_identifier
-      case symbol_kind::S_120_name_of_gate_instance_opt: // name_of_gate_instance.opt
+      case symbol_kind::S_124_name_of_gate_instance_opt: // name_of_gate_instance.opt
         value.move< naja::verilog::Identifier > (std::move (that.value));
         break;
 
@@ -845,8 +850,8 @@ namespace naja { namespace verilog {
         break;
 
       case symbol_kind::S_range: // range
-      case symbol_kind::S_52_range_opt: // range.opt
-      case symbol_kind::S_78_constant_range_expression_opt: // constant_range_expression.opt
+      case symbol_kind::S_53_range_opt: // range.opt
+      case symbol_kind::S_82_constant_range_expression_opt: // constant_range_expression.opt
         value.move< naja::verilog::Range > (std::move (that.value));
         break;
 
@@ -1137,7 +1142,7 @@ namespace naja { namespace verilog {
         // Value type destructor.
 switch (yykind)
     {
-      case symbol_kind::S_71_signed_opt: // signed.opt
+      case symbol_kind::S_75_signed_opt: // signed.opt
         value.template destroy< bool > ();
         break;
 
@@ -1159,9 +1164,9 @@ switch (yykind)
 
       case symbol_kind::S_primary: // primary
       case symbol_kind::S_expression: // expression
-      case symbol_kind::S_82_expression_opt: // expression.opt
+      case symbol_kind::S_86_expression_opt: // expression.opt
       case symbol_kind::S_mintypmax_expression: // mintypmax_expression
-      case symbol_kind::S_96_mintypmax_expression_opt: // mintypmax_expression.opt
+      case symbol_kind::S_100_mintypmax_expression_opt: // mintypmax_expression.opt
         value.template destroy< naja::verilog::Expression > ();
         break;
 
@@ -1178,7 +1183,7 @@ switch (yykind)
       case symbol_kind::S_module_instance: // module_instance
       case symbol_kind::S_parameter_identifier: // parameter_identifier
       case symbol_kind::S_module_identifier: // module_identifier
-      case symbol_kind::S_120_name_of_gate_instance_opt: // name_of_gate_instance.opt
+      case symbol_kind::S_124_name_of_gate_instance_opt: // name_of_gate_instance.opt
         value.template destroy< naja::verilog::Identifier > ();
         break;
 
@@ -1209,8 +1214,8 @@ switch (yykind)
         break;
 
       case symbol_kind::S_range: // range
-      case symbol_kind::S_52_range_opt: // range.opt
-      case symbol_kind::S_78_constant_range_expression_opt: // constant_range_expression.opt
+      case symbol_kind::S_53_range_opt: // range.opt
+      case symbol_kind::S_82_constant_range_expression_opt: // constant_range_expression.opt
         value.template destroy< naja::verilog::Range > ();
         break;
 
@@ -1601,6 +1606,21 @@ switch (yykind)
 #if 201103L <= YY_CPLUSPLUS
       static
       symbol_type
+      make_PARAMETER_KW (location_type l)
+      {
+        return symbol_type (token::PARAMETER_KW, std::move (l));
+      }
+#else
+      static
+      symbol_type
+      make_PARAMETER_KW (const location_type& l)
+      {
+        return symbol_type (token::PARAMETER_KW, l);
+      }
+#endif
+#if 201103L <= YY_CPLUSPLUS
+      static
+      symbol_type
       make_DEFPARAM_KW (location_type l)
       {
         return symbol_type (token::DEFPARAM_KW, std::move (l));
@@ -1891,7 +1911,7 @@ switch (yykind)
     static bool yy_table_value_is_error_ (int yyvalue) YY_NOEXCEPT;
 
     static const short yypact_ninf_;
-    static const signed char yytable_ninf_;
+    static const short yytable_ninf_;
 
     /// Convert a scanner token kind \a t to a symbol kind.
     /// In theory \a t should be a token_kind_type, but character literals
@@ -2168,8 +2188,8 @@ switch (yykind)
     /// Constants.
     enum
     {
-      yylast_ = 202,     ///< Last index in yytable_.
-      yynnts_ = 95,  ///< Number of nonterminal symbols.
+      yylast_ = 212,     ///< Last index in yytable_.
+      yynnts_ = 98,  ///< Number of nonterminal symbols.
       yyfinal_ = 10 ///< Termination state number.
     };
 
@@ -2183,7 +2203,7 @@ switch (yykind)
 
 #line 9 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
 } } // naja::verilog
-#line 2187 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.hpp"
+#line 2207 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.hpp"
 
 
 

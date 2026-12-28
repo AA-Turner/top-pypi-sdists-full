@@ -17,7 +17,7 @@ Usage::
 from __future__ import annotations
 
 import sys
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import datetime
 from typing import Union
 
@@ -71,6 +71,7 @@ __all__ = (
     "DeleteNetworkResponseTypeDef",
     "DeleteSecurityGroupRequestTypeDef",
     "DeleteSecurityGroupResponseTypeDef",
+    "EmptyResponseMetadataTypeDef",
     "GetBotRequestTypeDef",
     "GetBotResponseTypeDef",
     "GetBotsCountRequestTypeDef",
@@ -89,6 +90,8 @@ __all__ = (
     "GetOpentdfConfigResponseTypeDef",
     "GetSecurityGroupRequestTypeDef",
     "GetSecurityGroupResponseTypeDef",
+    "GetServerlessDataRetentionResourcesRequestTypeDef",
+    "GetServerlessDataRetentionResourcesResponseTypeDef",
     "GetUserRequestTypeDef",
     "GetUserResponseTypeDef",
     "GetUsersCountRequestTypeDef",
@@ -116,6 +119,8 @@ __all__ = (
     "ListSecurityGroupsRequestPaginateTypeDef",
     "ListSecurityGroupsRequestTypeDef",
     "ListSecurityGroupsResponseTypeDef",
+    "ListTagsForResourceRequestTypeDef",
+    "ListTagsForResourceResponseTypeDef",
     "ListUsersRequestPaginateTypeDef",
     "ListUsersRequestTypeDef",
     "ListUsersResponseTypeDef",
@@ -126,6 +131,8 @@ __all__ = (
     "PaginatorConfigTypeDef",
     "PasswordRequirementsTypeDef",
     "PermittedWickrEnterpriseNetworkTypeDef",
+    "PutServerlessDataRetentionResourcesRequestTypeDef",
+    "PutServerlessDataRetentionResourcesResponseTypeDef",
     "ReadReceiptConfigTypeDef",
     "RegisterOidcConfigRequestTypeDef",
     "RegisterOidcConfigResponseTypeDef",
@@ -133,6 +140,8 @@ __all__ = (
     "RegisterOidcConfigTestResponseTypeDef",
     "RegisterOpentdfConfigRequestTypeDef",
     "RegisterOpentdfConfigResponseTypeDef",
+    "RegisterServerlessDataRetentionPortfolioRequestTypeDef",
+    "RegisterServerlessDataRetentionPortfolioResponseTypeDef",
     "ResponseMetadataTypeDef",
     "SecurityGroupSettingsOutputTypeDef",
     "SecurityGroupSettingsRequestTypeDef",
@@ -141,7 +150,13 @@ __all__ = (
     "SecurityGroupTypeDef",
     "SettingTypeDef",
     "ShredderSettingsTypeDef",
+    "StartServerlessDataRetentionBotDeviceRequestTypeDef",
+    "StartServerlessDataRetentionBotDeviceResponseTypeDef",
+    "StopDataRetentionBotDeviceRequestTypeDef",
+    "StopDataRetentionBotDeviceResponseTypeDef",
+    "TagResourceRequestTypeDef",
     "TimestampTypeDef",
+    "UntagResourceRequestTypeDef",
     "UpdateBotRequestTypeDef",
     "UpdateBotResponseTypeDef",
     "UpdateDataRetentionRequestTypeDef",
@@ -312,7 +327,9 @@ class CreateNetworkRequestTypeDef(TypedDict):
     networkName: str
     accessLevel: AccessLevelType
     enablePremiumFreeTrial: NotRequired[bool]
+    clientToken: NotRequired[str]
     encryptionKeyArn: NotRequired[str]
+    tags: NotRequired[Mapping[str, str]]
 
 class DeleteBotRequestTypeDef(TypedDict):
     networkId: str
@@ -404,6 +421,9 @@ class GetSecurityGroupRequestTypeDef(TypedDict):
     networkId: str
     groupId: str
 
+class GetServerlessDataRetentionResourcesRequestTypeDef(TypedDict):
+    networkId: str
+
 TimestampTypeDef = Union[datetime, str]
 
 class GetUsersCountRequestTypeDef(TypedDict):
@@ -472,6 +492,7 @@ class NetworkTypeDef(TypedDict):
     freeTrialExpiration: NotRequired[str]
     migrationState: NotRequired[int]
     encryptionKeyArn: NotRequired[str]
+    tags: NotRequired[dict[str, str]]
 
 class ListSecurityGroupUsersRequestTypeDef(TypedDict):
     networkId: str
@@ -487,6 +508,9 @@ class ListSecurityGroupsRequestTypeDef(TypedDict):
     maxResults: NotRequired[int]
     sortFields: NotRequired[str]
     sortDirection: NotRequired[SortDirectionType]
+
+class ListTagsForResourceRequestTypeDef(TypedDict):
+    arn: str
 
 class ListUsersRequestTypeDef(TypedDict):
     networkId: str
@@ -514,6 +538,12 @@ class PermittedWickrEnterpriseNetworkTypeDef(TypedDict):
     domain: str
     networkId: str
 
+class PutServerlessDataRetentionResourcesRequestTypeDef(TypedDict):
+    networkId: str
+    s3BucketName: str
+    kmsKeyArn: str
+    passwordRecoveryKmsKeyArn: NotRequired[str]
+
 class RegisterOidcConfigRequestTypeDef(TypedDict):
     networkId: str
     companyId: str
@@ -540,6 +570,9 @@ class RegisterOpentdfConfigRequestTypeDef(TypedDict):
     provider: str
     dryRun: NotRequired[bool]
 
+class RegisterServerlessDataRetentionPortfolioRequestTypeDef(TypedDict):
+    networkId: str
+
 class ShredderSettingsTypeDef(TypedDict):
     canProcessManually: NotRequired[bool]
     intensity: NotRequired[int]
@@ -547,6 +580,21 @@ class ShredderSettingsTypeDef(TypedDict):
 class WickrAwsNetworksTypeDef(TypedDict):
     region: str
     networkId: str
+
+class StartServerlessDataRetentionBotDeviceRequestTypeDef(TypedDict):
+    networkId: str
+
+class StopDataRetentionBotDeviceRequestTypeDef(TypedDict):
+    networkId: str
+    dataRetentionType: str
+
+class TagResourceRequestTypeDef(TypedDict):
+    arn: str
+    tags: Mapping[str, str]
+
+class UntagResourceRequestTypeDef(TypedDict):
+    arn: str
+    tagKeys: Sequence[str]
 
 class UpdateBotRequestTypeDef(TypedDict):
     networkId: str
@@ -626,6 +674,9 @@ class DeleteSecurityGroupResponseTypeDef(TypedDict):
     groupId: str
     ResponseMetadata: ResponseMetadataTypeDef
 
+class EmptyResponseMetadataTypeDef(TypedDict):
+    ResponseMetadata: ResponseMetadataTypeDef
+
 class GetBotResponseTypeDef(TypedDict):
     botId: str
     displayName: str
@@ -664,6 +715,7 @@ class GetNetworkResponseTypeDef(TypedDict):
     freeTrialExpiration: str
     migrationState: int
     encryptionKeyArn: str
+    tags: dict[str, str]
     ResponseMetadata: ResponseMetadataTypeDef
 
 class GetOpentdfConfigResponseTypeDef(TypedDict):
@@ -671,6 +723,12 @@ class GetOpentdfConfigResponseTypeDef(TypedDict):
     domain: str
     clientSecret: str
     provider: str
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class GetServerlessDataRetentionResourcesResponseTypeDef(TypedDict):
+    s3BucketName: str
+    kmsKeyArn: str
+    passwordRecoveryKmsKeyArn: str
     ResponseMetadata: ResponseMetadataTypeDef
 
 class GetUserResponseTypeDef(TypedDict):
@@ -698,6 +756,14 @@ class ListDevicesForUserResponseTypeDef(TypedDict):
     devices: list[BasicDeviceObjectTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
     nextToken: NotRequired[str]
+
+class ListTagsForResourceResponseTypeDef(TypedDict):
+    tags: dict[str, str]
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class PutServerlessDataRetentionResourcesResponseTypeDef(TypedDict):
+    message: str
+    ResponseMetadata: ResponseMetadataTypeDef
 
 class RegisterOidcConfigResponseTypeDef(TypedDict):
     applicationName: str
@@ -736,6 +802,18 @@ class RegisterOpentdfConfigResponseTypeDef(TypedDict):
     domain: str
     clientSecret: str
     provider: str
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class RegisterServerlessDataRetentionPortfolioResponseTypeDef(TypedDict):
+    portfolioId: str
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class StartServerlessDataRetentionBotDeviceResponseTypeDef(TypedDict):
+    message: str
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class StopDataRetentionBotDeviceResponseTypeDef(TypedDict):
+    message: str
     ResponseMetadata: ResponseMetadataTypeDef
 
 class UpdateBotResponseTypeDef(TypedDict):

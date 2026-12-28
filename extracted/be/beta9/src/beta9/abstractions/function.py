@@ -146,6 +146,14 @@ class Function(RunnerAbstraction):
             The input schema for the function. Default is None.
         outputs (Optional[Schema]):
             The output model for the function. Default is None.
+        periodic_snapshots (bool):
+            Save the running task from time to time, so that if its machine is lost the task
+            continues from its last snapshot instead of from the start. Whatever the task did after
+            that snapshot runs again, including writes to volumes and calls to other services.
+            Needs a pool that takes snapshots; it has no effect elsewhere. Default is False.
+        snapshot_interval (int):
+            The number of seconds between snapshots, 60 at the least. Default is 0, which leaves
+            the interval to the platform.
     Example:
         ```python
         from beta9 import function, Image
@@ -188,6 +196,8 @@ class Function(RunnerAbstraction):
         outputs: Optional[Schema] = None,
         pool: Optional[Union[str, Pool]] = None,
         cpu_tier: Optional[CpuTier] = None,
+        periodic_snapshots: bool = False,
+        snapshot_interval: int = 0,
     ) -> None:
         super().__init__(
             cpu=cpu,
@@ -210,6 +220,8 @@ class Function(RunnerAbstraction):
             inputs=inputs,
             outputs=outputs,
             pool=pool,
+            periodic_snapshots=periodic_snapshots,
+            snapshot_interval=snapshot_interval,
         )
 
         self._function_stub: Optional[FunctionServiceStub] = None
@@ -556,6 +568,14 @@ class Schedule(Function):
         name (Optional[str]):
             An optional app name for this function. If not specified, it will be the name of the
             working directory containing the python file with the decorated function.
+        periodic_snapshots (bool):
+            Save the running task from time to time, so that if its machine is lost the task
+            continues from its last snapshot instead of from the start. Whatever the task did after
+            that snapshot runs again, including writes to volumes and calls to other services.
+            Needs a pool that takes snapshots; it has no effect elsewhere. Default is False.
+        snapshot_interval (int):
+            The number of seconds between snapshots, 60 at the least. Default is 0, which leaves
+            the interval to the platform.
 
     Example:
         ```python
@@ -596,6 +616,8 @@ class Schedule(Function):
         name: Optional[str] = None,
         on_deploy: Optional[AbstractCallableWrapper] = None,
         cpu_tier: Optional[CpuTier] = None,
+        periodic_snapshots: bool = False,
+        snapshot_interval: int = 0,
     ) -> None:
         params = inspect.signature(Function.__init__).parameters
         kwargs = {k: v for k, v in locals().items() if k in params and k != "self"}

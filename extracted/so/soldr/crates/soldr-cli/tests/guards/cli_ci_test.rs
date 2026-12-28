@@ -163,7 +163,7 @@ fn ci_test_is_a_native_builtin_with_a_versioned_complete_plan_schema() {
     let plan = plan_json(&[]);
 
     assert_eq!(
-        plan["schema_version"], 5,
+        plan["schema_version"], 6,
         "the explain-plan schema is a public contract"
     );
     assert_eq!(plan["command"], "ci-test");
@@ -272,8 +272,8 @@ fn ci_test_is_a_native_builtin_with_a_versioned_complete_plan_schema() {
         );
     }
     assert!(
-        names.contains(&"rustdoc"),
-        "doctests must be represented as their own rustdoc family: {domains:?}"
+        !names.contains(&"rustdoc"),
+        "soldr#5300 removed the doctest stage and its rustdoc domain: {domains:?}"
     );
 }
 
@@ -329,19 +329,29 @@ fn ci_test_prescribes_the_ci_dag_and_exactly_one_nextest_test_compilation() {
         [
             "rustfmt",
             "lint-ci",
+            "cargo-deny-bans",
+            "cargo-audit",
+            "cargo-machete",
             "clippy",
             "dylint-library-soldr_dylints",
-            "dylint-cook-soldr_dylints",
             "dylint-workspace",
             "dylint-test-soldr_dylints",
             "nextest-compile",
             "nextest",
-            "doctests",
-            "cargo-deny-bans",
-            "cargo-audit",
-            "cargo-machete",
         ],
         "the prescribed host-validation order is a frozen native-ci contract"
+    );
+
+    // soldr#5629: `lint-ci` must stay strictly scan-only (`--ci-only`); bare
+    // `soldr lint` would re-run the entire multi-target Rust + Python lint
+    // suite inside `lint-ci`.
+    let lint_ci = find_stage(&plan, "lint-ci");
+    assert_eq!(lint_ci["domain"], "policy");
+    assert_eq!(lint_ci["executes_compiler"], false);
+    assert_eq!(
+        lint_ci["command"],
+        serde_json::json!(["soldr", "lint", "--ci-only"]),
+        "lint-ci must run scan-only `soldr lint --ci-only`, never full `soldr lint`"
     );
 
     let nextest_compile = find_stage(&plan, "nextest-compile");
@@ -353,16 +363,13 @@ fn ci_test_prescribes_the_ci_dag_and_exactly_one_nextest_test_compilation() {
             "cargo",
             "nextest",
             "run",
-            "--no-run",
             "--workspace",
-            "--lib",
-            "--tests",
+            "--all-targets",
             "--target",
             host,
-            "--test-threads",
-            "1"
+            "--no-run"
         ]),
-        "the sole test-profile compile feeds Nextest execution; do not insert a dev-profile warm-up"
+        "the sole test-profile compile feeds Nextest execution; do not pass --test-threads to --no-run or insert a dev-profile warm-up"
     );
     assert_eq!(nextest_compile["executes_compiler"], true);
     assert_eq!(
@@ -386,38 +393,53 @@ fn ci_test_prescribes_the_ci_dag_and_exactly_one_nextest_test_compilation() {
         .filter(|arg| arg.as_str() != Some("--no-run"))
         .cloned()
         .collect();
-    // soldr#3100: the run stage alone carries `--no-fail-fast`; strip it so
-    // the binary selection is still compared verbatim.
+    // soldr#3100 + soldr#5437: the run stage alone carries `--no-fail-fast`
+    // and `--test-threads <n>`; strip them so the binary selection is still
+    // compared verbatim.
     assert!(run_args
+        .iter()
+        .any(|arg| arg.as_str() == Some("--no-fail-fast")));
+    assert!(run_args
+        .iter()
+        .any(|arg| arg.as_str() == Some("--test-threads")));
+    assert!(!compile_args
         .iter()
         .any(|arg| arg.as_str() == Some("--no-fail-fast")));
     assert!(!compile_args
         .iter()
-        .any(|arg| arg.as_str() == Some("--no-fail-fast")));
-    let run_args: Vec<_> = run_args
-        .iter()
-        .filter(|arg| arg.as_str() != Some("--no-fail-fast"))
-        .cloned()
-        .collect();
+        .any(|arg| arg.as_str() == Some("--test-threads")));
+    let mut run_selection = Vec::new();
+    let mut iter = run_args.iter();
+    while let Some(arg) = iter.next() {
+        match arg.as_str() {
+            Some("--no-fail-fast") => {}
+            Some("--test-threads") => {
+                let _ = iter.next();
+            }
+            _ => run_selection.push(arg.clone()),
+        }
+    }
     assert_eq!(
-        compile_without_no_run, run_args,
+        compile_without_no_run, run_selection,
         "Nextest execution must select exactly the binaries compiled by nextest-compile"
     );
     assert!(
         !array(&plan, "stages").iter().any(|stage| {
-            stage.get("kind").and_then(Value::as_str) == Some("compiler-and-test")
-                && stage
-                    .get("command")
-                    .and_then(Value::as_array)
-                    .is_some_and(|argv| {
-                        argv.iter().any(|arg| arg.as_str() == Some("--profile=dev"))
-                    })
+            stage
+                .get("command")
+                .and_then(Value::as_array)
+                .is_some_and(|argv| argv.iter().any(|arg| arg.as_str() == Some("--profile=dev")))
         }),
         "a dev-profile test warm-up would compile every test a second time"
     );
 
     let clippy = find_stage(&plan, "clippy");
     assert_eq!(clippy["domain"], "stable");
+    assert_eq!(
+        clippy["depends_on"],
+        serde_json::json!(["cargo-deny-bans", "cargo-audit", "cargo-machete"]),
+        "clippy must wait on the policy preflight group so advisory/ban failures short-circuit before compiling"
+    );
     assert_eq!(
         clippy["command"],
         serde_json::json!([
@@ -451,64 +473,20 @@ fn ci_test_prescribes_the_ci_dag_and_exactly_one_nextest_test_compilation() {
         find_stage(&plan, library)["depends_on"],
         serde_json::json!(["clippy"])
     );
-    // Cook the UI test dependencies before workspace analysis (soldr#3460).
-    let cook_name = "dylint-cook-soldr_dylints";
-    let cook = find_stage(&plan, cook_name);
-    let target_root = plan["dylint_target_trees"]["tests"]
-        .as_str()
-        .and_then(|tests| std::path::Path::new(tests).ancestors().nth(3))
-        .expect("the tests tree is <target-root>/dylint/tests/<key>")
-        .display()
-        .to_string();
-    assert_eq!(cook["depends_on"], serde_json::json!([library]));
-    assert_eq!(cook["domain"], "dylint-ui-tests");
-    assert!(cook["working_directory"]
-        .as_str()
-        .is_some_and(|dir| std::path::Path::new(dir).ends_with("dylints/soldr_dylints")));
-    assert_eq!(
-        cook["command"],
-        serde_json::json!([
-            "soldr",
-            "dylint",
-            "cook",
-            "--tree",
-            "tests",
-            "--tests",
-            "--target-root",
-            target_root,
-            "--json"
-        ])
-    );
-    assert_eq!(dylint["depends_on"], serde_json::json!([cook_name]));
+    // soldr#5466: `dylint-cook-*` is retired; `dylint-workspace` follows the
+    // library stage directly and UI tests reuse the prebuilt cdylib.
+    assert!(!stages.iter().any(|name| name.starts_with("dylint-cook-")));
+    assert_eq!(dylint["depends_on"], serde_json::json!([library]));
     let ui_test = "dylint-test-soldr_dylints";
     assert_eq!(
         find_stage(&plan, ui_test)["depends_on"],
         serde_json::json!(["dylint-workspace"])
     );
-    let doctests = find_stage(&plan, "doctests");
-    assert_eq!(doctests["domain"], "rustdoc");
-    assert_eq!(
-        doctests["depends_on"],
-        serde_json::json!(["nextest", ui_test]),
-        "doctests consume the join after both compiler-bearing branches"
-    );
-    assert_eq!(
-        doctests["command"],
-        serde_json::json!([
-            "soldr",
-            "cargo",
-            "test",
-            "--workspace",
-            "--doc",
-            "--target",
-            host
-        ])
-    );
     for policy in ["cargo-deny-bans", "cargo-audit", "cargo-machete"] {
         assert_eq!(
             find_stage(&plan, policy)["depends_on"],
-            serde_json::json!(["nextest", ui_test]),
-            "{policy} consumes the same join as doctests so the independent tail can overlap"
+            serde_json::json!(["rustfmt", "lint-ci"]),
+            "{policy} runs at preflight right after rustfmt + lint-ci before any compiler work"
         );
     }
 
@@ -535,7 +513,6 @@ fn ci_test_prescribes_the_ci_dag_and_exactly_one_nextest_test_compilation() {
 
 #[test]
 #[expect(clippy::cognitive_complexity, reason = "baseline, zackees/ci.yml#229")]
-#[expect(clippy::too_many_lines, reason = "baseline, zackees/ci.yml#229")]
 fn ci_test_preserves_scope_and_exposes_incompatible_overrides_as_domains_or_errors() {
     let scoped = plan_json(&["--package", "soldr-cli", "--all-features"]);
     let scope = object(&scoped, "scope");
@@ -545,13 +522,7 @@ fn ci_test_preserves_scope_and_exposes_incompatible_overrides_as_domains_or_erro
     );
     assert_eq!(scope.get("all_features"), Some(&Value::Bool(true)));
     assert_eq!(scope.get("no_default_features"), Some(&Value::Bool(false)));
-    for stage_name in [
-        "clippy",
-        "nextest-compile",
-        "nextest",
-        "doctests",
-        "dylint-workspace",
-    ] {
+    for stage_name in ["clippy", "nextest-compile", "nextest", "dylint-workspace"] {
         let command = find_stage(&scoped, stage_name)["command"]
             .as_array()
             .expect("scoped stage command");
@@ -620,7 +591,6 @@ fn ci_test_preserves_scope_and_exposes_incompatible_overrides_as_domains_or_erro
         .any(|domain| domain["id"] == "dylint-analysis" && domain["target_triple"] == host));
     assert!(array(&compile_only, "stages").iter().all(|stage| {
         stage["name"] != "nextest"
-            && stage["name"] != "doctests"
             && !stage["name"]
                 .as_str()
                 .is_some_and(|name| name.starts_with("dylint-test-"))
@@ -672,16 +642,14 @@ fn ci_test_human_explain_plan_renders_the_same_named_domains_and_stages() {
     );
     let stdout = String::from_utf8_lossy(&output.stdout);
     for required in [
-        "soldr ci-test plan v5",
+        "soldr ci-test plan v6",
         "nextest admission: requested NEXTEST_TEST_THREADS=",
         "stable",
         "dylint-libraries",
         "dylint-analysis",
         "dylint-ui-tests",
-        "rustdoc",
         "rustfmt",
         "nextest",
-        "doctests",
     ] {
         assert!(
             stdout.contains(required),
@@ -925,4 +893,121 @@ fn high_cpu_hosts_and_runner_hints_bound_automatic_test_threads() {
     let plan: Value = serde_json::from_slice(&output.stdout).expect("JSON plan");
     assert_eq!(nextest_test_threads_argument(&plan), "4");
     assert_eq!(object(&plan, "test_admission")["logical_cpus"], 4);
+}
+
+#[test]
+fn ci_test_skip_attested_lint_runs_policy_preflight_before_nextest_compile() {
+    // Default plan has 11 stages (dylint-cook-soldr_dylints retired in soldr#5466).
+    let default_plan = plan_json(&[]);
+    assert_eq!(default_plan["skip_attested_lint"], Value::Bool(false));
+    assert_eq!(stage_names(&default_plan).len(), 11);
+
+    // --skip-attested-lint omits rustfmt, lint-ci, clippy, and all dylint-* stages,
+    // runs the policy preflight group as roots, and gates nextest-compile behind it.
+    let skipped = plan_json(&["--skip-attested-lint"]);
+    assert_eq!(skipped["skip_attested_lint"], Value::Bool(true));
+    assert_eq!(
+        stage_names(&skipped),
+        [
+            "cargo-deny-bans",
+            "cargo-audit",
+            "cargo-machete",
+            "nextest-compile",
+            "nextest",
+        ]
+    );
+    for policy in ["cargo-deny-bans", "cargo-audit", "cargo-machete"] {
+        assert_eq!(
+            find_stage(&skipped, policy)["depends_on"],
+            serde_json::json!([]),
+            "{policy} must be a root stage when --skip-attested-lint is passed"
+        );
+    }
+    assert_eq!(
+        find_stage(&skipped, "nextest-compile")["depends_on"],
+        serde_json::json!(["cargo-deny-bans", "cargo-audit", "cargo-machete"]),
+        "nextest-compile must wait on policy preflight when --skip-attested-lint is passed"
+    );
+    assert_eq!(
+        find_stage(&skipped, "nextest")["depends_on"],
+        serde_json::json!(["nextest-compile"])
+    );
+    let domain_ids: Vec<&str> = array(&skipped, "domains")
+        .iter()
+        .filter_map(|domain| domain["id"].as_str())
+        .collect();
+    assert_eq!(domain_ids, ["stable"]);
+
+    // --no-run --skip-attested-lint runs policy preflight -> nextest-compile -> nextest-archive.
+    let host = skipped["host_triple"].as_str().expect("host triple");
+    let no_run_skipped = plan_json(&["--no-run", "--skip-attested-lint", "--target", host]);
+    assert_eq!(no_run_skipped["skip_attested_lint"], Value::Bool(true));
+    assert_eq!(no_run_skipped["no_run"], Value::Bool(true));
+    assert_eq!(
+        stage_names(&no_run_skipped),
+        [
+            "cargo-deny-bans",
+            "cargo-audit",
+            "cargo-machete",
+            "nextest-compile",
+            "nextest-archive",
+        ]
+    );
+    for policy in ["cargo-deny-bans", "cargo-audit", "cargo-machete"] {
+        assert_eq!(
+            find_stage(&no_run_skipped, policy)["depends_on"],
+            serde_json::json!([])
+        );
+    }
+    assert_eq!(
+        find_stage(&no_run_skipped, "nextest-compile")["depends_on"],
+        serde_json::json!(["cargo-deny-bans", "cargo-audit", "cargo-machete"])
+    );
+    assert_eq!(
+        find_stage(&no_run_skipped, "nextest-archive")["depends_on"],
+        serde_json::json!(["nextest-compile"])
+    );
+}
+
+#[test]
+fn ci_test_headless_exclude_soldr_ui_preserves_workspace_and_fmt() {
+    // soldr#5475: headless CI runs pass `--no-default-features --exclude soldr-ui`
+    // so Clippy, Dylint workspace analysis, and Nextest all exclude `soldr-ui`
+    // while keeping `--workspace` selection and `rustfmt --all` intact.
+    let headless = plan_json(&["--no-default-features", "--exclude", "soldr-ui"]);
+    let headless_scope = object(&headless, "scope");
+    assert_eq!(
+        headless_scope.get("no_default_features"),
+        Some(&Value::Bool(true))
+    );
+    assert_eq!(
+        headless_scope.get("exclude"),
+        Some(&serde_json::json!(["soldr-ui"]))
+    );
+    for stage_name in ["clippy", "dylint-workspace", "nextest-compile", "nextest"] {
+        let command = find_stage(&headless, stage_name)["command"]
+            .as_array()
+            .expect("headless stage command");
+        assert!(
+            command.iter().any(|arg| arg == "--workspace"),
+            "{stage_name} must retain --workspace when --exclude is used: {command:?}"
+        );
+        assert!(
+            command
+                .windows(2)
+                .any(|pair| pair[0] == "--exclude" && pair[1] == "soldr-ui"),
+            "{stage_name} must forward --exclude soldr-ui: {command:?}"
+        );
+        assert!(
+            command.iter().any(|arg| arg == "--no-default-features"),
+            "{stage_name} must forward --no-default-features: {command:?}"
+        );
+    }
+    let fmt_cmd = find_stage(&headless, "rustfmt")["command"]
+        .as_array()
+        .expect("rustfmt command");
+    assert!(
+        !fmt_cmd.iter().any(|arg| arg == "--exclude"),
+        "cargo fmt does not accept --exclude: {fmt_cmd:?}"
+    );
 }

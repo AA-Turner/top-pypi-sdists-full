@@ -26,6 +26,18 @@ if(TARGET a11_flow_tool)
   set_tests_properties(a11_flow_cli_contract PROPERTIES TIMEOUT 60)
 endif()
 
+if(TARGET a11_c_api)
+  add_executable(a11_c_api_conformance_test c_api_conformance_test.c)
+  set_target_properties(a11_c_api_conformance_test PROPERTIES
+    C_STANDARD 11
+    C_STANDARD_REQUIRED ON
+    C_EXTENSIONS OFF)
+  target_link_libraries(a11_c_api_conformance_test PRIVATE a11::c_api)
+  add_test(NAME a11_c_api_conformance_test COMMAND a11_c_api_conformance_test)
+  set_tests_properties(a11_c_api_conformance_test PROPERTIES TIMEOUT 30
+    ENVIRONMENT "A11_FIBER_WATCHDOG=15")
+endif()
+
 add_executable(a11_factory_test factory_test.cc)
 target_link_libraries(a11_factory_test PRIVATE a11::core GTest::gtest_main
   a11::warnings)
@@ -36,6 +48,21 @@ add_executable(a11_future_teardown_test future_teardown_test.cc)
 target_link_libraries(a11_future_teardown_test PRIVATE a11::concurrency a11::warnings)
 add_test(NAME a11_future_teardown_test COMMAND a11_future_teardown_test)
 set_tests_properties(a11_future_teardown_test PROPERTIES TIMEOUT 15)
+
+add_executable(a11_concurrency_test
+  cancellation_test.cc
+  future_combinators_test.cc
+  future_wait_test.cc
+  notification_wait_group_test.cc
+  queue_parallel_test.cc
+  semaphore_test.cc
+  strand_test.cc
+  task_group_test.cc)
+target_link_libraries(a11_concurrency_test PRIVATE a11::concurrency
+  GTest::gtest_main a11::warnings a11::allocator)
+add_test(NAME a11_concurrency_test COMMAND a11_concurrency_test)
+set_tests_properties(a11_concurrency_test PROPERTIES TIMEOUT 60
+  ENVIRONMENT "A11_FIBER_WATCHDOG=15")
 
 add_executable(a11_core_test
   activity_contract_test.cc
@@ -73,13 +100,18 @@ add_executable(a11_core_test
   service_test.cc
   session_test.cc
   in_process_wire_stream_test.cc
+  compressing_wire_stream_test.cc
   wire_stream_with_recv_test.cc
+  udp_wire_stream_test.cc
   websocket_wire_stream_test.cc
   local_chunk_store_test.cc
   obs_trace_context_test.cc
   obs_tracer_test.cc
   obs_action_span_test.cc
   obs_session_stream_test.cc)
+if(A11_BUILD_SHM_WIRE_STREAM)
+  target_sources(a11_core_test PRIVATE shm_wire_stream_test.cc)
+endif()
 if(A11_BUILD_WEBRTC)
   set_property(SOURCE http3_test.cc APPEND PROPERTY
     COMPILE_DEFINITIONS A11_TEST_WEBRTC=1)
@@ -97,7 +129,10 @@ target_link_libraries(
   a11_core_test PRIVATE a11::concurrency a11::data a11::net a11::nodes
                         a11::stores a11::actions a11::service a11::obs
                         GTest::gtest_main a11::warnings a11::allocator
-                        nlohmann_json::nlohmann_json a11::uv)
+                        nlohmann_json::nlohmann_json a11::uv ZLIB::ZLIB)
+if(A11_ZSTD_TARGET)
+  target_link_libraries(a11_core_test PRIVATE ${A11_ZSTD_TARGET})
+endif()
 add_test(NAME a11_core_test COMMAND a11_core_test)
 
 add_executable(a11_allocator_test allocator_initialization_test.cc)
@@ -187,7 +222,7 @@ if (A11_BUILD_HTTP)
   add_test(NAME a11_http_actions_test COMMAND a11_http_actions_test)
 
   # Pins the renderer pipe wait to cooperative behavior with one worker.
-  if(APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  if(A11_TARGET_MACOS OR A11_TARGET_LINUX)
   add_executable(a11_web_render_concurrency_test
     web_render_concurrency_test.cc)
   target_link_libraries(
@@ -240,14 +275,6 @@ if (A11_BUILD_AUDIO)
   add_test(NAME a11_audio_actions_test COMMAND a11_audio_actions_test)
 endif ()
 
-if(A11_BUILD_JVM)
-  add_executable(a11_jvm_test jvm_bridge_test.cc)
-  target_link_libraries(a11_jvm_test PRIVATE a11_jvm_runtime GTest::gtest_main)
-  target_compile_options(a11_jvm_test PRIVATE
-      $<$<CXX_COMPILER_ID:AppleClang,Clang,GNU>:-fno-exceptions>)
-  add_test(NAME a11_jvm_test COMMAND a11_jvm_test)
-endif()
-
 add_executable(a11_llm_context_test llm_context_transform_test.cc)
 target_link_libraries(a11_llm_context_test PRIVATE a11::llm_context GTest::gtest_main a11::warnings)
 add_test(NAME a11_llm_context_test COMMAND a11_llm_context_test)
@@ -260,13 +287,13 @@ if(Python3_Interpreter_FOUND)
   set_tests_properties(a11_dependency_fetch PROPERTIES TIMEOUT 30)
 endif()
 
-if(TARGET a11_process AND UNIX)
+if(TARGET a11_process AND UNIX AND NOT A11_TARGET_MOBILE)
   add_executable(a11_native_process_test native_process_test.cc)
   target_link_libraries(a11_native_process_test PRIVATE a11::process GTest::gtest_main absl::time)
   add_test(NAME a11_native_process_test COMMAND a11_native_process_test)
 endif()
 
-if(TARGET a11_process)
+if(TARGET a11_process AND NOT A11_TARGET_MOBILE)
   add_executable(a11_native_process_child native_process_child.cc)
   target_include_directories(a11_native_process_child PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/..")
   target_link_libraries(a11_native_process_child PRIVATE absl::statusor)
@@ -291,6 +318,11 @@ if(TARGET a11_process)
     set_tests_properties(a11_sandbox_process_test PROPERTIES TIMEOUT 90
         ENVIRONMENT "A11_FIBER_WATCHDOG=5")
   endif()
+elseif(TARGET a11_process AND A11_TARGET_MOBILE)
+  add_executable(a11_mobile_process_test mobile_process_test.cc)
+  target_link_libraries(a11_mobile_process_test PRIVATE a11::process
+      GTest::gtest_main a11::warnings)
+  add_test(NAME a11_mobile_process_test COMMAND a11_mobile_process_test)
 endif()
 
 if(A11_BUILD_SEARCH)

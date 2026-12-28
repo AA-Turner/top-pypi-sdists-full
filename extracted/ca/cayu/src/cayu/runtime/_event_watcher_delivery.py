@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable, Iterable
+from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any, TypeVar
 
 from cayu._task_wait import LateFailures, await_shielded_task_outcome, wait_until_idle
 from cayu.observability.watchers import (
     EVENT_WATCHER_QUERY_PAGE_LIMIT,
+    SETTLED_DELIVERY_STATUSES,
     EventWatcher,
     EventWatcherClaim,
     EventWatcherContext,
@@ -16,15 +19,22 @@ from cayu.observability.watchers import (
     EventWatcherDeliveryStatus,
     EventWatcherLeaseLost,
     EventWatcherRunResult,
+    EventWatcherSettleReason,
+    EventWatcherState,
     EventWatcherStore,
     copy_event_watcher_claim,
     copy_event_watcher_delivery,
     event_query_after_cursor,
     event_watcher_error_payload,
+    event_watcher_query,
     run_event_watcher_handler,
+    with_event_watcher_query,
 )
+from cayu.resource_access import current_data_bounds
 from cayu.runtime._durable_worker_loop import run_durable_lease_heartbeat
 from cayu.runtime._event_projection import public_event_id
+from cayu.sessions._access_rules import _query_bounds
+from cayu.sessions.event_queries import EventOrder, EventQuery, copy_event_query
 from cayu.sessions.records import EventRecord
 from cayu.sessions.store import SessionStore
 from cayu.vaults import SecretRedactor
@@ -307,17 +317,9 @@ class EventWatcherSupervisor:
                         delivery.attempt,
                     ) != (claim.watcher_name, claim.event_id, claim.event_sequence, claim.attempt):
                         raise ValueError("Event watcher publication returned another delivery.")
-                    terminal = delivery.status in {
-                        EventWatcherDeliveryStatus.SUCCEEDED,
-                        EventWatcherDeliveryStatus.DEAD_LETTERED,
-                    }
+                    terminal = delivery.status in SETTLED_DELIVERY_STATUSES
                     if (
-                        delivery.status
-                        not in {
-                            EventWatcherDeliveryStatus.SUCCEEDED,
-                            EventWatcherDeliveryStatus.FAILED,
-                            EventWatcherDeliveryStatus.DEAD_LETTERED,
-                        }
+                        not (terminal or delivery.status is EventWatcherDeliveryStatus.FAILED)
                         or (terminal and delivery.cursor_sequence != claim.event_sequence)
                         or (not terminal and delivery.cursor_sequence != cursor_sequence)
                     ):
@@ -372,18 +374,24 @@ async def dispatch_event_watchers(
     the handler's view; durable claims retain the original event identity.
     The supplied supervisor retains cancelled work for its caller to drain.
     """
-    watcher_list = _validate_event_watchers(watchers)
-    for watcher in watcher_list:
-        if redactor.redact_text(watcher.name) != watcher.name:
-            raise ValueError(
-                "Event watcher name contains a workload secret and cannot be used as durable watcher authority."
-            )
+    watcher_list = validate_event_watchers(watchers, redactor=redactor)
     if type(limit) is not int or limit < 1:
         raise ValueError("limit must be an integer greater than or equal to 1.")
     undelivered: list[EventWatcherDelivery] = []
     try:
         remaining = limit
         results: list[EventWatcherRunResult] = []
+        # All of them before the first event, also those that ``limit`` leaves out, so that
+        # retention keeps their events. A watcher that failed here reads no events.
+        known: dict[str, EventWatcherState | Exception] = {}
+        # Also one that another call here is delivering for: every pass registers its query.
+        for watcher in watcher_list:
+            try:
+                known[watcher.name] = await _registered_state(
+                    watcher, store=get_watcher_store(), supervisor=supervisor
+                )
+            except Exception as error:
+                known[watcher.name] = error
         for watcher in watcher_list:
             deliveries: list[EventWatcherDelivery] = []
             blocked_by_active_lease = False
@@ -393,31 +401,71 @@ async def dispatch_event_watchers(
                     if supervisor.active(watcher.name):
                         blocked_by_active_lease = True
                         break
-                    state = await supervisor.store_call(
-                        get_watcher_store().load_state(watcher.name)
-                    )
-                    if (
-                        watcher.query.before_sequence is not None
-                        and state.cursor_sequence >= watcher.query.before_sequence
-                    ):
-                        break
                     page_limit = min(
                         remaining,
                         watcher.batch_size - len(deliveries),
                         EVENT_WATCHER_QUERY_PAGE_LIMIT,
                     )
-                    records = await supervisor.store_call(
-                        get_session_store().query_events(
-                            event_query_after_cursor(
-                                watcher.query,
-                                state.cursor_sequence,
-                                limit=page_limit,
-                            )
-                        ),
+                    first = known.pop(watcher.name, None)
+                    if isinstance(first, Exception):
+                        raise first
+                    if first is not None and not undelivered:
+                        state = first
+                    else:  # A handler may have run for long since the first read.
+                        state = await _registered_state(
+                            watcher, store=get_watcher_store(), supervisor=supervisor
+                        )
+                    records, stranded, releases = await _read_waiting_events(
+                        watcher,
+                        state,
+                        limit=page_limit,
+                        get_session_store=get_session_store,
+                        supervisor=supervisor,
                     )
+                    if stranded is not None:
+                        # It can't be delivered here, and no later event could go before it.
+                        move_cursor = stranded.reason == "query changed" and (
+                            await _nothing_waits_before(
+                                watcher,
+                                state.cursor_sequence,
+                                stranded.sequence,
+                                get_session_store(),
+                                supervisor,
+                            )
+                        )
+                        settled = await supervisor.store_call(
+                            get_watcher_store().settle_pending_event(
+                                watcher.name,
+                                event_id=stranded.event_id,
+                                event_sequence=stranded.sequence,
+                                reason=stranded.reason,
+                                move_cursor=move_cursor,
+                                untouched_seconds=watcher.lease_seconds
+                                if stranded.wanted_elsewhere
+                                else 0,
+                            ),
+                        )
+                        if settled is None:
+                            refreshed = await supervisor.store_call(
+                                get_watcher_store().load_state(watcher.name),
+                            )
+                            if refreshed.pending_event_sequence != stranded.sequence:
+                                continue
+                            blocked_by_active_lease = True
+                            break
+                        _require_dead_letter(
+                            settled,
+                            watcher.name,
+                            stranded.event_id,
+                            stranded.sequence,
+                        )
+                        deliveries.append(_public_delivery(settled))
+                        undelivered.append(deliveries[-1])
+                        remaining -= 1
+                        continue
                     if not records:
                         break
-                    stop_watcher = False
+                    stop_watcher = forgotten = False
                     for record in records:
                         outcome = await supervisor.store_call(
                             get_watcher_store().claim_event(
@@ -425,6 +473,8 @@ async def dispatch_event_watchers(
                                 record=record,
                                 lease_seconds=watcher.lease_seconds,
                                 max_attempts=watcher.max_attempts,
+                                read_after=state.cursor_sequence,
+                                releases=releases,
                             ),
                         )
                         if outcome is None:
@@ -434,6 +484,10 @@ async def dispatch_event_watchers(
                             if refreshed.cursor_sequence >= record.sequence:
                                 state = refreshed
                                 continue
+                            if refreshed.cursor_sequence < state.cursor_sequence:
+                                # Forgotten since the events were read: from the first again.
+                                forgotten = True
+                                break
                             blocked_by_active_lease = True
                             stop_watcher = True
                             break
@@ -444,13 +498,13 @@ async def dispatch_event_watchers(
                         ):
                             raise ValueError("Watcher store returned authority for another event.")
                         if isinstance(outcome, EventWatcherDelivery):
-                            if (
-                                outcome.status is not EventWatcherDeliveryStatus.DEAD_LETTERED
-                                or outcome.cursor_sequence != record.sequence
-                            ):
-                                raise ValueError(
-                                    "Watcher claim returned a non-dead-letter delivery."
-                                )
+                            _require_dead_letter(
+                                outcome,
+                                watcher.name,
+                                record.event.id,
+                                record.sequence,
+                                cursor=record.sequence,
+                            )
                             delivery = outcome
                         elif isinstance(outcome, EventWatcherClaim):
                             if outcome.attempt > watcher.max_attempts:
@@ -471,30 +525,20 @@ async def dispatch_event_watchers(
                             )
                         else:
                             raise TypeError("Watcher store returned an invalid claim result.")
-                        deliveries.append(
-                            delivery.model_copy(
-                                update={"event_id": public_event_id(delivery.event_sequence)},
-                                deep=True,
-                            )
-                        )
+                        deliveries.append(_public_delivery(delivery))
                         undelivered.append(deliveries[-1])
                         remaining -= 1
-                        if delivery.status in {
-                            EventWatcherDeliveryStatus.SUCCEEDED,
-                            EventWatcherDeliveryStatus.DEAD_LETTERED,
-                        }:
-                            state = state.model_copy(
-                                update={"cursor_sequence": delivery.cursor_sequence}
-                            )
-                        if delivery.status not in {
-                            EventWatcherDeliveryStatus.SUCCEEDED,
-                            EventWatcherDeliveryStatus.DEAD_LETTERED,
-                        }:
+                        if delivery.status not in SETTLED_DELIVERY_STATUSES:
                             stop_watcher = True
                             break
+                        state = state.model_copy(
+                            update={"cursor_sequence": delivery.cursor_sequence}
+                        )
                         if remaining <= 0 or len(deliveries) >= watcher.batch_size:
                             stop_watcher = True
                             break
+                    if forgotten:
+                        continue
                     if stop_watcher or len(records) < page_limit:
                         break
             except Exception as error:
@@ -519,7 +563,203 @@ async def dispatch_event_watchers(
         raise
 
 
-def _validate_event_watchers(watchers: Iterable[EventWatcher]) -> tuple[EventWatcher, ...]:
+async def _registered_state(
+    watcher: EventWatcher, *, store: EventWatcherStore, supervisor: EventWatcherSupervisor
+) -> EventWatcherState:
+    """The watcher's state, once storage retention in any process knows what it waits for.
+
+    Reading events comes after this. The state says whether the store knows the query, so
+    it is written only when it isn't there: at the first pass, or after a person dropped it.
+    """
+    state = await supervisor.store_call(store.load_state(watcher.name))
+    now = datetime.now(UTC)
+    if with_event_watcher_query(state.queries, watcher.query, now=now) is not None:
+        await supervisor.store_call(store.register_watcher(watcher.name, watcher.query))
+    return state
+
+
+def _public_delivery(delivery: EventWatcherDelivery) -> EventWatcherDelivery:
+    return delivery.model_copy(
+        update={"event_id": public_event_id(delivery.event_sequence)}, deep=True
+    )
+
+
+def _require_dead_letter(
+    delivery: EventWatcherDelivery,
+    watcher_name: str,
+    event_id: str,
+    sequence: int,
+    *,
+    cursor: int | None = None,
+) -> None:
+    if (
+        delivery.watcher_name != watcher_name
+        or delivery.event_id != event_id
+        or delivery.event_sequence != sequence
+        or delivery.status is not EventWatcherDeliveryStatus.DEAD_LETTERED
+        or (cursor is not None and delivery.cursor_sequence != cursor)
+    ):
+        raise ValueError("Watcher claim returned a non-dead-letter delivery.")
+
+
+@dataclass(frozen=True)
+class _StrandedEvent:
+    """A pending event that this watcher can't deliver any more."""
+
+    event_id: str
+    sequence: int
+    reason: EventWatcherSettleReason
+    #: Another version's registered query matches it, so that version may be retrying it.
+    wanted_elsewhere: bool = False
+
+
+async def _read_waiting_events(
+    watcher: EventWatcher,
+    state: EventWatcherState,
+    *,
+    limit: int,
+    get_session_store: Callable[[], SessionStore],
+    supervisor: EventWatcherSupervisor,
+) -> tuple[list[EventRecord], _StrandedEvent | None, int | None]:
+    """The watcher's first matching events after the cursor, its pending event when that
+    can't be delivered any more, and the pending event's sequence when it can, but not before
+    the first event found.
+
+    Only a pending event that isn't the first one found costs reads of its own.
+    """
+    before = watcher.query.before_sequence
+    if before is not None and state.cursor_sequence >= before:
+        return [], None, None
+    query = event_query_after_cursor(watcher.query, state.cursor_sequence, limit=limit)
+    records = await supervisor.store_call(get_session_store().query_events(query))
+    event_id, sequence = state.pending_event_id, state.pending_event_sequence
+    if (
+        event_id is None
+        or sequence is None
+        # A pass that ends before the event leaves it to one that reaches it.
+        or (before is not None and sequence >= before)
+        or (records and (records[0].event.id, records[0].sequence) == (event_id, sequence))
+        # This caller can't see every session, so an event it doesn't find may well exist.
+        or _query_bounds.get() is not None
+        or await current_data_bounds() is not None
+    ):
+        return records, None, None
+
+    async def could_read(query: EventQuery) -> bool:
+        return await _could_read(query, sequence, get_session_store(), supervisor)
+
+    try:
+        # Sequences are never used twice, so one that isn't there was deleted.
+        if not await could_read(EventQuery()):
+            return records, _StrandedEvent(event_id, sequence, "deleted"), None
+        # This call's window is a question of its own: an event outside of it waits for a
+        # call that looks further, whatever the query matches.
+        until = watcher.query.until
+        if until is not None and not await could_read(EventQuery(until=until)):
+            return records, None, None
+        if await could_read(watcher.query):
+            return records, None, sequence
+        # One marked to be forgotten counts too: its version may still run.
+        wanted = state.queries is None
+        for known in state.queries or ():
+            if wanted:
+                break
+            registered = event_watcher_query(known)
+            wanted = registered is None or await could_read(registered)
+    except NotImplementedError:  # Optional in a custom store: whether it exists isn't known.
+        return records, None, None
+    return records, _StrandedEvent(event_id, sequence, "query changed", wanted), None
+
+
+async def _could_read(
+    query: EventQuery,
+    sequence: int,
+    store: SessionStore,
+    supervisor: EventWatcherSupervisor,
+) -> bool:
+    """Whether this query, with every bound it has, matches the event ``sequence``."""
+    after, before = query.after_sequence, query.before_sequence
+    if (after is not None and sequence <= after) or (before is not None and sequence >= before):
+        return False
+    # ``query_events`` could miss the event: across sessions it holds back what comes
+    # after a write that is still open, and a watcher of one session reads past that.
+    exact = copy_event_query(
+        query,
+        update={"after_sequence": sequence - 1, "before_sequence": sequence + 1, "limit": 1},
+    )
+    return await supervisor.store_call(store.event_exists(exact))
+
+
+async def _nothing_waits_before(
+    watcher: EventWatcher,
+    cursor: int,
+    sequence: int,
+    store: SessionStore,
+    supervisor: EventWatcherSupervisor,
+) -> bool:
+    """Whether the watcher can't miss an event when its cursor moves to ``sequence``."""
+    # Read across sessions, the event is held back while a write before it is still open.
+    # Asked first, so that such a write can't end between the two reads.
+    exact = EventQuery(after_sequence=sequence - 1, before_sequence=sequence + 1, limit=1)
+    if not await supervisor.store_call(store.query_events(exact)):
+        return False
+    earlier = copy_event_query(
+        watcher.query,
+        update={
+            "after_sequence": cursor,
+            "before_sequence": sequence,
+            "until": None,
+            "limit": 1,
+        },
+    )
+    return not await supervisor.store_call(store.query_events(earlier))
+
+
+async def register_event_watchers(
+    watchers: Iterable[EventWatcher],
+    *,
+    store: EventWatcherStore,
+    supervisor: EventWatcherSupervisor,
+    redactor: SecretRedactor,
+) -> None:
+    """Register the watchers whose query the store doesn't know, without running them."""
+    for watcher in validate_event_watchers(watchers, redactor=redactor):
+        await _registered_state(watcher, store=store, supervisor=supervisor)
+
+
+async def next_event_watcher_sequence(
+    watcher: EventWatcher,
+    *,
+    get_session_store: Callable[[], SessionStore],
+    get_watcher_store: Callable[[], EventWatcherStore],
+    supervisor: EventWatcherSupervisor,
+) -> int | None:
+    """The first event after the watcher's cursor, or None when a read found none.
+
+    It can be one that a live claim holds, or a pending one that can't be delivered
+    any more: only a delivery pass tells.
+    """
+    state = await _registered_state(watcher, store=get_watcher_store(), supervisor=supervisor)
+    records, stranded, _ = await _read_waiting_events(
+        watcher, state, limit=1, get_session_store=get_session_store, supervisor=supervisor
+    )
+    if stranded is not None:
+        return stranded.sequence
+    return records[0].sequence if records else None
+
+
+async def newest_event_sequence(
+    get_session_store: Callable[[], SessionStore], supervisor: EventWatcherSupervisor
+) -> int:
+    records = await supervisor.store_call(
+        get_session_store().query_events(EventQuery(limit=1, order_by=EventOrder.SEQUENCE_DESC))
+    )
+    return records[0].sequence if records else 0
+
+
+def validate_event_watchers(
+    watchers: Iterable[EventWatcher], *, redactor: SecretRedactor
+) -> tuple[EventWatcher, ...]:
     if isinstance(watchers, str | bytes):
         raise TypeError("watchers must be an iterable of EventWatcher instances.")
     try:
@@ -533,4 +773,14 @@ def _validate_event_watchers(watchers: Iterable[EventWatcher]) -> tuple[EventWat
         if watcher.name in names:
             raise ValueError("Duplicate event watcher name.")
         names.add(watcher.name)
+    for watcher in watcher_list:
+        if redactor.redact_text(watcher.name) != watcher.name:
+            raise ValueError(
+                "Event watcher name contains a workload secret and cannot be used as durable watcher authority."
+            )
+        query = watcher.query.model_dump(mode="json")
+        if redactor.redact_json(query) != query:
+            raise ValueError(
+                "Event watcher query contains a workload secret and cannot be stored with the watcher."
+            )
     return tuple(watcher_list)

@@ -32,6 +32,7 @@ from botocore.exceptions import ClientError as BotocoreClientError
 from .paginator import (
     DescribeFolderPermissionsPaginator,
     DescribeFolderResolvedPermissionsPaginator,
+    ListAccessControlApplicationsPaginator,
     ListActionConnectorsPaginator,
     ListAnalysesPaginator,
     ListApprovalPoliciesPaginator,
@@ -53,11 +54,15 @@ from .paginator import (
     ListGroupsPaginator,
     ListIAMPolicyAssignmentsForUserPaginator,
     ListIAMPolicyAssignmentsPaginator,
+    ListInboundConnectorApplicationAssociationsPaginator,
+    ListInboundConnectorsPaginator,
     ListIngestionsPaginator,
+    ListKnowledgeBaseRefreshSchedulesPaginator,
     ListKnowledgeBasesPaginator,
     ListLimitsProfilesPaginator,
     ListNamespacesPaginator,
     ListOAuthClientApplicationsPaginator,
+    ListPrincipalsForPolicyPaginator,
     ListRoleMembershipsPaginator,
     ListTemplateAliasesPaginator,
     ListTemplatesPaginator,
@@ -85,12 +90,20 @@ from .type_defs import (
     BatchCreateTopicReviewedAnswerResponseTypeDef,
     BatchDeleteKnowledgeBaseRequestTypeDef,
     BatchDeleteKnowledgeBaseResponseTypeDef,
+    BatchDeletePolicyAssignmentByPolicyRequestTypeDef,
+    BatchDeletePolicyAssignmentByPolicyResponseTypeDef,
     BatchDeleteTopicReviewedAnswerRequestTypeDef,
     BatchDeleteTopicReviewedAnswerResponseTypeDef,
     BatchDescribeUserLimitsRequestTypeDef,
     BatchDescribeUserLimitsResponseTypeDef,
+    BatchPutPolicyAssignmentByPolicyRequestTypeDef,
+    BatchPutPolicyAssignmentByPolicyResponseTypeDef,
     CancelIngestionRequestTypeDef,
     CancelIngestionResponseTypeDef,
+    CreateAccessControlApplicationRequestTypeDef,
+    CreateAccessControlApplicationResponseTypeDef,
+    CreateAccessControlApplicationSecretRequestTypeDef,
+    CreateAccessControlApplicationSecretResponseTypeDef,
     CreateAccountCustomizationRequestTypeDef,
     CreateAccountCustomizationResponseTypeDef,
     CreateAccountSubscriptionRequestTypeDef,
@@ -127,8 +140,12 @@ from .type_defs import (
     CreateGroupResponseTypeDef,
     CreateIAMPolicyAssignmentRequestTypeDef,
     CreateIAMPolicyAssignmentResponseTypeDef,
+    CreateInboundConnectorRequestTypeDef,
+    CreateInboundConnectorResponseTypeDef,
     CreateIngestionRequestTypeDef,
     CreateIngestionResponseTypeDef,
+    CreateKnowledgeBaseRefreshScheduleRequestTypeDef,
+    CreateKnowledgeBaseRefreshScheduleResponseTypeDef,
     CreateKnowledgeBaseRequestTypeDef,
     CreateKnowledgeBaseResponseTypeDef,
     CreateLimitsProfileRequestTypeDef,
@@ -159,6 +176,10 @@ from .type_defs import (
     CreateTopicV2ResponseTypeDef,
     CreateVPCConnectionRequestTypeDef,
     CreateVPCConnectionResponseTypeDef,
+    DeleteAccessControlApplicationRequestTypeDef,
+    DeleteAccessControlApplicationResponseTypeDef,
+    DeleteAccessControlApplicationSecretRequestTypeDef,
+    DeleteAccessControlApplicationSecretResponseTypeDef,
     DeleteAccountCustomizationRequestTypeDef,
     DeleteAccountCustomizationResponseTypeDef,
     DeleteAccountCustomPermissionRequestTypeDef,
@@ -206,6 +227,10 @@ from .type_defs import (
     DeleteIAMPolicyAssignmentResponseTypeDef,
     DeleteIdentityPropagationConfigRequestTypeDef,
     DeleteIdentityPropagationConfigResponseTypeDef,
+    DeleteInboundConnectorRequestTypeDef,
+    DeleteInboundConnectorResponseTypeDef,
+    DeleteKnowledgeBaseRefreshScheduleRequestTypeDef,
+    DeleteKnowledgeBaseRefreshScheduleResponseTypeDef,
     DeleteKnowledgeBaseRequestTypeDef,
     DeleteKnowledgeBaseResponseTypeDef,
     DeleteLimitsProfileRequestTypeDef,
@@ -214,6 +239,7 @@ from .type_defs import (
     DeleteNamespaceResponseTypeDef,
     DeleteOAuthClientApplicationRequestTypeDef,
     DeleteOAuthClientApplicationResponseTypeDef,
+    DeletePolicyAssignmentRequestTypeDef,
     DeleteRefreshScheduleRequestTypeDef,
     DeleteRefreshScheduleResponseTypeDef,
     DeleteRoleCustomPermissionRequestTypeDef,
@@ -244,6 +270,8 @@ from .type_defs import (
     DeleteUserResponseTypeDef,
     DeleteVPCConnectionRequestTypeDef,
     DeleteVPCConnectionResponseTypeDef,
+    DescribeAccessControlApplicationRequestTypeDef,
+    DescribeAccessControlApplicationResponseTypeDef,
     DescribeAccountCustomizationRequestTypeDef,
     DescribeAccountCustomizationResponseTypeDef,
     DescribeAccountCustomPermissionRequestTypeDef,
@@ -326,6 +354,8 @@ from .type_defs import (
     DescribeGroupResponseTypeDef,
     DescribeIAMPolicyAssignmentRequestTypeDef,
     DescribeIAMPolicyAssignmentResponseTypeDef,
+    DescribeInboundConnectorRequestTypeDef,
+    DescribeInboundConnectorResponseTypeDef,
     DescribeIngestionRequestTypeDef,
     DescribeIngestionResponseTypeDef,
     DescribeIpRestrictionRequestTypeDef,
@@ -334,6 +364,8 @@ from .type_defs import (
     DescribeKeyRegistrationResponseTypeDef,
     DescribeKnowledgeBasePermissionsRequestTypeDef,
     DescribeKnowledgeBasePermissionsResponseTypeDef,
+    DescribeKnowledgeBaseRefreshScheduleRequestTypeDef,
+    DescribeKnowledgeBaseRefreshScheduleResponseTypeDef,
     DescribeKnowledgeBaseRequestTypeDef,
     DescribeKnowledgeBaseResponseTypeDef,
     DescribeLimitsProfileRequestTypeDef,
@@ -348,6 +380,8 @@ from .type_defs import (
     DescribeQuickSightQSearchConfigurationResponseTypeDef,
     DescribeRefreshScheduleRequestTypeDef,
     DescribeRefreshScheduleResponseTypeDef,
+    DescribeResourcePermissionsRequestTypeDef,
+    DescribeResourcePermissionsResponseTypeDef,
     DescribeRoleCustomPermissionRequestTypeDef,
     DescribeRoleCustomPermissionResponseTypeDef,
     DescribeSelfUpgradeConfigurationRequestTypeDef,
@@ -400,8 +434,12 @@ from .type_defs import (
     GetFlowPermissionsOutputTypeDef,
     GetIdentityContextRequestTypeDef,
     GetIdentityContextResponseTypeDef,
+    GetPolicyAssignmentRequestTypeDef,
+    GetPolicyAssignmentResponseTypeDef,
     GetSessionEmbedUrlRequestTypeDef,
     GetSessionEmbedUrlResponseTypeDef,
+    ListAccessControlApplicationsRequestTypeDef,
+    ListAccessControlApplicationsResponseTypeDef,
     ListActionConnectorsRequestTypeDef,
     ListActionConnectorsResponseTypeDef,
     ListAgentsRequestTypeDef,
@@ -448,8 +486,14 @@ from .type_defs import (
     ListIAMPolicyAssignmentsResponseTypeDef,
     ListIdentityPropagationConfigsRequestTypeDef,
     ListIdentityPropagationConfigsResponseTypeDef,
+    ListInboundConnectorApplicationAssociationsRequestTypeDef,
+    ListInboundConnectorApplicationAssociationsResponseTypeDef,
+    ListInboundConnectorsRequestTypeDef,
+    ListInboundConnectorsResponseTypeDef,
     ListIngestionsRequestTypeDef,
     ListIngestionsResponseTypeDef,
+    ListKnowledgeBaseRefreshSchedulesRequestTypeDef,
+    ListKnowledgeBaseRefreshSchedulesResponseTypeDef,
     ListKnowledgeBasesRequestTypeDef,
     ListKnowledgeBasesResponseTypeDef,
     ListLimitsProfilesRequestTypeDef,
@@ -458,6 +502,8 @@ from .type_defs import (
     ListNamespacesResponseTypeDef,
     ListOAuthClientApplicationsRequestTypeDef,
     ListOAuthClientApplicationsResponseTypeDef,
+    ListPrincipalsForPolicyRequestTypeDef,
+    ListPrincipalsForPolicyResponseTypeDef,
     ListRefreshSchedulesRequestTypeDef,
     ListRefreshSchedulesResponseTypeDef,
     ListRoleMembershipsRequestTypeDef,
@@ -502,6 +548,8 @@ from .type_defs import (
     PredictQAResultsResponseTypeDef,
     PutDataSetRefreshPropertiesRequestTypeDef,
     PutDataSetRefreshPropertiesResponseTypeDef,
+    PutPolicyAssignmentRequestTypeDef,
+    PutPolicyAssignmentResponseTypeDef,
     RegisterUserRequestTypeDef,
     RegisterUserResponseTypeDef,
     RestoreAnalysisRequestTypeDef,
@@ -548,6 +596,10 @@ from .type_defs import (
     TagResourceResponseTypeDef,
     UntagResourceRequestTypeDef,
     UntagResourceResponseTypeDef,
+    UpdateAccessControlApplicationRequestTypeDef,
+    UpdateAccessControlApplicationResponseTypeDef,
+    UpdateAccessControlApplicationSecretRequestTypeDef,
+    UpdateAccessControlApplicationSecretResponseTypeDef,
     UpdateAccountCustomizationRequestTypeDef,
     UpdateAccountCustomizationResponseTypeDef,
     UpdateAccountCustomPermissionRequestTypeDef,
@@ -616,12 +668,18 @@ from .type_defs import (
     UpdateIAMPolicyAssignmentResponseTypeDef,
     UpdateIdentityPropagationConfigRequestTypeDef,
     UpdateIdentityPropagationConfigResponseTypeDef,
+    UpdateInboundConnectorApplicationAssociationsRequestTypeDef,
+    UpdateInboundConnectorApplicationAssociationsResponseTypeDef,
+    UpdateInboundConnectorRequestTypeDef,
+    UpdateInboundConnectorResponseTypeDef,
     UpdateIpRestrictionRequestTypeDef,
     UpdateIpRestrictionResponseTypeDef,
     UpdateKeyRegistrationRequestTypeDef,
     UpdateKeyRegistrationResponseTypeDef,
     UpdateKnowledgeBasePermissionsRequestTypeDef,
     UpdateKnowledgeBasePermissionsResponseTypeDef,
+    UpdateKnowledgeBaseRefreshScheduleRequestTypeDef,
+    UpdateKnowledgeBaseRefreshScheduleResponseTypeDef,
     UpdateKnowledgeBaseRequestTypeDef,
     UpdateKnowledgeBaseResponseTypeDef,
     UpdateLimitsProfileRequestTypeDef,
@@ -636,6 +694,8 @@ from .type_defs import (
     UpdateQuickSightQSearchConfigurationResponseTypeDef,
     UpdateRefreshScheduleRequestTypeDef,
     UpdateRefreshScheduleResponseTypeDef,
+    UpdateResourcePermissionsRequestTypeDef,
+    UpdateResourcePermissionsResponseTypeDef,
     UpdateRoleCustomPermissionRequestTypeDef,
     UpdateRoleCustomPermissionResponseTypeDef,
     UpdateSelfUpgradeConfigurationRequestTypeDef,
@@ -714,6 +774,7 @@ class Exceptions(BaseClientExceptions):
     ThrottlingException: type[BotocoreClientError]
     UnsupportedPricingPlanException: type[BotocoreClientError]
     UnsupportedUserEditionException: type[BotocoreClientError]
+    ValidationException: type[BotocoreClientError]
 
 
 class QuickSightClient(AioBaseClient):
@@ -771,6 +832,17 @@ class QuickSightClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_quicksight/client/#batch_delete_knowledge_base)
         """
 
+    async def batch_delete_policy_assignment_by_policy(
+        self, **kwargs: Unpack[BatchDeletePolicyAssignmentByPolicyRequestTypeDef]
+    ) -> BatchDeletePolicyAssignmentByPolicyResponseTypeDef:
+        """
+        Removes a governance policy from multiple Amazon Quick Sight principals in a
+        single request.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/quicksight/client/batch_delete_policy_assignment_by_policy.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_quicksight/client/#batch_delete_policy_assignment_by_policy)
+        """
+
     async def batch_delete_topic_reviewed_answer(
         self, **kwargs: Unpack[BatchDeleteTopicReviewedAnswerRequestTypeDef]
     ) -> BatchDeleteTopicReviewedAnswerResponseTypeDef:
@@ -793,6 +865,17 @@ class QuickSightClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_quicksight/client/#batch_describe_user_limits)
         """
 
+    async def batch_put_policy_assignment_by_policy(
+        self, **kwargs: Unpack[BatchPutPolicyAssignmentByPolicyRequestTypeDef]
+    ) -> BatchPutPolicyAssignmentByPolicyResponseTypeDef:
+        """
+        Assigns a governance policy to multiple Amazon Quick Sight principals in a
+        single request.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/quicksight/client/batch_put_policy_assignment_by_policy.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_quicksight/client/#batch_put_policy_assignment_by_policy)
+        """
+
     async def cancel_ingestion(
         self, **kwargs: Unpack[CancelIngestionRequestTypeDef]
     ) -> CancelIngestionResponseTypeDef:
@@ -801,6 +884,26 @@ class QuickSightClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/quicksight/client/cancel_ingestion.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_quicksight/client/#cancel_ingestion)
+        """
+
+    async def create_access_control_application(
+        self, **kwargs: Unpack[CreateAccessControlApplicationRequestTypeDef]
+    ) -> CreateAccessControlApplicationResponseTypeDef:
+        """
+        Creates an access control application in an Amazon Quick Sight account.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/quicksight/client/create_access_control_application.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_quicksight/client/#create_access_control_application)
+        """
+
+    async def create_access_control_application_secret(
+        self, **kwargs: Unpack[CreateAccessControlApplicationSecretRequestTypeDef]
+    ) -> CreateAccessControlApplicationSecretResponseTypeDef:
+        """
+        Creates a client secret for an access control application.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/quicksight/client/create_access_control_application_secret.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_quicksight/client/#create_access_control_application_secret)
         """
 
     async def create_account_customization(
@@ -987,6 +1090,16 @@ class QuickSightClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_quicksight/client/#create_iam_policy_assignment)
         """
 
+    async def create_inbound_connector(
+        self, **kwargs: Unpack[CreateInboundConnectorRequestTypeDef]
+    ) -> CreateInboundConnectorResponseTypeDef:
+        """
+        Creates an inbound connector in a Quick Sight account.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/quicksight/client/create_inbound_connector.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_quicksight/client/#create_inbound_connector)
+        """
+
     async def create_ingestion(
         self, **kwargs: Unpack[CreateIngestionRequestTypeDef]
     ) -> CreateIngestionResponseTypeDef:
@@ -1005,6 +1118,17 @@ class QuickSightClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/quicksight/client/create_knowledge_base.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_quicksight/client/#create_knowledge_base)
+        """
+
+    async def create_knowledge_base_refresh_schedule(
+        self, **kwargs: Unpack[CreateKnowledgeBaseRefreshScheduleRequestTypeDef]
+    ) -> CreateKnowledgeBaseRefreshScheduleResponseTypeDef:
+        """
+        Creates a schedule that periodically refreshes an Amazon Quick Sight knowledge
+        base at the frequency that you specify.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/quicksight/client/create_knowledge_base_refresh_schedule.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_quicksight/client/#create_knowledge_base_refresh_schedule)
         """
 
     async def create_limits_profile(
@@ -1149,6 +1273,26 @@ class QuickSightClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/quicksight/client/create_vpc_connection.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_quicksight/client/#create_vpc_connection)
+        """
+
+    async def delete_access_control_application(
+        self, **kwargs: Unpack[DeleteAccessControlApplicationRequestTypeDef]
+    ) -> DeleteAccessControlApplicationResponseTypeDef:
+        """
+        Deletes an access control application.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/quicksight/client/delete_access_control_application.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_quicksight/client/#delete_access_control_application)
+        """
+
+    async def delete_access_control_application_secret(
+        self, **kwargs: Unpack[DeleteAccessControlApplicationSecretRequestTypeDef]
+    ) -> DeleteAccessControlApplicationSecretResponseTypeDef:
+        """
+        Deletes a client secret from an access control application.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/quicksight/client/delete_access_control_application_secret.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_quicksight/client/#delete_access_control_application_secret)
         """
 
     async def delete_account_custom_permission(
@@ -1394,6 +1538,16 @@ class QuickSightClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_quicksight/client/#delete_identity_propagation_config)
         """
 
+    async def delete_inbound_connector(
+        self, **kwargs: Unpack[DeleteInboundConnectorRequestTypeDef]
+    ) -> DeleteInboundConnectorResponseTypeDef:
+        """
+        Deletes an inbound connector.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/quicksight/client/delete_inbound_connector.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_quicksight/client/#delete_inbound_connector)
+        """
+
     async def delete_knowledge_base(
         self, **kwargs: Unpack[DeleteKnowledgeBaseRequestTypeDef]
     ) -> DeleteKnowledgeBaseResponseTypeDef:
@@ -1402,6 +1556,16 @@ class QuickSightClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/quicksight/client/delete_knowledge_base.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_quicksight/client/#delete_knowledge_base)
+        """
+
+    async def delete_knowledge_base_refresh_schedule(
+        self, **kwargs: Unpack[DeleteKnowledgeBaseRefreshScheduleRequestTypeDef]
+    ) -> DeleteKnowledgeBaseRefreshScheduleResponseTypeDef:
+        """
+        Deletes the refresh schedule for an Amazon Quick Sight knowledge base.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/quicksight/client/delete_knowledge_base_refresh_schedule.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_quicksight/client/#delete_knowledge_base_refresh_schedule)
         """
 
     async def delete_limits_profile(
@@ -1433,6 +1597,16 @@ class QuickSightClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/quicksight/client/delete_o_auth_client_application.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_quicksight/client/#delete_o_auth_client_application)
+        """
+
+    async def delete_policy_assignment(
+        self, **kwargs: Unpack[DeletePolicyAssignmentRequestTypeDef]
+    ) -> dict[str, Any]:
+        """
+        Removes a governance policy from an Amazon Quick Sight principal.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/quicksight/client/delete_policy_assignment.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_quicksight/client/#delete_policy_assignment)
         """
 
     async def delete_refresh_schedule(
@@ -1584,6 +1758,16 @@ class QuickSightClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/quicksight/client/delete_vpc_connection.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_quicksight/client/#delete_vpc_connection)
+        """
+
+    async def describe_access_control_application(
+        self, **kwargs: Unpack[DescribeAccessControlApplicationRequestTypeDef]
+    ) -> DescribeAccessControlApplicationResponseTypeDef:
+        """
+        Describes an access control application.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/quicksight/client/describe_access_control_application.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_quicksight/client/#describe_access_control_application)
         """
 
     async def describe_account_custom_permission(
@@ -2008,6 +2192,16 @@ class QuickSightClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_quicksight/client/#describe_iam_policy_assignment)
         """
 
+    async def describe_inbound_connector(
+        self, **kwargs: Unpack[DescribeInboundConnectorRequestTypeDef]
+    ) -> DescribeInboundConnectorResponseTypeDef:
+        """
+        Describes an inbound connector.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/quicksight/client/describe_inbound_connector.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_quicksight/client/#describe_inbound_connector)
+        """
+
     async def describe_ingestion(
         self, **kwargs: Unpack[DescribeIngestionRequestTypeDef]
     ) -> DescribeIngestionResponseTypeDef:
@@ -2056,6 +2250,17 @@ class QuickSightClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/quicksight/client/describe_knowledge_base_permissions.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_quicksight/client/#describe_knowledge_base_permissions)
+        """
+
+    async def describe_knowledge_base_refresh_schedule(
+        self, **kwargs: Unpack[DescribeKnowledgeBaseRefreshScheduleRequestTypeDef]
+    ) -> DescribeKnowledgeBaseRefreshScheduleResponseTypeDef:
+        """
+        Describes the refresh schedule for an Amazon Quick Sight knowledge base,
+        including the schedule's frequency, start time, and state.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/quicksight/client/describe_knowledge_base_refresh_schedule.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_quicksight/client/#describe_knowledge_base_refresh_schedule)
         """
 
     async def describe_limits_profile(
@@ -2116,6 +2321,16 @@ class QuickSightClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/quicksight/client/describe_refresh_schedule.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_quicksight/client/#describe_refresh_schedule)
+        """
+
+    async def describe_resource_permissions(
+        self, **kwargs: Unpack[DescribeResourcePermissionsRequestTypeDef]
+    ) -> DescribeResourcePermissionsResponseTypeDef:
+        """
+        Describes the service role configuration for your Amazon Quick Sight account.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/quicksight/client/describe_resource_permissions.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_quicksight/client/#describe_resource_permissions)
         """
 
     async def describe_role_custom_permission(
@@ -2312,8 +2527,8 @@ class QuickSightClient(AioBaseClient):
         self, **kwargs: Unpack[GenerateEmbedUrlForAnonymousUserRequestTypeDef]
     ) -> GenerateEmbedUrlForAnonymousUserResponseTypeDef:
         """
-        Generates an embed URL that you can use to embed an Amazon Quick dashboard or
-        visual in your website, without having to register any reader users.
+        Generates an embed URL that you can use to embed an Quick dashboard or visual
+        in your website, without having to register any reader users.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/quicksight/client/generate_embed_url_for_anonymous_user.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_quicksight/client/#generate_embed_url_for_anonymous_user)
@@ -2323,8 +2538,8 @@ class QuickSightClient(AioBaseClient):
         self, **kwargs: Unpack[GenerateEmbedUrlForRegisteredUserRequestTypeDef]
     ) -> GenerateEmbedUrlForRegisteredUserResponseTypeDef:
         """
-        Generates an embed URL that you can use to embed an Amazon Quick experience in
-        your website.
+        Generates an embed URL that you can use to embed an Quick experience in your
+        website.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/quicksight/client/generate_embed_url_for_registered_user.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_quicksight/client/#generate_embed_url_for_registered_user)
@@ -2386,6 +2601,17 @@ class QuickSightClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_quicksight/client/#get_identity_context)
         """
 
+    async def get_policy_assignment(
+        self, **kwargs: Unpack[GetPolicyAssignmentRequestTypeDef]
+    ) -> GetPolicyAssignmentResponseTypeDef:
+        """
+        Describes the policy of the specified type that an Amazon Quick Sight principal
+        has.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/quicksight/client/get_policy_assignment.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_quicksight/client/#get_policy_assignment)
+        """
+
     async def get_session_embed_url(
         self, **kwargs: Unpack[GetSessionEmbedUrlRequestTypeDef]
     ) -> GetSessionEmbedUrlResponseTypeDef:
@@ -2395,6 +2621,17 @@ class QuickSightClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/quicksight/client/get_session_embed_url.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_quicksight/client/#get_session_embed_url)
+        """
+
+    async def list_access_control_applications(
+        self, **kwargs: Unpack[ListAccessControlApplicationsRequestTypeDef]
+    ) -> ListAccessControlApplicationsResponseTypeDef:
+        """
+        Lists the access control applications in a Quick Sight account in the current
+        Amazon Web Services Region.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/quicksight/client/list_access_control_applications.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_quicksight/client/#list_access_control_applications)
         """
 
     async def list_action_connectors(
@@ -2631,6 +2868,27 @@ class QuickSightClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_quicksight/client/#list_identity_propagation_configs)
         """
 
+    async def list_inbound_connector_application_associations(
+        self, **kwargs: Unpack[ListInboundConnectorApplicationAssociationsRequestTypeDef]
+    ) -> ListInboundConnectorApplicationAssociationsResponseTypeDef:
+        """
+        Lists the access control applications that are associated with an inbound
+        connector.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/quicksight/client/list_inbound_connector_application_associations.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_quicksight/client/#list_inbound_connector_application_associations)
+        """
+
+    async def list_inbound_connectors(
+        self, **kwargs: Unpack[ListInboundConnectorsRequestTypeDef]
+    ) -> ListInboundConnectorsResponseTypeDef:
+        """
+        Lists the inbound connectors in a Quick Sight account.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/quicksight/client/list_inbound_connectors.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_quicksight/client/#list_inbound_connectors)
+        """
+
     async def list_ingestions(
         self, **kwargs: Unpack[ListIngestionsRequestTypeDef]
     ) -> ListIngestionsResponseTypeDef:
@@ -2639,6 +2897,16 @@ class QuickSightClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/quicksight/client/list_ingestions.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_quicksight/client/#list_ingestions)
+        """
+
+    async def list_knowledge_base_refresh_schedules(
+        self, **kwargs: Unpack[ListKnowledgeBaseRefreshSchedulesRequestTypeDef]
+    ) -> ListKnowledgeBaseRefreshSchedulesResponseTypeDef:
+        """
+        Lists the refresh schedules for an Amazon Quick Sight knowledge base.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/quicksight/client/list_knowledge_base_refresh_schedules.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_quicksight/client/#list_knowledge_base_refresh_schedules)
         """
 
     async def list_knowledge_bases(
@@ -2680,6 +2948,16 @@ class QuickSightClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/quicksight/client/list_o_auth_client_applications.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_quicksight/client/#list_o_auth_client_applications)
+        """
+
+    async def list_principals_for_policy(
+        self, **kwargs: Unpack[ListPrincipalsForPolicyRequestTypeDef]
+    ) -> ListPrincipalsForPolicyResponseTypeDef:
+        """
+        Lists the Amazon Quick Sight principals that have a governance policy.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/quicksight/client/list_principals_for_policy.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_quicksight/client/#list_principals_for_policy)
         """
 
     async def list_refresh_schedules(
@@ -2904,6 +3182,16 @@ class QuickSightClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/quicksight/client/put_data_set_refresh_properties.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_quicksight/client/#put_data_set_refresh_properties)
+        """
+
+    async def put_policy_assignment(
+        self, **kwargs: Unpack[PutPolicyAssignmentRequestTypeDef]
+    ) -> PutPolicyAssignmentResponseTypeDef:
+        """
+        Assigns a governance policy to an Amazon Quick Sight principal.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/quicksight/client/put_policy_assignment.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_quicksight/client/#put_policy_assignment)
         """
 
     async def register_user(
@@ -3141,6 +3429,27 @@ class QuickSightClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/quicksight/client/untag_resource.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_quicksight/client/#untag_resource)
+        """
+
+    async def update_access_control_application(
+        self, **kwargs: Unpack[UpdateAccessControlApplicationRequestTypeDef]
+    ) -> UpdateAccessControlApplicationResponseTypeDef:
+        """
+        Updates an access control application.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/quicksight/client/update_access_control_application.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_quicksight/client/#update_access_control_application)
+        """
+
+    async def update_access_control_application_secret(
+        self, **kwargs: Unpack[UpdateAccessControlApplicationSecretRequestTypeDef]
+    ) -> UpdateAccessControlApplicationSecretResponseTypeDef:
+        """
+        Updates the Amazon Web Services Secrets Manager secret ARNs of an IdP-provided
+        client secret.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/quicksight/client/update_access_control_application_secret.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_quicksight/client/#update_access_control_application_secret)
         """
 
     async def update_account_custom_permission(
@@ -3486,6 +3795,27 @@ class QuickSightClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_quicksight/client/#update_identity_propagation_config)
         """
 
+    async def update_inbound_connector(
+        self, **kwargs: Unpack[UpdateInboundConnectorRequestTypeDef]
+    ) -> UpdateInboundConnectorResponseTypeDef:
+        """
+        Updates an inbound connector.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/quicksight/client/update_inbound_connector.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_quicksight/client/#update_inbound_connector)
+        """
+
+    async def update_inbound_connector_application_associations(
+        self, **kwargs: Unpack[UpdateInboundConnectorApplicationAssociationsRequestTypeDef]
+    ) -> UpdateInboundConnectorApplicationAssociationsResponseTypeDef:
+        """
+        Associates access control applications with an inbound connector, disassociates
+        them from it, or both.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/quicksight/client/update_inbound_connector_application_associations.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_quicksight/client/#update_inbound_connector_application_associations)
+        """
+
     async def update_ip_restriction(
         self, **kwargs: Unpack[UpdateIpRestrictionRequestTypeDef]
     ) -> UpdateIpRestrictionResponseTypeDef:
@@ -3524,6 +3854,16 @@ class QuickSightClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/quicksight/client/update_knowledge_base_permissions.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_quicksight/client/#update_knowledge_base_permissions)
+        """
+
+    async def update_knowledge_base_refresh_schedule(
+        self, **kwargs: Unpack[UpdateKnowledgeBaseRefreshScheduleRequestTypeDef]
+    ) -> UpdateKnowledgeBaseRefreshScheduleResponseTypeDef:
+        """
+        Updates the refresh schedule for an Amazon Quick Sight knowledge base.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/quicksight/client/update_knowledge_base_refresh_schedule.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_quicksight/client/#update_knowledge_base_refresh_schedule)
         """
 
     async def update_limits_profile(
@@ -3585,6 +3925,17 @@ class QuickSightClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/quicksight/client/update_refresh_schedule.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_quicksight/client/#update_refresh_schedule)
+        """
+
+    async def update_resource_permissions(
+        self, **kwargs: Unpack[UpdateResourcePermissionsRequestTypeDef]
+    ) -> UpdateResourcePermissionsResponseTypeDef:
+        """
+        Updates the service role configuration that Amazon Quick Sight uses to access
+        resources in your Amazon Web Services account.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/quicksight/client/update_resource_permissions.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_quicksight/client/#update_resource_permissions)
         """
 
     async def update_role_custom_permission(
@@ -3814,6 +4165,17 @@ class QuickSightClient(AioBaseClient):
     def get_paginator(  # type: ignore[override]
         self, operation_name: Literal["describe_folder_resolved_permissions"]
     ) -> DescribeFolderResolvedPermissionsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/quicksight/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_quicksight/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_access_control_applications"]
+    ) -> ListAccessControlApplicationsPaginator:
         """
         Create a paginator for an operation.
 
@@ -4054,8 +4416,41 @@ class QuickSightClient(AioBaseClient):
 
     @overload  # type: ignore[override]
     def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_inbound_connector_application_associations"]
+    ) -> ListInboundConnectorApplicationAssociationsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/quicksight/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_quicksight/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_inbound_connectors"]
+    ) -> ListInboundConnectorsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/quicksight/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_quicksight/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
         self, operation_name: Literal["list_ingestions"]
     ) -> ListIngestionsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/quicksight/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_quicksight/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_knowledge_base_refresh_schedules"]
+    ) -> ListKnowledgeBaseRefreshSchedulesPaginator:
         """
         Create a paginator for an operation.
 
@@ -4100,6 +4495,17 @@ class QuickSightClient(AioBaseClient):
     def get_paginator(  # type: ignore[override]
         self, operation_name: Literal["list_o_auth_client_applications"]
     ) -> ListOAuthClientApplicationsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/quicksight/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_quicksight/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_principals_for_policy"]
+    ) -> ListPrincipalsForPolicyPaginator:
         """
         Create a paginator for an operation.
 

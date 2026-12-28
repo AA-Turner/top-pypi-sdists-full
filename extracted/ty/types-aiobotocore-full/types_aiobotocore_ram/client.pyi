@@ -104,6 +104,8 @@ from .type_defs import (
     SetDefaultPermissionVersionResponseTypeDef,
     TagResourceRequestTypeDef,
     UntagResourceRequestTypeDef,
+    UpdatePermissionRequestTypeDef,
+    UpdatePermissionResponseTypeDef,
     UpdateResourceShareRequestTypeDef,
     UpdateResourceShareResponseTypeDef,
 )
@@ -543,6 +545,16 @@ class RAMClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ram/client/untag_resource.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ram/client/#untag_resource)
+        """
+
+    async def update_permission(
+        self, **kwargs: Unpack[UpdatePermissionRequestTypeDef]
+    ) -> UpdatePermissionResponseTypeDef:
+        """
+        Updates the status of the specified customer managed permission.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ram/client/update_permission.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ram/client/#update_permission)
         """
 
     async def update_resource_share(

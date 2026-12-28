@@ -7,9 +7,12 @@ from typing import TYPE_CHECKING, Any, TypeVar, cast
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.container_vulnerabilities_base_image import ContainerVulnerabilitiesBaseImage
+
 if TYPE_CHECKING:
     from ..models.container_vulnerabilities_counts import ContainerVulnerabilitiesCounts
     from ..models.container_vulnerabilities_findings_item import ContainerVulnerabilitiesFindingsItem
+    from ..models.container_vulnerabilities_fixable import ContainerVulnerabilitiesFixable
     from ..models.container_vulnerabilities_secrets_item import ContainerVulnerabilitiesSecretsItem
 
 
@@ -24,7 +27,14 @@ class ContainerVulnerabilities:
         image (str): The scanned image reference.
         scanned_at (datetime.datetime | None):
         counts (ContainerVulnerabilitiesCounts):
-        findings (list[ContainerVulnerabilitiesFindingsItem]):
+        fixable (ContainerVulnerabilitiesFixable): Distinct findings that a newer version repairs, over the whole scan.
+        fixable_keys (list[str]): `<id>:<package>` of every finding a newer version repairs. Compare it with an earlier
+            answer to see whether a new one appeared.
+        base_image (ContainerVulnerabilitiesBaseImage): Who can update the base image of the running release.
+            `platform`: we wrote the Dockerfile. `customer`: your own Dockerfile or a ready image. `unknown`: not
+            established.
+        findings (list[ContainerVulnerabilitiesFindingsItem]): The findings a newer version repairs come first, then the
+            worst first.
         secrets_scanned (bool): False until a secret scan of the running image exists; never "no secrets".
         secrets (list[ContainerVulnerabilitiesSecretsItem]): API keys, tokens and private keys found in the files the
             image ships (for example a key pasted into the browser bundle), worst first. The kind and the file only: the
@@ -35,6 +45,9 @@ class ContainerVulnerabilities:
     image: str
     scanned_at: datetime.datetime | None
     counts: ContainerVulnerabilitiesCounts
+    fixable: ContainerVulnerabilitiesFixable
+    fixable_keys: list[str]
+    base_image: ContainerVulnerabilitiesBaseImage
     findings: list[ContainerVulnerabilitiesFindingsItem]
     secrets_scanned: bool
     secrets: list[ContainerVulnerabilitiesSecretsItem]
@@ -52,6 +65,12 @@ class ContainerVulnerabilities:
             scanned_at = self.scanned_at
 
         counts = self.counts.to_dict()
+
+        fixable = self.fixable.to_dict()
+
+        fixable_keys = self.fixable_keys
+
+        base_image = self.base_image.value
 
         findings = []
         for findings_item_data in self.findings:
@@ -73,6 +92,9 @@ class ContainerVulnerabilities:
                 "image": image,
                 "scanned_at": scanned_at,
                 "counts": counts,
+                "fixable": fixable,
+                "fixable_keys": fixable_keys,
+                "base_image": base_image,
                 "findings": findings,
                 "secrets_scanned": secrets_scanned,
                 "secrets": secrets,
@@ -85,6 +107,7 @@ class ContainerVulnerabilities:
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.container_vulnerabilities_counts import ContainerVulnerabilitiesCounts  # noqa: PLC0415
         from ..models.container_vulnerabilities_findings_item import ContainerVulnerabilitiesFindingsItem  # noqa: PLC0415
+        from ..models.container_vulnerabilities_fixable import ContainerVulnerabilitiesFixable  # noqa: PLC0415
         from ..models.container_vulnerabilities_secrets_item import ContainerVulnerabilitiesSecretsItem  # noqa: PLC0415
 
         d = dict(src_dict)
@@ -109,6 +132,12 @@ class ContainerVulnerabilities:
 
         counts = ContainerVulnerabilitiesCounts.from_dict(d.pop("counts"))
 
+        fixable = ContainerVulnerabilitiesFixable.from_dict(d.pop("fixable"))
+
+        fixable_keys = cast(list[str], d.pop("fixable_keys"))
+
+        base_image = ContainerVulnerabilitiesBaseImage(d.pop("base_image"))
+
         findings = []
         _findings = d.pop("findings")
         for findings_item_data in _findings:
@@ -130,6 +159,9 @@ class ContainerVulnerabilities:
             image=image,
             scanned_at=scanned_at,
             counts=counts,
+            fixable=fixable,
+            fixable_keys=fixable_keys,
+            base_image=base_image,
             findings=findings,
             secrets_scanned=secrets_scanned,
             secrets=secrets,

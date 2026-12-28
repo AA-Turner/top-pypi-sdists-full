@@ -6,7 +6,7 @@ from rest_framework import parsers
 from rest_framework.exceptions import ParseError
 
 from rest_framework_json_api import exceptions, renderers
-from rest_framework_json_api.utils import get_resource_name, undo_format_field_names
+from rest_framework_json_api.utils import undo_format_field_names
 
 
 class JSONParser(parsers.JSONParser):
@@ -39,16 +39,35 @@ class JSONParser(parsers.JSONParser):
     @staticmethod
     def parse_attributes(data):
         attributes = data.get("attributes") or dict()
+        if not isinstance(attributes, dict):
+            raise ParseError(
+                "Received 'attributes' member is not a valid JSON:API "
+                "Attributes Object"
+            )
         return undo_format_field_names(attributes)
 
     @staticmethod
     def parse_relationships(data):
         relationships = data.get("relationships") or dict()
+        if not isinstance(relationships, dict):
+            raise ParseError(
+                "Received 'relationships' member is not a valid JSON:API "
+                "Relationships Object"
+            )
         relationships = undo_format_field_names(relationships)
 
         # Parse the relationships
         parsed_relationships = dict()
         for field_name, field_data in relationships.items():
+            # a relationship must be a relationship object, holding at least one of
+            # `data`, `links` or `meta`: anything else is a client error, not a bug
+            # of the parser - see
+            # https://jsonapi.org/format/#document-resource-object-relationships
+            if not isinstance(field_data, dict):
+                raise ParseError(
+                    f"Received relationship '{field_name}' is not a valid "
+                    "JSON:API Relationship Object"
+                )
             field_data = field_data.get("data")
             if isinstance(field_data, dict) or field_data is None:
                 parsed_relationships[field_name] = field_data
@@ -114,28 +133,6 @@ class JSONParser(parsers.JSONParser):
                 "Received data is not a valid JSON:API Resource Identifier Object"
             )
 
-        # Check for inconsistencies
-        if method in ("PUT", "POST", "PATCH"):
-            resource_name = get_resource_name(parser_context)
-            if isinstance(resource_name, str):
-                if data.get("type") != resource_name:
-                    raise exceptions.Conflict(
-                        "The resource object's type ({data_type}) is not the type that "
-                        "constitute the collection represented by the endpoint "
-                        "({resource_type}).".format(
-                            data_type=data.get("type"), resource_type=resource_name
-                        )
-                    )
-            else:
-                if data.get("type") not in resource_name:
-                    raise exceptions.Conflict(
-                        "The resource object's type ({data_type}) is not the type that "
-                        "constitute the collection represented by the endpoint "
-                        "(one of [{resource_types}]).".format(
-                            data_type=data.get("type"),
-                            resource_types=", ".join(resource_name),
-                        )
-                    )
         if not data.get("id") and method in ("PATCH", "PUT"):
             raise ParseError(
                 "The resource identifier object must contain an 'id' member"

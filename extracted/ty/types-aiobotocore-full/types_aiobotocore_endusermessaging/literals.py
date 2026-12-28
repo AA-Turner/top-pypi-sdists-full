@@ -8,9 +8,9 @@ Copyright 2026 Vlad Emelianov
 Usage::
 
     ```python
-    from types_aiobotocore_endusermessaging.literals import BrandProfileActiveWaiterName
+    from types_aiobotocore_endusermessaging.literals import AcceptanceStatusType
 
-    data: BrandProfileActiveWaiterName = "brand_profile_active"
+    data: AcceptanceStatusType = "ACCEPTED"
     ```
 """
 
@@ -23,6 +23,8 @@ else:
 
 
 __all__ = (
+    "AcceptanceStatusType",
+    "AgreementStatusType",
     "BrandProfileActiveWaiterName",
     "BrandProfileAttributeTypeType",
     "CodeTypeType",
@@ -30,6 +32,8 @@ __all__ = (
     "JobResourceTypeType",
     "JobStatusType",
     "JobSuccessWaiterName",
+    "ListAgreementAcceptancesPaginatorName",
+    "ListAgreementsPaginatorName",
     "ListBrandProfileAttributesPaginatorName",
     "ListBrandProfilesPaginatorName",
     "ListJobsPaginatorName",
@@ -47,12 +51,16 @@ __all__ = (
 )
 
 
+AcceptanceStatusType = Literal["ACCEPTED", "REVOKED", "WITHDRAWN"]
+AgreementStatusType = Literal["ACTIVE", "ARCHIVED", "INACTIVE"]
 BrandProfileActiveWaiterName = Literal["brand_profile_active"]
 BrandProfileAttributeTypeType = Literal["DOCUMENT", "IMAGE", "TEXT"]
 CodeTypeType = Literal["ALPHA", "ALPHANUMERIC", "NUMERIC"]
 JobResourceTypeType = Literal["BRAND_PROFILE", "REGISTRATION"]
 JobStatusType = Literal["FAILED", "PROCESSING", "SUCCESS"]
 JobSuccessWaiterName = Literal["job_success"]
+ListAgreementAcceptancesPaginatorName = Literal["list_agreement_acceptances"]
+ListAgreementsPaginatorName = Literal["list_agreements"]
 ListBrandProfileAttributesPaginatorName = Literal["list_brand_profile_attributes"]
 ListBrandProfilesPaginatorName = Literal["list_brand_profiles"]
 ListJobsPaginatorName = Literal["list_jobs"]
@@ -65,22 +73,28 @@ VerificationStatusType = Literal["INVALID", "VALID"]
 VoiceMessageBodyTextTypeType = Literal["SSML", "TEXT"]
 EndUserMessagingServiceName = Literal["endusermessaging"]
 ServiceName = Literal[
+    "abuse-signal",
     "accessanalyzer",
     "account",
     "account-access",
+    "account-access-runtime",
     "acm",
     "acm-pca",
+    "agent-discovery",
     "agent-registry",
     "agent-registry-control",
     "aiops",
     "amp",
     "amplify",
     "amplifybackend",
+    "amplifygen3",
     "amplifyuibuilder",
     "apigateway",
     "apigatewaymanagementapi",
     "apigatewayv2",
+    "apiportal",
     "appconfig",
+    "appconfigcloudextension",
     "appconfigdata",
     "appfabric",
     "appflow",
@@ -90,18 +104,21 @@ ServiceName = Literal[
     "application-signals",
     "applicationcostprofiler",
     "appmesh",
+    "appmonetization",
     "apprunner",
     "appstream",
     "appsync",
     "arc-region-switch",
     "arc-zonal-shift",
     "artifact",
+    "assurance",
     "athena",
     "auditmanager",
     "autoscaling",
     "autoscaling-plans",
     "b2bi",
     "backup",
+    "backup-external",
     "backup-gateway",
     "backupsearch",
     "batch",
@@ -134,6 +151,7 @@ ServiceName = Literal[
     "cloud9",
     "cloudcontrol",
     "clouddirectory",
+    "cloudextensions",
     "cloudformation",
     "cloudfront",
     "cloudfront-keyvaluestore",
@@ -172,9 +190,14 @@ ServiceName = Literal[
     "connectcases",
     "connecthealth",
     "connectparticipant",
+    "connectscheduling",
+    "context",
+    "continuum",
     "controlcatalog",
     "controltower",
     "cost-optimization-hub",
+    "credentialbroker",
+    "credentialbroker-control",
     "cur",
     "customer-profiles",
     "databrew",
@@ -212,6 +235,7 @@ ServiceName = Literal[
     "elasticache",
     "elasticbeanstalk",
     "elb",
+    "elb-proxy",
     "elbv2",
     "elementalinference",
     "emr",
@@ -355,17 +379,21 @@ ServiceName = Literal[
     "odb",
     "omics",
     "opensearch",
+    "opensearchmemory",
     "opensearchserverless",
     "organizations",
     "osis",
     "outposts",
     "partnercentral-account",
+    "partnercentral-analytics",
     "partnercentral-benefits",
     "partnercentral-channel",
+    "partnercentral-marketing",
     "partnercentral-revenue-measurement",
     "partnercentral-selling",
     "payment-cryptography",
     "payment-cryptography-data",
+    "payments",
     "pca-connector-ad",
     "pca-connector-scep",
     "pcs",
@@ -421,7 +449,9 @@ ServiceName = Literal[
     "sagemaker-a2i-runtime",
     "sagemaker-edge",
     "sagemaker-featurestore-runtime",
+    "sagemaker-gateway-runtime",
     "sagemaker-geospatial",
+    "sagemaker-inference-router-runtime",
     "sagemaker-metrics",
     "sagemaker-runtime",
     "sagemakerjobruntime",
@@ -461,6 +491,7 @@ ServiceName = Literal[
     "sso",
     "sso-admin",
     "sso-oidc",
+    "startups",
     "stepfunctions",
     "storagegateway",
     "sts",
@@ -503,6 +534,8 @@ ResourceServiceName = Literal[
     "cloudformation", "cloudwatch", "dynamodb", "ec2", "glacier", "iam", "s3", "sns", "sqs"
 ]
 PaginatorName = Literal[
+    "list_agreement_acceptances",
+    "list_agreements",
     "list_brand_profile_attributes",
     "list_brand_profiles",
     "list_jobs",

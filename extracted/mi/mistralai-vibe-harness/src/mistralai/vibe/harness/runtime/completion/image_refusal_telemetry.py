@@ -130,9 +130,9 @@ def _counter() -> "Counter | None":
         description=(
             "Model requests a provider refused for their images, by completion provider type, "
             "refusal kind (count, count_unparsed, image_bytes, image_pixels, image_unreadable, "
-            "image_unsupported, unrecognized) and the upstream provider behind a LiteLLM "
-            "proxy (none without one). An unrecognized refusal counts only when the request "
-            "held an image."
+            "image_unsupported, tool_message_image, unrecognized) and the upstream provider "
+            "behind a LiteLLM proxy (none without one). An unrecognized refusal counts only "
+            "when the request held an image."
         ),
     )
 

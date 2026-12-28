@@ -23,6 +23,7 @@ from tracebloc.convert.owncode.gate_rules import (
     DYNAMIC_ATTRIBUTE_CALLS,
     ENVIRONMENT_NAMES,
     EXTRA_MEMBER_PATHS,
+    LIBRARY_ESCAPE_NAMES,
     MEMBER_ALLOWED,
     MODULE_REACH_NAMES,
     NAMESPACE_BUILTINS,
@@ -39,6 +40,7 @@ BANNED_NAMES = (
     | MODULE_REACH_NAMES
     | ENVIRONMENT_NAMES
     | STDLIB_ESCAPE_NAMES
+    | LIBRARY_ESCAPE_NAMES
 )
 
 #: Names refused wherever they appear as a bare name, in any position.

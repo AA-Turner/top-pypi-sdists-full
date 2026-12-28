@@ -17,6 +17,7 @@ Usage::
         ListAttachPointsPaginator,
         ListConnectionsPaginator,
         ListEnvironmentsPaginator,
+        ListPartnerAvailabilitySearchesPaginator,
     )
 
     session = get_session()
@@ -31,6 +32,7 @@ Usage::
     list_attach_points_paginator: ListAttachPointsPaginator = client.get_paginator("list_attach_points")
     list_connections_paginator: ListConnectionsPaginator = client.get_paginator("list_connections")
     list_environments_paginator: ListEnvironmentsPaginator = client.get_paginator("list_environments")
+    list_partner_availability_searches_paginator: ListPartnerAvailabilitySearchesPaginator = client.get_paginator("list_partner_availability_searches")
     ```
 """
 
@@ -39,6 +41,7 @@ from .paginator import (
     ListAttachPointsPaginator,
     ListConnectionsPaginator,
     ListEnvironmentsPaginator,
+    ListPartnerAvailabilitySearchesPaginator,
 )
 from .waiter import ConnectionAvailableWaiter, ConnectionDeletedWaiter
 
@@ -53,4 +56,5 @@ __all__ = (
     "ListAttachPointsPaginator",
     "ListConnectionsPaginator",
     "ListEnvironmentsPaginator",
+    "ListPartnerAvailabilitySearchesPaginator",
 )

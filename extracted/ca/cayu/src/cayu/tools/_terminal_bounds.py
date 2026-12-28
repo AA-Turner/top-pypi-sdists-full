@@ -350,6 +350,15 @@ def fit_redacted_tool_result(
     return fitted
 
 
+def redacted_tool_result_bytes(ctx: ToolContext, result: ToolResult) -> int:
+    """The size of ``result`` as the runtime stores it, with the invocation's secrets redacted."""
+
+    redactor = active_secret_redactor_snapshot(ctx).redactor
+    return tool_result_payload_bytes(
+        redact_tool_result_with(redactor, result) if redactor.has_values else result
+    )
+
+
 def redact_tool_result_with(redactor: SecretRedactor, result: ToolResult) -> ToolResult:
     """Return ``result`` with ``redactor``'s secrets replaced everywhere."""
 
@@ -359,20 +368,33 @@ def redact_tool_result_with(redactor: SecretRedactor, result: ToolResult) -> Too
         structured=redactor.redact_json(dumped["structured"]),
         artifacts=redactor.redact_json(dumped["artifacts"]),
         is_error=result.is_error,
+        no_outside_content=result.no_outside_content,
     )
 
 
+def call_payload_bound(tool: Tool, ctx: ToolContext) -> int | None:
+    """The most this call of ``tool`` may return: its declaration, or less if ``ctx`` says so.
+
+    A tool run by another tool gets the smaller of both tools' bounds in its context. A
+    built-in reads its bound here, never from its own spec, or it would outgrow that one.
+    """
+
+    declared = enforced_terminal_payload_bound(tool.spec.max_terminal_payload_bytes)
+    given = ctx.max_terminal_payload_bytes
+    if declared is None or given is None:
+        return declared if given is None else given
+    return min(declared, given)
+
+
 def bounded_terminal_result(run: _RunMethod[_ToolT]) -> _RunMethod[_ToolT]:
-    """Fit every result of a built-in tool's ``run`` to its declared bound."""
+    """Fit every result of a built-in tool's ``run`` to the bound of its call."""
 
     @wraps(run)
     async def wrapper(self: _ToolT, ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
         result = await run(self, ctx, args)
         if type(result) is not ToolResult:
             return result
-        return fit_redacted_tool_result(
-            ctx, result, enforced_terminal_payload_bound(self.spec.max_terminal_payload_bytes)
-        )
+        return fit_redacted_tool_result(ctx, result, call_payload_bound(self, ctx))
 
     return wrapper
 

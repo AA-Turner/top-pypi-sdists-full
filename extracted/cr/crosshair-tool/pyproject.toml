@@ -4,11 +4,11 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "crosshair-tool"
-version = "0.0.118"
+version = "0.0.119"
 description = "Analyze Python code for correctness using symbolic execution."
 readme = "README.md"
 license = { text = "MIT" }
-requires-python = ">=3.9"
+requires-python = ">=3.10"
 authors = [
     { name = "Phillip Schanely", email = "pschanely+vE7F@gmail.com" },
 ]
@@ -19,7 +19,6 @@ classifiers = [
     "Operating System :: POSIX :: Linux",
     "Operating System :: MacOS",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.9",
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
@@ -35,25 +34,21 @@ dependencies = [
     "typing-inspect>=0.7.1",
     "typing_extensions>=4.11.0",
     "z3-solver>=4.13.0.0",
-    "importlib_metadata>=4.0.0; python_version < '3.10'",
     "pygls>=2.0.0",
     "typeshed-client>=2.0.5",
 ]
 
 [project.optional-dependencies]
-# NOTE: the runtime package still supports Python 3.9, but the dev tooling
-# below (mypy, pytest) requires >=3.10, so contributing to
-# CrossHair requires Python 3.10 or newer.
 dev = [
     "autodocsumm>=0.2.2,<1",
     "deal>=4.13.0",
     "hypothesis>=6.0.0",  # input generation for crosshair.inputgen / fuzz_core_test
     "icontract>=2.4.0",
-    "mypy==2.4.0",
+    "mypy==2.4.1",
     "numpy==1.24.0; python_version < '3.12'",
     "numpy==2.5.3; python_version >= '3.12'",
     "pre-commit~=4.3",
-    "pytest==9.1.1",
+    "pytest==9.2.0",
     "pytest-xdist==3.8.0",
     "ruff==0.17.4",
     "setuptools",

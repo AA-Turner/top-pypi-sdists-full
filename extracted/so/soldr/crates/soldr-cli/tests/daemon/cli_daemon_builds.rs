@@ -1,11 +1,9 @@
-//! Integration coverage for the Phase 2 build-session pipeline.
+//! Integration coverage for the build-session query pipeline.
 //!
-//! Seeds events + builds directly via `daemon::db` helpers (which open
-//! the same `state.sqlite3` the daemon uses), then runs
-//! `soldr daemon builds list --json` / `... slow --threshold-ms <ms>`
+//! Seeds events and builds directly via `daemon::db` helpers (which open
+//! the same `builds.sqlite3` / `events.sqlite3` stores the daemon uses),
+//! then runs `soldr daemon builds list --json` / `... slow --threshold-ms <ms>`
 //! through the CLI and asserts the JSON payload shape and filters.
-
-#![allow(clippy::print_stdout)]
 
 use soldr_cli::core::CommandEnvExt as _;
 use std::path::{Path, PathBuf};
@@ -185,9 +183,8 @@ fn builds_list_returns_seeded_records_via_daemon_query() {
     seed_build(&cache_root, 2, 2_000, 250, 0);
     seed_build(&cache_root, 3, 3_000, 10_000, 1);
 
-    // Daemon must NOT be running when we seed — redb refuses concurrent
-    // multi-process opens. After seeding, start the daemon for the
-    // query path.
+    // Seed build rows before starting the daemon so the daemon serves them
+    // immediately on the query path below.
     let _daemon = DaemonProc::spawn(&cache_root, &home_root);
 
     let out = run_soldr(
@@ -286,7 +283,7 @@ fn gc_list_uses_daemon_owned_registry_while_the_daemon_holds_the_lock() {
     let output = run_soldr(&["gc", "list", "--json"], &cache_root, &home_root);
     assert!(
         output.status.success(),
-        "gc list failed while daemon owns state.sqlite3: {}",
+        "gc list failed while daemon owns targets.sqlite3: {}",
         String::from_utf8_lossy(&output.stderr)
     );
     let body: Value = serde_json::from_slice(&output.stdout).expect("gc list json");
@@ -349,7 +346,7 @@ fn logs_queries_use_the_daemon_while_it_owns_the_build_history_lock() {
     let list = run_soldr(&["logs", "list", "--json"], &cache_root, &home_root);
     assert!(
         list.status.success(),
-        "logs list failed while the daemon owns state.sqlite3: {}",
+        "logs list failed while the daemon owns builds.sqlite3: {}",
         String::from_utf8_lossy(&list.stderr)
     );
     let list_body: Value = serde_json::from_slice(&list.stdout).expect("logs list json");
@@ -362,7 +359,7 @@ fn logs_queries_use_the_daemon_while_it_owns_the_build_history_lock() {
     );
     assert!(
         show.status.success(),
-        "logs show failed while the daemon owns state.sqlite3: {}",
+        "logs show failed while the daemon owns builds.sqlite3 and events.sqlite3: {}",
         String::from_utf8_lossy(&show.stderr)
     );
     let show_body: Value = serde_json::from_slice(&show.stdout).expect("logs show json");

@@ -1,5 +1,15 @@
 from __future__ import annotations
 
+from dreamscale.policy.arbiter import (
+    ArbiterMode,
+    ClutchArbiter,
+    RecordResult,
+    StepContext,
+    TeleopFn,
+    arecord,
+    extract_step_data,
+    record,
+)
 from dreamscale.policy.facade import AsyncPolicy, Policy, aconnect, connect
 from dreamscale.policy.remote import AsyncRemotePolicy, RemotePolicy
 from dreamscale.policy.types import (
@@ -43,8 +53,10 @@ __all__ = [
     "ActionChunkResult",
     "ActionEvent",
     "ActionTiming",
+    "ArbiterMode",
     "AsyncPolicy",
     "AsyncRemotePolicy",
+    "ClutchArbiter",
     "Policy",
     "BufferEvent",
     "BufferHealth",
@@ -59,6 +71,7 @@ __all__ = [
     "RegionPreference",
     "ProviderPreference",
     "QueueMergeEvent",
+    "RecordResult",
     "RequestEvent",
     "RemotePolicy",
     "RunContext",
@@ -68,12 +81,17 @@ __all__ = [
     "RunStopReason",
     "RunTimingSummary",
     "SpeedPreference",
+    "StepContext",
     "RuntimeStats",
     "SUPPORTED_REGIONS",
     "SupportedRegion",
+    "TeleopFn",
     "TransportMode",
     "TransportPreference",
     "UnderrunPolicy",
     "aconnect",
+    "arecord",
     "connect",
+    "extract_step_data",
+    "record",
 ]

@@ -28,6 +28,7 @@ if TYPE_CHECKING:
         AnnualReturnCarryForward,
         AnswerCancellationRequestParams,
         ApiKey,
+        ApiUsage,
         ApplyAdvanceParams,
         ApplyChartTemplateParams,
         ApplyEntryTemplateParams,
@@ -105,8 +106,10 @@ if TYPE_CHECKING:
         ClosePurchaseOrderParams,
         CloseSalesOrderParams,
         CloseStep,
+        CloseSteps,
         ClosedPeriod,
         ClosedPeriodChanges,
+        CollectionReminderHistoryEntry,
         CollectionReminderList,
         CollectionSettings,
         CollectionWhatsapp,
@@ -318,6 +321,8 @@ if TYPE_CHECKING:
         ExpensePersonLink,
         ExpensePolicy,
         ExpenseReport,
+        ExpenseReview,
+        ExpenseSummary,
         Export,
         ExternalPayrollReceiptCreate,
         ExternalPayrollReceiptPreview,
@@ -349,6 +354,7 @@ if TYPE_CHECKING:
         GetCashFlowParams,
         GetCashForecastParams,
         GetClimateParams,
+        GetCloseStepsParams,
         GetClosedPeriodChangesParams,
         GetClosedPeriodParams,
         GetCollectionSettingsParams,
@@ -373,6 +379,8 @@ if TYPE_CHECKING:
         GetEmployeeVacationsParams,
         GetEquityChangesParams,
         GetExpensePolicyParams,
+        GetExpenseReviewParams,
+        GetExpenseSummaryParams,
         GetFinancialRatiosParams,
         GetFinancialStatementsParams,
         GetFxRevaluationParams,
@@ -391,6 +399,8 @@ if TYPE_CHECKING:
         GetInvoicePdfParams,
         GetInvoiceXmlParams,
         GetLegalReserveParams,
+        GetMissingSatDocumentsParams,
+        GetMonthlyTaxSummaryParams,
         GetNonprofitAnnualReturnParams,
         GetOnlinePaymentSettingsParams,
         GetOpeningBalancesParams,
@@ -405,6 +415,7 @@ if TYPE_CHECKING:
         GetPosReportParams,
         GetPrepaidExpenseParams,
         GetPurchaseApprovalStepsParams,
+        GetPurchaseSpendSummaryParams,
         GetRepseProfileParams,
         GetRepseReturnParams,
         GetResicoAnnualReturnParams,
@@ -416,6 +427,7 @@ if TYPE_CHECKING:
         GetSatAnnualPreloadParams,
         GetSatCatalogParams,
         GetSatDeclarationCalendarParams,
+        GetSatInvoiceSummaryParams,
         GetSatRiskCheckParams,
         GetScheduleSettingsParams,
         GetSettlementWithholdingsParams,
@@ -509,6 +521,7 @@ if TYPE_CHECKING:
         ListClimateActionsParams,
         ListClimateComplaintsParams,
         ListClimateSurveysParams,
+        ListCollectionReminderHistoryParams,
         ListCollectionRemindersParams,
         ListCompanyMeetingsParams,
         ListCompanyRolesParams,
@@ -597,6 +610,7 @@ if TYPE_CHECKING:
         ListSatDownloadsParams,
         ListSatFindingCounterpartiesParams,
         ListSatFindingsParams,
+        ListSatInvoicePaymentsParams,
         ListSatInvoicesParams,
         ListSatMailboxMessagesParams,
         ListSatRefreshesParams,
@@ -617,6 +631,7 @@ if TYPE_CHECKING:
         ListStockTransfersParams,
         ListStoreConnectionsParams,
         ListSupplierGroupsParams,
+        ListSupplierInvoiceMessagesParams,
         ListSupplierInvoicesParams,
         ListSupplierPortalRequirementsParams,
         ListSupplierPriceRequestsParams,
@@ -648,6 +663,8 @@ if TYPE_CHECKING:
         Member,
         MemberList,
         MessageSupplierInvoiceParams,
+        MissingSatDocuments,
+        MonthlyTaxSummary,
         NetToGross,
         NetToGrossParams,
         NonprofitAnnualReturn,
@@ -733,6 +750,7 @@ if TYPE_CHECKING:
         PurchaseReceipt,
         PurchaseSchedule,
         PurchaseScheduleList,
+        PurchaseSpendSummary,
         QueuedInvoiceList,
         Quote,
         QuotePricesParams,
@@ -811,6 +829,8 @@ if TYPE_CHECKING:
         SatFindingCounterparty,
         SatFindingList,
         SatInvoice,
+        SatInvoicePayment,
+        SatInvoiceSummary,
         SatListCheck,
         SatListCheckList,
         SatMailboxMessage,
@@ -884,6 +904,7 @@ if TYPE_CHECKING:
         SupplierGroup,
         SupplierInvoice,
         SupplierInvoiceDifferences,
+        SupplierInvoiceMessage,
         SupplierPortalRequirement,
         SupplierPortalRequirementList,
         SupplierPortalSettings,
@@ -1091,6 +1112,25 @@ class AccountResource:
         """
         result: Account = self._client.request(
             "POST", "/v1/account", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def usage(
+        self,
+        *,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> ApiUsage:
+        """Consultar el uso y los límites de la API
+
+        Muestra cuántas solicitudes y operaciones quedan en la cuenta. Los límites diarios siguen el modo de la llave. La ventana móvil siempre cuenta producción. Use una llave con lectura de Cuenta y sin límite de emisores. Quien la creó debe ser miembro activo, poder ver el plan y tener acceso a todos los RFC y sucursales. Si un asistente abrió la cuenta, primero complete el registro. En producción, esta consulta también cuenta para la cuota de solicitudes.
+
+        GET /v1/usage
+        https://fiscalisto.com/docs/api/referencia/cuenta/get-api-usage
+        """
+        result: ApiUsage = self._client.request(
+            "GET", "/v1/usage", timeout=timeout, max_retries=max_retries, expand=expand
         )
         return result
 
@@ -2776,6 +2816,23 @@ class CollectionRemindersResource:
         )
         return result
 
+    def history(
+        self,
+        params: ListCollectionReminderHistoryParams | None = None,
+        *,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> ListObject[CollectionReminderHistoryEntry]:
+        """Consultar el historial de recordatorios de cobro
+
+        Avisos registrados, avisos omitidos e intentos fallidos, del día más reciente al más antiguo. El registro no confirma envío, entrega ni lectura. Consulte email_status para ver el seguimiento del correo principal. En WhatsApp, usted manda el mensaje. La consulta no envía avisos ni cambia su estado.
+
+        GET /v1/collection_reminders/history
+        https://fiscalisto.com/docs/api/referencia/cuentas-por-cobrar/list-collection-reminder-history
+        """
+        return self._client.list("/v1/collection_reminders/history", params, timeout=timeout, max_retries=max_retries, expand=expand)
+
     def whatsapp(
         self,
         params: WhatsappCollectionReminderParams,
@@ -3703,7 +3760,7 @@ class CreditNotesResource:
     ) -> Invoice:
         """Timbrar una nota de crédito
 
-        Un egreso (tipo E) relacionado 01 (o 03, devolución) a una factura, con su IVA y retenciones. Mande amount (antes de impuestos, repartido entre toda la factura), total (con impuestos) o items (las unidades o el descuento de ciertos conceptos). Nunca acredita más de lo que queda de la factura ni de cada concepto.
+        Un egreso (tipo E) relacionado 01 (o 03, devolución) a una factura, con su IVA y retenciones. Mande amount (antes de impuestos, repartido entre toda la factura), total (con impuestos) o items (las unidades o el descuento de ciertos conceptos). Nunca acredita más de lo que queda de la factura ni de cada concepto. Los importes de amount, total e items[].amount se redondean a la moneda de la factura. Las diferencias de 0.000001 o más se informan en warnings.
 
         POST /v1/credit_notes
         https://fiscalisto.com/docs/api/referencia/pagos-y-notas-de-credito/create-credit-note
@@ -3724,7 +3781,7 @@ class CreditNotesResource:
     ) -> InvoicePreview:
         """Revisar una nota de crédito sin timbrar
 
-        El mismo cuerpo y las mismas revisiones que POST /v1/credit_notes, sin timbrar: los conceptos, los impuestos y el total de la nota, y el XML sin sellar. No pide Idempotency-Key y sirve con una llave de solo lectura.
+        El mismo cuerpo y las mismas revisiones que POST /v1/credit_notes, sin timbrar: los conceptos, los impuestos y el total de la nota, y el XML sin sellar. No pide Idempotency-Key y sirve con una llave de solo lectura. Los importes de amount, total e items[].amount se redondean a la moneda de la factura. Las diferencias de 0.000001 o más se informan en warnings.
 
         POST /v1/credit_notes/preview
         https://fiscalisto.com/docs/api/referencia/pagos-y-notas-de-credito/preview-credit-note
@@ -6470,7 +6527,7 @@ class EmployeeDocumentsResource:
     ) -> EmployeeDocument:
         """Subir un archivo al expediente
 
-        Guarda un archivo del empleado, como su identificación, o un documento que ya se firmó en papel. Uno en papel queda con el estado paper, nunca como firmado en Fiscalisto.
+        Guarda un archivo del empleado, como su identificación, o un documento que ya se firmó en papel. Uno en papel queda con el estado paper, nunca como firmado en Fiscalisto. Los certificados médicos (medico) se suben en la app: ninguna llave los abre, guarda ni quita.
 
         POST /v1/employee_documents/upload
         https://fiscalisto.com/docs/api/referencia/nomina/upload-employee-document
@@ -6636,7 +6693,7 @@ class EmployeeDocumentsResource:
     ) -> str:
         """Descargar un documento
 
-        El PDF con las firmas y la huella del texto, el mismo que descarga el empleado. De un archivo subido, ese archivo.
+        El PDF con las firmas y la huella del texto, el mismo que descarga el empleado. De un archivo subido, ese archivo, menos los certificados médicos: ninguna llave los abre.
 
         GET /v1/employee_documents/{id}/file
         https://fiscalisto.com/docs/api/referencia/nomina/download-employee-document
@@ -8276,7 +8333,7 @@ class TaxIdsResource:
     ) -> TaxIdValidation:
         """Validar los datos fiscales de un cliente
 
-        Antes de timbrar: si el RFC, el nombre, el régimen, el código postal y el uso van a pasar. Sin cif_id revisa lo que se puede revisar sin el SAT (formato, régimen para ese tipo de persona, código postal en el catálogo, uso para el régimen, nombre sin «S.A. de C.V.») y las listas del SAT. Con el idCIF de la constancia lee el registro del SAT y compara nombre, código postal y régimen, como hará el PAC. No usa timbres.
+        Valida RFC, nombre, régimen, código postal, uso del CFDI y listas del SAT sin usar timbres. Con cif_id compara también nombre, código postal y régimen con la constancia del cliente. En producción, esa consulta usa 1 timbre por cada grupo de hasta 10 intentos al mes. Si se usa una respuesta guardada o Fiscalisto la bloquea por el límite horario, no consume una consulta de constancia. Un intento que llega al SAT cuenta aunque el SAT no responda.
 
         POST /v1/tax_ids/validate
         https://fiscalisto.com/docs/api/referencia/clientes/validate-tax-id
@@ -12406,7 +12463,7 @@ class PurchaseOrdersResource:
     ) -> PurchaseOrder:
         """Crear una orden de compra
 
-        Una orden en borrador (status draft) para un proveedor (por su RFC), con lo que se le pide: cada producto de su catálogo con cantidad y precio antes de impuestos. Sin iva_rate ni IEPS, cada línea toma los de su producto; sin retenciones, las del proveedor. Si pasa del monto de las reglas de Configurar compras, o un precio sube más de lo permitido, necesita aprobación antes de enviarse (approval). En un emisor de la API, enciende Órdenes de compra si estaban apagadas; en una empresa se encienden en Compras › Configurar compras (si no, 400 inventory_refused). No la envía: POST /v1/purchase_orders/{id}/send.
+        Una orden en borrador (status draft) para un proveedor (por su RFC), con lo que se le pide: cada producto de su catálogo con cantidad y precio antes de impuestos. Sin iva_rate ni IEPS, cada línea toma los de su producto; sin retenciones, las del proveedor. Si pasa del monto de las reglas de Configurar compras, o un precio sube más de lo permitido, necesita aprobación antes de enviarse (approval). En un emisor de la API, enciende Órdenes de compra si estaban apagadas; en una empresa se encienden en Compras › Configurar compras (si no, 400 inventory_refused). No la envía: POST /v1/purchase_orders/{id}/send. Cuenta para el límite diario de órdenes de compra. Consulte purchase_orders_live o purchase_orders_test en GET /v1/usage.
 
         POST /v1/purchase_orders
         https://fiscalisto.com/docs/api/referencia/ordenes-de-compra/create-purchase-order
@@ -12426,12 +12483,32 @@ class PurchaseOrdersResource:
     ) -> ListObject[PurchaseOrder]:
         """Listar órdenes de compra
 
-        Las órdenes del emisor, las más recientes primero.
+        Las órdenes del emisor, las más recientes primero. Los importes se omiten cuando la persona que creó la llave no puede ver costos.
 
         GET /v1/purchase_orders
         https://fiscalisto.com/docs/api/referencia/ordenes-de-compra/list-purchase-orders
         """
         return self._client.list("/v1/purchase_orders", params, timeout=timeout, max_retries=max_retries, expand=expand)
+
+    def spend_summary(
+        self,
+        params: GetPurchaseSpendSummaryParams,
+        *,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> PurchaseSpendSummary:
+        """Consultar compras, recepciones y pagos
+
+        Consulte lo pedido o recibido en órdenes enviadas durante el periodo, en pesos sin impuestos y a precios de la orden. Para pagos registrados use paid. Cada movimiento conserva su orden y su moneda. Necesita ver compras y costos.
+
+        GET /v1/purchase_orders/spend_summary
+        https://fiscalisto.com/docs/api/referencia/ordenes-de-compra/get-purchase-spend-summary
+        """
+        result: PurchaseSpendSummary = self._client.request(
+            "GET", "/v1/purchase_orders/spend_summary", query=params, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
 
     def get(
         self,
@@ -14423,7 +14500,7 @@ class SatListsResource:
     ) -> SatListCheck:
         """Revisar un RFC en las listas del SAT
 
-        Si el RFC aparece en la lista 69-B (operaciones simuladas), 69-B Bis o del art. 69 (no localizados, créditos firmes, exigibles, cancelados, sentencias, CSD sin efectos). Las listas se actualizan cada día con los archivos del SAT. No usa timbres.
+        Busca el RFC en las listas de los artículos 69 (incluye no localizados, adeudos y CSD sin efectos), 69-B (operaciones simuladas) y 69-B Bis (pérdidas fiscales). Se actualizan a diario. En producción, esta consulta y la revisión por lote comparten el consumo de 1 timbre por cada grupo de hasta 10 RFC revisados al mes. En pruebas no usa timbres.
 
         GET /v1/sat_lists/{tax_id}
         https://fiscalisto.com/docs/api/referencia/listas-del-sat/get-sat-list-check
@@ -14444,7 +14521,7 @@ class SatListsResource:
     ) -> SatListCheckList:
         """Revisar varios RFC en las listas del SAT
 
-        Hasta 1,000 RFC en una solicitud, en el mismo orden en que los mandó (sin repetidos). No usa timbres.
+        Revisa hasta 1,000 RFC en la misma solicitud y los devuelve en el orden recibido, sin duplicados. En producción, cada RFC distinto del lote cuenta una vez hacia el consumo de 1 timbre por cada grupo de hasta 10 RFC revisados al mes. El contador se comparte con la consulta individual. En pruebas no usa timbres.
 
         POST /v1/sat_lists/check
         https://fiscalisto.com/docs/api/referencia/listas-del-sat/check-sat-lists
@@ -15040,12 +15117,32 @@ class SatDownloadsResource:
     ) -> ListObject[SatDownload]:
         """Listar descargas del SAT
 
-        Las descargas pedidas al SAT, las más recientes primero, con su estado.
+        Las solicitudes más recientes primero. Por omisión solo muestra las de la API. Una llave restringida necesita lectura de sat_downloads. En un RFC de su empresa, quien creó la llave debe trabajar con ese RFC y tener sat:ver.
 
         GET /v1/sat_downloads
         https://fiscalisto.com/docs/api/referencia/descargas-del-sat/list-sat-downloads
         """
         return self._client.list("/v1/sat_downloads", params, timeout=timeout, max_retries=max_retries, expand=expand)
+
+    def missing(
+        self,
+        params: GetMissingSatDocumentsParams,
+        *,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> MissingSatDocuments:
+        """Consultar qué XML faltan del SAT
+
+        Solo para un emisor propio (type own) en producción. Muestra los CFDI y las retenciones vigentes que el SAT ya listó y cuyo XML falta, además de los días pendientes de revisión. Respeta los permisos de quien creó la llave. No consulta al SAT ni inicia descargas.
+
+        GET /v1/sat_downloads/missing
+        https://fiscalisto.com/docs/api/referencia/descargas-del-sat/get-missing-sat-documents
+        """
+        result: MissingSatDocuments = self._client.request(
+            "GET", "/v1/sat_downloads/missing", query=params, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
 
     def get(
         self,
@@ -15057,7 +15154,7 @@ class SatDownloadsResource:
     ) -> SatDownload:
         """Ver una descarga del SAT
 
-        Una descarga del SAT: su periodo, su estado y cuántos CFDI trajo. Al terminar llega sat_download.completed.
+        Consulte el periodo, estado y número de facturas nuevas con el id de la lista, también para descargas de la aplicación. Solo las solicitudes por API generan los eventos sat_download.completed y sat_download.failed.
 
         GET /v1/sat_downloads/{id}
         https://fiscalisto.com/docs/api/referencia/descargas-del-sat/get-sat-download
@@ -15119,6 +15216,66 @@ class SatInvoicesResource:
         """
         return self._client.list("/v1/sat_invoices", params, timeout=timeout, max_retries=max_retries, expand=expand)
 
+    def summary(
+        self,
+        params: GetSatInvoiceSummaryParams,
+        *,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> SatInvoiceSummary:
+        """Resumir facturas del SAT
+
+        Suma importes en pesos o cuenta los CFDI guardados de un emisor sin recorrer las páginas de la lista, pedir otra descarga ni consultar a la IA. La llave necesita lectura de sat_downloads. En un RFC de su empresa, quien la creó necesita recibidas:ver o emitidas:ver según la dirección. El resultado general incluye todas las coincidencias aunque se limite el desglose.
+
+        GET /v1/sat_invoices/summary
+        https://fiscalisto.com/docs/api/referencia/descargas-del-sat/get-sat-invoice-summary
+        """
+        result: SatInvoiceSummary = self._client.request(
+            "GET", "/v1/sat_invoices/summary", query=params, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def expense_summary(
+        self,
+        params: GetExpenseSummaryParams,
+        *,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> ExpenseSummary:
+        """Comparar gastos de un emisor
+
+        El mismo cálculo de Resumen de gastos, en pesos y sin impuestos. Resta las notas de crédito y separa los movimientos de fondos. Cada periodo indica si faltan tipos de cambio.
+
+        GET /v1/sat_invoices/expense_summary
+        https://fiscalisto.com/docs/api/referencia/descargas-del-sat/get-expense-summary
+        """
+        result: ExpenseSummary = self._client.request(
+            "GET", "/v1/sat_invoices/expense_summary", query=params, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def expense_review(
+        self,
+        params: GetExpenseReviewParams,
+        *,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> ExpenseReview:
+        """Consultar gastos para revisar
+
+        Los avisos de Resumen de gastos › Para revisar de un emisor, con los montos que configuró la empresa. Incluye abiertos y revisados. Consultarlos no cambia su estado.
+
+        GET /v1/sat_invoices/expense_review
+        https://fiscalisto.com/docs/api/referencia/descargas-del-sat/get-expense-review
+        """
+        result: ExpenseReview = self._client.request(
+            "GET", "/v1/sat_invoices/expense_review", query=params, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
     def get(
         self,
         id: str,
@@ -15160,6 +15317,24 @@ class SatInvoicesResource:
             "POST", f"/v1/sat_invoices/{_path(id)}", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
         )
         return result
+
+    def payments(
+        self,
+        id: str,
+        params: ListSatInvoicePaymentsParams | None = None,
+        *,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> ListObject[SatInvoicePayment]:
+        """Consultar las parcialidades de una factura
+
+        Un renglón por pago aplicado a esta factura emitida o recibida (sat_…), del más antiguo al más reciente. Incluye los complementos importados y los cancelados. No incluye notas de crédito ni pagos sin complemento.
+
+        GET /v1/sat_invoices/{id}/payments
+        https://fiscalisto.com/docs/api/referencia/descargas-del-sat/list-sat-invoice-payments
+        """
+        return self._client.list(f"/v1/sat_invoices/{_path(id)}/payments", params, timeout=timeout, max_retries=max_retries, expand=expand)
 
     def mark_paid(
         self,
@@ -15495,7 +15670,7 @@ class ApprovalRequestsResource:
     ) -> ApprovalRequest:
         """Aprobar
 
-        Como «Aprobar y timbrar» o «Aprobar y cancelar» en la app. Con pasos de aprobación, aprueba el paso que espera y pasa al siguiente; el último timbra la factura (como la persona que la pidió) o manda la cancelación al SAT. La llave solo aprueba un paso que no nombra a nadie: uno con personas contesta 403 approval_not_allowed y lo aprueban ellas en la app. Si timbrar pide confirmar un aviso (posible duplicado, cliente en la lista 69-B), contesta 409 approval_needs_confirmation con warnings: repítala con sus claves en acknowledged. Si el PAC no contesta, 202: quedó aprobada y se timbra sola.
+        Como «Aprobar y timbrar» o «Aprobar y cancelar» en la app. Con pasos de aprobación, aprueba el paso que espera y pasa al siguiente; el último timbra la factura (como la persona que la pidió) o manda la cancelación al SAT. La llave solo aprueba un paso que no nombra a nadie: uno con personas contesta 403 approval_not_allowed y lo aprueban ellas en la app. Si timbrar pide confirmar un aviso (posible duplicado, cliente en la lista 69-B), contesta 409 approval_needs_confirmation con warnings: repítala con sus claves en acknowledged. Si el PAC no contesta, 202: quedó aprobada y se timbra sola. Si ya se está timbrando, o un envío anterior sin respuesta aún se revisa, 409 request_in_progress: repítala cuando diga Retry-After.
 
         POST /v1/approval_requests/{id}/approve
         https://fiscalisto.com/docs/api/referencia/facturas/approve-approval-request
@@ -15766,6 +15941,24 @@ class SupplierInvoicesResource:
             "POST", f"/v1/supplier_invoices/{_path(id)}/reopen", idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
         )
         return result
+
+    def list_messages(
+        self,
+        id: str,
+        params: ListSupplierInvoiceMessagesParams | None = None,
+        *,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> ListObject[SupplierInvoiceMessage]:
+        """Leer la conversación de una factura
+
+        Mensajes de la empresa y las respuestas del proveedor en esta factura, del más reciente al más antiguo. Se excluyen las notas internas.
+
+        GET /v1/supplier_invoices/{id}/messages
+        https://fiscalisto.com/docs/api/referencia/portal-de-proveedores/list-supplier-invoice-messages
+        """
+        return self._client.list(f"/v1/supplier_invoices/{_path(id)}/messages", params, timeout=timeout, max_retries=max_retries, expand=expand)
 
     def message(
         self,
@@ -17149,6 +17342,46 @@ class AccountingResource:
         """
         result: TaxDeadlines = self._client.request(
             "GET", "/v1/accounting/deadlines", query=params, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def monthly_tax_summary(
+        self,
+        params: GetMonthlyTaxSummaryParams,
+        *,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> MonthlyTaxSummary:
+        """Consultar la estimación de impuestos del mes
+
+        Consulta Impuestos para un emisor y un mes, con los CFDI cobrados y pagados y la cobertura del SAT. Revise partial y el estado del ISR antes de usar las cifras. La consulta no presenta declaraciones ni cambia la contabilidad.
+
+        GET /v1/accounting/monthly_tax_summary
+        https://fiscalisto.com/docs/api/referencia/contabilidad/get-monthly-tax-summary
+        """
+        result: MonthlyTaxSummary = self._client.request(
+            "GET", "/v1/accounting/monthly_tax_summary", query=params, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def close_steps(
+        self,
+        params: GetCloseStepsParams,
+        *,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> CloseSteps:
+        """Consultar el avance del cierre mensual
+
+        Muestra los pasos del mes, el último mes cerrado y los días cubiertos por las descargas del SAT para un solo emisor. La consulta no marca pasos, cierra la contabilidad ni solicita descargas.
+
+        GET /v1/accounting/close_steps
+        https://fiscalisto.com/docs/api/referencia/contabilidad/get-close-steps
+        """
+        result: CloseSteps = self._client.request(
+            "GET", "/v1/accounting/close_steps", query=params, timeout=timeout, max_retries=max_retries, expand=expand
         )
         return result
 
@@ -19981,7 +20214,7 @@ class RecurringInvoicesResource:
     ) -> Invoice:
         """Timbrar ahora la que toca
 
-        Timbra el periodo que ya toca (next_invoice_on es hoy o antes) sin esperar su hora. Si no toca aún, 409 recurring_not_due. Si la hora llega mientras tanto, no se timbra dos veces: es el mismo periodo.
+        Timbra el periodo que ya toca (next_invoice_on es hoy o antes) sin esperar su hora. Si no toca aún, 409 recurring_not_due. Si la hora llega mientras tanto, no se timbra dos veces: es el mismo periodo. Si ya se está timbrando, o un envío anterior sin respuesta aún se revisa, 409 request_in_progress: repítala cuando diga Retry-After.
 
         POST /v1/recurring_invoices/{id}/run
         https://fiscalisto.com/docs/api/referencia/facturas-recurrentes/run-recurring-invoice
@@ -20377,7 +20610,7 @@ class QuotesResource:
     ) -> Invoice:
         """Facturar una cotización
 
-        Timbra la factura con los conceptos de la cotización y los datos fiscales del cliente, y la deja facturada (invoice). Si no estaba aceptada, la marca aceptada. Una en otra moneda va al tipo de cambio de hoy. Sin los datos fiscales del cliente, 400 quote_customer_missing; rechazada o vencida, 400 quote_not_invoiceable. Si ya se facturó, contesta esa factura.
+        Timbra la factura con los conceptos de la cotización y los datos fiscales del cliente, y la deja facturada (invoice). Si no estaba aceptada, la marca aceptada. Una en otra moneda va al tipo de cambio de hoy. Sin los datos fiscales del cliente, 400 quote_customer_missing; rechazada o vencida, 400 quote_not_invoiceable. Si ya se facturó, contesta esa factura; si esa se rechazó o se descartó sin timbrarse, la timbra de nuevo.
 
         POST /v1/quotes/{id}/invoice
         https://fiscalisto.com/docs/api/referencia/cotizaciones/invoice-quote
@@ -20576,7 +20809,7 @@ class SalesOrdersResource:
     ) -> SalesOrder:
         """Crear un pedido
 
-        Lo que su cliente le pidió, con los conceptos y las condiciones de pago de una factura (se revisan con las mismas reglas, así que cada factura que sale de él timbra). customer es un cliente de su catálogo o uno con sus datos fiscales (se agrega a sus clientes). Con quote (quo_…) lo hace de una cotización. Queda en draft, o confirmado con confirm: true (llega sales_order.confirmed y se aparta lo pedido en el almacén).
+        Indique customer o una cotización en quote (quo_…). Para convertir una cotización necesita cotizaciones:ver y lectura de quotes. Si aún no está aceptada, necesita también cotizaciones:editar y escritura de quotes. Se usa la versión vigente y se revisa su sucursal. Envíe primero una revisión en borrador si el cliente ya tenía una versión anterior. Para confirmar con confirm: true necesita pedidos:editar. Sin ese permiso, omita confirm para guardar un borrador.
 
         POST /v1/sales_orders
         https://fiscalisto.com/docs/api/referencia/pedidos/create-sales-order
@@ -21027,7 +21260,7 @@ class WebhookEndpointsResource:
     ) -> WebhookEndpoint:
         """Crear un webhook
 
-        La respuesta trae el secreto de firma (secret) una sola vez.
+        La respuesta trae el secreto de firma (secret) una sola vez. Las suscripciones a purchase_order.* exigen permiso para leer órdenes y costos de todos los RFC y sucursales. Si falta, «*» omite esos eventos y pedirlos por nombre devuelve 403.
 
         POST /v1/webhook_endpoints
         https://fiscalisto.com/docs/api/referencia/webhooks/create-webhook-endpoint
@@ -21217,7 +21450,7 @@ class EventsResource:
     ) -> ListObject[Event]:
         """Listar eventos
 
-        Los de los últimos 30 días, los más recientes primero. Para leer hacia adelante sin perder ninguno (lo que llegó después del último que procesó), mande ending_before con ese evento y repita con el primero de data mientras has_more sea true.
+        Los de los últimos 30 días, los más recientes primero. Para leer hacia adelante sin perder ninguno (lo que llegó después del último que procesó), mande ending_before con ese evento y repita con el primero de data mientras has_more sea true. Los eventos purchase_order.* incluyen importes y solo se muestran con lectura de órdenes y acceso a los costos de todas las sucursales del RFC.
 
         GET /v1/events
         https://fiscalisto.com/docs/api/referencia/eventos/list-events

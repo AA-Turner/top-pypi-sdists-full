@@ -1,4 +1,5 @@
-from aerosandbox.common import ExplicitAnalysis
+from aerosandbox._renamed import renamed_arguments
+from aerosandbox.common import ExplicitAnalysis, _Results
 import aerosandbox.numpy as np
 from aerosandbox.numpy.typing import ConcreteVectorizable, ConcreteArray
 import subprocess
@@ -92,6 +93,12 @@ class XFoil(ExplicitAnalysis):
             - clean wind tunnel:        10-12
             - average wind tunnel:      9 (default)
             - dirty wind tunnel:        4-8
+
+            These are rules of thumb. Fitted to measured transition, smooth unswept wings give about
+            7 to 8.5: in flight, on light-airplane wing gloves at Reynolds numbers of 7.6 to 12.6
+            million, and in quiet wind tunnels above 1 million. At lower Reynolds numbers, fits to laminar
+            separation bubbles give 8.5 to 12. The 12 to 17 of stability-theory papers are on another
+            scale.
         xtr_upper : float
             The upper-surface forced transition location [x/c], where the boundary layer will
             be automatically tripped to turbulent. Set to 1 to disable forced transition
@@ -467,7 +474,10 @@ class XFoil(ExplicitAnalysis):
                 for i in range(len(columns)):
                     output[columns[i]].append(data[i])
 
-            output = {k: np.array(v, dtype=float) for k, v in output.items()}
+            output = {  # XFoil's "alpha" is in degrees
+                ("alpha_deg" if k == "alpha" else k): np.array(v, dtype=float)
+                for k, v in output.items()
+            }
 
             # XFoil 6.996 labels these two columns in the opposite order to its data. Itr is a
             # panel index and Xtr an x/c, so a correctly-labeled Itr is never the smaller one.
@@ -499,7 +509,7 @@ class XFoil(ExplicitAnalysis):
                         for dump_filename in directory.glob("dump_a_*.txt")
                     }
 
-                    for alpha in output["alpha"]:
+                    for alpha in output["alpha_deg"]:
                         dump_filename = alpha_to_dump_mapping[
                             min(
                                 alpha_to_dump_mapping.keys(),
@@ -591,9 +601,11 @@ class XFoil(ExplicitAnalysis):
                     "Ability to auto-launch interactive XFoil sessions isn't yet implemented for non-Windows OSes."
                 )
 
+    @renamed_arguments
     def alpha(
         self,
-        alpha: ConcreteVectorizable,
+        alpha_deg: ConcreteVectorizable,
+        *,
         start_at: float | None = 0,
     ) -> dict[str, ConcreteArray]:
         """
@@ -601,7 +613,7 @@ class XFoil(ExplicitAnalysis):
 
         Parameters
         ----------
-        alpha : ConcreteVectorizable
+        alpha_deg : ConcreteVectorizable
             The angle of attack [degrees]. Can be either a float or an iterable of floats,
             such as an array.
         start_at : float | None
@@ -615,7 +627,7 @@ class XFoil(ExplicitAnalysis):
 
             * A float that corresponds to an angle of attack (in degrees), in which case the
               alpha inputs are split into two sequences that diverge from the `start_at`
-              value. Successful runs are then sorted by `alpha` before returning.
+              value. Successful runs are then sorted by `alpha_deg` before returning.
 
         Returns
         -------
@@ -623,10 +635,10 @@ class XFoil(ExplicitAnalysis):
             A dictionary with the XFoil results. Dictionary values are arrays; they may not be
             the same shape as your input array if some points did not converge.
 
-            The keys are the columns that XFoil reports. "Chinge" is there unless `hinge_point_x` is
+            The keys are the columns that XFoil reports, with "alpha_deg" for its "alpha". "Chinge" is there unless `hinge_point_x` is
             None; "Xcpmin", "Top_Itr" and "Bot_Itr" depend on the version of XFoil.
         """
-        alphas = np.reshape(np.array(alpha), -1)
+        alphas = np.reshape(np.array(alpha_deg), -1)
 
         commands = []
 
@@ -674,8 +686,8 @@ class XFoil(ExplicitAnalysis):
             read_bl_data_from="alpha" if self.include_bl_data else None,
         )
 
-        sort_order = np.argsort(output["alpha"])
-        return {k: v[sort_order] for k, v in output.items()}
+        sort_order = np.argsort(output["alpha_deg"])
+        return _Results({k: v[sort_order] for k, v in output.items()})
 
     def cl(
         self,
@@ -701,7 +713,7 @@ class XFoil(ExplicitAnalysis):
 
             * A float that corresponds to a lift coefficient, in which case the cl inputs are
               split into two sequences that diverge from the `start_at` value. Successful runs
-              are then sorted by `alpha` before returning.
+              are then sorted by `alpha_deg` before returning.
 
         Returns
         -------
@@ -709,7 +721,7 @@ class XFoil(ExplicitAnalysis):
             A dictionary with the XFoil results. Dictionary values are arrays; they may not be
             the same shape as your input array if some points did not converge.
 
-            The keys are the columns that XFoil reports. "Chinge" is there unless `hinge_point_x` is
+            The keys are the columns that XFoil reports, with "alpha_deg" for its "alpha". "Chinge" is there unless `hinge_point_x` is
             None; "Xcpmin", "Top_Itr" and "Bot_Itr" depend on the version of XFoil.
         """
         cls = np.reshape(np.array(cl), -1)
@@ -760,8 +772,8 @@ class XFoil(ExplicitAnalysis):
             read_bl_data_from="cl" if self.include_bl_data else None,
         )
 
-        sort_order = np.argsort(output["alpha"])
-        return {k: v[sort_order] for k, v in output.items()}
+        sort_order = np.argsort(output["alpha_deg"])
+        return _Results({k: v[sort_order] for k, v in output.items()})
 
 
 if __name__ == "__main__":

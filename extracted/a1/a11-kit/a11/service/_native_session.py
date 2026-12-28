@@ -42,6 +42,7 @@ from a11._native import SessionWithRecv
 
 # Native descriptors captured before ``attach_protocol`` overwrites them.
 _native_wait_done = Session.wait_done
+_native_session_setattr = Session.__setattr__
 _native_receive = SessionWithRecv.receive
 _native_receive_with_stream_id = SessionWithRecv.receive_with_stream_id
 
@@ -53,12 +54,19 @@ class _SessionDoneEvent:
 
     def __init__(self, session: Session) -> None:
         self._session = session
-        self._future = _native_wait_done(session)
+        self._future: asyncio.Future[None] | None = None
 
     def is_set(self) -> bool:
         return self._session.is_done()
 
     async def wait(self) -> bool:
+        loop = asyncio.get_running_loop()
+        if (
+            self._future is None
+            or self._future.cancelled()
+            or self._future.get_loop() is not loop
+        ):
+            self._future = _native_wait_done(self._session)
         # One cancelled Python waiter must not cancel the Session-wide native
         # completion future shared by every caller.
         await asyncio.shield(self._future)
@@ -75,6 +83,11 @@ def _done(session: Session) -> _SessionDoneEvent:
 
 class _SessionProtocol:
     """Completion protocol shared by every native Session."""
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        if name == "dispatch_wire_message":
+            _native._mark_session_dispatch_override(self)
+        _native_session_setattr(self, name, value)
 
     @property
     def done(self) -> _SessionDoneEvent:
@@ -112,7 +125,7 @@ class _SessionProtocol:
             if inspect.isawaitable(result):
                 await result
 
-        return asyncio.ensure_future(_run())
+        return asyncio.get_running_loop().create_task(_run())
 
 
 class _SessionWithRecvProtocol:

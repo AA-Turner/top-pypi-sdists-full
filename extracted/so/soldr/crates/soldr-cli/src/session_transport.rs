@@ -16,7 +16,7 @@ pub(crate) fn session_debug_enabled() -> bool {
 }
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use kernal_api::ipc::raw::local_socket::tokio::Stream;
 use kernal_api::rt::tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -245,7 +245,7 @@ fn ensure_broker_route_on_runtime(service_name: &str, timeout: Duration) -> io::
     crate::platform::wait::block_on_for(
         &runtime,
         async {
-            kernal_api::rt::tokio::time::timeout(timeout, async {
+            let dial = || async {
                 let endpoint = session_socket_path()?;
                 let name = local_session_name(&endpoint)?;
                 let mut stream = connect_broker_with_busy_retry(name).await?;
@@ -253,9 +253,9 @@ fn ensure_broker_route_on_runtime(service_name: &str, timeout: Duration) -> io::
                     client_min_protocol: ENVELOPE_VERSION as u32,
                     client_max_protocol: ENVELOPE_VERSION as u32,
                     service_name: service_name.to_string(),
-                    wanted_version:
-                        crate::daemon::backend_handle_adoption::SOLDR_DAEMON_SERVICE_VERSION
-                            .to_string(),
+                    // soldr#5210: an adopted cross-version root owner's
+                    // route admits only the owner's version.
+                    wanted_version: crate::broker_route_version::wanted_version_for(service_name),
                     client_version: env!("CARGO_PKG_VERSION").to_string(),
                     request_id: format!("soldr-route-{}", std::process::id()),
                     peer_pid: std::process::id(),
@@ -272,7 +272,16 @@ fn ensure_broker_route_on_runtime(service_name: &str, timeout: Duration) -> io::
                 stream.write_all(&bytes).await?;
                 stream.flush().await?;
                 read_negotiated(&mut stream, request_id).await
-            })
+            };
+            kernal_api::rt::tokio::time::timeout(
+                timeout,
+                setup::redial_dropping_refused_env(dial, |reason| {
+                    crate::daemon::service_definition::strip_refused_daemon_env_label_default(
+                        service_name,
+                        reason,
+                    )
+                }),
+            )
             .await
             .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "broker route start timed out"))?
         },
@@ -677,8 +686,10 @@ where
                 }
                 Some(HelloReplyResult::Refused(refused)) => {
                     let (wrapper, service) = crate::route_refusal::wrapper_and_service();
-                    let wanted =
-                        crate::daemon::backend_handle_adoption::SOLDR_DAEMON_SERVICE_VERSION;
+                    let wanted = service.as_deref().map_or_else(
+                        || crate::broker_route_version::own_version().to_string(),
+                        crate::broker_route_version::wanted_version_for,
+                    );
                     let text = crate::route_refusal::describe_refusal(
                         refused.code,
                         &refused.reason,
@@ -687,7 +698,7 @@ where
                         &crate::route_refusal::RefusalContext {
                             wrapper: &wrapper,
                             wrapper_version: env!("CARGO_PKG_VERSION"),
-                            wanted_version: wanted,
+                            wanted_version: &wanted,
                             service: service.as_deref(),
                         },
                     );

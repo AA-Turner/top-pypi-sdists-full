@@ -58,6 +58,13 @@ from tkv.runtime._autotune_precompile import (
     _warm_rotation_state as _warm_rotation_state,
 )
 from tkv.runtime._autotune_ring import ring_window_of
+from tkv.runtime._autotune_sku import (
+    lookup_sku_mtp_table,
+    lookup_sku_splits_table,
+    save_sku_mtp_table,
+    save_sku_splits_table,
+    sku_key_for,
+)
 from tkv.runtime._autotune_sweep import (
     _AUTOTUNE_SEQ_LEN_BUCKETS,
     _batch_grid,
@@ -222,6 +229,34 @@ def _mtp_tuning_wrapper(wrapper):
     )
 
 
+def select_mtp_block_ms(mtp_block_ms, *, block_m_list=None) -> tuple[int, ...]:
+    """Filter MTP verify widths to only those requested by ``block_m_list`` or env.
+
+    Fixed-k drafters (e.g. DFlash2 k=7 -> ``block_m_list=(1, 8)``) only ever
+    verify specific widths; skipping unused widths (e.g. m=2,3,4,6) avoids
+    15-20s of wasted boot sweeps. ``m <= 1`` is always excluded (single-token).
+    """
+    if not mtp_block_ms:
+        return ()
+    candidates = sorted({int(m) for m in mtp_block_ms if int(m) > 1})
+    if not candidates:
+        return ()
+    allowed: set[int] | None = None
+    if block_m_list is not None:
+        allowed = {int(m) for m in block_m_list if int(m) > 1}
+    else:
+        from tkv.config import tkv_flags
+
+        raw = tkv_flags().mtp_autotune_widths
+        if raw:
+            allowed = {
+                int(tok.strip()) for tok in raw.split(",") if tok.strip() and int(tok.strip()) > 1
+            }
+    if allowed is None:
+        return tuple(candidates)
+    return tuple(m for m in candidates if m in allowed)
+
+
 def warm_mtp_autotune(
     wrapper,
     kv_cache,
@@ -229,9 +264,11 @@ def warm_mtp_autotune(
     *,
     max_num_seqs: int | None = None,
     max_context_len: int = 0,
+    block_m_list=None,
 ) -> int:
     "Tune MTP verify split tables before CUDA-graph capture."
-    if not mtp_block_ms:
+    selected_ms = select_mtp_block_ms(mtp_block_ms, block_m_list=block_m_list)
+    if not selected_ms:
         return 0
     if not tkv_flags().mtp_autotune_boot_sweep:
         logger.warning(
@@ -244,13 +281,19 @@ def warm_mtp_autotune(
         return 0
     buckets = mtp_seq_len_buckets(_deployment_max_context(max_context_len))
     mtp_wrapper = _mtp_tuning_wrapper(wrapper)
+    force_resweep = bool(tkv_flags().autotune_force_resweep)
     swept = 0
-    for block_m in sorted({int(m) for m in mtp_block_ms}):
+    for block_m in selected_ms:
         fp = _mtp_autotune_fingerprint(mtp_wrapper, kv_cache, block_m)
         if fp in _MTP_AUTOTUNE_TABLES:
             continue
         table = _load_cached_mtp_table(fp)
         regime = "cache-hit"
+        sku_key = sku_key_for(mtp_wrapper, kv_cache, block_m=block_m)
+        if not table and not force_resweep:
+            sku_hit = lookup_sku_mtp_table(sku_key)
+            if sku_hit is not None:
+                table, regime = sku_hit
         if not table:
             regime = "swept"
             t0 = time.perf_counter()
@@ -284,6 +327,7 @@ def warm_mtp_autotune(
             if table:
                 swept += 1
                 _save_cached_mtp_table(fp, table)
+                save_sku_mtp_table(sku_key, table)
             logger.info(
                 "[TKV mtp-autotune] block_m=%s: measured %d cells in %.1fs",
                 block_m,
@@ -340,9 +384,15 @@ def table_without_sweep(wrapper, kv_cache, seq_len_buckets) -> dict | None:
         return table
     if tkv_flags().autotune_force_resweep:
         return None
-    inherited, meta, prior_gen = warm_start_incumbents(fp, _legal_cfgs(wrapper, seq_len_buckets))
+    legal = _legal_cfgs(wrapper, seq_len_buckets)
+    inherited, meta, prior_gen = warm_start_incumbents(fp, legal)
     trusted = _trusted_prior(needed, inherited, meta, prior_gen) if inherited else None
-    return trusted[0] if trusted is not None else None
+    if trusted is not None:
+        return trusted[0]
+    sku_hit = lookup_sku_splits_table(sku_key_for(wrapper, kv_cache), legal=legal)
+    if sku_hit is not None and not (needed - set(sku_hit[0])):
+        return sku_hit[0]
+    return None
 
 
 def warm_autotune(
@@ -352,6 +402,7 @@ def warm_autotune(
     seq_len_buckets: tuple[int, ...] | None = None,
     mtp_block_ms=None,
     max_context_len: int = 0,
+    block_m_list=None,
 ) -> int:
     "Eagerly autotune distinct decode fingerprints from wrapper-cache pairs."
     if not tkv_flags().autotune_splits:
@@ -424,16 +475,20 @@ def warm_autotune(
             # the served table, full stop: no kernel launched.
             # TKV_AUTOTUNE_FORCE_RESWEEP=1 skips straight to the real
             # sweep, for re-verifying every kernel-identity change live.
-            inherited, _meta, prior_gen = warm_start_incumbents(
-                fp, _legal_cfgs(wrapper, seq_len_buckets)
-            )
+            legal = _legal_cfgs(wrapper, seq_len_buckets)
+            inherited, _meta, prior_gen = warm_start_incumbents(fp, legal)
             if inherited and not tkv_flags().autotune_force_resweep:
                 trusted = _trusted_prior(needed, inherited, _meta, prior_gen)
                 if trusted is not None:
                     table, resolution, generation = trusted
                     regime = "trusted-prior"
                     trusted_total += 1
-        if regime != "trusted-prior" and (not table or missing):
+            if regime != "trusted-prior" and not tkv_flags().autotune_force_resweep:
+                sku_hit = lookup_sku_splits_table(sku_key_for(wrapper, kv_cache), legal=legal)
+                if sku_hit is not None and not (needed - set(sku_hit[0])):
+                    table, regime = sku_hit
+                    trusted_total += 1
+        if regime not in ("trusted-prior", "sku-disk", "sku-shipped") and (not table or missing):
             try:
                 scratch = _alloc_scratch_kv_cache(wrapper, kv_cache, scratch_batch)
                 generation = prior_gen + 1 if inherited else 0
@@ -458,12 +513,8 @@ def warm_autotune(
                     e,
                 )
                 continue
-        if table and regime == "cache-hit":
-            # A disk hit is served as read, never written back. Writing it
-            # would copy an image's baked table (_autotune_baked) into the
-            # writable tune dir, which is indistinguishable from a sweep, and
-            # would replace the table's own resolution and generation with
-            # this call's empty ones.
+        if table and regime in ("cache-hit", "sku-disk", "sku-shipped"):
+            # A disk/SKU hit is served as read, never written back.
             _AUTOTUNE_TABLES[fp] = table
         elif table:
             # Re-key before storing. The sweep BUILT the variants it timed,
@@ -474,6 +525,7 @@ def warm_autotune(
             _AUTOTUNE_TABLES[fp] = table
             _stamp_held_since(resolution, generation)
             _save_cached_table(fp, table, resolution=resolution, generation=generation)
+            save_sku_splits_table(sku_key_for(wrapper, kv_cache), table)
         # A fingerprint names WHICH table decode ran against; it does not
         # say what that table PICKED. Both are needed for a result to be
         # reproducible from the log alone, so emit them together, once per
@@ -487,6 +539,7 @@ def warm_autotune(
             mtp_block_ms,
             max_num_seqs=cap or None,
             max_context_len=max_context_len,
+            block_m_list=block_m_list,
         )
     if seen:
         # State the provenance, not just the counts. A cache-hit is only
@@ -666,10 +719,13 @@ def warm_autotune_layers(
     seq_len_buckets: tuple[int, ...] | None = None,
     mtp_block_ms=None,
     max_context_len: int = 0,
+    block_m_list=None,
 ) -> WarmResult:
     "Build tuning cores and warm autotune distinct layer configurations."
     if not tkv_flags().autotune_splits or _stream_capturing():
         return WarmResult(swept=0, combos=())
+
+    effective_mtp_ms = select_mtp_block_ms(mtp_block_ms, block_m_list=block_m_list) or None
 
     pairs: list = []
     keep: list = []  # hold tuning Cores alive across the sweep
@@ -700,7 +756,7 @@ def warm_autotune_layers(
             core,
             spec,
             bits,
-            mtp_block_ms=mtp_block_ms,
+            mtp_block_ms=effective_mtp_ms,
             **({"decode_cells": cells} if cells else {}),
         )
         combos.append(
@@ -717,8 +773,9 @@ def warm_autotune_layers(
             pairs,
             label=label,
             seq_len_buckets=seq_len_buckets,
-            mtp_block_ms=mtp_block_ms,
+            mtp_block_ms=effective_mtp_ms,
             max_context_len=max_context_len,
+            block_m_list=block_m_list,
         )
         if pairs
         else 0

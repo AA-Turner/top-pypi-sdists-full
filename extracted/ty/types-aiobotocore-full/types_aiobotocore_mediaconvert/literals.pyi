@@ -66,12 +66,15 @@ __all__ = (
     "AudioTypeControlType",
     "Av1AdaptiveQuantizationType",
     "Av1BitDepthType",
+    "Av1FastDecodeType",
     "Av1FilmGrainSynthesisType",
     "Av1FramerateControlType",
     "Av1FramerateConversionAlgorithmType",
+    "Av1GopSizeUnitsType",
     "Av1RateControlModeType",
     "Av1SceneChangeDetectType",
     "Av1SpatialAdaptiveQuantizationType",
+    "Av1TemporalAdaptiveQuantizationType",
     "AvcIntraClassType",
     "AvcIntraFramerateControlType",
     "AvcIntraFramerateConversionAlgorithmType",
@@ -95,6 +98,7 @@ __all__ = (
     "CaptionDestinationTypeType",
     "CaptionSourceByteRateLimitType",
     "CaptionSourceConvertPaintOnToPopOnType",
+    "CaptionSourceType",
     "CaptionSourceTypeType",
     "CaptionSourceUpconvertSTLToTeletextType",
     "ChromaPositionModeType",
@@ -164,6 +168,7 @@ __all__ = (
     "DolbyVisionPresenceType",
     "DolbyVisionProfileType",
     "DropFrameTimecodeType",
+    "DtsxCodingModeType",
     "DvbSubSubtitleFallbackFontType",
     "DvbSubtitleAlignmentType",
     "DvbSubtitleApplyFontColorType",
@@ -176,6 +181,7 @@ __all__ = (
     "DvbSubtitlingTypeType",
     "DvbddsHandlingType",
     "DynamicAudioSelectorTypeType",
+    "DynamicMultiviewSettingsEnabledType",
     "Eac3AtmosBitstreamModeType",
     "Eac3AtmosCodingModeType",
     "Eac3AtmosDialogueIntelligenceType",
@@ -610,6 +616,8 @@ AudioCodecType = Literal[
     "AC3",
     "AC4",
     "AIFF",
+    "DTSC",
+    "DTSX",
     "EAC3",
     "EAC3_ATMOS",
     "FLAC",
@@ -634,16 +642,19 @@ AudioSelectorTypeType = Literal[
 ]
 AudioSmpte337PassthroughType = Literal["DISABLED", "ENABLED"]
 AudioTypeControlType = Literal["FOLLOW_INPUT", "USE_CONFIGURED"]
-Av1AdaptiveQuantizationType = Literal["HIGH", "HIGHER", "LOW", "MAX", "MEDIUM", "OFF"]
+Av1AdaptiveQuantizationType = Literal["AUTO", "HIGH", "HIGHER", "LOW", "MAX", "MEDIUM", "OFF"]
 Av1BitDepthType = Literal["BIT_10", "BIT_8"]
+Av1FastDecodeType = Literal["DISABLED", "ENABLED"]
 Av1FilmGrainSynthesisType = Literal["DISABLED", "ENABLED"]
 Av1FramerateControlType = Literal["INITIALIZE_FROM_SOURCE", "SPECIFIED"]
 Av1FramerateConversionAlgorithmType = Literal[
     "DUPLICATE_DROP", "FRAMEFORMER", "INTERPOLATE", "MAINTAIN_FRAME_COUNT"
 ]
+Av1GopSizeUnitsType = Literal["FRAMES", "SECONDS"]
 Av1RateControlModeType = Literal["CBR", "QVBR"]
 Av1SceneChangeDetectType = Literal["DISABLED", "ENABLED", "TRANSITION_DETECTION"]
 Av1SpatialAdaptiveQuantizationType = Literal["DISABLED", "ENABLED"]
+Av1TemporalAdaptiveQuantizationType = Literal["DISABLED", "ENABLED"]
 AvcIntraClassType = Literal["CLASS_100", "CLASS_200", "CLASS_4K_2K", "CLASS_50"]
 AvcIntraFramerateControlType = Literal["INITIALIZE_FROM_SOURCE", "SPECIFIED"]
 AvcIntraFramerateConversionAlgorithmType = Literal[
@@ -692,6 +703,7 @@ CaptionDestinationTypeType = Literal[
 ]
 CaptionSourceByteRateLimitType = Literal["DISABLED", "ENABLED"]
 CaptionSourceConvertPaintOnToPopOnType = Literal["DISABLED", "ENABLED"]
+CaptionSourceType = Literal["INPUT_CAPTION_SELECTOR", "SMART_SUBTITLE"]
 CaptionSourceTypeType = Literal[
     "ANCILLARY",
     "DVB_SUB",
@@ -872,6 +884,7 @@ DolbyVisionMappingType = Literal["HDR10_1000", "HDR10_NOMAP"]
 DolbyVisionPresenceType = Literal["ABSENT", "PRESENT"]
 DolbyVisionProfileType = Literal["PROFILE_5", "PROFILE_8_1"]
 DropFrameTimecodeType = Literal["DISABLED", "ENABLED"]
+DtsxCodingModeType = Literal["CODING_MODE_5_1", "CODING_MODE_5_1_4"]
 DvbSubSubtitleFallbackFontType = Literal[
     "BEST_MATCH",
     "MONOSPACED_SANSSERIF",
@@ -892,6 +905,7 @@ DvbSubtitleTeletextSpacingType = Literal["AUTO", "FIXED_GRID", "PROPORTIONAL"]
 DvbSubtitlingTypeType = Literal["HEARING_IMPAIRED", "STANDARD"]
 DvbddsHandlingType = Literal["NONE", "NO_DISPLAY_WINDOW", "SPECIFIED", "SPECIFIED_OPTIMAL"]
 DynamicAudioSelectorTypeType = Literal["ALL_TRACKS", "LANGUAGE_CODE"]
+DynamicMultiviewSettingsEnabledType = Literal["DISABLED", "ENABLED"]
 Eac3AtmosBitstreamModeType = Literal["COMPLETE_MAIN"]
 Eac3AtmosCodingModeType = Literal[
     "CODING_MODE_5_1_4", "CODING_MODE_7_1_4", "CODING_MODE_9_1_6", "CODING_MODE_AUTO"
@@ -932,7 +946,7 @@ Eac3PhaseControlType = Literal["NO_SHIFT", "SHIFT_90_DEGREES"]
 Eac3StereoDownmixType = Literal["DPL2", "LO_RO", "LT_RT", "NOT_INDICATED"]
 Eac3SurroundExModeType = Literal["DISABLED", "ENABLED", "NOT_INDICATED"]
 Eac3SurroundModeType = Literal["DISABLED", "ENABLED", "NOT_INDICATED"]
-ElementalInferenceFeatureType = Literal["SMART_CROP"]
+ElementalInferenceFeatureType = Literal["SMART_CROP", "SMART_SUBTITLE"]
 ElementalInferenceFeedManagementStateType = Literal[
     "ASSOCIATED", "CREATED", "DELETED", "PENDING_DELETION"
 ]
@@ -1707,22 +1721,28 @@ XavcSpatialAdaptiveQuantizationType = Literal["DISABLED", "ENABLED"]
 XavcTemporalAdaptiveQuantizationType = Literal["DISABLED", "ENABLED"]
 MediaConvertServiceName = Literal["mediaconvert"]
 ServiceName = Literal[
+    "abuse-signal",
     "accessanalyzer",
     "account",
     "account-access",
+    "account-access-runtime",
     "acm",
     "acm-pca",
+    "agent-discovery",
     "agent-registry",
     "agent-registry-control",
     "aiops",
     "amp",
     "amplify",
     "amplifybackend",
+    "amplifygen3",
     "amplifyuibuilder",
     "apigateway",
     "apigatewaymanagementapi",
     "apigatewayv2",
+    "apiportal",
     "appconfig",
+    "appconfigcloudextension",
     "appconfigdata",
     "appfabric",
     "appflow",
@@ -1732,18 +1752,21 @@ ServiceName = Literal[
     "application-signals",
     "applicationcostprofiler",
     "appmesh",
+    "appmonetization",
     "apprunner",
     "appstream",
     "appsync",
     "arc-region-switch",
     "arc-zonal-shift",
     "artifact",
+    "assurance",
     "athena",
     "auditmanager",
     "autoscaling",
     "autoscaling-plans",
     "b2bi",
     "backup",
+    "backup-external",
     "backup-gateway",
     "backupsearch",
     "batch",
@@ -1776,6 +1799,7 @@ ServiceName = Literal[
     "cloud9",
     "cloudcontrol",
     "clouddirectory",
+    "cloudextensions",
     "cloudformation",
     "cloudfront",
     "cloudfront-keyvaluestore",
@@ -1814,9 +1838,14 @@ ServiceName = Literal[
     "connectcases",
     "connecthealth",
     "connectparticipant",
+    "connectscheduling",
+    "context",
+    "continuum",
     "controlcatalog",
     "controltower",
     "cost-optimization-hub",
+    "credentialbroker",
+    "credentialbroker-control",
     "cur",
     "customer-profiles",
     "databrew",
@@ -1854,6 +1883,7 @@ ServiceName = Literal[
     "elasticache",
     "elasticbeanstalk",
     "elb",
+    "elb-proxy",
     "elbv2",
     "elementalinference",
     "emr",
@@ -1997,17 +2027,21 @@ ServiceName = Literal[
     "odb",
     "omics",
     "opensearch",
+    "opensearchmemory",
     "opensearchserverless",
     "organizations",
     "osis",
     "outposts",
     "partnercentral-account",
+    "partnercentral-analytics",
     "partnercentral-benefits",
     "partnercentral-channel",
+    "partnercentral-marketing",
     "partnercentral-revenue-measurement",
     "partnercentral-selling",
     "payment-cryptography",
     "payment-cryptography-data",
+    "payments",
     "pca-connector-ad",
     "pca-connector-scep",
     "pcs",
@@ -2063,7 +2097,9 @@ ServiceName = Literal[
     "sagemaker-a2i-runtime",
     "sagemaker-edge",
     "sagemaker-featurestore-runtime",
+    "sagemaker-gateway-runtime",
     "sagemaker-geospatial",
+    "sagemaker-inference-router-runtime",
     "sagemaker-metrics",
     "sagemaker-runtime",
     "sagemakerjobruntime",
@@ -2103,6 +2139,7 @@ ServiceName = Literal[
     "sso",
     "sso-admin",
     "sso-oidc",
+    "startups",
     "stepfunctions",
     "storagegateway",
     "sts",

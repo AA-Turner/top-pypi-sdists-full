@@ -26,6 +26,8 @@ import os
 import stat
 import sys
 import tempfile
+import time
+from types import GenericAlias
 from urllib.parse import quote, unquote, urldefrag, urljoin, urlparse, urlsplit
 from collections.abc import Iterator, Mapping, MutableMapping
 from contextlib import ExitStack
@@ -137,10 +139,17 @@ def _resolve_config_path(
     return Path(config_path).resolve()
 
 
+CONFIG_SCHEMA_DEFAULTS = {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "additionalProperties": False,
+}
+
+
 @lru_cache(maxsize=None)
 def _load_schema(path: Path) -> dict[str, Any]:
     data = json.loads(path.resolve().read_text())
-    return data if isinstance(data, dict) else {}
+    return {**CONFIG_SCHEMA_DEFAULTS, **data} if isinstance(data, dict) else {}
 
 
 def _argv_url() -> str:
@@ -638,6 +647,12 @@ def hydrate_required_binary(
     return cast(dict[str, Any], _hydrate_value(dict(record), config))
 
 
+def _skip_binary_cache(record: Mapping[str, Any], env: Mapping[str, Any]) -> bool:
+    return bool(record.get("no_cache")) or str(
+        env.get("ABXPKG_NO_CACHE", ""),
+    ).strip().lower() in {"1", "true", "yes", "on"}
+
+
 def load_required_binary(
     record: Mapping[str, Any],
     *,
@@ -690,7 +705,8 @@ def load_required_binary(
     # original request against the exact executable and this hook's runtime.
     lib_dir = payload.get("ABXPKG_LIB_DIR")
     names = [provider.name for provider in providers]
-    if lib_dir and Path(name).is_absolute() and not hydrated_record.get("no_cache"):
+    no_cache = _skip_binary_cache(hydrated_record, payload)
+    if lib_dir and Path(name).is_absolute() and not no_cache:
         from abxpkg.config import _load_cached_request_projection
 
         cached = _load_cached_request_projection(
@@ -719,24 +735,54 @@ def load_required_binary(
                     mtime=cast(int | None, entry.get("mtime")),
                     euid=cast(int | None, entry.get("loaded_euid")),
                 )
-    return binary.install() if install else binary.load()
+    return (
+        binary.install(no_cache=no_cache) if install else binary.load(no_cache=no_cache)
+    )
 
 
-def _load_required_binary_path(
+def load_required_binary_path(
     record: Mapping[str, Any],
-    payload: Mapping[str, Any],
-) -> str | None:
+    *,
+    environ: Mapping[str, str] | None = None,
+    for_exec: bool = False,
+) -> Path:
+    """Resolve a hydrated request without installing or importing providers on a hit."""
+    env = os.environ if environ is None else environ
+    started = time.monotonic()
+    phase = "cache validation"
     try:
-        loaded = load_required_binary(record, config=payload)
-    except Exception:
-        return None
-    if loaded.loaded_abspath:
-        return str(loaded.loaded_abspath)
-    return None
+        lib = env.get("ABXPKG_LIB_DIR")
+        if lib and not _skip_binary_cache(record, env):
+            from abxpkg.config import _load_cached_request_projection
+
+            cached = _load_cached_request_projection(
+                lib,
+                dict(record),
+                _provider_names(record.get("binproviders")),
+                base_env=env,
+            )
+            if cached:
+                # Config must preserve the launcher. Direct consumers such as
+                # Word2Vec need the actual file to locate adjacent model data.
+                entry, _, target, _ = cached
+                return Path(target if for_exec else str(entry["abspath"]))
+        phase = "provider lookup"
+        return Path(load_required_binary(record, environ=env).loaded_abspath)
+    finally:
+        elapsed = time.monotonic() - started
+        if elapsed > 1:
+            import logging
+
+            logging.getLogger(__name__).warning(
+                "%s %s took %.3fs",
+                record.get("name"),
+                phase,
+                elapsed,
+            )
 
 
 def _schema_properties(schema: Mapping[str, Any]) -> dict[str, Any]:
-    properties = schema["properties"] if "properties" in schema else schema
+    properties = schema.get("properties", {})
     return dict(properties) if isinstance(properties, Mapping) else {}
 
 
@@ -771,9 +817,26 @@ def _hydrate_config_payload(
                 continue
         if payload.get(key) and Path(str(payload[key])).expanduser().exists():
             continue
-        loaded_path = _load_required_binary_path(record, payload)
-        if loaded_path:
-            payload[key] = loaded_path
+        try:
+            # Provider validation compares the caller's environment. Injecting
+            # schema defaults like GIT_BINARY=git invalidates a prepared request.
+            resolved = dict(env)
+            resolved.update(
+                {
+                    k: str(v)
+                    for k, v in payload.items()
+                    if k == "PATH" or k.startswith("ABXPKG_")
+                },
+            )
+            payload[key] = str(
+                load_required_binary_path(
+                    hydrate_required_binary(record, payload),
+                    environ=resolved,
+                ),
+            )
+        except Exception:
+            # Optional binaries are reported by the hook that needs them.
+            continue
 
 
 def _schema_fields(properties: Mapping[str, Any]):
@@ -799,13 +862,13 @@ def _schema_fields(properties: Mapping[str, Any]):
             item_annotation = (
                 annotation_for(items) if isinstance(items, Mapping) else Any
             )
-            return list[item_annotation]
+            return GenericAlias(list, item_annotation)
         if type_name == "object":
             additional = prop.get("additionalProperties")
             value_annotation = (
                 annotation_for(additional) if isinstance(additional, Mapping) else Any
             )
-            return dict[str, value_annotation]
+            return GenericAlias(dict, (str, value_annotation))
         raise ValueError(f"Unsupported config schema type: {type_name!r}")
 
     fields: dict[str, tuple[Any, Any]] = {}
@@ -1548,6 +1611,31 @@ def iter_staticfile_text_inputs(snap_dir: Path | str | None = None) -> tuple[Pat
     )
 
 
+def matches_url(parsed, patterns: list[str]) -> bool | None:
+    """Match an HTTP(S) URL. A leading *. matches the root and subdomains."""
+    host = (parsed.hostname or "").lower().removesuffix(".")
+    path = parsed.path or "/"
+    for pattern in patterns:
+        scheme, sep, target = pattern.partition("://")
+        domain, _, suffix = target.partition("/")
+        domain = domain.lower()
+        if not sep or not domain or scheme not in ("http", "https", "*"):
+            return None
+        if scheme not in ("*", parsed.scheme):
+            continue
+        if domain.startswith("*."):
+            if host != domain[2:] and not host.endswith(domain[1:]):
+                continue
+        elif domain not in ("*", host):
+            continue
+        if suffix in ("", "*") or re.fullmatch(
+            re.escape("/" + suffix).replace(r"\*", ".*"),
+            path,
+        ):
+            return True
+    return not patterns
+
+
 def read_source_navigation(url: str, snap_dir: Path) -> dict:
     """Use Chrome's navigation result only for the exact requested source."""
     try:
@@ -1740,8 +1828,7 @@ def read_file_url_text(url: str) -> str | None:
     """Read direct file:// hook input for standalone abx-plugins/abx-dl use.
 
     ArchiveBox validates and blocks user-supplied file URLs before they become
-    crawl work. The plugin package remains a lower-level downloader/parser
-    toolkit, so direct hook invocations are still allowed to parse local files.
+    crawl work. Hooks invoked directly can still parse local files.
     """
     if not url.startswith("file://"):
         return None
@@ -1883,6 +1970,14 @@ def merge_EXTRA_CONTEXT(record: dict[str, Any]) -> dict[str, Any]:
     return {**extra_context, **record}
 
 
+def emit_process_ready(output_str: str = "") -> None:
+    """Allow the next hook to start once this process has initialized."""
+    record = {"type": "Process", "status": "ready"}
+    if output_str:
+        record["output_str"] = output_str
+    print(json.dumps(record), flush=True)
+
+
 def emit_archive_result_record(
     status: str,
     output_str: str,
@@ -1895,6 +1990,39 @@ def emit_archive_result_record(
     }
     if extra:
         record.update(extra)
+    # Bind the catalog's JSON-LD nodes only after the hook chooses its actual
+    # file. A hook with multiple outputs can supply its own ordered graph.
+    if status == "succeeded" and _is_snapshot_hook() and "output_json" not in record:
+        config = Path(sys.argv[0]).resolve().with_name("config.json")
+        if config.is_file() and (schema := _load_schema(config)).get(
+            "canonical_outputs",
+        ):
+            path = output_str.removeprefix(config.parent.name + "/")
+            if schema.get("output_str_type") == "text":
+                path = schema.get("default_output_path")
+            graph = []
+            for node in schema["canonical_outputs"]:
+                url = node.get("contentUrl", path)
+                # Multi-format hooks can return text first while also saving
+                # the declared HTML file. Skip formats disabled for this run.
+                if encoding := node.get("encodingFormat"):
+                    from mimetypes import guess_type
+
+                    if not url or guess_type(url)[0] != encoding:
+                        url = schema.get("default_output_path")
+                        if (
+                            not url
+                            or guess_type(url)[0] != encoding
+                            or not Path(url).is_file()
+                        ):
+                            continue
+                if url:
+                    graph.append({**node, "contentUrl": url})
+            if graph:
+                record["output_json"] = {
+                    "@context": "https://schema.org",
+                    "@graph": graph,
+                }
     print_and_flush(sys.stdout, json.dumps(merge_EXTRA_CONTEXT(record)))
 
 

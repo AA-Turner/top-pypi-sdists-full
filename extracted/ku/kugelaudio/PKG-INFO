@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: kugelaudio
-Version: 2.12.0
+Version: 2.14.0
 Summary: Official Python SDK for KugelAudio TTS API
 Project-URL: Homepage, https://kugelaudio.com
 Project-URL: Documentation, https://docs.elbic.com
@@ -39,13 +39,16 @@ Requires-Dist: pillow>=13.0.0; (python_version >= '3.11') and extra == 'livekit-
 Provides-Extra: pipecat
 Requires-Dist: aiohttp>=3.8.0; extra == 'pipecat'
 Requires-Dist: pipecat-ai>=0.0.62; (python_version >= '3.11') and extra == 'pipecat'
+Provides-Extra: sagemaker
+Requires-Dist: aws-sdk-sagemaker-runtime-http2[awscrt]==0.14.0; (python_version >= '3.12') and extra == 'sagemaker'
+Requires-Dist: boto3>=1.35; extra == 'sagemaker'
 Provides-Extra: tools
 Requires-Dist: flask>=3.0.0; extra == 'tools'
 Requires-Dist: numpy>=1.26.0; extra == 'tools'
 Requires-Dist: python-dotenv>=1.0.0; extra == 'tools'
 Requires-Dist: soundfile>=0.12.0; extra == 'tools'
 Provides-Extra: turn-detection
-Requires-Dist: huggingface-hub<2,>=1.23.0; (python_version >= '3.11') and extra == 'turn-detection'
+Requires-Dist: huggingface-hub<3,>=1.23.0; (python_version >= '3.11') and extra == 'turn-detection'
 Requires-Dist: jinja2<4,>=3.1.6; (python_version >= '3.11') and extra == 'turn-detection'
 Requires-Dist: numpy<3,>=1.26.0; (python_version >= '3.11') and extra == 'turn-detection'
 Requires-Dist: onnxruntime-openvino==1.24.1; (python_version >= '3.11' and sys_platform == 'linux' and platform_machine == 'x86_64') and extra == 'turn-detection'
@@ -901,6 +904,39 @@ async with client.enhance.session() as session:
     async for chunk in session.stream(load_audio_stream("second.wav"), model="clarity-1"):
         ...
 ```
+
+### Your own Amazon SageMaker endpoint
+
+If you run Clarity from AWS Marketplace on your own SageMaker endpoint,
+`client.enhance` can send to it instead of the KugelAudio API. It signs with your
+AWS credentials, needs no KugelAudio API key and sends nothing to KugelAudio.
+
+```bash
+pip install "kugelaudio[sagemaker]"
+```
+
+```python
+from kugelaudio import KugelAudio, SageMaker, load_audio, load_audio_stream
+
+client = KugelAudio(sagemaker=SageMaker(region="eu-central-1", enhance="my-clarity"))
+
+# A recording: noise removal, at most 131 s and 6 MB per call
+result = client.enhance.generate_sync(load_audio("call.wav"), model="clarity-1")
+result.save("call-clean.wav")
+
+# A live stream (Python 3.12 or newer); speaker= keeps only that voice
+audio = load_audio_stream("meeting.wav")
+speaker = load_audio("speaker.wav")
+async for chunk in client.enhance.stream(audio, model="clarity-1", speaker=speaker):
+    ...
+```
+
+`enhance` is the name of your endpoint. Credentials come from the usual AWS
+chain (environment, `AWS_PROFILE`, or the machine's role) and need
+`sagemaker:InvokeEndpoint` for recordings and
+`sagemaker:InvokeEndpointWithBidirectionalStream` for live streams. On this
+client `session()`, `stream_sync()` and every other resource (`tts`, `asr`,
+`voices`, …) raise `ValidationError`; nothing falls back to the hosted API.
 
 ## Error Handling
 

@@ -1,4 +1,4 @@
-#!/usr/bin/env -S abxpkg run --script --deps-from=../chrome/config.json:required_binaries,./config.json:required_binaries node
+#!/usr/bin/env -S abxpkg run --script --deps-from=../chrome/config.json:required_binaries node
 // /// script
 // ///
 /**
@@ -28,6 +28,7 @@ const {
   parseArgs,
   emitArchiveResultRecord,
   writeFileAtomic,
+  emitProcessReady,
 } = require("../base/utils.js");
 ensureNodeModuleResolution(module);
 
@@ -348,7 +349,7 @@ async function main() {
     // Set up redirect listener BEFORE navigation
     await setupRedirectListener();
     writePrenavMarker("ready");
-    console.log("redirects listener attached");
+    emitProcessReady("redirects listener attached");
     console.error("0 redirects");
     lastProgressLine = "0 redirects";
 

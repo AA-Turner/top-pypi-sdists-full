@@ -1,5 +1,6 @@
 import io
 import json
+import subprocess
 import sys
 import types
 from contextlib import redirect_stdout
@@ -8,6 +9,14 @@ from unittest.mock import patch
 import pytest
 
 from funasr import cli
+
+
+def test_cli_help_from_source_without_installed_packages():
+    result = subprocess.run(
+        [sys.executable, "-I", "-S", cli.__file__, "--help"],
+        check=True, capture_output=True, text=True,
+    )
+    assert "--subtitle-segment-mode" in result.stdout
 
 
 class DummyAutoModel:
@@ -258,6 +267,150 @@ def test_cli_srt_requests_sentence_timestamps_and_writes_segmented_output(tmp_pa
 
 
 @pytest.mark.parametrize("fmt", ["srt", "tsv"])
+def test_nano_subtitles_use_separate_vad_cues_with_token_timestamps(tmp_path, monkeypatch, fmt):
+    audio = tmp_path / "my clip.wav"
+    audio.touch()
+
+    class NanoModel:
+        def __init__(self, **kwargs):
+            assert kwargs["vad_model"] == "fsmn-vad"
+            assert "punc_model" not in kwargs
+
+        def generate(self, **kwargs):
+            assert kwargs["language"] == "en"
+            assert kwargs["output_timestamp"] and kwargs["return_time_stamps"]
+            # Nano supplies its own punctuation. Without explicit VAD sentences,
+            # the pipeline returns token times but no sentence boundaries.
+            segments = [
+                {"text": "Hello!", "start": 120, "end": 840, "timestamp": [[120, 840]]},
+                {"text": "Welcome.", "start": 5160, "end": 5820, "timestamp": [[5160, 5820]]},
+            ]
+            return [{
+                "text": "Hello! Welcome.",
+                "timestamps": [
+                    {"token": "Hello!", "start_time": 0.12, "end_time": 0.84},
+                    {"token": "Welcome.", "start_time": 5.16, "end_time": 5.82},
+                ],
+                "sentence_info": segments if kwargs.get("sentence_timestamp") == "vad" else [],
+            }]
+
+    argv = ["funasr", str(audio), "-m", "fun-asr-nano", "-l", "en", "-f", fmt, "-o", str(tmp_path)]
+    monkeypatch.setattr(sys, "argv", argv)
+    with patch("funasr.AutoModel", NanoModel):
+        cli.main()
+
+    rows = audio.with_suffix("." + fmt).read_text(encoding="utf-8").splitlines()
+    if fmt == "tsv":
+        assert rows == ["start\tend\ttext", "0.120\t0.840\tHello!", "5.160\t5.820\tWelcome."]
+    else:
+        assert rows == [
+            "1", "00:00:00,120 --> 00:00:00,840", "Hello!", "",
+            "2", "00:00:05,160 --> 00:00:05,820", "Welcome.",
+        ]
+
+
+@pytest.mark.parametrize("mode, count", [("readable", 3), ("sentence", 1)])
+def test_nano_subtitle_pauses_within_one_vad_segment(tmp_path, monkeypatch, mode, count):
+    class PausedNano(DummyAutoModel):
+        def generate(self, **kwargs):
+            tokens = ["一", "，", "二", "，", "三", "。"]
+            times = [[100, 250], [250, 250], [1250, 1500], [1500, 1500], [3100, 3400], [3400, 3500]]
+            return [
+                {
+                    "text": "".join(tokens),
+                    "timestamps": [
+                        {"token": t, "start_time": a / 1000, "end_time": b / 1000}
+                        for t, (a, b) in zip(tokens, times)
+                    ],
+                    "sentence_info": [
+                        {"text": "".join(tokens), "start": 100, "end": 3500, "timestamp": times}
+                    ],
+                }
+            ]
+
+    audio = tmp_path / "speech.wav"
+    audio.touch()
+    argv = ["funasr", str(audio), "-m", "fun-asr-nano", "-f", "srt", "-o", str(tmp_path)]
+    monkeypatch.setattr(sys, "argv", argv + ["--subtitle-segment-mode", mode])
+    with patch("funasr.AutoModel", PausedNano):
+        cli.main()
+    srt = (tmp_path / "speech.srt").read_text(encoding="utf-8")
+    assert srt.count("-->") == count
+    if mode == "readable":
+        assert "00:00:00,100 --> 00:00:00,250\n一，" in srt
+        assert "00:00:01,250 --> 00:00:01,500\n二，" in srt
+        assert "00:00:03,100 --> 00:00:03,500\n三。" in srt
+    else:
+        assert "00:00:00,100 --> 00:00:03,500\n一，二，三。" in srt
+
+
+@pytest.mark.parametrize(
+    "left,right,expected",
+    [
+        ("Hello,", " world", ["Hello,", "world"]),
+        ("你", "好", ["你", "好"]),
+        ("Fun", "ASR", ["FunASR"]),
+        ("오", "늘입니다", ["오늘입니다"]),
+        ("3.", "14", ["3.14"]),
+        ("yes", "!", ["yes!"]),
+        ("，", "好", ["，好"]),
+    ],
+)
+def test_nano_pauses_respect_text_boundaries(left, right, expected):
+    segment = {"text": left + right, "start": 0, "end": 1500, "timestamp": [[0, 250], [1250, 1500]]}
+    tokens = [
+        {"token": left, "start_time": 0, "end_time": 0.25},
+        {"token": right, "start_time": 1.25, "end_time": 1.5},
+    ]
+    original = json.dumps([segment, tokens])
+    assert [s["text"] for s in cli._nano_subtitle_segments([segment], tokens)] == expected
+    assert json.dumps([segment, tokens]) == original
+
+
+def test_nano_pauses_require_exact_alignment_within_each_vad_segment():
+    first = {"text": "ONE", "start": 0, "end": 500, "timestamp": [[0, 500]]}
+    second = {"text": "二三", "start": 1000, "end": 2750, "timestamp": [[1000, 1250], [2500, 2750]]}
+    segments = [first, second]
+    tokens = [
+        {"token": "one", "start_time": 0, "end_time": 0.5},
+        {"token": "二", "start_time": 1, "end_time": 1.25},
+        {"token": "三", "start_time": 2.5, "end_time": 2.75},
+    ]
+    cues = cli._nano_subtitle_segments(segments, tokens)
+    assert [(s["text"], s["start"], s["end"]) for s in cues] == [
+        ("ONE", 0, 500),
+        ("二", 1000, 1250),
+        ("三", 2500, 2750),
+    ]
+    for bad in (None, tokens[:-1], tokens + [tokens[0]], tokens[:2] + [None]):
+        assert cli._nano_subtitle_segments(segments, bad) == segments
+    for patch in ({"token": "四"}, {"start_time": 2.6}, {"end_time": float("nan")}):
+        bad = tokens[:2] + [dict(tokens[-1], **patch)]
+        assert cli._nano_subtitle_segments(segments, bad) == segments
+    second["timestamp"][1][0] = 1100
+    tokens[2]["start_time"] = 1.1
+    assert cli._nano_subtitle_segments(segments, tokens) == segments
+
+
+def test_nano_speaker_subtitles_keep_full_speaker_turns(tmp_path, monkeypatch):
+    audio = tmp_path / "turns.wav"
+    audio.touch()
+    argv = ["funasr", str(audio), "-m", "fun-asr-nano", "--spk", "-f", "srt"]
+    monkeypatch.setattr(sys, "argv", argv)
+    with patch("funasr.AutoModel", SubtitleAutoModel):
+        cli.main()
+    model = SubtitleAutoModel.instances[-1]
+    assert model.kwargs["spk_model"] == "cam++"
+    assert "punc_model" not in model.kwargs
+    assert model.generate_kwargs["sentence_timestamp"] is True
+
+
+@pytest.mark.parametrize("fmt, expected", [("srt", ""), ("tsv", "start\tend\ttext")])
+def test_nano_silence_does_not_emit_an_empty_cue(fmt, expected):
+    assert cli._format_output("", [], [], fmt, "silence.wav", "fun-asr-nano", None, 0) == expected
+
+
+@pytest.mark.parametrize("fmt", ["srt", "tsv"])
 @pytest.mark.parametrize("spk", [False, True])
 def test_sensevoice_korean_subtitles_preserve_vad_boundaries(tmp_path, monkeypatch, fmt, spk):
     audio = tmp_path / "ko.wav"
@@ -458,6 +611,8 @@ def test_merge_subtitle_segments_repacks_false_sentence_boundary_after_tiny_gap(
         ("OK.", "Next one.", "OK. Next one."),
         ("Да,", "конечно.", "Да, конечно."),
         ("Voilà:", "état final.", "Voilà: état final."),
+        ("네.", "맞아요.", "네. 맞아요."),
+        ("Và", "sau đó.", "Và sau đó."),
         ("版本,", "中文", "版本,中文"),
         ("好，", "OK", "好，OK"),
     ],
@@ -844,3 +999,56 @@ def test_subtitle_break_weights_warns_once_without_jieba(monkeypatch):
     assert first == second == {len(token_spans): 0.0}
     assert warning.call_count == 1
     assert "jieba" in warning.call_args[0][0]
+
+
+@pytest.mark.parametrize("hint, prompt", [
+    ("ar", "阿拉伯语"), ("ko", "韩文"), ("tl", "菲律宾语"), ("auto", None)
+])
+def test_mlt_cli_language_and_vad(tmp_path, monkeypatch, capsys, hint, prompt):
+    audio = tmp_path / "sample.wav"
+    audio.touch()
+    monkeypatch.setattr(sys, "argv", [
+        "funasr", str(audio), "--model", "fun-asr-mlt-nano", "--hub", "hf",
+        "--device", "cpu", "--language", hint, "-f", "json",
+    ])
+    with patch("funasr.AutoModel", DummyAutoModel):
+        cli.main()
+    model = DummyAutoModel.instances[-1]
+    assert model.kwargs["model"] == "FunAudioLLM/Fun-ASR-MLT-Nano-2512"
+    assert model.kwargs["vad_model"] == "fsmn-vad"
+    assert model.kwargs["vad_kwargs"]["max_single_segment_time"] == 30000
+    assert "punc_model" not in model.kwargs
+    assert model.generate_kwargs.get("language") == prompt
+    assert model.generate_kwargs["sentence_timestamp"] == "vad"
+    assert model.generate_kwargs["llm_kwargs"] == {"do_sample": False}
+    assert json.loads(capsys.readouterr().out)["language"] == hint
+
+
+def test_mlt_cli_rejects_unsupported_language_before_loading(tmp_path, monkeypatch, capsys):
+    audio = tmp_path / "clip.wav"
+    audio.touch()
+    monkeypatch.setattr(sys, "argv", [
+        "funasr", str(audio), "-m", "fun-asr-mlt-nano", "-l", "ru",
+    ])
+    with patch("funasr.AutoModel") as model, pytest.raises(SystemExit) as stop:
+        cli.main()
+    assert stop.value.code == 2
+    model.assert_not_called()
+    assert "Unsupported language" in capsys.readouterr().err
+
+
+def test_mlt_subtitles_use_speech_intervals(tmp_path, monkeypatch, capsys):
+    audio = tmp_path / "ar.wav"
+    audio.touch()
+    monkeypatch.setattr(sys, "argv", [
+        "funasr", str(audio), "-m", "fun-asr-mlt-nano", "-l", "ar", "-f", "srt",
+    ])
+    with patch("funasr.AutoModel") as load:
+        model = load.return_value
+        model.generate.return_value = [{"text": "أهلاً، كيف حالك؟", "sentence_info": [
+            {"start": 120, "end": 1420, "text": "أهلاً، كيف حالك؟"},
+        ]}]
+        cli.main()
+        assert model.generate.call_args.kwargs["sentence_timestamp"] == "vad"
+    assert "00:00:00,120 --> 00:00:01,420\nأهلاً، كيف حالك؟" in capsys.readouterr().out
+    assert cli._format_output("", [], [], "srt", str(audio), "fun-asr-mlt-nano", "ar", 0) == ""

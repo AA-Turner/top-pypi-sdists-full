@@ -13,9 +13,6 @@ use kernal_api::rt::tokio::net::TcpListener;
 use super::catalogue_model::Part;
 use super::catalogue_transport::materialize_catalogue_part;
 
-const MIRROR_ENV: &str = "SOLDR_DOWNLOAD_MIRROR";
-const STRICT_ENV: &str = "SOLDR_DOWNLOAD_MIRROR_STRICT";
-
 /// sha256("hello mirror\n")
 const GOOD_BODY: &[u8] = b"hello mirror\n";
 
@@ -85,7 +82,9 @@ const ORIGIN_URL: &str = "https://github.com/forge-ci/mirror-fixture/releases/do
 /// variables again when each test ends.
 static ENV_LOCK: Mutex<()> = Mutex::new(());
 
-pub(crate) struct MirrorEnv(MutexGuard<'static, ()>);
+pub(crate) struct MirrorEnv(
+    #[expect(dead_code, reason = "held for RAII lock duration until Drop")] MutexGuard<'static, ()>,
+);
 
 impl MirrorEnv {
     pub(crate) fn set(mirror: &str, strict: bool) -> Self {
@@ -98,6 +97,17 @@ impl MirrorEnv {
         } else {
             soldr_core::core::EnvKey::SoldrDownloadMirrorStrict.remove_var();
         }
+        Self(guard)
+    }
+
+    /// Hold the same lock with no mirror set, for a test that must reach its
+    /// own server.
+    pub(crate) fn unset() -> Self {
+        let guard = ENV_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        soldr_core::core::EnvKey::SoldrDownloadMirror.remove_var();
+        soldr_core::core::EnvKey::SoldrDownloadMirrorStrict.remove_var();
         Self(guard)
     }
 }

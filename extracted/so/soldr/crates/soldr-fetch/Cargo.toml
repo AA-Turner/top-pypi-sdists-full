@@ -5,9 +5,11 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-homepage.workspace = true
 description = "soldr binary resolution: known-tools registry, trust, GitHub Releases fetch chain"
 publish = false
+
+[lib]
+doctest = false
 
 [dependencies]
 soldr-core = { path = "../soldr-core" }
@@ -32,10 +34,6 @@ n0-dns-resolver = { version = "=0.1.1", default-features = false }
 
 [build-dependencies]
 kernal-api = { workspace = true, features = ["archive"] }
-serde_json = { workspace = true }
-
-[dev-dependencies]
-kernal-api = { workspace = true, features = ["http-test-root"] }
 
 [lints]
 workspace = true

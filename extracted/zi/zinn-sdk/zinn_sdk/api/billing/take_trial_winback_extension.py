@@ -79,7 +79,9 @@ def sync_detailed(
     another enforcement (malware, abuse) holds them. Only a signed-in person may take it — not an API
     key and not a staff impersonation session (`refusal.trial.winback.personOnly`). Refusals:
     `refusal.trial.winback.alreadyUsed` (this person or this account already took it),
-    `refusal.trial.winback.notOffered`. Audit-logged as `trial.winback_extended`.
+    `refusal.trial.winback.notOffered`. Audit-logged as `trial.winback_extended`. It spends a one-time
+    offer, so it requires `billing.payment.manage` on the account; `billing.view` alone is refused with
+    403.
 
     Args:
         body (TrialWinbackTake | Unset):
@@ -115,7 +117,9 @@ def sync(
     another enforcement (malware, abuse) holds them. Only a signed-in person may take it — not an API
     key and not a staff impersonation session (`refusal.trial.winback.personOnly`). Refusals:
     `refusal.trial.winback.alreadyUsed` (this person or this account already took it),
-    `refusal.trial.winback.notOffered`. Audit-logged as `trial.winback_extended`.
+    `refusal.trial.winback.notOffered`. Audit-logged as `trial.winback_extended`. It spends a one-time
+    offer, so it requires `billing.payment.manage` on the account; `billing.view` alone is refused with
+    403.
 
     Args:
         body (TrialWinbackTake | Unset):
@@ -146,7 +150,9 @@ async def asyncio_detailed(
     another enforcement (malware, abuse) holds them. Only a signed-in person may take it — not an API
     key and not a staff impersonation session (`refusal.trial.winback.personOnly`). Refusals:
     `refusal.trial.winback.alreadyUsed` (this person or this account already took it),
-    `refusal.trial.winback.notOffered`. Audit-logged as `trial.winback_extended`.
+    `refusal.trial.winback.notOffered`. Audit-logged as `trial.winback_extended`. It spends a one-time
+    offer, so it requires `billing.payment.manage` on the account; `billing.view` alone is refused with
+    403.
 
     Args:
         body (TrialWinbackTake | Unset):
@@ -180,7 +186,9 @@ async def asyncio(
     another enforcement (malware, abuse) holds them. Only a signed-in person may take it — not an API
     key and not a staff impersonation session (`refusal.trial.winback.personOnly`). Refusals:
     `refusal.trial.winback.alreadyUsed` (this person or this account already took it),
-    `refusal.trial.winback.notOffered`. Audit-logged as `trial.winback_extended`.
+    `refusal.trial.winback.notOffered`. Audit-logged as `trial.winback_extended`. It spends a one-time
+    offer, so it requires `billing.payment.manage` on the account; `billing.view` alone is refused with
+    403.
 
     Args:
         body (TrialWinbackTake | Unset):

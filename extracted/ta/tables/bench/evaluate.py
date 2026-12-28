@@ -14,7 +14,6 @@ ofilters = tb.Filters(complevel=1, complib="blosc2", shuffle=1)
 # filters = tb.Filters(complevel=1, complib="lzo", shuffle=0)
 # ofilters = tb.Filters(complevel=1, complib="lzo", shuffle=0)
 
-# TODO: Makes it sense to add a 's'tring typecode here?
 typecode_to_dtype = {
     "b": "bool",
     "i": "int32",
@@ -26,17 +25,20 @@ typecode_to_dtype = {
 
 
 def _compute(result, function, arguments, start=None, stop=None, step=None):
-    """Compute the `function` over the `arguments` and put the outcome in
-    `result`"""
+    """Perform computation.
+
+    Compute the `function` over the `arguments` and put the outcome in
+    `result`.
+    """
     arg0 = arguments[0]
     if hasattr(arg0, "maindim"):
         maindim = arg0.maindim
-        (start, stop, step) = arg0._process_range_read(start, stop, step)
+        start, stop, step = arg0._process_range_read(start, stop, step)
         nrowsinbuf = arg0.nrowsinbuf
         print("nrowsinbuf-->", nrowsinbuf)
     else:
         maindim = 0
-        (start, stop, step) = (0, len(arg0), 1)
+        start, stop, step = (0, len(arg0), 1)
         nrowsinbuf = len(arg0)
     shape = list(arg0.shape)
     shape[maindim] = len(range(start, stop, step))
@@ -54,14 +56,14 @@ def _compute(result, function, arguments, start=None, stop=None, step=None):
     for start2 in range(start, stop, step * nrowsinbuf):
         # Save the records on disk
         stop2 = start2 + step * nrowsinbuf
-        if stop2 > stop:
-            stop2 = stop
+        stop2 = min(stop2, stop)
+
         # Set the proper slice in the main dimension
         slices[maindim] = slice(start2, stop2, step)
         start3 = (start2 - start) / step
         stop3 = start3 + nrowsinbuf
-        if stop3 > shape[maindim]:
-            stop3 = shape[maindim]
+        stop3 = min(stop3, shape[maindim])
+
         # Compute the slice to be filled in destination
         sl = []
         for i in range(maindim):
@@ -81,7 +83,6 @@ def _compute(result, function, arguments, start=None, stop=None, step=None):
 
 def evaluate(ex, out=None, local_dict=None, global_dict=None, **kwargs):
     """Evaluate expression and return an array."""
-
     # First, get the signature for the arrays in expression
     context = ne.necompiler.getContext(kwargs)
     names, _ = ne.necompiler.getExprNames(ex, context)
@@ -108,7 +109,7 @@ def evaluate(ex, out=None, local_dict=None, global_dict=None, **kwargs):
     # Create a signature
     signature = [
         (name, ne.necompiler.getType(type_))
-        for (name, type_) in zip(names, types)
+        for (name, type_) in zip(names, types, strict=False)
     ]
     print("signature-->", signature)
 
@@ -117,8 +118,6 @@ def evaluate(ex, out=None, local_dict=None, global_dict=None, **kwargs):
     print("fullsig-->", compiled_ex.fullsig)
 
     _compute(out, compiled_ex, arguments)
-
-    return
 
 
 if __name__ == "__main__":

@@ -10,6 +10,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+pub mod artifact_lease;
 pub mod auto_gc;
 pub mod build_active;
 pub mod cargo_global_cache;
@@ -40,6 +41,7 @@ pub mod strip_target;
 pub mod target_inventory;
 pub mod target_lease;
 pub mod target_registry;
+pub mod tools;
 pub mod trash_gc;
 pub mod verdict_gc;
 pub mod zstd_level;
@@ -168,15 +170,6 @@ pub fn daemon_lifecycle_log_path(paths: &SoldrPaths) -> PathBuf {
     soldr_daemon_dir(paths).join("lifecycle.jsonl")
 }
 
-/// Catch-all stderr log for the detached daemon (tracing + panics).
-/// Reserved for Phase 2 when the soldr-daemon bin redirects its stderr
-/// here on detached spawn; for now the helper exists so callers can
-/// settle on a stable path without changing call sites later.
-#[allow(dead_code)]
-pub fn daemon_stderr_log_path(paths: &SoldrPaths) -> PathBuf {
-    soldr_daemon_dir(paths).join("daemon.log")
-}
-
 /// Environment variable used to carry cache enable/disable state from the
 /// front-door cargo command into child processes.
 pub const CACHE_ENABLED_ENV_VAR: &str = "SOLDR_CACHE_ENABLED";
@@ -252,17 +245,31 @@ pub fn cache_enabled_in_current_process() -> bool {
     cache_enabled_from_env_var(EnvKey::SoldrCacheEnabled.get_os().as_deref())
 }
 
-/// Resolve a Forge runner's existing, user-owned, writable zccache mount.
-/// Verify writability with a probe so read-only mounts and ACLs are respected.
+/// Resolve the caller's `ZCCACHE_CACHE_DIR` as the parent of the embedded
+/// Rust store, on every host (soldr#5171).
+///
+/// A caller that persists this directory (a GitHub-hosted job's Actions
+/// cache, a Forge runner's slot mount) gets its Rust entries back on the next
+/// run. A value Soldr injected for its own children
+/// (`SOLDR_MANAGED_ZCCACHE_CACHE_DIR`) is not a caller choice. On a Forge
+/// node (`FORGE_NODE_CACHE=1`) the directory is a provisioned mount and must
+/// already exist; elsewhere a missing directory is created, since a cold
+/// job's cache restore leaves nothing behind. Either way it must be a
+/// user-owned, writable, non-link directory, verified with a write probe so
+/// read-only mounts and ACLs are respected.
 pub fn forge_node_zccache_dir() -> Option<PathBuf> {
-    if EnvKey::ForgeNodeCache.get_os().as_deref() != Some(OsStr::new("1")) {
-        return None;
-    }
     let inherited = EnvKey::ZccacheCacheDir.get_os()?;
-    if EnvKey::SoldrManagedZccacheCacheDir.get_os().as_ref() == Some(&inherited) {
+    if inherited.is_empty()
+        || EnvKey::SoldrManagedZccacheCacheDir.get_os().as_ref() == Some(&inherited)
+    {
         return None;
     }
-    validate_forge_node_zccache_dir(Path::new(&inherited))
+    let dir = Path::new(&inherited);
+    let node_mount = EnvKey::ForgeNodeCache.get_os().as_deref() == Some(OsStr::new("1"));
+    if !node_mount && std::fs::symlink_metadata(dir).is_err() {
+        std::fs::create_dir_all(dir).ok()?;
+    }
+    validate_forge_node_zccache_dir(dir)
 }
 
 /// Validate the mount both before registering it and inside the daemon.

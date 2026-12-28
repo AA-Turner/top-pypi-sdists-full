@@ -7,6 +7,7 @@ import ast
 from collections.abc import Iterable, Iterator, Mapping
 from typing import cast
 
+from tracebloc.convert.owncode.aliases import holds_alias
 from tracebloc.convert.owncode.source_tree import dotted
 
 #: Calls that write or read an attribute by name, which the code cannot follow.
@@ -50,7 +51,10 @@ class ClassMembers(dict[str, ast.FunctionDef]):
         self.attributes: set[str] = set()
         self.opaque = False
         self.classes: set[str] = set()  # the class's own name and its local bases'
+        self.aliases: set[str] = set()  # module-level names that can hold one of those
+        self.holders: set[str] = set()  # imported modules that can, under an attribute
         self.modules: set[str] = set()  # names its module imports: ``nn``, ``torch``
+        self.factories: set[str] = set()  # functions its module defines: ``def Make(): return Net``
 
 
 def targets_of(node: ast.Assign | ast.AnnAssign) -> list[ast.expr]:
@@ -120,19 +124,25 @@ def _names_by_name(node: ast.AST) -> bool:
     )
 
 
-def _constructs(value: ast.expr, shadowed: set[str], modules: frozenset[str] | set[str]) -> bool:
+def _constructs(
+    value: ast.expr,
+    shadowed: set[str],
+    modules: frozenset[str] | set[str],
+    factories: frozenset[str] | set[str] = frozenset(),
+) -> bool:
     """Whether ``value`` builds a new object: a literal, or a call to a bare
     capitalised name the method never binds (``Box()``). A call to anything else
     (``m.get(k)``, ``next(it)``, ``copy.copy(Net)``, ``getattr(...)``), or to a
-    name the method binds (a nested ``def Box``, a parameter, a lambda), can hand
-    back the class."""
+    name the method binds (a nested ``def Box``, a parameter, a lambda) or the
+    module defines as a function (``factories``: ``def Make(): return Net``), can
+    hand back the class."""
     if isinstance(value, (ast.Constant, ast.List, ast.Dict, ast.Set, ast.Tuple)):
         return True
     if not isinstance(value, ast.Call):
         return False
     func = value.func
     if isinstance(func, ast.Name):
-        return func.id[:1].isupper() and func.id not in shadowed
+        return func.id[:1].isupper() and func.id not in shadowed and func.id not in factories
     # ``nn.Linear(...)``: a capitalised name off a root the module imports and the
     # method never binds. A module-level object (``factory = Factory()``) is no
     # module: its ``factory.Make()`` may hand back the class. A capitalised part
@@ -161,7 +171,11 @@ def _own_scope(body: ast.FunctionDef) -> Iterator[ast.AST]:
             stack.extend(reversed(list(ast.iter_child_nodes(node))))
 
 
-def _made_here(body: ast.FunctionDef, modules: frozenset[str] | set[str] = frozenset()) -> set[str]:
+def _made_here(
+    body: ast.FunctionDef,
+    modules: frozenset[str] | set[str] = frozenset(),
+    factories: frozenset[str] | set[str] = frozenset(),
+) -> set[str]:
     """Names ``body`` binds only to a new object (``_constructs``). An alias
     (``k = Net``), a loop or ``with`` target, an import, a parameter, a ``global``
     or ``nonlocal`` or any second binding of the name is not one: it may be the
@@ -188,7 +202,7 @@ def _made_here(body: ast.FunctionDef, modules: frozenset[str] | set[str] = froze
         if (
             isinstance(target, ast.Name)
             and value is not None
-            and _constructs(value, shadowed, modules)
+            and _constructs(value, shadowed, modules, factories)
         ):
             built.add(target.id)
     return {n for n in built if binds[n] == 1} - other
@@ -198,6 +212,7 @@ def _built_fields(
     bodies: list[ast.FunctionDef],
     reserved: set[str],
     modules: frozenset[str] | set[str] = frozenset(),
+    factories: frozenset[str] | set[str] = frozenset(),
 ) -> set[str]:
     """The ``self.<attr>`` fields every store of which, in any of ``bodies``, is a
     plain assignment of a new object (``self.encoder = nn.Linear(...)``), and the
@@ -225,7 +240,7 @@ def _built_fields(
                 isinstance(target, ast.Attribute)
                 and isinstance(target.value, ast.Name)
                 and target.value.id == "self"
-                and _constructs(value, shadowed, modules)
+                and _constructs(value, shadowed, modules, factories)
             ):
                 built[target.attr] = built.get(target.attr, 0) + 1
     return {a for a, n in stores.items() if built.get(a) == n} - reserved
@@ -346,6 +361,7 @@ def _writes_indirectly(
     classes: set[str] | None = None,
     reserved: Iterable[str] = (),
     modules: frozenset[str] | set[str] = frozenset(),
+    factories: frozenset[str] | set[str] = frozenset(),
 ) -> bool:
     """Whether any of ``bodies`` can change an attribute of ``self`` out of
     sight: ``setattr``/``delattr``/``vars``, ``__dict__``/``__setattr__``, a
@@ -361,14 +377,14 @@ def _writes_indirectly(
         if isinstance(n, ast.Attribute) and isinstance(n.ctx, ast.Store)
     }
     trusted = frozenset({m.split("@")[0] for m in methods} - fields)
-    fields_built = frozenset(_built_fields(bodies, set(reserved), modules))
+    fields_built = frozenset(_built_fields(bodies, set(reserved), modules, factories))
     by_name: dict[str, list[ast.FunctionDef]] = {}
     for body in bodies:
         by_name.setdefault(body.name, []).append(body)
     for body in bodies:
         receiver = body.args.posonlyargs + body.args.args
-        if decorated(body) or "self" in _bound_names(body):
-            return True
+        if decorated(body) or "self" in _bound_names(body) or holds_alias(body, methods):
+            return True  # a module name may hold the class (``aliases``)
         if receiver and receiver[0].arg != "self":
             return True  # another receiver name stores or reads where nothing looks
         if any(
@@ -380,7 +396,7 @@ def _writes_indirectly(
             return True  # a nested ``self`` is another object: its field writes land elsewhere
         if classes and _hands_out_class(body, classes, _decorated(methods)):
             return True
-        fresh = _made_here(body, modules)
+        fresh = _made_here(body, modules, factories)
         for node in ast.walk(body):
             if _names_by_name(node) or _writes_elsewhere(node, fresh, fields_built):
                 return True
@@ -446,6 +462,7 @@ def stored_parameters(
             getattr(methods, "classes", None),
             attributes,
             getattr(methods, "modules", frozenset()),
+            getattr(methods, "factories", frozenset()),
         )
     ):
         return {}

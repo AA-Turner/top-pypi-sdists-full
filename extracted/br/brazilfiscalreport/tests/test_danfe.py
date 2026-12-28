@@ -1,7 +1,14 @@
 """
-DANFE in the NT 2026.010 layout. Most fixtures were issued before 2026-12-01,
-when DanfeLayout.AUTO still picks the MOC 7.0 layout, so these tests force
-the new one.
+Drawing of the DANFE in the NT 2026.010 layout: is the document still printed
+the same way? Each test generates the PDF from an XML and compares it with a
+reference PDF, which catches text cut or overlapping, blocks out of place and
+any other change on the page.
+
+To test a rule (which field is printed, how a value is calculated or
+formatted), use test_danfe_rules.py.
+
+Most fixtures were issued before 2026-12-01, when DanfeLayout.AUTO still picks
+the MOC 7.0 layout, so these tests force the new one.
 """
 
 import warnings
@@ -23,20 +30,7 @@ from brazilfiscalreport.danfe import (
     ReceiptPosition,
     TaxConfiguration,
 )
-from brazilfiscalreport.danfe.danfe import resolve_layout
-from brazilfiscalreport.danfe.danfe_conf import PRODUCT_DESCRIPTION_MIN_WIDTH
-from brazilfiscalreport.danfe.danfe_moc_7_0 import DanfeMoc70
-from brazilfiscalreport.danfe.danfe_nt_2026_010 import DanfeNt2026010
-from brazilfiscalreport.danfe.models import LabeledValue
 from tests.conftest import assert_pdf_equal, get_pdf_output_path
-
-
-def plain_spaces(text):
-    """
-    The short fields of the item description have non-breaking spaces, which
-    keep them whole when it is wrapped and are printed as plain spaces.
-    """
-    return text.replace("\u00a0", " ")
 
 
 @pytest.fixture
@@ -248,28 +242,6 @@ def test_danfe_product_description_with_xped(tmp_path, load_danfe):
     assert_pdf_equal(danfe, pdf_path, tmp_path)
 
 
-@pytest.mark.parametrize(
-    "display_xped, n_item_ped, line",
-    [
-        (True, "<nItemPed>10</nItemPed>", "Pedido: 4500012345 Item: 10"),
-        (True, "", "Pedido: 4500012345"),
-        (False, "<nItemPed>10</nItemPed>", None),
-    ],
-)
-def test_danfe_xped_in_description(load_xml, display_xped, n_item_ped, line):
-    """The purchase order (xPed and nItemPed) is printed only when enabled."""
-    xml = load_xml("danfe/nfe_xped.xml").replace("<nItemPed>10</nItemPed>", n_item_ped)
-    config = DanfeConfig(
-        product_description_config=ProductDescriptionConfig(display_xped=display_xped),
-        layout=DanfeLayout.NT_2026_010,
-    )
-    description = plain_spaces(Danfe(xml=xml, config=config).products[0].description)
-    if line:
-        assert description.endswith(f" {line}")
-    else:
-        assert "Pedido:" not in description
-
-
 def test_danfe_with_production_environment(tmp_path, load_danfe):
     config = DanfeConfig(
         margins=Margins(top=2, right=2, bottom=2, left=2),
@@ -321,7 +293,8 @@ def test_danfe_rtc(tmp_path, load_danfe):
     """
     Layout of NT 2026.010: CRT in the header, IBS/CBS/IS totals, optional
     FCP/DIFAL and single-phase totals, ISSQN, item taxes (regular and
-    effective rates, IS, IPI, exempt and service items) and QR Code.
+    effective rates, IS, IPI, single-phase, exempt and service items) and QR
+    Code.
     """
     danfe = load_danfe("nfe_rtc.xml")
     pdf_path = get_pdf_output_path("danfe", "danfe_rtc")
@@ -335,69 +308,6 @@ def test_danfe_rtc_landscape(tmp_path, load_xml):
     assert_pdf_equal(danfe, pdf_path, tmp_path)
 
 
-@pytest.mark.parametrize(
-    "tp_imp, orientation",
-    [
-        ("0", "P"),
-        ("1", "P"),
-        ("2", "L"),
-        ("3", "P"),
-        ("4", "P"),
-        ("5", "P"),
-        ("6", "P"),
-    ],
-)
-def test_danfe_orientation_by_tp_imp(load_xml, tp_imp, orientation):
-    """
-    Only tpImp=2 is the landscape DANFE; the other formats, including the
-    DANFE Simplificado Tipo 2 (tpImp=6), print the regular DANFE in portrait.
-    """
-    xml = load_xml("danfe/nfe_rtc.xml").replace(
-        "<tpImp>1</tpImp>", f"<tpImp>{tp_imp}</tpImp>"
-    )
-    assert Danfe(xml=xml).orientation == orientation
-
-
-@pytest.mark.parametrize(
-    "issue_date, layout",
-    [
-        ("<dhEmi>2026-11-30T23:59:59-03:00</dhEmi>", DanfeLayout.MOC_7_0),
-        ("<dhEmi>2026-12-01T00:00:00-03:00</dhEmi>", DanfeLayout.NT_2026_010),
-        # still 2026-11-30 in Brasília
-        ("<dhEmi>2026-12-01T02:59:59+00:00</dhEmi>", DanfeLayout.MOC_7_0),
-        # without UTC offset, Brasília time
-        ("<dhEmi>2026-12-01T00:00:00</dhEmi>", DanfeLayout.NT_2026_010),
-        # dEmi of the layouts before 3.10
-        ("<dEmi>2026-11-30</dEmi>", DanfeLayout.MOC_7_0),
-    ],
-)
-def test_danfe_layout_by_issue_date(load_xml, issue_date, layout):
-    xml = load_xml("danfe/nfe_rtc.xml").replace(
-        "<dhEmi>2026-12-01T10:00:00-03:00</dhEmi>", issue_date
-    )
-    assert resolve_layout(xml) == layout
-
-
-def test_danfe_auto_layout(load_xml):
-    assert isinstance(Danfe(xml=load_xml("danfe/nfe_test_1.xml")), DanfeMoc70)
-    assert isinstance(Danfe(xml=load_xml("danfe/nfe_rtc.xml")), DanfeNt2026010)
-
-
-def test_danfe_forced_layout(load_xml):
-    """
-    NT_2026_010 prints the new layout before 2026-12-01, for testing;
-    MOC_7_0 keeps the old one and warns that it will be removed.
-    """
-    config = DanfeConfig(layout=DanfeLayout.NT_2026_010)
-    danfe = Danfe(xml=load_xml("danfe/nfe_test_1.xml"), config=config)
-    assert isinstance(danfe, DanfeNt2026010)
-
-    config = DanfeConfig(layout=DanfeLayout.MOC_7_0)
-    with pytest.warns(DeprecationWarning, match="MOC 7.0"):
-        danfe = Danfe(xml=load_xml("danfe/nfe_rtc.xml"), config=config)
-    assert isinstance(danfe, DanfeMoc70)
-
-
 def test_danfe_rtc_big_font_size(tmp_path, load_danfe):
     config = DanfeConfig(
         margins=Margins(top=2, right=2, bottom=2, left=2),
@@ -408,250 +318,28 @@ def test_danfe_rtc_big_font_size(tmp_path, load_danfe):
     assert_pdf_equal(danfe, pdf_path, tmp_path)
 
 
-def test_danfe_rtc_item_taxes(load_danfe):
-    products = load_danfe("nfe_rtc.xml").products
-
-    # regular rates
-    assert products[0].tax_bases == [
-        LabeledValue("ICMS", "250,00"),
-        LabeledValue("IBS / CBS", "250,00"),
-        LabeledValue("IPI", "250,00"),
-    ]
-    assert products[0].tax_rates == (
-        [
-            LabeledValue("ICMS", "12,00%"),
-            LabeledValue("IBS UF", "0,10%"),
-            LabeledValue("IBS MUN", "0,00%"),
-        ],
-        [LabeledValue("CBS", "0,90%"), LabeledValue("IPI", "5,00%")],
-    )
-    # with gRed the effective rate (pAliqEfet) is printed
-    assert products[1].tax_rates == (
-        [
-            LabeledValue("ICMS", "12,00%"),
-            LabeledValue("IBS UF", "0,04%"),
-            LabeledValue("IBS MUN", "0,00%"),
-        ],
-        [LabeledValue("CBS", "0,36%"), LabeledValue("IS", "10,00%")],
-    )
-    assert products[1].tax_values == (
-        [
-            LabeledValue("ICMS", "38,40"),
-            LabeledValue("IBS UF", "0,21"),
-            LabeledValue("IBS MUN", "0,00"),
-        ],
-        [LabeledValue("CBS", "1,90"), LabeledValue("IS", "48,00")],
-    )
-    # single-phase ICMS and IBS/CBS, then an exempt item: nothing to print
-    for product in products[2:4]:
-        assert product.tax_bases == []
-        assert product.tax_rates == ([], [])
-        assert product.tax_values == ([], [])
-    assert plain_spaces(products[3].fiscal_ids) == "[NCM 49019900] [cClassTrib 410001]"
-    # service item: no ICMS group, so no CST
-    assert products[4].cst_cfop == [LabeledValue("CFOP", "6933")]
-
-
-def product_row_cells(danfe, product, description_width=None):
-    """Text and font style of the lines of each cell of the item."""
-    col_widths = danfe._all_product_col_widths(danfe.product_col_widths)
-    if description_width:
-        col_widths[0] = description_width
-    with danfe._product_cell_margin():
-        cells = danfe._product_row_cells(product, col_widths, danfe.pair_item_taxes)
-    return [
-        [
-            [(plain_spaces(text), style) for _, _, text, _, style in line]
-            for line in cell
-        ]
-        for cell in cells
-    ]
-
-
-def test_danfe_product_code_in_description(load_danfe):
+def test_danfe_rtc_2027(tmp_path, load_xml):
     """
-    The table has no column for the product code, as in the reference layout
-    of NT 2026.010: it is printed in bold where the description starts.
+    NF-e issued in 2027 with the cases of version 1.10 of NT 2026.010:
+    single-phase IBS/CBS (ad rem with withholding, withheld before and ad
+    valorem), IS with percentage and specific rates, and vNFTot as the total
+    of the note.
     """
-    danfe = load_danfe("nfe_rtc.xml")
-    product = danfe.products[0]
-    assert danfe._product_titles()[0] == "DESCRIÇÃO DO PRODUTO / SERVIÇO"
-
-    # NCM and cClassTrib follow on the same line, each one kept whole
-    description = product_row_cells(danfe, product)[0]
-    assert description == [
-        [
-            ("1001:", "B"),
-            ("PARAFUSO SEXTAVADO ACO INOX M8 X 40MM", ""),
-            ("[NCM 73181500]", ""),
-        ],
-        [("[cClassTrib 000001]", "")],
-    ]
-
-    # the words that do not fit beside the code go to the lines below it
-    description = product_row_cells(danfe, product, description_width=40)[0]
-    assert description == [
-        [("1001:", "B"), ("PARAFUSO SEXTAVADO ACO", "")],
-        [("INOX M8 X 40MM", ""), ("[NCM 73181500]", "")],
-        [("[cClassTrib 000001]", "")],
-    ]
+    danfe = Danfe(xml=load_xml("danfe/nfe_rtc_2027.xml"))
+    pdf_path = get_pdf_output_path("danfe", "danfe_rtc_2027")
+    assert_pdf_equal(danfe, pdf_path, tmp_path)
 
 
-def test_danfe_additional_info_on_its_own_line(load_danfe):
+def test_danfe_rtc_out_of_schema(tmp_path, load_danfe):
     """
-    The fields of the item follow its name on the same line, except the free
-    text of infAdProd: in italic, on its own line, with NCM and cClassTrib
-    after it.
+    XML that does not follow the current schema, but still has to be printed:
+    gIBSCBSMono with the structure used until PL_010e, gIBSCBSMono with the
+    IBS only and the specific rate of the IS without the taxable unit and
+    quantity. Without vNFTot, the total of the note is vNF.
     """
-    danfe = load_danfe("nfe_rtc.xml")
-    description = product_row_cells(danfe, danfe.products[3])[0]
-    assert description == [
-        [
-            ("4004:", "B"),
-            ("LIVRO DIDATICO MATEMATICA ENSINO FUNDAMENTAL VOLUME UNICO", ""),
-        ],
-        [("EDICAO REVISADA", "")],
-        [
-            ("Imunidade de livros, jornais e periodicos.", "I"),
-            ("[NCM 49019900] [cClassTrib 410001]", ""),
-        ],
-    ]
-
-
-def test_danfe_product_without_code(load_xml):
-    xml = load_xml("danfe/nfe_rtc.xml").replace("<cProd>1001</cProd>", "<cProd/>")
-    danfe = Danfe(xml=xml, config=DanfeConfig(layout=DanfeLayout.NT_2026_010))
-
-    description = product_row_cells(danfe, danfe.products[0])[0]
-    assert description[0][0] == ("PARAFUSO SEXTAVADO ACO INOX M8 X 40MM", "")
-
-
-def test_danfe_long_product_code(load_xml):
-    """A code wider than the description is wrapped, all of it in bold."""
-    xml = load_xml("danfe/nfe_rtc.xml").replace(
-        "<cProd>1001</cProd>", f"<cProd>{'A' * 60}</cProd>"
-    )
-    danfe = Danfe(xml=xml, config=DanfeConfig(layout=DanfeLayout.NT_2026_010))
-
-    description = product_row_cells(danfe, danfe.products[0], description_width=50)[0]
-    code = [line for line in description if line[0][1] == "B"]
-    assert len(code) > 1
-    assert "".join(line[0][0] for line in code) == "A" * 60 + ":"
-
-
-def test_danfe_product_columns_follow_content(load_xml):
-    """
-    The columns after the description are as wide as their content, which is
-    never wrapped, and the description takes the rest of the table.
-    """
-    config = DanfeConfig(layout=DanfeLayout.NT_2026_010)
-    xml = load_xml("danfe/nfe_rtc.xml")
-    danfe = Danfe(xml=xml, config=config)
-
-    col_widths = danfe._all_product_col_widths(danfe.product_col_widths)
-    assert sum(col_widths) == pytest.approx(danfe.edw)
-    assert col_widths[0] > PRODUCT_DESCRIPTION_MIN_WIDTH
-    for product in danfe.products:
-        _, cst_cfop, qty_unit, unit_price, total_price, tax_bases, *_ = (
-            product_row_cells(danfe, product)
-        )
-        assert len(cst_cfop) == len(product.cst_cfop)
-        assert [line[0][0] for line in qty_unit] == product.qty_unit.split("\n")
-        assert [line[0][0] for line in unit_price] == product.unit_price.split("\n")
-        assert total_price == [[(product.total_price, "")]]
-        assert len(tax_bases) == len(product.tax_bases)
-
-    # a wider value takes the width from the description
-    xml = xml.replace(
-        "<vUnCom>2.5000000000</vUnCom>", "<vUnCom>1234567.5000000000</vUnCom>"
-    )
-    wider = Danfe(xml=xml, config=config).product_col_widths
-    unit_price = 2
-    assert wider[unit_price] > danfe.product_col_widths[unit_price]
-    assert [w for i, w in enumerate(wider) if i != unit_price] == [
-        w for i, w in enumerate(danfe.product_col_widths) if i != unit_price
-    ]
-
-
-@pytest.mark.parametrize(
-    "font_size, pair_item_taxes",
-    [(FontSize.SMALL, True), (FontSize.BIG, False)],
-)
-def test_danfe_item_taxes_per_line(load_danfe, font_size, pair_item_taxes):
-    """
-    The item taxes are printed two per line, or one per line when the table
-    gets shorter with the width that this leaves to the description.
-    """
-    danfe = load_danfe(
-        "nfe_reforma_tributaria.xml", config=DanfeConfig(font_size=font_size)
-    )
-    assert danfe.pair_item_taxes is pair_item_taxes
-    for product in danfe.products:
-        *_, tax_rates, tax_values = product_row_cells(danfe, product)
-        taxes = sum(map(len, product.tax_rates))
-        lines = max(map(len, product.tax_rates)) if pair_item_taxes else taxes
-        assert len(tax_rates) == len(tax_values) == lines
-
-
-@pytest.mark.parametrize("margin, shrunk", [(15, False), (35, True)])
-def test_danfe_narrow_product_table(load_danfe, margin, shrunk):
-    """
-    When the taxes two per line would leave the description with less than
-    its minimum width, they are printed one per line. If that is not enough
-    the other columns get narrower than their content, which is wrapped.
-    """
-    config = DanfeConfig(
-        font_size=FontSize.BIG, margins=Margins(left=margin, right=margin)
-    )
-    danfe = load_danfe("nfe_rtc.xml", config=config)
-    assert danfe.pair_item_taxes is False
-
-    description_width = danfe.edw - sum(danfe.product_col_widths)
-    if shrunk:
-        assert description_width == pytest.approx(PRODUCT_DESCRIPTION_MIN_WIDTH)
-    else:
-        assert description_width > PRODUCT_DESCRIPTION_MIN_WIDTH
-    wrapped = any(
-        len(product_row_cells(danfe, product)[5]) > len(product.tax_bases)
-        for product in danfe.products
-    )
-    assert wrapped is shrunk
-
-
-def test_danfe_rtc_totals(load_danfe):
-    danfe = load_danfe("nfe_rtc.xml")
-    assert len(danfe._get_icms_ipi_lines()) == 3
-    assert danfe._get_ibs_cbs_is_lines() == [
-        [
-            ("VALOR DA CBS", "6,85"),
-            ("VALOR DO IBS UF", "0,76"),
-            ("VALOR DO IBS MUNICÍPIO", "0,00"),
-            ("VALOR DO IMPOSTO SELETIVO", "48,00"),
-        ],
-        [
-            ("VALOR DO IBS MONOFÁSICO", "2,50"),
-            ("VALOR DA CBS MONOFÁSICA", "22,50"),
-            ("VALOR DO IBS MONOFÁSICO POR RETENÇÃO", "0,00"),
-            ("VALOR DA CBS MONOFÁSICA POR RETENÇÃO", "0,00"),
-        ],
-    ]
-
-
-def test_danfe_without_rtc_totals(load_danfe):
-    """
-    Information absent from the XML is left blank instead of printed as
-    zero, and the optional lines are omitted (NT 2026.010, item 4.4).
-    """
-    danfe = load_danfe("nfe_test_1.xml")
-    assert len(danfe._get_icms_ipi_lines()) == 1
-    assert danfe._get_ibs_cbs_is_lines() == [
-        [
-            ("VALOR DA CBS", ""),
-            ("VALOR DO IBS UF", ""),
-            ("VALOR DO IBS MUNICÍPIO", ""),
-            ("VALOR DO IMPOSTO SELETIVO", ""),
-        ]
-    ]
+    danfe = load_danfe("nfe_rtc_fora_do_schema.xml")
+    pdf_path = get_pdf_output_path("danfe", "danfe_rtc_fora_do_schema")
+    assert_pdf_equal(danfe, pdf_path, tmp_path)
 
 
 def test_danfe_big_font_size(tmp_path, load_danfe):

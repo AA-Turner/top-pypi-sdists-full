@@ -1507,6 +1507,7 @@ class MultipartUpload(AIOBoto3ServiceResource):
     initiator: Awaitable[InitiatorTypeDef]
     checksum_algorithm: Awaitable[ChecksumAlgorithmType]
     checksum_type: Awaitable[ChecksumTypeType]
+    version_id: Awaitable[str]
     meta: S3ResourceMeta  # type: ignore[override]
 
     async def get_available_subresources(self) -> Sequence[str]:

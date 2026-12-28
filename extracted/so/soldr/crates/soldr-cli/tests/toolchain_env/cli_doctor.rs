@@ -1,16 +1,12 @@
-#![allow(unused_imports)]
-
 use crate::common;
 use soldr_cli::core::CommandEnvExt as _;
 
 use crate::common::*;
 use serde_json::Value;
-use std::io::Write;
 use std::process::Command;
 use std::{
     fs,
     path::{Path, PathBuf},
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 /// of the three rustup subcommands invoked by `soldr doctor`. Lines are
@@ -209,9 +205,9 @@ fn doctor_reports_drift_when_component_missing() {
         serde_json::json!([]),
         "no targets declared so no targets missing"
     );
-    // soldr#1838 Phase 4: the compile-daemon fallback rollup is always
-    // present (empty when the cache was never bypassed), so a consumer can
-    // read it unconditionally.
+    // The compile-daemon fallback rollup is always present (empty when the
+    // cache was never bypassed), so a consumer can read it unconditionally
+    // (soldr#1838).
     assert!(
         json["fallbacks"]["total"].is_number(),
         "doctor --json must carry a fallbacks rollup: {json}"

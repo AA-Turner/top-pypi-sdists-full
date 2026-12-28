@@ -130,6 +130,7 @@ impl SettingsSection {
         match self {
             Self::States => self.choices().len(),
             Self::Integrations => state.integrations.len(),
+            Self::Borders => self.rows().len() + THEME_ROWS.len(),
             _ => self.rows().len(),
         }
     }
@@ -158,6 +159,10 @@ pub(super) enum SettingKind {
     /// One `[[client.popup]]` entry by index (`usize::MAX` = a new one),
     /// spelled `KEY [WxH] COMMAND`; an empty prompt deletes it.
     Popup(usize),
+    /// A custom theme's name: a new theme's, or the edited one's.
+    ThemeName,
+    /// One colour of the edited theme, by slot.
+    ThemeColor(usize),
 }
 
 /// Reads one row's value in force out of [`SettingsValues`]; the second
@@ -310,7 +315,7 @@ const BORDERS_ROWS: &[SettingSpec] = &[
         "theme",
         SettingKind::Choice(crate::mux::theme::THEME_NAMES),
         |v, _| {
-            let configured = theme_spelling(&v.theme.theme);
+            let configured = theme_spelling(&v.theme, &v.theme.theme);
             if configured == "auto" {
                 FieldVal::TextWithHint(configured, format!("({})", v.theme.effective()))
             } else {
@@ -322,15 +327,26 @@ const BORDERS_ROWS: &[SettingSpec] = &[
         "theme-dark",
         "auto: dark host",
         SettingKind::Choice(crate::mux::theme::PRESET_NAMES),
-        |v, _| FieldVal::Text(theme_spelling(&v.theme.dark)),
+        |v, _| FieldVal::Text(theme_spelling(&v.theme, &v.theme.dark)),
     ),
     SettingSpec::new(
         "theme-light",
         "auto: light host",
         SettingKind::Choice(crate::mux::theme::PRESET_NAMES),
-        |v, _| FieldVal::Text(theme_spelling(&v.theme.light)),
+        |v, _| FieldVal::Text(theme_spelling(&v.theme, &v.theme.light)),
+    ),
+    // Typed hex, no palette: its named colors are accents for thin rules,
+    // and its preview paints only those.
+    SettingSpec::new(
+        "background-color",
+        "background",
+        SettingKind::Hex,
+        |v, _| FieldVal::Text(v.background_color.clone()),
     ),
 ];
+
+/// The theme editor's entries, after the borders section's rows.
+const THEME_ROWS: [&str; 2] = ["new theme\u{2026}", "edit theme\u{2026}"];
 
 /// The general section's rows (the popups follow as trailing rows).
 const GENERAL_ROWS: &[SettingSpec] = &[
@@ -672,6 +688,9 @@ pub(super) struct SettingsState {
     pub file_mode: String,
     /// The configured popups: the general section's trailing rows.
     pub popups: Vec<crate::mux::popup::PopupEntry>,
+    /// The open theme editor: it takes the dialog's place, and its colours
+    /// preview for as long as it is here.
+    pub editor: Option<super::modal_theme::ThemeDraft>,
 }
 
 /// The current config values the dialog shows.
@@ -692,6 +711,8 @@ pub(super) struct SettingsValues {
     /// The scrollbar thumb color in force (config `scrollbar-thumb-color`),
     /// `#rrggbb`; empty = the accent at reduced intensity (dim).
     pub scrollbar_thumb_color: String,
+    /// Config `background-color` as in force; empty = the host's.
+    pub background_color: String,
     pub theme: crate::mux::theme::ThemeSelection,
     pub scrollbar_gutter: bool,
     pub copy_mode_auto_exit: bool,
@@ -729,8 +750,8 @@ pub(super) struct SettingsValues {
 /// A theme key's canonical spelling (an alias like `tokyonight` must
 /// match its choice-list entry, or Enter would cycle from the first
 /// entry); an unknown name shows as spelled.
-fn theme_spelling(name: &str) -> String {
-    crate::mux::theme::canonical(name).map_or_else(|| name.to_string(), str::to_string)
+fn theme_spelling(theme: &crate::mux::theme::ThemeSelection, name: &str) -> String {
+    theme.lookup(name).unwrap_or(name).to_string()
 }
 
 /// One row's current value: what the row displays and what Enter acts on.
@@ -778,13 +799,13 @@ impl SettingsValues {
 
 /// The panel's fixed content width — every row pads to it so the box
 /// keeps its size across sections.
-const PANEL_WIDTH: usize = 64;
+pub(super) const PANEL_WIDTH: usize = 64;
 
 /// The body's fixed row count (the keys section scrolls inside it).
-const BODY_ROWS: usize = 8;
+pub(super) const BODY_ROWS: usize = 8;
 
 /// The label column's width.
-const LABEL_WIDTH: usize = 20;
+pub(super) const LABEL_WIDTH: usize = 20;
 
 /// The rows of one composed dialog plus each highlighted span
 /// `(row, from_col, to_col)` and the row index the body starts at.
@@ -794,7 +815,7 @@ pub(super) struct SettingsPanel {
     pub body_start: usize,
 }
 
-fn row(text: String, accent: bool, footer: bool) -> HelpRow {
+pub(super) fn row(text: String, accent: bool, footer: bool) -> HelpRow {
     let pad = PANEL_WIDTH.saturating_sub(text.chars().count());
     HelpRow {
         text: format!("{text}{}", " ".repeat(pad)),
@@ -816,6 +837,7 @@ fn field_display(spec: &SettingSpec, field: &FieldVal) -> String {
         FieldVal::Text(text) if text.is_empty() => spec.empty.to_string(),
         FieldVal::Text(text) => text.clone(),
     };
+    let text: String = text.chars().filter(|c| !c.is_control()).collect();
     let width = PANEL_WIDTH - 4 - LABEL_WIDTH;
     let len = text.chars().count();
     if len <= width {
@@ -833,6 +855,9 @@ fn field_display(spec: &SettingSpec, field: &FieldVal) -> String {
 /// the dialog's `top`, padded to a fixed height, then the footer
 /// controls. Pure — the unit-test surface.
 pub(super) fn compose_settings(state: &SettingsState, values: &SettingsValues) -> SettingsPanel {
+    if let Some(draft) = &state.editor {
+        return super::modal_theme::compose_editor(draft);
+    }
     let mut rows: Vec<HelpRow> = Vec::new();
     let mut highlights = Vec::new();
     // The tab row: each tab ` name `, the current one highlighted.
@@ -910,6 +935,13 @@ pub(super) fn compose_settings(state: &SettingsState, values: &SettingsValues) -
                     )
                 })
                 .collect();
+            if section == SettingsSection::Borders {
+                body.extend(THEME_ROWS.iter().enumerate().map(|(at, label)| {
+                    let selected = state.selected == section.rows().len() + at;
+                    let pointer = if selected { "\u{25B8}" } else { " " };
+                    format!(" {pointer} {label}")
+                }));
+            }
             if section == SettingsSection::General {
                 body.extend(state.popup_row_texts(section.rows().len(), LABEL_WIDTH, PANEL_WIDTH));
             }
@@ -1006,6 +1038,7 @@ impl WindowSession {
             integrations,
             file_mode,
             popups: self.popup_entries(),
+            editor: None,
         };
         self.open_modal(Modal::Settings(state));
         self.refresh_settings();
@@ -1029,6 +1062,11 @@ impl WindowSession {
             border_active_color: hex(self.render_opts.border_active),
             border_color: hex(self.render_opts.border_plain),
             scrollbar_thumb_color: hex(self.render_opts.scrollbar_thumb),
+            background_color: self
+                .background
+                .setting
+                .map(|(r, g, b)| format!("#{r:02x}{g:02x}{b:02x}"))
+                .unwrap_or_default(),
             theme: self.theme.clone(),
             scrollbar_gutter: self.render_opts.scrollbar_gutter,
             copy_mode_auto_exit: self.modals.copy_mode_auto_exit,
@@ -1057,6 +1095,7 @@ impl WindowSession {
 
     /// Re-compose the overlay from the dialog's state.
     pub(super) fn refresh_settings(&mut self) {
+        self.apply_theme();
         let Modal::Settings(state) = &self.modals.current else {
             return;
         };
@@ -1072,6 +1111,7 @@ impl WindowSession {
             self.modals.close();
         }
         self.renderer.set_overlay(None);
+        self.apply_theme();
     }
 
     /// The integrations tab's button: reinstall every integration graded
@@ -1148,6 +1188,11 @@ impl WindowSession {
     /// body's window following the selection.
     pub(super) fn settings_move_selection(&mut self, delta: isize) {
         if let Modal::Settings(state) = &mut self.modals.current {
+            if let Some(draft) = &mut state.editor {
+                draft.move_selection(delta);
+                self.refresh_settings();
+                return;
+            }
             let count = state.section.row_count(state) + state.popup_rows();
             if count > 0 {
                 state.selected =
@@ -1188,6 +1233,10 @@ impl WindowSession {
         let Modal::Settings(state) = &self.modals.current else {
             return;
         };
+        if state.editor.is_some() {
+            self.theme_editor_apply(conn);
+            return;
+        }
         let section = state.section;
         let selected = state.selected;
         let file_mode = state.file_mode.clone();
@@ -1215,6 +1264,10 @@ impl WindowSession {
             section => {
                 if section == SettingsSection::General && selected >= section.rows().len() {
                     self.edit_popup_row(selected - section.rows().len(), back);
+                    return;
+                }
+                if section == SettingsSection::Borders && selected >= section.rows().len() {
+                    self.theme_row_apply(selected - section.rows().len(), back);
                     return;
                 }
                 let Some(spec) = section.rows().get(selected) else {
@@ -1247,6 +1300,10 @@ impl WindowSession {
                             FieldVal::TextWithHint(text, _) => text,
                             _ => return,
                         };
+                        let mut choices: Vec<&str> = choices.to_vec();
+                        if matches!(spec.key, "theme" | "theme-dark" | "theme-light") {
+                            choices.extend(values.theme.custom.keys().map(String::as_str));
+                        }
                         let len = choices.len() as isize;
                         let next = match choices.iter().position(|choice| *choice == current) {
                             Some(at) => {
@@ -1263,7 +1320,9 @@ impl WindowSession {
                     | SettingKind::ReloadChord
                     | SettingKind::Text
                     | SettingKind::List
-                    | SettingKind::Popup(_)) => {
+                    | SettingKind::Popup(_)
+                    | SettingKind::ThemeName
+                    | SettingKind::ThemeColor(_)) => {
                         let seed = match spec.value(&values, &file_mode) {
                             FieldVal::Text(text) => text,
                             FieldVal::TextWithHint(text, _) => text,
@@ -1368,6 +1427,8 @@ impl WindowSession {
                     .collect(),
             )),
             SettingKind::Popup(index) => return self.popup_setting_commit(conn, edit, index, text),
+            SettingKind::ThemeName => return self.theme_name_commit(edit, text),
+            SettingKind::ThemeColor(slot) => return self.theme_color_commit(edit, slot, text),
             SettingKind::Toggle | SettingKind::Choice(_) => None,
         };
         let Some(value) = value else {
@@ -1416,6 +1477,15 @@ impl WindowSession {
         conn: &mut crate::mux::attach::conn::AttachConn,
     ) {
         use par_term_emu_core::keyboard::TermKey;
+        if self.theme_editor_up() {
+            match ev.key() {
+                TermKey::Escape => self.theme_editor_byte(conn, 0x1b),
+                TermKey::Up => self.settings_move_selection(-1),
+                TermKey::Down => self.settings_move_selection(1),
+                _ => {}
+            }
+            return;
+        }
         match ev.key() {
             TermKey::Escape => self.leave_settings(),
             TermKey::Up => self.settings_move_selection(-1),
@@ -1440,6 +1510,10 @@ impl WindowSession {
         conn: &mut crate::mux::attach::conn::AttachConn,
         byte: u8,
     ) -> bool {
+        if self.theme_editor_up() {
+            self.theme_editor_byte(conn, byte);
+            return matches!(self.modals.current, Modal::Settings(_));
+        }
         match byte {
             b'q' | 0x1b => self.leave_settings(),
             b'k' => self.settings_move_selection(-1),
@@ -1481,6 +1555,13 @@ impl WindowSession {
         let Modal::Settings(state) = &self.modals.current else {
             return;
         };
+        if let Some(draft) = &state.editor {
+            let panel = compose_settings(state, &self.settings_values());
+            let at = row.checked_sub(panel.body_start);
+            let index = at.filter(|at| *at < BODY_ROWS).map(|at| draft.top + at);
+            self.theme_editor_click(conn, index);
+            return;
+        }
         if row == 0 {
             let mut from = 0;
             for (i, section) in SettingsSection::ALL.iter().enumerate() {
@@ -1529,6 +1610,7 @@ mod tests {
             border_active_color: String::new(),
             border_color: "#00ffff".to_string(),
             scrollbar_thumb_color: String::new(),
+            background_color: String::new(),
             theme: crate::mux::theme::ThemeSelection {
                 theme: "Tokyo_Night".to_string(),
                 ..crate::mux::theme::ThemeSelection::default()
@@ -1566,6 +1648,7 @@ mod tests {
             integrations: Vec::new(),
             file_mode: "render".to_string(),
             popups: Vec::new(),
+            editor: None,
         }
     }
 
@@ -1785,15 +1868,16 @@ mod tests {
             .iter()
             .map(|spec| spec.key)
             .collect();
+        let first = keys.len() - 4;
         assert_eq!(
-            &keys[keys.len() - 3..],
-            ["theme", "theme-dark", "theme-light"]
+            &keys[first..],
+            ["theme", "theme-dark", "theme-light", "background-color"]
         );
-        for spec in &SettingsSection::Borders.rows()[keys.len() - 3..] {
+        for spec in &SettingsSection::Borders.rows()[first..first + 3] {
             assert!(matches!(spec.kind, SettingKind::Choice(_)), "{}", spec.key);
         }
         let mut st = state(SettingsSection::Borders);
-        st.selected = keys.len() - 3;
+        st.selected = first;
         st.top = keys.len() - BODY_ROWS;
         let composed = compose_settings(&st, &values());
         let rows: Vec<&str> = composed.rows[5..5 + BODY_ROWS]

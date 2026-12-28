@@ -271,13 +271,16 @@ def mcode(content: str, language: str="", escape: Optional[bool]=True) -> str:
     :param language: The programming language of the code. Defaults to an empty string.
     :type language: :obj:`str`
 
-    :param escape: True if you need to escape special characters. Defaults to True.
+    :param escape: If True, escape backslashes and backticks in the code content according to
+        MarkdownV2 rules. If False, insert the content as provided. Defaults to True.
     :type escape: :obj:`bool`
 
     :return: The formatted string.
     :rtype: :obj:`str`
     """
-    return '```{}\n{}```'.format(language, escape_markdown(content) if escape else content)
+    if escape:
+        content = re.sub(r"([`\\])", r"\\\1", content)
+    return '```{}\n{}```'.format(language, content)
 
 
 def hcode(content: str, escape: Optional[bool]=True) -> str:
@@ -325,7 +328,7 @@ def hide_link(url: str) -> str:
     :return: The hidden url.
     :rtype: :obj:`str`
     """
-    return f'<a href="{url}">&#8288;</a>'
+    return f'<a href="{escape_html(url)}">&#8288;</a>'
 
 
 def mcite(content: str, escape: Optional[bool] = True, expandable: Optional[bool] = False) -> str:

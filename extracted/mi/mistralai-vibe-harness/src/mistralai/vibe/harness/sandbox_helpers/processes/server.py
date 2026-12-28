@@ -218,9 +218,7 @@ class ProcessServer:
                     "process_server_shutting_down",
                     "process server is already shutting down",
                 )
-            self._shutting_down = True
-            self._shutdown_started_at = self._clock()
-            self._condition.notify_all()
+            self._start_shutdown_locked()
 
     def reset_idle_timer(self) -> None:
         with self._condition:
@@ -235,10 +233,22 @@ class ProcessServer:
             assert self._idle_since is not None
             if self._idle_clock() - self._idle_since < self.idle_timeout_seconds:
                 return False
-            self._shutting_down = True
-            self._shutdown_started_at = self._clock()
-            self._condition.notify_all()
+            self._start_shutdown_locked()
             return True
+
+    def begin_parent_exit_shutdown(self) -> bool:
+        """Start a shutdown that stops every process, as the process that started this server
+        ended: no client of this server is left to stop them."""
+        with self._condition:
+            if self._shutting_down:
+                return False
+            self._start_shutdown_locked()
+            return True
+
+    def _start_shutdown_locked(self) -> None:
+        self._shutting_down = True
+        self._shutdown_started_at = self._clock()
+        self._condition.notify_all()
 
     def _update_idle_since_locked(self, *, reset: bool = False) -> bool:
         if self._handles or self._starting_processes or self._active_operations:
@@ -932,6 +942,8 @@ class _ThreadingServer(socketserver.ThreadingTCPServer):
     daemon_threads = False
     process_server: ProcessServer
     endpoint_path: Path | None = None
+    # Set when the server exits with the process that started it: whether that process ended.
+    parent_ended: Callable[[], bool] | None = None
 
     def __init__(
         self, address: tuple[str, int], handler: type[socketserver.BaseRequestHandler]
@@ -959,15 +971,34 @@ class _ThreadingServer(socketserver.ThreadingTCPServer):
                 type(error).__name__,
                 "".join(traceback.format_tb(error.__traceback__)).rstrip(),
             )
-        if self.process_server.begin_idle_timeout_shutdown():
+        if self.parent_ended is not None and self.parent_ended():
+            started = self.process_server.begin_parent_exit_shutdown()
+            if started:
+                logger.warning(
+                    "process server stopping its processes, the process that started it ended: "
+                    "session_id=%s",
+                    self.process_server.session_id,
+                )
+        else:
+            started = self.process_server.begin_idle_timeout_shutdown()
+        if started:
             # shutdown() blocks until serve_forever() exits, so run it off this thread.
-            threading.Thread(target=self._finish_idle_shutdown, daemon=True).start()
+            threading.Thread(target=self._finish_own_shutdown, daemon=True).start()
 
-    def _finish_idle_shutdown(self) -> None:
+    def _finish_own_shutdown(self) -> None:
         try:
             self.shutdown()
             self.stop_accepting()
             self.process_server.complete_shutdown()
+        except ProcessProtocolError as error:
+            # No client waits for this shutdown: the log is the only place that names what
+            # could not be stopped.
+            logger.error(
+                "process server shutdown failed: session_id=%s code=%s details=%s",
+                self.process_server.session_id,
+                error.code,
+                error.details,
+            )
         finally:
             self.process_server.finish_shutdown_response()
 
@@ -1052,7 +1083,11 @@ def serve(
     process_limit: int,
     idle_timeout_seconds: float | None = None,
     idle_clock: Callable[[], float] = time.monotonic,
+    parent_pid: int | None = None,
 ) -> None:
+    """Serve the Session's processes until a shutdown, the idle timeout, or, when `parent_pid`
+    is set, the end of that process, the one that started this server."""
+    parent_ended = None if parent_pid is None else _PROCESS_BACKEND.watch_parent(parent_pid)
     _PROCESS_BACKEND.configure_process_server()
     state_directory = resolve_state_directory(session_id, state_root)
     lifetime_lock = state_directory.path / "server.lock"
@@ -1081,6 +1116,7 @@ def serve(
         )
         with _ThreadingServer((PROCESS_SERVER_HOST, 0), _RequestHandler) as network_server:
             network_server.process_server = process_server
+            network_server.parent_ended = parent_ended
             endpoint = Endpoint(
                 host=PROCESS_SERVER_HOST,
                 port=network_server.server_address[1],
@@ -1117,6 +1153,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--bundle-digest", required=True)
     parser.add_argument("--process-limit", required=True, type=int)
     parser.add_argument("--idle-timeout-seconds", type=float)
+    parser.add_argument("--parent-pid", type=int)
     arguments = parser.parse_args(argv)
     logging.basicConfig(format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     token = os.environ.pop(PROCESS_SERVER_TOKEN_ENV, None)
@@ -1129,6 +1166,7 @@ def main(argv: list[str] | None = None) -> int:
         token=token,
         process_limit=arguments.process_limit,
         idle_timeout_seconds=arguments.idle_timeout_seconds,
+        parent_pid=arguments.parent_pid,
     )
     return 0
 

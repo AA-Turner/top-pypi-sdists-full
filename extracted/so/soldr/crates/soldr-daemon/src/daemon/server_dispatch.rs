@@ -205,10 +205,13 @@ fn build_daemon_diagnostics_dump(state: &State) -> String {
     );
     let _ = writeln!(
         out,
-        "requests_served={} shutdown_requested={} maintenance_active={}",
+        "requests_served={} shutdown_requested={} maintenance_active={} active_resident_leases={}",
         state.request_count.load(std::sync::atomic::Ordering::Relaxed),
         state.shutdown.is_requested(),
-        state.maintenance_activity.is_active()
+        state.maintenance_activity.is_active(),
+        state
+            .active_resident_leases
+            .load(std::sync::atomic::Ordering::Acquire)
     );
     let inflight = crate::daemon::inflight_compiles::snapshot();
     let _ = writeln!(out, "inflight_compiles ({}):", inflight.len());
@@ -271,54 +274,46 @@ where
             // Flush staged target touches so `soldr gc list` immediately sees
             // every acknowledged touch (soldr#4534).
             let _ = state.target_touch_batcher.flush().await;
-            let db_path = state.targets_db_path.clone();
-            let response = kernal_api::rt::tokio::task::spawn_blocking(move || {
-                TargetRegistry::open(&db_path)
-                    .and_then(|registry| registry.list())
-                    .map(|rows| {
-                        Response::TargetRegistryRows(
-                            rows.into_iter()
-                                .map(|row| crate::daemon::protocol::TargetRegistryRow {
-                                    path: row.path.display().to_string(),
-                                    last_used: row.last_used,
-                                })
-                                .collect(),
-                        )
-                    })
-                    .unwrap_or_else(|error| {
-                        Response::Error(format!("list target registry: {error}"))
-                    })
-            })
-            .await
-            .unwrap_or_else(|error| Response::Error(format!("list target registry task: {error}")));
+            let response = state
+                .dbs
+                .targets
+                .run(|registry| registry.list())
+                .await
+                .map(|rows| {
+                    Response::TargetRegistryRows(
+                        rows.into_iter()
+                            .map(|row| crate::daemon::protocol::TargetRegistryRow {
+                                path: row.path.display().to_string(),
+                                last_used: row.last_used,
+                            })
+                            .collect(),
+                    )
+                })
+                .unwrap_or_else(|error| Response::Error(format!("list target registry: {error}")));
             let _ = write_frame_async(&mut stream, &response).await;
         }
         Request::RemoveTargetRegistry { paths } => {
             // Flush staged target touches before deleting rows so a buffered
             // touch cannot resurrect a pruned path (soldr#4534).
             let _ = state.target_touch_batcher.flush().await;
-            let db_path = state.targets_db_path.clone();
-            let response = kernal_api::rt::tokio::task::spawn_blocking(move || {
-                let paths = paths
-                    .into_iter()
-                    .map(std::path::PathBuf::from)
-                    .collect::<Vec<_>>();
-                TargetRegistry::open(&db_path)
-                    .and_then(|registry| registry.remove_many(&paths))
-                    .map(|removed| Response::TargetRegistryRemoved {
-                        removed: removed as u32,
-                    })
-                    .unwrap_or_else(|error| {
-                        Response::Error(format!("remove target registry rows: {error}"))
-                    })
-            })
-            .await
-            .unwrap_or_else(|error| {
-                Response::Error(format!("remove target registry task: {error}"))
-            });
+            let paths = paths
+                .into_iter()
+                .map(std::path::PathBuf::from)
+                .collect::<Vec<_>>();
+            let response = state
+                .dbs
+                .targets
+                .run(move |registry| registry.remove_many(&paths))
+                .await
+                .map(|removed| Response::TargetRegistryRemoved {
+                    removed: removed as u32,
+                })
+                .unwrap_or_else(|error| {
+                    Response::Error(format!("remove target registry rows: {error}"))
+                });
             let _ = write_frame_async(&mut stream, &response).await;
         }
-        Request::AcquireResidentCapacity { permits } => {
+        Request::AcquireResidentCapacity { permits, lint } => {
             if permits == 0 {
                 let _ = write_frame_async(
                     &mut stream,
@@ -328,26 +323,32 @@ where
                 return Ok(());
             }
 
+            // Track this lease for the entire queued + held lifetime so the
+            // idle watchdog never reaps the daemon while a resident client
+            // (e.g. Nextest execution, soldr#2878) is active (soldr#5647).
+            // The guard drops automatically on release, disconnect, or panic.
+            let _active_lease = ActiveResidentLeaseGuard::enter(&state.active_resident_leases);
+
             // The embedded service owns the canonical compile-capacity
             // semaphore. Retaining this opaque guard in the connection task
             // makes both explicit release and transport disconnect release the
             // same permits with no polling or daemon-global lease registry.
-            // The semaphore is FIFO, so a waiting multi-permit request holds
-            // every later single-permit compile behind it. A client sends
-            // nothing until it is granted, so any read completing here means
-            // it hung up (or broke protocol): leave the queue at once rather
-            // than blocking compiles for a request nobody will use (soldr#3836
-            // audit).
-            let acquire = state.compile_service.acquire_resident_capacity(permits);
+            // A client sends nothing until it is granted, so any read
+            // completing here means it hung up (or broke protocol): leave the
+            // queue at once rather than blocking compiles for a request nobody
+            // will use (soldr#3836 audit).
+            let acquire = state
+                .compile_service
+                .acquire_resident_capacity(permits, lint);
             let mut probe = [0_u8; 1];
             let acquired = kernal_api::rt::tokio::select! {
                 acquired = acquire => acquired,
                 _ = stream.read(&mut probe) => {
-                    kernal_api::log::tracing::debug!(permits, "resident-capacity client left while queued");
+                    kernal_api::log::tracing::debug!(permits, lint, "resident-capacity client left while queued");
                     return Ok(());
                 }
             };
-            let resident_capacity = match acquired {
+            let (granted, resident_capacity) = match acquired {
                 Ok(capacity) => capacity,
                 Err(error) => {
                     let _ = write_frame_async(
@@ -364,11 +365,14 @@ where
             // served request. Written as `if let` because `-D warnings`
             // promotes clippy::single_match to an error.
             if let Ok(true) =
-                serve_resident_capacity_lease(&mut stream, permits, resident_capacity).await
+                serve_resident_capacity_lease(&mut stream, granted, resident_capacity).await
             {
                 state.request_count.fetch_add(1, Ordering::Relaxed);
-                state.touch_activity();
             }
+            // Reset the idle clock before `_active_lease` drops so the full
+            // idle timeout counts from lease end (both explicit release and
+            // client disconnect).
+            state.touch_activity();
         }
         Request::ReleaseResidentCapacity => {
             let _ = write_frame_async(
@@ -442,11 +446,10 @@ where
             // request has no durable connection, so a crashed client could
             // otherwise block maintenance for the daemon's whole lifetime.
             let response = async {
-                // soldr#2224: read + merge + write under ONE handle, on the
-                // blocking pool. Two path-taking calls here were two
-                // exclusive-lock acquisitions on a tokio worker thread.
+                // soldr#2224: read + merge + write under ONE pooled handle,
+                // on the blocking pool (soldr#5149).
                 let repo_root = repo_root.clone();
-                db_async::with_handle(&state.db_path, move |db| {
+                state.dbs.builds.run(move |db| {
                     let existing = db::get_build_in(db, session_id)?;
                     let record =
                         merge_build_session_start(existing, session_id, repo_root, started_at_ms);
@@ -456,7 +459,7 @@ where
                 .map_err(|err| format!("persist build session start: {err}"))?;
                 // L4 (issue soldr#980): route the SessionStart event through
                 // the batcher so we don't compete with the build's first
-                // compile-event burst for the redb writer.
+                // compile-event burst for the SQLite event writer.
                 state
                     .event_batcher
                     .record(db::Event {
@@ -494,8 +497,7 @@ where
             ended_at_ms,
         } => {
             let response = match finalize_build_session(
-                &state.db_path,
-                &state.events_db_path,
+                &state.dbs,
                 &state.event_batcher,
                 session_id,
                 exit_code,
@@ -509,7 +511,7 @@ where
             };
             // soldr#1536: acknowledge the finalization. When the wrapper
             // sees this Ack, the BuildRecord aggregate is persisted and
-            // every staged session event is durable in redb, so it can
+            // every staged session event is durable in SQLite, so it can
             // skip its own full-table aggregate re-scan.
             let _ = write_frame_async(&mut stream, &response).await;
         }
@@ -517,8 +519,11 @@ where
             // Read `events.sqlite3` and `builds.sqlite3` concurrently in WAL
             // mode on the blocking pool (zero exclusive lock contention).
             let (events_res, record_res) = kernal_api::rt::tokio::join!(
-                db_async::list_events_for_session(&state.events_db_path, session_id),
-                db_async::get_build(&state.db_path, session_id),
+                state
+                    .dbs
+                    .events
+                    .run(move |db| db::list_events_for_session_in(db, session_id)),
+                state.dbs.builds.run(move |db| db::get_build_in(db, session_id)),
             );
             let response = match events_res {
                 Ok(events) => Response::BuildLogInputs {
@@ -532,16 +537,17 @@ where
             let _ = write_frame_async(&mut stream, &response).await;
         }
         Request::AttachBuildLogHistory(update) => {
-            let events_path = state.events_db_path.clone();
-            let response = db_async::with_handle(&state.db_path, move |builds_db| {
-                let events_handle = if !update.daemon_finalized {
-                    db::open_events_handle(&events_path).ok()
-                } else {
-                    None
-                };
+            let events = Arc::clone(&state.dbs.events);
+            let response = state.dbs.builds.run(move |builds_db| {
+                if update.daemon_finalized {
+                    return Ok(attach_build_log_history(builds_db, None, &update));
+                }
+                // The events read is best effort: without it the merge runs
+                // on the builds row alone.
+                let mut events_lease = events.lease();
                 Ok(attach_build_log_history(
                     builds_db,
-                    events_handle.as_ref(),
+                    events_lease.get().ok(),
                     &update,
                 ))
             })
@@ -553,26 +559,28 @@ where
             // soldr#1814 slice 2c: the daemon owns state_db's tables, so it
             // performs this read-modify-write (record the repo, prune expired
             // rows) instead of every front-door invocation opening the file.
-            let db_path = crate::cache_lib::state_db_path(&state.paths);
-            // soldr#2224: `StateDb::open` is the same exclusive `state.sqlite3`
-            // open as everything else here, so it belongs on the blocking
-            // pool rather than a tokio worker.
-            let emit = kernal_api::rt::tokio::task::spawn_blocking(move || {
-                crate::cache_lib::state_db::StateDb::open(&db_path)
-                    .and_then(|db| {
-                        db.should_emit_cargo_debug_default_warning(std::path::Path::new(&repo_root))
-                    })
-                    // Fail open, matching the pre-#1814 caller: a state-DB
-                    // problem must not silently suppress a warning the user
-                    // should see.
-                    .unwrap_or(true)
-            })
-            .await
-            .unwrap_or(true);
+            // soldr#2224: the state-DB write belongs on the blocking pool
+            // rather than a tokio worker.
+            let emit = state
+                .dbs
+                .cli_state
+                .run(move |db| {
+                    db.should_emit_cargo_debug_default_warning(std::path::Path::new(&repo_root))
+                })
+                .await
+                // Fail open, matching the pre-#1814 caller: a state-DB
+                // problem must not silently suppress a warning the user
+                // should see.
+                .unwrap_or(true);
             let _ = write_frame_async(&mut stream, &Response::CargoDebugWarning { emit }).await;
         }
         Request::ListBuilds { limit, since_ms } => {
-            let response = match db_async::list_builds(&state.db_path, limit, since_ms).await {
+            let response = match state
+                .dbs
+                .builds
+                .run(move |db| db::list_builds_in(db, limit, since_ms))
+                .await
+            {
                 Ok(rows) => Response::Builds(rows),
                 Err(err) => Response::Error(format!("list builds: {err}")),
             };
@@ -582,11 +590,15 @@ where
             threshold_ms,
             limit,
         } => {
-            let response =
-                match db_async::list_slow_builds(&state.db_path, threshold_ms, limit).await {
-                    Ok(rows) => Response::Builds(rows),
-                    Err(err) => Response::Error(format!("list slow builds: {err}")),
-                };
+            let response = match state
+                .dbs
+                .builds
+                .run(move |db| db::list_slow_builds_in(db, threshold_ms, limit))
+                .await
+            {
+                Ok(rows) => Response::Builds(rows),
+                Err(err) => Response::Error(format!("list slow builds: {err}")),
+            };
             let _ = write_frame_async(&mut stream, &response).await;
         }
         Request::CookLookup {
@@ -600,22 +612,23 @@ where
         } => {
             let key = CookKey {
                 recipe_hash,
-                target_triple,
+                target_triple: soldr_core::core::TargetSpec::from_stored(&target_triple),
                 profile,
                 channel,
                 rustc_version,
             };
-            // Open one shared WAL `cook.sqlite3` handle for exact -> fallback
-            // -> drift queries instead of three sequential opens, and never
-            // contend with `telemetry.sqlite3`.
+            // One pooled WAL `cook.sqlite3` handle serves the exact ->
+            // fallback -> drift queries (soldr#5149), and never contends with
+            // `telemetry.sqlite3`.
             let lookup_state = state.clone();
             let reply = kernal_api::rt::tokio::task::spawn_blocking(move || {
                 let state = lookup_state;
-                let db = match cook_index::open_handle(&state.cook_db_path) {
+                let mut lease = state.dbs.cook.lease();
+                let db = match lease.get() {
                     Ok(db) => db,
                     Err(e) => return Response::Error(format!("cook_index open failed: {e}")),
                 };
-                match cook_index::lookup_in(&db, &key) {
+                match cook_index::lookup_in(db, &key) {
                     Ok(Some(entry)) => {
                         state.cook_hits_this_session.fetch_add(1, Ordering::Relaxed);
                         let path = cook_artifact_path(&state.paths, &entry.sha256)
@@ -635,7 +648,7 @@ where
                     }
                     Ok(None) => {
                         match cook_index::lookup_origin_fallback_in(
-                            &db,
+                            db,
                             &key,
                             origin_url_normalized.as_deref(),
                             &branch_lineage,
@@ -659,7 +672,7 @@ where
                             }
                             Ok(None) => {
                                 let previous = cook_index::drift_recipe_hashes_in(
-                                    &db,
+                                    db,
                                     &key,
                                     origin_url_normalized.as_deref(),
                                     COOK_DRIFT_LIMIT,
@@ -697,7 +710,7 @@ where
         } => {
             let key = CookKey {
                 recipe_hash,
-                target_triple,
+                target_triple: soldr_core::core::TargetSpec::from_stored(&target_triple),
                 profile,
                 channel,
                 rustc_version,
@@ -714,15 +727,11 @@ where
                 compile_duration_ms,
                 save_elapsed_ms,
             };
-            let db_path = state.cook_db_path.clone();
-            let result =
-                kernal_api::rt::tokio::task::spawn_blocking(move || cook_index::upsert(&db_path, &key, &entry))
-                    .await
-                    .unwrap_or_else(|error| {
-                        Err(crate::cache_lib::target_registry::RegistryError::Io(
-                            std::io::Error::other(format!("cook record task failed: {error}")),
-                        ))
-                    });
+            let result = state
+                .dbs
+                .cook
+                .run(move |db| cook_index::upsert_in(db, &key, &entry))
+                .await;
             match result {
                 Ok(()) => {
                     let _ = write_frame_async(&mut stream, &Response::Ack).await;
@@ -740,11 +749,11 @@ where
             // Fire-and-forget bump of last_used_unix_ms, its receipt already
             // acknowledged (soldr#3169). Silent on failure — the caller
             // already moved on.
-            let db_path = state.cook_db_path.clone();
-            let _ = kernal_api::rt::tokio::task::spawn_blocking(move || {
-                cook_index::touch(&db_path, &sha256, current_unix_ms())
-            })
-            .await;
+            let _ = state
+                .dbs
+                .cook
+                .run(move |db| cook_index::touch_in(db, &sha256, current_unix_ms()))
+                .await;
         }
     }
     Ok(())
@@ -753,6 +762,7 @@ where
 /// Hold an opaque embedded-service capacity guard for the lifetime of one
 /// control connection. `Ok(true)` means the peer explicitly released it;
 /// `Ok(false)` means it sent a different frame. Transport errors include EOF.
+#[expect(clippy::wildcard_enum_match_arm, reason = "baseline, soldr#5136")]
 async fn serve_resident_capacity_lease<S, G>(
     stream: &mut S,
     permits: u32,

@@ -35,17 +35,24 @@ from .paginator import (
     ListSpeechSynthesisTasksPaginator,
 )
 from .type_defs import (
+    CreateVoiceInputTypeDef,
+    CreateVoiceOutputTypeDef,
     DeleteLexiconInputTypeDef,
+    DeleteVoiceInputTypeDef,
     DescribeVoicesInputTypeDef,
     DescribeVoicesOutputTypeDef,
     GetLexiconInputTypeDef,
     GetLexiconOutputTypeDef,
     GetSpeechSynthesisTaskInputTypeDef,
     GetSpeechSynthesisTaskOutputTypeDef,
+    GetVoiceInputTypeDef,
+    GetVoiceOutputTypeDef,
     ListLexiconsInputTypeDef,
     ListLexiconsOutputTypeDef,
     ListSpeechSynthesisTasksInputTypeDef,
     ListSpeechSynthesisTasksOutputTypeDef,
+    ListTagsForResourceInputTypeDef,
+    ListTagsForResourceOutputTypeDef,
     PutLexiconInputTypeDef,
     StartSpeechSynthesisStreamInputTypeDef,
     StartSpeechSynthesisStreamOutputTypeDef,
@@ -53,7 +60,10 @@ from .type_defs import (
     StartSpeechSynthesisTaskOutputTypeDef,
     SynthesizeSpeechInputTypeDef,
     SynthesizeSpeechOutputTypeDef,
+    TagResourceInputTypeDef,
+    UntagResourceInputTypeDef,
 )
+from .waiter import VoiceActiveWaiter
 
 if sys.version_info >= (3, 12):
     from typing import Literal, Self, Unpack
@@ -63,7 +73,9 @@ else:
 __all__ = ("PollyClient",)
 
 class Exceptions(BaseClientExceptions):
+    AccessDeniedException: type[BotocoreClientError]
     ClientError: type[BotocoreClientError]
+    ConflictException: type[BotocoreClientError]
     EngineNotSupportedException: type[BotocoreClientError]
     InvalidLexiconException: type[BotocoreClientError]
     InvalidNextTokenException: type[BotocoreClientError]
@@ -72,6 +84,7 @@ class Exceptions(BaseClientExceptions):
     InvalidSampleRateException: type[BotocoreClientError]
     InvalidSnsTopicArnException: type[BotocoreClientError]
     InvalidSsmlException: type[BotocoreClientError]
+    InvalidTagParameterException: type[BotocoreClientError]
     InvalidTaskIdException: type[BotocoreClientError]
     LanguageNotSupportedException: type[BotocoreClientError]
     LexiconNotFoundException: type[BotocoreClientError]
@@ -79,12 +92,14 @@ class Exceptions(BaseClientExceptions):
     MarksNotSupportedForFormatException: type[BotocoreClientError]
     MaxLexemeLengthExceededException: type[BotocoreClientError]
     MaxLexiconsNumberExceededException: type[BotocoreClientError]
+    ResourceNotFoundException: type[BotocoreClientError]
     ServiceFailureException: type[BotocoreClientError]
     ServiceQuotaExceededException: type[BotocoreClientError]
     SsmlMarksNotSupportedForTextTypeException: type[BotocoreClientError]
     SynthesisTaskNotFoundException: type[BotocoreClientError]
     TextLengthExceededException: type[BotocoreClientError]
     ThrottlingException: type[BotocoreClientError]
+    TooManyTagsException: type[BotocoreClientError]
     UnsupportedPlsAlphabetException: type[BotocoreClientError]
     UnsupportedPlsLanguageException: type[BotocoreClientError]
     ValidationException: type[BotocoreClientError]
@@ -124,6 +139,17 @@ class PollyClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_polly/client/#generate_presigned_url)
         """
 
+    async def create_voice(
+        self, **kwargs: Unpack[CreateVoiceInputTypeDef]
+    ) -> CreateVoiceOutputTypeDef:
+        """
+        Creates a custom voice from recordings of a speaker and returns it in
+        <code>pending</code> status.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/polly/client/create_voice.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_polly/client/#create_voice)
+        """
+
     async def delete_lexicon(self, **kwargs: Unpack[DeleteLexiconInputTypeDef]) -> dict[str, Any]:
         """
         Deletes the specified pronunciation lexicon stored in an Amazon Web Services
@@ -133,12 +159,20 @@ class PollyClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_polly/client/#delete_lexicon)
         """
 
+    async def delete_voice(self, **kwargs: Unpack[DeleteVoiceInputTypeDef]) -> dict[str, Any]:
+        """
+        Deletes a custom voice.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/polly/client/delete_voice.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_polly/client/#delete_voice)
+        """
+
     async def describe_voices(
         self, **kwargs: Unpack[DescribeVoicesInputTypeDef]
     ) -> DescribeVoicesOutputTypeDef:
         """
-        Returns the list of voices that are available for use when requesting speech
-        synthesis.
+        Returns the list of voices: the voices that Amazon Polly provides and the
+        custom voices in your account.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/polly/client/describe_voices.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_polly/client/#describe_voices)
@@ -165,6 +199,14 @@ class PollyClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_polly/client/#get_speech_synthesis_task)
         """
 
+    async def get_voice(self, **kwargs: Unpack[GetVoiceInputTypeDef]) -> GetVoiceOutputTypeDef:
+        """
+        Returns the status and properties of a custom voice.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/polly/client/get_voice.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_polly/client/#get_voice)
+        """
+
     async def list_lexicons(
         self, **kwargs: Unpack[ListLexiconsInputTypeDef]
     ) -> ListLexiconsOutputTypeDef:
@@ -184,6 +226,16 @@ class PollyClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/polly/client/list_speech_synthesis_tasks.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_polly/client/#list_speech_synthesis_tasks)
+        """
+
+    async def list_tags_for_resource(
+        self, **kwargs: Unpack[ListTagsForResourceInputTypeDef]
+    ) -> ListTagsForResourceOutputTypeDef:
+        """
+        Lists the tags for an Amazon Polly resource.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/polly/client/list_tags_for_resource.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_polly/client/#list_tags_for_resource)
         """
 
     async def put_lexicon(self, **kwargs: Unpack[PutLexiconInputTypeDef]) -> dict[str, Any]:
@@ -209,7 +261,7 @@ class PollyClient(AioBaseClient):
         self, **kwargs: Unpack[StartSpeechSynthesisTaskInputTypeDef]
     ) -> StartSpeechSynthesisTaskOutputTypeDef:
         """
-        Allows the creation of an asynchronous synthesis task, by starting a new
+        Starts an asynchronous synthesis task by creating a new
         <code>SpeechSynthesisTask</code>.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/polly/client/start_speech_synthesis_task.html)
@@ -224,6 +276,22 @@ class PollyClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/polly/client/synthesize_speech.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_polly/client/#synthesize_speech)
+        """
+
+    async def tag_resource(self, **kwargs: Unpack[TagResourceInputTypeDef]) -> dict[str, Any]:
+        """
+        Adds specified tags to a resource with the specified ARN.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/polly/client/tag_resource.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_polly/client/#tag_resource)
+        """
+
+    async def untag_resource(self, **kwargs: Unpack[UntagResourceInputTypeDef]) -> dict[str, Any]:
+        """
+        Deletes specified tags from a resource.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/polly/client/untag_resource.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_polly/client/#untag_resource)
         """
 
     @overload  # type: ignore[override]
@@ -257,6 +325,16 @@ class PollyClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/polly/client/get_paginator.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_polly/client/#get_paginator)
+        """
+
+    def get_waiter(  # type: ignore[override]
+        self, waiter_name: Literal["voice_active"]
+    ) -> VoiceActiveWaiter:
+        """
+        Returns an object that can wait for some condition.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/polly/client/get_waiter.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_polly/client/#get_waiter)
         """
 
     async def __aenter__(self) -> Self:

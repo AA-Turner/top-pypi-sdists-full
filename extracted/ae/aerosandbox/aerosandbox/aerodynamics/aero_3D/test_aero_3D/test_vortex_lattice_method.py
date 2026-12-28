@@ -55,7 +55,7 @@ def test_control_surface_matches_avl(symmetric, section, key, avl_value):
         for y, chord in [(0, 1), (2, 0.75), (4, 0.5)]
     ]
     xsecs[section].control_surfaces = [
-        asb.ControlSurface(symmetric=symmetric, hinge_point=0.72, deflection=5)
+        asb.ControlSurface(symmetric=symmetric, hinge_point=0.72, deflection_deg=5)
     ]
     aero = asb.VortexLatticeMethod(
         airplane=asb.Airplane(
@@ -65,7 +65,7 @@ def test_control_surface_matches_avl(symmetric, section, key, avl_value):
             c_ref=0.75,
             b_ref=8,
         ),
-        op_point=asb.OperatingPoint(velocity=20, alpha=0),
+        op_point=asb.OperatingPoint(velocity=20, alpha_deg=0),
     ).run()
     assert aero[key] == pytest.approx(avl_value, rel=0.02)
     # Flaps do not roll the airplane, and ailerons do not lift it.
@@ -79,7 +79,7 @@ def test_rudder_with_any_symmetry():
     airfoil = asb.Airfoil("naca0008")
 
     def get_side_force(**kwargs):
-        rudder = asb.ControlSurface(deflection=10, **kwargs)
+        rudder = asb.ControlSurface(deflection_deg=10, **kwargs)
         fin = asb.Wing(
             xsecs=[
                 asb.WingXSec([0, 0, z], 1, airfoil=airfoil, control_surfaces=[rudder])
@@ -112,7 +112,7 @@ def test_optimization_of_taper_and_angle_of_attack():
     ]
     aero = asb.VortexLatticeMethod(
         asb.Airplane(wings=[asb.Wing(symmetric=True, xsecs=xsecs)], s_ref=area),
-        asb.OperatingPoint(velocity=10, alpha=alpha),
+        asb.OperatingPoint(velocity=10, alpha_deg=alpha),
         spanwise_resolution=6,
         chordwise_resolution=2,
         align_trailing_vortices_with_wind=True,
@@ -147,7 +147,7 @@ def test_control_surface_deflection_is_differentiable():
                         airfoil=airfoil,
                         control_surfaces=[
                             asb.ControlSurface(
-                                name="flap", hinge_point=0.7, deflection=deflection
+                                name="flap", hinge_point=0.7, deflection_deg=deflection
                             )
                         ],
                     ),
@@ -158,7 +158,7 @@ def test_control_surface_deflection_is_differentiable():
     )
     aero = asb.VortexLatticeMethod(
         airplane=airplane,
-        op_point=asb.OperatingPoint(velocity=10, alpha=0),
+        op_point=asb.OperatingPoint(velocity=10, alpha_deg=0),
         spanwise_resolution=6,
         chordwise_resolution=8,
     ).run()
@@ -166,6 +166,31 @@ def test_control_surface_deflection_is_differentiable():
     sol = opti.solve(verbose=False)
     assert np.isfinite(sol(deflection))
     assert sol(aero["CL"]) == pytest.approx(0.5, abs=1e-6)
+
+
+def test_lift_does_not_depend_on_the_size_of_the_wing():
+    """
+    The bound vortices have a core of `vortex_core_radius`. It was about 7e-5 m whatever this was, as it smoothed an
+    area by a length, so that short panels lost part of their own influence: with a chord of 2 cm and 30 panels along it,
+    CL was 1.4% too high.
+    """
+
+    def get_CL(chord):
+        airfoil = asb.Airfoil("naca0012")
+        xsecs = [
+            asb.WingXSec([0, y, 0], chord, airfoil=airfoil) for y in (0, 4 * chord)
+        ]
+        airplane = asb.Airplane(
+            wings=[asb.Wing(symmetric=True, xsecs=xsecs)], s_ref=8 * chord**2
+        )
+        return asb.VortexLatticeMethod(
+            airplane,
+            asb.OperatingPoint(velocity=10, alpha_deg=5),
+            spanwise_resolution=4,
+            chordwise_resolution=30,
+        ).run()["CL"]
+
+    assert get_CL(0.02) == pytest.approx(get_CL(1), rel=1e-4)
 
 
 @pytest.mark.parametrize("symmetric", [False, True])
@@ -181,7 +206,7 @@ def test_flat_plate(symmetric):
     ]
     aero = asb.VortexLatticeMethod(
         airplane=asb.Airplane(wings=[asb.Wing(symmetric=symmetric, xsecs=xsecs)]),
-        op_point=asb.OperatingPoint(alpha=10),
+        op_point=asb.OperatingPoint(alpha_deg=10),
     ).run()
     assert aero["CL"] == pytest.approx(0.8361, rel=1e-3)
     assert aero["CD"] == pytest.approx(0.02342, rel=2e-3)
@@ -196,13 +221,15 @@ def _airplane_with_tail():
             asb.Wing(
                 symmetric=True,
                 xsecs=[
-                    asb.WingXSec(xyz_le=[0, 0, 0], chord=1, twist=2, airfoil=airfoil),
+                    asb.WingXSec(
+                        xyz_le=[0, 0, 0], chord=1, twist_deg=2, airfoil=airfoil
+                    ),
                     asb.WingXSec(
                         xyz_le=[0.2, 2, 0.1],
                         chord=0.8,
                         airfoil=airfoil,
                         control_surfaces=[
-                            asb.ControlSurface(symmetric=False, deflection=5)
+                            asb.ControlSurface(symmetric=False, deflection_deg=5)
                         ],
                     ),
                     asb.WingXSec(xyz_le=[0.5, 4, 0.3], chord=0.5, airfoil=airfoil),
@@ -223,7 +250,10 @@ def _assert_equal_to_loop(vectorized, loop):
     """Compare results at an array of operating points with a list of results at each of them."""
     for key in loop[0]:
         expected = onp.array([onp.array(aero[key], dtype=float) for aero in loop])
-        assert onp.array(vectorized[key], dtype=float) == pytest.approx(
+        value = vectorized[key]
+        if isinstance(value, (list, tuple)):  # A vector, of the components here
+            value = np.unstack(value, axis=-1)
+        assert onp.array(value, dtype=float) == pytest.approx(
             expected.T, rel=1e-8, abs=1e-8
         ), key
 
@@ -234,8 +264,8 @@ def test_vectorized_operating_point_equals_loop(derivatives):
     op_point = asb.OperatingPoint(
         atmosphere=asb.Atmosphere(altitude=onp.linspace(0, 5000, 4)),
         velocity=onp.linspace(20, 30, 4),
-        alpha=onp.linspace(-5, 10, 4),
-        beta=onp.linspace(-3, 3, 4),
+        alpha_deg=onp.linspace(-5, 10, 4),
+        beta_deg=onp.linspace(-3, 3, 4),
         p=onp.linspace(-1, 1, 4),
         q=0.3,
     )
@@ -260,13 +290,13 @@ def test_vectorized_operating_point_in_opti():
     opti = asb.Opti()
     alpha = opti.variable(init_guess=onp.zeros(3))
     aero = asb.VortexLatticeMethod(
-        airplane, asb.OperatingPoint(velocity=20, alpha=alpha), **options
+        airplane, asb.OperatingPoint(velocity=20, alpha_deg=alpha), **options
     ).run()
     opti.subject_to(aero["CL"] == [0.2, 0.4, 0.6])
     sol = opti.solve(verbose=False)
 
     check = asb.VortexLatticeMethod(
-        airplane, asb.OperatingPoint(velocity=20, alpha=sol(alpha)), **options
+        airplane, asb.OperatingPoint(velocity=20, alpha_deg=sol(alpha)), **options
     ).run()
     assert check["CL"] == pytest.approx([0.2, 0.4, 0.6])
     assert sol(aero["Cm"]) == pytest.approx(check["Cm"])
@@ -274,7 +304,7 @@ def test_vectorized_operating_point_in_opti():
 
 def test_vectorized_operating_point_errors():
     """What needs a single operating point says so."""
-    op_point = asb.OperatingPoint(velocity=20, alpha=onp.array([0.0, 5.0]))
+    op_point = asb.OperatingPoint(velocity=20, alpha_deg=onp.array([0.0, 5.0]))
     vlm = asb.VortexLatticeMethod(
         _airplane_with_tail(), op_point, spanwise_resolution=1, chordwise_resolution=1
     )
@@ -288,13 +318,13 @@ def test_vectorized_operating_point_errors():
             run()
 
 
-@pytest.mark.parametrize("name", ["velocity", "alpha", "p"])
+@pytest.mark.parametrize("name", ["velocity", "alpha_deg", "p"])
 @pytest.mark.parametrize("align_trailing_vortices_with_wind", [False, True])
 def test_operating_point_with_an_array_of_length_1(
     name, align_trailing_vortices_with_wind
 ):
     """The results are arrays of length 1, and the flow field works as for a scalar."""
-    state = {"velocity": 20.0, "alpha": 5.0, "p": 0.1}
+    state = {"velocity": 20.0, "alpha_deg": 5.0, "p": 0.1}
 
     def analyze(state):
         vlm = asb.VortexLatticeMethod(
@@ -315,7 +345,10 @@ def test_operating_point_with_an_array_of_length_1(
 
 
 def test_stability_derivatives_share_one_influence_matrix(monkeypatch):
-    """The analysis computes the influences at the collocation points and at the vortices only once."""
+    """
+    The analysis computes the influences at the collocation points and at the vortices only once, and keeps them only
+    while it runs: they would make the analysis large in memory and in files.
+    """
     from aerosandbox.aerodynamics.aero_3D import vortex_lattice_method as module
 
     calls = []
@@ -325,13 +358,53 @@ def test_stability_derivatives_share_one_influence_matrix(monkeypatch):
         "calculate_induced_velocity_horseshoe",
         lambda **kwargs: calls.append(1) or original(**kwargs),
     )
-    asb.VortexLatticeMethod(
+    vlm = asb.VortexLatticeMethod(
         _airplane_with_tail(),
         asb.OperatingPoint(velocity=20),
         spanwise_resolution=1,
         chordwise_resolution=1,
-    ).run_with_stability_derivatives()
+    )
+    vlm.run_with_stability_derivatives()
     assert len(calls) == 2
+    assert "_influences" not in vars(vlm)
+    vlm.run()
+    assert "_influences" not in vars(vlm)
+
+
+def test_stability_derivatives_of_numbers_in_one_run(monkeypatch):
+    """For numbers, one run gives the derivatives and the results, and sets the attributes as `run()` does."""
+
+    def analyze():
+        return asb.VortexLatticeMethod(
+            _airplane_with_tail(),
+            asb.OperatingPoint(
+                velocity=20, alpha_deg=onp.array([0.0, 5.0]), beta_deg=2
+            ),
+            spanwise_resolution=2,
+            chordwise_resolution=2,
+        )
+
+    plain = analyze()
+    expected = plain.run()
+    runs = []
+    original = asb.VortexLatticeMethod.run
+    monkeypatch.setattr(
+        asb.VortexLatticeMethod, "run", lambda self: runs.append(1) or original(self)
+    )
+    vlm = analyze()
+    aero = vlm.run_with_stability_derivatives()
+    assert len(runs) == 1
+    for key in ["CL", "CD", "CY", "Cl", "Cm", "Cn", "L"]:
+        assert aero[key] == pytest.approx(expected[key], rel=1e-13, abs=1e-13), key
+    assert type(aero["F_g"]) is type(expected["F_g"])  # A vector of results
+    for i in range(3):
+        assert aero["F_g"][..., i] == pytest.approx(expected["F_g"][..., i], rel=1e-13)
+    for name in ["vortex_strengths", "forces_geometry", "moment_wind"]:
+        attribute = getattr(vlm, name)
+        assert not np._dual.contains(attribute), name
+        assert onp.asarray(attribute) == pytest.approx(
+            onp.asarray(getattr(plain, name)), rel=1e-13, abs=1e-13
+        ), name
 
 
 def _airplane_above_ground():
@@ -389,7 +462,7 @@ def test_ground_effect_and_free_surface_match_avl(options, avl):
     """
     aero = asb.VortexLatticeMethod(
         _airplane_above_ground(),
-        asb.OperatingPoint(velocity=10, alpha=5),
+        asb.OperatingPoint(velocity=10, alpha_deg=5),
         chordwise_resolution=6,
         **options,
     ).run()
@@ -398,6 +471,7 @@ def test_ground_effect_and_free_surface_match_avl(options, avl):
     assert aero["Cm"] == pytest.approx(avl["Cm"], abs=0.011)
 
 
+@pytest.mark.filterwarnings("ignore:Wing .* upside down")  # As in AeroSandbox 4, not 5.0
 def test_ground_effect_equals_a_mirrored_pair_of_airplanes():
     """At zero angle of attack, a second airplane, mirrored about the ground, acts like the ground."""
     airplane = _airplane_above_ground()
@@ -429,7 +503,9 @@ def test_ground_effect_equals_a_mirrored_pair_of_airplanes():
         airplane, ground_effect=True, ground_effect_height=height, **options
     )
     pair = asb.VortexLatticeMethod(
-        asb.Airplane(wings=airplane.wings + mirrored_wings, xyz_ref=airplane.xyz_ref),
+        asb.Airplane(
+            wings=[*airplane.wings, *mirrored_wings], xyz_ref=airplane.xyz_ref
+        ),
         **options,
     )
     alone.run()
@@ -490,7 +566,7 @@ def _run_wings(*wings, beta=0, **kwargs):
             c_ref=1,
             b_ref=8,
         ),
-        asb.OperatingPoint(velocity=40, alpha=5, beta=beta),
+        asb.OperatingPoint(velocity=40, alpha_deg=5, beta_deg=beta),
         chordwise_resolution=4,
         **kwargs,
     ).run()
@@ -640,13 +716,13 @@ def test_inputs_as_casadi_numbers(AnalysisClass):
             symmetric=True,
             xsecs=[
                 asb.WingXSec([0, 0, 0], 1, airfoil=airfoil),
-                asb.WingXSec(tip, chord, twist, airfoil=airfoil),
+                asb.WingXSec(tip, chord, twist_deg=twist, airfoil=airfoil),
             ],
         )
         airplane = asb.Airplane(
             wings=[wing], xyz_ref=[x_ref, 0, 0], s_ref=6.4, c_ref=0.8, b_ref=8
         )
-        op_point = asb.OperatingPoint(velocity=velocity, alpha=alpha)
+        op_point = asb.OperatingPoint(velocity=velocity, alpha_deg=alpha)
         return AnalysisClass(airplane, op_point).run()["Cm"]
 
     expected = get_Cm(**inputs)
@@ -662,7 +738,7 @@ def test_height_above_ground_as_a_variable():
     """
     options = dict(
         airplane=asb.Airplane(wings=_airplane_above_ground().wings[:1]),
-        op_point=asb.OperatingPoint(velocity=10, alpha=5),
+        op_point=asb.OperatingPoint(velocity=10, alpha_deg=5),
         spanwise_resolution=3,
         chordwise_resolution=2,
     )
@@ -737,7 +813,9 @@ def test_compressibility_matches_avl(x_tip, mach, avl):
     )
     aero = asb.VortexLatticeMethod(
         airplane,
-        asb.OperatingPoint(velocity=mach * asb.Atmosphere().speed_of_sound(), alpha=4),
+        asb.OperatingPoint(
+            velocity=mach * asb.Atmosphere().speed_of_sound(), alpha_deg=4
+        ),
         chordwise_resolution=6,
     ).run()
     assert aero["CL"] == pytest.approx(avl["CL"], rel=0.005)
@@ -751,7 +829,7 @@ def test_velocity_gradient_with_compressibility():
     def get_lift(velocity):
         return asb.VortexLatticeMethod(
             _airplane_with_tail(),
-            asb.OperatingPoint(velocity=velocity, alpha=2),
+            asb.OperatingPoint(velocity=velocity, alpha_deg=2),
             spanwise_resolution=2,
             chordwise_resolution=2,
         ).run()["L"]
@@ -779,7 +857,7 @@ def test_profile_drag_at_low_Reynolds_numbers():
     drag here. The drag should be that of the airfoil at the angle of attack that the downwash gives.
     """
     airfoil = asb.Airfoil("sd7037")
-    op_point = asb.OperatingPoint(velocity=10, alpha=6)
+    op_point = asb.OperatingPoint(velocity=10, alpha_deg=6)
     airplane = asb.Airplane(
         wings=[
             asb.Wing(
@@ -793,7 +871,7 @@ def test_profile_drag_at_low_Reynolds_numbers():
     aero = vlm.run()
     downwash = aero["D_induced"] / aero["L"]
     expected = airfoil.get_aero_from_neuralfoil(
-        alpha=6 - np.degrees(downwash),
+        alpha_deg=6 - np.degrees(downwash),
         Re=op_point.reynolds(0.08),
         mach=op_point.mach(),
         model_size=vlm.model_size,
@@ -808,7 +886,7 @@ def test_profile_drag_without_lift():
     airplane = _control_surface_airplane([])
     aero = asb.VortexLatticeMethod(airplane, op_point, include_profile_drag=True).run()
     expected = asb.Airfoil("naca0008").get_aero_from_neuralfoil(
-        alpha=0, Re=op_point.reynolds(1), mach=op_point.mach(), model_size="small"
+        alpha_deg=0, Re=op_point.reynolds(1), mach=op_point.mach(), model_size="small"
     )["CD"]
     assert aero["CD"] == pytest.approx(expected, rel=1e-6)
     assert aero["D_profile"] == pytest.approx(aero["D"])
@@ -819,7 +897,7 @@ def test_profile_drag_without_lift():
 def test_profile_drag_matches_lifting_line(alpha):
     """With ailerons and sweep. The induced drag and the lift must not change."""
     airplane = _airplane_with_tail()
-    op_point = asb.OperatingPoint(velocity=40, alpha=alpha)
+    op_point = asb.OperatingPoint(velocity=40, alpha_deg=alpha)
     options = dict(airplane=airplane, op_point=op_point, spanwise_resolution=6)
     inviscid = asb.VortexLatticeMethod(**options).run()
     aero = asb.VortexLatticeMethod(include_profile_drag=True, **options).run()
@@ -854,7 +932,7 @@ def test_profile_drag_against_measurements():
                     asb.WingXSec(
                         xyz_le=[-0.1, semispan, 0],
                         chord=0.4 * chord,
-                        twist=-3.5,
+                        twist_deg=-3.5,
                         airfoil=asb.Airfoil("naca4412"),
                     ),
                 ],
@@ -863,7 +941,7 @@ def test_profile_drag_against_measurements():
     )  # fmt: skip
     aero = asb.VortexLatticeMethod(
         airplane,
-        asb.OperatingPoint(velocity=velocity, alpha=onp.linspace(-4, 8, 25)),
+        asb.OperatingPoint(velocity=velocity, alpha_deg=onp.linspace(-4, 8, 25)),
         spanwise_resolution=8,
         chordwise_resolution=4,
         include_profile_drag=True,
@@ -876,11 +954,12 @@ def test_profile_drag_gradient_and_derivatives():
     """Compare automatic differentiation, finite differences, and `CDa`."""
 
     def analyze(alpha, chord=1.0):
-        airplane = _airplane_with_tail()
-        airplane.wings[0].xsecs[0].chord = chord
+        wings = _airplane_with_tail().wings
+        wings[0].xsecs[0].chord = chord
         return asb.VortexLatticeMethod(
-            airplane,
-            asb.OperatingPoint(velocity=20, alpha=alpha),
+            # With the reference values of this chord
+            asb.Airplane(xyz_ref=[0.3, 0, 0.1], wings=wings),
+            asb.OperatingPoint(velocity=20, alpha_deg=alpha),
             spanwise_resolution=2,
             chordwise_resolution=2,
             include_profile_drag=True,
@@ -913,7 +992,7 @@ def test_profile_drag_warns_at_stall():
     with pytest.warns(UserWarning, match="stalled"):
         asb.VortexLatticeMethod(
             _control_surface_airplane([]),
-            asb.OperatingPoint(velocity=20, alpha=20),
+            asb.OperatingPoint(velocity=20, alpha_deg=20),
             spanwise_resolution=4,
             chordwise_resolution=2,
             include_profile_drag=True,
@@ -930,7 +1009,7 @@ def test_profile_drag_warns_at_low_Reynolds_numbers():
     with pytest.warns(UserWarning, match=r"Reynolds number \(5.5e\+04\)"):
         asb.VortexLatticeMethod(
             asb.Airplane(wings=[wing]),
-            asb.OperatingPoint(velocity=10, alpha=1),
+            asb.OperatingPoint(velocity=10, alpha_deg=1),
             include_profile_drag=True,
         ).run()
 
@@ -946,7 +1025,7 @@ def _run_wing_with_step(width, x_le=0.0, chord=0.7, twist=0, airfoil="naca4412")
                         asb.WingXSec(
                             xyz_le=[x, y, 0],
                             chord=c,
-                            twist=t,
+                            twist_deg=t,
                             airfoil=asb.Airfoil(airfoil),
                         )
                         for x, y, c, t in [
@@ -960,7 +1039,7 @@ def _run_wing_with_step(width, x_le=0.0, chord=0.7, twist=0, airfoil="naca4412")
             ],
             s_ref=7.2,
         ),
-        asb.OperatingPoint(velocity=40, alpha=4),
+        asb.OperatingPoint(velocity=40, alpha_deg=4),
     ).run()
 
 
@@ -992,7 +1071,7 @@ def test_bends_do_not_warn(subdivisions):
         symmetric=True,
         xsecs=[
             asb.WingXSec(
-                xyz_le=xyz_le, chord=1, twist=2, airfoil=asb.Airfoil("naca4412")
+                xyz_le=xyz_le, chord=1, twist_deg=2, airfoil=asb.Airfoil("naca4412")
             )
             for xyz_le in ([0, 0, 0], [0, 4, 0], [0, 4.14, 0.79])
         ],
@@ -1003,7 +1082,7 @@ def test_bends_do_not_warn(subdivisions):
         warnings.simplefilter("error")
         asb.VortexLatticeMethod(
             asb.Airplane(wings=[wing]),
-            asb.OperatingPoint(velocity=40, alpha=4),
+            asb.OperatingPoint(velocity=40, alpha_deg=4),
             spanwise_resolution=1,
             chordwise_resolution=1,
         ).run()
@@ -1047,7 +1126,7 @@ def test_cambered_swept_wing_in_sideslip_matches_avl():
     )
     aero = asb.VortexLatticeMethod(
         airplane,
-        asb.OperatingPoint(velocity=5, beta=8),
+        asb.OperatingPoint(velocity=5, beta_deg=8),
     ).run()
     assert aero["CL"] == pytest.approx(0.2902, rel=0.002)
     assert aero["Cl"] == pytest.approx(-0.01525, rel=0.005)
@@ -1066,7 +1145,7 @@ def test_stability_derivatives_of_a_subclass_with_its_own_run():
     def get_aero(analysis):
         return analysis(
             _airplane_with_tail(),
-            asb.OperatingPoint(velocity=20, alpha=3),
+            asb.OperatingPoint(velocity=20, alpha_deg=3),
             spanwise_resolution=2,
             chordwise_resolution=2,
         ).run_with_stability_derivatives(p=False, r=False)
@@ -1098,8 +1177,8 @@ def test_run_with_stability_derivatives_zero_division_guard():
                 "CD": 0.0,
                 "CY": 0.0,
                 "Cl": 0.0,
-                "Cm": -0.01 * self.op_point.alpha,
-                "Cn": 0.01 * self.op_point.beta,
+                "Cm": -0.01 * self.op_point.alpha_deg,
+                "Cn": 0.01 * self.op_point.beta_deg,
             }
 
     airplane = asb.Airplane(
@@ -1138,7 +1217,7 @@ def test_analysis_saved_with_an_older_version():
     """
     analysis = asb.VortexLatticeMethod(
         _airplane_with_tail(),
-        asb.OperatingPoint(velocity=20, alpha=3),
+        asb.OperatingPoint(velocity=20, alpha_deg=3),
         spanwise_resolution=2,
         chordwise_resolution=2,
     )
@@ -1165,3 +1244,48 @@ def test_analysis_saved_with_an_older_version():
     velocities = analysis.copy().get_velocity_at_points(np.array([[0, 0, 5.0]]))
     assert velocities.shape == (1, 3)
     assert analysis.copy().calculate_streamlines().ndim == 3
+
+
+def test_symbolic_stability_derivatives_in_one_solve():
+    """
+    For variables, the strengths at the operating point and their derivatives by its changes come from one solve with
+    several right-hand sides, since the influence matrix does not depend on them. This equals the general way.
+    """
+    import casadi as cas
+    from collections import Counter
+
+    from aerosandbox.aerodynamics.aero_3D.stability_derivatives import (
+        _StabilityDerivatives,
+    )
+
+    x = cas.MX.sym("x", 2)  # A chord and the angle of attack
+    airplane = _airplane_with_tail()
+    airplane.s_ref, airplane.c_ref, airplane.b_ref = 1.0, 0.5, 3.0
+    airplane.wings[0].xsecs[0].chord = x[0]
+    op_point = asb.OperatingPoint(
+        velocity=20, alpha_deg=x[1], beta_deg=3, p=0.2, q=0.1, r=-0.1
+    )
+
+    def analyze():
+        return asb.VortexLatticeMethod(
+            airplane, op_point, spanwise_resolution=1, chordwise_resolution=2
+        )
+
+    one_solve = analyze().run_with_stability_derivatives()
+    general = _StabilityDerivatives.run_with_stability_derivatives(analyze())
+    keys = [k for k in general if k[:2] in ("CL", "CD", "CY", "Cl", "Cm", "Cn")]
+    keys = [k for k in keys if len(k) <= 3] + ["x_np", "x_np_lateral"]
+    f = cas.Function("f", [x], [cas.vertcat(*[one_solve[k] for k in keys])])
+    g = cas.Function("g", [x], [cas.vertcat(*[general[k] for k in keys])])
+    for value in ([1.0, 3.0], [0.6, -2.0]):
+        assert f(value).full() == pytest.approx(g(value).full(), rel=1e-12, abs=1e-14)
+    solves = Counter(f.instruction_id(i) for i in range(f.n_instructions()))
+    assert solves[cas.OP_SOLVE] == 1
+
+    # The results come from the same graph as the derivatives, with the values of `run()`
+    run = analyze().run()
+    keys = ["CL", "CD", "CY", "Cl", "Cm", "Cn", "L", "D"]
+    f = cas.Function("f", [x], [cas.vertcat(*[one_solve[k] for k in keys])])
+    g = cas.Function("g", [x], [cas.vertcat(*[run[k] for k in keys])])
+    for value in ([1.0, 3.0], [0.6, -2.0]):
+        assert np.all(f(value).full() == g(value).full())

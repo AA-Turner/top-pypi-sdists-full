@@ -39,59 +39,16 @@ const MUTATING_ARGV: Ban = Ban {
         r#""target","add""#,
         r#""target","remove""#,
     ],
-    allowed: &[
-        (
-            "crates/soldr-cli/src/cargo_front_door/component_install.rs",
-            "component add, run under the home lock",
-        ),
-        (
-            "crates/soldr-cli/src/gc/rustup_toolchain.rs",
-            "GC uninstall, under the non-waiting home lock",
-        ),
-        (
-            "crates/soldr-cli/src/toolchain.rs",
-            "pinned toolchain install, run under the home lock",
-        ),
-        (
-            "crates/soldr-cli/src/toolchain_lower.rs",
-            "lower-backed target and component adds, run under the home lock",
-        ),
-        (
-            "crates/soldr-cli/src/toolchain_lower_cache.rs",
-            "lower-cache image install; not yet under the home lock (soldr#4836 gap)",
-        ),
-        (
-            "crates/soldr-cli/src/toolchain_readiness.rs",
-            "pinned install, repair uninstall and reinstall, all inside the home lock",
-        ),
-        (
-            "crates/soldr-cli/src/toolchain_std_libs.rs",
-            "target add and std repair, run under the home lock",
-        ),
-    ],
+    allowed: &[(
+        "crates/soldr-core/src/core/tools/rustup/manifest.rs",
+        "sole typed rustup invocation manifest renderer; mutating callers require &RustupHomeGuard (soldr#5517)",
+    )],
 };
 
 const BARE_SPAWN: Ban = Ban {
     what: r#"Command::new("rustup")"#,
     needles: &[r#"Command::new("rustup")"#],
-    allowed: &[
-        (
-            "crates/soldr-cli/src/gc/auto_reclaim.rs",
-            "read-only `toolchain list` probe; the bare name avoids bootstrapping rustup from GC",
-        ),
-        (
-            "crates/soldr-cli/src/gc/cargo_native.rs",
-            "read-only `toolchain list` probe and `rustup run`; never installs",
-        ),
-        (
-            "crates/soldr-cli/src/toolchain.rs",
-            "placeholder command used only to read the homes applied to it; never spawned (soldr#3567)",
-        ),
-        (
-            "crates/soldr-core/src/core/toolchain_resolve.rs",
-            "read-only `rustup which`; soldr-core cannot call the CLI's rustup_binary()",
-        ),
-    ],
+    allowed: &[],
 };
 
 const DIST_HOST: Ban = Ban {
@@ -145,12 +102,10 @@ fn walk_rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// Production text (everything before the first `#[cfg(test)]`, the in-file
-/// test module convention) with comment lines and whitespace removed.
+/// Production text (with `#[cfg(test)]` items stripped via `cfg_test_strip`)
+/// with comment lines and whitespace removed.
 fn squeezed_production(text: &str) -> String {
-    text.split("#[cfg(test)]")
-        .next()
-        .unwrap_or(text)
+    crate::cfg_test_strip::strip_cfg_test_items(text)
         .lines()
         .filter(|line| !line.trim_start().starts_with("//"))
         .flat_map(str::chars)
@@ -232,6 +187,18 @@ fn the_scan_catches_each_shape_and_ignores_comments_and_tests() {
     assert!(!violates(
         &BARE_SPAWN,
         "fn f() {}\n#[cfg(test)]\nmod tests { fn g() { Command::new(\"rustup\"); } }\n"
+    ));
+    assert!(!violates(
+        &BARE_SPAWN,
+        "#[cfg(test)]\nfn helper() { Command::new(\"rustup\"); }\nfn prod() {}\n"
+    ));
+    assert!(violates(
+        &BARE_SPAWN,
+        "#[cfg(test)]\nuse std::path::PathBuf;\nfn prod() { Command::new(\"rustup\"); }\n"
+    ));
+    assert!(violates(
+        &MUTATING_ARGV,
+        "#[cfg(test)]\nfn helper() {}\nfn prod(c: &mut Command) { c.args([\"target\", \"add\"]); }\n"
     ));
     assert!(!violates(
         &MUTATING_ARGV,

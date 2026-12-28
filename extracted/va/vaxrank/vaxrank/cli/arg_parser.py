@@ -12,6 +12,7 @@
 
 
 
+import math
 import sys
 import os
 from functools import partial
@@ -593,12 +594,14 @@ def add_output_args(arg_parser):
         default="python.log",
         help="File path to write the vaxrank Python log to (default: python.log)")
     output_args_group.add_argument(
+        "--output-tumor-board-report",
         "--output-tumor-board-dossier",
+        dest="output_tumor_board_dossier",
         default=None,
         metavar="PATH",
-        help="Write the structured, AI-ready tumor_board_dossier.json bundle "
-             "(6-layer evidence, deterministic hard safety gates, review flags, "
-             "and cryptographic dossier_sha256).")
+        help="Write the structured tumor board report bundle as YAML (.yaml/.yml) "
+             "or JSON (.json) (6-layer evidence, explicit MHC LOH masking, "
+             "deterministic safety gates, review flags, and content SHA-256).")
 
     design_group.add_argument(
         "--max-sources", "--max-mutations-in-report",
@@ -1254,7 +1257,7 @@ def check_args(args):
     if min_rna_alt_reads is not None and min_rna_alt_reads < 1:
         raise ValueError(f"--min-rna-alt-reads must be a positive integer; got {min_rna_alt_reads!r}.")
     if min_proxy_expression_tpm is not None and (
-        min_proxy_expression_tpm < 0 or min_proxy_expression_tpm != min_proxy_expression_tpm
+        not math.isfinite(min_proxy_expression_tpm) or min_proxy_expression_tpm < 0
     ):
         raise ValueError(
             f"--min-proxy-expression-tpm must be a finite non-negative number; "
@@ -1287,7 +1290,11 @@ def check_args(args):
                 "--cancer-type requires direct somatic variant input "
                 "(--vcf, --maf, --variant, or --json-variants)."
             )
-        if ref_fallback in (None, 'never'):
+        if ref_fallback == 'never':
+            raise ValueError(
+                "--cancer-type conflicts with --reference-fallback never."
+            )
+        if ref_fallback is None:
             args.reference_fallback = 'always'
             ref_fallback = 'always'
     if gene_expr_table and has_direct_variants:

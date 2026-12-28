@@ -467,7 +467,7 @@ def card_for(store, item, compact, live_state, now, states=None, noise=None, lea
             last = st(tid).last(('finished',)) or {}
             said = ' '.join(str(last.get('Text') or '').split())[:160]
             # `finished`: what the move reads (funnel_presentation.move_of) - Mark done, not "who should take it?" (the owner, 2026-10-22)
-            card.update(lane='yours', finished=True, why=f"{agent_word(task.get('Kind'))} finished" + (f': {said}' if said else ' - read what it found'))
+            card.update(lane='yours', finished=True, why=f"{agent_word(task.get('Kind'))} replied" + (f': {said}' if said else ' - read what it found'))
     # THE LATEST ACTION IS THE STATUS (the owner, 2026-09-24). An agent parked or asking already spoke
     # for its task over a draft; one still WORKING did not, so a reply it wrote a minute into the session
     # read "reply ready" through forty more minutes of edits. Working is newer than any draft it made -
@@ -652,7 +652,11 @@ def arrived_at(store, card, task, view, allowed):
     if tid: return arrival(store, task if task.get('TaskId') == tid else store.get_task(tid) or {'TaskId': tid}, msgs) \
         or card.get('sort_at') or card.get('since') or card.get('when')
     idea = next((i for i in view.get('ideas') or [] if i.get('IdeaId') == card.get('idea')), None) if card.get('idea') else None
-    return _first([idea.get('CreatedAt') or idea.get('FirstSeen')] if idea else [], msgs) or card.get('sort_at') or card.get('since') or card.get('when')
+    # ...an idea the Advisor wrote arrived when its words did: new evidence rewrites it in place (lookout.land), and it read "52d" beside "7h ago"
+    # (the owner, 2026-12-28). One the hub finds is said again as it stands, and keeps its first day
+    from .store import is_model_idea
+    at = (idea.get('LastSaid') if is_model_idea(idea.get('Key') or '') else None) or idea.get('CreatedAt') or idea.get('FirstSeen') if idea else None
+    return _first([at] if at else [], msgs) or card.get('sort_at') or card.get('since') or card.get('when')
 
 
 _REOPENED = object()

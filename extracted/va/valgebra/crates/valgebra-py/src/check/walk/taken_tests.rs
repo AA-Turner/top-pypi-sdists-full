@@ -8,9 +8,10 @@ use std::sync::Arc;
 
 use jiter::JsonValue;
 use pyo3::types::{PyDict, PyInt, PyModule};
-use valgebra_core::{ConstIx, Constraint, Field, MapClause, Openness, SeqShape};
+use valgebra_core::{ConstIx, Constraint, Field, MapClause, Openness, OperandIx, SeqShape};
 
 use super::record::{RecordReading, SMALL_OBJECT, keyed_map_matches_json};
+use super::scalar::parsed_bounds_hold;
 use super::sequence::SNAPSHOT_BAND;
 use super::taken::{Reading, counted};
 use super::*;
@@ -1090,6 +1091,139 @@ fn a_wide_parsed_open_mapping_is_answered_by_its_scalar() {
     });
 }
 
+/// The rows of [`bounds_are_asked_where_a_parsed_value_lies_and_once_for_a_container`],
+/// over a pool of the integer zero: the schema, the document, how often a value is asked
+/// alone, and how often the bounds are read once for the document and for the object it
+/// loads to.
+fn documents_under_bounds() -> Vec<(Schema, String, usize, usize, usize)> {
+    let refined = |base: Schema, constraints: Vec<Constraint>| Schema::Refine {
+        base: Arc::new(base),
+        constraints: constraints.into(),
+    };
+    let least = refined(Schema::Int, vec![Constraint::Ge(OperandIx::new(0))]);
+    let above = refined(Schema::Float, vec![Constraint::Ge(OperandIx::new(0))]);
+    let short = refined(Schema::Str, vec![Constraint::MaxLen(3)]);
+    let met = Schema::Intersection(vec![Schema::Str, short.clone()].into());
+    // A meet the index holds a leaf's plan of too is read by its bounds.
+    let leaf = Schema::Intersection(vec![Schema::Int, least.clone()].into());
+    let list = |element: &Schema| Schema::list(SeqShape::homogeneous(element.clone()));
+    let clause = |value: &Schema| MapClause {
+        key: Schema::Str,
+        value: value.clone(),
+    };
+    let mapping = |value: &Schema| Schema::keyed_map(Vec::new(), vec![clause(value)]);
+    let named = Schema::keyed_map(
+        vec![Field {
+            name: "k0".into(),
+            schema: Schema::Str,
+            required: true,
+        }],
+        vec![clause(&least)],
+    );
+    let sized = refined(mapping(&Schema::Int), vec![Constraint::MinLen(1)]);
+    let object = |len: usize, first: &str, rest: &str| {
+        let entries = (0..len).map(|at| {
+            let value = if at == 0 { first } else { rest };
+            format!("\"k{at}\": {value}")
+        });
+        format!("{{{}}}", entries.collect::<Vec<_>>().join(", "))
+    };
+    let wide = SMALL_OBJECT + 1;
+    vec![
+        (least.clone(), "1".into(), 1, 0, 0),
+        (least.clone(), "true".into(), 1, 0, 0),
+        (above.clone(), "0.5".into(), 1, 0, 0),
+        (short.clone(), "\"ab\"".into(), 1, 0, 0),
+        (sized.clone(), object(2, "1", "2"), 0, 0, 0),
+        (list(&least), "[1, 2]".into(), 0, 1, 0),
+        (list(&met), "[\"a\", \"b\"]".into(), 0, 1, 1),
+        (list(&leaf), "[1, 2]".into(), 0, 1, 1),
+        (mapping(&least), object(2, "1", "2"), 2, 0, 1),
+        (mapping(&least), object(wide, "1", "2"), 0, 1, 1),
+        (mapping(&met), object(wide, "\"a\"", "\"b\""), 0, 1, 1),
+        (named.clone(), object(wide, "\"a\"", "2"), 0, 1, 0),
+    ]
+}
+
+/// A parsed number or text is asked its refinement's bounds where it lies, alone, as a
+/// field's value and in a narrow object; a parsed array and a wide object read the bounds
+/// once, and ask none of their values alone, as a list and a mapping of `str` keys do. An
+/// object under a length bound holds no scalar to ask, and a walk that explains asks none
+/// alone or in an array.
+#[test]
+fn bounds_are_asked_where_a_parsed_value_lies_and_once_for_a_container() {
+    Python::attach(|py| {
+        let pool = vec![evaluated(py, None, "0").unbind()];
+        for (schema, source, alone, parsed_once, loaded_once) in &documents_under_bounds() {
+            let index = build_index(py, schema, &[], &pool);
+            let parsed = JsonValue::parse(source.as_bytes(), false).expect("a document");
+            let loads = py.import("json").and_then(|json| json.getattr("loads"));
+            let loaded = loads
+                .and_then(|loads| loads.call1((source,)))
+                .expect("a document");
+            let walk = |reading: Reading, value: &Value<'_, '_>, mode: WalkMode| {
+                let state = WalkState::new();
+                let ctx = Ctx {
+                    pool: &pool,
+                    defs: &[],
+                    index: &index,
+                    state: &state,
+                    mode,
+                };
+                counted(reading, || {
+                    member(
+                        schema,
+                        value,
+                        &mut Frame::new(&mut Vec::new(), &mut Vec::new(), ctx),
+                    )
+                })
+            };
+            // The bounds answer for the value they are asked of.
+            if let Schema::Refine { constraints, .. } = schema {
+                let state = WalkState::new();
+                let ctx = Ctx {
+                    pool: &pool,
+                    defs: &[],
+                    index: &index,
+                    state: &state,
+                    mode: WalkMode::Fast,
+                };
+                let answer = parsed_bounds_hold(constraints, &parsed, ctx, py);
+                assert_eq!(
+                    answer,
+                    (*alone == 1).then_some(true),
+                    "{schema:?} at {source}"
+                );
+            }
+            let document = Value::Json(py, &parsed);
+            let at = format!("{schema:?} at {source}");
+            assert_eq!(
+                walk(Reading::ParsedBounds, &document, WalkMode::Fast),
+                (true, *alone),
+                "{at} alone"
+            );
+            assert_eq!(
+                walk(Reading::BoundsOnce, &document, WalkMode::Fast),
+                (true, *parsed_once),
+                "{at} once"
+            );
+            assert_eq!(
+                walk(Reading::BoundsOnce, &Value::Py(&loaded), WalkMode::Fast),
+                (true, *loaded_once),
+                "{at} once, loaded"
+            );
+            // An explained object is decided first, which asks its values.
+            if !matches!(schema, Schema::KeyedMap { .. }) {
+                assert_eq!(
+                    walk(Reading::ParsedBounds, &document, WalkMode::Explain),
+                    (true, 0),
+                    "{at} explained"
+                );
+            }
+        }
+    });
+}
+
 /// An explained record that holds exactly the keys it declares has no
 /// undeclared key to report, which the count of the fields it found shows, and
 /// is explained without the scan for them; one holding a key more is scanned.
@@ -1388,6 +1522,101 @@ fn an_explained_tagged_union_decides_the_named_record_first() {
                 );
                 assert_eq!((taken, scan_taken), (named, 0), "{source} in {mode:?}");
                 assert_eq!(ran, scan_ran, "{source} in {mode:?}: the predicate's runs");
+            }
+        }
+    });
+}
+
+/// An explaining walk enters the function a union's report needs only for a value nothing
+/// before it settles. A union a table of tags may decide asks the table, and any other asks
+/// each branch by one test; where the tests leave one branch alone, whose failure is the
+/// union's, that branch answers, admitting the value or refusing it.
+#[test]
+fn an_explained_union_enters_its_report_past_what_settles_it() {
+    type Case<'a> = (&'a Schema, &'a [Py<PyAny>], &'a str, bool, [usize; 4]);
+    Python::attach(|py| {
+        let module = module(py, "reported_unions", "class P:\n    pass\n");
+        let pool = vec![
+            evaluated(py, Some(&module), "P").unbind(),
+            evaluated(py, None, "'a'").unbind(),
+        ];
+        let class = Schema::Instance(ClassIx::new(0));
+        let literal = Schema::Literal(ConstIx::new(1));
+        let texts = Schema::list(SeqShape::homogeneous(Schema::Str));
+        let ruled = Schema::Refine {
+            base: Arc::new(Schema::Int),
+            constraints: vec![Constraint::Ge(OperandIx::new(1))].into(),
+        };
+        let union = |members: [&Schema; 2]| Schema::Union(members.map(Clone::clone).into());
+        let (tagged, tagged_pool) = tagged_by_t(
+            py,
+            &self::module(
+                py,
+                "reported_tags",
+                "def counted(value):\n\x20   return True\n",
+            ),
+        );
+        let optional = union([&Schema::NoneType, &class]);
+        let either = union([&literal, &class]);
+        let classed = union([&class, &texts]);
+        let listed = union([&texts, &Schema::NoneType]);
+        let bounded = union([&ruled, &texts]);
+        let lists = union([&texts, &Schema::list(SeqShape::homogeneous(Schema::Int))]);
+        // How often each walk asks the branches, asks the table, walks a branch alone and
+        // enters the report.
+        let cases: [Case<'_>; 17] = [
+            (&optional, &pool, "None", true, [1, 0, 0, 0]),
+            (&optional, &pool, "P()", true, [1, 0, 0, 0]),
+            // No branch is left where each test refuses.
+            (&optional, &pool, "1.5", false, [1, 0, 0, 1]),
+            (&either, &pool, "'a'", true, [1, 0, 0, 0]),
+            (&either, &pool, "'b'", false, [1, 0, 0, 1]),
+            (&classed, &pool, "P()", true, [1, 0, 0, 0]),
+            (&classed, &pool, "['b']", true, [1, 0, 1, 0]),
+            (&listed, &pool, "None", true, [1, 0, 0, 0]),
+            (&listed, &pool, "['b']", true, [1, 0, 1, 0]),
+            (&listed, &pool, "[1]", false, [1, 0, 1, 0]),
+            (&listed, &pool, "1.5", false, [1, 0, 0, 1]),
+            (&bounded, &pool, "['b']", true, [1, 0, 1, 0]),
+            (&lists, &pool, "[1]", true, [1, 0, 0, 1]),
+            (&lists, &pool, "[1.5]", false, [1, 0, 0, 1]),
+            (
+                &tagged,
+                &tagged_pool,
+                "{'a': 1, 't': 'a', 'x': [1]}",
+                true,
+                [0, 1, 0, 0],
+            ),
+            (
+                &tagged,
+                &tagged_pool,
+                "{'a': 1, 't': 'b', 'x': 's'}",
+                false,
+                [0, 1, 0, 1],
+            ),
+            (&tagged, &tagged_pool, "[1]", false, [0, 1, 0, 1]),
+        ];
+        for (schema, pool, source, admits, entered) in cases {
+            let value = evaluated(py, Some(&module), source);
+            let index = build_index(py, schema, &[], pool);
+            let readings = [
+                Reading::OneTestFirst,
+                Reading::TagFirst,
+                Reading::LoneBranch,
+                Reading::UnionReport,
+            ];
+            for (reading, times) in readings.into_iter().zip(entered) {
+                assert_eq!(
+                    taken(
+                        reading,
+                        (schema, &[], pool),
+                        &index,
+                        &value,
+                        WalkMode::Explain
+                    ),
+                    (admits, times),
+                    "{source} in {reading:?}"
+                );
             }
         }
     });
@@ -1716,8 +1945,8 @@ fn a_union_of_listed_patterns_is_read_by_its_table() {
     });
 }
 
-/// A parsed string or machine integer under a union of literals is answered by
-/// the union's table in a deciding walk, once for each element the walk reads,
+/// A parsed string, machine integer, boolean or `null` under a union of literals is
+/// answered by the union's table in a deciding walk, once for each element the walk reads,
 /// and its answer is the walk's: in a list it stops at the first the table
 /// refuses, and a list is read by the table found once for it. An item the
 /// table does not decide is walked. An explaining walk, one settling a
@@ -1765,7 +1994,8 @@ fn a_parsed_word_under_a_union_of_literals_is_answered_by_its_table() {
             (&words, r#"["red", "green", "blue"]"#, false, 2, 1),
             (&words, r#"["red", 8]"#, false, 2, 1),
             (&words, r#"["red", 7.0]"#, false, 1, 1),
-            (&words, r#"["red", null, true]"#, false, 1, 1),
+            (&words, r#"["red", null, true]"#, false, 2, 1),
+            (&words, r#"["red", true, 7]"#, false, 2, 1),
             (&words, "[]", true, 0, 1),
             (&union, r#""blue""#, true, 1, 0),
             (&union, r#"{"red": 7}"#, false, 0, 0),

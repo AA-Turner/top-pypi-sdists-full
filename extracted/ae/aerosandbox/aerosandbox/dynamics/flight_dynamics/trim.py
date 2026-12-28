@@ -1,10 +1,23 @@
+import warnings
 from typing import Any, Callable, Sequence
+
+import casadi as cas
 
 import numpy as _onp
 
 import aerosandbox.numpy as np
-from aerosandbox.aerodynamics import AVL, AeroBuildup, NonlinearLiftingLine
-from aerosandbox.common import ImplicitAnalysis
+from aerosandbox.numpy import _dual
+from aerosandbox.aerodynamics import (
+    AVL,
+    AeroBuildup,
+    LiftingLine,
+    NonlinearLiftingLine,
+    VortexLatticeMethod,
+)
+from aerosandbox.aerodynamics.aero_3D.stability_derivatives import (
+    _get_own_airfoil_method,
+)
+from aerosandbox.common import ImplicitAnalysis, _VectorList
 from aerosandbox.geometry import Airplane
 from aerosandbox.numpy.typing import Vectorizable
 from aerosandbox.performance import OperatingPoint
@@ -41,9 +54,9 @@ class Trim(ImplicitAnalysis):
     Attributes
     ----------
     op_point : OperatingPoint
-        The operating point in trim, with its `alpha` [deg], `beta` [deg], and angular rates `p`,
+        The operating point in trim, with its `alpha_deg` and `beta_deg`, and angular rates `p`,
         `q`, and `r` [rad/s].
-    deflections : dict[str, float | np.ndarray]
+    deflections_deg : dict[str, float | np.ndarray]
         The deflection of each control surface in `controls` [deg].
     thrust : float | np.ndarray
         The thrust [N]. Negative if the airplane needs a brake to hold this flight path.
@@ -65,7 +78,7 @@ class Trim(ImplicitAnalysis):
     >>>     mass_props=mass_props,
     >>>     controls=["Elevator"],
     >>> )
-    >>> trim.op_point.alpha, trim.deflections["Elevator"], trim.thrust, trim.aero["CD"]
+    >>> trim.op_point.alpha_deg, trim.deflections_deg["Elevator"], trim.thrust, trim.aero["CD"]
 
     Get its dynamic modes in trim:
 
@@ -83,7 +96,7 @@ class Trim(ImplicitAnalysis):
     >>>     op_point=asb.OperatingPoint(velocity=velocity),
     >>>     mass_props=mass_props,
     >>>     controls=["Elevator"],
-    >>>     flight_path_angle=glide_angle,
+    >>>     flight_path_angle_deg=glide_angle,
     >>>     opti=opti,
     >>> )
     >>> opti.subject_to(trim.thrust == 0)
@@ -99,8 +112,9 @@ class Trim(ImplicitAnalysis):
         op_point: OperatingPoint,
         mass_props: MassProperties,
         controls: Sequence[str],
-        bank_angle: Vectorizable = 0.0,
-        flight_path_angle: Vectorizable = 0.0,
+        *,
+        bank_angle_deg: Vectorizable = 0.0,
+        flight_path_angle_deg: Vectorizable = 0.0,
         analysis: Callable[..., Any] = AeroBuildup,
         g: float = 9.81,
     ):
@@ -126,10 +140,10 @@ class Trim(ImplicitAnalysis):
             The names of up to three control surfaces of the airplane that trim it. Their
             deflections in `airplane` are replaced; those of other control surfaces (e.g., flaps)
             are kept.
-        bank_angle : Vectorizable
+        bank_angle_deg : Vectorizable
             The bank angle: that of the lift vector, about the flight path. Positive is a turn to
             the right. [degrees]
-        flight_path_angle : Vectorizable
+        flight_path_angle_deg : Vectorizable
             The angle between the flight path and the horizon. Positive is a climb. [degrees]
         analysis : Callable[..., Any]
             The aerodynamics analysis, e.g., `asb.AeroBuildup`, `asb.VortexLatticeMethod`, or
@@ -175,27 +189,32 @@ class Trim(ImplicitAnalysis):
             )
 
         for name, angle in dict(
-            bank_angle=bank_angle, flight_path_angle=flight_path_angle
+            bank_angle_deg=bank_angle_deg, flight_path_angle_deg=flight_path_angle_deg
         ).items():
-            if not np.is_casadi_type(angle) and _onp.any(_onp.abs(angle) >= 90):
+            if not np.is_symbolic(angle) and _onp.any(_onp.abs(angle) >= 90):
                 raise ValueError(f"`{name}` must be between -90 and 90 degrees.")
 
         ##### Initialize
+        # Upright in AeroSandbox 5.0. Once, here: its deflected copies below count as warned, as the same wings
+        airplane._warn_of_upside_down_wings()
         self.mass_props = mass_props
         self.controls = list(controls)
-        self.bank_angle = bank_angle
-        self.flight_path_angle = flight_path_angle
+        self.bank_angle_deg = bank_angle_deg
+        self.flight_path_angle_deg = flight_path_angle_deg
         self.analysis = analysis
         self.g = g
 
         ##### Set up the unknowns
         n = max(
-            np.length(x) for x in (op_point, mass_props, bank_angle, flight_path_angle)
+            np.length(x)
+            for x in (op_point, mass_props, bank_angle_deg, flight_path_angle_deg)
         )
-        unknowns = ["alpha", *self.controls] + (["beta"] if len(controls) >= 2 else [])
+        unknowns = ["alpha_deg", *self.controls] + (
+            ["beta_deg"] if len(controls) >= 2 else []
+        )
 
         init_guess = 0.0 if n == 1 else _onp.zeros(n)
-        lower_bound = {name: -20 if name == "alpha" else -30 for name in unknowns}
+        lower_bound = {name: -20 if name == "alpha_deg" else -30 for name in unknowns}
         upper_bound = {name: 30 for name in unknowns}
 
         ##### Solve
@@ -223,7 +242,7 @@ class Trim(ImplicitAnalysis):
                 },
             )
             errors = self._get_errors()
-            if np.is_casadi_type(errors, recursive=True):
+            if np._is_symbolic(errors, recursive=True):
                 raise ValueError(
                     "The inputs contain optimization variables, so pass `opti` too: "
                     "`asb.Trim(..., opti=opti)`."
@@ -232,7 +251,39 @@ class Trim(ImplicitAnalysis):
                 [_onp.broadcast_to(error, (n,)) for error in errors], axis=1
             )
 
+        has_warned = False
+        functions = {}  # CasADi's Jacobian, made once
+
         def get_jacobian(x, errors):
+            nonlocal has_warned
+            if not isinstance(analysis, (AVL, NonlinearLiftingLine)):
+                try:
+                    return self._get_jacobian(airplane, op_point, unknowns, x)
+                except (
+                    Exception
+                ):  # Such as `_dual.NoValue`, for code that needs plain numbers
+                    pass
+                try:
+                    return self._get_jacobian(
+                        airplane, op_point, unknowns, x, "casadi", functions
+                    )
+                except Exception as error:
+                    method = _get_own_airfoil_method(error)
+                    if method is None and type(analysis) in (
+                        AeroBuildup,
+                        LiftingLine,
+                        VortexLatticeMethod,
+                    ):  # These have exact derivatives, unless an airfoil's own method needs numbers
+                        raise
+                    if method is not None and not has_warned:
+                        has_warned = True
+                        warnings.warn(
+                            f"{method} needs numbers, so finite differences give the Jacobian of `Trim`; write it "
+                            "with np.where() for an exact one.",
+                            stacklevel=4,
+                        )
+            # Differences for black boxes: AVL, `NonlinearLiftingLine`, whose solver needs numbers, or an airfoil's
+            # own method that needs numbers
             step = 0.01  # [deg]; large enough for AVL, whose output is rounded
             return _onp.stack(
                 [
@@ -247,10 +298,10 @@ class Trim(ImplicitAnalysis):
         # rejected steps, Broyden's method updates the Jacobian, which saves runs of the analysis.
         x = _onp.zeros((n, len(unknowns)))
         errors = get_errors(x)
+        analysis = self.analysis(airplane=self.airplane, op_point=self.op_point)
         jacobian = get_jacobian(x, errors)
         damping = _onp.full(n, 1e-6)
         initial_lift_slope = jacobian[:, 0, 0]
-        analysis = self.analysis(airplane=self.airplane, op_point=self.op_point)
         tolerance = 3e-5 if isinstance(analysis, AVL) else 1e-6  # AVL rounds its output
 
         if self.controls and _onp.all(
@@ -287,7 +338,9 @@ class Trim(ImplicitAnalysis):
             is_better = get_size(new_errors) < 0.99 * get_size(errors)
             jacobian = jacobian + (
                 (new_errors - errors)[:, :, None] - jacobian @ step[:, :, None]
-            ) @ step[:, None, :] / (_onp.sum(step**2, axis=1) + 1e-30).reshape(-1, 1, 1)
+            ) @ step[:, None, :] / (_onp.sum(step**2, axis=1) + 1e-30).reshape(
+                -1, 1, 1
+            )
             x = _onp.where(is_better[:, None], new_x, x)
             errors = _onp.where(is_better[:, None], new_errors, errors)
             damping = _onp.where(is_better, damping / 10, damping * 10)
@@ -328,6 +381,59 @@ class Trim(ImplicitAnalysis):
                 f"{remaining}."
             )
 
+    def _get_jacobian(
+        self,
+        airplane: Airplane,
+        op_point: OperatingPoint,
+        unknowns: list[str],
+        x: _onp.ndarray,
+        method: str = "dual",
+        functions: dict | None = None,
+    ) -> _onp.ndarray:
+        """
+        Get the derivatives of the errors by the unknowns, exact, of the shape (operating point, error, unknown).
+
+        With `method="dual"`, by one run on numbers with their derivatives (see `aerosandbox.numpy._dual`). With
+        `method="casadi"`, by CasADi's forward mode, at changes that stand for zeros. Each direction changes one unknown
+        at all operating points, which are independent. This sets the state, so set it again afterwards. CasADi's
+        Jacobian is a function of x, which is kept in `functions`, if given, for the next calls.
+        """
+        n, m = len(x), len(unknowns)
+        if method == "casadi" and functions:
+            return functions["jacobian"](x)
+        if method == "dual":
+            changes = [_dual.make(0.0, direction) for direction in _onp.eye(m)]
+            inputs = x
+        else:
+            changes = cas.MX.sym("changes", m)
+            inputs = cas.MX.sym("x", n, m)
+        self._set_state(
+            airplane,
+            op_point,
+            {
+                name: (inputs[:, i] if n > 1 else inputs[0, i]) + changes[i]
+                for i, name in enumerate(unknowns)
+            },
+        )
+        errors = self._get_errors()
+        if method == "dual":
+            return _onp.stack(
+                [
+                    _onp.broadcast_to(_dual.tangent_of(e, m).reshape(m, -1), (m, n))
+                    for e in errors
+                ],
+                axis=1,
+            ).transpose(2, 1, 0)
+        errors = cas.vertcat(*[cas.MX(e) * cas.DM.ones(n) for e in errors])
+        jacobian = cas.jtimes(errors, changes, cas.DM.eye(m))
+        jacobian = cas.Function("jacobian", [inputs, changes], [jacobian])
+        get = lambda x: (
+            _onp.array(jacobian(x, _onp.zeros(m))).reshape(-1, n, m).transpose(1, 0, 2)
+        )
+        if functions is not None:
+            functions["jacobian"] = get
+        return get(x)
+
     def _set_state(
         self,
         airplane: Airplane,
@@ -337,20 +443,22 @@ class Trim(ImplicitAnalysis):
         """
         Set the attributes that describe the flight condition, for given values of the unknowns.
         """
-        self.deflections = {name: solution[name] for name in self.controls}
-        self.airplane = airplane.with_control_deflections(self.deflections)
+        self.deflections_deg = {name: solution[name] for name in self.controls}
+        self.airplane = airplane.with_control_deflections(
+            deflections_deg=self.deflections_deg
+        )
         self.airplane.xyz_ref = list(self.mass_props.xyz_cg)
 
         self.op_point = op_point.copy()
-        self.op_point.alpha = solution["alpha"]
-        self.op_point.beta = solution.get("beta", op_point.beta)
+        self.op_point.alpha_deg = solution["alpha_deg"]
+        self.op_point.beta_deg = solution.get("beta_deg", op_point.beta_deg)
 
         # In a steady turn, the airplane rotates about the vertical, which is in wind axes:
-        turn_rate = self.g * np.tand(self.bank_angle) / op_point.velocity  # [rad/s]
+        turn_rate = self.g * np.tand(self.bank_angle_deg) / op_point.velocity  # [rad/s]
         down = (
-            -np.sind(self.flight_path_angle),
-            np.cosd(self.flight_path_angle) * np.sind(self.bank_angle),
-            np.cosd(self.flight_path_angle) * np.cosd(self.bank_angle),
+            -np.sind(self.flight_path_angle_deg),
+            np.cosd(self.flight_path_angle_deg) * np.sind(self.bank_angle_deg),
+            np.cosd(self.flight_path_angle_deg) * np.cosd(self.bank_angle_deg),
         )
         self.op_point.p, self.op_point.q, self.op_point.r = self.op_point.convert_axes(
             *[turn_rate * component for component in down],
@@ -360,7 +468,7 @@ class Trim(ImplicitAnalysis):
 
         self.aero = self._run_analysis(lambda analysis: analysis.run())
         self.thrust = self.aero["D"] + self.mass_props.mass * self.g * np.sind(
-            self.flight_path_angle
+            self.flight_path_angle_deg
         )
 
     def _get_errors(self) -> list[Vectorizable]:
@@ -368,7 +476,9 @@ class Trim(ImplicitAnalysis):
         Get the errors of the equations, as coefficients (e.g., of `CL`), which are zero in trim.
         """
         weight = self.mass_props.mass * self.g
-        lift = weight * np.cosd(self.flight_path_angle) / np.cosd(self.bank_angle)
+        lift = (
+            weight * np.cosd(self.flight_path_angle_deg) / np.cosd(self.bank_angle_deg)
+        )
 
         ### Gyroscopic moments, in body axes. (The mass properties are in geometry axes.)
         p, q, r = self.op_point.p, self.op_point.q, self.op_point.r
@@ -413,7 +523,9 @@ class Trim(ImplicitAnalysis):
         results = []
         for i in range(n):
             airplane = self.airplane.with_control_deflections(
-                {name: get_item(x, i) for name, x in self.deflections.items()}
+                deflections_deg={
+                    name: get_item(x, i) for name, x in self.deflections_deg.items()
+                }
             )
             airplane.xyz_ref = [get_item(x, i) for x in self.airplane.xyz_ref]
             op_point = self.op_point.get_new_instance_with_state(
@@ -423,12 +535,16 @@ class Trim(ImplicitAnalysis):
 
         def is_numeric(value):  # Not, e.g., the results of single wings
             return (
-                np.is_casadi_type(value) or _onp.asarray(value).dtype.kind in "fi"
+                np.is_symbolic(value)
+                or _dual.contains(value)
+                or _onp.asarray(value).dtype.kind in "fi"
             ) and np.length(value) in (1, 3)
 
         def stack(values):
             if np.length(values[0]) == 3:  # A vector, such as "F_g"
-                return [stack([value[i] for value in values]) for i in range(3)]
+                return _VectorList(
+                    stack([value[i] for value in values]) for i in range(3)
+                )
             return np.array([np.reshape(value, -1)[0] for value in values])
 
         return {

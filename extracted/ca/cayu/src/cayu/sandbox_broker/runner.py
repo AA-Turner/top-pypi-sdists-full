@@ -22,6 +22,7 @@ from typing import Any, BinaryIO, Protocol, TypeVar, cast
 
 from cayu._task_wait import run_thread_to_completion
 from cayu._validation import canonical_durable_json_bytes
+from cayu.environments._dependency_install import CodingDependencyInstaller
 from cayu.environments.admission import (
     ExecutionAdmissionCandidate,
     ExecutionCapabilityClaim,
@@ -44,6 +45,7 @@ from cayu.runners.base import (
     ExecCommand,
     ExecResult,
     Runner,
+    RunnerClosedError,
     RunnerCommandRecord,
     RunnerExecutionAdmissionObserver,
     RunnerInteractiveProcess,
@@ -323,6 +325,9 @@ class BrokeredSandboxRunner(Runner):
         self.destroy_on_close = destroy_on_close
         self.poll_wait_seconds = poll_wait_seconds
         self.toolchain_profile_fingerprint = toolchain_profile_fingerprint
+        #: What this sandbox has installed for a ``repository_locks`` toolchain
+        #: profile, set by the factory; None for every other session.
+        self.dependency_installer: CodingDependencyInstaller | None = None
         self.toolchain_executables = tuple(sorted(set(executables)))
         self._toolchain_evidence: tuple[ExecutionExecutableEvidence, ...] = ()
         self._toolchain_refresh_lock = asyncio.Lock()
@@ -680,7 +685,7 @@ class BrokeredSandboxRunner(Runner):
         """
 
         if self._closed or self._closing:
-            raise RuntimeError("BrokeredSandboxRunner is closed.")
+            raise RunnerClosedError("BrokeredSandboxRunner is closed.")
         if (
             self._exec_poisoned
             or self._command_cleanups_pending

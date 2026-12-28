@@ -1,0 +1,34 @@
+"""
+Main interface for account-access-runtime service.
+
+[Documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_account_access_runtime/)
+
+Copyright 2026 Vlad Emelianov
+
+Usage::
+
+    ```python
+    from aiobotocore.session import get_session
+    from types_aiobotocore_account_access_runtime import (
+        AccountAccessRuntimeClient,
+        Client,
+        ListRolesPaginator,
+    )
+
+    session = get_session()
+    async with session.create_client("account-access-runtime") as client:
+        client: AccountAccessRuntimeClient
+        ...
+
+
+    list_roles_paginator: ListRolesPaginator = client.get_paginator("list_roles")
+    ```
+"""
+
+from .client import AccountAccessRuntimeClient
+from .paginator import ListRolesPaginator
+
+Client = AccountAccessRuntimeClient
+
+
+__all__ = ("AccountAccessRuntimeClient", "Client", "ListRolesPaginator")

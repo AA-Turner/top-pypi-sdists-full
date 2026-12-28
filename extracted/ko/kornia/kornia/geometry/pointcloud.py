@@ -42,6 +42,9 @@ from typing import BinaryIO, Dict, List, NamedTuple, Optional, Tuple
 
 import torch
 
+from kornia.core.external import _require_numpy
+from kornia.core.external import numpy as np
+
 __all__ = [
     "load_pointcloud_ply",
     "load_pointcloud_ply_binary",
@@ -140,6 +143,7 @@ def save_pointcloud_ply_binary(filename: str | os.PathLike[str], pointcloud: tor
           point :math:`(X, Y, Z)`.
 
     Raises:
+        ImportError: if the point cloud is nonempty and NumPy is missing. Install ``kornia[io]``.
         TypeError: if ``filename`` is not a ``str`` or ``os.PathLike[str]`` ending in ``.ply``, if ``pointcloud`` is
             not a tensor, or if it has fewer than two dimensions or a last dimension other than 3.
 
@@ -162,6 +166,14 @@ def save_pointcloud_ply_binary(filename: str | os.PathLike[str], pointcloud: tor
     xyz = pointcloud.reshape(-1, 3)
     num_points = xyz.shape[0]
 
+    # Finish the NumPy conversion before truncating the file. PyTorch can lack NumPy support
+    # even with NumPy installed if it was installed after PyTorch initialized.
+    payload = None
+    if num_points > 0:
+        _require_numpy()
+        arr = xyz.detach().cpu().to(torch.float64).contiguous()
+        payload = arr.numpy(force=True).astype("<f8", copy=False)
+
     with open(filename, "wb") as f:
         # Write PLY header : Binary version
         header = [
@@ -176,19 +188,9 @@ def save_pointcloud_ply_binary(filename: str | os.PathLike[str], pointcloud: tor
         ]
         f.writelines(s.encode("utf-8") for s in header)
 
-        if num_points > 0:
-            # Move to CPU, convert to float64 for matching 'double' in header
-            arr = xyz.detach().cpu().to(torch.float64).reshape(-1)
-
-            # Convert to array.array for efficient byte-level handling
-            data_array = array.array("d", arr.tolist())
-
-            # Ensure little-endian
-            if sys.byteorder == "big":
-                data_array.byteswap()
-
-            # Write binary data in a single operation for I/O efficiency
-            f.write(data_array.tobytes())
+        if payload is not None:
+            # Write the contiguous float64 storage without another full payload bytes object.
+            f.write(memoryview(payload).cast("B"))
 
 
 class _PlyElement(NamedTuple):
@@ -399,7 +401,7 @@ def load_pointcloud_ply(filename: str | os.PathLike[str], header_size: Optional[
             except ValueError as exc:
                 raise ValueError(f"PLY file {filename!r} has a non-numeric coordinate on vertex {row}: {exc}.") from exc
 
-    return torch.tensor(points, dtype=torch.float32).reshape(-1, 3)
+    return torch.tensor(points, dtype=torch.float32, device="cpu").reshape(-1, 3)
 
 
 def load_pointcloud_ply_binary(filename: str | os.PathLike[str], header_size: Optional[int] = None) -> torch.Tensor:
@@ -428,6 +430,7 @@ def load_pointcloud_ply_binary(filename: str | os.PathLike[str], header_size: Op
         :math:`N` is the declared vertex count.
 
     Raises:
+        ImportError: if the vertex layout needs NumPy and it is missing. Install ``kornia[io]``.
         TypeError: if ``filename`` is not a ``str`` or ``os.PathLike[str]`` ending in ``.ply``.
         ValueError: if the file does not exist or does not start with a well-formed PLY header; if it is an ASCII
             PLY file; if it has no ``vertex`` element or no ``x``, ``y`` or ``z`` vertex property; if a ``list``
@@ -475,7 +478,7 @@ def load_pointcloud_ply_binary(filename: str | os.PathLike[str], header_size: Op
             )
 
     if vertex.count == 0:
-        return torch.empty((0, 3), dtype=torch.float32)
+        return torch.empty((0, 3), dtype=torch.float32, device="cpu")
 
     scalar_types = {scalar_type for _, scalar_type in vertex.properties}
     if len(scalar_types) == 1:
@@ -489,6 +492,13 @@ def load_pointcloud_ply_binary(filename: str | os.PathLike[str], header_size: Op
             # Advanced indexing already copies out of the buffer, so the result never aliases ``values``.
             return table[:, list(xyz)].to(torch.float32)
 
-    # Mixed layout (or an unsigned type torch cannot hold): unpack row by row.
-    rows = struct.iter_unpack(vertex_format, data)
-    return torch.tensor([[row[i] for i in xyz] for row in rows], dtype=torch.float32)
+    # Read mixed layouts in bulk, including interleaved colours and unsigned
+    # coordinates, instead of building Python objects for every property/row.
+    layout = np.dtype([(f"p{i}", endian + code) for i, code in enumerate(vertex_format[1:])])
+    table = np.frombuffer(data, dtype=layout, count=vertex.count)
+    points = np.empty((vertex.count, 3), dtype=np.float32)
+    # Match torch's conversion to float32 for double values outside its range.
+    with np.errstate(over="ignore", invalid="ignore", under="ignore"):
+        for column, index in enumerate(xyz):
+            points[:, column] = table[f"p{index}"]
+    return torch.from_numpy(points)

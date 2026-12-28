@@ -39,12 +39,12 @@ from .parameters import (
     LOWEST_HIT_RATIO,
 )
 
-#----------------------------------------------------------------------------
+# ---------------------------------------------------------------------------
 # Initialization code.
 # The numpy API requires this function to be called before
 # using any numpy facilities in an extension module.
 import_array()
-#----------------------------------------------------------------------------
+# ---------------------------------------------------------------------------
 
 
 # ------- Minimalist NodeCache for nodes in PyTables ---------
@@ -56,12 +56,12 @@ import_array()
 # Thanks to the above behaviour, the next code has been stripped down
 # to a bare minimum (the info in cache is kept in just 2 lists).
 
-#*********************** Important note! *****************************
+# *********************** Important note! *****************************
 # The code behind has been carefully tuned to serve the needs of
 # PyTables cache for nodes. As a consequence, it is no longer
 # appropriate as a general LRU cache implementation. You have been
 # warned!.  F. Alted 2006-08-08
-#*********************************************************************
+# *********************************************************************
 
 
 cdef class NodeCache:
@@ -76,7 +76,7 @@ cdef class NodeCache:
     """
 
     if nslots < 0:
-      raise ValueError("Negative number (%s) of slots!" % nslots)
+      raise ValueError(f"Negative number ({nslots}) of slots!")
     self.nslots = nslots
     self.nextslot = 0
     self.nodes = []
@@ -127,14 +127,14 @@ cdef class NodeCache:
     if PyUnicode_Check(path):
         # Start looking from the trailing values (most recently used)
         for i from self.nextslot > i >= 0:
-          #if strcmp(<char *>encoded_path, <char *>self.paths[i]) == 0:
+          # if strcmp(<char *>encoded_path, <char *>self.paths[i]) == 0:
           if PyUnicode_Compare(path, self.paths[i]) == 0:
             nslot = i
             break
     else:
         # Start looking from the trailing values (most recently used)
         for i from self.nextslot > i >= 0:
-          #if strcmp(<char *>path, <char *>self.paths[i]) == 0:
+          # if strcmp(<char *>path, <char *>self.paths[i]) == 0:
           if PyUnicode_Check(self.paths[i]):
             compare = PyUnicode_Compare(path, self.paths[i])
           else:
@@ -178,7 +178,7 @@ cdef class NodeCache:
     return iter(copy)
 
   def __repr__(self):
-    return "<%s (%d elements)>" % (str(self.__class__), len(self.paths))
+    return f"<{self.__class__} ({len(self.paths)} elements)>"
 
 
 ########################################################################
@@ -191,16 +191,21 @@ cdef class BaseCache:
   def __init__(self, long nslots, object name):
 
     if nslots < 0:
-      raise ValueError("Negative number (%s) of slots!" % nslots)
-    self.setcount = 0;  self.getcount = 0;  self.containscount = 0
-    self.enablecyclecount = 0;  self.disablecyclecount = 0
+      raise ValueError(f"Negative number ({nslots}) of slots!")
+    self.setcount = 0
+    self.getcount = 0
+    self.containscount = 0
+    self.enablecyclecount = 0
+    self.disablecyclecount = 0
     self.iscachedisabled = False  # Cache is enabled by default
     self.disableeverycycles = DISABLE_EVERY_CYCLES
     self.enableeverycycles = ENABLE_EVERY_CYCLES
     self.lowesthr = LOWEST_HIT_RATIO
-    self.nprobes = 0.0;  self.hitratio = 0.0
+    self.nprobes = 0.0
+    self.hitratio = 0.0
     self.nslots = nslots
-    self.seqn_ = 0;  self.nextslot = 0
+    self.seqn_ = 0
+    self.nextslot = 0
     self.name = name
     self.incsetcount = False
     # The array for keeping the access times (using long ints here)
@@ -211,7 +216,7 @@ cdef class BaseCache:
     return self.nslots
 
   # Machinery for determining whether the hit ratio is being effective
-  # or not.  If not, the cache will be disabled. The efficency will be
+  # or not.  If not, the cache will be disabled. The efficiency will be
   # checked every cycle (the time that the cache would be refilled
   # completely).  In situations where the cache is not being re-filled
   # (i.e. it is not enabled) for a long time, it is forced to be
@@ -221,7 +226,6 @@ cdef class BaseCache:
   # F. Alted 2006-08-09
   cdef int checkhitratio(self):
     cdef double hitratio
-    cdef long nslot
 
     if self.setcount > self.nslots:
       self.disablecyclecount = self.disablecyclecount + 1
@@ -230,9 +234,13 @@ cdef class BaseCache:
       hitratio = <double>self.getcount / self.containscount
       self.hitratio = self.hitratio + hitratio
       # Reset the hit counters
-      self.setcount = 0;  self.getcount = 0;  self.containscount = 0
-      if (not self.iscachedisabled and
-          self.disablecyclecount >= self.disableeverycycles):
+      self.setcount = 0
+      self.getcount = 0
+      self.containscount = 0
+      if (
+        not self.iscachedisabled
+        and self.disablecyclecount >= self.disableeverycycles
+      ):
         # Check whether the cache is being effective or not
         if hitratio < self.lowesthr:
           # Hit ratio is low. Disable the cache.
@@ -260,7 +268,8 @@ cdef class BaseCache:
       return False
     # Increment setitem because it can be that .setitem() doesn't
     # get called after calling this.
-    self.setcount = self.setcount + 1;  self.incsetcount = True
+    self.setcount = self.setcount + 1
+    self.incsetcount = True
     if self.iscachedisabled:
       if self.setcount == self.nslots:
         # The cache *could* be enabled in the next setitem operation
@@ -282,8 +291,7 @@ cdef class BaseCache:
     return self.seqn_
 
   def __repr__(self):
-    return "<%s(%s) (%d elements)>" % (self.name, str(self.__class__),
-                                       self.nslots)
+    return f"<{self.name}({self.__class__}) ({self.nslots} elements)>"
 
 
 ########################################################################
@@ -300,8 +308,9 @@ cdef class ObjectNode:
     self.nslot = nslot
 
   def __repr__(self):
-    return "<%s %s (slot #%s) => %s>" % (self.__class__, self.key, self.nslot,
-                                         self.object)
+    return (
+      f"<{self.__class__} {self.key} (slot #{self.nslot}) => {self.object}>"
+    )
 
 
 ########################################################################
@@ -363,17 +372,23 @@ cdef class ObjectCache(BaseCache):
 
   # Update a slot
   cdef updateslot_(self, long nslot, long size, object key, object value):
-    cdef ObjectNode node, oldnode
+    cdef ObjectNode node
     cdef long nslot1, nslot2
-    cdef object lruidx
 
     assert nslot < self.nslots, "Number of nodes exceeding cache capacity."
     # Remove the previous nslot
     self.removeslot_(nslot)
     # Protection against too large data cache size
     while size + self.cachesize > self.maxcachesize:
-      # Remove the LRU node among the 10 largest ones
+      # Remove the LRU node among the 10 largest ones.
+      # Only consider occupied slots (size > 0): empty slots have atime 0,
+      # which is always less than any occupied slot's atime (>= 1), so
+      # argmin would always pick an empty slot, making removeslot_ a no-op
+      # and causing an infinite loop when fewer than 10 slots are occupied.
       largidx = self.sizes.argsort()[-10:]
+      largidx = largidx[self.sizes[largidx] > 0]
+      if len(largidx) == 0:
+        break  # cachesize bookkeeping error; exit to avoid infinite loop
       nslot1 = self.atimes[largidx].argmin()
       nslot2 = largidx[nslot1]
       self.removeslot_(nslot2)
@@ -459,25 +474,25 @@ cdef class ObjectCache(BaseCache):
       hitratio = self.hitratio / self.nprobes
     else:
       hitratio = <double>self.getcount / self.containscount
-    return """<%s(%s)
-  (%d maxslots, %d slots used, %.3f KB cachesize,
-  hit ratio: %.3f, disabled? %s)>
-  """ % (self.name, str(self.__class__), self.nslots, self.nextslot,
-         self.cachesize / 1024., hitratio, self.iscachedisabled)
+    return f"""<{self.name}({self.__class__})
+  ({self.nslots} maxslots, {self.nextslot} slots used, \
+{self.cachesize / 1024.:.3f} KB cachesize,
+  hit ratio: {hitratio:.3f}, disabled? {self.iscachedisabled})>
+  """
 
 
-###################################################################
+# ##################################################################
 #  Minimalistic LRU cache implementation for numerical data
-###################################################################
+# ##################################################################
 # The next code is more efficient in situations where efficiency is low.
-###################################################################
+# ##################################################################
 
-#*********************** Important note! ****************************
+# *********************** Important note! ****************************
 # The code behind has been carefully tuned to serve the needs of
 # caching numerical data. As a consequence, it is no longer appropriate
 # as a general LRU cache implementation. You have been warned!.
 # F. Alted 2006-08-09
-#********************************************************************
+# ********************************************************************
 
 cdef class NumCache(BaseCache):
   """Least-Recently-Used (LRU) cache specific for Numerical data."""
@@ -497,7 +512,8 @@ cdef class NumCache(BaseCache):
 
     cdef long nslots
 
-    nslots = shape[0];  self.slotsize = shape[1]
+    nslots = shape[0]
+    self.slotsize = shape[1]
     if nslots >= 1<<16:
       # nslots can't be higher than 2**16. Will silently trunk the number.
       nslots = <long>((1<<16)-1)  # Cast makes cython happy here
@@ -507,8 +523,9 @@ cdef class NumCache(BaseCache):
     # The cache object where all data will go
     # The last slot is to allow the setitem1_ method to still return
     # a valid scratch area for writing purposes
-    self.cacheobj = <ndarray>np.empty(shape=(nslots+1, self.slotsize),
-                                         dtype=dtype)
+    self.cacheobj = <ndarray>np.empty(
+      shape=(nslots+1, self.slotsize), dtype=dtype
+    )
     self.rcache = PyArray_DATA(self.cacheobj)
     # The array for keeping the keys of slots
     self.keys = <ndarray>(-np.ones(shape=nslots, dtype=np.int64))
@@ -626,16 +643,8 @@ cdef class NumCache(BaseCache):
       hitratio = <double>self.getcount / self.containscount
     else:
       hitratio = np.nan
-    return """<%s(%s)
-  (%d maxslots, %d slots used, %.3f KB cachesize,
-  hit ratio: %.3f, disabled? %s)>
-  """ % (self.name, str(self.__class__), self.nslots, self.nextslot,
-         cachesize, hitratio, self.iscachedisabled)
-
-
-## Local Variables:
-## mode: python
-## py-indent-offset: 2
-## tab-width: 2
-## fill-column: 78
-## End:
+    return f"""<{self.name}({self.__class__})
+  ({self.nslots} maxslots, {self.nextslot} slots used, \
+{cachesize:.3f} KB cachesize,
+  hit ratio: {hitratio:.3f}, disabled? {self.iscachedisabled})>
+  """

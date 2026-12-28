@@ -1914,6 +1914,16 @@ def train_create(
     max_usd: float | None = typer.Option(
         None, "--max-usd", min=0.01, help="Train as long as this many dollars buys, instead."
     ),
+    mode: str | None = typer.Option(
+        None, "--mode",
+        help="Training mode: full (default) or fast (LoRA adapter fine-tuning, merged into "
+        "standard deployable weights on supported bases).",
+    ),
+    tier: str | None = typer.Option(
+        None, "--tier", hidden=True,
+        help="Compute tier: standard (lower cost; may briefly pause and resume automatically) or "
+        "express (dedicated capacity, uninterrupted).",
+    ),
     rtc: bool = typer.Option(
         False, "--rtc", help="Train with real-time chunking (RTC) where the base offers it "
         "(flux-3-action-base and praxis-1-base: experimental, off by default)."
@@ -2138,6 +2148,10 @@ def train_create(
         raise typer.BadParameter("--base-step goes with --base tr_…")
     if normalization not in (None, "auto", "inherit", "recompute"):
         raise typer.BadParameter("--normalization: auto, inherit or recompute")
+    if mode not in (None, "full", "fast"):
+        raise typer.BadParameter("--mode must be full or fast", param_hint="'--mode'")
+    if tier not in (None, "standard", "express"):
+        raise typer.BadParameter("--tier must be standard or express", param_hint="'--tier'")
     if schedule not in (None, "cosine", "constant"):
         raise typer.BadParameter("--schedule: cosine or constant")
     no_hardware_check = no_hardware_check or no_clean  # the older, hidden spelling
@@ -2162,7 +2176,7 @@ def train_create(
         raise typer.BadParameter(str(error)) from None
     run = _run_train(
         run_create, dataset=dataset[0] if len(dataset) == 1 else dataset, base=base,
-        steps=steps, max_usd=max_usd,
+        steps=steps, max_usd=max_usd, training_mode=mode, compute_tier=tier,
         rtc=_rtc_choice(rtc, no_rtc),
         name=name, notes=notes, hf_token=hf_token, learning_rate=learning_rate, prompt=prompt,
         hardware_check=not no_hardware_check, trim_idle=not no_trim_idle,
@@ -2541,6 +2555,13 @@ def train_extend(
     normalization: str | None = typer.Option(
         None, "--normalization", help="Normalization mode: auto, inherit, or recompute.",
     ),
+    mode: str | None = typer.Option(
+        None, "--mode", help="Training mode override: full or fast (default: inherit parent).",
+    ),
+    tier: str | None = typer.Option(
+        None, "--tier", hidden=True,
+        help="Compute tier override: standard or express (default: inherit).",
+    ),
     name: str | None = typer.Option(None, "--name", help="Optional name for the extension run."),
     auto_deploy: bool = typer.Option(
         False, "--auto-deploy", help="Auto-deploy the first usable checkpoint of the extension.",
@@ -2561,6 +2582,10 @@ def train_extend(
         raise typer.BadParameter("Pass --steps or --max-usd, not both.")
     if normalization not in (None, "auto", "inherit", "recompute"):
         raise typer.BadParameter("--normalization must be auto, inherit, or recompute.")
+    if mode not in (None, "full", "fast"):
+        raise typer.BadParameter("--mode must be full or fast", param_hint="'--mode'")
+    if tier not in (None, "standard", "express"):
+        raise typer.BadParameter("--tier must be standard or express", param_hint="'--tier'")
     run = _run_train(
         run_extend,
         run_id=run_id,
@@ -2569,6 +2594,8 @@ def train_extend(
         base_step=step,
         learning_rate=learning_rate,
         normalization=normalization,
+        training_mode=mode,
+        compute_tier=tier,
         name=name,
         auto_deploy=auto_deploy,
         auto_pause_on_guardrail=auto_pause_on_guardrail,
@@ -3334,11 +3361,14 @@ def _inspect_robots_recorder(embodiment, *, model, instruction, task, epochs, lo
 
 def _register_robot_commands() -> None:
     from dreamscale.embodiments import EMBODIMENTS
+    from dreamscale.record_cmd import record_command, run_custom_command
 
     for name, embodiment in EMBODIMENTS.items():
         run_app.command(name, cls=SteadySendCommand, hidden=embodiment.hidden)(
             _robot_run_command(embodiment)
         )
+    run_app.command("custom")(run_custom_command)
+    app.command("record")(record_command)
 
 
 _register_robot_commands()

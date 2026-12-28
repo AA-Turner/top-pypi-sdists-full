@@ -35,12 +35,11 @@ from shipmill.errors import ReleaseError
 from shipmill.forge.change_check import head_branch
 from shipmill.item_list import Blocker, Listing, Source
 
-from .old_tick import walked_decision
 from .prompt_text import prompt
 from .test_gate_walk import DECIDED, NEEDS_PR, NOW, REPO, WAITING
 from .test_gate_walk import Source as Tiers
 from .test_state_from_labels import item
-from .tick_cases import walk
+from .tick_parts import walk, walked_decision
 from .watch_lines import parse_findings
 
 DAY = dt.timedelta(hours=24)
@@ -113,7 +112,7 @@ def test_s130_1_every_holding_clause_comes_in_its_order_with_reason_clears_and_h
     ]
 
 
-# -- S-130-2: the blocker clause, from the list read's relations and text-wait lines
+# -- S-130-2: the blocker clause, from the list read's relations and recorded waits
 
 
 @pytest.mark.parametrize("source", [Source.RELATION, Source.LINE])

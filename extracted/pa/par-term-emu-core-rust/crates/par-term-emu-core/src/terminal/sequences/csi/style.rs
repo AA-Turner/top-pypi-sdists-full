@@ -83,8 +83,8 @@ fn query_modify_other_keys(keyboard: &KeyboardState, params: &Params, response: 
 /// pen.
 fn reset_sgr(attrs: &mut TextAttributes, theme: &ColorThemeState) {
     attrs.flags = CellFlags::default();
-    attrs.fg = theme.default_fg;
-    attrs.bg = theme.default_bg;
+    attrs.fg = theme.pen_fg();
+    attrs.bg = theme.pen_bg();
     attrs.underline_color = None;
     attrs.border_id = 0;
 }
@@ -118,10 +118,7 @@ fn apply_sgr_param(
             attrs.flags.set_dim(false);
         }
         23 => attrs.flags.set_italic(false),
-        24 => {
-            attrs.flags.set_underline(false);
-            attrs.flags.underline_style = crate::cell::UnderlineStyle::None;
-        }
+        24 => attrs.flags.set_straight_underline(false),
         25 => attrs.flags.set_blink(false),
         27 => attrs.flags.set_reverse(false),
         28 => attrs.flags.set_hidden(false),
@@ -139,14 +136,14 @@ fn apply_sgr_param(
                 attrs.fg = color;
             }
         }
-        39 => attrs.fg = theme.default_fg,
+        39 => attrs.fg = theme.pen_fg(),
         40..=47 => attrs.bg = Color::Named(NamedColor::from_u8((param - 40) as u8)),
         48 => {
             if let Some(color) = parse_extended_color(param_slice, iter) {
                 attrs.bg = color;
             }
         }
-        49 => attrs.bg = theme.default_bg,
+        49 => attrs.bg = theme.pen_bg(),
         58 => {
             // Set underline color: the colon form (`58:5:n`, `58:2::r:g:b`) or the
             // semicolon form (`58;5;n`, `58;2;r;g;b`), as 38 and 48 take both.

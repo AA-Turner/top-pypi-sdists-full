@@ -1,4 +1,4 @@
-//! Cargo-front-door pre-flight: probe the daemon's `cook_index_v1`
+//! Cargo-front-door pre-flight: probe the daemon's `cook_index_v2`
 //! for a match and hydrate the workspace `target/` tree on hit
 //! (issue #578, meta #579).
 //!
@@ -27,32 +27,8 @@ use crate::core::{
 use crate::daemon::client::{self, CookLookupOutcome};
 use kernal_api::log::tracing;
 use soldr_core::cargo_args::{CargoProfile, ParsedCargoInvocation};
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
-
-/// Env var that overrides both file-level settings. `0`/`false`/`no`/
-/// `off` disables; anything else (including unset → fall through to
-/// the config files) leaves the choice to the next layer.
-pub const SOLDR_COOK_AUTO_HYDRATE_ENV: &str = "SOLDR_COOK_AUTO_HYDRATE";
-
-/// Soldr-private channel by which `soldr cook` publishes the target triple
-/// its own cook is scoped to, for the front-door invocations it makes
-/// in-process (soldr#3043).
-///
-/// Needed because Phase 1 of `soldr cook` is `cargo chef prepare`, whose argv
-/// carries **no** `--target` (cargo-chef's `prepare` does not accept one — see
-/// `build_chef_prepare_args` in `cook_indexing.rs`). That invocation is still
-/// "build-like" to the front door, so the pre-flight below runs for it, and
-/// with only the argv to go on it would extract a `--target`-scoped archive
-/// into the bare `target/` root: a full duplicate extraction into a directory
-/// Cargo never reads for a `--target` build, which also drops the warm-cook
-/// marker outside `resolve_cook_target_dir` so soldr#621's Phase-2
-/// short-circuit could never fire.
-///
-/// Never set by a user; `soldr cook` sets it for itself and an explicit
-/// `--target` in argv still wins.
-pub const SOLDR_COOK_HYDRATE_TARGET_ENV: &str = "SOLDR_COOK_HYDRATE_TARGET";
 
 /// Conservative decision for a cooked-artifact restore. Unknown historical
 /// values always skip instead of gambling CI wall time on a nominal hit.
@@ -145,8 +121,8 @@ fn is_cook_performance_miss(restore_elapsed_ms: u64, compile_duration_ms: u64) -
 /// (missing manifest, missing Cargo.lock, daemon down, parse failure,
 /// SHA mismatch, extract failure) silently returns to the caller so
 /// cargo runs normally.
-pub fn maybe_hydrate(args: &[String], paths: &SoldrPaths, rustc: &Path) {
-    let _ = try_hydrate(args, paths, rustc);
+pub async fn maybe_hydrate(args: &[String], paths: &SoldrPaths, rustc: &Path) {
+    let _ = try_hydrate(args, paths, rustc).await;
 }
 
 /// Whether computing a cook lookup key can still pay off.
@@ -184,7 +160,7 @@ fn lookup_worthwhile_from_status(
 }
 
 #[expect(clippy::too_many_lines, reason = "baseline, zackees/ci.yml#229")]
-fn try_hydrate(args: &[String], paths: &SoldrPaths, rustc: &Path) -> Option<()> {
+async fn try_hydrate(args: &[String], paths: &SoldrPaths, rustc: &Path) -> Option<()> {
     if super::subcommand::cargo_args_targets(args).nth(1).is_some() {
         return None;
     }
@@ -243,9 +219,8 @@ fn try_hydrate(args: &[String], paths: &SoldrPaths, rustc: &Path) -> Option<()> 
         .and_then(|m| m.channel)
         .unwrap_or_default();
     let rustc_version = rustc_version_for_hydrate(rustc)?;
-    let origin = origin_url(&manifest_dir);
-
-    let lineage = branch_lineage(&manifest_dir);
+    let (origin, lineage) =
+        kernal_api::rt::tokio::join!(origin_url(&manifest_dir), branch_lineage(&manifest_dir));
     let outcome = client::cook_lookup_with_branch_lineage(
         &sock,
         recipe_hash,
@@ -510,32 +485,20 @@ pub(crate) fn cook_index_profile_name(profile: &str) -> &str {
 
 /// Resolve the extraction root for a hydrated cook archive.
 ///
-/// The packed archive (PR 2) records entries with the profile dir
-/// as the leading component (`release/`, `debug/`, ...). With no
-/// `--target`, that means the bare `target/` directory is the right
-/// extraction root and the packed paths fall into place. But with
-/// `--target X`, `soldr cook`'s pack source is `target/X/<profile>`
-/// (see `resolve_cook_target_dir` in `cook.rs`), so the extraction
-/// root must be `target/X` for the same entries to land where cargo
-/// actually reads them (soldr#3043). We key this off the LITERAL
-/// presence of `--target` in argv, not [`resolve_target_triple`],
-/// because that is what determined the packer's source directory.
+/// Packed archives record entries with the profile directory as the leading
+/// component (`release/`, `debug/`, ...). Without `--target`, bare `target/`
+/// is the extraction root; with `--target X`, `soldr cook` packs from
+/// `target/X/<profile>` (`resolve_cook_target_dir` in `cook.rs`), so the
+/// extraction root must be `target/X` (soldr#3043). Keyed off the literal
+/// `--target` in argv (with [`SOLDR_COOK_HYDRATE_TARGET_ENV`] as the fallback
+/// via [`explicit_target_scope`] for `soldr cook`'s `cargo chef prepare`),
+/// not [`resolve_target_triple`].
 ///
-/// The one caller whose argv cannot carry `--target` is `soldr cook`'s
-/// own Phase-1 `cargo chef prepare`; it announces the cook's target
-/// scope through [`SOLDR_COOK_HYDRATE_TARGET_ENV`] instead, which
-/// [`explicit_target_scope`] consults after the argv.
-///
-/// Residual asymmetry this does NOT fix: [`resolve_target_triple`]
-/// (used to build the index LOOKUP key) falls back to the detected
-/// host triple when `--target` is absent, so a plain `cargo build`
-/// on a host machine can still match an archive that was cooked with
-/// `--target <host>` and extract it at bare `target/` instead of
-/// `target/<host>/`. For a plain `cargo build` that IS the directory
-/// cargo reads, so the restore is still useful; closing the key/scope
-/// mismatch properly needs an archive-format or index-schema decision,
-/// not a fix here. Should be filed as a `research:` issue per
-/// CLAUDE.md's Agent Code-Smell Reporting Rule.
+/// Known key/scope asymmetry: [`resolve_target_triple`] (used for index
+/// lookup) falls back to the host triple when `--target` is absent, so a
+/// plain `cargo build` can match an archive cooked with `--target <host>`
+/// and extract it into bare `target/` (where cargo reads for an unscoped
+/// host build). Closing that mismatch requires an index/archive-schema change.
 fn resolve_target_dir(manifest_dir: &Path, args: &[String]) -> PathBuf {
     let root = if let Some(env_dir) = crate::core::EnvKey::CargoTargetDir.get_os() {
         let p = PathBuf::from(&env_dir);

@@ -26,7 +26,6 @@ from typing import Any
 import pytest
 
 from shipmill.agent_marker import MARKER, PAIR, carries
-from shipmill.app_login import UrllibWeb
 from shipmill.commands import state_upstream
 from shipmill.domain.items.link import LinkKind
 from shipmill.domain.items.origin import Origin
@@ -35,8 +34,10 @@ from shipmill.forge.chain_reads import items_query
 from shipmill.forge.gh_merge import named_repo
 from shipmill.forge.gh_product import product_refusal
 from shipmill.forge.item_hub import VIEWER
+from shipmill.forge.person_login import UrllibWeb
 from shipmill.forge.writer import AppReach
 from shipmill.ops.text_write import filed as filed_body
+from shipmill.store.token_files import TokenFiles
 from shipmill.views import View
 
 from . import verdicts, watch_out
@@ -51,6 +52,7 @@ from .test_app_gh import WITH_APP, checkout
 from .test_app_token import FAKE_GH as RECORDING_GH
 from .test_app_token import executable
 from .test_chains_e2e import gh_answer
+from .test_component_read import READ
 from .test_product_token import ASKED, ProductApi
 from .write_world import Answered, landed
 
@@ -332,6 +334,7 @@ class Forge:
                     "nodes": [c.node() for c in t.comments],
                 },
                 "subIssues": {"pageInfo": {"hasNextPage": False}, "nodes": [self.native(s) for s in t.subs]},
+                "blockedBy": {"pageInfo": {"hasNextPage": False}, "nodes": [self.native(b) for b in t.blocked_by]},
             }
             return {"data": {"repository": {"issue": issue}}}
         count = sum(1 for key in variables if key.startswith("o"))
@@ -500,7 +503,7 @@ class Product:
     def linking(self, repo: str, *argv: str) -> Answered:
         """`script chains link` in repo's checkout: a call with a token is the forge's to record"""
         landed(self.checkouts[repo], CONFIGS[repo])
-        reach = AppReach(self.api, FakeSigner(), UrllibWeb())
+        reach = AppReach(self.api, FakeSigner(), UrllibWeb(), TokenFiles())
         here = Linked(self.checkouts[repo], self.home, Replay({"repo": repo, "viewer": BOT}), self.environ(), reach)
         here.graphql, here.app = self.forge.graphql, self.forge.answered
         return here.run("script", "chains", "link", *argv, "--json")
@@ -547,7 +550,8 @@ def product(tmp_path: Path) -> Product:
         folder.mkdir()
         checkouts[repo] = at_origin_head(checkout(folder, config, origin=f"https://github.com/{repo}.git"))
     # the App on the home repo and both components, a session's permissions on each
-    api = ProductApi(granted={A: dict(GRANTED), B: dict(GRANTED)}, now=dt.datetime.now(dt.UTC))
+    granted = {A: dict(GRANTED), B: dict(GRANTED)}
+    api = ProductApi(granted=granted, configs={HOME: COORDINATOR}, now=dt.datetime.now(dt.UTC))
     return Product(Forge(tmp_path), api, home, fakes, checkouts)
 
 
@@ -650,7 +654,11 @@ def test_s038_26_a_fault_in_one_component_is_routed_to_another_and_closed_back(p
     tokens = minted(product.api)
     session = {t for t, asked in tokens.items() if asked["permissions"] == SESSION}
     coordinator = {t for t, asked in tokens.items() if asked["permissions"] == ASKED}
-    assert session | coordinator == set(tokens) and session and coordinator
+    # A's refused link asked the home's list, with the read token over the home alone (S-038-11)
+    reader = {t for t, asked in tokens.items() if asked["permissions"] == READ}
+    assert [tokens[t]["repositories"] for t in reader] == [["demo"]]
+    assert not any(c.token in reader for c in forge.calls)
+    assert session | coordinator | reader == set(tokens) and session and coordinator
     # A's session: romamo/api alone; the home's reads its own login, to tell whose text is shipmill's
     at_home = {t for t in session if tokens[t]["repositories"] == ["demo"]}
     assert not any(c.token in at_home for c in forge.calls)

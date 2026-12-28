@@ -52,6 +52,7 @@ from .models import (
     condition_refs,
 )
 from ..route.model import (
+    KERB_PASS,
     anchor_problem,
     ego_stop_depart_id,
     parse_anchor,
@@ -72,7 +73,7 @@ from ..constants import FIXED_DELTA_SECONDS, MIN_BACKGROUND_SPEED_KMH
 from ..scaffold.names import SCENARIO_NAME_PATTERN
 from .field_bounds import bounds_text, within_bounds
 from .field_bounds import traffic_mean_bounds as _traffic_mean_bounds
-from .hydra_config import MAP_EXCLUSION_REF, swept_slot
+from .hydra_config import MAP_EXCLUSION_REF, swept_slot, unused_map_paths
 from .package_names import framework_name_problem, scenario_id_problem
 from .route_progress_checks import route_bound, route_progress_warning
 from ._builders_generated import (
@@ -2136,6 +2137,13 @@ def _check_entity(
     """
     _check_entity_numbers(out, path, entity)
     _check_goal(out, path, entity, routed=routed_goal)
+    if entity.specified_vehicle is not None and entity.kind != "ego":
+        out.error(
+            f"{path}.specified_vehicle",
+            "Only the ego has a specified vehicle: the specification's ego, "
+            "which nothing reads on another entity.",
+            entity.id,
+        )
     _check_model(out, path, entity)
     _check_color(out, path, entity)
     _check_unread_fields(out, path, entity)
@@ -2217,8 +2225,21 @@ def _check_entity_numbers(out: _Collector, path: str, entity: Entity) -> None:
     if entity.goal is not None:
         numbers.append(("goal.s", entity.goal.s))
     if entity.size is not None:
-        numbers.append(("size.length", _plain_number(entity.size.length)))
-        numbers.append(("size.width", _plain_number(entity.size.width)))
+        for key in ("length", "width", "height"):
+            value = getattr(entity.size, key)
+            if value is None:
+                continue
+            if hasattr(value, "min"):
+                for bound in ("min", "max"):
+                    if getattr(value, bound) is not None:
+                        numbers.append(
+                            (
+                                f"size.{key}.{bound}",
+                                _plain_number(getattr(value, bound)),
+                            )
+                        )
+            else:
+                numbers.append((f"size.{key}", _plain_number(value)))
     for key, number in numbers:
         if not math.isfinite(number):
             out.error(f"{path}.{key}", "This must be a finite number.", entity.id)
@@ -2381,10 +2402,11 @@ def _check_model(out: _Collector, path: str, entity: Entity) -> None:
     the answer arrives while the scenario is being written rather than as a
     failed spawn against a live server.
 
-    A motorcycle's ``auto`` is whichever motorcycle the running CARLA has, so
-    it needs no size and takes none.  Whether a named blueprint is a
-    motorcycle's only the server can say; it is refused when it is spawned.
-    A bicycle's alike.
+    A motorcycle's ``auto`` is whichever motorcycle the running CARLA has, or
+    with a size the motorcycle nearest it (a range: one whose box lies in
+    it), as a vehicle's is chosen; it needs no size.  Whether a named
+    blueprint is a motorcycle's only the server can say; it is refused when
+    it is spawned.  A bicycle's alike.
 
     A prop (:data:`PROP_KINDS`) is one ``static.prop.*`` blueprint, as a
     Spawn card's prop is held to (``SpawnAction``, #3298); a kind outside
@@ -2406,14 +2428,9 @@ def _check_model(out: _Collector, path: str, entity: Entity) -> None:
     wanted = BLUEPRINT_FAMILIES[kind]
     if entity.blueprint == AUTO_MODEL:
         if kind in ("motorcycle", "bicycle"):
-            if entity.size is not None:
-                out.error(
-                    f"{path}.size",
-                    f"A {kind} of vehicle_type: {AUTO_MODEL} is whichever "
-                    f"{kind} the server has, so the size would be ignored. "
-                    "Remove it.",
-                    entity.id,
-                )
+            # With a size, the server's one of its kind nearest it; with
+            # none, whichever it has.
+            pass
         elif kind != "vehicle":
             out.error(
                 f"{path}.vehicle_type",
@@ -3096,6 +3113,8 @@ def validate_document(
     _check_enabled(written, document)
     _check_model_choices(written, document)
     _check_kind_choices(written, document)
+    # The map group a run composes is the document's, not one case's.
+    _check_map_paths(written, document)
     if not written.issues:
         return report
     return ValidationReport(issues=report.issues + tuple(written.issues))
@@ -3739,7 +3758,7 @@ def _union_tags() -> dict[str, frozenset[str]]:
     ``segments`` to ``lane`` and ``junction``.  Read off the models
     reachable from :class:`ScenarioDocument`, so a new union or member
     needs no change here."""
-    from pydantic import BaseModel  # noqa: PLC0415
+    from pydantic import BaseModel, Discriminator, Tag  # noqa: PLC0415
     from pydantic.fields import FieldInfo  # noqa: PLC0415
 
     unions: dict[str, frozenset[str]] = {}
@@ -3759,6 +3778,20 @@ def _union_tags() -> dict[str, frozenset[str]]:
                     if isinstance(member, type) and issubclass(member, BaseModel):
                         literal = member.model_fields[key].annotation
                         found.update(str(v) for v in get_args(literal))
+            if isinstance(key, Discriminator) or any(
+                isinstance(a, Discriminator)
+                or (
+                    isinstance(a, FieldInfo)
+                    and any(isinstance(m, Discriminator) for m in a.metadata)
+                )
+                for a in args[1:]
+            ):
+                # A callable discriminator's: each member's Tag.
+                for member in get_args(args[0]):
+                    if get_origin(member) is Annotated:
+                        found.update(
+                            a.tag for a in get_args(member)[1:] if isinstance(a, Tag)
+                        )
         for arg in args:
             if isinstance(arg, type) and issubclass(arg, BaseModel):
                 pending.append(arg)
@@ -3773,7 +3806,9 @@ def _union_tags() -> dict[str, frozenset[str]]:
         seen.add(model)
         for name, info in model.model_fields.items():
             annotation: Any = info.annotation
-            if info.discriminator is not None:
+            if info.discriminator is not None or any(
+                isinstance(m, Discriminator) for m in info.metadata
+            ):
                 annotation = Annotated[annotation, info]
             if isinstance(annotation, type) and issubclass(annotation, BaseModel):
                 pending.append(annotation)
@@ -3964,6 +3999,28 @@ def _check_model_choices(out: _Collector, document: ScenarioDocument) -> None:
                 "blueprint, and set ego.vehicle_type to vary it.",
                 entity.id,
             )
+
+
+def _check_map_paths(out: _Collector, document: ScenarioDocument) -> None:
+    """Refuse a ``map.lanelet2_path`` or ``map.xodr_path`` a run would not use.
+
+    A document on a built-in map group (no ``map.source``, no
+    ``map.directory``) runs on that group's files: the group is composed
+    after the scenario, so a path of the document's that is not the group's
+    is dropped without a word and the run loads the group's map, where the
+    document's lanelet ids name other lanelets (#4335,
+    :func:`~.hydra_config.unused_map_paths`).  A path the group sets the same,
+    an empty one, and a group that cannot be found here are not refused.
+    """
+    for key, value, group_value in unused_map_paths(document):
+        out.error(
+            f"map.{key}",
+            f"The path {value!r} would not be used: the map group "
+            f"{document.map.group!r} sets its own ({group_value!r}), which a run "
+            "loads instead.  To ship these files, set map.directory (or "
+            "map.source) to the map they belong to; otherwise pick the map "
+            "group whose files they are, or clear the path.",
+        )
 
 
 def _check_kind_choices(out: _Collector, document: ScenarioDocument) -> None:
@@ -4227,6 +4284,43 @@ def _anchor_crossing_unasked(route: RouteSearch, anchor: Any) -> Optional[str]:
     return _crossing_unasked(route, index, approach, turn, path)
 
 
+def _gap_problem(
+    row: dict[str, Any],
+    gap_for: Optional[str],
+    kinds: dict[str, Any],
+    built: bool = True,
+) -> Optional[str]:
+    """What is wrong with route vertex *row*'s ``gap`` and ``ref``
+    (:mod:`~..trajectory.gap`), or ``None``.  *gap_for* is the entity whose
+    box the gap is measured to (``""``: a condition's place, a point or its
+    rectangle; ``None``: the card takes no gap); *kinds* each entity's kind,
+    by its id.  *built* is false for a card this case leaves out
+    (``enabled`` false): for an entity whose kind each case chooses, a card
+    only the cases of another kind have is written for that kind, so this
+    case's kind (a prop, say) does not refuse its gap."""
+    if row.get("gap") is None:
+        return None
+    if gap_for is None:
+        return (
+            "gap is measured to the box of what is placed there: a Spawn card's "
+            "route pose (not a prop's), a Set Goal card's route vertices or a "
+            "condition's place take one, this card does not"
+        )
+    if built and kinds.get(gap_for) == "prop":
+        return (
+            f"gap is measured to the box of what is placed there, and prop "
+            f"{gap_for!r}'s box is not known before it is put; give its ds"
+        )
+    ref = row.get("ref")
+    if ref is None:
+        return None
+    if ref not in kinds:
+        return f"ref {ref!r} names no entity of this scenario"
+    if gap_for and ref == gap_for:
+        return f"ref {ref!r} is the entity placed here: a gap is to another's box"
+    return None
+
+
 def _check_route(out: _Collector, document: ScenarioDocument) -> None:
     """Check a logical scenario's route search, and everything measured on it.
 
@@ -4284,10 +4378,36 @@ def _check_route(out: _Collector, document: ScenarioDocument) -> None:
             unasked = _anchor_crossing_unasked(route, stop.anchor)
             if unasked is not None:
                 out.warn(where, f"Ego stop: {unasked}.")
+        # The kerb pass's stretch is measured on the route as an ego stop is.
+        if route.kerb_pass is not None:
+            for key in ("from_anchor", "to_anchor"):
+                anchor = getattr(route.kerb_pass, key)
+                if anchor is None:
+                    continue
+                where = f"route.kerb_pass.{key}"
+                problem = anchor_problem(anchor, segments, junctions, kinds)
+                if problem is not None:
+                    out.error(where, f"Kerb pass: {problem}.")
+                    continue
+                unasked = _anchor_crossing_unasked(route, anchor)
+                if unasked is not None:
+                    out.warn(where, f"Kerb pass: {unasked}.")
 
-    def route_rows(where: str, owner: str, value: Any, what: str) -> None:
+    entity_kinds = {entity.id: entity.kind for entity in document.entities}
+
+    def route_rows(
+        where: str,
+        owner: str,
+        value: Any,
+        what: str,
+        gap_for: Optional[str] = "",
+        built: bool = True,
+    ) -> None:
         """Check route vertices *value* against the route search: there is
-        one, and it has the anchors and junctions they name."""
+        one, and it has the anchors and junctions they name.  A vertex's
+        ``gap`` is measured to the box of what is put there (*gap_for*: the
+        entity a spawn or a routing card places, ``""`` a condition's
+        place); ``None``: the card takes no gap."""
         if route is None:
             out.error(
                 where,
@@ -4315,6 +4435,26 @@ def _check_route(out: _Collector, document: ScenarioDocument) -> None:
                     f"junction {row['junction']}: the route search has "
                     f"{junctions} junction segment(s)"
                 )
+            if problem is None and row.get("offset") == KERB_PASS:
+                if route.kerb_pass is None:
+                    problem = (
+                        "offset=kerb_pass rides in the room the route search's "
+                        "kerb_pass asks for, and the route search has no "
+                        "kerb_pass (route.kerb_pass: {width_m, clearance_m})"
+                    )
+                elif route.ego_width_m is None:
+                    problem = (
+                        "offset=kerb_pass is measured from the ego's side, and "
+                        "the route search has no ego_width_m"
+                    )
+                elif row.get("side") != route.kerb_pass.side:
+                    problem = (
+                        f"offset=kerb_pass side={row.get('side')}: the route "
+                        f"search's kerb_pass passes on the {route.kerb_pass.side} "
+                        "side"
+                    )
+            if problem is None:
+                problem = _gap_problem(row, gap_for, entity_kinds, built)
             if problem is not None:
                 out.error(where, f"Route vertex {number}: {problem}.", owner)
                 continue
@@ -4342,6 +4482,8 @@ def _check_route(out: _Collector, document: ScenarioDocument) -> None:
                 action.id,
                 params.get("route_vertices"),
                 "Route vertices are",
+                action_entity(action) or "",
+                action.enabled is not False,
             )
         raw_junction = params.get("route_junction")
         if (
@@ -4376,6 +4518,7 @@ def _check_route(out: _Collector, document: ScenarioDocument) -> None:
                         action.id,
                         params.get(key),
                         "A route pose is",
+                        None,
                     )
         if action.type in ("spawn", *_ZONE_TYPES) and params.get("route_pose"):
             route_rows(
@@ -4383,6 +4526,8 @@ def _check_route(out: _Collector, document: ScenarioDocument) -> None:
                 action.id,
                 params.get("route_pose"),
                 "A route pose is",
+                (action_entity(action) or None) if action.type == "spawn" else None,
+                action.enabled is not False,
             )
 
     conditions = _condition_nodes(document)

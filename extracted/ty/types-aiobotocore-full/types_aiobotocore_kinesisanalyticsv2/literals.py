@@ -36,6 +36,8 @@ __all__ = (
     "ListApplicationSnapshotsPaginatorName",
     "ListApplicationVersionsPaginatorName",
     "ListApplicationsPaginatorName",
+    "ListSnapshotOperationsPaginatorName",
+    "ListSnapshotsPaginatorName",
     "LogLevelType",
     "MetricsLevelType",
     "OperationStatusType",
@@ -45,7 +47,14 @@ __all__ = (
     "ResourceServiceName",
     "RuntimeEnvironmentType",
     "ServiceName",
+    "SnapshotFormatType",
+    "SnapshotInitiatorOperationType",
+    "SnapshotInitiatorType",
+    "SnapshotModeType",
+    "SnapshotOperationStatusType",
+    "SnapshotOperationType",
     "SnapshotStatusType",
+    "StorageLocationTypeType",
     "UrlTypeType",
 )
 
@@ -76,6 +85,8 @@ ListApplicationOperationsPaginatorName = Literal["list_application_operations"]
 ListApplicationSnapshotsPaginatorName = Literal["list_application_snapshots"]
 ListApplicationVersionsPaginatorName = Literal["list_application_versions"]
 ListApplicationsPaginatorName = Literal["list_applications"]
+ListSnapshotOperationsPaginatorName = Literal["list_snapshot_operations"]
+ListSnapshotsPaginatorName = Literal["list_snapshots"]
 LogLevelType = Literal["DEBUG", "ERROR", "INFO", "WARN"]
 MetricsLevelType = Literal["APPLICATION", "OPERATOR", "PARALLELISM", "TASK"]
 OperationStatusType = Literal["CANCELLED", "FAILED", "IN_PROGRESS", "SUCCESSFUL"]
@@ -96,26 +107,41 @@ RuntimeEnvironmentType = Literal[
     "ZEPPELIN-FLINK-2_0",
     "ZEPPELIN-FLINK-3_0",
 ]
+SnapshotFormatType = Literal["CANONICAL"]
+SnapshotInitiatorOperationType = Literal["CreateSnapshot", "ImportSnapshot", "SystemCreateSnapshot"]
+SnapshotInitiatorType = Literal["SYSTEM", "USER"]
+SnapshotModeType = Literal["APPLICATION_SNAPSHOTS_LEGACY", "ENHANCED_SNAPSHOTS"]
+SnapshotOperationStatusType = Literal["CANCELLED", "FAILED", "IN_PROGRESS", "SUCCESSFUL"]
+SnapshotOperationType = Literal[
+    "CreateSnapshot", "DeleteSnapshot", "ExportSnapshot", "ImportSnapshot", "SystemCreateSnapshot"
+]
 SnapshotStatusType = Literal["CREATING", "DELETING", "FAILED", "READY"]
+StorageLocationTypeType = Literal["S3"]
 UrlTypeType = Literal["FLINK_DASHBOARD_URL", "ZEPPELIN_UI_URL"]
 KinesisAnalyticsV2ServiceName = Literal["kinesisanalyticsv2"]
 ServiceName = Literal[
+    "abuse-signal",
     "accessanalyzer",
     "account",
     "account-access",
+    "account-access-runtime",
     "acm",
     "acm-pca",
+    "agent-discovery",
     "agent-registry",
     "agent-registry-control",
     "aiops",
     "amp",
     "amplify",
     "amplifybackend",
+    "amplifygen3",
     "amplifyuibuilder",
     "apigateway",
     "apigatewaymanagementapi",
     "apigatewayv2",
+    "apiportal",
     "appconfig",
+    "appconfigcloudextension",
     "appconfigdata",
     "appfabric",
     "appflow",
@@ -125,18 +151,21 @@ ServiceName = Literal[
     "application-signals",
     "applicationcostprofiler",
     "appmesh",
+    "appmonetization",
     "apprunner",
     "appstream",
     "appsync",
     "arc-region-switch",
     "arc-zonal-shift",
     "artifact",
+    "assurance",
     "athena",
     "auditmanager",
     "autoscaling",
     "autoscaling-plans",
     "b2bi",
     "backup",
+    "backup-external",
     "backup-gateway",
     "backupsearch",
     "batch",
@@ -169,6 +198,7 @@ ServiceName = Literal[
     "cloud9",
     "cloudcontrol",
     "clouddirectory",
+    "cloudextensions",
     "cloudformation",
     "cloudfront",
     "cloudfront-keyvaluestore",
@@ -207,9 +237,14 @@ ServiceName = Literal[
     "connectcases",
     "connecthealth",
     "connectparticipant",
+    "connectscheduling",
+    "context",
+    "continuum",
     "controlcatalog",
     "controltower",
     "cost-optimization-hub",
+    "credentialbroker",
+    "credentialbroker-control",
     "cur",
     "customer-profiles",
     "databrew",
@@ -247,6 +282,7 @@ ServiceName = Literal[
     "elasticache",
     "elasticbeanstalk",
     "elb",
+    "elb-proxy",
     "elbv2",
     "elementalinference",
     "emr",
@@ -390,17 +426,21 @@ ServiceName = Literal[
     "odb",
     "omics",
     "opensearch",
+    "opensearchmemory",
     "opensearchserverless",
     "organizations",
     "osis",
     "outposts",
     "partnercentral-account",
+    "partnercentral-analytics",
     "partnercentral-benefits",
     "partnercentral-channel",
+    "partnercentral-marketing",
     "partnercentral-revenue-measurement",
     "partnercentral-selling",
     "payment-cryptography",
     "payment-cryptography-data",
+    "payments",
     "pca-connector-ad",
     "pca-connector-scep",
     "pcs",
@@ -456,7 +496,9 @@ ServiceName = Literal[
     "sagemaker-a2i-runtime",
     "sagemaker-edge",
     "sagemaker-featurestore-runtime",
+    "sagemaker-gateway-runtime",
     "sagemaker-geospatial",
+    "sagemaker-inference-router-runtime",
     "sagemaker-metrics",
     "sagemaker-runtime",
     "sagemakerjobruntime",
@@ -496,6 +538,7 @@ ServiceName = Literal[
     "sso",
     "sso-admin",
     "sso-oidc",
+    "startups",
     "stepfunctions",
     "storagegateway",
     "sts",
@@ -542,6 +585,8 @@ PaginatorName = Literal[
     "list_application_snapshots",
     "list_application_versions",
     "list_applications",
+    "list_snapshot_operations",
+    "list_snapshots",
 ]
 RegionName = Literal[
     "af-south-1",

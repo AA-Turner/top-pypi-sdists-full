@@ -2,6 +2,10 @@
 (``_is_echo``), and echo-witness-upgrade (``_upgrade_echo_witness``) helpers that
 shape the support map's generated demo links."""
 
+import argparse
+import ast
+import functools
+
 import pytest
 
 pytest.importorskip("hypothesis")  # imported by crosshair.tools.measure_support
@@ -78,10 +82,12 @@ def test_upgrade_echo_witness_gives_up_on_identity():
 
 
 def test_synth_candidates_drives_method_call_shapes():
-    exprs = [expr for _params, expr, _header in _synth_candidates(str, "split")]
-    assert exprs == ["a.split()", "a.split(sep, maxsplit)"]
-    params, _expr, _header = _synth_candidates(str, "split")[1]
-    assert [(n, ann) for n, ann, _spec in params] == [
+    params_by_expr = {
+        expr: [(n, ann) for n, ann, _spec in params]
+        for params, expr, _header in _synth_candidates(str, "split")
+    }
+    assert "a.split()" in params_by_expr
+    assert params_by_expr["a.split(sep, maxsplit)"] == [
         ("a", "str"),
         ("sep", "str"),
         ("maxsplit", "int"),
@@ -100,3 +106,53 @@ def test_func_candidates_cover_each_overload_variant():
 def test_func_candidates_render_keyword_only_arguments():
     exprs = [expr for _params, expr in _func_candidates("builtins", "sorted")]
     assert "builtins.sorted(iterable, reverse=reverse)" in exprs
+
+
+def test_func_candidates_try_the_plain_form_before_callable_forms():
+    _params, expr = _func_candidates("builtins", "sorted")[0]
+    assert expr == "builtins.sorted(iterable)"
+
+
+def test_support_measurement_keeps_the_callable_pool():
+    candidates = _func_candidates("builtins", "sorted")
+    key_exprs = [expr for _params, expr in candidates if "key=" in expr]
+    assert "builtins.sorted(iterable, key=lambda value: -value)" in key_exprs
+
+
+def test_iterator_class_measurement_consumes_the_iterator():
+    candidates = _func_candidates("builtins", "filter")
+    assert {tuple(name for name, _, _ in params) for params, _ in candidates} == {
+        ("iterable",)
+    }
+    exprs = {expr for _params, expr in candidates}
+    assert "list(builtins.filter(bool, iterable))" in exprs
+    assert "list(builtins.filter(abs, iterable))" in exprs
+
+
+def test_synth_candidates_place_keyword_arguments_after_positional_ones():
+    for _params, expr, _header in _synth_candidates(
+        argparse.ArgumentParser, "add_argument_group", "argparse"
+    ):
+        ast.parse(expr, mode="eval")
+
+
+def test_callable_keyword_follows_optional_positionals_in_source():
+    _params, expr = next(
+        candidate
+        for candidate in _func_candidates("bisect", "insort_left")
+        if "key=abs" in candidate[1] and "lo" in candidate[1]
+    )
+    assert expr == "bisect.insort_left(a, x, lo, hi, key=abs)"
+    ast.parse(expr, mode="eval")
+
+
+def test_callable_parameter_is_rendered_as_a_concrete_expression():
+    candidates = _func_candidates("functools", "reduce")
+    params, expr = next(
+        candidate
+        for candidate in candidates
+        if "lambda left, right: left + right" in candidate[1]
+        and [name for name, _annotation, _spec in candidate[0]] == ["iterable"]
+    )
+    assert [name for name, _annotation, _spec in params] == ["iterable"]
+    assert eval(expr, {"functools": functools}, {"iterable": [1, 2, 3]}) == 6

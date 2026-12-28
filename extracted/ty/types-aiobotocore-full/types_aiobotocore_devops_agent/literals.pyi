@@ -23,10 +23,13 @@ else:
 
 __all__ = (
     "AgentSpacePreferenceKeyType",
+    "AgentSpaceRelationshipTypeType",
     "ApprovalActionTypeType",
     "ApprovalStatusType",
     "AuthFlowType",
+    "AwsSourceModeType",
     "CapabilityTypeType",
+    "ChatArchiveStatusType",
     "DayOfWeekType",
     "DevOpsAgentServiceServiceName",
     "EventChannelTypeType",
@@ -53,6 +56,7 @@ __all__ = (
     "MonitorAccountTypeType",
     "NewRelicRegionType",
     "OrderTypeType",
+    "OrgSourceAccountReasonCodeType",
     "PaginatorName",
     "PostRegisterServiceSupportedServiceType",
     "PriorityType",
@@ -79,12 +83,18 @@ __all__ = (
 )
 
 AgentSpacePreferenceKeyType = Literal["elevatedActionsEnabled"]
+AgentSpaceRelationshipTypeType = Literal["consumer", "dependency", "lead", "member"]
 ApprovalActionTypeType = Literal["APPROVED", "REJECTED"]
 ApprovalStatusType = Literal["APPROVED", "PENDING", "REDEEMED", "REJECTED", "REVOKED"]
 AuthFlowType = Literal["iam", "idc", "idp"]
+AwsSourceModeType = Literal["organization", "standalone"]
 CapabilityTypeType = Literal[
-    "RELEASE_READINESS_REVIEW", "RELEASE_READINESS_REVIEW_AUTOMATED_TESTING"
+    "CODE_CHANGE_RISK_ANALYSIS",
+    "CODE_CHANGE_RISK_ANALYSIS_AUTOMATED_TESTING",
+    "RELEASE_READINESS_REVIEW",
+    "RELEASE_READINESS_REVIEW_AUTOMATED_TESTING",
 ]
+ChatArchiveStatusType = Literal["ACTIVE", "ARCHIVED"]
 DayOfWeekType = Literal[
     "FRIDAY", "MONDAY", "SATURDAY", "SUNDAY", "THURSDAY", "TUESDAY", "WEDNESDAY"
 ]
@@ -114,7 +124,17 @@ MCPServerAuthorizationMethodType = Literal[
 MonitorAccountTypeType = Literal["monitor"]
 NewRelicRegionType = Literal["EU", "JP", "US"]
 OrderTypeType = Literal["ASC", "DESC"]
+OrgSourceAccountReasonCodeType = Literal[
+    "accessDenied",
+    "accountNotInScope",
+    "accountSuspended",
+    "deploymentFailed",
+    "managementAccountNotSupported",
+    "secondaryAccountLimitExceeded",
+    "stackInstanceInoperable",
+]
 PostRegisterServiceSupportedServiceType = Literal[
+    "agentspace",
     "azureidentity",
     "dynatrace",
     "eventChannel",
@@ -143,6 +163,7 @@ RemoteAgentAuthorizationMethodType = Literal["api-key", "bearer-token", "oauth-c
 ResourceConfigDnsResolutionType = Literal["IN_VPC", "PUBLIC"]
 SchedulerStateType = Literal["DISABLED", "ENABLED"]
 ServiceType = Literal[
+    "agentspace",
     "azure",
     "azuredevops",
     "azureidentity",
@@ -179,7 +200,13 @@ TaskStatusType = Literal[
     "TIMED_OUT",
     "WAITING",
 ]
-TaskTypeType = Literal["EVALUATION", "INVESTIGATION", "RELEASE_READINESS_REVIEW", "RELEASE_TESTING"]
+TaskTypeType = Literal[
+    "CODE_CHANGE_RISK_ANALYSIS",
+    "EVALUATION",
+    "INVESTIGATION",
+    "RELEASE_READINESS_REVIEW",
+    "RELEASE_TESTING",
+]
 ToolClassificationType = Literal["DESTRUCTIVE", "MUTATIVE", "READ_ONLY"]
 TriggerEventType = Literal["PULL_REQUEST_DRAFT", "PULL_REQUEST_READY_FOR_REVIEW"]
 UserTypeType = Literal["IAM", "IDC", "IDP"]
@@ -187,22 +214,28 @@ ValidationStatusType = Literal["invalid", "pending-confirmation", "valid"]
 WebhookTypeType = Literal["apikey", "gitlab", "hmac", "pagerduty"]
 DevOpsAgentServiceServiceName = Literal["devops-agent"]
 ServiceName = Literal[
+    "abuse-signal",
     "accessanalyzer",
     "account",
     "account-access",
+    "account-access-runtime",
     "acm",
     "acm-pca",
+    "agent-discovery",
     "agent-registry",
     "agent-registry-control",
     "aiops",
     "amp",
     "amplify",
     "amplifybackend",
+    "amplifygen3",
     "amplifyuibuilder",
     "apigateway",
     "apigatewaymanagementapi",
     "apigatewayv2",
+    "apiportal",
     "appconfig",
+    "appconfigcloudextension",
     "appconfigdata",
     "appfabric",
     "appflow",
@@ -212,18 +245,21 @@ ServiceName = Literal[
     "application-signals",
     "applicationcostprofiler",
     "appmesh",
+    "appmonetization",
     "apprunner",
     "appstream",
     "appsync",
     "arc-region-switch",
     "arc-zonal-shift",
     "artifact",
+    "assurance",
     "athena",
     "auditmanager",
     "autoscaling",
     "autoscaling-plans",
     "b2bi",
     "backup",
+    "backup-external",
     "backup-gateway",
     "backupsearch",
     "batch",
@@ -256,6 +292,7 @@ ServiceName = Literal[
     "cloud9",
     "cloudcontrol",
     "clouddirectory",
+    "cloudextensions",
     "cloudformation",
     "cloudfront",
     "cloudfront-keyvaluestore",
@@ -294,9 +331,14 @@ ServiceName = Literal[
     "connectcases",
     "connecthealth",
     "connectparticipant",
+    "connectscheduling",
+    "context",
+    "continuum",
     "controlcatalog",
     "controltower",
     "cost-optimization-hub",
+    "credentialbroker",
+    "credentialbroker-control",
     "cur",
     "customer-profiles",
     "databrew",
@@ -334,6 +376,7 @@ ServiceName = Literal[
     "elasticache",
     "elasticbeanstalk",
     "elb",
+    "elb-proxy",
     "elbv2",
     "elementalinference",
     "emr",
@@ -477,17 +520,21 @@ ServiceName = Literal[
     "odb",
     "omics",
     "opensearch",
+    "opensearchmemory",
     "opensearchserverless",
     "organizations",
     "osis",
     "outposts",
     "partnercentral-account",
+    "partnercentral-analytics",
     "partnercentral-benefits",
     "partnercentral-channel",
+    "partnercentral-marketing",
     "partnercentral-revenue-measurement",
     "partnercentral-selling",
     "payment-cryptography",
     "payment-cryptography-data",
+    "payments",
     "pca-connector-ad",
     "pca-connector-scep",
     "pcs",
@@ -543,7 +590,9 @@ ServiceName = Literal[
     "sagemaker-a2i-runtime",
     "sagemaker-edge",
     "sagemaker-featurestore-runtime",
+    "sagemaker-gateway-runtime",
     "sagemaker-geospatial",
+    "sagemaker-inference-router-runtime",
     "sagemaker-metrics",
     "sagemaker-runtime",
     "sagemakerjobruntime",
@@ -583,6 +632,7 @@ ServiceName = Literal[
     "sso",
     "sso-admin",
     "sso-oidc",
+    "startups",
     "stepfunctions",
     "storagegateway",
     "sts",

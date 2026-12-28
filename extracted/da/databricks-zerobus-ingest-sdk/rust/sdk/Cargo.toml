@@ -1,6 +1,6 @@
 [package]
 name = "databricks-zerobus-ingest-sdk"
-version = "3.3.0"
+version = "3.5.0"
 authors = ["Databricks"]
 edition = "2021"
 rust-version = "1.70"
@@ -20,6 +20,7 @@ all-features = true
 [dependencies]
 async-trait.workspace = true
 base64.workspace = true
+httpdate.workspace = true
 prost.workspace = true
 prost-types.workspace = true
 prost-reflect.workspace = true
@@ -29,12 +30,11 @@ serde_json.workspace = true
 sha2.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "fs", "sync"] }
-tokio-retry.workspace = true
 tokio-stream.workspace = true
 tokio-util = { workspace = true, features = ["rt"] }
 tonic = { workspace = true, features = ["tls-native-roots", "transport"] }
 tonic-prost.workspace = true
-tonic-types = { workspace = true, optional = true }
+tonic-types.workspace = true
 rustls-pki-types.workspace = true
 tracing.workspace = true
 http-body = { workspace = true, optional = true }
@@ -49,7 +49,7 @@ bytes.workspace = true
 futures.workspace = true
 rand.workspace = true
 self_cell = { version = "1.2", optional = true }
-apache-avro = { version = "0.22", optional = true }
+apache-avro = { version = "0.23", optional = true }
 
 # Arrow Flight dependencies
 arrow-flight = { workspace = true, optional = true }
@@ -79,11 +79,14 @@ default = ["webpki-version-floor"]
 # Requires the rustls-webpki and webpki-roots versions that distrust the compromised
 # eMudhra (emSign) CAs. Builds without it must get that distrust some other way.
 webpki-version-floor = ["dep:rustls-webpki", "dep:webpki-roots"]
-# Avro record format (Beta), opt-in. Requires Rust 1.88 (apache-avro 0.22).
+# Avro record format (Beta), opt-in. Requires Rust 1.89 and pulls an edition-2024
+# dependency (apache-avro 0.23). This floor applies only when `avro` is enabled;
+# the base crate keeps its lower MSRV. Keep CI's avro lane on Rust >= 1.89.
 avro = ["dep:apache-avro"]
 # Arrow Flight support
-arrow-flight = ["dep:arrow-flight", "dep:arrow-array", "dep:arrow-schema", "dep:arrow-ipc", "dep:tonic-types", "dep:http-body", "tonic/zstd"]
-# Wrapper-only Arrow C Data importer. Not a supported public Rust SDK feature.
+arrow-flight = ["dep:arrow-flight", "dep:arrow-array", "dep:arrow-schema", "dep:arrow-ipc", "dep:http-body", "tonic/zstd"]
+# Wrapper-only Arrow C Data importer and FFI submit-order admission for gRPC and Arrow
+# streams. Not a supported public Rust SDK feature.
 internal-arrow-c-data = [
     "arrow-flight",
     "arrow-array/ffi",
@@ -91,14 +94,15 @@ internal-arrow-c-data = [
 ]
 # Zero-copy protobuf parser.
 zeroparser = ["dep:self_cell", "dep:prost-build"]
-# Persistent streams with exactly-once semantics (EoS); API is in development.
+# Persistent streams with exactly-once semantics (EoS); Beta API.
 eos = []
 # Personal access token (PAT) authentication (Private Preview), opt-in. Needs
 # server-side enablement; adds no dependencies and no toolchain floor.
 pat-auth = []
 testing = []
-# Test-only deterministic seams (barriers/notifies) for the Arrow stream. Zero footprint
-# unless enabled; never enabled by FFI/production builds.
+# Test-only deterministic seams (barriers/notifies) for Arrow and gRPC stream recovery,
+# unary retries and the token cache. Zero footprint unless enabled; never enabled by
+# FFI/production builds (the JNI `test-helpers` test build enables it).
 test-hooks = ["arrow-flight"]
 
 [lints.clippy]

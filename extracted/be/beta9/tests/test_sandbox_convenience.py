@@ -1,12 +1,21 @@
+import asyncio
 import hashlib
 import io
 from types import SimpleNamespace
 from unittest.mock import MagicMock, call
 
+import pytest
+
 from beta9.abstractions.base.runner import SANDBOX_STUB_TYPE
 from beta9.abstractions.image import ImageBuildResult
-from beta9.abstractions.sandbox import Sandbox, SandboxFileSystem, SandboxInstance
+from beta9.abstractions.sandbox import (
+    AsyncSandboxInstance,
+    Sandbox,
+    SandboxFileSystem,
+    SandboxInstance,
+)
 from beta9.clients.gateway import GetOrCreateStubResponse
+from beta9.exceptions import SandboxConnectionError, SandboxProcessError
 from beta9.sync import FileSyncResult
 
 
@@ -49,6 +58,14 @@ class FakeSandboxStub:
         if self.statuses:
             return self.statuses.pop(0)
         return SimpleNamespace(ok=True, error_msg="", exit_code=-1, status="running")
+
+    def sandbox_pause(self, request):
+        self.paused = request
+        return self.pause_response
+
+    def sandbox_resume(self, request):
+        self.resumed = request
+        return self.resume_response
 
 
 def fake_instance(stub):
@@ -110,6 +127,46 @@ def test_sandbox_instance_poll_and_wait():
         SimpleNamespace(ok=True, error_msg="", exit_code=17, status="complete"),
     ]
     assert instance.wait(timeout=1) == 17
+
+
+def test_sandbox_instance_pause_and_resume_keep_the_sandbox_id():
+    stub = FakeSandboxStub()
+    stub.pause_response = SimpleNamespace(ok=True, error_msg="", checkpoint_id="checkpoint-1")
+    stub.resume_response = SimpleNamespace(ok=True, error_msg="")
+    instance = fake_instance(stub)
+
+    assert instance.pause() == "checkpoint-1"
+    # A paused sandbox has not exited: wait() and poll() go on waiting for it.
+    stub.statuses = [SimpleNamespace(ok=True, error_msg="", exit_code=-1, status="paused")]
+    assert instance.poll() is None
+    assert instance.resume() is None
+    assert stub.paused.container_id == stub.resumed.container_id == instance.sandbox_id()
+
+    aio = AsyncSandboxInstance.__new__(AsyncSandboxInstance)
+    aio._sync = instance
+    stub.paused = stub.resumed = None
+
+    async def pause_and_resume():
+        checkpoint_id = await aio.pause()
+        await aio.resume()
+        return checkpoint_id
+
+    assert asyncio.run(pause_and_resume()) == "checkpoint-1"
+    assert stub.paused.container_id == stub.resumed.container_id == "sandbox-123"
+
+
+def test_sandbox_instance_pause_and_resume_report_failures():
+    stub = FakeSandboxStub()
+    stub.pause_response = SimpleNamespace(
+        ok=False, error_msg="Sandbox is not running", checkpoint_id=""
+    )
+    stub.resume_response = SimpleNamespace(ok=False, error_msg="sandbox is not paused")
+    instance = fake_instance(stub)
+
+    with pytest.raises(SandboxProcessError, match="Sandbox is not running"):
+        instance.pause()
+    with pytest.raises(SandboxConnectionError, match="sandbox is not paused"):
+        instance.resume()
 
 
 def test_sandbox_instance_poll_defaults_terminal_exit_code():

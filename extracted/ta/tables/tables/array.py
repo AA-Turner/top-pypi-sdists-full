@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sys
 import operator
-from typing import Any, Union, TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import numpy.typing as npt
@@ -12,12 +12,12 @@ import numpy.typing as npt
 from . import hdf5extension
 from .leaf import Leaf
 from .utils import (
-    is_idx,
-    convert_to_np_atom2,
     SizeType,
+    is_idx,
     lazyattr,
-    byteorders,
     quantize,
+    byteorders,
+    convert_to_np_atom2,
 )
 from .flavor import flavor_of, array_as_internal, internal_to_flavor
 from .filters import Filters
@@ -33,13 +33,14 @@ if TYPE_CHECKING:
 # obversion = "2.1"    # Added support for complex datatypes
 # obversion = "2.2"    # This adds support for time datatypes.
 # obversion = "2.3"    # This adds support for enumerated datatypes.
-obversion = "2.4"  # Numeric and numarray flavors are gone.
+# obversion = "2.4"    # Numeric and numarray flavors are gone.
+obversion = "2.5"  # This adds support for datetime64 datatypes.
 
-SelectionType = Union[int, slice, list[Union[int, slice]], npt.ArrayLike]
+SelectionType = int | slice | list[int | slice] | npt.ArrayLike
 
 
 class Array(hdf5extension.Array, Leaf):
-    """This class represents homogeneous datasets in an HDF5 file.
+    """Class that represent homogeneous datasets in an HDF5 file.
 
     This class provides methods to write or read data to or from array objects
     in the file. This class does not allow you neither to enlarge nor compress
@@ -109,8 +110,7 @@ class Array(hdf5extension.Array, Leaf):
         """Return the number of rows in the array."""
         if self.shape == ():
             return SizeType(1)  # scalar case
-        else:
-            return self.shape[self.maindim]
+        return self.shape[self.maindim]
 
     @property
     def rowsize(self) -> int:
@@ -158,25 +158,8 @@ class Array(hdf5extension.Array, Leaf):
         self._v_convert = True
         """Whether the ``Array`` object must be converted or not."""
 
-        # Miscellaneous iteration rubbish.
-        self._start: int | None = None
-        """Starting row for the current iteration."""
-        self._stop: int | None = None
-        """Stopping row for the current iteration."""
-        self._step: int | None = None
-        """Step size for the current iteration."""
-        self._nrowsread: int | None = None
-        """Number of rows read up to the current state of iteration."""
-        self._startb: int | None = None
-        """Starting row for current buffer."""
-        self._stopb: int | None = None
-        """Stopping row for current buffer. """
-        self._row: int | None = None
-        """Current row in iterators (sentinel)."""
-        self._init = False
-        """Whether we are in the middle of an iteration or not (sentinel)."""
-        self.listarr: npt.ArrayLike | None = None
-        """Current buffer in iterators."""
+        self._row_iterator: _ArrayIterator | None = None
+        """Most recent iterator, for compatibility with next(array)."""
 
         # Documented (*public*) attributes.
         self.atom = _atom
@@ -186,7 +169,7 @@ class Array(hdf5extension.Array, Leaf):
         self.shape: list[int] | None = None
         """The shape of the stored array."""
         self.nrow: int | None = None
-        """On iterators, this is the index of the current row."""
+        """The index of the most recently yielded row."""
         self.extdim = -1  # ordinary arrays are not enlargeable
         """The index of the enlargeable dimension."""
 
@@ -202,7 +185,7 @@ class Array(hdf5extension.Array, Leaf):
             # `Leaf._g_post_init_hook()` should be setting the flavor on disk.
             self._flavor = flavor = flavor_of(self._obj)
             nparr = array_as_internal(self._obj, flavor)
-        except Exception:  # XXX
+        except Exception:
             # Problems converting data. Close the node and re-raise exception.
             self.close(flush=0)
             raise
@@ -228,7 +211,7 @@ class Array(hdf5extension.Array, Leaf):
             self._v_objectid, self.shape, self.atom = self._create_array(
                 nparr, self._v_new_title, self.atom
             )
-        except Exception:  # XXX
+        except Exception:
             # Problems creating the Array on disk. Close node and re-raise.
             self.close(flush=0)
             raise
@@ -248,6 +231,10 @@ class Array(hdf5extension.Array, Leaf):
 
         return oid
 
+    def _g_post_init_hook(self) -> None:
+        super()._g_post_init_hook()
+        self._g_sync_datetime_unit()
+
     def get_enum(self) -> Enum:
         """Get the enumerated type associated with this array.
 
@@ -258,7 +245,7 @@ class Array(hdf5extension.Array, Leaf):
         """
         if self.atom.kind != "enum":
             raise TypeError(
-                "array ``%s`` is not of an enumerated type" % self._v_pathname
+                f"array ``{self._v_pathname}`` is not of an enumerated type"
             )
 
         return self.atom.enum
@@ -268,12 +255,14 @@ class Array(hdf5extension.Array, Leaf):
         start: int | None = None,
         stop: int | None = None,
         step: int | None = None,
-    ) -> tuple | Array:
+    ) -> tuple | _ArrayIterator:
         """Iterate over the rows of the array.
 
         This method returns an iterator yielding an object of the current
         flavor for each selected row in the array.  The returned rows are taken
-        from the *main dimension*.
+        from the *main dimension*. Each call returns an independent iterator,
+        allowing nested or interleaved iteration over the same array.
+        The array's ``nrow`` attribute refers to the most recently yielded row.
 
         If a range is not supplied, *all the rows* in the array are iterated
         upon - you can also use the :meth:`Array.__iter__` special method for
@@ -292,17 +281,16 @@ class Array(hdf5extension.Array, Leaf):
            In PyTables < 3.0 only one element was returned.
 
         """
+        self._g_check_open()
         try:
-            self._start, self._stop, self._step = self._process_range(
-                start, stop, step
-            )
+            start, stop, step = self._process_range(start, stop, step)
         except IndexError:
             # If problems with indexes, silently return the null tuple
             return ()
-        self._init_loop()
-        return self
+        self._row_iterator = _ArrayIterator(self, start, stop, step)
+        return self._row_iterator
 
-    def __iter__(self) -> Array:
+    def __iter__(self) -> _ArrayIterator:
         """Iterate over the rows of the array.
 
         This is equivalent to calling :meth:`Array.iterrows` with default
@@ -319,58 +307,19 @@ class Array(hdf5extension.Array, Leaf):
             result = [row[2] for row in array.iterrows()]
 
         """
-        if not self._init:
-            # If the iterator is called directly, assign default variables
-            self._start = 0
-            self._stop = self.nrows
-            self._step = 1
-            # and initialize the loop
-            self._init_loop()
-        return self
-
-    def _init_loop(self) -> None:
-        """Initialize the __iter__ iterator."""
-        self._nrowsread = self._start
-        self._startb = self._start
-        self._row = -1  # Sentinel
-        self._init = True  # Sentinel
-        self.nrow = SizeType(self._start - self._step)  # row number
+        return self.iterrows()
 
     def __next__(self) -> Any:
         """Get the next element of the array during an iteration.
 
-        The element is returned as an object of the current flavor.
+        The element is returned as an object of the current flavor, using the
+        iterator most recently created by :meth:`iterrows` or :meth:`__iter__`.
 
         """
-        # this could probably be sped up for long iterations by reusing the
-        # listarr buffer
-        if self._nrowsread >= self._stop:
-            self._init = False
-            self.listarr = None  # fixes issue #308
-            raise StopIteration  # end of iteration
-        else:
-            # Read a chunk of rows
-            if self._row + 1 >= self.nrowsinbuf or self._row < 0:
-                self._stopb = self._startb + self._step * self.nrowsinbuf
-                # Protection for reading more elements than needed
-                if self._stopb > self._stop:
-                    self._stopb = self._stop
-                listarr = self._read(self._startb, self._stopb, self._step)
-                # Swap the axes to easy the return of elements
-                if self.extdim > 0:
-                    listarr = listarr.swapaxes(self.extdim, 0)
-                self.listarr = internal_to_flavor(listarr, self.flavor)
-                self._row = -1
-                self._startb = self._stopb
-            self._row += 1
-            self.nrow += self._step
-            self._nrowsread += self._step
-            # Fixes bug #968132
-            # if self.listarr.shape:
-            if self.shape:
-                return self.listarr[self._row]
-            else:
-                return self.listarr  # Scalar case
+        self._g_check_open()
+        if self._row_iterator is None:
+            self.iterrows()
+        return next(self._row_iterator)
 
     def _interpret_indexing(
         self,
@@ -400,13 +349,13 @@ class Array(hdf5extension.Array, Leaf):
                     dim += 1
             elif dim >= maxlen:
                 raise IndexError(
-                    "Too many indices for object '%s'" % self._v_pathname
+                    f"Too many indices for object '{self._v_pathname}'"
                 )
             elif is_idx(key):
                 key = operator.index(key)
 
                 # Protection for index out of range
-                if key >= self.shape[dim]:
+                if key < -self.shape[dim] or key >= self.shape[dim]:
                     raise IndexError("Index out of range")
                 if key < 0:
                     # To support negative values (Fixes bug #968149)
@@ -420,7 +369,7 @@ class Array(hdf5extension.Array, Leaf):
                     key.start, key.stop, key.step, dim=dim
                 )
             else:
-                raise TypeError("Non-valid index or slice: %s" % key)
+                raise TypeError(f"Non-valid index or slice: {key}")
             if not ellipsis:
                 startl[dim] = start
                 stopl[dim] = stop
@@ -444,7 +393,9 @@ class Array(hdf5extension.Array, Leaf):
 
         return startl, stopl, stepl, shape
 
-    def _fancy_selection(self, args: list[int | list[int]]) -> tuple[
+    def _fancy_selection(
+        self, args: list[int | list[int]], reading: bool = False
+    ) -> tuple[
         list[tuple[int, int, int, int, str]],
         tuple[int, np.ndarray] | None,
         tuple[int, ...],
@@ -454,7 +405,12 @@ class Array(hdf5extension.Array, Leaf):
         Implements advanced NumPy-style selection operations in
         addition to the standard slice-and-int behavior.
 
-        Indexing arguments may be ints, slices or lists of indices.
+        Indexing arguments may be ints, slices, lists of indices or
+        one-dimensional boolean masks as long as their axis.
+
+        The second value returned tells how to reorder the list axis: when
+        `reading`, the position in the data read of every requested index,
+        which may be repeated; otherwise the order in which to write the values.
 
         Note: This is a backport from the h5py project.
 
@@ -464,11 +420,11 @@ class Array(hdf5extension.Array, Leaf):
         def validate_number(num: int, length: int) -> None:
             """Validate a list member for the given axis length."""
             try:
-                num = int(num)
-            except TypeError:
-                raise TypeError("Illegal index: %r" % num)
-            if num > length - 1:
-                raise IndexError("Index out of bounds: %d" % num)
+                num = operator.index(num)
+            except TypeError as exc:
+                raise TypeError(f"Illegal index: {num!r}") from exc
+            if num < -length or num >= length:
+                raise IndexError(f"Index out of bounds: {num}")
 
         def expand_ellipsis(
             args: tuple[int | list[int], ...], rank: int
@@ -477,7 +433,7 @@ class Array(hdf5extension.Array, Leaf):
             n_el = sum(1 for arg in args if arg is Ellipsis)
             if n_el > 1:
                 raise IndexError("Only one ellipsis may be used.")
-            elif n_el == 0 and len(args) != rank:
+            if n_el == 0 and len(args) != rank:
                 args = args + (Ellipsis,)
 
             final_args = []
@@ -514,34 +470,12 @@ class Array(hdf5extension.Array, Leaf):
                 step = int(step)
 
             if step < 1:
-                raise IndexError("Step must be >= 1 (got %d)" % step)
-            if stop == start:
+                raise IndexError(f"Step must be >= 1 (got {step})")
+            # Resolve negative bounds and limit both to the axis length
+            start, stop, step = slice(start, stop, step).indices(length)
+            count = len(range(start, stop, step))
+            if count == 0:
                 raise IndexError("Zero-length selections are not allowed")
-            if stop < start:
-                raise IndexError("Reverse-order selections are not allowed")
-            if start < 0:
-                start = length + start
-            if stop < 0:
-                stop = length + stop
-
-            if not 0 <= start <= (length - 1):
-                raise IndexError(
-                    "Start index %s out of range (0-%d)" % (start, length - 1)
-                )
-            if not 1 <= stop <= length:
-                raise IndexError(
-                    "Stop index %s out of range (1-%d)" % (stop, length)
-                )
-
-            count = (stop - start) // step
-            if (stop - start) % step != 0:
-                count += 1
-
-            if start + count > length:
-                raise IndexError(
-                    f"Selection out of bounds ({start + count}; "
-                    f"axis has {length})"
-                )
 
             return start, count, step
 
@@ -556,7 +490,9 @@ class Array(hdf5extension.Array, Leaf):
 
         list_seen = False
         reorder = None
-        for idx, (exp, length) in enumerate(zip(args, self.shape)):
+        for idx, (exp, length) in enumerate(
+            zip(args, self.shape, strict=False)
+        ):
             if isinstance(exp, slice):
                 start, count, step = translate_slice(exp, length)
                 selection.append((start, count, step, idx, "AND"))
@@ -568,46 +504,68 @@ class Array(hdf5extension.Array, Leaf):
                     exp = [exp]  # Handle scalar index as a list of length 1
                     mshape.append(0)  # Keep track of scalar index for NumPy
                 else:
+                    if exp and all(
+                        isinstance(x, (bool, np.bool_)) for x in exp
+                    ):
+                        # A mask selects the positions that are True
+                        if len(exp) != length:
+                            raise IndexError(
+                                f"Boolean index has {len(exp)} values, but "
+                                f"axis {idx} has length {length}"
+                            )
+                        exp = np.flatnonzero(exp)
                     mshape.append(len(exp))
                 if len(exp) == 0:
                     raise IndexError(
                         f"Empty selections are not allowed (axis {idx})"
                     )
-                elif len(exp) > 1:
+                if len(exp) > 1:
                     if list_seen:
                         raise IndexError("Only one selection list is allowed")
-                    else:
-                        list_seen = True
-                else:
-                    if not isinstance(exp[0], (int, np.integer)) or (
-                        isinstance(exp[0], np.ndarray)
-                        and not np.issubdtype(exp[0].dtype, np.integer)
-                    ):
-                        raise TypeError("Only integer coordinates allowed.")
+                    list_seen = True
+                for num in exp:
+                    validate_number(num, length)
 
                 nexp = np.asarray(exp, dtype="i8")
                 # Convert negative values
                 nexp = np.where(nexp < 0, length + nexp, nexp)
+                # A strictly increasing regular list fits in one hyperslab.
+                # Avoid sorting it and subtracting every gap separately.
+                if len(nexp) > 1:
+                    step = int(nexp[1] - nexp[0])
+                    if (
+                        step > 0
+                        and nexp[-1] - nexp[0] == step * (len(nexp) - 1)
+                        and np.all(np.diff(nexp) == step)
+                    ):
+                        selection.append(
+                            (nexp[0], len(nexp), step, idx, "AND")
+                        )
+                        continue
+
                 # Check whether the list is ordered or not
                 # (only one unordered list is allowed)
-                if len(nexp) != len(np.unique(nexp)):
+                sorted_exp, positions = np.unique(nexp, return_inverse=True)
+                if reading and not any(isinstance(x, bool) for x in exp):
+                    # Repeated values are read once and repeated in memory
+                    neworder = positions
+                    mshape[-1] = len(sorted_exp) if mshape[-1] else 0
+                elif len(nexp) != len(sorted_exp):
                     raise IndexError(
                         "Selection lists cannot have repeated values. "
                         "To see how to handle this, please see "
                         "https://github.com/PyTables/PyTables/issues/1149"
                     )
-                neworder = nexp.argsort()
-                if (
-                    neworder.shape != (len(exp),)
-                    or np.sum(np.abs(neworder - np.arange(len(exp)))) != 0
-                ):
+                else:
+                    neworder = nexp.argsort()
+                if np.any(neworder != np.arange(len(exp))):
                     if reorder is not None:
                         raise IndexError(
                             "Only one selection list can be unordered"
                         )
                     corrected_idx = sum(1 for x in mshape if x != 0) - 1
                     reorder = (corrected_idx, neworder)
-                    nexp = nexp[neworder]
+                nexp = sorted_exp
                 for select_idx in range(len(nexp) + 1):
                     # This crazy piece of code performs a list selection
                     # using HDF5 hyperslabs.
@@ -615,8 +573,6 @@ class Array(hdf5extension.Array, Leaf):
                     # portion of *this axis* which falls *outside* the list
                     # selection.  For this to work, the input array MUST be
                     # monotonically increasing.
-                    if select_idx < len(nexp):
-                        validate_number(nexp[select_idx], length)
                     if select_idx == 0:
                         start = 0
                         count = nexp[0]
@@ -642,8 +598,9 @@ class Array(hdf5extension.Array, Leaf):
 
         Furthermore, NumPy-style fancy indexing, where a list of indices in a
         certain axis is specified, is also supported.  Note that only one list
-        per selection is supported right now.  Finally, NumPy-style point and
-        boolean selections are supported as well.
+        per selection is supported right now, and that it may repeat indices
+        only for reading.  Finally, NumPy-style point and boolean selections are
+        supported as well.
 
         Examples
         --------
@@ -652,9 +609,10 @@ class Array(hdf5extension.Array, Leaf):
             array1 = array[4]                       # simple selection
             array2 = array[4:1000:2]                # slice selection
             array3 = array[1, ..., ::2, 1:4, 4:]    # general slice selection
-            array4 = array[1, [1,5,10], ..., -1]    # fancy selection
+            array4 = array[1, [1, 5, 10], ..., -1]  # fancy selection
             array5 = array[np.where(array[:] > 4)]  # point selection
             array6 = array[array[:] > 4]            # boolean selection
+            array7 = array[:, array[0] > 4]         # boolean mask on one axis
 
         """
         self._g_check_open()
@@ -670,7 +628,9 @@ class Array(hdf5extension.Array, Leaf):
                 arr = self._read_coords(coords)
             except TypeError:
                 # Finally, try with a fancy selection
-                selection, reorder, shape = self._fancy_selection(key)
+                selection, reorder, shape = self._fancy_selection(
+                    key, reading=True
+                )
                 arr = self._read_selection(selection, reorder, shape)
 
         if self.flavor == "numpy" or not self._v_convert:
@@ -701,16 +661,18 @@ class Array(hdf5extension.Array, Leaf):
         --------
         ::
 
-            a1[0] = 333        # assign an integer to an Integer Array row
-            a2[0] = 'b'        # assign a string to a string Array row
-            a3[1:4] = 5        # broadcast 5 to slice 1:4
-            a4[1:4:2] = 'xXx'  # broadcast 'xXx' to slice 1:4:2
+            a1[0] = 333  # assign an integer to an Integer Array row
+            a2[0] = "b"  # assign a string to a string Array row
+            a3[1:4] = 5  # broadcast 5 to slice 1:4
+            a4[1:4:2] = "xXx"  # broadcast 'xXx' to slice 1:4:2
 
-            # General slice update (a5.shape = (4,3,2,8,5,10).
-            a5[1, ..., ::2, 1:4, 4:] = numpy.arange(1728, shape=(4,3,2,4,3,6))
-            a6[1, [1,5,10], ..., -1] = arr    # fancy selection
-            a7[np.where(a6[:] > 4)] = 4       # point selection + broadcast
-            a8[arr > 4] = arr2                # boolean selection
+            # General slice update (a5 = a5.reshape((4,3,2,8,5,10)).
+            a5[1, ..., ::2, 1:4, 4:] = numpy.arange(
+                1728, shape=(4, 3, 2, 4, 3, 6)
+            )
+            a6[1, [1, 5, 10], ..., -1] = arr  # fancy selection
+            a7[np.where(a6[:] > 4)] = 4  # point selection + broadcast
+            a8[arr > 4] = arr2  # boolean selection
 
         """
         self._g_check_open()
@@ -721,10 +683,10 @@ class Array(hdf5extension.Array, Leaf):
             return
 
         # truncate data if least_significant_digit filter is set
-        # TODO: add the least_significant_digit attribute to the array on disk
         if (
             self.filters.least_significant_digit is not None
             and not np.issubdtype(nparr.dtype, np.signedinteger)
+            and self.atom.kind != "datetime"
         ):
             nparr = quantize(nparr, self.filters.least_significant_digit)
 
@@ -757,8 +719,7 @@ class Array(hdf5extension.Array, Leaf):
             # if the objects cannot be broadcast to a single shape.
             narr[...] = nparr
             return narr
-        else:
-            return nparr
+        return nparr
 
     def _read_slice(
         self,
@@ -810,7 +771,7 @@ class Array(hdf5extension.Array, Leaf):
             # We need to reorder the array
             idx, neworder = reorder
             k = [slice(None)] * len(shape)
-            k[idx] = neworder.argsort()
+            k[idx] = neworder
             # Apparently, a copy is not needed here, but doing it
             # for symmetry with the `_write_selection()` method.
             nparr = nparr[tuple(k)].copy()
@@ -826,6 +787,9 @@ class Array(hdf5extension.Array, Leaf):
     ) -> None:
         """Write `nparr` in a slice based on `startl`, `stopl` and `stepl`."""
         nparr = self._check_shape(nparr, tuple(shape))
+        # Nothing to write, and countl can be negative, e.g. for [3:1]
+        if 0 in shape:
+            return
         countl = ((stopl - startl - 1) // stepl) + 1
         self._g_write_slice(startl, stepl, countl, nparr)
 
@@ -878,6 +842,10 @@ class Array(hdf5extension.Array, Leaf):
                 )
             if not out.flags["C_CONTIGUOUS"]:
                 raise ValueError("output array not C contiguous")
+            # HDF5 writes through the raw pointer, so NumPy never gets the
+            # chance to refuse a buffer that is not writeable.
+            if not out.flags["WRITEABLE"]:
+                raise ValueError("output array is read-only")
             arr = out
         # Protection against reading empty arrays
         if 0 not in shape:
@@ -952,13 +920,19 @@ class Array(hdf5extension.Array, Leaf):
     ) -> tuple[Array, int]:
         """Private part of Leaf.copy() for each kind of leaf."""
         # Compute the correct indices.
-        start, stop, step = self._process_range_read(start, stop, step)
+        start, stop, step = self._process_range(start, stop, step)
         # Get the slice of the array
         # (non-buffered version)
-        if self.shape:
-            arr = self[start:stop:step]
-        else:
-            arr = self[()]
+        # Other flavors do not keep the unit of datetimes, avoid them.
+        convert = self._v_convert
+        self._v_convert = convert and self.atom.kind != "datetime"
+        try:
+            if self.shape:
+                arr = self[start:stop:step]
+            else:
+                arr = self[()]
+        finally:
+            self._v_convert = convert
         # Build the new Array object.  Use the _atom reserved keyword
         # just in case the array is being copied from a native HDF5
         # with atomic types different from scalars.
@@ -978,6 +952,51 @@ class Array(hdf5extension.Array, Leaf):
   flavor := {self.flavor!r}
   byteorder := {self.byteorder!r}
   chunkshape := {self.chunkshape!r}"""
+
+
+class _ArrayIterator:
+    """An independent range and read buffer for an Array."""
+
+    def __init__(self, array: Array, start: int, stop: int, step: int) -> None:
+        self._array = array
+        self._next = start
+        self._stop = stop
+        self._step = step
+        self._startb = start
+        self._row = -1
+        self._buffer = None
+        self.nrow = SizeType(start - step)
+        array.nrow = self.nrow
+
+    def __iter__(self) -> _ArrayIterator:
+        return self
+
+    def __next__(self) -> Any:
+        if self._next >= self._stop:
+            self._buffer = None
+            self._array = None
+            raise StopIteration
+
+        array = self._array
+        array._g_check_open()
+        if self._row + 1 >= array.nrowsinbuf or self._row < 0:
+            stopb = min(
+                self._startb + self._step * array.nrowsinbuf, self._stop
+            )
+            buffer = array._read(self._startb, stopb, self._step)
+            if array.extdim > 0:
+                buffer = buffer.swapaxes(array.extdim, 0)
+            self._buffer = internal_to_flavor(buffer, array.flavor)
+            self._row = -1
+            self._startb = stopb
+
+        self._row += 1
+        self.nrow = SizeType(self._next)
+        array.nrow = self.nrow
+        self._next += self._step
+        if array.shape:
+            return self._buffer[self._row]
+        return self._buffer
 
 
 class ImageArray(Array):

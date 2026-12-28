@@ -20,6 +20,106 @@ use std::path::{Path, PathBuf};
 pub const SOLDR_ROOT_SERVICE_LABEL: &str = "soldr-root";
 pub const SOLDR_DAEMON_ENV_LABEL_PREFIX: &str = "soldr-env:";
 
+/// Mandatory daemon environment variables embedded in every `.servicedef.v2`
+/// that must never be stripped for broker skew compatibility (soldr#5106 /
+/// soldr#5136).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum MandatoryDaemonEnvKey {
+    BrokerService,
+    DaemonImageSource,
+}
+
+impl MandatoryDaemonEnvKey {
+    #[must_use]
+    pub const fn env_name(self) -> &'static str {
+        match self {
+            Self::BrokerService => {
+                crate::daemon::backend_handle_adoption::SOLDR_BROKER_SERVICE_ENV_VAR
+            }
+            Self::DaemonImageSource => crate::zccache_embedded::SOLDR_DAEMON_IMAGE_SOURCE_ENV_VAR,
+        }
+    }
+
+    #[must_use]
+    pub fn parse(name: &str) -> Option<Self> {
+        if name.eq_ignore_ascii_case(Self::BrokerService.env_name()) {
+            Some(Self::BrokerService)
+        } else if name.eq_ignore_ascii_case(Self::DaemonImageSource.env_name()) {
+            Some(Self::DaemonImageSource)
+        } else {
+            None
+        }
+    }
+}
+
+/// Typed representation of a `soldr-env:<KEY>` service definition label
+/// distinguishing mandatory route-identity keys from optional forwarded keys
+/// (soldr#5106 / soldr#5136).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum DaemonEnvLabel {
+    Mandatory(MandatoryDaemonEnvKey),
+    Optional(String),
+}
+
+impl DaemonEnvLabel {
+    /// Construct a validated [`DaemonEnvLabel`] from an environment variable name.
+    pub fn from_env_name(name: &str) -> io::Result<Self> {
+        if name.is_empty()
+            || !crate::daemon::lifecycle::forwarded_env_name(std::ffi::OsStr::new(name))
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!(
+                    "invalid daemon environment label \"{SOLDR_DAEMON_ENV_LABEL_PREFIX}{name}\""
+                ),
+            ));
+        }
+        if let Some(mandatory) = MandatoryDaemonEnvKey::parse(name) {
+            Ok(Self::Mandatory(mandatory))
+        } else {
+            Ok(Self::Optional(name.to_owned()))
+        }
+    }
+
+    /// Parse a raw `.servicedef.v2` label key (`soldr-env:<KEY>`). Returns
+    /// `None` for non-env labels.
+    pub fn parse_label(label: &str) -> Option<io::Result<Self>> {
+        let name = label.strip_prefix(SOLDR_DAEMON_ENV_LABEL_PREFIX)?;
+        Some(Self::from_env_name(name).map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("invalid daemon environment label {label:?}"),
+            )
+        }))
+    }
+
+    /// Parse a skewed broker's `invalid daemon environment label "soldr-env:<KEY>"`
+    /// refusal into a typed [`DaemonEnvLabel`].
+    #[must_use]
+    pub fn parse_refused(reason: &str) -> Option<Self> {
+        let key = extract_refused_env_key(reason)?;
+        Self::from_env_name(key).ok()
+    }
+
+    #[must_use]
+    pub fn env_name(&self) -> &str {
+        match self {
+            Self::Mandatory(key) => key.env_name(),
+            Self::Optional(name) => name.as_str(),
+        }
+    }
+
+    #[must_use]
+    pub fn label_key(&self) -> String {
+        format!("{SOLDR_DAEMON_ENV_LABEL_PREFIX}{}", self.env_name())
+    }
+
+    #[must_use]
+    pub const fn is_mandatory(&self) -> bool {
+        matches!(self, Self::Mandatory(_))
+    }
+}
+
 /// Stable, user-scoped storage owned by the singleton broker rather than by
 /// any daemon route.  Daemon images are content/version addressed below this
 /// root and can therefore be shared by distinct `SOLDR_CACHE_DIR` partitions;
@@ -61,19 +161,6 @@ pub(crate) fn sibling_daemon_binary(current: &Path) -> PathBuf {
 pub(crate) fn default_daemon_binary() -> io::Result<PathBuf> {
     let current = std::env::current_exe()?;
     Ok(sibling_daemon_binary(&current))
-}
-
-/// Build the soldr-daemon v2 `SHARED_BROKER` service definition. The
-/// `per_version_binary_dir` allow-list root is the directory holding the
-/// (canonicalized) daemon binary — matching soldr's version-rooted
-/// runtime relocation tree — and the version policy pins exactly this
-/// build's `CARGO_PKG_VERSION` so the broker refuses any other version's
-/// Hello.
-pub(crate) fn soldr_daemon_service_definition(
-    daemon_binary: &Path,
-) -> io::Result<ServiceDefinition> {
-    let paths = crate::core::SoldrPaths::new().map_err(|err| io::Error::other(err.to_string()))?;
-    soldr_daemon_service_definition_for_paths(&paths, daemon_binary)
 }
 
 pub(crate) fn soldr_daemon_service_definition_for_paths(
@@ -173,43 +260,37 @@ pub fn daemon_env_from_labels(
 ) -> io::Result<Vec<(std::ffi::OsString, std::ffi::OsString)>> {
     let mut env = Vec::new();
     for (label, value) in labels {
-        let Some(name) = label.strip_prefix(SOLDR_DAEMON_ENV_LABEL_PREFIX) else {
+        let Some(parsed) = DaemonEnvLabel::parse_label(label) else {
             continue;
         };
-        if name.is_empty()
-            || !crate::daemon::lifecycle::forwarded_env_name(std::ffi::OsStr::new(name))
-        {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!("invalid daemon environment label {label:?}"),
-            ));
-        }
-        env.push((name.into(), value.into()));
+        let parsed = parsed?;
+        env.push((parsed.env_name().into(), value.into()));
     }
     Ok(env)
 }
 
+mod refused_env;
+pub use refused_env::forget_refused_daemon_env_keys;
+
 fn servicedef_io_error(err: impl std::fmt::Display) -> io::Error {
     io::Error::other(err.to_string())
+}
+
+fn extract_refused_env_key(reason: &str) -> Option<&str> {
+    const MARKER: &str = "invalid daemon environment label \"soldr-env:";
+    let rest = reason.split_once(MARKER)?.1;
+    rest.split_once('"').map(|(key, _)| key)
 }
 
 /// Parse an older broker's `invalid daemon environment label "soldr-env:<KEY>"`
 /// refusal and return `<KEY>` when it is an optional forwarded daemon env key
 /// that can be safely omitted for backward compatibility with a skewed broker.
 pub fn parse_refused_daemon_env_label(reason: &str) -> Option<&str> {
-    const MARKER: &str = "invalid daemon environment label \"soldr-env:";
-    let rest = reason.split_once(MARKER)?.1;
-    let key = rest.split_once('"')?.0;
-    if key.is_empty() || !crate::daemon::lifecycle::forwarded_env_name(std::ffi::OsStr::new(key)) {
-        return None;
+    let key = extract_refused_env_key(reason)?;
+    match DaemonEnvLabel::from_env_name(key).ok()? {
+        DaemonEnvLabel::Mandatory(_) => None,
+        DaemonEnvLabel::Optional(_) => Some(key),
     }
-    if key
-        .eq_ignore_ascii_case(crate::daemon::backend_handle_adoption::SOLDR_BROKER_SERVICE_ENV_VAR)
-        || key.eq_ignore_ascii_case(crate::zccache_embedded::SOLDR_DAEMON_IMAGE_SOURCE_ENV_VAR)
-    {
-        return None;
-    }
-    Some(key)
 }
 
 /// Strip one broker-refused optional `soldr-env:<KEY>` label from an installed
@@ -232,7 +313,25 @@ pub fn strip_refused_daemon_env_label_in_dir(
         return Ok(None);
     }
     write_service_definition_v2_atomic(service_root, &definition)?;
+    refused_env::remember(service_root, key);
     Ok(Some(key.to_string()))
+}
+
+/// The package version the route `service_name` admits, from its installed
+/// `.servicedef.v2` (soldr#5210). Every soldr route pins exactly one version
+/// (`min_version` + a one-entry `version_allow_list`, above), so a client of
+/// another version that adopts this route as the root owner must send it as
+/// its Hello `wanted_version`. Returns `None` when the definition is missing,
+/// unreadable, or pins no single version.
+pub fn route_admitted_version(service_root: &Path, service_name: &str) -> Option<String> {
+    let definition = ServiceDefinitionLoader::new(service_root)
+        .load(service_name)
+        .ok()?;
+    match definition.version_allow_list.as_slice() {
+        [only] if !only.is_empty() => Some(only.clone()),
+        [] if !definition.min_version.is_empty() => Some(definition.min_version),
+        _ => None,
+    }
 }
 
 /// Default-root wrapper around [`strip_refused_daemon_env_label_in_dir`] for
@@ -248,7 +347,10 @@ pub fn strip_refused_daemon_env_label_default(service_name: &str, reason: &str) 
             );
             true
         }
-        Ok(None) | Err(_) => false,
+        // A concurrent wrapper stripped it first: redial all the same.
+        Ok(None) => parse_refused_daemon_env_label(reason)
+            .is_some_and(|key| refused_env::is_refused(&service_root, key)),
+        Err(_) => false,
     }
 }
 
@@ -275,6 +377,15 @@ pub fn install_service_definition_to_dir_for_paths(
 ) -> io::Result<InstalledServiceDefinition> {
     let service_root = service_root.as_ref();
     let definition = soldr_daemon_service_definition_for_paths(paths, daemon_binary)?;
+    register_service_definition(service_root, definition)
+}
+
+/// Publish one route registration into `service_root`.
+fn register_service_definition(
+    service_root: &Path,
+    mut definition: ServiceDefinition,
+) -> io::Result<InstalledServiceDefinition> {
+    refused_env::omit_refused(service_root, &mut definition);
     // Creates the (privately-permissioned) dir, validates the service name,
     // and replaces the `.servicedef.v2` protobuf atomically (soldr#3172).
     let path = write_service_definition_v2_atomic(service_root, &definition)?;
@@ -343,6 +454,16 @@ fn write_service_definition_v2_atomic(
     Ok(path)
 }
 
+/// Build the soldr-daemon v2 `SHARED_BROKER` service definition using the
+/// ambient `SoldrPaths`.
+#[cfg(test)]
+pub(crate) fn soldr_daemon_service_definition(
+    daemon_binary: &Path,
+) -> io::Result<ServiceDefinition> {
+    let paths = crate::core::SoldrPaths::new().map_err(|err| io::Error::other(err.to_string()))?;
+    soldr_daemon_service_definition_for_paths(&paths, daemon_binary)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -377,6 +498,29 @@ mod tests {
             Some("soldr"),
         );
         assert!(definition.labels.contains_key(SOLDR_ROOT_SERVICE_LABEL));
+    }
+
+    /// soldr#5210: another version's root-owner route is asked for the
+    /// version its servicedef pins, read back from disk, for owners that
+    /// predate `StatusInfo::package_version`.
+    #[test]
+    fn route_admitted_version_reads_the_pinned_version_back() {
+        let temp = TempDir::new().expect("tempdir");
+        let service_root = temp.path().join("services");
+        let definition =
+            ServiceDefinitionBuilder::shared_broker("soldr-daemon-owner-5210", "/bin/d")
+                .min_version("0.9.68+patch.afb40697c387")
+                .version_allow_list(["0.9.68+patch.afb40697c387"])
+                .build();
+        write_service_definition_v2_atomic(&service_root, &definition).expect("write");
+        assert_eq!(
+            route_admitted_version(&service_root, "soldr-daemon-owner-5210").as_deref(),
+            Some("0.9.68+patch.afb40697c387"),
+        );
+        assert_eq!(
+            route_admitted_version(&service_root, "soldr-daemon-missing-5210"),
+            None
+        );
     }
 
     #[test]
@@ -619,6 +763,75 @@ mod tests {
             parse_refused_daemon_env_label("broker refused the daemon route: busy"),
             None
         );
+    }
+
+    /// soldr#5251: an older broker charges one of its three spawn attempts for
+    /// each label refusal. A later front door must not send that key again, or
+    /// ordinary re-registrations exhaust the budget and fail a compile.
+    #[test]
+    fn a_refused_key_stays_omitted_when_later_front_doors_re_register() {
+        let temp = TempDir::new().expect("tempdir");
+        let service_root = temp.path().join("services");
+        let mut charged_attempts = 0;
+        for service_name in ["soldr-daemon-a", "soldr-daemon-a", "soldr-daemon-b"] {
+            register_service_definition(&service_root, skewed_definition(service_name))
+                .expect("register");
+            let sent = ServiceDefinitionLoader::new(&service_root)
+                .load(service_name)
+                .expect("broker load");
+            if sent.labels.contains_key(REFLINK_LABEL) {
+                charged_attempts += 1;
+                strip_refused_daemon_env_label_in_dir(&service_root, service_name, REFUSAL)
+                    .expect("strip");
+            }
+        }
+        assert_eq!(charged_attempts, 1);
+
+        // A starting (newer) broker forgets, so the key is forwarded again.
+        forget_refused_daemon_env_keys(&service_root);
+        register_service_definition(&service_root, skewed_definition("soldr-daemon-a"))
+            .expect("register");
+        let restored = ServiceDefinitionLoader::new(&service_root)
+            .load("soldr-daemon-a")
+            .expect("broker load");
+        assert!(restored.labels.contains_key(REFLINK_LABEL));
+    }
+
+    /// soldr#5251: a broker old enough to refuse two keys would spend its last
+    /// spawn attempt on a third, so every optional key is then left out.
+    #[test]
+    fn a_second_refused_key_drops_every_optional_key() {
+        let temp = TempDir::new().expect("tempdir");
+        let service_root = temp.path().join("services");
+        register_service_definition(&service_root, skewed_definition("soldr-daemon-a"))
+            .expect("register");
+        for reason in [
+            REFUSAL,
+            &REFUSAL.replace("ZCCACHE_STAGED_REFLINK_DIR", "SOLDR_X"),
+        ] {
+            let key = parse_refused_daemon_env_label(reason).expect("optional key");
+            refused_env::remember(&service_root, key);
+        }
+        let mut definition = skewed_definition("soldr-daemon-a");
+        refused_env::omit_refused(&service_root, &mut definition);
+        assert!(definition.labels.is_empty(), "{:?}", definition.labels);
+    }
+
+    const REFLINK_LABEL: &str = "soldr-env:ZCCACHE_STAGED_REFLINK_DIR";
+    const REFUSAL: &str = "broker refused the daemon route: backend spawn failed: invalid daemon environment label \"soldr-env:ZCCACHE_STAGED_REFLINK_DIR\" (code=3, retry_after_ms=1000, details={})";
+
+    fn skewed_definition(service_name: &str) -> ServiceDefinition {
+        let mut definition =
+            ServiceDefinitionBuilder::shared_broker(service_name, "/bin/soldr-daemon").build();
+        add_daemon_env_labels(
+            &mut definition,
+            [
+                ("SOLDR_JOBS".into(), "4".into()),
+                ("ZCCACHE_STAGED_REFLINK_DIR".into(), "/opt/reflink".into()),
+            ],
+        )
+        .expect("encode env");
+        definition
     }
 
     #[test]

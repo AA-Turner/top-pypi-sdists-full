@@ -47,6 +47,7 @@ __all__ = (
     "DiskRedundancyType",
     "EncryptionKeyProviderInputType",
     "EncryptionKeyProviderType",
+    "ExascaleDbStorageVaultTypeType",
     "ExternalIdTypeType",
     "GridImageTypeType",
     "HardwareTypeType",
@@ -57,6 +58,7 @@ __all__ = (
     "ListAutonomousDatabaseCharacterSetsPaginatorName",
     "ListAutonomousDatabaseClonesPaginatorName",
     "ListAutonomousDatabasePeersPaginatorName",
+    "ListAutonomousDatabaseRefreshableClonesPaginatorName",
     "ListAutonomousDatabaseVersionsPaginatorName",
     "ListAutonomousDatabasesPaginatorName",
     "ListAutonomousVirtualMachinesPaginatorName",
@@ -98,8 +100,10 @@ __all__ = (
     "ShapeTypeType",
     "SourceTypeType",
     "StandbyAllowlistedIpsSourceType",
+    "StorageManagementTypeType",
     "SupportedAwsIntegrationType",
     "UpdateActionType",
+    "VmStorageTypeType",
     "VpcEndpointTypeType",
     "WalletPasswordSourceType",
     "WalletTypeType",
@@ -178,6 +182,7 @@ DisasterRecoveryTypeType = Literal["ADG", "BACKUP_BASED"]
 DiskRedundancyType = Literal["HIGH", "NORMAL"]
 EncryptionKeyProviderInputType = Literal["AWS_KMS", "ORACLE_MANAGED"]
 EncryptionKeyProviderType = Literal["AWS_KMS", "OCI", "OKV", "ORACLE_MANAGED"]
+ExascaleDbStorageVaultTypeType = Literal["DEDICATED_INFRASTRUCTURE", "EXASCALE_INFRASTRUCTURE"]
 ExternalIdTypeType = Literal["compartment_ocid", "database_ocid", "tenant_ocid"]
 GridImageTypeType = Literal["CUSTOM_IMAGE", "RELEASE_UPDATE"]
 HardwareTypeType = Literal["CELL", "COMPUTE"]
@@ -198,6 +203,9 @@ ListAutonomousDatabaseCharacterSetsPaginatorName = Literal[
 ]
 ListAutonomousDatabaseClonesPaginatorName = Literal["list_autonomous_database_clones"]
 ListAutonomousDatabasePeersPaginatorName = Literal["list_autonomous_database_peers"]
+ListAutonomousDatabaseRefreshableClonesPaginatorName = Literal[
+    "list_autonomous_database_refreshable_clones"
+]
 ListAutonomousDatabaseVersionsPaginatorName = Literal["list_autonomous_database_versions"]
 ListAutonomousDatabasesPaginatorName = Literal["list_autonomous_databases"]
 ListAutonomousVirtualMachinesPaginatorName = Literal["list_autonomous_virtual_machines"]
@@ -281,29 +289,37 @@ SourceTypeType = Literal[
     "NONE",
 ]
 StandbyAllowlistedIpsSourceType = Literal["NOT_APPLICABLE", "PRIMARY", "SEPARATE"]
+StorageManagementTypeType = Literal["ASM", "EXASCALE"]
 SupportedAwsIntegrationType = Literal["KmsTde"]
 UpdateActionType = Literal["NON_ROLLING_APPLY", "PRECHECK", "ROLLBACK", "ROLLING_APPLY"]
+VmStorageTypeType = Literal["EXASCALE", "LOCAL"]
 VpcEndpointTypeType = Literal["SERVICENETWORK"]
 WalletPasswordSourceType = Literal["API_REQUEST_PARAMETER", "CUSTOMER_MANAGED_AWS_SECRET"]
 WalletTypeType = Literal["INSTANCE", "REGIONAL"]
 OdbServiceName = Literal["odb"]
 ServiceName = Literal[
+    "abuse-signal",
     "accessanalyzer",
     "account",
     "account-access",
+    "account-access-runtime",
     "acm",
     "acm-pca",
+    "agent-discovery",
     "agent-registry",
     "agent-registry-control",
     "aiops",
     "amp",
     "amplify",
     "amplifybackend",
+    "amplifygen3",
     "amplifyuibuilder",
     "apigateway",
     "apigatewaymanagementapi",
     "apigatewayv2",
+    "apiportal",
     "appconfig",
+    "appconfigcloudextension",
     "appconfigdata",
     "appfabric",
     "appflow",
@@ -313,18 +329,21 @@ ServiceName = Literal[
     "application-signals",
     "applicationcostprofiler",
     "appmesh",
+    "appmonetization",
     "apprunner",
     "appstream",
     "appsync",
     "arc-region-switch",
     "arc-zonal-shift",
     "artifact",
+    "assurance",
     "athena",
     "auditmanager",
     "autoscaling",
     "autoscaling-plans",
     "b2bi",
     "backup",
+    "backup-external",
     "backup-gateway",
     "backupsearch",
     "batch",
@@ -357,6 +376,7 @@ ServiceName = Literal[
     "cloud9",
     "cloudcontrol",
     "clouddirectory",
+    "cloudextensions",
     "cloudformation",
     "cloudfront",
     "cloudfront-keyvaluestore",
@@ -395,9 +415,14 @@ ServiceName = Literal[
     "connectcases",
     "connecthealth",
     "connectparticipant",
+    "connectscheduling",
+    "context",
+    "continuum",
     "controlcatalog",
     "controltower",
     "cost-optimization-hub",
+    "credentialbroker",
+    "credentialbroker-control",
     "cur",
     "customer-profiles",
     "databrew",
@@ -435,6 +460,7 @@ ServiceName = Literal[
     "elasticache",
     "elasticbeanstalk",
     "elb",
+    "elb-proxy",
     "elbv2",
     "elementalinference",
     "emr",
@@ -578,17 +604,21 @@ ServiceName = Literal[
     "odb",
     "omics",
     "opensearch",
+    "opensearchmemory",
     "opensearchserverless",
     "organizations",
     "osis",
     "outposts",
     "partnercentral-account",
+    "partnercentral-analytics",
     "partnercentral-benefits",
     "partnercentral-channel",
+    "partnercentral-marketing",
     "partnercentral-revenue-measurement",
     "partnercentral-selling",
     "payment-cryptography",
     "payment-cryptography-data",
+    "payments",
     "pca-connector-ad",
     "pca-connector-scep",
     "pcs",
@@ -644,7 +674,9 @@ ServiceName = Literal[
     "sagemaker-a2i-runtime",
     "sagemaker-edge",
     "sagemaker-featurestore-runtime",
+    "sagemaker-gateway-runtime",
     "sagemaker-geospatial",
+    "sagemaker-inference-router-runtime",
     "sagemaker-metrics",
     "sagemaker-runtime",
     "sagemakerjobruntime",
@@ -684,6 +716,7 @@ ServiceName = Literal[
     "sso",
     "sso-admin",
     "sso-oidc",
+    "startups",
     "stepfunctions",
     "storagegateway",
     "sts",
@@ -730,6 +763,7 @@ PaginatorName = Literal[
     "list_autonomous_database_character_sets",
     "list_autonomous_database_clones",
     "list_autonomous_database_peers",
+    "list_autonomous_database_refreshable_clones",
     "list_autonomous_database_versions",
     "list_autonomous_databases",
     "list_autonomous_virtual_machines",

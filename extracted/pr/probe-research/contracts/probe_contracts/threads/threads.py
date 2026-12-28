@@ -79,7 +79,6 @@ class ThreadEventType(StrEnum):
 class ThreadErrorCode(StrEnum):
     """`detail.code` of a refusal. What to do about each: CONTRACT.md "Research threads"."""
 
-    THREADS_OFF = "threads_off"
     PERSON_REQUIRED = "thread_person_required"
     NOT_FOUND = "thread_not_found"
     DELETED = "thread_deleted"

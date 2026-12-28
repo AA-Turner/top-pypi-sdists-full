@@ -26,6 +26,18 @@ from kornia.geometry.camera.distortion_kannala_brandt import (
 from kornia.geometry.vector import Vector2
 
 
+def _per_camera(params: torch.Tensor, points: Vector2) -> torch.Tensor:
+    """Insert point axes after the camera axes of batched ``params``, so camera ``b`` applies to ``points[b]``.
+
+    ``(P,)`` params apply to every point and ``(B, P)`` params with ``(B, 2)`` points are already aligned; ``(B, P)``
+    params with ``(B, N, 2)`` points become ``(B, 1, P)``.
+    """
+    extra = (points.data.ndim - 1) - (params.ndim - 1)
+    if params.ndim > 1 and extra > 0:
+        return params.reshape(*params.shape[:-1], *([1] * extra), params.shape[-1])
+    return params
+
+
 class AffineTransform:
     """Map image-plane ``Vector2`` points to pixels with ``[fx, fy, cx, cy]`` alone, with no lens distortion.
 
@@ -38,8 +50,10 @@ class AffineTransform:
     See Also:
         - :class:`BrownConradyTransform`: adds OpenCV's radial and tangential lens distortion before the intrinsics.
         - :class:`KannalaBrandtK3Transform`: adds a fisheye distortion of the ray angle before the intrinsics.
-        - :func:`~kornia.geometry.camera.distort_points_affine`: the same map on plain tensors.
-        - :func:`~kornia.geometry.camera.undistort_points_affine`: the same inverse on plain tensors.
+        - :func:`~kornia.geometry.camera.distort_points_affine`: the same map on plain tensors; per-camera
+          ``params`` for ``(B, N, 2)`` points are ``(B, 1, 4)`` there.
+        - :func:`~kornia.geometry.camera.undistort_points_affine`: the same inverse on plain tensors, with the same
+          ``(B, 1, 4)`` per-camera ``params``.
 
     """
 
@@ -69,6 +83,7 @@ class AffineTransform:
             y: 8.0
 
         """
+        params = _per_camera(params, points)
         fx, fy, cx, cy = params[..., 0], params[..., 1], params[..., 2], params[..., 3]
         u = points.x * fx + cx
         v = points.y * fy + cy
@@ -97,6 +112,7 @@ class AffineTransform:
             y: -1.0
 
         """
+        params = _per_camera(params, points)
         fx, fy, cx, cy = params[..., 0], params[..., 1], params[..., 2], params[..., 3]
         x = (points.x - cx) / fx
         y = (points.y - cy) / fy
@@ -121,22 +137,21 @@ class BrownConradyTransform:
 
     """
 
-    def distort(self, params: torch.Tensor, points: Vector2) -> Vector2:
-        """Apply Brown-Conrady lens distortion to ideal normalized points.
+    @staticmethod
+    def _prepare_calibration_inputs(
+        params: torch.Tensor, points: Vector2
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, bool]:
+        point_data = points.data
+        squeeze_point_dim = point_data.ndim <= params.ndim
+        if squeeze_point_dim:
+            point_data = point_data.unsqueeze(-2)
 
-        Args:
-            params: Camera and distortion parameters ordered as
-                ``(fx, fy, cx, cy, k1, k2, p1, p2, k3, k4, k5, k6)``.
-                The first four values define the camera intrinsics and the
-                trailing eight values follow the Brown-Conrady coefficient
-                layout used by :func:`kornia.geometry.calibration.distort_points`.
-            points: Ideal two-dimensional points on the normalized
-                :math:`z = 1` image plane. Leading dimensions may represent a batch.
+        # Align batched camera params with extra point axes beyond the trailing N axis that
+        # distort_points / undistort_points already broadcast over (e.g. (B, 12) with (B, H, W, 2) -> (B, 1, 12)).
+        extra = (point_data.ndim - 2) - (params.ndim - 1)
+        if params.ndim > 1 and extra > 0:
+            params = params.reshape(*params.shape[:-1], *([1] * extra), params.shape[-1])
 
-        Returns:
-            Distorted two-dimensional points in pixel coordinates.
-
-        """
         fx, fy, cx, cy = (
             params[..., 0],
             params[..., 1],
@@ -156,22 +171,28 @@ class BrownConradyTransform:
         )
 
         identity = torch.eye(3, device=params.device, dtype=params.dtype)
+        return point_data, K, params[..., 4:], identity, squeeze_point_dim
 
-        point_data = points.data
-        squeeze_point_dim = point_data.ndim == params.ndim
-        if squeeze_point_dim:
-            point_data = point_data.unsqueeze(-2)
+    def distort(self, params: torch.Tensor, points: Vector2) -> Vector2:
+        """Apply Brown-Conrady lens distortion to ideal normalized points.
 
-        distorted = distort_points(
-            point_data,
-            K,
-            params[..., 4:],
-            new_K=identity,
-        )
+        Args:
+            params: Camera and distortion parameters ordered as
+                ``(fx, fy, cx, cy, k1, k2, p1, p2, k3, k4, k5, k6)``.
+                The first four values define the camera intrinsics and the
+                trailing eight values follow the Brown-Conrady coefficient
+                layout used by :func:`kornia.geometry.calibration.distort_points`.
+            points: Ideal two-dimensional points on the normalized
+                :math:`z = 1` image plane. Leading dimensions may represent a batch.
 
+        Returns:
+            Distorted two-dimensional points in pixel coordinates.
+
+        """
+        point_data, K, dist, identity, squeeze_point_dim = self._prepare_calibration_inputs(params, points)
+        distorted = distort_points(point_data, K, dist, new_K=identity)
         if squeeze_point_dim:
             distorted = distorted.squeeze(-2)
-
         return Vector2(distorted)
 
     def undistort(self, params: torch.Tensor, points: Vector2) -> Vector2:
@@ -189,41 +210,10 @@ class BrownConradyTransform:
             :math:`z = 1` image plane.
 
         """
-        fx, fy, cx, cy = (
-            params[..., 0],
-            params[..., 1],
-            params[..., 2],
-            params[..., 3],
-        )
-        zero = torch.zeros_like(fx)
-        one = torch.ones_like(fx)
-
-        K = torch.stack(
-            (
-                torch.stack((fx, zero, cx), dim=-1),
-                torch.stack((zero, fy, cy), dim=-1),
-                torch.stack((zero, zero, one), dim=-1),
-            ),
-            dim=-2,
-        )
-
-        identity = torch.eye(3, device=params.device, dtype=params.dtype)
-
-        point_data = points.data
-        squeeze_point_dim = point_data.ndim == params.ndim
-        if squeeze_point_dim:
-            point_data = point_data.unsqueeze(-2)
-
-        undistorted = undistort_points(
-            point_data,
-            K,
-            params[..., 4:],
-            new_K=identity,
-        )
-
+        point_data, K, dist, identity, squeeze_point_dim = self._prepare_calibration_inputs(params, points)
+        undistorted = undistort_points(point_data, K, dist, new_K=identity)
         if squeeze_point_dim:
             undistorted = undistorted.squeeze(-2)
-
         return Vector2(undistorted)
 
 
@@ -238,8 +228,10 @@ class KannalaBrandtK3Transform:
     See Also:
         - :class:`BrownConradyTransform`: OpenCV's distortion of the normalized radius, with tangential terms.
         - :class:`AffineTransform`: the intrinsics alone, with no distortion.
-        - :func:`~kornia.geometry.camera.distort_points_kannala_brandt`: the same map on plain tensors.
-        - :func:`~kornia.geometry.camera.undistort_points_kannala_brandt`: its inverse on plain tensors.
+        - :func:`~kornia.geometry.camera.distort_points_kannala_brandt`: the same map on plain tensors; per-camera
+          ``params`` for ``(B, N, 2)`` points are ``(B, 1, 8)`` there.
+        - :func:`~kornia.geometry.camera.undistort_points_kannala_brandt`: its inverse on plain tensors, with the
+          same ``(B, 1, 8)`` per-camera ``params``.
 
     """
 
@@ -255,7 +247,7 @@ class KannalaBrandtK3Transform:
             ``Vector2`` of the distorted pixels.
 
         """
-        return Vector2(distort_points_kannala_brandt(points.data, params))
+        return Vector2(distort_points_kannala_brandt(points.data, _per_camera(params, points)))
 
     def undistort(self, params: torch.Tensor, points: Vector2) -> Vector2:
         """Undistort fisheye pixels to normalized points with the Kannala-Brandt K3 model.
@@ -268,4 +260,4 @@ class KannalaBrandtK3Transform:
             ``Vector2`` of points on the normalized :math:`z = 1` plane.
 
         """
-        return Vector2(undistort_points_kannala_brandt(points.data, params))
+        return Vector2(undistort_points_kannala_brandt(points.data, _per_camera(params, points)))

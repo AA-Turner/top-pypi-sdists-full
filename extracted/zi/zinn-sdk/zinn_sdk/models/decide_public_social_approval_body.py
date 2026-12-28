@@ -19,11 +19,14 @@ class DecidePublicSocialApprovalBody:
         action (DecidePublicSocialApprovalBodyAction):
         name (str):
         comment (str | Unset):
+        seen_private (bool | Unset): With `approve`, true when the screen said the YouTube video goes out private. It
+            then stays private, also when it is sent later.
     """
 
     action: DecidePublicSocialApprovalBodyAction
     name: str
     comment: str | Unset = UNSET
+    seen_private: bool | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -32,6 +35,8 @@ class DecidePublicSocialApprovalBody:
         name = self.name
 
         comment = self.comment
+
+        seen_private = self.seen_private
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -43,6 +48,8 @@ class DecidePublicSocialApprovalBody:
         )
         if comment is not UNSET:
             field_dict["comment"] = comment
+        if seen_private is not UNSET:
+            field_dict["seen_private"] = seen_private
 
         return field_dict
 
@@ -55,10 +62,13 @@ class DecidePublicSocialApprovalBody:
 
         comment = d.pop("comment", UNSET)
 
+        seen_private = d.pop("seen_private", UNSET)
+
         decide_public_social_approval_body = cls(
             action=action,
             name=name,
             comment=comment,
+            seen_private=seen_private,
         )
 
         decide_public_social_approval_body.additional_properties = d

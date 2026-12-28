@@ -100,7 +100,10 @@ class ListBasedDeque(collections.abc.MutableSequence, CrossHairValue, Generic[T]
     def __getitem__(self, k):
         if isinstance(k, slice):  # slicing isn't supported on deque
             raise TypeError
-        return self._contents.__getitem__(k)
+        try:
+            return self._contents.__getitem__(k)
+        except IndexError:
+            raise IndexError("deque index out of range") from None
 
     def __setitem__(self, k, v):
         if isinstance(k, slice):  # slicing isn't supported on deque
@@ -155,30 +158,32 @@ class ListBasedDeque(collections.abc.MutableSequence, CrossHairValue, Generic[T]
         prefix.reverse()
         self._contents = prefix + self._contents
 
-    if sys.version_info >= (3, 14):
-
-        def index(self, item: T, *bounds) -> int:
-            try:
-                return self._contents.index(item, *bounds)
-            except ValueError as exc:
-                exc.args = ("deque.index(x): x not in deque",)
-                raise
-
-    else:
-
-        def index(self, item: T, *bounds) -> int:
+    def index(self, item: T, *bounds) -> int:
+        try:
             return self._contents.index(item, *bounds)
+        except ValueError as exc:
+            if sys.version_info >= (3, 14):
+                exc.args = ("deque.index(x): x not in deque",)
+            elif exc.args:
+                exc.args = (exc.args[0].replace(" in list", " in deque"),)
+            raise
 
     def insert(self, index: int, item: T) -> None:
         self._contents.insert(index, item)
 
     def pop(self) -> T:  # type: ignore
-        x = self._contents[-1]
+        try:
+            x = self._contents[-1]
+        except IndexError:
+            raise IndexError("pop from an empty deque") from None
         del self._contents[-1]
         return x
 
     def popleft(self) -> T:
-        x = self._contents[0]
+        try:
+            x = self._contents[0]
+        except IndexError:
+            raise IndexError("pop from an empty deque") from None
         del self._contents[0]
         return x
 

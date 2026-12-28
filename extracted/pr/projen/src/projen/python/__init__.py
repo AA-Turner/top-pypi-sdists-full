@@ -1946,6 +1946,7 @@ class PyprojectTomlProjectDynamic(enum.Enum):
         "pixi": "pixi",
         "poe": "poe",
         "poetry": "poetry",
+        "poetry_dynamic_versioning": "poetryDynamicVersioning",
         "pyright": "pyright",
         "pytest": "pytest",
         "quikrun": "quikrun",
@@ -1953,6 +1954,7 @@ class PyprojectTomlProjectDynamic(enum.Enum):
         "ruff": "ruff",
         "scheduled": "scheduled",
         "scikit_build": "scikitBuild",
+        "semantic_release": "semanticRelease",
         "setuptools": "setuptools",
         "setuptools_scm": "setuptoolsScm",
         "simplint": "simplint",
@@ -1985,6 +1987,7 @@ class PyprojectTomlTool:
         pixi: typing.Any = None,
         poe: typing.Any = None,
         poetry: typing.Any = None,
+        poetry_dynamic_versioning: typing.Any = None,
         pyright: typing.Any = None,
         pytest: typing.Any = None,
         quikrun: typing.Any = None,
@@ -1992,6 +1995,7 @@ class PyprojectTomlTool:
         ruff: typing.Any = None,
         scheduled: typing.Any = None,
         scikit_build: typing.Any = None,
+        semantic_release: typing.Any = None,
         setuptools: typing.Any = None,
         setuptools_scm: typing.Any = None,
         simplint: typing.Any = None,
@@ -2023,6 +2027,7 @@ class PyprojectTomlTool:
         :param pixi: (experimental) A package manager and task runner.
         :param poe: (experimental) A task runner that works well with ``pyproject.toml`` files.
         :param poetry: (experimental) Python dependency management and packaging made easy.
+        :param poetry_dynamic_versioning: (experimental) Dynamic versioning plugin for Poetry, based on VCS tags.
         :param pyright: (experimental) Static type checker for Python.
         :param pytest: (experimental) Standardized automated testing of Python packages.
         :param quikrun: (experimental) A CLI tool to run code files instantly without typing complex commands in terminal.
@@ -2030,6 +2035,7 @@ class PyprojectTomlTool:
         :param ruff: (experimental) An extremely fast Python linter and formatter, written in Rust.
         :param scheduled: (experimental) Scheduled jobs in Python's ``pyproject.toml``. This is a specification for declaring recurring scheduled jobs in Python projects, in ``pyproject.toml``. It defines how jobs are declared and how providers would run them. It does not provide a specific implementation for running scheduled jobs, because that is provider specific. For example, a file at ``app/jobs.py`` could define:: def clean_files(): print("Running cleanup...") You could define a scheduled job to run that function once per day with:: [tool.scheduled.clean-files] every = "day" entrypoint = "app.jobs:clean_files"
         :param scikit_build: (experimental) Improved build system generator for Python C/C++/Fortran extensions.
+        :param semantic_release: (experimental) Automatic semantic versioning, changelog generation and publishing for Python projects.
         :param setuptools: (experimental) Easily download, build, install, upgrade, and uninstall Python packages.
         :param setuptools_scm: (experimental) Manage Python package versions using SCM (e.g. Git).
         :param simplint: (experimental) Ruff companion linter with extra checks that make Python easier to read and review.
@@ -2062,6 +2068,7 @@ class PyprojectTomlTool:
             check_type(argname="argument pixi", value=pixi, expected_type=type_hints["pixi"])
             check_type(argname="argument poe", value=poe, expected_type=type_hints["poe"])
             check_type(argname="argument poetry", value=poetry, expected_type=type_hints["poetry"])
+            check_type(argname="argument poetry_dynamic_versioning", value=poetry_dynamic_versioning, expected_type=type_hints["poetry_dynamic_versioning"])
             check_type(argname="argument pyright", value=pyright, expected_type=type_hints["pyright"])
             check_type(argname="argument pytest", value=pytest, expected_type=type_hints["pytest"])
             check_type(argname="argument quikrun", value=quikrun, expected_type=type_hints["quikrun"])
@@ -2069,6 +2076,7 @@ class PyprojectTomlTool:
             check_type(argname="argument ruff", value=ruff, expected_type=type_hints["ruff"])
             check_type(argname="argument scheduled", value=scheduled, expected_type=type_hints["scheduled"])
             check_type(argname="argument scikit_build", value=scikit_build, expected_type=type_hints["scikit_build"])
+            check_type(argname="argument semantic_release", value=semantic_release, expected_type=type_hints["semantic_release"])
             check_type(argname="argument setuptools", value=setuptools, expected_type=type_hints["setuptools"])
             check_type(argname="argument setuptools_scm", value=setuptools_scm, expected_type=type_hints["setuptools_scm"])
             check_type(argname="argument simplint", value=simplint, expected_type=type_hints["simplint"])
@@ -2113,6 +2121,8 @@ class PyprojectTomlTool:
             self._values["poe"] = poe
         if poetry is not None:
             self._values["poetry"] = poetry
+        if poetry_dynamic_versioning is not None:
+            self._values["poetry_dynamic_versioning"] = poetry_dynamic_versioning
         if pyright is not None:
             self._values["pyright"] = pyright
         if pytest is not None:
@@ -2127,6 +2137,8 @@ class PyprojectTomlTool:
             self._values["scheduled"] = scheduled
         if scikit_build is not None:
             self._values["scikit_build"] = scikit_build
+        if semantic_release is not None:
+            self._values["semantic_release"] = semantic_release
         if setuptools is not None:
             self._values["setuptools"] = setuptools
         if setuptools_scm is not None:
@@ -2318,6 +2330,16 @@ class PyprojectTomlTool:
         return typing.cast(typing.Any, result)
 
     @builtins.property
+    def poetry_dynamic_versioning(self) -> typing.Any:
+        '''(experimental) Dynamic versioning plugin for Poetry, based on VCS tags.
+
+        :stability: experimental
+        :schema: PyprojectTomlTool#poetry-dynamic-versioning
+        '''
+        result = self._values.get("poetry_dynamic_versioning")
+        return typing.cast(typing.Any, result)
+
+    @builtins.property
     def pyright(self) -> typing.Any:
         '''(experimental) Static type checker for Python.
 
@@ -2402,6 +2424,16 @@ class PyprojectTomlTool:
         :schema: PyprojectTomlTool#scikit-build
         '''
         result = self._values.get("scikit_build")
+        return typing.cast(typing.Any, result)
+
+    @builtins.property
+    def semantic_release(self) -> typing.Any:
+        '''(experimental) Automatic semantic versioning, changelog generation and publishing for Python projects.
+
+        :stability: experimental
+        :schema: PyprojectTomlTool#semantic_release
+        '''
+        result = self._values.get("semantic_release")
         return typing.cast(typing.Any, result)
 
     @builtins.property
@@ -6433,6 +6465,7 @@ def _typecheckingstub__bc2ba765e25294b713eef60bd54f79fe7e8b12bdfb44298beec4d108c
     pixi: typing.Any = None,
     poe: typing.Any = None,
     poetry: typing.Any = None,
+    poetry_dynamic_versioning: typing.Any = None,
     pyright: typing.Any = None,
     pytest: typing.Any = None,
     quikrun: typing.Any = None,
@@ -6440,6 +6473,7 @@ def _typecheckingstub__bc2ba765e25294b713eef60bd54f79fe7e8b12bdfb44298beec4d108c
     ruff: typing.Any = None,
     scheduled: typing.Any = None,
     scikit_build: typing.Any = None,
+    semantic_release: typing.Any = None,
     setuptools: typing.Any = None,
     setuptools_scm: typing.Any = None,
     simplint: typing.Any = None,

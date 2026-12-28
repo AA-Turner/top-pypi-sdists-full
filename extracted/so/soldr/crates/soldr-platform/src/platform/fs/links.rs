@@ -4,7 +4,7 @@
 use std::path::{Component, Path, PathBuf};
 
 pub use crate::platform_imp::fs::links::{
-    create, hard_link_count, is_link_or_reparse, remove, replace, unpack_archive_entries,
+    create, exchange, hard_link_count, is_link_or_reparse, remove, replace, unpack_archive_entries,
     REPLACE_IS_ATOMIC,
 };
 
@@ -150,6 +150,7 @@ pub fn staged_link_path(dest: &Path) -> std::io::Result<PathBuf> {
 /// outside the extraction root, so a hostile archive cannot make the
 /// copy fallback read arbitrary host files. Kept cfg-free so the
 /// containment logic is compiled and verified on every host.
+#[expect(clippy::wildcard_enum_match_arm, reason = "baseline, soldr#5136")]
 pub fn resolve_link_target(dest: &Path, link_path: &Path, target: &Path) -> Option<PathBuf> {
     let link_rel = link_path.strip_prefix(dest).ok()?;
     let mut stack: Vec<std::ffi::OsString> = Vec::new();

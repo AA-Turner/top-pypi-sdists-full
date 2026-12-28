@@ -56,8 +56,9 @@ def sync_detailed(
 ) -> Response[Error | str]:
     """The page behind the e-mail's unsubscribe link. Unauthenticated.
 
-     ⛔ **No authentication.** The signed token is the whole authorisation for ONE schedule. GET only
-    shows a confirm button (mail scanners open links); it never stops anything.
+     ⛔ **No authentication.** The signed token is the whole authorisation, for the reports this account
+    sends to that ONE address. GET only shows a confirm button (mail scanners open links); it never
+    stops anything.
 
     Args:
         token (str):
@@ -88,8 +89,9 @@ def sync(
 ) -> Error | str | None:
     """The page behind the e-mail's unsubscribe link. Unauthenticated.
 
-     ⛔ **No authentication.** The signed token is the whole authorisation for ONE schedule. GET only
-    shows a confirm button (mail scanners open links); it never stops anything.
+     ⛔ **No authentication.** The signed token is the whole authorisation, for the reports this account
+    sends to that ONE address. GET only shows a confirm button (mail scanners open links); it never
+    stops anything.
 
     Args:
         token (str):
@@ -115,8 +117,9 @@ async def asyncio_detailed(
 ) -> Response[Error | str]:
     """The page behind the e-mail's unsubscribe link. Unauthenticated.
 
-     ⛔ **No authentication.** The signed token is the whole authorisation for ONE schedule. GET only
-    shows a confirm button (mail scanners open links); it never stops anything.
+     ⛔ **No authentication.** The signed token is the whole authorisation, for the reports this account
+    sends to that ONE address. GET only shows a confirm button (mail scanners open links); it never
+    stops anything.
 
     Args:
         token (str):
@@ -145,8 +148,9 @@ async def asyncio(
 ) -> Error | str | None:
     """The page behind the e-mail's unsubscribe link. Unauthenticated.
 
-     ⛔ **No authentication.** The signed token is the whole authorisation for ONE schedule. GET only
-    shows a confirm button (mail scanners open links); it never stops anything.
+     ⛔ **No authentication.** The signed token is the whole authorisation, for the reports this account
+    sends to that ONE address. GET only shows a confirm button (mail scanners open links); it never
+    stops anything.
 
     Args:
         token (str):

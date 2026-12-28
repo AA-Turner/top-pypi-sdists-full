@@ -2,8 +2,10 @@
 
 import asyncio
 import itertools
+import time
 from collections.abc import Awaitable, Callable, Coroutine, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from uuid import uuid4
 
 from pydantic import JsonValue
 
@@ -45,7 +47,11 @@ from ...completion.profile.stream_guard import (
 )
 from ...completion.provider import CompletionProvider
 from ...completion.retry_notices import ModelCallRetry, ModelCallRetryReporter
-from ...completion.route_catalogue import CompactionRoute
+from ...completion.route_catalogue import (
+    CompactionRoute,
+    record_refused_image_limit,
+    refused_image_limit,
+)
 from ...completion.sleep import SleepEpoch, sleep_epoch_scope
 from ...completion.state import CompletionCatalogueSnapshot
 from ...completion.structured_output import (
@@ -59,7 +65,9 @@ from ...observability import (
     ModelAttemptStarted,
     ObservabilitySink,
     ObservationContext,
-    guarded_sink,
+    _CompletionElapsed,
+    _CompletionOutcome,
+    _local_sinks,
     model_attempt_started,
     observation_context_factory,
 )
@@ -85,6 +93,7 @@ from ...session.actions.models import ActionExecutionResult
 from ...session.state import PendingAction, PendingLLMAction
 from ...task_ownership import wait_for_owned_task
 from ...tools.handler import BuiltinToolHandler, FilesystemHandler
+from ._stream_usage import ObservedStreams
 
 
 async def _record_billed_usage(record: Coroutine[object, object, None]) -> None:
@@ -350,16 +359,25 @@ class DirectActionExecutor(ActionExecutor, PendingLLMActionExecutor, CompletionR
             tuple[
                 Mapping[core_protocol.RuntimeBuiltinToolName, BuiltinToolHandler],
                 FilesystemHandler | None,
+                Callable[[], None] | None,
             ]
             | None
         ) = None
         self._completion_provider_name = completion_provider_name
         self._completion_model = completion_model
-        self._sink = guarded_sink(sink)
+        self._sink, self._elapsed_targets = _local_sinks(sink)
         self._first_output_timeout_seconds = first_output_timeout_seconds
         self._stream_idle_timeout_seconds = stream_idle_timeout_seconds
         self._completion_policy = completion_policy
         self._session_id = session_id
+        self._elapsed_session_id: str | None = session_id or None
+
+    def _bind_elapsed_session(self, session_id: str | None, *, overwrite: bool = True) -> None:
+        # Core's task_id falls back to the agent name; elapsed observations carry only
+        # real host Session IDs.
+        if not overwrite and self._elapsed_session_id is not None:
+            return
+        self._elapsed_session_id = session_id or None
 
     def active_builtin_tool(
         self, name: core_protocol.RuntimeBuiltinToolName
@@ -371,25 +389,29 @@ class DirectActionExecutor(ActionExecutor, PendingLLMActionExecutor, CompletionR
         self,
         runtime_builtin_tools: Mapping[core_protocol.RuntimeBuiltinToolName, BuiltinToolHandler],
         filesystem: FilesystemHandler | None,
+        on_taken: Callable[[], None] | None = None,
     ) -> None:
         """Run the built-in tools and file system of another folder from the next model call.
 
         A Session that moves during a Turn changes folder between two steps: the tool calls
         the model already made run where it made them, and the next model call's run in the
         new folder. Only the tools this executor runs are replaced, so a policy that turned one
-        off keeps it off; those `runtime_builtin_tools` does not name stay.
+        off keeps it off; those `runtime_builtin_tools` does not name stay. `on_taken` runs when
+        they take over, for what moves with them that this executor does not hold.
         """
-        self._staged_tools = (dict(runtime_builtin_tools), filesystem)
+        self._staged_tools = (dict(runtime_builtin_tools), filesystem, on_taken)
 
     def _take_staged_tools(self) -> None:
         if self._staged_tools is None:
             return
-        tools, filesystem = self._staged_tools
+        tools, filesystem, on_taken = self._staged_tools
         self._staged_tools = None
         self._runtime_builtin_tools = {
             name: tools.get(name, handler) for name, handler in self._runtime_builtin_tools.items()
         }
         self._filesystem = filesystem
+        if on_taken is not None:
+            on_taken()
 
     async def execute(
         self,
@@ -465,6 +487,8 @@ class DirectActionExecutor(ActionExecutor, PendingLLMActionExecutor, CompletionR
         outcome = await self._run_completion(
             pending, request, live_output, route, budget, config, observation_context
         )
+        if config is not None and (refused := refused_image_limit(request.purpose, outcome)):
+            record_refused_image_limit(config, refused)
         return completion_outcome_to_action_result(
             action,
             name_refused_output_type(outcome, request.response_format, action.output_type),
@@ -523,9 +547,50 @@ class DirectActionExecutor(ActionExecutor, PendingLLMActionExecutor, CompletionR
         async with sleep_epoch_scope(
             policy.max_time_with_sleep_seconds, policy.retry_seconds_after_sleep
         ) as sleeps:
-            return await self._retry_stalled_completion(
-                pending, request, live_output, route, on_finished, observation_context, sleeps
-            )
+            # A stall starts a new attempt, not a new admitted call.
+            if not self._elapsed_targets:
+                return await self._retry_stalled_completion(
+                    pending, request, live_output, route, on_finished, observation_context, sleeps
+                )
+            session_id = self._elapsed_session_id
+            streams = ObservedStreams(route.provider, on_finished)
+            route = replace(route, provider=streams)
+            admission_id = str(uuid4())
+            started_at_unix_ns = time.time_ns()
+            started_ns = time.monotonic_ns()
+            outcome: _CompletionOutcome = "failed"
+            try:
+                result = await self._retry_stalled_completion(
+                    pending,
+                    request,
+                    live_output,
+                    route,
+                    streams.finished,
+                    observation_context,
+                    sleeps,
+                )
+                outcome = result.outcome
+                return result
+            except asyncio.CancelledError:
+                outcome = "cancelled"
+                raise
+            finally:
+                elapsed_ns = max(0, time.monotonic_ns() - started_ns)
+                ended_at_unix_ns = time.time_ns()
+                event = _CompletionElapsed(
+                    admission_id=admission_id,
+                    session_id=session_id,
+                    action_id=pending.action.action_id,
+                    turn_id=pending.action.turn_id,
+                    started_at_unix_ns=started_at_unix_ns,
+                    ended_at_unix_ns=ended_at_unix_ns,
+                    elapsed_ns=elapsed_ns,
+                    outcome=outcome,
+                    observed_output_tokens=streams.tokens,
+                    output_token_coverage=streams.coverage,
+                )
+                for target in self._elapsed_targets:
+                    target.emit(event)
 
     async def _retry_stalled_completion(
         self,

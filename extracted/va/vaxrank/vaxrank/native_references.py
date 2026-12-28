@@ -133,22 +133,26 @@ class NativeReferences:
             if resource is not None:
                 resources.append(dict(field="genome_fasta", index=None, **resource))
         if identity:
+            value = dict(value)
             for resource in resources:
                 field, index = resource['field'], resource['index']
                 content = dict(sha256=resource['sha256'], size=resource['size'])
                 if index is None:
                     value[field] = content
                 else:
-                    value[field][index] = content
+                    updated_list = list(value[field])
+                    updated_list[int(index)] = content
+                    value[field] = updated_list
             for key in ('cache_directory_path', 'copy_local_files_to_cache', 'decompress_on_download'):
                 value.pop(key, None)
         elif resources:
+            value = dict(value)
             value[REFERENCE_FIELD] = dict(schema=REFERENCE_SCHEMA, resources=resources)
         return value
 
     def source_identity_repr(self, parsed):
         """Identify already-parsed native object graphs by verified content."""
-        return self._walk(parsed, lambda value: self._encode_genome(value, identity=True))
+        return self._walk(parsed, lambda value: self._encode_genome(value, identity=True), memo={})
 
     def source_identity(self, payload):
         """Identify native sources by verified content, including absent bundles.
@@ -212,11 +216,33 @@ class NativeReferences:
             self.genomes[json.dumps(state, sort_keys=True)] = state
         return value
 
-    def _walk(self, value, operation):
+    def _walk(self, value, operation, memo=None):
         if isinstance(value, list):
-            return [self._walk(item, operation) for item in value]
+            memoize = memo is not None and len(value) >= 8
+            if memoize:
+                cached = memo.get(id(value))
+                if cached is not None and cached[0] is value:
+                    return cached[1]
+            out_list = None
+            for idx, item in enumerate(value):
+                if isinstance(item, (dict, list)):
+                    new_item = self._walk(item, operation, memo)
+                    if new_item is not item:
+                        if out_list is None:
+                            out_list = list(value)
+                        out_list[idx] = new_item
+            result = value if out_list is None else out_list
+            if memo is not None and memoize:
+                memo[id(value)] = (value, result)
+            return result
         if not isinstance(value, dict):
             return value
+        memoize = memo is not None and len(value) >= 4
+        if memo is not None and memoize:
+            cached = memo.get(id(value))
+            if cached is not None and cached[0] is value:
+                return cached[1]
+        original = value
         metadata = value.get("__class__")
         if metadata is not None:
             if metadata == _CLASS_PREDICTION:
@@ -224,7 +250,18 @@ class NativeReferences:
             if isinstance(metadata, dict) and (metadata.get("__module__"), metadata.get("__name__")) in {
                     ("pyensembl.genome", "Genome"), ("pyensembl.ensembl_release", "EnsemblRelease")}:
                 value = operation(value)
-        return {key: self._walk(item, operation) for key, item in value.items()}
+        out_dict = None
+        for key, item in value.items():
+            if isinstance(item, (dict, list)):
+                new_item = self._walk(item, operation, memo)
+                if new_item is not item:
+                    if out_dict is None:
+                        out_dict = dict(value)
+                    out_dict[key] = new_item
+        result = value if out_dict is None else out_dict
+        if memo is not None and memoize:
+            memo[id(original)] = (original, result)
+        return result
 
     def restore_value(self, value):
         """Resolve portable genome references in a single native value."""
@@ -239,11 +276,17 @@ class NativeReferences:
             # without pyensembl.Genome wrappers (#1331).
             if isinstance(value, dict):
                 return value
-            # Only pyensembl Genome / EnsemblRelease dicts are transformed by
-            # _walk. Skipping JSON parse+walk+dump for payloads without them
-            # avoids hundreds of thousands of no-op round-trips on large runs.
-            if isinstance(value, str) and "pyensembl." not in value:
-                return value
+            # Only records carrying a native reference manifest (on decode) or
+            # custom pyensembl.genome.Genome / EnsemblRelease(genome_fasta=...)
+            # paths (on encode) are modified by _walk. Skipping JSON parse+walk
+            # +dump for standard EnsemblRelease payloads avoids walking hundreds
+            # of megabytes of no-op JSON on large runs (#1346).
+            if isinstance(value, str):
+                if decode:
+                    if REFERENCE_FIELD not in value:
+                        return value
+                elif "pyensembl.genome" not in value and '"genome_fasta"' not in value:
+                    return value
             parsed = _json_loads(value)
             return json.dumps(self.restore_value(parsed) if decode else self._walk(parsed, self._encode_genome))
         host_reference = payload.get('host_reference')

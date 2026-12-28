@@ -14,8 +14,7 @@ np.random.seed((19, 20))
 def open_db(filename, remove=0):
     if remove and Path(filename).is_file():
         Path(filename).unlink()
-    con = tb.open_file(filename, "a")
-    return con
+    return tb.open_file(filename, "a")
 
 
 def create_db(filename, nrows):
@@ -34,11 +33,10 @@ def create_db(filename, nrows):
     step = 1000 * 100
     scale = 0.1
     t1 = clock()
-    j = 0
-    for i in range(0, nrows, step):
+
+    for j, i in enumerate(range(0, nrows, step)):
         stop = (j + 1) * step
-        if stop > nrows:
-            stop = nrows
+        stop = min(stop, nrows)
         arr_f8 = np.arange(i, stop, type=np.float64)
         arr_i4 = np.arange(i, stop, type=np.int32)
         if userandom:
@@ -46,7 +44,7 @@ def create_db(filename, nrows):
             arr_i4 = np.array(arr_f8, type=np.int32)
         recarr = np.rec.fromarrays([arr_i4, arr_i4, arr_f8, arr_f8])
         table.append(recarr)
-        j += 1
+
     table.flush()
     ctime = clock() - t1
     if verbose:
@@ -152,8 +150,7 @@ if __name__ == "__main__":
     except Exception:
         psyco_imported = 0
 
-    usage = (
-        """usage: %s [-v] [-p] [-m] [-c] [-q] [-i] [-z complevel] [-l complib] [-R range] [-n nrows] file
+    usage = f"""usage: {sys.argv[0]} [-v] [-p] [-m] [-c] [-q] [-i] [-z complevel] [-l complib] [-R range] [-n nrows] file
             -v verbose
             -p use "psyco" if available
             -m use random values to fill the table
@@ -165,8 +162,6 @@ if __name__ == "__main__":
             -R select a range in a field in the form "start,stop" (def "0,10")
             -n sets the number of rows (in krows) in each table
             \n"""
-        % sys.argv[0]
-    )
 
     try:
         opts, pargs = getopt.getopt(sys.argv[1:], "vpmcqiz:l:R:n:")
@@ -225,7 +220,7 @@ if __name__ == "__main__":
 
     if docreate:
         if verbose:
-            print("writing %s krows" % nrows)
+            print(f"writing {nrows} krows")
         if psyco_imported and usepsyco:
             psyco.bind(create_db)
         nrows *= 1000

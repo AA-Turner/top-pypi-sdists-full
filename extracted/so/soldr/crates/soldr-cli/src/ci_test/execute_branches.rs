@@ -10,19 +10,35 @@ pub(super) trait DylintBranchVerifier {
     fn ui_tests_complete(&self) -> Result<(), SoldrError>;
 }
 
-pub(super) struct PlanDylintVerifier<'a>(pub(super) &'a CiTestPlan);
+pub(super) struct PlanDylintVerifier<'a> {
+    pub(super) plan: &'a CiTestPlan,
+    pub(super) report_path: &'a std::path::Path,
+}
 
 impl DylintBranchVerifier for PlanDylintVerifier<'_> {
     fn libraries_complete(&self) -> Result<(), SoldrError> {
-        verify_target_tree("Dylint library", &self.0.dylint_target_trees.libraries)
+        verify_target_tree("Dylint library", &self.plan.dylint_target_trees.libraries)
     }
 
     fn analysis_complete(&self) -> Result<(), SoldrError> {
-        verify_target_tree("Dylint analysis", &self.0.dylint_target_trees.analysis)
+        // soldr#5393: when `dylint-workspace` took a passing verdict hit, the
+        // front door returned before launching cargo-dylint so the analysis
+        // target tree was never populated. Non-replayed runs still fail closed.
+        if crate::verdict::gate::stage_replayed_verdict(
+            self.report_path,
+            "dylint-workspace",
+            "dylint",
+        ) {
+            eprintln!(
+                "soldr ci-test: Dylint analysis target-tree check skipped (dylint-workspace replayed a passing verdict)"
+            );
+            return Ok(());
+        }
+        verify_target_tree("Dylint analysis", &self.plan.dylint_target_trees.analysis)
     }
 
     fn ui_tests_complete(&self) -> Result<(), SoldrError> {
-        verify_dylint_test_targets(self.0)
+        verify_dylint_test_targets(self.plan)
     }
 }
 
@@ -257,5 +273,101 @@ impl<C: nextest_resident_lease::ResidentLeaseController> PeerStageHooks
         if let Some(pressure) = self.pressure.take() {
             pressure.finish();
         }
+    }
+}
+
+/// Run a single stage bracketed by `PeerStageHooks::before_spawn` and
+/// `after_exit`. Used by `--skip-attested-lint` so `nextest` keeps the exact
+/// same resident lease and memory-pressure monitor as the full dual-branch DAG.
+pub(super) async fn run_stage_with_hooks(
+    spawner: &impl StageSpawner,
+    stage: &Stage,
+    hooks: &mut impl PeerStageHooks,
+) -> Result<i32, SoldrError> {
+    if let Err(error) = hooks.before_spawn(stage) {
+        hooks.after_exit(stage);
+        return Err(error);
+    }
+    let started = Instant::now();
+    let result = run_stage_group(spawner, &[stage]).await;
+    hooks.after_exit(stage);
+    let code = result?;
+    eprintln!(
+        "soldr ci-test: stage `{}` completed in {} ms",
+        stage.name,
+        started.elapsed().as_millis()
+    );
+    Ok(code)
+}
+
+/// Execute a `--skip-attested-lint` plan (soldr#5441): run the parallel policy
+/// preflight (`cargo-deny-bans`, `cargo-audit`, `cargo-machete`) first so
+/// advisory/ban failures short-circuit before `nextest-compile`, then compile
+/// and run `nextest` under `NextestExecutionHooks` (or `nextest-archive` when
+/// `--no-run`).
+pub(super) async fn run_skip_attested_lint(
+    factory: &StageCommandFactory,
+    plan: &CiTestPlan,
+) -> Result<i32, SoldrError> {
+    let policy_prefetch = super::super::policy_prefetch::PolicyPrefetch::start(&plan.stages);
+    eprintln!(
+        "soldr ci-test: skipping already-attested lint stages (--skip-attested-lint); running policy preflight before nextest-compile"
+    );
+    policy_prefetch.join().await;
+    let mut hooks = NextestExecutionHooks {
+        admission: &factory.nextest_admission,
+        lease_controller: nextest_resident_lease::DaemonResidentLeaseController {
+            permits: nextest_resident_lease::NEXTEST_RESIDENT_LEASE_PERMITS,
+            enabled: factory.policy.cache_enabled(),
+        },
+        lease: None,
+        pressure: None,
+    };
+    run_skip_attested_lint_stages(factory, plan, &mut hooks).await
+}
+
+/// Core stage sequence for `--skip-attested-lint`, split out so unit tests can
+/// drive it directly with fixture spawners and hooks.
+pub(super) async fn run_skip_attested_lint_stages(
+    spawner: &impl StageSpawner,
+    plan: &CiTestPlan,
+    hooks: &mut impl PeerStageHooks,
+) -> Result<i32, SoldrError> {
+    let policy = run_group(spawner, plan, &super::super::plan::POLICY_STAGES).await?;
+    if let Some(failure) = failure_code(policy) {
+        return Ok(failure);
+    }
+    let compile = run_group(spawner, plan, &["nextest-compile"]).await?;
+    if let Some(failure) = failure_code(compile) {
+        return Ok(failure);
+    }
+    if plan.no_run {
+        let archive_file =
+            plan.archive_file
+                .as_ref()
+                .ok_or_else(|| SoldrError::InvalidConfiguration {
+                    message: "soldr ci-test: compile-only plan has no archive path".into(),
+                })?;
+        let parent = std::path::Path::new(archive_file).parent().ok_or_else(|| {
+            SoldrError::InvalidConfiguration {
+                message: "soldr ci-test: archive path has no parent directory".into(),
+            }
+        })?;
+        std::fs::create_dir_all(parent)?;
+        let archive = run_group(spawner, plan, &["nextest-archive"]).await?;
+        if let Some(failure) = failure_code(archive) {
+            return Ok(failure);
+        }
+        if !std::fs::metadata(archive_file)
+            .is_ok_and(|metadata| metadata.is_file() && metadata.len() > 0)
+        {
+            return Err(SoldrError::Archive(format!(
+                "soldr ci-test: Nextest archive stage succeeded without a non-empty archive at {archive_file}"
+            )));
+        }
+        println!("soldr ci-test: archive: {archive_file}");
+        Ok(0)
+    } else {
+        run_stage_with_hooks(spawner, stage_named(plan, "nextest")?, hooks).await
     }
 }

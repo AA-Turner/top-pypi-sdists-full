@@ -1,4 +1,4 @@
-//! Build script for `soldr-cli`.
+//! Build script for `soldr-fetch`.
 //!
 //! Compresses the checked-in `embed/manifest.json` into
 //! `${OUT_DIR}/manifest.json.zst` for `src/fetch/manifest_v6.rs` to
@@ -13,7 +13,10 @@
 //! - the JSON source changes
 //! - this build script itself changes
 
-#[allow(dead_code)] // Shared registry, only build inputs are used here.
+#[expect(
+    dead_code,
+    reason = "shared bootstrap env registry; build scripts read only a subset of keys"
+)]
 #[path = "../soldr-platform/src/bootstrap_env.rs"]
 mod bootstrap_env;
 use bootstrap_env::EnvKey;
@@ -29,7 +32,8 @@ fn main() {
     let dst = out_dir.join("manifest.json.zst");
 
     println!("cargo:rerun-if-changed=build.rs");
-    println!("cargo:rerun-if-changed={}", src.display());
+    // soldr#5466: manifest-relative rerun path stays portable across dynamic slot roots.
+    println!("cargo:rerun-if-changed=embed/manifest.json");
 
     let json_bytes = std::fs::read(&src).unwrap_or_else(|e| panic!("read {}: {e}", src.display()));
 

@@ -7,7 +7,7 @@ lifecycle operations rather than model-facing tools.
 
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 
 from .client import ProcessClient, ProcessServerError
 from .protocol import (
@@ -50,6 +50,7 @@ def process_start(
     state_root: str | Path | None = None,
     bundle_digest: str | None = None,
     idle_timeout_seconds: float | None = None,
+    exit_with_parent: bool = False,
 ) -> JsonObject:
     process_id = process_id_for(session_id, action_id, call_id)
     operation_id = operation_id_for("start", session_id, action_id, call_id)
@@ -66,7 +67,9 @@ def process_start(
     }
     if base_env is not None:
         payload["baseEnv"] = cast(JsonObject, dict(base_env))
-    return _open_client(session_id, state_root, bundle_digest, limit, idle_timeout_seconds).request(
+    return _open_client(
+        session_id, state_root, bundle_digest, limit, idle_timeout_seconds, exit_with_parent
+    ).request(
         "process_start",
         payload,
     )
@@ -85,8 +88,11 @@ def process_output(
     state_root: str | Path | None = None,
     bundle_digest: str | None = None,
     idle_timeout_seconds: float | None = None,
+    exit_with_parent: bool = False,
 ) -> JsonObject:
-    return _open_client(session_id, state_root, bundle_digest, limit, idle_timeout_seconds).request(
+    return _open_client(
+        session_id, state_root, bundle_digest, limit, idle_timeout_seconds, exit_with_parent
+    ).request(
         "process_output",
         {
             "processId": process_id,
@@ -113,6 +119,7 @@ def process_write(
     state_root: str | Path | None = None,
     bundle_digest: str | None = None,
     idle_timeout_seconds: float | None = None,
+    exit_with_parent: bool = False,
 ) -> JsonObject:
     payload: JsonObject = {
         "operationId": operation_id_for("write", session_id, action_id, call_id),
@@ -125,9 +132,9 @@ def process_write(
         payload["control"] = cast(list[JsonValue], control)
     if bytes_base64 is not None:
         payload["bytesBase64"] = bytes_base64
-    return _open_client(session_id, state_root, bundle_digest, limit, idle_timeout_seconds).request(
-        "process_write", payload
-    )
+    return _open_client(
+        session_id, state_root, bundle_digest, limit, idle_timeout_seconds, exit_with_parent
+    ).request("process_write", payload)
 
 
 def process_list(
@@ -139,6 +146,7 @@ def process_list(
     state_root: str | Path | None = None,
     bundle_digest: str | None = None,
     idle_timeout_seconds: float | None = None,
+    exit_with_parent: bool = False,
 ) -> JsonObject:
     requested_start_process_ids = start_intent_process_ids or []
     if len(set(requested_start_process_ids)) != len(requested_start_process_ids) or any(
@@ -148,7 +156,9 @@ def process_list(
         raise ProcessProtocolError(
             "invalid_request", "start intent process IDs must be unique and belong to the Session"
         )
-    client = _open_client(session_id, state_root, bundle_digest, limit, idle_timeout_seconds)
+    client = _open_client(
+        session_id, state_root, bundle_digest, limit, idle_timeout_seconds, exit_with_parent
+    )
     records: list[JsonObject] = []
     seen_process_ids: set[str] = set()
     unresolved_start_process_ids: set[str] = set()
@@ -228,8 +238,11 @@ def process_stop(
     state_root: str | Path | None = None,
     bundle_digest: str | None = None,
     idle_timeout_seconds: float | None = None,
+    exit_with_parent: bool = False,
 ) -> JsonObject:
-    return _open_client(session_id, state_root, bundle_digest, limit, idle_timeout_seconds).request(
+    return _open_client(
+        session_id, state_root, bundle_digest, limit, idle_timeout_seconds, exit_with_parent
+    ).request(
         "process_stop",
         {
             "operationId": operation_id_for("stop", session_id, action_id, call_id),
@@ -248,8 +261,11 @@ def process_wait(
     state_root: str | Path | None = None,
     bundle_digest: str | None = None,
     idle_timeout_seconds: float | None = None,
+    exit_with_parent: bool = False,
 ) -> JsonObject:
-    return _open_client(session_id, state_root, bundle_digest, limit, idle_timeout_seconds).request(
+    return _open_client(
+        session_id, state_root, bundle_digest, limit, idle_timeout_seconds, exit_with_parent
+    ).request(
         "process_wait",
         {"afterCursor": after_cursor, "waitMs": wait_ms},
     )
@@ -336,12 +352,16 @@ def _open_client(
     bundle_digest: str | None,
     limit: int,
     timeout: float | None,
+    exit_with_parent: bool,
 ) -> ProcessClient:
-    if timeout is None:
-        return _client(session_id, state_root, bundle_digest, process_limit=limit)
-    return _client(
-        session_id, state_root, bundle_digest, process_limit=limit, idle_timeout_seconds=timeout
-    )
+    # Only the options set reach `_client`: the in-process `_client` fakes of the tests take
+    # neither.
+    options: dict[str, Any] = {}
+    if timeout is not None:
+        options["idle_timeout_seconds"] = timeout
+    if exit_with_parent:
+        options["exit_with_parent"] = True
+    return _client(session_id, state_root, bundle_digest, process_limit=limit, **options)
 
 
 def _client(
@@ -351,6 +371,7 @@ def _client(
     *,
     process_limit: int,
     idle_timeout_seconds: float | None = None,
+    exit_with_parent: bool = False,
 ) -> ProcessClient:
     if bundle_digest is None:
         from .. import BUNDLE_DIGEST
@@ -362,6 +383,7 @@ def _client(
         bundle_digest=bundle_digest,
         process_limit=process_limit,
         idle_timeout_seconds=idle_timeout_seconds,
+        exit_with_parent=exit_with_parent,
     )
 
 

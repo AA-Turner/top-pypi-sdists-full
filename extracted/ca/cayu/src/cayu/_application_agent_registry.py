@@ -9,6 +9,7 @@ from dataclasses import replace
 from datetime import datetime
 from itertools import islice
 from types import MappingProxyType
+from typing import TYPE_CHECKING
 
 from cayu._application_environment_registry import ApplicationEnvironmentRegistry
 from cayu._application_registration import (
@@ -24,6 +25,7 @@ from cayu._knowledge_tool_supply import (
     is_knowledge_tool,
     knowledge_store_unavailable_message,
 )
+from cayu._request_refusals import missing_here
 from cayu._validation import require_clean_nonblank
 from cayu.agents import AgentSpec
 from cayu.budgets.base import BudgetLedger, InMemoryBudgetLedger, _EffectiveBudgetLimit
@@ -101,6 +103,10 @@ from cayu.tools.policy import AllowAllToolPolicy, ToolPolicy
 from cayu.tools.targeted_projection import TargetedToolMode, copy_targeted_tool_mode
 from cayu.vaults.redaction import SecretRedactor
 
+if TYPE_CHECKING:
+    from cayu.standing import StandingScope
+    from cayu.standing_deployment import StandingDeployment
+
 logger = logging.getLogger(__name__)
 
 
@@ -160,6 +166,8 @@ class ApplicationAgentRegistry:
         self._tool_timeout_seconds = tool_timeout_seconds
         self._mcp_manifest_policy = mcp_manifest_policy
         self._agents: dict[str, runtime_records.RegisteredAgentState] = {}
+        self.standing_defaults: dict[tuple[str, StandingScope], StandingDeployment] = {}
+        self.standing_registrations: dict[tuple[str, StandingScope], StandingDeployment | None] = {}
         self._agent_thinking_sources: dict[str, CayuConfigSource] = {}
         self._unbounded_tools_reported: set[str] = set()
         self._mcp_refresh_owner = object()
@@ -1063,6 +1071,13 @@ class ApplicationAgentRegistry:
                 "for its caps: pass CayuApp(budget_ledger=SQLiteBudgetLedger(...)) "
                 "or PostgresBudgetLedger(...) alongside a durable session store."
             )
+        if (
+            controller.max_forks is not None
+            and not self._session_store.supports_controller_fork_limit
+        ):
+            raise ValueError(
+                "max_forks needs a session store that supports controller fork limits."
+            )
         if controller.name in self._fork_controllers:
             raise ValueError(f"Fork controller already enrolled: {controller.name}")
         enrolled_subjects = {
@@ -1193,7 +1208,7 @@ class ApplicationAgentRegistry:
         try:
             return self._agents[agent_name]
         except KeyError as exc:
-            raise KeyError(f"Agent not registered: {agent_name}") from exc
+            raise missing_here(KeyError(f"Agent not registered: {agent_name}")) from exc
 
 
 def _agent_default_environment_name(

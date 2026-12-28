@@ -10,6 +10,7 @@ use pyo3_stub_gen::derive::{gen_stub_pyclass, gen_stub_pymethods};
 use crate::ops::convert::epilog::EpilogSpec;
 use crate::ops::convert::gcode::GcodeSpec;
 use crate::ops::convert::gcode_types::GcodeDialectSpec;
+use crate::ops::convert::hpgl::HpglSpec;
 use crate::ops::convert::ruida::RuidaSpec;
 
 /// Typed Python wrapper around the Rust ``GcodeDialectSpec``.
@@ -199,6 +200,41 @@ impl PyEpilogSpec {
     }
 }
 
+/// Parameters for the HPGL plotter/cutter encoder.
+///
+/// `context_json` is a JSON-serialised HPGL job context: plotter units
+/// per millimetre, origin offsets, speed calibration, head/tool mapping
+/// and optional pen/force profiles.
+#[gen_stub_pyclass(module = "raygeo.ops.convert")]
+#[pyclass(
+    name = "HpglSpec",
+    module = "raygeo.ops.convert",
+    frozen,
+    skip_from_py_object
+)]
+#[derive(Clone)]
+pub struct PyHpglSpec {
+    #[pyo3(get)]
+    pub context_json: String,
+}
+
+impl PyHpglSpec {
+    pub(crate) fn to_core(&self) -> HpglSpec {
+        HpglSpec {
+            context_json: self.context_json.clone(),
+        }
+    }
+}
+
+#[gen_stub_pymethods]
+#[pymethods]
+impl PyHpglSpec {
+    #[new]
+    fn new(context_json: String) -> Self {
+        PyHpglSpec { context_json }
+    }
+}
+
 /// Typed Python wrapper around the Rust ``RuidaSpec``.
 #[gen_stub_pyclass(module = "raygeo.ops.convert")]
 #[pyclass(
@@ -233,6 +269,7 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyGcodeDialectSpec>()?;
     m.add_class::<PyGcodeSpec>()?;
     m.add_class::<PyEpilogSpec>()?;
+    m.add_class::<PyHpglSpec>()?;
     m.add_class::<PyRuidaSpec>()?;
     Ok(())
 }

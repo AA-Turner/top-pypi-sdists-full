@@ -19,6 +19,7 @@ from shipmill.domain.gate.gate_records import (
     Action,
     Backoff,
     CatchUp,
+    Hand,
     How,
     InFlight,
     Landed,
@@ -54,7 +55,6 @@ from shipmill.policy.refused_key import RefusedKey
 from shipmill.store.gate_snapshot import not_taken
 from shipmill.views.gate import decided, stamped, tick_lines
 
-from .old_cases import holds
 from .tick_world import NOW, issue
 
 MINUTE = dt.timedelta(minutes=1)
@@ -67,7 +67,7 @@ REFUSAL = RefusedKey("[agents]", "plugin_update", "031", "nothing", "remove it")
 class Plugin:
     said: tuple[str, ...] = ()
 
-    def loads(self) -> None:
+    def none_for(self) -> None:
         return None
 
     def lines(self) -> list[str]:
@@ -140,12 +140,7 @@ KEYS = (
 )
 
 
-@holds(
-    "test_gate_stalled::test_s048_16_json_prints",
-    "test_questions_limit::test_s120_6",
-    "test_gate_held::test_s130_14_gate_json",
-    "test_gate_not_taken::test_a_tick_without",
-)
+# proves: S-120-6
 def test_a_tick_with_nothing_to_say_answers_every_key_and_no_more() -> None:
     found = answer(quiet(), dry_run=False)
     assert tuple(found) == KEYS
@@ -163,11 +158,7 @@ def test_a_walk_answers_how_far_it_went_and_its_pre_check_only_when_it_ran_one()
     assert answer(quiet(walk=run), False)["walk"] == bare | {"sweep_backoff": backed, "precheck": checked}
 
 
-@holds(
-    "test_questions_limit::test_s120_6",
-    "test_gate_held::test_s130_14_gate_json",
-    "test_gate_not_taken::test_a_quiet",
-)
+# proves: S-120-6
 def test_the_limit_the_held_the_waiting_and_the_live_are_there_only_when_the_tick_found_them(tmp_path: Path) -> None:
     held = StartHeld(((10, (Clause.SPEC,)), (9, (Clause.BLOCKER,))))
     said = walk(questions=Questions(2, (8, 12), (7,)), held=held)
@@ -188,11 +179,11 @@ def test_the_limit_the_held_the_waiting_and_the_live_are_there_only_when_the_tic
     ]
 
 
-@holds("test_gate_decisions::test_s005_15_interactive", "test_gate_prune::test_s045_7")
+# proves: S-005-15, S-045-7
 def test_a_launch_answers_what_the_tick_knew_did_and_left() -> None:
     dead = Dead(GateSession("s0"), None, 4, False, "bye", Deaths(1, NOW))
     facts = {"credential": CredentialKind.TOKEN_FILE, "headless": False, "detached": Detached(Path("/w"), "b")}
-    checks = Checks(ClaudeAuth(None), Verdict(), Plugin(), Verdict("no hook"))
+    checks = Checks(ClaudeAuth(None), Verdict(), Plugin())
     asked = (Asked(7, NOW, 2),)
     decision = replace(launching(**facts, dead=dead), checks=checks, writes_as="app[bot]", walk=walk(asked=asked))
     waiting = (Waiting(GateSession("s8"), "a name", NOW, 61, True),)
@@ -218,7 +209,7 @@ def test_a_launch_answers_what_the_tick_knew_did_and_left() -> None:
         "loaded": {"version": "0.1.0"},
         "switched": {"from": "0.1.0", "to": "0.2.0", "error": None},
         "detached": {"path": "/w", "branch": "b"},
-        "hooks": {"ok": False, "problem": "no hook"},
+        "hooks": None,
         "auth": "token-file",
         "preflight": {"ok": True, "problem": None, "fix": None},
         "dead": dead.record(),
@@ -258,13 +249,13 @@ def test_a_line_of_the_log_starts_with_its_utc_time() -> None:
     assert stamped(["a", "  b"], when) == ["2026-10-27T09:00:05+00:00 a", "2026-10-27T09:00:05+00:00   b"]
 
 
-@holds("test_gate_decisions::test_s005_14_with")
+# proves: S-005-14
 def test_a_quiet_tick_is_one_line() -> None:
     decision = TickDecision(Action.QUIET, QUIET, walk=walk(asked=(Asked(7, NOW, 0),)))
     assert tick_lines(report(decision), dry_run=False) == [f"QUIET: {QUIET}"]
 
 
-@holds("test_gate_api_key_pause::test_s100_16")
+# proves: S-100-16
 @pytest.mark.parametrize(
     ("kind", "said"),
     [
@@ -280,7 +271,7 @@ def test_a_launch_says_whom_it_writes_as_and_the_kind_of_its_credential(kind: Cr
     assert decided(report(dead)) == "SESSION_DEAD: it died; fix: x"  # the fix ends it
 
 
-@holds("test_gate_not_taken::test_the_printed", "test_gate_upgrades::test_s047_10_the_swept")
+# proves: S-047-10
 def test_the_first_line_says_its_parts_in_the_order_its_readers_know(tmp_path: Path) -> None:
     run = replace(WALKED, precheck=PrecheckRun(("head",), 3, 2, ("moved", "sweep due")), backoff=Backoff(NOW, 3))
     decision = TickDecision(Action.QUIET, QUIET, walk=walk(upgrades="upgrades: 1", permissions="permissions: none"))
@@ -305,7 +296,6 @@ def test_a_tick_that_reads_as_it_is_set_to_doesnt_say_so(by: ReadsAs | None) -> 
     assert decided(quiet(told=TickTold(reads_as=by))) == f"QUIET: {QUIET}"
 
 
-@holds("test_gate_held::test_s130_14_start")
 def test_the_held_come_after_the_questions_limit_and_before_what_waits(tmp_path: Path) -> None:
     def held(*clauses: Clause) -> tuple[Held, ...]:
         return tuple(Held(one, "why", "clears", Holder.MAINTAINER) for one in clauses)
@@ -326,13 +316,24 @@ def test_the_held_come_after_the_questions_limit_and_before_what_waits(tmp_path:
     )
 
 
+# proves: S-120-4
+def test_s173_37_a_launch_and_an_unchanged_tick_name_the_questions_limit_too() -> None:
+    tiers, day = tuple(range(1, 8)), dt.timedelta(hours=24)
+    found = Walked(issue(3), 6, None, None, tiers, (), Swept(NOW, (), None), questions=Questions(2, (8, 12), ()))
+    had = Hand(GateSession("s0"), NOW - 60 * MINUTE)
+    taken = replace(found, item=None, tier=None, taken=issue(3), hand=had)
+    for walked, action in ((found, Action.LAUNCH), (taken, Action.UNCHANGED)):
+        said = walk_decided(walked, WALKED, (), day, lands=True)
+        assert said.action is action and Questions(2, (8, 12), ()).line() in said.reason
+
+
 # -- the lines under it
 
 
 def test_the_lines_follow_in_the_order_a_tick_ran() -> None:
     dead = Dead(GateSession("s0"), None, 4, False, "bye", Deaths(1, NOW))
     facts = {"dead": dead, "detached": Detached(Path("/w"), "b"), "headless": True}
-    checks = Checks(None, Verdict(notices=("no checks: read",)), Plugin(("plugin: lags",)), Verdict("no hook"))
+    checks = Checks(None, Verdict(notices=("no checks: read",)), Plugin(("plugin: lags",)))
     decision = replace(launching(**facts), checks=checks, asks_as="amy")
     whole = report(
         decision,
@@ -355,7 +356,6 @@ def test_the_lines_follow_in_the_order_a_tick_ran() -> None:
         "  s7 waiting 5m",
         "  plugin: lags",
         "  warning: no checks: read",
-        "  hooks self-test failed, the session starts anyway: no hook: mend it",
         f"  {issue(3).line()}",
         "  launched s9: tail -f log",
         "  pruned tmp/a (fix/a)",
@@ -365,7 +365,7 @@ def test_the_lines_follow_in_the_order_a_tick_ran() -> None:
     ]
 
 
-@holds("test_gate_decisions::test_s005_14_a", "test_gate_decisions::test_s005_14_with")
+# proves: S-005-14
 def test_a_dry_run_says_what_it_would_do() -> None:
     decision = replace(launching(), writes_as="app[bot]")
     due = PruneRun(False, due=PruneDue(False, NOW))
@@ -408,22 +408,6 @@ def test_a_session_started_by_hand_is_followed_with_claude_attach() -> None:
     assert tick_lines(report(decision, OneLaunch(decision, "s9")), False)[-1] == "  launched s9: claude attach s9"
 
 
-@pytest.mark.parametrize(
-    ("action", "hooks", "said"),
-    [
-        (Action.LAUNCH, Verdict("no hook", unread=True), "couldn't run"),
-        (Action.LAUNCH, Verdict("no hook"), "failed"),
-        (Action.LAUNCH, Verdict(), None),
-        (Action.HOOKS_FAILED, Verdict("no hook"), None),
-    ],
-)
-def test_a_hooks_self_test_that_stopped_nothing_is_a_line(action: Action, hooks: Verdict, said: str | None) -> None:
-    decision = replace(launching(), action=action, checks=Checks(hooks=hooks))
-    found = [line for line in tick_lines(report(decision), False) if "hooks self-test" in line]
-    want = [] if said is None else [f"  hooks self-test {said}, the session starts anyway: no hook: mend it"]
-    assert found == want
-
-
 @pytest.mark.parametrize("action", [Action.SESSION_DEAD, Action.QUIET, Action.LAUNCH, Action.CLAUDE_AUTH])
 def test_a_dead_session_is_a_line_unless_the_decision_names_it_or_starts_nothing(action: Action) -> None:
     dead = Dead(GateSession("s0"), None, 4, False, "bye", Deaths(1, NOW))
@@ -434,12 +418,6 @@ def test_a_dead_session_is_a_line_unless_the_decision_names_it_or_starts_nothing
 # -- what is in flight, and what waits
 
 
-@holds(
-    "test_gate_in_flight::test_2131",
-    "test_gate_in_flight::test_853",
-    "test_gate_in_flight::test_914",
-    "test_gate_real_ticks::test_a_quiet",
-)
 def test_a_quiet_tick_names_every_open_pull_request_by_whom_it_waits_on() -> None:
     people = ((158, ("romamo",)), (159, ("ann", "bo")), (160, ("romamo",)))
     flight = InFlight(
@@ -471,7 +449,6 @@ def test_a_quiet_tick_names_every_open_pull_request_by_whom_it_waits_on() -> Non
     )
 
 
-@holds("test_gate_not_taken::test_a_quiet", "test_gate_not_taken::test_a_walk", "test_gate_not_taken::test_a_tick")
 @pytest.mark.parametrize(
     ("since", "said"),
     [(-MINUTE, ""), (0 * MINUTE, ""), (15 * MINUTE, ", read 15 min ago"), (120 * MINUTE, ", read 2 h ago")],
@@ -484,13 +461,11 @@ def test_the_waiting_list_says_its_age_once_it_is_older_than_the_tick(
     assert found.line(NOW) == f"waiting{said}: 2 on you (#12, #15), 1 blocked, 1 with person"
 
 
-@holds("test_gate_not_taken::test_the_holder")
 def test_the_holder_is_told_by_the_roles_the_readings_were_read_with(tmp_path: Path) -> None:
     found = not_taken(kept(tmp_path, flags=()))  # no maintainer named, so #15 stays people's
     assert found is not None and found.line(NOW) == "waiting: 1 on you (#12), 1 blocked, 2 with person"
 
 
-@holds("test_gate_real_ticks::test_every_state")
 def test_every_state_an_open_issue_can_wait_in_is_counted(tmp_path: Path) -> None:
     found = not_taken(kept(tmp_path, rows=[row(30 + i, state) for i, state in enumerate(states())]))
     assert found is not None

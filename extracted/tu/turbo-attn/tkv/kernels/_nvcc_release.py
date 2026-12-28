@@ -24,10 +24,26 @@ from __future__ import annotations
 import contextlib
 import logging
 import os
+import re
 import subprocess
 from collections.abc import Callable
 
 logger = logging.getLogger(__name__)
+
+_RELEASE_RE = re.compile(r"(?:release\s+|cuda_)(\d+)\.(\d+)")
+
+
+def parse_version(release: str) -> tuple[int, int] | None:
+    """Return ``(major, minor)`` parsed from an nvcc release line, or ``None``."""
+    m = _RELEASE_RE.search(release or "")
+    return (int(m.group(1)), int(m.group(2))) if m else None
+
+
+def supports_split_compile(release: str) -> bool:
+    """Whether ``nvcc`` supports ``--split-compile=0`` (CUDA 12.8+)."""
+    ver = parse_version(release)
+    return ver is not None and ver >= (12, 8)
+
 
 #: The release line of a host with no nvcc at all, where nothing compiles.
 NO_NVCC = "nvcc:none"

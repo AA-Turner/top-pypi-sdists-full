@@ -1,16 +1,10 @@
-//! Regression coverage for issue #474 — wrapper hot-path routing.
+//! Regression coverage for wrapper target-registry routing (soldr#474,
+//! soldr#440, soldr#2249).
 //!
-//! Asserts the Option A invariant: when `SOLDR_BUILD_SESSION_ID` is
-//! NOT set in the environment, `record_target_dir_in_registry` writes
-//! the target row to redb directly and skips the daemon entirely (no
-//! socket connect, no route-claim probe, no spawn attempt). When it IS
-//! set, the function takes the daemon path.
-//!
-//! Also pins a coarse latency budget for the fast path so an
-//! accidental re-introduction of per-invocation IPC or fs walks
-//! shows up as a test failure rather than a silent perf regression.
-
-#![allow(clippy::print_stdout)]
+//! Asserts that `record_target_dir_in_registry` always routes through the
+//! daemon-owned path (`DaemonFirst`) rather than opening `targets.sqlite3`
+//! directly, short-circuits on `SOLDR_TARGET_REGISTRY_RECORDED` memo hits
+//! (`MemoSkipped`), and stays within a coarse latency budget.
 
 use crate::common;
 
@@ -198,12 +192,11 @@ fn fast_path_when_no_session_id() {
         "without SOLDR_BUILD_SESSION_ID the wrapper must still use the daemon-owned path",
     );
 
-    // Hard latency budget for the fast path. The function does:
+    // Hard latency budget for the target-touch path. The function does:
     //   1. resolve_workspace_target_dir (string parse)
     //   2. SoldrPaths::new (env reads)
-    //   3. read_build_session_id_env (env read, returns None)
-    //   4. TargetRegistry::open (redb open, ~ms)
-    //   5. registry.upsert (single write txn)
+    //   3. target_registry_memo_matches (env read)
+    //   4. record_target_touch_or_fallback (daemon-first routing; no direct DB open)
     // Empirically <2 ms on Linux dev boxes; ~5-20 ms on shared GHA
     // runners. The original 50 ms ceiling tripped a flaky failure on
     // Windows x86_64 runners under contention (#692 follow-up). The
@@ -231,19 +224,11 @@ fn fast_path_when_no_session_id() {
         })
         .min()
         .expect("five samples");
-    // Budget history, from when this measured a *mean* — the numbers
-    // below are averages and are kept for provenance, not as current
-    // expectations: 250ms; raised to 1s in #1139 after GHA
-    // aarch64-linux-gnu (via `target-run` on ubuntu-24.04-arm)
-    // averaged ~500ms in run 28492… ; raised to 2s in #1311 after
-    // aarch64-unknown-linux-musl target-run averaged ~1.25s (redb
-    // write per call × 5 calls; musl's per-syscall cost on aarch64
-    // is materially higher than glibc's). The budget's purpose is
-    // to catch order-of-magnitude regressions (accidental daemon
-    // IPC, socket probe, or fs walk) — 2s is still ~100x the worst
-    // pre-slowdown observation. If this needs to grow AGAIN,
-    // investigate whether the fast path itself regressed rather
-    // than raising a fourth time.
+    // 2s best-of-5 ceiling catches order-of-magnitude regressions (accidental
+    // daemon IPC, socket probe, or fs walk) while tolerating shared-runner
+    // scheduler hiccups (previously widened from 50ms -> 250ms -> 1s -> 2s
+    // across #1139/#1311 on ARM/musl runners). If this trips again, investigate
+    // the fast path rather than raising the ceiling further.
     assert!(
         fastest < Duration::from_millis(2000),
         "fast path best-of-5 = {fastest:?} exceeds 2s budget — accidental daemon IPC, socket probe, or fs walk?",
@@ -301,13 +286,13 @@ fn wrapper_without_a_session_never_opens_state_db_directly() {
 }
 
 #[test]
-fn memo_path_skips_redb_when_env_matches_resolved_target() {
+fn memo_path_skips_target_registry_when_env_matches_resolved_target() {
     // Issue #440: when the cargo front door has already recorded the
     // target dir for the build session (signalled via
     // SOLDR_TARGET_REGISTRY_RECORDED), the wrapper must return
-    // MemoSkipped and NOT touch redb. Verifies the registry stays
-    // empty after a memo hit so we know the redb write was actually
-    // skipped, not just no-op'd.
+    // MemoSkipped and skip the target registry entirely. Verifies the
+    // registry stays empty after a memo hit so we know the write was
+    // actually skipped, not just no-op'd.
     use soldr_cli::cache_lib::target_registry::TargetRegistry;
 
     let cache_root = unique_temp_dir("perf-memo-cache");
@@ -319,7 +304,7 @@ fn memo_path_skips_redb_when_env_matches_resolved_target() {
     let workspace = unique_temp_dir("perf-memo-workspace");
     // Seed the target dir so the resolver's canonicalization
     // succeeds, but DO NOT prepopulate the registry — we want to
-    // prove the memo path stays out of redb.
+    // prove the memo path never touches `targets.sqlite3`.
     let target = workspace.join("target");
     std::fs::create_dir_all(&target).expect("seed target");
     let canon = std::fs::canonicalize(&target).unwrap_or_else(|_| target.clone());
@@ -340,21 +325,21 @@ fn memo_path_skips_redb_when_env_matches_resolved_target() {
     assert_eq!(
         path,
         TargetTouchPath::MemoSkipped,
-        "matching memo env var must short-circuit the redb write",
+        "matching memo env var must short-circuit the target registry write",
     );
 
     // Critical: the registry must be empty because the memo path
-    // skipped both the direct redb write and the daemon target-touch
-    // IPC. The cargo front door is responsible for the one-time
-    // upsert in production; the test simulates that by not touching
-    // the registry itself.
+    // skipped both any direct `targets.sqlite3` write and the daemon
+    // target-touch IPC. The cargo front door is responsible for the
+    // one-time upsert in production; the test simulates that by not
+    // touching the registry itself.
     let registry_path = cache_root.join("targets.sqlite3");
     if registry_path.exists() {
         let registry = TargetRegistry::open(&registry_path).expect("open registry");
         let rows = registry.list().expect("list rows");
         assert!(
             rows.is_empty(),
-            "memo path must NOT write to redb; got rows: {rows:?}",
+            "memo path must NOT write to targets.sqlite3; got rows: {rows:?}",
         );
     }
 }
@@ -410,6 +395,6 @@ fn no_target_path_when_args_lack_workspace_target() {
     assert_eq!(
         path,
         TargetTouchPath::NoTarget,
-        "without a resolvable workspace target the wrapper must short-circuit before opening redb",
+        "without a resolvable workspace target the wrapper must short-circuit before touching targets.sqlite3",
     );
 }

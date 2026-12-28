@@ -113,13 +113,15 @@ def sync_detailed(
     that platform can point it, so it is accepted only when the site is deployed to that same platform.
     One of OUR domains (`zinndigital.com`, `pbn.ltd`,... and every name under them) is `OWN_DOMAIN` on
     `primary_domain` (refusal `refusal.site.ownDomain`) for every customer organization; only the
-    platform organization and staff-internal organizations may use them. Both carry the plan's own
-    `max_sites`, `sites_in_use` and `entitling_org_id` in `error.details` so a client can render an
-    upsell without re-deriving a resolution only the server can perform — but ONLY when the entitling
-    org is within the caller's own scope. Where an ancestor's plan governs and the caller has no
-    authority over it, the figures are omitted entirely and the message says the plan is managed by the
-    parent organisation: `sites_in_use` is counted across the entitling org's whole subtree, so
-    disclosing it to a client-org member would be a cross-tenant aggregate over sibling tenants.
+    platform organization and staff-internal organizations may use them. A name under `.example`,
+    `.test` or `.invalid` can never be registered: it is `RESERVED_DOMAIN_ENDING` on `primary_domain`,
+    with the same two exceptions. Both carry the plan's own `max_sites`, `sites_in_use` and
+    `entitling_org_id` in `error.details` so a client can render an upsell without re-deriving a
+    resolution only the server can perform — but ONLY when the entitling org is within the caller's own
+    scope. Where an ancestor's plan governs and the caller has no authority over it, the figures are
+    omitted entirely and the message says the plan is managed by the parent organisation: `sites_in_use`
+    is counted across the entitling org's whole subtree, so disclosing it to a client-org member would
+    be a cross-tenant aggregate over sibling tenants.
     **Which package a site goes on is the caller's to say**. When the organization holds more than one
     plan with room on the site's line, `subscription_id` is required and its absence is a `422`
     `PACKAGE_CHOICE_REQUIRED` listing the choices; a site is never placed on the newest package
@@ -185,13 +187,15 @@ def sync(
     that platform can point it, so it is accepted only when the site is deployed to that same platform.
     One of OUR domains (`zinndigital.com`, `pbn.ltd`,... and every name under them) is `OWN_DOMAIN` on
     `primary_domain` (refusal `refusal.site.ownDomain`) for every customer organization; only the
-    platform organization and staff-internal organizations may use them. Both carry the plan's own
-    `max_sites`, `sites_in_use` and `entitling_org_id` in `error.details` so a client can render an
-    upsell without re-deriving a resolution only the server can perform — but ONLY when the entitling
-    org is within the caller's own scope. Where an ancestor's plan governs and the caller has no
-    authority over it, the figures are omitted entirely and the message says the plan is managed by the
-    parent organisation: `sites_in_use` is counted across the entitling org's whole subtree, so
-    disclosing it to a client-org member would be a cross-tenant aggregate over sibling tenants.
+    platform organization and staff-internal organizations may use them. A name under `.example`,
+    `.test` or `.invalid` can never be registered: it is `RESERVED_DOMAIN_ENDING` on `primary_domain`,
+    with the same two exceptions. Both carry the plan's own `max_sites`, `sites_in_use` and
+    `entitling_org_id` in `error.details` so a client can render an upsell without re-deriving a
+    resolution only the server can perform — but ONLY when the entitling org is within the caller's own
+    scope. Where an ancestor's plan governs and the caller has no authority over it, the figures are
+    omitted entirely and the message says the plan is managed by the parent organisation: `sites_in_use`
+    is counted across the entitling org's whole subtree, so disclosing it to a client-org member would
+    be a cross-tenant aggregate over sibling tenants.
     **Which package a site goes on is the caller's to say**. When the organization holds more than one
     plan with room on the site's line, `subscription_id` is required and its absence is a `422`
     `PACKAGE_CHOICE_REQUIRED` listing the choices; a site is never placed on the newest package
@@ -252,13 +256,15 @@ async def asyncio_detailed(
     that platform can point it, so it is accepted only when the site is deployed to that same platform.
     One of OUR domains (`zinndigital.com`, `pbn.ltd`,... and every name under them) is `OWN_DOMAIN` on
     `primary_domain` (refusal `refusal.site.ownDomain`) for every customer organization; only the
-    platform organization and staff-internal organizations may use them. Both carry the plan's own
-    `max_sites`, `sites_in_use` and `entitling_org_id` in `error.details` so a client can render an
-    upsell without re-deriving a resolution only the server can perform — but ONLY when the entitling
-    org is within the caller's own scope. Where an ancestor's plan governs and the caller has no
-    authority over it, the figures are omitted entirely and the message says the plan is managed by the
-    parent organisation: `sites_in_use` is counted across the entitling org's whole subtree, so
-    disclosing it to a client-org member would be a cross-tenant aggregate over sibling tenants.
+    platform organization and staff-internal organizations may use them. A name under `.example`,
+    `.test` or `.invalid` can never be registered: it is `RESERVED_DOMAIN_ENDING` on `primary_domain`,
+    with the same two exceptions. Both carry the plan's own `max_sites`, `sites_in_use` and
+    `entitling_org_id` in `error.details` so a client can render an upsell without re-deriving a
+    resolution only the server can perform — but ONLY when the entitling org is within the caller's own
+    scope. Where an ancestor's plan governs and the caller has no authority over it, the figures are
+    omitted entirely and the message says the plan is managed by the parent organisation: `sites_in_use`
+    is counted across the entitling org's whole subtree, so disclosing it to a client-org member would
+    be a cross-tenant aggregate over sibling tenants.
     **Which package a site goes on is the caller's to say**. When the organization holds more than one
     plan with room on the site's line, `subscription_id` is required and its absence is a `422`
     `PACKAGE_CHOICE_REQUIRED` listing the choices; a site is never placed on the newest package
@@ -322,13 +328,15 @@ async def asyncio(
     that platform can point it, so it is accepted only when the site is deployed to that same platform.
     One of OUR domains (`zinndigital.com`, `pbn.ltd`,... and every name under them) is `OWN_DOMAIN` on
     `primary_domain` (refusal `refusal.site.ownDomain`) for every customer organization; only the
-    platform organization and staff-internal organizations may use them. Both carry the plan's own
-    `max_sites`, `sites_in_use` and `entitling_org_id` in `error.details` so a client can render an
-    upsell without re-deriving a resolution only the server can perform — but ONLY when the entitling
-    org is within the caller's own scope. Where an ancestor's plan governs and the caller has no
-    authority over it, the figures are omitted entirely and the message says the plan is managed by the
-    parent organisation: `sites_in_use` is counted across the entitling org's whole subtree, so
-    disclosing it to a client-org member would be a cross-tenant aggregate over sibling tenants.
+    platform organization and staff-internal organizations may use them. A name under `.example`,
+    `.test` or `.invalid` can never be registered: it is `RESERVED_DOMAIN_ENDING` on `primary_domain`,
+    with the same two exceptions. Both carry the plan's own `max_sites`, `sites_in_use` and
+    `entitling_org_id` in `error.details` so a client can render an upsell without re-deriving a
+    resolution only the server can perform — but ONLY when the entitling org is within the caller's own
+    scope. Where an ancestor's plan governs and the caller has no authority over it, the figures are
+    omitted entirely and the message says the plan is managed by the parent organisation: `sites_in_use`
+    is counted across the entitling org's whole subtree, so disclosing it to a client-org member would
+    be a cross-tenant aggregate over sibling tenants.
     **Which package a site goes on is the caller's to say**. When the organization holds more than one
     plan with room on the site's line, `subscription_id` is required and its absence is a `422`
     `PACKAGE_CHOICE_REQUIRED` listing the choices; a site is never placed on the newest package

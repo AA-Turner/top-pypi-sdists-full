@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: papyrus-newsroom
-Version: 6.62.0
+Version: 6.64.1
 Summary: Papyrus newsroom Python tools and CLI.
 License-Expression: MIT
 License-File: LICENSE
@@ -24,7 +24,7 @@ Requires-Dist: citeproc-py (>=0.8.2,<1.0.0)
 Requires-Dist: cli-login (==0.4.1) ; sys_platform != "linux"
 Requires-Dist: cli-login[linux] (==0.4.1) ; sys_platform == "linux"
 Requires-Dist: fastapi (>=0.115,<1) ; extra == "priming"
-Requires-Dist: humanus (>=0.42.0,<0.43)
+Requires-Dist: humanus (>=0.43.0,<0.44)
 Requires-Dist: jsonschema (>=4.23,<5)
 Requires-Dist: latex2mathml (>=3.78,<4)
 Requires-Dist: lxml (>=5,<7)

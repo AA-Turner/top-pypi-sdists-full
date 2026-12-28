@@ -57,6 +57,7 @@ from cayu.runners.base import (
     ExecResult,
     RemoteWorkspaceBranchCapability,
     Runner,
+    RunnerClosedError,
     RunnerExecutionError,
     RunnerWorkspaceCapability,
     RunnerWorkspaceCapabilityT,
@@ -1213,6 +1214,12 @@ class E2BRunner(Runner):
     def resource_key(self) -> tuple[object, ...]:
         return ("e2b", self.sandbox_id)
 
+    def _answered_resource_key(self) -> tuple[object, ...] | None:
+        # ``sandbox_id`` may be what a caller passed. The sandbox object has the service's own
+        # answer.
+        answered = getattr(self._sandbox, "sandbox_id", None)
+        return ("e2b", answered) if type(answered) is str and answered else None
+
     def _ensure_exec_open(self) -> None:
         super()._ensure_exec_open()
         require_creation_cleanup_settled("e2b", self.sandbox_id)
@@ -1324,7 +1331,7 @@ class E2BRunner(Runner):
         """Return the native E2B filesystem API for workspace adapters."""
 
         if self._closed:
-            raise RuntimeError("E2BRunner is closed.")
+            raise RunnerClosedError("E2BRunner is closed.")
         if self._hardened_guest_user is not None:
             raise RuntimeError(
                 "Raw E2B filesystem access is unavailable after guest handoff; use E2BWorkspace."
@@ -1333,7 +1340,7 @@ class E2BRunner(Runner):
 
     def _native_filesystem(self) -> Any:
         if self._closed:
-            raise RuntimeError("E2BRunner is closed.")
+            raise RunnerClosedError("E2BRunner is closed.")
         return self._sandbox.files
 
     def _workspace_filesystem_user(self, user: str | None) -> str | None:

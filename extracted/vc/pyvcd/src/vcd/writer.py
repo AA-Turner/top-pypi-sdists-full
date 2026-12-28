@@ -15,7 +15,7 @@ from itertools import zip_longest
 from numbers import Number
 from operator import index
 from types import TracebackType
-from typing import IO, Any, Generic, TypeVar
+from typing import IO, Any, Generic, TypeVar, cast
 
 # The checker is configured for the oldest supported version, so it sees only
 # one side of this.
@@ -289,7 +289,7 @@ class VCDWriter:
                 raise ValueError("compound init value must be same length as size")
             elif not all(isinstance(v, (int, bool, str)) for v in init):
                 raise ValueError("compound init values must be int, bool, or str")
-            var = CompoundVectorVariable(ident, var_type, size, init)
+            var = CompoundVectorVariable(ident, var_type, size, tuple(init))
         else:
             if init is None:
                 init = "x"
@@ -433,10 +433,18 @@ class VCDWriter:
             raise VCDPhaseError("Cannot change value after close()")
 
         # Format value early to catch any errors before writing output.
-        if value != var.value or var.type == VarType.event:  # pyright: ignore[reportAny]
-            val_str = var.format_value(value, self._check_values)
-        else:
+        if value == var.value and var.type != VarType.event:  # pyright: ignore[reportAny]
             val_str = ""
+        elif var.__class__ is CompoundVectorVariable:
+            # The caller may reuse a mutable sequence, so compare and keep a copy.
+            compound = cast(CompoundValue, value)
+            value = tuple(compound)
+            if value == var.value:  # pyright: ignore[reportAny]
+                val_str = ""
+            else:
+                val_str = var.format_value(compound, self._check_values)
+        else:
+            val_str = var.format_value(value, self._check_values)
 
         # Unroll for performance: self._set_timestamp(timestamp)
         if timestamp < self._timestamp:

@@ -74,6 +74,8 @@ pub struct Prompt<'a> {
     pub ids: &'a [u8],
     /// `routing_chunk`: absent, present without a start, or with one.
     pub routing_chunk: Option<Option<i64>>,
+    /// Optional advisory routing key (trajectory ID) written to field 21.
+    pub routing_key: &'a str,
 }
 
 /// Batch-level envelope fields.
@@ -133,6 +135,7 @@ fn encode_prompt(out: &mut Vec<u8>, template: &Template, prompt: &Prompt<'_>) {
         }
         put_bytes(out, 20, &chunk);
     }
+    put_string(out, 21, prompt.routing_key);
 }
 
 /// Encodes a `SubmitSamplingBatchRequest`.
@@ -390,6 +393,7 @@ mod tests {
                 seed: 17 + i as i64,
                 ids,
                 routing_chunk: None,
+                routing_key: "",
             })
             .collect();
         let groups = vec![
@@ -473,6 +477,7 @@ mod tests {
                 seed: 0,
                 ids: &wire,
                 routing_chunk: None,
+                routing_key: "",
             }],
         );
         let request = pb::SubmitSamplingBatchRequest::decode(bytes).unwrap();
@@ -515,6 +520,7 @@ mod tests {
                 seed: 0,
                 ids: &wire,
                 routing_chunk,
+                routing_key: "traj-rust-wire-1",
             })
             .collect();
         let bytes = encode_submission(&source, &template(), &header, &prompts);
@@ -530,6 +536,12 @@ mod tests {
             .map(|prompt| prompt.routing_chunk.as_ref().map(|chunk| chunk.start))
             .collect();
         assert_eq!(decoded, chunks);
+        assert!(
+            training
+                .prompts
+                .iter()
+                .all(|prompt| prompt.routing_key == "traj-rust-wire-1")
+        );
         // The same bytes as the message's own encoding, as for every field.
         assert_eq!(request.encode_to_vec(), bytes);
     }

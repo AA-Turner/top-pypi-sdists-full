@@ -427,11 +427,24 @@ def add_session_parser(subparsers: Any) -> None:
     tools_parser.add_argument("--interaction-id")
     add_output_options(tools_parser, formats=FORMAT_CHOICES)
 
+    environments_parser = commands.add_parser(
+        "environments",
+        help="Show the session's sandboxes and what became of each.",
+        description=(
+            "Show each sandbox the session was given, whether an event proves that it is gone, "
+            "and what each workspace binding copied back. `unknown` means that no event proves "
+            "it. Ids are shown from a local store only."
+        ),
+    )
+    environments_parser.add_argument("session_id")
+    _add_target_options(environments_parser)
+    add_output_options(environments_parser, formats=FORMAT_CHOICES)
+
     events_parser = commands.add_parser(
         "events",
         help="Page durable session events.",
         description=(
-            "Page durable session events with optional filters. "
+            "Page durable session events with optional filters, and how each step went. "
             "Give a session, or --task or --label for the events of every session they "
             "select (on a local store). "
             "Use `--include-payload` only for bounded payload previews."
@@ -627,6 +640,16 @@ def add_session_parser(subparsers: Any) -> None:
         help=(
             "The successor's session id. Running again before the session moves on "
             "returns the same successor."
+        ),
+    )
+    rollover_parser.add_argument(
+        "--seed-file",
+        type=Path,
+        metavar="PATH",
+        help=(
+            "Start the successor from this file's text (UTF-8) instead of the session's "
+            "summary, which it then doesn't need. The model is told that the application "
+            "wrote it. Another text under the same --successor-id is refused."
         ),
     )
     from cayu.cli._read_targets import _positive_seconds
@@ -891,6 +914,12 @@ def _close_session(args: argparse.Namespace) -> int:
 
 
 def _roll_over_session(args: argparse.Namespace) -> int:
+    args.seed = None
+    if args.seed_file is not None:
+        try:
+            args.seed = args.seed_file.read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            raise ValueError("--seed-file must hold UTF-8 text.") from None
     if args.application is not None:
         rollover = _roll_over_cloud_session(args)
     else:
@@ -907,7 +936,8 @@ def _roll_over_session(args: argparse.Namespace) -> int:
     else:
         print(
             f"Rolled session {terminal_safe(rollover.source_session_id)} over into "
-            f"{terminal_safe(rollover.successor_session_id)}; its summary is "
+            f"{terminal_safe(rollover.successor_session_id)}; its "
+            f"{'summary' if rollover.seed_source == 'summary' else 'seed'} is "
             f"{rollover.summary_chars} characters."
             + (" The session was compacted first." if rollover.compacted_source else "")
             + (
@@ -937,7 +967,11 @@ def _roll_over_cloud_session(args: argparse.Namespace) -> SessionRollover:
     try:
         answer = api.mutate(
             f"/sessions/{quote(args.session_id, safe='')}/rollover",
-            {"successor_session_id": args.successor_id},
+            {
+                "successor_session_id": args.successor_id,
+                # An Agent on an earlier release refuses a key it doesn't know.
+                **({} if args.seed is None else {"seed": args.seed}),
+            },
             resource="session rollover",
         )
     except CayuApiNotFound:
@@ -981,6 +1015,7 @@ async def _roll_over_local_session(args: argparse.Namespace) -> SessionRollover:
             return await app.roll_over_session(
                 args.session_id,
                 successor_session_id=args.successor_id,
+                seed=args.seed,
             )
         except KeyError:
             raise ValueError(f"Session not found: {args.session_id}") from None
@@ -1473,6 +1508,8 @@ async def _run_session_command(
             return await _session_usage(args, reader)
         if args.session_command == "tools":
             return await _session_tools(args, reader)
+        if args.session_command == "environments":
+            return await _session_environments(args, reader)
         if args.session_command == "events":
             return await _session_events(args, reader)
         if args.session_command == "transcript":
@@ -1789,7 +1826,7 @@ def _rollup_row(group: RollupGroup, *, priced: bool = True) -> dict[str, Any]:
     """One group's row; when the Agent priced nothing, every model call counts as unpriced."""
 
     from cayu.cli._session_reader import aggregate_usage_cli_payload
-    from cayu.sessions._rollup import top_failure_kinds
+    from cayu.sessions._rollup import failures_by_owner, top_failure_kinds
 
     return {
         "key": group.key,
@@ -1800,6 +1837,7 @@ def _rollup_row(group: RollupGroup, *, priced: bool = True) -> dict[str, Any]:
         "model_errors": group.model_errors,
         "tool_calls": group.tool_calls,
         "tool_failures": group.tool_failures,
+        "tool_failures_by_owner": failures_by_owner(group),
         "usage": aggregate_usage_cli_payload(group.usage),
         # Without pricing nothing says whether a group cost anything, so both are unknown.
         "estimated_cost": group.cost if priced else None,
@@ -1863,6 +1901,15 @@ def _render_rollup(
         ),
         cast("list[dict[str, Any]]", _redact_sensitive(table)),
     )
+    owners = [
+        {"group": row["key"], "owner": owner, "count": count}
+        for row in rows
+        for owner, count in row["tool_failures_by_owner"].items()
+    ]
+    if owners:
+        print()
+        print("Tool failures by owner")
+        _print_table(("group", "owner", "count"), _redact_sensitive(owners))
     kinds = [
         {"group": row["key"], **kind}
         for row in rows
@@ -1871,7 +1918,7 @@ def _render_rollup(
     if kinds:
         print()
         print("Tool failures by kind")
-        _print_table(("group", "tool", "kind", "count"), _redact_sensitive(kinds))
+        _print_table(("group", "tool", "kind", "owner", "count"), _redact_sensitive(kinds))
     print()
     state = (
         "complete"
@@ -2693,6 +2740,62 @@ async def _session_tools(args: argparse.Namespace, reader: SessionReader) -> int
     return 0
 
 
+async def _session_environments(args: argparse.Namespace, reader: SessionReader) -> int:
+    await reader.require_session(args.session_id)
+    evidence = await reader.environments(args.session_id)
+    rows = [
+        {
+            "kind": "sandbox",
+            "id": item.get("resource_id") or item.get("allocation_id"),
+            "type": item["provider"] or item["factory_type"],
+            "state": item["disposal"],
+            "detail": item["disposal_proof"],
+            "environment": item["environment_name"],
+            "started_at": item["prepared_at"],
+            "ended_at": item["ended_at"],
+        }
+        for item in evidence["allocations"]
+    ] + [
+        {
+            "kind": "binding",
+            "id": item.get("binding_generation_id"),
+            "type": item["binding_type"],
+            "state": "bind failed" if item["bind"] == "failed" else item["finalization"],
+            "detail": _copy_back_cell(item),
+            "environment": item["environment_name"],
+            "started_at": item["started_at"],
+            "ended_at": item["finalized_at"],
+        }
+        for item in evidence["bindings"]
+    ]
+    _render_collection(
+        args.output_format,
+        {"schema_version": CLI_SCHEMA_VERSION, **evidence},
+        rows,
+        headers=(
+            "kind",
+            "state",
+            "detail",
+            "type",
+            "environment",
+            "id",
+            "started_at",
+            "ended_at",
+        ),
+    )
+    if args.output_format != "json" and not evidence["session_start_stored"]:
+        print(
+            "The session's start isn't stored: earlier sandboxes may be missing.", file=sys.stderr
+        )
+    return 0
+
+
+def _copy_back_cell(binding: dict[str, Any]) -> str:
+    counts = f" ({binding['copied_files']} files, {binding['deleted_files']} deleted)"
+    published = binding["copy_back"] == "published"
+    return f"copy-back {binding['copy_back']}{counts if published else ''}"
+
+
 def _runner_commands_cell(call: dict[str, Any]) -> str | None:
     """A call's runner commands in one cell: each id (or runner), what it ran
     (``git (push)``) and its times, then each command that never completed."""
@@ -2793,6 +2896,7 @@ async def _session_events(args: argparse.Namespace, reader: SessionReader) -> in
         *(("session_id",) if args.session_id is None else ()),
         "timestamp",
         "type",
+        "outcome",
         "interaction_id",
         "tool",
         "agent",
@@ -2811,14 +2915,19 @@ async def _session_events(args: argparse.Namespace, reader: SessionReader) -> in
 
 
 def _event_row(record: EventRecord, *, payload_limit: int | None) -> dict[str, Any]:
+    from cayu.events import EventType
     from cayu.sessions._call_inspection import truncate_utf8 as _truncate_utf8
+    from cayu.sessions._event_activity import event_activity
 
-    event = record.event
+    event, activity = record.event, event_activity(record)
     payload_bytes = compact_json_utf8_size(event.payload)
     row: dict[str, Any] = {
         "sequence": record.sequence,
         "timestamp": event.timestamp.isoformat(),
         "type": str(event.type),
+        "outcome": activity.outcome,
+        "exit_code": activity.exit_code,
+        "failure_owner": activity.failure_owner,
         "tool": event.tool_name,
         "agent": event.agent_name,
         "environment": event.environment_name,
@@ -2826,7 +2935,15 @@ def _event_row(record: EventRecord, *, payload_limit: int | None) -> dict[str, A
         "payload_bytes": payload_bytes,
     }
     if payload_limit is not None:
-        safe_payload = _redact_sensitive(event.payload)
+        payload = event.payload
+        if event.type == EventType.ENVIRONMENT_ALLOCATION:
+            # As the server shows it: without what the provider calls the resource.
+            payload = {
+                key: value
+                for key, value in payload.items()
+                if key not in {"resource_id", "resource_name"}
+            }
+        safe_payload = _redact_sensitive(payload)
         preview = json.dumps(
             safe_payload,
             ensure_ascii=False,

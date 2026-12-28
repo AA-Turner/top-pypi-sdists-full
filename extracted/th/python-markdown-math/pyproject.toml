@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "python-markdown-math"
-version = "0.10"
+version = "0.11"
 description = "Math extension for Python-Markdown"
 readme = { file = "README.md", content-type = "text/markdown" }
 authors = [{ name = "Dmitry Shachnev", email = "mitya57@gmail.com" }]
@@ -30,3 +30,11 @@ Homepage = "https://github.com/mitya57/python-markdown-math"
 [tool.setuptools]
 py-modules = ["mdx_math"]
 include-package-data = false
+
+[tool.coverage.run]
+branch = true
+source = ["mdx_math"]
+
+[tool.coverage.report]
+fail_under = 100
+show_missing = true

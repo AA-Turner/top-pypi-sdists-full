@@ -45,10 +45,10 @@ __all__ = (
     "ServiceName",
 )
 
-ArchitectureType = Literal["ARM_64"]
+ArchitectureType = Literal["ARM_64", "X86_64"]
 BuildStateType = Literal["FAILED", "IN_PROGRESS", "PENDING", "SUCCESSFUL"]
 CapabilityType = Literal["ALL"]
-ChipsetType = Literal["GRAVITON"]
+ChipsetType = Literal["GRAVITON", "INTEL"]
 HookStateType = Literal["DISABLED", "ENABLED"]
 ListManagedMicrovmImageVersionsPaginatorName = Literal["list_managed_microvm_image_versions"]
 ListManagedMicrovmImagesPaginatorName = Literal["list_managed_microvm_images"]
@@ -56,7 +56,7 @@ ListMicrovmImageBuildsPaginatorName = Literal["list_microvm_image_builds"]
 ListMicrovmImageVersionsPaginatorName = Literal["list_microvm_image_versions"]
 ListMicrovmImagesPaginatorName = Literal["list_microvm_images"]
 ListMicrovmsPaginatorName = Literal["list_microvms"]
-ManagedMicrovmImageVersionStatusType = Literal["AVAILABLE", "DEPRECATED"]
+ManagedMicrovmImageVersionStatusType = Literal["AVAILABLE", "DEPRECATED", "RECALLED"]
 MicrovmImageStateType = Literal[
     "CREATED",
     "CREATE_FAILED",
@@ -77,22 +77,28 @@ MicrovmStateType = Literal[
 ]
 LambdaMicroVMsServiceName = Literal["lambda-microvms"]
 ServiceName = Literal[
+    "abuse-signal",
     "accessanalyzer",
     "account",
     "account-access",
+    "account-access-runtime",
     "acm",
     "acm-pca",
+    "agent-discovery",
     "agent-registry",
     "agent-registry-control",
     "aiops",
     "amp",
     "amplify",
     "amplifybackend",
+    "amplifygen3",
     "amplifyuibuilder",
     "apigateway",
     "apigatewaymanagementapi",
     "apigatewayv2",
+    "apiportal",
     "appconfig",
+    "appconfigcloudextension",
     "appconfigdata",
     "appfabric",
     "appflow",
@@ -102,18 +108,21 @@ ServiceName = Literal[
     "application-signals",
     "applicationcostprofiler",
     "appmesh",
+    "appmonetization",
     "apprunner",
     "appstream",
     "appsync",
     "arc-region-switch",
     "arc-zonal-shift",
     "artifact",
+    "assurance",
     "athena",
     "auditmanager",
     "autoscaling",
     "autoscaling-plans",
     "b2bi",
     "backup",
+    "backup-external",
     "backup-gateway",
     "backupsearch",
     "batch",
@@ -146,6 +155,7 @@ ServiceName = Literal[
     "cloud9",
     "cloudcontrol",
     "clouddirectory",
+    "cloudextensions",
     "cloudformation",
     "cloudfront",
     "cloudfront-keyvaluestore",
@@ -184,9 +194,14 @@ ServiceName = Literal[
     "connectcases",
     "connecthealth",
     "connectparticipant",
+    "connectscheduling",
+    "context",
+    "continuum",
     "controlcatalog",
     "controltower",
     "cost-optimization-hub",
+    "credentialbroker",
+    "credentialbroker-control",
     "cur",
     "customer-profiles",
     "databrew",
@@ -224,6 +239,7 @@ ServiceName = Literal[
     "elasticache",
     "elasticbeanstalk",
     "elb",
+    "elb-proxy",
     "elbv2",
     "elementalinference",
     "emr",
@@ -367,17 +383,21 @@ ServiceName = Literal[
     "odb",
     "omics",
     "opensearch",
+    "opensearchmemory",
     "opensearchserverless",
     "organizations",
     "osis",
     "outposts",
     "partnercentral-account",
+    "partnercentral-analytics",
     "partnercentral-benefits",
     "partnercentral-channel",
+    "partnercentral-marketing",
     "partnercentral-revenue-measurement",
     "partnercentral-selling",
     "payment-cryptography",
     "payment-cryptography-data",
+    "payments",
     "pca-connector-ad",
     "pca-connector-scep",
     "pcs",
@@ -433,7 +453,9 @@ ServiceName = Literal[
     "sagemaker-a2i-runtime",
     "sagemaker-edge",
     "sagemaker-featurestore-runtime",
+    "sagemaker-gateway-runtime",
     "sagemaker-geospatial",
+    "sagemaker-inference-router-runtime",
     "sagemaker-metrics",
     "sagemaker-runtime",
     "sagemakerjobruntime",
@@ -473,6 +495,7 @@ ServiceName = Literal[
     "sso",
     "sso-admin",
     "sso-oidc",
+    "startups",
     "stepfunctions",
     "storagegateway",
     "sts",
@@ -553,6 +576,7 @@ RegionName = Literal[
     "me-south-1",
     "mx-central-1",
     "sa-east-1",
+    "sa-west-1",
     "us-east-1",
     "us-east-2",
     "us-west-1",

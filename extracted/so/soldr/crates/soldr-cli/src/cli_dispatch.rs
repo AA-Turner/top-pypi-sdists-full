@@ -54,16 +54,6 @@ pub(crate) fn extract_target_from_args(args: &[String]) -> Option<String> {
         .map(|(_, target)| target.to_owned())
 }
 
-// soldr#2519 removed `pick_cross_subcommand` /
-// `pick_cross_subcommand_for_host` / `rewrite_build_args_for_subcommand`
-// (added by soldr#882). They existed to route a cross build through
-// `cargo xwin` or `cargo zigbuild`, which only ever happened when
-// `SOLDR_USE_LEGACY_XWIN` / `SOLDR_USE_LEGACY_ZIGBUILD` was set. With those
-// toggles gone every branch returned `None`, so the single production caller
-// in `soldr_main_build.rs` could never rewrite argv. soldr now always builds
-// cross targets with plain `cargo build` against the blessed,
-// sha256-verified sysroot.
-
 pub(crate) fn insert_cargo_config_args(
     mut args: Vec<String>,
     cargo_config_args: &[String],
@@ -173,9 +163,8 @@ pub(crate) async fn ensure_msvc_host_env_for_native(args: &[String]) {
     }
 }
 
-/// soldr#1012 PR 5 — prepend `dir` to the current process's `PATH`
-/// env var. Idempotent in the sense that if `dir` is already first
-/// on PATH, the value is unchanged (PATH stays clean).
+/// Prepend `dir` to the current process's `PATH` env var. Idempotent when
+/// `dir` is already first on `PATH`.
 pub(crate) fn prepend_to_path_env(dir: &std::path::Path) {
     let dir = dir.to_path_buf();
     prepend_path_dirs_to_env(std::slice::from_ref(&dir));
@@ -189,16 +178,24 @@ pub(crate) fn prepend_path_dirs_to_env(dirs: &[std::path::PathBuf]) {
         return;
     }
     let current = crate::core::EnvKey::Path.get_os().unwrap_or_default();
-    let mut existing: Vec<std::path::PathBuf> = std::env::split_paths(&current).collect();
+    if let Some(joined) = path_with_prepended(dirs, &current) {
+        crate::core::EnvKey::Path.set_var(joined);
+    }
+}
+
+/// `current` with `dirs` in front; `None` when they are there already.
+pub(crate) fn path_with_prepended(
+    dirs: &[std::path::PathBuf],
+    current: &std::ffi::OsStr,
+) -> Option<std::ffi::OsString> {
+    let mut existing: Vec<std::path::PathBuf> = std::env::split_paths(current).collect();
     if existing.starts_with(dirs) {
-        return;
+        return None;
     }
     let mut combined = Vec::with_capacity(dirs.len() + existing.len());
     combined.extend_from_slice(dirs);
     combined.append(&mut existing);
-    if let Ok(joined) = std::env::join_paths(combined) {
-        crate::core::EnvKey::Path.set_var(joined);
-    }
+    std::env::join_paths(combined).ok()
 }
 
 pub(crate) fn extract_as_pin(args: &[String]) -> Result<(Option<String>, Vec<String>), SoldrError> {

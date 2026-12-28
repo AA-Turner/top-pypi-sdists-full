@@ -18,12 +18,15 @@ from bitfab.replay_failures import (
     keeping_replay_failures,
 )
 from bitfab.unrecorded_tools import (
+    NEXT_RECORDED,
     RECORDED_OR_LIVE,
     MockToolsOnReplay,
+    checked_mock_tools,
     fails_when_unrecorded,
+    fallback_for_tool,
     mocks_tool,
     no_recorded_result,
-    placeholder_when_unrecorded,
+    placeholder_text_when_unrecorded,
 )
 from bitfab.warn_once import warn_once
 
@@ -345,7 +348,7 @@ class BitfabLangGraphIntegration:
     ) -> None:
         self._client = client
         self._trace_function_key = trace_function_key
-        self._mock_tools_on_replay = mock_tools_on_replay
+        self._mock_tools_on_replay = checked_mock_tools(mock_tools_on_replay)
         self.callback_handler = callback_handler
         self._middleware: BitfabAgentMiddleware | None = None
         self._instrumented_classes: dict[type, type] = {}
@@ -526,7 +529,13 @@ class BitfabLangGraphIntegration:
 
         trace_function_key = self._recording_trace_function_key()
         recordings = self._recordings_key(replay_context, tool_name)
-        call_index, mock_entry = MATCHER.peek(replay_context, recordings, arguments)
+        call_index, mock_entry = MATCHER.peek(
+            replay_context,
+            recordings,
+            arguments,
+            next_when_unmatched=fallback_for_tool(self._mock_tools_on_replay, tool_name)
+            == NEXT_RECORDED,
+        )
         node = SpanNodeMeta(
             trace_function_key=trace_function_key,
             span_name=tool_name,
@@ -552,7 +561,9 @@ class BitfabLangGraphIntegration:
             and expects_recorded_output
             and not mock_entry
             and fails_when_unrecorded(
-                self._mock_tools_on_replay, replay_context.get("mock_strategy")
+                self._mock_tools_on_replay,
+                tool_name,
+                replay_context.get("mock_strategy"),
             )
         ):
             raise RuntimeError(
@@ -636,8 +647,11 @@ class BitfabLangGraphIntegration:
             ),
             instrumentation="langgraph",
             framework_parent_span_id=self._tool_step_span_id(request),
-            placeholder_when_unrecorded=placeholder_when_unrecorded(
-                self._mock_tools_on_replay
+            placeholder_when_unrecorded=placeholder_text_when_unrecorded(
+                self._mock_tools_on_replay, request.tool_call["name"]
+            ),
+            tool_fallback=fallback_for_tool(
+                self._mock_tools_on_replay, request.tool_call["name"]
             ),
             runs_when_unrecorded=self._mock_tools_on_replay == RECORDED_OR_LIVE,
             match_arguments=True,

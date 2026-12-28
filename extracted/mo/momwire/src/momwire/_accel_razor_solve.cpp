@@ -2664,6 +2664,14 @@ void register_razor_solve(py::module_ &m) {
           "TEST HOOK (momwire#1517 step 1): the NEC-5 seam's structure half "
           "for bspline in C++: the route, each run's outcome, and per "
           "preparation BSplineSolver's keyword arguments and the mesh.");
+    m.def(
+        "razor_bend_counts",
+        []() {
+            const mw::razor::BendCounts c = mw::razor::bend_counts();
+            return py::make_tuple(c.corrections, c.pairs, c.evaluated);
+        },
+        "TEST HOOK (momwire#2494): the C++ front fill's bent-pair corrections under "
+        "bend_exact_kernel, per process: (corrections, pairs, unique moments evaluated).");
     m.attr("nec5_razor_seam_proto") = true;
     m.def("nec5_razor_seam", &nec5_razor_seam, py::arg("latin1"), py::arg("solve") = false,
           py::arg("features") = std::vector<std::string>(),
@@ -2688,6 +2696,8 @@ void register_razor_solve(py::module_ &m) {
         d["exact_kernel_auto_h_over_a"] = bs::EXACT_KERNEL_AUTO_H_OVER_A;
         d["gap_estimate_z_over_eta"] = bs::GAP_ESTIMATE_Z_OVER_ETA;
         d["exact_kernel_auto_gap_error"] = bs::EXACT_KERNEL_AUTO_GAP_ERROR;
+        d["exact_kernel_auto_buried_gap_error"] = bs::EXACT_KERNEL_AUTO_BURIED_GAP_ERROR;
+        d["exact_kernel_auto_break_h_over_a"] = bs::EXACT_KERNEL_AUTO_BREAK_H_OVER_A;
         py::list t;
         for (const auto &row : bs::GAP_EXCESS_REDUCED) t.append(py::make_tuple(row[0], row[1]));
         d["gap_excess_reduced"] = t;
@@ -2696,15 +2706,23 @@ void register_razor_solve(py::module_ &m) {
     m.def("bspline_gap_excess", &mw::bspline::gap_excess, py::arg("h_over_a"), "TEST HOOK.");
     m.def("bspline_gap_error_estimate", &mw::bspline::gap_error_estimate, py::arg("k_abs"), py::arg("a"),
           py::arg("h"), "TEST HOOK.");
-    m.def("bspline_exact_kernel_gap_engages", &mw::bspline::exact_kernel_gap_engages, py::arg("estimate"),
-          "TEST HOOK.");
+    m.def("bspline_exact_kernel_gap_engages",
+          [](double above, double below) {
+              mw::bspline::GapEstimate e;
+              e.above = above;
+              e.below = below;
+              return mw::bspline::exact_kernel_gap_engages(e);
+          },
+          py::arg("above"), py::arg("below"), "TEST HOOK (momwire#2498: one threshold per medium).");
+    m.def("bspline_break_segment_asked", &mw::bspline::break_segment_asked, py::arg("h"), py::arg("a"),
+          py::arg("below"), "TEST HOOK.");
     m.def("bspline_exact_kernel_auto_parts",
           [](const std::vector<double> &seg_l, const std::vector<double> &seg_r,
              const std::vector<int64_t> &seg_offsets, const std::vector<double> &radius_per_wire,
              const std::vector<std::pair<int64_t, bool>> &node_gaps,
              const std::vector<std::vector<std::pair<int64_t, bool>>> &junctions,
              const std::vector<uint8_t> &below_wire, const std::vector<uint8_t> &skip, bool extended_kernel,
-             double k, double k_below_abs) {
+             double k, double k_below_abs, const std::map<int64_t, std::vector<int64_t>> &breaks) {
               mw::bspline::Geometry g;
               g.seg_l = seg_l;
               g.seg_r = seg_r;
@@ -2714,16 +2732,19 @@ void register_razor_solve(py::module_ &m) {
               for (size_t w = 0; w + 1 < seg_offsets.size(); w++)
                   g.per_wire[w].n_total = seg_offsets[w + 1] - seg_offsets[w];
               const bool shorter = mw::bspline::exact_kernel_auto(g, radius_per_wire, nullptr, &skip);
-              const double est = mw::bspline::exact_kernel_gap_estimate(
+              const mw::bspline::GapEstimate est = mw::bspline::exact_kernel_gap_estimate(
                   g, radius_per_wire, node_gaps, junctions, below_wire.empty() ? nullptr : &below_wire, &skip,
-                  extended_kernel, k, k_below_abs);
-              return py::make_tuple(shorter, est);
+                  extended_kernel, k, k_below_abs, breaks.empty() ? nullptr : &breaks);
+              return py::make_tuple(shorter, est.above, est.below);
           },
           py::arg("seg_l"), py::arg("seg_r"), py::arg("seg_offsets"), py::arg("radius_per_wire"),
           py::arg("node_gaps"), py::arg("junctions"), py::arg("below_wire"), py::arg("skip"),
           py::arg("extended_kernel"), py::arg("k"), py::arg("k_below_abs"),
+          py::arg("breaks") = std::map<int64_t, std::vector<int64_t>>{},
           "TEST HOOK: `_resolve_exact_kernel_auto`'s two tests as the C++ seam runs them, on a mesh given "
-          "by its segment end points (flat, 3 per segment): (some segment is short, the gap estimate).");
+          "by its segment end points (flat, 3 per segment): (some segment is short, the above-ground gap "
+          "estimate, the buried one). "
+          "`breaks`: `{wire: [knot, ...]}`, the `feed_break` breaks on that mesh (momwire#2407).");
     m.def("razor_front_constants", []() {
         py::dict d;
         d["eps"] = mw::razor::EPS;
@@ -2733,8 +2754,16 @@ void register_razor_solve(py::module_ &m) {
         d["exact_kernel_auto_h_over_a"] = mw::razor::EXACT_KERNEL_AUTO_H_OVER_A;
         d["chunk_elems"] = mw::razor::FrontInputs().chunk_elems;
         d["n_qp_source"] = mw::razor::FrontInputs().n_qp_source;
+        // momwire#2498: "auto"'s buried node-gap estimate
+        d["gap_estimate_z_over_eta"] = mw::razor::GAP_ESTIMATE_Z_OVER_ETA;
+        d["exact_kernel_auto_buried_gap_error"] = mw::razor::EXACT_KERNEL_AUTO_BURIED_GAP_ERROR;
+        py::list t;
+        for (const auto &row : mw::razor::GAP_EXCESS_REDUCED) t.append(py::make_tuple(row[0], row[1]));
+        d["gap_excess_reduced"] = t;
         return d;
     }, "TEST HOOK: the constants the front half carries in place of Python's.");
+    m.def("razor_gap_error_estimate", &mw::razor::gap_error_estimate, py::arg("k_abs"), py::arg("a"),
+          py::arg("h"), "TEST HOOK (momwire#2498).");
     // The front half's refusals, as the Python front half raises them.
     py::register_exception_translator([](std::exception_ptr p) {
         try {

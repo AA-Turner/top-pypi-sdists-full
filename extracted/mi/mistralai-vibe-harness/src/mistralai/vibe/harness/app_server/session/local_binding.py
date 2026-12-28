@@ -50,6 +50,7 @@ class LocalSessionWorkspace:
     filesystem: FilesystemHandler | None = None
     process_gateway: BackgroundProcessGateway | None = None
     process_limit: int = DEFAULT_BACKGROUND_PROCESS_LIMIT
+    bash: core_protocol.BashSettings = field(default_factory=core_protocol.BashSettings)
 
 
 @dataclass(frozen=True, slots=True)
@@ -111,6 +112,8 @@ class LocalSessionBinding:
     completion_budget: CompletionBudget | None = None
     completion_metadata: CompletionMetadata | None = None
     sandbox: "SandboxResource | None" = None
+    # The Host's bash settings for this Session's tree; a child gets its root's.
+    bash: core_protocol.BashSettings = field(default_factory=core_protocol.BashSettings)
 
 
 type LocalSessionBindingFactory = Callable[
@@ -173,6 +176,18 @@ class UnloadedChild:
     creation_order: int
     session: Session | None = None
     lineage: ChildLineage | None = None
+
+    @property
+    def listed_session(self) -> Session | None:
+        """Its Session as its saved summary reads, or ``None`` when that summary was not read:
+        the catalog and ``session(id)`` know only a child that has one."""
+        return self.session
+
+    @property
+    def open(self) -> bool:
+        """Whether it is listed and its saved summary does not say it ended. A child that is
+        neither loaded nor listed runs nowhere in this process, so it is not open."""
+        return (session := self.listed_session) is not None and session.status != "terminated"
 
 
 class SessionTable:
@@ -258,7 +273,7 @@ class SessionTable:
     ) -> UnloadedChild:
         existing = self._unloaded_children.get(session_id)
         if existing is not None:
-            if existing.session is None and session is not None:
+            if existing.listed_session is None and session is not None:
                 existing.session = session
             return existing
         self._creation_order += 1
@@ -388,6 +403,14 @@ class SessionTable:
             for record in self.tree(root_session_id)
             if not record.closed and record.failure is None
         ]
+
+    def tree_closed(self, root_session_id: str) -> bool:
+        """Whether every Session of this tree is closed: each loaded one, and no subagent kept
+        unloaded is open (``UnloadedChild.open``). A root disposed of alone leaves its
+        subagents open."""
+        return all(record.closed for record in self.tree(root_session_id)) and not any(
+            child.open for child in self.unloaded_tree(root_session_id)
+        )
 
 
 __all__ = [

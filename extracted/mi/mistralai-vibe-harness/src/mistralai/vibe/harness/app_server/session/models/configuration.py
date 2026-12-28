@@ -28,6 +28,8 @@ from ....session_values import (
     INSTRUCTIONS_CONTENT_PATTERN,
     INSTRUCTIONS_KEY_MAX_LENGTH,
     INSTRUCTIONS_KEY_PATTERN,
+    OptionalPositiveFiniteSeconds,
+    PositiveFiniteSeconds,
     reject_core_instructions_key,
     require_absolute_skill_path,
 )
@@ -457,8 +459,8 @@ class McpHttpSourceConfiguration(SessionModel):
         description=_MCP_TOOL_MODEL_ACCESS_DESCRIPTION,
         json_schema_extra=EXPERIMENTAL,
     )
-    startup_timeout_seconds: Annotated[float, Field(gt=0)] = 30.0
-    tool_timeout_seconds: Annotated[float, Field(gt=0)] = 300.0
+    startup_timeout_seconds: PositiveFiniteSeconds = 30.0
+    tool_timeout_seconds: PositiveFiniteSeconds = 300.0
 
     @model_validator(mode="after")
     def _reject_model_access_on_disabled_tools(self) -> Self:
@@ -519,8 +521,8 @@ class McpHostSourceConfiguration(SessionModel):
         description=_MCP_TOOL_MODEL_ACCESS_DESCRIPTION,
         json_schema_extra=EXPERIMENTAL,
     )
-    startup_timeout_seconds: Annotated[float, Field(gt=0)] = 30.0
-    tool_timeout_seconds: Annotated[float, Field(gt=0)] = 300.0
+    startup_timeout_seconds: PositiveFiniteSeconds = 30.0
+    tool_timeout_seconds: PositiveFiniteSeconds = 300.0
 
     @model_validator(mode="after")
     def _reject_model_access_on_disabled_tools(self) -> Self:
@@ -556,8 +558,8 @@ class McpStdioSourceConfiguration(SessionModel):
         description=_MCP_TOOL_MODEL_ACCESS_DESCRIPTION,
         json_schema_extra=EXPERIMENTAL,
     )
-    startup_timeout_seconds: Annotated[float, Field(gt=0, allow_inf_nan=False)] = 30.0
-    tool_timeout_seconds: Annotated[float, Field(gt=0, allow_inf_nan=False)] = 300.0
+    startup_timeout_seconds: PositiveFiniteSeconds = 30.0
+    tool_timeout_seconds: PositiveFiniteSeconds = 300.0
 
     @model_validator(mode="after")
     def _reject_model_access_on_disabled_tools(self) -> Self:
@@ -928,10 +930,10 @@ class SubagentConfig(SessionModel):
             "Replaces the parent's limit; omitted inherits it. Explicit null sets no limit."
         ),
     )
-    first_output_timeout_seconds: Annotated[float | None, Field(gt=0)] = Field(
+    first_output_timeout_seconds: OptionalPositiveFiniteSeconds = Field(
         default_factory=lambda: None
     )
-    stream_idle_timeout_seconds: Annotated[float | None, Field(gt=0, allow_inf_nan=False)] = Field(
+    stream_idle_timeout_seconds: OptionalPositiveFiniteSeconds = Field(
         default_factory=lambda: None,
         json_schema_extra=EXPERIMENTAL,
         description=(
@@ -941,7 +943,7 @@ class SubagentConfig(SessionModel):
         ),
     )
     program_timeout_seconds: Annotated[
-        float | None, Field(gt=0, le=MAX_PROGRAM_TIMEOUT_SECONDS, allow_inf_nan=False)
+        OptionalPositiveFiniteSeconds, Field(le=MAX_PROGRAM_TIMEOUT_SECONDS)
     ] = Field(
         default_factory=lambda: None,
         json_schema_extra=EXPERIMENTAL,
@@ -1079,6 +1081,12 @@ class BashTimeout(SessionModel):
 LARGE_OUTPUT_MAX_TOKENS: Final = 25_000
 """The Harness Core's hard inline limit: no tool result above it reaches the model whole."""
 
+# Copies `MAX_OUTPUT_BYTES` of the Vibe CLI's sandbox helper, in
+# mistralai_vibe_local_harness/vibe/_sandbox_helper.py.
+LARGE_OUTPUT_MAX_BASH_OUTPUT_BYTES: Final = 512 * 1_024
+"""The most of each of a bash command's stdout and stderr an agent may keep: the Vibe CLI's
+own limit."""
+
 
 class LargeOutput(SessionModel):
     """How much of a large tool result the model reads, in tokens of about four characters.
@@ -1099,6 +1107,21 @@ class LargeOutput(SessionModel):
             "The size of that excerpt: the start and end of each long text field, or of the "
             "whole result. At most `max_output_tokens`."
         )
+    )
+    # Null is left out of the wire, so a server that predates the field accepts a
+    # configuration without it.
+    max_bash_output_bytes: (
+        Annotated[int, Field(gt=0, le=LARGE_OUTPUT_MAX_BASH_OUTPUT_BYTES)] | None
+    ) = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        json_schema_extra=EXPERIMENTAL,
+        description=(
+            "How much of each of a bash command's stdout and stderr the sandbox keeps, in "
+            "bytes: the whole stream below it, else its start and end around an omission "
+            "marker. At most 524288, the Vibe CLI's limit. Null or omitted keeps the Host's, "
+            "64000 by default. A result saved to a file holds what the sandbox kept."
+        ),
     )
 
     @model_validator(mode="after")
@@ -1180,10 +1203,10 @@ class AgentConfig(SessionModel):
             "Null sets no limit."
         ),
     )
-    first_output_timeout_seconds: Annotated[float | None, Field(gt=0)] = None
+    first_output_timeout_seconds: OptionalPositiveFiniteSeconds = None
     # Null and omitted both take the Runtime's default, so null is left out of the wire
     # and a server that predates the field accepts a default start.
-    stream_idle_timeout_seconds: Annotated[float | None, Field(gt=0, allow_inf_nan=False)] = Field(
+    stream_idle_timeout_seconds: OptionalPositiveFiniteSeconds = Field(
         default=None,
         exclude_if=lambda value: value is None,
         json_schema_extra=EXPERIMENTAL,
@@ -1195,7 +1218,7 @@ class AgentConfig(SessionModel):
         ),
     )
     program_timeout_seconds: Annotated[
-        float | None, Field(gt=0, le=MAX_PROGRAM_TIMEOUT_SECONDS, allow_inf_nan=False)
+        OptionalPositiveFiniteSeconds, Field(le=MAX_PROGRAM_TIMEOUT_SECONDS)
     ] = Field(
         default=None,
         exclude_if=lambda value: value is None,
@@ -1435,10 +1458,10 @@ class PartialAgentConfig(SessionModel):
     name: str | SkipJsonSchema[None] = Field(default_factory=lambda: None)
     max_iterations: Annotated[int | None, Field(gt=0)] = None
     max_identical_tool_failures: Annotated[int | None, Field(gt=0)] = None
-    first_output_timeout_seconds: Annotated[float | None, Field(gt=0)] = None
-    stream_idle_timeout_seconds: Annotated[float | None, Field(gt=0, allow_inf_nan=False)] = None
+    first_output_timeout_seconds: OptionalPositiveFiniteSeconds = None
+    stream_idle_timeout_seconds: OptionalPositiveFiniteSeconds = None
     program_timeout_seconds: Annotated[
-        float | None, Field(gt=0, le=MAX_PROGRAM_TIMEOUT_SECONDS, allow_inf_nan=False)
+        OptionalPositiveFiniteSeconds, Field(le=MAX_PROGRAM_TIMEOUT_SECONDS)
     ] = None
     bash_timeout: BashTimeout | None = None
     large_output: LargeOutput | None = None

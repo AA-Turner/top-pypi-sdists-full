@@ -50,7 +50,7 @@ pub(crate) enum GcSubcommand {
         kind: Option<GcListKind>,
         /// Shorthand for `--kind cargo_registry_src`. Walks
         /// `$CARGO_HOME/registry/src/<reg>/<crate>-<vers>/` and deletes
-        /// the listed directories (#323 slice 2).
+        /// the listed directories.
         #[arg(
             long,
             conflicts_with_all = [
@@ -65,7 +65,7 @@ pub(crate) enum GcSubcommand {
         registry_src: bool,
         /// Shorthand for `--kind cargo_git_checkouts`. Walks
         /// `$CARGO_HOME/git/checkouts/<repo>/<commit>/` and deletes
-        /// the listed directories (#323 slice 3).
+        /// the listed directories.
         #[arg(
             long,
             conflicts_with_all = [
@@ -232,6 +232,7 @@ pub(crate) enum GcSubcommand {
 }
 
 #[derive(clap::Args)]
+#[expect(clippy::struct_excessive_bools, reason = "baseline, soldr#5136")]
 pub(crate) struct GcTargetArgs {
     /// Filesystem root to walk. Defaults to the value of
     /// `$SOLDR_GC_TARGET_ROOT`, falling back to `~/dev`.
@@ -261,8 +262,8 @@ pub(crate) struct GcTargetArgs {
     pub(crate) json: bool,
 }
 
-/// Taxonomy kinds accepted by `gc list --kind` / `gc purge --kind`
-/// (#323 slice 2). Unknown values are rejected at clap-parse time.
+/// Taxonomy kinds accepted by `gc list --kind` / `gc purge --kind`.
+/// Unknown values are rejected at clap-parse time.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, clap::ValueEnum)]
 pub(crate) enum GcListKind {
     /// Workspace `target/` dirs tracked by the soldr registry.
@@ -288,7 +289,7 @@ pub(crate) enum GcListKind {
     #[value(name = "cargo_registry_cache")]
     CargoRegistryCache,
     /// `$CARGO_HOME/git/checkouts/<repo>/<commit>/` git-source crate
-    /// checkouts (#323 slice 3).
+    /// checkouts.
     #[value(name = "cargo_git_checkouts")]
     CargoGitCheckouts,
     /// `$CARGO_HOME/git/db/<repo>/` primary bare git clones.
@@ -347,6 +348,7 @@ pub(crate) struct GcCargoArgs {
 }
 
 #[derive(clap::Args)]
+#[expect(clippy::struct_excessive_bools, reason = "baseline, soldr#5136")]
 pub(crate) struct GcSweepArgs {
     /// Delete every eligible target/ candidate without prompting (used
     /// when the orchestrator runs the soldr target purge stage).

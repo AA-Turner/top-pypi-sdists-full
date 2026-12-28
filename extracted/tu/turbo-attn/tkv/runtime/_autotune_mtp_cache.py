@@ -75,18 +75,28 @@ _MTP_AUTOTUNE_TABLE_VERSION = 4
 _MTP_DISPATCH_FLAGS = _FINGERPRINT_FLAGS
 
 
+#: The last digest taken, and what it was taken of. A boot asks for it once for every launch it binds.
+_ROW_TILE_DIGEST: list = [None, ""]
+
+
 def _mtp_row_tile_behaviour_id() -> str:
     "Digest of MTP row-tile behavior over a fixed grid."
     try:
-        from tkv.kernels.turbo_attn_decode import mtp_row_tile_for_shape
+        from tkv.kernels import turbo_attn_decode as decode
 
+        resolver = decode.mtp_row_tile_for_shape
+        # Everything the resolver answers by besides its arguments.
+        of = (tkv_flags(), resolver, decode._VERIFY_MMA, decode.verify_mma_smem_budget())
+        if _ROW_TILE_DIGEST[0] == of:
+            return _ROW_TILE_DIGEST[1]
         h = hashlib.sha256()
         for vec in _DOMAIN_PROBE_VECS:
             for gqa in _DOMAIN_PROBE_GQA:
                 for bm in _DOMAIN_PROBE_BLOCK_M:
                     for tt in (gqa, 2 * gqa):
-                        h.update(f"{mtp_row_tile_for_shape(bm, gqa, vec, tt)};".encode())
-        return h.hexdigest()[:8]
+                        h.update(f"{resolver(bm, gqa, vec, tt)};".encode())
+        _ROW_TILE_DIGEST[:] = of, h.hexdigest()[:8]
+        return _ROW_TILE_DIGEST[1]
     except Exception:
         # Unknowable is not "unchanged": a key that cannot name the
         # resolver must not collide with one that can.

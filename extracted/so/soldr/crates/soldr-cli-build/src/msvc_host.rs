@@ -1,45 +1,21 @@
-//! Windows MSVC host-toolchain auto-discovery (issue #1079).
+//! Windows MSVC host-toolchain discovery and managed-bundle fallback.
 //!
-//! Synthesizes the env vars (`LIB`, `INCLUDE`, `PATH`, `LIBPATH`) that
-//! `vcvars64.bat` sets up, by probing the host's Visual Studio install
-//! via `vswhere.exe` and the Windows 10/11 SDK via filesystem
-//! enumeration. Lets soldr-managed `cargo build` / `cargo test`
-//! invocations succeed from a plain PowerShell, eliminating the
-//! downstream `$env:LIB` workaround documented in issue #1079.
-//!
-//! ## Detect-then-download (soldr#1079, soldr#2292)
-//!
-//! This module covers both halves now. **Detect-host** probes the
-//! host's VS install via `vswhere.exe` and validates the discovered
-//! toolset (see [`is_compatible_vc_tools_version`]) before trusting
-//! it. **Download-fallback** (soldr#2292) kicks in only when the host
-//! probe comes back empty or the discovered toolset fails that
-//! compatibility check: it materializes a soldr-managed MSVC bundle
-//! from the soldr-toolchain catalogue (see
-//! `soldr_fetch::fetch::msvc_toolset`) and synthesizes the same env
-//! from the bundle root. Probe-first, download-only-when-missing —
-//! the common case (a compatible host VS install) never touches the
-//! network.
+//! Synthesizes `LIB`, `INCLUDE`, `PATH`, and `LIBPATH` (matching `vcvars64.bat`)
+//! so managed Cargo invocations succeed outside a Developer Command Prompt.
 //!
 //! ## Behavior contract
 //!
-//! - On non-Windows hosts: every function is a no-op.
-//! - On Windows with `SOLDR_MSVC_DISCOVERY=off` (or `0` / `false`):
-//!   no-op. Lets users force-disable the auto-injection.
-//! - On Windows where `LIB` is already set AND `link.exe` is already
-//!   on `PATH` (caller is in a Developer Command Prompt or has run
-//!   vcvars manually): no-op. soldr respects an existing env rather
-//!   than clobbering it.
-//! - Otherwise: probe vswhere → resolve VS install + tools version →
-//!   validate compatibility (major/minor + real `cl.exe` on disk).
-//!   Compatible → probe SDK → write `LIB`/`INCLUDE`/`PATH`/`LIBPATH`
-//!   from the host install. Missing or incompatible → materialize the
-//!   soldr-managed MSVC bundle and synthesize the same env vars from
-//!   its root instead (SDK is still probed from the host either way —
-//!   SDK fallback is out of scope for soldr#2292). If the download
-//!   also fails, the error names both the host-probe outcome and the
-//!   download failure, plus the `SOLDR_MSVC_DISCOVERY=off` escape
-//!   hatch.
+//! - **Non-Windows**, **`SOLDR_MSVC_DISCOVERY=off|0|false`**, or an existing
+//!   MSVC env (`LIB` set and `link.exe` on `PATH`): no-op.
+//! - **Probe-first**: locates a host Visual Studio install via `vswhere.exe`
+//!   and validates it with [`is_compatible_vc_tools_version`] (version plus real
+//!   `cl.exe` on disk). Compatible installs never touch the network.
+//! - **Managed fallback**: if the host probe is empty or incompatible,
+//!   materializes a managed MSVC bundle via `soldr_fetch::fetch::msvc_toolset`
+//!   and synthesizes the same env vars from the bundle root. The Windows 10/11
+//!   SDK is always probed from the host filesystem.
+//! - **Failure**: reports both the host-probe result and download failure, plus
+//!   the `SOLDR_MSVC_DISCOVERY=off` escape hatch.
 
 use std::path::{Path, PathBuf};
 
@@ -397,7 +373,9 @@ pub async fn ensure_msvc_env_for_native_in(
     if crate::platform::host::facts::os() != crate::platform::host::facts::HostOs::Windows {
         return Ok(false);
     }
-    if !target_triple.ends_with("-pc-windows-msvc") {
+    if !soldr_core::core::TargetTriple::from_triple(target_triple)
+        .is_ok_and(soldr_core::core::TargetTriple::is_windows_msvc)
+    {
         return Ok(false);
     }
     if opted_out() {
@@ -695,33 +673,25 @@ pub fn vswhere_path() -> PathBuf {
 }
 
 fn run_vswhere_install_path(vswhere: &Path) -> Result<PathBuf, MsvcDetectionError> {
-    let out = crate::platform::wait::output_for(
-        std::process::Command::new(vswhere).args([
-            "-latest",
-            "-products",
-            "*",
-            "-requires",
-            "Microsoft.VisualStudio.Component.VC.Tools.x86.x64",
-            "-property",
-            "installationPath",
-            "-format",
-            "value",
-            "-utf8",
-        ]),
-        crate::platform::wait::PROBE,
-    )?;
-    if !out.status.success() {
-        return Err(MsvcDetectionError::VswhereFailed(format!(
-            "status={:?} stderr={}",
-            out.status,
-            String::from_utf8_lossy(&out.stderr)
-        )));
+    let tool = crate::tools::release::VswhereTool::new(crate::tools::release::VswhereOptions::new(
+        vswhere,
+    ));
+    match tool.latest_vc_tools_install_path() {
+        Ok(Some(path)) => Ok(path),
+        Ok(None) => Err(MsvcDetectionError::NoVsInstall),
+        Err(crate::tools::ToolError::UnexpectedExit { status, stderr, .. }) => Err(
+            MsvcDetectionError::VswhereFailed(format!("status={status:?} stderr={stderr}")),
+        ),
+        Err(crate::tools::ToolError::Io { source, .. }) => Err(MsvcDetectionError::Io(source)),
+        Err(crate::tools::ToolError::NotFound { program, .. }) => {
+            Err(MsvcDetectionError::VswhereNotFound(program))
+        }
+        Err(
+            err @ (crate::tools::ToolError::Timeout { .. }
+            | crate::tools::ToolError::MalformedOutput { .. }
+            | crate::tools::ToolError::InvalidInput { .. }),
+        ) => Err(MsvcDetectionError::VswhereFailed(err.to_string())),
     }
-    let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    if path.is_empty() {
-        return Err(MsvcDetectionError::NoVsInstall);
-    }
-    Ok(PathBuf::from(path))
 }
 
 fn read_vc_tools_version(install: &Path) -> Result<String, MsvcDetectionError> {

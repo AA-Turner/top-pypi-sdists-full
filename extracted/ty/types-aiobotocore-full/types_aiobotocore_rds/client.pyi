@@ -31,13 +31,21 @@ from botocore.exceptions import ClientError as BotocoreClientError
 
 from .paginator import (
     DescribeBlueGreenDeploymentsPaginator,
+    DescribeBranchesPaginator,
     DescribeCertificatesPaginator,
+    DescribeDataGroupRestoreWindowsPaginator,
+    DescribeDataGroupsPaginator,
     DescribeDBCapacityReservationsPaginator,
     DescribeDBClusterAutomatedBackupsPaginator,
     DescribeDBClusterBacktracksPaginator,
     DescribeDBClusterEndpointsPaginator,
+    DescribeDBClusterGroupAutomatedBackupMembersPaginator,
+    DescribeDBClusterGroupAutomatedBackupsPaginator,
+    DescribeDBClusterGroupSnapshotsPaginator,
+    DescribeDBClusterGroupsPaginator,
     DescribeDBClusterParameterGroupsPaginator,
     DescribeDBClusterParametersPaginator,
+    DescribeDBClusterSnapshotDataGroupsPaginator,
     DescribeDBClusterSnapshotsPaginator,
     DescribeDBClustersPaginator,
     DescribeDBEngineVersionsPaginator,
@@ -76,6 +84,7 @@ from .paginator import (
 )
 from .type_defs import (
     AccountAttributesMessageTypeDef,
+    AddDBClusterToDBClusterGroupMessageTypeDef,
     AddRoleToDBClusterMessageTypeDef,
     AddRoleToDBInstanceMessageTypeDef,
     AddSourceIdentifierToSubscriptionMessageTypeDef,
@@ -102,10 +111,18 @@ from .type_defs import (
     CopyOptionGroupResultTypeDef,
     CreateBlueGreenDeploymentRequestTypeDef,
     CreateBlueGreenDeploymentResponseTypeDef,
+    CreateBranchMessageTypeDef,
+    CreateBranchResultTypeDef,
     CreateCustomDBEngineVersionMessageTypeDef,
+    CreateDataGroupMessageTypeDef,
+    CreateDataGroupResultTypeDef,
     CreateDBCapacityReservationRequestTypeDef,
     CreateDBCapacityReservationResponseTypeDef,
     CreateDBClusterEndpointMessageTypeDef,
+    CreateDBClusterGroupMessageTypeDef,
+    CreateDBClusterGroupResultTypeDef,
+    CreateDBClusterGroupSnapshotMessageTypeDef,
+    CreateDBClusterGroupSnapshotResultTypeDef,
     CreateDBClusterMessageTypeDef,
     CreateDBClusterParameterGroupMessageTypeDef,
     CreateDBClusterParameterGroupResultTypeDef,
@@ -165,10 +182,20 @@ from .type_defs import (
     DBSubnetGroupMessageTypeDef,
     DeleteBlueGreenDeploymentRequestTypeDef,
     DeleteBlueGreenDeploymentResponseTypeDef,
+    DeleteBranchMessageTypeDef,
+    DeleteBranchResultTypeDef,
     DeleteCustomDBEngineVersionMessageTypeDef,
+    DeleteDataGroupMessageTypeDef,
+    DeleteDataGroupResultTypeDef,
     DeleteDBClusterAutomatedBackupMessageTypeDef,
     DeleteDBClusterAutomatedBackupResultTypeDef,
     DeleteDBClusterEndpointMessageTypeDef,
+    DeleteDBClusterGroupAutomatedBackupMessageTypeDef,
+    DeleteDBClusterGroupAutomatedBackupResultTypeDef,
+    DeleteDBClusterGroupMessageTypeDef,
+    DeleteDBClusterGroupResultTypeDef,
+    DeleteDBClusterGroupSnapshotMessageTypeDef,
+    DeleteDBClusterGroupSnapshotResultTypeDef,
     DeleteDBClusterMessageTypeDef,
     DeleteDBClusterParameterGroupMessageTypeDef,
     DeleteDBClusterResultTypeDef,
@@ -199,17 +226,33 @@ from .type_defs import (
     DeregisterDBProxyTargetsRequestTypeDef,
     DescribeBlueGreenDeploymentsRequestTypeDef,
     DescribeBlueGreenDeploymentsResponseTypeDef,
+    DescribeBranchesMessageTypeDef,
+    DescribeBranchesResponseTypeDef,
     DescribeCertificatesMessageTypeDef,
+    DescribeDataGroupRestoreWindowsMessageTypeDef,
+    DescribeDataGroupRestoreWindowsResponseTypeDef,
+    DescribeDataGroupsMessageTypeDef,
+    DescribeDataGroupsResponseTypeDef,
     DescribeDBCapacityReservationsRequestTypeDef,
     DescribeDBCapacityReservationsResponseTypeDef,
     DescribeDBClusterAutomatedBackupsMessageTypeDef,
     DescribeDBClusterBacktracksMessageTypeDef,
     DescribeDBClusterEndpointsMessageTypeDef,
+    DescribeDBClusterGroupAutomatedBackupMembersMessageTypeDef,
+    DescribeDBClusterGroupAutomatedBackupMembersResponseTypeDef,
+    DescribeDBClusterGroupAutomatedBackupsMessageTypeDef,
+    DescribeDBClusterGroupAutomatedBackupsResponseTypeDef,
+    DescribeDBClusterGroupsMessageTypeDef,
+    DescribeDBClusterGroupSnapshotsMessageTypeDef,
+    DescribeDBClusterGroupSnapshotsResponseTypeDef,
+    DescribeDBClusterGroupsResponseTypeDef,
     DescribeDBClusterParameterGroupsMessageTypeDef,
     DescribeDBClusterParametersMessageTypeDef,
     DescribeDBClustersMessageTypeDef,
     DescribeDBClusterSnapshotAttributesMessageTypeDef,
     DescribeDBClusterSnapshotAttributesResultTypeDef,
+    DescribeDBClusterSnapshotDataGroupsMessageTypeDef,
+    DescribeDBClusterSnapshotDataGroupsResponseTypeDef,
     DescribeDBClusterSnapshotsMessageTypeDef,
     DescribeDBEngineVersionsMessageTypeDef,
     DescribeDBInstanceAutomatedBackupsMessageTypeDef,
@@ -284,9 +327,13 @@ from .type_defs import (
     ModifyCertificatesResultTypeDef,
     ModifyCurrentDBClusterCapacityMessageTypeDef,
     ModifyCustomDBEngineVersionMessageTypeDef,
+    ModifyDataGroupMessageTypeDef,
+    ModifyDataGroupResultTypeDef,
     ModifyDBCapacityReservationRequestTypeDef,
     ModifyDBCapacityReservationResponseTypeDef,
     ModifyDBClusterEndpointMessageTypeDef,
+    ModifyDBClusterGroupMessageTypeDef,
+    ModifyDBClusterGroupResultTypeDef,
     ModifyDBClusterMessageTypeDef,
     ModifyDBClusterParameterGroupMessageTypeDef,
     ModifyDBClusterResultTypeDef,
@@ -318,6 +365,8 @@ from .type_defs import (
     ModifyOptionGroupResultTypeDef,
     ModifyTenantDatabaseMessageTypeDef,
     ModifyTenantDatabaseResultTypeDef,
+    MoveDataGroupMessageTypeDef,
+    MoveDataGroupResultTypeDef,
     OptionGroupOptionsMessageTypeDef,
     OptionGroupsTypeDef,
     OrderableDBInstanceOptionsMessageTypeDef,
@@ -335,6 +384,7 @@ from .type_defs import (
     RebootDBShardGroupMessageTypeDef,
     RegisterDBProxyTargetsRequestTypeDef,
     RegisterDBProxyTargetsResponseTypeDef,
+    RemoveDBClusterFromDBClusterGroupMessageTypeDef,
     RemoveFromGlobalClusterMessageTypeDef,
     RemoveFromGlobalClusterResultTypeDef,
     RemoveRoleFromDBClusterMessageTypeDef,
@@ -350,6 +400,10 @@ from .type_defs import (
     RestoreDBClusterFromS3ResultTypeDef,
     RestoreDBClusterFromSnapshotMessageTypeDef,
     RestoreDBClusterFromSnapshotResultTypeDef,
+    RestoreDBClusterGroupFromSnapshotMessageTypeDef,
+    RestoreDBClusterGroupFromSnapshotResultTypeDef,
+    RestoreDBClusterGroupToPointInTimeMessageTypeDef,
+    RestoreDBClusterGroupToPointInTimeResultTypeDef,
     RestoreDBClusterToPointInTimeMessageTypeDef,
     RestoreDBClusterToPointInTimeResultTypeDef,
     RestoreDBInstanceFromDBSnapshotMessageTypeDef,
@@ -358,6 +412,7 @@ from .type_defs import (
     RestoreDBInstanceFromS3ResultTypeDef,
     RestoreDBInstanceToPointInTimeMessageTypeDef,
     RestoreDBInstanceToPointInTimeResultTypeDef,
+    ResyncIntegrationMessageTypeDef,
     RevokeDBSecurityGroupIngressMessageTypeDef,
     RevokeDBSecurityGroupIngressResultTypeDef,
     ServerlessV2PlatformVersionsMessageTypeDef,
@@ -416,6 +471,9 @@ class Exceptions(BaseClientExceptions):
     BackupPolicyNotFoundFault: type[BotocoreClientError]
     BlueGreenDeploymentAlreadyExistsFault: type[BotocoreClientError]
     BlueGreenDeploymentNotFoundFault: type[BotocoreClientError]
+    BranchAlreadyExistsFault: type[BotocoreClientError]
+    BranchNotFoundFault: type[BotocoreClientError]
+    BranchQuotaExceededFault: type[BotocoreClientError]
     CertificateNotFoundFault: type[BotocoreClientError]
     ClientError: type[BotocoreClientError]
     CreateCustomDBEngineVersionFault: type[BotocoreClientError]
@@ -433,6 +491,14 @@ class Exceptions(BaseClientExceptions):
     DBClusterEndpointAlreadyExistsFault: type[BotocoreClientError]
     DBClusterEndpointNotFoundFault: type[BotocoreClientError]
     DBClusterEndpointQuotaExceededFault: type[BotocoreClientError]
+    DBClusterGroupAlreadyExistsFault: type[BotocoreClientError]
+    DBClusterGroupAutomatedBackupNotFoundFault: type[BotocoreClientError]
+    DBClusterGroupMemberQuotaExceededFault: type[BotocoreClientError]
+    DBClusterGroupNotFoundFault: type[BotocoreClientError]
+    DBClusterGroupQuotaExceededFault: type[BotocoreClientError]
+    DBClusterGroupSnapshotAlreadyExistsFault: type[BotocoreClientError]
+    DBClusterGroupSnapshotNotFoundFault: type[BotocoreClientError]
+    DBClusterGroupSnapshotQuotaExceededFault: type[BotocoreClientError]
     DBClusterNotFoundFault: type[BotocoreClientError]
     DBClusterParameterGroupNotFoundFault: type[BotocoreClientError]
     DBClusterQuotaExceededFault: type[BotocoreClientError]
@@ -440,6 +506,7 @@ class Exceptions(BaseClientExceptions):
     DBClusterRoleNotFoundFault: type[BotocoreClientError]
     DBClusterRoleQuotaExceededFault: type[BotocoreClientError]
     DBClusterSnapshotAlreadyExistsFault: type[BotocoreClientError]
+    DBClusterSnapshotDataGroupNotFoundFault: type[BotocoreClientError]
     DBClusterSnapshotNotFoundFault: type[BotocoreClientError]
     DBInstanceAlreadyExistsFault: type[BotocoreClientError]
     DBInstanceAutomatedBackupNotFoundFault: type[BotocoreClientError]
@@ -478,6 +545,13 @@ class Exceptions(BaseClientExceptions):
     DBSubnetGroupQuotaExceededFault: type[BotocoreClientError]
     DBSubnetQuotaExceededFault: type[BotocoreClientError]
     DBUpgradeDependencyFailureFault: type[BotocoreClientError]
+    DataGroupEndpointAlreadyExistsFault: type[BotocoreClientError]
+    DataGroupEndpointNameRequiredFault: type[BotocoreClientError]
+    DataGroupEndpointQuotaExceededFault: type[BotocoreClientError]
+    DataGroupNameInUseFault: type[BotocoreClientError]
+    DataGroupNotFoundFault: type[BotocoreClientError]
+    DataGroupQuotaExceededFault: type[BotocoreClientError]
+    DataGroupRestoreWindowNotFoundFault: type[BotocoreClientError]
     DomainNotFoundFault: type[BotocoreClientError]
     Ec2ImagePropertiesNotSupportedFault: type[BotocoreClientError]
     EventSubscriptionQuotaExceededFault: type[BotocoreClientError]
@@ -490,6 +564,7 @@ class Exceptions(BaseClientExceptions):
     IamRoleNotFoundFault: type[BotocoreClientError]
     InstanceQuotaExceededFault: type[BotocoreClientError]
     InsufficientAvailableIPsInSubnetFault: type[BotocoreClientError]
+    InsufficientCapacityFault: type[BotocoreClientError]
     InsufficientDBClusterCapacityFault: type[BotocoreClientError]
     InsufficientDBInstanceCapacityFault: type[BotocoreClientError]
     InsufficientStorageClusterCapacityFault: type[BotocoreClientError]
@@ -498,11 +573,16 @@ class Exceptions(BaseClientExceptions):
     IntegrationNotFoundFault: type[BotocoreClientError]
     IntegrationQuotaExceededFault: type[BotocoreClientError]
     InvalidBlueGreenDeploymentStateFault: type[BotocoreClientError]
+    InvalidBranchSourceFault: type[BotocoreClientError]
+    InvalidBranchStateFault: type[BotocoreClientError]
     InvalidCustomDBEngineVersionStateFault: type[BotocoreClientError]
     InvalidDBCapacityReservationStateFault: type[BotocoreClientError]
     InvalidDBClusterAutomatedBackupStateFault: type[BotocoreClientError]
     InvalidDBClusterCapacityFault: type[BotocoreClientError]
     InvalidDBClusterEndpointStateFault: type[BotocoreClientError]
+    InvalidDBClusterGroupAutomatedBackupStateFault: type[BotocoreClientError]
+    InvalidDBClusterGroupSnapshotStateFault: type[BotocoreClientError]
+    InvalidDBClusterGroupStateFault: type[BotocoreClientError]
     InvalidDBClusterSnapshotStateFault: type[BotocoreClientError]
     InvalidDBClusterStateFault: type[BotocoreClientError]
     InvalidDBInstanceAutomatedBackupStateFault: type[BotocoreClientError]
@@ -516,6 +596,7 @@ class Exceptions(BaseClientExceptions):
     InvalidDBSubnetGroupFault: type[BotocoreClientError]
     InvalidDBSubnetGroupStateFault: type[BotocoreClientError]
     InvalidDBSubnetStateFault: type[BotocoreClientError]
+    InvalidDataGroupStateFault: type[BotocoreClientError]
     InvalidEventSubscriptionStateFault: type[BotocoreClientError]
     InvalidExportOnlyFault: type[BotocoreClientError]
     InvalidExportSourceStateFault: type[BotocoreClientError]
@@ -595,6 +676,16 @@ class RDSClient(AioBaseClient):
         """
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/rds/client/generate_presigned_url.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_rds/client/#generate_presigned_url)
+        """
+
+    async def add_db_cluster_to_db_cluster_group(
+        self, **kwargs: Unpack[AddDBClusterToDBClusterGroupMessageTypeDef]
+    ) -> EmptyResponseMetadataTypeDef:
+        """
+        Adds an Aurora DB cluster to a DB cluster group.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/rds/client/add_db_cluster_to_db_cluster_group.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_rds/client/#add_db_cluster_to_db_cluster_group)
         """
 
     async def add_role_to_db_cluster(
@@ -750,6 +841,17 @@ class RDSClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_rds/client/#create_blue_green_deployment)
         """
 
+    async def create_branch(
+        self, **kwargs: Unpack[CreateBranchMessageTypeDef]
+    ) -> CreateBranchResultTypeDef:
+        """
+        Creates a branch of an Amazon Aurora PostgreSQL DB cluster, called the root DB
+        cluster of the branch.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/rds/client/create_branch.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_rds/client/#create_branch)
+        """
+
     async def create_custom_db_engine_version(
         self, **kwargs: Unpack[CreateCustomDBEngineVersionMessageTypeDef]
     ) -> DBEngineVersionResponseTypeDef:
@@ -789,6 +891,26 @@ class RDSClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/rds/client/create_db_cluster_endpoint.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_rds/client/#create_db_cluster_endpoint)
+        """
+
+    async def create_db_cluster_group(
+        self, **kwargs: Unpack[CreateDBClusterGroupMessageTypeDef]
+    ) -> CreateDBClusterGroupResultTypeDef:
+        """
+        Creates a DB cluster group.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/rds/client/create_db_cluster_group.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_rds/client/#create_db_cluster_group)
+        """
+
+    async def create_db_cluster_group_snapshot(
+        self, **kwargs: Unpack[CreateDBClusterGroupSnapshotMessageTypeDef]
+    ) -> CreateDBClusterGroupSnapshotResultTypeDef:
+        """
+        Creates a snapshot of a DB cluster group.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/rds/client/create_db_cluster_group_snapshot.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_rds/client/#create_db_cluster_group_snapshot)
         """
 
     async def create_db_cluster_parameter_group(
@@ -902,6 +1024,16 @@ class RDSClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_rds/client/#create_db_subnet_group)
         """
 
+    async def create_data_group(
+        self, **kwargs: Unpack[CreateDataGroupMessageTypeDef]
+    ) -> CreateDataGroupResultTypeDef:
+        """
+        Creates a data group in an Aurora DB cluster.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/rds/client/create_data_group.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_rds/client/#create_data_group)
+        """
+
     async def create_event_subscription(
         self, **kwargs: Unpack[CreateEventSubscriptionMessageTypeDef]
     ) -> CreateEventSubscriptionResultTypeDef:
@@ -964,6 +1096,16 @@ class RDSClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_rds/client/#delete_blue_green_deployment)
         """
 
+    async def delete_branch(
+        self, **kwargs: Unpack[DeleteBranchMessageTypeDef]
+    ) -> DeleteBranchResultTypeDef:
+        """
+        Deletes a branch.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/rds/client/delete_branch.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_rds/client/#delete_branch)
+        """
+
     async def delete_custom_db_engine_version(
         self, **kwargs: Unpack[DeleteCustomDBEngineVersionMessageTypeDef]
     ) -> DBEngineVersionResponseTypeDef:
@@ -1004,6 +1146,36 @@ class RDSClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/rds/client/delete_db_cluster_endpoint.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_rds/client/#delete_db_cluster_endpoint)
+        """
+
+    async def delete_db_cluster_group(
+        self, **kwargs: Unpack[DeleteDBClusterGroupMessageTypeDef]
+    ) -> DeleteDBClusterGroupResultTypeDef:
+        """
+        Deletes a DB cluster group.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/rds/client/delete_db_cluster_group.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_rds/client/#delete_db_cluster_group)
+        """
+
+    async def delete_db_cluster_group_automated_backup(
+        self, **kwargs: Unpack[DeleteDBClusterGroupAutomatedBackupMessageTypeDef]
+    ) -> DeleteDBClusterGroupAutomatedBackupResultTypeDef:
+        """
+        Deletes the automated backups of a DB cluster group.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/rds/client/delete_db_cluster_group_automated_backup.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_rds/client/#delete_db_cluster_group_automated_backup)
+        """
+
+    async def delete_db_cluster_group_snapshot(
+        self, **kwargs: Unpack[DeleteDBClusterGroupSnapshotMessageTypeDef]
+    ) -> DeleteDBClusterGroupSnapshotResultTypeDef:
+        """
+        Deletes a DB cluster group snapshot.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/rds/client/delete_db_cluster_group_snapshot.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_rds/client/#delete_db_cluster_group_snapshot)
         """
 
     async def delete_db_cluster_parameter_group(
@@ -1117,6 +1289,16 @@ class RDSClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_rds/client/#delete_db_subnet_group)
         """
 
+    async def delete_data_group(
+        self, **kwargs: Unpack[DeleteDataGroupMessageTypeDef]
+    ) -> DeleteDataGroupResultTypeDef:
+        """
+        Deletes a data group.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/rds/client/delete_data_group.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_rds/client/#delete_data_group)
+        """
+
     async def delete_event_subscription(
         self, **kwargs: Unpack[DeleteEventSubscriptionMessageTypeDef]
     ) -> DeleteEventSubscriptionResultTypeDef:
@@ -1196,6 +1378,16 @@ class RDSClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_rds/client/#describe_blue_green_deployments)
         """
 
+    async def describe_branches(
+        self, **kwargs: Unpack[DescribeBranchesMessageTypeDef]
+    ) -> DescribeBranchesResponseTypeDef:
+        """
+        Describes branches.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/rds/client/describe_branches.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_rds/client/#describe_branches)
+        """
+
     async def describe_certificates(
         self, **kwargs: Unpack[DescribeCertificatesMessageTypeDef]
     ) -> CertificateMessageTypeDef:
@@ -1247,6 +1439,49 @@ class RDSClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_rds/client/#describe_db_cluster_endpoints)
         """
 
+    async def describe_db_cluster_group_automated_backup_members(
+        self, **kwargs: Unpack[DescribeDBClusterGroupAutomatedBackupMembersMessageTypeDef]
+    ) -> DescribeDBClusterGroupAutomatedBackupMembersResponseTypeDef:
+        """
+        Returns the DB clusters that were members of a DB cluster group at a specified
+        point in time, from the automated backups of the DB cluster group, and the time
+        interval during which each DB cluster was a member.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/rds/client/describe_db_cluster_group_automated_backup_members.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_rds/client/#describe_db_cluster_group_automated_backup_members)
+        """
+
+    async def describe_db_cluster_group_automated_backups(
+        self, **kwargs: Unpack[DescribeDBClusterGroupAutomatedBackupsMessageTypeDef]
+    ) -> DescribeDBClusterGroupAutomatedBackupsResponseTypeDef:
+        """
+        Returns the automated backups of DB cluster groups, including retained
+        automated backups of deleted DB cluster groups.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/rds/client/describe_db_cluster_group_automated_backups.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_rds/client/#describe_db_cluster_group_automated_backups)
+        """
+
+    async def describe_db_cluster_group_snapshots(
+        self, **kwargs: Unpack[DescribeDBClusterGroupSnapshotsMessageTypeDef]
+    ) -> DescribeDBClusterGroupSnapshotsResponseTypeDef:
+        """
+        Returns information about DB cluster group snapshots.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/rds/client/describe_db_cluster_group_snapshots.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_rds/client/#describe_db_cluster_group_snapshots)
+        """
+
+    async def describe_db_cluster_groups(
+        self, **kwargs: Unpack[DescribeDBClusterGroupsMessageTypeDef]
+    ) -> DescribeDBClusterGroupsResponseTypeDef:
+        """
+        Returns information about DB cluster groups.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/rds/client/describe_db_cluster_groups.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_rds/client/#describe_db_cluster_groups)
+        """
+
     async def describe_db_cluster_parameter_groups(
         self, **kwargs: Unpack[DescribeDBClusterParameterGroupsMessageTypeDef]
     ) -> DBClusterParameterGroupsMessageTypeDef:
@@ -1276,6 +1511,16 @@ class RDSClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/rds/client/describe_db_cluster_snapshot_attributes.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_rds/client/#describe_db_cluster_snapshot_attributes)
+        """
+
+    async def describe_db_cluster_snapshot_data_groups(
+        self, **kwargs: Unpack[DescribeDBClusterSnapshotDataGroupsMessageTypeDef]
+    ) -> DescribeDBClusterSnapshotDataGroupsResponseTypeDef:
+        """
+        Returns information about the data groups in DB cluster snapshots.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/rds/client/describe_db_cluster_snapshot_data_groups.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_rds/client/#describe_db_cluster_snapshot_data_groups)
         """
 
     async def describe_db_cluster_snapshots(
@@ -1479,6 +1724,26 @@ class RDSClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/rds/client/describe_db_subnet_groups.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_rds/client/#describe_db_subnet_groups)
+        """
+
+    async def describe_data_group_restore_windows(
+        self, **kwargs: Unpack[DescribeDataGroupRestoreWindowsMessageTypeDef]
+    ) -> DescribeDataGroupRestoreWindowsResponseTypeDef:
+        """
+        Returns the times to which you can restore a data group.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/rds/client/describe_data_group_restore_windows.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_rds/client/#describe_data_group_restore_windows)
+        """
+
+    async def describe_data_groups(
+        self, **kwargs: Unpack[DescribeDataGroupsMessageTypeDef]
+    ) -> DescribeDataGroupsResponseTypeDef:
+        """
+        Returns information about data groups.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/rds/client/describe_data_groups.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_rds/client/#describe_data_groups)
         """
 
     async def describe_engine_default_cluster_parameters(
@@ -1806,6 +2071,16 @@ class RDSClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_rds/client/#modify_db_cluster_endpoint)
         """
 
+    async def modify_db_cluster_group(
+        self, **kwargs: Unpack[ModifyDBClusterGroupMessageTypeDef]
+    ) -> ModifyDBClusterGroupResultTypeDef:
+        """
+        Modifies the settings of a DB cluster group.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/rds/client/modify_db_cluster_group.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_rds/client/#modify_db_cluster_group)
+        """
+
     async def modify_db_cluster_parameter_group(
         self, **kwargs: Unpack[ModifyDBClusterParameterGroupMessageTypeDef]
     ) -> DBClusterParameterGroupNameMessageTypeDef:
@@ -1929,6 +2204,16 @@ class RDSClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_rds/client/#modify_db_subnet_group)
         """
 
+    async def modify_data_group(
+        self, **kwargs: Unpack[ModifyDataGroupMessageTypeDef]
+    ) -> ModifyDataGroupResultTypeDef:
+        """
+        Modifies the settings of a data group.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/rds/client/modify_data_group.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_rds/client/#modify_data_group)
+        """
+
     async def modify_event_subscription(
         self, **kwargs: Unpack[ModifyEventSubscriptionMessageTypeDef]
     ) -> ModifyEventSubscriptionResultTypeDef:
@@ -1977,6 +2262,17 @@ class RDSClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/rds/client/modify_tenant_database.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_rds/client/#modify_tenant_database)
+        """
+
+    async def move_data_group(
+        self, **kwargs: Unpack[MoveDataGroupMessageTypeDef]
+    ) -> MoveDataGroupResultTypeDef:
+        """
+        Runs one step of moving a data group from its DB cluster to another Aurora DB
+        cluster in the same Amazon Web Services account and Amazon Web Services Region.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/rds/client/move_data_group.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_rds/client/#move_data_group)
         """
 
     async def promote_read_replica(
@@ -2048,6 +2344,16 @@ class RDSClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/rds/client/register_db_proxy_targets.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_rds/client/#register_db_proxy_targets)
+        """
+
+    async def remove_db_cluster_from_db_cluster_group(
+        self, **kwargs: Unpack[RemoveDBClusterFromDBClusterGroupMessageTypeDef]
+    ) -> EmptyResponseMetadataTypeDef:
+        """
+        Removes a DB cluster from a DB cluster group.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/rds/client/remove_db_cluster_from_db_cluster_group.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_rds/client/#remove_db_cluster_from_db_cluster_group)
         """
 
     async def remove_from_global_cluster(
@@ -2145,6 +2451,26 @@ class RDSClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_rds/client/#restore_db_cluster_from_snapshot)
         """
 
+    async def restore_db_cluster_group_from_snapshot(
+        self, **kwargs: Unpack[RestoreDBClusterGroupFromSnapshotMessageTypeDef]
+    ) -> RestoreDBClusterGroupFromSnapshotResultTypeDef:
+        """
+        Creates a new DB cluster group from a DB cluster group snapshot.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/rds/client/restore_db_cluster_group_from_snapshot.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_rds/client/#restore_db_cluster_group_from_snapshot)
+        """
+
+    async def restore_db_cluster_group_to_point_in_time(
+        self, **kwargs: Unpack[RestoreDBClusterGroupToPointInTimeMessageTypeDef]
+    ) -> RestoreDBClusterGroupToPointInTimeResultTypeDef:
+        """
+        Restores a DB cluster group to a specified point in time.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/rds/client/restore_db_cluster_group_to_point_in_time.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_rds/client/#restore_db_cluster_group_to_point_in_time)
+        """
+
     async def restore_db_cluster_to_point_in_time(
         self, **kwargs: Unpack[RestoreDBClusterToPointInTimeMessageTypeDef]
     ) -> RestoreDBClusterToPointInTimeResultTypeDef:
@@ -2184,6 +2510,16 @@ class RDSClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/rds/client/restore_db_instance_to_point_in_time.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_rds/client/#restore_db_instance_to_point_in_time)
+        """
+
+    async def resync_integration(
+        self, **kwargs: Unpack[ResyncIntegrationMessageTypeDef]
+    ) -> IntegrationResponseTypeDef:
+        """
+        Resynchronizes the data in an integration with an Amazon S3 Tables target.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/rds/client/resync_integration.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_rds/client/#resync_integration)
         """
 
     async def revoke_db_security_group_ingress(
@@ -2349,6 +2685,17 @@ class RDSClient(AioBaseClient):
 
     @overload  # type: ignore[override]
     def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["describe_branches"]
+    ) -> DescribeBranchesPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/rds/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_rds/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
         self, operation_name: Literal["describe_certificates"]
     ) -> DescribeCertificatesPaginator:
         """
@@ -2404,6 +2751,50 @@ class RDSClient(AioBaseClient):
 
     @overload  # type: ignore[override]
     def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["describe_db_cluster_group_automated_backup_members"]
+    ) -> DescribeDBClusterGroupAutomatedBackupMembersPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/rds/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_rds/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["describe_db_cluster_group_automated_backups"]
+    ) -> DescribeDBClusterGroupAutomatedBackupsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/rds/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_rds/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["describe_db_cluster_group_snapshots"]
+    ) -> DescribeDBClusterGroupSnapshotsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/rds/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_rds/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["describe_db_cluster_groups"]
+    ) -> DescribeDBClusterGroupsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/rds/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_rds/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
         self, operation_name: Literal["describe_db_cluster_parameter_groups"]
     ) -> DescribeDBClusterParameterGroupsPaginator:
         """
@@ -2417,6 +2808,17 @@ class RDSClient(AioBaseClient):
     def get_paginator(  # type: ignore[override]
         self, operation_name: Literal["describe_db_cluster_parameters"]
     ) -> DescribeDBClusterParametersPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/rds/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_rds/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["describe_db_cluster_snapshot_data_groups"]
+    ) -> DescribeDBClusterSnapshotDataGroupsPaginator:
         """
         Create a paginator for an operation.
 
@@ -2615,6 +3017,28 @@ class RDSClient(AioBaseClient):
     def get_paginator(  # type: ignore[override]
         self, operation_name: Literal["describe_db_subnet_groups"]
     ) -> DescribeDBSubnetGroupsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/rds/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_rds/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["describe_data_group_restore_windows"]
+    ) -> DescribeDataGroupRestoreWindowsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/rds/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_rds/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["describe_data_groups"]
+    ) -> DescribeDataGroupsPaginator:
         """
         Create a paginator for an operation.
 

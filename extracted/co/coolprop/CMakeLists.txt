@@ -13,7 +13,7 @@ set(app_name ${project_name})
 # 8.0.0b1 (a beta pre-release), "dev" -> 8.0.0.dev0, "" -> 8.0.0 (final).
 # Keep a numeric version for CMake's project/package version machinery.
 set(COOLPROP_VERSION_MAJOR 8)
-set(COOLPROP_VERSION_MINOR 1)
+set(COOLPROP_VERSION_MINOR 2)
 set(COOLPROP_VERSION_PATCH 0)
 set(COOLPROP_VERSION_REVISION )
 set(COOLPROP_VERSION_NUMERIC
@@ -1509,70 +1509,28 @@ if(COOLPROP_OCTAVE_MODULE)
   install(FILES "${CMAKE_CURRENT_BINARY_DIR}/Example.m" DESTINATION Octave)
   install(TARGETS ${app_name} DESTINATION "${COOLPROP_OCTAVE_INSTALL_DIR}")
 
-  # Copy the append helper into the build tree so the generated install
-  # script depends on CMAKE_CURRENT_BINARY_DIR, not on the source tree
-  # still being present when `cmake --install` is later run (e.g. from a
-  # packaging step working off a copied/relocated build tree).
+  # Octave's own site .oct directory is frequently root-owned (a Linux distro
+  # package, the Windows installer's Program Files), so instead of needing
+  # elevated privileges to land there, ~/.octaverc is pointed at this install
+  # dir. The logic lives in a helper run as a child process so that a failure
+  # to register only produces a warning. The helper is copied into the build
+  # tree so `cmake --install` does not depend on the source tree still being
+  # present.
   configure_file(
-    "${CMAKE_CURRENT_SOURCE_DIR}/dev/cmake/append_text_to_file.cmake"
-    "${CMAKE_CURRENT_BINARY_DIR}/append_text_to_file.cmake"
+    "${CMAKE_CURRENT_SOURCE_DIR}/dev/cmake/register_octave_path.cmake"
+    "${CMAKE_CURRENT_BINARY_DIR}/register_octave_path.cmake"
     COPYONLY
   )
-
-  # Octave's own site .oct directory is frequently root-owned (a Linux
-  # distro package, the Windows installer's Program Files), so rather than
-  # need elevated privileges to land there, point ~/.octaverc at this
-  # install dir instead -- Octave reads it automatically on every startup.
-  # HOME/USERPROFILE are resolved inside install(CODE ...) below, not here,
-  # so they're read from the installing user's environment (cmake --install
-  # may run later, as a different user, than the cmake .. that configured
-  # the build) -- same reasoning as deferring CMAKE_INSTALL_PREFIX below.
   install(CODE "
-    set(prefix \"\${CMAKE_INSTALL_PREFIX}\")
-    string(REPLACE \"'\" \"''\" prefix \"\${prefix}\")
-    set(line \"addpath('\${prefix}/${COOLPROP_OCTAVE_INSTALL_DIR}');\")
-    set(rc_dir \"\")
-    if(DEFINED ENV{HOME})
-      file(TO_CMAKE_PATH \"\$ENV{HOME}\" rc_dir)
-    elseif(DEFINED ENV{USERPROFILE})
-      file(TO_CMAKE_PATH \"\$ENV{USERPROFILE}\" rc_dir)
-    endif()
-    if(\"\${rc_dir}\" STREQUAL \"\")
-      message(WARNING \"Neither HOME nor USERPROFILE is set; CoolProp.oct was installed, but ~/.octaverc could not be updated to register it with Octave. Add this line to Octave's startup file by hand: \${line}\")
-    elseif(NOT IS_DIRECTORY \"\${rc_dir}\")
-      message(WARNING \"\${rc_dir} (from HOME/USERPROFILE) is not a directory; CoolProp.oct was installed, but ~/.octaverc could not be updated to register it with Octave. Add this line to Octave's startup file by hand: \${line}\")
-    else()
-      set(rc \"\${rc_dir}/.octaverc\")
-      if(DEFINED ENV{DESTDIR} AND NOT \"\$ENV{DESTDIR}\" STREQUAL \"\")
-        message(STATUS \"DESTDIR staging detected (\$ENV{DESTDIR}); skipping ~/.octaverc registration\")
-      else()
-        set(existing \"\")
-        if(EXISTS \"\${rc}\")
-          file(READ \"\${rc}\" existing)
-        endif()
-        string(FIND \"\${existing}\" \"\${line}\" pos)
-        if(pos EQUAL -1)
-          set(sep \"\")
-          if(existing AND NOT existing MATCHES \"\n$\")
-            set(sep \"\n\")
-          endif()
-          execute_process(
-            COMMAND \"\${CMAKE_COMMAND}\"
-                    \"-DTARGET_FILE=\${rc}\"
-                    \"-DSEP=\${sep}\"
-                    \"-DLINE=\${line}\"
-                    -P \"${CMAKE_CURRENT_BINARY_DIR}/append_text_to_file.cmake\"
-            RESULT_VARIABLE append_result
-            OUTPUT_QUIET
-            ERROR_VARIABLE append_error
-          )
-          if(NOT append_result EQUAL 0)
-            message(WARNING \"Could not write to \${rc} (\${append_error}); add this line to Octave's startup file by hand: \${line}\")
-          else()
-            message(STATUS \"Added CoolProp to \${rc}\")
-          endif()
-        endif()
-      endif()
+    execute_process(
+      COMMAND \"\${CMAKE_COMMAND}\"
+              \"-DPREFIX=\${CMAKE_INSTALL_PREFIX}\"
+              \"-DSUBDIR=${COOLPROP_OCTAVE_INSTALL_DIR}\"
+              -P \"${CMAKE_CURRENT_BINARY_DIR}/register_octave_path.cmake\"
+      RESULT_VARIABLE octave_register_result
+    )
+    if(NOT octave_register_result EQUAL 0)
+      message(WARNING \"CoolProp.oct was installed, but ~/.octaverc could not be updated (see above). Add the addpath line printed above to Octave's startup file by hand.\")
     endif()
   ")
 endif()
@@ -1777,6 +1735,16 @@ if(COOLPROP_R_MODULE)
   swig_link_libraries(CoolProp "${R_LIBRARY}")
   coolprop_hide_json_symbols(CoolProp)
   set_target_properties(CoolProp PROPERTIES OUTPUT_NAME "CoolPropR")
+
+  # With MinGW (MSYS2 UCRT64) the module would otherwise import libstdc++-6.dll,
+  # libgcc_s_seh-1.dll and libwinpthread-1.dll, which R does not find unless the
+  # MSYS2 bin folder is on PATH.  Link them statically so that CoolPropR.dll
+  # loads in a plain CRAN R.
+  if(WIN32 AND MINGW)
+    target_link_options(CoolProp PRIVATE -static-libgcc -static-libstdc++)
+    target_link_libraries(CoolProp -Wl,-Bstatic -lwinpthread
+                          -Wl,-Bdynamic)
+  endif()
 
   # No lib prefix for the shared library
   set_target_properties(CoolProp PROPERTIES PREFIX "")
@@ -2188,9 +2156,26 @@ if(COOLPROP_JAVASCRIPT_MODULE)
   #   set(EMSCRIPTEN_INIT_FLAG "--memory-init-file 1")
   # endif()
 
-  set(CMAKE_EXE_LINKER_FLAGS
-      "-lembind ${EMSCRIPTEN_INIT_FLAG} -s ASSERTIONS=1 -s DISABLE_EXCEPTION_CATCHING=0 -sALLOW_MEMORY_GROWTH=1 -s EXPORT_ES6=1 -s MODULARIZE=1"
-  )
+  # COOLPROP_JAVASCRIPT_APPS_SCRIPT: one synchronous, self-contained script for
+  # Google Apps Script (wrappers/GoogleSheets).  Apps Script has no async
+  # compilation, no ES modules and no fetch, so the wasm is embedded as base64
+  # and instantiated synchronously.  It does not link exception_guard.js (an
+  # untested combination with ASSERTIONS=0 and MODULARIZE=0); the library
+  # instead stops calling AbstractState after a few exceptions per execution.
+  option(COOLPROP_JAVASCRIPT_APPS_SCRIPT
+         "Link the Javascript module for Google Apps Script" OFF)
+  set(COOLPROP_APPS_SCRIPT_OPT
+      "-O2"
+      CACHE STRING "Link optimization level for COOLPROP_JAVASCRIPT_APPS_SCRIPT")
+  if(COOLPROP_JAVASCRIPT_APPS_SCRIPT)
+    set(CMAKE_EXE_LINKER_FLAGS
+        "-lembind ${COOLPROP_APPS_SCRIPT_OPT} -sASSERTIONS=0 -sDISABLE_EXCEPTION_CATCHING=0 -sALLOW_MEMORY_GROWTH=1 -sMODULARIZE=0 -sSINGLE_FILE=1 -sSINGLE_FILE_BINARY_ENCODE=0 -sWASM_ASYNC_COMPILATION=0 -sENVIRONMENT=shell,node"
+    )
+  else()
+    set(CMAKE_EXE_LINKER_FLAGS
+        "-lembind ${EMSCRIPTEN_INIT_FLAG} -s ASSERTIONS=1 -s DISABLE_EXCEPTION_CATCHING=0 -sALLOW_MEMORY_GROWTH=1 -s EXPORT_ES6=1 -s MODULARIZE=1 --pre-js \"${CMAKE_CURRENT_SOURCE_DIR}/wrappers/Javascript/exception_guard.js\""
+    )
+  endif()
   set(CMAKE_BUILD_TYPE Release)
 
   list(APPEND APP_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/CoolPropLib.cpp"
@@ -2199,6 +2184,9 @@ if(COOLPROP_JAVASCRIPT_MODULE)
   add_executable(coolprop ${APP_SOURCES})
   add_dependencies(coolprop generate_headers)
   set_target_properties(coolprop PROPERTIES PREFIX "" SUFFIX .js)
+  # Restores the wasm stack and frees C++ exceptions that escape into JS (COO-231)
+  set_property(TARGET coolprop APPEND PROPERTY LINK_DEPENDS
+               "${CMAKE_CURRENT_SOURCE_DIR}/wrappers/Javascript/exception_guard.js")
   #install (TARGETS coolprop DESTINATION ${CMAKE_INSTALL_PREFIX}/Javascript)
   install(FILES "${CMAKE_CURRENT_BINARY_DIR}/coolprop.js"
           DESTINATION Javascript)
@@ -2457,6 +2445,8 @@ if(COOLPROP_CATCH_MODULE)
        "${CMAKE_CURRENT_SOURCE_DIR}/src/Tests/CoolProp-Tests-CubicEntropy.cpp")
   list(APPEND APP_SOURCES
        "${CMAKE_CURRENT_SOURCE_DIR}/src/Tests/CoolProp-Tests-CubicPFlash.cpp")
+  list(APPEND APP_SOURCES
+       "${CMAKE_CURRENT_SOURCE_DIR}/src/Tests/CoolProp-Tests-CubicMixtureGuess.cpp")
   list(APPEND
        APP_SOURCES
        "${CMAKE_CURRENT_SOURCE_DIR}/src/Tests/CoolProp-Tests-CubicVolumeTranslation.cpp"
@@ -2635,9 +2625,6 @@ if(COOLPROP_SNIPPETS)
         ${snippet_exe} PROPERTIES RUNTIME_OUTPUT_DIRECTORY_RELEASE
                                   ${CMAKE_CURRENT_BINARY_DIR}/bin)
       # etc for the other available configuration types (MinSizeRel, RelWithDebInfo)
-      set(BIN_PATH "${CMAKE_CURRENT_BINARY_DIR}/bin")
-    else()
-      set(BIN_PATH "${CMAKE_CURRENT_BINARY_DIR}")
     endif()
 
     set_property(
@@ -2645,12 +2632,14 @@ if(COOLPROP_SNIPPETS)
       APPEND_STRING
       PROPERTY COMPILE_FLAGS " -DEXTERNC")
 
-    # Run it and save the output to a file with .output appended
+    # Run it and save the output to a file with .output appended.  TARGET_FILE
+    # is the executable's real path, wherever the generator put it (bin/ with
+    # MSVC, <build type>/ with MSYS2 UCRT64, the build folder otherwise).
     add_custom_command(
       TARGET ${snippet_exe}
       POST_BUILD
       COMMAND
-        ${BIN_PATH}/${snippet_exe} >
+        $<TARGET_FILE:${snippet_exe}> >
         ${CMAKE_CURRENT_SOURCE_DIR}/Web/coolprop/snippets/${snippet_name}.output
     )
 

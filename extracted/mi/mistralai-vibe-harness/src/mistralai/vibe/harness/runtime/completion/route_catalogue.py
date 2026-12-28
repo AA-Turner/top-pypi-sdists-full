@@ -30,7 +30,7 @@ from .credentials import (
     ProviderAuthRequired,
     ProviderCredentialProvider,
 )
-from .models import CompletionError
+from .models import CompletionError, CompletionExecutionFailed, CompletionExecutionResult
 from .profile import (
     CATALOGUE_TIMEOUT_SECONDS,
     PROCESS_CATALOGUE_CACHE,
@@ -233,7 +233,9 @@ async def lookup_completion_catalogue(
             )
         ) is not None:
             return CompletionCatalogueResult(
-                CompletionCatalogueSnapshot.of(cached.endpoint, cached.model, cached.entry),
+                _held_to_refused_limit(
+                    CompletionCatalogueSnapshot.of(cached.endpoint, cached.model, cached.entry)
+                ),
             )
     client_cm = (
         http_transport_pool.borrow_client(pool_class="catalogue")
@@ -250,8 +252,62 @@ async def lookup_completion_catalogue(
             return CompletionCatalogueResult(None)
         lookup = await lookup_catalogue(fetcher, config.model)
     return CompletionCatalogueResult(
-        CompletionCatalogueSnapshot.of(lookup.endpoint, lookup.model, lookup.entry),
+        _held_to_refused_limit(
+            CompletionCatalogueSnapshot.of(lookup.endpoint, lookup.model, lookup.entry)
+        ),
         lookup.warnings,
+    )
+
+
+def _held_to_refused_limit(snapshot: CompletionCatalogueSnapshot) -> CompletionCatalogueSnapshot:
+    """``snapshot`` with the image limit a refusal named in this process, if one did.
+
+    A lookup reads the table here, in the process that asks the catalogue: a Workflow
+    Host's lookup is an activity, so the Workflow reads the value from its result.
+    """
+    refused = PROCESS_CATALOGUE_CACHE.refused_image_limit(snapshot.endpoint, snapshot.model)
+    if refused is None:
+        return snapshot
+    return snapshot.model_copy(update={"refused_max_images": refused})
+
+
+def refused_image_limit(purpose: str, outcome: CompletionExecutionResult) -> int | None:
+    """The image limit a refusal named, when ``outcome`` refused an agent request.
+
+    Only the agent's request counts: a compaction request can go to another route,
+    whose limit is not the agent's.
+    """
+    if purpose != "agent" or not isinstance(outcome, CompletionExecutionFailed):
+        return None
+    return outcome.failure.image_limit
+
+
+def record_refused_image_limit(config: CompletionConfig, limit: int) -> None:
+    """Record in this process that ``config``'s route refused a request at ``limit`` images.
+
+    Later lookups of the route's model hold their snapshot to it, so a new Session in
+    this process opens at most at ``limit`` (``lookup_completion_catalogue``).
+    """
+    endpoint = completion_catalogue_endpoint(config)
+    if endpoint:
+        PROCESS_CATALOGUE_CACHE.record_refused_image_limit(endpoint, config.model, limit)
+
+
+def compaction_shares_image_route(
+    agent: CompletionConfig, compaction: CompletionConfig | None
+) -> bool:
+    """Whether a separate compaction model is the agent's model on the agent's route.
+
+    An image limit the agent's route refused at then holds that compaction model too.
+    """
+    if compaction is None:
+        return False
+    endpoint = completion_catalogue_endpoint(agent)
+    return (
+        bool(endpoint)
+        and type(compaction) is type(agent)
+        and compaction.model == agent.model
+        and completion_catalogue_endpoint(compaction) == endpoint
     )
 
 
@@ -310,19 +366,27 @@ async def _agent_catalogue(
     """The catalogue's answer now, or ``saved`` with the image limit of that answer.
 
     A restored Session keeps the facts it opened with, so its requests do not change
-    shape. The image limit is asked for again: a limit the server lowered since would
-    refuse every turn. The process cache answers a model it already looked up, so a
-    long-lived process sees a new limit only after it restarts. With no answer now,
-    the limit falls to the next layer, as at an open.
+    shape. The image limit is asked for again, as at an open: a limit the server changed
+    since applies. A lookup without a usable answer (it failed, or the card is empty)
+    keeps the saved limit. A limit a refusal named stays apart from the card's
+    (``refused_max_images``) and holds the Session's limit, whatever the card says now:
+    the lower of the saved one and the one this process recorded since.
     """
     current = await catalogue_snapshot(config)
     reused = reusable_snapshot(config, saved)
     if reused is None:
         return current
-    max_images = None
-    if current is not None:
-        max_images = current.max_images
-    return reused.model_copy(update={"max_images": max_images})
+    if current is None:
+        return reused
+    refused = [
+        limit
+        for limit in (reused.refused_max_images, current.refused_max_images)
+        if limit is not None
+    ]
+    update: dict[str, object] = {"refused_max_images": min(refused) if refused else None}
+    if current.entry() != CatalogueEntry():
+        update["max_images"] = current.max_images
+    return reused.model_copy(update=update)
 
 
 __all__ = [
@@ -333,9 +397,12 @@ __all__ = [
     "CompletionCatalogueResult",
     "RouteCatalogues",
     "catalogue_lookups_enabled",
+    "compaction_shares_image_route",
     "completion_catalogue_endpoint",
     "completion_catalogue_fetcher",
     "lookup_completion_catalogue",
+    "record_refused_image_limit",
+    "refused_image_limit",
     "no_completion_catalogue",
     "resolve_completion_catalogues",
     "reusable_snapshot",

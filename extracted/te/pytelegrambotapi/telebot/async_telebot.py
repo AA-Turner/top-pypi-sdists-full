@@ -1,4 +1,6 @@
 # -*- coding: utf-8 -*-
+from contextvars import ContextVar
+from copy import copy
 from datetime import datetime
 
 import logging
@@ -24,6 +26,10 @@ import asyncio
 from telebot import asyncio_filters
 
 logger = logging.getLogger('TeleBot')
+
+# The policy applies only to the exact batch or update group passed by polling.
+# Matching by identity keeps nested direct calls out of that policy.
+_polling_updates = ContextVar('polling_updates', default=(None, None))
 
 REPLY_MARKUP_TYPES = Union[
     types.InlineKeyboardMarkup, types.ReplyKeyboardMarkup,
@@ -221,7 +227,8 @@ class AsyncTeleBot:
         await asyncio_helper.session_manager.session.close()
 
     async def get_updates(self, offset: Optional[int]=None, limit: Optional[int]=None,
-        timeout: Optional[int]=20, allowed_updates: Optional[List]=None, request_timeout: Optional[int]=None) -> List[types.Update]:
+        timeout: Optional[int]=asyncio_helper.LONG_POLLING_TIMEOUT, allowed_updates: Optional[List]=None,
+        request_timeout: Optional[int]=None) -> List[types.Update]:
         """
         Use this method to receive incoming updates using long polling (wiki). An Array of Update objects is returned.
 
@@ -237,19 +244,21 @@ class AsyncTeleBot:
         :param limit: Limits the number of updates to be retrieved. Values between 1-100 are accepted. Defaults to 100.
         :type limit: :obj:`int`, optional
 
-        :param timeout: Request connection timeout
+        :param timeout: Timeout in seconds for long polling. Pass 0 for short polling or None to omit the parameter.
         :type timeout: :obj:`int`, optional
 
         :param allowed_updates: Array of string. List the types of updates you want your bot to receive.
         :type allowed_updates: :obj:`list`, optional
 
-        :param request_timeout: Timeout in seconds for request.
+        :param request_timeout: HTTP request timeout in seconds.
         :type request_timeout: :obj:`int`, optional
 
         :return: An Array of Update objects is returned.
         :rtype: :obj:`list` of :class:`telebot.types.Update`
         """
-        json_updates = await asyncio_helper.get_updates(self.token, offset, limit, timeout, allowed_updates, request_timeout)
+        json_updates = await asyncio_helper.get_updates(
+            self.token, offset=offset, limit=limit, timeout=timeout, allowed_updates=allowed_updates,
+            request_timeout=request_timeout)
         return [types.Update.de_json(ju) for ju in json_updates]
 
     def _setup_change_detector(self, path_to_watch: str) -> None:
@@ -464,7 +473,7 @@ class AsyncTeleBot:
                     if updates:
                         self.offset = updates[-1].update_id + 1
                         # Retain a strong reference so the task isn't GC'd mid-execution.
-                        task = asyncio.create_task(self.process_new_updates(updates))
+                        task = asyncio.create_task(self._process_polled_updates(updates))
                         self._pending_tasks.add(task)
                         task.add_done_callback(self._pending_tasks.discard)
                     if interval: await asyncio.sleep(interval)
@@ -518,6 +527,13 @@ class AsyncTeleBot:
             await self.close_session()
             logger.warning('Polling is stopped.')
 
+    async def _process_polled_updates(self, updates):
+        token = _polling_updates.set((self, updates))
+        try:
+            await self.process_new_updates(updates)
+        finally:
+            _polling_updates.reset(token)
+
     @staticmethod
     def _loop_create_task(coro):
         return asyncio.create_task(coro)
@@ -531,12 +547,19 @@ class AsyncTeleBot:
         :return:
         """
         tasks = []
+        bot, polled_group = _polling_updates.get()
+        isolate_middleware_errors = bot is self and polled_group is messages
         middlewares = await self._get_middlewares(update_type)
         for message in messages:
-            tasks.append(self._run_middlewares_and_handlers(message, handlers, middlewares, update_type))
+            tasks.append(self._run_middlewares_and_handlers(
+                message, handlers, middlewares, update_type,
+                isolate_middleware_errors=isolate_middleware_errors,
+            ))
         await asyncio.gather(*tasks)
 
-    async def _run_middlewares_and_handlers(self, message, handlers, middlewares, update_type):
+    async def _run_middlewares_and_handlers(
+        self, message, handlers, middlewares, update_type, isolate_middleware_errors=False,
+    ):
         """
         This method is made to run handlers and middlewares in queue.
 
@@ -552,19 +575,25 @@ class AsyncTeleBot:
         skip_handlers = False
 
         if middlewares:
-            for middleware in middlewares:
-                if middleware.update_sensitive:
-                    if hasattr(middleware, f'pre_process_{update_type}'):
-                        middleware_result = await getattr(middleware, f'pre_process_{update_type}')(message, data)
+            try:
+                for middleware in middlewares:
+                    if middleware.update_sensitive:
+                        if hasattr(middleware, f'pre_process_{update_type}'):
+                            middleware_result = await getattr(middleware, f'pre_process_{update_type}')(message, data)
+                        else:
+                            logger.error('Middleware {} does not have pre_process_{} method. pre_process function execution was skipped.'.format(middleware.__class__.__name__, update_type))
+                            middleware_result = None
                     else:
-                        logger.error('Middleware {} does not have pre_process_{} method. pre_process function execution was skipped.'.format(middleware.__class__.__name__, update_type))
-                        middleware_result = None
-                else:
-                    middleware_result = await middleware.pre_process(message, data)
-                if isinstance(middleware_result, CancelUpdate):
-                    return
-                elif isinstance(middleware_result, SkipHandler):
-                    skip_handlers = True
+                        middleware_result = await middleware.pre_process(message, data)
+                    if isinstance(middleware_result, CancelUpdate):
+                        return
+                    elif isinstance(middleware_result, SkipHandler):
+                        skip_handlers = True
+            except Exception as error:
+                if not isolate_middleware_errors:
+                    raise
+                await self._handle_polling_middleware_error(error)
+                return
 
         if handlers and (not skip_handlers):
             try:
@@ -600,19 +629,43 @@ class AsyncTeleBot:
                         break
             except Exception as e:
                 handler_error = e
-                handled = await self._handle_exception(e)
-                if not handled:
-                    logger.error(str(e))
-                    logger.debug("Exception traceback:\n%s", traceback.format_exc())
+                try:
+                    handled = await self._handle_exception(e)
+                except Exception as error:
+                    # Same as for middlewares: do not let it stop the rest of the polled batch
+                    if not isolate_middleware_errors:
+                        raise
+                    logger.error("Unhandled exception in handler: %r", e, exc_info=e)
+                    logger.error("Exception handler failed: %r", error, exc_info=error)
+                else:
+                    if not handled:
+                        logger.error(str(e))
+                        logger.debug("Exception traceback:\n%s", traceback.format_exc())
 
         if middlewares:
-            for middleware in middlewares:
-                if middleware.update_sensitive:
-                    if hasattr(middleware, f'post_process_{update_type}'):
-                        await getattr(middleware, f'post_process_{update_type}')(message, data, handler_error)
-                    else:
-                        logger.error('Middleware {} does not have post_process_{} method. post_process function execution was skipped.'.format(middleware.__class__.__name__, update_type))
-                else: await middleware.post_process(message, data, handler_error)
+            try:
+                for middleware in middlewares:
+                    if middleware.update_sensitive:
+                        if hasattr(middleware, f'post_process_{update_type}'):
+                            await getattr(middleware, f'post_process_{update_type}')(message, data, handler_error)
+                        else:
+                            logger.error('Middleware {} does not have post_process_{} method. post_process function execution was skipped.'.format(middleware.__class__.__name__, update_type))
+                    else: await middleware.post_process(message, data, handler_error)
+            except Exception as error:
+                if not isolate_middleware_errors:
+                    raise
+                await self._handle_polling_middleware_error(error)
+
+    async def _handle_polling_middleware_error(self, error):
+        try:
+            handled = await self._handle_exception(error)
+        except Exception as handler_error:
+            logger.error("Unhandled exception in middleware: %r", error, exc_info=error)
+            logger.error("Exception handler failed: %r", handler_error, exc_info=handler_error)
+            return
+        if not handled:
+            logger.error("Unhandled exception in middleware (full traceback for debug level): %r", error)
+            logger.debug("Exception traceback:\n%s", traceback.format_exc())
 
     async def process_new_updates(self, updates: List[types.Update]):
         """
@@ -625,6 +678,19 @@ class AsyncTeleBot:
 
         :return: None
         """
+        bot, polled_batch = _polling_updates.get()
+        is_polled_batch = bot is self and polled_batch is updates
+
+        async def dispatch(process_group, group):
+            if not is_polled_batch:
+                await process_group(group)
+                return
+            token = _polling_updates.set((self, group))
+            try:
+                await process_group(group)
+            finally:
+                _polling_updates.reset(token)
+
         upd_count = len(updates)
         logger.info('Received {0} new updates'.format(upd_count))
         if upd_count == 0: return
@@ -752,63 +818,63 @@ class AsyncTeleBot:
 
 
         if new_messages:
-            await self.process_new_messages(new_messages)
+            await dispatch(self.process_new_messages, new_messages)
         if new_edited_messages:
-            await self.process_new_edited_messages(new_edited_messages)
+            await dispatch(self.process_new_edited_messages, new_edited_messages)
         if new_channel_posts:
-            await self.process_new_channel_posts(new_channel_posts)
+            await dispatch(self.process_new_channel_posts, new_channel_posts)
         if new_edited_channel_posts:
-            await self.process_new_edited_channel_posts(new_edited_channel_posts)
+            await dispatch(self.process_new_edited_channel_posts, new_edited_channel_posts)
         if new_inline_queries:
-            await self.process_new_inline_query(new_inline_queries)
+            await dispatch(self.process_new_inline_query, new_inline_queries)
         if new_chosen_inline_results:
-            await self.process_new_chosen_inline_query(new_chosen_inline_results)
+            await dispatch(self.process_new_chosen_inline_query, new_chosen_inline_results)
         if new_callback_queries:
-            await self.process_new_callback_query(new_callback_queries)
+            await dispatch(self.process_new_callback_query, new_callback_queries)
         if new_shipping_queries:
-            await self.process_new_shipping_query(new_shipping_queries)
+            await dispatch(self.process_new_shipping_query, new_shipping_queries)
         if new_pre_checkout_queries:
-            await self.process_new_pre_checkout_query(new_pre_checkout_queries)
+            await dispatch(self.process_new_pre_checkout_query, new_pre_checkout_queries)
         if new_polls:
-            await self.process_new_poll(new_polls)
+            await dispatch(self.process_new_poll, new_polls)
         if new_poll_answers:
-            await self.process_new_poll_answer(new_poll_answers)
+            await dispatch(self.process_new_poll_answer, new_poll_answers)
         if new_my_chat_members:
-            await self.process_new_my_chat_member(new_my_chat_members)
+            await dispatch(self.process_new_my_chat_member, new_my_chat_members)
         if new_chat_members:
-            await self.process_new_chat_member(new_chat_members)
+            await dispatch(self.process_new_chat_member, new_chat_members)
         if chat_join_request:
-            await self.process_chat_join_request(chat_join_request)
+            await dispatch(self.process_chat_join_request, chat_join_request)
         if new_message_reactions:
-            await self.process_new_message_reaction(new_message_reactions)
+            await dispatch(self.process_new_message_reaction, new_message_reactions)
         if new_message_reaction_count_handlers:
-            await self.process_new_message_reaction_count(new_message_reaction_count_handlers)
+            await dispatch(self.process_new_message_reaction_count, new_message_reaction_count_handlers)
         if chat_boost_handlers:
-            await self.process_new_chat_boost(chat_boost_handlers)
+            await dispatch(self.process_new_chat_boost, chat_boost_handlers)
         if removed_chat_boost_handlers:
-            await self.process_new_removed_chat_boost(removed_chat_boost_handlers)
+            await dispatch(self.process_new_removed_chat_boost, removed_chat_boost_handlers)
         if new_business_connections:
-            await self.process_new_business_connection(new_business_connections)
+            await dispatch(self.process_new_business_connection, new_business_connections)
         if new_business_messages:
-            await self.process_new_business_message(new_business_messages)
+            await dispatch(self.process_new_business_message, new_business_messages)
         if new_edited_business_messages:
-            await self.process_new_edited_business_message(new_edited_business_messages)
+            await dispatch(self.process_new_edited_business_message, new_edited_business_messages)
         if new_deleted_business_messages:
-            await self.process_new_deleted_business_messages(new_deleted_business_messages)
+            await dispatch(self.process_new_deleted_business_messages, new_deleted_business_messages)
         if new_purchased_paid_media:
-            await self.process_new_purchased_paid_media(new_purchased_paid_media)
+            await dispatch(self.process_new_purchased_paid_media, new_purchased_paid_media)
         if new_managed_bots:
-            await self.process_new_managed_bots(new_managed_bots)
+            await dispatch(self.process_new_managed_bots, new_managed_bots)
         if new_guest_messages:
-            await self.process_new_guest_message(new_guest_messages)
+            await dispatch(self.process_new_guest_message, new_guest_messages)
         if new_subscriptions:
-            await self.process_new_subscriptions(new_subscriptions)
+            await dispatch(self.process_new_subscriptions, new_subscriptions)
         if new_stopped_message_generations:
-            await self.process_new_stopped_message_generation(new_stopped_message_generations)
+            await dispatch(self.process_new_stopped_message_generation, new_stopped_message_generations)
         if new_widget_queries:
-            await self.process_new_widget_query(new_widget_queries)
+            await dispatch(self.process_new_widget_query, new_widget_queries)
         if new_shared_widget_queries:
-            await self.process_new_shared_widget_query(new_shared_widget_queries)
+            await dispatch(self.process_new_shared_widget_query, new_shared_widget_queries)
 
     async def process_new_messages(self, new_messages):
         """
@@ -3379,7 +3445,9 @@ class AsyncTeleBot:
 
         :return: :obj:`bool`
         """
-        result = await asyncio_helper.set_user_emoji_status(self.token, user_id, emoji_status_custom_emoji_id, emoji_status_expiration_date)
+        result = await asyncio_helper.set_user_emoji_status(
+            self.token, user_id, emoji_status_custom_emoji_id=emoji_status_custom_emoji_id,
+            emoji_status_expiration_date=emoji_status_expiration_date)
         return result
 
     async def get_chat(self, chat_id: Union[int, str]) -> types.ChatFullInfo:
@@ -3741,6 +3809,7 @@ class AsyncTeleBot:
                 )
 
         if reply_parameters and (reply_parameters.allow_sending_without_reply is None):
+            reply_parameters = copy(reply_parameters)
             reply_parameters.allow_sending_without_reply = self.allow_sending_without_reply
 
         if disable_web_page_preview is not None:
@@ -3965,6 +4034,7 @@ class AsyncTeleBot:
                 )
 
         if reply_parameters and (reply_parameters.allow_sending_without_reply is None):
+            reply_parameters = copy(reply_parameters)
             reply_parameters.allow_sending_without_reply = self.allow_sending_without_reply
 
         return types.MessageId.de_json(
@@ -4286,6 +4356,7 @@ class AsyncTeleBot:
         protect_content = self.protect_content if (protect_content is None) else protect_content
 
         if reply_parameters and (reply_parameters.allow_sending_without_reply is None):
+            reply_parameters = copy(reply_parameters)
             reply_parameters.allow_sending_without_reply = self.allow_sending_without_reply
 
         return types.Message.de_json(
@@ -4361,6 +4432,7 @@ class AsyncTeleBot:
         protect_content = self.protect_content if (protect_content is None) else protect_content
 
         if reply_parameters and (reply_parameters.allow_sending_without_reply is None):
+            reply_parameters = copy(reply_parameters)
             reply_parameters.allow_sending_without_reply = self.allow_sending_without_reply
 
         return types.Message.de_json(
@@ -4416,6 +4488,7 @@ class AsyncTeleBot:
         protect_content = self.protect_content if (protect_content is None) else protect_content
 
         if reply_parameters and (reply_parameters.allow_sending_without_reply is None):
+            reply_parameters = copy(reply_parameters)
             reply_parameters.allow_sending_without_reply = self.allow_sending_without_reply
 
         return types.Message.de_json(
@@ -4553,6 +4626,7 @@ class AsyncTeleBot:
                 )
 
         if reply_parameters and (reply_parameters.allow_sending_without_reply is None):
+            reply_parameters = copy(reply_parameters)
             reply_parameters.allow_sending_without_reply = self.allow_sending_without_reply
 
         return types.Message.de_json(
@@ -4693,6 +4767,7 @@ class AsyncTeleBot:
                 )
 
         if reply_parameters and (reply_parameters.allow_sending_without_reply is None):
+            reply_parameters = copy(reply_parameters)
             reply_parameters.allow_sending_without_reply = self.allow_sending_without_reply
 
         ephemeral_message_parameters = self._convert_deprecated_ephemeral_parameters(
@@ -4793,10 +4868,13 @@ class AsyncTeleBot:
         :return: On success, the sent Message is returned.
         :rtype: :class:`telebot.types.Message`
         """
+        if parse_mode is None and caption_entities is None:
+            parse_mode = self.parse_mode
         disable_notification = self.disable_notification if (disable_notification is None) else disable_notification
         protect_content = self.protect_content if (protect_content is None) else protect_content
         
         if reply_parameters and (reply_parameters.allow_sending_without_reply is None):
+            reply_parameters = copy(reply_parameters)
             reply_parameters.allow_sending_without_reply = self.allow_sending_without_reply
 
         return types.Message.de_json(
@@ -4963,6 +5041,7 @@ class AsyncTeleBot:
                 )
 
         if reply_parameters and (reply_parameters.allow_sending_without_reply is None):
+            reply_parameters = copy(reply_parameters)
             reply_parameters.allow_sending_without_reply = self.allow_sending_without_reply
 
         ephemeral_message_parameters = self._convert_deprecated_ephemeral_parameters(
@@ -5104,6 +5183,7 @@ class AsyncTeleBot:
                 )
 
         if reply_parameters and (reply_parameters.allow_sending_without_reply is None):
+            reply_parameters = copy(reply_parameters)
             reply_parameters.allow_sending_without_reply = self.allow_sending_without_reply
 
         ephemeral_message_parameters = self._convert_deprecated_ephemeral_parameters(
@@ -5271,6 +5351,7 @@ class AsyncTeleBot:
                 )
 
         if reply_parameters and (reply_parameters.allow_sending_without_reply is None):
+            reply_parameters = copy(reply_parameters)
             reply_parameters.allow_sending_without_reply = self.allow_sending_without_reply
 
         if isinstance(document, types.InputFile) and visible_file_name:
@@ -5417,6 +5498,7 @@ class AsyncTeleBot:
                 )
 
         if reply_parameters and (reply_parameters.allow_sending_without_reply is None):
+            reply_parameters = copy(reply_parameters)
             reply_parameters.allow_sending_without_reply = self.allow_sending_without_reply
 
         ephemeral_message_parameters = self._convert_deprecated_ephemeral_parameters(
@@ -5600,6 +5682,7 @@ class AsyncTeleBot:
                 )
 
         if reply_parameters and (reply_parameters.allow_sending_without_reply is None):
+            reply_parameters = copy(reply_parameters)
             reply_parameters.allow_sending_without_reply = self.allow_sending_without_reply
 
         if data and (not video):
@@ -5778,6 +5861,7 @@ class AsyncTeleBot:
                 )
 
         if reply_parameters and (reply_parameters.allow_sending_without_reply is None):
+            reply_parameters = copy(reply_parameters)
             reply_parameters.allow_sending_without_reply = self.allow_sending_without_reply
 
         if thumb is not None and thumbnail is None:
@@ -5928,6 +6012,7 @@ class AsyncTeleBot:
                 )
 
         if reply_parameters and (reply_parameters.allow_sending_without_reply is None):
+            reply_parameters = copy(reply_parameters)
             reply_parameters.allow_sending_without_reply = self.allow_sending_without_reply
 
         if thumb is not None and thumbnail is None:
@@ -5955,11 +6040,15 @@ class AsyncTeleBot:
             reply_markup: Optional[REPLY_MARKUP_TYPES]=None, business_connection_id: Optional[str]=None,
             payload: Optional[str]=None, allow_paid_broadcast: Optional[bool]=None,
             direct_messages_topic_id: Optional[int]=None,
-            suggested_post_parameters: Optional[types.SuggestedPostParameters]=None) -> types.Message:
+            suggested_post_parameters: Optional[types.SuggestedPostParameters]=None,
+            message_thread_id: Optional[int]=None) -> types.Message:
         """
         Use this method to send paid media to channel chats. On success, the sent Message is returned.
 
         Telegram documentation: https://core.telegram.org/bots/api#sendpaidmedia
+
+        :param message_thread_id: Optional. Identifier of the target forum topic. For forum supergroups and private chats of bots with forum topic mode enabled only.
+        :type message_thread_id: :obj:`int`
 
         :param chat_id: Unique identifier for the target chat or username of the target channel (in the format @channelusername)
         :type chat_id: :obj:`int` or :obj:`str`
@@ -6016,6 +6105,15 @@ class AsyncTeleBot:
         :return: On success, the sent Message is returned.
         :rtype: :class:`telebot.types.Message`
         """
+        if parse_mode is None and caption_entities is None:
+            parse_mode = self.parse_mode
+        disable_notification = self.disable_notification if (disable_notification is None) else disable_notification
+        protect_content = self.protect_content if (protect_content is None) else protect_content
+
+        if reply_parameters and (reply_parameters.allow_sending_without_reply is None):
+            reply_parameters = copy(reply_parameters)
+            reply_parameters.allow_sending_without_reply = self.allow_sending_without_reply
+
         return types.Message.de_json(
             await asyncio_helper.send_paid_media(
                 self.token, chat_id, star_count, media, caption=caption, parse_mode=parse_mode,
@@ -6023,7 +6121,7 @@ class AsyncTeleBot:
                 disable_notification=disable_notification, protect_content=protect_content,
                 reply_parameters=reply_parameters, reply_markup=reply_markup, business_connection_id=business_connection_id,
                 payload=payload, allow_paid_broadcast=allow_paid_broadcast, direct_messages_topic_id=direct_messages_topic_id,
-                suggested_post_parameters=suggested_post_parameters
+                suggested_post_parameters=suggested_post_parameters, message_thread_id=message_thread_id
             )
         )
 
@@ -6121,6 +6219,7 @@ class AsyncTeleBot:
                 )
 
         if reply_parameters and (reply_parameters.allow_sending_without_reply is None):
+            reply_parameters = copy(reply_parameters)
             reply_parameters.allow_sending_without_reply = self.allow_sending_without_reply
 
         result = await asyncio_helper.send_media_group(
@@ -6256,6 +6355,7 @@ class AsyncTeleBot:
                 )
 
         if reply_parameters and (reply_parameters.allow_sending_without_reply is None):
+            reply_parameters = copy(reply_parameters)
             reply_parameters.allow_sending_without_reply = self.allow_sending_without_reply
 
         ephemeral_message_parameters = self._convert_deprecated_ephemeral_parameters(
@@ -6264,11 +6364,14 @@ class AsyncTeleBot:
 
         return types.Message.de_json(
             await asyncio_helper.send_location(
-                self.token, latitude, longitude, chat_id, live_period,
-                reply_markup, disable_notification, timeout, 
-                horizontal_accuracy, heading, proximity_alert_radius, 
-                protect_content, message_thread_id, reply_parameters, business_connection_id, message_effect_id=message_effect_id, allow_paid_broadcast=allow_paid_broadcast,
-                direct_messages_topic_id=direct_messages_topic_id, suggested_post_parameters=suggested_post_parameters,ephemeral_message_parameters=ephemeral_message_parameters
+                self.token, latitude, longitude, chat_id=chat_id, live_period=live_period,
+                reply_markup=reply_markup, disable_notification=disable_notification, timeout=timeout,
+                horizontal_accuracy=horizontal_accuracy, heading=heading, proximity_alert_radius=proximity_alert_radius,
+                protect_content=protect_content, message_thread_id=message_thread_id,
+                reply_parameters=reply_parameters, business_connection_id=business_connection_id,
+                message_effect_id=message_effect_id, allow_paid_broadcast=allow_paid_broadcast,
+                direct_messages_topic_id=direct_messages_topic_id, suggested_post_parameters=suggested_post_parameters,
+                ephemeral_message_parameters=ephemeral_message_parameters
             )
         )
 
@@ -6334,9 +6437,10 @@ class AsyncTeleBot:
         """
         return types.Message.de_json(
             await asyncio_helper.edit_message_live_location(
-                self.token, latitude, longitude, chat_id, message_id,
-                inline_message_id, reply_markup, timeout,
-                horizontal_accuracy, heading, proximity_alert_radius, live_period=live_period, business_connection_id=business_connection_id)
+                self.token, latitude, longitude, chat_id=chat_id, message_id=message_id,
+                inline_message_id=inline_message_id, reply_markup=reply_markup, timeout=timeout,
+                horizontal_accuracy=horizontal_accuracy, heading=heading, proximity_alert_radius=proximity_alert_radius,
+                live_period=live_period, business_connection_id=business_connection_id)
         )
 
     async def stop_message_live_location(
@@ -6515,6 +6619,7 @@ class AsyncTeleBot:
                 )
 
         if reply_parameters and (reply_parameters.allow_sending_without_reply is None):
+            reply_parameters = copy(reply_parameters)
             reply_parameters.allow_sending_without_reply = self.allow_sending_without_reply
 
         ephemeral_message_parameters = self._convert_deprecated_ephemeral_parameters(
@@ -6651,6 +6756,7 @@ class AsyncTeleBot:
                 )
 
         if reply_parameters and (reply_parameters.allow_sending_without_reply is None):
+            reply_parameters = copy(reply_parameters)
             reply_parameters.allow_sending_without_reply = self.allow_sending_without_reply
 
         ephemeral_message_parameters = self._convert_deprecated_ephemeral_parameters(
@@ -6741,6 +6847,10 @@ class AsyncTeleBot:
         disable_notification = self.disable_notification if (disable_notification is None) else disable_notification
         protect_content = self.protect_content if (protect_content is None) else protect_content
 
+        if reply_parameters and (reply_parameters.allow_sending_without_reply is None):
+            reply_parameters = copy(reply_parameters)
+            reply_parameters.allow_sending_without_reply = self.allow_sending_without_reply
+
         return types.Message.de_json(
             await asyncio_helper.send_rich_message(
                 self.token, rich_message, business_connection_id=business_connection_id, message_thread_id=message_thread_id, direct_messages_topic_id=direct_messages_topic_id,
@@ -6790,7 +6900,7 @@ class AsyncTeleBot:
     async def send_message_draft(
             self, chat_id: int,
             draft_id: int,
-            text: str,
+            text: Optional[str]=None,
             message_thread_id: Optional[int]=None,
             parse_mode: Optional[str]=None,
             entities: Optional[List[types.MessageEntity]]=None, can_stop: Optional[bool]=None,
@@ -6810,7 +6920,7 @@ class AsyncTeleBot:
         :param draft_id: Unique identifier of the message draft; must be non-zero. Changes of drafts with the same identifier are animated
         :type draft_id: :obj:`int`
 
-        :param text: Text of the message to be sent, 0-4096 characters after entities parsing. Pass an empty text to show a “Thinking…” placeholder.
+        :param text: Optional. Text of the message to be sent, 0-4096 characters after entities parsing. Pass an empty text to show a “Thinking…” placeholder.
         :type text: :obj:`str`
 
         :param parse_mode: Mode for parsing entities in the message text. See formatting options for more details.
@@ -6829,7 +6939,7 @@ class AsyncTeleBot:
         :rtype: :obj:`bool`
         """
         return await asyncio_helper.send_message_draft(
-            self.token, chat_id, draft_id, text, parse_mode=parse_mode, entities=entities,
+            self.token, chat_id, draft_id, text=text, parse_mode=parse_mode, entities=entities,
             message_thread_id=message_thread_id, can_stop=can_stop, keep_on_stop=keep_on_stop)
 
     async def send_chat_action(
@@ -6876,7 +6986,8 @@ class AsyncTeleBot:
         This function is deprecated. Use `ban_chat_member` instead
         """
         logger.info('kick_chat_member is deprecated. Use ban_chat_member instead.')
-        return await asyncio_helper.ban_chat_member(self.token, chat_id, user_id, until_date, revoke_messages)
+        return await asyncio_helper.ban_chat_member(
+            self.token, chat_id, user_id, until_date=until_date, revoke_messages=revoke_messages)
 
     async def ban_chat_member(
             self, chat_id: Union[int, str], user_id: int,
@@ -6909,7 +7020,8 @@ class AsyncTeleBot:
         :return: Returns True on success.
         :rtype: :obj:`bool`
         """
-        return await asyncio_helper.ban_chat_member(self.token, chat_id, user_id, until_date, revoke_messages)
+        return await asyncio_helper.ban_chat_member(
+            self.token, chat_id, user_id, until_date=until_date, revoke_messages=revoke_messages)
 
     async def unban_chat_member(
             self, chat_id: Union[int, str], user_id: int,
@@ -6936,7 +7048,7 @@ class AsyncTeleBot:
         :return: True on success
         :rtype: :obj:`bool`
         """
-        return await asyncio_helper.unban_chat_member(self.token, chat_id, user_id, only_if_banned)
+        return await asyncio_helper.unban_chat_member(self.token, chat_id, user_id, only_if_banned=only_if_banned)
 
     async def restrict_chat_member(
             self, chat_id: Union[int, str], user_id: int,
@@ -7023,7 +7135,8 @@ class AsyncTeleBot:
             )
             logger.warning('The parameters "can_..." are deprecated, use "permissions" instead.')
         return await asyncio_helper.restrict_chat_member(
-            self.token, chat_id, user_id, permissions, until_date, use_independent_chat_permissions)
+            self.token, chat_id, user_id, permissions, until_date=until_date,
+            use_independent_chat_permissions=use_independent_chat_permissions)
 
     async def promote_chat_member(
             self, chat_id: Union[int, str], user_id: int,
@@ -7295,7 +7408,9 @@ class AsyncTeleBot:
         :rtype: :class:`telebot.types.ChatInviteLink`
         """
         return types.ChatInviteLink.de_json(
-            await asyncio_helper.create_chat_invite_link(self.token, chat_id, name, expire_date, member_limit, creates_join_request)
+            await asyncio_helper.create_chat_invite_link(
+                self.token, chat_id, name=name, expire_date=expire_date,
+                member_limit=member_limit, creates_join_request=creates_join_request)
         )
 
     async def edit_chat_invite_link(
@@ -7334,7 +7449,9 @@ class AsyncTeleBot:
         :rtype: :class:`telebot.types.ChatInviteLink`
         """
         return types.ChatInviteLink.de_json(
-            await asyncio_helper.edit_chat_invite_link(self.token, chat_id, invite_link, name, expire_date, member_limit, creates_join_request)
+            await asyncio_helper.edit_chat_invite_link(
+                self.token, chat_id, invite_link, name=name, expire_date=expire_date,
+                member_limit=member_limit, creates_join_request=creates_join_request)
         )
 
     async def create_chat_subscription_invite_link(
@@ -8039,7 +8156,7 @@ class AsyncTeleBot:
         :return: True on success.
         :rtype: :obj:`bool`
         """
-        return await asyncio_helper.set_chat_description(self.token, chat_id, description)
+        return await asyncio_helper.set_chat_description(self.token, chat_id, description=description)
 
     async def pin_chat_message(
             self, chat_id: Union[int, str], message_id: int,
@@ -8093,7 +8210,8 @@ class AsyncTeleBot:
         :return: True on success.
         :rtype: :obj:`bool`
         """
-        return await asyncio_helper.unpin_chat_message(self.token, chat_id, message_id, business_connection_id)
+        return await asyncio_helper.unpin_chat_message(
+            self.token, chat_id, message_id=message_id, business_connection_id=business_connection_id)
 
     async def unpin_all_chat_messages(self, chat_id: Union[int, str]) -> bool:
         """
@@ -8424,6 +8542,7 @@ class AsyncTeleBot:
                 )
 
         if reply_parameters and (reply_parameters.allow_sending_without_reply is None):
+            reply_parameters = copy(reply_parameters)
             reply_parameters.allow_sending_without_reply = self.allow_sending_without_reply
 
         result = await asyncio_helper.send_game(
@@ -8550,7 +8669,7 @@ class AsyncTeleBot:
             use for your internal processes.
         :type invoice_payload: :obj:`str`
 
-        :param provider_token: Payments provider token, obtained via @Botfather; Pass None to omit the parameter
+        :param provider_token: Optional. Payment provider token obtained via @BotFather. Pass None to omit the parameter or an empty string for Telegram Stars.
             to use "XTR" currency
         :type provider_token: :obj:`str`
 
@@ -8678,15 +8797,19 @@ class AsyncTeleBot:
                 )
 
         if reply_parameters and (reply_parameters.allow_sending_without_reply is None):
+            reply_parameters = copy(reply_parameters)
             reply_parameters.allow_sending_without_reply = self.allow_sending_without_reply
 
         result = await asyncio_helper.send_invoice(
-            self.token, chat_id, title, description, invoice_payload, provider_token,
-            currency, prices, start_parameter, photo_url, photo_size, photo_width,
-            photo_height, need_name, need_phone_number, need_email, need_shipping_address,
-            send_phone_number_to_provider, send_email_to_provider, is_flexible, disable_notification,
-            reply_markup, provider_data, timeout,
-            max_tip_amount, suggested_tip_amounts, protect_content, message_thread_id, reply_parameters,
+            self.token, chat_id, title, description, invoice_payload, currency, prices,
+            provider_token=provider_token, start_parameter=start_parameter, photo_url=photo_url,
+            photo_size=photo_size, photo_width=photo_width, photo_height=photo_height,
+            need_name=need_name, need_phone_number=need_phone_number, need_email=need_email,
+            need_shipping_address=need_shipping_address, send_phone_number_to_provider=send_phone_number_to_provider,
+            send_email_to_provider=send_email_to_provider, is_flexible=is_flexible,
+            disable_notification=disable_notification, reply_markup=reply_markup, provider_data=provider_data,
+            timeout=timeout, max_tip_amount=max_tip_amount, suggested_tip_amounts=suggested_tip_amounts,
+            protect_content=protect_content, message_thread_id=message_thread_id, reply_parameters=reply_parameters,
             message_effect_id=message_effect_id, allow_paid_broadcast=allow_paid_broadcast,
             direct_messages_topic_id=direct_messages_topic_id, suggested_post_parameters=suggested_post_parameters
         )
@@ -8732,7 +8855,7 @@ class AsyncTeleBot:
             use for your internal processes.
         :type payload: :obj:`str`
 
-        :param provider_token: Payments provider token, obtained via @Botfather; Pass None to omit the parameter
+        :param provider_token: Optional. Payment provider token obtained via @BotFather. Pass None to omit the parameter or an empty string for Telegram Stars.
             to use "XTR" currency
         :type provider_token: :obj:`str`
 
@@ -8799,11 +8922,13 @@ class AsyncTeleBot:
         :rtype: :obj:`str`
         """
         result = await asyncio_helper.create_invoice_link(
-            self.token, title, description, payload, provider_token,
-            currency, prices, max_tip_amount, suggested_tip_amounts, provider_data,
-            photo_url, photo_size, photo_width, photo_height, need_name, need_phone_number,
-            need_email, need_shipping_address, send_phone_number_to_provider,
-            send_email_to_provider, is_flexible, subscription_period=subscription_period, business_connection_id=business_connection_id)
+            self.token, title, description, payload, currency, prices, provider_token=provider_token,
+            max_tip_amount=max_tip_amount, suggested_tip_amounts=suggested_tip_amounts, provider_data=provider_data,
+            photo_url=photo_url, photo_size=photo_size, photo_width=photo_width, photo_height=photo_height,
+            need_name=need_name, need_phone_number=need_phone_number, need_email=need_email,
+            need_shipping_address=need_shipping_address, send_phone_number_to_provider=send_phone_number_to_provider,
+            send_email_to_provider=send_email_to_provider, is_flexible=is_flexible,
+            subscription_period=subscription_period, business_connection_id=business_connection_id)
         return result
 
     # noinspection PyShadowingBuiltins
@@ -8817,7 +8942,7 @@ class AsyncTeleBot:
             open_period: Optional[int]=None,
             close_date: Optional[Union[int, datetime]]=None,
             is_closed: Optional[bool]=None,
-            disable_notification: Optional[bool]=False,
+            disable_notification: Optional[bool]=None,
             reply_to_message_id: Optional[int]=None,
             reply_markup: Optional[REPLY_MARKUP_TYPES]=None,
             allow_sending_without_reply: Optional[bool]=None,
@@ -8998,6 +9123,7 @@ class AsyncTeleBot:
                 )
 
         if reply_parameters and (reply_parameters.allow_sending_without_reply is None):
+            reply_parameters = copy(reply_parameters)
             reply_parameters.allow_sending_without_reply = self.allow_sending_without_reply
 
         if isinstance(question, types.Poll):
@@ -9111,7 +9237,7 @@ class AsyncTeleBot:
         parse_mode = self.parse_mode if (parse_mode is None) else parse_mode
 
         return await asyncio_helper.edit_ephemeral_message_text(
-            self.token, chat_id, receiver_user_id, ephemeral_message_id, text,
+            self.token, chat_id, receiver_user_id, ephemeral_message_id, text=text,
             parse_mode=parse_mode, entities=entities, rich_message=rich_message,
             link_preview_options=link_preview_options, reply_markup=reply_markup)
 
@@ -9188,7 +9314,7 @@ class AsyncTeleBot:
         parse_mode = self.parse_mode if (parse_mode is None) else parse_mode
 
         return await asyncio_helper.edit_ephemeral_message_caption(
-            self.token, chat_id, receiver_user_id, ephemeral_message_id, caption,
+            self.token, chat_id, receiver_user_id, ephemeral_message_id, caption=caption,
             parse_mode=parse_mode, caption_entities=caption_entities, show_caption_above_media=show_caption_above_media,
             reply_markup=reply_markup)
 
@@ -9361,7 +9487,7 @@ class AsyncTeleBot:
         return await asyncio_helper.edit_user_star_subscription(self.token, user_id, telegram_payment_charge_id, is_canceled)
 
     async def edit_message_caption(
-            self, caption: str, chat_id: Optional[Union[int, str]]=None,
+            self, caption: Optional[str]=None, chat_id: Optional[Union[int, str]]=None,
             message_id: Optional[int]=None,
             inline_message_id: Optional[str]=None,
             parse_mode: Optional[str]=None,
@@ -9375,7 +9501,7 @@ class AsyncTeleBot:
 
         Telegram documentation: https://core.telegram.org/bots/api#editmessagecaption
 
-        :param caption: New caption of the message
+        :param caption: Optional. New caption of the message
         :type caption: :obj:`str`
 
         :param chat_id: Required if inline_message_id is not specified. Unique identifier for the target chat or username of the target channel
@@ -9411,7 +9537,8 @@ class AsyncTeleBot:
         parse_mode = self.parse_mode if (parse_mode is None) else parse_mode
 
         result = await asyncio_helper.edit_message_caption(
-            self.token, caption, chat_id, message_id, inline_message_id, parse_mode, caption_entities, reply_markup,
+            self.token, caption=caption, chat_id=chat_id, message_id=message_id, inline_message_id=inline_message_id,
+            parse_mode=parse_mode, caption_entities=caption_entities, reply_markup=reply_markup,
             show_caption_above_media=show_caption_above_media, business_connection_id=business_connection_id,
             timeout=timeout)
         if isinstance(result, bool):
@@ -9447,6 +9574,7 @@ class AsyncTeleBot:
             )
 
         if not reply_parameters.message_id:
+            reply_parameters = copy(reply_parameters)
             reply_parameters.message_id = message.message_id
 
         return await self.send_message(message.chat.id, text, reply_parameters=reply_parameters, **kwargs)
@@ -9612,7 +9740,7 @@ class AsyncTeleBot:
         result = await asyncio_helper.get_user_chat_boosts(self.token, chat_id, user_id)
         return types.UserChatBoosts.de_json(result)
 
-    async def set_sticker_set_thumbnail(self, name: str, user_id: int, thumbnail: Union[Any, str]=None, format: Optional[str]=None) -> bool:
+    async def set_sticker_set_thumbnail(self, name: str, user_id: int, format: str=None, thumbnail: Union[Any, str]=None) -> bool:
         """
         Use this method to set the thumbnail of a sticker set.
         Animated thumbnails can be set for animated sticker sets only. Returns True on success.
@@ -9625,7 +9753,7 @@ class AsyncTeleBot:
         :param user_id: User identifier
         :type user_id: :obj:`int`
 
-        :param thumbnail: A .WEBP or .PNG image with the thumbnail, must be up to 128 kilobytes in size and have a width and height of exactly 100px, or a .TGS animation
+        :param thumbnail: Optional. A .WEBP or .PNG image with the thumbnail, must be up to 128 kilobytes in size and have a width and height of exactly 100px, or a .TGS animation
             with a thumbnail up to 32 kilobytes in size (see https://core.telegram.org/stickers#animated-sticker-requirements for animated sticker technical requirements),
             or a WEBM video with the thumbnail up to 32 kilobytes in size; see https://core.telegram.org/stickers#video-sticker-requirements for video sticker technical
             requirements. Pass a file_id as a String to send a file that already exists on the Telegram servers, pass an HTTP URL as a String for Telegram to get a file from
@@ -9642,7 +9770,7 @@ class AsyncTeleBot:
         if not format:
             logger.warning("Deprecation warning. 'format' parameter is required in set_sticker_set_thumbnail. Setting format to 'static'.")
             format = "static"
-        return await asyncio_helper.set_sticker_set_thumbnail(self.token, name, user_id, thumbnail, format)
+        return await asyncio_helper.set_sticker_set_thumbnail(self.token, name, user_id, format, thumbnail=thumbnail)
 
     @util.deprecated(deprecation_text="Use set_sticker_set_thumbnail instead")
     async def set_sticker_set_thumb(self, name: str, user_id: int, thumb: Union[Any, str]=None):
@@ -9665,7 +9793,7 @@ class AsyncTeleBot:
         :rtype: :obj:`bool`
         """
         # deprecated
-        return await self.set_sticker_set_thumbnail(name, user_id, thumb)
+        return await self.set_sticker_set_thumbnail(name, user_id, thumbnail=thumb)
 
     async def get_sticker_set(self, name: str) -> types.StickerSet:
         """
@@ -9697,7 +9825,7 @@ class AsyncTeleBot:
         :return: On success, True is returned.
         :rtype: :obj:`bool`
         """
-        return await asyncio_helper.set_sticker_keywords(self.token, sticker, keywords)
+        return await asyncio_helper.set_sticker_keywords(self.token, sticker, keywords=keywords)
 
     async def set_sticker_mask_position(self, sticker: str, mask_position: types.MaskPosition=None) -> bool:
         """
@@ -9847,8 +9975,9 @@ class AsyncTeleBot:
         if gift_id is None:
             raise ValueError("gift_id must be specified.")
 
-        return await asyncio_helper.send_gift(self.token, gift_id, text, text_parse_mode, text_entities, pay_for_upgrade=pay_for_upgrade,
-                                                chat_id=chat_id, user_id=user_id)
+        return await asyncio_helper.send_gift(
+            self.token, gift_id, text=text, text_parse_mode=text_parse_mode, text_entities=text_entities,
+            pay_for_upgrade=pay_for_upgrade, chat_id=chat_id, user_id=user_id)
 
     async def verify_user(self, user_id: int, custom_description: Optional[str]=None,
                           custom_description_parse_mode: Optional[str]=None,

@@ -148,6 +148,10 @@ def sort_versions(versions) -> list:
     return sorted(fallback) + [v for _, v in sorted(parsed)]
 
 
+_IS_STATED = None
+_STATED_STR_CACHE: dict[str, str] = {}
+
+
 def stated_or_blank(value):
     """Collapse every spelling of "the source stated nothing" onto ``""``.
 
@@ -169,9 +173,22 @@ def stated_or_blank(value):
     *allele-free* — a legitimate, load-bearing value: peptide-level
     predictions have no allele, and ``""`` is the group they live in.
     """
-    from topiary import is_stated
-
-    return value if is_stated(value) else ""
+    global _IS_STATED
+    if type(value) is str:
+        cached = _STATED_STR_CACHE.get(value)
+        if cached is not None:
+            return cached
+        if _IS_STATED is None:
+            from topiary import is_stated
+            _IS_STATED = is_stated
+        result = value if _IS_STATED(value) else ""
+        if len(_STATED_STR_CACHE) < 4096:
+            _STATED_STR_CACHE[value] = result
+        return result
+    if _IS_STATED is None:
+        from topiary import is_stated
+        _IS_STATED = is_stated
+    return value if _IS_STATED(value) else ""
 
 
 def canonical_prediction(prediction):
@@ -579,6 +596,13 @@ class Peptide(DataclassSerializable):
         # Copy the mutable ``{kind: {predictor: {version: tuple}}}`` dict
         # spine so mutating one instance never leaks into another slice,
         # without deepcopying every immutable ``Prediction`` leaf.
+        if type(self) is Peptide:
+            obj = object.__new__(Peptide)
+            obj.__dict__.update(self.__dict__)
+            obj.__dict__["source_sequence"] = self.source_sequence[start_offset:end_offset]
+            obj.__dict__["offset"] = self.offset - start_offset
+            obj.__dict__["predictions"] = copy_predictions_mapping(self.predictions)
+            return obj
         return Peptide(
             sequence=self.sequence,
             n_flank=self.n_flank,
@@ -748,6 +772,8 @@ class CandidateEpitope(Peptide):
     @property
     def ms_increment(self) -> float:
         """One MS increment, restricted to the currently retained alleles."""
+        if not self.ms_scoring:
+            return 0.0
         return max((row['adjusted'] - row['baseline']
                     for allele, row in self.ms_scoring.items()
                     if allele in self.per_allele_scores), default=0.)
@@ -825,11 +851,25 @@ class CandidateEpitope(Peptide):
         """
         if not self._slice_fits(start_offset, end_offset):
             return None
-        # See ``Peptide.sliced`` for why predictions get a deep copy.
-        # Comparators are independent ``Peptide`` instances and pass
-        # through by reference — slicing the candidate doesn't slice
-        # them. The sliced instance shares the same ``comparators``
-        # dict as the source; that's the documented contract.
+        # See ``Peptide.sliced`` for why predictions get a shallow spine copy.
+        # Comparators are independent ``Peptide`` instances and pass through by
+        # reference. ``self`` already normalized ``predictions`` and
+        # ``patient_alleles`` in ``__post_init__``, so slicing only rebases
+        # ``source_sequence``/``offset`` and isolates mutable containers.
+        if type(self) is CandidateEpitope:
+            obj = object.__new__(CandidateEpitope)
+            obj.__dict__.update(self.__dict__)
+            obj.__dict__["source_sequence"] = self.source_sequence[start_offset:end_offset]
+            obj.__dict__["offset"] = self.offset - start_offset
+            obj.__dict__["predictions"] = copy_predictions_mapping(self.predictions)
+            obj.__dict__["input_evidence"] = (
+                copy.deepcopy(self.input_evidence) if self.input_evidence else ()
+            )
+            obj.__dict__["per_allele_scores"] = dict(self.per_allele_scores)
+            obj.__dict__["ms_scoring"] = (
+                copy.deepcopy(self.ms_scoring) if self.ms_scoring else {}
+            )
+            return obj
         return CandidateEpitope(
             sequence=self.sequence,
             n_flank=self.n_flank,

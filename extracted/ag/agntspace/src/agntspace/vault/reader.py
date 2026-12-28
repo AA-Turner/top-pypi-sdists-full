@@ -8,7 +8,7 @@ import os
 import re as _re
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
@@ -442,12 +442,42 @@ def _iter_files_pruned(
                 yield Path(full)
 
 
+def private_trash_entry(root: Path, target: Path) -> bool:
+    """Direct trash reads use the original path, just like the filtered trash API.
+
+    The bin is flat. A trashed directory, all its children and the adjacent
+    manifest share the same originating path. Never inspect ordinary files.
+    """
+    if ".trash" not in str(target).casefold():
+        return False
+    import json
+
+    from agntspace.security.vault_privacy import reserved_private
+    from agntspace.vault.file_ops import _MANIFEST_SUFFIX
+
+    try:
+        parts = target.relative_to(root).parts
+        if parts and parts[0].casefold() == "agntspace":
+            root, parts = root / parts[0], parts[1:]
+        if len(parts) < 2 or parts[0].casefold() != ".trash":
+            return False
+        trash_id = parts[1].removesuffix(_MANIFEST_SUFFIX)
+        manifest = confine(root / parts[0] / (trash_id + _MANIFEST_SUFFIX), root)
+        data = json.loads(manifest.read_text(encoding="utf-8"))
+        original = data["original_path"]
+        return (data["trash_id"] != trash_id or not isinstance(original, str)
+                or not original.strip() or reserved_private(original))
+    except (OSError, ValueError, KeyError, TypeError):
+        return True
+
+
 class VaultReader:
     """Reads markdown files from the vault directory."""
 
     def __init__(self, vault_dir: Path, *, paths: VaultPaths | None = None) -> None:
         self._vault_dir = vault_dir
         self._paths = paths
+        self._privacy_contract = None
         # 2026-05-12 perf: per-(directory, pattern) TTL cache for the
         # whole-vault glob. Threading.Lock ensures concurrent boot-time
         # consumers don't all kick off the same 40-second walk. Lock is
@@ -480,9 +510,15 @@ class VaultReader:
         than at each route is the Rule-15 layer: one chokepoint, ~172 call
         sites, no per-site check to forget.
         """
-        if self._paths:
-            return self._paths.resolve(relative_path)
-        return confine(self._vault_dir / relative_path, self._vault_dir)
+        if self.private_source(relative_path):
+            from agntspace.security.vault_privacy import PrivateSourceUnavailable
+            raise PrivateSourceUnavailable("Unavailable in the ordinary Vault reader")
+        target = (self._paths.resolve(relative_path) if self._paths
+                  else confine(self._vault_dir / relative_path, self._vault_dir))
+        if private_trash_entry(self._paths.root_dir if self._paths else self._vault_dir, target):
+            from agntspace.security.vault_privacy import PrivateSourceUnavailable
+            raise PrivateSourceUnavailable("Unavailable in the ordinary Vault reader")
+        return target
 
     @property
     def vault_dir(self) -> Path:
@@ -507,6 +543,53 @@ class VaultReader:
             return self._resolve(relative_path).stat().st_mtime
         except (OSError, ValueError, KeyError):
             return None
+
+    def bind_privacy(self, contract) -> None:
+        """All ordinary consumers use this reader. The private agent has a separate read."""
+        self._privacy_contract = contract
+
+    def private_source(self, relative_path: str) -> bool:
+        from agntspace.security.vault_privacy import reserved_private
+        if reserved_private(relative_path):
+            return True
+        contract = self._privacy_contract
+        return contract is not None and contract.is_strictly_private(relative_path)
+
+    def _listing_hidden(self) -> Callable[[Path], bool]:
+        """Snapshot policy once per listing, including when a reader is not yet bound."""
+        from agntspace.security.vault_privacy import (
+            PRIVATE_ROOT,
+            match,
+            reserved_private,
+            strict_enabled,
+        )
+
+        contract = self._privacy_contract
+        rules = contract.rules if contract is not None else None
+        if not strict_enabled(rules):
+            # Keep ordinary paths lexical. Only direct trash entries need a
+            # manifest check because their names don't carry the original path.
+            root = self._paths.root_dir if self._paths else self._vault_dir
+            marker = PRIVATE_ROOT.casefold()
+
+            def reserved(p: Path) -> bool:
+                folded = str(p).casefold()
+                if marker in folded and reserved_private(p.relative_to(root).as_posix()):
+                    return True
+                return ".trash" in folded and private_trash_entry(root, p)
+
+            return reserved
+        if rules.privacy_invalid:
+            return lambda _p: True
+        strict = rules.strictly_private_dirs
+        if getattr(rules, "private_root_present", False) is True:
+            strict = [PRIVATE_ROOT, *strict]
+
+        def hidden(p: Path) -> bool:
+            logical = self._paths.to_logical(p) if self._paths else p.relative_to(self._vault_dir).as_posix()
+            return reserved_private(logical) or bool(match(logical, strict))
+
+        return hidden
 
     def read(self, relative_path: str) -> VaultDocument:
         """Read a single vault file. Raises FileNotFoundError if missing.
@@ -553,8 +636,7 @@ class VaultReader:
                 result[path.stem] = self.read(f"system/identity/{filename}")
 
         # MEMORY.md lives in memory/
-        mem_path = self._resolve("memory/MEMORY.md")
-        if mem_path.is_file():
+        if self.exists("memory/MEMORY.md"):
             result["MEMORY"] = self.read("memory/MEMORY.md")
 
         return result
@@ -564,6 +646,15 @@ class VaultReader:
     _SKIP_DIRS = frozenset((".history", ".archives", "_archives"))  # arch:deterministic — version-history and archive directories, never included in listings regardless of caller or user preference
 
     def list_files(self, directory: str = "", pattern: str = "*.md") -> list[Path]:
+        from agntspace.security.vault_privacy import reserved_private
+        if reserved_private(directory):
+            return []
+        # Filter after the listing cache so a saved policy takes effect immediately.
+        paths = self._listed_files(directory, pattern)
+        hidden = self._listing_hidden()
+        return [p for p in paths if not hidden(p)]
+
+    def _listed_files(self, directory: str, pattern: str) -> list[Path]:
         """List markdown files in a vault subdirectory.
 
         Automatically excludes .history/, .archives/, and _archives/ directories
@@ -721,6 +812,9 @@ class VaultReader:
         Results sorted by path for deterministic output, matching
         ``list_files``'s contract.
         """
+        from agntspace.security.vault_privacy import reserved_private
+        if reserved_private(directory):
+            return []
         recursive, ext = _parse_simple_glob_pattern(pattern)
         if ext is None:
             return []
@@ -741,6 +835,8 @@ class VaultReader:
         results: list[tuple[Path, int, int]] = []
         for root in roots:
             results.extend(_iter_files_with_stat(root, recursive, ext, self._SKIP_DIRS))
+        hidden = self._listing_hidden()
+        results = [row for row in results if not hidden(row[0])]
         results.sort(key=lambda triple: triple[0])
         return results
 
@@ -778,8 +874,16 @@ class VaultReader:
 
     def exists(self, relative_path: str) -> bool:
         """Check whether a vault file exists."""
-        return self._resolve(relative_path).is_file()
+        from agntspace.security.vault_privacy import PrivateSourceUnavailable
+        try:
+            return self._resolve(relative_path).is_file()
+        except PrivateSourceUnavailable:
+            return False
 
     def dir_exists(self, relative_path: str) -> bool:
         """Check whether a vault directory exists."""
-        return self._resolve(relative_path).is_dir()
+        from agntspace.security.vault_privacy import PrivateSourceUnavailable
+        try:
+            return self._resolve(relative_path).is_dir()
+        except PrivateSourceUnavailable:
+            return False

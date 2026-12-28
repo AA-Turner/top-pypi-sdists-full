@@ -70,6 +70,7 @@ from .type_defs import (
     DeleteNetworkResponseTypeDef,
     DeleteSecurityGroupRequestTypeDef,
     DeleteSecurityGroupResponseTypeDef,
+    EmptyResponseMetadataTypeDef,
     GetBotRequestTypeDef,
     GetBotResponseTypeDef,
     GetBotsCountRequestTypeDef,
@@ -88,6 +89,8 @@ from .type_defs import (
     GetOpentdfConfigResponseTypeDef,
     GetSecurityGroupRequestTypeDef,
     GetSecurityGroupResponseTypeDef,
+    GetServerlessDataRetentionResourcesRequestTypeDef,
+    GetServerlessDataRetentionResourcesResponseTypeDef,
     GetUserRequestTypeDef,
     GetUserResponseTypeDef,
     GetUsersCountRequestTypeDef,
@@ -106,14 +109,26 @@ from .type_defs import (
     ListSecurityGroupsResponseTypeDef,
     ListSecurityGroupUsersRequestTypeDef,
     ListSecurityGroupUsersResponseTypeDef,
+    ListTagsForResourceRequestTypeDef,
+    ListTagsForResourceResponseTypeDef,
     ListUsersRequestTypeDef,
     ListUsersResponseTypeDef,
+    PutServerlessDataRetentionResourcesRequestTypeDef,
+    PutServerlessDataRetentionResourcesResponseTypeDef,
     RegisterOidcConfigRequestTypeDef,
     RegisterOidcConfigResponseTypeDef,
     RegisterOidcConfigTestRequestTypeDef,
     RegisterOidcConfigTestResponseTypeDef,
     RegisterOpentdfConfigRequestTypeDef,
     RegisterOpentdfConfigResponseTypeDef,
+    RegisterServerlessDataRetentionPortfolioRequestTypeDef,
+    RegisterServerlessDataRetentionPortfolioResponseTypeDef,
+    StartServerlessDataRetentionBotDeviceRequestTypeDef,
+    StartServerlessDataRetentionBotDeviceResponseTypeDef,
+    StopDataRetentionBotDeviceRequestTypeDef,
+    StopDataRetentionBotDeviceResponseTypeDef,
+    TagResourceRequestTypeDef,
+    UntagResourceRequestTypeDef,
     UpdateBotRequestTypeDef,
     UpdateBotResponseTypeDef,
     UpdateDataRetentionRequestTypeDef,
@@ -406,8 +421,7 @@ class WickrAdminAPIClient(AioBaseClient):
     ) -> GetOidcInfoResponseTypeDef:
         """
         Retrieves the OpenID Connect (OIDC) configuration for a Wickr network,
-        including SSO settings and optional token information if access token
-        parameters are provided.
+        including SSO settings.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/wickr/client/get_oidc_info.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_wickr/client/#get_oidc_info)
@@ -432,6 +446,17 @@ class WickrAdminAPIClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/wickr/client/get_security_group.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_wickr/client/#get_security_group)
+        """
+
+    async def get_serverless_data_retention_resources(
+        self, **kwargs: Unpack[GetServerlessDataRetentionResourcesRequestTypeDef]
+    ) -> GetServerlessDataRetentionResourcesResponseTypeDef:
+        """
+        Retrieves the serverless data retention resources configured for a Wickr
+        network, including the Amazon S3 bucket and Amazon Web Services KMS keys.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/wickr/client/get_serverless_data_retention_resources.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_wickr/client/#get_serverless_data_retention_resources)
         """
 
     async def get_user(self, **kwargs: Unpack[GetUserRequestTypeDef]) -> GetUserResponseTypeDef:
@@ -527,6 +552,16 @@ class WickrAdminAPIClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_wickr/client/#list_security_groups)
         """
 
+    async def list_tags_for_resource(
+        self, **kwargs: Unpack[ListTagsForResourceRequestTypeDef]
+    ) -> ListTagsForResourceResponseTypeDef:
+        """
+        Lists the tags associated with a specified Wickr network.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/wickr/client/list_tags_for_resource.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_wickr/client/#list_tags_for_resource)
+        """
+
     async def list_users(
         self, **kwargs: Unpack[ListUsersRequestTypeDef]
     ) -> ListUsersResponseTypeDef:
@@ -535,6 +570,18 @@ class WickrAdminAPIClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/wickr/client/list_users.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_wickr/client/#list_users)
+        """
+
+    async def put_serverless_data_retention_resources(
+        self, **kwargs: Unpack[PutServerlessDataRetentionResourcesRequestTypeDef]
+    ) -> PutServerlessDataRetentionResourcesResponseTypeDef:
+        """
+        Configures the serverless data retention resources for a Wickr network,
+        including the Amazon S3 bucket and Amazon Web Services KMS key used to store
+        retained data.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/wickr/client/put_serverless_data_retention_resources.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_wickr/client/#put_serverless_data_retention_resources)
         """
 
     async def register_oidc_config(
@@ -569,6 +616,57 @@ class WickrAdminAPIClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/wickr/client/register_opentdf_config.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_wickr/client/#register_opentdf_config)
+        """
+
+    async def register_serverless_data_retention_portfolio(
+        self, **kwargs: Unpack[RegisterServerlessDataRetentionPortfolioRequestTypeDef]
+    ) -> RegisterServerlessDataRetentionPortfolioResponseTypeDef:
+        """
+        Registers a Wickr network for serverless data retention by associating the
+        network with a Service Catalog portfolio, and returns the portfolio identifier.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/wickr/client/register_serverless_data_retention_portfolio.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_wickr/client/#register_serverless_data_retention_portfolio)
+        """
+
+    async def start_serverless_data_retention_bot_device(
+        self, **kwargs: Unpack[StartServerlessDataRetentionBotDeviceRequestTypeDef]
+    ) -> StartServerlessDataRetentionBotDeviceResponseTypeDef:
+        """
+        Starts the serverless data retention bot device for a Wickr network.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/wickr/client/start_serverless_data_retention_bot_device.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_wickr/client/#start_serverless_data_retention_bot_device)
+        """
+
+    async def stop_data_retention_bot_device(
+        self, **kwargs: Unpack[StopDataRetentionBotDeviceRequestTypeDef]
+    ) -> StopDataRetentionBotDeviceResponseTypeDef:
+        """
+        Stops the data retention bot device for a Wickr network.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/wickr/client/stop_data_retention_bot_device.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_wickr/client/#stop_data_retention_bot_device)
+        """
+
+    async def tag_resource(
+        self, **kwargs: Unpack[TagResourceRequestTypeDef]
+    ) -> EmptyResponseMetadataTypeDef:
+        """
+        Adds or updates tags for a specified Wickr network.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/wickr/client/tag_resource.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_wickr/client/#tag_resource)
+        """
+
+    async def untag_resource(
+        self, **kwargs: Unpack[UntagResourceRequestTypeDef]
+    ) -> EmptyResponseMetadataTypeDef:
+        """
+        Removes the specified tag keys from a Wickr network.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/wickr/client/untag_resource.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_wickr/client/#untag_resource)
         """
 
     async def update_bot(

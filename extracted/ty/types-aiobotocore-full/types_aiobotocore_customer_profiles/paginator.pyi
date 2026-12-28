@@ -15,8 +15,10 @@ Usage::
         GetSimilarProfilesPaginator,
         ListDomainLayoutsPaginator,
         ListDomainObjectTypesPaginator,
+        ListDomainReplicaDefinitionsPaginator,
         ListEventStreamsPaginator,
         ListEventTriggersPaginator,
+        ListIntentTypesPaginator,
         ListObjectTypeAttributesPaginator,
         ListRecommenderFiltersPaginator,
         ListRecommenderRecipesPaginator,
@@ -35,8 +37,10 @@ Usage::
         get_similar_profiles_paginator: GetSimilarProfilesPaginator = client.get_paginator("get_similar_profiles")
         list_domain_layouts_paginator: ListDomainLayoutsPaginator = client.get_paginator("list_domain_layouts")
         list_domain_object_types_paginator: ListDomainObjectTypesPaginator = client.get_paginator("list_domain_object_types")
+        list_domain_replica_definitions_paginator: ListDomainReplicaDefinitionsPaginator = client.get_paginator("list_domain_replica_definitions")
         list_event_streams_paginator: ListEventStreamsPaginator = client.get_paginator("list_event_streams")
         list_event_triggers_paginator: ListEventTriggersPaginator = client.get_paginator("list_event_triggers")
+        list_intent_types_paginator: ListIntentTypesPaginator = client.get_paginator("list_intent_types")
         list_object_type_attributes_paginator: ListObjectTypeAttributesPaginator = client.get_paginator("list_object_type_attributes")
         list_recommender_filters_paginator: ListRecommenderFiltersPaginator = client.get_paginator("list_recommender_filters")
         list_recommender_recipes_paginator: ListRecommenderRecipesPaginator = client.get_paginator("list_recommender_recipes")
@@ -63,10 +67,14 @@ from .type_defs import (
     ListDomainLayoutsResponseTypeDef,
     ListDomainObjectTypesRequestPaginateTypeDef,
     ListDomainObjectTypesResponseTypeDef,
+    ListDomainReplicaDefinitionsRequestPaginateTypeDef,
+    ListDomainReplicaDefinitionsResponseTypeDef,
     ListEventStreamsRequestPaginateTypeDef,
     ListEventStreamsResponseTypeDef,
     ListEventTriggersRequestPaginateTypeDef,
     ListEventTriggersResponseTypeDef,
+    ListIntentTypesRequestPaginateTypeDef,
+    ListIntentTypesResponseTypeDef,
     ListObjectTypeAttributesRequestPaginateTypeDef,
     ListObjectTypeAttributesResponseTypeDef,
     ListRecommenderFiltersRequestPaginateTypeDef,
@@ -96,8 +104,10 @@ __all__ = (
     "GetSimilarProfilesPaginator",
     "ListDomainLayoutsPaginator",
     "ListDomainObjectTypesPaginator",
+    "ListDomainReplicaDefinitionsPaginator",
     "ListEventStreamsPaginator",
     "ListEventTriggersPaginator",
+    "ListIntentTypesPaginator",
     "ListObjectTypeAttributesPaginator",
     "ListRecommenderFiltersPaginator",
     "ListRecommenderRecipesPaginator",
@@ -164,6 +174,26 @@ class ListDomainObjectTypesPaginator(_ListDomainObjectTypesPaginatorBase):
         """
 
 if TYPE_CHECKING:
+    _ListDomainReplicaDefinitionsPaginatorBase = AioPaginator[
+        ListDomainReplicaDefinitionsResponseTypeDef
+    ]
+else:
+    _ListDomainReplicaDefinitionsPaginatorBase = AioPaginator  # type: ignore[assignment]
+
+class ListDomainReplicaDefinitionsPaginator(_ListDomainReplicaDefinitionsPaginatorBase):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/customer-profiles/paginator/ListDomainReplicaDefinitions.html#CustomerProfiles.Paginator.ListDomainReplicaDefinitions)
+    [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_customer_profiles/paginators/#listdomainreplicadefinitionspaginator)
+    """
+    def paginate(  # type: ignore[override]
+        self, **kwargs: Unpack[ListDomainReplicaDefinitionsRequestPaginateTypeDef]
+    ) -> AioPageIterator[ListDomainReplicaDefinitionsResponseTypeDef]:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/customer-profiles/paginator/ListDomainReplicaDefinitions.html#CustomerProfiles.Paginator.ListDomainReplicaDefinitions.paginate)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_customer_profiles/paginators/#listdomainreplicadefinitionspaginator)
+        """
+
+if TYPE_CHECKING:
     _ListEventStreamsPaginatorBase = AioPaginator[ListEventStreamsResponseTypeDef]
 else:
     _ListEventStreamsPaginatorBase = AioPaginator  # type: ignore[assignment]
@@ -197,6 +227,24 @@ class ListEventTriggersPaginator(_ListEventTriggersPaginatorBase):
         """
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/customer-profiles/paginator/ListEventTriggers.html#CustomerProfiles.Paginator.ListEventTriggers.paginate)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_customer_profiles/paginators/#listeventtriggerspaginator)
+        """
+
+if TYPE_CHECKING:
+    _ListIntentTypesPaginatorBase = AioPaginator[ListIntentTypesResponseTypeDef]
+else:
+    _ListIntentTypesPaginatorBase = AioPaginator  # type: ignore[assignment]
+
+class ListIntentTypesPaginator(_ListIntentTypesPaginatorBase):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/customer-profiles/paginator/ListIntentTypes.html#CustomerProfiles.Paginator.ListIntentTypes)
+    [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_customer_profiles/paginators/#listintenttypespaginator)
+    """
+    def paginate(  # type: ignore[override]
+        self, **kwargs: Unpack[ListIntentTypesRequestPaginateTypeDef]
+    ) -> AioPageIterator[ListIntentTypesResponseTypeDef]:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/customer-profiles/paginator/ListIntentTypes.html#CustomerProfiles.Paginator.ListIntentTypes.paginate)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_customer_profiles/paginators/#listintenttypespaginator)
         """
 
 if TYPE_CHECKING:

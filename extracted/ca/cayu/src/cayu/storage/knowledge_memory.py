@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import secrets
 from collections import Counter
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 from uuid import uuid4
@@ -53,6 +54,7 @@ from cayu.knowledge.activation_contracts import (
     KnowledgeActivationReceipt,
     KnowledgeActivationSource,
     KnowledgeReviewApproval,
+    _evidence_an_activation_binds,
     _knowledge_activation_retirement,
     _KnowledgeActivationRetirement,
     _require_knowledge_activation_retirement_capacity,
@@ -68,6 +70,8 @@ from cayu.knowledge.changes import (
     KnowledgeChangeConsumerConflict,
     KnowledgeChangeConsumerState,
     KnowledgeChangeKind,
+    KnowledgeRemoval,
+    _erasure_note,
     _initialize_knowledge_change_consumer_state,
     _knowledge_change_claim_sha256,
     _knowledge_change_identity,
@@ -79,6 +83,7 @@ from cayu.knowledge.changes import (
     copy_knowledge_change_claim,
     copy_knowledge_change_consumer_state,
 )
+from cayu.knowledge.corrections import proposes_retirement
 from cayu.knowledge.indexing import (
     KNOWLEDGE_CHUNK_TEXT_PROJECTION,
     KnowledgeEmbeddingIdentity,
@@ -113,6 +118,22 @@ from cayu.knowledge.maintenance_contracts import (
     copy_knowledge_maintenance_decision_receipt,
     copy_knowledge_maintenance_proposal,
     prepare_knowledge_maintenance_decision,
+)
+from cayu.knowledge.maintenance_erasure import (
+    PROPOSAL_ERASED,
+    KnowledgeMaintenanceErasure,
+    erased_maintenance_proposal,
+    erasures_in_order,
+    may_erase_left_proposals,
+    require_one_erasure_key,
+)
+from cayu.knowledge.note_rules import (
+    KnowledgeNoteRules,
+    _Match,
+    _match,
+    _NoteCheck,
+    note_checks,
+    proposes_rejected_again,
 )
 from cayu.knowledge.publication_contracts import (
     KnowledgePublicationConflict,
@@ -203,6 +224,7 @@ from cayu.storage._knowledge_closure import (
     KnowledgeClosureQuery,
     copy_knowledge_closure_query,
 )
+from cayu.storage._knowledge_rejection import records_only_a_rejection
 
 if TYPE_CHECKING:
     from cayu.knowledge.maintenance_governance import (
@@ -219,19 +241,19 @@ if TYPE_CHECKING:
         KnowledgeSemanticWatchReceipt,
     )
 
-_KNOWLEDGE_REJECTED_REPLACEMENT_RETIREMENT_TRANSITIONS = frozenset(
-    {
-        (KnowledgeStatus.PENDING, KnowledgeStatus.ARCHIVED),
-        (KnowledgeStatus.PENDING, KnowledgeStatus.DELETED),
-        (KnowledgeStatus.ARCHIVED, KnowledgeStatus.DELETED),
-    }
-)
+
+#: By entry id, the title and text that were scored against a note, and the first member of
+#: their ``_Match`` (``None`` for no match). An entry whose title or text is another now has
+#: no score, whatever its revision: an id deleted and used again starts at revision 1 again.
+_NoteScores = dict[str, tuple[str | None, str, float | None]]
 
 
 class InMemoryKnowledgeStore(KnowledgeStore):
     """In-memory knowledge store for tests, demos, and single-process apps."""
 
     resource_knowledge_access_version = 1
+    leaves_erased_bytes = False
+    enforces_note_rules = True
 
     async def inspect_closure_sources(self, query: KnowledgeClosureQuery) -> dict[str, object]:
         query = copy_knowledge_closure_query(query)
@@ -365,9 +387,13 @@ class InMemoryKnowledgeStore(KnowledgeStore):
             str, _KnowledgeMaintenanceAccessSnapshot
         ] = {}
         self._maintenance_governance_route_by_proposal: dict[str, str] = {}
+        self._maintenance_erasures: dict[
+            str, tuple[KnowledgeMaintenanceErasure, _KnowledgeMaintenanceAccessSnapshot]
+        ] = {}
         self._semantic_watch_receipts: dict[str, KnowledgeSemanticWatchReceipt] = {}
         self._semantic_watch_receipt_access: dict[str, KnowledgeAccessScope] = {}
         self._changes: list[KnowledgeChange] = []
+        self._erasures: dict[int, tuple[str | None, str | None]] = {}
         self._changes_by_sequence: dict[int, KnowledgeChange] = {}
         self._change_access: dict[int, tuple[_KnowledgeChangeAudience, ...]] = {}
         self._revision_change_expiration_access: dict[tuple[str, int], bool] = {}
@@ -485,6 +511,23 @@ class InMemoryKnowledgeStore(KnowledgeStore):
         )
 
     @runtime_knowledge_operation("read")
+    async def load_revision_before_proposal(
+        self,
+        proposal: KnowledgeEntry,
+        *,
+        access_scope: KnowledgeAccessScope | None = None,
+    ) -> KnowledgeEntry | None:
+        entry_id = _knowledge_entry_id(proposal.id)
+        _validate_knowledge_revision(proposal.revision, "revision")
+        for revision in range(proposal.revision - 1, 0, -1):
+            entry = self._entry_revision(entry_id, revision)
+            if entry is None:
+                return None
+            if entry.status is not KnowledgeStatus.PENDING:
+                return await self.get_entry(entry_id, revision=revision, access_scope=access_scope)
+        return None
+
+    @runtime_knowledge_operation("read")
     async def get_entry(
         self,
         entry_id: str,
@@ -595,18 +638,28 @@ class InMemoryKnowledgeStore(KnowledgeStore):
         expected_revision: int,
         access_scope: KnowledgeAccessScope | None = None,
         hard: bool = False,
+        erased_by: str | None = None,
+        reason: str | None = None,
+        merge_index: bool = True,
     ) -> KnowledgeEntry | None:
         scope = self._operation_access_scope(access_scope)
         clean_id = _knowledge_entry_id(entry_id)
         _validate_knowledge_revision(expected_revision, "expected_revision")
         if type(hard) is not bool:
             raise ValueError("`hard` must be a boolean.")
+        note = _erasure_note(hard=hard, erased_by=erased_by, reason=reason)
         entry = self._current_entry(clean_id)
         if entry is None:
             if not hard:
                 return None
+            proposals = self._maintenance_proposals_to_erase(clean_id)
             retirement = self._activation_retirements.get(clean_id)
             if retirement is None:
+                if self._may_erase_left_proposals(
+                    clean_id, proposals, expected_revision=expected_revision, scope=scope
+                ):
+                    self._erase_maintenance_proposals(proposals)
+                    self._keep_erasure(clean_id, note)
                 return None
             _require_knowledge_activation_retirement_access(
                 scope,
@@ -631,6 +684,8 @@ class InMemoryKnowledgeStore(KnowledgeStore):
                 self._activation_access.pop(operation_id, None)
             self._activation_entry_ids.discard(clean_id)
             self._activation_retirements.pop(clean_id)
+            self._erase_maintenance_proposals(proposals)
+            self._keep_erasure(clean_id, note)
             return None
         if clean_id in self._activation_retirements:
             raise KnowledgeActivationConflict("malformed_retirement")
@@ -642,7 +697,7 @@ class InMemoryKnowledgeStore(KnowledgeStore):
                 actual_revision=entry.revision,
             )
         if hard:
-            self._require_maintenance_replacement_history_preserved(clean_id)
+            proposals = self._maintenance_proposals_to_erase(clean_id)
             change = self._prepare_change(entry, kind=KnowledgeChangeKind.HARD_DELETED)
             self._drop_relations_for_entry(clean_id)
             activation_operation_ids = [
@@ -666,7 +721,9 @@ class InMemoryKnowledgeStore(KnowledgeStore):
                 self._confirmations.pop(key, None)
             for key in [key for key in self._check_renewals if key[0] == clean_id]:
                 self._check_renewals.pop(key, None)
+            self._erase_maintenance_proposals(proposals)
             self._record_change(change, before_entry=entry, after_entry=None)
+            self._keep_erasure(clean_id, note)
             return copy_knowledge_entry(entry)
         # The nested operation narrows the presented scope itself; handing it the narrowed
         # one would read as an override of the store's bound scope.
@@ -750,6 +807,7 @@ class InMemoryKnowledgeStore(KnowledgeStore):
         operation_id: str,
         expected_revision: int | None = None,
         activation_authority: KnowledgeActivationAuthority | None = None,
+        note_rules: KnowledgeNoteRules | None = None,
     ) -> KnowledgePublicationReceipt:
         scope = self._operation_access_scope(access_scope)
         (
@@ -786,6 +844,27 @@ class InMemoryKnowledgeStore(KnowledgeStore):
                 expected_revision=expected_revision,
                 access_scope=self._presented_access_scope(access_scope),
             )
+        scored: _NoteScores = {}
+        read_scope: KnowledgeAccessScope | None = None
+        checked_at = datetime.now(UTC)
+        unfinished: int | None = None
+        while note_rules and operation_id not in self._publication_receipts:
+            # Texts are scored off the event loop, so other writes may come meanwhile. Each
+            # pass reads everything again and scores only the texts it finds changed.
+            read_scope = await self._note_rules_scope(access_scope)
+            checked_at = datetime.now(UTC)
+            unread = self._unscored_notes(note_rules, copied_entry, read_scope, scored, checked_at)
+            if not unread:
+                break
+            size = sum(len(title or "") + len(text) for _, _, title, text in unread)
+            if unfinished is not None and size >= unfinished:
+                # Others write as fast as this scores, which could go on for ever: score what
+                # they wrote during the last pass here, where nobody can write more.
+                self._score_notes(note_rules, copied_entry, unread, scored)
+                break
+            unfinished = size
+            await asyncio.to_thread(self._score_notes, note_rules, copied_entry, unread, scored)
+        # Nothing awaits from here on, so no other write comes between a check and this one.
         existing_receipt = self._publication_receipts.get(operation_id)
         if existing_receipt is not None:
             receipt_access = self._publication_access.get(operation_id)
@@ -835,6 +914,16 @@ class InMemoryKnowledgeStore(KnowledgeStore):
             raise KnowledgePublicationConflict("operation_occupied")
         existing_entry = self._current_entry(copied_entry.id)
         actual_revision = None if existing_entry is None else existing_entry.revision
+        if (
+            note_rules is not None
+            and read_scope is not None
+            and existing_entry is not None
+            and proposes_rejected_again(note_rules, existing_entry)
+            and not _knowledge_scope_allows_entry(scope, existing_entry)
+        ):
+            self._require_note_rules(
+                note_rules, copied_entry, existing_entry, read_scope, scored, checked_at
+            )
         # The current revision, or the new entry in full when there is none.
         _require_knowledge_entry_access(
             scope,
@@ -860,11 +949,16 @@ class InMemoryKnowledgeStore(KnowledgeStore):
                 existing_entry,
                 successor=copied_entry,
                 operation="publish_entry_revision",
+                material=(copied_chunks, copied_evidence),
             )
             _revision_rules._validate_revision_successor(existing_entry, copied_entry)
             if copied_authority is None and copied_entry.id in self._activation_entry_ids:
                 _require_knowledge_activation_retirement_capacity(copied_entry)
         self._require_basis(copied_entry, existing_entry)
+        if note_rules is not None and read_scope is not None:
+            self._require_note_rules(
+                note_rules, copied_entry, existing_entry, read_scope, scored, checked_at
+            )
         self._require_chunk_ids_available(
             copied_chunks,
             access_scope=scope,
@@ -929,6 +1023,98 @@ class InMemoryKnowledgeStore(KnowledgeStore):
         )
         return copy_knowledge_publication_receipt(receipt)
 
+    def _turned_down(self) -> frozenset[str]:
+        """The entries whose current revision is a proposal a reviewer turned down, as
+        ``_knowledge_note_rules.rejected_sql`` finds them."""
+
+        found: set[str] = set()
+        for receipt in self._publication_receipts.values():
+            entry = self._current_entry(receipt.entry_id)
+            if (
+                entry is not None
+                and _revision_rules._records_a_rejection(entry)
+                and receipt.entry_revision == entry.revision
+                and receipt.entry_created_at == entry.created_at
+                and receipt.entry_updated_at == entry.updated_at
+            ):
+                proposed = self._entry_revision(entry.id, entry.revision - 1)
+                if proposed is not None and proposed.status is KnowledgeStatus.PENDING:
+                    found.add(entry.id)
+        return frozenset(found)
+
+    def _note_check_entries(
+        self, check: _NoteCheck, scope: KnowledgeAccessScope, now: datetime
+    ) -> Iterator[KnowledgeEntry]:
+        scope = check.reads_through(scope)
+        turned_down = self._turned_down() if check.rejected else frozenset()
+        for entry_id in self._entries:
+            skipped = entry_id == check.note.id and not check.own_entry
+            entry = None if skipped else self._current_entry(entry_id)
+            if (
+                entry is not None
+                and check.holds(entry, now)
+                # A dropped retirement holds the text of the entry it left in use.
+                and (
+                    entry.status is not KnowledgeStatus.ARCHIVED
+                    or (entry.id in turned_down and not proposes_retirement(entry))
+                )
+                and (check.kinds is None or entry.kind in check.kinds)
+                and _knowledge_scope_allows_entry(scope, entry, now=now)
+            ):
+                yield entry
+
+    def _unscored_notes(
+        self,
+        rules: KnowledgeNoteRules,
+        note: KnowledgeEntry,
+        scope: KnowledgeAccessScope,
+        scored: _NoteScores,
+        now: datetime,
+    ) -> list[tuple[str, str, str | None, str]]:
+        return [
+            (entry.id, entry.status, entry.title, entry.text)
+            for check in note_checks(rules, note, self._current_entry(note.id), now=now)
+            if check.cap is None
+            for entry in self._note_check_entries(check, scope, now)
+            if scored.get(entry.id, (None, None))[:2] != (entry.title, entry.text)
+        ]
+
+    @staticmethod
+    def _score_notes(
+        rules: KnowledgeNoteRules,
+        note: KnowledgeEntry,
+        rows: list[tuple[str, str, str | None, str]],
+        scored: _NoteScores,
+    ) -> None:
+        assert rules.similar is not None
+        matches = rules.similar.scores(note, rows)
+        for (entry_id, _, title, text), match in zip(rows, matches, strict=True):
+            scored[entry_id] = (title, text, None if match is None else match[0])
+
+    def _require_note_rules(
+        self,
+        rules: KnowledgeNoteRules,
+        note: KnowledgeEntry,
+        previous: KnowledgeEntry | None,
+        scope: KnowledgeAccessScope,
+        scored: _NoteScores,
+        now: datetime,
+    ) -> None:
+        for check in note_checks(rules, note, previous, now=now):
+            entries = self._note_check_entries(check, scope, now)
+            if check.cap is not None:
+                check.require_room(sum(1 for _ in entries))
+                continue
+            # The last pass left every one of these scored. Only the score is remembered:
+            # which entries count, and their status, are as they are now.
+            best: _Match | None = None
+            for entry in entries:
+                score = scored[entry.id][2]
+                if score is not None:
+                    match = _match(score, entry.id, entry.status)
+                    best = match if best is None else min(best, match)
+            check.require_none(best)
+
     @runtime_knowledge_operation("modify")
     async def publish_maintenance_proposal(
         self,
@@ -968,6 +1154,10 @@ class InMemoryKnowledgeStore(KnowledgeStore):
         )
         operation = "publish_maintenance_proposal"
         _require_knowledge_entry_access(scope, copied_entry, operation=operation)
+        if self._maintenance_proposal_was_erased(
+            copied_proposal.id, access_scope=scope, operation=operation
+        ):
+            raise KnowledgeMaintenanceProposalPublicationConflict(PROPOSAL_ERASED)
         existing_record = self._maintenance_proposal_publications.get(operation_id)
         if existing_record is not None:
             snapshot = self._maintenance_proposal_publication_access.get(operation_id)
@@ -1146,6 +1336,7 @@ class InMemoryKnowledgeStore(KnowledgeStore):
         *,
         successor: KnowledgeEntry,
         operation: str,
+        material: tuple[list[KnowledgeChunk], list[KnowledgeEvidence]] | None = None,
     ) -> None:
         replacement_revision = self._maintenance_proposal_replacement_revisions.get(current.id)
         if replacement_revision is None:
@@ -1183,18 +1374,141 @@ class InMemoryKnowledgeStore(KnowledgeStore):
             if current.revision > replacement_revision:
                 return
         elif decision is not None and decision.kind is KnowledgeMaintenanceDecisionKind.REJECT:
-            if (
-                operation in {"delete_entry", "transition_entry_status"}
-                and (current.status, successor.status)
-                in _KNOWLEDGE_REJECTED_REPLACEMENT_RETIREMENT_TRANSITIONS
+            if material is not None:
+                chunks, evidence = material
+                if records_only_a_rejection(
+                    current,
+                    successor,
+                    current_chunks=self._chunks.get((current.id, current.revision), []),
+                    chunks=chunks,
+                    current_evidence=self._evidence.get((current.id, current.revision), []),
+                    evidence=evidence,
+                ):
+                    return
+            elif _maintenance_rules._retires_rejected_replacement(
+                current, successor, operation=operation
             ):
                 return
             raise KnowledgeMaintenanceConflict("rejected_replacement_lifecycle_owned")
         raise KnowledgeMaintenanceConflict("pending_replacement_lifecycle_owned")
 
-    def _require_maintenance_replacement_history_preserved(self, entry_id: str) -> None:
-        if entry_id in self._maintenance_proposal_replacement_revisions:
-            raise KnowledgeMaintenanceConflict("maintenance_replacement_history_owned")
+    def _maintenance_proposals_to_erase(
+        self, entry_id: str
+    ) -> list[tuple[KnowledgeMaintenanceErasure, _KnowledgeMaintenanceAccessSnapshot]]:
+        """The records that replace the proposals whose replacement is ``entry_id``."""
+
+        records = []
+        for proposal in self._maintenance_proposals.values():
+            if proposal.replacement.entry_id != entry_id:
+                continue
+            publication = self._maintenance_proposal_operation_by_id.get(proposal.id)
+            operation = self._maintenance_operation_by_proposal.get(proposal.id)
+            decision = None if operation is None else self._maintenance_decisions.get(operation)
+            receipt = None if operation is None else self._maintenance_receipts.get(operation)
+            snapshot = (
+                self._maintenance_proposal_publication_access.get(publication)
+                if publication is not None
+                else None
+                if operation is None
+                else self._maintenance_access.get(operation)
+            )
+            if snapshot is None or (operation is not None and (decision is None or not receipt)):
+                raise KnowledgeMaintenanceConflict("malformed_proposal_publication")
+            records.append(
+                (
+                    erased_maintenance_proposal(
+                        proposal,
+                        None if decision is None or receipt is None else (decision, receipt),
+                        erased_at=self._clock(),
+                    ),
+                    snapshot,
+                )
+            )
+        return records
+
+    def _may_erase_left_proposals(
+        self,
+        entry_id: str,
+        proposals: list[tuple[KnowledgeMaintenanceErasure, _KnowledgeMaintenanceAccessSnapshot]],
+        *,
+        expected_revision: int,
+        scope: KnowledgeAccessScope,
+    ) -> bool:
+        removed = next(
+            (
+                change
+                for change in reversed(self._changes)
+                if change.entry_id == entry_id
+                and change.kind in (KnowledgeChangeKind.HARD_DELETED, KnowledgeChangeKind.EXPIRED)
+            ),
+            None,
+        )
+        return may_erase_left_proposals(
+            entry_id,
+            [snapshot for _, snapshot in proposals],
+            removed_revision=None if removed is None else removed.entry_revision,
+            removal_visible=removed is not None
+            and _knowledge_scope_allows_change(
+                scope, removed, self._change_access.get(removed.sequence, ())
+            ),
+            expected_revision=expected_revision,
+            scope=scope,
+        )
+
+    def _erase_maintenance_proposals(
+        self,
+        records: list[tuple[KnowledgeMaintenanceErasure, _KnowledgeMaintenanceAccessSnapshot]],
+    ) -> None:
+        for erasure, snapshot in records:
+            proposal_id = erasure.proposal_id
+            self._maintenance_proposals.pop(proposal_id, None)
+            publication = self._maintenance_proposal_operation_by_id.pop(proposal_id, None)
+            if publication is not None:
+                self._maintenance_proposal_publications.pop(publication, None)
+                self._maintenance_proposal_publication_access.pop(publication, None)
+                self._maintenance_proposal_replacement_revisions.pop(
+                    erasure.replacement.entry_id, None
+                )
+                self._maintenance_proposal_id_by_replacement_entry.pop(
+                    erasure.replacement.entry_id, None
+                )
+            route = self._maintenance_governance_route_by_proposal.pop(proposal_id, None)
+            if route is not None:
+                self._maintenance_governance_routes.pop(route, None)
+                self._maintenance_governance_route_access.pop(route, None)
+            decision = self._maintenance_operation_by_proposal.pop(proposal_id, None)
+            if decision is not None:
+                self._maintenance_decisions.pop(decision, None)
+                self._maintenance_receipts.pop(decision, None)
+                self._maintenance_access.pop(decision, None)
+            self._maintenance_erasures[proposal_id] = (erasure, snapshot)
+
+    def _maintenance_proposal_was_erased(
+        self, proposal_id: str, *, access_scope: KnowledgeAccessScope, operation: str
+    ) -> bool:
+        erased = self._maintenance_erasures.get(proposal_id)
+        if erased is None:
+            return False
+        if not _knowledge_scope_allows_maintenance_access_snapshot(access_scope, erased[1]):
+            raise KnowledgeAccessDenied(operation)
+        return True
+
+    @runtime_knowledge_operation("read")
+    async def read_maintenance_erasures(
+        self,
+        *,
+        entry_id: str | None = None,
+        proposal_id: str | None = None,
+        access_scope: KnowledgeAccessScope | None = None,
+    ) -> list[KnowledgeMaintenanceErasure]:
+        scope = self._operation_access_scope(access_scope)
+        require_one_erasure_key(entry_id=entry_id, proposal_id=proposal_id)
+        return erasures_in_order(
+            erasure
+            for erasure, snapshot in self._maintenance_erasures.values()
+            if (erasure.replacement.entry_id == entry_id or erasure.proposal_id == proposal_id)
+            and _knowledge_scope_allows_maintenance_access_snapshot(scope, snapshot)
+        )
 
     def _append_revision(
         self,
@@ -1297,6 +1611,15 @@ class InMemoryKnowledgeStore(KnowledgeStore):
             )
         if occupied_entry_ids:
             raise KnowledgeEvidenceConflict(operation)
+
+    def _keep_erasure(self, entry_id: str, note: tuple[str | None, str | None] | None) -> None:
+        """Keep who erased the entry and why with its latest change, the one that removed it."""
+
+        if note is None:
+            return
+        change = next((c for c in reversed(self._changes) if c.entry_id == entry_id), None)
+        if change is not None:
+            self._erasures.setdefault(change.sequence, note)
 
     def _prepare_change(
         self,
@@ -1671,7 +1994,9 @@ class InMemoryKnowledgeStore(KnowledgeStore):
         )
         current_chunks = self._chunks.get((current.id, current.revision), [])
         current_evidence = self._evidence.get((current.id, current.revision), [])
-        if list(request.chunks) != current_chunks or list(request.evidence) != current_evidence:
+        if list(request.chunks) != current_chunks or list(
+            request.evidence
+        ) != _evidence_an_activation_binds(current_evidence):
             raise KnowledgeActivationConflict("candidate_material_mismatch")
         activated = current.model_copy(
             update={
@@ -2210,6 +2535,10 @@ class InMemoryKnowledgeStore(KnowledgeStore):
         if scope != copied.request.access_scope:
             raise KnowledgeAccessDenied("record_maintenance_governance_route")
         proposal = copied.request.proposal
+        if self._maintenance_proposal_was_erased(
+            proposal.id, access_scope=scope, operation="record_maintenance_governance_route"
+        ):
+            raise KnowledgeMaintenanceConflict(PROPOSAL_ERASED)
         publication_operation = self._maintenance_proposal_operation_by_id.get(proposal.id)
         if publication_operation != copied.request.publication_operation_id:
             raise KnowledgeMaintenanceConflict("proposal_publication_mismatch")
@@ -2423,6 +2752,10 @@ class InMemoryKnowledgeStore(KnowledgeStore):
             decision,
         )
         operation = "apply_maintenance_decision"
+        if self._maintenance_proposal_was_erased(
+            proposal.id, access_scope=scope, operation=operation
+        ):
+            raise KnowledgeMaintenanceConflict(PROPOSAL_ERASED)
         publication_operations: set[str] = set()
         publication_operation = self._maintenance_proposal_operation_by_id.get(proposal.id)
         if publication_operation is not None:
@@ -3027,6 +3360,36 @@ class InMemoryKnowledgeStore(KnowledgeStore):
             limit=limit,
         )
 
+    @runtime_knowledge_operation("read")
+    async def read_removals(
+        self, entry_id: str, *, access_scope: KnowledgeAccessScope | None = None
+    ) -> list[KnowledgeRemoval]:
+        scope = self._operation_access_scope(access_scope)
+        entry_id = _knowledge_entry_id(entry_id)
+        removals = []
+        for change in self._changes:
+            if (
+                change.entry_id != entry_id
+                or change.kind
+                not in (KnowledgeChangeKind.HARD_DELETED, KnowledgeChangeKind.EXPIRED)
+                or not _knowledge_scope_allows_change(
+                    scope, change, self._change_access.get(change.sequence, ())
+                )
+            ):
+                continue
+            erased_by, reason = self._erasures.get(change.sequence, (None, None))
+            removals.append(
+                KnowledgeRemoval(
+                    entry_id=entry_id,
+                    entry_revision=change.entry_revision,
+                    kind=change.kind,
+                    removed_at=change.committed_at,
+                    erased_by=erased_by,
+                    reason=reason,
+                )
+            )
+        return removals
+
     @runtime_knowledge_operation("modify")
     async def claim_change(
         self,
@@ -3589,12 +3952,14 @@ class InMemoryKnowledgeStore(KnowledgeStore):
     ) -> KnowledgeListResult:
         scope = self._review_read_access_scope(access_scope)
         knowledge_query = copy_knowledge_list_query(query)
+        turned_down = self._turned_down() if knowledge_query.rejected else None
         entries = [
             entry
             for entry_id in self._entries
             if (entry := self._current_entry(entry_id)) is not None
             if _knowledge_scope_allows_entry(scope, entry)
             if _query_rules._entry_matches_list_query(entry, knowledge_query)
+            if turned_down is None or entry_id in turned_down
         ]
         entries.sort(
             key=lambda entry: (

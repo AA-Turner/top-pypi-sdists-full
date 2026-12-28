@@ -37,6 +37,9 @@ def serialize_field(field: T.Any) -> str:
         return "".join([serialize_field(item) for item in field])
 
     if isinstance(field, list):
+        if not field:
+            return '_'
+
         if len(field[0]) != 2:
             raise ParseException("Can't serialize '{}', invalid format".format(field))
         return "|".join([serialize_field(value) + ":" + str(key) for key, value in field])
@@ -48,7 +51,8 @@ def serialize(tokenlist: 'TokenList') -> str:
 
     if tokenlist.metadata:
         for key, value in tokenlist.metadata.items():
-            if value:
+            # Zero is a value too, like a sent_id that was set by counting from 0.
+            if value or value == 0:
                 line = f"# {key} = {value}"
             else:
                 line = f"# {key}"

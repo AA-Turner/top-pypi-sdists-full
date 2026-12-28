@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import binascii
 import contextlib
+import functools
 import json
 import logging
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
@@ -85,15 +86,21 @@ from cayu.runtime import _runtime_records as runtime_records
 from cayu.runtime import _tool_call_replay as tool_call_replay
 from cayu.runtime import _tool_execution as tool_execution
 from cayu.runtime import _tool_round_recovery as tool_round_recovery
+from cayu.runtime._abandoned_session_recovery import orphan_reconciliation_mark
 from cayu.runtime._abandoned_tool_result_publication import (
     AbandonedToolResults,
     publish_abandoned_tool_results,
 )
+from cayu.runtime._completed_producer_turn import recovery_saved_completed_turn
 from cayu.runtime._continuation_task_failure import (
     ApprovalTaskFailureIdentity,
     approval_task_failure_payload,
     approval_task_recovery_terminalization_request,
+    closed_approval_failure_identity,
+    closed_approval_failure_is_unfinished,
+    closed_approval_task_id,
     load_direct_task_failure_replay,
+    load_durable_approval_failure_event,
     provider_operation_task_failure_payload,
     runtime_task_terminalization_idempotency_key,
 )
@@ -117,12 +124,14 @@ from cayu.runtime._durable_tool_round import (
     DeferredInteractionInput,
 )
 from cayu.runtime._environment_lifecycle import (
+    EnvironmentBindingFinalizeResult,
     EnvironmentLifecycle,
 )
 from cayu.runtime._event_writer import (
     RuntimeEventWriter,
 )
 from cayu.runtime._execution_profile_continuation import ExecutionProfileContinuation
+from cayu.runtime._failure_ownership import live_failure_owner
 from cayu.runtime._foreground_subagent_recovery import ForegroundSubagentRecoveryRequired
 from cayu.runtime._interruption_coordinator import _PENDING_SESSION_INTERRUPT_CHECKPOINT_KEY
 from cayu.runtime._invocation_lifecycle import (
@@ -136,7 +145,6 @@ from cayu.runtime._model_completion_contracts import (
 )
 from cayu.runtime._model_completion_recovery import (
     ModelCompletionRecovery,
-    published_pending_tool_round,
 )
 from cayu.runtime._pending_profile_adoption import CLOSED_APPROVAL_REPLAY_DEFERRED_CLASSES
 from cayu.runtime._pending_tool_round_recovery import (
@@ -178,6 +186,7 @@ from cayu.runtime._session_abandonment import (
     STRANDED_APPROVAL_DENIAL_REASON,
     abandoned_session_from_checkpoint,
     abandoned_session_record,
+    held_work,
     stranded_approval_denial,
     stranded_approval_failure_event,
 )
@@ -192,11 +201,19 @@ from cayu.runtime._session_finalization import (
     _recovery_task_event,
 )
 from cayu.runtime._session_task_lifecycle import SessionTaskLifecycle
+from cayu.runtime._stopped_turn_copy_back import (
+    copied_back_outcome,
+    copy_back_is_done,
+    record_stopped_turn_copy_back,
+)
 from cayu.runtime._structured_output_tool_round import has_recoverable_structured_output_round
 from cayu.runtime._task_store_operation_boundary import (
     task_store_interrupted_handoff_capability_is_complete,
 )
-from cayu.runtime._terminal_event_publication import _bind_terminal_event_to_run_operation
+from cayu.runtime._terminal_event_publication import (
+    TerminalEventPublication,
+    _bind_terminal_event_to_run_operation,
+)
 from cayu.runtime._terminal_evidence_finalization import (
     _RECOVERY_RESUMABLE_SESSION_STATUSES,
     TerminalEvidenceFinalization,
@@ -282,12 +299,13 @@ from cayu.sessions._invocation_terminal_decision import (
 )
 from cayu.sessions._model_stage import ActiveModelCompletionStage, ModelCompletionStage
 from cayu.sessions._paired_writes import OUTCOME_SESSION_STATUS, owed_decision_of_status
-from cayu.sessions._run_identity import session_task_id
 from cayu.sessions._runtime_publication import RuntimePublicationReceipt
 from cayu.sessions._terminal_evidence import (
+    _INTERRUPTION_TYPE_OPERATOR_REQUESTED,
     _INTERRUPTION_TYPE_RUNTIME_INTERRUPTED,
     _INTERRUPTION_TYPE_TOOL_APPROVAL_REQUIRED,
     _INTERRUPTION_TYPE_USER_INPUT_REQUIRED,
+    INTERRUPTION_REASON_PRODUCER_COMPLETED,
     _session_run_operation_from_checkpoint,
 )
 from cayu.sessions.authority import SessionRunFenced
@@ -404,28 +422,14 @@ class _ClosedApprovalAwaitingModel:
     receipt: RuntimePublicationReceipt
     identity: ApprovalTaskFailureIdentity
 
-    def task_id(self, session: Session, stage: ModelCompletionStage | None) -> str | None:
-        """Recover the attachment from the round the model published before the pause."""
-
-        if stage is None or stage.publication is None:
-            return session_task_id(session)
-        # Closing clears the live round. Its original publication still names the
-        # task of this turn, which may have attached after session creation.
-        publication = stage.publication
-        source_round = published_pending_tool_round(publication)
-        if (
-            source_round is None
-            or publication.interaction_id != self.close_event.interaction_id
-            or not pending_rounds.pending_tool_round_identity(source_round).matches_payload(
-                self.receipt.intent
-            )
-        ):
-            raise RuntimeError("Closed approval conflicts with its published tool round.")
-        return source_round.task_id
+    @property
+    def task_id(self) -> str | None:
+        return closed_approval_task_id(self.receipt.intent)
 
 
 # The coordinator's closed-approval failure path (``_finish_closed_approval_failure``).
 _ClosedApprovalFailure = Callable[..., AsyncGenerator[Event, None]]
+_OwedApprovalHooks = Callable[[Session], Awaitable[list[Event]]]
 
 
 _RetainedWork = tuple[
@@ -558,11 +562,27 @@ def _recovered_wake_payload(wake: PendingSessionWake) -> dict[str, Any]:
 
 
 def _require_undecided_orphan(
-    _session: Session, checkpoint: dict[str, Any] | None
+    session: Session, checkpoint: dict[str, Any] | None, *, owes_nothing: str | None = None
 ) -> dict[str, Any] | None:
-    """Leave an elected terminal outcome to the invocation's own recovery path."""
+    """Leave an elected terminal outcome to the invocation's own recovery path.
 
-    if invocation_terminal_decision_from_checkpoint(checkpoint) is not None:
+    ``owes_nothing`` names the one published stop that proved it owes no copy-back.
+    """
+
+    settled = settled_invocation_terminal_decision_from_checkpoint(checkpoint)
+    if (
+        invocation_terminal_decision_from_checkpoint(checkpoint) is not None
+        or (
+            _stop_followed_its_close(session, checkpoint)
+            and (settled is None or settled.terminal_event_id != owes_nothing)
+        )
+        or (
+            # A stop that waits for a copy-back, which its environment has to make.
+            session.status is SessionStatus.INTERRUPTING
+            and completion_finalization.PENDING_COMPLETION_FINALIZATION_CHECKPOINT_KEY
+            in (checkpoint or {})
+        )
+    ):
         raise SessionStatusConflict(
             "A terminal outcome has already been elected; recover the session with its "
             "environment and provider registered."
@@ -585,9 +605,8 @@ def _records_stop_of_invocation(
 ) -> bool:
     """Whether an interrupting session holds its own invocation's decided stop.
 
-    The stop must still close that invocation's open interaction, which ordinary
-    recovery requires too. Once the interaction has closed, only the run epoch that
-    decided the stop can publish it, and the recovery claim replaces that epoch.
+    The stop must still close that invocation's open interaction. One decided after the
+    interaction closed is recovered only under the profile that decided it.
     """
 
     decision = invocation_terminal_decision_from_checkpoint(checkpoint)
@@ -607,6 +626,52 @@ def _records_stop_of_invocation(
             execution_profile_fingerprint=active_profile.profile.fingerprint,
         )
     )
+
+
+def _stop_followed_its_close(session: Session, checkpoint: dict[str, Any] | None) -> bool:
+    """Whether an unfinished stop was decided once its turn's interaction had closed."""
+
+    decision = invocation_terminal_decision_from_checkpoint(
+        checkpoint
+    ) or settled_invocation_terminal_decision_from_checkpoint(checkpoint)
+    return (
+        session.status is SessionStatus.INTERRUPTING
+        and decision is not None
+        and decision.interaction_event_id is None
+    )
+
+
+def _closed_interaction_of_stop(
+    session: Session,
+    checkpoint: dict[str, Any] | None,
+    active_profile: ActiveInvocationExecutionProfile | None,
+) -> str | None:
+    """The interaction event that closed before this invocation's unfinished stop.
+
+    The stop may be decided only, or already published with just the terminal status
+    missing.
+    """
+
+    decision = invocation_terminal_decision_from_checkpoint(
+        checkpoint
+    ) or settled_invocation_terminal_decision_from_checkpoint(checkpoint)
+    if (
+        session.status is not SessionStatus.INTERRUPTING
+        or active_profile is None
+        or decision is None
+        or decision.outcome is not InvocationTerminalOutcome.INTERRUPTED
+        or decision.interaction_event_id is not None
+        or not invocation_terminal_decision_matches_recovery_profile(
+            decision,
+            session_id=session.id,
+            session_instance_id=session.instance_id,
+            current_run_epoch=session.run_epoch,
+            interaction_id=active_profile.interaction_id,
+            execution_profile_fingerprint=active_profile.profile.fingerprint,
+        )
+    ):
+        return None
+    return decision.predecessor_interaction_event_id
 
 
 def _retain_abandoned_unreplayable_tool_round(
@@ -868,11 +933,18 @@ class IncompleteSessionRecovery:
         self._workspace_observation_recovery = workspace_observation_recovery
         self.terminal_finalization = terminal_finalization
         self._finish_closed_approval_failure: _ClosedApprovalFailure | None = None
+        self._terminal_events: TerminalEventPublication | None = None
 
-    def bind_closed_approval_failure(self, finish: _ClosedApprovalFailure) -> None:
-        """Settle a closed approval the profile refuses through its owner's failure path."""
+    def bind_closed_approval_failure(
+        self,
+        finish: _ClosedApprovalFailure,
+        *,
+        terminal_events: TerminalEventPublication,
+    ) -> None:
+        """Settle a closed approval's failure, and its hooks, through their owners."""
 
         self._finish_closed_approval_failure = finish
+        self._terminal_events = terminal_events
 
     def session_is_inactive(self, session: Session, *, inactive_for_seconds: int) -> bool:
         """Apply the recovery grace window using the configured runtime clock."""
@@ -1803,7 +1875,9 @@ class IncompleteSessionRecovery:
             mutation_admitted = True
 
         async def recover_owned(target: Session) -> IncompleteSessionRecoveryResult:
-            return await self._recover_incomplete_session_owned(
+            hook_events: list[Event] = []
+            result = await self._recover_incomplete_session_owned(
+                approval_hook_events=hook_events,
                 recover_abandoned_model=recover_abandoned_model,
                 abandon_unknown_tool_effects=abandon_unknown_tool_effects,
                 execution_to_wait=execution_to_wait,
@@ -1825,6 +1899,23 @@ class IncompleteSessionRecovery:
                 participant_context=participant_context,
                 interrupt_for_manual_tool_recovery=interrupt_for_manual_tool_recovery,
                 on_unvalidated_recorded_stop=on_unvalidated_recorded_stop,
+            )
+            if not hook_events:
+                return result
+            return result.model_copy(
+                update={
+                    "actions": (
+                        IncompleteSessionRecoveryAction.FAILED,
+                        *(
+                            action
+                            for action in result.actions
+                            if action is not IncompleteSessionRecoveryAction.SKIPPED_TERMINAL
+                        ),
+                    ),
+                    "events": (*hook_events, *result.events),
+                    "message": "Ran the hooks that the failure after the closed tool approval "
+                    f"still had. {result.message}",
+                }
             )
 
         # All recovery entrances retain the same environment scope and admission
@@ -2025,6 +2116,7 @@ class IncompleteSessionRecovery:
         self,
         *,
         session: Session,
+        approval_hook_events: list[Event],
         inactive_for_seconds: int | None,
         reason: str,
         metadata: dict[str, Any],
@@ -2090,55 +2182,32 @@ class IncompleteSessionRecovery:
             raise RuntimeError("Zero-work interruption authority changed before publication.")
 
         checkpoint = await self._session_store.load_checkpoint(session.id)
-        if (
-            session.status is SessionStatus.FAILED
-            and self._session_store.supports_session_execution
-        ):
-            from cayu.runtime._environment_lifecycle import process_retains_environment_cleanup
-            from cayu.runtime._session_control import process_has_active_session
-            from cayu.runtime._session_execution_presence import process_owner_id
-
-            # A published linked failure reads as terminal to the public
-            # projection while its owner may still be fanning it out or running
-            # AFTER_SESSION_FAILED hooks. Replaying it would release that live
-            # owner's invocation, so a live owner's failure is left to it. Another
-            # process's owner is live while its lease lasts; an owner in this
-            # process is live only while an application here still runs the
-            # session, since presence outlasts a run that ended unreleased.
-            # Environment cleanup another application here is still running, for
-            # its run or its own recovery, is active work too. This application's
-            # own cleanup is coordinated by its recovery.
-            owner = await self._session_store._inspect_session_execution_owner(session.id)
-            owner_is_current = owner.state == "executing" and owner.run_epoch == session.run_epoch
-            if owner_is_current and process_retains_environment_cleanup(
-                session.id, excluding=self._environment_lifecycle
-            ):
-                return IncompleteSessionRecoveryResult(
-                    session_id=session.id,
-                    previous_status=previous_status,
-                    status=session.status,
-                    actions=(IncompleteSessionRecoveryAction.SKIPPED_ACTIVE,),
-                    message=(
-                        "Another application in this process is still cleaning up the "
-                        "session's environment."
-                    ),
-                )
-            if owner_is_current and (
-                owner.owner_id != process_owner_id() or process_has_active_session(session.id)
-            ):
-                if owner.lease_expires_at is None:
-                    raise RuntimeError("Executing session presence lacks its lease expiry.")
-                return IncompleteSessionRecoveryResult(
-                    session_id=session.id,
-                    previous_status=previous_status,
-                    status=session.status,
-                    actions=(IncompleteSessionRecoveryAction.SKIPPED_EXECUTION_OWNER,),
-                    execution_lease_expires_at=owner.lease_expires_at,
-                    message=(
-                        "Session execution owner is still finishing its failure; its lease "
-                        f"is active until {owner.lease_expires_at.isoformat()}."
-                    ),
-                )
+        # A published linked failure reads as terminal to the public projection while
+        # its owner may still be fanning it out or running AFTER_SESSION_FAILED hooks.
+        # Replaying it would release that live owner's invocation.
+        failure_owner = await live_failure_owner(
+            self._session_store, session, environment_lifecycle=self._environment_lifecycle
+        )
+        if failure_owner is not None:
+            lease = failure_owner.lease_expires_at
+            return IncompleteSessionRecoveryResult(
+                session_id=session.id,
+                previous_status=previous_status,
+                status=session.status,
+                actions=(
+                    IncompleteSessionRecoveryAction.SKIPPED_ACTIVE
+                    if lease is None
+                    else IncompleteSessionRecoveryAction.SKIPPED_EXECUTION_OWNER,
+                ),
+                execution_lease_expires_at=lease,
+                message=(
+                    "Another application in this process is still cleaning up the "
+                    "session's environment."
+                    if lease is None
+                    else "Session execution owner is still finishing its failure; its lease "
+                    f"is active until {lease.isoformat()}."
+                ),
+            )
         recovered_runtime_failure = (
             await self._session_tasks.recover_committed_runtime_task_failure(
                 session,
@@ -2207,6 +2276,18 @@ class IncompleteSessionRecovery:
             )
         pending_provider_interrupt = _provider_cancellation_interrupt_payload(checkpoint)
         active_invocation_profile = active_invocation_execution_profile_from_checkpoint(checkpoint)
+        stop_owes_copy_back = (
+            pending_completion_finalization is not None
+            and session.status is SessionStatus.INTERRUPTING
+            and session.status
+            in completion_finalization.completion_finalization_statuses(
+                pending_completion_finalization
+            )
+        )
+        if stop_owes_copy_back:
+            # The lost worker or an earlier recovery did not finish it. It goes with the
+            # stop, whose own checks apply.
+            pending_completion_finalization = None
         if active_invocation_profile is None and invocation_lifecycle_receipt_history_present(
             checkpoint
         ):
@@ -2414,6 +2495,10 @@ class IncompleteSessionRecovery:
             session.id
         )
         terminal_repair_required = False
+        # A closed approval's failure that is not published yet: its task may still run.
+        approval_failure_unpublished = False
+        # The hooks that a published one still owes; they run only once recovery may write.
+        owed_approval_hooks: _OwedApprovalHooks | None = None
         terminal_binding_finalization = None
         if session.status in _RECOVERY_RESUMABLE_SESSION_STATUSES:
             terminal_repair = await self.terminal_finalization.repair_required(
@@ -2439,6 +2524,30 @@ class IncompleteSessionRecovery:
                 session.status is SessionStatus.FAILED
                 and abandoned_session_from_checkpoint(checkpoint) is not None
             )
+            if (
+                session.status is SessionStatus.FAILED
+                and not abandoned
+                and owed_terminal_decision is None
+                and active_invocation_profile is not None
+            ):
+                failed_approval = await self._closed_approval_awaiting_model(
+                    session, interaction_id=active_invocation_profile.interaction_id
+                )
+                if failed_approval is not None:
+                    approval_failure_unpublished = await closed_approval_failure_is_unfinished(
+                        self._session_store,
+                        session=session,
+                        identity=failed_approval.identity,
+                        closure_event=failed_approval.close_event,
+                    )
+                    if not approval_failure_unpublished:
+                        owed_approval_hooks = await self._owed_approval_failure_hooks(
+                            session, checkpoint, failed_approval
+                        )
+                    else:
+                        # A generic failure event would replace the approval's own and
+                        # leave its task running, with nothing left to finish it by.
+                        terminal_repair_required = False
             if not has_pending_work and active_invocation_profile is not None:
                 # Invocation release does not dispose a saved environment.
                 # Inspect that exact binding even when an unavailable-environment
@@ -2495,8 +2604,11 @@ class IncompleteSessionRecovery:
                     required_run_epoch=session.run_epoch,
                 )
             if not terminal_repair and not has_pending_work:
-                if active_invocation_profile is not None and not (
-                    active_invocation_execution_profile_is_released(
+                # Owed hooks run under a claim also when another application released the
+                # run: only a claim keeps a new turn out while an old failure's hook runs.
+                if active_invocation_profile is not None and (
+                    owed_approval_hooks is not None
+                    or not active_invocation_execution_profile_is_released(
                         active_invocation_profile,
                         session_id=session.id,
                         run_epoch=session.run_epoch,
@@ -2508,6 +2620,8 @@ class IncompleteSessionRecovery:
                         inactive_for_seconds=inactive_for_seconds,
                         previous_status=previous_status,
                         execution_profile_snapshot=active_invocation_profile,
+                        owed_hooks=owed_approval_hooks,
+                        hook_events=approval_hook_events,
                     )
                 return IncompleteSessionRecoveryResult(
                     session_id=session.id,
@@ -2547,7 +2661,13 @@ class IncompleteSessionRecovery:
                 status=session.status,
                 actions=(IncompleteSessionRecoveryAction.SKIPPED_UNREGISTERED_AGENT,),
                 events=(),
-                message=(f"Agent not registered: {session.agent_name!r}; session left untouched."),
+                message=f"Agent not registered: {session.agent_name!r}; session left untouched."
+                + (
+                    " It still owes the failure of its closed tool approval: recover it in an "
+                    "application that registers this agent."
+                    if approval_failure_unpublished
+                    else ""
+                ),
             )
         orphaned_work_without_environment = False
         try:
@@ -2632,6 +2752,10 @@ class IncompleteSessionRecovery:
                 )
                 and pending_provider_disposition is None
                 and pending_completion_finalization is None
+                and not stop_owes_copy_back
+                # A stop that followed its turn's close may still owe a workspace copy-back,
+                # which needs the environment and comes before the stop.
+                and not _stop_followed_its_close(session, checkpoint)
                 and post_action is None
                 and execution_to_wait is None
                 and not pending_allocations
@@ -2739,7 +2863,16 @@ class IncompleteSessionRecovery:
         execution_profile_snapshot = None
         budget_policy_snapshot: BudgetPolicy | None = None
         closed_approval: _ClosedApprovalAwaitingModel | None = None
-        published_stage: ModelCompletionStage | None = None
+        owes_approval_failure = False
+        # A failure that an approval already committed is published before this work:
+        # its own repair would publish another outcome and leave the task running.
+        environment_work_left = (
+            pending_completion_finalization is not None
+            or bool(pending_allocations)
+            or unsettled_environment_lifecycle
+        )
+        approval_failure: IncompleteSessionRecoveryResult | None = None
+        record_approval_refusal: Callable[[Session], Awaitable[None]] | None = None
         if requires_execution_profile:
             published_model = model_completion_publication.model_step_publication_from_checkpoint(
                 checkpoint
@@ -2753,10 +2886,7 @@ class IncompleteSessionRecovery:
                 # unadmitted, so subsequent writes still stop preflight.
                 # Real recovery settles first.
                 with contextlib.suppress(_RecoveryPreflightMutationRequired):
-                    (
-                        _,
-                        published_stage,
-                    ) = await self._model_completion_recovery.reconcile_published_model_budget(
+                    await self._model_completion_recovery.reconcile_published_model_budget(
                         session=session,
                         pointer=published_model,
                         before_mutation=admit_before_mutation,
@@ -2765,7 +2895,41 @@ class IncompleteSessionRecovery:
             pending_disposition = (
                 None if pending_provider_disposition is None else pending_provider_disposition[0]
             )
-            if pending_completion_finalization is not None or orphaned_work_without_environment:
+            if (
+                # A crash between the failed status and its event leaves it FAILED.
+                session.status in {SessionStatus.RUNNING, SessionStatus.FAILED}
+                and abandoned_session_from_checkpoint(checkpoint) is None
+                and active_invocation_profile is not None
+                and _work_attempt is None
+                and execution_to_wait is None
+                and pending_approval is None
+                and pending_user_input is None
+                and pending_tool_round is None
+                # A model call that was prepared but never started is settled afterwards.
+                and (active_model_completion is None or approval_failure_unpublished)
+                and post_action is None
+                and pending_provider_disposition is None
+                and not workspace_observations
+                and not orphaned_work_without_environment
+                and (session.status is SessionStatus.FAILED or not environment_work_left)
+            ):
+                closed_approval = await self._closed_approval_awaiting_model(
+                    session, interaction_id=active_invocation_profile.interaction_id
+                )
+                owes_approval_failure = closed_approval is not None and approval_failure_unpublished
+                if not owes_approval_failure and (
+                    environment_work_left or session.status is SessionStatus.FAILED
+                ):
+                    closed_approval = None
+            if approval_failure_unpublished and closed_approval is None:
+                raise SessionStatusConflict(
+                    "The session owes the failure of its closed tool approval, which this recovery "
+                    "cannot finish; left untouched. Call recover_incomplete_session in an "
+                    "application that registers what the session ran with."
+                )
+            if (
+                pending_completion_finalization is not None and not owes_approval_failure
+            ) or orphaned_work_without_environment:
                 # This recovery dispatches neither provider nor tools. Reuse
                 # the frozen invocation identity across process-local object
                 # replacement, then validate the current binding and target
@@ -2776,6 +2940,44 @@ class IncompleteSessionRecovery:
                     )
                 execution_profile_snapshot = active_invocation_profile
             else:
+                # The turn a stop followed has no open interaction left to require, only
+                # its close. The stop's status transition checks that close again.
+                closed_event_id = (
+                    None
+                    if active_model_completion is not None or any(retained_work)
+                    else _closed_interaction_of_stop(session, checkpoint, active_invocation_profile)
+                )
+                follows_closed_turn = closed_event_id is not None
+                stop_was_followed = follows_closed_turn and [
+                    record.event.id
+                    for record in await self._session_store.query_events(
+                        EventQuery(
+                            session_id=session.id,
+                            event_types=INTERACTION_LIFECYCLE_EVENT_TYPES,
+                            order_by=EventOrder.SEQUENCE_DESC,
+                            limit=1,
+                        )
+                    )
+                ] != [closed_event_id]
+                if (
+                    closed_event_id is not None
+                    and session.environment_name is not None
+                    and completion_finalization.pending_completion_finalization_from_checkpoint(
+                        checkpoint
+                    )
+                    is None
+                ):
+                    # Read before the claim: a store without receipts is refused here, while
+                    # the run epoch that lets a repeated stop finish this is still in place.
+                    try:
+                        await self._session_finalization.finalization_a_closed_turn_left(
+                            session, closed_event_id
+                        )
+                    except NotImplementedError as unsupported:
+                        raise RuntimeError(
+                            "This SessionStore cannot tell whether the stopped turn still owes "
+                            "a workspace copy-back."
+                        ) from unsupported
 
                 async def validate_continuation(
                     *,
@@ -2783,10 +2985,12 @@ class IncompleteSessionRecovery:
                     deferred_component_classes: frozenset[
                         ExecutionProfileComponentClass
                     ] = frozenset(),
+                    claimed: tuple[Session, dict[str, Any] | None] | None = None,
                 ):
+                    validated_session, validated_checkpoint = claimed or (session, checkpoint)
                     return await self._execution_profile_continuation.validate(
-                        session=session,
-                        checkpoint=checkpoint,
+                        session=validated_session,
+                        checkpoint=validated_checkpoint,
                         registered_agent=registered_agent,
                         registered_provider=registered_provider,
                         budget_policy=budget_policy_snapshot,
@@ -2797,13 +3001,18 @@ class IncompleteSessionRecovery:
                         ),
                         require_open_interaction=not (
                             execution_to_wait is not None
+                            or follows_closed_turn
                             or (
                                 active_model_completion is not None
                                 and active_model_completion.stage.purpose == "auxiliary-inference"
                                 and session.status in _RECOVERY_RESUMABLE_SESSION_STATUSES
                             )
                             or (
-                                (terminal_repair_required or bool(pending_allocations))
+                                (
+                                    terminal_repair_required
+                                    or approval_failure_unpublished
+                                    or bool(pending_allocations)
+                                )
                                 and session.status in _RECOVERY_RESUMABLE_SESSION_STATUSES
                             )
                             or pending_provider_disposition_effect_is_durable
@@ -2823,26 +3032,6 @@ class IncompleteSessionRecovery:
                         deferred_component_classes=deferred_component_classes,
                     )
 
-                if (
-                    # A crash between the failed status and its event leaves it FAILED.
-                    session.status in {SessionStatus.RUNNING, SessionStatus.FAILED}
-                    and abandoned_session_from_checkpoint(checkpoint) is None
-                    and active_invocation_profile is not None
-                    and _work_attempt is None
-                    and execution_to_wait is None
-                    and pending_approval is None
-                    and pending_user_input is None
-                    and pending_tool_round is None
-                    and active_model_completion is None
-                    and post_action is None
-                    and pending_provider_disposition is None
-                    and not workspace_observations
-                    and not pending_allocations
-                    and not unsettled_environment_lifecycle
-                ):
-                    closed_approval = await self._closed_approval_awaiting_model(
-                        session, interaction_id=active_invocation_profile.interaction_id
-                    )
                 from cayu.runtime._runtime_upgrade import (
                     invocation_runtime_changed,
                     is_takeover_of,
@@ -2874,8 +3063,14 @@ class IncompleteSessionRecovery:
                             and closed_approval is None
                         )
                     )
-                    # The model may continue: ordinary recovery owns the session.
-                    closed_approval = None
+                    if stop_was_followed:
+                        raise RuntimeError(
+                            "The recorded stop does not follow the session's latest "
+                            "interaction event."
+                        )
+                    if not owes_approval_failure:
+                        # The model may continue: ordinary recovery owns the session.
+                        closed_approval = None
                 except ExecutionProfileMismatchError as mismatch:
                     settles_closed_approval = (
                         closed_approval is not None
@@ -2886,7 +3081,13 @@ class IncompleteSessionRecovery:
                     if closed_approval is not None and not settles_closed_approval:
                         # A change the failure path itself reads: refuse as before.
                         closed_approval = None
-                        if record_profile_rejection and not upgrade_takeover:
+                        # An unpublished failure keeps no record of the refusal: this
+                        # application holds no claim, and the error names the change.
+                        if (
+                            record_profile_rejection
+                            and not upgrade_takeover
+                            and not owes_approval_failure
+                        ):
                             await validate_continuation(record_rejection=True)
                     # An abandoned or closed session never continues: its recovery
                     # only publishes terminal evidence and releases the environment
@@ -2909,14 +3110,17 @@ class IncompleteSessionRecovery:
                         and not finalizes_abandonment
                         and not finalizes_recorded_stop
                         and (
-                            not upgrade_takeover
+                            stop_was_followed
+                            or not upgrade_takeover
                             or tuple(mismatch.changed_component_classes)
                             != (ExecutionProfileComponentClass.RUNTIME,)
                         )
                     ):
                         if (
-                            upgrade_takeover or publishes_recorded_stop
-                        ) and record_profile_rejection:
+                            (upgrade_takeover or publishes_recorded_stop)
+                            and record_profile_rejection
+                            and not owes_approval_failure
+                        ):
                             await validate_continuation(record_rejection=True)
                         raise
                     if settles_closed_approval:
@@ -2928,8 +3132,18 @@ class IncompleteSessionRecovery:
                         if record_profile_rejection and not await self._rejection_recorded_after(
                             session.id, closed_approval.close_sequence
                         ):
-                            with contextlib.suppress(ExecutionProfileMismatchError):
-                                await validate_continuation(record_rejection=True)
+
+                            async def record_refusal(claimed: Session) -> None:
+                                with contextlib.suppress(ExecutionProfileMismatchError):
+                                    await validate_continuation(
+                                        record_rejection=True,
+                                        claimed=(
+                                            claimed,
+                                            await self._session_store.load_checkpoint(claimed.id),
+                                        ),
+                                    )
+
+                            record_approval_refusal = record_refusal
                         execution_profile_snapshot = await validate_continuation(
                             record_rejection=False,
                             deferred_component_classes=CLOSED_APPROVAL_REPLAY_DEFERRED_CLASSES,
@@ -2966,12 +3180,13 @@ class IncompleteSessionRecovery:
                         message="Session recovery authority changed during profile inspection.",
                     )
             if pending_completion_finalization is not None:
-                expected_terminal_status = (
-                    SessionStatus.INTERRUPTED
-                    if pending_completion_finalization["outcome"] == "interrupted"
-                    else SessionStatus.FAILED
-                )
-                if session.status not in {SessionStatus.RUNNING, expected_terminal_status}:
+                if (
+                    session.status is not SessionStatus.RUNNING
+                    and session.status
+                    not in completion_finalization.completion_finalization_statuses(
+                        pending_completion_finalization
+                    )
+                ):
                     raise RuntimeError(
                         "Pending finalization conflicts with the original terminal outcome."
                     )
@@ -2987,10 +3202,10 @@ class IncompleteSessionRecovery:
                     != pending_completion_finalization["execution_profile_fingerprint"]
                 ):
                     raise RuntimeError("Pending completion finalization execution profile changed.")
-        approval_task_id = None
         if closed_approval is not None:
-            approval_task_id = closed_approval.task_id(session, published_stage)
-            blocking_lease = await self._closed_approval_blocking_lease(session, approval_task_id)
+            blocking_lease = await self._closed_approval_blocking_lease(
+                session, closed_approval.task_id
+            )
             if blocking_lease is not None:
                 deadline, message = blocking_lease
                 return IncompleteSessionRecoveryResult(
@@ -3088,6 +3303,8 @@ class IncompleteSessionRecovery:
                 inactive_for_seconds=inactive_for_seconds,
                 execution_profile_snapshot=execution_profile_snapshot,
                 target_status=SessionStatus.RUNNING if execution_to_wait is not None else None,
+                # A turn that came and went meanwhile makes the failure an old one.
+                required_run_epoch=(None if owed_approval_hooks is None else session.run_epoch),
                 checkpoint_transform=(
                     transfer_recovery_checkpoint
                     if post_action_transfer is not None
@@ -3132,20 +3349,26 @@ class IncompleteSessionRecovery:
 
             async def recover_claimed_session() -> IncompleteSessionRecoveryResult:
                 nonlocal registered_environment, invocation_context, command_recovery_context
+                nonlocal approval_failure
                 assert claim is not None
                 recovery_session = claim.session
+                if owed_approval_hooks is not None:
+                    approval_hook_events.extend(await owed_approval_hooks(claim.session))
                 if closed_approval is not None:
                     if invocation_context is None:
                         raise RuntimeError("Closed approval recovery lost invocation authority.")
-                    return await self._settle_closed_approval_failure(
+                    if record_approval_refusal is not None:
+                        await record_approval_refusal(claim.session)
+                    approval_failure = await self._settle_closed_approval_failure(
                         session=claim.session,
                         closed_approval=closed_approval,
-                        task_id=approval_task_id,
                         previous_status=previous_status,
                         registered_agent=registered_agent,
                         registered_environment=registered_environment,
                         invocation_context=invocation_context,
                     )
+                    if not environment_work_left and active_model_completion is None:
+                        return approval_failure
                 if orphaned_work_without_environment:
                     if invocation_context is None:
                         raise RuntimeError("Lost-work settlement has no invocation authority.")
@@ -3631,9 +3854,30 @@ class IncompleteSessionRecovery:
                     deep=True,
                 )
 
-            return await self._recovery_ownership.run_with_heartbeat(
+            recovery_result = await self._recovery_ownership.run_with_heartbeat(
                 claim=claim,
                 recovery=recover_claimed_session,
+            )
+            if approval_failure is None or recovery_result is approval_failure:
+                return recovery_result
+            return recovery_result.model_copy(
+                update={
+                    "actions": tuple(
+                        dict.fromkeys(
+                            (
+                                *approval_failure.actions,
+                                *(
+                                    action
+                                    for action in recovery_result.actions
+                                    if action
+                                    is not IncompleteSessionRecoveryAction.SKIPPED_TERMINAL
+                                ),
+                            )
+                        )
+                    ),
+                    "events": (*approval_failure.events, *recovery_result.events),
+                    "message": f"{approval_failure.message} {recovery_result.message}",
+                }
             )
         except BaseException as exc:
             authoritative_failure = exc
@@ -3707,9 +3951,18 @@ class IncompleteSessionRecovery:
                     *INTERACTION_LIFECYCLE_EVENT_TYPES,
                 ),
                 order_by=EventOrder.SEQUENCE_DESC,
-                limit=1,
+                limit=2,
             )
         )
+        if (
+            session.status is SessionStatus.FAILED
+            and len(latest) == 2
+            and latest[0].event.type is EventType.INTERACTION_FAILED
+            and latest[0].event.interaction_id == interaction_id
+        ):
+            # Another application's recovery can end the interaction of a stored failure
+            # whose hooks it does not have.
+            latest = latest[1:]
         if not latest:
             return None
         close_event = latest[0].event
@@ -3730,18 +3983,19 @@ class IncompleteSessionRecovery:
             receipt is None
             or receipt.kind != "approval-close"
             or tuple(receipt.appended_event_ids) != (close_event.id,)
-            # A foreground child's close continues through its own marker.
-            or "foreground_parent_continuation" in receipt.intent
-            or "post_action_continuation_digest" in receipt.intent
+            # Beside a foreground child, a running session continues through its own
+            # marker. A failed one discarded that continuation.
+            or (
+                session.status is not SessionStatus.FAILED
+                and (
+                    "foreground_parent_continuation" in receipt.intent
+                    or "post_action_continuation_digest" in receipt.intent
+                )
+            )
         ):
             return None
         try:
-            identity = ApprovalTaskFailureIdentity(
-                approval_id=approval_id,
-                tool_round_id=receipt.intent["tool_round_id"],
-                tool_call_id=receipt.intent["tool_call_id"],
-                resolution_request_digest=receipt.intent["resolution_request_digest"],
-            )
+            identity = closed_approval_failure_identity(receipt.intent)
         except (KeyError, TypeError, ValueError):
             return None
         return _ClosedApprovalAwaitingModel(
@@ -3750,6 +4004,69 @@ class IncompleteSessionRecovery:
             receipt=receipt,
             identity=identity,
         )
+
+    async def _owed_approval_failure_hooks(
+        self,
+        session: Session,
+        checkpoint: dict[str, Any] | None,
+        closed_approval: _ClosedApprovalAwaitingModel,
+    ) -> _OwedApprovalHooks | None:
+        """Return what runs the hooks that the stored failure's owner did not start.
+
+        This only reads. The caller runs the hooks under its recovery claim, also when the
+        run is released already.
+        An application that differs from the one that ran the session leaves the hooks
+        and is not refused.
+        """
+
+        terminal_events = self._terminal_events
+        if terminal_events is None:
+            raise RuntimeError("Closed approval recovery has no failure owner.")
+        failed = await load_durable_approval_failure_event(
+            self._session_store, session=session, identity=closed_approval.identity
+        )
+        if failed is None:
+            return None
+        try:
+            registered_agent = self._resolve_registered_agent(session.agent_name)
+            if not await terminal_events.hooks_left_to_run(
+                phase=RuntimeHookPhase.AFTER_SESSION_FAILED,
+                session=session,
+                terminal_event=failed,
+                registered_agent=registered_agent,
+            ):
+                return None
+            registered_environment = self._resolve_registered_environment(session.environment_name)
+            validated = await self._execution_profile_continuation.validate(
+                session=session,
+                checkpoint=checkpoint,
+                registered_agent=registered_agent,
+                registered_provider=self._resolve_registered_provider(session.provider_name),
+                budget_policy=copy_budget_policy(self._resolve_budget_policy()),
+                require_open_interaction=False,
+                record_rejection=False,
+                deferred_component_classes=CLOSED_APPROVAL_REPLAY_DEFERRED_CLASSES,
+            )
+        except (KeyError, ExecutionProfileMismatchError):
+            return None
+
+        async def run(current: Session) -> list[Event]:
+            return [
+                event
+                async for event in terminal_events.replay_recovered_hooks(
+                    RecoveryTerminalEventRequest(
+                        event=failed,
+                        phase=RuntimeHookPhase.AFTER_SESSION_FAILED,
+                        session=current,
+                        registered_agent=registered_agent,
+                        registered_environment=registered_environment,
+                        execution_profile=validated.profile,
+                        terminal_event_already_durable=True,
+                    )
+                )
+            ]
+
+        return run
 
     async def _rejection_recorded_after(self, session_id: str, sequence: int) -> bool:
         return bool(
@@ -3832,7 +4149,6 @@ class IncompleteSessionRecovery:
         *,
         session: Session,
         closed_approval: _ClosedApprovalAwaitingModel,
-        task_id: str | None,
         previous_status: SessionStatus,
         registered_agent: runtime_records.RegisteredAgentState,
         registered_environment: runtime_records.RegisteredEnvironment | None,
@@ -3852,7 +4168,7 @@ class IncompleteSessionRecovery:
         await self._deferred_input.materialize_for_receipt(closed_approval.receipt)
         identity = closed_approval.identity
         failure = approval_task_failure_payload(session_id=session.id, identity=identity)
-        task = await self._closed_approval_task(session, task_id)
+        task = await self._closed_approval_task(session, closed_approval.task_id)
         if task is not None and (
             _task_cancellation_requested(task)
             or (task.status is not TaskStatus.RUNNING and task.error != failure)
@@ -3895,14 +4211,24 @@ class IncompleteSessionRecovery:
             )
         ]
         settled = await self._recovery_ownership.require_session(session.id)
+        stopped = settled.status is SessionStatus.INTERRUPTED
         return IncompleteSessionRecoveryResult(
             session_id=session.id,
             previous_status=previous_status,
             status=settled.status,
-            actions=(IncompleteSessionRecoveryAction.FAILED,),
+            actions=(
+                IncompleteSessionRecoveryAction.FINALIZED_INTERRUPT
+                if stopped
+                else IncompleteSessionRecoveryAction.FAILED,
+            ),
             events=tuple(events),
             message=(
-                "The current profile refuses the model continuation after the closed tool "
+                "Finalized the interruption that reached the session before its failure."
+                if stopped
+                else "Finished the failure that the session had committed after the closed tool "
+                "approval."
+                if previous_status is SessionStatus.FAILED
+                else "The current profile refuses the model continuation after the closed tool "
                 "approval; the session failed."
             ),
         )
@@ -3914,8 +4240,15 @@ class IncompleteSessionRecovery:
         inactive_for_seconds: int | None,
         previous_status: SessionStatus,
         execution_profile_snapshot: ActiveInvocationExecutionProfile,
+        owed_hooks: _OwedApprovalHooks | None = None,
+        hook_events: list[Event] | None = None,
     ) -> IncompleteSessionRecoveryResult:
-        """Fence a dead terminal owner whose hooks never released its run epoch."""
+        """Fence a dead terminal owner whose hooks never released its run epoch.
+
+        Hooks that it still owes run under the claim, as they would have run before its
+        release: no later turn can start before them, and if this process is lost too,
+        the run is still held and the next recovery finishes them.
+        """
 
         claim: _IncompleteRecoveryClaim | None = None
         authoritative_failure: BaseException | None = None
@@ -3924,6 +4257,7 @@ class IncompleteSessionRecovery:
                 session=session,
                 inactive_for_seconds=inactive_for_seconds,
                 execution_profile_snapshot=execution_profile_snapshot,
+                required_run_epoch=session.run_epoch,
             )
             if claim is None:
                 current = await self._recovery_ownership.require_session(session.id)
@@ -3935,6 +4269,17 @@ class IncompleteSessionRecovery:
                     events=(),
                     message="Terminal invocation ownership is still active.",
                 )
+            if owed_hooks is not None:
+                claimed = claim.session
+
+                async def run_owed_hooks() -> list[Event]:
+                    return await owed_hooks(claimed)
+
+                ran = await self._recovery_ownership.run_with_heartbeat(
+                    claim=claim, recovery=run_owed_hooks
+                )
+                if hook_events is not None:
+                    hook_events.extend(ran)
             return IncompleteSessionRecoveryResult(
                 session_id=session.id,
                 previous_status=previous_status,
@@ -4064,23 +4409,37 @@ class IncompleteSessionRecovery:
                 "Completion finalization task was published before workspace output committed."
             )
 
+        output_committed = marker.get(completion_finalization.COPY_BACK_ENDED_KEY) != "lost"
         failure_payload = task_failure_payload_from_diagnostic(
             ExceptionDiagnostic(
                 message=(
                     "Workspace output committed during recovery after the original "
                     "completion owner became unavailable."
+                    if output_committed
+                    else "The environment ended before its workspace output was committed."
                 ),
-                error_type="WorkspaceCompletionFinalizationRecovered",
+                error_type=(
+                    "WorkspaceCompletionFinalizationRecovered"
+                    if output_committed
+                    else "WorkspaceCompletionFinalizationLost"
+                ),
             ),
             session_id=session.id,
             additional_fields={
                 "phase": "workspace_finalize_recovery",
-                "workspace_output_committed": True,
+                "workspace_output_committed": output_committed,
             },
         )
+        failure_phase = "workspace_finalize_recovery"
         if task.status is TaskStatus.FAILED:
-            if task.error != failure_payload:
-                return None
+            error = task.error
+            if error != failure_payload:
+                if error is None or not await self._lost_completion_failure_event(
+                    session, task.id, error
+                ):
+                    return None
+                failure_phase = "workspace_finalize"
+                output_committed = error.get("workspace_output_committed") is True
         elif task.status is not TaskStatus.RUNNING:
             raise RuntimeError(
                 "Completion finalization task is not running or terminal during recovery."
@@ -4160,8 +4519,8 @@ class IncompleteSessionRecovery:
                     "timestamp": task.completed_at,
                     "payload": {
                         **event_template.payload,
-                        "failure_phase": "workspace_finalize_recovery",
-                        "workspace_output_committed": True,
+                        "failure_phase": failure_phase,
+                        "workspace_output_committed": output_committed,
                     },
                 },
                 deep=True,
@@ -4169,6 +4528,49 @@ class IncompleteSessionRecovery:
         )
         persisted = await self._event_writer.persist_exact_replay(intended)
         return (await self._event_writer.fan_out_persisted([persisted]))[0]
+
+    async def _lost_completion_failure_event(
+        self, session: Session, task_id: str, error: dict[str, Any]
+    ) -> bool:
+        """Whether this session's run failed the task over its copy-back and died untold."""
+
+        if error.get("session_id") != session.id or error.get("phase") != "workspace_finalize":
+            return False
+        failures = await self._session_store.query_events(
+            EventQuery(
+                session_id=session.id,
+                event_type=EventType.TASK_FAILED,
+                order_by=EventOrder.SEQUENCE_DESC,
+            )
+        )
+        return all(record.event.payload.get("task_id") != task_id for record in failures)
+
+    async def _retire_settled_finalization(
+        self, *, session: Session, claim_id: str, marker: dict[str, Any]
+    ) -> None:
+        """Clear a marker whose copy-back is durably done, under this recovery's live claim."""
+
+        def retire(
+            current: Session, checkpoint: dict[str, Any] | None, store_now: datetime
+        ) -> dict[str, Any]:
+            claim = _incomplete_recovery_claim_from_checkpoint(checkpoint)
+            if (
+                current.instance_id != session.instance_id
+                or current.run_epoch != session.run_epoch
+                or claim is None
+                or claim[0] != claim_id
+                or claim[1] <= store_now
+                or completion_finalization.pending_completion_finalization_from_checkpoint(
+                    checkpoint
+                )
+                != marker
+            ):
+                raise SessionRunFenced("Recovery lost the finished copy-back it was retiring.")
+            copied = copy_durable_record(checkpoint, "checkpoint")
+            copied.pop(completion_finalization.PENDING_COMPLETION_FINALIZATION_CHECKPOINT_KEY)
+            return copied
+
+        await self._session_store.transform_checkpoint_with_store_time(session.id, retire)
 
     async def _recover_pending_completion_finalization(
         self,
@@ -4188,10 +4590,13 @@ class IncompleteSessionRecovery:
     ) -> IncompleteSessionRecoveryResult:
         """Reconnect and retry finalization without changing its terminal outcome."""
 
-        completing = marker["outcome"] == "completed"
+        stopping = session.status is SessionStatus.INTERRUPTING
+        # A stop that won over the completion ends the session, not the linked task.
+        stopped = stopping or session.status is SessionStatus.INTERRUPTED
+        completing = marker["outcome"] == "completed" and not stopped
         terminal_status = (
             SessionStatus.INTERRUPTED
-            if marker["outcome"] == "interrupted"
+            if stopped or marker["outcome"] == "interrupted"
             else SessionStatus.FAILED
         )
         terminal_event_type = {
@@ -4205,14 +4610,14 @@ class IncompleteSessionRecovery:
             )
             await self._record_governed_completion_stop(invocation_context)
 
-        if session.status is SessionStatus.RUNNING:
+        if session.status is SessionStatus.RUNNING or stopping:
             recovery_claim_id = invocation_context.recovery_claim_id
             if recovery_claim_id is None:
                 raise RuntimeError(
                     "Running completion finalization recovery lost its durable claim."
                 )
 
-            def fail_pending_completion(
+            def own_pending_completion(
                 current_session: Session,
                 checkpoint: dict[str, Any] | None,
                 store_now: datetime,
@@ -4225,26 +4630,35 @@ class IncompleteSessionRecovery:
                         "Completion finalization recovery lost its session authority."
                     )
                 claim = _incomplete_recovery_claim_from_checkpoint(checkpoint)
+                pending = completion_finalization.pending_completion_finalization_from_checkpoint(
+                    checkpoint
+                )
                 if (
                     claim is None
                     or claim[0] != recovery_claim_id
                     or claim[1] <= store_now
-                    or completion_finalization.pending_completion_finalization_from_checkpoint(
-                        checkpoint
-                    )
-                    != marker
+                    or (pending != marker and not (stopping and pending is None))
                 ):
                     raise SessionRunFenced(
                         "Completion finalization recovery lost its exact durable marker."
                     )
-                return copy_durable_record(checkpoint, "checkpoint")
+                copied = copy_durable_record(checkpoint, "checkpoint")
+                copied[completion_finalization.PENDING_COMPLETION_FINALIZATION_CHECKPOINT_KEY] = (
+                    marker
+                )
+                return copied
 
-            session = await self._session_store.transition_status_and_checkpoint(
-                session.id,
-                from_statuses={SessionStatus.RUNNING},
-                to_status=terminal_status,
-                store_time_checkpoint_transform=fail_pending_completion,
-            )
+            if stopping:
+                await self._session_store.transform_checkpoint_with_store_time(
+                    session.id, own_pending_completion
+                )
+            else:
+                session = await self._session_store.transition_status_and_checkpoint(
+                    session.id,
+                    from_statuses={SessionStatus.RUNNING},
+                    to_status=terminal_status,
+                    store_time_checkpoint_transform=own_pending_completion,
+                )
         elif session.status is not terminal_status:
             raise RuntimeError("Pending finalization conflicts with the session terminal outcome.")
 
@@ -4255,17 +4669,24 @@ class IncompleteSessionRecovery:
         resolved_environment = registered_environment
         resolved_context = invocation_context
         authoritative_error: BaseException | None = None
+        finalized: EnvironmentBindingFinalizeResult | None = None
         try:
-            disposal_recovered = await self._environment_lifecycle.recover_completion_disposal(
-                session=session,
-                registered_agent=registered_agent,
-                registered_environment=resolved_environment,
-                execution_profile=execution_profile,
-                marker=marker,
-                completion_recovery=completion_recovery,
-                invocation_context=resolved_context,
+            # A marker that is kept only for its task has no environment left to dispose of.
+            disposal_recovered = (
+                completion_finalization.COPY_BACK_ENDED_KEY not in marker
+                and await self._environment_lifecycle.recover_completion_disposal(
+                    session=session,
+                    registered_agent=registered_agent,
+                    registered_environment=resolved_environment,
+                    execution_profile=execution_profile,
+                    marker=marker,
+                    completion_recovery=completion_recovery,
+                    invocation_context=resolved_context,
+                )
             )
-            if not disposal_recovered:
+            if not disposal_recovered and not await copy_back_is_done(
+                self._session_store, session.id, marker
+            ):
                 factory_started = await self._environment_lifecycle.emit_factory_started(
                     session=session,
                     registered_agent=registered_agent,
@@ -4348,6 +4769,13 @@ class IncompleteSessionRecovery:
                 events.extend(finalized.events)
                 finalize_error = finalized.event.payload.get("binding_finalize_error")
                 if type(finalize_error) is dict:
+                    if stopping:
+                        logger.warning(
+                            "Session %s stays interrupting: copying back its closed turn's "
+                            "workspace failed (%s).",
+                            session.id,
+                            finalize_error.get("error_type"),
+                        )
                     return IncompleteSessionRecoveryResult(
                         session_id=session.id,
                         previous_status=previous_status,
@@ -4355,7 +4783,10 @@ class IncompleteSessionRecovery:
                         actions=(IncompleteSessionRecoveryAction.FAILED,),
                         events=tuple(events),
                         message=(
-                            "Workspace finalization remains pending; the terminal "
+                            "Workspace finalization remains pending; the session stays "
+                            "interrupting until it succeeds."
+                            if stopping
+                            else "Workspace finalization remains pending; the terminal "
                             "session was not re-executed."
                         ),
                     )
@@ -4369,14 +4800,34 @@ class IncompleteSessionRecovery:
                 )
                 if task_failed_event is not None:
                     events.append(task_failed_event)
-            terminal_repair = await self.terminal_finalization.repair(
-                session=session,
-                terminal_run_epoch=session_before_fence.run_epoch,
-                terminal_timestamp=session_before_fence.updated_at,
-                previous_status=previous_status,
-                claim_id=claim_id,
-            )
-            events.extend(terminal_repair.events)
+            if not stopping:
+                terminal_repair = await self.terminal_finalization.repair(
+                    session=session,
+                    terminal_run_epoch=session_before_fence.run_epoch,
+                    terminal_timestamp=session_before_fence.updated_at,
+                    previous_status=previous_status,
+                    claim_id=claim_id,
+                    # A completed producer turn is delivered only if this says that its
+                    # workspace was saved.
+                    interruption_reason=(
+                        INTERRUPTION_REASON_PRODUCER_COMPLETED
+                        if recovery_saved_completed_turn(marker, finalized)
+                        else None
+                    ),
+                )
+                events.extend(terminal_repair.events)
+            elif not any(
+                event.type is EventType.ENVIRONMENT_BINDING_FINALIZE_COMPLETED for event in events
+            ):
+                # Only the disposal was left, or the event of this copy-back was not stored.
+                await record_stopped_turn_copy_back(
+                    self._session_store,
+                    self._event_writer,
+                    session_id=session.id,
+                    binding_generation_id=marker["binding_generation_id"],
+                    execution_profile=execution_profile,
+                    outcome=copied_back_outcome(marker),
+                )
             await self._environment_lifecycle.clear_completion_finalization(
                 session_id=session.id,
                 expected_marker=marker,
@@ -4421,6 +4872,8 @@ class IncompleteSessionRecovery:
             pending_user_input_id=pending_user_input_id,
             message=(
                 "Recovered committed workspace output without re-running model or tool effects."
+                if marker.get(completion_finalization.COPY_BACK_ENDED_KEY) != "lost"
+                else "Finished the failure of a session whose workspace output was lost."
             ),
         )
 
@@ -4526,8 +4979,14 @@ class IncompleteSessionRecovery:
             runtime_session=session,
         )
         environment_name = _environment_name(registered_environment)
+        closed_event_id = _closed_interaction_of_stop(
+            session, checkpoint, active_invocation_execution_profile_from_checkpoint(checkpoint)
+        )
 
-        if pending_completion_finalization is not None:
+        if (
+            pending_completion_finalization is not None
+            and session.status is not SessionStatus.INTERRUPTING
+        ):
             if (
                 registered_environment is None
                 or execution_profile_snapshot is None
@@ -4565,6 +5024,56 @@ class IncompleteSessionRecovery:
                 execution_profile=execution_profile_snapshot.profile,
                 invocation_context=invocation_context,
             )
+
+        copied_back: tuple[IncompleteSessionRecoveryAction, ...] = ()
+        if (
+            session.status is SessionStatus.INTERRUPTING
+            and session.environment_name is not None
+            and (closed_event_id is not None or pending_completion_finalization is not None)
+        ):
+            # As the lost worker would have: copy the work back, then publish the stop.
+            # Until the copy-back succeeds, the session stays interrupting, so no turn
+            # binds the workspace again and deletes the work.
+            if registered_environment is None or invocation_context is None:
+                raise RuntimeError("Stop recovery lost its workspace authority.")
+            owed_finalization = pending_completion_finalization
+            if owed_finalization is None:
+                assert closed_event_id is not None
+                owed_finalization = (
+                    await self._session_finalization.finalization_a_closed_turn_left(
+                        session, closed_event_id
+                    )
+                )
+            elif (
+                # Both of these are finished below, which does not copy again either.
+                owed_finalization.get("disposal_state") is None
+                and not self._environment_lifecycle.owns_environment_setup(session.id)
+                and await copy_back_is_done(self._session_store, session.id, owed_finalization)
+            ):
+                # Its owner died between recording the success and clearing this. Copying
+                # again could replace what a person changed in the source since.
+                await self._retire_settled_finalization(
+                    session=session, claim_id=claim_id, marker=owed_finalization
+                )
+                owed_finalization = None
+            if owed_finalization is not None:
+                copied = await self._recover_pending_completion_finalization(
+                    session=session,
+                    session_before_fence=session_before_fence,
+                    previous_status=previous_status,
+                    claim_id=claim_id,
+                    marker=owed_finalization,
+                    registered_agent=registered_agent,
+                    registered_environment=registered_environment,
+                    execution_profile=invocation_context.profile,
+                    invocation_context=invocation_context,
+                    retain_cleanup_context=retain_cleanup_context,
+                )
+                if IncompleteSessionRecoveryAction.FAILED in copied.actions:
+                    return copied
+                events.extend(copied.events)
+                copied_back = (IncompleteSessionRecoveryAction.REPAIRED_WORKSPACE_FINALIZATION,)
+            checkpoint = await self._session_store.load_checkpoint(session.id)
 
         if interrupt_for_manual_tool_recovery:
             if (
@@ -4668,7 +5177,7 @@ class IncompleteSessionRecovery:
                 session_id=session.id,
                 previous_status=previous_status,
                 status=session.status,
-                actions=(IncompleteSessionRecoveryAction.INTERRUPTED_ABANDONED,),
+                actions=(IncompleteSessionRecoveryAction.INTERRUPTED_ABANDONED, *copied_back),
                 events=tuple(events),
                 message="Finalized a durable provider cancellation interruption.",
             )
@@ -5470,6 +5979,7 @@ class IncompleteSessionRecovery:
                     "metadata": metadata,
                     "interruption_type": _INTERRUPTION_TYPE_RUNTIME_INTERRUPTED,
                     "recovered": True,
+                    **orphan_reconciliation_mark(session),
                 }
             else:
                 interrupt_payload = {
@@ -5477,6 +5987,7 @@ class IncompleteSessionRecovery:
                     "metadata": metadata,
                     "interruption_type": _INTERRUPTION_TYPE_RUNTIME_INTERRUPTED,
                     "recovered": True,
+                    **orphan_reconciliation_mark(session),
                 }
             interrupt_payload["interruption_request_id"] = str(uuid4())
             try:
@@ -5939,6 +6450,7 @@ class IncompleteSessionRecovery:
                 if previous_status == SessionStatus.INTERRUPTING
                 else IncompleteSessionRecoveryAction.INTERRUPTED_ABANDONED
             )
+            actions.extend(copied_back)
         elif not actions:
             actions.append(IncompleteSessionRecoveryAction.SKIPPED_TERMINAL)
 
@@ -6060,6 +6572,7 @@ class IncompleteSessionRecovery:
         )
         copied.pop(pending_approval_reader.PENDING_TOOL_APPROVAL_CHECKPOINT_KEY)
         copied.pop(pending_approval_reader.APPROVAL_RESOLUTION_INTENT_CHECKPOINT_KEY, None)
+        copied.pop(pending_approval_reader.APPROVAL_RESOLUTION_REQUEST_CHECKPOINT_KEY, None)
         return copied, durable_round
 
     def _checkpoint_without_pending_user_input_round(
@@ -6275,6 +6788,18 @@ class IncompleteSessionRecovery:
             )
             raise
 
+    @staticmethod
+    def _require_no_owed_copy_back(checkpoint: dict[str, Any] | None) -> None:
+        """Refuse a close as failed, after which no recovery accepts the copy-back."""
+
+        if completion_finalization.PENDING_COMPLETION_FINALIZATION_CHECKPOINT_KEY in (
+            checkpoint or {}
+        ):
+            raise SessionStatusConflict(
+                "Session still has to copy its workspace back; recover it first "
+                "(recover_incomplete_session), then close it."
+            )
+
     async def close_waiting_session(
         self,
         session_id: str,
@@ -6283,6 +6808,7 @@ class IncompleteSessionRecovery:
         metadata: dict[str, Any],
         waiting_on: str | None = None,
         check_only: bool = False,
+        unanswered_at_run_epoch: int | None = None,
     ) -> Session:
         """Fail a pending or interrupted session that nothing will continue.
 
@@ -6303,6 +6829,10 @@ class IncompleteSessionRecovery:
         session is refused; its interruption cancels the wake. Raises
         ``SessionStatusConflict`` otherwise. ``check_only`` runs these checks and
         returns the session without changing it.
+
+        ``unanswered_at_run_epoch`` closes only what nobody answered and nothing can
+        continue: the session is still interrupted at that run epoch, no decision has been
+        claimed, and it holds nothing except the approval ``waiting_on`` names.
         """
 
         from cayu.sessions import _foreground_child_checkpoint as foreground_child_checkpoint
@@ -6317,10 +6847,29 @@ class IncompleteSessionRecovery:
                 f"{session.status.value}."
             )
         checkpoint = await self._session_store.load_checkpoint(session.id)
+
+        def require_unanswered(session: Session, checkpoint: dict[str, Any] | None) -> None:
+            if unanswered_at_run_epoch is None:
+                return
+            held = held_work(checkpoint)
+            if waiting_on is not None:
+                held -= {
+                    pending_approval_reader.PENDING_TOOL_APPROVAL_CHECKPOINT_KEY,
+                    pending_rounds.PENDING_TOOL_ROUND_CHECKPOINT_KEY,
+                }
+            if (
+                held
+                or session.status is not SessionStatus.INTERRUPTED
+                or session.run_epoch != unanswered_at_run_epoch
+            ):
+                raise SessionStatusConflict("Session was answered or continued.")
+
+        require_unanswered(session, checkpoint)
         if ABANDONED_SESSION_CHECKPOINT_KEY in (checkpoint or {}):
             raise SessionStatusConflict("Session was already abandoned.")
         if PENDING_WAKE_CHECKPOINT_KEY in (checkpoint or {}):
             raise SessionStatusConflict("A sleeping session is interrupted, not closed.")
+        self._require_no_owed_copy_back(checkpoint)
         pending_user_input, _intent = user_input_lifecycle_authority_from_checkpoint(
             checkpoint,
             redactor=self._secret_redactor,
@@ -6385,6 +6934,7 @@ class IncompleteSessionRecovery:
         def close(current_session: Session, current: dict[str, Any] | None) -> dict[str, Any]:
             if current_session.run_epoch != session.run_epoch:
                 raise SessionStatusConflict("Session changed before it was closed.")
+            require_unanswered(current_session, current)
             if pending_user_input is not None:
                 copied, durable_round = self._checkpoint_without_pending_user_input_round(
                     current_session, current, pending_user_input
@@ -6412,6 +6962,7 @@ class IncompleteSessionRecovery:
                 copied, durable_round = copy_durable_record(current or {}, "checkpoint"), {}
             if ABANDONED_SESSION_CHECKPOINT_KEY in copied:
                 raise SessionStatusConflict("Session was already abandoned.")
+            self._require_no_owed_copy_back(copied)
             # Its children are closed next; nothing will deliver to this wait.
             copied.pop(foreground_child_checkpoint.FOREGROUND_CHILD_WAIT_KEY, None)
             copied[ABANDONED_SESSION_CHECKPOINT_KEY] = abandoned_session_record(
@@ -6830,7 +7381,19 @@ class IncompleteSessionRecovery:
                 f"{session.status.value}."
             )
         checkpoint = await self._session_store.load_checkpoint(session.id)
-        _require_undecided_orphan(session, checkpoint)
+        owes_copy_back = await self._session_finalization.published_stop_owes_copy_back(
+            session, checkpoint
+        )
+        settled = settled_invocation_terminal_decision_from_checkpoint(checkpoint)
+        require_undecided = functools.partial(
+            _require_undecided_orphan,
+            owes_nothing=(
+                settled.terminal_event_id
+                if settled is not None and owes_copy_back is False
+                else None
+            ),
+        )
+        require_undecided(session, checkpoint)
         if ABANDONED_SESSION_CHECKPOINT_KEY in (checkpoint or {}):
             raise SessionStatusConflict("Session was already abandoned.")
         if any(
@@ -6859,7 +7422,7 @@ class IncompleteSessionRecovery:
                 checkpoint
             ),
             # Recheck before advancing the epoch or settling any model or tool work.
-            checkpoint_transform=_require_undecided_orphan,
+            checkpoint_transform=require_undecided,
             required_run_epoch=session.run_epoch,
         )
         if claim is None:
@@ -6879,6 +7442,7 @@ class IncompleteSessionRecovery:
                     reason=reason,
                     metadata=metadata,
                     closed=closed,
+                    require_undecided=require_undecided,
                 ),
             )
         except BaseException as exc:
@@ -7169,6 +7733,7 @@ class IncompleteSessionRecovery:
         reason: str,
         metadata: dict[str, Any],
         closed: dict[str, str] | None,
+        require_undecided: CheckpointTransform,
     ) -> tuple[Session, AbandonedToolResults | None]:
         """Under ``claim``, fail the fenced run as abandoned and publish its evidence."""
 
@@ -7283,8 +7848,8 @@ class IncompleteSessionRecovery:
                     or {}
                 )
             # Only an interruption without an elected outcome can be abandoned.
-            _require_undecided_orphan(current_session, checkpoint)
-            copied.pop(_PENDING_SESSION_INTERRUPT_CHECKPOINT_KEY, None)
+            require_undecided(current_session, checkpoint)
+            interruption = copied.pop(_PENDING_SESSION_INTERRUPT_CHECKPOINT_KEY, None)
             copied[ABANDONED_SESSION_CHECKPOINT_KEY] = abandoned_session_record(
                 reason=reason,
                 metadata=metadata,
@@ -7299,6 +7864,13 @@ class IncompleteSessionRecovery:
                 ),
                 provider_operation_disposition=(
                     None if disposition is None else disposition.record()
+                ),
+                # An ``interrupting`` run without its marker can't rule a stop out.
+                stop_requested=(
+                    claim.session_before_fence.status is SessionStatus.INTERRUPTING
+                    if interruption is None
+                    else interruption.get("interruption_type")
+                    == _INTERRUPTION_TYPE_OPERATOR_REQUESTED
                 ),
             )
             return copied
@@ -7449,10 +8021,13 @@ class IncompleteSessionRecovery:
             for call in pending_approval.tool_calls
             if call.tool_call_id == pending_approval.tool_call_id
         )
-        static_scope = pending_approval.secret_resolution_scope == "static"
-        public_request = request.model_copy(
-            update={"reason": request.reason if static_scope else None, "metadata": {}}
+        public_audit = approval_support.public_resolution_audit_fields(
+            secret_resolution_scope=pending_approval.secret_resolution_scope,
+            reason=request.reason,
+            metadata=request.metadata,
+            redactor=self._secret_redactor,
         )
+        public_request = request.model_copy(update=public_audit)
         result = approval_support.approval_denied_tool_result(
             public_request,
             approval=pending_approval,
@@ -7466,7 +8041,7 @@ class IncompleteSessionRecovery:
             "tool_name": pending_approval.tool_name,
             "model_step_id": pending_approval.model_step_id,
             "model_attempt_id": pending_approval.model_attempt_id,
-            "reason": public_request.reason,
+            **public_audit,
             "resolved_by": resolution_actor_payload(request.resolved_by),
             "resolution_request_digest": approval_support.approval_resolution_request_digest(
                 request
@@ -7548,6 +8123,12 @@ class IncompleteSessionRecovery:
                         "tool_call_id": denial["tool_call_id"],
                         "approval_required": True,
                         "reason": denial["reason"],
+                        **{
+                            # A record that an earlier Cayu wrote doesn't have them.
+                            key: copy_durable_json_value(denial[key], key)
+                            for key in ("metadata", "metadata_truncated")
+                            if key in denial
+                        },
                         "resolved_by": denial["resolved_by"],
                         "expired": False,
                         "result": copy_durable_json_value(denial["result"], "result"),

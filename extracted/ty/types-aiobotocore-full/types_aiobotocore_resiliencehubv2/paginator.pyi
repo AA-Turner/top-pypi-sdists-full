@@ -24,6 +24,7 @@ Usage::
         ListResourcesPaginator,
         ListServiceEventsPaginator,
         ListServiceFunctionsPaginator,
+        ListServiceScoreEventsPaginator,
         ListServiceTopologyEdgesPaginator,
         ListServicesPaginator,
         ListSystemEventsPaginator,
@@ -34,6 +35,7 @@ Usage::
         ListTestRunSourcesPaginator,
         ListTestRunsPaginator,
         ListTestSourcesPaginator,
+        ListTestTemplatesPaginator,
         ListTestsPaginator,
         ListUserJourneysPaginator,
     )
@@ -54,6 +56,7 @@ Usage::
         list_resources_paginator: ListResourcesPaginator = client.get_paginator("list_resources")
         list_service_events_paginator: ListServiceEventsPaginator = client.get_paginator("list_service_events")
         list_service_functions_paginator: ListServiceFunctionsPaginator = client.get_paginator("list_service_functions")
+        list_service_score_events_paginator: ListServiceScoreEventsPaginator = client.get_paginator("list_service_score_events")
         list_service_topology_edges_paginator: ListServiceTopologyEdgesPaginator = client.get_paginator("list_service_topology_edges")
         list_services_paginator: ListServicesPaginator = client.get_paginator("list_services")
         list_system_events_paginator: ListSystemEventsPaginator = client.get_paginator("list_system_events")
@@ -64,6 +67,7 @@ Usage::
         list_test_run_sources_paginator: ListTestRunSourcesPaginator = client.get_paginator("list_test_run_sources")
         list_test_runs_paginator: ListTestRunsPaginator = client.get_paginator("list_test_runs")
         list_test_sources_paginator: ListTestSourcesPaginator = client.get_paginator("list_test_sources")
+        list_test_templates_paginator: ListTestTemplatesPaginator = client.get_paginator("list_test_templates")
         list_tests_paginator: ListTestsPaginator = client.get_paginator("list_tests")
         list_user_journeys_paginator: ListUserJourneysPaginator = client.get_paginator("list_user_journeys")
     ```
@@ -101,6 +105,8 @@ from .type_defs import (
     ListServiceEventsResponseTypeDef,
     ListServiceFunctionsRequestPaginateTypeDef,
     ListServiceFunctionsResponseTypeDef,
+    ListServiceScoreEventsRequestPaginateTypeDef,
+    ListServiceScoreEventsResponseTypeDef,
     ListServicesRequestPaginateTypeDef,
     ListServicesResponseTypeDef,
     ListServiceTopologyEdgesRequestPaginateTypeDef,
@@ -123,6 +129,8 @@ from .type_defs import (
     ListTestSourcesResponseTypeDef,
     ListTestsRequestPaginateTypeDef,
     ListTestsResponseTypeDef,
+    ListTestTemplatesRequestPaginateTypeDef,
+    ListTestTemplatesResponseTypeDef,
     ListUserJourneysRequestPaginateTypeDef,
     ListUserJourneysResponseTypeDef,
 )
@@ -145,6 +153,7 @@ __all__ = (
     "ListResourcesPaginator",
     "ListServiceEventsPaginator",
     "ListServiceFunctionsPaginator",
+    "ListServiceScoreEventsPaginator",
     "ListServiceTopologyEdgesPaginator",
     "ListServicesPaginator",
     "ListSystemEventsPaginator",
@@ -155,6 +164,7 @@ __all__ = (
     "ListTestRunSourcesPaginator",
     "ListTestRunsPaginator",
     "ListTestSourcesPaginator",
+    "ListTestTemplatesPaginator",
     "ListTestsPaginator",
     "ListUserJourneysPaginator",
 )
@@ -380,6 +390,24 @@ class ListServiceFunctionsPaginator(_ListServiceFunctionsPaginatorBase):
         """
 
 if TYPE_CHECKING:
+    _ListServiceScoreEventsPaginatorBase = AioPaginator[ListServiceScoreEventsResponseTypeDef]
+else:
+    _ListServiceScoreEventsPaginatorBase = AioPaginator  # type: ignore[assignment]
+
+class ListServiceScoreEventsPaginator(_ListServiceScoreEventsPaginatorBase):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/resiliencehubv2/paginator/ListServiceScoreEvents.html#ResilienceHubV2.Paginator.ListServiceScoreEvents)
+    [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_resiliencehubv2/paginators/#listservicescoreeventspaginator)
+    """
+    def paginate(  # type: ignore[override]
+        self, **kwargs: Unpack[ListServiceScoreEventsRequestPaginateTypeDef]
+    ) -> AioPageIterator[ListServiceScoreEventsResponseTypeDef]:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/resiliencehubv2/paginator/ListServiceScoreEvents.html#ResilienceHubV2.Paginator.ListServiceScoreEvents.paginate)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_resiliencehubv2/paginators/#listservicescoreeventspaginator)
+        """
+
+if TYPE_CHECKING:
     _ListServiceTopologyEdgesPaginatorBase = AioPaginator[ListServiceTopologyEdgesResponseTypeDef]
 else:
     _ListServiceTopologyEdgesPaginatorBase = AioPaginator  # type: ignore[assignment]
@@ -557,6 +585,24 @@ class ListTestSourcesPaginator(_ListTestSourcesPaginatorBase):
         """
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/resiliencehubv2/paginator/ListTestSources.html#ResilienceHubV2.Paginator.ListTestSources.paginate)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_resiliencehubv2/paginators/#listtestsourcespaginator)
+        """
+
+if TYPE_CHECKING:
+    _ListTestTemplatesPaginatorBase = AioPaginator[ListTestTemplatesResponseTypeDef]
+else:
+    _ListTestTemplatesPaginatorBase = AioPaginator  # type: ignore[assignment]
+
+class ListTestTemplatesPaginator(_ListTestTemplatesPaginatorBase):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/resiliencehubv2/paginator/ListTestTemplates.html#ResilienceHubV2.Paginator.ListTestTemplates)
+    [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_resiliencehubv2/paginators/#listtesttemplatespaginator)
+    """
+    def paginate(  # type: ignore[override]
+        self, **kwargs: Unpack[ListTestTemplatesRequestPaginateTypeDef]
+    ) -> AioPageIterator[ListTestTemplatesResponseTypeDef]:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/resiliencehubv2/paginator/ListTestTemplates.html#ResilienceHubV2.Paginator.ListTestTemplates.paginate)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_resiliencehubv2/paginators/#listtesttemplatespaginator)
         """
 
 if TYPE_CHECKING:

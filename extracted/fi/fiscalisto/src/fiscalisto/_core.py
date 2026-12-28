@@ -20,7 +20,7 @@ from urllib.parse import urlencode
 from urllib.request import Request as _UrllibRequest
 from urllib.request import urlopen
 
-VERSION = "0.1.265"
+VERSION = "0.1.266"
 # La versión de la API para la que se hizo este SDK: va en cada solicitud (Fiscalisto-Version).
 API_VERSION = "2026-12-24"
 DEFAULT_BASE_URL = "https://api.fiscalisto.com"
@@ -134,6 +134,11 @@ def urllib_transport(request: HttpRequest) -> HttpResponse:
 T = TypeVar("T")
 
 
+def _next_cursor(page: dict[str, Any]) -> str | None:
+    cursor = page.get("next_cursor")
+    return cursor if isinstance(cursor, str) and cursor else None
+
+
 class ListObject(Generic[T]):
     """Una lista: data y has_more son la primera página; recorrerla con for da todos los
     objetos, página por página."""
@@ -145,7 +150,7 @@ class ListObject(Generic[T]):
         self._first: dict[str, Any] | None = None
 
     def first_page(self) -> dict[str, Any]:
-        """La primera página, como la contesta la API (object, data, has_more, url)."""
+        """La primera página, como la contesta la API."""
         if self._first is None:
             self._first = self._page(None)
         return self._first
@@ -157,6 +162,11 @@ class ListObject(Generic[T]):
     @property
     def has_more(self) -> bool:
         return bool(self.first_page()["has_more"])
+
+    @property
+    def next_cursor(self) -> str | None:
+        """El valor para starting_after si la primera página lo incluye."""
+        return _next_cursor(self.first_page())
 
     def __getitem__(self, key: str) -> Any:
         """lista["data"], lista["has_more"]: la primera página como dict, igual que antes de que
@@ -170,7 +180,8 @@ class ListObject(Generic[T]):
             yield from (reversed(items) if self._forward else items)
             if not page["has_more"] or not items:
                 return
-            page = self._page((items[0] if self._forward else items[-1])["id"])
+            cursor = items[0]["id"] if self._forward else _next_cursor(page) or items[-1]["id"]
+            page = self._page(cursor)
 
     def to_list(self, max: int = 10_000) -> list[T]:
         """Todos los objetos en una lista, hasta max (por omisión 10,000)."""

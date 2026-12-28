@@ -5,7 +5,6 @@ from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 
 from ...session.active_turn import (
-    ActiveTurnCommandAdmission,
     ActiveTurnCommandCandidate,
     ActiveTurnCommandSource,
 )
@@ -67,12 +66,11 @@ class WorkflowActiveTurnCommandSource(ActiveTurnCommandSource):
 
     async def wait_for_command(
         self,
-        admission: ActiveTurnCommandAdmission,
         *,
         awaiting_source_ids: AbstractSet[str],
     ) -> ActiveTurnCommandCandidate:
         while True:
-            selected = await self._select(admission, awaiting_source_ids)
+            selected = await self._select(awaiting_source_ids)
             if selected is not None:
                 event, candidate = selected
                 self._pending_events[candidate.source_id] = event
@@ -110,15 +108,12 @@ class WorkflowActiveTurnCommandSource(ActiveTurnCommandSource):
 
     async def _select(
         self,
-        admission: ActiveTurnCommandAdmission,
         awaiting_source_ids: AbstractSet[str],
     ) -> tuple[object, ActiveTurnCommandCandidate] | None:
         for candidate in await self.command_snapshot():
             if candidate.source_id in self._resolved_source_ids:
                 continue
             if candidate.source_id in awaiting_source_ids:
-                continue
-            if not admission.accepts(candidate.command):
                 continue
             return self._pending_events[candidate.source_id], candidate
         return None

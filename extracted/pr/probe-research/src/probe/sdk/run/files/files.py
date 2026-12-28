@@ -7,7 +7,7 @@ from contextlib import nullcontext
 import os
 import stat
 import threading
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from ...secret_gate import (
     CredentialBlocked,
     check_upload,
@@ -23,6 +23,9 @@ from ...artifact.write_marks import get_changed_at, is_after_start, make_write_m
 from ....models import ArtifactCreate
 from ...values.stated_uri import get_stated_uri, is_blank_uri, make_blank_uri_warning
 from ...values.unstorable import to_step_index
+
+if TYPE_CHECKING:
+    from ...hardware.checkpoint_disk import CheckpointDisk
 
 
 def _gate_reason(refusal: object) -> str:
@@ -289,6 +292,10 @@ class FilesMixin:
         if path is not None and not {"written_during_run", "written_at"} <= meta.keys():
             for key, value in self._write_marks(path).items():
                 meta.setdefault(key, value)
+        disk = self._checkpoint_disk  # once: another thread's close takes it away
+        disk_read_at = disk.record(kind=kind, path=path, uri=uri, meta=meta) if disk is not None else None
+        if disk_read_at is not None:
+            meta["disk_read_at"] = disk_read_at
         # Resolve the coordinate at CALL time (the fail-open spool replays this
         # payload later; the ambient unit must not be re-read at flush time).
         coords, labels = unit_context.merged(coords, labels)
@@ -457,6 +464,9 @@ class FilesMixin:
         body = artifact.model_dump(mode="json", exclude_none=True)
         # `sync=True` asks for the row in hand (its id: a commanded checkpoint's answer), here as on the upload paths.
         return self._client.write("POST", f"/v1/runs/{self.id}/artifacts", body, strict=strict, sync=bool(sync))
+
+    #: Records the free space of each checkpoint's disk (`hardware/wiring.py` `watch_checkpoint_disk`); None: nothing.
+    _checkpoint_disk: CheckpointDisk | None = None
 
     #: False on `probe artifact add`'s handle: it says itself what the run wrote (`cli/commands/artifacts/run_writes.py`).
     _is_marking_files = True

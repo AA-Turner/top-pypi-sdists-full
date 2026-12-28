@@ -43,8 +43,8 @@ class SyndicationChannel:
             Reddit profile plus the subreddits it moderates, `pinterest` for each board, `google_business` for each Business
             Profile location, `youtube` for the signed-in channel, `x` for the signed-in X account, `threads` for the
             signed-in Threads profile), or "" when there is none. Start it with `startSyndicationOAuth`.
-        oauth_ready (bool): Whether our app for `oauth_provider` is configured. `false` hides the button; the token form
-            still works.
+        oauth_ready (bool): Whether our app for `oauth_provider` is configured and this channel is on offer to the
+            organisation. `false` hides the button; the token form still works.
     """
 
     key: str

@@ -43,7 +43,9 @@ impl StreamingServer {
         replies
     }
 
-    /// Answer `RequestRefresh`: the reply frames and the viewer's new cut.
+    /// Answer `RequestRefresh`: the reply frames (screen, borders, stored
+    /// images) and the viewer's new cut. The caller applies the viewer's
+    /// subscription filter.
     /// `output` is the connection's own broadcast receiver.
     pub(crate) fn refresh_replies(
         session: &StreamSessionState,
@@ -51,7 +53,12 @@ impl StreamingServer {
         output: &broadcast::Receiver<ServerMessage>,
     ) -> (Vec<ServerMessage>, OutputCut) {
         session.resnapshot(output, |terminal| {
-            Self::build_refresh_replies(terminal, with_borders)
+            let mut replies = Self::build_refresh_replies(terminal, with_borders);
+            // The client resets on a refresh, which drops its images. Sent
+            // oldest first, so a later image is drawn over an earlier one.
+            let graphics = session.graphics_replay(terminal, usize::MAX);
+            replies.extend(graphics.into_iter().rev().map(ServerMessage::from));
+            replies
         })
     }
 
@@ -911,18 +918,40 @@ impl StreamingServer {
         if session.enqueue_pty_input(bytes) {
             return None;
         }
+        Self::notice_once_a_second(
+            &mut notices.input_dropped,
+            "input_dropped",
+            "input dropped: the terminal is not taking input fast enough".to_string(),
+        )
+    }
+
+    /// An `Error` with `code`, unless `last_sent` (that code's slot on this
+    /// connection) was filled less than a second ago.
+    fn notice_once_a_second(
+        last_sent: &mut Option<std::time::Instant>,
+        code: &str,
+        message: String,
+    ) -> Option<ServerMessage> {
         let now = std::time::Instant::now();
-        if notices
-            .input_dropped
-            .is_some_and(|last| now.duration_since(last) < Duration::from_secs(1))
-        {
+        if last_sent.is_some_and(|last| now.duration_since(last) < Duration::from_secs(1)) {
             return None;
         }
-        notices.input_dropped = Some(now);
-        Some(ServerMessage::error_with_code(
-            "input dropped: the terminal is not taking input fast enough".to_string(),
-            "input_dropped".to_string(),
-        ))
+        *last_sent = Some(now);
+        Some(ServerMessage::error_with_code(message, code.to_string()))
+    }
+
+    /// The `payload_too_large` error for an `Input` or `Paste` refused by
+    /// its size cap.
+    fn payload_too_large(
+        notices: &mut ConnNotices,
+        kind: &str,
+        cap: usize,
+    ) -> Option<ServerMessage> {
+        Self::notice_once_a_second(
+            &mut notices.payload_too_large,
+            "payload_too_large",
+            format!("{kind} dropped: larger than the {cap} byte limit"),
+        )
     }
 
     /// `Input`: cap, rate-limit, and write keystrokes to the PTY through the
@@ -952,7 +981,7 @@ impl StreamingServer {
                 .metrics
                 .dropped_messages
                 .fetch_add(1, Ordering::Relaxed);
-            return None;
+            return Self::payload_too_large(notices, "Input", MAX_INPUT_PAYLOAD_BYTES);
         }
         if let Some(ref mut limiter) = rate_limiter {
             if !limiter.try_consume(data.len()) {
@@ -1182,7 +1211,7 @@ impl StreamingServer {
                 .metrics
                 .dropped_messages
                 .fetch_add(1, Ordering::Relaxed);
-            return None;
+            return Self::payload_too_large(notices, "Paste", MAX_PASTE_PAYLOAD_BYTES);
         }
         if let Some(ref mut limiter) = rate_limiter {
             if !limiter.try_consume(content.len()) {

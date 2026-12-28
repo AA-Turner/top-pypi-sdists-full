@@ -1,4 +1,6 @@
+import io
 import shlex
+import tarfile
 import warnings
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -10,7 +12,7 @@ from llm_sandbox.const import DefaultImage, EncodingErrorsType, SupportedLanguag
 from llm_sandbox.core.config import SessionConfig
 from llm_sandbox.core.session_base import BaseSession
 from llm_sandbox.data import StreamCallback
-from llm_sandbox.exceptions import ContainerError, ImagePullError, NotOpenSessionError
+from llm_sandbox.exceptions import ContainerError, ImagePullError, NotOpenSessionError, SandboxTimeoutError
 from llm_sandbox.security import SecurityPolicy
 
 if TYPE_CHECKING:
@@ -61,9 +63,6 @@ class DockerContainerAPI:
 
     def copy_to_container(self, container: Any, src: str, dest: str, **_kwargs: Any) -> None:
         """Copy file to Docker container."""
-        import io
-        import tarfile
-
         tar_stream = io.BytesIO()
         with tarfile.open(fileobj=tar_stream, mode="w") as tar:
             tar.add(src, arcname=Path(dest).name)
@@ -85,6 +84,9 @@ class SandboxDockerSession(BaseSession):
     creation and lifecycle, code execution, library installation, and file operations
     within the Docker container.
     """
+
+    # On the class, because subclasses don't all call our __init__
+    _setup_unfinished: bool = False
 
     def __init__(
         self,  # NOSONAR
@@ -196,7 +198,7 @@ class SandboxDockerSession(BaseSession):
         mkdir_result = self.container_api.execute_command(self.container, f"mkdir -p {shlex.quote(path)}")
         if mkdir_result[0] != 0:
             stdout_output, stderr_output = self._process_non_stream_output(mkdir_result[1])
-            error_msg = stderr_output if stderr_output else stdout_output
+            error_msg = stderr_output or stdout_output
             self._log(f"Failed to create directory {path}: {error_msg}", "error")
 
     def _ensure_ownership(self, paths: list[str]) -> None:
@@ -273,8 +275,6 @@ class SandboxDockerSession(BaseSession):
                     if on_stderr:
                         on_stderr(decoded)
         except Exception as e:
-            from llm_sandbox.exceptions import SandboxTimeoutError
-
             if isinstance(e, SandboxTimeoutError):
                 raise
 
@@ -372,6 +372,7 @@ class SandboxDockerSession(BaseSession):
 
         """
         super().open()
+        self._setup_unfinished = True
 
         if self.using_existing_container and self.config.container_id:
             # Connect to existing container
@@ -397,12 +398,14 @@ class SandboxDockerSession(BaseSession):
 
         # Setup environment (skipped for existing containers)
         self.environment_setup()
+        self._setup_unfinished = False
 
     def close(self) -> None:
         r"""Close the Docker sandbox session.
 
         This method cleans up Docker resources by:
-        1. Committing the container to a new image if `commit_container` is True.
+        1. Committing the container to a new image if `commit_container` is True
+            and `open()` finished setting it up.
         2. Stopping and removing the running Docker container (only if we created it).
         3. Removing the Docker image if `is_create_template` is True (image was built or pulled
             during this session), `keep_template` is False, and the image is not in use by
@@ -417,7 +420,7 @@ class SandboxDockerSession(BaseSession):
         super().close()
 
         if self.container:
-            if self.commit_container and self.docker_image:
+            if self.commit_container and self.docker_image and not self._setup_unfinished:
                 self._commit_container()
 
             # Only stop/remove container if we created it (not existing container)

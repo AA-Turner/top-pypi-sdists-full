@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 from datetime import UTC, datetime
 from enum import StrEnum
 from hashlib import sha256
@@ -16,7 +17,9 @@ from cayu.knowledge.records import (
     KnowledgeChunk,
     KnowledgeEntry,
     KnowledgeEvidence,
+    KnowledgeEvidenceRole,
     KnowledgeStatus,
+    KnowledgeValidity,
     _copy_entry_chunks,
     _copy_entry_evidence,
     _knowledge_activation_identity,
@@ -27,6 +30,7 @@ from cayu.knowledge.records import (
     copy_knowledge_chunk,
     copy_knowledge_entry,
     copy_knowledge_evidence,
+    current_knowledge_validity,
     knowledge_entry_without_validity,
 )
 from cayu.knowledge.scopes import (
@@ -138,8 +142,30 @@ class KnowledgeGovernanceConfig(BaseModel):
         return self
 
 
+def _evidence_an_activation_binds(evidence: Iterable[KnowledgeEvidence]) -> list[KnowledgeEvidence]:
+    """``evidence`` without what contradicts the revision, which an activation request and
+    its receipt leave out. The revision keeps it, and its publication digest covers it."""
+
+    return [item for item in evidence if item.role is not KnowledgeEvidenceRole.CONTRADICTING]
+
+
+class KnowledgeRetirementAsked(BaseModel):
+    """A model's request to take a kept entry out of use: why, in its words, the agent that
+    asks and its session."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, hide_input_in_errors=True)
+
+    reason: str
+    requested_by: str | None = None
+    session_id: str | None = None
+
+
 class KnowledgeActivationRequest(BaseModel):
-    """Copied bounded material presented to one application activation policy."""
+    """Copied bounded material presented to one application activation policy.
+
+    ``evidence`` leaves out what contradicts the revision (``contradicting``); a policy that
+    is asked finds that in ``candidate_contradicting``.
+    """
 
     model_config = ConfigDict(
         extra="forbid",
@@ -163,6 +189,21 @@ class KnowledgeActivationRequest(BaseModel):
     evaluator_result: dict[str, Any] | None = None
     evaluator_decision_sha256: str | None = None
     forbidden_authority_identities: tuple[str, ...] = ()
+    #: What the candidate rests on and until when it holds, for the policy that is asked
+    #: (``candidate_entry`` is without them). Never serialized and not in the fingerprint,
+    #: so it is ``None`` on a request read back from a receipt; the revision's publication
+    #: digest binds it instead.
+    candidate_validity: KnowledgeValidity | None = Field(default=None, exclude=True)
+    #: The evidence that contradicts the candidate, for the policy that is asked. Kept
+    #: nowhere with the request either, for the same reason, and ``None`` when read back.
+    candidate_contradicting: tuple[KnowledgeEvidence, ...] | None = Field(
+        default=None, exclude=True
+    )
+    #: Set when a model asks to retire a kept entry instead of writing one, for the policy
+    #: that is asked: ``candidate_entry`` is then that entry as it stands, with its own
+    #: author, confidence and evidence, and this is who asks and why. Kept nowhere with the
+    #: request either, and ``None`` when read back.
+    candidate_retirement: KnowledgeRetirementAsked | None = Field(default=None, exclude=True)
 
     @field_validator("schema_version", mode="before")
     @classmethod
@@ -188,6 +229,22 @@ class KnowledgeActivationRequest(BaseModel):
         # refuses an entry that carries them. The revision's own validity is bound by
         # its publication digest instead.
         return knowledge_entry_without_validity(value)
+
+    @field_validator("candidate_validity")
+    @classmethod
+    def copy_validity(cls, value: KnowledgeValidity | None) -> KnowledgeValidity | None:
+        return None if value is None else value.model_copy(deep=True)
+
+    @field_validator("candidate_contradicting")
+    @classmethod
+    def copy_contradicting(
+        cls, value: tuple[KnowledgeEvidence, ...] | None
+    ) -> tuple[KnowledgeEvidence, ...] | None:
+        if value is None:
+            return None
+        if _evidence_an_activation_binds(value):
+            raise ValueError("`candidate_contradicting` holds only contradicting evidence.")
+        return tuple(copy_knowledge_evidence(item) for item in value)
 
     @field_validator("chunks", mode="before")
     @classmethod
@@ -216,6 +273,15 @@ class KnowledgeActivationRequest(BaseModel):
             copy_knowledge_evidence(item) if type(item) is KnowledgeEvidence else item
             for item in value
         )
+
+    @field_validator("evidence")
+    @classmethod
+    def omit_contradicting(
+        cls, value: tuple[KnowledgeEvidence, ...]
+    ) -> tuple[KnowledgeEvidence, ...]:
+        # As with validity: receipts keep this request, and a binary that predates the
+        # role refuses it.
+        return tuple(_evidence_an_activation_binds(value))
 
     @field_validator("expected_revision", mode="before")
     @classmethod
@@ -295,6 +361,12 @@ class KnowledgeActivationRequest(BaseModel):
                 raise ValueError("Review approval must bind the current pending revision.")
         elif candidate_revision != self.target_revision:
             raise ValueError("Generated activation candidates must bind the target revision.")
+        validity = self.candidate_validity
+        if validity is not None and (validity.entry_id, validity.entry_revision) != (
+            self.candidate_entry.id,
+            candidate_revision,
+        ):
+            raise ValueError("`candidate_validity` must be the candidate revision's own.")
         _copy_entry_chunks(self.candidate_entry.id, candidate_revision, list(self.chunks))
         _copy_entry_evidence(
             self.candidate_entry.id,
@@ -424,6 +496,18 @@ class KnowledgeActivationAuthority(BaseModel):
         if type(value) is KnowledgeActivationRequest:
             return value.model_copy(deep=True)
         return value
+
+    @field_validator("request")
+    @classmethod
+    def omit_what_receipts_leave_out(
+        cls, value: KnowledgeActivationRequest
+    ) -> KnowledgeActivationRequest:
+        # Receipts don't keep it, so an authority equals the one its receipt holds.
+        if value.candidate_validity is None and value.candidate_contradicting is None:
+            return value
+        return value.model_copy(
+            update={"candidate_validity": None, "candidate_contradicting": None}
+        )
 
     @field_validator("decision", mode="before")
     @classmethod
@@ -579,7 +663,14 @@ def copy_knowledge_activation_request(
 ) -> KnowledgeActivationRequest:
     if type(request) is not KnowledgeActivationRequest:
         raise TypeError("KnowledgeActivationRequest instances must not be subclasses.")
-    return KnowledgeActivationRequest.model_validate(request.model_dump(mode="python"))
+    return KnowledgeActivationRequest.model_validate(
+        {
+            **request.model_dump(mode="python"),
+            "candidate_validity": request.candidate_validity,
+            "candidate_contradicting": request.candidate_contradicting,
+            "candidate_retirement": request.candidate_retirement,
+        }
+    )
 
 
 def copy_knowledge_activation_decision(
@@ -651,6 +742,7 @@ def prepare_knowledge_activation_request(
     evaluator_result: dict[str, Any] | None = None,
     evaluator_decision_sha256: str | None = None,
     forbidden_authority_identities: tuple[str, ...] = (),
+    retirement: KnowledgeRetirementAsked | None = None,
 ) -> KnowledgeActivationRequest:
     """Copy the exact bounded candidate material presented to activation policy."""
 
@@ -683,6 +775,11 @@ def prepare_knowledge_activation_request(
         evaluator_result=evaluator_result,
         evaluator_decision_sha256=evaluator_decision_sha256,
         forbidden_authority_identities=forbidden_authority_identities,
+        candidate_validity=current_knowledge_validity(candidate),
+        candidate_contradicting=tuple(
+            item for item in copied_evidence if item.role is KnowledgeEvidenceRole.CONTRADICTING
+        ),
+        candidate_retirement=retirement,
     )
 
 

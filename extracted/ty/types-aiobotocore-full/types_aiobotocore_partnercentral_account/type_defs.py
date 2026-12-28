@@ -23,6 +23,20 @@ from typing import Any, Union
 
 from .literals import (
     AccessTypeType,
+    AttachmentSourceType,
+    AwsEngagementType,
+    BusinessPlanAttachmentImportTaskStatusType,
+    BusinessPlanHistoryActionType,
+    BusinessPlanHistoryChangeActorType,
+    BusinessPlanHistoryScopeType,
+    BusinessPlanItemStageType,
+    BusinessPlanItemStatusType,
+    BusinessPlanItemTypeType,
+    BusinessPlanLocationType,
+    BusinessPlanStatusType,
+    BusinessPlanSubmissionTaskStatusType,
+    BusinessValidationCodeType,
+    CompletionStatusType,
     ConnectionTypeStatusType,
     ConnectionTypeType,
     IndustrySegmentType,
@@ -51,8 +65,23 @@ __all__ = (
     "AccountSummaryTypeDef",
     "AllianceLeadContactTypeDef",
     "AssociateAwsTrainingCertificationEmailDomainRequestTypeDef",
+    "AssociateBusinessPlanRequestTypeDef",
+    "AssociationSummaryTypeDef",
+    "AttachmentDetailTypeDef",
+    "AttachmentSummaryTypeDef",
+    "BusinessPlanAttachmentImportTaskTypeDef",
+    "BusinessPlanErrorDetailTypeDef",
+    "BusinessPlanHistoryAttributeChangeTypeDef",
+    "BusinessPlanHistoryEntryTypeDef",
+    "BusinessPlanItemSummaryTypeDef",
+    "BusinessPlanSubmissionTaskTypeDef",
+    "BusinessPlanSummaryTypeDef",
     "BusinessVerificationDetailsTypeDef",
     "BusinessVerificationResponseTypeDef",
+    "CancelBusinessPlanRequestTypeDef",
+    "CancelBusinessPlanResponseTypeDef",
+    "CancelBusinessPlanSubmissionTaskRequestTypeDef",
+    "CancelBusinessPlanSubmissionTaskResponseTypeDef",
     "CancelConnectionInvitationRequestTypeDef",
     "CancelConnectionInvitationResponseTypeDef",
     "CancelConnectionRequestTypeDef",
@@ -64,14 +93,36 @@ __all__ = (
     "ConnectionTypeDef",
     "ConnectionTypeDetailTypeDef",
     "ConnectionTypeSummaryTypeDef",
+    "CreateBusinessPlanItemRequestTypeDef",
+    "CreateBusinessPlanItemResponseTypeDef",
+    "CreateBusinessPlanRequestTypeDef",
+    "CreateBusinessPlanResponseTypeDef",
     "CreateConnectionInvitationRequestTypeDef",
     "CreateConnectionInvitationResponseTypeDef",
     "CreatePartnerRequestTypeDef",
     "CreatePartnerResponseTypeDef",
+    "DeleteBusinessPlanAttachmentRequestTypeDef",
+    "DeleteBusinessPlanAttachmentResponseTypeDef",
+    "DeleteBusinessPlanItemRequestTypeDef",
     "DisassociateAwsTrainingCertificationEmailDomainRequestTypeDef",
+    "DisassociateBusinessPlanRequestTypeDef",
     "ErrorDetailTypeDef",
     "GetAllianceLeadContactRequestTypeDef",
     "GetAllianceLeadContactResponseTypeDef",
+    "GetBusinessPlanAttachmentImportTaskRequestTypeDef",
+    "GetBusinessPlanAttachmentImportTaskResponseTypeDef",
+    "GetBusinessPlanAttachmentRequestTypeDef",
+    "GetBusinessPlanAttachmentResponseTypeDef",
+    "GetBusinessPlanItemRequestTypeDef",
+    "GetBusinessPlanItemResponseTypeDef",
+    "GetBusinessPlanItemSchemaRequestTypeDef",
+    "GetBusinessPlanItemSchemaResponseTypeDef",
+    "GetBusinessPlanRequestTypeDef",
+    "GetBusinessPlanResponseTypeDef",
+    "GetBusinessPlanSettingsRequestTypeDef",
+    "GetBusinessPlanSettingsResponseTypeDef",
+    "GetBusinessPlanSubmissionTaskRequestTypeDef",
+    "GetBusinessPlanSubmissionTaskResponseTypeDef",
     "GetConnectionInvitationRequestTypeDef",
     "GetConnectionInvitationResponseTypeDef",
     "GetConnectionPreferencesRequestTypeDef",
@@ -93,6 +144,27 @@ __all__ = (
     "GetVerificationRequestTypeDef",
     "GetVerificationResponseTypeDef",
     "HeadquartersTypeDef",
+    "ListBusinessPlanAssociationsRequestPaginateTypeDef",
+    "ListBusinessPlanAssociationsRequestTypeDef",
+    "ListBusinessPlanAssociationsResponseTypeDef",
+    "ListBusinessPlanAttachmentImportTasksRequestPaginateTypeDef",
+    "ListBusinessPlanAttachmentImportTasksRequestTypeDef",
+    "ListBusinessPlanAttachmentImportTasksResponseTypeDef",
+    "ListBusinessPlanAttachmentsRequestPaginateTypeDef",
+    "ListBusinessPlanAttachmentsRequestTypeDef",
+    "ListBusinessPlanAttachmentsResponseTypeDef",
+    "ListBusinessPlanHistoryRequestPaginateTypeDef",
+    "ListBusinessPlanHistoryRequestTypeDef",
+    "ListBusinessPlanHistoryResponseTypeDef",
+    "ListBusinessPlanItemsRequestPaginateTypeDef",
+    "ListBusinessPlanItemsRequestTypeDef",
+    "ListBusinessPlanItemsResponseTypeDef",
+    "ListBusinessPlanSubmissionTasksRequestPaginateTypeDef",
+    "ListBusinessPlanSubmissionTasksRequestTypeDef",
+    "ListBusinessPlanSubmissionTasksResponseTypeDef",
+    "ListBusinessPlansRequestPaginateTypeDef",
+    "ListBusinessPlansRequestTypeDef",
+    "ListBusinessPlansResponseTypeDef",
     "ListConnectionInvitationsRequestPaginateTypeDef",
     "ListConnectionInvitationsRequestTypeDef",
     "ListConnectionInvitationsResponseTypeDef",
@@ -113,6 +185,8 @@ __all__ = (
     "PartnerSummaryTypeDef",
     "PutAllianceLeadContactRequestTypeDef",
     "PutAllianceLeadContactResponseTypeDef",
+    "PutBusinessPlanSettingsRequestTypeDef",
+    "PutBusinessPlanSettingsResponseTypeDef",
     "PutProfileVisibilityRequestTypeDef",
     "PutProfileVisibilityResponseTypeDef",
     "QualificationsAssociationPartnerTypeDef",
@@ -122,6 +196,10 @@ __all__ = (
     "ResponseMetadataTypeDef",
     "SellerProfileSummaryTypeDef",
     "SendEmailVerificationCodeRequestTypeDef",
+    "StartBusinessPlanAttachmentImportTaskRequestTypeDef",
+    "StartBusinessPlanAttachmentImportTaskResponseTypeDef",
+    "StartBusinessPlanSubmissionTaskRequestTypeDef",
+    "StartBusinessPlanSubmissionTaskResponseTypeDef",
     "StartProfileUpdateTaskRequestTypeDef",
     "StartProfileUpdateTaskResponseTypeDef",
     "StartQualificationsAssociationTaskRequestTypeDef",
@@ -135,7 +213,12 @@ __all__ = (
     "TaskDetailsOutputTypeDef",
     "TaskDetailsTypeDef",
     "TaskDetailsUnionTypeDef",
+    "TimestampTypeDef",
     "UntagResourceRequestTypeDef",
+    "UpdateBusinessPlanItemRequestTypeDef",
+    "UpdateBusinessPlanItemResponseTypeDef",
+    "UpdateBusinessPlanRequestTypeDef",
+    "UpdateBusinessPlanResponseTypeDef",
     "UpdateConnectionPreferencesRequestTypeDef",
     "UpdateConnectionPreferencesResponseTypeDef",
     "VerificationDetailsTypeDef",
@@ -176,11 +259,104 @@ class AssociateAwsTrainingCertificationEmailDomainRequestTypeDef(TypedDict):
     ClientToken: NotRequired[str]
 
 
+class AssociateBusinessPlanRequestTypeDef(TypedDict):
+    Catalog: str
+    PlanIdentifier: str
+    PlanItemId: str
+    AssociationResourceIdentifier: str
+
+
+class AssociationSummaryTypeDef(TypedDict):
+    Catalog: str
+    PlanId: str
+    PlanItemId: str
+    AssociationResourceArn: str
+    AssociatedAt: datetime
+
+
+class AttachmentDetailTypeDef(TypedDict):
+    FileName: str
+    Source: AttachmentSourceType
+    CreatedAt: datetime
+    PlanItemId: NotRequired[str]
+    SizeBytes: NotRequired[int]
+    ContentType: NotRequired[str]
+
+
+class AttachmentSummaryTypeDef(TypedDict):
+    FileName: str
+    Source: AttachmentSourceType
+    CreatedAt: datetime
+    PlanId: NotRequired[str]
+    PlanArn: NotRequired[str]
+    Catalog: NotRequired[str]
+    PlanItemId: NotRequired[str]
+    SizeBytes: NotRequired[int]
+    ContentType: NotRequired[str]
+
+
+class BusinessPlanErrorDetailTypeDef(TypedDict):
+    Reason: BusinessValidationCodeType
+    Message: str
+    Name: NotRequired[str]
+
+
+class BusinessPlanHistoryAttributeChangeTypeDef(TypedDict):
+    AttributeName: str
+    OldValue: NotRequired[dict[str, Any]]
+    NewValue: NotRequired[dict[str, Any]]
+
+
+BusinessPlanItemSummaryTypeDef = TypedDict(
+    "BusinessPlanItemSummaryTypeDef",
+    {
+        "PlanItemId": str,
+        "PlanId": str,
+        "PlanArn": str,
+        "Catalog": str,
+        "Type": BusinessPlanItemTypeType,
+        "Status": BusinessPlanItemStatusType,
+        "UpdatedAt": datetime,
+        "Name": NotRequired[str],
+        "DisplayName": NotRequired[str],
+        "Owner": NotRequired[str],
+        "Stage": NotRequired[BusinessPlanItemStageType],
+        "Location": NotRequired[BusinessPlanLocationType],
+        "ParentItemId": NotRequired[str],
+    },
+)
+
+
+class BusinessPlanSummaryTypeDef(TypedDict):
+    Id: str
+    Arn: str
+    Catalog: str
+    Name: str
+    Status: BusinessPlanStatusType
+    Location: BusinessPlanLocationType
+    CreatedAt: datetime
+    UpdatedAt: datetime
+    EndedAt: NotRequired[datetime]
+
+
 class BusinessVerificationDetailsTypeDef(TypedDict):
     LegalName: str
     RegistrationId: str
     CountryCode: str
     JurisdictionOfIncorporation: NotRequired[str]
+
+
+class CancelBusinessPlanRequestTypeDef(TypedDict):
+    Catalog: str
+    Identifier: str
+    ClientToken: NotRequired[str]
+
+
+class CancelBusinessPlanSubmissionTaskRequestTypeDef(TypedDict):
+    Catalog: str
+    PlanIdentifier: str
+    TaskId: str
+    ClientToken: NotRequired[str]
 
 
 class CancelConnectionInvitationRequestTypeDef(TypedDict):
@@ -224,6 +400,14 @@ class ConnectionInvitationSummaryTypeDef(TypedDict):
     ExpiresAt: NotRequired[datetime]
 
 
+TimestampTypeDef = Union[datetime, str]
+
+
+class TagTypeDef(TypedDict):
+    Key: str
+    Value: str
+
+
 class CreateConnectionInvitationRequestTypeDef(TypedDict):
     Catalog: str
     ClientToken: str
@@ -234,14 +418,22 @@ class CreateConnectionInvitationRequestTypeDef(TypedDict):
     ReceiverIdentifier: str
 
 
-class TagTypeDef(TypedDict):
-    Key: str
-    Value: str
-
-
 class PartnerDomainTypeDef(TypedDict):
     DomainName: str
     RegisteredAt: datetime
+
+
+class DeleteBusinessPlanAttachmentRequestTypeDef(TypedDict):
+    Catalog: str
+    PlanIdentifier: str
+    FileName: str
+    ClientToken: NotRequired[str]
+
+
+class DeleteBusinessPlanItemRequestTypeDef(TypedDict):
+    Catalog: str
+    PlanIdentifier: str
+    PlanItemId: str
 
 
 class DisassociateAwsTrainingCertificationEmailDomainRequestTypeDef(TypedDict):
@@ -251,9 +443,54 @@ class DisassociateAwsTrainingCertificationEmailDomainRequestTypeDef(TypedDict):
     ClientToken: NotRequired[str]
 
 
+class DisassociateBusinessPlanRequestTypeDef(TypedDict):
+    Catalog: str
+    PlanIdentifier: str
+    PlanItemId: str
+    AssociationResourceIdentifier: str
+
+
 class GetAllianceLeadContactRequestTypeDef(TypedDict):
     Catalog: str
     Identifier: str
+
+
+class GetBusinessPlanAttachmentImportTaskRequestTypeDef(TypedDict):
+    Catalog: str
+    PlanIdentifier: str
+    TaskId: str
+
+
+class GetBusinessPlanAttachmentRequestTypeDef(TypedDict):
+    Catalog: str
+    PlanIdentifier: str
+    FileName: str
+
+
+class GetBusinessPlanItemRequestTypeDef(TypedDict):
+    Catalog: str
+    PlanIdentifier: str
+    PlanItemId: str
+
+
+class GetBusinessPlanItemSchemaRequestTypeDef(TypedDict):
+    Catalog: str
+    PlanIdentifier: str
+
+
+class GetBusinessPlanRequestTypeDef(TypedDict):
+    Catalog: str
+    Identifier: str
+
+
+class GetBusinessPlanSettingsRequestTypeDef(TypedDict):
+    Catalog: str
+
+
+class GetBusinessPlanSubmissionTaskRequestTypeDef(TypedDict):
+    Catalog: str
+    PlanIdentifier: str
+    TaskId: str
 
 
 class GetConnectionInvitationRequestTypeDef(TypedDict):
@@ -320,6 +557,65 @@ class PaginatorConfigTypeDef(TypedDict):
     StartingToken: NotRequired[str]
 
 
+class ListBusinessPlanAssociationsRequestTypeDef(TypedDict):
+    Catalog: str
+    MaxResults: NotRequired[int]
+    NextToken: NotRequired[str]
+    PlanIdentifier: NotRequired[str]
+    AssociationResourceIdentifier: NotRequired[str]
+
+
+class ListBusinessPlanAttachmentImportTasksRequestTypeDef(TypedDict):
+    Catalog: str
+    PlanIdentifier: str
+    MaxResults: NotRequired[int]
+    NextToken: NotRequired[str]
+
+
+class ListBusinessPlanAttachmentsRequestTypeDef(TypedDict):
+    Catalog: str
+    PlanIdentifier: str
+    PlanItemId: NotRequired[str]
+    MaxResults: NotRequired[int]
+    NextToken: NotRequired[str]
+
+
+ListBusinessPlanHistoryRequestTypeDef = TypedDict(
+    "ListBusinessPlanHistoryRequestTypeDef",
+    {
+        "Catalog": str,
+        "PlanIdentifier": str,
+        "MaxResults": NotRequired[int],
+        "NextToken": NotRequired[str],
+        "Scope": NotRequired[BusinessPlanHistoryScopeType],
+        "PlanItemId": NotRequired[str],
+        "Type": NotRequired[BusinessPlanItemTypeType],
+    },
+)
+ListBusinessPlanItemsRequestTypeDef = TypedDict(
+    "ListBusinessPlanItemsRequestTypeDef",
+    {
+        "Catalog": str,
+        "MaxResults": NotRequired[int],
+        "NextToken": NotRequired[str],
+        "PlanIdentifier": NotRequired[str],
+        "Type": NotRequired[BusinessPlanItemTypeType],
+        "Status": NotRequired[BusinessPlanItemStatusType],
+        "Location": NotRequired[BusinessPlanLocationType],
+        "ParentItemId": NotRequired[str],
+        "ContributionByItemId": NotRequired[str],
+        "ContributionToItemId": NotRequired[str],
+    },
+)
+
+
+class ListBusinessPlanSubmissionTasksRequestTypeDef(TypedDict):
+    Catalog: str
+    PlanIdentifier: str
+    MaxResults: NotRequired[int]
+    NextToken: NotRequired[str]
+
+
 class ListConnectionInvitationsRequestTypeDef(TypedDict):
     Catalog: str
     NextToken: NotRequired[str]
@@ -373,6 +669,12 @@ class SellerProfileSummaryTypeDef(TypedDict):
     Name: str
 
 
+class PutBusinessPlanSettingsRequestTypeDef(TypedDict):
+    Catalog: str
+    AllowAwsEngagement: NotRequired[AwsEngagementType]
+    ClientToken: NotRequired[str]
+
+
 class PutProfileVisibilityRequestTypeDef(TypedDict):
     Catalog: str
     Identifier: str
@@ -396,6 +698,20 @@ class SendEmailVerificationCodeRequestTypeDef(TypedDict):
     Email: str
 
 
+class StartBusinessPlanAttachmentImportTaskRequestTypeDef(TypedDict):
+    Catalog: str
+    PlanIdentifier: str
+    FileUrl: str
+    PlanItemId: NotRequired[str]
+    ClientToken: NotRequired[str]
+
+
+class StartBusinessPlanSubmissionTaskRequestTypeDef(TypedDict):
+    Catalog: str
+    PlanIdentifier: str
+    ClientToken: NotRequired[str]
+
+
 class UntagResourceRequestTypeDef(TypedDict):
     ResourceArn: str
     TagKeys: Sequence[str]
@@ -406,6 +722,20 @@ class UpdateConnectionPreferencesRequestTypeDef(TypedDict):
     Revision: int
     AccessType: AccessTypeType
     ExcludedParticipantIdentifiers: NotRequired[Sequence[str]]
+
+
+class CancelBusinessPlanResponseTypeDef(TypedDict):
+    Id: str
+    Arn: str
+    Catalog: str
+    Name: str
+    EndedAt: datetime
+    Location: BusinessPlanLocationType
+    AnalysisDocument: str
+    Status: BusinessPlanStatusType
+    CreatedAt: datetime
+    UpdatedAt: datetime
+    ResponseMetadata: ResponseMetadataTypeDef
 
 
 class CancelConnectionInvitationResponseTypeDef(TypedDict):
@@ -426,6 +756,46 @@ class CancelConnectionInvitationResponseTypeDef(TypedDict):
     ResponseMetadata: ResponseMetadataTypeDef
 
 
+CreateBusinessPlanItemResponseTypeDef = TypedDict(
+    "CreateBusinessPlanItemResponseTypeDef",
+    {
+        "PlanId": str,
+        "PlanArn": str,
+        "PlanItemId": str,
+        "Catalog": str,
+        "Type": BusinessPlanItemTypeType,
+        "Name": str,
+        "Owner": str,
+        "Status": BusinessPlanItemStatusType,
+        "CompletionStatus": CompletionStatusType,
+        "Stage": BusinessPlanItemStageType,
+        "DueAt": datetime,
+        "Location": BusinessPlanLocationType,
+        "ParentItemId": str,
+        "ContributesToItemIds": list[str],
+        "Keywords": list[str],
+        "Detail": dict[str, Any],
+        "CreatedAt": datetime,
+        "UpdatedAt": datetime,
+        "ResponseMetadata": ResponseMetadataTypeDef,
+    },
+)
+
+
+class CreateBusinessPlanResponseTypeDef(TypedDict):
+    Id: str
+    Arn: str
+    Catalog: str
+    Name: str
+    EndedAt: datetime
+    Location: BusinessPlanLocationType
+    AnalysisDocument: str
+    Status: BusinessPlanStatusType
+    CreatedAt: datetime
+    UpdatedAt: datetime
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
 class CreateConnectionInvitationResponseTypeDef(TypedDict):
     Catalog: str
     Id: str
@@ -441,6 +811,60 @@ class CreateConnectionInvitationResponseTypeDef(TypedDict):
     InvitationMessage: str
     InviterEmail: str
     InviterName: str
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+GetBusinessPlanItemResponseTypeDef = TypedDict(
+    "GetBusinessPlanItemResponseTypeDef",
+    {
+        "PlanId": str,
+        "PlanArn": str,
+        "PlanItemId": str,
+        "Catalog": str,
+        "Type": BusinessPlanItemTypeType,
+        "Name": str,
+        "Owner": str,
+        "Status": BusinessPlanItemStatusType,
+        "CompletionStatus": CompletionStatusType,
+        "Stage": BusinessPlanItemStageType,
+        "DueAt": datetime,
+        "Location": BusinessPlanLocationType,
+        "ParentItemId": str,
+        "ContributesToItemIds": list[str],
+        "Keywords": list[str],
+        "Detail": dict[str, Any],
+        "CreatedAt": datetime,
+        "UpdatedAt": datetime,
+        "ResponseMetadata": ResponseMetadataTypeDef,
+    },
+)
+
+
+class GetBusinessPlanItemSchemaResponseTypeDef(TypedDict):
+    PlanId: str
+    PlanArn: str
+    Catalog: str
+    Schema: dict[str, Any]
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class GetBusinessPlanResponseTypeDef(TypedDict):
+    Id: str
+    Arn: str
+    Catalog: str
+    Name: str
+    EndedAt: datetime
+    Location: BusinessPlanLocationType
+    AnalysisDocument: str
+    Status: BusinessPlanStatusType
+    CreatedAt: datetime
+    UpdatedAt: datetime
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class GetBusinessPlanSettingsResponseTypeDef(TypedDict):
+    AllowAwsEngagement: AwsEngagementType
+    UpdatedAt: datetime
     ResponseMetadata: ResponseMetadataTypeDef
 
 
@@ -481,6 +905,12 @@ class GetProfileVisibilityResponseTypeDef(TypedDict):
     ResponseMetadata: ResponseMetadataTypeDef
 
 
+class PutBusinessPlanSettingsResponseTypeDef(TypedDict):
+    AllowAwsEngagement: AwsEngagementType
+    UpdatedAt: datetime
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
 class PutProfileVisibilityResponseTypeDef(TypedDict):
     Catalog: str
     Arn: str
@@ -505,6 +935,46 @@ class RejectConnectionInvitationResponseTypeDef(TypedDict):
     InvitationMessage: str
     InviterEmail: str
     InviterName: str
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+UpdateBusinessPlanItemResponseTypeDef = TypedDict(
+    "UpdateBusinessPlanItemResponseTypeDef",
+    {
+        "PlanId": str,
+        "PlanArn": str,
+        "PlanItemId": str,
+        "Catalog": str,
+        "Type": BusinessPlanItemTypeType,
+        "Name": str,
+        "Owner": str,
+        "Status": BusinessPlanItemStatusType,
+        "CompletionStatus": CompletionStatusType,
+        "Stage": BusinessPlanItemStageType,
+        "DueAt": datetime,
+        "Location": BusinessPlanLocationType,
+        "ParentItemId": str,
+        "ContributesToItemIds": list[str],
+        "Keywords": list[str],
+        "Detail": dict[str, Any],
+        "CreatedAt": datetime,
+        "UpdatedAt": datetime,
+        "ResponseMetadata": ResponseMetadataTypeDef,
+    },
+)
+
+
+class UpdateBusinessPlanResponseTypeDef(TypedDict):
+    Id: str
+    Arn: str
+    Catalog: str
+    Name: str
+    EndedAt: datetime
+    Location: BusinessPlanLocationType
+    AnalysisDocument: str
+    Status: BusinessPlanStatusType
+    CreatedAt: datetime
+    UpdatedAt: datetime
     ResponseMetadata: ResponseMetadataTypeDef
 
 
@@ -541,6 +1011,153 @@ class PutAllianceLeadContactResponseTypeDef(TypedDict):
     ResponseMetadata: ResponseMetadataTypeDef
 
 
+class ListBusinessPlanAssociationsResponseTypeDef(TypedDict):
+    Associations: list[AssociationSummaryTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
+
+
+class GetBusinessPlanAttachmentResponseTypeDef(TypedDict):
+    Id: str
+    Arn: str
+    Catalog: str
+    Attachment: AttachmentDetailTypeDef
+    DownloadUrl: str
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class DeleteBusinessPlanAttachmentResponseTypeDef(TypedDict):
+    Id: str
+    Arn: str
+    Catalog: str
+    Attachment: AttachmentSummaryTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class ListBusinessPlanAttachmentsResponseTypeDef(TypedDict):
+    AttachmentSummaryList: list[AttachmentSummaryTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
+
+
+class BusinessPlanAttachmentImportTaskTypeDef(TypedDict):
+    Id: str
+    Arn: str
+    Catalog: str
+    TaskId: str
+    Status: BusinessPlanAttachmentImportTaskStatusType
+    FileName: str
+    StartedAt: datetime
+    PlanItemId: NotRequired[str]
+    EndedAt: NotRequired[datetime]
+    ErrorDetailList: NotRequired[list[BusinessPlanErrorDetailTypeDef]]
+
+
+class BusinessPlanSubmissionTaskTypeDef(TypedDict):
+    Id: str
+    Arn: str
+    Catalog: str
+    TaskId: str
+    Status: BusinessPlanSubmissionTaskStatusType
+    StartedAt: datetime
+    EndedAt: NotRequired[datetime]
+    ErrorDetailList: NotRequired[list[BusinessPlanErrorDetailTypeDef]]
+
+
+class CancelBusinessPlanSubmissionTaskResponseTypeDef(TypedDict):
+    Id: str
+    Arn: str
+    Catalog: str
+    TaskId: str
+    Status: BusinessPlanSubmissionTaskStatusType
+    StartedAt: datetime
+    EndedAt: datetime
+    ErrorDetailList: list[BusinessPlanErrorDetailTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class GetBusinessPlanAttachmentImportTaskResponseTypeDef(TypedDict):
+    Id: str
+    Arn: str
+    Catalog: str
+    TaskId: str
+    Status: BusinessPlanAttachmentImportTaskStatusType
+    FileName: str
+    PlanItemId: str
+    StartedAt: datetime
+    EndedAt: datetime
+    ErrorDetailList: list[BusinessPlanErrorDetailTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class GetBusinessPlanSubmissionTaskResponseTypeDef(TypedDict):
+    Id: str
+    Arn: str
+    Catalog: str
+    TaskId: str
+    Status: BusinessPlanSubmissionTaskStatusType
+    StartedAt: datetime
+    EndedAt: datetime
+    ErrorDetailList: list[BusinessPlanErrorDetailTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class StartBusinessPlanAttachmentImportTaskResponseTypeDef(TypedDict):
+    Id: str
+    Arn: str
+    Catalog: str
+    TaskId: str
+    Status: BusinessPlanAttachmentImportTaskStatusType
+    FileName: str
+    PlanItemId: str
+    StartedAt: datetime
+    EndedAt: datetime
+    ErrorDetailList: list[BusinessPlanErrorDetailTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class StartBusinessPlanSubmissionTaskResponseTypeDef(TypedDict):
+    Id: str
+    Arn: str
+    Catalog: str
+    TaskId: str
+    Status: BusinessPlanSubmissionTaskStatusType
+    StartedAt: datetime
+    EndedAt: datetime
+    ErrorDetailList: list[BusinessPlanErrorDetailTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+BusinessPlanHistoryEntryTypeDef = TypedDict(
+    "BusinessPlanHistoryEntryTypeDef",
+    {
+        "Id": str,
+        "Scope": BusinessPlanHistoryScopeType,
+        "Action": BusinessPlanHistoryActionType,
+        "PlanId": str,
+        "PlanArn": str,
+        "Catalog": str,
+        "ChangedBy": BusinessPlanHistoryChangeActorType,
+        "ChangedAt": datetime,
+        "Changes": list[BusinessPlanHistoryAttributeChangeTypeDef],
+        "PlanItemId": NotRequired[str],
+        "Type": NotRequired[BusinessPlanItemTypeType],
+    },
+)
+
+
+class ListBusinessPlanItemsResponseTypeDef(TypedDict):
+    BusinessPlanItemSummaryList: list[BusinessPlanItemSummaryTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
+
+
+class ListBusinessPlansResponseTypeDef(TypedDict):
+    BusinessPlanSummaryList: list[BusinessPlanSummaryTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
+
+
 class BusinessVerificationResponseTypeDef(TypedDict):
     BusinessVerificationDetails: BusinessVerificationDetailsTypeDef
     CompletionUrl: NotRequired[str]
@@ -556,6 +1173,78 @@ class ListConnectionInvitationsResponseTypeDef(TypedDict):
     ConnectionInvitationSummaries: list[ConnectionInvitationSummaryTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
     NextToken: NotRequired[str]
+
+
+CreateBusinessPlanItemRequestTypeDef = TypedDict(
+    "CreateBusinessPlanItemRequestTypeDef",
+    {
+        "Catalog": str,
+        "PlanIdentifier": str,
+        "Type": BusinessPlanItemTypeType,
+        "Name": str,
+        "Detail": Mapping[str, Any],
+        "Status": NotRequired[BusinessPlanItemStatusType],
+        "Owner": NotRequired[str],
+        "Location": NotRequired[BusinessPlanLocationType],
+        "Stage": NotRequired[BusinessPlanItemStageType],
+        "DueAt": NotRequired[TimestampTypeDef],
+        "ParentItemId": NotRequired[str],
+        "ContributesToItemIds": NotRequired[Sequence[str]],
+        "Keywords": NotRequired[Sequence[str]],
+        "ClientToken": NotRequired[str],
+    },
+)
+
+
+class ListBusinessPlansRequestTypeDef(TypedDict):
+    Catalog: str
+    MaxResults: NotRequired[int]
+    NextToken: NotRequired[str]
+    Status: NotRequired[BusinessPlanStatusType]
+    Name: NotRequired[str]
+    Location: NotRequired[BusinessPlanLocationType]
+    EndedAfter: NotRequired[TimestampTypeDef]
+    EndedBefore: NotRequired[TimestampTypeDef]
+
+
+UpdateBusinessPlanItemRequestTypeDef = TypedDict(
+    "UpdateBusinessPlanItemRequestTypeDef",
+    {
+        "Catalog": str,
+        "PlanIdentifier": str,
+        "Name": str,
+        "PlanItemId": str,
+        "Type": NotRequired[BusinessPlanItemTypeType],
+        "Status": NotRequired[BusinessPlanItemStatusType],
+        "Owner": NotRequired[str],
+        "Location": NotRequired[BusinessPlanLocationType],
+        "Stage": NotRequired[BusinessPlanItemStageType],
+        "DueAt": NotRequired[TimestampTypeDef],
+        "ParentItemId": NotRequired[str],
+        "ContributesToItemIds": NotRequired[Sequence[str]],
+        "Keywords": NotRequired[Sequence[str]],
+        "Detail": NotRequired[Mapping[str, Any]],
+    },
+)
+
+
+class UpdateBusinessPlanRequestTypeDef(TypedDict):
+    Catalog: str
+    Identifier: str
+    Name: NotRequired[str]
+    EndedAt: NotRequired[TimestampTypeDef]
+    Location: NotRequired[BusinessPlanLocationType]
+    AnalysisDocument: NotRequired[str]
+
+
+class CreateBusinessPlanRequestTypeDef(TypedDict):
+    Catalog: str
+    Name: str
+    Location: BusinessPlanLocationType
+    ClientToken: NotRequired[str]
+    EndedAt: NotRequired[TimestampTypeDef]
+    AnalysisDocument: NotRequired[str]
+    Tags: NotRequired[Sequence[TagTypeDef]]
 
 
 class CreatePartnerRequestTypeDef(TypedDict):
@@ -650,6 +1339,69 @@ class StartQualificationsDisassociationTaskResponseTypeDef(TypedDict):
     ResponseMetadata: ResponseMetadataTypeDef
 
 
+class ListBusinessPlanAssociationsRequestPaginateTypeDef(TypedDict):
+    Catalog: str
+    PlanIdentifier: NotRequired[str]
+    AssociationResourceIdentifier: NotRequired[str]
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+
+class ListBusinessPlanAttachmentImportTasksRequestPaginateTypeDef(TypedDict):
+    Catalog: str
+    PlanIdentifier: str
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+
+class ListBusinessPlanAttachmentsRequestPaginateTypeDef(TypedDict):
+    Catalog: str
+    PlanIdentifier: str
+    PlanItemId: NotRequired[str]
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+
+ListBusinessPlanHistoryRequestPaginateTypeDef = TypedDict(
+    "ListBusinessPlanHistoryRequestPaginateTypeDef",
+    {
+        "Catalog": str,
+        "PlanIdentifier": str,
+        "Scope": NotRequired[BusinessPlanHistoryScopeType],
+        "PlanItemId": NotRequired[str],
+        "Type": NotRequired[BusinessPlanItemTypeType],
+        "PaginationConfig": NotRequired[PaginatorConfigTypeDef],
+    },
+)
+ListBusinessPlanItemsRequestPaginateTypeDef = TypedDict(
+    "ListBusinessPlanItemsRequestPaginateTypeDef",
+    {
+        "Catalog": str,
+        "PlanIdentifier": NotRequired[str],
+        "Type": NotRequired[BusinessPlanItemTypeType],
+        "Status": NotRequired[BusinessPlanItemStatusType],
+        "Location": NotRequired[BusinessPlanLocationType],
+        "ParentItemId": NotRequired[str],
+        "ContributionByItemId": NotRequired[str],
+        "ContributionToItemId": NotRequired[str],
+        "PaginationConfig": NotRequired[PaginatorConfigTypeDef],
+    },
+)
+
+
+class ListBusinessPlanSubmissionTasksRequestPaginateTypeDef(TypedDict):
+    Catalog: str
+    PlanIdentifier: str
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+
+class ListBusinessPlansRequestPaginateTypeDef(TypedDict):
+    Catalog: str
+    Status: NotRequired[BusinessPlanStatusType]
+    Name: NotRequired[str]
+    Location: NotRequired[BusinessPlanLocationType]
+    EndedAfter: NotRequired[TimestampTypeDef]
+    EndedBefore: NotRequired[TimestampTypeDef]
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+
 class ListConnectionInvitationsRequestPaginateTypeDef(TypedDict):
     Catalog: str
     ConnectionType: NotRequired[ConnectionTypeType]
@@ -718,6 +1470,24 @@ class ParticipantTypeDef(TypedDict):
     PartnerProfile: NotRequired[PartnerProfileSummaryTypeDef]
     SellerProfile: NotRequired[SellerProfileSummaryTypeDef]
     Account: NotRequired[AccountSummaryTypeDef]
+
+
+class ListBusinessPlanAttachmentImportTasksResponseTypeDef(TypedDict):
+    Tasks: list[BusinessPlanAttachmentImportTaskTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
+
+
+class ListBusinessPlanSubmissionTasksResponseTypeDef(TypedDict):
+    Tasks: list[BusinessPlanSubmissionTaskTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
+
+
+class ListBusinessPlanHistoryResponseTypeDef(TypedDict):
+    Entries: list[BusinessPlanHistoryEntryTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
 
 
 class VerificationResponseDetailsTypeDef(TypedDict):

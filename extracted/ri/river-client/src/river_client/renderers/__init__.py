@@ -74,6 +74,15 @@ from river_client.renderers.kimi import (
     parse_kimi_k2_content_blocks,
 )
 from river_client.renderers.kimi_k3 import KimiK3Renderer
+from river_client.renderers.mistral5 import (
+    Mistral5Renderer,
+    TekkenImageConfig,
+    TekkenTokenizer,
+    parse_mistral5_content_blocks,
+    pixtral_image_grid,
+    pixtral_image_token_count,
+    pixtral_image_token_ids,
+)
 from river_client.renderers.muse_spark import MuseSparkRenderer
 from river_client.renderers.qwen3 import (
     QWEN38_REASONING_EFFORT_INSTRUCTIONS,
@@ -186,6 +195,15 @@ def _is_glm53_flash(name_lower: str) -> bool:
     return _has_joined_segments(name_lower, "glm53flash")
 
 
+def _is_glm54(name_lower: str) -> bool:
+    """Detect GLM-5.4 deployment aliases by normalized name segments.
+
+    GLM-5.4 ships GLM-5.3 Flash's chat template, image tokens and image
+    processor, so it renders with ``Glm53FlashRenderer``.
+    """
+    return _has_joined_segments(name_lower, "glm54")
+
+
 def _is_ripple_65b(name_lower: str) -> bool:
     """Detect Ripple-65B (``ricursiveAI/Ripple-65B-Preview`` and its aliases)."""
     return _has_joined_segments(name_lower, "ripple65b")
@@ -266,6 +284,13 @@ def _is_ergo(name_lower: str) -> bool:
     return "ergo" in segments
 
 
+def _is_nemochonk(name_lower: str) -> bool:
+    """Detect Mistral 5 / NemoChonk checkpoints by joined alphanumeric segments."""
+    return _has_joined_segments(name_lower, "nemochonk") or _has_joined_segments(
+        name_lower, "mistral5flash"
+    )
+
+
 def get_renderer(
     model_name: str,
     *,
@@ -295,7 +320,8 @@ def get_renderer(
             loading the tokenizer.
         reasoning_effort: Qwen3.8 accepts ``xhigh`` (default), ``medium`` or
             ``low``. GLM5.2 accepts ``max`` (default) or ``high``.
-            GLM-5.3 Flash and Kimi K3 accept ``max`` (default), ``high`` or ``low``.
+            GLM-5.3 Flash, GLM-5.4 and Kimi K3 accept ``max`` (default), ``high``
+            or ``low``.
             DeepSeek V4.1 accepts ``low``, ``high`` (default) or ``max``.
             Muse Spark accepts ``low``, ``medium``, ``high`` or ``xhigh``
             (default).
@@ -339,7 +365,7 @@ def get_renderer(
     is_qwen38 = _is_qwen38_template(name_lower)
     is_k3 = _is_kimi_k3(name_lower)
     is_dsv41 = _is_deepseek_v41(name_lower)
-    is_glm53 = _is_glm53_flash(name_lower)
+    is_glm53 = _is_glm53_flash(name_lower) or _is_glm54(name_lower)
 
     model_stem = name_lower.rsplit("/", 1)[-1]
     if not is_glm53 and (model_stem == "glm-5.3" or model_stem.startswith("glm-5.3-")):
@@ -386,6 +412,18 @@ def get_renderer(
             strip_thinking_from_history=bool(strip_thinking_from_history),
         )
 
+    if _is_nemochonk(name_lower):
+        if thinking is False:
+            raise ValueError(
+                "Mistral 5 / NemoChonk has no thinking=False switch; use "
+                "reasoning_effort='low', 'high', or 'max'."
+            )
+        return Mistral5Renderer(
+            tokenizer,
+            reasoning_effort=reasoning_effort or "high",
+            strip_thinking_from_history=bool(strip_thinking_from_history),
+        )
+
     if _is_qwen4(name_lower):
         return Qwen4VLRenderer(
             tokenizer,
@@ -403,7 +441,7 @@ def get_renderer(
     ):
         raise ValueError(
             f"reasoning_effort is not supported for {model_name}. Only the "
-            f"Qwen3.8, GLM-5.2, GLM-5.3 Flash, Kimi K3 and DeepSeek V4.1 chat "
+            f"Qwen3.8, GLM-5.2, GLM-5.3 Flash, GLM-5.4, Kimi K3 and DeepSeek V4.1 chat "
             f"templates define it; Qwen3.5/3.6, Kimi K2 and DeepSeek V4 have no "
             f"equivalent control, so setting it here would be silently dropped."
         )
@@ -448,6 +486,11 @@ def get_renderer(
         )
 
     if is_glm53:
+        if _is_glm54(name_lower) and thinking is False:
+            raise ValueError(
+                f"{model_name}'s chat template always opens a reasoning block "
+                "and has no thinking switch; use reasoning_effort instead."
+            )
         return Glm53FlashRenderer(
             tokenizer,
             reasoning_effort="max" if reasoning_effort is None else reasoning_effort,
@@ -502,7 +545,7 @@ def get_renderer(
         f"Supported families: Qwen3.5 / Qwen3.6 / Qwen3.8 (e.g. "
         f"Qwen/Qwen3.8-27B-FP8), Kimi K2.5/K2.6 (e.g. "
         f"nvidia/Kimi-K2.6-NVFP4), Kimi K3 (moonshotai/Kimi-K3), GLM-5.3 Flash (e.g. "
-        f"zai-org/GLM-5.3-Flash), DeepSeek V4 / V4.1 (e.g. "
+        f"zai-org/GLM-5.3-Flash), GLM-5.4, DeepSeek V4 / V4.1 (e.g. "
         f"deepseek-ai/DeepSeek-V4.1-Flash), GLM-5.2, Muse Spark (e.g. "
         f"meta-models/Muse-Spark-Open-816B-A42B) and Nemotron 3.5 Lightning. Construct a renderer "
         f"directly, e.g., Qwen35VLRenderer(tokenizer) / Glm53FlashRenderer(tokenizer) / "
@@ -546,7 +589,10 @@ __all__ = [
     "NemotronSuperVLRenderer",
     "KimiRenderer",
     "KimiK3Renderer",
+    "Mistral5Renderer",
     "MuseSparkRenderer",
+    "TekkenImageConfig",
+    "TekkenTokenizer",
     "QWEN38_REASONING_EFFORT_INSTRUCTIONS",
     "QWEN4_REASONING_EFFORT_INSTRUCTIONS",
     "Qwen35DisableThinkingRenderer",
@@ -560,6 +606,7 @@ __all__ = [
     "parse_ergo_content_blocks",
     "parse_glm53_content_blocks",
     "parse_kimi_k2_content_blocks",
+    "parse_mistral5_content_blocks",
     "parse_qwen4_content_blocks",
     "parse_qwen4_response_ids",
     "parse_ripple_content_blocks",
@@ -570,6 +617,9 @@ __all__ = [
     "image_part",
     "image_part_size",
     "kimi_image_token_count",
+    "pixtral_image_grid",
+    "pixtral_image_token_count",
+    "pixtral_image_token_ids",
     # Generic content utilities
     "get_text_content",
     "remove_thinking",

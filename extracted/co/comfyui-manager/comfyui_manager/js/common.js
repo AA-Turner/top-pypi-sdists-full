@@ -120,8 +120,8 @@ export function show_message({ title, kind = "info", text, lists = [], detail, h
 	if(text) {
 		body.push(...text.split("\n").map((line) => $el("p", { textContent: line })));
 	}
-	for(const { heading, kind: listKind = kind, items } of lists) {
-		body.push($el(`section.cm-message-list.cm-message-${listKind}`, [
+	for(const { heading, items } of lists) {
+		body.push($el("section.cm-message-list", [
 			heading ? $el("h3", [$el("span", { textContent: heading }), $el("span.cm-message-count", { textContent: items.length })]) : "",
 			$el("ul", items.map((item) => {
 				const { name, url, reason } = typeof item == "object" ? item : { name: item };
@@ -165,6 +165,7 @@ export function show_message({ title, kind = "info", text, lists = [], detail, h
 	close_message = close;
 	const footer = [];
 	if(restart) {
+		askAfterRestart();
 		const reboot = () => {
 			if(rebootAPI()) {
 				close();
@@ -238,7 +239,7 @@ const REFUSED_BY = {
 	allow_pip_install: flagRefusal("Install PIP packages", "allow_pip_install"),
 };
 
-async function failureOf(res) {
+export async function failureOf(res) {
 	const type = res.headers.get('Content-Type') || '';
 	if(res.status == 403 && type.startsWith('application/json')) {
 		const refusal = (await res.json().catch(() => null))?.reason;
@@ -283,7 +284,7 @@ function flagRefusal(feature, flag) {
 		title: `${feature} is turned off`,
 		reason: `${feature} is turned off.`,
 		text: "It needs both of these:",
-		lists: [{ kind: "info", items: [
+		lists: [{ items: [
 			{ name: `${flag} = true`, reason: "in config.ini of the Manager, in the [default] section" },
 			{ name: "--listen 127.0.0.1 or ::1, or network_mode = personal_cloud", reason: "ComfyUI listens on 127.0.0.1 when it starts without --listen; network_mode is in config.ini of the Manager" }
 		] }],
@@ -666,26 +667,58 @@ export function showTerminal() {
 	}
 }
 
-let need_restart = false;
-
-export function setNeedRestart(value) {
-	need_restart = value;
+// The start of ComfyUI that answers, or nothing when it cannot be read.
+// A Manager from before this route answers 404: that is a start too, one that the start after an update differs from.
+async function bootId() {
+	try {
+		const response = await api.fetchApi("/v2/manager/boot_id");
+		if(response.status == 404) {
+			return "";
+		}
+		const id = await response.text();
+		return /^[0-9a-f]{32}$/.test(id) ? id : undefined;
+	}
+	catch(exception) {
+		return undefined;
+	}
 }
 
-async function onReconnected(event) {
-	if(need_restart) {
-		setNeedRestart(false);
+let boot = bootId();
+let after_restart;
 
-		const confirmed = await customConfirm("To apply the changes to the nodepack's installation status, you need to refresh the browser. Would you like to refresh?");
-		if (!confirmed) {
-			return;
-		}
-
+async function askToRefresh() {
+	if(await customConfirm("To apply the changes to the nodepack's installation status, you need to refresh the browser. Would you like to refresh?")) {
 		window.location.reload(true);
 	}
 }
 
-api.addEventListener('reconnected', onReconnected);
+// A change waits for a restart of ComfyUI: once it has restarted, the page asks with `ask` to be loaded again.
+// It asks once, with the question of the change made last: the message of an earlier change can say what a
+// later one undid.
+// The change takes its place behind the connections that came back before it, so that the restart one of them
+// tells is not taken for the one this change waits for.
+// The start is read here when it could not be read before: ComfyUI has just answered. The promise ends when
+// that read has ended, for a caller that restarts ComfyUI itself.
+export function askAfterRestart(ask = askToRefresh) {
+	boot = boot.then((known) => {
+		after_restart = ask;
+		return known ?? bootId();
+	});
+	return boot;
+}
+
+// A connection that came back is not a restart: ComfyUI has restarted when another start of it answers.
+api.addEventListener("reconnected", () => {
+	boot = boot.then(async (before) => {
+		const now = await bootId();
+		if(before != undefined && now != undefined && now != before) {
+			const ask = after_restart;
+			after_restart = undefined;
+			ask?.();
+		}
+		return now ?? before;
+	});
+});
 
 const storeId = "comfyui-manager-grid";
 let timeId;

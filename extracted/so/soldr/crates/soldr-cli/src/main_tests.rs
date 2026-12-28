@@ -3,11 +3,8 @@
 //! self-relocate gate. Lives in a sibling file referenced via
 //! `#[path]` so `main.rs` stays comfortably under the 1000-LOC ceiling.
 
-use crate::core::CommandEnvExt as _;
 use super::*;
 use clap::{CommandFactory, Parser};
-use std::ffi::{OsStr, OsString};
-use std::sync::Mutex;
 
 /// Serialises tests that mutate process-wide environment variables so
 /// they do not race with each other under parallel `cargo test`. The
@@ -19,8 +16,12 @@ use crate::TEST_PROCESS_ENV_LOCK as ENV_LOCK;
 #[test]
 #[ignore = "subprocess helper"]
 fn subprocess_maturin_build_lease_then_exit() {
-    let root = crate::core::EnvKey::SoldrTestMaturinLeaseRoot.get_os().expect("root");
-    let ready = crate::core::EnvKey::SoldrTestMaturinLeaseReady.get_os().expect("ready");
+    let root = crate::core::EnvKey::SoldrTestMaturinLeaseRoot
+        .get_os()
+        .expect("root");
+    let ready = crate::core::EnvKey::SoldrTestMaturinLeaseReady
+        .get_os()
+        .expect("ready");
     let paths = SoldrPaths::with_root(std::path::PathBuf::from(root));
     let args = vec!["pep517".to_string(), "build-wheel".to_string()];
     let _lease = acquire_maturin_build_lease(&paths, &args)
@@ -97,22 +98,21 @@ fn maturin_xwin_policy_prefers_blessed_toolchain_unless_overridden() {
 
 #[test]
 fn prepend_path_dirs_preserves_declared_priority() {
-    let _lock = ENV_LOCK.lock();
     let tmp = kernal_api::fs::TemporaryDirectory::new().expect("tempdir");
     let shim = tmp.path().join("clang-shim");
     let llvm = tmp.path().join("llvm").join("bin");
     let inherited = tmp.path().join("inherited").join("bin");
     let inherited_path = std::env::join_paths([&inherited]).expect("inherited PATH");
-    let _path = EnvVarGuard::set(crate::core::EnvKey::Path, inherited_path);
 
-    prepend_path_dirs_to_env(&[shim.clone(), llvm.clone()]);
+    let joined = path_with_prepended(&[shim.clone(), llvm.clone()], &inherited_path)
+        .expect("the directories were not there yet");
 
-    let actual =
-        std::env::split_paths(&crate::core::EnvKey::Path.get_os().expect("PATH")).collect::<Vec<_>>();
+    let actual = std::env::split_paths(&joined).collect::<Vec<_>>();
     assert_eq!(actual, vec![shim, llvm, inherited]);
 }
 
 #[test]
+#[expect(clippy::wildcard_enum_match_arm, reason = "baseline, soldr#5136")]
 fn gc_cli_parses_summary_and_purge_modes() {
     let summary = Cli::try_parse_from(["soldr", "gc", "--json"]).unwrap();
     match summary.command {
@@ -470,13 +470,12 @@ fn fuzzy_match_with_soldr_verbs_recognizes_issue_412_examples() {
     assert_eq!(suggest_close_match("doctor", SOLDR_BUILTIN_VERBS), None);
 }
 
-/// Issue #683 (parent #682, phase 1): bare cargo-subcommand shorthand.
-/// `soldr nextest run` must resolve as `soldr cargo nextest run`, NOT
-/// fall through to a crates.io fetch for a literally-named `nextest`
-/// crate. The dispatch decision in `main.rs` keys on
-/// `parse_tool_spec` + `lookup_by_cargo_subcommand`; these tests
-/// exercise that contract directly so the surface stays observable
-/// without spawning a full `soldr` process.
+/// Bare cargo-subcommand shorthand (issue #683): `soldr nextest run` must
+/// resolve as `soldr cargo nextest run`, NOT fall through to a crates.io
+/// fetch for a literally-named `nextest` crate. The dispatch decision in
+/// `soldr_main_external.rs` keys on `parse_tool_spec` +
+/// `lookup_by_cargo_subcommand`; these tests exercise that contract directly
+/// so the surface stays observable without spawning a full `soldr` process.
 #[test]
 fn bare_shorthand_recognizes_every_known_cargo_subcommand() {
     // Every entry in `KNOWN_TOOLS` with a `cargo_subcommand: Some(_)`
@@ -536,11 +535,11 @@ fn bare_shorthand_skips_when_user_pinned_a_version() {
 
 #[test]
 fn bare_shorthand_does_not_capture_unrelated_verbs() {
-    // Negative coverage for the phase-1 (cargo subcommand) hop: a
-    // verb that ISN'T in `KNOWN_TOOLS::cargo_subcommand` must NOT
-    // be matched by `lookup_by_cargo_subcommand`. Top-level fetch
-    // tools (cross, mdbook, bacon) and made-up names go to External;
-    // cargo built-ins (build, test) take the phase-2 hop instead.
+    // Negative coverage for the cargo-subcommand hop: a verb that ISN'T
+    // in `KNOWN_TOOLS::cargo_subcommand` must NOT be matched by
+    // `lookup_by_cargo_subcommand`. Top-level fetch tools (cross, mdbook,
+    // bacon) and made-up names go to External; soldr-native verbs
+    // (`build`, `test`) are captured by clap.
     for verb in [
         "cross",
         "mdbook",
@@ -571,12 +570,11 @@ fn cargo_builtin_package_and_info_route_to_cargo() {
     }
 }
 
-/// Issue #685 (parent #682, phase 2): bare cargo-built-in
-/// shorthand. `soldr build` / `soldr test` / `soldr clippy` etc.
-/// must resolve as `soldr cargo <verb>` via the External arm,
-/// NOT fall through to a doomed crates.io fetch. The dispatch
-/// decision keys on `parse_tool_spec` + `is_cargo_builtin_verb`;
-/// these tests exercise that contract directly.
+/// Bare cargo-built-in shorthand (issue #685): `soldr check` / `soldr clippy`
+/// / `soldr fmt` etc. must resolve as `soldr cargo <verb>` via the External
+/// arm, NOT fall through to a doomed crates.io fetch. The dispatch decision
+/// keys on `parse_tool_spec` + `is_cargo_builtin_verb`; these tests exercise
+/// that contract directly.
 #[test]
 fn cargo_builtin_shorthand_covers_every_verb_in_the_const() {
     // Every entry in `CARGO_BUILTIN_VERBS` must round-trip through
@@ -585,11 +583,9 @@ fn cargo_builtin_shorthand_covers_every_verb_in_the_const() {
     // hard-coded — adding a new cargo verb to the const without
     // also adding it here is the kind of drift this test catches.
     let expected = [
-        // `build` deliberately not in this list: soldr#1012 PR 1
-        // promoted `build` to a soldr-native verb (clap-captured before
-        // External). It joins clean/config/version as a collision verb.
-        // `test` deliberately not in this list: soldr#4811 promoted `test`
-        // to `Commands::Test` (with `ci-test` as an alias).
+        // `build` and `test` are deliberately omitted: both are soldr-native
+        // clap verbs (`Commands::Build`, `Commands::Test` with `ci-test` alias)
+        // alongside `clean`/`config`/`version`.
         "check",
         "run",
         "bench",
@@ -648,12 +644,10 @@ fn cargo_builtin_shorthand_covers_every_verb_in_the_const() {
 
 #[test]
 fn cargo_builtin_shorthand_excludes_soldr_native_collision_verbs() {
-    // Collision verbs (`build`, `clean`, `config`, `version`) own a
-    // soldr-native meaning and MUST NOT be remapped to cargo by the
-    // phase-2 hop. Clap captures them before the External arm runs,
-    // but we also assert the const itself excludes them — defense in
-    // depth + intent documentation. `build` joined this list in
-    // soldr#1012 PR 1 as the blessed-default surface for cross-compile.
+    // Collision verbs (`build`, `test`, `clean`, `config`, `version`) own
+    // a soldr-native meaning and MUST NOT be remapped to cargo by the
+    // External arm. Clap captures them first, and we also assert the const
+    // itself excludes them as defense in depth.
     for collision_verb in ["build", "test", "clean", "config", "version"] {
         assert!(
             !is_cargo_builtin_verb(collision_verb),
@@ -664,16 +658,10 @@ fn cargo_builtin_shorthand_excludes_soldr_native_collision_verbs() {
 
 #[test]
 fn cargo_builtin_shorthand_skips_when_user_pinned_a_version() {
-    // `soldr test@1.0` keeps the existing External fetch path —
-    // cargo built-ins have no per-invocation version dimension and
-    // the parse-time `@version` form is reserved for the
-    // crate-fetch path. Same shape as the phase-1
-    // `bare_shorthand_skips_when_user_pinned_a_version` test.
-    //
-    // (Pre-soldr#1012 this test used `build@1.0`, and pre-soldr#4811 it used
-    // `test@1.0`; both are now soldr-native verbs captured by clap before the
-    // External arm runs. `check` is the next-shortest cargo-builtin still in
-    // the const and exercises the exact same logic.)
+    // `soldr check@1.0` keeps the External fetch path — cargo built-ins
+    // have no per-invocation version dimension and `@version` is reserved
+    // for the crate-fetch path. Same shape as
+    // `bare_shorthand_skips_when_user_pinned_a_version`.
     let (crate_name, version) = parse_tool_spec("check@1.0");
     assert_eq!(crate_name, "check");
     assert!(
@@ -724,13 +712,6 @@ fn cargo_builtin_shorthand_does_not_capture_other_verbs() {
         );
     }
 }
-
-// soldr#2519 deleted the soldr#882 dispatch tests along with the functions
-// they covered (`pick_cross_subcommand`, `rewrite_build_args_for_subcommand`).
-// Those only ever produced a subcommand when `SOLDR_USE_LEGACY_{XWIN,ZIGBUILD}`
-// was set; cross builds now always use plain `cargo build` against the
-// blessed sysroot, and `blessed_build_tests.rs` asserts the removed toggle
-// no longer changes MSVC prep.
 
 #[test]
 fn insert_cargo_config_args_after_plain_build_verb() {
@@ -969,7 +950,16 @@ fn insert_cargo_config_args_after_dylint_separator() {
     let out = insert_cargo_config_args(args, &config);
     assert_eq!(
         out,
-        ["dylint", "--all", "--", "--config", "k=v", "--workspace", "--target", "x"]
+        [
+            "dylint",
+            "--all",
+            "--",
+            "--config",
+            "k=v",
+            "--workspace",
+            "--target",
+            "x"
+        ]
     );
 }
 

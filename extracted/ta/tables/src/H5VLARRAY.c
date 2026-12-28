@@ -62,13 +62,13 @@ hid_t H5VLARRAYmake(  hid_t loc_id,
    /* if data, one row will be filled initially */
    dataset_dims[0] = 1;
  else
-   /* no data, so no rows on dataset initally */
+   /* no data, so no rows on dataset initially */
    dataset_dims[0] = 0;
 
  dims_chunk[0] = chunk_size;
 
- /* Fill the vldata estructure with the data to write */
- /* This is currectly not used */
+ /* Fill the vldata structure with the data to write */
+ /* This is correctly not used */
  vldata.p = (void *)data;
  vldata.len = 1;        /* Only one array type to save */
 
@@ -357,8 +357,23 @@ herr_t H5VLARRAYget_info( hid_t   dataset_id,
   hid_t       base_type_id;
 
 
+  /* VLArrays store variable-length data, so the datatype must be H5T_VLEN.
+     A fixed-size datatype reaching this reader (e.g. through a forged CLASS
+     attribute pointing an Array/Table leaf here) would be read as an array of
+     hvl_t handles: H5Dread fills more bytes per element than the hvl_t row
+     buffer holds and the reader then dereferences file-controlled bytes as
+     data pointers.  Reject it so the leaf opens as UnImplemented instead. */
+  if ( H5Tget_class( type_id ) != H5T_VLEN )
+    goto out;
+
   /* Get the dataspace handle */
   if ( (space_id = H5Dget_space( dataset_id )) < 0 )
+    goto out;
+
+  /* ``nrecords`` holds a single dimension; VLArrays are rank-1 entities, so a
+     dataset of any other rank would make H5Sget_simple_extent_dims write past
+     it. */
+  if ( H5Sget_simple_extent_ndims( space_id ) != 1 )
     goto out;
 
   /* Get number of records (it should be rank-1) */

@@ -801,11 +801,20 @@ def settle(store, rid, status, final, by, note=None, **kw) -> bool:
     return True
 
 
+def upstream(store, rv: dict, actor: str, note: str) -> bool:
+    """Card `rv` settled by its item ending elsewhere (merged on GitHub) -> did a call wait at it. Its caller, where the task stays open, then lets
+    his earlier presses it held back be told (told): they waited for a press that will never come."""
+    from . import presswait
+    held = presswait.holding(rv['ReviewId'], (store, rv['TaskId']))
+    settle(store, rv['ReviewId'], 'no_reply', None, actor, note)
+    return held
+
+
 QUIET = contextvars.ContextVar('verdicts_quiet', default=False)
 
 
 def yolo_pressed(rv: dict) -> bool:
-    "Was card `rv` pressed by Run without asking, not by him - what he did not press says nothing about him (learning)."
+    "Was card `rv` pressed for him (yolo), not by him - what he did not press says nothing about him (learning)."
     try: return bool((json.loads(rv.get('Auto') or 'null') or {}).get('yes'))
     except (ValueError, AttributeError): return False
 
@@ -864,13 +873,15 @@ def _pressed(store, rv: dict, verb_in: str, *a, closes: bool = False, always: bo
             from . import flow
             out['always'] = flow.grant(store, fr, a[2] if len(a) > 2 else kw.get('actor', 'owner'), ran=True)
         # ...his yes on a proposed card is written down for the one rule (gate). A held act's own gate writes its own (perform)
-        if out.get('ok') and rv.get('Kind') == 'action' and rv.get('TaskId') and verb_in in ('approve', 'edit'):
-            from . import gate, proposals
+        from . import gate, proposals
+        # ...a connector call that then failed is his yes to that kind of thing all the same (the owner, 2026-12-28: "whoever brings up the cards should know
+        # earlire approvals count") - never a merge: one refused for commits pushed since is read again, on his press
+        if (out.get('ok') or out.get('act_failed') and proposals._action(rv) == 'run_tool') and rv.get('Kind') == 'action' and rv.get('TaskId') and verb_in in ('approve', 'edit'):
             if not scope and proposals._action(rv) not in proposals.HELD_ACTS:
                 from . import yolo
                 from .store import his_edit
                 d = proposals._draft(rv)
-                keys = [gate.card_key(d), *gate.like_yes(store, rv['TaskId'], d, rv['ReviewId'])]
+                keys = [*([gate.card_key(d)] if out.get('ok') else []), *gate.like_yes(store, rv['TaskId'], d, rv['ReviewId'])]
                 if (verb_in == 'approve' and not out.get('act_failed') and not out.get('send_error')
                         and (a[2] if len(a) > 2 else kw.get('actor', 'owner')) == 'owner'
                         and (a[0] if a else kw.get('final_text')) is None
@@ -886,9 +897,11 @@ def _pressed(store, rv: dict, verb_in: str, *a, closes: bool = False, always: bo
         if went:
             try: card.went(store, rv)
             except Exception as e: logger.warning(f"rv{rv.get('ReviewId')}: it went, and its to-do was not ticked - {e}")
+        held = held and not presswait.left(store, tid, rid)
         # ...and a card settled with no call at it - pressed and gone or failed, his no - reads answered from this write on: the wake below is its
         # once. One a call waits at is written by that call as it leaves with what came of it (presswait), a command his press started run to its end
-        now = store.get_review(rid) if tid and rid and not held else None
+        # (a row of a bulk run leaves it to the run's end, which tells its agent the whole: bulkcard.told)
+        now = store.get_review(rid) if tid and rid and not held and not QUIET.get() else None
         if now and (now.get('Status') not in ('pending', 'held') or card.press_failed(now)): cardrow.answer(store, tid, rid, crow)
     # ...and what his edit or his no on words in his voice says about him is learned, as every verdict of his is (learning.from_card) - read once
     # his press is in
@@ -936,7 +949,7 @@ def told(store, rv: dict, actor: str = 'owner', held: bool = False) -> str:
     nobody. What came in under the card (ingest.asked: kept by the box while it waited) is heard then too, as mail is - `held`, a call
     waited at the card as he pressed, it is that mail alone: the agent's next turn, behind the one his press let go on.
     -> 'told' / 'woke' / 'started' / ''."""
-    from . import card, cardqueue, events, general, presswait, proposals
+    from . import card, cardqueue, events, general, presswait
     tid, rid = int(rv['TaskId']), int(rv['ReviewId'])
     # ...a card of the task still waits (the one just pressed may stand with its failure): nothing starts under it, and nothing more is read
     if not cardqueue.row_over(store, tid, [rid]): return ''
@@ -945,8 +958,7 @@ def told(store, rv: dict, actor: str = 'owner', held: bool = False) -> str:
     new = sorted({int(e['rid']) for e in events.pending(store, tid) if e['kind'] == 'card' and e.get('rid')})
     rs = store._rows(f"SELECT * FROM review WHERE TaskId=? AND ReviewId IN ({','.join('?' * len(new))}) ORDER BY ReviewId", (tid, *new)) if new else []
     woke = lambda r: store._one("SELECT 1 AS x FROM audit WHERE EntityType='review' AND EntityId=? AND Action=? AND CreatedAt>=?", (r['ReviewId'], general.TOLD, r.get('DecidedAt') or ''))
-    owed = [r for r in rs if (r.get('Status') in YES or r.get('Status') == 'copied' or card.failed(r) or card.press_failed(r)) and cardqueue.own(r)
-            and (r['ReviewId'] == rid or r.get('Kind') != 'action' or proposals._action(r) not in proposals.HELD_ACTS) and not woke(r)]
+    owed = [r for r in rs if (r.get('Status') in YES or r.get('Status') == 'copied' or card.failed(r) or card.press_failed(r)) and cardqueue.own(r) and not woke(r)]
     if not owed: return general.to_agent(store, tid, '', actor, pressed=True) if events.came_under(store, tid) else ''
     def heard(how):
         for r in owed: store.audit('review', int(r['ReviewId']), general.TOLD, actor, 'system', {'task': tid, 'how': how})
@@ -1193,9 +1205,10 @@ def _decide(store, rv: dict, verb_in: str, final_text: str = None, note: str = N
                 except Exception as e:
                     store.add_comment(rv['TaskId'], 'taskuary', 'agent', f'Closing the pull request did not go: {_said(e)}')   # Taskuary's line, never his
                     _TELLING.add(rid); store.review_act_failed(rid, str(e), actor)
-                    return {'ok': False, 'status': 'pending', 'sent': None, 'send_error': str(e)[:300], 'act_failed': True}
+                    store.decide_review(rid, 'superseded', None, actor, proposals.FAILED_NOTE)       # ...over, and its agent's again, as any act that failed
+                    return {'ok': False, 'status': (store.get_review(rid) or {}).get('Status') or 'pending', 'sent': None, 'send_error': str(e)[:300], 'act_failed': True}
                 if not store.decide_review(rid, 'rejected', None, actor, 'closed the pull request without merging'): return _delivery_busy(store, rid)
-                proposals.settle(store, rv, 'approve', actor)       # answered, like a merge - the task stays open for Mark done
+                proposals.settle(store, rv, 'close_pr', actor)
                 return {'ok': True, 'status': 'rejected', 'sent': None, 'send_error': None, 'result': out}
             if verb in ('approve', 'edit', 'merge_anyway'):
                 try:
@@ -1221,7 +1234,7 @@ def _decide(store, rv: dict, verb_in: str, final_text: str = None, note: str = N
                     # ...A FAILURE A SECOND TRY COULD GET PAST IS HIS TO TRY AGAIN, ONCE (the owner, 2026-11-26: Try again only where a retry
                     # would work - a timeout, the far side down or over its limit; what it refused is its agent's to get round): the failed
                     # card keeps his words and lights Try again (proposals.retryable). The try that fails too is over, as any other failure
-                    ran = getattr(e, 'ran', False) and not isinstance(e, proposals.ChecksRed) and proposals._action(rv) not in proposals.CLOSEOUT
+                    ran = getattr(e, 'ran', False) and not (isinstance(e, proposals.ChecksRed) and e.offers)       # ...one with a way on of its own on the card waits
                     # ...AND ONE ITS CONNECTION REFUSED (a 401: the token expired, walk 28) is past once he reconnects: its connection reads
                     # signed out (connectorcatalog.signed_out), so the card draws Connect beside its Try again (server: the cards' `connect`)
                     from .say import _status
@@ -1233,7 +1246,8 @@ def _decide(store, rv: dict, verb_in: str, final_text: str = None, note: str = N
                         typed = str(final or '').strip()
                         store.hold_review_edit(rid, {**his_edit(rv), **({'text': typed} if typed and not typed.startswith('{') else {}), **({'fields': fields} if fields else {})})
                     # ...AND IS OVER (the owner, 2026-11-16: no Try again): what the agent set up failed and is its again - the card keeps
-                    # the error, the agent is woken with it (decide) and sets up what goes next. A close-out is Taskuary's own, and a
+                    # the error, the agent is woken with it (decide) and sets up what goes next. A close-out's too: left out (2026-11-16), a
+                    # merge GitHub refused stood as a card that waits, and its agent's next step waited behind it for good (the owner, 2026-12-27). A
                     # refusal before it ran (the owner's own edit, a switch off, ChecksRed) has its own way on: those still wait
                     # ...WITH HIS WORDS ON IT (the owner, 2026-11-26: a post he had edited failed, and its card read as the agent wrote it):
                     # what he pressed is what the card keeps, and what its agent is told failed (cardqueue._words)

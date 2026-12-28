@@ -4,6 +4,7 @@ import asyncio
 import base64
 import hashlib
 import io
+import os
 import re
 import shlex
 import tarfile
@@ -448,23 +449,11 @@ def _run_local_docker_setup_script(
 ) -> None:
     if request.setup_script is None:
         return
-    # Bytes, not text: a text write on Windows ends each line with CRLF, and the container's
-    # shell would then read a carriage return at the end of every command.
-    with tempfile.NamedTemporaryFile(
-        mode="wb",
-        dir=workspace,
-        prefix=".vibe-setup-",
-        suffix=".sh",
-        delete=False,
-    ) as setup_file:
-        setup_file.write(request.setup_script.encode())
-    setup_path = Path(setup_file.name)
-    output_path = setup_path.with_suffix(".output")
-    output_path.touch()
     # Readable by the container's user, and not read-only: Windows refuses to delete a read-only
-    # file.
-    setup_path.chmod(0o644)
-    output_path.chmod(0o666)
+    # file. Bytes, not text: a text write on Windows ends each line with CRLF, and the container's
+    # shell would then read a carriage return at the end of every command.
+    setup_path = _new_setup_file(workspace, ".sh", request.setup_script.encode(), 0o644)
+    output_path = _new_setup_file(workspace, ".output", b"", 0o666)
     container_workspace = PurePosixPath(request.workspace)
     setup_path_in_container = container_workspace / setup_path.name
     output_path_in_container = container_workspace / output_path.name
@@ -512,6 +501,25 @@ def _run_local_docker_setup_script(
         raise SandboxSetupScriptFailedError.from_output("Local Docker", execution["ExitCode"], text)
     remove_file(setup_path)
     remove_file(output_path)
+
+
+def _new_setup_file(workspace: Path, suffix: str, content: bytes, mode: int) -> Path:
+    """Create a setup file in the workspace, holding `content`, with exactly `mode`.
+
+    The container is already running and can put a link at a setup file's name. `mkstemp`
+    creates the file under a new random name and never follows a link, and the mode is set
+    through its descriptor, never its name, so neither step can reach a file outside the
+    workspace.
+    """
+
+    descriptor, name = tempfile.mkstemp(dir=workspace, prefix=".vibe-setup-", suffix=suffix)
+    with os.fdopen(descriptor, "wb") as file:
+        file.write(content)
+        if os.name != "nt":
+            # The umask may have cleared bits of `mode` at the create. On Windows a new file is
+            # already readable and writable, which is all `mode` asks there.
+            os.fchmod(file.fileno(), mode)
+    return Path(name)
 
 
 async def run_local_docker_command(

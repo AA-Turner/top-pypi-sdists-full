@@ -23,6 +23,7 @@ else:
 
 __all__ = (
     "AcceptRuleBehaviorType",
+    "AssetOwnershipTransferStatusType",
     "AttributeEntityTypeType",
     "AuthTypeType",
     "AuthenticationTypeType",
@@ -130,6 +131,7 @@ __all__ = (
     "PackageManagerType",
     "PaginatorName",
     "ProjectDesignationType",
+    "ProjectProfileActionType",
     "ProjectStatusType",
     "ProtocolType",
     "QueryGraphPaginatorName",
@@ -179,6 +181,7 @@ __all__ = (
 )
 
 AcceptRuleBehaviorType = Literal["ALL", "NONE"]
+AssetOwnershipTransferStatusType = Literal["FAILED", "IN_PROGRESS", "SUCCEEDED"]
 AttributeEntityTypeType = Literal["ASSET", "LISTING"]
 AuthTypeType = Literal["DISABLED", "IAM_IDC"]
 AuthenticationTypeType = Literal["BASIC", "CUSTOM", "OAUTH2"]
@@ -225,6 +228,8 @@ ConnectionTypeType = Literal[
     "TERADATA",
     "VERTICA",
     "VPC",
+    "WORKDAYICEBERGRESTCATALOG",
+    "WORKDAYLDQ",
     "WORKFLOWS_MWAA",
 ]
 DataAssetActivityStatusType = Literal[
@@ -315,6 +320,8 @@ GlueConnectionTypeType = Literal[
     "SQLSERVER",
     "TERADATA",
     "VERTICA",
+    "WORKDAYICEBERGRESTCATALOG",
+    "WORKDAYLDQ",
 ]
 GovernanceTypeType = Literal["AWS_MANAGED", "USER_MANAGED"]
 GovernedEntityTypeType = Literal["ASSET"]
@@ -422,6 +429,7 @@ PackageManagerType = Literal["UV"]
 ProjectDesignationType = Literal[
     "CONTRIBUTOR", "OWNER", "PROJECT_CATALOG_STEWARD", "USER_CREATED_DESIGNATION"
 ]
+ProjectProfileActionType = Literal["DISASSOCIATE"]
 ProjectStatusType = Literal[
     "ACTIVE", "DELETE_FAILED", "DELETING", "MOVING", "UPDATE_FAILED", "UPDATING"
 ]
@@ -572,22 +580,28 @@ UserSearchTypeType = Literal["DATAZONE_IAM_USER", "DATAZONE_SSO_USER", "DATAZONE
 UserTypeType = Literal["IAM_ROLE", "IAM_ROLE_SESSION", "IAM_USER", "SSO_USER"]
 DataZoneServiceName = Literal["datazone"]
 ServiceName = Literal[
+    "abuse-signal",
     "accessanalyzer",
     "account",
     "account-access",
+    "account-access-runtime",
     "acm",
     "acm-pca",
+    "agent-discovery",
     "agent-registry",
     "agent-registry-control",
     "aiops",
     "amp",
     "amplify",
     "amplifybackend",
+    "amplifygen3",
     "amplifyuibuilder",
     "apigateway",
     "apigatewaymanagementapi",
     "apigatewayv2",
+    "apiportal",
     "appconfig",
+    "appconfigcloudextension",
     "appconfigdata",
     "appfabric",
     "appflow",
@@ -597,18 +611,21 @@ ServiceName = Literal[
     "application-signals",
     "applicationcostprofiler",
     "appmesh",
+    "appmonetization",
     "apprunner",
     "appstream",
     "appsync",
     "arc-region-switch",
     "arc-zonal-shift",
     "artifact",
+    "assurance",
     "athena",
     "auditmanager",
     "autoscaling",
     "autoscaling-plans",
     "b2bi",
     "backup",
+    "backup-external",
     "backup-gateway",
     "backupsearch",
     "batch",
@@ -641,6 +658,7 @@ ServiceName = Literal[
     "cloud9",
     "cloudcontrol",
     "clouddirectory",
+    "cloudextensions",
     "cloudformation",
     "cloudfront",
     "cloudfront-keyvaluestore",
@@ -679,9 +697,14 @@ ServiceName = Literal[
     "connectcases",
     "connecthealth",
     "connectparticipant",
+    "connectscheduling",
+    "context",
+    "continuum",
     "controlcatalog",
     "controltower",
     "cost-optimization-hub",
+    "credentialbroker",
+    "credentialbroker-control",
     "cur",
     "customer-profiles",
     "databrew",
@@ -719,6 +742,7 @@ ServiceName = Literal[
     "elasticache",
     "elasticbeanstalk",
     "elb",
+    "elb-proxy",
     "elbv2",
     "elementalinference",
     "emr",
@@ -862,17 +886,21 @@ ServiceName = Literal[
     "odb",
     "omics",
     "opensearch",
+    "opensearchmemory",
     "opensearchserverless",
     "organizations",
     "osis",
     "outposts",
     "partnercentral-account",
+    "partnercentral-analytics",
     "partnercentral-benefits",
     "partnercentral-channel",
+    "partnercentral-marketing",
     "partnercentral-revenue-measurement",
     "partnercentral-selling",
     "payment-cryptography",
     "payment-cryptography-data",
+    "payments",
     "pca-connector-ad",
     "pca-connector-scep",
     "pcs",
@@ -928,7 +956,9 @@ ServiceName = Literal[
     "sagemaker-a2i-runtime",
     "sagemaker-edge",
     "sagemaker-featurestore-runtime",
+    "sagemaker-gateway-runtime",
     "sagemaker-geospatial",
+    "sagemaker-inference-router-runtime",
     "sagemaker-metrics",
     "sagemaker-runtime",
     "sagemakerjobruntime",
@@ -968,6 +998,7 @@ ServiceName = Literal[
     "sso",
     "sso-admin",
     "sso-oidc",
+    "startups",
     "stepfunctions",
     "storagegateway",
     "sts",
@@ -1083,6 +1114,7 @@ RegionName = Literal[
     "me-south-1",
     "mx-central-1",
     "sa-east-1",
+    "sa-west-1",
     "us-east-1",
     "us-east-2",
     "us-west-1",

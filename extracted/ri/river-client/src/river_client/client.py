@@ -1357,6 +1357,50 @@ def _normalize_routing_starts(
     return starts
 
 
+_MAX_ROUTING_KEY_BYTES = 256
+
+
+def _normalize_routing_keys(
+    routing_key: str | Sequence[str | None] | None,
+    num_prompts: int,
+) -> list[str | None] | None:
+    """One optional advisory routing key per prompt, or None when unset."""
+    if routing_key is None:
+        return None
+    if isinstance(routing_key, str):
+        keys: list[str | None] = [routing_key] * num_prompts
+    elif isinstance(routing_key, (list, tuple)):
+        keys = list(routing_key)
+        if len(keys) != num_prompts:
+            raise ValueError(
+                "`routing_key` must be one value or one value per prompt "
+                f"({num_prompts} expected, got {len(keys)})"
+            )
+    else:
+        raise TypeError(
+            "`routing_key` must be None, a string, or a sequence of strings"
+        )
+    for index, key in enumerate(keys):
+        if key is None or key == "":
+            keys[index] = None
+            continue
+        if not isinstance(key, str):
+            raise TypeError("`routing_key` entries must be strings or None")
+        encoded = key.encode("utf-8")
+        if len(encoded) > _MAX_ROUTING_KEY_BYTES:
+            raise ValueError(
+                f"`routing_key` too long: {len(encoded)} bytes "
+                f"(max {_MAX_ROUTING_KEY_BYTES})"
+            )
+        if not all(0x21 <= b <= 0x7E for b in encoded):
+            raise ValueError(
+                "`routing_key` must contain only visible ASCII characters (0x21..=0x7e)"
+            )
+    if all(key is None for key in keys):
+        return None
+    return keys
+
+
 def _routing_starts(prompt_dicts: list[dict]) -> list[RoutingStart] | None:
     """Each prompt's ``routing_start``, or None when no prompt sets one."""
     if not any("routing_start" in prompt for prompt in prompt_dicts):
@@ -1485,10 +1529,11 @@ def _normalize_prompt_token_ids(
 
 
 # Placeholder token strings per multimodal family (mirrors Qwen image_pad,
-# Kimi media_pad, GLM image, DeepSeek V4.1 image, Nemotron <image>, and
-# Muse Spark <|patch|>; duplicated here to keep client.py free of renderer
-# imports). ``_lower_model_input_chunks`` resolves them through the caller's
-# tokenizer — a given vocabulary exposes exactly one of these.
+# Kimi media_pad, GLM image, DeepSeek V4.1 image, Nemotron <image>, Muse Spark
+# <|patch|>, and Mistral 5 / Pixtral [IMG]; duplicated here to keep client.py
+# free of renderer imports). ``_lower_model_input_chunks`` resolves them
+# through the caller's tokenizer — a given vocabulary exposes exactly one of
+# these.
 _IMAGE_PAD_TOKEN_CANDIDATES = (
     "<|image_pad|>",
     "<|media_pad|>",
@@ -1496,6 +1541,7 @@ _IMAGE_PAD_TOKEN_CANDIDATES = (
     "<｜deepseek_image｜>",
     "<image>",
     "<|patch|>",
+    "[IMG]",
 )
 
 
@@ -1746,6 +1792,7 @@ def _build_sample_prompt_dicts(
     prompt_token_ids_validated: bool = False,
     return_prompt_token_ids: bool = False,
     routing_start: RoutingStart | Sequence[RoutingStart] = None,
+    routing_key: str | Sequence[str | None] | None = None,
 ) -> tuple[list[str] | list[list[int]], list[dict]]:
     if (prompts is None) == (prompt_token_ids is None):
         raise ValueError("exactly one of `prompts` and `prompt_token_ids` is required")
@@ -1764,6 +1811,7 @@ def _build_sample_prompt_dicts(
     routing_starts = _normalize_routing_starts(
         routing_start, len(prompts), return_expert_routing
     )
+    routing_keys = _normalize_routing_keys(routing_key, len(prompts))
     sample_count = len(prompts) * num_samples
     if seed is not None and seeds is not None:
         raise ValueError("`seed` and `seeds` are mutually exclusive")
@@ -1807,6 +1855,8 @@ def _build_sample_prompt_dicts(
                 d["return_expert_routing"] = True
             if routing_starts is not None and routing_starts[prompt_idx] is not None:
                 d["routing_start"] = routing_starts[prompt_idx]
+            if routing_keys is not None and routing_keys[prompt_idx] is not None:
+                d["routing_key"] = routing_keys[prompt_idx]
             if return_sampling_log_mass:
                 d["return_sampling_log_mass"] = True
             # All ``num_samples`` repeats of a prompt see the same
@@ -3082,6 +3132,7 @@ class Model:
         images: list[Image] | list[list[Image]] | None = None,
         return_expert_routing: bool = False,
         routing_start: RoutingStart | Sequence[RoutingStart] = None,
+        routing_key: str | Sequence[str | None] | None = None,
         prompt_token_ids: list[int] | list[list[int]] | None = None,
         model_input: list[dict] | list[list[dict]] | None = None,
         metrics_type: str = "",
@@ -3214,6 +3265,7 @@ class Model:
             images=images,
             return_expert_routing=return_expert_routing,
             routing_start=routing_start,
+            routing_key=routing_key,
             prompt_token_ids=prompt_token_ids,
             model_input=model_input,
             metrics_type=metrics_type,
@@ -3240,6 +3292,7 @@ class Model:
         images: list[Image] | list[list[Image]] | None = None,
         return_expert_routing: bool = False,
         routing_start: RoutingStart | Sequence[RoutingStart] = None,
+        routing_key: str | Sequence[str | None] | None = None,
         prompt_token_ids: list[int] | list[list[int]] | None = None,
         model_input: list[dict] | list[list[dict]] | None = None,
         idempotency_key: str | None = None,
@@ -3294,6 +3347,7 @@ class Model:
             images=images,
             return_expert_routing=return_expert_routing,
             routing_start=routing_start,
+            routing_key=routing_key,
             prompt_token_ids=prompt_token_ids,
             model_input=model_input,
             idempotency_key=idempotency_key,
@@ -3326,6 +3380,7 @@ class Model:
         images: list[Image] | list[list[Image]] | None = None,
         return_expert_routing: bool = False,
         routing_start: RoutingStart | Sequence[RoutingStart] = None,
+        routing_key: str | Sequence[str | None] | None = None,
         prompt_token_ids: list[int] | list[list[int]] | None = None,
         model_input: list[dict] | list[list[dict]] | None = None,
         metrics_type: str = "",
@@ -3361,6 +3416,7 @@ class Model:
             images=images,
             return_expert_routing=return_expert_routing,
             routing_start=routing_start,
+            routing_key=routing_key,
             prompt_token_ids=prompt_token_ids,
         )
         submit_timeout = timeout - (time.monotonic() - operation_started_at)
@@ -4572,6 +4628,7 @@ class Session:
         return_sampling_log_mass: bool = False,
         return_expert_routing: bool = False,
         routing_start: RoutingStart | Sequence[RoutingStart] = None,
+        routing_key: str | Sequence[str | None] | None = None,
         images: list[Image] | list[list[Image]] | None = None,
         prompt_token_ids: list[int] | list[list[int]] | None = None,
         model_input: list[dict] | list[list[dict]] | None = None,
@@ -4648,6 +4705,7 @@ class Session:
             return_sampling_log_mass=return_sampling_log_mass,
             return_expert_routing=return_expert_routing,
             routing_start=routing_start,
+            routing_key=routing_key,
             images=images,
             prompt_token_ids=prompt_token_ids,
             model_input=model_input,
@@ -4676,6 +4734,7 @@ class Session:
         return_sampling_log_mass: bool = False,
         return_expert_routing: bool = False,
         routing_start: RoutingStart | Sequence[RoutingStart] = None,
+        routing_key: str | Sequence[str | None] | None = None,
         images: list[Image] | list[list[Image]] | None = None,
         prompt_token_ids: list[int] | list[list[int]] | None = None,
         model_input: list[dict] | list[list[dict]] | None = None,
@@ -4710,6 +4769,7 @@ class Session:
             return_sampling_log_mass=return_sampling_log_mass,
             return_expert_routing=return_expert_routing,
             routing_start=routing_start,
+            routing_key=routing_key,
             images=images,
             prompt_token_ids=prompt_token_ids,
             model_input=model_input,
@@ -4739,6 +4799,7 @@ class Session:
         return_sampling_log_mass: bool = False,
         return_expert_routing: bool = False,
         routing_start: RoutingStart | Sequence[RoutingStart] = None,
+        routing_key: str | Sequence[str | None] | None = None,
         images: list[Image] | list[list[Image]] | None = None,
         prompt_token_ids: list[int] | list[list[int]] | None = None,
         model_input: list[dict] | list[list[dict]] | None = None,
@@ -4784,6 +4845,7 @@ class Session:
             return_sampling_log_mass=return_sampling_log_mass,
             return_expert_routing=return_expert_routing,
             routing_start=routing_start,
+            routing_key=routing_key,
             images=images,
             prompt_token_ids=prompt_token_ids,
         )
@@ -5801,6 +5863,9 @@ class Session:
                 proto.routing_chunk.SetInParent()
                 if routing_start != "generated":
                     proto.routing_chunk.start = routing_start
+            routing_key = p.get("routing_key")
+            if routing_key:
+                proto.routing_key = routing_key
             # Pre-tokenized prompt: `prompt` stays empty and the ids are sent
             # as-is, bypassing server-side tokenization.
             input_ids = p.get("input_ids")
@@ -7703,6 +7768,7 @@ def _prepare_independent_samples(
     return_sampling_log_mass=False,
     return_expert_routing=False,
     routing_start=None,
+    routing_key=None,
     images=None,
     prompt_token_ids=None,
     model_input=None,
@@ -7749,6 +7815,7 @@ def _prepare_independent_samples(
         images=images,
         return_expert_routing=return_expert_routing,
         routing_start=routing_start,
+        routing_key=routing_key,
         prompt_token_ids=prompt_token_ids,
         # Lowering model_input checked every id already.
         prompt_token_ids_validated=model_input is not None,

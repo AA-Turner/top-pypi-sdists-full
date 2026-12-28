@@ -104,12 +104,14 @@ def sync_detailed(
     """Point a hostname on the customer's Cloudflare zone at this app.
 
      ZDQ-06b. Gated on `hosting.deploy.manage`. Writes `CNAME <hostname> -> domain_target` DNS-only on
-    the customer's zone and adds the hostname to the app's domains (which issues its certificate). The
-    token is used for this request only and never stored. Refuses a hostname outside the zone
-    (`OUTSIDE_ZONE`), an existing A/AAAA/CNAME that points elsewhere unless `replace` (`409
-    RECORD_EXISTS`), and, with `proxied`, a zone whose SSL/TLS mode is off or flexible
-    (`CLOUDFLARE_SSL_MODE`). `proxy_after_certificate` true = switch the Cloudflare proxy on once the
-    certificate is issued. The free plan answers 402. A repeat call is a no-op.
+    the customer's zone and adds the hostname to the app's domains (which issues its certificate). A
+    pasted token is used for this request only and never stored; `connection_id` uses a connected
+    account instead (needs `connections.manage` too; an account that cannot be used answers `404
+    CLOUDFLARE_CONNECTION`). Refuses a hostname outside the zone (`OUTSIDE_ZONE`), an existing
+    A/AAAA/CNAME that points elsewhere unless `replace` (`409 RECORD_EXISTS`), and, with `proxied`, a
+    zone whose SSL/TLS mode is off or flexible (`CLOUDFLARE_SSL_MODE`). `proxy_after_certificate` true =
+    switch the Cloudflare proxy on once the certificate is issued. The free plan answers 402. A repeat
+    call is a no-op.
 
     Args:
         app_id (UUID):
@@ -144,12 +146,14 @@ def sync(
     """Point a hostname on the customer's Cloudflare zone at this app.
 
      ZDQ-06b. Gated on `hosting.deploy.manage`. Writes `CNAME <hostname> -> domain_target` DNS-only on
-    the customer's zone and adds the hostname to the app's domains (which issues its certificate). The
-    token is used for this request only and never stored. Refuses a hostname outside the zone
-    (`OUTSIDE_ZONE`), an existing A/AAAA/CNAME that points elsewhere unless `replace` (`409
-    RECORD_EXISTS`), and, with `proxied`, a zone whose SSL/TLS mode is off or flexible
-    (`CLOUDFLARE_SSL_MODE`). `proxy_after_certificate` true = switch the Cloudflare proxy on once the
-    certificate is issued. The free plan answers 402. A repeat call is a no-op.
+    the customer's zone and adds the hostname to the app's domains (which issues its certificate). A
+    pasted token is used for this request only and never stored; `connection_id` uses a connected
+    account instead (needs `connections.manage` too; an account that cannot be used answers `404
+    CLOUDFLARE_CONNECTION`). Refuses a hostname outside the zone (`OUTSIDE_ZONE`), an existing
+    A/AAAA/CNAME that points elsewhere unless `replace` (`409 RECORD_EXISTS`), and, with `proxied`, a
+    zone whose SSL/TLS mode is off or flexible (`CLOUDFLARE_SSL_MODE`). `proxy_after_certificate` true =
+    switch the Cloudflare proxy on once the certificate is issued. The free plan answers 402. A repeat
+    call is a no-op.
 
     Args:
         app_id (UUID):
@@ -179,12 +183,14 @@ async def asyncio_detailed(
     """Point a hostname on the customer's Cloudflare zone at this app.
 
      ZDQ-06b. Gated on `hosting.deploy.manage`. Writes `CNAME <hostname> -> domain_target` DNS-only on
-    the customer's zone and adds the hostname to the app's domains (which issues its certificate). The
-    token is used for this request only and never stored. Refuses a hostname outside the zone
-    (`OUTSIDE_ZONE`), an existing A/AAAA/CNAME that points elsewhere unless `replace` (`409
-    RECORD_EXISTS`), and, with `proxied`, a zone whose SSL/TLS mode is off or flexible
-    (`CLOUDFLARE_SSL_MODE`). `proxy_after_certificate` true = switch the Cloudflare proxy on once the
-    certificate is issued. The free plan answers 402. A repeat call is a no-op.
+    the customer's zone and adds the hostname to the app's domains (which issues its certificate). A
+    pasted token is used for this request only and never stored; `connection_id` uses a connected
+    account instead (needs `connections.manage` too; an account that cannot be used answers `404
+    CLOUDFLARE_CONNECTION`). Refuses a hostname outside the zone (`OUTSIDE_ZONE`), an existing
+    A/AAAA/CNAME that points elsewhere unless `replace` (`409 RECORD_EXISTS`), and, with `proxied`, a
+    zone whose SSL/TLS mode is off or flexible (`CLOUDFLARE_SSL_MODE`). `proxy_after_certificate` true =
+    switch the Cloudflare proxy on once the certificate is issued. The free plan answers 402. A repeat
+    call is a no-op.
 
     Args:
         app_id (UUID):
@@ -217,12 +223,14 @@ async def asyncio(
     """Point a hostname on the customer's Cloudflare zone at this app.
 
      ZDQ-06b. Gated on `hosting.deploy.manage`. Writes `CNAME <hostname> -> domain_target` DNS-only on
-    the customer's zone and adds the hostname to the app's domains (which issues its certificate). The
-    token is used for this request only and never stored. Refuses a hostname outside the zone
-    (`OUTSIDE_ZONE`), an existing A/AAAA/CNAME that points elsewhere unless `replace` (`409
-    RECORD_EXISTS`), and, with `proxied`, a zone whose SSL/TLS mode is off or flexible
-    (`CLOUDFLARE_SSL_MODE`). `proxy_after_certificate` true = switch the Cloudflare proxy on once the
-    certificate is issued. The free plan answers 402. A repeat call is a no-op.
+    the customer's zone and adds the hostname to the app's domains (which issues its certificate). A
+    pasted token is used for this request only and never stored; `connection_id` uses a connected
+    account instead (needs `connections.manage` too; an account that cannot be used answers `404
+    CLOUDFLARE_CONNECTION`). Refuses a hostname outside the zone (`OUTSIDE_ZONE`), an existing
+    A/AAAA/CNAME that points elsewhere unless `replace` (`409 RECORD_EXISTS`), and, with `proxied`, a
+    zone whose SSL/TLS mode is off or flexible (`CLOUDFLARE_SSL_MODE`). `proxy_after_certificate` true =
+    switch the Cloudflare proxy on once the certificate is issued. The free plan answers 402. A repeat
+    call is a no-op.
 
     Args:
         app_id (UUID):

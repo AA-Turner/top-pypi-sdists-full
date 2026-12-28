@@ -7,6 +7,7 @@ CloudFormation provisioners — resource create/delete handlers for each AWS res
 import base64
 import contextvars
 import copy
+import datetime
 import hashlib
 import html
 import io
@@ -32,6 +33,7 @@ import ministack.services.appsync as _appsync
 import ministack.services.athena as _athena
 import ministack.services.autoscaling as _asg
 import ministack.services.backup as _backup
+import ministack.services.budgets as _budgets_svc
 import ministack.services.cloudfront as _cf
 import ministack.services.cloudwatch as _cw
 import ministack.services.cloudwatch_logs as _cw_logs
@@ -698,6 +700,14 @@ _CUSTOM_NAME_REPLACEMENT = {
     # name, as the replacement's CreateUserPoolDomain does.
     "AWS::Cognito::UserPoolDomain": {"name": "Domain", "exists": "Domain already exists"},
     "AWS::Events::Archive": {"name": "ArchiveName"},
+    # A replacement under a kept name fails in the Budgets handler (AWS capture).
+    "AWS::Budgets::Budget": {
+        "name": ["Budget", "BudgetName"],
+        "exists": ('Resource handler returned message: "A budget or resource with the same name but a '
+                   'different internalId already exists. (Service: Budgets, Status Code: 400, '
+                   'Request ID: {request_id}) (SDK Attempt Count: 1)" '
+                   "(RequestToken: {request_token}, HandlerErrorCode: AlreadyExists)"),
+    },
     "AWS::Pipes::Pipe": {
         "name": "Name",
         "requires_replacement": _requires_replacement_pipes,
@@ -772,7 +782,11 @@ _CUSTOM_NAME_REPLACEMENT = {
         ),
     },
     "AWS::IoT::JobTemplate": {"name": "JobTemplateId"},
-    "AWS::Lambda::Function": {"name": "FunctionName"},
+    # DurableConfig is "Update requires: Replacement"; its members update in place.
+    "AWS::Lambda::Function": {
+        "name": "FunctionName",
+        "requires_replacement": lambda old, new: bool(old.get("DurableConfig")) != bool(new.get("DurableConfig")),
+    },
     "AWS::SQS::Queue": {
         "name": "QueueName",
         "exists": "Queue creation failed because the queue already exists",
@@ -811,6 +825,12 @@ _CUSTOM_NAME_REPLACEMENT = {
     # A web ACL name is unique per scope per account and cannot be changed
     # after creation; Scope is the other replacing property.
     "AWS::WAFv2::WebACL": {
+        "name": "Name",
+        "requires_replacement": lambda old, new: (
+            old.get("Scope", "REGIONAL") != new.get("Scope", "REGIONAL")
+        ),
+    },
+    "AWS::WAFv2::IPSet": {
         "name": "Name",
         "requires_replacement": lambda old, new: (
             old.get("Scope", "REGIONAL") != new.get("Scope", "REGIONAL")
@@ -887,11 +907,21 @@ def _custom_named_replacement_error(resource_type, old_props, new_props,
     return None
 
 
+def _nested_get(props, path):
+    for key in path:
+        props = props.get(key) if isinstance(props, dict) else None
+    return props
+
+
 def _kept_custom_name(resource_type, old_props, new_props):
     """The explicit name (or tuple of names) an update keeps unchanged, else None."""
     spec = _CUSTOM_NAME_REPLACEMENT.get(resource_type)
     if not spec:
         return None
+    if isinstance(spec["name"], list):
+        # The name sits inside a nested property: a path of keys.
+        old_name, new_name = (_nested_get(props, spec["name"]) for props in (old_props, new_props))
+        return old_name if old_name and old_name == new_name else None
     if isinstance(spec["name"], tuple):
         names = [old_props.get(p) for p in spec["name"]]
         kept = all(names) and names == [new_props.get(p) for p in spec["name"]]
@@ -982,7 +1012,8 @@ def _replace_resource(resource_type, physical_id, old_props, new_props,
     """Create the resource anew under a new generated name."""
     name = _kept_custom_name(resource_type, old_props, new_props)
     if name:
-        raise ValueError(_CUSTOM_NAME_REPLACEMENT[resource_type]["exists"].format(name=name))
+        raise ValueError(_CUSTOM_NAME_REPLACEMENT[resource_type]["exists"].format(
+            name=name, request_id=new_uuid(), request_token=new_uuid()))
     # Not reset: the caller keeps the seed on the resource record.
     _NAME_SEED.set(new_uuid()[:8])
     created = _provision_resource(resource_type, logical_id or physical_id,
@@ -1486,6 +1517,156 @@ def _s3_default_public_access_block(name):
         _s3._delete_public_access_block(name)
 
 
+def _s3_object_lock_xml(props):
+    """The PutObjectLockConfiguration body for the template's Object Lock, or None when it is off."""
+    from xml.etree.ElementTree import Element, SubElement, tostring
+
+    config = props.get("ObjectLockConfiguration") or {}
+    if not (_cfn_bool(props.get("ObjectLockEnabled", False)) or config.get("ObjectLockEnabled") == "Enabled"):
+        return None
+    root = Element("ObjectLockConfiguration", xmlns=_s3.S3_NS)
+    SubElement(root, "ObjectLockEnabled").text = "Enabled"
+    retention = (config.get("Rule") or {}).get("DefaultRetention")
+    if retention:
+        retention_el = SubElement(SubElement(root, "Rule"), "DefaultRetention")
+        for field in ("Mode", "Days", "Years"):
+            if retention.get(field) is not None:
+                SubElement(retention_el, field).text = str(retention[field])
+    return tostring(root, encoding="utf-8")
+
+
+def _s3_apply_object_lock(name, props):
+    """Turn Object Lock on with its default retention; it can't be turned off, dropping the Rule clears retention."""
+    body = _s3_object_lock_xml(props)
+    if body is None:
+        return
+    if _cfn_bool(props.get("ObjectLockEnabled", False)):
+        _s3._bucket_versioning[name] = "Enabled"
+    _s3_check_object_lock_versioning(_s3._bucket_versioning.get(name))
+    status, _headers, response = _s3._put_object_lock_configuration(name, body)
+    if status >= 400:
+        raise ValueError(f"AWS::S3::Bucket ObjectLockConfiguration rejected: {response!r}")
+
+
+def _s3_check_object_lock_versioning(status):
+    if status != "Enabled":
+        message = (
+            f"{_s3._OBJECT_LOCK_VERSIONING_REQUIRED} (Service: S3, Status Code: 409, "
+            f"Request ID: {new_uuid()}, Extended Request ID: {new_uuid()}) (SDK Attempt Count: 1)"
+        )
+        raise ValueError(f'Resource handler returned message: "{message}" '
+                         f"(RequestToken: {new_uuid()}, HandlerErrorCode: GeneralServiceException)")
+
+
+_S3_LIFECYCLE_ACTIONS = ("ExpirationDate", "ExpirationInDays", "AbortIncompleteMultipartUpload", "Transition",
+                         "Transitions", "NoncurrentVersionExpirationInDays", "NoncurrentVersionTransition",
+                         "NoncurrentVersionTransitions", "NoncurrentVersionExpiration", "ExpiredObjectDeleteMarker")
+
+
+def _s3_handler_error(message, s3_status=None):
+    """A failed S3 handler call as CloudFormation reports it (eu-north-1 captures)."""
+    if s3_status:
+        message = (f"{message} (Service: S3, Status Code: {s3_status}, Request ID: {new_uuid()}, "
+                   f"Extended Request ID: {new_uuid()}) (SDK Attempt Count: 1)")
+    return ValueError(f'Resource handler returned message: "{message}" '
+                      f"(RequestToken: {new_uuid()}, HandlerErrorCode: InvalidRequest)")
+
+
+def _s3_lifecycle_date(value):
+    import datetime
+
+    stamp = datetime.datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    if stamp.tzinfo is None:
+        stamp = stamp.replace(tzinfo=datetime.timezone.utc)
+    return stamp.astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+
+
+def _s3_lifecycle_xml(lifecycle):
+    """A ``LifecycleConfiguration`` as the PutBucketLifecycleConfiguration body, mapped as AWS stores it."""
+    from xml.etree.ElementTree import Element, SubElement, tostring
+
+    def add(parent, tag, value):
+        SubElement(parent, tag).text = str(value).lower() if isinstance(value, bool) else str(value)
+
+    root = Element("LifecycleConfiguration", xmlns=_s3.S3_NS)
+    for rule in lifecycle.get("Rules") or []:
+        if not any(rule.get(action) not in (None, [], {}) for action in _S3_LIFECYCLE_ACTIONS):
+            raise _s3_handler_error("Invalid request provided: At least one of ["
+                                    + ",".join(_S3_LIFECYCLE_ACTIONS) + "] needs to be specified")
+        tags = rule.get("TagFilters") or []
+        if tags and rule.get("AbortIncompleteMultipartUpload"):
+            raise _s3_handler_error("AbortIncompleteMultipartUpload cannot be specified with Tags.", 400)
+        rule_el = SubElement(root, "Rule")
+        add(rule_el, "ID", rule.get("Id") or base64.b64encode(new_uuid().encode()).decode())
+        filter_el = SubElement(rule_el, "Filter")
+        sizes = [(k, rule[k]) for k in ("ObjectSizeGreaterThan", "ObjectSizeLessThan") if rule.get(k) is not None]
+        if tags or sizes:
+            and_el = SubElement(filter_el, "And")
+            add(and_el, "Prefix", rule.get("Prefix") or "")
+            for tag in tags:
+                tag_el = SubElement(and_el, "Tag")
+                add(tag_el, "Key", tag.get("Key", ""))
+                add(tag_el, "Value", tag.get("Value", ""))
+            for key, value in sizes:
+                add(and_el, key, value)
+        else:
+            add(filter_el, "Prefix", rule.get("Prefix") or "")
+        add(rule_el, "Status", rule.get("Status", ""))
+        for t in ([rule["Transition"]] if rule.get("Transition") else []) + (rule.get("Transitions") or []):
+            t_el = SubElement(rule_el, "Transition")
+            if t.get("TransitionInDays") is not None:
+                add(t_el, "Days", t["TransitionInDays"])
+            if t.get("TransitionDate"):
+                add(t_el, "Date", _s3_lifecycle_date(t["TransitionDate"]))
+            add(t_el, "StorageClass", t.get("StorageClass", ""))
+        expiration = [("Days", rule.get("ExpirationInDays")),
+                      ("Date", rule.get("ExpirationDate") and _s3_lifecycle_date(rule["ExpirationDate"])),
+                      ("ExpiredObjectDeleteMarker", rule.get("ExpiredObjectDeleteMarker") and
+                       _cfn_bool(rule["ExpiredObjectDeleteMarker"]))]
+        if any(v is not None and v != "" for _, v in expiration):
+            exp_el = SubElement(rule_el, "Expiration")
+            for tag, value in expiration:
+                if value is not None and value != "":
+                    add(exp_el, tag, value)
+        for t in (([rule["NoncurrentVersionTransition"]] if rule.get("NoncurrentVersionTransition") else [])
+                  + (rule.get("NoncurrentVersionTransitions") or [])):
+            t_el = SubElement(rule_el, "NoncurrentVersionTransition")
+            add(t_el, "NoncurrentDays", t.get("TransitionInDays", ""))
+            if t.get("NewerNoncurrentVersions") is not None:
+                add(t_el, "NewerNoncurrentVersions", t["NewerNoncurrentVersions"])
+            add(t_el, "StorageClass", t.get("StorageClass", ""))
+        nve = rule.get("NoncurrentVersionExpiration") or (
+            {"NoncurrentDays": rule["NoncurrentVersionExpirationInDays"]}
+            if rule.get("NoncurrentVersionExpirationInDays") is not None else None)
+        if nve:
+            nve_el = SubElement(rule_el, "NoncurrentVersionExpiration")
+            add(nve_el, "NoncurrentDays", nve.get("NoncurrentDays", ""))
+            if nve.get("NewerNoncurrentVersions") is not None:
+                add(nve_el, "NewerNoncurrentVersions", nve["NewerNoncurrentVersions"])
+        abort = rule.get("AbortIncompleteMultipartUpload")
+        if abort:
+            add(SubElement(rule_el, "AbortIncompleteMultipartUpload"), "DaysAfterInitiation",
+                abort.get("DaysAfterInitiation", ""))
+    return tostring(root, encoding="utf-8")
+
+
+def _s3_apply_lifecycle(name, props, old_props=None):
+    """Store LifecycleConfiguration through PutBucketLifecycleConfiguration; a dropped one is deleted."""
+    lifecycle = props.get("LifecycleConfiguration")
+    if lifecycle is None:
+        if old_props and old_props.get("LifecycleConfiguration") is not None:
+            _s3._delete_bucket_lifecycle(name)
+        return
+    headers = {}
+    if lifecycle.get("TransitionDefaultMinimumObjectSize"):
+        headers["x-amz-transition-default-minimum-object-size"] = lifecycle["TransitionDefaultMinimumObjectSize"]
+    status, _headers, body = _s3._put_bucket_lifecycle(name, _s3_lifecycle_xml(lifecycle), headers)
+    if status >= 400:
+        text = body.decode("utf-8", "replace") if isinstance(body, bytes) else str(body)
+        message = re.search(r"<Message>(.*?)</Message>", text, re.S)
+        raise _s3_handler_error(message.group(1) if message else text, status)
+
+
 _S3_BUCKET_CONFIGURATIONS = (
     ("CorsConfiguration", _s3_cors_xml, _s3._put_bucket_cors, _s3._delete_bucket_cors),
     ("PublicAccessBlockConfiguration", _s3_public_access_block_xml,
@@ -1688,21 +1869,33 @@ def _s3_create(logical_id, props, stack_name):
     if _s3._bucket_owner_account(name) is not None:
         # Reached with DisableValidation: the resource handler refuses the existing name.
         raise ValueError(f"{name} already exists")
+    versioning = props.get("VersioningConfiguration", {})
+    if (not _cfn_bool(props.get("ObjectLockEnabled", False))
+            and (props.get("ObjectLockConfiguration") or {}).get("ObjectLockEnabled") == "Enabled"):
+        _s3_check_object_lock_versioning(versioning.get("Status"))
     _s3._buckets.setdefault(name, {
         "created": now_iso(),
         "objects": {},
         "region": get_region(),
         **_s3._new_bucket_public_access_block(),
     })
-    versioning = props.get("VersioningConfiguration", {})
     if versioning.get("Status") == "Enabled":
         _s3._bucket_versioning[name] = "Enabled"
     if "NotificationConfiguration" in props:
         _s3_apply_notification(name, props["NotificationConfiguration"])
     _s3_apply_configurations(name, props)
+    _s3_apply_object_lock(name, props)
+    try:
+        _s3_apply_lifecycle(name, props)
+    except ValueError:
+        _s3._buckets.pop(name, None)
+        _s3._bucket_versioning.pop(name, None)
+        raise
     tags = _tag_map(props.get("Tags"))
     if tags:
         _s3._bucket_tags[name] = tags
+    # As CreateBucket does: a running Docker Lambda container needs the new bucket's virtual host.
+    _s3._refresh_lambda_bucket_hosts()
     return name, _s3_attrs(name)
 
 
@@ -1726,6 +1919,8 @@ def _s3_update(physical_id, old_props, new_props, stack_name):
             # Property removed on update — clear the configuration, as AWS does.
             _s3._bucket_notifications.pop(name, None)
         _s3_apply_configurations(name, new_props, old_props)
+        _s3_apply_object_lock(name, new_props)
+        _s3_apply_lifecycle(name, new_props, old_props)
         tags = dict(_s3._bucket_tags.get(name) or {})
         _reconcile_tag_map(tags, old_props, new_props)
         if tags:
@@ -2199,13 +2394,35 @@ def _ddb_create(logical_id, props, stack_name):
             {"Key": k, "Value": v} for k, v in _tag_map(props["Tags"]).items()
         ]
 
+    try:
+        _ddb_apply_ttl(name, None, props.get("TimeToLiveSpecification"))
+    except ValueError:
+        _ddb_delete(name, props)
+        raise
+
     attrs = {"Arn": arn}
     if stream_arn:
         attrs["StreamArn"] = stream_arn
     return name, attrs
 
 
+def _ddb_apply_ttl(name, old_spec, new_spec):
+    """Bring the table's TTL from ``old_spec`` to ``new_spec`` through UpdateTimeToLive."""
+    old_on = bool(old_spec and old_spec.get("Enabled"))
+    new_on = bool(new_spec and new_spec.get("Enabled"))
+    calls = []
+    if old_on and (not new_on or old_spec.get("AttributeName") != new_spec.get("AttributeName")):
+        calls.append({"Enabled": False, "AttributeName": old_spec.get("AttributeName")})
+    if new_on and not (old_on and old_spec.get("AttributeName") == new_spec.get("AttributeName")):
+        calls.append({"Enabled": True, "AttributeName": new_spec.get("AttributeName")})
+    for spec in calls:
+        resp = _dynamodb._update_ttl({"TableName": name, "TimeToLiveSpecification": spec})
+        if resp[0] >= 400:
+            raise ValueError(f"AWS::DynamoDB::Table TimeToLiveSpecification failed: {resp[2]!r}")
+
+
 def _ddb_delete(physical_id, props):
+    _dynamodb._ttl_settings.pop(physical_id, None)
     _dynamodb.drop_stream_records(physical_id, _dynamodb._tables.pop(physical_id, None))
 
 
@@ -2281,6 +2498,7 @@ def _ddb_update(physical_id, old_props, new_props, stack_name, logical_id=None):
         data["DeletionProtectionEnabled"] = new_props.get("DeletionProtectionEnabled", False)
     if len(data) > 1:
         _ddb_update_call(data)
+    _ddb_apply_ttl(name, old_props.get("TimeToLiveSpecification"), new_props.get("TimeToLiveSpecification"))
 
     # GSIs reconcile through GlobalSecondaryIndexUpdates, one action per call
     # as on AWS (and as _update_table's duplicate-index guard expects). A GSI
@@ -2479,6 +2697,8 @@ def _lambda_create(logical_id, props, stack_name):
             func["config"]["ImageConfigResponse"] = {"ImageConfig": props["ImageConfig"]}
     if props.get("CapacityProviderConfig"):
         func["config"]["CapacityProviderConfig"] = props["CapacityProviderConfig"]
+    if "DurableConfig" in props:
+        func["config"]["DurableConfig"] = _lambda_svc.durable_config(props["DurableConfig"])
     replaced = name in _lambda_svc._functions
     _lambda_svc._functions[name] = func
     # On a stack UPDATE this re-provisions over an existing function; recycle the
@@ -2500,7 +2720,7 @@ def _lambda_update(physical_id, old_props, new_props, stack_name, logical_id=Non
     configs. Going through the Lambda module's own update paths keeps them.
 
     FunctionName, PackageType and TenancyConfig are replaced in ``_update_resource``;
-    a DurableConfig change re-provisions under the same name.
+    adding or removing DurableConfig replaces the function, changing its members does not.
     """
     name = new_props.get("FunctionName") or _physical_name(
         stack_name, logical_id or physical_id, max_len=64
@@ -2513,11 +2733,15 @@ def _lambda_update(physical_id, old_props, new_props, stack_name, logical_id=Non
     if replaced is not None:
         return replaced
 
+    if _requires_replacement("AWS::Lambda::Function", old_props, new_props):
+        created = _seeded_create(_lambda_create, logical_id or physical_id, new_props, stack_name)
+        _delete_predecessor(_lambda_delete, physical_id, old_props)
+        return created
+
     code = new_props.get("Code", {})
     image_uri = code.get("ImageUri")
     is_image = new_props.get("PackageType") == "Image" or bool(image_uri)
-    replacing = (is_image != (func["config"].get("PackageType") == "Image")
-                 or old_props.get("DurableConfig") != new_props.get("DurableConfig"))
+    replacing = is_image != (func["config"].get("PackageType") == "Image")
     if replacing:
         # The re-provision replaces the whole function record under the same
         # name — a stale warm worker or pooled container would keep serving
@@ -2572,6 +2796,8 @@ def _lambda_update(physical_id, old_props, new_props, stack_name, logical_id=Non
     }
     if new_props.get("ImageConfig"):
         config_data["ImageConfig"] = new_props["ImageConfig"]
+    if new_props.get("DurableConfig"):
+        config_data["DurableConfig"] = _lambda_svc.durable_config(new_props["DurableConfig"])
     resp = _lambda_svc._update_config(name, config_data)
     if resp[0] >= 400:
         raise ValueError(f"AWS::Lambda::Function configuration update failed: {resp[2]!r}")
@@ -4169,18 +4395,46 @@ def _iot_topic_rule_delete(physical_id, props):
 # --- EventBridge Scheduler (AWS::Scheduler::Schedule) ---
 
 
+def _scheduler_check(props):
+    """Fail the resource for a time zone, expression, enum value or dead-letter queue ARN that AWS refuses."""
+    import ministack.services.scheduler as _sched
+    invalid = _sched._constraint_error(props) or _sched._expression_error(props)
+    if invalid:
+        raise ValueError(json.loads(invalid[2])["Message"])
+
+
+def _scheduler_dates(props):
+    """StartDate and EndDate as the epoch seconds UpdateSchedule sends; a template gives UTC ISO-8601."""
+    from datetime import datetime, timezone
+    dates = {}
+    for prop in ("StartDate", "EndDate"):
+        value = props.get(prop)
+        if value in (None, ""):
+            dates[prop] = None
+            continue
+        try:
+            parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        except ValueError:
+            raise ValueError(f"{prop} must be an ISO-8601 timestamp for AWS::Scheduler::Schedule")
+        dates[prop] = int((parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)).timestamp())
+    return dates
+
+
 def _scheduler_schedule_create(logical_id, props, stack_name):
     import ministack.services.scheduler as _sched
     name = props.get("Name") or _physical_name(stack_name, logical_id, max_len=64)
     group = props.get("GroupName", "default")
+    _scheduler_check(props)
     _sched._ensure_default_group()
     body = {
         "ScheduleExpression": props.get("ScheduleExpression", "rate(1 hour)"),
+        "ScheduleExpressionTimezone": props.get("ScheduleExpressionTimezone"),
         "FlexibleTimeWindow": props.get("FlexibleTimeWindow", {"Mode": "OFF"}),
         "Target": props.get("Target", {"Arn": "arn:aws:lambda:us-east-1:000000000000:function:noop", "RoleArn": "arn:aws:iam::000000000000:role/noop"}),
         "GroupName": group,
         "State": props.get("State", "ENABLED"),
         "Description": props.get("Description", ""),
+        **_scheduler_dates(props),
     }
     _sched._create_schedule(name, body)
     arn = _sched._schedule_arn(group, name)
@@ -8534,6 +8788,20 @@ def _ec2_vpc_dns_attributes(vpc, props, reset_absent=False):
             vpc.pop(prop, None)
 
 
+def _ec2_vpc_attributes(vpc):
+    """The Fn::GetAtt values aws-resource-ec2-vpc lists, read from the same record DescribeVpcs renders."""
+    return {
+        "VpcId": vpc["VpcId"],
+        "CidrBlock": vpc["CidrBlock"],
+        "CidrBlockAssociations": [a["AssociationId"] for a in _ec2._vpc_cidr_associations(vpc)
+                                  if a["State"] != "disassociated"],
+        # DescribeVpcs renders no IPv6 association set: no IPv6 CIDR block is modelled.
+        "Ipv6CidrBlocks": [],
+        "DefaultSecurityGroup": vpc.get("DefaultSecurityGroupId", ""),
+        "DefaultNetworkAcl": vpc.get("DefaultNetworkAclId", ""),
+    }
+
+
 def _ec2_vpc_create(logical_id, props, stack_name):
     import random
     import string
@@ -8574,7 +8842,7 @@ def _ec2_vpc_create(logical_id, props, stack_name):
     }
     _ec2_vpc_dns_attributes(_ec2._vpcs[vpc_id], props)
     _ec2_apply_tags(vpc_id, props)
-    return vpc_id, {"VpcId": vpc_id, "DefaultSecurityGroup": sg_id, "DefaultNetworkAcl": acl_id}
+    return vpc_id, _ec2_vpc_attributes(_ec2._vpcs[vpc_id])
 
 
 # Replacement beside CidrBlock (aws-resource-ec2-vpc); not on the record.
@@ -8603,11 +8871,7 @@ def _ec2_vpc_update(physical_id, old_props, new_props, stack_name, logical_id=No
     vpc["InstanceTenancy"] = tenancy
     _ec2_vpc_dns_attributes(vpc, new_props, reset_absent=True)
     _ec2_apply_tags(physical_id, new_props, old_props)
-    return physical_id, {
-        "VpcId": physical_id,
-        "DefaultSecurityGroup": vpc.get("DefaultSecurityGroupId", ""),
-        "DefaultNetworkAcl": vpc.get("DefaultNetworkAclId", ""),
-    }
+    return physical_id, _ec2_vpc_attributes(vpc)
 
 
 def _ec2_vpc_delete(physical_id, props):
@@ -8898,6 +9162,107 @@ def _ec2_sg_update(physical_id, old_props, new_props, stack_name, logical_id=Non
 def _ec2_sg_delete(physical_id, props):
     _ec2._security_groups.pop(physical_id, None)
     _ec2._tags.pop(physical_id, None)
+
+
+def _ec2_sg_id_by_name(name):
+    """A default-VPC group named in GroupName or SourceSecurityGroupName (aws-resource-ec2-securitygroupingress)."""
+    vpc_id = _ec2._DEFAULT_VPC_ID
+    group_id = next((g["GroupId"] for g in _ec2._security_groups.values()
+                     if g.get("GroupName") == name and g.get("VpcId") == vpc_id), None)
+    if group_id is None:
+        raise ValueError(f"InvalidGroup.NotFound: The security group '{name}' does not exist in default VPC '{vpc_id}'")
+    return group_id
+
+
+def _ec2_sg_rule_group(props):
+    """The security group a standalone rule belongs to."""
+    _ec2._ensure_defaults_initialized()
+    group_id = props.get("GroupId") or (_ec2_sg_id_by_name(props["GroupName"]) if props.get("GroupName") else None)
+    group = _ec2._security_groups.get(group_id)
+    if group is None:
+        raise ValueError(f"InvalidGroup.NotFound: The security group '{props.get('GroupId')}' does not exist")
+    return group
+
+
+def _ec2_sg_is_default_egress(perm):
+    return (perm["IpProtocol"] == "-1" and [r["CidrIp"] for r in perm["IpRanges"]] == ["0.0.0.0/0"]
+            and not (perm["Ipv6Ranges"] or perm["PrefixListIds"] or perm["UserIdGroupPairs"]))
+
+
+def _ec2_sg_rule_create(is_egress, logical_id, props):
+    # AWS::EC2::SecurityGroupIngress/Egress fail at create without IpProtocol; the EC2 error is the reason.
+    if not props.get("IpProtocol"):
+        raise ValueError('Resource handler returned message: "' + _sdk_error(
+            "Invalid value 'null' for protocol. VPC security group rules must specify protocols explicitly.",
+            "Ec2", 400) + f'" (RequestToken: {new_uuid()}, HandlerErrorCode: InvalidRequest)')
+    group = _ec2_sg_rule_group(props)
+    key = "IpPermissionsEgress" if is_egress else "IpPermissions"
+    if props.get("SourceSecurityGroupName") and not props.get("SourceSecurityGroupId"):
+        props = {**props, "SourceSecurityGroupId": _ec2_sg_id_by_name(props["SourceSecurityGroupName"])}
+        props.pop("SourceSecurityGroupName")
+    perm = _ec2_sg_permissions([props])[0]
+    # Unlike AuthorizeSecurityGroupIngress, CloudFormation accepts a rule the group already has
+    # (inline or standalone) and answers the same sgr- id.
+    existing = next((e for e in group[key] if _ec2._rules_match(perm, e)), None)
+    if existing is not None:
+        rule_id = _ec2._sg_rule_id(group["GroupId"], is_egress, existing)
+        return rule_id, {"Id": rule_id}
+    rule_id = _ec2._sg_rule_id(group["GroupId"], is_egress, perm)
+    perm["SecurityGroupRuleId"] = rule_id
+    if is_egress:
+        # A group with an explicit egress rule no longer has the default allow-all one.
+        group[key] = [e for e in group[key] if not _ec2_sg_is_default_egress(e)]
+    group[key].append(perm)
+    return rule_id, {"Id": rule_id}
+
+
+def _ec2_sg_ingress_create(logical_id, props, stack_name):
+    return _ec2_sg_rule_create(False, logical_id, props)
+
+
+def _ec2_sg_egress_create(logical_id, props, stack_name):
+    return _ec2_sg_rule_create(True, logical_id, props)
+
+
+def _ec2_sg_rule_update(is_egress, physical_id, old_props, new_props):
+    """Description is the only in-place property; the engine replaces the rule for any other change."""
+    group = _ec2_sg_rule_group(new_props)
+    key = "IpPermissionsEgress" if is_egress else "IpPermissions"
+    description = new_props.get("Description")
+    for perm in group[key]:
+        if perm.get("SecurityGroupRuleId") != physical_id:
+            continue
+        for ranges in ("IpRanges", "Ipv6Ranges", "PrefixListIds", "UserIdGroupPairs"):
+            for entry in perm[ranges]:
+                if description:
+                    entry["Description"] = description
+                else:
+                    entry.pop("Description", None)
+    return physical_id, {"Id": physical_id}
+
+
+def _ec2_sg_ingress_update(physical_id, old_props, new_props, stack_name):
+    return _ec2_sg_rule_update(False, physical_id, old_props, new_props)
+
+
+def _ec2_sg_egress_update(physical_id, old_props, new_props, stack_name):
+    return _ec2_sg_rule_update(True, physical_id, old_props, new_props)
+
+
+def _ec2_sg_rule_delete(is_egress, physical_id, props):
+    """Revoke the rule; a group already deleted took the rule with it."""
+    key = "IpPermissionsEgress" if is_egress else "IpPermissions"
+    for group in _ec2._security_groups.values():
+        group[key] = [perm for perm in group[key] if perm.get("SecurityGroupRuleId") != physical_id]
+    _ec2._tags.pop(physical_id, None)
+
+
+def _ec2_sg_ingress_delete(physical_id, props):
+    _ec2_sg_rule_delete(False, physical_id, props)
+
+
+def _ec2_sg_egress_delete(physical_id, props):
+    _ec2_sg_rule_delete(True, physical_id, props)
 
 
 def _ec2_igw_create(logical_id, props, stack_name):
@@ -11192,22 +11557,66 @@ def _r53_record_set_delete(physical_id, props):
 # ---------------------------------------------------------------------------
 
 
+def _cw_metric_data_queries(queries):
+    """A template's Metrics as the MetricDataQuery list PutMetricAlarm stores."""
+    if not queries:
+        return []
+    if not isinstance(queries, list):
+        raise ValueError("AWS::CloudWatch::Alarm Properties.Metrics must be a list")
+
+    def _as_bool(v):
+        return v.lower() in ("true", "1") if isinstance(v, str) else bool(v)
+
+    out = []
+    for q in queries:
+        if not isinstance(q, dict) or not q.get("Id"):
+            raise ValueError("Each AWS::CloudWatch::Alarm Metrics entry requires an Id")
+        item = {"Id": str(q["Id"])}
+        stat = q.get("MetricStat")
+        if stat:
+            missing = [k for k in ("Metric", "Period", "Stat") if not stat.get(k)]
+            if missing:
+                raise ValueError(f"AWS::CloudWatch::Alarm Metrics entry {q['Id']} MetricStat requires {missing[0]}")
+            metric = stat["Metric"]
+            m = {k: metric[k] for k in ("Namespace", "MetricName") if metric.get(k)}
+            if metric.get("Dimensions"):
+                m["Dimensions"] = [{"Name": d["Name"], "Value": d["Value"]} for d in metric["Dimensions"]]
+            item["MetricStat"] = {"Metric": m, "Period": int(stat["Period"]), "Stat": stat["Stat"]}
+            if stat.get("Unit"):
+                item["MetricStat"]["Unit"] = stat["Unit"]
+        for key in ("Expression", "Label", "AccountId"):
+            if q.get(key):
+                item[key] = q[key]
+        if q.get("ReturnData") is not None:
+            item["ReturnData"] = _as_bool(q["ReturnData"])
+        if q.get("Period") is not None:
+            item["Period"] = int(q["Period"])
+        out.append(item)
+    return out
+
+
+def _cw_alarm_handler_error(message):
+    """The status reason AWS's AWS::CloudWatch::Alarm handler gives for a request CloudWatch refuses."""
+    return ValueError(f'Resource handler returned message: "{_sdk_error(message, "CloudWatch", 400)}" '
+                      f"(RequestToken: {new_uuid()}, HandlerErrorCode: GeneralServiceException)")
+
+
 def _cw_metric_alarm_record(name, props):
     """The PutMetricAlarm-shaped record for a template's alarm properties.
     An existing alarm of that name keeps its state: CloudFormation leaves
     the state untouched on update and only rewrites the configuration."""
-    if props.get("Metrics"):
-        raise ValueError(
-            "AWS::CloudWatch::Alarm Properties.Metrics (metric math) is not supported; "
-            "use MetricName and Namespace."
-        )
+    metrics = _cw_metric_data_queries(props.get("Metrics"))
     metric_name = props.get("MetricName")
     namespace = props.get("Namespace")
-    if not metric_name or not namespace:
+    if metrics and metric_name:
+        raise _cw_alarm_handler_error("MetricName should not be set if list of Metrics is set.")
+    if not metrics and (not metric_name or not namespace):
         raise ValueError("MetricName and Namespace are required for AWS::CloudWatch::Alarm")
     comparison = props.get("ComparisonOperator")
     if not comparison:
-        raise ValueError("ComparisonOperator is required for AWS::CloudWatch::Alarm")
+        raise _cw_alarm_handler_error(
+            "ComparisonOperator must be one of GreaterThanOrEqualToThreshold, GreaterThanThreshold, "
+            "LessThanThreshold, LessThanOrEqualToThreshold")
     if props.get("Threshold") is None:
         raise ValueError("Threshold is required for AWS::CloudWatch::Alarm")
 
@@ -11273,6 +11682,13 @@ def _cw_metric_alarm_record(name, props):
     # AWS describes DatapointsToAlarm only while the template sets it.
     if dta is not None:
         alarm["DatapointsToAlarm"] = int(dta)
+    if metrics:
+        # As PutMetricAlarm with Metrics: no single-metric fields, Dimensions stays [].
+        for key in ("MetricName", "Namespace", "Statistic", "Unit"):
+            alarm.pop(key, None)
+        if props.get("Period") is None:
+            del alarm["Period"]
+        alarm["Metrics"] = metrics
     return alarm
 
 
@@ -12233,6 +12649,75 @@ def _waf_web_acl_update(physical_id, old_props, new_props, stack_name,
 
     _waf.update_web_acl_record(acl, {**new_props, "Rules": _waf.api_rules_from_cfn(new_props.get("Rules", []))})
     return physical_id, {"Arn": acl["ARN"], "Id": acl_id}
+
+
+# ---------------------------------------------------------------------------
+# WAFv2 IPSet
+# ---------------------------------------------------------------------------
+
+# Description pattern of the resource schema (aws-resource-wafv2-ipset), narrower than the API's.
+_WAF_IP_SET_DESCRIPTION_RE = re.compile(
+    r"^[a-zA-Z0-9=:#@/\-,.][a-zA-Z0-9+=:#@/\-,.\s]+[a-zA-Z0-9+=:#@/\-,.]{1,256}$")
+
+
+def _waf_ip_set_check_description(logical_id, props):
+    if "Description" in props and not _WAF_IP_SET_DESCRIPTION_RE.search(str(props["Description"])):
+        raise _waf_ip_set_error(logical_id, _waf.InvalidIPSetError("ValidationException", ""))
+
+
+def _waf_ip_set_error(logical_id, exc):
+    """The stack failure for a refused IP set (captured 2026-12-11)."""
+    if exc.code == "ValidationException":
+        return ValueError(f"Properties validation failed for resource {logical_id} with message: "
+                          "#/Description: failed validation constraint for keyword [pattern]")
+    handler_code = "AlreadyExists" if exc.code == "WAFDuplicateItemException" else "InvalidRequest"
+    return ValueError(f'Resource handler returned message: "{exc.message} (Service: Wafv2, Status Code: 400, '
+                      f'Request ID: {new_uuid()}) (SDK Attempt Count: 1)" '
+                      f"(RequestToken: {new_uuid()}, HandlerErrorCode: {handler_code})")
+
+
+def _waf_ip_set_create(logical_id, props, stack_name):
+    name = props.get("Name") or _physical_name(stack_name, logical_id, max_len=128)
+    _waf_ip_set_check_description(logical_id, props)
+    try:
+        uid, arn, record = _waf.create_ip_set_record(name, props.get("Scope", "REGIONAL"), props)
+    except _waf.DuplicateItemError as exc:
+        raise _waf_ip_set_error(logical_id, _waf.InvalidIPSetError(
+            "WAFDuplicateItemException", _waf._DUPLICATE_ITEM_MESSAGE)) from exc
+    except _waf.InvalidIPSetError as exc:
+        raise _waf_ip_set_error(logical_id, exc) from exc
+    # Ref is "name|id|scope" (aws-resource-wafv2-ipset).
+    return f"{name}|{uid}|{record['Scope']}", {"Arn": arn, "Id": uid}
+
+
+def _waf_ip_set_delete(physical_id, props):
+    _name, uid, scope = _waf_web_acl_parts(physical_id, props)
+    _waf.delete_ip_set_record(uid, scope)
+
+
+def _waf_ip_set_update(physical_id, old_props, new_props, stack_name,
+                       logical_id=None):
+    """In place, keeping id and ARN; a lone IPAddressVersion change is a no-op (captured 2026-12-11)."""
+    name = new_props.get("Name") or _physical_name(
+        stack_name, logical_id or physical_id, max_len=128)
+    _old_name, uid, scope = _waf_web_acl_parts(physical_id, old_props)
+    ipset = _waf.ip_set_record(uid, scope)
+    replaced = _rename_replacement(
+        physical_id, old_props, new_props, stack_name, logical_id,
+        name, ipset.get("Name") if ipset else None,
+        _waf_ip_set_create, _waf_ip_set_delete,
+    )
+    if replaced is not None:
+        return replaced
+
+    _waf_ip_set_check_description(logical_id or physical_id, new_props)
+    try:
+        _waf.update_ip_set_record(ipset, new_props)
+    except _waf.InvalidIPSetError as exc:
+        raise _waf_ip_set_error(logical_id or physical_id, exc) from exc
+    if new_props.get("Tags") != old_props.get("Tags"):
+        _waf.replace_tags(ipset["ARN"], new_props.get("Tags", []))
+    return physical_id, {"Arn": ipset["ARN"], "Id": uid}
 
 
 # ---------------------------------------------------------------------------
@@ -14243,6 +14728,109 @@ def _athena_workgroup_delete(physical_id, props):
     _athena._delete_workgroup({"WorkGroup": physical_id, "RecursiveDeleteOption": bool(props.get("RecursiveDeleteOption"))})
 
 
+# --- AWS::Budgets::Budget ---
+# https://docs.aws.amazon.com/AWSCloudFormation/latest/TemplateReference/aws-resource-budgets-budget.html
+
+
+def _budget_timestamp(value):
+    """A TimePeriod Start/End, epoch seconds or ISO 8601, as the API's epoch seconds."""
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return value
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        pass
+    parsed = datetime.datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=datetime.timezone.utc)
+    return parsed.timestamp()
+
+
+def _budget_spend(spend):
+    """A Spend whose Amount the API carries as a string; a template may give a number."""
+    return {**spend, "Amount": str(spend["Amount"])} if "Amount" in spend else dict(spend)
+
+
+def _budget_api_shape(budget, name):
+    """The Budget property in the API's types."""
+    data = copy.deepcopy(budget)
+    data["BudgetName"] = name
+    if isinstance(data.get("BudgetLimit"), dict):
+        data["BudgetLimit"] = _budget_spend(data["BudgetLimit"])
+    if isinstance(data.get("PlannedBudgetLimits"), dict):
+        data["PlannedBudgetLimits"] = {str(k): _budget_spend(v) for k, v in data["PlannedBudgetLimits"].items()}
+    if isinstance(data.get("CostFilters"), dict):
+        data["CostFilters"] = {k: v if isinstance(v, list) else [v] for k, v in data["CostFilters"].items()}
+    if isinstance(data.get("CostTypes"), dict):
+        data["CostTypes"] = {k: _cfn_bool(v) for k, v in data["CostTypes"].items()}
+    if isinstance(data.get("TimePeriod"), dict):
+        data["TimePeriod"] = {k: _budget_timestamp(v) for k, v in data["TimePeriod"].items()}
+    return data
+
+
+def _budget_notification_entries(props):
+    entries = copy.deepcopy(props.get("NotificationsWithSubscribers") or [])
+    for entry in entries:
+        notification = entry.get("Notification")
+        if isinstance(notification, dict) and isinstance(notification.get("Threshold"), str):
+            notification["Threshold"] = float(notification["Threshold"])
+    return entries
+
+
+_BASE62 = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+
+
+def _budget_name(logical_id, props, stack_name):
+    """The BudgetName, else ``{LogicalId}-{region}-{12 alphanumerics}`` derived from the stack (AWS capture)."""
+    explicit = (props.get("Budget") or {}).get("BudgetName")
+    if explicit:
+        return explicit
+    seed = _NAME_SEED.get()
+    digest = int.from_bytes(hashlib.sha256(f"{stack_name}:{logical_id}:{seed}".encode()).digest(), "big")
+    suffix = ""
+    for _ in range(12):
+        digest, index = divmod(digest, len(_BASE62))
+        suffix += _BASE62[index]
+    tail = f"-{get_region()}-{suffix}"
+    return logical_id[:100 - len(tail)] + tail
+
+
+def _budget_call(fn, data, action):
+    status, _headers, body = fn(data)
+    if status >= 400:
+        message = json.loads(body).get("message") if body else None
+        raise ValueError(f"AWS::Budgets::Budget {action} failed: {message or body.decode()}")
+
+
+def _budget_create(logical_id, props, stack_name):
+    name = _budget_name(logical_id, props, stack_name)
+    data = {"Budget": _budget_api_shape(props.get("Budget") or {}, name),
+            "NotificationsWithSubscribers": _budget_notification_entries(props)}
+    if props.get("ResourceTags"):
+        data["ResourceTags"] = copy.deepcopy(props["ResourceTags"])
+    _budget_call(_budgets_svc._create_budget, data, "create")
+    return name, {}
+
+
+def _budget_update(physical_id, old_props, new_props, stack_name, logical_id=None):
+    name = _budget_name(logical_id or physical_id, new_props, stack_name)
+    replaced = _rename_replacement(
+        physical_id, old_props, new_props, stack_name, logical_id, name,
+        physical_id if physical_id in _budgets_svc._budgets else None,
+        _budget_create, _budget_delete)
+    if replaced:
+        return replaced
+    _budget_call(_budgets_svc._update_budget,
+                 {"NewBudget": _budget_api_shape(new_props.get("Budget") or {}, name)}, "update")
+    _reconcile_tag_map(_budgets_svc._tags.setdefault(_budgets_svc._budget_arn(name), {}),
+                       old_props, new_props, "ResourceTags")
+    return name, {}
+
+
+def _budget_delete(physical_id, props):
+    _budgets_svc._delete_budget({"BudgetName": physical_id})
+
+
 def _glue_database_name(logical_id, props, stack_name):
     # DatabaseName is the schema's primary identifier, so it wins over
     # DatabaseInput.Name when both are given.
@@ -15578,12 +16166,13 @@ def _scheduler_schedule_update(physical_id, old_props, new_props, stack_name):
     schedule = _sched._schedules.get(key)
     if schedule is None:
         return _scheduler_schedule_create(physical_id, new_props, stack_name)
-    if "ScheduleExpression" in new_props:
-        _sched._forget_last_run_if_moved(key, schedule["ScheduleExpression"], new_props["ScheduleExpression"])
-    for prop in ("ScheduleExpression", "FlexibleTimeWindow", "Target",
-                 "State", "Description"):
-        if prop in new_props:
-            schedule[prop] = new_props[prop]
+    _scheduler_check(new_props)
+    changes = {prop: new_props[prop] for prop in ("ScheduleExpression", "FlexibleTimeWindow", "Target",
+                                                  "State", "Description") if prop in new_props}
+    changes["ScheduleExpressionTimezone"] = new_props.get("ScheduleExpressionTimezone") or "UTC"
+    changes.update(_scheduler_dates(new_props))
+    _sched._forget_last_run_if_moved(key, schedule, {**schedule, **changes})
+    schedule.update(changes)
     return physical_id, {"Arn": _sched._schedule_arn(group, physical_id)}
 
 
@@ -15677,11 +16266,106 @@ def _location_tracker_delete(physical_id, props):
     _location._delete_tracker(physical_id)
 
 
+# --- Amazon Bedrock AgentCore (AWS::BedrockAgentCore::Runtime) ---
+
+# Maps keyed by user-chosen names keep their keys' case.
+_AGENTCORE_VERBATIM_MAPS = ("EnvironmentVariables", "AdvertisedScopeMapping")
+
+
+def _agentcore_api_value(value, verbatim=False):
+    """A template value with the API's camelCase member names."""
+    if isinstance(value, dict):
+        return {
+            (key if verbatim else key[:1].lower() + key[1:]):
+                _agentcore_api_value(item, key in _AGENTCORE_VERBATIM_MAPS)
+            for key, item in value.items()
+        }
+    if isinstance(value, list):
+        return [_agentcore_api_value(item) for item in value]
+    return value
+
+
+def _agentcore_runtime_body(props):
+    """The Create/Update request for a runtime's properties. MiniStack has no AgentCore tag operations yet."""
+    body = _agentcore_api_value({key: value for key, value in props.items() if key != "Tags"})
+    if "protocolConfiguration" in body:
+        body["protocolConfiguration"] = {"serverProtocol": body["protocolConfiguration"]}
+    return body
+
+
+def _agentcore_call(resource_type, action, resp):
+    status, _headers, body = resp
+    if status >= 400:
+        data = json.loads(body) if body else {}
+        if data.get("__type") == "ValidationException":
+            message = _sdk_error(f"Invalid request provided: {data.get('message', '')}",
+                                 "BedrockAgentCoreControl", status)
+            raise ValueError(f'Resource handler returned message: "{message}" '
+                             f"(RequestToken: {new_uuid()}, HandlerErrorCode: InvalidRequest)")
+        raise ValueError(f"{resource_type} {action} failed: {body!r}")
+    return json.loads(body) if body else {}
+
+
+def _agentcore_cfn_time(value):
+    """GetAtt timestamps carry nine fractional digits (AWS capture)."""
+    return re.sub(r"\.(\d+)Z$", lambda m: "." + m.group(1)[:9].ljust(9, "0") + "Z", value)
+
+
+def _agentcore_runtime_attrs(rec):
+    import ministack.services.bedrock_agentcore as _agentcore
+    return {
+        "AgentRuntimeArn": rec["agentRuntimeArn"],
+        "AgentRuntimeId": rec["agentRuntimeId"],
+        "AgentRuntimeVersion": rec["agentRuntimeVersion"],
+        "Status": rec["status"],
+        "CreatedAt": _agentcore_cfn_time(_agentcore._iso(rec["createdAt"])),
+        "LastUpdatedAt": _agentcore_cfn_time(_agentcore._iso(rec["lastUpdatedAt"])),
+        "FailureReason": rec.get("failureReason") or "",
+        "WorkloadIdentityDetails": {
+            "WorkloadIdentityArn": rec["workloadIdentityDetails"]["workloadIdentityArn"]},
+    }
+
+
+def _agentcore_runtime_create(logical_id, props, stack_name):
+    import ministack.services.bedrock_agentcore as _agentcore
+    created = _agentcore_call("AWS::BedrockAgentCore::Runtime", "create",
+                              _agentcore._create_agent_runtime(json.dumps(_agentcore_runtime_body(props))))
+    rec = _agentcore._runtimes[created["agentRuntimeId"]]
+    # Ref is the runtime's id (AWS capture), not the ARN the docs give.
+    return rec["agentRuntimeId"], _agentcore_runtime_attrs(rec)
+
+
+def _agentcore_runtime_update(physical_id, old_props, new_props, stack_name):
+    """A new version under the same id and ARN (AWS capture)."""
+    import ministack.services.bedrock_agentcore as _agentcore
+    rec = _agentcore._runtimes[physical_id]
+    old_body, new_body = _agentcore_runtime_body(old_props), _agentcore_runtime_body(new_props)
+    if old_body != new_body:
+        # A property dropped from the template is removed from the runtime.
+        for key in old_body.keys() - new_body.keys():
+            rec.pop(key, None)
+        _agentcore_call("AWS::BedrockAgentCore::Runtime", "update",
+                        _agentcore._update_agent_runtime(physical_id, json.dumps(new_body)))
+    return physical_id, _agentcore_runtime_attrs(rec)
+
+
+def _agentcore_runtime_delete(physical_id, props):
+    import ministack.services.bedrock_agentcore as _agentcore
+    _agentcore._delete_agent_runtime(physical_id)
+
+
 # Per type, the create-only properties (Always): a change replaces the resource.
 _REPLACING_PROPERTIES: dict[str, tuple[str, ...]] = {
     "AWS::ApplicationAutoScaling::ScalableTarget": ("ResourceId", "ScalableDimension", "ServiceNamespace"),
     "AWS::ApplicationAutoScaling::ScalingPolicy": ("PolicyName", "ResourceId", "ScalableDimension",
                                                    "ScalingTargetId", "ServiceNamespace"),
+    # Every property but Description is "Update requires: Replacement".
+    "AWS::EC2::SecurityGroupIngress": (
+        "CidrIp", "CidrIpv6", "FromPort", "GroupId", "GroupName", "IpProtocol", "SourcePrefixListId",
+        "SourceSecurityGroupId", "SourceSecurityGroupName", "SourceSecurityGroupOwnerId", "ToPort"),
+    "AWS::EC2::SecurityGroupEgress": (
+        "CidrIp", "CidrIpv6", "DestinationPrefixListId", "DestinationSecurityGroupId", "FromPort",
+        "GroupId", "IpProtocol", "ToPort"),
     "AWS::Events::Archive": ("ArchiveName", "SourceArn"),
     "AWS::CloudFormation::StackSet": ("PermissionModel", "StackSetName"),
     "AWS::DocDB::DBCluster": ("AvailabilityZones", "DBClusterIdentifier", "DBSubnetGroupName", "KmsKeyId",
@@ -15715,6 +16399,7 @@ _REPLACING_PROPERTIES: dict[str, tuple[str, ...]] = {
     ),
     "AWS::Backup::BackupVault": ("BackupVaultName", "EncryptionKeyArn"),
     "AWS::Location::Tracker": ("TrackerName", "KmsKeyId"),
+    "AWS::BedrockAgentCore::Runtime": ("AgentRuntimeName",),
     "AWS::S3::MultiRegionAccessPoint": ("Name", "PublicAccessBlockConfiguration", "Regions"),
     "AWS::S3::AccessPoint": ("Bucket", "BucketAccountId", "Name", "VpcConfiguration"),
     "AWS::S3ObjectLambda::AccessPoint": ("Name",),
@@ -15748,6 +16433,7 @@ _REPLACING_PROPERTIES: dict[str, tuple[str, ...]] = {
         "IpAddressType",
     ),
     "AWS::WAFv2::WebACL": ("Name", "Scope"),
+    "AWS::WAFv2::IPSet": ("Name", "Scope"),
     "AWS::CertificateManager::Certificate": _ACM_REPLACEMENT_PROPERTIES,
     "AWS::CloudFront::Function": ("Name",),
     "AWS::CodeDeploy::Application": ("ApplicationName", "ComputePlatform"),
@@ -15792,6 +16478,8 @@ _REPLACING_PROPERTIES: dict[str, tuple[str, ...]] = {
     # Table, Partition and Connection replace on nested members
     # (TableInput.Name, PartitionInput.Values, ConnectionInput.Name).
     "AWS::Athena::WorkGroup": ("Name",),
+    # BudgetName sits inside Budget: the update handler replaces on a new name.
+    "AWS::Budgets::Budget": ("NotificationsWithSubscribers",),
     "AWS::Glue::Database": ("DatabaseName",),
     "AWS::Glue::Crawler": ("Name",),
     "AWS::Glue::Job": ("Name",),
@@ -16002,6 +16690,12 @@ _RESOURCE_HANDLERS = {
         "update": _athena_workgroup_update,
         "update_with_logical_id": True,
         "delete": _athena_workgroup_delete,
+    },
+    "AWS::Budgets::Budget": {
+        "create": _budget_create,
+        "update": _budget_update,
+        "update_with_logical_id": True,
+        "delete": _budget_delete,
     },
     "AWS::Glue::Database": {
         "create": _glue_database_create,
@@ -16527,6 +17221,16 @@ _RESOURCE_HANDLERS = {
         "update_with_logical_id": True,
         "delete": _ec2_sg_delete,
     },
+    "AWS::EC2::SecurityGroupIngress": {
+        "create": _ec2_sg_ingress_create,
+        "update": _ec2_sg_ingress_update,
+        "delete": _ec2_sg_ingress_delete,
+    },
+    "AWS::EC2::SecurityGroupEgress": {
+        "create": _ec2_sg_egress_create,
+        "update": _ec2_sg_egress_update,
+        "delete": _ec2_sg_egress_delete,
+    },
     "AWS::EC2::InternetGateway": {
         "create": _ec2_igw_create,
         "update": _ec2_igw_update,
@@ -16720,6 +17424,12 @@ _RESOURCE_HANDLERS = {
         "update": _waf_web_acl_update,
         "update_with_logical_id": True,
         "delete": _waf_web_acl_delete,
+    },
+    "AWS::WAFv2::IPSet": {
+        "create": _waf_ip_set_create,
+        "update": _waf_ip_set_update,
+        "update_with_logical_id": True,
+        "delete": _waf_ip_set_delete,
     },
     "AWS::CloudFront::CloudFrontOriginAccessIdentity": {
         "create": _cf_oai_create,
@@ -16915,6 +17625,12 @@ _RESOURCE_HANDLERS = {
         "update": _location_tracker_update,
         "update_with_logical_id": True,
         "delete": _location_tracker_delete,
+    },
+    # Bedrock AgentCore
+    "AWS::BedrockAgentCore::Runtime": {
+        "create": _agentcore_runtime_create,
+        "update": _agentcore_runtime_update,
+        "delete": _agentcore_runtime_delete,
     },
     # EKS
     "AWS::EKS::Cluster": {

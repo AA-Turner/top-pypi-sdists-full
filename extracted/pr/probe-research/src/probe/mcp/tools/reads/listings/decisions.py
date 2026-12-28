@@ -5,7 +5,7 @@ from __future__ import annotations
 from .....sdk import errors
 from probe.mcp.source.people import PeopleFilters
 from probe.mcp.tools.shaping.cursors import _unpack_cursor
-from probe.mcp.tools.views.decisions import DECISIONS_OFF_NOTE, build_decision_row, get_pinned_window
+from probe.mcp.tools.views.decisions import build_decision_row, get_pinned_window
 
 
 class DecisionRowsMixin:
@@ -18,20 +18,12 @@ class DecisionRowsMixin:
         cursor is opaque here, so a cut inside a page re-reads that page from the same position and resumes
         after the decision sent last (refused, never guessed, if it is gone). A re-read of a first page sends
         the dates it resolved (`applied`), and every later read the same, since the route binds its cursors
-        to the dates as sent. A team without decisions answers one plain `note`, not an error."""
-        from .....sdk.client import is_decisions_off
-
+        to the dates as sent."""
         pinned = _read_pinned_window(cursor)
         since, until = (pinned.get("since"), pinned.get("until")) if pinned else (people.since, people.until)
-        try:
-            page = self.source.fetch_decisions(
-                None, since=since, until=until, words=query or None, cursor=backend_cursor, limit=page_size,
-            )
-        except errors.RosError as exc:
-            if not is_decisions_off(exc):
-                raise
-            data["note"] = DECISIONS_OFF_NOTE
-            return None
+        page = self.source.fetch_decisions(
+            None, since=since, until=until, words=query or None, cursor=backend_cursor, limit=page_size,
+        )
         if page.applied:
             data["applied"] = page.applied
         rows = [row for row in page.decisions if isinstance(row, dict) and row.get("id")]

@@ -36,12 +36,16 @@ from .paginator import (
     SearchRelatedItemsPaginator,
 )
 from .type_defs import (
+    BatchCreateRelatedItemRequestTypeDef,
+    BatchCreateRelatedItemResponseTypeDef,
     BatchGetCaseRuleRequestTypeDef,
     BatchGetCaseRuleResponseTypeDef,
     BatchGetFieldRequestTypeDef,
     BatchGetFieldResponseTypeDef,
     BatchPutFieldOptionsRequestTypeDef,
     BatchPutFieldOptionsResponseTypeDef,
+    BatchUpdateCaseRequestTypeDef,
+    BatchUpdateCaseResponseTypeDef,
     CreateCaseRequestTypeDef,
     CreateCaseResponseTypeDef,
     CreateCaseRuleRequestTypeDef,
@@ -74,6 +78,8 @@ from .type_defs import (
     GetDomainResponseTypeDef,
     GetLayoutRequestTypeDef,
     GetLayoutResponseTypeDef,
+    GetMergeCasesStatusRequestTypeDef,
+    GetMergeCasesStatusResponseTypeDef,
     GetTemplateRequestTypeDef,
     GetTemplateResponseTypeDef,
     ListCaseRulesRequestTypeDef,
@@ -99,6 +105,7 @@ from .type_defs import (
     SearchCasesResponseTypeDef,
     SearchRelatedItemsRequestTypeDef,
     SearchRelatedItemsResponseTypeDef,
+    StartMergeCasesRequestTypeDef,
     TagResourceRequestTypeDef,
     UntagResourceRequestTypeDef,
     UpdateCaseRequestTypeDef,
@@ -165,6 +172,16 @@ class ConnectCasesClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_connectcases/client/#generate_presigned_url)
         """
 
+    async def batch_create_related_item(
+        self, **kwargs: Unpack[BatchCreateRelatedItemRequestTypeDef]
+    ) -> BatchCreateRelatedItemResponseTypeDef:
+        """
+        Creates a comment and associates it with multiple cases in a single request.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/connectcases/client/batch_create_related_item.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_connectcases/client/#batch_create_related_item)
+        """
+
     async def batch_get_case_rule(
         self, **kwargs: Unpack[BatchGetCaseRuleRequestTypeDef]
     ) -> BatchGetCaseRuleResponseTypeDef:
@@ -196,14 +213,24 @@ class ConnectCasesClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_connectcases/client/#batch_put_field_options)
         """
 
+    async def batch_update_case(
+        self, **kwargs: Unpack[BatchUpdateCaseRequestTypeDef]
+    ) -> BatchUpdateCaseResponseTypeDef:
+        """
+        Updates fields on multiple cases in a single request.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/connectcases/client/batch_update_case.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_connectcases/client/#batch_update_case)
+        """
+
     async def create_case(
         self, **kwargs: Unpack[CreateCaseRequestTypeDef]
     ) -> CreateCaseResponseTypeDef:
         """
-        <note> <p>If you provide a value for <code>PerformedBy.UserArn</code> you must
-        also have <a
+        <note> <p>If you provide a value for <code>PerformedBy.UserArn</code>, you must
+        also have the <a
         href="https://docs.aws.amazon.com/connect/latest/APIReference/API_DescribeUser.html">connect:DescribeUser</a>
-        permission on the User ARN resource that you provide.
+        permission on the user ARN that you provide.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/connectcases/client/create_case.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_connectcases/client/#create_case)
@@ -300,7 +327,7 @@ class ConnectCasesClient(AioBaseClient):
 
     async def delete_field(self, **kwargs: Unpack[DeleteFieldRequestTypeDef]) -> dict[str, Any]:
         """
-        Deletes a field from a cases template.
+        Deletes a field from a Cases template.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/connectcases/client/delete_field.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_connectcases/client/#delete_field)
@@ -308,7 +335,7 @@ class ConnectCasesClient(AioBaseClient):
 
     async def delete_layout(self, **kwargs: Unpack[DeleteLayoutRequestTypeDef]) -> dict[str, Any]:
         """
-        Deletes a layout from a cases template.
+        Deletes a layout from a Cases template.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/connectcases/client/delete_layout.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_connectcases/client/#delete_layout)
@@ -328,7 +355,7 @@ class ConnectCasesClient(AioBaseClient):
         self, **kwargs: Unpack[DeleteTemplateRequestTypeDef]
     ) -> dict[str, Any]:
         """
-        Deletes a cases template.
+        Deletes a Cases template.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/connectcases/client/delete_template.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_connectcases/client/#delete_template)
@@ -380,6 +407,16 @@ class ConnectCasesClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/connectcases/client/get_layout.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_connectcases/client/#get_layout)
+        """
+
+    async def get_merge_cases_status(
+        self, **kwargs: Unpack[GetMergeCasesStatusRequestTypeDef]
+    ) -> GetMergeCasesStatusResponseTypeDef:
+        """
+        Returns the merge status of a case.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/connectcases/client/get_merge_cases_status.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_connectcases/client/#get_merge_cases_status)
         """
 
     async def get_template(
@@ -512,6 +549,16 @@ class ConnectCasesClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_connectcases/client/#search_related_items)
         """
 
+    async def start_merge_cases(
+        self, **kwargs: Unpack[StartMergeCasesRequestTypeDef]
+    ) -> dict[str, Any]:
+        """
+        Merges a secondary case into a primary case.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/connectcases/client/start_merge_cases.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_connectcases/client/#start_merge_cases)
+        """
+
     async def tag_resource(
         self, **kwargs: Unpack[TagResourceRequestTypeDef]
     ) -> EmptyResponseMetadataTypeDef:
@@ -534,10 +581,10 @@ class ConnectCasesClient(AioBaseClient):
 
     async def update_case(self, **kwargs: Unpack[UpdateCaseRequestTypeDef]) -> dict[str, Any]:
         """
-        <note> <p>If you provide a value for <code>PerformedBy.UserArn</code> you must
-        also have <a
+        <note> <p>If you provide a value for <code>PerformedBy.UserArn</code>, you must
+        also have the <a
         href="https://docs.aws.amazon.com/connect/latest/APIReference/API_DescribeUser.html">connect:DescribeUser</a>
-        permission on the User ARN resource that you provide.
+        permission on the user ARN that you provide.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/connectcases/client/update_case.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_connectcases/client/#update_case)

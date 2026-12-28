@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -41,6 +42,9 @@ MODEL_TOKENIZER_ALIASES: dict[str, str] = {
     "zai-org/GLM-5.3-BF16": "zai-org/GLM-5.3-BF16",
     "zai-org/GLM-5.3-Flash": "zai-org/GLM-5.3-Flash",
     "zai-org/GLM-5.3-Flash-BF16": "zai-org/GLM-5.3-Flash-BF16",
+    # Self-mapping so context-suffixed deployment names load GLM-5.4's own
+    # tokenizer rather than asking the hub for a repo that does not exist.
+    "zai-org/GLM-5.4": "zai-org/GLM-5.4",
     # Maps to itself so dedicated-deployment suffixes resolve here rather than
     # being passed to the hub as a repo that does not exist.
     "deepseek-ai/DeepSeek-V4.1-Flash": "deepseek-ai/DeepSeek-V4.1-Flash",
@@ -72,6 +76,11 @@ MODEL_TOKENIZER_ALIASES: dict[str, str] = {
     "Amazon-FMR/Ergo": "Amazon-FMR/Ergo",
     "ergo_mxfp4": "Amazon-FMR/Ergo",
     "ergo_bf16": "Amazon-FMR/Ergo",
+    # Mistral 5 / NemoChonk canonical root and short config key (ships tekken.json).
+    "mistralai/NemoChonk-Flash-422B-A24B-Preview": (
+        "mistralai/NemoChonk-Flash-422B-A24B-Preview"
+    ),
+    "nemochonk_flash_422b_a24b": "mistralai/NemoChonk-Flash-422B-A24B-Preview",
 }
 
 
@@ -113,6 +122,50 @@ def _has_local_qwen4_compat(tokenizer_name: str) -> bool:
 
 def _is_qwen4_tokenizer_source(tokenizer_name: str) -> bool:
     return _is_qwen4_model(tokenizer_name) or _has_local_qwen4_compat(tokenizer_name)
+
+
+def _is_nemochonk_model(model_name: str) -> bool:
+    segments = [seg for seg in re.split(r"[^a-z0-9]+", model_name.lower()) if seg]
+    return any(
+        "".join(segments[start : start + width]) in ("nemochonk", "mistral5flash")
+        for width in range(1, 5)
+        for start in range(len(segments) - width + 1)
+    )
+
+
+def _is_tekken_tokenizer_source(tokenizer_name: str) -> bool:
+    path = Path(tokenizer_name)
+    if path.exists():
+        if path.is_file():
+            return "tekken" in path.name and path.suffix == ".json"
+        if path.is_dir():
+            return (path / "tekken.json").is_file() and not (
+                path / "tokenizer.json"
+            ).is_file()
+    return _is_nemochonk_model(tokenizer_name)
+
+
+def _load_tekken_tokenizer(
+    tokenizer_name: str,
+    *,
+    revision: str | None = None,
+    local_files_only: bool = False,
+):
+    from river_client.renderers.mistral5 import TekkenTokenizer
+
+    path = Path(tokenizer_name)
+    if path.is_file():
+        if revision is not None:
+            raise ValueError("revision cannot be combined with a local tokenizer path")
+        tekken_path = path
+    else:
+        tekken_path = _tokenizer_asset_path(
+            tokenizer_name,
+            "tekken.json",
+            revision=revision,
+            local_files_only=local_files_only,
+        )
+    return TekkenTokenizer.from_file(tekken_path, name_or_path=tokenizer_name)
 
 
 def _tokenizer_asset_path(
@@ -312,6 +365,12 @@ def _load_tokenizer_name(
     revision: str | None = None,
     local_files_only: bool = False,
 ):
+    if _is_tekken_tokenizer_source(tokenizer_name):
+        return _load_tekken_tokenizer(
+            tokenizer_name,
+            revision=revision,
+            local_files_only=local_files_only,
+        )
     try:
         kwargs: dict[str, Any] = {"revision": revision} if revision is not None else {}
         if local_files_only:

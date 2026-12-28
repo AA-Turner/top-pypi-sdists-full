@@ -189,7 +189,7 @@ def _find_nearby_parts_of_lifting_lines(
         is_on_wing = 1.0 * (wing_indices == wing)
         others = [i for i in range(np.length(joined)) if i != wing]
         is_joined = sum(joined[i] * (wing_indices == i) for i in others)
-        if not np.is_casadi_type(is_joined) and np.all(is_joined == 0):
+        if not np.is_symbolic(is_joined) and np.all(is_joined == 0):
             continue
 
         # Find the point of each strip that is closest to the joint, as seen from the front
@@ -344,10 +344,10 @@ def _get_swept_section_aerodynamics(
         and CD on that of the whole flow.
     """
     aero = airfoil_stack.get_aero_from_neuralfoil(
-        alpha=alphas,
+        alpha_deg=alphas,
         control_surfaces=[
             ControlSurface(
-                deflection=surf.deflection * cos_sweeps,
+                deflection_deg=surf.deflection_deg * cos_sweeps,
                 hinge_point=surf.hinge_point,
                 trailing_edge=surf.trailing_edge,
             )

@@ -1,9 +1,10 @@
-Metadata-Version: 2.4
+Metadata-Version: 2.5
 Name: Flask-Admin
-Version: 2.2.1
+Version: 2.2.2
 Summary: Simple and extensible admin interface framework for Flask
+Author: Flask-Admin team
 Maintainer-email: Pallets Ecosystem <contact@palletsprojects.com>
-Requires-Python: >=3.10
+Requires-Python: >=3.11
 Description-Content-Type: text/markdown
 Classifier: Development Status :: 5 - Production/Stable
 Classifier: Environment :: Web Environment
@@ -12,19 +13,21 @@ Classifier: License :: OSI Approved :: BSD License
 Classifier: Operating System :: OS Independent
 Classifier: Programming Language :: Python
 Classifier: Topic :: Software Development :: Libraries :: Python Modules
-Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
+Classifier: Typing :: Typed
+License-File: AUTHORS
 License-File: LICENSE
 License-File: LICENSE.txt
+License-File: NOTICE
 Requires-Dist: flask>=2.0
 Requires-Dist: jinja2>=3.0
 Requires-Dist: markupsafe>=2.0
 Requires-Dist: werkzeug>=2.0
 Requires-Dist: wtforms>=2.3
-Requires-Dist: typing_extensions; python_version < '3.11'
 Requires-Dist: Flask-Admin[sqlalchemy] ; extra == "all"
 Requires-Dist: Flask-Admin[sqlalchemy-lite] ; extra == "all"
 Requires-Dist: Flask-Admin[sqlalchemy-with-utils] ; extra == "all"
@@ -78,6 +81,7 @@ Provides-Extra: sqlalchemy
 Provides-Extra: sqlalchemy-lite
 Provides-Extra: sqlalchemy-with-utils
 Provides-Extra: translation
+Import-Name: flask_admin
 
 # Flask-Admin
 

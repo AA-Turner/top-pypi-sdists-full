@@ -23,7 +23,8 @@ class ComputeServerBilling:
                 (`"0.683562"`). An hour costs a fraction of a cent, which an integer cannot carry and a float would round.
                 `null` on a term machine — never a zero that reads as free.
             monthly_cap_minor (int | None): The pinned monthly price, which one calendar month of hours never exceeds.
-            currency (str): ISO 4217 — the balance the hours are drawn from. Blank on a term machine.
+            currency (str): ISO 4217. The balance the hours are drawn from; on a term machine, read by itself, the currency
+                its subscription is held in. Blank in a list of term machines.
             hold (ComputeServerBillingHold): Why the meter stopped the machine, or blank. `funds` lifts within the hour of a
                 top-up, `spend_cap` when the limit is raised or the month turns, `standing` when the account is restored.
                 Starting a held machine is refused; stopping and deleting it are not.

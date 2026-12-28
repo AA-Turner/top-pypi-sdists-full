@@ -673,6 +673,14 @@ quote = "array-like members list[int], list[str]"
 reason = "msgspec cannot decode a union of these member kinds; the test pins the refusal"
 
 [[exempt]]
+test = "tests/main/jsonschema/test_msgspec_recursive_aliases.py::test_msgspec_recursive_alias_with_a_limit"
+kind = "on-purpose"
+objects = ["model:Expression", "model:ExpressionTerms", "model:Layer"]
+errors = ["TypeError"]
+quote = "msgspec still refuses the recursion, and decodes the Structs beside it."
+reason = "msgspec cannot decode this self-referencing alias; the test pins the refusal"
+
+[[exempt]]
 test = "tests/main/jsonschema/test_msgspec_recursive_aliases.py::test_msgspec_recursive_aliases"
 params = "3.10"
 kind = "on-purpose"
@@ -697,6 +705,24 @@ objects = ["model:Model"]
 errors = ["TypeError"]
 quote = "warning: msgspec cannot decode the union Model.at: it holds the str-like members time, UUID, while a msgspec union holds only one str-like member (str and Literal str values count as one)."
 reason = "msgspec cannot decode a union of these member kinds; the test pins the refusal"
+
+[[exempt]]
+test = "tests/main/jsonschema/test_msgspec_str_like_unions.py::test_msgspec_str_like_members_named_as_fields"
+params = "merge"
+kind = "on-purpose"
+objects = ["model:Stay"]
+errors = ["TypeError"]
+quote = "msgspec cannot decode the union Stay.room: it holds the str-like members UUID_aliased, Room"
+reason = "msgspec refuses a union of two str-like members; the output warns and the test pins it"
+
+[[exempt]]
+test = "tests/main/jsonschema/test_msgspec_str_like_unions.py::test_msgspec_str_like_members_named_as_fields"
+params = "released"
+kind = "on-purpose"
+objects = ["model:Booking", "model:Stay"]
+errors = ["TypeError"]
+quote = "msgspec cannot decode the union Booking.until: it holds the str-like members datetime_aliased, Until"
+reason = "msgspec refuses a union of two str-like members; the output warns and the test pins it"
 
 [[exempt]]
 test = "tests/main/jsonschema/test_msgspec_str_like_unions.py::test_msgspec_str_like_number_members"
@@ -1196,6 +1222,15 @@ objects = ["use_type_checking_imports_for_multi_module_pydantic_ruff._internal:R
 errors = ["PydanticUndefinedAnnotation"]
 quote = "Allow Ruff to move typing-only imports into TYPE_CHECKING blocks. The `--use-type-checking-imports` flag explicitly re-enables Ruff's TYPE_CHECKING import moves"
 reason = "the test pins this refusal on purpose"
+
+[[exempt]]
+test = "tests/main/test_msgspec_aliases_decode.py::test_msgspec_aliases_decode"
+params = "limited-bound-names"
+kind = "on-purpose"
+objects = ["model:Decimal"]
+errors = ["NameBoundTwice"]
+quote = "Where an additional import or a builtin binds each such name by then"
+reason = "the test pins the text of a module whose additional import has the name of a class: the module imports, as before"
 
 [[exempt]]
 test = "tests/main/test_preset_opt_in_options.py::test_preset_option_turned_off"
@@ -3734,6 +3769,15 @@ params = "recursive"
 kind = "on-purpose"
 objects = ["package.article:Layout", "package.page:Layout"]
 errors = ["PydanticUndefinedAnnotation", "AttributeError"]
+quote = "Pydantic cannot build these classes, with and without the option"
+reason = "the test pins the names that stay with the option"
+
+[[exempt]]
+test = "tests/main/jsonschema/test_written_types_in_extra_items.py::test_kept_extra_items_of_a_package"
+params = "hidden-module"
+kind = "on-purpose"
+objects = ["package.shop:Stock"]
+errors = ["AttributeError"]
 quote = "Pydantic cannot build these classes, with and without the option"
 reason = "the test pins the names that stay with the option"
 

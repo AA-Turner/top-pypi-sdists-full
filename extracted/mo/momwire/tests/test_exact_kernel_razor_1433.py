@@ -17,6 +17,7 @@ import pytest
 from scipy.integrate import quad
 
 from momwire import RazorSolver, _exact_kernel as EK, _wire_spec
+from momwire import _exact_kernel_seam as SEAM
 from momwire import razor as RZ
 
 L = 0.47
@@ -138,7 +139,12 @@ def test_swapped_kernel_reproduces_the_fill(monkeypatch, deck, ek, nec5):
     """Hand the correction the fill's OWN kernel: Z must not move beyond the
     fill's quadrature accuracy (measured <= 5.4e-9, the EK bend)."""
     kern = _extended if ek else _reduced
-    common = dict(_DECKS[deck], extended_kernel=ek, nec5_quadrature=nec5)
+    # The subject is the coaxial correction's mechanism: the bent-pair one
+    # (on by default since 2026-12-27, momwire#2494) is not the fill's own
+    # kernel swapped in, so it stays off here.
+    common = dict(
+        _DECKS[deck], extended_kernel=ek, nec5_quadrature=nec5, bend_exact_kernel=False
+    )
     if not nec5:
         common["n_qp_path"] = 8
     base = _z(_solver(**common))
@@ -262,11 +268,17 @@ BURIED = dict(
 )
 
 
-def test_buried_refused_under_true_and_silent_under_auto():
-    s = _solver(exact=True, **BURIED)
-    with pytest.raises(NotImplementedError, match="buried wires"):
-        s.compute_impedance()
-    assert _solver(exact="auto", **BURIED).exact_kernel is False
+def test_buried_served_under_true_and_engaged_by_auto():
+    """momwire#2498: a wholly buried deck is served (its pairs at Re(k_m)),
+    and "auto" engages on the buried feed's knot gap past the 3-radii rule
+    (7 segments: h/a 5.4, `_exact_kernel_gap_estimates`, over the buried
+    threshold `EXACT_KERNEL_AUTO_BURIED_GAP_ERROR`)."""
+    on = _z(_solver(exact=True, **BURIED))
+    off = _z(_solver(exact=False, **BURIED))
+    assert abs(on - off).max() > 1e-6 * abs(off).max()
+    s = _solver(exact="auto", **{**BURIED, "n_per_edge_per_wire": [[7]]})
+    assert s.exact_kernel is True
+    assert s.exact_kernel_gap_estimate_below > SEAM.EXACT_KERNEL_AUTO_BURIED_GAP_ERROR
 
 
 def test_restricted_rows_refused_under_true():

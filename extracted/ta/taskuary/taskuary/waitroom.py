@@ -100,7 +100,7 @@ def to_general(store, tid, session, notes: list, after_restart: bool = False, re
         store.add_comment(tid, 'owner' if _by(x) not in ('router', TEAMMATE) else general.BRIEF_ACTOR, general.USER_TYPE,
                           parts(x.get('Note'))[0], files=files_of(x))
     if steer and session.steer(batch(notes, after_restart, remaining, waited=waited)): return True
-    threading.Thread(target=session.send_prompt, args=(batch(notes, after_restart, remaining, waited=waited),), kwargs={'kept': True, 'brief': True},
+    threading.Thread(target=general.told_live, args=(store, tid, session, batch(notes, after_restart, remaining, waited=waited)), kwargs={'kept': True, 'brief': True},
                      daemon=True).start()
     return False
 
@@ -201,7 +201,13 @@ _DELIVERING, _DLOCK = {}, threading.Lock()
 HELD = {'full', 'closed', 'no_provider', 'held_stranger', 'held_teammate'}      # nothing will take the notes now (_deliver)
 
 
-def deliver(store, tid: int, new: int = None, pressed: bool = False) -> dict:
+def back(store, tid: int, since: str) -> None:
+    "The notes a session opened at `since` was carrying wait again: it never came up (acpcoding._not_started). Behind the hand-over itself, which marks them as the start is made."
+    with _DLOCK: lk = _DELIVERING.setdefault(tid, threading.RLock())
+    with lk: store._exec("UPDATE waitroom SET DeliveredAt=NULL, How=NULL WHERE TaskId=? AND How='seeded' AND DeliveredAt>=?", (int(tid), since))
+
+
+def deliver(store, tid: int, new: int = None, pressed: bool = False, queued: bool = False) -> dict:
     """Hand this task's waiting notes over IF the agent has stopped. {'delivered': n, 'state': ...}
     - 'held' states are the ones where nothing moved: working, asking, closed, full, owner_typing.
     `new`: the note written this moment (add) - handed to an agent at rest, it did not wait. `pressed`: his Send now - his press says he is
@@ -209,7 +215,7 @@ def deliver(store, tid: int, new: int = None, pressed: bool = False) -> dict:
     # ONE NOTE, ONE HANDOVER (2026-11-09): the owner's POST steered a line in, and before it marked the line handed over (a slow store:
     # 4 s) the turn ended and the clock's deliver read it as still waiting - the chat drew it twice. A task's deliveries take turns.
     with _DLOCK: lk = _DELIVERING.setdefault(tid, threading.RLock())
-    with lk: out = _deliver(store, tid, new, pressed)
+    with lk: out = _deliver(store, tid, new, pressed, queued)
     # ...held where nothing will take them now: kept by the box, and never "working" over nothing (turnend.starting)
     if out.get('state') in HELD and not out.get('delivered'):
         from . import general
@@ -253,8 +259,8 @@ def _shown(notes: list) -> list:
             for x in notes if _by(x) not in ('router', TEAMMATE)]
 
 
-def _deliver(store, tid: int, new: int = None, pressed: bool = False) -> dict:
-    from . import terminal as term, peers
+def _deliver(store, tid: int, new: int = None, pressed: bool = False, queued: bool = False) -> dict:
+    from . import peers, presswait, terminal as term
     from .ingest import has_room
     lines, waiting = _lines(store, tid), store.waiting_notes(tid)
     pending = lines + waiting
@@ -277,9 +283,10 @@ def _deliver(store, tid: int, new: int = None, pressed: bool = False) -> dict:
     # on old facts and then did the whole job again
     # ...his own words only, by whatever door they came (the owner, 2026-12-09: "it picks it up when it has a minute" - at its next step, never
     # a cancel): Taskuary's notes - a press, a message that came in - wait for the turn's end (the audit's parity, 2026-11-17: a Send pressed
-    # mid-turn was steered in, and that chat's turn read at work on through its own answer)
+    # mid-turn was steered in, and that chat's turn read at work on through its own answer). Never under a call held at a card: claude's adapter
+    # breaks that call off to take the words in, and his press then found nobody waiting
     steer = st == 'working' and t is not None and (term.is_acp(t) or all(_by(x) == 'owner' for x in notes)) and \
-        bool(getattr(t, 'steerable' if term.is_acp(t) else 'can_steer', lambda: False)())
+        bool(getattr(t, 'steerable' if term.is_acp(t) else 'can_steer', lambda: False)()) and not presswait.holding(at=(store, tid))
     # "WHILE YOU WERE WORKING" ONLY WHEN IT WAS (agent walk 2, 2026-11-10): a line typed to an agent at rest reached it as "While you were
     # working, the owner queued 1 note for you ... after finishing the step you are on". Only a note that waited behind a turn says so
     waited = steer or any(x['WId'] not in (new, None) for x in notes)
@@ -362,6 +369,10 @@ def _deliver(store, tid: int, new: int = None, pressed: bool = False) -> dict:
         task = store.get_task(tid) or {}
         if task.get('Status') not in ('open', 'in_progress', 'waiting'): return {'delivered': 0, 'state': 'closed'}
         if not has_room(store): return {'delivered': 0, 'state': 'full'}
+        # ...ONE THAT WAITS ON HIS SETUP IS THE START QUEUE'S TO TRY (general.queue_retry), these notes with it (`queued`) - never this clock's, every
+        # tick. A line he typed since tries it now
+        from . import general
+        if not (queued or lines) and general.waits_on(store.get_dispatch(tid)) is not None: return {'delivered': 0, 'state': 'queued', 'left': len(pending)}
         # ...a coding session that IDLED OUT (acpcoding.idle_out) comes back as the same run on its own conversation, and the notes are its
         # next prompt - to the owner nothing stopped
         from . import acpcoding

@@ -119,7 +119,7 @@ CARRY_MAX = 3                            # turns its adapter cancelled at a no o
 class ACPClient:
     """One connection to one agent process: one session, one task's. A kept conversation holds it between turns (clipool)."""
     joins, _turn = False, False          # a prompt sent mid-turn joins that turn (clis `joins`, steer); a turn is at work (prompt)
-    cancels, owed, refused = 0, (), ''   # ...read by prompt() before any request (a client built bare has them too); the step its last no refused
+    cancels, ended, owed, refused = 0, 0, (), ''   # ...read by prompt() before any request (a client built bare has them too); the step its last no refused
     carry = ()                           # the words of a no of Taskuary's own whose answer ended the turn (SAID): what its turn goes on with
 
     def __init__(self, cmd, args=None, cwd=None, env=None, timeout=1200, on_update=None, permit=None, task=None):
@@ -198,9 +198,9 @@ class ACPClient:
         if method == 'session/request_permission':
             out = self._permit(m.get('params') or {})
             if isinstance(out, Later):
-                n0 = self.cancels
+                n0 = self.cancels, self.ended
                 def answer():
-                    try: got = out.run(lambda: not self.alive() or self.cancels != n0)
+                    try: got = out.run(lambda: not self.alive() or (self.cancels, self.ended) != n0)
                     except Exception as e:
                         logger.warning(f'acp: the wait for his press raised, so the call is refused - {e}'); got = pick((m.get('params') or {}).get('options'), False)
                     if self.alive():
@@ -224,10 +224,10 @@ class ACPClient:
         return out
 
     def _permit(self, params):
-        """The answer to one permission request. `permit` (gate.answerer: Taskuary's own rules) decides when it is set; a
-        bare client allows once, which is what a headless argv run does with its bypass flag. A rule that raises refuses -
-        an error is no yes."""
-        if not self.permit: return pick(params.get('options'), True)
+        """The answer to one permission request, decided by `permit` (gate.answerer: Taskuary's own rules). No rule set, or one that raises,
+        refuses - neither is a yes."""
+        if not self.permit:
+            logger.warning('acp: a permission asked with no rule set is refused'); return pick(params.get('options'), False)
         try: return self.permit(params)
         except Exception as e:
             logger.warning(f'acp: the permission rule raised, so the call is refused - {e}')
@@ -371,7 +371,7 @@ class ACPClient:
         THE ANSWER IS WHAT IT SAID LAST, after its last tool call - what claude's `result` and codex's last agent_message are on the
         argv road. Its words before are steps in the trace (agents.ACPSteps); joined into the answer they read "I'll list the
         files... There are 3 files" as one reply. All of it when it said nothing after its last call."""
-        said, cut, of, own, tail, note = [], [0], [None], [], [], []     # note: what it wrote as a thought since its last call; tail: the adapter's own lines since the model's last word or call
+        said, cut, of, own, tail, note, called = [], [0], [None], [], [], [], [False]     # note: what it wrote as a thought since its last call; tail: the adapter's own lines since the model's last word or call
         self.last_turn, self.refused, self.carry, n0 = {}, '', [], self.cancels
         outer = self.on_update
         t0, first = time.time(), [None]          # ...the wait before the model's first word, in the log (a slow start read, never guessed)
@@ -386,6 +386,7 @@ class ACPClient:
             if kind == 'agent_message_chunk' and self.unnamed_own and not u.get('messageId'):
                 own.append(_text_of(u.get('content'))); tail.append(own[-1]); logger.info(f'acp: the adapter said: {own[-1].strip()[:400]}'); return
             if kind in ('agent_message_chunk', 'tool_call', 'plan'): tail.clear()
+            if kind in ('tool_call', 'plan'): called[0] = True
             if kind == 'agent_thought_chunk': note.append(_text_of(u.get('content')))
             elif kind in ('tool_call', 'plan'): note.clear()
             # a message resumed after a tool call is a new paragraph: copilot and devin both stream
@@ -426,11 +427,21 @@ class ACPClient:
                 logger.info(f'acp: the turn its adapter cancelled at a no of ours goes on with that no - {words[:200]}')
                 r = turn(blocks(words, getattr(self, '_caps', None)))
         finally:
-            self._turn, self.on_update = False, outer
+            self._turn, self.on_update, self.ended = False, outer, self.ended + 1
         if own and r.get('stopReason') != 'cancelled' and (tail or not ''.join(x for x in said if x).strip()): raise ACPAgentError(''.join(tail or own).strip())
         # ...CANCELLED BY NOBODY HERE (no cancel() this turn: never his Stop) is its adapter's own end at our no - stopped part-way at that step
         if r.get('stopReason') == 'cancelled' and self.cancels == n0:
             raise CutShort(ended_early('cancelled', self.refused), self.session_id)
+        # ...AND ONE THAT ENDED EARLY - it declined, or met a limit - is no answer, on any road (the loop audit, 2026-12-27: a coding turn cut at its
+        # token limit read "agent finished" over half a sentence): the harness's own word, or the provider's where the harness said a plain end
+        # (relay.cut - OpenCode answers end_turn at finish_reason length). One that ended with nothing said and nothing called is none either
+        stop = r.get('stopReason')
+        if self.cancels == n0 and stop != 'cancelled':
+            from . import clipool, relay
+            if stop == 'end_turn' and relay.cut(self.session_id, t0): stop = 'max_tokens'
+            if stop == 'refusal' or stop in clipool.LIMITS or stop and not called[0] and not ''.join(x for x in (*said, *note) if x).strip():
+                logger.info(f'acp: the turn ended early: {stop}')
+                raise CutShort(ended_early(stop), self.session_id)
         last = ''.join(x for x in said[cut[0]:] if x).strip()
         # ...a turn that ended on a note is answered by it (conversation.spoken), never by the words from before its last call
         from .conversation import heading

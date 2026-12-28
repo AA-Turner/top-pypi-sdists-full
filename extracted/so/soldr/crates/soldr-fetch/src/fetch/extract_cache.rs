@@ -21,7 +21,7 @@ pub mod rustup;
 pub use maintenance::{gc, lease_tree, stats, TreeLease};
 pub(super) use profiles::profiles;
 
-#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Profile {
     archive_sha256: String,
     extractor: String,
@@ -76,7 +76,7 @@ pub fn root(default: PathBuf) -> Option<PathBuf> {
         .get_os()
         .filter(|value| !value.is_empty())
     {
-        Some(value) if value == "off" || value == "0" => None,
+        Some(value) if value.to_str().is_some_and(soldr_core::core::is_off_value) => None,
         Some(value) => Some(value.into()),
         None => Some(default),
     }
@@ -89,7 +89,9 @@ pub fn read_through_root() -> Option<PathBuf> {
     }
     soldr_core::core::EnvKey::SoldrExtractCacheDir
         .get_os()
-        .filter(|value| !value.is_empty() && value != "off" && value != "0")
+        .filter(|value| {
+            !value.is_empty() && !value.to_str().is_some_and(soldr_core::core::is_off_value)
+        })
         .map(PathBuf::from)
 }
 
@@ -302,12 +304,28 @@ pub(super) fn populate(
     let _staging_lease = super::proxy::quota::lease_blocking(root)?;
     let staging = stage(root)?;
     extract(&staging.path().join("tree"))?;
-    seal_tree(staging.path(), profile)?;
-    fs::rename(staging.path(), &entry)?;
-    update_stats(root, |stats| {
-        stats.extract_misses = stats.extract_misses.saturating_add(1)
-    });
-    Ok(true)
+    seal_tree(staging.path(), profile.clone())?;
+    match fs::rename(staging.path(), &entry) {
+        Ok(()) => {
+            let _ = staging.persist();
+            update_stats(root, |stats| {
+                stats.extract_misses = stats.extract_misses.saturating_add(1)
+            });
+            Ok(true)
+        }
+        Err(error)
+            if matches!(
+                error.kind(),
+                io::ErrorKind::AlreadyExists | io::ErrorKind::DirectoryNotEmpty
+            ) && read_valid_stamp(&entry, &key, Some(&profile), false).is_ok() =>
+        {
+            update_stats(root, |stats| {
+                stats.extract_hits = stats.extract_hits.saturating_add(1)
+            });
+            Ok(false)
+        }
+        Err(error) => Err(error.into()),
+    }
 }
 
 fn lock_path(root: &Path, key: &str) -> PathBuf {
@@ -396,6 +414,17 @@ fn stage(root: &Path) -> io::Result<kernal_api::fs::TemporaryDirectory> {
 fn try_publish(staging: &Path, entry: &Path) -> io::Result<bool> {
     match fs::rename(staging, entry) {
         Ok(()) => Ok(true),
+        Err(error)
+            if matches!(
+                error.kind(),
+                io::ErrorKind::AlreadyExists | io::ErrorKind::DirectoryNotEmpty
+            ) && entry.join("stamp.json").is_file()
+                && entry.join("tree").is_dir() =>
+        {
+            // A concurrent publisher already atomically published this exact
+            // content-addressed key (soldr#5476). Treat as idempotent hit.
+            Ok(true)
+        }
         Err(error)
             if matches!(
                 error.kind(),
@@ -601,7 +630,97 @@ fn read_valid_stamp(
     }
 }
 
+/// Normalize a Windows absolute or UNC path to Win32 extended-length (`\\?\`)
+/// form so operations on deep extracted trees (>260 chars) do not fail with
+/// `ERROR_PATH_NOT_FOUND` (`os error 3`, soldr#5401).
+///
+/// Pure string transform so it is unit-tested on every host OS:
+/// - Already-prefixed `\\?\...` and `\\.\...` paths are returned unchanged.
+/// - `/` is normalized to `\` and lexical `.` / `..` components are resolved
+///   because Win32 verbatim paths bypass normal path canonicalization.
+/// - `C:\a\b` -> `\\?\C:\a\b`
+/// - `\\server\share\a\b` -> `\\?\UNC\server\share\a\b`
+/// - Relative and POSIX paths are returned unchanged.
+pub(crate) fn format_windows_extended_path(raw: &str) -> String {
+    if raw.starts_with(r"\\?\") || raw.starts_with(r"\\.\") {
+        return raw.to_string();
+    }
+    let normalized = raw.replace('/', r"\");
+    if let Some(unc_rest) = normalized.strip_prefix(r"\\") {
+        let mut parts = unc_rest.split('\\').filter(|part| !part.is_empty());
+        let Some(server) = parts.next() else {
+            return raw.to_string();
+        };
+        let Some(share) = parts.next() else {
+            return raw.to_string();
+        };
+        let mut tail: Vec<&str> = Vec::new();
+        for part in parts {
+            match part {
+                "." => {}
+                ".." => {
+                    tail.pop();
+                }
+                other => tail.push(other),
+            }
+        }
+        let mut out = format!(r"\\?\UNC\{server}\{share}");
+        for part in tail {
+            out.push('\\');
+            out.push_str(part);
+        }
+        return out;
+    }
+    let bytes = normalized.as_bytes();
+    if bytes.len() >= 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && bytes[2] == b'\\' {
+        let drive = &normalized[..2];
+        let mut tail: Vec<&str> = Vec::new();
+        for part in normalized[3..].split('\\') {
+            match part {
+                "" | "." => {}
+                ".." => {
+                    tail.pop();
+                }
+                other => tail.push(other),
+            }
+        }
+        let mut out = format!(r"\\?\{drive}\");
+        out.push_str(&tail.join(r"\"));
+        return out;
+    }
+    raw.to_string()
+}
+
+/// Apply [`format_windows_extended_path`] on Windows hosts; return `path`
+/// unchanged on Unix.
+pub(crate) fn to_windows_long_path(path: &Path) -> PathBuf {
+    if os() != HostOs::Windows {
+        return path.to_path_buf();
+    }
+    let candidate = if path.is_absolute() {
+        path.to_path_buf()
+    } else if let Ok(cwd) = std::env::current_dir() {
+        cwd.join(path)
+    } else {
+        path.to_path_buf()
+    };
+    match candidate.to_str() {
+        Some(text) => PathBuf::from(format_windows_extended_path(text)),
+        None => candidate,
+    }
+}
+
 fn walk(
+    root: &Path,
+    dir: &Path,
+    visit: &mut impl FnMut(&Path, &Path, &Metadata) -> Result<(), SoldrError>,
+) -> Result<(), SoldrError> {
+    let root = to_windows_long_path(root);
+    let dir = to_windows_long_path(dir);
+    walk_normalized(&root, &dir, visit)
+}
+
+fn walk_normalized(
     root: &Path,
     dir: &Path,
     visit: &mut impl FnMut(&Path, &Path, &Metadata) -> Result<(), SoldrError>,
@@ -616,16 +735,18 @@ fn walk(
             &metadata,
         )?;
         if metadata.is_dir() && !links::is_link_or_reparse(&metadata) {
-            walk(root, &path, visit)?;
+            walk_normalized(root, &path, visit)?;
         }
     }
     Ok(())
 }
 
 fn copy_tree(tree: &Path, dest: &Path, independent: bool) -> Result<(), SoldrError> {
+    let tree = to_windows_long_path(tree);
+    let dest = to_windows_long_path(dest);
     let mut copied = false;
-    walk(tree, tree, &mut |relative, source, metadata| {
-        let target = dest.join(relative);
+    walk_normalized(&tree, &tree, &mut |relative, source, metadata| {
+        let target = to_windows_long_path(&dest.join(relative));
         let source_link = links::is_link_or_reparse(metadata);
         if metadata.is_dir() && !source_link {
             match fs::symlink_metadata(&target) {
@@ -695,12 +816,21 @@ fn copy_tree(tree: &Path, dest: &Path, independent: bool) -> Result<(), SoldrErr
         } else if !metadata.is_file() {
             return Err(invalid("unsupported archive member type").into());
         } else if independent {
-            let outcome = kernal_api::platform::fs::copy_file(source, &target)?;
-            fs::set_permissions(target, metadata.permissions())?;
-            copied |= matches!(
-                outcome,
-                kernal_api::platform::fs::CopyOutcome::Copied { .. }
-            );
+            match kernal_api::platform::fs::copy_file(source, &target) {
+                Ok(outcome) => {
+                    fs::set_permissions(&target, metadata.permissions())?;
+                    copied |= matches!(
+                        outcome,
+                        kernal_api::platform::fs::CopyOutcome::Copied { .. }
+                    );
+                }
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                    copy_into_dest(source, &target)?;
+                    fs::set_permissions(&target, metadata.permissions())?;
+                    copied = true;
+                }
+                Err(error) => return Err(error.into()),
+            }
         } else if os() == HostOs::Windows {
             copy_into_dest(source, &target)?;
             copied = true;
@@ -722,15 +852,17 @@ fn copy_tree(tree: &Path, dest: &Path, independent: bool) -> Result<(), SoldrErr
 /// vanish between our `AlreadyExists` and the follow-up check; place it again
 /// instead of failing the overlay.
 fn place_hard_link(source: &Path, target: &Path) -> Result<bool, SoldrError> {
+    let source = to_windows_long_path(source);
+    let target = to_windows_long_path(target);
     const PLACE_ATTEMPTS: usize = 64;
     for attempt in 0..PLACE_ATTEMPTS {
-        match fs::hard_link(source, target) {
+        match fs::hard_link(&source, &target) {
             Ok(()) => return Ok(false),
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
                 // A concurrent sibling already placed `target`. Never fall
                 // through to `fs::copy(source, target)` because truncating a
                 // hardlink to `source` would corrupt the cached file.
-                match fs::symlink_metadata(target) {
+                match fs::symlink_metadata(&target) {
                     Ok(meta) if meta.is_file() => return Ok(false),
                     Err(gone)
                         if gone.kind() == io::ErrorKind::NotFound
@@ -742,7 +874,7 @@ fn place_hard_link(source: &Path, target: &Path) -> Result<bool, SoldrError> {
                 }
             }
             Err(_) => {
-                copy_into_dest(source, target)?;
+                copy_into_dest(&source, &target)?;
                 return Ok(true);
             }
         }
@@ -751,21 +883,27 @@ fn place_hard_link(source: &Path, target: &Path) -> Result<bool, SoldrError> {
 }
 
 fn copy_into_dest(source: &Path, target: &Path) -> io::Result<()> {
+    let source = to_windows_long_path(source);
+    let target = to_windows_long_path(target);
     let parent = target
         .parent()
         .ok_or_else(|| io::Error::other("copy target has no parent"))?;
     let staged = kernal_api::fs::TemporaryFileBuilder::new()
         .prefix(".soldr-copy-")
         .in_directory(parent)?;
-    fs::copy(source, staged.path())?;
-    staged.persist(target).map_err(|error| error.error)?;
+    let staged_path = to_windows_long_path(staged.path());
+    fs::copy(&source, &staged_path)?;
+    staged.persist(&target).map_err(|error| error.error)?;
     Ok(())
 }
 
 fn quarantine(root: &Path, entry: &Path, error: &SoldrError) -> Result<(), SoldrError> {
     let staging =
         kernal_api::fs::TemporaryDirectory::in_directory(root.join("tmp"), "quarantine-")?;
-    fs::rename(entry, staging.path().join("entry"))?;
+    fs::rename(
+        to_windows_long_path(entry),
+        to_windows_long_path(&staging.path().join("entry")),
+    )?;
     eprintln!(
         "soldr: quarantined corrupt extracted tree {}: {error}",
         entry.display()

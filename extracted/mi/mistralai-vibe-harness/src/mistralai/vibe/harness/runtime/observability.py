@@ -28,7 +28,7 @@ import time
 from collections.abc import Awaitable, Callable, Mapping
 from typing import TYPE_CHECKING, Annotated, Literal, Protocol
 
-from pydantic import Field, JsonValue, ValidationError
+from pydantic import ConfigDict, Field, JsonValue, ValidationError
 
 from ..app_server.session.models.callbacks import CallbackKind
 from ..app_server.session.models.configuration import SkillInlineContentMigrationError
@@ -71,6 +71,7 @@ from .genai import (
     ToolOperationCompleted,
     ToolOperationFailed,
     ToolOperationFinished,
+    ToolOperationNotRun,
     ToolOperationOutcome,
     ToolOperationStarted,
     ToolRunCancelled,
@@ -158,8 +159,10 @@ CALL_REFUSAL_CODES: frozenset[str] = frozenset(
         # The Session API refuses a plain Session that the operator or its agent requires encrypted.
         "encryption_required",
         # The Session refuses an app's tool call, which runs in no Turn. The call's history entry
-        # carries this code when its `pre_tool_call` Hooks left arguments the policy denies.
+        # carries this code when its `pre_tool_call` Hooks left arguments the policy denies, and
+        # the next one when the policy would ask before them.
         "app_tool_call_refused",
+        "app_tool_call_needs_approval",
     }
 )
 """Codes that refuse a call before it reaches a Turn. Only the literal codes that the
@@ -318,16 +321,10 @@ def is_refused(classification: HarnessApiClassification) -> bool:
 
 
 def classify_command_result(result: "SessionCommandResult") -> HarnessApiClassification:
-    """Classify a synchronous command's answer.
-
-    `SessionCommandBusy` only answers a message sent while the Turn's
-    `pre_agent_turn` Hook is pending, a timing race on the caller's side.
-    """
+    """Classify a synchronous command's answer."""
     match result.type:
         case "accepted" | "agent_message_accepted":
             return _SUCCESS
-        case "busy":
-            return _CLIENT_ERROR
         case "rejected":
             return COMMAND_REJECTION_CLASSIFICATION.get(result.rejection.code, _UNKNOWN_FAILURE)
 
@@ -578,6 +575,33 @@ class ContextCompactionFinished(RuntimeModel):
     provider: str | None = None
 
 
+type _CompletionOutcome = Literal["succeeded", "failed", "cancelled"]
+type _OutputTokenCoverage = Literal["complete", "partial", "missing"]
+
+
+class _CompletionElapsed(RuntimeModel):
+    """One admitted local completion's elapsed time and observed output tokens.
+
+    Emitted once per admitted completion (including provider, stream, and stall retries)
+    only to opt-in observers bound via `_with_completion_elapsed`. Carries no prompt,
+    reply, tool, or error content.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    type: Literal["completion.elapsed"] = "completion.elapsed"
+    admission_id: str
+    started_at_unix_ns: int
+    ended_at_unix_ns: int
+    session_id: str | None
+    action_id: str
+    turn_id: str | None
+    outcome: _CompletionOutcome
+    elapsed_ns: int = Field(ge=0)
+    observed_output_tokens: int | None = Field(ge=0)
+    output_token_coverage: _OutputTokenCoverage
+
+
 type ObservabilityEvent = Annotated[
     AgentOperationStarted
     | AgentOperationFinished
@@ -588,6 +612,7 @@ type ObservabilityEvent = Annotated[
     | ToolOperationStarted
     | ToolRunCancelled
     | ToolOperationFinished
+    | ToolOperationNotRun
     | HookOperationFinished
     | SessionCommandFinished
     | TurnFinished
@@ -613,7 +638,7 @@ class ObservabilitySink(Protocol):
     A sink can receive events that carry content: the
     model request and response (`model.started`, `model.finished`), the Turn's
     input and output and the Session inputs (`agent.started`, `agent.finished`),
-    tool arguments and results (`tool.started`, `tool.finished`), and error
+    tool arguments and results (`tool.started`, `tool.finished`, `tool.not_run`), and error
     messages, which can quote any of these. Nothing in the types keeps content
     away from a sink, so a sink that must not export content (metrics, logs,
     usage records) must match only the events it needs and read only their
@@ -630,11 +655,15 @@ class ObservabilitySink(Protocol):
 _warned_sink_failures: set[tuple[str, str, str]] = set()
 
 
-class _GuardedSink:
-    def __init__(self, sink: ObservabilitySink) -> None:
+class _Receiver[T](Protocol):
+    def emit(self, event: T) -> None: ...
+
+
+class _GuardedSink[T: ObservabilityEvent | _CompletionElapsed]:
+    def __init__(self, sink: _Receiver[T]) -> None:
         self.sink = sink
 
-    def emit(self, event: ObservabilityEvent) -> None:
+    def emit(self, event: T) -> None:
         try:
             self.sink.emit(event)
         # `emit` is synchronous, so a CancelledError here is the sink's own, never a cancellation
@@ -695,6 +724,35 @@ def fan_out(*sinks: ObservabilitySink | None) -> ObservabilitySink | None:
     if len(guarded) == 1:
         return guarded[0]
     return _FanOut(guarded)
+
+
+class _TimingOnly:
+    def __init__(self, observer: _Receiver[_CompletionElapsed]) -> None:
+        self.target = _GuardedSink[_CompletionElapsed](observer)
+
+    def emit(self, event: ObservabilityEvent) -> None:
+        # The host may also use this sink outside completion execution. Never forward content.
+        pass
+
+
+def _with_completion_elapsed(observer: _Receiver[_CompletionElapsed]) -> ObservabilitySink:
+    """Return a sink that opts into local `_CompletionElapsed` observations only."""
+    return _TimingOnly(observer)
+
+
+def _local_sinks(
+    sink: ObservabilitySink | None,
+) -> tuple[ObservabilitySink | None, tuple[_Receiver[_CompletionElapsed], ...]]:
+    """Separate opt-ins once at binding, leaving existing observers on the original path."""
+    if isinstance(sink, _FanOut):
+        parts = [_local_sinks(child) for child in sink.sinks]
+        targets = tuple(target for _, group in parts for target in group)
+        if targets:
+            return fan_out(*(legacy for legacy, _ in parts)), targets
+    leaf = sink.sink if isinstance(sink, _GuardedSink) else sink
+    if isinstance(leaf, _TimingOnly):
+        return None, (leaf.target,)
+    return guarded_sink(sink), ()
 
 
 def model_attempt_started(
@@ -1052,6 +1110,7 @@ __all__ = [
     "ToolOperationCompleted",
     "ToolOperationFailed",
     "ToolOperationFinished",
+    "ToolOperationNotRun",
     "HookOperationFinished",
     "ToolOperationOutcome",
     "ToolOperationStarted",

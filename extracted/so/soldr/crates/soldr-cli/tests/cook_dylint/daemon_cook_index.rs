@@ -1,5 +1,4 @@
-//! Integration tests for the dormant cook-index daemon surface added
-//! in PR 1 of meta issue #579 (sub-issue #576).
+//! Integration tests for the cook-index daemon IPC surface (#576 / #579).
 //!
 //! These tests spawn the real `soldr-daemon` binary against a sandboxed
 //! `~/.soldr/` (`SOLDR_CACHE_DIR` + `HOME`/`USERPROFILE` redirect to a
@@ -18,8 +17,6 @@
 //! exports the marker. Bare-host `cargo test` invocations skip these
 //! tests, satisfying the "host ~/.soldr/ is byte-identical before and
 //! after the test suite" acceptance gate.
-
-#![allow(clippy::print_stdout)]
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;

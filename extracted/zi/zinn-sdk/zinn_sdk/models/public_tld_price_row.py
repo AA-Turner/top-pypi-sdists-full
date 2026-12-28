@@ -70,7 +70,7 @@ class PublicTldPriceRow:
                 the operation — never `0`, which on a price table is a false quote rather than a missing value.
             renew (MoneyAmount | None | Unset):
             transfer (MoneyAmount | None | Unset): The extension's standard transfer price, USD, before any free-transfer
-                offer.
+                offer. `null` when this extension cannot be transferred to us (`transfer_supported: false`).
             transfer_term (None | PublicTldPriceRowTransferTermType1 | PublicTldPriceRowTransferTermType2Type1 |
                 PublicTldPriceRowTransferTermType3Type1 | Unset): What the registry does with the expiry date when the transfer
                 completes, as the registrar states it for this extension. `extends`: one year is added. `unchanged`: the current

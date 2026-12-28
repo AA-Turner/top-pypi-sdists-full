@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use pyo3::prelude::*;
-use pyo3::types::PyBytes;
+use pyo3::types::{PyBytes, PyString};
 use pyo3::{PyTraverseError, PyVisit};
 use tokio::runtime::Runtime;
 use tokio::sync::RwLock;
@@ -19,6 +19,7 @@ use crate::common::{
     map_error, RecordFormat, StreamConfigurationOptions, TableProperties, SDK_IDENTIFIER_PREFIX,
 };
 use crate::persistent::{PersistentConfig, PersistentStreamSettings};
+use crate::unary::{build_unary_client, UnaryAuthArgs, UnaryClient, UnaryClientOptions};
 
 // =============================================================================
 // STREAM-BUILDER HELPERS
@@ -357,7 +358,8 @@ impl PersistentStream {
     }
 
     /// The offset the server had committed when the stream opened, or `None` if nothing was
-    /// committed yet (always `None` for a new stream).
+    /// committed yet. A new stream created with an `offset_id_seed` above 0 reports
+    /// `offset_id_seed - 1`, and so does a resume before its first commit.
     #[getter]
     fn resume_watermark(&self) -> Option<i64> {
         self.resume_watermark
@@ -468,12 +470,15 @@ pub struct ZerobusSdk {
 #[pymethods]
 impl ZerobusSdk {
     #[new]
-    #[pyo3(signature = (host, unity_catalog_url, application_name = None, connection_per_stream = true))]
+    // `no_tls` is TESTING ONLY (conformance harness); see `testing` feature in Cargo.toml.
+    #[pyo3(signature = (host, unity_catalog_url, application_name = None, connection_per_stream = true, no_tls = false, producer_id = None))]
     fn new(
         host: String,
         unity_catalog_url: String,
         application_name: Option<String>,
         connection_per_stream: bool,
+        no_tls: bool,
+        producer_id: Option<Bound<'_, PyString>>,
     ) -> PyResult<Self> {
         let runtime = Arc::new(
             tokio::runtime::Builder::new_multi_thread()
@@ -498,6 +503,29 @@ impl ZerobusSdk {
         let builder = match application_name {
             Some(application_name) => builder.application_name(application_name),
             None => builder,
+        };
+        let builder = match producer_id {
+            Some(producer_id) => {
+                // A lone surrogate becomes U+FFFD, which build() rejects, so a bad
+                // id raises NonRetriableException instead of UnicodeEncodeError.
+                builder.producer_id(producer_id.to_string_lossy().into_owned())
+            }
+            None => builder,
+        };
+        let builder = if no_tls {
+            // TESTING ONLY: plaintext http:// to a local mock. Requires the `testing` feature.
+            #[cfg(feature = "testing")]
+            {
+                builder.no_tls()
+            }
+            #[cfg(not(feature = "testing"))]
+            {
+                return Err(pyo3::exceptions::PyValueError::new_err(
+                    "no_tls is testing-only; build the wheel with --features testing",
+                ));
+            }
+        } else {
+            builder
         };
         let inner = builder.build().map_err(map_error)?;
 
@@ -656,6 +684,51 @@ impl ZerobusSdk {
         })
     }
 
+    /// TESTING ONLY: create a stream with no authentication headers (`no_auth`).
+    /// Always present; without the `testing` feature it raises `ValueError`.
+    #[pyo3(signature = (table_properties, options = None))]
+    fn create_stream_no_auth(
+        &self,
+        py: Python,
+        table_properties: TableProperties,
+        options: Option<StreamConfigurationOptions>,
+    ) -> PyResult<ZerobusStream> {
+        #[cfg(feature = "testing")]
+        {
+            let opts = options.unwrap_or_default();
+            opts.validate()?;
+
+            let format = table_properties.resolve_format(opts.record_type)?;
+            let sdk = self.inner.clone();
+            let runtime = self.runtime.clone();
+            let runtime_for_stream = self.runtime.clone();
+
+            let stream = py.detach(|| {
+                runtime.block_on(async move {
+                    let sdk_guard = sdk.read().await;
+                    let builder = sdk_guard.stream_builder().no_auth();
+                    let builder = apply_table_and_format(builder, &table_properties);
+                    let builder = apply_grpc_options(builder, &opts)?;
+                    builder.build().await.map_err(map_error)
+                })
+            })?;
+
+            Ok(ZerobusStream {
+                inner: Arc::new(RwLock::new(stream)),
+                runtime: runtime_for_stream,
+                format,
+                idp_holder: None,
+            })
+        }
+        #[cfg(not(feature = "testing"))]
+        {
+            let _ = (py, table_properties, options);
+            Err(pyo3::exceptions::PyValueError::new_err(
+                "no_auth is testing-only; build the wheel with --features testing",
+            ))
+        }
+    }
+
     /// Create a new stream with external-IdP federation (RFC 8693 token
     /// exchange). `idp_supplier` is a fresh handle built per `create_stream`; its
     /// stable cache identity (not its `Arc`) partitions the account-level token
@@ -712,6 +785,53 @@ impl ZerobusSdk {
             format,
             idp_holder: Some(idp_holder),
         })
+    }
+
+    /// Create a unary client. Exactly one authentication mode must be given:
+    /// `client_id` with `client_secret`, `headers_provider`,
+    /// `personal_access_token`, or `idp_supplier` (with `databricks_client_id`
+    /// for workload identity federation). See `create_stream_federated` for the
+    /// supplier handle.
+    #[pyo3(signature = (
+        table_name,
+        options = None,
+        *,
+        client_id = None,
+        client_secret = None,
+        headers_provider = None,
+        personal_access_token = None,
+        idp_supplier = None,
+        databricks_client_id = None
+    ))]
+    // One keyword argument per auth mode; the Python layer passes exactly one.
+    #[allow(clippy::too_many_arguments)]
+    fn create_unary_client(
+        &self,
+        py: Python,
+        table_name: String,
+        options: Option<UnaryClientOptions>,
+        client_id: Option<String>,
+        client_secret: Option<String>,
+        headers_provider: Option<Py<PyAny>>,
+        personal_access_token: Option<String>,
+        idp_supplier: Option<Py<IdpSupplier>>,
+        databricks_client_id: Option<String>,
+    ) -> PyResult<UnaryClient> {
+        build_unary_client(
+            py,
+            self.inner.clone(),
+            self.runtime.clone(),
+            table_name,
+            options,
+            UnaryAuthArgs {
+                client_id,
+                client_secret,
+                headers_provider,
+                personal_access_token,
+                idp_supplier,
+                databricks_client_id,
+            },
+        )
     }
 
     /// Create a new Arrow Flight stream with OAuth authentication.

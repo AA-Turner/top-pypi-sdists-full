@@ -49,6 +49,7 @@ __all__ = (
     "DeleteWhatsAppMessageMediaInputTypeDef",
     "DeleteWhatsAppMessageMediaOutputTypeDef",
     "DeleteWhatsAppMessageTemplateInputTypeDef",
+    "DeleteWhatsAppUsernameInputTypeDef",
     "DeprecateWhatsAppFlowInputTypeDef",
     "DisassociateWhatsAppBusinessAccountInputTypeDef",
     "GetLinkedWhatsAppBusinessAccountInputTypeDef",
@@ -90,6 +91,8 @@ __all__ = (
     "ListWhatsAppTemplateLibraryInputPaginateTypeDef",
     "ListWhatsAppTemplateLibraryInputTypeDef",
     "ListWhatsAppTemplateLibraryOutputTypeDef",
+    "ListWhatsAppUsernameSuggestionsInputTypeDef",
+    "ListWhatsAppUsernameSuggestionsOutputTypeDef",
     "MetaFlowApplicationInfoTypeDef",
     "MetaFlowAssetTypeDef",
     "MetaFlowHealthEntityTypeDef",
@@ -126,6 +129,8 @@ __all__ = (
     "UpdateWhatsAppFlowAssetsOutputTypeDef",
     "UpdateWhatsAppFlowInputTypeDef",
     "UpdateWhatsAppMessageTemplateInputTypeDef",
+    "UpdateWhatsAppUsernameInputTypeDef",
+    "UpdateWhatsAppUsernameOutputTypeDef",
     "WabaPhoneNumberSetupFinalizationTypeDef",
     "WabaSetupFinalizationTypeDef",
     "WhatsAppBusinessAccountEventDestinationTypeDef",
@@ -198,6 +203,12 @@ DeleteWhatsAppMessageTemplateInputTypeDef = TypedDict(
         "deleteAllLanguages": NotRequired[bool],
     },
 )
+
+
+class DeleteWhatsAppUsernameInputTypeDef(TypedDict):
+    originationPhoneNumberId: str
+
+
 DeprecateWhatsAppFlowInputTypeDef = TypedDict(
     "DeprecateWhatsAppFlowInputTypeDef",
     {
@@ -234,6 +245,8 @@ class WhatsAppPhoneNumberDetailTypeDef(TypedDict):
     displayPhoneNumber: str
     qualityRating: str
     dataLocalizationRegion: NotRequired[str]
+    username: NotRequired[str]
+    usernameStatus: NotRequired[str]
 
 
 class GetWhatsAppBusinessPublicKeyInputTypeDef(TypedDict):
@@ -443,6 +456,12 @@ ListWhatsAppTemplateLibraryInputTypeDef = TypedDict(
         "filters": NotRequired[Mapping[str, str]],
     },
 )
+
+
+class ListWhatsAppUsernameSuggestionsInputTypeDef(TypedDict):
+    originationPhoneNumberId: str
+
+
 MetaFlowHealthEntityTypeDef = TypedDict(
     "MetaFlowHealthEntityTypeDef",
     {
@@ -482,6 +501,12 @@ UpdateWhatsAppFlowInputTypeDef = TypedDict(
         "metaAppId": NotRequired[str],
     },
 )
+
+
+class UpdateWhatsAppUsernameInputTypeDef(TypedDict):
+    originationPhoneNumberId: str
+    username: str
+    transferAction: NotRequired[str]
 
 
 class WhatsAppCallPermissionLimitTypeDef(TypedDict):
@@ -548,6 +573,11 @@ class GetWhatsAppMessageTemplateOutputTypeDef(TypedDict):
     ResponseMetadata: ResponseMetadataTypeDef
 
 
+class ListWhatsAppUsernameSuggestionsOutputTypeDef(TypedDict):
+    metaUsernameSuggestions: list[str]
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
 class PostWhatsAppMessageMediaOutputTypeDef(TypedDict):
     mediaId: str
     ResponseMetadata: ResponseMetadataTypeDef
@@ -585,6 +615,11 @@ class UpdateLinkedWhatsAppBusinessAccountPhoneNumberOutputTypeDef(TypedDict):
 
 class UpdateWhatsAppFlowAssetsOutputTypeDef(TypedDict):
     validationErrors: list[str]
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class UpdateWhatsAppUsernameOutputTypeDef(TypedDict):
+    status: str
     ResponseMetadata: ResponseMetadataTypeDef
 
 

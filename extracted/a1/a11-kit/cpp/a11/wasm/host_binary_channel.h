@@ -15,6 +15,7 @@
 #ifndef A11_WASM_HOST_BINARY_CHANNEL_H_
 #define A11_WASM_HOST_BINARY_CHANNEL_H_
 
+#include <atomic>
 #include <memory>
 #include <optional>
 #include <string>
@@ -48,15 +49,20 @@ class HostBinaryChannel final : public net::internal::BinaryChannel {
   void* absl_nullable GetImpl() const override { return nullptr; }
 
   absl::Status Emit(std::string_view kind, const nlohmann::json& payload);
+  void EmitBinaryMessage(std::string packet);
+  void EmitError(absl::Status status);
+  [[nodiscard]] const std::string& bridge_id() const { return id_; }
 
  private:
   absl::StatusOr<nlohmann::json> Call(std::string_view kind,
                                       const nlohmann::json& payload) const;
 
   std::string id_;
+  std::atomic<bool> fast_send_failed_{false};
   mutable thread::Mutex mu_;
   net::internal::BinaryChannelCallbacks callbacks_ ABSL_GUARDED_BY(mu_);
   std::optional<absl::Status> pending_error_ ABSL_GUARDED_BY(mu_);
+  std::optional<absl::Status> send_error_ ABSL_GUARDED_BY(mu_);
 };
 
 class HostChannelWireStream final : public net::ChannelWireStream,
@@ -71,9 +77,25 @@ class HostChannelWireStream final : public net::ChannelWireStream,
       net::ChannelEndpointRole role, net::WireStreamOptions options,
       net::ChannelFramingOptions framing);
 
+  a11::Task Start(net::OnMessage on_message, net::OnDone on_done) override;
+  a11::Task Accept(net::OnMessage on_message, net::OnDone on_done) override;
+
  private:
-  explicit HostChannelWireStream(std::shared_ptr<State> state)
-      : net::ChannelWireStream(std::move(state)) {}
+  HostChannelWireStream(std::shared_ptr<State> state, std::string bridge_id)
+      : net::ChannelWireStream(std::move(state)),
+        bridge_id_(std::move(bridge_id)) {}
+
+  net::OnDone WrapOnDone(net::OnDone on_done);
+
+  std::string bridge_id_;
+};
+
+void NotifyMainDrain();
+void SetInJsFastCall(bool active);
+
+struct JsFastCallScope {
+  JsFastCallScope() { SetInJsFastCall(true); }
+  ~JsFastCallScope() { SetInJsFastCall(false); }
 };
 
 }  // namespace a11::wasm

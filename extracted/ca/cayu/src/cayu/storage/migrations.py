@@ -33,16 +33,29 @@ from datetime import UTC, datetime
 from enum import StrEnum
 
 from cayu.storage._artifact_index_schema import ARTIFACT_INDEX_REVISION
+from cayu.storage._budget_amount_schema import BUDGET_AMOUNT_REVISION
+from cayu.storage._dispatch_order_schema import DISPATCH_ORDER_REVISION
 from cayu.storage._eval_view_summary_schema import EVAL_VIEW_SUMMARIES_REVISION
 from cayu.storage._event_chain_schema import EVENT_CHAIN_REVISION
+from cayu.storage._event_watcher_schema import EVENT_WATCHER_QUERY_REVISION
 from cayu.storage._external_content_schema import EXTERNAL_CONTENT_REVISION
+from cayu.storage._knowledge_erasure_schema import KNOWLEDGE_ERASURE_REVISION
+from cayu.storage._knowledge_evidence_schema import CONTRADICTING_EVIDENCE_REVISION
 from cayu.storage._knowledge_lookup_schema import KNOWLEDGE_LOOKUP_TOTALS_REVISION
+from cayu.storage._knowledge_maintenance_erasure_schema import (
+    KNOWLEDGE_MAINTENANCE_ERASURE_REVISION,
+)
 from cayu.storage._knowledge_validity_schema import (
     KNOWLEDGE_CHECK_RENEWALS_REVISION,
     KNOWLEDGE_CONFIRMER_REVISION,
     KNOWLEDGE_VALIDITY_REVISION,
 )
-from cayu.storage._notice_schema import NOTICE_REVISION, NOTICE_TEXT_AUDIENCE_REVISION
+from cayu.storage._notice_schema import (
+    EARLIER_NOTICES_REVISION,
+    NOTICE_DETAILS_REVISION,
+    NOTICE_REVISION,
+    NOTICE_TEXT_AUDIENCE_REVISION,
+)
 from cayu.storage._redundant_index_schema import REDUNDANT_INDEX_REVISION
 from cayu.storage._schema_errors import SchemaError
 from cayu.storage._session_list_index_schema import (
@@ -897,6 +910,85 @@ REVISIONS: tuple[Revision, ...] = (
         kind=RevisionKind.ADDITIVE,
         compatible_from=TASK_SERIES_REVISION,
     ),
+    # cayu_notices.details_json keeps a notice's role, agent, link and fields, and
+    # cayu_notices.role projects the role for its index. Nullable, and NULL for every notice
+    # raised before them. Older binaries name their columns, never read these and keep
+    # working. One that raises a notice again leaves them as they were until a newer one
+    # raises it, so every worker is updated before they are used. The floor stays at
+    # revision 161's. Notice stores require it.
+    Revision(
+        revision=NOTICE_DETAILS_REVISION,
+        kind=RevisionKind.ADDITIVE,
+        compatible_from=TASK_SERIES_REVISION,
+    ),
+    # cayu_knowledge_contradicting_evidence keeps evidence that contradicts a knowledge
+    # revision. A table of its own, because older binaries check the evidence table's
+    # exact shape, roles included. They also validate activation receipts strictly, so
+    # the request a receipt carries never includes this role; the publication digest
+    # binds it instead. Older binaries never read the table and keep working, and the
+    # foreign key removes its rows when they delete an entry. A revision they write
+    # doesn't carry the contradicting evidence on, and their retention doesn't see what
+    # only it names. The floor stays at revision 161's. Knowledge stores require it.
+    Revision(
+        revision=CONTRADICTING_EVIDENCE_REVISION,
+        kind=RevisionKind.ADDITIVE,
+        compatible_from=TASK_SERIES_REVISION,
+    ),
+    # cayu_event_watcher_state.queries_json keeps what a watcher waits for, and the row is there
+    # before the watcher's first delivery. Nullable: older binaries name their columns or read
+    # them by name, never this one, and keep working. Their retention keeps every session with
+    # an event after the lowest cursor, so it deletes less, not more. The floor stays at
+    # revision 161's. Session stores and event watcher stores require it.
+    Revision(
+        revision=EVENT_WATCHER_QUERY_REVISION,
+        kind=RevisionKind.ADDITIVE,
+        compatible_from=TASK_SERIES_REVISION,
+    ),
+    # cayu_notice_occurrences keeps each occurrence of a notice that a later one replaced.
+    # A table of its own: older binaries never read it and keep working. One that raises a
+    # notice again replaces the occurrence without keeping it, as before. The floor stays
+    # at revision 161's. Notice stores require it.
+    Revision(
+        revision=EARLIER_NOTICES_REVISION,
+        kind=RevisionKind.ADDITIVE,
+        compatible_from=TASK_SERIES_REVISION,
+    ),
+    # cayu_knowledge_erasures keeps who erased a knowledge entry for good, and why, by the
+    # change that records it. A table of its own, because older binaries check the change
+    # table's exact shape; they never read it and keep working, and an entry they erase has
+    # nobody named. cayu_notice_erasures holds one number, the highest occurrence of any
+    # erased notice; an older binary starts a new notice at 1, as it always did. The floor
+    # stays at revision 161's. Knowledge and notice stores require it.
+    Revision(
+        revision=KNOWLEDGE_ERASURE_REVISION,
+        kind=RevisionKind.ADDITIVE,
+        compatible_from=TASK_SERIES_REVISION,
+    ),
+    # cayu_budget_managed_amounts keeps what Cayu Cloud last answered for an application's
+    # limit that reserves. A table of its own: older binaries never read it and keep the
+    # amount they started with. The floor stays at revision 161's. Budget ledgers require it.
+    Revision(
+        revision=BUDGET_AMOUNT_REVISION,
+        kind=RevisionKind.ADDITIVE,
+        compatible_from=TASK_SERIES_REVISION,
+    ),
+    # Claims give out only the earliest unfinished dispatch of a session, and find it on this
+    # index over cayu_tasks. PostgreSQL builds it concurrently. Task stores require it. An
+    # older binary doesn't use it, and claims a session's dispatches as it did before.
+    Revision(
+        revision=DISPATCH_ORDER_REVISION,
+        kind=RevisionKind.ADDITIVE,
+        compatible_from=TASK_SERIES_REVISION,
+    ),
+    # cayu_knowledge_maintenance_erasures keeps that a maintenance proposal existed after it
+    # was erased with its replacement. Older binaries never read it and keep working: they
+    # refuse to erase a published replacement, as before, and triggers refuse their retry of
+    # an erased proposal. The floor stays at revision 161's. Knowledge stores require it.
+    Revision(
+        revision=KNOWLEDGE_MAINTENANCE_ERASURE_REVISION,
+        kind=RevisionKind.ADDITIVE,
+        compatible_from=TASK_SERIES_REVISION,
+    ),
 )
 
 #: The previous minor release line and the newest revision it shipped. A revision
@@ -906,8 +998,8 @@ REVISIONS: tuple[Revision, ...] = (
 #: change that raises the floor sooner moves them itself, and the next release is
 #: then a minor), and ``scripts/verify_release_state.py`` checks the line against
 #: the release version.
-ROLLBACK_RELEASE = "0.34"
-ROLLBACK_REVISION = 173
+ROLLBACK_RELEASE = "0.35"
+ROLLBACK_REVISION = 175
 
 #: The revision an empty database is initialized to.
 BASELINE_REVISION = REVISIONS[0].revision

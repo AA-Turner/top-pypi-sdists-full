@@ -61,7 +61,7 @@ def open_from_codec(value: EncryptedValue) -> JsonValue:
 def seal_v1_entry(
     entry: session_v1_wire.WorkflowHistoryEntry,
 ) -> session_v1_wire.WorkflowEncryptedHistoryEntry:
-    """``entry`` sealed, with the fields the control plane routes on in plain text."""
+    """``entry`` sealed, its outcome and the fields the control plane routes on in plain text."""
 
     if isinstance(entry, session_v1_wire.WorkflowEncryptedHistoryEntry):
         return entry
@@ -75,6 +75,7 @@ def seal_v1_entry(
         role=getattr(entry, "role", None),
         tool_call_id=getattr(entry, "tool_call_id", None),
         name=getattr(entry, "name", None),
+        outcome=getattr(entry, "outcome", None),
         encrypted=seal_for_codec(entry.model_dump(mode="json", exclude_none=True)),
     )
 

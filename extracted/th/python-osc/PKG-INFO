@@ -1,6 +1,6 @@
 Metadata-Version: 2.3
 Name: python-osc
-Version: 2.0.1
+Version: 2.3.0
 Summary: Open Sound Control server and client implementations in pure Python
 Keywords: osc,sound,midi,music
 Author: attwad
@@ -42,119 +42,106 @@ Classifier: Topic :: Multimedia :: Sound/Audio
 Classifier: Topic :: System :: Networking
 Requires-Python: >=3.11
 Project-URL: Repository, https://github.com/attwad/python-osc
-Description-Content-Type: text/x-rst
+Project-URL: Documentation, https://python-osc.readthedocs.io/
+Project-URL: Changelog, https://github.com/attwad/python-osc/releases
+Description-Content-Type: text/markdown
 
-==========
-python-osc
-==========
+# python-osc
 
-Open Sound Control server and client implementations in **pure python**.
+Open Sound Control server and client implementations in **pure Python**.
 
-.. image:: https://github.com/attwad/python-osc/actions/workflows/python-test.yml/badge.svg
-    :target: https://github.com/attwad/python-osc/actions/workflows/python-test.yml
+[![Test](https://github.com/attwad/python-osc/actions/workflows/python-test.yml/badge.svg)](https://github.com/attwad/python-osc/actions/workflows/python-test.yml)
+[![PyPI version](https://img.shields.io/pypi/v/python-osc.svg)](https://pypi.org/project/python-osc/)
 
+## Current status
 
-Current status
-==============
+This library follows the
+[OpenSoundControl Specification 1.0](https://opensoundcontrol.stanford.edu/spec-1_0.html)
+(and OSC 1.1 SLIP framing over TCP) and is in a stable state.
 
-This library was developed following the
-`OpenSoundControl Specification 1.0 <https://opensoundcontrol.stanford.edu/spec-1_0.html>`_
-and is currently in a stable state.
+## Features
 
-Features
-========
+- Zero external runtime dependencies (Python standard library only, Python 3.11+)
+- UDP and TCP blocking, threading, forking (POSIX), and `asyncio` server implementations
+- UDP and TCP clients, including `asyncio` support
+- TCP support for OSC 1.0 (length-prefixed) and OSC 1.1 (SLIP) stream framing
+- Support for `int`, `int64`, `float`, `double`, `string`, `blob`, `RGBA`, `MIDI`, `timetag`, `bool`, `nil`, and nested array OSC arguments
+- Thread-safe OSC address pattern dispatcher with callback mapping, bundle timetags (`MessageContext`), and handler responses
+- Extensive unit and property-based test coverage
 
-* UDP and TCP blocking/threading/forking/asyncio server implementations
-* UDP and TCP clients, including asyncio support
-* TCP support for 1.0 and 1.1 protocol formats
-* int, int64, float, string, double, MIDI, timestamps, blob, nil OSC arguments
-* simple OSC address<->callback matching system
-* support for sending responses from callback handlers in client and server
-* extensive unit test coverage
-* basic client and server examples
+## Documentation
 
-Documentation
-=============
+Full documentation is available at <https://python-osc.readthedocs.io/>.
 
-Available at https://python-osc.readthedocs.io/.
+## Installation
 
-Installation
-============
+`python-osc` is a pure-Python library with no external dependencies. Install it
+with `pip` (or `uv`):
 
-python-osc is a pure python library that has no external dependencies,
-to install it just use pip (prefered):
+```bash
+pip install python-osc
+```
 
-.. image:: https://img.shields.io/pypi/v/python-osc.svg
-    :target: https://pypi.python.org/pypi/python-osc
+## Examples
 
-.. code-block:: bash
+### Simple client
 
-    $ pip install python-osc
+```python
+"""Small example OSC client.
 
-Examples
-========
+Sends 10 random values between 0.0 and 1.0 to the /filter address,
+waiting 1 second between each value.
+"""
 
-Simple client
--------------
+import argparse
+import random
+import time
 
-.. code-block:: python
+from pythonosc import udp_client
 
-  """Small example OSC client
-
-  This program sends 10 random values between 0.0 and 1.0 to the /filter address,
-  waiting for 1 seconds between each value.
-  """
-  import argparse
-  import random
-  import time
-
-  from pythonosc import udp_client
-
-
-  if __name__ == "__main__":
+if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("--ip", default="127.0.0.1",
-        help="The ip of the OSC server")
-    parser.add_argument("--port", type=int, default=5005,
-        help="The port the OSC server is listening on")
+    parser.add_argument("--ip", default="127.0.0.1", help="The ip of the OSC server")
+    parser.add_argument(
+        "--port", type=int, default=5005, help="The port the OSC server is listening on"
+    )
     args = parser.parse_args()
 
-    client = udp_client.SimpleUDPClient(args.ip, args.port, timeout=10)
+    with udp_client.SimpleUDPClient(args.ip, args.port) as client:
+        for _ in range(10):
+            client.send_message("/filter", random.random())
+            time.sleep(1)
+```
 
-    for x in range(10):
-      client.send_message("/filter", random.random())
-      time.sleep(1)
+### Simple server
 
-Simple server
--------------
+```python
+"""Small example OSC server.
 
-.. code-block:: python
+Listens to several addresses and prints information about received packets.
+"""
 
-  """Small example OSC server
+import argparse
+import contextlib
+import math
 
-  This program listens to several addresses, and prints some information about
-  received packets.
-  """
-  import argparse
-  import math
+from pythonosc import osc_server
+from pythonosc.dispatcher import Dispatcher
 
-  from pythonosc.dispatcher import Dispatcher
-  from pythonosc import osc_server
 
-  def print_volume_handler(unused_addr, args, volume):
-    print("[{0}] ~ {1}".format(args[0], volume))
+def print_volume_handler(unused_addr, args, volume):
+    print(f"[{args[0]}] ~ {volume}")
 
-  def print_compute_handler(unused_addr, args, volume):
-    try:
-      print("[{0}] ~ {1}".format(args[0], args[1](volume)))
-    except ValueError: pass
 
-  if __name__ == "__main__":
+def print_compute_handler(unused_addr, args, volume):
+    with contextlib.suppress(ValueError):
+        print(f"[{args[0]}] ~ {args[1](volume)}")
+
+
+if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("--ip",
-        default="127.0.0.1", help="The ip to listen on")
-    parser.add_argument("--port",
-        type=int, default=5005, help="The port to listen on")
+    parser.add_argument("--ip", default="127.0.0.1", help="The ip to listen on")
+    parser.add_argument("--port", type=int, default=5005, help="The port to listen on")
     args = parser.parse_args()
 
     dispatcher = Dispatcher()
@@ -162,41 +149,41 @@ Simple server
     dispatcher.map("/volume", print_volume_handler, "Volume")
     dispatcher.map("/logvolume", print_compute_handler, "Log volume", math.log)
 
-    server = osc_server.ThreadingOSCUDPServer(
-        (args.ip, args.port), dispatcher, timeout=10)
-    print("Serving on {}".format(server.server_address))
+    server = osc_server.ThreadingOSCUDPServer((args.ip, args.port), dispatcher)
+    print(f"Serving on {server.server_address}")
     server.serve_forever()
+```
 
-Building bundles
-----------------
+### Building bundles
 
-.. code-block:: python
+```python
+from pythonosc import osc_bundle_builder, osc_message_builder
+from pythonosc.udp_client import UDPClient
 
-    from pythonosc import osc_bundle_builder
-    from pythonosc import osc_message_builder
+bundle_builder = osc_bundle_builder.OscBundleBuilder(osc_bundle_builder.IMMEDIATELY)
+msg = osc_message_builder.OscMessageBuilder(address="/SYNC")
+msg.add_arg(4.0)
 
-    bundle = osc_bundle_builder.OscBundleBuilder(
-        osc_bundle_builder.IMMEDIATELY)
-    msg = osc_message_builder.OscMessageBuilder(address="/SYNC")
-    msg.add_arg(4.0)
-    # Add 4 messages in the bundle, each with more arguments.
-    bundle.add_content(msg.build())
-    msg.add_arg(2)
-    bundle.add_content(msg.build())
-    msg.add_arg("value")
-    bundle.add_content(msg.build())
-    msg.add_arg(b"\x01\x02\x03")
-    bundle.add_content(msg.build())
+# Add 4 messages to the bundle, each with more arguments.
+bundle_builder.add_content(msg.build())
+msg.add_arg(2)
+bundle_builder.add_content(msg.build())
+msg.add_arg("value")
+bundle_builder.add_content(msg.build())
+msg.add_arg(b"\x01\x02\x03")
+bundle_builder.add_content(msg.build())
 
-    sub_bundle = bundle.build()
-    # Now add the same bundle inside itself.
-    bundle.add_content(sub_bundle)
-    # The bundle has 5 elements in total now.
+sub_bundle = bundle_builder.build()
+# Add the sub-bundle inside the outer bundle (5 elements total).
+bundle_builder.add_content(sub_bundle)
 
-    bundle = bundle.build()
-    # You can now send it via a client with the `.send()` method:
+bundle = bundle_builder.build()
+
+# Send the bundle via a client's `.send()` method:
+with UDPClient("127.0.0.1", 5005) as client:
     client.send(bundle)
+```
 
-License?
-========
-Unlicensed, do what you want with it. (http://unlicense.org)
+## License
+
+Unlicensed, do what you want with it (<https://unlicense.org>).

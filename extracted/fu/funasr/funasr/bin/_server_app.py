@@ -8,6 +8,7 @@ MOSS-Transcribe-Diarize's joint transcription and anonymous speaker labels.
 import io
 import os
 import re
+import subprocess
 import time
 import unicodedata
 import logging
@@ -17,6 +18,8 @@ from typing import Iterable, Optional
 
 import numpy as np
 import soundfile as sf
+
+from funasr.utils.postprocess_utils import _is_unspaced_char
 
 try:
     from fastapi import FastAPI, UploadFile, File, Form, HTTPException
@@ -100,16 +103,6 @@ def _split_text_for_openai_segments(text: str, max_chars: int = 80):
     return parts
 
 
-def _is_unspaced_char(char):
-    """Recognize scripts that normally omit spaces, including halfwidth kana."""
-    if "\uff61" <= char <= "\uff9f" or "\u0e00" <= char <= "\u0e7f":  # Japanese, Thai
-        return True
-    return (
-        unicodedata.east_asian_width(char) in "WF"
-        and not unicodedata.name(char, "").startswith("HANGUL")
-    )
-
-
 def join_segment_texts(texts):
     """Join VAD segment texts, keeping the word boundary between spaced scripts."""
     parts = []
@@ -163,6 +156,50 @@ def build_openai_fallback_segments(text: str, duration: float, max_chars: int = 
         previous_end = end
 
     return segments
+
+
+def _decode_with_ffmpeg(path, input_format):
+    """Decode a file to 16 kHz mono float32 samples."""
+    cmd = ["ffmpeg", "-nostdin", "-loglevel", "error", "-f", input_format, "-i", path]
+    cmd += ["-f", "s16le", "-ac", "1", "-ar", "16000", "-"]
+    try:
+        pcm = subprocess.run(cmd, capture_output=True, check=True).stdout
+    except subprocess.CalledProcessError as exc:
+        message = exc.stderr.decode(errors="replace")
+        raise RuntimeError(f"Failed to decode audio: {message}") from exc
+    return np.frombuffer(pcm, np.int16).astype(np.float32) / 32768.0
+
+
+def read_audio(source):
+    """Decode uploaded bytes or a file path into (samples, sample_rate).
+
+    libsndfile cannot read M4A, MP4 or WebM, so FFmpeg decodes those formats.
+    """
+    try:
+        return sf.read(io.BytesIO(source) if isinstance(source, bytes) else source)
+    except sf.LibsndfileError:
+        if isinstance(source, bytes):
+            header = source[:8]
+        else:
+            with open(source, "rb") as audio_file:
+                header = audio_file.read(8)
+        if header[4:8] == b"ftyp":  # M4A, MP4
+            input_format = "mov"
+        elif header[:4] == b"\x1a\x45\xdf\xa3":  # WebM
+            input_format = "matroska"
+        else:
+            raise
+
+        if not isinstance(source, bytes):
+            return _decode_with_ffmpeg(source, input_format), 16000
+        # M4A often stores its index at the end, which FFmpeg cannot reach through a pipe.
+        tmp = tempfile.NamedTemporaryFile(delete=False)
+        try:
+            with tmp:
+                tmp.write(source)
+            return _decode_with_ffmpeg(tmp.name, input_format), 16000
+        finally:
+            os.unlink(tmp.name)
 
 
 def prepare_audio_for_inference(audio_data, sr, target_sr=16000):
@@ -283,6 +320,8 @@ def create_app(
     app.state.model_path = model_path
     app.state.hub = hub
     app.state.openai_transcription_model = "custom" if model_path else preload_model
+    # Keep legacy form and /asr defaults unless the multilingual preset was selected.
+    use_mlt = app.state.openai_transcription_model == "fun-asr-mlt-nano"
 
     normalized_origins = []
     for origin in cors_origins or []:
@@ -298,7 +337,7 @@ def create_app(
             allow_headers=["Authorization", "Content-Type"],
         )
 
-    # Non-LLM model configs (use AutoModel, no vLLM)
+    # AutoModel presets that bypass vLLM.
     FALLBACK_CONFIGS = {
         "sensevoice": {
             "model": "iic/SenseVoiceSmall",
@@ -309,6 +348,12 @@ def create_app(
             "model": "paraformer-zh",
             "vad_model": "fsmn-vad",
             "punc_model": "ct-punc",
+        },
+        "fun-asr-mlt-nano": {
+            "model": "FunAudioLLM/Fun-ASR-MLT-Nano-2512",
+            "vad_model": "fsmn-vad",
+            "vad_kwargs": {"max_single_segment_time": 30000},
+            "trust_remote_code": False,
         },
         "moss-transcribe-diarize": {
             "model": "OpenMOSS-Team/MOSS-Transcribe-Diarize",
@@ -384,7 +429,7 @@ def create_app(
             logger.info(f"Fallback AutoModel loaded for fun-asr-nano with model={cfg['model']}, hub={cfg['hub']}.")
 
     def _load_fallback(name: str):
-        """Load non-LLM model via AutoModel."""
+        """Load a preset via AutoModel."""
         if name in app.state.fallback_models:
             return app.state.fallback_models[name]
         if name not in FALLBACK_CONFIGS and not app.state.model_path:
@@ -466,15 +511,27 @@ def create_app(
         }
 
     def _process_fallback(model_name, audio_path, language=None, use_spk=False, hotwords=None):
-        """Process with non-LLM model (SenseVoice/Paraformer)."""
+        """Process one recording via AutoModel."""
+        kwargs = {"input": audio_path, "batch_size": 1}
+        if model_name == "fun-asr-mlt-nano":
+            from funasr._mlt import mlt_options
+
+            try:
+                kwargs.update(mlt_options(language))
+            except ValueError as exc:
+                raise HTTPException(400, str(exc)) from exc
+        elif language:
+            kwargs["language"] = language
         model = _load_fallback(model_name)
+        decoded = None
         try:
             duration = float(sf.info(audio_path).duration)
         except Exception:
-            duration = 0.0
-        kwargs = {"input": audio_path, "batch_size": 1}
-        if language:
-            kwargs["language"] = language
+            try:
+                decoded = read_audio(audio_path)
+                duration = len(decoded[0]) / decoded[1]
+            except Exception:
+                duration = 0.0
         if hotwords:
             kwargs["hotwords"] = hotwords
         result = model.generate(**kwargs)
@@ -497,7 +554,7 @@ def create_app(
         if not segments and text:
             segments = build_openai_fallback_segments(text, duration)
         if use_spk and model_name not in NATIVE_DIARIZATION_MODELS and segments:
-            audio_data, sr = sf.read(audio_path)
+            audio_data, sr = decoded or read_audio(audio_path)
             attach_speaker_labels(
                 audio_data,
                 sr,
@@ -531,7 +588,7 @@ def create_app(
     @app.post("/v1/audio/transcriptions")
     async def transcribe(
         file: UploadFile = File(...),
-        model: str = Form(default="fun-asr-nano"),
+        model: str = Form(default="fun-asr-mlt-nano" if use_mlt else "fun-asr-nano"),
         language: Optional[str] = Form(default=None),
         response_format: Optional[str] = Form(default="json"),
         spk: bool = Form(default=False),
@@ -545,7 +602,7 @@ def create_app(
         if model == "fun-asr-nano":
             _load_vllm_engine()
             if app.state.use_vllm:
-                audio_data, sr = sf.read(io.BytesIO(content))
+                audio_data, sr = read_audio(content)
                 result = _process_vllm(audio_data, sr, language=language, use_spk=spk)
             else:
                 suffix = os.path.splitext(file.filename)[1] if file.filename else ".wav"
@@ -591,12 +648,13 @@ def create_app(
     ):
         """Full-featured ASR endpoint with timestamps and speaker diarization."""
         content = await file.read()
-        _load_vllm_engine()
+        if not use_mlt:
+            _load_vllm_engine()
         hw_list = [w.strip() for w in hotwords.split(",") if w.strip()] if hotwords else None
 
         t0 = time.perf_counter()
-        if app.state.use_vllm:
-            audio_data, sr = sf.read(io.BytesIO(content))
+        if not use_mlt and app.state.use_vllm:
+            audio_data, sr = read_audio(content)
             result = _process_vllm(audio_data, sr, language=language, hotwords=hw_list, use_spk=spk)
         else:
             suffix = ".wav"
@@ -605,7 +663,8 @@ def create_app(
                 tmp_path = tmp.name
             try:
                 result = _process_fallback(
-                    "fun-asr-nano", tmp_path, language=language, use_spk=spk, hotwords=hw_list
+                    "fun-asr-mlt-nano" if use_mlt else "fun-asr-nano",
+                    tmp_path, language=language, use_spk=spk, hotwords=hw_list
                 )
             finally:
                 os.unlink(tmp_path)

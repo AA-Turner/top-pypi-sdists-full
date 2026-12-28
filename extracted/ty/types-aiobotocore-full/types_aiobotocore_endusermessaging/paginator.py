@@ -12,6 +12,8 @@ Usage::
 
     from types_aiobotocore_endusermessaging.client import EndUserMessagingClient
     from types_aiobotocore_endusermessaging.paginator import (
+        ListAgreementAcceptancesPaginator,
+        ListAgreementsPaginator,
         ListBrandProfileAttributesPaginator,
         ListBrandProfilesPaginator,
         ListJobsPaginator,
@@ -23,6 +25,8 @@ Usage::
     with session.create_client("endusermessaging") as client:
         client: EndUserMessagingClient
 
+        list_agreement_acceptances_paginator: ListAgreementAcceptancesPaginator = client.get_paginator("list_agreement_acceptances")
+        list_agreements_paginator: ListAgreementsPaginator = client.get_paginator("list_agreements")
         list_brand_profile_attributes_paginator: ListBrandProfileAttributesPaginator = client.get_paginator("list_brand_profile_attributes")
         list_brand_profiles_paginator: ListBrandProfilesPaginator = client.get_paginator("list_brand_profiles")
         list_jobs_paginator: ListJobsPaginator = client.get_paginator("list_jobs")
@@ -39,6 +43,10 @@ from typing import TYPE_CHECKING
 from aiobotocore.paginate import AioPageIterator, AioPaginator
 
 from .type_defs import (
+    ListAgreementAcceptancesInputPaginateTypeDef,
+    ListAgreementAcceptancesOutputTypeDef,
+    ListAgreementsInputPaginateTypeDef,
+    ListAgreementsOutputTypeDef,
     ListBrandProfileAttributesInputPaginateTypeDef,
     ListBrandProfileAttributesOutputTypeDef,
     ListBrandProfilesInputPaginateTypeDef,
@@ -58,12 +66,56 @@ else:
 
 
 __all__ = (
+    "ListAgreementAcceptancesPaginator",
+    "ListAgreementsPaginator",
     "ListBrandProfileAttributesPaginator",
     "ListBrandProfilesPaginator",
     "ListJobsPaginator",
     "ListNotifyCodeConfigurationsPaginator",
     "ListRegistrationsFromBrandProfilePaginator",
 )
+
+
+if TYPE_CHECKING:
+    _ListAgreementAcceptancesPaginatorBase = AioPaginator[ListAgreementAcceptancesOutputTypeDef]
+else:
+    _ListAgreementAcceptancesPaginatorBase = AioPaginator  # type: ignore[assignment]
+
+
+class ListAgreementAcceptancesPaginator(_ListAgreementAcceptancesPaginatorBase):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/endusermessaging/paginator/ListAgreementAcceptances.html#EndUserMessaging.Paginator.ListAgreementAcceptances)
+    [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_endusermessaging/paginators/#listagreementacceptancespaginator)
+    """
+
+    def paginate(  # type: ignore[override]
+        self, **kwargs: Unpack[ListAgreementAcceptancesInputPaginateTypeDef]
+    ) -> AioPageIterator[ListAgreementAcceptancesOutputTypeDef]:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/endusermessaging/paginator/ListAgreementAcceptances.html#EndUserMessaging.Paginator.ListAgreementAcceptances.paginate)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_endusermessaging/paginators/#listagreementacceptancespaginator)
+        """
+
+
+if TYPE_CHECKING:
+    _ListAgreementsPaginatorBase = AioPaginator[ListAgreementsOutputTypeDef]
+else:
+    _ListAgreementsPaginatorBase = AioPaginator  # type: ignore[assignment]
+
+
+class ListAgreementsPaginator(_ListAgreementsPaginatorBase):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/endusermessaging/paginator/ListAgreements.html#EndUserMessaging.Paginator.ListAgreements)
+    [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_endusermessaging/paginators/#listagreementspaginator)
+    """
+
+    def paginate(  # type: ignore[override]
+        self, **kwargs: Unpack[ListAgreementsInputPaginateTypeDef]
+    ) -> AioPageIterator[ListAgreementsOutputTypeDef]:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/endusermessaging/paginator/ListAgreements.html#EndUserMessaging.Paginator.ListAgreements.paginate)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_endusermessaging/paginators/#listagreementspaginator)
+        """
 
 
 if TYPE_CHECKING:

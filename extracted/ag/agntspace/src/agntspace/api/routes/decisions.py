@@ -174,7 +174,9 @@ async def revert_preview(request: Request, correlation_id: str) -> dict:
     vault_root = Path(vault_writer._vault_dir)  # noqa: SLF001
 
     await asyncio.to_thread(_flush_scope_writes, request)
-    entries = await ScopeWritesRecorder.preview_revert(db, correlation_id, vault_root)
+    entries = await ScopeWritesRecorder.preview_revert(
+        db, correlation_id, vault_root, getattr(request.app.state, "contract", None),
+    )
     return {
         "correlation_id": correlation_id,
         "entries": [asdict(e) for e in entries],

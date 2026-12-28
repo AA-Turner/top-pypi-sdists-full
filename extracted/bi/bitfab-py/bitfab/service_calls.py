@@ -16,6 +16,7 @@ from bitfab.constants import (
     sandboxed_run_is_running,
 )
 from bitfab.mock_override import MockOverrideCtx, SpanNodeMeta
+from bitfab.real_services import calls_real_service
 from bitfab.recorded_states import update_recorded_state
 from bitfab.sandbox import (
     SANDBOX_SESSION_KEY,
@@ -161,6 +162,8 @@ def sandboxing() -> bool:
 def left_to_the_service(integration: str) -> bool:
     if not sandboxing():
         return False
+    if calls_real_service(integration):
+        return True
     session = active_session()
     return session is not None and session.leaves_to_the_service(integration)
 
@@ -365,7 +368,7 @@ def run(call: ServiceCall) -> Any:
     call, with a warning. A call nothing answers raises
     ``ServiceCallHeldBackError``. A call outside the traced function, to a
     service whose sandbox is set ``inside_trace_only``, is sent and not
-    recorded.
+    recorded, and so is a call to a service ``without_sandbox`` names.
     """
     if left_to_the_service(call.integration):
         return call.send()

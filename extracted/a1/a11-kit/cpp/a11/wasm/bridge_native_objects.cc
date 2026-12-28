@@ -98,6 +98,7 @@ absl::Status EnsureInitialized(
   graph->nodes = std::move(*nodes);
   graph->stores = std::move(stores);
   graph->registry = std::move(registry);
+  graph->initialized_atomic.store(true, std::memory_order_release);
   return absl::OkStatus();
 }
 
@@ -506,7 +507,7 @@ absl::StatusOr<a11::service::SessionOptions> ReadSessionOptions(
     if (timeout->is_null()) {
       options.no_stream_timeout = absl::InfiniteDuration();
     } else if (timeout->is_number_unsigned() &&
-               timeout->get<std::uint64_t>() <= 86 '400' 000) {
+               timeout->get<std::uint64_t>() <= 86400000) {
       options.no_stream_timeout =
           absl::Milliseconds(timeout->get<std::uint64_t>());
     } else {
@@ -554,8 +555,7 @@ absl::StatusOr<absl::Time> ReadDeadline(const nlohmann::json& request) {
   if (found == request.end()) {
     return absl::InfiniteFuture();
   }
-  if (!found->is_number_unsigned() ||
-      found->get<std::uint64_t>() > 86 '400' 000) {
+  if (!found->is_number_unsigned() || found->get<std::uint64_t>() > 86400000) {
     return absl::InvalidArgumentError("timeoutMs must be nonnegative");
   }
   return absl::Now() + absl::Milliseconds(found->get<std::uint64_t>());
@@ -607,6 +607,8 @@ absl::StatusOr<nlohmann::json> Command(
       ABSL_RETURN_IF_ERROR(a11::flow::RegisterInteractiveAction(
           state->graph->registry.get(), {}, {}, modules));
       state->graph->host_settings.flow_modules = std::move(modules);
+      ++state->graph->flow_modules_generation;
+      state->graph->compiled_flows.clear();
     }
     return nlohmann::json::object();
   }
@@ -692,16 +694,21 @@ absl::StatusOr<nlohmann::json> Command(
             "snapshot import requires an empty node map");
       }
       state->graph->importing_snapshot = true;
+      state->graph->importing_snapshot_atomic.store(true,
+                                                    std::memory_order_release);
     }
     auto restored = a11::wasm::RestoreGraphSnapshot(bytes, storage_id);
     {
       thread::MutexLock lock(&state->graph->mu);
       state->graph->importing_snapshot = false;
+      state->graph->importing_snapshot_atomic.store(false,
+                                                    std::memory_order_release);
       if (!restored.ok()) {
         return restored.status();
       }
       state->graph->nodes = std::move(restored->nodes);
       state->graph->stores = std::move(restored->registry);
+      a11::wasm::ClearFastStoreHandles(state->graph.get());
     }
     return nlohmann::json::object();
   }
@@ -1585,7 +1592,7 @@ absl::StatusOr<nlohmann::json> Command(
       absl::Duration timeout = absl::InfiniteDuration();
       if (auto found = request.find("timeoutMs"); found != request.end()) {
         if (!found->is_number_unsigned() ||
-            found->get<std::uint64_t>() > 86 '400' 000) {
+            found->get<std::uint64_t>() > 86400000) {
           return absl::InvalidArgumentError("timeoutMs must be nonnegative");
         }
         timeout = absl::Milliseconds(found->get<std::uint64_t>());
@@ -1768,6 +1775,9 @@ absl::StatusOr<nlohmann::json> Command(
   }
   if (operation == "node_map_discard") {
     ABSL_ASSIGN_OR_RETURN(auto removed, node_map->Discard(id));
+    if (removed != nullptr) {
+      a11::wasm::CancelFastDirectRead(removed.get(), false);
+    }
     return removed != nullptr;
   }
   if (operation == "node_map_resolve") {
@@ -2034,7 +2044,7 @@ absl::StatusOr<nlohmann::json> Command(
     absl::Time deadline = absl::InfiniteFuture();
     if (auto found = request.find("timeoutMs"); found != request.end()) {
       if (!found->is_number_unsigned() ||
-          found->get<std::uint64_t>() > 86 '400' 000) {
+          found->get<std::uint64_t>() > 86400000) {
         return absl::InvalidArgumentError("timeoutMs must be nonnegative");
       }
       deadline = absl::Now() + absl::Milliseconds(found->get<std::uint64_t>());
@@ -2049,7 +2059,7 @@ absl::StatusOr<nlohmann::json> Command(
     absl::Duration timeout = absl::InfiniteDuration();
     if (auto found = request.find("timeoutMs"); found != request.end()) {
       if (!found->is_number_unsigned() ||
-          found->get<std::uint64_t>() > 86 '400' 000) {
+          found->get<std::uint64_t>() > 86400000) {
         return absl::InvalidArgumentError("timeoutMs must be nonnegative");
       }
       timeout = absl::Milliseconds(found->get<std::uint64_t>());
@@ -2086,13 +2096,18 @@ absl::StatusOr<nlohmann::json> Command(
       if (operation == "node_set_reader_options") {
         return absl::InvalidArgumentError("reader options are required");
       }
+      a11::wasm::CancelFastDirectRead(node.get(), true);
       ABSL_RETURN_IF_ERROR(node->ResetReader());
     } else {
       ABSL_ASSIGN_OR_RETURN(
           auto options, ReadReaderOptions(*found, node->GetReaderOptions()));
-      ABSL_RETURN_IF_ERROR(operation == "node_reset_reader"
-                               ? node->ResetReader(std::move(options))
-                               : node->SetReaderOptions(std::move(options)));
+      if (operation == "node_reset_reader") {
+        a11::wasm::CancelFastDirectRead(node.get(), true);
+        ABSL_RETURN_IF_ERROR(node->ResetReader(std::move(options)));
+      } else {
+        ABSL_RETURN_IF_ERROR(node->SetReaderOptions(std::move(options)));
+        a11::wasm::CancelFastDirectRead(node.get(), true);
+      }
     }
     return nlohmann::json::object();
   }
@@ -2130,6 +2145,7 @@ absl::StatusOr<nlohmann::json> Command(
     return nlohmann::json::object();
   }
   if (operation == "node_cancel_reader") {
+    a11::wasm::CancelFastDirectRead(node.get(), false);
     node->CancelReader();
     return nlohmann::json::object();
   }
@@ -2145,6 +2161,7 @@ absl::StatusOr<nlohmann::json> Command(
     return nlohmann::json::object();
   }
   if (operation == "node_cancel") {
+    a11::wasm::CancelFastDirectRead(node.get(), false);
     node->Cancel();
     return nlohmann::json::object();
   }
@@ -2156,6 +2173,11 @@ absl::StatusOr<nlohmann::json> Command(
 extern "C" a11::wasm::NativeObjects* a11_wasm_native_objects_new() {
   return new a11::wasm::NativeObjects{
       .graph = std::make_shared<a11::wasm::NativeGraph>()};
+}
+
+absl::Status a11::wasm::EnsureGraphInitialized(
+    const std::shared_ptr<NativeGraph>& graph) {
+  return EnsureInitialized(graph);
 }
 
 extern "C" void a11_wasm_native_objects_free(a11::wasm::NativeObjects* state) {

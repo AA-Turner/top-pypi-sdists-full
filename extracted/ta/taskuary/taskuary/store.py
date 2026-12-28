@@ -1804,7 +1804,7 @@ class SQLiteStore:
             if 'SwarmSkill' not in tcols: self.cx.execute('ALTER TABLE task ADD COLUMN SwarmSkill TEXT')
             if 'SwarmStarted' not in tcols: self.cx.execute('ALTER TABLE task ADD COLUMN SwarmStarted INTEGER DEFAULT 0')
             if 'AgentPair' not in tcols: self.cx.execute('ALTER TABLE task ADD COLUMN AgentPair TEXT')
-            # ...and his "run without asking" on it (yolo.py): set in New or on the task's head, never by an agent
+            # ...his "run without asking" switch, gone since 2026-12-28 (every task does): read still on a stranger's task he had it on for (yolo.on)
             if 'Yolo' not in tcols: self.cx.execute('ALTER TABLE task ADD COLUMN Yolo INTEGER DEFAULT 0')
             # a GOAL is a task with a done-when sentence and a date; its boxes may point at child tasks, which carry the
             # parent (spec 2026-10-12, goals as tasks). Derived everywhere from DoneWhen - no kind, no second object.
@@ -1970,7 +1970,7 @@ class SQLiteStore:
             rcols = {r[1] for r in self.cx.execute('PRAGMA table_info(review)')}
             if 'Deliver' not in rcols:
                 self.cx.execute('ALTER TABLE review ADD COLUMN Deliver TEXT')
-            # ...who pressed it when he did not: Run without asking, and its second look's answer (yolo.stamp)
+            # ...who pressed it when he did not: the second look's answer (yolo.stamp)
             if 'Auto' not in rcols: self.cx.execute('ALTER TABLE review ADD COLUMN Auto TEXT')
             icols = {r[1] for r in self.cx.execute('PRAGMA table_info(invoice_item)')}
             if 'TemplateInvoiceId' not in icols:
@@ -2915,7 +2915,7 @@ class SQLiteStore:
             if cur.rowcount: self._writes += 1
             return cur.rowcount == 1
 
-    def create_task(self, fields, actor, numbered=True, *, debate=None, yolo=False, swarm=None):
+    def create_task(self, fields, actor, numbered=True, *, debate=None, swarm=None):
         # TaskId is a rowid, and SQLite hands a DELETED one straight back to the next insert.
         # TQ-0034 was three different tasks in one morning: a refund thread at 08:19 (with a
         # live agent on it), deleted at 10:11, the id reused twice more by lunchtime - and the
@@ -2931,7 +2931,7 @@ class SQLiteStore:
         with self.idlock:
             tid = self._insert('task', {**fields, 'Goal': _goal(fields), 'TaskId': self._next_task_id() if numbered else self._next_internal_id()},
                                 TASK_COLS + ('TaskId', 'Goal'), {'CreatedBy': actor, 'CreatedAt': _now(),
-                                **({'SwarmPick': swarm['pick'], 'SwarmSkill': swarm['skill']} if isinstance(swarm, dict) else {'SwarmPick': swarm} if swarm else {}), **({'AgentPair': debate} if debate else {}), **({'Yolo': 1} if yolo else {})})
+                                **({'SwarmPick': swarm['pick'], 'SwarmSkill': swarm['skill']} if isinstance(swarm, dict) else {'SwarmPick': swarm} if swarm else {}), **({'AgentPair': debate} if debate else {})})
         # ...his ask on the record (ledger.his_line): the files New attached to it, the addresses he gave in it
         if fields.get('Files') or (fields.get('OriginBase') == 'owner' and '@' in str(fields.get('Summary') or '')):
             from . import ledger
@@ -5943,7 +5943,7 @@ class SQLiteStore:
     def batch_items_for(self, tids) -> list:
         tids = [int(t) for t in tids or [] if str(t).isdigit()]
         if not tids: return []
-        return self._rows(f"SELECT TaskId, Place, State FROM batch_item WHERE TaskId IN ({','.join('?' * len(tids))}) ORDER BY TaskId, Place", tids)
+        return self._rows(f"SELECT TaskId, Place, State, Link, FixLink, Propose, Sha, Result FROM batch_item WHERE TaskId IN ({','.join('?' * len(tids))}) ORDER BY TaskId, Place", tids)
     def batch_item(self, tid, conv):
         return self._one('SELECT * FROM batch_item WHERE TaskId=? AND ConversationId=?', (tid, conv))
     def update_batch_item(self, tid, conv, fields: dict) -> bool:
@@ -6438,9 +6438,10 @@ class SQLiteStore:
         if not review: return
         if review.get('TaskId'):                # ...raised, pressed, sent, withdrawn, set aside or failed: its card says so where it stood
             from . import chatlog                # ...put by the log's own worker, never under what this write's caller holds (advance_soon)
+            from .card import press_failed
             # ...and a card settled lets in what came while it waited (chatlog.came_in): the settle is that write, never a later read
-            # ...its row's state in this write (the one state: cardrow.waiting) - one still pending settles nothing: its claim, its words, its failure
-            if review.get('Status') != 'pending': chatlog.settle_rows(self, review['TaskId'])
+            # ...its row's state in this write (the one state: cardrow.waiting) - one still pending settles nothing: its claim, its words
+            if review.get('Status') != 'pending' or press_failed(review): chatlog.settle_rows(self, review['TaskId'])      # ...or pressed and not gone: the chat goes on under it
             # ...and a card that only now has its words (a reply written a beat after it was raised) gets its row in the write that wrote them
             if review.get('Status') == 'pending' and review.get('ReviewId'): chatlog.raise_card(self, review['TaskId'], review['ReviewId'])
             chatlog.advance_soon(self, review['TaskId'], whole=review.get('Status') not in ('pending', 'held'))
@@ -6476,7 +6477,7 @@ class SQLiteStore:
         fields = dict(fields)
         if (title := fields.pop('_task_title', None)) and not fields.get('TaskId'):
             fields['TaskId'] = self.create_task({'Title': str(title)[:140], 'Kind': 'task', 'Status': 'open', 'Source': 'review'}, 'system')
-        from . import chatlog, presswait, turnend
+        from . import cardrow, chatlog, presswait, turnend
         # ...A CARD AND ITS CHAT ROW ARE ONE WRITE (chatlog.raise_card; cardrow): pending at the foot, or kept behind the card that waits. One the
         # agent's call raised holds that call (agenttools.held; a CLI's own, by the token on it): its turn is opened and its row written by that
         # call - it waits at it from now on
@@ -6484,8 +6485,10 @@ class SQLiteStore:
             rid = self._insert('review', fields, tuple(fields) if activity else REVIEW_COLS, {'CreatedAt': _now(), 'After': self._one('SELECT IFNULL(MAX(CommentId), 0) AS c FROM comment')['c']})
             if activity: return rid
             if (tid := fields.get('TaskId')):
-                if (held := bool(presswait.raised(rid) or '"wait"' in str(fields.get('DraftText') or ''))): turnend.raising(self, tid)
-                chatlog.raise_card(self, tid, rid, held=held)
+                got = '"wait"' in str(fields.get('DraftText') or '') or presswait.raised(rid)
+                if got is not None: turnend.raising(self, tid)
+                chatlog.raise_card(self, tid, rid, held=got is not None)
+                if got is False: cardrow.gone(self, tid, rid)          # ...its call has no turn to wait in: no press looks for it
             self._poke_review((tid and self.get_review(rid)) or {**fields, 'ReviewId': rid})
         # Sync and triage run independently. If the owner answered in WhatsApp/Teams/mail while
         # triage was still drafting, the context row can beat this insert. Reconcile in both

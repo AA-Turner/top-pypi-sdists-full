@@ -26,12 +26,12 @@ from shipmill.policy.agents import sessions_cap
 from shipmill.policy.autonomy import Autonomy
 from shipmill.reconcile.opening import Found, Opened
 from shipmill.reconcile.precheck import Prechecked
-from shipmill.reconcile.ready import Launching, self_tested, shown, signed_in
+from shipmill.reconcile.ready import Launching, plugin_read, shown, signed_in
 from shipmill.reconcile.running import (
     Holding,
     naming,
 )
-from shipmill.reconcile.settling import Settled, release
+from shipmill.reconcile.settling import Settled, release, release_kept
 from shipmill.reconcile.state_read import Lister, TimedSource
 from shipmill.reconcile.tick_ports import Ended, Given, Ports, TickWrites
 from shipmill.reconcile.walking import (
@@ -81,6 +81,7 @@ def walk_and_decide(ports: Ports, given: Given, opened: Opened, found: Found, se
     source: Source = TimedSource(given_source, ports)
     writes = ports.github.writes(settled.identity, settled.maintainers)
     settled = replace(settled, last=release(ports, settled.last))  # kept until the host's pause let this tick on
+    release_kept(ports)
     running, cap = lived.running, sessions_cap(agents)
     room = cap - (0 if running is None else running.count)
     if running is not None and room < 1:  # the refreshed config lowered max_sessions
@@ -242,7 +243,7 @@ def checked(ports: Ports, given: Given, ready: Ready) -> Ended | Ready:
     """Steps 34 to 38: the checks before a launch. A tick that starts nothing leaves its walk on record; one a
     check stopped leaves precheck.json as it found it, so the next tick walks again (#2200, S-138-13)"""
     settled = ready.settled
-    step = Launching(ports.preflights, ports.timed, settled.headless, settled.identity)
+    step = Launching(ports.preflights, ports.timed, settled.identity)
     decision = signed_in(step, ready.decision)
     if decision.action in (Action.QUIET, Action.UNCHANGED, Action.SESSION_DEAD):
         ports.files.keep_walk(ready.walked)
@@ -256,11 +257,8 @@ def checked(ports: Ports, given: Given, ready: Ready) -> Ended | Ready:
     if given.dry_run:
         return Ended(shown(step, decision, ready.source, ready.walked.changes), ready.waiting)
     ports.preflights.prepare(identity)
-    decision = self_tested(step, decision)
-    if decision.action is Action.HOOKS_FAILED:
-        step.refused(decision)
-        return unsettled(ports, ready, decision)
-    return replace(ready, decision=decision)
+    decision = plugin_read(step, decision)
+    return replace(ready, decision=decision) if decision.action is Action.LAUNCH else unsettled(ports, ready, decision)
 
 
 def unsettled(ports: Ports, ready: Ready, decision: TickDecision) -> Ended:

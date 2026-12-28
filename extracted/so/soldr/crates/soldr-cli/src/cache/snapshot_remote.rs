@@ -254,7 +254,10 @@ pub async fn publish_snapshot_archive(
 }
 
 /// Publish with explicit authentication and retry settings.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "remote snapshot publish threads URL, auth, archive, and retry policy"
+)]
 pub async fn publish_snapshot_archive_with_options(
     remote_url: &str,
     archive_path: &Path,
@@ -381,7 +384,6 @@ pub async fn fetch_latest_snapshot_if_missing(
 
 /// Full-featured fetch with optional local warm-base short-circuit, bearer
 /// authentication, and bounded retry/backoff policy.
-#[allow(clippy::too_many_arguments)]
 pub async fn fetch_latest_snapshot_with_options(
     remote_url: &str,
     repo: &str,
@@ -684,6 +686,7 @@ mod tests {
     }
 
     #[kernal_api::rt::tokio::test(crate = "kernal_api::rt::tokio")]
+    #[expect(clippy::wildcard_enum_match_arm, reason = "baseline, soldr#5136")]
     async fn bearer_auth_enforced_401_fails_fast_and_valid_token_succeeds() {
         let store: Arc<soldr_platform::sync::Mutex<HashMap<String, Vec<u8>>>> =
             Arc::new(soldr_platform::sync::Mutex::new(HashMap::new()));

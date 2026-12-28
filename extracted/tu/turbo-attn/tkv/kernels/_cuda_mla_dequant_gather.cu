@@ -36,10 +36,6 @@
 // _tkv_aux_adapter.cpp) loads, and in process, where the same pipeline
 // launches this kernel's host stub as the device-only build's reference
 // (tests/kernels/test_aux_devmod_sass.py).
-#ifndef TQ_DEVICE_ONLY
-#include <torch/extension.h>
-#include <c10/cuda/CUDAStream.h>
-#endif
 #include <cuda_bf16.h>
 #include <cuda_runtime.h>
 #include "_tkv_pdl.cuh"
@@ -218,29 +214,10 @@ template __global__ void tkv_mla_gather_meta_kernel<TKV_MLA_GATHER_META_FIELDS(T
 // Taking the kernel's address instantiates it, as the in-process launch does.
 [[maybe_unused]] static const void* const tkv_mla_gather_kernel_table[] = {(const void*)tq_gather_and_dequant_mla_kernel};
 #else
-#include "_tkv_aux_host.h"
-
-std::vector<torch::Tensor> tq_gather_and_dequant_mla(
-    torch::Tensor src_cache,                  // [n_blocks, block_size, SLOT_BYTES] uint8
-    torch::Tensor block_table,                // [batch, max_blocks] int32
-    torch::Tensor cu_seq_lens,                // [batch+1] int32
-    torch::Tensor token_to_seq,               // [num_tokens] int32
-    c10::optional<torch::Tensor> seq_starts,  // [batch] int32 or None
-    torch::Tensor k_centroids,                // [N_K_CENT] fp32
-    int64_t num_tokens,
-    int64_t block_size)
+void tkv_mla_gather_inproc(TkvMlaGatherMeta* m, const void** k)
 {
-    static const tkv_aux::MlaGatherVariant* v = [] {
-        auto* g = new tkv_aux::MlaGatherVariant;
-        g->k[0] = (const void*)tq_gather_and_dequant_mla_kernel;
-        g->stubs = true;
-        g->m = TkvMlaGatherMeta{TKV_AUX_META_ABI, NOPE_HEAD_DIM, ROPE_HEAD_DIM, N_K_CENT,
-                                SLOT_BYTES, BDX, BDY};
-        g->file = "tkv_mla_dequant_gather (in process)";
-        return g;
-    }();
-    return tkv_aux::gather_and_dequant_mla(*v, src_cache, block_table, cu_seq_lens,
-                                           token_to_seq, seq_starts, k_centroids, num_tokens,
-                                           block_size);
+    *m = TkvMlaGatherMeta{TKV_AUX_META_ABI, NOPE_HEAD_DIM, ROPE_HEAD_DIM, N_K_CENT,
+                          SLOT_BYTES, BDX, BDY};
+    k[0] = (const void*)tq_gather_and_dequant_mla_kernel;
 }
 #endif

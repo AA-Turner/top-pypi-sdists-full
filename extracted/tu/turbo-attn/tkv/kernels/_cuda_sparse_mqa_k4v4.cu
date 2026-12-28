@@ -15,11 +15,8 @@
 //   * Fused 256-point normalized Walsh-Hadamard transform on Q (prologue) and
 //     O (epilogue when splits == 1)
 
-#ifndef TQ_DEVICE_ONLY
-#include <torch/extension.h>
-#include <c10/cuda/CUDAException.h>
-#include <c10/cuda/CUDAStream.h>
-#endif
+#include "_sparse_mqa_k4v4_args.h"
+
 #include <cuda_bf16.h>
 #include <cuda_fp16.h>
 #include <cuda_runtime.h>
@@ -212,32 +209,6 @@ __device__ __forceinline__ uint32_t quant4_u8(float x0, float x1, float x2, floa
     return static_cast<uint32_t>(q0) | (static_cast<uint32_t>(q1) << 8)
            | (static_cast<uint32_t>(q2) << 16) | (static_cast<uint32_t>(q3) << 24);
 }
-
-struct SparseMqaK4V4Args {
-    const void* q;
-    const uint8_t* kv;
-    const float* k_cb;
-    const float* v_cb;
-    const int32_t* indices;
-    const int32_t* topk_len;  // nullable
-    void* out;                // [T, H, 256] bf16/fp16 (splits == 1) or [T, S, H, 256] fp32 (splits > 1)
-    float* lse_out;           // nullable when splits == 1; [T, S, H] fp32 when splits > 1
-    int64_t q_s0;
-    int64_t q_s1;
-    int64_t kv_s0;
-    int64_t idx_s0;
-    int64_t o_s0;
-    int64_t o_s1;
-    int64_t o_s2;
-    int64_t lse_s0;
-    int64_t lse_s1;
-    float sm_scale_log2;
-    int num_heads;
-    int topk;
-    int num_kv_rows;
-    int num_splits;
-    int write_lse;
-};
 
 template <bool IS_BF16, bool SPLIT_K>
 __global__ __launch_bounds__(kThreads, 4) void sparse_mqa_k4v4_int8_kernel(
@@ -706,109 +677,25 @@ __global__ __launch_bounds__(kThreads, 4) void sparse_mqa_k4v4_int8_kernel(
     (const void*)sparse_mqa_k4v4_int8_kernel<false, true>,
 };
 #else
-void tq_sparse_mqa_k4v4_int8_fwd(torch::Tensor q, torch::Tensor kv_cache,
-                                 torch::Tensor k_centroids, torch::Tensor v_centroids,
-                                 torch::Tensor indices, c10::optional<torch::Tensor> topk_length,
-                                 torch::Tensor out, c10::optional<torch::Tensor> lse_out,
-                                 double sm_scale, int64_t num_splits) {
-    TORCH_CHECK(q.is_cuda() && kv_cache.is_cuda() && k_centroids.is_cuda() && v_centroids.is_cuda()
-                    && indices.is_cuda() && out.is_cuda(),
-                "tq_sparse_mqa_k4v4_int8_fwd: all tensors must be CUDA");
-    TORCH_CHECK(q.dim() == 3 && q.size(2) == kHeadDim && q.stride(2) == 1,
-                "q must be (T, H, 256), contiguous in last dim");
-    TORCH_CHECK(q.scalar_type() == at::kBFloat16 || q.scalar_type() == at::kHalf,
-                "q must be bfloat16 or float16");
-    TORCH_CHECK(kv_cache.dim() == 2 && kv_cache.size(1) == kRowBytes && kv_cache.stride(1) == 1
-                    && kv_cache.scalar_type() == at::kByte,
-                "kv_cache must be uint8 (num_kv_rows, 264)");
-    TORCH_CHECK(k_centroids.numel() == 16 && v_centroids.numel() == 16
-                    && k_centroids.scalar_type() == at::kFloat
-                    && v_centroids.scalar_type() == at::kFloat && k_centroids.is_contiguous()
-                    && v_centroids.is_contiguous(),
-                "centroids must be contiguous float32 (16,)");
-    TORCH_CHECK(indices.dim() == 2 && indices.scalar_type() == at::kInt && indices.stride(1) == 1,
-                "indices must be int32 (T, topk), contiguous in topk");
-
-    const int64_t T = q.size(0);
-    const int64_t H = q.size(1);
-    const int64_t topk = indices.size(1);
-    if (T == 0 || H == 0) {
-        return;
-    }
-
-    SparseMqaK4V4Args a{};
-    a.q = q.data_ptr();
-    a.kv = kv_cache.data_ptr<uint8_t>();
-    a.k_cb = k_centroids.data_ptr<float>();
-    a.v_cb = v_centroids.data_ptr<float>();
-    a.indices = indices.data_ptr<int32_t>();
-    if (topk_length.has_value() && topk_length->defined()) {
-        TORCH_CHECK(topk_length->is_cuda() && topk_length->scalar_type() == at::kInt
-                        && topk_length->is_contiguous() && topk_length->size(0) >= T,
-                    "topk_length must be contiguous CUDA int32 (T,)");
-        a.topk_len = topk_length->data_ptr<int32_t>();
-    }
-    a.out = out.data_ptr();
-    a.q_s0 = q.stride(0);
-    a.q_s1 = q.stride(1);
-    a.kv_s0 = kv_cache.stride(0);
-    a.idx_s0 = indices.stride(0);
-    a.sm_scale_log2 = static_cast<float>(sm_scale * static_cast<double>(kLog2E));
-    a.num_heads = static_cast<int>(H);
-    a.topk = static_cast<int>(topk);
-    a.num_kv_rows = static_cast<int>(kv_cache.size(0));
-    a.num_splits = static_cast<int>(num_splits);
-
-    const int head_blocks = static_cast<int>((H + kTileH - 1) / kTileH);
-    const bool is_bf16 = q.scalar_type() == at::kBFloat16;
-    cudaStream_t stream = c10::cuda::getCurrentCUDAStream();
-
-    if (num_splits <= 1) {
-        TORCH_CHECK(out.dim() == 3 && out.sizes() == q.sizes() && out.stride(2) == 1
-                        && out.scalar_type() == q.scalar_type(),
-                    "out must match q shape and dtype when num_splits == 1");
-        a.o_s0 = out.stride(0);
-        a.o_s1 = out.stride(1);
-        if (lse_out.has_value() && lse_out->defined()) {
-            TORCH_CHECK(lse_out->is_cuda() && lse_out->scalar_type() == at::kFloat
-                            && lse_out->dim() == 2 && lse_out->size(0) == T
-                            && lse_out->size(1) == H && lse_out->stride(1) == 1,
-                        "lse_out must be CUDA float32 (T, H)");
-            a.lse_out = lse_out->data_ptr<float>();
-            a.lse_s0 = lse_out->stride(0);
-            a.write_lse = 1;
-        }
+extern "C" int tkv_sparse_mqa_k4v4_launch(const SparseMqaK4V4Args* a, int T, int is_bf16,
+                                          cudaStream_t stream) {
+    const int head_blocks = (a->num_heads + kTileH - 1) / kTileH;
+    if (a->num_splits <= 1) {
         dim3 grid(static_cast<unsigned>(T), static_cast<unsigned>(head_blocks));
         if (is_bf16) {
-            sparse_mqa_k4v4_int8_kernel<true, false><<<grid, kThreads, 0, stream>>>(a);
+            sparse_mqa_k4v4_int8_kernel<true, false><<<grid, kThreads, 0, stream>>>(*a);
         } else {
-            sparse_mqa_k4v4_int8_kernel<false, false><<<grid, kThreads, 0, stream>>>(a);
+            sparse_mqa_k4v4_int8_kernel<false, false><<<grid, kThreads, 0, stream>>>(*a);
         }
     } else {
-        TORCH_CHECK(out.dim() == 4 && out.scalar_type() == at::kFloat && out.stride(3) == 1
-                        && out.size(0) == T && out.size(1) == num_splits && out.size(2) == H
-                        && out.size(3) == kHeadDim,
-                    "partial out must be float32 (T, splits, H, 256)");
-        TORCH_CHECK(lse_out.has_value() && lse_out->defined() && lse_out->is_cuda()
-                        && lse_out->scalar_type() == at::kFloat && lse_out->dim() == 3
-                        && lse_out->size(0) == T && lse_out->size(1) == num_splits
-                        && lse_out->size(2) == H && lse_out->stride(2) == 1,
-                    "partial lse_out must be float32 (T, splits, H)");
-        a.o_s0 = out.stride(0);
-        a.o_s1 = out.stride(1);
-        a.o_s2 = out.stride(2);
-        a.lse_out = lse_out->data_ptr<float>();
-        a.lse_s0 = lse_out->stride(0);
-        a.lse_s1 = lse_out->stride(1);
-        a.write_lse = 1;
-        dim3 grid(static_cast<unsigned>(T), static_cast<unsigned>(num_splits),
+        dim3 grid(static_cast<unsigned>(T), static_cast<unsigned>(a->num_splits),
                   static_cast<unsigned>(head_blocks));
         if (is_bf16) {
-            sparse_mqa_k4v4_int8_kernel<true, true><<<grid, kThreads, 0, stream>>>(a);
+            sparse_mqa_k4v4_int8_kernel<true, true><<<grid, kThreads, 0, stream>>>(*a);
         } else {
-            sparse_mqa_k4v4_int8_kernel<false, true><<<grid, kThreads, 0, stream>>>(a);
+            sparse_mqa_k4v4_int8_kernel<false, true><<<grid, kThreads, 0, stream>>>(*a);
         }
     }
-    C10_CUDA_KERNEL_LAUNCH_CHECK();
+    return static_cast<int>(cudaGetLastError());
 }
 #endif

@@ -11,7 +11,7 @@ recorded in ``requests``.
 It answers the REST routes agents use (a repository, pulls (opened, read, edited) and their
 files, merges, branch updates, compares, commits and their files and pull requests, branches,
 tags, refs (created, moved, deleted), file contents, the Git Data API's blobs, trees and commits,
-check runs, workflow runs and their reruns and logs, issues, their events, assignees,
+a commit's archive, check runs, workflow runs and their reruns and logs, issues, their events, assignees,
 sub-issues and parent, comments, an issue's labels and the repository's, releases and
 collaborator permissions). Any other route, query filter or body field raises
 ``NotImplementedError`` rather than being guessed or ignored, and is kept in ``unanswered``, which
@@ -19,6 +19,12 @@ a test asserts is empty in case the application caught the error; ``route()`` ad
 has no GraphQL engine: it answers ``read_pull``'s ``PullRequestCompare`` query from the pulls, and
 ``on_graphql(name, answer)`` answers any other named operation, as the test writes it. Refusal texts and orders that GitHub's documentation doesn't give were checked
 against GitHub itself, and say so where they are made.
+
+It also answers, from the same data, ``read_review_threads``' query (``add_review_thread``) and
+``read_pull``'s for the required checks (``Repository.required_checks``); ``forbid_graphql`` makes
+either answer as to a credential that may not read it. ``read_commit_checks`` reads the routes.
+Pull-request delivery (``cayu.delivery.github``) runs against it too: its routes, and its
+mutation that marks a draft ready.
 """
 
 from __future__ import annotations
@@ -27,9 +33,11 @@ import base64
 import contextlib
 import fnmatch
 import hashlib
+import io
 import itertools
 import json
 import re
+import tarfile
 import time
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
@@ -42,6 +50,7 @@ import httpx
 from cayu.connections import ConnectionCallError, ConnectionResponse, Query
 from cayu.connections.client import checked_headers
 from cayu.connectors.github._graphql import is_mutation
+from cayu.connectors.github.checkouts import ARCHIVE_HOST
 from cayu.connectors.github.client import (
     API_URL,
     DEFAULT_SLOT,
@@ -61,6 +70,8 @@ MAX_PER_PAGE = 100
 #: Where a job's log is redirected: a host ``GitHubClient.text()`` follows.
 LOG_URL = "https://pipelines.actions.githubusercontent.com/fake-logs/"
 _LOG_PATH = "/fake-logs/"
+#: Where an archive read is redirected: the host ``checkout_commit`` downloads from.
+ARCHIVE_URL = f"https://{ARCHIVE_HOST}/"
 #: Where the fake's error bodies point, as GitHub's point at the call's documentation.
 DOCUMENTATION_URL = "https://docs.github.com/rest"
 _Item = TypeVar("_Item", bound="Issue")
@@ -76,6 +87,12 @@ _REF_FIELD = re.compile(
 )
 _COMPARE_HEAD = re.compile(r"compare\(\s*headRef:\s*\$(\w+)\s*\)")
 _COMPARE_OPERATION = "PullRequestCompare"
+_THREADS_OPERATION = "PullRequestReviewThreads"
+_REQUIRED_OPERATION = "PullRequestRequiredChecks"
+_READY_OPERATION = "MarkPullRequestReadyForReview"
+#: The GraphQL fields ``forbid_graphql`` refuses, and GitHub's words for it.
+_FORBIDDABLE = frozenset({"reviewThreads", "isRequired"})
+_FORBIDDEN = "Resource not accessible by integration"
 _PULL_REF = re.compile(r"refs/pull/(\d+)/head")
 #: What a merge method may be.
 _MERGE_METHODS = frozenset({"merge", "squash", "rebase"})
@@ -193,6 +210,29 @@ class Comment:
 
 
 @dataclass
+class ReviewThreadComment(Comment):
+    """A comment in a review thread; ``pending`` while its review isn't submitted, when only
+    its author sees it."""
+
+    commit_id: str = ""
+    pending: bool = False
+
+
+@dataclass
+class ReviewThread:
+    """A review thread on a file. ``line`` is where it is now: GitHub answers null once it is
+    ``outdated``, which a test sets with it."""
+
+    id: str
+    path: str
+    line: int | None = None
+    original_line: int | None = None
+    resolved: bool = False
+    outdated: bool = False
+    comments: list[ReviewThreadComment] = field(default_factory=list)
+
+
+@dataclass
 class IssueEvent:
     """An event in an issue's timeline, such as ``labeled`` (with its ``label``). The fake
     records ``labeled`` and ``unlabeled`` for the labels its writes change; a test adds any
@@ -235,6 +275,8 @@ class Issue:
     updated_at: datetime | None = None
     id: int = field(default=0, kw_only=True)
     sub_issues: list[int] = field(default_factory=list, kw_only=True)
+    #: Who the author is to the repository: ``OWNER``, ``MEMBER``, ``CONTRIBUTOR``, ...
+    author_association: str = field(default="NONE", kw_only=True)
 
 
 @dataclass
@@ -303,6 +345,10 @@ class PullRequest(Issue):
     merge_method: str | None = None
     reviews: list[Review] = field(default_factory=list)
     files: list[ChangedFile] = field(default_factory=list, kw_only=True)
+    review_threads: list[ReviewThread] = field(default_factory=list, kw_only=True)
+    #: The users and the teams (by slug) a review is asked of, and hasn't come from yet.
+    requested_reviewers: list[str] = field(default_factory=list, kw_only=True)
+    requested_teams: list[str] = field(default_factory=list, kw_only=True)
 
 
 @dataclass
@@ -451,6 +497,9 @@ class Repository:
     trees: dict[str, dict[str, tuple[str, str]]] = field(default_factory=dict, kw_only=True)
     #: Each label by its name in lower case.
     labels: dict[str, Label] = field(default_factory=dict, kw_only=True)
+    #: The names of the check runs and commit statuses a pull request can't merge without, on
+    #: any base branch. Only GraphQL's ``isRequired`` reads it: a merge isn't refused for one.
+    required_checks: set[str] = field(default_factory=set, kw_only=True)
 
     @property
     def pulls(self) -> list[PullRequest]:
@@ -463,6 +512,8 @@ class _Fault:
     path: str
     times: int
     answer: Callable[[], ConnectionResponse]
+    #: The call is served first, and its answer lost.
+    lands: bool = False
 
 
 #: Answers a route ``route()`` adds: from the call and its pattern's groups.
@@ -476,7 +527,8 @@ class FakeGitHub:
     at most, with GitHub's next-page links, so a test of paging needs only a few items.
     ``listing_lag`` leaves an issue or comment out of the issues and comments listings until
     it is that old by ``clock``, as GitHub's listings show a new one seconds late; reading it
-    directly finds it at once."""
+    directly finds it at once. Times are answered, filtered and sorted in whole seconds, and a
+    ``since`` with a fraction leaves out a comment of that second, but no issue, as on GitHub."""
 
     def __init__(
         self,
@@ -504,14 +556,15 @@ class FakeGitHub:
         #: GraphQL operation), also raised as ``NotImplementedError``. An application may catch
         #: that, so a test asserts this is empty.
         self.unanswered: list[Call] = []
-        #: Serves the job logs a log read is redirected to; ``GitHubClient`` takes it from its
-        #: connection client, so a log download never leaves the test.
+        #: Serves the job logs and archives a read is redirected to; ``GitHubClient`` takes it
+        #: from its connection client, so a download never leaves the test.
         self.download_transport = self._download_transport()
         self._ids = itertools.count(1001)
         #: Every id given out, by the fake or a test, so none is given twice.
         self._taken: set[int] = set()
         self._faults: list[_Fault] = []
         self._graphql: dict[str, GraphQLAnswerer] = {}
+        self._forbidden: set[str] = set()
         self._routes: list[tuple[str, re.Pattern[str], Callable[[_Served], ConnectionResponse]]]
         self._routes = list(_ROUTES)
 
@@ -610,7 +663,46 @@ class FakeGitHub:
         settings.setdefault("submitted_at", self.clock())
         review = Review(self.new_id(), author, **settings)
         pull.reviews.append(review)
+        if review.state != "PENDING" and author in pull.requested_reviewers:
+            pull.requested_reviewers.remove(author)
         return review
+
+    def add_review_thread(
+        self,
+        repository: str,
+        number: int,
+        path: str,
+        body: str,
+        *,
+        author: str = "octocat",
+        **settings: Any,
+    ) -> ReviewThread:
+        """A review thread on ``path`` of a pull request, opened with a comment of ``body``."""
+
+        settings.setdefault("original_line", settings.get("line"))
+        thread = ReviewThread(f"PRRT_{self.new_id()}", path, **settings)
+        self.add_thread_comment(repository, number, thread, body, author=author)
+        self._pull(repository, number).review_threads.append(thread)
+        return thread
+
+    def add_thread_comment(
+        self,
+        repository: str,
+        number: int,
+        thread: ReviewThread,
+        body: str,
+        *,
+        author: str = "octocat",
+        **settings: Any,
+    ) -> ReviewThreadComment:
+        """The next comment of ``thread``, on the pull request's head unless ``commit_id`` says."""
+
+        head = _head(self.repository(repository), self._pull(repository, number))
+        settings.setdefault("commit_id", head)
+        now = self.clock()
+        comment = ReviewThreadComment(self.new_id(), body, author, now, now, **settings)
+        thread.comments.append(comment)
+        return comment
 
     def add_workflow_run(
         self, repository: str, head_sha: str, *, id: int | None = None, **settings: Any
@@ -826,13 +918,15 @@ class FakeGitHub:
         body: Any = None,
         headers: Mapping[str, str] | None = None,
         times: int = 1,
+        lands: bool = False,
     ) -> None:
         """The next ``times`` calls matching ``method`` and the glob ``path`` (matched against
         the path without its query) answer ``status`` instead of being served. Of the faults
-        set up, the first one set up that matches answers."""
+        set up, the first one set up that matches answers. With ``lands`` a call is served
+        first, so a write takes effect and only its answer is lost."""
 
         answer = body if body is not None else {"message": f"Injected {status}"}
-        self._fault(method, path, times, lambda: reply(status, answer, headers))
+        self._fault(method, path, times, lambda: reply(status, answer, headers), lands=lands)
 
     def rate_limit(
         self,
@@ -895,8 +989,22 @@ class FakeGitHub:
 
         self._graphql[operation] = answer
 
+    def forbid_graphql(self, field_name: str) -> None:
+        """From now on, answer GraphQL's ``reviewThreads`` or ``isRequired`` as to a credential
+        that may not read it: ``FORBIDDEN`` at the field's path. Neither can be null, so what
+        holds the field is null in the data, as GraphQL specifies."""
+
+        if field_name not in _FORBIDDABLE:
+            raise ValueError(f"FakeGitHub forbids {', '.join(sorted(_FORBIDDABLE))} only.")
+        self._forbidden.add(field_name)
+
     def _download_transport(self) -> httpx.MockTransport:
         def serve(request: httpx.Request) -> httpx.Response:
+            if request.url.host == ARCHIVE_HOST:
+                owner, name, _, sha = request.url.path.strip("/").split("/")
+                return httpx.Response(
+                    200, content=_archive(self.repository(f"{owner}/{name}"), sha)
+                )
             repository_id, _, job = request.url.path.removeprefix(_LOG_PATH).partition("/")
             logs = next(
                 (
@@ -950,7 +1058,15 @@ class FakeGitHub:
                 fault.times -= 1
                 if fault.times == 0:
                     self._faults.remove(fault)
+                if fault.lands:
+                    self._serve(call, named)
                 return fault.answer()
+        return self._serve(call, named)
+
+    def _serve(self, call: Call, named: str | None) -> ConnectionResponse:
+        """The answer to ``call``, about the repository ``named``, that no fault takes."""
+
+        path = call.path
         if path == GRAPHQL_PATH and call.method == "POST":
             return self._answer_graphql(call)
         if named is None:
@@ -977,11 +1093,17 @@ class FakeGitHub:
     # -------------------------------------------------------------- helpers
 
     def _fault(
-        self, method: str, path: str, times: int, answer: Callable[[], ConnectionResponse]
+        self,
+        method: str,
+        path: str,
+        times: int,
+        answer: Callable[[], ConnectionResponse],
+        *,
+        lands: bool = False,
     ) -> None:
         if times < 1:
             raise ValueError("times is at least 1.")
-        self._faults.append(_Fault(method.upper(), path, times, answer))
+        self._faults.append(_Fault(method.upper(), path, times, answer, lands))
 
     def _add(
         self, repository: str, kind: type[Any], number: int | None, settings: dict[str, Any]
@@ -1009,6 +1131,12 @@ class FakeGitHub:
     def _issue(self, repository: str, number: int) -> Issue:
         return self.repository(repository).issues[number]
 
+    def _pull(self, repository: str, number: int) -> PullRequest:
+        pull = self._issue(repository, number)
+        if not isinstance(pull, PullRequest):
+            raise ValueError(f"{repository}#{number} isn't a pull request.")
+        return pull
+
     def _answer_graphql(self, call: Call) -> ConnectionResponse:
         document = call.json() or {}
         matched = _OPERATION.match(_COMMENT.sub(" ", str(document.get("query", ""))))
@@ -1016,6 +1144,13 @@ class FakeGitHub:
         answer = self._graphql.get(operation or "")
         if answer is None and operation == _COMPARE_OPERATION:
             return reply(200, self._compare_refs(document, call.repository or ""))
+        if answer is None and operation == _READY_OPERATION:
+            variables = document.get("variables") or {}
+            return reply(200, self._mark_ready(call.repository or "", variables))
+        if answer is None and operation in (_THREADS_OPERATION, _REQUIRED_OPERATION):
+            variables = document.get("variables") or {}
+            read = self._threads if operation == _THREADS_OPERATION else self._required
+            return reply(200, read(call.repository or "", variables))
         if answer is None:
             raise self.unanswerable(
                 call,
@@ -1034,9 +1169,7 @@ class FakeGitHub:
         variables = document.get("variables") or {}
         found = self.repositories.get(repository.lower())
         if found is None:
-            missing = f"Could not resolve to a Repository with the name '{repository}'."
-            error = {"type": "NOT_FOUND", "path": ["repository"], "message": missing}
-            return {"data": {"repository": None}, "errors": [error]}
+            return _no_repository(repository)
         data: dict[str, Any] = {}
         for alias, name, fields in _REF_FIELD.findall(str(document.get("query", ""))):
             qualified = str(variables.get(name, ""))
@@ -1053,6 +1186,85 @@ class FakeGitHub:
                 answered["compare"] = _ref_compare(found, base, str(variables.get(head[1], "")))
             data[alias or "ref"] = answered
         return {"data": {"repository": data}}
+
+    def _mark_ready(self, name: str, variables: Mapping[str, Any]) -> dict[str, Any]:
+        """Pull-request delivery's mutation: the pull of that ``node_id`` is a draft no more."""
+
+        node = variables.get("pullRequestId")
+        repository = self.repositories.get(name.lower())
+        if repository is None:
+            return _no_repository(name)
+        for pull in repository.pulls:
+            if _node_id(repository, pull) == node:
+                pull.draft = False
+                ready = {"pullRequest": {"id": node, "isDraft": False}}
+                return {"data": {"markPullRequestReadyForReview": ready}}
+        missing = f"Could not resolve to a node with the global id of '{node}'"
+        error = {
+            "type": "NOT_FOUND",
+            "path": ["markPullRequestReadyForReview"],
+            "message": missing,
+        }
+        return {"data": {"markPullRequestReadyForReview": None}, "errors": [error]}
+
+    def _threads(self, name: str, variables: Mapping[str, Any]) -> dict[str, Any]:
+        """``read_review_threads``' query, answered from the pull's ``review_threads``."""
+
+        repository = self.repositories.get(name.lower())
+        if repository is None:
+            return _no_repository(name)
+        number = variables["number"]
+        pull = repository.issues.get(number)
+        path = ["repository", "pullRequest"]
+        if not isinstance(pull, PullRequest):
+            missing = f"Could not resolve to a PullRequest with the number of {number}."
+            error = {"type": "NOT_FOUND", "path": path, "message": missing}
+            return {"data": {"repository": {"pullRequest": None}}, "errors": [error]}
+        if "reviewThreads" in self._forbidden:
+            error = {"type": "FORBIDDEN", "path": [*path, "reviewThreads"], "message": _FORBIDDEN}
+            return {"data": {"repository": {"pullRequest": None}}, "errors": [error]}
+        url = _html(repository, "pull", number)
+        page = self._connection(
+            variables, [_thread_node(url, thread) for thread in pull.review_threads]
+        )
+        return {"data": {"repository": {"pullRequest": {"reviewThreads": page}}}}
+
+    def _required(self, name: str, variables: Mapping[str, Any]) -> dict[str, Any]:
+        """``read_pull``'s query for the required checks: the commit's latest check runs and its
+        statuses, each required when ``Repository.required_checks`` names it. A commit with none
+        has no rollup."""
+
+        repository = self.repositories.get(name.lower())
+        if repository is None:
+            return _no_repository(name)
+        sha, required = variables["head"], repository.required_checks
+        contexts: list[Any] = [
+            {"databaseId": check.id, "isRequired": check.name in required}
+            for check in repository.check_runs
+            if check.head_sha == sha and not check.superseded
+        ]
+        statuses = dict.fromkeys(s.context for s in repository.statuses if s.sha == sha)
+        contexts += [{"context": status, "isRequired": status in required} for status in statuses]
+        page = self._connection(variables, contexts)
+        errors = []
+        if "isRequired" in self._forbidden:
+            path = ["repository", "object", "statusCheckRollup", "contexts", "nodes"]
+            errors = [
+                {"type": "FORBIDDEN", "path": [*path, at, "isRequired"], "message": _FORBIDDEN}
+                for at in range(len(page["nodes"]))
+            ]
+            page["nodes"] = [None] * len(errors)
+        rollup = {"contexts": page} if contexts else None
+        answer: dict[str, Any] = {"data": {"repository": {"object": {"statusCheckRollup": rollup}}}}
+        return {**answer, "errors": errors} if errors else answer
+
+    def _connection(self, variables: Mapping[str, Any], nodes: list[Any]) -> dict[str, Any]:
+        """The page of ``nodes`` a query's ``$first`` and ``$cursor`` ask for."""
+
+        start = int(variables.get("cursor") or 0)
+        end = start + min(variables["first"], self.page_size)
+        info = {"hasNextPage": end < len(nodes), "endCursor": str(end)}
+        return {"pageInfo": info, "nodes": nodes[start:end]}
 
     def _page(
         self,
@@ -1088,6 +1300,44 @@ class FakeGitHub:
         return reply(200, body, headers)
 
 
+def _no_repository(name: str) -> dict[str, Any]:
+    missing = f"Could not resolve to a Repository with the name '{name}'."
+    error = {"type": "NOT_FOUND", "path": ["repository"], "message": missing}
+    return {"data": {"repository": None}, "errors": [error]}
+
+
+def _thread_node(url: str, thread: ReviewThread) -> dict[str, Any]:
+    """A review thread as GraphQL answers it, with its first comment and its last 100."""
+
+    comments = [
+        {
+            "fullDatabaseId": str(comment.id),
+            "state": "PENDING" if comment.pending else "SUBMITTED",
+            "body": comment.body,
+            "createdAt": _iso(comment.created_at),
+            "updatedAt": _iso(comment.updated_at),
+            "url": f"{url}#discussion_r{comment.id}",
+            # GraphQL names an App's bot without its [bot].
+            "author": {
+                "__typename": _user(comment.author)["type"],
+                "login": comment.author.removesuffix("[bot]"),
+            },
+            "commit": {"oid": comment.commit_id},
+        }
+        for comment in thread.comments
+    ]
+    return {
+        "id": thread.id,
+        "isResolved": thread.resolved,
+        "isOutdated": thread.outdated,
+        "path": thread.path,
+        "line": thread.line,
+        "originalLine": thread.original_line,
+        "root": {"nodes": comments[:1]},
+        "comments": {"totalCount": len(comments), "nodes": comments[-MAX_PER_PAGE:]},
+    }
+
+
 def _repository_named(path: str) -> str | None:
     parts = path.split("/")
     return "/".join(parts[2:4]) if len(parts) >= 4 and parts[1] == "repos" else None
@@ -1107,6 +1357,12 @@ def _when(value: str) -> datetime:
     return when if when.tzinfo is not None else when.replace(tzinfo=UTC)
 
 
+def _second(when: datetime) -> datetime:
+    """``when`` as GitHub keeps it for its filters and orders: in whole seconds."""
+
+    return when.replace(microsecond=0)
+
+
 def _sorted(r: _Served, items: Iterable[_Item], *, pulls: bool = False) -> list[_Item]:
     """``items`` in the listing's order. Issues default to newest first; pulls too when sorted
     by ``created``, and oldest first for any other sort, as GitHub documents."""
@@ -1117,7 +1373,7 @@ def _sorted(r: _Served, items: Iterable[_Item], *, pulls: bool = False) -> list[
     default = "desc" if not pulls or key == "created" else "asc"
     return sorted(
         items,
-        key=lambda item: (getattr(item, f"{key}_at") or item.created_at, item.number),
+        key=lambda item: (_second(getattr(item, f"{key}_at") or item.created_at), item.number),
         reverse=r.call.query.get("direction", default) == "desc",
     )
 
@@ -1182,18 +1438,23 @@ def _issue_body(fake: FakeGitHub, repository: Repository, issue: Issue) -> dict[
     }
 
 
+def _node_id(repository: Repository, issue: Issue) -> str:
+    node = base64.b64encode(f"{repository.id}:{issue.id}".encode()).decode().rstrip("=")
+    return f"{'PR' if isinstance(issue, PullRequest) else 'I'}_{node}"
+
+
 def _item_body(repository: Repository, issue: Issue) -> dict[str, Any]:
     kind = "pull" if isinstance(issue, PullRequest) else "issues"
-    node = base64.b64encode(f"{repository.id}:{issue.id}".encode()).decode().rstrip("=")
     body: dict[str, Any] = {
         "id": issue.id,
-        "node_id": f"{'PR' if kind == 'pull' else 'I'}_{node}",
+        "node_id": _node_id(repository, issue),
         "number": issue.number,
         "title": issue.title,
         "body": issue.body,
         "state": issue.state,
         "state_reason": issue.state_reason,
         "user": _user(issue.author),
+        "author_association": issue.author_association,
         "labels": [_label_body(repository, name) for name in issue.labels],
         "assignee": _user(issue.assignees[0]) if issue.assignees else None,
         "assignees": [_user(login) for login in issue.assignees],
@@ -1228,6 +1489,8 @@ def _pull_body(repository: Repository, pull: PullRequest, *, full: bool) -> dict
         head={"ref": pull.head_ref, "sha": _head(repository, pull), "repo": head_repository},
         merged_at=_iso(pull.merged_at) if pull.merged_at else None,
         merge_commit_sha=pull.merge_commit_sha,
+        requested_reviewers=[_user(login) for login in pull.requested_reviewers],
+        requested_teams=[{"slug": team} for team in pull.requested_teams],
     )
     if full:
         # GitHub reads a closed pull's mergeability as null, and a new head's as null until it
@@ -1237,6 +1500,7 @@ def _pull_body(repository: Repository, pull: PullRequest, *, full: bool) -> dict
         behind = _pull_counts(repository, pull)[0] > 0 and pull.requires_up_to_date
         state = "dirty" if not pull.mergeable else "behind" if behind else "clean"
         body.update(
+            comments=len(pull.comments),
             merged=pull.merged,
             merged_by=_user(pull.merged_by) if pull.merged_by else None,
             mergeable=None if unknown else pull.mergeable,
@@ -1743,6 +2007,55 @@ def _list_reviews(r: _Served) -> ConnectionResponse:
     return r.page(reviews)
 
 
+def _list_review_comments(r: _Served) -> ConnectionResponse:
+    """The comments of a pull's review threads, oldest first; a pending one isn't listed."""
+
+    pull = r.item(PullRequest)
+    if pull is None:
+        return _not_found()
+    r.filters()
+    comments = []
+    for thread in pull.review_threads:
+        for comment in thread.comments:
+            if comment.pending:
+                continue
+            body = {
+                "id": comment.id,
+                "user": _user(comment.author),
+                "body": comment.body,
+                "path": thread.path,
+                "line": None if thread.outdated else thread.line,
+                "original_line": thread.original_line,
+                "commit_id": comment.commit_id,
+                "created_at": _iso(comment.created_at),
+                "updated_at": _iso(comment.updated_at),
+            }
+            if comment is not thread.comments[0]:
+                body["in_reply_to_id"] = thread.comments[0].id
+            comments.append(body)
+    return r.page(sorted(comments, key=lambda comment: (comment["created_at"], comment["id"])))
+
+
+def _request_reviewers(r: _Served) -> ConnectionResponse:
+    """Ask users and teams for a review, answering the pull; each is asked once. GitHub refuses
+    the pull's author (422)."""
+
+    pull = r.item(PullRequest)
+    if pull is None:
+        return _not_found()
+    asked = r.asked("reviewers", "team_reviewers")
+    for requested, names in (
+        (pull.requested_reviewers, asked.get("reviewers", [])),
+        (pull.requested_teams, asked.get("team_reviewers", [])),
+    ):
+        if not isinstance(names, list) or not all(isinstance(name, str) for name in names):
+            return _error(422, "Invalid request.")
+        if requested is pull.requested_reviewers and pull.author in names:
+            return _error(422, "Review cannot be requested from pull request author.")
+        requested.extend(name for name in dict.fromkeys(names) if name not in requested)
+    return reply(201, _pull_body(r.repository, pull, full=False))
+
+
 def _ref_target(repository: Repository, qualified: str) -> str | None:
     """The commit GraphQL's ``ref(qualifiedName:)`` names: a branch's (``_branch_sha``);
     anything else, ``refs/pull/N/head`` included, is ``None``."""
@@ -2185,6 +2498,28 @@ def _list_checks(r: _Served) -> ConnectionResponse:
     return r.page(checks, "check_runs")
 
 
+def _status_body(status: CommitStatus) -> dict[str, Any]:
+    return {
+        "id": status.id,
+        "context": status.context,
+        "state": status.state,
+        "description": status.description,
+        "target_url": status.target_url,
+        "created_at": _iso(status.created_at),
+        "updated_at": _iso(status.created_at),
+    }
+
+
+def _list_statuses(r: _Served) -> ConnectionResponse:
+    """Every status posted on a commit, newest first: a context has one for each time."""
+
+    r.filters()
+    sha = _resolve(r.repository, r.groups[0]) or r.groups[0]
+    posted = [status for status in r.repository.statuses if status.sha == sha]
+    posted.sort(key=lambda status: (status.created_at, status.id), reverse=True)
+    return r.page(posted, render=_status_body)
+
+
 def _combined_status(r: _Served) -> ConnectionResponse:
     """A commit's combined status: the latest status of each context, newest first, and their
     state as GitHub documents it: ``failure`` when one is ``failure`` or ``error``, else
@@ -2204,15 +2539,7 @@ def _combined_status(r: _Served) -> ConnectionResponse:
     else:
         state = "success"
     statuses = [
-        {
-            "id": status.id,
-            "context": status.context,
-            "state": status.state,
-            "description": status.description,
-            "target_url": status.target_url,
-            "created_at": _iso(status.created_at),
-            "updated_at": _iso(status.created_at),
-        }
+        _status_body(status)
         for status in sorted(
             latest.values(), key=lambda status: (status.created_at, status.id), reverse=True
         )
@@ -2283,6 +2610,41 @@ def _job_log(r: _Served) -> ConnectionResponse:
     return reply(302, None, {"location": location})
 
 
+def _tarball(r: _Served) -> ConnectionResponse:
+    """An archive read answers 302 to a signed download, as GitHub's does, which the fake's
+    ``download_transport`` serves."""
+
+    sha = _resolve(r.repository, r.groups[0])
+    if sha is None:
+        return _not_found()
+    location = f"{ARCHIVE_URL}{r.repository.full_name}/legacy.tar.gz/{sha}?token=fake"
+    return reply(302, None, {"location": location})
+
+
+def _archive(repository: Repository, sha: str) -> bytes:
+    """A commit's files as GitHub archives them: in one directory, with git's modes. What
+    ``.gitattributes`` would leave out or change isn't modelled."""
+
+    top = f"{repository.full_name.replace('/', '-')}-{sha[:7]}"
+    entries = _entries(repository, sha)
+    written = io.BytesIO()
+    with tarfile.open(fileobj=written, mode="w:gz") as archive:
+        for path in ("", *sorted(_directories(entries))):
+            directory = tarfile.TarInfo(f"{top}/{path}".rstrip("/"))
+            directory.type, directory.mode = tarfile.DIRTYPE, 0o775
+            archive.addfile(directory)
+        for path, (mode, blob) in sorted(entries.items()):
+            content = repository.blobs[blob]
+            file = tarfile.TarInfo(f"{top}/{path}")
+            if mode == "120000":
+                file.type, file.linkname = tarfile.SYMTYPE, content.decode()
+                archive.addfile(file)
+                continue
+            file.size, file.mode = len(content), 0o775 if mode == "100755" else 0o664
+            archive.addfile(file, io.BytesIO(content))
+    return written.getvalue()
+
+
 def _list_issues(r: _Served) -> ConnectionResponse:
     query = r.filters("state", "labels", "since", "creator", "sort", "direction")
     state = query.get("state", "open")
@@ -2294,7 +2656,7 @@ def _list_issues(r: _Served) -> ConnectionResponse:
         if state in ("all", issue.state)
         and {label.casefold() for label in wanted} <= {label.casefold() for label in issue.labels}
         and query.get("creator", issue.author).casefold() == issue.author.casefold()
-        and (since is None or (issue.updated_at or issue.created_at) >= since)
+        and (since is None or _second(issue.updated_at or issue.created_at) >= _second(since))
         and r.fake.listed(issue.created_at)
     ]
     return r.page([_issue_body(r.fake, r.repository, issue) for issue in _sorted(r, issues)])
@@ -2409,7 +2771,8 @@ def _list_comments(r: _Served) -> ConnectionResponse:
     comments = [
         _comment_body(r.repository, issue.number, comment)
         for comment in issue.comments
-        if (since is None or comment.updated_at >= since) and r.fake.listed(comment.created_at)
+        if (since is None or _second(comment.updated_at) >= since)
+        and r.fake.listed(comment.created_at)
     ]
     return r.page(comments)
 
@@ -2425,10 +2788,11 @@ def _list_repository_comments(r: _Served) -> ConnectionResponse:
         raise r.fake.unanswerable(r.call, f"FakeGitHub doesn't sort comments by {key}.")
     listed = sorted(
         (
-            (getattr(comment, f"{key}_at"), comment.id, number, comment)
+            (_second(getattr(comment, f"{key}_at")), comment.id, number, comment)
             for number, issue in r.repository.issues.items()
             for comment in issue.comments
-            if (since is None or comment.updated_at >= since) and r.fake.listed(comment.created_at)
+            if (since is None or _second(comment.updated_at) >= since)
+            and r.fake.listed(comment.created_at)
         ),
         key=lambda found: found[:2],
         reverse="sort" in query and query.get("direction", "desc") == "desc",
@@ -2649,6 +3013,8 @@ def _is_user(r: _Served, login: str) -> bool:
     authors = {item.author for item in found.issues.values()}
     authors |= {comment.author for item in found.issues.values() for comment in item.comments}
     authors |= {review.author for pull in found.pulls for review in pull.reviews}
+    threads = [thread for pull in found.pulls for thread in pull.review_threads]
+    authors |= {comment.author for thread in threads for comment in thread.comments}
     known = r.fake.users | {r.fake.login} | set(found.permissions) | authors
     return login.casefold() in {user.casefold() for user in known}
 
@@ -2824,10 +3190,26 @@ def _create_blob(r: _Served) -> ConnectionResponse:
 
 
 def _tree_sha(entries: Mapping[str, tuple[str, str]]) -> str:
-    """A tree's sha: the same for the same files, modes and blobs (not git's)."""
+    """Git's sha of a tree of these files."""
 
-    canonical = "\n".join(f"{mode} {blob} {path}" for path, (mode, blob) in sorted(entries.items()))
-    return hashlib.sha1(f"tree\n{canonical}".encode()).hexdigest()
+    items: list[tuple[bytes, str, str]] = []
+    directories: dict[str, dict[str, tuple[str, str]]] = {}
+    for path, (mode, blob) in entries.items():
+        name, _, rest = path.partition("/")
+        if rest:
+            directories.setdefault(name, {})[rest] = (mode, blob)
+        else:
+            items.append((name.encode(), mode, blob))
+    # Git sorts a directory's name as if it ended in "/", and writes its mode without the zero.
+    items += [
+        (f"{name}/".encode(), _DIRECTORY.lstrip("0"), _tree_sha(under))
+        for name, under in directories.items()
+    ]
+    content = b"".join(
+        mode.encode() + b" " + name.rstrip(b"/") + b"\0" + bytes.fromhex(sha)
+        for name, mode, sha in sorted(items)
+    )
+    return hashlib.sha1(b"tree %d\0" % len(content) + content).hexdigest()
 
 
 def _directories(entries: Mapping[str, tuple[str, str]]) -> set[str]:
@@ -2923,7 +3305,10 @@ def _tree_body(repository: Repository, sha: str, *, recursive: bool) -> dict[str
     items = [
         (path, _DIRECTORY, "tree", _tree_sha(_under(entries, path)))
         for path in _directories(entries)
-    ] + [(path, mode, "blob", blob) for path, (mode, blob) in entries.items()]
+    ] + [
+        (path, mode, "commit" if mode == _SUBMODULE else "blob", blob)
+        for path, (mode, blob) in entries.items()
+    ]
 
     def order(item: tuple[str, str, str, str]) -> tuple[str, ...]:
         # Git sorts a directory's name as if it ended in "/".
@@ -3162,6 +3547,8 @@ _ROUTES: tuple[tuple[str, re.Pattern[str], Callable[[_Served], ConnectionRespons
         ("PUT", r"pulls/(\d+)/merge", _merge),
         ("PUT", r"pulls/(\d+)/update-branch", _update_branch),
         ("GET", r"pulls/(\d+)/reviews", _list_reviews),
+        ("GET", r"pulls/(\d+)/comments", _list_review_comments),
+        ("POST", r"pulls/(\d+)/requested_reviewers", _request_reviewers),
         ("GET", r"compare/(.+)\.\.\.(.+)", _compare),
         ("GET", r"git/commits/([^/]+)", _get_commit),
         ("POST", r"git/commits", _create_commit),
@@ -3175,10 +3562,12 @@ _ROUTES: tuple[tuple[str, re.Pattern[str], Callable[[_Served], ConnectionRespons
         ("DELETE", r"git/refs/heads/(.+)", _delete_ref),
         ("GET", r"branches/(.+)", _get_branch),
         ("GET", r"tags", _list_tags),
+        ("GET", r"tarball/(.+)", _tarball),
         ("GET", r"contents(?:/|$)(.*)", _get_contents),
         ("GET", r"commits", _list_commits),
         ("GET", r"commits/(.+)/check-runs", _list_checks),
         ("GET", r"commits/(.+)/status", _combined_status),
+        ("GET", r"commits/(.+)/statuses", _list_statuses),
         ("GET", r"commits/([^/]+)/pulls", _commit_pulls),
         ("GET", r"commits/(.+)", _get_full_commit),
         ("POST", r"check-runs", _create_check_run),

@@ -4,6 +4,7 @@
 
 """Cross-process determinism contract shared by CMake, Bazel and stress CI."""
 
+from concurrent.futures import ThreadPoolExecutor
 import difflib
 import hashlib
 import json
@@ -358,9 +359,12 @@ def dump_state(output, timing=False, resets=False, graphs=False, cones=False, pa
     top.getDB().dumpNajaIF(str(output / "snapshot"))
 
 
+EXTERNAL_CELL_CASES = ("sv_liberty", "sv_primitive_parameters", "vhd_liberty", "vhd_primitive_generics")
+
+
 def load_external_cells(db, kind, path):
     db.loadLibertyPrimitives([str(path)])
-    if kind == "vhd_primitive_generics":
+    if kind in ("sv_primitive_parameters", "vhd_primitive_generics"):
         from test_najaeda_hdl_primitives import add_cell_parameters
         add_cell_parameters(db.getLibrary("CELL_LIB").getSNLDesign("CELL_A"))
 
@@ -389,14 +393,16 @@ def worker(kind, source, output, run):
                         port.setNet(net)
                         for bit in range(width):
                             cell.getInstTerm(term.getBusTermBit(bit)).setNet(net.getBit(bit))
-    elif kind in ("sv_liberty", "vhd_liberty", "vhd_primitive_generics"):
+    elif kind in EXTERNAL_CELL_CASES:
         load_external_cells(db, kind, Path(source).with_name("cells.lib"))
-        if kind == "sv_liberty":
+        if kind in ("sv_liberty", "sv_primitive_parameters"):
             db.loadSystemVerilog([source], diagnostics_report_path=None)
         else:
             db.loadVHDL(source, top="top", diagnostics_report_path=None)
         top = universe.getTopDesign()
         model = top.getInstance("u").getModel()
+        if kind == "sv_primitive_parameters":
+            assert top.getInstance("u").getInstParameter("PATTERN").getValue() == "4'b0011"
         if kind == "vhd_primitive_generics":
             cell = model.getInstance("edited")
             assert cell.getInstParameter("PATTERN").getValue() == "4'b1001"
@@ -487,14 +493,33 @@ def worker(kind, source, output, run):
             naja.SNLInstance.create(top, cell, cell.getName())
         gate = db.getLibrary("gate_polarity").getSNLDesign("cell6").getInvertedInputGate()
         assert gate[0] == "nand" and [t.getName() for t in gate[1]] == ["P", "Q"]
-    elif kind in ("sv", "sv_timing", "sv_resets", "sv_top", "sv_recursive_top", "sv_formal", "sv_tristate"):
+    elif kind in ("sv", "sv_timing", "sv_resets", "sv_top", "sv_recursive_top", "sv_formal",
+                  "sv_tristate", "sv_auto_blackbox"):
         options = None
         if kind == "sv_top":
             options = {"slang": ["-GWIDTH=5"]}
         elif kind == "sv_recursive_top":
             options = {"slang": ["--top=top", "-GN=2"]}
         db.loadSystemVerilog([source], diagnostics_report_path=None, frontend_options=options,
-                             preserve_assertions=kind == "sv_formal")
+                             preserve_assertions=kind == "sv_formal",
+                             blackbox_unknown_modules=kind == "sv_auto_blackbox")
+        if kind == "sv_auto_blackbox":
+            top = universe.getTopDesign()
+            first = top.getInstance("first")
+            second = top.getInstance("second")
+            third = top.getInstance("third")
+            model = first.getModel()
+            assert model.isAutoBlackBox()
+            assert model == second.getModel() == third.getModel()
+            assert {p.getName(): p.getValue() for p in model.getParameters()} == {
+                "FILL": None, "LABEL": None, "MASK": None, "SCALE": None, "WIDTH": None}
+            first_overrides = {p.getName(): p.getValue() for p in first.getInstParameters()}
+            assert first_overrides == {"MASK": "4'b01xz", "WIDTH": "9"}, first_overrides
+            second_overrides = {p.getName(): p.getValue() for p in second.getInstParameters()}
+            assert second_overrides == {
+                "FILL": "'1", "LABEL": r'"a\"b"', "MASK": "2'b01", "SCALE": "2.0"
+            }, second_overrides
+            assert not list(third.getInstParameters())
         if kind == "sv_tristate":
             top = universe.getTopDesign()
             pad = top.getNet("shared_bus")
@@ -506,6 +531,38 @@ def worker(kind, source, output, run):
                 assert driver.getInstTerm(model.getTerm("Y")).getNet() == pad.getBit(index)
     elif kind == "v_graph":
         db.loadGateLevelVerilog([source])
+    elif kind == "v_black_boxes":
+        top = db.loadGateLevelVerilog([source], blackbox_unknown_modules=True)
+        first = top.getInstance("first")
+        auto_model = first.getModel()
+        assert auto_model.isAutoBlackBox()
+        assert not auto_model.getParameter("MASK").hasDefaultValue()
+        assert not auto_model.getParameter("LABEL").hasDefaultValue()
+        for name, indices in (("first", (2, 3, 4)), ("second", (4, 3, 2)),
+                              ("third", (3, 4, 2)), ("unconfigured", (2, 3, 4))):
+            instance = top.getInstance(name)
+            assert instance.getModel() == auto_model
+            port = auto_model.getTerm("pins")
+            assert port.getWidth() == 3
+            assert port.getDirection() == naja.SNLTerm.Direction.Undefined
+            for position, index in enumerate(indices):
+                actual = instance.getInstTerm(port.getBusTermBit(2 - position)).getNet()
+                assert actual == top.getNet("data").getBit(index)
+        for name, value in (("first", "5'b11010"), ("second", "5'b11010"),
+                            ("third", "5'b00011")):
+            assert top.getInstance(name).getInstParameter("MASK").getValue() == value
+        assert first.getInstParameter("LABEL").getValue() == "sample"
+        assert top.getInstance("second").getInstParameter("LABEL").getValue() == "sample"
+        assert top.getInstance("unconfigured").getInstParameter("MASK") is None
+
+        instance = top.getInstance("declared")
+        model = instance.getModel()
+        assert model.isUserBlackBox()
+        assert model.getParameter("MASK").getValue() == "5'b10001"
+        assert model.getParameter("OFFSET").getValue() == "-3"
+        assert model.getParameter("LABEL").getValue() == "default"
+        assert instance.getInstParameter("MASK").getValue() == "5'b00110"
+        assert instance.getInstParameter("LABEL").getValue() == "custom"
     elif kind == "v":
         db.loadGateLevelVerilog([source])
         from najaeda import naja
@@ -518,8 +575,20 @@ def worker(kind, source, output, run):
             obj.addAttribute(naja.SNLAttribute("tag", "23"))
             obj.addAttribute(naja.SNLAttribute("tag", 23))
             obj.addAttribute(naja.SNLAttribute("marker"))
-    elif kind in ("vhd", "vhd_intent", "vhd_lowered"):
-        db.loadVHDL(source, top="top", diagnostics_report_path=None, keep_ast_link=kind == "vhd_intent")
+    elif kind in ("vhd", "vhd_intent", "vhd_lowered", "vhd_blackbox"):
+        db.loadVHDL(source, top="top", diagnostics_report_path=None, keep_ast_link=kind == "vhd_intent",
+                    blackbox_unknown_components=kind == "vhd_blackbox")
+        if kind == "vhd_blackbox":
+            top = universe.getTopDesign()
+            first = top.getInstance("first_i")
+            second = top.getInstance("second_i")
+            model = first.getModel()
+            assert model.isAutoBlackBox() and second.getModel() == model
+            assert not model.getParameter("Count").hasDefaultValue()
+            assert model.getParameter("Offset").getValue() == "3"
+            assert first.getInstParameter("Count").getValue() == "2"
+            assert second.getInstParameter("Count").getValue() == "5"
+            assert second.getInstParameter("Offset").getValue() == "6"
         if kind == "vhd_lowered":
             top = universe.getTopDesign()
             assert top.lowerArithmetic() == 3
@@ -543,8 +612,19 @@ def worker(kind, source, output, run):
                 for instance in design.getInstances():
                     assert not instance.getModel().isScalarGate()
     dump_state(output / "original", timing=kind in ("sv_timing", "sv_resets", "liberty_timing"), resets=kind == "sv_resets", graphs=kind == "v_graph", cones=kind == "liberty_cones", partial=kind == "liberty_timing")
+    if kind == "sv_auto_blackbox":
+        verilog = (output / "original" / "design.v").read_text(encoding="utf-8")
+        for override in (".MASK(4'b01xz)", ".MASK(2'b01)", ".WIDTH(9)", r'.LABEL("a\"b")'):
+            assert override in verilog
+    if kind == "v_black_boxes":
+        verilog = (output / "original" / "design.v").read_text(encoding="utf-8")
+        assert verilog.count(".MASK(5'b11010)") == 2
+        assert verilog.count('.LABEL("sample")') == 2
+        assert ".MASK(5'b00011)" in verilog
+        assert ".MASK(5'b00110)" in verilog
+        assert '.LABEL("custom")' in verilog
     universe.destroy()
-    if kind in ("sv_liberty", "vhd_liberty", "vhd_primitive_generics"):
+    if kind in EXTERNAL_CELL_CASES:
         universe = naja.NLUniverse.create()
         db = naja.NLDB.create(universe)
         load_external_cells(db, kind, Path(source).with_name("cells.lib"))
@@ -596,7 +676,10 @@ class NajaEDADeterminismTest(unittest.TestCase):
         self.assertGreaterEqual(runs, 5, "determinism requires at least five fresh processes")
         with tempfile.TemporaryDirectory(dir=os.environ.get("NAJAEDA_TEST_PATH")) as directory:
             directory = Path(directory)
-            source_path = directory / ("source." + ("sv" if kind in ("sv_timing", "sv_resets", "sv_top", "sv_recursive_top", "sv_formal", "sv_tristate") else "v" if kind == "v_graph" else kind))
+            source_kind = ("sv" if kind in ("sv_timing", "sv_resets", "sv_top", "sv_recursive_top",
+                                            "sv_formal", "sv_tristate", "sv_auto_blackbox")
+                           else "v" if kind in ("v_graph", "v_black_boxes") else kind)
+            source_path = directory / ("source." + source_kind)
             for name, contents in (files or {}).items():
                 (directory / name).write_text(contents, encoding="utf-8")
             source_path.write_text(source.replace("__DATA_DIRECTORY__", str(directory)), encoding="utf-8")
@@ -662,6 +745,33 @@ module top(input logic [2:0] p, q, output logic [15:0] total,
   assign below = int'(q) <= 3;
 endmodule
 """)
+
+    def test_systemverilog_auto_blackbox_parameters(self):
+        self.check_determinism("sv_auto_blackbox", r"""
+module top(input a);
+  localparam int N = 8;
+  missing #(.MASK(4'b01xz), .LABEL(), .WIDTH(N + 1)) first (.A(a));
+  missing #(.LABEL("a\"b"), .MASK(2'b01), .FILL('1), .SCALE(2.0)) second (.A(a));
+  missing third (.A(a));
+endmodule
+""")
+
+    def test_systemverilog_auto_blackbox_rejects_ordered_parameter_override(self):
+        from najaeda import naja
+
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "ordered.sv"
+            source.write_text("module top(input a); missing #(2) u (.A(a)); endmodule\n",
+                              encoding="utf-8")
+            universe = naja.NLUniverse.create()
+            try:
+                db = naja.NLDB.create(universe)
+                with self.assertRaisesRegex(naja.SystemVerilogUnsupportedError,
+                                            "Ordered parameter override"):
+                    db.loadSystemVerilog([str(source)], blackbox_unknown_modules=True,
+                                         diagnostics_report_path=None)
+            finally:
+                universe.destroy()
 
     def test_multi_output_constant_propagation(self):
         self.check_determinism("liberty_cp", """
@@ -760,9 +870,27 @@ library (timing_cells) {
         from test_najaeda_hdl_primitives import LIBERTY, SV
         self.check_determinism("sv_liberty", SV, {"cells.lib": LIBERTY})
 
+    def test_systemverilog_primitive_parameters(self):
+        from test_najaeda_hdl_primitives import LIBERTY, SV_PRIMITIVE_PARAMETERS
+        self.check_determinism("sv_primitive_parameters", SV_PRIMITIVE_PARAMETERS, {"cells.lib": LIBERTY})
+
     def test_liberty_vhdl(self):
         from test_najaeda_hdl_primitives import LIBERTY, VHDL_COMPONENT
         self.check_determinism("vhd_liberty", VHDL_COMPONENT, {"cells.lib": LIBERTY})
+
+    def test_vhdl_blackbox_components(self):
+        self.check_determinism("vhd_blackbox", """
+entity top is port(a : in bit; y : out bit_vector(0 to 1)); end;
+architecture rtl of top is
+  component Cell is
+    generic (Count : positive; Offset : natural := Count + 1; Flag : boolean := false);
+    port (I : in bit; J : in bit := '1'; O : out bit);
+  end component;
+begin
+  first_i: cell generic map(2) port map(a, open, y(0));
+  second_i: cell generic map(Count => 5, Flag => true) port map(I => a, O => y(1));
+end;
+""")
 
     def test_vhdl_primitive_generics(self):
         from test_najaeda_hdl_primitives import LIBERTY, VHDL_PRIMITIVE_GENERICS
@@ -2040,6 +2168,22 @@ endmodule
     def test_verilog(self):
         self.check_determinism("v", VERILOG)
 
+    def test_verilog_black_box_ports_and_parameters(self):
+        self.check_determinism("v_black_boxes", """
+module top(input [2:4] data);
+  inferred #(.MASK(5'h1a), .LABEL("sample")) first (.pins(data)),
+                                         second (.pins({data[4], data[3], data[2]}));
+  inferred #(.MASK(5'o3)) third (.pins({data[3:4], data[2]}));
+  inferred unconfigured (.pins(data));
+  stub #(.MASK(5'h6), .LABEL("custom")) declared (.pins(data));
+endmodule
+module stub(pins);
+  parameter MASK = 5'h11, OFFSET = -3;
+  parameter LABEL = "default";
+  input [2:0] pins;
+endmodule
+""")
+
     def test_reset_views_across_processes(self):
         self.check_determinism("sv_resets", """
 module top(input a, b, rst_n, d, other, output reg src, meta, sync, first, second, target);
@@ -2938,12 +3082,48 @@ def load_tests(loader, tests, pattern):
     return tests
 
 
+def run_test_method(name):
+    environment = os.environ.copy()
+    environment.pop("NAJA_DETERMINISM_WORKERS", None)
+    return subprocess.run(
+        [sys.executable, str(Path(__file__).resolve()), "-v", name],
+        cwd=Path.cwd(), env=environment,
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+
+
+def run_suite():
+    # Keep unittest's CLI for targeted runs and its other command-line options.
+    if sys.argv[1:] not in ([], ["-v"]):
+        unittest.main()
+        return
+
+    try:
+        workers = int(os.environ.get("NAJA_DETERMINISM_WORKERS", "1"))
+    except ValueError:
+        workers = 0
+    if workers < 1:
+        raise SystemExit("NAJA_DETERMINISM_WORKERS must be a positive integer")
+    if workers == 1:
+        unittest.main()
+        return
+
+    suite = unittest.defaultTestLoader.loadTestsFromModule(sys.modules[__name__])
+    names = [test.id().removeprefix("__main__.") for group in suite for test in group]
+    failed = False
+    # Run whole methods in separate processes and keep each method's output together.
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        for result in pool.map(run_test_method, names):
+            print(result.stdout, end="", flush=True)
+            failed |= result.returncode != 0
+    raise SystemExit(int(failed))
+
+
 if __name__ == "__main__":
     if len(sys.argv) > 1 and sys.argv[1] == "--worker":
         worker(*sys.argv[2:])
     elif len(sys.argv) > 1 and sys.argv[1] == "--load-worker":
         from najaeda import naja
-        if len(sys.argv) > 4 and sys.argv[4] in ("sv_liberty", "vhd_liberty", "vhd_primitive_generics"):
+        if len(sys.argv) > 4 and sys.argv[4] in EXTERNAL_CELL_CASES:
             db = naja.NLDB.create(naja.NLUniverse.create())
             load_external_cells(db, sys.argv[4], Path(sys.argv[2]).parents[2] / "cells.lib")
         elif len(sys.argv) > 4 and sys.argv[4] in ("liberty_cones", "liberty_timing", "liberty_cp"):
@@ -2957,4 +3137,4 @@ if __name__ == "__main__":
                    cones=len(sys.argv) > 4 and sys.argv[4] == "liberty_cones",
                    partial=len(sys.argv) > 4 and sys.argv[4] == "liberty_timing")
     else:
-        unittest.main()
+        run_suite()

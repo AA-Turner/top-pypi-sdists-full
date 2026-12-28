@@ -3,17 +3,23 @@
 from __future__ import annotations
 
 import re
+import sys
 from datetime import UTC, datetime
 from hashlib import sha256
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from cayu._validation import canonical_durable_json_bytes
 from cayu._validation import require_durable_clean_nonblank as require_clean_nonblank
+from cayu.knowledge._retrieval_results import _bounded_knowledge_evidence
 from cayu.knowledge.activation_contracts import (
+    MAX_KNOWLEDGE_ACTIVATION_EVIDENCE_RECORDS,
+    MAX_KNOWLEDGE_ACTIVATION_REQUEST_BYTES,
     KnowledgeActivationAuthority,
     KnowledgeActivationDisposition,
     KnowledgeActivationSource,
+    _evidence_an_activation_binds,
     _require_knowledge_activation_retirement_capacity,
     copy_knowledge_activation_authority,
 )
@@ -264,8 +270,19 @@ def _validate_activation_publication_material(
     )
     if request.candidate_entry != candidate_entry:
         raise ValueError("Activation authority does not bind the publication entry material.")
-    if list(request.chunks) != chunks or list(request.evidence) != evidence:
+    bound_evidence = _evidence_an_activation_binds(evidence)
+    if list(request.chunks) != chunks or list(request.evidence) != bound_evidence:
         raise ValueError("Activation authority does not bind publication chunks and evidence.")
+    if decision.disposition is KnowledgeActivationDisposition.ROUTE_TO_REVIEW and len(
+        _bounded_knowledge_evidence(
+            evidence,
+            max_records=MAX_KNOWLEDGE_ACTIVATION_EVIDENCE_RECORDS,
+            max_bytes=MAX_KNOWLEDGE_ACTIVATION_REQUEST_BYTES,
+        )
+    ) < len(evidence):
+        # The request's own bound doesn't count what contradicts the revision, and a
+        # reviewer's decision reads all of it: more could be neither kept nor dropped.
+        raise ValueError("Knowledge evidence exceeds what a reviewed decision reads.")
     if access_scope is not None and request.access_scope_sha256 != knowledge_access_scope_sha256(
         access_scope
     ):
@@ -306,10 +323,15 @@ def _knowledge_publication_request_sha256(
             "evidence": [item.model_dump(mode="json") for item in evidence],
             "activation_authority": activation_authority.model_dump(mode="json"),
         }
+    return _publication_material_sha256(material)
+
+
+def _publication_material_sha256(material: dict[str, Any]) -> str:
+    # The material is stored as rows, never as this one document, so a document's limits
+    # don't apply: each part met its own when it was read or accepted.
     return sha256(
         canonical_durable_json_bytes(
-            material,
-            "knowledge publication",
+            material, "knowledge publication", max_bytes=sys.maxsize, max_nodes=sys.maxsize
         )
     ).hexdigest()
 
@@ -322,17 +344,14 @@ def _knowledge_publication_v1_request_sha256(
 ) -> str:
     """Reproduce the revision-42 receipt digest for migration-safe replay."""
 
-    return sha256(
-        canonical_durable_json_bytes(
-            {
-                "contract": "cayu-knowledge-revision-publication-v1",
-                "expected_revision": expected_revision,
-                "entry": entry.model_dump(mode="json"),
-                "chunks": [chunk.model_dump(mode="json") for chunk in chunks],
-            },
-            "knowledge publication",
-        )
-    ).hexdigest()
+    return _publication_material_sha256(
+        {
+            "contract": "cayu-knowledge-revision-publication-v1",
+            "expected_revision": expected_revision,
+            "entry": entry.model_dump(mode="json"),
+            "chunks": [chunk.model_dump(mode="json") for chunk in chunks],
+        }
+    )
 
 
 def _validate_revision_append(

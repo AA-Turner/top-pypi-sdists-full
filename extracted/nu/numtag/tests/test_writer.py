@@ -2406,10 +2406,12 @@ class TestMirandese(unittest.TestCase):
                 "3500": ["trés mil i cinco cientos", "trés mil i quenhientos"]}
         self.assertEqual({n: self.say(n) for n in rows}, rows)
 
-    @pytest.mark.xfail(strict=True, raises=AssertionError, reason="#963: mwl: the writer puts «i» between «milhones» and «mil»")
     def test_no_i_stands_between_milhones_and_mil(self):
         """Ferreira, I.1.iv: «nun se usa antre ls milhones i ls miles: dous milhones uitecientos mil i nobenta i siete»."""
         self.assertEqual(self.say("2800097")[0], "dous milhones uitecientos mil i nobenta i siete")
+        self.assertEqual(self.say("1000999"), ["un milhon i nuobecientos i nobenta i nuobe"])
+        self.assertEqual(self.say("1001000"), ["un milhon mil"])
+        self.assertEqual(self.say("2002000", gender="feminine"), ["dous milhones dues mil"])
 
     def test_the_masculine_and_the_feminine(self):
         self.assertEqual([self.say(n, gender="masculine") for n in ("1", "2", "21", "22")],
@@ -2462,7 +2464,7 @@ class TestMirandese(unittest.TestCase):
     def test_the_maximum(self):
         group = "nuobecientos i nobenta i nuobe"
         self.assertEqual(self.say("9" * 18),
-                         [f"{group} mil {group} biliones i {group} mil {group} milhones i {group} mil {group}"])
+                         [f"{group} mil {group} biliones i {group} mil {group} milhones {group} mil {group}"])
         with self.assertRaises(ValueError):
             spell("1" + "0" * 18, "mwl")
 
@@ -4561,7 +4563,6 @@ class TestBulgarian(unittest.TestCase):
     def test_a_bare_scale_ordinal_is_an_adjective(self):
         self.assertEqual(tag_numbers("София е милионен град с милионна армия", "bg"), [])
 
-    @pytest.mark.xfail(strict=True, raises=AssertionError, reason="#744: «десет трети» reads as 13")
     def test_ten_thirds_reads_back(self):
         self.assertEqual([m.value for m in tag_numbers("десет трети", "bg")], ["10/3"])
 
@@ -4651,9 +4652,13 @@ class TestBulgarian(unittest.TestCase):
         self.assertEqual([Fraction(m.value) for m in tag_numbers("една единадесета и три тридесети", "bg")],
                          [Fraction(1, 11), Fraction(3, 30)])
 
-    @pytest.mark.xfail(strict=True, raises=AssertionError, reason="#756: a count of 0 or 1001 before a part does not read")
-    def test_a_count_of_zero_or_1001_reads_back(self):
+    def test_a_count_of_zero_reads_back(self):
         self.assertEqual([m.value for m in tag_numbers("нула двайсети", "bg")], ["0"])
+        self.assertEqual([m.value for m in tag_numbers("нула трети", "bg")], ["0"])
+
+    @pytest.mark.xfail(strict=True, raises=AssertionError, reason="#756: a count of 1001 before a part does not read")
+    def test_a_count_of_1001_reads_back(self):
+        self.assertEqual([m.value for m in tag_numbers("хиляда и една трийсети", "bg")], ["1001/30"])
 
     def test_an_ordinal_from_11_to_99_stays_an_ordinal(self):
         for text, value in (("единайсета глава", "11"), ("единайсети век", "11"), ("в двайсети век", "20"),

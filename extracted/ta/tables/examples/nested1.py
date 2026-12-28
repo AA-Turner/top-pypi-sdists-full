@@ -1,4 +1,4 @@
-# Example to show how nested types can be dealed with PyTables
+# Example to show how nested types can be dealt with PyTables
 # F. Alted 2005/05/27
 
 import random
@@ -33,7 +33,7 @@ def write(file, desc, indexed):
         row["y"] = 10.2 - i
         row["z"] = i
         row["color"] = colors[random.choice(["red", "green", "blue"])]
-        row["info/name"] = "name%s" % i
+        row["info/name"] = f"name{i}"
         row["info/info2/info3/z4"] = i
         # All the rest will be filled with defaults
         row.append()
@@ -59,20 +59,20 @@ class Test(tb.IsDescription):
     color = tb.EnumCol(colors, "red", base="uint32", shape=(2,))
     Info = Info()
 
-    class IInfo(tb.IsDescription):
+    class info(tb.IsDescription):  # noqa: N801
         _v_pos = 1
         name = tb.StringCol(10)
         value = tb.Float64Col(pos=0)
         y2 = tb.Float64Col(dflt=1, shape=(2, 3), pos=1)
         z2 = tb.UInt8Col(dflt=1)
 
-        class IInfo2(tb.IsDescription):
+        class info2(tb.IsDescription):  # noqa: N801
             y3 = tb.Float64Col(dflt=1, shape=(2, 3))
             z3 = tb.UInt8Col(dflt=1)
             name = tb.StringCol(10)
             value = tb.EnumCol(colors, "blue", base="uint32", shape=(1,))
 
-            class IInfo3(tb.IsDescription):
+            class info3(tb.IsDescription):  # noqa: N801
                 name = tb.StringCol(10)
                 value = tb.Time64Col()
                 y4 = tb.Float64Col(dflt=1, shape=(2, 3))

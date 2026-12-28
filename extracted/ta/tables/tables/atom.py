@@ -3,16 +3,20 @@
 from __future__ import annotations
 
 import re
-import pickle
 import inspect
+import operator
 import warnings
 from typing import Any, NoReturn, dataclass_transform
+from contextlib import contextmanager
+from contextvars import ContextVar
 from collections.abc import Callable
 
 import numpy as np
 from numpy.typing import DTypeLike
 
+from . import ptpickle as pickle
 from .utils import SizeType
+from .flavor import convert_datetime
 from .misc.enum import Enum
 from .exceptions import FlavorWarning
 
@@ -39,6 +43,40 @@ deftype_from_kind = {}  # filled as atom classes are created
 _type_re = re.compile(r"^([a-z]+)([0-9]*)$")
 
 
+__all__ = [
+    "Atom",
+    "BoolAtom",
+    "Complex32Atom",
+    "Complex64Atom",
+    "Complex128Atom",
+    "ComplexAtom",
+    "DateTime64Atom",
+    "EnumAtom",
+    "Float32Atom",
+    "Float64Atom",
+    "FloatAtom",
+    "Int8Atom",
+    "Int16Atom",
+    "Int32Atom",
+    "Int64Atom",
+    "IntAtom",
+    "ObjectAtom",
+    "PseudoAtom",
+    "StringAtom",
+    "Time32Atom",
+    "Time64Atom",
+    "TimeAtom",
+    "UInt8Atom",
+    "UInt16Atom",
+    "UInt32Atom",
+    "UInt64Atom",
+    "UIntAtom",
+    "VLStringAtom",
+    "VLUnicodeAtom",
+    "split_type",
+]
+
+
 def split_type(type_: str) -> tuple[str, int | None]:
     """Split a PyTables type into a PyTables kind and an item size.
 
@@ -61,16 +99,14 @@ def split_type(type_: str) -> tuple[str, int | None]:
     """
     match = _type_re.match(type_)
     if not match:
-        raise ValueError("malformed type: %r" % type_)
+        raise ValueError(f"malformed type: {type_!r}")
     kind, precision = match.groups()
     itemsize = None
     if precision:
         precision = int(precision)
         itemsize, remainder = divmod(precision, 8)
         if remainder:  # 0 could be a valid item size
-            raise ValueError(
-                "precision must be a multiple of 8: %d" % precision
-            )
+            raise ValueError(f"precision must be a multiple of 8: {precision}")
     return (kind, itemsize)
 
 
@@ -79,8 +115,8 @@ def _invalid_itemsize_error(
 ) -> ValueError:
     isizes = sorted(itemsizes)
     return ValueError(
-        "invalid item size for kind ``%s``: %r; "
-        "it must be one of ``%r``" % (kind, itemsize, isizes)
+        f"invalid item size for kind ``{kind}``: {itemsize!r}; "
+        f"it must be one of ``{isizes!r}``"
     )
 
 
@@ -88,19 +124,24 @@ def _normalize_shape(shape: Shape | np.integer | int) -> Shape:
     """Check that the `shape` is safe to be used and return it as a tuple."""
     if isinstance(shape, (np.integer, int)):
         if shape < 1:
-            raise ValueError("shape value must be greater than 0: %d" % shape)
+            raise ValueError(f"shape value must be greater than 0: {shape}")
         shape = (shape,)  # N is a shorthand for (N,)
     try:
         shape = tuple(shape)
-    except TypeError:
-        raise TypeError(f"shape must be an integer or sequence: {shape!r}")
+    except TypeError as exc:
+        raise TypeError(
+            f"shape must be an integer or sequence: {shape!r}"
+        ) from exc
 
-    # XXX Get from HDF5 library if possible.
     # HDF5 does not support ranks greater than 32
     if len(shape) > 32:
         raise ValueError(f"shapes with rank > 32 are not supported: {shape!r}")
 
-    return tuple(SizeType(s) for s in shape)
+    # Preserve the existing acceptance of NumPy boolean dimensions.
+    return tuple(
+        SizeType(s if isinstance(s, np.bool_) else operator.index(s))
+        for s in shape
+    )
 
 
 def _normalize_default(value: Any, dtype: DTypeLike) -> np.ndarray:
@@ -142,7 +183,7 @@ def _cmp_dispatcher(other_method_name: str) -> Callable[[Any, Any], bool]:
             )
         except AttributeError:
             return False
-        return other_method(self)
+        return bool(other_method(self))
 
     return dispatched_cmp
 
@@ -311,18 +352,17 @@ class Atom(metaclass=MetaAtom):
 
             >>> import numpy as np
             >>> Atom.from_sctype(np.int16, shape=(2, 2))
-            Int16Atom(shape=(2, 2), dflt=0)
+            Int16Atom(shape=(np.int64(2), np.int64(2)), dflt=np.int16(0))
             >>> Atom.from_sctype('S5', dflt='hello')
             Traceback (most recent call last):
             ...
             ValueError: unknown NumPy scalar type: 'S5'
             >>> Atom.from_sctype('float64')
-            Float64Atom(shape=(), dflt=0.0)
+            Float64Atom(shape=(), dflt=np.float64(0.0))
 
         """
         if not isinstance(sctype, type) or not issubclass(sctype, np.generic):
-            assert isinstance(sctype, str)
-            if "," in sctype:
+            if isinstance(sctype, str) and "," in sctype:
                 raise ValueError(f"unknown NumPy scalar type: {sctype!r}")
             try:
                 dtype = np.dtype(sctype)
@@ -333,7 +373,8 @@ class Atom(metaclass=MetaAtom):
             if issubclass(dtype.type, np.flexible) and dtype.itemsize > 0:
                 raise ValueError(f"unknown NumPy scalar type: {sctype!r}")
 
-            sctype_resolved = dtype.type
+            # The unit of a datetime is only in its dtype.
+            sctype_resolved = dtype if dtype.kind == "M" else dtype.type
         else:
             sctype_resolved = sctype
         return cls.from_dtype(np.dtype((sctype_resolved, shape)), dflt)
@@ -348,16 +389,16 @@ class Atom(metaclass=MetaAtom):
 
             >>> import numpy as np
             >>> Atom.from_dtype(np.dtype((np.int16, (2, 2))))
-            Int16Atom(shape=(2, 2), dflt=0)
+            Int16Atom(shape=(np.int64(2), np.int64(2)), dflt=np.int16(0))
             >>> Atom.from_dtype(np.dtype('float64'))
-            Float64Atom(shape=(), dflt=0.0)
+            Float64Atom(shape=(), dflt=np.float64(0.0))
 
         Note: for easier use in Python 3, where all strings lead to the
         Unicode dtype, this dtype will also generate a StringAtom. Since
         this is only viable for strings that are castable as ascii, a
         warning is issued.
 
-            >>> Atom.from_dtype(np.dtype('U20')) # doctest: +SKIP
+            >>> Atom.from_dtype(np.dtype("U20"))  # doctest: +SKIP
             Atom.py:392: FlavorWarning: support for unicode type is very
                 limited, and only works for strings that can be cast as ascii
             StringAtom(itemsize=20, shape=(), dflt=b'')
@@ -367,25 +408,29 @@ class Atom(metaclass=MetaAtom):
         shape = tuple(SizeType(i) for i in dtype.shape)
         if basedtype.names:
             raise ValueError(
-                "compound data types are not supported: %r" % dtype
+                f"compound data types are not supported: {dtype!r}"
             )
         if basedtype.shape != ():
-            raise ValueError("nested data types are not supported: %r" % dtype)
+            raise ValueError(f"nested data types are not supported: {dtype!r}")
         if basedtype.kind == "S":  # can not reuse something like 'string80'
             itemsize = basedtype.itemsize
             return cls.from_kind("string", itemsize, shape, dflt)
-        elif basedtype.kind == "U":
+        if basedtype.kind == "U":
             # workaround for unicode type (standard string type in Python 3)
             warnings.warn(
                 "support for unicode type is very limited, and "
                 "only works for strings that can be cast as ascii",
                 FlavorWarning,
+                stacklevel=2,
             )
             itemsize = basedtype.itemsize // 4
             assert (
                 str(itemsize) in basedtype.str
             ), "something went wrong in handling unicode."
             return cls.from_kind("string", itemsize, shape, dflt)
+        if basedtype.kind == "M":
+            unit = basedtype.name[len("datetime64[") : -1]
+            return DateTime64Atom(unit, shape, dflt)
         # Most NumPy types have direct correspondence with PyTables types.
         return cls.from_type(basedtype.name, shape, dflt)
 
@@ -399,9 +444,9 @@ class Atom(metaclass=MetaAtom):
         shape and dflt arguments, respectively::
 
             >>> Atom.from_type('bool')
-            BoolAtom(shape=(), dflt=False)
+            BoolAtom(shape=(), dflt=np.False_)
             >>> Atom.from_type('int16', shape=(2, 2))
-            Int16Atom(shape=(2, 2), dflt=0)
+            Int16Atom(shape=(np.int64(2), np.int64(2)), dflt=np.int16(0))
             >>> Atom.from_type('string40', dflt='hello')
             Traceback (most recent call last):
             ...
@@ -433,11 +478,11 @@ class Atom(metaclass=MetaAtom):
         a default item size::
 
             >>> Atom.from_kind('int', itemsize=2, shape=(2, 2))
-            Int16Atom(shape=(2, 2), dflt=0)
+            Int16Atom(shape=(np.int64(2), np.int64(2)), dflt=np.int16(0))
             >>> Atom.from_kind('int', shape=(2, 2))
-            Int32Atom(shape=(2, 2), dflt=0)
+            Int32Atom(shape=(np.int64(2), np.int64(2)), dflt=np.int32(0))
             >>> Atom.from_kind('int', shape=1)
-            Int32Atom(shape=(1,), dflt=0)
+            Int32Atom(shape=(np.int64(1),), dflt=np.int32(0))
             >>> Atom.from_kind('string', dflt=b'hello')
             Traceback (most recent call last):
             ...
@@ -463,16 +508,16 @@ class Atom(metaclass=MetaAtom):
         # This incompatibility detection may get out-of-date and is
         # too hard-wired, but I couldn't come up with something
         # smarter.  -- Ivan (2007-02-08)
-        if kind in ["enum"]:
+        if kind in ["datetime", "enum"]:
             raise ValueError(
-                "the ``%s`` kind is not supported; "
-                "please use the appropriate constructor" % kind
+                f"the ``{kind}`` kind is not supported; "
+                "please use the appropriate constructor"
             )
         # If no `itemsize` is given, try to get the default type of the
         # kind (which has a fixed item size).
         if itemsize is None:
             if kind not in deftype_from_kind:
-                raise ValueError("no default item size for kind ``%s``" % kind)
+                raise ValueError(f"no default item size for kind ``{kind}``")
             type_ = deftype_from_kind[kind]
             kind, itemsize = split_type(type_)
         kdata = atom_map[kind]
@@ -546,12 +591,6 @@ class Atom(metaclass=MetaAtom):
     def __ne__(self, other: Atom) -> bool:
         return not self.__eq__(other)
 
-    # XXX: API incompatible change for PyTables 3 line
-    # Overriding __eq__ blocks inheritance of __hash__ in 3.x
-    # def __hash__(self):
-    #    return hash((self.__class__, self.type, self.shape, self.itemsize,
-    #                 self.dflt))
-
     def copy(self, **override) -> Atom:
         """Get a copy of the atom, possibly overriding some arguments.
 
@@ -561,14 +600,14 @@ class Atom(metaclass=MetaAtom):
             >>> atom1 = Int32Atom(shape=12)
             >>> atom2 = atom1.copy()
             >>> print(atom1)
-            Int32Atom(shape=(12,), dflt=0)
+            Int32Atom(shape=(np.int64(12),), dflt=np.int32(0))
             >>> print(atom2)
-            Int32Atom(shape=(12,), dflt=0)
+            Int32Atom(shape=(np.int64(12),), dflt=np.int32(0))
             >>> atom1 is atom2
             False
             >>> atom3 = atom1.copy(shape=(2, 2))
             >>> print(atom3)
-            Int32Atom(shape=(2, 2), dflt=0)
+            Int32Atom(shape=(np.int64(2), np.int64(2)), dflt=np.int32(0))
             >>> atom1.copy(foobar=42) #doctest: +ELLIPSIS
             Traceback (most recent call last):
             ...
@@ -621,10 +660,10 @@ def _abstract_atom_init(
         assert self.kind in atom_map
         try:
             atomclass = atom_map[self.kind][itemsize]
-        except KeyError:
+        except KeyError as exc:
             raise _invalid_itemsize_error(
                 self.kind, itemsize, atom_map[self.kind]
-            )
+            ) from exc
         self.__class__ = atomclass
         atomclass.__init__(self, shape, dflt)
 
@@ -644,7 +683,7 @@ class StringAtom(Atom):  # type: ignore[misc]
 
     @property  # type: ignore[misc]
     def itemsize(self) -> int:  # type: ignore[override]
-        """Size in bytes of a sigle item in the atom."""
+        """Size in bytes of a single item in the atom."""
         return self.dtype.base.itemsize
 
     def __init__(
@@ -678,9 +717,7 @@ class IntAtom(Atom):  # type: ignore[misc]
     signed: bool = True
     _deftype = "int32"
     _defvalue = 0
-    __init__ = _abstract_atom_init(
-        _deftype, _defvalue
-    )  # type: ignore[assignment]
+    __init__ = _abstract_atom_init(_deftype, _defvalue)  # type: ignore[assignment]
 
 
 class UIntAtom(Atom):  # type: ignore[misc]
@@ -690,9 +727,7 @@ class UIntAtom(Atom):  # type: ignore[misc]
     signed: bool = False
     _deftype = "uint32"
     _defvalue = 0
-    __init__ = _abstract_atom_init(
-        _deftype, _defvalue
-    )  # type: ignore[assignment]
+    __init__ = _abstract_atom_init(_deftype, _defvalue)  # type: ignore[assignment]
 
 
 class FloatAtom(Atom):  # type: ignore[misc]
@@ -701,9 +736,7 @@ class FloatAtom(Atom):  # type: ignore[misc]
     kind: str = "float"
     _deftype = "float64"
     _defvalue = 0.0
-    __init__ = _abstract_atom_init(
-        _deftype, _defvalue
-    )  # type: ignore[assignment]
+    __init__ = _abstract_atom_init(_deftype, _defvalue)  # type: ignore[assignment]
 
 
 class Int8Atom(IntAtom):  # type: ignore[misc]
@@ -797,6 +830,8 @@ if hasattr(np, "float16"):
         def __init__(self, shape: Shape = (), dflt: float = 0.0) -> None:
             Atom.__init__(self, "float16", shape, dflt)
 
+    __all__.append("Float16Atom")
+
 
 class Float32Atom(FloatAtom):  # type: ignore[misc]
     """Float 32 atom."""
@@ -829,6 +864,8 @@ if hasattr(np, "float96"):
         def __init__(self, shape: Shape = (), dflt: float = 0.0) -> None:
             Atom.__init__(self, "float96", shape, dflt)
 
+    __all__.append("Float96Atom")
+
 
 if hasattr(np, "float128"):
 
@@ -840,6 +877,8 @@ if hasattr(np, "float128"):
 
         def __init__(self, shape: Shape = (), dflt: float = 0.0) -> None:
             Atom.__init__(self, "float128", shape, dflt)
+
+    __all__.append("Float128Atom")
 
 
 class ComplexAtom(Atom):
@@ -860,11 +899,11 @@ class ComplexAtom(Atom):
     kind = "complex"
     _deftype = "complex128"
     _defvalue = 0j
-    _isizes = [8, 16]
+    _isizes = (8, 16)
 
     @property  # type: ignore[misc]
     def itemsize(self) -> int:  # type: ignore[override]
-        """Size in bytes of a sigle item in the atom."""
+        """Size in bytes of a single item in the atom."""
         return self.dtype.base.itemsize
 
     # Only instances have a `type` attribute, so complex types must be
@@ -873,21 +912,21 @@ class ComplexAtom(Atom):
     all_types.add("complex128")
     if hasattr(np, "complex192"):
         all_types.add("complex192")
-        _isizes.append(24)
+        _isizes = _isizes + (24,)
     if hasattr(np, "complex256"):
         all_types.add("complex256")
-        _isizes.append(32)
+        _isizes = _isizes + (32,)
 
     def __init__(
         self, itemsize: int, shape: Shape = (), dflt: Any = _defvalue
     ) -> None:
         if itemsize not in self._isizes:
             raise _invalid_itemsize_error("complex", itemsize, self._isizes)
-        self.type = "%s%d" % (self.kind, itemsize * 8)
+        self.type = f"{self.kind}{itemsize * 8}"
         Atom.__init__(self, self.type, shape, dflt)
 
 
-class _ComplexErrorAtom(ComplexAtom, metaclass=type):
+class _ComplexErrorAtom(ComplexAtom):
     """Reminds the user to stop using the old complex atom names."""
 
     def __init__(
@@ -904,8 +943,10 @@ class _ComplexErrorAtom(ComplexAtom, metaclass=type):
 Complex32Atom = Complex64Atom = Complex128Atom = _ComplexErrorAtom
 if hasattr(np, "complex192"):
     Complex192Atom = _ComplexErrorAtom
+    __all__.append("Complex192Atom")
 if hasattr(np, "complex256"):
     Complex256Atom = _ComplexErrorAtom
+    __all__.append("Complex256Atom")
 
 
 class TimeAtom(Atom):  # type: ignore[misc]
@@ -921,9 +962,7 @@ class TimeAtom(Atom):  # type: ignore[misc]
     kind: str = "time"
     _deftype = "time32"
     _defvalue: int | float = 0
-    __init__ = _abstract_atom_init(
-        _deftype, _defvalue
-    )  # type: ignore[assignment]
+    __init__ = _abstract_atom_init(_deftype, _defvalue)  # type: ignore[assignment]
 
 
 class Time32Atom(TimeAtom):  # type: ignore[misc]
@@ -938,7 +977,14 @@ class Time32Atom(TimeAtom):  # type: ignore[misc]
 
 
 class Time64Atom(TimeAtom):  # type: ignore[misc]
-    """Defines an atom of type time64."""
+    """Defines an atom of type time64.
+
+    Although values use ``float64`` in memory, the on-disk representation
+    stores integer seconds and microseconds. It cannot preserve NaN or
+    infinity. Use :class:`Float64Atom` instead when non-finite values are
+    needed, and keep the timestamp unit and epoch as application metadata.
+
+    """
 
     itemsize: int = 8
     type: str = "time64"  # noqa: A003
@@ -946,6 +992,85 @@ class Time64Atom(TimeAtom):  # type: ignore[misc]
 
     def __init__(self, shape: Shape = (), dflt: float = _defvalue) -> None:
         Atom.__init__(self, "float64", shape, dflt)
+
+
+class DateTime64Atom(Atom):
+    """Defines an atom of type datetime64.
+
+    It stores NumPy ``datetime64`` values without any loss: the whole range
+    of the type is supported, including dates before 1970 and ``NaT`` (*not a
+    time*).
+
+    The unit is mandatory.  It is any of the `NumPy datetime units`_, like
+    ``"D"``, ``"s"`` or ``"ns"``, or a multiple of them, like ``"25s"``::
+
+        >>> DateTime64Atom("D")
+        DateTime64Atom(unit='D', shape=(), dflt=np.datetime64('1970-01-01'))
+        >>> DateTime64Atom("M", dflt=np.datetime64("2000-01"))
+        DateTime64Atom(unit='M', shape=(), dflt=np.datetime64('2000-01'))
+
+    Besides ``datetime64`` values in any unit, it accepts integers, which are
+    taken as already being in the unit of the atom, and lists of
+    :mod:`datetime` objects, pandas timestamps or ``None`` (stored as
+    ``NaT``).  A :exc:`ValueError` is raised if a value can not be represented
+    exactly in the unit of the atom, and a :exc:`TypeError` for any other
+    type, including strings.
+
+    HDF5 has no equivalent datatype.  Values are stored as 64-bit integers,
+    and the unit goes in the ``DATETIME_UNIT`` attribute of the array.  Other
+    HDF5 applications, and versions of PyTables older than 3.12, see an array
+    of integers.
+
+    This atom can be used in :class:`Array`, :class:`CArray`, :class:`EArray`
+    and :class:`VLArray` datasets, but not in table columns yet.
+
+    .. note::
+
+       This class is provisional: its API may change in future versions.
+
+    .. _NumPy datetime units:
+       https://numpy.org/doc/stable/reference/arrays.datetime.html
+       #datetime-units
+
+    .. versionadded:: 3.12
+
+    """
+
+    kind: str = "datetime"
+    itemsize: int = 8
+    type: str = "datetime64"  # noqa: A003
+
+    def __init__(self, unit: str, shape: Shape = (), dflt: Any = 0) -> None:
+        try:
+            dtype = np.dtype(f"datetime64[{unit}]")
+            name, count = np.datetime_data(dtype)
+        except (TypeError, ValueError):
+            name, count = "generic", 1
+        if name == "generic" or count < 1:
+            raise ValueError(
+                f"invalid datetime unit: {unit!r}; "
+                "it must be a string like 'ns' or '25s'"
+            )
+        self.unit = name if count == 1 else f"{count}{name}"
+        """The unit of the values, a string like ``"ns"`` or ``"25s"``."""
+        if dflt is not None:
+            dflt = convert_datetime(dflt, dtype)
+        Atom.__init__(self, dtype, shape, dflt)
+
+    def __repr__(self) -> str:
+        return (
+            f"DateTime64Atom(unit={self.unit!r}, shape={self.shape}, "
+            f"dflt={self.dflt!r})"
+        )
+
+    def _is_equal_to_atom(self, atom: Atom) -> bool:
+        """Return True if the object is equal to the given `atom`."""
+        return self.dtype == atom.dtype and bool(
+            np.all(
+                (self.dflt == atom.dflt)
+                | (np.isnat(self.dflt) & np.isnat(atom.dflt))
+            )
+        )
 
 
 class EnumAtom(Atom):
@@ -1051,8 +1176,7 @@ class EnumAtom(Atom):
         """Check the `base` storage atom."""
         if base.kind == "enum":
             raise TypeError(
-                "can not use an enumerated atom "
-                "as a storage atom: %r" % base
+                f"can not use an enumerated atom as a storage atom: {base!r}"
             )
 
         # Check whether the storage atom can represent concrete values
@@ -1061,15 +1185,17 @@ class EnumAtom(Atom):
         pyvalues = [value for (name, value) in self.enum]
         try:
             npgenvalues = np.array(pyvalues)
-        except ValueError:
-            raise TypeError("concrete values are not uniformly-shaped")
+        except ValueError as exc:
+            raise TypeError(
+                "concrete values are not uniformly-shaped"
+            ) from exc
         try:
             npvalues = np.array(npgenvalues, dtype=basedtype.base)
-        except ValueError:
+        except ValueError as exc:
             raise TypeError(
                 "storage atom type is incompatible with "
                 "concrete values in the enumeration"
-            )
+            ) from exc
         if npvalues.shape[1:] != basedtype.shape:
             raise TypeError(
                 "storage atom shape does not match that of "
@@ -1146,20 +1272,9 @@ class EnumAtom(Atom):
         Atom.__init__(self, basedtype, shape, default)
 
     def __repr__(self) -> str:
-        return "EnumAtom(enum={!r}, dflt={!r}, base={!r}, shape={!r})".format(
-            self.enum,
-            self._defname,
-            self.base,
-            self.shape,
-        )
+        return f"EnumAtom(enum={self.enum!r}, dflt={self._defname!r}, base={self.base!r}, shape={self.shape!r})"
 
     __eq__ = _cmp_dispatcher("_is_equal_to_enumatom")
-
-    # XXX: API incompatible change for PyTables 3 line
-    # Overriding __eq__ blocks inheritance of __hash__ in 3.x
-    # def __hash__(self):
-    #    return hash((self.__class__, self.enum, self.shape, self.dflt,
-    #                 self.base))
 
 
 class ReferenceAtom(Atom):
@@ -1216,7 +1331,7 @@ class PseudoAtom:
     base: Atom
 
     def __repr__(self) -> str:
-        return "%s()" % self.__class__.__name__
+        return f"{self.__class__.__name__}()"
 
     def toarray(self, object_: Any) -> NoReturn:
         """Convert an `object_` into an array of base atoms."""
@@ -1234,10 +1349,9 @@ class _BufferedAtom(PseudoAtom):
 
     def toarray(self, object_: Any) -> np.ndarray:
         buffer_ = self._tobuffer(object_)
-        array = np.ndarray(
+        return np.ndarray(
             buffer=buffer_, dtype=self.base.dtype, shape=len(buffer_)
         )
-        return array
 
     def _tobuffer(self, object_: Any) -> NoReturn:
         """Convert an `object_` into a buffer."""
@@ -1335,7 +1449,21 @@ class VLUnicodeAtom(_BufferedAtom):
         length = len(array)
         if length == 0:
             return ""  # ``array.view('U0')`` raises a `TypeError`
-        return array.view("U%d" % length).item()
+        return array.view(f"U{length}").item()
+
+
+_object_unpickling_allowed = ContextVar(
+    "object_unpickling_allowed", default=False
+)
+
+
+@contextmanager
+def _allow_object_unpickling():
+    token = _object_unpickling_allowed.set(True)
+    try:
+        yield
+    finally:
+        _object_unpickling_allowed.reset(token)
 
 
 class ObjectAtom(_BufferedAtom):
@@ -1352,6 +1480,16 @@ class ObjectAtom(_BufferedAtom):
     always return Python objects. You can regard object atoms as an easy way to
     save an arbitrary number of generic Python objects in a VLArray dataset.
 
+    .. warning::
+
+        Writing object atoms issues :exc:`PickleSecurityWarning`, because the
+        resulting data requires unpickling to be read.
+
+        Reading object atoms requires unpickling and remains enabled by
+        default in PyTables 3.12.  Open untrusted files with
+        ``allow_pickle=False``.  Never enable unpickling for files from
+        untrusted sources.
+
     """
 
     kind = "object"
@@ -1361,14 +1499,22 @@ class ObjectAtom(_BufferedAtom):
     def _tobuffer(self, object_: object) -> bytes:
         return pickle.dumps(object_, pickle.HIGHEST_PROTOCOL)
 
-    def fromarray(self, array: np.ndarray) -> Any | None:
+    def fromarray(
+        self, array: np.ndarray, *, allow_pickle: bool | None = None
+    ) -> Any | None:
         """Deserialize data contained in the input array.
 
         A Python object is returned.
+
+        The *allow_pickle* argument must be true before the input is loaded.
+        Direct calls deny loading by default; :class:`VLArray` applies the
+        policy of its file handle.
         """
         # We have to check for an empty array because of a possible
         # bug in HDF5 which makes it claim that a dataset has one
         # record when in fact it is empty.
         if array.size == 0:
             return None
-        return pickle.loads(array.tobytes())
+        if allow_pickle is None:
+            allow_pickle = _object_unpickling_allowed.get()
+        return pickle.loads(array.tobytes(), allow_pickle=allow_pickle)

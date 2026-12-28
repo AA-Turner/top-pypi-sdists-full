@@ -3,7 +3,7 @@ which sees the owner's other repos, and written with the token the link's repos 
 
 import functools
 import json
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import quote
@@ -11,13 +11,12 @@ from urllib.parse import quote
 from shipmill.domain.errors import ShipmillError
 from shipmill.domain.items import item_marks, readings
 from shipmill.domain.items.chain import ChainItem, linked
-from shipmill.domain.items.change import Labelled, Linked, Rewritten, Unlinked
+from shipmill.domain.items.change import Linked, Rewritten, Unlinked
 from shipmill.domain.items.item_text import app_texts, comment_id, holding_waits, issue_waits, own_waits
 from shipmill.domain.items.kind import Kind
-from shipmill.domain.items.label import LabelName
 from shipmill.domain.items.label_registry import GOAL_PLAN
 from shipmill.domain.items.link import LinkKind
-from shipmill.domain.items.relations import Linkable, OwnWait
+from shipmill.domain.items.relations import ItemUnread, Linkable, OwnWait
 from shipmill.domain.items.relations import RelationFailed as RelationFailed
 from shipmill.domain.marks import plan_marks
 from shipmill.domain.reference import ItemRef
@@ -33,6 +32,8 @@ PAGE = 100
 REFUSED = frozenset({"UNPROCESSABLE", "FORBIDDEN"})
 """The errors by which the forge declines one relation; any other but NOT_FOUND fails the call"""
 NOT_FOUND = "NOT_FOUND"
+UNREADABLE = frozenset({NOT_FOUND, "FORBIDDEN"})
+"""The errors by which the forge keeps an item from a token"""
 
 ITEM = f"""
 query($owner: String!, $name: String!, $number: Int!) {{
@@ -77,12 +78,10 @@ REMOVE = {
 @dataclass(frozen=True, slots=True)
 class Reach:
     """The tokens a link goes through: `writer` for its writes, and for its reads the host's login, but
-    each repo of `tokens`, by its name in lower case, through that writer's own. `blockers` are the
-    repos whose tokens may show a blocker the host's login can't see"""
+    each repo of `tokens`, by its name in lower case, through that writer's own"""
 
     writer: Writer
     tokens: Mapping[str, Writer] = field(default_factory=dict)
-    blockers: Mapping[str, Writer] = field(default_factory=dict)
 
     @classmethod
     def of(
@@ -90,9 +89,8 @@ class Reach:
     ) -> Reach:
         """The tokens of a link from the checkout of the writer's repo. In a product's home, the coordinator
         reads a listed repo with the App's token over its owner's listed repos, which covers the home of the
-        same owner too, and writes with it where either item is in one it covers. Every link of a home's own
-        issue asks that token for a blocker the host's login doesn't show"""
-        if product is None or not product.repos:
+        same owner too, and writes with it where either item is in one it covers"""
+        if product is None or not product.repos or not coordinated:
             return cls(writer)
         item, other = link
         home = writer.repo
@@ -103,15 +101,11 @@ class Reach:
                 owners[owner] = writer.over(repo, product.coordinated(repo, writer.command), home)
         tokens = {repo.casefold(): owners[_owner(repo)] for repo in product.repos}
         same = owners.get(_owner(home))
-        at_home = item.repo.casefold() == home.casefold()
-        blockers = {repo: token for repo, token in tokens.items() if token is same} if at_home else {}
-        if not coordinated:
-            return cls(writer, blockers=blockers)
         writes = tokens.get(item.repo.casefold())
         if writes is None:
             covering = tokens.get(other.repo.casefold())
             writes = covering if covering is not None and covering is same else writer
-        return cls(writes, tokens, blockers)
+        return cls(writes, tokens)
 
     def reads(self, ref: ItemRef) -> Runner:
         own = self.token(ref)
@@ -132,6 +126,7 @@ class Relations(ItemHub):
     def __init__(self, reach: Reach, bot_login: str | None = None) -> None:
         super().__init__(reach.writer)
         self._reach = reach
+        self._as_writer: set[str] = set()
         self._given = bot_login
         self.app = functools.cache(self._app)
 
@@ -142,20 +137,30 @@ class Relations(ItemHub):
 
     # -- reads ---------------------------------------------------------------------------------------
 
-    def item(self, ref: ItemRef) -> Linkable:
-        run = self._reach.reads(ref)
+    def item(self, ref: ItemRef, *, as_writer: bool = False) -> Linkable:
+        if as_writer:
+            self._as_writer.add(ref.repo.casefold())
+        run = self._reads(ref)
         owner, _, name = ref.repo.partition("/")
         answer = run(ITEM, {"owner": owner, "name": name, "number": ref.number})
         errors = answer.get("errors") or []
         if errors:
-            missing = all(isinstance(e, dict) and e.get("type") == NOT_FOUND for e in errors)
-            raise ShipmillError(f"{'no issue' if missing else 'reading'} {ref}: {first_line(errors)}")
+            types = {e.get("type") if isinstance(e, dict) else None for e in errors}
+            said = f"{'no issue' if types == {NOT_FOUND} else 'reading'} {ref}: {first_line(errors)}"
+            raise ItemUnread(said) if types <= UNREADABLE else ShipmillError(said)
         repository = (answer.get("data") or {}).get("repository") or {}
         node = repository.get("issueOrPullRequest")
         if node is None:
-            raise ShipmillError(f"no issue {ref}")
+            raise ItemUnread(f"no issue {ref}")
         complete_thread(node, (owner, name), lambda query, names: run(query, dict(names)))
         return self._linkable(ItemRef(str(repository.get("nameWithOwner") or ref.repo), ref.number), node, repository)
+
+    def _reads(self, ref: ItemRef) -> Runner:
+        """What reads ref: the token that writes for a repo an item was once read with it in, else its reach's"""
+        return self._reach.writer.graphql if self._written(ref) else self._reach.reads(ref)
+
+    def _written(self, ref: ItemRef) -> bool:
+        return ref.repo.casefold() in self._as_writer
 
     def _linkable(self, ref: ItemRef, node: dict[str, Any], repository: Mapping[str, Any]) -> Linkable:
         owner, _, name = ref.repo.partition("/")
@@ -181,7 +186,6 @@ class Relations(ItemHub):
             open=node["state"] == "OPEN",
             private=repository.get("isPrivate") is True,
             body=body,
-            labels=labels,
             own=own,
             plan=kind is Kind.ISSUE and (GOAL_PLAN in labels or (own and plan_marks.plan(body) is not None)),
             pair=pair,
@@ -200,7 +204,8 @@ class Relations(ItemHub):
 
     def _blocking_reads(self, one: ItemRef, other: ItemRef) -> Runner:
         """The other's token sees a private blocker the host's login may not, where it covers one's repo"""
-        return self._reach.reads(other) if self._reach.covers(other) else self._reach.reads(one)
+        seen = self._written(other) or self._reach.covers(other)
+        return self._reads(other) if seen else self._reads(one)
 
     def _blockers(self, run: Runner, one: Linkable) -> frozenset[ItemRef]:
         found: set[ItemRef] = set()
@@ -220,18 +225,6 @@ class Relations(ItemHub):
             cursors.add(cursor)
             variables = {**variables, "cursor": cursor}
 
-    def unblocked(self, one: Linkable, wanted: Collection[ItemRef]) -> frozenset[ItemRef]:
-        left = set(wanted)
-        tokens = dict.fromkeys(self._reach.blockers.get(ref.repo.casefold()) for ref in wanted)
-        for run in (self._reach.reads(one.ref), *(token.graphql for token in tokens if token)):
-            if not left:
-                break
-            try:
-                left -= self._blockers(run, one)
-            except RelationFailed:
-                continue  # a forge without the relation holds none of them
-        return frozenset(left)
-
     def loop(self, one: Linkable, other: Linkable) -> tuple[ItemRef, ...] | None:
         """Walks what other waits on, the fewest steps first, by the holds `script chains show` reads;
         between two pull requests, by what open pull requests depend on. Each item is read once"""
@@ -245,8 +238,8 @@ class Relations(ItemHub):
         def read(refs: Sequence[ItemRef]) -> None:
             asked: dict[int, list[ItemRef]] = {}
             for ref in dict.fromkeys(ref for ref in refs if ref not in items):
-                token = self._reach.token(ref)
-                readers.setdefault(id(token), ChainReader(self._reach.reads(ref)))
+                token = self._reach.writer if self._written(ref) else self._reach.token(ref)
+                readers.setdefault(id(token), ChainReader(self._reads(ref)))
                 asked.setdefault(id(token), []).append(ref)
             for token_id, group in asked.items():
                 for ref, item in readers[token_id].read(group).items():
@@ -324,14 +317,6 @@ class Relations(ItemHub):
         route = f"repos/{ref.repo}/issues/comments/{comment}"
         self._writer.write(ref, ["api", route, "--silent", "-X", "DELETE"])
         return Rewritten(ref)
-
-    def mark(self, ref: ItemRef, label: str) -> Labelled:
-        self._writer.write(ref, ["api", f"{_issue(ref)}/labels", "--silent", "-X", "POST", "-f", f"labels[]={label}"])
-        return Labelled(ref, (LabelName(label),), ())
-
-    def unmark(self, ref: ItemRef, label: str) -> Labelled:
-        self._writer.write(ref, ["api", f"{_issue(ref)}/labels/{quote(label, safe='')}", "--silent", "-X", "DELETE"])
-        return Labelled(ref, (), (LabelName(label),))
 
 
 def _owner(repo: str) -> str:

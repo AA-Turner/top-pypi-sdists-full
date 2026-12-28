@@ -486,6 +486,23 @@ def location_of(job: dict, runner_names: set[str]) -> str:
     return "cloud"
 
 
+PLACES = ("pc", "machine", "cloud")  # arch:deterministic — this computer, the user's other machines, GitHub's own
+
+
+def place_of(job: dict, here: set[str] | None) -> str | None:
+    """The machine a job is on: ``pc``, ``machine``, ``cloud``, or None while no runner has taken it.
+
+    GitHub calls every runner of one's own self-hosted, so ``location_of`` files
+    them all under ``pc``. ``here`` holds the runners on this computer: one that
+    is not among them is on another machine. None means this computer's runners
+    are not known, and then the job stays under ``pc``.
+    """
+    where = job.get("location")
+    if where not in ("pc", "cloud") or not job.get("runner") or job.get("status") in _WAITING:
+        return None
+    return "machine" if where == "pc" and here is not None and job["runner"] not in here else where
+
+
 def lessons_kept(read_from: list[str]) -> bool:
     """Whether the repository keeps lessons where a new one is added: the lessons file or the lessons folder.
     A repository with neither has nothing to open; its first lesson starts the lessons file."""
@@ -567,8 +584,13 @@ def _local_hour(iso: str, tz_hour: Callable[[str], int] | None) -> int | None:
 
 
 def _today_job(job: dict, since: str | None) -> bool:
-    """A job counts for today unless it finished before midnight (its run started yesterday)."""
-    return not (since and job.get("completed") and job["completed"] < since)
+    """A job counts for today unless it never started or finished before midnight (its run started yesterday).
+
+    GitHub gives a job that only waits a start time too, so callers ask
+    ``place_of`` first: a job no runner took has no job time (2026-12-27: 20
+    waiting jobs read as 11 hours of work in the day's first 37 minutes).
+    """
+    return bool(job.get("started")) and not (since and job.get("completed") and job["completed"] < since)
 
 
 def _today_start(job: dict, since: str | None) -> str:
@@ -577,8 +599,11 @@ def _today_start(job: dict, since: str | None) -> str:
     return max(started, since) if since else started
 
 
-def place_stats(runs: list[dict], now_iso: str, tz_hour: Callable[[str], int] | None = None, since: str | None = None) -> dict:
-    """This PC vs GitHub cloud, from the jobs of today's runs that are known.
+def place_stats(
+    runs: list[dict], now_iso: str, tz_hour: Callable[[str], int] | None = None, since: str | None = None,
+    here: set[str] | None = None,
+) -> dict:
+    """This PC, the user's other machines and GitHub cloud (``place_of``), from the jobs of today's runs that are known.
 
     Per place: jobs, job minutes, passed / failed / cancelled jobs, median and
     90th-percentile job minutes, median seconds a job waited for a runner
@@ -586,11 +611,11 @@ def place_stats(runs: list[dict], now_iso: str, tz_hour: Callable[[str], int] | 
     names (matrix legs folded) and the latest finished jobs.
     """
     out: dict[str, Any] = {}
-    for where in ("pc", "cloud"):
+    for where in PLACES:
         jobs = [
             {**j, "workflow": r.get("name"), "run_url": r.get("url"), "prs": r.get("prs") or []}
             for r in runs for j in (r.get("jobs") or [])
-            if j.get("location") == where and j.get("started") and _today_job(j, since)
+            if place_of(j, here) == where and _today_job(j, since)
         ]
         durations = [_minutes(_today_start(j, since), j.get("completed") or now_iso) for j in jobs]
         finished = [j for j in jobs if j.get("status") == "completed"]
@@ -639,21 +664,24 @@ def place_stats(runs: list[dict], now_iso: str, tz_hour: Callable[[str], int] | 
     return out
 
 
-def summarize_today(runs: list[dict], since: str, now_iso: str, tz_hour: Callable[[str], int] | None = None) -> dict:
-    """Today's totals, job time by location and per-workflow rows."""
+def summarize_today(
+    runs: list[dict], since: str, now_iso: str, tz_hour: Callable[[str], int] | None = None, here: set[str] | None = None,
+) -> dict:
+    """Today's totals, job time by place (``place_of``) and per-workflow rows."""
     finished = [r for r in runs if r["status"] == "completed"]
     counted = [r for r in finished if r.get("conclusion") not in _NOT_COUNTED]
     passed = sum(1 for r in counted if r.get("conclusion") == "success")
-    loc = {"pc": {"minutes": 0.0, "jobs": 0}, "cloud": {"minutes": 0.0, "jobs": 0}}
+    loc: dict[str, dict] = {where: {"minutes": 0.0, "jobs": 0} for where in PLACES}
     runs_with_jobs = 0
     by_wf: dict[Any, dict] = {}
     for r in runs:
         w = by_wf.setdefault(r.get("workflow_id"), {
             "workflow_id": r.get("workflow_id"), "name": r.get("name"), "runs": 0, "passed": 0, "failed": 0,
-            "running": 0, "durations": [], "jobs_at": {"pc": set(), "cloud": set()}, "last": None,
+            "running": 0, "durations": [], "jobs_at": {where: set() for where in PLACES}, "last": None,
         })
         w["runs"] += 1
-        if r["status"] != "completed":
+        # A run is running while one of its jobs is; one whose jobs all wait is not. Jobs not read: GitHub's word.
+        if any(j.get("status") == "in_progress" for j in r["jobs"]) if r.get("jobs") else r["status"] == "in_progress":
             w["running"] += 1
         elif r.get("conclusion") == "success":
             w["passed"] += 1
@@ -666,12 +694,12 @@ def summarize_today(runs: list[dict], since: str, now_iso: str, tz_hour: Callabl
         if r.get("jobs") is not None:
             runs_with_jobs += 1
             for j in r["jobs"]:
-                where = j.get("location")
-                if where not in ("pc", "cloud"):
+                where = place_of(j, here)
+                if where is None:
                     continue
                 # "unit-tests (4)" is one matrix leg of "unit-tests": name the job once.
                 w["jobs_at"][where].add(re.sub(r"\s*\([^)]*\)$", "", str(j.get("name") or "")))
-                if j.get("started") and _today_job(j, since):
+                if _today_job(j, since):
                     loc[where]["jobs"] += 1
                     loc[where]["minutes"] += _minutes(_today_start(j, since), j.get("completed") or now_iso)
     workflows = sorted(
@@ -691,7 +719,7 @@ def summarize_today(runs: list[dict], since: str, now_iso: str, tz_hour: Callabl
         "failed": len(counted) - passed, "success_rate": (passed / len(counted)) if counted else None,
         "locations": {k: {"minutes": round(v["minutes"], 1), "jobs": v["jobs"]} for k, v in loc.items()},
         "runs_with_jobs": runs_with_jobs, "workflows": workflows,
-        "places": place_stats(runs, now_iso, tz_hour, since),
+        "places": place_stats(runs, now_iso, tz_hour, since, here),
     }
 
 
@@ -1200,6 +1228,12 @@ class CiSource:
         self._history: dict[str, dict[int, dict]] = {}
         self._history_at: dict[str, float] = {}
         self._today_runs: dict[str, list[dict]] = {}
+        # repo -> what its today was last counted from (runs, midnight, local hour) and the runners then known
+        # to be here, so it is counted again when this computer's runners are read or change.
+        self._today_from: dict[str, tuple[list[dict], str, Callable[[str], int], set[str] | None]] = {}
+        # (runner name, its repository or organisation) of every runner seen on this computer since the start.
+        # It keeps the ones that went away: their jobs earlier today still ran here.
+        self._seen_here: set[tuple[str, str]] = set()
         # path -> (blob id, entries, None when read, else why it is left out: "large", "unreadable", "budget"
         # or "retry", a REST read that failed and is tried again on the next listing)
         self._lesson_files: dict[str, dict[str, tuple[str, list[dict], str | None]]] = {}
@@ -1642,8 +1676,28 @@ class CiSource:
             self._completed_updated[(repo, int(run["id"]))] = run.get("updated")
         if st.get("today") is None and stored:
             slim = [{**run, "jobs": jobs} for run, jobs in stored if (run.get("updated") or "") >= since]
-            st["today"] = summarize_today(slim, since, self._now().isoformat(), tz_hour)
+            self._count_today(st, slim, since, tz_hour)
             st["typicals"] = job_typicals(slim)
+
+    def _runners_here(self, repo: str) -> set[str] | None:
+        """Names of this computer's runners that may take the repository's jobs; None when they are not known."""
+        local = self.local
+        if local is None or any(not s.get("name") for s in local.get("slots") or []):
+            return None
+        if any(not u.get("kept") for u in local.get("unread") or []):
+            return None  # a runner source was not read and nothing stands in for it
+        return {name for name, serves in self._seen_here if not serves or slot_relation({"repo": serves}, repo)}
+
+    def _count_today(self, st: dict, runs: list[dict], since: str, tz_hour: Callable[[str], int]) -> None:
+        here = self._runners_here(st["repo"])
+        self._today_from[st["repo"]] = (runs, since, tz_hour, here)
+        st["today"] = summarize_today(runs, since, self._now().isoformat(), tz_hour, here)
+
+    def _place_today_again(self) -> None:
+        """Count today again where this computer's runners are not the ones it was counted with."""
+        for repo, (runs, since, tz_hour, here) in list(self._today_from.items()):
+            if repo in self.repos and self._runners_here(repo) != here:
+                self._count_today(self.repos[repo], runs, since, tz_hour)
 
     async def poll_live(self, repo: str) -> None:
         async def go(st: dict) -> None:
@@ -1733,7 +1787,7 @@ class CiSource:
                 for r in runs
             ]
             self._today_runs[repo] = slim
-            st["today"] = summarize_today(slim, since, now.isoformat(), tz_hour)
+            self._count_today(st, slim, since, tz_hour)
             st["typicals"] = job_typicals(slim)
             self._estimate(st)
             today_ids = {(repo, r["id"]) for r in runs}
@@ -2551,6 +2605,10 @@ class CiSource:
             self.local = await self._with_machine_agent_runners(self.local)
             self.local_error = None
             self._local_at = self._now().isoformat()
+            # A distribution that stopped is not read any more, but its last read still names its runners.
+            reads = [self.local or {}, *(last.get("probe") or {} for last in self._wsl_last.values())]
+            self._seen_here |= {(s["name"], s.get("repo") or "") for r in reads for s in r.get("slots") or [] if s.get("name")}
+            self._place_today_again()
         except Exception as exc:  # noqa: BLE001
             # The previous read stays, and snapshot() marks it not current.
             self.local_error = str(exc)[:300]

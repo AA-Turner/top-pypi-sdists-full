@@ -183,6 +183,29 @@ async def run_policy_loop(
     history = getattr(policy, "observation_history", None)
     if history is not None:
         history.clear()
+    seen_reset_gen = int(getattr(policy, "_reset_gen", 0))
+
+    async def sync_policy_reset(action_index: int) -> None:
+        nonlocal action_queue, pending, last_action, hold_latch, held_since, seen_reset_gen
+        current_gen = int(getattr(policy, "_reset_gen", 0))
+        if current_gen == seen_reset_gen:
+            return
+        seen_reset_gen = current_gen
+        if pending is not None:
+            if not pending.task.done():
+                pending.task.cancel()
+                await asyncio.gather(pending.task, return_exceptions=True)
+            pending = None
+        action_queue = ActionBuffer(next_action_step=action_index)
+        planner.reset()
+        executed_history.clear()
+        action_history.clear()
+        accepted_events.clear()
+        hold_latch = None
+        held_since = None
+        last_action = None
+        if history is not None:
+            history.clear()
 
     async def observe_for_history(action_index: int) -> None:
         """Observe on the ticks before a planned request, for its history frames. A measured
@@ -272,6 +295,7 @@ async def run_policy_loop(
             task=task,
             rtc_context=rtc_context,
             submitted_at_ns=submitted_at_ns,
+            reset_gen=seen_reset_gen,
         )
 
     def can_replan() -> bool:
@@ -346,8 +370,14 @@ async def run_policy_loop(
     async def finish_ready_request() -> None:
         nonlocal pending
         if pending is not None and pending.task.done():
-            accepted_events.append(accept(pending, pending.task.result()))
+            req = pending
             pending = None
+            if req.reset_gen != seen_reset_gen:
+                with suppress(BaseException):
+                    req.task.result()
+                _record_stats(policy, stale_chunks_dropped=1)
+                return
+            accepted_events.append(accept(req, req.task.result()))
 
     def emit_accepted_events() -> None:
         events = tuple(accepted_events)
@@ -437,6 +467,7 @@ async def run_policy_loop(
         for action_index in (count() if max_actions is None else range(max_actions)):
             if strategy.real_time:
                 await _sleep_until(action_started + (action_index * period_s))
+            await sync_policy_reset(action_index)
             await finish_ready_request()
             if (
                 planner.eager_refill
@@ -1258,6 +1289,12 @@ class _ReplanPlanner:
             usable_for_slack=True,
         )
 
+    def reset(self) -> None:
+        """Clear per-plan chunk receipts and staleness streaks on policy reset."""
+        self._last_chunk_receipt = None
+        self._stale_in_a_row = 0
+        self._last_rtc_merge_telemetry = None
+
 # On a new instruction, the request in flight for the old one is dropped only when the plan
 # left covers this many round trips (the slowest of the last few): the server still finishes
 # the dropped inference before the new one, so the fresh chunk takes about two.
@@ -1272,6 +1309,7 @@ class _PendingRequest:
     task: asyncio.Task[ActionChunkResult]
     rtc_context: Any | None
     submitted_at_ns: int
+    reset_gen: int = 0
 
 
 @dataclass(frozen=True)
@@ -1466,6 +1504,7 @@ class AsyncActionController:
         self._held_last_command = False
         self._calibrated = False
         self._stale_first_chunks = 0
+        self._reset_gen = 0
         self._lock = asyncio.Lock()
 
     @property
@@ -1713,6 +1752,11 @@ class AsyncActionController:
         async with self._lock:
             await self._flush_plan()
 
+    async def reset(self) -> None:
+        """Flush all queued actions, in-flight requests, and plan history immediately."""
+        async with self._lock:
+            await self._flush_plan()
+
     def forget_request(self) -> None:
         """Drop a request that failed with a server answer, so the next step sends a new
         one instead of re-raising the same failure."""
@@ -1759,6 +1803,9 @@ class AsyncActionController:
             return None
         request = self._pending
         self._pending = None
+        if request.reset_gen != self._reset_gen:
+            _record_stats(self._policy, stale_chunks_dropped=1)
+            return None
         self._round_trips_s.append(max(0.0, time.monotonic_ns() - request.submitted_at_ns) / 1e9)
         if self._measured_bootstrap and not self._executed_history:
             anchor = _hold_position_action(
@@ -1929,6 +1976,7 @@ class AsyncActionController:
             ),
             rtc_context=rtc_context,
             submitted_at_ns=submitted_at_ns,
+            reset_gen=self._reset_gen,
         )
         self._requests_started += 1
         self._instruction_switched = False
@@ -2007,6 +2055,7 @@ class AsyncActionController:
         return time.monotonic() - self._last_step_at > horizon_s
 
     async def _flush_plan(self) -> None:
+        self._reset_gen += 1
         if self._pending is not None:
             if not self._pending.task.done():
                 self._pending.task.cancel()
@@ -2015,6 +2064,7 @@ class AsyncActionController:
         self._action_queue = ActionBuffer(
             next_action_step=self._action_queue.next_action_step
         )
+        self._planner.reset()
         self._latest_observation = None
         self._latest_observation_step = None
         self._latest_instruction = None
@@ -2025,13 +2075,21 @@ class AsyncActionController:
         self._first_dispatch_confirmed = False
         self._requests_started = 0
         self._hold_latch = None
+        self._held_last_command = False
         self._instruction_switched = False
         self._held_since = None
+        self._stale_first_chunks = 0
+        self._last_step_at = None
+        self._episode_begun = False
         if self._action_history is not None:
             self._action_history.clear()
         self._latest_action_history = ()
         self._ahead = None
+        self._ahead_landed_at = None
         self._round_trips_s.clear()
+        history = getattr(self._policy, "observation_history", None)
+        if history is not None:
+            history.clear()
 
     async def _maybe_calibrate(self, *, instruction: str, timeout_s: float) -> None:
         if self._skip_calibration:

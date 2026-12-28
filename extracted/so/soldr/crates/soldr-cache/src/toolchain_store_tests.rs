@@ -245,6 +245,7 @@ fn link_toolchain_dir_aborts_remaining_files_on_cross_device_error() {
     let (stats, completed) = link_toolchain_dir_with_inodes(
         &store,
         &tc,
+        VolumeKind::Writable,
         &mut known_inodes,
         &mut failing_hasher,
         &|| false,
@@ -413,4 +414,221 @@ fn home_use_stamps_are_seen_by_every_root_sharing_the_home() {
         week,
         now + week + week
     ));
+}
+
+/// soldr#5193: a toolchain on overlayfs (the runner-home base's read-only
+/// lower) or a read-only volume is never hardlinked into the store, because
+/// `link(2)` would copy every file up into the job's RAM upper.
+#[test]
+fn toolchains_on_overlay_or_read_only_volumes_are_never_hardlinked() {
+    for kind in [VolumeKind::CopyOnWriteOverlay, VolumeKind::ReadOnly] {
+        let root = kernal_api::fs::TemporaryDirectory::new().unwrap();
+        let store = root.path().join("store");
+        let toolchain = root.path().join("home/.rustup/toolchains/stable");
+        let rustc = toolchain.join("bin/rustc");
+        write(&rustc, b"shared-lower-rustc");
+
+        let stats = link_toolchain_dir_on(&store, &toolchain, kind);
+
+        assert_eq!(stats.read_only_toolchains, 1, "{kind:?}");
+        assert_eq!(stats.files, 0, "{kind:?}");
+        assert_eq!(stats.new_objects, 0, "{kind:?}");
+        assert_eq!(link_count(&rustc).unwrap(), 1, "{kind:?}");
+        assert!(!store.join("objects").exists(), "{kind:?}");
+    }
+}
+
+#[test]
+fn rustup_home_on_overlay_links_nothing() {
+    let root = kernal_api::fs::TemporaryDirectory::new().unwrap();
+    let store = root.path().join("store");
+    let home = root.path().join("rustup");
+    let rustc = home.join("toolchains/stable/bin/rustc");
+    write(&rustc, b"shared-lower-rustc");
+
+    TEST_VOLUME_KIND.with(|kind| kind.set(VolumeKind::CopyOnWriteOverlay));
+    let stats = link_rustup_home(&store, &home);
+    TEST_VOLUME_KIND.with(|kind| kind.set(VolumeKind::Writable));
+
+    assert_eq!(stats.read_only_toolchains, 1);
+    assert_eq!(link_count(&rustc).unwrap(), 1);
+    assert!(!store.join("objects").exists());
+}
+
+#[test]
+fn writable_toolchains_are_still_deduplicated() {
+    let root = kernal_api::fs::TemporaryDirectory::new().unwrap();
+    let store = root.path().join("store");
+    let toolchain = root.path().join("home/.rustup/toolchains/stable");
+    let rustc = toolchain.join("bin/rustc");
+    write(&rustc, b"writable-rustc");
+
+    let stats = link_toolchain_dir_on(&store, &toolchain, VolumeKind::Writable);
+
+    assert_eq!(stats.read_only_toolchains, 0);
+    assert_eq!(stats.new_objects, 1);
+    assert_eq!(link_count(&rustc).unwrap(), 2);
+}
+
+/// The soldr <-> host contract (`contracts/soldr-host-contract.v1.json`,
+/// `rules.hardlink`) says which volume kinds a toolchain may be hardlinked
+/// from. gh-runner's shared toolchain lower and runner-home overlay rely on
+/// it: every kind outside `link_from` must link nothing.
+#[test]
+fn hardlinking_follows_the_host_contract_link_from_rule() {
+    const CONTRACT: &str = include_str!("../../../contracts/soldr-host-contract.v1.json");
+    let contract: serde_json::Value = serde_json::from_str(CONTRACT).expect("contract parses");
+    let names = |key: &str| -> Vec<String> {
+        contract["rules"]["hardlink"][key]
+            .as_array()
+            .expect("string list")
+            .iter()
+            .map(|v| v.as_str().expect("string").to_owned())
+            .collect()
+    };
+    let link_from = names("link_from");
+    let all = [
+        VolumeKind::Writable,
+        VolumeKind::CopyOnWriteOverlay,
+        VolumeKind::ReadOnly,
+    ];
+    // Exhaustive: a new VolumeKind fails to compile here until the contract
+    // (soldr-fetch host_contract::volume_kind_name) names it.
+    let wire = |kind: VolumeKind| match kind {
+        VolumeKind::Writable => "writable",
+        VolumeKind::CopyOnWriteOverlay => "copy-on-write-overlay",
+        VolumeKind::ReadOnly => "read-only",
+    };
+    assert_eq!(
+        names("volume_kinds"),
+        all.iter().map(|k| wire(*k).to_owned()).collect::<Vec<_>>()
+    );
+    for kind in all {
+        let root = kernal_api::fs::TemporaryDirectory::new().unwrap();
+        let store = root.path().join("store");
+        let toolchain = root.path().join("home/.rustup/toolchains/stable");
+        let rustc = toolchain.join("bin/rustc");
+        write(&rustc, b"contract-rustc");
+
+        let stats = link_toolchain_dir_on(&store, &toolchain, kind);
+
+        let allowed = link_from.iter().any(|name| name == wire(kind));
+        assert_eq!(link_count(&rustc).unwrap() > 1, allowed, "{kind:?}");
+        assert_eq!(stats.read_only_toolchains == 1, !allowed, "{kind:?}");
+    }
+}
+
+/// soldr#5571: concurrent cold-store linking of identical files must recover
+/// from `AlreadyExists` races by deduplicating instead of skipping files, and
+/// sibling temp filenames must never collide across threads in one process.
+#[test]
+fn concurrent_cold_store_linking_deduplicates_without_skipping() {
+    let root = kernal_api::fs::TemporaryDirectory::new().unwrap();
+    let store = root.path().join("store");
+    let thread_count = 8usize;
+    let file_count = 24usize;
+
+    let mut homes = Vec::with_capacity(thread_count);
+    for worker in 0..thread_count {
+        let home = root.path().join(format!("home-{worker}"));
+        let tc = home.join("toolchains/1.99.0");
+        for idx in 0..file_count {
+            write(
+                &tc.join(format!("bin/tool-{idx}")),
+                format!("shared-payload-{idx}").as_bytes(),
+            );
+        }
+        homes.push(home);
+    }
+
+    let barrier = std::sync::Arc::new(std::sync::Barrier::new(thread_count));
+    let mut handles = Vec::with_capacity(thread_count);
+    for home in &homes {
+        let store = store.clone();
+        let home = home.clone();
+        let barrier = std::sync::Arc::clone(&barrier);
+        handles.push(std::thread::spawn(move || {
+            barrier.wait();
+            link_rustup_home(&store, &home)
+        }));
+    }
+
+    let mut total_new = 0u64;
+    let mut total_dedup = 0u64;
+    let mut total_skipped = 0u64;
+    for handle in handles {
+        let stats = handle.join().unwrap();
+        total_new += stats.new_objects;
+        total_dedup += stats.deduplicated_files;
+        total_skipped += stats.skipped_files;
+    }
+
+    assert_eq!(
+        total_skipped, 0,
+        "AlreadyExists races must deduplicate instead of incrementing skipped_files"
+    );
+    assert_eq!(total_new, file_count as u64);
+    assert_eq!(total_dedup, ((thread_count - 1) * file_count) as u64);
+    for idx in 0..file_count {
+        let baseline = homes[0].join(format!("toolchains/1.99.0/bin/tool-{idx}"));
+        for home in &homes[1..] {
+            let other = home.join(format!("toolchains/1.99.0/bin/tool-{idx}"));
+            assert!(
+                same(&baseline, &other),
+                "worker file {other:?} must share inode with {baseline:?}"
+            );
+        }
+    }
+}
+
+/// soldr#5571: `detach_shared_record` must return an error when link count
+/// cannot be read, and `walk_toolchain_dir` must count detach failures in
+/// `skipped_files` instead of silently swallowing them.
+#[test]
+fn detach_shared_record_surfaces_errors_instead_of_swallowing() {
+    let root = kernal_api::fs::TemporaryDirectory::new().unwrap();
+    let missing = root.path().join("does-not-exist");
+    let err = detach_shared_record(&missing)
+        .expect_err("unreadable link_count must fail closed instead of returning Ok(false)");
+    assert_eq!(err.kind(), io::ErrorKind::NotFound);
+
+    let store = root.path().join("store");
+    let name = "toolchains/1.85.0-x86_64-unknown-linux-gnu";
+    let a = root.path().join("home-a").join(name);
+    let b = root.path().join("home-b").join(name);
+    let record_a = a.join("lib/rustlib/components");
+    let record_b = b.join("lib/rustlib/components");
+    write(&record_a, b"rustc-x86_64\n");
+    std::fs::create_dir_all(b.join("lib/rustlib")).unwrap();
+    std::fs::hard_link(&record_a, &record_b).unwrap();
+
+    let rustlib_dir = a.join("lib/rustlib");
+    crate::platform::fs::permissions::restore_mode(&rustlib_dir, Some(0o555)).unwrap();
+    let read_only = std::fs::write(rustlib_dir.join("probe"), b"x").is_err();
+    let stats = read_only.then(|| link_rustup_home(&store, &root.path().join("home-a")));
+    crate::platform::fs::permissions::restore_mode(&rustlib_dir, Some(0o755)).unwrap();
+
+    if let Some(stats) = stats {
+        assert_eq!(stats.detached_records, 0);
+        assert_eq!(
+            stats.skipped_files, 1,
+            "failed detach_shared_record must be counted in skipped_files"
+        );
+    }
+}
+
+/// soldr#5571: sibling temp filenames include a process-wide atomic sequence
+/// counter alongside PID so same-process threads never collide on temp paths.
+#[test]
+fn sibling_temp_paths_are_unique_across_calls_in_same_process() {
+    let target = Path::new("/tmp/toolchain/bin/rustc");
+    let store_a = sibling_temp_path(target, "soldr-store");
+    let store_b = sibling_temp_path(target, "soldr-store");
+    let detach_a = sibling_temp_path(target, "soldr-detach");
+    let detach_b = sibling_temp_path(target, "soldr-detach");
+
+    assert_ne!(store_a, store_b);
+    assert_ne!(detach_a, detach_b);
+    assert_eq!(store_a.parent(), target.parent());
+    assert_eq!(detach_a.parent(), target.parent());
 }

@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: stockstats
-Version: 0.6.16
+Version: 0.6.17
 Summary: DataFrame with inline stock statistics support.
 Author-email: Cedric Zhuang <jealous@163.com>
 License-Expression: BSD-3-Clause
@@ -133,7 +133,7 @@ print(df[['boll', 'boll_ub', 'boll_lb']].tail())
 golden_cross = df['close_10_sma_xu_close_50_sma']  # 10 SMA crosses above 50 SMA
 
 # comparison operators
-overbought = df['rsi_ge_70']  # True when RSI >= 70
+overbought = df['rsi_ge_num_70']  # True when RSI >= 70
 ```
 
 ### Initialize all indicators with shortcuts
@@ -778,7 +778,7 @@ Examples:
 
 #### [CHOP - Choppiness Index](https://www.tradingview.com/education/choppinessindex/)
 
-The Choppiness Index determines if the market is choppy.
+The Choppiness Index determines if the market is choppy. The window must be at least 2.
 
 It has a parameter for window size. The default window is 14. Change it with
 `set_dft_window('chop', n)`.
@@ -1054,7 +1054,12 @@ Shift the column backward or forward. It takes 2 parameters:
 * the name of the column to shift
 * periods to shift, can be negative
 
-We fill the head and tail with the nearest data.
+The `_s` suffix repeats the first value for gaps at the start and the last
+value for gaps at the end, rather than introducing `NaN` values. For example,
+`close_-1_s` requests the previous close, and `close_2_s` requests the close
+two rows ahead. To leave those gaps as `NaN`, use pandas with the opposite
+offset sign: `df['close'].shift(1)` for the previous close or
+`df['close'].shift(-2)` for the close two rows ahead.
 
 See the example below:
 
@@ -1105,6 +1110,10 @@ Examples:
 
 Use patterns `<A>_le_<B>`, `<A>_ge_<B>`, `<A>_lt_<B>`, `<A>_gt_<B>`,
 `<A>_eq_<B>`, `<A>_ne_<B>` for comparing two columns.
+
+`<B>` can also be a plain number, for example `rsi_ge_70`, `close_gt_12.5`
+or `macd_lt_-0.5`.  The cross patterns accept a number too, such as
+`rsi_xu_50` for RSI crossing up 50.
 
 #### Count of Non-Zero Value
 

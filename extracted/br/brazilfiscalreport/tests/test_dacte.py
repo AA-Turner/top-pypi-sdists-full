@@ -55,44 +55,37 @@ def test_dacte_multi_pages(tmp_path, load_dacte):
     assert_pdf_equal(dacte, pdf_path, tmp_path)
 
 
-def test_dacte_obs_nao_parte_palavra_entre_paginas(load_dacte):
+def test_dacte_obs_nao_parte_palavra_entre_paginas(load_xml):
     """O quadro OBSERVAÇÕES não corta uma palavra ao passar para a 2ª página.
 
-    O texto era partido em 350 caracteres fixos e saía "... exemplo 2 - S" em
-    uma página e "eguradora: ..." na outra. O corte passa a cair no último
-    espaço dentro do limite, sem perder nem repetir caractere.
+    O corte cai no último espaço do que cabe no quadro, sem perder nem repetir
+    caractere.
     """
-    dacte = load_dacte("dacte_test_multi_pages.xml")
-    obs = " ".join(dacte.obs_dacte_list)
-    resto = dacte.remaining_text
-    assert resto.startswith("Seguradora: 12345678901234")
-    assert obs.endswith(" " + resto)
-    inicio = obs[: -len(resto) - 1]
-    assert inicio.endswith("exemplo 2 -")
-    assert len(inicio) <= 350
-
-
-@pytest.mark.parametrize(
-    "texto, resto",
-    [
-        ("A" * 350, ""),
-        ("A" * 350 + " B", "B"),
-        ("A" * 349 + " BBBBB", "BBBBB"),
-        ("A" * 351 + " B", "A B"),
-        ("A" * 400, "A" * 50),
-    ],
-    ids=["cabe", "palavra_ate_o_limite", "espaco_antes", "espaco_depois", "sem_espaco"],
-)
-def test_dacte_obs_ponto_de_corte(load_xml, texto, resto):
-    """Corte no último espaço até 350 caracteres; sem espaço, corte em 350."""
+    # Sem xObs, para o limite cair no meio de uma palavra das ObsCont.
     xml = re.sub(
-        r"<compl>.*?</compl>",
-        f'<compl><ObsCont xCampo="1"><xTexto>{texto}</xTexto></ObsCont></compl>',
+        r"<xObs>.*?</xObs>",
+        "",
         load_xml("dacte/dacte_test_multi_pages.xml"),
         flags=re.S,
     )
     dacte = Dacte(xml=xml)
-    assert dacte.remaining_text == resto
+    obs = " ".join(dacte.obs_dacte_list)
+    resto = dacte.remaining_text
+    assert resto.startswith("12345678901234 ")
+    assert obs.endswith(" " + resto)
+    inicio = obs[: -len(resto) - 1]
+    assert inicio.endswith("exemplo 2 - Seguradora:")
+
+
+def test_dacte_obs_maiusculas(tmp_path, load_dacte):
+    """Observação em maiúsculas não passa por cima do quadro do modal.
+
+    O corte era em 350 caracteres, que em maiúsculas ocupam três linhas; o
+    quadro comporta duas.
+    """
+    dacte = load_dacte("dacte_obs_maiusculas.xml")
+    pdf_path = get_pdf_output_path("dacte", "dacte_obs_maiusculas")
+    assert_pdf_equal(dacte, pdf_path, tmp_path)
 
 
 def test_dacte_default_logo(tmp_path, load_dacte, logo_path):
@@ -158,6 +151,24 @@ def test_dacte_tomador_outros(tmp_path, load_dacte, logo_path):
     assert_pdf_equal(dacte, pdf_path, tmp_path)
 
 
+@pytest.mark.parametrize("group", ["emit", "rem", "dest", "exped", "receb", "toma4"])
+def test_dacte_participante_pessoa_fisica(load_xml, group):
+    """Participante com CPF no lugar do CNPJ sai com o CPF impresso.
+
+    Só a tag CNPJ era lida, e o campo CNPJ/CPF ficava em branco.
+    """
+    fixture = "tomador_outros" if group == "toma4" else "test_overload"
+    xml, replaced = re.subn(
+        rf"(<{group}>\s*(?:<toma>4</toma>\s*)?)<CNPJ>\w+</CNPJ>",
+        r"\g<1><CPF>52998224725</CPF>",
+        load_xml(f"dacte/dacte_{fixture}.xml"),
+    )
+    assert replaced == 1
+    dacte = Dacte(xml=xml)
+    dacte.set_compression(False)
+    assert b"529.982.247-25" in dacte.output()
+
+
 def test_dacte_watermark_cancelled_production(tmp_path, load_dacte):
     """Test watermark for cancelled DACTE in production environment"""
     dacte_config = DacteConfig(watermark_cancelled=True)
@@ -211,6 +222,26 @@ def test_dacte_icms_st_le_vicmsstret(load_dacte):
     """
     dacte = load_dacte("dacte_icms_st.xml")
     assert dacte.v_icms_st == "20,00"
+
+
+def test_dacte_icms_outra_uf(load_xml):
+    """ICMS devido a outra UF: as tags do grupo levam o sufixo OutraUF.
+
+    Base, alíquota, valor e redução saíam zerados no DACTE.
+    """
+    xml = re.sub(
+        r"<ICMS>.*?</ICMS>",
+        "<ICMS><ICMSOutraUF><CST>90</CST><pRedBCOutraUF>20.00</pRedBCOutraUF>"
+        "<vBCOutraUF>1234.56</vBCOutraUF><pICMSOutraUF>12.00</pICMSOutraUF>"
+        "<vICMSOutraUF>148.15</vICMSOutraUF></ICMSOutraUF></ICMS>",
+        load_xml("dacte/dacte_test_1.xml"),
+        flags=re.S,
+    )
+    dacte = Dacte(xml=xml)
+    assert dacte.vbc == "1.234,56"
+    assert dacte.p_icms == "12,00"
+    assert dacte.v_icms == "148,15"
+    assert dacte.p_red_bc == "20,00"
 
 
 def test_dacte_icms_st_zero_quando_nao_declarado(load_dacte):
@@ -340,4 +371,35 @@ def test_dacte_rtc_sem_ibscbs_pdf(tmp_path, load_dacte):
         "dacte_rtc_sem_ibscbs.xml", config=DacteConfig(display_ibs_cbs=True)
     )
     pdf_path = get_pdf_output_path("dacte", "dacte_rtc_sem_ibscbs")
+    assert_pdf_equal(dacte, pdf_path, tmp_path)
+
+
+def test_dacte_obs_imprime_xobs(load_xml):
+    """A observação geral (compl/xObs) sai no quadro, antes de ObsCont.
+
+    Só xTexto era lido, e xObs traz o texto direto na tag: a observação geral
+    do CT-e não aparecia no DACTE.
+    """
+    xml = re.sub(
+        r"<compl>.*?</compl>",
+        "<compl><xObs>Observação  geral\ndo CT-e</xObs>"
+        '<ObsCont xCampo="1"><xTexto>Texto do emitente</xTexto></ObsCont></compl>',
+        load_xml("dacte/dacte_test_multi_pages.xml"),
+        flags=re.S,
+    )
+    dacte = Dacte(xml=xml)
+    assert dacte.obs_dacte_list == ["Observação geral do CT-e", "Texto do emitente"]
+
+
+def test_dacte_doc_originario_nf_pdf(tmp_path, load_dacte):
+    """Nota em papel (infNF) sai com o CNPJ do remetente e a série/número."""
+    dacte = load_dacte("dacte_doc_originario_nf.xml")
+    pdf_path = get_pdf_output_path("dacte", "dacte_doc_originario_nf")
+    assert_pdf_equal(dacte, pdf_path, tmp_path)
+
+
+def test_dacte_doc_originario_outros_pdf(tmp_path, load_dacte):
+    """Outros documentos (infOutros) saem com o tipo e o número de cada um."""
+    dacte = load_dacte("dacte_doc_originario_outros.xml")
+    pdf_path = get_pdf_output_path("dacte", "dacte_doc_originario_outros")
     assert_pdf_equal(dacte, pdf_path, tmp_path)

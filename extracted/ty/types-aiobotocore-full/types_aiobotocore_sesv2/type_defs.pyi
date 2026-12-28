@@ -24,6 +24,7 @@ from typing import IO, Any, Union
 from aiobotocore.response import StreamingBody
 
 from .literals import (
+    AccountSharedPoolDeliveryModeType,
     AttachmentContentDispositionType,
     AttachmentContentTransferEncodingType,
     BehaviorOnMxFailureType,
@@ -67,6 +68,7 @@ from .literals import (
     ReviewStatusType,
     ScalingModeType,
     SendingStatusType,
+    SharedPoolDeliveryModeType,
     StatusType,
     SubscriptionStatusType,
     SuppressionConfidenceVerdictThresholdType,
@@ -152,6 +154,7 @@ __all__ = (
     "DeleteTenantRequestTypeDef",
     "DeleteTenantResourceAssociationRequestTypeDef",
     "DeliverabilityTestReportTypeDef",
+    "DeliveryAttributesTypeDef",
     "DeliveryOptionsTypeDef",
     "DestinationTypeDef",
     "DetailsTypeDef",
@@ -301,6 +304,7 @@ __all__ = (
     "MessageSecurityOptionsTypeDef",
     "MessageSecurityOptionsUnionTypeDef",
     "MessageTagTypeDef",
+    "MessageThreadingTypeDef",
     "MessageTypeDef",
     "MetricDataErrorTypeDef",
     "MetricDataResultTypeDef",
@@ -313,6 +317,7 @@ __all__ = (
     "PlacementStatisticsTypeDef",
     "PricingAttributesTypeDef",
     "PutAccountDedicatedIpWarmupAttributesRequestTypeDef",
+    "PutAccountDeliveryAttributesRequestTypeDef",
     "PutAccountDetailsRequestTypeDef",
     "PutAccountPricingAttributesRequestTypeDef",
     "PutAccountSendingAttributesRequestTypeDef",
@@ -505,6 +510,7 @@ class DeliveryOptionsTypeDef(TypedDict):
     TlsPolicy: NotRequired[TlsPolicyType]
     SendingPoolName: NotRequired[str]
     MaxDeliverySeconds: NotRequired[int]
+    SharedPoolDeliveryMode: NotRequired[SharedPoolDeliveryModeType]
 
 class SendingOptionsTypeDef(TypedDict):
     SendingEnabled: NotRequired[bool]
@@ -512,10 +518,6 @@ class SendingOptionsTypeDef(TypedDict):
 class TagTypeDef(TypedDict):
     Key: str
     Value: str
-
-class TrackingOptionsTypeDef(TypedDict):
-    CustomRedirectDomain: str
-    HttpsPolicy: NotRequired[HttpsPolicyType]
 
 class TopicTypeDef(TypedDict):
     TopicName: str
@@ -656,6 +658,9 @@ class DeliverabilityTestReportTypeDef(TypedDict):
     FromEmailAddress: NotRequired[str]
     CreateDate: NotRequired[datetime]
     DeliverabilityTestStatus: NotRequired[DeliverabilityTestStatusType]
+
+class DeliveryAttributesTypeDef(TypedDict):
+    SharedPoolDeliveryMode: NotRequired[AccountSharedPoolDeliveryModeType]
 
 class RouteDetailsTypeDef(TypedDict):
     Region: str
@@ -1000,8 +1005,17 @@ class MessageInsightsFiltersTypeDef(TypedDict):
     LastDeliveryEvent: NotRequired[Sequence[DeliveryEventTypeType]]
     LastEngagementEvent: NotRequired[Sequence[EngagementEventTypeType]]
 
+class MessageThreadingTypeDef(TypedDict):
+    Status: NotRequired[FeatureStatusType]
+    ReplyToLocalPartPrefix: NotRequired[str]
+    ReplyToDisplayName: NotRequired[str]
+    ReplyRuleSetArn: NotRequired[str]
+
 class PutAccountDedicatedIpWarmupAttributesRequestTypeDef(TypedDict):
     AutoWarmupEnabled: NotRequired[bool]
+
+class PutAccountDeliveryAttributesRequestTypeDef(TypedDict):
+    SharedPoolDeliveryMode: AccountSharedPoolDeliveryModeType
 
 class PutAccountDetailsRequestTypeDef(TypedDict):
     MailType: MailTypeType
@@ -1026,6 +1040,7 @@ class PutConfigurationSetDeliveryOptionsRequestTypeDef(TypedDict):
     TlsPolicy: NotRequired[TlsPolicyType]
     SendingPoolName: NotRequired[str]
     MaxDeliverySeconds: NotRequired[int]
+    SharedPoolDeliveryMode: NotRequired[SharedPoolDeliveryModeType]
 
 class PutConfigurationSetReputationOptionsRequestTypeDef(TypedDict):
     ConfigurationSetName: str
@@ -1616,6 +1631,11 @@ class MessageInsightsDataSourceTypeDef(TypedDict):
     Exclude: NotRequired[MessageInsightsFiltersTypeDef]
     MaxResults: NotRequired[int]
 
+class TrackingOptionsTypeDef(TypedDict):
+    CustomRedirectDomain: NotRequired[str]
+    HttpsPolicy: NotRequired[HttpsPolicyType]
+    MessageThreading: NotRequired[MessageThreadingTypeDef]
+
 class ReplacementEmailContentTypeDef(TypedDict):
     ReplacementTemplate: NotRequired[ReplacementTemplateTypeDef]
 
@@ -1980,6 +2000,7 @@ class CreateExportJobRequestTypeDef(TypedDict):
 class UpdateConfigurationSetRequestTypeDef(TypedDict):
     ConfigurationSetName: str
     MessageSecurityOptions: NotRequired[MessageSecurityOptionsUnionTypeDef]
+    TrackingOptions: NotRequired[TrackingOptionsTypeDef]
 
 class GetAccountResponseTypeDef(TypedDict):
     DedicatedIpAutoWarmupEnabled: bool
@@ -1991,6 +2012,7 @@ class GetAccountResponseTypeDef(TypedDict):
     Details: AccountDetailsTypeDef
     VdmAttributes: VdmAttributesTypeDef
     PricingAttributes: PricingAttributesTypeDef
+    DeliveryAttributes: DeliveryAttributesTypeDef
     ResponseMetadata: ResponseMetadataTypeDef
 
 class GetConfigurationSetResponseTypeDef(TypedDict):

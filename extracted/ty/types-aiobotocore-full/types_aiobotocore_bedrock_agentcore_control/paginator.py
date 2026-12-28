@@ -12,6 +12,7 @@ Usage::
 
     from types_aiobotocore_bedrock_agentcore_control.client import BedrockAgentCoreControlClient
     from types_aiobotocore_bedrock_agentcore_control.paginator import (
+        ListAgentInsightStoresPaginator,
         ListAgentRuntimeEndpointsPaginator,
         ListAgentRuntimeVersionsByCapacityProviderPaginator,
         ListAgentRuntimeVersionsPaginator,
@@ -57,6 +58,7 @@ Usage::
     with session.create_client("bedrock-agentcore-control") as client:
         client: BedrockAgentCoreControlClient
 
+        list_agent_insight_stores_paginator: ListAgentInsightStoresPaginator = client.get_paginator("list_agent_insight_stores")
         list_agent_runtime_endpoints_paginator: ListAgentRuntimeEndpointsPaginator = client.get_paginator("list_agent_runtime_endpoints")
         list_agent_runtime_versions_by_capacity_provider_paginator: ListAgentRuntimeVersionsByCapacityProviderPaginator = client.get_paginator("list_agent_runtime_versions_by_capacity_provider")
         list_agent_runtime_versions_paginator: ListAgentRuntimeVersionsPaginator = client.get_paginator("list_agent_runtime_versions")
@@ -107,6 +109,8 @@ from typing import TYPE_CHECKING
 from aiobotocore.paginate import AioPageIterator, AioPaginator
 
 from .type_defs import (
+    ListAgentInsightStoresRequestPaginateTypeDef,
+    ListAgentInsightStoresResponseTypeDef,
     ListAgentRuntimeEndpointsRequestPaginateTypeDef,
     ListAgentRuntimeEndpointsResponseTypeDef,
     ListAgentRuntimesRequestPaginateTypeDef,
@@ -168,7 +172,7 @@ from .type_defs import (
     ListPoliciesRequestPaginateTypeDef,
     ListPoliciesResponseTypeDef,
     ListPolicyEnginesRequestPaginateTypeDef,
-    ListPolicyEnginesResponseTypeDef,
+    ListPolicyEnginesResponsePaginatorTypeDef,
     ListPolicyEngineSummariesRequestPaginateTypeDef,
     ListPolicyEngineSummariesResponseTypeDef,
     ListPolicyGenerationAssetsRequestPaginateTypeDef,
@@ -194,6 +198,7 @@ else:
 
 
 __all__ = (
+    "ListAgentInsightStoresPaginator",
     "ListAgentRuntimeEndpointsPaginator",
     "ListAgentRuntimeVersionsByCapacityProviderPaginator",
     "ListAgentRuntimeVersionsPaginator",
@@ -234,6 +239,27 @@ __all__ = (
     "ListRegistryRecordsPaginator",
     "ListWorkloadIdentitiesPaginator",
 )
+
+
+if TYPE_CHECKING:
+    _ListAgentInsightStoresPaginatorBase = AioPaginator[ListAgentInsightStoresResponseTypeDef]
+else:
+    _ListAgentInsightStoresPaginatorBase = AioPaginator  # type: ignore[assignment]
+
+
+class ListAgentInsightStoresPaginator(_ListAgentInsightStoresPaginatorBase):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/bedrock-agentcore-control/paginator/ListAgentInsightStores.html#BedrockAgentCoreControl.Paginator.ListAgentInsightStores)
+    [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_bedrock_agentcore_control/paginators/#listagentinsightstorespaginator)
+    """
+
+    def paginate(  # type: ignore[override]
+        self, **kwargs: Unpack[ListAgentInsightStoresRequestPaginateTypeDef]
+    ) -> AioPageIterator[ListAgentInsightStoresResponseTypeDef]:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/bedrock-agentcore-control/paginator/ListAgentInsightStores.html#BedrockAgentCoreControl.Paginator.ListAgentInsightStores.paginate)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_bedrock_agentcore_control/paginators/#listagentinsightstorespaginator)
+        """
 
 
 if TYPE_CHECKING:
@@ -902,7 +928,7 @@ class ListPolicyEngineSummariesPaginator(_ListPolicyEngineSummariesPaginatorBase
 
 
 if TYPE_CHECKING:
-    _ListPolicyEnginesPaginatorBase = AioPaginator[ListPolicyEnginesResponseTypeDef]
+    _ListPolicyEnginesPaginatorBase = AioPaginator[ListPolicyEnginesResponsePaginatorTypeDef]
 else:
     _ListPolicyEnginesPaginatorBase = AioPaginator  # type: ignore[assignment]
 
@@ -915,7 +941,7 @@ class ListPolicyEnginesPaginator(_ListPolicyEnginesPaginatorBase):
 
     def paginate(  # type: ignore[override]
         self, **kwargs: Unpack[ListPolicyEnginesRequestPaginateTypeDef]
-    ) -> AioPageIterator[ListPolicyEnginesResponseTypeDef]:
+    ) -> AioPageIterator[ListPolicyEnginesResponsePaginatorTypeDef]:
         """
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/bedrock-agentcore-control/paginator/ListPolicyEngines.html#BedrockAgentCoreControl.Paginator.ListPolicyEngines.paginate)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_bedrock_agentcore_control/paginators/#listpolicyenginespaginator)

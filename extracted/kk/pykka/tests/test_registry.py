@@ -1,10 +1,10 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, assert_type
 
 import pytest
 
-from pykka import Actor, ActorRegistry
+from pykka import Actor, ActorRegistry, Future
 
 if TYPE_CHECKING:
     from pytest_mock import MockerFixture
@@ -132,7 +132,7 @@ def test_stop_all_stops_last_started_actor_first_if_blocking(
     started_actors[2].stop.side_effect = lambda *a, **kw: stopped_actors.append(  # pyright: ignore[reportUnknownLambdaType, reportUnknownMemberType]
         started_actors[2]
     )
-    ActorRegistry.get_all.return_value = (  # type: ignore[attr-defined]  # pyright: ignore[reportFunctionMemberAccess]  # ty: ignore[unresolved-attribute]
+    ActorRegistry.get_all.return_value = (  # type: ignore[attr-defined]  # pyright: ignore[reportFunctionMemberAccess]  # ty: ignore[missing-attribute]
         started_actors
     )
 
@@ -250,3 +250,10 @@ def test_broadcast_sends_message_to_all_actors_of_given_class_name(
     for actor_b_ref in class_b_refs:
         received_messages = actor_b_ref.proxy().received_messages.get()
         assert {"command": "foo"} not in received_messages
+
+
+def test_stop_all_return_type_depends_on_block() -> None:
+    assert_type(ActorRegistry.stop_all(), list[bool])
+    assert_type(ActorRegistry.stop_all(timeout=1), list[bool])
+    assert_type(ActorRegistry.stop_all(block=True), list[bool])
+    assert_type(ActorRegistry.stop_all(block=False), list[Future[bool]])

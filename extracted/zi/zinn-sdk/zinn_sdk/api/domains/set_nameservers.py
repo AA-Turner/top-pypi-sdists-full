@@ -104,7 +104,11 @@ def sync_detailed(
     for the zone (SOA) but publish no address at the apex (no A, AAAA or CNAME), the move would take the
     domain dark, so it is refused with a 409 `refusal.dns.nameserversPublishNoApex` naming what is
     missing. Send `force: true` to move anyway. A nameserver set that cannot be asked yet (a zone not
-    active) is not refused.
+    active) is not refused. The mail records are compared too: when the domain has MX or SPF records
+    today and a new nameserver does not publish them (or DMARC), the change is refused with a 409
+    `refusal.dns.nameserversLoseMail` naming them; when they cannot be read, with
+    `refusal.dns.nameserversMailUnchecked`. Send `confirm_mail_loss: true` to go on; the yes is written
+    to the activity log.
 
     Args:
         domain_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -145,7 +149,11 @@ def sync(
     for the zone (SOA) but publish no address at the apex (no A, AAAA or CNAME), the move would take the
     domain dark, so it is refused with a 409 `refusal.dns.nameserversPublishNoApex` naming what is
     missing. Send `force: true` to move anyway. A nameserver set that cannot be asked yet (a zone not
-    active) is not refused.
+    active) is not refused. The mail records are compared too: when the domain has MX or SPF records
+    today and a new nameserver does not publish them (or DMARC), the change is refused with a 409
+    `refusal.dns.nameserversLoseMail` naming them; when they cannot be read, with
+    `refusal.dns.nameserversMailUnchecked`. Send `confirm_mail_loss: true` to go on; the yes is written
+    to the activity log.
 
     Args:
         domain_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -181,7 +189,11 @@ async def asyncio_detailed(
     for the zone (SOA) but publish no address at the apex (no A, AAAA or CNAME), the move would take the
     domain dark, so it is refused with a 409 `refusal.dns.nameserversPublishNoApex` naming what is
     missing. Send `force: true` to move anyway. A nameserver set that cannot be asked yet (a zone not
-    active) is not refused.
+    active) is not refused. The mail records are compared too: when the domain has MX or SPF records
+    today and a new nameserver does not publish them (or DMARC), the change is refused with a 409
+    `refusal.dns.nameserversLoseMail` naming them; when they cannot be read, with
+    `refusal.dns.nameserversMailUnchecked`. Send `confirm_mail_loss: true` to go on; the yes is written
+    to the activity log.
 
     Args:
         domain_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -220,7 +232,11 @@ async def asyncio(
     for the zone (SOA) but publish no address at the apex (no A, AAAA or CNAME), the move would take the
     domain dark, so it is refused with a 409 `refusal.dns.nameserversPublishNoApex` naming what is
     missing. Send `force: true` to move anyway. A nameserver set that cannot be asked yet (a zone not
-    active) is not refused.
+    active) is not refused. The mail records are compared too: when the domain has MX or SPF records
+    today and a new nameserver does not publish them (or DMARC), the change is refused with a 409
+    `refusal.dns.nameserversLoseMail` naming them; when they cannot be read, with
+    `refusal.dns.nameserversMailUnchecked`. Send `confirm_mail_loss: true` to go on; the yes is written
+    to the activity log.
 
     Args:
         domain_id (UUID): UUIDv7 identifier — sortable by creation time. Example:

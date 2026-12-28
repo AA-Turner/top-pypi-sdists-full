@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import os
+import threading
 
 import torch
 
@@ -38,21 +39,45 @@ ROPE_HADAMARD_FP4_CU = os.path.join(_KERNEL_DIR, "_cuda_rope_hadamard_fp4.cu")
 NVCC_NUMERIC_FLAGS = ["-O3", TORCH_CUDA_CXX_FLAG, "-ftz=false", "-prec-div=true", "-prec-sqrt=true"]
 
 _module_cache: dict[tuple, object] = {}
+_module_lock = threading.RLock()
 
 _POOLED_COMPRESS_STORE_CPP = """
 #include <torch/extension.h>
+#include "_tkv_aux_host.h"
+void tkv_pooled_cs_inproc(TkvPooledMeta* m, const void** k);
 void fused_pooled_compress_store(
     torch::Tensor pool_kv, torch::Tensor pool_score, torch::Tensor norm_weight,
     torch::Tensor cos_table, torch::Tensor sin_table, torch::Tensor entry_pos,
     torch::Tensor dst_row, torch::Tensor dst_slot, torch::Tensor valid,
-    torch::Tensor store, double eps);
+    torch::Tensor store, double eps) {
+    static const tkv_aux::PooledVariant* v = [] {
+        auto* p = new tkv_aux::PooledVariant;
+        tkv_pooled_cs_inproc(&p->m, p->k);
+        p->stubs = true;
+        p->file = "tkv_pooled_compress_store (in process)";
+        return p;
+    }();
+    tkv_aux::pooled_compress_store(*v, pool_kv, pool_score, norm_weight, cos_table, sin_table,
+                                   entry_pos, dst_row, dst_slot, valid, store, eps);
+}
 """.strip()
 
 _ROPE_HADAMARD_FP4_CPP = """
 #include <torch/extension.h>
+#include "_tkv_aux_host.h"
+void tkv_rhfp4_inproc(TkvRhfp4Meta* m, const void** k);
 void fused_rope_hadamard_fp4(
     torch::Tensor q, torch::Tensor cos_table, torch::Tensor sin_table,
-    torch::Tensor positions, torch::Tensor out);
+    torch::Tensor positions, torch::Tensor out) {
+    static const tkv_aux::Rhfp4Variant* v = [] {
+        auto* r = new tkv_aux::Rhfp4Variant;
+        tkv_rhfp4_inproc(&r->m, r->k);
+        r->stubs = true;
+        r->file = "tkv_rope_hadamard_fp4 (in process)";
+        return r;
+    }();
+    tkv_aux::rope_hadamard_fp4(*v, q, cos_table, sin_table, positions, out);
+}
 """.strip()
 
 
@@ -103,8 +128,9 @@ def _flags(defines: dict, standard: str) -> list[str]:
 def _in_process(*, cu_path: str, cpp_header: str, function: str, cache_name: str, defines: dict):
     "Build or retrieve the in-process CUDA extension for a unit."
     key = (cache_name, tuple(sorted(defines.items())), "in_process")
-    if key in _module_cache:
-        return _module_cache[key]
+    with _module_lock:
+        if key in _module_cache:
+            return _module_cache[key]
     require_nvcc_header_deps()
     with open(cu_path) as f:
         cuda_source = f.read()
@@ -129,7 +155,8 @@ def _in_process(*, cu_path: str, cpp_header: str, function: str, cache_name: str
         commit_build(
             cache_name, _dir, _roots, src_dirs=[_KERNEL_DIR], sources=_sources, cflags=flags
         )
-    _module_cache[key] = module
+    with _module_lock:
+        _module_cache[key] = module
     return module
 
 
@@ -157,8 +184,9 @@ def _build(
 ) -> object:
     "Build or retrieve a unit's auxiliary launch module."
     key = (cache_name, tuple(sorted(defines.items())))
-    if key in _module_cache:
-        return _module_cache[key]
+    with _module_lock:
+        if key in _module_cache:
+            return _module_cache[key]
     from tkv.kernels import _devmod
 
     path = _device_fatbin(cu_path=cu_path, cache_name=cache_name, defines=defines)
@@ -171,7 +199,8 @@ def _build(
         _devmod.aux_host()
         return types.SimpleNamespace()
     module = _devmod.aux_variant(kind, path)
-    _module_cache[key] = module
+    with _module_lock:
+        _module_cache[key] = module
     return module
 
 

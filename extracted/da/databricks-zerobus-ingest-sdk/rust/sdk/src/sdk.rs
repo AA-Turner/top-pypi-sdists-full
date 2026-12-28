@@ -18,6 +18,26 @@ use crate::{StreamBuilder, TlsConfig, ZerobusResult, ZerobusSdkBuilder};
 #[cfg(feature = "arrow-flight")]
 use crate::stream::ZerobusArrowStream;
 
+#[cfg(feature = "arrow-flight")]
+pub(crate) struct ArrowRecreateSource {
+    table_properties: crate::stream::ArrowTableProperties,
+    headers_provider: Arc<dyn crate::HeadersProvider>,
+    options: crate::ArrowStreamConfigurationOptions,
+    stats_exporter: Option<Arc<dyn crate::stats::StatsExporter>>,
+}
+
+#[cfg(feature = "arrow-flight")]
+impl ArrowRecreateSource {
+    pub(crate) fn capture(stream: &ZerobusArrowStream) -> Self {
+        Self {
+            table_properties: stream.table_properties.clone(),
+            headers_provider: stream.headers_provider(),
+            options: stream.options().clone(),
+            stats_exporter: stream.stats_exporter(),
+        }
+    }
+}
+
 /// Default identifier the SDK sends as the HTTP `user-agent` header on every
 /// request. Use [`ZerobusSdkBuilder::application_name`] to append an
 /// application suffix.
@@ -70,13 +90,16 @@ pub struct ZerobusSdk {
     /// never share a connection with streams, whatever `connection_per_stream`
     /// says.
     unary_channel: OnceLock<Arc<GrpcChannelSource>>,
+    /// HTTP/2 keepalive interval and timeout of the unary channel. Fixed in
+    /// production; tests shorten them through the SDK builder.
+    pub(crate) unary_keepalive: (Duration, Duration),
     /// Whether JSON/protobuf streams receive dedicated gRPC connections.
     pub(crate) connection_per_stream: bool,
     pub(crate) workspace_id: String,
     pub(crate) tls_config: Arc<dyn TlsConfig>,
     pub(crate) connector_factory: Option<ConnectorFactory>,
-    /// Final value sent as the HTTP `user-agent` header on every request.
-    /// Either `"zerobus-sdk-rs/<version>"` or `"zerobus-sdk-rs/<version> <application_name>"`.
+    /// Final value sent as the HTTP `user-agent` header on every request,
+    /// composed by [`ZerobusSdkBuilder::build`](crate::ZerobusSdkBuilder::build).
     pub(crate) sdk_identifier: Arc<str>,
     /// Shared cache of OAuth tokens, keyed per table, reused across all streams
     /// created from this SDK instance via the default OAuth path.
@@ -140,8 +163,8 @@ impl ZerobusSdk {
 
     /// Creates a new builder for a persistent (Eos) ingestion stream.
     ///
-    /// In development: this API can change. It is available behind the `eos`
-    /// feature.
+    /// Beta: this API can change in a minor release. It is available behind the
+    /// `eos` feature.
     ///
     /// Persistent streams are durable and recoverable: the server records the
     /// stream identity and its committed offset, so a client can reconnect after
@@ -194,7 +217,7 @@ impl ZerobusSdk {
     /// This is used internally by the builder pattern. `sdk_identifier` is the
     /// fully-resolved value sent as the HTTP `user-agent` header; the builder
     /// is responsible for composing it from the default prefix and any
-    /// caller-supplied `application_name` or override.
+    /// caller-supplied `producer_id`, `application_name` or override.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn new_with_config(
         zerobus_endpoint: String,
@@ -213,6 +236,7 @@ impl ZerobusSdk {
             workspace_id,
             shared_stream_channel: OnceLock::new(),
             unary_channel: OnceLock::new(),
+            unary_keepalive: (UNARY_KEEPALIVE_INTERVAL, UNARY_KEEPALIVE_TIMEOUT),
             connection_per_stream,
             tls_config,
             connector_factory,
@@ -279,8 +303,21 @@ impl ZerobusSdk {
                 }
 
                 for batch in batches {
-                    let ack = new_stream.ingest_internal(batch).await?;
-                    tokio::spawn(ack);
+                    match new_stream.ingest_internal(batch).await {
+                        Ok(ack) => {
+                            tokio::spawn(ack);
+                        }
+                        Err(enqueue_error) => {
+                            // A replay enqueue can race the replacement's own failure: the enqueue
+                            // then fails with its own error rather than the stream's terminal cause.
+                            // Prefer the published cause as a guard, so the caller sees the true
+                            // (possibly terminal) verdict.
+                            return Err(new_stream
+                                .published_error()
+                                .await
+                                .unwrap_or(enqueue_error));
+                        }
+                    }
                 }
 
                 Ok(new_stream)
@@ -348,16 +385,35 @@ impl ZerobusSdk {
         stream: &ZerobusArrowStream,
     ) -> ZerobusResult<ZerobusArrowStream> {
         let batches = stream.get_unacked_batches().await?;
+        self.recreate_arrow_stream_from_batches(stream, batches)
+            .await
+    }
 
+    #[cfg(feature = "arrow-flight")]
+    pub(crate) async fn recreate_arrow_stream_from_batches(
+        &self,
+        stream: &ZerobusArrowStream,
+        batches: Vec<crate::RecordBatch>,
+    ) -> ZerobusResult<ZerobusArrowStream> {
+        self.recreate_arrow_stream_from_source(ArrowRecreateSource::capture(stream), batches)
+            .await
+    }
+
+    #[cfg(feature = "arrow-flight")]
+    pub(crate) async fn recreate_arrow_stream_from_source(
+        &self,
+        source: ArrowRecreateSource,
+        batches: Vec<crate::RecordBatch>,
+    ) -> ZerobusResult<ZerobusArrowStream> {
         let new_stream = ZerobusArrowStream::new(
             &self.zerobus_endpoint,
             Arc::clone(&self.tls_config),
             self.connector_factory.clone(),
-            stream.table_properties.clone(),
-            stream.headers_provider(),
-            stream.options().clone(),
+            source.table_properties,
+            source.headers_provider,
+            source.options,
             Arc::clone(&self.sdk_identifier),
-            stream.stats_exporter(),
+            source.stats_exporter,
         )
         .await;
 
@@ -369,7 +425,12 @@ impl ZerobusSdk {
                 );
 
                 for batch in batches {
-                    let _offset = new_stream.ingest_batch(batch).await?;
+                    if let Err(enqueue_error) = new_stream.ingest_batch(batch).await {
+                        // Same guard as the gRPC path: a replay that races the replacement's
+                        // failure fails with its own enqueue error, so terminal_error()
+                        // surfaces the real (possibly terminal) cause instead.
+                        return Err(new_stream.terminal_error().await.unwrap_or(enqueue_error));
+                    }
                 }
 
                 Ok(new_stream)
@@ -407,7 +468,7 @@ impl ZerobusSdk {
         Arc::clone(self.unary_channel.get_or_init(|| {
             Arc::new(
                 self.new_grpc_channel_source()
-                    .with_keepalive(UNARY_KEEPALIVE_INTERVAL, UNARY_KEEPALIVE_TIMEOUT),
+                    .with_keepalive(self.unary_keepalive.0, self.unary_keepalive.1),
             )
         }))
     }

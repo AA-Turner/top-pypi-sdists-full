@@ -649,7 +649,8 @@ __device__ __forceinline__ void tq_decode_mma_split(
     auto mod_scores = [&](int gr, float (&sc)[4], int t0) {
         score_mod4(sc, sm, kv_head_idx * BDY + gr * kHeads + g, gr * kHeads + g < BDY, t0);
     };
-    auto finish_scores = [&](int gr, const float (&sc_in)[4], unsigned live, int t0) {
+    auto finish_scores = [&](int gr, const float (&sc_in)[4], unsigned live, int t0,
+                             bool emit_lse = false, float* clse_base = nullptr, int max_qh = 0) {
             float sc[4] = {sc_in[0], sc_in[1], sc_in[2], sc_in[3]};
             mod_scores(gr, sc, t0);
             if constexpr (EMIT_AGING_SCORES) {
@@ -662,15 +663,23 @@ __device__ __forceinline__ void tq_decode_mma_split(
                         aging_out[aging_row_off + h * w_track + rel] = sc[i];
                 }
             }
-            return softmax_tile<MT>(sc, live, m_run[gr], d_run[gr]);
+            float* clse_ptr = nullptr;
+            if (emit_lse) {
+                const int h_local = gr * kHeads + g;
+                const int head_idx = kv_head_idx * BDY + h_local;
+                if (h_local < BDY && head_idx < max_qh) clse_ptr = clse_base + head_idx;
+            }
+            return softmax_tile<MT>(sc, live, m_run[gr], d_run[gr], nullptr, nullptr,
+                                    emit_lse, clse_ptr);
     };
-    auto scores_sub = [&](const MT* k_tile, unsigned live, int t0) -> PFrags {
+    auto scores_sub = [&](const MT* k_tile, unsigned live, int t0,
+                          bool emit_lse = false, float* clse_base = nullptr, int max_qh = 0) -> PFrags {
         PFrags pf;
         #pragma unroll
         for (int gr = 0; gr < kGroups; ++gr) {
             float sc[4];
             scores<D, kQTerms, MT>(k_tile, kStride, s_qf[gr], &s_s[w][0][0], q_unscale[gr], sc);
-            pf.f[gr] = finish_scores(gr, sc, live, t0);
+            pf.f[gr] = finish_scores(gr, sc, live, t0, emit_lse, clse_base, max_qh);
         }
         return pf;
     };
@@ -743,14 +752,22 @@ __device__ __forceinline__ void tq_decode_mma_split(
     // prologue cost 1-5% at 4x1024..1x16384, so there the zone is read after
     // the prologue as before.
     constexpr bool kZoneEarly = kZoneAsync && !kBypass && VEC_SIZE <= 4;
+    // In comb_c16_s (ring_w < 0) with 16-aligned pages and p_start, every
+    // 16-token sub-tile in the main walk is a single aligned 16-token chunk.
+    // Walking the full split in the pipelined codec walk avoids running the
+    // non-pipelined zone loop on the ~95% archival pure-code sub-tiles.
+    const bool comb_pipelined = !kBypass && (lt.ring_q != nullptr) && (lt.ring_w < 0)
+                                && ((page_size & 15) == 0);
     (void)seq_len;
     if constexpr (kZoneEarly) {
-        const auto rz = TkvDecodeLoader::ring_zone<kSub>(lt, seq_len, split_start, split_end);
-        zone_base = (kExact && kZoneAsync && rz.n > 0)
-            ? max(split_start, rz.lo / kSub * kSub) : rz.lo;
-        walk_hi = zone_base;
-        zone_top = rz.lo + rz.n;
-        zone_win = rz.win;
+        if (!comb_pipelined) {
+            const auto rz = TkvDecodeLoader::ring_zone<kSub>(lt, seq_len, split_start, split_end);
+            zone_base = (kExact && kZoneAsync && rz.n > 0)
+                ? max(split_start, rz.lo / kSub * kSub) : rz.lo;
+            walk_hi = zone_base;
+            zone_top = rz.lo + rz.n;
+            zone_win = rz.win;
+        }
     }
 #else
     (void)seq_len;
@@ -764,14 +781,33 @@ __device__ __forceinline__ void tq_decode_mma_split(
     struct PageRef {
         int pidx, entry;
         bool ok;
+#if TQ_RING
+        int ring_base;
+#endif
     };
     auto resolve = [&](int t0) -> PageRef {
+#if TQ_RING
+        PageRef p{0, 0, false, -1};
+#else
         PageRef p{0, 0, false};
+#endif
         const int t = t0 + (tx & (kSub - 1));
         if (t >= walk_lo && t < walk_hi) {
             tq_compute_page_entry(t, p_start, page_size, page_indices, p.pidx, p.entry);
             p.ok = true;
         }
+#if TQ_RING
+        if (comb_pipelined) {
+            int rb = p.ok ? TkvDecodeLoader::ring_chunk_base(
+                lt, (int64_t)p.pidx * page_size + (p.entry & ~15)) : -1;
+            rb = max(rb, __shfl_xor_sync(0xffffffffu, rb, 16));
+            rb = max(rb, __shfl_xor_sync(0xffffffffu, rb, 8));
+            rb = max(rb, __shfl_xor_sync(0xffffffffu, rb, 4));
+            rb = max(rb, __shfl_xor_sync(0xffffffffu, rb, 2));
+            rb = max(rb, __shfl_xor_sync(0xffffffffu, rb, 1));
+            p.ring_base = rb;
+        }
+#endif
         return p;
     };
     // A sub-tile's copies go over the warp row-major: a row's code chunks on
@@ -1289,12 +1325,11 @@ __device__ __forceinline__ void tq_decode_mma_split(
         int ri = -1;
         if (t >= zone_win) {
             if (lt.ring_w < 0 && (page_size & 15) == 0) {
-                // 16-chunk mode: lane 0 of each 16-lane half-warp probes once and broadcasts.
-                int base = -1;
-                if ((tx & 15) == 0)
-                    base = TkvDecodeLoader::ring_chunk_base(
-                        lt, (int64_t)pidx * page_size + (entry & ~15));
-                base = __shfl_sync(0xffffffffu, base, tx & ~15);
+                // Each lane probes its own row's chunk. A broadcast from one lane
+                // would wait for the lanes whose rows lie outside the zone, and
+                // those have already returned.
+                const int base = TkvDecodeLoader::ring_chunk_base(
+                    lt, (int64_t)pidx * page_size + (entry & ~15));
                 ri = base >= 0 ? (base + (entry & 15)) : -1;
             } else {
                 ri = (int)TkvDecodeLoader::ring_entry(lt, (int64_t)pidx * page_size + entry);
@@ -1494,6 +1529,267 @@ __device__ __forceinline__ void tq_decode_mma_split(
             (void)t0; (void)live;
         }
     };
+    // Pure-s8 16-token sub-tile for comb_c16_s hits inside the pipelined walk.
+    // Reads directly from lt.ring_q / lt.ring_s via __ldg without touching the
+    // cp.async ring buffer (keeping kStages - 1 archival stages in flight), and
+    // optionally emits per-(chunk, head) LSE into lt.ring_mass for on-device fold.
+    auto comb_ring_sub = [&](int rbase, unsigned live, int t0) {
+        const bool emit_lse = (lt.ring_mass != nullptr);
+        const int max_qh = emit_lse ? lt.ring_mass[1] : 0;
+        const int total_ch = emit_lse ? (lt.ring_mass[2] * lt.ring_mass[0]) : 0;
+        const int max_s = emit_lse ? lt.ring_mass[3] : 0;
+        float* clse_base = emit_lse
+            ? reinterpret_cast<float*>(lt.ring_mass + 4 + 2 * total_ch + max_s)
+              + (int64_t)(rbase >> TQ_RING_CHUNK_LOG2) * max_qh
+            : nullptr;
+        if constexpr (kExact && kDirect) {
+            auto s8_word = [](uint32_t u16) -> uint32_t {
+                const uint32_t bits = __byte_perm(u16 ^ 0x8080u, 0x64646464u, 0x4140);
+                const __half2 h = __hsub2(*reinterpret_cast<const __half2*>(&bits),
+                                          __float2half2_rn(1152.0f));
+                return h2_bits(h);
+            };
+            const int8_t* ka = lt.ring_q + ((int64_t)(rbase + g) * num_kv_heads + kv_head_idx) * head_dim;
+            const int8_t* kb = lt.ring_q + ((int64_t)(rbase + g + 8) * num_kv_heads + kv_head_idx) * head_dim;
+            auto k_group = [&](const int8_t* row, int j, uint32_t (&wd)[4]) {
+                const uint4 r0 = __ldg(reinterpret_cast<const uint4*>(row + 32 * j));
+                const uint4 r1 = __ldg(reinterpret_cast<const uint4*>(row + 32 * j + 16));
+                const uint32_t xr[8] = {r0.x, r0.y, r0.z, r0.w, r1.x, r1.y, r1.z, r1.w};
+                #pragma unroll
+                for (int x = 0; x < 4; ++x)
+                    wd[x] = s8_word(((qd >> 1) ? xr[2 * x + 1] : xr[2 * x]) >> (16 * (qd & 1)));
+            };
+            auto af = [&](int j, uint32_t (&a)[4][2]) {
+                uint32_t wa[4], wb[4];
+                k_group(ka, j, wa);
+                k_group(kb, j, wb);
+                #pragma unroll
+                for (int x = 0; x < 4; ++x) { a[x][0] = wa[x]; a[x][1] = wb[x]; }
+            };
+            float sum[kGroups][4], err[kGroups][4];
+            #pragma unroll
+            for (int gr = 0; gr < kGroups; ++gr)
+                score_tree_a<D, kQTerms, __half>(
+                    af, [&](int i) { return s_qf[gr][i * 32 + tx]; }, sum[gr], err[gr]);
+            float fk[4], fv[4];
+            #pragma unroll
+            for (int i = 0; i < 4; ++i) {
+                const int r = 2 * qd + (i & 1) + (i >> 1) * 8;
+                const bool ok = (live >> r) & 1u;
+                fk[i] = ok ? __ldg(lt.ring_s + (int64_t)(rbase + r) * num_kv_heads + kv_head_idx) : 0.0f;
+                fv[i] = ok ? __ldg(lt.ring_s + ((int64_t)lt.ring_entries + rbase + r) * num_kv_heads + kv_head_idx) : 0.0f;
+            }
+            const float up = exact_v_normalise(fv);
+            PFrag3 pf[kGroups];
+            #pragma unroll
+            for (int gr = 0; gr < kGroups; ++gr) {
+                float sc[4];
+                scores_finish(sum[gr], err[gr], &s_s[w][0][0], q_unscale[gr], sc);
+                #pragma unroll
+                for (int i = 0; i < 4; ++i) sc[i] *= fk[i];
+                mod_scores(gr, sc, t0);
+                float* clse_ptr = nullptr;
+                if (emit_lse) {
+                    const int h_local = gr * kHeads + g;
+                    const int head_idx = kv_head_idx * BDY + h_local;
+                    if (h_local < BDY && head_idx < max_qh) clse_ptr = clse_base + head_idx;
+                }
+                pf[gr] = softmax_tile3<__half>(sc, live, m_run[gr], d_run[gr], fv, emit_lse, clse_ptr);
+            }
+            const int8_t* vp[4];
+            unsigned vlive = 0u;
+            #pragma unroll
+            for (int k = 0; k < 4; ++k) {
+                const int r = 2 * qd + (k & 1) + (k >> 1) * 8;
+                vp[k] = lt.ring_q + (((int64_t)lt.ring_entries + rbase + r) * num_kv_heads + kv_head_idx) * head_dim;
+                if ((live >> r) & 1u) vlive |= (1u << k);
+            }
+            auto vf = [&](int mb, uint32_t (&r)[4]) {
+                __half2 p[4];
+                #pragma unroll
+                for (int k = 0; k < 4; ++k) {
+                    uint32_t wd = 0u;
+                    if ((vlive >> k) & 1u) {
+                        const uint16_t u = __ldg(reinterpret_cast<const uint16_t*>(
+                            vp[k] + 2 * (g * kMBlocks + mb)));
+                        wd = s8_word(u);
+                    }
+                    p[k] = *reinterpret_cast<const __half2*>(&wd);
+                }
+                r[0] = h2_bits(__lows2half2(p[0], p[1]));
+                r[1] = h2_bits(__highs2half2(p[0], p[1]));
+                r[2] = h2_bits(__lows2half2(p[2], p[3]));
+                r[3] = h2_bits(__highs2half2(p[2], p[3]));
+            };
+            #pragma unroll
+            for (int gr = 0; gr < kGroups; ++gr) exact_accumulate_pv3_a<D>(vf, pf[gr], up, o[gr]);
+        } else if constexpr (kDirect) {
+            auto s8_bits = [](uint32_t u16, float f) -> uint32_t {
+                return h2_bits(__floats2half2_rn((float)(int8_t)(u16 & 0xFFu) * f,
+                                                 (float)(int8_t)((u16 >> 8) & 0xFFu) * f));
+            };
+            const int64_t rka = (int64_t)(rbase + g) * num_kv_heads + kv_head_idx;
+            const int64_t rkb = (int64_t)(rbase + g + 8) * num_kv_heads + kv_head_idx;
+            const int8_t* ka = lt.ring_q + rka * head_dim;
+            const int8_t* kb = lt.ring_q + rkb * head_dim;
+            const float fa = __ldg(lt.ring_s + rka);
+            const float fb = __ldg(lt.ring_s + rkb);
+            auto k_group = [&](const int8_t* row, float f, int j, uint32_t (&wd)[4]) {
+                const uint4 u0 = __ldg(reinterpret_cast<const uint4*>(row + 32 * j));
+                const uint4 u1 = __ldg(reinterpret_cast<const uint4*>(row + 32 * j + 16));
+                const uint32_t xr[8] = {u0.x, u0.y, u0.z, u0.w, u1.x, u1.y, u1.z, u1.w};
+                #pragma unroll
+                for (int x = 0; x < 4; ++x)
+                    wd[x] = s8_bits(((qd >> 1) ? xr[2 * x + 1] : xr[2 * x]) >> (16 * (qd & 1)), f);
+            };
+            auto af = [&](int j, uint32_t (&a)[4][2]) {
+                uint32_t wa[4], wb[4];
+                k_group(ka, fa, j, wa);
+                k_group(kb, fb, j, wb);
+                #pragma unroll
+                for (int x = 0; x < 4; ++x) { a[x][0] = wa[x]; a[x][1] = wb[x]; }
+            };
+            PFrags pf;
+            #pragma unroll
+            for (int gr = 0; gr < kGroups; ++gr) {
+                float sum[4], err[4], sc[4];
+                score_tree_a<D, kQTerms, MT, true>(
+                    af, [&](int i) { return s_qf[gr][i * 32 + tx]; }, sum, err);
+                scores_finish(sum, err, &s_s[w][0][0], q_unscale[gr], sc);
+                pf.f[gr] = finish_scores(gr, sc, live, t0, emit_lse, clse_base, max_qh);
+            }
+            int rv[4];
+            float fv[4];
+            #pragma unroll
+            for (int k = 0; k < 4; ++k) {
+                rv[k] = 2 * qd + (k & 1) + (k >> 1) * 8;
+                fv[k] = __ldg(lt.ring_s + ((int64_t)lt.ring_entries + rbase + rv[k]) * num_kv_heads + kv_head_idx);
+            }
+            const uint32_t m01 = (((live >> rv[0]) & 1u) ? 0x0000FFFFu : 0u)
+                               | (((live >> rv[1]) & 1u) ? 0xFFFF0000u : 0u);
+            const uint32_t m23 = (((live >> rv[2]) & 1u) ? 0x0000FFFFu : 0u)
+                               | (((live >> rv[3]) & 1u) ? 0xFFFF0000u : 0u);
+            uint32_t vb[4][kMBlocks];
+            #pragma unroll
+            for (int k = 0; k < 4; ++k) {
+                const int8_t* vrow = lt.ring_q
+                    + (((int64_t)lt.ring_entries + rbase + rv[k]) * num_kv_heads + kv_head_idx) * head_dim
+                    + 2 * g * kMBlocks;
+                if constexpr (kMBlocks % 8 == 0) {
+                    #pragma unroll
+                    for (int i = 0; i < kMBlocks / 8; ++i) {
+                        const uint4 u = __ldg(reinterpret_cast<const uint4*>(vrow) + i);
+                        const uint32_t uw[4] = {u.x, u.y, u.z, u.w};
+                        #pragma unroll
+                        for (int m = 0; m < 8; ++m)
+                            vb[k][8 * i + m] = s8_bits(uw[m >> 1] >> (16 * (m & 1)), fv[k]);
+                    }
+                } else {
+                    const uint16_t* h = reinterpret_cast<const uint16_t*>(vrow);
+                    #pragma unroll
+                    for (int mb = 0; mb < kMBlocks; ++mb) vb[k][mb] = s8_bits(__ldg(h + mb), fv[k]);
+                }
+            }
+            auto vf = [&](int mb, uint32_t (&r)[4]) {
+                r[0] = __byte_perm(vb[0][mb], vb[1][mb], 0x5410) & m01;
+                r[1] = __byte_perm(vb[0][mb], vb[1][mb], 0x7632) & m01;
+                r[2] = __byte_perm(vb[2][mb], vb[3][mb], 0x5410) & m23;
+                r[3] = __byte_perm(vb[2][mb], vb[3][mb], 0x7632) & m23;
+            };
+            #pragma unroll
+            for (int gr = 0; gr < kGroups; ++gr) accumulate_pv_a<D, MT>(vf, pf.f[gr], o[gr]);
+        } else if constexpr (kExact) {
+            #pragma unroll 1
+            for (int r = 0; r < kSub; ++r) {
+                __half* row = xt + r * kStride + tx * VEC_SIZE;
+                if ((live >> r) & 1u) {
+                    typename TkvDecodeLoader::template RingRaw<VEC_SIZE> rr;
+                    TkvDecodeLoader::fetch_ring_raw<VEC_SIZE>(
+                        rr, lt, rbase + r, kv_head_idx, num_kv_heads, head_dim, tx);
+                    exact_ring_row<0, VEC_SIZE>(row, rr.k);
+                } else {
+                    exact_codec_row<K_BIT_WIDTH, kVqK, 0, VEC_SIZE>(row, nullptr, 0, codec_smem, k_tsc);
+                }
+            }
+            __syncwarp();
+            float sum[kGroups][4], err[kGroups][4];
+            #pragma unroll
+            for (int gr = 0; gr < kGroups; ++gr)
+                score_tree<D, kQTerms>(xt, kStride, s_qf[gr], sum[gr], err[gr]);
+            float fk[4], fv[4];
+            #pragma unroll
+            for (int i = 0; i < 4; ++i) {
+                const int r = 2 * qd + (i & 1) + 8 * (i >> 1);
+                const bool ok = (live >> r) & 1u;
+                fk[i] = ok ? __ldg(lt.ring_s + (int64_t)(rbase + r) * num_kv_heads + kv_head_idx) : 0.0f;
+                fv[i] = ok ? __ldg(lt.ring_s + ((int64_t)lt.ring_entries + rbase + r) * num_kv_heads + kv_head_idx) : 0.0f;
+            }
+            const float up = exact_v_normalise(fv);
+            PFrag3 pf[kGroups];
+            #pragma unroll
+            for (int gr = 0; gr < kGroups; ++gr) {
+                float sc[4];
+                scores_finish(sum[gr], err[gr], &s_s[w][0][0], q_unscale[gr], sc);
+                #pragma unroll
+                for (int i = 0; i < 4; ++i) sc[i] *= fk[i];
+                mod_scores(gr, sc, t0);
+                float* clse_ptr = nullptr;
+                if (emit_lse) {
+                    const int h_local = gr * kHeads + g;
+                    const int head_idx = kv_head_idx * BDY + h_local;
+                    if (h_local < BDY && head_idx < max_qh) clse_ptr = clse_base + head_idx;
+                }
+                pf[gr] = softmax_tile3<__half>(sc, live, m_run[gr], d_run[gr], fv, emit_lse, clse_ptr);
+            }
+            __syncwarp();
+            #pragma unroll 1
+            for (int r = 0; r < kSub; ++r) {
+                __half* row = xt + r * kStride + tx * VEC_SIZE;
+                if ((live >> r) & 1u) {
+                    typename TkvDecodeLoader::template RingRaw<VEC_SIZE> rr;
+                    TkvDecodeLoader::fetch_ring_raw<VEC_SIZE>(
+                        rr, lt, rbase + r, kv_head_idx, num_kv_heads, head_dim, tx);
+                    exact_ring_row<0, VEC_SIZE>(row, rr.v);
+                } else {
+                    exact_codec_row<V_BIT_WIDTH, kVqV, 0, VEC_SIZE>(row, nullptr, 0, codec_smem + N_K_CENT, v_tsc);
+                }
+            }
+            __syncwarp();
+            #pragma unroll
+            for (int gr = 0; gr < kGroups; ++gr)
+                accumulate_pv3<D, __half, false>(xt, xt, kStride, pf[gr], up, true, o[gr]);
+        } else {
+            #pragma unroll 1
+            for (int r = 0; r < kSub; ++r) {
+                MT* row = kv_sub + r * kStride;
+                if ((live >> r) & 1u) {
+                    typename TkvDecodeLoader::template RingRaw<VEC_SIZE> rr;
+                    TkvDecodeLoader::fetch_ring_raw<VEC_SIZE>(
+                        rr, lt, rbase + r, kv_head_idx, num_kv_heads, head_dim, tx);
+                    TkvDecodeLoader::store_ring_side_from_raw<false, VEC_SIZE>(row, tx, rr);
+                } else {
+                    tq_zero_smem_slice<VEC_SIZE>(row, tx);
+                }
+            }
+            __syncwarp();
+            const PFrags pf = scores_sub(kv_sub, live, t0, emit_lse, clse_base, max_qh);
+            __syncwarp();
+            #pragma unroll 1
+            for (int r = 0; r < kSub; ++r) {
+                MT* row = kv_sub + r * kStride;
+                if ((live >> r) & 1u) {
+                    typename TkvDecodeLoader::template RingRaw<VEC_SIZE> rr;
+                    TkvDecodeLoader::fetch_ring_raw<VEC_SIZE>(
+                        rr, lt, rbase + r, kv_head_idx, num_kv_heads, head_dim, tx);
+                    TkvDecodeLoader::store_ring_side_from_raw<true, VEC_SIZE>(row, tx, rr);
+                } else {
+                    tq_zero_smem_slice<VEC_SIZE>(row, tx);
+                }
+            }
+            __syncwarp();
+            accumulate_sub(kv_sub, pf);
+        }
+    };
 #endif
     TqMmaZone zone;
 #if TQ_RING
@@ -1522,6 +1818,11 @@ __device__ __forceinline__ void tq_decode_mma_split(
             }
         }
 #endif
+#if TQ_RING
+        int stage_rbase[kStages];
+        #pragma unroll
+        for (int i = 0; i < kStages; ++i) stage_rbase[i] = -1;
+#endif
         if constexpr (kBypass) {
             // K_0, V_0 land under the prologue; K_1 follows it, into the
             // stage the prologue's Q rows use.
@@ -1537,7 +1838,16 @@ __device__ __forceinline__ void tq_decode_mma_split(
             if constexpr (Loader::template exact_head<VEC_SIZE>()) __syncwarp();
             #pragma unroll
             for (int i = 0; i < kStages - 1; ++i) {
-                if (first + i * kStep < walk_hi) issue_ref(resolve(first + i * kStep), i);
+                if (first + i * kStep < walk_hi) {
+                    const PageRef pr = resolve(first + i * kStep);
+#if TQ_RING
+                    const int rb0 = __shfl_sync(0xffffffffu, pr.ring_base, 0);
+                    stage_rbase[i] = rb0;
+                    if (rb0 < 0) issue_ref(pr, i);
+#else
+                    issue_ref(pr, i);
+#endif
+                }
                 cp_async_commit();
             }
         }
@@ -1624,11 +1934,13 @@ __device__ __forceinline__ void tq_decode_mma_split(
         }
 #if TQ_RING
         if constexpr (!kZoneEarly) {
-            zone_top = zone.lo + zone.n;
-            zone_win = zone.win;
-            zone_base = (kExact && kZoneAsync && zone.n > 0)
-                ? max(split_start, zone.lo / kSub * kSub) : zone.lo;
-            walk_hi = zone_base;
+            if (!comb_pipelined) {
+                zone_top = zone.lo + zone.n;
+                zone_win = zone.win;
+                zone_base = (kExact && kZoneAsync && zone.n > 0)
+                    ? max(split_start, zone.lo / kSub * kSub) : zone.lo;
+                walk_hi = zone_base;
+            }
         }
 #endif
 
@@ -1661,12 +1973,29 @@ __device__ __forceinline__ void tq_decode_mma_split(
         PageRef next_ref = resolve(first + (kStages - 1) * kStep);
         for (int t0 = first; t0 < walk_hi; t0 += kStep, ++n) {
             const int ahead = t0 + (kStages - 1) * kStep;
-            if (ahead < walk_hi) issue_ref(next_ref, (n + kStages - 1) % kStages);
+            const int ahead_stage = (n + kStages - 1) % kStages;
+            if (ahead < walk_hi) {
+#if TQ_RING
+                const int rb_ahead = __shfl_sync(0xffffffffu, next_ref.ring_base, 0);
+                stage_rbase[ahead_stage] = rb_ahead;
+                if (rb_ahead < 0) issue_ref(next_ref, ahead_stage);
+#else
+                issue_ref(next_ref, ahead_stage);
+#endif
+            }
             next_ref = resolve(ahead + kStep);
             cp_async_commit();
             cp_async_wait<kStages - 1>();
             __syncwarp();
             const unsigned live = live_bits(t0, walk_lo, walk_hi);
+#if TQ_RING
+            const int cur_rbase = __shfl_sync(0xffffffffu, stage_rbase[n % kStages], 0);
+            if (cur_rbase >= 0) {
+                if (live) comb_ring_sub(cur_rbase, live, t0);
+                __syncwarp();
+                continue;
+            }
+#endif
             if constexpr (kExact && kDirect) {
                 if (live) {
                     const uint8_t* st = ring + (n % kStages) * kStageBytes;

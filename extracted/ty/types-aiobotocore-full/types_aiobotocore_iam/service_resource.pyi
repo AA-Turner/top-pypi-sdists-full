@@ -73,6 +73,7 @@ from .type_defs import (
     AttachUserPolicyRequestPolicyAttachUserTypeDef,
     AttachUserPolicyRequestUserAttachPolicyTypeDef,
     ChangePasswordRequestServiceResourceChangePasswordTypeDef,
+    ContextProviderOutputTypeDef,
     CreateAccountAliasRequestServiceResourceCreateAccountAliasTypeDef,
     CreateGroupRequestGroupCreateTypeDef,
     CreateGroupRequestServiceResourceCreateGroupTypeDef,
@@ -106,6 +107,7 @@ from .type_defs import (
     ResyncMFADeviceRequestMfaDeviceResyncTypeDef,
     RoleLastUsedTypeDef,
     RoleTypeDef,
+    SAMLKeyHashEntryTypeDef,
     SAMLPrivateKeyTypeDef,
     ServerCertificateMetadataTypeDef,
     SourceRoleTemplateTypeDef,
@@ -2596,6 +2598,7 @@ class LoginProfile(AIOBoto3ServiceResource):
     user_name: str
     create_date: Awaitable[datetime]
     password_reset_required: Awaitable[bool]
+    max_signin_session_duration: Awaitable[int]
     meta: IAMResourceMeta  # type: ignore[override]
 
     async def get_available_subresources(self) -> Sequence[str]:
@@ -2631,7 +2634,8 @@ class LoginProfile(AIOBoto3ServiceResource):
         self, **kwargs: Unpack[UpdateLoginProfileRequestLoginProfileUpdateTypeDef]
     ) -> None:
         """
-        Changes the password for the specified IAM user.
+        Changes the password or the maximum sign-in session duration for the specified
+        IAM user.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/iam/loginprofile/update.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_iam/service_resource/#loginprofileupdate-method)
@@ -2911,6 +2915,7 @@ class Role(AIOBoto3ServiceResource):
     assume_role_policy_document: Awaitable[PolicyDocumentTypeDef]
     description: Awaitable[str]
     max_session_duration: Awaitable[int]
+    max_signin_session_duration: Awaitable[int]
     permissions_boundary: Awaitable[AttachedPermissionsBoundaryTypeDef]
     tags: Awaitable[list[TagTypeDef]]
     role_last_used: Awaitable[RoleLastUsedTypeDef]
@@ -3051,11 +3056,15 @@ class SamlProvider(AIOBoto3ServiceResource):
     arn: str
     saml_provider_uuid: Awaitable[str]
     saml_metadata_document: Awaitable[str]
+    context_provider: Awaitable[ContextProviderOutputTypeDef]
+    saml_key_hashes: Awaitable[list[SAMLKeyHashEntryTypeDef]]
     create_date: Awaitable[datetime]
     valid_until: Awaitable[datetime]
     tags: Awaitable[list[TagTypeDef]]
     assertion_encryption_mode: Awaitable[AssertionEncryptionModeTypeType]
     private_key_list: Awaitable[list[SAMLPrivateKeyTypeDef]]
+    identity_center_instance_arn: Awaitable[str]
+    identity_store_arn: Awaitable[str]
     meta: IAMResourceMeta  # type: ignore[override]
 
     async def get_available_subresources(self) -> Sequence[str]:

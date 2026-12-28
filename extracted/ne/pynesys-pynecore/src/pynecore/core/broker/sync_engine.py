@@ -525,6 +525,14 @@ UNATTRIBUTED_CHANGE_EVENT_KINDS = (
 #: (:meth:`OrderSyncEngine._resume_venue_view`).
 RESUME_VENUE_VIEW_EVENT_KIND = 'resume_venue_view'
 
+#: Keyed event (:meth:`~pynecore.core.broker.storage.RunContext.replace_keyed_events`)
+#: of the levels an exit bracket was sent with, by intent key, written before its
+#: first leg leaves. A bracket of separate TP and SL orders takes several venue
+#: calls, and the plugin journals a leg only when it sends it: a process that ends
+#: between the legs leaves no other trace of the stop it still owed
+#: (:meth:`OrderSyncEngine._rebuild_exit_with_unsent_stop`).
+EXIT_LEVELS_EVENT_KIND = 'exit_levels'
+
 #: How long before a stored binding book was written a journal row may have
 #: closed and still be judged against it (:meth:`OrderSyncEngine._unseen_journal_fill`):
 #: a plugin closes a fully filled exit row before the engine books the fill,
@@ -1685,6 +1693,11 @@ class _PendingReversalOpen:
     #: active-intent slot (the re-emitted Pine order must diff as
     #: unchanged). ``None`` = open the full raw quantity.
     open_qty: float | None = None
+    #: Set when the venue refused the close because its market is closed: no
+    #: close is working, and none can before the reopen. The exits the spot
+    #: pre-clear removed are then not held back, so the position is protected on
+    #: the venue through the pause; the re-run of the protocol cancels them again.
+    market_closed: bool = False
 
 
 #: Re-emission syncs a pending reversal close may stay unsettled before the
@@ -1768,14 +1781,14 @@ def _bracket_skip_reason(bracket: BracketFanResult) -> str:
 
 class _PartialBracketModifyDeferred(Exception):
     """Internal control-flow signal raised by :meth:`OrderSyncEngine._dispatch_modify`
-    when an engine-trigger partial-bracket modify cannot be dispatched right now
-    (e.g. the §2.6.7 broker-native fail-safe gate blocks the replacement).
+    when a modify cannot be dispatched right now (e.g. the §2.6.7 broker-native
+    fail-safe gate blocks the replacement of a partial bracket, or an earlier
+    write of the exit still has no verdict).
 
-    Caught by :meth:`OrderSyncEngine._diff_and_dispatch` to skip the
-    ``_active_intents[key] = intent`` promotion: the old legs are still armed
-    and the next sync must re-run the diff against the previous intent. Without
-    this signal the diff would treat Pine == active and never retry once the
-    fail-safe recovers, leaving the engine watching stale TP/SL/qty levels.
+    Every caller answers it by keeping the OLD intent in ``_active_intents``:
+    the old legs are left as they are and the next sync must re-run the diff
+    against the previous intent. Without this signal the diff would treat
+    Pine == active and never retry, leaving stale TP/SL/qty levels in charge.
 
     Module-private — never propagates outside :mod:`~pynecore.core.broker.sync_engine`.
     """
@@ -1836,14 +1849,15 @@ class _MarketClosedModifyDeferred(_RejectedModifyDeferred):
 
 #: What an amend the engine sends from inside the event drain (an OCA reduce,
 #: a bracket quantity repair) keeps the OLD intent active on: nothing changed
-#: at the venue (the quarantine, a parked parent or a refusal deferred it) or
-#: the amend is parked as one of unknown outcome. The next diff amends it again
+#: at the venue (the quarantine, a parked parent, an earlier write of the exit
+#: still without a verdict or a refusal deferred it) or the amend is parked as
+#: one of unknown outcome. The next diff amends it again
 #: through its own handlers; none of them may end the drain. A request that
 #: never left (:class:`ExchangeConnectionError`) ends the sync like every other
 #: write that did not go out, and the next sync sends it again.
 _EVENT_MODIFY_KEEPS_OLD = (
-    _QuarantineModifyDeferred, _ParentEntryParkedModifyDeferred, _RejectedModifyDeferred,
-    OrderDispositionUnknownError,
+    _PartialBracketModifyDeferred, _QuarantineModifyDeferred, _ParentEntryParkedModifyDeferred,
+    _RejectedModifyDeferred, OrderDispositionUnknownError,
 )
 
 
@@ -2796,6 +2810,16 @@ class OrderSyncEngine:
         # with the ``time.monotonic()`` the guard first saw them: the wait
         # for the venue's verdict, bounded by STOP_FATE_VERDICT_CEILING_S.
         self._stop_fate_pending_since: dict[str, float] = {}
+        # Exits whose take-profit leg the last reduce-coverage pass missed, and
+        # those a second pass confirmed, with the venue ids of the legs they
+        # were judged on: the next sync re-arms them
+        # (:meth:`_rearm_exits_without_target`).
+        self._target_missing: set[str] = set()
+        self._target_rearm_due: dict[str, tuple[str, ...]] = {}
+        # The open trades each exit was last re-armed for a missing target on.
+        # A venue that drops the target again while they are unchanged would
+        # drop every further one too, each costing the stop a cancel.
+        self._target_rearmed_on: dict[str, tuple[Any, ...]] = {}
         # Venue size observed BELOW the book on the book's own side, with the
         # monotonic time it was first seen at that size — the confirmation
         # window of :meth:`_adopt_external_shrink`.
@@ -5135,6 +5159,7 @@ class OrderSyncEngine:
             self._reassert_exits_after_resume()
         if self._resume_pending_ids and self._resume_reassert == {}:
             self._complete_operator_resume()
+        self._rearm_exits_without_target()
         # Fill-time short-gate safety net AFTER the diff: a cross-restart
         # recovered resting sell lands in ``_order_mapping`` (via
         # :meth:`_verify_pending_dispatches`) but NOT ``_active_intents`` — the
@@ -5268,7 +5293,8 @@ class OrderSyncEngine:
         An exit whose parent holds nothing is left to the diff's own sweeps.
         What cannot go out yet keeps the exit queued for the next sync, and
         the resume completes only once it went out: a connection loss, a
-        market that is closed, a parent entry whose dispatch is unresolved.
+        market that is closed, a parent entry whose dispatch is unresolved, an
+        earlier write of the exit still without a verdict.
         Only a write that went out is logged and audited as re-asserted
         (``amend`` / ``rearm``); an amend or a re-arm sent without a known
         outcome is audited as ``amend_unconfirmed`` / ``rearm_unconfirmed``
@@ -5308,7 +5334,7 @@ class OrderSyncEngine:
                 try:
                     self._dispatch_modify(intent, intent)
                 except (ExchangeConnectionError, _MarketClosedModifyDeferred,
-                        _ParentEntryParkedModifyDeferred) as e:
+                        _ParentEntryParkedModifyDeferred, _PartialBracketModifyDeferred) as e:
                     _blog_warning(
                         "re-assert of exit %s after the resume did not go out (%s: %s) — "
                         "retried on the next sync", format_intent_key(key),
@@ -5379,7 +5405,7 @@ class OrderSyncEngine:
                 if envelope.intent.intent_key == key}
 
     def _rearm_retired_exit(self, key: str, intent: ExitIntent) -> tuple[str, str | None]:
-        """Arm the fresh bracket of an exit the resume re-assert just cancelled.
+        """Arm the fresh bracket of an exit whose old legs were just cancelled.
 
         Left to the next sync's diff, the position would go without the bot's
         stop-loss and take-profit for up to a bar. Only a settled cancel
@@ -6362,6 +6388,9 @@ class OrderSyncEngine:
                               "scheduling modify retry"),
                     )
                 if not kind_is_modify:
+                    # Before the envelope goes: it proves which dispatch
+                    # the journaled levels belong to.
+                    self._rebuild_exit_with_unsent_stop(key, refused=True)
                     # New-dispatch rejected: no original order exists
                     # on the exchange, so clear everything and let the
                     # next ``_diff_and_dispatch`` re-issue the Pine
@@ -7247,9 +7276,14 @@ class OrderSyncEngine:
         """The reconciliation pass of :meth:`reconcile`, without the book write."""
         if self.venue_writes_blocked:
             # External-intervention quarantine: book what the venue reports,
-            # adopt and repair nothing. The operator resume restarts the run,
-            # which re-syncs through the startup reconcile.
+            # repair nothing. A start under it still learns what the run holds,
+            # like a run that entered it while live.
+            size_before = self._position.size
             self._drain_events()
+            if self._sync_count == 0 and not self._entry_book_judged:
+                self._adopt_at_startup(
+                    self._read_exchange_position(),
+                    drained=self._position.size != size_before, judge_reduction=False)
             return
         # Drain queued broker events before any pending-close bookkeeping.
         # Startup ``reconcile`` (called from ``start_broker``) runs after
@@ -7354,12 +7388,7 @@ class OrderSyncEngine:
         if deferred:
             return
 
-        exch_pos = self._run_async_read(self._broker.get_position(self._symbol))
-        self._exchange_position = exch_pos
-        if exch_pos is not None:
-            self._position.openprofit = float(exch_pos.unrealized_pnl)
-        elif self._position.size == 0.0:
-            self._position.openprofit = 0.0
+        exch_pos = self._read_exchange_position()
         # The exchange is the single source of truth for position state.
         # ``get_position`` returns ``None`` when no row exists for the symbol,
         # which is functionally a flat position — fold both branches into one
@@ -7377,135 +7406,13 @@ class OrderSyncEngine:
         # not double-enter on the first bar.
         is_startup = self._sync_count == 0
 
-        # Skip startup adoption when queued fills mutated the position
-        # during the pre-drain above OR when the post-restart replay
-        # pre-arming has detected an ambiguous broker snapshot that the
-        # marker's persisted ``pre_close_position_size`` cannot
-        # disambiguate.
-        # In the first case the in-memory size is fresher than the
-        # ``/positions`` snapshot the broker just returned (the FILL beat
-        # the REST refresh); adopting ``new_size`` would clobber the fill.
-        # For the replayed defensive close case we adopt the broker view
-        # below — see :meth:`_adopt_size_with_replayed_close` — and only
-        # skip when the snapshot cannot be matched against either the
-        # marker's stored pre-close size or its post-close expectation
-        # (which would risk a double-apply through the no-FIFO settle
-        # branch).
-        replayed_markers_to_consider = [
-            m for m in self._pending_defensive_close.values()
-            if m.entry_id in self._replayed_defensive_close_entry_ids
-        ]
         self._settle_unbooked_exit_fills(exch_pos)
         self._close_out_restored_held(exch_pos)
         self._settle_held_reduction_fills(exch_pos)
         self._settle_startup_reduction_recovery(exch_pos)
-        if is_startup and drained_mutated_position:
-            _blog_info(
-                "skipping startup size adoption (exchange=%s, internal=%s) "
-                "— queued fills mutated position during pre-drain",
-                new_size, self._position.size,
-            )
-        elif (is_startup and replayed_markers_to_consider
-              and new_size != 0.0):
-            self._adopt_size_with_replayed_close(
-                new_size, exch_pos, replayed_markers_to_consider,
-            )
-        elif is_startup:
-            # ``ExchangePosition.size`` is the unsigned magnitude with the
-            # direction carried by ``side`` (same convention decoded in
-            # :meth:`_adopt_size_with_replayed_close`). Comparing/adopting
-            # ``new_size`` raw would adopt every short as a long.
-            broker_signed = 0.0
-            broker_entry_price = 0.0
-            adopt_known = True
-            if exch_pos is not None:
-                broker_abs = float(exch_pos.size)
-                broker_side = (exch_pos.side or "").lower()
-                broker_entry_price = float(exch_pos.entry_price)
-                if broker_abs == 0.0 or broker_side == "flat":
-                    broker_signed = 0.0
-                elif broker_side == "long":
-                    broker_signed = broker_abs
-                elif broker_side == "short":
-                    broker_signed = -broker_abs
-                else:
-                    # Non-zero size with an unrecognised side label — refuse
-                    # to guess the direction rather than adopt the wrong sign.
-                    adopt_known = False
-                    _blog_warning(
-                        "skipping startup size adoption (exchange=%s, "
-                        "internal=%s) — broker snapshot carries an "
-                        "unrecognised side label %r",
-                        new_size, self._position.size, exch_pos.side,
-                    )
-            # Run-ownership isolation: on a one-way (netting) venue the
-            # exchange net folds every run's exposure on this
-            # account+symbol into one number. Adopt only the slice THIS run
-            # can attribute to its own durable order history — otherwise a
-            # fresh run started while another run holds a position would
-            # copy the other run's exposure into ``_position.size`` (and
-            # later mis-report the other run's close as its own external
-            # close). A genuine single-run restart owns the whole net, so
-            # the clamp is a no-op there. Only applies when the durable
-            # journal is available; the store-less unit path keeps the raw
-            # unconditional adoption.
-            # Every warm restart of a run holding a position reaches this
-            # branch with an empty book, so adopting exposure this run's own
-            # journal accounts for is the resume protocol, not an anomaly:
-            # logged at INFO. A venue reduction against the journal and a
-            # clamp to the run-owned slice are reported on their own lines.
-            run_owned = False
-            if adopt_known and self._store_ctx is not None:
-                owned_signed = self._durable_owned_signed_size()
-                self._report_startup_reduction(broker_signed, owned_signed)
-                adoptable = self._adoptable_owned_size(
-                    owned_signed, broker_entry_price, broker_signed)
-                run_owned = adoptable is not None
-                if (adoptable is not None and not _sizes_match(broker_signed, adoptable)
-                        and getattr(self._broker, 'position_port', None) is not None
-                        and self._one_way_emulator.netting_in_flight()):
-                    # A fill-time netting closes the two sides one close at a
-                    # time, so the venue's net is off until both have landed;
-                    # the journal's net is what the netting ends at (its
-                    # closes are net-neutral on the rows as well).
-                    _blog_info(
-                        "startup: a netting of the hedging account's two sides is in "
-                        "flight — the book takes this run's journal-owned %s, not the "
-                        "venue's %s", adoptable, broker_signed,
-                    )
-                    broker_signed = adoptable
-                clamped = (broker_signed if adoptable is None
-                           else self._clamp_adoption_to_owned(broker_signed, adoptable))
-                if clamped != broker_signed:
-                    _blog_warning(
-                        "startup adoption limited to run-owned exposure "
-                        "(exchange=%s, owned=%s, internal=%s) — the "
-                        "remaining venue net is not this run's (another "
-                        "run's or party's exposure on this account+symbol)",
-                        broker_signed, adoptable, self._position.size,
-                    )
-                    broker_signed = clamped
-                    if broker_signed == 0.0:
-                        broker_entry_price = 0.0
-            if adopt_known and broker_signed != self._position.size:
-                if run_owned and self._position.size == 0.0:
-                    _blog_info(
-                        "startup: resuming this run's open position from the "
-                        "exchange (%s, entry %s)",
-                        broker_signed, broker_entry_price,
-                    )
-                else:
-                    _blog_warning(
-                        "position size mismatch (exchange=%s, internal=%s) — "
-                        "adopting exchange",
-                        broker_signed, self._position.size,
-                    )
-                snapshot = self._fitting_entry_book(broker_signed)
-                self._adopt_signed_size(broker_signed, broker_entry_price, fifo_trim=True,
-                                        unchanged=snapshot is not None)
-                if snapshot is not None:
-                    self._restore_entry_book(snapshot)
-        elif (not is_startup and self._position.size != 0.0
+        if is_startup:
+            self._adopt_at_startup(exch_pos, drained=drained_mutated_position)
+        elif (self._position.size != 0.0
               and (new_size == 0.0 or self._venue_on_opposite_side(exch_pos))):
             if self._held_reduction_fills:
                 # A held exit fill of ours may be what took the venue flat or
@@ -7623,8 +7530,7 @@ class OrderSyncEngine:
             for entry_id in cleared_entry_ids:
                 self._external_flatten_cleared_entry_ids.add(entry_id)
                 self._cleanup_position_tracking(entry_id)
-        elif (not is_startup and exch_pos is not None
-              and self._external_shrink_delta(exch_pos) > 0.0):
+        elif exch_pos is not None and self._external_shrink_delta(exch_pos) > 0.0:
             self._flat_observed_since = 0.0
             self._adopt_external_shrink(exch_pos)
         else:
@@ -7632,19 +7538,167 @@ class OrderSyncEngine:
             # flat or shrink observation is obsolete.
             self._flat_observed_since = 0.0
             self._shrink_observed = None
-            if not is_startup:
-                self._carry_unattributed_view_over(exch_pos)
-        # The startup above set the position: from now on the book this
-        # process keeps is the one the store holds.
-        if is_startup and not self._entry_book_judged:
-            self._judge_entry_book_at_startup(
-                exch_pos, drained=drained_mutated_position,
-                replayed_close=(not drained_mutated_position
-                                and bool(replayed_markers_to_consider) and new_size != 0.0),
-            )
-        if is_startup:
-            self._position.finish_restore_claims()
+            self._carry_unattributed_view_over(exch_pos)
         self._enforce_reduce_coverage_invariant(exch_pos)
+
+    def _read_exchange_position(self) -> ExchangePosition | None:
+        """Read the venue position and take over its open profit."""
+        exch_pos = self._run_async_read(self._broker.get_position(self._symbol))
+        self._exchange_position = exch_pos
+        if exch_pos is not None:
+            self._position.openprofit = float(exch_pos.unrealized_pnl)
+        elif self._position.size == 0.0:
+            self._position.openprofit = 0.0
+        return exch_pos
+
+    def _adopt_at_startup(self, exch_pos: ExchangePosition | None, *, drained: bool,
+                          judge_reduction: bool = True) -> None:
+        """Take over the position the venue holds for this run, once per process.
+
+        Reads the venue and the journal and changes the book only, so a start
+        under an external-intervention quarantine runs it too: the strategy
+        and the log then show the position the bot still has.
+
+        :param exch_pos: The venue position the startup read.
+        :param drained: The startup booked queued fills onto the empty position.
+        :param judge_reduction: Whether a venue position below the run's journal
+            is reported (:meth:`_report_startup_reduction`). A quarantined start
+            leaves that to the start the operator resume leads to.
+        """
+        new_size = exch_pos.size if exch_pos is not None else 0.0
+        # Skip startup adoption when queued fills mutated the position
+        # during the pre-drain above OR when the post-restart replay
+        # pre-arming has detected an ambiguous broker snapshot that the
+        # marker's persisted ``pre_close_position_size`` cannot
+        # disambiguate.
+        # In the first case the in-memory size is fresher than the
+        # ``/positions`` snapshot the broker just returned (the FILL beat
+        # the REST refresh); adopting ``new_size`` would clobber the fill.
+        # For the replayed defensive close case we adopt the broker view
+        # below — see :meth:`_adopt_size_with_replayed_close` — and only
+        # skip when the snapshot cannot be matched against either the
+        # marker's stored pre-close size or its post-close expectation
+        # (which would risk a double-apply through the no-FIFO settle
+        # branch).
+        replayed_markers_to_consider = [
+            m for m in self._pending_defensive_close.values()
+            if m.entry_id in self._replayed_defensive_close_entry_ids
+        ]
+        if drained:
+            _blog_info(
+                "skipping startup size adoption (exchange=%s, internal=%s) "
+                "— queued fills mutated position during pre-drain",
+                new_size, self._position.size,
+            )
+        elif replayed_markers_to_consider and new_size != 0.0:
+            self._adopt_size_with_replayed_close(
+                new_size, exch_pos, replayed_markers_to_consider,
+            )
+        else:
+            # ``ExchangePosition.size`` is the unsigned magnitude with the
+            # direction carried by ``side`` (same convention decoded in
+            # :meth:`_adopt_size_with_replayed_close`). Comparing/adopting
+            # ``new_size`` raw would adopt every short as a long.
+            broker_signed = 0.0
+            broker_entry_price = 0.0
+            adopt_known = True
+            if exch_pos is not None:
+                broker_abs = float(exch_pos.size)
+                broker_side = (exch_pos.side or "").lower()
+                broker_entry_price = float(exch_pos.entry_price)
+                if broker_abs == 0.0 or broker_side == "flat":
+                    broker_signed = 0.0
+                elif broker_side == "long":
+                    broker_signed = broker_abs
+                elif broker_side == "short":
+                    broker_signed = -broker_abs
+                else:
+                    # Non-zero size with an unrecognised side label — refuse
+                    # to guess the direction rather than adopt the wrong sign.
+                    adopt_known = False
+                    _blog_warning(
+                        "skipping startup size adoption (exchange=%s, "
+                        "internal=%s) — broker snapshot carries an "
+                        "unrecognised side label %r",
+                        new_size, self._position.size, exch_pos.side,
+                    )
+            # Run-ownership isolation: on a one-way (netting) venue the
+            # exchange net folds every run's exposure on this
+            # account+symbol into one number. Adopt only the slice THIS run
+            # can attribute to its own durable order history — otherwise a
+            # fresh run started while another run holds a position would
+            # copy the other run's exposure into ``_position.size`` (and
+            # later mis-report the other run's close as its own external
+            # close). A genuine single-run restart owns the whole net, so
+            # the clamp is a no-op there. Only applies when the durable
+            # journal is available; the store-less unit path keeps the raw
+            # unconditional adoption.
+            # Every warm restart of a run holding a position reaches this
+            # branch with an empty book, so adopting exposure this run's own
+            # journal accounts for is the resume protocol, not an anomaly:
+            # logged at INFO. A venue reduction against the journal and a
+            # clamp to the run-owned slice are reported on their own lines.
+            run_owned = False
+            if adopt_known and self._store_ctx is not None:
+                owned_signed = self._durable_owned_signed_size()
+                if judge_reduction:
+                    self._report_startup_reduction(broker_signed, owned_signed)
+                adoptable = self._adoptable_owned_size(
+                    owned_signed, broker_entry_price, broker_signed)
+                run_owned = adoptable is not None
+                if (adoptable is not None and not _sizes_match(broker_signed, adoptable)
+                        and getattr(self._broker, 'position_port', None) is not None
+                        and self._one_way_emulator.netting_in_flight()):
+                    # A fill-time netting closes the two sides one close at a
+                    # time, so the venue's net is off until both have landed;
+                    # the journal's net is what the netting ends at (its
+                    # closes are net-neutral on the rows as well).
+                    _blog_info(
+                        "startup: a netting of the hedging account's two sides is in "
+                        "flight — the book takes this run's journal-owned %s, not the "
+                        "venue's %s", adoptable, broker_signed,
+                    )
+                    broker_signed = adoptable
+                clamped = (broker_signed if adoptable is None
+                           else self._clamp_adoption_to_owned(broker_signed, adoptable))
+                if clamped != broker_signed:
+                    _blog_warning(
+                        "startup adoption limited to run-owned exposure "
+                        "(exchange=%s, owned=%s, internal=%s) — the "
+                        "remaining venue net is not this run's (another "
+                        "run's or party's exposure on this account+symbol)",
+                        broker_signed, adoptable, self._position.size,
+                    )
+                    broker_signed = clamped
+                    if broker_signed == 0.0:
+                        broker_entry_price = 0.0
+            if adopt_known and broker_signed != self._position.size:
+                if run_owned and self._position.size == 0.0:
+                    _blog_info(
+                        "startup: resuming this run's open position from the "
+                        "exchange (%s, entry %s)",
+                        broker_signed, broker_entry_price,
+                    )
+                else:
+                    _blog_warning(
+                        "position size mismatch (exchange=%s, internal=%s) — "
+                        "adopting exchange",
+                        broker_signed, self._position.size,
+                    )
+                snapshot = self._fitting_entry_book(broker_signed)
+                self._adopt_signed_size(broker_signed, broker_entry_price, fifo_trim=True,
+                                        unchanged=snapshot is not None)
+                if snapshot is not None:
+                    self._restore_entry_book(snapshot)
+        # The position is set: from now on the book this process keeps is the
+        # one the store holds.
+        if not self._entry_book_judged:
+            self._judge_entry_book_at_startup(
+                exch_pos, drained=drained,
+                replayed_close=(not drained and bool(replayed_markers_to_consider)
+                                and new_size != 0.0),
+            )
+        self._position.finish_restore_claims()
 
     def _note_unbooked_exit_fill(self, event: OrderEvent) -> None:
         """Hold an exit fill the book does not take until the venue settles it.
@@ -9943,6 +9997,7 @@ class OrderSyncEngine:
                     "exceed the held %s by %s and no stale candidate explains "
                     "it — operator attention", held_abs, excess,
                 )
+        self._note_exits_without_target(legs_by_exit, orders, held_abs, settling=settling)
         # Stop coverage is judged per exit, not in aggregate: under
         # pyramiding one parent can lose its stop leg while the others keep
         # theirs, and a position-wide ratio would call that protected.
@@ -9992,6 +10047,95 @@ class OrderSyncEngine:
                     payload={'held': held_abs, 'parent_held': parent_held},
                 )
         self._reduce_coverage_current = None
+
+    def _note_exits_without_target(
+            self, legs_by_exit: dict[str, list[ExchangeOrder]], orders: list[ExchangeOrder],
+            held_abs: float, *, settling: bool,
+    ) -> None:
+        """Queue the exits that rest their stop but lost their take-profit.
+
+        A netting venue holds the reduce-only limits of a position to its size:
+        when the stop of one pyramid entry fills, it cancels a take-profit to
+        fit, and not necessarily the one of the entry that just closed
+        (measured live: bybit-inverse cycle 553, S2's stop filled and S1 lost
+        its target). The parent stays open under its stop alone, and nothing
+        in the diff brings the target back, because the exit itself did not
+        change.
+
+        Judged like a missing stop: on two consecutive passes, never while an
+        own fill settles or a leg's fate is unknown. A missing
+        target is no danger, so an unresolved leg is waited for without a
+        ceiling. A trailing exit is left alone: a re-arm would restart its
+        trail. An exit without a resting stop is the stop guard's.
+
+        :param legs_by_exit: The resting reduce legs of each live exit.
+        :param orders: The venue's open orders.
+        :param held_abs: The position size the venue reports.
+        :param settling: Own fills may still be on their way, or wait in the
+            queue unbooked.
+        """
+        missing: list[str] = []
+        if held_abs > 0.0 and not settling:
+            missing = [
+                key for key, intent in self._active_intents.items()
+                if isinstance(intent, ExitIntent)
+                and intent.tp_price is not None and intent.sl_price is not None
+                and intent.trail_price is None and intent.trail_offset is None
+                and not self._exit_is_position_attached(key)
+                and not self._partial_bracket_engine.has_active_legs_for_intent(key)
+                and self._parent_open_exposure(intent.from_entry)[0] > 0.0
+                and legs_by_exit.get(key)
+                and all(leg.stop_price is not None for leg in legs_by_exit[key])
+                and self._target_rearmed_on.get(key) != self._open_trade_state()
+            ]
+        if missing:
+            unresolved = self._exits_with_unresolved_legs(missing, orders)
+            missing = [key for key in missing if key not in unresolved]
+        confirmed = self._target_missing.intersection(missing)
+        self._target_missing = set(missing)
+        self._target_rearm_due = {
+            key: tuple(self._order_mapping.get(key, ())) for key in confirmed}
+
+    def _open_trade_state(self) -> tuple[Any, ...]:
+        """The open trades of the book, as an identity that changes with any fill."""
+        return tuple((trade.entry_id, trade.entry_time, float(trade.size))
+                     for trade in self._position.open_trades)
+
+    def _rearm_exits_without_target(self) -> None:
+        """Replace the lone stop of every exit that lost its take-profit by a full bracket.
+
+        The cancel and the fresh bracket go out in the same sync
+        (:meth:`_rearm_retired_exit`), so the position is not left without its
+        stop until the next bar.
+        """
+        due, self._target_rearm_due = self._target_rearm_due, {}
+        for key, mapped in due.items():
+            intent = self._active_intents.get(key)
+            if (not isinstance(intent, ExitIntent)
+                    or tuple(self._order_mapping.get(key, ())) != mapped
+                    or self._exit_write_unsettled(key)
+                    or self._bot_close_in_flight_for(intent.from_entry)
+                    or intent.from_entry in self._cancel_disposition_pending
+                    or intent.from_entry in self._pending_defensive_close
+                    or self._parent_open_exposure(intent.from_entry)[0] <= 0.0):
+                continue
+            self._target_missing.discard(key)
+            if not self._retire_exit_for_rearm(key, intent):
+                continue
+            self._target_rearmed_on[key] = self._open_trade_state()
+            mode, not_applied = self._rearm_retired_exit(key, intent)
+            _blog_warning(
+                "target-coverage invariant: exit %s rested its stop alone, its "
+                "take-profit was gone from the venue — full bracket re-armed "
+                "(tp=%s sl=%s): %s%s", format_intent_key(key), intent.tp_price,
+                intent.sl_price, mode, f" ({not_applied})" if not_applied else "",
+            )
+            if self._store_ctx is not None:
+                self._log_store_event(
+                    'target_coverage_rearm', client_order_id=None, intent_key=key,
+                    payload={'mode': mode, 'tp_price': intent.tp_price,
+                             'sl_price': intent.sl_price},
+                )
 
     def _journal_exit_leg_filled(self, owner: str) -> bool:
         """Whether a closed journal row of exit ``owner`` filled: its bracket is spent.
@@ -10778,10 +10922,9 @@ class OrderSyncEngine:
         - A fill delivered with
           :attr:`~OrderEvent.journaled_before_restart`
           and no receipt is in the position this process started with: it is
-          given its receipt and routed no further; the fee of an entry fill
-          is booked onto the entry's adopted open trades, and an exit-leg
-          fill closes the restored trades it closed, with its price and fee
-          (:meth:`_book_restart_held_fill_fee`).
+          given its receipt and routed no further; an entry fill makes its
+          trade, and an exit-leg fill closes the restored trades it closed,
+          each with its own price and fee (:meth:`_book_restart_held_fill`).
         - Any other fill is routed, with its fee less the commission a fee
           event already accounted for it, and gets its receipt once its
           routing ends, the receipt waiting for the venue's verdict when the
@@ -10840,15 +10983,15 @@ class OrderSyncEngine:
                 # The position this process started with holds the netting
                 # close as well: it is counted, never booked.
                 self._note_netting_absorption(fill_id, event, netting)
-            fee_booked = self._book_restart_held_fill_fee(event, receipt)
+            booked = self._book_restart_held_fill(event, receipt)
             self._pending_fill_receipts[fill_id] = taken
             _blog_info(
                 "%s of order %s (fill_id=%s, pine=%r) was journaled before the restart: "
                 "the position this process started with holds it — receipt recorded, "
                 "%s",
                 event.event_type, event.order.id, fill_id, event.pine_id,
-                ("nothing booked" if not fee_booked
-                 else "its fee booked onto the entry's open trades"
+                ("nothing booked" if not booked
+                 else "the entry's trade booked with its price and fee"
                  if event.leg_type is LegType.ENTRY
                  else "the restored trades it closed booked with its price and fee"),
             )
@@ -11130,8 +11273,7 @@ class OrderSyncEngine:
             else:
                 self._pending_fill_receipts[fill_id] = taken
 
-    def _book_restart_held_fill_fee(self, event: OrderEvent,
-                                    receipt: FillReceipt | None) -> bool:
+    def _book_restart_held_fill(self, event: OrderEvent, receipt: FillReceipt | None) -> bool:
         """Book what a fill an earlier process journaled adds to the strategy statistics.
 
         The position this process started with holds the fill
@@ -11140,14 +11282,15 @@ class OrderSyncEngine:
         accounted (its receipt's :attr:`~FillReceipt.fee`), is the part of its
         commission not accounted yet.
 
-        - An **entry** fill: the trades the startup adopted for it carry the
-          commission of the receipted entry fills only
-          (:meth:`_adopted_entry_commissions`, or the restored trades'
-          own), and a fill delivered so has no booked receipt, so its fee is
-          not in them. It goes to the open trades of its entry by size, the
-          way the fee channel books a fee of a fill this process did not book
-          (:meth:`BrokerPosition.book_fill_fee`). Nothing is booked when the
-          entry has no open trade.
+        - An **entry** fill: no stored trade holds it, and the startup knew
+          its exposure from the venue's net and average price only. It makes
+          its trade at its own price, time and fee
+          (:meth:`BrokerPosition.book_restart_held_entry`), also when the
+          venue closed it again since: the close, delivered after it, then
+          finds the trade. Only its fee is booked
+          (:meth:`BrokerPosition.book_fill_fee`) when the startup judged
+          nothing yet and restored no statistics either: the trades it is
+          about to adopt could not be told from the fill's.
         - An **exit-leg** fill (a close, TP, SL or trailing stop) closed
           trades the earlier process held: the restored trades the venue no
           longer holds (:meth:`BrokerPosition.book_restart_held_close`). They
@@ -11175,7 +11318,10 @@ class OrderSyncEngine:
                 "trade: its profit and fee are not booked", event.fill_id, event.pine_id,
             )
             return False
-        if not math.isfinite(amount) or abs(amount) <= 1e-12 * max(1.0, abs(fee_total)):
+        if self._position.restore_claims_open or self._entry_book_judged:
+            self._position.book_restart_held_entry(event, amount)
+            return True
+        if abs(amount) <= 1e-12 * max(1.0, abs(fee_total)):
             return False
         if not any(trade.entry_id == event.pine_id for trade in self._position.open_trades):
             _blog_warning(
@@ -21709,7 +21855,7 @@ class OrderSyncEngine:
         A fill whose receipt the store lacks (its process stopped before the
         book write) adds nothing here: the plugin delivers it again flagged
         :attr:`~OrderEvent.journaled_before_restart`, and its fee, less what
-        a receipt accounted, is booked then (:meth:`_book_restart_held_fill_fee`).
+        a receipt accounted, is booked then (:meth:`_book_restart_held_fill`).
 
         :param kept: The rows the adopted trades are built from, each with the
             quantity of it they hold.
@@ -21961,6 +22107,7 @@ class OrderSyncEngine:
         self._reconstruct_partial_bracket_exits()
         self._reconstruct_pine_entry_orders()
         self._reconstruct_journal_exits_after_resume()
+        self._rebuild_exits_with_unsent_stops()
         self._bind_journal_exit_legs()
         # A book that is ALREADY flat at restart gets the same sweep the
         # flat close-fill runs: the prior process may have died between a
@@ -22125,6 +22272,125 @@ class OrderSyncEngine:
                 "the bot re-asserts it on the venue",
                 format_intent_key(key), tp_price, sl_price,
             )
+
+    def _send_exit_bracket(self, envelope: DispatchEnvelope, write_coid: str) -> None:
+        """Send a fresh exit bracket to the venue, its levels journaled first.
+
+        :param envelope: The exit's dispatch.
+        :param write_coid: The client order id the write is tracked under.
+        """
+        self._record_exit_levels(envelope)
+        orders = self._run_async_write(
+            self._broker.execute_exit(envelope), client_order_id=write_coid)
+        self._order_mapping[envelope.intent.intent_key] = [order.id for order in orders]
+
+    def _record_exit_levels(self, envelope: DispatchEnvelope) -> None:
+        """Journal the levels of a whole-row exit bracket before its legs are sent.
+
+        Only for a bracket of separate TP / SL orders with a stop: one the venue
+        takes in a single write cannot be sent by halves, a trailing exit cannot be
+        rebuilt from its levels, and the engine-trigger partial legs are journaled
+        in full before anything is sent.
+
+        :param envelope: The dispatch the levels leave under.
+        """
+        intent = envelope.intent
+        if (self._store_ctx is None or self._tp_sl_bracket_native
+                or not isinstance(intent, ExitIntent) or intent.sl_price is None
+                or intent.is_partial_qty_bracket
+                or intent.trail_price is not None or intent.trail_offset is not None):
+            return
+        store_ctx = self._store_ctx
+        key = intent.intent_key
+        payload = {
+            'bar_ts_ms': envelope.bar_ts_ms, 'retry_seq': envelope.retry_seq,
+            'run_tag': envelope.run_tag, 'side': intent.side,
+            'tp_price': intent.tp_price, 'sl_price': intent.sl_price,
+            'oca_name': intent.oca_name, 'oca_type': intent.oca_type,
+        }
+        self._owe_store_write(
+            f"exit levels {format_intent_key(key)}",
+            lambda: store_ctx.replace_keyed_events(EXIT_LEVELS_EVENT_KIND, {key: payload}),
+        )
+
+    def _rebuild_exits_with_unsent_stops(self) -> None:
+        """Rebuild every exit whose stop the previous process never sent."""
+        if self._store_ctx is None:
+            return
+        for key in self._store_ctx.keyed_events_for_run_id(EXIT_LEVELS_EVENT_KIND):
+            self._rebuild_exit_with_unsent_stop(key)
+
+    def _rebuild_exit_with_unsent_stop(self, key: str, *, refused: bool = False) -> None:
+        """Rebuild the exit ``key`` when its position was left without the stop.
+
+        A script places ``strategy.exit`` once, on its signal bar, so after a
+        restart nothing declares the exit again. A process that ended between the
+        legs of its bracket left the position with the take-profit alone, or with
+        no exit order at all (measured live: bybit-spot cycle 612). The exit goes
+        back into ``position.exit_orders`` with the levels it was sent with
+        (:data:`EXIT_LEVELS_EVENT_KIND`): with its take-profit resting, the diff
+        adopts it and the stop-coverage guard re-arms the full bracket; with no
+        leg at the venue, the diff dispatches it.
+
+        Only a stop that provably never left is owed: one with a journal row was
+        sent, and what became of it (filled, cancelled by somebody else) is for
+        the plugin to judge. The same holds for a take-profit that has a row but
+        does not rest on the venue.
+
+        :param key: The exit's intent key.
+        :param refused: The plugin just proved that the parked dispatch of the
+            exit never landed: its closed, unfilled leg rows count as never sent.
+        """
+        if self._store_ctx is None or self._tp_sl_bracket_native:
+            return
+        pine_id, _sep, from_entry = key.partition(INTENT_KEY_SEP)
+        anchor = self._persisted_envelope_anchors.get(key)
+        if (anchor is None or not from_entry or key in self._active_intents
+                or (pine_id, from_entry) in self._position.exit_orders
+                or from_entry not in self._open_entry_ids()):
+            return
+        levels = self._store_ctx.keyed_events_for_run_id(EXIT_LEVELS_EVENT_KIND).get(key)
+        if not levels or (
+                (levels.get('bar_ts_ms'), levels.get('retry_seq'), levels.get('run_tag'))
+                != (anchor.bar_ts_ms, anchor.retry_seq, anchor.run_tag or self._run_tag)):
+            return
+        qty = self._parent_open_exposure(from_entry)[0]
+        dispatch = DispatchEnvelope(
+            intent=ExitIntent(
+                pine_id=pine_id, from_entry=from_entry, symbol=self._symbol,
+                side=levels['side'], qty=qty,
+                tp_price=levels['tp_price'], sl_price=levels['sl_price'],
+            ),
+            run_tag=levels['run_tag'], bar_ts_ms=anchor.bar_ts_ms,
+            retry_seq=anchor.retry_seq, coid_max_len=self._coid_max_len,
+        )
+        resting: list[str] = []
+        for kind in (KIND_EXIT_TP, KIND_EXIT_SL):
+            coid = dispatch.client_order_id(kind)
+            order_id = self._restart_open_order_ids.get(coid)
+            row = self._store_ctx.get_order_for_run_id(coid)
+            if order_id is None and row is not None and row.exchange_order_id:
+                order_id = self._restart_open_order_ids.get(row.exchange_order_id)
+            if order_id is not None and kind == KIND_EXIT_TP:
+                resting.append(order_id)
+            elif order_id is not None or (row is not None and not (
+                    refused and row.closed_ts_ms is not None and row.filled_qty == 0.0)):
+                return
+        self._position.reconstruct_exit_order(
+            pine_id=pine_id, from_entry=from_entry, side=levels['side'], qty=qty,
+            tp_price=levels['tp_price'], sl_price=levels['sl_price'],
+            trail_price=None, trail_offset=None,
+            oca_name=levels['oca_name'], oca_type=levels['oca_type'],
+        )
+        if resting:
+            self._order_mapping[key] = resting
+        _blog_warning(
+            "restart: the previous process ended before it sent the stop of exit %s — "
+            "rebuilt with tp=%s sl=%s, %s", format_intent_key(key),
+            levels['tp_price'], levels['sl_price'],
+            "its take-profit rests alone and the full bracket is re-armed" if resting
+            else "the bracket is dispatched",
+        )
 
     def _bind_journal_exit_legs(self) -> None:
         """Bind the live exit legs the restarted engine resumes its position with.
@@ -22304,6 +22570,42 @@ class OrderSyncEngine:
             )
             return False
         return settled
+
+    def _release_spent_exit_legs(self, intent: ExitIntent) -> None:
+        """Take the legs of a spent exit dispatch off the venue before it is re-sent.
+
+        A restarted process sends a journaled exit again under its journaled
+        client order ids, because the venue answers a leg still resting with
+        that very leg. When one leg of the pair is dead, the venue refuses its
+        id as spent, and the whole bracket goes out under fresh ids. The plugin
+        rolls back only what this attempt placed, so a leg the previous process
+        left resting would stay beside the fresh pair: two stops over one
+        position (measured live: bybit-inverse cycle 557, the operator removed
+        the take-profit of a resumed position and its stop still rested). It is
+        cancelled here as an untracked leg of an earlier dispatch
+        (:meth:`~OrderSyncEngine._cancel_untracked_journal_legs`).
+
+        The venue's ``cancelled`` pushes for the bound legs of the exit then
+        echo the engine's own cancel or the plugin's rollback, not an external
+        one.
+
+        :param intent: The exit whose client order id the venue refused, its
+            envelope re-anchored already.
+        :raises OrderSkippedByPlugin: The cancel has not settled: the fresh
+            bracket must not rest beside the old leg, so it waits for a later
+            sync.
+        """
+        key = intent.intent_key
+        settled = self._cancel_untracked_journal_legs(key, intent)
+        self._expect_journal_exit_leg_cancels(key)
+        if not settled:
+            raise OrderSkippedByPlugin(
+                f"Exit {format_intent_key(key)} waits: the cancel of its earlier "
+                f"legs has not settled; re-evaluating next sync.",
+                intent_key=key,
+                reason="earlier_exit_legs_live",
+                context={'symbol': intent.symbol, 'pine_id': intent.pine_id},
+            )
 
     @staticmethod
     def _journal_exit_leg(row: OrderRow) -> tuple[str, tuple[str, int]] | None:
@@ -24415,6 +24717,12 @@ class OrderSyncEngine:
                         self._rejected_entry_intents.pop(key, None)
                         self._active_intents[key] = intent
                         continue
+                if (isinstance(intent, ExitIntent)
+                        and self._reversal_close_consuming(intent.from_entry) is not None):
+                    # The reversal close is taking this exit's position: the
+                    # armed protection stays as it is until the close fills,
+                    # an amend would only race it.
+                    continue
                 if self._rejected_exit_modifies.get(key) == intent:
                     # The venue (or the short gate) refused this exact amend
                     # while the previous order stayed in place; re-sending it
@@ -26015,21 +26323,34 @@ class OrderSyncEngine:
                 format_intent_key(key),
             )
 
-    def _retire_reversal_closing_surfaces(self, intent: EntryIntent) -> None:
-        """Best-effort teardown of the old position's closing surfaces.
+    def _pre_clear_spot_exits_for_reversal(
+            self, intent: EntryIntent,
+    ) -> 'dict[tuple[str | None, str | None], Order]':
+        """Cancel the old position's resting exits before a spot reversal close.
 
-        Runs right before the ``reversal_close`` dispatch. Every active
-        exit whose ``from_entry`` is one of the consumed open bindings is
-        cancelled through the self-retrying :meth:`_dispatch_cancel` and
-        retired from tracking, and the consumed parents' native fail-safe
-        stop is cleared with a synchronous PUT. Failures are logged and
-        NEVER block the reversal: the close leg is dispatched in a form
-        that cannot open opposite exposure, so a leg that survives this
-        sweep and fires mid-flight merely empties the position early — the
-        close no-ops and the parked entry still opens once the book is
-        flat. The sweep exists to avoid exactly that noise (a fired SL, an
-        orphan resting bracket), not for safety.
+        Spot has no reduce-only: a resting SL/TP leg that triggers after the
+        close filled sells inventory the account no longer holds, so the exits
+        of every consumed open binding are cancelled first, through the
+        self-retrying :meth:`_dispatch_cancel`, and retired from tracking.
+        Failures are logged and never block the close.
+
+        Every other venue keeps its protection until the close fills. The
+        close cannot open opposite exposure there, so a leg that fires
+        meanwhile only empties the position early, while a position stripped
+        first stands without a stop for as long as the close cannot reach the
+        venue (measured live: cTrader lane, 2026-12-26, cycle 574, an outage
+        between the two writes). The flat book's cleanup
+        (:meth:`_cleanup_position_tracking`) retires those exits before the
+        parked entry opens.
+
+        :param intent: The reversing market entry.
+        :return: The Pine exit orders taken out of the book, by their key there,
+            for a caller whose close turns out not to be working.
         """
+        retired: 'dict[tuple[str | None, str | None], Order]' = {}
+        if getattr(self._broker, 'spot_inventory_port', None) is None:
+            return retired
+        exit_orders = self._position.exit_orders
         consumed_ids = self._open_entry_ids()
         for key, old in list(self._active_intents.items()):
             if not isinstance(old, ExitIntent):
@@ -26044,70 +26365,37 @@ class OrderSyncEngine:
                 # traceback would only alarm the operator.
                 _blog_warning(
                     "reversal pre-clear: cancel of closing leg %s did not "
-                    "complete (%s); harmless for the reduce-only close — "
+                    "complete (%s); the close goes out anyway — "
                     "reconcile will re-drive", format_intent_key(key), e,
                 )
             except Exception:
                 _log.exception(
                     "reversal pre-clear: cancel of closing leg %s failed; "
-                    "harmless for the reduce-only close — reconcile will "
+                    "the close goes out anyway — reconcile will "
                     "re-drive", format_intent_key(key),
                 )
             self._order_mapping.pop(key, None)
             self._active_intents.pop(key, None)
             self._drop_envelope(key)
+            order_key = (old.pine_id, old.from_entry)
+            if order_key in exit_orders:
+                retired[order_key] = exit_orders[order_key]
             self._remove_pine_order_for_intent(old)
-        manager = self._native_failsafe_manager
-        now_ms = self._native_failsafe_now_ms()
-        for pine_entry_id in consumed_ids:
-            ref = self._resolve_parent_opening_ref(pine_entry_id)
-            if ref is None:
-                continue
-            state = manager.get_state(ref)
-            if state is None or state.health is FailsafeHealth.RETIRED:
-                continue
-            if (state.owner is not FailsafeOwner.ENGINE_FAILSAFE
-                    or state.health is FailsafeHealth.DEGRADED):
-                # Not the engine's stop to clear; it dies with the position
-                # (``on_deal_id_disappeared``) once the close settles.
-                continue
-            manager.recompute_worst_sl(
-                parent_entry_dispatch_ref=ref,
-                active_sl_levels=[],
-                now_ms=now_ms,
-            )
-            snapshot = manager.pop_pending(ref)
-            if snapshot is None:
-                if (state.desired_level is None
-                        and not state.pending_put
-                        and not state.outstanding):
-                    manager.unregister_parent(ref)
-                continue
-            if self._native_bracket_dispatcher is None:
-                manager.unregister_parent(ref)
-                continue
-            manager.mark_dispatch_in_flight(ref, now_ms=now_ms)
-            try:
-                self._native_bracket_dispatcher(snapshot)
-            except Exception as e:  # noqa: BLE001 — mirror drive_native_failsafe
-                if isinstance(e, BrokerManualInterventionError):
-                    self._quarantine_intervention(e)
-                _blog_warning(
-                    "reversal pre-clear: fail-safe clear PUT for %s raised "
-                    "(%s); harmless for the reduce-only close — the stop "
-                    "retires with the position", ref, e,
-                )
-                manager.record_put_failure(
-                    ref,
-                    generation=snapshot.generation,
-                    reason=f'reversal-preclear:{type(e).__name__}',
-                    now_ms=now_ms,
-                )
-                continue
-            manager.record_put_success(
-                ref, generation=snapshot.generation, now_ms=now_ms,
-            )
-            manager.unregister_parent(ref)
+        return retired
+
+    def _reversal_close_consuming(self, from_entry: str | None) -> "_PendingReversalOpen | None":
+        """The in-flight reversal whose close takes the position of ``from_entry``.
+
+        A close refused by a closed market is not in flight, so its marker
+        does not count.
+
+        :param from_entry: The parent entry of an exit.
+        """
+        return next(
+            (marker for marker in self._pending_reversal_opens.values()
+             if not marker.market_closed and from_entry in marker.consumed_entry_ids),
+            None,
+        )
 
     def _reversal_close_fresh(self, marker: "_PendingReversalOpen") -> bool:
         """Whether ``marker``'s close leg is still inside its settle window.
@@ -26187,7 +26475,9 @@ class OrderSyncEngine:
 
         Protocol (see :class:`_PendingReversalOpen` for the rationale):
 
-        1. best-effort teardown of the old position's closing surfaces;
+        1. on spot only, cancel the old position's resting exits
+           (:meth:`_pre_clear_spot_exits_for_reversal`); every other venue
+           keeps them armed until the close fills;
         2. dispatch a full-position ``synthetic_kind='reversal_close'``
            :class:`CloseIntent` — a form that cannot open opposite
            exposure: on a netting venue by plugin contract (targeted /
@@ -26201,7 +26491,7 @@ class OrderSyncEngine:
         book non-flat — the entry is neither registered nor counted as a
         reject, and Pine's per-sync re-emission is the retry driver for
         every failure shape (close reject, connection drop, stale marker).
-        Returns normally ONLY when the book settled flat during the sweep:
+        Returns normally ONLY when the book settled flat during the pre-clear:
         the caller dispatches the entry raw in this very call.
 
         :param intent: The reversing market entry.
@@ -26296,9 +26586,9 @@ class OrderSyncEngine:
                     f"fresh reversal close {covering.close_pine_id!r} already "
                     f"covers the remaining exposure; re-evaluating next sync.",
                 )
-        self._retire_reversal_closing_surfaces(intent)
+        retired_exits = self._pre_clear_spot_exits_for_reversal(intent)
         if self._position.size == 0.0:
-            # Fill events routed during the sweep's broker round-trips
+            # Fill events routed during the pre-clear's broker round-trips
             # settled the book — no close leg is needed; the entry goes
             # out raw right now into the flat book.
             return
@@ -26343,6 +26633,13 @@ class OrderSyncEngine:
                 "entry retries the protocol after the stale window",
                 format_intent_key(key), e,
             )
+            if e.reason == 'market_closed':
+                parked.market_closed = True
+                # Without its Pine order the exit would be cancelled again by
+                # the next sync: the script does not run while the market is
+                # closed, so nothing re-emits it.
+                for order_key, order in retired_exits.items():
+                    self._position.exit_orders.setdefault(order_key, order)
             self._pending_reversal_opens[key] = parked
             raise self._reversal_close_pending_skip(
                 intent,
@@ -26437,8 +26734,8 @@ class OrderSyncEngine:
         (measured live: bybit-spot cycle 109 — the flat-signal bulk close
         filled and the L2 SL triggered in the same second, before the
         reactive post-fill cancels landed; the spot ledger quarantined on
-        negative inventory). Mirror of the reversal pre-clear sweep
-        (:meth:`_retire_reversal_closing_surfaces`): cancel the legs
+        negative inventory). Mirror of the reversal pre-clear
+        (:meth:`_pre_clear_spot_exits_for_reversal`): cancel the legs
         BEFORE the close dispatch so a leg that fires mid-cancel surfaces
         as a fill the engine ingests while inventory still backs it.
         Failures are logged and NEVER block the close — a stranded leg is
@@ -26817,28 +27114,32 @@ class OrderSyncEngine:
         # and suppresses the one-shot intent transforms (the reversal
         # protocol must not be entered twice for the same intent).
         if isinstance(intent, ExitIntent):
-            # Exit suppression for a pending close-then-open reversal: the
-            # pre-clear sweep removed these legs on purpose; re-arming one
-            # while the close leg settles would close exposure the parked
-            # entry is waiting to see flattened — and then fire against the
-            # NEW position once it opens. Pine keeps re-emitting these exits
-            # while the position is still open; once the book settles and
-            # the parked entry opens, the script stops emitting them.
-            for marker in self._pending_reversal_opens.values():
-                if intent.from_entry in marker.consumed_entry_ids:
-                    raise OrderSkippedByPlugin(
-                        f"Exit {format_intent_key(intent.intent_key)} "
-                        f"skipped: it closes exposure consumed by the "
-                        f"in-flight reversal close "
-                        f"{marker.close_pine_id!r}; re-evaluating next "
-                        f"sync.",
-                        intent_key=intent.intent_key,
-                        reason='reversal_close_in_flight',
-                        context={
-                            'symbol': intent.symbol,
-                            'from_entry': intent.from_entry,
-                        },
-                    )
+            # Exit suppression for a pending close-then-open reversal: arming
+            # an exit while the close leg settles would close exposure the
+            # parked entry is waiting to see flattened — and then fire against
+            # the NEW position once it opens. Pine keeps re-emitting these
+            # exits while the position is still open; once the book settles and
+            # the parked entry opens, the script stops emitting them. A close
+            # refused by a closed market is not settling: an exit the spot
+            # pre-clear took away goes back, or the position stands without a
+            # stop through the whole pause and, if the bot dies in it, past
+            # the reopen (measured live: Capital.com lane, 2026-12-25, cycle
+            # 600).
+            marker = self._reversal_close_consuming(intent.from_entry)
+            if marker is not None:
+                raise OrderSkippedByPlugin(
+                    f"Exit {format_intent_key(intent.intent_key)} "
+                    f"skipped: it closes exposure consumed by the "
+                    f"in-flight reversal close "
+                    f"{marker.close_pine_id!r}; re-evaluating next "
+                    f"sync.",
+                    intent_key=intent.intent_key,
+                    reason='reversal_close_in_flight',
+                    context={
+                        'symbol': intent.symbol,
+                        'from_entry': intent.from_entry,
+                    },
+                )
             # Same-sync guard of the spot full-close pre-clear: a swept
             # leg's re-emitted intent must not re-arm behind the close it
             # was cleared for. The marker resets on the next diff, so a
@@ -27419,10 +27720,7 @@ class OrderSyncEngine:
                             f"bracket:{leg_id}" for leg_id in bracket.legs
                         ]
                     else:
-                        orders = self._run_async_write(
-                            self._broker.execute_exit(envelope),
-                            client_order_id=write_coid)
-                        self._order_mapping[intent.intent_key] = [o.id for o in orders]
+                        self._send_exit_bracket(envelope, write_coid)
             elif isinstance(intent, CloseIntent):
                 if not self._pre_clear_spot_exits_for_full_close(intent):
                     raise OrderSkippedByPlugin(
@@ -27525,6 +27823,8 @@ class OrderSyncEngine:
                 "re-dispatching under a fresh id", intent, e,
             )
             self._reanchor_envelope_after_reject(intent.intent_key)
+            if isinstance(intent, ExitIntent):
+                self._release_spent_exit_legs(intent)
             self._dispatch_new(
                 intent, _coid_spent_retry=_coid_spent_retry + 1,
                 _reject_retry=_reject_retry,
@@ -31399,6 +31699,7 @@ class OrderSyncEngine:
                         raise _PartialBracketModifyDeferred(
                             "exit modify deferred — earlier exit write unsettled"
                         )
+                    self._record_exit_levels(new_env)
                     orders = self._run_async_write(
                         self._broker.modify_exit(old_env, new_env),
                         client_order_id=self._dispatch_coid(new_env))

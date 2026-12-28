@@ -22,11 +22,15 @@ from cayu.approvals.tools import (
 from cayu.execution_units import ToolRoundIdentity
 from cayu.sessions import _pending_tool_round as pending_rounds
 from cayu.sessions._checkpoint_secret_validation import durable_value_contains_secret
+from cayu.sessions.pending_action_contracts import PendingApprovalCall
 from cayu.tools.policy import ToolPolicyDecision, ToolPolicyResult
 from cayu.vaults.redaction import SecretRedactor
 
 PENDING_TOOL_APPROVAL_CHECKPOINT_KEY = "pending_tool_approval"
 APPROVAL_RESOLUTION_INTENT_CHECKPOINT_KEY = "approval_resolution_intent"
+# The redacted request of that decision, for finishing it after its process was lost. It is
+# outside the intent because a release that doesn't know it refuses a changed intent.
+APPROVAL_RESOLUTION_REQUEST_CHECKPOINT_KEY = "approval_resolution_request"
 
 
 def tool_round_secret_resolution_scope(
@@ -210,6 +214,45 @@ def effective_tool_policy_evidence(
     }:
         return ToolPolicyEvidence.AUTHORITATIVE
     return ToolPolicyEvidence.UNREGISTERED
+
+
+def call_on_grant(call: PendingToolCallApproval) -> Literal["eligible", "denied", "withheld"]:
+    """What approving the round does with ``call``: run it, leave it denied by the policy, or
+    withhold it, when no authoritative decision allows it (an unknown tool, for example)."""
+
+    if effective_tool_policy_evidence(call) is not ToolPolicyEvidence.AUTHORITATIVE:
+        return "withheld"
+    if call.policy_decision == ToolPolicyDecision.DENY.value:
+        return "denied"
+    if call.policy_decision in {
+        ToolPolicyDecision.ALLOW.value,
+        ToolPolicyDecision.REQUIRE_APPROVAL.value,
+    }:
+        return "eligible"
+    return "withheld"
+
+
+def approval_calls(approval: PendingToolApproval) -> tuple[PendingApprovalCall, ...]:
+    """Every call one decision on ``approval`` settles, in the model's order.
+
+    A withheld call has no name: it may be one the model made up. A reason is public under
+    the rule for the approval's own (``public_pending_approval_reason``).
+    """
+
+    calls = []
+    for call in approval.tool_calls:
+        on_grant = call_on_grant(call)
+        withheld = on_grant == "withheld"
+        calls.append(
+            PendingApprovalCall(
+                tool_name=None if withheld else call.tool_name,
+                on_grant=on_grant,
+                reason=None
+                if withheld
+                else public_pending_approval_reason(approval, tool_call_id=call.tool_call_id),
+            )
+        )
+    return tuple(calls)
 
 
 def tool_policy_plan_refused(

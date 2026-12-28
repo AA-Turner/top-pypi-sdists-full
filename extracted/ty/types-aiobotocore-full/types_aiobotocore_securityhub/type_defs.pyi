@@ -42,6 +42,7 @@ from .literals import (
     ControlFindingGeneratorType,
     ControlStatusType,
     CriticalitySourceTypeType,
+    CspmConnectorProviderNameType,
     CspmConnectorStatusType,
     CspmEnablementStatusType,
     DateRangeComparisonType,
@@ -58,6 +59,7 @@ from .literals import (
     FindingsTrendsStringFieldType,
     FreeTrialStatusValueType,
     FreeTrialTypeType,
+    GcpScopeTypeType,
     GranularityFieldType,
     GroupByFieldType,
     GuidanceFormatType,
@@ -99,6 +101,8 @@ from .literals import (
     SecurityHubFeatureType,
     SeverityLabelType,
     SeverityRatingType,
+    SoftwareGroupByFieldType,
+    SoftwareStringFieldType,
     SortOrderType,
     StandardsControlsUpdatableType,
     StandardsProviderType,
@@ -1204,6 +1208,12 @@ __all__ = (
     "FirewallPolicyStatelessCustomActionsDetailsUnionTypeDef",
     "FirewallPolicyStatelessRuleGroupReferencesDetailsTypeDef",
     "FreeTrialStatusTypeDef",
+    "GcpDetailTypeDef",
+    "GcpProviderConfigurationTypeDef",
+    "GcpScopeConfigurationOutputTypeDef",
+    "GcpScopeConfigurationTypeDef",
+    "GcpScopeConfigurationUnionTypeDef",
+    "GcpUpdateConfigurationTypeDef",
     "GenerateRecommendedPolicyV2RequestTypeDef",
     "GeneratorDetailsOutputTypeDef",
     "GeneratorDetailsTypeDef",
@@ -1268,6 +1278,14 @@ __all__ = (
     "GetResourcesV2ResponseTypeDef",
     "GetSecurityControlDefinitionRequestTypeDef",
     "GetSecurityControlDefinitionResponseTypeDef",
+    "GetSoftwareResourcesV2RequestPaginateTypeDef",
+    "GetSoftwareResourcesV2RequestTypeDef",
+    "GetSoftwareResourcesV2ResponseTypeDef",
+    "GetSoftwareStatisticsV2RequestTypeDef",
+    "GetSoftwareStatisticsV2ResponseTypeDef",
+    "GetSoftwareV2RequestPaginateTypeDef",
+    "GetSoftwareV2RequestTypeDef",
+    "GetSoftwareV2ResponseTypeDef",
     "GroupByResultTypeDef",
     "GroupByRuleTypeDef",
     "GroupByValueTypeDef",
@@ -1548,7 +1566,16 @@ __all__ = (
     "SignalOutputTypeDef",
     "SignalTypeDef",
     "SignalUnionTypeDef",
+    "SoftwareCompositeFilterPaginatorTypeDef",
+    "SoftwareCompositeFilterTypeDef",
+    "SoftwareFiltersPaginatorTypeDef",
+    "SoftwareFiltersTypeDef",
+    "SoftwareGroupByRuleTypeDef",
     "SoftwarePackageTypeDef",
+    "SoftwareResourceResultTypeDef",
+    "SoftwareResultTypeDef",
+    "SoftwareScopesTypeDef",
+    "SoftwareStringFilterTypeDef",
     "SortCriterionTypeDef",
     "StandardTypeDef",
     "StandardsControlAssociationDetailTypeDef",
@@ -4159,6 +4186,14 @@ class FirewallPolicyStatelessRuleGroupReferencesDetailsTypeDef(TypedDict):
     Priority: NotRequired[int]
     ResourceArn: NotRequired[str]
 
+class GcpScopeConfigurationOutputTypeDef(TypedDict):
+    ScopeType: GcpScopeTypeType
+    ScopeValues: NotRequired[list[str]]
+
+class GcpScopeConfigurationTypeDef(TypedDict):
+    ScopeType: GcpScopeTypeType
+    ScopeValues: NotRequired[Sequence[str]]
+
 class GenerateRecommendedPolicyV2RequestTypeDef(TypedDict):
     MetadataUid: str
 
@@ -4238,6 +4273,23 @@ class RecommendationErrorTypeDef(TypedDict):
 class GetSecurityControlDefinitionRequestTypeDef(TypedDict):
     SecurityControlId: str
 
+class SoftwareResourceResultTypeDef(TypedDict):
+    AccountId: str
+    ResourceType: str
+    Region: str
+    ResourceId: str
+    ResourceProvider: NotRequired[str]
+    ResourceOwnerOrgId: NotRequired[str]
+    ResourceOwnerAccountId: NotRequired[str]
+    ResourceCloudPartition: NotRequired[str]
+    ResourceRegion: NotRequired[str]
+
+class SoftwareResultTypeDef(TypedDict):
+    PackageName: str
+    PackageType: str
+    ResourceCount: int
+    PackageVersion: NotRequired[str]
+
 class GroupByValueTypeDef(TypedDict):
     FieldValue: NotRequired[str]
     Count: NotRequired[int]
@@ -4304,7 +4356,7 @@ class ListConfigurationPoliciesRequestTypeDef(TypedDict):
 class ListConnectorsRequestTypeDef(TypedDict):
     NextToken: NotRequired[str]
     MaxResults: NotRequired[int]
-    ProviderName: NotRequired[Literal["AZURE"]]
+    ProviderName: NotRequired[CspmConnectorProviderNameType]
     ConnectorStatus: NotRequired[CspmConnectorStatusType]
     EnablementStatus: NotRequired[CspmEnablementStatusType]
 
@@ -4826,6 +4878,10 @@ class ResourcesStringFilterTypeDef(TypedDict):
 
 class ResourcesTrendsStringFilterTypeDef(TypedDict):
     FieldName: NotRequired[ResourcesTrendsStringFieldType]
+    Filter: NotRequired[StringFilterTypeDef]
+
+class SoftwareStringFilterTypeDef(TypedDict):
+    FieldName: NotRequired[SoftwareStringFieldType]
     Filter: NotRequired[StringFilterTypeDef]
 
 AwsAmazonMqBrokerLdapServerMetadataDetailsUnionTypeDef = Union[
@@ -6094,6 +6150,9 @@ class FindingScopesTypeDef(TypedDict):
 class ResourceScopesTypeDef(TypedDict):
     AwsOrganizations: NotRequired[Sequence[AwsOrganizationScopeTypeDef]]
 
+class SoftwareScopesTypeDef(TypedDict):
+    AwsOrganizations: NotRequired[Sequence[AwsOrganizationScopeTypeDef]]
+
 class AwsRdsDbClusterDetailsOutputTypeDef(TypedDict):
     AllocatedStorage: NotRequired[int]
     AvailabilityZones: NotRequired[list[str]]
@@ -7138,6 +7197,14 @@ class FindingProviderFieldsTypeDef(TypedDict):
     Severity: NotRequired[FindingProviderSeverityTypeDef]
     Types: NotRequired[Sequence[str]]
 
+class GcpDetailTypeDef(TypedDict):
+    AWSConfigConnectorArn: str
+    ScopeConfiguration: GcpScopeConfigurationOutputTypeDef
+    GCPRegions: list[str]
+
+GcpScopeConfigurationUnionTypeDef = Union[
+    GcpScopeConfigurationTypeDef, GcpScopeConfigurationOutputTypeDef
+]
 GeneratorDetailsUnionTypeDef = Union[GeneratorDetailsTypeDef, GeneratorDetailsOutputTypeDef]
 
 class GetAdministratorAccountResponseTypeDef(TypedDict):
@@ -7173,6 +7240,16 @@ class GetMembersResponseTypeDef(TypedDict):
 
 class ListMembersResponseTypeDef(TypedDict):
     Members: list[MemberTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
+
+class GetSoftwareResourcesV2ResponseTypeDef(TypedDict):
+    SoftwareResources: list[SoftwareResourceResultTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
+
+class GetSoftwareV2ResponseTypeDef(TypedDict):
+    Software: list[SoftwareResultTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
     NextToken: NotRequired[str]
 
@@ -7496,6 +7573,16 @@ class ResourcesTrendsCompositeFilterPaginatorTypeDef(TypedDict):
 
 class ResourcesTrendsCompositeFilterTypeDef(TypedDict):
     StringFilters: NotRequired[Sequence[ResourcesTrendsStringFilterTypeDef]]
+    NestedCompositeFilters: NotRequired[Sequence[Mapping[str, Any]]]
+    Operator: NotRequired[AllowedOperatorsType]
+
+class SoftwareCompositeFilterPaginatorTypeDef(TypedDict):
+    StringFilters: NotRequired[Sequence[SoftwareStringFilterTypeDef]]
+    NestedCompositeFilters: NotRequired[Sequence[Mapping[str, Any]]]
+    Operator: NotRequired[AllowedOperatorsType]
+
+class SoftwareCompositeFilterTypeDef(TypedDict):
+    StringFilters: NotRequired[Sequence[SoftwareStringFilterTypeDef]]
     NestedCompositeFilters: NotRequired[Sequence[Mapping[str, Any]]]
     Operator: NotRequired[AllowedOperatorsType]
 
@@ -8720,14 +8807,6 @@ AwsWafv2CustomResponseDetailsUnionTypeDef = Union[
     AwsWafv2CustomResponseDetailsTypeDef, AwsWafv2CustomResponseDetailsOutputTypeDef
 ]
 
-class CspmProviderDetailTypeDef(TypedDict):
-    Azure: NotRequired[AzureDetailTypeDef]
-
-class ProviderDetailTypeDef(TypedDict):
-    JiraCloud: NotRequired[JiraCloudDetailTypeDef]
-    ServiceNow: NotRequired[ServiceNowDetailTypeDef]
-    Azure: NotRequired[AzureDetailTypeDef]
-
 class AzureProviderConfigurationTypeDef(TypedDict):
     AWSConfigConnectorArn: str
     ScopeConfiguration: AzureScopeConfigurationUnionTypeDef
@@ -9132,11 +9211,34 @@ FindingProviderFieldsUnionTypeDef = Union[
     FindingProviderFieldsTypeDef, FindingProviderFieldsOutputTypeDef
 ]
 
+class CspmProviderDetailTypeDef(TypedDict):
+    Azure: NotRequired[AzureDetailTypeDef]
+    GCP: NotRequired[GcpDetailTypeDef]
+
+class ProviderDetailTypeDef(TypedDict):
+    JiraCloud: NotRequired[JiraCloudDetailTypeDef]
+    ServiceNow: NotRequired[ServiceNowDetailTypeDef]
+    Azure: NotRequired[AzureDetailTypeDef]
+    GCP: NotRequired[GcpDetailTypeDef]
+
+class GcpProviderConfigurationTypeDef(TypedDict):
+    AWSConfigConnectorArn: str
+    ScopeConfiguration: GcpScopeConfigurationUnionTypeDef
+    GCPRegions: Sequence[str]
+
+class GcpUpdateConfigurationTypeDef(TypedDict):
+    ScopeConfiguration: GcpScopeConfigurationUnionTypeDef
+    GCPRegions: Sequence[str]
+
 class GetFindingStatisticsV2ResponseTypeDef(TypedDict):
     GroupByResults: list[GroupByResultTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
 
 class GetResourcesStatisticsV2ResponseTypeDef(TypedDict):
+    GroupByResults: list[GroupByResultTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class GetSoftwareStatisticsV2ResponseTypeDef(TypedDict):
     GroupByResults: list[GroupByResultTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
 
@@ -9348,6 +9450,14 @@ class ResourcesTrendsFiltersPaginatorTypeDef(TypedDict):
 
 class ResourcesTrendsFiltersTypeDef(TypedDict):
     CompositeFilters: NotRequired[Sequence[ResourcesTrendsCompositeFilterTypeDef]]
+    CompositeOperator: NotRequired[AllowedOperatorsType]
+
+class SoftwareFiltersPaginatorTypeDef(TypedDict):
+    CompositeFilters: NotRequired[Sequence[SoftwareCompositeFilterPaginatorTypeDef]]
+    CompositeOperator: NotRequired[AllowedOperatorsType]
+
+class SoftwareFiltersTypeDef(TypedDict):
+    CompositeFilters: NotRequired[Sequence[SoftwareCompositeFilterTypeDef]]
     CompositeOperator: NotRequired[AllowedOperatorsType]
 
 AwsAmazonMqBrokerDetailsUnionTypeDef = Union[
@@ -9988,59 +10098,6 @@ class AwsWafv2WebAclActionDetailsOutputTypeDef(TypedDict):
 class AwsWafv2ActionBlockDetailsTypeDef(TypedDict):
     CustomResponse: NotRequired[AwsWafv2CustomResponseDetailsUnionTypeDef]
 
-class CspmProviderSummaryTypeDef(TypedDict):
-    ProviderName: NotRequired[Literal["AZURE"]]
-    ConnectorStatus: NotRequired[CspmConnectorStatusType]
-    ProviderConfiguration: NotRequired[CspmProviderDetailTypeDef]
-
-class GetConnectorResponseTypeDef(TypedDict):
-    ConnectorArn: str
-    ConnectorId: str
-    Name: str
-    Description: str
-    CreatedAt: datetime
-    LastUpdatedAt: datetime
-    Health: CspmHealthCheckTypeDef
-    ProviderDetail: CspmProviderDetailTypeDef
-    CreatedBy: str
-    EnablementStatus: CspmEnablementStatusType
-    ResponseMetadata: ResponseMetadataTypeDef
-
-class GetConnectorV2ResponseTypeDef(TypedDict):
-    ConnectorArn: str
-    ConnectorId: str
-    Name: str
-    Description: str
-    KmsKeyArn: str
-    CreatedAt: datetime
-    LastUpdatedAt: datetime
-    Health: HealthCheckTypeDef
-    ProviderDetail: ProviderDetailTypeDef
-    EnablementStatus: EnablementStatusType
-    EnablementStatusReason: str
-    ResponseMetadata: ResponseMetadataTypeDef
-
-class ProviderSummaryTypeDef(TypedDict):
-    ProviderName: NotRequired[ConnectorProviderNameType]
-    ConnectorStatus: NotRequired[ConnectorStatusType]
-    ProviderConfiguration: NotRequired[ProviderDetailTypeDef]
-
-class CspmProviderConfigurationTypeDef(TypedDict):
-    Azure: NotRequired[AzureProviderConfigurationTypeDef]
-
-class ProviderConfigurationTypeDef(TypedDict):
-    JiraCloud: NotRequired[JiraCloudProviderConfigurationTypeDef]
-    ServiceNow: NotRequired[ServiceNowProviderConfigurationTypeDef]
-    Azure: NotRequired[AzureProviderConfigurationTypeDef]
-
-class CspmProviderUpdateConfigurationTypeDef(TypedDict):
-    Azure: NotRequired[AzureUpdateConfigurationTypeDef]
-
-class ProviderUpdateConfigurationTypeDef(TypedDict):
-    JiraCloud: NotRequired[JiraCloudUpdateConfigurationTypeDef]
-    ServiceNow: NotRequired[ServiceNowUpdateConfigurationTypeDef]
-    Azure: NotRequired[AzureUpdateConfigurationTypeDef]
-
 class VulnerabilityTypeDef(TypedDict):
     Id: str
     VulnerablePackages: NotRequired[Sequence[SoftwarePackageTypeDef]]
@@ -10157,6 +10214,63 @@ class ListExportJobsV2ResponseTypeDef(TypedDict):
     Items: list[ExportSummaryTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
     NextToken: NotRequired[str]
+
+class CspmProviderSummaryTypeDef(TypedDict):
+    ProviderName: NotRequired[CspmConnectorProviderNameType]
+    ConnectorStatus: NotRequired[CspmConnectorStatusType]
+    ProviderConfiguration: NotRequired[CspmProviderDetailTypeDef]
+
+class GetConnectorResponseTypeDef(TypedDict):
+    ConnectorArn: str
+    ConnectorId: str
+    Name: str
+    Description: str
+    CreatedAt: datetime
+    LastUpdatedAt: datetime
+    Health: CspmHealthCheckTypeDef
+    ProviderDetail: CspmProviderDetailTypeDef
+    CreatedBy: str
+    EnablementStatus: CspmEnablementStatusType
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class GetConnectorV2ResponseTypeDef(TypedDict):
+    ConnectorArn: str
+    ConnectorId: str
+    Name: str
+    Description: str
+    KmsKeyArn: str
+    CreatedAt: datetime
+    LastUpdatedAt: datetime
+    Health: HealthCheckTypeDef
+    ProviderDetail: ProviderDetailTypeDef
+    EnablementStatus: EnablementStatusType
+    EnablementStatusReason: str
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class ProviderSummaryTypeDef(TypedDict):
+    ProviderName: NotRequired[ConnectorProviderNameType]
+    ConnectorStatus: NotRequired[ConnectorStatusType]
+    ProviderConfiguration: NotRequired[ProviderDetailTypeDef]
+
+class CspmProviderConfigurationTypeDef(TypedDict):
+    Azure: NotRequired[AzureProviderConfigurationTypeDef]
+    GCP: NotRequired[GcpProviderConfigurationTypeDef]
+
+class ProviderConfigurationTypeDef(TypedDict):
+    JiraCloud: NotRequired[JiraCloudProviderConfigurationTypeDef]
+    ServiceNow: NotRequired[ServiceNowProviderConfigurationTypeDef]
+    Azure: NotRequired[AzureProviderConfigurationTypeDef]
+    GCP: NotRequired[GcpProviderConfigurationTypeDef]
+
+class CspmProviderUpdateConfigurationTypeDef(TypedDict):
+    Azure: NotRequired[AzureUpdateConfigurationTypeDef]
+    GCP: NotRequired[GcpUpdateConfigurationTypeDef]
+
+class ProviderUpdateConfigurationTypeDef(TypedDict):
+    JiraCloud: NotRequired[JiraCloudUpdateConfigurationTypeDef]
+    ServiceNow: NotRequired[ServiceNowUpdateConfigurationTypeDef]
+    Azure: NotRequired[AzureUpdateConfigurationTypeDef]
+    GCP: NotRequired[GcpUpdateConfigurationTypeDef]
 
 class SequenceTypeDef(TypedDict):
     Uid: NotRequired[str]
@@ -10314,6 +10428,42 @@ class GetResourcesTrendsV2RequestTypeDef(TypedDict):
     Filters: NotRequired[ResourcesTrendsFiltersTypeDef]
     NextToken: NotRequired[str]
     MaxResults: NotRequired[int]
+
+class GetSoftwareResourcesV2RequestPaginateTypeDef(TypedDict):
+    PackageName: str
+    PackageType: str
+    PackageVersion: NotRequired[str]
+    Filters: NotRequired[SoftwareFiltersPaginatorTypeDef]
+    Scopes: NotRequired[SoftwareScopesTypeDef]
+    SortCriteria: NotRequired[Sequence[SortCriterionTypeDef]]
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+class GetSoftwareV2RequestPaginateTypeDef(TypedDict):
+    Filters: NotRequired[SoftwareFiltersPaginatorTypeDef]
+    Scopes: NotRequired[SoftwareScopesTypeDef]
+    SortCriteria: NotRequired[Sequence[SortCriterionTypeDef]]
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+class GetSoftwareResourcesV2RequestTypeDef(TypedDict):
+    PackageName: str
+    PackageType: str
+    PackageVersion: NotRequired[str]
+    Filters: NotRequired[SoftwareFiltersTypeDef]
+    Scopes: NotRequired[SoftwareScopesTypeDef]
+    SortCriteria: NotRequired[Sequence[SortCriterionTypeDef]]
+    NextToken: NotRequired[str]
+    MaxResults: NotRequired[int]
+
+class GetSoftwareV2RequestTypeDef(TypedDict):
+    Filters: NotRequired[SoftwareFiltersTypeDef]
+    Scopes: NotRequired[SoftwareScopesTypeDef]
+    SortCriteria: NotRequired[Sequence[SortCriterionTypeDef]]
+    NextToken: NotRequired[str]
+    MaxResults: NotRequired[int]
+
+class SoftwareGroupByRuleTypeDef(TypedDict):
+    GroupByField: SoftwareGroupByFieldType
+    Filters: NotRequired[SoftwareFiltersTypeDef]
 
 AwsAutoScalingAutoScalingGroupMixedInstancesPolicyDetailsUnionTypeDef = Union[
     AwsAutoScalingAutoScalingGroupMixedInstancesPolicyDetailsTypeDef,
@@ -10730,52 +10880,6 @@ class AwsWafv2RulesDetailsOutputTypeDef(TypedDict):
 AwsWafv2ActionBlockDetailsUnionTypeDef = Union[
     AwsWafv2ActionBlockDetailsTypeDef, AwsWafv2ActionBlockDetailsOutputTypeDef
 ]
-
-class CspmConnectorSummaryTypeDef(TypedDict):
-    ConnectorArn: NotRequired[str]
-    ConnectorId: NotRequired[str]
-    Name: NotRequired[str]
-    Description: NotRequired[str]
-    ProviderSummary: NotRequired[CspmProviderSummaryTypeDef]
-    CreatedAt: NotRequired[datetime]
-    CreatedBy: NotRequired[str]
-    EnablementStatus: NotRequired[CspmEnablementStatusType]
-
-class ConnectorSummaryTypeDef(TypedDict):
-    ConnectorId: str
-    Name: str
-    ProviderSummary: ProviderSummaryTypeDef
-    CreatedAt: datetime
-    ConnectorArn: NotRequired[str]
-    Description: NotRequired[str]
-    EnablementStatus: NotRequired[EnablementStatusType]
-    EnablementStatusReason: NotRequired[str]
-
-class CreateConnectorRequestTypeDef(TypedDict):
-    Name: str
-    Provider: CspmProviderConfigurationTypeDef
-    Description: NotRequired[str]
-    Tags: NotRequired[Mapping[str, str]]
-    ClientToken: NotRequired[str]
-
-class CreateConnectorV2RequestTypeDef(TypedDict):
-    Name: str
-    Provider: ProviderConfigurationTypeDef
-    Description: NotRequired[str]
-    KmsKeyArn: NotRequired[str]
-    Tags: NotRequired[Mapping[str, str]]
-    ClientToken: NotRequired[str]
-
-class UpdateConnectorRequestTypeDef(TypedDict):
-    ConnectorId: str
-    Description: NotRequired[str]
-    Provider: NotRequired[CspmProviderUpdateConfigurationTypeDef]
-
-class UpdateConnectorV2RequestTypeDef(TypedDict):
-    ConnectorId: str
-    Description: NotRequired[str]
-    Provider: NotRequired[ProviderUpdateConfigurationTypeDef]
-
 VulnerabilityUnionTypeDef = Union[VulnerabilityTypeDef, VulnerabilityOutputTypeDef]
 
 class GetSecurityControlDefinitionResponseTypeDef(TypedDict):
@@ -10845,6 +10949,52 @@ class ResourcesFiltersPaginatorTypeDef(TypedDict):
 ResourcesCompositeFilterUnionTypeDef = Union[
     ResourcesCompositeFilterTypeDef, ResourcesCompositeFilterOutputTypeDef
 ]
+
+class CspmConnectorSummaryTypeDef(TypedDict):
+    ConnectorArn: NotRequired[str]
+    ConnectorId: NotRequired[str]
+    Name: NotRequired[str]
+    Description: NotRequired[str]
+    ProviderSummary: NotRequired[CspmProviderSummaryTypeDef]
+    CreatedAt: NotRequired[datetime]
+    CreatedBy: NotRequired[str]
+    EnablementStatus: NotRequired[CspmEnablementStatusType]
+
+class ConnectorSummaryTypeDef(TypedDict):
+    ConnectorId: str
+    Name: str
+    ProviderSummary: ProviderSummaryTypeDef
+    CreatedAt: datetime
+    ConnectorArn: NotRequired[str]
+    Description: NotRequired[str]
+    EnablementStatus: NotRequired[EnablementStatusType]
+    EnablementStatusReason: NotRequired[str]
+
+class CreateConnectorRequestTypeDef(TypedDict):
+    Name: str
+    Provider: CspmProviderConfigurationTypeDef
+    Description: NotRequired[str]
+    Tags: NotRequired[Mapping[str, str]]
+    ClientToken: NotRequired[str]
+
+class CreateConnectorV2RequestTypeDef(TypedDict):
+    Name: str
+    Provider: ProviderConfigurationTypeDef
+    Description: NotRequired[str]
+    KmsKeyArn: NotRequired[str]
+    Tags: NotRequired[Mapping[str, str]]
+    ClientToken: NotRequired[str]
+
+class UpdateConnectorRequestTypeDef(TypedDict):
+    ConnectorId: str
+    Description: NotRequired[str]
+    Provider: NotRequired[CspmProviderUpdateConfigurationTypeDef]
+
+class UpdateConnectorV2RequestTypeDef(TypedDict):
+    ConnectorId: str
+    Description: NotRequired[str]
+    Provider: NotRequired[ProviderUpdateConfigurationTypeDef]
+
 SequenceUnionTypeDef = Union[SequenceTypeDef, SequenceOutputTypeDef]
 NetworkHeaderUnionTypeDef = Union[NetworkHeaderTypeDef, NetworkHeaderOutputTypeDef]
 
@@ -10960,6 +11110,12 @@ class UpdateAutomationRulesRequestItemTypeDef(TypedDict):
     IsTerminal: NotRequired[bool]
     Criteria: NotRequired[AutomationRulesFindingFiltersUnionTypeDef]
     Actions: NotRequired[Sequence[AutomationRulesActionUnionTypeDef]]
+
+class GetSoftwareStatisticsV2RequestTypeDef(TypedDict):
+    GroupByRules: Sequence[SoftwareGroupByRuleTypeDef]
+    Scopes: NotRequired[SoftwareScopesTypeDef]
+    SortOrder: NotRequired[SortOrderType]
+    MaxStatisticResults: NotRequired[int]
 
 class AwsAutoScalingAutoScalingGroupDetailsTypeDef(TypedDict):
     LaunchConfigurationName: NotRequired[str]
@@ -11077,16 +11233,6 @@ class AwsWafv2WebAclActionDetailsTypeDef(TypedDict):
     Allow: NotRequired[AwsWafv2ActionAllowDetailsUnionTypeDef]
     Block: NotRequired[AwsWafv2ActionBlockDetailsUnionTypeDef]
 
-class ListConnectorsResponseTypeDef(TypedDict):
-    Connectors: list[CspmConnectorSummaryTypeDef]
-    ResponseMetadata: ResponseMetadataTypeDef
-    NextToken: NotRequired[str]
-
-class ListConnectorsV2ResponseTypeDef(TypedDict):
-    Connectors: list[ConnectorSummaryTypeDef]
-    ResponseMetadata: ResponseMetadataTypeDef
-    NextToken: NotRequired[str]
-
 class FindingsExtraTypeDef(TypedDict):
     Format: FindingsExportFormatType
     Filters: NotRequired[OcsfFindingFiltersOutputTypeDef]
@@ -11115,6 +11261,16 @@ class GetResourcesV2RequestPaginateTypeDef(TypedDict):
 class ResourcesFiltersTypeDef(TypedDict):
     CompositeFilters: NotRequired[Sequence[ResourcesCompositeFilterUnionTypeDef]]
     CompositeOperator: NotRequired[AllowedOperatorsType]
+
+class ListConnectorsResponseTypeDef(TypedDict):
+    Connectors: list[CspmConnectorSummaryTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
+
+class ListConnectorsV2ResponseTypeDef(TypedDict):
+    Connectors: list[ConnectorSummaryTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
 
 DetectionTypeDef = TypedDict(
     "DetectionTypeDef",
@@ -11694,6 +11850,7 @@ ResourceDetailsOutputTypeDef = TypedDict(
         "AwsEc2ClientVpnEndpoint": NotRequired[AwsEc2ClientVpnEndpointDetailsOutputTypeDef],
         "CodeRepository": NotRequired[CodeRepositoryDetailsTypeDef],
         "AzureResource": NotRequired[dict[str, Any]],
+        "GcpResource": NotRequired[dict[str, Any]],
     },
 )
 FirewallPolicyDetailsUnionTypeDef = Union[
@@ -11994,6 +12151,7 @@ ResourceDetailsTypeDef = TypedDict(
         "AwsEc2ClientVpnEndpoint": NotRequired[AwsEc2ClientVpnEndpointDetailsUnionTypeDef],
         "CodeRepository": NotRequired[CodeRepositoryDetailsTypeDef],
         "AzureResource": NotRequired[Mapping[str, Any]],
+        "GcpResource": NotRequired[Mapping[str, Any]],
     },
 )
 ResourceDetailsUnionTypeDef = Union[ResourceDetailsTypeDef, ResourceDetailsOutputTypeDef]

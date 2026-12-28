@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import sys
 import math
 import weakref
@@ -9,9 +10,9 @@ import operator
 import warnings
 import functools
 from time import perf_counter as clock
-from typing import Any, Literal, TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, Literal
 from pathlib import Path
-from collections.abc import Callable, Generator, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence, Generator
 
 import numpy as np
 import numexpr as ne
@@ -22,27 +23,27 @@ from .atom import Atom
 from .leaf import Leaf
 from .path import join_path, split_path
 from .index import (
-    OldIndex,
-    default_index_filters,
-    default_auto_index,
     Index,
+    OldIndex,
     IndexesDescG,
     IndexesTableG,
+    default_auto_index,
+    default_index_filters,
 )
-from .utils import is_idx, lazyattr, SizeType
+from .utils import SizeType, is_idx, lazyattr
 from .utils import NailedDict as CacheDict
 from .flavor import flavor_of, array_as_internal, internal_to_flavor
 from .conditions import compile_condition
 from .exceptions import (
     NodeError,
     HDF5ExtError,
-    PerformanceWarning,
-    OldIndexWarning,
     NoSuchNodeError,
+    OldIndexWarning,
+    PerformanceWarning,
 )
-from .description import IsDescription, Description, Col, descr_from_dtype
+from .description import Col, Description, IsDescription, descr_from_dtype
 from .utilsextension import get_nested_field
-from .lrucacheextension import ObjectCache, NumCache
+from .lrucacheextension import NumCache, ObjectCache
 
 profile = False
 # profile = True  # Uncomment for profiling
@@ -87,23 +88,89 @@ _nxtype_from_nptype = {
 _nxtype_from_nptype[np.str_] = str
 
 if hasattr(np, "float16"):
-    _nxtype_from_nptype[np.float16] = float  # XXX: check
+    _nxtype_from_nptype[np.float16] = float
 if hasattr(np, "float96"):
-    _nxtype_from_nptype[np.float96] = ne.necompiler.double  # XXX: check
+    _nxtype_from_nptype[np.float96] = ne.necompiler.double
 if hasattr(np, "float128"):
-    _nxtype_from_nptype[np.float128] = ne.necompiler.double  # XXX: check
+    _nxtype_from_nptype[np.float128] = ne.necompiler.double
 if hasattr(np, "complex192"):
-    _nxtype_from_nptype[np.complex192] = complex  # XXX: check
+    _nxtype_from_nptype[np.complex192] = complex
 if hasattr(np, "complex256"):
-    _nxtype_from_nptype[np.complex256] = complex  # XXX: check
+    _nxtype_from_nptype[np.complex256] = complex
 
 
 # The NumPy scalar type corresponding to `SizeType`.
 _npsizetype = np.array(SizeType(0)).dtype.type
 
 
+def _dtype_in_table_order(dtype: np.dtype, target: np.dtype) -> np.dtype:
+    """Match field order when a description normalized the same offsets."""
+    if dtype.subdtype is not None:
+        return np.dtype(
+            (_dtype_in_table_order(dtype.base, target.base), dtype.shape)
+        )
+    if dtype.names is None or target.names is None:
+        return dtype
+    names = dtype.names
+    if set(names) == set(target.names) and all(
+        dtype.fields[name][1] == target.fields[name][1] for name in names
+    ):
+        names = target.names
+    formats = [
+        _dtype_in_table_order(
+            dtype.fields[name][0], target.fields[target_name][0]
+        )
+        for name, target_name in zip(names, target.names, strict=True)
+    ]
+    return np.dtype(
+        {
+            "names": names,
+            "formats": formats,
+            "offsets": [dtype.fields[name][1] for name in names],
+            "titles": [
+                dtype.fields[name][2] if len(dtype.fields[name]) > 2 else None
+                for name in names
+            ],
+            "itemsize": dtype.itemsize,
+        },
+        align=dtype.isalignedstruct,
+    )
+
+
+def _convert_structured(
+    array: np.ndarray, target: np.dtype, copy: bool
+) -> np.ndarray:
+    """Convert a structured array by field values, not by their bytes.
+
+    Unless *copy* is true, the result shares the memory of *array* when no
+    conversion is needed.
+    """
+    dtype = _dtype_in_table_order(array.dtype, target)
+    return np.array(
+        array.view(dtype), dtype=target, copy=copy or array.dtype != target
+    )
+
+
+def _join_records(obj: Sequence, target: np.dtype) -> Sequence:
+    """Join a sequence of records like ``[table[0], table[1]]`` in an array.
+
+    Anything else is returned as is.  In particular, records with other fields
+    may be the nested columns of a single row.
+    """
+    if (
+        isinstance(obj, (list, tuple))
+        and len(obj) > 0
+        and all(
+            isinstance(row, np.void) and row.dtype.names == target.names
+            for row in obj
+        )
+    ):
+        return np.array(obj)
+    return obj
+
+
 def _index_name_of(node: Node) -> str:
-    return "_i_%s" % node._v_name
+    return f"_i_{node._v_name}"
 
 
 def _index_pathname_of(node: Node) -> str:
@@ -121,7 +188,7 @@ def _index_pathname_of_column(table: Table, colpathname: str) -> str:
 
 
 def _index_name_of_(nodeName: str) -> str:  # noqa: N803
-    return "_i_%s" % nodeName
+    return f"_i_{nodeName}"
 
 
 def _index_pathname_of_(nodePath: str) -> str:  # noqa: N803
@@ -168,13 +235,16 @@ def _table__where_indexed(
     if self._dirtycache:
         restorecache(self)
 
-    # Get the values in expression that are not columns
-    values = []
+    # Get the column or the value that each variable in expression stands for
+    variables = []
     for key, value in condvars.items():
         if isinstance(value, np.ndarray):
-            values.append((key, value.item()))
+            # Equal values of different types can select different rows
+            variables.append((key, value.dtype.str, value.item()))
+        else:
+            variables.append((key, value.pathname))
     # Build a key for the sequence cache
-    seqkey = (condition, tuple(values), (start, stop, step))
+    seqkey = (condition, tuple(variables), (start, stop, step))
     # Do a lookup in sequential cache for this query
     nslot = self._seqcache.getslot(seqkey)
     if nslot >= 0:
@@ -190,10 +260,9 @@ def _table__where_indexed(
                 (seq >= start) & (seq < stop) & ((seq - start) % step == 0)
             ]
         return self.itersequence(seq)
-    else:
-        # No luck.  self._seqcache will be populated
-        # in the iterator if possible. (Row._finish_riterator)
-        self._seqcache_key = seqkey
+    # No luck.  self._seqcache will be populated
+    # in the iterator if possible. (Row._finish_riterator)
+    self._seqcache_key = seqkey
 
     # Compute the chunkmap for every index in indexed expression
     idxexprs = compiled.index_expressions
@@ -220,7 +289,7 @@ def _table__where_indexed(
             # Get the chunkmap from the index
             chunkmap = index.get_chunkmap()
         # Assign the chunkmap to the cmvars dictionary
-        cmvars["e%d" % i] = chunkmap
+        cmvars[f"e{i}"] = chunkmap
 
     if index.reduction == 1 and tcoords == 0:
         # No candidates found in any indexed expression component, so leave now
@@ -241,27 +310,25 @@ def _table__where_indexed(
 
 def create_indexes_table(table: Table) -> IndexesTableG:
     """Create indexes for a table."""
-    itgroup = IndexesTableG(
+    return IndexesTableG(
         table._v_parent,
         _index_name_of(table),
         "Indexes container for table " + table._v_pathname,
         new=True,
     )
-    return itgroup
 
 
 def create_indexes_descr(
     igroup: Group, dname: str, iname: str, filters: Filters | None
 ) -> IndexesDescG:
     """Create indexes descriptor."""
-    idgroup = IndexesDescG(
+    return IndexesDescG(
         igroup,
         iname,
         "Indexes container for sub-description " + dname,
         filters=filters,
         new=True,
     )
-    return idgroup
 
 
 def _column__create_index(
@@ -283,9 +350,9 @@ def _column__create_index(
     # Warn if the index already exists
     if index:
         raise ValueError(
-            "%s for column '%s' already exists. If you want to "
+            f"{index!s} for column '{self.pathname!s}' already exists. If you want to "
             "re-create it, please, try with reindex() method "
-            "better" % (str(index), str(self.pathname))
+            "better"
         )
 
     # Check that the datatype is indexable.
@@ -328,15 +395,14 @@ def _column__create_index(
     # Protection on tables larger than the expected rows (perhaps the
     # user forgot to pass this parameter to the Table constructor?)
     expectedrows = table._v_expectedrows
-    if table.nrows > expectedrows:
-        expectedrows = table.nrows
+    expectedrows = max(expectedrows, table.nrows)
 
     # Create the index itself
     index = Index(
         idgroup,
         name,
         atom=atom,
-        title="Index for %s column" % name,
+        title=f"Index for {name} column",
         kind=kind,
         optlevel=optlevel,
         filters=filters,
@@ -378,11 +444,11 @@ class _ColIndexes(dict):
     def __repr__(self) -> str:
         """Return a detailed Description column representation."""
         rep = [f'  "{k}": {v}' for k, v in self.items()]
-        return "{\n  %s}" % (",\n  ".join(rep))
+        return "{{\n  {}}}".format(",\n  ".join(rep))
 
 
 class Table(tableextension.Table, Leaf):
-    """This class represents heterogeneous datasets in an HDF5 file.
+    """Class that represent heterogeneous datasets in an HDF5 file.
 
     Tables are leaves (see the Leaf class in :ref:`LeafClassDescr`) whose data
     consists of a unidimensional sequence of *rows*, where each row contains
@@ -699,7 +765,7 @@ class Table(tableextension.Table, Leaf):
         filters: Filters | None = None,
         expectedrows: int | None = None,
         chunkshape: int | tuple[int] | None = None,
-        byteorder: Literal["little", "big", None] = None,
+        byteorder: Literal["little", "big"] | None = None,
         _log: bool = True,
         track_times: bool = True,
     ) -> None:
@@ -718,7 +784,7 @@ class Table(tableextension.Table, Leaf):
         """The computed byteorder of the self._v_recarray."""
         if expectedrows is None:
             expectedrows = parentnode._v_file.params["EXPECTED_ROWS_TABLE"]
-        self._v_expectedrows: int = expectedrows
+        self._v_expectedrows: int = int(expectedrows)
         """The expected number of rows to be stored in the table."""
         self.nrows = SizeType(0)
         """The current number of rows in the table."""
@@ -824,13 +890,15 @@ class Table(tableextension.Table, Leaf):
             self.description = description
 
         # No description yet?
-        if new and self.description is None:
-            # Try NumPy dtype instances
-            if isinstance(description, np.dtype):
-                tup = descr_from_dtype(
-                    description, ptparams=parentnode._v_file.params
-                )
-                self.description, self._rabyteorder = tup
+        if (
+            new
+            and self.description is None
+            and isinstance(description, np.dtype)
+        ):
+            tup = descr_from_dtype(
+                description, ptparams=parentnode._v_file.params
+            )
+            self.description, self._rabyteorder = tup
 
         # No description yet?
         if new and self.description is None:
@@ -862,17 +930,24 @@ class Table(tableextension.Table, Leaf):
                 "dictionary, or structured array"
             )
 
+        if new and self.description is not None:
+            for column in self.description._f_walk("Col"):
+                if isinstance(column, Col) and 0 in column.shape:
+                    raise ValueError(
+                        f"table column {column._v_pathname!r} has a zero-length dimension"
+                    )
+
         # Check the chunkshape parameter
         if new and chunkshape is not None:
             if isinstance(chunkshape, (int, np.integer)):
                 chunkshape = (chunkshape,)
             try:
                 chunkshape = tuple(chunkshape)
-            except TypeError:
+            except TypeError as exc:
                 raise TypeError(
                     "`chunkshape` parameter must be an integer or sequence "
-                    "and you passed a %s" % type(chunkshape)
-                )
+                    f"and you passed a {type(chunkshape)}"
+                ) from exc
             if len(chunkshape) != 1:
                 raise ValueError(
                     f"`chunkshape` rank (length) must be 1: {chunkshape!r}"
@@ -923,7 +998,7 @@ class Table(tableextension.Table, Leaf):
                     column = self.cols._g_col(colname)
                     indexobj = column.index
                     if isinstance(indexobj, OldIndex):
-                        indexed = False  # Not a vaild index
+                        indexed = False  # Not a valid index
                         oldindexes = True
                         self._listoldindexes.append(colname)
                     else:
@@ -939,13 +1014,13 @@ class Table(tableextension.Table, Leaf):
 
         if oldindexes:  # this should only appear under 2.x Pro
             warnings.warn(
-                "table ``%s`` has column indexes with PyTables 1.x format. "
+                f"table ``{self._v_pathname}`` has column indexes with PyTables 1.x format. "
                 "Unfortunately, this format is not supported in "
                 "PyTables 2.x series. Note that you can use the "
                 "``ptrepack`` utility in order to recreate the indexes. "
-                "The 1.x indexed columns found are: %s"
-                % (self._v_pathname, self._listoldindexes),
+                f"The 1.x indexed columns found are: {self._listoldindexes}",
                 OldIndexWarning,
+                stacklevel=2,
             )
 
         # It does not matter to which column 'indexobj' belongs,
@@ -976,9 +1051,8 @@ class Table(tableextension.Table, Leaf):
         # to make sure nrowsinbuf is greater than or
         # equal to the chunksize.
         # See gh-206 and gh-238
-        if self.chunkshape is not None:
-            if nrowsinbuf < self.chunkshape[0]:
-                nrowsinbuf = self.chunkshape[0]
+        if self.chunkshape is not None and nrowsinbuf < self.chunkshape[0]:
+            nrowsinbuf = self.chunkshape[0]
 
         # Safeguard against row sizes being extremely large
         if nrowsinbuf == 0:
@@ -996,6 +1070,7 @@ dimensions that are orthogonal (and preferably close) to the *main*
 dimension of this leave.  Alternatively, in case you have specified a
 very small/large chunksize, you may want to increase/decrease it.""",
                     PerformanceWarning,
+                    stacklevel=2,
                 )
         return nrowsinbuf
 
@@ -1004,9 +1079,8 @@ very small/large chunksize, you may want to increase/decrease it.""",
         key = dtype
         if key in self._empty_array_cache:
             return self._empty_array_cache[key]
-        else:
-            self._empty_array_cache[key] = arr = np.empty(shape=0, dtype=key)
-            return arr
+        self._empty_array_cache[key] = arr = np.empty(shape=0, dtype=key)
+        return arr
 
     def _get_container(self, shape: int) -> np.ndarray:
         """Get the appropriate buffer for data depending on table nestedness."""
@@ -1036,11 +1110,12 @@ very small/large chunksize, you may want to increase/decrease it.""",
         max_columns = self._v_file.params["MAX_COLUMNS"]
         if len(self.description._v_names) > max_columns:
             warnings.warn(
-                "table ``%s`` is exceeding the recommended "
-                "maximum number of columns (%d); "
+                f"table ``{self._v_pathname}`` is exceeding the recommended "
+                f"maximum number of columns ({max_columns}); "
                 "be ready to see PyTables asking for *lots* of memory "
-                "and possibly slow I/O" % (self._v_pathname, max_columns),
+                "and possibly slow I/O",
                 PerformanceWarning,
+                stacklevel=2,
             )
 
         # 1. Create the HDF5 table (some parameters need to be computed).
@@ -1051,13 +1126,16 @@ very small/large chunksize, you may want to increase/decrease it.""",
             self._v_recarray = self._g_fix_byteorder_data(
                 self._v_recarray, self._rabyteorder
             )
-            if len(self._v_recarray) > self._v_expectedrows:
-                self._v_expectedrows = len(self._v_recarray)
+            self._v_expectedrows = max(
+                self._v_expectedrows, len(self._v_recarray)
+            )
+
         # Compute a sensible chunkshape
         if self._v_chunkshape is None:
             self._v_chunkshape = self._calc_chunkshape(
                 self._v_expectedrows, self.rowsize, self.rowsize
             )
+
         # Correct the byteorder, if still needed
         if self.byteorder is None:
             self.byteorder = sys.byteorder
@@ -1083,8 +1161,7 @@ very small/large chunksize, you may want to increase/decrease it.""",
         if self._v_file.params["PYTABLES_SYS_ATTRS"]:
             set_attr = self._v_attrs._g__setattr
             for i, colobj in enumerate(self.description._f_walk(type="Col")):
-                fieldname = "FIELD_%d_FILL" % i
-                set_attr(fieldname, colobj.dflt)
+                set_attr(f"FIELD_{i}_FILL", colobj.dflt)
 
         return self._v_objectid
 
@@ -1116,33 +1193,32 @@ very small/large chunksize, you may want to increase/decrease it.""",
 
         # 4. If there are field fill attributes, get them from disk and
         #    set them in the table description.
-        if self._v_file.params["PYTABLES_SYS_ATTRS"]:
-            if "FIELD_0_FILL" in self._v_attrs._f_list("sys"):
-                i = 0
-                get_attr = self._v_attrs.__getattr__
-                for objcol in self.description._f_walk(type="Col"):
-                    colname = objcol._v_pathname
-                    # Get the default values for each column
-                    fieldname = "FIELD_%s_FILL" % i
-                    defval = get_attr(fieldname)
-                    if defval is not None:
-                        objcol.dflt = defval
-                    else:
-                        warnings.warn(
-                            "could not load default value "
-                            "for the ``%s`` column of table ``%s``; "
-                            "using ``%r`` instead"
-                            % (colname, self._v_pathname, objcol.dflt)
-                        )
-                        defval = objcol.dflt
-                    i += 1
+        if self._v_file.params[
+            "PYTABLES_SYS_ATTRS"
+        ] and "FIELD_0_FILL" in self._v_attrs._f_list("sys"):
+            get_attr = self._v_attrs.__getattr__
+            for i, objcol in enumerate(self.description._f_walk(type="Col")):
+                colname = objcol._v_pathname
+                # Get the default values for each column
+                fieldname = f"FIELD_{i}_FILL"
+                defval = get_attr(fieldname)
+                if defval is not None:
+                    objcol.dflt = defval
+                else:
+                    warnings.warn(
+                        "could not load default value "
+                        f"for the ``{colname}`` column of table ``{self._v_pathname}``; "
+                        f"using ``{objcol.dflt!r}`` instead",
+                        stacklevel=2,
+                    )
+                    defval = objcol.dflt
 
-                # Set also the correct value in the desc._v_dflts dictionary
-                for descr in self.description._f_walk(type="Description"):
-                    for name in descr._v_names:
-                        objcol = descr._v_colobjects[name]
-                        if isinstance(objcol, Col):
-                            descr._v_dflts[objcol._v_name] = objcol.dflt
+            # Set also the correct value in the desc._v_dflts dictionary
+            for descr in self.description._f_walk(type="Description"):
+                for name in descr._v_names:
+                    objcol = descr._v_colobjects[name]
+                    if isinstance(objcol, Col):
+                        descr._v_dflts[objcol._v_name] = objcol.dflt
 
         # 5. Cache some data which is already in the description.
         self._cache_description_data()
@@ -1204,11 +1280,11 @@ very small/large chunksize, you may want to increase/decrease it.""",
             return functools.reduce(
                 getattr, colpathname.split("/"), self.description
             )
-        except AttributeError:
+        except AttributeError as exc:
             raise KeyError(
-                "table ``%s`` does not have a column named ``%s``"
-                % (self._v_pathname, colpathname)
-            )
+                f"table ``{self._v_pathname}`` does not have a column named "
+                f"``{colpathname}``"
+            ) from exc
 
     _check_column = _get_column_instance
 
@@ -1272,11 +1348,24 @@ very small/large chunksize, you may want to increase/decrease it.""",
                 for k in list(exprvarscache)[:10]:
                     del exprvarscache[k]
             cexpr = compile(expression, "<string>", "eval")
+            # A Numexpr function name is a variable too when it is not
+            # called, e.g. a column named ``where``.
+            tree = ast.parse(expression, mode="eval")
+            called = {
+                id(node.func)
+                for node in ast.walk(tree)
+                if isinstance(node, ast.Call)
+            }
+            noncalled = {
+                node.id
+                for node in ast.walk(tree)
+                if isinstance(node, ast.Name) and id(node) not in called
+            }
             exprvars = [
                 var
                 for var in cexpr.co_names
                 if var not in ["None", "False", "True"]
-                and var not in ne.expressions.functions
+                and (var not in ne.expressions.functions or var in noncalled)
             ]
             exprvarscache[expression] = exprvars
         else:
@@ -1314,7 +1403,7 @@ very small/large chunksize, you may want to increase/decrease it.""",
             elif uservars is None and var in user_globals:
                 val = user_globals[var]
             else:
-                raise NameError("name ``%s`` is not defined" % var)
+                raise NameError(f"name ``{var}`` is not defined")
 
             # Check the value.
             if hasattr(val, "pathname"):  # non-nested column
@@ -1343,7 +1432,6 @@ very small/large chunksize, you may want to increase/decrease it.""",
                     f"not allowed in conditions"
                 )
             else:  # only non-column values are converted to arrays
-                # XXX: not 100% sure about this
                 if isinstance(val, str):
                     val = np.asarray(val.encode("ascii"))
                 else:
@@ -1381,16 +1469,15 @@ very small/large chunksize, you may want to increase/decrease it.""",
                 try:
                     varnames.append(var)
                     vartypes.append(ne.necompiler.getType(val))  # expensive
-                except ValueError:
+                except ValueError as exc:
                     # This is more clear than the error given by Numexpr.
                     raise TypeError(
-                        "variable ``%s`` has data type ``%s``, "
-                        "not allowed in conditions" % (var, val.dtype.name)
-                    )
+                        f"variable ``{var}`` has data type "
+                        f"``{val.dtype.name}``, not allowed in conditions"
+                    ) from exc
         colnames, varnames = tuple(colnames), tuple(varnames)
         colpaths, vartypes = tuple(colpaths), tuple(vartypes)
-        condkey = (condition, colnames, varnames, colpaths, vartypes)
-        return condkey
+        return (condition, colnames, varnames, colpaths, vartypes)
 
     def _compile_condition(
         self,
@@ -1415,12 +1502,12 @@ very small/large chunksize, you may want to increase/decrease it.""",
 
         # Bad luck, the condition must be parsed and compiled.
         # Fortunately, the key provides some valuable information. ;)
-        condition, colnames, varnames, colpaths, vartypes = condkey
+        condition, colnames, varnames, _, vartypes = condkey
 
         # Extract more information from referenced columns.
 
         # start with normal variables
-        typemap = dict(list(zip(varnames, vartypes)))
+        typemap = dict(list(zip(varnames, vartypes, strict=False)))
         indexedcols = []
         for colname in colnames:
             col = condvars[colname]
@@ -1440,6 +1527,21 @@ very small/large chunksize, you may want to increase/decrease it.""",
         indexedcols = frozenset(indexedcols)
         # Now let ``compile_condition()`` do the Numexpr-related job.
         compiled = compile_condition(condition, typemap, indexedcols)
+
+        # An indexed column compared with another column (e.g. ``a > b``)
+        # has no constant limit to look up in its index, so the index of
+        # such a column is not used for this condition.
+        while True:
+            othercolcmps = frozenset(
+                var
+                for var, _, limits in compiled.index_expressions
+                for limit in limits
+                if isinstance(limit, tuple) and limit[0] in colnames
+            )
+            if not othercolcmps:
+                break
+            indexedcols -= othercolcmps
+            compiled = compile_condition(condition, typemap, indexedcols)
 
         # Check that there actually are columns in the condition.
         if not set(compiled.parameters).intersection(set(colnames)):
@@ -1530,10 +1632,21 @@ very small/large chunksize, you may want to increase/decrease it.""",
         --------
         ::
 
-            passvalues = [ row['col3'] for row in
-                           table.where('(col1 > 0) & (col2 <= 20)', step=5)
-                           if your_function(row['col2']) ]
+            passvalues = [
+                row["col3"]
+                for row in table.where("(col1 > 0) & (col2 <= 20)", step=5)
+                if your_function(row["col2"])
+            ]
             print("Values that pass the cuts:", passvalues)
+
+        To collect values from at most ten matching rows, use
+        ``itertools.islice`` on the iterator. In contrast, the ``stop``
+        argument limits the range of input rows searched::
+
+            from itertools import islice
+
+            matches = table.where("col2 <= 20")
+            values = [row["col3"] for row in islice(matches, 10)]
 
         .. note::
 
@@ -1571,6 +1684,11 @@ very small/large chunksize, you may want to increase/decrease it.""",
         .. versionchanged:: 3.0
            The start, stop and step parameters now behave like in slice.
 
+        .. versionchanged:: 3.12.0
+           If the *start* parameter is provided and *stop* is None then the
+           rows from *start* to the last one are considered.
+           In PyTables < 3.12.0 only one row was considered.
+
         """
         return self._where(condition, condvars, start, stop, step)
 
@@ -1588,7 +1706,10 @@ very small/large chunksize, you may want to increase/decrease it.""",
         if profile:
             show_stats("Entering table._where", tref)
         # Adjust the slice to be used.
-        start, stop, step = self._process_range_read(start, stop, step)
+        # NOTE: `_process_range` (and not `_process_range_read`) is used here
+        # on purpose, so that the range is interpreted like a Python slice,
+        # i.e. a `start` with no `stop` means "up to the last row".
+        start, stop, step = self._process_range(start, stop, step)
         if start >= stop:  # empty range, reset conditions
             self._use_index = False
             self._where_condition = None
@@ -1640,15 +1761,16 @@ very small/large chunksize, you may want to increase/decrease it.""",
 
         """
         self._g_check_open()
-        coords = [
-            p.nrow for p in self._where(condition, condvars, start, stop, step)
-        ]
+        rows = self._where(condition, condvars, start, stop, step)
+        coords = np.fromiter(
+            map(operator.attrgetter("nrow"), rows), dtype=SizeType
+        )
         self._where_condition = None  # reset the conditions
         if len(coords) > 1:
             cstart, cstop = coords[0], coords[-1] + 1
             if cstop - cstart == len(coords):
                 # Chances for monotonically increasing row values. Refine.
-                inc_seq = np.all(np.arange(cstart, cstop) == np.array(coords))
+                inc_seq = np.all(np.arange(cstart, cstop) == coords)
                 if inc_seq:
                     return self.read(cstart, cstop, field=field)
         return self.read_coordinates(coords, field)
@@ -1719,14 +1841,14 @@ very small/large chunksize, you may want to increase/decrease it.""",
         """
         self._g_check_open()
 
-        coords = [
-            p.nrow for p in self._where(condition, condvars, start, stop, step)
-        ]
-        coords = np.array(coords, dtype=SizeType)
+        rows = self._where(condition, condvars, start, stop, step)
+        coords = np.fromiter(
+            map(operator.attrgetter("nrow"), rows), dtype=SizeType
+        )
         # Reset the conditions
         self._where_condition = None
         if sort:
-            coords = np.sort(coords)
+            coords.sort()
         return internal_to_flavor(coords, self.flavor)
 
     def itersequence(self, sequence: Sequence) -> Iterator[tableextension.Row]:
@@ -1734,7 +1856,7 @@ very small/large chunksize, you may want to increase/decrease it.""",
         if not hasattr(sequence, "__getitem__"):
             raise TypeError(
                 "Wrong 'sequence' parameter type. Only sequences "
-                "are suported."
+                "are supported."
             )
         # start, stop and step are necessary for the new iterator for
         # coordinates, and perhaps it would be useful to add them as
@@ -1773,11 +1895,10 @@ very small/large chunksize, you may want to increase/decrease it.""",
                     "in table `{self}`, but the existing one is not. "
                 )
             return icol.index
-        else:
-            raise ValueError(
-                f"Field `{sortby}` must have associated a 'full' index "
-                f"in table `{self}`."
-            )
+        raise ValueError(
+            f"Field `{sortby}` must have associated a 'full' index "
+            f"in table `{self}`."
+        )
 
     def itersorted(
         self,
@@ -1876,8 +1997,11 @@ very small/large chunksize, you may want to increase/decrease it.""",
         --------
         ::
 
-            result = [ row['var2'] for row in table.iterrows(step=5)
-                                                    if row['var1'] <= 20 ]
+            result = [
+                row["var2"]
+                for row in table.iterrows(step=5)
+                if row["var1"] <= 20
+            ]
 
         .. versionchanged:: 3.0
            If the *start* parameter is provided and *stop* is None then the
@@ -1908,12 +2032,13 @@ very small/large chunksize, you may want to increase/decrease it.""",
         --------
         ::
 
-            result = [ row['var2'] for row in table if row['var1'] <= 20 ]
+            result = [row["var2"] for row in table if row["var1"] <= 20]
 
         Which is equivalent to::
 
-            result = [ row['var2'] for row in table.iterrows()
-                                                    if row['var1'] <= 20 ]
+            result = [
+                row["var2"] for row in table.iterrows() if row["var1"] <= 20
+            ]
 
         """
         return self.iterrows()
@@ -1935,11 +2060,7 @@ very small/large chunksize, you may want to increase/decrease it.""",
                     select_field = field
                     field = None
                 else:
-                    raise KeyError(
-                        ("Field {} not found in table " "{}").format(
-                            field, self
-                        )
-                    )
+                    raise KeyError(f"Field {field} not found in table {self}")
             else:
                 # The column hangs directly from the top
                 dtype_field = self.coldtypes[field]
@@ -1947,8 +2068,7 @@ very small/large chunksize, you may want to increase/decrease it.""",
         # Return a rank-0 array if start > stop
         if (start >= stop and 0 < step) or (start <= stop and 0 > step):
             if field is None:
-                nra = self._get_container(0)
-                return nra
+                return self._get_container(0)
             return np.empty(shape=0, dtype=dtype_field)
 
         nrows = len(range(start, stop, step))
@@ -1980,6 +2100,10 @@ very small/large chunksize, you may want to increase/decrease it.""",
                 )
             if not out.flags["C_CONTIGUOUS"]:
                 raise ValueError("output array not C contiguous")
+            # HDF5 writes through the raw pointer, so NumPy never gets the
+            # chance to refuse a buffer that is not writeable.
+            if not out.flags["WRITEABLE"]:
+                raise ValueError("output array is read-only")
             result = out
 
         # Call the routine to fill-up the resulting array
@@ -1991,7 +2115,8 @@ very small/large chunksize, you may want to increase/decrease it.""",
         # H5TBread_fields_name in tableextension will be finished
         # F. Alted 2005/05/26
         # XYX Ho implementem per a PyTables 2.0??
-        elif field and step > 15 and 0:
+        # elif field and step > 15:
+        elif False:
             # For step>15, this seems to work always faster than row._fill_col.
             self._read_field_name(result, start, stop, step, field)
         else:
@@ -1999,8 +2124,7 @@ very small/large chunksize, you may want to increase/decrease it.""",
 
         if select_field:
             return result[select_field]
-        else:
-            return result
+        return result
 
     def read(
         self,
@@ -2150,11 +2274,11 @@ very small/large chunksize, you may want to increase/decrease it.""",
 
         try:
             return self._colenums[colname]
-        except KeyError:
+        except KeyError as exc:
             raise TypeError(
-                "column ``%s`` of table ``%s`` is not of an enumerated type"
-                % (colname, self._v_pathname)
-            )
+                f"column ``{colname}`` of table ``{self._v_pathname}`` "
+                "is not of an enumerated type"
+            ) from exc
 
     def col(self, name: str) -> np.ndarray:
         """Get a column from the table.
@@ -2166,11 +2290,11 @@ very small/large chunksize, you may want to increase/decrease it.""",
         --------
         ::
 
-            narray = table.col('var2')
+            narray = table.col("var2")
 
         That statement is equivalent to::
 
-            narray = table.read(field='var2')
+            narray = table.read(field="var2")
 
         Here you can see how this method can be used as a shorthand for the
         :meth:`Table.read` method.
@@ -2201,14 +2325,14 @@ very small/large chunksize, you may want to increase/decrease it.""",
 
             record = table[4]
             recarray = table[4:1000:2]
-            recarray = table[[4,1000]]   # only retrieves rows 4 and 1000
+            recarray = table[[4, 1000]]  # only retrieves rows 4 and 1000
             recarray = table[[True, False, ..., True]]
 
         Those statements are equivalent to::
 
             record = table.read(start=4)[0]
             recarray = table.read(start=4, stop=1000, step=2)
-            recarray = table.read_coordinates([4,1000])
+            recarray = table.read_coordinates([4, 1000])
             recarray = table.read_coordinates([True, False, ..., True])
 
         Here, you can see how indexing can be used as a shorthand for the
@@ -2228,16 +2352,15 @@ very small/large chunksize, you may want to increase/decrease it.""",
                 key += self.nrows
             start, stop, step = self._process_range(key, key + 1, 1)
             return self.read(start, stop, step)[0]
-        elif isinstance(key, slice):
+        if isinstance(key, slice):
             start, stop, step = self._process_range(
                 key.start, key.stop, key.step
             )
             return self.read(start, stop, step)
         # Try with a boolean or point selection
-        elif type(key) in (list, tuple) or isinstance(key, np.ndarray):
+        if type(key) in (list, tuple) or isinstance(key, np.ndarray):
             return self._read_coordinates(key, None)
-        else:
-            raise IndexError(f"Invalid index or slice: {key!r}")
+        raise IndexError(f"Invalid index or slice: {key!r}")
 
     def __setitem__(
         self,
@@ -2265,24 +2388,24 @@ very small/large chunksize, you may want to increase/decrease it.""",
         ::
 
             # Modify just one existing row
-            table[2] = [456,'db2',1.2]
+            table[2] = [456, "db2", 1.2]
 
             # Modify two existing rows
             rows = np.rec.array(
-                [[457,'db1',1.2],[6,'de2',1.3]], formats='i4,S3,f8'
+                [[457, "db1", 1.2], [6, "de2", 1.3]], formats="i4,S3,f8"
             )
-            table[1:30:2] = rows             # modify a table slice
-            table[[1,3]] = rows              # only modifies rows 1 and 3
-            table[[True,False,True]] = rows  # only modifies rows 0 and 2
+            table[1:30:2] = rows               # modify a table slice
+            table[[1, 3]] = rows               # only modifies rows 1 and 3
+            table[[True, False, True]] = rows  # only modifies rows 0 and 2
 
         Which is equivalent to::
 
-            table.modify_rows(start=2, rows=[456,'db2',1.2])
+            table.modify_rows(start=2, rows=[456, "db2", 1.2])
             rows = np.rec.array(
-                [[457,'db1',1.2],[6,'de2',1.3]], formats='i4,S3,f8'
+                [[457, "db1", 1.2], [6, "de2", 1.3]], formats="i4,S3,f8"
             )
             table.modify_rows(start=1, stop=3, step=2, rows=rows)
-            table.modify_coordinates([1,3,2], rows)
+            table.modify_coordinates([1, 3, 2], rows)
             table.modify_coordinates([True, False, True], rows)
 
         Here, you can see how indexing can be used as a shorthand for the
@@ -2302,17 +2425,21 @@ very small/large chunksize, you may want to increase/decrease it.""",
             if key < 0:
                 # To support negative values
                 key += self.nrows
-            return self.modify_rows(key, key + 1, 1, [value])
-        elif isinstance(key, slice):
+            if getattr(value, "shape", None) == ():
+                # A record scalar, e.g. ``table[0]``
+                value = self._conv_to_recarr(value)
+            else:
+                value = [value]
+            return self.modify_rows(key, key + 1, 1, value)
+        if isinstance(key, slice):
             start, stop, step = self._process_range(
                 key.start, key.stop, key.step
             )
             return self.modify_rows(start, stop, step, value)
         # Try with a boolean or point selection
-        elif type(key) in (list, tuple) or isinstance(key, np.ndarray):
+        if type(key) in (list, tuple) or isinstance(key, np.ndarray):
             return self.modify_coordinates(key, value)
-        else:
-            raise IndexError(f"Invalid index or slice: {key!r}")
+        raise IndexError(f"Invalid index or slice: {key!r}")
 
     def _save_buffered_rows(self, wbuf_ra: np.ndarray, lenrows: int) -> None:
         """Update the indexes after a flushing of rows."""
@@ -2345,21 +2472,28 @@ very small/large chunksize, you may want to increase/decrease it.""",
 
             import tables as tb
 
-            class Particle(tb.IsDescription):
-                name        = tb.StringCol(16, pos=1) # 16-character String
-                lati        = tb.IntCol(pos=2)        # integer
-                longi       = tb.IntCol(pos=3)        # integer
-                pressure    = tb.Float32Col(pos=4)  # float  (single-precision)
-                temperature = tb.FloatCol(pos=5)    # double (double-precision)
 
-            fileh = tb.open_file('test4.h5', mode='w')
-            table = fileh.create_table(fileh.root, 'table', Particle,
-                                       "A table")
+            class Particle(tb.IsDescription):
+                name = tb.StringCol(16, pos=1)    # 16-character String
+                lati = tb.IntCol(pos=2)           # integer
+                longi = tb.IntCol(pos=3)          # integer
+                pressure = tb.Float32Col(pos=4)   # float  (single-precision)
+                temperature = tb.FloatCol(pos=5)  # double (double-precision)
+
+
+            fileh = tb.open_file("test4.h5", mode="w")
+            table = fileh.create_table(
+                fileh.root, "table", Particle, "A table"
+            )
 
             # Append several rows in only one call
-            table.append([("Particle:     10", 10, 0, 10 * 10, 10**2),
-                          ("Particle:     11", 11, -1, 11 * 11, 11**2),
-                          ("Particle:     12", 12, -2, 12 * 12, 12**2)])
+            table.append(
+                [
+                    ("Particle:     10", 10, 0, 10 * 10, 10**2),
+                    ("Particle:     11", 11, -1, 11 * 11, 11**2),
+                    ("Particle:     12", 12, -2, 12 * 12, 12**2),
+                ]
+            )
             fileh.close()
 
         """
@@ -2375,6 +2509,9 @@ very small/large chunksize, you may want to increase/decrease it.""",
             hasattr(rows, "dtype")
             and not self.description._v_is_nested
             and rows.dtype == self.dtype
+            and rows.flags.c_contiguous
+            # Time64 values are converted in place when they are written
+            and not self._time64colnames
         ):
             # Shortcut for compliant arrays
             # (for some reason, not valid for nested types)
@@ -2382,18 +2519,30 @@ very small/large chunksize, you may want to increase/decrease it.""",
         else:
             # Try to convert the object into a recarray compliant with table
             try:
+                rows = _join_records(rows, self._v_dtype)
                 iflavor = flavor_of(rows)
                 if iflavor != "python":
                     rows = array_as_internal(rows, iflavor)
-                # Works for Python structures and always copies the original,
-                # so the resulting object is safe for in-place conversion.
-                wbuf_ra = np.rec.array(rows, dtype=self._v_dtype)
-            except Exception as exc:  # XXX
+                if (
+                    isinstance(rows, np.ndarray)
+                    and rows.dtype.names is not None
+                ):
+                    # Time64 values are converted in place, so copy them
+                    wbuf_ra = _convert_structured(
+                        rows, self._v_dtype, copy=bool(self._time64colnames)
+                    )
+                else:
+                    # Works for Python structures and always copies the original,
+                    # so the resulting object is safe for in-place conversion.
+                    wbuf_ra = np.rec.array(rows, dtype=self._v_dtype)
+            except Exception as exc:
                 raise ValueError(
                     f"rows parameter cannot be converted into a "
                     f"recarray object compliant with table '{self}'. "
-                    f"The error was: <{exc}>"
-                )
+                ) from exc
+        if wbuf_ra.ndim == 0:
+            # A single row, e.g. a tuple or a row read with ``table[i]``
+            wbuf_ra = np.asarray(wbuf_ra).reshape(1)
         lenrows = wbuf_ra.shape[0]
         # If the number of rows to append is zero, don't do anything else
         if lenrows > 0:
@@ -2403,10 +2552,18 @@ very small/large chunksize, you may want to increase/decrease it.""",
     def _conv_to_recarr(self, obj: Sequence) -> np.ndarray:
         """Try to convert the object into a recarray."""
         try:
+            obj = _join_records(obj, self._v_dtype)
             iflavor = flavor_of(obj)
             if iflavor != "python":
                 obj = array_as_internal(obj, iflavor)
-            if hasattr(obj, "shape") and obj.shape == ():
+            if isinstance(obj, np.ndarray) and obj.dtype.names is not None:
+                # Time64 values are converted in place, so copy them
+                recarr = _convert_structured(
+                    obj, self._v_dtype, copy=bool(self._time64colnames)
+                )
+                # A single record becomes an array with one row
+                recarr = np.atleast_1d(recarr)
+            elif hasattr(obj, "shape") and obj.shape == ():
                 # To allow conversion of scalars (void type) into arrays.
                 # See http://projects.scipy.org/scipy/numpy/ticket/315
                 # for discussion on how to pass buffers to constructors
@@ -2416,12 +2573,11 @@ very small/large chunksize, you may want to increase/decrease it.""",
                 # Works for Python structures and always copies the original,
                 # so the resulting object is safe for in-place conversion.
                 recarr = np.rec.array(obj, dtype=self._v_dtype)
-        except Exception as exc:  # XXX
+        except Exception as exc:
             raise ValueError(
                 f"Object cannot be converted into a recarray object compliant "
                 f"with table format '{self.description._v_nested_descr}'. "
-                f"The error was: <{exc}>"
-            )
+            ) from exc
 
         return recarr
 
@@ -2444,14 +2600,19 @@ very small/large chunksize, you may want to increase/decrease it.""",
         coords = self._point_selection(coords)
 
         lcoords = len(coords)
-        if len(rows) < lcoords:
+
+        # Convert rows into a recarray
+        recarr = self._conv_to_recarr(rows)
+
+        # The length of ``rows`` is not a record count: this method accepts
+        # the same values as `Table.append`, so ``rows`` may be a raw buffer
+        # (measured in bytes) or a single row (measured in fields).  Count
+        # the records that the conversion produced instead.
+        if recarr.size < lcoords:
             raise ValueError(
                 "The value has not enough elements to fill-in "
                 "the specified range"
             )
-
-        # Convert rows into a recarray
-        recarr = self._conv_to_recarr(rows)
 
         if len(coords) > 0:
             # Do the actual update of rows
@@ -2484,6 +2645,9 @@ very small/large chunksize, you may want to increase/decrease it.""",
             step = 1
         if rows is None:  # Nothing to be done
             return SizeType(0)
+        if getattr(rows, "shape", None) == ():
+            # A single record, e.g. a row read with ``table[i]``
+            rows = self._conv_to_recarr(rows)
         if start is None:
             start = 0
 
@@ -2575,24 +2739,28 @@ very small/large chunksize, you may want to increase/decrease it.""",
         try:
             # If the column is a recarray (or kind of), convert into ndarray
             if hasattr(column, "dtype") and column.dtype.kind == "V":
+                # The bytes are reinterpreted below, so they must be native
+                column = column.astype(
+                    column.dtype.newbyteorder("="), copy=False
+                )
                 column = np.rec.array(column, dtype=descr).field(0)
             else:
                 # Make sure the result is always a *copy* of the original,
                 # so the resulting object is safe for in-place conversion.
                 iflavor = flavor_of(column)
                 column = array_as_internal(column, iflavor)
-        except Exception as exc:  # XXX
+        except Exception as exc:
             raise ValueError(
                 f"column parameter cannot be converted into a "
                 f"ndarray object compliant with specified column "
-                f"'{column}'. The error was: <{exc}>"
-            )
+                f"'{column}'."
+            ) from exc
 
         # Get rid of single-dimensional dimensions
         column = column.squeeze()
         if column.shape == ():
             # Oops, stripped off too much dimensions
-            column.shape = (1,)
+            column = np.reshape(column, (1,), copy=False)
 
         if stop is None:
             # compute the stop value. start + len(rows)*step does not work
@@ -2672,15 +2840,18 @@ very small/large chunksize, you may want to increase/decrease it.""",
             iflavor = flavor_of(columns)
             if iflavor != "python":
                 columns = array_as_internal(columns, iflavor)
+                # The bytes are reinterpreted below, so they must be native
+                columns = columns.astype(
+                    columns.dtype.newbyteorder("="), copy=False
+                )
                 recarray = np.rec.array(columns, dtype=descr)
             else:
                 recarray = np.rec.fromarrays(columns, dtype=descr)
-        except Exception as exc:  # XXX
+        except Exception as exc:
             raise ValueError(
                 f"columns parameter cannot be converted into a "
                 f"recarray object compliant with table '{self}'. "
-                f"The error was: <{exc}>"
-            )
+            ) from exc
 
         if stop is None:
             # compute the stop value. start + len(rows)*step does not work
@@ -2819,6 +2990,9 @@ very small/large chunksize, you may want to increase/decrease it.""",
 
         """
         start, stop, step = self._process_range(start, stop, step)
+        if start >= stop:
+            # empty range, nothing to remove
+            return SizeType(0)
         nrows = self._remove_rows(start, stop, step)
         # remove_rows is an invalidating index operation
         self._reindex(self.colpathnames)
@@ -2853,7 +3027,23 @@ very small/large chunksize, you may want to increase/decrease it.""",
                 table.remove_rows(15)
 
         """
+        if n < 0:
+            n += self.nrows
         self.remove_rows(start=n, stop=n + 1)
+
+    def _g_truncate(self, size: int) -> None:
+        """Truncate the table to `size` rows.
+
+        This overloads the Leaf._g_truncate() method.
+
+        """
+        super()._g_truncate(size)
+        # Both caches describe the extent the table had before this call: the
+        # blosc2 chunk address cache is indexed by chunk number, and the
+        # caches for indexed queries hold row numbers.  remove_rows() drops
+        # them for the same reason.
+        self._dirtycache = True
+        self._clean_chunk_addrs()
 
     def _g_update_dependent(self) -> None:
         super()._g_update_dependent()
@@ -2912,28 +3102,40 @@ very small/large chunksize, you may want to increase/decrease it.""",
         colindexed[colpathname] = isindexed
         self.indexed = max(colindexed.values())  # this is an OR :)
 
+    def _indexed_colpathnames(self, colnames: Iterable[str]) -> list[str]:
+        """Return the indexed columns among `colnames`.
+
+        A nested column name stands for all the columns below it.
+
+        """
+        prefixes = tuple(f"{colname}/" for colname in colnames)
+        return [
+            colpathname
+            for colpathname, indexed in self.colindexed.items()
+            if indexed
+            and (colpathname in colnames or colpathname.startswith(prefixes))
+        ]
+
     def _mark_columns_as_dirty(self, colnames: list[str]) -> None:
         """Mark column indexes in `colnames` as dirty."""
         assert len(colnames) > 0
         if self.indexed:
-            colindexed, cols = self.colindexed, self.cols
+            cols = self.cols
             # Mark the proper indexes as dirty
-            for colname in colnames:
-                if colindexed[colname]:
-                    col = cols._g_col(colname)
-                    col.index.dirty = True
+            for colname in self._indexed_colpathnames(colnames):
+                col = cols._g_col(colname)
+                col.index.dirty = True
 
     def _reindex(self, colnames: list[str]) -> None:
         """Re-index columns in `colnames` if automatic indexing is true."""
         if self.indexed:
-            colindexed, cols = self.colindexed, self.cols
+            cols = self.cols
             colstoindex = []
             # Mark the proper indexes as dirty
-            for colname in colnames:
-                if colindexed[colname]:
-                    col = cols._g_col(colname)
-                    col.index.dirty = True
-                    colstoindex.append(colname)
+            for colname in self._indexed_colpathnames(colnames):
+                col = cols._g_col(colname)
+                col.index.dirty = True
+                colstoindex.append(colname)
             # Now, re-index the dirty ones
             if self.autoindex and colstoindex:
                 self._do_reindex(dirty=True)
@@ -2989,22 +3191,17 @@ very small/large chunksize, you may want to increase/decrease it.""",
             self._g_copy_rows_optim(obj, start, stop, step)
             return
         lenbuf = self.nrowsinbuf
-        absstep = step
-        if step < 0:
-            absstep = -step
-            start, stop = stop + 1, start + 1
-        if sortby is not None:
-            index = self._check_sortby_csi(sortby, checkCSI)
-        for start2 in range(start, stop, absstep * lenbuf):
-            stop2 = start2 + absstep * lenbuf
-            if stop2 > stop:
-                stop2 = stop
-            # The next 'if' is not needed, but it doesn't bother either
-            if sortby is None:
-                rows = self[start2:stop2:step]
+        index = self._check_sortby_csi(sortby, checkCSI)
+        for start2 in range(start, stop, step * lenbuf):
+            stop2 = start2 + step * lenbuf
+            if step > 0:
+                stop2 = min(stop2, stop)
             else:
-                coords = index[start2:stop2:step]
-                rows = self.read_coordinates(coords)
+                stop2 = max(stop2, stop)
+                if stop2 < 0:  # it would count from the end
+                    stop2 = None
+            coords = index[start2:stop2:step]
+            rows = self.read_coordinates(coords)
             # Save the records on disk
             obj.append(rows)
         obj.flush()
@@ -3019,11 +3216,12 @@ very small/large chunksize, you may want to increase/decrease it.""",
         for start2 in range(start, stop, step * nrowsinbuf):
             # Save the records on disk
             stop2 = start2 + step * nrowsinbuf
-            if stop2 > stop:
-                stop2 = stop
+            stop2 = min(stop2, stop)
+
             # Optimized version (it saves some conversions)
             nrows = ((stop2 - start2 - 1) // step) + 1
             self.row._fill_col(self._v_iobuf, start2, stop2, step, None)
+
             # The output buffer is created anew,
             # so the operation is safe to in-place conversion.
             obj._append_records(nrows)
@@ -3065,7 +3263,7 @@ very small/large chunksize, you may want to increase/decrease it.""",
         propindexes = kwargs.pop("propindexes", False)
         check_csi = kwargs.pop("checkCSI", False)
         # Compute the correct indices.
-        start, stop, step = self._process_range_read(
+        start, stop, step = self._process_range(
             start, stop, step, warn_negstep=sortby is None
         )
         # And the number of final rows
@@ -3086,7 +3284,7 @@ very small/large chunksize, you may want to increase/decrease it.""",
         # Generate equivalent indexes in the new table, if required.
         if propindexes and self.indexed:
             self._g_prop_indexes(newtable)
-        return (newtable, nbytes)
+        return newtable, nbytes
 
     # This overloading of copy is needed here in order to document
     # the additional keywords for the Table case.
@@ -3123,6 +3321,11 @@ very small/large chunksize, you may want to increase/decrease it.""",
             (created) to the new one.  If false (the default), the indexes are
             not propagated.
 
+        .. versionchanged:: 3.12
+           A *start* with no *stop* now copies the rows from *start* to the
+           last one, also when *sortby* is used.  Previously only one row was
+           copied.
+
         """
         return super().copy(
             newparent, newname, overwrite, createparents, **kwargs
@@ -3134,14 +3337,15 @@ very small/large chunksize, you may want to increase/decrease it.""",
             # Flush rows that remains to be appended
             if "row" in self.__dict__:
                 self.row._flush_buffered_rows()
+            self._flush_mod_rows()
             if self.indexed and self.autoindex:
                 # Flush any unindexed row
                 rowsadded = self.flush_rows_to_index(_lastrow=True)
                 assert rowsadded <= 0 or self._indexedrows == self.nrows, (
-                    "internal error: the number of indexed rows (%d) "
-                    "and rows in the table (%d) is not equal; "
+                    "internal error: the number of indexed rows "
+                    f"({self._indexedrows}) and rows in the table "
+                    f"({self.nrows}) is not equal; "
                     "please report this to the authors."
-                    % (self._indexedrows, self.nrows)
                 )
                 if self._dirtyindexes:
                     # Finally, re-index any dirty column
@@ -3177,11 +3381,12 @@ very small/large chunksize, you may want to increase/decrease it.""",
                 f"table ``{self._v_pathname}`` is being preempted from "
                 f"alive nodes without its buffers being flushed or with some "
                 f"index being dirty.  This may lead to very "
-                f"ineficient use of resources and even to fatal "
+                f"inefficient use of resources and even to fatal "
                 f"errors in certain situations.  Please do a call "
                 f"to the .flush() or .reindex_dirty() methods on "
                 f"this table before start using other nodes.",
                 PerformanceWarning,
+                stacklevel=2,
             )
         # Get rid of the IO buffers (if they have been created at all)
         mydict = self.__dict__
@@ -3204,6 +3409,8 @@ very small/large chunksize, you may want to increase/decrease it.""",
         # Flush right now so the row object does not get in the middle.
         if flush:
             self.flush()
+
+        self._discard_mod_rows()
 
         # Some warnings can be issued after calling `self._g_set_location()`
         # in `self.__init__()`.  If warnings are turned into exceptions,
@@ -3233,8 +3440,7 @@ very small/large chunksize, you may want to increase/decrease it.""",
   chunkshape := {self.chunkshape!r}
   autoindex := {self.autoindex!r}
   colindexes := {_ColIndexes(self.colindexes)!r}"""
-        else:
-            return f"""\
+        return f"""\
 {self}
   description := {self.description!r}
   byteorder := {self.byteorder!r}
@@ -3372,7 +3578,7 @@ class Cols:
         Those statements are equivalent to::
 
             nrecord = table.read(start=4)[0]
-            nrecarray = table.read(start=4, stop=1000, step=2).field('Info')
+            nrecarray = table.read(start=4, stop=1000, step=2).field("Info")
 
         Here you can see how a mix of natural naming, indexing and slicing can
         be used as shorthands for the :meth:`Table.read` method.
@@ -3393,24 +3599,20 @@ class Cols:
             colgroup = self._v_desc._v_pathname
             if colgroup == "":  # The root group
                 return table.read(start, stop, step)[0]
-            else:
-                crecord = table.read(start, stop, step)[0]
-                return crecord[colgroup]
-        elif isinstance(key, slice):
+            crecord = table.read(start, stop, step)[0]
+            return crecord[colgroup]
+        if isinstance(key, slice):
             start, stop, step = table._process_range(
                 key.start, key.stop, key.step
             )
             colgroup = self._v_desc._v_pathname
             if colgroup == "":  # The root group
                 return table.read(start, stop, step)
-            else:
-                crecarray = table.read(start, stop, step)
-                if hasattr(crecarray, "field"):
-                    return crecarray.field(colgroup)  # RecArray case
-                else:
-                    return get_nested_field(crecarray, colgroup)  # numpy case
-        else:
-            raise TypeError(f"invalid index or slice: {key!r}")
+            crecarray = table.read(start, stop, step)
+            if hasattr(crecarray, "field"):
+                return crecarray.field(colgroup)  # RecArray case
+            return get_nested_field(crecarray, colgroup)  # numpy case
+        raise TypeError(f"invalid index or slice: {key!r}")
 
     def __setitem__(self, key: int | slice, value: Any) -> None:
         """Set a row or a range of rows in a table or nested column.
@@ -3429,7 +3631,7 @@ class Cols:
         Those statements are equivalent to::
 
             table.modify_rows(4, rows=record)
-            table.modify_column(4, 1000, 2, colname='Info', column=recarray)
+            table.modify_column(4, 1000, 2, colname="Info", column=recarray)
 
         Here you can see how a mix of natural naming, indexing and slicing
         can be used as shorthands for the :meth:`Table.modify_rows` and
@@ -3594,10 +3796,7 @@ class Column:
     @property
     def is_indexed(self) -> bool:
         """Return True if the column is indexed, false otherwise."""
-        if self.index is None:
-            return False
-        else:
-            return True
+        return self.index is not None
 
     @property
     def maindim(self) -> int:
@@ -3651,8 +3850,10 @@ class Column:
                 print("Select table.cols.name[1]-->", table.cols.name[1])
                 print("Select table.cols.name[1:2]-->", table.cols.name[1:2])
                 print("Select table.cols.name[:]-->", table.cols.name[:])
-                print("Select table.cols._f_col('name')[:]-->",
-                                                table.cols._f_col('name')[:])
+                print(
+                    "Select table.cols._f_col('name')[:]-->",
+                    table.cols._f_col("name")[:],
+                )
 
         The output of this for a certain arbitrary table is::
 
@@ -3693,13 +3894,12 @@ class Column:
                 key += table.nrows
             start, stop, step = table._process_range(key, key + 1, 1)
             return table.read(start, stop, step, self.pathname)[0]
-        elif isinstance(key, slice):
+        if isinstance(key, slice):
             start, stop, step = table._process_range(
                 key.start, key.stop, key.step
             )
             return table.read(start, stop, step, self.pathname)
-        else:
-            raise TypeError("'%s' key type is not valid in this context" % key)
+        raise TypeError(f"'{key}' key type is not valid in this context")
 
     def __iter__(self) -> Generator[np.ndarray]:
         """Iterate through all items in the column."""
@@ -3731,17 +3931,18 @@ class Column:
             table.cols.col1[1] = -1
 
             # Modify rows 1 and 3
-            table.cols.col1[1::2] = [2,3]
+            table.cols.col1[1::2] = [2, 3]
 
         Which is equivalent to::
 
             # Modify row 1
-            table.modify_columns(start=1, columns=[[-1]], names=['col1'])
+            table.modify_columns(start=1, columns=[[-1]], names=["col1"])
 
             # Modify rows 1 and 3
-            columns = np.rec.fromarrays([[2,3]], formats='i4')
-            table.modify_columns(start=1, step=2, columns=columns,
-                                 names=['col1'])
+            columns = np.rec.fromarrays([[2, 3]], formats="i4")
+            table.modify_columns(
+                start=1, step=2, columns=columns, names=["col1"]
+            )
 
         """
         table = self.table
@@ -3765,13 +3966,12 @@ class Column:
             return table.modify_column(
                 key, key + 1, 1, [[value]], self.pathname
             )
-        elif isinstance(key, slice):
+        if isinstance(key, slice):
             start, stop, step = table._process_range(
                 key.start, key.stop, key.step
             )
             return table.modify_column(start, stop, step, value, self.pathname)
-        else:
-            raise ValueError("Non-valid index or slice: %s" % key)
+        raise ValueError(f"Non-valid index or slice: {key}")
 
     def create_index(
         self,
@@ -3828,7 +4028,7 @@ class Column:
         """
         kinds = ["ultralight", "light", "medium", "full"]
         if kind not in kinds:
-            raise ValueError("Kind must have any of these values: %s" % kinds)
+            raise ValueError(f"Kind must have any of these values: {kinds}")
         if not isinstance(optlevel, int) or (optlevel < 0 or optlevel > 9):
             raise ValueError(
                 "Optimization level must be an integer in the range 0-9"
@@ -3912,8 +4112,7 @@ class Column:
                     kind=kind, optlevel=optlevel, filters=filters
                 )
             )
-        else:
-            return SizeType(0)  # The column is not intended for indexing
+        return SizeType(0)  # The column is not intended for indexing
 
     def reindex(self) -> None:
         """Recompute the index associated with this column.
@@ -4005,28 +4204,26 @@ class ColumnAttributeSet:
     def _prefix(self, string: str) -> str:
         """Prefix keys with a special pattern for storing table attributes."""
         field_index = self.__dict__["_v_fieldindex"]
-        return "FIELD_%i_ATTR_%s" % (field_index, string)
+        return f"FIELD_{field_index}_ATTR_{string}"
 
     def __getattr__(self, key: str) -> Any:
         """Retrieve a PyTables attribute for this column."""
         if not self.issystemcolumnname(key):
             return getattr(self._v_tableattrs, self._prefix(key))
-        else:
-            return super().__getattr__(key)
+        return super().__getattr__(key)
 
     def __setattr__(self, key: str, val: Any) -> Any:
         """Set a PyTables attribute for this column."""
         if not self.issystemcolumnname(key):
             setattr(self._v_tableattrs, self._prefix(key), val)
-        else:
-            return super().__setattr__(key, val)
+            return None
+        return super().__setattr__(key, val)
 
     def __getitem__(self, key: str) -> Any:
         """Dictionary-like interface for __getattr__."""
         if not self.issystemcolumnname(key):
             return self._v_tableattrs[self._prefix(key)]
-        else:
-            return self[key]
+        return self[key]
 
     def __setitem__(self, key: str, value: Any) -> None:
         """Dictionary-like interface for __setattr__."""
@@ -4039,15 +4236,13 @@ class ColumnAttributeSet:
         """Delete the attribute for this column."""
         if self.issystemcolumnname(key):
             raise TypeError("Deleting system attributes is prohibited")
-        else:
-            delattr(self._v_tableattrs, self._prefix(key))
+        delattr(self._v_tableattrs, self._prefix(key))
 
     def __delitem__(self, key: str) -> None:
         """Dictionary-like interface for __delattr__."""
         if self.issystemcolumnname(key):
             raise TypeError("Deleting system attributes is prohibited")
-        else:
-            del self._v_tableattrs[self._prefix(key)]
+        del self._v_tableattrs[self._prefix(key)]
 
     def _f_rename(self, oldattrname: str, newattrname: str) -> None:
         """Rename an attribute from oldattrname to newattrname."""
@@ -4110,5 +4305,4 @@ class ColumnAttributeSet:
         if attrnames:
             rep = [f"{attr} := {getattr(self, attr)!r}" for attr in attrnames]
             return f"{self!s}:\n   [" + ",\n    ".join(rep) + "]"
-        else:
-            return str(self)
+        return str(self)

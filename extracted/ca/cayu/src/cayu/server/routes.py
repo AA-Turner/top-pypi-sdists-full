@@ -36,7 +36,6 @@ from pydantic import (
     model_validator,
 )
 from sse_starlette.event import ServerSentEvent
-from sse_starlette.sse import EventSourceResponse
 
 from cayu.session_metadata import MAX_SESSION_TITLE_LENGTH, validate_title
 
@@ -124,7 +123,6 @@ from cayu.execution_profiles import (
     ExecutionProfileAdoptionIntent,
 )
 from cayu.knowledge.activation_contracts import KnowledgeActivationConflict, KnowledgeReviewApproval
-from cayu.knowledge.publication_contracts import KnowledgePublicationConflict
 from cayu.knowledge.records import (
     MAX_KNOWLEDGE_ACTIVATION_IDENTITY_BYTES,
     KnowledgeChunk,
@@ -200,6 +198,7 @@ from cayu.server._evaluation_promotion_routes import register_evaluation_promoti
 from cayu.server._evaluation_result_routes import register_evaluation_result_routes
 from cayu.server._evaluation_run_routes import register_evaluation_run_routes
 from cayu.server._event_side_effect_health import EventSideEffectHealthResponse
+from cayu.server._event_stream import EventSourceResponse
 from cayu.server._fork_workspace_routes import register_fork_workspace_routes
 from cayu.server._heavy_reads import HeavyReadLimiter
 from cayu.server._http_json import (
@@ -214,9 +213,8 @@ from cayu.server._inbox_routes import register_inbox_routes
 from cayu.server._judge_calibration_routes import register_judge_calibration_routes
 from cayu.server._kept_knowledge import (
     KNOWLEDGE_REVIEWER_VERSION,
+    drop_proposal,
     register_kept_knowledge,
-    reviewed_decision_entry,
-    reviewed_decision_revision,
     settle_kept_correction,
 )
 from cayu.server._knowledge_additions import register_knowledge_addition
@@ -255,6 +253,7 @@ from cayu.server._session_overview import (
     register_session_overview_counts,
 )
 from cayu.server._session_overview_query import SessionOverviewSelection
+from cayu.server._session_rollover_body import RollOverSessionBody
 from cayu.server._session_trace import register_session_trace
 from cayu.server._shared_allocation_routes import register_shared_allocation_routes
 from cayu.server._suite_authoring_routes import register_suite_authoring_routes
@@ -289,6 +288,7 @@ from cayu.server.contracts import (
     BOUNDED_STREAMING_ENDPOINT_RESPONSES,
     CAUSAL_BUDGET_SUMMARY_ENDPOINT_RESPONSES,
     HUMAN_ATTENTION_ENDPOINT_RESPONSES,
+    KNOWLEDGE_DATE_ERRORS,
     MAX_CAPTURED_EVALUATION_REQUEST_BYTES,
     MAX_CONTROL_PLANE_METADATA_BYTES,
     MAX_CONTROL_PLANE_METADATA_MEMBERS,
@@ -494,8 +494,8 @@ from cayu.sessions.topology import (
 from cayu.sessions.trace import SessionTraceReader
 from cayu.sessions.transcript_queries import TranscriptQuery
 from cayu.sessions.usage import UsageRollupQuery
-from cayu.storage._knowledge_rejection import DROP_OPERATION_ANNOTATION, KnowledgeReviewRejection
-from cayu.storage.knowledge_review import KnowledgeCorrectionKept, KnowledgeReviewWorkflow
+from cayu.storage._knowledge_rejection import KnowledgeReviewRejection
+from cayu.storage.knowledge_review import KnowledgeReviewWorkflow
 from cayu.tasks.creation import TaskCreate, task_create_with_runtime_invocation
 from cayu.tasks.queries import TaskOrder, TaskQuery
 from cayu.tasks.records import (
@@ -739,9 +739,9 @@ class _BoundedPrivateJsonBodyRoute(_ControlPlaneRoute):
             try:
                 response = await route_handler(bounded_request)
             except RequestValidationError as exc:
-                size_detail = _authored_size_error(exc)
-                if size_detail is not None:
-                    return _private_no_store_error_response(422, size_detail)
+                authored = _authored_error(exc)
+                if authored is not None:
+                    return _private_no_store_error_response(422, authored)
                 named = invalid_parameters_response(exc)
                 if named is not None:
                     return named
@@ -910,8 +910,8 @@ _AUTHORED_SIZE_ERROR_PREFIXES = (
 )
 
 
-def _authored_size_error(error: RequestValidationError) -> str | None:
-    """Return a server-authored size message; never echoes the rejected value."""
+def _authored_error(error: RequestValidationError) -> str | None:
+    """Return a server-authored size or date message; never echoes the rejected value."""
 
     for item in error.errors():
         message = item.get("msg")
@@ -919,6 +919,8 @@ def _authored_size_error(error: RequestValidationError) -> str | None:
             continue
         message = message.removeprefix("Value error, ")
         if message.startswith(_AUTHORED_SIZE_ERROR_PREFIXES) and message.endswith(" bytes."):
+            return message
+        if message in KNOWLEDGE_DATE_ERRORS.values():
             return message
     return None
 
@@ -2265,18 +2267,6 @@ class CloseSessionBody(BaseModel):
     waiting_on: NonBlankString | None = Field(
         default=None,
         description="An approval or input ID the session must still wait on to be closed.",
-    )
-
-
-class RollOverSessionBody(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    successor_session_id: NonBlankString | None = Field(
-        default=None,
-        description=(
-            "The successor's session id. Without it one is derived from the source's "
-            "position, so a retry from the same position returns the same successor."
-        ),
     )
 
 
@@ -9258,10 +9248,12 @@ def create_router(
     async def roll_over_session(session_id: NonBlankString, body: RollOverSessionBody):
         """Start a successor of a completed session from its context summary, as
         ``CayuApp.roll_over_session`` does: a fork that starts from the session's
-        compaction summary and the messages after it, linked to the source. Sending
-        it again from the same source position returns the same successor. A session
-        that isn't completed, waits on anything, holds no summary, or whose successor
-        can't fit its first request is refused with 409.
+        compaction summary and the messages after it, or from the ``seed`` the caller
+        wrote instead, linked to the source. Sending it again from the same source
+        position returns the same successor; another seed or other metadata under the
+        same ``successor_session_id`` is refused with 409. So is a session that isn't
+        completed, waits on anything, or has neither a summary nor a seed, and a
+        successor that can't fit its first request.
         """
 
         try:
@@ -9274,7 +9266,10 @@ def create_router(
             raise HTTPException(status_code=404, detail="Session not found")
         try:
             return await cayu_app.roll_over_session(
-                session_id, successor_session_id=body.successor_session_id
+                session_id,
+                successor_session_id=body.successor_session_id,
+                seed=body.seed,
+                metadata=body.metadata,
             )
         except (KeyError, RuntimeError, ValueError) as exc:
             detail = exc.args[0] if isinstance(exc, KeyError) and exc.args else str(exc)
@@ -9710,7 +9705,9 @@ def create_router(
                 ),
             )
 
-    async def _apply_knowledge_review_action(action, entry_id: str):
+    async def _apply_knowledge_review_action(
+        action, entry_id: str, auth_context: AuthContext | None
+    ):
         try:
             result = await action(entry_id)
         except KeyError as exc:
@@ -9723,21 +9720,23 @@ def create_router(
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
+        decided = isinstance(result, KnowledgeReviewApproval | KnowledgeReviewRejection)
+        if result.receipt.replayed if decided else result.replayed:
+            # A repeat answers with the revision decided then, which can be another than
+            # the current one that the rule was asked about.
+            await inbox_gate.require_knowledge(auth_context, result.entry)
         await settle_kept_correction(cayu_app, result)
         cayu_app._knowledge_decided()
-        reason = kept_correction = None
+        kept_correction = None
         if isinstance(result, KnowledgeReviewApproval):
             recorded = result.receipt.authority.decision.annotations.get("reason")
             reason = recorded if type(recorded) is str else None
-            entry = result.entry
         elif isinstance(result, KnowledgeReviewRejection):
-            reason, entry = result.decision.reason, result.entry
-        elif isinstance(result, KnowledgeCorrectionKept):  # the revision it became
-            reason, entry, kept_correction = result.reason, result.entry, entry_id
-        else:
-            entry = result
+            reason = result.decision.reason
+        else:  # a KnowledgeCorrectionKept: the revision it became
+            reason, kept_correction = result.reason, entry_id
         return {
-            **_serialize_reviewed_knowledge_entry(entry),
+            **_serialize_reviewed_knowledge_entry(result.entry),
             "reason": cayu_app.redact_json(reason),
             "kept_correction": kept_correction,
         }
@@ -9866,6 +9865,7 @@ def create_router(
                 annotations=reviewer_annotations,
             ),
             entry_id,
+            auth_context,
         )
 
     @router.post(
@@ -9884,53 +9884,23 @@ def create_router(
         workflow = _knowledge_review_workflow()
         await _require_knowledge_access(auth_context, workflow, entry_id)
         reason = None if body is None else body.reason
-        if reason is None and idempotency_key is None:
-            return await _apply_knowledge_review_action(workflow.reject, entry_id)
-        # A reason or a retry key: archive the proposal with its reviewer and reason bound
-        # to the archived revision, as the inbox's drop does, so a retry replays it.
+        # The archived revision records the reviewer and the reason, as the inbox's drop
+        # does, so a retry under the same key replays it.
         operation_id = idempotency_key or f"server-knowledge-drop-{uuid4().hex}"
         reviewer_identity, reviewer_annotations = _knowledge_reviewer_attribution(auth_context)
 
-        async def reject_reviewed(item_id: str) -> KnowledgeReviewRejection:
-            entry = await reviewed_decision_entry(workflow, item_id, operation_id)
-            if entry is None:
-                raise KeyError(f"Knowledge entry {item_id!r} does not exist.")
-            # The archived entry a replay reads isn't the one checked before.
-            await inbox_gate.require_knowledge(auth_context, entry)
-            try:
-                revision = await reviewed_decision_revision(
-                    workflow,
-                    entry,
-                    operation_id,
-                    expected_revision=None,
-                    from_status=KnowledgeStatus.PENDING,
-                )
-                rejected = await workflow.reject_reviewed(
-                    item_id,
-                    expected_revision=revision,
-                    operation_id=operation_id,
-                    reviewer_identity=reviewer_identity,
-                    reviewer_version=KNOWLEDGE_REVIEWER_VERSION,
-                    reason=cayu_app.redact_json(reason),
-                    # Named so the inbox can verify this drop by its receipt.
-                    annotations={
-                        **reviewer_annotations,
-                        DROP_OPERATION_ANNOTATION: operation_id,
-                    },
-                )
-            except KnowledgePublicationConflict as exc:
-                raise ValueError(
-                    f"Knowledge entry {item_id!r} can't be dropped under this operation ID: "
-                    "it isn't pending, or the operation recorded a different decision."
-                ) from exc
-            except NotImplementedError:
-                raise HTTPException(
-                    status_code=501,
-                    detail="This store can't record a reason or replay a drop.",
-                ) from None
-            return rejected
+        async def drop(item_id: str) -> KnowledgeReviewRejection:
+            return await drop_proposal(
+                workflow,
+                item_id,
+                authorize=partial(inbox_gate.require_knowledge, auth_context),
+                operation_id=operation_id,
+                reviewer_identity=reviewer_identity,
+                reason=cayu_app.redact_json(reason),
+                annotations=reviewer_annotations,
+            )
 
-        return await _apply_knowledge_review_action(reject_reviewed, entry_id)
+        return await _apply_knowledge_review_action(drop, entry_id, auth_context)
 
     register_kept_knowledge(
         bounded_control_plane_router,
@@ -9940,6 +9910,7 @@ def create_router(
         heavy_read=heavy_read(),
         workflow=_knowledge_review_workflow,
         gate=inbox_gate,
+        roles=role_policy if isinstance(role_policy, ControlPlaneRoles) else None,
         seal=inbox_cursor,
         optional_auth_context=optional_auth_context,
         serialize_item=_serialize_knowledge_list_item,

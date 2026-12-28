@@ -45,18 +45,35 @@ def _usage(name: str, target: Any) -> str:
     return f"Usage: {name} {' '.join(params)}\n\n{summary}".rstrip()
 
 
+def _read(text: str, param: inspect.Parameter | None) -> Any:
+    """Read the value of a parameter: text as typed, a list also from a single item, the rest as a literal."""
+    value = parse_value(text)
+    if value is None or not param:
+        return value
+    if param.annotation in (str, str | None):  # a name can be 2024 or exp#2, only quotes change it
+        return value if text[:1] in ("'", '"') else text
+    kind = str(param.annotation)
+    if "list" not in kind:
+        return value
+    if isinstance(value, str):  # also a list that is no Python literal, like ``person,traffic light``
+        value = [item.strip() for item in value.strip("[]").split(",")]
+    items = value if isinstance(value, (list, tuple, set)) else [value]
+    # a class can have a number as its name
+    return [str(item) if "list[str]" in kind else item for item in items]
+
+
 def _call(name: str, func: Callable, args: list[str]) -> Any:
     signature = inspect.signature(func)
     names = {p.name for p in signature.parameters.values() if p.kind not in (p.VAR_POSITIONAL, p.VAR_KEYWORD)}
     takes_any = any(p.kind is p.VAR_KEYWORD for p in signature.parameters.values())
-    positional: list[Any] = []
+    positional: list[str] = []
     keywords: dict[str, Any] = {}
     index = 0
     while index < len(args):
         arg = args[index]
         index += 1
         if not _FLAG.match(arg):
-            positional.append(parse_value(arg))
+            positional.append(arg)
             continue
         key, has_value, value = arg.lstrip("-").partition("=")
         key = key.replace("-", "_")
@@ -72,17 +89,17 @@ def _call(name: str, func: Callable, args: list[str]) -> Any:
         if not has_value:
             value = args[index]
             index += 1
-        keywords[key] = parse_value(value)
+        keywords[key] = _read(value, signature.parameters.get(key))
     # flags set their parameters, words fill the others in order and the rest go to *args
     ordered = []
     for param in signature.parameters.values():
         if param.kind is param.VAR_POSITIONAL:
-            ordered += positional
+            ordered += [_read(text, param) for text in positional]
             positional = []
         elif param.kind is param.POSITIONAL_OR_KEYWORD and param.name in keywords:
             ordered.append(keywords.pop(param.name))
         elif param.kind is param.POSITIONAL_OR_KEYWORD and positional:
-            ordered.append(positional.pop(0))
+            ordered.append(_read(positional.pop(0), param))
         elif param.kind is param.POSITIONAL_OR_KEYWORD:
             break
     try:

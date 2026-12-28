@@ -146,7 +146,7 @@ CREATE INDEX ivar3 ON small(var3);
             var1 = np.array(None, shape=[j - i], dtype="s4")
             if not heavy:
                 for n in range(j - i):
-                    var1[n] = str("%.4s" % var2[n])
+                    var1[n] = str(f"{var2[n]:.4}")
             for n in range(j - i):
                 fields = (var1[n], var2[n], var3[n])
                 cursor.execute(SQL, fields)
@@ -199,8 +199,6 @@ CREATE INDEX ivar3 ON small(var3);
     table.row["isize"] = size2
     table.row.append()
     bf.close()
-
-    return
 
 
 def read_file(dbfile, nrows, indexmode, heavy, dselect, bfile, riter):
@@ -255,9 +253,9 @@ def read_file(dbfile, nrows, indexmode, heavy, dselect, bfile, riter):
 
         valmax = round(nrows / 2 - dev)
         # split the selection range in regular chunks
-        if riter > valmax * 2:
-            riter = valmax * 2
+        riter = min(riter, valmax * 2)
         chunksize = (valmax * 2 / riter) * 10
+
         # Get a list of integers for the intervals
         randlist = range(0, valmax, chunksize)
         randlist.extend(range(nrows - valmax, nrows, chunksize))
@@ -327,7 +325,7 @@ def read_file(dbfile, nrows, indexmode, heavy, dselect, bfile, riter):
         print(f"Query time: {t1:.5f}, cached time: {t2:.5f}")
         print(f"MRows/s: {nrows / 1_000_000 / t1:.3f}", end=" ")
         if t2 > 0:
-            print(f", cached MRows/s: {nrows / 10 ** 6 / t2:.3f}")
+            print(f", cached MRows/s: {nrows / 10**6 / t2:.3f}")
         else:
             print()
 
@@ -352,8 +350,6 @@ def read_file(dbfile, nrows, indexmode, heavy, dselect, bfile, riter):
     conn.close()
     bf.close()  # the bench database
 
-    return
-
 
 if __name__ == "__main__":
     import getopt
@@ -365,8 +361,7 @@ if __name__ == "__main__":
     except Exception:
         psyco_imported = 0
 
-    usage = (
-        """usage: %s [-v] [-p] [-R] [-h] [-t] [-r] [-w] [-n nrows] [-b file] [-k riter] [-m indexmode] [-N range] datafile
+    usage = f"""usage: {sys.argv[0]} [-v] [-p] [-R] [-h] [-t] [-r] [-w] [-n nrows] [-b file] [-k riter] [-m indexmode] [-N range] datafile
             -v verbose
             -p use "psyco" if available
             -R use Random values for filling
@@ -379,8 +374,6 @@ if __name__ == "__main__":
             -N introduce (uniform) noise within range into the values
             -d the interval for look values (int, float) at. Default is 3.
             -k number of iterations for reading\n"""
-        % sys.argv[0]
-    )
 
     try:
         opts, pargs = getopt.getopt(sys.argv[1:], "vpRhtrwn:b:k:m:N:d:")
@@ -431,8 +424,8 @@ if __name__ == "__main__":
             indexmode = option[1]
             if indexmode not in supported_imodes:
                 raise ValueError(
-                    "Indexmode should be any of '%s' and you passed '%s'"
-                    % (supported_imodes, indexmode)
+                    f"Indexmode should be any of '{supported_imodes}' and "
+                    f"you passed '{indexmode}'"
                 )
         elif option[0] == "-n":
             nrows = int(float(option[1]) * 1000)

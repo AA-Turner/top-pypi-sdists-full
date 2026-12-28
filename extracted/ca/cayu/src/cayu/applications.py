@@ -35,6 +35,10 @@ from cayu import external_wait_tasks as _external_wait_tasks
 from cayu._application_agent_registry import ApplicationAgentRegistry
 from cayu._application_collaboration_peer_content import PeerContentEntrances
 from cayu._application_connection_slots import ConnectionSlotEntrances
+from cayu._application_egress_parking import (
+    discard_session_parked_egress,
+    drain_application_environments,
+)
 from cayu._application_environment_maintenance import (
     SessionEnvironments,
     ensure_session_environment,
@@ -71,7 +75,6 @@ from cayu._task_wait import collect_failures, combine_drain_results, wait_until_
 from cayu._validation import (
     canonical_bounded_durable_json_bytes,
     canonical_durable_json_bytes,
-    copy_json_value,
     copy_label_map,
     require_clean_nonblank,
     require_durable_clean_nonblank,
@@ -288,7 +291,11 @@ from cayu.context.footprints import (
     RequestFootprintConfig,
     copy_request_footprint_config,
 )
-from cayu.context.structured_output_checks import StructuredOutputCheck, StructuredOutputChecks
+from cayu.context.structured_output_checks import (
+    StructuredOutputCheck,
+    StructuredOutputChecks,
+    StructuredOutputContextCheck,
+)
 from cayu.deadlines import (
     ExecutionDeadline,
     ExecutionDeadlineExceeded,
@@ -299,10 +306,7 @@ from cayu.deadlines import (
     new_run_execution_deadline,
     resumed_execution_deadline,
 )
-from cayu.egress.transitions import (
-    EgressAuthorityAdoptionHandler,
-    _drain_parked_egress_authority_allocations,
-)
+from cayu.egress.transitions import EgressAuthorityAdoptionHandler
 from cayu.environments.base import Environment, EnvironmentSpec
 from cayu.environments.factory import EnvironmentFactory
 from cayu.environments.rebuild import EnvironmentRebuilder
@@ -311,7 +315,6 @@ from cayu.events import (
     EventType,
     event_durable_sequence,
     event_with_durable_sequence,
-    validate_public_custom_event_type,
 )
 from cayu.execution_profiles import (
     ExecutionProfileIdentity,
@@ -368,9 +371,11 @@ from cayu.resource_access import (
     ResourceSessionStream,
     runtime_stream_entrance,
 )
-from cayu.runtime import _approval_support as approval_support
+from cayu.runtime import _hook_actions
+from cayu.runtime import _inline_dispatch as inline_dispatch
 from cayu.runtime import _runtime_records as runtime_records
 from cayu.runtime import _session_request_boundary as session_request_boundary
+from cayu.runtime import _stored_approval as stored_approvals
 from cayu.runtime import _stranded_approval_denial as stranded
 from cayu.runtime._application_run_defaults import (
     with_resolved_retry_policy,
@@ -383,6 +388,7 @@ from cayu.runtime._checkpoint_store import (
     load_runtime_session_checkpoint_snapshot,
     runtime_checkpoint_session_store,
 )
+from cayu.runtime._closed_refusals import says_closed
 from cayu.runtime._compaction.automatic import AutomaticCompaction
 from cayu.runtime._compaction.explicit import SessionCompaction
 from cayu.runtime._continuation_deadline import (
@@ -406,7 +412,10 @@ from cayu.runtime._durable_subagents import (
     DurableSubagentSubmissionIntent,
 )
 from cayu.runtime._durable_tool_round import DeferredInteractionInput
-from cayu.runtime._environment_lifecycle import EnvironmentLifecycle, render_initial_system_prompt
+from cayu.runtime._environment_lifecycle import (
+    EnvironmentLifecycle,
+    render_initial_system_prompt,
+)
 from cayu.runtime._event_projection import (
     PUBLIC_EVENT_ID_PREFIX,
     project_persisted_runtime_event,
@@ -440,11 +449,7 @@ from cayu.runtime._incomplete_session_recovery import IncompleteSessionRecovery
 from cayu.runtime._interruption_coordinator import (
     BackgroundInterruptionCoordinator,
 )
-from cayu.runtime._isolated_tool_process import (
-    retained_isolated_tool_cleanups_unresolved,
-    retry_retained_isolated_tool_cleanups,
-    wait_for_retained_isolated_tool_cleanups,
-)
+from cayu.runtime._isolated_tool_process import retained_isolated_tool_cleanups_unresolved
 from cayu.runtime._local_execution_attempt_owner import retained_local_execution_tasks
 from cayu.runtime._manual_model_completion_recovery import ManualModelCompletionRecovery
 from cayu.runtime._model_completion_recovery import ModelCompletionRecovery
@@ -499,6 +504,7 @@ from cayu.runtime._session_run.checkpoint_replacement import (
     _replace_checkpoint_preserving_runtime_state,
 )
 from cayu.runtime._session_task_lifecycle import SessionTaskLifecycle
+from cayu.runtime._stored_approval import StoredApproval
 from cayu.runtime._task_execution_admission import verifier_aware_task_execution_outcome
 from cayu.runtime._task_store_operation_boundary import (
     raise_task_store_operation_failure,
@@ -743,8 +749,6 @@ from cayu.tasks.dispatch import (
     InlineDispatcher,
     _QueuedDispatchEnvelope,
     _QueuedDispatchSettlement,
-    _validate_dispatch_handle_for_request,
-    copy_dispatch_handle,
     copy_dispatch_request,
     redact_dispatch_request,
 )
@@ -1510,6 +1514,7 @@ class CayuApp(
             session_cap_pricing=self.knowledge_recheck_caps.price,
             fork_tool_call_limits=lambda: self._agent_registry.fork_tool_call_limits,
             policy_prices=self._policy_prices,
+            managed_amount=self._managed_budget_amount,
         )
         self._agent_registry = ApplicationAgentRegistry(
             session_store=self.session_store,
@@ -4861,6 +4866,10 @@ class CayuApp(
 
         By default only completed or failed sessions qualify. Running sessions or
         incomplete cleanup raise ValueError. Missing sessions return None.
+        With an egress adoption handler, each call first retries a failed cleanup of the
+        sessions it would delete once, and discards their parked sandboxes. If a discard
+        fails, nothing is erased, but the deletion keeps its claim: repeat the same call
+        to finish it, or give it up with ``release_session_closure``.
         A session with child sessions is refused unless ``child_policy`` says what
         the closure does with them (``RECURSIVE`` deletes them first, under the
         closure's own bounds and checks).
@@ -5877,6 +5886,10 @@ class CayuApp(
         So it does for interactive processes a tool left open and whose stop the
         runner hasn't confirmed: it returns False while one may still run.
 
+        It retries each cleanup that failed once, then discards parked egress sandboxes.
+        It returns False while a finalization still runs, or failed again and so kept its
+        environment; a turn that still runs isn't counted.
+
         This is not a durable allocation census. After restart, use
         ``recover_incomplete_session`` (including for terminal sessions) to
         reconcile pending allocation intents before treating cleanup as closed.
@@ -5886,36 +5899,6 @@ class CayuApp(
             raise ValueError("timeout_s must be a finite positive number.")
         loop = asyncio.get_running_loop()
         deadline = loop.time() + float(timeout_s)
-
-        async def environment_cleanups() -> bool:
-            # Retry failed isolated tool cleanups first, so a slow cleanup below
-            # cannot use up the budget before this attempt retried them.
-            retry_retained_isolated_tool_cleanups(self._admission)
-            handler = self._egress_authority_adoption_handler
-            parked_drained = True
-            if handler is not None:
-                parked_drained = await _drain_parked_egress_authority_allocations(
-                    handler,
-                    timeout_s=float(timeout_s),
-                )
-            remaining = deadline - loop.time()
-            if remaining <= 0:
-                return False
-            retained_drained = await self._environment_lifecycle.drain_retained_cleanups(
-                timeout_s=remaining,
-            )
-            idle_released = await release_idle_environment_resources(
-                self._environment_registry,
-                self._idle_resource_releases,
-                close=False,
-                deadline=deadline,
-            )
-            # Isolated tool processes whose cleanup outlived their call. An
-            # exhausted budget still reports settled when none is pending.
-            isolated_drained = await wait_for_retained_isolated_tool_cleanups(
-                self._admission, timeout_s=max(0.0, deadline - loop.time())
-            )
-            return retained_drained and parked_drained and idle_released and isolated_drained
 
         process_stops = self._tool_round_executor.invocation.resources
         process_stops.retry_unconfirmed_process_stops()
@@ -5928,7 +5911,9 @@ class CayuApp(
         try:
             cleanup: bool | BaseException
             try:
-                cleanup = await environment_cleanups()
+                cleanup = await drain_application_environments(
+                    self, timeout_s=float(timeout_s), deadline=deadline
+                )
             except Exception as error:
                 cleanup = error
             await asyncio.wait((detached_work,))
@@ -6009,20 +5994,19 @@ class CayuApp(
         *,
         timeout_s: float = 10.0,
     ) -> bool:
-        """Discard parked external allocations before abandoning one session."""
+        """Discard parked external allocations before abandoning one session.
 
-        handler = self._egress_authority_adoption_handler
-        if handler is None:
-            return True
-        drained = await _drain_parked_egress_authority_allocations(
-            handler,
-            timeout_s=timeout_s,
-            session_id=require_durable_clean_nonblank(session_id, "session_id"),
-        )
-        # A failed handoff restore holding this session's run fence settles
-        # once its allocation is no longer parked.
-        self._environment_lifecycle.retire_settled_environment_handoff_restores()
-        return drained
+        Returns True only if this process has no sandbox of the session left that is
+        parked or that could still be. A finalization that is about to park one finishes
+        first, and one that failed, for example to copy files back, is tried once more.
+        Returns False if the session's turn still runs, or if any of this outlasts
+        ``timeout_s`` or fails again. A failed save is never given up: fix what it needs
+        and call again.
+        An environment that another application with the same handler keeps is only
+        reported; that application's ``drain_environment_cleanups`` retries it.
+        """
+
+        return await discard_session_parked_egress(self, session_id, timeout_s=timeout_s)
 
     @_admitted_entrance
     async def resume_pending_interruption_cascades(
@@ -6283,15 +6267,25 @@ class CayuApp(
         """Return detached public task declarations."""
         return self._task_types.list_types()
 
-    def register_structured_output_check(self, name: str, check: StructuredOutputCheck) -> None:
+    def register_structured_output_check(
+        self,
+        name: str,
+        check: StructuredOutputCheck | StructuredOutputContextCheck,
+        *,
+        with_context: bool = False,
+    ) -> None:
         """Let ``StructuredOutputSpec(check=name)`` refuse an output its schema accepts.
 
         ``check`` takes the output and returns why it is refused, or ``None`` to accept it;
         it may be async. The refusal text goes to the model in the same repair turn as a
         schema failure. Register it in every process that runs or resumes such sessions.
+
+        With ``with_context=True`` it is called with a second argument, a
+        ``StructuredOutputCheckContext``: the session's id and labels, and the spec's
+        ``check_argument``.
         """
 
-        self._structured_output_checks.register(name, check)
+        self._structured_output_checks.register(name, check, with_context=with_context)
 
     def register_completion_verifier(
         self,
@@ -7413,6 +7407,7 @@ class CayuApp(
                 yield await self._project_emitted_event_for_public_api(event)
 
     @_admitted_entrance
+    @says_closed
     async def _resume_private(
         self,
         request: ResumeRequest,
@@ -7980,43 +7975,11 @@ class CayuApp(
     async def dispatch(self, request: DispatchRequest) -> DispatchHandle:
         if type(request) is not DispatchRequest:
             raise TypeError("Runtime dispatch requires a DispatchRequest.")
-        request = copy_dispatch_request(request)
-        if request.task_id is not None and self.task_store is None:
-            raise RuntimeError("task_store is required when DispatchRequest.task_id is set.")
-        # Resolve at the public boundary to reject malformed or unknown aliases. Keep
-        # the public request value across dispatcher boundaries so durable queues do
-        # not persist private session authority; dispatch_inline resolves it again in
-        # the worker that owns execution.
-        private_session_id, _ = await self._resolve_public_session_authority(request.session_id)
-        stored = await self.session_store.load(private_session_id)
-        request = self._with_application_run_defaults(request, stored)
-        if stored is not None:
-            await self._run_limit_controller.fork_lineage_budget_limits(
-                stored, price_session_caps=False
-            )
-            resumed_execution_deadline(stored.execution_deadline).require_admission("dispatch")
-        (
-            contract_rejected,
-            admission_failure,
-        ) = await self._session_engine.verifier_aware_task_execution_outcome(
-            request.task_id,
-            session_id=private_session_id,
-        )
-        if admission_failure is not None:
-            del private_session_id, request
-            raise_task_store_operation_failure(admission_failure)
-        if contract_rejected:
-            del private_session_id, request
-            raise TaskCompletionDecisionRequired(
-                "Contracted tasks require the verifier-aware execution entrance."
-            ) from None
-        handle = await self.dispatcher.submit(self, request)
-        _validate_dispatch_handle_for_request(handle=handle, request=request)
-        copied = copy_dispatch_handle(handle)
-        return copied.model_copy(
-            update={
-                "session_id": self.project_session_id_for_exposure(private_session_id),
-            },
+        submission = inline_dispatch.submit_dispatch(self, request)
+        del request  # An error's traceback must not hold it.
+        handle, private_session_id = await submission
+        return handle.model_copy(
+            update={"session_id": self.project_session_id_for_exposure(private_session_id)},
             deep=True,
         )
 
@@ -8121,13 +8084,8 @@ class CayuApp(
         session_id, store_resolved_session_id = await self._resolve_public_session_authority(
             request.session_id
         )
-        request = self._with_application_run_defaults(
-            request, await self.session_store.load(session_id)
-        )
-        request = request.model_copy(update={"session_id": session_id}, deep=True)
-        stream = self._dispatch_inline_private(
-            request,
-            store_resolved_session_id=store_resolved_session_id,
+        stream = inline_dispatch.dispatch_inline(
+            self, request, session_id, store_resolved_session_id=store_resolved_session_id
         )
         async with _close_delegated_event_stream(stream) as owned_stream:
             async for event in owned_stream:
@@ -8207,10 +8165,11 @@ class CayuApp(
             del operation
 
     @_admitted_entrance
+    @says_closed
     async def _dispatch_queued(
         self,
         envelope: _QueuedDispatchEnvelope,
-    ) -> AsyncIterator[Event]:
+    ) -> AsyncGenerator[Event, None]:
         """Run or replay one queue-owned dispatch under its frozen profile."""
 
         stream = self._queued_dispatch_coordinator.execute(envelope)
@@ -8219,6 +8178,7 @@ class CayuApp(
             async for event in owned_stream:
                 yield event
 
+    @says_closed
     async def _dispatch_inline_private(
         self,
         request: DispatchRequest,
@@ -8230,6 +8190,7 @@ class CayuApp(
         dispatch_operation_id: str | None = None,
         dispatch_terminal_event_id: str | None = None,
         queue_task_id: str | None = None,
+        start: inline_dispatch.ChosenStart | None = None,
     ) -> AsyncGenerator[Event, None]:
         if type(request) is not DispatchRequest:
             raise TypeError("Inline dispatch requires a DispatchRequest.")
@@ -8279,7 +8240,7 @@ class CayuApp(
                 }
             )
         session_stream = self._session_recovery.resume_session(
-            request=resume_request,
+            request=inline_dispatch.named_start(resume_request, start),
             task_id=request.task_id,
             start_event_payload_extra=start_event_payload_extra,
             start_task_on_enter=True,
@@ -8673,14 +8634,11 @@ class CayuApp(
         session_id: str,
         event_type: str,
         payload: dict[str, Any] | None = None,
+        idempotency_key: str | None = None,
     ) -> Event:
-        event_type = validate_public_custom_event_type(event_type)
-        event = Event(
-            type=event_type,
-            session_id=session_id,
-            payload=copy_json_value(payload or {}, "payload"),
+        emitted = await _hook_actions.emit_hook_event(
+            self._event_writer, self.session_store, session_id, event_type, payload, idempotency_key
         )
-        emitted = await self._event_writer.emit(event)
         return await self._project_emitted_event_for_public_api(emitted)
 
     @_admitted_entrance
@@ -9071,6 +9029,7 @@ class CayuApp(
             async for event in owned_stream:
                 yield await self._project_emitted_event_for_public_api(event)
 
+    @says_closed
     async def _resolve_user_input_private(
         self,
         response: UserInputResponse,
@@ -9203,6 +9162,7 @@ class CayuApp(
             async for event in owned_stream:
                 yield await self._project_emitted_event_for_public_api(event)
 
+    @says_closed
     async def _recover_user_input_private(
         self,
         request: UserInputRecoveryRequest,
@@ -9424,11 +9384,13 @@ class CayuApp(
             prepared
         )
 
+    @says_closed
     async def _resolve_tool_approval_private(
         self,
         request: ToolApprovalRequest,
         *,
         participant_context: CollaborationAccessContext | None = None,
+        stored: StoredApproval | None = None,
     ) -> AsyncGenerator[Event, None]:
         if type(request) is not ToolApprovalRequest:
             raise TypeError("Runtime approval resolution requires a ToolApprovalRequest.")
@@ -9436,18 +9398,12 @@ class CayuApp(
         session = await self.session_store.load(request.session_id)
         if session is not None:
             await self._require_participant_execution(session, participant_context)
-        if replayed := await stranded.replay_stranded_denial(self, session, request):
+            request, read = await stored_approvals.as_decided(self, request)
+        if replayed := await stranded.replay_stranded_denial(self, session, request, stored):
             for event in replayed:
                 yield event
             return
-        approval_failure_identity = ApprovalTaskFailureIdentity(
-            approval_id=request.approval_id,
-            tool_round_id=request.tool_round_id,
-            tool_call_id=request.tool_call_id,
-            resolution_request_digest=(
-                approval_support.approval_resolution_request_digest(request)
-            ),
-        )
+        approval_failure_identity = stored_approvals.failure_identity(request, stored)
         (
             task_id,
             task_session_instance_id,
@@ -9471,16 +9427,17 @@ class CayuApp(
                 session, participant_context=participant_context
             ):
                 yield event
+        await stored_approvals.require_continuable(self, request, stored)
         try:
             deadline_plan = (
                 None
                 if session is None
                 else await plan_continuation_deadline(
-                    self, session, request, participant_context=participant_context
+                    self, session, request, participant_context=participant_context, read=read
                 )
             )
         except ExecutionDeadlineExceeded as refusal:
-            if task_id is not None or request.decision is not ToolApprovalDecision.DENY:
+            if stored or task_id is not None or request.decision is not ToolApprovalDecision.DENY:
                 raise
             for event in await self._incomplete_recovery.deny_stranded_approval(
                 request,
@@ -9497,6 +9454,7 @@ class CayuApp(
         stream = self._recovery_coordinator.resolve_tool_approval(
             on_admitted=admission.observe,
             request=request,
+            stored=stored,
             participant_context=participant_context,
             task_id=task_id,
             before_mutation=lambda: self._require_continuation_recovery_execution(
@@ -9525,7 +9483,7 @@ class CayuApp(
                 ),
             ),
         )
-        denial = request if task_id is None else None  # see deny_when_stranded below
+        denial = None if stored or task_id else request  # see deny_when_stranded below
         del request
         stream = await self._resource_session_stream.restore(stream, session_id)
         # Time the continuation under the planned deadline; it is stored at admission.
@@ -9579,6 +9537,7 @@ class CayuApp(
             async for event in owned_stream:
                 yield await self._project_emitted_event_for_public_api(event)
 
+    @says_closed
     async def _recover_tool_approval_private(
         self,
         request: ToolApprovalRecoveryRequest,
@@ -9807,6 +9766,7 @@ class CayuApp(
             async for event in owned_stream:
                 yield await self._project_emitted_event_for_public_api(event)
 
+    @says_closed
     async def _recover_tool_round_private(
         self,
         request: ToolRoundRecoveryRequest | ToolEffectReconciliationRequest,

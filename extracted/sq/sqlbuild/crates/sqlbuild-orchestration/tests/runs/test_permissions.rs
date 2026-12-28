@@ -9,9 +9,8 @@ use crate::authorization::tests::location_helpers::create_location;
 use crate::control_store::tests::store_helpers::{close_test_store, open_test_store, run};
 use crate::control_store::tests::store_test_types::Backend;
 use crate::runs::main::{
-    execution::change_run::change_run, listings::list_runs::list_runs,
-    requests::request_job_run::request_job_run, requests::request_person_run::request_person_run,
-    requests::request_rerun::request_rerun,
+    listings::list_runs::list_runs, requests::request_job_run::request_job_run,
+    requests::request_person_run::request_person_run, requests::request_rerun::request_rerun,
 };
 use crate::runs::models::SqlRunHost;
 use crate::runs::models::{JobRunRequest, PersonRunRequest, RunChange, RunChangeRequest};
@@ -30,6 +29,7 @@ use dagnet_auth::credentials::main::sessions::login_password::login_password;
 use dagnet_auth::credentials::main::sessions::set_password::set_password;
 use dagnet_auth::credentials::models::{AuditContext, PasswordAuthority, PasswordLogin};
 use dagnet_server::api::models::DefaultRole;
+use dagnet_server::runs::main::execution::change_run::change_run;
 use dagnet_server::runs::main::person::list_person_runs::list_person_runs;
 use dagnet_server::runs::models::CancelRunRequest;
 use dagnet_server::runs::models::RerunRequest;
@@ -240,10 +240,10 @@ fn given_scoped_person_roles_when_jobs_request_sensitive_settings_then_only_admi
                         let can_cancel = test_case.role != BuiltinRole::Viewer;
                         for expected in [true, false] {
                             assert_eq!(
-                                request_person_run(
+                                dagnet_server::runs::main::requests::cancel_person_run::cancel_person_run::<crate::runs::models::SqlRunHost>(
                                     store,
                                     (&context, credentials),
-                                    PersonRunRequest::Cancel(&cancellation),
+                                    &cancellation,
                                 )
                                 .await
                                 .ok(),
@@ -263,7 +263,7 @@ fn given_scoped_person_roles_when_jobs_request_sensitive_settings_then_only_admi
                         )
                         .await
                         .expect("owner creates independent rerun source");
-                        change_run(
+                        change_run::<SqlRunHost>(
                             store,
                             RunAuthority::Operator(&context),
                             &RunChangeRequest {
@@ -324,15 +324,17 @@ fn given_scoped_person_roles_when_jobs_request_sensitive_settings_then_only_admi
                     request_run(store, &adhoc)
                         .await
                         .expect("owner requests ad-hoc execution");
-                    request_person_run(
+                    dagnet_server::runs::main::requests::cancel_person_run::cancel_person_run::<
+                        crate::runs::models::SqlRunHost,
+                    >(
                         store,
                         (&context, sessions[0].identity.principal_id),
-                        PersonRunRequest::Cancel(&CancelRunRequest {
+                        &CancelRunRequest {
                             run_id: adhoc.run_id,
                             event_id: Uuid::now_v7(),
                             reason: "Stop ad-hoc source".into(),
                             force: false,
-                        }),
+                        },
                     )
                     .await
                     .expect("administrator stops ad-hoc execution");

@@ -72,7 +72,8 @@ def sync_detailed(
 ) -> Response[Any | Error]:
     """Stop a scheduled report.
 
-     Same end state as the unsubscribe link in the e-mail. Requires `sites.create`.
+     No more reports to this address on this cadence. Unlike the unsubscribe link in the e-mail, it can
+    be scheduled again by anyone in the account. Requires `sites.create`.
 
     Args:
         schedule_id (UUID):
@@ -103,7 +104,8 @@ def sync(
 ) -> Any | Error | None:
     """Stop a scheduled report.
 
-     Same end state as the unsubscribe link in the e-mail. Requires `sites.create`.
+     No more reports to this address on this cadence. Unlike the unsubscribe link in the e-mail, it can
+    be scheduled again by anyone in the account. Requires `sites.create`.
 
     Args:
         schedule_id (UUID):
@@ -129,7 +131,8 @@ async def asyncio_detailed(
 ) -> Response[Any | Error]:
     """Stop a scheduled report.
 
-     Same end state as the unsubscribe link in the e-mail. Requires `sites.create`.
+     No more reports to this address on this cadence. Unlike the unsubscribe link in the e-mail, it can
+    be scheduled again by anyone in the account. Requires `sites.create`.
 
     Args:
         schedule_id (UUID):
@@ -158,7 +161,8 @@ async def asyncio(
 ) -> Any | Error | None:
     """Stop a scheduled report.
 
-     Same end state as the unsubscribe link in the e-mail. Requires `sites.create`.
+     No more reports to this address on this cadence. Unlike the unsubscribe link in the e-mail, it can
+    be scheduled again by anyone in the account. Requires `sites.create`.
 
     Args:
         schedule_id (UUID):

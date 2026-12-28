@@ -1,3 +1,6 @@
+import importlib.util
+from pathlib import Path
+
 import pytest
 import torch
 
@@ -237,3 +240,101 @@ def test_ts_prediction_caps_excess_cif_fires():
     _, timestamp = ts_prediction_lfr6_standard(alphas, peaks, ["a"] * 10000)
 
     assert len(timestamp) == 10000
+
+
+def test_ts_prediction_does_not_start_before_the_audio():
+    # Speech from the first frame: the fire at frame 0 is shifted before the audio starts.
+    alphas = torch.full((30,), 0.1)
+    peaks = torch.zeros(30)
+    peaks[[0, 10, 20]] = 1.0
+
+    res_txt, timestamp = ts_prediction_lfr6_standard(alphas, peaks, ["a", "b"])
+
+    assert timestamp == [[0, 170], [170, 485]]
+    assert res_txt.startswith("a 0.000 ")
+
+
+def test_ts_prediction_keeps_adjacent_first_fires_and_later_boundaries():
+    peaks = torch.zeros(30)
+    peaks[[0, 1, 2, 10]] = 1.0
+
+    res_txt, timestamp = ts_prediction_lfr6_standard(peaks, peaks, ["a", "b", "c"])
+
+    assert timestamp == [[0, 5], [5, 10], [10, 385]]
+    assert res_txt.startswith("a 0.000 0.005;b 0.005 0.010;")
+
+
+def test_ts_prediction_spreads_recomputed_fires_before_vad_offset():
+    alphas = torch.tensor([0.9, 0.9, 0.2])
+    peaks = cif_wo_hidden(alphas.unsqueeze(0), threshold=1.0 - 1e-4)[0]
+    # Two fires for two tokens trigger rescaling, which fires at frames 0, 1 and 2.
+    _, timestamp = ts_prediction_lfr6_standard(
+        alphas, peaks, ["你", "好"], vad_offset=1000, upsample_rate=1
+    )
+
+    assert timestamp == [[1000, 1090], [1090, 1180]]
+
+
+def test_ts_prediction_keeps_short_single_token_end_and_trailing_silence():
+    peaks = torch.tensor([1.0, 1.0, 0.0, 0.0, 0.0])
+
+    _, timestamp = ts_prediction_lfr6_standard(peaks, peaks, ["嗯"])
+
+    assert timestamp == [[0, 45]]
+
+
+RUNTIME_TIMESTAMP_UTILS = {
+    "onnx": "runtime/python/onnxruntime/funasr_onnx/utils/timestamp_utils.py",
+    "torch": "runtime/python/libtorch/funasr_torch/utils/timestamp_utils.py",
+}
+
+
+@pytest.mark.parametrize("backend", RUNTIME_TIMESTAMP_UTILS)
+@pytest.mark.parametrize(
+    "fires, tokens, begin_time, expected",
+    [
+        ([0, 10, 20], ["a", "b"], 0.0, [[0, 170], [170, 485]]),
+        ([0, 1, 2, 10], ["a", "b", "c"], 0.0, [[0, 5], [5, 10], [10, 385]]),
+        ([0, 10, 20], ["a", "b"], 3000.0, [[3000, 3170], [3170, 3485]]),
+    ],
+)
+def test_runtime_timestamps_do_not_start_before_the_audio(
+    backend, fires, tokens, begin_time, expected
+):
+    path = Path(__file__).resolve().parents[1] / RUNTIME_TIMESTAMP_UTILS[backend]
+    spec = importlib.util.spec_from_file_location(f"{backend}_timestamp_utils", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    peaks = torch.zeros(30)
+    peaks[fires] = 1.0
+
+    _, timestamp = module.time_stamp_lfr6_onnx(
+        peaks.numpy() if backend == "onnx" else peaks, list(tokens), begin_time=begin_time
+    )
+
+    assert timestamp == expected
+
+
+@pytest.mark.parametrize("backend", RUNTIME_TIMESTAMP_UTILS)
+@pytest.mark.parametrize(
+    "alphas, tokens",
+    [
+        ([0.25] * 40, ["a", "b", "c"]),  # 10 peaks, most tokens were removed
+        ([0.2] * 10 + [2.0], ["a", "b", "c"]),  # the last frame has to fire twice
+        ([0.0] * 20, ["a", "b", "c"]),
+        ([float("nan")] + [0.0] * 19, ["a", "b", "c"]),
+        ([float("inf")] + [0.0] * 19, ["a", "b", "c"]),
+    ],
+)
+def test_runtime_timestamps_match_the_sdk_when_peaks_do_not_fit(backend, alphas, tokens):
+    path = Path(__file__).resolve().parents[1] / RUNTIME_TIMESTAMP_UTILS[backend]
+    spec = importlib.util.spec_from_file_location(f"{backend}_timestamp_utils", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    alphas = torch.tensor(alphas)
+    peaks = cif_wo_hidden(alphas.unsqueeze(0), threshold=1.0 - 1e-4)[0]
+
+    _, timestamp = module.time_stamp_lfr6_onnx(peaks, list(tokens), us_alphas=alphas)
+
+    _, expected = ts_prediction_lfr6_standard(alphas, peaks, list(tokens))
+    assert timestamp == expected

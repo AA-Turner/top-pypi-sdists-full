@@ -47,13 +47,19 @@ from cayu.environments import (
     EnvironmentFactoryResult,
     EnvironmentSpec,
 )
+from cayu.environments._cleanup_handoff import keep_cleanup_owners
 from cayu.environments._coding_product_evidence import (
     capture_final_git_evidence,
     git_transformed_baseline_paths,
     observe_admitted_copy_in,
     require_no_publishable_ignored_paths,
 )
+from cayu.environments._dependency_install import (
+    CodingDependencyInstaller,
+    admitted_dependency_paths,
+)
 from cayu.environments._ephemeral_git import (
+    GIT_ENV_REMOVE,
     EphemeralGitBaseline,
     ephemeral_git_baseline,
     initialize_ephemeral_git_baseline,
@@ -79,6 +85,8 @@ from cayu.environments.bindings import (
     BoundWorkspace,
     SyncBinding,
     SyncBindingContext,
+    SyncCopyBackScope,
+    SyncSourceConflictPolicy,
     SyncTargetWorkspacePlan,
     SyncTargetWorkspaceProvisioner,
     WorkspaceSnapshot,
@@ -95,6 +103,7 @@ from cayu.environments.lifecycle import (
     EnvironmentLifecyclePhase,
     current_environment_lifecycle_progress_reporter,
 )
+from cayu.environments.repository_toolchains import generated_path_ignores
 from cayu.runners import ExecCommand
 from cayu.runners.base import Runner
 from cayu.runtime._task_lease_authority import current_task_id
@@ -132,6 +141,7 @@ from cayu.sandbox_broker.runner import (
 )
 from cayu.workspaces import LocalWorkspace, RunnerWorkspace, Workspace
 from cayu.workspaces._workspace_origin import metadata_with_workspace_origin
+from cayu.workspaces.base import matches_list_pattern, validate_list_pattern
 from cayu.workspaces.revisions import WorkspaceRevisionObservation
 from cayu.workspaces.sources import _source_name
 
@@ -455,6 +465,11 @@ class BrokeredSandboxCodingBinding(SyncBinding):
     the final Git status, summary and diff, which the runtime seals into the
     finalization receipt. It needs ``git_baseline`` and refuses
     ``workspace_setup_commands``, which would change the admitted baseline.
+
+    ``dependency_installer`` (which the factory sets for a ``repository_locks``
+    toolchain profile) installs the repository's locked dependencies once the
+    baseline is recorded. An install that fails, or that changes a file of the
+    repository, fails the bind.
     """
 
     def __init__(
@@ -467,6 +482,7 @@ class BrokeredSandboxCodingBinding(SyncBinding):
         release_sandbox: Callable[[BrokeredSandboxRunner], Awaitable[None]] | None = None,
         reset_sandbox_workspace: bool = False,
         source_copy_authority: CodingProductSourceCopyAuthority | None = None,
+        dependency_installer: CodingDependencyInstaller | None = None,
         **options: Any,
     ) -> None:
         if type(git_baseline) is not bool:
@@ -502,6 +518,7 @@ class BrokeredSandboxCodingBinding(SyncBinding):
                 "workspace_setup_commands, which would change its admitted baseline."
             )
         self._source_copy_authority = source_copy_authority
+        self._dependency_installer = dependency_installer
         self._product_authority_lock = threading.Lock()
         self._product_authorities: dict[str, _BrokeredProductBindAuthority] = {}
 
@@ -532,7 +549,8 @@ class BrokeredSandboxCodingBinding(SyncBinding):
                 self._workspace_repository, workspace, metadata
             ),
         )
-        if not self._git_baseline and not self._workspace_setup_commands:
+        installer = self._dependency_installer
+        if not self._git_baseline and not self._workspace_setup_commands and installer is None:
             return bound
         try:
             target = bound.workspace
@@ -560,6 +578,8 @@ class BrokeredSandboxCodingBinding(SyncBinding):
                         tree_bytes=tree_bytes,
                         tree_files=tree_files,
                     )
+                    if installer is not None:
+                        await _ignore_generated_paths(bound.runner, target)
             with environment_phase_step(
                 "workspace_setup_commands", when=bool(self._workspace_setup_commands)
             ):
@@ -590,6 +610,14 @@ class BrokeredSandboxCodingBinding(SyncBinding):
                         git=git_baseline,
                         git_transformed_baseline_paths=transformed,
                     )
+            if installer is not None:
+                with environment_phase_step("dependency_install"):
+                    await installer.ensure(
+                        target,
+                        bound.runner,
+                        require_admitted=authority is not None,
+                        defer_unreadable=True,
+                    )
         except BaseException:
             self.abandon(bound)
             raise
@@ -601,6 +629,19 @@ class BrokeredSandboxCodingBinding(SyncBinding):
             with self._product_authority_lock:
                 self._product_authorities.pop(bound.state_key, None)
         return abandoned
+
+    async def _require_no_install_changes(self, bound: BoundWorkspace, outcome: str | None) -> None:
+        """Refuse to publish what a dependency install changed in the repository.
+
+        An install inside a check fails that check, not the session, so a
+        session can end in any way with the change still in its workspace.
+        """
+
+        if self._dependency_installer is None or not _should_sync_back(self.sync_back, outcome):
+            return
+        if bound.workspace is None:
+            raise RuntimeError("Brokered coding copy-back lost its sandbox workspace.")
+        await self._dependency_installer.require_restored(bound.workspace)
 
     async def _final_git_evidence(
         self, bound: BoundWorkspace, runner: BrokeredSandboxRunner, outcome: str | None
@@ -636,6 +677,7 @@ class BrokeredSandboxCodingBinding(SyncBinding):
     async def _copy_back_while_bound(
         self, bound: BoundWorkspace, *, outcome: str = "completed"
     ) -> WorkspaceSnapshot | None:
+        await self._require_no_install_changes(bound, outcome)
         # A copy-back that keeps the sandbox publishes too, so a product run's
         # ignored paths are refused here as they are at finalization.
         if self._source_copy_authority is not None and _should_sync_back(self.sync_back, outcome):
@@ -688,6 +730,17 @@ class BrokeredSandboxCodingBinding(SyncBinding):
         if not isinstance(runner, BrokeredSandboxRunner):
             raise ValueError("Brokered coding cleanup requires its BrokeredSandboxRunner.")
         try:
+            try:
+                await self._require_no_install_changes(bound, outcome)
+            except CodingToolchainError as refusal:
+                # No retry can publish this workspace. Its sandbox ends here, not
+                # with its lease, and so does the release the runtime retains
+                # for a retry (see ``_retained_release_end``).
+                try:
+                    await runner.close()
+                except Exception as close_error:
+                    keep_cleanup_owners(close_error, into=refusal)
+                raise
             final_git_evidence = await self._final_git_evidence(bound, runner, outcome)
             snapshot = await super().finalize(bound, outcome=outcome, metadata=metadata)
         except BaseException:
@@ -768,6 +821,10 @@ class BrokeredSandboxCodingBinding(SyncBinding):
             "recovered; the source workspace keeps its last published state."
         )
 
+    def _recovers_completion_finalization(self, bound: BoundWorkspace) -> bool:
+        del bound
+        return False
+
 
 class BrokeredSandboxCodingEnvironmentFactory(EnvironmentFactory):
     """Run coding tools in a per-session sandbox brokered by Cayu Cloud.
@@ -780,6 +837,24 @@ class BrokeredSandboxCodingEnvironmentFactory(EnvironmentFactory):
     ``.git``, ``.cayu`` and ``.runtime`` directories. Copy-back is
     revision-aware: a source file changed outside the sandbox after copy-in
     fails finalization with a conflict.
+
+    ``pattern``, ``copy_back_pattern``, ``delete_missing``, ``source_conflict_policy`` and
+    ``copy_back_scope`` are ``SyncBinding``'s own options and go to each
+    session's binding; only the default conflict policy differs from its.
+    ``source_conflict_policy="overwrite"`` publishes over a source file changed
+    outside the sandbox instead of failing, and deletes what the session
+    deleted even if the source's copy changed since. A file copy-back skips as
+    unchanged keeps the source's change, but when the sandbox's files can't be
+    measured, every file ``pattern`` matches is copied back. ``"writes_win"``
+    also publishes the session's writes, but keeps a file it deleted when the
+    source's copy changed since, and fails without the measurement.
+    ``pattern`` limits both directions: the sandbox gets only the files it
+    matches, and a file the session writes outside it is not published, unless
+    ``copy_back_pattern`` says what comes back instead. ``pattern`` must match
+    every dependency input of a ``toolchain_profile``, and each
+    ``package.json`` and ``.npmrc`` of its npm projects. A coding-product run
+    needs the defaults of all but ``copy_back_scope``, and a ``sync_back``
+    other than ``"never"``.
 
     With ``git_baseline`` (the default) the sandbox's copy is committed to an
     ephemeral local Git repository right after copy-in, as with
@@ -825,7 +900,9 @@ class BrokeredSandboxCodingEnvironmentFactory(EnvironmentFactory):
     instead of allocating a sandbox and running ``setup_commands``. That
     session resets ``/workspace`` to the source: it keeps the files the sandbox
     holds as the source does, removes everything else and copies in only the
-    rest. Untrusted workloads never share one. A sandbox serves one session at
+    rest (with ``source_conflict_policy="overwrite"``, which takes no source
+    revisions to compare, it empties it and copies in everything).
+    Untrusted workloads never share one. A sandbox serves one session at
     a time; concurrent sessions each get their own. A failed setup or
     finalization still destroys the sandbox, and ``release_idle_resources``
     (or ``close_idle_resources`` at shutdown) destroys the waiting ones. With
@@ -872,9 +949,13 @@ class BrokeredSandboxCodingEnvironmentFactory(EnvironmentFactory):
 
     ``toolchain_profile`` binds every sandbox to one neutral
     ``CodingToolchainProfile``, so ``run_check`` and ``run_command`` with that
-    same profile work here as they do on Docker. It requires ``egress="none"``
-    (profiles prohibit the network, an allowlist included) and no setup
-    commands (profiles prohibit installing packages at run time), and refuses
+    same profile work here as they do on Docker. An image-bound profile requires
+    ``egress="none"`` (it prohibits the network, an allowlist included). A
+    ``repository_locks`` profile (see ``inspect_coding_repository``) requires
+    ``egress="allowlist"`` with exactly the profile's ``registry_hosts``: the
+    session installs the source's locked dependencies after copy-in, and the
+    command tools install again when a lock changed. Neither takes setup
+    commands (a profile's own commands are all that run), and both refuse
     a ``DockerCodingToolchainProfile``:
     pass ``profile.coding_toolchain()``. Before allocation the profile's
     dependency inputs are verified in the source workspace. After allocation
@@ -918,6 +999,11 @@ class BrokeredSandboxCodingEnvironmentFactory(EnvironmentFactory):
         setup_commands: Sequence[str] = (),
         transfer_limits: SandboxWorkspaceTransferLimits | None = None,
         sync_back: Literal["always", "on_success", "never"] = "on_success",
+        pattern: str = "**/*",
+        copy_back_pattern: str | None = None,
+        delete_missing: bool = True,
+        source_conflict_policy: SyncSourceConflictPolicy = "require_revision",
+        copy_back_scope: SyncCopyBackScope = "changed",
         sandbox_excluded_directory_names: Sequence[str] = (),
         staging_capacity: SyncBindingStagingCapacity | None = None,
         ready_timeout_s: float = DEFAULT_READY_TIMEOUT_SECONDS,
@@ -971,6 +1057,21 @@ class BrokeredSandboxCodingEnvironmentFactory(EnvironmentFactory):
             transfer_limits = SandboxWorkspaceTransferLimits()
         elif type(transfer_limits) is not SandboxWorkspaceTransferLimits:
             raise TypeError("transfer_limits must be SandboxWorkspaceTransferLimits.")
+        # The binding's own rules for its options, once, before any allocation.
+        copy_back = SyncBinding(
+            pattern=validate_list_pattern(pattern),
+            copy_back_pattern=copy_back_pattern,
+            max_file_bytes=transfer_limits.max_file_bytes,
+            max_total_bytes=transfer_limits.max_total_bytes,
+            sync_back=sync_back,
+            delete_missing=delete_missing,
+            source_conflict_policy=source_conflict_policy,
+            preserve_git_modes=True,
+            staging_capacity=staging_capacity,
+            copy_back_scope=copy_back_scope,
+        )
+        # One that isn't a valid expression fails here, not at the first copy-in.
+        matches_list_pattern("", copy_back.pattern)
         if type(ready_timeout_s) not in {int, float} or ready_timeout_s <= 0:
             raise ValueError("ready_timeout_s must be positive.")
         if type(git_baseline) is not bool:
@@ -982,9 +1083,19 @@ class BrokeredSandboxCodingEnvironmentFactory(EnvironmentFactory):
         owned_profile = _brokered_toolchain_profile(
             toolchain_profile,
             egress=egress,
+            egress_hosts=owned_hosts,
             setup_commands=owned_setup,
             workspace_setup_commands=owned_workspace_setup,
         )
+        if owned_profile is not None and not all(
+            matches_list_pattern(path, copy_back.pattern)
+            for path in admitted_dependency_paths(owned_profile)
+        ):
+            raise ValueError(
+                "pattern must match every dependency input of the toolchain profile, and each "
+                "package.json and .npmrc of its npm projects; the sandbox gets only the files "
+                "it matches."
+            )
         self.broker = broker
         self.source_workspace = source_workspace
         #: The registered workspace source ``source_workspace`` is a Git checkout of, if any.
@@ -1015,6 +1126,11 @@ class BrokeredSandboxCodingEnvironmentFactory(EnvironmentFactory):
         self.toolchain_profile = owned_profile
         self.transfer_limits = transfer_limits
         self.sync_back = sync_back
+        self.pattern = copy_back.pattern
+        self.copy_back_pattern = copy_back.copy_back_pattern
+        self.delete_missing = copy_back.delete_missing
+        self.source_conflict_policy: SyncSourceConflictPolicy = copy_back.source_conflict_policy
+        self.copy_back_scope: SyncCopyBackScope = copy_back.copy_back_scope
         self.staging_capacity = staging_capacity
         self.ready_timeout_s = float(ready_timeout_s)
         #: How long a create may wait in Cloud's queue; 0 fails it at once when over a limit.
@@ -1073,6 +1189,11 @@ class BrokeredSandboxCodingEnvironmentFactory(EnvironmentFactory):
             if self._max_file_bytes_follow_sandbox
             else self.transfer_limits,
             "sync_back": self.sync_back,
+            "pattern": self.pattern,
+            "copy_back_pattern": self.copy_back_pattern,
+            "delete_missing": self.delete_missing,
+            "source_conflict_policy": self.source_conflict_policy,
+            "copy_back_scope": self.copy_back_scope,
             "sandbox_excluded_directory_names": owned_sandbox_exclusions,
             "staging_capacity": self.staging_capacity,
             "ready_timeout_s": self.ready_timeout_s,
@@ -1279,7 +1400,11 @@ class BrokeredSandboxCodingEnvironmentFactory(EnvironmentFactory):
         # A coding-product run this factory can't prove fails before any allocation.
         source_copy_authority = self._source_copy_authority(request)
         profile = self.toolchain_profile
-        if profile is not None:
+        installer = None
+        if profile is not None and profile.dependency_mode == "repository_locks":
+            # The sandbox installs whatever the source locks, so no source is stale.
+            installer = CodingDependencyInstaller(profile, timeout_s=self.setup_command_timeout_s)
+        elif profile is not None:
             # Like Docker: a stale source fails before any sandbox is allocated.
             verify_local_coding_toolchain_dependencies(profile, self.source_workspace.root)
         keeper: SandboxLeaseKeeper | None = None
@@ -1309,7 +1434,10 @@ class BrokeredSandboxCodingEnvironmentFactory(EnvironmentFactory):
                 toolchain_profile_fingerprint=None if profile is None else profile.fingerprint,
                 toolchain_executables=() if profile is None else profile.required_executables,
             )
+            runner.dependency_installer = installer
             self._require_transfer_capacity(sandbox)
+            if installer is not None:
+                self._require_registry_sandbox(sandbox)
             if profile is not None:
                 # A reused sandbox too: an earlier session may have changed its image.
                 with environment_phase_step("toolchain_admission"):
@@ -1338,6 +1466,7 @@ class BrokeredSandboxCodingEnvironmentFactory(EnvironmentFactory):
                     reset_workspace=reused is not None,
                     reuse_key=reuse_key,
                     source_copy_authority=source_copy_authority,
+                    dependency_installer=installer,
                 ),
                 knowledge_store=self._knowledge_store,
                 knowledge_access_scope=self._knowledge_access_scope,
@@ -1364,6 +1493,8 @@ class BrokeredSandboxCodingEnvironmentFactory(EnvironmentFactory):
             "sandbox_image": sandbox.image,
             "sandbox_egress": sandbox.egress.mode,
         }
+        if installer is not None:
+            metadata["sandbox_egress_hosts"] = list(self.egress_hosts or ())
         if self.reuse is not None:
             metadata["sandbox_reused"] = reused is not None
         if sandbox.image_identity is not None:
@@ -1637,6 +1768,20 @@ class BrokeredSandboxCodingEnvironmentFactory(EnvironmentFactory):
                 f"{staged.max_bytes} (its staged_copies.max_bytes)."
             )
 
+    def _require_registry_sandbox(self, sandbox: SandboxRecord) -> None:
+        """Refuse a sandbox that isn't the image and registry allowlist the profile admits."""
+
+        if (
+            sandbox.image != self.image
+            or sandbox.egress.mode != "allowlist"
+            or tuple(sorted(sandbox.egress.hosts or ())) != self.egress_hosts
+        ):
+            raise CodingToolchainError(
+                "sandbox_network_unverified",
+                "The broker reports another image or network than the generic image and "
+                "package-registry allowlist this session asked for.",
+            )
+
     async def _allocate(self, request: EnvironmentFactoryRequest) -> SandboxRecord:
         scope = sha256(f"{request.session_id}\0{request.environment_name}".encode()).hexdigest()[
             :32
@@ -1757,6 +1902,17 @@ class BrokeredSandboxCodingEnvironmentFactory(EnvironmentFactory):
                 "A coding-product run can't be combined with workspace_setup_commands, "
                 "which would change its admitted baseline."
             )
+        changed = _non_default_copy_options(self)
+        changed.pop("copy_back_scope", None)
+        if self.sync_back == "never":
+            changed["sync_back"] = self.sync_back
+        if changed:
+            raise RuntimeError(
+                "A coding-product run copies in the whole admitted source and publishes it "
+                "revision-checked, deletions included; this factory sets "
+                + ", ".join(changed)
+                + "."
+            )
         return authority
 
     def _binding(
@@ -1766,6 +1922,7 @@ class BrokeredSandboxCodingEnvironmentFactory(EnvironmentFactory):
         reset_workspace: bool = False,
         reuse_key: tuple[str, str, str] | None = None,
         source_copy_authority: CodingProductSourceCopyAuthority | None = None,
+        dependency_installer: CodingDependencyInstaller | None = None,
     ) -> BrokeredSandboxCodingBinding:
         limits = self.transfer_limits
         excluded = self._excluded
@@ -1792,8 +1949,11 @@ class BrokeredSandboxCodingEnvironmentFactory(EnvironmentFactory):
             max_archive_bytes=limits.max_archive_bytes,
             clean_target="always",
             sync_back=self.sync_back,
-            delete_missing=True,
-            source_conflict_policy="require_revision",
+            pattern=self.pattern,
+            copy_back_pattern=self.copy_back_pattern,
+            delete_missing=self.delete_missing,
+            source_conflict_policy=self.source_conflict_policy,
+            copy_back_scope=self.copy_back_scope,
             preserve_git_modes=True,
             staging_capacity=self.staging_capacity,
             git_baseline=self.git_baseline,
@@ -1802,10 +1962,41 @@ class BrokeredSandboxCodingEnvironmentFactory(EnvironmentFactory):
             workspace_repository=self.workspace_repository,
             release_sandbox=None if reuse_key is None else self._releaser(reuse_key),
             # A reused sandbox already holds an earlier copy; send only what differs.
-            copy_in_scope="changed" if reset_workspace else "all",
+            # Telling what differs needs the source revisions, which only this policy takes.
+            copy_in_scope=(
+                "changed"
+                if reset_workspace and self.source_conflict_policy == "require_revision"
+                else "all"
+            ),
             reset_sandbox_workspace=reset_workspace,
             source_copy_authority=source_copy_authority,
+            dependency_installer=dependency_installer,
         )
+
+
+async def _ignore_generated_paths(runner: BrokeredSandboxRunner, target: RunnerWorkspace) -> None:
+    """Keep what installs and checks generate out of the ephemeral repository's status.
+
+    Only paths the workspace excludes, so nothing Git ignores here could have
+    been published.
+    """
+
+    lines = generated_path_ignores(target.excluded_directory_names, target.excluded_path_patterns)
+    result = await runner.exec_system(
+        ExecCommand.process(
+            "/bin/sh",
+            "-c",
+            'mkdir -p .git/info && printf "%s\\n" "$@" > .git/info/exclude',
+            "cayu-git-exclude",
+            *lines,
+        ),
+        cwd=target.runner_cwd,
+        env_remove=GIT_ENV_REMOVE,
+        timeout_s=60,
+        output_limit_bytes=4096,
+    )
+    if result.exit_code != 0 or result.timed_out or result.cancelled:
+        raise RuntimeError("The coding sandbox could not exclude generated paths from Git.")
 
 
 async def _reset_sandbox_workspace(
@@ -1882,6 +2073,7 @@ def _brokered_toolchain_profile(
     profile: object,
     *,
     egress: str,
+    egress_hosts: tuple[str, ...] | None,
     setup_commands: tuple[str, ...],
     workspace_setup_commands: tuple[str, ...],
 ) -> CodingToolchainProfile | None:
@@ -1895,7 +2087,16 @@ def _brokered_toolchain_profile(
             "(profile.coding_toolchain()) instead of a DockerCodingToolchainProfile."
         )
     owned = owned_coding_toolchain_profile(profile)
-    if egress != "none":
+    if owned.dependency_mode == "repository_locks":
+        if egress != "allowlist" or egress_hosts != owned.registry_hosts:
+            raise ValueError(
+                "A repository_locks toolchain profile may reach the package registries and "
+                "nothing else, so a brokered sandbox with one needs egress='allowlist' and "
+                "egress_hosts equal to the profile's registry_hosts: "
+                + ", ".join(owned.registry_hosts)
+                + "."
+            )
+    elif egress != "none":
         # An allowlist is still network: a profile's checks must not depend on any host.
         raise ValueError(
             "A toolchain profile prohibits the network, so a brokered sandbox with one needs "
@@ -1906,6 +2107,10 @@ def _brokered_toolchain_profile(
             "A toolchain profile prohibits installing packages at run time, so a brokered "
             "sandbox with one takes no setup_commands or workspace_setup_commands; build "
             "the dependencies into the sandbox image instead."
+            if owned.dependency_mode == "image"
+            else "A repository_locks toolchain profile installs only what the repository's "
+            "locks name, so a brokered sandbox with one takes no setup_commands or "
+            "workspace_setup_commands."
         )
     if owned.workspace_path != _TOOLCHAIN_WORKSPACE:
         raise ValueError(
@@ -1955,6 +2160,25 @@ async def _admit_toolchain(runner: BrokeredSandboxRunner, profile: CodingToolcha
         )
 
 
+def _non_default_copy_options(
+    factory: BrokeredSandboxCodingEnvironmentFactory,
+) -> dict[str, str | bool | None]:
+    """The binding's options this factory was given another value for than its default."""
+
+    defaults: dict[str, str | bool | None] = {
+        "pattern": "**/*",
+        "copy_back_pattern": None,
+        "delete_missing": True,
+        "source_conflict_policy": "require_revision",
+        "copy_back_scope": "changed",
+    }
+    return {
+        name: value
+        for name, default in defaults.items()
+        if (value := getattr(factory, name)) != default
+    }
+
+
 def _configuration_fingerprint(factory: BrokeredSandboxCodingEnvironmentFactory) -> str:
     limits = factory.transfer_limits
     material: dict[str, Any] = {
@@ -1988,6 +2212,8 @@ def _configuration_fingerprint(factory: BrokeredSandboxCodingEnvironmentFactory)
     if factory.memory_mib is not None:
         # Left out when not asked for, so such a factory keeps its earlier fingerprint.
         material["memory_mib"] = factory.memory_mib
+    # Left out at their defaults too, for the same reason.
+    material.update(_non_default_copy_options(factory))
     if factory.reuse is not None:
         # A reused sandbox keeps what earlier sessions left outside its workspace.
         material["reuse"] = {
@@ -2048,8 +2274,10 @@ def _sandbox_fingerprint(factory: BrokeredSandboxCodingEnvironmentFactory) -> st
 class BrokeredCodingBackendOptions:
     """How the ``cayu-cloud`` coding backend asks Cayu Cloud's broker for sandboxes.
 
-    Sandboxes always run with ``egress="none"``: toolchain profiles prohibit
-    the network, so an allowlist isn't offered here. ``image`` names the
+    The toolchain profile decides the network: ``egress="none"`` for an
+    image-bound one, and an allowlist of its package registries for a
+    ``repository_locks`` one, which also asks for a generic image such as
+    ``coding-python``. No other network is offered here. ``image`` names the
     catalog entry, or the image a broker builds for the application (for
     example ``"release"``). ``broker`` reuses
     an existing client, which stays open for its owner to close; otherwise one
@@ -2169,8 +2397,20 @@ def brokered_coding_backend(context: Any) -> Any:
         raise TypeError("options['cayu-cloud'] must be BrokeredCodingBackendOptions or omitted.")
     profile = context.toolchain_profile
     # Refuse a profile the broker can't host before any workspace is registered.
+    repository_locks = profile.dependency_mode == "repository_locks"
+    if repository_locks and context.environ.get(BROKERED_SANDBOX_EGRESS_ENV, "").strip():
+        raise ValueError(
+            f"{BROKERED_SANDBOX_EGRESS_ENV} conflicts with a repository_locks toolchain, whose "
+            "sandboxes reach its package registries and nothing else; leave it unset."
+        )
+    egress: SandboxEgressMode = "allowlist" if repository_locks else "none"
+    egress_hosts = profile.registry_hosts if repository_locks else None
     _brokered_toolchain_profile(
-        profile, egress="none", setup_commands=(), workspace_setup_commands=()
+        profile,
+        egress=egress,
+        egress_hosts=egress_hosts,
+        setup_commands=(),
+        workspace_setup_commands=(),
     )
     # One client for every workspace of this process: it holds the broker's connections.
     # A client passed in stays with its owner; one made here closes with its factories.
@@ -2192,7 +2432,8 @@ def brokered_coding_backend(context: Any) -> Any:
         factory = BrokeredSandboxCodingEnvironmentFactory(
             broker=broker,
             source_workspace=source_workspace,
-            egress="none",
+            egress=egress,
+            egress_hosts=egress_hosts,
             image=options.image,
             lease_seconds=options.lease_seconds,
             labels=options.labels,
@@ -2215,7 +2456,16 @@ def brokered_coding_backend(context: Any) -> Any:
         toolchain_profile=profile,
         build_factory=build_factory,
         metadata={
-            "execution_kind": "trusted_repository_brokered_sandbox",
+            "execution_kind": (
+                "trusted_repository_registry_sandbox"
+                if repository_locks
+                else "trusted_repository_brokered_sandbox"
+            ),
             "sandbox_image": options.image,
+            **(
+                {"network": "package_registries", "network_hosts": list(profile.registry_hosts)}
+                if repository_locks
+                else {}
+            ),
         },
     )

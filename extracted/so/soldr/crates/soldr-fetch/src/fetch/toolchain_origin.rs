@@ -70,8 +70,8 @@ pub const TOOLCHAIN_REDIRECT_URL_ENV_VAR: &str = "SOLDR_TOOLCHAIN_REDIRECT_URL";
 /// fetch; the built-in list is used as-is.
 pub const TOOLCHAIN_REDIRECT_ENV_VAR: &str = "SOLDR_TOOLCHAIN_REDIRECT";
 
-/// soldr#988 Phase 2 — overrides the whole origin list with exactly one
-/// origin and skips the redirect manifest.
+/// Overrides the whole origin list with a single origin and skips the redirect
+/// manifest.
 pub const TOOLCHAIN_ORIGIN_ENV_VAR: &str = "SOLDR_TOOLCHAIN_ORIGIN";
 
 /// The only redirect manifest schema this client understands.
@@ -184,6 +184,7 @@ impl OriginPlan {
     /// The same plan with the redirect fetch removed. Used when another
     /// explicit override is in force: an explicit endpoint must not cause a
     /// redirect manifest request.
+    #[expect(clippy::wildcard_enum_match_arm, reason = "baseline, soldr#5136")]
     pub fn without_redirect(self) -> Self {
         match self {
             Self::Redirect { .. } => Self::Builtin,

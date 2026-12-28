@@ -32,6 +32,7 @@ from pynecore.core.broker.clock_guard import (CLOCK_CHECK_INTERVAL_S, CLOCK_SAMP
                                               ClockMeasurement, ClockVerdict, VenueClockGuard,
                                               VenueTimeUnreadableError, describe_offset)
 from pynecore.core.broker.exceptions import ExchangeConnectionError
+from pynecore.core.broker.interrupt_guard import critical_section
 from pynecore.types.ohlcv import OHLCV
 from pynecore.types.na import na_float, set_bool_na
 from pynecore.core.syminfo import SymInfo, mintick_decimals
@@ -1999,6 +2000,12 @@ class ScriptRunner:
         if self._order_sync_engine is None:
             return
         engine = cast('OrderSyncEngine', self._order_sync_engine)
+        # The startup reconcile books what the venue did while no process ran
+        # (a close an earlier process journaled closes the restored trades it
+        # holds), and that bookkeeping reads the script's capital through
+        # ``strategy.equity``: the script is bound before the first bar binds it
+        # again.
+        lib._script = self.script
         # Plugin ``connect()`` (run during ``live_ohlcv_generator``) may have
         # mutated the ``envelopes`` / ``pending_verifications`` tables via
         # ``_retire_startup_orphans``. The engine cached both replays in its
@@ -6933,8 +6940,13 @@ class ScriptRunner:
             return str(ohlcv_path)
         return str(path)
 
+    @critical_section
     def _write_live_strategy_stats(self, position):
-        """Rewrite strategy stats file with current state (live mode, after each bar)."""
+        """Rewrite strategy stats file with current state (live mode, after each bar).
+
+        A stop signal waits for the end of the write: the end of the run writes the
+        file once more, and a writer interrupted halfway would refuse it.
+        """
         if self.strat_writer is None:
             return
         from .strategy_stats import calculate_strategy_statistics, write_strategy_statistics_csv

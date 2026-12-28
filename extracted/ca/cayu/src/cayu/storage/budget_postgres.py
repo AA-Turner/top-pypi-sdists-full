@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import datetime
 from decimal import Decimal
 from hashlib import sha256
@@ -21,7 +22,14 @@ except ModuleNotFoundError as exc:
     ) from exc
 from cayu._clock import utc_clock, utc_duration_cutoff
 from cayu._validation import require_durable_clean_nonblank as require_clean_nonblank
-from cayu.budgets._batch import BudgetBatchResult, batch_failure, prepare_batch, replay_batch
+from cayu.budgets._batch import (
+    BudgetBatchResult,
+    batch_failure,
+    prepare_batch,
+    replay_batch,
+    stamp_batch,
+)
+from cayu.budgets._managed_amounts import ManagedAmountAnswer, kept_answers
 from cayu.budgets.base import (
     DEFAULT_RESERVATION_TTL_SECONDS,
     BudgetBindingAllowanceExhausted,
@@ -33,18 +41,24 @@ from cayu.budgets.base import (
     BudgetReservationIdentityConflict,
     BudgetReservationRecord,
     BudgetReservationResult,
+    BudgetScope,
     BudgetSettlementCursor,
     BudgetSettlementFallback,
     BudgetSettlementRecord,
+    BudgetWindow,
     _budget_reservation_amount,
     _budget_settlement_record,
     _copy_budget_settlement_cursor,
+    _CountedReservations,
     _EffectiveBudgetLimit,
     _ensure_effective_budget_limit,
+    _expired_before,
     _expired_reservation_reason,
+    _limit_at_stored_amount,
     _reconciled_record,
     _reconciliation_from_record,
     _released_record,
+    _require_limit_identities,
     _reservation_is_expired,
     _reservation_result,
     _utc_datetime,
@@ -53,13 +67,42 @@ from cayu.budgets.base import (
     _validate_reservation_ttl,
     _validate_settlement_page_limit,
     copy_budget_settlement_fallback,
+    copy_budget_window,
     new_budget_reservation_id,
 )
 from cayu.budgets.billing import BillingIdentity, copy_billing_identity
+from cayu.budgets.reservation_reads import ReservationListQuery, ReservationRows
 from cayu.execution_units import ModelAttemptIdentity, copy_model_attempt_identity
 from cayu.storage import _postgres_base as postgres_base
 from cayu.storage import _postgres_support as pg_support
 from cayu.storage import migrations as schema
+from cayu.storage._budget_amount_schema import (
+    BUDGET_AMOUNT_REVISION,
+    DELETE_SQL,
+    INSERT_SQL,
+    READ_SQL,
+    stored_answer,
+)
+
+_READ_AMOUNTS_SQL = READ_SQL.replace("?", "%s")
+_DELETE_AMOUNTS_SQL = DELETE_SQL.replace("?", "%s")
+_INSERT_AMOUNT_SQL = INSERT_SQL.replace("?", "%s")
+
+_RECORD_COLUMNS = """
+    reservation_id, budget_limit_id, model_step_id, model_attempt_id,
+    scope, budget_key, budget_window, currency, session_id,
+    agent_name, environment_name, provider_name, model,
+    billing_identity, settlement_event_payload, settlement_fallback,
+    dispatch_id, dispatched_at, reserved_amount, actual_amount,
+    status, reason, created_at, updated_at
+"""
+
+
+def _key_filter(scope: BudgetScope, key: str | None) -> tuple[str, list[object]]:
+    # IS NOT DISTINCT FROM would cover both, but it can't use the scope index.
+    if key is None:
+        return "scope = %s AND budget_key IS NULL", [scope]
+    return "scope = %s AND budget_key = %s", [scope, key]
 
 
 def _budget_advisory_lock_key(limit: _EffectiveBudgetLimit) -> int:
@@ -81,8 +124,9 @@ class PostgresBudgetLedger(postgres_base._PostgresStoreBase, BudgetLedger):
     machinery (revision 8).
     """
 
-    _min_required_revision = 109
+    _min_required_revision = BUDGET_AMOUNT_REVISION
     _producer_budget_readback_version = 1
+    _reads_managed_amounts = True
 
     def __init__(
         self,
@@ -269,8 +313,12 @@ class PostgresBudgetLedger(postgres_base._PostgresStoreBase, BudgetLedger):
                         await conn.commit()
                         return replay
                     now = await self._budget_database_now(cur)
-                    records = []
                     projected_usage = []
+                    limits = [await self._at_stored_amount(cur, m.limit, now) for m in members]
+                    members = tuple(
+                        replace(member, limit=limit)
+                        for member, limit in zip(members, limits, strict=True)
+                    )
                     for member in members:
                         await self._reap_expired(cur, now, limit=member.limit)
                         used = await self._used_amount(cur, member.limit, now=now)
@@ -279,11 +327,6 @@ class PostgresBudgetLedger(postgres_base._PostgresStoreBase, BudgetLedger):
                             await conn.commit()
                             return BudgetBatchResult((), failure=failure)
                         projected_usage.append(used + member.record.reserved_amount)
-                        records.append(
-                            member.record.model_copy(
-                                update={"created_at": now, "updated_at": now}, deep=True
-                            )
-                        )
                     if binding_id is not None:
                         if not all(
                             v is not None
@@ -332,13 +375,62 @@ class PostgresBudgetLedger(postgres_base._PostgresStoreBase, BudgetLedger):
                             raise BudgetBindingAllowanceExhausted(
                                 "Budget binding allowance is exhausted."
                             )
-                    for record in records:
+                    result = stamp_batch(members, now, tuple(projected_usage))
+                    for record in result.records:
                         await self._insert_record(cur, record)
                 await conn.commit()
-                return BudgetBatchResult(tuple(records), tuple(projected_usage))
+                return result
             except BaseException:
                 await conn.rollback()
                 raise
+
+    async def _learn_managed_amounts(self, limits: tuple[_EffectiveBudgetLimit, ...]) -> None:
+        await self._ensure_ready()
+        async with PostgresTimingScope(self._pool.connection()) as conn:
+            try:
+                async with conn.cursor() as cur:
+                    # The locks of ``reserve_batch``, in its order, so the two can't deadlock.
+                    ordered = sorted(limits, key=lambda limit: limit.budget_limit_id)
+                    for limit in ordered:
+                        await cur.execute(
+                            "SELECT pg_advisory_xact_lock(%s)", (_budget_advisory_lock_key(limit),)
+                        )
+                    now = await self._budget_database_now(cur)
+                    for limit in ordered:
+                        managed = limit.managed_amount
+                        if managed is None or managed.answer is None:
+                            continue
+                        key = (managed.application_id, limit.budget_limit_id)
+                        stored = await self._stored_amounts(cur, key)
+                        kept = kept_answers(stored, managed.answer, now=now)
+                        if kept == stored:
+                            continue
+                        await cur.execute(_DELETE_AMOUNTS_SQL, key)
+                        for answer in kept:
+                            amount = None if answer.amount is None else str(answer.amount)
+                            await cur.execute(
+                                _INSERT_AMOUNT_SQL,
+                                (*key, amount, answer.revision, answer.valid_until),
+                            )
+                await conn.commit()
+            except BaseException:
+                await conn.rollback()
+                raise
+
+    async def _stored_amounts(
+        self, cur: Any, key: tuple[str, str]
+    ) -> tuple[ManagedAmountAnswer, ...]:
+        await cur.execute(_READ_AMOUNTS_SQL, key)
+        return tuple(stored_answer(row) for row in await cur.fetchall())
+
+    async def _at_stored_amount(
+        self, cur: Any, limit: _EffectiveBudgetLimit, now: datetime
+    ) -> _EffectiveBudgetLimit:
+        managed = limit.managed_amount
+        if managed is None:
+            return limit
+        key = (managed.application_id, limit.budget_limit_id)
+        return _limit_at_stored_amount(limit, await self._stored_amounts(cur, key), now=now)
 
     async def reserve(
         self,
@@ -418,6 +510,7 @@ class PostgresBudgetLedger(postgres_base._PostgresStoreBase, BudgetLedger):
                     )
                     current = await self._used_amount(cur, limit, now=accounting_now)
                     projected = current + requested
+                    limit = await self._at_stored_amount(cur, limit, now)
                     if projected > limit.max_estimated_cost:
                         # Reaping is an independent terminal transition with
                         # its own outbox evidence. Preserve it even when the
@@ -752,6 +845,76 @@ class PostgresBudgetLedger(postgres_base._PostgresStoreBase, BudgetLedger):
             rows = await cur.fetchall()
             return tuple([await self._load_record(cur, row[0], for_update=False) for row in rows])
 
+    async def _count_key_reservations(
+        self, scope: BudgetScope, key: str | None
+    ) -> dict[tuple[str, str, str], _CountedReservations]:
+        where, parameters = _key_filter(scope, key)
+        await self._ensure_ready()
+        async with PostgresTimingScope(self._pool.connection()) as conn, conn.cursor() as cur:
+            await cur.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+            # The first query pins the snapshot, so it and the time belong together.
+            now = await self._budget_database_now(cur)
+            accounting_now = self._clock() if self._clock_is_injected else now
+            query = (
+                "SELECT DISTINCT budget_limit_id, budget_window, currency, "
+                "budget_limit_id IS NULL AND status IN ('active', 'reconciled') "
+                f"FROM cayu_budget_reservations WHERE {where}"
+            )
+            await cur.execute(cast("LiteralString", query), parameters)
+            limits = await cur.fetchall()
+            _require_limit_identities(any(row[3] for row in limits))
+            return {
+                (limit_id, window, currency): await self._counted_reservations(
+                    cur,
+                    limit_id,
+                    copy_budget_window(window),
+                    now=accounting_now,
+                    expired_before=_expired_before(now, self._reservation_ttl_seconds),
+                    recorded_as=(window, currency),
+                )
+                for limit_id, window, currency, _ in limits
+                if limit_id is not None
+            }
+
+    async def _read_key_reservations(self, query: ReservationListQuery) -> ReservationRows:
+        where, parameters = _key_filter(query.scope, query.key)
+        if query.agent_name is not None:
+            where += " AND agent_name = %s"
+            parameters.append(query.agent_name)
+        if query.status is not None:
+            where += " AND status = %s"
+            parameters.append(query.status)
+        if query.after is not None:
+            where += ' AND (created_at, reservation_id COLLATE "C") > (%s, %s)'
+            parameters.append(pg_support.to_utc(query.after.created_at))
+            parameters.append(query.after.reservation_id)
+        page = f"""
+            SELECT {_RECORD_COLUMNS},
+                   (SELECT settlement_json->>'settlement_kind'
+                    FROM cayu_budget_settlements
+                    WHERE cayu_budget_settlements.reservation_id
+                          = cayu_budget_reservations.reservation_id)
+            FROM cayu_budget_reservations
+            WHERE reservation_id IN (
+                SELECT reservation_id FROM cayu_budget_reservations
+                WHERE {where} ORDER BY created_at, reservation_id COLLATE "C" LIMIT %s
+            )
+            ORDER BY created_at, reservation_id COLLATE "C"
+            """
+        await self._ensure_ready()
+        async with PostgresTimingScope(self._pool.connection()) as conn, conn.cursor() as cur:
+            await cur.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+            # The first query pins the snapshot, so it and the time belong together.
+            now = await self._budget_database_now(cur)
+            accounting_now = self._clock() if self._clock_is_injected else now
+            await cur.execute(cast("LiteralString", page), [*parameters, query.limit + 1])
+            rows = await cur.fetchall()
+        return ReservationRows(
+            [(self._record_from_row(row), row[-1]) for row in rows],
+            accounting_now=accounting_now,
+            lease_now=now,
+        )
+
     async def list_pending_settlements(
         self,
         *,
@@ -901,16 +1064,6 @@ class PostgresBudgetLedger(postgres_base._PostgresStoreBase, BudgetLedger):
         now: datetime,
     ) -> Decimal:
         since, until = limit.window.bounds(now=now)
-        reconciled_bound_sql = ""
-        params: list[object] = [
-            limit.budget_limit_id,
-        ]
-        if since is not None:
-            reconciled_bound_sql += " AND updated_at >= %s"
-            params.append(pg_support.to_utc(since))
-        if until is not None:
-            reconciled_bound_sql += " AND updated_at < %s"
-            params.append(pg_support.to_utc(until))
         legacy_params: list[object] = [
             limit.scope,
             limit.key,
@@ -947,9 +1100,47 @@ class PostgresBudgetLedger(postgres_base._PostgresStoreBase, BudgetLedger):
                 "Budget ledger contains pre-identity reservations for this limit; "
                 "exact capacity cannot be verified."
             )
+        counted = await self._counted_reservations(
+            cur, limit.budget_limit_id, limit.window, now=now
+        )
+        return counted.used
+
+    async def _counted_reservations(
+        self,
+        cur: Any,
+        budget_limit_id: str,
+        window: BudgetWindow,
+        *,
+        now: datetime,
+        expired_before: datetime | None = None,
+        recorded_as: tuple[str, str] | None = None,
+    ) -> _CountedReservations:
+        """Apply ``_reservation_share`` to one limit's rows. NUMERIC sums are exact.
+
+        ``recorded_as`` keeps to the rows recorded with that window and currency.
+        """
+
+        since, until = window.bounds(now=now)
+        expired_sql = "FALSE"
+        params: list[object] = []
+        if expired_before is not None:
+            expired_sql = "status = 'active' AND dispatch_id IS NULL AND updated_at <= %s"
+            params.append(pg_support.to_utc(expired_before))
+        params.append(budget_limit_id)
+        reconciled_bound_sql = ""
+        if since is not None:
+            reconciled_bound_sql += " AND updated_at >= %s"
+            params.append(pg_support.to_utc(since))
+        if until is not None:
+            reconciled_bound_sql += " AND updated_at < %s"
+            params.append(pg_support.to_utc(until))
+        recorded_sql = ""
+        if recorded_as is not None:
+            recorded_sql = "AND budget_window = %s AND currency = %s"
+            params.extend(recorded_as)
         await cur.execute(
             f"""
-            SELECT reserved_amount, actual_amount, status
+            SELECT status, {expired_sql}, SUM(reserved_amount), SUM(actual_amount)
             FROM cayu_budget_reservations
             WHERE budget_limit_id = %s
               AND status IN ('active', 'reconciled')
@@ -957,16 +1148,20 @@ class PostgresBudgetLedger(postgres_base._PostgresStoreBase, BudgetLedger):
                     status = 'active'
                     OR (status = 'reconciled' {reconciled_bound_sql})
               )
+              {recorded_sql}
+            GROUP BY 1, 2
             """,
             params,
         )
-        total = Decimal("0")
-        for row in await cur.fetchall():
-            if row[2] == "active":
-                total += row[0]
-            elif row[2] == "reconciled":
-                total += Decimal("0") if row[1] is None else row[1]
-        return total
+        settled = reserved = expired = Decimal("0")
+        for status, is_expired, reserved_sum, actual_sum in await cur.fetchall():
+            if status == "reconciled":
+                settled = Decimal("0") if actual_sum is None else actual_sum
+            elif is_expired:
+                expired = reserved_sum
+            else:
+                reserved = reserved_sum
+        return _CountedReservations(settled=settled, reserved=reserved, expired=expired)
 
     async def _insert_record(self, cur: Any, record: BudgetReservationRecord) -> None:
         await cur.execute(
@@ -1073,15 +1268,8 @@ class PostgresBudgetLedger(postgres_base._PostgresStoreBase, BudgetLedger):
         *,
         for_update: bool = True,
     ) -> BudgetReservationRecord:
-        query = """
-            SELECT reservation_id, budget_limit_id, model_step_id, model_attempt_id,
-                   scope, budget_key, budget_window,
-                   currency, session_id,
-                   agent_name, environment_name, provider_name, model,
-                   billing_identity, settlement_event_payload, settlement_fallback,
-                   dispatch_id, dispatched_at,
-                   reserved_amount, actual_amount,
-                   status, reason, created_at, updated_at
+        query = f"""
+            SELECT {_RECORD_COLUMNS}
             FROM cayu_budget_reservations
             WHERE reservation_id = %s
             """
@@ -1091,6 +1279,10 @@ class PostgresBudgetLedger(postgres_base._PostgresStoreBase, BudgetLedger):
         row = await cur.fetchone()
         if row is None:
             raise KeyError(f"Budget reservation not found: {reservation_id}")
+        return self._record_from_row(row)
+
+    @staticmethod
+    def _record_from_row(row: Any) -> BudgetReservationRecord:
         if row[1] is None:
             raise RuntimeError(
                 "Budget reservation predates durable budget-limit identity and "

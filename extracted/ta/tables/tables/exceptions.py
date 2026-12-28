@@ -22,10 +22,12 @@ __all__ = [
     "NoSuchChunkError",
     "NoSuchNodeError",
     "NodeError",
-    "NotChunkedError",
     "NotChunkAlignedError",
+    "NotChunkedError",
     "OldIndexWarning",
     "PerformanceWarning",
+    "PickleNotAllowedError",
+    "PickleSecurityWarning",
     "UnclosedFileWarning",
     "UndoRedoError",
     "UndoRedoWarning",
@@ -121,7 +123,8 @@ class HDF5ExtError(RuntimeError):
                 "Invalid value for the environment variable "
                 "'PT_DEFAULT_H5_BACKTRACE_POLICY'.  The default "
                 "policy for HDF5 back trace management in PyTables "
-                "will be: '%s'" % oldvalue
+                f"will be: '{oldvalue}'",
+                stacklevel=2,
             )
         else:
             cls.DEFAULT_H5_BACKTRACE_POLICY = newvalue
@@ -157,13 +160,11 @@ class HDF5ExtError(RuntimeError):
             traceback.format_list : :func:`traceback.format_list`
 
             """
-
-            # XXX: check _dump_h5_backtrace failures
         else:
             self.h5backtrace = None
 
     def __str__(self) -> str:
-        """Return a sting representation of the exception.
+        """Return a string representation of the exception.
 
         The actual result depends on policy set in the initializer
         :meth:`HDF5ExtError.__init__`.
@@ -174,13 +175,13 @@ class HDF5ExtError(RuntimeError):
         verbose = bool(self._h5bt_policy in ("VERBOSE", "verbose"))
 
         if verbose and self.h5backtrace:
-            bt = "\n".join(
-                [
-                    "HDF5 error back trace\n",
-                    self.format_h5_backtrace(),
-                    "End of HDF5 error back trace",
-                ]
-            )
+            lines = [
+                "HDF5 error back trace",
+                "",
+                self.format_h5_backtrace(),
+                "End of HDF5 error back trace",
+            ]
+            bt = "\n".join(lines)
 
             if len(self.args) == 1 and isinstance(self.args[0], str):
                 msg = super().__str__()
@@ -211,8 +212,7 @@ class HDF5ExtError(RuntimeError):
 
         if backtrace is None:
             return "No HDF5 back trace available"
-        else:
-            return "".join(traceback.format_list(backtrace))
+        return "".join(traceback.format_list(backtrace))
 
 
 # Initialize the policy for HDF5 back trace handling
@@ -230,8 +230,6 @@ class ClosedNodeError(ValueError):
 
     """
 
-    pass
-
 
 class ClosedFileError(ValueError):
     """The operation can not be completed because the hosting file is closed.
@@ -240,8 +238,6 @@ class ClosedFileError(ValueError):
     allowed.
 
     """
-
-    pass
 
 
 class FileModeError(ValueError):
@@ -254,8 +250,6 @@ class FileModeError(ValueError):
     allowed.
 
     """
-
-    pass
 
 
 class NodeError(AttributeError, LookupError):
@@ -275,8 +269,6 @@ class NodeError(AttributeError, LookupError):
 
     """
 
-    pass
-
 
 class NoSuchNodeError(NodeError):
     """An operation was requested on a node that does not exist.
@@ -285,8 +277,6 @@ class NoSuchNodeError(NodeError):
     ``(where, name)`` pair leading to a nonexistent node.
 
     """
-
-    pass
 
 
 class UndoRedoError(Exception):
@@ -298,8 +288,6 @@ class UndoRedoError(Exception):
 
     """
 
-    pass
-
 
 class UndoRedoWarning(Warning):
     """Issued when an action not supporting Undo/Redo is run.
@@ -307,8 +295,6 @@ class UndoRedoWarning(Warning):
     This warning is only shown when the Undo/Redo mechanism is enabled.
 
     """
-
-    pass
 
 
 class NaturalNameWarning(Warning):
@@ -320,8 +306,6 @@ class NaturalNameWarning(Warning):
     used explicitly).
     """
 
-    pass
-
 
 class PerformanceWarning(Warning):
     """Warning for operations which may cause a performance drop.
@@ -332,7 +316,23 @@ class PerformanceWarning(Warning):
 
     """
 
-    pass
+
+class PickleNotAllowedError(ValueError):
+    """Automatic unpickling was requested for a file that did not allow it.
+
+    Pickle payloads can execute arbitrary code while they are loaded.  This
+    error is raised when the file was opened with ``allow_pickle=False`` or
+    when :data:`~tables.parameters.ALLOW_PICKLE` was false.
+
+    .. versionadded:: 3.12
+    """
+
+
+class PickleSecurityWarning(Warning):
+    """Warning issued for pickle serialization or explicitly enabled loading.
+
+    .. versionadded:: 3.12
+    """
 
 
 class FlavorError(ValueError):
@@ -343,8 +343,6 @@ class FlavorError(ValueError):
     given flavors is not supported nor available.
 
     """
-
-    pass
 
 
 class FlavorWarning(Warning):
@@ -359,8 +357,6 @@ class FlavorWarning(Warning):
 
     """
 
-    pass
-
 
 class FiltersWarning(Warning):
     """Unavailable filters.
@@ -370,8 +366,6 @@ class FiltersWarning(Warning):
     filter is to be used instead.
 
     """
-
-    pass
 
 
 class OldIndexWarning(Warning):
@@ -383,8 +377,6 @@ class OldIndexWarning(Warning):
 
     """
 
-    pass
-
 
 class DataTypeWarning(Warning):
     """Unsupported data type.
@@ -393,8 +385,6 @@ class DataTypeWarning(Warning):
     (normally in a file created with other tool than PyTables).
 
     """
-
-    pass
 
 
 class ExperimentalFeatureWarning(Warning):
@@ -405,16 +395,12 @@ class ExperimentalFeatureWarning(Warning):
 
     """
 
-    pass
-
 
 class UnclosedFileWarning(Warning):
     """Warning raised when there are still open files at program exit.
 
     PyTables will close remaining open files at exit, but raise this warning.
     """
-
-    pass
 
 
 class ChunkError(Exception):
@@ -426,8 +412,6 @@ class ChunkError(Exception):
 
     """
 
-    pass
-
 
 class NotChunkedError(ChunkError):
     """A direct chunking operation was attempted on a non-chunked dataset.
@@ -436,8 +420,6 @@ class NotChunkedError(ChunkError):
     instance.
 
     """
-
-    pass
 
 
 class NotChunkAlignedError(ChunkError):
@@ -451,8 +433,6 @@ class NotChunkAlignedError(ChunkError):
 
     """
 
-    pass
-
 
 class NoSuchChunkError(ChunkError):
     """The chunk with the given coordinates does not exist in storage.
@@ -463,5 +443,3 @@ class NoSuchChunkError(ChunkError):
     can be written, in which case it is created in storage.
 
     """
-
-    pass

@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: djangorestframework-jsonapi
-Version: 9.0.0
+Version: 9.0.1
 Summary: A Django REST framework API adapter for the JSON:API spec.
 Home-page: https://github.com/django-json-api/django-rest-framework-json-api
 Author: Jerel Unruh
@@ -245,6 +245,7 @@ override ``settings.REST_FRAMEWORK``
             'rest_framework_json_api.filters.IncludedResourcesFilter',
         ),
         'SEARCH_PARAM': 'filter[search]',
+        'URL_FORMAT_OVERRIDE': 'contentFormat',
         'TEST_REQUEST_RENDERER_CLASSES': (
             'rest_framework_json_api.renderers.JSONRenderer',
         ),

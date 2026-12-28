@@ -15,6 +15,7 @@ KEY_PART_SEPARATOR = "\x1f"
 RAW_ARGUMENTS = "raw_arguments"
 ENCLOSING_TRACE_PARAMETERS = frozenset({"_arguments", "_args"})
 MAX_PARALLEL_INPUT_READS = 8
+OTHER_ARGUMENTS = "recordedWithOtherArguments"
 
 
 def counter_key(
@@ -239,6 +240,20 @@ class SpanMatcher:
             used.add(chosen)
         return chosen
 
+    def _next_unused(
+        self,
+        replay_ctx: dict[str, Any],
+        key: str,
+        recorded: list[str],
+        *,
+        take: bool,
+    ) -> int | None:
+        used = replay_ctx.setdefault("recorded_answers_used", {}).setdefault(key, set())
+        chosen = next((i for i in range(len(recorded)) if i not in used), None)
+        if take and chosen is not None:
+            used.add(chosen)
+        return chosen
+
     def _find(
         self,
         replay_ctx: dict[str, Any],
@@ -247,7 +262,9 @@ class SpanMatcher:
         match_arguments: bool,
         arguments: Any,
         take: bool,
+        next_when_unmatched: bool,
     ) -> tuple[int, dict[str, Any] | None]:
+        other_arguments: str | None = None
         with self._lock:
             counters = replay_ctx.setdefault("call_counters", {})
             call_index = counters.get(key, 0)
@@ -256,17 +273,36 @@ class SpanMatcher:
             read = replay_ctx.get("recorded_arguments", {}).get(key)
             recorded_index: int | None = call_index
             if match_arguments and read is not None and read.done():
+                recorded = read.result()
                 recorded_index = self._match_by_arguments(
-                    replay_ctx, key, read.result(), arguments, take=take
+                    replay_ctx, key, recorded, arguments, take=take
                 )
+                if recorded_index is None and next_when_unmatched:
+                    recorded_index = self._next_unused(
+                        replay_ctx, key, recorded, take=take
+                    )
+                    if recorded_index is not None:
+                        other_arguments = recorded[recorded_index]
         entry = (replay_ctx.get("mock_tree") or {}).get(f"{key}:{recorded_index}")
+        if entry is not None and other_arguments is not None:
+            entry = {**entry, OTHER_ARGUMENTS: other_arguments}
         return (call_index, entry)
 
     def peek(
-        self, replay_ctx: dict[str, Any], key: str, arguments: Any
+        self,
+        replay_ctx: dict[str, Any],
+        key: str,
+        arguments: Any,
+        *,
+        next_when_unmatched: bool = False,
     ) -> tuple[int, dict[str, Any] | None]:
         return self._find(
-            replay_ctx, key, match_arguments=True, arguments=arguments, take=False
+            replay_ctx,
+            key,
+            match_arguments=True,
+            arguments=arguments,
+            take=False,
+            next_when_unmatched=next_when_unmatched,
         )
 
     def claim(
@@ -279,6 +315,7 @@ class SpanMatcher:
         match_arguments: bool = False,
         arguments: Any = None,
         variant_chain: VariantChain = (),
+        next_when_unmatched: bool = False,
     ) -> tuple[int | None, dict[str, Any] | None]:
         if is_root_span or not replay_ctx:
             return (None, None)
@@ -296,6 +333,7 @@ class SpanMatcher:
             match_arguments=match_arguments,
             arguments=arguments,
             take=True,
+            next_when_unmatched=next_when_unmatched,
         )
 
 

@@ -170,6 +170,7 @@ from agilicus_api.model.cors_settings import CORSSettings
 from agilicus_api.model.csp_directive import CSPDirective
 from agilicus_api.model.csp_settings import CSPSettings
 from agilicus_api.model.csr_reason_enum import CSRReasonEnum
+from agilicus_api.model.captcha_policy_template import CaptchaPolicyTemplate
 from agilicus_api.model.catalogue import Catalogue
 from agilicus_api.model.catalogue_entry import CatalogueEntry
 from agilicus_api.model.cert_signing_req import CertSigningReq

@@ -11,7 +11,7 @@ import numpy.typing as npt
 
 from .atom import Atom
 from .array import Array
-from .utils import correct_byteorder, SizeType
+from .utils import SizeType, correct_byteorder
 
 if TYPE_CHECKING:
     from .group import Group
@@ -19,11 +19,12 @@ if TYPE_CHECKING:
 
 # default version for CARRAY objects
 # obversion = "1.0"    # Support for time & enumerated datatypes.
-obversion = "1.1"  # Numeric and numarray flavors are gone.
+# obversion = "1.1"    # Numeric and numarray flavors are gone.
+obversion = "1.2"  # This adds support for datetime64 datatypes.
 
 
 class CArray(Array):
-    """This class represents homogeneous datasets in an HDF5 file.
+    """Class that represent homogeneous datasets in an HDF5 file.
 
     The difference between a CArray and a normal Array (see
     :ref:`ArrayClassDescr`), from which it inherits, is that a CArray
@@ -90,14 +91,15 @@ class CArray(Array):
         import numpy as np
         import tables as tb
 
-        fileName = 'carray1.h5'
+        fileName = "carray1.h5"
         shape = (200, 300)
         atom = tb.UInt8Atom()
-        filters = tb.Filters(complevel=5, complib='zlib')
+        filters = tb.Filters(complevel=5, complib="zlib")
 
-        h5f = tb.open_file(fileName, 'w')
-        ca = h5f.create_carray(h5f.root, 'carray', atom, shape,
-                               filters=filters)
+        h5f = tb.open_file(fileName, "w")
+        ca = h5f.create_carray(
+            h5f.root, "carray", atom, shape, filters=filters
+        )
 
         # Fill a hyperslab in ``ca``.
         ca[10:60, 20:70] = np.ones((50, 50))
@@ -186,35 +188,35 @@ class CArray(Array):
             if not isinstance(atom, Atom):
                 raise ValueError(
                     "atom parameter should be an instance of "
-                    "tables.Atom and you passed a %s." % type(atom)
+                    f"tables.Atom and you passed a {type(atom)}."
                 )
             if shape is None:
                 raise ValueError("you must specify a non-empty shape")
             try:
                 shape = tuple(shape)
-            except TypeError:
+            except TypeError as exc:
                 raise TypeError(
                     "`shape` parameter must be a sequence "
-                    "and you passed a %s" % type(shape)
-                )
+                    f"and you passed a {type(shape)}"
+                ) from exc
             self.shape = tuple(SizeType(s) for s in shape)
 
             if chunkshape is not None:
                 try:
                     chunkshape = tuple(chunkshape)
-                except TypeError:
+                except TypeError as exc:
                     raise TypeError(
                         "`chunkshape` parameter must be a sequence "
-                        "and you passed a %s" % type(chunkshape)
-                    )
+                        f"and you passed a {type(chunkshape)}"
+                    ) from exc
                 if len(shape) != len(chunkshape):
                     raise ValueError(
                         f"the shape ({shape}) and chunkshape "
                         f"({chunkshape}) ranks must be equal."
                     )
-                elif min(chunkshape) < 1:
+                if min(chunkshape) < 1:
                     raise ValueError(
-                        "chunkshape parameter cannot have " "zero-dimensions."
+                        "chunkshape parameter cannot have zero-dimensions."
                     )
                 self._v_chunkshape = tuple(SizeType(s) for s in chunkshape)
 
@@ -250,7 +252,7 @@ class CArray(Array):
             # needed for setting attributes in some descendants later
             # on
             self._v_objectid = self._create_carray(self._v_new_title)
-        except Exception:  # XXX
+        except Exception:
             # Problems creating the Array on disk. Close node and re-raise.
             self.close(flush=0)
             raise
@@ -271,7 +273,7 @@ class CArray(Array):
         **kwargs,
     ) -> tuple[CArray, int]:
         """Private part of Leaf.copy() for each kind of leaf."""
-        start, stop, step = self._process_range_read(start, stop, step)
+        start, stop, step = self._process_range(start, stop, step)
         maindim = self.maindim
         shape = list(self.shape)
         shape[maindim] = len(range(start, stop, step))
@@ -279,9 +281,6 @@ class CArray(Array):
         nrowsinbuf = self.nrowsinbuf
         # The slices parameter for self.__getitem__
         slices = [slice(0, dim, 1) for dim in self.shape]
-        # This is a hack to prevent doing unnecessary conversions
-        # when copying buffers
-        self._v_convert = False
         # Build the new CArray object
         obj = CArray(
             group,
@@ -293,24 +292,28 @@ class CArray(Array):
             chunkshape=chunkshape,
             _log=_log,
         )
-        # Start the copy itself
-        for start2 in range(start, stop, step * nrowsinbuf):
-            # Save the records on disk
-            stop2 = start2 + step * nrowsinbuf
-            if stop2 > stop:
-                stop2 = stop
-            # Set the proper slice in the main dimension
-            slices[maindim] = slice(start2, stop2, step)
-            start3 = (start2 - start) // step
-            stop3 = start3 + nrowsinbuf
-            if stop3 > shape[maindim]:
-                stop3 = shape[maindim]
-            # The next line should be generalised if, in the future,
-            # maindim is designed to be different from 0 in CArrays.
-            # See ticket #199.
-            obj[start3:stop3] = self.__getitem__(tuple(slices))
-        # Activate the conversion again (default)
-        self._v_convert = True
+        # Avoid unnecessary flavor conversions when copying buffers.
+        convert = self._v_convert
+        self._v_convert = False
+        try:
+            # Start the copy itself
+            for start2 in range(start, stop, step * nrowsinbuf):
+                # Save the records on disk
+                stop2 = start2 + step * nrowsinbuf
+                stop2 = min(stop2, stop)
+
+                # Set the proper slice in the main dimension
+                slices[maindim] = slice(start2, stop2, step)
+                start3 = (start2 - start) // step
+                stop3 = start3 + nrowsinbuf
+                stop3 = min(stop3, shape[maindim])
+
+                # The next line should be generalised if, in the future,
+                # maindim is designed to be different from 0 in CArrays.
+                # See ticket #199.
+                obj[start3:stop3] = self.__getitem__(tuple(slices))
+        finally:
+            self._v_convert = convert
         nbytes = np.prod(self.shape, dtype=SizeType) * self.atom.size
 
         return (obj, nbytes)

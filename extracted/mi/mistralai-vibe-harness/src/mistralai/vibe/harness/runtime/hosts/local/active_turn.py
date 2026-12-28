@@ -5,7 +5,6 @@ from collections.abc import Iterable, Sequence
 from collections.abc import Set as AbstractSet
 
 from ...session.active_turn import (
-    ActiveTurnCommandAdmission,
     ActiveTurnCommandCandidate,
     ActiveTurnCommandSource,
 )
@@ -55,15 +54,12 @@ class InMemoryActiveTurnCommandSource(ActiveTurnCommandSource):
 
     async def wait_for_command(
         self,
-        admission: ActiveTurnCommandAdmission,
         *,
         awaiting_source_ids: AbstractSet[str],
     ) -> ActiveTurnCommandCandidate:
         while True:
             self._changed.clear()
-            candidate = _find_first_admissible_candidate(
-                self._candidates, admission, awaiting_source_ids
-            )
+            candidate = _find_first_unawaited_candidate(self._candidates, awaiting_source_ids)
             if candidate is not None:
                 return candidate
             await self._changed.wait()
@@ -105,18 +101,14 @@ class InMemoryActiveTurnCommandSource(ActiveTurnCommandSource):
             await self._acknowledged_changed.wait()
 
 
-def _find_first_admissible_candidate(
+def _find_first_unawaited_candidate(
     candidates: Iterable[ActiveTurnCommandCandidate],
-    admission: ActiveTurnCommandAdmission,
     awaiting_source_ids: AbstractSet[str],
 ) -> ActiveTurnCommandCandidate | None:
-    for candidate in candidates:
-        if candidate.source_id in awaiting_source_ids:
-            continue
-        if not admission.accepts(candidate.command):
-            continue
-        return candidate
-    return None
+    return next(
+        (candidate for candidate in candidates if candidate.source_id not in awaiting_source_ids),
+        None,
+    )
 
 
 __all__ = ["InMemoryActiveTurnCommandSource"]

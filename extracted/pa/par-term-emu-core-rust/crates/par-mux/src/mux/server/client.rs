@@ -205,7 +205,7 @@ pub(super) fn handle_client(
     config: Option<Arc<Mutex<EffectiveConfig>>>,
     output_epoch: OutputEpoch,
     layouts_dir: Option<PathBuf>,
-    in_flight: Option<Arc<AtomicUsize>>,
+    in_flight: Option<Arc<InFlight>>,
 ) {
     #[cfg(unix)]
     use interprocess::local_socket::traits::Stream as _;
@@ -405,13 +405,15 @@ fn spawn_writer(
     #[cfg(unix)]
     use interprocess::local_socket::traits::Stream as _;
 
-    let mut writer = stream.try_clone().or_else(|err| {
-        #[cfg(unix)]
+    let writer = stream.try_clone();
+    #[cfg(unix)]
+    let writer = writer.or_else(|err| {
         if crate::mux::fd_reserve::release() {
             return stream.try_clone();
         }
         Err(err)
-    })?;
+    });
+    let mut writer = writer?;
     let _ = writer.set_send_timeout(Some(EVICTION_POLL));
     std::thread::Builder::new()
         .stack_size_opt(CLIENT_WRITER_STACK)
@@ -794,6 +796,42 @@ fn stabilize_seed_export<'a, T>(
     }
 }
 
+/// The work a shutdown lets finish: dispatches ahead of the final save
+/// (PM-013), and their replies ahead of the process exit.
+#[derive(Default)]
+pub(super) struct InFlight {
+    pub(super) dispatching: AtomicUsize,
+    owed: Mutex<usize>,
+    paid: parking_lot::Condvar,
+}
+
+impl InFlight {
+    fn owe_reply(&self) -> OwedReply<'_> {
+        *self.owed.lock() += 1;
+        OwedReply(self)
+    }
+
+    pub(super) fn wait_for_replies(&self, bound: Duration) {
+        let deadline = std::time::Instant::now() + bound;
+        let mut owed = self.owed.lock();
+        while *owed > 0 {
+            if self.paid.wait_until(&mut owed, deadline).timed_out() {
+                log::warn!("par-mux: exiting with {} replies unwritten", *owed);
+                return;
+            }
+        }
+    }
+}
+
+struct OwedReply<'a>(&'a InFlight);
+
+impl Drop for OwedReply<'_> {
+    fn drop(&mut self) {
+        *self.0.owed.lock() -= 1;
+        self.0.paid.notify_all();
+    }
+}
+
 /// The replies queued for one connection and not yet written. Broadcasts have
 /// their own byte bound at the fan-out; this one stops the connection's
 /// reader, so a client that pipelines commands without reading cannot queue
@@ -842,6 +880,20 @@ impl ReplyLedger {
         if len > 0 {
             self.backlog.lock().bytes -= len;
             self.drained.notify_all();
+        }
+    }
+
+    /// Park until every queued reply is written, the writer is gone, the
+    /// connection is evicted or `bound` passes.
+    fn wait_until_written(&self, evicted: &AtomicBool, bound: Duration) {
+        let deadline = std::time::Instant::now() + bound;
+        let mut backlog = self.backlog.lock();
+        while backlog.bytes > 0 && !backlog.closed && !evicted.load(Ordering::Relaxed) {
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            if left.is_zero() {
+                return;
+            }
+            self.drained.wait_for(&mut backlog, left.min(EVICTION_POLL));
         }
     }
 
@@ -921,10 +973,9 @@ struct Connection {
     output_epoch: OutputEpoch,
     /// What the transport said about the peer at accept (card 01a1b228).
     peer: Option<PeerAttribution>,
-    /// The daemon's in-flight dispatch counter (PM-013): raised around
-    /// each command this connection dispatches, read by the shutdown
-    /// save's ordering and the mutating-command fence.
-    in_flight: Option<Arc<AtomicUsize>>,
+    /// What the shutdown path waits for (PM-013), raised around the commands
+    /// this connection dispatches.
+    in_flight: Option<Arc<InFlight>>,
     /// The client socket's raw fd (PM-015): a parked wait-output probes
     /// it for the client's hang-up. `None` on fd-less transports. Unread
     /// on Windows, where the probe has no fd to peek.
@@ -1286,9 +1337,16 @@ impl Connection {
             client_id: Some(client_id),
             layouts_dir: self.layouts_dir.as_deref(),
             output_epoch: &self.output_epoch,
-            in_flight: self.in_flight.as_deref(),
+            in_flight: self.in_flight.as_deref().map(|f| &f.dispatching),
             client_fd: self.client_fd,
         };
+        // Owed from before the dispatch: a shutdown that lands between the
+        // dispatch and the enqueue must still see it. A command that parks
+        // never mutates, so none holds the exit up.
+        let in_flight = self.in_flight.clone();
+        let _owed = (command.mutates()
+            || matches!(command, crate::mux::command::MuxCommand::KillServer))
+        .then(|| in_flight.as_deref().map(InFlight::owe_reply));
         let dispatch_started = std::time::Instant::now();
         // Issuer-only lines are replies too: charged and item-bounded, and
         // queued where dispatch emits them, ahead of any newer broadcast.
@@ -1321,6 +1379,14 @@ impl Connection {
         }
         if refused.get() || self.enqueue(reply).is_err() {
             return Flow::Close;
+        }
+        if self
+            .shutdown
+            .as_ref()
+            .is_some_and(ShutdownSignal::is_raised)
+        {
+            self.replies
+                .wait_until_written(&self.evicted, REPLY_FLUSH_BOUND);
         }
         self.registration
             .announce_if_sized(&self.tree, &self.clients, client_id);
@@ -1511,7 +1577,7 @@ impl Connection {
             client_id: Some(self.client_id),
             layouts_dir: self.layouts_dir.as_deref(),
             output_epoch: &self.output_epoch,
-            in_flight: self.in_flight.as_deref(),
+            in_flight: self.in_flight.as_deref().map(|f| &f.dispatching),
             client_fd: self.client_fd,
         };
         // The epoch baseline is sampled BEFORE the export (the observe-pane
@@ -1857,6 +1923,10 @@ mod flow_tests {
 /// whole suite's writers parked past the 10 s deadline.
 #[cfg(test)]
 static TEST_WRITER_DELAY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Held by each test that arms the delay: one release would free another's.
+#[cfg(test)]
+pub(super) static TEST_WRITER_DELAY_SERIAL: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
 
 #[cfg(test)]
 fn test_writer_delay_wait() {

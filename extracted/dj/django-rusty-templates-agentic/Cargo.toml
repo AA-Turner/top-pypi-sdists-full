@@ -1,7 +1,7 @@
 
 [package]
 name = "django-rusty-templates"
-version = "2026.12.2"
+version = "2026.12.3"
 edition.workspace = true
 readme = "README.md"
 
@@ -105,7 +105,6 @@ pyo3-build-config = "0.29.0"
 
 [dev-dependencies]
 proptest = "1.10.0"
-temp-env = "0.3.6"
 
 # Rendering crosses crate and module boundaries on every node, so link-time
 # optimisation is worth 5-20% of render time. Unwinding stays on: a panic must

@@ -21,6 +21,7 @@ from re import search
 from hashlib import sha256
 from base64 import b64encode, b64decode
 from random import randint
+from secrets import token_urlsafe
 from logging import Logger
 from urllib.parse import quote, parse_qsl, urlencode
 
@@ -39,6 +40,10 @@ SG_CERTIFICATIONS = ['SG CLS L1 STAGE2', 'EU CE RED']
 
 SIGNATURE_OFFSET = 53
 AES_KEY_LEN = 16
+# BE-series write handlers expect a form dict. Read encoding leaves '/' in the
+# Base64 ciphertext. insert/remove/reboot used to take that path because only
+# write/save/update counted as writes.
+_READ_OPERATIONS = frozenset(('read', 'load', 'list', 'loadDevice'))
 
 
 class TplinkRouterSG(TplinkBaseRouter):
@@ -70,25 +75,33 @@ class TplinkRouterSG(TplinkBaseRouter):
         # GDPR firmwares over HTTPS reject sign/data and expect a plain form
         # body. Latched for the life of this client after one such rejection.
         self._plain_body = False
+        self._json_reservations = False
 
     def supports(self) -> bool:
         """Check if this router uses the SG encryption scheme.
 
         Certification strings (SG CLS L1 STAGE2 / EU CE RED) are a strong
         positive hint for passive discovery, but some firmwares use the same
-        crypto without those labels (e.g. Archer BE600 US). Always try a real
-        authorize/logout; a wrong scheme fails and the provider moves on.
+        crypto without those labels (e.g. Archer BE600 US). A successful
+        authorize() already identifies the scheme; a wrong scheme fails and
+        the provider moves on.
         """
         if len(self.password) > 125:
             return False
         try:
             self.authorize()
-            self.logout()
-            return True
         except Exception:
-            pass
-
-        return False
+            return False
+        try:
+            self.logout()
+        except Exception:
+            # get_client() returns this instance for a later authorize().
+            # A failed logout must not drop a proven SG login: TplinkRouter
+            # would then claim the same login?form=keys firmware.
+            self._stok = ''
+            self._sysauth = ''
+            self._logged = False
+        return True
 
     def _check_sg_certification(self) -> bool:
         """Check if the router has SG_L1_S2 or CE_RED certification.
@@ -395,6 +408,25 @@ class TplinkRouterSG(TplinkBaseRouter):
         new_path = base if not kept else '{}?{}'.format(base, urlencode(kept))
         return new_path, urlencode(body_params)
 
+    @staticmethod
+    def _operation_from_request(path: str, data: str) -> str | None:
+        """Body operation wins. After merge a duplicated value may remain only on the path."""
+        for source in (data, path.partition('?')[2]):
+            if not source:
+                continue
+            operation = dict(parse_qsl(source, keep_blank_values=True)).get('operation')
+            if operation:
+                return operation
+        return None
+
+    @staticmethod
+    def _response_excerpt(response) -> str:
+        text = response.text[:200] if getattr(response, 'text', None) else ''
+        status = getattr(response, 'status_code', None)
+        if isinstance(status, int):
+            return 'HTTP {} {}'.format(status, text).strip()
+        return text
+
     def _request_plain(self, path: str, data: str,
                        ignore_response: bool = False,
                        ignore_errors: bool = False) -> dict | None:
@@ -413,7 +445,7 @@ class TplinkRouterSG(TplinkBaseRouter):
             resp = response.json()
         except Exception as error:
             message = ('TplinkRouterSG - Unknown response - {}; Request {} - Response {}'
-                       .format(error, path, response.text[:200] if response.text else ''))
+                       .format(error, path, self._response_excerpt(response)))
             if self._logger:
                 self._logger.debug(message)
             raise ClientError(message)
@@ -426,7 +458,7 @@ class TplinkRouterSG(TplinkBaseRouter):
         if ignore_errors:
             return resp
         message = ('TplinkRouterSG - Response with error; Request {} - Response {}'
-                   .format(path, response.text[:200] if response.text else ''))
+                   .format(path, self._response_excerpt(response)))
         if self._logger:
             self._logger.debug(message)
         raise ClientError(message)
@@ -445,9 +477,26 @@ class TplinkRouterSG(TplinkBaseRouter):
         if self._plain_body:
             return self._request_plain(path, data, ignore_response, ignore_errors)
 
-        is_write = 'operation=write' in data or 'operation=save' in data or 'operation=update' in data
         path, data = self._merge_path_and_body_params(path, data)
+        # Decide after the merge: a duplicated operation can remain only in the query.
+        operation = self._operation_from_request(path, data)
+        is_write = bool(operation) and operation not in _READ_OPERATIONS
 
+        return self._request_encrypted(path, data, 'form' if is_write else 'query', ignore_response, ignore_errors)
+
+    def _request_json(self, path: str, payload: dict) -> dict | None:
+        """Send ``payload`` as JSON inside a JSON envelope.
+
+        The BE550 v2.0 web UI does this for the endpoints it calls with a ``/v2`` prefix. The
+        prefix only selects the encoding and is removed before sending, so it is not part of ``path``.
+        """
+        if self._logged is False:
+            raise Exception('Not authorised')
+        return self._request_encrypted(path, json.dumps(payload, separators=(',', ':')), 'json')
+
+    def _request_encrypted(self, path: str, data: str, encoding: str,
+                           ignore_response: bool = False,
+                           ignore_errors: bool = False) -> dict | None:
         encrypted_data = self._aes_encrypt(data)
 
         # HMAC is keyed from SHA256 of the ciphertext, not the login password hash.
@@ -458,7 +507,10 @@ class TplinkRouterSG(TplinkBaseRouter):
         url = '{}/cgi-bin/luci/;stok={}/{}'.format(self.host, self._stok, path)
 
         hdrs = self._headers_request.copy()
-        if is_write:
+        if encoding == 'json':
+            body = json.dumps({'sign': sign, 'data': encrypted_data})
+            hdrs['Content-Type'] = 'application/json'
+        elif encoding == 'form':
             body = {'sign': sign, 'data': encrypted_data}
             hdrs['Content-Type'] = 'application/x-www-form-urlencoded'
         else:
@@ -505,7 +557,7 @@ class TplinkRouterSG(TplinkBaseRouter):
             raise
         except Exception as e:
             error = ('TplinkRouterSG - Unknown response - {}; Request {} - Response {}'
-                     .format(e, path, response.text[:200] if response.text else ''))
+                     .format(e, path, self._response_excerpt(response)))
             if decrypted_text:
                 error += ' Decrypted response - {}'.format(decrypted_text)
             elif isinstance(resp, dict) and resp.get('data'):
@@ -521,10 +573,42 @@ class TplinkRouterSG(TplinkBaseRouter):
             raise ClientError(error)
 
         error = ('TplinkRouterSG - Response with error; Request {} - Response {}'
-                 .format(path, response.text[:200] if response.text else ''))
+                 .format(path, self._response_excerpt(response)))
         if self._logger:
             self._logger.debug(error)
         raise ClientError(error)
+
+    def _accepts_json(self, path: str) -> bool:
+        """Probe with a read, so a firmware that only knows forms never gets a JSON write."""
+        try:
+            table = self._request_json(path, {'operation': 'load'})
+        except SessionExpired:
+            raise
+        except ClientError:
+            return False
+        # Same empty-table shapes as reservation load: [] / {} / {"list": [...]}.
+        # {} is an empty table on some firmware, not a JSON refusal.
+        try:
+            self._as_list(table, 'list', 'IPv4 reservation')
+        except ClientError:
+            return False
+        return True
+
+    def _insert_ipv4_reservation(self, path: str, row: dict) -> None:
+        """Archer BE550 v2.0 (1.3.3) answers a form insert with HTTP 500 and stores nothing.
+
+        Only a yes from the probe is remembered. A passing router error can look like a refusal,
+        and remembering it would keep a BE550 on the form until the client is recreated.
+        """
+        if self._plain_body:
+            return super()._insert_ipv4_reservation(path, row)
+        if not self._json_reservations and not self._accepts_json(path):
+            return super()._insert_ipv4_reservation(path, row)
+        self._json_reservations = True
+        # The web UI generates the key and the router stores it with the row.
+        new = {'key': token_urlsafe(16)[:21], 'hostname': row['hostname'], 'ip': row['ip'],
+               'mac': row['mac'], 'enable': row['enable']}
+        self._request_json(path, {'operation': 'insert', 'new': [new], 'index': 0})
 
     def _is_valid_response(self, data: dict) -> bool:
         return 'success' in data and data['success']

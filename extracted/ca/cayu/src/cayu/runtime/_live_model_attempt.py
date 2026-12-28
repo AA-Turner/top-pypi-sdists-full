@@ -60,6 +60,7 @@ from cayu.providers._http import (
     bind_provider_error_workload_redactor,
     reset_provider_error_workload_redactor,
 )
+from cayu.providers._retry_codes import policy_retryable_error_code
 from cayu.providers._stream_cleanup import _LocalHttpCleanupObserver
 from cayu.providers.base import (
     EXACT_MODEL_STREAM_RECOVERY_DISPOSITION,
@@ -1413,6 +1414,7 @@ class LiveModelAttempt:
                             and provider_error.retryable is None
                         ),
                         elapsed_s=None if retry_elapsed_s is None else retry_elapsed_s(),
+                        error_code=policy_retryable_error_code(provider_error),
                     )
                     stream_retry_decision = bound_retry_decision(stream_retry_decision)
 
@@ -2053,6 +2055,7 @@ class LiveModelAttempt:
                             self._structured_output_checks,
                             tool_calls=step_result.tool_calls,
                             spec=structured_output,
+                            session=session,
                         )
                 except (SessionInterruptedByRequest, asyncio.CancelledError) as exc:
                     terminal_failure = exc

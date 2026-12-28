@@ -27,6 +27,7 @@ __all__ = (
     "ArtifactTypeType",
     "AuthenticationProviderTypeType",
     "CleanUpStrategyType",
+    "CodeRemediationJobStatusType",
     "CodeRemediationStrategyType",
     "CodeRemediationTaskStatusType",
     "ConfidenceLevelType",
@@ -110,17 +111,22 @@ AuthenticationProviderTypeType = Literal[
     "AWS_IAM_ROLE", "AWS_INTERNAL", "AWS_LAMBDA", "SECRETS_MANAGER"
 ]
 CleanUpStrategyType = Literal["BEST_EFFORT_DELETE", "RETAIN_ALL"]
+CodeRemediationJobStatusType = Literal[
+    "COMPLETED", "FAILED", "IN_PROGRESS", "NO_CHANGE_REQUIRED", "UNKNOWN"
+]
 CodeRemediationStrategyType = Literal["AUTOMATIC", "DISABLED"]
 CodeRemediationTaskStatusType = Literal["COMPLETED", "FAILED", "IN_PROGRESS"]
 ConfidenceLevelType = Literal["FALSE_POSITIVE", "HIGH", "LOW", "MEDIUM", "UNCONFIRMED"]
 ContextTypeType = Literal["CLIENT_ERROR", "ERROR", "INFO", "WARNING"]
 DNSRecordTypeType = Literal["TXT"]
 DomainVerificationMethodType = Literal["DNS_TXT", "HTTP_ROUTE", "PRIVATE_VPC"]
-ErrorCodeType = Literal["CLIENT_ERROR", "INTERNAL_ERROR", "STOPPED_BY_USER"]
+ErrorCodeType = Literal["CLIENT_ERROR", "INTERNAL_ERROR", "PAUSED_BY_USER", "STOPPED_BY_USER"]
 FindingStatusType = Literal["ACCEPTED", "ACTIVE", "FALSE_POSITIVE", "RESOLVED"]
 GitLabTokenTypeType = Literal["GROUP", "PERSONAL"]
 IpAddressTypeType = Literal["DUAL_STACK", "IPV4", "IPV6"]
-JobStatusType = Literal["COMPLETED", "FAILED", "IN_PROGRESS", "STOPPED", "STOPPING"]
+JobStatusType = Literal[
+    "COMPLETED", "FAILED", "IN_PROGRESS", "PAUSED", "PAUSING", "STOPPED", "STOPPING"
+]
 JobTypeType = Literal["CICD", "FULL", "REVALIDATION"]
 ListActorMessagesPaginatorName = Literal["list_actor_messages"]
 ListAgentSpacesPaginatorName = Literal["list_agent_spaces"]
@@ -147,8 +153,8 @@ ListThreatModelsPaginatorName = Literal["list_threat_models"]
 ListThreatsPaginatorName = Literal["list_threats"]
 LogTypeType = Literal["CLOUDWATCH"]
 ManagementTypeType = Literal["AWS_MANAGED", "CUSTOMER_MANAGED"]
-MembershipTypeFilterType = Literal["ALL", "USER"]
-MembershipTypeType = Literal["USER"]
+MembershipTypeFilterType = Literal["ALL", "GROUP", "USER"]
+MembershipTypeType = Literal["GROUP", "USER"]
 NetworkTrafficRuleEffectType = Literal["ALLOW", "DENY"]
 NetworkTrafficRuleTypeType = Literal["URL"]
 PrivateConnectionStatusType = Literal[
@@ -224,22 +230,28 @@ ValidationStatusType = Literal[
 WebhookActionType = Literal["CREATE_IF_ABSENT", "ROTATE"]
 SecurityAgentServiceName = Literal["securityagent"]
 ServiceName = Literal[
+    "abuse-signal",
     "accessanalyzer",
     "account",
     "account-access",
+    "account-access-runtime",
     "acm",
     "acm-pca",
+    "agent-discovery",
     "agent-registry",
     "agent-registry-control",
     "aiops",
     "amp",
     "amplify",
     "amplifybackend",
+    "amplifygen3",
     "amplifyuibuilder",
     "apigateway",
     "apigatewaymanagementapi",
     "apigatewayv2",
+    "apiportal",
     "appconfig",
+    "appconfigcloudextension",
     "appconfigdata",
     "appfabric",
     "appflow",
@@ -249,18 +261,21 @@ ServiceName = Literal[
     "application-signals",
     "applicationcostprofiler",
     "appmesh",
+    "appmonetization",
     "apprunner",
     "appstream",
     "appsync",
     "arc-region-switch",
     "arc-zonal-shift",
     "artifact",
+    "assurance",
     "athena",
     "auditmanager",
     "autoscaling",
     "autoscaling-plans",
     "b2bi",
     "backup",
+    "backup-external",
     "backup-gateway",
     "backupsearch",
     "batch",
@@ -293,6 +308,7 @@ ServiceName = Literal[
     "cloud9",
     "cloudcontrol",
     "clouddirectory",
+    "cloudextensions",
     "cloudformation",
     "cloudfront",
     "cloudfront-keyvaluestore",
@@ -331,9 +347,14 @@ ServiceName = Literal[
     "connectcases",
     "connecthealth",
     "connectparticipant",
+    "connectscheduling",
+    "context",
+    "continuum",
     "controlcatalog",
     "controltower",
     "cost-optimization-hub",
+    "credentialbroker",
+    "credentialbroker-control",
     "cur",
     "customer-profiles",
     "databrew",
@@ -371,6 +392,7 @@ ServiceName = Literal[
     "elasticache",
     "elasticbeanstalk",
     "elb",
+    "elb-proxy",
     "elbv2",
     "elementalinference",
     "emr",
@@ -514,17 +536,21 @@ ServiceName = Literal[
     "odb",
     "omics",
     "opensearch",
+    "opensearchmemory",
     "opensearchserverless",
     "organizations",
     "osis",
     "outposts",
     "partnercentral-account",
+    "partnercentral-analytics",
     "partnercentral-benefits",
     "partnercentral-channel",
+    "partnercentral-marketing",
     "partnercentral-revenue-measurement",
     "partnercentral-selling",
     "payment-cryptography",
     "payment-cryptography-data",
+    "payments",
     "pca-connector-ad",
     "pca-connector-scep",
     "pcs",
@@ -580,7 +606,9 @@ ServiceName = Literal[
     "sagemaker-a2i-runtime",
     "sagemaker-edge",
     "sagemaker-featurestore-runtime",
+    "sagemaker-gateway-runtime",
     "sagemaker-geospatial",
+    "sagemaker-inference-router-runtime",
     "sagemaker-metrics",
     "sagemaker-runtime",
     "sagemakerjobruntime",
@@ -620,6 +648,7 @@ ServiceName = Literal[
     "sso",
     "sso-admin",
     "sso-oidc",
+    "startups",
     "stepfunctions",
     "storagegateway",
     "sts",

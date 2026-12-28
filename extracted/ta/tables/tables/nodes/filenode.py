@@ -21,6 +21,7 @@ See :ref:`filenode_usersguide` for instructions on use.
 import io
 import os
 import re
+import operator
 import warnings
 from pathlib import Path
 
@@ -39,11 +40,11 @@ class RawPyTablesIO(io.RawIOBase):
     """Base class for raw binary I/O on HDF5 files using PyTables."""
 
     # A lambda to turn a size into a shape, for each version.
-    _size_to_shape = [
+    _size_to_shape = (
         None,
         lambda n: (n, 1),
         lambda m: (m,),
-    ]
+    )
 
     def __init__(self, node, mode=None):
         super().__init__()
@@ -96,8 +97,8 @@ class RawPyTablesIO(io.RawIOBase):
             pos = pos.__index__()
         # except AttributeError as err:
         #     raise TypeError("an integer is required") from err
-        except AttributeError:
-            raise TypeError("an integer is required")
+        except AttributeError as exc:
+            raise TypeError("an integer is required") from exc
         if whence == 0:
             if pos < 0:
                 raise ValueError(f"negative seek position {pos!r}")
@@ -138,9 +139,10 @@ class RawPyTablesIO(io.RawIOBase):
         This method has no effect if the file is already closed.
 
         """
-        if not self.closed:
-            if getattr(self._node, "_v_file", None) is None:
-                warnings.warn("host PyTables file is already closed!")
+        if not self.closed and getattr(self._node, "_v_file", None) is None:
+            warnings.warn(
+                "host PyTables file is already closed!", stacklevel=2
+            )
 
         try:
             super().close()
@@ -162,7 +164,7 @@ class RawPyTablesIO(io.RawIOBase):
         """Truncate file to size bytes.
 
         Size defaults to the current IO position as reported by tell().
-        Return the new size.
+        Return the new size without changing the current stream position.
 
         Currently, this method only makes sense to grow the file node,
         since data can not be rewritten nor deleted.
@@ -173,14 +175,16 @@ class RawPyTablesIO(io.RawIOBase):
 
         if pos is None:
             pos = self._pos
-        elif pos < 0:
+        else:
+            pos = operator.index(pos)
+        if pos < 0:
             raise ValueError(f"negative truncate position {pos!r}")
 
         if pos < self._node.nrows:
             raise OSError("truncating is only allowed for growing a file")
         self._append_zeros(pos - self._node.nrows)
 
-        return self.seek(pos)
+        return pos
 
     # def readable(self) -> bool:
     def readable(self):
@@ -216,21 +220,16 @@ class RawPyTablesIO(io.RawIOBase):
         if self._pos >= self._node.nrows:
             return 0
 
+        # Count bytes, not items: the buffer may hold multi-byte items.
+        b = memoryview(b).cast("B")
         n = len(b)
         start = self._pos
         stop = self._pos + n
-
-        # XXX optimized path
-        # if stop <= self._node.nrows and isinstance(b, np.ndarray):
-        #     self._node.read(start, stop, out=b)
-        #     self._pos += n
-        #     return n
 
         if stop > self._node.nrows:
             stop = self._node.nrows
             n = stop - start
 
-        # XXX This ought to work with anything that supports the buffer API
         b[:n] = self._node.read(start, stop).tobytes()
 
         self._pos += n
@@ -241,7 +240,8 @@ class RawPyTablesIO(io.RawIOBase):
     def readline(self, limit=-1):
         r"""Read and return a line from the stream.
 
-        If limit is specified, at most limit bytes will be read.
+        If limit is specified, at most limit bytes will be read.  A
+        negative limit or None means no limit.
 
         The line terminator is always ``\\n`` for binary files; for text
         files, the newlines argument to open can be used to select the line
@@ -251,9 +251,13 @@ class RawPyTablesIO(io.RawIOBase):
         self._check_closed()
         self._checkReadable()
 
+        if limit is None:
+            limit = -1
+        elif limit == 0:
+            return b""
+
         chunksize = self._node.chunkshape[0] if self._node.chunkshape else -1
 
-        # XXX: check
         lsep = b"\n"
         lseplen = len(lsep)
 
@@ -331,6 +335,8 @@ class RawPyTablesIO(io.RawIOBase):
         if isinstance(b, str):
             raise TypeError("can't write str to binary stream")
 
+        # Count bytes, not items: the buffer may hold multi-byte items.
+        b = memoryview(b).cast("B")
         n = len(b)
         if n == 0:
             return 0
@@ -372,11 +378,11 @@ class RawPyTablesIO(io.RawIOBase):
 
     def _check_mode(self, mode):
         if not isinstance(mode, str):
-            raise TypeError("invalid mode: %r" % mode)
+            raise TypeError(f"invalid mode: {mode!r}")
 
         modes = set(mode)
         if modes - set("arwb+tU") or len(mode) > len(modes):
-            raise ValueError("invalid mode: %r" % mode)
+            raise ValueError(f"invalid mode: {mode!r}")
 
         reading = "r" in modes
         writing = "w" in modes
@@ -400,14 +406,6 @@ class RawPyTablesIO(io.RawIOBase):
             raise ValueError("must have exactly one of read/write/append mode")
 
     def _cross_check_mode(self, mode, h5filemode):
-        # XXX: check
-        # readable = bool('r' in mode or '+' in mode)
-        # h5readable = bool('r' in h5filemode or '+' in h5filemode)
-        #
-        # if readable and not h5readable:
-        #     raise ValueError("RawPyTablesIO can't be open in read mode if "
-        #                      "the underlying hdf5 file is not readable")
-
         writable = bool("w" in mode or "a" in mode or "+" in mode)
         h5writable = bool(
             "w" in h5filemode or "a" in h5filemode or "+" in h5filemode
@@ -450,7 +448,6 @@ class RawPyTablesIO(io.RawIOBase):
         if size == 0:
             return
 
-        # XXX This may be redone to avoid a potentially large in-memory array.
         self._node.append(
             np.zeros(dtype=self._vtype, shape=self._vshape(size))
         )
@@ -560,19 +557,19 @@ class RAFileNode(FileNodeMixin, RawPyTablesIO):
     """
 
     # The atom representing a byte in the array, for each version.
-    _byte_shape = [
+    _byte_shape = (
         None,
         (0, 1),
         (0,),
-    ]
+    )
 
-    __allowed_init_kwargs = [
+    __allowed_init_kwargs = (
         "where",
         "name",
         "title",
         "filters",
         "expectedsize",
-    ]
+    )
 
     def __init__(self, node, h5file, **kwargs):
         if node is not None:
@@ -585,7 +582,7 @@ class RAFileNode(FileNodeMixin, RawPyTablesIO):
             for kwarg in kwargs:
                 if kwarg not in self.__allowed_init_kwargs:
                     raise TypeError(
-                        "%s keyword argument is not allowed" % repr(kwarg)
+                        f"{kwarg!r} keyword argument is not allowed"
                     )
 
             # Turn 'expectedsize' into 'expectedrows'.
@@ -657,10 +654,9 @@ def open_node(node, mode="r"):
     """
     if mode == "r":
         return ROFileNode(node)
-    elif mode == "a+":
+    if mode == "a+":
         return RAFileNode(node, None)
-    else:
-        raise OSError(f"invalid mode: {mode}")
+    raise OSError(f"invalid mode: {mode}")
 
 
 def save_to_filenode(
@@ -783,7 +779,8 @@ def read_from_filenode(
       written to.  If *filename* points to a directory or ends with
       ``/`` (``\`` on Windows), the filename will be set to the
       *_filename* (if present; otherwise the *name*) attribute of the
-      read filenode.
+      read filenode.  A ``ValueError`` is raised if that name is not a
+      plain file name (e.g. it contains a directory component).
 
     where, name
       Location of the filenode where the data shall be read from.  If
@@ -795,7 +792,7 @@ def read_from_filenode(
       *filename* shall be overwritten.
 
     create_target
-      Whether or not the folder hierarchy needed to accomodate the
+      Whether or not the folder hierarchy needed to accommodate the
       given target ``filename`` will be created.
 
     """
@@ -805,7 +802,7 @@ def read_from_filenode(
     f = tb.File(h5file, "r") if new_h5file else h5file
     try:
         fnode = open_node(f.get_node(where=where, name=name))
-    except tb.NoSuchNodeError:
+    except tb.NoSuchNodeError as exc:
         fnode = None
         for n in f.walk_nodes(where=where, classname="EArray"):
             if n.attrs._filename == name:
@@ -814,16 +811,26 @@ def read_from_filenode(
         if fnode is None:
             f.close()
             raise tb.NoSuchNodeError(
-                "A filenode '%s' cannot be found at " "'%s'" % (name, where)
-            )
+                f"A filenode '{name}' cannot be found at '{where}'"
+            ) from exc
 
     # guess output filename if necessary
-    # TODO: pathlib.Path strips trailing slash automatically :-(
+    # NOTE: pathlib.Path strips trailing slash automatically :-(
     if path.is_dir() or filename.endswith(os.path.sep):
-        try:
-            path = path / fnode.node.attrs._filename
-        except Exception:
-            path = path / fnode.node.name
+        if hasattr(fnode.node.attrs, "_filename"):
+            outname = fnode.node.attrs._filename
+        else:
+            outname = fnode.node.name
+        # The name comes from the HDF5 file being read, so only accept a
+        # plain file name to keep the output inside the target directory.
+        if outname in ("", ".", "..") or Path(outname).name != outname:
+            fnode.close()
+            if new_h5file:
+                f.close()
+            raise ValueError(
+                f"The stored file name '{outname}' is not a plain file name"
+            )
+        path = path / outname
 
     if os.access(path, os.R_OK) and not overwrite:
         if new_h5file:
@@ -837,7 +844,7 @@ def read_from_filenode(
     if not os.access(path.parent, os.W_OK):
         if new_h5file:
             f.close()
-        raise OSError("The file '%s' cannot be written to" % filename)
+        raise OSError(f"The file '{filename}' cannot be written to")
 
     # read data from filenode
     data = fnode.read()

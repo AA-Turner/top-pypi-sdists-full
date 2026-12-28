@@ -1,6 +1,7 @@
 from itertools import accumulate
 
 import aerosandbox.numpy as np
+from aerosandbox.numpy import _dual
 from aerosandbox.aerodynamics.aero_3D.aero_buildup_submodels.wing_wake import (
     WingWake,
     interpolation_matrix,
@@ -118,7 +119,7 @@ class WingStrips:
 
         self.AR_equal = repeat_wing_property("AR_equal")
         self.AR_opposite = repeat_wing_property("AR_opposite")
-        self.sweep = repeat_wing_property("sweep")
+        self.sweep_deg = repeat_wing_property("sweep_deg")
         self.spans_effective = [p["span_effective"] for p in wing_properties]
         self.oswalds_efficiencies = [p["oswalds_efficiency"] for p in wing_properties]
 
@@ -133,7 +134,7 @@ class WingStrips:
             if id(airfoil) not in is_uncambered:
                 is_uncambered[id(airfoil)] = _is_uncambered(airfoil, [])
             if is_uncambered[id(airfoil)] and all(
-                _is_zero(surf.deflection) for surf in row["control_surfaces"]
+                _is_zero(surf.deflection_deg) for surf in row["control_surfaces"]
             ):
                 groups.append(None)
                 continue
@@ -150,7 +151,7 @@ class WingStrips:
                         for a, b in zip(
                             row["control_surfaces"], rows[j]["control_surfaces"]
                         )
-                        for key in ("deflection", "hinge_point", "trailing_edge")
+                        for key in ("deflection_deg", "hinge_point", "trailing_edge")
                     )
                 ):
                     groups.append(group)
@@ -294,11 +295,7 @@ class WingStrips:
         wing_MAC = wing.mean_aerodynamic_chord()
         has_two_halves = wing._has_two_halves()
         end_chords = [wing.xsecs[0].chord, wing.xsecs[-1].chord]
-        if (
-            wing.symmetric
-            or has_two_halves is not False
-            or np.is_casadi_type(end_chords)
-        ):
+        if wing.symmetric or has_two_halves is not False or np.is_symbolic(end_chords):
             wing_taper = wing.taper_ratio()
         else:
             # No end of this wing is the root, so take the wider one: its mirror image, which starts at the other end, has
@@ -311,7 +308,13 @@ class WingStrips:
             np.arcsind((tip[0] - root[0]) / np.linalg.norm(tip - root))
             for root, tip in wing._get_roots_and_tips(wing._get_points(0.25))
         ]
-        wing_sweep = sum(np.fabs(sweep) for sweep in sweeps) / len(sweeps)
+        # The lift slope takes the tangent of this squared, so with one half, its sign may stay: then it is smooth at zero,
+        # also in its second derivatives, which the absolute value would set to zero there.
+        wing_sweep = (
+            sweeps[0]
+            if len(sweeps) == 1
+            else sum(np.fabs(sweep) for sweep in sweeps) / len(sweeps)
+        )
         kink_sweep = sum(sweeps) / len(sweeps) * (wing.symmetric or has_two_halves)
 
         xsec_quarter_chords = [
@@ -428,7 +431,7 @@ class WingStrips:
         oswalds_efficiency = _inviscid_span_efficiency(
             taper_ratio=wing_taper,
             aspect_ratio=aspect_ratio,
-            sweep=kink_sweep,
+            sweep_deg=kink_sweep,
         )
 
         ### Model for the neutral point movement due to lifting-line unsweep near centerline
@@ -458,7 +461,7 @@ class WingStrips:
 
         return {
             "MAC": wing_MAC,
-            "sweep": wing_sweep,
+            "sweep_deg": wing_sweep,
             "span": span,
             "span_effective": span_effective,
             "oswalds_efficiency": oswalds_efficiency,
@@ -509,7 +512,7 @@ class WingStrips:
             / wing["relative_AR_equal"]
             + tall(side) @ wide(side) / wing["relative_AR_opposite"]
         ) / (np.pi * wing["oswalds_efficiency"] * wing["span"] ** 2)
-        if np.is_casadi_type(wing["has_two_halves"]):
+        if np.is_symbolic(wing["has_two_halves"]):
             return [
                 np.where(wing["has_two_halves"], a, b)
                 for a, b in ((two_halves, 0), (0, one_sided))
@@ -522,7 +525,7 @@ def _mirror(surface: ControlSurface) -> ControlSurface:
     if surface.symmetric:
         return surface
     surface = surface.copy()
-    surface.deflection = -surface.deflection
+    surface.deflection_deg = -surface.deflection_deg
     return surface
 
 
@@ -563,15 +566,24 @@ def _get_widths(y) -> list:
 
 
 def _is_zero(x) -> bool:
-    """Return whether a number, or all of an array, is known to be zero. For optimization variables, this is False."""
-    return x.is_zero() if np.is_casadi_type(x) else bool(np.all(x == 0))
+    """
+    Return whether a number, or all of an array, is known to be zero. For optimization variables, and for numbers with
+    derivatives (see `aerosandbox.numpy._dual`), this is False.
+    """
+    if _dual.contains(x):
+        return False
+    return x.is_zero() if np.is_symbolic(x) else bool(np.all(x == 0))
 
 
 def _are_equal(a, b) -> bool:
     """Return whether two objects are known to be equal. For different optimization variables, this is False."""
     if a is b:
         return True
-    if np.is_casadi_type(getattr(a, "__dict__", a)) or np.is_casadi_type(
+    if np.is_symbolic(getattr(a, "__dict__", a)) or np.is_symbolic(
+        getattr(b, "__dict__", b)
+    ):
+        return False
+    if _dual.contains(getattr(a, "__dict__", a)) or _dual.contains(
         getattr(b, "__dict__", b)
     ):
         return False
@@ -581,8 +593,8 @@ def _are_equal(a, b) -> bool:
 def _is_uncambered(airfoil: Airfoil, control_surfaces: list[ControlSurface]) -> bool:
     """Return whether an airfoil is known to have no camber, and no deflected control surfaces."""
     return (
-        all(_is_zero(surf.deflection) for surf in control_surfaces)
-        and not np.is_casadi_type(airfoil.__dict__)
+        all(_is_zero(surf.deflection_deg) for surf in control_surfaces)
+        and not np.is_symbolic(airfoil.__dict__)
         and not _has_own_aerodynamics(airfoil)  # That may have lift anyway
         and np.allclose(airfoil.local_camber(), 0)
     )
@@ -596,13 +608,13 @@ def _is_symmetric(wing: Wing) -> bool:
     """
     if wing.symmetric:
         return all(
-            surf.symmetric or _is_zero(surf.deflection)
+            surf.symmetric or _is_zero(surf.deflection_deg)
             for xsec in wing.xsecs
             for surf in xsec.control_surfaces
         )
     return all(
         _is_zero(xsec.xyz_le[1])
-        and _is_zero(xsec.twist)
+        and _is_zero(xsec.twist_deg)
         and _is_uncambered(xsec.airfoil, xsec.control_surfaces)
         for xsec in wing.xsecs
     )

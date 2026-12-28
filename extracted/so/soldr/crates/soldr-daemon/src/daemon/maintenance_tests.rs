@@ -6,10 +6,6 @@
 use super::*;
 use soldr_core::core::CommandEnvExt as _;
 
-/// Fixture directory shared between the sweep child process and the
-/// probing parent — see [`sweep_never_holds_state_db_across_filesystem_work`].
-pub(super) const FS_BARRIER_DIR_ENV: &str = "SOLDR_TEST_SWEEP_FS_BARRIER_DIR";
-const FS_BARRIER_ROOT_ENV: &str = "SOLDR_TEST_SWEEP_FIXTURE_ROOT";
 const SWEEP_CHILD_TEST: &str = "daemon::maintenance::tests::sweep_fs_phase_child_holds_the_barrier";
 
 #[test]
@@ -48,7 +44,7 @@ fn pressure_uses_capacity_headroom_and_preserves_custom_absolute_config() {
 
 // The child half of the cross-process regression test.
 //
-// Inert unless the parent set [`FS_BARRIER_ROOT_ENV`], so a normal
+// Inert unless the parent set `SOLDR_TEST_SWEEP_FIXTURE_ROOT`, so a normal
 // suite run treats it as a no-op case.
 #[test]
 fn sweep_fs_phase_child_holds_the_barrier() {
@@ -66,7 +62,7 @@ fn sweep_fs_phase_child_holds_the_barrier() {
     let config = paths.load_config().expect("fixture config");
     // Parks in `fs_phase_barrier` for as long as the parent needs, then
     // runs the real delete loop.
-    let outcome = sweep_workspace_targets(&paths, &config, MaintenanceKind::Full);
+    let outcome = sweep_workspace_targets(&paths, &config, MaintenanceKind::Full, &|| false);
     // Handed back out-of-band so the parent can assert the sweep really
     // entered its delete loop rather than no-opping past it.
     if let Some(dir) = soldr_core::core::EnvKey::SoldrTestSweepFsBarrierDir
@@ -82,7 +78,8 @@ fn sweep_fs_phase_child_holds_the_barrier() {
 }
 
 // soldr#2224 acceptance: the daemon's maintenance sweep must not hold
-// `state.sqlite3` across its filesystem phase.
+// SQLite locks (`targets.sqlite3` / `builds.sqlite3` / `events.sqlite3`)
+// across its filesystem phase.
 //
 // A real child process parks at the filesystem-phase barrier while the
 // parent verifies that an independent connection can write. This checks
@@ -185,10 +182,10 @@ fn sweep_never_holds_state_db_across_filesystem_work() {
     // door when the daemon is unreachable: one handle, three ops.
     //
     // The probe's busy timeout is zero, so if the parked sweep held any
-    // lock on state.sqlite3 the writes below fail at once with
-    // SQLITE_BUSY. That proves "it must not wait at all" directly instead
-    // of timing the probe against a wall-clock bound, which a loaded host
-    // exceeds without any lock being held.
+    // write lock on `builds.sqlite3` or `events.sqlite3`, the writes below
+    // fail at once with SQLITE_BUSY. That proves "it must not wait at all"
+    // directly instead of timing the probe against a wall-clock bound, which
+    // a loaded host exceeds without any lock being held.
     let builds_db = crate::cache_lib::builds_db(&paths);
     let result = (|| -> Result<(), String> {
         let handle = db::open_handle(&builds_db).map_err(|e| e.to_string())?;
@@ -572,10 +569,49 @@ fn invalid_config_does_not_disable_independent_collectors() {
     assert!(outcomes.toolchain_store.error.is_none());
 }
 
+#[test]
+fn maintenance_reaps_a_dead_deleters_renamed_tree() {
+    let temp = kernal_api::fs::TemporaryDirectory::new().unwrap();
+    let books = temp.path().join("books");
+    let _env = soldr_core::test_util::ScopedEnv::set(
+        soldr_core::core::EnvKey::SoldrArtifactLeaseDir,
+        &books,
+    );
+    let paths = SoldrPaths::with_root(temp.path().join("owned"));
+    let leftover = temp.path().join("checkout").join(".soldr-deleting-1-0-0");
+    std::fs::create_dir_all(leftover.join("debug")).unwrap();
+    // What a deleter records before it renames.
+    let pending = books.join("v1").join("pending");
+    std::fs::create_dir_all(&pending).unwrap();
+    std::fs::write(
+        pending.join(".soldr-deleting-1-0-0"),
+        leftover.to_str().unwrap(),
+    )
+    .unwrap();
+    let targets_db = crate::cache_lib::targets_db_path(&paths);
+    let telemetry_db = crate::cache_lib::builds_db(&paths);
+    TargetRegistry::open(&targets_db).unwrap();
+    db::ensure_initialized(&telemetry_db).unwrap();
+
+    let outcomes = run_local_components(
+        &paths,
+        &telemetry_db,
+        MaintenanceKind::Full,
+        SystemTime::now(),
+        true,
+        false,
+        false,
+        &ShutdownSignal::default(),
+    );
+
+    assert!(!leftover.exists());
+    assert_eq!(outcomes.trash.items_removed, 1);
+}
+
 fn disk_report(usage_after_bytes: u64) -> EmbeddedDiskMaintenanceReport {
     EmbeddedDiskMaintenanceReport {
-        kind: "full".into(),
-        pressure: "none".into(),
+        kind: crate::zccache_embedded::EmbeddedDiskMaintenanceKind::Full,
+        pressure: crate::zccache_embedded::EmbeddedDiskPressure::None,
         budget_bytes: 100 << 30,
         usage_before_bytes: usage_after_bytes,
         usage_after_bytes,
@@ -807,16 +843,6 @@ fn full_pass_markers_are_keyed_by_the_embedded_zccache_version() {
     let own = shared.join(zccache::core::config::versioned_subdir());
     assert!(full_marker_path(&paths).starts_with(&own));
     assert!(full_attempt_marker_path(&paths).starts_with(&own));
-}
-
-pub(super) fn store_test_daemon_identity() -> running_process::broker::backend_handle::DaemonProcess
-{
-    let endpoint = running_process::broker::protocol::Endpoint {
-        namespace_id: "shared".into(),
-        path: "soldr-maintenance-store-pass".into(),
-    };
-    running_process::broker::backend_handle::DaemonProcess::current_process(endpoint, Some(30))
-        .expect("current-process identity")
 }
 
 /// Age every entry under `root`, directories included, so the retired-store
@@ -1146,7 +1172,8 @@ const FORCED_PRESSURE_BUDGET_BYTES: u64 = 1;
 fn retired_store_reclaimed(status: &MaintenanceStatus, volume: &Path) -> bool {
     let report = status.zccache.as_ref().expect("store pass report");
     assert_ne!(
-        report.pressure, "none",
+        report.pressure,
+        crate::zccache_embedded::EmbeddedDiskPressure::None,
         "forced budget must give store pressure: {status:?}"
     );
     assert_eq!(
@@ -1159,267 +1186,5 @@ fn retired_store_reclaimed(status: &MaintenanceStatus, volume: &Path) -> bool {
         || !crate::zccache_embedded::retired_store_tests::volume_proves_exclusive_extents(volume)
 }
 
-fn count_store_objects(store: &Path) -> usize {
-    let Ok(shards) = std::fs::read_dir(store.join("objects")) else {
-        return 0;
-    };
-    shards
-        .flatten()
-        .filter_map(|shard| std::fs::read_dir(shard.path()).ok())
-        .map(|entries| entries.flatten().count())
-        .sum()
-}
-
-fn same_inode(a: &Path, b: &Path) -> bool {
-    let ma = std::fs::metadata(a).expect("metadata a");
-    let mb = std::fs::metadata(b).expect("metadata b");
-    match (
-        crate::platform::fs::identity::hardlink_identity(&ma),
-        crate::platform::fs::identity::hardlink_identity(&mb),
-    ) {
-        (Some(a), Some(b)) => a.dev == b.dev && a.index == b.index,
-        _ => false,
-    }
-}
-
-fn write_toolchain_file(home: &Path, toolchain: &str, rel: &str, bytes: &[u8]) -> PathBuf {
-    let path = home.join("toolchains").join(toolchain).join(rel);
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).expect("toolchain parent dir");
-    }
-    std::fs::write(&path, bytes).expect("write toolchain file");
-    path
-}
-
-/// soldr#4518: legacy maintenance-status-v1.json files written before the
-/// `toolchain_store` field existed still deserialize cleanly.
-#[test]
-fn old_status_json_without_toolchain_store_deserializes() {
-    let mut legacy = serde_json::to_value(completed_pass(100, 1 << 30)).expect("encode");
-    let object = legacy.as_object_mut().expect("status object");
-    assert!(
-        object.remove("toolchain_store").is_some(),
-        "toolchain_store must be serialized"
-    );
-    let decoded: MaintenanceStatus = serde_json::from_value(legacy).expect("old status decodes");
-    assert_eq!(decoded.toolchain_store, ComponentOutcome::default());
-}
-
-/// soldr#4518: backfill links duplicate toolchain files into
-/// `paths.toolchain_store`, throttles subsequent runs within 24h unless forced,
-/// and drops unreferenced `nlink == 1` objects after a toolchain is deleted.
-#[test]
-fn toolchain_backfill_links_duplicates_throttles_and_gcs_unreferenced_objects() {
-    let temp = kernal_api::fs::TemporaryDirectory::new().expect("tempdir");
-    let paths = SoldrPaths::with_root(temp.path().join("owned"));
-    let managed = paths.root.join("rustup");
-    let shared_payload = vec![0xABu8; 4096];
-    let unique_payload = vec![0xCDu8; 2048];
-
-    let tc_a_shared = write_toolchain_file(&managed, "tc-a", "bin/rustc", &shared_payload);
-    let _tc_a_unique = write_toolchain_file(&managed, "tc-a", "lib/unique.rlib", &unique_payload);
-    let tc_b_shared = write_toolchain_file(&managed, "tc-b", "bin/rustc", &shared_payload);
-
-    let t0 = UNIX_EPOCH + Duration::from_secs(10 * 24 * 60 * 60);
-    assert!(toolchain_backfill::is_due(&paths, t0));
-
-    // Pass 1: initial backfill links duplicates and writes the throttle marker.
-    let first = toolchain_backfill::run_if_due(&paths, t0, false, &|| false);
-    assert_eq!(first.error, None);
-    assert_eq!(first.items_removed, 1);
-    assert_eq!(first.bytes_reclaimed, shared_payload.len() as u64);
-    assert!(same_inode(&tc_a_shared, &tc_b_shared));
-    assert_eq!(count_store_objects(&paths.toolchain_store), 2);
-    assert_eq!(toolchain_backfill::read_last_backfill(&paths), Some(t0));
-    assert!(toolchain_backfill::marker_path(&paths).is_file());
-
-    // Pass 2: within 24h throttle window -> skipped with zero work.
-    let t1 = t0 + Duration::from_secs(60 * 60);
-    let tc_c_shared = write_toolchain_file(&managed, "tc-c", "bin/rustc", &shared_payload);
-    assert!(!toolchain_backfill::is_due(&paths, t1));
-    let throttled = toolchain_backfill::run_if_due(&paths, t1, false, &|| false);
-    assert_eq!(throttled, ComponentOutcome::default());
-    assert!(!same_inode(&tc_b_shared, &tc_c_shared));
-    assert_eq!(toolchain_backfill::read_last_backfill(&paths), Some(t0));
-
-    // Pass 3: forced run (manual maintenance) bypasses the throttle window.
-    let forced = toolchain_backfill::run_if_due(&paths, t1, true, &|| false);
-    assert_eq!(forced.error, None);
-    assert_eq!(forced.items_removed, 1);
-    assert_eq!(forced.bytes_reclaimed, shared_payload.len() as u64);
-    assert!(same_inode(&tc_b_shared, &tc_c_shared));
-    assert_eq!(toolchain_backfill::read_last_backfill(&paths), Some(t1));
-
-    // Pass 4: deleting tc-a leaves `unique.rlib` unreferenced (nlink == 1);
-    // once overdue (24h later), GC removes it and keeps the shared object.
-    std::fs::remove_dir_all(managed.join("toolchains/tc-a")).expect("delete tc-a");
-    let t2 = t1 + toolchain_backfill::TOOLCHAIN_BACKFILL_INTERVAL;
-    assert!(toolchain_backfill::is_due(&paths, t2));
-    let gc = toolchain_backfill::run_if_due(&paths, t2, false, &|| false);
-    assert_eq!(gc.error, None);
-    assert_eq!(gc.items_removed, 1);
-    assert_eq!(gc.bytes_reclaimed, unique_payload.len() as u64);
-    assert_eq!(count_store_objects(&paths.toolchain_store), 1);
-    assert!(same_inode(&tc_b_shared, &tc_c_shared));
-    assert_eq!(toolchain_backfill::read_last_backfill(&paths), Some(t2));
-}
-
-#[test]
-fn toolchain_backfill_stops_cooperatively_on_shutdown_without_recording_marker() {
-    let temp = kernal_api::fs::TemporaryDirectory::new().expect("tempdir");
-    let paths = SoldrPaths::with_root(temp.path().join("owned"));
-    let managed = paths.root.join("rustup");
-    write_toolchain_file(&managed, "tc-a", "bin/rustc", b"rustc-payload");
-    let t0 = UNIX_EPOCH + Duration::from_secs(10 * 24 * 60 * 60);
-
-    let outcome = toolchain_backfill::run_if_due(&paths, t0, false, &|| true);
-    assert_eq!(outcome, ComponentOutcome::default());
-    assert_eq!(count_store_objects(&paths.toolchain_store), 0);
-    assert_eq!(toolchain_backfill::read_last_backfill(&paths), None);
-}
-
-/// soldr#4518: cross-home backfill deduplicates identical files shared between
-/// two rustup homes (e.g. host caller home and managed `<root>/rustup`) and GCs
-/// objects once all referencing toolchains are gone.
-#[test]
-fn toolchain_backfill_dedupes_across_multiple_homes() {
-    let temp = kernal_api::fs::TemporaryDirectory::new().expect("tempdir");
-    let store = temp.path().join("toolchain-store");
-    let caller_home = temp.path().join("caller-rustup");
-    let managed_home = temp.path().join("managed-rustup");
-    let payload = vec![0x5Au8; 8192];
-
-    let caller_file = write_toolchain_file(&caller_home, "nightly", "bin/rustc", &payload);
-    let managed_file = write_toolchain_file(&managed_home, "nightly", "bin/rustc", &payload);
-
-    let homes = vec![caller_home.clone(), managed_home.clone()];
-    let outcome = toolchain_backfill::run_for_homes(&store, &homes);
-    assert_eq!(outcome.error, None);
-    assert_eq!(outcome.items_removed, 1);
-    assert_eq!(outcome.bytes_reclaimed, payload.len() as u64);
-    assert!(same_inode(&caller_file, &managed_file));
-    assert_eq!(count_store_objects(&store), 1);
-
-    // Deleting one home still leaves the other linked (nlink == 2).
-    std::fs::remove_dir_all(&caller_home).expect("remove caller home");
-    let after_one = toolchain_backfill::run_for_homes(&store, &homes);
-    assert_eq!(after_one, ComponentOutcome::default());
-    assert_eq!(count_store_objects(&store), 1);
-
-    // Deleting the remaining home drops the unreferenced object (nlink == 1).
-    std::fs::remove_dir_all(&managed_home).expect("remove managed home");
-    let after_both = toolchain_backfill::run_for_homes(&store, &homes);
-    assert_eq!(after_both.error, None);
-    assert_eq!(after_both.items_removed, 1);
-    assert_eq!(after_both.bytes_reclaimed, payload.len() as u64);
-    assert_eq!(count_store_objects(&store), 0);
-}
-
-/// soldr#4518: synthetic `SoldrPaths::with_root(...)` roots (including scoped
-/// ones) never include the host's real `~/.rustup`, while host-anchored stores
-/// do.
-#[test]
-fn toolchain_backfill_isolates_synthetic_roots_from_host_rustup_home() {
-    let temp = kernal_api::fs::TemporaryDirectory::new().expect("tempdir");
-    let synthetic = SoldrPaths::with_root(temp.path().join("owned"));
-    assert!(
-        !toolchain_backfill::should_include_caller_home(&synthetic),
-        "synthetic test roots must never scan host ~/.rustup"
-    );
-    let scope = crate::core::ScopeId::sanitize("test-scope").expect("scope id");
-    let scoped_synthetic = synthetic.scoped(&scope);
-    assert!(
-        !toolchain_backfill::should_include_caller_home(&scoped_synthetic),
-        "scoped synthetic test roots must never scan host ~/.rustup"
-    );
-
-    let mut host_anchored = SoldrPaths::with_root(temp.path().join("alt-cache"));
-    host_anchored.toolchain_store = temp.path().join("shared-host-store");
-    assert!(
-        toolchain_backfill::should_include_caller_home(&host_anchored),
-        "roots anchored to an external/host toolchain store include caller home"
-    );
-
-    let managed = synthetic.root.join("rustup");
-    write_toolchain_file(&managed, "stable", "bin/rustc", b"binary");
-    let homes = toolchain_backfill::rustup_homes_for_backfill(&synthetic, false);
-    assert_eq!(homes, vec![managed]);
-}
-
-/// soldr#4518: backfill + unreferenced object GC runs both while a build holds
-/// the root lease (build-safe `run_store_pass`) and in normal unleased passes,
-/// strictly isolated to the synthetic root's own `rustup` and `toolchain-store`.
-#[test]
-fn run_once_performs_build_safe_isolated_toolchain_backfill_and_gc() {
-    let runtime = kernal_api::rt::tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(2)
-        .enable_all()
-        .build()
-        .expect("runtime");
-    runtime.block_on(async {
-        let temp = kernal_api::fs::TemporaryDirectory::new().expect("tempdir");
-        let paths = SoldrPaths::with_root(temp.path().join("owned"));
-        std::fs::create_dir_all(&paths.root).expect("root");
-        let managed = paths.root.join("rustup");
-        let payload = vec![0x42u8; 3072];
-        let tc1 = write_toolchain_file(&managed, "tc-1", "bin/rustc", &payload);
-        let tc2 = write_toolchain_file(&managed, "tc-2", "bin/rustc", &payload);
-
-        let service = Arc::new(
-            SoldrZccacheService::start(&paths)
-                .await
-                .expect("start embedded zccache service"),
-        );
-        let context = MaintenanceContext {
-            paths: paths.clone(),
-            db_path: crate::cache_lib::builds_db(&paths),
-            compile_service: Arc::clone(&service),
-            shutdown: Arc::new(ShutdownSignal::default()),
-            activity: MaintenanceActivity::default(),
-        };
-
-        let t0 = UNIX_EPOCH + Duration::from_secs(20 * 24 * 60 * 60);
-        // 1. With an active build holding the root lease, the build-safe store
-        //    pass still runs toolchain backfill and stays isolated to `<root>`.
-        let build = crate::cache_lib::build_active::BuildActivityLease::acquire(&paths, 11)
-            .expect("build lease");
-        let deferred = run_once(&context, MaintenanceKind::Pressure, t0).await;
-        assert_eq!(deferred.deferred_reason.as_deref(), Some("build_active"));
-        assert_eq!(deferred.toolchain_store.error, None);
-        assert_eq!(deferred.toolchain_store.items_removed, 1);
-        assert_eq!(
-            deferred.toolchain_store.bytes_reclaimed,
-            payload.len() as u64
-        );
-        assert!(same_inode(&tc1, &tc2));
-        // Only the single object from our temp root exists — host ~/.rustup was
-        // never touched.
-        assert_eq!(count_store_objects(&paths.toolchain_store), 1);
-        drop(build);
-
-        // 2. Normal unleased pass within 24h is throttled.
-        std::fs::remove_dir_all(managed.join("toolchains")).expect("remove toolchains");
-        let t1 = t0 + Duration::from_secs(60 * 60);
-        let throttled = run_once(&context, MaintenanceKind::Pressure, t1).await;
-        assert!(throttled.successful_at_ms.is_some(), "{throttled:?}");
-        assert_eq!(throttled.toolchain_store, ComponentOutcome::default());
-        assert_eq!(count_store_objects(&paths.toolchain_store), 1);
-
-        // 3. Normal unleased pass after 24h runs unreferenced-object GC.
-        let t2 = t0 + toolchain_backfill::TOOLCHAIN_BACKFILL_INTERVAL;
-        let gc = run_once(&context, MaintenanceKind::Full, t2).await;
-        assert!(gc.successful_at_ms.is_some(), "{gc:?}");
-        assert_eq!(gc.toolchain_store.error, None);
-        assert_eq!(gc.toolchain_store.items_removed, 1);
-        assert_eq!(gc.toolchain_store.bytes_reclaimed, payload.len() as u64);
-        assert_eq!(count_store_objects(&paths.toolchain_store), 0);
-
-        drop(context);
-        if let Ok(service) = Arc::try_unwrap(service) {
-            service
-                .shutdown(zccache::embedded::ShutdownMode::Graceful)
-                .await
-                .expect("shutdown");
-        }
-    });
-}
+#[path = "maintenance_shutdown_tests.rs"]
+mod shutdown_tests;

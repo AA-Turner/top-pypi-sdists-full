@@ -10,11 +10,9 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-pub(crate) const RELOCATED_EXE_ENV_VAR: &str = "SOLDR_RELOCATED_EXE";
-
 /// One-hop marker for a first-party soldr-spawns-soldr edge (soldr#2739).
 ///
-/// Distinct from [`RELOCATED_EXE_ENV_VAR`] on purpose. That one is
+/// Distinct from `SOLDR_RELOCATED_EXE` on purpose. That one is
 /// deliberately *persistent* -- `relocation_guard_active` reads it to
 /// avoid relocating a second time -- so it is inherited by every
 /// descendant. Sanctioning the guard on it would exempt the entire
@@ -213,32 +211,39 @@ pub fn ensure_daemon_relocated_for_route_with_version_and_digest(
         return relocate_daemon(paths, daemon_src, service_version, &mut progress, digest);
     }
 
-    let source_scripts = daemon_src.parent().ok_or_else(|| {
-        SoldrError::Other(format!(
-            "failed to determine repaired-wheel scripts directory for {}",
-            daemon_src.display()
-        ))
-    })?;
-    let scripts_name = source_scripts.file_name().ok_or_else(|| {
-        SoldrError::Other(format!(
-            "failed to determine repaired-wheel scripts name for {}",
-            daemon_src.display()
-        ))
-    })?;
-    let package_root = source_scripts.parent().ok_or_else(|| {
-        SoldrError::Other(format!(
-            "failed to determine repaired-wheel package root for {}",
-            daemon_src.display()
-        ))
-    })?;
+    let source_scripts = daemon_src
+        .parent()
+        .ok_or_else(|| SoldrError::InvalidDaemonLayout {
+            message: format!(
+                "failed to determine repaired-wheel scripts directory for {}",
+                daemon_src.display()
+            ),
+        })?;
+    let scripts_name =
+        source_scripts
+            .file_name()
+            .ok_or_else(|| SoldrError::InvalidDaemonLayout {
+                message: format!(
+                    "failed to determine repaired-wheel scripts name for {}",
+                    daemon_src.display()
+                ),
+            })?;
+    let package_root = source_scripts
+        .parent()
+        .ok_or_else(|| SoldrError::InvalidDaemonLayout {
+            message: format!(
+                "failed to determine repaired-wheel package root for {}",
+                daemon_src.display()
+            ),
+        })?;
     let package = scripts_name
         .to_str()
         .and_then(|name| name.strip_suffix(".scripts"))
-        .ok_or_else(|| {
-            SoldrError::Other(format!(
+        .ok_or_else(|| SoldrError::InvalidDaemonLayout {
+            message: format!(
                 "invalid repaired-wheel scripts directory {}",
                 source_scripts.display()
-            ))
+            ),
         })?;
 
     let runtime_root = daemon_runtime_root(paths);
@@ -248,12 +253,14 @@ pub fn ensure_daemon_relocated_for_route_with_version_and_digest(
         exe_identity_with_version_and_progress(daemon_src, service_version, &mut progress, digest)?;
     let dest_root = runtime_root.join(&identity.dir_name);
     let dest_scripts = dest_root.join(scripts_name);
-    let file_name = daemon_src.file_name().ok_or_else(|| {
-        SoldrError::Other(format!(
-            "failed to determine daemon filename from {}",
-            daemon_src.display()
-        ))
-    })?;
+    let file_name = daemon_src
+        .file_name()
+        .ok_or_else(|| SoldrError::InvalidDaemonLayout {
+            message: format!(
+                "failed to determine daemon filename from {}",
+                daemon_src.display()
+            ),
+        })?;
     let dest = dest_scripts.join(file_name);
     let complete = dest_root.join(".wheel-bundle-complete");
     if complete.is_file()
@@ -521,12 +528,14 @@ fn ensure_relocated_exe_in_with_version_and_progress(
     let dest_dir = runtime_root.join(&identity.dir_name);
     fs::create_dir_all(&dest_dir)?;
 
-    let file_name = current_exe.file_name().ok_or_else(|| {
-        SoldrError::Other(format!(
-            "failed to determine current executable filename from {}",
-            current_exe.display()
-        ))
-    })?;
+    let file_name = current_exe
+        .file_name()
+        .ok_or_else(|| SoldrError::InvalidDaemonLayout {
+            message: format!(
+                "failed to determine current executable filename from {}",
+                current_exe.display()
+            ),
+        })?;
     let dest = dest_dir.join(file_name);
 
     if exe_hash_matches_with_progress(&dest, &identity.hash_hex, progress, digest) {
@@ -686,30 +695,17 @@ fn exe_identity_with_version_and_progress(
     Ok(ExeIdentity { dir_name, hash_hex })
 }
 
-/// soldr#1597 Phase 3: official (`auto-release.yml`-published) builds
-/// relocate to a hash-free `v{VERSION}/` directory. Dev/manual builds
-/// keep the hash-keyed `v{VERSION}-{hash}` name unconditionally — the
-/// hash is the only thing that distinguishes two dev rebuilds sharing a
-/// version but differing in content, and without it a rebuild could try
-/// to overwrite a locked, running daemon binary on Windows. Broker v2
-/// discovery is pointer-file-based (PID file + `.servicedef.v2`), never
-/// directory-scanning, so this naming choice is invisible to it either
-/// way — no broker changes are needed.
+/// Official (`auto-release.yml`-published) builds relocate to a hash-free
+/// `v{VERSION}/` directory. Dev builds keep the hash-keyed
+/// `v{VERSION}-{hash}` name so two rebuilds sharing a version never collide on
+/// a locked, running daemon binary on Windows. Broker v2 discovery uses
+/// pointer files (PID file + `.servicedef.v2`), not directory scanning.
 fn relocation_dir_name(version: &str, hash_hex: &str) -> String {
     if crate::build_provenance::is_official_build() {
         format!("v{version}")
     } else {
         format!("v{version}-{hash_hex}")
     }
-}
-
-fn exe_hash_matches(path: &Path, expected_hash: &str) -> bool {
-    exe_hash_matches_with_progress(
-        path,
-        expected_hash,
-        &mut |_, _, _| {},
-        hash_file_with_progress,
-    )
 }
 
 fn exe_hash_matches_with_progress(
@@ -720,10 +716,6 @@ fn exe_hash_matches_with_progress(
 ) -> bool {
     path.is_file()
         && digest(path, "placed-hash", progress).is_ok_and(|actual| actual == expected_hash)
-}
-
-fn hash_file(path: &Path) -> Result<String, SoldrError> {
-    hash_file_with_progress(path, "hash", &mut |_, _, _| {})
 }
 
 fn hash_file_with_progress(
@@ -964,7 +956,9 @@ fn current_unix_seconds() -> Result<u64, SoldrError> {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|duration| duration.as_secs())
-        .map_err(|e| SoldrError::Other(format!("system clock is before unix epoch: {e}")))
+        .map_err(|e| SoldrError::SystemClock {
+            detail: e.to_string(),
+        })
 }
 
 fn same_path(a: &Path, b: &Path) -> bool {
@@ -979,6 +973,11 @@ fn path_is_under(path: &Path, root: &Path) -> bool {
         (Ok(path), Ok(root)) => path.starts_with(root),
         _ => path.starts_with(root),
     }
+}
+
+#[cfg(test)]
+fn hash_file(path: &Path) -> Result<String, SoldrError> {
+    hash_file_with_progress(path, "hash", &mut |_, _, _| {})
 }
 
 #[cfg(test)]

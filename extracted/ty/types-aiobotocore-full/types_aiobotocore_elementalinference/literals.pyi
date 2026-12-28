@@ -8,9 +8,9 @@ Copyright 2026 Vlad Emelianov
 Usage::
 
     ```python
-    from types_aiobotocore_elementalinference.literals import DataSourceSportType
+    from types_aiobotocore_elementalinference.literals import BedrockApiType
 
-    data: DataSourceSportType = "american-football"
+    data: BedrockApiType = "INVOKE_MODEL"
     ```
 """
 
@@ -22,20 +22,31 @@ else:
     from typing_extensions import Literal
 
 __all__ = (
+    "BedrockApiType",
+    "ContextTypeType",
     "DataSourceSportType",
     "DictionaryLanguageType",
     "DictionaryStatusType",
     "ElementalInferenceServiceName",
+    "EventBridgeDeliveryModeType",
     "ExtendedAnalysisModeType",
     "FeedDeletedWaiterName",
     "FeedStatusType",
     "FilterNameType",
+    "FrameSamplingModeType",
+    "FunctionStatusType",
     "ListDictionariesPaginatorName",
     "ListFeedsPaginatorName",
+    "ListFunctionsPaginatorName",
+    "ListQuestionSetVersionsPaginatorName",
+    "ListQuestionSetsPaginatorName",
+    "ListScheduleActionsPaginatorName",
     "OutputStatusType",
     "PaginatorName",
     "ProfanityFilterModeType",
     "ResourceServiceName",
+    "ScheduleActionErrorCodeType",
+    "ScheduleActionStatusType",
     "SearchFixturesPaginatorName",
     "ServiceName",
     "SummaryGenerationModeType",
@@ -43,42 +54,59 @@ __all__ = (
     "WaiterName",
 )
 
-DataSourceSportType = Literal["american-football", "basketball"]
-DictionaryLanguageType = Literal["deu", "eng", "fra", "ita", "por", "spa"]
+BedrockApiType = Literal["INVOKE_MODEL"]
+ContextTypeType = Literal["CLIP_METADATA", "CONTEXTUAL_METADATA", "FRAMES", "SUBTITLES"]
+DataSourceSportType = Literal["american-football", "basketball", "ice-hockey", "soccer"]
+DictionaryLanguageType = Literal["ara", "deu", "eng", "fra", "ita", "por", "spa"]
 DictionaryStatusType = Literal["AVAILABLE", "CREATING", "DELETED", "DELETING", "REFERENCED"]
+EventBridgeDeliveryModeType = Literal["DISABLED", "ENABLED"]
 ExtendedAnalysisModeType = Literal["DISABLED", "ENABLED"]
 FeedDeletedWaiterName = Literal["feed_deleted"]
 FeedStatusType = Literal[
     "ACTIVE", "ARCHIVED", "AVAILABLE", "CREATING", "DELETED", "DELETING", "UPDATING"
 ]
 FilterNameType = Literal["COMPETITOR"]
+FrameSamplingModeType = Literal["FIRST", "LAST", "UNIFORM"]
+FunctionStatusType = Literal["AVAILABLE", "CREATING", "DELETED", "DELETING", "REFERENCED"]
 ListDictionariesPaginatorName = Literal["list_dictionaries"]
 ListFeedsPaginatorName = Literal["list_feeds"]
+ListFunctionsPaginatorName = Literal["list_functions"]
+ListQuestionSetVersionsPaginatorName = Literal["list_question_set_versions"]
+ListQuestionSetsPaginatorName = Literal["list_question_sets"]
+ListScheduleActionsPaginatorName = Literal["list_schedule_actions"]
 OutputStatusType = Literal["DISABLED", "ENABLED"]
 ProfanityFilterModeType = Literal["CENSOR", "DISABLED", "DROP"]
+ScheduleActionErrorCodeType = Literal["INTERNAL_ERROR", "INVALID_ACTION_TARGET"]
+ScheduleActionStatusType = Literal["COMPLETED", "FAILED", "PENDING"]
 SearchFixturesPaginatorName = Literal["search_fixtures"]
 SummaryGenerationModeType = Literal["DISABLED", "ENABLED"]
 TranscriptionLanguageType = Literal[
-    "deu", "eng", "eng-au", "eng-gb", "eng-us", "fra", "ita", "por", "spa"
+    "ara", "deu", "eng", "eng-au", "eng-gb", "eng-us", "fra", "ita", "por", "spa"
 ]
 ElementalInferenceServiceName = Literal["elementalinference"]
 ServiceName = Literal[
+    "abuse-signal",
     "accessanalyzer",
     "account",
     "account-access",
+    "account-access-runtime",
     "acm",
     "acm-pca",
+    "agent-discovery",
     "agent-registry",
     "agent-registry-control",
     "aiops",
     "amp",
     "amplify",
     "amplifybackend",
+    "amplifygen3",
     "amplifyuibuilder",
     "apigateway",
     "apigatewaymanagementapi",
     "apigatewayv2",
+    "apiportal",
     "appconfig",
+    "appconfigcloudextension",
     "appconfigdata",
     "appfabric",
     "appflow",
@@ -88,18 +116,21 @@ ServiceName = Literal[
     "application-signals",
     "applicationcostprofiler",
     "appmesh",
+    "appmonetization",
     "apprunner",
     "appstream",
     "appsync",
     "arc-region-switch",
     "arc-zonal-shift",
     "artifact",
+    "assurance",
     "athena",
     "auditmanager",
     "autoscaling",
     "autoscaling-plans",
     "b2bi",
     "backup",
+    "backup-external",
     "backup-gateway",
     "backupsearch",
     "batch",
@@ -132,6 +163,7 @@ ServiceName = Literal[
     "cloud9",
     "cloudcontrol",
     "clouddirectory",
+    "cloudextensions",
     "cloudformation",
     "cloudfront",
     "cloudfront-keyvaluestore",
@@ -170,9 +202,14 @@ ServiceName = Literal[
     "connectcases",
     "connecthealth",
     "connectparticipant",
+    "connectscheduling",
+    "context",
+    "continuum",
     "controlcatalog",
     "controltower",
     "cost-optimization-hub",
+    "credentialbroker",
+    "credentialbroker-control",
     "cur",
     "customer-profiles",
     "databrew",
@@ -210,6 +247,7 @@ ServiceName = Literal[
     "elasticache",
     "elasticbeanstalk",
     "elb",
+    "elb-proxy",
     "elbv2",
     "elementalinference",
     "emr",
@@ -353,17 +391,21 @@ ServiceName = Literal[
     "odb",
     "omics",
     "opensearch",
+    "opensearchmemory",
     "opensearchserverless",
     "organizations",
     "osis",
     "outposts",
     "partnercentral-account",
+    "partnercentral-analytics",
     "partnercentral-benefits",
     "partnercentral-channel",
+    "partnercentral-marketing",
     "partnercentral-revenue-measurement",
     "partnercentral-selling",
     "payment-cryptography",
     "payment-cryptography-data",
+    "payments",
     "pca-connector-ad",
     "pca-connector-scep",
     "pcs",
@@ -419,7 +461,9 @@ ServiceName = Literal[
     "sagemaker-a2i-runtime",
     "sagemaker-edge",
     "sagemaker-featurestore-runtime",
+    "sagemaker-gateway-runtime",
     "sagemaker-geospatial",
+    "sagemaker-inference-router-runtime",
     "sagemaker-metrics",
     "sagemaker-runtime",
     "sagemakerjobruntime",
@@ -459,6 +503,7 @@ ServiceName = Literal[
     "sso",
     "sso-admin",
     "sso-oidc",
+    "startups",
     "stepfunctions",
     "storagegateway",
     "sts",
@@ -500,5 +545,13 @@ ServiceName = Literal[
 ResourceServiceName = Literal[
     "cloudformation", "cloudwatch", "dynamodb", "ec2", "glacier", "iam", "s3", "sns", "sqs"
 ]
-PaginatorName = Literal["list_dictionaries", "list_feeds", "search_fixtures"]
+PaginatorName = Literal[
+    "list_dictionaries",
+    "list_feeds",
+    "list_functions",
+    "list_question_set_versions",
+    "list_question_sets",
+    "list_schedule_actions",
+    "search_fixtures",
+]
 WaiterName = Literal["feed_deleted"]

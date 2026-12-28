@@ -68,7 +68,8 @@ class MessageType(enum.Enum):
     # attempted.
 
     PRE_UNSAT = "pre_unsat"
-    # No attempted execution path got past the precondition checks.
+    # No attempted execution path got past input creation and the precondition
+    # checks.
 
     POST_ERR = "post_err"
     # The postcondition raised an exception for some input.
@@ -255,6 +256,18 @@ class AbstractPathingOracle:
         self, root, node: "WorstResultNode", engine_probability: Optional[float]
     ) -> float:
         raise NotImplementedError
+
+    def generate_model(
+        self, solver: smt.Solver, *exprs: smt.ExprRef
+    ) -> Optional[smt.Model]:
+        """
+        Find a model satisfying the solver's assertions together with ``exprs``.
+
+        Returns None when they are unsatisfiable.
+        """
+        if not solver.is_sat(*exprs):
+            return None
+        return solver.model()
 
 
 # NOTE: CrossHair's monkey-patched getattr calls this function, so we
@@ -714,6 +727,33 @@ def debug_path_tree(node, highlights, prefix="") -> List[str]:
             return [f"{prefix} -> {str(node)} {node.stats()}"]
 
 
+_LONGEST_SMT_TIMEOUT = 2**31 - 1
+
+
+class DeadlineSolver(smt.Solver):
+    """
+    A solver whose checks stop near a deadline.
+
+    Each check's time limit is the time remaining (as reported by
+    ``remaining_time``, in seconds) rounded up to a power of two milliseconds.
+    """
+
+    def __init__(self, remaining_time: Callable[[], float]) -> None:
+        super().__init__()
+        self._remaining_time = remaining_time
+        self._applied_timeout: Optional[int] = None
+
+    def is_sat(self, *assumptions: smt.ExprRef) -> bool:
+        remaining_ms = int(max(self._remaining_time(), 0.0) * 1000) + 1
+        timeout = _LONGEST_SMT_TIMEOUT
+        if remaining_ms < timeout:
+            timeout = 1 << (remaining_ms - 1).bit_length()
+        if timeout != self._applied_timeout:
+            super().set_timeout(timeout)
+            self._applied_timeout = timeout
+        return super().is_sat(*assumptions)
+
+
 class StateSpace:
     """Holds various information about the SMT solver's current state."""
 
@@ -724,15 +764,10 @@ class StateSpace:
     def __init__(
         self,
         execution_deadline: float,  # using time.process_time()
-        model_check_timeout: float,  # supplied to Z3, so wall clock time
         search_root: RootNode,
+        model_check_timeout: Optional[float] = None,  # ignored
     ):
-        self.solver = smt.Solver()
-        if model_check_timeout < 1 << 63:
-            self.smt_timeout: Optional[int] = int(model_check_timeout * 1000 + 1)
-            self.solver.set_timeout(self.smt_timeout)
-        else:
-            self.smt_timeout = None
+        self.solver = DeadlineSolver(self.remaining_time)
         # Optional deterministic per-check work budget (see CROSSHAIR_SMT_RLIMIT).
         # A solver timeout is wall-clock and only softly enforced -- a hard query can
         # overrun it into minutes (observed on Windows), wedging a run. `rlimit`
@@ -756,6 +791,7 @@ class StateSpace:
         self._model_version = -1
 
         self.execution_deadline = execution_deadline
+        self._aborted = False
         self._root = search_root
         self._random = search_root._random
         _, _, self._search_position = search_root.choose(self)
@@ -793,6 +829,9 @@ class StateSpace:
             self._model = None
         return self._model
 
+    def forget_model(self) -> None:
+        self._model = None
+
     def _remember_model(self, model: Optional[smt.Model]) -> None:
         self._model = model
         self._model_version = self.solver.assertion_version
@@ -806,9 +845,9 @@ class StateSpace:
         model = self._known_model()
         if model is not None and all(smt.model_satisfies(model, e) for e in exprs):
             return model
-        if not self.solver.is_sat(*exprs):
+        model = self._root.pathing_oracle.generate_model(self.solver, *exprs)
+        if model is None:
             return None
-        model = self.solver.model()
         self._remember_model(model)
         return model
 
@@ -821,15 +860,33 @@ class StateSpace:
         self._remember_model(witness)
 
     def _fork_witnesses(
-        self, expr: smt.ExprRef
+        self, expr: smt.ExprRef, probability_true: Optional[float] = None
     ) -> Tuple[Optional[bool], Optional[smt.Model], Optional[smt.Model]]:
         """
-        Determine which sides of a branch on ``expr`` are satisfiable.
+        Determine which sides of a branch on ``expr`` to keep open.
 
-        Returns the forced direction (None when both sides are possible), plus a
+        Returns the forced direction (None when both sides stay open), plus a
         model for the positive side and for the negative side, when one is on hand.
+
+        Ordinarily, a side stays open when it is satisfiable. A detached path
+        never revisits its branches, so it forces one side, checking only that
+        side for satisfiability: a side drawn with ``probability_true``, or, when
+        that is None, the side that a current model takes.
         """
         notexpr = smt.not_(expr)
+        if self.is_detached:
+            model = self.witness()
+            if model is not None:
+                if probability_true is None:
+                    taken = smt.model_satisfies(model, expr)
+                else:
+                    taken = self._random.random() < probability_true
+                taken_model = self.witness(expr if taken else notexpr)
+                if taken_model is None:
+                    taken, taken_model = not taken, model
+                return (
+                    (taken, taken_model, None) if taken else (taken, None, taken_model)
+                )
         model = self._known_model()
         if model is not None:
             value = smt.model_eval(model, expr)
@@ -940,14 +997,43 @@ class StateSpace:
         # PRECALL and CALL opcodes, triggering our nondeterminism check.
         return tuple(f"{f.f_code.co_filename}:{f.f_lineno}" for f in frames)
 
-    def check_timeout(self):
-        if process_time() > self.execution_deadline:
-            debug(
-                "Path execution timeout after making ",
-                len(self.choices_made),
-                " choices.",
-            )
-            raise PathTimeout
+    def abort(self) -> None:
+        """
+        End the current path with ``PathTimeout`` at the next opportunity.
+
+        Only sets a flag, so it is safe to call from a signal handler running on
+        the path's thread. Extending timeouts does not undo it.
+        """
+        self._aborted = True
+
+    def remaining_time(self) -> float:
+        """Return the seconds (of process time) left before the path times out."""
+        if self._aborted:
+            return float("-inf")
+        return self.execution_deadline - process_time()
+
+    def check_timeout(self) -> None:
+        """
+        Raise ``PathTimeout`` if the path is out of time or aborted.
+
+        Away from the search tree's frontier, first detaches the path from the
+        tree, so that the timeout is not recorded as a result for the nodes ahead.
+        """
+        if self.remaining_time() > 0:
+            return
+        debug(
+            "Path execution timeout after making ",
+            len(self.choices_made),
+            " choices.",
+        )
+        if not isinstance(self._search_position, NodeStem):
+            self._enter_detached_node(DetachedPathNode())
+        raise PathTimeout
+
+    def _enter_detached_node(self, node: DetachedPathNode) -> None:
+        self.choices_made.append(node)
+        self._search_position = node.child
+        self.is_detached = True
 
     @assert_tracing(False)
     def choose_possible(
@@ -982,10 +1068,10 @@ class StateSpace:
                     node, not_deterministic_reason, expr=expr, stacktail=stacktail
                 )
         else:
-            # We only allow time outs at stems - that's because we don't want
-            # to think about how mutating an existing path branch would work:
             self.check_timeout()
-            forced_path, pos_model, neg_model = self._fork_witnesses(expr)
+            forced_path, pos_model, neg_model = self._fork_witnesses(
+                expr, probability_true
+            )
             node = self.grow_into(WorstResultNode(self._random, expr, forced_path))
             node.stacktail = stacktail
 
@@ -1099,6 +1185,7 @@ class StateSpace:
     def find_model_value(self, expr: smt.ExprRef, choice_conformity=1.0) -> Any:
         with NoTracing():
             while True:
+                self.check_timeout()
                 pos_model = neg_model = None
                 if isinstance(self._search_position, NodeStem):
                     model = self.witness()
@@ -1112,7 +1199,7 @@ class StateSpace:
                         if self.witness(smt.eq(expr, float_value)) is not None:
                             value = float_value
                     forced_path, pos_model, neg_model = self._fork_witnesses(
-                        smt.eq(expr, value)
+                        smt.eq(expr, value), choice_conformity
                     )
                     self._search_position = self.grow_into(
                         ModelValueNode(self._random, expr, value, forced_path)
@@ -1275,9 +1362,6 @@ class StateSpace:
         self, constant_factor: float = 0.0, smt_multiple: Optional[float] = None
     ) -> None:
         self.execution_deadline += constant_factor
-        if self.smt_timeout is not None and smt_multiple is not None:
-            self.smt_timeout = int(self.smt_timeout * smt_multiple)
-            self.solver.set_timeout(self.smt_timeout)
         if self.smt_rlimit is not None and smt_multiple is not None:
             self.smt_rlimit = int(self.smt_rlimit * smt_multiple)
             self.solver.set_rlimit(self.smt_rlimit)
@@ -1297,7 +1381,7 @@ class StateSpace:
         """
         Mark the current path exhausted.
 
-        Also verifies all deferred assumptions.
+        First verifies all deferred assumptions, as part of the search tree.
         After detaching, the space may continue to be used (for example, to print
         realized symbolics).
         If given an exception that ends the path, returns a deeply realized copy of it.
@@ -1317,23 +1401,18 @@ class StateSpace:
         with NoTracing():
             if self.is_detached:
                 return
+            if isinstance(currently_handling, _INTERRUPTING_EXCEPTIONS):
+                # These exceptions can happen at any time; we may not be at a stem node.
+                self._enter_detached_node(DetachedPathNode())
+                return
             # Give ourselves a time extension for deferred assumptions and
             # (likely) counterexample generation to follow.
             self.extend_timeouts(constant_factor=4.0, smt_multiple=2.0)
-            self.is_detached = True
-            if isinstance(currently_handling, _INTERRUPTING_EXCEPTIONS):
-                # These exceptions can happen at any time; we may not be at a stem node.
-                node = DetachedPathNode()
-                self.choices_made.append(node)
-                self._search_position = node.child
-                return
             for description, checker in self._deferred_assumptions:
                 with ResumedTracing():
                     check_ret = checker()
                 if not prefer_true(check_ret):
-                    node = self.grow_into(DetachedPathNode())
-                    self.choices_made.append(node)
-                    self._search_position = node.child
+                    self._enter_detached_node(self.grow_into(DetachedPathNode()))
                     raise IgnoreAttempt("deferred assumption failed: " + description)
             if not isinstance(self._search_position, NodeStem):
                 # Nondeterminism detected
@@ -1341,21 +1420,19 @@ class StateSpace:
                 # (note that this might leave some stats in the parents
                 # that is no longer justified by the leaves?)
                 if isinstance(self._search_position, DetachedPathNode):
+                    self.is_detached = True
                     return
                 previous_node = self._search_position
                 node = DetachedPathNode()
                 if self.choices_made:
                     self.choices_made[-1].replace_child(previous_node, node)
-                self.choices_made.append(node)
-                self._search_position = node.child
+                self._enter_detached_node(node)
                 self.raise_not_deterministic(
                     previous_node,
                     f"Expect to detach path at a stem node, not at this node: {previous_node}",
                     currently_handling=currently_handling,
                 )
-            node = self.grow_into(DetachedPathNode())
-            self.choices_made.append(node)
-            self._search_position = node.child
+            self._enter_detached_node(self.grow_into(DetachedPathNode()))
             debug("Detached from search tree")
 
     def mark_approximate(self) -> None:
@@ -1402,11 +1479,11 @@ class StateSpace:
                 ):
                     debug(line)
         # debug('Path summary:', self.choices_made)
-        first = self.choices_made[0]
-        return (first.get_status(), first.is_exhausted())
+        top = self._root.child
+        return (top.get_status(), top.is_exhausted())
 
 
 class SimpleStateSpace(StateSpace):
     def __init__(self):
-        super().__init__(process_time() + 10000.0, 10000.0, RootNode())
+        super().__init__(process_time() + 10000.0, RootNode())
         self.mark_all_parent_frames()

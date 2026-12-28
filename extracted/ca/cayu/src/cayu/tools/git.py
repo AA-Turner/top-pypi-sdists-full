@@ -6,7 +6,7 @@ import posixpath
 from dataclasses import dataclass
 from typing import Any, cast
 
-from cayu._validation import require_nonblank, require_unicode_scalar_text
+from cayu._validation import copy_json_value, require_nonblank, require_unicode_scalar_text
 from cayu.runners.base import ExecCommand, ExecResult, Runner, RunnerUnavailableError
 from cayu.runners.local import LocalRunner
 from cayu.tools._errors import (
@@ -20,6 +20,7 @@ from cayu.tools._terminal_bounds import (
     DEFAULT_TEXT_TOOL_TERMINAL_PAYLOAD_BYTES,
     TERMINAL_PAYLOAD_FIT_MARGIN_BYTES,
     bounded_terminal_result,
+    call_payload_bound,
     spec_with_terminal_payload_bound,
 )
 from cayu.tools.base import (
@@ -73,6 +74,8 @@ class _StatusPage:
 
 class GitChangesTool(Tool):
     """Inspect bounded Git changes without exposing an unrestricted shell."""
+
+    runs_in_place = True
 
     def __init__(
         self,
@@ -208,7 +211,7 @@ class GitChangesTool(Tool):
         # A page is sized to the terminal bound before its continuation is
         # computed; status, summaries and diffs use at most about three times
         # max_result_bytes once escaped and listed in structured data.
-        terminal_bound = self.spec.max_terminal_payload_bytes
+        terminal_bound = call_payload_bound(self, ctx)
         if terminal_bound is not None:
             max_result_bytes = max(
                 1024,
@@ -612,10 +615,12 @@ async def _exec_git(
             output_limit_bytes=output_limit_bytes,
         )
     except RunnerUnavailableError as exc:
-        del exc
         return ToolResult(
             content="Runner is unavailable for Git inspection.",
-            structured={"error": "runner_unavailable"},
+            structured={
+                "error": "runner_unavailable",
+                "diagnostic": copy_json_value(exc.diagnostic, "diagnostic"),
+            },
             is_error=True,
         )
     if not isinstance(result, ExecResult):

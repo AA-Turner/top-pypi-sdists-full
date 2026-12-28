@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sys
 import warnings
-from typing import Any, Union, TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, Union
 from collections.abc import Iterator
 
 import numpy as np
@@ -13,7 +13,7 @@ import numexpr as ne
 import tables as tb
 
 from .exceptions import PerformanceWarning
-from .parameters import IO_BUFFER_SIZE, BUFFER_TIMES
+from .parameters import BUFFER_TIMES, IO_BUFFER_SIZE
 
 if TYPE_CHECKING:
     from .array import Array
@@ -21,6 +21,10 @@ if TYPE_CHECKING:
     from .tableextension import Row
 
 ContainerType = Union[np.ndarray, "Array", "Column"]
+
+
+class _ExprvarsCache(dict):
+    pass
 
 
 class Expr:
@@ -40,14 +44,10 @@ class Expr:
         complexity of implement some of them when dealing with huge amount of
         data.
 
-    All the internal computations are performed via the Numexpr package,
-    so all the broadcast and upcasting rules of Numexpr applies here too.
-    These rules are very similar to the NumPy ones, but with some exceptions
-    due to the particularities of having to deal with potentially very large
-    disk-based arrays.  Be sure to read the documentation of the Expr
-    constructor and methods as well as that of Numexpr, if you want to fully
-    grasp these particularities.
-
+    Numexpr performs the element-wise computations and upcasting. PyTables
+    chooses which rows to evaluate before passing them to Numexpr, so its
+    broadcasting behavior can differ along the main dimension; see
+    :meth:`eval`.
 
     Parameters
     ----------
@@ -80,7 +80,7 @@ class Expr:
         >>> expr.eval()                 # evaluate it
         array([14, 24, 36], dtype=int64)
         >>> sum(expr)                   # use as an iterator
-        74
+        np.int64(74)
 
     where you can see that you can mix different containers in
     the expression (whenever shapes are consistent).
@@ -97,6 +97,20 @@ class Expr:
         >>> sum(expr)
         array([ 8, 12], dtype=int64)
         >>> f.close()
+
+    In the following example, both inputs are NumPy arrays, so the main
+    dimension is the first axis. A row vector with shape ``(1, 3)``
+    limits the result to one row. Numexpr alone would broadcast the row
+    vector across the matrix. To subtract the same three values from
+    every row with PyTables, pass a one-dimensional vector with shape
+    ``(3,)``::
+
+        >>> m = np.arange(6).reshape(2, 3)
+        >>> v = np.array([10, 20, 30])
+        >>> tb.Expr("m - v", {"m": m, "v": v[None, :]}).eval().tolist()
+        [[-10, -19, -28]]
+        >>> tb.Expr("m - v", {"m": m, "v": v}).eval().tolist()
+        [[-10, -19, -28], [-7, -16, -25]]
 
     .. rubric:: Expr attributes
 
@@ -138,7 +152,7 @@ class Expr:
 
     """
 
-    _exprvars_cache = {}
+    _exprvars_cache = _ExprvarsCache()
     """Cache of variables participating in expressions.
 
     .. versionadded:: 3.0
@@ -196,24 +210,26 @@ class Expr:
                 if hasattr(var, "dtype"):
                     # Quacks like a NumPy object
                     continue
-                raise TypeError("Unsupported variable type: %r" % var)
+                raise TypeError(f"Unsupported variable type: {var!r}")
             objname = var.__class__.__name__
             if objname not in ("Array", "CArray", "EArray", "Column"):
-                raise TypeError("Unsupported variable type: %r" % var)
+                raise TypeError(f"Unsupported variable type: {var!r}")
 
         # NumPy arrays to be copied? (we don't need to worry about
         # PyTables objects, as the reads always return contiguous and
         # aligned objects, or at least I think so).
         for name, var in vars_.items():
-            if isinstance(var, np.ndarray):
+            if (
+                isinstance(var, np.ndarray)
+                and not var.flags.aligned
+                and var.ndim != 1
+            ):
                 # See numexpr.necompiler.evaluate for a rational
                 # of the code below
-                if not var.flags.aligned:
-                    if var.ndim != 1:
-                        # Do a copy of this variable
-                        var = var.copy()
-                        # Update the vars_ dictionary
-                        vars_[name] = var
+                # Do a copy of this variable
+                var = var.copy()
+                # Update the vars_ dictionary
+                vars_[name] = var
 
         # Get the variables and types
         values = self.values
@@ -233,11 +249,23 @@ class Expr:
         # Create a signature for the expression
         signature = [
             (name, ne.necompiler.getType(type_))
-            for (name, type_) in zip(self.names, types_)
+            for (name, type_) in zip(self.names, types_, strict=False)
         ]
 
         # Compile the expression
         self._compiled_expr = ne.necompiler.NumExpr(expr, signature, **kwargs)
+
+        # In a vector expression, an in-memory length-one operand is a
+        # broadcast factor for a longer streamed input. Keep on-disk singleton
+        # operands subject to the ordinary shortest-main-dimension rule.
+        if all(len(value.shape) <= 1 for value in values) and any(
+            isinstance(value, (tb.Leaf, tb.Column)) and value.shape[0] > 1
+            for value in values
+            if len(value.shape) == 1
+        ):
+            for index, value in enumerate(values):
+                if isinstance(value, np.ndarray) and value.shape == (1,):
+                    values[index] = value.reshape(())
 
         # Guess the shape for the outcome and the maindim of inputs
         self.shape, self.maindim = self._guess_shape()
@@ -309,23 +337,23 @@ class Expr:
             elif uservars is None and var in user_globals:
                 val = user_globals[var]
             else:
-                raise NameError("name ``%s`` is not defined" % var)
+                raise NameError(f"name ``{var}`` is not defined")
 
             # Check the value.
             if hasattr(val, "dtype") and val.dtype.str[1:] == "u8":
                 raise NotImplementedError(
-                    "variable ``%s`` refers to "
+                    f"variable ``{var}`` refers to "
                     "a 64-bit unsigned integer object, that is "
-                    "not yet supported in expressions, sorry; " % var
+                    "not yet supported in expressions, sorry; "
                 )
-            elif hasattr(val, "_v_colpathnames"):  # nested column
+            if hasattr(val, "_v_colpathnames"):  # nested column
                 # This branch is never reached because the compile step
                 # above already raise a ``TypeError`` for nested
                 # columns, but that could change in the future.  So it
                 # is best to let this here.
                 raise TypeError(
-                    "variable ``%s`` refers to a nested column, "
-                    "not allowed in expressions" % var
+                    f"variable ``{var}`` refers to a nested column, "
+                    "not allowed in expressions"
                 )
             reqvars[var] = val
         return reqvars
@@ -453,8 +481,7 @@ value of dimensions that are orthogonal (and preferably close) to the
         maindims = []
         for val in self.values:
             # Get the minimum of the lengths
-            if len(val.shape) > maxndim:
-                maxndim = len(val.shape)
+            maxndim = max(maxndim, len(val.shape))
             if hasattr(val, "maindim"):
                 maindims.append(val.maindim)
         if maxndim == 0:
@@ -511,6 +538,8 @@ value of dimensions that are orthogonal (and preferably close) to the
         ]
     ):
         """Return various info needed for evaluating the computation loop."""
+        # Range and output limits apply only to this evaluation.
+        shape = list(shape)
         # Compute the shape of the resulting container having
         # in account new possible values of start, stop and step in
         # the inputs range
@@ -580,8 +609,7 @@ value of dimensions that are orthogonal (and preferably close) to the
             # Skip scalar values in variables
             if i in slice_pos:
                 nrows = self._calc_nrowsinbuf(val)
-                if nrows > nrowsinbuf:
-                    nrowsinbuf = nrows
+                nrowsinbuf = max(nrowsinbuf, nrows)
 
         if not itermode:
             return (
@@ -597,9 +625,30 @@ value of dimensions that are orthogonal (and preferably close) to the
                 o_stop,
                 o_step,
             )
-        else:
-            # For itermode, we don't need the out info
-            return (i_nrows, slice_pos, start, stop, step, nrowsinbuf)
+        # For itermode, we don't need the out info
+        return (i_nrows, slice_pos, start, stop, step, nrowsinbuf)
+
+    def _eval_buffer(
+        self, slice_pos: list[int], slices: tuple[slice, ...]
+    ) -> np.ndarray:
+        """Evaluate one buffer without changing the inputs' flavor conversion."""
+        # Snapshot all flags before changing any: operands may share an array.
+        conversions = [
+            (val, val._v_convert)
+            for val in self.values
+            if hasattr(val, "_v_convert")
+        ]
+        try:
+            for val, _ in conversions:
+                val._v_convert = False
+            vals = [
+                val[slices] if i in slice_pos else val
+                for i, val in enumerate(self.values)
+            ]
+            return self._compiled_expr(*vals)
+        finally:
+            for val, convert in conversions:
+                val._v_convert = convert
 
     def eval(self) -> ContainerType:  # noqa: A003
         """Evaluate the expression and return the outcome.
@@ -614,9 +663,9 @@ value of dimensions that are orthogonal (and preferably close) to the
         There is one exception to this rule though: when the dimensions
         orthogonal to the main dimension of the expression are consistent, but
         the main dimension itself differs among the inputs, then the shortest
-        one is chosen for doing the computations.  This is so because trying to
-        expand very large on-disk arrays could be too expensive or simply not
-        possible.
+        one is chosen for doing the computations to avoid expanding very large
+        on-disk arrays. In a vector expression with a longer on-disk input,
+        in-memory length-one operands are broadcast as scalars.
 
         Also, the regular Numexpr casting rules (which are similar to those of
         NumPy, although you should check the Numexpr manual for the exceptions)
@@ -632,7 +681,7 @@ value of dimensions that are orthogonal (and preferably close) to the
             on-disk container may consume all your available memory.
 
         """
-        values, shape, maindim = self.values, self.shape, self.maindim
+        shape, maindim = self.shape, self.maindim
 
         # Get different info we need for the main computation loop
         (
@@ -653,38 +702,24 @@ value of dimensions that are orthogonal (and preferably close) to the
             # No elements to compute
             if start >= stop and self.start is not None:
                 return out
-            else:
-                return self._single_row_out
+            return self._single_row_out
 
         # Create a key that selects every element in inputs and output
         # (including the main dimension)
         i_slices = [slice(None)] * (maindim + 1)
         o_slices = [slice(None)] * (o_maindim + 1)
 
-        # This is a hack to prevent doing unnecessary flavor conversions
-        # while reading buffers
-        for val in values:
-            if hasattr(val, "maindim"):
-                val._v_convert = False
-
         # Start the computation itself
         for start2 in range(start, stop, step * nrowsinbuf):
             stop2 = start2 + step * nrowsinbuf
-            if stop2 > stop:
-                stop2 = stop
+            stop2 = min(stop2, stop)
+
             # Set the proper slice for inputs
             i_slices[maindim] = slice(start2, stop2, step)
-            # Get the input values
-            vals = []
-            for i, val in enumerate(values):
-                if i in slice_pos:
-                    vals.append(val.__getitem__(tuple(i_slices)))
-                else:
-                    # A read of values is not apparently needed, as PyTables
-                    # leaves seems to work just fine inside Numexpr
-                    vals.append(val)
+
             # Do the actual computation for this slice
-            rout = self._compiled_expr(*vals)
+            rout = self._eval_buffer(slice_pos, tuple(i_slices))
+
             # Set the values into the out buffer
             if self.append_mode:
                 out.append(rout)
@@ -692,16 +727,11 @@ value of dimensions that are orthogonal (and preferably close) to the
                 # Compute the slice to be filled in output
                 start3 = o_start + (start2 - start) // step
                 stop3 = start3 + nrowsinbuf * o_step
-                if stop3 > o_stop:
-                    stop3 = o_stop
+                stop3 = min(stop3, o_stop)
                 o_slices[o_maindim] = slice(start3, stop3, o_step)
+
                 # Set the slice
                 out[tuple(o_slices)] = rout
-
-        # Activate the conversion again (default)
-        for val in values:
-            if hasattr(val, "maindim"):
-                val._v_convert = True
 
         return out
 
@@ -712,7 +742,7 @@ value of dimensions that are orthogonal (and preferably close) to the
         container specified in :meth:`Expr.set_output` method is ignored here.
 
         """
-        values, shape, maindim = self.values, self.shape, self.maindim
+        shape, maindim = self.shape, self.maindim
 
         # Get different info we need for the main computation loop
         i_nrows, slice_pos, start, stop, step, nrowsinbuf = self._get_info(
@@ -727,59 +757,16 @@ value of dimensions that are orthogonal (and preferably close) to the
         # (including the main dimension)
         i_slices = [slice(None)] * (maindim + 1)
 
-        # This is a hack to prevent doing unnecessary flavor conversions
-        # while reading buffers
-        for val in values:
-            if hasattr(val, "maindim"):
-                val._v_convert = False
-
         # Start the computation itself
         for start2 in range(start, stop, step * nrowsinbuf):
             stop2 = start2 + step * nrowsinbuf
-            if stop2 > stop:
-                stop2 = stop
+            stop2 = min(stop2, stop)
+
             # Set the proper slice in the main dimension
             i_slices[maindim] = slice(start2, stop2, step)
-            # Get the values for computing the buffer
-            vals = []
-            for i, val in enumerate(values):
-                if i in slice_pos:
-                    vals.append(val.__getitem__(tuple(i_slices)))
-                else:
-                    # A read of values is not apparently needed, as PyTables
-                    # leaves seems to work just fine inside Numexpr
-                    vals.append(val)
+
             # Do the actual computation
-            rout = self._compiled_expr(*vals)
+            rout = self._eval_buffer(slice_pos, tuple(i_slices))
+
             # Return one row per call
             yield from rout
-
-        # Activate the conversion again (default)
-        for val in values:
-            if hasattr(val, "maindim"):
-                val._v_convert = True
-
-
-if __name__ == "__main__":
-
-    # shape = (10000,10000)
-    shape = (10, 10_000)
-
-    f = tb.open_file("/tmp/expression.h5", "w")
-
-    # Create some arrays
-    a = f.create_carray(f.root, "a", atom=tb.Float32Atom(dflt=1), shape=shape)
-    b = f.create_carray(f.root, "b", atom=tb.Float32Atom(dflt=2), shape=shape)
-    c = f.create_carray(f.root, "c", atom=tb.Float32Atom(dflt=3), shape=shape)
-    out = f.create_carray(
-        f.root, "out", atom=tb.Float32Atom(dflt=3), shape=shape
-    )
-
-    expr = Expr("a * b + c")
-    expr.set_output(out)
-    d = expr.eval()
-
-    print("returned-->", repr(d))
-    # print(`d[:]`)
-
-    f.close()

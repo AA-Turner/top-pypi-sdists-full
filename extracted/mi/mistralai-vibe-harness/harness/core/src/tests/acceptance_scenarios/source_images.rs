@@ -693,8 +693,8 @@ fn a_restored_checkpoint_cannot_hold_a_source_image_in_assistant_content() {
 
     for checkpoint in [in_history, in_candidate] {
         // Do
-        let checkpoint = crate::core::decode_checkpoint(&checkpoint.to_string())
-            .expect("the checkpoint decodes");
+        let checkpoint =
+            crate::core::Checkpoint::load(&checkpoint.to_string()).expect("the checkpoint decodes");
         let error = HarnessSession::restore(config.clone(), checkpoint, 0).err();
 
         // Assert
@@ -749,8 +749,8 @@ fn user_and_tool_messages_hold_only_a_well_formed_source_image() {
 
         // Do
         let imported = HarnessSession::create_with_history(config(), malformed).err();
-        let checkpoint = crate::core::decode_checkpoint(&checkpoint.to_string())
-            .expect("the checkpoint decodes");
+        let checkpoint =
+            crate::core::Checkpoint::load(&checkpoint.to_string()).expect("the checkpoint decodes");
         let restored = HarnessSession::restore(config(), checkpoint, 0).err();
 
         // Assert
@@ -852,8 +852,8 @@ fn a_restored_checkpoint_checks_the_source_images_of_all_its_content() {
         content.push(image);
 
         // Do
-        let checkpoint = crate::core::decode_checkpoint(&checkpoint.to_string())
-            .expect("the checkpoint decodes");
+        let checkpoint =
+            crate::core::Checkpoint::load(&checkpoint.to_string()).expect("the checkpoint decodes");
         let error = HarnessSession::restore(config(), checkpoint, 0).err();
 
         // Assert
@@ -956,11 +956,13 @@ fn every_command_that_gives_content_refuses_a_malformed_source_image() {
     let pre_agent = runtime
         .apply(
             user_message(turn_id, "read the picture", "queue"),
-            running(turn_id).dispatch(hook_call(
-                "pre_agent_turn",
-                &["every-pre-agent"],
-                json!({"user_content": [text("read the picture")]}),
-            )),
+            running(turn_id)
+                .dispatch(hook_call(
+                    "pre_agent_turn",
+                    &["every-pre-agent"],
+                    json!({"user_content": [text("read the picture")]}),
+                ))
+                .observe(turn_started(turn_id, "read the picture")),
         )
         .only_action();
     refuse_each(
@@ -984,8 +986,8 @@ fn every_command_that_gives_content_refuses_a_malformed_source_image() {
                 json!({"type": "continue", "user_content": [text("read the picture")]}),
             ),
             running(turn_id)
-                .dispatch(hook_call("pre_llm_call", &["every-pre-llm"], Value::Null))
-                .observe(turn_started(turn_id, "read the picture")),
+                .observe(turn_input_settled_committed(turn_id, "read the picture"))
+                .dispatch(hook_call("pre_llm_call", &["every-pre-llm"], Value::Null)),
         )
         .only_action();
     refuse_each(

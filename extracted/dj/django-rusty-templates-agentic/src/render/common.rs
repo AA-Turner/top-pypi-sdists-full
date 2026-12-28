@@ -22,6 +22,7 @@ use crate::types::Text;
 use crate::types::TranslatedText;
 use dtl_lexer::types::Variable;
 
+static BOUND_FIELD: PyOnceLock<BoundFieldClass> = PyOnceLock::new();
 static BASE_CONTEXT: PyOnceLock<Py<PyAny>> = PyOnceLock::new();
 static DIR: PyOnceLock<Py<PyAny>> = PyOnceLock::new();
 static OBJECT_DIR: PyOnceLock<Py<PyAny>> = PyOnceLock::new();
@@ -163,6 +164,65 @@ fn is_subscriptable(variable: &Bound<'_, PyAny>) -> bool {
     sequence != 0
 }
 
+/// Django's `BoundField` and the `__getitem__` it defines.
+struct BoundFieldClass {
+    class: Py<PyAny>,
+    getitem: Option<Py<PyAny>>,
+}
+
+impl BoundFieldClass {
+    /// `None` until `django.forms` is imported, which this doesn't do: a
+    /// project without forms has no `BoundField` to recognise.
+    fn get(py: Python<'_>) -> PyResult<Option<&'static Self>> {
+        if let Some(found) = BOUND_FIELD.get(py) {
+            return Ok(Some(found));
+        }
+        let modules = PyModule::import(py, "sys")?.getattr(intern!(py, "modules"))?;
+        let Some(module) = modules
+            .cast::<PyDict>()?
+            .get_item(intern!(py, "django.forms.boundfield"))?
+        else {
+            return Ok(None);
+        };
+        // Another thread may still be importing it.
+        let Some(class) = module.getattr_opt(intern!(py, "BoundField"))? else {
+            return Ok(None);
+        };
+        // If a project has already replaced the method, names may work.
+        let getitem = class.getattr(intern!(py, "__getitem__"))?;
+        let is_djangos = getitem
+            .getattr_opt(intern!(py, "__globals__"))?
+            .is_some_and(|globals| {
+                module
+                    .getattr(intern!(py, "__dict__"))
+                    .is_ok_and(|own| own.is(&globals))
+            });
+        Ok(Some(BOUND_FIELD.get_or_init(py, || Self {
+            class: class.unbind(),
+            getitem: is_djangos.then(|| getitem.unbind()),
+        })))
+    }
+}
+
+/// Whether `variable["name"]` always raises `TypeError` although its type has
+/// `__getitem__`. `BoundField` takes only the index of a subwidget, and form
+/// templates look up so many of its attributes that raising and catching each
+/// error is a noticeable part of rendering a form.
+fn rejects_names(variable: &Bound<'_, PyAny>) -> PyResult<bool> {
+    let py = variable.py();
+    let class = variable.get_type();
+    let Some(bound_field) = BoundFieldClass::get(py)? else {
+        return Ok(false);
+    };
+    if !class.is(&bound_field.class) {
+        return Ok(false);
+    }
+    let Some(getitem) = &bound_field.getitem else {
+        return Ok(false);
+    };
+    Ok(class.getattr(intern!(py, "__getitem__"))?.is(getitem))
+}
+
 /// `name in dir(variable)`, which Django checks to re-raise an
 /// `AttributeError` from an attribute that exists, such as a property.
 ///
@@ -246,7 +306,7 @@ fn lookup_part<'py>(
         if let Some(value) = dict.get_item(name)? {
             return Ok(Some(value));
         }
-    } else if is_subscriptable(&variable) {
+    } else if is_subscriptable(&variable) && !rejects_names(&variable)? {
         match variable.get_item(name) {
             Ok(value) => return Ok(Some(value)),
             Err(error)
@@ -652,7 +712,12 @@ impl Render for TokenTree {
     ) -> super::RenderIntoResult {
         match self {
             Self::Text(text) => output.push_str(template.content(text.at)),
-            Self::Tag(tag) => return tag.render_into(py, template, context, output),
+            Self::Tag(tag) => {
+                if context.deferring_live() && tag.observes_context() {
+                    context.require_live(py)?;
+                }
+                return tag.render_into(py, template, context, output);
+            }
             Self::Variable(variable) => {
                 if let Some(value) = resolve_output_variable(variable, py, template, context)? {
                     value.render_into(context, output)?;
@@ -687,7 +752,12 @@ impl Render for TokenTree {
             }
             Self::Int(n) => Ok(render_int(n, context)?.into()),
             Self::Float(f) => Content::Float(*f).render(context).map_err(Into::into),
-            Self::Tag(tag) => tag.render(py, template, context),
+            Self::Tag(tag) => {
+                if context.deferring_live() && tag.observes_context() {
+                    context.require_live(py)?;
+                }
+                tag.render(py, template, context)
+            }
             Self::Variable(variable) => {
                 match resolve_output_variable(variable, py, template, context)? {
                     Some(value) => value.render(context).map_err(Into::into),
@@ -704,110 +774,5 @@ impl Render for TokenTree {
             Self::ForVariable(variable) => variable.render(py, template, context),
             Self::Filter(filter) => filter.render(py, template, context),
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    use std::collections::HashMap;
-
-    use pyo3::types::{PyDict, PyList, PyString};
-
-    #[test]
-    fn test_render_variable() {
-        Python::initialize();
-
-        Python::attach(|py| {
-            let name = PyString::new(py, "Lily").into_any();
-            let context = HashMap::from([("name".to_string(), name.unbind())]);
-            let mut context = Context::new(context, None, false);
-            let template = TemplateString("{{ name }}");
-            let variable = Variable::new((3, 4));
-
-            let rendered = variable.render(py, template, &mut context).unwrap();
-            assert_eq!(rendered, "Lily");
-        });
-    }
-
-    #[test]
-    fn test_render_dict_lookup() {
-        Python::initialize();
-
-        Python::attach(|py| {
-            let data = PyDict::new(py);
-            let name = PyString::new(py, "Lily");
-            data.set_item("name", name).unwrap();
-            let context = HashMap::from([("data".to_string(), data.into_any().unbind())]);
-            let mut context = Context::new(context, None, false);
-            let template = TemplateString("{{ data.name }}");
-            let variable = Variable::new((3, 9));
-
-            let rendered = variable.render(py, template, &mut context).unwrap();
-            assert_eq!(rendered, "Lily");
-        });
-    }
-
-    #[test]
-    fn test_render_list_lookup() {
-        Python::initialize();
-
-        Python::attach(|py| {
-            let name = PyString::new(py, "Lily");
-            let names = PyList::new(py, [name]).unwrap();
-            let context = HashMap::from([("names".to_string(), names.into_any().unbind())]);
-            let mut context = Context::new(context, None, false);
-            let template = TemplateString("{{ names.0 }}");
-            let variable = Variable::new((3, 7));
-
-            let rendered = variable.render(py, template, &mut context).unwrap();
-            assert_eq!(rendered, "Lily");
-        });
-    }
-
-    #[test]
-    fn test_render_attribute_lookup() {
-        Python::initialize();
-
-        Python::attach(|py| {
-            let locals = PyDict::new(py);
-            py.run(
-                c"
-class User:
-    def __init__(self, name):
-        self.name = name
-
-user = User('Lily')
-",
-                None,
-                Some(&locals),
-            )
-            .unwrap();
-
-            let context: HashMap<String, Py<PyAny>> = locals.extract().unwrap();
-            let mut context = Context::new(context, None, false);
-            let template = TemplateString("{{ user.name }}");
-            let variable = Variable::new((3, 9));
-
-            let rendered = variable.render(py, template, &mut context).unwrap();
-            assert_eq!(rendered, "Lily");
-        });
-    }
-
-    #[test]
-    fn test_render_html_autoescape() {
-        Python::initialize();
-
-        Python::attach(|py| {
-            let html = PyString::new(py, "<p>Hello World!</p>").into_any().unbind();
-            let context = HashMap::from([("html".to_string(), html)]);
-            let mut context = Context::new(context, None, true);
-            let template = TemplateString("{{ html }}");
-            let html = Variable::new((3, 4));
-
-            let rendered = html.render(py, template, &mut context).unwrap();
-            assert_eq!(rendered, "&lt;p&gt;Hello World!&lt;/p&gt;");
-        });
     }
 }

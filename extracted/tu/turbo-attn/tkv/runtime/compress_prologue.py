@@ -63,7 +63,7 @@ def compress_store_with_prologue(
         sin=sin,
         rot_dim=int(rot_dim),
     )
-    emit_rotated = core.emit_rotated_for(attn_metadata)
+    emit_rotated = core.emit_rotated_for(attn_metadata, num_actual_tokens)
     q_oscar = (
         None
         if emit_rotated or rows != num_actual_tokens

@@ -31,6 +31,8 @@ class ContainerDiagnosis:
         heal (list[ContainerDiagnosisHealItem]):
         evidence (str): The newest log lines the cause was read from.
         build (int | Unset): The failed build's number (stage build).
+        release (int | Unset): The newest release when it did not start while an older release still serves the app
+            (stage runtime). Absent when the app itself is down.
     """
 
     app_id: UUID
@@ -42,6 +44,7 @@ class ContainerDiagnosis:
     heal: list[ContainerDiagnosisHealItem]
     evidence: str
     build: int | Unset = UNSET
+    release: int | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -69,6 +72,8 @@ class ContainerDiagnosis:
 
         build = self.build
 
+        release = self.release
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -85,6 +90,8 @@ class ContainerDiagnosis:
         )
         if build is not UNSET:
             field_dict["build"] = build
+        if release is not UNSET:
+            field_dict["release"] = release
 
         return field_dict
 
@@ -122,6 +129,8 @@ class ContainerDiagnosis:
 
         build = d.pop("build", UNSET)
 
+        release = d.pop("release", UNSET)
+
         container_diagnosis = cls(
             app_id=app_id,
             status=status,
@@ -132,6 +141,7 @@ class ContainerDiagnosis:
             heal=heal,
             evidence=evidence,
             build=build,
+            release=release,
         )
 
         container_diagnosis.additional_properties = d

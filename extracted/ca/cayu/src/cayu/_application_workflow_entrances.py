@@ -9,22 +9,30 @@ run keeps (``cayu.runtime._shared_allocation_operations``).
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable, Iterable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Mapping
 from contextlib import aclosing
 from typing import TYPE_CHECKING, Any, TypeVar
 
 from cayu.observability.watchers import EventWatcher, EventWatcherRunResult
-from cayu.runtime._event_watcher_delivery import dispatch_event_watchers
+from cayu.runtime._event_watcher_delivery import (
+    dispatch_event_watchers,
+    newest_event_sequence,
+    next_event_watcher_sequence,
+    register_event_watchers,
+)
 from cayu.runtime.application_lifecycle import _admitted_entrance, _tracked_entrance
 
 if TYPE_CHECKING:
     from cayu.applications import CayuApp
     from cayu.approvals.proposals import ToolCallPreview, ToolCallProposalOutcome
+    from cayu.collaboration.access import CollaborationAccessContext
     from cayu.environments.shared_allocations import (
         SharedAllocationPage,
         SharedAllocationRelease,
         SharedAllocationReleaseMode,
     )
+    from cayu.events import Event
+    from cayu.runtime.loop_policies import LoopPolicy
     from cayu.sessions.invocation import InvocationOriginClaim
     from cayu.tools.exposure import ToolCapabilityCeiling
 
@@ -87,6 +95,32 @@ class WorkflowEntrances:
             supervisor=self._event_watcher_supervisor,
             redactor=self._secret_redactor,
             project_record=self._project_persisted_event_record_for_exposure,
+        )
+
+    async def _register_event_watchers(self: CayuApp) -> None:
+        """Let storage retention, in any process, know the watchers this application declares."""
+        await register_event_watchers(
+            self._event_watchers,
+            store=self.event_watcher_store,
+            supervisor=self._event_watcher_supervisor,
+            redactor=self._secret_redactor,
+        )
+
+    # The two reads run_event_watchers_until_idle adds to run_event_watchers. Admitted, so
+    # shutdown ends that call between passes and no read outlives the stores.
+    @_admitted_entrance
+    async def _next_event_watcher_sequence(self: CayuApp, watcher: EventWatcher) -> int | None:
+        return await next_event_watcher_sequence(
+            watcher,
+            get_session_store=lambda: self.session_store,
+            get_watcher_store=lambda: self.event_watcher_store,
+            supervisor=self._event_watcher_supervisor,
+        )
+
+    @_admitted_entrance
+    async def _newest_event_sequence(self: CayuApp) -> int:
+        return await newest_event_sequence(
+            lambda: self.session_store, self._event_watcher_supervisor
         )
 
     @_admitted_entrance
@@ -169,6 +203,9 @@ class WorkflowEntrances:
 
         A session created for another agent, tool or arguments raises
         ``RunOnceMismatch``. Attach a call to a task with ``propose_tool_call``.
+        One deleted with ``delete_session`` raises ``RunOnceSessionDeleted``: the call may
+        have been made. Retention and ``SessionStore.delete_session`` leave nothing that
+        says so, and the call runs again.
 
         The session is the record that the call was made and what it returned, kept until
         the session is deleted, so an application needs no "sent" column of its own. An
@@ -182,11 +219,62 @@ class WorkflowEntrances:
             self, agent_name, tool_name, arguments, session_id=session_id, fields=request_fields
         )
 
+    @_admitted_entrance
+    async def propose_tool_call_once(
+        self: CayuApp,
+        agent_name: str,
+        tool_name: str,
+        arguments: Mapping[str, Any] | None = None,
+        *,
+        subject: str,
+        ask_again: Callable[[ToolCallProposalOutcome], bool] | None = None,
+        **request_fields: Any,
+    ) -> ToolCallProposalOutcome:
+        """The current proposal about ``subject``, asking only when there is none.
+
+        For work that comes to the same question on every pass. ``subject`` names what
+        the question is about, such as ``f"pay-{invoice_id}"``, for this agent and tool.
+        The proposals are sessions with IDs of their own, titled with the subject: read
+        ``session_id`` from the outcome. The session store must implement ``load_last_numbered_session``.
+
+        - Nobody asked yet: ``propose_tool_call`` asks, with the same ``request_fields``.
+        - It waits, is being asked or carried out, ran, or was denied: it is returned. That
+          holds when ``arguments`` differ from the ones it was asked with: they are used
+          the next time the subject is asked about.
+        - It waits, but approving it here would be refused (``approval_refusal``): it is
+          closed with that reason and asked again. A person who answers first wins.
+        - It ended otherwise (failed, blocked, expired, closed, abandoned, or stopped
+          before anyone answered): ``ask_again`` gets that outcome and says whether to
+          ask again. Left out, everything is asked again except what a person had
+          approved and a call that may have had its effect.
+
+        Two callers at once raise one proposal; the other may read it as ``unsettled``
+        with no ``approval_id`` until it was asked. Once the last proposal was deleted
+        with ``delete_session``, this raises ``RunOnceSessionDeleted``, whatever ``ask_again``
+        says: what became of the call is unknown. Use another
+        subject to ask again. ``docs/runtime-contracts.md`` has the
+        table of every status. Attach a call to a task with ``propose_tool_call``.
+        """
+        from cayu.runtime._tool_call_subjects import propose_tool_call_once
+
+        return await propose_tool_call_once(
+            self,
+            agent_name,
+            tool_name,
+            arguments,
+            subject=subject,
+            ask_again=ask_again,
+            fields=request_fields,
+        )
+
     @_tracked_entrance
     async def read_tool_call_proposal(
         self: CayuApp, session_id: str
     ) -> ToolCallProposalOutcome | None:
         """Where a proposal session's call stands now, or None when no such session exists.
+
+        A deleted session is one that doesn't exist, whatever was decided in it: save the
+        outcome first if you need it later (``cayu guide long-running``).
 
         It reads the session's persisted events as the public API shows them, so its
         identifiers are the ones ``propose_tool_call`` returned and
@@ -195,45 +283,63 @@ class WorkflowEntrances:
 
         For a call that still waits it also compares the session's execution profile
         with this application's, and ``approval_refusal`` says why approving the call
-        here would be refused, if it would.
+        here would be refused, if it would. A session whose deadline passed while the
+        call waited has that as its reason.
         """
-        from cayu.approvals.proposals import ToolCallProposalOutcome, ToolCallProposalStatus
-        from cayu.runtime._approval_refusal import approval_refusal
-        from cayu.runtime._session_abandonment import abandoned_session_from_checkpoint
-        from cayu.runtime._session_queries import query_all_event_records
-        from cayu.runtime._tool_call_proposals import TOOL_CALL_PROPOSAL_PROVIDER_NAME
-        from cayu.sessions.event_queries import EventQuery
-        from cayu.sessions.records import SessionStatus
+        from cayu.runtime._tool_call_proposal_reader import read_tool_call_proposal
 
-        if type(session_id) is not str or not session_id.strip():
-            raise ValueError("session_id must be a non-blank string.")
-        session = await self.session_store.load(session_id)
-        if session is None:
-            return None
-        if session.provider_name != TOOL_CALL_PROPOSAL_PROVIDER_NAME:
-            raise ValueError(f"Session {session_id} is not a tool-call proposal.")
-        records = await query_all_event_records(
-            self.session_store, EventQuery(session_id=session_id, limit=1000)
+        return await read_tool_call_proposal(self, session_id)
+
+    @_admitted_entrance
+    async def finish_tool_approval(
+        self: CayuApp,
+        session_id: str,
+        *,
+        approval_id: str,
+        task_worker_id: str | None = None,
+        task_handoff_id: str | None = None,
+        loop_policies: Iterable[LoopPolicy] = (),
+        context: CollaborationAccessContext | None = None,
+    ) -> AsyncIterator[Event]:
+        """Carry out a stored decision whose process was lost before the call started.
+
+        ``resolve_tool_approval`` stores its request beside the decision, without the
+        actor's claims and without fields that hold a secret, until the approval closes.
+        This continues it from there as an equal request would, so the application doesn't
+        have to keep the request. It recovers the session first when its owner is lost,
+        except for a session attached to a task: recover that one, then pass its
+        ``task_worker_id`` and ``task_handoff_id`` as for ``resolve_tool_approval``.
+
+        It yields nothing when the approval has no stored decision or already closed.
+        ``SessionExecutionInProgress`` says that its owner may still be working.
+        ``ToolApprovalFinishRefused`` leaves everything as it is, and its ``refusal``
+        says why: something other than recovery stopped the session, a call may have
+        started, the approval has expired by now although the person approved in time,
+        the request held a secret, or the request had ``loop_policies``, which only the
+        caller can pass again. A changed tool or policy is refused as for any resolution.
+
+        The age of an approval without an expiry isn't checked; when to call is the
+        application's choice. ``resolved_by`` on the events stays the person who
+        decided, and ``session.resumed`` names ``cayu:approval-recovery`` in
+        ``finished_by``.
+        """
+        from cayu.runtime._stored_approval import finish_tool_approval
+
+        private_session_id = await self._resolve_public_session_id(session_id)
+        stream = finish_tool_approval(
+            self,
+            private_session_id,
+            approval_id=await self._resolve_public_action_linkage(
+                session_id=private_session_id, value=approval_id, field_name="approval_id"
+            ),
+            task_worker_id=task_worker_id,
+            task_handoff_id=task_handoff_id,
+            loop_policies=tuple(loop_policies),
+            context=context,
         )
-        outcome = ToolCallProposalOutcome.from_events(
-            self._project_persisted_event_record_for_exposure(record).event for record in records
-        )
-        if outcome.status is ToolCallProposalStatus.PENDING_APPROVAL:
-            return outcome.model_copy(
-                update={"approval_refusal": await approval_refusal(self, session_id)}
-            )
-        if (
-            outcome.status is ToolCallProposalStatus.UNSETTLED
-            and not outcome.abandoned
-            and session.status is SessionStatus.FAILED
-        ):
-            # A session abandoned after it failed keeps that failure as its last event;
-            # only its abandonment record says it won't be continued.
-            record = abandoned_session_from_checkpoint(
-                await self.session_store.load_checkpoint(session_id)
-            )
-            return outcome.model_copy(update={"abandoned": record is not None})
-        return outcome
+        async with aclosing(stream) as events:
+            async for event in events:
+                yield await self._project_emitted_event_for_public_api(event)
 
     @_tracked_entrance
     async def preview_tool_call(

@@ -8,9 +8,9 @@ Copyright 2026 Vlad Emelianov
 Usage::
 
     ```python
-    from types_aiobotocore_lambda_core.literals import ComputeResourceTypeType
+    from types_aiobotocore_lambda_core.literals import CompatibilityPolicyType
 
-    data: ComputeResourceTypeType = "MicroVm"
+    data: CompatibilityPolicyType = "NotSupported"
     ```
 """
 
@@ -23,10 +23,16 @@ else:
 
 
 __all__ = (
+    "CompatibilityPolicyType",
     "ComputeResourceTypeType",
+    "ElasticIpTypeType",
+    "IntegrationModelType",
     "LambdaCoreServiceName",
     "ListNetworkConnectorVersionsPaginatorName",
     "ListNetworkConnectorsPaginatorName",
+    "ListRuntimeAliasesPaginatorName",
+    "ListRuntimeVersionsPaginatorName",
+    "ListRuntimesPaginatorName",
     "NetworkConnectorLastUpdateStatusReasonCodeType",
     "NetworkConnectorLastUpdateStatusType",
     "NetworkConnectorStateReasonCodeType",
@@ -36,18 +42,33 @@ __all__ = (
     "PaginatorName",
     "RegionName",
     "ResourceServiceName",
+    "RuntimeAliasActiveWaiterName",
+    "RuntimeAliasStateType",
+    "RuntimeArchitectureType",
+    "RuntimeReleaseStateType",
+    "RuntimeStateType",
+    "RuntimeVersionActiveWaiterName",
+    "RuntimeVersionStateType",
     "ServiceName",
+    "WaiterName",
 )
 
 
+CompatibilityPolicyType = Literal["NotSupported", "Supported"]
 ComputeResourceTypeType = Literal["MicroVm", "WebFunction"]
+ElasticIpTypeType = Literal["None", "ServiceManaged"]
+IntegrationModelType = Literal["RuntimeAPI"]
 ListNetworkConnectorVersionsPaginatorName = Literal["list_network_connector_versions"]
 ListNetworkConnectorsPaginatorName = Literal["list_network_connectors"]
+ListRuntimeAliasesPaginatorName = Literal["list_runtime_aliases"]
+ListRuntimeVersionsPaginatorName = Literal["list_runtime_versions"]
+ListRuntimesPaginatorName = Literal["list_runtimes"]
 NetworkConnectorLastUpdateStatusReasonCodeType = Literal[
     "DisallowedByVpcEncryptionControl",
     "Ec2RequestLimitExceeded",
     "InsufficientRolePermissions",
     "InternalError",
+    "InternetGatewayNotAttached",
     "InvalidSecurityGroup",
     "InvalidSubnet",
     "SecurityGroupsPerInterfaceLimitExceeded",
@@ -59,6 +80,7 @@ NetworkConnectorStateReasonCodeType = Literal[
     "Ec2RequestLimitExceeded",
     "InsufficientRolePermissions",
     "InternalError",
+    "InternetGatewayNotAttached",
     "InvalidSecurityGroup",
     "InvalidSubnet",
     "SecurityGroupsPerInterfaceLimitExceeded",
@@ -69,24 +91,37 @@ NetworkConnectorStateType = Literal[
 ]
 NetworkConnectorTypeType = Literal["VPC_EGRESS"]
 NetworkProtocolType = Literal["DualStack", "IPv4"]
+RuntimeAliasActiveWaiterName = Literal["runtime_alias_active"]
+RuntimeAliasStateType = Literal["ACTIVE", "CREATING", "DELETING", "PENDING_DELETION", "UPDATING"]
+RuntimeArchitectureType = Literal["arm64", "x86_64"]
+RuntimeReleaseStateType = Literal["DEPRECATED", "GA", "PREVIEW"]
+RuntimeStateType = Literal["ACTIVE", "DELETING", "FAILED", "PENDING_DELETION"]
+RuntimeVersionActiveWaiterName = Literal["runtime_version_active"]
+RuntimeVersionStateType = Literal["ACTIVE", "CREATING", "DELETING", "FAILED", "PENDING_DELETION"]
 LambdaCoreServiceName = Literal["lambda-core"]
 ServiceName = Literal[
+    "abuse-signal",
     "accessanalyzer",
     "account",
     "account-access",
+    "account-access-runtime",
     "acm",
     "acm-pca",
+    "agent-discovery",
     "agent-registry",
     "agent-registry-control",
     "aiops",
     "amp",
     "amplify",
     "amplifybackend",
+    "amplifygen3",
     "amplifyuibuilder",
     "apigateway",
     "apigatewaymanagementapi",
     "apigatewayv2",
+    "apiportal",
     "appconfig",
+    "appconfigcloudextension",
     "appconfigdata",
     "appfabric",
     "appflow",
@@ -96,18 +131,21 @@ ServiceName = Literal[
     "application-signals",
     "applicationcostprofiler",
     "appmesh",
+    "appmonetization",
     "apprunner",
     "appstream",
     "appsync",
     "arc-region-switch",
     "arc-zonal-shift",
     "artifact",
+    "assurance",
     "athena",
     "auditmanager",
     "autoscaling",
     "autoscaling-plans",
     "b2bi",
     "backup",
+    "backup-external",
     "backup-gateway",
     "backupsearch",
     "batch",
@@ -140,6 +178,7 @@ ServiceName = Literal[
     "cloud9",
     "cloudcontrol",
     "clouddirectory",
+    "cloudextensions",
     "cloudformation",
     "cloudfront",
     "cloudfront-keyvaluestore",
@@ -178,9 +217,14 @@ ServiceName = Literal[
     "connectcases",
     "connecthealth",
     "connectparticipant",
+    "connectscheduling",
+    "context",
+    "continuum",
     "controlcatalog",
     "controltower",
     "cost-optimization-hub",
+    "credentialbroker",
+    "credentialbroker-control",
     "cur",
     "customer-profiles",
     "databrew",
@@ -218,6 +262,7 @@ ServiceName = Literal[
     "elasticache",
     "elasticbeanstalk",
     "elb",
+    "elb-proxy",
     "elbv2",
     "elementalinference",
     "emr",
@@ -361,17 +406,21 @@ ServiceName = Literal[
     "odb",
     "omics",
     "opensearch",
+    "opensearchmemory",
     "opensearchserverless",
     "organizations",
     "osis",
     "outposts",
     "partnercentral-account",
+    "partnercentral-analytics",
     "partnercentral-benefits",
     "partnercentral-channel",
+    "partnercentral-marketing",
     "partnercentral-revenue-measurement",
     "partnercentral-selling",
     "payment-cryptography",
     "payment-cryptography-data",
+    "payments",
     "pca-connector-ad",
     "pca-connector-scep",
     "pcs",
@@ -427,7 +476,9 @@ ServiceName = Literal[
     "sagemaker-a2i-runtime",
     "sagemaker-edge",
     "sagemaker-featurestore-runtime",
+    "sagemaker-gateway-runtime",
     "sagemaker-geospatial",
+    "sagemaker-inference-router-runtime",
     "sagemaker-metrics",
     "sagemaker-runtime",
     "sagemakerjobruntime",
@@ -467,6 +518,7 @@ ServiceName = Literal[
     "sso",
     "sso-admin",
     "sso-oidc",
+    "startups",
     "stepfunctions",
     "storagegateway",
     "sts",
@@ -508,7 +560,14 @@ ServiceName = Literal[
 ResourceServiceName = Literal[
     "cloudformation", "cloudwatch", "dynamodb", "ec2", "glacier", "iam", "s3", "sns", "sqs"
 ]
-PaginatorName = Literal["list_network_connector_versions", "list_network_connectors"]
+PaginatorName = Literal[
+    "list_network_connector_versions",
+    "list_network_connectors",
+    "list_runtime_aliases",
+    "list_runtime_versions",
+    "list_runtimes",
+]
+WaiterName = Literal["runtime_alias_active", "runtime_version_active"]
 RegionName = Literal[
     "af-south-1",
     "ap-east-1",
@@ -540,6 +599,7 @@ RegionName = Literal[
     "me-south-1",
     "mx-central-1",
     "sa-east-1",
+    "sa-west-1",
     "us-east-1",
     "us-east-2",
     "us-west-1",

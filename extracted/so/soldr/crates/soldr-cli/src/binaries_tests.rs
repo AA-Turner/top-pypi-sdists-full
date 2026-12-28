@@ -2,7 +2,6 @@
 //! production-source ceiling.
 
 use super::*;
-use crate::core::CommandEnvExt as _;
 use crate::{EnvVarGuard, TEST_PROCESS_ENV_LOCK};
 
 #[test]
@@ -246,7 +245,7 @@ fn soldr_itself_is_registered_for_self_trampoline() {
 fn test_scope(home: &Path, host: &str) -> ToolchainBinCacheScope {
     ToolchainBinCacheScope {
         rustup_home: home.to_path_buf(),
-        host_triple: host.to_string(),
+        host_triple: TargetTriple::from_triple(host).expect("valid test triple"),
     }
 }
 
@@ -355,12 +354,12 @@ fn toolchain_bin_cache_scope_absolutizes_relative_homes_per_cwd() {
     let relative = PathBuf::from(".rustup");
     let a = ToolchainBinCacheScope::from_home(
         relative.clone(),
-        "x86_64-unknown-linux-gnu".to_string(),
+        TargetTriple::X86_64_UNKNOWN_LINUX_GNU,
         &cwd_a,
     )
     .expect("scope a");
     let b =
-        ToolchainBinCacheScope::from_home(relative, "x86_64-unknown-linux-gnu".to_string(), &cwd_b)
+        ToolchainBinCacheScope::from_home(relative, TargetTriple::X86_64_UNKNOWN_LINUX_GNU, &cwd_b)
             .expect("scope b");
     assert!(a.rustup_home.is_absolute());
     assert!(b.rustup_home.is_absolute());
@@ -1008,5 +1007,21 @@ fn same_cargo_home_same_key() {
     assert_eq!(
         a.context_key_with_root(Some(Path::new("/a"))),
         b.context_key_with_root(Some(Path::new("/b"))),
+    );
+}
+
+#[cfg(feature = "ui")]
+#[test]
+fn ui_alias_and_cli_are_materialized_from_the_same_soldr_image() {
+    let root = kernal_api::fs::TemporaryDirectory::new().unwrap();
+    let paths = SoldrPaths::with_root(root.path().join("soldr"));
+    let ui = ui_shim_binary(&paths).unwrap();
+    let cli = ui_cli_binary(&paths).unwrap();
+    assert_eq!(ui.file_stem().unwrap(), "soldr-ui");
+    assert_eq!(cli.file_stem().unwrap(), "soldr");
+    assert_eq!(ui.parent(), cli.parent());
+    assert_eq!(
+        std::fs::metadata(ui).unwrap().len(),
+        std::fs::metadata(cli).unwrap().len()
     );
 }

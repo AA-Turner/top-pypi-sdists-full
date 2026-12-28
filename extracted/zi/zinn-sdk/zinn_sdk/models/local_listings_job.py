@@ -24,7 +24,9 @@ class LocalListingsJob:
     """
     Attributes:
         id (UUID):
-        purchase_id (UUID):
+        purchase_id (None | UUID): The bought pack; null for listings a plan includes.
+        included_in_plan (bool): True for the listings an SEO Autopilot plan includes.
+        site_host (str): The site a plan's listings are for; empty for a bought pack.
         pack_code (str):  Example: local_listings_25.
         directories (int):
         state (LocalListingsJobState):
@@ -41,7 +43,9 @@ class LocalListingsJob:
     """
 
     id: UUID
-    purchase_id: UUID
+    purchase_id: None | UUID
+    included_in_plan: bool
+    site_host: str
     pack_code: str
     directories: int
     state: LocalListingsJobState
@@ -60,7 +64,15 @@ class LocalListingsJob:
     def to_dict(self) -> dict[str, Any]:
         id = str(self.id)
 
-        purchase_id = str(self.purchase_id)
+        purchase_id: None | str
+        if isinstance(self.purchase_id, UUID):
+            purchase_id = str(self.purchase_id)
+        else:
+            purchase_id = self.purchase_id
+
+        included_in_plan = self.included_in_plan
+
+        site_host = self.site_host
 
         pack_code = self.pack_code
 
@@ -121,6 +133,8 @@ class LocalListingsJob:
             {
                 "id": id,
                 "purchase_id": purchase_id,
+                "included_in_plan": included_in_plan,
+                "site_host": site_host,
                 "pack_code": pack_code,
                 "directories": directories,
                 "state": state,
@@ -153,7 +167,24 @@ class LocalListingsJob:
         d = dict(src_dict)
         id = UUID(d.pop("id"))
 
-        purchase_id = UUID(d.pop("purchase_id"))
+        def _parse_purchase_id(data: object) -> None | UUID:
+            if data is None:
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                purchase_id_type_0 = UUID(data)
+
+                return purchase_id_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(None | UUID, data)
+
+        purchase_id = _parse_purchase_id(d.pop("purchase_id"))
+
+        included_in_plan = d.pop("included_in_plan")
+
+        site_host = d.pop("site_host")
 
         pack_code = d.pop("pack_code")
 
@@ -246,6 +277,8 @@ class LocalListingsJob:
         local_listings_job = cls(
             id=id,
             purchase_id=purchase_id,
+            included_in_plan=included_in_plan,
+            site_host=site_host,
             pack_code=pack_code,
             directories=directories,
             state=state,

@@ -7,8 +7,6 @@
 
 use crate::core::CommandEnvExt as _;
 mod image_source;
-#[cfg(test)]
-use image_source::placed_route_image;
 pub(crate) use image_source::routes_root;
 use image_source::{
     file_fingerprint, image_hash_memo_dir, memoized_image_digest, resolve_image_source,
@@ -41,6 +39,9 @@ pub(crate) struct SoldrBackendLauncher {
     placement_locks: Mutex<HashMap<String, std::sync::Arc<std::sync::Mutex<()>>>>,
     route_deadlines: Mutex<HashMap<String, std::time::Instant>>,
     active_launches: Mutex<HashMap<String, (LauncherProgress, Option<u32>)>>,
+    /// Why each route's last launch failed. Once the spawn budget is exhausted
+    /// no launch runs, and this is the only remaining cause (soldr#5251).
+    failed_launches: Mutex<HashMap<String, String>>,
     progress: kernal_api::rt::tokio::sync::broadcast::Sender<LauncherProgress>,
 }
 
@@ -64,6 +65,7 @@ impl SoldrBackendLauncher {
             placement_locks: Mutex::new(HashMap::new()),
             route_deadlines: Mutex::new(HashMap::new()),
             active_launches: Mutex::new(HashMap::new()),
+            failed_launches: Mutex::new(HashMap::new()),
             progress,
         }
     }
@@ -133,10 +135,21 @@ impl SoldrBackendLauncher {
             .map_err(|error| error.to_string())?;
         let instance = BrokerInstanceKey::from_service_definition(&definition)
             .map_err(|error| error.to_string())?;
+        // soldr#5050 / soldr#5136: use the route definition's ServiceVersion,
+        // never hardcode the broker process's own BrokerVersion (CARGO_PKG_VERSION).
+        let service_version = definition
+            .version_allow_list
+            .iter()
+            .find_map(|v| crate::core::ServiceVersion::parse(v).ok())
+            .or_else(|| crate::core::ServiceVersion::parse(&definition.min_version).ok())
+            .map(|v| v.as_str().to_owned())
+            .unwrap_or_else(|| {
+                crate::daemon::backend_handle_adoption::SOLDR_DAEMON_SERVICE_VERSION.to_owned()
+            });
         let key = BackendKey::new(
             instance.clone(),
             service_name,
-            crate::daemon::backend_handle_adoption::SOLDR_DAEMON_SERVICE_VERSION,
+            service_version.as_str(),
             "control-re-adoption",
         );
         let trace = TraceContext::default();
@@ -225,7 +238,13 @@ impl SoldrBackendLauncher {
                 "spawner phase={} daemon_pid=unassigned daemon_exists=false: {}",
                 progress.stage, progress.latest_result
             ),
-            None => "spawner phase=unavailable daemon_pid=unknown daemon_exists=unknown".into(),
+            None => {
+                let idle = "spawner phase=unavailable daemon_pid=unknown daemon_exists=unknown";
+                match self.failed_launches.lock().get(route) {
+                    Some(error) => format!("{idle}; last launch failed: {error}"),
+                    None => idle.into(),
+                }
+            }
         }
     }
 
@@ -268,9 +287,15 @@ impl BackendLauncher for SoldrBackendLauncher {
             &request.key.service_name,
             || {
                 let result = self.launch_keyed(request);
-                self.active_launches
-                    .lock()
-                    .remove(&request.key.service_name);
+                let route = &request.key.service_name;
+                match &result {
+                    Ok(_) => self.failed_launches.lock().remove(route),
+                    Err(error) => self
+                        .failed_launches
+                        .lock()
+                        .insert(route.clone(), error.to_string()),
+                };
+                self.active_launches.lock().remove(route);
                 result
             },
         )
@@ -592,7 +617,7 @@ impl SoldrBackendLauncher {
 
         // soldr#3685: corrupt claims are pruned by compare-and-delete; an IO
         // error is inconclusive and keeps the claim.
-        let (claim, claim_bytes) =
+        let (claim, claim_snapshot) =
             crate::daemon::backend_handle_adoption::read_route_claim_pruning_corrupt(
                 paths,
                 prune_invalid,
@@ -622,7 +647,12 @@ impl SoldrBackendLauncher {
                 None
             }
             Err(error @ ClaimAdoptionError::Probe(_)) => {
-                prune_route_claim_after_probe_failure(paths, &claim_bytes, &error, prune_invalid);
+                prune_route_claim_after_probe_failure(
+                    paths,
+                    &claim_snapshot,
+                    &error,
+                    prune_invalid,
+                );
                 None
             }
         }
@@ -829,9 +859,6 @@ fn routed_paths(
     Ok(crate::core::SoldrPaths::with_root(PathBuf::from(root)))
 }
 
-/// Opt-out for placing the daemon in its own systemd user scope (soldr#4012).
-const DAEMON_OWN_SCOPE_ENV: &str = "SOLDR_DAEMON_OWN_SCOPE";
-
 fn configure_backend_command(
     command: &mut std::process::Command,
     request: &BackendLaunchRequest<'_>,
@@ -887,7 +914,7 @@ fn configure_backend_command(
 /// Returns whether the claim was pruned.
 fn prune_route_claim_after_probe_failure(
     paths: &crate::core::SoldrPaths,
-    claim_bytes: &[u8],
+    claim_snapshot: &crate::daemon::backend_handle_adoption::RouteClaimSnapshot,
     error: &crate::daemon::backend_handle_adoption::ClaimAdoptionError,
     prune_invalid: bool,
 ) -> bool {
@@ -908,7 +935,7 @@ fn prune_route_claim_after_probe_failure(
     if prune_invalid {
         return crate::daemon::backend_handle_adoption::prune_broker_route_claim_if_unchanged(
             paths,
-            claim_bytes,
+            claim_snapshot,
         )
         .unwrap_or(false);
     }

@@ -1,51 +1,25 @@
-//! Routes every cached rustfmt child launched by `soldr cargo fmt` through
-//! the daemon's EXISTING resident-capacity admission (soldr#2877).
+//! Resident-capacity admission and source-integrity guard for `soldr cargo fmt`.
 //!
-//! # Why this exists
+//! `cargo fmt` re-enters soldr via the `RUSTFMT` shim (`crate::toolchain::run_rustfmt`)
+//! as plain `rustfmt` processes outside `CompileRequest` accounting. Each child holds
+//! [`RUSTFMT_RESIDENT_PERMITS`] permit(s) from the daemon's shared compile-capacity
+//! semaphore (`crate::daemon::client::acquire_resident_capacity`) for its lifetime,
+//! bounding formatter fan-out alongside `rustc` without a protocol change or modifying
+//! `CARGO_BUILD_JOBS` / `SOLDR_JOBS`.
 //!
-//! `cargo fmt` re-enters soldr via the `RUSTFMT` shim
-//! (`crate::toolchain::run_rustfmt`), and each formatter child is a plain
-//! `rustfmt` process -- never a `CompileRequest`. zccache's compile
-//! admission (`crates/soldr-daemon/src/resident_compile_admission.rs`) only
-//! ever sees `CompileRequest`s, so it has never seen rustfmt at all: a wide
-//! `cargo fmt` fan-out (every crate's formatter launched concurrently by
-//! Cargo) is completely invisible to the daemon's existing scheduling, and
-//! on a memory-constrained worker that fan-out can OOM the host or race with
-//! a concurrent compiler admission for the same resources -- in the worst
-//! case truncating a source file rustfmt was mid-write on.
+//! When no daemon is running, the controller intentionally starts the broker-owned
+//! daemon and retries once (`soldr#3855`, `soldr#5506`) so concurrent `rustfmt`
+//! children stay serialized under the shared compile-capacity semaphore (meanwhile
+//! `cargo_front_door` `soldr#5466` bypasses front-door session IPC for `fmt`, and
+//! `toolchain::run_rustfmt` skips this controller for `--no-cache`, metadata probe
+//! flags, and nested runs sharing an outer resident lease). If admission still fails,
+//! it logs recovery steps and [`RustfmtLeaseController::acquire`] returns `None` so
+//! formatting still proceeds.
 //!
-//! This module closes that gap without a wire/protocol change and without a
-//! global job cap (see CLAUDE.md's "Concurrency caps are a last resort" --
-//! `CARGO_BUILD_JOBS` / `SOLDR_JOBS` are never read, set, or modified here).
-//! Each rustfmt child now holds [`RUSTFMT_RESIDENT_PERMITS`] permit(s) of the
-//! daemon's *existing* compile-capacity semaphore
-//! (`crate::daemon::client::acquire_resident_capacity`, the same mechanism
-//! `crate::ci_test::nextest_resident_lease` uses for Nextest EXECUTION) for
-//! its whole lifetime. Concurrent formatter fan-out is therefore bounded by
-//! the same effective capacity `crates/soldr-core/src/core/jobs.rs` already
-//! resolves for compiler admission -- rustfmt and rustc children now compete
-//! for the one capacity the daemon tracks, instead of rustfmt running
-//! entirely outside that accounting.
-//!
-//! When no daemon is running the controller starts the broker-owned one and
-//! retries (soldr#3855). If that still fails, it prints a loud error naming
-//! the recovery steps, but it must never fail formatting, so [`RustfmtLeaseController::
-//! acquire`] returning `None` still runs the formatter -- it only means the
-//! admission signal was unavailable, not that formatting itself failed.
-//!
-//! # Source-integrity guard
-//!
-//! Bounding concurrency reduces the chance of a truncated file but does not
-//! eliminate it (a killed worker, an OOM signal landing mid-write, a crashed
-//! rustfmt child). [`SourceSnapshot`] captures the bytes of every `.rs` file
-//! rustfmt was given as an explicit CLI argument *before* it runs, and
-//! [`SourceSnapshot::restore_if_damaged`] rewrites any of those files that
-//! come back empty (or unreadable) after a failed run, atomically (temp file
-//! + rename) so a reader never observes a partial write. Module files that
-//! rustfmt discovers on its own beyond the explicit arguments are **not**
-//! covered here -- `cargo fmt` always passes each target's root file
-//! explicitly, so the explicit-argument set is exactly the set this guard
-//! needs to protect.
+//! [`SourceSnapshot`] captures every `.rs` file passed as an explicit CLI argument before
+//! formatting and [`SourceSnapshot::restore_if_damaged`] atomically restores (temp file +
+//! rename) any file left empty or unreadable after a failed run (covering root files passed
+//! by `cargo fmt`, not discovered submodules).
 
 /// Permits reserved from the daemon's compile-capacity semaphore for the
 /// lifetime of a single cached rustfmt child.
@@ -85,6 +59,9 @@ impl RustfmtLeaseController for DaemonRustfmtLeaseController {
     type Lease = crate::daemon::client::ResidentCapacityLease;
 
     fn acquire(&self) -> Option<Self::Lease> {
+        if crate::lint_steps::shares_resident_capacity() {
+            return None;
+        }
         let paths = match crate::core::SoldrPaths::new() {
             Ok(paths) => paths,
             Err(error) => {
@@ -94,7 +71,7 @@ impl RustfmtLeaseController for DaemonRustfmtLeaseController {
         };
         let sock = crate::daemon::client::default_sock_path(&paths);
         let acquired = acquire_starting_daemon(
-            || crate::daemon::client::acquire_resident_capacity(&sock, self.permits),
+            || crate::daemon::client::acquire_lint_capacity(&sock, self.permits),
             || {
                 crate::soldr_main::start_daemon_route(crate::soldr_main::DAEMON_START_ROUTE_BUDGET)
                     .map_err(|error| error.to_string())
@@ -102,7 +79,7 @@ impl RustfmtLeaseController for DaemonRustfmtLeaseController {
         );
         match acquired {
             Ok(lease) => {
-                if crate::core::flag("SOLDR_RUSTFMT_ADMISSION_TRACE") {
+                if crate::core::EnvKey::SoldrRustfmtAdmissionTrace.flag() {
                     eprintln!(
                         "soldr rustfmt: admitted with {} resident-capacity permit(s) (source: \
                          daemon compile capacity)",
@@ -111,8 +88,8 @@ impl RustfmtLeaseController for DaemonRustfmtLeaseController {
                 }
                 Some(lease)
             }
-            Err(reason) => {
-                report_lease_unavailable(&reason);
+            Err(error) => {
+                report_lease_unavailable(&error.to_string());
                 None
             }
         }
@@ -131,6 +108,40 @@ impl RustfmtLeaseController for DaemonRustfmtLeaseController {
     }
 }
 
+/// Typed failure modes returned by [`acquire_starting_daemon`] (`soldr#3855`,
+/// `soldr#5506`).
+#[derive(Debug)]
+pub(crate) enum LeaseAcquireError {
+    /// No daemon was running and starting the broker-owned daemon failed.
+    DaemonStartFailed(String),
+    /// Started the broker-owned daemon, but the follow-up lease request still failed.
+    RetryAfterStartFailed(crate::daemon::client::ClientError),
+    /// A running or faulted daemon refused/errored on the lease request.
+    DaemonRefused(crate::daemon::client::ClientError),
+}
+
+impl std::fmt::Display for LeaseAcquireError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::DaemonStartFailed(error) => {
+                write!(
+                    f,
+                    "no soldr-daemon was running and starting one failed: {error}"
+                )
+            }
+            Self::RetryAfterStartFailed(error) => {
+                write!(
+                    f,
+                    "started soldr-daemon but the lease request still failed: {error:?}"
+                )
+            }
+            Self::DaemonRefused(error) => {
+                write!(f, "the daemon refused the lease request: {error:?}")
+            }
+        }
+    }
+}
+
 /// Reserve the lease, starting the broker-owned daemon first when none is
 /// running (soldr#3855). The broker reaps an idle daemon once every
 /// requester exits, so between builds `NotRunning` is the normal state, and
@@ -140,18 +151,14 @@ impl RustfmtLeaseController for DaemonRustfmtLeaseController {
 pub(crate) fn acquire_starting_daemon<L>(
     mut try_acquire: impl FnMut() -> Result<L, crate::daemon::client::ClientError>,
     start_daemon: impl FnOnce() -> Result<(), String>,
-) -> Result<L, String> {
+) -> Result<L, LeaseAcquireError> {
     match try_acquire() {
         Ok(lease) => Ok(lease),
         Err(crate::daemon::client::ClientError::NotRunning) => {
-            start_daemon().map_err(|error| {
-                format!("no soldr-daemon was running and starting one failed: {error}")
-            })?;
-            try_acquire().map_err(|error| {
-                format!("started soldr-daemon but the lease request still failed: {error:?}")
-            })
+            start_daemon().map_err(LeaseAcquireError::DaemonStartFailed)?;
+            try_acquire().map_err(LeaseAcquireError::RetryAfterStartFailed)
         }
-        Err(error) => Err(format!("the daemon refused the lease request: {error:?}")),
+        Err(error) => Err(LeaseAcquireError::DaemonRefused(error)),
     }
 }
 
@@ -225,9 +232,69 @@ const VALUE_TAKING_FLAGS: &[&str] = &[
     "--emit",
     "--color",
     "--style-edition",
+    "--print-config",
+    "--files-with-diff",
+    "--file-lines",
 ];
 
+/// Returns `true` when `args` selects read-only `--check` mode (never writes
+/// files, so neither `SourceSnapshot::capture` nor daemon lease startup is
+/// needed; `soldr#5573`).
+pub(crate) fn is_check_only_args(args: &[String]) -> bool {
+    let mut skip_next = false;
+    for arg in args {
+        if skip_next {
+            skip_next = false;
+            continue;
+        }
+        if VALUE_TAKING_FLAGS.contains(&arg.as_str()) {
+            skip_next = true;
+            continue;
+        }
+        if arg == "--check" {
+            return true;
+        }
+    }
+    false
+}
+
+pub(crate) fn invocation_bypasses_format_cache(args: &[String]) -> bool {
+    !invocation_has_source_file(args)
+}
+
+fn invocation_has_source_file(args: &[String]) -> bool {
+    let mut index = 0;
+    while index < args.len() {
+        let arg = args[index].as_str();
+        if matches!(arg, "--help" | "-h" | "--version" | "-V") {
+            return false;
+        }
+        if VALUE_TAKING_FLAGS.contains(&arg) {
+            index += 2;
+            continue;
+        }
+        if arg.starts_with("--") && arg.contains('=') {
+            index += 1;
+            continue;
+        }
+        if arg.starts_with('-') {
+            index += 1;
+            continue;
+        }
+        if arg.ends_with(".rs") {
+            return true;
+        }
+        index += 1;
+    }
+    false
+}
+
 impl SourceSnapshot {
+    /// Empty snapshot for read-only `--check` invocations (`soldr#5573`).
+    pub(crate) fn empty() -> SourceSnapshot {
+        SourceSnapshot { files: Vec::new() }
+    }
+
     /// Capture the bytes of every argument that looks like a `.rs` source
     /// path: it does not start with `-`, ends in `.rs`, and resolves (via
     /// `cwd` for relative paths) to an existing regular file. Values that

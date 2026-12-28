@@ -30,7 +30,6 @@
 //! [`select_rustup_toolchain_candidates`]) so the rails are unit-testable
 //! without invoking rustup or touching a real home.
 
-use crate::core::CommandEnvExt as _;
 use serde::Serialize;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -174,6 +173,7 @@ impl HomeSettings {
 /// rustup's own `settings.toml`. A missing file is normal (a fresh or
 /// default-less managed home); anything unreadable or malformed fails
 /// closed so a parse drift can never delete the default.
+#[expect(clippy::wildcard_enum_match_arm, reason = "baseline, soldr#5136")]
 pub(super) fn read_home_settings(settings_toml: &Path) -> HomeSettings {
     let text = match std::fs::read_to_string(settings_toml) {
         Ok(text) => text,
@@ -739,24 +739,13 @@ fn uninstall_toolchain(
     toolchain: &str,
     json: bool,
 ) -> Result<(), String> {
-    let mut command = std::process::Command::new(rustup);
-    command.args(["toolchain", "uninstall", toolchain]);
-    command.env_key(crate::core::EnvKey::RustupHome, rustup_home);
-    crate::core::suppress_windows_console_window(&mut command);
     // soldr#4836: never remove a toolchain while another process is
     // installing into this home, and never queue behind it. A busy home is
     // reported by name and left untouched.
     let output = crate::core::rustup_home_lock::try_with_rustup_home_lock(
         Path::new(rustup_home),
         &format!("uninstall toolchain {toolchain}"),
-        |_guard| {
-            crate::platform::wait::output_for(&mut command, crate::platform::wait::LONG_CHILD)
-                .map_err(|err| {
-                    crate::core::SoldrError::Other(format!(
-                        "failed to spawn `rustup toolchain uninstall {toolchain}`: {err}"
-                    ))
-                })
-        },
+        |guard| run_uninstall_locked(guard, rustup, toolchain),
     )
     .map_err(|error| error.to_string())?;
     // Always surface the child's streams — never swallow them. In JSON
@@ -790,6 +779,33 @@ fn uninstall_toolchain(
         }
     };
     Err(detail)
+}
+
+fn run_uninstall_locked(
+    guard: &crate::core::rustup_home_lock::RustupHomeGuard,
+    rustup: &Path,
+    toolchain: &str,
+) -> Result<std::process::Output, SoldrError> {
+    let selector =
+        crate::core::tools::rustup::ToolchainSelector::parse(toolchain).map_err(|e| {
+            SoldrError::InvalidConfiguration {
+                message: format!("invalid rustup toolchain `{toolchain}`: {e}"),
+            }
+        })?;
+    let mut command = crate::core::tools::rustup::Rustup::new(rustup).render_mutation(
+        guard,
+        None,
+        crate::core::tools::rustup::MutationRequest::ToolchainUninstall {
+            toolchain: selector,
+        },
+    );
+    crate::platform::wait::output_for(&mut command, crate::platform::wait::LONG_CHILD).map_err(
+        |err| {
+            crate::core::SoldrError::Other(format!(
+                "failed to spawn `rustup toolchain uninstall {toolchain}`: {err}"
+            ))
+        },
+    )
 }
 
 fn emit_output(

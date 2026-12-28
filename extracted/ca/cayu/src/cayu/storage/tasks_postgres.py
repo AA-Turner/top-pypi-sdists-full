@@ -15,8 +15,8 @@ from weakref import ReferenceType, ref
 from cayu._resource_store_surface import model_store_surface
 from cayu.storage import _postgres_base as postgres_base
 from cayu.storage import _postgres_support as pg_support
+from cayu.storage._dispatch_order_schema import DISPATCH_ORDER_REVISION, EARLIEST_DISPATCH_SQL
 from cayu.storage._phase_timing import PostgresTimingScope
-from cayu.storage._task_first_start_schema import TASK_FIRST_START_REVISION
 from cayu.tasks._series_store import (
     advance_series_async,
     advances_after,
@@ -50,6 +50,7 @@ if TYPE_CHECKING:
         TaskGroupQuiescenceResolution,
         TaskGroupSnapshot,
     )
+    from cayu.tasks.handler_cancellation import TaskStopRequest
     from cayu.tasks.operations import TaskCreationOperation
     from cayu.tasks.restart import AbandonedTaskRestartRequest
 try:
@@ -96,6 +97,13 @@ from cayu.storage._postgres_verified_work import (
     _require_quiescent_postgres_mutation_pool,
 )
 from cayu.tasks import _verified_work_policy as verified_work_support
+from cayu.tasks._active_keys import (
+    TaskKeyActive,
+    active_key_pointer,
+    active_key_row,
+    key_holder,
+    unscoped_active_key,
+)
 from cayu.tasks._cancellation import (
     _accepts_cancellation_request,
     _deferrable_root,
@@ -328,7 +336,7 @@ def _busy_concurrency_key_sql(prefix: Literal["", "busy."] = "") -> str:
     )
 
 
-_POSTGRES_TASK_MIN_REQUIRED_REVISION = TASK_FIRST_START_REVISION
+_POSTGRES_TASK_MIN_REQUIRED_REVISION = DISPATCH_ORDER_REVISION
 _CONTINUATION_CANDIDATE_SAVEPOINT = "cayu_continuation_candidate"
 # Statuses whose unadmitted schedule the expiry sweep settles; the wakeup
 # observation must report exactly these.
@@ -1219,6 +1227,14 @@ class PostgresTaskStore(PostgresVerifiedWorkMixin, postgres_base._PostgresStoreB
             nonlocal warning_state, warning_request
             warning_state = None
             selected_request = request
+            if request._active_key is not None:
+                # Read what the last holder of the lock committed, whatever the session default.
+                await cur.execute("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
+                # Only this path takes the lock, and before any other, so it can't deadlock.
+                await self._lock_verified_work_identity(cur, "active-key", request._active_key)
+                active = await self._load_active_task(cur, request._active_key)
+                if active is not None:
+                    raise TaskKeyActive(active)
             await self._lock_verified_work_task(cur, task_id)
             await cur.execute(
                 "SELECT request_sha256 FROM cayu_task_creation_operations WHERE task_id = %s",
@@ -1334,6 +1350,12 @@ class PostgresTaskStore(PostgresVerifiedWorkMixin, postgres_base._PostgresStoreB
                 pg_support.task_insert_values(task),
             )
             await self._record_task_transition(cur, None, task)
+            if request._active_key is not None:
+                await cur.execute(
+                    "INSERT INTO cayu_task_retry_keys (retry_key, state_json) VALUES (%s, %s) "
+                    "ON CONFLICT (retry_key) DO UPDATE SET state_json = EXCLUDED.state_json",
+                    (active_key_row(request._active_key), active_key_pointer(task)),
+                )
             if creation_operation is not None:
                 await cur.execute(
                     "INSERT INTO cayu_task_creation_operations (task_id, request_sha256) VALUES (%s, %s)",
@@ -1510,6 +1532,34 @@ class PostgresTaskStore(PostgresVerifiedWorkMixin, postgres_base._PostgresStoreB
         await self._ensure_ready()
         async with PostgresTimingScope(self._pool.connection()) as conn, conn.cursor() as cur:
             return await self._load_task_retry_key_row(cur, retry_key)
+
+    async def load_active_task(self, key: str) -> Task | None:
+        key = await unscoped_active_key(key)
+        await self._ensure_ready()
+        async with PostgresTimingScope(self._pool.connection()) as conn, conn.cursor() as cur:
+            return await self._load_active_task(cur, key)
+
+    async def _load_active_task(self, cur: Any, key: str) -> Task | None:
+        # One statement, so one snapshot: a retry replaces the key's failed attempt with the
+        # next one in one commit, and two reads could see the attempt fail and no next one.
+        await cur.execute(
+            f"SELECT event.retry_key, event.state_json, {_TASK_RETURNING_COLUMNS} "
+            "FROM cayu_task_retry_keys AS held LEFT JOIN cayu_task_retry_keys AS event "
+            "ON event.retry_key = held.state_json::jsonb->>'event_key' "
+            "LEFT JOIN cayu_tasks AS task "
+            "ON task.id = event.state_json::jsonb->>'latest_task_id' "
+            "WHERE held.retry_key = %s",
+            (active_key_row(key),),
+        )
+        row = await cur.fetchone()
+        if row is None:
+            return None
+        event_key, event_state, *task = row
+        return key_holder(
+            key,
+            None if event_key is None else stored_task_retry_key_state(event_state, event_key),
+            None if task[0] is None else pg_support.task_from_row(tuple(task)),
+        )
 
     async def _record_task_transition(
         self,
@@ -2170,6 +2220,26 @@ class PostgresTaskStore(PostgresVerifiedWorkMixin, postgres_base._PostgresStoreB
 
                 require_read(task, _access_bounds)
             return task
+
+    async def load_task_stop_request(self, task_id: str) -> TaskStopRequest | None:
+        from cayu.tasks.restart import _task_stop_request
+
+        task_id = require_clean_nonblank(task_id, "task_id")
+        await self._ensure_ready()
+        async with PostgresTimingScope(self._pool.connection()) as conn, conn.cursor() as cur:
+            await cur.execute(
+                "SELECT status, status_reason, status_payload, error FROM cayu_tasks WHERE id = %s",
+                (task_id,),
+            )
+            row = await cur.fetchone()
+        if row is None:
+            return None
+        return _task_stop_request(
+            TaskStatus(row[0]),
+            row[1],
+            pg_support._loads(row[2]),
+            pg_support._loads(row[3]),
+        )
 
     async def load_active_attached_task_worker(
         self,
@@ -3725,11 +3795,16 @@ class PostgresTaskStore(PostgresVerifiedWorkMixin, postgres_base._PostgresStoreB
         *,
         after: tuple[datetime, str] | None = None,
         limit: int = 100,
+        query: TaskQuery | None = None,
     ) -> list[Task]:
         after, limit = prepare_interrupted_task_handoff_candidate_page(
             after=after,
             limit=limit,
         )
+        query = copy_task_query(query)
+        _ensure_claim_query_supported(query)
+        query_clauses, query_params = self._task_filter_clauses(query)
+        query_sql = "".join(f"AND {clause} " for clause in query_clauses)
         after_clause = ""
         after_params: tuple[datetime, str] | tuple[()] = ()
         if after is not None:
@@ -3754,6 +3829,7 @@ class PostgresTaskStore(PostgresVerifiedWorkMixin, postgres_base._PostgresStoreB
                       WHERE cayu_work_attempt_admissions.task_id = cayu_tasks.id
                   )
                   {after_clause}
+                  {query_sql}
                 ORDER BY lease_expires_at ASC, id ASC
                 LIMIT %s
                 """,
@@ -3762,6 +3838,7 @@ class PostgresTaskStore(PostgresVerifiedWorkMixin, postgres_base._PostgresStoreB
                     now,
                     _TASK_CANCELLATION_REQUESTED_REASON,
                     *after_params,
+                    *query_params,
                     limit,
                 ),
             )
@@ -3808,32 +3885,37 @@ class PostgresTaskStore(PostgresVerifiedWorkMixin, postgres_base._PostgresStoreB
     ) -> list[TaskInterruptedHandoffReceipt]:
         after, limit = prepare_parked_handoff_page(after=after, limit=limit)
         await self._ensure_ready()
+        receipts: list[TaskInterruptedHandoffReceipt] = []
         async with PostgresTimingScope(self._pool.connection()) as conn, conn.cursor() as cur:
-            await cur.execute(
-                "SELECT receipt.request_sha256, receipt.request_json, receipt.task_json, "
-                "receipt.committed_at, receipt.task_id, receipt.handoff_id "
-                "FROM cayu_task_interrupted_handoff_receipts AS receipt "
-                "JOIN cayu_tasks AS task ON task.id = receipt.task_id "
-                "AND task.interrupted_handoff_id = receipt.handoff_id "
-                "WHERE receipt.request_json ? 'parked' "
-                "AND task.status = %s AND task.worker_id IS NULL "
-                "AND task.lease_expires_at IS NULL AND receipt.task_id > %s "
-                "ORDER BY receipt.task_id LIMIT %s",
-                (str(TaskStatus.RUNNING), after or "", limit),
-            )
-            rows = await cur.fetchall()
-        receipts = []
-        for row in rows:
-            try:
-                receipts.append(
-                    _postgres_interrupted_task_handoff_receipt(
-                        task_id=row[4], handoff_id=row[5], row=row
-                    )
+            while True:
+                missing = limit - len(receipts)
+                await cur.execute(
+                    "SELECT receipt.request_sha256, receipt.request_json, receipt.task_json, "
+                    "receipt.committed_at, receipt.task_id, receipt.handoff_id "
+                    "FROM cayu_task_interrupted_handoff_receipts AS receipt "
+                    "JOIN cayu_tasks AS task ON task.id = receipt.task_id "
+                    "AND task.interrupted_handoff_id = receipt.handoff_id "
+                    "WHERE receipt.request_json ? 'parked' "
+                    "AND task.status = %s AND task.worker_id IS NULL "
+                    "AND task.lease_expires_at IS NULL AND receipt.task_id > %s "
+                    "ORDER BY receipt.task_id LIMIT %s",
+                    (str(TaskStatus.RUNNING), after or "", missing),
                 )
-            except TaskInterruptedHandoffConflict:
-                # A malformed receipt is left to the claim that rejects it.
-                continue
-        return receipts
+                rows = await cur.fetchall()
+                for row in rows:
+                    after = row[4]
+                    try:
+                        receipts.append(
+                            _postgres_interrupted_task_handoff_receipt(
+                                task_id=row[4], handoff_id=row[5], row=row
+                            )
+                        )
+                    except TaskInterruptedHandoffConflict:
+                        # A malformed receipt is left to the claim that rejects it.
+                        continue
+                # Read on past malformed rows: a short page tells the caller it was the last.
+                if len(rows) < missing or len(receipts) == limit:
+                    return receipts
 
     async def claim_interrupted_task_continuation(
         self,
@@ -5452,6 +5534,7 @@ class PostgresTaskStore(PostgresVerifiedWorkMixin, postgres_base._PostgresStoreB
                 "WHERE busy.concurrency_key = cayu_tasks.concurrency_key AND "
                 + _busy_concurrency_key_sql("busy.")
                 + "))",
+                EARLIEST_DISPATCH_SQL,
                 availability_clause,
                 retry_deadline_clause,
                 "NOT EXISTS (SELECT 1 FROM cayu_local_execution_attempts AS attempt "
@@ -6707,6 +6790,9 @@ class PostgresTaskStore(PostgresVerifiedWorkMixin, postgres_base._PostgresStoreB
     def _task_filter_clauses(self, query: TaskQuery) -> tuple[list[str], list[object]]:
         clauses: list[str] = []
         params: list[object] = []
+        if query._pass_over_ids:
+            clauses.append("id != ALL(%s)")
+            params.append(sorted(query._pass_over_ids))
         if query.has_work_contract is not None:
             clauses.append(
                 "work_contract IS NOT NULL" if query.has_work_contract else "work_contract IS NULL"

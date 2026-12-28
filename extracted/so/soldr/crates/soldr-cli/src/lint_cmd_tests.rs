@@ -40,7 +40,7 @@ fn fixed_files_keeps_only_rust_paths() {
 #[test]
 fn default_suite_has_one_clippy_scope_without_check() {
     let plan = LintPlan::parse(&[]).unwrap();
-    assert_eq!(plan.mode, LintMode::Rust);
+    assert_eq!(plan.mode, LintMode::Default);
     assert_eq!(
         plan.rust_steps(false, &[]).unwrap(),
         vec![
@@ -308,7 +308,10 @@ fn explicit_target_overrides_the_declared_list() {
         "win-x64",
     ]))
     .unwrap();
-    assert_eq!(plan.explicit_targets, vec!["win-x64".to_string()]);
+    assert_eq!(
+        plan.explicit_targets,
+        vec![crate::core::TargetSpec::parse("win-x64").unwrap()]
+    );
     let cross = plan.resolve_cross_targets().unwrap();
     // The declared musl target from the fixture must NOT appear -- only
     // the explicit override, resolved through the alias table.
@@ -374,8 +377,9 @@ fn an_unknown_target_names_the_lint_surface_exactly_once() {
     assert!(!message.contains("soldr build"), "{message}");
 }
 
-#[test]
-fn canonical_lint_clippy_argv_equals_the_front_door_command() {
+#[kernal_api::rt::tokio::test(crate = "kernal_api::rt::tokio")]
+#[expect(clippy::wildcard_enum_match_arm, reason = "baseline, soldr#5136")]
+async fn canonical_lint_clippy_argv_equals_the_front_door_command() {
     use crate::cargo_front_door::canonical::{command, CompilingVerb};
     let dir = kernal_api::fs::TemporaryDirectory::new().unwrap();
     for selection in [
@@ -385,7 +389,7 @@ fn canonical_lint_clippy_argv_equals_the_front_door_command() {
         std::fs::write(dir.path().join("Cargo.toml"), format!("[workspace.metadata.soldr.cargo]\n{selection}\nclippy-args = ['-W', 'clippy::all']")).unwrap();
         let (profile, _) = crate::cargo_metadata_canonical::profile_from(dir.path()).unwrap().unwrap();
         let plan = LintPlan::parse(&strings(&["rust", "--check"])).unwrap();
-        let steps = plan.rust_plan_from(dir.path(), true, &[]).unwrap();
+        let steps = plan.rust_plan_from(dir.path(), true, &[]).await.unwrap();
         let clippy = steps.iter().find_map(|step| match step {
             PlannedStep::Cargo { label, args } if label == "clippy" => Some(args),
             _ => None,
@@ -396,12 +400,12 @@ fn canonical_lint_clippy_argv_equals_the_front_door_command() {
     }
 }
 
-#[test]
-fn canonical_lint_without_profile_keeps_historical_argv() {
+#[kernal_api::rt::tokio::test(crate = "kernal_api::rt::tokio")]
+async fn canonical_lint_without_profile_keeps_historical_argv() {
     let dir = kernal_api::fs::TemporaryDirectory::new().unwrap();
     std::fs::write(dir.path().join("Cargo.toml"), "[workspace]\nmembers = []\n").unwrap();
     let plan = LintPlan::parse(&strings(&["rust", "--check"])).unwrap();
-    let steps = plan.rust_plan_from(dir.path(), false, &[]).unwrap();
+    let steps = plan.rust_plan_from(dir.path(), false, &[]).await.unwrap();
     assert!(matches!(&steps[1], PlannedStep::Cargo { args, .. }
         if args == &strings(&["clippy", "--workspace", "--all-targets", "--", "-D", "warnings"])));
 }
@@ -428,10 +432,11 @@ fn canonical_lint_keeps_argument_boundaries_and_cross_target_selection() {
 #[test]
 fn ci_format_is_a_soldr_flag_not_cargo_scope() {
     let plan = LintPlan::parse(&strings(&["--ci-format", "json", "-p", "x"])).unwrap();
-    assert_eq!(plan.mode, LintMode::Rust);
+    assert_eq!(plan.mode, LintMode::Default);
     assert_eq!(plan.ci_format, OutputFormat::Json);
     assert_eq!(plan.scope, strings(&["-p", "x"]));
     let plan = LintPlan::parse(&strings(&["rust", "--ci-format=human"])).unwrap();
+    assert_eq!(plan.mode, LintMode::Rust);
     assert_eq!(plan.ci_format, OutputFormat::Human);
     assert!(plan.scope.is_empty());
     assert!(LintPlan::parse(&strings(&["--ci-format", "xml"])).is_err());
@@ -454,8 +459,8 @@ fn lint_ci_deprecation_names_the_exact_replacement() {
     );
 }
 
-#[test]
-fn declarative_dylint_targets_scopes_dylint_while_keeping_clippy_all_targets() {
+#[kernal_api::rt::tokio::test(crate = "kernal_api::rt::tokio")]
+async fn declarative_dylint_targets_scopes_dylint_while_keeping_clippy_all_targets() {
     let dir = kernal_api::fs::TemporaryDirectory::new().unwrap();
     std::fs::write(
         dir.path().join("Cargo.toml"),
@@ -463,7 +468,7 @@ fn declarative_dylint_targets_scopes_dylint_while_keeping_clippy_all_targets() {
     )
     .unwrap();
     let plan = LintPlan::parse(&strings(&["rust", "--check"])).unwrap();
-    let steps = plan.rust_plan_from(dir.path(), false, &[]).unwrap();
+    let steps = plan.rust_plan_from(dir.path(), false, &[]).await.unwrap();
     assert_eq!(
         steps,
         vec![
@@ -491,7 +496,10 @@ fn declarative_dylint_targets_scopes_dylint_while_keeping_clippy_all_targets() {
 
     // Explicit CLI target selectors win over declarative dylint_targets.
     let cli_scoped = LintPlan::parse(&strings(&["rust", "--check", "--tests"])).unwrap();
-    let steps = cli_scoped.rust_plan_from(dir.path(), false, &[]).unwrap();
+    let steps = cli_scoped
+        .rust_plan_from(dir.path(), false, &[])
+        .await
+        .unwrap();
     let PlannedStep::Cargo { args, .. } = &steps[2] else {
         panic!("expected dylint step");
     };
@@ -501,8 +509,8 @@ fn declarative_dylint_targets_scopes_dylint_while_keeping_clippy_all_targets() {
     );
 }
 
-#[test]
-fn declarative_dylint_targets_overrides_canonical_profile_breadth_for_dylint_only() {
+#[kernal_api::rt::tokio::test(crate = "kernal_api::rt::tokio")]
+async fn declarative_dylint_targets_overrides_canonical_profile_breadth_for_dylint_only() {
     let dir = kernal_api::fs::TemporaryDirectory::new().unwrap();
     std::fs::write(
         dir.path().join("Cargo.toml"),
@@ -515,7 +523,7 @@ fn declarative_dylint_targets_overrides_canonical_profile_breadth_for_dylint_onl
     )
     .unwrap();
     let plan = LintPlan::parse(&strings(&["rust", "--check"])).unwrap();
-    let steps = plan.rust_plan_from(dir.path(), false, &[]).unwrap();
+    let steps = plan.rust_plan_from(dir.path(), false, &[]).await.unwrap();
     let PlannedStep::Cargo {
         args: clippy_args, ..
     } = &steps[1]
@@ -542,8 +550,8 @@ fn declarative_dylint_targets_overrides_canonical_profile_breadth_for_dylint_onl
     );
 }
 
-#[test]
-fn worker_lint_plan_skips_repo_extras_while_client_splits_them() {
+#[kernal_api::rt::tokio::test(crate = "kernal_api::rt::tokio")]
+async fn worker_lint_plan_skips_repo_extras_while_client_splits_them() {
     let dir = kernal_api::fs::TemporaryDirectory::new().unwrap();
     std::fs::write(
         dir.path().join("Cargo.toml"),
@@ -553,6 +561,7 @@ fn worker_lint_plan_skips_repo_extras_while_client_splits_them() {
     let plan = LintPlan::parse(&strings(&["rust", "--check"])).unwrap();
     let worker_steps = plan
         .rust_plan_from_with_extras(dir.path(), false, &[], false)
+        .await
         .unwrap();
     assert_eq!(worker_steps.len(), 2);
     assert!(worker_steps
@@ -644,5 +653,368 @@ fn issue_5132_cross_dylint_target_rewrite_handles_equals_and_trailing_target() {
             .windows(2)
             .any(|pair| pair == ["--target", "x86_64-pc-windows-msvc"]),
         "{cross_dylint:?}"
+    );
+}
+
+#[test]
+fn dependency_step_command_scrubs_porcelain_and_rustc_wrapper_mirror() {
+    let _lock = crate::TEST_PROCESS_ENV_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    // Even when the parent already carries SOLDR_INTERNAL_INHERIT_PROCESS_GROUP=1
+    // (which configure_cargo_child_for_timeout scrubs), dependency_step_command
+    // must keep "1" set on the child.
+    let _pg = crate::EnvVarGuard::set(crate::core::EnvKey::SoldrInternalInheritProcessGroup, "1");
+    let command = dependency_step_command(
+        std::path::Path::new("/usr/local/bin/soldr"),
+        &["deny".to_string(), "check".to_string()],
+        false,
+    );
+    let envs: std::collections::HashMap<_, _> = command
+        .get_envs()
+        .map(|(k, v)| (k.to_owned(), v.map(ToOwned::to_owned)))
+        .collect();
+    for key in [
+        "SOLDR_PORCELAIN",
+        "RUSTC_WRAPPER",
+        "SOLDR_EFFECTIVE_RUSTC_WRAPPER",
+        "RUSTC_WORKSPACE_WRAPPER",
+        "SOLDR_DYLINT_TOOLCHAIN",
+        "SOLDR_DYLINT_PREPARED_IDENTITY",
+        "SOLDR_DYLINT_CACHE_IDENTITY",
+    ] {
+        assert_eq!(
+            envs.get(std::ffi::OsStr::new(key)),
+            Some(&None),
+            "dependency_step_command must scrub {key}"
+        );
+    }
+    assert_eq!(
+        envs.get(std::ffi::OsStr::new("SOLDR_EFFECTIVE_RUSTC_WRAPPER_ORIGIN")),
+        Some(&Some(std::ffi::OsString::from("disabled")))
+    );
+    assert_eq!(
+        envs.get(std::ffi::OsStr::new("SOLDR_INTERNAL_SELF_SPAWN_EDGE")),
+        Some(&Some(std::ffi::OsString::from("1")))
+    );
+    assert_eq!(
+        envs.get(std::ffi::OsStr::new("SOLDR_INTERNAL_INHERIT_PROCESS_GROUP")),
+        Some(&Some(std::ffi::OsString::from("1")))
+    );
+}
+
+/// forge-ci/soldr#5484: `soldr lint rust` must stay strictly inside the Rust
+/// workspace and never plan `shellcheck` or Python steps even when the parent
+/// directory has `.git` + ambient `.sh` scripts or the workspace itself has
+/// `.sh` / `pyproject.toml` files.
+#[test]
+fn issue_5484_lint_rust_never_plans_shellcheck_or_walks_parent_git_root() {
+    let parent = kernal_api::fs::TemporaryDirectory::new().unwrap();
+    std::fs::create_dir_all(parent.path().join(".git")).unwrap();
+    std::fs::write(
+        parent.path().join("ambient.sh"),
+        "#!/bin/sh\necho $UNQUOTED\n",
+    )
+    .unwrap();
+    let workspace = parent.path().join("workspace");
+    std::fs::create_dir_all(&workspace).unwrap();
+    std::fs::write(workspace.join("Cargo.toml"), "[workspace]\nmembers = []\n").unwrap();
+    std::fs::write(workspace.join("local.sh"), "#!/bin/sh\necho $LOCAL\n").unwrap();
+    std::fs::write(workspace.join("pyproject.toml"), "").unwrap();
+    std::fs::write(workspace.join("mod.py"), "x = 1\n").unwrap();
+
+    let plan = LintPlan::parse(&strings(&["rust", "--check"])).unwrap();
+    assert_eq!(plan.mode, LintMode::Rust);
+    let steps = crate::cli_runtime::drive_sync(
+        plan.rust_plan_from(&workspace, false, &[]),
+        crate::platform::wait::PROBE,
+    )
+    .expect("drive")
+    .unwrap();
+    assert_eq!(
+        steps,
+        vec![
+            PlannedStep::Cargo {
+                label: "fmt".into(),
+                args: strings(&["fmt", "--all", "--", "--check"]),
+            },
+            PlannedStep::Cargo {
+                label: "clippy".into(),
+                args: strings(&[
+                    "clippy",
+                    "--workspace",
+                    "--all-targets",
+                    "--",
+                    "-D",
+                    "warnings",
+                ]),
+            },
+            PlannedStep::Cargo {
+                label: "dylint".into(),
+                args: strings(&["dylint", "--all", "--", "--workspace", "--all-targets"]),
+            },
+        ]
+    );
+}
+
+#[test]
+fn help_after_a_suite_name_is_recognised_before_the_scan() {
+    let args = |list: &[&str]| list.iter().map(|arg| arg.to_string()).collect::<Vec<_>>();
+    assert!(help_requested(&args(&["rust", "--help"])));
+    assert!(help_requested(&args(&["-h"])));
+    assert!(!help_requested(&args(&["rust", "--check"])));
+    assert!(!help_requested(&args(&["rust", "--", "--help"])));
+    print_lint_help().expect("lint help renders");
+}
+
+fn write_soldr_platform_canonical_workspace(
+    dir: &std::path::Path,
+    canonical_section: &str,
+    with_kernal_api: bool,
+) {
+    let body = format!(
+        "[workspace]\nmembers = [\"crates/soldr-platform\", \"crates/soldr-cli\"]\n\n\
+         [workspace.metadata.soldr]\ntargets = [\n\
+         \"x86_64-pc-windows-msvc\",\n\
+         \"x86_64-pc-windows-gnu\",\n\
+         \"aarch64-pc-windows-msvc\",\n\
+         \"x86_64-apple-darwin\",\n\
+         \"aarch64-apple-darwin\",\n\
+         \"x86_64-unknown-linux-gnu\",\n\
+         \"aarch64-unknown-linux-gnu\",\n\
+         \"x86_64-unknown-linux-musl\",\n\
+         \"aarch64-unknown-linux-musl\",\n\
+         ]\n\n\
+         [workspace.metadata.soldr.lint]\ndylint_targets = [\"lib\", \"bins\"]\n\n\
+         {canonical_section}\n"
+    );
+    std::fs::write(dir.join("Cargo.toml"), body).unwrap();
+    std::fs::create_dir_all(dir.join("crates/soldr-platform/src")).unwrap();
+    std::fs::write(
+        dir.join("crates/soldr-platform/Cargo.toml"),
+        "[package]\nname = \"soldr-platform\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("crates/soldr-platform/src/lib.rs"), "").unwrap();
+    std::fs::create_dir_all(dir.join("crates/soldr-cli/src")).unwrap();
+    std::fs::write(
+        dir.join("crates/soldr-cli/Cargo.toml"),
+        "[package]\nname = \"soldr-cli\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("crates/soldr-cli/src/lib.rs"), "").unwrap();
+    if with_kernal_api {
+        std::fs::create_dir_all(dir.join("_vender/kernal-api/src")).unwrap();
+        std::fs::write(
+            dir.join("_vender/kernal-api/Cargo.toml"),
+            "[package]\nname = \"kernal-api\"\nversion = \"0.1.0\"\n",
+        )
+        .unwrap();
+        std::fs::write(dir.join("_vender/kernal-api/src/lib.rs"), "").unwrap();
+    }
+}
+
+fn git_ok_in(dir: &std::path::Path, args: &[&str]) {
+    let status = Command::new("git")
+        .current_dir(dir)
+        .args(args)
+        .status()
+        .expect("spawn git");
+    assert!(status.success(), "git {args:?} failed with {status}");
+}
+
+fn nine_cross_targets_for_host() -> Vec<String> {
+    let host = crate::pyo3_detect::host_triple();
+    [
+        "x86_64-pc-windows-msvc",
+        "x86_64-pc-windows-gnu",
+        "aarch64-pc-windows-msvc",
+        "x86_64-apple-darwin",
+        "aarch64-apple-darwin",
+        "x86_64-unknown-linux-gnu",
+        "aarch64-unknown-linux-gnu",
+        "x86_64-unknown-linux-musl",
+        "aarch64-unknown-linux-musl",
+    ]
+    .into_iter()
+    .filter(|&t| t != host)
+    .map(str::to_owned)
+    .collect()
+}
+
+fn find_cargo_step<'a>(steps: &'a [PlannedStep], needle: &str) -> Option<(&'a str, &'a [String])> {
+    steps.iter().find_map(|step| {
+        if let PlannedStep::Cargo { label, args } = step {
+            label
+                .contains(needle)
+                .then_some((label.as_str(), args.as_slice()))
+        } else {
+            None
+        }
+    })
+}
+
+const DEFAULT_CANONICAL_SECTION: &str = "[workspace.metadata.soldr.cargo]\n\
+enforce = \"warn\"\n\
+packages = \"workspace\"\n\
+features = []\n\
+default-features = true\n\
+dev-targets = true\n\
+target = \"explicit-host\"\n\
+clippy-args = [\"-D\", \"warnings\"]\n\
+unify = \"auto\"";
+
+/// forge-ci/soldr#5558: `[workspace.metadata.soldr.cargo]` default canonical
+/// profile must NOT disqualify `OrthogonalBatched` on either Forge workers or
+/// local `soldr lint`, and `_vender/kernal-api/` scoping must be diff-based.
+#[test]
+fn issue_5558_orthogonal_batched_activates_with_default_canonical_profile() {
+    let _lock = crate::TEST_PROCESS_ENV_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _full = crate::EnvVarGuard::remove(crate::core::EnvKey::SoldrPushRustLintFull);
+
+    let dir = kernal_api::fs::TemporaryDirectory::new().unwrap();
+    write_soldr_platform_canonical_workspace(dir.path(), DEFAULT_CANONICAL_SECTION, true);
+    let cross = nine_cross_targets_for_host();
+    let plan = LintPlan::parse(&strings(&["rust", "--check"])).unwrap();
+
+    for include_extras in [false, true] {
+        let steps = crate::cli_runtime::drive_sync(
+            plan.rust_plan_from_with_extras(dir.path(), false, &cross, include_extras),
+            crate::platform::wait::PROBE,
+        )
+        .expect("drive")
+        .unwrap();
+        let (label, args) = find_cargo_step(&steps, "aarch64-pc-windows-msvc")
+            .expect("must emit orthogonal platform step");
+        assert!(
+            args.contains(&"soldr-platform".to_string()),
+            "include_extras={include_extras}, label={label}, args={args:?}"
+        );
+        assert!(
+            args.contains(&"kernal-api".to_string()),
+            "fail-closed without git diff must include kernal-api: {args:?}"
+        );
+        assert!(
+            !args.contains(&"--all-targets".to_string()),
+            "orthogonal platform step must not run --all-targets: {args:?}"
+        );
+    }
+
+    git_ok_in(dir.path(), &["init", "-q", "-b", "main"]);
+    git_ok_in(dir.path(), &["config", "user.name", "Test"]);
+    git_ok_in(
+        dir.path(),
+        &["config", "user.email", "test@example.invalid"],
+    );
+    git_ok_in(dir.path(), &["add", "."]);
+    git_ok_in(dir.path(), &["commit", "-qm", "base"]);
+    git_ok_in(
+        dir.path(),
+        &["update-ref", "refs/remotes/origin/main", "HEAD"],
+    );
+    std::fs::write(
+        dir.path().join("crates/soldr-cli/src/lib.rs"),
+        "pub fn touched() {}\n",
+    )
+    .unwrap();
+    for include_extras in [false, true] {
+        let steps = crate::cli_runtime::drive_sync(
+            plan.rust_plan_from_with_extras(dir.path(), false, &cross, include_extras),
+            crate::platform::wait::PROBE,
+        )
+        .expect("drive")
+        .unwrap();
+        let (_, args) = find_cargo_step(&steps, "aarch64-pc-windows-msvc")
+            .expect("orthogonal secondary target step");
+        assert!(args.contains(&"soldr-platform".to_string()), "{args:?}");
+        assert!(
+            !args.contains(&"kernal-api".to_string()),
+            "unchanged _vender/kernal-api must be omitted: {args:?}"
+        );
+    }
+
+    std::fs::write(
+        dir.path().join("_vender/kernal-api/src/lib.rs"),
+        "pub fn changed() {}\n",
+    )
+    .unwrap();
+    let steps = crate::cli_runtime::drive_sync(
+        plan.rust_plan_from_with_extras(dir.path(), false, &cross, true),
+        crate::platform::wait::PROBE,
+    )
+    .expect("drive")
+    .unwrap();
+    let (_, args) = find_cargo_step(&steps, "aarch64-pc-windows-msvc")
+        .expect("orthogonal secondary target step");
+    assert!(
+        args.contains(&"kernal-api".to_string()),
+        "modified _vender/kernal-api must be included: {args:?}"
+    );
+}
+
+#[test]
+fn issue_5558_full_flag_env_and_non_default_canonical_profile_stay_standard() {
+    let _lock = crate::TEST_PROCESS_ENV_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _full = crate::EnvVarGuard::remove(crate::core::EnvKey::SoldrPushRustLintFull);
+
+    let dir = kernal_api::fs::TemporaryDirectory::new().unwrap();
+    write_soldr_platform_canonical_workspace(dir.path(), DEFAULT_CANONICAL_SECTION, false);
+    let cross = nine_cross_targets_for_host();
+
+    let full_plan = LintPlan::parse(&strings(&["rust", "--check", "--full"])).unwrap();
+    let full_steps = crate::cli_runtime::drive_sync(
+        full_plan.rust_plan_from_with_extras(dir.path(), false, &cross, true),
+        crate::platform::wait::PROBE,
+    )
+    .expect("drive")
+    .unwrap();
+    let (_, full_win_arm) = find_cargo_step(&full_steps, "clippy --target aarch64-pc-windows-msvc")
+        .expect("--full must emit per-target clippy");
+    assert!(
+        full_win_arm.contains(&"--all-targets".to_string()),
+        "--full must force --all-targets: {full_win_arm:?}"
+    );
+    assert!(LintPlan::parse(&strings(&["deps", "--full"])).is_err());
+
+    let plan = LintPlan::parse(&strings(&["rust", "--check"])).unwrap();
+    let _full_on = crate::EnvVarGuard::set(crate::core::EnvKey::SoldrPushRustLintFull, "1");
+    let env_full_steps = crate::cli_runtime::drive_sync(
+        plan.rust_plan_from_with_extras(dir.path(), false, &cross, false),
+        crate::platform::wait::PROBE,
+    )
+    .expect("drive")
+    .unwrap();
+    let (_, env_full_win_arm) =
+        find_cargo_step(&env_full_steps, "clippy --target aarch64-pc-windows-msvc")
+            .expect("SOLDR_PUSH_RUST_LINT_FULL=1 must emit per-target clippy");
+    assert!(
+        env_full_win_arm.contains(&"--all-targets".to_string()),
+        "SOLDR_PUSH_RUST_LINT_FULL=1 must force --all-targets: {env_full_win_arm:?}"
+    );
+    drop(_full_on);
+
+    let custom_dir = kernal_api::fs::TemporaryDirectory::new().unwrap();
+    write_soldr_platform_canonical_workspace(
+        custom_dir.path(),
+        "[workspace.metadata.soldr.cargo]\nfeatures = 'all'\nclippy-args = ['-W', 'clippy::all']",
+        false,
+    );
+    let custom_steps = crate::cli_runtime::drive_sync(
+        plan.rust_plan_from_with_extras(custom_dir.path(), false, &cross, false),
+        crate::platform::wait::PROBE,
+    )
+    .expect("drive")
+    .unwrap();
+    let (_, custom_win_arm) =
+        find_cargo_step(&custom_steps, "clippy --target aarch64-pc-windows-msvc")
+            .expect("non-default canonical profile must preserve Standard clippy");
+    assert!(
+        custom_win_arm.contains(&"--all-features".to_string())
+            && custom_win_arm.contains(&"clippy::all".to_string()),
+        "custom canonical profile flags must be preserved: {custom_win_arm:?}"
     );
 }

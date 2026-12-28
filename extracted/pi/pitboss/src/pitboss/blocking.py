@@ -3,7 +3,10 @@
 A text states one in a wording of the closed type ``Wording`` (found on the open
 tickets of bats-lang, pitboss#559). ``PHRASES`` has a row for each: the pattern
 that finds it and, as its ``clause`` group, the words it says the dependency in.
-Every item the clause names is waited for. No other text states one.
+No other text states one.
+
+The items a clause waits for are its list, which ``clause_items`` reads; an address
+in its explanation is not waited for (pitboss#758).
 
 A dependency is a field (pitboss#597): a wording that opens a line or a sentence
 of the text's own prose, read once by ``fields``. A wording inside a sentence
@@ -19,6 +22,7 @@ from . import facet_types as fc
 from . import handles
 from . import prose
 from .bad import Bad
+from .clause_items import ADDRESS, items_in, listed
 from .fields import one_of, text_of
 from .kinds import Source
 from .reading import one
@@ -36,9 +40,6 @@ SUBJECT = r"(?:(?:this(?:\s+\w+)?|it)(?:\s+(?:is|also|still))*\s+)?"
 TAKEN_BACK = re.compile(r"\b(?:not|no longer|unless|if)\b|n't\b", re.I)
 PART = re.compile(r"[:,(;]")
 REST = r"(?P<clause>[^\n]*)"
-ADDRESS = re.compile(r"(?:(?P<owner>[\w.-]+)/)?(?P<name>[\w.-]*)#(?P<number>\d+)")
-BETWEEN = re.compile(r"(?:[\s,&]|and|or)+")
-NOTE = re.compile(r"\([^()]*\)")
 SENTENCE_END = re.compile(r"\.\s+(?=[A-Z])|;(?![^()]*\))")
 # Words that are no condition: nothing, an earlier sentence (that, it), a quote.
 NOTHING = re.compile(r"\W*(?:nothing|that|it|this|those|them)\b|.*\"\W*$", re.I)
@@ -122,21 +123,6 @@ def clause_of(text: str, found: re.Match[str]) -> str:
     return SENTENCE_END.split(said if said.strip() else paragraph)[0]
 
 
-def unnoted(text: str) -> str:
-    """Take the words of a text outside its notes in parentheses.
-
-    Args:
-        text: the text.
-
-    Returns:
-        It, with each note, nested or not, removed.
-    """
-    plain = text
-    while NOTE.search(plain):
-        plain = NOTE.sub("", plain)
-    return plain
-
-
 def own_part(clause: str) -> str:
     """Take the words of a clause that say what its item is to the text's own item.
 
@@ -192,18 +178,6 @@ def named_in(text: str, repo: str) -> Mapping[int, str]:
     return {n: next(iter(rs)) for n, rs in seen.items() if len(rs) == 1}
 
 
-def listed(gap: str) -> bool:
-    """Say whether what lies between two items makes them one list.
-
-    Args:
-        gap: the text between them.
-
-    Returns:
-        Whether it is only commas, ``and``, ``or`` and notes in parentheses.
-    """
-    return BETWEEN.fullmatch(unnoted(gap)) is not None
-
-
 def refs_in(clause: str, repo: str, named: Mapping[int, str]) -> Sequence[handles.Ref]:
     """Read the items a clause names.
 
@@ -223,7 +197,7 @@ def refs_in(clause: str, repo: str, named: Mapping[int, str]) -> Sequence[handle
     out: set[tuple[str, int]] = set()
     current = repo
     ended = -1
-    for each in ADDRESS.finditer(clause):
+    for each in items_in(clause):
         number = int(each["number"])
         elsewhere = named.get(number, repo)
         follows = ended >= 0 and listed(clause[slice(ended, each.start())])
@@ -258,7 +232,7 @@ def conditions(text: str) -> Sequence[str]:
     found = [c.strip().rstrip(".") for w, c in fields(text) if w in PROSE]
     return list(
         dict.fromkeys(
-            c for c in found if c and not NOTHING.match(c) and not ADDRESS.search(c)
+            c for c in found if c and not NOTHING.match(c) and not items_in(c)
         )
     )
 

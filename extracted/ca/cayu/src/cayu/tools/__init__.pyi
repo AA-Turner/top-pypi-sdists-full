@@ -199,6 +199,8 @@ from cayu.tools.knowledge import ReadKnowledgeTool as ReadKnowledgeTool
 from cayu.tools.knowledge import RememberKnowledgePolicy as RememberKnowledgePolicy
 from cayu.tools.knowledge import RememberKnowledgeTool as RememberKnowledgeTool
 from cayu.tools.knowledge import SearchKnowledgeTool as SearchKnowledgeTool
+from cayu.tools.knowledge_changes import RetireKnowledgeTool as RetireKnowledgeTool
+from cayu.tools.knowledge_changes import ReviseKnowledgeTool as ReviseKnowledgeTool
 from cayu.tools.knowledge_flagging import FlagKnowledgeTool as FlagKnowledgeTool
 from cayu.tools.knowledge_lookup import FindKnowledgeTool as FindKnowledgeTool
 from cayu.tools.knowledge_review_wait import KnowledgeReviewWaitTool as KnowledgeReviewWaitTool
@@ -380,6 +382,9 @@ from cayu.tools.terminal_publication import (
 from cayu.tools.terminal_publication import (
     ToolTerminalPublicationMetricsSnapshot as ToolTerminalPublicationMetricsSnapshot,
 )
+from cayu.tools.tool_runs import ToolPlace as ToolPlace
+from cayu.tools.tool_runs import ToolPlaceUnsettledError as ToolPlaceUnsettledError
+from cayu.tools.tool_runs import ToolRuns as ToolRuns
 from cayu.tools.user_input import UserInputTool as UserInputTool
 from cayu.tools.web import HttpxWebFetchTransport as HttpxWebFetchTransport
 from cayu.tools.web import SystemWebFetchResolver as SystemWebFetchResolver

@@ -72,9 +72,9 @@ class EtsySearchInput(TypedDict, total=False):
     ignoreSources: NotRequired[list[str]]
     """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
     maxPrice: NotRequired[float]
-    """Optional maximum listing price, in USD. Minimum: 0."""
+    """Optional maximum listing price, in USD. Etsy ignores cents, so they are rounded up. Minimum: 0."""
     minPrice: NotRequired[float]
-    """Optional minimum listing price, in USD. Minimum: 0."""
+    """Optional minimum listing price, in USD. Etsy ignores cents, so they are rounded down. Minimum: 0."""
     page: NotRequired[int]
     """1-based results page. Each page is billed as one request. Range: 1 to 250. Default: 1."""
     preferLatencyUnderMs: NotRequired[int]

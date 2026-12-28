@@ -4,15 +4,12 @@ read from handed.json and the config alone"""
 
 import datetime as dt
 import json
-from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
 
-from shipmill.domain.gate.change_check import Changes
 from shipmill.domain.gate.gate_records import (
     End,
-    Flight,
     Hand,
     Handed,
     HandedPull,
@@ -23,25 +20,15 @@ from shipmill.domain.gate.gate_records import (
     handed_pulls,
 )
 from shipmill.domain.gate.gate_session import GateSession
-from shipmill.domain.gate.walk_records import CURSOR_OVERLAP
 from shipmill.errors import ReleaseError
-from shipmill.host.git import Git, state_dir
 from shipmill.model import ItemRef
-from shipmill.store.gate_records import HANDED, TICK, save_handed, save_tick
+from shipmill.store.gate_records import TICK, save_tick
 
-from .old_tick import load_tick
-from .test_gate_in_flight import answering, in_flight_answer
-from .test_gate_live_launches import NEWEST, running
-from .test_gate_max_sessions import headless, one_live
-from .test_gate_max_sessions import tick as live_tick
-from .test_gate_precheck import Forge, first, paths
-from .test_gate_precheck import tick as pre_tick
-from .test_gate_walk import LATER, NOW, REPO, Source, cfg, tick
-from .test_sandbox_launch import checkout
+from .test_gate_walk import NOW
+from .tick_parts import load_tick
 
 # the fixture, imported for the tests below: a clone with a commit, which a launch above
 # max_sessions 1 needs (S-116-10)
-__all__ = ["checkout"]
 
 HOUR = dt.timedelta(hours=1)
 RETRY = dt.timedelta(hours=24)  # cfg's retry_hours
@@ -57,7 +44,7 @@ def due(hand: Hand, live: frozenset[str] = frozenset(), idle_days: int = 7) -> s
     found = InFlight((), (), (774,), None, result=None).holding(
         Handed({"PRS_OPEN #774": hand}), live, NOW, RETRY, idle_days
     )
-    return found.held()
+    return found.held(NOW)
 
 
 # -- S-138-10: each branch of when a hand falls due
@@ -65,7 +52,7 @@ def due(hand: Hand, live: frozenset[str] = frozenset(), idle_days: int = 7) -> s
 
 def test_s138_10_a_hand_falls_due_at_its_at_plus_retry_hours() -> None:
     assert held(Hand(GateSession("s1"), NOW - 2 * HOUR)) == (HandedPull(774, NOW + 22 * HOUR, HandWhy.RETRY),)
-    assert due(Hand(GateSession("s1"), NOW - 2 * HOUR)) == "handed: #774 until 10:00 UTC"
+    assert due(Hand(GateSession("s1"), NOW - 2 * HOUR)) == "handed: #774 until 2026-10-28 10:00 UTC"
 
 
 def test_s138_10_a_hand_with_a_backoff_falls_due_at_its_until_not_retry_hours() -> None:
@@ -91,7 +78,7 @@ def test_s138_10_an_idle_hand_naming_nothing_falls_due_after_idle_days_until_han
     assert held(Hand(GateSession("s1"), at, idle=True), idle_days=7) == (
         HandedPull(774, at + 7 * 24 * HOUR, HandWhy.IDLE),
     )
-    assert due(Hand(GateSession("s1"), at, idle=True), idle_days=7) == "handed: #774 until 11:30 UTC"
+    assert due(Hand(GateSession("s1"), at, idle=True), idle_days=7) == "handed: #774 until 2026-11-01 11:30 UTC"
     # handed on time once (wake, S-092-5): it waits for a change after
     assert due(Hand(GateSession("s1"), at, idle=True, wake=True)) == "handed: #774 until it changes"
     assert held(Hand(GateSession("s1"), at, idle=True, wake=True)) == (HandedPull(774, None, HandWhy.IDLE),)
@@ -162,7 +149,7 @@ def test_s138_10_a_hands_time_is_said_in_utc() -> None:
     plus_two = dt.timezone(dt.timedelta(hours=2))
     assert (
         due(Hand(GateSession("s1"), dt.datetime(2026, 10, 27, 10, 0, tzinfo=plus_two)))
-        == "handed: #774 until 08:00 UTC"
+        == "handed: #774 until 2026-10-28 08:00 UTC"
     )
 
 
@@ -176,117 +163,7 @@ def test_s138_10_the_newest_of_several_hands_on_one_pull_request_holds_it() -> N
     assert handed_pulls((774,), hands, frozenset(), NOW, RETRY, 7) == (HandedPull(774, NOW + 23 * HOUR, HandWhy.RETRY),)
 
 
-# -- S-138-10 on a tick: the change check's QUIET, the pre-check's, and a running session's
-
-
-def write_hands(git: Git, hands: dict[str, Hand]) -> None:
-    save_handed(state_dir(git) / HANDED, Handed(hands))
-
-
-def test_s138_10_a_quiet_tick_names_the_hands_and_makes_no_read_for_them(checkout: Git) -> None:
-    source = answering(in_flight_answer(), ticks=2)  # 771 and 773 wait on CI, 772 waits to land, 774 fails CI
-    tick(checkout, source)
-    write_hands(
-        checkout,
-        {
-            "PRS_OPEN #774": Hand(GateSession("s1"), NOW - HOUR),
-            "PRS_OPEN #772": Hand(GateSession("s1"), NOW - HOUR, idle=True, wake=True),
-            "PRS_OPEN #771": Hand(GateSession("s1"), NOW - HOUR),  # on CI: no group of the handed
-        },
-    )
-    source.reads.clear()
-    source.gh.queries.clear()
-    source.gh.paths.clear()
-    quiet = tick(checkout, source, LATER)
-    cursor = (NOW - CURSOR_OVERLAP).isoformat(timespec="minutes")
-    assert quiet.reason == (
-        f"no change since {cursor}; in flight: 2 wait on CI (#771, #773), 1 waits to land (#772), 1 fails CI (#774),"
-        " handed: #774 until 11:00 UTC; #772 until it changes; last landed #770 3 h ago;"
-        " no session has ended with a result yet"
-    )
-    # no read beyond the change check's (S-048-23), and its fake has no answer left for one
-    assert source.reads == ["changes"]
-    assert len(source.gh.queries) == 1
-    assert source.gh.paths == [f"repos/{REPO}/actions/workflows/release.yml/runs?per_page=10"]
-
-
-@dataclass
-class Flying(Source):
-    """A change check that reads #9 waiting to land, #7 failing CI, and #8 conflicting with main"""
-
-    def changes(self, since: dt.datetime | None) -> Changes:
-        self.reads.append("changes")
-        flight = Flight(landing=(9,), failing=(7,), conflicting=(8,), default_branch="main")
-        return Changes("sig", known={"default_branch": "main"}, flight=flight)
-
-
-def test_s138_10_a_pre_checks_quiet_names_the_hands_and_reads_nothing_more(checkout: Git) -> None:
-    source, forge = Flying(), Forge()
-    first(checkout, source, forge)
-    backoff = Hand(GateSession("s1"), NOW - HOUR, ended=End.ERROR, errors=1, until=NOW + 15 * dt.timedelta(minutes=1))
-    write_hands(
-        checkout,
-        {
-            "PRS_OPEN #7": backoff,
-            "PRS_OPEN #8": Hand(GateSession("s1"), NOW - 3 * HOUR, idle=True, waits=LIB),
-            "PRS_OPEN #9": Hand(GateSession("s1"), NOW - HOUR, idle=True),
-        },
-    )
-    decision = pre_tick(checkout, source, forge, NOW + 5 * dt.timedelta(minutes=1), agents=cfg(idle_days=3))
-    assert decision.reason.endswith(
-        "pre-check unchanged; in flight: 1 waits to land (#9), 1 fails CI (#7), 1 conflicts with main (#8),"
-        " handed: #7 until 12:15 UTC; #9 until 11:00 UTC; #8 until other/lib#5 changes;"
-        " no landed pull request in the last 10 commits; no session has ended with a result yet"
-    )
-    assert source.reads == [] and sorted(forge.requests) == sorted(paths())  # the pre-check's reads alone
-
-
-def test_s138_10_a_malformed_handed_json_fails_the_pre_checks_quiet_tick(checkout: Git) -> None:
-    source, forge = Flying(), Forge()
-    first(checkout, source, forge)
-    (state_dir(checkout) / HANDED).write_text('{"PRS_OPEN #7": {"session": ""}}\n', encoding="utf-8")
-    with pytest.raises(ReleaseError, match=r"handed\.json is malformed"):
-        pre_tick(checkout, source, forge, NOW + 5 * dt.timedelta(minutes=1))
-
-
-@dataclass
-class Failing(Source):
-    """A change check that reads #774 failing CI"""
-
-    def changes(self, since: dt.datetime | None) -> Changes:
-        self.reads.append("changes")
-        return Changes("sig", known={"default_branch": "main"}, flight=Flight(failing=(774,)))
-
-
-def test_s138_10_a_pull_request_a_live_session_was_handed_is_held_while_it_runs(checkout: Git) -> None:
-    one_live(checkout, checkout.root.absolute())
-    write_hands(checkout, {"PRS_OPEN #774": Hand(GateSession(str(NEWEST)), NOW - 20 * dt.timedelta(minutes=1))})
-    decision, launched = live_tick(checkout, Failing(), headless(2), started=running(NEWEST))
-    assert launched is None and decision.in_flight is not None
-    assert "1 fails CI (#774), handed: #774 while its session runs;" in decision.reason
-    assert decision.in_flight.handed == (HandedPull(774, None, HandWhy.RUNNING),)
-    assert decision.in_flight.record()["handed"] == [{"number": 774, "until": None, "why": "running"}]
-
-
 # -- S-138-11: tick.json's in_flight carries handed
-
-
-def test_s138_11_tick_json_carries_each_handed_pull_request_with_its_until_and_why(checkout: Git) -> None:
-    source = answering(in_flight_answer(), ticks=2)
-    tick(checkout, source)
-    write_hands(
-        checkout,
-        {
-            "PRS_OPEN #774": Hand(GateSession("s1"), NOW - HOUR),
-            "PRS_OPEN #772": Hand(GateSession("s1"), NOW - HOUR, idle=True, wake=True),
-        },
-    )
-    tick(checkout, source, LATER)
-    written = json.loads((state_dir(checkout) / TICK).read_text(encoding="utf-8"))
-    assert written["in_flight"]["handed"] == [
-        {"number": 772, "until": None, "why": "idle"},
-        {"number": 774, "until": (NOW + 23 * HOUR).isoformat(), "why": "retry"},
-    ]
 
 
 def test_s138_11_tick_json_round_trips_handed_and_reads_one_written_before_it(tmp_path: Path) -> None:
@@ -310,7 +187,7 @@ def test_s138_11_tick_json_round_trips_handed_and_reads_one_written_before_it(tm
 @pytest.mark.parametrize(
     ("entry", "error"),
     [
-        ({"number": 774, "until": None}, r"in_flight\.handed: expected exactly number, until, and why"),
+        ({"number": 774, "until": None}, r"in_flight\.handed: expected exactly number, until, why, and waits or not"),
         ({"number": 774, "until": None, "why": "later"}, r"in_flight\.handed\.why must be one of retry, running, idle"),
         ({"number": "#774", "until": None, "why": "idle"}, r"in_flight\.handed\.number must be a pull request number"),
         ({"number": 774, "until": None, "why": "retry"}, "a hand held for retry falls due at a time"),

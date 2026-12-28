@@ -206,7 +206,10 @@ fn zthreads_fallback_warning_has_ci_and_local_forms() {
 #[test]
 fn zthreads_retry_replays_original_front_door_contract() {
     let args = argv(&["run", "--no-gc-target", "--no-trampoline", "--", "payload"]);
-    let uncached = ZthreadsRetryContext::new(&args, false, true);
+    let uncached = ZthreadsRetryContext::new(
+        &args,
+        crate::front_door_policy::FrontDoorPolicy::from_flags(false, true),
+    );
 
     assert_eq!(
         uncached.cli_args(),
@@ -223,7 +226,10 @@ fn zthreads_retry_replays_original_front_door_contract() {
         "the retry must replay top-level state and the original pre-normalization Cargo argv",
     );
 
-    let cached = ZthreadsRetryContext::new(&argv(&["build", "--release"]), true, false);
+    let cached = ZthreadsRetryContext::new(
+        &argv(&["build", "--release"]),
+        crate::front_door_policy::FrontDoorPolicy::from_flags(true, false),
+    );
     assert_eq!(
         cached.cli_args(),
         vec!["cargo", "build", "--release"],
@@ -349,42 +355,6 @@ fn diagnostic_capture_returns_immediately_once_the_pipe_closes() {
     assert!(
         elapsed < CAPTURE_PIPE_EOF_GRACE,
         "a closed pipe must not wait out the grace window; elapsed={elapsed:?}"
-    );
-}
-#[test]
-fn timeout_error_mentions_cleanup_and_recovery() {
-    let err = SoldrError::Other(format!(
-        "cargo diagnostic capture timed out after 1 seconds (set {CARGO_WAIT_TIMEOUT_ENV_VAR} to override); killed child process tree"
-    ));
-    let cleanup = CargoAbortCleanupReport {
-        orphan_rmetas_pruned: 2,
-        incremental_dirs_removed: 1,
-    };
-    let msg = augment_aborted_cargo_error(err, cleanup, true).to_string();
-
-    assert!(
-        msg.contains("soldr cleanup after abort: pruned 2 orphan .rmeta file(s), removed 1 incremental/ dir(s)"),
-        "timeout message should summarize cleanup: {msg}"
-    );
-    assert!(
-        msg.contains("soldr daemon status") && msg.contains("soldr daemon restart"),
-        "timeout message should direct callers to daemon diagnostics: {msg}"
-    );
-    assert!(
-        msg.contains("soldr cargo clean -p <crate>"),
-        "timeout message should include actionable recovery: {msg}"
-    );
-    assert!(
-        msg.contains("SOLDR_COMPILE_REPLY_TIMEOUT_SECS"),
-        "timeout message should point at fail-fast compile diagnostics: {msg}"
-    );
-    assert!(
-        !msg.contains("ZCCACHE_DISABLE=1"),
-        "timeout message must not suggest ZCCACHE_DISABLE=1 (soldr#4203): {msg}"
-    );
-    assert!(
-        msg.contains("soldr logs paths"),
-        "timeout message should point at durable log discovery: {msg}"
     );
 }
 
@@ -1316,7 +1286,6 @@ fn cargo_json_closure_rejects_unknown_messages_for_walker_fallback() {
 
 #[test]
 fn find_on_path_locates_executable_in_a_path_dir() {
-    let _guard = ENV_LOCK.lock();
     let dir = kernal_api::fs::TemporaryDirectory::new().unwrap();
     let exe_name = crate::platform::executable::name::native("soldr-test-find-on-path-fixture");
     let exe_path = dir.path().join(exe_name);
@@ -1324,19 +1293,12 @@ fn find_on_path_locates_executable_in_a_path_dir() {
     let source = std::fs::metadata(&exe_path).unwrap().permissions();
     crate::platform::fs::permissions::make_executable_from(&exe_path, &source).unwrap();
 
-    let prev_path = crate::core::EnvKey::Path.get_os().unwrap_or_default();
-    let mut new_path = std::ffi::OsString::from(dir.path());
-    if !prev_path.is_empty() {
-        let sep = crate::platform::host::facts::path_list_separator();
-        new_path.push(sep);
-        new_path.push(&prev_path);
-    }
-    crate::core::EnvKey::Path.set_var(&new_path);
-
     // The probe name is intentionally unsuffixed on both platforms — on
     // Windows the PATHEXT sweep in find_on_path picks up the `.exe`.
-    let resolved = find_on_path("soldr-test-find-on-path-fixture");
-    crate::core::EnvKey::Path.set_var(&prev_path);
+    let resolved = find_on_path(
+        "soldr-test-find-on-path-fixture",
+        Some(dir.path().as_os_str()),
+    );
 
     let resolved_path = resolved.expect("fixture must be found on PATH");
     assert!(
@@ -1355,13 +1317,11 @@ fn find_on_path_locates_executable_in_a_path_dir() {
 
 #[test]
 fn find_on_path_returns_none_when_missing() {
-    let _guard = ENV_LOCK.lock();
     let dir = kernal_api::fs::TemporaryDirectory::new().unwrap();
-    let prev_path = crate::core::EnvKey::Path.get_os().unwrap_or_default();
-    let new_path: std::ffi::OsString = dir.path().into();
-    crate::core::EnvKey::Path.set_var(&new_path);
-    let resolved = find_on_path("definitely-not-on-path-soldr-test-816");
-    crate::core::EnvKey::Path.set_var(&prev_path);
+    let resolved = find_on_path(
+        "definitely-not-on-path-soldr-test-816",
+        Some(dir.path().as_os_str()),
+    );
     assert_eq!(resolved, None);
 }
 
@@ -1476,6 +1436,7 @@ fn nextest_archive_linux_bootstrap_reconstructs_zig_linker_env() {
                 "nextest",
                 &argvec(&format!("nextest archive --target {target} --workspace")),
                 &paths,
+                crate::core::EnvKey::Path.get_os().as_deref(),
                 &mut bin_dirs,
                 &mut env,
                 &mut cargo_args,
@@ -1577,6 +1538,7 @@ fn nextest_archive_darwin_bootstrap_reuses_blessed_env() {
             "nextest",
             &argvec("nextest archive --target x86_64-apple-darwin --workspace"),
             &paths,
+            crate::core::EnvKey::Path.get_os().as_deref(),
             &mut bin_dirs,
             &mut env,
             &mut cargo_args,
@@ -2121,7 +2083,7 @@ fn persist_build_log_history_trusts_daemon_finalized_aggregate() {
     // persisted record already carries the finalized aggregate. The
     // wrapper must keep it verbatim instead of re-deriving it with a
     // full `daemon_events` scan (which here would zero it out —
-    // there are no events in this fresh redb).
+    // there are no events in this fresh SQLite state DB).
     let root = kernal_api::fs::TemporaryDirectory::new().expect("temp root");
     let paths = SoldrPaths::with_root(root.path().join("soldr"));
     let db_path = crate::cache_lib::builds_db(&paths);
@@ -2140,8 +2102,8 @@ fn persist_build_log_history_trusts_daemon_finalized_aggregate() {
         session_id: "test-session".to_string(),
         session_log_path: session_dir.join("last-session.log"),
         journal_path: session_dir.join("last-session.jsonl"),
-        final_stats: Default::default(),
         session_stats_path: session_dir.join("last-session-stats.json"),
+        ..Default::default()
     };
 
     for daemon_finalized in [true, false] {
@@ -2184,8 +2146,8 @@ fn persist_build_log_history_excludes_stale_legacy_session_files() {
         session_id: "stale-global-session".to_string(),
         session_log_path: session_dir.join("last-session.log"),
         journal_path: session_dir.join("last-session.jsonl"),
-        final_stats: Default::default(),
         session_stats_path: session_dir.join("last-session-stats.json"),
+        ..Default::default()
     };
     let sentinel = "DO_NOT_ARCHIVE_THIS_LEGACY_SECRET";
     std::fs::write(&session.session_log_path, sentinel).expect("legacy log");

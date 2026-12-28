@@ -2,9 +2,13 @@
 //! lifecycle commands for soldr-daemon's embedded zccache service and its
 //! per-session journal.
 
+use super::report::{PhaseProfileStats, SessionStatsRecord};
+use super::session_fresh_units::{
+    carry_fresh_units, record_fresh_units_in_embedded_journal, stamp_fresh_units,
+};
 use crate::core::{SoldrError, SoldrPaths};
 use crate::daemon::protocol::{CacheFlushInfo, CompileStatsInfo};
-use crate::zccache::managed_zccache_cache_dir;
+use crate::zccache::{managed_zccache_cache_dir, session_cache_dir};
 use crate::JSON_SCHEMA_VERSION;
 use serde::Serialize;
 
@@ -31,7 +35,7 @@ struct SessionEndOutput {
     /// Embedded compile-counter delta since session start. `null` when the
     /// session was already gone (a second session-end is a no-op per the
     /// soldr#379 idempotency contract).
-    stats: Option<serde_json::Value>,
+    stats: Option<SessionStatsRecord>,
     /// True when this call was a no-op because the named session had
     /// already been finalized.
     already_ended: bool,
@@ -41,6 +45,7 @@ struct SessionEndOutput {
 }
 
 #[derive(Serialize)]
+#[expect(clippy::struct_excessive_bools, reason = "baseline, soldr#5136")]
 struct CacheShutdownOutput {
     schema_version: u32,
     command: &'static str,
@@ -92,7 +97,7 @@ pub(crate) async fn run_session_start_command(
     json: bool,
 ) -> Result<(), SoldrError> {
     let paths = SoldrPaths::new()?;
-    let zccache_dir = managed_zccache_cache_dir(&paths)?;
+    let zccache_dir = session_cache_dir(&paths)?;
     std::fs::create_dir_all(&zccache_dir)?;
     std::fs::create_dir_all(zccache_dir.join("logs"))?;
 
@@ -165,46 +170,46 @@ fn mint_session_id() -> String {
     hasher.finalize().to_hex()[..24].to_string()
 }
 
-const MAX_SESSION_ID_LEN: usize = 128;
-
-/// Validate a session identifier before using it in any filesystem path.
-///
-/// IDs are intentionally portable across Unix and Windows archive paths.
-fn validate_session_id(session_id: &str) -> Result<(), SoldrError> {
-    let valid = !session_id.is_empty()
-        && session_id.len() <= MAX_SESSION_ID_LEN
-        && session_id != "."
-        && session_id != ".."
-        && session_id
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'));
-    if valid {
-        Ok(())
-    } else {
-        Err(SoldrError::Other(format!(
-            "invalid session id {session_id:?}: use 1-{MAX_SESSION_ID_LEN} ASCII letters, \
-             digits, '.', '_', or '-', excluding '.' and '..'"
-        )))
-    }
+/// Validate a session identifier via [`crate::core::SessionId`] before using it in any filesystem path.
+fn validate_session_id(session_id: &str) -> Result<crate::core::SessionId, SoldrError> {
+    crate::core::SessionId::parse(session_id).map_err(|err| SoldrError::Other(err.to_string()))
 }
 
-/// Query the soldr-daemon embedded zccache service for its cumulative
-/// compile counters, preserving the failure reason for callers that diagnose
-/// unreachable daemons (soldr#4982).
-fn embedded_compile_stats_result(paths: &SoldrPaths) -> Result<CompileStatsInfo, String> {
-    let sock = crate::daemon::server::server_sock_path(paths);
-    crate::daemon::client::compile_stats(&sock).map_err(|err| {
-        format!(
-            "soldr-daemon compile_stats failed at {}: {err:?}",
-            sock.display()
-        )
-    })
+/// Typestate proof that live session stats were persisted before requesting
+/// daemon shutdown (soldr#4615 / soldr#5136).
+struct PersistedShutdownStats {
+    session_id: Option<String>,
 }
+
+fn persist_shutdown_stats_before_stop(
+    zccache_dir: &std::path::Path,
+    env_session_id: Option<&crate::core::SessionId>,
+    live_stats: Option<&CompileStatsInfo>,
+    notes: &mut Vec<String>,
+) -> Result<PersistedShutdownStats, SoldrError> {
+    let session_id = resolve_shutdown_session_and_persist_stats(
+        zccache_dir,
+        env_session_id.map(crate::core::SessionId::as_str),
+        live_stats,
+        notes,
+    )?;
+    Ok(PersistedShutdownStats { session_id })
+}
+
+fn shutdown_daemon_after_stats(
+    _stats: &PersistedShutdownStats,
+    sock: &std::path::Path,
+) -> Result<crate::daemon::protocol::ShutdownAck, crate::daemon::client::ClientError> {
+    crate::daemon::client::shutdown(sock)
+}
+
+include!("session_finalize.rs");
 
 /// Query the soldr-daemon embedded zccache service for its cumulative
 /// compile counters. `None` when the daemon is not reachable.
 fn embedded_compile_stats(paths: &SoldrPaths) -> Option<CompileStatsInfo> {
-    embedded_compile_stats_result(paths).ok()
+    let sock = crate::daemon::server::server_sock_path(paths);
+    crate::daemon::client::compile_stats(&sock).ok()
 }
 
 fn session_baseline_path(
@@ -241,19 +246,6 @@ fn read_session_baseline(
     serde_json::from_str(&raw).ok()
 }
 
-/// Daemon-wide compilation delta for the rust-plan save decision (soldr#1538).
-/// Only an observed zero permits skipping a save. Concurrent builds can force
-/// an extra save. Finalization consumes the baseline after this check.
-pub(crate) fn compilations_since_baseline(
-    zccache_dir: &std::path::Path,
-    session_id: &str,
-) -> Option<u64> {
-    let paths = SoldrPaths::new().ok()?;
-    let current = embedded_compile_stats(&paths)?;
-    let baseline = read_session_baseline(zccache_dir, session_id)?;
-    compilation_delta(&baseline, &current)
-}
-
 /// Return a trustworthy cumulative-counter delta. A counter that moved
 /// backwards means the daemon restarted (or its state was reset) between
 /// snapshots, so zero is not a valid conclusion and callers must fall back to
@@ -285,113 +277,24 @@ fn scoped_session_stats(
     scoped: &CompileStatsInfo,
     baseline: &CompileStatsInfo,
     current: Option<&CompileStatsInfo>,
-) -> Option<serde_json::Value> {
+) -> Option<SessionStatsRecord> {
     let mut stats = compute_session_stats(Some(&CompileStatsInfo::default()), Some(scoped))?;
     if let Some(current) = current {
         if compilation_delta(baseline, current) == Some(scoped.total_compilations) {
             let delta = compute_session_stats(Some(baseline), Some(current))?;
-            stats["time_saved_ms"] = delta["time_saved_ms"].clone();
-            if let Some(profile) = delta.get("phase_profile") {
-                stats["phase_profile"] = profile.clone();
+            stats.time_saved_ms = delta.time_saved_ms;
+            if delta.phase_profile.is_some() {
+                stats.phase_profile = delta.phase_profile;
             }
         }
     }
     Some(stats)
 }
 
-/// Publish the latest report atomically, retaining our own copy across
-/// concurrent finalization by other Cargo invocations (soldr#4966).
-///
-/// soldr#4982: never silently drop `last-session-stats.json` when the daemon
-/// is unreachable or fails to return compile statistics — log loudly so
-/// benchmark and CI consumers see why stats were not captured.
-pub(crate) fn finalize_build_session_stats(
-    session: &crate::build_cache_session::BuildCacheSession,
-    scoped: Option<CompileStatsInfo>,
-) {
-    let result = finalize_build_session_stats_with(session, scoped, || {
-        let paths = SoldrPaths::new().map_err(|err| format!("SoldrPaths::new failed: {err}"))?;
-        embedded_compile_stats_result(&paths)
-    });
-    if let Err(reason) = result {
-        kernal_api::log::tracing::warn!(
-            session_id = %session.session_id,
-            stats_path = %session.session_stats_path.display(),
-            "{reason}"
-        );
-        eprintln!("soldr: warning: {reason}");
-    }
-}
-
-fn finalize_build_session_stats_with(
-    session: &crate::build_cache_session::BuildCacheSession,
-    scoped: Option<CompileStatsInfo>,
-    query_current: impl FnOnce() -> Result<CompileStatsInfo, String>,
-) -> Result<(), String> {
-    use std::io::Write as _;
-    let (root, id) = (&session.cache_dir, &session.session_id);
-    let path = session_baseline_path(root, id)
-        .map_err(|err| format!("cannot resolve baseline path for session {id}: {err}"))?;
-    let baseline = read_session_baseline(root, id).unwrap_or_default();
-    let _ = std::fs::remove_file(path);
-    let Some(scoped) = scoped else {
-        let probe = match query_current() {
-            Ok(_) => "daemon reachable, but BuildSessionEnd returned no compile stats".to_string(),
-            Err(err) => err,
-        };
-        return Err(format!(
-            "last-session-stats.json not written for session {id}: {probe}"
-        ));
-    };
-    let (current, current_warning) = match query_current() {
-        Ok(stats) => (Some(stats), None),
-        Err(err) => (None, Some(err)),
-    };
-    let Some(stats) = scoped_session_stats(&scoped, &baseline, current.as_ref()) else {
-        return Err(format!(
-            "last-session-stats.json not written for session {id}: failed to compute scoped stats"
-        ));
-    };
-    let json = serde_json::to_string(&key_session_stats(stats, id))
-        .map_err(|err| format!("failed to serialize last-session-stats.json: {err}"))?;
-    let json = session.final_stats.get_or_init(|| json);
-    let Some(parent) = session.session_stats_path.parent() else {
-        return Err(format!(
-            "last-session-stats.json path has no parent directory: {}",
-            session.session_stats_path.display()
-        ));
-    };
-    let mut temp = kernal_api::fs::TemporaryFile::new_in(parent).map_err(|err| {
-        format!(
-            "failed to create temp file for {}: {err}",
-            session.session_stats_path.display()
-        )
-    })?;
-    temp.write_all(json.as_bytes()).map_err(|err| {
-        format!(
-            "failed to write {}: {err}",
-            session.session_stats_path.display()
-        )
-    })?;
-    temp.persist(&session.session_stats_path).map_err(|err| {
-        format!(
-            "failed to persist {}: {err}",
-            session.session_stats_path.display()
-        )
-    })?;
-    if let Some(warning) = current_warning {
-        return Err(format!(
-            "wrote scoped {} without auxiliary daemon timings: {warning}",
-            session.session_stats_path.display()
-        ));
-    }
-    Ok(())
-}
-
 /// Stamp the shared report so readers can detect a stale or concurrent
 /// writer if this build could not finalize its own statistics (soldr#3540).
-fn key_session_stats(mut stats: serde_json::Value, session_id: &str) -> serde_json::Value {
-    stats["session_id"] = serde_json::json!(session_id);
+fn key_session_stats(mut stats: SessionStatsRecord, session_id: &str) -> SessionStatsRecord {
+    stats.session_id = Some(session_id.to_owned());
     stats
 }
 
@@ -401,7 +304,7 @@ fn key_session_stats(mut stats: serde_json::Value, session_id: &str) -> serde_js
 fn compute_session_stats(
     baseline: Option<&CompileStatsInfo>,
     current: Option<&CompileStatsInfo>,
-) -> Option<serde_json::Value> {
+) -> Option<SessionStatsRecord> {
     let (base, cur) = (baseline?, current?);
     let hits = cur.cache_hits.saturating_sub(base.cache_hits);
     let misses = cur.cache_misses.saturating_sub(base.cache_misses);
@@ -417,22 +320,27 @@ fn compute_session_stats(
     } else {
         0.0
     };
-    let mut stats = serde_json::json!({
-        "status": "ok",
-        "hits": hits,
-        "misses": misses,
-        "non_cacheable": non_cacheable,
-        "errors": errors,
-        "compilations": compilations,
-        "time_saved_ms": time_saved_ms,
-        "hit_rate": hit_rate,
-    });
-    if let Some(staged) =
-        staged_profile_delta(base.staged_profile.as_ref(), cur.staged_profile.as_ref())
-    {
-        stats["phase_profile"] = serde_json::json!({"staged": staged});
-    }
-    Some(stats)
+    let phase_profile =
+        staged_profile_delta(base.staged_profile.as_ref(), cur.staged_profile.as_ref()).map(
+            |staged| PhaseProfileStats {
+                staged: Some(staged),
+                ..PhaseProfileStats::default()
+            },
+        );
+    Some(SessionStatsRecord {
+        status: Some("ok".to_owned()),
+        session_id: None,
+        hits: Some(hits),
+        misses: Some(misses),
+        non_cacheable: Some(non_cacheable),
+        errors: Some(errors),
+        compilations: Some(compilations),
+        time_saved_ms: Some(time_saved_ms),
+        hit_rate: Some(hit_rate),
+        fresh_units: None,
+        phase_profile,
+        extra: Default::default(),
+    })
 }
 
 fn staged_profile_delta(
@@ -506,7 +414,7 @@ pub(crate) fn run_session_end_command(
     validate_session_id(&session_id)?;
 
     let paths = SoldrPaths::new()?;
-    let zccache_dir = managed_zccache_cache_dir(&paths)?;
+    let zccache_dir = session_cache_dir(&paths)?;
 
     // soldr#1368: diff the embedded zccache compile counters against the
     // baseline captured at `session start`. A missing baseline means the
@@ -548,11 +456,11 @@ pub(crate) fn run_session_end_command(
         if output.already_ended {
             println!("  status: already-ended (no-op)");
         } else if let Some(stats) = &output.stats {
-            if let Some(hits) = stats.get("hits").and_then(|v| v.as_u64()) {
-                let misses = stats.get("misses").and_then(|v| v.as_u64()).unwrap_or(0);
+            if let Some(hits) = stats.hits {
+                let misses = stats.misses.unwrap_or(0);
                 println!("  hits/misses: {hits}/{misses}");
             }
-            if let Some(rate) = stats.get("hit_rate").and_then(|v| v.as_f64()) {
+            if let Some(rate) = stats.hit_rate {
                 println!("  hit rate: {:.1}%", rate * 100.0);
             }
         }
@@ -601,31 +509,21 @@ pub(super) fn resolve_shutdown_session_and_persist_stats(
     use std::io::Write as _;
 
     let stats_path = crate::cache_lib::session_stats_path(zccache_dir);
-    let existing_json = std::fs::read_to_string(&stats_path)
+    let existing = std::fs::read_to_string(&stats_path)
         .ok()
-        .and_then(|raw| serde_json::from_str::<serde_json::Value>(raw.trim()).ok());
-    let existing_session_id = existing_json
+        .and_then(|raw| serde_json::from_str::<SessionStatsRecord>(raw.trim()).ok());
+    let existing_session_id = existing
         .as_ref()
-        .and_then(|val| val.get("session_id"))
-        .and_then(|val| val.as_str())
+        .and_then(|record| record.session_id.as_deref())
         .map(str::trim)
         .filter(|id| !id.is_empty() && *id != "no-session" && validate_session_id(id).is_ok())
         .map(str::to_owned);
-    let existing_compilations = existing_json
+    let existing_compilations = existing
         .as_ref()
-        .map(|val| {
-            let comps = val
-                .get("compilations")
-                .and_then(serde_json::Value::as_u64)
-                .unwrap_or(0);
-            let hits = val
-                .get("hits")
-                .and_then(serde_json::Value::as_u64)
-                .unwrap_or(0);
-            let misses = val
-                .get("misses")
-                .and_then(serde_json::Value::as_u64)
-                .unwrap_or(0);
+        .map(|record| {
+            let comps = record.compilations.unwrap_or(0);
+            let hits = record.hits.unwrap_or(0);
+            let misses = record.misses.unwrap_or(0);
             comps.max(hits.saturating_add(misses))
         })
         .unwrap_or(0);
@@ -636,18 +534,16 @@ pub(super) fn resolve_shutdown_session_and_persist_stats(
     if let Some(current) = live_stats {
         let base_ref = baseline.as_ref().cloned().unwrap_or_default();
         if let Some(stats) = compute_session_stats(Some(&base_ref), Some(current)) {
-            let delta_compilations = stats
-                .get("compilations")
-                .and_then(serde_json::Value::as_u64)
-                .unwrap_or(0);
+            let delta_compilations = stats.compilations.unwrap_or(0);
             if delta_compilations > 0 && (baseline.is_some() || existing_compilations == 0) {
                 let stats_session_id = effective_session_id.clone().unwrap_or_else(mint_session_id);
-                let json = serde_json::to_string(&key_session_stats(stats, &stats_session_id))
-                    .map_err(|err| {
-                        SoldrError::Other(format!(
-                            "failed to serialize last-session-stats.json: {err}"
-                        ))
-                    })?;
+                let mut stats = key_session_stats(stats, &stats_session_id);
+                carry_fresh_units(existing.as_ref(), &mut stats);
+                let json = serde_json::to_string(&stats).map_err(|err| {
+                    SoldrError::Other(format!(
+                        "failed to serialize last-session-stats.json: {err}"
+                    ))
+                })?;
                 if let Some(parent) = stats_path.parent() {
                     std::fs::create_dir_all(parent)?;
                     let mut temp =
@@ -700,7 +596,7 @@ pub(crate) async fn run_cache_shutdown_command(
         ));
     }
     let paths = SoldrPaths::new()?;
-    let zccache_dir = managed_zccache_cache_dir(&paths)?;
+    let zccache_dir = session_cache_dir(&paths)?;
     let mut notes: Vec<String> = Vec::new();
     let daemon_pid = crate::daemon::lifecycle::claimed_daemon_occupies_route(&paths);
 
@@ -723,23 +619,23 @@ pub(crate) async fn run_cache_shutdown_command(
         .var()
         .ok()
         .map(|v| v.trim().to_string())
-        .filter(|v| !v.is_empty());
-    if let Some(session_id) = env_session_id.as_deref() {
-        validate_session_id(session_id)?;
-    }
+        .filter(|v| !v.is_empty())
+        .map(|raw| validate_session_id(&raw))
+        .transpose()?;
 
-    // End the active session (consume its stats baseline) so a following
-    // `session end` is a clean no-op.
+    // End the active session (consume its stats baseline) BEFORE stopping the
+    // daemon so a following `session end` is a clean no-op (soldr#4615).
     let live_stats = daemon_pid
         .is_some()
         .then(|| embedded_compile_stats(&paths))
         .flatten();
-    output.session_id = resolve_shutdown_session_and_persist_stats(
+    let persisted_stats = persist_shutdown_stats_before_stop(
         &zccache_dir,
-        env_session_id.as_deref(),
+        env_session_id.as_ref(),
         live_stats.as_ref(),
         &mut notes,
     )?;
+    output.session_id = persisted_stats.session_id.clone();
 
     let sock = crate::daemon::server::server_sock_path(&paths);
     if no_depgraph_save {
@@ -773,7 +669,7 @@ pub(crate) async fn run_cache_shutdown_command(
         output.daemon_exited = true;
         notes.push("soldr-daemon was already stopped".into());
     } else {
-        match crate::daemon::client::shutdown(&sock) {
+        match shutdown_daemon_after_stats(&persisted_stats, &sock) {
             Ok(responder) => {
                 output.daemon_was_running = true;
                 output.shutdown_requested = true;
@@ -834,7 +730,7 @@ pub(crate) async fn run_cache_shutdown_command(
             let session_id = output
                 .session_id
                 .clone()
-                .or_else(|| env_session_id.clone())
+                .or_else(|| env_session_id.as_ref().map(|id| id.as_str().to_owned()))
                 .unwrap_or_else(|| "no-session".to_string());
             validate_session_id(&session_id)?;
             let target = archive_root.join(&session_id);

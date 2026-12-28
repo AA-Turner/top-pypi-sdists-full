@@ -9,6 +9,7 @@ import httpx
 from pydantic import Field, StringConstraints
 
 from ....core import protocol as core_protocol
+from ....session_values import PositiveFiniteSeconds
 from ...content import RUNTIME_META_KEY_PREFIX
 from ...http_pool import HttpRequestClient, HttpTransportPool
 from ...logging import get_logger
@@ -92,7 +93,7 @@ class OpenAIResponsesCompletionConfig(RuntimeModel, ModelFactSettings):
     max_tokens: Annotated[int | None, Field(gt=0)] = Field(
         default=None, exclude_if=lambda value: value is None
     )
-    timeout: Annotated[float, Field(gt=0)] = 60.0
+    timeout: PositiveFiniteSeconds = 60.0
     temperature: Annotated[float | None, Field(ge=0, le=2)] = None
     top_p: Annotated[float | None, Field(ge=0, le=1)] = Field(
         default=None, exclude_if=lambda value: value is None
@@ -153,7 +154,7 @@ class OpenAIResponsesCompletionProvider(HttpStreamProvider):
     ) -> None:
         self._api_key = api_key
         self._base_url = base_url.rstrip("/")
-        self._timeout = timeout
+        self._timeout = utils.bounded_wait_from_timeout(timeout, name="timeout")
         self._temperature = temperature
         self._top_p = top_p
         self._max_tokens = max_tokens

@@ -10,9 +10,11 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import BinaryIO, TypeVar
 
+from cayu._task_wait import await_process_launch
 from cayu._validation import require_durable_clean_nonblank, require_durable_text
 from cayu.runners._cleanup import _cleanup_artifact
 from cayu.runners._diagnostics import SubprocessLaunchRefused, tag_runner_failure_phase
+from cayu.runners._process_groups import _group_can_execute, _group_exists
 from cayu.runners._redacted_output import RedactedOutputCapture
 from cayu.runners.base import ExecResult, attach_cancellation_artifacts
 from cayu.vaults import SecretRedactor
@@ -263,7 +265,22 @@ async def run_subprocess(
         # The spawn coroutine owns the detached environment now. Drop this
         # frame's direct reference before cancellation can cross the await.
         environment = {}
-        process = await spawn
+        launch = asyncio.ensure_future(spawn)
+        launch_cancellation = await await_process_launch(
+            launch, cancelled_timeout_s=_DRAIN_AFTER_KILL_S
+        )
+        if launch_cancellation is not None:
+            failure = launch.exception() if launch.done() else TimeoutError()
+            if failure is not None:
+                # A program that isn't there or can't be run was never started, so there
+                # is nothing to stop. After any other failure that isn't known.
+                if report_cleanup:
+                    never_ran = isinstance(failure, (FileNotFoundError, PermissionError))
+                    attach_cancellation_artifacts(
+                        launch_cancellation, [_local_cleanup_artifact(never_ran)]
+                    )
+                raise launch_cancellation
+        process = launch.result()
     except FileNotFoundError:
         message = f"Command not found: {owned_command.command_name}"
         return _redact_and_bound_exec_result(
@@ -319,6 +336,8 @@ async def run_subprocess(
     wait_task = asyncio.create_task(process.wait())
     cleanup_complete = False
     try:
+        if launch_cancellation is not None:
+            raise launch_cancellation
         completed, _ = await asyncio.wait(
             (stdin_task, stdout_task, stderr_task, wait_task),
             timeout=timeout,
@@ -774,6 +793,7 @@ async def _kill_process_and_wait(
     wait_task: asyncio.Task[int],
 ) -> bool:
     tree_killed = await _kill_process(process, process_group=process_group)
+    started = asyncio.get_running_loop().time()
     # Bounded (see _await_process_exit): a pending process.wait() can wait for
     # captured pipe EOF, so a pipe-holding descendant must not hang this.
     await _await_process_exit(wait_task)
@@ -784,13 +804,44 @@ async def _kill_process_and_wait(
         return False
     # Killing the leader alone is insufficient. Require the owned POSIX group
     # to be gone and the wait to have completed. I/O EOF is checked separately.
+    return await _await_group_stopped(process.pid, started=started)
+
+
+async def _await_group_stopped(group: int, *, started: float) -> bool:
+    """Wait for a killed group to stop, in what is left of the cleanup's time.
+
+    SIGKILL returns before its targets are gone. A descendant closes its pipes
+    first, then finishes exiting, then stays a zombie until its new parent
+    reaps it, and the group answers signal 0 all that time. So the leader's
+    exit and pipe EOF can both come before the group is empty.
+
+    ``started`` is when the kill returned. The wait for the leader and this
+    one share ``_DRAIN_AFTER_KILL_S`` from there.
+    """
+    loop = asyncio.get_running_loop()
+    deadline = started + _DRAIN_AFTER_KILL_S
+    paused = False
     try:
-        os.killpg(process.pid, 0)
-    except ProcessLookupError:
-        return True
+        while _group_exists(group):
+            remaining = deadline - loop.time()
+            # A zombie nobody reaps must not use up the time, but finding it
+            # walks the whole process table. Do that only after one pause or
+            # when the time is over, off the event loop.
+            if (paused or remaining <= 0) and not await asyncio.to_thread(
+                _group_can_execute, group
+            ):
+                return True
+            if remaining <= 0:
+                return False
+            # Pause as long as the wait so far. The first pause is then the
+            # time the leader took to exit on this machine, and a group that
+            # stays costs a few checks, not a steady poll.
+            now = loop.time()
+            await asyncio.sleep(max(0.0, min(now - started, deadline - now)))
+            paused = True
     except OSError:
         return False
-    return False
+    return True
 
 
 def _local_cleanup_artifact(complete: bool) -> dict:

@@ -298,14 +298,7 @@ impl Proxy {
                     continue;
                 },
                 _ = gc.tick(), if !self.inner.routes.quotas.tiers.is_empty() => {
-                    if sweep.as_ref().is_none_or(kernal_api::rt::tokio::task::JoinHandle::is_finished) {
-                        let inner = Arc::clone(&self.inner);
-                        sweep = Some(kernal_api::rt::tokio::task::spawn_blocking(move || {
-                            if let Err(error) = quota::gc(&inner.store, &inner.routes.quotas) {
-                                eprintln!("soldr proxy WARN: quota GC failed: {error}");
-                            }
-                        }));
-                    }
+                    quota::maybe_spawn_sweep(&mut sweep, &self.inner);
                     continue;
                 }
             };
@@ -324,6 +317,7 @@ impl Proxy {
         };
         drop(self.listener);
         drop(self.host_mode);
+        drop(self.peer_listener);
         let request_drain =
             kernal_api::rt::tokio::time::timeout(soldr_platform::durability::FLUSH_BUDGET, async {
                 while requests.join_next().await.is_some() {}
@@ -332,6 +326,8 @@ impl Proxy {
         if request_drain.is_err() {
             requests.shutdown().await;
         }
+        let tree_drain = tree_worker::shutdown_opt(self.inner.trees.as_ref()).await;
+        let sweep_drain = quota::join_sweep(sweep).await;
         let stats_drain = kernal_api::rt::tokio::time::timeout(
             soldr_platform::durability::FLUSH_BUDGET,
             self.inner.stats_persister.shutdown(),
@@ -340,6 +336,8 @@ impl Proxy {
         let flush = self.flush_guard.shutdown().await;
         accept_result?;
         request_drain?;
+        tree_drain?;
+        sweep_drain?;
         stats_drain??;
         flush
     }
@@ -385,7 +383,10 @@ impl Head {
 async fn read_head(socket: &mut (impl AsyncReadExt + Unpin)) -> io::Result<Head> {
     let mut buffer = Vec::new();
     let mut chunk = [0u8; 4096];
-    while !buffer.windows(4).any(|window| window == b"\r\n\r\n") {
+    let split = loop {
+        if let Some(pos) = buffer.windows(4).position(|window| window == b"\r\n\r\n") {
+            break pos;
+        }
         let read = socket.read(&mut chunk).await?;
         if read == 0 || buffer.len() + read > MAX_HEAD_BYTES {
             return Err(io::Error::new(
@@ -394,11 +395,7 @@ async fn read_head(socket: &mut (impl AsyncReadExt + Unpin)) -> io::Result<Head>
             ));
         }
         buffer.extend_from_slice(&chunk[..read]);
-    }
-    let split = buffer
-        .windows(4)
-        .position(|window| window == b"\r\n\r\n")
-        .unwrap();
+    };
     let headers = String::from_utf8_lossy(&buffer[..split]);
     let mut lines = headers.split("\r\n");
     let mut request_line = lines.next().unwrap_or_default().split(' ');

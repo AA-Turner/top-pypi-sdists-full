@@ -73,6 +73,8 @@ async def migrate_inbox_attachments(
         "errors": 0,
     }
 
+    if getattr(ledger, "privacy_withheld", False) is True:
+        return {**counters, "skipped": "strictly_private"}
     if ledger is None or paths is None or writer is None:
         return counters
 

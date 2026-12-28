@@ -25,6 +25,11 @@ from numtag import Scale, numbers_to_digits, tag_numbers
     ("20 тыс. человек", "ru", "20 тыс.", "20000"), ("1,5 млрд гривень", "uk", "1,5 млрд", "1500000000"),
     ("5 mld. Kč", "cs", "5 mld.", "5000000000"), ("5 mil. eur", "sk", "5 mil.", "5000000"),
     ("R$ 3 mi", "pt-BR", "3 mi", "3000000"), ("R$ 3 bi", "pt-BR", "3 bi", "3000000000"), ("2 K€", "fr", "2 K", "2000"), ("3 M €", "es", "3 M", "3000000"), ("3 M€", "es", "3 M", "3000000"),
+    # the crowns stay outside the number
+    ("2 tkr", "sv", "2 t", "2000"), ("2 t kr", "sv", "2 t", "2000"), ("7,25 mnkr", "sv", "7,25 mn", "7250000"), ("5,42 mdkr", "sv", "5,42 md", "5420000000"),
+    ("1/2 tkr", "sv", "1/2 t", "500"), ("5 mio.kr.", "da", "5 mio.", "5000000"),
+    ("majetek v hodnotě 10 mil. korun", "cs", "10 mil.", "10000000"), ("1/2 mil. Kč", "cs", "1/2 mil.", "500000"), ("5 mil. €", "cs", "5 mil.", "5000000"),
+    ("5 mil. CZK", "cs", "5 mil.", "5000000"),
     ("3 M€ d'aide", "fr", "3 M", "3000000"), ("5 Md d'euros", "fr", "5 Md", "5000000000"),
 ])
 def test_a_short_scale_word_multiplies_the_digits_before_it(text, lang, found, value):
@@ -36,7 +41,7 @@ def test_a_short_scale_word_multiplies_the_digits_before_it(text, lang, found, v
     ("3m", "en", "3"), ("3 m", "en", "3"), ("a board of 3 m", "en", "3"), ("a 5k run", "en", "5"), ("3 t of coal", "en", "3"),
     ("5 tn of steel", "en", "5"), ("$3 m", "en", "3"), ("3 m", "de", "3"), ("3 m", "fr", "3"), ("3 M", "es", "3"),
     ("5 mi", "pt-BR", "5"), ("5 mil", "cs", "5"), ("5 mil.", "cs", "5"), ("5 mil", "sk", "5"), ("5 тис", "uk", "5"),
-    ("3 εκ.", "el", "3"), ("5 χιλ.", "el", "5"), ("3 Bio", "de", "3"), ("3 bnm", "en", "3"), ("3-Mio", "de", "3"),
+    ("Ujel 5 mil. Potom spal.", "cs", "5"), ("2 t kol", "sv", "2"), ("5 akr", "sv", "5"), ("5 kr", "sv", "5"), ("3 εκ.", "el", "3"), ("5 χιλ.", "el", "5"), ("3 Bio", "de", "3"), ("3 bnm", "en", "3"), ("3-Mio", "de", "3"),
 ])
 def test_a_unit_is_no_scale_word(text, lang, value):
     assert [v for _, v, _ in sure(text, lang)] == [value]
@@ -190,3 +195,100 @@ def test_the_estonian_trillion_follows_the_scale(scale, value):
 
 def test_two_estonian_short_words_that_go_down_are_one_number():
     assert sure("2 trln 300 mld eurot", "et") == [("2 trln 300 mld", "2300000000000", 1.0)]
+
+
+@pytest.mark.parametrize("text, lang, found", [
+    ("a $3bn-plus deal", "en", [("3bn", "3000000000")]), ("a $3m-a-year job", "en", [("3m", "3000000")]), ("a 7 bn-dollar plan", "en", [("7 bn", "7000000000")]),
+    ("a $2½bn-plus deal", "en", [("2½bn", "2500000000")]), ("a $1/2bn-plus deal", "en", [("1/2bn", "500000000")]), ("$3bn-5bn", "en", [("3bn", "3000000000"), ("5bn", "5000000000")]),
+    ("der 3 Mio-Deal", "de", [("3 Mio", "3000000")]), ("der 3 Mio.-Deal", "de", [("3 Mio.", "3000000")]),
+    # the long words, in sentences of the OPUS corpora
+    ("Das 700 Milliarden-Dollar Rettungspaket", "de", [("700 Milliarden", "700000000000")]), ("30 billion-plus barrels of oil", "en", [("30 billion", "30000000000")]),
+    ("the 2.7 billion-dollar project", "en", [("2.7 billion", "2700000000")]), ("til byen, 22 milliarder-dollar industri", "da", [("22 milliarder", "22000000000")]),
+    # three metres, a run of ten kilometres, the word alone, bills of a hundred
+    ("a $3k-a-month flat", "en", [("3k", "3000")]), ("pluja de 40 mil·límetres", "ca", [("40", "40")]),
+    ("20 mil·lilitres d'oli", "ca", [("20", "20")]), ("40 mil·limètres", "oc", [("40", "40")]), ("2 mille-feuilles", "fr", [("2", "2")]),
+    ("2 mil-folhas", "pt-BR", [("2", "2")]), ("la 24 Mille-Miglia", "it", [("24", "24")]), ("2 Tausend-Euro-Scheine", "de", [("2", "2")]),
+    # a year; the group mark makes a count
+    ("In 2008 million-dollar homes were rare.", "en", [("2008", "2008")]), ("Im Jahr 2010 Millionen-Projekte", "de", [("2010", "2010")]),
+    ("1994 million-seller lists by year", "en", [("1994", "1994")]), ("das 1.500 Millionen-Euro-Paket", "de", [("1.500 Millionen", "1500000000")]),
+    ("a 1,500 million-dollar deal", "en", [("1,500 million", "1500000000")]),
+    ("$5 t-shirt", "en", [("5", "5")]), ("€10 k-pop album", "en", [("10", "10")]), ("£3 m-commerce", "en", [("3", "3")]),
+    ("5 hundred-dollar bills", "en", [("5", "5")]), ("a 3m-wide road", "en", [("3", "3")]), ("a 10k-run", "en", [("10", "10")]), ("the bn-plus club", "en", []),
+])
+def test_a_hyphen_and_a_word_after_the_short_word(text, lang, found):
+    assert [(m, v) for m, v, _ in sure(text, lang)] == found
+
+
+def test_the_digits_keep_the_crowns():
+    assert numbers_to_digits("Det kostar 2 tkr.", "sv") == "Det kostar 2000kr."
+
+
+@pytest.mark.parametrize("text, lang, found", [
+    ("Vi betalar 2 tkr två gånger per år.", "sv", [("2 t", "2000"), ("två", "2")]),
+    ("Bolaget fick 3 mnkr tre år i rad.", "sv", [("3 mn", "3000000"), ("tre", "3")]),
+    ("2 tkr fjärde kvartalet", "sv", [("2 t", "2000"), ("fjärde", "4")]), ("5 mrdkr to ganger", "nb", [("5 mrd", "5000000000"), ("to", "2")]),
+    ("150 tkr 2019", "sv", [("150 t", "150000"), ("2019", "2019")]), ("2 TKR", "sv", [("2 T", "2000")]), ("5 Mkr", "sv", [("5 M", "5000000")]), ("5 mkr", "sv", [("5", "5")]), ("storlek 5 M", "sv", [("5", "5")]), ("2-3 tkr", "sv", [("2", "2"), ("3 t", "3000")]),
+])
+def test_the_crowns_end_the_number(text, lang, found):
+    assert [(m, v) for m, v, _ in sure(text, lang)] == found
+
+
+@pytest.mark.parametrize("text, lang, found", [
+    # GlobalVoices, WikiMatrix and TED2020 of OPUS
+    ("Classic Bugatti makes 3.4m euros", "en", [("3.4m", "3400000")]), ("Liberia needs about 383m dollars", "en", [("383m", "383000000")]),
+    ("joins Inter for 7.1m pounds", "en", [("7.1m", "7100000")]), ("We can't spend 15 M EUROs", "en", [("15 M", "15000000")]),
+    ("de 432M dollars en Inde", "fr", [("432M", "432000000")]), ("de 57.6M de dólares", "es", [("57.6M", "57600000")]),
+    ("envolvendo 4,35 bi de Euros", "pt-BR", [("4,35 bi", "4350000000")]), ("cerca de 24 mi libras", "pt-BR", [("24 mi", "24000000")]),
+    ("Yours for $13.5 M.", "en", [("13.5 M", "13500000")]), ("began a $7 M expansion", "en", [("7 M", "7000000")]),
+    ("la balance de £ 10 M !", "fr", [("10 M", "10000000")]),
+    ("3BN dollars", "en", [("3BN", "3000000000")]), ("3 bi de reais", "pt-BR", [("3 bi", "3000000000")]), ("€ 3 M", "es", [("3 M", "3000000")]),
+    # an emission class, sweets, a length, a lower case letter with no source
+    ("a 185B Euro 5 engine", "en", [("185", "185"), ("5", "5")]), ("$5 M&Ms", "en", [("5", "5")]), ("£3 m", "en", [("3", "3")]),
+    ("5m eurozone", "en", [("5", "5")]), ("165m de euros", "es", [("165", "165")]),
+    # a distance, a size and a class before a name that starts with "Euro"
+    ("won the 100m Euro title in 2016", "en", [("100", "100"), ("2016", "2016")]), ("the 400m Euro Championships", "en", [("400", "400")]),
+    ("the 1500 m Euro Indoor final", "en", [("1500", "1500")]), ("a 6m Euro pallet", "en", [("6", "6")]),
+    ("a 185B Euro engine", "en", [("185", "185")]), ("a 5 K Euro-6 truck", "en", [("5", "5"), ("6", "6")]), ("a 100M Euro deal", "en", [("100M", "100000000")]),
+    ("invested 100m Euro in 2016", "en", [("100m", "100000000"), ("2016", "2016")]), ("a loss of 100m Euro for the bank", "en", [("100m", "100000000")]),
+    ("a 100m euro deal", "en", [("100m", "100000000")]), ("a 100M Euros deal", "en", [("100M", "100000000")]), ("3 mi de Euro", "pt-BR", [("3 mi", "3000000")]),
+    ("the 100m Euro final", "en", [("100", "100")]), ("the 100m Euro record", "en", [("100", "100")]), ("the 200m Euro semi-finals", "en", [("200", "200")]),
+    ("the 100m Euro semis", "en", [("100", "100")]), ("won 100m Euro gold", "en", [("100", "100")]), ("the 60m Euro sprint", "en", [("60", "60")]),
+    ("the 1500m Euro trials", "en", [("1500", "1500")]), ("the 400m Euro Games race", "en", [("400", "400")]), ("a 100m Euro race", "en", [("100", "100")]),
+    ("2b Euro Area government", "en", [("2", "2")]), ("2b euro area government", "en", [("2", "2")]),
+    # any other word after the currency, and a word after the slash
+    ("Il coûte 3 M Euro chaque année", "fr", [("3 M", "3000000")]), ("It cost 3m Euro last year", "en", [("3m", "3000000")]),
+    ("has grown into a 12bn Euro business", "en", [("12bn", "12000000000")]), ("a 50m Euro move", "en", [("50m", "50000000")]),
+    ("Le club paie €5 M/Saison", "fr", [("5 M", "5000000")]), ("The league pays $5 M/Season", "en", [("5 M", "5000000")]),
+    ("MNC No €5 M/year no change", "en", [("5 M", "5000000")]), ("on average 500 M Euro/ year", "en", [("500 M", "500000000")]),
+    ("$5 M & a car", "en", [("5 M", "5000000")]), ("$20 M & will send", "en", [("20 M", "20000000")]),
+    ("400 m dollars' worth of food", "en", [("400 m", "400000000")]), ("5 m EUR", "en", [("5 m", "5000000")]),
+    # a size, a shop and sweets
+    ("$20 M/XL shirt", "en", [("20", "20")]), ("$20 M/2XL shirt", "en", [("20", "20"), ("2", "2")]), ("$20 M/L/XL", "en", [("20", "20")]), ("$9 M & A handbook", "en", [("9", "9")]),
+    ("$20 M & L", "en", [("20", "20")]), ("$20 M & XL shirts", "en", [("20", "20")]),
+    ("$20 M/L t-shirt", "en", [("20", "20")]), ("$5 M & S voucher", "en", [("5", "5")]), ("$5 M & M's", "en", [("5", "5")]),
+    ("$5 M/year", "en", [("5 M", "5000000")]),
+])
+def test_the_name_of_a_currency_and_a_capital_after_a_space(text, lang, found):
+    assert [(m, v) for m, v, _ in sure(text, lang)] == found
+
+
+@pytest.mark.xfail(strict=True, reason="#1122: a currency code that is also an abbreviation, after a length")
+@pytest.mark.parametrize("text", ["a 5 m SAR boat", "a 5 m CAD drawing"])
+def test_a_length_before_an_abbreviation_that_is_a_currency_code(text):
+    assert [v for _, v, _ in sure(text, "en")] == ["5"]
+
+
+@pytest.mark.parametrize("text, lang, found", [
+    ("3 млн. 200 тыс. рублей", "ru", [("3 млн. 200 тыс.", "3200000")]), ("3 mil. 200 tis. Kč", "cs", [("3 mil. 200 tis.", "3200000")]),
+    ("3 mln. 200 tys. zł", "pl", [("3 mln. 200 tys.", "3200000")]), ("3 млн. 200 тис.", "uk", [("3 млн. 200 тис.", "3200000")]),
+    ("1 млн 372 тыс. подписей", "ru", [("1 млн 372 тыс.", "1372000")]),
+    # the end of a sentence, a list that goes up
+    ("Их 3 млн. 200 человек", "ru", [("3 млн", "3000000"), ("200", "200")]), ("200 тыс. 3 млн", "ru", [("200 тыс.", "200000"), ("3 млн", "3000000")]),
+    ("3 mil. 200 mld. Kč", "cs", [("3", "3"), ("200 mld.", "200000000000")]),
+])
+def test_a_period_between_two_short_words_that_go_down(text, lang, found):
+    assert [(m, v) for m, v, _ in sure(text, lang)] == found
+
+
+def test_a_range_with_two_equal_ends_multiplies_neither():
+    assert [v for _, v, _ in sure("€1.5-1.50m", "en")] == ["1.5", "1.5"]

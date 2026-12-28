@@ -24,9 +24,11 @@ pub(crate) use readings::a_meet_of_sequences_as_one;
 mod records;
 
 use std::cell::{Cell, OnceCell, RefCell};
+use std::collections::hash_map::Entry;
+use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHasher};
 
 use crate::descr::lower::{
     BUDGET, Constants, UNFOLDS, WORK, an_empty_reading_stands, lower, lower_unfolded,
@@ -114,21 +116,17 @@ pub(crate) const DECISION_BUDGET: u32 = 1_000_000;
 
 /// The steps one further asking may spend ([`asked_distributed`]).
 ///
-/// **This bound is cost.** A question that spends it whole ends undecided at whatever it
-/// may spend, but for one: of the answers the askings by leaves gave 16,542 relations
-/// between real JSON Schemas and edits of them, the dearest took 178,057 steps, and that
-/// one 681,366, which this bound leaves undecided. Given [`DECISION_BUDGET`], the relations
-/// take two fifths longer for it.
+/// **This bound is cost.** A question left open may spend it whole, so it is what a decline
+/// costs beside the first asking. [`DECISION_BUDGET`] here is nearly four times as
+/// much, for the answers that take more steps than this.
 pub(crate) const FURTHER_ASKING: u32 = 1 << 18;
 
 /// The steps a pair respelled may spend, of what its query has left, in a
 /// question's first asking.
 ///
-/// **This bound is cost.** A respelled question declines as dearly as the
-/// plain one where it declines too, and drawing on the whole remainder turned a
-/// pair that declined in a millisecond into one that declined in fifty. On the
-/// shapes a translation from JSON Schema writes, a quarter of this decides all
-/// but one in sixty of what this does.
+/// **This bound is cost.** A respelled question declines as dearly as the plain one where it
+/// declines too, and drawing on the whole remainder turned a pair that declined in a
+/// millisecond into one that declined in fifty.
 pub(crate) const RESPELLING: u32 = 4096;
 
 /// The steps a pair respelled may spend in a question's second asking
@@ -149,6 +147,14 @@ pub(crate) const RESPELLING_AGAIN: u32 = 65_536;
 /// **This bound is cost.** No step counts a lowering, so this is what holds how
 /// many of them one asking reads: sixty-four under [`RESPELLING`].
 const LEAF_READING: u32 = 64;
+
+/// The nodes of a refinement the sets read for a value that one step of the query
+/// pays for. A two-node refinement, a bound over a kind, is one step; a wide one is
+/// read for what it holds. At [`LEAF_READING`] apiece the asking lost 44 answers in
+/// 1,119 gained to its own small refinements, and at this figure 3 in 1,127. A name read
+/// through a mapping's key ([`holds_the_name_as_a_word`](records::holds_the_name_as_a_word))
+/// is charged by the key's nodes alike.
+const NODES_A_STEP: usize = 8;
 
 /// The units the goals holding a reference that one query declines are lowered
 /// with between them ([`Schema::a_goal_declined`]): one build's allowance,
@@ -197,9 +203,8 @@ thread_local! {
 /// The sets a pair is split on, at most, where every decider declined it
 /// ([`Schema::split_on_a_set_it_negates`]).
 ///
-/// **This bound is cost.** Each split asks two halves under the respelling's
-/// allowance; the supertypes a translation from JSON Schema writes negate one
-/// set, a nested `not` two.
+/// **This bound is cost.** Each split asks two halves under the respelling's allowance; a
+/// supertype holding one complement negates one set, and one a second is nested in negates two.
 const SPLITS: usize = 4;
 
 /// The steps a pair respelled may spend in the asking under way.
@@ -279,7 +284,7 @@ thread_local! {
 ///
 /// A distribution spends the steps the readings after it would decide with, so
 /// asked in the first asking it took answers away: the excluded middle over the
-/// translation of an object, `J <= X | (~X & J)`, read undecided
+/// JSON values `J` for an object `X`, `J <= X | (~X & J)`, read undecided
 /// (`test_a_meet_read_for_its_emptiness_is_narrowed_as_written`). Read as a
 /// further asking where the ones before decline, it takes none, the lesson of the
 /// nested meet distributed under a narrowed one, and the cost falls on questions
@@ -482,13 +487,12 @@ pub(super) fn descending<T>(budget: &Budget, refused: T, descent: impl FnOnce() 
 /// The member of a meet below all the others, which is the meet: `A ∩ B` is `A`
 /// where `A ⊆ B`.
 ///
-/// A table of constants is asked in every asking: a translation from JSON Schema
-/// writes an `enum` of strings as `str` met with a table of them, whose own relation
-/// is a comparison where the meet's is a product of their words' automata. Any other
-/// member is asked where a pair everything else declined reads its leaves
-/// ([`Schema::decided_by_its_leaves`]), since each is a goal per other member, and
-/// asked of every meet they starved the readings after them of steps: an enumeration
-/// met with a union holding it is the enumeration, which reads its members.
+/// A table of constants is asked in every asking: `str` met with a table of strings is that
+/// table, whose own relation is a comparison where the meet's is a product of their words'
+/// automata. Any other member is asked where a pair everything else declined reads its leaves
+/// ([`Schema::decided_by_its_leaves`]), since each is a goal per other member, and asked of every
+/// meet they starved the readings after them of steps: an enumeration met with a union holding it
+/// is the enumeration, which reads its members.
 ///
 /// A proof under a hypothesis is no fact to refute from: a goal on the trail is
 /// assumed to hold, and a reading of the meet as `A` stands on `A ⊆ B` when it names
@@ -694,32 +698,254 @@ fn beside_what_it_holds(mine: &Schema, theirs: &Schema) -> Schema {
 /// [FCB08, Def. 4.1], so the joined union is the same set. No complement is read, so a part
 /// holding a caller's predicate joins too.
 pub(crate) fn joined_at_a_part(members: &[Schema], defs: &[Schema]) -> Option<Vec<Schema>> {
-    if members.len() > BRANCHES_JOINED {
-        return None;
-    }
     // No branch is copied before two join: most unions hold none that do.
     let mut joined: Option<Vec<Schema>> = None;
-    let mut at = 0;
-    loop {
-        let branches = joined.as_deref().unwrap_or(members);
-        let Some(one) = branches.get(at) else {
-            return joined;
-        };
-        let mut beside = branches.iter().enumerate().skip(at + 1);
-        let both = beside.find_map(|(place, other)| {
-            let part = the_part_apart(one, other)?;
-            Some((place, joined_there(one, other, part, defs)?))
-        });
-        let Some((place, both)) = both else {
-            at += 1;
-            continue;
-        };
-        let branches = joined.get_or_insert_with(|| members.to_vec());
-        branches.remove(place);
-        if let Some(held) = branches.get_mut(at) {
-            *held = both;
+    for _ in 0..ROUNDS_JOINED {
+        match joined_once(joined.as_deref().unwrap_or(members), defs) {
+            Some(fewer) => joined = Some(fewer),
+            None => break,
         }
     }
+    joined
+}
+
+/// [`joined_at_a_part`] of the products among `members`, records, sequences and attribute
+/// records, each other member as it stands, or `None` where no two products join.
+///
+/// The set of the members, read in their place: a union of products with a same projection is
+/// one product [Cas24, §3.1, p. 12], asked once where each of them is asked level by level. A
+/// meet or a refinement is left as it is written: joined at a conjunct it holds a union the
+/// rules distribute again, and the sets read a scalar's bounds as they stand.
+fn products_joined(members: &[Schema], defs: &[Schema]) -> Option<Vec<Schema>> {
+    let is_product = |member: &&Schema| {
+        matches!(
+            member,
+            Schema::KeyedMap { .. } | Schema::Seq { .. } | Schema::AttrRecord { .. }
+        )
+    };
+    members.iter().filter(is_product).nth(1)?;
+    let (products, others): (Vec<&Schema>, Vec<&Schema>) = members.iter().partition(is_product);
+    let products: Vec<Schema> = products.into_iter().cloned().collect();
+    let mut joined = joined_at_a_part(&products, defs)?;
+    joined.extend(others.into_iter().cloned());
+    Some(joined)
+}
+
+/// `members` with those written apart from `subject` in the fewest parts first, or `None`
+/// where they stand so already.
+///
+/// `Φ` narrows its record by one branch after another, in any order [Cas23, (19)], and asks
+/// the rest once for each label the branch is apart in. A branch apart in one label leaves
+/// one narrowed record, so the order is what a split costs: ten records that cover all but
+/// one corner of ten fields are asked of each label of each where the farthest is first.
+fn nearest_first(subject: &Schema, members: &[Schema]) -> Option<Vec<Schema>> {
+    let apart = |member: &Schema| {
+        (0..)
+            .map_while(|at| part_at(subject, at).zip(part_at(member, at)))
+            .filter(|(ours, theirs)| ours != theirs)
+            .count()
+    };
+    if members.is_sorted_by_key(apart) {
+        return None;
+    }
+    let mut nearest = members.to_vec();
+    nearest.sort_by_cached_key(apart);
+    Some(nearest)
+}
+
+/// The branches with each run of them that agree in all but one part joined there, or `None`
+/// where no two do. A branch joins at one part in a round, so what a join makes is read in
+/// the next.
+///
+/// Two branches that agree in all but one part are one thing with that part left out of
+/// each, so each branch is looked up once a part and none is compared with every other:
+/// the reading grows with the width of the union and not with its square.
+fn joined_once(branches: &[Schema], defs: &[Schema]) -> Option<Vec<Schema>> {
+    let mut seen: FxHashMap<AllBut<'_>, usize> = FxHashMap::default();
+    let mut places: Vec<Joined> = branches.iter().map(|_| Joined::Alone).collect();
+    let mut any = false;
+    for (at, branch) in branches.iter().enumerate() {
+        for rest in AllBut::one_a_part(branch) {
+            let there = rest.part;
+            let entry = match seen.entry(rest) {
+                Entry::Vacant(free) => {
+                    free.insert(at);
+                    continue;
+                }
+                Entry::Occupied(held) => held,
+            };
+            let part = entry.key().part;
+            let Some((first, held)) = places.get_mut(*entry.get()).zip(part_at(branch, there))
+            else {
+                continue;
+            };
+            match first {
+                Joined::Alone => *first = Joined::Holding(part, vec![held.clone()]),
+                Joined::Holding(at_part, others) if *at_part == part => others.push(held.clone()),
+                Joined::Holding(..) | Joined::Away => continue,
+            }
+            if let Some(place) = places.get_mut(at) {
+                *place = Joined::Away;
+            }
+            any = true;
+            break;
+        }
+    }
+    any.then(|| {
+        branches
+            .iter()
+            .zip(places)
+            .filter_map(|(branch, place)| match place {
+                Joined::Alone => Some(branch.clone()),
+                Joined::Holding(part, others) => holding_there(branch, part, others, defs),
+                Joined::Away => None,
+            })
+            .collect()
+    })
+}
+
+/// Where one round leaves a branch: as it stands, holding at a part what others hold there,
+/// or joined to the branch that holds it.
+enum Joined {
+    Alone,
+    Holding(usize, Vec<Schema>),
+    Away,
+}
+
+/// A branch with the part at `part` left out: equal to another where the two are apart in
+/// that part alone ([`the_part_apart`]), and hashed by the rest.
+struct AllBut<'s> {
+    branch: &'s Schema,
+    part: usize,
+    rest: u64,
+}
+
+impl<'s> AllBut<'s> {
+    /// The branch without each of its parts in turn; none for one that holds none.
+    fn one_a_part(branch: &'s Schema) -> impl Iterator<Item = Self> {
+        let parts = || (0..).map_while(|at| Some((at, part_hashed(branch, at)?)));
+        let whole = parts().fold(frame_hashed(branch), |whole, (_, part)| {
+            whole.wrapping_add(part)
+        });
+        parts().map(move |(part, hashed)| Self {
+            branch,
+            part,
+            rest: whole.wrapping_sub(hashed),
+        })
+    }
+}
+
+impl Hash for AllBut<'_> {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.rest.hash(state);
+    }
+}
+
+impl PartialEq for AllBut<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        the_part_apart(self.branch, other.branch) == Some(self.part)
+            && the_part_apart(other.branch, self.branch) == Some(other.part)
+    }
+}
+
+impl Eq for AllBut<'_> {}
+
+/// What `branch` holds at the part numbered `at`, of the kinds [`the_part_apart`] reads.
+fn part_at(branch: &Schema, at: usize) -> Option<&Schema> {
+    match branch {
+        Schema::KeyedMap { fields, .. } => fields.get(at).map(|field| &field.schema),
+        Schema::Seq { shape, .. } => shape.prefix.get(at),
+        Schema::AttrRecord { fields } => fields.get(at).map(|field| &field.schema),
+        Schema::Refine { base, .. } => (at == 0).then_some(&**base),
+        Schema::Intersection(members) => members.get(at),
+        _ => None,
+    }
+}
+
+/// The part of `branch` at `at` hashed with its place, which a member of a meet has none of.
+fn part_hashed(branch: &Schema, at: usize) -> Option<u64> {
+    let place = if matches!(branch, Schema::Intersection(_)) {
+        0
+    } else {
+        at
+    };
+    let mut state = FxHasher::default();
+    place.hash(&mut state);
+    held::hash_by_the_head(part_at(branch, at)?, &mut state);
+    Some(state.finish())
+}
+
+/// What `branch` is beside its parts, hashed: the names of its fields and what its other
+/// keys hold, its container and tail, or its constraints.
+fn frame_hashed(branch: &Schema) -> u64 {
+    let mut state = FxHasher::default();
+    match branch {
+        Schema::KeyedMap { fields, defaults } => {
+            for field in fields.iter() {
+                field.name.hash(&mut state);
+            }
+            for clause in defaults.iter() {
+                held::hash_by_the_head(&clause.value, &mut state);
+            }
+        }
+        Schema::Seq { container, shape } => {
+            container.hash(&mut state);
+            if let Some(items) = shape.tail.as_deref() {
+                held::hash_by_the_head(items, &mut state);
+            }
+        }
+        Schema::AttrRecord { fields } => {
+            for field in fields.iter() {
+                field.name.hash(&mut state);
+            }
+        }
+        Schema::Refine { constraints, .. } => constraints.hash(&mut state),
+        _ => {}
+    }
+    state.finish()
+}
+
+/// `branch` holding at `part` the union of what it holds there and of `others`.
+fn holding_there(
+    branch: &Schema,
+    part: usize,
+    others: Vec<Schema>,
+    defs: &[Schema],
+) -> Option<Schema> {
+    let mut held = others;
+    held.push(part_at(branch, part)?.clone());
+    let both = Schema::union_within(held, defs);
+    Some(match branch {
+        Schema::KeyedMap { fields, defaults } => {
+            let mut fields = fields.to_vec();
+            fields.get_mut(part)?.schema = both;
+            Schema::keyed_map(fields, defaults.to_vec())
+        }
+        Schema::Seq { container, shape } => {
+            let mut prefix = shape.prefix.to_vec();
+            *prefix.get_mut(part)? = both;
+            Schema::Seq {
+                container: *container,
+                shape: crate::ir::SeqShape {
+                    prefix: prefix.into(),
+                    tail: shape.tail.clone(),
+                },
+            }
+        }
+        Schema::AttrRecord { fields } => {
+            let mut fields = fields.to_vec();
+            fields.get_mut(part)?.schema = both;
+            Schema::AttrRecord {
+                fields: fields.into(),
+            }
+        }
+        Schema::Refine { constraints, .. } => Schema::refine(both, constraints.to_vec()),
+        Schema::Intersection(members) => {
+            let shared = members.iter().enumerate().filter(|(at, _)| *at != part);
+            Schema::meet_within(shared.map(|(_, member)| member.clone()).chain([both]), defs)
+        }
+        _ => return None,
+    })
 }
 
 /// The part two branches of a union differ at, where they agree in every other: a record's
@@ -776,50 +1002,6 @@ fn the_part_apart(one: &Schema, other: &Schema) -> Option<usize> {
         }
         _ => None,
     }
-}
-
-/// The one branch `one` and `other` are, joined at the part they are apart in
-/// ([`the_part_apart`]).
-fn joined_there(one: &Schema, other: &Schema, at: usize, defs: &[Schema]) -> Option<Schema> {
-    let both = |a: &Schema, b: &Schema| Schema::union_within([a.clone(), b.clone()], defs);
-    Some(match (one, other) {
-        (Schema::KeyedMap { fields, defaults }, Schema::KeyedMap { fields: others, .. }) => {
-            let mut fields = fields.to_vec();
-            let field = fields.get_mut(at)?;
-            field.schema = both(&field.schema, &others.get(at)?.schema);
-            Schema::keyed_map(fields, defaults.to_vec())
-        }
-        (Schema::Seq { container, shape }, Schema::Seq { shape: beside, .. }) => {
-            let mut prefix = shape.prefix.to_vec();
-            let position = prefix.get_mut(at)?;
-            *position = both(position, beside.prefix.get(at)?);
-            Schema::Seq {
-                container: *container,
-                shape: crate::ir::SeqShape {
-                    prefix: prefix.into(),
-                    tail: shape.tail.clone(),
-                },
-            }
-        }
-        (Schema::AttrRecord { fields }, Schema::AttrRecord { fields: others }) => {
-            let mut fields = fields.to_vec();
-            let attribute = fields.get_mut(at)?;
-            attribute.schema = both(&attribute.schema, &others.get(at)?.schema);
-            Schema::AttrRecord {
-                fields: fields.into(),
-            }
-        }
-        (Schema::Refine { base, constraints }, Schema::Refine { base: beside, .. }) => {
-            Schema::refine(both(base, beside), constraints.to_vec())
-        }
-        (Schema::Intersection(members), Schema::Intersection(others)) => {
-            let own = members.get(at)?;
-            let theirs = others.iter().find(|member| !members.contains(member))?;
-            let shared = others.iter().filter(|member| *member != theirs).cloned();
-            Schema::meet_within(shared.chain([both(own, theirs)]), defs)
-        }
-        _ => return None,
-    })
 }
 
 /// Whether the rules find a value outside a union some branches of which are complements:
@@ -1134,8 +1316,7 @@ fn a_meet_distributed_below(members: &Members, other: &Schema, cx: &mut Cx<'_>) 
 /// ([`a_meet_below_what_it_leaves_out`]), and then the complement of each meet is read as
 /// the union of its members' complements [FCB08, Lem. 6.2], which is distributed in its
 /// turn: `list[int]` outside `(~list | short) & J`, `J` the JSON values, is the lists that
-/// are not short and those outside `J`, of which there are none. A translation from JSON
-/// Schema writes every keyword as such a meet.
+/// are not short and those outside `J`, of which there are none.
 ///
 /// Each reading ends: canceling takes nodes away, and a pushed meet holds no complement of
 /// a meet, so it is not pushed again.
@@ -1163,11 +1344,11 @@ fn a_meet_read_by_its_complements_below(
 /// side: `A ∩ ¬B ⊆ C` is `A ⊆ B ∪ C`, the identity of [FCB08, §4.1] with the complement
 /// moved across.
 ///
-/// A translation from JSON Schema writes `oneOf` as such meets, each alternative beside
-/// the complements of the others, and an alternative with no `type` is a guard,
-/// `record | ~dict`. The rules relate a record to a union of records by its fields, and of
-/// a meet holding a guard's complement they read neither the relation nor the emptiness,
-/// so a question is asked either way here ([`Schema::verdict_as_one_container`]).
+/// `oneOf` is a union of such meets, each alternative beside the complements of the
+/// others, and an alternative with no `type` is a guard, `record | ~dict`. The rules
+/// relate a record to a union of records by its fields, and of a meet holding a guard's
+/// complement they read neither the relation nor the emptiness, so a question is asked
+/// either way here ([`Schema::verdict_as_one_container`]).
 ///
 /// Two sets of one container cover a third between them by their parts, which the split of
 /// a product and of a record reads ([`Schema::splits_across_union`]) with both on one side,
@@ -1200,8 +1381,14 @@ fn a_meet_below_what_it_leaves_out(
     let a_union = left_out
         .iter()
         .any(|inner| readings::branches(inner, cx.defs).is_some());
+    let of_its_container = if matches!(other, Schema::Nothing) {
+        let [left_out, kept] = [&left_out, &kept].map(|sets| sets.iter().collect::<Vec<_>>());
+        readings::leaves_out_a_set_of_its_container(&left_out, &kept, cx.defs)
+    } else {
+        readings::two_of_one_container(&left_out.iter().chain([other]), cx.defs)
+    };
     left_out.push(other.clone());
-    if !a_union && !readings::two_of_one_container(&left_out.iter(), cx.defs) {
+    if !a_union && !of_its_container {
         return Relation::Unknown;
     }
     let wider = Schema::union_within(left_out, cx.defs);
@@ -1554,11 +1741,11 @@ impl Schema {
     /// **Asked only of a pair the widened reading held a value of.** A pair with
     /// no reference is refuted or proved before it gets here, so the relations
     /// over no fixpoint pay for one comparison. Asked of every undecided pair
-    /// holding a reference, it read 5% more instructions over drawn JSON-Schema
-    /// translations, for 13 more answers in 22,500 draws. A value at a kind no
-    /// cut reaches is in this reading too, the two sides reading alike there,
-    /// and the difference already built names it: asking this reading for those
-    /// as well read 1% to 3% more over recursive schemas, for the same answers.
+    /// holding a reference, it builds a second difference for each. A value at a
+    /// kind no cut reaches is in this reading too, the two sides reading alike
+    /// there, and the difference already built names it: asking this reading for
+    /// those as well read 1% to 3% more over recursive schemas, for the same
+    /// answers.
     ///
     /// **One unfolding, as the widened reading.** A required field cut to the
     /// bottom empties its record, so a deeper unfolding could find a value this
@@ -1838,6 +2025,11 @@ impl Schema {
         let settled = |schema: &Schema| cx.denotes_a_set(schema);
         let ours = self.complements_canceled(&settled);
         let theirs = other.complements_canceled(&settled);
+        let theirs = theirs
+            .as_ref()
+            .unwrap_or(other)
+            .with_its_products_joined(cx.defs)
+            .or(theirs);
         if ours.is_none() && theirs.is_none() {
             return self.read_past_the_rules_as_spelled(other, cx);
         }
@@ -1847,14 +2039,24 @@ impl Schema {
             .or_else(|| ours.read_past_the_rules_as_spelled(theirs, cx))
     }
 
+    /// This union with its products that agree in every part but one joined
+    /// ([`products_joined`]), or `None` where it is no union or no two do.
+    fn with_its_products_joined(&self, defs: &[Schema]) -> Option<Schema> {
+        match self {
+            Schema::Union(branches) => {
+                Some(Schema::union_within(products_joined(branches, defs)?, defs))
+            }
+            _ => None,
+        }
+    }
+
     /// A root question every asking left undecided, asked once more with every complement
     /// of a union or a meet pushed to the atoms it stands on
     /// ([`Schema::complements_pushed_to_atoms`]), where its sides hold one.
     ///
-    /// The pushed pair may hold more nodes, a complement to each member of a meet, and it
-    /// is asked every reading of a pair again: of 6,312 relations between real JSON Schemas
-    /// and edits of them 23 are open here, and decline in a fifth more time. So it is asked
-    /// last, with steps of its own, and a pair another asking decides pays nothing for it.
+    /// The pushed pair may hold more nodes, a complement to each member of a meet, and it is
+    /// asked every reading of a pair again. So it is asked last, with steps of its own, and a
+    /// pair another asking decides pays nothing for it.
     fn asked_with_its_complements_pushed(
         &self,
         other: &Schema,
@@ -1885,11 +2087,10 @@ impl Schema {
     ///
     /// **The order is cost.** Every reading is sound, so which comes first moves the time
     /// an answer takes and not the answer, and the one that answers most for its time
-    /// does. Of 1,133 relations between real JSON Schemas and edits of them that the rules
-    /// leave open, the split answers 227, the leaves 678 more and the readings after them
-    /// 22. A part of a pair is asked the set representation first
-    /// ([`decided_by_sets`](Self::decided_by_sets)): it spends its pair's steps, where the
-    /// asking by leaves has its own.
+    /// does: the split and the leaves decide from the goals' own parts, where the set
+    /// representation builds each side whole. A part of a pair is asked the set
+    /// representation first ([`decided_by_sets`](Self::decided_by_sets)): it spends its
+    /// pair's steps, where the asking by leaves has its own.
     fn read_past_the_rules_as_spelled(&self, other: &Schema, cx: &mut Cx<'_>) -> Relation {
         self.split_on_a_set_it_negates(other, cx)
             .or_else(|| self.asked_by_its_leaves(other, cx.oracle, cx.defs))
@@ -1935,13 +2136,16 @@ impl Schema {
     /// distributed, and each goal the rules decline read by the sets
     /// ([`Cx::is_asked_by_leaves`]).
     ///
-    /// A schema a translation from JSON Schema writes with no `type` is a guard at every
+    /// The set of an object keyword with no `type` beside it is a guard at every
     /// level, `{"a?": X, str: J} | ~dict` met with the JSON values `J`, and two that part
     /// below the first are related by the goals under their fields and items, each a
     /// meet of its own. The leaves are read with a whole budget ([`FURTHER_ASKING`]), and
     /// not an allowance of the query's, as a part of a pair is read by them
     /// ([`decided_by_its_leaves`](Schema::decided_by_its_leaves)), so this asking takes no
     /// step from the readings after it.
+    ///
+    /// A subject with a meet over a union in it is asked by the rules first
+    /// ([`asked_by_its_branches`](Self::asked_by_its_branches)).
     fn asked_by_its_leaves(
         &self,
         other: &Schema,
@@ -1951,11 +2155,65 @@ impl Schema {
         if !self.is_asked_by_its_leaves(other) {
             return Relation::Unknown;
         }
-        asked_distributed(|budget| {
-            let mut cx = Cx::asked_further(oracle, defs, budget);
-            cx.reads_leaves = true;
-            self.is_subtype_rec(other, &mut cx)
+        self.asked_by_its_branches(other, oracle, defs).or_else(|| {
+            asked_distributed(|budget| {
+                let mut cx = Cx::asked_further(oracle, defs, budget);
+                cx.reads_leaves = true;
+                self.is_subtype_rec(other, &mut cx)
+            })
         })
+    }
+
+    /// The asking by leaves with no leaf read, where a meet over a union stands in the
+    /// subject ([`holds_a_meet_over_a_union`](Self::holds_a_meet_over_a_union)): each such
+    /// meet distributed over its union and each clause asked of the rules alone.
+    ///
+    /// A clause is asked last of a meet, after each member whole, and a member that
+    /// declines is read by the sets there, which build both sides. For `F` the lists of one
+    /// item at most and `X` a set of longer ones, `F | (P & ~X)` is `(F | P) & ~X`. Met with
+    /// `list[str]` below its like, each clause of the first is proved by the rules in 14
+    /// microseconds, and the pair took 4,600 with the members read by the sets before them.
+    ///
+    /// The cheap check runs first, as [BBC+26, §6]'s fast-fail strategy orders it, under a
+    /// respelled pair's allowance ([`respelling`]). The asking by leaves that follows reads
+    /// all it reads with a whole budget, so no answer rests on a bound met here, and the
+    /// count is put back: left as met, it had a question asked again from the start
+    /// ([`asks_again`]).
+    #[inline(never)]
+    fn asked_by_its_branches(
+        &self,
+        other: &Schema,
+        oracle: &dyn LeafRelations,
+        defs: &[Schema],
+    ) -> Relation {
+        if !self.holds_a_meet_over_a_union(defs) {
+            return Relation::Unknown;
+        }
+        let met = bounds_met();
+        let answer = asked_distributed(|budget| {
+            budget.within(respelling(), || {
+                self.is_subtype_rec(other, &mut Cx::asked_further(oracle, defs, budget))
+            })
+        });
+        BOUNDS_MET.with(|count| count.set(met));
+        answer
+    }
+
+    /// Whether a meet holding a union ([`a_meet_holding_a_union`]) stands anywhere in this
+    /// set or, where it names a definition, in one of `defs`.
+    fn holds_a_meet_over_a_union(&self, defs: &[Schema]) -> bool {
+        let mut unread = Some(defs);
+        let mut pending = vec![self];
+        while let Some(node) = pending.pop() {
+            if a_meet_holding_a_union(node) {
+                return true;
+            }
+            if matches!(node, Schema::Ref(_)) {
+                pending.extend(unread.take().into_iter().flatten());
+            }
+            node.push_children(&mut pending);
+        }
+        false
     }
 
     /// A root question every asking left undecided, asked further
@@ -2396,8 +2654,8 @@ impl Schema {
     /// `a ∧ b = ∅` holds only where `a` is empty, so a subject the rules find a
     /// value of is refuted where the meet of the two is proved empty. No rule
     /// reads the two together -- a meet subject is placed by its members and a
-    /// meet supertype is asked a member at a time -- and two guarded records a
-    /// translation from JSON Schema writes, told apart by a tag, are that pair.
+    /// meet supertype is asked a member at a time -- and two guarded records
+    /// told apart by a tag are that pair.
     ///
     /// The rules asked again decline as dearly as they did, so they share
     /// [`RESPELLING`] steps of what the query has left rather than all of it.
@@ -2520,7 +2778,7 @@ impl Schema {
     /// decision diagram is built from, and it is made on a `C` the supertype holds
     /// under a complement, as a member or a conjunct of one, so that one half
     /// meets `C` and the other `¬C`: `J ⊆ Y ∪ (J ∧ ¬Y)` holds for every `Y`, and
-    /// a translation from JSON Schema writes `anyOf [Y, not Y]` so, `J` the JSON
+    /// is what JSON Schema means by `anyOf [Y, not Y]`, `J` the JSON
     /// values. Either half refuted refutes the pair, since each is a part of `U`.
     /// `C` must denote a set: a predicate answering two calls apart obeys no
     /// excluded middle. Both goals are meets of signed subterms, so they stay
@@ -2605,7 +2863,7 @@ impl Schema {
     /// `a ⊆ c`; this asks `a ⊆ c` as the relation does past them, the set
     /// representation and the readings after it, under the respelling's
     /// allowance: a constant record below a record of patterns over the JSON
-    /// values, which a translation from JSON Schema writes under `not`, is proved
+    /// values, the set under a `not` of JSON Schema's, is proved
     /// there and declined by the rules. The goal is a pair of subterms.
     #[inline(never)]
     fn inside_what_it_complements(&self, other: &Schema, cx: &mut Cx<'_>) -> Relation {
@@ -3366,8 +3624,14 @@ impl Schema {
         if let Some(Some(answer @ (Relation::Holds | Relation::Fails))) = joined {
             return (answer, false);
         }
-        if matches!(self, Schema::Seq { .. } | Schema::KeyedMap { .. }) {
-            let split = self.splits_across_union(members, cx);
+        // The walk over the branches as written asks the joined union again, a branch at a
+        // time. A branch holding a caller's predicate denotes no one set, and beside it the
+        // walk proves what the joined union leaves undecided.
+        if matches!(self, Schema::Seq { .. } | Schema::KeyedMap { .. })
+            && !(joined.flatten().is_some()
+                && members.iter().all(|member| cx.denotes_a_set(member)))
+        {
+            let split = self.splits_across_union(members, joined == Some(None), cx);
             if split != Relation::Unknown {
                 return (split, false);
             }
@@ -3611,10 +3875,19 @@ impl Schema {
     /// whose `t` may be absent splits across the one requiring `t` and the objects of the
     /// JSON values, which stand in a definition.
     #[inline(never)]
-    fn splits_across_union(&self, members: &[Schema], cx: &mut Cx<'_>) -> Relation {
+    fn splits_across_union(&self, members: &[Schema], joins: bool, cx: &mut Cx<'_>) -> Relation {
         let read = |members| readings::with_the_branches_named(members, cx.defs);
         let branches = cx.is_asked_by_leaves().then(|| read(members)).flatten();
-        self.split_across(branches.as_deref().unwrap_or(members), cx)
+        let members = branches.as_deref().unwrap_or(members);
+        let joined = joins.then(|| products_joined(members, cx.defs)).flatten();
+        if let Some(joined) = joined {
+            let answer = self.is_subtype_rec(&Schema::union_within(joined, cx.defs), cx);
+            if answer != Relation::Unknown {
+                return answer;
+            }
+        }
+        let nearest = nearest_first(self, members);
+        self.split_across(nearest.as_deref().unwrap_or(members), cx)
     }
 
     /// The split of this sequence or map across `members`, as each is written.
@@ -4642,9 +4915,12 @@ type Held = (u64, Schema, Members, u64, u64);
 /// bit a member: past it the parts reading asks the rules again.
 const MEMBERS_HELD: usize = u64::BITS as usize;
 
-/// The widest union whose branches are read two at a time for a part they join at
-/// ([`joined_at_a_part`]): the pairs compared grow with the square of the width.
-const BRANCHES_JOINED: usize = 64;
+/// The rounds a union's branches are joined in ([`joined_at_a_part`]): a join may make a
+/// branch agree with another in all but one part, so each is read again with what it is.
+///
+/// **This bound is cost.** A split of a record at each of its fields takes a round a field,
+/// and a union written so that each join makes the next takes one a branch.
+const ROUNDS_JOINED: usize = 64;
 
 /// The answers the set representation gave the query running on this thread,
 /// by the schemas asked and by the oracle and definitions they were read under.

@@ -35,22 +35,33 @@ from .paginator import (
     ListBillingViewsPaginator,
     ListBusinessSupportAccountChargesPaginator,
     ListBusinessSupportSubscriptionHistoryPaginator,
+    ListContractsPaginator,
+    ListContractualInvestmentAttestationsPaginator,
+    ListContractualInvestmentsPaginator,
+    ListContractualInvestmentSummariesPaginator,
     ListEnterpriseSupportLinkedAccountChargesPaginator,
     ListSourceViewsForBillingViewPaginator,
 )
 from .type_defs import (
+    AssociateContractRequestTypeDef,
     AssociateSourceViewsRequestTypeDef,
     AssociateSourceViewsResponseTypeDef,
+    CancelContractualInvestmentAttestationRequestTypeDef,
     CreateBillingViewRequestTypeDef,
     CreateBillingViewResponseTypeDef,
+    CreateContractualInvestmentAttestationRequestTypeDef,
+    CreateContractualInvestmentAttestationResponseTypeDef,
     DeleteBillingViewRequestTypeDef,
     DeleteBillingViewResponseTypeDef,
+    DisassociateContractRequestTypeDef,
     DisassociateSourceViewsRequestTypeDef,
     DisassociateSourceViewsResponseTypeDef,
     GetBillingPreferencesRequestTypeDef,
     GetBillingPreferencesResponseTypeDef,
     GetBillingViewRequestTypeDef,
     GetBillingViewResponseTypeDef,
+    GetContractInformationRequestTypeDef,
+    GetContractInformationResponseTypeDef,
     GetCreditAllocationHistoryRequestTypeDef,
     GetCreditAllocationHistoryResponseTypeDef,
     GetCreditsRequestTypeDef,
@@ -69,6 +80,14 @@ from .type_defs import (
     ListBusinessSupportAccountChargesResponseTypeDef,
     ListBusinessSupportSubscriptionHistoryRequestTypeDef,
     ListBusinessSupportSubscriptionHistoryResponseTypeDef,
+    ListContractsRequestTypeDef,
+    ListContractsResponseTypeDef,
+    ListContractualInvestmentAttestationsRequestTypeDef,
+    ListContractualInvestmentAttestationsResponseTypeDef,
+    ListContractualInvestmentsRequestTypeDef,
+    ListContractualInvestmentsResponseTypeDef,
+    ListContractualInvestmentSummariesRequestTypeDef,
+    ListContractualInvestmentSummariesResponseTypeDef,
     ListEnterpriseSupportLinkedAccountChargesRequestTypeDef,
     ListEnterpriseSupportLinkedAccountChargesResponseTypeDef,
     ListSourceViewsForBillingViewRequestTypeDef,
@@ -76,7 +95,11 @@ from .type_defs import (
     ListTagsForResourceRequestTypeDef,
     ListTagsForResourceResponseTypeDef,
     RedeemCreditsRequestTypeDef,
+    SplitCreditRequestTypeDef,
+    SplitCreditResponseTypeDef,
     TagResourceRequestTypeDef,
+    TransferCreditRequestTypeDef,
+    TransferCreditResponseTypeDef,
     UntagResourceRequestTypeDef,
     UpdateBillingPreferencesRequestTypeDef,
     UpdateBillingViewRequestTypeDef,
@@ -139,6 +162,17 @@ class BillingClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_billing/client/#generate_presigned_url)
         """
 
+    async def associate_contract(
+        self, **kwargs: Unpack[AssociateContractRequestTypeDef]
+    ) -> dict[str, Any]:
+        """
+        Private Pricing contracts let eligible payer accounts manage private pricing
+        agreements with Amazon Web Services.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/billing/client/associate_contract.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_billing/client/#associate_contract)
+        """
+
     async def associate_source_views(
         self, **kwargs: Unpack[AssociateSourceViewsRequestTypeDef]
     ) -> AssociateSourceViewsResponseTypeDef:
@@ -147,6 +181,16 @@ class BillingClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/billing/client/associate_source_views.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_billing/client/#associate_source_views)
+        """
+
+    async def cancel_contractual_investment_attestation(
+        self, **kwargs: Unpack[CancelContractualInvestmentAttestationRequestTypeDef]
+    ) -> dict[str, Any]:
+        """
+        Cancels a contractual investment attestation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/billing/client/cancel_contractual_investment_attestation.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_billing/client/#cancel_contractual_investment_attestation)
         """
 
     async def create_billing_view(
@@ -159,6 +203,17 @@ class BillingClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_billing/client/#create_billing_view)
         """
 
+    async def create_contractual_investment_attestation(
+        self, **kwargs: Unpack[CreateContractualInvestmentAttestationRequestTypeDef]
+    ) -> CreateContractualInvestmentAttestationResponseTypeDef:
+        """
+        Creates an attestation that claims an investment award for a completed
+        milestone or outcome within a private pricing contract.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/billing/client/create_contractual_investment_attestation.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_billing/client/#create_contractual_investment_attestation)
+        """
+
     async def delete_billing_view(
         self, **kwargs: Unpack[DeleteBillingViewRequestTypeDef]
     ) -> DeleteBillingViewResponseTypeDef:
@@ -167,6 +222,17 @@ class BillingClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/billing/client/delete_billing_view.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_billing/client/#delete_billing_view)
+        """
+
+    async def disassociate_contract(
+        self, **kwargs: Unpack[DisassociateContractRequestTypeDef]
+    ) -> dict[str, Any]:
+        """
+        Removes the association between a private pricing contract and your Amazon Web
+        Services account.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/billing/client/disassociate_contract.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_billing/client/#disassociate_contract)
         """
 
     async def disassociate_source_views(
@@ -198,6 +264,18 @@ class BillingClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/billing/client/get_billing_view.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_billing/client/#get_billing_view)
+        """
+
+    async def get_contract_information(
+        self, **kwargs: Unpack[GetContractInformationRequestTypeDef]
+    ) -> GetContractInformationResponseTypeDef:
+        """
+        Returns information about a specific private pricing contract, including its
+        term (duration), eligible payer accounts, investment accounts, and legal
+        entities.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/billing/client/get_contract_information.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_billing/client/#get_contract_information)
         """
 
     async def get_credit_allocation_history(
@@ -295,6 +373,48 @@ class BillingClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_billing/client/#list_business_support_subscription_history)
         """
 
+    async def list_contracts(
+        self, **kwargs: Unpack[ListContractsRequestTypeDef]
+    ) -> ListContractsResponseTypeDef:
+        """
+        Lists the private pricing contracts that your Amazon Web Services account is an
+        eligible payer account of.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/billing/client/list_contracts.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_billing/client/#list_contracts)
+        """
+
+    async def list_contractual_investment_attestations(
+        self, **kwargs: Unpack[ListContractualInvestmentAttestationsRequestTypeDef]
+    ) -> ListContractualInvestmentAttestationsResponseTypeDef:
+        """
+        Lists the investment attestations submitted under a specific private pricing
+        contract.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/billing/client/list_contractual_investment_attestations.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_billing/client/#list_contractual_investment_attestations)
+        """
+
+    async def list_contractual_investment_summaries(
+        self, **kwargs: Unpack[ListContractualInvestmentSummariesRequestTypeDef]
+    ) -> ListContractualInvestmentSummariesResponseTypeDef:
+        """
+        Lists the investment summaries within a specific private pricing contract.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/billing/client/list_contractual_investment_summaries.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_billing/client/#list_contractual_investment_summaries)
+        """
+
+    async def list_contractual_investments(
+        self, **kwargs: Unpack[ListContractualInvestmentsRequestTypeDef]
+    ) -> ListContractualInvestmentsResponseTypeDef:
+        """
+        Lists the investments within a specific investment summary.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/billing/client/list_contractual_investments.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_billing/client/#list_contractual_investments)
+        """
+
     async def list_enterprise_support_linked_account_charges(
         self, **kwargs: Unpack[ListEnterpriseSupportLinkedAccountChargesRequestTypeDef]
     ) -> ListEnterpriseSupportLinkedAccountChargesResponseTypeDef:
@@ -335,12 +455,33 @@ class BillingClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_billing/client/#redeem_credits)
         """
 
+    async def split_credit(
+        self, **kwargs: Unpack[SplitCreditRequestTypeDef]
+    ) -> SplitCreditResponseTypeDef:
+        """
+        Splits the available balance of a credit into 2 to 99 new credits in the same
+        account, and cancels the original credit.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/billing/client/split_credit.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_billing/client/#split_credit)
+        """
+
     async def tag_resource(self, **kwargs: Unpack[TagResourceRequestTypeDef]) -> dict[str, Any]:
         """
         An API operation for adding one or more tags (key-value pairs) to a resource.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/billing/client/tag_resource.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_billing/client/#tag_resource)
+        """
+
+    async def transfer_credit(
+        self, **kwargs: Unpack[TransferCreditRequestTypeDef]
+    ) -> TransferCreditResponseTypeDef:
+        """
+        Moves a credit to another account in the same consolidated billing family.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/billing/client/transfer_credit.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_billing/client/#transfer_credit)
         """
 
     async def untag_resource(self, **kwargs: Unpack[UntagResourceRequestTypeDef]) -> dict[str, Any]:
@@ -419,6 +560,50 @@ class BillingClient(AioBaseClient):
     def get_paginator(  # type: ignore[override]
         self, operation_name: Literal["list_business_support_subscription_history"]
     ) -> ListBusinessSupportSubscriptionHistoryPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/billing/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_billing/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_contracts"]
+    ) -> ListContractsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/billing/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_billing/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_contractual_investment_attestations"]
+    ) -> ListContractualInvestmentAttestationsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/billing/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_billing/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_contractual_investment_summaries"]
+    ) -> ListContractualInvestmentSummariesPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/billing/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_billing/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_contractual_investments"]
+    ) -> ListContractualInvestmentsPaginator:
         """
         Create a paginator for an operation.
 

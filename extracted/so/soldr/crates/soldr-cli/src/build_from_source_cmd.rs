@@ -1,54 +1,26 @@
 //! `soldr build-from-source <tool> --target <triple>` — source-build a
-//! whitelisted soldr-managed tool (today: `crgx`, `cargo-chef`) for an
-//! arbitrary Rust target triple and deposit the resulting binary into
-//! `~/.soldr/bin/<tool>-from-source/<version>/<triple>/<tool>[.exe]`
-//! with a sha256 sidecar.
+//! whitelisted bundled tool (`crgx`, `cargo-chef`) for a target triple into
+//! `~/.soldr/bin/<tool>-from-source/<version>/<triple>/<tool>[.exe]` with a
+//! sha256 sidecar (issue #859).
 //!
-//! Sub-issue #859 of meta #853. Motivation: the release pipeline already
-//! source-builds these tools in some lanes via inline shell because
-//! upstream does not always ship prebuilt binaries for every target
-//! (notably `aarch64-apple-darwin` for cargo-chef per CLAUDE.md). This
-//! command lifts that shell into a first-class soldr verb so any
-//! developer can locally produce a cross-compiled tool binary with:
+//! ## Rules
 //!
-//! ```text
-//! soldr build-from-source crgx --target aarch64-apple-darwin
-//! soldr build-from-source cargo-chef --target aarch64-apple-darwin
-//! ```
-//!
-//! Modelled on the former managed-zccache source-build path for
-//! the retry budget, staging dir handling, and sha256 sidecar shape.
-//!
-//! ## Hard rules
-//!
-//! - **Whitelisted tools only.** Anything outside the whitelist errors
-//!   with a directive listing the supported names. This keeps the verb
-//!   focused on tools soldr actually bundles — generic `cargo install`
-//!   passthrough belongs in `soldr cargo install`, not here.
-//! - **Direct cargo invocation, cached rustc.** Resolves cargo via
-//!   `binaries::resolve_toolchain_binary("cargo")` and clears inherited
-//!   `RUSTC_WRAPPER` / `RUSTC_WORKSPACE_WRAPPER` so the spawn never
-//!   re-enters soldr's cargo front-door machinery recursively — see
-//!   `crates/soldr-cli/src/toolchain.rs`'s `cargo_install_plugin` for
-//!   the same pattern. It then opts back into compile caching by
-//!   pointing `RUSTC_WRAPPER` at soldr's compiler-named zccache
-//!   wrapper shim (issue #1788), so tool source builds hit the shared
-//!   object cache instead of recompiling every dependency cold on each
-//!   fresh machine/container. `SOLDR_SOURCE_BUILD_CACHE=off` (or the
-//!   standard `ZCCACHE_DISABLE=1`) restores the fully-uncached spawn.
-//! - **Default version comes from the registry.** `version: None`
-//!   resolves through `known_tools::lookup_by_crate(tool).pinned_version`
-//!   so the default matches what every other soldr resolution path uses
-//!   for that crate. An explicit `--version` wins.
+//! * **Whitelisted tools only:** unknown crate names error with the supported
+//!   list (generic source installs use `soldr cargo install`).
+//! * **Direct cargo, cached rustc:** resolves cargo via
+//!   `binaries::resolve_toolchain_binary("cargo")`, clears inherited
+//!   `RUSTC_WRAPPER`/`RUSTC_WORKSPACE_WRAPPER` to avoid recursive front-door
+//!   entry, then sets `RUSTC_WRAPPER` to soldr's compiler-named zccache shim
+//!   (issue #1788). `SOLDR_SOURCE_BUILD_CACHE=off` or `ZCCACHE_DISABLE=1`
+//!   disables caching.
+//! * **Version resolution:** `version: None` uses
+//!   `known_tools::lookup_by_crate(tool).pinned_version`; `--version` wins.
 
 use crate::core::CommandEnvExt as _;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use crate::binaries::resolve_toolchain_binary;
-use crate::core::{
-    suppress_windows_console_window, InstallerWatchdogConfig, SoldrError, SoldrPaths, TargetTriple,
-};
+use crate::core::{InstallerWatchdogConfig, SoldrError, SoldrPaths, TargetTriple};
 use crate::fetch::known_tools;
 
 /// Retry budget for the source-build install loop. Previously borrowed
@@ -204,7 +176,7 @@ pub(crate) fn apply_source_build_cache_wrapper(command: &mut std::process::Comma
             // image and pass the service name down.
             match crate::zccache::register_broker_daemon_service() {
                 Ok((_daemon, service_name)) => {
-                    command.env_key(crate::core::EnvKey::SoldrBrokerService, service_name);
+                    crate::broker_route_version::apply_route_env(command, &service_name);
                     crate::wrapper_identity::set_owned_rustc_wrapper(
                         command,
                         shim.as_os_str(),
@@ -238,6 +210,7 @@ pub struct BuildReport {
 /// reuses it. `execute_plan` writes the sidecar only after the binary copy is
 /// complete, so a missing or mismatched sidecar also detects interrupted
 /// publication.
+#[cfg(test)]
 pub(crate) fn cached_build_is_valid(plan: &BuildPlan) -> Result<bool, SoldrError> {
     if !plan.final_binary.is_file() {
         return Ok(false);
@@ -310,38 +283,8 @@ pub fn execute_plan(plan: &BuildPlan) -> Result<BuildReport, SoldrError> {
     let mut backoff = RETRY_INITIAL_BACKOFF;
     let mut attempt = 1u32;
     loop {
-        let mut command = std::process::Command::new(&cargo);
-        command
-            .arg("install")
-            .arg(format!("{}@{}", plan.tool, plan.version))
-            .arg("--target")
-            .arg(&plan.target)
-            .arg("--locked")
-            .arg("--root")
-            .arg(&staging_root)
-            .arg("--force")
-            // Source acquisition must not inherit the caller workspace's
-            // rust-toolchain.toml or .cargo/config.toml. Besides making a
-            // managed tool build depend on unrelated project policy, rustup
-            // proxies can race while auto-installing listed components when
-            // Cargo starts parallel build scripts. The staging root is an
-            // intentionally manifest-free, neutral working directory.
-            .current_dir(&staging_root)
-            .env_key(crate::core::EnvKey::Path, &staging_path_env)
-            // Strip stale jobserver env so the nested cargo doesn't try
-            // to attach to fds it cannot see (see soldr #283).
-            .env_remove_key(crate::core::EnvKey::Makeflags)
-            .env_remove_key(crate::core::EnvKey::CargoMakeflags)
-            .env_remove_key(crate::core::EnvKey::RustcWorkspaceWrapper);
-        // An accidentally-inherited wrapper env must never leak into this
-        // spawn; caching, when enabled, is opted into explicitly below with
-        // soldr's own compiler-named wrapper shim. Scrub the identity
-        // mirror together with `RUSTC_WRAPPER` (soldr#2545) — removing one
-        // while the other leaks through is exactly the drift the wrapper
-        // re-entry assertion rejects.
-        crate::wrapper_identity::remove_owned_rustc_wrapper(&mut command);
-        apply_source_build_cache_wrapper(&mut command);
-        suppress_windows_console_window(&mut command);
+        let mut command =
+            render_source_install_command(&cargo, plan, &staging_root, &staging_path_env);
 
         let status = run_cargo_install_attempt(&mut command, plan)?;
 
@@ -401,6 +344,53 @@ pub fn execute_plan(plan: &BuildPlan) -> Result<BuildReport, SoldrError> {
     })
 }
 
+fn render_source_install_command(
+    cargo: &Path,
+    plan: &BuildPlan,
+    staging_root: &Path,
+    staging_path_env: &std::ffi::OsStr,
+) -> std::process::Command {
+    let mut command =
+        crate::core::tools::cargo::Cargo::with_options(crate::core::tools::cargo::CargoOptions {
+            executable: crate::core::tools::cargo::CargoExecutable::Path(cargo),
+            env_kind: crate::core::tools::cargo::CargoEnvKind::ChildCargo {
+                wrapper: crate::core::WrapperEnvAction::RemoveOwned,
+                scrub_cache_lifecycle: false,
+            },
+            // Source acquisition must not inherit the caller workspace's
+            // rust-toolchain.toml or .cargo/config.toml. Besides making a
+            // managed tool build depend on unrelated project policy, rustup
+            // proxies can race while auto-installing listed components when
+            // Cargo starts parallel build scripts. The staging root is an
+            // intentionally manifest-free, neutral working directory.
+            working_dir: Some(staging_root),
+            ..crate::core::tools::cargo::CargoOptions::default()
+        })
+        .render_request(crate::core::tools::cargo::CargoRequest::Install(
+            crate::core::tools::cargo::InstallRequest {
+                crate_spec: crate::core::tools::cargo::InstallCrateSpec::NameAtVersion {
+                    name: &plan.tool,
+                    version: &plan.version,
+                },
+                version: None,
+                target: Some(&plan.target),
+                locked: true,
+                no_default_features: false,
+                features: None,
+                root: Some(staging_root),
+                force: true,
+            },
+        ));
+    command
+        .env_key(crate::core::EnvKey::Path, staging_path_env)
+        // Strip stale jobserver env so the nested cargo doesn't try
+        // to attach to fds it cannot see (see soldr #283).
+        .env_remove_key(crate::core::EnvKey::Makeflags)
+        .env_remove_key(crate::core::EnvKey::CargoMakeflags);
+    apply_source_build_cache_wrapper(&mut command);
+    command
+}
+
 fn unsupported_tool_message(tool: &str) -> String {
     let supported = SUPPORTED_TOOLS.join(", ");
     format!(
@@ -423,11 +413,7 @@ fn default_version_for(tool: &str) -> Result<&'static str, SoldrError> {
 }
 
 fn binary_ext_for_triple(triple: &str) -> &'static str {
-    if triple.contains("-pc-windows-") {
-        ".exe"
-    } else {
-        ""
-    }
+    crate::core::TargetTriple::from_triple(triple).map_or("", crate::core::TargetTriple::exe_suffix)
 }
 
 /// Test-only tripwire (soldr#2436 phase 1, D9): when set truthy, every
@@ -481,8 +467,7 @@ mod tests {
     use super::*;
     use crate::fetch::known_tools::{lookup_by_crate, CARGO_CHEF_PINNED_VERSION};
     use crate::fetch::MANAGED_CRGX_VERSION;
-    use crate::platform::sync::Mutex;
-    use std::ffi::{OsStr, OsString};
+    use std::time::Duration;
 
     static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 

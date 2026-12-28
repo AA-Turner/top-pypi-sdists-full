@@ -18,8 +18,10 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from django_cfg.mixins import OWN_SIGN_IN
 from django_cfg.core.cache_outage import rate_limited
 from django_cfg.core.contract import SIGN_IN_STEP
+from django_cfg.core.site import site_key
 
 from ..models.oauth import OAuthConnection
 from ..serializers.oauth import (
@@ -43,7 +45,9 @@ from ..services.oauth import (
     finalize_login,
     get_provider,
 )
+from ..services.oauth.notice import tell_owner_of_connection
 from ..services.oauth.redirect import resolve_redirect_uri
+from ..tokens import second_factor_is_fresh
 
 logger = logging.getLogger(__name__)
 
@@ -157,6 +161,7 @@ class OAuthCallbackView(APIView):
 class OAuthLinkStartView(APIView):
     """The signed-in user connects ``provider_id`` to this account (second factor first)."""
 
+    authentication_classes = OWN_SIGN_IN
     permission_classes = [IsAuthenticated]
     provider_id = ""
 
@@ -171,7 +176,8 @@ class OAuthLinkStartView(APIView):
         try:
             redirect_uri = resolve_redirect_uri(request, provider.id, serializer.validated_data.get("redirect_uri", ""))
             authorization_url, state = OAuthService.start_link(
-                provider, request.user, redirect_uri=redirect_uri, code=serializer.validated_data.get("code", "")
+                provider, request.user, redirect_uri=redirect_uri, code=serializer.validated_data.get("code", ""),
+                just_confirmed=second_factor_is_fresh(request.auth),
             )
         except OAuthError as exc:
             logger.warning("OAuth %s link start refused: %s", provider.id, exc.code.value)
@@ -186,6 +192,7 @@ class OAuthLinkStartView(APIView):
 class OAuthLinkCompleteView(APIView):
     """Finish the link for the same signed-in user; never signs anyone in."""
 
+    authentication_classes = OWN_SIGN_IN
     permission_classes = [IsAuthenticated]
     provider_id = ""
 
@@ -209,6 +216,9 @@ class OAuthLinkCompleteView(APIView):
         except Exception:
             logger.exception("OAuth %s link failed", provider.id)
             return error_response(OAuthErrorCode.SERVER_ERROR)
+        tell_owner_of_connection(
+            request.user, provider.name, connection.provider_username or connection.provider_email, site=site_key(request),
+        )
         return Response(OAuthConnectionSerializer(connection).data)
 
 
@@ -309,6 +319,7 @@ class OAuthConnectionsView(APIView):
     List all OAuth connections for the authenticated user.
     """
 
+    authentication_classes = OWN_SIGN_IN
     permission_classes = [IsAuthenticated]
 
     @extend_schema(
@@ -342,6 +353,7 @@ class OAuthDisconnectView(APIView):
     Removes the OAuth connection. User can still login with email/OTP.
     """
 
+    authentication_classes = OWN_SIGN_IN
     permission_classes = [IsAuthenticated]
 
     def post(self, request):

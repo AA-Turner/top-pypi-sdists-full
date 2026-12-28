@@ -63,7 +63,10 @@ class CartLine:
                 renews before a full month, `prorated` is `{list_minor, renews_on}`: the line is charged from today to
                 `renews_on` (the plan's renewal day), exactly what `purchaseExtra` charges for the same pack on the same day,
                 and the pack then renews at `list_minor` a month on that day. Server-computed on every read; a client-sent
-                `prorated` is discarded.
+                `prorated` is discarded. **`notice`** is a keyed refusal the basket must show on the line: an add-on no longer
+                sold, or a domain line whose `period_years` is under the registry's minimum term. The latter is
+                `refusal.domains.termBelowMinimum` with that minimum and its price, the same sentence checkout refuses with. The
+                server never changes the term itself.
     """
 
     id: UUID

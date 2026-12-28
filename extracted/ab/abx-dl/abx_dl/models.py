@@ -15,12 +15,14 @@ import re
 import socket
 import sysconfig
 from datetime import UTC, datetime
-from pathlib import Path, PurePosixPath
+from fnmatch import fnmatchcase
+from pathlib import Path
 from typing import Any, Literal
 from uuid import uuid4
 
 from abxpkg import BinaryOverrides
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field
+from typing_extensions import TypedDict
 
 from .output_files import OutputFile
 
@@ -80,6 +82,16 @@ class Hook(BaseModel):
     # interpreter <--- DO NOT ADD THIS. treat hooks like black-box +x executables, do not attempt to introspect how they are implemented
 
     @property
+    def action(self) -> str:
+        """Identify this hook independently of its order, flags and language."""
+        description = self.name.partition("__")[2].split(".", 1)[0]
+        return re.sub(r"^\d+_", "", description).removeprefix(f"{self.plugin_name}_") or self.plugin_name
+
+    @property
+    def id(self) -> str:
+        return f"{self.plugin_name}/{self.event}/{self.action}"
+
+    @property
     def full_name(self) -> str:
         return f"{self.plugin_name}/{self.name}"
 
@@ -90,7 +102,7 @@ class Hook(BaseModel):
 
 
 class PluginCommand(BaseModel):
-    """A manifest-declared executable command owned by one plugin."""
+    """An executable command owned by one plugin."""
 
     model_config = ConfigDict(arbitrary_types_allowed=True)
 
@@ -112,24 +124,28 @@ class RequiredBinary(BaseModel):
     overrides: BinaryOverrides = Field(default_factory=dict)
 
 
-class SnapshotInputURLPattern(BaseModel):
-    navigation_file: str
-    scheme: Literal["http", "https"]
-    domain: str | list[str] = Field(min_length=1)
-    noresults: str
+class InputSelector(TypedDict, total=False):
+    mimetype: list[str]
+    primary: bool
 
-    @field_validator("navigation_file")
-    @classmethod
-    def snapshot_relative(cls, value: str) -> str:
-        path = PurePosixPath(value)
-        if path.is_absolute() or not path.parts or ".." in path.parts or "\\" in value:
-            raise ValueError("navigation_file must be relative to the snapshot")
-        return value
+
+class HookConfig(BaseModel):
+    urls: list[str] = Field(default_factory=list)
+    after: list[str] = Field(default_factory=list)
+    inputs: list[str] | InputSelector = Field(default_factory=list)
+    run: Literal["each", "all"] | None = None
+
+    def matches_input(self, path: str, mimetype: str, primary: bool) -> bool:
+        if isinstance(self.inputs, list):
+            return any(fnmatchcase(path, pattern) for pattern in self.inputs)
+        types = self.inputs.get("mimetype")
+        return (not self.inputs.get("primary") or primary) and (not types or any(fnmatchcase(mimetype, pattern) for pattern in types))
 
 
 class PluginConfig(BaseModel):
     """Plugin config definition loaded from plugins/<pluginname>/config.json"""
 
+    name: str = ""
     title: str = ""
     description: str = ""
     x_runtimes: list[str] = Field(default_factory=list, alias="x-runtimes")
@@ -140,17 +156,14 @@ class PluginConfig(BaseModel):
     properties: dict[str, dict[str, Any]] = Field(default_factory=dict)  # JSONSchema format describing plugin config
     required_binaries: list[RequiredBinary] = Field(default_factory=list)  # e.g. [{'name': 'wget', 'binproviders': 'env,brew,apt'}]
     required_plugins: list[str] = Field(default_factory=list)  # e.g. ['chrome', 'pdf']
+    concurrency: int | None = Field(default=None, gt=0, strict=True)
     required_plugin_fallbacks: dict[str, str] = Field(default_factory=dict)
-    wait_for_background_cleanup: bool = False
-    input_url_patterns: dict[str, SnapshotInputURLPattern] = Field(default_factory=dict)
-    # Per-hook output groups are optional ordering edges, not plugin dependencies.
-    hook_output_groups: dict[str, list[str]] = Field(default_factory=dict)
-    hook_wait_for_output_groups: dict[str, list[str]] = Field(default_factory=dict)
+    urls: list[str] = Field(default_factory=list)
+    hooks: dict[str, HookConfig] = Field(default_factory=dict)
     category: str = ""
     display_order: int = 1000
     hidden: bool = False
     commands: dict[str, list[str]] = Field(default_factory=dict)
-    app_module: str = ""
     search_order: int = 1000
     search_fallback: bool = False
     search_scan: bool = False
@@ -179,6 +192,20 @@ class Plugin(BaseModel):
     def enabled_key(self) -> str:
         """Config key for enabling/disabling this plugin (e.g. CHROME_ENABLED)."""
         return f"{self.name.upper()}_ENABLED"
+
+    @property
+    def input_plugins(self) -> set[str]:
+        return {
+            pattern.partition("/")[0]
+            for rule in self.config.hooks.values()
+            if isinstance(rule.inputs, list)
+            for pattern in rule.inputs
+            if "/" in pattern and not any(c in pattern.partition("/")[0] for c in "*?[")
+        }
+
+    def urls_for(self, hook: Hook) -> list[str]:
+        config = self.config.hooks.get(hook.action)
+        return config.urls if config and "urls" in config.model_fields_set else self.config.urls
 
     def filter_hooks(self, event_name: str) -> list[Hook]:
         """Return hooks for one event family sorted in execution order."""
@@ -221,6 +248,14 @@ class PluginEnv(BaseModel):
         from .config import GlobalConfig
 
         config_payload = config.model_dump(mode="json") if isinstance(config, BaseModel) else dict(config)
+        # A plugin may omit a global field such as CHROME_SANDBOX. Do not let
+        # validation materialize a default over the inherited process setting.
+        for key in GlobalConfig.model_fields:
+            if key == "COOKIES_FILE" and config_payload.get("ABX_RUNTIME") == "archivebox":
+                # Only pass a persona's cookie jar to hooks which requested it.
+                continue
+            if key not in config_payload and key in os.environ:
+                config_payload[key] = os.environ[key]
         # Run GlobalConfig validators/derivation without re-reading BaseSettings
         # sources; the plugin config payload has already been resolved upstream.
         global_config = GlobalConfig.__pydantic_validator__.validate_python(
@@ -281,6 +316,12 @@ class PluginEnv(BaseModel):
                 env[key] = ",".join(part.strip() for part in env[key].split(",") if part.strip() not in no_proxy_strip)
 
         payload = self.model_dump(mode="json")
+        if payload.get("ABX_RUNTIME") == "archivebox":
+            # A process may serve several personas. Hooks must only inherit
+            # the credentials selected for this snapshot by ArchiveBox.
+            for key in tuple(env):
+                if key in {"COOKIES_FILE", "AUTH_STORAGE_FILE"} or key.endswith("_COOKIES_FILE"):
+                    env.pop(key)
         for key, value in payload.items():
             if value is not None:
                 env[key] = dump_to_dotenv_format(value)

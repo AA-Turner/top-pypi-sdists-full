@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: par-term-emu-core-rust
-Version: 0.104.0
+Version: 0.105.0
 Classifier: License :: OSI Approved :: MIT License
 Classifier: Environment :: Console
 Classifier: Development Status :: 4 - Beta
@@ -70,6 +70,8 @@ Options: `--streamer` / `--streamer-mux` / `--mux` (PowerShell: `-Streamer` / `-
 ## What's New
 
 The most recent releases are summarized below; the complete release history is in [CHANGELOG.md](CHANGELOG.md).
+
+Version 0.105.0 fixes a further round of review findings and adds custom par-mux themes, a `[client] background-color` setting and file upload by drop or paste in the web terminal. **Breaking:** zone and command rows count lines since the start, iTerm2 `width=`/`height=` are honoured, a stopped Kitty animation keeps its frame, search matches can end on a later row, selections put no newline inside a wrapped line, coprocesses run in their own process group, the default black is `#000000`, `set_default_fg`/`set_default_bg` cells hold a marker, Kitty file queries need `allow_file_media = "all"`, several Rust structs gain fields, and stream and control-mode consumers have new messages to handle. **Security:** the new par-mux control command `daemon-environment` returns the daemon's environment, secrets included, to a control-socket client. See [CHANGELOG.md](CHANGELOG.md) for the full list and what to do for each.
 
 Version 0.104.0 fixes a further round of review findings in the terminal core, graphics, par-mux, the streamer, the web terminal, screenshots and shell integration. **Breaking:** `scrollback_text` is now oldest first, RIS and DECSTR behave differently for tab stops and the cursor, killing a par-mux pane ends its whole process group, the streamer refuses `--allowed-origins '*'` with `--enable-http` and CSP connect origins that name no host (such as `https://*`) at startup, its HTTP listeners close connections idle for 10 s, `spawn` reports a program that cannot be executed, Rust's `GraphicsError` and `StreamingError` gain variants, scrolls, inserts and deletes fill new cells with the current background color, `send-keys` treats a leading `--` as the end of its flags and refuses unread tmux flags, shell integration stays off under `screen*` and `tmux*` `TERM` values, par-mux no longer loads a saved state with colliding ids or a config path that is a pipe, and on Windows `mux::LocalStream` is a par-mux type. See [CHANGELOG.md](CHANGELOG.md) for the full list, including the security fixes.
 
@@ -208,7 +210,7 @@ Every other release is documented in [CHANGELOG.md](CHANGELOG.md).
 - **Sixel Graphics** - DEC VT340 compatible bitmap graphics with half-block rendering
 - **iTerm2 Inline Images** - OSC 1337 protocol for PNG, JPEG, GIF images
 - **Kitty Graphics Protocol** - APC G protocol with image reuse, animations, zlib compression (`o=z`), and advanced placement; the `t=f`/`t=t` file media is security-gated (`set_allow_file_media`, default allows only spec-named `*tty-graphics-protocol*` temp files, deleted only after decoding)
-- **Unicode Placeholders** - Virtual placements insert U+10EEEE characters for inline image display
+- **Unicode Placeholders** - The program prints U+10EEEE cells that show a virtual (`U=1`) placement inside the text
 - **Unified Graphics Store** - Protocol-agnostic storage with scrollback support
 - **Animation Support** - Frame-based animations with timing and composition control
 - **Resource Management** - Configurable memory limits and graphics dropped tracking
@@ -626,13 +628,14 @@ term.play_macro("git_check", speed=1.0)  # Normal speed
 
 # Tick to execute macro events
 while term.is_macro_playing():
-    if term.tick_macro():  # Returns True if event was processed
-        time.sleep(0.01)  # Small delay for visual effect
+    term.tick_macro()  # Returns True if an event was processed
 
     # Check for screenshot triggers
     triggers = term.get_macro_screenshot_triggers()
     for label in triggers:
         term.screenshot_to_file(label)
+
+    time.sleep(0.01)  # Sleep on every pass: nothing may be due yet
 
 # Convert a recording to a macro
 term.start_recording("test session")

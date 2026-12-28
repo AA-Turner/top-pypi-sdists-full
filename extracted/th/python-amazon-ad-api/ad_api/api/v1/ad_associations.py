@@ -23,7 +23,7 @@ class AdAssociations(Client):
     ``adProductFilter`` -- the query filters by association, ad group or ad.
     """
 
-    @sp_endpoint('/adsApi/v1/query/adAssociations', method='POST')
+    @sp_endpoint('/adsApi/v1/query/adAssociations', method='POST', headers=['Amazon-Ads-AccountId'])
     def query_ad_associations(self, **kwargs) -> ApiResponse:
         r"""
         query_ad_associations(body: dict) -> ApiResponse
@@ -45,6 +45,12 @@ class AdAssociations(Client):
 
         Returns
             ApiResponse. ``payload`` holds ``adAssociations`` and ``nextToken``.
+
+        Headers
+            | **Amazon-Ads-ClientId** (string) : [required] The identifier of a client associated with a 'Login with Amazon' account.
+
+        Requires one of these permissions:
+            dsp_creatives_view, creatives_view, dsp_campaign_view, campaign_view
         """
         schema_version = 'application/json'
         headers = {"Accept": schema_version, "Content-Type": schema_version}
@@ -61,7 +67,7 @@ class AdAssociations(Client):
             headers=headers,
         )
 
-    @sp_endpoint('/adsApi/v1/create/adAssociations', method='POST')
+    @sp_endpoint('/adsApi/v1/create/adAssociations', method='POST', headers=['Amazon-Ads-AccountId'])
     def create_ad_associations(self, **kwargs) -> ApiResponse:
         r"""
         create_ad_associations(body: dict) -> ApiResponse
@@ -86,6 +92,12 @@ class AdAssociations(Client):
         Returns
             ApiResponse. Per-entity result carrying ``success`` and ``error``,
             not the created objects.
+
+        Headers
+            | **Amazon-Ads-ClientId** (string) : [required] The identifier of a client associated with a 'Login with Amazon' account.
+
+        Requires one of these permissions:
+            campaign_edit, dsp_campaign_edit
         """
         schema_version = 'application/json'
         headers = {"Accept": schema_version, "Content-Type": schema_version}
@@ -102,7 +114,7 @@ class AdAssociations(Client):
             headers=headers,
         )
 
-    @sp_endpoint('/adsApi/v1/update/adAssociations', method='POST')
+    @sp_endpoint('/adsApi/v1/update/adAssociations', method='POST', headers=['Amazon-Ads-AccountId'])
     def update_ad_associations(self, **kwargs) -> ApiResponse:
         r"""
         update_ad_associations(body: dict) -> ApiResponse
@@ -127,6 +139,12 @@ class AdAssociations(Client):
 
         Returns
             ApiResponse. Per-entity result carrying ``success`` and ``error``.
+
+        Headers
+            | **Amazon-Ads-ClientId** (string) : [required] The identifier of a client associated with a 'Login with Amazon' account.
+
+        Requires one of these permissions:
+            campaign_edit, dsp_campaign_edit
         """
         schema_version = 'application/json'
         headers = {"Accept": schema_version, "Content-Type": schema_version}
@@ -143,7 +161,7 @@ class AdAssociations(Client):
             headers=headers,
         )
 
-    @sp_endpoint('/adsApi/v1/delete/adAssociations', method='POST')
+    @sp_endpoint('/adsApi/v1/delete/adAssociations', method='POST', headers=['Amazon-Ads-AccountId'])
     def delete_ad_associations(self, **kwargs) -> ApiResponse:
         r"""
         delete_ad_associations(body: dict) -> ApiResponse
@@ -161,6 +179,12 @@ class AdAssociations(Client):
 
         Returns
             ApiResponse. Per-entity result carrying ``success`` and ``error``.
+
+        Headers
+            | **Amazon-Ads-ClientId** (string) : [required] The identifier of a client associated with a 'Login with Amazon' account.
+
+        Requires one of these permissions:
+            campaign_edit, dsp_campaign_edit
         """
         schema_version = 'application/json'
         headers = {"Accept": schema_version, "Content-Type": schema_version}

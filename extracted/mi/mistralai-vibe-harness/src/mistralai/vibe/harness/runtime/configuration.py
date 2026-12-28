@@ -104,9 +104,11 @@ from .completion.profile import (
     WarningCode,
     WarningSink,
 )
+from .completion.route_catalogue import compaction_shares_image_route
 from .completion.route_profile import compile_completion_profile, core_model_facts
 from .errors import AgentConfigurationError
 from .hosts.streamable_http_bridge import HEADERS_ENV as STREAMABLE_HTTP_BRIDGE_HEADERS_ENV
+from .sandbox.port import SandboxTransportSettings
 from .session.configuration import (
     CompactionModelFacts,
     DeclaredBashMaxTimeout,
@@ -156,6 +158,45 @@ def agent_large_output(
     return core_protocol.FilesystemLargeOutputPolicy(
         max_output_tokens=limits.max_output_tokens,
         model_visible_output_tokens=limits.model_visible_output_tokens,
+    )
+
+
+def validate_agent_large_output(
+    agent_config: AgentConfig, host: core_protocol.LargeOutputPolicy, *, is_subagent: bool
+) -> None:
+    """Reject an agent's ``large_output`` on a Host that saves no large result to a file.
+
+    There the limits do nothing (see ``agent_large_output``): each result stays inline up to
+    Core's hard limit. Hosts check it when a new Session opens, a fork included. A subagent
+    inherits its root's limits, and its Host may save no files: it is not checked, and keeps
+    its results inline. A restored Session is not checked: it keeps running as it opened.
+    """
+
+    if is_subagent or agent_config.large_output is None:
+        return
+    if isinstance(host, core_protocol.FilesystemLargeOutputPolicy):
+        return
+    raise AgentConfigurationError(
+        "large_output needs a Host that saves large tool results to files, and this Host "
+        f"saves none (large-output policy {host.mode!r})"
+    )
+
+
+def agent_sandbox_transport(
+    agent_config: AgentConfig, host: SandboxTransportSettings | None
+) -> SandboxTransportSettings | None:
+    """The Host's sandbox settings, with the agent's bash output limit when it sets one.
+
+    The agent states it in ``large_output``, so it applies only to an agent that saves large
+    results to files: a bash result above the Host's limit then reaches the model as an
+    excerpt, and its file holds what the sandbox kept. The agent's limit replaces the Host's.
+    """
+
+    limits = agent_config.large_output
+    if limits is None or limits.max_bash_output_bytes is None:
+        return host
+    return (host or SandboxTransportSettings()).model_copy(
+        update={"max_bash_output_bytes": limits.max_bash_output_bytes}
     )
 
 
@@ -230,11 +271,17 @@ def build_harness_config_from_agent_config(
     large_output: core_protocol.LargeOutputPolicy | None = None,
     builtin_policy: BuiltinToolPolicy | None = None,
     bash_timeout: core_protocol.BashTimeoutSettings | None = None,
+    bash: core_protocol.BashSettings | None = None,
     warnings: WarningSink | None = None,
     catalogue: CatalogueEntry | None = None,
     compaction_catalogue: CatalogueEntry | None = None,
+    refused_image_limit: int | None = None,
 ) -> core_protocol.HarnessConfig:
     """Build the Core base configuration before capability materialization.
+
+    ``refused_image_limit`` is the limit a refusal for too many images named and the
+    Session saved: the built configuration is held to it (``held_to_image_limit``), over
+    every layer of the compile, the ``max_images`` setting included.
 
     Without a Host ``builtin_policy`` the file tools stay enabled and
     ``command_environment`` applies unchanged. ``bash_timeout`` is the Host's, used when
@@ -246,6 +293,7 @@ def build_harness_config_from_agent_config(
     ``compaction_completion`` route is compiled the same way, with
     ``compaction_catalogue``, for the input its model reads and its window.
     ``large_output`` is the Host's, with the agent's limits (see ``agent_large_output``).
+    ``bash`` is the Host's bash settings; ``None`` offers no ``description`` on bash.
 
     The session tools are on only when the Host ``builtin_policy`` turns them on.
     """
@@ -283,7 +331,7 @@ def build_harness_config_from_agent_config(
             command_environment or core_protocol.UnixCommandEnvironment(), builtin_policy
         )
     builtins = agent_config.builtins
-    return core_protocol.HarnessConfig(
+    config = core_protocol.HarnessConfig(
         task_id=resolve_session_id(agent_config, session_id),
         system_instructions=agent_config.instructions,
         settings=build_default_harness_settings(
@@ -305,6 +353,7 @@ def build_harness_config_from_agent_config(
             command_environment=command_environment,
             large_output=agent_large_output(agent_config, large_output),
             bash_timeout=agent_bash_timeout(agent_config) or bash_timeout,
+            bash=bash,
             file_system=file_system,
             skills=builtins.skills,
             programmatic=builtins.programmatic_enabled,
@@ -330,6 +379,18 @@ def build_harness_config_from_agent_config(
             agent_types=agent_type_definitions(agent_config.subagents),
         ),
         skill_catalog_fingerprint=agent_config.skill_catalog_fingerprint,
+    )
+    if refused_image_limit is None:
+        return config
+    compaction = (
+        parse_completion_config(agent_config.compaction_completion)
+        if agent_config.compaction_completion is not None
+        else None
+    )
+    return held_to_image_limit(
+        config,
+        refused_image_limit,
+        compaction=compaction_shares_image_route(completion, compaction),
     )
 
 
@@ -378,6 +439,34 @@ def compaction_model_facts(
             summary_budget=budget,
         ),
         max_images=facts.max_images,
+    )
+
+
+def held_to_image_limit(
+    config: core_protocol.HarnessConfig, limit: int, *, compaction: bool
+) -> core_protocol.HarnessConfig:
+    """`config` with the agent model's image limit at most `limit`; its other fields kept.
+
+    With `compaction`, a separate compaction model on the agent's route is held to
+    `limit` too; one without a limit of its own takes the agent model's.
+    """
+    settings = config.settings
+    context = settings.context
+    update: dict[str, object] = {}
+    if context.model_facts.max_images is None or context.model_facts.max_images > limit:
+        update["model_facts"] = context.model_facts.model_copy(update={"max_images": limit})
+    if (
+        compaction
+        and context.compaction_model_max_images is not None
+        and context.compaction_model_max_images > limit
+    ):
+        update["compaction_model_max_images"] = limit
+    if not update:
+        return config
+    return config.model_copy(
+        update={
+            "settings": settings.model_copy(update={"context": context.model_copy(update=update)})
+        }
     )
 
 
@@ -890,11 +979,13 @@ def _hook_matcher_from_agent_hook(
 
 
 __all__ = [
-    "AGENT_BASH_MAX_TIMEOUT_SETTING",
     "agent_bash_max_timeout",
+    "AGENT_BASH_MAX_TIMEOUT_SETTING",
     "agent_bash_timeout",
     "agent_large_output",
+    "agent_sandbox_transport",
     "build_capability_configuration_from_agent_config",
     "build_harness_config_from_agent_config",
     "connector_configuration_from_agent_config",
+    "held_to_image_limit",
 ]

@@ -58,6 +58,8 @@ from .type_defs import (
     ListTagsForResourceRequestTypeDef,
     ListTagsForResourceResponseTypeDef,
     PutResourcePolicyRequestTypeDef,
+    StartAssessmentRequestTypeDef,
+    StartAssessmentResponseTypeDef,
     StartChangeSetRequestTypeDef,
     StartChangeSetResponseTypeDef,
     TagResourceRequestTypeDef,
@@ -247,6 +249,16 @@ class MarketplaceCatalogClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/marketplace-catalog/client/put_resource_policy.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_marketplace_catalog/client/#put_resource_policy)
+        """
+
+    async def start_assessment(
+        self, **kwargs: Unpack[StartAssessmentRequestTypeDef]
+    ) -> StartAssessmentResponseTypeDef:
+        """
+        Starts an assessment of a product entity against a framework.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/marketplace-catalog/client/start_assessment.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_marketplace_catalog/client/#start_assessment)
         """
 
     async def start_change_set(

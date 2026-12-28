@@ -33,9 +33,6 @@
 // _tkv_aux_adapter.h) loads, and in process, where the same pipeline launches
 // this unit's host stubs as the device-only build's reference
 // (tests/kernels/test_aux_devmod_sass.py).
-#ifndef TQ_DEVICE_ONLY
-#include <torch/extension.h>
-#endif
 #include <cuda_bf16.h>
 #include <cuda_fp16.h>
 #include <cuda_fp8.h>
@@ -500,7 +497,7 @@ struct PageEmitter {
 
 // After `kept` selected columns: pad the ids, then append the trailing
 // partial page and pad the per-token table with the row's first page.
-__device__ void finish_token(const TqIndexScoreArgs& a, int t, int row, int kept)
+__device__ __noinline__ void finish_token(const TqIndexScoreArgs& a, int t, int row, int kept)
 {
     if (a.ids_out != nullptr) {
         for (int j = kept + (int)threadIdx.x; j < a.k; j += TQ_TOPK_THREADS) {
@@ -530,7 +527,7 @@ __device__ void finish_token(const TqIndexScoreArgs& a, int t, int row, int kept
 
 // Re-emit a held selection: its columns below the token's live width, in the
 // order it holds them.
-__device__ void emit_held(const TqIndexScoreArgs& a, int t, int row, tq_select::Shared& sh)
+__device__ __noinline__ void emit_held(const TqIndexScoreArgs& a, int t, int row, tq_select::Shared& sh)
 {
     const int64_t* h = a.ids_in + (size_t)t * (size_t)a.ids_in_s0;
     const int live = a.live[t];
@@ -554,7 +551,7 @@ __device__ void emit_held(const TqIndexScoreArgs& a, int t, int row, tq_select::
 }
 
 // Every live column, as many as the plan reserved: min(live, k).
-__device__ void emit_all_live(const TqIndexScoreArgs& a, int t, int row)
+__device__ __noinline__ void emit_all_live(const TqIndexScoreArgs& a, int t, int row)
 {
     const int live = units_of(a, a.live[t]);
     const int kept = live < a.k ? live : a.k;
@@ -907,9 +904,9 @@ __device__ __forceinline__ uint4 rotated_key8(const TqIndexScoreArgs& a, const _
 // The group's queries, rotated, as bf16 rows (token, head); against int8 keys
 // (key_fmt 2) through the Hadamard too, and with `q8` also as int8 codes
 // (hadamard_queries).
-__device__ __forceinline__ void hadamard_queries(__nv_bfloat16* qs, int rows_pad, int ld,
-                                                 unsigned char* q8);
-__device__ __forceinline__ void stage_queries(const TqIndexScoreArgs& a, __nv_bfloat16* qs,
+__device__ __noinline__ void hadamard_queries(__nv_bfloat16* qs, int rows_pad, int ld,
+                                              unsigned char* q8);
+__device__ __noinline__ void stage_queries(const TqIndexScoreArgs& a, __nv_bfloat16* qs,
                                               int start, int rows, int rows_pad, int ld,
                                               unsigned char* q8 = nullptr)
 {
@@ -979,8 +976,8 @@ __device__ __forceinline__ uint32_t s8_group_codes(const float (&x)[4], float& s
 // warp per row, written back as bf16; with `q8`, also as int8 codes
 // (rows_pad x TQ_INDEX_S8_SLOT bytes, the slot layout of a key) for the
 // int8 scoring.
-__device__ __forceinline__ void hadamard_queries(__nv_bfloat16* qs, int rows_pad, int ld,
-                                                 unsigned char* q8)
+__device__ __noinline__ void hadamard_queries(__nv_bfloat16* qs, int rows_pad, int ld,
+                                              unsigned char* q8)
 {
     __syncthreads();
     const int lane = threadIdx.x & 31;
@@ -1008,7 +1005,7 @@ __device__ __forceinline__ void hadamard_queries(__nv_bfloat16* qs, int rows_pad
 // Stage queries directly into int8 slots (rows_pad x TQ_INDEX_S8_SLOT bytes)
 // via the normalised 128-point Hadamard, one warp per row, without needing a
 // bf16 qs staging buffer in shared memory. Also fills q_hw[r] for fused H=4.
-__device__ __forceinline__ void stage_queries_s8(const TqIndexScoreArgs& a, unsigned char* q8,
+__device__ __noinline__ void stage_queries_s8(const TqIndexScoreArgs& a, unsigned char* q8,
                                                  float* q_hw, int start, int rows, int rows_pad)
 {
     const int H = a.heads;
@@ -1502,7 +1499,7 @@ __device__ __forceinline__ void score_tile_s8(const TqIndexScoreArgs& a, const u
 #define TQ_INDEX_FP8_STRIDE kIndexFp8SmemStride
 static_assert(TQ_INDEX_FP8_STRIDE == 136, "FP8 SMEM slot stride must be 136 bytes");
 
-__device__ __forceinline__ void scale_queries_f16(const TqIndexScoreArgs& a, __nv_bfloat16* qs,
+__device__ __noinline__ void scale_queries_f16(const TqIndexScoreArgs& a, __nv_bfloat16* qs,
                                                   float* q_unscale, float* q_hw, int start,
                                                   int rows, int rows_pad, int ld)
 {
@@ -1951,7 +1948,7 @@ struct SmemKeyEntries {
 // in shared memory (smem_keys) so levels 1..2 and emit_index_order read zero
 // bytes from global memory.
 template <bool FAST_SMEM>
-__device__ void persist_select(const TqIndexScoreArgs& a, int t, int row, int r, int m,
+__device__ __noinline__ void persist_select(const TqIndexScoreArgs& a, int t, int row, int r, int m,
                                unsigned int* hist, tq_select::Shared& sh, PersistState& s,
                                bool l0_summed, unsigned int* smem_keys = nullptr,
                                int smem_key_cap = 0)
@@ -4555,66 +4552,18 @@ template __global__ void tkv_sparse_topk_meta_kernel<TKV_TOPK_META_FIELDS(TKV_AU
     (const void*)tq_sparse_index_merge_verify_kernel,
     (const void*)tq_build_union_pages_kernel};
 #else
-#include "_tkv_aux_host.h"
-
-namespace {
-const tkv_aux::TopkVariant& in_process_topk()
+void tkv_sparse_topk_inproc(TkvTopkMeta* m, const void** k)
 {
-    static const tkv_aux::TopkVariant* v = [] {
-        auto* t = new tkv_aux::TopkVariant;
-        t->k[kTopkSelect] = (const void*)tq_sparse_topk_kernel;
-        t->k[kTopkIndexPlan] = (const void*)tq_sparse_index_plan_kernel;
-        t->k[kTopkIndexScore] = (const void*)tq_sparse_index_score_kernel;
-        t->k[kTopkIndexScoreRing] = (const void*)tq_sparse_index_score_ring_kernel;
-        t->k[kTopkIndexKeyStore] = (const void*)tq_sparse_index_key_store_kernel;
-        t->k[kTopkIndexScoreVerify] = (const void*)tq_sparse_index_score_verify_kernel;
-        t->k[kTopkIndexSelectVerify] = (const void*)tq_sparse_index_select_verify_kernel;
-        t->k[kTopkIndexMergeVerify] = (const void*)tq_sparse_index_merge_verify_kernel;
-        t->k[kTopkBuildUnionPages] = (const void*)tq_build_union_pages_kernel;
-        t->stubs = true;
-        t->m = TkvTopkMeta{TKV_AUX_META_ABI, TQ_TOPK_THREADS,  TQ_TOPK_MAX_BINS,
-                           TQ_INDEX_COLS,    TQ_INDEX_MAX_DIM, TQ_INDEX_MAX_ROWS};
-        t->file = "tkv_sparse_topk (in process)";
-        return t;
-    }();
-    return *v;
-}
-}  // namespace
-
-torch::Tensor tq_sparse_topk_ids(torch::Tensor scores, c10::optional<torch::Tensor> valid,
-                                 int64_t k, int64_t base, c10::optional<torch::Tensor> live,
-                                 bool index_order, c10::optional<torch::Tensor> out)
-{
-    return tkv_aux::sparse_topk_ids(in_process_topk(), scores, valid, k, base, live, index_order,
-                                    out);
-}
-
-void tq_sparse_index_plan(torch::Tensor cu_seqlens_q, torch::Tensor seq_lens,
-                          c10::optional<torch::Tensor> held, std::vector<torch::Tensor> outs,
-                          int64_t num_tokens, int64_t page_size, int64_t k, int64_t group)
-{
-    tkv_aux::sparse_index_plan(in_process_topk(), cu_seqlens_q, seq_lens, held, outs, num_tokens,
-                               page_size, k, group);
-}
-
-void tq_sparse_index_score(std::vector<c10::optional<torch::Tensor>> tensors,
-                           std::vector<double> floats, std::vector<int64_t> ints)
-{
-    tkv_aux::sparse_index_score(in_process_topk(), tensors, floats, ints);
-}
-
-void tq_sparse_index_key_store(std::vector<c10::optional<torch::Tensor>> tensors,
-                               std::vector<int64_t> ints)
-{
-    tkv_aux::sparse_index_key_store(in_process_topk(), tensors, ints);
-}
-
-void tq_build_union_pages(torch::Tensor selected_ids, torch::Tensor block_table,
-                          torch::Tensor seq_len, torch::Tensor union_pages,
-                          torch::Tensor page_token_mask, torch::Tensor indptr,
-                          torch::Tensor last_page_len, torch::Tensor num_union, int64_t page_size)
-{
-    tkv_aux::build_union_pages(in_process_topk(), selected_ids, block_table, seq_len, union_pages,
-                               page_token_mask, indptr, last_page_len, num_union, page_size);
+    *m = TkvTopkMeta{TKV_AUX_META_ABI, TQ_TOPK_THREADS,  TQ_TOPK_MAX_BINS,
+                     TQ_INDEX_COLS,    TQ_INDEX_MAX_DIM, TQ_INDEX_MAX_ROWS};
+    k[kTopkSelect] = (const void*)tq_sparse_topk_kernel;
+    k[kTopkIndexPlan] = (const void*)tq_sparse_index_plan_kernel;
+    k[kTopkIndexScore] = (const void*)tq_sparse_index_score_kernel;
+    k[kTopkIndexScoreRing] = (const void*)tq_sparse_index_score_ring_kernel;
+    k[kTopkIndexKeyStore] = (const void*)tq_sparse_index_key_store_kernel;
+    k[kTopkIndexScoreVerify] = (const void*)tq_sparse_index_score_verify_kernel;
+    k[kTopkIndexSelectVerify] = (const void*)tq_sparse_index_select_verify_kernel;
+    k[kTopkIndexMergeVerify] = (const void*)tq_sparse_index_merge_verify_kernel;
+    k[kTopkBuildUnionPages] = (const void*)tq_build_union_pages_kernel;
 }
 #endif

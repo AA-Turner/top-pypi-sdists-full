@@ -60,6 +60,11 @@ def _parse_response(
 
         return response_403
 
+    if response.status_code == 422:
+        response_422 = Error.from_dict(response.json())
+
+        return response_422
+
     if client.raise_on_unexpected_status:
         raise errors.UnexpectedStatus(response.status_code, response.content)
     else:
@@ -86,7 +91,8 @@ def sync_detailed(
     """Create a draft SMS or WhatsApp campaign to a list.
 
      Gated on `email_marketing.manage`. `channel: whatsapp` sends an approved template from the
-    organisation's own WhatsApp Business account (named "WhatsApp campaign" by default).
+    organisation's own WhatsApp Business account (named "WhatsApp campaign" by default). A `segment_id`
+    is a 422: segments narrow e-mail campaigns only.
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
@@ -122,7 +128,8 @@ def sync(
     """Create a draft SMS or WhatsApp campaign to a list.
 
      Gated on `email_marketing.manage`. `channel: whatsapp` sends an approved template from the
-    organisation's own WhatsApp Business account (named "WhatsApp campaign" by default).
+    organisation's own WhatsApp Business account (named "WhatsApp campaign" by default). A `segment_id`
+    is a 422: segments narrow e-mail campaigns only.
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
@@ -153,7 +160,8 @@ async def asyncio_detailed(
     """Create a draft SMS or WhatsApp campaign to a list.
 
      Gated on `email_marketing.manage`. `channel: whatsapp` sends an approved template from the
-    organisation's own WhatsApp Business account (named "WhatsApp campaign" by default).
+    organisation's own WhatsApp Business account (named "WhatsApp campaign" by default). A `segment_id`
+    is a 422: segments narrow e-mail campaigns only.
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
@@ -187,7 +195,8 @@ async def asyncio(
     """Create a draft SMS or WhatsApp campaign to a list.
 
      Gated on `email_marketing.manage`. `channel: whatsapp` sends an approved template from the
-    organisation's own WhatsApp Business account (named "WhatsApp campaign" by default).
+    organisation's own WhatsApp Business account (named "WhatsApp campaign" by default). A `segment_id`
+    is a 422: segments narrow e-mail campaigns only.
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:

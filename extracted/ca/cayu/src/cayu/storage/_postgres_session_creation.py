@@ -16,6 +16,7 @@ from cayu.events import Event
 from cayu.messages import Message
 from cayu.session_metadata import inherited_display_metadata
 from cayu.sessions import creation_fence
+from cayu.sessions._access_rules import _as_taken_session_id, _creation_is_scoped
 from cayu.sessions._checkpoint_preservation import (
     _checkpoint_transform_result_preserving_completion_result_event_publications,
     _copy_checkpoint_for_transform,
@@ -37,6 +38,7 @@ from cayu.sessions._runtime_publication import (
     _prepare_initial_session_operation_records,
 )
 from cayu.sessions.creation import session_invocation_for_run_request, session_metadata_for_creation
+from cayu.sessions.fork_overlays import fork_lineage_owner
 from cayu.sessions.forks import (
     FORK_TRANSCRIPT_VALIDATION_ERROR,
     ForkCheckpointAuthorityDecoder,
@@ -44,6 +46,7 @@ from cayu.sessions.forks import (
     SessionForkActiveModelStageConflict,
     SessionForkProfileRelationship,
     _fork_cursor_out_of_range,
+    _max_forks_reached,
     _prepare_profiled_fork_checkpoint_result,
     _prepare_session_fork_request,
     _profiled_fork_authority_validation_error,
@@ -78,7 +81,9 @@ from cayu.storage import _postgres_event_delivery as event_delivery_ops
 from cayu.storage import _postgres_support as pg_support
 from cayu.storage import _postgres_transcript as transcript_ops
 from cayu.storage import _postgres_transcript_content as transcript_content
+from cayu.storage._postgres_session_queries import SQL_DIALECT
 from cayu.storage._postgres_transcript import AuthorityRegistrar, PostgresConnection
+from cayu.storage._session_store_sql import controller_fork_count_sql
 
 if TYPE_CHECKING:
     from cayu.sessions._invocation_configuration import InvocationConfiguration
@@ -134,7 +139,9 @@ async def create(
         try:
             async with conn.cursor() as cur:
                 await lock_closure_lineage(cur)
-                await require_available_closure_identity(cur, session_id)
+                scoped = _creation_is_scoped()
+                if not scoped:
+                    await require_available_closure_identity(cur, session_id)
                 await require_external_creation(conn, request)
                 from cayu.sessions._access_rules import (
                     _RECIPIENT_PROVENANCE_CAPABILITY,
@@ -212,6 +219,9 @@ async def create(
                     session,
                     operation_initializer,
                 )
+                if scoped:
+                    with _as_taken_session_id(session.id):
+                        await require_available_closure_identity(cur, session.id)
                 await cur.execute(
                     f"""
                         INSERT INTO cayu_sessions ({pg_support.SESSION_COLUMNS})
@@ -502,6 +512,7 @@ async def create_fork(
     events: list[Event] | None = None,
     checkpoint_authority_decoder: ForkCheckpointAuthorityDecoder | None = None,
     operation_initializer: SessionOperationInitializer | None = None,
+    max_controller_forks: int | None = None,
     ensure_ready: Callable[[], Awaitable[None]],
     store_now: Callable[[Any], Awaitable[datetime]],
     lock_closure_lineage: Callable[[Any], Awaitable[None]],
@@ -531,9 +542,11 @@ async def create_fork(
         try:
             async with conn.cursor() as cur:
                 await lock_closure_lineage(cur)
+                scoped = _creation_is_scoped()
+                if not scoped:
+                    await require_available_closure_identity(cur, fork.id)
                 for owner in await closure_owners(cur, (source_session_id,)):
                     _check_closure_lineage_owner(owner, (source_session_id,))
-                await require_available_closure_identity(cur, fork.id)
                 source_session = _validate_session_fork_source(
                     source_session=await load_for_update(cur, source_session_id),
                     source_session_id=source_session_id,
@@ -546,6 +559,14 @@ async def create_fork(
                 fork.metadata[RUN_LINEAGE_METADATA_KEY] = run_lineage_for_creation(source_session)
                 fork.metadata.update(run_marks_for_fork(source_session, fork.metadata))
                 fork.metadata.update(run_task_for_creation(source_session, None))
+                if max_controller_forks is not None and (
+                    controller := fork_lineage_owner(fork.metadata)
+                ):
+                    # The closure-lineage lock above orders every fork creation, so
+                    # this count includes each fork committed before this one.
+                    await cur.execute(controller_fork_count_sql(SQL_DIALECT), (controller,))
+                    if (await cur.fetchone())[0] >= max_controller_forks:
+                        raise _max_forks_reached(controller, max_controller_forks)
                 await cur.execute(
                     "SELECT 1 FROM cayu_session_operations "
                     "WHERE session_id = %s AND idempotency_key = %s",
@@ -685,6 +706,9 @@ async def create_fork(
                     operation_initializer,
                 )
 
+                if scoped:
+                    with _as_taken_session_id(fork.id):
+                        await require_available_closure_identity(cur, fork.id)
                 await cur.execute(
                     f"""
                         INSERT INTO cayu_sessions ({pg_support.SESSION_COLUMNS})

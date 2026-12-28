@@ -42,28 +42,45 @@ from .paginator import (
     GetNetworkResourceCountsPaginator,
     GetNetworkResourceRelationshipsPaginator,
     GetNetworkResourcesPaginator,
+    GetNetworkRoutesPaginator,
     GetNetworkTelemetryPaginator,
     GetSitesPaginator,
+    GetSseConnectRoutesPaginator,
     GetTransitGatewayConnectPeerAssociationsPaginator,
     GetTransitGatewayRegistrationsPaginator,
+    ListAttachmentNatConfigurationsPaginator,
     ListAttachmentRoutingPolicyAssociationsPaginator,
     ListAttachmentsPaginator,
     ListConnectPeersPaginator,
+    ListContextChangesPaginator,
+    ListContextsPaginator,
+    ListContextStoreAssociationsPaginator,
+    ListContextStoresPaginator,
+    ListCoreNetworkDryRunRoutesPaginator,
     ListCoreNetworkPolicyVersionsPaginator,
     ListCoreNetworkPrefixListAssociationsPaginator,
     ListCoreNetworkRoutingInformationPaginator,
     ListCoreNetworksPaginator,
+    ListNetworkScopePrincipalsPaginator,
+    ListNetworkScopesPaginator,
     ListPeeringsPaginator,
+    ListSseConnectsPaginator,
+    ListSseConnectTransitGatewayAttachmentsPaginator,
+    ListSSERegionsPaginator,
 )
 from .type_defs import (
     AcceptAttachmentRequestTypeDef,
     AcceptAttachmentResponseTypeDef,
     AssociateConnectPeerRequestTypeDef,
     AssociateConnectPeerResponseTypeDef,
+    AssociateContextStoreRequestTypeDef,
+    AssociateContextStoreResponseTypeDef,
     AssociateCustomerGatewayRequestTypeDef,
     AssociateCustomerGatewayResponseTypeDef,
     AssociateLinkRequestTypeDef,
     AssociateLinkResponseTypeDef,
+    AssociateNetworkScopePrincipalRequestTypeDef,
+    AssociateNetworkScopePrincipalResponseTypeDef,
     AssociateTransitGatewayConnectPeerRequestTypeDef,
     AssociateTransitGatewayConnectPeerResponseTypeDef,
     CreateConnectAttachmentRequestTypeDef,
@@ -72,6 +89,8 @@ from .type_defs import (
     CreateConnectionResponseTypeDef,
     CreateConnectPeerRequestTypeDef,
     CreateConnectPeerResponseTypeDef,
+    CreateContextStoreRequestTypeDef,
+    CreateContextStoreResponseTypeDef,
     CreateCoreNetworkPrefixListAssociationRequestTypeDef,
     CreateCoreNetworkPrefixListAssociationResponseTypeDef,
     CreateCoreNetworkRequestTypeDef,
@@ -84,10 +103,18 @@ from .type_defs import (
     CreateGlobalNetworkResponseTypeDef,
     CreateLinkRequestTypeDef,
     CreateLinkResponseTypeDef,
+    CreateNetworkScopeRequestTypeDef,
+    CreateNetworkScopeResponseTypeDef,
     CreateSiteRequestTypeDef,
     CreateSiteResponseTypeDef,
     CreateSiteToSiteVpnAttachmentRequestTypeDef,
     CreateSiteToSiteVpnAttachmentResponseTypeDef,
+    CreateSseConnectAttachmentRequestTypeDef,
+    CreateSseConnectAttachmentResponseTypeDef,
+    CreateSseConnectRequestTypeDef,
+    CreateSseConnectResponseTypeDef,
+    CreateSseConnectTransitGatewayAttachmentRequestTypeDef,
+    CreateSseConnectTransitGatewayAttachmentResponseTypeDef,
     CreateTransitGatewayPeeringRequestTypeDef,
     CreateTransitGatewayPeeringResponseTypeDef,
     CreateTransitGatewayRouteTableAttachmentRequestTypeDef,
@@ -100,6 +127,8 @@ from .type_defs import (
     DeleteConnectionResponseTypeDef,
     DeleteConnectPeerRequestTypeDef,
     DeleteConnectPeerResponseTypeDef,
+    DeleteContextStoreRequestTypeDef,
+    DeleteContextStoreResponseTypeDef,
     DeleteCoreNetworkPolicyVersionRequestTypeDef,
     DeleteCoreNetworkPolicyVersionResponseTypeDef,
     DeleteCoreNetworkPrefixListAssociationRequestTypeDef,
@@ -112,21 +141,31 @@ from .type_defs import (
     DeleteGlobalNetworkResponseTypeDef,
     DeleteLinkRequestTypeDef,
     DeleteLinkResponseTypeDef,
+    DeleteNetworkScopeRequestTypeDef,
+    DeleteNetworkScopeResponseTypeDef,
     DeletePeeringRequestTypeDef,
     DeletePeeringResponseTypeDef,
     DeleteResourcePolicyRequestTypeDef,
     DeleteSiteRequestTypeDef,
     DeleteSiteResponseTypeDef,
+    DeleteSseConnectRequestTypeDef,
+    DeleteSseConnectResponseTypeDef,
+    DeleteSseConnectTransitGatewayAttachmentRequestTypeDef,
+    DeleteSseConnectTransitGatewayAttachmentResponseTypeDef,
     DeregisterTransitGatewayRequestTypeDef,
     DeregisterTransitGatewayResponseTypeDef,
     DescribeGlobalNetworksRequestTypeDef,
     DescribeGlobalNetworksResponseTypeDef,
     DisassociateConnectPeerRequestTypeDef,
     DisassociateConnectPeerResponseTypeDef,
+    DisassociateContextStoreRequestTypeDef,
+    DisassociateContextStoreResponseTypeDef,
     DisassociateCustomerGatewayRequestTypeDef,
     DisassociateCustomerGatewayResponseTypeDef,
     DisassociateLinkRequestTypeDef,
     DisassociateLinkResponseTypeDef,
+    DisassociateNetworkScopePrincipalRequestTypeDef,
+    DisassociateNetworkScopePrincipalResponseTypeDef,
     DisassociateTransitGatewayConnectPeerRequestTypeDef,
     DisassociateTransitGatewayConnectPeerResponseTypeDef,
     ExecuteCoreNetworkChangeSetRequestTypeDef,
@@ -138,6 +177,12 @@ from .type_defs import (
     GetConnectPeerAssociationsResponseTypeDef,
     GetConnectPeerRequestTypeDef,
     GetConnectPeerResponseTypeDef,
+    GetContextStoreAssociationRequestTypeDef,
+    GetContextStoreAssociationResponseTypeDef,
+    GetContextStoreRequestTypeDef,
+    GetContextStoreResponseTypeDef,
+    GetContextVersionRequestTypeDef,
+    GetContextVersionResponseTypeDef,
     GetCoreNetworkChangeEventsRequestTypeDef,
     GetCoreNetworkChangeEventsResponseTypeDef,
     GetCoreNetworkChangeSetRequestTypeDef,
@@ -164,6 +209,8 @@ from .type_defs import (
     GetNetworkResourcesResponseTypeDef,
     GetNetworkRoutesRequestTypeDef,
     GetNetworkRoutesResponseTypeDef,
+    GetNetworkScopeRequestTypeDef,
+    GetNetworkScopeResponseTypeDef,
     GetNetworkTelemetryRequestTypeDef,
     GetNetworkTelemetryResponseTypeDef,
     GetResourcePolicyRequestTypeDef,
@@ -174,6 +221,14 @@ from .type_defs import (
     GetSitesResponseTypeDef,
     GetSiteToSiteVpnAttachmentRequestTypeDef,
     GetSiteToSiteVpnAttachmentResponseTypeDef,
+    GetSseConnectAttachmentRequestTypeDef,
+    GetSseConnectAttachmentResponseTypeDef,
+    GetSseConnectRequestTypeDef,
+    GetSseConnectResponseTypeDef,
+    GetSseConnectRoutesRequestTypeDef,
+    GetSseConnectRoutesResponseTypeDef,
+    GetSseConnectTransitGatewayAttachmentRequestTypeDef,
+    GetSseConnectTransitGatewayAttachmentResponseTypeDef,
     GetTransitGatewayConnectPeerAssociationsRequestTypeDef,
     GetTransitGatewayConnectPeerAssociationsResponseTypeDef,
     GetTransitGatewayPeeringRequestTypeDef,
@@ -184,12 +239,24 @@ from .type_defs import (
     GetTransitGatewayRouteTableAttachmentResponseTypeDef,
     GetVpcAttachmentRequestTypeDef,
     GetVpcAttachmentResponseTypeDef,
+    ListAttachmentNatConfigurationsRequestTypeDef,
+    ListAttachmentNatConfigurationsResponseTypeDef,
     ListAttachmentRoutingPolicyAssociationsRequestTypeDef,
     ListAttachmentRoutingPolicyAssociationsResponseTypeDef,
     ListAttachmentsRequestTypeDef,
     ListAttachmentsResponseTypeDef,
     ListConnectPeersRequestTypeDef,
     ListConnectPeersResponseTypeDef,
+    ListContextChangesRequestTypeDef,
+    ListContextChangesResponseTypeDef,
+    ListContextsRequestTypeDef,
+    ListContextsResponseTypeDef,
+    ListContextStoreAssociationsRequestTypeDef,
+    ListContextStoreAssociationsResponseTypeDef,
+    ListContextStoresRequestTypeDef,
+    ListContextStoresResponseTypeDef,
+    ListCoreNetworkDryRunRoutesRequestTypeDef,
+    ListCoreNetworkDryRunRoutesResponseTypeDef,
     ListCoreNetworkPolicyVersionsRequestTypeDef,
     ListCoreNetworkPolicyVersionsResponseTypeDef,
     ListCoreNetworkPrefixListAssociationsRequestTypeDef,
@@ -198,10 +265,20 @@ from .type_defs import (
     ListCoreNetworkRoutingInformationResponseTypeDef,
     ListCoreNetworksRequestTypeDef,
     ListCoreNetworksResponseTypeDef,
+    ListNetworkScopePrincipalsRequestTypeDef,
+    ListNetworkScopePrincipalsResponseTypeDef,
+    ListNetworkScopesRequestTypeDef,
+    ListNetworkScopesResponseTypeDef,
     ListOrganizationServiceAccessStatusRequestTypeDef,
     ListOrganizationServiceAccessStatusResponseTypeDef,
     ListPeeringsRequestTypeDef,
     ListPeeringsResponseTypeDef,
+    ListSseConnectsRequestTypeDef,
+    ListSseConnectsResponseTypeDef,
+    ListSseConnectTransitGatewayAttachmentsRequestTypeDef,
+    ListSseConnectTransitGatewayAttachmentsResponseTypeDef,
+    ListSSERegionsRequestTypeDef,
+    ListSSERegionsResponseTypeDef,
     ListTagsForResourceRequestTypeDef,
     ListTagsForResourceResponseTypeDef,
     PutAttachmentRoutingPolicyLabelRequestTypeDef,
@@ -217,14 +294,20 @@ from .type_defs import (
     RemoveAttachmentRoutingPolicyLabelResponseTypeDef,
     RestoreCoreNetworkPolicyVersionRequestTypeDef,
     RestoreCoreNetworkPolicyVersionResponseTypeDef,
+    StartCoreNetworkPolicyDryRunRequestTypeDef,
+    StartCoreNetworkPolicyDryRunResponseTypeDef,
     StartOrganizationServiceAccessUpdateRequestTypeDef,
     StartOrganizationServiceAccessUpdateResponseTypeDef,
     StartRouteAnalysisRequestTypeDef,
     StartRouteAnalysisResponseTypeDef,
     TagResourceRequestTypeDef,
     UntagResourceRequestTypeDef,
+    UpdateAttachmentNatConfigurationRequestTypeDef,
+    UpdateAttachmentNatConfigurationResponseTypeDef,
     UpdateConnectionRequestTypeDef,
     UpdateConnectionResponseTypeDef,
+    UpdateContextStoreRequestTypeDef,
+    UpdateContextStoreResponseTypeDef,
     UpdateCoreNetworkRequestTypeDef,
     UpdateCoreNetworkResponseTypeDef,
     UpdateDeviceRequestTypeDef,
@@ -237,8 +320,12 @@ from .type_defs import (
     UpdateLinkResponseTypeDef,
     UpdateNetworkResourceMetadataRequestTypeDef,
     UpdateNetworkResourceMetadataResponseTypeDef,
+    UpdateNetworkScopeRequestTypeDef,
+    UpdateNetworkScopeResponseTypeDef,
     UpdateSiteRequestTypeDef,
     UpdateSiteResponseTypeDef,
+    UpdateSseConnectRequestTypeDef,
+    UpdateSseConnectResponseTypeDef,
     UpdateVpcAttachmentRequestTypeDef,
     UpdateVpcAttachmentResponseTypeDef,
 )
@@ -255,6 +342,7 @@ class Exceptions(BaseClientExceptions):
     ClientError: type[BotocoreClientError]
     ConflictException: type[BotocoreClientError]
     CoreNetworkPolicyException: type[BotocoreClientError]
+    DryRunOperation: type[BotocoreClientError]
     InternalServerException: type[BotocoreClientError]
     ResourceNotFoundException: type[BotocoreClientError]
     ServiceQuotaExceededException: type[BotocoreClientError]
@@ -317,6 +405,16 @@ class NetworkManagerClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_networkmanager/client/#associate_connect_peer)
         """
 
+    async def associate_context_store(
+        self, **kwargs: Unpack[AssociateContextStoreRequestTypeDef]
+    ) -> AssociateContextStoreResponseTypeDef:
+        """
+        Associates a transit gateway with a context store.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/client/associate_context_store.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_networkmanager/client/#associate_context_store)
+        """
+
     async def associate_customer_gateway(
         self, **kwargs: Unpack[AssociateCustomerGatewayRequestTypeDef]
     ) -> AssociateCustomerGatewayResponseTypeDef:
@@ -335,6 +433,16 @@ class NetworkManagerClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/client/associate_link.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_networkmanager/client/#associate_link)
+        """
+
+    async def associate_network_scope_principal(
+        self, **kwargs: Unpack[AssociateNetworkScopePrincipalRequestTypeDef]
+    ) -> AssociateNetworkScopePrincipalResponseTypeDef:
+        """
+        Associates an AWS account with a network scope as a principal.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/client/associate_network_scope_principal.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_networkmanager/client/#associate_network_scope_principal)
         """
 
     async def associate_transit_gateway_connect_peer(
@@ -378,6 +486,16 @@ class NetworkManagerClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/client/create_connection.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_networkmanager/client/#create_connection)
+        """
+
+    async def create_context_store(
+        self, **kwargs: Unpack[CreateContextStoreRequestTypeDef]
+    ) -> CreateContextStoreResponseTypeDef:
+        """
+        Creates a context store in a global network.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/client/create_context_store.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_networkmanager/client/#create_context_store)
         """
 
     async def create_core_network(
@@ -442,6 +560,16 @@ class NetworkManagerClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_networkmanager/client/#create_link)
         """
 
+    async def create_network_scope(
+        self, **kwargs: Unpack[CreateNetworkScopeRequestTypeDef]
+    ) -> CreateNetworkScopeResponseTypeDef:
+        """
+        Creates a network scope for AWS Ops Agent for networking.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/client/create_network_scope.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_networkmanager/client/#create_network_scope)
+        """
+
     async def create_site(
         self, **kwargs: Unpack[CreateSiteRequestTypeDef]
     ) -> CreateSiteResponseTypeDef:
@@ -461,6 +589,36 @@ class NetworkManagerClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/client/create_site_to_site_vpn_attachment.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_networkmanager/client/#create_site_to_site_vpn_attachment)
+        """
+
+    async def create_sse_connect(
+        self, **kwargs: Unpack[CreateSseConnectRequestTypeDef]
+    ) -> CreateSseConnectResponseTypeDef:
+        """
+        Creates an Amazon VPC SSE connect (SSE connect).
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/client/create_sse_connect.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_networkmanager/client/#create_sse_connect)
+        """
+
+    async def create_sse_connect_attachment(
+        self, **kwargs: Unpack[CreateSseConnectAttachmentRequestTypeDef]
+    ) -> CreateSseConnectAttachmentResponseTypeDef:
+        """
+        Creates an attachment between an SSE connect and a Cloud WAN core network.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/client/create_sse_connect_attachment.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_networkmanager/client/#create_sse_connect_attachment)
+        """
+
+    async def create_sse_connect_transit_gateway_attachment(
+        self, **kwargs: Unpack[CreateSseConnectTransitGatewayAttachmentRequestTypeDef]
+    ) -> CreateSseConnectTransitGatewayAttachmentResponseTypeDef:
+        """
+        Creates an attachment between an SSE connect and a transit gateway.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/client/create_sse_connect_transit_gateway_attachment.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_networkmanager/client/#create_sse_connect_transit_gateway_attachment)
         """
 
     async def create_transit_gateway_peering(
@@ -523,6 +681,16 @@ class NetworkManagerClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_networkmanager/client/#delete_connection)
         """
 
+    async def delete_context_store(
+        self, **kwargs: Unpack[DeleteContextStoreRequestTypeDef]
+    ) -> DeleteContextStoreResponseTypeDef:
+        """
+        Deletes a context store.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/client/delete_context_store.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_networkmanager/client/#delete_context_store)
+        """
+
     async def delete_core_network(
         self, **kwargs: Unpack[DeleteCoreNetworkRequestTypeDef]
     ) -> DeleteCoreNetworkResponseTypeDef:
@@ -583,6 +751,16 @@ class NetworkManagerClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_networkmanager/client/#delete_link)
         """
 
+    async def delete_network_scope(
+        self, **kwargs: Unpack[DeleteNetworkScopeRequestTypeDef]
+    ) -> DeleteNetworkScopeResponseTypeDef:
+        """
+        Deletes a network scope.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/client/delete_network_scope.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_networkmanager/client/#delete_network_scope)
+        """
+
     async def delete_peering(
         self, **kwargs: Unpack[DeletePeeringRequestTypeDef]
     ) -> DeletePeeringResponseTypeDef:
@@ -611,6 +789,26 @@ class NetworkManagerClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/client/delete_site.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_networkmanager/client/#delete_site)
+        """
+
+    async def delete_sse_connect(
+        self, **kwargs: Unpack[DeleteSseConnectRequestTypeDef]
+    ) -> DeleteSseConnectResponseTypeDef:
+        """
+        Deletes an SSE connect.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/client/delete_sse_connect.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_networkmanager/client/#delete_sse_connect)
+        """
+
+    async def delete_sse_connect_transit_gateway_attachment(
+        self, **kwargs: Unpack[DeleteSseConnectTransitGatewayAttachmentRequestTypeDef]
+    ) -> DeleteSseConnectTransitGatewayAttachmentResponseTypeDef:
+        """
+        Deletes an SSE connect transit gateway attachment.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/client/delete_sse_connect_transit_gateway_attachment.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_networkmanager/client/#delete_sse_connect_transit_gateway_attachment)
         """
 
     async def deregister_transit_gateway(
@@ -643,6 +841,16 @@ class NetworkManagerClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_networkmanager/client/#disassociate_connect_peer)
         """
 
+    async def disassociate_context_store(
+        self, **kwargs: Unpack[DisassociateContextStoreRequestTypeDef]
+    ) -> DisassociateContextStoreResponseTypeDef:
+        """
+        Disassociates a transit gateway from a context store.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/client/disassociate_context_store.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_networkmanager/client/#disassociate_context_store)
+        """
+
     async def disassociate_customer_gateway(
         self, **kwargs: Unpack[DisassociateCustomerGatewayRequestTypeDef]
     ) -> DisassociateCustomerGatewayResponseTypeDef:
@@ -661,6 +869,16 @@ class NetworkManagerClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/client/disassociate_link.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_networkmanager/client/#disassociate_link)
+        """
+
+    async def disassociate_network_scope_principal(
+        self, **kwargs: Unpack[DisassociateNetworkScopePrincipalRequestTypeDef]
+    ) -> DisassociateNetworkScopePrincipalResponseTypeDef:
+        """
+        Disassociates a principal from a network scope.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/client/disassociate_network_scope_principal.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_networkmanager/client/#disassociate_network_scope_principal)
         """
 
     async def disassociate_transit_gateway_connect_peer(
@@ -721,6 +939,37 @@ class NetworkManagerClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/client/get_connections.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_networkmanager/client/#get_connections)
+        """
+
+    async def get_context_store(
+        self, **kwargs: Unpack[GetContextStoreRequestTypeDef]
+    ) -> GetContextStoreResponseTypeDef:
+        """
+        Returns information about a context store.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/client/get_context_store.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_networkmanager/client/#get_context_store)
+        """
+
+    async def get_context_store_association(
+        self, **kwargs: Unpack[GetContextStoreAssociationRequestTypeDef]
+    ) -> GetContextStoreAssociationResponseTypeDef:
+        """
+        Returns information about the association between a context store and a transit
+        gateway.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/client/get_context_store_association.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_networkmanager/client/#get_context_store_association)
+        """
+
+    async def get_context_version(
+        self, **kwargs: Unpack[GetContextVersionRequestTypeDef]
+    ) -> GetContextVersionResponseTypeDef:
+        """
+        Returns the current version of the context entries of a context store.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/client/get_context_version.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_networkmanager/client/#get_context_version)
         """
 
     async def get_core_network(
@@ -855,6 +1104,16 @@ class NetworkManagerClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_networkmanager/client/#get_network_routes)
         """
 
+    async def get_network_scope(
+        self, **kwargs: Unpack[GetNetworkScopeRequestTypeDef]
+    ) -> GetNetworkScopeResponseTypeDef:
+        """
+        Returns information about a network scope.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/client/get_network_scope.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_networkmanager/client/#get_network_scope)
+        """
+
     async def get_network_telemetry(
         self, **kwargs: Unpack[GetNetworkTelemetryRequestTypeDef]
     ) -> GetNetworkTelemetryResponseTypeDef:
@@ -901,6 +1160,49 @@ class NetworkManagerClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/client/get_sites.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_networkmanager/client/#get_sites)
+        """
+
+    async def get_sse_connect(
+        self, **kwargs: Unpack[GetSseConnectRequestTypeDef]
+    ) -> GetSseConnectResponseTypeDef:
+        """
+        Returns information about an SSE connect, including its state, link status,
+        Regions, and peer health.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/client/get_sse_connect.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_networkmanager/client/#get_sse_connect)
+        """
+
+    async def get_sse_connect_attachment(
+        self, **kwargs: Unpack[GetSseConnectAttachmentRequestTypeDef]
+    ) -> GetSseConnectAttachmentResponseTypeDef:
+        """
+        Returns information about an attachment between an SSE connect and a Cloud WAN
+        core network.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/client/get_sse_connect_attachment.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_networkmanager/client/#get_sse_connect_attachment)
+        """
+
+    async def get_sse_connect_routes(
+        self, **kwargs: Unpack[GetSseConnectRoutesRequestTypeDef]
+    ) -> GetSseConnectRoutesResponseTypeDef:
+        """
+        Lists the routes of an SSE connect in a Region.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/client/get_sse_connect_routes.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_networkmanager/client/#get_sse_connect_routes)
+        """
+
+    async def get_sse_connect_transit_gateway_attachment(
+        self, **kwargs: Unpack[GetSseConnectTransitGatewayAttachmentRequestTypeDef]
+    ) -> GetSseConnectTransitGatewayAttachmentResponseTypeDef:
+        """
+        Returns information about an SSE connect transit gateway attachment, including
+        the ID of the underlying transit gateway attachment.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/client/get_sse_connect_transit_gateway_attachment.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_networkmanager/client/#get_sse_connect_transit_gateway_attachment)
         """
 
     async def get_transit_gateway_connect_peer_associations(
@@ -955,6 +1257,16 @@ class NetworkManagerClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_networkmanager/client/#get_vpc_attachment)
         """
 
+    async def list_attachment_nat_configurations(
+        self, **kwargs: Unpack[ListAttachmentNatConfigurationsRequestTypeDef]
+    ) -> ListAttachmentNatConfigurationsResponseTypeDef:
+        """
+        Returns the NAT configurations of core network attachments.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/client/list_attachment_nat_configurations.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_networkmanager/client/#list_attachment_nat_configurations)
+        """
+
     async def list_attachment_routing_policy_associations(
         self, **kwargs: Unpack[ListAttachmentRoutingPolicyAssociationsRequestTypeDef]
     ) -> ListAttachmentRoutingPolicyAssociationsResponseTypeDef:
@@ -983,6 +1295,59 @@ class NetworkManagerClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/client/list_connect_peers.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_networkmanager/client/#list_connect_peers)
+        """
+
+    async def list_context_changes(
+        self, **kwargs: Unpack[ListContextChangesRequestTypeDef]
+    ) -> ListContextChangesResponseTypeDef:
+        """
+        Returns the context entries that were added to or removed from a context store
+        after the specified version.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/client/list_context_changes.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_networkmanager/client/#list_context_changes)
+        """
+
+    async def list_context_store_associations(
+        self, **kwargs: Unpack[ListContextStoreAssociationsRequestTypeDef]
+    ) -> ListContextStoreAssociationsResponseTypeDef:
+        """
+        Returns the transit gateway associations of a context store.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/client/list_context_store_associations.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_networkmanager/client/#list_context_store_associations)
+        """
+
+    async def list_context_stores(
+        self, **kwargs: Unpack[ListContextStoresRequestTypeDef]
+    ) -> ListContextStoresResponseTypeDef:
+        """
+        Returns the context stores in your account.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/client/list_context_stores.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_networkmanager/client/#list_context_stores)
+        """
+
+    async def list_contexts(
+        self, **kwargs: Unpack[ListContextsRequestTypeDef]
+    ) -> ListContextsResponseTypeDef:
+        """
+        Returns the context entries of a context store, and the version of the context
+        entries.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/client/list_contexts.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_networkmanager/client/#list_contexts)
+        """
+
+    async def list_core_network_dry_run_routes(
+        self, **kwargs: Unpack[ListCoreNetworkDryRunRoutesRequestTypeDef]
+    ) -> ListCoreNetworkDryRunRoutesResponseTypeDef:
+        """
+        Returns the routes that a core network policy version produces in a segment or
+        network function group at an edge location.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/client/list_core_network_dry_run_routes.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_networkmanager/client/#list_core_network_dry_run_routes)
         """
 
     async def list_core_network_policy_versions(
@@ -1026,6 +1391,26 @@ class NetworkManagerClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_networkmanager/client/#list_core_networks)
         """
 
+    async def list_network_scope_principals(
+        self, **kwargs: Unpack[ListNetworkScopePrincipalsRequestTypeDef]
+    ) -> ListNetworkScopePrincipalsResponseTypeDef:
+        """
+        Lists the principals associated with a network scope.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/client/list_network_scope_principals.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_networkmanager/client/#list_network_scope_principals)
+        """
+
+    async def list_network_scopes(
+        self, **kwargs: Unpack[ListNetworkScopesRequestTypeDef]
+    ) -> ListNetworkScopesResponseTypeDef:
+        """
+        Lists the network scopes owned by your AWS account in the current Region.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/client/list_network_scopes.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_networkmanager/client/#list_network_scopes)
+        """
+
     async def list_organization_service_access_status(
         self, **kwargs: Unpack[ListOrganizationServiceAccessStatusRequestTypeDef]
     ) -> ListOrganizationServiceAccessStatusResponseTypeDef:
@@ -1045,6 +1430,36 @@ class NetworkManagerClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/client/list_peerings.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_networkmanager/client/#list_peerings)
+        """
+
+    async def list_sse_regions(
+        self, **kwargs: Unpack[ListSSERegionsRequestTypeDef]
+    ) -> ListSSERegionsResponseTypeDef:
+        """
+        Lists the Regions where an SSE provider is available.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/client/list_sse_regions.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_networkmanager/client/#list_sse_regions)
+        """
+
+    async def list_sse_connect_transit_gateway_attachments(
+        self, **kwargs: Unpack[ListSseConnectTransitGatewayAttachmentsRequestTypeDef]
+    ) -> ListSseConnectTransitGatewayAttachmentsResponseTypeDef:
+        """
+        Lists the SSE connect transit gateway attachments in your account.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/client/list_sse_connect_transit_gateway_attachments.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_networkmanager/client/#list_sse_connect_transit_gateway_attachments)
+        """
+
+    async def list_sse_connects(
+        self, **kwargs: Unpack[ListSseConnectsRequestTypeDef]
+    ) -> ListSseConnectsResponseTypeDef:
+        """
+        Lists the SSE connects in your account.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/client/list_sse_connects.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_networkmanager/client/#list_sse_connects)
         """
 
     async def list_tags_for_resource(
@@ -1128,6 +1543,16 @@ class NetworkManagerClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_networkmanager/client/#restore_core_network_policy_version)
         """
 
+    async def start_core_network_policy_dry_run(
+        self, **kwargs: Unpack[StartCoreNetworkPolicyDryRunRequestTypeDef]
+    ) -> StartCoreNetworkPolicyDryRunResponseTypeDef:
+        """
+        Starts a dry run of a core network policy version.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/client/start_core_network_policy_dry_run.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_networkmanager/client/#start_core_network_policy_dry_run)
+        """
+
     async def start_organization_service_access_update(
         self, **kwargs: Unpack[StartOrganizationServiceAccessUpdateRequestTypeDef]
     ) -> StartOrganizationServiceAccessUpdateResponseTypeDef:
@@ -1164,6 +1589,16 @@ class NetworkManagerClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_networkmanager/client/#untag_resource)
         """
 
+    async def update_attachment_nat_configuration(
+        self, **kwargs: Unpack[UpdateAttachmentNatConfigurationRequestTypeDef]
+    ) -> UpdateAttachmentNatConfigurationResponseTypeDef:
+        """
+        Updates the NAT configuration of a core network attachment.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/client/update_attachment_nat_configuration.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_networkmanager/client/#update_attachment_nat_configuration)
+        """
+
     async def update_connection(
         self, **kwargs: Unpack[UpdateConnectionRequestTypeDef]
     ) -> UpdateConnectionResponseTypeDef:
@@ -1172,6 +1607,16 @@ class NetworkManagerClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/client/update_connection.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_networkmanager/client/#update_connection)
+        """
+
+    async def update_context_store(
+        self, **kwargs: Unpack[UpdateContextStoreRequestTypeDef]
+    ) -> UpdateContextStoreResponseTypeDef:
+        """
+        Updates the description of a context store.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/client/update_context_store.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_networkmanager/client/#update_context_store)
         """
 
     async def update_core_network(
@@ -1235,6 +1680,16 @@ class NetworkManagerClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_networkmanager/client/#update_network_resource_metadata)
         """
 
+    async def update_network_scope(
+        self, **kwargs: Unpack[UpdateNetworkScopeRequestTypeDef]
+    ) -> UpdateNetworkScopeResponseTypeDef:
+        """
+        Updates the name or the Regions of a network scope.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/client/update_network_scope.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_networkmanager/client/#update_network_scope)
+        """
+
     async def update_site(
         self, **kwargs: Unpack[UpdateSiteRequestTypeDef]
     ) -> UpdateSiteResponseTypeDef:
@@ -1243,6 +1698,16 @@ class NetworkManagerClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/client/update_site.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_networkmanager/client/#update_site)
+        """
+
+    async def update_sse_connect(
+        self, **kwargs: Unpack[UpdateSseConnectRequestTypeDef]
+    ) -> UpdateSseConnectResponseTypeDef:
+        """
+        Updates the description or the Regions of an SSE connect.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/client/update_sse_connect.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_networkmanager/client/#update_sse_connect)
         """
 
     async def update_vpc_attachment(
@@ -1389,6 +1854,17 @@ class NetworkManagerClient(AioBaseClient):
 
     @overload  # type: ignore[override]
     def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["get_network_routes"]
+    ) -> GetNetworkRoutesPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_networkmanager/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
         self, operation_name: Literal["get_network_telemetry"]
     ) -> GetNetworkTelemetryPaginator:
         """
@@ -1411,6 +1887,17 @@ class NetworkManagerClient(AioBaseClient):
 
     @overload  # type: ignore[override]
     def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["get_sse_connect_routes"]
+    ) -> GetSseConnectRoutesPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_networkmanager/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
         self, operation_name: Literal["get_transit_gateway_connect_peer_associations"]
     ) -> GetTransitGatewayConnectPeerAssociationsPaginator:
         """
@@ -1424,6 +1911,17 @@ class NetworkManagerClient(AioBaseClient):
     def get_paginator(  # type: ignore[override]
         self, operation_name: Literal["get_transit_gateway_registrations"]
     ) -> GetTransitGatewayRegistrationsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_networkmanager/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_attachment_nat_configurations"]
+    ) -> ListAttachmentNatConfigurationsPaginator:
         """
         Create a paginator for an operation.
 
@@ -1457,6 +1955,61 @@ class NetworkManagerClient(AioBaseClient):
     def get_paginator(  # type: ignore[override]
         self, operation_name: Literal["list_connect_peers"]
     ) -> ListConnectPeersPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_networkmanager/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_context_changes"]
+    ) -> ListContextChangesPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_networkmanager/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_context_store_associations"]
+    ) -> ListContextStoreAssociationsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_networkmanager/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_context_stores"]
+    ) -> ListContextStoresPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_networkmanager/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_contexts"]
+    ) -> ListContextsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_networkmanager/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_core_network_dry_run_routes"]
+    ) -> ListCoreNetworkDryRunRoutesPaginator:
         """
         Create a paginator for an operation.
 
@@ -1510,8 +2063,63 @@ class NetworkManagerClient(AioBaseClient):
 
     @overload  # type: ignore[override]
     def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_network_scope_principals"]
+    ) -> ListNetworkScopePrincipalsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_networkmanager/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_network_scopes"]
+    ) -> ListNetworkScopesPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_networkmanager/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
         self, operation_name: Literal["list_peerings"]
     ) -> ListPeeringsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_networkmanager/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_sse_regions"]
+    ) -> ListSSERegionsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_networkmanager/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_sse_connect_transit_gateway_attachments"]
+    ) -> ListSseConnectTransitGatewayAttachmentsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_networkmanager/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_sse_connects"]
+    ) -> ListSseConnectsPaginator:
         """
         Create a paginator for an operation.
 

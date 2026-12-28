@@ -13,8 +13,6 @@ from ....shared.reads.search_contract import EntityType
 from probe.mcp.tools.shaping.shaping import _fit
 from probe.mcp.tools.view import _Req, _ViewData
 
-#: What a team without decisions is told: one plain line, never an error a reader retries.
-DECISIONS_OFF_NOTE = "Decisions are not on for this team: there are none to read."
 #: Rows one route read asks for (the routes' own cap); a view call reads one route page.
 _DECISIONS_PAGE = 500
 #: The filters `view_options` passes to the route as given; the server reads the dates and the words.
@@ -188,10 +186,7 @@ class DecisionsViewsMixin:
 
     def _list_decisions(self, request: _Req, **scope: Any) -> _ViewData:
         """One route page, oldest first, walked by offset; the next page from the route's cursor (`more_beyond`:
-        narrow with `since` / `until` / `words`). A re-read of a first page sends the window it resolved. A team
-        without decisions answers one plain line, not an error."""
-        from ....sdk.client import is_decisions_off
-
+        narrow with `since` / `until` / `words`). A re-read of a first page sends the window it resolved."""
         filters = read_view_filters(request.filters or {})
         scope_id = scope.pop("scope_id", None)
         cursor, window = _read_page_position(request.after)
@@ -205,12 +200,7 @@ class DecisionsViewsMixin:
             window = saved[0]
         if window:
             filters = {**{name: value for name, value in filters.items() if name not in _WINDOW_NAMES}, **window}
-        try:
-            page = self.source.fetch_decisions(scope_id, cursor=cursor, limit=_DECISIONS_PAGE, **scope, **filters)
-        except errors.RosError as exc:
-            if not is_decisions_off(exc):
-                raise
-            return _ViewData(payload={"note": DECISIONS_OFF_NOTE}, rows=[], rows_key="decisions")
+        page = self.source.fetch_decisions(scope_id, cursor=cursor, limit=_DECISIONS_PAGE, **scope, **filters)
         rows = [build_decision_row(row) for row in page.decisions if isinstance(row, dict)]
         # The server's cursors are bound to the dates as sent: every page after this one sends this page's.
         next_page_after = _make_page_position(page.next_cursor, window) if page.next_cursor else None

@@ -5,9 +5,14 @@ from __future__ import annotations
 
 import asyncio
 
-import typer
-
-from dreamscale.doctor import CheckResult, format_check, format_overall
+from dreamscale.doctor import (
+    CheckResult,
+    DoctorReporter,
+    doctor_step,
+    format_overall,
+    record_check,
+    record_checks,
+)
 
 from .camera_sources import CameraReaders
 from .rig_doctor import camera_checks, check_camera_imports
@@ -102,33 +107,34 @@ async def inspect_xarm7(
 ):
     from dreamscale.embodiments import XARM7, RoleMismatch
 
-    results = []
+    results: list[CheckResult] = []
     try:
         config = load_config(config_path).validate(complete=True)
-        results.append(CheckResult("rig file", "pass", str(config_path)))
+        record_check(results, CheckResult("rig file", "pass", str(config_path)))
     except Exception as exc:
-        results.append(CheckResult("rig file", "fail", f"{exc} Run {SETUP}."))
+        record_check(results, CheckResult("rig file", "fail", f"{exc} Run {SETUP}."))
         config = None
     if config is not None:
         for name in ARMS:
             arm = config.arms[name]
-            results += arm_checks(
-                config, name, await asyncio.to_thread(arm_probe, arm.host, arm.gripper)
-            )
+            with doctor_step(f"Probing {name} arm at {arm.host}…"):
+                probed = await asyncio.to_thread(arm_probe, arm.host, arm.gripper)
+            record_checks(results, arm_checks(config, name, probed))
         try:
             roles = XARM7.roles_for(XARM7.deployment_models[0], config.roles)
         except RoleMismatch as exc:
-            results.append(CheckResult("cameras", "fail", str(exc)))
+            record_check(results, CheckResult("cameras", "fail", str(exc)))
             roles = ()
         if roles:
-            results += await asyncio.to_thread(
+            cameras = await asyncio.to_thread(
                 camera_checks, config, roles, readers_factory=readers_factory,
                 import_check=camera_import_check,
             )
+            record_checks(results, cameras)
             square = [role for role in roles
                       if (c := config.camera(role)).width * 9 != c.height * 16]
             if square:
-                results.append(CheckResult(
+                record_check(results, CheckResult(
                     "camera shape", "warn",
                     f"{', '.join(square)} not 16:9; models trained on 1280x720 recordings see "
                     "a different crop. Choose a 16:9 size in setup.",
@@ -139,11 +145,13 @@ async def inspect_xarm7(
 
         from .xarm7_runner import _runs_on_xarm7
 
-        results += await deployment_checks(
-            XARM7, model, _runs_on_xarm7, auth_config=auth_config,
-            control_factory=control_factory or ControlPlaneClient,
-        )
-    results.append(CheckResult(
+        with doctor_step(f"Checking deployment {model}…"):
+            dep = await deployment_checks(
+                XARM7, model, _runs_on_xarm7, auth_config=auth_config,
+                control_factory=control_factory or ControlPlaneClient,
+            )
+        record_checks(results, dep)
+    record_check(results, CheckResult(
         "physical validation", "skip",
         "Doctor never moves the arms. Confirm each camera's view in setup before running.",
     ))
@@ -151,13 +159,11 @@ async def inspect_xarm7(
 
 
 def run_xarm7_doctor(*, config_path=DEFAULT_CONFIG_PATH, model=None, print_fn=None):
-    color = print_fn is None
-    print_fn = print_fn or typer.echo
-    results = asyncio.run(inspect_xarm7(config_path=config_path, model=model))
-    for result in results:
-        print_fn(format_check(result, color=color))
-    print_fn("")
-    print_fn(format_overall(results, label="xArm 7", color=color))
+    with DoctorReporter(print_fn=print_fn) as reporter:
+        results = reporter.run_async(inspect_xarm7(config_path=config_path, model=model))
+        reporter.flush(results)
+        reporter.print_line("")
+        reporter.print_line(format_overall(results, label="xArm 7", color=reporter.color))
     if any(r.status == "fail" for r in results):
         raise RuntimeError(
             "xArm 7 checks need attention. Correct the reported items and rerun "

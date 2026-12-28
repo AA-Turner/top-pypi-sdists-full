@@ -93,13 +93,6 @@ fn walk_for_deps_dirs(
 // cook saved one plan and the consumer build computes a different inputs
 // hash but reuses the same target/.
 
-/// Env var to override the prepopulated-target restore guard. When set to a
-/// truthy value (anything other than "", "0", "false", "no", "off") the
-/// guard is bypassed and `rust-plan restore` runs even when the target tree
-/// already contains cargo fingerprints. Provided as an escape hatch for users
-/// who specifically want the old behavior.
-pub(crate) const SOLDR_FORCE_RESTORE_ENV_VAR: &str = "SOLDR_RUST_PLAN_FORCE_RESTORE";
-
 /// Hold the profile directory's cargo build lock (`<profile>/.cargo-lock`,
 /// the parent of `deps/`) for the length of a prune, or `None` when another
 /// cargo holds it (soldr#3442). A concurrent build's `.rmeta` has no `.rlib`
@@ -281,6 +274,11 @@ mod tests {
         assert_eq!(prune_orphan_rmetas_after_failed_build(root.path()), 0);
         assert!(rmeta.exists(), "a concurrent build's .rmeta must survive");
 
+        // Explicitly unlock before closing: under parallel `cargo test`, a
+        // sibling thread between `fork()` and `exec()` can transiently hold a
+        // duplicate FD to the same open file description, delaying `flock`
+        // release on `close()` alone (`soldr#5506`).
+        other_build.unlock().expect("other build releases the lock");
         drop(other_build);
         assert_eq!(prune_orphan_rmetas_after_failed_build(root.path()), 1);
         assert!(!rmeta.exists());

@@ -10,7 +10,6 @@
 //! the repair.
 
 use crate::core::toolchain_homes::{ToolchainEnv, ToolchainHomes};
-use crate::core::CommandEnvExt as _;
 use crate::core::SoldrError;
 use std::path::{Path, PathBuf};
 
@@ -137,6 +136,63 @@ pub(crate) fn repair_missing_std_libs(
     }
 }
 
+/// True when `toolchain_dir` is a symlink or a read-only lower-backed tree
+/// that Soldr must never uninstall/reinstall destructively.
+fn is_linked_or_lower_dir(toolchain_dir: &Path) -> bool {
+    std::fs::symlink_metadata(toolchain_dir).is_ok_and(|meta| meta.file_type().is_symlink())
+        || toolchain_dir
+            .join(crate::core::scope::LOWER_TOOLCHAIN_STAMP)
+            .is_file()
+}
+
+/// Like [`repair_missing_std_libs`], but when per-target `rust-std` repair
+/// leaves a managed, writable toolchain still missing standard-library files
+/// (e.g. a missing `manifest-rust-std-<triple>` that causes `component remove`
+/// to roll back and `target add` to report "up to date"), escalates once to
+/// `reinstall` and re-verifies (soldr#4841 / soldr#4892).
+pub(crate) fn repair_missing_std_libs_or_reinstall(
+    channel: &str,
+    toolchain_dir: &Path,
+    host: Option<&str>,
+    targets: &[String],
+    caller_selected_home: bool,
+    repair: &mut dyn FnMut(&str) -> Result<(), SoldrError>,
+    reinstall: &mut dyn FnMut() -> Result<(), SoldrError>,
+) -> Result<(), SoldrError> {
+    let err = match repair_missing_std_libs(
+        channel,
+        toolchain_dir,
+        host,
+        targets,
+        caller_selected_home,
+        repair,
+    ) {
+        Ok(()) => return Ok(()),
+        Err(err) => err,
+    };
+    if caller_selected_home || is_linked_or_lower_dir(toolchain_dir) {
+        return Err(err);
+    }
+    if !crate::core::quiet::diagnostics_suppressed() {
+        eprintln!(
+            "soldr: per-target rust-std repair did not restore {channel} ({err}); \
+             escalating to full managed toolchain reinstall (soldr#4841)"
+        );
+    }
+    reinstall()?;
+    let still_missing = missing_std_triples(toolchain_dir, host, targets);
+    if still_missing.is_empty() {
+        Ok(())
+    } else {
+        Err(SoldrError::Other(format!(
+            "toolchain {channel} is still missing standard-library files for {} after \
+             escalating to full toolchain reinstall under {}",
+            still_missing.join(", "),
+            toolchain_dir.display()
+        )))
+    }
+}
+
 fn missing_std_guidance(channel: &str, toolchain_dir: &Path, missing: &[String]) -> String {
     let manager = ["rust", "up"].concat();
     let commands = missing
@@ -198,26 +254,44 @@ pub(crate) fn verify_added_target_std(
     )
 }
 
-/// Reinstall `rust-std-<triple>` for `channel` in the Soldr-managed home.
-pub(crate) fn reinstall_rust_std(channel: &str, triple: &str) -> Result<(), SoldrError> {
+/// Reinstall `rust-std-<triple>` for `channel` in the home locked by `guard`.
+pub(crate) fn reinstall_rust_std(
+    guard: &crate::core::rustup_home_lock::RustupHomeGuard,
+    channel: &str,
+    triple: &str,
+) -> Result<(), SoldrError> {
     crate::core::forbid_toolchain_install_tripwire(&format!(
         "rustup target add {triple} --toolchain {channel}"
     ))?;
-    let mut remove = std::process::Command::new(crate::rustup_binary());
-    remove.args([
-        "component",
-        "remove",
-        "--toolchain",
-        channel,
-        &format!("rust-std-{triple}"),
-    ]);
+    let rustup = crate::rustup_binary();
+    let selector = crate::core::tools::rustup::ToolchainSelector::parse(channel).map_err(|e| {
+        SoldrError::InvalidConfiguration {
+            message: format!("invalid toolchain channel `{channel}`: {e}"),
+        }
+    })?;
+    let std_component = format!("rust-std-{triple}");
+    let component =
+        crate::core::tools::rustup::RustupComponent::parse(&std_component).map_err(|e| {
+            SoldrError::InvalidConfiguration {
+                message: format!("invalid rust-std component `{std_component}`: {e}"),
+            }
+        })?;
+    let mut remove = crate::core::tools::rustup::Rustup::new(&rustup).render_mutation(
+        guard,
+        None,
+        crate::core::tools::rustup::MutationRequest::ComponentRemove {
+            toolchain: selector,
+            component,
+        },
+    );
     crate::apply_implicit_toolchain_homes(&mut remove);
     // A failed removal is not fatal: the component may already be gone.
-    let _ = crate::toolchain_funnel::run_mutation(
+    let _ = crate::toolchain_funnel::run_mutation_locked(
+        guard,
         &mut remove,
         &format!("rustup component remove rust-std-{triple} --toolchain {channel}"),
     )?;
-    let code = crate::toolchain::rustup_target_add(channel, triple)?;
+    let code = crate::toolchain::rustup_target_add(guard, channel, triple)?;
     if code == 0 {
         Ok(())
     } else {
@@ -260,6 +334,19 @@ fn missing_targets_for_add(
     unique
 }
 
+#[cfg(test)]
+fn target_add_args<'a>(missing: &'a [String], effective_channel: Option<&'a str>) -> Vec<&'a str> {
+    let mut args = Vec::with_capacity(2 + missing.len() + 2);
+    args.push("target");
+    args.push("add");
+    args.extend(missing.iter().map(String::as_str));
+    if let Some(channel) = effective_channel {
+        args.push("--toolchain");
+        args.push(channel);
+    }
+    args
+}
+
 /// Ensure every non-host target in `triples` has its `rust-std` installed in
 /// the active toolchain. Already-installed targets return via the lock-free
 /// `libcore` filesystem check without spawning `rustup` (soldr#4414); any
@@ -284,7 +371,8 @@ pub(crate) fn ensure_rustup_targets_added(triples: &[String]) -> Result<(), Sold
     let pinned_channel = crate::prepare_cmd::pinned_toolchain_channel()?;
     let env = ToolchainEnv::from_process();
     let homes = ToolchainHomes::provision(&env, &paths);
-    let effective_channel = pinned_channel.clone().or_else(|| env.explicit_toolchain());
+    let effective_channel =
+        crate::toolchain_readiness::resolve_effective_channel(&env, pinned_channel);
     // soldr#4855: add targets to the home that already holds the toolchain,
     // not beside a second copy of it. Soldr repairs std only in a home it
     // manages, so any other serving home is treated as the caller's.
@@ -305,11 +393,12 @@ pub(crate) fn ensure_rustup_targets_added(triples: &[String]) -> Result<(), Sold
     // Serialize rustup mutation per home (rustup does not lock its own home
     // against concurrent target/component mutations): the shared home lock,
     // held through verification and any std repair (soldr#4835).
-    crate::toolchain_funnel::with_home_lock_at(&rustup_home, "add rustup targets", |_guard| {
+    crate::toolchain_funnel::with_home_lock_at(&rustup_home, "add rustup targets", |guard| {
+        let locked_home = guard.home();
         let result = (|| -> Result<Vec<String>, SoldrError> {
             // Re-check under the lock in case a sibling process just installed them.
             let still_missing =
-                missing_targets_for_add(&rustup_home, effective_channel.as_deref(), &missing);
+                missing_targets_for_add(locked_home, effective_channel.as_deref(), &missing);
             if still_missing.is_empty() {
                 return Ok(Vec::new());
             }
@@ -317,24 +406,33 @@ pub(crate) fn ensure_rustup_targets_added(triples: &[String]) -> Result<(), Sold
             // writable toolchain beside it rather than a failing rustup.
             if let Some(channel) = effective_channel.as_deref() {
                 crate::toolchain_lower::provision_writable_on_lower_miss(
-                    &rustup_home,
+                    guard,
                     &homes.cargo_home.value,
                     channel,
                     &format!("target {}", still_missing.join(" ")),
                 )?;
             }
             let rustup = crate::binaries::rustup_binary();
-            let mut command = std::process::Command::new(rustup);
-            command.args(["target", "add"]);
-            command.args(&still_missing);
-            if let Some(channel) = pinned_channel.as_deref() {
-                command.args(["--toolchain", channel]);
-            }
-            command.env_key(crate::core::EnvKey::CargoHome, &homes.cargo_home.value);
-            command.env_key(crate::core::EnvKey::RustupHome, &rustup_home);
-            crate::core::suppress_windows_console_window(&mut command);
+            let selector = effective_channel
+                .as_deref()
+                .map(crate::core::tools::rustup::ToolchainSelector::parse)
+                .transpose()
+                .map_err(|e| SoldrError::InvalidConfiguration {
+                    message: format!("invalid toolchain channel: {e}"),
+                })?;
+            let mut command = crate::core::tools::rustup::Rustup::new(&rustup).render_mutation(
+                guard,
+                Some(&homes.cargo_home.value),
+                crate::core::tools::rustup::MutationRequest::TargetsAdd {
+                    toolchain: selector,
+                    targets: &still_missing,
+                    toolchain_position:
+                        crate::core::tools::rustup::ToolchainFlagPosition::AfterTargets,
+                },
+            );
+            crate::rustup_origin::route(&mut command);
             let label = still_missing.join(" ");
-            let status = crate::prepare_cmd::run_rustup_target_add(&mut command, &label)?;
+            let status = crate::prepare_cmd::run_rustup_target_add(guard, &mut command, &label)?;
             if !status.success() {
                 return Err(SoldrError::Other(format!(
                     "rustup target add {label} exited with {status}"
@@ -349,11 +447,11 @@ pub(crate) fn ensure_rustup_targets_added(triples: &[String]) -> Result<(), Sold
         if let Some(channel) = effective_channel {
             for triple in &installed {
                 verify_added_target_std(
-                    &rustup_home,
+                    locked_home,
                     &channel,
                     triple,
                     caller_selected_home,
-                    &mut |triple| reinstall_rust_std(&channel, triple),
+                    &mut |triple| reinstall_rust_std(guard, &channel, triple),
                 )?;
             }
         }
@@ -506,5 +604,88 @@ mod tests {
                 .unwrap_err()
                 .to_string();
         assert!(error.contains("still missing"), "{error}");
+    }
+
+    #[test]
+    fn failed_std_repair_escalates_to_reinstall_for_managed_writable_toolchain() {
+        let dir = toolchain_with(&[(WASM, &[])]);
+        let targets = vec![WASM.to_string()];
+        let mut escalated = false;
+        repair_missing_std_libs_or_reinstall(
+            "1.98.1",
+            dir.path(),
+            None,
+            &targets,
+            false,
+            &mut |_| Ok(()),
+            &mut || {
+                escalated = true;
+                std::fs::write(
+                    dir.path()
+                        .join("lib/rustlib")
+                        .join(WASM)
+                        .join("lib/libcore-reinstalled.rlib"),
+                    b"rlib",
+                )
+                .unwrap();
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert!(
+            escalated,
+            "managed defective std must escalate to reinstall"
+        );
+    }
+
+    #[test]
+    fn caller_selected_or_lower_toolchain_never_escalates_to_reinstall() {
+        let dir = toolchain_with(&[(WASM, &[])]);
+        let targets = vec![WASM.to_string()];
+        let err = repair_missing_std_libs_or_reinstall(
+            "1.98.1",
+            dir.path(),
+            None,
+            &targets,
+            true,
+            &mut |_| panic!("caller-selected home must not run per-target repair"),
+            &mut || panic!("caller-selected home must not escalate to reinstall"),
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("E0463"), "{err}");
+
+        std::fs::write(
+            dir.path().join(crate::core::scope::LOWER_TOOLCHAIN_STAMP),
+            b"lower",
+        )
+        .unwrap();
+        let err = repair_missing_std_libs_or_reinstall(
+            "1.98.1",
+            dir.path(),
+            None,
+            &targets,
+            false,
+            &mut |_| Ok(()),
+            &mut || panic!("lower-backed toolchain must not escalate to destructive reinstall"),
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("still missing"), "{err}");
+    }
+
+    #[test]
+    fn target_add_args_uses_effective_channel_with_rustup_toolchain_precedence() {
+        let env = ToolchainEnv {
+            rustup_toolchain: Some("1.99.0".into()),
+            ..ToolchainEnv::default()
+        };
+        let effective =
+            crate::toolchain_readiness::resolve_effective_channel(&env, Some("1.94.1".to_string()));
+        assert_eq!(effective.as_deref(), Some("1.99.0"));
+        let targets = vec![WASM.to_string()];
+        assert_eq!(
+            target_add_args(&targets, effective.as_deref()),
+            vec!["target", "add", WASM, "--toolchain", "1.99.0"]
+        );
+        assert_eq!(target_add_args(&targets, None), vec!["target", "add", WASM]);
     }
 }

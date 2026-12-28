@@ -22,6 +22,7 @@ from beta9.clients.gateway import (
     ListPrivatePoolsResponse,
     PoolOffer,
     PrivatePool,
+    ProviderInstance,
 )
 
 
@@ -340,6 +341,121 @@ class TestWaitForPoolReady(TestCase):
                 self.assertFalse(wait_for_pool_ready(gateway_stub, "ondemand-a6000", timeout_s=0.2))
 
         error_mock.assert_called_once()
+
+    def _wait(self, *pools, timeout_s=10):
+        """Wait on a pool that is each of pools in turn, the last for good."""
+        gateway_stub = MagicMock()
+        responses = [ListPrivatePoolsResponse(ok=True, pools=[pool]) for pool in pools]
+        gateway_stub.list_private_pools.side_effect = lambda _request: (
+            responses.pop(0) if len(responses) > 1 else responses[0]
+        )
+        with mock.patch("beta9.abstractions.base.capacity.PROVISION_POLL_INTERVAL_S", 0):
+            with mock.patch.object(terminal, "error") as error_mock:
+                with mock.patch.object(terminal, "warn") as warn_mock:
+                    ready = wait_for_pool_ready(gateway_stub, "spot-h100", timeout_s=timeout_s)
+        return ready, error_mock, [call.args[0] for call in warn_mock.call_args_list]
+
+    def test_says_what_became_of_a_spot_bid_that_was_replaced(self):
+        bid = ProviderInstance(
+            machine_id="m1",
+            provider="mithril",
+            status="pending",
+            awaiting_capacity=True,
+            status_message="waiting for Mithril to allocate this spot machine",
+        )
+        replaced = ProviderInstance(
+            machine_id="m1",
+            provider="mithril",
+            status="deleted",
+            replaced_by="m2",
+            status_message="Mithril did not allocate this spot machine within 6m0s; replaced by m2",
+        )
+        replacement = ProviderInstance(machine_id="m2", provider="nebius", status="pending")
+
+        ready, error_mock, warnings = self._wait(
+            PrivatePool(name="spot-h100", reservations=[bid]),
+            PrivatePool(name="spot-h100", reservations=[replaced, replacement]),
+            PrivatePool(name="spot-h100", reservations=[replaced, replacement]),
+            PrivatePool(
+                name="spot-h100",
+                reservations=[replaced, replacement],
+                machine_count=1,
+                ready_machine_count=1,
+            ),
+        )
+
+        self.assertTrue(ready)
+        error_mock.assert_not_called()
+        self.assertEqual(
+            warnings, ["m1: Mithril did not allocate this spot machine within 6m0s; replaced by m2"]
+        )
+
+    def test_keeps_waiting_while_a_lost_machine_is_to_be_replaced(self):
+        lost = ProviderInstance(
+            machine_id="m1",
+            status="interrupted",
+            replacement_pending=True,
+            status_message="Mithril took this spot machine back; no other offer is in stock",
+        )
+
+        ready, error_mock, warnings = self._wait(
+            PrivatePool(name="spot-h100", reservations=[lost]),
+            PrivatePool(name="spot-h100", reservations=[lost]),
+            PrivatePool(
+                name="spot-h100",
+                reservations=[lost, ProviderInstance(machine_id="m2", status="active")],
+                machine_count=1,
+                ready_machine_count=1,
+            ),
+        )
+
+        self.assertTrue(ready)
+        error_mock.assert_not_called()
+        self.assertEqual(len(warnings), 1)
+
+    def test_gives_up_once_nothing_is_coming(self):
+        lost = ProviderInstance(
+            machine_id="m1",
+            status="interrupted",
+            status_message="Mithril took this spot machine back",
+        )
+
+        ready, error_mock, _ = self._wait(PrivatePool(name="spot-h100", reservations=[lost]))
+
+        self.assertFalse(ready)
+        error_mock.assert_called_once()
+        self.assertIn(
+            "could not get a machine: Mithril took this spot machine back",
+            error_mock.call_args.args[0],
+        )
+
+
+class TestReservationTerms(TestCase):
+    def test_a_spot_machine_whose_price_moves_says_its_cap(self):
+        from beta9.abstractions.base.capacity import offer_price_label
+
+        offer = PoolOffer(
+            hourly_cost_micros=8_000_000, max_hourly_cost_micros=16_000_000, spot=True
+        )
+        self.assertEqual(offer_price_label(offer, 2), "~$16.00/hr now, at most $32.00/hr")
+
+    def test_a_machine_whose_price_does_not_move_says_its_price(self):
+        from beta9.abstractions.base.capacity import offer_price_label
+
+        offer = PoolOffer(hourly_cost_micros=2_000_000, max_hourly_cost_micros=2_000_000)
+        self.assertEqual(offer_price_label(offer), "~$2.00/hr")
+
+    def test_a_reservation_keeps_to_the_cap_it_was_shown(self):
+        from beta9.abstractions.base.capacity import pool_config_for_offer
+
+        offer = PoolOffer(
+            id="8xh100",
+            gpu="H100",
+            hourly_cost_micros=8_000_000,
+            max_hourly_cost_micros=16_000_000,
+            spot=True,
+        )
+        self.assertEqual(pool_config_for_offer(offer).max_hourly_cost_micros, 16_000_000)
 
 
 class TestCreditErrorHint(TestCase):

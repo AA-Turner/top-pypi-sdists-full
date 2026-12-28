@@ -11,6 +11,14 @@ import torch
 logger = logging.getLogger(__name__)
 
 
+def device_key(device) -> str:
+    """One name per card. ``cuda`` is the current one, which a tensor's own device names by index."""
+    device = torch.device(device)
+    if device.type == "cuda" and device.index is None:
+        return f"cuda:{torch.cuda.current_device() if torch.cuda.is_available() else 0}"
+    return str(device)
+
+
 def _capturing(device: torch.device) -> bool:
     # The arena's own device says whether a CUDA stream can be capturing;
     # torch.cuda.is_available() would re-read the environment, and this runs
@@ -37,7 +45,7 @@ class _Arena:
         self.boot_reserved = bool(boot_reserved)
 
 
-#: Per device (``str(device)``).
+#: Per device (:func:`device_key`).
 _ARENAS: dict[str, _Arena] = {}
 #: The boot reservation's size per device, ``(o_elems, lse_elems)``: a floor
 #: :func:`release_split_scratch` restores, so the verify sweep's release of its
@@ -77,7 +85,7 @@ def reserve_split_scratch_elems(
 ) -> None:
     "Reserve arena capacity using element counts."
     device = torch.device(device)
-    key = str(device)
+    key = device_key(device)
     o_elems, lse_elems = int(o_elems), int(lse_elems)
     if boot:
         fo, fl = _BOOT_FLOOR.get(key, (0, 0))
@@ -107,12 +115,42 @@ def reserve_split_scratch_elems(
     _ARENAS[key] = _Arena(device, o_elems, lse_elems, boot_reserved)
 
 
+def reserved_partials(device) -> int:
+    "fp32 partials a split may accumulate into on ``device``: what this process reserved, or none."
+    arena = _ARENAS.get(device_key(device))
+    return 0 if arena is None else int(arena.o.numel())
+
+
+def prefill_split_rows(*, num_heads: int, head_dim: int, device) -> int:
+    """Parts x token rows a prefill's partials may take; -1 while the arena may still grow."""
+    arena = _ARENAS.get(device_key(device))
+    if arena is None or not (arena.boot_reserved or arena.recorded):
+        return -1
+    o_row, lse_row = _elems(1, 1, num_heads, head_dim)
+    return min(arena.o.numel() // o_row, arena.lse.numel() // lse_row)
+
+
+_BOUND_STATE = None
+
+
+def register_bound_hooks(binding_fn, partials_fn) -> None:
+    """Register ``tkv.runtime.bound`` query hooks without an upward import."""
+    global _BOUND_STATE
+    _BOUND_STATE = (binding_fn, partials_fn)
+
+
 def prefill_split_bound(*, num_tokens: int, num_heads: int, head_dim: int, device) -> int:
     "Return the maximum prefill split count supported by the arena, or zero when unbounded."
-    arena = _ARENAS.get(str(torch.device(device)))
+    o_row, lse_row = _elems(1, num_tokens, num_heads, head_dim)
+    if _BOUND_STATE is not None and _BOUND_STATE[0]():
+        # A bound launch's partials lie in the scratch stated for it, which counts these and no more. The
+        # arena may have been reserved, or grown by a step run in between, since that was stated.
+        stated = _BOUND_STATE[1]()
+        stated = reserved_partials(device) if stated is None else stated
+        return max(1, stated // max(1, o_row))
+    arena = _ARENAS.get(device_key(device))
     if arena is None or not (arena.boot_reserved or arena.recorded):
         return 0
-    o_row, lse_row = _elems(1, num_tokens, num_heads, head_dim)
     return max(1, min(arena.o.numel() // max(1, o_row), arena.lse.numel() // max(1, lse_row)))
 
 
@@ -124,25 +162,24 @@ def fit_prefill_splits(
     if num_splits == 1:
         return 1
     device = torch.device(device)
-    key = str(device)
+    key = device_key(device)
     fits = prefill_split_bound(
         num_tokens=num_tokens, num_heads=num_heads, head_dim=head_dim, device=device
     )
     if not fits or fits >= num_splits:
         return num_splits
-    arena = _ARENAS[key]
     o_row, _ = _elems(1, num_tokens, num_heads, head_dim)
     if key not in _WARNED:
         _WARNED.add(key)
         logger.warning(
             "TKV int8 prefill: a %d-way split of %d tokens needs %d fp32 partial elems but "
-            "the arena reserved at boot on %s holds %d; such launches take %d splits "
+            "%d are reserved for them on %s; such launches take %d splits "
             "(same output arithmetic per split, less parallelism).",
             num_splits,
             num_tokens,
             o_row * num_splits,
+            fits * o_row,
             key,
-            arena.o.numel(),
             fits,
         )
     return fits
@@ -154,6 +191,14 @@ def get_split_scratch(
     "Return scratch-buffer views for the requested split shape."
     device = torch.device(device)
     shape = (int(num_splits), int(num_tokens), int(num_heads), int(head_dim))
+    if _BOUND_STATE is not None and _BOUND_STATE[0]():
+        # A bound step's partials live in the scratch its caller owns, not in the shared arena.
+        views = tuple(
+            torch.empty(s, dtype=torch.float32, device=device) for s in (shape, shape[:3])
+        )
+        if fill:
+            views[1].fill_(float("-inf"))
+        return views
     reserve_split_scratch(
         num_splits=num_splits,
         num_tokens=num_tokens,
@@ -161,7 +206,7 @@ def get_split_scratch(
         head_dim=head_dim,
         device=device,
     )
-    arena = _ARENAS[str(device)]
+    arena = _ARENAS[device_key(device)]
     views = arena.views.get(shape)
     if views is None:
         o_elems, lse_elems = _elems(*shape)
@@ -192,7 +237,7 @@ def release_split_scratch() -> None:
 
 def split_scratch_held_bytes(device) -> int:
     "Return the device bytes held by both arena buffers."
-    arena = _ARENAS.get(str(torch.device(device)))
+    arena = _ARENAS.get(device_key(device))
     if arena is None:
         return 0
     return split_scratch_bytes(int(arena.o.numel()), int(arena.lse.numel()))
@@ -200,14 +245,14 @@ def split_scratch_held_bytes(device) -> int:
 
 def split_scratch_unfitted(device) -> bool:
     "True while a boot reservation on ``device`` is still the zero-byte floor a deployment's fit replaces."
-    return _BOOT_FLOOR.get(str(torch.device(device))) == (0, 0)
+    return _BOOT_FLOOR.get(device_key(device)) == (0, 0)
 
 
 def split_scratch_fits(
     *, num_splits: int, num_tokens: int, num_heads: int, head_dim: int, device
 ) -> bool:
     """Check both existing buffers without growing them, even before first capture."""
-    arena = _ARENAS.get(str(torch.device(device)))
+    arena = _ARENAS.get(device_key(device))
     if arena is None:
         return False
     o, lse = _elems(num_splits, num_tokens, num_heads, head_dim)
@@ -216,7 +261,7 @@ def split_scratch_fits(
 
 def split_scratch_capacity(device) -> int:
     "Return the output buffer's capacity in fp32 elements."
-    arena = _ARENAS.get(str(torch.device(device)))
+    arena = _ARENAS.get(device_key(device))
     return int(arena.o.numel()) if arena is not None else 0
 
 

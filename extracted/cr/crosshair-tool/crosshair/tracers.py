@@ -168,7 +168,7 @@ class TracingModule:
                         replacement_kwargs[key] = val
                         continue
                     # circular import:
-                    from crosshair.libimpl.builtinslib import AnySymbolicStr
+                    from crosshair.libimpl.builtinslib.strings import AnySymbolicStr
 
                     if isinstance(key, AnySymbolicStr):
                         # NOTE: We need to ensure symbolic strings don't need tracing for realization
@@ -453,6 +453,26 @@ class PushedModule:
 
     def __exit__(self, *a):
         COMPOSITE_TRACER.pop_config(self.module)
+        return False
+
+
+class DeadlineCheck:
+    """
+    Call ``check`` periodically while tracing, at backward jumps in loops.
+
+    ``check`` may raise to interrupt the traced code; it is then not called again.
+    It is not called from straight-line code, so it does not interrupt ``with``
+    exits or ``finally`` blocks unless they run loops.
+    """
+
+    def __init__(self, check: Callable[[], None]):
+        self.check = check
+
+    def __enter__(self):
+        COMPOSITE_TRACER.ctracer.set_deadline_check(self.check)
+
+    def __exit__(self, *a):
+        COMPOSITE_TRACER.ctracer.set_deadline_check(None)
         return False
 
 

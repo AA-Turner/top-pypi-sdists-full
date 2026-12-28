@@ -29,11 +29,14 @@ import json
 import logging
 import time
 import uuid
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
 from agntspace.agent.artifact_sink import ArtifactCollector
 from agntspace.agent.mirror.scope import WEB_SURFACE, parse_surface
+from agntspace.agent.supervisor import STEP_COMPLETED, STEP_FAILED
+from agntspace.automation.work_queue import JobFailed
 from agntspace.channels.destination import ChannelDestination, destination_from_conversation
 from agntspace.channels.outbound import STATELESS_FILE_CHANNELS
 
@@ -123,6 +126,11 @@ def _supervisor_note(execution: Any) -> str:
     return ""
 
 
+def _completed(steps: list[str]) -> list[str]:
+    """The steps that did their work, out of ``"<step>:<status>"`` entries."""
+    return [s for s in steps if s.endswith(f":{STEP_COMPLETED}")]
+
+
 def _effect_verdict(
     execution: Any, steps_done: list[str], deck: dict | None,
 ) -> tuple[str, str] | None:
@@ -143,7 +151,8 @@ def _effect_verdict(
         if note:
             detail = f"{detail} {note}"
         return (f"workflow_{status}", detail)
-    if not steps_done:
+    completed = _completed(steps_done)
+    if not completed:
         return (
             "no_steps_completed",
             "The workflow finished without completing a single step, so nothing was produced."
@@ -152,7 +161,7 @@ def _effect_verdict(
     if deck is None:
         return (
             "no_artifact",
-            f"{len(steps_done)} step(s) ran but no document was produced."
+            f"{len(completed)} step(s) ran but no document was produced."
             + (f" {note}" if note else ""),
         )
     return None
@@ -164,7 +173,7 @@ class DeliverableJobRunner:
         self,
         *,
         supervisor: Any,
-        workflows: dict[str, Any] | None,
+        workflows: Mapping[str, Any] | None,
         ws_push: Any = None,
         activity: Any = None,
         memory: Any = None,
@@ -176,7 +185,9 @@ class DeliverableJobRunner:
         text_delivery: Any = None,
     ) -> None:
         self._supervisor = supervisor
-        self._workflows = workflows if isinstance(workflows, dict) else {}
+        # Kept as given: the catalog hands over a live view, and copying it
+        # would freeze the list at boot.
+        self._workflows: Mapping[str, Any] = workflows if isinstance(workflows, Mapping) else {}
         self._ws_push = ws_push
         self._activity = activity
         self._memory = memory
@@ -256,6 +267,13 @@ class DeliverableJobRunner:
                     REPORT_JOB_TYPE, {"conversation_id": conversation_id, "attachment": attachment},
                     deduplicate=True,
                 )
+
+    async def say(self, conversation_id: str, text: str) -> None:
+        """A line in a conversation: persisted, and queued for its channel when
+        the conversation came from one. Stored workflow runs report their end
+        through this (WFL1-02), so both kinds of background work reach the
+        person the same way."""
+        await self._say(conversation_id, text)
 
     async def deliver_report(self, payload: dict) -> dict:
         """Send only the saved report; a failed send retries this I/O job.
@@ -355,9 +373,26 @@ class DeliverableJobRunner:
 
     # ── the run ───────────────────────────────────────────────────────
 
+    async def run_job(self, payload: dict) -> dict:
+        """The work queue's handler: :meth:`run`, with a failure kept as one.
+
+        ``run`` reports a run that delivered nothing and returns, because the
+        thread has been told and repeating it unasked would cost another whole
+        team run. Returned as it was, the queue stored it as ``completed`` and
+        refused the Retry that the message in the thread offers.
+        """
+        report = await self.run(payload)
+        if report.get("ok"):
+            return report
+        reason = str(report.get("reason") or "failed")
+        raise JobFailed(f"deliverable:{reason}", str(report.get("detail") or ""), report=report)
+
     async def run(self, payload: dict) -> dict:
-        """Execute the job. Raises to let the work queue retry (Rule 10);
-        returns a report on success."""
+        """Execute the job and report into the thread.
+
+        Returns a report with ``ok`` true or false. Raises when the run broke
+        rather than ended, which the work queue retries by itself (Rule 10).
+        """
         conversation_id = str(payload.get("conversation_id") or "")
         workflow_id = str(payload.get("workflow_id") or "")
         topic = str(payload.get("topic") or payload.get("request") or "").strip()
@@ -371,13 +406,12 @@ class DeliverableJobRunner:
         if workflow is None:
             # Not retryable: a workflow that is not in the catalog will not be
             # there on the next attempt either. Say so instead of looping.
+            detail = f"No workflow named {workflow_id!r} is installed."
             await self._report_failure(
                 conversation_id, workflow_id,
-                reason="workflow_not_found",
-                detail=f"No workflow named {workflow_id!r} is installed.",
-                payload=payload,
+                reason="workflow_not_found", detail=detail, payload=payload,
             )
-            return {"ok": False, "reason": "workflow_not_found", "workflow": workflow_id}
+            return {"ok": False, "reason": "workflow_not_found", "detail": detail, "workflow": workflow_id}
 
         # A prior crash after generation but before report handoff leaves a
         # checkpoint: reuse it so the parent never regenerates the artifact.
@@ -393,12 +427,13 @@ class DeliverableJobRunner:
             attachment = checkpoint.get("attachment") if isinstance(checkpoint.get("attachment"), dict) else None
         else:
             started = time.monotonic()
-            steps_done = []
+            # Latest outcome per step: a step that was run again is one step.
+            outcomes: dict[str, str] = {}
 
             async def _on_step(step_id: str, status: str, _result: Any = None) -> None:
-                if status not in ("done", "failed"):
+                if status not in (STEP_COMPLETED, STEP_FAILED):
                     return
-                steps_done.append(f"{step_id}:{status}")
+                outcomes[step_id] = status
                 await self._push(conversation_id, {
                     "type": "background_result",
                     "conversation_id": conversation_id,
@@ -418,16 +453,17 @@ class DeliverableJobRunner:
                     )
             except TimeoutError:
                 elapsed = int(time.monotonic() - started)
+                steps_done = [f"{sid}:{status}" for sid, status in outcomes.items()]
+                detail = (
+                    f"The job passed its {int(wall_clock)}s budget after {elapsed}s "
+                    f"({len(_completed(steps_done))} step(s) finished)."
+                )
                 await self._report_failure(
                     conversation_id, workflow_id,
-                    reason="budget_exhausted",
-                    detail=(
-                        f"The job passed its {int(wall_clock)}s budget after {elapsed}s "
-                        f"({len(steps_done)} step(s) finished)."
-                    ),
-                    payload=payload,
+                    reason="budget_exhausted", detail=detail, payload=payload,
                 )
-                return {"ok": False, "reason": "budget_exhausted", "elapsed_s": elapsed, "steps": steps_done}
+                return {"ok": False, "reason": "budget_exhausted", "detail": detail,
+                        "elapsed_s": elapsed, "steps": steps_done}
             except Exception as exc:
                 # DispatchBoundExceeded and friends: report it, then re-raise so
                 # the queue's retry (Rule 10) still owns the recovery. Reporting
@@ -442,6 +478,7 @@ class DeliverableJobRunner:
                 raise
 
             elapsed = int(time.monotonic() - started)
+            steps_done = [f"{sid}:{status}" for sid, status in outcomes.items()]
             # The requested kind determines the required artifact. An incidental
             # deck must not satisfy a report commission. Old configs/jobs without
             # an artifact mapping retain their original deck-only behavior.
@@ -515,7 +552,7 @@ class DeliverableJobRunner:
             conversation_id,
             self._line(
                 "report", payload,
-                elapsed=elapsed, steps=len(steps_done),
+                elapsed=elapsed, steps=len(_completed(steps_done)),
                 artifact=(artifact or {}).get("file_path") or (artifact or {}).get("path", ""),
             ),
             file_path=(artifact or {}).get("file_path", ""),

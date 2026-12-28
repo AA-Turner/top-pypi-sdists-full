@@ -15,7 +15,6 @@
 
 use crate::cache_lib::build_active::MaintenanceLease;
 use crate::cargo_front_door::{available_space, existing_filesystem_probe_path};
-use crate::core::CommandEnvExt as _;
 use crate::{core::SoldrPaths, GcCargoArgs};
 use kernal_api::log::tracing;
 
@@ -25,9 +24,12 @@ use super::purge::resolve_gc_dev_roots;
 
 #[path = "auto_schedule.rs"]
 mod schedule;
-use schedule::{auto_gc_throttle_expired, request_sweep, run_reserved_sweep, touch_auto_gc_marker};
+#[cfg(test)]
+use schedule::run_reserved_sweep;
+use schedule::{
+    auto_gc_throttle_expired, request_sweep, run_reserved_sweep_async, touch_auto_gc_marker,
+};
 const AUTO_GC_LOG_MAX_BYTES: u64 = 10 * 1024 * 1024;
-const AUTO_GC_DISABLE_ENV_VAR: &str = "SOLDR_AUTO_GC_DISABLED";
 /// Retain daemon event rows for 30 days when no daemon owns this root.
 const DAEMON_EVENT_TTL_MS: i64 =
     crate::cache_lib::gc_policy::DAEMON_EVENTS_FULL_AGE.as_millis() as i64;
@@ -106,24 +108,23 @@ pub(crate) fn maybe_spawn_auto_gc_sweeper(paths: &SoldrPaths) {
 /// whole host validation. The argv0 override pins the identity to `soldr`;
 /// the edge marker is what every first-party self-spawn carries (soldr#2739).
 fn sweeper_command(exe: std::path::PathBuf) -> std::process::Command {
-    let mut cmd = std::process::Command::new(exe);
-    cmd.args(["gc", "auto-sweep"]);
-    cmd.env_key(crate::core::EnvKey::SoldrArgv0Shim, "soldr");
-    cmd.env_key(crate::core::EnvKey::SoldrInternalSelfSpawnEdge, "1");
-    cmd
+    soldr_cli_build::tools::soldr::SoldrTool::new(soldr_cli_build::tools::soldr::SoldrOptions::new(
+        exe,
+    ))
+    .plan_command(soldr_cli_build::tools::soldr::SoldrRequest::GcAutoSweep)
 }
 
 /// Issue #1286 (F5): synchronous entry point behind the hidden
 /// `soldr gc auto-sweep` verb. The launcher already reserved the
 /// cooldown. The worker now takes the lock for the duration of the pass.
-pub(crate) fn run_gc_auto_sweep_command() -> Result<(), crate::core::SoldrError> {
+pub(crate) async fn run_gc_auto_sweep_command() -> Result<(), crate::core::SoldrError> {
     let paths = SoldrPaths::new()?;
     let marker = crate::cache_lib::auto_gc_throttle_marker_path(&paths);
-    run_reserved_sweep(&marker, || run_auto_gc_sweep(paths));
+    run_reserved_sweep_async(&marker, || run_auto_gc_sweep(paths)).await;
     Ok(())
 }
 
-fn run_auto_gc_sweep(paths: SoldrPaths) {
+async fn run_auto_gc_sweep(paths: SoldrPaths) {
     let log_path = crate::cache_lib::auto_gc_log_path(&paths);
     // soldr#1790: best-effort prune of the always-on per-build XML logs
     // (plus any legacy `.json` files from interim builds before the
@@ -139,7 +140,7 @@ fn run_auto_gc_sweep(paths: SoldrPaths) {
     // TTL, and it is enforced here rather than by a new sweeper.
     let porcelain_deleted = crate::cargo_front_door::porcelain::prune(&paths);
     tracing::debug!(porcelain_deleted, "pruned porcelain run logs");
-    run_auto_gc_background(paths, log_path);
+    run_auto_gc_background(paths, log_path).await;
 }
 
 fn auto_gc_env_disabled() -> bool {
@@ -251,10 +252,7 @@ fn acquire_background_lease(
 }
 
 #[expect(clippy::too_many_lines, reason = "baseline, zackees/ci.yml#229")]
-// soldr#5150: inventory open per pressured volume; remove this allow when the lease/registry
-// owns a reusable connection.
-#[cfg_attr(dylint_lib = "soldr_dylints", allow(ban_sqlite_open_in_loop))]
-fn run_auto_gc_background(paths: SoldrPaths, log_path: std::path::PathBuf) {
+async fn run_auto_gc_background(paths: SoldrPaths, log_path: std::path::PathBuf) {
     use crate::cache_lib::auto_gc::DiskFreeProbe as _;
     let start = std::time::Instant::now();
 
@@ -283,7 +281,8 @@ fn run_auto_gc_background(paths: SoldrPaths, log_path: std::path::PathBuf) {
         &crate::cache_lib::gc_policy::registry(),
         &cli_policy_context,
     );
-    let has_policy_action = |id: &str| {
+    use crate::cache_lib::gc_policy::GcCategoryId;
+    let has_policy_action = |id: GcCategoryId| {
         cli_policy_actions
             .iter()
             .any(|action| action.category_id == id)
@@ -306,9 +305,9 @@ fn run_auto_gc_background(paths: SoldrPaths, log_path: std::path::PathBuf) {
 
     let needs_offline_maintenance = crate::daemon::lifecycle::claimed_daemon_occupies_route(&paths)
         .is_none()
-        && ((has_policy_action("daemon_events")
+        && ((has_policy_action(GcCategoryId::DaemonEvents)
             && crate::cache_lib::data_db_path(&paths).exists())
-            || has_policy_action("cook"));
+            || has_policy_action(GcCategoryId::Cook));
     if needs_offline_maintenance {
         if let Some(maintenance_lease) = acquire_background_lease(&paths, &log_path) {
             let maintenance_started = std::time::Instant::now();
@@ -326,7 +325,7 @@ fn run_auto_gc_background(paths: SoldrPaths, log_path: std::path::PathBuf) {
 
     // `release-worktree` trash sweep (#710 follow-up). Runs every throttle
     // window without holding the root-wide build lease.
-    if has_policy_action("trash") {
+    if has_policy_action(GcCategoryId::Trash) {
         if let Ok(report) = crate::cache::sweep_trash(&paths) {
             if report.removed > 0 || report.retained > 0 {
                 let _ = append_auto_gc_log_line(
@@ -342,7 +341,7 @@ fn run_auto_gc_background(paths: SoldrPaths, log_path: std::path::PathBuf) {
 
     // Spec §2: 3-day stale target removal + idle private SOLDR_CACHE_DIR root
     // reclamation (per-target locking, never deferred by host-wide builds).
-    run_stale_target_pass(&paths, &validated, &log_path);
+    run_stale_target_pass(&paths, &validated, &log_path).await;
 
     if !validated.enabled {
         return;
@@ -355,65 +354,22 @@ fn run_auto_gc_background(paths: SoldrPaths, log_path: std::path::PathBuf) {
         return;
     }
 
-    for plan in &plans {
-        let line = format!(
-            "auto-gc volume={} free_gib={:.2} trigger_gib={} target_gib={} paths={} status=detected",
-            plan.volume_key,
-            (plan.free_bytes as f64) / (crate::cache_lib::auto_gc::GIB as f64),
-            plan.trigger_bytes / crate::cache_lib::auto_gc::GIB,
-            plan.target_bytes / crate::cache_lib::auto_gc::GIB,
-            plan.paths.len()
-        );
-        let _ = append_auto_gc_log_line(&log_path, &line);
-
-        let mut last_tier = 1u8;
+    let tier2 = run_tier2_pressure_pass(
+        &paths,
+        &plans,
+        &validated,
+        &probe,
+        &log_path,
+        has_policy_action(GcCategoryId::WorkspaceTargets),
+    );
+    for (plan, (mut free_bytes, mut last_tier)) in plans.iter().zip(tier2) {
         let cargo_volume_paths = plan
             .paths
             .iter()
             .filter(|p| matches!(p.kind, crate::cache_lib::auto_gc::AutoGcPathKind::CargoHome))
             .count();
-
         let probe_path = &plan.paths[0].path;
-        let mut free_bytes = probe.free_bytes(probe_path).unwrap_or(0);
         let target_bytes = plan.target_bytes;
-
-        // Tier 2 (Spec §3 & #4227): precomputed SQLite shortlist reclaim on
-        // the pressured volume — zero filesystem walks, zero network access,
-        // per-target non-blocking locking, hysteresis to 15%, <5% loud warning.
-        if has_policy_action("workspace_targets")
-            && crate::cache_lib::auto_gc::next_tier(free_bytes, target_bytes, last_tier).is_some()
-        {
-            let pressure = super::pressure::run_pressure_reclaim_for_volume(
-                &paths,
-                super::pressure::VolumePressureRequest {
-                    volume_key: &plan.volume_key,
-                    probe_path,
-                    log_path: Some(&log_path),
-                    exclude_tree: None,
-                },
-                &validated,
-                &probe,
-                &probe,
-            );
-            last_tier = 2;
-            free_bytes = pressure.free_bytes_after;
-            let _ = append_auto_gc_log_line(
-                &log_path,
-                &format!(
-                    "tier=2 volume={} reclaimed_bytes={} free_gib={:.2} removed={} skipped={} \
-                     target_reached={} cooldown={} in_flight={} critical={}",
-                    plan.volume_key,
-                    pressure.reclaimed_bytes,
-                    (free_bytes as f64) / (crate::cache_lib::auto_gc::GIB as f64),
-                    pressure.removed_targets.len(),
-                    pressure.skipped_targets.len(),
-                    pressure.target_reached,
-                    pressure.skipped_cooldown,
-                    pressure.skipped_in_flight,
-                    pressure.critical_warning_emitted,
-                ),
-            );
-        }
 
         // Tier 3: aggressive cargo GC (clamped to min_age_secs).
         if crate::cache_lib::auto_gc::next_tier(free_bytes, target_bytes, last_tier).is_some()
@@ -477,13 +433,85 @@ fn run_auto_gc_background(paths: SoldrPaths, log_path: std::path::PathBuf) {
     let _ = rotate_auto_gc_log_if_needed(&log_path, AUTO_GC_LOG_MAX_BYTES);
 }
 
+/// Log each pressured volume and run Tier 2 (Spec §3 & #4227) on those that
+/// need it: a precomputed SQLite shortlist reclaim -- zero filesystem walks,
+/// zero network access, per-target non-blocking locking, hysteresis to 15%,
+/// <5% loud warning. Every volume is served from one inventory handle
+/// (soldr#5150). Returns each plan's `(free_bytes, last_tier)`, in order, for
+/// the later tiers.
+fn run_tier2_pressure_pass(
+    paths: &SoldrPaths,
+    plans: &[crate::cache_lib::auto_gc::VolumePlan],
+    validated: &crate::core::AutoGcConfig,
+    probe: &QuotaAwareVolumeProbe,
+    log_path: &std::path::Path,
+    workspace_targets_enabled: bool,
+) -> Vec<(u64, u8)> {
+    use crate::cache_lib::auto_gc::DiskFreeProbe as _;
+    let mut states = Vec::with_capacity(plans.len());
+    let mut requests = Vec::new();
+    let mut request_plans = Vec::new();
+    for (index, plan) in plans.iter().enumerate() {
+        let line = format!(
+            "auto-gc volume={} free_gib={:.2} trigger_gib={} target_gib={} paths={} status=detected",
+            plan.volume_key,
+            (plan.free_bytes as f64) / (crate::cache_lib::auto_gc::GIB as f64),
+            plan.trigger_bytes / crate::cache_lib::auto_gc::GIB,
+            plan.target_bytes / crate::cache_lib::auto_gc::GIB,
+            plan.paths.len()
+        );
+        let _ = append_auto_gc_log_line(log_path, &line);
+        let probe_path = &plan.paths[0].path;
+        let free_bytes = probe.free_bytes(probe_path).unwrap_or(0);
+        states.push((free_bytes, 1u8));
+        if workspace_targets_enabled
+            && crate::cache_lib::auto_gc::next_tier(free_bytes, plan.target_bytes, 1).is_some()
+        {
+            requests.push(super::pressure::VolumePressureRequest {
+                volume_key: &plan.volume_key,
+                probe_path,
+                log_path: Some(log_path),
+                exclude_tree: None,
+            });
+            request_plans.push(index);
+        }
+    }
+    if requests.is_empty() {
+        return states;
+    }
+    let reports =
+        super::pressure::run_pressure_reclaim_for_volumes(paths, requests, validated, probe, probe);
+    for (index, pressure) in request_plans.into_iter().zip(reports) {
+        let free_bytes = pressure.free_bytes_after;
+        states[index] = (free_bytes, 2);
+        let _ = append_auto_gc_log_line(
+            log_path,
+            &format!(
+                "tier=2 volume={} reclaimed_bytes={} free_gib={:.2} removed={} skipped={} \
+                 target_reached={} cooldown={} in_flight={} critical={}",
+                plans[index].volume_key,
+                pressure.reclaimed_bytes,
+                (free_bytes as f64) / (crate::cache_lib::auto_gc::GIB as f64),
+                pressure.removed_targets.len(),
+                pressure.skipped_targets.len(),
+                pressure.target_reached,
+                pressure.skipped_cooldown,
+                pressure.skipped_in_flight,
+                pressure.critical_warning_emitted,
+            ),
+        );
+    }
+    states
+}
+
 fn run_build_safe_root_maintenance(
     paths: &SoldrPaths,
     log_path: &std::path::Path,
     full_config: &crate::core::SoldrConfig,
-    has_policy_action: &dyn Fn(&str) -> bool,
+    has_policy_action: &dyn Fn(crate::cache_lib::gc_policy::GcCategoryId) -> bool,
 ) {
-    let scratch_removed = if has_policy_action("scratch") {
+    use crate::cache_lib::gc_policy::GcCategoryId;
+    let scratch_removed = if has_policy_action(GcCategoryId::Scratch) {
         sweep_stale_scratch(
             paths,
             std::time::SystemTime::now()
@@ -503,7 +531,7 @@ fn run_build_safe_root_maintenance(
     super::stale_versions::run_and_log(paths, log_path);
     super::orphan_roots::run_and_log(paths, log_path);
 
-    let install_source_removed = if has_policy_action("install_source") {
+    let install_source_removed = if has_policy_action(GcCategoryId::InstallSource) {
         crate::install::cache::sweep_with_config(paths, full_config.install.source_ttl_days)
     } else {
         0
@@ -520,10 +548,11 @@ fn run_offline_root_wide_maintenance(
     paths: &SoldrPaths,
     log_path: &std::path::Path,
     cook_config: &crate::core::CookConfig,
-    has_policy_action: &dyn Fn(&str) -> bool,
+    has_policy_action: &dyn Fn(crate::cache_lib::gc_policy::GcCategoryId) -> bool,
 ) {
+    use crate::cache_lib::gc_policy::GcCategoryId;
     let db_path = crate::cache_lib::events_db_path(paths);
-    if has_policy_action("daemon_events")
+    if has_policy_action(GcCategoryId::DaemonEvents)
         && db_path.exists()
         && crate::daemon::lifecycle::claimed_daemon_occupies_route(paths).is_none()
     {
@@ -548,7 +577,7 @@ fn run_offline_root_wide_maintenance(
         }
     }
 
-    if has_policy_action("cook") {
+    if has_policy_action(GcCategoryId::Cook) {
         match crate::daemon::lifecycle::claimed_daemon_occupies_route(paths) {
             Some(pid) => {
                 let _ = append_auto_gc_log_line(
@@ -587,7 +616,7 @@ fn run_offline_cook_gc(
     paths: &SoldrPaths,
     config: &crate::core::CookConfig,
 ) -> Result<Option<crate::cache_lib::cook_gc::CookEvictReport>, std::io::Error> {
-    let Some(owner) = crate::daemon::lifecycle::RootOwnershipGuard::try_acquire(paths)? else {
+    let Some(owner) = crate::daemon::lifecycle::OfflineRootGuard::try_acquire(paths)? else {
         return Ok(None);
     };
     Ok(Some(crate::daemon::offline_state_db::cook_evict_pass(
@@ -601,13 +630,14 @@ fn run_offline_daemon_event_prune(
     paths: &SoldrPaths,
     cutoff_ms: i64,
 ) -> Result<Option<u64>, String> {
-    let Some(owner) = crate::daemon::lifecycle::RootOwnershipGuard::try_acquire(paths)
+    let Some(owner) = crate::daemon::lifecycle::OfflineRootGuard::try_acquire(paths)
         .map_err(|error| error.to_string())?
     else {
         return Ok(None);
     };
     crate::daemon::offline_state_db::prune_events_older_than(
         owner.state_db_proof(),
+        paths,
         &crate::cache_lib::events_db(paths),
         cutoff_ms,
     )
@@ -706,16 +736,38 @@ struct Tier2Outcome {
     /// Bytes actually deleted.
     reclaimed: u64,
     /// Eligible candidates returned by `scan` (passed threshold + guards).
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "per-stage Tier-2 diagnostic counter surfaced via Debug and unit tests (#705)"
+        )
+    )]
     candidates: usize,
     /// Skipped rows (under threshold or guard-rejected).
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "per-stage Tier-2 diagnostic counter surfaced via Debug and unit tests (#705)"
+        )
+    )]
     skipped: usize,
     /// Registry rows whose path no longer existed and were dropped.
+    #[expect(
+        dead_code,
+        reason = "per-stage Tier-2 diagnostic counter surfaced via Debug logs (#705)"
+    )]
     dropped_missing: usize,
     /// Candidates that survived the eligibility scan AND matched a
     /// volume in `workspace_targets`. If `candidates > 0` but
     /// `on_volume_matched == 0`, the on-volume filter ate everything
     /// (a path-normalisation drift between the registry rows and the
     /// volume-grouped paths the orchestrator handed us).
+    #[expect(
+        dead_code,
+        reason = "per-stage Tier-2 diagnostic counter surfaced via Debug logs (#705)"
+    )]
     on_volume_matched: usize,
 }
 
@@ -728,9 +780,6 @@ struct Tier2Outcome {
 /// well inside it and the budget is invisible.
 pub(super) const BLOCK_TIER_PRUNE_BUDGET: std::time::Duration = std::time::Duration::from_secs(30);
 
-// soldr#5150: fresh registry re-check per candidate; remove this allow when the lease/registry
-// owns a reusable connection.
-#[cfg_attr(dylint_lib = "soldr_dylints", allow(ban_sqlite_open_in_loop))]
 fn run_soldr_target_purge_background(
     paths: &SoldrPaths,
     workspace_targets: &[std::path::PathBuf],
@@ -811,9 +860,13 @@ fn run_soldr_target_purge_background(
         if crate::cache_lib::target_inventory::is_pinned_target(&cand.path) {
             continue;
         }
-        if background_log.is_some()
-            && !target_still_cold(&cand.path, &options, || super::daemon_registry_rows(paths))
-        {
+        // Each read opens the registry anew on purpose: keeping the handle
+        // would keep the root across the deletions, and a starting daemon
+        // waits for it (soldr#5310). The open is nothing beside the delete.
+        #[cfg_attr(dylint_lib = "soldr_dylints", allow(ban_sqlite_open_in_loop))]
+        let still_cold = background_log.is_none()
+            || target_still_cold(&cand.path, &options, || super::daemon_registry_rows(paths));
+        if !still_cold {
             continue;
         }
         on_volume_matched += 1;
@@ -865,6 +918,10 @@ fn run_soldr_target_purge_background(
 // below for how the outcome is reported.
 include!("auto_reclaim.rs");
 include!("stale_targets.rs");
+
+#[cfg(test)]
+#[path = "reclaim_review_tests.rs"]
+mod reclaim_review_tests;
 #[cfg(test)]
 #[path = "auto_tests.rs"]
 mod tests;

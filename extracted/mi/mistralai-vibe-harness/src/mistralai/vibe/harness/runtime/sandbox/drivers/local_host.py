@@ -91,6 +91,10 @@ _COMMAND_GROUPS_LOCK = threading.Lock()
 # How often a stop checks whether the stopped process group has ended, as the sandbox's stop does.
 _STOP_POLL_SECONDS = 0.1
 _ALLOW_ENV = "ALLOW_DANGEROUS_LOCAL_HOST"
+# The directory the worker imported this harness from, which holds its `mistralai` package.
+_WORKER_HARNESS_DIRECTORY = str(
+    Path(sandbox_helpers.__file__).parents[len(sandbox_helpers.__name__.split("."))]
+)
 
 
 def _host_execution_allowed() -> bool:
@@ -415,9 +419,14 @@ async def run_local_host_command(
         env = {**(env or os.environ), sandbox_helpers.COMMAND_GROUPS_ENV: str(command_groups)}
     process = await asyncio.create_subprocess_exec(
         *_host_shell_args(request.shell),
-        # The worker's own interpreter runs the helper: its packages hold this helper version,
-        # so nothing is installed, whatever `python3` the login profile puts first.
-        helper_command_on(sys.executable, request.command),
+        # The worker's own interpreter runs the helper only from the harness the worker
+        # imported, whatever `python3` the login profile puts first and wherever the harness is
+        # installed: that installed copy is a better source than one in the temporary
+        # directory. A command another harness version built, such as one an activity retried
+        # after an upgrade carries, is not this worker's helper command and runs as given.
+        helper_command_on(
+            sys.executable, request.command, harness_directory=_WORKER_HARNESS_DIRECTORY
+        ),
         cwd=request.cwd,
         env=env,
         stdout=asyncio.subprocess.PIPE,

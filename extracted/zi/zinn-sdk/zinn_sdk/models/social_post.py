@@ -13,6 +13,7 @@ from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.social_calendar_item import SocialCalendarItem
+    from ..models.social_person_required import SocialPersonRequired
 
 
 T = TypeVar("T", bound="SocialPost")
@@ -31,6 +32,9 @@ class SocialPost:
         media_ids (list[UUID]):
         approval_state (SocialPostApprovalState):
         variants (list[SocialCalendarItem]):
+        person_required (SocialPersonRequired | Unset): Present when a YouTube post was saved but waits. YouTube asks
+            for a person's approval of every video, so a post made by an API key, an AI agent, a feed or a webhook goes out
+            only after someone signed in to the account approves it at `url`.
         created_at (datetime.datetime | Unset):
         category_id (None | Unset | UUID): The content category the post is filed in (row 5).
         recycle_count (int | Unset): How many times evergreen recycling has queued this post again.
@@ -46,6 +50,7 @@ class SocialPost:
     media_ids: list[UUID]
     approval_state: SocialPostApprovalState
     variants: list[SocialCalendarItem]
+    person_required: SocialPersonRequired | Unset = UNSET
     created_at: datetime.datetime | Unset = UNSET
     category_id: None | Unset | UUID = UNSET
     recycle_count: int | Unset = UNSET
@@ -76,6 +81,10 @@ class SocialPost:
         for variants_item_data in self.variants:
             variants_item = variants_item_data.to_dict()
             variants.append(variants_item)
+
+        person_required: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.person_required, Unset):
+            person_required = self.person_required.to_dict()
 
         created_at: str | Unset = UNSET
         if not isinstance(self.created_at, Unset):
@@ -114,6 +123,8 @@ class SocialPost:
                 "variants": variants,
             }
         )
+        if person_required is not UNSET:
+            field_dict["person_required"] = person_required
         if created_at is not UNSET:
             field_dict["created_at"] = created_at
         if category_id is not UNSET:
@@ -128,6 +139,7 @@ class SocialPost:
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.social_calendar_item import SocialCalendarItem  # noqa: PLC0415
+        from ..models.social_person_required import SocialPersonRequired  # noqa: PLC0415
 
         d = dict(src_dict)
         id = UUID(d.pop("id"))
@@ -157,6 +169,13 @@ class SocialPost:
             variants_item = SocialCalendarItem.from_dict(variants_item_data)
 
             variants.append(variants_item)
+
+        _person_required = d.pop("person_required", UNSET)
+        person_required: SocialPersonRequired | Unset
+        if isinstance(_person_required, Unset):
+            person_required = UNSET
+        else:
+            person_required = SocialPersonRequired.from_dict(_person_required)
 
         _created_at = d.pop("created_at", UNSET)
         created_at: datetime.datetime | Unset
@@ -211,6 +230,7 @@ class SocialPost:
             media_ids=media_ids,
             approval_state=approval_state,
             variants=variants,
+            person_required=person_required,
             created_at=created_at,
             category_id=category_id,
             recycle_count=recycle_count,

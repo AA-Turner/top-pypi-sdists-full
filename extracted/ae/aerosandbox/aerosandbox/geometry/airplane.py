@@ -1,11 +1,13 @@
 import itertools
 from aerosandbox._optional_packages import optional_package
-from aerosandbox import AeroSandboxObject
+from aerosandbox import AeroSandboxObject, _version5
+from aerosandbox.common import _PartsList
+from aerosandbox._renamed import renamed_arguments
 from typing import Any, Literal, Mapping, Sequence, TYPE_CHECKING
 import aerosandbox.numpy as np
 import aerosandbox.geometry.mesh_utilities as mesh_utils
 from aerosandbox.geometry.airfoil import Airfoil
-from aerosandbox.geometry.wing import Wing
+from aerosandbox.geometry.wing import Wing, _warned_upside_down
 from aerosandbox.geometry.fuselage import Fuselage
 from aerosandbox.geometry.propulsor import Propulsor
 from aerosandbox.numpy.typing import Scalar
@@ -16,6 +18,9 @@ from pathlib import Path
 if TYPE_CHECKING:
     import matplotlib.axes
     from cadquery import Workplane
+
+# The attributes of an airplane that are lists of parts, which warn as `_PartsList` does
+_PARTS = ("wings", "fuselages", "propulsors")
 
 
 class Airplane(AeroSandboxObject):
@@ -117,58 +122,128 @@ class Airplane(AeroSandboxObject):
         self.propulsors = propulsors
         self.analysis_specific_options = analysis_specific_options
 
-        ### Assign reference values
-        try:
-            main_wing = self.wings[0]
-        except IndexError:
-            main_wing = None
+        ### Assign reference values. Those from the geometry are kept, to tell if it changes later (see
+        # `_warn_if_references_changed()`).
+        for key, value in (("s_ref", s_ref), ("c_ref", c_ref), ("b_ref", b_ref)):
+            setattr(
+                self,
+                key,
+                self._reference_from_geometry(key) if value is None else value,
+            )
+        self._references_from_geometry = {
+            key: getattr(self, key)
+            for key, value in (("s_ref", s_ref), ("c_ref", c_ref), ("b_ref", b_ref))
+            if value is None
+        }
+        self._geometry_of_references = self._get_geometry_of_references()
 
-        try:
-            main_fuse = self.fuselages[0]
-        except IndexError:
-            main_fuse = None
+    # For airplanes of before 4.6, and the reference values that the user set
+    _references_from_geometry: dict[str, Any] = {}
+    _geometry_of_references: tuple | None = None
 
-        if s_ref is not None:
-            self.s_ref = s_ref
-        else:
-            if main_wing is not None:
-                self.s_ref = main_wing.area()
-            else:
-                if main_fuse is not None:
-                    self.s_ref = main_fuse.area_projected()
-                else:
-                    raise ValueError(
-                        "`s_ref` was not provided, and a value cannot be inferred automatically from wings or fuselages.\n"
-                        "You must set this manually when instantiating your asb.Airplane object."
-                    )
+    def __setattr__(self, name: str, value: Any) -> None:
+        if name in self._references_from_geometry:  # Set by the user, from now on
+            self._references_from_geometry = {
+                k: v for k, v in self._references_from_geometry.items() if k != name
+            }
+        if name in _PARTS and type(value) in (list, _PartsList):  # A copy, as in 5.0
+            value = _PartsList(value)
+        super().__setattr__(name, value)
 
-        if c_ref is not None:
-            self.c_ref = c_ref
-        else:
-            if main_wing is not None:
-                self.c_ref = main_wing.mean_aerodynamic_chord()
-            else:
-                if main_fuse is not None:
-                    self.c_ref = main_fuse.length()
-                else:
-                    raise ValueError(
-                        "`c_ref` was not provided, and a value cannot be inferred automatically from wings or fuselages.\n"
-                        "You must set this manually when instantiating your asb.Airplane object."
-                    )
+    def __setstate__(self, state: dict | tuple) -> None:
+        """Restore an airplane from a pickle, a copy, or a file, whose lists of parts are plain lists."""
+        super().__setstate__(state)
+        for name in _PARTS:
+            if type(vars(self).get(name)) is list:
+                self.__dict__[name] = _PartsList(self.__dict__[name])
 
-        if b_ref is not None:
-            self.b_ref = b_ref
-        else:
-            if main_wing is not None:
-                self.b_ref = main_wing.span(include_centerline_distance=True)
-            else:
-                if main_fuse is not None:
-                    self.b_ref = main_fuse.area_projected() / main_fuse.length()
-                else:
-                    raise ValueError(
-                        "`b_ref` was not provided, and a value cannot be inferred automatically from wings or fuselages.\n"
-                        "You must set this manually when instantiating your asb.Airplane object."
-                    )
+    def _reference_from_geometry(self, key: str) -> Any:
+        """Compute `s_ref`, `c_ref`, or `b_ref` from the first wing, or else from the first fuselage."""
+        if len(self.wings) > 0:
+            wing = self.wings[0]
+            return {
+                "s_ref": wing.area,
+                "c_ref": wing.mean_aerodynamic_chord,
+                "b_ref": lambda: wing.span(include_centerline_distance=True),
+            }[key]()
+        if len(self.fuselages) > 0:
+            fuselage = self.fuselages[0]
+            return {
+                "s_ref": fuselage.area_projected,
+                "c_ref": fuselage.length,
+                "b_ref": lambda: fuselage.area_projected() / fuselage.length(),
+            }[key]()
+        raise ValueError(
+            f"`{key}` was not provided, and a value cannot be inferred automatically from wings or fuselages.\n"
+            "You must set this manually when instantiating your asb.Airplane object."
+        )
+
+    def _get_geometry_of_references(self) -> tuple:
+        """
+        Return what the reference values of the geometry depend on: the data of the first wing (or else fuselage) and
+        of its cross-sections, with other objects by their identity. This is faster to compare than to compute them.
+        """
+        parts = self.wings if len(self.wings) > 0 else self.fuselages
+        if len(parts) == 0:
+            return ()
+
+        def get_data(x):
+            if type(x) is np.ndarray and x.dtype.kind in "biuf":
+                return x.shape, x.dtype.str, x.tobytes()
+            if x is None or isinstance(x, (bool, int, float, str)):
+                return x
+            return id(x)
+
+        part = parts[0]
+        return (
+            id(part),
+            tuple(map(get_data, vars(part).values())),
+            tuple(tuple(map(get_data, vars(xsec).values())) for xsec in part.xsecs),
+        )
+
+    def _warn_if_references_changed(self) -> None:
+        """
+        Warn if `s_ref`, `c_ref`, or `b_ref` came from the geometry, which has changed since: in AeroSandbox 5.0, they
+        follow it, unless they are set. (Values set later, also by `airplane.s_ref = ...`, don't warn.)
+        """
+        if not self._references_from_geometry:
+            return
+        geometry = self._get_geometry_of_references()
+        if geometry == self._geometry_of_references:
+            return
+        changed = []
+        for key, value in self._references_from_geometry.items():
+            if np.is_symbolic(value):
+                continue  # Can't tell
+            try:
+                now = self._reference_from_geometry(key)
+            except ValueError:  # Such as a wing without a span
+                continue
+            if np.is_symbolic(now) or not np.array_equal(now, value):
+                changed.append(key)
+        if not changed:  # Such as a copy, or a wing that moved
+            self._geometry_of_references = geometry
+            return
+        they = "they follow" if len(changed) > 1 else "it follows"
+        _version5.warn(
+            f"The airplane's {', '.join(f'`{key}`' for key in changed)} came from its geometry when it was made, "
+            f"which has changed since. In AeroSandbox 5.0, {they} the geometry, which changes the coefficients. For "
+            f"the same results in both versions, set the values that you want, as in "
+            f"`Airplane(..., {', '.join(f'{key}=...' for key in changed)})` or `airplane.{changed[0]} = ...`, or make "
+            f"the airplane after changing its wings."
+        )
+
+    def _warn_of_upside_down_wings(self) -> None:
+        """Warn of each wing that is upside down here, but not in AeroSandbox 5.0, see `Wing._warn_if_upside_down()`."""
+        for wing in self.wings:
+            wing._warn_if_upside_down()
+
+    def _with_fixed_references(self) -> "Airplane":
+        """Return a copy whose reference values no longer follow the geometry in AeroSandbox 5.0, such as to deform it."""
+        self._warn_if_references_changed()
+        airplane = self.copy()
+        airplane._references_from_geometry = {}
+        return airplane
 
     def __repr__(self):
         n_wings = len(self.wings)
@@ -1025,15 +1100,16 @@ class Airplane(AeroSandboxObject):
             for component in components
         )
 
+    @renamed_arguments
     def with_control_deflections(
-        self, control_surface_deflection_mappings: dict[str, float]
+        self, *, deflections_deg: dict[str, float]
     ) -> "Airplane":
         """
         Return a copy of the airplane with the specified control surface deflections applied.
 
         Parameters
         ----------
-        control_surface_deflection_mappings : dict[str, float]
+        deflections_deg : dict[str, float]
             A dictionary mapping control surface names to deflections.
 
             * Keys: Control surface names. A name that no control surface has gives a warning.
@@ -1049,9 +1125,7 @@ class Airplane(AeroSandboxObject):
         names = [
             name for wing in self.wings for name in wing.get_control_surface_names()
         ]
-        unknown = [
-            name for name in control_surface_deflection_mappings if name not in names
-        ]
+        unknown = [name for name in deflections_deg if name not in names]
         if unknown:
             import warnings
 
@@ -1059,17 +1133,20 @@ class Airplane(AeroSandboxObject):
                 f"The airplane '{self.name}' has no control surface with the name "
                 f"{', '.join(repr(n) for n in unknown)}, so these deflections do nothing. "
                 f"It has: {', '.join(repr(n) for n in dict.fromkeys(names)) or 'none'}.",
-                stacklevel=2,
+                stacklevel=3,  # Past `renamed_arguments`
             )
 
         deflected_airplane = copy.deepcopy(self)
+        for wing, deflected in zip(self.wings, deflected_airplane.wings):
+            if _warned_upside_down.get(id(wing)) is wing:  # The same wing, so it has warned
+                _warned_upside_down[id(deflected)] = deflected
 
-        for name, deflection in control_surface_deflection_mappings.items():
+        for name, deflection in deflections_deg.items():
             for wi, wing in enumerate(deflected_airplane.wings):
                 for xi, xsec in enumerate(wing.xsecs):
                     for csi, surf in enumerate(xsec.control_surfaces):
                         if surf.name == name:
-                            surf.deflection = deflection
+                            surf.deflection_deg = deflection
 
         return deflected_airplane
 
@@ -1307,7 +1384,7 @@ class Airplane(AeroSandboxObject):
         >>> airplane.draw_three_view()
         >>> aero = asb.VortexLatticeMethod(
         >>>     airplane=airplane,
-        >>>     op_point=asb.OperatingPoint(velocity=20, alpha=4),
+        >>>     op_point=asb.OperatingPoint(velocity=20, alpha_deg=4),
         >>> ).run()
 
         Parameters
@@ -1335,7 +1412,7 @@ class Airplane(AeroSandboxObject):
               Sections without an airfoil become flat plates ("naca0000"), as in AVL.
 
             * Control surfaces have the names of AVL's control variables, and no deflection (except in files that
-              AeroSandbox wrote). Set it with `airplane.with_control_deflections({"elevator": -3})`.
+              AeroSandbox wrote). Set it with `airplane.with_control_deflections(deflections_deg={"elevator": -3})`.
 
             * What only AVL uses, such as the numbers of vortices, `CLAF`, and `CDCL`, goes into
               the `analysis_specific_options` for `asb.AVL`.
@@ -1663,7 +1740,7 @@ class Airplane(AeroSandboxObject):
 
             # XFLR5 twists the root about the y-axis (about the z-axis for fins), also if there is dihedral.
             # So, it needs more twist there for the same incidence of the first panel.
-            twists = [xsec.twist for xsec in wing.xsecs]
+            twists = [xsec.twist_deg for xsec in wing.xsecs]
             i_root = next(i for i in range(len(lengths)) if wing._section_has_span(i))
             if twists[i_root] != 0 and np.abs(np.cosd(dihedrals[i_root])) < 0.1:
                 raise ValueError(
@@ -1888,7 +1965,7 @@ if __name__ == "__main__":
                                 name="aileron",
                                 symmetric=False,
                                 hinge_point=0.8,
-                                deflection=0,
+                                deflection_deg=0,
                             )
                         ],
                     ),
@@ -1911,13 +1988,13 @@ if __name__ == "__main__":
                         xyz_le=[0, 0, 0],
                         chord=ft(3, 8),
                         airfoil=naca0012,
-                        twist=-2,
+                        twist_deg=-2,
                         control_surfaces=[
                             asb.ControlSurface(
                                 name="elevator",
                                 symmetric=True,
                                 hinge_point=0.75,
-                                deflection=0,
+                                deflection_deg=0,
                             )
                         ],
                     ),
@@ -1925,7 +2002,7 @@ if __name__ == "__main__":
                         xyz_le=[ft(1), ft(10) / 2, 0],
                         chord=ft(2, 4 + 3 / 8),
                         airfoil=naca0012,
-                        twist=-2,
+                        twist_deg=-2,
                     ),
                 ],
                 symmetric=True,
@@ -1944,7 +2021,7 @@ if __name__ == "__main__":
                         airfoil=naca0012,
                         control_surfaces=[
                             asb.ControlSurface(
-                                name="rudder", hinge_point=0.75, deflection=0
+                                name="rudder", hinge_point=0.75, deflection_deg=0
                             )
                         ],
                     ),

@@ -34,6 +34,7 @@ def gen_jsonl_from_wav_text_list(
     cpu_cores = os.cpu_count() or 1
     print(f"convert wav.scp text to jsonl, ncpu: {cpu_cores}")
     if rank == 0:
+        data_type_list = list(data_type_list)
         json_dict = {}
         for data_type, data_file in zip(data_type_list, path):
             json_dict[data_type] = {}
@@ -58,8 +59,8 @@ def gen_jsonl_from_wav_text_list(
                             for i in range(task_num)
                         ]
 
-                        for future in concurrent.futures.as_completed(futures):
-
+                        # Merge in input order so later duplicate keys win as in the serial path.
+                        for future in futures:
                             json_dict[data_type].update(future.result())
                 else:
                     res = parse_context_length(data_file_lists, data_type)

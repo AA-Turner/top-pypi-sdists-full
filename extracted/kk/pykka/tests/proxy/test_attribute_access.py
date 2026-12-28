@@ -9,6 +9,8 @@ from pykka import Actor
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
+    from pytest_mock import MockerFixture
+
     from pykka import ActorProxy
     from tests.types import Runtime
 
@@ -62,7 +64,7 @@ def test_attr_can_be_set_using_assignment(
 
     proxy.an_attr = "an_attr_2"
 
-    assert proxy.an_attr.get() == "an_attr_2"  # pyright: ignore[reportUnknownMemberType,reportAttributeAccessIssue]  # ty: ignore[unresolved-attribute]
+    assert proxy.an_attr.get() == "an_attr_2"  # pyright: ignore[reportUnknownMemberType,reportAttributeAccessIssue]
 
 
 def test_private_attr_access_raises_exception(
@@ -72,6 +74,17 @@ def test_private_attr_access_raises_exception(
         proxy._private_attr.get()  # pyright: ignore[reportUnknownMemberType]  # noqa: SLF001
 
     assert "has no attribute '_private_attr'" in str(exc_info.value)
+
+
+def test_private_attr_access_does_not_introspect_actor(
+    proxy: ActorProxy[PropertyActor],
+    mocker: MockerFixture,
+) -> None:
+    introspect_attrs = mocker.patch("pykka._proxy.introspect_attrs")
+
+    assert not hasattr(proxy, "_private_attr")
+
+    introspect_attrs.assert_not_called()
 
 
 def test_missing_attr_access_raises_exception(
@@ -95,7 +108,7 @@ def test_property_can_be_set_using_assignment(
 ) -> None:
     proxy.a_rw_property = "a_rw_property_2"
 
-    assert proxy.a_rw_property.get() == "a_rw_property_2"  # pyright: ignore[reportUnknownMemberType,reportAttributeAccessIssue]  # ty: ignore[unresolved-attribute]
+    assert proxy.a_rw_property.get() == "a_rw_property_2"  # pyright: ignore[reportUnknownMemberType,reportAttributeAccessIssue]
 
 
 def test_read_only_property_cannot_be_set(

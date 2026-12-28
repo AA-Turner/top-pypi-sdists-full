@@ -20,7 +20,9 @@ class FirstRunStep:
             test send); Cold Outreach `mailbox`; Live chat `widget` then `installed` (first conversation); Uptime `monitor`;
             Servers `server` (ordered) then `reachable` (built and running); Boards `board` then `first_card` (a first card
             on it); Zinn® Ads `ad_account` then `first_report` (the first account check read from it); Email
-            `first_mailbox`.
+            `first_mailbox`. Every other product walks its own named steps the same way, 3 to 5 in all; a sign-up that holds
+            nothing opens on `account` (done), a service on `details` then `work_done`, a per-site add-on on `site` then
+            `attached`.
         done (bool):
         path (str): The dashboard path where the customer does this step.
     """

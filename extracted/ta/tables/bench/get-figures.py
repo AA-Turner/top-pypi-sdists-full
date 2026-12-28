@@ -88,22 +88,25 @@ def get_values(filename):
                 qtime = float(tmp[: tmp.index("+-")])
             except ValueError:
                 qtime = float(tmp)
-            if colname in line:
-                if query and "1st" in line:
-                    sizes.append(isize)
-                    values.append(qtime)
-                elif query_cold and "cold" in line:
-                    sizes.append(isize)
-                    values.append(qtime)
-                elif query_warm and "warm" in line:
-                    sizes.append(isize)
-                    values.append(qtime)
-        elif query_repeated and line.startswith("[REP]"):
-            if colname in line and "warm" in line:
-                tmp = line.split(":")[1]
-                qtime = float(tmp[: tmp.index("+-")])
+            if colname in line and any(
+                [
+                    query and "1st" in line,
+                    query_cold and "cold" in line,
+                    query_warm and "warm" in line,
+                ]
+            ):
                 sizes.append(isize)
                 values.append(qtime)
+        elif (
+            query_repeated
+            and line.startswith("[REP]")
+            and colname in line
+            and "warm" in line
+        ):
+            tmp = line.split(":")[1]
+            qtime = float(tmp[: tmp.index("+-")])
+            sizes.append(isize)
+            values.append(qtime)
     return sizes, values
 
 
@@ -132,12 +135,10 @@ def show_plot(plots, yaxis, legends, gtitle):
 
 
 if __name__ == "__main__":
-
     import sys
     import getopt
 
-    usage = (
-        """usage: %s [-o file] [-t title] [--insert] [--create-index] [--create-total] [--overlaps] [--entropy] [--table-size] [--indexes-size] [--total-size] [--query=colname] [--query-cold=colname] [--query-warm=colname] [--query-repeated=colname] files
+    usage = f"""usage: {sys.argv[0]} [-o file] [-t title] [--insert] [--create-index] [--create-total] [--overlaps] [--entropy] [--table-size] [--indexes-size] [--total-size] [--query=colname] [--query-cold=colname] [--query-warm=colname] [--query-repeated=colname] files
  -o filename for output (only .png and .jpg extensions supported)
  -t title of the plot
  --insert -- Insert time for table
@@ -153,8 +154,6 @@ if __name__ == "__main__":
  --query-warm=colname -- Time for querying the specified column (warm cache)
  --query-repeated=colname -- Time for querying the specified column (rep query)
  \n"""
-        % sys.argv[0]
-    )
 
     try:
         opts, pargs = getopt.getopt(

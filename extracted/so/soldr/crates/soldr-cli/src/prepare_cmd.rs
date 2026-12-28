@@ -1,41 +1,27 @@
 //! `soldr prepare --target <triple>` — uniform cross-compile toolchain bootstrap.
 //!
-//! Single CLI surface for every cross-compile target: same invocation
-//! shape, only `--target` varies. Internally dispatches based on the
-//! target triple:
-//!
-//! - `*-pc-windows-msvc` -> prepare the blessed MSVC toolchain stack,
-//!   including LLVM, xwin SDK cache, and target-scoped compiler/linker
-//!   env for `soldr build`, deferred `soldr cook`, and cargo-xwin
-//!   consumers that honor `XWIN_CACHE_DIR`.
-//! - `x86_64-pc-windows-gnu` on Windows x64 -> ensure managed
-//!   MinGW-w64 GCC, prepend it to PATH, export target-scoped
-//!   Cargo/cc-rs env, and materialize GNU-shaped syslib rows when
-//!   present. Other hosts fail visibly instead of falling back to
-//!   cargo-zigbuild for this target.
-//! - `*-apple-darwin` → ensure the target-shaped Apple SDK and print
-//!   `SDKROOT=<path>` so the caller can plumb it into `$GITHUB_ENV`.
-//!   `soldr build --target` is the blessed Darwin cross-build path.
+//! Dispatches by target triple:
+//! - `*-pc-windows-msvc`: blessed MSVC stack (LLVM, xwin SDK cache, target-scoped
+//!   compiler/linker env for `soldr build`, deferred `soldr cook`, and
+//!   `XWIN_CACHE_DIR` consumers).
+//! - `x86_64-pc-windows-gnu` (Windows x64): managed MinGW-w64 GCC on `PATH`,
+//!   target-scoped Cargo/cc-rs env, and GNU syslib rows; other hosts fail visibly
+//!   rather than falling back to `cargo-zigbuild`.
+//! - `*-apple-darwin`: target-shaped Apple SDK and `SDKROOT=<path>`.
 //! - All targets: `rustup target add <triple>`.
 //!
-//! Designed to collapse the per-step ad-hoc downloads in
-//! `cross-compile-all-targets.yml` into a single "Preparing Cross
-//! Compile Toolchain" step.
-//!
-//! Output goes to stdout (human-readable). When `--github-env` is set,
-//! also appends `KEY=VALUE` lines (e.g. `SDKROOT=/opt/...`) to that
-//! file so a GitHub-Actions runner can pick them up in $GITHUB_ENV.
+//! Writes a human-readable summary to stdout, and when `--github-env` is set
+//! appends `KEY=VALUE` exports to that file for `$GITHUB_ENV`.
 
+use crate::fetch::host_contract::BUNDLE_STAMP;
 use kernal_api::archive::streaming;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use crate::core::{InstallerWatchdogConfig, SoldrError, SoldrPaths};
-use crate::fetch::xwin_cache::ensure_xwin_case_aliases;
 
 pub const RUSTUP_TARGET_ADD_TIMEOUT_ENV_VAR: &str = "SOLDR_RUSTUP_TARGET_ADD_TIMEOUT_SECS";
 
-pub(crate) use crate::prepare_github_env::{append_env, apply_blessed_prep_env};
+pub(crate) use crate::prepare_github_env::{apply_blessed_prep_env, TargetScope};
 
 /// Parse the `--target` argument into a list of triples.
 ///
@@ -121,7 +107,11 @@ pub async fn run(
                 {
                     eprintln!("soldr prepare: xwin cache at {cache_dir}");
                 }
-                apply_blessed_prep_env(github_env_path, &prep, &attrs.triple)?;
+                apply_blessed_prep_env(
+                    github_env_path,
+                    &prep,
+                    &TargetScope::for_current_host(&attrs.triple),
+                )?;
             }
             Some(TargetAbi::Gnu) => {
                 eprintln!("soldr prepare: dispatch=mingw-w64-gcc+syslibs");
@@ -131,7 +121,11 @@ pub async fn run(
                 {
                     eprintln!("soldr prepare: MinGW-w64 GCC at {root}");
                 }
-                apply_blessed_prep_env(github_env_path, &prep, &attrs.triple)?;
+                apply_blessed_prep_env(
+                    github_env_path,
+                    &prep,
+                    &TargetScope::for_current_host(&attrs.triple),
+                )?;
             }
             _ => unreachable!("classify_target rejects Windows without a supported ABI"),
         },
@@ -148,12 +142,20 @@ pub async fn run(
                 eprintln!("soldr prepare: Apple SDK at {}", sdk.display());
                 println!("SDKROOT={}", sdk.display());
             }
-            apply_blessed_prep_env(github_env_path, &prep, &attrs.triple)?;
+            apply_blessed_prep_env(
+                github_env_path,
+                &prep,
+                &TargetScope::for_current_host(&attrs.triple),
+            )?;
         }
         TargetOs::Linux => {
             eprintln!("soldr prepare: dispatch=blessed-linux");
             let prep = crate::target_lifecycle::prepare_target(&paths, &target, &[]).await?;
-            apply_blessed_prep_env(github_env_path, &prep, &attrs.triple)?;
+            apply_blessed_prep_env(
+                github_env_path,
+                &prep,
+                &TargetScope::for_current_host(&attrs.triple),
+            )?;
         }
     }
 
@@ -161,8 +163,8 @@ pub async fn run(
     // can plug into `actions/cache@v4`'s save step. Subsequent CI runs
     // pass the same path to `--restore` and skip the live downloads.
     if let Some(archive) = save.as_deref() {
-        save_prepare_state(archive, &paths, &target)?;
-        eprintln!("soldr prepare: saved state to {}", archive.display());
+        let outcome = save_prepare_state(archive, &paths, &target)?;
+        eprintln!("{}", outcome.report(archive));
     }
 
     eprintln!("soldr prepare: done");
@@ -259,6 +261,7 @@ pub enum TargetAbi {
 /// returning an empty attribute set, so a typo in CI YAML surfaces
 /// loudly instead of pretending the prepare succeeded.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[expect(clippy::struct_excessive_bools, reason = "baseline, soldr#5136")]
 pub struct TargetAttrs {
     /// The canonical triple as supplied.
     pub triple: String,
@@ -273,7 +276,8 @@ pub struct TargetAttrs {
     /// `*-pc-windows-msvc`.
     pub needs_xwin_cache: bool,
     /// Needs the soldr-managed LLVM toolchain (clang / lld-link /
-    /// llvm-lib). True for `*-pc-windows-msvc` (cargo-xwin uses it).
+    /// llvm-lib). True for `*-pc-windows-msvc` (used by blessed MSVC
+    /// builds and cargo-xwin consumers).
     pub needs_llvm_toolchain: bool,
     /// Needs the soldr-managed MinGW-w64 GCC toolchain on supported
     /// hosts. True for `x86_64-pc-windows-gnu`.
@@ -504,7 +508,7 @@ pub(crate) fn expected_state_paths(
         let zig_dir = paths
             .bin
             .join(format!("zig-{}", crate::fetch::MANAGED_ZIG_VERSION));
-        let present = zig_dir.join(".complete").is_file() || zig_dir.is_dir();
+        let present = zig_dir.join(BUNDLE_STAMP).is_file() || zig_dir.is_dir();
         entries.push(RestoreEntry {
             label: format!("zig {}", crate::fetch::MANAGED_ZIG_VERSION),
             path: zig_dir,
@@ -536,7 +540,7 @@ pub(crate) fn expected_state_paths(
                 crate::fetch::gnu_linux_toolchain::GNU_LINUX_TOOLCHAIN_VERSION,
                 target.slug()
             ),
-            present: bundle.join(".complete").is_file()
+            present: bundle.join(BUNDLE_STAMP).is_file()
                 && package
                     .join("bin")
                     .join(format!("{}-gcc", target.compiler_prefix()))
@@ -569,7 +573,7 @@ pub(crate) fn expected_state_paths(
                 crate::fetch::musl_linux_toolchain::MUSL_LINUX_TOOLCHAIN_VERSION,
                 target.slug()
             ),
-            present: bundle.join(".complete").is_file()
+            present: bundle.join(BUNDLE_STAMP).is_file()
                 && package
                     .join("bin")
                     .join(format!("{}-gcc", target.compiler_prefix()))
@@ -594,7 +598,7 @@ pub(crate) fn expected_state_paths(
         let xwin = xwin_root.join("xwin");
         entries.push(RestoreEntry {
             label: "xwin MSVC CRT + Windows SDK".to_string(),
-            present: xwin_root.join(".complete").is_file()
+            present: xwin_root.join(BUNDLE_STAMP).is_file()
                 && xwin.join("crt").join("include").is_dir()
                 && xwin.join("sdk").join("include").is_dir(),
             path: xwin_root,
@@ -635,7 +639,7 @@ pub(crate) fn expected_state_paths(
                 "MinGW-w64 cross gcc {}",
                 crate::fetch::mingw_w64_gcc::MINGW_W64_CROSS_VERSION
             ),
-            present: cross.join(".complete").is_file()
+            present: cross.join(BUNDLE_STAMP).is_file()
                 && crate::fetch::mingw_w64_gcc::cross_tool_path(&package, "gcc").is_file()
                 && crate::fetch::mingw_w64_gcc::cross_tool_path(&package, "dlltool").is_file(),
             path: package,
@@ -666,7 +670,7 @@ pub(crate) fn expected_state_paths(
                 selection.version,
                 selection.shape.catalogue_slug()
             ),
-            present: sdk.join(".complete").is_file() && sdk_dir.is_dir(),
+            present: sdk.join(BUNDLE_STAMP).is_file() && sdk_dir.is_dir(),
             path: sdk,
         });
     }
@@ -787,16 +791,39 @@ pub(crate) fn prepare_state_roots(paths: &SoldrPaths) -> Result<Vec<PathBuf>, So
 /// Pack the prepare-managed dirs into a tar.zst at `archive`. Paths
 /// inside the tar are relative to the selected Soldr root so restore
 /// can replay them under a different `SOLDR_CACHE_DIR`.
+/// What `prepare --save` wrote (#5157). A toolchain served from a
+/// read-only lower cache leaves no Soldr-owned state, so no archive is
+/// written; setup-soldr keys its cache skip on the `nothing to save` line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PrepareSaveOutcome {
+    Saved,
+    NothingToSave,
+}
+
+impl PrepareSaveOutcome {
+    pub(crate) fn report(self, archive: &Path) -> String {
+        match self {
+            Self::Saved => format!("soldr prepare: saved state to {}", archive.display()),
+            Self::NothingToSave => format!(
+                "soldr prepare: nothing to save; no archive written to {}",
+                archive.display()
+            ),
+        }
+    }
+}
+
 pub(crate) fn save_prepare_state(
     archive: &Path,
     paths: &SoldrPaths,
     target: &str,
-) -> Result<(), SoldrError> {
+) -> Result<PrepareSaveOutcome, SoldrError> {
     let roots = prepare_state_roots(paths)?;
     // A GNU prepare archive must be self-contained without also inheriting a
     // previous target's Zig/Apple/MSVC state from the shared Soldr root.
     let syslib_root = paths.bin.join("syslib");
-    let roots: Vec<_> = if target.ends_with("-unknown-linux-gnu") {
+    let roots: Vec<_> = if crate::core::TargetTriple::parse_ignoring_glibc_floor(target)
+        .is_ok_and(crate::core::TargetTriple::is_linux_gnu)
+    {
         // The compiler bundle refers to companion syslib packages such as
         // zlib-ng and CMake through its generated env. Archive the syslib
         // parent as one portable unit, while still excluding sibling Zig.
@@ -809,7 +836,7 @@ pub(crate) fn save_prepare_state(
     };
     if roots.is_empty() {
         eprintln!("soldr prepare: nothing to save (no zig/llvm/reld/apple-sdk/mingw/gnu-linux/musl-linux/xwin dirs found)");
-        return Ok(());
+        return Ok(PrepareSaveOutcome::NothingToSave);
     }
 
     if let Some(parent) = archive.parent() {
@@ -856,7 +883,7 @@ pub(crate) fn save_prepare_state(
     builder
         .finish()
         .map_err(|e| SoldrError::Archive(format!("tar finish: {e}")))?;
-    Ok(())
+    Ok(PrepareSaveOutcome::Saved)
 }
 
 /// Extract a previously-saved tar.zst back onto disk. New entries are
@@ -922,10 +949,16 @@ pub(crate) fn rustup_add_targets(triples: &[String]) -> Result<(), SoldrError> {
 }
 
 pub(crate) fn run_rustup_target_add(
+    guard: &crate::core::rustup_home_lock::RustupHomeGuard,
     command: &mut std::process::Command,
     triples_label: &str,
 ) -> Result<std::process::ExitStatus, SoldrError> {
+    use crate::core::CommandEnvExt as _;
     crate::core::forbid_toolchain_install_tripwire(&format!("rustup target add {triples_label}"))?;
+    let _capacity = crate::lint_steps::acquire_external_lint_capacity(crate::core::flag(
+        crate::core::lint_priority::ENV,
+    ))?;
+    command.env_key(crate::core::EnvKey::RustupHome, guard.home());
     crate::exit_guard::run_child_command(
         command,
         &format!("rustup target add {triples_label}"),

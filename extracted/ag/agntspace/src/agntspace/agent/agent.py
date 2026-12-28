@@ -1370,6 +1370,9 @@ class Agent:
         # "you have N things awaiting review" instead of the user having to
         # discover the inbox. Cache refreshed async in _compose_system_prompt.
         pending = getattr(self, "_pending_proposals_cache", None)
+        if isinstance(pending, dict):
+            from agntspace.security.gated_sources import visible_proposals
+            pending = visible_proposals(getattr(getattr(self, "_registry", None), "_contract", None), pending)
         if isinstance(pending, dict) and pending.get("total"):
             kinds = ", ".join(
                 f"{k}: {v}" for k, v in sorted(
@@ -1504,12 +1507,8 @@ class Agent:
             # graph facts (the latter carry a mode-INDEPENDENT source_gated tag,
             # so the cloud-mode check for them lives here — §9.12).
             _contract = getattr(self._registry, "_contract", None)
-            _cloud_mode = False
-            try:
-                _cloud_mode = bool(_contract) and getattr(
-                    _contract.rules, "privacy_mode", "cloud") != "local"
-            except Exception:
-                _cloud_mode = False
+            from agntspace.security.gated_sources import GatedSourceCheck
+            _cloud_mode = GatedSourceCheck(_contract).cloud()
 
             # C5 — recency hook: file-backed candidates get a recency signal
             # from their mtime, resolved through the VaultReader (fail-open).
@@ -1566,6 +1565,7 @@ class Agent:
             per_item = int(cfg.get("per_item_max_chars", 240))
             max_chars = int(cfg.get("max_chars", 1200))
             out: list[dict] = []
+            eligible: list[dict] = []
             running = 0
             for item in result.get("ranked") or []:
                 text = item.get("text")
@@ -1593,6 +1593,7 @@ class Agent:
                 # auto-fed back to the author as evidence.
                 if _detail.get("agent_authored"):
                     continue
+                eligible.append(item)
                 t = text.strip()
                 if len(t) > per_item:
                     t = t[:per_item].rstrip() + "…"
@@ -1608,7 +1609,7 @@ class Agent:
                 running += len(t)
 
             if out:
-                self._record_retrieval_trace(query, out, result.get("ranked") or [],
+                self._record_retrieval_trace(query, out, eligible,
                                              result.get("sources") or [])
             return out or None
         except Exception:
@@ -1712,6 +1713,7 @@ class Agent:
             # withholds nothing; when the contract says cloud while this
             # agent runs its local prompt, the contract wins.
             _local_ctx: dict[str, object] = {
+                "portfolio_summary": getattr(self, "_portfolio_summary_cache", None),
                 "finance_summary": getattr(self, "_finance_summary_cache", None),
                 "active_goals": getattr(self, "_active_goals_cache", None),
                 "open_loops_text": self._read_open_loops(),
@@ -1730,9 +1732,7 @@ class Agent:
             # "what am I worth" with a confident invention, and the
             # spend-vs-own verb collision is the distinction it is least able
             # to make unaided.
-            inv_block = render_investor_block(
-                getattr(self, "_portfolio_summary_cache", None)
-            )
+            inv_block = render_investor_block(_local_ctx["portfolio_summary"])
             if inv_block:
                 base = f"{base}\n\n---\n\n{inv_block}"
             focus_block = render_focus_block(getattr(self, "_focus_summary_cache", None))
@@ -4125,6 +4125,8 @@ class Agent:
         # live. Honest scope: this saves ~5-15ms on the FIRST turn after
         # tab activation, nothing on subsequent turns.
         cache = self._prefetch_cache
+        if isinstance(floor := getattr(self._memory, "replay_after", lambda: None)(), str) and floor:
+            cache = None
         history: Any = PREFETCH_MISS
         if cache is not None:
             try:
@@ -6415,6 +6417,10 @@ class Agent:
         # `_meta/tool-result-cache/config/cache.yaml` skip the lookup
         # entirely. Mutating tools are uncacheable by design.
         _result_cache = getattr(self, "_tool_result_cache", None)
+        from agntspace.security.vault_privacy import strict_enabled
+        gate = getattr(getattr(self, "_registry", None), "_contract", None)
+        if strict_enabled(getattr(gate, "rules", None)):
+            _result_cache = None  # pre-change results may have lost their paths
         _cache_correlation_id = ""
         _cache_lookup_started: float | None = None
         if _result_cache is not None and _result_cache.is_cacheable(tool_name):

@@ -367,10 +367,7 @@ def _send_http_request(client, op: dict, body: Any, ack: dict, run_ids: dict[str
             raise  # not a queued command write, or the login itself refused: parked until the next login
         # A queued command write (`decision add`, a daemon's kept one): a 403 is about this write, never the
         # login, so it is a dead letter naming why, not a parked credential.
-        refusal = get_access_refusal(exc, f"queued {op['method']} {op['path']}")
-        if refusal.reason in SETTING_REFUSALS:
-            op[SETTING_REFUSAL_KEY] = refusal.reason  # waits for an admin: never re-sent by itself
-        raise refusal from None
+        raise get_access_refusal(exc, f"queued {op['method']} {op['path']}") from None
     except errors.ValidationError as exc:
         _stamp_page_refusal(op, exc)
         raise
@@ -629,7 +626,7 @@ def _hash_deferred_upload(
             fsync_directory(journal.blobs_dir)
         source = hashed
     return digest, size, source
-from probe.sdk.delivery.ops.classify import SETTING_REFUSALS, RefNotFound, _resolve_queued_edge_ends, _resolve_queued_run_ref, _resolve_queued_scope_refs, get_access_refusal  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.ops.classify import RefNotFound, _resolve_queued_edge_ends, _resolve_queued_run_ref, _resolve_queued_scope_refs, get_access_refusal  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.ops.op_handlers.http import _placed  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.journal.contract import has_plain_names  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk import routes  # noqa: E402 -- pieces need each other; the front door loads this one first
@@ -645,7 +642,6 @@ from probe.sdk.delivery.ops.ops import (  # noqa: E402 -- pieces need each other
     NOTE_CHANGE,
     PAGE_CHECKOUT_KEY,
     PAGE_REFUSAL_KEY,
-    SETTING_REFUSAL_KEY,
     SUB_NOTE_CHANGE,
     TAG_CHANGE,
     _attempts,

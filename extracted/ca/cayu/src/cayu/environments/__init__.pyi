@@ -62,6 +62,7 @@ from cayu.environments.base import ForkWorkspacePolicy as ForkWorkspacePolicy
 from cayu.environments.base import NoEnvironment as NoEnvironment
 from cayu.environments.base import WorkspaceInstructions as WorkspaceInstructions
 from cayu.environments.base import WorkspaceInstructionsConfig as WorkspaceInstructionsConfig
+from cayu.environments.base import WorkspaceInstructionsOmission as WorkspaceInstructionsOmission
 from cayu.environments.base import copy_environment as copy_environment
 from cayu.environments.base import load_workspace_instructions as load_workspace_instructions
 from cayu.environments.bindings import BoundWorkspace as BoundWorkspace
@@ -99,9 +100,11 @@ from cayu.environments.coding_toolchains import (
 from cayu.environments.coding_toolchains import (
     CODING_TOOLCHAIN_PROFILE_SCHEMA as CODING_TOOLCHAIN_PROFILE_SCHEMA,
 )
+from cayu.environments.coding_toolchains import PACKAGE_REGISTRY_HOSTS as PACKAGE_REGISTRY_HOSTS
 from cayu.environments.coding_toolchains import CodingAdmissionProbe as CodingAdmissionProbe
 from cayu.environments.coding_toolchains import CodingCommandAuthority as CodingCommandAuthority
 from cayu.environments.coding_toolchains import CodingDependencyInput as CodingDependencyInput
+from cayu.environments.coding_toolchains import CodingDependencyProject as CodingDependencyProject
 from cayu.environments.coding_toolchains import (
     CodingFixedEnvironmentVariable as CodingFixedEnvironmentVariable,
 )
@@ -217,6 +220,15 @@ from cayu.environments.factory import (
 from cayu.environments.factory import (
     copy_environment_factory_result as copy_environment_factory_result,
 )
+from cayu.environments.instructions import (
+    assemble_workspace_instructions as assemble_workspace_instructions,
+)
+from cayu.environments.instructions import (
+    read_workspace_instructions as read_workspace_instructions,
+)
+from cayu.environments.instructions import (
+    workspace_instruction_paths as workspace_instruction_paths,
+)
 from cayu.environments.lifecycle import (
     DEFAULT_ENVIRONMENT_LIFECYCLE_TIMEOUT_SECONDS as DEFAULT_ENVIRONMENT_LIFECYCLE_TIMEOUT_SECONDS,
 )
@@ -291,6 +303,10 @@ from cayu.environments.rebuild import EnvironmentRebuilder as EnvironmentRebuild
 from cayu.environments.rebuild import EnvironmentRebuildMismatch as EnvironmentRebuildMismatch
 from cayu.environments.rebuild import EnvironmentRebuildRecord as EnvironmentRebuildRecord
 from cayu.environments.rebuild import EnvironmentRebuildRequest as EnvironmentRebuildRequest
+from cayu.environments.repository_toolchains import CodingRepository as CodingRepository
+from cayu.environments.repository_toolchains import (
+    inspect_coding_repository as inspect_coding_repository,
+)
 from cayu.environments.shared_allocations import AllocationSharingScope as AllocationSharingScope
 from cayu.environments.shared_allocations import SharedAllocation as SharedAllocation
 from cayu.environments.shared_allocations import SharedAllocationPage as SharedAllocationPage

@@ -22,9 +22,7 @@ use crate::core::git::{
     cargo_lock_is_gitignored, cargo_lock_is_tracked, current_branch_name, find_git_worktree_root,
     origin_url,
 };
-use crate::core::{
-    probe_toolchain_binary, read_rust_toolchain_manifest, SoldrError, SoldrPaths, TargetTriple,
-};
+use crate::core::{read_rust_toolchain_manifest, SoldrError, SoldrPaths, TargetTriple};
 use crate::daemon::client::{self, CookLookupOutcome};
 use std::path::{Path, PathBuf};
 
@@ -32,6 +30,7 @@ use std::path::{Path, PathBuf};
 // their own module to keep this file under the 1,000-line production ceiling.
 // Re-exported so `crate::cook::…` paths (dylint_cook.rs, cook_tests.rs) are
 // unchanged.
+#[cfg(test)]
 pub(crate) use crate::cook_source_snapshot::{
     restore_project_source, snapshot_project_source, ProjectSourceSnapshot,
 };
@@ -40,46 +39,33 @@ use std::time::Instant;
 /// Parsed `soldr cook` invocation surface. Mirrors the relevant subset of
 /// `cargo build` knobs plus the cargo-chef-specific recipe controls.
 #[derive(Debug, Clone, Default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "baseline CLI flag bag, soldr#5136"
+)]
 pub(crate) struct CookArgs {
     /// Compile dependencies in release mode (`cargo chef cook --release`).
     pub release: bool,
     /// Compile against a non-default target triple. Forwarded to cargo-chef
     /// as `--target <triple>`.
-    pub target: Option<String>,
+    pub target: Option<crate::core::TargetSpec>,
     /// Build the whole workspace. Forwarded to cargo-chef as `--workspace`.
     pub workspace: bool,
     /// Explicit cargo profile (`--profile <name>`). Forwarded to cargo-chef.
     pub profile: Option<String>,
     /// Restrict the cook step to a specific package (`--package`/`-p`).
     pub packages: Vec<String>,
-    /// Override the recipe path. Defaults to a per-invocation temp dir so
-    /// the recipe is invisible to the project.
-    pub recipe_path: Option<PathBuf>,
-    /// When set, retain the recipe at `<cwd>/recipe.json` (or at the value
-    /// of `--recipe-path` when both are supplied) so the user can inspect
-    /// it. Without this the recipe is deleted on exit.
-    pub keep_recipe: bool,
-    /// Only run `cargo chef prepare`. Useful for Docker users who want the
-    /// recipe layer ahead of the heavy `cook` step.
-    pub prepare_only: bool,
-    /// Only run `cargo chef cook` against an existing recipe. Requires
-    /// `--recipe-path`.
-    pub cook_only: bool,
+    /// Execution mode (`Full`, `PrepareOnly`, `CookOnly`, `FromSibling`, soldr#5136).
+    pub mode: crate::cook_mode::CookMode,
+    /// Placement and retention of the `cargo chef` recipe file (soldr#5136).
+    pub recipe: crate::cook_mode::RecipeDisposition,
     /// Catch-all for tokens past `--`. Forwarded verbatim to
     /// `cargo chef cook` so users can pass `--features foo` etc.
     pub passthrough: Vec<String>,
-    /// Skip the post-cook target/ trim (issue #459). Default `false`:
-    /// cook always trims cargo-recreatable noise so the downstream
-    /// tarball ships dramatically fewer bytes.
+    /// Skip the post-cook target/ trim (issue #459).
     pub no_trim: bool,
-    /// Skip Phase 4, the cross-repo cook-index pack (soldr#3499). On an
-    /// ephemeral CI runner the index starts empty and dies with the VM, so
-    /// the pack (100-240 s for a ~120 MiB target) can never be reused. Also
-    /// set by `SOLDR_COOK_INDEX=0`.
+    /// Skip Phase 4, the cross-repo cook-index pack (soldr#3499).
     pub no_index: bool,
-    /// Seed registry/git units directly from a sibling worktree or `target/`
-    /// directory (`--from <sibling>`, forge-ci/soldr#4636).
-    pub from_sibling: Option<PathBuf>,
 }
 
 /// `SOLDR_COOK_INDEX` — an off value (`0`/`false`/`off`/`no`) skips the
@@ -96,7 +82,6 @@ pub(crate) struct CookContext {
     /// Resolved workspace root (cwd or the nearest ancestor with a
     /// `Cargo.toml`). Surfaced for tests and for future flags that need
     /// to anchor paths relative to the manifest.
-    #[allow(dead_code)]
     pub manifest_dir: PathBuf,
     pub recipe_path: PathBuf,
     /// True when the recipe lives inside a `kernal_api::fs::TemporaryDirectory` that we own
@@ -114,25 +99,45 @@ pub(crate) struct CookContext {
 /// fast).
 pub(crate) fn parse_cook_args(args: &[String]) -> Result<CookArgs, SoldrError> {
     let mut out = CookArgs::default();
+    let mut keep_recipe = false;
+    let mut prepare_only = false;
+    let mut cook_only = false;
+    let mut recipe_path: Option<PathBuf> = None;
+    let mut from_sibling: Option<PathBuf> = None;
     let mut iter = args.iter();
     let non_empty = |v: &str| (!v.is_empty()).then(|| v.to_string());
     while let Some(arg) = iter.next() {
         match arg.as_str() {
             "--release" => out.release = true,
             "--workspace" | "--all" => out.workspace = true,
-            "--keep-recipe" => out.keep_recipe = true,
-            "--prepare-only" => out.prepare_only = true,
-            "--cook-only" => out.cook_only = true,
+            "--keep-recipe" => keep_recipe = true,
+            "--prepare-only" => prepare_only = true,
+            "--cook-only" => cook_only = true,
             "--no-trim" => out.no_trim = true,
             "--no-index" => out.no_index = true,
             "--target" => {
                 let value = iter
                     .next()
                     .ok_or_else(|| SoldrError::Other("--target requires a value".into()))?;
-                out.target = non_empty(value);
+                out.target = if value.is_empty() {
+                    None
+                } else {
+                    Some(
+                        crate::core::TargetSpec::parse(value)
+                            .map_err(|err| SoldrError::Other(format!("invalid --target: {err}")))?,
+                    )
+                };
             }
             v if v.starts_with("--target=") => {
-                out.target = v.strip_prefix("--target=").and_then(non_empty);
+                let raw = v.trim_start_matches("--target=");
+                out.target = if raw.is_empty() {
+                    None
+                } else {
+                    Some(
+                        crate::core::TargetSpec::parse(raw)
+                            .map_err(|err| SoldrError::Other(format!("invalid --target: {err}")))?,
+                    )
+                };
             }
             "--profile" => {
                 let value = iter
@@ -147,19 +152,19 @@ pub(crate) fn parse_cook_args(args: &[String]) -> Result<CookArgs, SoldrError> {
                 let value = iter
                     .next()
                     .ok_or_else(|| SoldrError::Other("--recipe-path requires a value".into()))?;
-                out.recipe_path = Some(PathBuf::from(value));
+                recipe_path = Some(PathBuf::from(value));
             }
             v if v.starts_with("--recipe-path=") => {
-                out.recipe_path = Some(PathBuf::from(v.trim_start_matches("--recipe-path=")));
+                recipe_path = Some(PathBuf::from(v.trim_start_matches("--recipe-path=")));
             }
             "--from" => {
                 let value = iter
                     .next()
                     .ok_or_else(|| SoldrError::Other("--from requires a sibling path".into()))?;
-                out.from_sibling = Some(PathBuf::from(value));
+                from_sibling = Some(PathBuf::from(value));
             }
             v if v.starts_with("--from=") => {
-                out.from_sibling = Some(PathBuf::from(v.trim_start_matches("--from=")));
+                from_sibling = Some(PathBuf::from(v.trim_start_matches("--from=")));
             }
             "-p" | "--package" => {
                 let value = iter
@@ -181,25 +186,18 @@ pub(crate) fn parse_cook_args(args: &[String]) -> Result<CookArgs, SoldrError> {
                 )));
             }
             other => {
-                // Positional pre-`--` tokens go to the passthrough bag too;
-                // cargo-chef cook ignores most of them but we want to be
-                // generous (e.g. `--features foo` written without `--`).
                 out.passthrough.push(other.to_string());
             }
         }
     }
 
-    if out.prepare_only && out.cook_only {
-        return Err(SoldrError::Other(
-            "soldr cook: --prepare-only and --cook-only are mutually exclusive".into(),
-        ));
-    }
-    if out.cook_only && out.recipe_path.is_none() {
-        return Err(SoldrError::Other(
-            "soldr cook: --cook-only requires --recipe-path so cargo-chef can read the recipe"
-                .into(),
-        ));
-    }
+    out.mode =
+        crate::cook_mode::resolve_cook_mode(prepare_only, cook_only, &recipe_path, from_sibling)?;
+    out.recipe = match (recipe_path, keep_recipe) {
+        (Some(path), _) => crate::cook_mode::RecipeDisposition::Explicit(path),
+        (None, true) => crate::cook_mode::RecipeDisposition::KeepAtManifestDir,
+        (None, false) => crate::cook_mode::RecipeDisposition::Ephemeral,
+    };
 
     Ok(out)
 }
@@ -231,16 +229,15 @@ pub(crate) fn build_cook_context(
     let manifest_dir = resolve_manifest_dir(cwd)?;
 
     let lockfile = manifest_dir.join("Cargo.lock");
-    if !args.cook_only && !lockfile.is_file() {
+    if !args.mode.is_cook_only() && !lockfile.is_file() {
         eprintln!(
             "soldr cook: warning: {} is missing — cargo-chef will derive the recipe from Cargo.toml alone, which weakens content-addressability",
             lockfile.display()
         );
     }
 
-    let (recipe_path, tempdir, owned_tempdir) = match (args.recipe_path.as_ref(), args.keep_recipe)
-    {
-        (Some(path), _) => {
+    let (recipe_path, tempdir, owned_tempdir) = match &args.recipe {
+        crate::cook_mode::RecipeDisposition::Explicit(path) => {
             let absolute = if path.is_absolute() {
                 path.clone()
             } else {
@@ -248,12 +245,10 @@ pub(crate) fn build_cook_context(
             };
             (absolute, None, false)
         }
-        (None, true) => {
-            // --keep-recipe without --recipe-path: drop the recipe next to
-            // the project's Cargo.toml so it's easy to spot.
+        crate::cook_mode::RecipeDisposition::KeepAtManifestDir => {
             (manifest_dir.join("recipe.json"), None, false)
         }
-        (None, false) => {
+        crate::cook_mode::RecipeDisposition::Ephemeral => {
             let tmp = kernal_api::fs::TemporaryDirectory::new().map_err(|e| {
                 SoldrError::Other(format!("soldr cook: failed to create temp dir: {e}"))
             })?;
@@ -295,12 +290,13 @@ pub(crate) async fn run_cook(args: &[String], cache_enabled: bool) -> Result<i32
     // reads (and hashes) the manifests.
     crate::cook_source_journal::recover_stale_cook_journals(&ctx.manifest_dir)?;
 
-    if let Some(from_sibling) = parsed.from_sibling.as_deref() {
+    if let Some(from_sibling) = parsed.mode.sibling_path() {
         let profile = resolve_profile_name(&parsed);
+        let target_triple = parsed.target.as_ref().map(crate::core::TargetSpec::triple);
         let report = cargo_front_door::cook_sibling_seed::run_cook_from_sibling(
             &ctx.manifest_dir,
             from_sibling,
-            parsed.target.as_deref(),
+            target_triple.as_deref(),
             profile,
         )?;
         eprintln!(
@@ -330,8 +326,8 @@ pub(crate) async fn run_cook(args: &[String], cache_enabled: bool) -> Result<i32
     crate::cargo_front_door::cook_hydrate_profile::publish_cook_profile(resolve_profile_name(
         &parsed,
     ));
-    if let Some(triple) = parsed.target.as_deref() {
-        crate::core::EnvKey::SoldrCookHydrateTarget.set_var(triple);
+    if let Some(triple) = parsed.target.as_ref() {
+        crate::core::EnvKey::SoldrCookHydrateTarget.set_var(triple.triple());
     }
 
     // Same environment `soldr build --target` applies, before any phase runs,
@@ -344,7 +340,9 @@ pub(crate) async fn run_cook(args: &[String], cache_enabled: bool) -> Result<i32
     let skip_chef = can_skip_chef(&parsed) && real_workspace_needs_exact_cook(&ctx.manifest_dir);
 
     // Phase 1: prepare the recipe when Chef or the caller needs one.
-    if !skip_chef && !parsed.cook_only {
+    let front_door_policy =
+        crate::front_door_policy::FrontDoorPolicy::from_flags(cache_enabled, false);
+    if !skip_chef && !parsed.mode.is_cook_only() {
         let prepare_args = build_chef_prepare_args(&ctx);
         let prepare_target_dir = resolve_cook_target_dir(&ctx.manifest_dir, &parsed);
         let code = crate::cook_watchdog::run_with_watchdog(
@@ -352,7 +350,7 @@ pub(crate) async fn run_cook(args: &[String], cache_enabled: bool) -> Result<i32
             prepare_target_dir,
             &watchdog_paths,
             watchdog_config,
-            cargo_front_door::run_cargo_front_door(&prepare_args, cache_enabled, false),
+            cargo_front_door::run_cargo_front_door(&prepare_args, front_door_policy),
         )
         .await?;
         if code != 0 {
@@ -378,7 +376,7 @@ pub(crate) async fn run_cook(args: &[String], cache_enabled: bool) -> Result<i32
             sanitized.patches_removed
         );
     }
-    if parsed.prepare_only {
+    if parsed.mode.is_prepare_only() {
         eprintln!(
             "soldr cook: wrote recipe to {} (--prepare-only)",
             ctx.recipe_path.display()
@@ -413,9 +411,9 @@ pub(crate) async fn run_cook(args: &[String], cache_enabled: bool) -> Result<i32
     } else {
         compute_cook_marker(&ctx, &parsed)
     };
-    let warm_skip = matches!(
-        (&expected_marker, read_cook_marker(&cook_marker_path)),
-        (Some(expected), Some(existing)) if existing == *expected
+    let warm_skip = warm_cook_marker_matches(
+        read_cook_marker(&cook_marker_path).as_ref(),
+        expected_marker.as_ref(),
     );
     if warm_skip {
         eprintln!(
@@ -475,7 +473,7 @@ pub(crate) async fn run_cook(args: &[String], cache_enabled: bool) -> Result<i32
         cook_target_dir.clone(),
         &watchdog_paths,
         watchdog_config,
-        cargo_front_door::run_cargo_front_door(&cook_args, cache_enabled, false),
+        cargo_front_door::run_cargo_front_door(&cook_args, front_door_policy),
     )
     .await;
 
@@ -505,7 +503,7 @@ pub(crate) async fn run_cook(args: &[String], cache_enabled: bool) -> Result<i32
             cook_target_dir.clone(),
             &watchdog_paths,
             watchdog_config,
-            cargo_front_door::run_cargo_front_door(&exact_args(), cache_enabled, false),
+            cargo_front_door::run_cargo_front_door(&exact_args(), front_door_policy),
         )
         .await?;
         if exact_code != 0 {
@@ -549,13 +547,13 @@ pub(crate) async fn run_cook(args: &[String], cache_enabled: bool) -> Result<i32
         eprintln!(
             "soldr cook: cook-index pack skipped (--no-index / {COOK_INDEX_ENV_VAR}=0, soldr#3499)"
         );
-    } else if let Err(err) = index_cooked_artifact(&ctx, &parsed, compile_duration_ms) {
+    } else if let Err(err) = index_cooked_artifact(&ctx, &parsed, compile_duration_ms).await {
         eprintln!("{} {err}", yellow_warning_prefix());
     }
 
     if skip_chef {
         eprintln!("soldr cook: deps built from the real manifests");
-    } else if parsed.keep_recipe {
+    } else if parsed.recipe.keeps_recipe() {
         eprintln!(
             "soldr cook: recipe retained at {}",
             ctx.recipe_path.display()
@@ -612,8 +610,8 @@ fn resolve_cook_target_dir_with(
     let profile = resolve_profile_dir_name(args);
     let mut root = crate::core::cargo_target_dir::resolve_cargo_target_dir(inputs)
         .unwrap_or_else(|| manifest_dir.join("target"));
-    if let Some(triple) = args.target.as_deref() {
-        root = root.join(triple);
+    if let Some(triple) = args.target.as_ref() {
+        root = root.join(triple.triple());
     }
     root.join(profile)
 }
@@ -633,123 +631,17 @@ fn resolve_profile_name(args: &CookArgs) -> &str {
     }
 }
 
-/// Run `rustc -V` and return the trimmed first line, e.g.
-/// `rustc 1.94.1 (abcdef0 2026-05-30)`. Returns `None` when rustc is
-/// unreachable — the caller treats this as "no rustc identity" and
-/// skips indexing (cross-repo sharing without rustc keying would be
-/// unsafe).
-/// #621 warm-cook marker. Captures the inputs that determine whether
-/// the next Phase-2 cook would do net work. When this matches a
-/// previously-persisted marker under `target/`, the cook orchestration
-/// would walk the dep graph just to confirm zccache hits at ~96% —
-/// ~5 minutes of wasted wall clock on Coverage-shape workloads.
-#[derive(Debug, PartialEq, Eq)]
-struct CookMarker {
-    /// Schema version. Bump on incompatible format changes so an old
-    /// marker doesn't accidentally satisfy a new check.
-    version: u32,
-    /// SHA-256 hex of the post-`sanitize_cargo_chef_recipe` recipe.json.
-    recipe_sha256: String,
-    /// SHA-256 of the exact Cargo selection (workspace/packages/features and
-    /// other passthrough flags). A narrower cook must never warm-skip a later
-    /// broader invocation that shares the same cargo-chef recipe.
-    selection_sha256: String,
-    /// `rustc -V` first line.
-    rustc_version: String,
-    /// `soldr --version` (CARGO_PKG_VERSION). A different soldr could
-    /// theoretically have changed the recipe sanitizer behavior.
-    soldr_version: String,
-}
-
-const COOK_MARKER_VERSION: u32 = 3;
-
-/// Read + parse the warm-cook marker at `path`. Any error (missing
-/// file, malformed JSON, missing field, version mismatch) returns
-/// `None` so the caller falls through to the normal cook path.
-/// The soldr#621 warm-cook marker `soldr cook` leaves in the cooked
-/// `target/<triple>/` directory. Its presence also tells the front door's
-/// hydrate pre-flight that this tree was cooked in place, so there is nothing
-/// an archive restore could add (soldr#3117).
-pub(crate) const COOK_MARKER_FILE_NAME: &str = ".soldr-cook-marker.json";
-
-fn read_cook_marker(path: &Path) -> Option<CookMarker> {
-    let bytes = std::fs::read(path).ok()?;
-    let value: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
-    let version = value.get("version")?.as_u64()? as u32;
-    if version != COOK_MARKER_VERSION {
-        return None;
-    }
-    Some(CookMarker {
-        version,
-        recipe_sha256: value.get("recipe_sha256")?.as_str()?.to_string(),
-        selection_sha256: value.get("selection_sha256")?.as_str()?.to_string(),
-        rustc_version: value.get("rustc_version")?.as_str()?.to_string(),
-        soldr_version: value.get("soldr_version")?.as_str()?.to_string(),
-    })
-}
-
-/// Write the marker as JSON. Creates the parent dir if needed.
-fn write_cook_marker(path: &Path, marker: &CookMarker) -> std::io::Result<()> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    let body = serde_json::json!({
-        "version": marker.version,
-        "recipe_sha256": &marker.recipe_sha256,
-        "selection_sha256": &marker.selection_sha256,
-        "rustc_version": &marker.rustc_version,
-        "soldr_version": &marker.soldr_version,
-    });
-    std::fs::write(path, body.to_string())
-}
-
-/// Expected warm-cook marker for the current invocation, or `None` when any
-/// required input (recipe or `rustc -V`) cannot be resolved.
-fn compute_cook_marker(ctx: &CookContext, parsed: &CookArgs) -> Option<CookMarker> {
-    use kernal_api::hash::Sha256Hasher;
-    let recipe_bytes = std::fs::read(&ctx.recipe_path).ok()?;
-    let mut h = Sha256Hasher::new();
-    h.update(&recipe_bytes);
-    let recipe_sha256 = h.finalize().to_hex();
-    let selection_sha256 = cook_selection_sha256(parsed);
-    let rustc_version = checked_cook_rustc_version(rustc_version_string(&ctx.manifest_dir))?;
-    Some(CookMarker {
-        version: COOK_MARKER_VERSION,
-        recipe_sha256,
-        selection_sha256,
-        rustc_version,
-        soldr_version: env!("CARGO_PKG_VERSION").to_string(),
-    })
-}
-
-fn checked_cook_rustc_version(version: Result<String, SoldrError>) -> Option<String> {
-    match version {
-        Ok(v) if !v.trim().is_empty() => Some(v),
-        Ok(_) => None,
-        Err(error) => {
-            eprintln!("soldr cook: warning: rustc version probe failed ({error}); disabling warm-cook skip");
-            None
-        }
-    }
-}
-
-fn cook_selection_sha256(args: &CookArgs) -> String {
-    use kernal_api::hash::Sha256Hasher;
-    let mut h = Sha256Hasher::new();
-    for arg in build_exact_cook_args(args) {
-        h.update(arg.as_bytes());
-        h.update([0]);
-    }
-    h.finalize().to_hex()
-}
-
-/// `rustc -V` for the toolchain `manifest_dir` resolves to. Failures carry
-/// the spawn error / exit status / stderr excerpt (soldr#3381).
-fn rustc_version_string(manifest_dir: &Path) -> Result<String, SoldrError> {
-    let rustc = probe_toolchain_binary("rustc", Some(manifest_dir))
-        .unwrap_or_else(|| PathBuf::from("rustc"));
-    crate::core::tool_output::rustc_version_line(&rustc)
-}
+#[path = "cook_marker.rs"]
+mod cook_marker;
+pub(crate) use cook_marker::COOK_MARKER_FILE_NAME;
+use cook_marker::{
+    compute_cook_marker, read_cook_marker, rustc_version_string, warm_cook_marker_matches,
+    write_cook_marker,
+};
+#[cfg(test)]
+use cook_marker::{
+    compute_cook_marker_with_rustc, cook_selection_sha256, CookMarker, COOK_MARKER_VERSION,
+};
 
 fn resolve_channel(manifest_dir: &Path) -> Option<String> {
     match read_rust_toolchain_manifest(manifest_dir) {
@@ -759,8 +651,8 @@ fn resolve_channel(manifest_dir: &Path) -> Option<String> {
 }
 
 fn resolve_target_triple(manifest_dir: &Path, args: &CookArgs) -> Option<String> {
-    if let Some(triple) = args.target.as_deref() {
-        return Some(triple.to_string());
+    if let Some(triple) = args.target.as_ref() {
+        return Some(triple.triple());
     }
     TargetTriple::detect_in_dir(manifest_dir)
         .ok()
@@ -771,7 +663,7 @@ fn resolve_target_triple(manifest_dir: &Path, args: &CookArgs) -> Option<String>
 /// shared `~/.soldr/cache/cook/` (issue #577) and register the
 /// artifact with the daemon via `CookRecord`. Best-effort: a failure
 /// here surfaces as a warning but never fails the cook command.
-fn index_cooked_artifact(
+async fn index_cooked_artifact(
     ctx: &CookContext,
     args: &CookArgs,
     compile_duration_ms: u64,
@@ -784,10 +676,11 @@ fn index_cooked_artifact(
         compile_duration_ms,
         cook_archive::pack_cook_archive,
     )
+    .await
 }
 
 #[expect(clippy::too_many_lines, reason = "baseline, zackees/ci.yml#229")]
-fn index_cooked_artifact_with_packer<F>(
+async fn index_cooked_artifact_with_packer<F>(
     ctx: &CookContext,
     args: &CookArgs,
     paths: &SoldrPaths,
@@ -807,8 +700,10 @@ where
         return Ok(());
     }
     let has_git = find_git_worktree_root(&ctx.manifest_dir).is_some();
-    let lock_tracked = cargo_lock_is_tracked(&ctx.manifest_dir);
-    let lock_gitignored = cargo_lock_is_gitignored(&ctx.manifest_dir);
+    let (lock_tracked, lock_gitignored) = kernal_api::rt::tokio::join!(
+        cargo_lock_is_tracked(&ctx.manifest_dir),
+        cargo_lock_is_gitignored(&ctx.manifest_dir),
+    );
 
     if !lock_tracked {
         // Includes both "no .git/" and "git but file untracked".
@@ -853,19 +748,19 @@ where
             "soldr cook: could not resolve rustc version for cook-index key: {error}"
         ))
     })?;
-    // PR 3 (#578): the cook-index recipe hash is the workspace
-    // content-fingerprint computed by
-    // `cook_archive::compute_recipe_hash_proxy` so PR 3's cargo-front-
-    // door pre-flight can compute the same key cheaply (no
-    // cargo-chef invocation in the hot path).
+    // Use `cook_archive::compute_recipe_hash_proxy` as the cook-index recipe
+    // hash so the cargo front-door pre-flight can compute the same key
+    // cheaply without invoking `cargo-chef` on the hot path (soldr#578).
     let recipe_hash =
         cook_archive::compute_recipe_hash_proxy(&ctx.manifest_dir).ok_or_else(|| {
             SoldrError::Other(
                 "soldr cook: could not compute recipe hash proxy (Cargo.lock unreadable?)".into(),
             )
         })?;
-    let origin = origin_url(&ctx.manifest_dir);
-    let branch_name = current_branch_name(&ctx.manifest_dir);
+    let (origin, branch_name) = kernal_api::rt::tokio::join!(
+        origin_url(&ctx.manifest_dir),
+        current_branch_name(&ctx.manifest_dir),
+    );
     let profile =
         crate::cargo_front_door::cook_hydrate::cook_index_profile_name(resolve_profile_name(args))
             .to_string();

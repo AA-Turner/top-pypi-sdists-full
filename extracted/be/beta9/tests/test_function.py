@@ -81,6 +81,44 @@ class TestTaskQueue(TestCase):
         self.assertFalse(hasattr(test_func.parent, "min_replicas"))
         self.assertFalse(hasattr(test_func.parent, "max_replicas"))
 
+    def test_periodic_snapshots_are_asked_for_with_the_stub(self):
+        def trigger(function):
+            return function._stub_request(
+                stub_type="function",
+                stub_name="train",
+                force_create_stub=False,
+                autoscaler_type="queue_depth",
+                inputs=None,
+                outputs=None,
+            ).checkpoint_trigger
+
+        image = Image(python_version="python3.8")
+        # A function is not saved unless it asks.
+        self.assertIsNone(trigger(Function(image=image)))
+
+        asked = trigger(Function(image=image, periodic_snapshots=True))
+        self.assertEqual(asked.type, "periodic")
+        self.assertEqual(asked.interval_seconds, 0)  # the platform's interval
+
+        asked = trigger(Function(image=image, periodic_snapshots=True, snapshot_interval=300))
+        self.assertEqual(asked.type, "periodic")
+        self.assertEqual(asked.interval_seconds, 300)
+
+        asked = trigger(
+            Schedule(when="@daily", image=image, periodic_snapshots=True, snapshot_interval=60)
+        )
+        self.assertEqual(asked.type, "periodic")
+        self.assertEqual(asked.interval_seconds, 60)
+        self.assertIsNone(trigger(Schedule(when="@daily", image=image)))
+
+        for interval in (1, 59, -60):
+            with self.assertRaisesRegex(ValueError, "at least 60 seconds"):
+                Function(image=image, periodic_snapshots=True, snapshot_interval=interval)
+        with self.assertRaisesRegex(ValueError, "periodic_snapshots=True"):
+            Function(image=image, snapshot_interval=300)
+        with self.assertRaisesRegex(ValueError, "periodic_snapshots=True"):
+            Schedule(when="@daily", image=image, snapshot_interval=300)
+
     def test_run_local(self):
         @Function(cpu=1, memory=128, image=Image(python_version="python3.8"))
         def test_func():

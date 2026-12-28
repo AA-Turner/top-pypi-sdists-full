@@ -16,12 +16,13 @@ class StartConnectedServerWholeMoveBody:
     """
     Attributes:
         target_server_id (UUID):
-        include_mail (bool | Unset):  Default: True.
+        include_mail (bool | Unset): Mailboxes are not moved yet; `true` is refused with `panel_move_mail_not_moved`.
+            Default: False.
         confirm (bool | Unset):  Default: False.
     """
 
     target_server_id: UUID
-    include_mail: bool | Unset = True
+    include_mail: bool | Unset = False
     confirm: bool | Unset = False
 
     def to_dict(self) -> dict[str, Any]:

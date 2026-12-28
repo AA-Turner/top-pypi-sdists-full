@@ -725,12 +725,8 @@ impl Render for Tag {
                     .as_ref()
                     .filter(|_| !context.inheritance_blocks.contains_key(name))
                 {
-                    let value = blocks
-                        .bind(py)
-                        .get_item(name)?
-                        .call_method1("render", (context.django_context(py)?,))?;
-                    super::types::append_python_string(&value, false, output)?;
-                    Ok(())
+                    let own = blocks.bind(py).get_item(name)?;
+                    context.render_django_block_into(py, &own, name, output)
                 } else {
                     let owner = context
                         .current_template
@@ -815,13 +811,10 @@ impl Render for Tag {
                     .as_ref()
                     .filter(|_| !context.inheritance_blocks.contains_key(name))
                 {
-                    Cow::Owned(
-                        blocks
-                            .bind(py)
-                            .get_item(name)?
-                            .call_method1("render", (context.django_context(py)?,))?
-                            .extract()?,
-                    )
+                    let own = blocks.bind(py).get_item(name)?;
+                    let mut output = String::new();
+                    context.render_django_block_into(py, &own, name, &mut output)?;
+                    Cow::Owned(output)
                 } else {
                     let owner = context
                         .current_template
@@ -1100,8 +1093,11 @@ impl Render for Tag {
                         Cow::Owned(output)
                     });
                 }
+                context.require_live(py)?;
                 let python_context = context.django_context(py)?;
-                if let Some(request) = &context.request {
+                if context.formatting_context.is_none()
+                    && let Some(request) = &context.request
+                {
                     python_context.setattr("request", request.bind(py))?;
                 }
                 args.push_front(python_context);
@@ -1132,37 +1128,6 @@ impl Render for Tag {
 }
 
 impl For {
-    // Only look ahead to an unconditional first include. An earlier expression
-    // could change the loader cache before we reach the include.
-    fn cached_include_body(
-        &self,
-        py: Python<'_>,
-        template: TemplateString<'_>,
-        context: &mut Context,
-    ) -> PyResult<bool> {
-        use crate::parse::TokenTree;
-
-        let mut nodes = self.body.iter();
-        let Some(TokenTree::Tag(tag)) = nodes.find(|node| !matches!(node, TokenTree::Text(_)))
-        else {
-            return Ok(false);
-        };
-        let Tag::Include(include) = tag.as_ref() else {
-            return Ok(false);
-        };
-        if !crate::parse::callback_free(nodes.as_slice()) {
-            return Ok(false);
-        }
-        let name = match &include.template_name {
-            IncludeTemplateName::Text(text) => {
-                super::common::unescape_literal(template.content(text.at)).into_owned()
-            }
-            IncludeTemplateName::Relative(relative) => relative.path.clone(),
-            IncludeTemplateName::Variable(_) => return Ok(false),
-        };
-        context.pin_native_include(py, &include.engine, name, include.id)
-    }
-
     fn render_python_into(
         &self,
         iterable: &Bound<'_, PyAny>,
@@ -1193,18 +1158,30 @@ impl For {
         if self.reversed {
             list.reverse();
         }
-        // Resolve and exhaust the iterator before checking the cache. Empty
-        // branches and custom iterator side effects keep their usual order.
-        if context.formatting_context.is_some()
-            && self.variables.names.len() == 1
-            && self.cached_include_body(py, template, context)?
-            && let Some(result) = context.shadowed(py, |context| {
-                self.render_rows(py, template, context, rendered, std::mem::take(&mut list))
-            })?
-        {
-            return result;
-        }
         self.render_rows(py, template, context, rendered, list)
+    }
+
+    #[inline]
+    fn render_iteration(
+        &self,
+        py: Python<'_>,
+        template: TemplateString<'_>,
+        context: &mut Context,
+        rendered: &mut String,
+        join: &mut super::JoinResults,
+        index: usize,
+    ) -> super::RenderIntoResult {
+        let offset = index * self.body.len();
+        if self.callback_free || !context.deferring_live() && !context.can_start_native_run() {
+            for (body_index, node) in self.body.iter().enumerate() {
+                join.collect(
+                    offset + body_index,
+                    node.render_into(py, template, context, rendered),
+                )?;
+            }
+            return Ok(());
+        }
+        join.render_nodes(py, template, context, rendered, &self.body, offset)
     }
 
     fn render_rows(
@@ -1216,6 +1193,7 @@ impl For {
         list: Vec<Bound<'_, PyAny>>,
     ) -> super::RenderIntoResult {
         let mut join = super::JoinResults::default();
+        let started_native = context.formatting_context.is_none();
         let scopes = context.scope_depth();
         context.push_for_loop(py, list.len());
         let result = (|| {
@@ -1229,12 +1207,7 @@ impl For {
                     template,
                 )?;
                 context.sync_loop_context(py, index == 0)?;
-                for (body_index, node) in self.body.iter().enumerate() {
-                    join.collect(
-                        index * self.body.len() + body_index,
-                        node.render_into(py, template, context, rendered),
-                    )?;
-                }
+                self.render_iteration(py, template, context, rendered, &mut join, index)?;
                 context.increment_for_loop();
             }
             Ok(())
@@ -1245,6 +1218,9 @@ impl For {
         // its own open, that is the one that goes.
         context.pop_scope_above(scopes);
         context.pop_for_loop();
+        if started_native && let Some(live) = &context.formatting_context {
+            super::live::pop(live.bind(py))?;
+        }
         result.and_then(|()| join.finish(py))
     }
 
@@ -1277,6 +1253,7 @@ impl For {
         let variable = &self.variables.names[0];
         let mut join = super::JoinResults::default();
         let mut utf8 = [0; 4];
+        let started_native = context.formatting_context.is_none();
         let scopes = context.scope_depth();
         context.push_for_loop(py, length);
         let result = (|| {
@@ -1284,18 +1261,16 @@ impl For {
                 let c = PyString::new(py, c.encode_utf8(&mut utf8));
                 context.push_variable(variable.clone(), c.into_any(), index);
                 context.sync_loop_context(py, index == 0)?;
-                for (body_index, node) in self.body.iter().enumerate() {
-                    join.collect(
-                        index * self.body.len() + body_index,
-                        node.render_into(py, template, context, rendered),
-                    )?;
-                }
+                self.render_iteration(py, template, context, rendered, &mut join, index)?;
                 context.increment_for_loop();
             }
             Ok(())
         })();
         context.pop_scope_above(scopes);
         context.pop_for_loop();
+        if started_native && let Some(live) = &context.formatting_context {
+            super::live::pop(live.bind(py))?;
+        }
         result.and_then(|()| join.finish(py))
     }
 }
@@ -1583,7 +1558,7 @@ impl Include {
 
 /// Resolve all assignments before entering this scope. An unobservable
 /// Django context can keep both the bindings and body assignments in Rust.
-fn render_with_bindings<'py, T>(
+pub(super) fn render_with_bindings<'py, T>(
     py: Python<'py>,
     context: &mut Context,
     callback_free: bool,
@@ -1637,8 +1612,12 @@ impl Include {
                         .to_py(py);
                     values.push((template.content(*at), value));
                 }
-                let callback_free = context.formatting_context.is_some()
+                let callback_free = (context.formatting_context.is_some()
+                    || context.deferring_live())
                     && matches!(include, IncludeTemplate::Template(child) if child.can_shadow_include(py)?);
+                if !callback_free && context.deferring_live() {
+                    context.require_live(py)?;
+                }
                 render_with_bindings(py, context, callback_free, values, render)
             }
             true => {
@@ -2040,10 +2019,10 @@ fn native_querystring<'py>(
         if context.formatting_context.is_some() {
             return Ok(None);
         }
-        let Some(request) = &context.request else {
+        let Some(request) = context.query_request(py)? else {
             return Ok(None);
         };
-        let Ok(get) = request.bind(py).getattr(intern!(py, "GET")) else {
+        let Ok(get) = request.getattr(intern!(py, "GET")) else {
             return Ok(None);
         };
         Some(get)

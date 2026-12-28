@@ -28,6 +28,8 @@ class SocialApprovalPost:
         approval_state (SocialApprovalPostApprovalState):
         approvals (int): Approvals in the current round.
         needed (int):
+        needs_person (bool): A YouTube post is waiting. Only a person signed in to the account can release it; an API
+            key, an AI agent or a client link alone cannot.
         variants (list[SocialApprovalPostVariantsItem]):
         history (list[SocialApprovalPostHistoryItem]):
         link (str | Unset):
@@ -39,6 +41,7 @@ class SocialApprovalPost:
     approval_state: SocialApprovalPostApprovalState
     approvals: int
     needed: int
+    needs_person: bool
     variants: list[SocialApprovalPostVariantsItem]
     history: list[SocialApprovalPostHistoryItem]
     link: str | Unset = UNSET
@@ -55,6 +58,8 @@ class SocialApprovalPost:
         approvals = self.approvals
 
         needed = self.needed
+
+        needs_person = self.needs_person
 
         variants = []
         for variants_item_data in self.variants:
@@ -81,6 +86,7 @@ class SocialApprovalPost:
                 "approval_state": approval_state,
                 "approvals": approvals,
                 "needed": needed,
+                "needs_person": needs_person,
                 "variants": variants,
                 "history": history,
             }
@@ -107,6 +113,8 @@ class SocialApprovalPost:
         approvals = d.pop("approvals")
 
         needed = d.pop("needed")
+
+        needs_person = d.pop("needs_person")
 
         variants = []
         _variants = d.pop("variants")
@@ -137,6 +145,7 @@ class SocialApprovalPost:
             approval_state=approval_state,
             approvals=approvals,
             needed=needed,
+            needs_person=needs_person,
             variants=variants,
             history=history,
             link=link,

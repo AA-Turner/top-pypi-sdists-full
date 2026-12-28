@@ -19,7 +19,7 @@ class Bf16BypassCore:
         self._mtp_block_m = int(mtp_block_m or 1)
         self._o_proj_folded = False
 
-    def emit_rotated_for(self, attn_metadata: Any) -> bool:
+    def emit_rotated_for(self, attn_metadata: Any, num_tokens: int | None = None) -> bool:
         "Whether this core emits rotated keys; always returns False."
         return False
 

@@ -25,8 +25,13 @@ from .literals import (
     AccountingModeType,
     ClusterStatusType,
     ComputeNodeGroupStatusType,
+    DeepHealthCheckOnStartProfileType,
+    DeepHealthCheckOnStartRepairActionType,
     EndpointTypeType,
     ExecutionPolicyType,
+    HealthMonitoringModeType,
+    HealthMonitoringRepairActionType,
+    LaunchTemplateModeType,
     NetworkTypeType,
     OnErrorType,
     PurchaseOptionType,
@@ -63,6 +68,8 @@ __all__ = (
     "CreateQueueRequestTypeDef",
     "CreateQueueResponseTypeDef",
     "CustomLaunchTemplateTypeDef",
+    "DeepHealthCheckOnStartTypeDef",
+    "DeepHealthChecksTypeDef",
     "DeleteClusterRequestTypeDef",
     "DeleteComputeNodeGroupRequestTypeDef",
     "DeleteQueueRequestTypeDef",
@@ -74,7 +81,12 @@ __all__ = (
     "GetComputeNodeGroupResponseTypeDef",
     "GetQueueRequestTypeDef",
     "GetQueueResponseTypeDef",
+    "HealthMonitoringTypeDef",
     "InstanceConfigTypeDef",
+    "InstanceHealthChecksRequestTypeDef",
+    "InstanceHealthChecksTypeDef",
+    "JobSubmitPluginTypeDef",
+    "JobSubmitScriptSourceTypeDef",
     "JwtAuthTypeDef",
     "JwtKeyTypeDef",
     "ListClustersRequestPaginateTypeDef",
@@ -126,6 +138,7 @@ __all__ = (
     "UpdateComputeNodeGroupRequestTypeDef",
     "UpdateComputeNodeGroupResponseTypeDef",
     "UpdateComputeNodeGroupSlurmConfigurationRequestTypeDef",
+    "UpdateInstanceHealthChecksRequestTypeDef",
     "UpdateNodeLifecycleActionsRequestTypeDef",
     "UpdateQueueRequestTypeDef",
     "UpdateQueueResponseTypeDef",
@@ -282,6 +295,11 @@ class ScalingConfigurationRequestTypeDef(TypedDict):
     maxInstanceCount: int
 
 
+class DeepHealthCheckOnStartTypeDef(TypedDict):
+    profile: NotRequired[DeepHealthCheckOnStartProfileType]
+    repairAction: NotRequired[DeepHealthCheckOnStartRepairActionType]
+
+
 class DeleteClusterRequestTypeDef(TypedDict):
     clusterIdentifier: str
     clientToken: NotRequired[str]
@@ -311,6 +329,17 @@ class GetComputeNodeGroupRequestTypeDef(TypedDict):
 class GetQueueRequestTypeDef(TypedDict):
     clusterIdentifier: str
     queueIdentifier: str
+
+
+class HealthMonitoringTypeDef(TypedDict):
+    mode: NotRequired[HealthMonitoringModeType]
+    repairAction: NotRequired[HealthMonitoringRepairActionType]
+
+
+class JobSubmitScriptSourceTypeDef(TypedDict):
+    scriptLocation: str
+    s3VersionId: NotRequired[str]
+    checksum: NotRequired[str]
 
 
 class JwtKeyTypeDef(TypedDict):
@@ -423,15 +452,6 @@ class UpdateQueueSlurmConfigurationRequestTypeDef(TypedDict):
     slurmCustomSettings: NotRequired[Sequence[SlurmCustomSettingTypeDef]]
 
 
-class ClusterSlurmConfigurationRequestTypeDef(TypedDict):
-    scaleDownIdleTimeInSeconds: NotRequired[int]
-    slurmCustomSettings: NotRequired[Sequence[SlurmCustomSettingTypeDef]]
-    slurmdbdCustomSettings: NotRequired[Sequence[SlurmdbdCustomSettingTypeDef]]
-    cgroupCustomSettings: NotRequired[Sequence[CgroupCustomSettingTypeDef]]
-    accounting: NotRequired[AccountingRequestTypeDef]
-    slurmRest: NotRequired[SlurmRestRequestTypeDef]
-
-
 class ListClustersResponseTypeDef(TypedDict):
     clusters: list[ClusterSummaryTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
@@ -447,6 +467,20 @@ class ListComputeNodeGroupsResponseTypeDef(TypedDict):
 class ListTagsForResourceResponseTypeDef(TypedDict):
     tags: dict[str, str]
     ResponseMetadata: ResponseMetadataTypeDef
+
+
+class DeepHealthChecksTypeDef(TypedDict):
+    onStart: NotRequired[DeepHealthCheckOnStartTypeDef]
+
+
+JobSubmitPluginTypeDef = TypedDict(
+    "JobSubmitPluginTypeDef",
+    {
+        "name": str,
+        "type": Literal["STARLARK"],
+        "scriptSource": JobSubmitScriptSourceTypeDef,
+    },
+)
 
 
 class JwtAuthTypeDef(TypedDict):
@@ -489,15 +523,6 @@ class NodeLifecycleScriptTypeDef(TypedDict):
     executionPolicy: NotRequired[ExecutionPolicyType]
 
 
-class UpdateClusterSlurmConfigurationRequestTypeDef(TypedDict):
-    scaleDownIdleTimeInSeconds: NotRequired[int]
-    slurmCustomSettings: NotRequired[Sequence[SlurmCustomSettingTypeDef]]
-    slurmdbdCustomSettings: NotRequired[Sequence[SlurmdbdCustomSettingTypeDef]]
-    cgroupCustomSettings: NotRequired[Sequence[CgroupCustomSettingTypeDef]]
-    accounting: NotRequired[UpdateAccountingRequestTypeDef]
-    slurmRest: NotRequired[UpdateSlurmRestRequestTypeDef]
-
-
 class CreateQueueRequestTypeDef(TypedDict):
     clusterIdentifier: str
     queueName: str
@@ -532,14 +557,39 @@ class UpdateQueueRequestTypeDef(TypedDict):
     clientToken: NotRequired[str]
 
 
-class CreateClusterRequestTypeDef(TypedDict):
-    clusterName: str
-    scheduler: SchedulerRequestTypeDef
-    size: SizeType
-    networking: NetworkingRequestTypeDef
-    slurmConfiguration: NotRequired[ClusterSlurmConfigurationRequestTypeDef]
-    clientToken: NotRequired[str]
-    tags: NotRequired[Mapping[str, str]]
+class InstanceHealthChecksRequestTypeDef(TypedDict):
+    healthMonitoring: NotRequired[HealthMonitoringTypeDef]
+    deepHealthChecks: NotRequired[DeepHealthChecksTypeDef]
+
+
+class InstanceHealthChecksTypeDef(TypedDict):
+    healthMonitoring: NotRequired[HealthMonitoringTypeDef]
+    deepHealthChecks: NotRequired[DeepHealthChecksTypeDef]
+
+
+class UpdateInstanceHealthChecksRequestTypeDef(TypedDict):
+    healthMonitoring: NotRequired[HealthMonitoringTypeDef]
+    deepHealthChecks: NotRequired[DeepHealthChecksTypeDef]
+
+
+class ClusterSlurmConfigurationRequestTypeDef(TypedDict):
+    scaleDownIdleTimeInSeconds: NotRequired[int]
+    slurmCustomSettings: NotRequired[Sequence[SlurmCustomSettingTypeDef]]
+    slurmdbdCustomSettings: NotRequired[Sequence[SlurmdbdCustomSettingTypeDef]]
+    cgroupCustomSettings: NotRequired[Sequence[CgroupCustomSettingTypeDef]]
+    jobSubmitPlugins: NotRequired[Sequence[JobSubmitPluginTypeDef]]
+    accounting: NotRequired[AccountingRequestTypeDef]
+    slurmRest: NotRequired[SlurmRestRequestTypeDef]
+
+
+class UpdateClusterSlurmConfigurationRequestTypeDef(TypedDict):
+    scaleDownIdleTimeInSeconds: NotRequired[int]
+    slurmCustomSettings: NotRequired[Sequence[SlurmCustomSettingTypeDef]]
+    slurmdbdCustomSettings: NotRequired[Sequence[SlurmdbdCustomSettingTypeDef]]
+    cgroupCustomSettings: NotRequired[Sequence[CgroupCustomSettingTypeDef]]
+    jobSubmitPlugins: NotRequired[Sequence[JobSubmitPluginTypeDef]]
+    accounting: NotRequired[UpdateAccountingRequestTypeDef]
+    slurmRest: NotRequired[UpdateSlurmRestRequestTypeDef]
 
 
 class ClusterSlurmConfigurationTypeDef(TypedDict):
@@ -547,6 +597,7 @@ class ClusterSlurmConfigurationTypeDef(TypedDict):
     slurmCustomSettings: NotRequired[list[SlurmCustomSettingTypeDef]]
     slurmdbdCustomSettings: NotRequired[list[SlurmdbdCustomSettingTypeDef]]
     cgroupCustomSettings: NotRequired[list[CgroupCustomSettingTypeDef]]
+    jobSubmitPlugins: NotRequired[list[JobSubmitPluginTypeDef]]
     authKey: NotRequired[SlurmAuthKeyTypeDef]
     jwtAuth: NotRequired[JwtAuthTypeDef]
     accounting: NotRequired[AccountingTypeDef]
@@ -563,13 +614,6 @@ NodeLifecycleScriptUnionTypeDef = Union[
 ]
 
 
-class UpdateClusterRequestTypeDef(TypedDict):
-    clusterIdentifier: str
-    clientToken: NotRequired[str]
-    slurmConfiguration: NotRequired[UpdateClusterSlurmConfigurationRequestTypeDef]
-    scheduler: NotRequired[UpdateSchedulerRequestTypeDef]
-
-
 class CreateQueueResponseTypeDef(TypedDict):
     queue: QueueTypeDef
     ResponseMetadata: ResponseMetadataTypeDef
@@ -583,6 +627,23 @@ class GetQueueResponseTypeDef(TypedDict):
 class UpdateQueueResponseTypeDef(TypedDict):
     queue: QueueTypeDef
     ResponseMetadata: ResponseMetadataTypeDef
+
+
+class CreateClusterRequestTypeDef(TypedDict):
+    clusterName: str
+    scheduler: SchedulerRequestTypeDef
+    size: SizeType
+    networking: NetworkingRequestTypeDef
+    slurmConfiguration: NotRequired[ClusterSlurmConfigurationRequestTypeDef]
+    clientToken: NotRequired[str]
+    tags: NotRequired[Mapping[str, str]]
+
+
+class UpdateClusterRequestTypeDef(TypedDict):
+    clusterIdentifier: str
+    clientToken: NotRequired[str]
+    slurmConfiguration: NotRequired[UpdateClusterSlurmConfigurationRequestTypeDef]
+    scheduler: NotRequired[UpdateSchedulerRequestTypeDef]
 
 
 ClusterTypeDef = TypedDict(
@@ -640,15 +701,19 @@ ComputeNodeGroupTypeDef = TypedDict(
         "modifiedAt": datetime,
         "status": ComputeNodeGroupStatusType,
         "subnetIds": list[str],
-        "customLaunchTemplate": CustomLaunchTemplateTypeDef,
         "iamInstanceProfileArn": str,
         "scalingConfiguration": ScalingConfigurationTypeDef,
         "instanceConfigs": list[InstanceConfigTypeDef],
         "amiId": NotRequired[str],
+        "securityGroupIds": NotRequired[list[str]],
+        "sshKeyName": NotRequired[str],
         "purchaseOption": NotRequired[PurchaseOptionType],
+        "launchTemplateMode": NotRequired[LaunchTemplateModeType],
+        "customLaunchTemplate": NotRequired[CustomLaunchTemplateTypeDef],
         "spotOptions": NotRequired[SpotOptionsTypeDef],
         "slurmConfiguration": NotRequired[ComputeNodeGroupSlurmConfigurationTypeDef],
         "nodeLifecycleActions": NotRequired[NodeLifecycleActionsTypeDef],
+        "instanceHealthChecks": NotRequired[InstanceHealthChecksTypeDef],
         "errorInfo": NotRequired[list[ErrorInfoTypeDef]],
     },
 )
@@ -663,6 +728,7 @@ class RegisterComputeNodeGroupInstanceResponseTypeDef(TypedDict):
     computeNodeGroupName: str
     nodeLifecycleActions: NodeLifecycleActionsTypeDef
     schedulerVersion: str
+    instanceHealthChecks: InstanceHealthChecksTypeDef
     ResponseMetadata: ResponseMetadataTypeDef
 
 
@@ -700,15 +766,19 @@ class CreateComputeNodeGroupRequestTypeDef(TypedDict):
     clusterIdentifier: str
     computeNodeGroupName: str
     subnetIds: Sequence[str]
-    customLaunchTemplate: CustomLaunchTemplateTypeDef
     iamInstanceProfileArn: str
     scalingConfiguration: ScalingConfigurationRequestTypeDef
     instanceConfigs: Sequence[InstanceConfigTypeDef]
     amiId: NotRequired[str]
+    securityGroupIds: NotRequired[Sequence[str]]
+    sshKeyName: NotRequired[str]
     purchaseOption: NotRequired[PurchaseOptionType]
+    launchTemplateMode: NotRequired[LaunchTemplateModeType]
+    customLaunchTemplate: NotRequired[CustomLaunchTemplateTypeDef]
     spotOptions: NotRequired[SpotOptionsTypeDef]
     slurmConfiguration: NotRequired[ComputeNodeGroupSlurmConfigurationRequestTypeDef]
     nodeLifecycleActions: NotRequired[NodeLifecycleActionsRequestTypeDef]
+    instanceHealthChecks: NotRequired[InstanceHealthChecksRequestTypeDef]
     clientToken: NotRequired[str]
     tags: NotRequired[Mapping[str, str]]
 
@@ -717,7 +787,10 @@ class UpdateComputeNodeGroupRequestTypeDef(TypedDict):
     clusterIdentifier: str
     computeNodeGroupIdentifier: str
     amiId: NotRequired[str]
+    securityGroupIds: NotRequired[Sequence[str]]
+    sshKeyName: NotRequired[str]
     subnetIds: NotRequired[Sequence[str]]
+    launchTemplateMode: NotRequired[LaunchTemplateModeType]
     customLaunchTemplate: NotRequired[CustomLaunchTemplateTypeDef]
     purchaseOption: NotRequired[PurchaseOptionType]
     spotOptions: NotRequired[SpotOptionsTypeDef]
@@ -725,4 +798,5 @@ class UpdateComputeNodeGroupRequestTypeDef(TypedDict):
     iamInstanceProfileArn: NotRequired[str]
     slurmConfiguration: NotRequired[UpdateComputeNodeGroupSlurmConfigurationRequestTypeDef]
     nodeLifecycleActions: NotRequired[UpdateNodeLifecycleActionsRequestTypeDef]
+    instanceHealthChecks: NotRequired[UpdateInstanceHealthChecksRequestTypeDef]
     clientToken: NotRequired[str]

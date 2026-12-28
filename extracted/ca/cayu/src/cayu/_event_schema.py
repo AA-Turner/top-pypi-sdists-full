@@ -374,6 +374,7 @@ _USAGE_METRICS_FIELD_NAMES = frozenset(
         "total_tokens",
         "reasoning_output_tokens",
         "cache",
+        "counts_as_request",
     }
 )
 
@@ -751,6 +752,7 @@ _TOOL_RESULT_NESTED_PATHS = frozenset(
         ("result", "structured"),
         ("result", "artifacts"),
         ("result", "is_error"),
+        ("result", "no_outside_content"),
         ("result", "structured", "terminal_outcome"),
         ("result", "structured", "tool_effect"),
         ("result", "structured", "outcome_unknown"),
@@ -1365,6 +1367,7 @@ def _event_policies() -> dict[EventType, EventPayloadPolicy]:
                 "billing_identity",
                 "budget_settlements",
                 "provider_error",
+                "request_charge",
                 "retry_decision",
             }
         ),
@@ -1374,6 +1377,7 @@ def _event_policies() -> dict[EventType, EventPayloadPolicy]:
             | _MODEL_BILLING_IDENTITY_NESTED_PATHS
             | _MODEL_BUDGET_SETTLEMENT_NESTED_PATHS
             | {("retry_decision", key) for key in RetryDecision.model_fields}
+            | {("request_charge", "amount"), ("request_charge", "currency")}
         ),
         nested_authority_paths=(
             auxiliary_start.nested_authority_paths | _MODEL_BUDGET_SETTLEMENT_AUTHORITY_PATHS
@@ -1510,6 +1514,7 @@ def _event_policies() -> dict[EventType, EventPayloadPolicy]:
         "purpose",
         "reason",
         "rejected_usage_evidence",
+        "request_charge",
         "request_id",
         REQUEST_CONTROLS_MISMATCH_KEY,
         "requested_model",
@@ -1539,6 +1544,8 @@ def _event_policies() -> dict[EventType, EventPayloadPolicy]:
             | {
                 ("step_classification", "type"),
                 ("step_classification", "reason"),
+                ("request_charge", "amount"),
+                ("request_charge", "currency"),
             }
         ),
         authority_keys=_MODEL_EXECUTION_AUTHORITY_KEYS,
@@ -1568,6 +1575,7 @@ def _event_policies() -> dict[EventType, EventPayloadPolicy]:
         "retry_disposition",
         "retry_suppression",
         "provider_retryable",
+        "matched_error_code",
         "effective_max_attempts",
         "max_attempts",
         "model",
@@ -1678,6 +1686,7 @@ def _event_policies() -> dict[EventType, EventPayloadPolicy]:
         "retry_disposition",
         "retry_suppression",
         "provider_retryable",
+        "matched_error_code",
         "effective_max_attempts",
         "max_attempts",
         "model",
@@ -1992,6 +2001,7 @@ def _event_policies() -> dict[EventType, EventPayloadPolicy]:
         "registration_state",
         "terminal_outcome",
         "failure_evidence",
+        "places",
         "tool_effect",
         "tool_execution_boundary",
         "tool_timeout_strength",
@@ -2003,6 +2013,7 @@ def _event_policies() -> dict[EventType, EventPayloadPolicy]:
     policies[EventType.TOOL_EFFECT_OUTCOME_UNKNOWN] = _policy(
         "schema_version",
         "failure_evidence",
+        "places",
         "unverified_output",
         "state",
         "record_revision",
@@ -2015,7 +2026,7 @@ def _event_policies() -> dict[EventType, EventPayloadPolicy]:
         "approval_id",
         authority_keys=_MODEL_EXECUTION_AUTHORITY_KEYS | {"tool_call_id", "approval_id"},
         aliased_authority_keys={"approval_id", "tool_call_id", "tool_round_id"},
-        untrusted_container_keys={"unverified_output"},
+        untrusted_container_keys={"places", "unverified_output"},
     )
     policies[EventType.TOOL_EFFECT_CLEANUP_OBSERVED] = _policy(
         "schema_version",
@@ -2200,6 +2211,7 @@ def _event_policies() -> dict[EventType, EventPayloadPolicy]:
                 "effective_arguments",
                 "manual_recovery",
                 "metadata",
+                "places",
                 "result",
                 "structured_output_validation",
             },
@@ -2439,6 +2451,7 @@ def _event_policies() -> dict[EventType, EventPayloadPolicy]:
         "decision",
         "denied_by",
         "exposure_fingerprint",
+        "places",
         "profile_id",
         "reason",
         "tool_result_projection",
@@ -2471,6 +2484,7 @@ def _event_policies() -> dict[EventType, EventPayloadPolicy]:
             "arguments",
             "effective_arguments",
             "metadata",
+            "places",
             "result",
         },
     )
@@ -2669,9 +2683,12 @@ def _event_policies() -> dict[EventType, EventPayloadPolicy]:
     )
     policies[EventType.SESSION_RESUMED] = _observed_policy(
         "agent_name appended_messages approval_id decision dispatch_id execution_profile_fingerprint expired input_contract input_id "
+        "finished_by "
         "interruption_type model_attempt_id model_step_id parent_session_id reason resolved_by "
         f"run_epoch task_id tool_call_id tool_round_id traceparent tracestate {RELEASE_EVENT_PAYLOAD_KEY}",
-        owned_nested_paths=_resolution_actor_nested_paths("resolved_by") | _RELEASE_PATHS,
+        owned_nested_paths=(
+            _resolution_actor_nested_paths("resolved_by", "finished_by") | _RELEASE_PATHS
+        ),
         authority_keys={"execution_profile_fingerprint", "input_contract"},
         internal_authority_keys={"input_contract"},
         public_authority_keys=_EXECUTION_PROFILE_PUBLIC_AUTHORITY_KEYS,
@@ -2707,7 +2724,8 @@ def _event_policies() -> dict[EventType, EventPayloadPolicy]:
         "interaction_transition_failures interruption_type limit manual_recovery_persisted "
         "manual_recovery_persistence_unknown manual_recovery_required "
         "manual_recovery_stale_live_failure maximum message metadata model_attempt_id "
-        "model_step_id pause_digest persistence_reconciliation_error_type policy_metadata reason "
+        "model_step_id orphan_reconciled pause_digest persistence_reconciliation_error_type "
+        "policy_metadata reason "
         "provider_cancellation_failures "
         "recovered requested_by resolved_by tool_call_id tool_call_metadata_truncated "
         "session_run_operation_id tool_evidence_conflict tool_name tool_round_id "
@@ -3328,6 +3346,12 @@ def _event_policies() -> dict[EventType, EventPayloadPolicy]:
         EventType.ENVIRONMENT_FACTORY_FAILED,
     ):
         policies[event_type] = factory_policy
+    # What the provider calls the resource stays with whoever holds the store.
+    policies[EventType.ENVIRONMENT_ALLOCATION] = _observed_policy(
+        "adapter_generation allocation_id phase proof provider resource_id resource_name "
+        "schema_version",
+        authority_keys={"resource_name"},
+    )
     materialization_policy = _observed_policy(
         "binding_generation_id elapsed_ms environment_name execution_profile_fingerprint mode "
         "reason trigger_tool_call_id trigger_tool_name",
@@ -3411,6 +3435,7 @@ def _event_policies() -> dict[EventType, EventPayloadPolicy]:
     runner_policy = _observed_policy(
         "adapter approval_id cancelled command duration_ms error error_type execution_id execution_profile_fingerprint "
         "exit_code idempotency_key input_id model_attempt_id model_step_id runner_command timed_out "
+        "place "
         "tool_call_id tool_round_id",
         # The backend's own record of the command (RunnerCommandRecord).
         owned_nested_paths={
@@ -3419,8 +3444,17 @@ def _event_policies() -> dict[EventType, EventPayloadPolicy]:
         },
         authority_keys=_TOOL_LINKAGE_AUTHORITY_KEYS,
         public_authority_keys=_EXECUTION_PROFILE_PUBLIC_AUTHORITY_KEYS,
-        untrusted_container_keys={"command"},
+        untrusted_container_keys={"command", "place"},
     )
+    place_policy = _observed_policy(
+        "approval_id effect execution_profile_fingerprint idempotency_key input_id key "
+        "model_attempt_id model_step_id place schema_version tool_call_id tool_round_id",
+        authority_keys=_TOOL_LINKAGE_AUTHORITY_KEYS,
+        public_authority_keys=_EXECUTION_PROFILE_PUBLIC_AUTHORITY_KEYS,
+        untrusted_container_keys={"place"},
+    )
+    policies[EventType.TOOL_PLACE_STARTED] = place_policy
+    policies[EventType.TOOL_PLACE_NOT_STARTED] = place_policy
     policies[EventType.RUNNER_EXEC_STARTED] = runner_policy
     policies[EventType.RUNNER_EXEC_COMPLETED] = runner_policy
 

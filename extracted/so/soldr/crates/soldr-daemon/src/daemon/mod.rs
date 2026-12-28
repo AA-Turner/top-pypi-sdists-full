@@ -1,30 +1,17 @@
-//! soldr-daemon — long-lived process that owns target/ tracking, build
-//! event correlation (Phase 2), and linked zccache shutdown (Phase 3).
+//! soldr-daemon — long-lived process that owns the embedded zccache compile
+//! service, broker-relayed SESSION compilation, target/ build-session state
+//! stores (`builds.sqlite3`, `events.sqlite3`, `targets.sqlite3`,
+//! `cook.sqlite3`), and periodic cache maintenance.
 //!
-//! Phase 1 scope (this module): IPC server + sync client + PID-based
-//! lifecycle, fronting the existing `TargetRegistry` redb writes. The
-//! wrapper hot path tries the daemon first via a fire-and-forget
-//! socket/pipe write with a 50 ms timeout, then falls back to writing
-//! the redb file directly so a missing or unhealthy daemon never blocks
-//! a build.
-//!
-//! The daemon binary is `soldr-daemon` (declared in
-//! `crates/soldr-cli/Cargo.toml`); its entry point at
-//! `src/bin/soldr_daemon.rs` delegates straight into `server::run()`.
-//!
-//! `dead_code` is allowed module-wide because the bin and lib compile
-//! `daemon::*` independently — symbols used only by the integration
-//! tests (lib path) or only by the daemon entry point (bin path) would
-//! otherwise be flagged in the other build.
-
-#![allow(dead_code, unused_imports)]
+//! Dispatched via the `soldr` multicall binary (`argv[0]` = `soldr-daemon`),
+//! entering [`server::run`].
 
 pub mod backend_handle_adoption;
 /// soldr#3053 — best-effort on-CPU / off-CPU / task-inventory breach artifacts.
 pub(crate) mod breach_forensics;
 pub mod bringup;
-/// soldr#2224 — the three IPC handlers that touch `state.sqlite3`, split
-/// out of the oversized `server.rs`.
+/// soldr#2224 — IPC handlers for build-session state (`builds.sqlite3` and
+/// `events.sqlite3`), split out of `server.rs`.
 pub mod build_session_ops;
 pub mod client;
 /// soldr#1857 — always-on JSONL record of compiles the daemon ran but
@@ -43,8 +30,9 @@ pub(crate) mod compile_sink;
 /// the zccache#939 buffer-elimination plan failed to find.
 pub mod compile_trace;
 pub mod db;
-/// soldr#2224 — `spawn_blocking` wrappers so a contended `state.sqlite3`
-/// open never parks a tokio worker thread.
+/// soldr#2224, soldr#5149 — the request handlers' long-lived connection
+/// pools, used on the blocking pool so a contended database never parks a
+/// tokio worker thread.
 pub mod db_async;
 /// soldr#4703 — O(log N) binary-search + bounded chunked idle eventual purge
 /// for `daemon_events` and `daemon_builds`.
@@ -53,7 +41,7 @@ pub mod db_prune;
 /// what a lost connection cost. Split out of `server.rs`.
 pub mod disconnect;
 /// L4 (issue soldr#980) — background batcher that coalesces
-/// per-compile redb event writes into one fsync per 64 rows / 100 ms.
+/// per-compile SQLite event writes into one fsync per 64 rows / 100 ms.
 pub mod event_batcher;
 pub(crate) mod generation_key;
 pub mod history_gc;
@@ -109,12 +97,17 @@ pub(crate) mod session_stream;
 pub mod shutdown_signal;
 /// soldr#4704 — strict ≤250 ms `SIGTERM` dirty-buffer flush to OS page cache.
 pub mod sigterm_flush;
+/// soldr#4688 / soldr#5134 — compile-time daemon startup endpoint typestate.
+pub mod startup_typestate;
 /// soldr#4534 — coalescing background writer for `RecordTargetTouch` so
-/// concurrent builds do not contend on `state.sqlite3` with per-compile opens.
+/// concurrent builds do not contend on `targets.sqlite3` with per-compile opens.
 pub mod target_touch_batcher;
+pub(crate) mod test_point;
 pub mod unit_memory_history;
 pub mod unit_memory_kv;
-/// soldr#1838 Phase 1 -- progressive heartbeats so a long daemon wait
+/// soldr#5134 — verified daemon process IDs, claim provenance, and lock state.
+pub mod verified_process;
+/// soldr#1838 — progressive heartbeats so a long daemon wait
 /// says what it is waiting on instead of going silent to the backstop.
 pub(crate) mod wait_heartbeat;
 pub mod wire;

@@ -1,4 +1,5 @@
 import ntpath
+import os
 import posixpath
 import sys
 
@@ -30,6 +31,8 @@ _NT_PATHS = [
     "..\\a",
     "\\..",
 ]
+if os.name == "nt":
+    _NT_PATHS.append("\U000104b0:a")
 
 needs_splitroot = pytest.mark.skipif(
     sys.version_info < (3, 12),
@@ -60,6 +63,10 @@ def test_nt_splitroot_matches_native(path):
     assert _nt_splitroot(bpath) == ntpath.splitroot(bpath)
 
 
+def test_nt_splitroot_finds_no_drive_after_non_bmp_character():
+    assert _nt_splitroot("\U000104b0:a") == ("", "", "\U000104b0:a")
+
+
 @needs_splitroot
 @pytest.mark.parametrize("path", _NT_PATHS)
 def test_nt_normpath_matches_native(path):
@@ -86,3 +93,27 @@ def test_normpath_keeps_symbolic_str(space):
         normalized = posixpath.normpath(path)
         assert space.is_possible(normalized == "a")
         assert space.is_possible(normalized == "b")
+
+
+def test_waitstatus_to_exitcode_takes_a_symbolic_int(space):
+    status = proxy_for_type(int, "status")
+    with ResumedTracing():
+        space.add(status == 256)
+        assert os.waitstatus_to_exitcode(status) == 1
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="these take Windows handles")
+@pytest.mark.parametrize(
+    "name, other_args",
+    [
+        ("get_handle_inheritable", ()),
+        ("set_handle_inheritable", (False,)),
+        ("waitpid", (0,)),
+    ],
+)
+def test_windows_handle_functions_take_a_symbolic_handle(space, name, other_args):
+    handle = proxy_for_type(int, "handle")
+    with ResumedTracing():
+        space.add(handle == 0)
+        with pytest.raises(OSError):
+            getattr(os, name)(handle, *other_args)

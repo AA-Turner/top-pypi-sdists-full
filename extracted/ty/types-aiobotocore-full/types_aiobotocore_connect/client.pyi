@@ -72,6 +72,7 @@ from .paginator import (
     ListQueueQuickConnectsPaginator,
     ListQueuesPaginator,
     ListQuickConnectsPaginator,
+    ListReplicationFindingsPaginator,
     ListRoutingProfileManualAssignmentQueuesPaginator,
     ListRoutingProfileQueuesPaginator,
     ListRoutingProfilesPaginator,
@@ -251,6 +252,7 @@ from .type_defs import (
     CreateWorkspaceResponseTypeDef,
     DeactivateEvaluationFormRequestTypeDef,
     DeactivateEvaluationFormResponseTypeDef,
+    DeleteAllEntitySessionsRequestTypeDef,
     DeleteAttachedFileRequestTypeDef,
     DeleteContactDataRequestTypeDef,
     DeleteContactEvaluationRequestTypeDef,
@@ -520,6 +522,8 @@ from .type_defs import (
     ListQuickConnectsResponseTypeDef,
     ListRealtimeContactAnalysisSegmentsV2RequestTypeDef,
     ListRealtimeContactAnalysisSegmentsV2ResponseTypeDef,
+    ListReplicationFindingsRequestTypeDef,
+    ListReplicationFindingsResponseTypeDef,
     ListRoutingProfileManualAssignmentQueuesRequestTypeDef,
     ListRoutingProfileManualAssignmentQueuesResponseTypeDef,
     ListRoutingProfileQueuesRequestTypeDef,
@@ -725,6 +729,8 @@ from .type_defs import (
     UpdateMetricContentRequestTypeDef,
     UpdateMetricMetadataRequestTypeDef,
     UpdateNotificationContentRequestTypeDef,
+    UpdateOutboundEmailContactMessageRequestTypeDef,
+    UpdateOutboundEmailContactMessageResponseTypeDef,
     UpdateParticipantAuthenticationRequestTypeDef,
     UpdateParticipantRoleConfigRequestTypeDef,
     UpdatePhoneNumberMetadataRequestTypeDef,
@@ -1614,6 +1620,17 @@ class ConnectClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/connect/client/deactivate_evaluation_form.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_connect/client/#deactivate_evaluation_form)
+        """
+
+    async def delete_all_entity_sessions(
+        self, **kwargs: Unpack[DeleteAllEntitySessionsRequestTypeDef]
+    ) -> dict[str, Any]:
+        """
+        Deletes all active sessions for the specified entity in the specified Connect
+        Customer instance.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/connect/client/delete_all_entity_sessions.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_connect/client/#delete_all_entity_sessions)
         """
 
     async def delete_attached_file(
@@ -3289,6 +3306,17 @@ class ConnectClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_connect/client/#list_realtime_contact_analysis_segments_v2)
         """
 
+    async def list_replication_findings(
+        self, **kwargs: Unpack[ListReplicationFindingsRequestTypeDef]
+    ) -> ListReplicationFindingsResponseTypeDef:
+        """
+        Lists replication findings for resources of a specified resource type in a
+        specified Connect Customer instance.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/connect/client/list_replication_findings.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_connect/client/#list_replication_findings)
+        """
+
     async def list_routing_profile_manual_assignment_queues(
         self, **kwargs: Unpack[ListRoutingProfileManualAssignmentQueuesRequestTypeDef]
     ) -> ListRoutingProfileManualAssignmentQueuesResponseTypeDef:
@@ -3583,7 +3611,7 @@ class ConnectClient(AioBaseClient):
 
     async def pause_contact(self, **kwargs: Unpack[PauseContactRequestTypeDef]) -> dict[str, Any]:
         """
-        Allows pausing an ongoing task contact.
+        Pauses an ongoing task or email contact.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/connect/client/pause_contact.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_connect/client/#pause_contact)
@@ -3624,7 +3652,7 @@ class ConnectClient(AioBaseClient):
 
     async def resume_contact(self, **kwargs: Unpack[ResumeContactRequestTypeDef]) -> dict[str, Any]:
         """
-        Allows resuming a task contact in a paused state.
+        Resumes a task or email contact in a paused state.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/connect/client/resume_contact.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_connect/client/#resume_contact)
@@ -4567,6 +4595,16 @@ class ConnectClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_connect/client/#update_notification_content)
         """
 
+    async def update_outbound_email_contact_message(
+        self, **kwargs: Unpack[UpdateOutboundEmailContactMessageRequestTypeDef]
+    ) -> UpdateOutboundEmailContactMessageResponseTypeDef:
+        """
+        Updates the draft outbound email message for a contact.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/connect/client/update_outbound_email_contact_message.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_connect/client/#update_outbound_email_contact_message)
+        """
+
     async def update_participant_authentication(
         self, **kwargs: Unpack[UpdateParticipantAuthenticationRequestTypeDef]
     ) -> dict[str, Any]:
@@ -4976,8 +5014,7 @@ class ConnectClient(AioBaseClient):
         self, **kwargs: Unpack[UpdateWorkspaceVisibilityRequestTypeDef]
     ) -> dict[str, Any]:
         """
-        Updates the visibility setting of a workspace, controlling whether it is
-        available to all users, assigned users only, or none.
+        Updates the visibility setting of a workspace.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/connect/client/update_workspace_visibility.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_connect/client/#update_workspace_visibility)
@@ -5438,6 +5475,17 @@ class ConnectClient(AioBaseClient):
     def get_paginator(  # type: ignore[override]
         self, operation_name: Literal["list_quick_connects"]
     ) -> ListQuickConnectsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/connect/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_connect/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_replication_findings"]
+    ) -> ListReplicationFindingsPaginator:
         """
         Create a paginator for an operation.
 

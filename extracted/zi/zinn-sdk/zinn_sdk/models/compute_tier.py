@@ -15,6 +15,7 @@ if TYPE_CHECKING:
     from ..models.compute_tier_setup_fee_by_zone_item import ComputeTierSetupFeeByZoneItem
     from ..models.compute_tier_zone_specs_item import ComputeTierZoneSpecsItem
     from ..models.compute_zone_price import ComputeZonePrice
+    from ..models.compute_zone_setup_fee import ComputeZoneSetupFee
 
 
 T = TypeVar("T", bound="ComputeTier")
@@ -103,8 +104,15 @@ class ComputeTier:
             `zone_prices`. Empty on every other size.
         cart_prices (list[ComputeTierCartPricesItem] | Unset): What a term cart in the requested `?currency=` charges
             for this size, per cadence, from the same price source the cart reads. Empty when no currency was requested, on
-            a size priced per data centre (the cart holds those in USD and refuses another currency), or when the cart has
-            no price in that currency.
+            a size priced per data centre (see `cart_zone_prices`), or when the cart has no price in that currency.
+        cart_zone_prices (list[ComputeZonePrice] | Unset): What a term cart in the requested `?currency=` charges for
+            this size in each data centre: `zone_prices` in that currency, from the helper the cart itself uses. Empty for
+            USD, without a requested currency, or when there is no exchange rate for it. `zone_prices` stays in USD because
+            the hourly rate is derived from it.
+        cart_panel_zone_prices (list[ComputeZonePrice] | Unset): `panel_zone_prices` in the requested `?currency=`, as a
+            term cart charges them.
+        cart_setup_fee_by_zone (list[ComputeZoneSetupFee] | Unset): `setup_fee_by_zone` in the requested `?currency=`,
+            as a term cart charges it. Empty for USD.
         setup_fee_by_zone (list[ComputeTierSetupFeeByZoneItem] | Unset): The one-off setup fee this size carries in each
             data centre, passed on at cost and added to the basket as its own `setup_fee` line, so the order review can
             state the real first payment. Listed only where there is a fee; empty on a range priced without one.
@@ -133,6 +141,9 @@ class ComputeTier:
     product_line: str | Unset = UNSET
     panel_zone_prices: list[ComputeZonePrice] | Unset = UNSET
     cart_prices: list[ComputeTierCartPricesItem] | Unset = UNSET
+    cart_zone_prices: list[ComputeZonePrice] | Unset = UNSET
+    cart_panel_zone_prices: list[ComputeZonePrice] | Unset = UNSET
+    cart_setup_fee_by_zone: list[ComputeZoneSetupFee] | Unset = UNSET
     setup_fee_by_zone: list[ComputeTierSetupFeeByZoneItem] | Unset = UNSET
 
     def to_dict(self) -> dict[str, Any]:
@@ -215,6 +226,27 @@ class ComputeTier:
                 cart_prices_item = cart_prices_item_data.to_dict()
                 cart_prices.append(cart_prices_item)
 
+        cart_zone_prices: list[dict[str, Any]] | Unset = UNSET
+        if not isinstance(self.cart_zone_prices, Unset):
+            cart_zone_prices = []
+            for cart_zone_prices_item_data in self.cart_zone_prices:
+                cart_zone_prices_item = cart_zone_prices_item_data.to_dict()
+                cart_zone_prices.append(cart_zone_prices_item)
+
+        cart_panel_zone_prices: list[dict[str, Any]] | Unset = UNSET
+        if not isinstance(self.cart_panel_zone_prices, Unset):
+            cart_panel_zone_prices = []
+            for cart_panel_zone_prices_item_data in self.cart_panel_zone_prices:
+                cart_panel_zone_prices_item = cart_panel_zone_prices_item_data.to_dict()
+                cart_panel_zone_prices.append(cart_panel_zone_prices_item)
+
+        cart_setup_fee_by_zone: list[dict[str, Any]] | Unset = UNSET
+        if not isinstance(self.cart_setup_fee_by_zone, Unset):
+            cart_setup_fee_by_zone = []
+            for cart_setup_fee_by_zone_item_data in self.cart_setup_fee_by_zone:
+                cart_setup_fee_by_zone_item = cart_setup_fee_by_zone_item_data.to_dict()
+                cart_setup_fee_by_zone.append(cart_setup_fee_by_zone_item)
+
         setup_fee_by_zone: list[dict[str, Any]] | Unset = UNSET
         if not isinstance(self.setup_fee_by_zone, Unset):
             setup_fee_by_zone = []
@@ -254,6 +286,12 @@ class ComputeTier:
             field_dict["panel_zone_prices"] = panel_zone_prices
         if cart_prices is not UNSET:
             field_dict["cart_prices"] = cart_prices
+        if cart_zone_prices is not UNSET:
+            field_dict["cart_zone_prices"] = cart_zone_prices
+        if cart_panel_zone_prices is not UNSET:
+            field_dict["cart_panel_zone_prices"] = cart_panel_zone_prices
+        if cart_setup_fee_by_zone is not UNSET:
+            field_dict["cart_setup_fee_by_zone"] = cart_setup_fee_by_zone
         if setup_fee_by_zone is not UNSET:
             field_dict["setup_fee_by_zone"] = setup_fee_by_zone
 
@@ -268,6 +306,7 @@ class ComputeTier:
         from ..models.compute_tier_setup_fee_by_zone_item import ComputeTierSetupFeeByZoneItem  # noqa: PLC0415
         from ..models.compute_tier_zone_specs_item import ComputeTierZoneSpecsItem  # noqa: PLC0415
         from ..models.compute_zone_price import ComputeZonePrice  # noqa: PLC0415
+        from ..models.compute_zone_setup_fee import ComputeZoneSetupFee  # noqa: PLC0415
 
         d = dict(src_dict)
         plan_code = d.pop("plan_code")
@@ -388,6 +427,33 @@ class ComputeTier:
 
                 cart_prices.append(cart_prices_item)
 
+        _cart_zone_prices = d.pop("cart_zone_prices", UNSET)
+        cart_zone_prices: list[ComputeZonePrice] | Unset = UNSET
+        if _cart_zone_prices is not UNSET:
+            cart_zone_prices = []
+            for cart_zone_prices_item_data in _cart_zone_prices:
+                cart_zone_prices_item = ComputeZonePrice.from_dict(cart_zone_prices_item_data)
+
+                cart_zone_prices.append(cart_zone_prices_item)
+
+        _cart_panel_zone_prices = d.pop("cart_panel_zone_prices", UNSET)
+        cart_panel_zone_prices: list[ComputeZonePrice] | Unset = UNSET
+        if _cart_panel_zone_prices is not UNSET:
+            cart_panel_zone_prices = []
+            for cart_panel_zone_prices_item_data in _cart_panel_zone_prices:
+                cart_panel_zone_prices_item = ComputeZonePrice.from_dict(cart_panel_zone_prices_item_data)
+
+                cart_panel_zone_prices.append(cart_panel_zone_prices_item)
+
+        _cart_setup_fee_by_zone = d.pop("cart_setup_fee_by_zone", UNSET)
+        cart_setup_fee_by_zone: list[ComputeZoneSetupFee] | Unset = UNSET
+        if _cart_setup_fee_by_zone is not UNSET:
+            cart_setup_fee_by_zone = []
+            for cart_setup_fee_by_zone_item_data in _cart_setup_fee_by_zone:
+                cart_setup_fee_by_zone_item = ComputeZoneSetupFee.from_dict(cart_setup_fee_by_zone_item_data)
+
+                cart_setup_fee_by_zone.append(cart_setup_fee_by_zone_item)
+
         _setup_fee_by_zone = d.pop("setup_fee_by_zone", UNSET)
         setup_fee_by_zone: list[ComputeTierSetupFeeByZoneItem] | Unset = UNSET
         if _setup_fee_by_zone is not UNSET:
@@ -421,6 +487,9 @@ class ComputeTier:
             product_line=product_line,
             panel_zone_prices=panel_zone_prices,
             cart_prices=cart_prices,
+            cart_zone_prices=cart_zone_prices,
+            cart_panel_zone_prices=cart_panel_zone_prices,
+            cart_setup_fee_by_zone=cart_setup_fee_by_zone,
             setup_fee_by_zone=setup_fee_by_zone,
         )
 

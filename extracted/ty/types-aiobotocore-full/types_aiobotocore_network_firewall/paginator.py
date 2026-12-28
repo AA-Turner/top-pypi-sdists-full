@@ -15,13 +15,13 @@ Usage::
         GetAnalysisReportResultsPaginator,
         ListAnalysisReportsPaginator,
         ListContainerAssociationsPaginator,
+        ListContextStoresPaginator,
         ListFirewallPoliciesPaginator,
+        ListFirewallPoliciesV2Paginator,
         ListFirewallsPaginator,
         ListFlowOperationResultsPaginator,
         ListFlowOperationsPaginator,
-        ListProxiesPaginator,
-        ListProxyConfigurationsPaginator,
-        ListProxyRuleGroupsPaginator,
+        ListResourcesInContextStorePaginator,
         ListRuleGroupsPaginator,
         ListTLSInspectionConfigurationsPaginator,
         ListTagsForResourcePaginator,
@@ -35,13 +35,13 @@ Usage::
         get_analysis_report_results_paginator: GetAnalysisReportResultsPaginator = client.get_paginator("get_analysis_report_results")
         list_analysis_reports_paginator: ListAnalysisReportsPaginator = client.get_paginator("list_analysis_reports")
         list_container_associations_paginator: ListContainerAssociationsPaginator = client.get_paginator("list_container_associations")
+        list_context_stores_paginator: ListContextStoresPaginator = client.get_paginator("list_context_stores")
         list_firewall_policies_paginator: ListFirewallPoliciesPaginator = client.get_paginator("list_firewall_policies")
+        list_firewall_policies_v2_paginator: ListFirewallPoliciesV2Paginator = client.get_paginator("list_firewall_policies_v2")
         list_firewalls_paginator: ListFirewallsPaginator = client.get_paginator("list_firewalls")
         list_flow_operation_results_paginator: ListFlowOperationResultsPaginator = client.get_paginator("list_flow_operation_results")
         list_flow_operations_paginator: ListFlowOperationsPaginator = client.get_paginator("list_flow_operations")
-        list_proxies_paginator: ListProxiesPaginator = client.get_paginator("list_proxies")
-        list_proxy_configurations_paginator: ListProxyConfigurationsPaginator = client.get_paginator("list_proxy_configurations")
-        list_proxy_rule_groups_paginator: ListProxyRuleGroupsPaginator = client.get_paginator("list_proxy_rule_groups")
+        list_resources_in_context_store_paginator: ListResourcesInContextStorePaginator = client.get_paginator("list_resources_in_context_store")
         list_rule_groups_paginator: ListRuleGroupsPaginator = client.get_paginator("list_rule_groups")
         list_tls_inspection_configurations_paginator: ListTLSInspectionConfigurationsPaginator = client.get_paginator("list_tls_inspection_configurations")
         list_tags_for_resource_paginator: ListTagsForResourcePaginator = client.get_paginator("list_tags_for_resource")
@@ -63,20 +63,20 @@ from .type_defs import (
     ListAnalysisReportsResponseTypeDef,
     ListContainerAssociationsRequestPaginateTypeDef,
     ListContainerAssociationsResponseTypeDef,
+    ListContextStoresRequestPaginateTypeDef,
+    ListContextStoresResponseTypeDef,
     ListFirewallPoliciesRequestPaginateTypeDef,
     ListFirewallPoliciesResponseTypeDef,
+    ListFirewallPoliciesV2RequestPaginateTypeDef,
+    ListFirewallPoliciesV2ResponseTypeDef,
     ListFirewallsRequestPaginateTypeDef,
     ListFirewallsResponseTypeDef,
     ListFlowOperationResultsRequestPaginateTypeDef,
     ListFlowOperationResultsResponseTypeDef,
     ListFlowOperationsRequestPaginateTypeDef,
     ListFlowOperationsResponseTypeDef,
-    ListProxiesRequestPaginateTypeDef,
-    ListProxiesResponseTypeDef,
-    ListProxyConfigurationsRequestPaginateTypeDef,
-    ListProxyConfigurationsResponseTypeDef,
-    ListProxyRuleGroupsRequestPaginateTypeDef,
-    ListProxyRuleGroupsResponseTypeDef,
+    ListResourcesInContextStoreRequestPaginateTypeDef,
+    ListResourcesInContextStoreResponseTypeDef,
     ListRuleGroupsRequestPaginateTypeDef,
     ListRuleGroupsResponseTypeDef,
     ListTagsForResourceRequestPaginateTypeDef,
@@ -97,13 +97,13 @@ __all__ = (
     "GetAnalysisReportResultsPaginator",
     "ListAnalysisReportsPaginator",
     "ListContainerAssociationsPaginator",
+    "ListContextStoresPaginator",
     "ListFirewallPoliciesPaginator",
+    "ListFirewallPoliciesV2Paginator",
     "ListFirewallsPaginator",
     "ListFlowOperationResultsPaginator",
     "ListFlowOperationsPaginator",
-    "ListProxiesPaginator",
-    "ListProxyConfigurationsPaginator",
-    "ListProxyRuleGroupsPaginator",
+    "ListResourcesInContextStorePaginator",
     "ListRuleGroupsPaginator",
     "ListTLSInspectionConfigurationsPaginator",
     "ListTagsForResourcePaginator",
@@ -175,6 +175,27 @@ class ListContainerAssociationsPaginator(_ListContainerAssociationsPaginatorBase
 
 
 if TYPE_CHECKING:
+    _ListContextStoresPaginatorBase = AioPaginator[ListContextStoresResponseTypeDef]
+else:
+    _ListContextStoresPaginatorBase = AioPaginator  # type: ignore[assignment]
+
+
+class ListContextStoresPaginator(_ListContextStoresPaginatorBase):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/network-firewall/paginator/ListContextStores.html#NetworkFirewall.Paginator.ListContextStores)
+    [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_network_firewall/paginators/#listcontextstorespaginator)
+    """
+
+    def paginate(  # type: ignore[override]
+        self, **kwargs: Unpack[ListContextStoresRequestPaginateTypeDef]
+    ) -> AioPageIterator[ListContextStoresResponseTypeDef]:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/network-firewall/paginator/ListContextStores.html#NetworkFirewall.Paginator.ListContextStores.paginate)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_network_firewall/paginators/#listcontextstorespaginator)
+        """
+
+
+if TYPE_CHECKING:
     _ListFirewallPoliciesPaginatorBase = AioPaginator[ListFirewallPoliciesResponseTypeDef]
 else:
     _ListFirewallPoliciesPaginatorBase = AioPaginator  # type: ignore[assignment]
@@ -192,6 +213,27 @@ class ListFirewallPoliciesPaginator(_ListFirewallPoliciesPaginatorBase):
         """
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/network-firewall/paginator/ListFirewallPolicies.html#NetworkFirewall.Paginator.ListFirewallPolicies.paginate)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_network_firewall/paginators/#listfirewallpoliciespaginator)
+        """
+
+
+if TYPE_CHECKING:
+    _ListFirewallPoliciesV2PaginatorBase = AioPaginator[ListFirewallPoliciesV2ResponseTypeDef]
+else:
+    _ListFirewallPoliciesV2PaginatorBase = AioPaginator  # type: ignore[assignment]
+
+
+class ListFirewallPoliciesV2Paginator(_ListFirewallPoliciesV2PaginatorBase):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/network-firewall/paginator/ListFirewallPoliciesV2.html#NetworkFirewall.Paginator.ListFirewallPoliciesV2)
+    [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_network_firewall/paginators/#listfirewallpoliciesv2paginator)
+    """
+
+    def paginate(  # type: ignore[override]
+        self, **kwargs: Unpack[ListFirewallPoliciesV2RequestPaginateTypeDef]
+    ) -> AioPageIterator[ListFirewallPoliciesV2ResponseTypeDef]:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/network-firewall/paginator/ListFirewallPoliciesV2.html#NetworkFirewall.Paginator.ListFirewallPoliciesV2.paginate)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_network_firewall/paginators/#listfirewallpoliciesv2paginator)
         """
 
 
@@ -259,65 +301,25 @@ class ListFlowOperationsPaginator(_ListFlowOperationsPaginatorBase):
 
 
 if TYPE_CHECKING:
-    _ListProxiesPaginatorBase = AioPaginator[ListProxiesResponseTypeDef]
+    _ListResourcesInContextStorePaginatorBase = AioPaginator[
+        ListResourcesInContextStoreResponseTypeDef
+    ]
 else:
-    _ListProxiesPaginatorBase = AioPaginator  # type: ignore[assignment]
+    _ListResourcesInContextStorePaginatorBase = AioPaginator  # type: ignore[assignment]
 
 
-class ListProxiesPaginator(_ListProxiesPaginatorBase):
+class ListResourcesInContextStorePaginator(_ListResourcesInContextStorePaginatorBase):
     """
-    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/network-firewall/paginator/ListProxies.html#NetworkFirewall.Paginator.ListProxies)
-    [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_network_firewall/paginators/#listproxiespaginator)
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/network-firewall/paginator/ListResourcesInContextStore.html#NetworkFirewall.Paginator.ListResourcesInContextStore)
+    [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_network_firewall/paginators/#listresourcesincontextstorepaginator)
     """
 
     def paginate(  # type: ignore[override]
-        self, **kwargs: Unpack[ListProxiesRequestPaginateTypeDef]
-    ) -> AioPageIterator[ListProxiesResponseTypeDef]:
+        self, **kwargs: Unpack[ListResourcesInContextStoreRequestPaginateTypeDef]
+    ) -> AioPageIterator[ListResourcesInContextStoreResponseTypeDef]:
         """
-        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/network-firewall/paginator/ListProxies.html#NetworkFirewall.Paginator.ListProxies.paginate)
-        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_network_firewall/paginators/#listproxiespaginator)
-        """
-
-
-if TYPE_CHECKING:
-    _ListProxyConfigurationsPaginatorBase = AioPaginator[ListProxyConfigurationsResponseTypeDef]
-else:
-    _ListProxyConfigurationsPaginatorBase = AioPaginator  # type: ignore[assignment]
-
-
-class ListProxyConfigurationsPaginator(_ListProxyConfigurationsPaginatorBase):
-    """
-    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/network-firewall/paginator/ListProxyConfigurations.html#NetworkFirewall.Paginator.ListProxyConfigurations)
-    [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_network_firewall/paginators/#listproxyconfigurationspaginator)
-    """
-
-    def paginate(  # type: ignore[override]
-        self, **kwargs: Unpack[ListProxyConfigurationsRequestPaginateTypeDef]
-    ) -> AioPageIterator[ListProxyConfigurationsResponseTypeDef]:
-        """
-        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/network-firewall/paginator/ListProxyConfigurations.html#NetworkFirewall.Paginator.ListProxyConfigurations.paginate)
-        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_network_firewall/paginators/#listproxyconfigurationspaginator)
-        """
-
-
-if TYPE_CHECKING:
-    _ListProxyRuleGroupsPaginatorBase = AioPaginator[ListProxyRuleGroupsResponseTypeDef]
-else:
-    _ListProxyRuleGroupsPaginatorBase = AioPaginator  # type: ignore[assignment]
-
-
-class ListProxyRuleGroupsPaginator(_ListProxyRuleGroupsPaginatorBase):
-    """
-    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/network-firewall/paginator/ListProxyRuleGroups.html#NetworkFirewall.Paginator.ListProxyRuleGroups)
-    [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_network_firewall/paginators/#listproxyrulegroupspaginator)
-    """
-
-    def paginate(  # type: ignore[override]
-        self, **kwargs: Unpack[ListProxyRuleGroupsRequestPaginateTypeDef]
-    ) -> AioPageIterator[ListProxyRuleGroupsResponseTypeDef]:
-        """
-        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/network-firewall/paginator/ListProxyRuleGroups.html#NetworkFirewall.Paginator.ListProxyRuleGroups.paginate)
-        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_network_firewall/paginators/#listproxyrulegroupspaginator)
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/network-firewall/paginator/ListResourcesInContextStore.html#NetworkFirewall.Paginator.ListResourcesInContextStore.paginate)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_network_firewall/paginators/#listresourcesincontextstorepaginator)
         """
 
 

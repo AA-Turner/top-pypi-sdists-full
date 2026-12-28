@@ -33,7 +33,7 @@ import hdf5plugin
 
 import tables
 
-persistent = True if len(sys.argv) == 1 else False
+persistent = bool(len(sys.argv) == 1)
 if persistent:
     print("Testing the persistent backends")
 else:
@@ -79,7 +79,7 @@ cparams = {
     "filters_meta": [0],
 }
 tables_filters = tables.Filters(
-    complevel=clevel, complib="blosc2:%s" % cname, shuffle=True
+    complevel=clevel, complib=f"blosc2:{cname}", shuffle=True
 )
 h5py_filters = hdf5plugin.Blosc2(
     clevel=clevel, cname=cname, filters=hdf5plugin.Blosc2.SHUFFLE
@@ -219,7 +219,7 @@ def time_slices(dset, idx):
         t = time() - t0
         size = r.size * dset.dtype.itemsize * len(idx)
         return t, size / (t * 2**20)
-    elif dset.ndim == 4:
+    if dset.ndim == 4:
         t0 = time()
         if ndim == 0:
             for i in idx:

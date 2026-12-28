@@ -110,7 +110,8 @@ class SiteMigration:
             started_at (datetime.datetime | None | Unset):
             finished_at (datetime.datetime | None | Unset):
             estimate (MigrationEstimate | None | Unset): How long this move should take and whether it is running long.
-                `null` unless the move is running (pending through verifying).
+                `null` unless the move is running (pending through verifying), and `null` while too few finished moves have been
+                measured.
     """
 
     id: UUID

@@ -34,7 +34,7 @@ struct AgentEntry {
     /// Named in `[settings.meridian.fanout].agents`: spawned through Meridian even where it
     /// is also native.
     fanout: bool,
-    /// Agents this one may spawn (the profile's `subagents`).
+    /// Agents this one is offered to start: the profile's `subagents` with `[agents.<name>]` applied.
     subagents: Vec<String>,
 }
 
@@ -245,7 +245,7 @@ fn visible_agents(
                 continue;
             }
         };
-        let profile = match mars_schema::agent::read(&content).into_fields() {
+        let mut profile = match mars_schema::agent::read(&content).into_fields() {
             Ok(profile) => profile,
             Err(why) => {
                 warnings.push(Diagnostic::warning(
@@ -256,6 +256,7 @@ fn visible_agents(
             }
         };
         let name = path_stem(&disk_path);
+        config.apply_agent_lists(&name, &mut profile);
         let mode = profile.mode.as_ref().unwrap_or(&AgentMode::Subagent);
         // A primary is launched as its own session and a fan-out agent through `meridian spawn`,
         // never through a harness's agent tool: neither names a native route even where

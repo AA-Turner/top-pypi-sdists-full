@@ -18,8 +18,9 @@ the request yourself instead to attach it to a durable task (pass ``task_id``,
 The session keeps the exact call, the wait, the decision and the result until the
 session is deleted, across a restart when the application uses a durable session store
 (SQLite or PostgreSQL). ``CayuApp.read_tool_call_proposal`` reads where the call stands
-from its session id, so an application needs no approval table of its own. What it may
-still have to keep is under ``ToolApprovalRequest``.
+from its session id, so an application needs no approval table of its own while it keeps
+the session. An application that deletes sessions saves the outcomes it needs first
+(``cayu guide long-running``). What else it may have to keep is under ``ToolApprovalRequest``.
 """
 
 from __future__ import annotations
@@ -43,7 +44,8 @@ from cayu.runtime._tool_call_proposals import (
 )
 from cayu.session_metadata import MAX_SESSION_TITLE_LENGTH
 from cayu.sessions._model_failover import ModelTarget
-from cayu.sessions._tool_call_proposal_record import tool_call_proposal_record
+from cayu.sessions._tool_call_proposal_record import HeldToolCall, tool_call_proposal_record
+from cayu.sessions.queries import HELD_TOOL_PROPOSAL_PROVIDER_NAME
 from cayu.sessions.requests import RunRequest, bind_runtime_tool_call_proposal
 from cayu.tools.base import ToolResult
 from cayu.tools.policy import ToolPolicyDecision
@@ -83,7 +85,7 @@ class ToolCallProposalStatus(StrEnum):
     CLOSED = "closed"
     """``close_session`` ended the session before the call ran; it never will."""
     UNSETTLED = "unsettled"
-    """The session stopped before the call settled, for example on an interruption."""
+    """The session stopped, or someone answered the approval, before the call settled."""
 
 
 _TERMINAL_STATUS: dict[str, ToolCallProposalStatus] = {
@@ -115,6 +117,31 @@ def _actor(value: object) -> ResolutionActor | None:
         return None
 
 
+def _decision_reason(event: Event) -> str | None:
+    """The reason a person gave with the decision. An expiry's reason is Cayu's own."""
+
+    if event.type == EventType.TOOL_CALL_APPROVAL_EXPIRED or event.payload.get("expired") is True:
+        return None
+    reason = event.payload.get("reason")
+    return reason if type(reason) is str else None
+
+
+def _decision(event: Event) -> dict[str, Any]:
+    return {
+        "decided_by": _actor(event.payload.get("resolved_by")),
+        "decided_at": event.timestamp,
+        "decision_reason": _decision_reason(event),
+    }
+
+
+def _records_a_decision(event: Event) -> bool:
+    """Whether the session continued to carry out a decision on the call's approval."""
+
+    return event.type == EventType.SESSION_RESUMED and (
+        type(event.payload.get("approval_id")) is str and type(event.payload.get("decision")) is str
+    )
+
+
 def _is_deliberate_close(payload: Mapping[str, Any]) -> bool:
     """Whether ``close_session`` ended the session, unknown tool outcome or not."""
 
@@ -131,7 +158,11 @@ class ToolCallProposalOutcome(BaseModel):
 
     ``decided_by`` and ``decided_at`` say who answered the approval and when, on an
     approved call too, whatever became of it. An expiry is decided by a ``SYSTEM``
-    actor. ``decided_by`` is ``None`` when the decision named nobody.
+    actor. ``decided_by`` is ``None`` when the decision named nobody. ``decision_reason``
+    is the reason a person gave with the approval or denial, when the event has it; it stays
+    beside the ``reason`` of a call that was approved and then failed. An ``unsettled``
+    call with ``decided_at`` was answered, and stopped before the answer was carried out
+    or before the tool's result was recorded.
 
     ``closed_by`` and ``closed_at`` are set when ``close_session`` ended the session
     before the call settled, with that close's ``reason``. The status is ``closed``
@@ -141,20 +172,24 @@ class ToolCallProposalOutcome(BaseModel):
     without it, the session can still be recovered.
 
     Cayu keeps all of this with the session: store the session id and read the outcome again
-    with ``CayuApp.read_tool_call_proposal``. The outcome holds neither the call's arguments
-    nor the reason given with an approval. After the tool ran,
+    with ``CayuApp.read_tool_call_proposal``. Deleting the session deletes the outcome;
+    ``cayu guide long-running`` shows how to save it before that. The outcome doesn't hold
+    the call's arguments. After the tool ran,
     ``RunOutcome.from_events(await app.session_store.load_events(session_id)).tool_calls``
     has the proposed (``requested_arguments``) and run (``effective_arguments``) arguments,
     with secrets redacted. They are ``None`` for a denied call, a call settled with
     ``recover_tool_approval``, a tool that keeps its arguments private, and an approval in a
-    round of several calls, so keep a copy if you must show those later. The ``reason`` of
-    an approval is on its ``tool.call.approved`` event. In some environments neither an
-    approval nor a denial has its reason (``ToolApprovalRequest`` says which).
+    round of several calls; ``CayuApp.inspect_decided_approval`` shows the proposed ones that
+    your human review policy names. In some
+    environments neither an approval nor a denial has its reason (``ToolApprovalRequest``
+    says which).
 
     ``approval_refusal`` says why approving a ``pending_approval`` call would be
     refused by the application that read it, for example after a deploy changed the
-    tool's ``behavior_version``. Denying or closing it still works, and so does
-    approving it from a build that matches. Only ``read_tool_call_proposal`` sets it;
+    tool's ``behavior_version`` or after the session's execution deadline passed.
+    A build that matches can still approve it, and so can an approval with a new
+    ``execution_deadline`` once the session's own passed. ``docs/runtime-contracts.md``
+    says when it can be denied or closed. Only ``read_tool_call_proposal`` sets it;
     ``from_events`` has no application to ask.
     """
 
@@ -170,6 +205,7 @@ class ToolCallProposalOutcome(BaseModel):
     reason: str | None = None
     decided_by: ResolutionActor | None = None
     decided_at: datetime | None = None
+    decision_reason: str | None = None
     closed_by: ResolutionActor | None = None
     closed_at: datetime | None = None
     abandoned: bool = False
@@ -215,11 +251,26 @@ class ToolCallProposalOutcome(BaseModel):
                     if not started and not payload.get("tool_effect_outcome_unknown"):
                         status = ToolCallProposalStatus.CLOSED
                 continue
+            waits = status is ToolCallProposalStatus.PENDING_APPROVAL
+            if (
+                event.type == EventType.SESSION_INTERRUPTED
+                and waits
+                and payload.get("interruption_type") == "operator_requested"
+            ):
+                # Someone stopped the session, which ended the approval with it.
+                status = ToolCallProposalStatus.UNSETTLED
+                continue
+            if waits and _records_a_decision(event):
+                # The call's own events follow; a run limit can stop them from coming.
+                status = ToolCallProposalStatus.UNSETTLED
+                if payload.get("expired") is not True:
+                    fields.update(_decision(event))
+                continue
             if event.type == EventType.TOOL_CALL_APPROVAL_REQUESTED:
                 status = ToolCallProposalStatus.PENDING_APPROVAL
                 # A call asked about again has no answer yet.
-                fields.pop("decided_by", None)
-                fields.pop("decided_at", None)
+                for name in _decision(event):
+                    fields.pop(name, None)
             elif terminal is not None:
                 # Expiry closes the round with a denial marked expired.
                 expired = event.type == EventType.TOOL_CALL_APPROVAL_DENIED and (
@@ -242,8 +293,7 @@ class ToolCallProposalOutcome(BaseModel):
             session_error = None
             ending = {}
             if event.type in _DECISION_EVENTS:
-                fields["decided_by"] = _actor(payload.get("resolved_by"))
-                fields["decided_at"] = event.timestamp
+                fields.update(_decision(event))
             if event.tool_name is not None:
                 fields["tool_name"] = event.tool_name
             for name in ("tool_call_id", "tool_round_id", "approval_id"):
@@ -324,6 +374,15 @@ def _require_secret_free_proposal(
             )
 
 
+def _require_secret_free_subject(redactor: SecretRedactor, *texts: str | None) -> None:
+    """Refuse a subject that would record a registered secret in its sessions' title."""
+
+    if any(text is not None and redactor.redact_text(text) != text for text in texts):
+        raise ValueError(
+            "The subject contains a registered secret; name what is asked about without it."
+        )
+
+
 def _require_unredacted_proposal_message(redactor: SecretRedactor, request: RunRequest) -> None:
     """Refuse a proposal whose stored message redaction would still change.
 
@@ -365,6 +424,7 @@ def tool_call_proposal_request(
     arguments: Mapping[str, Any] | None = None,
     *,
     tool_call_id: str | None = None,
+    _held: HeldToolCall | None = None,
     **request_fields: Any,
 ) -> RunRequest:
     """Build a ``RunRequest`` that raises one exact tool call for ``agent_name``.
@@ -396,7 +456,12 @@ def tool_call_proposal_request(
         agent_name=agent_name,
         messages=[message],
         target=ModelTarget(
-            provider_name=TOOL_CALL_PROPOSAL_PROVIDER_NAME, model=TOOL_CALL_PROPOSAL_MODEL
+            provider_name=(
+                TOOL_CALL_PROPOSAL_PROVIDER_NAME
+                if _held is None
+                else HELD_TOOL_PROPOSAL_PROVIDER_NAME
+            ),
+            model=TOOL_CALL_PROPOSAL_MODEL,
         ),
         max_steps=_PROPOSAL_MAX_STEPS,
         **request_fields,
@@ -407,7 +472,7 @@ def tool_call_proposal_request(
     bind_runtime_tool_call_proposal(
         request,
         tool_call_proposal_record(
-            tool_name=tool_name, tool_call_id=call_id, arguments=copied_arguments
+            tool_name=tool_name, tool_call_id=call_id, arguments=copied_arguments, held=_held
         ),
     )
     return request

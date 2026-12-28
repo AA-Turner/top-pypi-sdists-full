@@ -3,19 +3,23 @@
 from __future__ import annotations
 
 import os
+import re
 import sys
 import math
+import locale
 import weakref
+import platform
 import warnings
+import contextlib
 from time import perf_counter as clock
-from typing import Any, Literal, TextIO, TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, TextIO, Literal
 from pathlib import Path
 from collections.abc import Callable
 
 import numpy as np
 import numpy.typing as npt
 
-from .flavor import array_of_flavor
+from .flavor import array_of_flavor, convert_datetime
 
 if TYPE_CHECKING:
     from .atom import Atom
@@ -51,15 +55,14 @@ def correct_byteorder(ptype: str, byteorder: str) -> str:
     """Fix the byteorder depending on the PyTables types."""
     if ptype in ["string", "bool", "int8", "uint8", "object"]:
         return "irrelevant"
-    else:
-        return byteorder
+    return byteorder
 
 
 def is_idx(index: Any) -> bool:
     """Check if an object can work as an index or not."""
     if type(index) is int:
         return True
-    elif hasattr(index, "__index__"):
+    if hasattr(index, "__index__"):
         # Exclude the array([idx]) as working as an index.  Fixes #303.
         if hasattr(index, "shape") and index.shape != ():
             return False
@@ -75,13 +78,15 @@ def is_idx(index: Any) -> bool:
             return True
         except TypeError:
             return False
-    elif isinstance(index, np.integer):
-        return True
-    # For Python 2.4 one should test 0-dim and 1-dim, 1-elem arrays as well
-    elif (
-        isinstance(index, np.ndarray)
-        and (index.shape == ())
-        and index.dtype.str[1] == "i"
+    elif any(
+        [
+            isinstance(index, np.integer),
+            # For Python 2.4 one should test 0-dim and 1-dim,
+            # 1-elem arrays as well
+            isinstance(index, np.ndarray)
+            and (index.shape == ())
+            and index.dtype.str[1] == "i",
+        ]
     ):
         return True
 
@@ -93,10 +98,9 @@ def idx2long(index: int | float | np.ndarray) -> int:
     try:
         if hasattr(index, "item"):
             return index.item()
-        else:
-            return int(index)
-    except Exception:
-        raise TypeError("not an integer type.")
+        return int(index)
+    except Exception as exc:
+        raise TypeError("not an integer type.") from exc
 
 
 # This is used in VLArray and EArray to produce NumPy object compliant
@@ -109,6 +113,8 @@ def convert_to_np_atom(
     """Convert a generic object into a NumPy object compliant with atom."""
     # First, convert the object into a NumPy array
     nparr = array_of_flavor(arr, "numpy")
+    if atom.kind == "datetime":
+        nparr = convert_datetime(nparr, atom.dtype.base)
     # Copy of data if necessary for getting a contiguous buffer, or if
     # dtype is not the correct one.
     if atom.shape == ():
@@ -221,10 +227,9 @@ def lazyattr(fget: Callable[[Any], Any]) -> property:
     >>> class MyClass(object):
     ...     @lazyattr
     ...     def attribute(self):
-    ...         'Attribute description.'
-    ...         print('creating value')
+    ...         "Attribute description."
+    ...         print("creating value")
     ...         return 10
-    ...
     >>> type(MyClass.attribute)
     <class 'property'>
     >>> MyClass.attribute.__doc__
@@ -277,7 +282,7 @@ def show_stats(explain: str, tref: float, encoding=None) -> float:
             vmexe = int(line.split()[1])
         elif line.startswith("VmLib:"):
             vmlib = int(line.split()[1])
-    print("Memory usage: ******* %s *******" % explain)
+    print(f"Memory usage: ******* {explain} *******")
     print(f"VmSize: {vmsize:>7} kB\tVmRSS: {vmrss:>7} kB")
     print(f"VmData: {vmdata:>7} kB\tVmStk: {vmstk:>7} kB")
     print(f"VmExe:  {vmexe:>7} kB\tVmLib: {vmlib:>7} kB")
@@ -301,9 +306,7 @@ def quantize(data: npt.ArrayLike, least_significant_digit: int):
     exp = math.floor(exp) if exp < 0 else math.ceil(exp)
     bits = math.ceil(math.log2(10**-exp))
     scale = 2**bits
-    datout = np.around(scale * data) / scale
-
-    return datout
+    return np.around(scale * data) / scale
 
 
 # Utilities to detect leaked instances.  See recipe 14.10 of the Python
@@ -323,10 +326,8 @@ def log_instance_creation(instance: Any, name: str | None = None) -> None:
 def string_to_classes(s: str) -> list[str]:
     """Return the list of tracked classes matching the input string."""
     if s == "*":
-        c = sorted(tracked_classes)
-        return c
-    else:
-        return s.split()
+        return sorted(tracked_classes)
+    return s.split()
 
 
 def fetch_logged_instances(classes: str = "*") -> list[tuple[str, int]]:
@@ -337,8 +338,10 @@ def fetch_logged_instances(classes: str = "*") -> list[tuple[str, int]]:
 
 def count_logged_instances(classes: str, file: TextIO = sys.stdout) -> None:
     """Write to file the number of logged instances."""
-    for classname in string_to_classes(classes):
-        file.write(f"{classname}: {len(tracked_classes[classname])}\n")
+    file.writelines(
+        f"{classname}: {len(tracked_classes[classname])}\n"
+        for classname in string_to_classes(classes)
+    )
 
 
 def list_logged_instances(classes: str, file: TextIO = sys.stdout) -> None:
@@ -348,7 +351,7 @@ def list_logged_instances(classes: str, file: TextIO = sys.stdout) -> None:
         for ref in tracked_classes[classname]:
             obj = ref()
             if obj is not None:
-                file.write("    %s\n" % repr(obj))
+                file.write(f"    {obj!r}\n")
 
 
 def dump_logged_instances(classes: str, file: TextIO = sys.stdout) -> None:
@@ -358,9 +361,11 @@ def dump_logged_instances(classes: str, file: TextIO = sys.stdout) -> None:
         for ref in tracked_classes[classname]:
             obj = ref()
             if obj is not None:
-                file.write("    %s:\n" % obj)
-                for key, value in obj.__dict__.items():
-                    file.write(f"        {key:>20} : {value}\n")
+                file.write(f"    {obj}:\n")
+                file.writelines(
+                    f"        {key:>20} : {value}\n"
+                    for key, value in obj.__dict__.items()
+                )
 
 
 #
@@ -398,7 +403,7 @@ class NailedDict:
     # the set of usable indexes.
 
     def clear(self) -> None:
-        """Clear teh dictionsry."""
+        """Clear the dictionary."""
         self._cache.clear()
 
     def nail(self) -> None:
@@ -460,12 +465,100 @@ def detect_number_of_cores() -> int:
     return 1  # Default
 
 
-def _test() -> None:
-    """Run ``doctest`` on this module."""
-    import doctest
+@contextlib.contextmanager
+def override_locale(category, locale_string):
+    """Context manager to temporary override locales."""
+    prev_locale_string = locale.setlocale(category)
+    locale.setlocale(category, locale_string)
+    yield
+    locale.setlocale(category, prev_locale_string)
 
-    doctest.testmod()
+
+# locale.getdefaultlocale()
+def getdefaultlocale():
+    """Return the default locale.
+
+    This is a replacement for the deprecated ``locale.getdefaultlocale()``.
+    """
+    with override_locale(locale.LC_ALL, ""):
+        current_encoding = locale.getencoding()
+        current_locale = locale.setlocale(locale.LC_ALL)
+    return current_locale, current_encoding
 
 
-if __name__ == "__main__":
-    _test()
+def print_versions():
+    """Print all the versions of software that PyTables relies on."""
+    import numexpr as ne
+
+    from ._version import __version__
+    from .utilsextension import (
+        which_lib_version,
+    )
+    from .utilsextension import (
+        blosc_get_complib_info_ as blosc_get_complib_info,
+    )
+    from .utilsextension import (
+        blosc2_get_complib_info_ as blosc2_get_complib_info,
+    )
+
+    print("-=" * 38)
+    print(f"PyTables version:    {__version__}")
+    print(f"HDF5 version:        {which_lib_version('hdf5')[1]}")
+    print(f"NumPy version:       {np.__version__}")
+    tinfo = which_lib_version("zlib")
+    if ne.use_vml:
+        # Get only the main version number and strip out all the rest
+        vml_version = ne.get_vml_version()
+        vml_version = re.findall("[0-9.]+", vml_version)[0]
+        vml_avail = f"using VML/MKL {vml_version}"
+    else:
+        vml_avail = "not using Intel's VML/MKL"
+    print(f"Numexpr version:     {ne.__version__} ({vml_avail})")
+    if tinfo is not None:
+        print(f"Zlib version:        {tinfo[1]} (in Python interpreter)")
+    tinfo = which_lib_version("lzo")
+    if tinfo is not None:
+        print(f"LZO version:         {tinfo[1]} ({tinfo[2]})")
+    tinfo = which_lib_version("bzip2")
+    if tinfo is not None:
+        print(f"BZIP2 version:       {tinfo[1]} ({tinfo[2]})")
+    tinfo = which_lib_version("blosc")
+    if tinfo is not None:
+        blosc_date = tinfo[2].split()[1]
+        print(f"Blosc version:       {tinfo[1]} ({blosc_date})")
+        blosc_cinfo = blosc_get_complib_info()
+        blosc_cinfo = [f"{k} ({v[1]})" for k, v in sorted(blosc_cinfo.items())]
+        print("Blosc compressors:   {}".format(", ".join(blosc_cinfo)))
+        blosc_finfo = ["shuffle", "bitshuffle"]
+        print("Blosc filters:       {}".format(", ".join(blosc_finfo)))
+    tinfo = which_lib_version("blosc2")
+    if tinfo is not None:
+        blosc2_date = tinfo[2].split()[1]
+        print(f"Blosc2 version:      {tinfo[1]} ({blosc2_date})")
+        blosc2_cinfo = blosc2_get_complib_info()
+        blosc2_cinfo = [
+            f"{k} ({v[1]})" for k, v in sorted(blosc2_cinfo.items())
+        ]
+        print("Blosc2 compressors:  {}".format(", ".join(blosc2_cinfo)))
+        blosc2_finfo = ["shuffle", "bitshuffle"]
+        print("Blosc2 filters:      {}".format(", ".join(blosc2_finfo)))
+    try:
+        from Cython import __version__ as cython_version
+
+        print(f"Cython version:      {cython_version}")
+    except ImportError:
+        pass
+    print(f"Python version:      {sys.version}")
+    print(f"Platform:            {platform.platform()}")
+    # if os.name == 'posix':
+    #     (sysname, nodename, release, version, machine) = os.uname()
+    #     print(f"Platform:          {sys.platform}-{machine}")
+    print(f"Byte-ordering:       {sys.byteorder}")
+    print(f"Detected cores:      {detect_number_of_cores()}")
+    print(f"Default encoding:    {sys.getdefaultencoding()}")
+    print(f"Default FS encoding: {sys.getfilesystemencoding()}")
+    print(f"Default locale:      {getdefaultlocale()}")
+    print("-=" * 38)
+
+    # This should improve readability when tests are run by CI tools
+    sys.stdout.flush()

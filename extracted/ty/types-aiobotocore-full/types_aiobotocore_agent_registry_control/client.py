@@ -29,35 +29,60 @@ from botocore.client import ClientMeta
 from botocore.errorfactory import BaseClientExceptions
 from botocore.exceptions import ClientError as BotocoreClientError
 
-from .paginator import ListRegistriesPaginator, ListRegistryRecordsPaginator
+from .paginator import (
+    ListPublisherAssociationsPaginator,
+    ListPublishersPaginator,
+    ListRegistriesPaginator,
+    ListRegistryRecordsPaginator,
+)
 from .type_defs import (
+    AssociatePublisherRequestTypeDef,
+    AssociatePublisherResponseTypeDef,
+    CreatePublisherRequestTypeDef,
+    CreatePublisherResponseTypeDef,
     CreateRegistryRecordRequestTypeDef,
     CreateRegistryRecordResponseTypeDef,
     CreateRegistryRequestTypeDef,
     CreateRegistryResponseTypeDef,
+    DeletePublisherRequestTypeDef,
     DeleteRegistryRecordRequestTypeDef,
     DeleteRegistryRequestTypeDef,
     DeleteRegistryResponseTypeDef,
+    DisassociatePublisherRequestTypeDef,
+    EmptyResponseMetadataTypeDef,
+    GetPublisherRequestTypeDef,
     GetRegistryRecordRequestTypeDef,
     GetRegistryRecordResponseTypeDef,
     GetRegistryRequestTypeDef,
     GetRegistryResponseTypeDef,
+    ListPublisherAssociationsRequestTypeDef,
+    ListPublisherAssociationsResponseTypeDef,
+    ListPublishersRequestTypeDef,
+    ListPublishersResponseTypeDef,
     ListRegistriesRequestTypeDef,
     ListRegistriesResponseTypeDef,
     ListRegistryRecordsRequestTypeDef,
     ListRegistryRecordsResponseTypeDef,
     ListTagsForResourceRequestTypeDef,
     ListTagsForResourceResponseTypeDef,
+    PublisherTypeDef,
+    QuarantineRegisteredWorkloadRequestTypeDef,
+    QuarantineRegisteredWorkloadResponseTypeDef,
     SubmitRegistryRecordForApprovalRequestTypeDef,
     SubmitRegistryRecordForApprovalResponseTypeDef,
     TagResourceRequestTypeDef,
+    UnquarantineRegisteredWorkloadRequestTypeDef,
+    UnquarantineRegisteredWorkloadResponseTypeDef,
     UntagResourceRequestTypeDef,
+    UpdatePublisherAssociationApprovalStatusRequestTypeDef,
     UpdateRegistryRecordRequestTypeDef,
     UpdateRegistryRecordResponseTypeDef,
     UpdateRegistryRecordStatusRequestTypeDef,
     UpdateRegistryRecordStatusResponseTypeDef,
     UpdateRegistryRequestTypeDef,
     UpdateRegistryResponseTypeDef,
+    ValidatePublisherRequestTypeDef,
+    ValidatePublisherResponseTypeDef,
 )
 from .waiter import RegistryReadyWaiter, RegistryRecordApprovedWaiter
 
@@ -74,6 +99,7 @@ class Exceptions(BaseClientExceptions):
     AccessDeniedException: type[BotocoreClientError]
     ClientError: type[BotocoreClientError]
     ConflictException: type[BotocoreClientError]
+    DependencyException: type[BotocoreClientError]
     InternalServerException: type[BotocoreClientError]
     ResourceNotFoundException: type[BotocoreClientError]
     ServiceQuotaExceededException: type[BotocoreClientError]
@@ -116,6 +142,28 @@ class AgentRegistryControlClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_agent_registry_control/client/#generate_presigned_url)
         """
 
+    async def associate_publisher(
+        self, **kwargs: Unpack[AssociatePublisherRequestTypeDef]
+    ) -> AssociatePublisherResponseTypeDef:
+        """
+        Associates a registry record in Amazon Web Services Agent Registry with a
+        publisher and assigns the record a public identifier under the publisher's
+        verified domain.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/agent-registry-control/client/associate_publisher.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_agent_registry_control/client/#associate_publisher)
+        """
+
+    async def create_publisher(
+        self, **kwargs: Unpack[CreatePublisherRequestTypeDef]
+    ) -> CreatePublisherResponseTypeDef:
+        """
+        Creates a publisher for a domain that you control.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/agent-registry-control/client/create_publisher.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_agent_registry_control/client/#create_publisher)
+        """
+
     async def create_registry(
         self, **kwargs: Unpack[CreateRegistryRequestTypeDef]
     ) -> CreateRegistryResponseTypeDef:
@@ -135,6 +183,16 @@ class AgentRegistryControlClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/agent-registry-control/client/create_registry_record.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_agent_registry_control/client/#create_registry_record)
+        """
+
+    async def delete_publisher(
+        self, **kwargs: Unpack[DeletePublisherRequestTypeDef]
+    ) -> EmptyResponseMetadataTypeDef:
+        """
+        Deletes a publisher.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/agent-registry-control/client/delete_publisher.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_agent_registry_control/client/#delete_publisher)
         """
 
     async def delete_registry(
@@ -157,6 +215,26 @@ class AgentRegistryControlClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_agent_registry_control/client/#delete_registry_record)
         """
 
+    async def disassociate_publisher(
+        self, **kwargs: Unpack[DisassociatePublisherRequestTypeDef]
+    ) -> EmptyResponseMetadataTypeDef:
+        """
+        Removes the publisher association from a registry record and releases the
+        record's public identifier.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/agent-registry-control/client/disassociate_publisher.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_agent_registry_control/client/#disassociate_publisher)
+        """
+
+    async def get_publisher(self, **kwargs: Unpack[GetPublisherRequestTypeDef]) -> PublisherTypeDef:
+        """
+        Gets a publisher, including its domain verification status and the Domain Name
+        System (DNS) challenge for its domain.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/agent-registry-control/client/get_publisher.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_agent_registry_control/client/#get_publisher)
+        """
+
     async def get_registry(
         self, **kwargs: Unpack[GetRegistryRequestTypeDef]
     ) -> GetRegistryResponseTypeDef:
@@ -175,6 +253,27 @@ class AgentRegistryControlClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/agent-registry-control/client/get_registry_record.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_agent_registry_control/client/#get_registry_record)
+        """
+
+    async def list_publisher_associations(
+        self, **kwargs: Unpack[ListPublisherAssociationsRequestTypeDef]
+    ) -> ListPublisherAssociationsResponseTypeDef:
+        """
+        Lists the registry record associations that your account created.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/agent-registry-control/client/list_publisher_associations.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_agent_registry_control/client/#list_publisher_associations)
+        """
+
+    async def list_publishers(
+        self, **kwargs: Unpack[ListPublishersRequestTypeDef]
+    ) -> ListPublishersResponseTypeDef:
+        """
+        Lists the publishers that your account owns, followed by the
+        <code>ACTIVE</code> publishers that are shared with your account.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/agent-registry-control/client/list_publishers.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_agent_registry_control/client/#list_publishers)
         """
 
     async def list_registries(
@@ -210,6 +309,16 @@ class AgentRegistryControlClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_agent_registry_control/client/#list_tags_for_resource)
         """
 
+    async def quarantine_registered_workload(
+        self, **kwargs: Unpack[QuarantineRegisteredWorkloadRequestTypeDef]
+    ) -> QuarantineRegisteredWorkloadResponseTypeDef:
+        """
+        Quarantines the workload that a registry record describes.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/agent-registry-control/client/quarantine_registered_workload.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_agent_registry_control/client/#quarantine_registered_workload)
+        """
+
     async def submit_registry_record_for_approval(
         self, **kwargs: Unpack[SubmitRegistryRecordForApprovalRequestTypeDef]
     ) -> SubmitRegistryRecordForApprovalResponseTypeDef:
@@ -230,6 +339,16 @@ class AgentRegistryControlClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_agent_registry_control/client/#tag_resource)
         """
 
+    async def unquarantine_registered_workload(
+        self, **kwargs: Unpack[UnquarantineRegisteredWorkloadRequestTypeDef]
+    ) -> UnquarantineRegisteredWorkloadResponseTypeDef:
+        """
+        Lifts the quarantine on the workload that a registry record describes.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/agent-registry-control/client/unquarantine_registered_workload.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_agent_registry_control/client/#unquarantine_registered_workload)
+        """
+
     async def untag_resource(self, **kwargs: Unpack[UntagResourceRequestTypeDef]) -> dict[str, Any]:
         """
         Removes one or more tags from the specified Amazon Web Services Agent Registry
@@ -237,6 +356,17 @@ class AgentRegistryControlClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/agent-registry-control/client/untag_resource.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_agent_registry_control/client/#untag_resource)
+        """
+
+    async def update_publisher_association_approval_status(
+        self, **kwargs: Unpack[UpdatePublisherAssociationApprovalStatusRequestTypeDef]
+    ) -> dict[str, Any]:
+        """
+        Records a curator's decision, <code>APPROVED</code> or <code>REJECTED</code>,
+        on the publisher association of a registry record.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/agent-registry-control/client/update_publisher_association_approval_status.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_agent_registry_control/client/#update_publisher_association_approval_status)
         """
 
     async def update_registry(
@@ -269,6 +399,39 @@ class AgentRegistryControlClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/agent-registry-control/client/update_registry_record_status.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_agent_registry_control/client/#update_registry_record_status)
+        """
+
+    async def validate_publisher(
+        self, **kwargs: Unpack[ValidatePublisherRequestTypeDef]
+    ) -> ValidatePublisherResponseTypeDef:
+        """
+        Restarts domain verification for a publisher that is <code>FAILED</code> or
+        <code>SUSPENDED</code>.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/agent-registry-control/client/validate_publisher.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_agent_registry_control/client/#validate_publisher)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_publisher_associations"]
+    ) -> ListPublisherAssociationsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/agent-registry-control/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_agent_registry_control/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_publishers"]
+    ) -> ListPublishersPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/agent-registry-control/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_agent_registry_control/client/#get_paginator)
         """
 
     @overload  # type: ignore[override]

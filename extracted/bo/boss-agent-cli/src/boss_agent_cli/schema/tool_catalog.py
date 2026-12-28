@@ -13,7 +13,7 @@ from boss_agent_cli.automation.models import EventStatus
 from boss_agent_cli.platforms import list_platforms, list_recruiter_platforms
 from boss_agent_cli.schema.availability import availability_note, inject_availability
 from boss_agent_cli.schema.data import SCHEMA_DATA
-from boss_agent_cli.schema.tool_policy import static_read_only
+from boss_agent_cli.schema.tool_policy import MCP_TOOL_OUTPUT_SCHEMA, static_read_only
 from boss_agent_cli.schema.usage_metadata import render_usage_section, usage_for
 
 
@@ -110,6 +110,7 @@ def native_crawl_mcp_tools(data: dict[str, Any]) -> list[dict[str, Any]]:
 			"name": tool.name,
 			"description": tool.description,
 			"inputSchema": tool.input_schema,
+			"outputSchema": MCP_TOOL_OUTPUT_SCHEMA,
 			"annotations": {"readOnlyHint": static_read_only(tool.name, tool.input_schema)},
 		}
 		for tool in build_tool_catalog(data)
@@ -576,7 +577,11 @@ def _tool_definitions(data: dict[str, Any]) -> list[ToolDefinition]:
 				"type": "object",
 				"properties": {
 					"dry_run": {"type": "boolean", "description": "仅预览不删除", "default": False},
-					"all": {"type": "boolean", "description": "全量清理", "default": False},
+					"all": {
+						"type": "boolean",
+						"description": "全量清理并删除防重记录（打招呼/投递、招聘者招呼与工作地点），之后可能重复招呼或发送；不能用于清理单个预约",
+						"default": False,
+					},
 					"days": {
 						"type": "integer",
 						"minimum": 0,
@@ -587,10 +592,17 @@ def _tool_definitions(data: dict[str, Any]) -> list[ToolDefinition]:
 					"pending_claims": {
 						"type": "string",
 						"minLength": 32,
-						"description": "释放失败信封中的 claim_reference；仅清除对应的本次 greet/apply 预约，其他预约保持不变",
+						"description": "释放失败信封中的 claim_reference；仅清除对应预约，不连带清理默认缓存；须单独使用，不能与 all 或显式 days 同时使用",
 					},
 				},
 				"required": [],
+				"not": {
+					"required": ["pending_claims"],
+					"anyOf": [
+						{"properties": {"all": {"const": True}}, "required": ["all"]},
+						{"required": ["days"]},
+					],
+				},
 			},
 		),
 		ToolDefinition(

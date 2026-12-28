@@ -30,6 +30,8 @@ the native verb embeds this file and, after maturin writes the wheel, runs
 wheel verb and the PEP 517 backend cannot drift apart.
 """
 
+# pyright: strict
+
 import argparse
 import base64
 import csv
@@ -45,17 +47,55 @@ import sys
 import tarfile
 import zipfile
 from dataclasses import dataclass
+from enum import Enum
 from pathlib import Path
-from typing import Any, Callable, Optional, Sequence
+from typing import Any, Callable, Optional, Protocol, Sequence, cast
 
 # The native wheel verb extracts the capture helper and typed environment package.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from soldr import _env  # noqa: E402  # pylint: disable=wrong-import-position
+import soldr._env as _env  # noqa: E402  # pylint: disable=wrong-import-position
 
-if __package__ == "soldr":
+
+# stringly: edge
+def _is_soldr_package() -> bool:
+    return __package__ == "soldr"
+
+
+if _is_soldr_package():
     from ._process import run_captured
+    from ._toml import available as _toml_available
+    from ._toml import loads_optional as _toml_loads_optional
 else:
     run_captured = importlib.import_module("_process").run_captured
+    try:
+        _toml_mod = importlib.import_module("soldr._toml")
+        _toml_available = _toml_mod.available
+        _toml_loads_optional = _toml_mod.loads_optional
+    except ImportError:
+        # Standalone extraction by `soldr wheel` (`wheel_bundle.rs`) ships only
+        # `_bundle_bins.py`, `_process.py`, `_env.py`, and `_env_keys.py`.
+        class _FallbackToml(Protocol):
+            def loads(self, s: str, /) -> "dict[str, object]": ...
+
+        def _load_fallback_tomllib() -> "Optional[_FallbackToml]":
+            try:
+                return cast(_FallbackToml, importlib.import_module("tomllib"))
+            except ImportError:
+                return None
+
+        _FALLBACK_TOMLLIB = _load_fallback_tomllib()
+
+        def _toml_available() -> bool:
+            return _FALLBACK_TOMLLIB is not None
+
+        def _toml_loads_optional(text: str) -> "Optional[dict[str, object]]":
+            if _FALLBACK_TOMLLIB is None:
+                return None
+            try:
+                return _FALLBACK_TOMLLIB.loads(text)
+            except ValueError:
+                return None
+
 
 BUNDLE_BINS_KEY = "bundle-bins"
 DEFAULT_DEST = "scripts"
@@ -71,6 +111,31 @@ _FEATURE_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_+./-]*")
 _BIN_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*")
 
 
+class LinuxLibc(Enum):
+    MUSL = "musl"
+
+
+class WheelScheme(Enum):
+    SCRIPTS = "scripts"
+    PLATLIB = "platlib"
+    PURELIB = "purelib"
+    DATA = "data"
+    HEADERS = "headers"
+
+
+def parse_linux_libc(raw: str) -> Optional[LinuxLibc]:
+    if raw == "musl":
+        return LinuxLibc.MUSL
+    return None
+
+
+def parse_wheel_scheme(raw: str) -> Optional[WheelScheme]:
+    for member in WheelScheme:
+        if member.value == raw:
+            return member
+    return None
+
+
 class BundleBinsError(RuntimeError):
     """A ``bundle-bins`` configuration or staging failure."""
 
@@ -83,7 +148,7 @@ class BundleBin:
     package: Optional[str] = None
     dest: str = DEFAULT_DEST
     features: "tuple[str, ...]" = ()
-    linux_libc: Optional[str] = None
+    linux_libc: Optional[LinuxLibc] = None
     rename: Optional[str] = None
 
     def staged_name(self, executable: Path) -> str:
@@ -103,28 +168,27 @@ def read_bundle_bins(pyproject: Path) -> "list[BundleBin]":
     return [_parse_entry(index, raw) for index, raw in enumerate(_raw_entries(text))]
 
 
-def _raw_entries(text: str) -> "list[Any]":
-    try:
-        # pylint: disable=import-outside-toplevel  # 3.10 has no tomllib
-        import tomllib  # type: ignore[import-not-found]
-    except ImportError:
+def _raw_entries(text: str) -> "list[object]":
+    if not _toml_available():
         return _fallback_entries(text)
-    try:
-        value: Any = tomllib.loads(text)
-    except ValueError:
+    parsed = _toml_loads_optional(text)
+    if parsed is None:
         # maturin reports the authoritative TOML error during the build.
         return []
-    for component in (*_SECTION.split("."), BUNDLE_BINS_KEY):
-        if not isinstance(value, dict):
+    table = parsed
+    for component in _SECTION.split("."):
+        nested = table.get(component)
+        if not isinstance(nested, dict):
             return []
-        value = value.get(component)
+        table = cast("dict[str, object]", nested)
+    value = table.get(BUNDLE_BINS_KEY)
     if value is None:
         return []
     if not isinstance(value, list):
         raise BundleBinsError(
             f"[{_SECTION}] {BUNDLE_BINS_KEY} must be an array of tables"
         )
-    return value
+    return cast("list[object]", value)
 
 
 def _strip_comment(line: str) -> str:
@@ -156,7 +220,7 @@ def _bracket_depth(text: str) -> int:
     return depth
 
 
-def _fallback_entries(text: str) -> "list[Any]":  # noqa: C901
+def _fallback_entries(text: str) -> "list[object]":  # noqa: C901
     """Parse the one supported ``bundle-bins`` shape without tomllib.
 
     Python 3.10 has no tomllib and the backend must stay dependency-free, so
@@ -187,9 +251,9 @@ def _fallback_entries(text: str) -> "list[Any]":  # noqa: C901
         raise BundleBinsError(
             f"[{_SECTION}] {BUNDLE_BINS_KEY} must be an array of tables"
         )
-    entries: "list[Any]" = []
+    entries: "list[object]" = []
     for table in re.findall(r"\{([^{}]*)\}", body):
-        entry: "dict[str, Any]" = {}
+        entry: "dict[str, object]" = {}
         for match in re.finditer(
             r"([A-Za-z0-9_-]+)\s*=\s*(?:\"([^\"]*)\"|'([^']*)'|\[([^\]]*)\])", table
         ):
@@ -205,39 +269,59 @@ def _fallback_entries(text: str) -> "list[Any]":  # noqa: C901
     return entries
 
 
-def _parse_entry(index: int, raw: Any) -> BundleBin:
+def _parse_linux_libc_field(
+    where: str, raw_map: "dict[str, object]"
+) -> Optional[LinuxLibc]:
+    linux_libc_raw = raw_map.get("linux-libc")
+    if linux_libc_raw is None:
+        return None
+    if not isinstance(linux_libc_raw, str):
+        raise BundleBinsError(
+            f"{where} `linux-libc` must be one of {', '.join(LINUX_LIBCS)}; got {linux_libc_raw!r}"
+        )
+    linux_libc = parse_linux_libc(linux_libc_raw)
+    if linux_libc is None:
+        raise BundleBinsError(
+            f"{where} `linux-libc` must be one of {', '.join(LINUX_LIBCS)}; got {linux_libc_raw!r}"
+        )
+    return linux_libc
+
+
+def _parse_entry(index: int, raw: object) -> BundleBin:
     where = f"[{_SECTION}] {BUNDLE_BINS_KEY}[{index}]"
     if not isinstance(raw, dict):
         raise BundleBinsError(f'{where} must be a table such as {{ bin = "name" }}')
-    unknown = sorted(set(raw) - _ENTRY_KEYS)
+    raw_map = cast("dict[str, object]", raw)
+    unknown = sorted(set(raw_map) - _ENTRY_KEYS)
     if unknown:
         raise BundleBinsError(
             f"{where} has unknown key(s) {', '.join(unknown)}; "
             f"supported keys are {', '.join(sorted(_ENTRY_KEYS))}"
         )
-    name = raw.get("bin")
+    name = raw_map.get("bin")
     if not isinstance(name, str) or not _BIN_NAME.fullmatch(name):
         raise BundleBinsError(f"{where} needs `bin`, the Cargo [[bin]] target name")
-    package = raw.get("package")
+    package = raw_map.get("package")
     if package is not None and (not isinstance(package, str) or not package.strip()):
         raise BundleBinsError(f"{where} `package` must be a non-empty string")
-    dest = raw.get("dest", DEFAULT_DEST)
+    dest = raw_map.get("dest", DEFAULT_DEST)
     if not isinstance(dest, str):
         raise BundleBinsError(f"{where} `dest` must be a string")
-    features = raw.get("features", [])
+    features = raw_map.get("features", [])
     if not isinstance(features, list) or not all(
         isinstance(feature, str) and _FEATURE_NAME.fullmatch(feature)
-        for feature in features
+        for feature in cast("list[object]", features)
     ):
         raise BundleBinsError(
             f"{where} `features` must be an array of Cargo feature names"
         )
-    linux_libc = raw.get("linux-libc")
-    if linux_libc is not None and linux_libc not in LINUX_LIBCS:
-        raise BundleBinsError(
-            f"{where} `linux-libc` must be one of {', '.join(LINUX_LIBCS)}; got {linux_libc!r}"
-        )
-    rename = raw.get("rename")
+    feature_names = tuple(
+        feature
+        for feature in cast("list[object]", features)
+        if isinstance(feature, str)
+    )
+    linux_libc = _parse_linux_libc_field(where, raw_map)
+    rename = raw_map.get("rename")
     if rename is not None and (
         not isinstance(rename, str) or not _BIN_NAME.fullmatch(rename)
     ):
@@ -247,7 +331,7 @@ def _parse_entry(index: int, raw: Any) -> BundleBin:
         rename=rename,
         package=package.strip() if package else None,
         dest=_normalize_dest(where, dest),
-        features=tuple(features),
+        features=feature_names,
         linux_libc=linux_libc,
     )
 
@@ -303,7 +387,7 @@ def _host_linux_triple() -> Optional[str]:
 def entry_target_args(entry: BundleBin, target_args: Sequence[str]) -> "list[str]":
     """The ``--target`` for one bin: the wheel's, retargeted to musl for a
     ``linux-libc = "musl"`` entry on a Linux wheel."""
-    if entry.linux_libc != "musl":
+    if entry.linux_libc is not LinuxLibc.MUSL:
         return list(target_args)
     wheel_target = (
         target_args[1]
@@ -356,6 +440,31 @@ def assert_static_elf(entry: BundleBin, executable: Path) -> None:
                     )
 
 
+# stringly: edge
+def _artifact_executable(line: str, bin_name: str) -> Optional[Path]:
+    """Extract the executable path if ``line`` is a matching Cargo artifact."""
+    try:
+        raw_message: object = json.loads(line)
+    except ValueError:
+        return None
+    if not isinstance(raw_message, dict):
+        return None
+    message = cast("dict[str, object]", raw_message)
+    if message.get("reason") != "compiler-artifact":
+        return None
+    raw_target = message.get("target")
+    if not isinstance(raw_target, dict):
+        return None
+    target = cast("dict[str, object]", raw_target)
+    raw_kind = target.get("kind")
+    if target.get("name") != bin_name or not isinstance(raw_kind, list):
+        return None
+    if "bin" not in cast("list[object]", raw_kind):
+        return None
+    executable = message.get("executable")
+    return Path(executable) if isinstance(executable, str) and executable else None
+
+
 def executable_from_messages(stdout: str, bin_name: str) -> Path:
     """Find the bin's executable in Cargo's JSON message stream."""
     found: Optional[Path] = None
@@ -363,23 +472,9 @@ def executable_from_messages(stdout: str, bin_name: str) -> Path:
         line = line.strip()
         if not line.startswith("{"):
             continue
-        try:
-            message = json.loads(line)
-        except ValueError:
-            continue
-        if (
-            not isinstance(message, dict)
-            or message.get("reason") != "compiler-artifact"
-        ):
-            continue
-        target = message.get("target")
-        if not isinstance(target, dict) or target.get("name") != bin_name:
-            continue
-        if "bin" not in (target.get("kind") or []):
-            continue
-        executable = message.get("executable")
-        if isinstance(executable, str) and executable:
-            found = Path(executable)
+        candidate = _artifact_executable(line, bin_name)
+        if candidate is not None:
+            found = candidate
     if found is None:
         raise BundleBinsError(
             f"cargo reported no executable for bundled bin `{bin_name}`"
@@ -419,20 +514,21 @@ def build_bundle_bin(
         raise BundleBinsError(
             f"bundled bin `{entry.bin}` was reported at {executable}, which is not a file"
         )
-    if entry.linux_libc == "musl" and "-linux-musl" in " ".join(command):
+    if entry.linux_libc is LinuxLibc.MUSL and "-linux-musl" in " ".join(command):
         assert_static_elf(entry, executable)
     return executable
 
 
 def wheel_arcname(prefix: str, dest: str, filename: str, root_is_purelib: bool) -> str:
     """Map an install scheme destination to its path inside the wheel."""
-    scheme, _, subdir = dest.partition("/")
+    scheme_raw, _, subdir = dest.partition("/")
+    scheme = parse_wheel_scheme(scheme_raw)
     parts = [part for part in (subdir, filename) if part]
-    if (scheme == "platlib" and not root_is_purelib) or (
-        scheme == "purelib" and root_is_purelib
+    if (scheme is WheelScheme.PLATLIB and not root_is_purelib) or (
+        scheme is WheelScheme.PURELIB and root_is_purelib
     ):
         return "/".join(parts)
-    return "/".join([f"{prefix}.data", scheme, *parts])
+    return "/".join([f"{prefix}.data", scheme_raw, *parts])
 
 
 def _record_row(name: str, data: bytes) -> "list[str]":
@@ -457,6 +553,7 @@ def _dist_info_directory(names: "Sequence[str]") -> str:
     return candidates[0]
 
 
+# stringly: edge
 def _root_is_purelib(wheel_metadata: str) -> bool:
     for line in wheel_metadata.splitlines():
         key, separator, value = line.partition(":")
@@ -538,18 +635,12 @@ def _sdist_top_level(names: "Sequence[str]") -> str:
 
 
 def _cargo_package_name(text: str) -> Optional[str]:
-    try:
-        # pylint: disable=import-outside-toplevel  # 3.10 has no tomllib
-        import tomllib  # type: ignore[import-not-found]
-    except ImportError:
+    parsed = _toml_loads_optional(text)
+    if parsed is None:
         return None
-    try:
-        parsed: Any = tomllib.loads(text)
-    except ValueError:
-        return None
-    package = parsed.get("package") if isinstance(parsed, dict) else None
+    package = parsed.get("package")
     if isinstance(package, dict):
-        name = package.get("name")
+        name = cast("dict[str, object]", package).get("name")
         if isinstance(name, str):
             return name
     return None
@@ -626,21 +717,17 @@ def patch_sdist_workspace_members(  # noqa: C901
         # no [package] table); either way, a [workspace] table is what we
         # need to check for.
         del workspace_name
-        try:
-            # pylint: disable=import-outside-toplevel  # 3.10 has no tomllib
-            import tomllib  # type: ignore[import-not-found]
-
-            parsed_root: Any = tomllib.loads(root_text)
-        except ImportError:
-            parsed_root = None
-        except ValueError:
-            parsed_root = None
-        workspace = (
-            parsed_root.get("workspace") if isinstance(parsed_root, dict) else None
-        )
+        parsed_root = _toml_loads_optional(root_text)
+        workspace = parsed_root.get("workspace") if parsed_root is not None else None
         if not isinstance(workspace, dict):
             return []
-        existing_members = set(workspace.get("members") or [])
+        workspace_map = cast("dict[str, object]", workspace)
+        raw_members = workspace_map.get("members")
+        existing_members: "set[object]" = (
+            set(cast("list[object]", raw_members))
+            if isinstance(raw_members, list)
+            else set()
+        )
         additions = [
             package_dirs[name]
             for name in wanted

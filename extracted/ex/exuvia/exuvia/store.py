@@ -73,6 +73,7 @@ TABLES = {
     expired_at double precision, -- when superseded output payload was expired (#742); null while retained
     expired_by text,        -- who expired this run's output payload (#742)
     boundary text,          -- where its last attempt ran: server | executor | pool:<name> | runner:<label> | database | none (Workspace._place)
+    search_index text,      -- json search index sidecar descriptor (search_index.py)
     primary key (project, id)
 )""",
     "schedules": """create table if not exists schedules (
@@ -298,9 +299,14 @@ TABLES = {
     media_type text not null,
     size integer not null,
     sha256 text not null,
-    rel_path text not null,       -- project-relative path under .exuvia/artifacts/<node>/files/
+    rel_path text not null,       -- project-relative: .exuvia/artifacts/.files/ (uploaded) or .../<node>/files/ (attached by a run)
     created_at double precision not null,
     expired_at double precision,
+    details text,                 -- json, a folder's file: {"version", "pages", "has_text"}
+    added_by text,                -- who uploaded it (a label), and their uid
+    added_by_user text,
+    erased_at double precision,   -- deleted for good by a person: its bytes are gone
+    erased_by text,
     primary key (project, id)
 )""",
 }
@@ -355,7 +361,7 @@ RUN_COLS = (
     "id,node,batch_id,trigger,status,queued_at,started_at,finished_at,"
     "artifact_id,kind,rows,error,params,params_key,started_by,started_by_user,"
     "authorized_by,authorized_by_user,restricted_to_user,version,partition_by,unique_key,emails,cascade_from,"
-    "receipt,expired_at,expired_by,boundary"
+    "receipt,expired_at,expired_by,boundary,search_index"
 )
 
 # Every runs column except ``project`` and ``log``: for status, output views and
@@ -365,7 +371,7 @@ RUN_NO_LOG_COLS = (
     "code_hash,inputs,artifact_id,artifact_path,kind,rows,schema,error,"
     "params,params_key,started_by,started_by_user,authorized_by,authorized_by_user,"
     "restricted_to_user,version,partition_by,unique_key,logic_hash,emails,cascade_from,"
-    "receipt,expired_at,expired_by,boundary"
+    "receipt,expired_at,expired_by,boundary,search_index"
 )
 
 _LAST_RUN_COLS = (
@@ -623,10 +629,29 @@ def _runs_add_boundary(db: Database) -> None:
         db.query("alter table runs add column boundary text")
 
 
+def _runs_add_search_index(db: Database) -> None:
+    """Step 14: declarative document search index sidecar metadata on runs."""
+    cols = db.columns("runs")
+    if cols and "search_index" not in cols:
+        db.query("alter table runs add column search_index text")
+
+
+def _source_files_add_folder_columns(db: Database) -> None:
+    """Step 15: what a folder of files keeps of each file, who added it, and who deleted it for good."""
+    cols = db.columns("source_files")
+    for col, kind in (
+        ("details", "text"), ("added_by", "text"), ("added_by_user", "text"),
+        ("erased_at", "double precision"), ("erased_by", "text"),
+    ):
+        if cols and col not in cols:
+            db.query(f"alter table source_files add column {col} {kind}")
+
+
 STEPS: tuple[Migration, ...] = (
     _baseline, _add_posts, _runs_add_emails, _add_indexes, _runs_add_cascade_from, _add_state_and_publishing,
     _agent_sessions_add_seen, _stored_artifacts_metadata, _add_schedule_authorizations, _runs_add_restricted_to_user,
-    _env_vars_add_locked, _add_push_batches_retention_and_files, _runs_add_boundary,
+    _env_vars_add_locked, _add_push_batches_retention_and_files, _runs_add_boundary, _runs_add_search_index,
+    _source_files_add_folder_columns,
 )
 
 
@@ -743,7 +768,7 @@ class Store:
     def update_run(self, run_id: str, **fields: Any) -> None:
         if not fields:
             return
-        for k in ("inputs", "schema", "receipt"):
+        for k in ("inputs", "schema", "receipt", "search_index"):
             if k in fields and not isinstance(fields[k], str) and fields[k] is not None:
                 fields[k] = json.dumps(fields[k])
         cols = ", ".join(f"{k}=?" for k in fields)
@@ -1118,7 +1143,7 @@ class Store:
         return data if isinstance(data, dict) else None
 
     def unstored_outputs(self) -> list[str]:
-        """Outputs recorded by successful runs that are not in the remote store yet."""
+        """Outputs recorded by successful runs (including search sidecars) not in the remote store yet."""
         rows = self._q(
             "select distinct artifact_path from runs where project=? and status='success' "
             "and artifact_path is not null "
@@ -1127,16 +1152,37 @@ class Store:
             "and file not in (select path from stored_artifacts where project=?)",
             (self.scope, self.scope, self.scope, self.scope),
         )
-        return [r["artifact_path"] for r in rows]
+        paths = [r["artifact_path"] for r in rows]
+        paths += [r["rel_path"] for r in self._q(
+            "select distinct rel_path from source_files where project=? and expired_at is null "
+            "and rel_path not in (select path from stored_artifacts where project=?)", (self.scope, self.scope),
+        )]
+        seen = set(paths)
+        stored = self.stored_paths()
+        for r in self._q(
+            "select search_index from runs where project=? and status='success' "
+            "and expired_at is null and search_index is not null",
+            (self.scope,),
+        ):
+            raw_si = r.get("search_index")
+            try:
+                si = json.loads(raw_si) if isinstance(raw_si, str) else raw_si
+            except ValueError:
+                continue
+            rel = si.get("rel_path") if isinstance(si, dict) else None
+            if isinstance(rel, str) and rel and rel not in stored and rel not in seen:
+                seen.add(rel)
+                paths.append(rel)
+        return paths
 
     # -- storage (storage.py) ---------------------------------------------------
     def output_records(self) -> list[dict[str, Any]]:
         """Every successful run's output, oldest first: id, node, params_key,
         artifact_id, artifact_path (null for a partitioned one), version,
-        kind, rows and finished_at."""
+        kind, rows, finished_at and search_index."""
         return self._q(
-            "select id, node, params_key, artifact_id, artifact_path, version, kind, rows, finished_at from runs "
-            "where project=? and status='success' order by queued_at",
+            "select id, node, params_key, artifact_id, artifact_path, version, kind, rows, finished_at, search_index "
+            "from runs where project=? and status='success' order by queued_at",
             (self.scope,),
         )
 
@@ -1420,13 +1466,14 @@ class Store:
     def _insert_source_file_in_tx(self, sf: dict[str, Any]) -> None:
         self._q(
             "insert into source_files (project, id, run_id, node, params_key, source_key, "
-            "filename, media_type, size, sha256, rel_path, created_at, expired_at) "
-            "values (?,?,?,?,?,?,?,?,?,?,?,?,?) "
+            "filename, media_type, size, sha256, rel_path, created_at, expired_at, details, added_by, added_by_user) "
+            "values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) "
             "on conflict(project, id) do nothing",
             (
                 self.scope, sf["id"], sf["run_id"], sf["node"], sf.get("params_key") or "",
                 sf.get("source_key"), sf["filename"], sf["media_type"], int(sf["size"]),
                 sf["sha256"], sf["rel_path"], float(sf.get("created_at") or time.time()), None,
+                json.dumps(sf["details"]) if sf.get("details") else None, sf.get("added_by"), sf.get("added_by_user"),
             ),
         )
 
@@ -1475,6 +1522,79 @@ class Store:
             d.pop("project", None)
             out.append(d)
         return out
+
+    def source_files_by_id(self, file_ids: Iterable[str]) -> list[dict[str, Any]]:
+        """The records of ``file_ids`` that are still there (not expired, not deleted), in that order."""
+        ids = list(dict.fromkeys(file_ids))
+        found: dict[str, dict[str, Any]] = {}
+        for i in range(0, len(ids), 400):
+            part = ids[i:i + 400]
+            for r in self._q(
+                f"select * from source_files where project=? and expired_at is null and id in ({','.join('?' * len(part))})",
+                (self.scope, *part),
+            ):
+                d = dict(r)
+                d.pop("project", None)
+                found[d["id"]] = d
+        return [found[i] for i in ids if i in found]
+
+    def folder_files(self, node: str) -> list[dict[str, Any]]:
+        """Every record of a folder's files, oldest first: each version of each, staged and deleted ones too."""
+        out = []
+        for r in self._q(
+            "select * from source_files where project=? and node=? order by created_at asc, id asc", (self.scope, node)
+        ):
+            d = dict(r)
+            d.pop("project", None)
+            out.append(d)
+        return out
+
+    def active_source_files(self) -> list[dict[str, Any]]:
+        """The source files whose bytes are kept, oldest first."""
+        return [dict(r) for r in self._q(
+            "select node, run_id, sha256, rel_path, created_at from source_files "
+            "where project=? and expired_at is null order by created_at asc, id asc", (self.scope,),
+        )]
+
+    def bytes_in_use(self, rel_path: str, besides: Iterable[str] = ()) -> list[dict[str, Any]]:
+        """The records, other than ``besides``, that still need the file stored at ``rel_path``."""
+        gone = set(besides)
+        rows = self._q(
+            "select id, node, source_key, filename, run_id from source_files "
+            "where project=? and rel_path=? and expired_at is null", (self.scope, rel_path),
+        )
+        return [dict(r) for r in rows if r["id"] not in gone]
+
+    def name_source_files(self, recs: list[dict[str, Any]]) -> None:
+        """Save the name each file goes by in its folder (``source_key``) and its ``details``."""
+        with self.db.transaction():
+            for r in recs:
+                self._q(
+                    "update source_files set source_key=?, details=? where project=? and id=?",
+                    (r["source_key"], json.dumps(r["details"]), self.scope, r["id"]),
+                )
+
+    def drop_source_files(self, file_ids: Iterable[str]) -> None:
+        """Forget records of files that never became part of an output (uploads given up)."""
+        with self.db.transaction():
+            for fid in file_ids:
+                self._q("delete from source_files where project=? and id=? and run_id like 'staged-%'", (self.scope, fid))
+
+    def erase_source_files(self, file_ids: Iterable[str], *, by: str | None) -> None:
+        """Mark files deleted for good: a reader is told so, and nothing opens them again."""
+        now = time.time()
+        with self.db.transaction():
+            for fid in file_ids:
+                self._q(
+                    "update source_files set erased_at=?, erased_by=?, expired_at=coalesce(expired_at, ?) where project=? and id=?",
+                    (now, by, now, self.scope, fid),
+                )
+
+    def forget_stored(self, rel_path: str) -> None:
+        """Nothing is stored at ``rel_path`` any more."""
+        with self.db.transaction():
+            self._q("delete from stored_artifacts where project=? and path=?", (self.scope, rel_path))
+            self._q("delete from artifact_upload_failures where project=? and path=?", (self.scope, rel_path))
 
     def rebind_source_files(self, file_ids: list[str], node: str, run_id: str, params_key: str) -> list[str]:
         """Bind staged/existing source files belonging to ``node`` to ``run_id``."""
@@ -1579,7 +1699,7 @@ class Store:
 
         with self.db.transaction():
             rows = self._q(
-                "select id, node, params_key, status, artifact_path, version "
+                "select id, node, params_key, status, artifact_path, version, search_index "
                 "from runs where project=? and restricted_to_user is not null",
                 (self.scope,),
             )
@@ -1592,9 +1712,24 @@ class Store:
             rids = {r["id"] for r in rows}
             candidate_paths: set[str] = set()
             part_keys: set[tuple[str, str]] = set()
+
+            def _si_rel(raw_si: Any) -> str | None:
+                if not raw_si:
+                    return None
+                si = raw_si
+                if isinstance(si, str):
+                    try:
+                        si = json.loads(si)
+                    except ValueError:
+                        return None
+                rel = si.get("rel_path") if isinstance(si, dict) else None
+                return rel if isinstance(rel, str) and rel else None
+
             for r in rows:
                 if r.get("artifact_path"):
                     candidate_paths.add(r["artifact_path"])
+                if si_rel := _si_rel(r.get("search_index")):
+                    candidate_paths.add(si_rel)
                 if r.get("version") is not None:
                     part_keys.add((r["node"], r.get("params_key") or ""))
 
@@ -1655,6 +1790,12 @@ class Store:
                     (self.scope,),
                 )
             }
+            for r in self._q(
+                "select search_index from runs where project=? and search_index is not null",
+                (self.scope,),
+            ):
+                if si_rel := _si_rel(r.get("search_index")):
+                    still_used.add(si_rel)
             still_used.update(
                 r["file"]
                 for r in self._q("select distinct file from output_files where project=?", (self.scope,))
@@ -2167,7 +2308,7 @@ def _dump(obj: Any) -> Any:
 def _row(r: dict[str, Any]) -> dict[str, Any]:
     d = dict(r)
     d.pop("project", None)
-    for k in ("inputs", "schema", "params", "emails", "cascade_from", "receipt"):
+    for k in ("inputs", "schema", "params", "emails", "cascade_from", "receipt", "search_index"):
         if d.get(k):
             d[k] = json.loads(d[k])
     return d

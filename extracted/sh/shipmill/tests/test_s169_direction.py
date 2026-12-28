@@ -6,13 +6,15 @@ from pathlib import Path
 
 import pytest
 
-from shipmill import ops, product
+from shipmill import ops
 from shipmill.commands import script_plans
 from shipmill.domain.gate.merge_verdict import GateError
+from shipmill.host import spec_check
 from shipmill.host.checkout import working_tree
 from shipmill.host.merge_base import direction_ids
 from shipmill.policy.direction import DirectionReading, GoalKind, ItemId, Metric, OutsideRepo, Prefix, Section, read
-from shipmill.scripts import specs
+
+from . import line_files
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -82,7 +84,7 @@ def test_s169_13_the_repos_own_direction_is_read_whole() -> None:
     texts = {path.relative_to(ROOT).as_posix(): path.read_text(encoding="utf-8") for path in paths}
     found = read(texts.get)
     assert found.problems == ()
-    assert found.direction == product.read(ROOT)
+    assert found.direction == line_files.read(ROOT)
 
 
 @pytest.mark.parametrize(
@@ -167,13 +169,14 @@ def test_s169_13_changed_an_id_past_18_digits_is_no_item() -> None:
     ],
 )
 def test_s169_13_changed_the_looser_readers_pass_what_is_refused(tmp_path: Path, text: str) -> None:
-    """The changed cases of `script specs`, which passes each of these breaks: the one reader refuses
-    each, as `product check` does, and so do `script plans` (S-169-27) and the merge gate (S-171-12),
+    """The changed cases of `script specs`, whose own reader passed each of these breaks: the one reader
+    refuses each, as `product check` does, and so do `script plans` (S-169-27) and the merge gate (S-171-12),
     which read through it"""
     (tmp_path / "docs").mkdir()
     (tmp_path / "docs/product.md").write_text(text, encoding="utf-8")
     assert problems(text) != []
-    assert specs.direction_ids(tmp_path)
+    (tmp_path / "docs/specs").mkdir()
+    assert spec_check.problems(tmp_path) == tuple(str(problem) for problem in problems(text))
     with pytest.raises(ops.Refused, match="a plan's goal is one the direction lists"):
         script_plans.goals_of(working_tree(tmp_path))
     with pytest.raises(GateError, match=r"^docs/product.md.*the maintainer merges the fix by hand"):

@@ -39,6 +39,9 @@ pub struct SavedDecState {
     pub char_protected: bool,
 }
 
+/// cap: Kitty keyboard stack entries taken from a restored snapshot.
+const MAX_RESTORED_KEYBOARD_STACK: usize = 4096;
+
 /// The character sets in effect: the G0 and G1 designations and the shift.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -166,6 +169,18 @@ pub struct TerminalSnapshot {
         serde(default, skip_serializing_if = "CharsetSnapshot::is_default")
     )]
     pub charsets: CharsetSnapshot,
+    /// The character CSI b (REP) would repeat
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub rep_char: Option<char>,
+    /// The kitty keyboard flags pushed by CSI > u, oldest first
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Vec::is_empty")
+    )]
+    pub keyboard_stack: Vec<u16>,
     /// The escape sequence and UTF-8 character received in part, as
     /// [`Terminal::unfinished_sequence`] then
     /// [`Terminal::unfinished_character`]. Output buffered by a synchronized
@@ -286,6 +301,7 @@ impl TerminalSnapshot {
             + border_size
             + link_size
             + self.unfinished_input.len()
+            + self.keyboard_stack.len() * std::mem::size_of::<u16>()
     }
 }
 
@@ -364,6 +380,8 @@ impl Terminal {
                 g1: self.charset_state.g1_charset,
                 active_g: self.charset_state.active_g,
             },
+            rep_char: self.charset_state.rep_char,
+            keyboard_stack: self.keyboard_state.keyboard_stack.clone(),
             unfinished_input,
             saved_dec: self.saved_state[0].saved_dec,
             saved_fg: self.saved_state[0].saved_fg,
@@ -476,6 +494,8 @@ impl Terminal {
         // indices from before the restore point at different text (ARC-064).
         self.triggers.clear_pending();
         self.grid.restore_from_snapshot(&snap.grid);
+        // The rows of the commands run here number the replaced buffer.
+        self.command_history_state.forget_output_rows();
         self.alt_grid.restore_from_snapshot(&snap.alt_grid);
         self.alt_screen_active = snap.alt_screen_active;
         let screen = self.placement_buffer();
@@ -519,9 +539,14 @@ impl Terminal {
         self.charset_state.g0_charset = snap.charsets.g0;
         self.charset_state.g1_charset = snap.charsets.g1;
         self.charset_state.active_g = snap.charsets.active_g.min(1);
-        self.charset_state.rep_char = None;
         // Input this terminal had in progress belongs to the replaced state.
         self.resume_unfinished_input(&snap.unfinished_input);
+        // The snapshot is untrusted: REP must not print a control, and the
+        // stack keeps only its newest entries.
+        self.charset_state.rep_char = snap.rep_char.filter(|c| !c.is_control());
+        let mut stack = snap.keyboard_stack;
+        stack.drain(..stack.len().saturating_sub(MAX_RESTORED_KEYBOARD_STACK));
+        self.keyboard_state.keyboard_stack = stack;
 
         // The whole screen just changed under any damage-driven renderer
         // (QA-150), and the snapshot's alt-screen flag may have made the
@@ -554,6 +579,12 @@ impl Terminal {
         snap.open_hyperlink_id = 0;
         snap.charsets = CharsetSnapshot::default();
         snap.unfinished_input.clear();
+        snap.rep_char = None;
+        snap.keyboard_stack.clear();
+        // A wrap pending on the main screen's last column is the saved line's:
+        // without it the new process would print over its last character.
+        let wrap =
+            !snap.alt_screen_active && snap.pending_wrap && snap.cursor.col + 1 == snap.grid.cols;
         self.restore_from_snapshot(snap);
         self.use_primary_screen();
         self.clear_alternate_screen();
@@ -571,7 +602,7 @@ impl Terminal {
         self.keyboard_state.modify_other_keys_mode = 0;
         self.cursor.visible = true;
         self.cursor.style = Default::default();
-        self.pending_wrap = false;
+        self.pending_wrap = wrap;
         self.modes.auto_wrap = true;
         self.modes.line_feed_new_line_mode = false;
         self.modes.reverse_video = false;
@@ -627,6 +658,8 @@ mod tests {
             hyperlinks: Vec::new(),
             open_hyperlink_id: 0,
             charsets: CharsetSnapshot::default(),
+            rep_char: None,
+            keyboard_stack: Vec::new(),
             unfinished_input: Vec::new(),
             border_sets: Vec::new(),
             border_id: 0,

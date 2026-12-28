@@ -10,7 +10,6 @@ from .decisions import (
     NewDecision,
     TargetEffect,
     TargetType,
-    is_decisions_off,
 )
 
 __all__ = [
@@ -23,5 +22,4 @@ __all__ = [
     "NewDecision",
     "TargetEffect",
     "TargetType",
-    "is_decisions_off",
 ]

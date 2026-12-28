@@ -17,17 +17,11 @@
 //
 // A variant's constants arrive as TKV_CS_* defines (cuda_compress_store.py,
 // ``_cs_defines``), named below after the includes so no header sees them.
-#ifndef TQ_DEVICE_ONLY
-#include <torch/extension.h>
-#endif
 #include <cuda_bf16.h>
 #include <cuda_fp16.h>
 #include <cstring>
 #include <cuda_runtime.h>
 #include "_tkv_pdl.cuh"
-#ifndef TQ_DEVICE_ONLY
-#include <c10/cuda/CUDAStream.h>
-#endif
 #include <cmath>
 #include <cstdint>
 
@@ -1213,7 +1207,8 @@ __device__ __forceinline__ void tkv_pre_q_head(const TkvPreArgs& a, int n, int h
 // amortises gmem traffic and lets long-scoreboard stalls on the
 // per-element compress path overlap with more in-flight warps.
 template <int PS>
-__global__ void fused_compress_store_kernel(
+__global__ void __launch_bounds__(WARPS_PER_BLOCK * 32, 4)
+fused_compress_store_kernel(
     const __nv_bfloat16* __restrict__ key,
     const __nv_bfloat16* __restrict__ value,
     uint8_t* __restrict__ kv_cache,
@@ -1844,105 +1839,9 @@ tkv_rotate_compress_kernel(const TqOscarProblems ps, const int n_outer, const Tk
 #include "_cuda_compress_store_kernels.cuh"
 
 #ifndef TQ_DEVICE_ONLY
-// ---------------------------------------------------------------------------
-// Host entries: the shared launch pipeline over this build's own constants and
-// the host stubs of its kernels.
-// ---------------------------------------------------------------------------
-#include "_cuda_compress_store_host.h"
-
-static const cs_host::Variant& cs_in_process_variant()
+void tkv_cs_inproc(CsMeta* m, CsKernels* k)
 {
-    static const cs_host::Variant* const v = [] {
-        auto* p = new cs_host::Variant();
-        p->m = cs_meta_value();
-        p->k = cs_kernel_table();
-        p->stubs = true;
-        p->file = "in-process compress-store extension";
-        return p;
-    }();
-    return *v;
-}
-
-void fused_compress_store(
-    torch::Tensor key, torch::Tensor value, torch::Tensor kv_cache, torch::Tensor slot_mapping,
-    torch::Tensor k_boundaries, torch::Tensor v_boundaries,
-    torch::Tensor k_centroids, torch::Tensor v_centroids,
-    torch::Tensor k_scale_inv, torch::Tensor v_scale_inv, int64_t slot_stride,
-    c10::optional<torch::Tensor> k_rot_out, c10::optional<torch::Tensor> v_rot_out,
-    c10::optional<torch::Tensor> vq_k_centroids, c10::optional<torch::Tensor> vq_v_centroids,
-    c10::optional<torch::Tensor> ring_q, c10::optional<torch::Tensor> ring_s,
-    c10::optional<torch::Tensor> ring_dst,
-    c10::optional<torch::Tensor> pre_k_raw, c10::optional<torch::Tensor> pre_v_raw,
-    c10::optional<torch::Tensor> pre_q_raw, c10::optional<torch::Tensor> pre_q_out,
-    c10::optional<torch::Tensor> pre_q_norm_w, c10::optional<torch::Tensor> pre_k_norm_w,
-    int64_t pre_norm_mode, double pre_eps, c10::optional<torch::Tensor> pre_positions,
-    c10::optional<torch::Tensor> pre_cos, c10::optional<torch::Tensor> pre_sin,
-    int64_t pre_rot_dim, c10::optional<torch::Tensor> pre_q_rot_scale, bool split_sides)
-{
-    cs_host::fused_compress_store(
-        cs_in_process_variant(), key, value, kv_cache, slot_mapping, k_boundaries, v_boundaries,
-        k_centroids, v_centroids, k_scale_inv, v_scale_inv, slot_stride, k_rot_out, v_rot_out,
-        vq_k_centroids, vq_v_centroids, ring_q, ring_s, ring_dst, pre_k_raw, pre_v_raw, pre_q_raw,
-        pre_q_out, pre_q_norm_w, pre_k_norm_w, pre_norm_mode, pre_eps, pre_positions, pre_cos,
-        pre_sin, pre_rot_dim, pre_q_rot_scale, split_sides);
-}
-
-void oscar_pretransform_kv(
-    torch::Tensor key, torch::Tensor value, torch::Tensor k_out, torch::Tensor v_out,
-    c10::optional<torch::Tensor> k_mats, c10::optional<torch::Tensor> v_mats,
-    c10::optional<torch::Tensor> q, c10::optional<torch::Tensor> q_mats,
-    c10::optional<torch::Tensor> q_out)
-{
-    cs_host::oscar_pretransform_kv(cs_in_process_variant(), key, value, k_out, v_out, k_mats,
-                                   v_mats, q, q_mats, q_out);
-}
-
-void oscar_rotate_compress(
-    torch::Tensor key, torch::Tensor value, torch::Tensor k_out, torch::Tensor v_out,
-    torch::Tensor k_mats, torch::Tensor v_mats,
-    c10::optional<torch::Tensor> q, c10::optional<torch::Tensor> q_mats,
-    c10::optional<torch::Tensor> q_out,
-    torch::Tensor kv_cache, torch::Tensor slot_mapping,
-    torch::Tensor k_boundaries, torch::Tensor v_boundaries,
-    torch::Tensor k_centroids, torch::Tensor v_centroids,
-    torch::Tensor k_scale_inv, torch::Tensor v_scale_inv, int64_t slot_stride,
-    c10::optional<torch::Tensor> vq_k_centroids, c10::optional<torch::Tensor> vq_v_centroids,
-    c10::optional<torch::Tensor> ring_q, c10::optional<torch::Tensor> ring_s,
-    c10::optional<torch::Tensor> ring_dst, torch::Tensor counters,
-    c10::optional<torch::Tensor> pre_k_raw, c10::optional<torch::Tensor> pre_v_raw,
-    c10::optional<torch::Tensor> pre_q_raw, c10::optional<torch::Tensor> pre_q_out,
-    c10::optional<torch::Tensor> pre_q_norm_w, c10::optional<torch::Tensor> pre_k_norm_w,
-    int64_t pre_norm_mode, double pre_eps, c10::optional<torch::Tensor> pre_positions,
-    c10::optional<torch::Tensor> pre_cos, c10::optional<torch::Tensor> pre_sin,
-    int64_t pre_rot_dim, c10::optional<torch::Tensor> pre_q_rot_scale)
-{
-    cs_host::oscar_rotate_compress(
-        cs_in_process_variant(), key, value, k_out, v_out, k_mats, v_mats, q, q_mats, q_out,
-        kv_cache, slot_mapping, k_boundaries, v_boundaries, k_centroids, v_centroids,
-        k_scale_inv, v_scale_inv, slot_stride, vq_k_centroids, vq_v_centroids, ring_q, ring_s,
-        ring_dst, counters, CS_PRE_ARGS);
-}
-void oscar_prefill_compress(
-    torch::Tensor key, torch::Tensor value, c10::optional<torch::Tensor> k_mats,
-    c10::optional<torch::Tensor> v_mats,
-    torch::Tensor kv_cache, torch::Tensor slot_mapping,
-    torch::Tensor k_boundaries, torch::Tensor v_boundaries,
-    torch::Tensor k_centroids, torch::Tensor v_centroids,
-    torch::Tensor k_scale_inv, torch::Tensor v_scale_inv, int64_t slot_stride,
-    c10::optional<torch::Tensor> k_rot_out, c10::optional<torch::Tensor> v_rot_out,
-    c10::optional<torch::Tensor> vq_k_centroids, c10::optional<torch::Tensor> vq_v_centroids,
-    c10::optional<torch::Tensor> ring_q, c10::optional<torch::Tensor> ring_s,
-    c10::optional<torch::Tensor> ring_dst,
-    c10::optional<torch::Tensor> pre_k_raw, c10::optional<torch::Tensor> pre_v_raw,
-    c10::optional<torch::Tensor> pre_q_raw, c10::optional<torch::Tensor> pre_q_out,
-    c10::optional<torch::Tensor> pre_q_norm_w, c10::optional<torch::Tensor> pre_k_norm_w,
-    int64_t pre_norm_mode, double pre_eps, c10::optional<torch::Tensor> pre_positions,
-    c10::optional<torch::Tensor> pre_cos, c10::optional<torch::Tensor> pre_sin,
-    int64_t pre_rot_dim, c10::optional<torch::Tensor> pre_q_rot_scale)
-{
-    cs_host::oscar_prefill_compress(
-        cs_in_process_variant(), key, value, k_mats, v_mats, kv_cache, slot_mapping, k_boundaries,
-        v_boundaries, k_centroids, v_centroids, k_scale_inv, v_scale_inv, slot_stride, k_rot_out,
-        v_rot_out, vq_k_centroids, vq_v_centroids, ring_q, ring_s, ring_dst, CS_PRE_ARGS);
+    *m = cs_meta_value();
+    *k = cs_kernel_table();
 }
 #endif  // !TQ_DEVICE_ONLY

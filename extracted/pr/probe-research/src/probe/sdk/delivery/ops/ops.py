@@ -56,9 +56,9 @@ HANDOFF_TAG = "daemon_handoff"
 AFTER_FINISH_TAG = "after_finish"
 #: How long such a copy waits for a key it can go out with (`outbox/after_finish`, D-B2.2).
 AFTER_FINISH_KEEP_SECONDS = 24 * 3600.0
-#: On a command write's dead letter: the 403 refusal code of a team setting only an admin changes
-#: (`classify.SETTING_REFUSALS`: `decisions_off`, `threads_off`). Never sent again by itself (`auto_retries.get_next_retry_at`):
-#: the same 403 would come back until the setting changes. `probe outbox retry` sends it again.
+#: On a command write's dead letter from a CLI up to 0.1021.0: the 403 code of a team switch that has since gone
+#: (`decisions_off`, `threads_off`). Those CLIs never sent it again by themselves; this one does, at its first look
+#: whatever the letter's age (`auto_retries._get_first_refused_at`), and drops the mark as it goes (`forget_setting_refusal`).
 SETTING_REFUSAL_KEY = "setting_refusal"
 #: On a queued page write's dead letter (a summary, visuals or pane PUT): the code Probe's page rules refused its text
 #: with (422). Never sent again by itself (`auto_retries.get_next_retry_at`): the same text is refused the same way.
@@ -476,6 +476,18 @@ def keep_text_on_retry(op: dict, why: str | None) -> bool:
         return op.get("keep_secrets") == why
     op["keep_secrets"] = why
     return True
+
+
+def forget_setting_refusal(op: dict) -> None:
+    """Drop `SETTING_REFUSAL_KEY` as ``op`` goes back in line. Its first send's time goes too: Probe answers a write it
+    already holds from the write's key, so the 403 says no earlier send landed, and the key's life starts at the next.
+    A decision says when it was made: sent weeks later without it, Probe would date it the day it arrived."""
+    refusal = op.pop(SETTING_REFUSAL_KEY, None)
+    if not refusal:
+        return
+    op.pop(FIRST_SENT_KEY, None)
+    if refusal == "decisions_off" and isinstance(op.get("body"), dict) and op.get("enqueued_at"):
+        op["body"].setdefault("decided_at", op["enqueued_at"])
 
 
 def is_key_past_life(op: dict) -> bool:

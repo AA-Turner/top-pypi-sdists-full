@@ -27,6 +27,7 @@ if TYPE_CHECKING:
         TaskGroupQuiescenceResolution,
         TaskGroupSnapshot,
     )
+    from cayu.tasks.handler_cancellation import TaskStopRequest
     from cayu.tasks.operations import TaskCreationOperation
     from cayu.tasks.restart import AbandonedTaskRestartRequest
     from cayu.tasks.series import TaskSeries, TaskSeriesReconciliation, TaskSeriesState
@@ -978,6 +979,26 @@ class TaskStore(ABC):
     async def load_task(self, task_id: str, *, _access_bounds=None) -> Task | None:
         """Load a task by id."""
 
+    async def load_task_stop_request(self, task_id: str) -> TaskStopRequest | None:
+        """Whether a task was asked to stop, or ``None``.
+
+        A worker's handler asks this before every model call, so a store that can
+        read a task's status without its input should override it. The answer must
+        include every request that was committed before this was called. A task the
+        store doesn't have was not asked to stop.
+        """
+
+        from cayu.tasks.restart import _task_stop_request
+
+        task = await self.load_task(task_id)
+        return (
+            None
+            if task is None
+            else _task_stop_request(
+                task.status, task.status_reason, task.status_payload, task.error
+            )
+        )
+
     async def load_active_attached_task_worker(
         self,
         task_id: str,
@@ -1371,11 +1392,15 @@ class TaskStore(ABC):
         *,
         after: tuple[datetime, str] | None = None,
         limit: int = 100,
+        query: TaskQuery | None = None,
     ) -> list[Task]:
         """List one stable page of expired attached owners using store-authoritative time.
 
         A task with no status reason or with a pending (non-retry) cancellation is
         listed; recovery hands off the first and settles the second as cancelled.
+        ``query`` keeps the tasks a worker claiming with it takes; without it every
+        such task is listed. Apply it before ``limit``, so that tasks outside it never
+        fill the page. Its ``status`` is ignored: every listed task is running.
         """
 
         raise NotImplementedError(
@@ -1399,6 +1424,9 @@ class TaskStore(ABC):
         limit: int = 100,
     ) -> list[TaskInterruptedHandoffReceipt]:
         """List one page of current parked handoffs, ordered by task id.
+
+        A page shorter than ``limit`` is the last one: a stored receipt that can't be
+        read is left out, and the page filled from the ones after it.
 
         Each receipt is the one a running, workerless task currently names. Stores
         that declare ``supports_parked_interrupted_task_handoffs`` implement it, so
@@ -1523,6 +1551,17 @@ class TaskStore(ABC):
         """
 
         raise NotImplementedError("This TaskStore does not support task retry keys.")
+
+    async def load_active_task(self, key: str) -> Task | None:
+        """The queued or running task ``create_task_unless_active`` made for ``key``, or ``None``.
+
+        One read; it says nothing about a task created without the key. A store that
+        implements it must also, in the transaction that inserts a task whose request
+        carries the key, raise ``TaskKeyActive`` when another task holds it, and point the
+        key at the new task otherwise.
+        """
+
+        raise NotImplementedError("This TaskStore does not support keys for active tasks.")
 
     async def save_task_series(
         self, series: TaskSeries, *, requeue: bool = False

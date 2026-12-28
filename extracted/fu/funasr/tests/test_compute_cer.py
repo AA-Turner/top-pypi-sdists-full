@@ -1,4 +1,5 @@
 import json
+import runpy
 import subprocess
 import sys
 import tempfile
@@ -10,6 +11,19 @@ SCRIPT = Path(__file__).resolve().parents[1] / "runtime/llama.cpp/benchmarks/com
 
 
 class ComputeCerTest(unittest.TestCase):
+    def test_distance_with_shared_ends(self):
+        distance = runpy.run_path(str(SCRIPT))["edist"]
+        for ref, hyp, expected in [
+            ("", "abc", 3),
+            ("哈哈哈", "哈哈", 1),
+            ("abcabc", "abc", 3),
+            ("一二三四", "一三四", 1),
+            ("abc", "xyz", 3),
+            ("前" * 1000 + "你好" + "后" * 1000, "前" * 1000 + "您好" + "后" * 1000, 1),
+        ]:
+            self.assertEqual(distance(ref, hyp), expected)
+            self.assertEqual(distance(hyp, ref), expected)
+
     def test_reference_identifiers_match_hypothesis_files(self):
         cases = [
             ({"id": "0072"}, "0072"),
@@ -101,6 +115,21 @@ class ScoringCoverageTest(unittest.TestCase):
         self.assertEqual(result.stderr, "")
         self.assertEqual(result.stdout.strip(), "files=2  micro-CER=16.67%  RTF=0.2500 (4.0x real-time)")
 
+    def test_timing_preserves_spaces_in_transcript_stems(self):
+        refs = [
+            {"id": "clip", "ref": "가", "duration": 2},
+            {"id": "clip 2", "ref": "나", "duration": 2},
+        ]
+        result = self.score(
+            refs,
+            {"clip": "가", "clip 2": "나"},
+            timing="clip 0.25\nclip 2 0.75\n",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            result.stdout.strip(), "files=2  micro-CER=0.00%  RTF=0.2500 (4.0x real-time)"
+        )
+
     def test_exact_and_empty_files_both_count(self):
         refs = [{"key": "u", "ref": "你好"}]
         for text, expected in (("你好", "0.00%"), ("", "100.00%")):
@@ -108,6 +137,31 @@ class ScoringCoverageTest(unittest.TestCase):
                 result = self.score(refs, {"u": text})
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(result.stdout.strip(), f"files=1  micro-CER={expected}")
+
+    def test_missing_duration_excludes_only_the_timing(self):
+        refs = [{"id": "a", "ref": "가", "duration": 2}, {"id": "b", "ref": "나"}]
+        result = self.score(refs, {"a": "가", "b": "다"}, timing="a 0.5\nb 1.0\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            result.stdout.strip(), "files=2  micro-CER=50.00%  RTF=0.2500 (4.0x real-time)"
+        )
+        self.assertIn("duration", result.stderr)
+        self.assertIn("RTF", result.stderr)
+
+    def test_invalid_optional_timing_does_not_change_other_scores(self):
+        for duration, runtime in (
+            (None, "1"), ("unknown", "1"), ("NaN", "1"), ("inf", "1"),
+            (4, "nan"), (4, "inf"), (4, "-0.1"),
+        ):
+            with self.subTest(duration=duration, runtime=runtime):
+                refs = [
+                    {"id": "a", "ref": "甲", "duration": "2"},
+                    {"id": "b", "ref": "乙", "duration": duration},
+                ]
+                result = self.score(refs, {"a": "甲", "b": ""}, timing=f"a 0.5\nb {runtime}\n", isolated=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout.strip(), "files=2  micro-CER=50.00%  RTF=0.2500 (4.0x real-time)")
+                self.assertIn("RTF excludes 1", result.stderr)
 
     def test_empty_list_has_no_score(self):
         result = self.score([], {})

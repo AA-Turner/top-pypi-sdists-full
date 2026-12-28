@@ -32,7 +32,7 @@ _TKV_KV_CACHE_DTYPES = (_TKV_KV_CACHE_DTYPE, *_TKV_BYPASS_KV_CACHE_DTYPES)
 _TKV_ATTENTION_BACKEND = "turbo-attn"
 # Provenance of the declarations tkv makes during SGLang's resolution.
 _TKV_DECLARATION_SOURCE = "tkv"
-# The upstream SGLang release arbicity/sglang-turbo `main` is rebased onto.
+# The stock upstream SGLang release this integration targets.
 _SGLANG_BASE = "v1.0.0"
 
 
@@ -294,7 +294,7 @@ def _install_resolution_hooks() -> None:
     except ImportError as e:
         raise StaleSglangForkError(
             f"The installed SGLang has no resolution hooks ({e}). TKV needs "
-            f"arbicity/sglang-turbo `main` (upstream {_SGLANG_BASE} plus the plugin-seam commit)."
+            f"upstream SGLang {_SGLANG_BASE} or newer."
         ) from e
     register_resolution_hook(_PRE_RESOLUTION_STEP)(_tkv_pre_resolution)
     register_resolution_hook(_FINAL_RESOLUTION_STEP)(_tkv_final_check)

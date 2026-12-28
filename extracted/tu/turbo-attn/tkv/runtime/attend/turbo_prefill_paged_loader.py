@@ -323,6 +323,21 @@ def force_turbo_attn_int8(value: bool):
         _TURBO_ATTN_INT8_FORCED = saved
 
 
+#: The bf16-query kernel over stored keys, for the calls inside :func:`force_bf16_stored`.
+_BF16_STORED = False
+
+
+@contextmanager
+def force_bf16_stored():
+    "Serve paged codec prefills with the bf16-query kernel, ahead of the other routes."
+    global _BF16_STORED
+    saved, _BF16_STORED = _BF16_STORED, True
+    try:
+        yield
+    finally:
+        _BF16_STORED = saved
+
+
 #: ``TKV_PREFILL_ROUTE_RECEIPT`` tally: (route, k bits, v bits, composite) -> calls.
 _ROUTE_RECEIPT: dict[tuple[str, int, int, bool], int] = {}
 
@@ -641,6 +656,20 @@ def turbo_prefill_from_paged_cache_varlen(
     if block_table_i32 is None:
         block_table_i32 = block_table.to(torch.int32)
 
+    if _BF16_STORED:
+        from tkv.runtime.attend.bf16_stored_route import attend_stored
+
+        _record_route("bf16_stored", k_bit_width, v_bit_width, kv_cache)
+        return attend_stored(
+            q, k_packed_paged, v_packed_paged, k_norms_paged, v_norms_paged, block_table_i32, cu_seqlens_q_i32,
+            cu_seqlens_k_i32, k_centroids=k_centroids, v_centroids=v_centroids, k_bits=k_bit_width,
+            v_bits=v_bit_width, vq_mode_k=vq_mode_k, vq_mode_v=vq_mode_v,
+            q_lens=None if q_lens_py is None else tuple(q_lens_py), kv_lens=None if kv_lens_py is None else tuple(kv_lens_py),
+            fresh=(fresh_key, fresh_value, fresh_cached_len, fresh_off), block_sparse=block_sparse,
+            num_splits=num_splits, softmax_scale=softmax_scale, causal=causal, window_size_left=window_size_left,
+            window_size_right=window_size_right, softcap=softcap, alibi_slopes=alibi_slopes, rel_bias=rel_bias,
+            attn_sink=learnable_sink, ancestor_mask=ancestor_mask, out=out, lse_out=lse_out,
+        )  # fmt: skip
     if _turbo_attn_int8_requested():
         from tkv.kernels.cuda.prefill.turbo_attn_int8 import (
             report_fallback,
@@ -763,6 +792,8 @@ def turbo_prefill_from_paged_cache_varlen(
             "block-sparse prefill runs only on the int8 route, which this launch did not take "
             "(TKV_PREFILL_INT8 off, or turbo_attn_int8_unsupported_reason named a cause above)"
         )
+    if window_size_right is not None and int(window_size_right) < -1:
+        raise RuntimeError("only the int8 prefill counts a window from the first row of a step")
     _record_route("cutedsl", k_bit_width, v_bit_width, kv_cache)
     _decline = _hybrid or window_size_left is not None or window_size_right is not None
     if num_splits == 1:  # an under-filled grid splits its KV walk (cute_prefill_split)

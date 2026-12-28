@@ -3,20 +3,15 @@
 # "Prerequisites" in User's Guide,
 # build jobs in `.github/workflows/*.yml`.
 requires = [
-    "setuptools >= 61.0.0",
-    "wheel",
-    # NOTE: it is still possible to build PyTables with numpy 1.x
-    # Please refer to https://github.com/PyTables/PyTables/issues/1200
-    # If you change this to build with `numpy` 1, please update `numpy` in `dependencies` as well
-    # "numpy >= 1.20.0,<2",
+    "setuptools >= 77.0.0",
     "numpy >= 2",
     "packaging",
     "py-cpuinfo",
-    "Cython >= 3.1",
+    "Cython >= 3.2",
     # Included here for seamless wheel builds.
     # Packagers can choose to replace it by externally provided
     # c-blosc2 library and headers
-    "blosc2 >= 2.3.0",
+    "blosc2 >= 3.2.0",
 ]
 build-backend = "setuptools.build_meta"
 # build-backend = "mesonpy"  # and replace ``setuptools`` above
@@ -30,7 +25,11 @@ description = "Hierarchical datasets for Python"
 # `classifiers` below,
 # `min_python_version` in `setup.py`.
 requires-python = ">=3.11"
-license = { text = "BSD 3-Clause License" }
+license = "BSD-3-Clause"
+license-files = [
+    "LICENSE.txt",
+    "LICENSES/*.txt",
+]
 keywords = [ "hdf5" ]
 authors = [
     { name = "Francesc Alted" },
@@ -54,16 +53,10 @@ classifiers = [
     "Intended Audience :: Developers",
     "Intended Audience :: Information Technology",
     "Intended Audience :: Science/Research",
-    "License :: OSI Approved :: BSD License",
     "Operating System :: Microsoft :: Windows",
     "Operating System :: Unix",
     "Programming Language :: Python",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3 :: Only",
-    "Programming Language :: Python :: 3.11",
-    "Programming Language :: Python :: 3.12",
-    "Programming Language :: Python :: 3.13",
-    "Programming Language :: Python :: 3.14",
     "Topic :: Database",
     "Topic :: Software Development :: Libraries :: Python Modules",
 ]
@@ -72,7 +65,7 @@ classifiers = [
 # ``requirements.txt``,
 # `jobs.build.steps` in `.github/workflows/ubuntu.yml`.
 dependencies = [
-    "numpy >= 1.20.0",
+    "numpy >= 2",
     "numexpr >= 2.6.2",
     "packaging",
     "py-cpuinfo",
@@ -108,35 +101,32 @@ pt2to3 = "tables.scripts.pt2to3:main"
 pttree = "tables.scripts.pttree:main"
 
 
-[tool.setuptools]
-platforms = [ "any" ]
-zip-safe = false
-# include-package-data = true
-license-files = [ "LICENSE.txt" ]
-
-
 [tool.setuptools.dynamic]
-version = { attr = "tables._version.__version__" }
+version = {attr = "tables._version.__version__"}
 
 
-[tool.setuptools.packages.find]
-exclude = [ "bench" ]
-namespaces = false
+[tool.setuptools]
+packages = [
+    "tables",
+    "tables.scripts",
+    "tables.nodes",
+    "tables.misc",
+]
 
 
 [tool.setuptools.package-data]
 tables = [ "*.dll", "*.so*", "*.dylib" ]
-"tables.tests" = [ "*.h5", "*.mat" ]
-"tables.nodes.tests" = [ "*.dat", "*.xbm", "*.h5" ]
+
 
 [tool.cibuildwheel]
 skip = "*-musllinux_*"
 archs = "native"
 build = "cp311-* cp314t-*"
 build-verbosity = 1
+test-sources = ["tests"]
 test-command = [
     "python -c \"import tables; keys = 'zlib bzip2 blosc blosc2'.split(); missing = [key for key in keys if tables.which_lib_version(key) is None]; assert missing == [], missing\"",
-    "python -m tables.tests.test_all",
+    "env PYTHONPATH=. python tests/test_all.py",
 ]
 test-skip = "*_aarch64"
 # Keep in sync with ``build-system.requires`` above
@@ -205,18 +195,94 @@ DISABLE_AVX2 = "TRUE"
 
 [tool.black]
 line-length = 79
-# target-version = ['py311']
-extend-exclude = "c-blosc/*"
+# preview = true
+# enable-unstable-feature = [
+#     "hug_parens_with_braces_and_square_brackets",
+#     "string_processing",
+#     "wrap_long_dict_values_in_parens",
+# ]
+target-version = ['py311']
+extend-exclude = "(^/c-blosc|^/hdf5-blosc|^/hdf5-blosc2)"
 
 
 [tool.isort]
 profile = "black"
 length_sort = true
+multi_line_output = 3
 no_inline_sort = true
 include_trailing_comma = true
 use_parentheses = true
 line_length = 79
+# force_grid_wrap = 0
+# ensure_newline_before_comments = true
+known_first_party = ["tables", "tables.nodes"]
 # skip_glob = ["packagename/parse/*"]
+
 
 [tool.pydocstyle]
 add-ignore = ["D105", "D107"]
+match="(?!(test_|conf)).*\\.py"
+match-dir="(?!(tests|doc))"
+
+
+[tool.codespell]
+count = true
+quiet-level = 3
+skip = [
+    "./c-blosc",
+    "./hdf5-blosc2",
+    "./doc/build",
+    "./doc/html",
+    "./tables/*.c",
+    "./dist",
+    "./pixi.lock"
+]
+ignore-words = "./doc/source/spelling_wordlist.txt"
+ignore-words-list = [
+    "Collet",
+    "ded",
+    "fOf",
+    "FOM",
+]
+
+
+[tool.cython-lint]
+max-line-length = 79
+ignore = ["E111", "E114", "E221", "E222", "E266"]
+
+
+[tool.ruff]
+line-length = 79
+# indent-width = 4
+target-version = "py311"
+extend-exclude = ["docs/conf.py", "c-blosc", "hdf5-blosc", "hdf5-blosc2"]
+
+
+[tool.ruff.lint]
+extend-ignore = [
+    "BLE001",  # Do not catch blind exception: `Exception`
+    "EXE001",  # Shebang is present but file is not executable
+    "RUF100",  # Unused `noqa` directive (non-enabled: ...)
+]
+
+
+[tool.ruff.format]
+# preview = true
+# docstring-code-format = true
+
+
+[tool.ruff.lint.per-file-ignores]
+"**/{tests}/*" = ["D", "RUF012"]
+"**/{notebooks}/*.ipynb" = ["D", "T201"]
+"docs/conf.py" = ["D"]
+"setup.py" = ["RUF012"]  # RUF012: Mutable default value for class attribute
+"tables/__init__.py" = ["RUF022"]  # unsorted-dunder-all
+"tables/idxutils.py" = ["PYI041"]  # redundant-numeric-union
+"tables/utils.py" = ["PYI041"]     # redundant-numeric-union
+# F811: redefined-while-unused
+"examples/Single_Table-vs-EArray_Table.ipynb" = ["F811"]
+
+
+[tool.ruff.lint.isort]
+length-sort = true
+known-first-party = ["tables", "tables.nodes"]

@@ -10,11 +10,18 @@ import subprocess
 import sys
 from pathlib import Path
 
-import typer
 from dreamscale_transport import _catalog_client as catalog
 
 from dreamscale.control import ControlPlaneClient
-from dreamscale.doctor import CheckResult, format_check, format_overall
+from dreamscale.doctor import (
+    CheckResult,
+    DoctorReporter,
+    doctor_step,
+    format_overall,
+    record_check,
+    record_checks,
+)
+from dreamscale.model_names import public_model
 
 from .camera_sources import CameraReaders
 from .franka_arm import FCI_PROTOCOLS, install_hint, joint_limits
@@ -156,33 +163,39 @@ async def inspect_franka(
     from dreamscale.model_names import resolve_llm_model
 
     model = resolve_llm_model(model)
-    results = local_checks(FRANKA, model)
-    results += host_checks()
+    results: list[CheckResult] = []
+    record_checks(results, local_checks(FRANKA, model))
+    record_checks(results, host_checks())
     try:
         config = load_config(config_path).validate(complete=True)
-        results.append(CheckResult("rig file", "pass", str(config_path)))
+        record_check(results, CheckResult("rig file", "pass", str(config_path)))
     except Exception as exc:
-        results.append(CheckResult("rig file", "fail", f"{exc} Run {SETUP}."))
+        record_check(results, CheckResult("rig file", "fail", f"{exc} Run {SETUP}."))
         config = None
     if config is not None:
-        results += arm_checks(config, await asyncio.to_thread(probe, config.arm.host))
+        with doctor_step(f"Probing Franka arm at {config.arm.host}…"):
+            probed = await asyncio.to_thread(probe, config.arm.host)
+        record_checks(results, arm_checks(config, probed))
         try:
             roles = FRANKA.roles_for(model, config.roles) if model in FRANKA.policy_models else ()
         except RoleMismatch as exc:
-            results.append(CheckResult("model cameras", "fail", str(exc)))
+            record_check(results, CheckResult("model cameras", "fail", str(exc)))
             roles = ()
         if roles:
             unused = sorted(set(config.roles) - set(roles))
             note = f"; {', '.join(unused)} not used by this model" if unused else ""
-            results.append(CheckResult("model cameras", "pass", ", ".join(roles) + note))
-            results += await asyncio.to_thread(
+            record_check(results, CheckResult("model cameras", "pass", ", ".join(roles) + note))
+            cameras = await asyncio.to_thread(
                 camera_checks, config, roles, model=model, readers_factory=readers_factory,
                 import_check=camera_import_check,
             )
-    results += await cloud_checks(
-        FRANKA, model, auth_config=auth_config, control_factory=control_factory,
-    )
-    results.append(CheckResult(
+            record_checks(results, cameras)
+    with doctor_step(f"Checking cloud access ({public_model(model)})…"):
+        cloud = await cloud_checks(
+            FRANKA, model, auth_config=auth_config, control_factory=control_factory,
+        )
+    record_checks(results, cloud)
+    record_check(results, CheckResult(
         "physical validation", "skip",
         "Doctor never moves the arm. Confirm each camera's view in setup before running.",
     ))
@@ -195,13 +208,11 @@ DEFAULT_MODEL = next(entry.id for entry in catalog.CATALOG
 
 
 def run_franka_doctor(*, config_path=DEFAULT_CONFIG_PATH, model=DEFAULT_MODEL, print_fn=None):
-    color = print_fn is None
-    print_fn = print_fn or typer.echo
-    results = asyncio.run(inspect_franka(config_path=config_path, model=model))
-    for result in results:
-        print_fn(format_check(result, color=color))
-    print_fn("")
-    print_fn(format_overall(results, label="Franka", color=color))
+    with DoctorReporter(print_fn=print_fn) as reporter:
+        results = reporter.run_async(inspect_franka(config_path=config_path, model=model))
+        reporter.flush(results)
+        reporter.print_line("")
+        reporter.print_line(format_overall(results, label="Franka", color=reporter.color))
     if any(r.status == "fail" for r in results):
         raise RuntimeError(
             "Franka checks need attention. Correct the reported items and rerun "

@@ -25,7 +25,13 @@ impl CompilingVerb {
             CargoSubcommand::Builtin(BuiltinCargoVerb::Build) => Some(Self::Build),
             CargoSubcommand::Nextest(NextestVerb::Run) => Some(Self::NextestRun),
             CargoSubcommand::Nextest(NextestVerb::Archive) => Some(Self::NextestArchive),
-            _ => None,
+            CargoSubcommand::Builtin(_)
+            | CargoSubcommand::Nextest(_)
+            | CargoSubcommand::Chef(_)
+            | CargoSubcommand::Dylint
+            | CargoSubcommand::Watch { .. }
+            | CargoSubcommand::KnownTool(_)
+            | CargoSubcommand::Unknown(_) => None,
         }
     }
 
@@ -48,6 +54,7 @@ impl CompilingVerb {
 }
 
 #[derive(Debug, Clone)]
+#[expect(clippy::struct_excessive_bools, reason = "baseline, soldr#5136")]
 pub(crate) struct Selection {
     pub features: CanonicalFeatures,
     pub default_features: bool,
@@ -220,11 +227,17 @@ impl Selection {
             if let Some(features) = &alternate.features {
                 candidate.features = features.clone();
             }
+            if let Some(default_features) = alternate.default_features {
+                candidate.default_features = default_features;
+            }
             if let Some(packages) = &alternate.packages {
                 candidate.packages = packages.clone();
                 if matches!(packages, CanonicalPackages::Explicit(_)) {
                     candidate.exclude.clear();
                 }
+            }
+            if let Some(exclude) = &alternate.exclude {
+                candidate.exclude = sorted(exclude.clone());
             }
             if let Some(dev_targets) = alternate.dev_targets {
                 candidate.dev_targets = dev_targets;
@@ -407,6 +420,7 @@ pub(crate) fn scoped_args(
         })
     };
     let packages = has(&["--workspace", "--all", "--package", "-p"]);
+    let exclude = has(&["--exclude"]);
     let features = has(&["--all-features", "--features", "-F"]);
     let target = has(&["--target"]);
     let defaults = has(&["--no-default-features"]);
@@ -433,7 +447,8 @@ pub(crate) fn scoped_args(
         if tail {
             return true;
         }
-        if (packages && matches!(arg.as_str(), "-p" | "--exclude"))
+        if (packages && arg == "-p")
+            || ((packages || exclude) && arg == "--exclude")
             || (features && arg == "--features")
             || (target && arg == "--target")
         {

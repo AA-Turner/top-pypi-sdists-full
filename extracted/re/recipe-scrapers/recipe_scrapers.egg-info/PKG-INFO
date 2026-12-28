@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: recipe_scrapers
-Version: 15.14.0
+Version: 15.15.1
 Summary: Python package, scraping recipes from all over the internet
 Author-email: Hristo Harsev <r+pypi@hharsev.com>, Joey Kennedy <JoeyDevs@proton.me>, James Addison <james@reciperadar.com>
 Maintainer-email: Hristo Harsev <r+pypi@hharsev.com>, Joey Kennedy <JoeyDevs@proton.me>, James Addison <james@reciperadar.com>
@@ -19,7 +19,7 @@ Classifier: Operating System :: OS Independent
 Classifier: Topic :: Internet :: WWW/HTTP
 Classifier: Topic :: Software Development :: Libraries
 Requires-Python: >=3.11.5
-Description-Content-Type: text/x-rst
+Description-Content-Type: text/markdown
 License-File: LICENSE
 Requires-Dist: beautifulsoup4>=4.13.1
 Requires-Dist: extruct>=0.18.0
@@ -46,71 +46,52 @@ Provides-Extra: all
 Requires-Dist: recipe_scrapers[dev,docs,linters,online,tests]; extra == "all"
 Dynamic: license-file
 
-=================
-recipe-scrapers
-=================
+# recipe-scrapers
 
-.. image:: https://img.shields.io/github/stars/hhursev/recipe-scrapers?style=social
-    :target: https://github.com/hhursev/recipe-scrapers/
-    :alt: Github
-.. image:: https://img.shields.io/pypi/v/recipe-scrapers.svg?
-    :target: https://pypi.org/project/recipe-scrapers/
-    :alt: Version
-.. image:: https://img.shields.io/pypi/pyversions/recipe-scrapers
-    :target: https://pypi.org/project/recipe-scrapers/
-    :alt: PyPI - Python Version
-.. image:: https://github.com/hhursev/recipe-scrapers/actions/workflows/unittests.yaml/badge.svg?branch=main
-    :target: unittests
-    :alt: GitHub Actions Unittests
-.. image:: https://coveralls.io/repos/github/hhursev/recipe-scrapers/badge.svg?branch=main
-    :target: https://coveralls.io/github/hhursev/recipe-scrapers?branch=main
-    :alt: Coveralls
-.. image:: https://img.shields.io/github/license/hhursev/recipe-scrapers?
-    :target: https://github.com/hhursev/recipe-scrapers/blob/main/LICENSE
-    :alt: License
+[![Github](https://img.shields.io/github/stars/hhursev/recipe-scrapers?style=social)](https://github.com/hhursev/recipe-scrapers/)
+[![Version](https://img.shields.io/pypi/v/recipe-scrapers.svg)](https://pypi.org/project/recipe-scrapers/)
+[![PyPI - Python Version](https://img.shields.io/pypi/pyversions/recipe-scrapers)](https://pypi.org/project/recipe-scrapers/)
+[![GitHub Actions Unittests](https://github.com/hhursev/recipe-scrapers/actions/workflows/unittests.yaml/badge.svg?branch=main)](https://github.com/hhursev/recipe-scrapers/actions/)
+[![Coveralls](https://coveralls.io/repos/github/hhursev/recipe-scrapers/badge.svg?branch=main)](https://coveralls.io/github/hhursev/recipe-scrapers?branch=main)
+[![License](https://img.shields.io/github/license/hhursev/recipe-scrapers)](https://github.com/hhursev/recipe-scrapers/blob/main/LICENSE)
 
+## Quick Links
 
-Quick Links
------------
-- `Documentation <https://docs.recipe-scrapers.com>`_
-- `Supported Sites <https://docs.recipe-scrapers.com/getting-started/supported-sites/>`_
-- `Contributing Guide <https://docs.recipe-scrapers.com/contributing/home/>`_
-- `Issue Tracker <https://github.com/hhursev/recipe-scrapers/issues>`_
-- `Share Project Ideas <https://github.com/hhursev/recipe-scrapers/issues/9>`_
-
+- [Documentation](https://docs.recipe-scrapers.com)
+- [Supported Sites](https://docs.recipe-scrapers.com/getting-started/supported-sites/)
+- [Contributing Guide](https://docs.recipe-scrapers.com/contributing/home/)
+- [Issue Tracker](https://github.com/hhursev/recipe-scrapers/issues)
+- [Share Project Ideas](https://github.com/hhursev/recipe-scrapers/issues/9)
 
 A Python package for extracting recipe data from cooking websites. Parses recipe information from
-either standard `HTML <https://developer.mozilla.org/en-US/docs/Web/HTML>`_ structure,
-`Schema <https://schema.org/>`_ markup (including JSON-LD, Microdata, and RDFa formats) or
-`OpenGraph <https://ogp.me/>`_ metadata.
+either standard [HTML](https://developer.mozilla.org/en-US/docs/Web/HTML) structure,
+[Schema](https://schema.org/) markup (including JSON-LD, Microdata, and RDFa formats) or
+[OpenGraph](https://ogp.me/) metadata.
 
 The package provides a simple and consistent API for retrieving data such as ingredients, instructions,
-cooking times, and `more <https://docs.recipe-scrapers.com/contributing/in-depth-guide-scraper-functions/>`_.
+cooking times, and [more](https://docs.recipe-scrapers.com/contributing/in-depth-guide-scraper-functions/).
 
 Compatible with the Python versions listed above. This package does not circumvent or bypass any
 bot protection measures implemented by websites.
 
+## Installation
 
-Installation
-------------
-.. code:: shell
+```shell
+pip install recipe-scrapers
+```
 
-    pip install recipe-scrapers
+## Basic Usage
 
+```python
+from recipe_scrapers import scrape_me
 
-Basic Usage
------------
-.. code:: python
-
-    from recipe_scrapers import scrape_me
-
-    scraper = scrape_me("https://www.allrecipes.com/recipe/158968/spinach-and-feta-turkey-burgers/")
-    scraper.title()
-    scraper.instructions()
-    scraper.to_json()
-    # for a complete list of methods:
-    # help(scraper)
-
+scraper = scrape_me("https://www.allrecipes.com/recipe/158968/spinach-and-feta-turkey-burgers/")
+scraper.title()
+scraper.instructions()
+scraper.to_json()
+# for a complete list of methods:
+# help(scraper)
+```
 
 This package is focused **exclusively on HTML parsing**.
 
@@ -120,55 +101,45 @@ its source domain.
 
 You are encouraged to use our *scrape_html* method:
 
-.. code:: python
-
-    from recipe_scrapers import scrape_html
+```python
+from recipe_scrapers import scrape_html
+```
 
 Higher-quality image detection is enabled by default when multiple options are available
 on a page. If you prefer to keep the first image returned by the site, disable the
 behaviour on a per-call basis or via the global setting:
 
-.. code:: python
+```python
+scraper = scrape_html(html, url, best_image=False)
+image_url = scraper.image()
 
-    scraper = scrape_html(html, url, best_image=False)
-    image_url = scraper.image()
+from recipe_scrapers.settings import settings
 
-    from recipe_scrapers.settings import settings
+settings.BEST_IMAGE_SELECTION = False
+```
 
-    settings.BEST_IMAGE_SELECTION = False
+## Supported Sites
 
-Supported Sites
----------------
 We support a wide range of recipe websites out of the box. Check our
-`supported sites list <https://docs.recipe-scrapers.com/getting-started/supported-sites/>`_
+[supported sites list](https://docs.recipe-scrapers.com/getting-started/supported-sites/)
 for the full list.
 
 You can also get the full list programmatically with:
 
-.. code:: python
+```python
+from recipe_scrapers import SCRAPERS
 
-    from recipe_scrapers import SCRAPERS
+SCRAPERS.keys()
+```
 
-    SCRAPERS.keys()
+## Contributing
 
-
-Contributing
-------------
 We welcome contributions! Please read our
-`contribution guide <https://docs.recipe-scrapers.com/contributing/home/>`_ to get started.
+[contribution guide](https://docs.recipe-scrapers.com/contributing/home/) to get started.
 
+## Special Thanks
 
-Special Thanks
---------------
-To all the `contributors <https://github.com/hhursev/recipe-scrapers/graphs/contributors>`_ who
+To all the [contributors](https://github.com/hhursev/recipe-scrapers/graphs/contributors) who
 help make this project better!
 
-.. image:: https://contrib.rocks/image?repo=hhursev/recipe-scrapers
-   :target: https://github.com/hhursev/recipe-scrapers/graphs/contributors
-
-
-Share Your Project
-------------------
-Have an idea for using recipe-scrapers? Check out
-our `project ideas wall <https://github.com/hhursev/recipe-scrapers/issues/9>`_ for inspiration
-or to share your own project!
+[![Contributors](https://contrib.rocks/image?repo=hhursev/recipe-scrapers)](https://github.com/hhursev/recipe-scrapers/graphs/contributors)

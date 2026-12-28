@@ -22,6 +22,7 @@ from datetime import datetime
 from typing import Any, Union
 
 from .literals import (
+    AccessControlStatusType,
     AccountDefaultStatusType,
     ActionStatusType,
     ActivationStateType,
@@ -72,6 +73,11 @@ from .literals import (
     CandidateSortByType,
     CandidateStatusType,
     CandidateStepTypeType,
+    CapacityReservationEndpointSharingType,
+    CapacityReservationMatchCriteriaType,
+    CapacityReservationOptInStatusType,
+    CapacityReservationResourceTypeType,
+    CapacityReservationStatusType,
     CapacityReservationTypeType,
     CapacitySizeTypeType,
     CaptureModeType,
@@ -93,6 +99,9 @@ from .literals import (
     ClusterInterfaceTypeType,
     ClusterKubernetesTaintEffectType,
     ClusterNodeRecoveryType,
+    ClusterOnDrainTimeoutType,
+    ClusterOperationStatusType,
+    ClusterOperationTypeType,
     ClusterPatchingStrategyType,
     ClusterSlurmConfigStrategyType,
     ClusterSlurmNodeTypeType,
@@ -130,6 +139,8 @@ from .literals import (
     ExecutionRoleIdentityConfigType,
     ExecutionRoleSessionNameModeType,
     ExecutionStatusType,
+    ExtensionHealthIssueCodeType,
+    ExtensionStatusType,
     FailureHandlingPolicyType,
     FairShareType,
     FeatureGroupSortByType,
@@ -144,6 +155,9 @@ from .literals import (
     FlowDefinitionStatusType,
     ForEachStatusType,
     FrameworkType,
+    GlobalInferenceGatewayMemberFilterNameType,
+    GlobalInferenceGatewayMemberStatusType,
+    GlobalInferenceGatewayStatusType,
     HomeEfsFileSystemCreationType,
     HubContentSortByType,
     HubContentStatusType,
@@ -173,6 +187,8 @@ from .literals import (
     InferenceExecutionModeType,
     InferenceExperimentStatusType,
     InferenceExperimentStopDesiredStateType,
+    InferenceRouterRoutingPreferenceType,
+    InferenceRouterStatusType,
     InputModeType,
     InstanceGroupStatusType,
     InstanceTypeType,
@@ -185,6 +201,9 @@ from .literals import (
     JoinSourceType,
     LabelingJobStatusType,
     LastUpdateStatusValueType,
+    LeaderboardCandidateProducerType,
+    LeaderboardSortByType,
+    LeaderboardSortOrderType,
     LifecycleManagementType,
     LineageTypeType,
     ListAIBenchmarkJobsSortByType,
@@ -216,6 +235,10 @@ from .literals import (
     ModelCardStatusType,
     ModelCompressionTypeType,
     ModelMetadataFilterTypeType,
+    ModelMonitorConfigStatusType,
+    ModelMonitorExecutionReasonCodeType,
+    ModelMonitorExecutionStatusType,
+    ModelMonitorTargetTypeType,
     ModelPackageGroupSortByType,
     ModelPackageGroupStatusType,
     ModelPackageRegistrationTypeType,
@@ -234,6 +257,7 @@ from .literals import (
     MonitoringProblemTypeType,
     MonitoringScheduleSortKeyType,
     MonitoringTypeType,
+    MoveClusterNodesErrorCodeType,
     NodeUnavailabilityTypeType,
     NotebookInstanceAcceleratorTypeType,
     NotebookInstanceLifecycleConfigSortKeyType,
@@ -254,6 +278,7 @@ from .literals import (
     PartnerAppStatusType,
     PartnerAppTypeType,
     PipelineExecutionStatusType,
+    PipelineManagedByType,
     PipelineStatusType,
     PreemptTeamTasksType,
     ProblemTypeType,
@@ -272,6 +297,7 @@ from .literals import (
     ProjectSortByType,
     ProjectSortOrderType,
     ProjectStatusType,
+    ProjectTypeType,
     RecommendationJobStatusType,
     RecommendationJobSupportedEndpointTypeType,
     RecommendationJobTypeType,
@@ -284,11 +310,13 @@ from .literals import (
     ReservedCapacityInstanceTypeType,
     ReservedCapacityStatusType,
     ReservedCapacityTypeType,
+    ResourceAssociationStatusType,
     ResourceCatalogSortOrderType,
     ResourceSharingStrategyType,
     ResourceTypeType,
     RetentionTypeType,
     RootAccessType,
+    RoutingStatusType,
     RoutingStrategyType,
     RStudioServerProAccessStatusType,
     RStudioServerProUserGroupType,
@@ -325,6 +353,7 @@ from .literals import (
     SortTrackingServerByType,
     SortTrialComponentsByType,
     SortTrialsByType,
+    SpaceFeatureType,
     SpaceSortKeyType,
     SpaceStatusType,
     SplitTypeType,
@@ -431,11 +460,19 @@ __all__ = (
     "AIWorkloadInputDataConfigTypeDef",
     "AIWorkloadS3DataSourceTypeDef",
     "AcceleratorPartitionConfigTypeDef",
+    "AcceleratorPartitionLayoutOutputTypeDef",
+    "AcceleratorPartitionLayoutTypeDef",
+    "AcceleratorPartitionLayoutUnionTypeDef",
+    "AccessControlConfigurationTypeDef",
     "ActionSourceTypeDef",
     "ActionSummaryTypeDef",
     "AddAssociationRequestTypeDef",
     "AddAssociationResponseTypeDef",
+    "AddCandidateRequestTypeDef",
+    "AddCandidateResponseTypeDef",
     "AddClusterNodeSpecificationTypeDef",
+    "AddInferenceGatewayRequestTypeDef",
+    "AddInferenceGatewayResponseTypeDef",
     "AddTagsInputTypeDef",
     "AddTagsOutputTypeDef",
     "AdditionalEnisTypeDef",
@@ -458,6 +495,7 @@ __all__ = (
     "AlgorithmValidationSpecificationOutputTypeDef",
     "AlgorithmValidationSpecificationTypeDef",
     "AlgorithmValidationSpecificationUnionTypeDef",
+    "AliasOperationsTypeDef",
     "AmazonQSettingsTypeDef",
     "AnnotationConsolidationConfigTypeDef",
     "AppDetailsTypeDef",
@@ -552,6 +590,8 @@ __all__ = (
     "BedrockCustomModelDeploymentMetadataTypeDef",
     "BedrockCustomModelMetadataTypeDef",
     "BedrockModelImportMetadataTypeDef",
+    "BedrockModelSourceOutputTypeDef",
+    "BedrockModelSourceTypeDef",
     "BedrockProvisionedModelThroughputMetadataTypeDef",
     "BestObjectiveNotImprovingTypeDef",
     "BiasTypeDef",
@@ -565,6 +605,14 @@ __all__ = (
     "CandidatePropertiesTypeDef",
     "CanvasAppSettingsOutputTypeDef",
     "CanvasAppSettingsTypeDef",
+    "CapacityReservationDetailTypeDef",
+    "CapacityReservationEndpointsAssociationTypeDef",
+    "CapacityReservationFilterTypeDef",
+    "CapacityReservationHyperPodClustersAssociationTypeDef",
+    "CapacityReservationInstanceUsageTypeDef",
+    "CapacityReservationResourceAssociationTypeDef",
+    "CapacityReservationResourceUsageTypeDef",
+    "CapacityReservationSummaryTypeDef",
     "CapacityReservationTypeDef",
     "CapacitySizeConfigTypeDef",
     "CapacitySizeTypeDef",
@@ -609,6 +657,7 @@ __all__ = (
     "ClusterCapacityRequirementsOutputTypeDef",
     "ClusterCapacityRequirementsTypeDef",
     "ClusterCapacityRequirementsUnionTypeDef",
+    "ClusterDrainPolicyTypeDef",
     "ClusterEbsVolumeConfigTypeDef",
     "ClusterEventDetailTypeDef",
     "ClusterEventSummaryTypeDef",
@@ -632,6 +681,9 @@ __all__ = (
     "ClusterNetworkInterfaceTypeDef",
     "ClusterNodeDetailsTypeDef",
     "ClusterNodeSummaryTypeDef",
+    "ClusterOperationScalingConfigurationTypeDef",
+    "ClusterOperationScalingDetailsTypeDef",
+    "ClusterOperationSummaryTypeDef",
     "ClusterOrchestratorEksConfigTypeDef",
     "ClusterOrchestratorSlurmConfigTypeDef",
     "ClusterOrchestratorTypeDef",
@@ -648,6 +700,7 @@ __all__ = (
     "ClusterSlurmConfigTypeDef",
     "ClusterSummaryTypeDef",
     "ClusterTieredStorageConfigTypeDef",
+    "CodeCommitConfigTypeDef",
     "CodeEditorAppImageConfigOutputTypeDef",
     "CodeEditorAppImageConfigTypeDef",
     "CodeEditorAppImageConfigUnionTypeDef",
@@ -701,6 +754,8 @@ __all__ = (
     "CreateAutoMLJobResponseTypeDef",
     "CreateAutoMLJobV2RequestTypeDef",
     "CreateAutoMLJobV2ResponseTypeDef",
+    "CreateClusterExtensionRequestTypeDef",
+    "CreateClusterExtensionResponseTypeDef",
     "CreateClusterRequestTypeDef",
     "CreateClusterResponseTypeDef",
     "CreateClusterSchedulerConfigRequestTypeDef",
@@ -732,6 +787,8 @@ __all__ = (
     "CreateFeatureGroupResponseTypeDef",
     "CreateFlowDefinitionRequestTypeDef",
     "CreateFlowDefinitionResponseTypeDef",
+    "CreateGlobalInferenceGatewayRequestTypeDef",
+    "CreateGlobalInferenceGatewayResponseTypeDef",
     "CreateHubContentPresignedUrlsRequestPaginateTypeDef",
     "CreateHubContentPresignedUrlsRequestTypeDef",
     "CreateHubContentPresignedUrlsResponseTypeDef",
@@ -753,10 +810,14 @@ __all__ = (
     "CreateInferenceExperimentResponseTypeDef",
     "CreateInferenceRecommendationsJobRequestTypeDef",
     "CreateInferenceRecommendationsJobResponseTypeDef",
+    "CreateInferenceRouterInputTypeDef",
+    "CreateInferenceRouterOutputTypeDef",
     "CreateJobRequestTypeDef",
     "CreateJobResponseTypeDef",
     "CreateLabelingJobRequestTypeDef",
     "CreateLabelingJobResponseTypeDef",
+    "CreateLeaderboardRequestTypeDef",
+    "CreateLeaderboardResponseTypeDef",
     "CreateMlflowAppRequestTypeDef",
     "CreateMlflowAppResponseTypeDef",
     "CreateMlflowTrackingServerRequestTypeDef",
@@ -770,6 +831,8 @@ __all__ = (
     "CreateModelExplainabilityJobDefinitionRequestTypeDef",
     "CreateModelExplainabilityJobDefinitionResponseTypeDef",
     "CreateModelInputTypeDef",
+    "CreateModelMonitorConfigRequestTypeDef",
+    "CreateModelMonitorConfigResponseTypeDef",
     "CreateModelOutputTypeDef",
     "CreateModelPackageGroupInputTypeDef",
     "CreateModelPackageGroupOutputTypeDef",
@@ -826,6 +889,7 @@ __all__ = (
     "CreateWorkforceResponseTypeDef",
     "CreateWorkteamRequestTypeDef",
     "CreateWorkteamResponseTypeDef",
+    "CrossRegionTrafficConfigTypeDef",
     "CustomFileSystemConfigTypeDef",
     "CustomFileSystemTypeDef",
     "CustomImageTypeDef",
@@ -877,6 +941,9 @@ __all__ = (
     "DeleteArtifactResponseTypeDef",
     "DeleteAssociationRequestTypeDef",
     "DeleteAssociationResponseTypeDef",
+    "DeleteCandidateRequestTypeDef",
+    "DeleteClusterExtensionRequestTypeDef",
+    "DeleteClusterExtensionResponseTypeDef",
     "DeleteClusterRequestTypeDef",
     "DeleteClusterResponseTypeDef",
     "DeleteClusterSchedulerConfigRequestTypeDef",
@@ -892,10 +959,13 @@ __all__ = (
     "DeleteEdgeDeploymentStageRequestTypeDef",
     "DeleteEndpointConfigInputTypeDef",
     "DeleteEndpointInputTypeDef",
+    "DeleteEndpointPolicyRequestTypeDef",
     "DeleteExperimentRequestTypeDef",
     "DeleteExperimentResponseTypeDef",
     "DeleteFeatureGroupRequestTypeDef",
     "DeleteFlowDefinitionRequestTypeDef",
+    "DeleteGlobalInferenceGatewayRequestTypeDef",
+    "DeleteGlobalInferenceGatewayResponseTypeDef",
     "DeleteHubContentReferenceRequestTypeDef",
     "DeleteHubContentRequestTypeDef",
     "DeleteHubRequestTypeDef",
@@ -906,7 +976,9 @@ __all__ = (
     "DeleteInferenceComponentInputTypeDef",
     "DeleteInferenceExperimentRequestTypeDef",
     "DeleteInferenceExperimentResponseTypeDef",
+    "DeleteInferenceRouterInputTypeDef",
     "DeleteJobRequestTypeDef",
+    "DeleteLeaderboardRequestTypeDef",
     "DeleteMlflowAppRequestTypeDef",
     "DeleteMlflowAppResponseTypeDef",
     "DeleteMlflowTrackingServerRequestTypeDef",
@@ -915,6 +987,7 @@ __all__ = (
     "DeleteModelCardRequestTypeDef",
     "DeleteModelExplainabilityJobDefinitionRequestTypeDef",
     "DeleteModelInputTypeDef",
+    "DeleteModelMonitorConfigRequestTypeDef",
     "DeleteModelPackageGroupInputTypeDef",
     "DeleteModelPackageGroupPolicyInputTypeDef",
     "DeleteModelPackageInputTypeDef",
@@ -974,10 +1047,16 @@ __all__ = (
     "DescribeAutoMLJobResponseTypeDef",
     "DescribeAutoMLJobV2RequestTypeDef",
     "DescribeAutoMLJobV2ResponseTypeDef",
+    "DescribeCapacityReservationRequestTypeDef",
+    "DescribeCapacityReservationResponseTypeDef",
     "DescribeClusterEventRequestTypeDef",
     "DescribeClusterEventResponseTypeDef",
+    "DescribeClusterExtensionRequestTypeDef",
+    "DescribeClusterExtensionResponseTypeDef",
     "DescribeClusterNodeRequestTypeDef",
     "DescribeClusterNodeResponseTypeDef",
+    "DescribeClusterOperationRequestTypeDef",
+    "DescribeClusterOperationResponseTypeDef",
     "DescribeClusterRequestTypeDef",
     "DescribeClusterResponseTypeDef",
     "DescribeClusterSchedulerConfigRequestTypeDef",
@@ -1016,6 +1095,8 @@ __all__ = (
     "DescribeFeatureMetadataResponseTypeDef",
     "DescribeFlowDefinitionRequestTypeDef",
     "DescribeFlowDefinitionResponseTypeDef",
+    "DescribeGlobalInferenceGatewayRequestTypeDef",
+    "DescribeGlobalInferenceGatewayResponseTypeDef",
     "DescribeHubContentRequestTypeDef",
     "DescribeHubContentResponseTypeDef",
     "DescribeHubRequestTypeDef",
@@ -1039,6 +1120,8 @@ __all__ = (
     "DescribeInferenceExperimentResponseTypeDef",
     "DescribeInferenceRecommendationsJobRequestTypeDef",
     "DescribeInferenceRecommendationsJobResponseTypeDef",
+    "DescribeInferenceRouterInputTypeDef",
+    "DescribeInferenceRouterOutputTypeDef",
     "DescribeJobRequestTypeDef",
     "DescribeJobResponseTypeDef",
     "DescribeJobSchemaVersionRequestTypeDef",
@@ -1093,6 +1176,9 @@ __all__ = (
     "DescribeProjectOutputTypeDef",
     "DescribeReservedCapacityRequestTypeDef",
     "DescribeReservedCapacityResponseTypeDef",
+    "DescribeResourceAssociationsRequestPaginateTypeDef",
+    "DescribeResourceAssociationsRequestTypeDef",
+    "DescribeResourceAssociationsResponseTypeDef",
     "DescribeSpaceRequestTypeDef",
     "DescribeSpaceResponseTypeDef",
     "DescribeStudioLifecycleConfigRequestTypeDef",
@@ -1123,6 +1209,7 @@ __all__ = (
     "DescribeWorkteamRequestTypeDef",
     "DescribeWorkteamResponseTypeDef",
     "DesiredWeightAndCapacityTypeDef",
+    "DestinationTypeDef",
     "DetachClusterNodeVolumeRequestTypeDef",
     "DetachClusterNodeVolumeResponseTypeDef",
     "DeviceDeploymentSummaryTypeDef",
@@ -1190,6 +1277,10 @@ __all__ = (
     "EnvironmentParameterRangesTypeDef",
     "EnvironmentParameterTypeDef",
     "ErrorInfoTypeDef",
+    "EvalCriteriaConfigTypeDef",
+    "EvaluationConfigOutputTypeDef",
+    "EvaluationConfigTypeDef",
+    "EvaluationConfigUnionTypeDef",
     "EventDetailsTypeDef",
     "EventMetadataTypeDef",
     "ExperimentConfigTypeDef",
@@ -1202,6 +1293,12 @@ __all__ = (
     "ExplainerConfigUnionTypeDef",
     "ExtendTrainingPlanRequestTypeDef",
     "ExtendTrainingPlanResponseTypeDef",
+    "ExtensionDetailsTypeDef",
+    "ExtensionHealthIssueTypeDef",
+    "ExtensionHealthTypeDef",
+    "ExtensionNodeSummaryTypeDef",
+    "ExtensionSummaryTypeDef",
+    "ExtensionVersionSummaryTypeDef",
     "FSxLustreConfigTypeDef",
     "FSxLustreFileSystemConfigTypeDef",
     "FSxLustreFileSystemTypeDef",
@@ -1222,10 +1319,23 @@ __all__ = (
     "ForEachSelectorResultTypeDef",
     "ForEachStepMetadataTypeDef",
     "GenerativeAiSettingsTypeDef",
+    "GetCandidateRequestTypeDef",
+    "GetCandidateResponseTypeDef",
+    "GetCapacityReservationUsageRequestPaginateTypeDef",
+    "GetCapacityReservationUsageRequestTypeDef",
+    "GetCapacityReservationUsageResponseTypeDef",
     "GetDeviceFleetReportRequestTypeDef",
     "GetDeviceFleetReportResponseTypeDef",
+    "GetEndpointPolicyRequestTypeDef",
+    "GetEndpointPolicyResponseTypeDef",
+    "GetLeaderboardRequestTypeDef",
+    "GetLeaderboardResponseTypeDef",
     "GetLineageGroupPolicyRequestTypeDef",
     "GetLineageGroupPolicyResponseTypeDef",
+    "GetModelMonitorConfigRequestTypeDef",
+    "GetModelMonitorConfigResponseTypeDef",
+    "GetModelMonitorExecutionRequestTypeDef",
+    "GetModelMonitorExecutionResponseTypeDef",
     "GetModelPackageGroupPolicyInputTypeDef",
     "GetModelPackageGroupPolicyOutputTypeDef",
     "GetSagemakerServicecatalogPortfolioStatusOutputTypeDef",
@@ -1235,12 +1345,20 @@ __all__ = (
     "GetSearchSuggestionsResponseTypeDef",
     "GitConfigForUpdateTypeDef",
     "GitConfigTypeDef",
+    "GlobalInferenceGatewayFilterTypeDef",
+    "GlobalInferenceGatewayMemberFilterTypeDef",
+    "GlobalInferenceGatewayMemberSummaryTypeDef",
+    "GlobalInferenceGatewayMemberTypeDef",
+    "GlobalInferenceGatewayRoutingTypeDef",
+    "GlobalInferenceGatewayRoutingWeightsTypeDef",
+    "GlobalInferenceGatewaySummaryTypeDef",
     "HiddenSageMakerImageOutputTypeDef",
     "HiddenSageMakerImageTypeDef",
     "HolidayConfigAttributesTypeDef",
     "HubAccessConfigTypeDef",
     "HubContentDependencyTypeDef",
     "HubContentInfoTypeDef",
+    "HubContentStepMetadataTypeDef",
     "HubContentTypeDef",
     "HubInfoTypeDef",
     "HubS3StorageConfigTypeDef",
@@ -1325,12 +1443,15 @@ __all__ = (
     "InferenceRecommendationTypeDef",
     "InferenceRecommendationsJobStepTypeDef",
     "InferenceRecommendationsJobTypeDef",
+    "InferenceRouterSummaryTypeDef",
     "InferenceSpecificationOutputTypeDef",
     "InferenceSpecificationTypeDef",
     "InferenceSpecificationUnionTypeDef",
     "InfraCheckConfigTypeDef",
     "InputConfigTypeDef",
+    "InstanceGroupHealthCheckConfigurationOutputTypeDef",
     "InstanceGroupHealthCheckConfigurationTypeDef",
+    "InstanceGroupHealthCheckConfigurationUnionTypeDef",
     "InstanceGroupMetadataTypeDef",
     "InstanceGroupScalingMetadataTypeDef",
     "InstanceGroupTypeDef",
@@ -1389,6 +1510,23 @@ __all__ = (
     "LabelingJobSummaryTypeDef",
     "LambdaStepMetadataTypeDef",
     "LastUpdateStatusTypeDef",
+    "LeaderboardCandidateConfigOutputTypeDef",
+    "LeaderboardCandidateConfigTypeDef",
+    "LeaderboardCandidateConfigUnionTypeDef",
+    "LeaderboardCandidateDimensionTypeDef",
+    "LeaderboardCandidateEvaluationResultTypeDef",
+    "LeaderboardCandidateFiltersTypeDef",
+    "LeaderboardCandidateSummaryTypeDef",
+    "LeaderboardCustomerModelConfigOutputTypeDef",
+    "LeaderboardCustomerModelConfigTypeDef",
+    "LeaderboardEvaluationResultOutputTypeDef",
+    "LeaderboardEvaluationResultTypeDef",
+    "LeaderboardEvaluationResultUnionTypeDef",
+    "LeaderboardRequiredMetricOutputTypeDef",
+    "LeaderboardRequiredMetricTypeDef",
+    "LeaderboardRequiredMetricUnionTypeDef",
+    "LeaderboardSortMetricTypeDef",
+    "LeaderboardSummaryTypeDef",
     "LineageGroupSummaryTypeDef",
     "LineageMetadataTypeDef",
     "ListAIBenchmarkJobsRequestPaginateTypeDef",
@@ -1427,12 +1565,27 @@ __all__ = (
     "ListCandidatesForAutoMLJobRequestPaginateTypeDef",
     "ListCandidatesForAutoMLJobRequestTypeDef",
     "ListCandidatesForAutoMLJobResponseTypeDef",
+    "ListCandidatesRequestPaginateTypeDef",
+    "ListCandidatesRequestTypeDef",
+    "ListCandidatesResponseTypeDef",
+    "ListCapacityReservationsRequestPaginateTypeDef",
+    "ListCapacityReservationsRequestTypeDef",
+    "ListCapacityReservationsResponseTypeDef",
     "ListClusterEventsRequestPaginateTypeDef",
     "ListClusterEventsRequestTypeDef",
     "ListClusterEventsResponseTypeDef",
+    "ListClusterExtensionVersionsRequestPaginateTypeDef",
+    "ListClusterExtensionVersionsRequestTypeDef",
+    "ListClusterExtensionVersionsResponseTypeDef",
+    "ListClusterExtensionsRequestPaginateTypeDef",
+    "ListClusterExtensionsRequestTypeDef",
+    "ListClusterExtensionsResponseTypeDef",
     "ListClusterNodesRequestPaginateTypeDef",
     "ListClusterNodesRequestTypeDef",
     "ListClusterNodesResponseTypeDef",
+    "ListClusterOperationsRequestPaginateTypeDef",
+    "ListClusterOperationsRequestTypeDef",
+    "ListClusterOperationsResponseTypeDef",
     "ListClusterSchedulerConfigsRequestPaginateTypeDef",
     "ListClusterSchedulerConfigsRequestTypeDef",
     "ListClusterSchedulerConfigsResponseTypeDef",
@@ -1484,6 +1637,9 @@ __all__ = (
     "ListFlowDefinitionsRequestPaginateTypeDef",
     "ListFlowDefinitionsRequestTypeDef",
     "ListFlowDefinitionsResponseTypeDef",
+    "ListGlobalInferenceGatewaysRequestPaginateTypeDef",
+    "ListGlobalInferenceGatewaysRequestTypeDef",
+    "ListGlobalInferenceGatewaysResponseTypeDef",
     "ListHubContentVersionsRequestTypeDef",
     "ListHubContentVersionsResponseTypeDef",
     "ListHubContentsRequestTypeDef",
@@ -1508,12 +1664,18 @@ __all__ = (
     "ListInferenceExperimentsRequestPaginateTypeDef",
     "ListInferenceExperimentsRequestTypeDef",
     "ListInferenceExperimentsResponseTypeDef",
+    "ListInferenceGatewaysRequestPaginateTypeDef",
+    "ListInferenceGatewaysRequestTypeDef",
+    "ListInferenceGatewaysResponseTypeDef",
     "ListInferenceRecommendationsJobStepsRequestPaginateTypeDef",
     "ListInferenceRecommendationsJobStepsRequestTypeDef",
     "ListInferenceRecommendationsJobStepsResponseTypeDef",
     "ListInferenceRecommendationsJobsRequestPaginateTypeDef",
     "ListInferenceRecommendationsJobsRequestTypeDef",
     "ListInferenceRecommendationsJobsResponseTypeDef",
+    "ListInferenceRoutersInputPaginateTypeDef",
+    "ListInferenceRoutersInputTypeDef",
+    "ListInferenceRoutersOutputTypeDef",
     "ListJobSchemaVersionsRequestPaginateTypeDef",
     "ListJobSchemaVersionsRequestTypeDef",
     "ListJobSchemaVersionsResponseTypeDef",
@@ -1526,6 +1688,9 @@ __all__ = (
     "ListLabelingJobsRequestPaginateTypeDef",
     "ListLabelingJobsRequestTypeDef",
     "ListLabelingJobsResponseTypeDef",
+    "ListLeaderboardsRequestPaginateTypeDef",
+    "ListLeaderboardsRequestTypeDef",
+    "ListLeaderboardsResponseTypeDef",
     "ListLineageGroupsRequestPaginateTypeDef",
     "ListLineageGroupsRequestTypeDef",
     "ListLineageGroupsResponseTypeDef",
@@ -1553,6 +1718,12 @@ __all__ = (
     "ListModelMetadataRequestPaginateTypeDef",
     "ListModelMetadataRequestTypeDef",
     "ListModelMetadataResponseTypeDef",
+    "ListModelMonitorConfigsRequestPaginateTypeDef",
+    "ListModelMonitorConfigsRequestTypeDef",
+    "ListModelMonitorConfigsResponseTypeDef",
+    "ListModelMonitorExecutionsRequestPaginateTypeDef",
+    "ListModelMonitorExecutionsRequestTypeDef",
+    "ListModelMonitorExecutionsResponseTypeDef",
     "ListModelPackageGroupsInputPaginateTypeDef",
     "ListModelPackageGroupsInputTypeDef",
     "ListModelPackageGroupsOutputTypeDef",
@@ -1607,6 +1778,7 @@ __all__ = (
     "ListProcessingJobsRequestPaginateTypeDef",
     "ListProcessingJobsRequestTypeDef",
     "ListProcessingJobsResponseTypeDef",
+    "ListProjectsInputPaginateTypeDef",
     "ListProjectsInputTypeDef",
     "ListProjectsOutputTypeDef",
     "ListResourceCatalogsRequestPaginateTypeDef",
@@ -1723,6 +1895,12 @@ __all__ = (
     "ModelMetadataSearchExpressionTypeDef",
     "ModelMetadataSummaryTypeDef",
     "ModelMetricsTypeDef",
+    "ModelMonitorConfigSummaryTypeDef",
+    "ModelMonitorExecutionSummaryTypeDef",
+    "ModelMonitorSamplingTypeDef",
+    "ModelMonitorScheduleConfigTypeDef",
+    "ModelMonitorScorerStatTypeDef",
+    "ModelMonitorTargetTypeDef",
     "ModelPackageConfigTypeDef",
     "ModelPackageContainerDefinitionOutputTypeDef",
     "ModelPackageContainerDefinitionTypeDef",
@@ -1795,8 +1973,15 @@ __all__ = (
     "MonitoringScheduleConfigUnionTypeDef",
     "MonitoringScheduleSummaryTypeDef",
     "MonitoringScheduleTypeDef",
+    "MonitoringSourceOutputTypeDef",
+    "MonitoringSourceTypeDef",
+    "MonitoringSourceUnionTypeDef",
     "MonitoringStatisticsResourceTypeDef",
     "MonitoringStoppingConditionTypeDef",
+    "MoveClusterNodeLogicalIdsErrorTypeDef",
+    "MoveClusterNodesErrorTypeDef",
+    "MoveClusterNodesRequestTypeDef",
+    "MoveClusterNodesResponseTypeDef",
     "MultiModelConfigTypeDef",
     "NeoVpcConfigOutputTypeDef",
     "NeoVpcConfigTypeDef",
@@ -1911,12 +2096,16 @@ __all__ = (
     "ProfilerRuleConfigurationTypeDef",
     "ProfilerRuleConfigurationUnionTypeDef",
     "ProfilerRuleEvaluationStatusTypeDef",
+    "ProjectConfigDetailsTypeDef",
+    "ProjectConfigTypeDef",
     "ProjectSummaryTypeDef",
     "ProjectTypeDef",
     "PropertyNameQueryTypeDef",
     "PropertyNameSuggestionTypeDef",
     "ProvisioningParameterTypeDef",
     "PublicWorkforceTaskPriceTypeDef",
+    "PutEndpointPolicyRequestTypeDef",
+    "PutEndpointPolicyResponseTypeDef",
     "PutModelPackageGroupPolicyInputTypeDef",
     "PutModelPackageGroupPolicyOutputTypeDef",
     "QualityCheckStepMetadataTypeDef",
@@ -1952,14 +2141,18 @@ __all__ = (
     "RegisterModelStepMetadataTypeDef",
     "RemoteDebugConfigForUpdateTypeDef",
     "RemoteDebugConfigTypeDef",
+    "RemoveInferenceGatewayRequestTypeDef",
+    "RemoveInferenceGatewayResponseTypeDef",
     "RenderUiTemplateRequestTypeDef",
     "RenderUiTemplateResponseTypeDef",
     "RenderableTaskTypeDef",
     "RenderingErrorTypeDef",
     "RepositoryAuthConfigTypeDef",
+    "RepositoryConfigTypeDef",
     "ReservedCapacityOfferingTypeDef",
     "ReservedCapacitySummaryTypeDef",
     "ResolvedAttributesTypeDef",
+    "ResourceAssociationTypeDef",
     "ResourceCatalogTypeDef",
     "ResourceConfigForUpdateTypeDef",
     "ResourceConfigOutputTypeDef",
@@ -1978,6 +2171,13 @@ __all__ = (
     "RoleGroupAssignmentTypeDef",
     "RollingDeploymentPolicyTypeDef",
     "RollingUpdatePolicyTypeDef",
+    "RoutingTargetAsyncInferenceClientConfigTypeDef",
+    "RoutingTargetAsyncInferenceConfigTypeDef",
+    "RoutingTargetAsyncInferenceNotificationConfigTypeDef",
+    "RoutingTargetAsyncInferenceOutputConfigTypeDef",
+    "RoutingTargetOutputTypeDef",
+    "RoutingTargetTypeDef",
+    "RoutingTargetUnionTypeDef",
     "S3DataSourceOutputTypeDef",
     "S3DataSourceTypeDef",
     "S3DataSourceUnionTypeDef",
@@ -1986,6 +2186,7 @@ __all__ = (
     "S3ModelDataSourceTypeDef",
     "S3PresignTypeDef",
     "S3StorageConfigTypeDef",
+    "SageMakerEndpointSourceTypeDef",
     "ScalingPolicyMetricTypeDef",
     "ScalingPolicyObjectiveTypeDef",
     "ScalingPolicyTypeDef",
@@ -2118,6 +2319,7 @@ __all__ = (
     "TimeSeriesTransformationsTypeDef",
     "TimestampTypeDef",
     "TotalHitsTypeDef",
+    "TracingConfigTypeDef",
     "TrackingServerSummaryTypeDef",
     "TrafficPatternOutputTypeDef",
     "TrafficPatternTypeDef",
@@ -2184,6 +2386,8 @@ __all__ = (
     "UpdateAppImageConfigResponseTypeDef",
     "UpdateArtifactRequestTypeDef",
     "UpdateArtifactResponseTypeDef",
+    "UpdateClusterExtensionRequestTypeDef",
+    "UpdateClusterExtensionResponseTypeDef",
     "UpdateClusterRequestTypeDef",
     "UpdateClusterResponseTypeDef",
     "UpdateClusterSchedulerConfigRequestTypeDef",
@@ -2210,6 +2414,8 @@ __all__ = (
     "UpdateFeatureGroupRequestTypeDef",
     "UpdateFeatureGroupResponseTypeDef",
     "UpdateFeatureMetadataRequestTypeDef",
+    "UpdateGlobalInferenceGatewayRequestTypeDef",
+    "UpdateGlobalInferenceGatewayResponseTypeDef",
     "UpdateHubContentReferenceRequestTypeDef",
     "UpdateHubContentReferenceResponseTypeDef",
     "UpdateHubContentRequestTypeDef",
@@ -2226,12 +2432,16 @@ __all__ = (
     "UpdateInferenceComponentRuntimeConfigOutputTypeDef",
     "UpdateInferenceExperimentRequestTypeDef",
     "UpdateInferenceExperimentResponseTypeDef",
+    "UpdateInferenceRouterInputTypeDef",
+    "UpdateInferenceRouterOutputTypeDef",
     "UpdateMlflowAppRequestTypeDef",
     "UpdateMlflowAppResponseTypeDef",
     "UpdateMlflowTrackingServerRequestTypeDef",
     "UpdateMlflowTrackingServerResponseTypeDef",
     "UpdateModelCardRequestTypeDef",
     "UpdateModelCardResponseTypeDef",
+    "UpdateModelMonitorConfigRequestTypeDef",
+    "UpdateModelMonitorConfigResponseTypeDef",
     "UpdateModelPackageInputTypeDef",
     "UpdateModelPackageOutputTypeDef",
     "UpdateMonitoringAlertRequestTypeDef",
@@ -2255,6 +2465,8 @@ __all__ = (
     "UpdateTemplateProviderTypeDef",
     "UpdateTrainingJobRequestTypeDef",
     "UpdateTrainingJobResponseTypeDef",
+    "UpdateTrainingPlanRequestTypeDef",
+    "UpdateTrainingPlanResponseTypeDef",
     "UpdateTrialComponentRequestTypeDef",
     "UpdateTrialComponentResponseTypeDef",
     "UpdateTrialRequestTypeDef",
@@ -2272,6 +2484,7 @@ __all__ = (
     "UserSettingsUnionTypeDef",
     "VariantPropertyTypeDef",
     "VectorConfigTypeDef",
+    "VertexSourceTypeDef",
     "VertexTypeDef",
     "VisibilityConditionsTypeDef",
     "VpcConfigOutputTypeDef",
@@ -2409,6 +2622,19 @@ AcceleratorPartitionConfigTypeDef = TypedDict(
 )
 
 
+class AcceleratorPartitionLayoutOutputTypeDef(TypedDict):
+    AcceleratorPartitionTypes: NotRequired[list[str]]
+
+
+class AcceleratorPartitionLayoutTypeDef(TypedDict):
+    AcceleratorPartitionTypes: NotRequired[Sequence[str]]
+
+
+class AccessControlConfigurationTypeDef(TypedDict):
+    Status: NotRequired[AccessControlStatusType]
+    AdminPrincipalArn: NotRequired[str]
+
+
 class ActionSourceTypeDef(TypedDict):
     SourceUri: str
     SourceType: NotRequired[str]
@@ -2434,6 +2660,19 @@ class AddClusterNodeSpecificationTypeDef(TypedDict):
     IncrementTargetCountBy: int
     AvailabilityZones: NotRequired[Sequence[str]]
     InstanceTypes: NotRequired[Sequence[ClusterInstanceTypeType]]
+
+
+class AddInferenceGatewayRequestTypeDef(TypedDict):
+    Identifier: str
+    ClusterArn: str
+    Namespace: str
+    Name: str
+
+
+class GlobalInferenceGatewayMemberTypeDef(TypedDict):
+    Name: str
+    Namespace: str
+    ClusterArn: str
 
 
 class TagTypeDef(TypedDict):
@@ -2482,6 +2721,11 @@ class AlgorithmSummaryTypeDef(TypedDict):
     CreationTime: datetime
     AlgorithmStatus: AlgorithmStatusType
     AlgorithmDescription: NotRequired[str]
+
+
+class AliasOperationsTypeDef(TypedDict):
+    Add: NotRequired[Sequence[str]]
+    Remove: NotRequired[Sequence[str]]
 
 
 class AmazonQSettingsTypeDef(TypedDict):
@@ -2783,6 +3027,16 @@ class BedrockModelImportMetadataTypeDef(TypedDict):
     Arn: NotRequired[str]
 
 
+class BedrockModelSourceOutputTypeDef(TypedDict):
+    ModelId: str
+    RequestMetadata: NotRequired[dict[str, str]]
+
+
+class BedrockModelSourceTypeDef(TypedDict):
+    ModelId: str
+    RequestMetadata: NotRequired[Mapping[str, str]]
+
+
 class BedrockProvisionedModelThroughputMetadataTypeDef(TypedDict):
     Arn: NotRequired[str]
 
@@ -2865,6 +3119,60 @@ class TimeSeriesForecastingSettingsTypeDef(TypedDict):
 class WorkspaceSettingsTypeDef(TypedDict):
     S3ArtifactPath: NotRequired[str]
     S3KmsKeyId: NotRequired[str]
+
+
+class CapacityReservationDetailTypeDef(TypedDict):
+    SMCapacityReservationArn: str
+    SMCapacityReservationId: str
+    Owner: str
+    Status: CapacityReservationStatusType
+    InstanceType: str
+    AvailabilityZoneId: str
+    TotalInstanceCount: int
+    StartTime: datetime
+    CreationTime: datetime
+    AvailabilityZone: NotRequired[str]
+    EndTime: NotRequired[datetime]
+
+
+class CapacityReservationEndpointsAssociationTypeDef(TypedDict):
+    Status: CapacityReservationOptInStatusType
+    AssociatedTime: datetime
+    MlReservationId: NotRequired[str]
+    MatchCriteria: NotRequired[CapacityReservationMatchCriteriaType]
+    EndpointSharing: NotRequired[CapacityReservationEndpointSharingType]
+    MlReservationArn: NotRequired[str]
+    FailureReason: NotRequired[str]
+
+
+class CapacityReservationFilterTypeDef(TypedDict):
+    Name: Literal["Status"]
+    Values: Sequence[str]
+
+
+class CapacityReservationHyperPodClustersAssociationTypeDef(TypedDict):
+    Status: CapacityReservationOptInStatusType
+    AssociatedTime: datetime
+    FailureReason: NotRequired[str]
+
+
+class CapacityReservationResourceUsageTypeDef(TypedDict):
+    ResourceType: CapacityReservationResourceTypeType
+    InUseInstanceCount: int
+
+
+class CapacityReservationSummaryTypeDef(TypedDict):
+    SMCapacityReservationArn: str
+    SMCapacityReservationId: str
+    Owner: str
+    Status: CapacityReservationStatusType
+    InstanceType: str
+    AvailabilityZoneId: str
+    TotalInstanceCount: int
+    StartTime: datetime
+    CreationTime: datetime
+    AvailabilityZone: NotRequired[str]
+    EndTime: NotRequired[datetime]
 
 
 CapacityReservationTypeDef = TypedDict(
@@ -3043,6 +3351,11 @@ class ClusterAccountingDatabaseTypeDef(TypedDict):
     Name: NotRequired[str]
 
 
+class ClusterDrainPolicyTypeDef(TypedDict):
+    DrainTimeoutInSeconds: NotRequired[int]
+    OnDrainTimeout: NotRequired[ClusterOnDrainTimeoutType]
+
+
 class ClusterPatchScheduleDetailsTypeDef(TypedDict):
     NextPatchDate: NotRequired[datetime]
 
@@ -3085,6 +3398,7 @@ class ClusterEventSummaryTypeDef(TypedDict):
     InstanceId: NotRequired[str]
     Description: NotRequired[str]
     EventLevel: NotRequired[ClusterEventLevelType]
+    OperationId: NotRequired[str]
 
 
 class ClusterFsxLustreConfigTypeDef(TypedDict):
@@ -3168,6 +3482,24 @@ UltraServerInfoTypeDef = TypedDict(
 )
 
 
+class ClusterOperationScalingConfigurationTypeDef(TypedDict):
+    CurrentCount: NotRequired[int]
+    TargetCount: NotRequired[int]
+    MinCount: NotRequired[int]
+
+
+ClusterOperationSummaryTypeDef = TypedDict(
+    "ClusterOperationSummaryTypeDef",
+    {
+        "OperationId": NotRequired[str],
+        "ClusterArn": NotRequired[str],
+        "Type": NotRequired[ClusterOperationTypeType],
+        "Status": NotRequired[ClusterOperationStatusType],
+        "CreationTime": NotRequired[datetime],
+    },
+)
+
+
 class ClusterOrchestratorEksConfigTypeDef(TypedDict):
     ClusterArn: str
 
@@ -3203,6 +3535,10 @@ class ClusterSummaryTypeDef(TypedDict):
 class ClusterTieredStorageConfigTypeDef(TypedDict):
     Mode: ClusterConfigModeType
     InstanceMemoryAllocationPercentage: NotRequired[int]
+
+
+class CodeCommitConfigTypeDef(TypedDict):
+    RepositoryName: str
 
 
 class ContainerConfigOutputTypeDef(TypedDict):
@@ -3359,10 +3695,22 @@ class EdgeDeploymentModelConfigTypeDef(TypedDict):
     EdgePackagingJobName: str
 
 
+class CrossRegionTrafficConfigTypeDef(TypedDict):
+    MaxInvocationsPerSecondPerInstance: int
+    MaxCrossRegionPercentPerEndpoint: int
+
+
 class MetricsConfigTypeDef(TypedDict):
     EnableEnhancedMetrics: NotRequired[bool]
     EnableDetailedObservability: NotRequired[bool]
     MetricPublishFrequencyInSeconds: NotRequired[int]
+
+
+class TracingConfigTypeDef(TypedDict):
+    EnableTracing: bool
+    InitialSamplingPercentage: int
+    LargePayloadDeliveryS3Uri: NotRequired[str]
+    KmsKeyId: NotRequired[str]
 
 
 class ThroughputConfigTypeDef(TypedDict):
@@ -3438,6 +3786,10 @@ class ModelCardSecurityConfigTypeDef(TypedDict):
 
 class InferenceExecutionConfigTypeDef(TypedDict):
     Mode: InferenceExecutionModeType
+
+
+class ModelMonitorScheduleConfigTypeDef(TypedDict):
+    ScheduleExpression: str
 
 
 class ManagedConfigurationTypeDef(TypedDict):
@@ -3853,6 +4205,16 @@ class DeleteAssociationRequestTypeDef(TypedDict):
     DestinationArn: str
 
 
+class DeleteCandidateRequestTypeDef(TypedDict):
+    LeaderboardArn: str
+    CandidateId: str
+
+
+class DeleteClusterExtensionRequestTypeDef(TypedDict):
+    ClusterArn: str
+    ExtensionArn: str
+
+
 class DeleteClusterRequestTypeDef(TypedDict):
     ClusterName: str
 
@@ -3906,6 +4268,10 @@ class DeleteEndpointInputTypeDef(TypedDict):
     EndpointName: str
 
 
+class DeleteEndpointPolicyRequestTypeDef(TypedDict):
+    EndpointName: str
+
+
 class DeleteExperimentRequestTypeDef(TypedDict):
     ExperimentName: str
 
@@ -3916,6 +4282,10 @@ class DeleteFeatureGroupRequestTypeDef(TypedDict):
 
 class DeleteFlowDefinitionRequestTypeDef(TypedDict):
     FlowDefinitionName: str
+
+
+class DeleteGlobalInferenceGatewayRequestTypeDef(TypedDict):
+    Identifier: str
 
 
 class DeleteHubContentReferenceRequestTypeDef(TypedDict):
@@ -3961,9 +4331,17 @@ class DeleteInferenceExperimentRequestTypeDef(TypedDict):
     Name: str
 
 
+class DeleteInferenceRouterInputTypeDef(TypedDict):
+    InferenceRouterName: str
+
+
 class DeleteJobRequestTypeDef(TypedDict):
     JobName: str
     JobCategory: JobCategoryType
+
+
+class DeleteLeaderboardRequestTypeDef(TypedDict):
+    Arn: str
 
 
 class DeleteMlflowAppRequestTypeDef(TypedDict):
@@ -3988,6 +4366,10 @@ class DeleteModelExplainabilityJobDefinitionRequestTypeDef(TypedDict):
 
 class DeleteModelInputTypeDef(TypedDict):
     ModelName: str
+
+
+class DeleteModelMonitorConfigRequestTypeDef(TypedDict):
+    ModelMonitorConfigNameOrArn: str
 
 
 class DeleteModelPackageGroupInputTypeDef(TypedDict):
@@ -4172,15 +4554,51 @@ class DescribeAutoMLJobV2RequestTypeDef(TypedDict):
     AutoMLJobName: str
 
 
+class DescribeCapacityReservationRequestTypeDef(TypedDict):
+    SMCapacityReservationArn: str
+
+
 class DescribeClusterEventRequestTypeDef(TypedDict):
     EventId: str
     ClusterName: str
+
+
+class DescribeClusterExtensionRequestTypeDef(TypedDict):
+    ClusterArn: str
+    ExtensionArn: str
+
+
+class ExtensionDetailsTypeDef(TypedDict):
+    ClusterArn: str
+    ExtensionArn: str
+    ExtensionName: str
+    ExtensionVersion: str
+    Status: ExtensionStatusType
+    ConfigurationValues: NotRequired[str]
+    CreationTime: NotRequired[datetime]
+    LastModifiedTime: NotRequired[datetime]
+
+
+class ExtensionNodeSummaryTypeDef(TypedDict):
+    TotalCount: int
+    ActiveCount: int
 
 
 class DescribeClusterNodeRequestTypeDef(TypedDict):
     ClusterName: str
     NodeId: NotRequired[str]
     NodeLogicalId: NotRequired[str]
+
+
+class DescribeClusterOperationRequestTypeDef(TypedDict):
+    ClusterName: str
+    OperationId: str
+
+
+class InstanceGroupHealthCheckConfigurationOutputTypeDef(TypedDict):
+    InstanceGroupName: str
+    DeepHealthChecks: list[DeepHealthCheckTypeType]
+    InstanceIds: NotRequired[list[str]]
 
 
 class DescribeClusterRequestTypeDef(TypedDict):
@@ -4325,6 +4743,10 @@ class DescribeFlowDefinitionRequestTypeDef(TypedDict):
     FlowDefinitionName: str
 
 
+class DescribeGlobalInferenceGatewayRequestTypeDef(TypedDict):
+    Identifier: str
+
+
 class DescribeHubContentRequestTypeDef(TypedDict):
     HubName: str
     HubContentType: HubContentTypeType
@@ -4409,6 +4831,10 @@ class InferenceExperimentScheduleOutputTypeDef(TypedDict):
 
 class DescribeInferenceRecommendationsJobRequestTypeDef(TypedDict):
     JobName: str
+
+
+class DescribeInferenceRouterInputTypeDef(TypedDict):
+    InferenceRouterName: str
 
 
 class DescribeJobRequestTypeDef(TypedDict):
@@ -4592,6 +5018,7 @@ class PipelineExperimentConfigTypeDef(TypedDict):
 class DescribePipelineRequestTypeDef(TypedDict):
     PipelineName: str
     PipelineVersionId: NotRequired[int]
+    PipelineVersionAlias: NotRequired[str]
 
 
 class DescribeProcessingJobRequestTypeDef(TypedDict):
@@ -4617,6 +5044,12 @@ class UltraServerSummaryTypeDef(TypedDict):
     UltraServerCount: NotRequired[int]
     AvailableSpareInstanceCount: NotRequired[int]
     UnhealthyInstanceCount: NotRequired[int]
+
+
+class DescribeResourceAssociationsRequestTypeDef(TypedDict):
+    SMCapacityReservationArn: str
+    MaxResults: NotRequired[int]
+    NextToken: NotRequired[str]
 
 
 class DescribeSpaceRequestTypeDef(TypedDict):
@@ -4740,6 +5173,11 @@ class ReservedCapacitySummaryTypeDef(TypedDict):
     EndTime: NotRequired[datetime]
 
 
+class ResourceAssociationTypeDef(TypedDict):
+    TargetResource: SageMakerResourceNameType
+    Status: ResourceAssociationStatusType
+
+
 class DescribeTrainingSessionRequestTypeDef(TypedDict):
     TrainingSessionName: str
 
@@ -4794,6 +5232,11 @@ class DescribeWorkteamRequestTypeDef(TypedDict):
 class ProductionVariantServerlessUpdateConfigTypeDef(TypedDict):
     MaxConcurrency: NotRequired[int]
     ProvisionedConcurrency: NotRequired[int]
+
+
+class DestinationTypeDef(TypedDict):
+    ResourceArn: str
+    RoutingStatus: NotRequired[RoutingStatusType]
 
 
 class DetachClusterNodeVolumeRequestTypeDef(TypedDict):
@@ -5009,6 +5452,11 @@ class EnvironmentParameterTypeDef(TypedDict):
     Value: str
 
 
+class ModelMonitorSamplingTypeDef(TypedDict):
+    SamplingPercentage: float
+    MaxRecords: NotRequired[int]
+
+
 class InstanceGroupScalingMetadataTypeDef(TypedDict):
     InstanceCount: NotRequired[int]
     TargetCount: NotRequired[int]
@@ -5024,6 +5472,24 @@ class SlurmHealthMetadataTypeDef(TypedDict):
 
 class ExtendTrainingPlanRequestTypeDef(TypedDict):
     TrainingPlanExtensionOfferingId: str
+
+
+class ExtensionHealthIssueTypeDef(TypedDict):
+    Code: ExtensionHealthIssueCodeType
+    Message: str
+    NodeCount: int
+
+
+class ExtensionSummaryTypeDef(TypedDict):
+    ExtensionArn: str
+    ExtensionName: str
+    ExtensionVersion: str
+    Status: ExtensionStatusType
+    CreationTime: NotRequired[datetime]
+
+
+class ExtensionVersionSummaryTypeDef(TypedDict):
+    ExtensionVersion: str
 
 
 class FailStepMetadataTypeDef(TypedDict):
@@ -5059,12 +5525,59 @@ class ForEachSelectorResultTypeDef(TypedDict):
     Index: NotRequired[int]
 
 
+class GetCandidateRequestTypeDef(TypedDict):
+    LeaderboardArn: str
+    CandidateId: str
+
+
+class LeaderboardEvaluationResultOutputTypeDef(TypedDict):
+    CriterionName: str
+    Metrics: dict[str, float]
+    RecordedAt: datetime
+    Producer: NotRequired[LeaderboardCandidateProducerType]
+    SourceId: NotRequired[str]
+    SourceUrl: NotRequired[str]
+    References: NotRequired[dict[str, str]]
+    IngestedAt: NotRequired[datetime]
+
+
+class GetCapacityReservationUsageRequestTypeDef(TypedDict):
+    SMCapacityReservationArn: str
+    MaxResults: NotRequired[int]
+    NextToken: NotRequired[str]
+
+
 class GetDeviceFleetReportRequestTypeDef(TypedDict):
     DeviceFleetName: str
 
 
+class GetEndpointPolicyRequestTypeDef(TypedDict):
+    EndpointName: str
+
+
+class GetLeaderboardRequestTypeDef(TypedDict):
+    Arn: str
+
+
+class LeaderboardRequiredMetricOutputTypeDef(TypedDict):
+    CriterionName: str
+    MetricNames: list[str]
+
+
 class GetLineageGroupPolicyRequestTypeDef(TypedDict):
     LineageGroupName: str
+
+
+class GetModelMonitorConfigRequestTypeDef(TypedDict):
+    ModelMonitorConfigNameOrArn: str
+
+
+class ModelMonitorScorerStatTypeDef(TypedDict):
+    EvaluatorArn: NotRequired[str]
+    ScorerInvocationsRun: NotRequired[int]
+    ScorerInvocationsSucceeded: NotRequired[int]
+    ScorerInvocationsFailed: NotRequired[int]
+    FailureKind: NotRequired[str]
 
 
 class GetModelPackageGroupPolicyInputTypeDef(TypedDict):
@@ -5087,6 +5600,39 @@ class PropertyNameSuggestionTypeDef(TypedDict):
 
 class GitConfigForUpdateTypeDef(TypedDict):
     SecretArn: NotRequired[str]
+
+
+class GlobalInferenceGatewayFilterTypeDef(TypedDict):
+    Name: Literal["Status"]
+    Value: str
+
+
+class GlobalInferenceGatewayMemberFilterTypeDef(TypedDict):
+    Name: GlobalInferenceGatewayMemberFilterNameType
+    Value: str
+
+
+class GlobalInferenceGatewayMemberSummaryTypeDef(TypedDict):
+    Name: str
+    Namespace: str
+    ClusterArn: str
+    Status: NotRequired[GlobalInferenceGatewayMemberStatusType]
+    FailureReason: NotRequired[str]
+
+
+class GlobalInferenceGatewayRoutingWeightsTypeDef(TypedDict):
+    KVHeadroom: NotRequired[float]
+    QueueDepth: NotRequired[float]
+    RegionProximity: NotRequired[float]
+    ErrorRate: NotRequired[float]
+
+
+class GlobalInferenceGatewaySummaryTypeDef(TypedDict):
+    Arn: str
+    Id: str
+    Name: str
+    Status: GlobalInferenceGatewayStatusType
+    CreationTime: NotRequired[datetime]
 
 
 class HiddenSageMakerImageOutputTypeDef(TypedDict):
@@ -5121,6 +5667,11 @@ class HubContentInfoTypeDef(TypedDict):
     SupportStatus: NotRequired[HubContentSupportStatusType]
     HubContentSearchKeywords: NotRequired[list[str]]
     OriginalCreationTime: NotRequired[datetime]
+
+
+class HubContentStepMetadataTypeDef(TypedDict):
+    HubArn: NotRequired[str]
+    HubContentArn: NotRequired[str]
 
 
 class HubInfoTypeDef(TypedDict):
@@ -5234,6 +5785,7 @@ class InferenceComponentComputeResourceRequirementsTypeDef(TypedDict):
     NumberOfCpuCoresRequired: NotRequired[float]
     NumberOfAcceleratorDevicesRequired: NotRequired[float]
     MaxMemoryRequiredInMb: NotRequired[int]
+    AcceleratorPartitionType: NotRequired[str]
 
 
 class InferenceComponentDataCacheConfigSummaryTypeDef(TypedDict):
@@ -5297,6 +5849,13 @@ class InferenceRecommendationsJobTypeDef(TypedDict):
     ModelName: NotRequired[str]
     SamplePayloadUrl: NotRequired[str]
     ModelPackageVersionArn: NotRequired[str]
+
+
+class InferenceRouterSummaryTypeDef(TypedDict):
+    InferenceRouterName: str
+    InferenceRouterArn: str
+    CreationTime: datetime
+    LastModifiedTime: datetime
 
 
 class InstanceGroupHealthCheckConfigurationTypeDef(TypedDict):
@@ -5403,6 +5962,40 @@ class LabelingJobSnsDataSourceTypeDef(TypedDict):
     SnsTopicArn: str
 
 
+class LeaderboardCandidateDimensionTypeDef(TypedDict):
+    Key: str
+    Value: str
+
+
+class LeaderboardCandidateEvaluationResultTypeDef(TypedDict):
+    CriterionName: NotRequired[str]
+    Metrics: NotRequired[dict[str, float]]
+    SourceId: NotRequired[str]
+    RecordedAt: NotRequired[datetime]
+
+
+class LeaderboardCandidateFiltersTypeDef(TypedDict):
+    DatasetArn: NotRequired[str]
+    EvalCriteriaArn: NotRequired[str]
+
+
+class LeaderboardRequiredMetricTypeDef(TypedDict):
+    CriterionName: str
+    MetricNames: Sequence[str]
+
+
+class LeaderboardSortMetricTypeDef(TypedDict):
+    CriterionName: str
+    MetricName: str
+
+
+class LeaderboardSummaryTypeDef(TypedDict):
+    Arn: NotRequired[str]
+    Name: NotRequired[str]
+    CreationTime: NotRequired[datetime]
+    LastModifiedTime: NotRequired[datetime]
+
+
 class LineageGroupSummaryTypeDef(TypedDict):
     LineageGroupArn: NotRequired[str]
     LineageGroupName: NotRequired[str]
@@ -5439,6 +6032,12 @@ class ListCandidatesForAutoMLJobRequestTypeDef(TypedDict):
     NextToken: NotRequired[str]
 
 
+class ListClusterExtensionVersionsRequestTypeDef(TypedDict):
+    ExtensionName: str
+    MaxResults: NotRequired[int]
+    NextToken: NotRequired[str]
+
+
 class MonitoringJobDefinitionSummaryTypeDef(TypedDict):
     MonitoringJobDefinitionName: str
     MonitoringJobDefinitionArn: str
@@ -5459,10 +6058,20 @@ class ListInferenceRecommendationsJobStepsRequestTypeDef(TypedDict):
     NextToken: NotRequired[str]
 
 
+class ListInferenceRoutersInputTypeDef(TypedDict):
+    MaxResults: NotRequired[int]
+    NextToken: NotRequired[str]
+
+
 class ListJobSchemaVersionsRequestTypeDef(TypedDict):
     JobCategory: JobCategoryType
     NextToken: NotRequired[str]
     MaxResults: NotRequired[int]
+
+
+class ListLeaderboardsRequestTypeDef(TypedDict):
+    MaxResults: NotRequired[int]
+    NextToken: NotRequired[str]
 
 
 class MlflowAppSummaryTypeDef(TypedDict):
@@ -5517,6 +6126,22 @@ class ModelMetadataSummaryTypeDef(TypedDict):
     Task: str
     Model: str
     FrameworkVersion: str
+
+
+class ListModelMonitorConfigsRequestTypeDef(TypedDict):
+    TargetType: ModelMonitorTargetTypeType
+    TargetName: str
+    NextToken: NotRequired[str]
+    MaxResults: NotRequired[int]
+
+
+class ModelMonitorExecutionSummaryTypeDef(TypedDict):
+    ScheduledAt: datetime
+    Status: ModelMonitorExecutionStatusType
+    StartedAt: NotRequired[datetime]
+    EndedAt: NotRequired[datetime]
+    TracesSampled: NotRequired[int]
+    ReasonCode: NotRequired[ModelMonitorExecutionReasonCodeType]
 
 
 class ModelSummaryTypeDef(TypedDict):
@@ -5613,6 +6238,7 @@ class PipelineExecutionSummaryTypeDef(TypedDict):
     PipelineExecutionDescription: NotRequired[str]
     PipelineExecutionDisplayName: NotRequired[str]
     PipelineExecutionFailureReason: NotRequired[str]
+    PipelineVersionAliases: NotRequired[list[str]]
 
 
 class ListPipelineParametersForExecutionRequestTypeDef(TypedDict):
@@ -5633,6 +6259,7 @@ class PipelineVersionSummaryTypeDef(TypedDict):
     PipelineVersionDescription: NotRequired[str]
     PipelineVersionDisplayName: NotRequired[str]
     LastExecutionPipelineExecutionArn: NotRequired[str]
+    PipelineVersionAliases: NotRequired[list[str]]
 
 
 class PipelineSummaryTypeDef(TypedDict):
@@ -5664,6 +6291,7 @@ class ProjectSummaryTypeDef(TypedDict):
     CreationTime: datetime
     ProjectStatus: ProjectStatusType
     ProjectDescription: NotRequired[str]
+    ProjectType: NotRequired[ProjectTypeType]
 
 
 class ResourceCatalogTypeDef(TypedDict):
@@ -5863,6 +6491,11 @@ class ModelMetadataFilterTypeDef(TypedDict):
     Value: str
 
 
+class ModelMonitorTargetTypeDef(TypedDict):
+    TargetType: ModelMonitorTargetTypeType
+    TargetName: str
+
+
 class ModelPackageStatusItemTypeDef(TypedDict):
     Name: str
     Status: DetailedModelPackageStatusType
@@ -5949,6 +6582,34 @@ class ScheduleConfigTypeDef(TypedDict):
     ScheduleExpression: str
     DataAnalysisStartTime: NotRequired[str]
     DataAnalysisEndTime: NotRequired[str]
+
+
+class SageMakerEndpointSourceTypeDef(TypedDict):
+    EndpointName: str
+    VariantName: NotRequired[str]
+
+
+class MoveClusterNodeLogicalIdsErrorTypeDef(TypedDict):
+    Code: MoveClusterNodesErrorCodeType
+    Message: str
+    NodeLogicalId: str
+
+
+class MoveClusterNodesErrorTypeDef(TypedDict):
+    Code: MoveClusterNodesErrorCodeType
+    Message: str
+    NodeId: str
+
+
+class MoveClusterNodesRequestTypeDef(TypedDict):
+    SourceClusterArn: str
+    SourceInstanceGroupName: str
+    TargetClusterArn: str
+    TargetInstanceGroupName: str
+    InstanceCount: NotRequired[int]
+    NodeIds: NotRequired[Sequence[str]]
+    NodeLogicalIds: NotRequired[Sequence[str]]
+    ClientToken: NotRequired[str]
 
 
 class NeoVpcConfigTypeDef(TypedDict):
@@ -6167,19 +6828,14 @@ class USDTypeDef(TypedDict):
     TenthFractionsOfACent: NotRequired[int]
 
 
-class PutModelPackageGroupPolicyInputTypeDef(TypedDict):
-    ModelPackageGroupName: str
+class PutEndpointPolicyRequestTypeDef(TypedDict):
+    EndpointName: str
     ResourcePolicy: str
 
 
-VertexTypeDef = TypedDict(
-    "VertexTypeDef",
-    {
-        "Arn": NotRequired[str],
-        "Type": NotRequired[str],
-        "LineageType": NotRequired[LineageTypeType],
-    },
-)
+class PutModelPackageGroupPolicyInputTypeDef(TypedDict):
+    ModelPackageGroupName: str
+    ResourcePolicy: str
 
 
 class RStudioServerProAppSettingsTypeDef(TypedDict):
@@ -6220,6 +6876,13 @@ class RemoteDebugConfigForUpdateTypeDef(TypedDict):
     EnableRemoteDebug: NotRequired[bool]
 
 
+class RemoveInferenceGatewayRequestTypeDef(TypedDict):
+    Identifier: str
+    ClusterArn: str
+    Namespace: str
+    Name: str
+
+
 class RenderableTaskTypeDef(TypedDict):
     Input: str
 
@@ -6236,6 +6899,7 @@ class ReservedCapacityOfferingTypeDef(TypedDict):
     UltraServerType: NotRequired[str]
     UltraServerCount: NotRequired[int]
     AvailabilityZone: NotRequired[str]
+    AvailabilityZoneId: NotRequired[str]
     DurationHours: NotRequired[int]
     DurationMinutes: NotRequired[int]
     StartTime: NotRequired[datetime]
@@ -6246,6 +6910,15 @@ class ReservedCapacityOfferingTypeDef(TypedDict):
 
 class ResourceConfigForUpdateTypeDef(TypedDict):
     KeepAlivePeriodInSeconds: int
+
+
+class RoutingTargetAsyncInferenceClientConfigTypeDef(TypedDict):
+    MaxTimeInBacklogSeconds: NotRequired[int]
+
+
+class RoutingTargetAsyncInferenceNotificationConfigTypeDef(TypedDict):
+    SuccessTopic: NotRequired[str]
+    ErrorTopic: NotRequired[str]
 
 
 class VisibilityConditionsTypeDef(TypedDict):
@@ -6474,6 +7147,14 @@ class UpdateArtifactRequestTypeDef(TypedDict):
     PropertiesToRemove: NotRequired[Sequence[str]]
 
 
+class UpdateClusterExtensionRequestTypeDef(TypedDict):
+    ClusterArn: str
+    ExtensionArn: str
+    ExtensionVersion: NotRequired[str]
+    ConfigurationValues: NotRequired[str]
+    ClientToken: NotRequired[str]
+
+
 class UpdateClusterSoftwareInstanceGroupSpecificationTypeDef(TypedDict):
     InstanceGroupName: str
     ImageReleaseVersion: NotRequired[str]
@@ -6545,16 +7226,6 @@ class UpdateImageVersionRequestTypeDef(TypedDict):
     ReleaseNotes: NotRequired[str]
 
 
-class UpdateMlflowAppRequestTypeDef(TypedDict):
-    Arn: str
-    Name: NotRequired[str]
-    ArtifactStoreUri: NotRequired[str]
-    ModelRegistrationMode: NotRequired[ModelRegistrationModeType]
-    WeeklyMaintenanceWindowStart: NotRequired[str]
-    DefaultDomainIdList: NotRequired[Sequence[str]]
-    AccountDefaultStatus: NotRequired[AccountDefaultStatusType]
-
-
 class UpdateMlflowTrackingServerRequestTypeDef(TypedDict):
     TrackingServerName: str
     ArtifactStoreUri: NotRequired[str]
@@ -6578,16 +7249,18 @@ class UpdateMonitoringAlertRequestTypeDef(TypedDict):
     EvaluationPeriod: int
 
 
-class UpdatePipelineVersionRequestTypeDef(TypedDict):
-    PipelineArn: str
-    PipelineVersionId: int
-    PipelineVersionDisplayName: NotRequired[str]
-    PipelineVersionDescription: NotRequired[str]
+class UpdateTrainingPlanRequestTypeDef(TypedDict):
+    TrainingPlanArn: str
+    TargetResources: Sequence[SageMakerResourceNameType]
 
 
 class UpdateTrialRequestTypeDef(TypedDict):
     TrialName: str
     DisplayName: NotRequired[str]
+
+
+class VertexSourceTypeDef(TypedDict):
+    SourceUri: NotRequired[str]
 
 
 class WorkforceVpcConfigResponseTypeDef(TypedDict):
@@ -6759,6 +7432,22 @@ class ComputeQuotaResourceConfigTypeDef(TypedDict):
     AcceleratorPartition: NotRequired[AcceleratorPartitionConfigTypeDef]
 
 
+AcceleratorPartitionLayoutUnionTypeDef = Union[
+    AcceleratorPartitionLayoutTypeDef, AcceleratorPartitionLayoutOutputTypeDef
+]
+
+
+class UpdateMlflowAppRequestTypeDef(TypedDict):
+    Arn: str
+    Name: NotRequired[str]
+    ArtifactStoreUri: NotRequired[str]
+    ModelRegistrationMode: NotRequired[ModelRegistrationModeType]
+    WeeklyMaintenanceWindowStart: NotRequired[str]
+    DefaultDomainIdList: NotRequired[Sequence[str]]
+    AccountDefaultStatus: NotRequired[AccountDefaultStatusType]
+    AccessControlConfiguration: NotRequired[AccessControlConfigurationTypeDef]
+
+
 class ActionSummaryTypeDef(TypedDict):
     ActionArn: NotRequired[str]
     ActionName: NotRequired[str]
@@ -6772,6 +7461,11 @@ class ActionSummaryTypeDef(TypedDict):
 class AddAssociationResponseTypeDef(TypedDict):
     SourceArn: str
     DestinationArn: str
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class AddCandidateResponseTypeDef(TypedDict):
+    CandidateId: str
     ResponseMetadata: ResponseMetadataTypeDef
 
 
@@ -6846,6 +7540,11 @@ class CreateAutoMLJobResponseTypeDef(TypedDict):
 
 class CreateAutoMLJobV2ResponseTypeDef(TypedDict):
     AutoMLJobArn: str
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class CreateClusterExtensionResponseTypeDef(TypedDict):
+    ExtensionArn: str
     ResponseMetadata: ResponseMetadataTypeDef
 
 
@@ -6969,6 +7668,11 @@ class CreateInferenceRecommendationsJobResponseTypeDef(TypedDict):
     ResponseMetadata: ResponseMetadataTypeDef
 
 
+class CreateInferenceRouterOutputTypeDef(TypedDict):
+    InferenceRouterArn: str
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
 class CreateJobResponseTypeDef(TypedDict):
     JobArn: str
     ResponseMetadata: ResponseMetadataTypeDef
@@ -6976,6 +7680,11 @@ class CreateJobResponseTypeDef(TypedDict):
 
 class CreateLabelingJobResponseTypeDef(TypedDict):
     LabelingJobArn: str
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class CreateLeaderboardResponseTypeDef(TypedDict):
+    Arn: str
     ResponseMetadata: ResponseMetadataTypeDef
 
 
@@ -7006,6 +7715,11 @@ class CreateModelCardResponseTypeDef(TypedDict):
 
 class CreateModelExplainabilityJobDefinitionResponseTypeDef(TypedDict):
     JobDefinitionArn: str
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class CreateModelMonitorConfigResponseTypeDef(TypedDict):
+    ModelMonitorConfigArn: str
     ResponseMetadata: ResponseMetadataTypeDef
 
 
@@ -7181,6 +7895,11 @@ class DeleteAssociationResponseTypeDef(TypedDict):
     ResponseMetadata: ResponseMetadataTypeDef
 
 
+class DeleteClusterExtensionResponseTypeDef(TypedDict):
+    ExtensionArn: str
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
 class DeleteClusterResponseTypeDef(TypedDict):
     ClusterArn: str
     ResponseMetadata: ResponseMetadataTypeDef
@@ -7193,6 +7912,13 @@ class DeleteContextResponseTypeDef(TypedDict):
 
 class DeleteExperimentResponseTypeDef(TypedDict):
     ExperimentArn: str
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class DeleteGlobalInferenceGatewayResponseTypeDef(TypedDict):
+    Arn: str
+    Id: str
+    Name: str
     ResponseMetadata: ResponseMetadataTypeDef
 
 
@@ -7312,6 +8038,13 @@ class EmptyResponseMetadataTypeDef(TypedDict):
     ResponseMetadata: ResponseMetadataTypeDef
 
 
+class GetEndpointPolicyResponseTypeDef(TypedDict):
+    EndpointName: str
+    EndpointArn: str
+    ResourcePolicy: str
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
 class GetLineageGroupPolicyResponseTypeDef(TypedDict):
     LineageGroupArn: str
     ResourcePolicy: str
@@ -7356,6 +8089,11 @@ class ListAliasesResponseTypeDef(TypedDict):
     SageMakerImageVersionAliases: list[str]
     ResponseMetadata: ResponseMetadataTypeDef
     NextToken: NotRequired[str]
+
+
+class PutEndpointPolicyResponseTypeDef(TypedDict):
+    EndpointArn: str
+    ResponseMetadata: ResponseMetadataTypeDef
 
 
 class PutModelPackageGroupPolicyOutputTypeDef(TypedDict):
@@ -7442,6 +8180,11 @@ class UpdateAppImageConfigResponseTypeDef(TypedDict):
 
 class UpdateArtifactResponseTypeDef(TypedDict):
     ArtifactArn: str
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class UpdateClusterExtensionResponseTypeDef(TypedDict):
+    ExtensionArn: str
     ResponseMetadata: ResponseMetadataTypeDef
 
 
@@ -7544,6 +8287,11 @@ class UpdateInferenceExperimentResponseTypeDef(TypedDict):
     ResponseMetadata: ResponseMetadataTypeDef
 
 
+class UpdateInferenceRouterOutputTypeDef(TypedDict):
+    InferenceRouterArn: str
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
 class UpdateMlflowAppResponseTypeDef(TypedDict):
     Arn: str
     ResponseMetadata: ResponseMetadataTypeDef
@@ -7556,6 +8304,13 @@ class UpdateMlflowTrackingServerResponseTypeDef(TypedDict):
 
 class UpdateModelCardResponseTypeDef(TypedDict):
     ModelCardArn: str
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class UpdateModelMonitorConfigResponseTypeDef(TypedDict):
+    ModelMonitorConfigArn: str
+    Version: int
+    Status: ModelMonitorConfigStatusType
     ResponseMetadata: ResponseMetadataTypeDef
 
 
@@ -7633,6 +8388,24 @@ class BatchAddClusterNodesRequestTypeDef(TypedDict):
     ClientToken: NotRequired[str]
 
 
+class AddInferenceGatewayResponseTypeDef(TypedDict):
+    Arn: str
+    Id: str
+    Name: str
+    Gateway: GlobalInferenceGatewayMemberTypeDef
+    Status: GlobalInferenceGatewayMemberStatusType
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class RemoveInferenceGatewayResponseTypeDef(TypedDict):
+    Arn: str
+    Id: str
+    Name: str
+    Gateway: GlobalInferenceGatewayMemberTypeDef
+    Status: GlobalInferenceGatewayMemberStatusType
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
 class AddTagsInputTypeDef(TypedDict):
     ResourceArn: str
     Tags: Sequence[TagTypeDef]
@@ -7641,6 +8414,15 @@ class AddTagsInputTypeDef(TypedDict):
 class AddTagsOutputTypeDef(TypedDict):
     Tags: list[TagTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
+
+
+class CreateClusterExtensionRequestTypeDef(TypedDict):
+    ClusterArn: str
+    ExtensionName: str
+    ExtensionVersion: NotRequired[str]
+    ConfigurationValues: NotRequired[str]
+    Tags: NotRequired[Sequence[TagTypeDef]]
+    ClientToken: NotRequired[str]
 
 
 class CreateExperimentRequestTypeDef(TypedDict):
@@ -7680,6 +8462,7 @@ class CreateMlflowAppRequestTypeDef(TypedDict):
     ArtifactStoreUri: str
     RoleArn: str
     KmsKeyId: NotRequired[str]
+    AccessControlConfiguration: NotRequired[AccessControlConfigurationTypeDef]
     ModelRegistrationMode: NotRequired[ModelRegistrationModeType]
     WeeklyMaintenanceWindowStart: NotRequired[str]
     AccountDefaultStatus: NotRequired[AccountDefaultStatusType]
@@ -7771,6 +8554,14 @@ class ListAlgorithmsOutputTypeDef(TypedDict):
     AlgorithmSummaryList: list[AlgorithmSummaryTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
     NextToken: NotRequired[str]
+
+
+class UpdatePipelineVersionRequestTypeDef(TypedDict):
+    PipelineArn: str
+    PipelineVersionId: int
+    PipelineVersionDisplayName: NotRequired[str]
+    PipelineVersionDescription: NotRequired[str]
+    PipelineVersionAliasOperations: NotRequired[AliasOperationsTypeDef]
 
 
 class AppDetailsTypeDef(TypedDict):
@@ -8039,6 +8830,34 @@ class CanvasAppSettingsTypeDef(TypedDict):
     EmrServerlessSettings: NotRequired[EmrServerlessSettingsTypeDef]
 
 
+class DescribeCapacityReservationResponseTypeDef(TypedDict):
+    CapacityReservation: CapacityReservationDetailTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class ListCapacityReservationsRequestTypeDef(TypedDict):
+    MaxResults: NotRequired[int]
+    NextToken: NotRequired[str]
+    Filters: NotRequired[Sequence[CapacityReservationFilterTypeDef]]
+
+
+class CapacityReservationResourceAssociationTypeDef(TypedDict):
+    HyperPodClusters: NotRequired[CapacityReservationHyperPodClustersAssociationTypeDef]
+    Endpoints: NotRequired[CapacityReservationEndpointsAssociationTypeDef]
+
+
+class CapacityReservationInstanceUsageTypeDef(TypedDict):
+    AccountId: str
+    InUseInstanceCount: int
+    ResourcesUsage: list[CapacityReservationResourceUsageTypeDef]
+
+
+class ListCapacityReservationsResponseTypeDef(TypedDict):
+    CapacityReservationSummaries: list[CapacityReservationSummaryTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
+
+
 class InstanceGroupMetadataTypeDef(TypedDict):
     FailureMessage: NotRequired[str]
     AvailabilityZoneId: NotRequired[str]
@@ -8204,13 +9023,42 @@ class ClusterNodeSummaryTypeDef(TypedDict):
     ImageVersionStatus: NotRequired[ClusterImageVersionStatusType]
 
 
+class ClusterOperationScalingDetailsTypeDef(TypedDict):
+    InstanceGroupName: NotRequired[str]
+    Status: NotRequired[ClusterOperationStatusType]
+    Original: NotRequired[ClusterOperationScalingConfigurationTypeDef]
+    Desired: NotRequired[ClusterOperationScalingConfigurationTypeDef]
+
+
+class ListClusterOperationsResponseTypeDef(TypedDict):
+    ClusterOperationSummaries: list[ClusterOperationSummaryTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
+
+
 class ClusterPatchScheduleTypeDef(TypedDict):
     NextPatchDate: NotRequired[TimestampTypeDef]
+
+
+class GetModelMonitorExecutionRequestTypeDef(TypedDict):
+    ModelMonitorConfigNameOrArn: str
+    ScheduledAt: TimestampTypeDef
 
 
 class InferenceExperimentScheduleTypeDef(TypedDict):
     StartTime: NotRequired[TimestampTypeDef]
     EndTime: NotRequired[TimestampTypeDef]
+
+
+class LeaderboardEvaluationResultTypeDef(TypedDict):
+    CriterionName: str
+    Metrics: Mapping[str, float]
+    RecordedAt: TimestampTypeDef
+    Producer: NotRequired[LeaderboardCandidateProducerType]
+    SourceId: NotRequired[str]
+    SourceUrl: NotRequired[str]
+    References: NotRequired[Mapping[str, str]]
+    IngestedAt: NotRequired[TimestampTypeDef]
 
 
 class ListAIBenchmarkJobsRequestTypeDef(TypedDict):
@@ -8325,8 +9173,17 @@ class ListClusterEventsRequestTypeDef(TypedDict):
     SortBy: NotRequired[Literal["EventTime"]]
     SortOrder: NotRequired[SortOrderType]
     ResourceType: NotRequired[ClusterEventResourceTypeType]
+    OperationId: NotRequired[str]
     MaxResults: NotRequired[int]
     NextToken: NotRequired[str]
+
+
+class ListClusterExtensionsRequestTypeDef(TypedDict):
+    ClusterArn: str
+    MaxResults: NotRequired[int]
+    NextToken: NotRequired[str]
+    CreationTimeAfter: NotRequired[TimestampTypeDef]
+    CreationTimeBefore: NotRequired[TimestampTypeDef]
 
 
 class ListClusterNodesRequestTypeDef(TypedDict):
@@ -8339,6 +9196,22 @@ class ListClusterNodesRequestTypeDef(TypedDict):
     SortBy: NotRequired[ClusterSortByType]
     SortOrder: NotRequired[SortOrderType]
     IncludeNodeLogicalIds: NotRequired[bool]
+
+
+ListClusterOperationsRequestTypeDef = TypedDict(
+    "ListClusterOperationsRequestTypeDef",
+    {
+        "ClusterName": str,
+        "Status": NotRequired[ClusterOperationStatusType],
+        "Type": NotRequired[ClusterOperationTypeType],
+        "CreationTimeAfter": NotRequired[TimestampTypeDef],
+        "CreationTimeBefore": NotRequired[TimestampTypeDef],
+        "SortBy": NotRequired[Literal["CreationTime"]],
+        "SortOrder": NotRequired[SortOrderType],
+        "MaxResults": NotRequired[int],
+        "NextToken": NotRequired[str],
+    },
+)
 
 
 class ListClusterSchedulerConfigsRequestTypeDef(TypedDict):
@@ -8782,6 +9655,15 @@ class ListModelExplainabilityJobDefinitionsRequestTypeDef(TypedDict):
     CreationTimeAfter: NotRequired[TimestampTypeDef]
 
 
+class ListModelMonitorExecutionsRequestTypeDef(TypedDict):
+    ModelMonitorConfigNameOrArn: str
+    StatusEquals: NotRequired[ModelMonitorExecutionStatusType]
+    ScheduledAfter: NotRequired[TimestampTypeDef]
+    ScheduledBefore: NotRequired[TimestampTypeDef]
+    NextToken: NotRequired[str]
+    MaxResults: NotRequired[int]
+
+
 class ListModelPackageGroupsInputTypeDef(TypedDict):
     CreationTimeAfter: NotRequired[TimestampTypeDef]
     CreationTimeBefore: NotRequired[TimestampTypeDef]
@@ -8923,6 +9805,7 @@ class ListPipelineExecutionsRequestTypeDef(TypedDict):
     SortOrder: NotRequired[SortOrderType]
     NextToken: NotRequired[str]
     MaxResults: NotRequired[int]
+    PipelineVersionAlias: NotRequired[str]
 
 
 class ListPipelineVersionsRequestTypeDef(TypedDict):
@@ -8942,6 +9825,7 @@ class ListPipelinesRequestTypeDef(TypedDict):
     SortOrder: NotRequired[SortOrderType]
     NextToken: NotRequired[str]
     MaxResults: NotRequired[int]
+    ManagedBy: NotRequired[PipelineManagedByType]
 
 
 class ListProcessingJobsRequestTypeDef(TypedDict):
@@ -8965,6 +9849,7 @@ class ListProjectsInputTypeDef(TypedDict):
     NextToken: NotRequired[str]
     SortBy: NotRequired[ProjectSortByType]
     SortOrder: NotRequired[ProjectSortOrderType]
+    ProjectType: NotRequired[ProjectTypeType]
 
 
 class ListResourceCatalogsRequestTypeDef(TypedDict):
@@ -9103,6 +9988,10 @@ class ListClustersResponseTypeDef(TypedDict):
     ClusterSummaries: list[ClusterSummaryTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
     NextToken: NotRequired[str]
+
+
+class RepositoryConfigTypeDef(TypedDict):
+    CodeCommitConfig: NotRequired[CodeCommitConfigTypeDef]
 
 
 class CodeEditorAppImageConfigOutputTypeDef(TypedDict):
@@ -9297,8 +10186,18 @@ class UpdateDeviceFleetRequestTypeDef(TypedDict):
     EnableIotRoleAlias: NotRequired[bool]
 
 
+class DescribeResourceAssociationsRequestPaginateTypeDef(TypedDict):
+    SMCapacityReservationArn: str
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+
 class DescribeTrainingPlanExtensionHistoryRequestPaginateTypeDef(TypedDict):
     TrainingPlanArn: str
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+
+class GetCapacityReservationUsageRequestPaginateTypeDef(TypedDict):
+    SMCapacityReservationArn: str
     PaginationConfig: NotRequired[PaginatorConfigTypeDef]
 
 
@@ -9421,6 +10320,11 @@ class ListCandidatesForAutoMLJobRequestPaginateTypeDef(TypedDict):
     PaginationConfig: NotRequired[PaginatorConfigTypeDef]
 
 
+class ListCapacityReservationsRequestPaginateTypeDef(TypedDict):
+    Filters: NotRequired[Sequence[CapacityReservationFilterTypeDef]]
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+
 class ListClusterEventsRequestPaginateTypeDef(TypedDict):
     ClusterName: str
     InstanceGroupName: NotRequired[str]
@@ -9430,6 +10334,19 @@ class ListClusterEventsRequestPaginateTypeDef(TypedDict):
     SortBy: NotRequired[Literal["EventTime"]]
     SortOrder: NotRequired[SortOrderType]
     ResourceType: NotRequired[ClusterEventResourceTypeType]
+    OperationId: NotRequired[str]
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+
+class ListClusterExtensionVersionsRequestPaginateTypeDef(TypedDict):
+    ExtensionName: str
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+
+class ListClusterExtensionsRequestPaginateTypeDef(TypedDict):
+    ClusterArn: str
+    CreationTimeAfter: NotRequired[TimestampTypeDef]
+    CreationTimeBefore: NotRequired[TimestampTypeDef]
     PaginationConfig: NotRequired[PaginatorConfigTypeDef]
 
 
@@ -9442,6 +10359,21 @@ class ListClusterNodesRequestPaginateTypeDef(TypedDict):
     SortOrder: NotRequired[SortOrderType]
     IncludeNodeLogicalIds: NotRequired[bool]
     PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+
+ListClusterOperationsRequestPaginateTypeDef = TypedDict(
+    "ListClusterOperationsRequestPaginateTypeDef",
+    {
+        "ClusterName": str,
+        "Status": NotRequired[ClusterOperationStatusType],
+        "Type": NotRequired[ClusterOperationTypeType],
+        "CreationTimeAfter": NotRequired[TimestampTypeDef],
+        "CreationTimeBefore": NotRequired[TimestampTypeDef],
+        "SortBy": NotRequired[Literal["CreationTime"]],
+        "SortOrder": NotRequired[SortOrderType],
+        "PaginationConfig": NotRequired[PaginatorConfigTypeDef],
+    },
+)
 
 
 class ListClusterSchedulerConfigsRequestPaginateTypeDef(TypedDict):
@@ -9706,6 +10638,10 @@ class ListInferenceRecommendationsJobsRequestPaginateTypeDef(TypedDict):
     PaginationConfig: NotRequired[PaginatorConfigTypeDef]
 
 
+class ListInferenceRoutersInputPaginateTypeDef(TypedDict):
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+
 class ListJobSchemaVersionsRequestPaginateTypeDef(TypedDict):
     JobCategory: JobCategoryType
     PaginationConfig: NotRequired[PaginatorConfigTypeDef]
@@ -9743,6 +10679,10 @@ class ListLabelingJobsRequestPaginateTypeDef(TypedDict):
     SortBy: NotRequired[SortByType]
     SortOrder: NotRequired[SortOrderType]
     StatusEquals: NotRequired[LabelingJobStatusType]
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+
+class ListLeaderboardsRequestPaginateTypeDef(TypedDict):
     PaginationConfig: NotRequired[PaginatorConfigTypeDef]
 
 
@@ -9825,6 +10765,20 @@ class ListModelExplainabilityJobDefinitionsRequestPaginateTypeDef(TypedDict):
     NameContains: NotRequired[str]
     CreationTimeBefore: NotRequired[TimestampTypeDef]
     CreationTimeAfter: NotRequired[TimestampTypeDef]
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+
+class ListModelMonitorConfigsRequestPaginateTypeDef(TypedDict):
+    TargetType: ModelMonitorTargetTypeType
+    TargetName: str
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+
+class ListModelMonitorExecutionsRequestPaginateTypeDef(TypedDict):
+    ModelMonitorConfigNameOrArn: str
+    StatusEquals: NotRequired[ModelMonitorExecutionStatusType]
+    ScheduledAfter: NotRequired[TimestampTypeDef]
+    ScheduledBefore: NotRequired[TimestampTypeDef]
     PaginationConfig: NotRequired[PaginatorConfigTypeDef]
 
 
@@ -9972,6 +10926,7 @@ class ListPipelineExecutionsRequestPaginateTypeDef(TypedDict):
     CreatedBefore: NotRequired[TimestampTypeDef]
     SortBy: NotRequired[SortPipelineExecutionsByType]
     SortOrder: NotRequired[SortOrderType]
+    PipelineVersionAlias: NotRequired[str]
     PaginationConfig: NotRequired[PaginatorConfigTypeDef]
 
 
@@ -9994,6 +10949,7 @@ class ListPipelinesRequestPaginateTypeDef(TypedDict):
     CreatedBefore: NotRequired[TimestampTypeDef]
     SortBy: NotRequired[SortPipelinesByType]
     SortOrder: NotRequired[SortOrderType]
+    ManagedBy: NotRequired[PipelineManagedByType]
     PaginationConfig: NotRequired[PaginatorConfigTypeDef]
 
 
@@ -10006,6 +10962,16 @@ class ListProcessingJobsRequestPaginateTypeDef(TypedDict):
     StatusEquals: NotRequired[ProcessingJobStatusType]
     SortBy: NotRequired[SortByType]
     SortOrder: NotRequired[SortOrderType]
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+
+class ListProjectsInputPaginateTypeDef(TypedDict):
+    CreationTimeAfter: NotRequired[TimestampTypeDef]
+    CreationTimeBefore: NotRequired[TimestampTypeDef]
+    NameContains: NotRequired[str]
+    SortBy: NotRequired[ProjectSortByType]
+    SortOrder: NotRequired[ProjectSortOrderType]
+    ProjectType: NotRequired[ProjectTypeType]
     PaginationConfig: NotRequired[PaginatorConfigTypeDef]
 
 
@@ -10171,20 +11137,6 @@ class CreateHubRequestTypeDef(TypedDict):
     HubSearchKeywords: NotRequired[Sequence[str]]
     S3StorageConfig: NotRequired[HubS3StorageConfigTypeDef]
     Tags: NotRequired[Sequence[TagTypeDef]]
-
-
-class DescribeHubResponseTypeDef(TypedDict):
-    HubName: str
-    HubArn: str
-    HubDisplayName: str
-    HubDescription: str
-    HubSearchKeywords: list[str]
-    S3StorageConfig: HubS3StorageConfigTypeDef
-    HubStatus: HubStatusType
-    FailureReason: str
-    CreationTime: datetime
-    LastModifiedTime: datetime
-    ResponseMetadata: ResponseMetadataTypeDef
 
 
 class CreateHumanTaskUiRequestTypeDef(TypedDict):
@@ -10354,6 +11306,7 @@ class CreatePipelineRequestTypeDef(TypedDict):
     PipelineDescription: NotRequired[str]
     Tags: NotRequired[Sequence[TagTypeDef]]
     ParallelismConfiguration: NotRequired[ParallelismConfigurationTypeDef]
+    PipelineVersionAliases: NotRequired[Sequence[str]]
 
 
 class UpdatePipelineRequestTypeDef(TypedDict):
@@ -10364,6 +11317,7 @@ class UpdatePipelineRequestTypeDef(TypedDict):
     PipelineDescription: NotRequired[str]
     RoleArn: NotRequired[str]
     ParallelismConfiguration: NotRequired[ParallelismConfigurationTypeDef]
+    PipelineVersionAliases: NotRequired[Sequence[str]]
 
 
 class CreateTrialComponentRequestTypeDef(TypedDict):
@@ -10622,54 +11576,6 @@ class UpdateFeatureMetadataRequestTypeDef(TypedDict):
     ParameterRemovals: NotRequired[Sequence[str]]
 
 
-class DescribeHubContentResponseTypeDef(TypedDict):
-    HubContentName: str
-    HubContentArn: str
-    HubContentVersion: str
-    HubContentType: HubContentTypeType
-    DocumentSchemaVersion: str
-    HubName: str
-    HubArn: str
-    HubContentDisplayName: str
-    HubContentDescription: str
-    HubContentMarkdown: str
-    HubContentDocument: str
-    SageMakerPublicHubContentArn: str
-    ReferenceMinVersion: str
-    SupportStatus: HubContentSupportStatusType
-    HubContentSearchKeywords: list[str]
-    HubContentDependencies: list[HubContentDependencyTypeDef]
-    HubContentStatus: HubContentStatusType
-    FailureReason: str
-    CreationTime: datetime
-    LastModifiedTime: datetime
-    ResponseMetadata: ResponseMetadataTypeDef
-
-
-class HubContentTypeDef(TypedDict):
-    HubContentName: str
-    HubContentArn: str
-    HubContentVersion: str
-    HubContentType: HubContentTypeType
-    DocumentSchemaVersion: str
-    HubName: str
-    HubArn: str
-    HubContentStatus: HubContentStatusType
-    CreationTime: datetime
-    HubContentDisplayName: NotRequired[str]
-    HubContentDescription: NotRequired[str]
-    HubContentMarkdown: NotRequired[str]
-    HubContentDocument: NotRequired[str]
-    SageMakerPublicHubContentArn: NotRequired[str]
-    ReferenceMinVersion: NotRequired[str]
-    SupportStatus: NotRequired[HubContentSupportStatusType]
-    HubContentSearchKeywords: NotRequired[list[str]]
-    HubContentDependencies: NotRequired[list[HubContentDependencyTypeDef]]
-    FailureReason: NotRequired[str]
-    LastModifiedTime: NotRequired[datetime]
-    Tags: NotRequired[list[TagTypeDef]]
-
-
 class DescribeHumanTaskUiResponseTypeDef(TypedDict):
     HumanTaskUiArn: str
     HumanTaskUiName: str
@@ -10756,6 +11662,7 @@ class DescribeReservedCapacityResponseTypeDef(TypedDict):
     ReservedCapacityType: ReservedCapacityTypeType
     Status: ReservedCapacityStatusType
     AvailabilityZone: str
+    AvailabilityZoneId: str
     DurationHours: int
     DurationMinutes: int
     StartTime: datetime
@@ -10802,6 +11709,25 @@ class ExtendTrainingPlanResponseTypeDef(TypedDict):
     ResponseMetadata: ResponseMetadataTypeDef
 
 
+class TrainingPlanSummaryTypeDef(TypedDict):
+    TrainingPlanArn: str
+    TrainingPlanName: str
+    Status: TrainingPlanStatusType
+    StatusMessage: NotRequired[str]
+    DurationHours: NotRequired[int]
+    DurationMinutes: NotRequired[int]
+    StartTime: NotRequired[datetime]
+    EndTime: NotRequired[datetime]
+    UpfrontFee: NotRequired[str]
+    CurrencyCode: NotRequired[str]
+    TotalInstanceCount: NotRequired[int]
+    AvailableInstanceCount: NotRequired[int]
+    InUseInstanceCount: NotRequired[int]
+    TotalUltraServerCount: NotRequired[int]
+    TargetResources: NotRequired[list[SageMakerResourceNameType]]
+    ReservedCapacitySummaries: NotRequired[list[ReservedCapacitySummaryTypeDef]]
+
+
 class DescribeTrainingPlanResponseTypeDef(TypedDict):
     TrainingPlanArn: str
     TrainingPlanName: str
@@ -10820,27 +11746,17 @@ class DescribeTrainingPlanResponseTypeDef(TypedDict):
     AvailableSpareInstanceCount: int
     TotalUltraServerCount: int
     TargetResources: list[SageMakerResourceNameType]
+    ResourceAssociations: list[ResourceAssociationTypeDef]
     ReservedCapacitySummaries: list[ReservedCapacitySummaryTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
 
 
-class TrainingPlanSummaryTypeDef(TypedDict):
+class UpdateTrainingPlanResponseTypeDef(TypedDict):
     TrainingPlanArn: str
-    TrainingPlanName: str
     Status: TrainingPlanStatusType
-    StatusMessage: NotRequired[str]
-    DurationHours: NotRequired[int]
-    DurationMinutes: NotRequired[int]
-    StartTime: NotRequired[datetime]
-    EndTime: NotRequired[datetime]
-    UpfrontFee: NotRequired[str]
-    CurrencyCode: NotRequired[str]
-    TotalInstanceCount: NotRequired[int]
-    AvailableInstanceCount: NotRequired[int]
-    InUseInstanceCount: NotRequired[int]
-    TotalUltraServerCount: NotRequired[int]
-    TargetResources: NotRequired[list[SageMakerResourceNameType]]
-    ReservedCapacitySummaries: NotRequired[list[ReservedCapacitySummaryTypeDef]]
+    TargetResources: list[SageMakerResourceNameType]
+    ResourceAssociations: list[ResourceAssociationTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
 
 
 class TrialSummaryTypeDef(TypedDict):
@@ -10987,6 +11903,28 @@ class ModelConfigurationTypeDef(TypedDict):
     CompilationJobName: NotRequired[str]
 
 
+class EvalCriteriaConfigTypeDef(TypedDict):
+    EvalCriteriaArn: str
+    Sampling: ModelMonitorSamplingTypeDef
+    EvalCriteriaVersion: NotRequired[str]
+
+
+class ExtensionHealthTypeDef(TypedDict):
+    Issues: list[ExtensionHealthIssueTypeDef]
+
+
+class ListClusterExtensionsResponseTypeDef(TypedDict):
+    Extensions: list[ExtensionSummaryTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
+
+
+class ListClusterExtensionVersionsResponseTypeDef(TypedDict):
+    ExtensionVersions: list[ExtensionVersionSummaryTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
+
+
 class NestedFiltersTypeDef(TypedDict):
     NestedPropertyName: str
     Filters: Sequence[FilterTypeDef]
@@ -11025,6 +11963,42 @@ class ForEachStepMetadataTypeDef(TypedDict):
     Selector: NotRequired[ForEachSelectorResultTypeDef]
 
 
+GetLeaderboardResponseTypeDef = TypedDict(
+    "GetLeaderboardResponseTypeDef",
+    {
+        "Arn": str,
+        "Name": str,
+        "Type": Literal["CUSTOMER_MODEL"],
+        "Description": str,
+        "RequiredMetrics": list[LeaderboardRequiredMetricOutputTypeDef],
+        "Tags": list[TagTypeDef],
+        "CreationTime": datetime,
+        "ResponseMetadata": ResponseMetadataTypeDef,
+    },
+)
+
+
+class GetModelMonitorExecutionResponseTypeDef(TypedDict):
+    ModelMonitorConfigArn: str
+    ModelMonitorConfigName: str
+    ConfigVersion: int
+    ScheduledAt: datetime
+    StartedAt: datetime
+    EndedAt: datetime
+    Status: ModelMonitorExecutionStatusType
+    FailureReason: str
+    ReasonCode: ModelMonitorExecutionReasonCodeType
+    TracesRead: int
+    TracesSampled: int
+    ScorerCount: int
+    ScorerInvocationsRun: int
+    ScorerInvocationsSucceeded: int
+    ScorerInvocationsFailed: int
+    PerScorer: list[ModelMonitorScorerStatTypeDef]
+    EvalCriteriaVersion: str
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
 class GetScalingConfigurationRecommendationRequestTypeDef(TypedDict):
     InferenceRecommendationsJobName: str
     RecommendationId: NotRequired[str]
@@ -11043,12 +12017,53 @@ class UpdateCodeRepositoryInputTypeDef(TypedDict):
     GitConfig: NotRequired[GitConfigForUpdateTypeDef]
 
 
+class ListGlobalInferenceGatewaysRequestPaginateTypeDef(TypedDict):
+    Filters: NotRequired[Sequence[GlobalInferenceGatewayFilterTypeDef]]
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+
+class ListGlobalInferenceGatewaysRequestTypeDef(TypedDict):
+    Filters: NotRequired[Sequence[GlobalInferenceGatewayFilterTypeDef]]
+    NextToken: NotRequired[str]
+    MaxResults: NotRequired[int]
+
+
+class ListInferenceGatewaysRequestPaginateTypeDef(TypedDict):
+    Identifier: str
+    Filters: NotRequired[Sequence[GlobalInferenceGatewayMemberFilterTypeDef]]
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+
+class ListInferenceGatewaysRequestTypeDef(TypedDict):
+    Identifier: str
+    Filters: NotRequired[Sequence[GlobalInferenceGatewayMemberFilterTypeDef]]
+    NextToken: NotRequired[str]
+    MaxResults: NotRequired[int]
+
+
+class ListInferenceGatewaysResponseTypeDef(TypedDict):
+    InferenceGatewaySummaries: list[GlobalInferenceGatewayMemberSummaryTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
+
+
+class GlobalInferenceGatewayRoutingTypeDef(TypedDict):
+    Weights: GlobalInferenceGatewayRoutingWeightsTypeDef
+
+
+class ListGlobalInferenceGatewaysResponseTypeDef(TypedDict):
+    GlobalInferenceGatewaySummaries: list[GlobalInferenceGatewaySummaryTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
+
+
 class StudioWebPortalSettingsOutputTypeDef(TypedDict):
     HiddenMlTools: NotRequired[list[MlToolsType]]
     HiddenAppTypes: NotRequired[list[AppTypeType]]
     HiddenInstanceTypes: NotRequired[list[AppInstanceTypeType]]
     HiddenSageMakerImageVersionAliases: NotRequired[list[HiddenSageMakerImageOutputTypeDef]]
     ExecutionRoleSessionNameMode: NotRequired[ExecutionRoleSessionNameModeType]
+    HiddenSpaceFeatures: NotRequired[list[SpaceFeatureType]]
 
 
 class StudioWebPortalSettingsTypeDef(TypedDict):
@@ -11057,6 +12072,7 @@ class StudioWebPortalSettingsTypeDef(TypedDict):
     HiddenInstanceTypes: NotRequired[Sequence[AppInstanceTypeType]]
     HiddenSageMakerImageVersionAliases: NotRequired[Sequence[HiddenSageMakerImageTypeDef]]
     ExecutionRoleSessionNameMode: NotRequired[ExecutionRoleSessionNameModeType]
+    HiddenSpaceFeatures: NotRequired[Sequence[SpaceFeatureType]]
 
 
 class ListHubContentVersionsResponseTypeDef(TypedDict):
@@ -11190,9 +12206,15 @@ class ListInferenceRecommendationsJobsResponseTypeDef(TypedDict):
     NextToken: NotRequired[str]
 
 
-class StartClusterHealthCheckRequestTypeDef(TypedDict):
-    ClusterName: str
-    DeepHealthCheckConfigurations: Sequence[InstanceGroupHealthCheckConfigurationTypeDef]
+class ListInferenceRoutersOutputTypeDef(TypedDict):
+    InferenceRouters: list[InferenceRouterSummaryTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
+
+
+InstanceGroupHealthCheckConfigurationUnionTypeDef = Union[
+    InstanceGroupHealthCheckConfigurationTypeDef, InstanceGroupHealthCheckConfigurationOutputTypeDef
+]
 
 
 class InstancePlacementConfigOutputTypeDef(TypedDict):
@@ -11267,6 +12289,52 @@ class LabelingJobDataSourceTypeDef(TypedDict):
     SnsDataSource: NotRequired[LabelingJobSnsDataSourceTypeDef]
 
 
+class LeaderboardCustomerModelConfigOutputTypeDef(TypedDict):
+    ModelRef: str
+    EvalCriteriaArn: str
+    DatasetArn: NotRequired[str]
+    PromptTemplateArn: NotRequired[str]
+    Dimensions: NotRequired[list[LeaderboardCandidateDimensionTypeDef]]
+
+
+class LeaderboardCustomerModelConfigTypeDef(TypedDict):
+    ModelRef: str
+    EvalCriteriaArn: str
+    DatasetArn: NotRequired[str]
+    PromptTemplateArn: NotRequired[str]
+    Dimensions: NotRequired[Sequence[LeaderboardCandidateDimensionTypeDef]]
+
+
+LeaderboardRequiredMetricUnionTypeDef = Union[
+    LeaderboardRequiredMetricTypeDef, LeaderboardRequiredMetricOutputTypeDef
+]
+
+
+class ListCandidatesRequestPaginateTypeDef(TypedDict):
+    LeaderboardArn: str
+    Filters: NotRequired[LeaderboardCandidateFiltersTypeDef]
+    SortBy: NotRequired[LeaderboardSortByType]
+    SortMetric: NotRequired[LeaderboardSortMetricTypeDef]
+    SortOrder: NotRequired[LeaderboardSortOrderType]
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+
+class ListCandidatesRequestTypeDef(TypedDict):
+    LeaderboardArn: str
+    Filters: NotRequired[LeaderboardCandidateFiltersTypeDef]
+    SortBy: NotRequired[LeaderboardSortByType]
+    SortMetric: NotRequired[LeaderboardSortMetricTypeDef]
+    SortOrder: NotRequired[LeaderboardSortOrderType]
+    MaxResults: NotRequired[int]
+    NextToken: NotRequired[str]
+
+
+class ListLeaderboardsResponseTypeDef(TypedDict):
+    Items: list[LeaderboardSummaryTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
+
+
 class ListLineageGroupsResponseTypeDef(TypedDict):
     LineageGroupSummaries: list[LineageGroupSummaryTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
@@ -11329,6 +12397,12 @@ class ListModelCardsResponseTypeDef(TypedDict):
 
 class ListModelMetadataResponseTypeDef(TypedDict):
     ModelMetadataSummaries: list[ModelMetadataSummaryTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
+
+
+class ListModelMonitorExecutionsResponseTypeDef(TypedDict):
+    ModelMonitorExecutionSummaries: list[ModelMonitorExecutionSummaryTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
     NextToken: NotRequired[str]
 
@@ -11565,6 +12639,14 @@ class ModelMetadataSearchExpressionTypeDef(TypedDict):
     Filters: NotRequired[Sequence[ModelMetadataFilterTypeDef]]
 
 
+class ModelMonitorConfigSummaryTypeDef(TypedDict):
+    ModelMonitorConfigArn: str
+    ModelMonitorConfigName: str
+    Status: ModelMonitorConfigStatusType
+    Target: ModelMonitorTargetTypeDef
+    CreatedAt: datetime
+
+
 class ModelPackageStatusDetailsTypeDef(TypedDict):
     ValidationStatuses: list[ModelPackageStatusItemTypeDef]
     ImageScanStatuses: NotRequired[list[ModelPackageStatusItemTypeDef]]
@@ -11604,6 +12686,24 @@ class MonitoringDatasetFormatTypeDef(TypedDict):
 
 class MonitoringOutputTypeDef(TypedDict):
     S3Output: MonitoringS3OutputTypeDef
+
+
+class MonitoringSourceOutputTypeDef(TypedDict):
+    SageMakerEndpoint: NotRequired[SageMakerEndpointSourceTypeDef]
+    BedrockModel: NotRequired[BedrockModelSourceOutputTypeDef]
+
+
+class MonitoringSourceTypeDef(TypedDict):
+    SageMakerEndpoint: NotRequired[SageMakerEndpointSourceTypeDef]
+    BedrockModel: NotRequired[BedrockModelSourceTypeDef]
+
+
+class MoveClusterNodesResponseTypeDef(TypedDict):
+    Successful: list[str]
+    Failed: list[MoveClusterNodesErrorTypeDef]
+    SuccessfulNodeLogicalIds: list[str]
+    FailedNodeLogicalIds: list[MoveClusterNodeLogicalIdsErrorTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
 
 
 NeoVpcConfigUnionTypeDef = Union[NeoVpcConfigTypeDef, NeoVpcConfigOutputTypeDef]
@@ -11755,13 +12855,6 @@ class PublicWorkforceTaskPriceTypeDef(TypedDict):
     AmountInUsd: NotRequired[USDTypeDef]
 
 
-class QueryLineageResponseTypeDef(TypedDict):
-    Vertices: list[VertexTypeDef]
-    Edges: list[EdgeTypeDef]
-    ResponseMetadata: ResponseMetadataTypeDef
-    NextToken: NotRequired[str]
-
-
 class RecommendationJobOutputConfigTypeDef(TypedDict):
     KmsKeyId: NotRequired[str]
     CompiledOutputConfig: NotRequired[RecommendationJobCompiledOutputConfigTypeDef]
@@ -11809,6 +12902,7 @@ class RenderUiTemplateResponseTypeDef(TypedDict):
 class TrainingPlanOfferingTypeDef(TypedDict):
     TrainingPlanOfferingId: str
     TargetResources: list[SageMakerResourceNameType]
+    EligibleResources: NotRequired[list[SageMakerResourceNameType]]
     RequestedStartTimeAfter: NotRequired[datetime]
     RequestedEndTimeBefore: NotRequired[datetime]
     DurationHours: NotRequired[int]
@@ -11816,6 +12910,13 @@ class TrainingPlanOfferingTypeDef(TypedDict):
     UpfrontFee: NotRequired[str]
     CurrencyCode: NotRequired[str]
     ReservedCapacityOfferings: NotRequired[list[ReservedCapacityOfferingTypeDef]]
+
+
+class RoutingTargetAsyncInferenceOutputConfigTypeDef(TypedDict):
+    S3OutputPath: str
+    S3FailurePath: str
+    KmsKeyId: NotRequired[str]
+    NotificationConfig: NotRequired[RoutingTargetAsyncInferenceNotificationConfigTypeDef]
 
 
 class SelectiveExecutionConfigOutputTypeDef(TypedDict):
@@ -11868,6 +12969,17 @@ class TrainingSessionOutputConfigTypeDef(TypedDict):
 
 class TransformDataSourceTypeDef(TypedDict):
     S3DataSource: TransformS3DataSourceTypeDef
+
+
+VertexTypeDef = TypedDict(
+    "VertexTypeDef",
+    {
+        "Arn": NotRequired[str],
+        "Type": NotRequired[str],
+        "LineageType": NotRequired[LineageTypeType],
+        "Source": NotRequired[VertexSourceTypeDef],
+    },
+)
 
 
 class WorkforceTypeDef(TypedDict):
@@ -12178,6 +13290,24 @@ class AutoMLCandidateTypeDef(TypedDict):
     ]
 
 
+class DescribeResourceAssociationsResponseTypeDef(TypedDict):
+    SMCapacityReservationArn: str
+    SMCapacityReservationId: str
+    ResourceAssociations: list[CapacityReservationResourceAssociationTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
+
+
+class GetCapacityReservationUsageResponseTypeDef(TypedDict):
+    SMCapacityReservationId: str
+    TotalInstanceCount: int
+    AvailableInstanceCount: int
+    LastRefreshTime: datetime
+    InstanceUsageSet: list[CapacityReservationInstanceUsageTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
+
+
 class DeploymentConfigurationOutputTypeDef(TypedDict):
     RollingUpdatePolicy: NotRequired[RollingDeploymentPolicyTypeDef]
     WaitIntervalInSeconds: NotRequired[int]
@@ -12285,8 +13415,24 @@ class ListClusterNodesResponseTypeDef(TypedDict):
     NextToken: NotRequired[str]
 
 
+DescribeClusterOperationResponseTypeDef = TypedDict(
+    "DescribeClusterOperationResponseTypeDef",
+    {
+        "OperationId": str,
+        "ClusterArn": str,
+        "Type": ClusterOperationTypeType,
+        "Status": ClusterOperationStatusType,
+        "CreationTime": datetime,
+        "ScalingDetails": list[ClusterOperationScalingDetailsTypeDef],
+        "DeepHealthCheckDetails": list[InstanceGroupHealthCheckConfigurationOutputTypeDef],
+        "ResponseMetadata": ResponseMetadataTypeDef,
+    },
+)
 InferenceExperimentScheduleUnionTypeDef = Union[
     InferenceExperimentScheduleTypeDef, InferenceExperimentScheduleOutputTypeDef
+]
+LeaderboardEvaluationResultUnionTypeDef = Union[
+    LeaderboardEvaluationResultTypeDef, LeaderboardEvaluationResultOutputTypeDef
 ]
 
 
@@ -12294,6 +13440,7 @@ class QueryLineageRequestTypeDef(TypedDict):
     StartArns: NotRequired[Sequence[str]]
     Direction: NotRequired[DirectionType]
     IncludeEdges: NotRequired[bool]
+    IncludeSource: NotRequired[bool]
     Filters: NotRequired[QueryFiltersTypeDef]
     MaxDepth: NotRequired[int]
     MaxResults: NotRequired[int]
@@ -12306,6 +13453,18 @@ class ClusterRestrictedInstanceGroupsConfigOutputTypeDef(TypedDict):
 
 class ClusterRestrictedInstanceGroupsConfigTypeDef(TypedDict):
     SharedEnvironmentConfig: ClusterSharedEnvironmentConfigTypeDef
+
+
+class ProjectConfigDetailsTypeDef(TypedDict):
+    RepositoryConfig: NotRequired[RepositoryConfigTypeDef]
+    RepositoryUrl: NotRequired[str]
+    LeaderboardArn: NotRequired[str]
+    StatusMessage: NotRequired[str]
+
+
+class ProjectConfigTypeDef(TypedDict):
+    RepositoryConfig: NotRequired[RepositoryConfigTypeDef]
+    LeaderboardArn: NotRequired[str]
 
 
 CodeEditorAppImageConfigUnionTypeDef = Union[
@@ -12482,6 +13641,23 @@ class RecommendationJobInferenceBenchmarkTypeDef(TypedDict):
     InvocationStartTime: NotRequired[datetime]
 
 
+class EvaluationConfigOutputTypeDef(TypedDict):
+    EvalCriteria: NotRequired[EvalCriteriaConfigTypeDef]
+    EvalCriteriaList: NotRequired[list[EvalCriteriaConfigTypeDef]]
+
+
+class EvaluationConfigTypeDef(TypedDict):
+    EvalCriteria: NotRequired[EvalCriteriaConfigTypeDef]
+    EvalCriteriaList: NotRequired[Sequence[EvalCriteriaConfigTypeDef]]
+
+
+class DescribeClusterExtensionResponseTypeDef(TypedDict):
+    ExtensionDetails: ExtensionDetailsTypeDef
+    NodeSummary: ExtensionNodeSummaryTypeDef
+    Health: ExtensionHealthTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
 class SearchExpressionPaginatorTypeDef(TypedDict):
     Filters: NotRequired[Sequence[FilterTypeDef]]
     NestedFilters: NotRequired[Sequence[NestedFiltersTypeDef]]
@@ -12530,6 +13706,55 @@ class PipelineExecutionStepMetadataTypeDef(TypedDict):
     Athena: NotRequired[AthenaStepMetadataTypeDef]
     Cleanup: NotRequired[CleanupStepMetadataTypeDef]
     ForEach: NotRequired[ForEachStepMetadataTypeDef]
+    HubContent: NotRequired[HubContentStepMetadataTypeDef]
+
+
+class CreateGlobalInferenceGatewayRequestTypeDef(TypedDict):
+    Name: str
+    ExecutionRoleArn: str
+    Gateways: Sequence[GlobalInferenceGatewayMemberTypeDef]
+    Routing: NotRequired[GlobalInferenceGatewayRoutingTypeDef]
+    ClientToken: NotRequired[str]
+    Tags: NotRequired[Sequence[TagTypeDef]]
+
+
+class CreateGlobalInferenceGatewayResponseTypeDef(TypedDict):
+    Arn: str
+    Id: str
+    Name: str
+    Status: GlobalInferenceGatewayStatusType
+    ExecutionRoleArn: str
+    Routing: GlobalInferenceGatewayRoutingTypeDef
+    Gateways: list[GlobalInferenceGatewayMemberTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class DescribeGlobalInferenceGatewayResponseTypeDef(TypedDict):
+    Arn: str
+    Id: str
+    Name: str
+    ExecutionRoleArn: str
+    Status: GlobalInferenceGatewayStatusType
+    EndpointUrl: str
+    VpcEndpointServiceName: str
+    Routing: GlobalInferenceGatewayRoutingTypeDef
+    CreationTime: datetime
+    FailureReason: str
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class UpdateGlobalInferenceGatewayRequestTypeDef(TypedDict):
+    Identifier: str
+    Routing: GlobalInferenceGatewayRoutingTypeDef
+
+
+class UpdateGlobalInferenceGatewayResponseTypeDef(TypedDict):
+    Arn: str
+    Id: str
+    Name: str
+    Status: GlobalInferenceGatewayStatusType
+    Routing: GlobalInferenceGatewayRoutingTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
 
 
 HyperParameterTuningResourceConfigUnionTypeDef = Union[
@@ -12621,6 +13846,48 @@ class DescribeExperimentResponseTypeDef(TypedDict):
     ResponseMetadata: ResponseMetadataTypeDef
 
 
+class DescribeHubContentResponseTypeDef(TypedDict):
+    HubContentName: str
+    HubContentArn: str
+    HubContentVersion: str
+    HubContentType: HubContentTypeType
+    DocumentSchemaVersion: str
+    HubName: str
+    HubArn: str
+    HubContentDisplayName: str
+    HubContentDescription: str
+    HubContentMarkdown: str
+    HubContentDocument: str
+    SageMakerPublicHubContentArn: str
+    ReferenceMinVersion: str
+    SupportStatus: HubContentSupportStatusType
+    HubContentSearchKeywords: list[str]
+    HubContentDependencies: list[HubContentDependencyTypeDef]
+    HubContentStatus: HubContentStatusType
+    FailureReason: str
+    CreationTime: datetime
+    LastModifiedTime: datetime
+    CreatedBy: UserContextTypeDef
+    LastModifiedBy: UserContextTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class DescribeHubResponseTypeDef(TypedDict):
+    HubName: str
+    HubArn: str
+    HubDisplayName: str
+    HubDescription: str
+    HubSearchKeywords: list[str]
+    S3StorageConfig: HubS3StorageConfigTypeDef
+    HubStatus: HubStatusType
+    FailureReason: str
+    CreationTime: datetime
+    LastModifiedTime: datetime
+    CreatedBy: UserContextTypeDef
+    LastModifiedBy: UserContextTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
 class DescribeLineageGroupResponseTypeDef(TypedDict):
     LineageGroupName: str
     LineageGroupArn: str
@@ -12640,6 +13907,7 @@ class DescribeMlflowAppResponseTypeDef(TypedDict):
     MlflowVersion: str
     RoleArn: str
     KmsKeyId: str
+    AccessControlConfiguration: AccessControlConfigurationTypeDef
     Status: MlflowAppStatusType
     ModelRegistrationMode: ModelRegistrationModeType
     AccountDefaultStatus: AccountDefaultStatusType
@@ -12717,6 +13985,7 @@ class DescribePipelineResponseTypeDef(TypedDict):
     ParallelismConfiguration: ParallelismConfigurationTypeDef
     PipelineVersionDisplayName: str
     PipelineVersionDescription: str
+    PipelineVersionAliases: list[str]
     ResponseMetadata: ResponseMetadataTypeDef
 
 
@@ -12765,6 +14034,32 @@ class ExperimentTypeDef(TypedDict):
     CreationTime: NotRequired[datetime]
     CreatedBy: NotRequired[UserContextTypeDef]
     LastModifiedTime: NotRequired[datetime]
+    LastModifiedBy: NotRequired[UserContextTypeDef]
+    Tags: NotRequired[list[TagTypeDef]]
+
+
+class HubContentTypeDef(TypedDict):
+    HubContentName: str
+    HubContentArn: str
+    HubContentVersion: str
+    HubContentType: HubContentTypeType
+    DocumentSchemaVersion: str
+    HubName: str
+    HubArn: str
+    HubContentStatus: HubContentStatusType
+    CreationTime: datetime
+    HubContentDisplayName: NotRequired[str]
+    HubContentDescription: NotRequired[str]
+    HubContentMarkdown: NotRequired[str]
+    HubContentDocument: NotRequired[str]
+    SageMakerPublicHubContentArn: NotRequired[str]
+    ReferenceMinVersion: NotRequired[str]
+    SupportStatus: NotRequired[HubContentSupportStatusType]
+    HubContentSearchKeywords: NotRequired[list[str]]
+    HubContentDependencies: NotRequired[list[HubContentDependencyTypeDef]]
+    FailureReason: NotRequired[str]
+    LastModifiedTime: NotRequired[datetime]
+    CreatedBy: NotRequired[UserContextTypeDef]
     LastModifiedBy: NotRequired[UserContextTypeDef]
     Tags: NotRequired[list[TagTypeDef]]
 
@@ -12839,6 +14134,7 @@ class PipelineVersionTypeDef(TypedDict):
     LastExecutedPipelineExecutionArn: NotRequired[str]
     LastExecutedPipelineExecutionDisplayName: NotRequired[str]
     LastExecutedPipelineExecutionStatus: NotRequired[PipelineExecutionStatusType]
+    PipelineVersionAliases: NotRequired[list[str]]
 
 
 class TrialComponentSimpleSummaryTypeDef(TypedDict):
@@ -12875,6 +14171,11 @@ class InferenceComponentDeploymentConfigOutputTypeDef(TypedDict):
 class InferenceComponentDeploymentConfigTypeDef(TypedDict):
     RollingUpdatePolicy: InferenceComponentRollingUpdatePolicyTypeDef
     AutoRollbackConfiguration: NotRequired[AutoRollbackConfigTypeDef]
+
+
+class StartClusterHealthCheckRequestTypeDef(TypedDict):
+    ClusterName: str
+    DeepHealthCheckConfigurations: Sequence[InstanceGroupHealthCheckConfigurationUnionTypeDef]
 
 
 class ResourceConfigOutputTypeDef(TypedDict):
@@ -12973,6 +14274,27 @@ class LabelingJobInputConfigTypeDef(TypedDict):
     DataAttributes: NotRequired[LabelingJobDataAttributesTypeDef]
 
 
+class LeaderboardCandidateConfigOutputTypeDef(TypedDict):
+    CustomerModelConfig: NotRequired[LeaderboardCustomerModelConfigOutputTypeDef]
+
+
+class LeaderboardCandidateConfigTypeDef(TypedDict):
+    CustomerModelConfig: NotRequired[LeaderboardCustomerModelConfigTypeDef]
+
+
+CreateLeaderboardRequestTypeDef = TypedDict(
+    "CreateLeaderboardRequestTypeDef",
+    {
+        "Name": str,
+        "Type": Literal["CUSTOMER_MODEL"],
+        "Description": NotRequired[str],
+        "RequiredMetrics": NotRequired[Sequence[LeaderboardRequiredMetricUnionTypeDef]],
+        "ClientToken": NotRequired[str],
+        "Tags": NotRequired[Sequence[TagTypeDef]],
+    },
+)
+
+
 class TargetTrackingScalingPolicyConfigurationTypeDef(TypedDict):
     MetricSpecification: NotRequired[MetricSpecificationTypeDef]
     TargetValue: NotRequired[float]
@@ -13035,6 +14357,12 @@ class ListModelMetadataRequestTypeDef(TypedDict):
     MaxResults: NotRequired[int]
 
 
+class ListModelMonitorConfigsResponseTypeDef(TypedDict):
+    ModelMonitorConfigSummaries: list[ModelMonitorConfigSummaryTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
+
+
 class OptimizationConfigOutputTypeDef(TypedDict):
     ModelQuantizationConfig: NotRequired[ModelQuantizationConfigOutputTypeDef]
     ModelCompilationConfig: NotRequired[ModelCompilationConfigOutputTypeDef]
@@ -13093,6 +14421,9 @@ class MonitoringOutputConfigOutputTypeDef(TypedDict):
 class MonitoringOutputConfigTypeDef(TypedDict):
     MonitoringOutputs: Sequence[MonitoringOutputTypeDef]
     KmsKeyId: NotRequired[str]
+
+
+MonitoringSourceUnionTypeDef = Union[MonitoringSourceTypeDef, MonitoringSourceOutputTypeDef]
 
 
 class MemberDefinitionTypeDef(TypedDict):
@@ -13221,6 +14552,7 @@ class PendingProductionVariantSummaryTypeDef(TypedDict):
     DesiredServerlessConfig: NotRequired[ProductionVariantServerlessConfigTypeDef]
     ManagedInstanceScaling: NotRequired[ProductionVariantManagedInstanceScalingTypeDef]
     RoutingConfig: NotRequired[ProductionVariantRoutingConfigTypeDef]
+    AcceleratorPartitionLayouts: NotRequired[list[AcceleratorPartitionLayoutOutputTypeDef]]
 
 
 class ProductionVariantOutputTypeDef(TypedDict):
@@ -13242,6 +14574,7 @@ class ProductionVariantOutputTypeDef(TypedDict):
     RoutingConfig: NotRequired[ProductionVariantRoutingConfigTypeDef]
     InferenceAmiVersion: NotRequired[ProductionVariantInferenceAmiVersionType]
     CapacityReservationConfig: NotRequired[ProductionVariantCapacityReservationConfigTypeDef]
+    AcceleratorPartitionLayouts: NotRequired[list[AcceleratorPartitionLayoutOutputTypeDef]]
 
 
 class ProductionVariantSummaryTypeDef(TypedDict):
@@ -13258,6 +14591,7 @@ class ProductionVariantSummaryTypeDef(TypedDict):
     ManagedInstanceScaling: NotRequired[ProductionVariantManagedInstanceScalingTypeDef]
     RoutingConfig: NotRequired[ProductionVariantRoutingConfigTypeDef]
     CapacityReservationConfig: NotRequired[ProductionVariantCapacityReservationSummaryTypeDef]
+    AcceleratorPartitionLayouts: NotRequired[list[AcceleratorPartitionLayoutOutputTypeDef]]
 
 
 class ProductionVariantTypeDef(TypedDict):
@@ -13279,6 +14613,7 @@ class ProductionVariantTypeDef(TypedDict):
     RoutingConfig: NotRequired[ProductionVariantRoutingConfigTypeDef]
     InferenceAmiVersion: NotRequired[ProductionVariantInferenceAmiVersionType]
     CapacityReservationConfig: NotRequired[ProductionVariantCapacityReservationConfigTypeDef]
+    AcceleratorPartitionLayouts: NotRequired[Sequence[AcceleratorPartitionLayoutUnionTypeDef]]
 
 
 class UpdateTrainingJobRequestTypeDef(TypedDict):
@@ -13359,6 +14694,11 @@ class SearchTrainingPlanOfferingsResponseTypeDef(TypedDict):
     ResponseMetadata: ResponseMetadataTypeDef
 
 
+class RoutingTargetAsyncInferenceConfigTypeDef(TypedDict):
+    OutputConfig: RoutingTargetAsyncInferenceOutputConfigTypeDef
+    ClientConfig: NotRequired[RoutingTargetAsyncInferenceClientConfigTypeDef]
+
+
 class DescribePipelineExecutionResponseTypeDef(TypedDict):
     PipelineArn: str
     PipelineExecutionArn: str
@@ -13375,6 +14715,8 @@ class DescribePipelineExecutionResponseTypeDef(TypedDict):
     SelectiveExecutionConfig: SelectiveExecutionConfigOutputTypeDef
     PipelineVersionId: int
     MLflowConfig: MLflowConfigurationTypeDef
+    PipelineVersionAliases: list[str]
+    RoleArn: str
     ResponseMetadata: ResponseMetadataTypeDef
 
 
@@ -13495,6 +14837,13 @@ class TransformInputTypeDef(TypedDict):
     ContentType: NotRequired[str]
     CompressionType: NotRequired[CompressionTypeType]
     SplitType: NotRequired[SplitTypeType]
+
+
+class QueryLineageResponseTypeDef(TypedDict):
+    Vertices: list[VertexTypeDef]
+    Edges: list[EdgeTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
 
 
 class DescribeWorkforceResponseTypeDef(TypedDict):
@@ -13748,6 +15097,8 @@ class ClusterAutoPatchConfigDetailsTypeDef(TypedDict):
     CurrentPatchSchedule: NotRequired[ClusterPatchScheduleDetailsTypeDef]
     DesiredPatchSchedule: NotRequired[ClusterPatchScheduleDetailsTypeDef]
     DeploymentConfig: NotRequired[DeploymentConfigurationOutputTypeDef]
+    IdleWaitWindowInSeconds: NotRequired[int]
+    DrainPolicy: NotRequired[ClusterDrainPolicyTypeDef]
 
 
 class ScheduledUpdateConfigOutputTypeDef(TypedDict):
@@ -13812,40 +15163,6 @@ class RecommendationJobInputConfigTypeDef(TypedDict):
     VpcConfig: NotRequired[RecommendationJobVpcConfigTypeDef]
 
 
-class DescribeProjectOutputTypeDef(TypedDict):
-    ProjectArn: str
-    ProjectName: str
-    ProjectId: str
-    ProjectDescription: str
-    ServiceCatalogProvisioningDetails: ServiceCatalogProvisioningDetailsOutputTypeDef
-    ServiceCatalogProvisionedProductDetails: ServiceCatalogProvisionedProductDetailsTypeDef
-    ProjectStatus: ProjectStatusType
-    TemplateProviderDetails: list[TemplateProviderDetailTypeDef]
-    CreatedBy: UserContextTypeDef
-    CreationTime: datetime
-    LastModifiedTime: datetime
-    LastModifiedBy: UserContextTypeDef
-    ResponseMetadata: ResponseMetadataTypeDef
-
-
-class ProjectTypeDef(TypedDict):
-    ProjectArn: NotRequired[str]
-    ProjectName: NotRequired[str]
-    ProjectId: NotRequired[str]
-    ProjectDescription: NotRequired[str]
-    ServiceCatalogProvisioningDetails: NotRequired[ServiceCatalogProvisioningDetailsOutputTypeDef]
-    ServiceCatalogProvisionedProductDetails: NotRequired[
-        ServiceCatalogProvisionedProductDetailsTypeDef
-    ]
-    ProjectStatus: NotRequired[ProjectStatusType]
-    CreatedBy: NotRequired[UserContextTypeDef]
-    CreationTime: NotRequired[datetime]
-    TemplateProviderDetails: NotRequired[list[TemplateProviderDetailTypeDef]]
-    Tags: NotRequired[list[TagTypeDef]]
-    LastModifiedTime: NotRequired[datetime]
-    LastModifiedBy: NotRequired[UserContextTypeDef]
-
-
 class UpdateProjectInputTypeDef(TypedDict):
     ProjectName: str
     ProjectDescription: NotRequired[str]
@@ -13867,6 +15184,44 @@ class ExplainerConfigTypeDef(TypedDict):
 class DescribeClusterNodeResponseTypeDef(TypedDict):
     NodeDetails: ClusterNodeDetailsTypeDef
     ResponseMetadata: ResponseMetadataTypeDef
+
+
+class DescribeProjectOutputTypeDef(TypedDict):
+    ProjectArn: str
+    ProjectName: str
+    ProjectId: str
+    ProjectDescription: str
+    ServiceCatalogProvisioningDetails: ServiceCatalogProvisioningDetailsOutputTypeDef
+    ServiceCatalogProvisionedProductDetails: ServiceCatalogProvisionedProductDetailsTypeDef
+    ProjectStatus: ProjectStatusType
+    TemplateProviderDetails: list[TemplateProviderDetailTypeDef]
+    CreatedBy: UserContextTypeDef
+    CreationTime: datetime
+    LastModifiedTime: datetime
+    LastModifiedBy: UserContextTypeDef
+    ProjectType: ProjectTypeType
+    ProjectConfigDetails: ProjectConfigDetailsTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class ProjectTypeDef(TypedDict):
+    ProjectArn: NotRequired[str]
+    ProjectName: NotRequired[str]
+    ProjectId: NotRequired[str]
+    ProjectDescription: NotRequired[str]
+    ServiceCatalogProvisioningDetails: NotRequired[ServiceCatalogProvisioningDetailsOutputTypeDef]
+    ServiceCatalogProvisionedProductDetails: NotRequired[
+        ServiceCatalogProvisionedProductDetailsTypeDef
+    ]
+    ProjectStatus: NotRequired[ProjectStatusType]
+    CreatedBy: NotRequired[UserContextTypeDef]
+    CreationTime: NotRequired[datetime]
+    TemplateProviderDetails: NotRequired[list[TemplateProviderDetailTypeDef]]
+    Tags: NotRequired[list[TagTypeDef]]
+    LastModifiedTime: NotRequired[datetime]
+    LastModifiedBy: NotRequired[UserContextTypeDef]
+    ProjectType: NotRequired[ProjectTypeType]
+    ProjectConfigDetails: NotRequired[ProjectConfigDetailsTypeDef]
 
 
 class CreateFeatureGroupRequestTypeDef(TypedDict):
@@ -13984,6 +15339,24 @@ class InferenceRecommendationsJobStepTypeDef(TypedDict):
     JobName: str
     Status: RecommendationJobStatusType
     InferenceBenchmark: NotRequired[RecommendationJobInferenceBenchmarkTypeDef]
+
+
+class GetModelMonitorConfigResponseTypeDef(TypedDict):
+    ModelMonitorConfigArn: str
+    ModelMonitorConfigName: str
+    MonitoringSource: MonitoringSourceOutputTypeDef
+    EvaluationConfig: EvaluationConfigOutputTypeDef
+    ScheduleConfig: ModelMonitorScheduleConfigTypeDef
+    Status: ModelMonitorConfigStatusType
+    StatusReason: str
+    Version: int
+    RoleArn: str
+    CreatedAt: datetime
+    UpdatedAt: datetime
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+EvaluationConfigUnionTypeDef = Union[EvaluationConfigTypeDef, EvaluationConfigOutputTypeDef]
 
 
 class SearchRequestPaginateTypeDef(TypedDict):
@@ -14146,6 +15519,31 @@ class LabelingJobSummaryTypeDef(TypedDict):
 
 LabelingJobInputConfigUnionTypeDef = Union[
     LabelingJobInputConfigTypeDef, LabelingJobInputConfigOutputTypeDef
+]
+
+
+class GetCandidateResponseTypeDef(TypedDict):
+    CandidateId: str
+    LeaderboardArn: str
+    DisplayName: str
+    Labels: dict[str, str]
+    CandidateConfig: LeaderboardCandidateConfigOutputTypeDef
+    EvaluationResults: list[LeaderboardEvaluationResultOutputTypeDef]
+    CreationTime: datetime
+    LastModifiedTime: datetime
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class LeaderboardCandidateSummaryTypeDef(TypedDict):
+    CandidateId: NotRequired[str]
+    DisplayName: NotRequired[str]
+    Labels: NotRequired[dict[str, str]]
+    CandidateConfig: NotRequired[LeaderboardCandidateConfigOutputTypeDef]
+    EvaluationResults: NotRequired[list[LeaderboardCandidateEvaluationResultTypeDef]]
+
+
+LeaderboardCandidateConfigUnionTypeDef = Union[
+    LeaderboardCandidateConfigTypeDef, LeaderboardCandidateConfigOutputTypeDef
 ]
 
 
@@ -14497,6 +15895,7 @@ class CreateProjectInputTypeDef(TypedDict):
     ServiceCatalogProvisioningDetails: NotRequired[ServiceCatalogProvisioningDetailsUnionTypeDef]
     Tags: NotRequired[Sequence[TagTypeDef]]
     TemplateProviders: NotRequired[Sequence[CreateTemplateProviderTypeDef]]
+    ProjectConfig: NotRequired[ProjectConfigTypeDef]
 
 
 class DescribeFlowDefinitionResponseTypeDef(TypedDict):
@@ -14541,6 +15940,20 @@ class DescribeLabelingJobResponseTypeDef(TypedDict):
 HumanTaskConfigUnionTypeDef = Union[HumanTaskConfigTypeDef, HumanTaskConfigOutputTypeDef]
 
 
+class RoutingTargetOutputTypeDef(TypedDict):
+    Name: str
+    Destinations: list[DestinationTypeDef]
+    AsyncInferenceConfig: NotRequired[RoutingTargetAsyncInferenceConfigTypeDef]
+    RoutingPreference: NotRequired[InferenceRouterRoutingPreferenceType]
+
+
+class RoutingTargetTypeDef(TypedDict):
+    Name: str
+    Destinations: Sequence[DestinationTypeDef]
+    AsyncInferenceConfig: NotRequired[RoutingTargetAsyncInferenceConfigTypeDef]
+    RoutingPreference: NotRequired[InferenceRouterRoutingPreferenceType]
+
+
 class StartPipelineExecutionRequestTypeDef(TypedDict):
     PipelineName: str
     ClientRequestToken: str
@@ -14551,6 +15964,8 @@ class StartPipelineExecutionRequestTypeDef(TypedDict):
     SelectiveExecutionConfig: NotRequired[SelectiveExecutionConfigUnionTypeDef]
     PipelineVersionId: NotRequired[int]
     MlflowExperimentName: NotRequired[str]
+    PipelineVersionAlias: NotRequired[str]
+    RoleArn: NotRequired[str]
 
 
 CreateInferenceExperimentRequestTypeDef = TypedDict(
@@ -14913,6 +16328,8 @@ class ClusterAutoPatchConfigTypeDef(TypedDict):
     PatchingStrategy: ClusterPatchingStrategyType
     PatchSchedule: NotRequired[ClusterPatchScheduleTypeDef]
     DeploymentConfig: NotRequired[DeploymentConfigurationUnionTypeDef]
+    IdleWaitWindowInSeconds: NotRequired[int]
+    DrainPolicy: NotRequired[ClusterDrainPolicyTypeDef]
 
 
 class ScheduledUpdateConfigTypeDef(TypedDict):
@@ -14970,6 +16387,8 @@ class DescribeEndpointConfigOutputTypeDef(TypedDict):
     VpcConfig: VpcConfigOutputTypeDef
     EnableNetworkIsolation: bool
     MetricsConfig: MetricsConfigTypeDef
+    TracingConfig: TracingConfigTypeDef
+    CrossRegionTrafficConfig: CrossRegionTrafficConfigTypeDef
     ResponseMetadata: ResponseMetadataTypeDef
 
 
@@ -15022,6 +16441,25 @@ class ListInferenceRecommendationsJobStepsResponseTypeDef(TypedDict):
     NextToken: NotRequired[str]
 
 
+class CreateModelMonitorConfigRequestTypeDef(TypedDict):
+    ModelMonitorConfigName: str
+    MonitoringSource: MonitoringSourceUnionTypeDef
+    ScheduleConfig: ModelMonitorScheduleConfigTypeDef
+    RoleArn: str
+    EvaluationConfig: NotRequired[EvaluationConfigUnionTypeDef]
+    Tags: NotRequired[Sequence[TagTypeDef]]
+    ClientToken: NotRequired[str]
+
+
+class UpdateModelMonitorConfigRequestTypeDef(TypedDict):
+    ModelMonitorConfigNameOrArn: str
+    EvaluationConfig: NotRequired[EvaluationConfigUnionTypeDef]
+    ScheduleConfig: NotRequired[ModelMonitorScheduleConfigTypeDef]
+    RoleArn: NotRequired[str]
+    Enabled: NotRequired[bool]
+    ClientToken: NotRequired[str]
+
+
 class ListPipelineExecutionStepsResponseTypeDef(TypedDict):
     PipelineExecutionSteps: list[PipelineExecutionStepTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
@@ -15054,6 +16492,21 @@ class ListLabelingJobsResponseTypeDef(TypedDict):
     LabelingJobSummaryList: list[LabelingJobSummaryTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
     NextToken: NotRequired[str]
+
+
+class ListCandidatesResponseTypeDef(TypedDict):
+    Items: list[LeaderboardCandidateSummaryTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
+
+
+class AddCandidateRequestTypeDef(TypedDict):
+    LeaderboardArn: str
+    CandidateConfig: LeaderboardCandidateConfigUnionTypeDef
+    EvaluationResults: Sequence[LeaderboardEvaluationResultUnionTypeDef]
+    DisplayName: NotRequired[str]
+    Labels: NotRequired[Mapping[str, str]]
+    ClientToken: NotRequired[str]
 
 
 class DynamicScalingConfigurationTypeDef(TypedDict):
@@ -15428,6 +16881,8 @@ class DescribeEndpointOutputTypeDef(TypedDict):
     ExplainerConfig: ExplainerConfigOutputTypeDef
     ShadowProductionVariants: list[ProductionVariantSummaryTypeDef]
     MetricsConfig: MetricsConfigTypeDef
+    TracingConfig: TracingConfigTypeDef
+    CrossRegionTrafficConfig: CrossRegionTrafficConfigTypeDef
     ResponseMetadata: ResponseMetadataTypeDef
 
 
@@ -15452,6 +16907,20 @@ class CreateLabelingJobRequestTypeDef(TypedDict):
     StoppingConditions: NotRequired[LabelingJobStoppingConditionsTypeDef]
     LabelingJobAlgorithmsConfig: NotRequired[LabelingJobAlgorithmsConfigUnionTypeDef]
     Tags: NotRequired[Sequence[TagTypeDef]]
+
+
+class DescribeInferenceRouterOutputTypeDef(TypedDict):
+    InferenceRouterName: str
+    InferenceRouterArn: str
+    RoutingTargets: list[RoutingTargetOutputTypeDef]
+    Status: InferenceRouterStatusType
+    StatusReason: str
+    CreationTime: datetime
+    LastModifiedTime: datetime
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+RoutingTargetUnionTypeDef = Union[RoutingTargetTypeDef, RoutingTargetOutputTypeDef]
 
 
 class DescribeSpaceResponseTypeDef(TypedDict):
@@ -15527,6 +16996,7 @@ class ClusterEventDetailTypeDef(TypedDict):
     EventDetails: NotRequired[EventDetailsTypeDef]
     Description: NotRequired[str]
     EventLevel: NotRequired[ClusterEventLevelType]
+    OperationId: NotRequired[str]
 
 
 class CreateDomainRequestTypeDef(TypedDict):
@@ -15652,6 +17122,8 @@ class CreateEndpointConfigInputTypeDef(TypedDict):
     VpcConfig: NotRequired[VpcConfigUnionTypeDef]
     EnableNetworkIsolation: NotRequired[bool]
     MetricsConfig: NotRequired[MetricsConfigTypeDef]
+    TracingConfig: NotRequired[TracingConfigTypeDef]
+    CrossRegionTrafficConfig: NotRequired[CrossRegionTrafficConfigTypeDef]
 
 
 class CreateInferenceComponentInputTypeDef(TypedDict):
@@ -15862,6 +17334,18 @@ class MonitoringScheduleConfigTypeDef(TypedDict):
     MonitoringJobDefinition: NotRequired[MonitoringJobDefinitionTypeDef]
     MonitoringJobDefinitionName: NotRequired[str]
     MonitoringType: NotRequired[MonitoringTypeType]
+
+
+class CreateInferenceRouterInputTypeDef(TypedDict):
+    InferenceRouterName: str
+    RoutingTargets: Sequence[RoutingTargetUnionTypeDef]
+    ClientToken: NotRequired[str]
+    Tags: NotRequired[Sequence[TagTypeDef]]
+
+
+class UpdateInferenceRouterInputTypeDef(TypedDict):
+    InferenceRouterName: str
+    RoutingTargets: Sequence[RoutingTargetUnionTypeDef]
 
 
 class CreateSpaceRequestTypeDef(TypedDict):

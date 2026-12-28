@@ -59,13 +59,13 @@ def check_attribute_name(name: str) -> None:
     `NaturalNameWarning` is issued.
 
     >>> warnings.simplefilter("ignore")
-    >>> check_attribute_name('a')
-    >>> check_attribute_name('a_b')
-    >>> check_attribute_name('a:b')         # NaturalNameWarning
-    >>> check_attribute_name('/a/b')        # NaturalNameWarning
-    >>> check_attribute_name('/')           # NaturalNameWarning
-    >>> check_attribute_name('.')           # NaturalNameWarning
-    >>> check_attribute_name('__members__')
+    >>> check_attribute_name("a")
+    >>> check_attribute_name("a_b")
+    >>> check_attribute_name("a:b")   # NaturalNameWarning
+    >>> check_attribute_name("/a/b")  # NaturalNameWarning
+    >>> check_attribute_name("/")     # NaturalNameWarning
+    >>> check_attribute_name(".")     # NaturalNameWarning
+    >>> check_attribute_name("__members__")
     Traceback (most recent call last):
      ...
     ValueError: ``__members__`` is not allowed as an object name
@@ -73,7 +73,7 @@ def check_attribute_name(name: str) -> None:
     Traceback (most recent call last):
      ...
     TypeError: object name is not a string: 1
-    >>> check_attribute_name('')
+    >>> check_attribute_name("")
     Traceback (most recent call last):
      ...
     ValueError: the empty string is not allowed as an object name
@@ -87,9 +87,9 @@ def check_attribute_name(name: str) -> None:
     # Check whether `name` is a valid Python identifier.
     if not _python_id_re.match(name):
         warnings.warn(
-            "object name is not a valid Python identifier: %r; "
-            "it does not match the pattern ``%s``; %s"
-            % (name, _python_id_re.pattern, _warn_info),
+            f"object name is not a valid Python identifier: {name!r}; "
+            f"it does not match the pattern ``{_python_id_re.pattern}``; "
+            f"{_warn_info}",
             NaturalNameWarning,
             stacklevel=2,
         )
@@ -107,8 +107,8 @@ def check_attribute_name(name: str) -> None:
     # Still, names starting with reserved prefixes are not allowed.
     if _reserved_id_re.match(name):
         raise ValueError(
-            "object name starts with a reserved prefix: %r; "
-            "it matches the pattern ``%s``" % (name, _reserved_id_re.pattern)
+            f"object name starts with a reserved prefix: {name!r}; "
+            f"it matches the pattern ``{_reserved_id_re.pattern}``"
         )
 
     # ``__members__`` is the only exception to that rule.
@@ -126,18 +126,18 @@ def check_name_validity(name: str) -> None:
     `NaturalNameWarning` is issued.
 
     >>> warnings.simplefilter("ignore")
-    >>> check_name_validity('a')
-    >>> check_name_validity('a_b')
-    >>> check_name_validity('a:b')          # NaturalNameWarning
-    >>> check_name_validity('/a/b')
+    >>> check_name_validity("a")
+    >>> check_name_validity("a_b")
+    >>> check_name_validity("a:b")  # NaturalNameWarning
+    >>> check_name_validity("/a/b")
     Traceback (most recent call last):
      ...
     ValueError: the ``/`` character is not allowed in object names: '/a/b'
-    >>> check_name_validity('.')
+    >>> check_name_validity(".")
     Traceback (most recent call last):
      ...
     ValueError: ``.`` is not allowed as an object name
-    >>> check_name_validity('')
+    >>> check_name_validity("")
     Traceback (most recent call last):
      ...
     ValueError: the empty string is not allowed as an object name
@@ -149,9 +149,9 @@ def check_name_validity(name: str) -> None:
     # http://hdfgroup.org/HDF5/doc/UG/03_Model.html#Structure
     if name == ".":
         raise ValueError("``.`` is not allowed as an object name")
-    elif "/" in name:
+    if "/" in name:
         raise ValueError(
-            "the ``/`` character is not allowed " "in object names: %r" % name
+            f"the ``/`` character is not allowed in object names: {name!r}"
         )
 
 
@@ -161,27 +161,24 @@ def join_path(parentpath: str, name: str) -> str:
     .. versionchanged:: 3.0
        The *parentPath* parameter has been renamed into *parentpath*.
 
-    >>> join_path('/', 'foo')
+    >>> join_path("/", "foo")
     '/foo'
-    >>> join_path('/foo', 'bar')
+    >>> join_path("/foo", "bar")
     '/foo/bar'
-    >>> join_path('/foo', '/foo2/bar')
+    >>> join_path("/foo", "/foo2/bar")
     '/foo/foo2/bar'
-    >>> join_path('/foo', '/')
+    >>> join_path("/foo", "/")
     '/foo'
 
     """
-    if name.startswith("./"):  # Support relative paths (mainly for links)
-        name = name[2:]
+    name = name.removeprefix("./")  # Support relative paths (mainly for links)
     if parentpath == "/" and name.startswith("/"):
-        pstr = "%s" % name
+        pstr = name
     elif parentpath == "/" or name.startswith("/"):
         pstr = f"{parentpath}{name}"
     else:
         pstr = f"{parentpath}/{name}"
-    if pstr.endswith("/"):
-        pstr = pstr[:-1]
-    return pstr
+    return pstr.removesuffix("/")
 
 
 def split_path(path: str) -> (str, str):
@@ -190,9 +187,9 @@ def split_path(path: str) -> (str, str):
     The result is returned as a tuple.  The parent path does not
     include a trailing slash.
 
-    >>> split_path('/')
+    >>> split_path("/")
     ('/', '')
-    >>> split_path('/foo/bar')
+    >>> split_path("/foo/bar")
     ('/foo', 'bar')
 
     """
@@ -216,12 +213,18 @@ def isvisiblepath(path: str) -> bool:
     return _hidden_path_re.search(path) is None
 
 
-def _test() -> None:
-    """Run ``doctest`` on this module."""
-    import doctest
+def isreservedname(name: str) -> bool:
+    """Return `True` if `name` is reserved for PyTables' own use.
 
-    doctest.testmod()
+    `check_attribute_name()` refuses these names, so PyTables never writes
+    them, but a file written by other means may still carry them.
 
+    >>> isreservedname("a")
+    False
+    >>> isreservedname("_v_attrnames")
+    True
+    >>> isreservedname("__members__")
+    True
 
-if __name__ == "__main__":
-    _test()
+    """
+    return _reserved_id_re.match(name) is not None or name == "__members__"

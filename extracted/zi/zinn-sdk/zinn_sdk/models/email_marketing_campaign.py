@@ -52,6 +52,8 @@ class EmailMarketingCampaign:
         status (EmailMarketingCampaignStatus):
         refusal_code (EmailMarketingCampaignRefusalCode):
         refusal_message (None | str):
+        resumable (bool): True while the campaign is paused for a reason the customer can clear: `POST …/send` carries
+            on with the people not reached yet, and nobody is mailed twice.
         recipients_total (int):
         started_at (datetime.datetime | None):
         finished_at (datetime.datetime | None):
@@ -59,6 +61,8 @@ class EmailMarketingCampaign:
             null = in the list.
         created_at (datetime.datetime):
         updated_at (datetime.datetime):
+        segment_id (None | Unset | UUID): Narrows the list to the contacts matching this segment. Null = the whole list;
+            an id that is not one of your segments is a 404, never the whole list.
         blocks (list[EmailMarketingCampaignBlock] | None | Unset): F32 block designer layout (cleaned); null when the
             campaign was never designed in blocks.
         scheduled_at (datetime.datetime | None | Unset): When a scheduled campaign starts sending (UTC); null unless
@@ -66,6 +70,9 @@ class EmailMarketingCampaign:
         scheduled_tz (None | str | Unset): The IANA time zone the schedule was picked in (shown back to the customer).
         sent (int | Unset): List rows only: recipients the campaign was sent to (sent + bounced), the denominator of the
             two rates. Same maths as the campaign's report.
+        refused (int | Unset): List rows only: messages the mail service clearly refused; not sent.
+        unconfirmed (int | Unset): List rows only: messages without an answer; they may have arrived and are never sent
+            again.
         open_rate_bps (int | Unset): List rows only. Distinct openers per sent, in basis points.
         click_rate_bps (int | Unset): List rows only. Distinct clickers per sent, in basis points.
     """
@@ -94,16 +101,20 @@ class EmailMarketingCampaign:
     status: EmailMarketingCampaignStatus
     refusal_code: EmailMarketingCampaignRefusalCode
     refusal_message: None | str
+    resumable: bool
     recipients_total: int
     started_at: datetime.datetime | None
     finished_at: datetime.datetime | None
     archived_at: datetime.datetime | None
     created_at: datetime.datetime
     updated_at: datetime.datetime
+    segment_id: None | Unset | UUID = UNSET
     blocks: list[EmailMarketingCampaignBlock] | None | Unset = UNSET
     scheduled_at: datetime.datetime | None | Unset = UNSET
     scheduled_tz: None | str | Unset = UNSET
     sent: int | Unset = UNSET
+    refused: int | Unset = UNSET
+    unconfirmed: int | Unset = UNSET
     open_rate_bps: int | Unset = UNSET
     click_rate_bps: int | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -170,6 +181,8 @@ class EmailMarketingCampaign:
         refusal_message: None | str
         refusal_message = self.refusal_message
 
+        resumable = self.resumable
+
         recipients_total = self.recipients_total
 
         started_at: None | str
@@ -193,6 +206,14 @@ class EmailMarketingCampaign:
         created_at = self.created_at.isoformat()
 
         updated_at = self.updated_at.isoformat()
+
+        segment_id: None | str | Unset
+        if isinstance(self.segment_id, Unset):
+            segment_id = UNSET
+        elif isinstance(self.segment_id, UUID):
+            segment_id = str(self.segment_id)
+        else:
+            segment_id = self.segment_id
 
         blocks: list[dict[str, Any]] | None | Unset
         if isinstance(self.blocks, Unset):
@@ -221,6 +242,10 @@ class EmailMarketingCampaign:
             scheduled_tz = self.scheduled_tz
 
         sent = self.sent
+
+        refused = self.refused
+
+        unconfirmed = self.unconfirmed
 
         open_rate_bps = self.open_rate_bps
 
@@ -254,6 +279,7 @@ class EmailMarketingCampaign:
                 "status": status,
                 "refusal_code": refusal_code,
                 "refusal_message": refusal_message,
+                "resumable": resumable,
                 "recipients_total": recipients_total,
                 "started_at": started_at,
                 "finished_at": finished_at,
@@ -262,6 +288,8 @@ class EmailMarketingCampaign:
                 "updated_at": updated_at,
             }
         )
+        if segment_id is not UNSET:
+            field_dict["segment_id"] = segment_id
         if blocks is not UNSET:
             field_dict["blocks"] = blocks
         if scheduled_at is not UNSET:
@@ -270,6 +298,10 @@ class EmailMarketingCampaign:
             field_dict["scheduled_tz"] = scheduled_tz
         if sent is not UNSET:
             field_dict["sent"] = sent
+        if refused is not UNSET:
+            field_dict["refused"] = refused
+        if unconfirmed is not UNSET:
+            field_dict["unconfirmed"] = unconfirmed
         if open_rate_bps is not UNSET:
             field_dict["open_rate_bps"] = open_rate_bps
         if click_rate_bps is not UNSET:
@@ -374,6 +406,8 @@ class EmailMarketingCampaign:
 
         refusal_message = _parse_refusal_message(d.pop("refusal_message"))
 
+        resumable = d.pop("resumable")
+
         recipients_total = d.pop("recipients_total")
 
         def _parse_started_at(data: object) -> datetime.datetime | None:
@@ -425,6 +459,23 @@ class EmailMarketingCampaign:
 
         updated_at = datetime.datetime.fromisoformat(d.pop("updated_at"))
 
+        def _parse_segment_id(data: object) -> None | Unset | UUID:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                segment_id_type_0 = UUID(data)
+
+                return segment_id_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(None | Unset | UUID, data)
+
+        segment_id = _parse_segment_id(d.pop("segment_id", UNSET))
+
         def _parse_blocks(data: object) -> list[EmailMarketingCampaignBlock] | None | Unset:
             if data is None:
                 return data
@@ -475,6 +526,10 @@ class EmailMarketingCampaign:
 
         sent = d.pop("sent", UNSET)
 
+        refused = d.pop("refused", UNSET)
+
+        unconfirmed = d.pop("unconfirmed", UNSET)
+
         open_rate_bps = d.pop("open_rate_bps", UNSET)
 
         click_rate_bps = d.pop("click_rate_bps", UNSET)
@@ -504,16 +559,20 @@ class EmailMarketingCampaign:
             status=status,
             refusal_code=refusal_code,
             refusal_message=refusal_message,
+            resumable=resumable,
             recipients_total=recipients_total,
             started_at=started_at,
             finished_at=finished_at,
             archived_at=archived_at,
             created_at=created_at,
             updated_at=updated_at,
+            segment_id=segment_id,
             blocks=blocks,
             scheduled_at=scheduled_at,
             scheduled_tz=scheduled_tz,
             sent=sent,
+            refused=refused,
+            unconfirmed=unconfirmed,
             open_rate_bps=open_rate_bps,
             click_rate_bps=click_rate_bps,
         )

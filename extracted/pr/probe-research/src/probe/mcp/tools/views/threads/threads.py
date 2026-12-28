@@ -14,7 +14,6 @@ from probe.shared.reads.search_contract import EntityType
 
 from .page import fetch_thread_page, read_place
 
-THREADS_OFF_NOTE = "Threads are off for this team: there are none to read."
 NO_THREADS_NOTE = "This Probe server has no threads yet."
 #: The words `owner` takes here, and the server's.
 _OWNER_WORDS = {"me": "mine", "none": "unassigned"}
@@ -25,9 +24,7 @@ _CHANGED_WORDS = ("title", "kind", "status", "texts")
 
 
 def find_threads_gap(exc: errors.RosError) -> str | None:
-    """The one plain line a team or server without threads answers; None for any other error."""
-    if errors.is_switched_off(exc, errors.THREADS_OFF):
-        return THREADS_OFF_NOTE
+    """The one plain line a server without threads answers; None for any other error."""
     return NO_THREADS_NOTE if errors.is_route_absent(exc) else None
 
 

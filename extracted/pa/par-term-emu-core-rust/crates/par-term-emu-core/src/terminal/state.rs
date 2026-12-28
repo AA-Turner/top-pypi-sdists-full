@@ -280,8 +280,9 @@ pub(crate) struct RecordingState {
     /// identity must stay stable for the Terminal's lifetime — the RIS
     /// path swaps the payload fields around it.
     pub(crate) is_recording: Arc<AtomicBool>,
-    /// Recording start timestamp (for relative timing)
-    pub(crate) recording_start_time: u64,
+    /// When the recording started. Monotonic, so event times never run
+    /// backwards; the session's `created_at` holds the wall-clock time.
+    pub(crate) recording_start: std::time::Instant,
 }
 
 impl Default for RecordingState {
@@ -289,7 +290,7 @@ impl Default for RecordingState {
         Self {
             recording_session: None,
             is_recording: Arc::new(AtomicBool::new(false)),
-            recording_start_time: 0,
+            recording_start: std::time::Instant::now(),
         }
     }
 }
@@ -854,6 +855,32 @@ impl ColorThemeState {
     /// The colours cells are resolved through: default pair and ANSI palette.
     pub(crate) fn cell_colors(&self) -> (Color, Color, [Color; 16]) {
         (self.default_fg, self.default_bg, self.ansi_palette)
+    }
+}
+
+impl ColorThemeState {
+    /// The colour a pen takes for "the default foreground" (SGR 0, 39,
+    /// DECALN). While the default is the host's, this is the marker an
+    /// unstyled cell carries, so the pen and what it writes follow a later
+    /// change. A program's own OSC 10 value is stored as itself: embedders
+    /// that configure no default read it from the cell.
+    pub(crate) fn pen_fg(&self) -> Color {
+        let marker = Color::Named(NamedColor::White);
+        if self.default_fg == self.configured_fg.unwrap_or(marker) {
+            marker
+        } else {
+            self.default_fg
+        }
+    }
+
+    /// [`Self::pen_fg`] for the background (SGR 0, 49, DECALN; OSC 11).
+    pub(crate) fn pen_bg(&self) -> Color {
+        let marker = Color::Named(NamedColor::Black);
+        if self.default_bg == self.configured_bg.unwrap_or(marker) {
+            marker
+        } else {
+            self.default_bg
+        }
     }
 }
 

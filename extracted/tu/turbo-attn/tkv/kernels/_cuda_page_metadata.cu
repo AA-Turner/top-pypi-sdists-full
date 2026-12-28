@@ -10,10 +10,7 @@
 // where the same pipeline launches these kernels' host stubs. The in-process
 // build is the reference its device-only twin's machine code is held to
 // (tests/kernels/test_aux_devmod_sass.py).
-#ifndef TQ_DEVICE_ONLY
-#include <torch/extension.h>
-#include <c10/cuda/CUDAStream.h>
-#endif
+#include "_tkv_aux_meta.h"
 #include <cuda_runtime.h>
 #include "_tkv_pdl.cuh"
 
@@ -305,8 +302,6 @@ __global__ void compute_page_meta_copy_kernel(
 }
 
 #ifdef TQ_DEVICE_ONLY
-#include "_tkv_aux_meta.h"
-
 // The constants ride in the fatbin as the template arguments of this empty,
 // never-launched kernel; the host reads them off its name.
 template <int... V>
@@ -317,50 +312,10 @@ template __global__ void
 tkv_page_metadata_meta_kernel<TKV_PAGE_META_FIELDS(TKV_PAGE_META_ARG) TKV_AUX_META_END>();
 #undef TKV_PAGE_META_ARG
 #else
-#include "_tkv_aux_host.h"
-
-namespace {
-
-const tkv_aux::PageMetaKernels& page_meta_stubs()
+void tkv_page_meta_inproc(const void** k)
 {
-    static const tkv_aux::PageMetaKernels* v = [] {
-        auto* k = new tkv_aux::PageMetaKernels;
-        k->k[kPmHeader] = (const void*)compute_page_meta_header_kernel;
-        k->k[kPmCopy] = (const void*)compute_page_meta_copy_kernel;
-        k->k[kPmPlan] = (const void*)compute_decode_plan_kernel;
-        k->stubs = true;
-        k->file = "tq_page_metadata (in process)";
-        return k;
-    }();
-    return *v;
-}
-
-}  // namespace
-
-void compute_decode_plan(
-    torch::Tensor indptr,
-    torch::Tensor lpl,
-    torch::Tensor plan,
-    int batch_size,
-    int page_size,
-    int num_splits
-) {
-    tkv_aux::compute_decode_plan(page_meta_stubs(), indptr, lpl, plan, batch_size, page_size,
-                                 num_splits);
-}
-
-void compute_page_metadata(
-    torch::Tensor seq_lens,
-    torch::Tensor block_table,
-    torch::Tensor indptr,
-    torch::Tensor indices,
-    torch::Tensor lpl,
-    int batch_size,
-    int page_size,
-    c10::optional<torch::Tensor> plan_opt,
-    int num_splits
-) {
-    tkv_aux::compute_page_metadata(page_meta_stubs(), seq_lens, block_table, indptr, indices, lpl,
-                                   batch_size, page_size, plan_opt, num_splits);
+    k[kPmHeader] = (const void*)compute_page_meta_header_kernel;
+    k[kPmCopy] = (const void*)compute_page_meta_copy_kernel;
+    k[kPmPlan] = (const void*)compute_decode_plan_kernel;
 }
 #endif

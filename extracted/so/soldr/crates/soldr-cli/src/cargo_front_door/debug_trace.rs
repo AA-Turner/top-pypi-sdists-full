@@ -22,8 +22,6 @@ use crate::platform::sync::Mutex;
 use std::sync::OnceLock;
 use std::time::Instant;
 
-pub(crate) const DEBUG_TRACE_ENV_VAR: &str = "SOLDR_DEBUG_TRACE";
-
 pub(crate) fn enabled() -> bool {
     match crate::core::EnvKey::SoldrDebugTrace.var() {
         Ok(value) => crate::core::flag_value(&value),
@@ -205,16 +203,15 @@ fn terminate_observed_on_signal(
     )))
 }
 
-/// soldr#2546 slice 2: run an inherited-stdio cargo child under the
-/// running-process observer so the timeline includes descendants
-/// (grandchildren: rustc, build scripts, linkers spawned by cargo).
+/// Run an inherited-stdio cargo child under the running-process observer
+/// so the timeline includes descendants (grandchildren: rustc, build
+/// scripts, linkers spawned by cargo; soldr#2546).
 ///
-/// Only the inherited-stdio front-door mode routes here, and only when
-/// tracing is enabled — the capture modes keep slice 1's direct-child
-/// timeline until their pipe plumbing is adapted. Timeout semantics
-/// mirror `wait_for_cargo_child_with_heartbeat`: a heartbeat line per
-/// interval, and on deadline the observed tree is killed through
-/// running-process containment.
+/// Capture modes own their pipe plumbing and observe descendants via
+/// [`DescendantObservation::attach`] instead. Timeout semantics mirror
+/// `wait_for_cargo_child_with_heartbeat`: a heartbeat line per interval,
+/// and on deadline the observed tree is killed through running-process
+/// containment.
 #[expect(clippy::too_many_lines, reason = "baseline, zackees/ci.yml#229")]
 pub(crate) fn run_observed_inheriting_stdio(
     command: &mut Command,
@@ -389,6 +386,7 @@ pub(crate) fn run_observed_inheriting_stdio(
 }
 
 /// Shared descendant-event renderer for both observation modes.
+#[expect(clippy::wildcard_enum_match_arm, reason = "baseline, soldr#5136")]
 fn handle_descendant_event(
     context: &str,
     event: &running_process::ObserverEvent,
@@ -462,13 +460,11 @@ fn emit_descendant_summary(
     );
 }
 
-/// soldr#2546 slice 3: descendant observation for the capture front-door
-/// modes, which own their pipe plumbing and therefore cannot route through
-/// [`run_observed_inheriting_stdio`]'s owned spawn. running-process#1026's
-/// `observe_launched_tree` attaches the per-OS descendant monitor to the
-/// already-spawned cargo pid; timeline and summary match the
-/// inherited-stdio mode's. Windows' monitor is spawn-tied upstream, so
-/// this attach observes nothing there today.
+/// Descendant observation for capture front-door modes, which own their pipe
+/// plumbing and cannot route through [`run_observed_inheriting_stdio`]'s
+/// owned spawn. Uses `observe_launched_tree` (running-process#1026) to attach
+/// the per-OS monitor post-hoc; Windows' monitor is spawn-tied upstream, so
+/// post-hoc attach observes nothing there.
 pub(crate) struct DescendantObservation {
     stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
     pump: std::thread::JoinHandle<()>,

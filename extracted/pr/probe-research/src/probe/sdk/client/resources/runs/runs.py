@@ -358,6 +358,7 @@ class RunsMixin:
             # A hand-off launcher is not the work: its job samples its own machine when it joins (unless hw=True).
             hw_flag = False if hw is None and run_kw.get("awaiting_attach") else hw
             handle._hw_monitor = hw_integration.maybe_start(self, handle, hw_flag)
+            hw_integration.watch_checkpoint_disk(self, handle, hw_flag)
             # Read capture is on by default only through `probe.init()`, where the
             # process IS the run's work. Here it is an explicit opt-in: a CLI or a
             # service opening runs on someone's behalf must not record its own

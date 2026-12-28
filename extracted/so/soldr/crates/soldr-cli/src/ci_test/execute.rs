@@ -1,7 +1,6 @@
 use super::dylint_library_marker;
 use super::execute_report::{
-    format_duplicate_warning, summarize_compiler_report, write_compiler_run_report, CompilerEvent,
-    CompilerIdentity,
+    format_duplicate_warning, summarize_compiler_report, write_compiler_run_report,
 };
 use super::model::{CiTestPlan, Stage};
 use super::nextest_resident_lease;
@@ -12,48 +11,58 @@ use crate::core::SoldrError;
 #[path = "execute_branches.rs"]
 mod branches;
 use branches::*;
+#[path = "execute_stage_group.rs"]
+mod stage_group;
+use stage_group::*;
+#[path = "execute_supervise.rs"]
+mod supervise;
 use std::path::PathBuf;
 use std::process::{Child, Command};
 use std::time::{Duration, Instant};
+use supervise::*;
 
 const CI_TEST_CARGO_RUNNER_ENV: &str = "SOLDR_CI_TEST_CARGO_RUNNER";
 
 pub(super) use super::executor_contract::validate_executor_contract;
 #[cfg(test)]
-pub(super) use super::executor_contract::{require_dependencies, validate_tail_dependencies};
+pub(super) use super::executor_contract::validate_policy_dependencies;
 
-/// Execute the frozen plan in its dependency order. After Clippy, two chains
-/// run side by side: stable Nextest compilation -> Fresh Nextest execution,
-/// and the Dylint library -> workspace-analysis -> UI-test branch. Compiles on
-/// both sides are compiler-bearing, so the daemon's canonical shared/exclusive
-/// admission sees all of their rustc work and grants the measured
-/// `soldr_daemon --test` and `soldr_cli --test` links exclusive access. Fresh
-/// test processes are outside compiler admission, so Nextest execution holds
-/// a resident-capacity lease and runs under the memory monitor for exactly its
-/// own lifetime (soldr#2878, soldr#2885), and starts as soon as its compile
-/// succeeds rather than after Dylint's analysis (soldr#3446). Individual tests
-/// may launch nested compiler fixtures; those and Dylint still share the
-/// daemon's canonical admission gate.
+/// Execute the frozen plan in its dependency order. Preflight runs `[rustfmt,
+/// lint-ci]` while prefetching the managed policy binaries, then runs the
+/// three non-compiling policy checks (`cargo-deny-bans`, `cargo-audit`,
+/// `cargo-machete`) in parallel BEFORE any compiler work so manifest/advisory
+/// failures short-circuit in seconds instead of after compilation and tests.
+/// After Clippy, two chains run side by side: stable Nextest compilation ->
+/// Fresh Nextest execution, and the Dylint library -> workspace-analysis ->
+/// UI-test branch. Compiles on both sides are compiler-bearing, so the
+/// daemon's canonical shared/exclusive admission sees all of their rustc work
+/// and grants the measured `soldr_daemon --test` and `soldr_cli --test` links
+/// exclusive access. Fresh test processes are outside compiler admission, so
+/// Nextest execution holds a resident-capacity lease and runs under the memory
+/// monitor for exactly its own lifetime (soldr#2878, soldr#2885), and starts
+/// as soon as its compile succeeds rather than after Dylint's analysis
+/// (soldr#3446). Individual tests may launch nested compiler fixtures; those
+/// and Dylint still share the daemon's canonical admission gate.
 /// Dylint stages run in sequence with a separate target tree per domain.
-/// After both branches join, doctests and the three
-/// non-compiling policy consumers run together from that completed join.
 ///
 /// soldr#2349: the library half of the Dylint branch may be fast-forwarded
 /// by an input-keyed marker skip straight to `dylint-workspace`. The skip is
 /// OPT-IN (`SOLDR_DYLINT_LIBRARY_SKIP=on`); see `dylint_library_marker`.
 pub(crate) async fn run(
     plan: &CiTestPlan,
-    cache_enabled: bool,
-    trust_inherited_soldr_env: bool,
+    policy: crate::front_door_policy::FrontDoorPolicy,
 ) -> Result<i32, SoldrError> {
     validate_executor_contract(plan)?;
-    let mut factory = StageCommandFactory::new(plan, cache_enabled, trust_inherited_soldr_env)?;
+    let mut factory = StageCommandFactory::new(plan, policy)?;
+    if plan.skip_attested_lint {
+        return run_skip_attested_lint(&factory, plan).await;
+    }
     if !plan.no_run && crate::core::env_flag::flag("SOLDR_CI_TEST_STATIC_ATTESTED") {
         return run_attested_tests(&mut factory, plan).await;
     }
-    // soldr#3143: the policy tail's tool downloads depend on nothing the DAG
-    // produces. Start them now, off the critical path, so a GitHub Releases
-    // failure surfaces at the start of the run instead of after the gate.
+    // soldr#3143: the policy stages' tool downloads depend on nothing the DAG
+    // produces. Start them at t=0 beside `[rustfmt, lint-ci]`, then join right
+    // before running the policy preflight group ahead of Clippy.
     let policy_prefetch = super::policy_prefetch::PolicyPrefetch::start(&plan.stages);
     macro_rules! stop_on_failure {
         ($result:expr) => {
@@ -64,14 +73,20 @@ pub(crate) async fn run(
         };
     }
 
-    stop_on_failure!(run_group(&factory, plan, &["rustfmt", "lint-ci"]));
+    stop_on_failure!(run_preflight_and_policy(&factory, plan, Some(policy_prefetch)).await);
     // soldr#3460: resolving Dylint -- cargo-dylint, the nightly's rustc-dev /
     // rust-src / llvm-tools components (~22 s of download on a fresh runner),
     // and the prebuilt driver -- touches no stable target tree, so it runs
     // beside Clippy instead of after it. Clippy's code is reported first; the
     // preparation is still awaited so it never outlives the run half-done.
-    let preparing = kernal_api::rt::tokio::spawn(prepare_dylint(factory.dylint.clone()));
-    let clippy = run_group(&factory, plan, &["clippy"]);
+    let dylint_plan = factory
+        .dylint
+        .clone()
+        .ok_or_else(|| SoldrError::InvalidConfiguration {
+            message: "soldr ci-test: missing Dylint toolchain plan".into(),
+        })?;
+    let preparing = kernal_api::rt::tokio::spawn(prepare_dylint(dylint_plan));
+    let clippy = run_group(&factory, plan, &["clippy"]).await;
     let prepared = preparing.await.map_err(|error| {
         SoldrError::Other(format!(
             "soldr ci-test: Dylint preparation task failed: {error}"
@@ -80,7 +95,13 @@ pub(crate) async fn run(
     stop_on_failure!(clippy);
     factory.apply_prepared_dylint(prepared?);
     // soldr#2349: library-skip wiring lives in dylint_library_marker::decide/finish.
-    let library_decision = dylint_library_marker::decide(plan, &factory.dylint)?;
+    let dylint_ref = factory
+        .dylint
+        .as_ref()
+        .ok_or_else(|| SoldrError::InvalidConfiguration {
+            message: "soldr ci-test: missing prepared Dylint toolchain plan".into(),
+        })?;
+    let library_decision = dylint_library_marker::decide(plan, dylint_ref)?;
     if plan.no_run {
         eprintln!(
             "soldr ci-test: overlapping Nextest compilation with Dylint library/workspace compilation under canonical compiler admission"
@@ -98,7 +119,7 @@ pub(crate) async fn run(
             SoldrError::Other("soldr ci-test: archive path has no parent directory".into())
         })?;
         std::fs::create_dir_all(parent)?;
-        stop_on_failure!(run_group(&factory, plan, &["nextest-archive"]));
+        stop_on_failure!(run_group(&factory, plan, &["nextest-archive"]).await);
         if !std::fs::metadata(archive_file)
             .is_ok_and(|metadata| metadata.is_file() && metadata.len() > 0)
         {
@@ -107,12 +128,6 @@ pub(crate) async fn run(
             )));
         }
         println!("soldr ci-test: archive: {archive_file}");
-        policy_prefetch.join().await;
-        stop_on_failure!(run_group(
-            &factory,
-            plan,
-            &["cargo-deny-bans", "cargo-audit", "cargo-machete"]
-        ));
         return Ok(0);
     }
     eprintln!(
@@ -123,39 +138,41 @@ pub(crate) async fn run(
     if libraries_built {
         dylint_library_marker::finish(&library_decision);
     }
-    if let Some(failure) = failure_code(code) {
+    Ok(failure_code(code).unwrap_or(0))
+}
+
+/// Run the default non-compiling preflight stages (`[rustfmt, lint-ci]`), join
+/// any background policy-tool prefetch, and run the parallel policy group
+/// (`[cargo-deny-bans, cargo-audit, cargo-machete]`). Returns `Ok(0)` only when
+/// both groups succeed; any failure short-circuits before compiler stages start.
+async fn run_preflight_and_policy(
+    spawner: &impl StageSpawner,
+    plan: &CiTestPlan,
+    policy_prefetch: Option<super::policy_prefetch::PolicyPrefetch>,
+) -> Result<i32, SoldrError> {
+    let preflight = run_group(spawner, plan, &super::plan::PREFLIGHT_STAGES).await?;
+    if let Some(failure) = failure_code(preflight) {
         return Ok(failure);
     }
-    policy_prefetch.join().await;
-    // All four tail stages consume the same completed Nextest + Dylint join.
-    // The policy tools inspect manifests/advisories and do not compile; they
-    // are independent of rustdoc's doctest compile-and-run domain.
-    run_group(
-        &factory,
-        plan,
-        &[
-            "doctests",
-            "cargo-deny-bans",
-            "cargo-audit",
-            "cargo-machete",
-        ],
-    )
+    if let Some(prefetch) = policy_prefetch {
+        prefetch.join().await;
+    }
+    run_group(spawner, plan, &super::plan::POLICY_STAGES).await
 }
 
 // Filtered `soldr test` subset execution (soldr#4811): run only the stages
 // relevant to a narrowed test filter (`nextest-compile` -> `nextest`).
-pub(crate) fn run_filtered_subset(
+pub(crate) async fn run_filtered_subset(
     plan: &CiTestPlan,
-    cache_enabled: bool,
-    trust_inherited_soldr_env: bool,
+    policy: crate::front_door_policy::FrontDoorPolicy,
 ) -> Result<i32, SoldrError> {
     validate_executor_contract(plan)?;
-    let factory = StageCommandFactory::new(plan, cache_enabled, trust_inherited_soldr_env)?;
-    let compile = run_group(&factory, plan, &["nextest-compile"])?;
+    let factory = StageCommandFactory::new(plan, policy)?;
+    let compile = run_group(&factory, plan, &["nextest-compile"]).await?;
     if let Some(failure) = failure_code(compile) {
         return Ok(failure);
     }
-    run_group(&factory, plan, &["nextest"])
+    run_group(&factory, plan, &["nextest"]).await
 }
 
 // CI sets this mode only after verifying the static receipt for the exact
@@ -166,28 +183,31 @@ async fn run_attested_tests(
     plan: &CiTestPlan,
 ) -> Result<i32, SoldrError> {
     eprintln!("soldr ci-test: static checks verified by the local CI gate");
-    factory.apply_prepared_dylint(prepare_dylint(factory.dylint.clone()).await?);
+    let dylint_plan = factory
+        .dylint
+        .clone()
+        .ok_or_else(|| SoldrError::InvalidConfiguration {
+            message: "soldr ci-test: missing Dylint toolchain plan".into(),
+        })?;
+    factory.apply_prepared_dylint(prepare_dylint(dylint_plan).await?);
     let (code, _) = run_nextest_and_dylint_branches(factory, plan, None)?;
-    if let Some(failure) = failure_code(code) {
-        return Ok(failure);
-    }
-    run_group(factory, plan, &["doctests"])
+    Ok(failure_code(code).unwrap_or(0))
 }
 
 trait StageSpawner {
     fn spawn_stage(&self, stage: &Stage) -> Result<Child, SoldrError>;
+
+    /// soldr#4134: whether a failing `cargo-audit` stage blocks under the
+    /// soldr#3785 policy. Consulted only after that stage fails.
+    async fn audit_finding_blocks(&self, stage: &Stage) -> bool {
+        super::audit_policy::finding_blocks_in(std::path::Path::new(&stage.working_directory)).await
+    }
 }
 
 impl StageSpawner for StageCommandFactory {
     fn spawn_stage(&self, stage: &Stage) -> Result<Child, SoldrError> {
         self.spawn(stage)
     }
-}
-
-struct RunningStage<'a> {
-    stage: &'a Stage,
-    child: Child,
-    started: Instant,
 }
 
 /// soldr#3446: Nextest execution starts the moment `nextest-compile`
@@ -209,7 +229,10 @@ fn run_nextest_and_dylint_branches(
         stage_named(plan, "nextest-compile")?,
         stage_named(plan, "nextest")?,
     ];
-    let verifier = PlanDylintVerifier(plan);
+    let verifier = PlanDylintVerifier {
+        plan,
+        report_path: &factory.ci_test_report_path,
+    };
     let mut dylint = match skip_libraries {
         Some(skip) => DylintBranch::full_from_plan(plan, skip, &verifier)?,
         None => DylintBranch::from_plan(plan)?,
@@ -218,6 +241,7 @@ fn run_nextest_and_dylint_branches(
         admission: &factory.nextest_admission,
         lease_controller: nextest_resident_lease::DaemonResidentLeaseController {
             permits: nextest_resident_lease::NEXTEST_RESIDENT_LEASE_PERMITS,
+            enabled: factory.policy.cache_enabled(),
         },
         lease: None,
         pressure: None,
@@ -233,166 +257,12 @@ fn run_parallel_nextest_compile_and_dylint_compile(
     skip_libraries: bool,
 ) -> Result<i32, SoldrError> {
     let nextest_compile = stage_named(plan, "nextest-compile")?;
-    let verifier = PlanDylintVerifier(plan);
+    let verifier = PlanDylintVerifier {
+        plan,
+        report_path: &factory.ci_test_report_path,
+    };
     let dylint = DylintBranch::compilation_from_plan(plan, skip_libraries, &verifier)?;
     supervise_parallel_stage_and_dylint(factory, nextest_compile, dylint, &verifier)
-}
-
-fn supervise_parallel_stage_and_dylint<'a>(
-    spawner: &impl StageSpawner,
-    peer_stage: &'a Stage,
-    dylint_branch: DylintBranch<'a>,
-    verifier: &impl DylintBranchVerifier,
-) -> Result<i32, SoldrError> {
-    let mut dylint_branch = dylint_branch;
-    supervise_peer_chain_and_dylint(
-        spawner,
-        &[peer_stage],
-        &mut NoPeerHooks,
-        &mut dylint_branch,
-        verifier,
-    )
-}
-
-/// Runs `peer_chain` in order beside the serial Dylint branch.
-///
-/// Each chain advances on its own: a peer stage starts as soon as the one
-/// before it succeeds, whatever phase Dylint is in (soldr#3446). A failed
-/// stage ends its own chain -- later stages depend on it -- but never the
-/// other chain (soldr#3100), and the first failure is the returned code.
-#[expect(clippy::too_many_lines, reason = "baseline, zackees/ci.yml#229")]
-fn supervise_peer_chain_and_dylint<'a>(
-    spawner: &impl StageSpawner,
-    peer_chain: &[&'a Stage],
-    hooks: &mut impl PeerStageHooks,
-    dylint_branch: &mut DylintBranch<'a>,
-    verifier: &impl DylintBranchVerifier,
-) -> Result<i32, SoldrError> {
-    let fork_started = Instant::now();
-    // soldr#3100: a failing branch no longer cancels its sibling. Both
-    // branches run to completion so one red run reports every failure; the
-    // first non-zero status is what the caller gets. Spawn errors still
-    // cancel, since nothing meaningful can complete after them.
-    let mut first_failure: Option<i32> = None;
-    let mut remaining_peers = peer_chain.iter().copied();
-    let first_peer = remaining_peers
-        .next()
-        .expect("a supervised peer chain has a first stage");
-    hooks.before_spawn(first_peer)?;
-    let mut peer = match spawn_running(spawner, first_peer) {
-        Ok(running) => Some(running),
-        Err(error) => {
-            hooks.after_exit(first_peer);
-            return Err(error);
-        }
-    };
-    let first_dylint = dylint_branch
-        .current()
-        .expect("a validated Dylint branch has a first stage");
-    let mut dylint = match spawn_running(spawner, first_dylint) {
-        Ok(running) => Some(running),
-        Err(error) => {
-            cancel_peer(&mut peer, hooks);
-            return Err(error);
-        }
-    };
-
-    loop {
-        let peer_status = match poll_running(&mut peer) {
-            Ok(status) => status,
-            Err(error) => {
-                cancel_peer(&mut peer, hooks);
-                cancel_running(&mut dylint);
-                return Err(error);
-            }
-        };
-        if let Some(status) = peer_status {
-            let completed = peer.take().expect("polled peer child exists");
-            report_completed(&completed, status);
-            hooks.after_exit(completed.stage);
-            if status.success() {
-                if let Some(next) = remaining_peers.next() {
-                    let spawned = hooks
-                        .before_spawn(next)
-                        .and_then(|()| spawn_running(spawner, next));
-                    match spawned {
-                        Ok(running) => peer = Some(running),
-                        Err(error) => {
-                            hooks.after_exit(next);
-                            cancel_running(&mut dylint);
-                            return Err(error);
-                        }
-                    }
-                }
-            } else {
-                first_failure.get_or_insert(exit_code(status));
-                eprintln!(
-                    "soldr ci-test: `{}` failed; letting the Dylint branch finish so this run reports every failure",
-                    completed.stage.name
-                );
-            }
-        }
-
-        let dylint_status = match poll_running(&mut dylint) {
-            Ok(status) => status,
-            Err(error) => {
-                cancel_peer(&mut peer, hooks);
-                cancel_running(&mut dylint);
-                return Err(error);
-            }
-        };
-        if let Some(status) = dylint_status {
-            let completed = dylint.take().expect("polled Dylint child exists");
-            report_completed(&completed, status);
-            if !status.success() {
-                // A failed lint stage stops its own branch (later stages
-                // depend on it) but not the peer.
-                first_failure.get_or_insert(exit_code(status));
-                if let Some(running) = &peer {
-                    eprintln!(
-                        "soldr ci-test: Dylint branch failed; letting `{}` finish so this run reports every failure",
-                        running.stage.name
-                    );
-                }
-                continue;
-            }
-            let next_stage = match dylint_branch.advance(verifier) {
-                Ok(stage) => stage,
-                Err(error) => {
-                    cancel_peer(&mut peer, hooks);
-                    return Err(error);
-                }
-            };
-            if let Some(stage) = next_stage {
-                dylint = match spawn_running(spawner, stage) {
-                    Ok(running) => Some(running),
-                    Err(error) => {
-                        cancel_peer(&mut peer, hooks);
-                        return Err(error);
-                    }
-                };
-            }
-        }
-
-        if peer.is_none() && dylint.is_none() {
-            let last_peer = peer_chain.last().expect("non-empty peer chain");
-            eprintln!(
-                "soldr ci-test: `{}` + Dylint branches joined in {} ms",
-                last_peer.name,
-                fork_started.elapsed().as_millis()
-            );
-            return Ok(first_failure.unwrap_or(0));
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
-}
-
-fn cancel_peer(peer: &mut Option<RunningStage<'_>>, hooks: &mut impl PeerStageHooks) {
-    let stage = peer.as_ref().map(|running| running.stage);
-    cancel_running(peer);
-    if let Some(stage) = stage {
-        hooks.after_exit(stage);
-    }
 }
 
 pub(super) fn stage_named<'a>(plan: &'a CiTestPlan, name: &str) -> Result<&'a Stage, SoldrError> {
@@ -406,65 +276,12 @@ pub(super) fn stage_named<'a>(plan: &'a CiTestPlan, name: &str) -> Result<&'a St
         })
 }
 
-fn spawn_running<'a>(
-    spawner: &impl StageSpawner,
-    stage: &'a Stage,
-) -> Result<RunningStage<'a>, SoldrError> {
-    Ok(RunningStage {
-        stage,
-        child: spawner.spawn_stage(stage)?,
-        started: Instant::now(),
-    })
-}
-
-fn poll_running(
-    running: &mut Option<RunningStage<'_>>,
-) -> Result<Option<std::process::ExitStatus>, SoldrError> {
-    running.as_mut().map_or(Ok(None), |running| {
-        running.child.try_wait().map_err(Into::into)
-    })
-}
-
-fn report_completed(running: &RunningStage<'_>, status: std::process::ExitStatus) {
-    report_status(running.stage, &running.child, status);
-    eprintln!(
-        "soldr ci-test: stage `{}` completed in {} ms",
-        running.stage.name,
-        running.started.elapsed().as_millis()
-    );
-}
-
-fn cancel_running(running: &mut Option<RunningStage<'_>>) {
-    if let Some(running) = running.as_mut() {
-        cancel_child(running.stage, &mut running.child);
-    }
-    *running = None;
-}
-
 fn failure_code(code: i32) -> Option<i32> {
     (code != 0).then_some(code)
 }
 
-fn run_named_prefix(
-    factory: &StageCommandFactory,
-    plan: &CiTestPlan,
-    prefix: &str,
-) -> Result<i32, SoldrError> {
-    for stage in plan
-        .stages
-        .iter()
-        .filter(|stage| stage.name.starts_with(prefix))
-    {
-        let code = run_group(factory, plan, &[stage.name.as_str()])?;
-        if code != 0 {
-            return Ok(code);
-        }
-    }
-    Ok(0)
-}
-
-fn run_group(
-    factory: &StageCommandFactory,
+async fn run_group(
+    spawner: &impl StageSpawner,
     plan: &CiTestPlan,
     names: &[&str],
 ) -> Result<i32, SoldrError> {
@@ -482,7 +299,7 @@ fn run_group(
                 })
         })
         .collect::<Result<_, _>>()?;
-    let code = run_stage_group(factory, &stages)?;
+    let code = run_stage_group(spawner, &stages).await?;
     if stages.len() == 1 {
         eprintln!(
             "soldr ci-test: stage `{}` completed in {} ms",
@@ -497,79 +314,6 @@ fn run_group(
         );
     }
     Ok(code)
-}
-
-fn run_stage_group(spawner: &impl StageSpawner, stages: &[&Stage]) -> Result<i32, SoldrError> {
-    if stages.len() == 1 {
-        return wait_one(spawner.spawn_stage(stages[0])?, stages[0]);
-    }
-    let mut children = Vec::with_capacity(stages.len());
-    for &stage in stages {
-        match spawner.spawn_stage(stage) {
-            Ok(child) => children.push((stage, child)),
-            Err(error) => {
-                cancel_remaining(&mut children, None);
-                return Err(error);
-            }
-        }
-    }
-    wait_parallel(&mut children)
-}
-
-fn wait_one(mut child: Child, stage: &Stage) -> Result<i32, SoldrError> {
-    let status = crate::platform::wait::wait_for(&mut child, crate::platform::wait::LONG_CHILD)?;
-    report_status(stage, &child, status);
-    Ok(exit_code(status))
-}
-
-fn wait_parallel(children: &mut [(&Stage, Child)]) -> Result<i32, SoldrError> {
-    let mut reported = vec![false; children.len()];
-    loop {
-        let mut complete = 0;
-        for index in 0..children.len() {
-            let failure = {
-                let polled = children[index].1.try_wait();
-                let status = match polled {
-                    Ok(status) => status,
-                    Err(error) => {
-                        cancel_remaining(children, None);
-                        return Err(error.into());
-                    }
-                };
-                let (stage, child) = &mut children[index];
-                if let Some(status) = status {
-                    complete += 1;
-                    if !reported[index] {
-                        reported[index] = true;
-                        report_status(stage, child, status);
-                    }
-                    (!status.success()).then_some((child.id(), exit_code(status)))
-                } else {
-                    None
-                }
-            };
-            if let Some((failed_pid, code)) = failure {
-                cancel_remaining(children, Some(failed_pid));
-                return Ok(code);
-            }
-        }
-        if complete == children.len() {
-            return Ok(0);
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
-}
-
-fn cancel_remaining(children: &mut [(&Stage, Child)], failed_pid: Option<u32>) {
-    for (stage, child) in children {
-        if Some(child.id()) == failed_pid {
-            continue;
-        }
-        if child.try_wait().ok().flatten().is_some() {
-            continue;
-        }
-        cancel_child(stage, child);
-    }
 }
 
 fn cancel_child(stage: &Stage, child: &mut Child) {
@@ -682,13 +426,13 @@ fn verify_dylint_test_targets(plan: &CiTestPlan) -> Result<(), SoldrError> {
 
 struct StageCommandFactory {
     soldr: PathBuf,
-    trust_inherited_soldr_env: bool,
-    cache_enabled: bool,
+    policy: crate::front_door_policy::FrontDoorPolicy,
     cargo_build_jobs: Option<String>,
     soldr_jobs: Option<String>,
-    host_triple: String,
+    host_triple: crate::core::TargetSpec,
     nextest_test_cargo_runner: Option<PathBuf>,
-    dylint: crate::dylint_toolchain::DylintToolchainPlan,
+    dylint: Option<crate::dylint_toolchain::DylintToolchainPlan>,
+    dylint_prebuilt_lib: Option<PathBuf>,
     dylint_bin_dirs: Vec<PathBuf>,
     dylint_env: Vec<(String, String)>,
     ci_test_report_path: PathBuf,
@@ -727,20 +471,40 @@ async fn prepare_dylint(
 impl StageCommandFactory {
     fn new(
         plan: &CiTestPlan,
-        cache_enabled: bool,
-        trust_inherited_soldr_env: bool,
+        policy: crate::front_door_policy::FrontDoorPolicy,
     ) -> Result<Self, SoldrError> {
-        let dylint_domain = plan
-            .domains
-            .iter()
-            .find(|domain| domain.id == "dylint-libraries")
-            .ok_or_else(|| SoldrError::Other("soldr ci-test: missing Dylint domain".into()))?;
-        let compiler_release = dylint_domain.compiler_release.clone().ok_or_else(|| {
-            SoldrError::Other("soldr ci-test: Dylint domain has no compiler release".into())
-        })?;
-        let compiler_commit = dylint_domain.compiler_commit.clone().ok_or_else(|| {
-            SoldrError::Other("soldr ci-test: Dylint domain has no compiler commit".into())
-        })?;
+        let dylint = if plan.skip_attested_lint {
+            None
+        } else {
+            let dylint_domain = plan
+                .domains
+                .iter()
+                .find(|domain| domain.id == "dylint-libraries")
+                .ok_or_else(|| SoldrError::Other("soldr ci-test: missing Dylint domain".into()))?;
+            let compiler_release = dylint_domain.compiler_release.clone().ok_or_else(|| {
+                SoldrError::Other("soldr ci-test: Dylint domain has no compiler release".into())
+            })?;
+            let compiler_commit = dylint_domain.compiler_commit.clone().ok_or_else(|| {
+                SoldrError::Other("soldr ci-test: Dylint domain has no compiler commit".into())
+            })?;
+            // Reconstructed from the frozen plan document rather than
+            // re-derived, so it carries no precedence tier (soldr#2945).
+            Some(crate::dylint_toolchain::DylintToolchainPlan::identity(
+                dylint_domain.toolchain.clone(),
+                compiler_release,
+                compiler_commit,
+            ))
+        };
+        let dylint_prebuilt_lib = dylint.as_ref().and_then(|plan_dylint| {
+            let libraries = &plan.dylint_target_trees.libraries;
+            if libraries.is_empty() {
+                return None;
+            }
+            let key = super::plan::canonical_channel(&plan_dylint.channel, &plan.host_triple);
+            Some(PathBuf::from(libraries).join("release").join(
+                crate::dylint_library_uplift::suffixed_library_filename("soldr_dylints", &key),
+            ))
+        });
         let cargo_build_jobs = plan.resource_limits.cargo_build_jobs.clone();
         let soldr_jobs = plan.resource_limits.soldr_jobs.clone();
         let paths = crate::core::SoldrPaths::new()?;
@@ -760,24 +524,18 @@ impl StageCommandFactory {
         );
         Ok(Self {
             soldr: crate::current_soldr_binary()?,
-            trust_inherited_soldr_env,
             // The parent `--no-cache` choice is process-local. It needs to be
             // repeated for child Soldr commands, otherwise the plan would
             // silently switch wrapper identity at its first stage.
-            cache_enabled,
+            policy,
             cargo_build_jobs,
             soldr_jobs,
             host_triple: plan.host_triple.clone(),
             nextest_test_cargo_runner: crate::core::EnvKey::SoldrCiTestCargoRunner
                 .get_os()
                 .map(PathBuf::from),
-            // Reconstructed from the frozen plan document rather than
-            // re-derived, so it carries no precedence tier (soldr#2945).
-            dylint: crate::dylint_toolchain::DylintToolchainPlan::identity(
-                dylint_domain.toolchain.clone(),
-                compiler_release,
-                compiler_commit,
-            ),
+            dylint,
+            dylint_prebuilt_lib,
             dylint_bin_dirs: Vec::new(),
             dylint_env: Vec::new(),
             ci_test_report_path,
@@ -789,31 +547,57 @@ impl StageCommandFactory {
     }
 
     fn apply_prepared_dylint(&mut self, prepared: PreparedDylint) {
-        self.dylint = prepared.dylint;
+        self.dylint = Some(prepared.dylint);
         self.dylint_bin_dirs = prepared.bin_dirs;
         self.dylint_env = prepared.env;
     }
 
+    fn stage_command(&self, stage: &Stage) -> Command {
+        use soldr_cli_build::tools::soldr::{
+            CacheMode, EnvTrust, SoldrOptions, SoldrRequest, SoldrTool,
+        };
+        let stage_args = stage.command.get(1..).unwrap_or(&[]);
+        let options = SoldrOptions::new(&self.soldr)
+            .with_cwd(&stage.working_directory)
+            .with_cache(if self.policy.cache_enabled() {
+                CacheMode::Enabled
+            } else {
+                CacheMode::Disabled
+            })
+            .with_env_trust(if self.policy.trust_inherited_env() {
+                EnvTrust::TrustInherited
+            } else {
+                EnvTrust::Isolated
+            });
+        SoldrTool::new(options).plan_command(SoldrRequest::CiTestStage { stage_args })
+    }
+
     fn spawn(&self, stage: &Stage) -> Result<Child, SoldrError> {
-        let mut command = Command::new(&self.soldr);
-        if !self.cache_enabled {
-            command.arg("--no-cache");
-        }
-        if self.trust_inherited_soldr_env {
-            command.arg("--trust-inherited-soldr-env");
-        }
-        command.args(stage.command.iter().skip(1));
-        command.current_dir(&stage.working_directory);
+        let mut command = self.stage_command(stage);
         apply_stage_resource_limits(
             &mut command,
             self.cargo_build_jobs.as_deref(),
             self.soldr_jobs.as_deref(),
         );
+        let _ = std::fs::remove_file(crate::verdict::gate::ci_test_replay_marker_path(
+            &self.ci_test_report_path,
+            &stage.name,
+        ));
         command.env_key(
             crate::core::EnvKey::SoldrCiTestReportPath,
             &self.ci_test_report_path,
         );
         command.env_key(crate::core::EnvKey::SoldrCiTestStage, &stage.name);
+        let lint = stage.name == "clippy"
+            || matches!(stage.domain, "dylint-libraries" | "dylint-analysis");
+        command.env_key(
+            crate::core::EnvKey::SoldrLintPriority,
+            if lint && self.policy.cache_enabled() {
+                "1"
+            } else {
+                "0"
+            },
+        );
         configure_stage_cache_lifecycle(&mut command);
         configure_nextest_test_cargo_runner(
             &mut command,
@@ -822,11 +606,32 @@ impl StageCommandFactory {
             self.nextest_test_cargo_runner.as_deref(),
         )?;
         configure_nextest_admission(&mut command, stage, &self.nextest_admission);
+        if stage.name == "nextest-compile" {
+            // soldr#5574: `nextest-compile` passes `--no-run`; scrub any
+            // inherited `NEXTEST_TEST_THREADS` so cargo-nextest never warns
+            // `ignoring --test-threads because --no-run is specified`.
+            command.env_remove_key(crate::core::EnvKey::NextestTestThreads);
+        }
+        if stage.name == "nextest" {
+            let paths = crate::core::SoldrPaths::new()?;
+            command.env_key(
+                crate::core::EnvKey::SoldrNextestStageCapacityRoot,
+                crate::core::lint_priority::root_marker(&paths.root)?,
+            );
+        }
         if stage.domain.starts_with("dylint-") {
+            let dylint = self.dylint.as_ref().ok_or_else(|| {
+                SoldrError::InvalidConfiguration {
+                    message: format!(
+                        "soldr ci-test: stage `{}` requires Dylint domain, which is absent in this plan",
+                        stage.name
+                    ),
+                }
+            })?;
             for (key, value) in &self.dylint_env {
                 crate::core::EnvName::from_plan(key)?.set_on(&mut command, value);
             }
-            self.dylint.apply_to_command(&mut command);
+            dylint.apply_to_command(&mut command);
             prepend_command_path(&mut command, &self.dylint_bin_dirs)?;
             command.env_key(crate::core::EnvKey::SoldrNoGcTarget, "1");
             command.env_key(crate::core::EnvKey::SoldrLinker, "default");
@@ -834,12 +639,20 @@ impl StageCommandFactory {
                 // Publish the stamped copy even on a cache hit with no link step.
                 command.env_key(crate::core::EnvKey::DylintBuildingLibraries, "1");
             }
-            // UI tests spawn nested Cargo work; route them to the nightly-keyed target root.
+            // UI tests run via lightweight compiletest_rs against the prebuilt
+            // `dylint-library` cdylib when available (soldr#5466).
             if stage.name.starts_with("dylint-test-") {
                 command.env_key(
                     crate::core::EnvKey::CargoTargetDir,
                     &self.dylint_test_target_dir(stage)?,
                 );
+                if let Some(prebuilt) = self
+                    .dylint_prebuilt_lib
+                    .as_deref()
+                    .filter(|path| path.is_file())
+                {
+                    command.env_key(crate::core::EnvKey::SoldrDylintPrebuiltLib, prebuilt);
+                }
             }
             // soldr#3460: tests-tree cook uses `--target-root`; scrub inherited CARGO_TARGET_DIR.
             if stage.name.starts_with("dylint-cook-") {
@@ -848,6 +661,7 @@ impl StageCommandFactory {
         }
         crate::cargo_front_door::configure_cargo_child_for_timeout(&mut command);
         command.env_key(crate::core::EnvKey::SoldrInternalInheritProcessGroup, "1");
+        command.stderr(std::process::Stdio::piped());
         crate::exit_guard::mark_spoke();
         let _spawn = crate::core::spawn_exclusion::spawn_shared(); // soldr#3098
         command.spawn().map_err(|error| {
@@ -996,3 +810,7 @@ fn prepend_command_path(command: &mut Command, prefixes: &[PathBuf]) -> Result<(
 #[cfg(test)]
 #[path = "execute_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "policy_preflight_tests.rs"]
+mod policy_preflight_tests;

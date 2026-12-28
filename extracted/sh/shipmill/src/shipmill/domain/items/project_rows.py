@@ -10,6 +10,7 @@ from typing import Any
 
 from shipmill.domain.grammar import CHECKED_NOTE, CLEANUP_SECTION, SECTION_START, UNCHECKED
 from shipmill.domain.items import item_text, label_registry
+from shipmill.domain.items.holder import HEAD_HOLDER, Holder
 from shipmill.domain.items.intake_answers import stop_reason
 from shipmill.domain.items.intake_text import by_login, fail, filed_item, is_question, labels, timestamp, trusted_author
 from shipmill.domain.items.item_rules import PROJECT_LABEL, Work, is_check, linked_prs, reverts, work_rule
@@ -65,8 +66,8 @@ PROJECT_ACTION = frozenset({"PROJECT_IDLE", "PROJECT_STOP_DUE", "PROJECT_START_D
 IDLE_DAYS = 14  # S-106-17: a tree with no update this long reads PROJECT_IDLE
 # S-106-29: the pull requests linked to an open head of the checkout's own, as triage_state.py's
 # linked_prs reads them (a closing reference, a part it covers, or a link by hand), its work
-# done once they merged; a head with more refuses the read
-HEAD_PRS = 50
+# done once they merged; a head with more is read to its last page (#3738, project_reads.work_in_full)
+HEAD_PRS = 100  # GitHub's page limit
 
 
 @dataclass(frozen=True)
@@ -86,9 +87,14 @@ class ProjectRow:
     labelled: str | None = None  # when it was labelled project, ISO 8601 (the order of heads with no plan)
 
     @property
-    def holder(self) -> str | None:
-        """S-106-31: a closing head whose check issue closed is an agent's: the check ran, and
-        triage reads the head UNBLOCKED, so a gate session closes it"""
+    def holder(self) -> Holder:
+        """Who holds the head, as every reader of an item names one (S-152-1)"""
+        return HEAD_HOLDER[self.word or "none"]
+
+    @property
+    def word(self) -> str | None:
+        """Spec 106's word for the holder, which `--json` prints. S-106-31: a closing head whose check issue
+        closed is an agent's: the check ran, and triage reads the head UNBLOCKED, so a gate session closes it"""
         if self.state == "PROJECT_CLOSING" and CHECKED_NOTE.fullmatch(self.note):
             return "agent"
         return PROJECT_HOLDERS[self.state]
@@ -194,13 +200,14 @@ def head_work(head: dict[str, Any], parts: list[dict[str, Any]], bot_login: str 
     """S-106-29: a started project's work as triage_state.py's started_projects reads it
     (item_rules.work_rule), from the head's linked pull requests (WORK) and comments; None for a head
     read without them (a closed head's). A revert is read closed unmerged
-    only when the head links it so; otherwise its merged pull request counts for nothing"""
+    only when the head links it so; otherwise its merged pull request counts for nothing. A head given
+    with a part of its linked pull requests is refused, never read done"""
     prs = head.get("prs")
     if prs is None:
         return None
-    if (prs.get("pageInfo") or {}).get("hasNextPage"):
-        fail(f"project #{head['number']} has more than {HEAD_PRS} cross-references, more than intake_state.py reads")
     nodes = prs.get("nodes") or []
+    if (prs.get("pageInfo") or {}).get("hasNextPage"):
+        fail(f"project #{head['number']} has more cross-references than were read ({len(nodes)})")
     closed = {
         int(pr["number"])
         for node in nodes
@@ -383,7 +390,7 @@ def project_json(row: ProjectRow) -> dict[str, Any]:
         "state": row.state,
         "title": row.title,
         "note": row.note,
-        "holder": row.holder,
+        "holder": row.word,
         "check": row.check,
         "parts": {"open": row.parts_open, "closed": row.parts_closed},
     }

@@ -41,7 +41,7 @@ from cayu.execution_profiles import (
     EXECUTION_PROFILE_ADOPTION_ID_MAX_CHARS,
     EXECUTION_PROFILE_ADOPTION_TEXT_MAX_CHARS,
 )
-from cayu.notices import NoticeSeverity
+from cayu.notices import NoticeField, NoticeSeverity
 from cayu.server.auth import AuthContext
 
 InboxItemKind = Literal["approval", "question", "recovery", "knowledge", "notice"]
@@ -114,7 +114,8 @@ INBOX_DECISIONS: dict[str, tuple[InboxDecision, ...]] = {
     "question": ("answer",),
     "recovery": ("recover", "dismiss"),
     "knowledge": ("keep", "drop"),
-    "notice": ("acknowledge",),
+    # A notice that asks a question takes ``answer`` alone, any other ``acknowledge`` alone.
+    "notice": ("acknowledge", "answer"),
 }
 #: Decisions that settle an item without continuing a session.
 _SESSIONLESS_DECISIONS = frozenset({"dismiss", "keep", "drop", "acknowledge"})
@@ -151,12 +152,55 @@ class InboxKnowledgeEntry(_InboxModel):
     kind: str
 
 
+class InboxKnowledgeEarlierDrop(_InboxModel):
+    """The reviewed drop of an entry that was proposed again since."""
+
+    revision: int = Field(ge=1, description="The archived revision that records it.")
+    decided_by: str | None = Field(
+        default=None, description="Null where only that reviewer or a full-access caller may know."
+    )
+    decided_at: datetime
+    reason: str | None = Field(
+        default=None, description="The reviewer's reason, redacted; withheld as decided_by is."
+    )
+
+
+class InboxKnowledgeProposal(InboxKnowledgeEntry):
+    """A knowledge proposal's revision, and who dropped the same entry before."""
+
+    dropped_before: InboxKnowledgeEarlierDrop | None = Field(
+        default=None,
+        description=(
+            "Set when a reviewer dropped this entry and it was proposed again. The item's "
+            "detail starts with it too."
+        ),
+    )
+
+
 class InboxNotice(_InboxModel):
     """The occurrence of an application notice an item names (``cayu.notices``)."""
 
     key: str
     occurrence: int = Field(ge=1)
     severity: NoticeSeverity
+    role: str | None = Field(
+        default=None,
+        description="Who the application raised it for. An address: it hides the item from no one.",
+    )
+    agent: str | None = Field(default=None, description="The Agent it is about.")
+    link: str | None = Field(
+        default=None,
+        description=(
+            "The application's own page for it: an https address, or a path on the site the "
+            "application serves. Show where it leads."
+        ),
+    )
+    fields: list[NoticeField] = Field(
+        default_factory=list, description="Its named values, in the application's order."
+    )
+    answer_by: datetime | None = Field(
+        default=None, description="When the question it asks expires; null when it never does."
+    )
 
 
 class InboxTaintSource(_InboxModel):
@@ -171,6 +215,23 @@ class InboxTaintSource(_InboxModel):
         ),
     )
     taint_labels: list[str] = Field(description="The matched labels this call added first.")
+
+
+class InboxApprovalCall(_InboxModel):
+    """One of the calls a decision on an approval settles."""
+
+    tool_name: str | None = Field(
+        description="Null for a withheld call: its name may be one the model made up."
+    )
+    on_grant: Literal["eligible", "denied", "withheld"] = Field(
+        description=(
+            "What approving does with it. eligible: it runs. denied: the policy refused it. "
+            "withheld: nothing allows it, so it can't run. Denying runs none of them."
+        )
+    )
+    reason: str | None = Field(
+        default=None, description="The policy's reason, public as the approval's own is."
+    )
 
 
 class InboxApproval(_InboxModel):
@@ -201,6 +262,14 @@ class InboxApproval(_InboxModel):
         description=(
             "The earliest call that added each matched label. A label the run request or "
             "the session's metadata seeded has none."
+        ),
+    )
+    calls: list[InboxApprovalCall] | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description=(
+            "Every call this decision settles, in the model's order, the one tool_name names "
+            "included. Absent when they can't be read: say so, since approving may run others."
         ),
     )
 
@@ -331,7 +400,7 @@ class InboxItem(_InboxModel):
     )
     question: str | None = None
     options: list[str] = Field(default_factory=list)
-    knowledge: InboxKnowledgeEntry | None = None
+    knowledge: InboxKnowledgeProposal | None = None
     notice: InboxNotice | None = None
     decisions: list[InboxDecision] = Field(
         description="What this item accepts; empty when it is settled elsewhere."
@@ -390,10 +459,18 @@ class InboxSettlement(_InboxModel):
     ``decided_by`` is ``None`` when the Runtime has no record of the person: a
     knowledge proposal dropped or kept outside the inbox, or a request settled
     under open local access. ``evidence`` is set only on a recovery settled on a
-    validated receipt.
+    validated receipt, and ``answer`` only on a notice whose question was answered.
     """
 
     decision: InboxSettledDecision
+    answer: str | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description=(
+            "The recorded answer to a notice's question: a person's text, to be shown as "
+            "escaped text. Absent otherwise; a session keeps the answer to its own question."
+        ),
+    )
     reason: str | None = None
     decided_by: InboxDecider | None = None
     decided_at: datetime | None = None
@@ -564,7 +641,8 @@ class InboxSettleRequest(_InboxModel):
     it also takes the question's ``answer``. ``dismiss`` settles a recovery item by
     abandoning its session, or an approval or question whose session can't resume
     by closing that session, and requires a ``reason``. ``keep`` and ``drop``
-    settle a knowledge proposal, and ``acknowledge`` a notice. An approval can
+    settle a knowledge proposal, and ``acknowledge`` a notice, or ``answer`` one that
+    asks a question (with ``answer`` alone). An approval can
     carry ``profile_adoption`` to settle after an upgrade changed the
     application's execution profile.
     An approval can carry ``knowledge_seen``, the ``digest`` of the
@@ -791,7 +869,9 @@ __all__ = [
     "InboxItemKind",
     "InboxItemScope",
     "InboxItemState",
+    "InboxKnowledgeEarlierDrop",
     "InboxKnowledgeEntry",
+    "InboxKnowledgeProposal",
     "InboxNotice",
     "InboxPage",
     "InboxProfileAdoption",

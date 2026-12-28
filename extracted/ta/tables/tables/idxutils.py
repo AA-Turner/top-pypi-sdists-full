@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from typing import Literal, TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 import numpy as np
 
@@ -70,9 +70,7 @@ def computeslicesize(expectedrows: int, memlevel: int) -> int:
     # (in idx-opt.c, the line ``mid = lo + (hi-lo)/2;`` will overflow
     # for values of ``lo`` and ``hi`` >= 2**30).  Finally, ss must be a
     # multiple of 4, so 2**30 must definitely be an upper limit.
-    if ss > 2**30:
-        ss = 2**30
-    return ss
+    return min(ss, 2**30)
 
 
 def computeblocksize(
@@ -85,14 +83,12 @@ def computeblocksize(
 
     """
     nlowerblocks = (expectedrows // lowercompoundsize) + 1
-    if nlowerblocks > 2**20:
-        # Protection against too large number of compound blocks
-        nlowerblocks = 2**20
+    # Protection against too large number of compound blocks
+    nlowerblocks = min(nlowerblocks, 2**20)
     size = int(lowercompoundsize * nlowerblocks)
     # We *need* superblocksize to be an exact multiple of the actual
     # compoundblock size (a ceil must be performed here!)
-    size = ((size // compoundsize) + 1) * compoundsize
-    return size
+    return ((size // compoundsize) + 1) * compoundsize
 
 
 def calc_chunksize(
@@ -138,8 +134,7 @@ def calc_chunksize(
     blocksize = computeblocksize(expectedrows, slicesize, chunksize)
     superblocksize = computeblocksize(expectedrows, blocksize, slicesize)
     # The size for different blocks information
-    sizes = (superblocksize, blocksize, slicesize, chunksize)
-    return sizes
+    return (superblocksize, blocksize, slicesize, chunksize)
 
 
 def ccs_ultralight(
@@ -149,11 +144,7 @@ def ccs_ultralight(
     if optlevel in (0, 1, 2):
         slicesize //= 2
         slicesize += optlevel * slicesize
-    elif optlevel in (3, 4, 5):
-        slicesize *= optlevel - 1
-    elif optlevel in (6, 7, 8):
-        slicesize *= optlevel - 1
-    elif optlevel == 9:
+    elif optlevel in (3, 4, 5, 6, 7, 8, 9):
         slicesize *= optlevel - 1
     return chunksize, slicesize
 
@@ -221,10 +212,11 @@ def calcoptlevels(
     """
     if indsize == 2:  # light
         return col_light(nblocks, optlevel)
-    elif indsize == 4:  # medium
+    if indsize == 4:  # medium
         return col_medium(nblocks, optlevel)
-    elif indsize == 8:  # full
+    if indsize == 8:  # full
         return col_full(nblocks, optlevel)
+    raise ValueError(f"Invalid 'indsize' value: {indsize}.")
 
 
 def col_light(nblocks: int, optlevel: int) -> tuple[bool, bool, bool, bool]:
@@ -335,7 +327,7 @@ def get_reduction_level(
 # smallEpsilonF = math.ldexp(1.0, -149)  # smallest increment for
 #                                        # floats < minFloatF
 infinity = math.ldexp(1.0, 1023) * 2
-infinityf = math.ldexp(1.0, 128)
+infinityf = infinity
 # Finf = float("inf")  # Infinite in the IEEE 754 standard (not avail in Win)
 
 # A portable representation of NaN
@@ -344,7 +336,7 @@ infinityf = math.ldexp(1.0, 128)
 # elif sys.byteorder == "big":
 #     testNaN = struct.unpack("d", '\x7f\xf0\x00\x00\x00\x00\x00\x01')[0]
 # else:
-#     raise ValueError("Byteorder '%s' not supported!" % sys.byteorder)
+#     raise ValueError("Byteorder '{sys.byteorder}' not supported!")
 # This one seems better
 # testNaN = infinity - infinity
 
@@ -381,13 +373,13 @@ def inftype(
 
     if dtype.kind == "S":
         if sign < 0:
-            return b"\x00" * itemsize
-        else:
-            return b"\xff" * itemsize
+            # Not padded with zeros, as NumPy strips them from stored values
+            return b""
+        return b"\xff" * itemsize
     try:
         return infinitymap[dtype.name][sign >= 0]
-    except KeyError:
-        raise TypeError("Type %s is not supported" % dtype.name)
+    except KeyError as exc:
+        raise TypeError(f"Type {dtype.name} is not supported") from exc
 
 
 def string_next_after(
@@ -411,10 +403,9 @@ def string_next_after(
             return b"".join(xlist)
         for xchar in xlist:
             if ord(xchar) < 0xFF:
-                xlist[i] = chr(ord(xchar) + 1).encode("ascii")
+                xlist[i] = bytes([ord(xchar) + 1])
                 break
-            else:
-                xlist[i] = b"\x00"
+            xlist[i] = b"\x00"
             i += 1
     else:
         if xlist == b"\x00" * itemsize:
@@ -422,10 +413,9 @@ def string_next_after(
             return b"".join(xlist)
         for xchar in xlist:
             if ord(xchar) > 0x00:
-                xlist[i] = chr(ord(xchar) - 1).encode("ascii")
+                xlist[i] = bytes([ord(xchar) - 1])
                 break
-            else:
-                xlist[i] = b"\xff"
+            xlist[i] = b"\xff"
             i += 1
     xlist.reverse()
     return b"".join(xlist)
@@ -438,18 +428,11 @@ def int_type_next_after(
     assert direction in [-1, +1]
 
     # x is guaranteed to be either an int or a float
+    if math.isinf(x):
+        return x
     if direction < 0:
-        if isinstance(x, int):
-            return x - 1
-        else:
-            # return int(PyNextAfter(x, x - 1))
-            return int(np.nextafter(x, x - 1))
-    else:
-        if isinstance(x, int):
-            return x + 1
-        else:
-            # return int(PyNextAfter(x,x + 1)) + 1
-            return int(np.nextafter(x, x + 1)) + 1
+        return math.ceil(x) - 1
+    return math.floor(x) + 1
 
 
 def bool_type_next_after(
@@ -459,10 +442,7 @@ def bool_type_next_after(
     assert direction in [-1, +1]
 
     # x is guaranteed to be either a boolean
-    if direction < 0:
-        return False
-    else:
-        return True
+    return bool(direction >= 0)
 
 
 def nextafter(
@@ -483,13 +463,12 @@ def nextafter(
 
     if dtype.kind in ["b"]:
         return bool_type_next_after(x, direction, itemsize)
-    elif dtype.kind in ["i", "u"]:
+    if dtype.kind in ["i", "u"]:
         return int_type_next_after(x, direction, itemsize)
-    elif dtype.kind == "f":
+    if dtype.kind == "f":
         if direction < 0:
             return np.nextafter(x, x - 1)
-        else:
-            return np.nextafter(x, x + 1)
+        return np.nextafter(x, x + 1)
 
     # elif dtype.name == "float32":
     #    if direction < 0:
@@ -502,4 +481,4 @@ def nextafter(
     #    else:
     #        return PyNextAfter(x,x + 1)
 
-    raise TypeError("data type ``%s`` is not supported" % dtype)
+    raise TypeError(f"data type ``{dtype}`` is not supported")

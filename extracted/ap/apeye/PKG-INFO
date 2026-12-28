@@ -1,10 +1,10 @@
-Metadata-Version: 2.1
+Metadata-Version: 2.4
 Name: apeye
-Version: 1.4.1
+Version: 1.5.0
 Summary: Handy tools for working with URLs and APIs.
 Keywords: api,cache,requests,rest,url
 Author-email: Dominic Davis-Foster <dominic@davis-foster.co.uk>
-Requires-Python: >=3.6.1
+Requires-Python: >=3.7
 Description-Content-Type: text/x-rst
 Classifier: Development Status :: 5 - Production/Stable
 Classifier: Intended Audience :: Developers
@@ -12,25 +12,29 @@ Classifier: License :: OSI Approved :: GNU Lesser General Public License v3 or l
 Classifier: Operating System :: OS Independent
 Classifier: Programming Language :: Python
 Classifier: Programming Language :: Python :: 3 :: Only
-Classifier: Programming Language :: Python :: 3.6
 Classifier: Programming Language :: Python :: 3.7
 Classifier: Programming Language :: Python :: 3.8
 Classifier: Programming Language :: Python :: 3.9
 Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
+Classifier: Programming Language :: Python :: 3.12
+Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: Implementation :: CPython
 Classifier: Programming Language :: Python :: Implementation :: PyPy
 Classifier: Topic :: Internet :: WWW/HTTP
 Classifier: Topic :: Software Development :: Libraries :: Python Modules
 Classifier: Typing :: Typed
-Requires-Dist: apeye-core>=1.0.0b2
+License-File: LICENSE
+Requires-Dist: apeye-core>=1.1.4
 Requires-Dist: domdf-python-tools>=2.6.0
 Requires-Dist: platformdirs>=2.3.0
-Requires-Dist: requests>=2.24.0
+Requires-Dist: requests<2.33,>=2.24.0
 Requires-Dist: cachecontrol[filecache]>=0.12.6 ; extra == "all"
-Requires-Dist: lockfile>=0.12.2 ; extra == "all"
+Requires-Dist: filelock>=3.8.0 ; extra == "all" and ( python_version >= "3.7")
+Requires-Dist: lockfile>=0.12.2 ; extra == "all" and ( python_version < "3.7")
 Requires-Dist: cachecontrol[filecache]>=0.12.6 ; extra == "limiter"
-Requires-Dist: lockfile>=0.12.2 ; extra == "limiter"
+Requires-Dist: filelock>=3.8.0 ; extra == "limiter" and ( python_version >= "3.7")
+Requires-Dist: lockfile>=0.12.2 ; extra == "limiter" and ( python_version < "3.7")
 Project-URL: Documentation, https://apeye.readthedocs.io/en/latest
 Project-URL: Homepage, https://github.com/domdfcoding/apeye
 Project-URL: Issue Tracker, https://github.com/domdfcoding/apeye/issues
@@ -126,12 +130,12 @@ apeye
 	:target: https://pypi.org/project/apeye/
 	:alt: PyPI - Wheel
 
-.. |conda-version| image:: https://img.shields.io/conda/v/domdfcoding/apeye?logo=anaconda
-	:target: https://anaconda.org/domdfcoding/apeye
+.. |conda-version| image:: https://img.shields.io/conda/v/conda-forge/apeye?logo=anaconda
+	:target: https://anaconda.org/conda-forge/apeye
 	:alt: Conda - Package Version
 
-.. |conda-platform| image:: https://img.shields.io/conda/pn/domdfcoding/apeye?label=conda%7Cplatform
-	:target: https://anaconda.org/domdfcoding/apeye
+.. |conda-platform| image:: https://img.shields.io/conda/pn/conda-forge/apeye?label=conda%7Cplatform
+	:target: https://anaconda.org/conda-forge/apeye
 	:alt: Conda - Platform
 
 .. |license| image:: https://img.shields.io/github/license/domdfcoding/apeye
@@ -141,7 +145,7 @@ apeye
 .. |language| image:: https://img.shields.io/github/languages/top/domdfcoding/apeye
 	:alt: GitHub top language
 
-.. |commits-since| image:: https://img.shields.io/github/commits-since/domdfcoding/apeye/v1.4.1
+.. |commits-since| image:: https://img.shields.io/github/commits-since/domdfcoding/apeye/v1.5.0
 	:target: https://github.com/domdfcoding/apeye/pulse
 	:alt: GitHub commits since tagged version
 
@@ -149,11 +153,11 @@ apeye
 	:target: https://github.com/domdfcoding/apeye/commit/master
 	:alt: GitHub last commit
 
-.. |maintained| image:: https://img.shields.io/maintenance/yes/2023
+.. |maintained| image:: https://img.shields.io/maintenance/yes/2026
 	:alt: Maintenance
 
 .. |pypi-downloads| image:: https://img.shields.io/pypi/dm/apeye
-	:target: https://pypi.org/project/apeye/
+	:target: https://pypistats.org/packages/apeye
 	:alt: PyPI - Downloads
 
 .. end shields
@@ -184,18 +188,9 @@ To install with ``pip``:
 
 To install with ``conda``:
 
-	* First add the required channels
+.. code-block:: bash
 
-	.. code-block:: bash
-
-		$ conda config --add channels https://conda.anaconda.org/conda-forge
-		$ conda config --add channels https://conda.anaconda.org/domdfcoding
-
-	* Then install
-
-	.. code-block:: bash
-
-		$ conda install apeye
+	$ conda install -c conda-forge apeye
 
 .. end installation
 

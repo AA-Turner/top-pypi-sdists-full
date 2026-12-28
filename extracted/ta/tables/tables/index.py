@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import sys
 import math
 import operator
@@ -10,14 +9,14 @@ import tempfile
 import warnings
 from time import perf_counter as clock
 from time import process_time as cpuclock
-from typing import Literal, TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 from pathlib import Path
 
 import numpy as np
 import numpy.typing as npt
 
 from . import indexesextension
-from .atom import UIntAtom, Atom
+from .atom import Atom, UIntAtom
 from .leaf import Filters
 from .node import NotLoggedMixin
 from .path import join_path
@@ -25,22 +24,22 @@ from .group import Group
 from .utils import is_idx, idx2long, lazyattr
 from .carray import CArray
 from .earray import EArray
-from .indexes import CacheArray, LastRowArray, IndexArray
+from .indexes import CacheArray, IndexArray, LastRowArray
 from .idxutils import (
-    calc_chunksize,
-    calcoptlevels,
-    get_reduction_level,
-    nextafter,
     inftype,
+    nextafter,
+    calcoptlevels,
+    calc_chunksize,
+    get_reduction_level,
 )
 from .exceptions import PerformanceWarning
 from .utilsextension import (
-    nan_aware_gt,
-    nan_aware_ge,
-    nan_aware_lt,
-    nan_aware_le,
     bisect_left,
     bisect_right,
+    nan_aware_ge,
+    nan_aware_gt,
+    nan_aware_le,
+    nan_aware_lt,
 )
 from .lrucacheextension import ObjectCache
 
@@ -213,17 +212,13 @@ class Index(NotLoggedMixin, Group, indexesextension.Index):
             self._v_pathname
         )
         table = self._v_file._get_node(tablepath)
-        column = table.cols._g_col(columnpath)
-        return column
+        return table.cols._g_col(columnpath)
 
     @property
     def table(self) -> Table:
         """Accessor for the `Table` object of this index."""
-        tablepath, columnpath = _table_column_pathname_of_index(
-            self._v_pathname
-        )
-        table = self._v_file._get_node(tablepath)
-        return table
+        tablepath, _ = _table_column_pathname_of_index(self._v_pathname)
+        return self._v_file._get_node(tablepath)
 
     @property
     def nblockssuperblock(self) -> int:
@@ -403,6 +398,8 @@ class Index(NotLoggedMixin, Group, indexesextension.Index):
         """Size of the chunk for this index."""
         self.tmpfilename: str | None = None
         """Filename for temporary bounds."""
+        self.tmpdirname: str | None = None
+        """Name of the private directory holding the temporary file."""
         self.opt_search_types = opt_search_types
         """The types for which and optimized search has been implemented."""
         self.noverlaps = -1
@@ -467,12 +464,13 @@ class Index(NotLoggedMixin, Group, indexesextension.Index):
             self.nelementsILR = nelements_ilr
             if nelements_ilr > 0:
                 self.nrows += 1
+
             # Get the bounds as a cache (this has to remain here!)
             rchunksize = self.chunksize // self.reduction
             nbounds_lr = (nelements_slr - 1) // rchunksize
-            if nbounds_lr < 0:
-                nbounds_lr = 0  # correction for -1 bounds
+            nbounds_lr = max(nbounds_lr, 0)  # correction for -1 bounds
             nbounds_lr += 2  # bounds + begin + end
+
             # All bounds values (+begin + end) are at the end of sortedLR
             self.bebounds = self.sortedLR[
                 nelements_slr : nelements_slr + nbounds_lr
@@ -641,7 +639,7 @@ class Index(NotLoggedMixin, Group, indexesextension.Index):
 
         # The starts and lengths initialization
         self.starts = np.empty(shape=self.nrows, dtype=np.int32)
-        """Where the values fulfiling conditions starts for every slice."""
+        """Where the values fulfilling conditions starts for every slice."""
         self.lengths = np.empty(shape=self.nrows, dtype=np.int32)
         """Lengths of the values fulfilling conditions for every slice."""
 
@@ -682,14 +680,14 @@ class Index(NotLoggedMixin, Group, indexesextension.Index):
             # be a big limitation, as probably fully indexes are much
             # more suitable for producing completely sorted indexes
             # because in this case the indices part is usable for
-            # getting the reverse indices of the index, and I forsee
+            # getting the reverse indices of the index, and I foresee
             # this to be a common requirement in many operations (for
             # example, in table sorts).
             #
             # F. Alted 2008-09-15
             idx = np.arange(0, len(arr), dtype="uint32")
         else:
-            idx = np.empty(len(arr), "uint%d" % (indsize * 8))
+            idx = np.empty(len(arr), f"uint{indsize * 8}")
             lbucket = self.lbucket
             # Fill the idx with the bucket indices
             offset = int(lbucket - ((nrow * (slicesize % lbucket)) % lbucket))
@@ -911,15 +909,12 @@ class Index(NotLoggedMixin, Group, indexesextension.Index):
                     if self.swap("chunks", "stop"):
                         break
             else:
-                if optmedian:
-                    if self.swap("chunks", "median"):
-                        break
-                if optstarts:
-                    if self.swap("chunks", "start"):
-                        break
-                if optstops:
-                    if self.swap("chunks", "stop"):
-                        break
+                if optmedian and self.swap("chunks", "median"):
+                    break
+                if optstarts and self.swap("chunks", "start"):
+                    break
+                if optstops and self.swap("chunks", "stop"):
+                    break
             break  # If we reach this, exit the loop
 
         # Check if we require a complete sort.  Important: this step
@@ -935,6 +930,7 @@ class Index(NotLoggedMixin, Group, indexesextension.Index):
                     "OPSI was not able to achieve a completely sorted index."
                     "  Please report this to the authors.",
                     UserWarning,
+                    stacklevel=2,
                 )
 
         # Close and delete the temporal optimization index file
@@ -963,12 +959,12 @@ class Index(NotLoggedMixin, Group, indexesextension.Index):
         sorted_lr = tmp.sortedLR
         indices_lr = tmp.indicesLR
         sremain = np.array([], dtype=self.dtype)
-        iremain = np.array([], dtype="u%d" % self.indsize)
+        iremain = np.array([], dtype=f"u{self.indsize}")
         starts = np.zeros(shape=nslices, dtype=np.int_)
         for i in range(nslices):
             # Find the overlapping elements for slice i
-            sover = np.array([], dtype=self.dtype)
-            iover = np.array([], dtype="u%d" % self.indsize)
+            sorted_ver = np.array([], dtype=self.dtype)
+            iover = np.array([], dtype=f"u{self.indsize}")
             prev_end = ranges[i, 1]
             for j in range(i + 1, nslices):
                 stj = starts[j]
@@ -991,34 +987,42 @@ class Index(NotLoggedMixin, Group, indexesextension.Index):
                 if prev_end > next_end:
                     # Complete overlapping case
                     if j < self.nslices:
-                        sover = np.concatenate((sover, sorted_[j, stj:]))
+                        sorted_ver = np.concatenate(
+                            (sorted_ver, sorted_[j, stj:])
+                        )
                         iover = np.concatenate((iover, indices[j, stj:]))
                         starts[j] = ss
                     else:
                         n = nelements_lr
-                        sover = np.concatenate((sover, sorted_lr[stj:n]))
+                        sorted_ver = np.concatenate(
+                            (sorted_ver, sorted_lr[stj:n])
+                        )
                         iover = np.concatenate((iover, indices_lr[stj:n]))
                         starts[j] = nelements_lr
                 elif prev_end > next_beg:
                     idx = self.search_item_lt(tmp, prev_end, j, ranges[j], stj)
                     if j < self.nslices:
-                        sover = np.concatenate((sover, sorted_[j, stj:idx]))
+                        sorted_ver = np.concatenate(
+                            (sorted_ver, sorted_[j, stj:idx])
+                        )
                         iover = np.concatenate((iover, indices[j, stj:idx]))
                     else:
-                        sover = np.concatenate((sover, sorted_lr[stj:idx]))
+                        sorted_ver = np.concatenate(
+                            (sorted_ver, sorted_lr[stj:idx])
+                        )
                         iover = np.concatenate((iover, indices_lr[stj:idx]))
                     starts[j] = idx
             # Build the extended slices to sort out
             if i < self.nslices:
                 ssorted = np.concatenate(
-                    (sremain, sorted_[i, starts[i] :], sover)
+                    (sremain, sorted_[i, starts[i] :], sorted_ver)
                 )
                 sindices = np.concatenate(
                     (iremain, indices[i, starts[i] :], iover)
                 )
             else:
                 ssorted = np.concatenate(
-                    (sremain, sorted_lr[starts[i] : nelements_lr], sover)
+                    (sremain, sorted_lr[starts[i] : nelements_lr], sorted_ver)
                 )
                 sindices = np.concatenate(
                     (iremain, indices_lr[starts[i] : nelements_lr], iover)
@@ -1032,7 +1036,7 @@ class Index(NotLoggedMixin, Group, indexesextension.Index):
                 # Update caches for this slice
                 self.update_caches(i, ssorted[:ss])
                 # Save the remaining values in a separate array
-                send = len(sover) + len(sremain)
+                send = len(sorted_ver) + len(sremain)
                 sremain = ssorted[ss : ss + send]
                 iremain = sindices[ss : ss + send]
             else:
@@ -1073,7 +1077,7 @@ class Index(NotLoggedMixin, Group, indexesextension.Index):
         #                               # elements
         thnover = 40
         thmult = 0.1  # minimum ratio of multiplicity (a 10%)
-        thtover = 0.01  # minimum overlaping index for slices (a 1%)
+        thtover = 0.01  # minimum overlapping index for slices (a 1%)
 
         if self.verbose:
             t1 = clock()
@@ -1107,20 +1111,19 @@ class Index(NotLoggedMixin, Group, indexesextension.Index):
         if rmult < thmult:
             return True
         # Additional check for the overlap ratio
-        if 0 <= tover < thtover:
-            return True
-        return False
+        return bool(0 <= tover < thtover)
 
     def create_temp(self) -> None:
         """Create some temporary objects for slice sorting purposes."""
         # The index will be dirty during the index optimization process
         self.dirty = True
-        # Build the name of the temporary file
-        fd, self.tmpfilename = tempfile.mkstemp(
-            ".tmp", "pytables-", self.tmp_dir
+        # Build the name of the temporary file inside a directory of our
+        # own, so that the name HDF5 creates is not reachable by anyone
+        # else with write access to `tmp_dir`.
+        self.tmpdirname = tempfile.mkdtemp(
+            prefix="pytables-", dir=self.tmp_dir
         )
-        # Close the file descriptor so as to avoid leaks
-        os.close(fd)
+        self.tmpfilename = str(Path(self.tmpdirname) / "index.tmp")
         # Create the proper PyTables file
         self.tmpfile = self._openFile(self.tmpfilename, "w")
         self.tmp = tmp = self.tmpfile.root
@@ -1375,7 +1378,9 @@ class Index(NotLoggedMixin, Group, indexesextension.Index):
         self.tmp = None
         self.tmpfile.close()
         Path(self.tmpfilename).unlink()
+        Path(self.tmpdirname).rmdir()
         self.tmpfilename = None
+        self.tmpdirname = None
 
         # The optimization process has finished, and the index is ok now
         self.dirty = False
@@ -1621,7 +1626,7 @@ class Index(NotLoggedMixin, Group, indexesextension.Index):
         nelements_lr = self.nelementsILR
         # Create the buffer for reordering 2 slices at a time
         ssorted = np.empty(shape=ss * 2, dtype=self.dtype)
-        sindices = np.empty(shape=ss * 2, dtype=np.dtype("u%d" % self.indsize))
+        sindices = np.empty(shape=ss * 2, dtype=np.dtype(f"u{self.indsize}"))
 
         if self.indsize == 8:
             # Bootstrap the process for reordering
@@ -1681,8 +1686,7 @@ class Index(NotLoggedMixin, Group, indexesextension.Index):
 
                 # Loop over the remaining slices in block
                 lrb = nrow + nsb
-                if lrb > nslices:
-                    lrb = nslices
+                lrb = min(lrb, nslices)
                 nslice = nrow  # Just in case the loop behind executes nothing
                 for nslice in range(nrow + 1, lrb):
                     self.reorder_slice(
@@ -1698,6 +1702,7 @@ class Index(NotLoggedMixin, Group, indexesextension.Index):
                 # Write the first part of the buffers to the regular leaves
                 self.write_slice(sorted_, nslice, ssorted[:ss])
                 self.write_slice(indices, nslice, sindices[:ss])
+
                 # Update caches for this slice
                 self.update_caches(nslice, ssorted[:ss])
 
@@ -1809,8 +1814,7 @@ class Index(NotLoggedMixin, Group, indexesextension.Index):
             assert pos <= ss
         else:
             end = pos + cs
-            if end > nelements_lr:
-                end = nelements_lr
+            end = min(end, nelements_lr)
             pos += bisect_left(self.sortedLR[pos:end], item)
             assert pos <= nelements_lr
         assert pos > 0
@@ -1819,7 +1823,7 @@ class Index(NotLoggedMixin, Group, indexesextension.Index):
     def compute_overlaps_finegrain(
         self, where: RootGroup, message: str, verbose: bool
     ) -> tuple[int, np.ndarray, float]:
-        """Compute some statistics about overlaping of slices in index.
+        """Compute some statistics about overlapping of slices in index.
 
         Returns
         -------
@@ -1828,7 +1832,7 @@ class Index(NotLoggedMixin, Group, indexesextension.Index):
         multiplicity : array of int
             The number of times that a concrete slice overlaps with any other.
         toverlap : float
-            An ovelap index: the sum of the values in segment slices that
+            An overlap index: the sum of the values in segment slices that
             overlaps divided by the entire range of values.  This index is only
             computed for numerical types.
 
@@ -1900,7 +1904,7 @@ class Index(NotLoggedMixin, Group, indexesextension.Index):
             if erange > 0:
                 toverlap = soverlap / erange
         if verbose and message != "init":
-            print("toverlap (%s):" % message, toverlap)
+            print(f"toverlap ({message}):", toverlap)
             print("multiplicity:\n", multiplicity, multiplicity.sum())
             print("overlaps:\n", overlaps, overlaps.sum())
         noverlaps = overlaps.sum()
@@ -1914,7 +1918,7 @@ class Index(NotLoggedMixin, Group, indexesextension.Index):
     def compute_overlaps(
         self, where: RootGroup, message: str, verbose: bool
     ) -> tuple[int, np.ndarray, float]:
-        """Compute some statistics about overlaping of slices in index.
+        """Compute some statistics about overlapping of slices in index.
 
         Returns
         -------
@@ -1923,7 +1927,7 @@ class Index(NotLoggedMixin, Group, indexesextension.Index):
         multiplicity : array of int
             The number of times that a concrete slice overlaps with any other.
         toverlap : float
-            An ovelap index: the sum of the values in segment slices that
+            An overlap index: the sum of the values in segment slices that
             overlaps divided by the entire range of values.  This index is only
             computed for numerical types.
 
@@ -1965,7 +1969,7 @@ class Index(NotLoggedMixin, Group, indexesextension.Index):
             if erange > 0:
                 toverlap = soverlap / erange
         if verbose:
-            print("overlaps (%s):" % message, noverlaps, toverlap)
+            print(f"overlaps ({message}):", noverlaps, toverlap)
             print(multiplicity)
         # For full indexes, set the 'is_csi' flag
         if self.indsize == 8 and self._v_file._iswritable():
@@ -1983,13 +1987,11 @@ class Index(NotLoggedMixin, Group, indexesextension.Index):
     ) -> np.ndarray:
         """Return the sorted or indices values in the specified range."""
         start, stop, step = self._process_range(start, stop, step)
+        if step < 0:
+            # Read the same range forwards, it is reversed at the end
+            start, stop = stop + 1, start + 1
         if start >= stop:
             return np.empty(0, self.dtype)
-        # Correction for negative values of step (reverse indices)
-        if step < 0:
-            tmp = start
-            start = self.nelements - stop
-            stop = self.nelements - tmp
         if what == "sorted":
             values = self.sorted
             values_lr = self.sortedLR
@@ -1997,7 +1999,7 @@ class Index(NotLoggedMixin, Group, indexesextension.Index):
         else:
             values = self.indices
             values_lr = self.indicesLR
-            buffer_ = np.empty(stop - start, dtype="u%d" % self.indsize)
+            buffer_ = np.empty(stop - start, dtype=f"u{self.indsize}")
         ss = self.slicesize
         nrow_start = start // ss
         istart = start % ss
@@ -2056,22 +2058,20 @@ class Index(NotLoggedMixin, Group, indexesextension.Index):
         self, start: int | None, stop: int | None, step: int | None
     ) -> tuple[int, int, int]:
         """Get a range specific for the index usage."""
-        if start is not None and stop is None:
-            # Special case for the behaviour of PyTables iterators
+        if start is not None and stop is None and step is None and start != -1:
+            # As Leaf._process_range_read: a start alone selects one row.
+            # A start of -1 keeps the stop open, which selects the last row.
             stop = idx2long(start + 1)
-        if start is None:
-            start = 0
-        else:
+        if start is not None:
             start = idx2long(start)
-        if stop is None:
-            stop = idx2long(self.nelements)
-        else:
+        if stop is not None:
             stop = idx2long(stop)
         if step is None:
             step = 1
         else:
             step = idx2long(step)
-        return (start, stop, step)
+        # Resolve negative bounds and limit both to the length of the index.
+        return slice(start, stop, step).indices(self.nelements)
 
     def __getitem__(self, key: int | slice) -> int | np.ndarray:
         """Return the indices values of index in the specified range.
@@ -2090,9 +2090,12 @@ class Index(NotLoggedMixin, Group, indexesextension.Index):
             if key < 0:
                 # To support negative values
                 key += self.nelements
+            if not 0 <= key < self.nelements:
+                raise IndexError("Index out of range")
             return self.read_indices(key, key + 1, 1)[0]
-        elif isinstance(key, slice):
+        if isinstance(key, slice):
             return self.read_indices(key.start, key.stop, key.step)
+        raise IndexError(f"Invalid index: {key}")
 
     def __len__(self) -> int:
         return self.nelements
@@ -2185,9 +2188,7 @@ class Index(NotLoggedMixin, Group, indexesextension.Index):
                     tlen = sorted_._search_bin_na_f(*item)
                 elif self.type == "float64":
                     tlen = sorted_._search_bin_na_d(*item)
-                elif self.type == "float96":
-                    tlen = sorted_._search_bin_na_g(*item)
-                elif self.type == "float128":
+                elif self.type in ("float96", "float128"):
                     tlen = sorted_._search_bin_na_g(*item)
                 elif self.type == "uint32":
                     tlen = sorted_._search_bin_na_ui(*item)
@@ -2202,7 +2203,9 @@ class Index(NotLoggedMixin, Group, indexesextension.Index):
                 elif self.type == "uint16":
                     tlen = sorted_._search_bin_na_us(*item)
                 else:
-                    assert False, "This can't happen!"
+                    raise RuntimeError(
+                        f"Invalid `type` attribute: {self.type}"
+                    )
             else:
                 tlen = self.search_scalar(item, sorted_)
         # Get possible remaining values in last row
@@ -2221,9 +2224,11 @@ class Index(NotLoggedMixin, Group, indexesextension.Index):
             # when it is not necessary to do it.
             startlengths = []
             for nrow, length in enumerate(self.lengths):
-                if length > 0:
+                # A reduced index reads chunks around ``start`` even if
+                # ``length`` is 0 (see get_chunkmap()), so keep all rows.
+                if length > 0 or self.reduction > 1:
                     startlengths.append((nrow, self.starts[nrow], length))
-            # Compute the size of the recarray (aproximately)
+            # Compute the size of the recarray (approximately)
             # The +1 at the end is important to avoid 0 lengths
             # (remember, the object headers take some space)
             size = len(startlengths) * 8 * 2 + 1
@@ -2273,12 +2278,13 @@ class Index(NotLoggedMixin, Group, indexesextension.Index):
                 else:
                     begin = rchunksize * nchunk
                     end = rchunksize * (nchunk + 1)
-                    if end > hi:
-                        end = hi
+                    end = min(end, hi)
+
                     # Read the chunk from disk
                     chunk = self.sortedLR._read_sorted_slice(
                         self.sorted, begin, end
                     )
+
                     # Put it in cache.  It's important to *copy*
                     # the buffer, as it is reused in future reads!
                     sorted_lr_cache.setitem(
@@ -2290,6 +2296,7 @@ class Index(NotLoggedMixin, Group, indexesextension.Index):
                 start = hi
         else:
             start = 0
+
         # Lookup for item2
         if nan_aware_ge(item2, b0):
             if nan_aware_lt(item2, b1):
@@ -2303,8 +2310,7 @@ class Index(NotLoggedMixin, Group, indexesextension.Index):
                     else:
                         begin = rchunksize * nchunk2
                         end = rchunksize * (nchunk2 + 1)
-                        if end > hi:
-                            end = hi
+                        end = min(end, hi)
                         # Read the chunk from disk
                         chunk = self.sortedLR._read_sorted_slice(
                             self.sorted, begin, end
@@ -2334,7 +2340,6 @@ class Index(NotLoggedMixin, Group, indexesextension.Index):
         nslices = self.nslices
         lbucket = self.lbucket
         indsize = self.indsize
-        bucketsinblock = self.blocksize / lbucket
         nchunks = math.ceil(self.nelements / lbucket)
         chunkmap = np.zeros(shape=nchunks, dtype="bool")
         reduction = self.reduction
@@ -2346,7 +2351,7 @@ class Index(NotLoggedMixin, Group, indexesextension.Index):
             start = starts[nslice]
             stop = stops[nslice]
             if stop > start:
-                idx = np.empty(shape=stop - start, dtype="u%d" % indsize)
+                idx = np.empty(shape=stop - start, dtype=f"u{indsize}")
                 if nslice < nslices:
                     indices._read_index_slice(nslice, start, stop, idx)
                 else:
@@ -2356,8 +2361,13 @@ class Index(NotLoggedMixin, Group, indexesextension.Index):
                 elif indsize == 2:
                     # The chunkmap size cannot be never larger than 'int_'
                     idx = idx.astype("int_")
-                    offset = int((nslice // nsb) * bucketsinblock)
+                    offset, rest = divmod(
+                        (nslice // nsb) * self.blocksize, lbucket
+                    )
                     idx += offset
+                    if rest:
+                        # The stored bucket can be one below the true one.
+                        chunkmap[np.minimum(idx + 1, nchunks - 1)] = True
                 elif indsize == 1:
                     # The chunkmap size cannot be never larger than 'int_'
                     idx = idx.astype("int_")
@@ -2375,7 +2385,7 @@ class Index(NotLoggedMixin, Group, indexesextension.Index):
             idx = chunkmap.nonzero()[0]
             starts = (idx * ratio).astype("int_")
             stops = np.ceil((idx + 1) * ratio).astype("int_")
-            for start, stop in zip(starts, stops):
+            for start, stop in zip(starts, stops, strict=False):
                 tchunkmap[start:stop] = True
             chunkmap = tchunkmap
         if profile:
@@ -2437,6 +2447,13 @@ class Index(NotLoggedMixin, Group, indexesextension.Index):
             elif ops == ("ge", "le"):  # lower <= col <= upper
                 range_ = (lower, upper)
 
+        if coldtype.kind in "iu":
+            # The searches convert the range to the type of the column.
+            range_ = (
+                max(range_[0], inftype(coldtype, itemsize, sign=-1)),
+                min(range_[1], inftype(coldtype, itemsize, sign=+1)),
+            )
+
         return range_
 
     def _f_remove(self, recursive: bool = False) -> None:
@@ -2463,7 +2480,7 @@ class Index(NotLoggedMixin, Group, indexesextension.Index):
     def __repr__(self) -> str:
         """Return the string representation including also  metainfo."""
         cpathname = f"{self.table._v_pathname}.cols.{self.column.pathname}"
-        retstr = f"""{self._v_pathname} (Index for column {cpathname})
+        return f"""{self._v_pathname} (Index for column {cpathname})
   optlevel := {self.optlevel}
   kind := {self.kind}
   filters := {self.filters}
@@ -2481,7 +2498,6 @@ class Index(NotLoggedMixin, Group, indexesextension.Index):
     bounds := {self.bounds}
     sortedLR := {self.sortedLR}
     indicesLR := {self.indicesLR}"""
-        return retstr
 
 
 class IndexesDescG(NotLoggedMixin, Group):
@@ -2491,11 +2507,12 @@ class IndexesDescG(NotLoggedMixin, Group):
 
     def _g_width_warning(self) -> None:
         warnings.warn(
-            "the number of indexed columns on a single description group "
-            "is exceeding the recommended maximum (%d); "
-            "be ready to see PyTables asking for *lots* of memory "
-            "and possibly slow I/O" % self._v_max_group_width,
+            "the number of indexed columns on a single description group is "
+            f"exceeding the recommended maximum ({self._v_max_group_width}); "
+            "be ready to see PyTables asking for *lots* of memory and "
+            "possibly slow I/O",
             PerformanceWarning,
+            stacklevel=2,
         )
 
 
@@ -2521,17 +2538,17 @@ class IndexesTableG(NotLoggedMixin, Group):
 
     def _g_width_warning(self) -> None:
         warnings.warn(
-            "the number of indexed columns on a single table "
-            "is exceeding the recommended maximum (%d); "
-            "be ready to see PyTables asking for *lots* of memory "
-            "and possibly slow I/O" % self._v_max_group_width,
+            "the number of indexed columns on a single table is exceeding "
+            f"the recommended maximum ({self._v_max_group_width}); be ready to "
+            "see PyTables asking for *lots* of memory and possibly slow I/O",
             PerformanceWarning,
+            stacklevel=2,
         )
 
     def _g_check_name(self, name: str) -> None:
         if not name.startswith("_i_"):
             raise ValueError(
-                "names of index groups must start with ``_i_``: %s" % name
+                f"names of index groups must start with ``_i_``: {name}"
             )
 
     @property
@@ -2541,11 +2558,10 @@ class IndexesTableG(NotLoggedMixin, Group):
         tablename = names.pop()[3:]  # "_i_" is at the beginning
         parentpathname = "/".join(names)
         tablepathname = join_path(parentpathname, tablename)
-        table = self._v_file._get_node(tablepathname)
-        return table
+        return self._v_file._get_node(tablepathname)
 
 
 class OldIndex(NotLoggedMixin, Group):
-    """This is meant to hide indexes of PyTables 1.x files."""
+    """Class meant to hide indexes of PyTables 1.x files."""
 
     _c_classid = "CINDEX"

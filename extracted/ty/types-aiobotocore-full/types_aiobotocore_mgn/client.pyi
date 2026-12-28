@@ -52,10 +52,15 @@ from .paginator import (
     ListNetworkMigrationDeployedStacksPaginator,
     ListNetworkMigrationDeploymentsPaginator,
     ListNetworkMigrationExecutionsPaginator,
+    ListNetworkMigrationInsightsPaginator,
     ListNetworkMigrationMapperSegmentConstructsPaginator,
     ListNetworkMigrationMapperSegmentsPaginator,
     ListNetworkMigrationMappingsPaginator,
     ListNetworkMigrationMappingUpdatesPaginator,
+    ListRemoteSourceActionInvocationResultsPaginator,
+    ListRemoteSourceActionInvocationsPaginator,
+    ListRemoteSourceActionJobsPaginator,
+    ListRemoteSourceActionsPaginator,
     ListSourceServerActionsPaginator,
     ListTemplateActionsPaginator,
     ListWavesPaginator,
@@ -72,6 +77,8 @@ from .type_defs import (
     CreateConnectorRequestTypeDef,
     CreateLaunchConfigurationTemplateRequestTypeDef,
     CreateNetworkMigrationDefinitionRequestTypeDef,
+    CreateRemoteSourceActionRequestTypeDef,
+    CreateRemoteSourceActionResponseTypeDef,
     CreateReplicationConfigurationTemplateRequestTypeDef,
     CreateWaveRequestTypeDef,
     DeleteApplicationRequestTypeDef,
@@ -79,6 +86,7 @@ from .type_defs import (
     DeleteJobRequestTypeDef,
     DeleteLaunchConfigurationTemplateRequestTypeDef,
     DeleteNetworkMigrationDefinitionRequestTypeDef,
+    DeleteRemoteSourceActionRequestTypeDef,
     DeleteReplicationConfigurationTemplateRequestTypeDef,
     DeleteSourceServerRequestTypeDef,
     DeleteVcenterClientRequestTypeDef,
@@ -100,6 +108,8 @@ from .type_defs import (
     DisconnectFromServiceRequestTypeDef,
     EmptyResponseMetadataTypeDef,
     FinalizeCutoverRequestTypeDef,
+    GetLaunchConfigurationDefaultsRequestTypeDef,
+    GetLaunchConfigurationDefaultsResponseTypeDef,
     GetLaunchConfigurationRequestTypeDef,
     GetNetworkMigrationDefinitionRequestTypeDef,
     GetNetworkMigrationMapperSegmentConstructRequestTypeDef,
@@ -139,6 +149,8 @@ from .type_defs import (
     ListNetworkMigrationDeploymentsRequestTypeDef,
     ListNetworkMigrationExecutionsRequestTypeDef,
     ListNetworkMigrationExecutionsResponseTypeDef,
+    ListNetworkMigrationInsightsRequestTypeDef,
+    ListNetworkMigrationInsightsResponseTypeDef,
     ListNetworkMigrationMapperSegmentConstructsRequestTypeDef,
     ListNetworkMigrationMapperSegmentConstructsResponseTypeDef,
     ListNetworkMigrationMapperSegmentsRequestTypeDef,
@@ -147,6 +159,14 @@ from .type_defs import (
     ListNetworkMigrationMappingsResponseTypeDef,
     ListNetworkMigrationMappingUpdatesRequestTypeDef,
     ListNetworkMigrationMappingUpdatesResponseTypeDef,
+    ListRemoteSourceActionInvocationResultsRequestTypeDef,
+    ListRemoteSourceActionInvocationResultsResponseTypeDef,
+    ListRemoteSourceActionInvocationsRequestTypeDef,
+    ListRemoteSourceActionInvocationsResponseTypeDef,
+    ListRemoteSourceActionJobsRequestTypeDef,
+    ListRemoteSourceActionJobsResponseTypeDef,
+    ListRemoteSourceActionsRequestTypeDef,
+    ListRemoteSourceActionsResponseTypeDef,
     ListSourceServerActionsRequestTypeDef,
     ListSourceServerActionsResponseTypeDef,
     ListTagsForResourceRequestTypeDef,
@@ -187,6 +207,8 @@ from .type_defs import (
     StartNetworkMigrationMappingResponseTypeDef,
     StartNetworkMigrationMappingUpdateRequestTypeDef,
     StartNetworkMigrationMappingUpdateResponseTypeDef,
+    StartRemoteSourceActionJobRequestTypeDef,
+    StartRemoteSourceActionJobResponseTypeDef,
     StartReplicationRequestTypeDef,
     StartTestRequestTypeDef,
     StartTestResponseTypeDef,
@@ -200,10 +222,14 @@ from .type_defs import (
     UntagResourceRequestTypeDef,
     UpdateApplicationRequestTypeDef,
     UpdateConnectorRequestTypeDef,
+    UpdateLaunchConfigurationDefaultsRequestTypeDef,
+    UpdateLaunchConfigurationDefaultsResponseTypeDef,
     UpdateLaunchConfigurationRequestTypeDef,
     UpdateLaunchConfigurationTemplateRequestTypeDef,
     UpdateNetworkMigrationDefinitionRequestTypeDef,
     UpdateNetworkMigrationMapperSegmentRequestTypeDef,
+    UpdateRemoteSourceActionRequestTypeDef,
+    UpdateRemoteSourceActionResponseTypeDef,
     UpdateReplicationConfigurationRequestTypeDef,
     UpdateReplicationConfigurationTemplateRequestTypeDef,
     UpdateSourceServerReplicationTypeRequestTypeDef,
@@ -357,6 +383,17 @@ class MgnClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_mgn/client/#create_network_migration_definition)
         """
 
+    async def create_remote_source_action(
+        self, **kwargs: Unpack[CreateRemoteSourceActionRequestTypeDef]
+    ) -> CreateRemoteSourceActionResponseTypeDef:
+        """
+        Creates a source action, which references a script in AWS Systems Manager
+        Parameter Store that Application Migration Service runs on source environment.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/mgn/client/create_remote_source_action.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_mgn/client/#create_remote_source_action)
+        """
+
     async def create_replication_configuration_template(
         self, **kwargs: Unpack[CreateReplicationConfigurationTemplateRequestTypeDef]
     ) -> ReplicationConfigurationTemplateResponseTypeDef:
@@ -421,6 +458,16 @@ class MgnClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/mgn/client/delete_network_migration_definition.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_mgn/client/#delete_network_migration_definition)
+        """
+
+    async def delete_remote_source_action(
+        self, **kwargs: Unpack[DeleteRemoteSourceActionRequestTypeDef]
+    ) -> dict[str, Any]:
+        """
+        Deletes a source action.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/mgn/client/delete_remote_source_action.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_mgn/client/#delete_remote_source_action)
         """
 
     async def delete_replication_configuration_template(
@@ -571,6 +618,19 @@ class MgnClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/mgn/client/get_launch_configuration.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_mgn/client/#get_launch_configuration)
+        """
+
+    async def get_launch_configuration_defaults(
+        self, **kwargs: Unpack[GetLaunchConfigurationDefaultsRequestTypeDef]
+    ) -> GetLaunchConfigurationDefaultsResponseTypeDef:
+        """
+        Gets the launch configuration defaults of a source server: the Amazon Elastic
+        Block Store (Amazon EBS) volume configuration used for the disk mappings
+        created later in the source server's Amazon Elastic Compute Cloud (Amazon EC2)
+        launch template.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/mgn/client/get_launch_configuration_defaults.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_mgn/client/#get_launch_configuration_defaults)
         """
 
     async def get_network_migration_definition(
@@ -778,6 +838,16 @@ class MgnClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_mgn/client/#list_network_migration_executions)
         """
 
+    async def list_network_migration_insights(
+        self, **kwargs: Unpack[ListNetworkMigrationInsightsRequestTypeDef]
+    ) -> ListNetworkMigrationInsightsResponseTypeDef:
+        """
+        Lists network migration insights for a network migration definition.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/mgn/client/list_network_migration_insights.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_mgn/client/#list_network_migration_insights)
+        """
+
     async def list_network_migration_mapper_segment_constructs(
         self, **kwargs: Unpack[ListNetworkMigrationMapperSegmentConstructsRequestTypeDef]
     ) -> ListNetworkMigrationMapperSegmentConstructsResponseTypeDef:
@@ -820,6 +890,48 @@ class MgnClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/mgn/client/list_network_migration_mappings.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_mgn/client/#list_network_migration_mappings)
+        """
+
+    async def list_remote_source_action_invocation_results(
+        self, **kwargs: Unpack[ListRemoteSourceActionInvocationResultsRequestTypeDef]
+    ) -> ListRemoteSourceActionInvocationResultsResponseTypeDef:
+        """
+        Lists the latest invocation result of each source action that ran on a source
+        server.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/mgn/client/list_remote_source_action_invocation_results.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_mgn/client/#list_remote_source_action_invocation_results)
+        """
+
+    async def list_remote_source_action_invocations(
+        self, **kwargs: Unpack[ListRemoteSourceActionInvocationsRequestTypeDef]
+    ) -> ListRemoteSourceActionInvocationsResponseTypeDef:
+        """
+        Lists the invocations of a source action job, one for each source server and
+        source action, with optional filtering.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/mgn/client/list_remote_source_action_invocations.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_mgn/client/#list_remote_source_action_invocations)
+        """
+
+    async def list_remote_source_action_jobs(
+        self, **kwargs: Unpack[ListRemoteSourceActionJobsRequestTypeDef]
+    ) -> ListRemoteSourceActionJobsResponseTypeDef:
+        """
+        Lists the source action jobs in the account, with optional filtering.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/mgn/client/list_remote_source_action_jobs.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_mgn/client/#list_remote_source_action_jobs)
+        """
+
+    async def list_remote_source_actions(
+        self, **kwargs: Unpack[ListRemoteSourceActionsRequestTypeDef]
+    ) -> ListRemoteSourceActionsResponseTypeDef:
+        """
+        Lists the source actions in the account, with optional filtering.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/mgn/client/list_remote_source_actions.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_mgn/client/#list_remote_source_actions)
         """
 
     async def list_source_server_actions(
@@ -1041,6 +1153,16 @@ class MgnClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_mgn/client/#start_network_migration_mapping_update)
         """
 
+    async def start_remote_source_action_job(
+        self, **kwargs: Unpack[StartRemoteSourceActionJobRequestTypeDef]
+    ) -> StartRemoteSourceActionJobResponseTypeDef:
+        """
+        Starts a job that runs a source action on source servers through a connector.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/mgn/client/start_remote_source_action_job.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_mgn/client/#start_remote_source_action_job)
+        """
+
     async def start_replication(
         self, **kwargs: Unpack[StartReplicationRequestTypeDef]
     ) -> SourceServerResponseTypeDef:
@@ -1153,6 +1275,16 @@ class MgnClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_mgn/client/#update_launch_configuration)
         """
 
+    async def update_launch_configuration_defaults(
+        self, **kwargs: Unpack[UpdateLaunchConfigurationDefaultsRequestTypeDef]
+    ) -> UpdateLaunchConfigurationDefaultsResponseTypeDef:
+        """
+        Updates the launch configuration defaults of a source server.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/mgn/client/update_launch_configuration_defaults.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_mgn/client/#update_launch_configuration_defaults)
+        """
+
     async def update_launch_configuration_template(
         self, **kwargs: Unpack[UpdateLaunchConfigurationTemplateRequestTypeDef]
     ) -> LaunchConfigurationTemplateResponseTypeDef:
@@ -1182,6 +1314,16 @@ class MgnClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/mgn/client/update_network_migration_mapper_segment.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_mgn/client/#update_network_migration_mapper_segment)
+        """
+
+    async def update_remote_source_action(
+        self, **kwargs: Unpack[UpdateRemoteSourceActionRequestTypeDef]
+    ) -> UpdateRemoteSourceActionResponseTypeDef:
+        """
+        Updates a source action.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/mgn/client/update_remote_source_action.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_mgn/client/#update_remote_source_action)
         """
 
     async def update_replication_configuration(
@@ -1477,6 +1619,17 @@ class MgnClient(AioBaseClient):
 
     @overload  # type: ignore[override]
     def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_network_migration_insights"]
+    ) -> ListNetworkMigrationInsightsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/mgn/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_mgn/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
         self, operation_name: Literal["list_network_migration_mapper_segment_constructs"]
     ) -> ListNetworkMigrationMapperSegmentConstructsPaginator:
         """
@@ -1512,6 +1665,50 @@ class MgnClient(AioBaseClient):
     def get_paginator(  # type: ignore[override]
         self, operation_name: Literal["list_network_migration_mappings"]
     ) -> ListNetworkMigrationMappingsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/mgn/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_mgn/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_remote_source_action_invocation_results"]
+    ) -> ListRemoteSourceActionInvocationResultsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/mgn/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_mgn/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_remote_source_action_invocations"]
+    ) -> ListRemoteSourceActionInvocationsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/mgn/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_mgn/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_remote_source_action_jobs"]
+    ) -> ListRemoteSourceActionJobsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/mgn/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_mgn/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_remote_source_actions"]
+    ) -> ListRemoteSourceActionsPaginator:
         """
         Create a paginator for an operation.
 

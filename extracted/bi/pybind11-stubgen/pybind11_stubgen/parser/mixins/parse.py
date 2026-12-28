@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ast
+import enum
 import inspect
 import re
 import sys
@@ -9,6 +10,7 @@ import typing
 from typing import Any, Callable, TypeVar
 
 from pybind11_stubgen.parser.errors import (
+    InspectError,
     InvalidExpressionError,
     InvalidIdentifierError,
     NameResolutionError,
@@ -49,26 +51,35 @@ class ParserDispatchMixin(IParser):
     def handle_class(self, path: QualifiedName, class_: type) -> Class | None:
         base_classes = class_.__bases__
         result = Class(name=path[-1], bases=self.handle_bases(path, base_classes))
-        for name, member in self._iter_class_members(class_):
-            obj = self.handle_class_member(
-                QualifiedName([*path, Identifier(name)]), class_, member
-            )
-            if isinstance(obj, Docstring):
-                result.doc = obj
-            elif isinstance(obj, Alias):
-                result.aliases.append(obj)
-            elif isinstance(obj, Field):
-                result.fields.append(obj)
-            elif isinstance(obj, Class):
-                result.classes.append(obj)
-            elif isinstance(obj, list):  # list[Method]
-                result.methods.extend(obj)
-            elif isinstance(obj, Property):
-                result.properties.append(obj)
-            elif obj is None:
-                pass
-            else:
-                raise AssertionError()
+        try:
+            # Resolve the lazy iterator here so only introspection errors are
+            # caught, not errors raised while parsing individual members.
+            # Descriptors and __dir__ execute arbitrary user code, so failures
+            # are not limited to TypeError. Leave BaseException propagating.
+            members = list(self._iter_class_members(class_))
+        except Exception as e:
+            self.report_error(InspectError(path, class_, str(e)))
+        else:
+            for name, member in members:
+                obj = self.handle_class_member(
+                    QualifiedName([*path, Identifier(name)]), class_, member
+                )
+                if isinstance(obj, Docstring):
+                    result.doc = obj
+                elif isinstance(obj, Alias):
+                    result.aliases.append(obj)
+                elif isinstance(obj, Field):
+                    result.fields.append(obj)
+                elif isinstance(obj, Class):
+                    result.classes.append(obj)
+                elif isinstance(obj, list):  # list[Method]
+                    result.methods.extend(obj)
+                elif isinstance(obj, Property):
+                    result.properties.append(obj)
+                elif obj is None:
+                    pass
+                else:
+                    raise AssertionError()
         return result
 
     def _iter_class_members(self, class_: type):
@@ -99,6 +110,8 @@ class ParserDispatchMixin(IParser):
     def handle_class_member(
         self, path: QualifiedName, class_: type, member: Any
     ) -> Docstring | Alias | Class | list[Method] | Field | Property | None:
+        if isinstance(member, types.GenericAlias):
+            return self.handle_field(path, member)
         if inspect.isroutine(member):
             return self.handle_method(path, member)
         if self._is_alias(path, member):
@@ -166,6 +179,8 @@ class ParserDispatchMixin(IParser):
     ) -> (
         Docstring | Import | Alias | Class | list[Function] | Attribute | Module | None
     ):
+        if isinstance(member, types.GenericAlias):
+            return self.handle_attribute(path, member)
         member_module = self._get_value_parent_module_name(member)
         if (
             member_module is not None
@@ -219,10 +234,31 @@ class BaseParser(IParser):
         )
 
     def handle_attribute(self, path: QualifiedName, value: Any) -> Attribute | None:
+        doc = None
+        if isinstance(value, enum.Enum):
+            # native_enum stores docs on the member itself. An inherited
+            # __doc__ describes the enum class, not this particular member.
+            doc = self.handle_docstring(path, vars(value).get("__doc__"))
+
+        entries = getattr(value, "__entries", None)
+
+        if isinstance(entries, dict):
+            entry = entries.get(str(path[-1]))
+            # Legacy pybind11 enums cache their members in __entries. Do not
+            # attach another member's documentation to a shadowing attribute.
+            if (
+                isinstance(entry, tuple)
+                and len(entry) == 2
+                and entry[0] is value
+                and isinstance(entry[1], str)
+            ):
+                doc = self.handle_docstring(path, entry[1])
+
         return Attribute(
             name=path[-1],
             value=self.handle_value(value),
             annotation=ResolvedType(name=self.handle_type(type(value))),
+            doc=doc,
         )
 
     def handle_bases(
@@ -243,16 +279,23 @@ class BaseParser(IParser):
             attribute=Attribute(
                 name=attr.name,
                 value=attr.value,
+                doc=attr.doc,
             ),
             modifier="static",
         )
         if attr.annotation is not None:
-            class_var = self.parse_annotation_str("typing.ClassVar")
-            assert isinstance(class_var, ResolvedType)
-            result.attribute.annotation = ResolvedType(
-                name=class_var.name,
-                parameters=[attr.annotation],
-            )
+            if isinstance(attr.annotation, ResolvedType) and attr.annotation.name == (
+                "typing",
+                "TypeAlias",
+            ):
+                result.attribute.annotation = attr.annotation
+            else:
+                class_var = self.parse_annotation_str("typing.ClassVar")
+                assert isinstance(class_var, ResolvedType)
+                result.attribute.annotation = ResolvedType(
+                    name=class_var.name,
+                    parameters=[attr.annotation],
+                )
         return result
 
     def handle_function(self, path: QualifiedName, func: Any) -> list[Function]:
@@ -416,6 +459,10 @@ class BaseParser(IParser):
                 else:
                     repr_str = f"{module_name}.{qual_name}"
                 return Value(repr=repr_str, is_print_safe=True)
+        if self._is_generic_alias(value):
+            return Value(
+                repr=str(self.parse_annotation_str(str(value))), is_print_safe=True
+            )
         if inspect.isclass(value):
             return Value(repr=str(self.handle_type(value)), is_print_safe=True)
         if inspect.ismodule(value):
@@ -512,17 +559,30 @@ class ExtractSignaturesFromPybind11Docstrings(IParser):
 
     def handle_function(self, path: QualifiedName, func: Any) -> list[Function]:
         result = super().handle_function(path, func)
-        if len(result) == 1 and result[0].args == _generic_args:
-            doc: str | None = func.__doc__
-            func_name = Identifier(path[-1])
-
-            if doc is not None:
-                parsed_funcs = self.parse_function_docstring(
-                    func_name, doc.splitlines()
+        if len(result) == 1 and result[0].doc:
+            if result[0].args == _generic_args:
+                name = Identifier(path[-1])
+                lines = result[0].doc.splitlines()
+                return self.parse_function_docstring(name, lines) or result
+            elif isinstance(func, types.BuiltinFunctionType):
+                # Builtins may document types missing from __text_signature__, but
+                # prose like "time() -> floating-point number" can look like a
+                # signature. Only replace it if parsing adds usable information.
+                name = Identifier(path[-1])
+                lines = result[0].doc.splitlines()
+                parsed = self.try_parse(
+                    lambda: self.parse_function_docstring(name, lines)
                 )
-
-                if len(parsed_funcs) > 0:
-                    return parsed_funcs
+                if (
+                    parsed
+                    and all(f.args != _generic_args for f in parsed)
+                    and (
+                        len(parsed) > 1
+                        or parsed[0].returns is not None
+                        or any(arg.annotation is not None for arg in parsed[0].args)
+                    )
+                ):
+                    return parsed
         return result
 
     def handle_property(self, path: QualifiedName, prop: Any) -> Property | None:
@@ -657,6 +717,18 @@ class ExtractSignaturesFromPybind11Docstrings(IParser):
         if len(parameters_str) == 0:
             parameters = None
         else:
+            if (
+                qual_name == ("ForwardRef",)
+                and parameters_str[:2] == "('"
+                and parameters_str[-2:] == "')"
+            ):
+                return self.parse_value_str(parameters_str[2:-2])
+            if (
+                qual_name == ("",)
+                and parameters_str[0] == "'"
+                and parameters_str[-1] == "'"
+            ):
+                return self.parse_value_str(parameters_str[1:-1])
             if parameters_str[0] != "[" or parameters_str[-1] != "]":
                 return self.parse_value_str(annotation_str)
 
@@ -664,10 +736,16 @@ class ExtractSignaturesFromPybind11Docstrings(IParser):
             if split_parameters is None:
                 return self.parse_value_str(annotation_str)
 
-            parameters = [
-                self.parse_annotation_str(param_str) for param_str in split_parameters
-            ]
+            return self.parse_generic_type(qual_name, split_parameters)
         return ResolvedType(name=qual_name, parameters=parameters)
+
+    def parse_generic_type(
+        self, name: QualifiedName, parameters: list[str]
+    ) -> ResolvedType:
+        return ResolvedType(
+            name=name,
+            parameters=[self.parse_annotation_str(param) for param in parameters],
+        )
 
     def parse_function_docstring(
         self, func_name: Identifier, doc_lines: list[str]

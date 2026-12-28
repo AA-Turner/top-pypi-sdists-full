@@ -41,6 +41,8 @@ from .type_defs import (
     BackupPolicyDescriptionTypeDef,
     CreateAccessPointRequestTypeDef,
     CreateFileSystemRequestTypeDef,
+    CreateMountSessionRequestTypeDef,
+    CreateMountSessionResponseTypeDef,
     CreateMountTargetRequestTypeDef,
     CreateReplicationConfigurationRequestTypeDef,
     CreateTagsRequestTypeDef,
@@ -183,6 +185,17 @@ class EFSClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/efs/client/create_file_system.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_efs/client/#create_file_system)
+        """
+
+    async def create_mount_session(
+        self, **kwargs: Unpack[CreateMountSessionRequestTypeDef]
+    ) -> CreateMountSessionResponseTypeDef:
+        """
+        Creates a mount session for an Amazon EFS file system and returns a set of
+        endpoints that you can use to mount the file system.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/efs/client/create_mount_session.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_efs/client/#create_mount_session)
         """
 
     async def create_mount_target(

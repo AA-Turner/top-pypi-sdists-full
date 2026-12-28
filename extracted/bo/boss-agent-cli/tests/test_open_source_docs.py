@@ -5,16 +5,20 @@ import re
 import shlex
 import socket
 import subprocess
+import sys
 import urllib.parse
+from copy import copy
 from importlib.metadata import metadata
 from pathlib import Path
 from unittest.mock import Mock
 
 import click
 import yaml
-from click.testing import CliRunner
 
+from boss_agent_cli import display
 from boss_agent_cli.main import cli
+from boss_agent_cli.mcp_args import invocation_plan
+from boss_agent_cli.schema.tool_catalog import build_tool_catalog
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -79,6 +83,22 @@ def test_getting_started_docs_exist_and_cover_happy_path():
 		assert "boss doctor" in content
 
 
+def test_developer_docs_use_complete_ruff_scope():
+	ruff_command = "uv run ruff check src/ tests/ scripts/ mcp-server/"
+	for path in (
+		"docs/getting-started.md",
+		"docs/getting-started.en.md",
+		"docs/research/platforms/zhipin.md",
+		"docs/research/platforms/README.md",
+	):
+		content = read(path)
+		assert ruff_command in content, path
+		assert "uv run ruff check src/ tests/" not in content.splitlines(), path
+
+	branch = read("docs/maintainer/branch-protection.md")
+	assert "ruff (`src/boss_agent_cli`, `tests`,\n`scripts`, `mcp-server`)" in branch
+
+
 def test_readme_and_contributing_link_getting_started_docs():
 	assert "docs/getting-started.md" in read("README.md")
 	assert "docs/getting-started.en.md" in read("README.en.md")
@@ -100,24 +120,56 @@ def test_readme_mcp_configs_are_copyable_json():
 		}, path
 
 
-def test_readme_local_quickstart_runs_without_login_or_network(tmp_path: Path, monkeypatch):
+def test_readme_local_quickstart_runs_without_login_or_network(tmp_path: Path, monkeypatch, capsys):
 	network = Mock(side_effect=AssertionError("local quickstart attempted a network call"))
 	monkeypatch.setattr(socket.socket, "connect", network)
 	monkeypatch.setattr(socket.socket, "connect_ex", network)
 	monkeypatch.setattr(socket, "getaddrinfo", network)
+	# 模拟交互终端，让 --json 必须显式切换输出。固定列宽，避免窄屏把城市名拆行。
+	monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
+	monkeypatch.setattr(display, "console", copy(display.console))
+	display.console.width = 100
+	examples = {}
 	for path, heading in (("README.md", "## 🚀 快速开始"), ("README.en.md", "## 🚀 Quickstart")):
 		quickstart = read(path).split(heading + "\n", 1)[1].split("\n## ", 1)[0]
-		blocks = [block for block in _fenced_blocks(quickstart, "bash") if "boss schema" in block]
-		assert len(blocks) == 1, path
-		commands = [shlex.split(line) for line in blocks[0].splitlines() if line.strip()]
-		assert commands == [["boss", "schema", "--format", "native"], ["boss", "--json", "platforms"]], path
-		for command in commands:
-			result = CliRunner().invoke(cli, ["--data-dir", str(tmp_path), *command[1:]])
-			assert result.exit_code == 0, result.output
-			envelope = json.loads(result.stdout)
-			assert set(envelope) == {"ok", "schema_version", "command", "data", "pagination", "error", "hints"}
-			assert envelope["ok"] is True
-		network.assert_not_called()
+		for token in ("杭州", "`data.cities`", "`boss_cities`", "`{}`", "`data.commands`", "`data.default`", "`zhipin`"):
+			assert token in quickstart, (path, token)
+		examples[path] = {
+			tuple(shlex.split(line, comments=True))
+			for block in _fenced_blocks(quickstart, "bash")
+			for line in block.splitlines()
+			if line.lstrip().startswith("boss ")
+		}
+
+	def run(*args: str):
+		# 只执行已知的离线示例，允许文档调整顺序或增加其他命令。
+		for path, commands in examples.items():
+			assert ("boss", *args) in commands, path
+		status = cli.main(args=["--data-dir", str(tmp_path), *args], prog_name="boss", standalone_mode=False)
+		assert status in (None, 0)
+		return capsys.readouterr()
+
+	def run_json(*args: str, command: str):
+		envelope = json.loads(run(*args).out)
+		assert set(envelope) == {"ok", "schema_version", "command", "data", "pagination", "error", "hints"}
+		assert envelope["ok"] is True
+		assert envelope["command"] == command
+		return envelope["data"]
+
+	table = run("cities")
+	assert table.out == ""
+	data = run_json("--json", "cities", command="cities")
+	assert "杭州" in data["cities"]
+	assert data["count"] == len(data["cities"])
+	for city in data["cities"]:
+		assert city in table.err
+	assert "cities" in run_json("schema", "--format", "native", command="schema")["commands"]
+	assert run_json("--json", "platforms", command="platforms")["default"] == "zhipin"
+
+	city_tool = next(tool for tool in build_tool_catalog() if tool.name == "boss_cities")
+	assert not city_tool.input_schema.get("required")
+	assert invocation_plan(city_tool.name, {}).render() == ["cities"]
+	network.assert_not_called()
 
 
 def test_platform_risk_docs_exist_and_cover_sensitive_boundaries():
@@ -574,7 +626,16 @@ def test_contributing_links_maintainer_governance_docs():
 def test_pull_request_template_requires_quality_and_risk_checks():
 	template = read(".github/PULL_REQUEST_TEMPLATE.md")
 
-	assert "uv run pytest tests/ -q" in template
+	assert "scripts/check_changed.py --list-only" in template
+	assert "CONTRIBUTING.md" in template
+	assert "分层检查矩阵" in template
+	assert "`uv run pytest tests/ -q`" not in template
+	assert "全部通过" not in template
+	assert "## 测试 / Test Plan" in template
+	assert "### 验证证据 / Verification Evidence" in template
+	for field in ("实际执行命令", "结果", "失败摘要", "未执行"):
+		assert field in template, field
+	assert "未勾选或宣称通过" in template
 	assert "uv run ruff check src/ tests/ scripts/ mcp-server/" in template
 	assert "uv run mypy src/boss_agent_cli" in template
 	assert "docs/platform-risk.md" in template
@@ -585,6 +646,10 @@ def test_pull_request_template_requires_quality_and_risk_checks():
 	assert "Co-authored-by" in template
 	assert "AI 署名" in template
 	assert "（或英文等价）" not in template
+	assert "实际执行的验证命令与结果" in template
+	assert "未执行" in template and "原因" in template
+	assert "`git diff --check`" in template
+	assert "产物验证" in template
 
 
 def test_update_contributors_pr_runs_required_checks():
@@ -607,11 +672,15 @@ def test_issue_templates_collect_contract_and_platform_context():
 	assert "平台漂移" in bug
 	assert "JSON 信封" in bug
 	assert "redacted" in bug or "脱敏" in bug
+	for field in ("entrypoint", "run_mode", "expected_actual", "evidence_attachment"):
+		assert field in bug, f"bug_report.yml 缺少证据字段: {field}"
 
 	assert "platform" in feature
 	assert "role" in feature
 	assert "JSON 信封" in feature
 	assert "Agent" in feature
+	for field in ("entrypoint", "run_mode", "expected_actual", "evidence_attachment"):
+		assert field in feature, f"feature_request.yml 缺少证据字段: {field}"
 
 	assert "docs-parity" in docs
 	assert "README.en.md" in docs
@@ -722,9 +791,8 @@ WORKFLOW_PATHS = sorted(
 USES_LINE = re.compile(r"^\s*(?:-\s+)?uses:\s*(\S+)[ \t]*(#.*)?$", re.MULTILINE)
 PINNED_ACTION = re.compile(r"^[\w.-]+/[\w./-]+@[0-9a-f]{40}$")
 VERSION_COMMENT = re.compile(r"^# v\d+\.\d+\.\d+$")
-# 这些任务在 checkout 之后要推送提交或分支，必须把令牌留在工作区；其余任务一律不留。
+# 这些任务在 checkout 之后要推送提交或分支；只在最后一步需要推送的任务不留 checkout 令牌。
 CHECKOUTS_THAT_PUSH = {
-	(".github/workflows/star-history.yml", "star-history"),
 	(".github/workflows/update-contributors.yml", "update-contributors"),
 }
 
@@ -832,6 +900,30 @@ def test_checkout_keeps_credentials_only_where_a_push_follows():
 	assert keeps == CHECKOUTS_THAT_PUSH
 
 
+def test_untrusted_star_history_generator_cannot_access_write_token():
+	workflow = load_yaml(".github/workflows/star-history.yml")
+	generation = workflow["jobs"]["generate"]
+	publish = workflow["jobs"]["publish"]
+	publish_text = str(publish)
+
+	assert workflow["permissions"] == {}
+	assert generation["permissions"] == {"contents": "read"}
+	assert publish["permissions"] == {"actions": "read"}
+	fetch = next(step for step in generation["steps"] if step.get("name") == "Fetch stargazer timestamps")
+	generate = next(step for step in generation["steps"] if step.get("name") == "Generate light and dark SVGs without credentials")
+	assert fetch["env"]["GH_TOKEN"] == "${{ secrets.STAR_HISTORY_TOKEN }}"
+	assert "env" not in generate
+	assert "generate_star_history.py" in str(generate)
+	assert "mystarhistory.py" not in publish_text
+	assert "STAR_HISTORY_TOKEN" in publish_text
+
+
+def test_stale_workflow_does_not_request_actions_write():
+	workflow = load_yaml(".github/workflows/stale.yml")
+	permissions = workflow["jobs"]["stale"]["permissions"]
+	assert permissions == {"issues": "write", "pull-requests": "write"}
+
+
 def test_dependabot_stays_low_noise():
 	config = load_yaml(".github/dependabot.yml")
 	ecosystems = {update["package-ecosystem"]: update for update in config["updates"]}
@@ -862,12 +954,50 @@ def test_contributing_clarifies_verification_and_tab_indentation():
 	for content in (zh, en):
 		assert "tab" in content.lower()
 		assert "indent-width" in content
-		assert "uv run pytest tests/ -q" in content
 		assert "uv run ruff check src/ tests/ scripts/ mcp-server/" in content
 		assert "uv run mypy src/boss_agent_cli" in content
 		assert "uv run boss schema --format native" in content
 
+	for path in ("CONTRIBUTING.md", "CONTRIBUTING.en.md"):
+		content = read(path)
+		assert "分层检查矩阵" in content or "Layered Check Matrix" in content, path
+		assert "scripts/check_changed.py --list-only" in content, path
+		assert "scripts/quality_baseline.py" in content, path
+		workflow = content.split("## 提交流程" if path.endswith("CONTRIBUTING.md") else "## Pull Request Workflow", 1)[1]
+		assert "uv run python scripts/check_changed.py" in workflow, path
+
+	zh_workflow = zh.split("## 提交流程", 1)[1]
+	assert "uv run python scripts/check_changed.py --list-only" in zh_workflow
+	assert "uv run python scripts/check_changed.py" in zh_workflow
+	assert "uv run mypy src/boss_agent_cli" in zh_workflow
+	assert "未勾选或写成通过" in zh_workflow
+
+	en_workflow = en.split("## Pull Request Workflow", 1)[1]
+	assert "uv run python scripts/check_changed.py --list-only" in en_workflow
+	assert "uv run python scripts/check_changed.py" in en_workflow
+	assert "uv run mypy src/boss_agent_cli" in en_workflow
+	assert "do not tick or claim a check that was not executed" in en_workflow
+
 	assert "# Python files intentionally use tabs" in pyproject
+
+
+def test_contributing_command_surface_lists_mcp_entrypoints():
+	for path in ("CONTRIBUTING.md", "CONTRIBUTING.en.md"):
+		command_rows = [
+			line
+			for line in read(path).splitlines()
+			if line.startswith("|") and "`commands/`" in line and "`mcp_args.py`" in line
+		]
+		assert len(command_rows) == 1, path
+		for entrypoint in ("mcp_server.py", "mcp-server/server.py"):
+			assert f"`{entrypoint}`" in command_rows[0], (path, entrypoint)
+
+
+def test_mcp_readmes_document_full_ruff_scope():
+	for path in ("mcp-server/README.md", "mcp-server/README.en.md"):
+		content = read(path)
+		assert "`uv run ruff check src/ tests/ scripts/ mcp-server/`" in content, path
+		assert "`uv run ruff check src/ tests/`" not in content, path
 
 
 def _bilingual_pairs() -> list[tuple[str, str]]:

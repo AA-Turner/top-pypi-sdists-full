@@ -21,12 +21,14 @@ fn tokio_console_requested() -> bool {
         .unwrap_or(false)
 }
 
+#[cfg(any(feature = "tokio-console", test))]
 fn parse_tokio_console_publish_interval(raw: Option<&str>) -> Option<Duration> {
     raw.and_then(|value| value.trim().parse::<u64>().ok())
         .filter(|millis| *millis > 0)
         .map(Duration::from_millis)
 }
 
+#[cfg(feature = "tokio-console")]
 fn tokio_console_publish_interval() -> Option<Duration> {
     parse_tokio_console_publish_interval(
         soldr_core::core::EnvKey::SoldrDaemonTokioConsolePublishIntervalMs.var()
@@ -208,17 +210,21 @@ async fn run_async_recording(
     bringup.attach_log(&paths.root);
     bringup.phase(crate::daemon::bringup::phase::RESOLVE_PATHS);
 
-    let _root_ownership = acquire_root_for_startup(&paths)?;
+    let root_ownership = acquire_root_for_startup(&paths)?;
     bringup.phase(crate::daemon::bringup::phase::ROOT_OWNERSHIP);
 
     if let Some(existing) = existing_daemon_pid(&paths) {
         return Err(ServerError::AlreadyRunning(existing));
     }
-    // Claim the control endpoint immediately after the version-blind
-    // occupancy check. Unix binds a filesystem socket; Windows creates the
-    // first owner-only named-pipe instance before the route claim is
-    // published (soldr#4688).
-    let control_listener = claim_control_endpoint(&paths)?;
+    // Synchronously claim the control endpoint and bind the broker-facing
+    // SESSION listener under `root_ownership` before route publication
+    // (soldr#4688, soldr#5134).
+    let mut bound_endpoints = root_ownership.bind_endpoints(&paths)?;
+    let control_listener = bound_endpoints.take_control_endpoint().ok_or_else(|| {
+        ServerError::Io(std::io::Error::other(
+            "bound daemon endpoints missing control listener",
+        ))
+    })?;
     bringup.phase(crate::daemon::bringup::phase::CONTROL_ENDPOINT);
 
     // soldr#4208: start the embedded compile service concurrently with
@@ -254,23 +260,22 @@ async fn run_async_recording(
     let control = ControlContext::new(daemon_identity.clone(), Arc::clone(&shutdown), state_source);
     let accept_handle = AcceptTask(spawn_control_accept_loop(control_listener, control));
 
-    // Bind before heavyweight startup; SESSION payloads await compile-service publication.
-    let session_listener = crate::daemon::session_endpoint::resolve_session_listener(&paths)?
-        .ok_or_else(|| {
-            ServerError::Io(std::io::Error::other(
-                "broker-facing SESSION endpoint was not configured",
-            ))
-        })?;
-    let handoff_endpoint = crate::daemon::session_endpoint::resolve_handoff_endpoint(&paths)?;
+    let session_listener = bound_endpoints.take_session_listener().ok_or_else(|| {
+        ServerError::Io(std::io::Error::other(
+            "broker-facing SESSION endpoint was not configured",
+        ))
+    })?;
+    let handoff_endpoint = bound_endpoints.handoff_endpoint().to_owned();
     bringup.phase(crate::daemon::bringup::phase::SESSION_LISTENER);
 
-    // soldr#2436 phase 2: bound the journal, attribute any un-drained
+    // soldr#2436: bound the lifecycle journal, attribute any un-drained
     // predecessor, then record this start with version + exe identity.
     crate::daemon::lifecycle::rotate_lifecycle_journal(&paths);
     crate::daemon::lifecycle::detect_unclean_shutdown(&paths);
+    use crate::daemon::lifecycle::LifecycleEventKind;
     crate::daemon::lifecycle::append_lifecycle_event_with(
         &paths,
-        "spawn",
+        LifecycleEventKind::Spawn,
         crate::daemon::lifecycle::LifecycleDetails::recording_daemon_identity(),
     );
     // A panic previously left no exit record at all (soldr#2436, soldr#4196).
@@ -291,7 +296,11 @@ async fn run_async_recording(
             session_identity.ipc_endpoint.namespace_id = namespace_id;
         }
     }
-    crate::daemon::backend_handle_adoption::publish_broker_route_claim(&paths, &session_identity)?;
+    crate::daemon::backend_handle_adoption::publish_broker_route_claim(
+        &bound_endpoints,
+        &paths,
+        &session_identity,
+    )?;
     // The far end of soldr#3163's unattributed gap: the front door has been
     // waiting for this claim since the broker launched this process.
     bringup.phase(crate::daemon::bringup::phase::ROUTE_CLAIM);
@@ -400,16 +409,21 @@ async fn run_async_recording(
     bringup.phase(crate::daemon::bringup::phase::COMPILE_SERVICE);
 
     let state = Arc::new(State {
+        dbs: crate::daemon::db_async::RequestDbs::new(crate::daemon::db_async::RequestDbPaths {
+            builds: db_path.clone(),
+            events: events_db,
+            cook: cook_db,
+            targets: targets_db,
+            cli_state: crate::cache_lib::state_db_path(&paths),
+        }),
         db_path,
-        events_db_path: events_db,
-        targets_db_path: targets_db,
-        cook_db_path: cook_db,
         paths: paths.clone(),
         daemon_identity,
         start_instant,
         request_count: AtomicU64::new(0),
-        last_activity_ms: AtomicU64::new(0),
-        exit_via_idle: AtomicBool::new(false),
+        last_activity_ms: Arc::new(AtomicU64::new(0)),
+        exit_via_idle: Arc::new(AtomicBool::new(false)),
+        active_resident_leases: Arc::new(AtomicUsize::new(0)),
         cook_hits_this_session: AtomicU64::new(0),
         maintenance_activity: Default::default(),
         shutdown,
@@ -551,10 +565,10 @@ fn acquire_root_for_startup(
     }
 }
 
-fn record_shutdown_phase(paths: &SoldrPaths, state: &State, name: &str) {
+fn record_shutdown_phase(paths: &SoldrPaths, state: &State, event: LifecycleEventKind) {
     crate::daemon::lifecycle::append_lifecycle_event_with(
         paths,
-        name,
+        event,
         crate::daemon::lifecycle::LifecycleDetails::default().for_target_route(
             std::process::id(),
             state.daemon_identity.started_at_unix_ms,
@@ -569,10 +583,9 @@ fn warn_shutdown_error(context: &str, error: impl std::fmt::Display) {
 
 async fn flush_shutdown_stores(paths: &SoldrPaths, state: &Arc<State>) {
     // L4 (issue soldr#980): drain whatever the background event flusher
-    // has staged in memory before the daemon process exits. Must run
-    // BEFORE the redb file lock is released so the final write txn
-    // succeeds; `shutdown()` awaits the drain task's ack.
-    record_shutdown_phase(paths, state, "shutdown-phase-event-batcher");
+    // has staged in memory before the daemon process exits so the final
+    // SQLite write txn completes; `shutdown()` awaits the drain task's ack.
+    record_shutdown_phase(paths, state, LifecycleEventKind::ShutdownPhaseEventBatcher);
     if let Err(error) = state.event_batcher.shutdown().await {
         warn_shutdown_error("state database shutdown checkpoint failed", error);
     }
@@ -582,9 +595,11 @@ async fn flush_shutdown_stores(paths: &SoldrPaths, state: &Arc<State>) {
 
     // Issue #977 / #980 L1: drain the embedded zccache service before
     // any other shutdown work so pending writes flush through.
-    record_shutdown_phase(paths, state, "shutdown-phase-compile-service");
+    record_shutdown_phase(paths, state, LifecycleEventKind::ShutdownPhaseCompileService);
     shutdown_compile_service(state).await;
-    record_shutdown_phase(paths, state, "shutdown-phase-durability");
+    // soldr#5255: compiles have drained; write out their report and trace lines.
+    crate::line_appender::flush_all(crate::line_appender::SHUTDOWN_FLUSH_LIMIT).await;
+    record_shutdown_phase(paths, state, LifecycleEventKind::ShutdownPhaseDurability);
     if let Err(error) = soldr_platform::durability::flush_process().await {
         warn_shutdown_error("daemon durability drain failed", error);
     }
@@ -600,16 +615,17 @@ async fn finish_graceful_shutdown(
     for handle in watchdogs.into_iter().flatten() {
         handle.abort();
     }
-    // soldr#3377: let running compiles finish before the process goes away,
-    // so their wrappers get an `Exit` frame instead of a closed stream.
-    drain_inflight_compiles(paths, "graceful-shutdown").await;
-    record_shutdown_phase(paths, state, "shutdown-phase-maintenance");
-    // The maintenance pass and RSS watchdog observe shutdown and may
-    // still be writing. Wait for both before releasing root ownership.
-    for handle in [Some(maintenance_handle), rss_ceiling_handle]
-        .into_iter()
-        .flatten()
-    {
+    // soldr#3377, soldr#5665: let running compiles and active resident-capacity
+    // leases finish before the process goes away, so wrappers get an `Exit`
+    // frame and resident lease holders get their release ack instead of a
+    // closed stream.
+    drain_inflight_activity(paths, &state.active_resident_leases, "graceful-shutdown").await;
+    record_shutdown_phase(paths, state, LifecycleEventKind::ShutdownPhaseMaintenance);
+    // Cooperative shutdown checks normally let maintenance exit in ms; bound
+    // the wait so a single slow blocking syscall under host I/O pressure cannot
+    // starve `ShutdownPhaseCompileService` (soldr#5398).
+    await_maintenance_for_shutdown(maintenance_handle, SHUTDOWN_MAINTENANCE_DRAIN).await;
+    if let Some(handle) = rss_ceiling_handle {
         let _ = handle.await;
     }
 
@@ -625,32 +641,39 @@ async fn finish_graceful_shutdown(
     let cause = state.shutdown.cause();
     crate::daemon::lifecycle::record_graceful_exit(paths, &state.exit_identity(), cause.as_ref());
     let event = if state.exit_via_idle.load(Ordering::Relaxed) {
-        "died-idle"
+        LifecycleEventKind::DiedIdle
     } else {
-        "died-shutdown"
+        LifecycleEventKind::DiedShutdown
     };
     append_lifecycle_event(paths, event);
+}
+
+/// Longest a graceful shutdown waits for background maintenance to yield
+/// cooperatively before moving on to `ShutdownPhaseCompileService` (soldr#5398).
+const SHUTDOWN_MAINTENANCE_DRAIN: Duration = Duration::from_secs(2);
+
+async fn await_maintenance_for_shutdown(
+    maintenance_handle: kernal_api::rt::tokio::task::JoinHandle<()>,
+    budget: Duration,
+) -> bool {
+    let abort_handle = maintenance_handle.abort_handle();
+    if kernal_api::rt::tokio::time::timeout(budget, maintenance_handle)
+        .await
+        .is_ok()
+    {
+        return true;
+    }
+    abort_handle.abort();
+    kernal_api::log::tracing::warn!(
+        budget_ms = budget.as_millis() as u64,
+        "graceful shutdown maintenance wait timed out; aborting maintenance task to continue store flush (soldr#5398)"
+    );
+    false
 }
 
 /// Longest a graceful shutdown waits for running compiles. Kept well under
 /// the shutdown watchdog's grace so a hung compile cannot wedge teardown.
 const SHUTDOWN_COMPILE_DRAIN: Duration = Duration::from_secs(60);
-
-/// Wait (bounded) for in-flight compiles, then record any that will be cut.
-async fn drain_inflight_compiles(paths: &SoldrPaths, reason: &str) {
-    let deadline = std::time::Instant::now() + SHUTDOWN_COMPILE_DRAIN;
-    let waiting = crate::daemon::inflight_compiles::count();
-    if waiting > 0 {
-        eprintln!(
-            "soldr-daemon: {reason}: waiting up to {}s for {waiting} in-flight compile(s)",
-            SHUTDOWN_COMPILE_DRAIN.as_secs()
-        );
-    }
-    while crate::daemon::inflight_compiles::count() > 0 && std::time::Instant::now() < deadline {
-        kernal_api::rt::tokio::time::sleep(Duration::from_millis(100)).await;
-    }
-    record_compiles_cut(paths, reason);
-}
 
 /// Name the compiles a shutdown is about to cut (soldr#3377): each wrapper
 /// sees "SESSION relay closed before Exit", and without this the daemon log
@@ -671,7 +694,7 @@ fn record_compiles_cut(paths: &SoldrPaths, reason: &str) {
         cut.len(),
         units.join(", ")
     );
-    crate::daemon::lifecycle::append_lifecycle_event(paths, "shutdown-cut-compiles");
+    append_lifecycle_event(paths, LifecycleEventKind::ShutdownCutCompiles);
 }
 
 /// SIGTERM fast-exit path with strict ≤250 ms dirty-buffer flush (soldr#3059 /
@@ -693,6 +716,9 @@ async fn fast_exit_on_signal(
         crate::daemon::sigterm_flush::SIGTERM_FAST_FLUSH_BUDGET,
     )
     .await;
+    // Queued report and trace lines get whatever is left of the budget.
+    let left = crate::daemon::sigterm_flush::SIGTERM_FAST_FLUSH_BUDGET;
+    crate::line_appender::flush_all(left.saturating_sub(report.elapsed)).await;
     let mut exit = crate::daemon::lifecycle::DaemonExitRecord::from_identity(
         &state.exit_identity(),
         crate::daemon::lifecycle::DaemonExitReason::Signal,
@@ -702,7 +728,7 @@ async fn fast_exit_on_signal(
     exit.sender_pid = sig.sender_pid;
     exit.exit_code = Some(1);
     crate::daemon::lifecycle::record_daemon_exit(paths, &exit);
-    crate::daemon::lifecycle::append_lifecycle_event(paths, "died-signal-fast");
+    append_lifecycle_event(paths, LifecycleEventKind::DiedSignalFast);
     eprintln!(
         "soldr-daemon: {} received (pid {pid}, sender_pid={:?}); bounded fast-flush \
          (soldr#4704) elapsed_ms={} events_flushed={} unit_memory_flushed={} \
@@ -722,24 +748,12 @@ async fn fast_exit_on_signal(
 /// the backstop cannot be disabled (soldr#3648).
 pub const SHUTDOWN_WATCHDOG_ENV_VAR: &str = "SOLDR_SHUTDOWN_WATCHDOG_SECS";
 
-/// How long teardown may run before the process exits regardless.
+/// How long graceful teardown may run before the watchdog exits the process.
 ///
-/// Deliberately under `GRACEFUL_SHUTDOWN_WAIT_TIMEOUT` (300s) so the process
-/// is gone before the client gives up and reports failure.
-///
-/// soldr#3059: SIGTERM no longer goes through this budget at all —
-/// `fast_exit_on_signal` above exits within milliseconds, before
-/// `state.shutdown.wait()` even needs to return. This grace period now
-/// guards only the triggers that still take the graceful path: idle
-/// timeout, owner-process death, an explicit `soldr daemon stop`, and
-/// SIGINT. None of those race an external supervisor's kill deadline the
-/// way SIGTERM did (container ~10s, systemd default ~90s) — they are
-/// either self-paced (idle, owner death) or bounded from the client side by
-/// the 300s `GRACEFUL_SHUTDOWN_WAIT_TIMEOUT` this constant was already
-/// sized against. So there is no forcing function to lower 240s in this
-/// pass, and it is left unchanged; if `soldr daemon stop` wants a tighter
-/// bound in the future that is a question about the CLI-side timeout, not
-/// this watchdog.
+/// Kept under `GRACEFUL_SHUTDOWN_WAIT_TIMEOUT` (300 s) so the process exits
+/// before the client gives up. Guards graceful triggers (idle timeout, owner
+/// death, `soldr daemon stop`, SIGINT); `SIGTERM` bypasses this budget via
+/// `fast_exit_on_signal` (soldr#3059).
 pub const SHUTDOWN_WATCHDOG_GRACE: Duration = Duration::from_secs(240);
 
 pub(crate) fn shutdown_watchdog_grace() -> Option<Duration> {
@@ -760,38 +774,15 @@ pub(crate) fn parse_watchdog_grace(raw: Option<&str>) -> Option<Duration> {
     }
 }
 
-/// Guarantee the process exits once teardown has started.
+/// Guarantee the process exits once graceful teardown starts (idle timeout,
+/// owner death, `soldr daemon stop`, SIGINT; `SIGTERM` exits directly via
+/// `fast_exit_on_signal`).
 ///
-/// Covers only the graceful shutdown triggers (idle timeout, owner death,
-/// `soldr daemon stop`, SIGINT) — SIGTERM bypasses this backstop entirely
-/// by exiting from `fast_exit_on_signal` before `state.shutdown.wait()`
-/// even returns (soldr#3059; see that function's and
-/// [`SHUTDOWN_WATCHDOG_GRACE`]'s doc comments).
-///
-/// Every step the graceful path still takes after this point is a
-/// best-effort flush, and several are unbounded: the maintenance join
-/// waits out an in-flight pass whose `spawn_blocking` deletion worker
-/// cannot be cancelled, the embedded zccache drain takes an untimed
-/// publication write barrier and joins its index writer, and dropping the
-/// multi-thread runtime waits for every outstanding blocking task. Any one
-/// of them wedging left a daemon alive forever holding the route claim and
-/// endpoints — and the CLI deliberately never force-kills a daemon that
-/// acknowledged shutdown, so nothing else bounded it.
-///
-/// A detached OS thread, NOT a tokio task: it has to fire even when the
-/// runtime is stalled or its blocking pool is fully occupied, which is
-/// exactly the situation it exists for.
-///
-/// soldr#3059: this originally called `std::process::exit(0)` on expiry,
-/// telling a supervisor, a test, or a CI lane that watched the exit status
-/// that a daemon which blew its entire [`SHUTDOWN_WATCHDOG_GRACE`] exited
-/// cleanly. A first pass changed that to a distinctive `124` (the GNU
-/// `timeout(1)` convention); the owner then asked for plain
-/// [`SHUTDOWN_WATCHDOG_EXIT_CODE`] (`1`) instead — see that constant's doc
-/// comment for what that costs and why it was still the right call. A
-/// clean drain (the normal `Ok(())` return from the caller) still reaches
-/// the process's ordinary `main` exit path and still exits 0; only this
-/// expiry arm changes.
+/// Several teardown steps (maintenance deletion join, embedded zccache drain,
+/// runtime blocking-pool drop) are unbounded, and the CLI never force-kills a
+/// daemon that acknowledged shutdown. Runs on a detached OS thread — never a
+/// tokio task — so it still fires if the runtime or blocking pool is wedged.
+/// Exits with [`SHUTDOWN_WATCHDOG_EXIT_CODE`] on expiry (a clean drain exits 0).
 fn arm_shutdown_watchdog(
     paths: SoldrPaths,
     identity: crate::daemon::lifecycle::ExitIdentity,
@@ -816,7 +807,7 @@ fn arm_shutdown_watchdog(
             exit.exit_code = Some(SHUTDOWN_WATCHDOG_EXIT_CODE);
             exit.detail = Some(format!("shutdown grace {}s expired", grace.as_secs()));
             crate::daemon::lifecycle::record_daemon_exit(&paths, &exit);
-            crate::daemon::lifecycle::append_lifecycle_event(&paths, "shutdown-watchdog-expired");
+            append_lifecycle_event(&paths, LifecycleEventKind::ShutdownWatchdogExpired);
             std::process::exit(SHUTDOWN_WATCHDOG_EXIT_CODE);
         })
         .ok();
@@ -824,20 +815,11 @@ fn arm_shutdown_watchdog(
 
 /// Non-zero exit code for a watchdog-forced exit (soldr#3059).
 ///
-/// A first pass set this to `124` (the GNU coreutils `timeout(1)`
-/// convention) specifically so it would read as distinct from
-/// `rss_ceiling::die_on_breach`'s plain `1` for a memory-ceiling breach.
-/// The owner overruled that: this is `1` too. Exit code alone therefore no
-/// longer distinguishes "a stuck graceful drain" from "an over-budget
-/// process" (or, since soldr#3059, from `fast_exit_on_signal`'s own `1` on
-/// a fast SIGTERM exit) — that collapse is the owner's deliberate call, not
-/// an oversight reintroduced by accident. A caller that needs to tell
-/// these apart reads the lifecycle JSONL or the stderr line instead of the
-/// exit code: `shutdown-watchdog-expired` (this path) vs.
-/// `daemon_rss_ceiling_breach_dump_written` / a `memory-breach-*` dump
-/// directory (`die_on_breach`) vs. `died-signal-fast`
-/// (`fast_exit_on_signal`) are each unambiguous, and the process never
-/// writes more than one of them.
+/// Intentionally `1` (matching `rss_ceiling::die_on_breach` and
+/// `fast_exit_on_signal`). Callers distinguish exit causes via the lifecycle
+/// JSONL or stderr (`shutdown-watchdog-expired` vs.
+/// `daemon_rss_ceiling_breach_dump_written` / `memory-breach-*` vs.
+/// `died-signal-fast`) rather than by exit status alone.
 const SHUTDOWN_WATCHDOG_EXIT_CODE: i32 = 1;
 
 fn existing_daemon_pid(paths: &SoldrPaths) -> Option<u32> {
@@ -856,7 +838,8 @@ fn select_existing_daemon_pid(
 
 #[cfg(test)]
 mod endpoint_occupancy_tests {
-    use super::select_existing_daemon_pid;
+    use super::{await_maintenance_for_shutdown, select_existing_daemon_pid};
+    use std::time::{Duration, Instant};
 
     #[test]
     fn protocol_mismatched_daemon_still_blocks_direct_startup() {
@@ -864,11 +847,27 @@ mod endpoint_occupancy_tests {
         assert_eq!(select_existing_daemon_pid(None, Some(42)), Some(42));
         assert_eq!(select_existing_daemon_pid(None, None), None);
     }
+
+    #[kernal_api::rt::tokio::test(crate = "kernal_api::rt::tokio")]
+    async fn maintenance_shutdown_wait_bounds_stalled_pass_promptly() {
+        let (_tx, rx) = kernal_api::rt::tokio::sync::oneshot::channel::<()>();
+        let stalled = kernal_api::rt::tokio::spawn(async move {
+            let _ = rx.await;
+        });
+        let started = Instant::now();
+        let finished = await_maintenance_for_shutdown(stalled, Duration::from_millis(120)).await;
+        assert!(!finished, "stalled maintenance handle must time out");
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "maintenance shutdown wait must stay bounded: {:?}",
+            started.elapsed()
+        );
+    }
 }
 
 // The Unix endpoint exclusivity and retirement-fence tests live in
-// `tests/daemon_unix_endpoint.rs` (`#![cfg(unix)]`) — they exercise
-// the platform listener leaf now that server.rs is host-neutral.
+// `crates/soldr-platform/src/platform_{linux,macos}/ipc/listener.rs` — they
+// exercise the platform listener leaf now that server.rs is host-neutral.
 
 /// The embedded zccache service runs in-process, so its `kernal_api::log::tracing::warn!`
 /// events otherwise have no durable destination in the normal daemon mode.

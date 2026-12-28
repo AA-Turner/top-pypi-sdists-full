@@ -367,6 +367,21 @@ pub fn evaluate_rust_matrix(
     declared_targets: &[String],
     host_triple: &str,
 ) -> MatrixEvaluation {
+    evaluate_rust_matrix_for_mode(statement, declared_targets, host_triple, true)
+}
+
+/// Evaluate per-step evidence against the required Rust lint matrix.
+///
+/// When `require_cross_dylint` is `true`, every declared target must pass both
+/// `clippy` and `dylint`. When `false` (`#3787` proof-covered cross-Dylint
+/// skip), every declared target must pass `clippy` and `host_triple` must pass
+/// `dylint`.
+pub fn evaluate_rust_matrix_for_mode(
+    statement: &AttestationV2Statement,
+    declared_targets: &[String],
+    host_triple: &str,
+    require_cross_dylint: bool,
+) -> MatrixEvaluation {
     let mut by_gate: BTreeMap<String, &StepEvidence> = BTreeMap::new();
     for step in &statement.steps {
         let gate = step
@@ -385,6 +400,9 @@ pub fn evaluate_rust_matrix(
     let unique_targets: BTreeSet<&str> = declared_targets.iter().map(String::as_str).collect();
     for target in unique_targets {
         for tool in ["clippy", "dylint"] {
+            if tool == "dylint" && !require_cross_dylint && target != host_triple {
+                continue;
+            }
             let gate = format!("rust/{target}/{tool}");
             let Some(step) = by_gate.get(&gate) else {
                 missing.push(gate);
@@ -414,8 +432,47 @@ pub fn evaluate_rust_matrix(
     }
 }
 
-/// Verify that a recorded step's arguments match the exact `ci/push_lint.py`
-/// Clippy/Dylint scope contract.
+fn has_package_flag(args: &[String], pkg: &str) -> bool {
+    args.windows(2)
+        .any(|w| (w[0] == "-p" || w[0] == "--package") && w[1] == pkg)
+        || args.iter().any(|a| a == &format!("--package={pkg}"))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OrthogonalTier {
+    AllTargets,
+    LibBins,
+    PlatformOnly,
+}
+
+fn orthogonal_tier(target: &str, host_triple: &str) -> OrthogonalTier {
+    use soldr_core::core::{Arch, Env, Os, TargetTriple};
+    if target == host_triple {
+        return OrthogonalTier::AllTargets;
+    }
+    let Ok(parsed) = TargetTriple::from_triple(target) else {
+        return OrthogonalTier::AllTargets;
+    };
+    match (parsed.arch, parsed.os, parsed.env) {
+        (Arch::X86_64, Os::Linux, Env::Gnu) | (Arch::X86_64, Os::Windows, Env::Msvc) => {
+            OrthogonalTier::AllTargets
+        }
+        (Arch::Aarch64, Os::Linux, Env::Musl)
+        | (Arch::Aarch64, Os::MacOs, Env::None | Env::Gnu | Env::Musl | Env::Msvc)
+        | (Arch::X86_64, Os::Windows, Env::Gnu) => OrthogonalTier::LibBins,
+        (Arch::Aarch64, Os::Linux, Env::Gnu)
+        | (Arch::X86_64, Os::Linux, Env::Musl)
+        | (Arch::X86_64, Os::MacOs, Env::None | Env::Gnu | Env::Musl | Env::Msvc)
+        | (Arch::Aarch64, Os::Windows, Env::Msvc) => OrthogonalTier::PlatformOnly,
+        (Arch::X86_64 | Arch::Aarch64, Os::Linux, Env::Msvc | Env::None)
+        | (Arch::X86_64 | Arch::Aarch64, Os::Windows, Env::Musl | Env::None)
+        | (Arch::Aarch64, Os::Windows, Env::Gnu) => OrthogonalTier::AllTargets,
+    }
+}
+
+/// Verify that a recorded step's arguments match the `ci/push_lint.py` /
+/// `ci/push_rust_lint.py` Clippy/Dylint scope contract (including orthogonal
+/// Clippy scopes #4779, declarative `dylint_targets` #4776, and Linux batches).
 pub fn step_matches_push_scope(
     step: &StepEvidence,
     tool: &str,
@@ -442,27 +499,106 @@ pub fn step_matches_push_scope(
     if !target_ok {
         return false;
     }
+    let is_workspace = step.args.iter().any(|a| a == "--workspace");
+    let has_all_targets = step.args.iter().any(|a| a == "--all-targets");
+    let has_lib_bins =
+        step.args.iter().any(|a| a == "--lib") && step.args.iter().any(|a| a == "--bins");
+    let has_platform_lib =
+        has_package_flag(&step.args, "soldr-platform") && step.args.iter().any(|a| a == "--lib");
+    let tier = orthogonal_tier(target, host_triple);
     match tool {
         "clippy" => {
-            step.args.first().map(String::as_str) == Some("clippy")
-                && step.args.iter().any(|a| a == "--workspace")
-                && step.args.iter().any(|a| a == "--all-targets")
-                && step
+            if step.args.first().map(String::as_str) != Some("clippy")
+                || !step
                     .args
                     .windows(3)
                     .any(|w| w[0] == "--" && w[1] == "-D" && w[2] == "warnings")
+            {
+                return false;
+            }
+            match tier {
+                OrthogonalTier::AllTargets => is_workspace && has_all_targets,
+                OrthogonalTier::LibBins => is_workspace && (has_all_targets || has_lib_bins),
+                OrthogonalTier::PlatformOnly => {
+                    (is_workspace && (has_all_targets || has_lib_bins)) || has_platform_lib
+                }
+            }
         }
         "dylint" => {
-            step.args.first().map(String::as_str) == Some("dylint")
-                && step.args.iter().any(|a| a == "--all")
-                && step.args.iter().any(|a| a == "--workspace")
-                && step.args.iter().any(|a| a == "--all-targets")
+            if step.args.first().map(String::as_str) != Some("dylint")
+                || !step.args.iter().any(|a| a == "--all")
+            {
+                return false;
+            }
+            let has_any_dylint_target = has_all_targets
+                || step.args.iter().any(|a| {
+                    matches!(
+                        a.as_str(),
+                        "--lib" | "--bins" | "--tests" | "--examples" | "--benches"
+                    )
+                });
+            match tier {
+                OrthogonalTier::AllTargets | OrthogonalTier::LibBins => {
+                    is_workspace && has_any_dylint_target
+                }
+                OrthogonalTier::PlatformOnly => {
+                    (is_workspace && has_any_dylint_target) || has_platform_lib
+                }
+            }
         }
         _ => false,
     }
 }
 
-/// Build a `StepEvidence` row from a planned/executed Cargo lint step.
+/// Build per-target `StepEvidence` rows from a planned/executed Cargo lint step.
+///
+/// Multi-target batched steps (e.g. Linux `--target A --target B`) expand into
+/// one `StepEvidence` row per covered target so every target gate is attested.
+pub fn step_evidences_from_cargo(
+    label: &str,
+    args: &[String],
+    host_triple: &str,
+    status: StepStatus,
+    exit_code: Option<i32>,
+    duration_ms: u64,
+    reason: Option<String>,
+) -> Vec<StepEvidence> {
+    let tool = soldr_core::cargo_args::first_cargo_subcommand(args)
+        .unwrap_or("cargo")
+        .to_owned();
+    let parsed = soldr_core::cargo_args::ParsedCargoInvocation::parse(args);
+    let mut targets: Vec<String> = Vec::new();
+    for target in parsed.effective_targets() {
+        if !targets.iter().any(|existing| existing == target) {
+            targets.push(target.clone());
+        }
+    }
+    if targets.is_empty() {
+        targets.push(host_triple.to_owned());
+    }
+    targets
+        .into_iter()
+        .map(|target| {
+            let gate = match tool.as_str() {
+                "clippy" | "dylint" => Some(format!("rust/{target}/{tool}")),
+                _ => None,
+            };
+            StepEvidence {
+                gate,
+                label: label.to_owned(),
+                tool: tool.clone(),
+                target,
+                args: args.to_vec(),
+                status,
+                exit_code,
+                duration_ms,
+                reason: reason.clone(),
+            }
+        })
+        .collect()
+}
+
+/// Build a single `StepEvidence` row from a planned/executed Cargo lint step.
 pub fn step_evidence_from_cargo(
     label: &str,
     args: &[String],
@@ -472,26 +608,18 @@ pub fn step_evidence_from_cargo(
     duration_ms: u64,
     reason: Option<String>,
 ) -> StepEvidence {
-    let tool = soldr_core::cargo_args::first_cargo_subcommand(args)
-        .unwrap_or("cargo")
-        .to_owned();
-    let target =
-        soldr_core::cargo_args::target_arg_value(args).unwrap_or_else(|| host_triple.to_owned());
-    let gate = match tool.as_str() {
-        "clippy" | "dylint" => Some(format!("rust/{target}/{tool}")),
-        _ => None,
-    };
-    StepEvidence {
-        gate,
-        label: label.to_owned(),
-        tool,
-        target,
-        args: args.to_vec(),
+    step_evidences_from_cargo(
+        label,
+        args,
+        host_triple,
         status,
         exit_code,
         duration_ms,
         reason,
-    }
+    )
+    .into_iter()
+    .next()
+    .expect("step_evidences_from_cargo always emits at least one row")
 }
 
 /// Persist per-step lint evidence when `SOLDR_LINT_STEP_REPORT_PATH` is set.

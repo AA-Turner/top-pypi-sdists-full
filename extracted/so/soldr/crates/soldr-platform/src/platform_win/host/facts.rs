@@ -1,7 +1,7 @@
 //! Windows host facts.
 
 /// The host operating system.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum HostOs {
     /// Microsoft Windows.
     Windows,
@@ -11,8 +11,32 @@ pub enum HostOs {
     Linux,
 }
 
+impl HostOs {
+    /// Canonical lowercase Rust OS name (`"windows"`, `"macos"`, `"linux"`).
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Windows => "windows",
+            Self::MacOs => "macos",
+            Self::Linux => "linux",
+        }
+    }
+}
+
+impl std::fmt::Display for HostOs {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl serde::Serialize for HostOs {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
 /// The host CPU architecture.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum HostArch {
     /// x86-64.
     X86_64,
@@ -22,8 +46,32 @@ pub enum HostArch {
     Unknown(&'static str),
 }
 
+impl HostArch {
+    /// Canonical lowercase Rust architecture name (`"x86_64"`, `"aarch64"`, etc.).
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::X86_64 => "x86_64",
+            Self::Aarch64 => "aarch64",
+            Self::Unknown(other) => other,
+        }
+    }
+}
+
+impl std::fmt::Display for HostArch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl serde::Serialize for HostArch {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
 /// The host's C library environment.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum HostLibc {
     /// Not applicable (Windows, macOS).
     None,
@@ -106,39 +154,29 @@ pub fn os_version() -> Option<String> {
 }
 
 fn registry_os_version() -> Option<String> {
-    let output = crate::platform::wait::output_for(
-        std::process::Command::new("reg").args([
-            "query",
-            r"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion",
-            "/v",
-            "CurrentBuildNumber",
-        ]),
-        crate::platform::wait::PROBE,
-    )
-    .ok()?;
-    if !output.status.success() {
+    use crate::platform::ops::host::{
+        parse_windows_registry_os_version, HostOpsClient, WindowsRegistryProbe,
+    };
+    use crate::platform::ops::{CommandRunner as _, SystemRunner};
+
+    let plan = HostOpsClient::new().plan_windows_registry(WindowsRegistryProbe::CurrentBuildNumber);
+    let output = SystemRunner::new().execute(&plan).ok()?;
+    if !output.success() {
         return None;
     }
     let stdout = String::from_utf8_lossy(&output.stdout);
-    let build: u32 = stdout
-        .lines()
-        .find_map(|line| line.split_whitespace().last())
-        .and_then(|tok| tok.parse().ok())?;
-    Some(format!("10.0.{build}"))
+    parse_windows_registry_os_version(&stdout)
+        .ok()
+        .map(crate::platform::ops::host::WindowsOsVersion::to_dotted)
 }
 
 fn powershell_os_version() -> Option<String> {
-    let output = crate::platform::wait::output_for(
-        std::process::Command::new("powershell")
-        .args([
-            "-NoProfile",
-            "-Command",
-            "[System.Environment]::OSVersion.Version | Select-Object -Property Major,Minor,Build | ConvertTo-Json -Compress",
-        ]),
-        crate::platform::wait::PROBE,
-    )
-        .ok()?;
-    if !output.status.success() {
+    use crate::platform::ops::host::HostOpsClient;
+    use crate::platform::ops::{CommandRunner as _, SystemRunner};
+
+    let plan = HostOpsClient::new().plan_windows_powershell_os_version();
+    let output = SystemRunner::new().execute(&plan).ok()?;
+    if !output.success() {
         return None;
     }
     let stdout = String::from_utf8_lossy(&output.stdout);
@@ -146,21 +184,35 @@ fn powershell_os_version() -> Option<String> {
 }
 
 fn parse_powershell_version_json(stdout: &str) -> Option<String> {
-    #[derive(serde::Deserialize)]
-    struct Version {
-        #[serde(rename = "Major")]
-        major: u32,
-        #[serde(rename = "Minor")]
-        minor: u32,
-        #[serde(rename = "Build")]
-        build: u32,
+    crate::platform::ops::host::parse_windows_powershell_version_json(stdout)
+        .ok()
+        .map(crate::platform::ops::host::WindowsOsVersion::to_dotted)
+}
+
+/// The `names` that Windows cannot load from its system directory.
+///
+/// A delay-loaded DLL that is missing raises a structured exception at its
+/// first call, so a caller probes for them beforehand (soldr#5308). A DLL that
+/// loads stays loaded.
+pub fn missing_system_libraries<'a>(names: &[&'a str]) -> Vec<&'a str> {
+    use windows_sys::Win32::System::LibraryLoader::{LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32};
+    let mut missing = Vec::new();
+    for name in names {
+        let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
+        // SAFETY: `wide` is NUL-terminated and outlives the call; the reserved
+        // file handle must be null.
+        let module = unsafe {
+            LoadLibraryExW(
+                wide.as_ptr(),
+                std::ptr::null_mut(),
+                LOAD_LIBRARY_SEARCH_SYSTEM32,
+            )
+        };
+        if module.is_null() {
+            missing.push(*name);
+        }
     }
-    let trimmed = stdout.trim();
-    let parsed: Version = serde_json::from_str(trimmed).ok()?;
-    Some(format!(
-        "{}.{}.{}",
-        parsed.major, parsed.minor, parsed.build
-    ))
+    missing
 }
 
 /// All host facts in one probe (the Linux probe also performs the
@@ -191,5 +243,16 @@ mod tests {
             Some("10.0.19045".into())
         );
         assert_eq!(parse_powershell_version_json("{}"), None);
+    }
+}
+
+#[cfg(test)]
+mod missing_library_tests {
+    #[test]
+    fn only_a_library_windows_lacks_is_reported() {
+        assert_eq!(
+            super::missing_system_libraries(&["kernel32.dll", "soldr-no-such-library.dll"]),
+            ["soldr-no-such-library.dll"]
+        );
     }
 }

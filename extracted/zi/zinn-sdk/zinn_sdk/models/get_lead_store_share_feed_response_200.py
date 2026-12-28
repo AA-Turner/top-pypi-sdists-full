@@ -9,6 +9,9 @@ from attrs import field as _attrs_field
 
 if TYPE_CHECKING:
     from ..models.get_lead_store_share_feed_response_200_records_item import GetLeadStoreShareFeedResponse200RecordsItem
+    from ..models.get_lead_store_share_feed_response_200_suppressed_reasons import (
+        GetLeadStoreShareFeedResponse200SuppressedReasons,
+    )
 
 
 T = TypeVar("T", bound="GetLeadStoreShareFeedResponse200")
@@ -24,6 +27,10 @@ class GetLeadStoreShareFeedResponse200:
         resume (str):
         records (list[GetLeadStoreShareFeedResponse200RecordsItem]):
         suppressed (list[str]):
+        suppressed_reasons (GetLeadStoreShareFeedResponse200SuppressedReasons): Address hash to the word on the stop
+            list (replied, bounced, unsubscribed, complained, erased, or another word, which is also a stop), for every hash
+            in `suppressed` that is on the list. A hash is sent again when a stronger wish replaces its word: keep the
+            newest. A hash in `suppressed` without a word here is only withdrawn.
         suppressed_domains (list[str]): Every whole-domain stop, complete on every page (not by cursor), as the hex
             SHA-256 of `"domain:" + <registrable domain>` in lower case. Nobody at that domain is ever mailed, in any
             project: hash the registrable domain of your own lead's address and website and compare. Never compare these
@@ -39,6 +46,7 @@ class GetLeadStoreShareFeedResponse200:
     resume: str
     records: list[GetLeadStoreShareFeedResponse200RecordsItem]
     suppressed: list[str]
+    suppressed_reasons: GetLeadStoreShareFeedResponse200SuppressedReasons
     suppressed_domains: list[str]
     legal_desk_local_parts: list[str]
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -60,6 +68,8 @@ class GetLeadStoreShareFeedResponse200:
 
         suppressed = self.suppressed
 
+        suppressed_reasons = self.suppressed_reasons.to_dict()
+
         suppressed_domains = self.suppressed_domains
 
         legal_desk_local_parts = self.legal_desk_local_parts
@@ -74,6 +84,7 @@ class GetLeadStoreShareFeedResponse200:
                 "resume": resume,
                 "records": records,
                 "suppressed": suppressed,
+                "suppressed_reasons": suppressed_reasons,
                 "suppressed_domains": suppressed_domains,
                 "legal_desk_local_parts": legal_desk_local_parts,
             }
@@ -85,6 +96,9 @@ class GetLeadStoreShareFeedResponse200:
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.get_lead_store_share_feed_response_200_records_item import (
             GetLeadStoreShareFeedResponse200RecordsItem,  # noqa: PLC0415
+        )
+        from ..models.get_lead_store_share_feed_response_200_suppressed_reasons import (
+            GetLeadStoreShareFeedResponse200SuppressedReasons,  # noqa: PLC0415
         )
 
         d = dict(src_dict)
@@ -110,6 +124,8 @@ class GetLeadStoreShareFeedResponse200:
 
         suppressed = cast(list[str], d.pop("suppressed"))
 
+        suppressed_reasons = GetLeadStoreShareFeedResponse200SuppressedReasons.from_dict(d.pop("suppressed_reasons"))
+
         suppressed_domains = cast(list[str], d.pop("suppressed_domains"))
 
         legal_desk_local_parts = cast(list[str], d.pop("legal_desk_local_parts"))
@@ -121,6 +137,7 @@ class GetLeadStoreShareFeedResponse200:
             resume=resume,
             records=records,
             suppressed=suppressed,
+            suppressed_reasons=suppressed_reasons,
             suppressed_domains=suppressed_domains,
             legal_desk_local_parts=legal_desk_local_parts,
         )

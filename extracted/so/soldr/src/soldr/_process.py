@@ -5,14 +5,21 @@ child's exit closes the wait even if a broker or daemon inherited its output
 handles, and output volume cannot fill a pipe while the parent waits (#3528).
 """
 
+# pyright: strict
+
 from __future__ import annotations
 
 import locale
 import os
 import subprocess
 import tempfile
+from collections.abc import Mapping, Sequence
 from contextlib import ExitStack
-from typing import Any, BinaryIO, Literal, Sequence, overload
+from typing import Any, BinaryIO, Literal, cast, overload
+
+_Command = Sequence[str | os.PathLike[str]] | str
+_Path = str | os.PathLike[str]
+_Stream = BinaryIO | int | None
 
 
 @overload
@@ -54,14 +61,113 @@ def _input_file(
     return file
 
 
+@overload
 def run_captured(
-    args: Sequence[str | os.PathLike[str]] | str,
+    args: _Command,
+    *,
+    capture_output: bool = False,
+    capture_stdout: bool = False,
+    capture_stderr: bool = False,
+    text: Literal[True],
+    cwd: _Path | None = ...,
+    env: Mapping[str, str] | None = ...,
+    timeout: float | None = ...,
+    check: bool = ...,
+    input: str | None = ...,
+    stdin: _Stream = ...,
+    stdout: _Stream = ...,
+    stderr: _Stream = ...,
+    encoding: str | None = ...,
+    errors: str | None = ...,
+    shell: bool = ...,
+) -> subprocess.CompletedProcess[str]: ...
+
+
+@overload
+def run_captured(
+    args: _Command,
+    *,
+    capture_output: bool = False,
+    capture_stdout: bool = False,
+    capture_stderr: bool = False,
+    encoding: str,
+    cwd: _Path | None = ...,
+    env: Mapping[str, str] | None = ...,
+    timeout: float | None = ...,
+    check: bool = ...,
+    input: str | None = ...,
+    stdin: _Stream = ...,
+    stdout: _Stream = ...,
+    stderr: _Stream = ...,
+    text: bool | None = ...,
+    errors: str | None = ...,
+    shell: bool = ...,
+) -> subprocess.CompletedProcess[str]: ...
+
+
+@overload
+def run_captured(
+    args: _Command,
+    *,
+    capture_output: bool = False,
+    capture_stdout: bool = False,
+    capture_stderr: bool = False,
+    errors: str,
+    cwd: _Path | None = ...,
+    env: Mapping[str, str] | None = ...,
+    timeout: float | None = ...,
+    check: bool = ...,
+    input: str | None = ...,
+    stdin: _Stream = ...,
+    stdout: _Stream = ...,
+    stderr: _Stream = ...,
+    text: bool | None = ...,
+    encoding: str | None = ...,
+    shell: bool = ...,
+) -> subprocess.CompletedProcess[str]: ...
+
+
+@overload
+def run_captured(
+    args: _Command,
+    *,
+    capture_output: bool = False,
+    capture_stdout: bool = False,
+    capture_stderr: bool = False,
+    text: Literal[False] | None = None,
+    encoding: None = None,
+    errors: None = None,
+    cwd: _Path | None = ...,
+    env: Mapping[str, str] | None = ...,
+    timeout: float | None = ...,
+    check: bool = ...,
+    input: bytes | None = ...,
+    stdin: _Stream = ...,
+    stdout: _Stream = ...,
+    stderr: _Stream = ...,
+    shell: bool = ...,
+) -> subprocess.CompletedProcess[bytes]: ...
+
+
+@overload
+def run_captured(
+    args: _Command,
     *,
     capture_output: bool = False,
     capture_stdout: bool = False,
     capture_stderr: bool = False,
     **kwargs: Any,
-) -> subprocess.CompletedProcess:
+) -> subprocess.CompletedProcess[Any]: ...
+
+
+def run_captured(
+    args: _Command,
+    *,
+    capture_output: bool = False,
+    capture_stdout: bool = False,
+    capture_stderr: bool = False,
+    **kwargs: Any,
+) -> subprocess.CompletedProcess[Any]:
     """Run with subprocess-compatible results and file-backed capture.
 
     ``capture_stdout`` and ``capture_stderr`` replace explicit PIPE arguments.
@@ -95,8 +201,9 @@ def run_captured(
                 raise ValueError("stdin and input arguments may not both be used")
             kwargs["stdin"] = _input_file(stack, data, encoding, errors)
         try:
-            result: subprocess.CompletedProcess[Any] = subprocess.run(
-                args, check=False, **kwargs
+            result = cast(
+                subprocess.CompletedProcess[Any],
+                subprocess.run(args, check=False, **kwargs),
             )
         except subprocess.TimeoutExpired as error:
             error.output = _read_output(
@@ -134,12 +241,88 @@ def _capture_file(
     return stack.enter_context(tempfile.TemporaryFile())
 
 
+@overload
 def checked_output(
-    args: Sequence[str | os.PathLike[str]] | str, **kwargs: Any
-) -> bytes | str:
+    args: _Command,
+    *,
+    text: Literal[True],
+    cwd: _Path | None = ...,
+    env: Mapping[str, str] | None = ...,
+    timeout: float | None = ...,
+    input: str | None = ...,
+    stdin: _Stream = ...,
+    stderr: _Stream = ...,
+    encoding: str | None = ...,
+    errors: str | None = ...,
+    shell: bool = ...,
+) -> str: ...
+
+
+@overload
+def checked_output(
+    args: _Command,
+    *,
+    encoding: str,
+    cwd: _Path | None = ...,
+    env: Mapping[str, str] | None = ...,
+    timeout: float | None = ...,
+    input: str | None = ...,
+    stdin: _Stream = ...,
+    stderr: _Stream = ...,
+    text: bool | None = ...,
+    errors: str | None = ...,
+    shell: bool = ...,
+) -> str: ...
+
+
+@overload
+def checked_output(
+    args: _Command,
+    *,
+    errors: str,
+    cwd: _Path | None = ...,
+    env: Mapping[str, str] | None = ...,
+    timeout: float | None = ...,
+    input: str | None = ...,
+    stdin: _Stream = ...,
+    stderr: _Stream = ...,
+    text: bool | None = ...,
+    encoding: str | None = ...,
+    shell: bool = ...,
+) -> str: ...
+
+
+@overload
+def checked_output(
+    args: _Command,
+    *,
+    text: Literal[False] | None = None,
+    encoding: None = None,
+    errors: None = None,
+    cwd: _Path | None = ...,
+    env: Mapping[str, str] | None = ...,
+    timeout: float | None = ...,
+    input: bytes | None = ...,
+    stdin: _Stream = ...,
+    stderr: _Stream = ...,
+    shell: bool = ...,
+) -> bytes: ...
+
+
+@overload
+def checked_output(args: _Command, **kwargs: Any) -> bytes | str: ...
+
+
+_UNSET = object()
+
+
+def checked_output(args: _Command, **kwargs: Any) -> bytes | str:
     """Return stdout, raising CalledProcessError on a failed child."""
-    if "input" in kwargs and kwargs["input"] is None:
+    if kwargs.get("input", _UNSET) is None:
         # check_output has historically treated explicit None as empty input,
         # while run(input=None) leaves stdin inherited.
         kwargs["input"] = b""
-    return run_captured(args, capture_stdout=True, check=True, **kwargs).stdout
+    out: bytes | str = run_captured(
+        args, capture_stdout=True, check=True, **kwargs
+    ).stdout
+    return out

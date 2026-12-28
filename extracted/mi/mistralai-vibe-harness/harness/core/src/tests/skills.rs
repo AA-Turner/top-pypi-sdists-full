@@ -102,7 +102,7 @@ fn direct_skill_route_preserves_prompt_catalog_and_restore() {
     let action = &pending["transition"]["next"]["directives"][0]["action"];
     let checkpoint = session.checkpoint().expect("checkpoint captures");
     let encoded = serde_json::to_string(&checkpoint).expect("checkpoint serializes");
-    let decoded = decode_checkpoint(&encoded).expect("checkpoint decodes");
+    let decoded = Checkpoint::load(&encoded).expect("checkpoint decodes");
     let mut restored = HarnessSession::restore(config, decoded, 0).expect("checkpoint restores");
     let command = skill_succeeded(action, "Loaded research instructions.");
     let live = accepted_value(session.apply(input(3, command.clone())));
@@ -202,7 +202,7 @@ fn frozen_skill_checkpoint_restores_and_resumes() {
         env!("CARGO_MANIFEST_DIR"),
         "/tests/fixtures/checkpoints/v1/active-skill-read.json"
     ));
-    let decoded = decode_checkpoint(fixture).expect("frozen V1 checkpoint decodes");
+    let decoded = Checkpoint::load(fixture).expect("frozen V1 checkpoint decodes");
     let mut session = HarnessSession::restore(config_with_skills(), decoded, 0)
         .expect("frozen V1 checkpoint restores");
     let before = inspection_value(&session);
@@ -490,7 +490,7 @@ fn skill_reconfiguration_updates_caches_and_rejects_atomically() {
 }
 
 ///
-/// *Prepare*: Complete configurations contain an invalid name, blank metadata, a relative or non-SKILL path, duplicate names, or duplicate paths across root and plugin skills.
+/// *Prepare*: Complete configurations contain an invalid name, blank metadata, a relative or non-SKILL path, an invalid tool group skill, duplicate names, or duplicate paths across root, plugin and tool group skills.
 /// *Do*: Create a `HarnessSession` from each configuration.
 /// *Assert*: Creation rejects every configuration with the existing skill validation message.
 ///
@@ -505,6 +505,16 @@ fn invalid_skill_definitions_are_rejected_at_session_creation() {
             "description": "Plugin capabilities.",
             "path": "/plugins/plugin",
             "capabilities": {"skills": plugin_skills},
+        }]);
+        serde_json::from_value::<HarnessConfig>(value).expect("config is structurally valid")
+    };
+    let config_with_group_skills = |root_skills: Value, group_skills: Value| {
+        let mut value = serde_json::to_value(config()).expect("base config serializes");
+        value["capabilities"]["skills"] = root_skills;
+        value["capabilities"]["tool_groups"] = json!([{
+            "name": "mail",
+            "tools": [],
+            "skills": group_skills,
         }]);
         serde_json::from_value::<HarnessConfig>(value).expect("config is structurally valid")
     };
@@ -540,6 +550,20 @@ fn invalid_skill_definitions_are_rejected_at_session_creation() {
                 json!([]),
             ),
             "skill path \"/skills/wrong/README.md\" must point to SKILL.md",
+        ),
+        (
+            config_with_group_skills(
+                json!([]),
+                json!([valid("mail-search", "skills/mail-search/SKILL.md")]),
+            ),
+            "skill path \"skills/mail-search/SKILL.md\" must point to SKILL.md",
+        ),
+        (
+            config_with_group_skills(
+                json!([valid("duplicate", "/skills/root/SKILL.md")]),
+                json!([valid("duplicate", "/skills/mail/SKILL.md")]),
+            ),
+            "duplicate skill name \"duplicate\"",
         ),
         (
             config_with(
@@ -637,6 +661,64 @@ fn unknown_direct_skill_is_a_recoverable_tool_result() {
     assert!(failure_text.contains("Connector names and unlisted names in skill instructions"));
     assert!(failure_text.contains("rde-veille"));
     assert!(failure_text.contains("veille-presse-cdc"));
+}
+
+///
+/// *Prepare*: A session with a catalog skill and a skill of a `drive` connector that needs sign-in, so no search result lists it.
+/// *Do*: Call the direct `skill` tool with the exact name of the `drive` skill.
+/// *Assert*: Core refuses it as an unknown skill before Runtime dispatch, and the recoverable result names only the catalog skill.
+///
+#[test]
+fn a_skill_that_no_list_shows_is_not_loadable() {
+    // Prepare
+    let mut value = serde_json::to_value(config()).expect("base config serializes");
+    value["capabilities"]["skills"] = json!([{
+        "name": "review",
+        "description": "Review code.",
+        "path": "/skills/review/SKILL.md",
+    }]);
+    value["capabilities"]["tool_groups"] = json!([{
+        "name": "drive",
+        "description": "Drive files.",
+        "metadata": {"type": "connector", "connector_id": "drive"},
+        "tools": [],
+        "skills": [{
+            "name": "drive-search",
+            "description": "Find files by owner or folder.",
+            "path": "/skills/drive-search/SKILL.md",
+        }],
+    }]);
+    let harness_config =
+        serde_json::from_value::<HarnessConfig>(value).expect("config is structurally valid");
+    let mut session = HarnessSession::create(harness_config).expect("session creates");
+    let started = accepted_value(session.apply(input(
+        1,
+        user_message("turn-unlisted-skill", "find my drive files", "queue"),
+    )));
+    let completion_action_id = dispatched_action_id(&started).to_string();
+
+    // Do
+    let result = accepted_value(session.apply(input(
+        2,
+        single_tool_call_completion(
+            &completion_action_id,
+            "call-unlisted-skill",
+            "skill",
+            json!({"name": "drive-search"}),
+        ),
+    )));
+
+    // Assert
+    assert!(
+        result["transition"]["next"]["directives"]
+            .as_array()
+            .expect("next directives are an array")
+            .iter()
+            .all(|directive| directive["action"]["type"] != "runtime_builtin_tool_call")
+    );
+    let failure_text = appended_tool_result_text(&result, "call-unlisted-skill");
+    assert!(failure_text.contains(r#"Skill \"drive-search\" is not available"#));
+    assert!(failure_text.contains(r#"Available skills: \"review\"."#));
 }
 
 ///

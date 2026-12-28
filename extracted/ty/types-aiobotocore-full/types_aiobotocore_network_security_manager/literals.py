@@ -24,6 +24,8 @@ else:
 
 __all__ = (
     "AdminAccountStatusType",
+    "CoverageStatusType",
+    "DefaultSubnetConnectivityType",
     "EntityStatusFilterType",
     "EntityStatusType",
     "ExistingCustomerWebACLResolutionType",
@@ -32,8 +34,10 @@ __all__ = (
     "ListAggregateResourceSynchronizationStatusesPaginatorName",
     "ListDeploymentSnapshotsPaginatorName",
     "ListDeploymentsPaginatorName",
+    "ListEntityCoveragesPaginatorName",
     "ListPoliciesPaginatorName",
     "ListPolicySnapshotsPaginatorName",
+    "ListProtectedResourceCoveragesPaginatorName",
     "ListResourceAssociationsPaginatorName",
     "ListResourceSynchronizationStatusesPaginatorName",
     "ListRuleSnapshotsPaginatorName",
@@ -53,14 +57,19 @@ __all__ = (
     "ScopeResourceTypeType",
     "ServiceName",
     "ServiceResourceTypeType",
+    "SpecializedScopeTypeType",
+    "SubnetConnectivityType",
     "SynchronizationStatusType",
     "TemplateFirewallTypeType",
+    "TemplateOwnerType",
     "WAFConfigDataTypeType",
     "WAFConflictResolutionOptionsType",
 )
 
 
 AdminAccountStatusType = Literal["OFFBOARDED", "ONBOARDED"]
+CoverageStatusType = Literal["IN_EFFECT", "SUPERSEDED"]
+DefaultSubnetConnectivityType = Literal["bidirectional", "flexible", "outbound-only"]
 EntityStatusFilterType = Literal["ACTIVE", "DISABLED", "DRAFT"]
 EntityStatusType = Literal["ACTIVE", "DISABLED", "DRAFT"]
 ExistingCustomerWebACLResolutionType = Literal["NO_REMEDIATION", "OVERRIDE_ASSOCIATION", "RETROFIT"]
@@ -71,8 +80,10 @@ ListAggregateResourceSynchronizationStatusesPaginatorName = Literal[
 ]
 ListDeploymentSnapshotsPaginatorName = Literal["list_deployment_snapshots"]
 ListDeploymentsPaginatorName = Literal["list_deployments"]
+ListEntityCoveragesPaginatorName = Literal["list_entity_coverages"]
 ListPoliciesPaginatorName = Literal["list_policies"]
 ListPolicySnapshotsPaginatorName = Literal["list_policy_snapshots"]
+ListProtectedResourceCoveragesPaginatorName = Literal["list_protected_resource_coverages"]
 ListResourceAssociationsPaginatorName = Literal["list_resource_associations"]
 ListResourceSynchronizationStatusesPaginatorName = Literal["list_resource_synchronization_statuses"]
 ListRuleSnapshotsPaginatorName = Literal["list_rule_snapshots"]
@@ -81,30 +92,36 @@ ListScopeSnapshotsPaginatorName = Literal["list_scope_snapshots"]
 ListScopesPaginatorName = Literal["list_scopes"]
 ListTemplateSnapshotsPaginatorName = Literal["list_template_snapshots"]
 ListTemplatesPaginatorName = Literal["list_templates"]
-PolicyFirewallTypeType = Literal["SHIELD_ADVANCED", "WAF"]
+PolicyFirewallTypeType = Literal["IGW_FIREWALL", "SHIELD_ADVANCED", "WAF"]
 ResourceTypeType = Literal[
     "AWS::ApiGateway::Stage",
     "AWS::CloudFront::Distribution",
     "AWS::EC2::EIP",
+    "AWS::EC2::VPC",
     "AWS::ElasticLoadBalancing::LoadBalancer",
     "AWS::ElasticLoadBalancingV2::LoadBalancer::application",
     "AWS::Shield::Protection",
     "AWS::ShieldRegional::Protection",
     "AWS::WAFv2::WebACL",
 ]
-RuleFirewallTypeType = Literal["WAF"]
+RuleFirewallTypeType = Literal["IGW_FIREWALL", "WAF"]
 RuleTypeType = Literal["CONFIGURATION", "INSPECTION"]
 SchemeType = Literal["internal", "internet-facing"]
 ScopeResourceTypeType = Literal[
     "AWS::ApiGateway::Stage",
     "AWS::CloudFront::Distribution",
     "AWS::EC2::EIP",
+    "AWS::EC2::Subnet",
+    "AWS::EC2::VPC",
     "AWS::ElasticLoadBalancing::LoadBalancer",
     "AWS::ElasticLoadBalancingV2::LoadBalancer::application",
 ]
 ServiceResourceTypeType = Literal["Deployment", "Policy", "Rule", "Scope", "Template"]
+SpecializedScopeTypeType = Literal["IGW_FIREWALL_SUBNET_CONNECTIVITY_OVERRIDE"]
+SubnetConnectivityType = Literal["bidirectional", "exclude", "flexible", "outbound-only"]
 SynchronizationStatusType = Literal["IN_SYNC", "NOT_APPLICABLE", "OUT_OF_SYNC"]
-TemplateFirewallTypeType = Literal["WAF"]
+TemplateFirewallTypeType = Literal["IGW_FIREWALL", "WAF"]
+TemplateOwnerType = Literal["AWS", "CUSTOMER"]
 WAFConfigDataTypeType = Literal[
     "AssociationConfig",
     "CaptchaConfig",
@@ -120,22 +137,28 @@ WAFConfigDataTypeType = Literal[
 WAFConflictResolutionOptionsType = Literal["MERGE_WHERE_APPLICABLE"]
 NetworkSecurityManagerCustomerAPIServiceName = Literal["network-security-manager"]
 ServiceName = Literal[
+    "abuse-signal",
     "accessanalyzer",
     "account",
     "account-access",
+    "account-access-runtime",
     "acm",
     "acm-pca",
+    "agent-discovery",
     "agent-registry",
     "agent-registry-control",
     "aiops",
     "amp",
     "amplify",
     "amplifybackend",
+    "amplifygen3",
     "amplifyuibuilder",
     "apigateway",
     "apigatewaymanagementapi",
     "apigatewayv2",
+    "apiportal",
     "appconfig",
+    "appconfigcloudextension",
     "appconfigdata",
     "appfabric",
     "appflow",
@@ -145,18 +168,21 @@ ServiceName = Literal[
     "application-signals",
     "applicationcostprofiler",
     "appmesh",
+    "appmonetization",
     "apprunner",
     "appstream",
     "appsync",
     "arc-region-switch",
     "arc-zonal-shift",
     "artifact",
+    "assurance",
     "athena",
     "auditmanager",
     "autoscaling",
     "autoscaling-plans",
     "b2bi",
     "backup",
+    "backup-external",
     "backup-gateway",
     "backupsearch",
     "batch",
@@ -189,6 +215,7 @@ ServiceName = Literal[
     "cloud9",
     "cloudcontrol",
     "clouddirectory",
+    "cloudextensions",
     "cloudformation",
     "cloudfront",
     "cloudfront-keyvaluestore",
@@ -227,9 +254,14 @@ ServiceName = Literal[
     "connectcases",
     "connecthealth",
     "connectparticipant",
+    "connectscheduling",
+    "context",
+    "continuum",
     "controlcatalog",
     "controltower",
     "cost-optimization-hub",
+    "credentialbroker",
+    "credentialbroker-control",
     "cur",
     "customer-profiles",
     "databrew",
@@ -267,6 +299,7 @@ ServiceName = Literal[
     "elasticache",
     "elasticbeanstalk",
     "elb",
+    "elb-proxy",
     "elbv2",
     "elementalinference",
     "emr",
@@ -410,17 +443,21 @@ ServiceName = Literal[
     "odb",
     "omics",
     "opensearch",
+    "opensearchmemory",
     "opensearchserverless",
     "organizations",
     "osis",
     "outposts",
     "partnercentral-account",
+    "partnercentral-analytics",
     "partnercentral-benefits",
     "partnercentral-channel",
+    "partnercentral-marketing",
     "partnercentral-revenue-measurement",
     "partnercentral-selling",
     "payment-cryptography",
     "payment-cryptography-data",
+    "payments",
     "pca-connector-ad",
     "pca-connector-scep",
     "pcs",
@@ -476,7 +513,9 @@ ServiceName = Literal[
     "sagemaker-a2i-runtime",
     "sagemaker-edge",
     "sagemaker-featurestore-runtime",
+    "sagemaker-gateway-runtime",
     "sagemaker-geospatial",
+    "sagemaker-inference-router-runtime",
     "sagemaker-metrics",
     "sagemaker-runtime",
     "sagemakerjobruntime",
@@ -516,6 +555,7 @@ ServiceName = Literal[
     "sso",
     "sso-admin",
     "sso-oidc",
+    "startups",
     "stepfunctions",
     "storagegateway",
     "sts",
@@ -562,8 +602,10 @@ PaginatorName = Literal[
     "list_aggregate_resource_synchronization_statuses",
     "list_deployment_snapshots",
     "list_deployments",
+    "list_entity_coverages",
     "list_policies",
     "list_policy_snapshots",
+    "list_protected_resource_coverages",
     "list_resource_associations",
     "list_resource_synchronization_statuses",
     "list_rule_snapshots",

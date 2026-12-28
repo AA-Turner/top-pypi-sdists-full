@@ -163,13 +163,6 @@ def prefill_split_demand(
     )
 
 
-#: Partial slabs a verify launch takes beyond its split count: a layer with a
-#: learnable sink folds it at the combine as one more split
-#: (``turbo_attn_int8_paged_varlen``). Budgeted for every shape, since the
-#: reservation is made before any layer says whether it carries one.
-SINK_SLABS = 1
-
-
 def verify_split_demand(
     *,
     max_num_seqs: int,
@@ -201,7 +194,7 @@ def verify_split_demand(
         if n <= 1:
             return SplitDemand(0, hq, d, f"TKV_MTP_PREFILL_SPLIT={flag}: never splits")
         return SplitDemand(
-            (n + SINK_SLABS) * seqs * bm,
+            n * seqs * bm,
             hq,
             d,
             f"TKV_MTP_PREFILL_SPLIT={flag} pins every verify",
@@ -222,8 +215,8 @@ def verify_split_demand(
             sliding_window=int(sliding_window),
         )
         n = min(max(ladder, closed), MTP_PREFILL_SPLITS_MAX)
-        if n > 1 and (n + SINK_SLABS) * b * bm > rows:
-            rows = (n + SINK_SLABS) * b * bm
+        if n > 1 and n * b * bm > rows:
+            rows = n * b * bm
             witness = {"num_splits": n, "num_seqs": b, "block_m": bm}
     why = (
         "window-clamped closed form (a windowed shape is never swept)"

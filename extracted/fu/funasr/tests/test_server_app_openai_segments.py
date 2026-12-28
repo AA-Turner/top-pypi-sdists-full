@@ -723,6 +723,141 @@ def test_vllm_text_keeps_word_boundaries_between_vad_segments(monkeypatch, texts
     assert transcribe_nano(app) == {"text": expected}
 
 
+WEBM = b"\x1a\x45\xdf\xa3" + bytes(64)
+M4A = b"\x00\x00\x00\x1cftypM4A " + bytes(64)
+
+
+class ContainerUpload:
+    """An upload that libsndfile rejects."""
+
+    filename = "recording"
+
+    def __init__(self, content):
+        self.content = content
+
+    async def read(self):
+        return self.content
+
+
+def install_dummy_ffmpeg(monkeypatch, module, samples=32000):
+    """Record each FFmpeg input as (format, content, path)."""
+    decoded = []
+
+    def run(cmd, **kwargs):
+        path = Path(cmd[cmd.index("-i") + 1])
+        decoded.append((cmd[cmd.index("-f") + 1], path.read_bytes(), path))
+        return types.SimpleNamespace(stdout=bytes(2 * samples))
+
+    monkeypatch.setattr(module.subprocess, "run", run)
+    return decoded
+
+
+@pytest.mark.parametrize("content, input_format", [(WEBM, "matroska"), (M4A, "mov")])
+@pytest.mark.parametrize("path", ["/v1/audio/transcriptions", "/asr"])
+def test_vllm_endpoints_decode_m4a_and_webm(monkeypatch, path, content, input_format):
+    module = load_server_app(monkeypatch)
+    install_dummy_funasr(monkeypatch)
+    install_dummy_vllm(monkeypatch)
+    decoded = install_dummy_ffmpeg(monkeypatch, module)
+    app = module.create_app(device="cuda", preload_model="fun-asr-nano", hub="ms")
+    options = {"language": None, "spk": False}
+    if path == "/asr":
+        options["hotwords"] = ""
+    else:
+        options.update(model="fun-asr-nano", response_format="verbose_json")
+
+    result = asyncio.run(app.routes[("POST", path)](file=ContainerUpload(content), **options))
+
+    assert result["text"] == "transcript"
+    assert result["duration"] == 2.0
+    assert [item[:2] for item in decoded] == [(input_format, content)]
+    assert not decoded[0][2].exists()
+
+
+def test_fallback_times_and_diarizes_webm_with_one_decode(monkeypatch):
+    module = load_server_app(monkeypatch)
+    install_dummy_funasr(monkeypatch)
+    decoded = install_dummy_ffmpeg(monkeypatch, module)
+    diarized = []
+    monkeypatch.setattr(
+        module,
+        "attach_speaker_labels",
+        lambda audio, sr, segments, *args: diarized.append((len(audio), sr, segments[0]["end"])),
+    )
+    app = module.create_app(device="cpu", preload_model="sensevoice")
+
+    result = asyncio.run(
+        app.routes[("POST", "/v1/audio/transcriptions")](
+            file=ContainerUpload(WEBM),
+            model="sensevoice",
+            language=None,
+            response_format="verbose_json",
+            spk=True,
+        )
+    )
+
+    assert result["duration"] == 2.0
+    assert [(s["start"], s["end"]) for s in result["segments"]] == [(0.0, 2.0)]
+    assert diarized == [(32000, 16000, 2.0)]
+    assert [item[0] for item in decoded] == ["matroska"]
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        b"#EXTM3U\n#EXTINF:1,\naudio.wav\n",
+        b"ffconcat version 1.0\nfile audio.wav\n",
+        bytes.fromhex("3026b2758e66cf11a6d900aa0062ce6c") + bytes(64),  # WMA
+        b"\x9d\x01\xc3\x7e" * 16,
+        b"xftyp" + bytes(64),
+        b"ftyp",
+        b"",
+    ],
+    ids=["m3u8", "ffconcat", "wma", "blob", "shifted-ftyp", "short", "empty"],
+)
+@pytest.mark.parametrize("as_path", [False, True])
+def test_read_audio_keeps_libsndfile_error_for_other_formats(
+    monkeypatch, tmp_path, content, as_path
+):
+    module = load_server_app(monkeypatch)
+    decoded = install_dummy_ffmpeg(monkeypatch, module)
+    source = content
+    if as_path:
+        source = tmp_path / "upload.m4a"
+        source.write_bytes(content)
+
+    with pytest.raises(module.sf.LibsndfileError):
+        module.read_audio(source)
+
+    assert decoded == []
+
+
+def test_read_audio_removes_temporary_file_when_write_fails(monkeypatch, tmp_path):
+    module = load_server_app(monkeypatch)
+    decoded = install_dummy_ffmpeg(monkeypatch, module)
+
+    class FullDisk:
+        name = str(tmp_path / "upload")
+
+        def __enter__(self):
+            Path(self.name).touch()
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def write(self, data):
+            raise OSError("No space left on device")
+
+    monkeypatch.setattr(module.tempfile, "NamedTemporaryFile", lambda **kwargs: FullDisk())
+
+    with pytest.raises(OSError, match="No space left"):
+        module.read_audio(WEBM)
+
+    assert list(tmp_path.iterdir()) == []
+    assert decoded == []
+
+
 def test_asr_endpoint_forwards_hotwords_to_fun_asr_nano_fallback(monkeypatch):
     module = load_server_app(monkeypatch)
     DummyAutoModel = install_dummy_funasr(monkeypatch)
@@ -799,3 +934,49 @@ def test_custom_model_path_fallback_uses_empty_config_and_requested_hub(monkeypa
     assert DummyAutoModel.instances[0]["model"] == "org/custom-sensevoice"
     assert DummyAutoModel.instances[0]["hub"] == "hf"
     assert app.state.fallback_models["custom"] is not None
+
+
+def test_mlt_preload_routes_both_endpoints_without_loading_nano(monkeypatch):
+    module = load_server_app(monkeypatch)
+    monkeypatch.setattr(module, "Form", lambda default=None: default)
+    monkeypatch.setattr(module.sf, "info", lambda _: types.SimpleNamespace(duration=2.0))
+    import funasr._mlt  # Load before replacing the package with the model stub.
+
+    models = install_dummy_funasr(monkeypatch, generated_result={
+        "text": "نعم، شكراً.", "sentence_info": [
+            {"start": 120, "end": 1540, "text": "نعم، شكراً."}
+        ],
+    })
+    app = module.create_app(device="cpu", preload_model="fun-asr-mlt-nano", hub="hf")
+    transcribe = app.routes[("POST", "/v1/audio/transcriptions")]
+    for options in ({}, {"model": "whisper-1"}, {"model": "fun-asr-mlt-nano"}):
+        result = asyncio.run(transcribe(file=DummyUpload(), language="ar",
+                                        response_format="verbose_json", **options))
+        assert result["language"] == "ar"
+        assert result["segments"][0]["start"] == 0.12
+        assert result["text"] == "نعم، شكراً."
+        assert models.generate_calls[-1]["language"] == "阿拉伯语"
+    asr = app.routes[("POST", "/asr")]
+    asyncio.run(asr(file=DummyUpload(), language="auto", hotwords="App, Test"))
+    assert models.generate_calls[-1].get("language") is None
+    assert models.generate_calls[-1]["hotwords"] == ["App", "Test"]
+    assert all(call["sentence_timestamp"] == "vad" for call in models.generate_calls)
+    assert len(models.instances) == 1
+    config = models.instances[0]
+    assert config["model"] == "FunAudioLLM/Fun-ASR-MLT-Nano-2512"
+    assert config["vad_model"] == "fsmn-vad" and "punc_model" not in config
+    assert config["hub"] == "hf"
+
+
+def test_mlt_lazy_route_rejects_unknown_language_before_load(monkeypatch):
+    module = load_server_app(monkeypatch)
+    import funasr._mlt
+
+    models = install_dummy_funasr(monkeypatch)
+    app = module.create_app(device="cpu", preload_model="sensevoice")
+    transcribe = app.routes[("POST", "/v1/audio/transcriptions")]
+    with pytest.raises(module.HTTPException, match="Unsupported language") as error:
+        asyncio.run(transcribe(file=DummyUpload(), model="fun-asr-mlt-nano", language="ru"))
+    assert error.value.args[0] == 400
+    assert len(models.instances) == 1
+    assert not models.generate_calls

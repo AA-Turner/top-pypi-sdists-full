@@ -697,6 +697,13 @@ class PoolConfig(betterproto.Message):
      provider may take back at any time, "any" for whichever costs less.
     """
 
+    max_hourly_cost_micros: int = betterproto.int64_field(18)
+    """
+    The most a machine may cost an hour, as the tenant was shown it
+     (PoolOffer.max_hourly_cost_micros). A launch buys nothing that costs
+     more. Zero leaves it to what the offer sells for when it is bought.
+    """
+
 
 @dataclass(eq=False, repr=False)
 class PoolOffer(betterproto.Message):
@@ -725,6 +732,14 @@ class PoolOffer(betterproto.Message):
      time.
     """
 
+    max_hourly_cost_micros: int = betterproto.int64_field(21)
+    """
+    The most a machine reserved from the offer is billed an hour. A spot
+     machine whose price moves with its market is billed the market price,
+     which hourly_cost_micros is now, up to this. Any other is billed
+     hourly_cost_micros, and this is the same.
+    """
+
 
 @dataclass(eq=False, repr=False)
 class ProviderInstance(betterproto.Message):
@@ -750,6 +765,30 @@ class ProviderInstance(betterproto.Message):
     memory_mb: int = betterproto.int64_field(20)
     storage_mb: int = betterproto.int64_field(21)
     spot: bool = betterproto.bool_field(22)
+    max_hourly_cost_micros: int = betterproto.int64_field(23)
+    """
+    The most the machine is billed an hour: hourly_cost_micros follows the
+     market price of a spot machine up to it.
+    """
+
+    replaces: str = betterproto.string_field(24)
+    """
+    The machine ID of the reservation this one replaces, and of the one
+     that replaces it.
+    """
+
+    replaced_by: str = betterproto.string_field(25)
+    replacement_pending: bool = betterproto.bool_field(26)
+    """
+    The machine is to be replaced once the same hardware is in stock under
+     its price limit, which is looked for every minute until its term ends.
+    """
+
+    awaiting_capacity: bool = betterproto.bool_field(27)
+    """
+    The provider has not given the machine yet, as with a spot machine
+     whose bid has not won. It is not billed until it has.
+    """
 
 
 @dataclass(eq=False, repr=False)
@@ -1116,6 +1155,7 @@ class AgentTelemetryConfig(betterproto.Message):
     stream_prefix: str = betterproto.string_field(2)
     logs: "AgentTelemetrySinkConfig" = betterproto.message_field(3)
     events: "AgentTelemetrySinkConfig" = betterproto.message_field(4)
+    compress_stub_cache_records: bool = betterproto.bool_field(5)
 
 
 @dataclass(eq=False, repr=False)
@@ -1819,6 +1859,19 @@ class AgentPoolCacheConfig(betterproto.Message):
 
 
 @dataclass(eq=False, repr=False)
+class AgentPoolPeriodicSnapshotsConfig(betterproto.Message):
+    """
+    The pool's periodicSnapshots settings. An interval is written as it is in
+     the config file, such as "10m", and is empty when the pool sets none.
+    """
+
+    enabled: bool = betterproto.bool_field(1)
+    default_interval: str = betterproto.string_field(2)
+    min_interval: str = betterproto.string_field(3)
+    allow_synchronous: bool = betterproto.bool_field(4)
+
+
+@dataclass(eq=False, repr=False)
 class AgentPoolRuntimeConfig(betterproto.Message):
     network_preallocation: bool = betterproto.bool_field(1)
     criu_enabled: bool = betterproto.bool_field(2)
@@ -1830,6 +1883,9 @@ class AgentPoolRuntimeConfig(betterproto.Message):
     cache: "AgentPoolCacheConfig" = betterproto.message_field(8)
     config_group: str = betterproto.string_field(9)
     gpu_virtualized: bool = betterproto.bool_field(10)
+    periodic_snapshots: "AgentPoolPeriodicSnapshotsConfig" = betterproto.message_field(
+        11
+    )
 
 
 @dataclass(eq=False, repr=False)

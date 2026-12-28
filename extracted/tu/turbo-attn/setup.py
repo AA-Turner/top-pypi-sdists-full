@@ -94,6 +94,21 @@ class _BuildPyWithStores(build_py):
         for store in sorted(source.glob("*.json")):
             if _is_public_wheel_store(store.name):
                 self.copy_file(str(store), str(target / store.name))
+        # Ship standalone C ABI header (include/tkv.h) and built libtkv.so / _tkv_capi*.so when present.
+        tkv_h = pathlib.Path("include/tkv.h")
+        if tkv_h.is_file():
+            inc_dst = pathlib.Path(self.build_lib) / "tkv" / "_c_api" / "include"
+            inc_dst.mkdir(parents=True, exist_ok=True)
+            self.copy_file(str(tkv_h), str(inc_dst / "tkv.h"))
+        for lib_src_dir in (pathlib.Path("tkv/_c_api/lib"), pathlib.Path("c_api/build")):
+            if lib_src_dir.is_dir():
+                lib_dst = pathlib.Path(self.build_lib) / "tkv" / "_c_api" / "lib"
+                lib_dst.mkdir(parents=True, exist_ok=True)
+                for pat in ("libtkv.so", "_tkv_capi*.so", "*.fatbin"):
+                    for artifact in sorted(lib_src_dir.glob(pat)):
+                        dst_file = lib_dst / artifact.name
+                        if not dst_file.exists():
+                            self.copy_file(str(artifact), str(dst_file))
         _write_change_manifest(
             pathlib.Path(self.build_lib) / "tkv", self.distribution.get_version()
         )

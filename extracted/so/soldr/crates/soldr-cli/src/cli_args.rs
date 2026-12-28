@@ -1,9 +1,5 @@
-//! clap derives for the `soldr` binary (top-level `Cli` + every
-//! subcommand enum / args struct). Extracted from `main.rs` to keep
-//! that file under the soldr-wide 1 000-LOC source budget enforced by
-//! `ci/hooks/loc_guard.py` (warn >1K, block >1.5K). The split is
-//! purely organisational — `main.rs` re-imports each type with
-//! `use cli_args::*` so the dispatch path is unchanged.
+//! clap derives for the `soldr` binary (top-level `Cli` and subcommand
+//! argument structs).
 
 use crate::broker_cmd::BrokerSubcommand;
 use crate::{optimize, save_load};
@@ -81,6 +77,7 @@ help                   Print this message or the help of the given subcommand\n\
     help_template = "{about-with-newline}\n{usage-heading} {usage}\n\n{before-help}Options:\n{options}{after-help}",
     max_term_width = 80
 )]
+#[expect(clippy::struct_excessive_bools, reason = "baseline, soldr#5136")]
 pub(crate) struct Cli {
     #[arg(
         long,
@@ -347,6 +344,8 @@ pub(crate) enum Commands {
     },
     /// Register this Soldr installation with Forge CI.
     Pair,
+    /// Open the desktop quick-launch panel or full dashboard
+    Ui(crate::ui_cmd::UiArgs),
     /// Build the workspace via soldr's blessed cross-compile path
     ///
     /// `soldr build --target X` is the **blessed-default surface** for
@@ -499,15 +498,15 @@ pub(crate) enum Commands {
     /// Execute Soldr's frozen validation DAG (`ci-test` alias, soldr#4811)
     ///
     /// `soldr test` (formerly `soldr ci-test`) freezes the compiler domains and
-    /// schedules fmt, policy checks, clippy, Dylint, nextest, doctests, and
-    /// dependency policy stages. Supports `-p`, `-E`, and `-- <nextest args>`
+    /// schedules fmt, policy checks, clippy, Dylint, nextest, and dependency
+    /// policy stages. Supports `-p`, `-E`, and `-- <nextest args>`
     /// filtering plus `[soldr.test] skip_unchanged = true` fingerprinting.
     #[command(alias = "ci-test")]
     Test {
         /// `--explain-plan [--format human|json]`, `--target`, `--no-run`,
-        /// scope/filter flags (`-p`/`--package`, `-E`/`--filter-expr`,
-        /// `--features`, `--all-features`, `--no-default-features`,
-        /// `-- <nextest args>`).
+        /// `--skip-attested-lint`, scope/filter flags (`-p`/`--package`,
+        /// `-E`/`--filter-expr`, `--features`, `--all-features`,
+        /// `--no-default-features`, `-- <nextest args>`).
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
@@ -526,6 +525,11 @@ pub(crate) enum Commands {
     ///
     /// Example: `soldr exec cargo-dylint dylint --all`
     Exec {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true, required = true)]
+        args: Vec<String>,
+    },
+    #[command(hide = true)]
+    TestCapacityRunner {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true, required = true)]
         args: Vec<String>,
     },
@@ -864,22 +868,21 @@ pub(crate) enum Commands {
         #[command(subcommand)]
         command: DaemonSubcommand,
     },
-    /// Manage the v2 broker (soldr#2361 Phase 2; the front door spawns this
-    /// unconditionally — soldr#2388)
+    /// Manage the v2 broker
     Broker {
         #[command(subcommand)]
         command: BrokerSubcommand,
     },
-    /// Start a zccache session and print its id
+    /// Start a build cache session and print its id
     ///
     /// Idempotent: when `ZCCACHE_SESSION_ID` is already set in the
     /// environment (and `--id` is not), emits the existing session
-    /// metadata without contacting the daemon. Otherwise boots the
-    /// daemon if necessary and runs `zccache session-start`.
+    /// metadata without contacting the daemon. Otherwise mints a local
+    /// session id and captures a baseline from `soldr-daemon`'s embedded
+    /// zccache service.
     #[command(name = "session-start")]
     SessionStart {
-        /// Explicit session id. Without this flag soldr lets zccache
-        /// assign one.
+        /// Explicit session id. Without this flag soldr mints a local id.
         #[arg(long, value_name = "UUID")]
         id: Option<String>,
         /// Override the session log path. Defaults to the soldr-managed
@@ -946,6 +949,14 @@ pub(crate) enum Commands {
     Dumps {
         #[command(subcommand)]
         command: crate::cook_watchdog_dump::DumpsSubcommand,
+    },
+    /// Print the soldr <-> host contract (gh-runner checks it before it pins
+    /// or images this soldr; see `contracts/soldr-host-contract.v1.json`).
+    #[command(hide = true)]
+    HostContract {
+        /// Print only the checked-in contract document (no build pins).
+        #[arg(long)]
+        file: bool,
     },
     /// Show version
     #[command(hide = true)]

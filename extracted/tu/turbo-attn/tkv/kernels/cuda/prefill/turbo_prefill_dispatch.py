@@ -5,6 +5,7 @@
 import hashlib
 import logging
 import math
+import threading
 import time
 
 try:
@@ -81,6 +82,7 @@ logger = logging.getLogger(__name__)
 # :func:`tkv.runtime.attend.prewarm.prewarm_prefill_kernels`, and a
 # post-warmup miss is a coverage bug, not an unbounded-shape residual.
 _kernel_cache: dict = {}
+_CACHE_LOCK = threading.RLock()
 
 
 def _S_kv_for_log(loader, max_seqlen_k, is_paged) -> object:
@@ -949,12 +951,14 @@ def _device_smem_budget(device: torch.device) -> int:
         if target is not None:
             return max(_SMEM_BUDGET_FLOOR, target.smem_optin)
     idx = device.index if device.index is not None else torch.cuda.current_device()
-    budget = _SMEM_BUDGET_CACHE.get(idx)
+    with _CACHE_LOCK:
+        budget = _SMEM_BUDGET_CACHE.get(idx)
     if budget is None:
         props = torch.cuda.get_device_properties(idx)
         optin = int(getattr(props, "shared_memory_per_block_optin", 0) or 0)
         budget = max(_SMEM_BUDGET_FLOOR, optin)
-        _SMEM_BUDGET_CACHE[idx] = budget
+        with _CACHE_LOCK:
+            _SMEM_BUDGET_CACHE[idx] = budget
     return budget
 
 
@@ -2201,7 +2205,9 @@ def turbo_prefill(
     if _timing:
         _t0 = _timing_lap("views", _t0)
 
-    if cache_key not in _kernel_cache:
+    with _CACHE_LOCK:
+        compiled = _kernel_cache.get(cache_key)
+    if compiled is None:
         # Cache MISS ⇒ a ``cute.compile`` is about to run. Time and name
         # it: post-boot this is a live request stalling on a seconds-scale
         # CuTeDSL build, and the key printed here is exactly what a boot
@@ -2216,19 +2222,22 @@ def turbo_prefill(
         # tkv.kernels.cute_aot); that is not a compile, so the seal allows it.
         _aot_key, _aot_hit = _cute_aot_lookup(cache_key, loader)
         if _aot_hit is not None:
-            _kernel_cache[cache_key] = _aot_hit
+            with _CACHE_LOCK:
+                _kernel_cache[cache_key] = _aot_hit
+                n_cached = len(_kernel_cache)
+            compiled = _aot_hit
             logger.info(
                 "tkv prefill kernel AOT LOAD took %.3f s — loader=%s aot=%s (cache now holds %d kernels)",
                 time.perf_counter() - _compile_t0,
                 loader.kind,
                 _aot_key[:12],
-                len(_kernel_cache),
+                n_cached,
             )
-    if cache_key not in _kernel_cache:
+    if compiled is None:
         if _KERNEL_CACHE_SEALED:
             _refuse_compile_after_seal(cache_key, loader.kind)
         _compile_t0 = time.perf_counter()
-        _kernel_cache[cache_key] = fmt.compile(
+        compiled = fmt.compile(
             loader,
             prepared,
             dict(
@@ -2272,6 +2281,9 @@ def turbo_prefill(
                 token_sink=token_sink,
             ),
         )
+        with _CACHE_LOCK:
+            _kernel_cache[cache_key] = compiled
+            n_cached = len(_kernel_cache)
         # The full 30-axis key is the cache identity, not a log line: its repr
         # is ~600 chars of nested tuples. Log a stable 12-hex tag (the shapes
         # beside it already name the kernel); the full key goes to debug for
@@ -2292,15 +2304,14 @@ def turbo_prefill(
             _S_kv_for_log(loader, max_seqlen_k, is_paged),
             (int(cu_seqlens_q.shape[0]) - 1) if is_varlen else q.shape[0],
             _key_tag,
-            len(_kernel_cache),
+            n_cached,
         )
         if _aot_key is not None:
             from tkv.kernels import cute_aot
 
-            cute_aot.publish(_aot_key, _kernel_cache[cache_key])
+            cute_aot.publish(_aot_key, compiled)
         if _timing:
             _t0 = _timing_lap("compile", _t0)
-    compiled = _kernel_cache[cache_key]
     if _offline is not None:
         return out
     if _timing:

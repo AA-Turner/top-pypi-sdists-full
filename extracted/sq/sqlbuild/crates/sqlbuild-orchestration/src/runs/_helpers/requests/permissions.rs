@@ -20,8 +20,7 @@ use dagnet_auth::credentials::models::AuditContext;
 use dagnet_server::api::models::DefaultRole;
 use dagnet_server::runs::models::RunKind;
 use dagnet_store::store::errors::ControlError;
-use dagnet_store::store::main::query::query;
-use dagnet_store::store::models::{ControlTransaction, Parameter};
+use dagnet_store::store::models::ControlTransaction;
 
 /// Settings that override incremental windows; any of them rewrites history.
 const CURSOR_SETTINGS: [&str; 6] = [
@@ -218,33 +217,6 @@ pub(in crate::runs) fn rewrites_history(request: &RunRequest, executions: &[RunR
     false
 }
 
-/// A person's authority to cancel run `run_id`, which also covers confirming its statements stopped; a missing run still needs run.cancel somewhere before it reads as missing.
-pub(crate) async fn authorize_run_cancel(
-    transaction: ControlTransaction,
-    credentials: (&AuditContext, Uuid),
-    run_id: Uuid,
-) -> Result<(ControlTransaction, AuditContext), ControlError> {
-    let (transaction, rows) = query(
-        transaction,
-        "SELECT request_json FROM {prefix}runs WHERE run_id=$1",
-        vec![Parameter::Id(run_id)],
-    )
-    .await?;
-    let Some(row) = rows.into_iter().next() else {
-        authorize_person(
-            transaction,
-            credentials,
-            &PermissionScope::action(Action::RunCancel, None),
-            DefaultRole::None,
-        )
-        .await?;
-        return Err(ControlError::Invalid("run does not exist".into()));
-    };
-    let frozen: RunRequest = serde_json::from_value(row["request_json"].clone())
-        .map_err(|error| ControlError::Invalid(error.to_string()))?;
-    authorize_execution(transaction, credentials, (&frozen, Action::RunCancel)).await
-}
-
 /// Check the batch together. Only the first refused execution needs to record a denial audit.
 pub(crate) async fn authorize_executions(
     mut transaction: ControlTransaction,
@@ -272,12 +244,4 @@ pub(crate) async fn authorize_executions(
         }
     }
     Ok(transaction)
-}
-
-/// The permission a person needs to take `action` on a run.
-pub(crate) fn run_action(action: dagnet_server::runs::models::RunAction) -> Action {
-    match action {
-        dagnet_server::runs::models::RunAction::Rerun => Action::RunRerun,
-        dagnet_server::runs::models::RunAction::Cancel => Action::RunCancel,
-    }
 }

@@ -246,7 +246,7 @@ namespace naja { namespace verilog {
   {
     switch (this->kind ())
     {
-      case symbol_kind::S_71_signed_opt: // signed.opt
+      case symbol_kind::S_75_signed_opt: // signed.opt
         value.copy< bool > (YY_MOVE (that.value));
         break;
 
@@ -268,9 +268,9 @@ namespace naja { namespace verilog {
 
       case symbol_kind::S_primary: // primary
       case symbol_kind::S_expression: // expression
-      case symbol_kind::S_82_expression_opt: // expression.opt
+      case symbol_kind::S_86_expression_opt: // expression.opt
       case symbol_kind::S_mintypmax_expression: // mintypmax_expression
-      case symbol_kind::S_96_mintypmax_expression_opt: // mintypmax_expression.opt
+      case symbol_kind::S_100_mintypmax_expression_opt: // mintypmax_expression.opt
         value.copy< naja::verilog::Expression > (YY_MOVE (that.value));
         break;
 
@@ -287,7 +287,7 @@ namespace naja { namespace verilog {
       case symbol_kind::S_module_instance: // module_instance
       case symbol_kind::S_parameter_identifier: // parameter_identifier
       case symbol_kind::S_module_identifier: // module_identifier
-      case symbol_kind::S_120_name_of_gate_instance_opt: // name_of_gate_instance.opt
+      case symbol_kind::S_124_name_of_gate_instance_opt: // name_of_gate_instance.opt
         value.copy< naja::verilog::Identifier > (YY_MOVE (that.value));
         break;
 
@@ -318,8 +318,8 @@ namespace naja { namespace verilog {
         break;
 
       case symbol_kind::S_range: // range
-      case symbol_kind::S_52_range_opt: // range.opt
-      case symbol_kind::S_78_constant_range_expression_opt: // constant_range_expression.opt
+      case symbol_kind::S_53_range_opt: // range.opt
+      case symbol_kind::S_82_constant_range_expression_opt: // constant_range_expression.opt
         value.copy< naja::verilog::Range > (YY_MOVE (that.value));
         break;
 
@@ -370,7 +370,7 @@ namespace naja { namespace verilog {
     super_type::move (s);
     switch (this->kind ())
     {
-      case symbol_kind::S_71_signed_opt: // signed.opt
+      case symbol_kind::S_75_signed_opt: // signed.opt
         value.move< bool > (YY_MOVE (s.value));
         break;
 
@@ -392,9 +392,9 @@ namespace naja { namespace verilog {
 
       case symbol_kind::S_primary: // primary
       case symbol_kind::S_expression: // expression
-      case symbol_kind::S_82_expression_opt: // expression.opt
+      case symbol_kind::S_86_expression_opt: // expression.opt
       case symbol_kind::S_mintypmax_expression: // mintypmax_expression
-      case symbol_kind::S_96_mintypmax_expression_opt: // mintypmax_expression.opt
+      case symbol_kind::S_100_mintypmax_expression_opt: // mintypmax_expression.opt
         value.move< naja::verilog::Expression > (YY_MOVE (s.value));
         break;
 
@@ -411,7 +411,7 @@ namespace naja { namespace verilog {
       case symbol_kind::S_module_instance: // module_instance
       case symbol_kind::S_parameter_identifier: // parameter_identifier
       case symbol_kind::S_module_identifier: // module_identifier
-      case symbol_kind::S_120_name_of_gate_instance_opt: // name_of_gate_instance.opt
+      case symbol_kind::S_124_name_of_gate_instance_opt: // name_of_gate_instance.opt
         value.move< naja::verilog::Identifier > (YY_MOVE (s.value));
         break;
 
@@ -442,8 +442,8 @@ namespace naja { namespace verilog {
         break;
 
       case symbol_kind::S_range: // range
-      case symbol_kind::S_52_range_opt: // range.opt
-      case symbol_kind::S_78_constant_range_expression_opt: // constant_range_expression.opt
+      case symbol_kind::S_53_range_opt: // range.opt
+      case symbol_kind::S_82_constant_range_expression_opt: // constant_range_expression.opt
         value.move< naja::verilog::Range > (YY_MOVE (s.value));
         break;
 
@@ -564,7 +564,7 @@ namespace naja { namespace verilog {
   {
     switch (that.kind ())
     {
-      case symbol_kind::S_71_signed_opt: // signed.opt
+      case symbol_kind::S_75_signed_opt: // signed.opt
         value.YY_MOVE_OR_COPY< bool > (YY_MOVE (that.value));
         break;
 
@@ -586,9 +586,9 @@ namespace naja { namespace verilog {
 
       case symbol_kind::S_primary: // primary
       case symbol_kind::S_expression: // expression
-      case symbol_kind::S_82_expression_opt: // expression.opt
+      case symbol_kind::S_86_expression_opt: // expression.opt
       case symbol_kind::S_mintypmax_expression: // mintypmax_expression
-      case symbol_kind::S_96_mintypmax_expression_opt: // mintypmax_expression.opt
+      case symbol_kind::S_100_mintypmax_expression_opt: // mintypmax_expression.opt
         value.YY_MOVE_OR_COPY< naja::verilog::Expression > (YY_MOVE (that.value));
         break;
 
@@ -605,7 +605,7 @@ namespace naja { namespace verilog {
       case symbol_kind::S_module_instance: // module_instance
       case symbol_kind::S_parameter_identifier: // parameter_identifier
       case symbol_kind::S_module_identifier: // module_identifier
-      case symbol_kind::S_120_name_of_gate_instance_opt: // name_of_gate_instance.opt
+      case symbol_kind::S_124_name_of_gate_instance_opt: // name_of_gate_instance.opt
         value.YY_MOVE_OR_COPY< naja::verilog::Identifier > (YY_MOVE (that.value));
         break;
 
@@ -636,8 +636,8 @@ namespace naja { namespace verilog {
         break;
 
       case symbol_kind::S_range: // range
-      case symbol_kind::S_52_range_opt: // range.opt
-      case symbol_kind::S_78_constant_range_expression_opt: // constant_range_expression.opt
+      case symbol_kind::S_53_range_opt: // range.opt
+      case symbol_kind::S_82_constant_range_expression_opt: // constant_range_expression.opt
         value.YY_MOVE_OR_COPY< naja::verilog::Range > (YY_MOVE (that.value));
         break;
 
@@ -672,7 +672,7 @@ namespace naja { namespace verilog {
   {
     switch (that.kind ())
     {
-      case symbol_kind::S_71_signed_opt: // signed.opt
+      case symbol_kind::S_75_signed_opt: // signed.opt
         value.move< bool > (YY_MOVE (that.value));
         break;
 
@@ -694,9 +694,9 @@ namespace naja { namespace verilog {
 
       case symbol_kind::S_primary: // primary
       case symbol_kind::S_expression: // expression
-      case symbol_kind::S_82_expression_opt: // expression.opt
+      case symbol_kind::S_86_expression_opt: // expression.opt
       case symbol_kind::S_mintypmax_expression: // mintypmax_expression
-      case symbol_kind::S_96_mintypmax_expression_opt: // mintypmax_expression.opt
+      case symbol_kind::S_100_mintypmax_expression_opt: // mintypmax_expression.opt
         value.move< naja::verilog::Expression > (YY_MOVE (that.value));
         break;
 
@@ -713,7 +713,7 @@ namespace naja { namespace verilog {
       case symbol_kind::S_module_instance: // module_instance
       case symbol_kind::S_parameter_identifier: // parameter_identifier
       case symbol_kind::S_module_identifier: // module_identifier
-      case symbol_kind::S_120_name_of_gate_instance_opt: // name_of_gate_instance.opt
+      case symbol_kind::S_124_name_of_gate_instance_opt: // name_of_gate_instance.opt
         value.move< naja::verilog::Identifier > (YY_MOVE (that.value));
         break;
 
@@ -744,8 +744,8 @@ namespace naja { namespace verilog {
         break;
 
       case symbol_kind::S_range: // range
-      case symbol_kind::S_52_range_opt: // range.opt
-      case symbol_kind::S_78_constant_range_expression_opt: // constant_range_expression.opt
+      case symbol_kind::S_53_range_opt: // range.opt
+      case symbol_kind::S_82_constant_range_expression_opt: // constant_range_expression.opt
         value.move< naja::verilog::Range > (YY_MOVE (that.value));
         break;
 
@@ -780,7 +780,7 @@ namespace naja { namespace verilog {
     state = that.state;
     switch (that.kind ())
     {
-      case symbol_kind::S_71_signed_opt: // signed.opt
+      case symbol_kind::S_75_signed_opt: // signed.opt
         value.copy< bool > (that.value);
         break;
 
@@ -802,9 +802,9 @@ namespace naja { namespace verilog {
 
       case symbol_kind::S_primary: // primary
       case symbol_kind::S_expression: // expression
-      case symbol_kind::S_82_expression_opt: // expression.opt
+      case symbol_kind::S_86_expression_opt: // expression.opt
       case symbol_kind::S_mintypmax_expression: // mintypmax_expression
-      case symbol_kind::S_96_mintypmax_expression_opt: // mintypmax_expression.opt
+      case symbol_kind::S_100_mintypmax_expression_opt: // mintypmax_expression.opt
         value.copy< naja::verilog::Expression > (that.value);
         break;
 
@@ -821,7 +821,7 @@ namespace naja { namespace verilog {
       case symbol_kind::S_module_instance: // module_instance
       case symbol_kind::S_parameter_identifier: // parameter_identifier
       case symbol_kind::S_module_identifier: // module_identifier
-      case symbol_kind::S_120_name_of_gate_instance_opt: // name_of_gate_instance.opt
+      case symbol_kind::S_124_name_of_gate_instance_opt: // name_of_gate_instance.opt
         value.copy< naja::verilog::Identifier > (that.value);
         break;
 
@@ -852,8 +852,8 @@ namespace naja { namespace verilog {
         break;
 
       case symbol_kind::S_range: // range
-      case symbol_kind::S_52_range_opt: // range.opt
-      case symbol_kind::S_78_constant_range_expression_opt: // constant_range_expression.opt
+      case symbol_kind::S_53_range_opt: // range.opt
+      case symbol_kind::S_82_constant_range_expression_opt: // constant_range_expression.opt
         value.copy< naja::verilog::Range > (that.value);
         break;
 
@@ -887,7 +887,7 @@ namespace naja { namespace verilog {
     state = that.state;
     switch (that.kind ())
     {
-      case symbol_kind::S_71_signed_opt: // signed.opt
+      case symbol_kind::S_75_signed_opt: // signed.opt
         value.move< bool > (that.value);
         break;
 
@@ -909,9 +909,9 @@ namespace naja { namespace verilog {
 
       case symbol_kind::S_primary: // primary
       case symbol_kind::S_expression: // expression
-      case symbol_kind::S_82_expression_opt: // expression.opt
+      case symbol_kind::S_86_expression_opt: // expression.opt
       case symbol_kind::S_mintypmax_expression: // mintypmax_expression
-      case symbol_kind::S_96_mintypmax_expression_opt: // mintypmax_expression.opt
+      case symbol_kind::S_100_mintypmax_expression_opt: // mintypmax_expression.opt
         value.move< naja::verilog::Expression > (that.value);
         break;
 
@@ -928,7 +928,7 @@ namespace naja { namespace verilog {
       case symbol_kind::S_module_instance: // module_instance
       case symbol_kind::S_parameter_identifier: // parameter_identifier
       case symbol_kind::S_module_identifier: // module_identifier
-      case symbol_kind::S_120_name_of_gate_instance_opt: // name_of_gate_instance.opt
+      case symbol_kind::S_124_name_of_gate_instance_opt: // name_of_gate_instance.opt
         value.move< naja::verilog::Identifier > (that.value);
         break;
 
@@ -959,8 +959,8 @@ namespace naja { namespace verilog {
         break;
 
       case symbol_kind::S_range: // range
-      case symbol_kind::S_52_range_opt: // range.opt
-      case symbol_kind::S_78_constant_range_expression_opt: // constant_range_expression.opt
+      case symbol_kind::S_53_range_opt: // range.opt
+      case symbol_kind::S_82_constant_range_expression_opt: // constant_range_expression.opt
         value.move< naja::verilog::Range > (that.value);
         break;
 
@@ -1238,7 +1238,7 @@ namespace naja { namespace verilog {
          when using variants.  */
       switch (yyr1_[yyn])
     {
-      case symbol_kind::S_71_signed_opt: // signed.opt
+      case symbol_kind::S_75_signed_opt: // signed.opt
         yylhs.value.emplace< bool > ();
         break;
 
@@ -1260,9 +1260,9 @@ namespace naja { namespace verilog {
 
       case symbol_kind::S_primary: // primary
       case symbol_kind::S_expression: // expression
-      case symbol_kind::S_82_expression_opt: // expression.opt
+      case symbol_kind::S_86_expression_opt: // expression.opt
       case symbol_kind::S_mintypmax_expression: // mintypmax_expression
-      case symbol_kind::S_96_mintypmax_expression_opt: // mintypmax_expression.opt
+      case symbol_kind::S_100_mintypmax_expression_opt: // mintypmax_expression.opt
         yylhs.value.emplace< naja::verilog::Expression > ();
         break;
 
@@ -1279,7 +1279,7 @@ namespace naja { namespace verilog {
       case symbol_kind::S_module_instance: // module_instance
       case symbol_kind::S_parameter_identifier: // parameter_identifier
       case symbol_kind::S_module_identifier: // module_identifier
-      case symbol_kind::S_120_name_of_gate_instance_opt: // name_of_gate_instance.opt
+      case symbol_kind::S_124_name_of_gate_instance_opt: // name_of_gate_instance.opt
         yylhs.value.emplace< naja::verilog::Identifier > ();
         break;
 
@@ -1310,8 +1310,8 @@ namespace naja { namespace verilog {
         break;
 
       case symbol_kind::S_range: // range
-      case symbol_kind::S_52_range_opt: // range.opt
-      case symbol_kind::S_78_constant_range_expression_opt: // constant_range_expression.opt
+      case symbol_kind::S_53_range_opt: // range.opt
+      case symbol_kind::S_82_constant_range_expression_opt: // constant_range_expression.opt
         yylhs.value.emplace< naja::verilog::Range > ();
         break;
 
@@ -1352,13 +1352,13 @@ namespace naja { namespace verilog {
           switch (yyn)
             {
   case 6: // identifier: IDENTIFIER_TK
-#line 208 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
+#line 209 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
                   { yylhs.value.as < naja::verilog::Identifier > () = naja::verilog::Identifier(yystack_[0].value.as < std::string > ()); }
 #line 1358 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
     break;
 
   case 7: // identifier: ESCAPED_IDENTIFIER_TK
-#line 209 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
+#line 210 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
                           {
     std::string escaped = yystack_[0].value.as < std::string > ().substr(1, yystack_[0].value.as < std::string > ().size()-2);
     yylhs.value.as < naja::verilog::Identifier > () = naja::verilog::Identifier(escaped, true);
@@ -1367,52 +1367,52 @@ namespace naja { namespace verilog {
     break;
 
   case 8: // primary: number
-#line 215 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
+#line 216 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
          {
   yylhs.value.as < naja::verilog::Expression > ().valid_ = true; yylhs.value.as < naja::verilog::Expression > ().value_ = yystack_[0].value.as < naja::verilog::Number > (); }
 #line 1374 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
     break;
 
   case 9: // primary: identifier constant_range_expression.opt
-#line 218 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
+#line 219 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
                                            { 
   yylhs.value.as < naja::verilog::Expression > ().valid_ = true; yylhs.value.as < naja::verilog::Expression > ().value_ = naja::verilog::RangeIdentifier(yystack_[1].value.as < naja::verilog::Identifier > (), yystack_[0].value.as < naja::verilog::Range > ()); }
 #line 1381 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
     break;
 
   case 10: // primary: STRING_TK
-#line 220 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
+#line 221 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
             { yylhs.value.as < naja::verilog::Expression > ().valid_ = true; yylhs.value.as < naja::verilog::Expression > ().value_ = yystack_[0].value.as < std::string > ().substr(1, yystack_[0].value.as < std::string > ().size()-2); }
 #line 1387 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
     break;
 
   case 11: // primary: concatenation
-#line 221 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
+#line 222 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
                 { yylhs.value.as < naja::verilog::Expression > ().valid_ = true; yylhs.value.as < naja::verilog::Expression > ().value_ = std::make_shared<naja::verilog::Concatenation>(yystack_[0].value.as < naja::verilog::Concatenation::Expressions > ()); }
 #line 1393 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
     break;
 
   case 12: // constant_primary: number
-#line 225 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
+#line 226 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
          {
   yylhs.value.as < naja::verilog::ConstantExpression > ().valid_ = true; yylhs.value.as < naja::verilog::ConstantExpression > ().value_ = yystack_[0].value.as < naja::verilog::Number > (); }
 #line 1400 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
     break;
 
   case 13: // constant_primary: STRING_TK
-#line 227 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
+#line 228 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
             { yylhs.value.as < naja::verilog::ConstantExpression > ().valid_ = true; yylhs.value.as < naja::verilog::ConstantExpression > ().value_ = yystack_[0].value.as < std::string > ().substr(1, yystack_[0].value.as < std::string > ().size()-2); }
 #line 1406 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
     break;
 
   case 14: // unary_operator: SIGN_TK
-#line 230 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
+#line 231 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
                 { yylhs.value.as < std::string > () = yystack_[0].value.as < std::string > (); }
 #line 1412 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
     break;
 
   case 15: // constant_expression: constant_primary
-#line 232 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
+#line 233 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
                                       { 
   yylhs.value.as < naja::verilog::ConstantExpression > () = yystack_[0].value.as < naja::verilog::ConstantExpression > ();
 }
@@ -1420,7 +1420,7 @@ namespace naja { namespace verilog {
     break;
 
   case 16: // constant_expression: unary_operator constant_primary
-#line 235 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
+#line 236 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
                                   {
   auto expression = yystack_[0].value.as < naja::verilog::ConstantExpression > ();
   if (expression.value_.index() == naja::verilog::ConstantExpression::NUMBER) {
@@ -1436,7 +1436,7 @@ namespace naja { namespace verilog {
     break;
 
   case 17: // range: '[' constant_expression ':' constant_expression ']'
-#line 247 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
+#line 248 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
                                                            {
   if (yystack_[3].value.as < naja::verilog::ConstantExpression > ().value_.index() == naja::verilog::ConstantExpression::NUMBER and
       yystack_[1].value.as < naja::verilog::ConstantExpression > ().value_.index() == naja::verilog::ConstantExpression::NUMBER) {
@@ -1451,19 +1451,19 @@ namespace naja { namespace verilog {
     break;
 
   case 18: // range.opt: %empty
-#line 258 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
+#line 259 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
                   { yylhs.value.as < naja::verilog::Range > ().valid_ = false; }
 #line 1457 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
     break;
 
   case 19: // range.opt: range
-#line 258 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
+#line 259 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
                                                  { yylhs.value.as < naja::verilog::Range > () = yystack_[0].value.as < naja::verilog::Range > (); }
 #line 1463 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
     break;
 
   case 20: // port_declaration: list_of_attribute_instance.opt port_type_io range.opt identifier
-#line 260 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
+#line 261 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
                                                                                    {
   yylhs.value.as < naja::verilog::Port > () = Port(yystack_[0].value.as < naja::verilog::Identifier > (), yystack_[2].value.as < naja::verilog::Port::Direction > (), yystack_[1].value.as < naja::verilog::Range > ());
   constructor->setCurrentSourceRange(yystack_[2].location.begin.line, yystack_[2].location.begin.column, yystack_[0].location.end.line, yystack_[0].location.end.column);
@@ -1472,7 +1472,7 @@ namespace naja { namespace verilog {
     break;
 
   case 21: // internal_ports_declaration: list_of_attribute_instance.opt port_type_io range.opt list_of_identifiers
-#line 265 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
+#line 266 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
                                                                                                       {
   constructor->setCurrentLocation(yylhs.location.begin.line, yylhs.location.begin.column);
   constructor->setCurrentSourceRange(yystack_[2].location.begin.line, yystack_[2].location.begin.column, yystack_[0].location.end.line, yystack_[0].location.end.column);
@@ -1484,37 +1484,37 @@ namespace naja { namespace verilog {
     break;
 
   case 22: // port_type_io: INOUT_KW
-#line 274 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
+#line 275 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
               { yylhs.value.as < naja::verilog::Port::Direction > () = naja::verilog::Port::Direction::InOut; }
 #line 1490 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
     break;
 
   case 23: // port_type_io: INPUT_KW
-#line 275 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
+#line 276 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
               { yylhs.value.as < naja::verilog::Port::Direction > () = naja::verilog::Port::Direction::Input; }
 #line 1496 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
     break;
 
   case 24: // port_type_io: OUTPUT_KW
-#line 276 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
+#line 277 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
               { yylhs.value.as < naja::verilog::Port::Direction > () = naja::verilog::Port::Direction::Output; }
 #line 1502 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
     break;
 
   case 26: // hierarchical_parameter_identifier: hierarchical_identifier
-#line 281 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
+#line 282 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
                                    { yylhs.value.as < naja::verilog::Identifiers > () = yystack_[0].value.as < naja::verilog::Identifiers > (); }
 #line 1508 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
     break;
 
   case 27: // constant_mintypmax_expression: constant_expression
-#line 283 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
+#line 284 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
                                { yylhs.value.as < naja::verilog::ConstantExpression > () = yystack_[0].value.as < naja::verilog::ConstantExpression > (); }
 #line 1514 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
     break;
 
   case 28: // defparam_assignment: hierarchical_parameter_identifier '=' constant_mintypmax_expression
-#line 285 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
+#line 286 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
                                                                                          {
   constructor->setCurrentLocation(yylhs.location.begin.line, yylhs.location.begin.column);
   constructor->setCurrentSourceRange(yylhs.location.begin.line, yylhs.location.begin.column, yylhs.location.end.line, yylhs.location.end.column);
@@ -1524,13 +1524,13 @@ namespace naja { namespace verilog {
     break;
 
   case 32: // hierarchical_net_identifier: identifier
-#line 295 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
+#line 296 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
                              { yylhs.value.as < naja::verilog::Identifier > () = yystack_[0].value.as < naja::verilog::Identifier > (); }
 #line 1530 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
     break;
 
   case 33: // net_lvalue: hierarchical_net_identifier constant_range_expression.opt
-#line 297 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
+#line 298 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
                                                                       {
   yylhs.value.as < naja::verilog::RangeIdentifiers > () = { naja::verilog::RangeIdentifier(yystack_[1].value.as < naja::verilog::Identifier > (), yystack_[0].value.as < naja::verilog::Range > ()) };
 }
@@ -1538,7 +1538,7 @@ namespace naja { namespace verilog {
     break;
 
   case 34: // net_lvalue: '{' list_of_net_lvalues '}'
-#line 300 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
+#line 301 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
                               {
   yylhs.value.as < naja::verilog::RangeIdentifiers > () = yystack_[1].value.as < naja::verilog::RangeIdentifiers > ();
 }
@@ -1546,7 +1546,7 @@ namespace naja { namespace verilog {
     break;
 
   case 35: // list_of_net_lvalues: hierarchical_net_identifier constant_range_expression.opt
-#line 305 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
+#line 306 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
                                                                                {
   yylhs.value.as < naja::verilog::RangeIdentifiers > () = { naja::verilog::RangeIdentifier(yystack_[1].value.as < naja::verilog::Identifier > (), yystack_[0].value.as < naja::verilog::Range > ()) };
 }
@@ -1554,7 +1554,7 @@ namespace naja { namespace verilog {
     break;
 
   case 36: // list_of_net_lvalues: list_of_net_lvalues ',' hierarchical_net_identifier constant_range_expression.opt
-#line 308 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
+#line 309 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
                                                                                     {
   yystack_[3].value.as < naja::verilog::RangeIdentifiers > ().push_back(naja::verilog::RangeIdentifier(yystack_[1].value.as < naja::verilog::Identifier > (), yystack_[0].value.as < naja::verilog::Range > ()));
   yylhs.value.as < naja::verilog::RangeIdentifiers > () = std::move(yystack_[3].value.as < naja::verilog::RangeIdentifiers > ());
@@ -1563,7 +1563,7 @@ namespace naja { namespace verilog {
     break;
 
   case 37: // net_assignment: net_lvalue '=' expression
-#line 313 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
+#line 314 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
                                           {
   constructor->setCurrentLocation(yylhs.location.begin.line, yylhs.location.begin.column);
   constructor->setCurrentSourceRange(yylhs.location.begin.line, yylhs.location.begin.column, yylhs.location.end.line, yylhs.location.end.column);
@@ -1572,8 +1572,18 @@ namespace naja { namespace verilog {
 #line 1573 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
     break;
 
-  case 47: // net_declaration: net_type signed.opt range.opt list_of_identifiers ';'
-#line 333 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
+  case 51: // parameter_declaration_assignment: parameter_identifier '=' constant_mintypmax_expression
+#line 341 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
+                                                                                         {
+  constructor->setCurrentLocation(yylhs.location.begin.line, yylhs.location.begin.column);
+  constructor->setCurrentSourceRange(yylhs.location.begin.line, yylhs.location.begin.column, yylhs.location.end.line, yylhs.location.end.column);
+  constructor->addParameterDeclaration(yystack_[2].value.as < naja::verilog::Identifier > (), yystack_[0].value.as < naja::verilog::ConstantExpression > ());
+}
+#line 1583 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
+    break;
+
+  case 52: // net_declaration: net_type signed.opt range.opt list_of_identifiers ';'
+#line 347 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
                                                                        {
   for (auto netIdentifier: yystack_[1].value.as < naja::verilog::Identifiers > ()) {
     constructor->setCurrentLocation(yylhs.location.begin.line, yylhs.location.begin.column);
@@ -1581,111 +1591,111 @@ namespace naja { namespace verilog {
     constructor->addNet(Net(netIdentifier, yystack_[2].value.as < naja::verilog::Range > (), yystack_[4].value.as < naja::verilog::Net::Type > (), yystack_[3].value.as < bool > ()));
   }
 }
-#line 1585 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
+#line 1595 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
     break;
 
-  case 48: // signed.opt: %empty
-#line 342 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
+  case 53: // signed.opt: %empty
+#line 356 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
            { yylhs.value.as < bool > () = false; }
-#line 1591 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
+#line 1601 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
     break;
 
-  case 49: // signed.opt: SIGNED_KW
-#line 343 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
+  case 54: // signed.opt: SIGNED_KW
+#line 357 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
             { yylhs.value.as < bool > () = true; }
-#line 1597 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
+#line 1607 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
     break;
 
-  case 50: // list_of_identifiers: net_identifier
-#line 347 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
+  case 55: // list_of_identifiers: net_identifier
+#line 361 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
                  {
   yylhs.value.as < naja::verilog::Identifiers > () = { yystack_[0].value.as < naja::verilog::Identifier > () };
 }
-#line 1605 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
+#line 1615 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
     break;
 
-  case 51: // list_of_identifiers: list_of_identifiers ',' net_identifier
-#line 350 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
+  case 56: // list_of_identifiers: list_of_identifiers ',' net_identifier
+#line 364 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
                                          {
   yystack_[2].value.as < naja::verilog::Identifiers > ().push_back(yystack_[0].value.as < naja::verilog::Identifier > ());
   yylhs.value.as < naja::verilog::Identifiers > () = std::move(yystack_[2].value.as < naja::verilog::Identifiers > ());
 }
-#line 1614 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
+#line 1624 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
     break;
 
-  case 52: // net_identifier: identifier
-#line 355 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
-                           { yylhs.value.as < naja::verilog::Identifier > () = naja::verilog::Identifier(yystack_[0].value.as < naja::verilog::Identifier > ()); }
-#line 1620 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
-    break;
-
-  case 53: // net_type: SUPPLY0_KW
-#line 358 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
-             { yylhs.value.as < naja::verilog::Net::Type > () = naja::verilog::Net::Type::Supply0; }
-#line 1626 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
-    break;
-
-  case 54: // net_type: SUPPLY1_KW
-#line 359 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
-             { yylhs.value.as < naja::verilog::Net::Type > () = naja::verilog::Net::Type::Supply1; }
-#line 1632 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
-    break;
-
-  case 55: // net_type: WIRE_KW
-#line 360 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
-             { yylhs.value.as < naja::verilog::Net::Type > () = naja::verilog::Net::Type::Wire; }
-#line 1638 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
-    break;
-
-  case 58: // number: BASE_TK BASED_CONSTVAL_TK
+  case 57: // net_identifier: identifier
 #line 369 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
+                           { yylhs.value.as < naja::verilog::Identifier > () = naja::verilog::Identifier(yystack_[0].value.as < naja::verilog::Identifier > ()); }
+#line 1630 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
+    break;
+
+  case 58: // net_type: SUPPLY0_KW
+#line 372 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
+             { yylhs.value.as < naja::verilog::Net::Type > () = naja::verilog::Net::Type::Supply0; }
+#line 1636 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
+    break;
+
+  case 59: // net_type: SUPPLY1_KW
+#line 373 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
+             { yylhs.value.as < naja::verilog::Net::Type > () = naja::verilog::Net::Type::Supply1; }
+#line 1642 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
+    break;
+
+  case 60: // net_type: WIRE_KW
+#line 374 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
+             { yylhs.value.as < naja::verilog::Net::Type > () = naja::verilog::Net::Type::Wire; }
+#line 1648 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
+    break;
+
+  case 63: // number: BASE_TK BASED_CONSTVAL_TK
+#line 383 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
                             {
   yylhs.value.as < naja::verilog::Number > () = generateNumber(false, "", yystack_[1].value.as < std::string > (), yystack_[0].value.as < std::string > (), yylhs.location.begin.line, yylhs.location.end.line, yylhs.location.begin.column, yylhs.location.end.column);
 }
-#line 1646 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
+#line 1656 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
     break;
 
-  case 59: // number: CONSTVAL_TK BASE_TK BASED_CONSTVAL_TK
-#line 372 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
+  case 64: // number: CONSTVAL_TK BASE_TK BASED_CONSTVAL_TK
+#line 386 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
                                         {
   yylhs.value.as < naja::verilog::Number > () = generateNumber(true, yystack_[2].value.as < std::string > (), yystack_[1].value.as < std::string > (), yystack_[0].value.as < std::string > (), yylhs.location.begin.line, yylhs.location.end.line, yylhs.location.begin.column, yylhs.location.end.column);
 }
-#line 1654 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
+#line 1664 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
     break;
 
-  case 60: // number: CONSTVAL_TK
-#line 375 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
+  case 65: // number: CONSTVAL_TK
+#line 389 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
               {
   yylhs.value.as < naja::verilog::Number > () = Number(yystack_[0].value.as < std::string > ());
 }
-#line 1662 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
+#line 1672 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
     break;
 
-  case 61: // hierarchical_identifier: identifier
-#line 382 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
+  case 66: // hierarchical_identifier: identifier
+#line 396 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
              {
   yylhs.value.as < naja::verilog::Identifiers > () = { yystack_[0].value.as < naja::verilog::Identifier > () };
 }
-#line 1670 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
+#line 1680 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
     break;
 
-  case 62: // hierarchical_identifier: hierarchical_identifier '.' identifier
-#line 385 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
+  case 67: // hierarchical_identifier: hierarchical_identifier '.' identifier
+#line 399 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
                                          {
   yystack_[2].value.as < naja::verilog::Identifiers > ().push_back(yystack_[0].value.as < naja::verilog::Identifier > ());
   yylhs.value.as < naja::verilog::Identifiers > () = std::move(yystack_[2].value.as < naja::verilog::Identifiers > ());
 }
-#line 1679 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
+#line 1689 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
     break;
 
-  case 63: // constant_range_expression.opt: %empty
-#line 391 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
+  case 68: // constant_range_expression.opt: %empty
+#line 405 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
                                       { yylhs.value.as < naja::verilog::Range > ().valid_ = false; }
-#line 1685 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
+#line 1695 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
     break;
 
-  case 64: // constant_range_expression.opt: '[' constant_expression ']'
-#line 392 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
+  case 69: // constant_range_expression.opt: '[' constant_expression ']'
+#line 406 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
                               {
   if (yystack_[1].value.as < naja::verilog::ConstantExpression > ().value_.index() == naja::verilog::ConstantExpression::NUMBER) {
     auto number = std::get<naja::verilog::Number>(yystack_[1].value.as < naja::verilog::ConstantExpression > ().value_);
@@ -1694,388 +1704,388 @@ namespace naja { namespace verilog {
     throw VerilogException("Only constant number expression are supported"); //LCOV_EXCL_LINE
   }
 }
-#line 1698 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
+#line 1708 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
     break;
 
-  case 65: // constant_range_expression.opt: range
-#line 400 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
+  case 70: // constant_range_expression.opt: range
+#line 414 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
         {
   yylhs.value.as < naja::verilog::Range > () = yystack_[0].value.as < naja::verilog::Range > ();
 }
-#line 1706 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
+#line 1716 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
     break;
 
-  case 66: // list_of_expressions: expression
-#line 405 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
+  case 71: // list_of_expressions: expression
+#line 419 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
            {
   yylhs.value.as < naja::verilog::Concatenation::Expressions > () = { yystack_[0].value.as < naja::verilog::Expression > () };
 }
-#line 1714 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
+#line 1724 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
     break;
 
-  case 67: // list_of_expressions: list_of_expressions ',' expression
-#line 408 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
+  case 72: // list_of_expressions: list_of_expressions ',' expression
+#line 422 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
                                      {
   yystack_[2].value.as < naja::verilog::Concatenation::Expressions > ().push_back(yystack_[0].value.as < naja::verilog::Expression > ());
   yylhs.value.as < naja::verilog::Concatenation::Expressions > () = std::move(yystack_[2].value.as < naja::verilog::Concatenation::Expressions > ());
 }
-#line 1723 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
+#line 1733 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
     break;
 
-  case 68: // concatenation: '{' list_of_expressions '}'
-#line 413 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
+  case 73: // concatenation: '{' list_of_expressions '}'
+#line 427 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
                                            { yylhs.value.as < naja::verilog::Concatenation::Expressions > () = yystack_[1].value.as < naja::verilog::Concatenation::Expressions > (); }
-#line 1729 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
+#line 1739 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
     break;
 
-  case 69: // expression: primary
-#line 415 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
+  case 74: // expression: primary
+#line 429 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
                     { yylhs.value.as < naja::verilog::Expression > () = yystack_[0].value.as < naja::verilog::Expression > (); }
-#line 1735 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
+#line 1745 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
     break;
 
-  case 70: // expression.opt: %empty
-#line 417 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
+  case 75: // expression.opt: %empty
+#line 431 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
                        { yylhs.value.as < naja::verilog::Expression > ().valid_ = false; }
-#line 1741 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
+#line 1751 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
     break;
 
-  case 71: // expression.opt: expression
-#line 417 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
+  case 76: // expression.opt: expression
+#line 431 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
                                                            { yylhs.value.as < naja::verilog::Expression > () = yystack_[0].value.as < naja::verilog::Expression > (); }
-#line 1747 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
+#line 1757 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
     break;
 
-  case 72: // ordered_port_connection: expression
-#line 419 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
+  case 77: // ordered_port_connection: expression
+#line 433 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
                                     {
   constructor->setCurrentLocation(yylhs.location.begin.line, yylhs.location.begin.column);
   constructor->setCurrentSourceRange(yylhs.location.begin.line, yylhs.location.begin.column, yylhs.location.end.line, yylhs.location.end.column);
   constructor->addOrderedInstanceConnection(portIndex++, yystack_[0].value.as < naja::verilog::Expression > ());
 }
-#line 1757 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
+#line 1767 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
     break;
 
-  case 75: // port_identifier: identifier
-#line 430 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
+  case 80: // port_identifier: identifier
+#line 444 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
                  { yylhs.value.as < naja::verilog::Identifier > () = yystack_[0].value.as < naja::verilog::Identifier > (); }
-#line 1763 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
+#line 1773 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
     break;
 
-  case 76: // named_port_connection: '.' port_identifier '(' expression.opt ')'
-#line 432 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
+  case 81: // named_port_connection: '.' port_identifier '(' expression.opt ')'
+#line 446 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
                                                                   {
   constructor->setCurrentLocation(yylhs.location.begin.line, yylhs.location.begin.column);
   constructor->setCurrentSourceRange(yylhs.location.begin.line, yylhs.location.begin.column, yylhs.location.end.line, yylhs.location.end.column);
   constructor->addInstanceConnection(yystack_[3].value.as < naja::verilog::Identifier > (), yystack_[1].value.as < naja::verilog::Expression > ());
 }
-#line 1773 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
+#line 1783 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
     break;
 
-  case 79: // $@1: %empty
-#line 441 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
+  case 84: // $@1: %empty
+#line 455 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
   { portIndex = 0; }
-#line 1779 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
+#line 1789 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
     break;
 
-  case 84: // name_of_module_instance: identifier
-#line 447 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
+  case 89: // name_of_module_instance: identifier
+#line 461 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
                          { yylhs.value.as < naja::verilog::Identifier > () = yystack_[0].value.as < naja::verilog::Identifier > (); }
-#line 1785 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
+#line 1795 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
     break;
 
-  case 85: // $@2: %empty
-#line 449 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
+  case 90: // $@2: %empty
+#line 463 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
                                          {
   constructor->setCurrentLocation(yylhs.location.begin.line, yylhs.location.begin.column);
   constructor->setCurrentSourceRange(yystack_[0].location.begin.line, yystack_[0].location.begin.column, yystack_[0].location.end.line, yystack_[0].location.end.column);
   constructor->addInstance(std::move(yystack_[0].value.as < naja::verilog::Identifier > ()));
 }
-#line 1795 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
+#line 1805 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
     break;
 
-  case 86: // module_instance: name_of_module_instance $@2 '(' list_of_port_connections.opt ')'
-#line 449 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
+  case 91: // module_instance: name_of_module_instance $@2 '(' list_of_port_connections.opt ')'
+#line 463 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
                  { yylhs.value.as < naja::verilog::Identifier > () = yystack_[4].value.as < naja::verilog::Identifier > (); }
-#line 1801 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
+#line 1811 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
     break;
 
-  case 87: // parameter_identifier: identifier
-#line 455 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
+  case 92: // parameter_identifier: identifier
+#line 469 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
                       { yylhs.value.as < naja::verilog::Identifier > () = yystack_[0].value.as < naja::verilog::Identifier > (); }
-#line 1807 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
+#line 1817 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
     break;
 
-  case 88: // mintypmax_expression: expression
-#line 457 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
+  case 93: // mintypmax_expression: expression
+#line 471 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
                       { yylhs.value.as < naja::verilog::Expression > () = yystack_[0].value.as < naja::verilog::Expression > (); }
-#line 1813 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
+#line 1823 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
     break;
 
-  case 89: // mintypmax_expression.opt: %empty
-#line 459 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
+  case 94: // mintypmax_expression.opt: %empty
+#line 473 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
                                  { yylhs.value.as < naja::verilog::Expression > ().valid_ = false; }
-#line 1819 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
+#line 1829 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
     break;
 
-  case 90: // mintypmax_expression.opt: mintypmax_expression
-#line 459 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
+  case 95: // mintypmax_expression.opt: mintypmax_expression
+#line 473 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
                                                                                { yylhs.value.as < naja::verilog::Expression > () = yystack_[0].value.as < naja::verilog::Expression > (); }
-#line 1825 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
+#line 1835 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
     break;
 
-  case 91: // named_parameter_assignment: '.' parameter_identifier '(' mintypmax_expression.opt ')'
-#line 461 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
+  case 96: // named_parameter_assignment: '.' parameter_identifier '(' mintypmax_expression.opt ')'
+#line 475 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
                                                                                       {
   constructor->setCurrentLocation(yylhs.location.begin.line, yylhs.location.begin.column);
   constructor->setCurrentSourceRange(yylhs.location.begin.line, yylhs.location.begin.column, yylhs.location.end.line, yylhs.location.end.column);
   constructor->addParameterAssignment(yystack_[3].value.as < naja::verilog::Identifier > (), yystack_[1].value.as < naja::verilog::Expression > ());
 }
-#line 1835 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
+#line 1845 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
     break;
 
-  case 97: // $@3: %empty
-#line 477 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
+  case 102: // $@3: %empty
+#line 491 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
                                         {
   constructor->setCurrentLocation(yylhs.location.begin.line, yylhs.location.begin.column);
   constructor->setCurrentSourceRange(yylhs.location.begin.line, yylhs.location.begin.column, yylhs.location.end.line, yylhs.location.end.column);
   constructor->startInstantiation(std::move(yystack_[0].value.as < naja::verilog::Identifier > ()));
 }
-#line 1845 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
+#line 1855 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
     break;
 
-  case 98: // module_instantiation: module_identifier $@3 parameter_value_assignment list_of_module_instances ';'
-#line 481 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
+  case 103: // module_instantiation: module_identifier $@3 parameter_value_assignment list_of_module_instances ';'
+#line 495 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
                                                           {
   constructor->setCurrentLocation(yylhs.location.begin.line, yylhs.location.begin.column);
   constructor->setCurrentSourceRange(yylhs.location.begin.line, yylhs.location.begin.column, yylhs.location.end.line, yylhs.location.end.column);
   constructor->endInstantiation();
 }
-#line 1855 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
+#line 1865 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
     break;
 
-  case 99: // module_identifier: identifier
-#line 487 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
+  case 104: // module_identifier: identifier
+#line 501 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
                    { yylhs.value.as < naja::verilog::Identifier > () = yystack_[0].value.as < naja::verilog::Identifier > (); }
-#line 1861 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
+#line 1871 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
     break;
 
-  case 100: // port: identifier
-#line 489 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
+  case 105: // port: identifier
+#line 503 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
                  {
   constructor->setCurrentLocation(yylhs.location.begin.line, yylhs.location.begin.column);
   constructor->setCurrentSourceRange(yylhs.location.begin.line, yylhs.location.begin.column, yylhs.location.end.line, yylhs.location.end.column);
   constructor->internalModuleInterfaceSimplePort(yystack_[0].value.as < naja::verilog::Identifier > ());
 }
-#line 1871 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
+#line 1881 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
     break;
 
-  case 107: // module_arg: port_declaration
-#line 503 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
+  case 112: // module_arg: port_declaration
+#line 517 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
                    {
   constructor->setCurrentLocation(yylhs.location.begin.line, yylhs.location.begin.column);
   constructor->internalModuleInterfaceCompletePort(yystack_[0].value.as < naja::verilog::Port > ());
 }
-#line 1880 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
+#line 1890 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
     break;
 
-  case 114: // $@4: %empty
-#line 513 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
+  case 119: // $@4: %empty
+#line 527 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
                                                    {
 }
-#line 1887 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
+#line 1897 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
     break;
 
-  case 115: // $@5: %empty
-#line 514 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
+  case 120: // $@5: %empty
+#line 528 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
                               {
   constructor->setCurrentLocation(yylhs.location.begin.line, yylhs.location.begin.column);
   constructor->setCurrentSourceRange(yystack_[1].location.begin.line, yystack_[1].location.begin.column, yystack_[0].location.end.line, yystack_[0].location.end.column);
   constructor->internalStartModule(std::move(yystack_[0].value.as < naja::verilog::Identifier > ()));
 }
-#line 1897 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
+#line 1907 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
     break;
 
-  case 116: // module_declaration: list_of_attribute_instance.opt $@4 MODULE_KW module_identifier $@5 list_of_module_args.opt ';' list_of_module_items.opt ENDMODULE_KW
-#line 518 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
+  case 121: // module_declaration: list_of_attribute_instance.opt $@4 MODULE_KW module_identifier $@5 list_of_module_args.opt ';' list_of_module_items.opt ENDMODULE_KW
+#line 532 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
                                                                     {
   constructor->setCurrentLocation(yylhs.location.begin.line, yylhs.location.begin.column);
   constructor->setCurrentSourceRange(yylhs.location.begin.line, yylhs.location.begin.column, yylhs.location.end.line, yylhs.location.end.column);
   constructor->internalEndModule();
 }
-#line 1907 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
+#line 1917 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
     break;
 
-  case 117: // attr_spec_value: %empty
-#line 525 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
+  case 122: // attr_spec_value: %empty
+#line 539 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
                         {
   yylhs.value.as < naja::verilog::ConstantExpression > ().valid_ = false;
 }
-#line 1915 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
+#line 1925 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
     break;
 
-  case 118: // attr_spec_value: '=' constant_expression
-#line 528 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
+  case 123: // attr_spec_value: '=' constant_expression
+#line 542 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
                           {
   yylhs.value.as < naja::verilog::ConstantExpression > () = yystack_[0].value.as < naja::verilog::ConstantExpression > ();
 }
-#line 1923 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
+#line 1933 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
     break;
 
-  case 119: // attr_spec: identifier attr_spec_value
-#line 532 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
+  case 124: // attr_spec: identifier attr_spec_value
+#line 546 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
                                       {
   constructor->setCurrentLocation(yylhs.location.begin.line, yylhs.location.begin.column);
   constructor->setCurrentSourceRange(yylhs.location.begin.line, yylhs.location.begin.column, yylhs.location.end.line, yylhs.location.end.column);
   constructor->addAttribute(yystack_[1].value.as < naja::verilog::Identifier > (), yystack_[0].value.as < naja::verilog::ConstantExpression > ());
 }
-#line 1933 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
+#line 1943 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
     break;
 
-  case 127: // name_of_gate_instance.opt: %empty
-#line 547 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
+  case 132: // name_of_gate_instance.opt: %empty
+#line 561 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
                                   { yylhs.value.as < naja::verilog::Identifier > () = naja::verilog::Identifier(); }
-#line 1939 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
+#line 1949 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
     break;
 
-  case 128: // name_of_gate_instance.opt: identifier
-#line 547 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
+  case 133: // name_of_gate_instance.opt: identifier
+#line 561 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
                                                                                      { yylhs.value.as < naja::verilog::Identifier > () = yystack_[0].value.as < naja::verilog::Identifier > (); }
-#line 1945 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
+#line 1955 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
     break;
 
-  case 129: // input_terminal: expression
-#line 549 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
+  case 134: // input_terminal: expression
+#line 563 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
                            {
   constructor->setCurrentLocation(yylhs.location.begin.line, yylhs.location.begin.column);
   constructor->setCurrentSourceRange(yylhs.location.begin.line, yylhs.location.begin.column, yylhs.location.end.line, yylhs.location.end.column);
   constructor->addGateInputInstanceConnection(portIndex++, yystack_[0].value.as < naja::verilog::Expression > ());
 }
-#line 1955 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
+#line 1965 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
     break;
 
-  case 130: // output_terminal: net_lvalue
-#line 555 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
+  case 135: // output_terminal: net_lvalue
+#line 569 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
                             {
   constructor->setCurrentLocation(yylhs.location.begin.line, yylhs.location.begin.column);
   constructor->setCurrentSourceRange(yylhs.location.begin.line, yylhs.location.begin.column, yylhs.location.end.line, yylhs.location.end.column);
   constructor->addGateOutputInstanceConnection(portIndex++, yystack_[0].value.as < naja::verilog::RangeIdentifiers > ());
 }
-#line 1965 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
+#line 1975 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
     break;
 
-  case 133: // $@6: %empty
-#line 565 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
+  case 138: // $@6: %empty
+#line 579 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
                                                  {
   constructor->setCurrentLocation(yylhs.location.begin.line, yylhs.location.begin.column);
   constructor->setCurrentSourceRange(yystack_[0].location.begin.line, yystack_[0].location.begin.column, yystack_[0].location.end.line, yystack_[0].location.end.column);
   constructor->addGateInstance(std::move(yystack_[0].value.as < naja::verilog::Identifier > ()));
   portIndex = 0;
 }
-#line 1976 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
+#line 1986 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
     break;
 
-  case 135: // $@7: %empty
-#line 572 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
+  case 140: // $@7: %empty
+#line 586 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
                                                   {
   constructor->setCurrentLocation(yylhs.location.begin.line, yylhs.location.begin.column);
   constructor->setCurrentSourceRange(yystack_[0].location.begin.line, yystack_[0].location.begin.column, yystack_[0].location.end.line, yystack_[0].location.end.column);
   constructor->addGateInstance(std::move(yystack_[0].value.as < naja::verilog::Identifier > ()));
   portIndex = 0;
 }
-#line 1987 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
+#line 1997 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
     break;
 
-  case 141: // n_input_gatetype: AND_KW
-#line 587 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
+  case 146: // n_input_gatetype: AND_KW
+#line 601 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
           { yylhs.value.as < naja::verilog::GateType > () = naja::verilog::GateType::And; }
-#line 1993 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
+#line 2003 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
     break;
 
-  case 142: // n_input_gatetype: NAND_KW
-#line 588 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
+  case 147: // n_input_gatetype: NAND_KW
+#line 602 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
           { yylhs.value.as < naja::verilog::GateType > () = naja::verilog::GateType::Nand; }
-#line 1999 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
+#line 2009 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
     break;
 
-  case 143: // n_input_gatetype: OR_KW
-#line 589 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
+  case 148: // n_input_gatetype: OR_KW
+#line 603 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
           { yylhs.value.as < naja::verilog::GateType > () = naja::verilog::GateType::Or; }
-#line 2005 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
+#line 2015 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
     break;
 
-  case 144: // n_input_gatetype: NOR_KW
-#line 590 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
+  case 149: // n_input_gatetype: NOR_KW
+#line 604 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
           { yylhs.value.as < naja::verilog::GateType > () = naja::verilog::GateType::Nor; }
-#line 2011 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
+#line 2021 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
     break;
 
-  case 145: // n_input_gatetype: XOR_KW
-#line 591 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
+  case 150: // n_input_gatetype: XOR_KW
+#line 605 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
           { yylhs.value.as < naja::verilog::GateType > () = naja::verilog::GateType::Xor; }
-#line 2017 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
+#line 2027 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
     break;
 
-  case 146: // n_input_gatetype: XNOR_KW
-#line 592 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
+  case 151: // n_input_gatetype: XNOR_KW
+#line 606 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
           { yylhs.value.as < naja::verilog::GateType > () = naja::verilog::GateType::Xnor; }
-#line 2023 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
+#line 2033 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
     break;
 
-  case 147: // n_output_gatetype: BUF_KW
-#line 595 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
+  case 152: // n_output_gatetype: BUF_KW
+#line 609 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
           { yylhs.value.as < naja::verilog::GateType > () = naja::verilog::GateType::Buf; }
-#line 2029 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
+#line 2039 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
     break;
 
-  case 148: // n_output_gatetype: NOT_KW
-#line 596 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
+  case 153: // n_output_gatetype: NOT_KW
+#line 610 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
           { yylhs.value.as < naja::verilog::GateType > () = naja::verilog::GateType::Not; }
-#line 2035 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
+#line 2045 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
     break;
 
-  case 149: // $@8: %empty
-#line 600 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
+  case 154: // $@8: %empty
+#line 614 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
                    {
     constructor->setCurrentLocation(yylhs.location.begin.line, yylhs.location.begin.column);
     constructor->setCurrentSourceRange(yystack_[0].location.begin.line, yystack_[0].location.begin.column, yystack_[0].location.end.line, yystack_[0].location.end.column);
     constructor->startGateInstantiation(yystack_[0].value.as < naja::verilog::GateType > ());
   }
-#line 2045 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
+#line 2055 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
     break;
 
-  case 150: // $@9: %empty
-#line 604 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
+  case 155: // $@9: %empty
+#line 618 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
                                    {
     constructor->setCurrentLocation(yylhs.location.begin.line, yylhs.location.begin.column);
     constructor->setCurrentSourceRange(yylhs.location.begin.line, yylhs.location.begin.column, yylhs.location.end.line, yylhs.location.end.column);
     constructor->endGateInstantiation();
   }
-#line 2055 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
+#line 2065 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
     break;
 
-  case 152: // $@10: %empty
-#line 610 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
+  case 157: // $@10: %empty
+#line 624 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
                     {
   constructor->setCurrentLocation(yylhs.location.begin.line, yylhs.location.begin.column);
   constructor->setCurrentSourceRange(yystack_[0].location.begin.line, yystack_[0].location.begin.column, yystack_[0].location.end.line, yystack_[0].location.end.column);
   constructor->startGateInstantiation(yystack_[0].value.as < naja::verilog::GateType > ());
 }
-#line 2065 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
+#line 2075 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
     break;
 
-  case 153: // $@11: %empty
-#line 614 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
+  case 158: // $@11: %empty
+#line 628 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
                                   {
   constructor->setCurrentLocation(yylhs.location.begin.line, yylhs.location.begin.column);
   constructor->setCurrentSourceRange(yylhs.location.begin.line, yylhs.location.begin.column, yylhs.location.end.line, yylhs.location.end.column);
   constructor->endGateInstantiation();
 }
-#line 2075 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
+#line 2085 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
     break;
 
 
-#line 2079 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
+#line 2089 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
 
             default:
               break;
@@ -2427,198 +2437,203 @@ namespace naja { namespace verilog {
   }
 
 
-  const short VerilogParser::yypact_ninf_ = -196;
+  const short VerilogParser::yypact_ninf_ = -208;
 
-  const signed char VerilogParser::yytable_ninf_ = -126;
+  const short VerilogParser::yytable_ninf_ = -131;
 
   const short
   VerilogParser::yypact_[] =
   {
-      -6,     0,    48,     5,  -196,  -196,  -196,    -6,  -196,    41,
-    -196,  -196,  -196,    78,  -196,  -196,    24,  -196,    36,    41,
-      50,  -196,    41,    54,  -196,  -196,  -196,    74,    75,  -196,
-    -196,    90,  -196,  -196,  -196,  -196,    72,    81,  -196,  -196,
-      -1,    79,  -196,  -196,  -196,  -196,  -196,  -196,   -13,   113,
-       7,     2,  -196,  -196,  -196,  -196,    93,    91,  -196,  -196,
-    -196,     8,   121,   123,  -196,    50,  -196,    41,  -196,  -196,
-    -196,  -196,  -196,  -196,    28,    41,  -196,  -196,  -196,  -196,
-    -196,  -196,  -196,  -196,    93,  -196,  -196,  -196,  -196,   115,
-    -196,  -196,  -196,  -196,  -196,    97,  -196,    41,  -196,   119,
-     117,  -196,    11,  -196,   118,  -196,    -3,   114,    41,  -196,
-      93,   112,    41,    41,    50,   119,    51,    50,  -196,  -196,
-      45,  -196,    28,    50,  -196,  -196,    41,  -196,   120,  -196,
-      41,   116,    41,  -196,  -196,  -196,   124,  -196,  -196,   125,
-     122,  -196,  -196,    41,    65,  -196,    45,   119,  -196,  -196,
-    -196,  -196,  -196,  -196,  -196,  -196,    41,    47,   126,  -196,
-      49,  -196,  -196,   127,    41,   129,   128,    41,   131,  -196,
-     119,  -196,    70,  -196,  -196,  -196,  -196,    41,  -196,   133,
-     132,  -196,    41,   134,    28,  -196,  -196,    28,  -196,  -196,
-    -196,  -196,    45,  -196,   136,   126,  -196,  -196,   -23,  -196,
-     140,   141,  -196,    45,  -196,    41,  -196,   143,  -196,    45,
-     142,    45,    45,  -196,  -196,   144,  -196,   146,   130,  -196,
-    -196,   149,  -196,  -196,  -196,    53,   147,  -196,    45,  -196,
-      45,    45,  -196,  -196,  -196,   148,  -196,  -196,  -196
+     -25,   -24,    39,     2,  -208,  -208,  -208,   -25,  -208,    32,
+    -208,  -208,  -208,    26,  -208,  -208,    18,  -208,   -21,    32,
+      50,  -208,    32,    34,  -208,  -208,  -208,    79,    52,  -208,
+    -208,    70,  -208,  -208,  -208,  -208,    69,    88,  -208,  -208,
+      -4,    84,  -208,  -208,  -208,  -208,  -208,  -208,     8,    93,
+       5,     1,  -208,  -208,  -208,  -208,    94,    91,  -208,  -208,
+    -208,     7,   110,   132,  -208,    50,  -208,    32,  -208,  -208,
+    -208,  -208,  -208,  -208,    29,    32,    32,  -208,  -208,  -208,
+    -208,  -208,  -208,  -208,  -208,    94,  -208,  -208,  -208,  -208,
+    -208,   116,  -208,  -208,  -208,  -208,  -208,   100,  -208,    32,
+    -208,   103,   101,  -208,    13,  -208,    23,  -208,   102,  -208,
+     124,  -208,     3,    98,    32,  -208,    94,   118,    32,    32,
+      50,   103,    65,    50,  -208,  -208,    46,  -208,    29,  -208,
+      32,    50,    50,  -208,  -208,    32,  -208,   123,  -208,    32,
+     122,    32,  -208,  -208,  -208,   125,  -208,  -208,   126,   133,
+    -208,  -208,    32,    80,  -208,    46,   103,  -208,  -208,  -208,
+    -208,  -208,  -208,  -208,  -208,  -208,  -208,    32,    48,   129,
+    -208,    49,  -208,  -208,   131,    32,   130,   134,    32,   137,
+    -208,   103,  -208,    86,  -208,  -208,  -208,  -208,    32,  -208,
+     135,   128,  -208,    32,   136,    29,  -208,  -208,    29,  -208,
+    -208,  -208,  -208,    46,   138,   129,  -208,  -208,    53,  -208,
+     139,   141,  -208,    46,  -208,    32,  -208,   143,  -208,    46,
+     142,    46,    46,  -208,  -208,   145,  -208,   144,   149,  -208,
+    -208,   151,  -208,  -208,  -208,    47,   150,  -208,    46,  -208,
+      46,    46,  -208,  -208,  -208,   152,  -208,  -208,  -208
   };
 
   const unsigned char
   VerilogParser::yydefact_[] =
   {
-     125,     0,     0,     2,     3,     5,   123,   126,   114,     0,
-       1,     4,   124,     0,     6,     7,   117,   120,     0,     0,
-       0,   119,     0,     0,    99,   115,    13,    60,     0,    14,
-      15,     0,   118,    12,   121,   122,   111,     0,    58,    16,
-     125,     0,    59,   112,   100,   107,   108,   109,     0,     0,
-     125,   125,   113,    22,    23,    24,    18,     0,   102,    25,
-     103,   125,     0,     0,   110,     0,    19,     0,   101,   104,
-     116,    53,    54,    55,     0,     0,   141,   142,   143,   144,
-     145,   146,   147,   148,    18,    43,    44,    41,    46,    48,
-      42,    97,   149,   152,    45,     0,    20,     0,    32,    63,
-       0,    38,     0,    61,     0,    29,     0,    26,     0,    49,
-      18,    95,   127,   127,     0,    63,     0,     0,    65,    33,
-       0,    40,     0,     0,    31,    30,     0,    52,    21,    50,
-       0,     0,     0,   128,   133,   139,   150,   135,   137,   153,
-       0,    35,    34,     0,     0,    10,     0,    63,    69,     8,
-      11,    37,    39,    27,    28,    62,     0,     0,     0,    84,
-       0,    85,    56,     0,   127,     0,     0,   127,     0,    17,
-      63,    64,     0,    66,     9,    51,    47,     0,    92,    94,
-       0,    98,     0,     0,     0,   140,   151,     0,   138,   154,
-      36,    68,     0,    87,     0,     0,    96,    57,    79,   130,
-       0,     0,    67,    89,    93,     0,    77,    81,    83,     0,
-       0,     0,     0,    88,    90,     0,    75,     0,     0,    72,
-      73,    80,    86,   129,   131,     0,     0,    91,    70,    78,
-       0,     0,   134,   136,    71,     0,    74,   132,    76
+     130,     0,     0,     2,     3,     5,   128,   131,   119,     0,
+       1,     4,   129,     0,     6,     7,   122,   125,     0,     0,
+       0,   124,     0,     0,   104,   120,    13,    65,     0,    14,
+      15,     0,   123,    12,   126,   127,   116,     0,    63,    16,
+     130,     0,    64,   117,   105,   112,   113,   114,     0,     0,
+     130,   130,   118,    22,    23,    24,    18,     0,   107,    25,
+     108,   130,     0,     0,   115,     0,    19,     0,   106,   109,
+     121,    58,    59,    60,     0,     0,     0,   146,   147,   148,
+     149,   150,   151,   152,   153,    18,    43,    44,    41,    47,
+      46,    53,    42,   102,   154,   157,    45,     0,    20,     0,
+      32,    68,     0,    38,     0,    92,     0,    49,     0,    66,
+       0,    29,     0,    26,     0,    54,    18,   100,   132,   132,
+       0,    68,     0,     0,    70,    33,     0,    40,     0,    48,
+       0,     0,     0,    31,    30,     0,    57,    21,    55,     0,
+       0,     0,   133,   138,   144,   155,   140,   142,   158,     0,
+      35,    34,     0,     0,    10,     0,    68,    74,     8,    11,
+      37,    39,    50,    27,    51,    28,    67,     0,     0,     0,
+      89,     0,    90,    61,     0,   132,     0,     0,   132,     0,
+      17,    68,    69,     0,    71,     9,    56,    52,     0,    97,
+      99,     0,   103,     0,     0,     0,   145,   156,     0,   143,
+     159,    36,    73,     0,     0,     0,   101,    62,    84,   135,
+       0,     0,    72,    94,    98,     0,    82,    86,    88,     0,
+       0,     0,     0,    93,    95,     0,    80,     0,     0,    77,
+      78,    85,    91,   134,   136,     0,     0,    96,    75,    83,
+       0,     0,   139,   141,    76,     0,    79,   137,    81
   };
 
   const short
   VerilogParser::yypgoto_[] =
   {
-    -196,  -196,  -196,   154,    -9,  -196,   139,  -196,   -62,   -51,
-     -75,  -196,  -196,    96,  -196,  -196,  -196,    76,  -196,  -196,
-     -90,   -93,  -196,    58,  -196,  -196,  -196,  -196,  -196,  -196,
-      59,    32,  -196,  -196,   -16,  -196,  -113,  -196,  -196,  -119,
-    -196,   -40,  -196,  -196,   -27,  -196,  -196,  -196,  -196,  -196,
-      10,  -196,  -196,  -196,  -196,    -2,  -196,  -196,  -196,  -196,
-    -196,   135,  -196,   138,  -196,  -196,   150,  -196,  -196,  -196,
-    -196,  -196,  -196,   172,  -196,   188,  -196,   -22,  -107,  -195,
-      13,  -196,    33,  -196,    35,  -196,  -196,  -196,  -196,  -196,
-    -196,  -196,  -196,  -196,  -196
+    -208,  -208,  -208,   171,    -9,  -208,   160,  -208,   -16,   -53,
+     -78,  -208,  -208,   140,  -208,  -208,    61,    82,  -208,  -208,
+     -93,  -106,  -208,    67,  -208,  -208,  -208,  -208,  -208,  -208,
+      51,  -208,  -208,    57,    30,  -208,  -208,    -3,  -208,  -113,
+    -208,  -208,  -125,  -208,   -42,  -208,  -208,   -29,  -208,  -208,
+    -208,  -208,  -208,     9,  -208,    12,  -208,  -208,    -1,  -208,
+    -208,  -208,  -208,  -208,   146,  -208,   147,  -208,  -208,   154,
+    -208,  -208,  -208,  -208,  -208,  -208,   179,  -208,   200,  -208,
+     -28,  -117,  -207,    14,  -208,    35,  -208,    33,  -208,  -208,
+    -208,  -208,  -208,  -208,  -208,  -208,  -208,  -208
   };
 
   const unsigned char
   VerilogParser::yydefgoto_[] =
   {
-       0,     2,     3,     4,   147,   148,    30,    31,    32,   118,
-      67,    45,    57,    56,    58,   104,   154,   105,   106,    85,
-      99,   100,   116,   101,   102,    86,    59,    87,    88,   110,
-     128,   129,    89,   160,   149,   107,   119,   172,   150,   223,
-     235,   220,   221,   217,   206,   207,   208,   209,   210,   161,
-     162,   183,   194,   214,   215,   178,   179,   180,   132,    90,
-     111,    25,    46,    60,    61,    62,    47,    48,    41,     5,
-      13,    36,    21,    17,    18,     6,     7,     8,   134,   224,
-     200,   225,   135,   163,   138,   166,   139,   136,    92,    93,
-      94,   112,   165,   113,   168
+       0,     2,     3,     4,   156,   157,    30,    31,   163,   124,
+      67,    45,    57,    56,    58,   110,   164,   111,   112,    86,
+     101,   102,   122,   103,   104,    87,    59,    88,    89,   106,
+     107,    90,   116,   137,   138,    91,   171,   158,   113,   125,
+     183,   159,   233,   245,   230,   231,   227,   216,   217,   218,
+     219,   220,   172,   173,   194,   108,   224,   225,   189,   190,
+     191,   141,    92,   117,    25,    46,    60,    61,    62,    47,
+      48,    41,     5,    13,    36,    21,    17,    18,     6,     7,
+       8,   143,   234,   210,   235,   144,   174,   147,   177,   148,
+     145,    94,    95,    96,   118,   176,   119,   179
   };
 
   const short
   VerilogParser::yytable_[] =
   {
-      16,   151,   141,    95,    33,    66,   137,   115,  -125,   108,
-      24,  -105,  -106,    16,   205,    33,   -82,   226,    49,    14,
-      15,    14,    15,    51,    14,    15,    52,   173,    63,    49,
-     124,    44,     1,    66,   174,   130,   237,     1,    43,    63,
-       1,     9,    44,     1,   121,     1,     1,   122,    10,    33,
-      14,    15,   140,   170,    24,   144,    20,   190,    96,    66,
-     137,   153,    97,    14,    15,    98,   103,    14,    15,   145,
-      27,    28,    22,   202,    26,    27,    28,    23,    29,   146,
-     176,    19,   181,   156,   213,   182,   142,   143,    98,   231,
-     219,   199,   232,    35,   199,   114,   171,   103,    33,   127,
-      37,    33,    38,   133,   133,   191,   192,    33,    42,   234,
-      40,   219,    50,    98,    26,    27,    28,   155,    53,    54,
-      55,   127,    65,   159,    68,    70,   109,   114,    53,    54,
-      55,    71,    72,    73,    98,    74,    75,    76,    77,    78,
-      79,    80,    81,    82,    83,    14,    15,   127,   117,   120,
-     123,   126,   131,   169,   158,   133,   156,    11,   133,    84,
-     164,   167,   186,   177,   189,   184,   187,   205,   193,   195,
-      39,   196,   198,   159,   203,    98,   211,   212,    98,   218,
-     152,   222,   125,   227,   228,   230,   233,   238,   175,   157,
-     236,   229,   197,   204,    34,    12,   216,   185,    91,    69,
-     201,    64,   188
+      16,   160,   146,    66,    32,  -130,   121,   114,   150,  -110,
+      24,  -111,    49,    16,     1,   236,    22,    33,     9,    14,
+      15,    23,    63,    49,    14,    15,    14,    15,    33,    19,
+     184,    44,    66,    63,   247,     1,    43,   133,   139,    10,
+       1,     1,    44,   185,     1,    51,     1,   127,    52,    97,
+     128,    20,    14,    15,    24,    14,    15,   129,    98,   181,
+     130,   146,    33,    66,    99,   100,   105,   109,   201,    14,
+      15,   154,    27,    28,    35,    26,    27,    28,   212,    29,
+      38,   155,   187,   192,   241,   167,   193,   242,   223,   209,
+     100,   215,   209,   -87,   229,    26,    27,    28,    53,    54,
+      55,   151,   152,   109,   149,   136,    37,   153,    40,   142,
+     142,   120,   182,   244,    70,   229,    42,    33,    50,   100,
+      33,   105,   202,   203,    65,    68,   166,   115,    33,    33,
+     136,   120,   170,   123,   126,   131,   135,    53,    54,    55,
+      71,    72,    73,   100,    74,    75,    76,    77,    78,    79,
+      80,    81,    82,    83,    84,    14,    15,   132,   136,   140,
+     167,   169,   175,   178,   197,   180,   142,   188,   206,   142,
+     195,   200,   205,   198,    11,   208,   221,   213,   222,   105,
+     228,   162,   232,   238,   170,   237,   100,   215,   240,   100,
+     243,    39,   248,   165,   134,   161,   168,   186,   246,   239,
+     204,    34,   207,    85,   214,    64,   226,    12,    69,    93,
+     196,   199,   211
   };
 
   const unsigned char
   VerilogParser::yycheck_[] =
   {
-       9,   120,   115,    65,    20,    56,   113,    97,     3,    84,
-      19,     4,     4,    22,    37,    31,    39,   212,    40,    22,
-      23,    22,    23,    36,    22,    23,    39,   146,    50,    51,
-      33,    40,    38,    84,   147,   110,   231,    38,    39,    61,
-      38,    41,    51,    38,    33,    38,    38,    36,     0,    65,
-      22,    23,   114,   143,    63,   117,    32,   170,    67,   110,
-     167,   123,    34,    22,    23,    74,    75,    22,    23,    24,
-      25,    26,    36,   192,    24,    25,    26,    41,    28,    34,
-      33,     3,    33,    36,   203,    36,    35,    36,    97,    36,
-     209,   184,    39,    39,   187,    30,    31,   106,   114,   108,
-      26,   117,    27,   112,   113,    35,    36,   123,    27,   228,
-      38,   230,    33,   122,    24,    25,    26,   126,     5,     6,
-       7,   130,    29,   132,    33,     4,    11,    30,     5,     6,
-       7,     8,     9,    10,   143,    12,    13,    14,    15,    16,
-      17,    18,    19,    20,    21,    22,    23,   156,    29,    32,
-      32,    37,    40,    31,    38,   164,    36,     3,   167,    63,
-      36,    36,    33,    37,    33,    38,    38,    37,   177,    36,
-      31,    39,    38,   182,    38,   184,    36,    36,   187,    36,
-     122,    39,   106,    39,    38,    36,    39,    39,   156,   130,
-     230,   218,   182,   195,    22,     7,   205,   164,    63,    61,
-     187,    51,   167
+       9,   126,   119,    56,    20,     3,    99,    85,   121,     4,
+      19,     4,    40,    22,    39,   222,    37,    20,    42,    23,
+      24,    42,    50,    51,    23,    24,    23,    24,    31,     3,
+     155,    40,    85,    61,   241,    39,    40,    34,   116,     0,
+      39,    39,    51,   156,    39,    37,    39,    34,    40,    65,
+      37,    33,    23,    24,    63,    23,    24,    34,    67,   152,
+      37,   178,    65,   116,    35,    74,    75,    76,   181,    23,
+      24,    25,    26,    27,    40,    25,    26,    27,   203,    29,
+      28,    35,    34,    34,    37,    37,    37,    40,   213,   195,
+      99,    38,   198,    40,   219,    25,    26,    27,     5,     6,
+       7,    36,    37,   112,   120,   114,    27,   123,    39,   118,
+     119,    31,    32,   238,     4,   240,    28,   120,    34,   128,
+     123,   130,    36,    37,    30,    34,   135,    11,   131,   132,
+     139,    31,   141,    30,    33,    33,    38,     5,     6,     7,
+       8,     9,    10,   152,    12,    13,    14,    15,    16,    17,
+      18,    19,    20,    21,    22,    23,    24,    33,   167,    41,
+      37,    39,    37,    37,    34,    32,   175,    38,    40,   178,
+      39,    34,    37,    39,     3,    39,    37,    39,    37,   188,
+      37,   130,    40,    39,   193,    40,   195,    38,    37,   198,
+      40,    31,    40,   132,   112,   128,   139,   167,   240,   228,
+     188,    22,   193,    63,   205,    51,   215,     7,    61,    63,
+     175,   178,   198
   };
 
   const unsigned char
   VerilogParser::yystos_[] =
   {
-       0,    38,    43,    44,    45,   111,   117,   118,   119,    41,
-       0,    45,   117,   112,    22,    23,    46,   115,   116,     3,
-      32,   114,    36,    41,    46,   103,    24,    25,    26,    28,
-      48,    49,    50,    76,   115,    39,   113,    26,    27,    48,
-      38,   110,    27,    39,    46,    53,   104,   108,   109,   119,
-      33,    36,    39,     5,     6,     7,    55,    54,    56,    68,
-     105,   106,   107,   119,   108,    29,    51,    52,    33,   105,
+       0,    39,    44,    45,    46,   115,   121,   122,   123,    42,
+       0,    46,   121,   116,    23,    24,    47,   119,   120,     3,
+      33,   118,    37,    42,    47,   107,    25,    26,    27,    29,
+      49,    50,    51,    80,   119,    40,   117,    27,    28,    49,
+      39,   114,    28,    40,    47,    54,   108,   112,   113,   123,
+      34,    37,    40,     5,     6,     7,    56,    55,    57,    69,
+     109,   110,   111,   123,   112,    30,    52,    53,    34,   109,
        4,     8,     9,    10,    12,    13,    14,    15,    16,    17,
-      18,    19,    20,    21,    55,    61,    67,    69,    70,    74,
-     101,   103,   130,   131,   132,    50,    46,    34,    46,    62,
-      63,    65,    66,    46,    57,    59,    60,    77,    52,    11,
-      71,   102,   133,   135,    30,    62,    64,    29,    51,    78,
-      32,    33,    36,    32,    33,    59,    37,    46,    72,    73,
-      52,    40,   100,    46,   120,   124,   129,   120,   126,   128,
-      50,    78,    35,    36,    50,    24,    34,    46,    47,    76,
-      80,    81,    65,    50,    58,    46,    36,    72,    38,    46,
-      75,    91,    92,   125,    36,   134,   127,    36,   136,    31,
-      62,    31,    79,    81,    78,    73,    33,    37,    97,    98,
-      99,    33,    36,    93,    38,   124,    33,    38,   126,    33,
-      78,    35,    36,    46,    94,    36,    39,    92,    38,    63,
-     122,   122,    81,    38,    97,    37,    86,    87,    88,    89,
-      90,    36,    36,    81,    95,    96,    46,    85,    36,    81,
-      83,    84,    39,    81,   121,   123,   121,    39,    38,    86,
-      36,    36,    39,    39,    81,    82,    83,   121,    39
+      18,    19,    20,    21,    22,    56,    62,    68,    70,    71,
+      74,    78,   105,   107,   134,   135,   136,    51,    47,    35,
+      47,    63,    64,    66,    67,    47,    72,    73,    98,    47,
+      58,    60,    61,    81,    53,    11,    75,   106,   137,   139,
+      31,    63,    65,    30,    52,    82,    33,    34,    37,    34,
+      37,    33,    33,    34,    60,    38,    47,    76,    77,    53,
+      41,   104,    47,   124,   128,   133,   124,   130,   132,    51,
+      82,    36,    37,    51,    25,    35,    47,    48,    80,    84,
+      85,    66,    73,    51,    59,    59,    47,    37,    76,    39,
+      47,    79,    95,    96,   129,    37,   138,   131,    37,   140,
+      32,    63,    32,    83,    85,    82,    77,    34,    38,   101,
+     102,   103,    34,    37,    97,    39,   128,    34,    39,   130,
+      34,    82,    36,    37,    98,    37,    40,    96,    39,    64,
+     126,   126,    85,    39,   101,    38,    90,    91,    92,    93,
+      94,    37,    37,    85,    99,   100,    47,    89,    37,    85,
+      87,    88,    40,    85,   125,   127,   125,    40,    39,    90,
+      37,    37,    40,    40,    85,    86,    87,   125,    40
   };
 
   const unsigned char
   VerilogParser::yyr1_[] =
   {
-       0,    42,    43,    44,    44,    45,    46,    46,    47,    47,
-      47,    47,    48,    48,    49,    50,    50,    51,    52,    52,
-      53,    54,    55,    55,    55,    56,    57,    58,    59,    60,
-      60,    61,    62,    63,    63,    64,    64,    65,    66,    66,
-      67,    68,    68,    68,    68,    68,    69,    70,    71,    71,
-      72,    72,    73,    74,    74,    74,    75,    75,    76,    76,
-      76,    77,    77,    78,    78,    78,    79,    79,    80,    81,
-      82,    82,    83,    84,    84,    85,    86,    87,    87,    89,
-      88,    88,    90,    90,    91,    93,    92,    94,    95,    96,
-      96,    97,    98,    98,    99,   100,   100,   102,   101,   103,
-     104,   105,   105,   106,   106,   107,   107,   108,   108,   109,
-     109,   110,   110,   110,   112,   113,   111,   114,   114,   115,
-     116,   116,   117,   118,   118,   119,   119,   120,   120,   121,
-     122,   123,   123,   125,   124,   127,   126,   128,   128,   129,
-     129,   130,   130,   130,   130,   130,   130,   131,   131,   133,
-     134,   132,   135,   136,   132
+       0,    43,    44,    45,    45,    46,    47,    47,    48,    48,
+      48,    48,    49,    49,    50,    51,    51,    52,    53,    53,
+      54,    55,    56,    56,    56,    57,    58,    59,    60,    61,
+      61,    62,    63,    64,    64,    65,    65,    66,    67,    67,
+      68,    69,    69,    69,    69,    69,    70,    70,    71,    72,
+      72,    73,    74,    75,    75,    76,    76,    77,    78,    78,
+      78,    79,    79,    80,    80,    80,    81,    81,    82,    82,
+      82,    83,    83,    84,    85,    86,    86,    87,    88,    88,
+      89,    90,    91,    91,    93,    92,    92,    94,    94,    95,
+      97,    96,    98,    99,   100,   100,   101,   102,   102,   103,
+     104,   104,   106,   105,   107,   108,   109,   109,   110,   110,
+     111,   111,   112,   112,   113,   113,   114,   114,   114,   116,
+     117,   115,   118,   118,   119,   120,   120,   121,   122,   122,
+     123,   123,   124,   124,   125,   126,   127,   127,   129,   128,
+     131,   130,   132,   132,   133,   133,   134,   134,   134,   134,
+     134,   134,   135,   135,   137,   138,   136,   139,   140,   136
   };
 
   const signed char
@@ -2628,18 +2643,18 @@ namespace naja { namespace verilog {
        1,     1,     1,     1,     1,     1,     2,     5,     0,     1,
        4,     4,     1,     1,     1,     1,     1,     1,     3,     1,
        2,     3,     1,     2,     3,     2,     4,     3,     1,     3,
-       3,     2,     2,     2,     2,     2,     1,     5,     0,     1,
-       1,     3,     1,     1,     1,     1,     1,     3,     2,     3,
-       1,     1,     3,     0,     3,     1,     1,     3,     3,     1,
-       0,     1,     1,     1,     3,     1,     5,     1,     3,     0,
-       2,     1,     0,     1,     1,     0,     5,     1,     1,     0,
-       1,     5,     1,     3,     1,     0,     4,     0,     5,     1,
-       1,     2,     1,     1,     2,     0,     1,     1,     1,     1,
-       3,     0,     2,     3,     0,     0,     9,     0,     2,     2,
-       1,     3,     5,     1,     2,     0,     1,     0,     1,     1,
-       1,     1,     3,     0,     7,     0,     7,     1,     3,     1,
-       3,     1,     1,     1,     1,     1,     1,     1,     1,     0,
-       0,     5,     0,     0,     5
+       3,     2,     2,     2,     2,     2,     1,     1,     3,     1,
+       3,     3,     5,     0,     1,     1,     3,     1,     1,     1,
+       1,     1,     3,     2,     3,     1,     1,     3,     0,     3,
+       1,     1,     3,     3,     1,     0,     1,     1,     1,     3,
+       1,     5,     1,     3,     0,     2,     1,     0,     1,     1,
+       0,     5,     1,     1,     0,     1,     5,     1,     3,     1,
+       0,     4,     0,     5,     1,     1,     2,     1,     1,     2,
+       0,     1,     1,     1,     1,     3,     0,     2,     3,     0,
+       0,     9,     0,     2,     2,     1,     3,     5,     1,     2,
+       0,     1,     0,     1,     1,     1,     1,     3,     0,     7,
+       0,     7,     1,     3,     1,     3,     1,     1,     1,     1,
+       1,     1,     1,     1,     0,     0,     5,     0,     0,     5
   };
 
 
@@ -2651,21 +2666,23 @@ namespace naja { namespace verilog {
   {
   "\"end of file\"", "error", "\"invalid token\"", "MODULE_KW",
   "ENDMODULE_KW", "INOUT_KW", "INPUT_KW", "OUTPUT_KW", "SUPPLY0_KW",
-  "SUPPLY1_KW", "WIRE_KW", "SIGNED_KW", "ASSIGN_KW", "DEFPARAM_KW",
-  "AND_KW", "NAND_KW", "OR_KW", "NOR_KW", "XOR_KW", "XNOR_KW", "BUF_KW",
-  "NOT_KW", "IDENTIFIER_TK", "ESCAPED_IDENTIFIER_TK", "STRING_TK",
-  "CONSTVAL_TK", "BASE_TK", "BASED_CONSTVAL_TK", "SIGN_TK", "'['", "':'",
-  "']'", "'='", "';'", "'{'", "'}'", "','", "'.'", "'('", "')'", "'#'",
-  "'*'", "$accept", "source_text", "list_of_descriptions", "description",
-  "identifier", "primary", "constant_primary", "unary_operator",
-  "constant_expression", "range", "range.opt", "port_declaration",
-  "internal_ports_declaration", "port_type_io", "non_port_module_item",
-  "hierarchical_parameter_identifier", "constant_mintypmax_expression",
-  "defparam_assignment", "list_of_defparam_assignments",
-  "parameter_override", "hierarchical_net_identifier", "net_lvalue",
-  "list_of_net_lvalues", "net_assignment", "list_of_net_assignments",
-  "continuous_assign", "module_or_generate_item",
-  "module_or_generate_item_declaration", "net_declaration", "signed.opt",
+  "SUPPLY1_KW", "WIRE_KW", "SIGNED_KW", "ASSIGN_KW", "PARAMETER_KW",
+  "DEFPARAM_KW", "AND_KW", "NAND_KW", "OR_KW", "NOR_KW", "XOR_KW",
+  "XNOR_KW", "BUF_KW", "NOT_KW", "IDENTIFIER_TK", "ESCAPED_IDENTIFIER_TK",
+  "STRING_TK", "CONSTVAL_TK", "BASE_TK", "BASED_CONSTVAL_TK", "SIGN_TK",
+  "'['", "':'", "']'", "'='", "';'", "'{'", "'}'", "','", "'.'", "'('",
+  "')'", "'#'", "'*'", "$accept", "source_text", "list_of_descriptions",
+  "description", "identifier", "primary", "constant_primary",
+  "unary_operator", "constant_expression", "range", "range.opt",
+  "port_declaration", "internal_ports_declaration", "port_type_io",
+  "non_port_module_item", "hierarchical_parameter_identifier",
+  "constant_mintypmax_expression", "defparam_assignment",
+  "list_of_defparam_assignments", "parameter_override",
+  "hierarchical_net_identifier", "net_lvalue", "list_of_net_lvalues",
+  "net_assignment", "list_of_net_assignments", "continuous_assign",
+  "module_or_generate_item", "module_or_generate_item_declaration",
+  "parameter_declaration", "list_of_parameter_declarations",
+  "parameter_declaration_assignment", "net_declaration", "signed.opt",
   "list_of_identifiers", "net_identifier", "net_type",
   "list_of_module_instances", "number", "hierarchical_identifier",
   "constant_range_expression.opt", "list_of_expressions", "concatenation",
@@ -2697,22 +2714,22 @@ namespace naja { namespace verilog {
   const short
   VerilogParser::yyrline_[] =
   {
-       0,   201,   201,   203,   203,   205,   208,   209,   215,   218,
-     220,   221,   225,   227,   230,   232,   235,   247,   258,   258,
-     260,   265,   274,   275,   276,   279,   281,   283,   285,   291,
-     291,   293,   295,   297,   300,   305,   308,   313,   319,   319,
-     321,   324,   325,   326,   327,   328,   331,   333,   342,   343,
-     347,   350,   355,   358,   359,   360,   364,   365,   369,   372,
-     375,   382,   385,   391,   392,   400,   405,   408,   413,   415,
-     417,   417,   419,   426,   427,   430,   432,   438,   438,   441,
-     441,   442,   445,   445,   447,   449,   449,   455,   457,   459,
-     459,   461,   468,   469,   472,   474,   474,   477,   477,   487,
-     489,   495,   495,   497,   497,   499,   499,   503,   507,   509,
-     509,   511,   511,   511,   513,   514,   513,   525,   528,   532,
-     538,   538,   541,   543,   543,   545,   545,   547,   547,   549,
-     555,   563,   563,   565,   565,   572,   572,   581,   581,   584,
-     584,   587,   588,   589,   590,   591,   592,   595,   596,   600,
-     604,   600,   610,   614,   610
+       0,   202,   202,   204,   204,   206,   209,   210,   216,   219,
+     221,   222,   226,   228,   231,   233,   236,   248,   259,   259,
+     261,   266,   275,   276,   277,   280,   282,   284,   286,   292,
+     292,   294,   296,   298,   301,   306,   309,   314,   320,   320,
+     322,   325,   326,   327,   328,   329,   332,   332,   334,   337,
+     338,   341,   347,   356,   357,   361,   364,   369,   372,   373,
+     374,   378,   379,   383,   386,   389,   396,   399,   405,   406,
+     414,   419,   422,   427,   429,   431,   431,   433,   440,   441,
+     444,   446,   452,   452,   455,   455,   456,   459,   459,   461,
+     463,   463,   469,   471,   473,   473,   475,   482,   483,   486,
+     488,   488,   491,   491,   501,   503,   509,   509,   511,   511,
+     513,   513,   517,   521,   523,   523,   525,   525,   525,   527,
+     528,   527,   539,   542,   546,   552,   552,   555,   557,   557,
+     559,   559,   561,   561,   563,   569,   577,   577,   579,   579,
+     586,   586,   595,   595,   598,   598,   601,   602,   603,   604,
+     605,   606,   609,   610,   614,   618,   614,   624,   628,   624
   };
 
   void
@@ -2754,16 +2771,16 @@ namespace naja { namespace verilog {
        0,     2,     2,     2,     2,     2,     2,     2,     2,     2,
        2,     2,     2,     2,     2,     2,     2,     2,     2,     2,
        2,     2,     2,     2,     2,     2,     2,     2,     2,     2,
-       2,     2,     2,     2,     2,    40,     2,     2,     2,     2,
-      38,    39,    41,     2,    36,     2,    37,     2,     2,     2,
-       2,     2,     2,     2,     2,     2,     2,     2,    30,    33,
-       2,    32,     2,     2,     2,     2,     2,     2,     2,     2,
+       2,     2,     2,     2,     2,    41,     2,     2,     2,     2,
+      39,    40,    42,     2,    37,     2,    38,     2,     2,     2,
+       2,     2,     2,     2,     2,     2,     2,     2,    31,    34,
+       2,    33,     2,     2,     2,     2,     2,     2,     2,     2,
        2,     2,     2,     2,     2,     2,     2,     2,     2,     2,
        2,     2,     2,     2,     2,     2,     2,     2,     2,     2,
-       2,    29,     2,    31,     2,     2,     2,     2,     2,     2,
+       2,    30,     2,    32,     2,     2,     2,     2,     2,     2,
        2,     2,     2,     2,     2,     2,     2,     2,     2,     2,
        2,     2,     2,     2,     2,     2,     2,     2,     2,     2,
-       2,     2,     2,    34,     2,    35,     2,     2,     2,     2,
+       2,     2,     2,    35,     2,    36,     2,     2,     2,     2,
        2,     2,     2,     2,     2,     2,     2,     2,     2,     2,
        2,     2,     2,     2,     2,     2,     2,     2,     2,     2,
        2,     2,     2,     2,     2,     2,     2,     2,     2,     2,
@@ -2779,10 +2796,10 @@ namespace naja { namespace verilog {
        2,     2,     2,     2,     2,     2,     1,     2,     3,     4,
        5,     6,     7,     8,     9,    10,    11,    12,    13,    14,
       15,    16,    17,    18,    19,    20,    21,    22,    23,    24,
-      25,    26,    27,    28
+      25,    26,    27,    28,    29
     };
     // Last valid token kind.
-    const int code_max = 283;
+    const int code_max = 284;
 
     if (t <= 0)
       return symbol_kind::S_YYEOF;
@@ -2794,9 +2811,9 @@ namespace naja { namespace verilog {
 
 #line 9 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
 } } // naja::verilog
-#line 2798 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
+#line 2815 "/home/runner/work/naja/naja/thirdparty/naja-verilog/build/src/VerilogParser.cpp"
 
-#line 621 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
+#line 635 "/home/runner/work/naja/naja/thirdparty/naja-verilog/src/VerilogParser.yy"
 
 
 void naja::verilog::VerilogParser::error(

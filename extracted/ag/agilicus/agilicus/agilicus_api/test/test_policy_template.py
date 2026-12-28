@@ -13,11 +13,13 @@ import sys
 import unittest
 
 import agilicus_api
+from agilicus_api.model.captcha_policy_template import CaptchaPolicyTemplate
 from agilicus_api.model.invalid_policy_template import InvalidPolicyTemplate
 from agilicus_api.model.label_group import LabelGroup
 from agilicus_api.model.label_name import LabelName
 from agilicus_api.model.mfa_policy_template import MFAPolicyTemplate
 from agilicus_api.model.rule_action import RuleAction
+from agilicus_api.model.rule_action_captcha import RuleActionCaptcha
 from agilicus_api.model.simple_resource_policy_template import SimpleResourcePolicyTemplate
 from agilicus_api.model.simple_resource_policy_template_rule import SimpleResourcePolicyTemplateRule
 from agilicus_api.model.simple_resource_policy_template_structure import SimpleResourcePolicyTemplateStructure
@@ -25,11 +27,13 @@ from agilicus_api.model.source_info_policy_template import SourceInfoPolicyTempl
 from agilicus_api.model.time_of_day_condition import TimeOfDayCondition
 from agilicus_api.model.timeframe_policy_template import TimeframePolicyTemplate
 from agilicus_api.model.timeperiod_policy_template import TimeperiodPolicyTemplate
+globals()['CaptchaPolicyTemplate'] = CaptchaPolicyTemplate
 globals()['InvalidPolicyTemplate'] = InvalidPolicyTemplate
 globals()['LabelGroup'] = LabelGroup
 globals()['LabelName'] = LabelName
 globals()['MFAPolicyTemplate'] = MFAPolicyTemplate
 globals()['RuleAction'] = RuleAction
+globals()['RuleActionCaptcha'] = RuleActionCaptcha
 globals()['SimpleResourcePolicyTemplate'] = SimpleResourcePolicyTemplate
 globals()['SimpleResourcePolicyTemplateRule'] = SimpleResourcePolicyTemplateRule
 globals()['SimpleResourcePolicyTemplateStructure'] = SimpleResourcePolicyTemplateStructure

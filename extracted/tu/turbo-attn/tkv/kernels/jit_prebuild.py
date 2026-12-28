@@ -131,10 +131,29 @@ _HEADER_MODULES: tuple[str, ...] = (
     "tkv.kernels.turbo_attn_decode_mla",
     "tkv.kernels.turbo_attn_decode_latent_mqa",
     "tkv.kernels.cuda.prefill.turbo_attn_int8",
+    "tkv.kernels.cuda.prefill.turbo_attn_bf16_paged",
     "tkv.kernels.cuda_compress_store",
     "tkv.kernels.cuda_prefill_split_combine",
+    "tkv.kernels.cuda_rows_matmul",
     "tkv.kernels.cuda_sparse_topk",
 )
+
+
+def _header_text_with_local_includes(value: str, module_file: str | None) -> str:
+    """Return ``value`` plus any local ``#include "..."`` headers beside ``module_file``."""
+    if not module_file or '#include "' not in value:
+        return value
+    from pathlib import Path
+
+    base = Path(module_file).parent
+    chunks = [value]
+    for line in value.splitlines():
+        s = line.strip()
+        if s.startswith('#include "') and s.endswith('"'):
+            inc = base / s[len('#include "') : -1]
+            if inc.is_file():
+                chunks.append(inc.read_text(encoding="utf-8", errors="ignore"))
+    return "\n".join(chunks)
 
 
 def current_header(exported_functions: list[str]) -> str | None:
@@ -145,19 +164,23 @@ def current_header(exported_functions: list[str]) -> str | None:
             module = importlib.import_module(name)
         except Exception:  # noqa: BLE001 -- an unimportable launcher is no candidate
             continue
+        mod_file = getattr(module, "__file__", None)
         for value in vars(module).values():
-            if (
-                isinstance(value, str)
-                and value.startswith("#include <torch/extension.h>")
-                and all(f"{fn}(" in value for fn in exported_functions)
-            ):
-                found.add(value)
+            if isinstance(value, str) and value.startswith("#include <torch/extension.h>"):
+                haystack = _header_text_with_local_includes(value, mod_file)
+                if all(f"{fn}(" in haystack for fn in exported_functions):
+                    found.add(value)
     return found.pop() if len(found) == 1 else None
 
 
 #: The auxiliary units ``compile_kernel`` builds device-only, run from
 #: ``_devmod.aux_host``.
-_AUX_UNITS = ("_cuda_prefill_split_combine.cu", "_cuda_sparse_topk.cu", "_compact_verify.cu")
+_AUX_UNITS = (
+    "_cuda_prefill_split_combine.cu",
+    "_cuda_rows_matmul.cu",
+    "_cuda_sparse_topk.cu",
+    "_compact_verify.cu",
+)
 
 
 def builds_device_only(recipe: dict) -> bool:
@@ -166,7 +189,13 @@ def builds_device_only(recipe: dict) -> bool:
         return True
     cu = recipe["cu_path"]
     return cu.endswith(
-        (*_AUX_UNITS, "_turbo_attn_int8.cu", "_cuda_compress_store.cu", "_turbo_attn_decode.cu")
+        (
+            *_AUX_UNITS,
+            "_turbo_attn_int8.cu",
+            "_turbo_attn_bf16_paged.cu",
+            "_cuda_compress_store.cu",
+            "_turbo_attn_decode.cu",
+        )
     )
 
 
@@ -182,6 +211,8 @@ def _build_kernel(recipe: dict) -> None:
             _devmod.decode_host()
         elif recipe["cu_path"].endswith("_turbo_attn_int8.cu"):
             _devmod.prefill_host()
+        elif recipe["cu_path"].endswith("_turbo_attn_bf16_paged.cu"):
+            _devmod.bf16_host()
         elif recipe["cu_path"].endswith("_cuda_compress_store.cu"):
             _devmod.compress_store_host()
         elif recipe["cu_path"].endswith(_AUX_UNITS):

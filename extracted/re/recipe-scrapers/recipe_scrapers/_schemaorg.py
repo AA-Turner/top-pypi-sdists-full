@@ -237,6 +237,13 @@ class SchemaOrg:
             self.data.get("recipeIngredient") or self.data.get("ingredients") or []
         )
 
+        if isinstance(ingredients, dict):
+            if "@type" in ingredients:
+                ingredients = [ingredients]  # a single structured ingredient
+            else:
+                # some sites serialize the list as an object: {"1": "...", "2": "..."}
+                ingredients = list(ingredients.values())
+
         if ingredients and isinstance(ingredients[0], list):
             ingredients = list(chain(*ingredients))  # flatten
 
@@ -254,6 +261,8 @@ class SchemaOrg:
 
     def nutrients(self):
         nutrients = self.data.get("nutrition", {})
+        if not isinstance(nutrients, dict):
+            return {}
         cleaned_nutrients = {}
 
         for key, val in nutrients.items():

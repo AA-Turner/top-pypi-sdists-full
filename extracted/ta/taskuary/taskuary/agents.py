@@ -793,7 +793,7 @@ class NoAI(ValueError): "Nothing connected can run this - the reason a start sho
 
 def resolve_brain(store, kind: str = 'general', cli_only: bool = False) -> str:
     """'cli:<key>', 'connector:<id>' or '' - see above. `cli_only` for a run that cannot exist without a terminal. THE PICK EVERY ROAD READS: triage's (llm.effective_pick), the Assistant's
-    (concierge.default_pick), the general agent's (general._selected), a coding pane's (brain_for, brain_chain, cli_connections.brain_of)
+    (concierge.pick), the general agent's (general._selected), a coding pane's (brain_for, brain_chain, cli_connections.brain_of)
     and the router's fixed answer (brainroute._fixed) - two of them read a blank slot two ways, and a job ran on a CLI Settings did not name."""
     name = BRAIN_SETTING.get(kind, 'assistant_ai')
     v = '' if stale(store, name) else str(store.get_setting(name) or '').strip()
@@ -1606,7 +1606,8 @@ def acp_launch(profile: dict) -> dict:
             model, _ = split_pick(profile['model'])
             if model: cmd += [arg, model]
         return {'cmd': cmd, 'env': dict(known.get('acp_env') or {}), 'mode': '', 'meta': None, 'adapter': '', 'card': profile.get('card'), 'session_env': (),
-                'mcp': not known.get('mcp_file'), 'cli': family, 'joins': bool(known.get('joins'))}
+                'mcp': not known.get('mcp_file'), 'cli': family, 'joins': bool(known.get('joins')),
+                'gears': not arg}            # ...its model is the session's option where its command line takes none (_acp_gears)
     # the adapter's own command when it is installed (`npm i -g` puts it on PATH: ~2.3 s a start quicker, measured), else npx, pinned
     own = pathcache.which(ad['bin'])
     # ...but only the PINNED one (acpadapter.runs_pinned): a global left by an older release speaks what that release spoke, so npx
@@ -1650,7 +1651,7 @@ def acp_launch(profile: dict) -> dict:
     # that no task ever took: once the copy lands the next start runs IT, a different launch, and the npx one was left running for good)
     return {'cmd': cmd, 'env': env, 'mode': mode, 'must': theirs, 'meta': meta, 'adapter': ad['pkg'], 'system': system, 'unnamed_own': bool(ad.get('unnamed_own')),
             'rename': ad.get('rename', ''), 'dirs': dirs, 'card': profile.get('card'), 'mcp': not ad.get('own_mcp'),
-            'ahead': bool(own) or not acpadapter.fetching(ad), 'session_env': tuple(ad.get('session_env') or ()), 'joins': bool(ad.get('joins'))}
+            'ahead': bool(own) or not acpadapter.fetching(ad), 'session_env': tuple(ad.get('session_env') or ()), 'joins': bool(ad.get('joins')), 'gears': True}
 
 
 def _ours_off(args: list) -> list:
@@ -2004,7 +2005,7 @@ def run_acp(profile: dict, prompt: str, trace, resume: str = None, cancel=None, 
     profile = with_cmd(profile, store); name = profile['cmd']
     launch, cwd, keep = acp_launch(profile), _long(profile.get('cwd')), profile.get('keep_alive')
     env, base = _over(spawn_env(profile, extra_env), launch['env']), acp_base(profile, launch)
-    from . import clipool, gate as gate_
+    from . import clipool, gate as gate_, presswait
     sig = _acp_sig(launch, cwd, env)
     opener = lambda: acp_mod.Conversation(_acp_open(name, launch, cwd, env, resume, profile.get('timeout'), trace, fresh_if_gone=True, base=base), sig)
     conv = clipool.take(keep, sig, opener, resume) if keep else opener()      # ...its turn read opening from its start where none was up (general.cold)
@@ -2024,7 +2025,7 @@ def run_acp(profile: dict, prompt: str, trace, resume: str = None, cancel=None, 
     ctx_store, task_id = _RUN.get()
     gstore = store if store is not None else ctx_store
     gate = gate_.answerer({'store': gstore, 'task_id': task_id, 'cli': _cli_name(name), 'cwd': cwd, 'sid': client.session_id,
-                           'steer': lambda w: _steer_beside(client, told, w)}, trace, held, told)
+                           'steer': lambda w: '' if presswait.holding(at=(gstore, task_id)) else _steer_beside(client, told, w)}, trace, held, told)
     # ...THE AGENT'S OWN UPDATES ARE THE CHAT'S RECORD (the owner, 2026-11-23): a run for a task's chat (a trace that takes them: general's
     # `visible.acp`) hands each one in as it comes, before its trace's echo - drawn as the agent sent it, one row per call patched in place
     # ...and a permission asked is the call's own update too (its toolCall): onto its row, the agent's options with it, before the answer
@@ -2081,7 +2082,8 @@ def run_acp(profile: dict, prompt: str, trace, resume: str = None, cancel=None, 
     stop, ok = None, False               # ...set before anything can raise: the `finally` reads both, whatever ended the turn
     try:
         with conv.lock:
-            if launch['adapter']: _acp_gears(client, profile, name, trace); in_mode(client, launch, name)     # a native CLI took its model on its command line
+            if launch['gears']: _acp_gears(client, profile, name, trace)
+            in_mode(client, launch, name)
             # ...A STOP PRESSED BEFORE ITS PROMPT WAS SENT: the prompt is never sent. Sent and then cancelled, an agent quick enough did the work
             # he stopped (a call the gate allows on its own runs) and only its answer was thrown away. Nothing was asked: the conversation is sound
             if cancel is not None and cancel.is_set(): stop, ok = 'cancelled', True; raise Cancelled(client.session_id)
@@ -2098,14 +2100,6 @@ def run_acp(profile: dict, prompt: str, trace, resume: str = None, cancel=None, 
         aiusage.note_turn(aiusage.acp_turn(_cli_name(name), client.last_turn, client.session_id, since))
         # ONE CONTRACT FOR A STOPPED TURN on every road: Cancelled, with the conversation it was on - never a blank success
         if stop == 'cancelled' and cancel is not None and cancel.is_set(): raise Cancelled(client.session_id)
-        if stop and stop not in ('end_turn', 'cancelled'):                 # ...cancelled by its adapter at a no of ours: raised by prompt (acp.CutShort)
-            trace('progress', 'acp', f'the turn ended early: {stop}')
-            # ...and a turn that ended early with nothing said is a failure, as the kept road reads its CLI's own error result - never an empty reply
-            # filed as done: ended part-way, in the sentence for its reason, its conversation kept for the next line
-            # ...and one it ended at a refusal or a limit AFTER words is the same part-way end, its words kept in the steps - never a half answer
-            # filed as done, as the kept road files claude's own error_max_turns
-            if not said.strip() or stop == 'refusal' or stop in clipool.LIMITS:
-                raise_failure(name, f'the turn ended early: {stop}', launch['cmd'][0], resume, part_way=(clipool.ended_early(stop), client.session_id), card=profile.get('card'))
         diff = ''
         if cwd:
             head1 = _git(cwd, 'rev-parse', 'HEAD')
@@ -2128,7 +2122,8 @@ def run_acp(profile: dict, prompt: str, trace, resume: str = None, cancel=None, 
         over.set(); asked.set()
         tell_rest(gstore, task_id, told, client)
         steps.flush(stop if ok else 'error')
-        client.on_update, client.permit = None, None
+        # ...a kept conversation keeps this turn's gate and reader until its next turn sets its own: what its agent does after the prompt was
+        # answered (Codex's goal goes on by itself) is judged and drawn as any step - it was allowed unread
         with _CLI_CHILDREN_LOCK: _CLI_CHILDREN.discard(client.p)
         if not keep: client.close()
         elif not ok: clipool.drop(keep, conv)          # a turn that failed part-way is never sent again on that connection (MID_TURN)

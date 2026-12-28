@@ -732,6 +732,7 @@ class MakeArgParserTestCase(unittest.TestCase):
         args["years"] = [2017, 2018]
         args["acctnum"] = "12345"
         args["recid"] = "67890"
+        args["pdf"] = True
 
         with patch("getpass.getpass") as fake_getpass:
             with patch("builtins.print") as mock_print:
@@ -755,6 +756,7 @@ class MakeArgParserTestCase(unittest.TestCase):
                         {
                             "acctnum": "12345",
                             "recid": "67890",
+                            "include_pdf": True,
                             "dryrun": False,
                             "gen_newfileuid": True,
                             "skip_profile": False,
@@ -1413,6 +1415,27 @@ class FiIndexTestCase(unittest.TestCase):
         self.assertEqual(
             servers, [("0th Server", "server0"), ("1st Server", "server1")]
         )
+
+    def testFiIndexMixedCaseNickname(self):
+        # configparser lowercases [NAMES] keys, but not section names
+        parser = ConfigParser()
+        parser.read_string(
+            "[NAMES]\nOakmark = Oakmark Funds\n[Oakmark]\nurl = https://ofx.test.com\n"
+        )
+        with patch("ofxtools.scripts.ofxget.USERCFG", new=parser):
+            servers = ofxget.fi_index()
+
+        self.assertEqual(servers, [("Oakmark Funds", "Oakmark")])
+
+    def testFiCfgNames(self):
+        # Every server in the shipped fi.cfg has a name for ``ofxget list``
+        parser = ConfigParser()
+        parser.read(ofxget.CONFIGPATH)
+        with patch("ofxtools.scripts.ofxget.USERCFG", new=parser):
+            servers = ofxget.fi_index()
+
+        self.assertTrue(servers)
+        self.assertEqual([nick for name, nick in servers if not name], [])
 
     def testListFisNoServer(self):
         # Page a table of every FI's name and nickname

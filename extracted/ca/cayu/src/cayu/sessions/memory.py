@@ -94,6 +94,7 @@ from cayu.sessions import _memory_transcripts as memory_transcripts
 from cayu.sessions import _model_failover_rules as model_failover_rules
 from cayu.sessions import _model_stage_publication as model_stage_publication
 from cayu.sessions import _model_stage_rules as model_stage_rules
+from cayu.sessions import _numbered_ids, _run_attempt_ids
 from cayu.sessions import _operation_records as operation_record_rules
 from cayu.sessions import _page_reads as page_reads
 from cayu.sessions import _paired_writes as paired_writes
@@ -111,6 +112,13 @@ from cayu.sessions import records as session_record_rules
 from cayu.sessions import recovery as session_recovery_rules
 from cayu.sessions import requests as session_request_contracts
 from cayu.sessions import terminal_evidence as terminal_session_evidence
+from cayu.sessions._abandonment_checkpoint import (
+    ClosingAt,
+    SessionPosition,
+    abandonment_checkpoint_publication,
+    refused_by_status,
+    require_not_closed,
+)
 from cayu.sessions._checkpoint_mutations import (
     RuntimePublicationMutation,
     SessionRuntimePublicationConflict,
@@ -239,6 +247,7 @@ from cayu.sessions.records import (
     RunnerObservedEventIdentity,
     Session,
     SessionIdentity,
+    SessionIdRetired,
     SessionInvocationSnapshot,
     SessionRuntimeIdentity,
     SessionStateSnapshot,
@@ -403,7 +412,10 @@ class InMemorySessionStore(
     receipt that retires the session id and lets the same erase be replayed.
     The store keeps at most ``closure_receipt_limit`` receipts and evicts the
     oldest first, so a long-running process that deletes finished sessions
-    stays bounded. Eviction frees this store's identity reservation and drops
+    stays bounded. After that many later deletions a repeated ``run_once``,
+    ``run_tool_call_once`` or ``propose_tool_call_once`` no longer finds that
+    its session was deleted, and runs or asks again unless a dependent store refuses the ID.
+    Eviction frees this store's identity reservation and drops
     erase replay evidence. Dependent stores may still retire the identity;
     application admission refuses retained task-deletion claims. Use fresh IDs
     for new sessions. Durable stores keep every receipt.
@@ -710,10 +722,10 @@ class InMemorySessionStore(
             return True
 
     def _require_available_closure_identity_unlocked(self, session_id: str) -> None:
+        if session_id in self._session_closure_receipt_counts:
+            raise SessionIdRetired(session_id)
         for owner in self._session_closure_progress.owners((session_id,)):
             closure_records._check_closure_lineage_owner(owner, (session_id,))
-        if session_id in self._session_closure_receipt_counts:
-            raise ValueError("Session identity was retired by closure.")
 
     async def load_session_closure_tombstones(
         self, root_session_id: str, plan_id: str
@@ -795,6 +807,7 @@ class InMemorySessionStore(
             return tuple(tombstones)
 
     supports_session_titles: ClassVar[bool] = True
+    supports_queued_dispatch_receipt_sessions: ClassVar[bool] = True
     supports_environment_activity: ClassVar[bool] = True
     supports_usage_series: ClassVar[bool] = True
     supports_usage_cost_details: ClassVar[bool] = True
@@ -805,6 +818,7 @@ class InMemorySessionStore(
     supports_session_lineage: ClassVar[bool] = True
     supports_supervision_events: ClassVar[bool] = True
     supports_fork_controller_reads: ClassVar[bool] = True
+    supports_controller_fork_limit: ClassVar[bool] = True
     child_session_notification_version: ClassVar[int | None] = 1
     supports_public_authority_aliases: ClassVar[bool] = True
     supports_targeted_tool_grants: ClassVar[bool] = True
@@ -814,7 +828,7 @@ class InMemorySessionStore(
     model_failover_stage_version: ClassVar[int] = 1
     supports_active_invocation_execution_profiles: ClassVar[bool] = True
     invocation_lifecycle_command_version: ClassVar[int | None] = 1
-    terminal_interaction_publication_version: ClassVar[int | None] = 1
+    terminal_interaction_publication_version: ClassVar[int | None] = 2
     durable_model_terminalization_version: ClassVar[int | None] = 1
     queued_interaction_profile_handoff_version: ClassVar[int | None] = 1
     session_message_lifecycle_version: ClassVar[int | None] = 1
@@ -1326,6 +1340,7 @@ class InMemorySessionStore(
                 context_publication_keys=self._context_publication_keys,
                 context_views=self._context_views,
                 external_contents=self._external_contents,
+                session_closure_progress=self._session_closure_progress,
                 sessions=self._sessions,
             )
 
@@ -2201,6 +2216,7 @@ class InMemorySessionStore(
         transcript_validator: ForkTranscriptValidator | None = None,
         checkpoint_authority_decoder: ForkCheckpointAuthorityDecoder | None = None,
         operation_initializer: SessionOperationInitializer | None = None,
+        max_controller_forks: int | None = None,
     ) -> ProfiledSessionForkResult:
         relationship, copied_events = session_fork_rules._copy_profiled_fork_authority(
             fork=fork,
@@ -2220,6 +2236,7 @@ class InMemorySessionStore(
             events=copied_events,
             checkpoint_authority_decoder=checkpoint_authority_decoder,
             operation_initializer=operation_initializer,
+            max_controller_forks=max_controller_forks,
         )
         return ProfiledSessionForkResult(session=created, events=tuple(copied_events))
 
@@ -2238,6 +2255,7 @@ class InMemorySessionStore(
         events: list[Event] | None = None,
         checkpoint_authority_decoder: ForkCheckpointAuthorityDecoder | None = None,
         operation_initializer: SessionOperationInitializer | None = None,
+        max_controller_forks: int | None = None,
     ) -> Session:
         return await memory_session_creation.create_fork(
             self._session_creation_state,
@@ -2253,6 +2271,7 @@ class InMemorySessionStore(
             events=events,
             checkpoint_authority_decoder=checkpoint_authority_decoder,
             operation_initializer=operation_initializer,
+            max_controller_forks=max_controller_forks,
         )
 
     async def load(self, session_id: str) -> Session | None:
@@ -2272,6 +2291,49 @@ class InMemorySessionStore(
             if session is None:
                 return None
             return session.model_copy(deep=True)
+
+    async def _last_numbered_session_id(self, prefix: str, after: str, before: str) -> str | None:
+        async with self._lock:
+            return max(
+                (
+                    session_id
+                    for session_id in self._sessions
+                    if after < session_id < before
+                    and _numbered_ids.session_number(prefix, session_id) is not None
+                ),
+                default=None,
+            )
+
+    async def is_session_id_retired(self, session_id: str) -> bool:
+        async with self._lock:
+            return session_id in self._session_closure_receipt_counts
+
+    async def last_retired_session_number(self, prefix: str) -> int | None:
+        _numbered_ids.require_prefix(prefix)
+        async with self._lock:
+            return max(
+                (
+                    number
+                    for session_id in self._session_closure_receipt_counts
+                    if (number := _numbered_ids.session_number(prefix, session_id)) is not None
+                ),
+                default=None,
+            )
+
+    async def last_run_once_attempt(self, session_id: str) -> tuple[int, bool] | None:
+        async with self._lock:
+            return max(
+                (
+                    (number, retired)
+                    for ids, retired in (
+                        (self._sessions, False),
+                        (self._session_closure_receipt_counts, True),
+                    )
+                    for found in ids
+                    if (number := _run_attempt_ids.attempt_number(session_id, found)) is not None
+                ),
+                default=None,
+            )
 
     async def load_state(self, session_id: str) -> SessionStateSnapshot | None:
         session_id = require_clean_nonblank(session_id, "session_id")
@@ -3008,12 +3070,13 @@ class InMemorySessionStore(
             for owner in self._session_closure_progress.owners((session_id,)):
                 closure_records._check_closure_lineage_owner(owner, (session_id,))
             if session.status not in allowed_statuses:
-                raise SessionStatusConflict(
-                    f"Session status transition not allowed: {session.status} -> {to_status}"
+                raise refused_by_status(
+                    self._checkpoints.get(session_id),
+                    f"Session status transition not allowed: {session.status} -> {to_status}",
                 )
             if to_status is SessionStatus.RUNNING:
                 self._require_external_wait_admission_unlocked(session)
-            paired_writes.require_owed_outcome_kept(
+            paired_writes.require_ending_may_change(
                 session.status, to_status, self._checkpoints.get(session_id)
             )
 
@@ -3124,6 +3187,7 @@ class InMemorySessionStore(
         require_no_active_model_completion_dispatch: bool = False,
         temporary_service_admission: TemporaryServiceAdmission | None = None,
         deadline_admission: deadline_replacement.ExecutionDeadlineAdmission | None = None,
+        materialize_deferred_input: bool = False,
     ) -> Session:
         from cayu.sessions._temporary_continuation_scope import prepare_temporary_transition
 
@@ -3195,12 +3259,13 @@ class InMemorySessionStore(
             for owner in self._session_closure_progress.owners((session_id,)):
                 closure_records._check_closure_lineage_owner(owner, (session_id,))
             if session.status not in allowed_statuses:
-                raise SessionStatusConflict(
-                    f"Session status transition not allowed: {session.status} -> {to_status}"
+                raise refused_by_status(
+                    self._checkpoints.get(session_id),
+                    f"Session status transition not allowed: {session.status} -> {to_status}",
                 )
             if to_status is SessionStatus.RUNNING:
                 self._require_external_wait_admission_unlocked(session)
-            paired_writes.require_owed_outcome_kept(
+            paired_writes.require_ending_may_change(
                 session.status, to_status, self._checkpoints.get(session_id)
             )
             from cayu.sessions._standing_admission import current_standing_admission
@@ -3228,19 +3293,9 @@ class InMemorySessionStore(
                     ceiling=prepared_tool_capability_ceiling,
                 )
                 expected_latest_interaction_event_id = standing.grant.previous.completion_event_id
-            if expected_latest_interaction_event_id is not None:
-                latest_interactions = self._latest_interaction_event_records_by_sequence.get(
-                    session_id,
-                    [],
-                )
-                latest_interaction = latest_interactions[-1] if latest_interactions else None
-                if (
-                    latest_interaction is None
-                    or latest_interaction.event.id != expected_latest_interaction_event_id
-                ):
-                    raise SessionRunFenced(
-                        "Session latest interaction changed before the status transition."
-                    )
+            self._require_latest_interaction_unlocked(
+                session_id, expected_latest_interaction_event_id, write="status transition"
+            )
             if require_no_active_model_completion_dispatch:
                 operation_records = self._session_operation_records.get(session_id, {})
                 active_record = operation_records.get(MODEL_COMPLETION_ACTIVE_STAGE_STORAGE_KEY)
@@ -3506,6 +3561,12 @@ class InMemorySessionStore(
                         [interaction_id] * len(source_messages),
                     )
                 updated = self._sessions[session_id]
+            elif materialize_deferred_input:
+                memory_transcripts.append_deferred_input(
+                    self._transcript_indexes_unlocked(),
+                    self._deferred_interaction_inputs,
+                    session_id,
+                )
             result = updated.model_copy(deep=True)
             if to_status == SessionStatus.RUNNING:
                 invocation_scope._activate_session_run_fence(result)
@@ -3535,6 +3596,8 @@ class InMemorySessionStore(
                 raise SessionStatusConflict(
                     f"Session status transition not allowed: {session.status} -> {to_status}"
                 )
+            if to_status is SessionStatus.RUNNING:
+                require_not_closed(self._checkpoints.get(session_id))
             if any(
                 (session_id, delivery_mode) in self._pending_session_messages
                 for delivery_mode in SessionMessageDeliveryMode
@@ -3761,6 +3824,8 @@ class InMemorySessionStore(
                 raise SessionStatusConflict(
                     f"Session status transition not allowed: {session.status} -> {target_status}"
                 )
+            if target_status is SessionStatus.RUNNING:
+                require_not_closed(current_checkpoint)
             paired_writes.require_owed_decision_authority(
                 to_status=target_status,
                 checkpoint_mutation=checkpoint_mutation_request,
@@ -4175,7 +4240,10 @@ class InMemorySessionStore(
             if session is None:
                 raise KeyError(f"Session not found: {session_id}")
             if session.status not in allowed_statuses:
-                raise SessionStatusConflict(f"Session status cannot be fenced: {session.status}")
+                raise refused_by_status(
+                    self._checkpoints.get(session_id),
+                    f"Session status cannot be fenced: {session.status}",
+                )
             for owner in self._session_closure_progress.owners((session_id,)):
                 closure_records._check_closure_lineage_owner(owner, (session_id,))
             current = self._checkpoints.get(session_id)
@@ -5250,19 +5318,23 @@ class InMemorySessionStore(
         self,
         session_id: str,
         *,
-        checkpoint_transform: CheckpointTransform,
+        checkpoint_transform: CheckpointTransform | None = None,
+        store_time_checkpoint_transform: StoreTimeCheckpointTransform | None = None,
         events: list[Event],
         expected_statuses: set[SessionStatus] | None = None,
         expected_run_epoch: int | None = None,
         expected_transcript_cursor: int | None = None,
+        expected_latest_interaction_event_id: str | None = None,
     ) -> Session:
         return await self._publish_checkpoint_and_events(
             session_id,
             checkpoint_transform=checkpoint_transform,
+            store_time_checkpoint_transform=store_time_checkpoint_transform,
             events=events,
             expected_statuses=expected_statuses,
             expected_run_epoch=expected_run_epoch,
             expected_transcript_cursor=expected_transcript_cursor,
+            expected_latest_interaction_event_id=expected_latest_interaction_event_id,
             preserve_completion_result_publications=True,
         )
 
@@ -5284,6 +5356,15 @@ class InMemorySessionStore(
             preserve_completion_result_publications=False,
         )
 
+    def _require_latest_interaction_unlocked(
+        self, session_id: str, expected_event_id: str | None, *, write: str
+    ) -> None:
+        if expected_event_id is None:
+            return
+        latest = self._latest_interaction_event_records_by_sequence.get(session_id, [])
+        if not latest or latest[-1].event.id != expected_event_id:
+            raise SessionRunFenced(f"Session latest interaction changed before the {write}.")
+
     async def _publish_checkpoint_and_events(
         self,
         session_id: str,
@@ -5294,6 +5375,7 @@ class InMemorySessionStore(
         expected_statuses: set[SessionStatus] | None,
         expected_run_epoch: int | None,
         expected_transcript_cursor: int | None,
+        expected_latest_interaction_event_id: str | None = None,
         preserve_completion_result_publications: bool,
     ) -> Session:
         session_id, copied_events = session_event_rules._copy_session_event_batch(
@@ -5332,6 +5414,9 @@ class InMemorySessionStore(
                     "Session source transcript cursor is stale: expected "
                     f"{expected_transcript_cursor}, current {current_cursor}."
                 )
+            self._require_latest_interaction_unlocked(
+                session_id, expected_latest_interaction_event_id, write="checkpoint publication"
+            )
             current = self._checkpoints.get(session_id)
             callback_session = session.model_copy(deep=True)
             callback_checkpoint = checkpoint_preservation._copy_checkpoint_for_transform(
@@ -6873,6 +6958,7 @@ class InMemorySessionStore(
         fork_lineage_owner: str | None = None,
         without_reservation_for: str | None = None,
         reserved_for: str | None = None,
+        reported_charges: bool = False,
     ) -> CostAccountingSnapshot:
         return await memory_event_reads.read_cost_accounting(
             self._read_event_state,
@@ -6887,6 +6973,7 @@ class InMemorySessionStore(
             fork_lineage_owner=fork_lineage_owner,
             without_reservation_for=without_reservation_for,
             reserved_for=reserved_for,
+            reported_charges=reported_charges,
         )
 
     async def fold_event_snapshot(
@@ -7319,6 +7406,20 @@ class InMemorySessionStore(
             self._sessions[session_id] = session.model_copy(
                 update={"last_activity_at": self._ownership_clock()}
             )
+
+    async def close_ended_session(
+        self, session_id: str, *, position: SessionPosition, record: dict[str, Any]
+    ) -> bool:
+        closing = ClosingAt(position, record)
+
+        def close(session: Session, checkpoint: dict[str, Any] | None) -> dict[str, Any] | None:
+            events = self._events.get(session_id)
+            last = self._event_records_by_id[session_id, events[-1].id].sequence if events else None
+            return closing(session, checkpoint, last)
+
+        with abandonment_checkpoint_publication():
+            await self.transform_checkpoint(session_id, close)
+        return closing.closed
 
     async def transform_checkpoint(
         self,

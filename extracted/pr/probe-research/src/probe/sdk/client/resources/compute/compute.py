@@ -133,6 +133,13 @@ class ComputeMixin:
         run does not exist or you cannot read it."""
         return get_items(self.transport.get(f"/v1/runs/{_quote(run)}/gpus"), "stints")
 
+    def get_run_machine_curves(self, run: str, *, max_points: int = 60) -> dict[str, Any]:
+        """``GET /v1/runs/{id or slug}/machine-curves``: the run's GPU, RAM and power as its machines measured them, for
+        the metrics it did not send itself: ``curves``, each with its ``node``, ``key``, ``gpu_index``, ``min``, ``mean``,
+        ``max``, at most ``max_points`` ``points`` and a ``note`` of what else is in it."""
+        return _get_object(self.transport.get(f"/v1/runs/{_quote(run)}/machine-curves",
+                                              params={"max_points": str(int(max_points))}))
+
     def register_cluster_machines(self, page: Mapping[str, Any]) -> dict[str, Any]:
         """``POST /v1/compute/clusters/machines``: one page of a connected cluster's machine list (T7)."""
         return dict(self.transport.post("/v1/compute/clusters/machines", dict(page)) or {})
@@ -203,6 +210,22 @@ def describe_idle_action(answer: Mapping[str, Any]) -> str | None:
     if action == IdleActionKind.digest and answer.get("digest_available") is False:
         return _DIGEST_LOST
     return _IDLE_ACTIONS.get(action) or f"When a machine goes idle, Probe does: {action}."
+
+
+def read_run_compute(client: Any, run: str, *, max_points: int = 60) -> dict[str, Any]:
+    """What a run's machines say of it: its ``stints`` (`list_run_gpus`) and, once it has one, the ``curves``
+    (`get_run_machine_curves`). No ``curves`` key from an older server; a ``note`` when they could not be read."""
+    stints = client.list_run_gpus(run)
+    if not stints:
+        return {"stints": stints}
+    try:
+        return {"stints": stints, **client.get_run_machine_curves(run, max_points=max_points)}
+    except errors.NotFoundError as exc:
+        if not errors.is_route_absent(exc):
+            raise
+        return {"stints": stints}
+    except (errors.ServerError, errors.TransportError) as exc:
+        return {"stints": stints, "note": f"The machines' curves could not be read: {exc}"}
 
 
 def summarize_series(history: Mapping[str, Any], *, max_points: int = 60) -> list[dict[str, Any]]:

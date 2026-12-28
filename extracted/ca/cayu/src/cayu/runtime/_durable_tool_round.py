@@ -78,6 +78,7 @@ from cayu.runtime._fork_tool_call_limit import recovered_limit_refusal
 from cayu.runtime._invocation_lifecycle import (
     InvocationContext,
 )
+from cayu.runtime._loop_policy_closure import PolicyClosure, policy_blocked_event
 from cayu.runtime._message_redaction import redact_runtime_message_for_boundary
 from cayu.runtime._never_ran_terminals import terminal_never_ran
 from cayu.runtime._phase_timing import (
@@ -96,6 +97,8 @@ from cayu.runtime._tool_effect_state import (
     ToolEffectRecord,
     ToolEffectStateOwner,
 )
+from cayu.runtime._tool_invocation.place_starts import load_started_places
+from cayu.runtime._tool_invocation.terminal import published_without_a_hook
 from cayu.runtime._tool_round_continuation import ToolRoundContinuation
 from cayu.runtime._tool_round_staging import (
     StagedTerminalBatch,
@@ -1021,7 +1024,7 @@ class DurableToolRound:
         messages: list[Message],
         tool_calls: list[runtime_records.ToolCallRequest],
         completed_tool_outcomes: list[runtime_records.ToolCallOutcome],
-        decision: StopDecision,
+        decision: StopDecision | PolicyClosure,
         registered_agent: runtime_records.RegisteredAgentState,
         registered_environment: runtime_records.RegisteredEnvironment | None,
         execution_profile: ExecutionProfileIdentity | None,
@@ -1059,11 +1062,16 @@ class DurableToolRound:
         remaining_tool_calls = [
             tool_call for tool_call in tool_calls if tool_call.id not in completed_ids
         ]
-        skipped_outcomes = _limit_reached_tool_round_results(
-            tool_calls=remaining_tool_calls,
-            decision=decision,
-            tool_round_identity=tool_round_identity,
-        )
+        if isinstance(decision, PolicyClosure):
+            skipped_outcomes = [
+                decision.outcome(call, tool_round_identity) for call in remaining_tool_calls
+            ]
+        else:
+            skipped_outcomes = _limit_reached_tool_round_results(
+                tool_calls=remaining_tool_calls,
+                decision=decision,
+                tool_round_identity=tool_round_identity,
+            )
         completed_tool_outcomes = tool_results.redact_tool_call_outcomes(
             completed_tool_outcomes,
             redactor,
@@ -1090,8 +1098,20 @@ class DurableToolRound:
                     )
                 ),
             )
-            yield await self._event_writer.emit(
-                _limit_reached_tool_call_event(
+            if isinstance(decision, PolicyClosure):
+                skipped_event = event_with_execution_profile_authority(
+                    policy_blocked_event(
+                        skipped_outcome,
+                        session=session,
+                        registered_agent=registered_agent,
+                        registered_environment=registered_environment,
+                        identity=tool_round_identity,
+                        redactor=base_round_redactor,
+                    ),
+                    execution_profile,
+                )
+            else:
+                skipped_event = _limit_reached_tool_call_event(
                     session=session,
                     registered_agent=registered_agent,
                     registered_environment=registered_environment,
@@ -1100,7 +1120,7 @@ class DurableToolRound:
                     tool_round_identity=tool_round_identity,
                     execution_profile=execution_profile,
                 )
-            )
+            yield await self._event_writer.emit(skipped_event)
 
         source_checkpoint, pending_round = await self._load_pending_round(
             "Limited tool round lost its durable pending marker."
@@ -1296,10 +1316,23 @@ class DurableToolRound:
                 result, confirmed_effect_record = await reconcile_call(pending_tool_call, tool_call)
             if result is None:
                 registered_tool = registered_agent.executable_tool(pending_tool_call.tool_name)
+                started = pending_tool_call.tool_call_id in effective_started_ids
                 result = tool_round_recovery.unknown_recovered_tool_result(
                     pending_tool_call=pending_tool_call,
                     pending_round=pending_round,
-                    started=pending_tool_call.tool_call_id in effective_started_ids,
+                    started=started,
+                    places=(
+                        await load_started_places(
+                            self._session_store,
+                            self._session.id,
+                            {
+                                **self._identity.payload(),
+                                "tool_call_id": pending_tool_call.tool_call_id,
+                            },
+                        )
+                        if started and registered_tool is not None and registered_tool.runs_tools
+                        else ()
+                    ),
                     effect=None if registered_tool is None else registered_tool.effect,
                     arguments_shown=(
                         pending_round.assistant_publication is not None
@@ -1754,6 +1787,10 @@ class DurableToolRound:
                 ),
                 hooks_already_completed=hooks_state == "completed",
                 invocation_context=invocation_context,
+                tool_wrote_result=(
+                    expected_outcome.call.id in staged_events_by_id
+                    or not tool_round_recovery.is_unknown_recovered_result(expected_outcome.result)
+                ),
             )
             async with aclosing(terminal_stream) as terminal_events:
                 async for event, emitted_outcome in terminal_events:
@@ -1768,7 +1805,9 @@ class DurableToolRound:
                     if (
                         emitted_outcome is not None
                         and hooks_state != "pending"
-                        and emitted_outcome != expected_public_outcome
+                        and not published_without_a_hook(
+                            terminal_event, expected_public_outcome, event, emitted_outcome
+                        )
                     ):
                         raise RuntimeError("Recovered tool-round hooks changed terminal evidence.")
 

@@ -28,6 +28,9 @@ from .literals import (
     AggregationFindingTypeType,
     AggregationResourceTypeType,
     AggregationTypeType,
+    AmiConfigurationStatusType,
+    AmiScanDurationType,
+    AmiScanModeType,
     AmiSortByType,
     ArchitectureType,
     AssociationResultStatusCodeType,
@@ -53,6 +56,7 @@ from .literals import (
     CodeScanStatusType,
     CodeSnippetErrorCodeType,
     ConfigurationLevelType,
+    ConnectorCloudProviderType,
     ConnectorHealthStatusType,
     ConnectorTypeType,
     ContainerImagePullDateRescanDurationType,
@@ -94,13 +98,17 @@ from .literals import (
     LambdaLayerSortByType,
     ListCisScansDetailLevelType,
     ListCisScansSortByType,
+    MachineImagePlatformType,
     NetworkProtocolType,
+    OnDemandScanStatusReasonType,
+    OnDemandScanStatusType,
     OperationType,
     PackageManagerType,
     PackageSortByType,
     PackageTypeType,
     PeriodicScanFrequencyType,
     ProviderType,
+    PurlQualifierKeyType,
     RelationshipStatusType,
     ReportFormatType,
     ReportingErrorCodeType,
@@ -109,9 +117,13 @@ from .literals import (
     ResourceStringComparisonType,
     ResourceTypeType,
     RuleSetCategoryType,
+    RuntimeReachabilityComparisonType,
+    RuntimeReachabilityReasonType,
+    RuntimeReachabilityType,
     RuntimeType,
     SbomReportFormatType,
     ScanModeType,
+    ScanSourceType,
     ScanStatusCodeType,
     ScanStatusReasonType,
     ScanTypeType,
@@ -147,6 +159,12 @@ __all__ = (
     "AggregationResponseTypeDef",
     "AmiAggregationResponseTypeDef",
     "AmiAggregationTypeDef",
+    "AmiConfigurationStateTypeDef",
+    "AmiConfigurationTypeDef",
+    "AmiScanModeConfigurationOutputTypeDef",
+    "AmiScanModeConfigurationTypeDef",
+    "AmiScanModeConfigurationUnionTypeDef",
+    "AmiTagFilterTypeDef",
     "AssociateConfigurationRequestTypeDef",
     "AssociateMemberRequestTypeDef",
     "AssociateMemberResponseTypeDef",
@@ -218,6 +236,9 @@ __all__ = (
     "CodeRepositoryMetadataTypeDef",
     "CodeRepositoryOnDemandScanTypeDef",
     "CodeSecurityIntegrationSummaryTypeDef",
+    "CodeSecurityIntegrationVpcConfigurationOutputTypeDef",
+    "CodeSecurityIntegrationVpcConfigurationTypeDef",
+    "CodeSecurityIntegrationVpcConfigurationUnionTypeDef",
     "CodeSecurityResourceTypeDef",
     "CodeSecurityScanConfigurationAssociationSummaryTypeDef",
     "CodeSecurityScanConfigurationOutputTypeDef",
@@ -263,6 +284,7 @@ __all__ = (
     "CreateFilterResponseTypeDef",
     "CreateFindingsReportRequestTypeDef",
     "CreateFindingsReportResponseTypeDef",
+    "CreateGitHubEnterpriseIntegrationDetailTypeDef",
     "CreateGitLabSelfManagedIntegrationDetailTypeDef",
     "CreateIntegrationDetailTypeDef",
     "CreateSbomExportRequestTypeDef",
@@ -332,6 +354,12 @@ __all__ = (
     "FreeTrialAccountInfoTypeDef",
     "FreeTrialInfoErrorTypeDef",
     "FreeTrialInfoTypeDef",
+    "GcpCapabilityScopeInputTypeDef",
+    "GcpCapabilityScopeTypeDef",
+    "GcpProviderDetailCreateTypeDef",
+    "GcpProviderDetailUpdateTypeDef",
+    "GcpScopeConfigurationInputTypeDef",
+    "GcpScopeConfigurationTypeDef",
     "GetCisScanReportRequestTypeDef",
     "GetCisScanReportResponseTypeDef",
     "GetCisScanResultDetailsRequestPaginateTypeDef",
@@ -356,8 +384,11 @@ __all__ = (
     "GetFindingsReportStatusResponseTypeDef",
     "GetMemberRequestTypeDef",
     "GetMemberResponseTypeDef",
+    "GetOnDemandScanStatusRequestTypeDef",
+    "GetOnDemandScanStatusResponseTypeDef",
     "GetSbomExportRequestTypeDef",
     "GetSbomExportResponseTypeDef",
+    "GitHubEnterpriseServerAppRegistrationDetailTypeDef",
     "ImageLayerAggregationResponseTypeDef",
     "ImageLayerAggregationTypeDef",
     "ImageTypeDef",
@@ -421,11 +452,16 @@ __all__ = (
     "ListMembersRequestPaginateTypeDef",
     "ListMembersRequestTypeDef",
     "ListMembersResponseTypeDef",
+    "ListOnDemandScansRequestPaginateTypeDef",
+    "ListOnDemandScansRequestTypeDef",
+    "ListOnDemandScansResponseTypeDef",
     "ListTagsForResourceRequestTypeDef",
     "ListTagsForResourceResponseTypeDef",
     "ListUsageTotalsRequestPaginateTypeDef",
     "ListUsageTotalsRequestTypeDef",
     "ListUsageTotalsResponseTypeDef",
+    "MachineImageDetailsTypeDef",
+    "MachineImageMetadataTypeDef",
     "MapFilterTypeDef",
     "MemberAccountEc2DeepInspectionStatusStateTypeDef",
     "MemberAccountEc2DeepInspectionStatusTypeDef",
@@ -434,6 +470,7 @@ __all__ = (
     "NetworkPathTypeDef",
     "NetworkReachabilityDetailsTypeDef",
     "NumberFilterTypeDef",
+    "OnDemandScanTypeDef",
     "PackageAggregationResponseTypeDef",
     "PackageAggregationTypeDef",
     "PackageFilterTypeDef",
@@ -449,6 +486,7 @@ __all__ = (
     "ProviderDetailCreateTypeDef",
     "ProviderDetailUpdateTypeDef",
     "ProviderFilterTypeDef",
+    "PurlQualifierFilterTypeDef",
     "RecommendationTypeDef",
     "RemediationTypeDef",
     "RepositoryAggregationResponseTypeDef",
@@ -465,6 +503,8 @@ __all__ = (
     "ResourceStringFilterTypeDef",
     "ResourceTypeDef",
     "ResponseMetadataTypeDef",
+    "RuntimeReachabilityFilterTypeDef",
+    "RuntimeReachabilityReasonFilterTypeDef",
     "ScanStatusTypeDef",
     "ScheduleOutputTypeDef",
     "ScheduleTypeDef",
@@ -488,6 +528,8 @@ __all__ = (
     "StartCisSessionRequestTypeDef",
     "StartCodeSecurityScanRequestTypeDef",
     "StartCodeSecurityScanResponseTypeDef",
+    "StartOnDemandScanRequestTypeDef",
+    "StartOnDemandScanResponseTypeDef",
     "StateTypeDef",
     "StatusCountsTypeDef",
     "StepTypeDef",
@@ -521,6 +563,8 @@ __all__ = (
     "UpdateEncryptionKeyRequestTypeDef",
     "UpdateFilterRequestTypeDef",
     "UpdateFilterResponseTypeDef",
+    "UpdateGitHubEnterpriseServerAppInstallationDetailTypeDef",
+    "UpdateGitHubEnterpriseServerIntegrationDetailTypeDef",
     "UpdateGitHubIntegrationDetailTypeDef",
     "UpdateGitLabSelfManagedIntegrationDetailTypeDef",
     "UpdateIntegrationDetailsTypeDef",
@@ -576,6 +620,7 @@ ResourceStatusTypeDef = TypedDict(
         "lambda": NotRequired[StatusType],
         "lambdaCode": NotRequired[StatusType],
         "codeRepository": NotRequired[StatusType],
+        "ami": NotRequired[StatusType],
     },
 )
 
@@ -590,6 +635,11 @@ class FindingTypeAggregationTypeDef(TypedDict):
 class StringFilterTypeDef(TypedDict):
     comparison: StringComparisonType
     value: str
+
+
+class AmiTagFilterTypeDef(TypedDict):
+    key: str
+    value: NotRequired[str]
 
 
 class CodeSecurityResourceTypeDef(TypedDict):
@@ -623,6 +673,7 @@ AutoEnableTypeDef = TypedDict(
         "lambda": NotRequired[bool],
         "lambdaCode": NotRequired[bool],
         "codeRepository": NotRequired[bool],
+        "ami": NotRequired[bool],
     },
 )
 
@@ -887,6 +938,24 @@ CodeSecurityIntegrationSummaryTypeDef = TypedDict(
 )
 
 
+class CodeSecurityIntegrationVpcConfigurationOutputTypeDef(TypedDict):
+    vpcId: str
+    vpcEndpointId: str
+    codeConnectionsHostArn: NotRequired[str]
+    subnetIds: NotRequired[list[str]]
+    securityGroups: NotRequired[list[str]]
+    tlsCertificate: NotRequired[str]
+
+
+class CodeSecurityIntegrationVpcConfigurationTypeDef(TypedDict):
+    vpcId: str
+    vpcEndpointId: str
+    codeConnectionsHostArn: NotRequired[str]
+    subnetIds: NotRequired[Sequence[str]]
+    securityGroups: NotRequired[Sequence[str]]
+    tlsCertificate: NotRequired[str]
+
+
 class ContinuousIntegrationScanConfigurationOutputTypeDef(TypedDict):
     supportedEvents: list[ContinuousIntegrationScanEventType]
 
@@ -932,7 +1001,7 @@ class ConnectorTypeFilterTypeDef(TypedDict):
 
 class ProviderFilterTypeDef(TypedDict):
     comparison: Literal["EQUALS"]
-    value: Literal["AZURE"]
+    value: ConnectorCloudProviderType
 
 
 class ConnectorHealthTypeDef(TypedDict):
@@ -987,11 +1056,7 @@ class DestinationTypeDef(TypedDict):
     bucketName: str
     kmsKeyArn: str
     keyPrefix: NotRequired[str]
-
-
-class CreateGitLabSelfManagedIntegrationDetailTypeDef(TypedDict):
-    instanceUrl: str
-    accessToken: str
+    expectedBucketOwner: NotRequired[str]
 
 
 class Cvss2TypeDef(TypedDict):
@@ -1179,6 +1244,18 @@ FreeTrialInfoTypeDef = TypedDict(
 )
 
 
+class GcpCapabilityScopeInputTypeDef(TypedDict):
+    scopeType: ScopeTypeType
+    scopeValues: NotRequired[Sequence[str]]
+
+
+class GcpCapabilityScopeTypeDef(TypedDict):
+    scopeType: ScopeTypeType
+    scopeValues: NotRequired[list[str]]
+    state: NotRequired[ScopeStateType]
+    stateReason: NotRequired[str]
+
+
 class GetCisScanReportRequestTypeDef(TypedDict):
     scanArn: str
     targetAccounts: NotRequired[Sequence[str]]
@@ -1224,8 +1301,18 @@ class MemberTypeDef(TypedDict):
     updatedAt: NotRequired[datetime]
 
 
+class GetOnDemandScanStatusRequestTypeDef(TypedDict):
+    resourceId: str
+    scanId: str
+    resourceType: Literal["AMI"]
+
+
 class GetSbomExportRequestTypeDef(TypedDict):
     reportId: str
+
+
+class GitHubEnterpriseServerAppRegistrationDetailTypeDef(TypedDict):
+    manifestCode: str
 
 
 class ImageTypeDef(TypedDict):
@@ -1309,6 +1396,23 @@ class ListMembersRequestTypeDef(TypedDict):
     nextToken: NotRequired[str]
 
 
+class ListOnDemandScansRequestTypeDef(TypedDict):
+    resourceId: str
+    resourceType: Literal["AMI"]
+    maxResults: NotRequired[int]
+    nextToken: NotRequired[str]
+
+
+class OnDemandScanTypeDef(TypedDict):
+    scanId: str
+    resourceId: str
+    resourceType: Literal["AMI"]
+    scanStatus: OnDemandScanStatusType
+    startedAt: datetime
+    scanStatusReason: NotRequired[OnDemandScanStatusReasonType]
+    completedAt: NotRequired[datetime]
+
+
 class ListTagsForResourceRequestTypeDef(TypedDict):
     resourceArn: str
 
@@ -1317,6 +1421,25 @@ class ListUsageTotalsRequestTypeDef(TypedDict):
     maxResults: NotRequired[int]
     nextToken: NotRequired[str]
     accountIds: NotRequired[Sequence[str]]
+
+
+class MachineImageDetailsTypeDef(TypedDict):
+    machineImageId: str
+    name: NotRequired[str]
+    ownerAccountId: NotRequired[str]
+    platform: NotRequired[str]
+    architecture: NotRequired[ArchitectureType]
+    creationDate: NotRequired[datetime]
+    state: NotRequired[str]
+    isPublic: NotRequired[bool]
+    rootDeviceType: NotRequired[str]
+    virtualizationType: NotRequired[str]
+    sourceResourceId: NotRequired[str]
+
+
+class MachineImageMetadataTypeDef(TypedDict):
+    tags: NotRequired[dict[str, str]]
+    platform: NotRequired[MachineImagePlatformType]
 
 
 class StepTypeDef(TypedDict):
@@ -1328,6 +1451,22 @@ class StepTypeDef(TypedDict):
 class PortRangeTypeDef(TypedDict):
     begin: int
     end: int
+
+
+class PurlQualifierFilterTypeDef(TypedDict):
+    comparison: Literal["EQUALS"]
+    key: PurlQualifierKeyType
+    value: NotRequired[str]
+
+
+class RuntimeReachabilityFilterTypeDef(TypedDict):
+    comparison: RuntimeReachabilityComparisonType
+    value: RuntimeReachabilityType
+
+
+class RuntimeReachabilityReasonFilterTypeDef(TypedDict):
+    comparison: RuntimeReachabilityComparisonType
+    value: RuntimeReachabilityReasonType
 
 
 class VulnerablePackageTypeDef(TypedDict):
@@ -1342,6 +1481,9 @@ class VulnerablePackageTypeDef(TypedDict):
     fixedInVersion: NotRequired[str]
     remediation: NotRequired[str]
     sourceLambdaLayerArn: NotRequired[str]
+    runtimeReachability: NotRequired[RuntimeReachabilityType]
+    runtimeReachabilityReason: NotRequired[RuntimeReachabilityReasonType]
+    purl: NotRequired[str]
 
 
 class ProjectContinuousIntegrationScanConfigurationTypeDef(TypedDict):
@@ -1435,6 +1577,12 @@ class StartCisSessionMessageTypeDef(TypedDict):
     sessionToken: str
 
 
+class StartOnDemandScanRequestTypeDef(TypedDict):
+    resourceId: str
+    resourceType: Literal["AMI"]
+    clientToken: NotRequired[str]
+
+
 class StopCisMessageProgressTypeDef(TypedDict):
     totalChecks: NotRequired[int]
     successfulChecks: NotRequired[int]
@@ -1464,6 +1612,7 @@ class UpdateCisTargetsTypeDef(TypedDict):
 class UpdateConfigurationInheritanceTypeDef(TypedDict):
     ec2Configuration: NotRequired[Literal["INHERIT_FROM_ADMIN"]]
     ecrConfiguration: NotRequired[Literal["INHERIT_FROM_ADMIN"]]
+    amiConfiguration: NotRequired[Literal["INHERIT_FROM_ADMIN"]]
 
 
 class UpdateEc2DeepInspectionConfigurationRequestTypeDef(TypedDict):
@@ -1477,13 +1626,21 @@ class UpdateEncryptionKeyRequestTypeDef(TypedDict):
     resourceType: ResourceTypeType
 
 
+class UpdateGitHubEnterpriseServerAppInstallationDetailTypeDef(TypedDict):
+    code: str
+    installationId: str
+    stateToken: NotRequired[str]
+
+
 class UpdateGitHubIntegrationDetailTypeDef(TypedDict):
     code: str
     installationId: str
+    stateToken: NotRequired[str]
 
 
 class UpdateGitLabSelfManagedIntegrationDetailTypeDef(TypedDict):
     authCode: str
+    stateToken: NotRequired[str]
 
 
 class UpdateOrgEc2DeepInspectionConfigurationRequestTypeDef(TypedDict):
@@ -1519,6 +1676,7 @@ class AmiAggregationResponseTypeDef(TypedDict):
     cloudAccountId: NotRequired[str]
     severityCounts: NotRequired[SeverityCountsTypeDef]
     affectedInstances: NotRequired[int]
+    scanSource: NotRequired[ScanSourceType]
 
 
 class AwsEcrContainerAggregationResponseTypeDef(TypedDict):
@@ -1683,6 +1841,7 @@ ResourceStateTypeDef = TypedDict(
         "lambda": NotRequired[StateTypeDef],
         "lambdaCode": NotRequired[StateTypeDef],
         "codeRepository": NotRequired[StateTypeDef],
+        "ami": NotRequired[StateTypeDef],
     },
 )
 
@@ -1705,6 +1864,7 @@ class AmiAggregationTypeDef(TypedDict):
     amis: NotRequired[Sequence[StringFilterTypeDef]]
     sortOrder: NotRequired[SortOrderType]
     sortBy: NotRequired[AmiSortByType]
+    scanSources: NotRequired[Sequence[ScanSourceType]]
 
 
 class CodeRepositoryAggregationTypeDef(TypedDict):
@@ -1755,6 +1915,20 @@ class TitleAggregationTypeDef(TypedDict):
     findingType: NotRequired[AggregationFindingTypeType]
     sortOrder: NotRequired[SortOrderType]
     sortBy: NotRequired[TitleSortByType]
+
+
+class AmiScanModeConfigurationOutputTypeDef(TypedDict):
+    scanMode: AmiScanModeType
+    tags: NotRequired[list[AmiTagFilterTypeDef]]
+    excludeCopiedAmis: NotRequired[bool]
+    excludeBackupDlmAmis: NotRequired[bool]
+
+
+class AmiScanModeConfigurationTypeDef(TypedDict):
+    scanMode: AmiScanModeType
+    tags: NotRequired[Sequence[AmiTagFilterTypeDef]]
+    excludeCopiedAmis: NotRequired[bool]
+    excludeBackupDlmAmis: NotRequired[bool]
 
 
 class AssociateConfigurationRequestTypeDef(TypedDict):
@@ -1886,23 +2060,6 @@ class GetCisScanReportResponseTypeDef(TypedDict):
     ResponseMetadata: ResponseMetadataTypeDef
 
 
-GetCodeSecurityIntegrationResponseTypeDef = TypedDict(
-    "GetCodeSecurityIntegrationResponseTypeDef",
-    {
-        "integrationArn": str,
-        "name": str,
-        "type": IntegrationTypeType,
-        "status": IntegrationStatusType,
-        "statusReason": str,
-        "createdOn": datetime,
-        "lastUpdateOn": datetime,
-        "authorizationUrl": str,
-        "tags": dict[str, str],
-        "ResponseMetadata": ResponseMetadataTypeDef,
-    },
-)
-
-
 class GetCodeSecurityScanResponseTypeDef(TypedDict):
     scanId: str
     resource: CodeSecurityResourceTypeDef
@@ -1928,6 +2085,17 @@ class GetEncryptionKeyResponseTypeDef(TypedDict):
     ResponseMetadata: ResponseMetadataTypeDef
 
 
+class GetOnDemandScanStatusResponseTypeDef(TypedDict):
+    scanId: str
+    resourceId: str
+    resourceType: Literal["AMI"]
+    scanStatus: OnDemandScanStatusType
+    scanStatusReason: OnDemandScanStatusReasonType
+    startedAt: datetime
+    completedAt: datetime
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
 class ListTagsForResourceResponseTypeDef(TypedDict):
     tags: dict[str, str]
     ResponseMetadata: ResponseMetadataTypeDef
@@ -1936,6 +2104,11 @@ class ListTagsForResourceResponseTypeDef(TypedDict):
 class StartCodeSecurityScanResponseTypeDef(TypedDict):
     scanId: str
     status: CodeScanStatusType
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class StartOnDemandScanResponseTypeDef(TypedDict):
+    scanId: str
     ResponseMetadata: ResponseMetadataTypeDef
 
 
@@ -1986,17 +2159,6 @@ class UpdateOrganizationConfigurationRequestTypeDef(TypedDict):
 class UpdateOrganizationConfigurationResponseTypeDef(TypedDict):
     autoEnable: AutoEnableTypeDef
     ResponseMetadata: ResponseMetadataTypeDef
-
-
-class PackageFilterTypeDef(TypedDict):
-    name: NotRequired[StringFilterTypeDef]
-    version: NotRequired[StringFilterTypeDef]
-    epoch: NotRequired[NumberFilterTypeDef]
-    release: NotRequired[StringFilterTypeDef]
-    architecture: NotRequired[StringFilterTypeDef]
-    sourceLayerHash: NotRequired[StringFilterTypeDef]
-    sourceLambdaLayerArn: NotRequired[StringFilterTypeDef]
-    filePath: NotRequired[StringFilterTypeDef]
 
 
 class AwsEksMetadataDetailsTypeDef(TypedDict):
@@ -2175,6 +2337,29 @@ class ListCodeSecurityIntegrationsResponseTypeDef(TypedDict):
     nextToken: NotRequired[str]
 
 
+GetCodeSecurityIntegrationResponseTypeDef = TypedDict(
+    "GetCodeSecurityIntegrationResponseTypeDef",
+    {
+        "integrationArn": str,
+        "name": str,
+        "type": IntegrationTypeType,
+        "status": IntegrationStatusType,
+        "statusReason": str,
+        "createdOn": datetime,
+        "lastUpdateOn": datetime,
+        "authorizationUrl": str,
+        "vpcConfiguration": CodeSecurityIntegrationVpcConfigurationOutputTypeDef,
+        "instanceUrl": str,
+        "tags": dict[str, str],
+        "ResponseMetadata": ResponseMetadataTypeDef,
+    },
+)
+CodeSecurityIntegrationVpcConfigurationUnionTypeDef = Union[
+    CodeSecurityIntegrationVpcConfigurationTypeDef,
+    CodeSecurityIntegrationVpcConfigurationOutputTypeDef,
+]
+
+
 class CodeSecurityScanConfigurationOutputTypeDef(TypedDict):
     ruleSetCategories: list[RuleSetCategoryType]
     periodicScanConfiguration: NotRequired[PeriodicScanConfigurationTypeDef]
@@ -2227,10 +2412,6 @@ class ListCoverageStatisticsResponseTypeDef(TypedDict):
     totalCounts: int
     ResponseMetadata: ResponseMetadataTypeDef
     nextToken: NotRequired[str]
-
-
-class CreateIntegrationDetailTypeDef(TypedDict):
-    gitlabSelfManaged: NotRequired[CreateGitLabSelfManagedIntegrationDetailTypeDef]
 
 
 class CvssScoreDetailsTypeDef(TypedDict):
@@ -2370,6 +2551,18 @@ class FreeTrialAccountInfoTypeDef(TypedDict):
     freeTrialInfo: list[FreeTrialInfoTypeDef]
 
 
+class GcpScopeConfigurationInputTypeDef(TypedDict):
+    vmScanning: NotRequired[GcpCapabilityScopeInputTypeDef]
+    containerImageScanning: NotRequired[GcpCapabilityScopeInputTypeDef]
+    serverlessScanning: NotRequired[GcpCapabilityScopeInputTypeDef]
+
+
+class GcpScopeConfigurationTypeDef(TypedDict):
+    vmScanning: NotRequired[GcpCapabilityScopeTypeDef]
+    containerImageScanning: NotRequired[GcpCapabilityScopeTypeDef]
+    serverlessScanning: NotRequired[GcpCapabilityScopeTypeDef]
+
+
 GetClustersForImageRequestPaginateTypeDef = TypedDict(
     "GetClustersForImageRequestPaginateTypeDef",
     {
@@ -2404,6 +2597,12 @@ class ListMembersRequestPaginateTypeDef(TypedDict):
     PaginationConfig: NotRequired[PaginatorConfigTypeDef]
 
 
+class ListOnDemandScansRequestPaginateTypeDef(TypedDict):
+    resourceId: str
+    resourceType: Literal["AMI"]
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+
 class ListUsageTotalsRequestPaginateTypeDef(TypedDict):
     accountIds: NotRequired[Sequence[str]]
     PaginationConfig: NotRequired[PaginatorConfigTypeDef]
@@ -2426,8 +2625,28 @@ class ListAccountPermissionsResponseTypeDef(TypedDict):
     nextToken: NotRequired[str]
 
 
+class ListOnDemandScansResponseTypeDef(TypedDict):
+    items: list[OnDemandScanTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    nextToken: NotRequired[str]
+
+
 class NetworkPathTypeDef(TypedDict):
     steps: NotRequired[list[StepTypeDef]]
+
+
+class PackageFilterTypeDef(TypedDict):
+    name: NotRequired[StringFilterTypeDef]
+    version: NotRequired[StringFilterTypeDef]
+    epoch: NotRequired[NumberFilterTypeDef]
+    release: NotRequired[StringFilterTypeDef]
+    architecture: NotRequired[StringFilterTypeDef]
+    sourceLayerHash: NotRequired[StringFilterTypeDef]
+    sourceLambdaLayerArn: NotRequired[StringFilterTypeDef]
+    filePath: NotRequired[StringFilterTypeDef]
+    runtimeReachability: NotRequired[RuntimeReachabilityFilterTypeDef]
+    runtimeReachabilityReason: NotRequired[RuntimeReachabilityReasonFilterTypeDef]
+    purlQualifier: NotRequired[PurlQualifierFilterTypeDef]
 
 
 class PackageVulnerabilityDetailsTypeDef(TypedDict):
@@ -2522,16 +2741,9 @@ class StopCisSessionMessageTypeDef(TypedDict):
     benchmarkProfile: NotRequired[str]
 
 
-class UpdateConfigurationRequestTypeDef(TypedDict):
-    accountId: NotRequired[str]
-    ecrConfiguration: NotRequired[EcrConfigurationTypeDef]
-    ec2Configuration: NotRequired[Ec2ConfigurationTypeDef]
-    updateConfigurationInheritance: NotRequired[UpdateConfigurationInheritanceTypeDef]
-
-
-class UpdateIntegrationDetailsTypeDef(TypedDict):
-    gitlabSelfManaged: NotRequired[UpdateGitLabSelfManagedIntegrationDetailTypeDef]
-    github: NotRequired[UpdateGitHubIntegrationDetailTypeDef]
+class UpdateGitHubEnterpriseServerIntegrationDetailTypeDef(TypedDict):
+    appInstallation: NotRequired[UpdateGitHubEnterpriseServerAppInstallationDetailTypeDef]
+    appRegistration: NotRequired[GitHubEnterpriseServerAppRegistrationDetailTypeDef]
 
 
 class UsageTotalTypeDef(TypedDict):
@@ -2575,6 +2787,19 @@ class EnableResponseTypeDef(TypedDict):
     ResponseMetadata: ResponseMetadataTypeDef
 
 
+class AmiConfigurationStateTypeDef(TypedDict):
+    lastLaunchedWithin: NotRequired[AmiScanDurationType]
+    createdWithin: NotRequired[AmiScanDurationType]
+    scanModeConfiguration: NotRequired[AmiScanModeConfigurationOutputTypeDef]
+    status: NotRequired[AmiConfigurationStatusType]
+    updatedAt: NotRequired[datetime]
+
+
+AmiScanModeConfigurationUnionTypeDef = Union[
+    AmiScanModeConfigurationTypeDef, AmiScanModeConfigurationOutputTypeDef
+]
+
+
 class BatchAssociateCodeSecurityScanConfigurationRequestTypeDef(TypedDict):
     associateConfigurationRequests: Sequence[AssociateConfigurationRequestTypeDef]
 
@@ -2601,74 +2826,6 @@ class BatchDisassociateCodeSecurityScanConfigurationResponseTypeDef(TypedDict):
     ResponseMetadata: ResponseMetadataTypeDef
 
 
-class FilterCriteriaOutputTypeDef(TypedDict):
-    findingArn: NotRequired[list[StringFilterTypeDef]]
-    awsAccountId: NotRequired[list[StringFilterTypeDef]]
-    findingType: NotRequired[list[StringFilterTypeDef]]
-    severity: NotRequired[list[StringFilterTypeDef]]
-    firstObservedAt: NotRequired[list[DateFilterOutputTypeDef]]
-    lastObservedAt: NotRequired[list[DateFilterOutputTypeDef]]
-    updatedAt: NotRequired[list[DateFilterOutputTypeDef]]
-    findingStatus: NotRequired[list[StringFilterTypeDef]]
-    title: NotRequired[list[StringFilterTypeDef]]
-    inspectorScore: NotRequired[list[NumberFilterTypeDef]]
-    resourceType: NotRequired[list[StringFilterTypeDef]]
-    resourceId: NotRequired[list[StringFilterTypeDef]]
-    resourceTags: NotRequired[list[MapFilterTypeDef]]
-    ec2InstanceImageId: NotRequired[list[StringFilterTypeDef]]
-    ec2InstanceVpcId: NotRequired[list[StringFilterTypeDef]]
-    ec2InstanceSubnetId: NotRequired[list[StringFilterTypeDef]]
-    ecrImagePushedAt: NotRequired[list[DateFilterOutputTypeDef]]
-    ecrImageArchitecture: NotRequired[list[StringFilterTypeDef]]
-    ecrImageRegistry: NotRequired[list[StringFilterTypeDef]]
-    ecrImageRepositoryName: NotRequired[list[StringFilterTypeDef]]
-    ecrImageTags: NotRequired[list[StringFilterTypeDef]]
-    ecrImageHash: NotRequired[list[StringFilterTypeDef]]
-    ecrImageLastInUseAt: NotRequired[list[DateFilterOutputTypeDef]]
-    ecrImageInUseCount: NotRequired[list[NumberFilterTypeDef]]
-    portRange: NotRequired[list[PortRangeFilterTypeDef]]
-    networkProtocol: NotRequired[list[StringFilterTypeDef]]
-    componentId: NotRequired[list[StringFilterTypeDef]]
-    componentType: NotRequired[list[StringFilterTypeDef]]
-    vulnerabilityId: NotRequired[list[StringFilterTypeDef]]
-    vulnerabilitySource: NotRequired[list[StringFilterTypeDef]]
-    vendorSeverity: NotRequired[list[StringFilterTypeDef]]
-    vulnerablePackages: NotRequired[list[PackageFilterTypeDef]]
-    relatedVulnerabilities: NotRequired[list[StringFilterTypeDef]]
-    fixAvailable: NotRequired[list[StringFilterTypeDef]]
-    lambdaFunctionName: NotRequired[list[StringFilterTypeDef]]
-    lambdaFunctionLayers: NotRequired[list[StringFilterTypeDef]]
-    lambdaFunctionRuntime: NotRequired[list[StringFilterTypeDef]]
-    lambdaFunctionLastModifiedAt: NotRequired[list[DateFilterOutputTypeDef]]
-    lambdaFunctionExecutionRoleArn: NotRequired[list[StringFilterTypeDef]]
-    exploitAvailable: NotRequired[list[StringFilterTypeDef]]
-    codeVulnerabilityDetectorName: NotRequired[list[StringFilterTypeDef]]
-    codeVulnerabilityDetectorTags: NotRequired[list[StringFilterTypeDef]]
-    codeVulnerabilityFilePath: NotRequired[list[StringFilterTypeDef]]
-    epssScore: NotRequired[list[NumberFilterTypeDef]]
-    codeRepositoryProjectName: NotRequired[list[StringFilterTypeDef]]
-    codeRepositoryProviderType: NotRequired[list[StringFilterTypeDef]]
-    cloudProvider: NotRequired[list[StringFilterTypeDef]]
-    cloudProviderRegion: NotRequired[list[StringFilterTypeDef]]
-    cloudProviderAccountId: NotRequired[list[StringFilterTypeDef]]
-    cloudProviderOrgId: NotRequired[list[StringFilterTypeDef]]
-    cloudVmImageReference: NotRequired[list[StringFilterTypeDef]]
-    cloudVmNetworkId: NotRequired[list[StringFilterTypeDef]]
-    cloudVmSubnetIds: NotRequired[list[StringFilterTypeDef]]
-    cloudImageRepositoryName: NotRequired[list[StringFilterTypeDef]]
-    cloudImageRegistry: NotRequired[list[StringFilterTypeDef]]
-    cloudImageDigest: NotRequired[list[StringFilterTypeDef]]
-    cloudImageTags: NotRequired[list[StringFilterTypeDef]]
-    cloudImagePushedAt: NotRequired[list[DateFilterOutputTypeDef]]
-    cloudImageArchitecture: NotRequired[list[StringFilterTypeDef]]
-    cloudImageLastInUseAt: NotRequired[list[DateFilterOutputTypeDef]]
-    cloudImageInUseCount: NotRequired[list[NumberFilterTypeDef]]
-    cloudServerlessFunctionName: NotRequired[list[StringFilterTypeDef]]
-    cloudServerlessFunctionRuntime: NotRequired[list[StringFilterTypeDef]]
-    cloudServerlessFunctionLastModifiedAt: NotRequired[list[DateFilterOutputTypeDef]]
-    cloudServerlessFunctionExecutionRole: NotRequired[list[StringFilterTypeDef]]
-
-
 class ClusterMetadataTypeDef(TypedDict):
     awsEcsMetadataDetails: NotRequired[AwsEcsMetadataDetailsTypeDef]
     awsEksMetadataDetails: NotRequired[AwsEksMetadataDetailsTypeDef]
@@ -2679,6 +2836,7 @@ class ResourceDetailsTypeDef(TypedDict):
     awsEcrContainerImage: NotRequired[AwsEcrContainerImageDetailsTypeDef]
     awsLambdaFunction: NotRequired[AwsLambdaFunctionDetailsTypeDef]
     codeRepository: NotRequired[CodeRepositoryDetailsTypeDef]
+    machineImage: NotRequired[MachineImageDetailsTypeDef]
     vm: NotRequired[VmTypeDef]
     image: NotRequired[ImageTypeDef]
     serverlessFunction: NotRequired[ServerlessFunctionTypeDef]
@@ -2694,23 +2852,6 @@ class AzureProviderDetailCreateTypeDef(TypedDict):
 class AzureProviderDetailUpdateTypeDef(TypedDict):
     azureRegions: NotRequired[Sequence[str]]
     scopeConfiguration: NotRequired[AzureScopeConfigurationInputTypeDef]
-    autoInstallVMScanner: NotRequired[bool]
-
-
-class ConnectorTypeDef(TypedDict):
-    connectorArn: str
-    provider: Literal["AZURE"]
-    createdAt: datetime
-    updatedAt: datetime
-    name: NotRequired[str]
-    description: NotRequired[str]
-    enablementStatus: NotRequired[EnablementStatusType]
-    enablementStatusReason: NotRequired[str]
-    health: NotRequired[ConnectorHealthTypeDef]
-    azureRegions: NotRequired[list[str]]
-    awsConfigConnectorArn: NotRequired[str]
-    scopeConfiguration: NotRequired[AzureScopeConfigurationTypeDef]
-    tags: NotRequired[dict[str, str]]
     autoInstallVMScanner: NotRequired[bool]
 
 
@@ -2758,6 +2899,7 @@ class CoverageFilterCriteriaTypeDef(TypedDict):
     lambdaFunctionName: NotRequired[Sequence[CoverageStringFilterTypeDef]]
     lambdaFunctionTags: NotRequired[Sequence[CoverageMapFilterTypeDef]]
     lambdaFunctionRuntime: NotRequired[Sequence[CoverageStringFilterTypeDef]]
+    machineImageTags: NotRequired[Sequence[CoverageMapFilterTypeDef]]
     lastScannedAt: NotRequired[Sequence[CoverageDateFilterTypeDef]]
     scanMode: NotRequired[Sequence[CoverageStringFilterTypeDef]]
     imagePulledAt: NotRequired[Sequence[CoverageDateFilterTypeDef]]
@@ -2793,74 +2935,6 @@ class AwsEcrContainerAggregationTypeDef(TypedDict):
 
 
 DateFilterUnionTypeDef = Union[DateFilterTypeDef, DateFilterOutputTypeDef]
-
-
-class FilterCriteriaTypeDef(TypedDict):
-    findingArn: NotRequired[Sequence[StringFilterTypeDef]]
-    awsAccountId: NotRequired[Sequence[StringFilterTypeDef]]
-    findingType: NotRequired[Sequence[StringFilterTypeDef]]
-    severity: NotRequired[Sequence[StringFilterTypeDef]]
-    firstObservedAt: NotRequired[Sequence[DateFilterTypeDef]]
-    lastObservedAt: NotRequired[Sequence[DateFilterTypeDef]]
-    updatedAt: NotRequired[Sequence[DateFilterTypeDef]]
-    findingStatus: NotRequired[Sequence[StringFilterTypeDef]]
-    title: NotRequired[Sequence[StringFilterTypeDef]]
-    inspectorScore: NotRequired[Sequence[NumberFilterTypeDef]]
-    resourceType: NotRequired[Sequence[StringFilterTypeDef]]
-    resourceId: NotRequired[Sequence[StringFilterTypeDef]]
-    resourceTags: NotRequired[Sequence[MapFilterTypeDef]]
-    ec2InstanceImageId: NotRequired[Sequence[StringFilterTypeDef]]
-    ec2InstanceVpcId: NotRequired[Sequence[StringFilterTypeDef]]
-    ec2InstanceSubnetId: NotRequired[Sequence[StringFilterTypeDef]]
-    ecrImagePushedAt: NotRequired[Sequence[DateFilterTypeDef]]
-    ecrImageArchitecture: NotRequired[Sequence[StringFilterTypeDef]]
-    ecrImageRegistry: NotRequired[Sequence[StringFilterTypeDef]]
-    ecrImageRepositoryName: NotRequired[Sequence[StringFilterTypeDef]]
-    ecrImageTags: NotRequired[Sequence[StringFilterTypeDef]]
-    ecrImageHash: NotRequired[Sequence[StringFilterTypeDef]]
-    ecrImageLastInUseAt: NotRequired[Sequence[DateFilterTypeDef]]
-    ecrImageInUseCount: NotRequired[Sequence[NumberFilterTypeDef]]
-    portRange: NotRequired[Sequence[PortRangeFilterTypeDef]]
-    networkProtocol: NotRequired[Sequence[StringFilterTypeDef]]
-    componentId: NotRequired[Sequence[StringFilterTypeDef]]
-    componentType: NotRequired[Sequence[StringFilterTypeDef]]
-    vulnerabilityId: NotRequired[Sequence[StringFilterTypeDef]]
-    vulnerabilitySource: NotRequired[Sequence[StringFilterTypeDef]]
-    vendorSeverity: NotRequired[Sequence[StringFilterTypeDef]]
-    vulnerablePackages: NotRequired[Sequence[PackageFilterTypeDef]]
-    relatedVulnerabilities: NotRequired[Sequence[StringFilterTypeDef]]
-    fixAvailable: NotRequired[Sequence[StringFilterTypeDef]]
-    lambdaFunctionName: NotRequired[Sequence[StringFilterTypeDef]]
-    lambdaFunctionLayers: NotRequired[Sequence[StringFilterTypeDef]]
-    lambdaFunctionRuntime: NotRequired[Sequence[StringFilterTypeDef]]
-    lambdaFunctionLastModifiedAt: NotRequired[Sequence[DateFilterTypeDef]]
-    lambdaFunctionExecutionRoleArn: NotRequired[Sequence[StringFilterTypeDef]]
-    exploitAvailable: NotRequired[Sequence[StringFilterTypeDef]]
-    codeVulnerabilityDetectorName: NotRequired[Sequence[StringFilterTypeDef]]
-    codeVulnerabilityDetectorTags: NotRequired[Sequence[StringFilterTypeDef]]
-    codeVulnerabilityFilePath: NotRequired[Sequence[StringFilterTypeDef]]
-    epssScore: NotRequired[Sequence[NumberFilterTypeDef]]
-    codeRepositoryProjectName: NotRequired[Sequence[StringFilterTypeDef]]
-    codeRepositoryProviderType: NotRequired[Sequence[StringFilterTypeDef]]
-    cloudProvider: NotRequired[Sequence[StringFilterTypeDef]]
-    cloudProviderRegion: NotRequired[Sequence[StringFilterTypeDef]]
-    cloudProviderAccountId: NotRequired[Sequence[StringFilterTypeDef]]
-    cloudProviderOrgId: NotRequired[Sequence[StringFilterTypeDef]]
-    cloudVmImageReference: NotRequired[Sequence[StringFilterTypeDef]]
-    cloudVmNetworkId: NotRequired[Sequence[StringFilterTypeDef]]
-    cloudVmSubnetIds: NotRequired[Sequence[StringFilterTypeDef]]
-    cloudImageRepositoryName: NotRequired[Sequence[StringFilterTypeDef]]
-    cloudImageRegistry: NotRequired[Sequence[StringFilterTypeDef]]
-    cloudImageDigest: NotRequired[Sequence[StringFilterTypeDef]]
-    cloudImageTags: NotRequired[Sequence[StringFilterTypeDef]]
-    cloudImagePushedAt: NotRequired[Sequence[DateFilterTypeDef]]
-    cloudImageArchitecture: NotRequired[Sequence[StringFilterTypeDef]]
-    cloudImageLastInUseAt: NotRequired[Sequence[DateFilterTypeDef]]
-    cloudImageInUseCount: NotRequired[Sequence[NumberFilterTypeDef]]
-    cloudServerlessFunctionName: NotRequired[Sequence[StringFilterTypeDef]]
-    cloudServerlessFunctionRuntime: NotRequired[Sequence[StringFilterTypeDef]]
-    cloudServerlessFunctionLastModifiedAt: NotRequired[Sequence[DateFilterTypeDef]]
-    cloudServerlessFunctionExecutionRole: NotRequired[Sequence[StringFilterTypeDef]]
 
 
 class ListCisScansResponseTypeDef(TypedDict):
@@ -2939,6 +3013,17 @@ class ListCisScanConfigurationsRequestTypeDef(TypedDict):
     maxResults: NotRequired[int]
 
 
+class CreateGitHubEnterpriseIntegrationDetailTypeDef(TypedDict):
+    instanceUrl: str
+    vpcConfiguration: NotRequired[CodeSecurityIntegrationVpcConfigurationUnionTypeDef]
+
+
+class CreateGitLabSelfManagedIntegrationDetailTypeDef(TypedDict):
+    instanceUrl: str
+    accessToken: str
+    vpcConfiguration: NotRequired[CodeSecurityIntegrationVpcConfigurationUnionTypeDef]
+
+
 class GetCodeSecurityScanConfigurationResponseTypeDef(TypedDict):
     scanConfigurationArn: str
     name: str
@@ -3011,17 +3096,6 @@ class ListConnectorsRequestWaitTypeDef(TypedDict):
     WaiterConfig: NotRequired[WaiterConfigTypeDef]
 
 
-CreateCodeSecurityIntegrationRequestTypeDef = TypedDict(
-    "CreateCodeSecurityIntegrationRequestTypeDef",
-    {
-        "name": str,
-        "type": IntegrationTypeType,
-        "details": NotRequired[CreateIntegrationDetailTypeDef],
-        "tags": NotRequired[Mapping[str, str]],
-    },
-)
-
-
 class InspectorScoreDetailsTypeDef(TypedDict):
     adjustedCvss: NotRequired[CvssScoreDetailsTypeDef]
 
@@ -3038,12 +3112,6 @@ class ScheduleTypeDef(TypedDict):
     daily: NotRequired[DailyScheduleTypeDef]
     weekly: NotRequired[WeeklyScheduleTypeDef]
     monthly: NotRequired[MonthlyScheduleTypeDef]
-
-
-class GetConfigurationResponseTypeDef(TypedDict):
-    ecrConfiguration: EcrConfigurationStateTypeDef
-    ec2Configuration: Ec2ConfigurationStateTypeDef
-    ResponseMetadata: ResponseMetadataTypeDef
 
 
 class BatchGetFindingDetailsResponseTypeDef(TypedDict):
@@ -3064,10 +3132,186 @@ class BatchGetFreeTrialInfoResponseTypeDef(TypedDict):
     ResponseMetadata: ResponseMetadataTypeDef
 
 
+class GcpProviderDetailCreateTypeDef(TypedDict):
+    awsConfigConnectorArn: str
+    scopeConfiguration: GcpScopeConfigurationInputTypeDef
+    gcpRegions: Sequence[str]
+    autoInstallVMScanner: NotRequired[bool]
+
+
+class GcpProviderDetailUpdateTypeDef(TypedDict):
+    gcpRegions: NotRequired[Sequence[str]]
+    scopeConfiguration: NotRequired[GcpScopeConfigurationInputTypeDef]
+    autoInstallVMScanner: NotRequired[bool]
+
+
+class ConnectorTypeDef(TypedDict):
+    connectorArn: str
+    provider: ConnectorCloudProviderType
+    createdAt: datetime
+    updatedAt: datetime
+    name: NotRequired[str]
+    description: NotRequired[str]
+    enablementStatus: NotRequired[EnablementStatusType]
+    enablementStatusReason: NotRequired[str]
+    health: NotRequired[ConnectorHealthTypeDef]
+    azureRegions: NotRequired[list[str]]
+    awsConfigConnectorArn: NotRequired[str]
+    scopeConfiguration: NotRequired[AzureScopeConfigurationTypeDef]
+    tags: NotRequired[dict[str, str]]
+    autoInstallVMScanner: NotRequired[bool]
+    gcpRegions: NotRequired[list[str]]
+    gcpScopeConfiguration: NotRequired[GcpScopeConfigurationTypeDef]
+
+
 class NetworkReachabilityDetailsTypeDef(TypedDict):
     openPortRange: PortRangeTypeDef
     protocol: NetworkProtocolType
     networkPath: NetworkPathTypeDef
+
+
+class FilterCriteriaOutputTypeDef(TypedDict):
+    findingArn: NotRequired[list[StringFilterTypeDef]]
+    awsAccountId: NotRequired[list[StringFilterTypeDef]]
+    findingType: NotRequired[list[StringFilterTypeDef]]
+    severity: NotRequired[list[StringFilterTypeDef]]
+    firstObservedAt: NotRequired[list[DateFilterOutputTypeDef]]
+    lastObservedAt: NotRequired[list[DateFilterOutputTypeDef]]
+    updatedAt: NotRequired[list[DateFilterOutputTypeDef]]
+    findingStatus: NotRequired[list[StringFilterTypeDef]]
+    title: NotRequired[list[StringFilterTypeDef]]
+    inspectorScore: NotRequired[list[NumberFilterTypeDef]]
+    resourceType: NotRequired[list[StringFilterTypeDef]]
+    resourceId: NotRequired[list[StringFilterTypeDef]]
+    resourceTags: NotRequired[list[MapFilterTypeDef]]
+    ec2InstanceImageId: NotRequired[list[StringFilterTypeDef]]
+    ec2InstanceVpcId: NotRequired[list[StringFilterTypeDef]]
+    ec2InstanceSubnetId: NotRequired[list[StringFilterTypeDef]]
+    ecrImagePushedAt: NotRequired[list[DateFilterOutputTypeDef]]
+    ecrImageArchitecture: NotRequired[list[StringFilterTypeDef]]
+    ecrImageRegistry: NotRequired[list[StringFilterTypeDef]]
+    ecrImageRepositoryName: NotRequired[list[StringFilterTypeDef]]
+    ecrImageTags: NotRequired[list[StringFilterTypeDef]]
+    ecrImageHash: NotRequired[list[StringFilterTypeDef]]
+    ecrImageLastInUseAt: NotRequired[list[DateFilterOutputTypeDef]]
+    ecrImageInUseCount: NotRequired[list[NumberFilterTypeDef]]
+    portRange: NotRequired[list[PortRangeFilterTypeDef]]
+    networkProtocol: NotRequired[list[StringFilterTypeDef]]
+    componentId: NotRequired[list[StringFilterTypeDef]]
+    componentType: NotRequired[list[StringFilterTypeDef]]
+    vulnerabilityId: NotRequired[list[StringFilterTypeDef]]
+    vulnerabilitySource: NotRequired[list[StringFilterTypeDef]]
+    vendorSeverity: NotRequired[list[StringFilterTypeDef]]
+    vulnerablePackages: NotRequired[list[PackageFilterTypeDef]]
+    relatedVulnerabilities: NotRequired[list[StringFilterTypeDef]]
+    fixAvailable: NotRequired[list[StringFilterTypeDef]]
+    lambdaFunctionName: NotRequired[list[StringFilterTypeDef]]
+    lambdaFunctionLayers: NotRequired[list[StringFilterTypeDef]]
+    lambdaFunctionRuntime: NotRequired[list[StringFilterTypeDef]]
+    lambdaFunctionLastModifiedAt: NotRequired[list[DateFilterOutputTypeDef]]
+    lambdaFunctionExecutionRoleArn: NotRequired[list[StringFilterTypeDef]]
+    exploitAvailable: NotRequired[list[StringFilterTypeDef]]
+    codeVulnerabilityDetectorName: NotRequired[list[StringFilterTypeDef]]
+    codeVulnerabilityDetectorTags: NotRequired[list[StringFilterTypeDef]]
+    codeVulnerabilityFilePath: NotRequired[list[StringFilterTypeDef]]
+    epssScore: NotRequired[list[NumberFilterTypeDef]]
+    codeRepositoryProjectName: NotRequired[list[StringFilterTypeDef]]
+    codeRepositoryProviderType: NotRequired[list[StringFilterTypeDef]]
+    machineImageId: NotRequired[list[StringFilterTypeDef]]
+    machineImageName: NotRequired[list[StringFilterTypeDef]]
+    machineImageOwnerAccountId: NotRequired[list[StringFilterTypeDef]]
+    machineImagePlatform: NotRequired[list[StringFilterTypeDef]]
+    cloudProvider: NotRequired[list[StringFilterTypeDef]]
+    cloudProviderRegion: NotRequired[list[StringFilterTypeDef]]
+    cloudProviderAccountId: NotRequired[list[StringFilterTypeDef]]
+    cloudProviderOrgId: NotRequired[list[StringFilterTypeDef]]
+    cloudVmImageReference: NotRequired[list[StringFilterTypeDef]]
+    cloudVmNetworkId: NotRequired[list[StringFilterTypeDef]]
+    cloudVmSubnetIds: NotRequired[list[StringFilterTypeDef]]
+    cloudImageRepositoryName: NotRequired[list[StringFilterTypeDef]]
+    cloudImageRegistry: NotRequired[list[StringFilterTypeDef]]
+    cloudImageDigest: NotRequired[list[StringFilterTypeDef]]
+    cloudImageTags: NotRequired[list[StringFilterTypeDef]]
+    cloudImagePushedAt: NotRequired[list[DateFilterOutputTypeDef]]
+    cloudImageArchitecture: NotRequired[list[StringFilterTypeDef]]
+    cloudImageLastInUseAt: NotRequired[list[DateFilterOutputTypeDef]]
+    cloudImageInUseCount: NotRequired[list[NumberFilterTypeDef]]
+    cloudServerlessFunctionName: NotRequired[list[StringFilterTypeDef]]
+    cloudServerlessFunctionRuntime: NotRequired[list[StringFilterTypeDef]]
+    cloudServerlessFunctionLastModifiedAt: NotRequired[list[DateFilterOutputTypeDef]]
+    cloudServerlessFunctionExecutionRole: NotRequired[list[StringFilterTypeDef]]
+
+
+class FilterCriteriaTypeDef(TypedDict):
+    findingArn: NotRequired[Sequence[StringFilterTypeDef]]
+    awsAccountId: NotRequired[Sequence[StringFilterTypeDef]]
+    findingType: NotRequired[Sequence[StringFilterTypeDef]]
+    severity: NotRequired[Sequence[StringFilterTypeDef]]
+    firstObservedAt: NotRequired[Sequence[DateFilterTypeDef]]
+    lastObservedAt: NotRequired[Sequence[DateFilterTypeDef]]
+    updatedAt: NotRequired[Sequence[DateFilterTypeDef]]
+    findingStatus: NotRequired[Sequence[StringFilterTypeDef]]
+    title: NotRequired[Sequence[StringFilterTypeDef]]
+    inspectorScore: NotRequired[Sequence[NumberFilterTypeDef]]
+    resourceType: NotRequired[Sequence[StringFilterTypeDef]]
+    resourceId: NotRequired[Sequence[StringFilterTypeDef]]
+    resourceTags: NotRequired[Sequence[MapFilterTypeDef]]
+    ec2InstanceImageId: NotRequired[Sequence[StringFilterTypeDef]]
+    ec2InstanceVpcId: NotRequired[Sequence[StringFilterTypeDef]]
+    ec2InstanceSubnetId: NotRequired[Sequence[StringFilterTypeDef]]
+    ecrImagePushedAt: NotRequired[Sequence[DateFilterTypeDef]]
+    ecrImageArchitecture: NotRequired[Sequence[StringFilterTypeDef]]
+    ecrImageRegistry: NotRequired[Sequence[StringFilterTypeDef]]
+    ecrImageRepositoryName: NotRequired[Sequence[StringFilterTypeDef]]
+    ecrImageTags: NotRequired[Sequence[StringFilterTypeDef]]
+    ecrImageHash: NotRequired[Sequence[StringFilterTypeDef]]
+    ecrImageLastInUseAt: NotRequired[Sequence[DateFilterTypeDef]]
+    ecrImageInUseCount: NotRequired[Sequence[NumberFilterTypeDef]]
+    portRange: NotRequired[Sequence[PortRangeFilterTypeDef]]
+    networkProtocol: NotRequired[Sequence[StringFilterTypeDef]]
+    componentId: NotRequired[Sequence[StringFilterTypeDef]]
+    componentType: NotRequired[Sequence[StringFilterTypeDef]]
+    vulnerabilityId: NotRequired[Sequence[StringFilterTypeDef]]
+    vulnerabilitySource: NotRequired[Sequence[StringFilterTypeDef]]
+    vendorSeverity: NotRequired[Sequence[StringFilterTypeDef]]
+    vulnerablePackages: NotRequired[Sequence[PackageFilterTypeDef]]
+    relatedVulnerabilities: NotRequired[Sequence[StringFilterTypeDef]]
+    fixAvailable: NotRequired[Sequence[StringFilterTypeDef]]
+    lambdaFunctionName: NotRequired[Sequence[StringFilterTypeDef]]
+    lambdaFunctionLayers: NotRequired[Sequence[StringFilterTypeDef]]
+    lambdaFunctionRuntime: NotRequired[Sequence[StringFilterTypeDef]]
+    lambdaFunctionLastModifiedAt: NotRequired[Sequence[DateFilterTypeDef]]
+    lambdaFunctionExecutionRoleArn: NotRequired[Sequence[StringFilterTypeDef]]
+    exploitAvailable: NotRequired[Sequence[StringFilterTypeDef]]
+    codeVulnerabilityDetectorName: NotRequired[Sequence[StringFilterTypeDef]]
+    codeVulnerabilityDetectorTags: NotRequired[Sequence[StringFilterTypeDef]]
+    codeVulnerabilityFilePath: NotRequired[Sequence[StringFilterTypeDef]]
+    epssScore: NotRequired[Sequence[NumberFilterTypeDef]]
+    codeRepositoryProjectName: NotRequired[Sequence[StringFilterTypeDef]]
+    codeRepositoryProviderType: NotRequired[Sequence[StringFilterTypeDef]]
+    machineImageId: NotRequired[Sequence[StringFilterTypeDef]]
+    machineImageName: NotRequired[Sequence[StringFilterTypeDef]]
+    machineImageOwnerAccountId: NotRequired[Sequence[StringFilterTypeDef]]
+    machineImagePlatform: NotRequired[Sequence[StringFilterTypeDef]]
+    cloudProvider: NotRequired[Sequence[StringFilterTypeDef]]
+    cloudProviderRegion: NotRequired[Sequence[StringFilterTypeDef]]
+    cloudProviderAccountId: NotRequired[Sequence[StringFilterTypeDef]]
+    cloudProviderOrgId: NotRequired[Sequence[StringFilterTypeDef]]
+    cloudVmImageReference: NotRequired[Sequence[StringFilterTypeDef]]
+    cloudVmNetworkId: NotRequired[Sequence[StringFilterTypeDef]]
+    cloudVmSubnetIds: NotRequired[Sequence[StringFilterTypeDef]]
+    cloudImageRepositoryName: NotRequired[Sequence[StringFilterTypeDef]]
+    cloudImageRegistry: NotRequired[Sequence[StringFilterTypeDef]]
+    cloudImageDigest: NotRequired[Sequence[StringFilterTypeDef]]
+    cloudImageTags: NotRequired[Sequence[StringFilterTypeDef]]
+    cloudImagePushedAt: NotRequired[Sequence[DateFilterTypeDef]]
+    cloudImageArchitecture: NotRequired[Sequence[StringFilterTypeDef]]
+    cloudImageLastInUseAt: NotRequired[Sequence[DateFilterTypeDef]]
+    cloudImageInUseCount: NotRequired[Sequence[NumberFilterTypeDef]]
+    cloudServerlessFunctionName: NotRequired[Sequence[StringFilterTypeDef]]
+    cloudServerlessFunctionRuntime: NotRequired[Sequence[StringFilterTypeDef]]
+    cloudServerlessFunctionLastModifiedAt: NotRequired[Sequence[DateFilterTypeDef]]
+    cloudServerlessFunctionExecutionRole: NotRequired[Sequence[StringFilterTypeDef]]
 
 
 class CodeRepositoryMetadataTypeDef(TypedDict):
@@ -3104,9 +3348,10 @@ class StopCisSessionRequestTypeDef(TypedDict):
     message: StopCisSessionMessageTypeDef
 
 
-class UpdateCodeSecurityIntegrationRequestTypeDef(TypedDict):
-    integrationArn: str
-    details: UpdateIntegrationDetailsTypeDef
+class UpdateIntegrationDetailsTypeDef(TypedDict):
+    gitlabSelfManaged: NotRequired[UpdateGitLabSelfManagedIntegrationDetailTypeDef]
+    github: NotRequired[UpdateGitHubIntegrationDetailTypeDef]
+    githubEnterpriseServer: NotRequired[UpdateGitHubEnterpriseServerIntegrationDetailTypeDef]
 
 
 class ListUsageTotalsResponseTypeDef(TypedDict):
@@ -3128,27 +3373,17 @@ class BatchGetAccountStatusResponseTypeDef(TypedDict):
     ResponseMetadata: ResponseMetadataTypeDef
 
 
-class FilterTypeDef(TypedDict):
-    arn: str
-    ownerId: str
-    name: str
-    criteria: FilterCriteriaOutputTypeDef
-    action: FilterActionType
-    createdAt: datetime
-    updatedAt: datetime
-    description: NotRequired[str]
-    reason: NotRequired[str]
-    tags: NotRequired[dict[str, str]]
-
-
-class GetFindingsReportStatusResponseTypeDef(TypedDict):
-    reportId: str
-    status: ExternalReportStatusType
-    errorCode: ReportingErrorCodeType
-    errorMessage: str
-    destination: DestinationTypeDef
-    filterCriteria: FilterCriteriaOutputTypeDef
+class GetConfigurationResponseTypeDef(TypedDict):
+    ecrConfiguration: EcrConfigurationStateTypeDef
+    ec2Configuration: Ec2ConfigurationStateTypeDef
+    amiConfiguration: AmiConfigurationStateTypeDef
     ResponseMetadata: ResponseMetadataTypeDef
+
+
+class AmiConfigurationTypeDef(TypedDict):
+    scanModeConfiguration: AmiScanModeConfigurationUnionTypeDef
+    lastLaunchedWithin: NotRequired[AmiScanDurationType]
+    createdWithin: NotRequired[AmiScanDurationType]
 
 
 class ClusterDetailsTypeDef(TypedDict):
@@ -3172,20 +3407,6 @@ ResourceTypeDef = TypedDict(
         "providerOrgId": NotRequired[str],
     },
 )
-
-
-class ProviderDetailCreateTypeDef(TypedDict):
-    azure: NotRequired[AzureProviderDetailCreateTypeDef]
-
-
-class ProviderDetailUpdateTypeDef(TypedDict):
-    azure: NotRequired[AzureProviderDetailUpdateTypeDef]
-
-
-class ListConnectorsResponseTypeDef(TypedDict):
-    items: list[ConnectorTypeDef]
-    ResponseMetadata: ResponseMetadataTypeDef
-    nextToken: NotRequired[str]
 
 
 class ListCisScansRequestPaginateTypeDef(TypedDict):
@@ -3246,7 +3467,9 @@ class ContainerImageAggregationTypeDef(TypedDict):
     sortBy: NotRequired[ContainerImageSortByType]
 
 
-FilterCriteriaUnionTypeDef = Union[FilterCriteriaTypeDef, FilterCriteriaOutputTypeDef]
+class CreateIntegrationDetailTypeDef(TypedDict):
+    gitlabSelfManaged: NotRequired[CreateGitLabSelfManagedIntegrationDetailTypeDef]
+    githubEnterprise: NotRequired[CreateGitHubEnterpriseIntegrationDetailTypeDef]
 
 
 class CreateCodeSecurityScanConfigurationRequestTypeDef(TypedDict):
@@ -3281,6 +3504,48 @@ class CisScanConfigurationTypeDef(TypedDict):
 ScheduleUnionTypeDef = Union[ScheduleTypeDef, ScheduleOutputTypeDef]
 
 
+class ProviderDetailCreateTypeDef(TypedDict):
+    azure: NotRequired[AzureProviderDetailCreateTypeDef]
+    gcp: NotRequired[GcpProviderDetailCreateTypeDef]
+
+
+class ProviderDetailUpdateTypeDef(TypedDict):
+    azure: NotRequired[AzureProviderDetailUpdateTypeDef]
+    gcp: NotRequired[GcpProviderDetailUpdateTypeDef]
+
+
+class ListConnectorsResponseTypeDef(TypedDict):
+    items: list[ConnectorTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    nextToken: NotRequired[str]
+
+
+class FilterTypeDef(TypedDict):
+    arn: str
+    ownerId: str
+    name: str
+    criteria: FilterCriteriaOutputTypeDef
+    action: FilterActionType
+    createdAt: datetime
+    updatedAt: datetime
+    description: NotRequired[str]
+    reason: NotRequired[str]
+    tags: NotRequired[dict[str, str]]
+
+
+class GetFindingsReportStatusResponseTypeDef(TypedDict):
+    reportId: str
+    status: ExternalReportStatusType
+    errorCode: ReportingErrorCodeType
+    errorMessage: str
+    destination: DestinationTypeDef
+    filterCriteria: FilterCriteriaOutputTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+FilterCriteriaUnionTypeDef = Union[FilterCriteriaTypeDef, FilterCriteriaOutputTypeDef]
+
+
 class ResourceScanMetadataTypeDef(TypedDict):
     ecrRepository: NotRequired[EcrRepositoryMetadataTypeDef]
     ecrImage: NotRequired[EcrContainerImageMetadataTypeDef]
@@ -3292,6 +3557,7 @@ class ResourceScanMetadataTypeDef(TypedDict):
     containerRepository: NotRequired[ContainerRepositoryMetadataTypeDef]
     containerRegistry: NotRequired[ContainerRegistryMetadataTypeDef]
     serverlessFunction: NotRequired[ServerlessFunctionMetadataTypeDef]
+    machineImage: NotRequired[MachineImageMetadataTypeDef]
 
 
 class CreateSbomExportRequestTypeDef(TypedDict):
@@ -3300,10 +3566,17 @@ class CreateSbomExportRequestTypeDef(TypedDict):
     resourceFilterCriteria: NotRequired[ResourceFilterCriteriaUnionTypeDef]
 
 
-class ListFiltersResponseTypeDef(TypedDict):
-    filters: list[FilterTypeDef]
-    ResponseMetadata: ResponseMetadataTypeDef
-    nextToken: NotRequired[str]
+class UpdateCodeSecurityIntegrationRequestTypeDef(TypedDict):
+    integrationArn: str
+    details: UpdateIntegrationDetailsTypeDef
+
+
+class UpdateConfigurationRequestTypeDef(TypedDict):
+    accountId: NotRequired[str]
+    ecrConfiguration: NotRequired[EcrConfigurationTypeDef]
+    ec2Configuration: NotRequired[Ec2ConfigurationTypeDef]
+    amiConfiguration: NotRequired[AmiConfigurationTypeDef]
+    updateConfigurationInheritance: NotRequired[UpdateConfigurationInheritanceTypeDef]
 
 
 class ClusterInformationTypeDef(TypedDict):
@@ -3339,21 +3612,6 @@ FindingTypeDef = TypedDict(
 )
 
 
-class CreateConnectorRequestTypeDef(TypedDict):
-    name: str
-    provider: Literal["AZURE"]
-    providerDetail: ProviderDetailCreateTypeDef
-    clientToken: NotRequired[str]
-    description: NotRequired[str]
-    tags: NotRequired[Mapping[str, str]]
-
-
-class UpdateConnectorRequestTypeDef(TypedDict):
-    connectorArn: str
-    description: NotRequired[str]
-    providerDetail: NotRequired[ProviderDetailUpdateTypeDef]
-
-
 class AggregationRequestTypeDef(TypedDict):
     accountAggregation: NotRequired[AccountAggregationTypeDef]
     amiAggregation: NotRequired[AmiAggregationTypeDef]
@@ -3370,6 +3628,60 @@ class AggregationRequestTypeDef(TypedDict):
     vmInstanceAggregation: NotRequired[VmInstanceAggregationTypeDef]
     containerImageAggregation: NotRequired[ContainerImageAggregationTypeDef]
     serverlessFunctionAggregation: NotRequired[ServerlessFunctionAggregationTypeDef]
+
+
+CreateCodeSecurityIntegrationRequestTypeDef = TypedDict(
+    "CreateCodeSecurityIntegrationRequestTypeDef",
+    {
+        "name": str,
+        "type": IntegrationTypeType,
+        "details": NotRequired[CreateIntegrationDetailTypeDef],
+        "tags": NotRequired[Mapping[str, str]],
+    },
+)
+
+
+class ListCisScanConfigurationsResponseTypeDef(TypedDict):
+    scanConfigurations: list[CisScanConfigurationTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    nextToken: NotRequired[str]
+
+
+class CreateCisScanConfigurationRequestTypeDef(TypedDict):
+    scanName: str
+    securityLevel: CisSecurityLevelType
+    schedule: ScheduleUnionTypeDef
+    targets: CreateCisTargetsTypeDef
+    tags: NotRequired[Mapping[str, str]]
+
+
+class UpdateCisScanConfigurationRequestTypeDef(TypedDict):
+    scanConfigurationArn: str
+    scanName: NotRequired[str]
+    securityLevel: NotRequired[CisSecurityLevelType]
+    schedule: NotRequired[ScheduleUnionTypeDef]
+    targets: NotRequired[UpdateCisTargetsTypeDef]
+
+
+class CreateConnectorRequestTypeDef(TypedDict):
+    name: str
+    provider: ConnectorCloudProviderType
+    providerDetail: ProviderDetailCreateTypeDef
+    clientToken: NotRequired[str]
+    description: NotRequired[str]
+    tags: NotRequired[Mapping[str, str]]
+
+
+class UpdateConnectorRequestTypeDef(TypedDict):
+    connectorArn: str
+    description: NotRequired[str]
+    providerDetail: NotRequired[ProviderDetailUpdateTypeDef]
+
+
+class ListFiltersResponseTypeDef(TypedDict):
+    filters: list[FilterTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    nextToken: NotRequired[str]
 
 
 class CreateFilterRequestTypeDef(TypedDict):
@@ -3407,28 +3719,6 @@ class UpdateFilterRequestTypeDef(TypedDict):
     filterCriteria: NotRequired[FilterCriteriaUnionTypeDef]
     name: NotRequired[str]
     reason: NotRequired[str]
-
-
-class ListCisScanConfigurationsResponseTypeDef(TypedDict):
-    scanConfigurations: list[CisScanConfigurationTypeDef]
-    ResponseMetadata: ResponseMetadataTypeDef
-    nextToken: NotRequired[str]
-
-
-class CreateCisScanConfigurationRequestTypeDef(TypedDict):
-    scanName: str
-    securityLevel: CisSecurityLevelType
-    schedule: ScheduleUnionTypeDef
-    targets: CreateCisTargetsTypeDef
-    tags: NotRequired[Mapping[str, str]]
-
-
-class UpdateCisScanConfigurationRequestTypeDef(TypedDict):
-    scanConfigurationArn: str
-    scanName: NotRequired[str]
-    securityLevel: NotRequired[CisSecurityLevelType]
-    schedule: NotRequired[ScheduleUnionTypeDef]
-    targets: NotRequired[UpdateCisTargetsTypeDef]
 
 
 class CoveredResourceTypeDef(TypedDict):

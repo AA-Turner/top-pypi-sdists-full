@@ -57,8 +57,11 @@ class ResolvedType:
     parameters: list[ResolvedType | Value | InvalidExpression] | None = field_(
         default=None
     )
+    from_current_module: bool = field_(default=False, compare=False, repr=False)
 
     def __str__(self):
+        if self.name == ("typing", "Union"):
+            return " | ".join(str(p) for p in self.parameters)
         if self.parameters:
             param_str = "[" + ", ".join(str(p) for p in self.parameters) + "]"
         else:
@@ -162,6 +165,7 @@ class Method:
 class Field:
     attribute: Attribute
     modifier: Modifier
+    type_ignore: str | None = None
 
 
 @dataclass

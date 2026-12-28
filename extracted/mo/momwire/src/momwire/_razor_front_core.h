@@ -49,6 +49,7 @@
 #pragma once
 
 #include "_mw_core.h"
+#include "_razor_bend_core.h"
 #include "_razor_exact_core.h"
 #include "_razor_solve_core.h"
 #include "_razor_wire_loading_core.h"
@@ -161,6 +162,11 @@ struct FrontInputs {
     // The exact kernel's k-series (momwire#1454, `exact_kernel_series`):
     // the correction's groups that it serves take it (`add_exact_correction`).
     bool exact_kernel_series = false;
+    // momwire#2494 (`bend_exact_kernel`): the near non-coaxial pairs' exact
+    // kernel, on every fill the coaxial correction runs on
+    // (`_razor_bend_core.h`). The extension's front route leaves it off and
+    // declines a bent deck to the Python route (`_cxx_front_refusal`).
+    bool bend_exact_kernel = false;
 };
 
 struct Junction {
@@ -314,6 +320,11 @@ class Front {
     int pair_reuse = 0;
     // The exact kernel's k-series (momwire#1454), as the inputs asked.
     bool exact_kernel_series = false;
+    // momwire#2494: the bent pairs' plan (`bend_plan_for`, shared by every
+    // front over this geometry), where the inputs asked for it and the
+    // coaxial correction runs (`exact`); null otherwise.
+    bool bend = false;
+    std::shared_ptr<const BendPlan> bend_plan;
 
     // The fill's arguments, as views into this object (valid while it is).
     SolveInputs solve_inputs(uintptr_t cancel_flag) const;
@@ -343,12 +354,17 @@ class Front {
     void build_geometry();
     void refuse_coincident_segments() const;
     void port_columns();
+    // `RazorSolver._exact_kernel_gap_estimates`' buried half (momwire#2498), after
+    // `port_columns`: the largest predicted node-gap error over the buried
+    // wing segments of each feed's knot and each node gap's junction.
+    double exact_gap_estimate(const std::vector<uint8_t> &auto_skip) const;
     void loading_stencil();
     std::vector<Junction> groups_;  // `_find_junctions`
 };
 
 // The fill of a built Front into ctx's Z: the free block, the exact ring
-// kernel's correction when "auto" engaged it, then the image (no loading).
+// kernel's correction when "auto" engaged it and after it the bent pairs'
+// (`bend_exact_kernel`, when asked), then the image (no loading).
 void fill_front(const Front &front, SolveContext &ctx, uintptr_t cancel_flag);
 
 // fill + LU for every port of a built Front: X (n_basis, n_ports),
@@ -388,6 +404,20 @@ constexpr double MU = 1.25663706127e-6;
 constexpr double JUNCTION_TOL = 1e-9;
 constexpr double AMBIGUITY_TOL_FRAC = 1e-11;
 constexpr double EXACT_KERNEL_AUTO_H_OVER_A = 3.0;
+// momwire#2498: "auto"'s node-gap estimate on a buried deck,
+// `_exact_kernel_seam.GAP_EXCESS_REDUCED` / `GAP_ESTIMATE_Z_OVER_ETA` /
+// `EXACT_KERNEL_AUTO_BURIED_GAP_ERROR` (bs2's own copies are in
+// `_bspline_fill_core.h`, which this executable does not link). A test pins
+// each to its Python twin.
+constexpr double GAP_EXCESS_REDUCED[8][2] = {
+    {0.78125, 185.4}, {1.5625, 20.92}, {3.125, 4.96}, {6.25, 1.62},
+    {12.5, 0.754},    {25.0, 0.377},   {50.0, 0.231}, {100.0, 0.151},
+};
+constexpr double GAP_ESTIMATE_Z_OVER_ETA = 10.0;
+constexpr double EXACT_KERNEL_AUTO_BURIED_GAP_ERROR = 1e-3;
+// `_exact_kernel_seam.gap_excess` / `gap_error_estimate`, in its order.
+double gap_excess(double h_over_a);
+double gap_error_estimate(double k_abs, double a, double h);
 
 }  // namespace razor
 }  // namespace mw

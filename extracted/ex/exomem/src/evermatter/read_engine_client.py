@@ -29,6 +29,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from .page_fields import SHIPPED_LIFE_DATE_FIELDS
+
 #: ``off`` (default), ``shadow`` or ``on``. Any other value is off, and status names it.
 SWITCH_ENV = "EVERMATTER_READ_ENGINE"
 #: The engine's socket. Only the service manager sets it, and only while it supervises an engine.
@@ -652,11 +654,13 @@ def status() -> dict[str, Any]:
 #: (`extraction_parts.count_of`). The engine's port boundary, not vocabulary: a page that names one is refused.
 UNPORTED_FRONTMATTER_KEYS = (  # nosemgrep: ep-word-set -- the port's own closed refusal set, see above
     "raw_protection", "container_member", "extraction_parts",
+    *sorted(SHIPPED_LIFE_DATE_FIELDS),
 )
 
-#: Those of them that also change a read of the frontmatter alone: what decides whether the page may be read.
+#: Those of them that also change a read of the frontmatter alone, including the age derived by Python.
 UNPORTED_HEADER_KEYS = (  # nosemgrep: ep-word-set -- a part of the closed set above
     "raw_protection", "container_member",
+    *sorted(SHIPPED_LIFE_DATE_FIELDS),
 )
 
 
@@ -754,6 +758,7 @@ def read_frame_state(
         extraction_parts,
         find_parts,
         kbdir,
+        link_providers,
         media_readings,
         memory_refs,
         note_types,
@@ -821,6 +826,9 @@ def read_frame_state(
             # The engine reads the worker's mark from this file inside each window; None means none is shared.
             "custody_mark": session_emission.custody_mark_file(root),
             "underived_cap": derivation.UNDERIVED_CAP,
+            "owner_schema_key": rederive.OWNER_SCHEMA,
+            "link_rows": rederive.INBOUND_LINKS_OWNER_VERSION,
+            "linking_pages": picture_pointers.READ_BUDGET.links,
         },
         "names": {
             "device_names": sorted(vault._RESERVED_DEVICE_NAMES),  # noqa: SLF001
@@ -848,6 +856,7 @@ def read_frame_state(
                 "note": media_readings.LEFT_OUT,
             },
             "ocr_text": ocr_facts._OCR_TEXT_PREFIX,  # noqa: SLF001
+            "video_hosts": sorted({host for row in link_providers.rows() if row.route == "media-text" for host in row.hosts}),
         },
         "skills": {
             "follow": skill_block.FOLLOW,
@@ -1031,7 +1040,7 @@ def records_frame_state(
     )
     from . import structured_collections as collections
     from .collection_store import ownership, title_lookup
-    from .governance import artifact_census, lifecycle, policy
+    from .governance import artifact_census, lifecycle
     from .query_engine import ir
     from .vault_store import mode
 
@@ -1053,7 +1062,6 @@ def records_frame_state(
         "store_mode": mode.store_mode_active(root),
         "admitted": sorted(owned.admitted),
         "released": _released_whole(root),
-        "policy_empty": policy.load(root).empty,
         "tombstones": None if lifecycle.FAIL_CLOSED_TOMBSTONE in tombstones
         else sorted(value.casefold() for value in tombstones),
         "file_titles": sorted(vault.title_key(manifest.title) for manifest in files
@@ -1077,7 +1085,7 @@ def records_frame_state(
         } if args.get("aggregate") else None,
         "ref_prefix": memory_refs.REF_PREFIX,
         "managed_prefix": kbdir.managed_join(""),
-        "units": {key: unit.symbol for key, unit in measurement_units.units(root).items()},
+        "units": measurement_units.symbols(root),
         "limits": {
             "default_rows": query_data.DEFAULT_LIMIT,
             "max_rows": query_data.HARD_ROW_CAP,

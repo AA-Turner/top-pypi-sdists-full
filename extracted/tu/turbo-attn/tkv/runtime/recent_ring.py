@@ -116,7 +116,7 @@ class RingPlan:
                 "set TKV_RECENT_RING=0 instead."
             )
         slot_keyed = page_size is not None and int(page_size) % CHUNK != 0
-        policy = str(getattr(flags, "recent_ring_policy", "fifo") or "fifo")
+        policy = str(getattr(flags, "recent_ring_policy", "comb") or "comb")
         if slot_keyed and policy == "comb":
             logger.warning(
                 "recent ring: TKV_RECENT_RING_POLICY=comb requires page_size %% %d == 0; "
@@ -388,6 +388,8 @@ class RecentRing:
         slot_mapping: torch.Tensor,
         *,
         block_table: torch.Tensor | None = None,
+        query: torch.Tensor | None = None,
+        key: torch.Tensor | None = None,
     ) -> torch.Tensor:
         "Stage and return this step's rows, reusing rows stored on metadata."
         from tkv.runtime.page_metadata import _capture_stamp
@@ -397,12 +399,35 @@ class RecentRing:
             rows = getattr(meta, "_tq_ring_dst", None)
             if rows is not None:
                 return rows
-        rows = self.stage(
-            slot_mapping,
-            meta.query_start_loc,
-            meta.seq_lens,
-            block_table=meta.block_table if block_table is None else block_table,
-        )
+        bt = meta.block_table if block_table is None else block_table
+        n = int(slot_mapping.shape[0])
+        b = int(meta.seq_lens.shape[0])
+        if (
+            self.plan.policy == "comb"
+            and query is not None
+            and key is not None
+            and n > b
+            and hasattr(self.ring, "seed_prefill_batch")
+        ):
+            self._note_demand(int(meta.query_start_loc.shape[0]) - 1)
+            out = self.dst if n <= self.dst.shape[0] else self._overflow(n)
+            rows = self.ring.seed_prefill_batch(
+                query,
+                key,
+                slot_mapping,
+                meta.query_start_loc,
+                meta.seq_lens,
+                page_size=self.page_size,
+                block_table=bt,
+                out=out,
+            )
+        else:
+            rows = self.stage(
+                slot_mapping,
+                meta.query_start_loc,
+                meta.seq_lens,
+                block_table=bt,
+            )
         try:
             meta._tq_ring_dst = rows
             meta._tq_ring_stamp = stamp

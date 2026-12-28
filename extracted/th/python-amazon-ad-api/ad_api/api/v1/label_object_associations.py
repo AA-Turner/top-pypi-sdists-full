@@ -21,7 +21,7 @@ class LabelObjectAssociations(Client):
         AD_GROUP, CAMPAIGN, DEAL, INVENTORY_GROUP
     """
 
-    @sp_endpoint('/adsApi/v1/query/labelObjectAssociations', method='POST')
+    @sp_endpoint('/adsApi/v1/query/labelObjectAssociations', method='POST', headers=['Amazon-Ads-AccountId'])
     def query_label_object_associations(self, **kwargs) -> ApiResponse:
         r"""
         query_label_object_associations(body: dict) -> ApiResponse
@@ -57,6 +57,9 @@ class LabelObjectAssociations(Client):
 
         Requires one of these permissions:
             campaign_edit, campaign_view
+
+        Headers
+            | **Amazon-Ads-ClientId** (string) : [required] The identifier of a client associated with a 'Login with Amazon' account.
         """
         schema_version = 'application/json'
         headers = {"Accept": schema_version, "Content-Type": schema_version}

@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: mode-streaming
-Version: 0.7.1
+Version: 0.7.2
 Summary: AsyncIO Service-based programming
 Author-email: Ask Solem Hoel <ask@robinhood.com>
 Maintainer-email: William Barnhart <williambbarnhart@gmail.com>
@@ -33,7 +33,7 @@ Description-Content-Type: text/markdown
 License-File: LICENSE
 License-File: AUTHORS
 Requires-Dist: colorlog<7.0.0,>=6.0.0
-Requires-Dist: croniter<6.0.0,>=2.0.0
+Requires-Dist: croniter<8.0.0,>=2.0.0
 Requires-Dist: mypy_extensions
 Provides-Extra: eventlet
 Requires-Dist: faust-aioeventlet; extra == "eventlet"

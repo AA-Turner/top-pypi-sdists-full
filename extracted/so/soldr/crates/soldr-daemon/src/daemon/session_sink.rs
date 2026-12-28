@@ -1,16 +1,11 @@
-//! SESSION `0x5350` output sink (soldr#2388 Step 6 / #2365).
+//! SESSION `0x5350` output sink (soldr#2388).
 //!
-//! The [`CompileOutputSink`](crate::daemon::compile_sink::CompileOutputSink)
-//! implementation for the SESSION wire: it renders the embedded-zccache
-//! compile's captured stdout/stderr/exit as running-process `SessionFrame`s,
-//! encoded with `session_codec` onto the `[1][u32 len][Frame{0x5350}]` wire the
-//! broker relays transparently. The terminal `Exit` frame carries `cache_outcome`
-//! and `compile_id` on `SessionExit.metadata` (running-process#934), so the
-//! SESSION path preserves the observability the retired `CompileDone` frame gave
-//! (build history, `soldr doctor`, perf-gate attribution).
-//!
-//! Execution is unchanged — soldr owns it via the embedded zccache service; this
-//! sink only re-frames the *output* (fable5's answer-A ruling on #2365).
+//! [`CompileOutputSink`](crate::daemon::compile_sink::CompileOutputSink)
+//! implementation for the SESSION wire: encodes embedded-zccache stdout,
+//! stderr, and exit as `SessionFrame`s on `[1][u32 len][Frame{0x5350}]` and
+//! attaches `cache_outcome` and `compile_id` on `SessionExit.metadata`
+//! (running-process#934). Transport-only; execution stays in the embedded
+//! zccache service.
 
 use std::collections::HashMap;
 
@@ -69,13 +64,16 @@ impl<W: AsyncWrite + Unpin> CompileOutputSink for SessionCompileSink<'_, W> {
         &mut self,
         exit_code: i32,
         _cached: bool,
-        cache_outcome: i32,
+        cache_outcome: crate::daemon::protocol::CacheOutcome,
         compile_id: &str,
     ) -> std::io::Result<()> {
         // `cached` is redundant with `cache_outcome` on this wire; carry the
         // richer discriminant plus the compile id on the terminal frame.
         let mut metadata = HashMap::new();
-        metadata.insert(META_CACHE_OUTCOME.to_string(), cache_outcome.to_string());
+        metadata.insert(
+            META_CACHE_OUTCOME.to_string(),
+            cache_outcome.to_wire().to_string(),
+        );
         metadata.insert(META_COMPILE_ID.to_string(), compile_id.to_string());
         self.write_frame(SessionFrame {
             kind: Some(session_frame::Kind::Exit(SessionExit {
@@ -91,10 +89,10 @@ impl<W: AsyncWrite + Unpin> CompileOutputSink for SessionCompileSink<'_, W> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::daemon::compile_sink::CompileOutputSink as _;
     use running_process::broker::session_codec::try_decode_session_frame;
 
     #[test]
+    #[expect(clippy::wildcard_enum_match_arm, reason = "baseline, soldr#5136")]
     fn session_sink_frames_round_trip_through_session_codec() {
         kernal_api::rt::tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -106,7 +104,14 @@ mod tests {
                     let mut sink = SessionCompileSink::new(&mut buf);
                     sink.emit_stdout_chunk(b"HELLO").await.unwrap();
                     sink.emit_stderr_chunk(b"WARN").await.unwrap();
-                    sink.emit_done(7, true, 2, "c000000a").await.unwrap();
+                    sink.emit_done(
+                        7,
+                        true,
+                        crate::daemon::protocol::CacheOutcome::Miss,
+                        "c000000a",
+                    )
+                    .await
+                    .unwrap();
                 }
 
                 // Decode the three frames back off the wire and check fidelity.

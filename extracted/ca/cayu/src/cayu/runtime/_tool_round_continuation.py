@@ -54,6 +54,91 @@ from cayu.tools.terminal_publication import ToolTerminalPublicationGovernor
 from cayu.vaults.redaction import SecretRedactor
 
 
+async def publish_staged_terminal(
+    *,
+    coordinator: _ToolRoundPublicationCoordinator,
+    staged: staged_terminal_reader.StagedToolCallTerminal,
+    tool_call: runtime_records.ToolCallRequest,
+    hook_mode: tuple[bool, bool] | None,
+    session: Session,
+    registered_agent: runtime_records.RegisteredAgentState,
+    registered_environment: runtime_records.RegisteredEnvironment | None,
+    task_id: str | None,
+    execution_profile: ExecutionProfileIdentity,
+    invocation_context: InvocationContext | None,
+    publication_governor: ToolTerminalPublicationGovernor,
+    pause_authority: Mapping[str, str],
+    emit_result: ToolTerminalPublisher,
+    emit_terminal: Callable[[Event], Awaitable[Event]],
+) -> AsyncGenerator[tuple[Event, runtime_records.ToolCallOutcome | None], None]:
+    """Publish one stored result, through its after-tool hooks unless they are done.
+
+    ``hook_mode`` is whether a hook may change the result and whether it is published before
+    its hooks; without it the stage says so.
+    """
+
+    staged = await coordinator.start_publication(staged)
+    staged_event = await publication_governor.run_cpu(
+        staged.payload_bytes or 0,
+        lambda: coordinator.restore_started_publication_authority(staged),
+    )
+    authority_fields: list[str] = []
+    for field_name, expected_value in pause_authority.items():
+        if staged_event.payload.get(field_name) != expected_value:
+            raise RuntimeError("Continuation stage conflicts with its pending pause identity.")
+        authority_fields.append(field_name)
+    if authority_fields:
+        staged_event = event_with_runtime_payload_authority(staged_event, *authority_fields)
+    result_payload = staged_event.payload.get("result")
+    if type(result_payload) is not dict:
+        raise RuntimeError("Continuation stage lost its tool result.")
+    result = tool_results.tool_result_from_payload(result_payload)
+    argument_projection, hook_argument_projection = _staged_terminal_argument_projections(
+        staged_event
+    )
+
+    async def complete_hooks(event: Event) -> Event:
+        return await coordinator.complete_terminal_hooks(event)
+
+    async def record_projection(event: Event) -> Event:
+        return await coordinator.record_projected_terminal(event)
+
+    hooks_already_completed = staged.hooks_state == "completed"
+    if hooks_already_completed:
+        hook_mode = (False, False)
+    elif hook_mode is None:
+        hook_mode = (staged.hooks_state == "pending", staged.hooks_state == "observational")
+    allow_modification, publish_before_hooks = hook_mode
+    terminal_stream = emit_result(
+        event=staged_event,
+        session=session,
+        registered_agent=registered_agent,
+        registered_environment=registered_environment,
+        tool_call=tool_call,
+        result=result,
+        task_id=task_id,
+        execution_profile=execution_profile,
+        invocation_context=invocation_context,
+        redactor=coordinator.redactor,
+        output_redactor=coordinator.redactor,
+        argument_projection=argument_projection,
+        hook_argument_projection=hook_argument_projection,
+        allow_modification=allow_modification,
+        publish_before_hooks=publish_before_hooks,
+        deferred_terminal_projection_recorder=(
+            record_projection if publish_before_hooks and not hooks_already_completed else None
+        ),
+        # Also with its hooks done: publishing settles the argument fields, and a repeat
+        # compares the event with its stage.
+        deferred_terminal_finalizer=complete_hooks,
+        terminal_event_emitter=emit_terminal,
+        hooks_already_completed=hooks_already_completed,
+    )
+    async with aclosing(terminal_stream) as terminal_events:
+        async for item in terminal_events:
+            yield item
+
+
 class ToolRoundContinuation:
     """Private continuation phase; callers use the durable round owner."""
 
@@ -267,6 +352,14 @@ class ToolRoundContinuation:
         if not stages:
             return set()
         staged_ids = {item.tool_call_id for item in stages}
+        if resume_undispatched_siblings:
+            # The round's secret scope is positively static, whatever it waited for, so a
+            # restart lost nothing. As in a round that never waited, the stages are published
+            # through their after-tool hooks, again where a hook may have run already, and the
+            # remaining calls re-enter their normal effect/dispatch owners.
+            # Dynamic or unknown scopes never take this continuation entrance.
+            return staged_ids
+
         # An approval stage can still say "pending" when no after-tool hook
         # exists. Once all scopes are sealed, publication needs no lost hook
         # redactor for these results. Staging settles external effects atomically;
@@ -289,18 +382,19 @@ class ToolRoundContinuation:
         for staged in stages:
             if staged.tool_call_id in recorded_ids or staged.hooks_state == "completed":
                 continue
-            if staged.staged_at is not None and staged.publication_started_at is None:
-                if resume_undispatched_siblings:
-                    # With static scope, normal publication can run the hooks once.
+            if (
+                staged.staged_at is not None
+                and staged.publication_started_at is None
+                and hook_free_approval
+                and staged.event.tool_name is not None
+            ):
+                tool = self._registered_agent.executable_tool(staged.event.tool_name)
+                if (
+                    tool is not None
+                    and not tool.workspace_mutation
+                    and (tool.effect is not ToolEffect.EXTERNAL or static_scope)
+                ):
                     continue
-                if hook_free_approval and staged.event.tool_name is not None:
-                    tool = self._registered_agent.executable_tool(staged.event.tool_name)
-                    if (
-                        tool is not None
-                        and not tool.workspace_mutation
-                        and (tool.effect is not ToolEffect.EXTERNAL or static_scope)
-                    ):
-                        continue
             unavailable = tool_round_recovery.hook_scope_unavailable_recovery_event(staged.event)
             await self._session_store.transform_checkpoint(
                 self._session.id,
@@ -309,13 +403,6 @@ class ToolRoundContinuation:
                     event=unavailable,
                 ),
             )
-
-        if resume_undispatched_siblings:
-            # The exact delegated gate has a positively static secret scope.
-            # Existing stages still receive the conservative hook projection
-            # above; remaining calls re-enter their normal effect/dispatch owners.
-            # Dynamic or unknown scopes never take this continuation entrance.
-            return staged_ids
 
         planned_by_id = {call.tool_call_id: call for call in planned_calls}
         for tool_call in self._tool_calls:
@@ -491,12 +578,6 @@ class ToolRoundContinuation:
         if not already_published_ids.issubset(calls_by_id):
             raise RuntimeError("Published continuation evidence names an unknown tool call.")
 
-        async def complete_hooks(event: Event) -> Event:
-            return await coordinator.complete_terminal_hooks(event)
-
-        async def record_projection(event: Event) -> Event:
-            return await coordinator.record_projected_terminal(event)
-
         for tool_call in self._tool_calls:
             staged = staged_by_id.get(tool_call.id)
             if staged is None:
@@ -509,66 +590,21 @@ class ToolRoundContinuation:
                 )
                 coordinator.terminal_published(staged.event.id)
                 continue
-            staged = await coordinator.start_publication(staged)
-            staged_event = await self._publication_governor.run_cpu(
-                staged.payload_bytes or 0,
-                lambda staged=staged: coordinator.restore_started_publication_authority(staged),
-            )
-            authority_fields: list[str] = []
-            for field_name, expected_value in self._pause_authority.items():
-                if staged_event.payload.get(field_name) != expected_value:
-                    raise RuntimeError(
-                        "Continuation stage conflicts with its pending pause identity."
-                    )
-                authority_fields.append(field_name)
-            if authority_fields:
-                staged_event = event_with_runtime_payload_authority(
-                    staged_event,
-                    *authority_fields,
-                )
-            result_payload = staged_event.payload.get("result")
-            if type(result_payload) is not dict:
-                raise RuntimeError("Continuation stage lost its tool result.")
-            result = tool_results.tool_result_from_payload(result_payload)
-            argument_projection, hook_argument_projection = _staged_terminal_argument_projections(
-                staged_event
-            )
-            hooks_already_completed = staged.hooks_state == "completed"
-            allow_modification, publish_before_hooks = (
-                (False, False)
-                if hooks_already_completed
-                else self._hook_modes.get(
-                    tool_call.id,
-                    (
-                        staged.hooks_state == "pending",
-                        staged.hooks_state == "observational",
-                    ),
-                )
-            )
-            terminal_stream = self._emit_result(
-                event=staged_event,
+            terminal_stream = publish_staged_terminal(
+                coordinator=coordinator,
+                staged=staged,
+                tool_call=tool_call,
+                hook_mode=self._hook_modes.get(tool_call.id),
                 session=self._session,
                 registered_agent=self._registered_agent,
                 registered_environment=self._registered_environment,
-                tool_call=tool_call,
-                result=result,
                 task_id=self._task_id,
                 execution_profile=self._execution_profile,
                 invocation_context=self._invocation_context,
-                redactor=coordinator.redactor,
-                output_redactor=coordinator.redactor,
-                argument_projection=argument_projection,
-                hook_argument_projection=hook_argument_projection,
-                allow_modification=allow_modification,
-                publish_before_hooks=publish_before_hooks,
-                deferred_terminal_projection_recorder=(
-                    record_projection
-                    if publish_before_hooks and not hooks_already_completed
-                    else None
-                ),
-                deferred_terminal_finalizer=(None if hooks_already_completed else complete_hooks),
-                terminal_event_emitter=self._emit_terminal,
-                hooks_already_completed=hooks_already_completed,
+                publication_governor=self._publication_governor,
+                pause_authority=self._pause_authority,
+                emit_result=self._emit_result,
+                emit_terminal=self._emit_terminal,
             )
             async with aclosing(terminal_stream) as terminal_events:
                 async for event, outcome in terminal_events:

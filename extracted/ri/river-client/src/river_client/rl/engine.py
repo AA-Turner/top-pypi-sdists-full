@@ -732,6 +732,14 @@ class RolloutEngine:
         self._independent_samples = callable(
             getattr(self.model, "submit_sampling_batch", None)
         )
+        _sample_method = getattr(self.model, "submit_sampling_batch", None)
+        if not callable(_sample_method):
+            _sample_method = getattr(self.model, "sample", None)
+            if not inspect.iscoroutinefunction(_sample_method):
+                _sample_method = getattr(self.model, "submit_sample", None)
+        self._accepts_routing_key = callable(_sample_method) and _accepts(
+            _sample_method, "routing_key"
+        )
         self._sampling = {
             "requests": 0,
             "prompts": 0,
@@ -1324,6 +1332,13 @@ class RolloutEngine:
                 kwargs["return_expert_routing"] = True
             if any(r.routing_start is not None for r in requests):
                 kwargs["routing_start"] = [r.routing_start for r in requests]
+            if self._accepts_routing_key:
+                # Always supply the trajectory's routing identity for DP-rank
+                # and multi-engine prefix-cache affinity, independent of
+                # retained_kv cross-weight-update KV retention.
+                kwargs["routing_key"] = [
+                    str(r.member.traj._kv_cache_group) for r in requests
+                ]
             pinned = requests[0].pin
             if self._retained_kv and pinned is None:
                 kwargs["retained_kv_groups"] = [

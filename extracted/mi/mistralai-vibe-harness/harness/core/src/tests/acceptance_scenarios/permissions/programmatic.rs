@@ -1,5 +1,7 @@
 use super::*;
-use crate::core::testing::{ToolOrigin, effect_id_for_operation, typescript_execution_id};
+use crate::core::testing::{
+    ToolOrigin, effect_id_for_operation, isolates_created_on_this_thread, typescript_execution_id,
+};
 
 fn programmatic_permission_result_committed(
     turn_id: &str,
@@ -106,6 +108,87 @@ fn restores_pending_programmatic_approval_and_continues_after_approval() {
             )),
         )
         .only_action();
+}
+
+/// The saved stage object of the program's first operation.
+fn saved_operation_stage(checkpoint: &mut Value) -> &mut Value {
+    &mut checkpoint["turn"]["phase"]["batch"]["executions"][0]["execution"]["operations"][0]["execution"]
+}
+
+///
+/// *Prepare*: A program operation waiting on its approval, restored from a checkpoint whose
+/// approval stage holds a field a newer build wrote.
+/// *Do*: The approval lets the operation run, so it moves to its pending stage.
+/// *Assert*: The next checkpoint loads, and the pending stage, a new object, does not carry the
+/// field of the stage that ended (ADR 0044 rule 7).
+///
+#[test]
+fn a_program_operation_past_its_approval_leaves_the_fields_of_the_stage_that_ended() {
+    // Prepare
+    let turn_id = "turn-program-stage";
+    let call_id = "program-stage";
+    let source = "async function main() { return tools.process.start({ command: 'sleep 10' }); }";
+    let mut config_value = serde_json::to_value(config()).unwrap();
+    config_value["settings"]["tools"]["background_processes"] = json!({"mode": "enabled"});
+    config_value["settings"]["tools"]["permissions"] = json!({
+        "rules": [{
+            "tools": ["process.start"],
+            "decision": "ask",
+            "allowlist": [],
+            "denylist": [],
+            "sensitive": [],
+        }],
+        "default": "allow",
+    });
+    let harness_config: HarnessConfig =
+        serde_json::from_value(config_value).expect("permission policy is valid");
+    let mut runtime = SynchronousRuntime::new(harness_config.clone());
+    let first_completion = runtime.start_turn(turn_id, "Start the process if permitted.");
+    let operation_id = format!("{}:tool:0", typescript_execution_id(3, call_id, 0));
+    let approval = runtime
+        .apply(
+            run_typescript_completion(action_id(&first_completion), call_id, source),
+            running(turn_id)
+                .dispatch(json!({
+                    "type": "approval",
+                    "call_id": operation_id,
+                    "grant_key": "2ca49405e588555bcc25454a0491655ed8cfb5ddd7c76d416e823d31a29745e5", // gitleaks:allow
+                    "tool_id": "process.start",
+                    "display_name": "tools.process.start",
+                    "input": {
+                        "command": "sleep 10",
+                    },
+                }))
+                .observe(assistant_program_committed(
+                    turn_id,
+                    &first_completion,
+                    call_id,
+                    source,
+                ))
+                .observe(core_tool_execution_started(turn_id, call_id)),
+        )
+        .only_action();
+    let mut saved = runtime.checkpoint_value();
+    let stage = saved_operation_stage(&mut saved);
+    assert_eq!(stage["type"], "awaiting_approval");
+    stage["saved_by_newer_build"] = json!(1);
+    runtime.restore_checkpoint_value(saved, harness_config);
+
+    // Do
+    runtime.apply(
+        approval_completed(&approval, "approve"),
+        running(turn_id).dispatch(runtime_tool(
+            "process.start",
+            json!({"command": "sleep 10"}),
+        )),
+    );
+
+    // Assert
+    let mut next = runtime.checkpoint_value();
+    crate::core::Checkpoint::load(&next.to_string()).expect("the next checkpoint loads");
+    let stage = saved_operation_stage(&mut next);
+    assert_eq!(stage["type"], "pending");
+    assert_eq!(stage["saved_by_newer_build"], Value::Null);
 }
 
 #[test]
@@ -578,6 +661,94 @@ async function main() {
     );
 }
 
+///
+/// *Prepare*: A program with two operations, the first one running and the second waiting on its
+/// approval, restored from a checkpoint whose first operation's running stage holds a field a
+/// newer build wrote.
+/// *Do*: The first operation's result arrives while the second still waits.
+/// *Assert*: The next checkpoint loads, and the first operation's settled result, a new object,
+/// does not carry the field of the stage that ended (ADR 0044 rule 7).
+///
+#[test]
+fn a_program_operation_that_settles_leaves_the_fields_of_the_stage_that_ended() {
+    // Prepare
+    let turn_id = "turn-program-settled-stage";
+    let call_id = "program-settled-stage";
+    let source = r#"
+async function main() {
+    return Promise.all([
+        tools.file_system.read_file({ path: "first.txt" }),
+        tools.file_system.read_file({ path: "second.txt" }),
+    ]);
+}
+"#;
+    let mut config_value = serde_json::to_value(config()).unwrap();
+    config_value["settings"]["tools"]["permissions"] = json!({
+        "rules": [{
+            "tools": ["file_system.read_file"],
+            "decision": "ask",
+            "allowlist": [],
+            "denylist": [],
+            "sensitive": [],
+        }],
+        "default": "allow",
+    });
+    let harness_config: HarnessConfig =
+        serde_json::from_value(config_value).expect("permission policy is valid");
+    let mut runtime = SynchronousRuntime::new(harness_config.clone());
+    let first_completion = runtime.start_turn(turn_id, "Read both files if permitted.");
+    let first_operation_id = format!("{}:tool:0", typescript_execution_id(3, call_id, 0));
+    let second_operation_id = format!("{}:tool:1", typescript_execution_id(3, call_id, 0));
+    let [first_approval, second_approval]: [Value; 2] = runtime
+        .complete_with_typescript_program(
+            turn_id,
+            &first_completion,
+            call_id,
+            source,
+            [
+                expected_approval(&first_operation_id),
+                expected_approval(&second_operation_id),
+            ],
+        )
+        .actions()
+        .try_into()
+        .expect("each call asks its own approval");
+    let first_tool = runtime
+        .apply(
+            approval_completed(&first_approval, "approve"),
+            running(turn_id)
+                .dispatch(runtime_tool(
+                    "file_system.read_file",
+                    json!({"path": "first.txt"}),
+                ))
+                .keep(&second_approval),
+        )
+        .only_action();
+    let mut saved = runtime.checkpoint_value();
+    let stage = saved_operation_stage(&mut saved);
+    assert_eq!(stage["type"], "pending");
+    stage["saved_by_newer_build"] = json!(1);
+    runtime.restore_checkpoint_value(saved, harness_config);
+
+    // Do
+    let first_result = file_read_success(&first_tool, "first contents");
+    // The restored runtime's inputs start again at 1, so the result's Host time is before the
+    // dispatch and its duration floors at 0.
+    runtime.apply(
+        first_result.clone(),
+        running(turn_id)
+            .keep(&second_approval)
+            .observe_tool_result(&first_tool, &first_result, 0),
+    );
+
+    // Assert
+    let mut next = runtime.checkpoint_value();
+    crate::core::Checkpoint::load(&next.to_string()).expect("the next checkpoint loads");
+    let stage = saved_operation_stage(&mut next);
+    assert_eq!(stage["type"], "resolved");
+    assert_eq!(stage["saved_by_newer_build"], Value::Null);
+}
+
 #[test]
 fn keeps_programmatic_tool_approval_usable_after_steering() {
     let turn_id = "turn-steered-programmatic-approval";
@@ -1032,6 +1203,81 @@ async function main() {
         &[
             model_assistant_typescript(call_id, source),
             model_tool_text(call_id, "run_typescript", "100"),
+        ],
+    );
+}
+
+/// *Prepare*: A policy that denies reads, and a program that tries four
+/// reads one after another and counts the denials.
+/// *Do*: Apply the completion that runs it.
+/// *Assert*: Core settles each denied read while the program runs, so one
+/// isolate runs it once instead of once per denial plus the last run. The
+/// transition is the one a replay of each round gives: each denial in its own
+/// round, then the result 4.
+#[test]
+fn settles_sequential_denied_programmatic_tool_calls_in_one_run() {
+    // Prepare
+    let turn_id = "turn-denied-programmatic-tools-in-one-run";
+    let call_id = "program-denied-reads-in-one-run";
+    let source = r#"
+async function main() {
+    let denialCount = 0;
+    for (let index = 0; index < 4; index += 1) {
+        try {
+            await tools.file_system.read_file({ path: "secrets.txt" });
+        } catch (error) {
+            if (error.code !== "permission_denied") throw error;
+            denialCount += 1;
+        }
+    }
+    return denialCount;
+}
+"#;
+    let mut runtime = runtime_with_read_file_permission_policy("deny", "allow");
+    let first_completion = runtime.start_turn(turn_id, "Try every read.");
+    let isolates_before = isolates_created_on_this_thread();
+
+    // Do
+    let expected = (0..4).fold(
+        running(turn_id)
+            .dispatch(llm_call(1))
+            .observe(assistant_program_committed(
+                turn_id,
+                &first_completion,
+                call_id,
+                source,
+            ))
+            .observe(core_tool_execution_started(turn_id, call_id)),
+        |expected, index| {
+            expected.observe(programmatic_permission_result_committed(
+                turn_id,
+                call_id,
+                index,
+                index,
+                "secrets.txt",
+                permission_denied_failure(),
+            ))
+        },
+    );
+    let next_completion = runtime
+        .apply(
+            run_typescript_completion(action_id(&first_completion), call_id, source),
+            expected.observe(tool_execution_finished(
+                turn_id,
+                call_id,
+                run_typescript_success(json!(4)),
+            )),
+        )
+        .only_action();
+
+    // Assert
+    assert_eq!(isolates_created_on_this_thread() - isolates_before, 1);
+    runtime.assert_last_model_message_update(
+        &next_completion,
+        "append",
+        &[
+            model_assistant_typescript(call_id, source),
+            model_tool_text(call_id, "run_typescript", "4"),
         ],
     );
 }

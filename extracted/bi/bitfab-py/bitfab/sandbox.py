@@ -6,7 +6,7 @@ import json
 import sys
 import threading
 import time
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -16,8 +16,10 @@ from bitfab.constants import (
     running_replay_sandboxes,
 )
 from bitfab.mock_override import MockOverrideCtx, SpanNodeMeta
+from bitfab.real_services import RealServices, calls_real_service
 from bitfab.running_trace import traced_function_is_running
 from bitfab.subtree import unrecorded
+from bitfab.warn_once import warn_once
 
 SANDBOX_SESSION_KEY = "sandbox_session"
 SANDBOX_REPORT_CONTEXT_KEY = "__bitfabSandbox"
@@ -538,7 +540,13 @@ def _ignore_report(_report: dict[str, Any]) -> None:
 
 
 def leaves_calls_to_the_service(sandbox: Sandbox) -> bool:
-    return sandbox.inside_trace_only and not traced_function_is_running()
+    return sends_for_real(sandbox) or (
+        sandbox.inside_trace_only and not traced_function_is_running()
+    )
+
+
+def sends_for_real(sandbox: Sandbox) -> bool:
+    return calls_real_service(sandbox.name, sandbox.integration)
 
 
 def _never(_node: SpanNodeMeta) -> bool:
@@ -556,14 +564,58 @@ def is_sandbox_off(sandbox: Sandbox) -> bool:
     return sandbox.match is _never
 
 
-def without_sandbox(name: str) -> Sandbox:
+def sandbox_off(name: str) -> Sandbox:
     """Turn a built-in sandbox off for a replay, by name.
 
-    Pass it in ``sandboxes``: ``sandboxes=[without_sandbox("Gmail")]``. Calls
-    that sandbox would answer then get their recorded output when the replay
-    mocks them, and are otherwise refused, never sent to the real service.
+    Pass it in ``sandboxes``: ``sandboxes=[sandbox_off("Gmail")]``. Gmail and
+    GitHub calls then get their recorded output when the replay mocks them, and
+    are otherwise refused, never sent. Calls to every other service are sent as
+    they are in production.
     """
     return Sandbox(name=name, match=_never, handle=_unreachable)
+
+
+@dataclass(frozen=True)
+class WithoutSandbox(RealServices, Sandbox):
+    """What ``without_sandbox`` returns: a ``with`` block or a decorator.
+
+    It is a ``Sandbox`` too, so one passed in ``sandboxes`` still turns that
+    sandbox off. That use is deprecated: pass ``sandbox_off(name)`` instead.
+    """
+
+    services: tuple[str, ...] = ()
+    check: Callable[[tuple[str, ...]], None] = field(
+        default=lambda _services: None, repr=False
+    )
+
+
+def block_without_sandbox(
+    services: tuple[str, ...], check: Callable[[tuple[str, ...]], None]
+) -> WithoutSandbox:
+    return WithoutSandbox(
+        name=services[0],
+        match=_never,
+        handle=_unreachable,
+        services=services,
+        check=check,
+    )
+
+
+def warn_of_blocks_used_as_settings(sandboxes: Iterable[Any]) -> None:
+    for sandbox in sandboxes:
+        if not isinstance(sandbox, WithoutSandbox):
+            continue
+        if len(sandbox.services) > 1:
+            raise TypeError(
+                "without_sandbox with several services is a with block or a "
+                "decorator, not a value for sandboxes. Pass sandbox_off(name) once "
+                "for each sandbox to turn off."
+            )
+        warn_once(
+            "deprecated-without-sandbox",
+            f"without_sandbox({sandbox.name!r}) in sandboxes is deprecated; pass "
+            f"sandbox_off({sandbox.name!r}) instead.",
+        )
 
 
 def combine_sandboxes(

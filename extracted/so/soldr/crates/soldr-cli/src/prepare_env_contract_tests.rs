@@ -1,28 +1,16 @@
 //! Precedence contract for the flags `soldr prepare --github-env` exports.
 //!
-//! Lives in its own module rather than in `prepare_cmd`'s test block because
-//! that file is already over the LOC ratchet's ceiling and may not grow.
-//!
-//! ## What is being pinned
-//!
 //! `apply_blessed_prep_env` exports `CARGO_ENCODED_RUSTFLAGS`, which outranks
 //! both `RUSTFLAGS` and `CARGO_TARGET_<triple>_RUSTFLAGS` in Cargo's
-//! precedence order. Whatever it writes there is therefore the *only* thing
-//! that takes effect, so anything the caller had already put in the
-//! lower-precedence variables has to be folded in rather than shadowed.
+//! precedence order. Anything the caller already set in those lower-precedence
+//! variables must therefore be folded into `CARGO_ENCODED_RUSTFLAGS` rather
+//! than silently shadowed.
 //!
-//! `apply_to_process` has covered the in-process half of this since
-//! `applying_target_flags_consumes_higher_precedence_globals`
-//! (`target_lifecycle`). The `--github-env` half — the one CI actually runs —
-//! had no equivalent.
-//!
-//! zackees/clud#732 is why this is worth a test: a bump that moved the MSVC
-//! link configuration into the encoded variable cost that consumer a CI cycle,
-//! because the precedence rule was not written down and its guard assumed the
-//! target-scoped key still won.
+//! Pairs with `applying_target_flags_consumes_higher_precedence_globals` in
+//! `target_lifecycle`, which covers the in-process `apply_to_process` half.
 
 use crate::blessed_build::BlessedPrep;
-use crate::prepare_cmd::apply_blessed_prep_env;
+use crate::prepare_cmd::{apply_blessed_prep_env, TargetScope};
 use crate::{EnvVarGuard, TEST_PROCESS_ENV_LOCK};
 
 fn write_executable(path: &std::path::Path, body: &str) {
@@ -41,6 +29,9 @@ fn prepared_key(key: &str) -> crate::core::EnvName {
 #[test]
 #[expect(clippy::too_many_lines, reason = "baseline, zackees/ci.yml#229")]
 fn managed_gnu_toolchain_is_exported_for_later_github_steps() {
+    if crate::test_search_path::rerun_with_search_path("/usr/bin:/bin") {
+        return;
+    }
     if crate::platform::host::facts::os() != crate::platform::host::facts::HostOs::Linux {
         return;
     }
@@ -113,7 +104,6 @@ fn managed_gnu_toolchain_is_exported_for_later_github_steps() {
     let _legacy_sys = EnvVarGuard::set(crate::core::EnvKey::SoldrUseLegacyVendoredSys, "1");
     let _system_cmake = EnvVarGuard::set(crate::core::EnvKey::SoldrUseSystemCmake, "1");
     let _manifest = EnvVarGuard::set(crate::core::EnvKey::SoldrManifestDisable, "1");
-    let _path = EnvVarGuard::set(crate::core::EnvKey::Path, "/usr/bin:/bin");
     let _ambient_cc = EnvVarGuard::set(crate::core::EnvKey::Cc, "ambient-cc");
     let _ambient_cxx = EnvVarGuard::set(crate::core::EnvKey::Cxx, "ambient-cxx");
     let _ambient_ar = EnvVarGuard::set(crate::core::EnvKey::Ar, "ambient-ar");
@@ -166,7 +156,12 @@ fn managed_gnu_toolchain_is_exported_for_later_github_steps() {
     );
 
     let github_env = dir.path().join("github.env");
-    apply_blessed_prep_env(Some(&github_env), &prep, target).expect("export prepared env");
+    apply_blessed_prep_env(
+        Some(&github_env),
+        &prep,
+        &TargetScope::for_current_host(target),
+    )
+    .expect("export prepared env");
 
     let process_path =
         std::env::split_paths(&crate::core::EnvKey::Path.get_os().expect("process PATH"))
@@ -265,6 +260,9 @@ fn managed_gnu_toolchain_is_exported_for_later_github_steps() {
 #[test]
 #[expect(clippy::too_many_lines, reason = "baseline, zackees/ci.yml#229")]
 fn managed_musl_toolchain_is_exported_without_zig_or_host_tools() {
+    if crate::test_search_path::rerun_with_search_path("/usr/bin:/bin") {
+        return;
+    }
     if crate::platform::host::facts::os() != crate::platform::host::facts::HostOs::Linux {
         return;
     }
@@ -327,7 +325,6 @@ fn managed_musl_toolchain_is_exported_without_zig_or_host_tools() {
     let _legacy_sys = EnvVarGuard::set(crate::core::EnvKey::SoldrUseLegacyVendoredSys, "1");
     let _system_cmake = EnvVarGuard::set(crate::core::EnvKey::SoldrUseSystemCmake, "1");
     let _manifest = EnvVarGuard::set(crate::core::EnvKey::SoldrManifestDisable, "1");
-    let _path = EnvVarGuard::set(crate::core::EnvKey::Path, "/usr/bin:/bin");
     let _output_guards: Vec<_> = output_keys
         .iter()
         .map(|key| EnvVarGuard::remove(prepared_key(key)))
@@ -381,7 +378,12 @@ fn managed_musl_toolchain_is_exported_without_zig_or_host_tools() {
         prep.path_dirs
     );
     let github_env = dir.path().join("github.env");
-    apply_blessed_prep_env(Some(&github_env), &prep, target).expect("export prepared env");
+    apply_blessed_prep_env(
+        Some(&github_env),
+        &prep,
+        &TargetScope::for_current_host(target),
+    )
+    .expect("export prepared env");
     let exported = std::fs::read_to_string(&github_env).expect("read github env");
     for key in &output_keys {
         let process_value = prepared_key(key)
@@ -503,7 +505,12 @@ fn managed_openssl_is_exported_only_for_graphs_linking_openssl_sys() {
             ))
             .expect("inject syslib overrides");
         let github_env = root.join(format!("{triple}.env"));
-        apply_blessed_prep_env(Some(&github_env), &prep, triple).expect("export prepared env");
+        apply_blessed_prep_env(
+            Some(&github_env),
+            &prep,
+            &TargetScope::for_current_host(triple),
+        )
+        .expect("export prepared env");
         std::fs::read_to_string(&github_env).unwrap_or_default()
     };
 
@@ -593,7 +600,8 @@ fn exported_encoded_rustflags_keep_caller_target_flags() {
 
     let dir = kernal_api::fs::TemporaryDirectory::new().expect("tempdir");
     let github_env = dir.path().join("github.env");
-    apply_blessed_prep_env(Some(&github_env), &prep, host_target).expect("apply prep env");
+    apply_blessed_prep_env(Some(&github_env), &prep, &TargetScope::native(host_target))
+        .expect("apply prep env");
 
     let exported = std::fs::read_to_string(&github_env).expect("read github env");
     let encoded_line = exported
@@ -645,7 +653,12 @@ fn cross_target_prepare_keeps_rustflags_target_scoped_out_of_encoded() {
 
     let dir = kernal_api::fs::TemporaryDirectory::new().expect("tempdir");
     let github_env = dir.path().join("github.env");
-    apply_blessed_prep_env(Some(&github_env), &prep, cross_target).expect("apply prep env");
+    apply_blessed_prep_env(
+        Some(&github_env),
+        &prep,
+        &TargetScope::for_current_host(cross_target),
+    )
+    .expect("apply prep env");
 
     let exported = std::fs::read_to_string(&github_env).expect("read github env");
     assert!(

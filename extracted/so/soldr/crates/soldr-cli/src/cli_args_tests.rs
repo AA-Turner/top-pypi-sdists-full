@@ -285,6 +285,7 @@ fn debug_flag_publishes_the_env_var() {
 // meaning (`cargo install --debug`). After `cargo`, args are raw
 // passthrough and belong to cargo byte-for-byte.
 #[test]
+#[expect(clippy::wildcard_enum_match_arm, reason = "baseline, soldr#5136")]
 fn debug_flag_must_precede_the_cargo_passthrough() {
     let after = Cli::parse_from(["soldr", "cargo", "install", "--debug", "cargo-audit"]);
     assert!(!after.debug, "--debug after `cargo` belongs to cargo");
@@ -370,6 +371,7 @@ fn zccache_mode_flag_is_global_and_rejects_unknown_modes() {
 // probe would try to fetch a crate called "agent" instead of reading a
 // capability document, so the parse must land on the variant.
 #[test]
+#[expect(clippy::wildcard_enum_match_arm, reason = "baseline, soldr#5136")]
 fn the_agent_capability_verb_parses_to_its_own_variant() {
     let parsed = Cli::parse_from(["soldr", "agent", "capabilities", "--json"]);
     match &parsed.command {
@@ -422,4 +424,31 @@ fn no_cache_flag_publishes_cache_disabled_env_var() {
         Some(crate::cache_lib::CACHE_DISABLED_VALUE),
         "--no-cache must publish SOLDR_CACHE_ENABLED=0 for nested re-entries"
     );
+}
+
+#[test]
+fn soldr_ui_help_and_options_parse_without_the_gui() {
+    let help = Cli::try_parse_from(["soldr", "ui", "--help"])
+        .err()
+        .expect("UI help");
+    assert_eq!(help.kind(), clap::error::ErrorKind::DisplayHelp);
+    let cli = Cli::try_parse_from([
+        "soldr",
+        "ui",
+        "--window",
+        "--screenshot",
+        "out.png",
+        "--fixture",
+        "state.json",
+    ])
+    .unwrap();
+    let Commands::Ui(args) = cli.command else {
+        panic!("expected built-in UI command")
+    };
+    assert!(args.window);
+    assert_eq!(
+        args.screenshot.unwrap(),
+        std::path::PathBuf::from("out.png")
+    );
+    assert!(Cli::try_parse_from(["soldr", "ui", "--screenshot", "out.png"]).is_err());
 }

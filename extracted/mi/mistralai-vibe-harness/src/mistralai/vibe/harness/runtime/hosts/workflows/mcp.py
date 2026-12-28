@@ -21,6 +21,7 @@ from ...capabilities.plugins.mcp import (
     MCP_SOURCE_UNAVAILABLE_ERRORS,
     McpAnswerRefusedError,
     McpCapabilityHost,
+    McpFileInputResolver,
     McpProcessReleaser,
     McpSourceFailureReason,
     McpSourceUnavailableError,
@@ -73,7 +74,7 @@ class WorkflowMcpActivities:
     stop_processes: WorkflowMcpStopProcessesActivityCallable | None = None
 
 
-class WorkflowMcpCapabilityHost(McpCapabilityHost, McpProcessReleaser):
+class WorkflowMcpCapabilityHost(McpCapabilityHost, McpFileInputResolver, McpProcessReleaser):
     """Runtime MCP Host port that schedules Harness-owned Workflow activities."""
 
     def __init__(
@@ -82,9 +83,17 @@ class WorkflowMcpCapabilityHost(McpCapabilityHost, McpProcessReleaser):
         activities: WorkflowMcpActivities,
         dynamic_activity: DynamicCapabilityActivityCallable,
         activity_invoker: WorkflowActivityInvoker | None = None,
+        resolves_file_inputs: bool = False,
+        rewrites_file_inputs: bool | None = None,
     ) -> None:
+        if rewrites_file_inputs and not resolves_file_inputs:
+            raise ValueError("rewrites_file_inputs requires resolves_file_inputs")
         self._activities = activities
         self._dynamic_activity = dynamic_activity
+        self._resolves_file_inputs = resolves_file_inputs
+        self._rewrites_file_inputs = (
+            resolves_file_inputs if rewrites_file_inputs is None else rewrites_file_inputs
+        )
         self._activity_invoker = (
             activity_invoker if activity_invoker is not None else WorkflowActivityScheduler()
         )
@@ -125,6 +134,14 @@ class WorkflowMcpCapabilityHost(McpCapabilityHost, McpProcessReleaser):
             return failure
         validated = DynamicCapabilityResult.model_validate(result)
         return validated.result.model_copy(update={"duration_ms": validated.duration_ms})
+
+    @property
+    def resolves_file_inputs(self) -> bool:
+        return self._resolves_file_inputs
+
+    @property
+    def rewrites_file_inputs(self) -> bool:
+        return self._rewrites_file_inputs
 
     @property
     def releases_processes(self) -> bool:

@@ -19,16 +19,14 @@ from ...runtime.agents.control_plane import (
     SessionControlPlaneError,
 )
 from ...runtime.agents.models import FailedChild, IdleChild, ProvisioningChild, RunningChild
-from ...runtime.hosts.local.journal import (
-    JsonFileSessionJournal,
-    SavedByNewerBuildError,
-    check_saved_versions,
-)
+from ...runtime.hosts.local.journal import JsonFileSessionJournal
 from ...runtime.logging import get_logger
 from ...runtime.model import read_without_string_field, validate_saved_state
+from ...runtime.session import runtime_state
 from ...runtime.session.configuration import MOVE_WRITABLE_CONFIG_FIELDS, WRITABLE_CONFIG_FIELDS
 from ...runtime.session.definition import SessionDefinition
 from ...runtime.session.journal import SessionJournal
+from ...runtime.session.runtime_state import SavedByNewerBuildError
 from ...runtime.session.state import RuntimeSessionState
 from ...runtime.session.transaction import export_checkpoint_conversation
 from .cold_history import ColdHistory
@@ -46,6 +44,7 @@ from .local_store import (
     LocalSessionSnapshot,
     SavedSessionFence,
     SnapshotVersion,
+    is_own_folder,
     load_fresh_summary,
     load_saved_resident_snapshot,
     load_saved_session,
@@ -116,15 +115,13 @@ class SavedSessionsPolicy:
 class SessionStorage:
     """How a manager treats Sessions that earlier processes saved: by default, it does not.
 
-    Only ``reopen`` brings a saved Session back. The manager serves only the Sessions it
-    holds, and saves a child Session only in its root's journal.
-    ``SavedSessions`` serves saved Sessions instead.
+    Only ``reopen`` brings a saved Session back, and the manager serves only the Sessions it
+    holds. ``SavedSessions`` serves saved Sessions instead.
     """
 
     # When set, the manager also:
     # - reopens a saved Session it does not hold on a command or subscription, so an idle
     #   Session may leave memory;
-    # - gives each child Session its own saved files, and reopens it with its root;
     # - refuses an event cursor from before the events a reopen finds saved, as one older than
     #   the retained events, rather than read on from the first event it holds.
     serves_saved_sessions = False
@@ -505,12 +502,12 @@ def _inspect_unloaded_child(
 def saved_running_turn_id(
     journal_factory: Callable[[str], SessionJournal], session_id: str
 ) -> str | None:
-    """Return the root or shallowest minimum running subagent Turn ID on disk, lock-free."""
-    session, turn_id, has_children = _read_saved_status(
-        journal_factory, session_id, need_turn_id=True
-    )
-    if session is not None and session.status == "terminated":
-        return None
+    """Return the root or shallowest minimum running subagent Turn ID on disk, lock-free.
+
+    Each Session's own saved end decides, not its root's: a root closed alone leaves its
+    subagents running.
+    """
+    _, turn_id, has_children = _read_saved_status(journal_factory, session_id, need_turn_id=True)
     if turn_id is not None or has_children is False:
         return turn_id
     seen = {session_id}
@@ -524,7 +521,9 @@ def saved_running_turn_id(
                 continue
             seen.add(cid)
             if isinstance(child, RunningChild):
-                running_turns.append(str(child.turn_id))
+                session, _, _ = _read_saved_status(journal_factory, cid)
+                if session is None or session.status != "terminated":
+                    running_turns.append(str(child.turn_id))
                 continue
             session, turn_id, has_children = _read_saved_status(
                 journal_factory, cid, need_turn_id=True
@@ -668,6 +667,31 @@ def saved_journal(
     return journal
 
 
+def journal_behind_broken_link(
+    journal_factory: Callable[[str], SessionJournal], session_id: str
+) -> bool:
+    """Whether the journal of ``session_id``, which ``saved_journal`` does not find, may be
+    missing only through a link, so its files are not known to be gone: the journal file is a
+    link that leads to no file, or the Session's own folder (``is_own_folder``: named after the
+    Session) is a link, which may lead to no folder, or to an empty one, as a storage that is
+    not mounted leaves it. A folder that Sessions share is not one Session's: its other
+    Sessions show whether it is there; nor is a folder named otherwise, whose missing journal
+    counts as gone. Any other error reading the entry is not an answer either. Blocking: call
+    it from a worker thread.
+    """
+    journal = file_journal(journal_factory, session_id)
+    if journal is None:
+        return False
+    try:
+        journal.path.lstat()
+    except FileNotFoundError:
+        folder = journal.path.parent
+        return is_own_folder(folder, session_id) and folder.is_symlink()
+    except OSError:
+        return True
+    return True
+
+
 def file_journal(
     journal_factory: Callable[[str], SessionJournal], session_id: str
 ) -> JsonFileSessionJournal | None:
@@ -777,11 +801,9 @@ async def load_saved_journal(
 def _load_without_checkpoint(path: Path) -> RuntimeSessionState | None:
     if not path.exists():
         return None
-    value = read_without_string_field(path, "core_checkpoint")
     # The checkpoint's own version is checked by the writer lock's whole-journal read, which
     # every reopen takes first.
-    check_saved_versions(value)
-    return validate_saved_state(RuntimeSessionState, value)
+    return runtime_state.load(read_without_string_field(path, "core_checkpoint"))
 
 
 async def export_saved_conversation(

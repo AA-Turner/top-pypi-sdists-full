@@ -1,5 +1,7 @@
-from aerosandbox.common import ImplicitAnalysis
-from aerosandbox.numpy.typing import Vectorizable
+import casadi as cas
+from aerosandbox.common import _Results, ImplicitAnalysis
+from aerosandbox.aerodynamics.aero_3D.airfoil_stack import _without_default_transition
+from aerosandbox.numpy.typing import Scalar, Vectorizable
 from aerosandbox.optimization import Opti, OptiSol
 from aerosandbox.performance import OperatingPoint
 from aerosandbox.propulsion.propeller import Propeller
@@ -12,7 +14,7 @@ def _get_initial_values(x: Any, opti: Opti) -> Any:
     """
     Evaluate a (possibly nested) data structure at the initial guesses of an optimization problem.
     """
-    at_initial_guess = [*opti.initial(), *opti.value_parameters()]
+    at_initial_guess = [*opti.initial(), *cas.Opti.value_parameters(opti)]
     return OptiSol(
         opti=opti,
         cas_optisol=SimpleNamespace(
@@ -115,6 +117,10 @@ class BladeElementMomentum(ImplicitAnalysis):
     Otherwise, the optimizer can get lost at twists that make no sense.
     """
 
+    # For analyses that were saved before AeroSandbox 4.6, which do not have these
+    xtr_upper = 1.0
+    xtr_lower = 1.0
+
     @ImplicitAnalysis.initialize
     def __init__(
         self,
@@ -122,8 +128,10 @@ class BladeElementMomentum(ImplicitAnalysis):
         op_point: OperatingPoint,
         rpm: Vectorizable,
         radial_resolution: int | None = None,
-        n_crit: float = 9.0,
+        n_crit: Scalar = 9.0,
         model_size: str = "small",
+        xtr_upper: Scalar = 1.0,
+        xtr_lower: Scalar = 1.0,
     ):
         """
         Set up a blade element momentum analysis.
@@ -144,16 +152,27 @@ class BladeElementMomentum(ImplicitAnalysis):
         radial_resolution : int | None
             Number of stations in each section of the blade, that is, between two adjacent
             cross-sections. By default, as many as it takes for at least 20 stations in total.
-        n_crit : float
-            Critical amplification factor for boundary-layer transition (e^N method). The default
-            of 9 stands for smooth blades in air with little turbulence. Rough blades or turbulent
-            air have a lower value, such as 5: laminar separation bubbles are then shorter, which gives
-            more thrust at Reynolds numbers below about 100,000.
+        n_crit : Scalar
+            Critical amplification factor for boundary-layer transition (e^N method). 9 is the
+            default of XFoil and NeuralFoil; XFoil's manual suggests 12 to 14 for a sailplane, 9 for
+            an average wind tunnel, and 4 to 8 for a dirty one. Lower values give earlier transition:
+            at Reynolds numbers below about 100,000, laminar separation bubbles are then shorter,
+            which gives more thrust. Fitted to measured transition, smooth unswept wings above a
+            Reynolds number of 1 million give about 7 to 8.5 on this scale; see
+            `Airfoil.get_aero_from_neuralfoil()`.
         model_size : str
             The size of the NeuralFoil model to use for the airfoils. See
             `Airfoil.get_aero_from_neuralfoil()`. Larger ones are no closer to the wind tunnel data
             above, and with them, optimizations take more steps, and end more often in a design that is
             not the best.
+        xtr_upper : Scalar
+            Where transition is forced on the upper surface of the airfoils, as a fraction of the chord. 1 means
+            free transition.
+        xtr_lower : Scalar
+            Where transition is forced on the lower surface of the airfoils, as a fraction of the chord. 1 means
+            free transition.
+            An airfoil with its own `get_aero_from_neuralfoil()` receives `xtr_upper` and `xtr_lower` only where
+            they differ from NeuralFoil's defaults, so that methods that set their own trip keep working.
         opti
             An asb.Opti environment. Needed if any of the inputs is an optimization variable. Then,
             `run()` adds the inflow angles to it as variables, with their governing equations as
@@ -173,6 +192,8 @@ class BladeElementMomentum(ImplicitAnalysis):
         self.radial_resolution = radial_resolution
         self.n_crit = n_crit
         self.model_size = model_size
+        self.xtr_upper = xtr_upper
+        self.xtr_lower = xtr_lower
 
     def __repr__(self):
         return (
@@ -208,9 +229,9 @@ class BladeElementMomentum(ImplicitAnalysis):
             is an array, they have one column per operating point:
 
             - "r" : radius of each station [m]. Always 1D.
-            - "chord", "twist" : chord [m] and twist [degrees] of each station. Always 1D.
-            - "phi" : inflow angle, between the local flow and the propeller's disk [degrees]
-            - "alpha" : angle of attack [degrees]
+            - "chord", "twist_deg" : chord [m] and twist [degrees] of each station. Always 1D.
+            - "phi_deg" : inflow angle, between the local flow and the propeller's disk [degrees]
+            - "alpha_deg" : angle of attack [degrees]
             - "Re", "mach" : Reynolds and Mach numbers, without induced velocities [-]
             - "CL", "CD" : lift and drag coefficients of the section [-]
             - "velocity" : speed of the local flow, with induced velocities [m/s]
@@ -222,9 +243,12 @@ class BladeElementMomentum(ImplicitAnalysis):
         propeller = self.propeller
         xsecs = propeller.xsecs
         n_blades = propeller.n_blades
-        is_symbolic = np.is_casadi_type(
+        is_symbolic = np.is_symbolic(
             [
                 self.rpm,
+                self.n_crit,
+                self.xtr_upper,
+                self.xtr_lower,
                 *self.op_point.state.values(),
                 *self.op_point.atmosphere.__dict__.values(),
                 *propeller.xyz_normal,
@@ -257,7 +281,7 @@ class BladeElementMomentum(ImplicitAnalysis):
 
         radii = np.reshape(np.array([xsec.radius for xsec in xsecs]), (-1, 1))
         chords = np.reshape(np.array([xsec.chord for xsec in xsecs]), (-1, 1))
-        twists = np.reshape(np.array([xsec.twist for xsec in xsecs]), (-1, 1))
+        twists = np.reshape(np.array([xsec.twist_deg for xsec in xsecs]), (-1, 1))
 
         r = interpolate @ radii
         dr = difference @ radii
@@ -333,7 +357,7 @@ class BladeElementMomentum(ImplicitAnalysis):
         for i, xsec in enumerate(xsecs):
             for j, (airfoil, share) in enumerate(airfoils):
                 if xsec.airfoil is airfoil or (
-                    not np.is_casadi_type(
+                    not np.is_symbolic(
                         [*xsec.airfoil.__dict__.values(), *airfoil.__dict__.values()]
                     )
                     and xsec.airfoil == airfoil
@@ -354,10 +378,13 @@ class BladeElementMomentum(ImplicitAnalysis):
             for airfoil, share in airfoils:
                 rows = np.nonzero(share)[0]
                 aero = airfoil.get_aero_from_neuralfoil(
-                    alpha=flatten(alpha, rows),
+                    alpha_deg=flatten(alpha, rows),
                     Re=flatten(Re, rows),
                     mach=flatten(mach, rows),
                     n_crit=self.n_crit,
+                    **_without_default_transition(
+                        {"xtr_upper": self.xtr_upper, "xtr_lower": self.xtr_lower}
+                    ),
                     model_size=self.model_size,
                 )
                 scatter = np.eye(n_stations)[:, rows] * share[rows]
@@ -428,6 +455,7 @@ class BladeElementMomentum(ImplicitAnalysis):
                     "Vx": Vx[0, :],
                     "r": r,
                     "twist": twist,
+                    "transition": [self.n_crit, self.xtr_upper, self.xtr_lower],
                 },
                 opti=self.opti,
             )
@@ -445,9 +473,11 @@ class BladeElementMomentum(ImplicitAnalysis):
                     initial["rpm"], typical_speed / initial_r[i] * 30 / np.pi
                 ),
                 radial_resolution=resolution,
-                n_crit=self.n_crit,
+                n_crit=initial["transition"][0],
+                xtr_upper=initial["transition"][1],
+                xtr_lower=initial["transition"][2],
                 model_size=self.model_size,
-            ).run()["phi"]
+            ).run()["phi_deg"]
             phi = np.reshape(
                 self.opti.variable(
                     init_guess=np.reshape(np.clip(initial_phi, 1, 89), -1),
@@ -516,33 +546,35 @@ class BladeElementMomentum(ImplicitAnalysis):
         def finalize_stations(x):
             return np.reshape(x, -1) if has_scalar_inputs else x
 
-        return {
-            "thrust": finalize(thrust),
-            "torque": finalize(torque),
-            "power": finalize(power),
-            "efficiency": finalize(thrust * Vx / power),
-            "figure_of_merit": finalize(
-                np.fabs(thrust) ** 1.5 / (2 * rho * disk_area) ** 0.5 / power
-            ),
-            "J": finalize(Vx / (n * diameter)),
-            "CT": finalize(thrust / (rho * n**2 * diameter**4)),
-            "CP": finalize(power / (rho * n**3 * diameter**5)),
-            "CQ": finalize(torque / (rho * n**2 * diameter**5)),
-            "r": np.reshape(r, -1),
-            "chord": np.reshape(chord, -1),
-            "twist": np.reshape(twist, -1),
-            "phi": finalize_stations(phi),
-            "alpha": finalize_stations(as_matrix(twist) - phi),
-            "Re": finalize_stations(Re),
-            "mach": finalize_stations(mach),
-            "CL": finalize_stations(flow["CL"]),
-            "CD": finalize_stations(flow["CD"]),
-            "velocity": finalize_stations(W),
-            "axial_induced_velocity": finalize_stations(axial_induced_velocity),
-            "swirl_velocity": finalize_stations(Vy - W * flow["cos"]),
-            "thrust_per_length": finalize_stations(thrust_per_length),
-            "torque_per_length": finalize_stations(torque_per_length),
-        }
+        return _Results(
+            {
+                "thrust": finalize(thrust),
+                "torque": finalize(torque),
+                "power": finalize(power),
+                "efficiency": finalize(thrust * Vx / power),
+                "figure_of_merit": finalize(
+                    np.fabs(thrust) ** 1.5 / (2 * rho * disk_area) ** 0.5 / power
+                ),
+                "J": finalize(Vx / (n * diameter)),
+                "CT": finalize(thrust / (rho * n**2 * diameter**4)),
+                "CP": finalize(power / (rho * n**3 * diameter**5)),
+                "CQ": finalize(torque / (rho * n**2 * diameter**5)),
+                "r": np.reshape(r, -1),
+                "chord": np.reshape(chord, -1),
+                "twist_deg": np.reshape(twist, -1),
+                "phi_deg": finalize_stations(phi),
+                "alpha_deg": finalize_stations(as_matrix(twist) - phi),
+                "Re": finalize_stations(Re),
+                "mach": finalize_stations(mach),
+                "CL": finalize_stations(flow["CL"]),
+                "CD": finalize_stations(flow["CD"]),
+                "velocity": finalize_stations(W),
+                "axial_induced_velocity": finalize_stations(axial_induced_velocity),
+                "swirl_velocity": finalize_stations(Vy - W * flow["cos"]),
+                "thrust_per_length": finalize_stations(thrust_per_length),
+                "torque_per_length": finalize_stations(torque_per_length),
+            }
+        )
 
     @staticmethod
     def _solve_for_inflow_angles(get_residual, twist: np.ndarray) -> np.ndarray:

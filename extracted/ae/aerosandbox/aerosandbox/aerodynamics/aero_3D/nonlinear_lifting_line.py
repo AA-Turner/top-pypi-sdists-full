@@ -1,6 +1,7 @@
 from aerosandbox._optional_packages import optional_package
+from aerosandbox import _version5
 from aerosandbox import ImplicitAnalysis, Opti
-from aerosandbox.common import _float_results
+from aerosandbox.common import _float_results, _Results
 from aerosandbox.geometry import Airplane
 from aerosandbox.performance import OperatingPoint
 from aerosandbox.aerodynamics.aero_3D.singularities.uniform_strength_horseshoe_singularities import (
@@ -27,6 +28,11 @@ from aerosandbox.aerodynamics.aero_3D.sweep_theory import (
     _get_swept_section_aerodynamics,
 )
 import aerosandbox.numpy as np
+from aerosandbox.numpy import _dual
+from aerosandbox.numpy.typing import Scalar
+import casadi as cas
+import functools
+import numpy as _onp
 import warnings
 from typing import Any, Callable, TYPE_CHECKING
 import aerosandbox.geometry.mesh_utilities as mesh_utils
@@ -49,6 +55,16 @@ def wide(array):
     Reshape an array into a wide (1xN) row vector.
     """
     return np.reshape(array, (1, -1))
+
+
+class _Given:
+    """Stands in for the `Opti` of a run with `solve=False`: its variable, the vortex strengths, is given."""
+
+    def __init__(self, vortex_strengths):
+        self.vortex_strengths = vortex_strengths
+
+    def variable(self, init_guess, **kwargs):
+        return self.vortex_strengths
 
 
 class NonlinearLiftingLine(_SpanwiseLoads, _StabilityDerivatives, ImplicitAnalysis):
@@ -75,8 +91,8 @@ class NonlinearLiftingLine(_SpanwiseLoads, _StabilityDerivatives, ImplicitAnalys
     >>>     airplane=my_airplane,
     >>>     op_point=asb.OperatingPoint(
     >>>         velocity=100, # m/s
-    >>>         alpha=5, # deg
-    >>>         beta=4, # deg
+    >>>         alpha_deg=5,
+    >>>         beta_deg=4,
     >>>         p=0.01, # rad/sec
     >>>         q=0.02, # rad/sec
     >>>         r=0.03, # rad/sec
@@ -99,6 +115,9 @@ class NonlinearLiftingLine(_SpanwiseLoads, _StabilityDerivatives, ImplicitAnalys
         ] = np.cosspace,
         vortex_core_radius: float = 1e-8,
         align_trailing_vortices_with_wind: bool = False,
+        n_crit: Scalar = 9.0,
+        xtr_upper: Scalar = 1.0,
+        xtr_lower: Scalar = 1.0,
     ):
         """
         Initialize and conduct a NonlinearLiftingLine analysis.
@@ -130,11 +149,26 @@ class NonlinearLiftingLine(_SpanwiseLoads, _StabilityDerivatives, ImplicitAnalys
         align_trailing_vortices_with_wind : bool
             If True, trailing vortex legs are aligned with the freestream direction; if False,
             they extend in the +x (geometry axes) direction.
+        n_crit : Scalar
+            The e^N criterion of transition of the boundary layer, for NeuralFoil. 9 is the default of XFoil and
+            NeuralFoil. XFoil's manual suggests 12-14 for a sailplane, 9 for an average wind tunnel, and 4-8 for a
+            dirty one. Lower values give earlier transition. This adds drag, except at low Reynolds numbers, where
+            it can shorten laminar separation bubbles. Fitted to measured transition, smooth unswept wings above a
+            Reynolds number of 1 million give about 7 to 8.5 on this scale; see `Airfoil.get_aero_from_neuralfoil()`.
+        xtr_upper : Scalar
+            Where transition is forced on the upper surface of the airfoils, as a fraction of the chord. 1 means
+            free transition.
+        xtr_lower : Scalar
+            Where transition is forced on the lower surface of the airfoils, as a fraction of the chord. 1 means
+            free transition.
+            An airfoil with its own `get_aero_from_neuralfoil()` receives `n_crit`, `xtr_upper` and `xtr_lower`
+            only where they differ from NeuralFoil's defaults, so that methods that set their own trip keep working.
         opti
             An asb.Opti environment.
 
-            If provided, adds the governing equations to that instance. Does not solve the
-            equations (you need to call `sol = opti.solve()` to do that).
+            If provided, `run()` adds the governing equations to that instance, and solves it. In
+            AeroSandbox 5.0, it does not solve them (you need to call `sol = opti.solve()` to do
+            that), so this warns: write `run(solve=False)`, and constrain its 'residuals' to zero.
 
             If not provided, creates and solves the governing equations in a new instance.
         """
@@ -146,6 +180,8 @@ class NonlinearLiftingLine(_SpanwiseLoads, _StabilityDerivatives, ImplicitAnalys
             xyz_ref = airplane.xyz_ref
 
         self.airplane = airplane
+        airplane._warn_if_references_changed()  # In AeroSandbox 5.0, they follow the geometry
+        airplane._warn_of_upside_down_wings()  # Upright in AeroSandbox 5.0
         self.op_point = op_point
         self.xyz_ref = xyz_ref
         self.verbose = verbose
@@ -153,6 +189,9 @@ class NonlinearLiftingLine(_SpanwiseLoads, _StabilityDerivatives, ImplicitAnalys
         self.spanwise_spacing_function = spanwise_spacing_function
         self.vortex_core_radius = vortex_core_radius
         self.align_trailing_vortices_with_wind = align_trailing_vortices_with_wind
+        self.n_crit = n_crit
+        self.xtr_upper = xtr_upper
+        self.xtr_lower = xtr_lower
 
         ### Determine whether you should run the problem as symmetric
         self.run_symmetric = False
@@ -160,7 +199,7 @@ class NonlinearLiftingLine(_SpanwiseLoads, _StabilityDerivatives, ImplicitAnalys
             raise NotImplementedError("LL with symmetry detection not yet implemented!")
             # try:
             #     self.run_symmetric = (  # Satisfies assumptions
-            #             self.op_point.beta == 0 and
+            #             self.op_point.beta_deg == 0 and
             #             self.op_point.p == 0 and
             #             self.op_point.r == 0 and
             #             self.airplane.is_entirely_symmetric()
@@ -216,10 +255,10 @@ class NonlinearLiftingLine(_SpanwiseLoads, _StabilityDerivatives, ImplicitAnalys
             - 'CL', the lift coefficient [-]. Definitionally, this is in wind axes.
             - 'CY', the sideforce coefficient [-]. This is in wind axes.
             - 'CD', the drag coefficient [-]. Definitionally, this is in wind axes.
-            - 'CDi' the induced drag coefficient
-            - 'CDp' the profile drag coefficient. In the results of
-              `run_with_stability_derivatives()`, 'CDp' is the derivative of 'CD' by the roll
-              rate instead, as in the other analyses.
+            - 'CD_induced' the induced drag coefficient (before AeroSandbox 4.6, 'CDi')
+            - 'CD_profile' the profile drag coefficient (before AeroSandbox 4.6, 'CDp'; in the
+              results of `run_with_stability_derivatives()`, 'CDp' is the derivative of 'CD' by
+              the roll rate instead, as in the other analyses)
             - 'Cl', the rolling coefficient [-], in body axes
             - 'Cm', the pitching coefficient [-], in body axes
             - 'Cn', the yawing coefficient [-], in body axes
@@ -234,6 +273,12 @@ class NonlinearLiftingLine(_SpanwiseLoads, _StabilityDerivatives, ImplicitAnalys
 
         self.solve = solve  # is it is True (default), NL_lifting_line is a standalone solver. If False, it
         # is expected to constrain the residuals to zero in the outer optimization problem
+        if self.solve and self.opti_provided:
+            _version5.warn(
+                "`NonlinearLiftingLine(..., opti=opti).run()` solves `opti` here, but only adds the equations to it in "
+                "AeroSandbox 5.0. To get the same in both, write `aero = analysis.run(solve=False)`, "
+                '`opti.subject_to(aero["residuals"] == 0)`, and `sol = opti.solve()`.'
+            )
         if self.solve and not self.opti_provided:
             self.opti = Opti()  # Without the equations of earlier runs
 
@@ -302,7 +347,7 @@ class NonlinearLiftingLine(_SpanwiseLoads, _StabilityDerivatives, ImplicitAnalys
                         return surf
                     else:
                         surf = surf.copy()
-                        surf.deflection *= -1
+                        surf.deflection_deg *= -1
                         return surf
 
                 symmetric_wing_control_surfaces = [
@@ -458,6 +503,9 @@ class NonlinearLiftingLine(_SpanwiseLoads, _StabilityDerivatives, ImplicitAnalys
             Re=Res,
             mach=machs,
             control_surfaces=_stack_control_surfaces(control_surfaces),
+            n_crit=self.n_crit,
+            xtr_upper=self.xtr_upper,
+            xtr_lower=self.xtr_lower,
         )
         CLs = aero["CL"]
         CDs = aero["CD"]
@@ -466,7 +514,7 @@ class NonlinearLiftingLine(_SpanwiseLoads, _StabilityDerivatives, ImplicitAnalys
         self.CLs = CLs
         self.CDs = CDs
         self.CMs = CMs
-        self.alphas = alphas
+        self.alphas_deg = alphas
 
         residuals = vortex_strengths * 2 / (V_perpendicular * chords * cos_sweeps) - CLs
 
@@ -490,7 +538,7 @@ class NonlinearLiftingLine(_SpanwiseLoads, _StabilityDerivatives, ImplicitAnalys
             self.CLs = self.sol(CLs)
             self.CDs = self.sol(CDs)
             self.CMs = self.sol(CMs)
-            self.alphas = self.sol(alphas)
+            self.alphas_deg = self.sol(alphas)
 
         ##### Calculate forces
         ### Calculate Near-Field Forces and Moments
@@ -721,26 +769,102 @@ class NonlinearLiftingLine(_SpanwiseLoads, _StabilityDerivatives, ImplicitAnalys
             "n_b": n_b,
             "CL": self.CL,
             "CD": self.CD,
-            "CDi": CDi,
-            "CDp": CDp,
+            "CD_induced": CDi,
+            "CD_profile": CDp,
             "CY": self.CY,
             "CL_over_CD": self.CL_over_CD,
             "Cl": self.Cl,
             "Cm": self.Cm,
             "Cn": self.Cn,
         }
-        return _float_results(results)
+        return _float_results(
+            _Results(results, renamed={"CDi": "CD_induced", "CDp": "CD_profile"})
+        )
 
-    def _run_at(
-        self, incremented_op_points: dict[str, OperatingPoint]
-    ) -> tuple[dict[str, Any], dict[str, dict[str, Any]]]:
-        """See `_StabilityDerivatives`."""
+    @functools.wraps(_StabilityDerivatives.run_with_stability_derivatives)
+    def run_with_stability_derivatives(self, *args, **kwargs) -> dict[str, Any]:
         if self.opti_provided:
             raise ValueError(
                 "`NonlinearLiftingLine.run_with_stability_derivatives()` does not work within an optimization\n"
                 "problem. Use `LiftingLine`, or do not pass `opti`."
             )
-        return super()._run_at(incremented_op_points)
+        return super().run_with_stability_derivatives(*args, **kwargs)
+
+    def _get_dual_derivatives(
+        self, coefficients: list[str], radians: dict
+    ) -> dict[str, dict[str, Any]]:
+        """`_get_derivatives()`, by two runs on numbers with derivatives (see `aerosandbox.numpy._dual`)."""
+        k, n = len(radians), self.n_panels
+
+        def run(strengths, changes):
+            analysis = self._changed_by(radians, changes)
+            analysis.opti = _Given(strengths)
+            return analysis.run(solve=False)
+
+        # The derivatives of the residuals by the vortex strengths and by the changes
+        directions = _onp.eye(n + k)
+        residuals = run(
+            _dual.make(self.vortex_strengths, directions[:, :n]),
+            [_dual.make(0.0, direction) for direction in directions[:, n:].T],
+        )["residuals"]
+        slopes = _dual.tangent_of(residuals, n + k).T
+        strength_changes = -_onp.linalg.solve(slopes[:, :n], slopes[:, n:])
+
+        results = run(
+            _dual.make(self.vortex_strengths, strength_changes.T),
+            [_dual.make(0.0, direction) for direction in _onp.eye(k)],
+        )
+        return {
+            name: {key: _dual.tangent_of(results[key], k)[i] for key in coefficients}
+            for i, name in enumerate(radians)
+        }
+
+    def _get_derivatives(
+        self, coefficients: list[str], radians: dict
+    ) -> dict[str, dict[str, Any]]:
+        """
+        See `_StabilityDerivatives`. The derivatives of the solution follow from the equations that it solves (the
+        implicit function theorem): a change of the operating point changes the vortex strengths by
+        `-inv(dR/dvortex_strengths) @ dR/dchanges`, for the residuals R. Both derivatives are exact, by CasADi's
+        forward mode at the solution of `run()`.
+        """
+        k, n = len(radians), self.n_panels
+        changes = cas.MX.sym("changes", k)
+        strengths = cas.MX.sym("vortex_strengths", n)
+        analysis = self._changed_by(radians, changes)
+        analysis.opti = _Given(strengths)
+        results = analysis.run(solve=False)
+        values = [
+            cas.vec(value if isinstance(value, cas.MX) else cas.DM(value))
+            for value in [results[key] for key in coefficients]
+        ]
+        inputs = [strengths, changes]
+        get_residuals = cas.Function("residuals", inputs, [results["residuals"]])
+        get_coefficients = cas.Function("coefficients", inputs, [cas.vertcat(*values)])
+        point = [self.vortex_strengths, cas.DM.zeros(k)]
+
+        # The derivatives of the residuals by the vortex strengths and by the changes, in forward mode
+        slopes = get_residuals.forward(n + k)(
+            *point,
+            get_residuals(*point),
+            cas.DM.eye(n + k)[:n, :],
+            cas.DM.eye(n + k)[n:, :],
+        )
+        slopes = _onp.array(slopes)
+        strength_changes = -_onp.linalg.solve(slopes[:, :n], slopes[:, n:])
+        jacobian = _onp.array(
+            get_coefficients.forward(k)(
+                *point, get_coefficients(*point), strength_changes, cas.DM.eye(k)
+            )
+        )
+        sizes = _onp.cumsum([0] + [value.numel() for value in values])
+        return {
+            name: {
+                key: jacobian[sizes[j] : sizes[j + 1], i]
+                for j, key in enumerate(coefficients)
+            }
+            for i, name in enumerate(radians)
+        }, None  # Numbers only, no results of their own
 
     def _get_initial_guess(self) -> np.ndarray:
         """
@@ -757,6 +881,9 @@ class NonlinearLiftingLine(_SpanwiseLoads, _StabilityDerivatives, ImplicitAnalys
                 op_point=self.op_point,
                 xyz_ref=self.xyz_ref,
                 model_size="medium",
+                n_crit=self.n_crit,
+                xtr_upper=self.xtr_upper,
+                xtr_lower=self.xtr_lower,
                 spanwise_resolution=self.spanwise_resolution,
                 spanwise_spacing_function=self.spanwise_spacing_function,
                 vortex_core_radius=self.vortex_core_radius,
@@ -765,7 +892,7 @@ class NonlinearLiftingLine(_SpanwiseLoads, _StabilityDerivatives, ImplicitAnalys
             with warnings.catch_warnings():  # It need not converge to be a good guess
                 warnings.simplefilter("ignore")
                 lifting_line.wing_aerodynamics()
-            if not np.is_casadi_type(lifting_line.vortex_strengths):
+            if not np.is_symbolic(lifting_line.vortex_strengths):
                 return lifting_line.vortex_strengths
 
         return np.zeros(self.n_panels)

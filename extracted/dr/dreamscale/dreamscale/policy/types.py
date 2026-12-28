@@ -272,12 +272,21 @@ class RunContext:
     elapsed_s: float
 
 
+_VALID_ACT_OUTCOMES = frozenset({"success", "failure", "aborted", "discarded"})
+
+
 @dataclass(frozen=True)
 class ActResult:
     done: bool = False
     accepted_action: tuple[float, ...] | None = None
+    outcome: Literal["success", "failure", "aborted", "discarded"] | None = None
 
     def __post_init__(self) -> None:
+        if self.outcome is not None and self.outcome not in _VALID_ACT_OUTCOMES:
+            raise ValueError(
+                f"outcome must be one of {sorted(_VALID_ACT_OUTCOMES)} or None, "
+                f"got {self.outcome!r}"
+            )
         if self.accepted_action is None:
             return
         if isinstance(self.accepted_action, (str, bytes)):

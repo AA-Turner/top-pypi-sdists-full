@@ -113,7 +113,7 @@ def put(store, tid: int, kind: str, key: str, body: dict, parent=None, state=Non
     if moved: _poke(store, tid)
     if moved and kind == 'card' and state == 'pending':
         from . import yolo
-        yolo.soon(store, tid)            # ...a task he set to run without asking: pressed for him as it stands (yolo.py)
+        yolo.soon(store, tid)            # ...pressed for him as it stands, unless it is his to press (yolo.py)
     return n
 
 
@@ -614,11 +614,15 @@ def _read(store, tid: int, level: str = None, ending: bool = False, also=None, c
 def waits_from(rows: list) -> tuple:
     """(log Id, time) of the first card drawn waiting among the log `rows` that no line or press of his came after - (inf, inf) where none
     waits. Only his own acts move the chat past it (HIS; rule 10: only his own line may come after it), and what follows his line is drawn;
-    a message that came in moves nothing (proposals.bears)."""
+    a message that came in moves nothing (proposals.bears). One he pressed that did not go holds nothing (cardrow.tried): what its
+    agent wrote of the failure was kept from him under it (the loop audit, 2026-12-27). A card lit again by a later step (`foot`) waits from that step, not from where it stands."""
     last = max((r['Id'] for r in rows if r['Parent'] is None and r['Kind'] in HIS and not (r['Kind'] == 'press' and '"stay"' in (r['Body'] or '')
                 and json.loads(r['Body']).get('stay'))), default=0)        # ...a press that settles nothing (stay) leaves the card holding
-    c = next((r for r in rows if r['Kind'] == 'card' and r['State'] == 'pending' and r['Id'] > last and _drawn(r)), None)
-    return (c['Id'], _when(c.get('At'))) if c else (float('inf'), float('inf'))
+    from .cardrow import tried
+    c = next((r for r in rows if r['Kind'] == 'card' and r['State'] == 'pending' and r['Id'] > last and _drawn(r) and not tried(json.loads(r['Body'] or '{}'))), None)
+    if not c: return float('inf'), float('inf')
+    b = json.loads(c['Body'] or '{}')
+    return max(c['Id'], b.get('foot') or 0) if b.get('step') else c['Id'], _when(c.get('At'))
 
 
 def _held(step: dict, card: dict) -> dict:
@@ -1720,7 +1724,9 @@ def _advance(store, tid: int) -> None:
             with store.lock: _unqueue(store, tid, rid); put(store, tid, 'card', f"r:{rid}", {**bare(_card(by[rid])), 'rids': [rid]}, parent=_foot_turn(store, tid, live=False), state='pending', src=f"review:{rid}")
     # ...its step on the card it is the next press of only: pressed, that card is done; taken back or moved past, the card is as it was
     for k, r in rows.items():
-        if k.count(':') == 1 and (want := steps.get(r['b'].get('review'))) != r['b'].get('step'): update(store, tid, k, step=want)
+        if k.count(':') == 1 and (want := steps.get(r['b'].get('review'))) != r['b'].get('step'):
+            # ...and what stood under the card before the step came stays drawn (`foot`, waits_from; the owner, 2026-12-27: "Cards should never ever leave")
+            with store.lock: update(store, tid, k, step=want, **({'foot': store.cx.execute('SELECT MAX(Id) FROM chatlog WHERE TaskId=?', (int(tid),)).fetchone()[0]} if want else {}))
     # ...AND ONE HE PRESSED BEFORE ITS ROW WAS WRITTEN STILL STANDS (nothing he did vanishes): raised and pressed - or pressed and failed -
     # within a beat, before the worker or any read put it, its row is written from the review as it is now, in the turn that raised it.
     # So does one his own mail moved past before the worker put it (q['past'], still pending): greyed where it stood, never gone
@@ -1759,6 +1765,7 @@ def settle_rows(store, tid: int, line: bool = False) -> None:
     if line:
         from .proposals import pass_cards
         pass_cards(store, int(tid))
+    from . import cardqueue, cardrow
     with store.lock:
         # ...read by the store's one read (store._rows): a press settles through here three or four times, and until its log is written the
         # cards that wait are the rows it read
@@ -1768,7 +1775,11 @@ def settle_rows(store, tid: int, line: bool = False) -> None:
         for c in cs:
             b = json.loads(c['Body'] or '{}')
             rs = store.card_reviews(f"rv.ReviewId IN ({','.join('?' * len(o))}) ORDER BY rv.ReviewId", o) if (o := [int(x) for x in b.get('rids') or [] if str(x).isdigit()]) else []
-            if not rs or b.get('step') is not None or any(r['Status'] == 'pending' for r in rs): still = still or dict(c); continue
+            if not rs or b.get('step') is not None or any(r['Status'] == 'pending' for r in rs):
+                # ...one he pressed that did not go holds nothing from here on (cardrow.tried)
+                if rs and not b.get('tried') and not any(map(cardqueue.holds, rs)) and _update(store, tid, dict(c), 'pending', {'tried': True}): store.cx.commit(); b['tried'] = True
+                if not cardrow.tried(b): still = still or dict(c)
+                continue
             # ...A CARD OF MANY ROWS SET ASIDE READS PASSED, never its first row's own end (seed 40: one row dismissed, the rest set aside, read rejected)
             st = 'passed' if any(_card_of(r, [r])['status'] == 'passed' for r in rs) else _card_of(rs[0], rs)['status']
             if st and st != 'pending' and _update(store, tid, dict(c), st, {}): store.cx.commit()
@@ -1799,7 +1810,7 @@ def raise_card(store, tid: int, rid, rids=None, held: bool = False, filed: bool 
         by = {r['ReviewId']: r for r in store.card_reviews(f"rv.ReviewId IN ({','.join('?' * len(rs))})", rs)} if (rs := [int(x) for x in rids or [rid]]) else {}
         if not (rv := by.get(rid)) or rv['Status'] != 'pending' or not cardqueue.in_line(rv): return False
         body = {**_bare(_card_of(rv, by.values())), 'rids': rs}
-        waits = (w := cardrow.waiting(store, tid)) or _land_waits(store, tid) or store.cx.execute('SELECT 1 FROM chatlog WHERE TaskId=? AND Kind=? LIMIT 1', (tid, QUEUED)).fetchone()
+        waits = (w := cardrow.due(store, tid)) or _land_waits(store, tid) or store.cx.execute('SELECT 1 FROM chatlog WHERE TaskId=? AND Kind=? LIMIT 1', (tid, QUEUED)).fetchone()
         # ...a row of another card is that card's to draw (_advance) - but the card a call raises with nothing waiting is its own, where it raised it
         if (waits or not held) and cardqueue.of_another(store, tid, rv): return False
         if waits:
@@ -1861,10 +1872,10 @@ def _promote(store, tid: int, waits: dict | None = None, reviews: dict | None = 
     with store.lock:
         if not (qs := [dict(r) for r in store.cx.execute('SELECT * FROM chatlog WHERE TaskId=? AND Kind=? ORDER BY Id', (tid, QUEUED))]): return
         # ...what the chat moved past is read once a kept card is otherwise live - a line of settled or taken-back rows never asks it
-        past, waits = functools.cache(lambda: written_past(store, tid)), waits or cardrow.waiting(store, tid) or _land_waits(store, tid)
+        past, waits = functools.cache(lambda: written_past(store, tid)), cardrow.due(store, tid, waits) or _land_waits(store, tid)
         if not waits:       # ...and a card on his screen with a row that waits again on it (the step held on the card he pressed) holds the line
             on = {r[0] for r in store.cx.execute("SELECT Key FROM chatlog WHERE TaskId=? AND Kind='card' AND Key LIKE 'r:%'", (tid,))}
-            waits = next((u for u in cardqueue._units(store, tid, past()) if cardqueue._waits(u) and f"r:{u['rids'][0]}" in on), None)
+            waits = next((u for u in cardqueue._units(store, tid, past()) if any(map(cardqueue.holds, cardqueue._waits(u))) and f"r:{u['rids'][0]}" in on), None)
         of = {r['Id']: [int(x) for x in json.loads(r['Body'] or '{}').get('rids') or [r['Key'][2:]]] for r in qs}
         # ...the line's reviews in one read, never one a kept card: nothing here writes a review
         al = sorted({x for rs in of.values() for x in rs})
@@ -1901,7 +1912,7 @@ def raise_land(store, tid: int) -> None:
     record and the worker's pass the rail read "agent done" over the push it asked about. Kept behind a card that waits, as that pass keeps it."""
     from . import cardqueue, cardrow
     with store.lock:
-        behind = cardrow.waiting(store, tid) or store.cx.execute('SELECT 1 FROM chatlog WHERE TaskId=? AND Kind=? LIMIT 1', (int(tid), QUEUED)).fetchone()
+        behind = cardrow.due(store, tid) or store.cx.execute('SELECT 1 FROM chatlog WHERE TaskId=? AND Kind=? LIMIT 1', (int(tid), QUEUED)).fetchone()
         _land_row(store, int(tid), cardqueue._land(store, tid), bool(behind))
 
 
@@ -2236,7 +2247,7 @@ def _serve(store, tid: int, level: str = None, known: str = '') -> dict:
     # whether a call waits at it here, in a process that is gone, or none does (let go, a standing card beside a turn)
     # ...and one with nothing of it yet is not drawn (test_conversation_list, 2026-12-11: his own email stood waiting above his new line, and the turn his
     # line began was drawn waiting with nothing in it): a turn is drawn once it has begun, its words kept in the log until then (locked rule 10)
-    if at_work and cardrow.waiting(store, tid):
+    if at_work and cardrow.due(store, tid):
         drawn = lambda x: x.get('text') or x.get('steps') or x.get('cards') or x.get('fail') or x.get('summary')
         out = [{**x, 'state': WAITS} if x['kind'] == 'turn' and x.get('state') in LIVE else x for x in out
                if not (x['kind'] == 'turn' and x.get('state') in LIVE and not drawn(x))]

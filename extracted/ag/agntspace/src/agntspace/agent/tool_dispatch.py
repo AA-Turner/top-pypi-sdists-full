@@ -73,14 +73,6 @@ async def _resolve_and_run(
     tool_executor: Any,
     on_crash: CrashHook,
 ) -> Any:
-    mcp_client = getattr(registry, "_mcp_client", None) if registry is not None else None
-    if tool_name.startswith("mcp_") and mcp_client is not None:
-        try:
-            return await mcp_client.call_tool(tool_name, tool_input)
-        except Exception as exc:  # noqa: BLE001 — every crash becomes an error result
-            on_crash(tool_name, tool_input, exc, "mcp")
-            return {"error": f"MCP tool failed: {tool_error_message(exc)}"}
-
     # A tool that reads a gated folder does not run for a cloud model. The
     # executor makes the same check; this one covers a tool registered
     # with its own handler, which never reaches the executor.
@@ -88,9 +80,17 @@ async def _resolve_and_run(
     contract = getattr(registry, "_contract", None) if registry is not None else None
     if contract is None:
         contract = getattr(tool_executor, "_contract", None)
-    withheld = tool_refusal(contract, tool_name)
+    withheld = tool_refusal(contract, tool_name, tool_input)
     if withheld is not None:
         return withheld
+
+    mcp_client = getattr(registry, "_mcp_client", None) if registry is not None else None
+    if tool_name.startswith("mcp_") and mcp_client is not None:
+        try:
+            return await mcp_client.call_tool(tool_name, tool_input)
+        except Exception as exc:  # noqa: BLE001 — every crash becomes an error result
+            on_crash(tool_name, tool_input, exc, "mcp")
+            return {"error": f"MCP tool failed: {tool_error_message(exc)}"}
 
     tools = getattr(registry, "_tools", None) if registry is not None else None
     tool = tools.get(tool_name) if isinstance(tools, dict) else None

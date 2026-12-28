@@ -241,6 +241,11 @@ def add_knowledge_parser(subparsers: Any) -> None:
             "entries archived and proposals dropped; from an Agent, with full access)."
         ),
     )
+    list_parser.add_argument(
+        "--dropped",
+        action="store_true",
+        help="With --status archived: only the proposals a reviewer dropped.",
+    )
     list_parser.add_argument("--namespace", help="Only entries in this namespace.")
     list_parser.add_argument(
         "--kind",
@@ -478,6 +483,7 @@ def _list_request(args: argparse.Namespace, **page: Any) -> KnowledgeListRequest
         namespace=namespace,
         kinds=tuple(dict.fromkeys(kind.strip() for kind in args.kind if kind.strip())),
         labels=_parse_labels(args.label),
+        dropped=getattr(args, "dropped", False),
         **page,
     )
 
@@ -485,6 +491,8 @@ def _list_request(args: argparse.Namespace, **page: Any) -> KnowledgeListRequest
 async def _list_entries(args: argparse.Namespace, reader: KnowledgeReader) -> int:
     from cayu.cli.session import _redact_sensitive
 
+    if args.dropped and args.status != KnowledgeStatus.ARCHIVED.value:
+        raise ValueError("--dropped lists archived entries; add --status archived.")
     if args.group:
         if args.full:
             raise ValueError("--group lists previews; it takes no --full.")
@@ -710,7 +718,16 @@ async def _show_entry(args: argparse.Namespace, reader: KnowledgeReader) -> int:
         for item in entry.get("basis") or ()
         if isinstance(item, dict)
     )
+    rows.extend(_confidence_rows(entry))
+    rows.extend(_evidence_rows(entry))
     rows.extend(_review_rows(entry.get("metadata")))
+    dropped = entry.get("dropped_before")
+    if isinstance(dropped, dict):
+        rows.extend(
+            {"field": f"dropped_before_{name}", "value": _display(dropped.get(field))}
+            for name, field in (("by", "decided_by"), ("at", "decided_at"), ("reason", "reason"))
+            if isinstance(dropped.get(field), str)
+        )
     rows.extend(_correction_rows(entry.get("metadata")))
     rows.extend(_applied_correction_rows(entry.get("metadata"), entry.get("revision")))
     flags = payload["open_flags"]
@@ -737,6 +754,26 @@ async def _show_entry(args: argparse.Namespace, reader: KnowledgeReader) -> int:
     if isinstance(chunks, list) and len(chunks) > 1:
         print(f"\n{len(chunks)} chunks; --json prints each.")
     return 0
+
+
+def _evidence_rows(entry: dict[str, Any]) -> list[dict[str, str]]:
+    """What speaks for and against the entry, or why that isn't known."""
+
+    if "evidence" not in entry:
+        known = "unknown (the agent runs a Cayu that doesn't report it)"
+    elif entry["evidence"] is None:
+        known = "unknown (its store can't say)"
+    else:
+        known = "none"
+    parts = ("source_type", "source_id", "source_uri", "source_revision", "created_at")
+    return [
+        {
+            "field": f"{item.get('role')}_evidence",
+            "value": " ".join(_display(item[part]) for part in parts if item.get(part)),
+        }
+        for item in entry.get("evidence") or ()
+        if isinstance(item, dict)
+    ] or [{"field": "evidence", "value": known}]
 
 
 def _check_standing(source: dict[str, Any], entry: dict[str, Any]) -> dict[str, Any]:
@@ -812,6 +849,36 @@ def _source_fields(metadata: object) -> dict[str, Any]:
     }
 
 
+def _confidence_rows(entry: dict[str, Any]) -> list[dict[str, Any]]:
+    """The entry's confidence, and the one its writer asked for when the evidence limited it."""
+
+    from cayu.knowledge.evidence_confidence import KNOWLEDGE_CONFIDENCE_METADATA_KEY
+
+    confidence = entry.get("confidence")
+    if confidence is None:
+        return []
+    rows = [{"field": "confidence", "value": _display(confidence)}]
+    metadata = entry.get("metadata")
+    recorded = (
+        cast("dict[str, Any]", metadata).get(KNOWLEDGE_CONFIDENCE_METADATA_KEY)
+        if isinstance(metadata, dict)
+        else None
+    )
+    if isinstance(recorded, dict):
+        rows.append(
+            {
+                "field": "confidence_asked_for",
+                "value": (
+                    f"{_display(recorded.get('requested'))} (at most "
+                    f"{_display(recorded.get('highest'))} when it was written; cited sources "
+                    f"that counted: {_display(recorded.get('supporting'))} for, "
+                    f"{_display(recorded.get('contradicting'))} against)"
+                ),
+            }
+        )
+    return rows
+
+
 # Where an archived revision records the reviewed drop or archive that wrote it.
 _REVIEW_METADATA = (("cayu:review_archive", "archived"), ("cayu:review_rejection", "dropped"))
 
@@ -837,7 +904,11 @@ def _review_rows(metadata: object) -> list[dict[str, Any]]:
 def _correction_rows(metadata: object) -> list[dict[str, Any]]:
     """What a correction a knowledge check proposed corrects, and the check's evidence."""
 
-    from cayu.knowledge.corrections import KNOWLEDGE_CORRECTION_METADATA_KEY
+    from cayu.knowledge._change_evidence import evidence_change_note
+    from cayu.knowledge.corrections import (
+        KNOWLEDGE_CORRECTION_METADATA_KEY,
+        KNOWLEDGE_RETIREMENT,
+    )
 
     if not isinstance(metadata, dict):
         return []
@@ -854,7 +925,7 @@ def _correction_rows(metadata: object) -> list[dict[str, Any]]:
         {"field": name, "value": value}
         for name, value in (
             (
-                "corrects",
+                "retires" if recorded.get("change") == KNOWLEDGE_RETIREMENT else "corrects",
                 f"{_display(recorded.get('entry_id'))} revision {_display(recorded.get('revision'))}",
             ),
             ("correction_reason", _display(recorded.get("reason"))),
@@ -868,6 +939,12 @@ def _correction_rows(metadata: object) -> list[dict[str, Any]]:
             ("session" if by_model else "", _display(recorded.get("session_id"))),
             ("evidence_source", _display(evidence.get("source"))),
             ("evidence", _display(evidence.get("summary"))),
+            (
+                "evidence_change",
+                evidence_change_note(
+                    recorded, retires=recorded.get("change") == KNOWLEDGE_RETIREMENT
+                ),
+            ),
         )
         if name and value
     ]
@@ -876,6 +953,7 @@ def _correction_rows(metadata: object) -> list[dict[str, Any]]:
 def _applied_correction_rows(metadata: object, revision: object) -> list[dict[str, Any]]:
     """What a revision a check's correction published without review corrected."""
 
+    from cayu.knowledge._change_evidence import evidence_change_note
     from cayu.knowledge._flag_settlement import KNOWLEDGE_EDIT_METADATA_KEY
     from cayu.knowledge.corrections import KNOWLEDGE_CORRECTION_AUTHOR_PREFIX
 
@@ -906,6 +984,7 @@ def _applied_correction_rows(metadata: object, revision: object) -> list[dict[st
             ("corrects", f"revision {_display(record.get('revision'))}"),
             ("correction_reason", _display(record.get("reason"))),
             ("session" if by_model else "recheck_session", _display(record.get("session_id"))),
+            ("evidence_change", evidence_change_note(record)),
         )
         if value
     ]

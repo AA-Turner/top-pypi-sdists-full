@@ -1,7 +1,8 @@
 from aerosandbox._optional_packages import optional_package
 from aerosandbox import AeroSandboxObject, ExplicitAnalysis
-from aerosandbox.common import _float_results
+from aerosandbox.common import _float_results, _Results, _vector
 import aerosandbox.numpy as np
+from aerosandbox.numpy.typing import Scalar
 from aerosandbox.geometry import Airplane
 from aerosandbox.performance import OperatingPoint
 from aerosandbox.aerodynamics.aero_3D.singularities.uniform_strength_horseshoe_singularities import (
@@ -19,6 +20,7 @@ from aerosandbox.aerodynamics.aero_3D.horseshoe_loads import (
 )
 from aerosandbox.aerodynamics.aero_3D.spanwise_loads import _SpanwiseLoads
 from aerosandbox.aerodynamics.aero_3D.stability_derivatives import (
+    _get_own_airfoil_method,
     _StabilityDerivatives,
 )
 from aerosandbox.aerodynamics.aero_3D.sweep_theory import (
@@ -30,6 +32,9 @@ from aerosandbox.aerodynamics.aero_3D.singularities.point_source import (
     calculate_induced_velocity_point_source,
 )
 import casadi as cas
+import copy
+import numpy as _onp
+from aerosandbox.numpy import _dual
 import warnings
 from typing import Callable, Literal, TYPE_CHECKING
 from aerosandbox.aerodynamics.aero_3D.aero_buildup import AeroBuildup
@@ -64,6 +69,10 @@ def _stop_derivatives(x: cas.MX) -> cas.MX:
     `cas.stop_diff(x, 1)` alone would do this too, but it evaluates everything that `x` depends on once
     more.
     """
+    if not isinstance(
+        x, cas.MX
+    ):  # Numbers, or numbers with derivatives (see `aerosandbox.numpy._dual`)
+        return _dual.values(x)
     symbol = cas.MX.sym("x", *x.shape)
     return cas.Function("stop", [symbol], [cas.stop_diff(symbol, 1)])(x)
 
@@ -107,8 +116,8 @@ class LiftingLine(_SpanwiseLoads, _StabilityDerivatives, ExplicitAnalysis):
     >>>     airplane=my_airplane,
     >>>     op_point=asb.OperatingPoint(
     >>>         velocity=100, # m/s
-    >>>         alpha=5, # deg
-    >>>         beta=4, # deg
+    >>>         alpha_deg=5,
+    >>>         beta_deg=4,
     >>>         p=0.01, # rad/sec
     >>>         q=0.02, # rad/sec
     >>>         r=0.03, # rad/sec
@@ -116,6 +125,9 @@ class LiftingLine(_SpanwiseLoads, _StabilityDerivatives, ExplicitAnalysis):
     >>> )
     >>> outputs = analysis.run()
     """
+
+    # The results of the run at the changes, at zero, can differ from those of `run()` in the last digit
+    _results_at_changes = False
 
     def __init__(
         self,
@@ -131,6 +143,9 @@ class LiftingLine(_SpanwiseLoads, _StabilityDerivatives, ExplicitAnalysis):
         ] = np.cosspace,
         vortex_core_radius: float = 1e-8,
         align_trailing_vortices_with_wind: bool = False,
+        n_crit: Scalar = 9.0,
+        xtr_upper: Scalar = 1.0,
+        xtr_lower: Scalar = 1.0,
     ):
         """
         Initialize and conduct a LiftingLine analysis.
@@ -165,6 +180,20 @@ class LiftingLine(_SpanwiseLoads, _StabilityDerivatives, ExplicitAnalysis):
         align_trailing_vortices_with_wind : bool
             If True, trailing vortex legs are aligned with the freestream direction; if False,
             they extend in the +x (geometry axes) direction.
+        n_crit : Scalar
+            The e^N criterion of transition of the boundary layer, for NeuralFoil. 9 is the default of XFoil and
+            NeuralFoil. XFoil's manual suggests 12-14 for a sailplane, 9 for an average wind tunnel, and 4-8 for a
+            dirty one. Lower values give earlier transition. This adds drag, except at low Reynolds numbers, where
+            it can shorten laminar separation bubbles. Fitted to measured transition, smooth unswept wings above a
+            Reynolds number of 1 million give about 7 to 8.5 on this scale; see `Airfoil.get_aero_from_neuralfoil()`.
+        xtr_upper : Scalar
+            Where transition is forced on the upper surface of the airfoils, as a fraction of the chord. 1 means
+            free transition.
+        xtr_lower : Scalar
+            Where transition is forced on the lower surface of the airfoils, as a fraction of the chord. 1 means
+            free transition.
+            An airfoil with its own `get_aero_from_neuralfoil()` receives `n_crit`, `xtr_upper` and `xtr_lower`
+            only where they differ from NeuralFoil's defaults, so that methods that set their own trip keep working.
         """
         super().__init__()
 
@@ -174,6 +203,8 @@ class LiftingLine(_SpanwiseLoads, _StabilityDerivatives, ExplicitAnalysis):
 
         ### Initialize
         self.airplane = airplane
+        airplane._warn_if_references_changed()  # In AeroSandbox 5.0, they follow the geometry
+        airplane._warn_of_upside_down_wings()  # Upright in AeroSandbox 5.0
         self.op_point = op_point
         self.xyz_ref = xyz_ref
         self.model_size = model_size
@@ -182,6 +213,9 @@ class LiftingLine(_SpanwiseLoads, _StabilityDerivatives, ExplicitAnalysis):
         self.spanwise_spacing_function = spanwise_spacing_function
         self.vortex_core_radius = vortex_core_radius
         self.align_trailing_vortices_with_wind = align_trailing_vortices_with_wind
+        self.n_crit = n_crit
+        self.xtr_upper = xtr_upper
+        self.xtr_lower = xtr_lower
 
         ### Determine whether you should run the problem as symmetric
         self.run_symmetric = False
@@ -191,7 +225,7 @@ class LiftingLine(_SpanwiseLoads, _StabilityDerivatives, ExplicitAnalysis):
             )
             # try:
             #     self.run_symmetric = (  # Satisfies assumptions
-            #             self.op_point.beta == 0 and
+            #             self.op_point.beta_deg == 0 and
             #             self.op_point.p == 0 and
             #             self.op_point.r == 0 and
             #             self.airplane.is_entirely_symmetric()
@@ -256,8 +290,10 @@ class LiftingLine(_SpanwiseLoads, _StabilityDerivatives, ExplicitAnalysis):
             """
             An (x, y, z) tuple of forces in body axes [N].
             """
-            return self.op_point.convert_axes(
-                *self.F_g, from_axes="geometry", to_axes="body"
+            return _vector(
+                self.op_point.convert_axes(
+                    *self.F_g, from_axes="geometry", to_axes="body"
+                )
             )
 
         @property
@@ -265,8 +301,10 @@ class LiftingLine(_SpanwiseLoads, _StabilityDerivatives, ExplicitAnalysis):
             """
             An (x, y, z) tuple of forces in wind axes [N].
             """
-            return self.op_point.convert_axes(
-                *self.F_g, from_axes="geometry", to_axes="wind"
+            return _vector(
+                self.op_point.convert_axes(
+                    *self.F_g, from_axes="geometry", to_axes="wind"
+                )
             )
 
         @property
@@ -274,8 +312,10 @@ class LiftingLine(_SpanwiseLoads, _StabilityDerivatives, ExplicitAnalysis):
             """
             An (x, y, z) tuple of moments about body axes [Nm].
             """
-            return self.op_point.convert_axes(
-                *self.M_g, from_axes="geometry", to_axes="body"
+            return _vector(
+                self.op_point.convert_axes(
+                    *self.M_g, from_axes="geometry", to_axes="body"
+                )
             )
 
         @property
@@ -283,8 +323,10 @@ class LiftingLine(_SpanwiseLoads, _StabilityDerivatives, ExplicitAnalysis):
             """
             An (x, y, z) tuple of moments about wind axes [Nm].
             """
-            return self.op_point.convert_axes(
-                *self.M_g, from_axes="geometry", to_axes="wind"
+            return _vector(
+                self.op_point.convert_axes(
+                    *self.M_g, from_axes="geometry", to_axes="wind"
+                )
             )
 
         @property
@@ -356,6 +398,9 @@ class LiftingLine(_SpanwiseLoads, _StabilityDerivatives, ExplicitAnalysis):
             - 'Cl', the rolling coefficient [-], in body axes
             - 'Cm', the pitching coefficient [-], in body axes
             - 'Cn', the yawing coefficient [-], in body axes
+            - 'wing_aero_components' and 'fuselage_aero_components', lists with the forces and
+              moments of each wing and fuselage. (Before AeroSandbox 4.6, 'wing_aero' had those of
+              all wings together.)
 
             Nondimensional values are nondimensionalized using reference values in the
             LiftingLine.airplane object.
@@ -427,7 +472,20 @@ class LiftingLine(_SpanwiseLoads, _StabilityDerivatives, ExplicitAnalysis):
         output["Cn"] = output["n_b"] / qS / b
 
         ##### Add the component aerodynamics, for reference
-        output["wing_aero"] = wing_aero
+        output["wing_aero_components"] = [
+            self.AeroComponentResults(
+                s_ref=self.airplane.s_ref,
+                c_ref=self.airplane.c_ref,
+                b_ref=self.airplane.b_ref,
+                op_point=self.op_point,
+                F_g=np.sum(self.forces_geometry[panels, :], axis=0),
+                M_g=np.sum(self.moments_geometry[panels, :], axis=0),
+            )
+            for panels in (
+                np.flatnonzero(self._wing_indices == i)
+                for i in range(len(self.airplane.wings))
+            )
+        ]
         output["fuselage_aero_components"] = fuselage_aero_components
 
         # ##### Add the drag breakdown
@@ -436,7 +494,13 @@ class LiftingLine(_SpanwiseLoads, _StabilityDerivatives, ExplicitAnalysis):
         # ])
         # output["D_induced"] = D_induced
 
-        return _float_results(output)
+        return _float_results(
+            _Results(  # Before AeroSandbox 4.6, 'wing_aero' had all wings together
+                output,
+                renamed={"wing_aero": "wing_aero_components"},
+                old_values={"wing_aero": wing_aero},
+            )
+        )
 
     def wing_aerodynamics(self) -> AeroComponentResults:
         """
@@ -512,7 +576,7 @@ class LiftingLine(_SpanwiseLoads, _StabilityDerivatives, ExplicitAnalysis):
                         return surf
                     else:
                         surf = surf.copy()
-                        surf.deflection *= -1
+                        surf.deflection_deg *= -1
                         return surf
 
                 symmetric_wing_control_surfaces = [
@@ -574,6 +638,7 @@ class LiftingLine(_SpanwiseLoads, _StabilityDerivatives, ExplicitAnalysis):
         )
 
         ### Save things to the instance for later access
+        self._wing_indices = wing_indices
         self.front_left_vertices = front_left_vertices
         self.back_left_vertices = back_left_vertices
         self.back_right_vertices = back_right_vertices
@@ -643,16 +708,58 @@ class LiftingLine(_SpanwiseLoads, _StabilityDerivatives, ExplicitAnalysis):
         airfoil_stack = _AirfoilStack(airfoils)
         stacked_control_surfaces = _stack_control_surfaces(control_surfaces)
 
-        def get_section_aerodynamics(alphas):
-            return _get_swept_section_aerodynamics(
-                airfoil_stack,
-                alphas=alphas,
+        def get_section_aerodynamics(alphas, of=None):
+            inputs = dict(
                 cos_sweeps=cos_sweeps,
                 Re=Res,
                 mach=machs,
-                control_surfaces=stacked_control_surfaces,
-                model_size=self.model_size,
+                n_crit=self.n_crit,
+                xtr_upper=self.xtr_upper,
+                xtr_lower=self.xtr_lower,
             )
+            control_surfaces = stacked_control_surfaces
+            if (
+                of is _dual.values
+            ):  # The values of the inputs, without their derivatives
+                inputs = of(inputs)
+                control_surfaces = [copy.copy(s) for s in control_surfaces]
+                for surface in control_surfaces:
+                    surface.deflection_deg = of(surface.deflection_deg)
+                    surface.hinge_point = of(surface.hinge_point)
+            return _get_swept_section_aerodynamics(
+                airfoil_stack,
+                alphas=alphas,
+                control_surfaces=control_surfaces,
+                model_size=self.model_size,
+                **inputs,
+            )
+
+        def get_lift_slopes(alphas, CLs):
+            """
+            The slopes of the airfoils' lift coefficients by their angles of attack [1/deg], for Newton's method:
+            exact in runs that carry derivatives (variables, or numbers with derivatives). Only their values count,
+            not their derivatives.
+            """
+            if not isinstance(CLs, _onp.ndarray):  # The run carries derivatives
+                try:
+                    if np.is_symbolic(CLs):  # Each CL depends on its own alpha
+                        a = cas.MX.sym("alphas", cas.MX(alphas).shape)
+                        CL = get_section_aerodynamics(a)["CL"]
+                        slopes = cas.jtimes(CL, a, cas.DM.ones(a.shape))
+                        return cas.graph_substitute(slopes, [a], [cas.MX(alphas)])
+                    a = _dual.make(
+                        _dual.values(alphas), _onp.ones((1, *np.shape(CLs)))
+                    )
+                    CL = get_section_aerodynamics(a, of=_dual.values)["CL"]
+                    return _dual.tangent_of(CL, 1)[0]
+                except Exception as error:
+                    if _get_own_airfoil_method(error) is None:
+                        raise
+                # An airfoil's own method that needs numbers is a black box
+            # On plain numbers, the slopes only shape the steps of Newton's method: its solution is set by the
+            # tolerance of the residuals. So a difference does, as in AeroSandbox 4.5.0, since exact slopes make each
+            # run 2.4 times as long. The derivatives of a solution come from runs that carry them, with exact slopes.
+            return (get_section_aerodynamics(alphas + 1e-5)["CL"] - CLs) / 1e-5
 
         ##### Setup Geometry
         ### Calculate AIC matrix
@@ -706,7 +813,7 @@ class LiftingLine(_SpanwiseLoads, _StabilityDerivatives, ExplicitAnalysis):
             """
             alphas, alpha_influences = get_alphas(vortex_strengths)
             CLs = get_section_aerodynamics(alphas)["CL"]
-            CLas = (get_section_aerodynamics(alphas + 1e-5)["CL"] - CLs) / 1e-5
+            CLas = get_lift_slopes(alphas, CLs)
             return (
                 CL_per_vortex_strength * vortex_strengths - CLs,
                 CLas,
@@ -723,10 +830,21 @@ class LiftingLine(_SpanwiseLoads, _StabilityDerivatives, ExplicitAnalysis):
             vortex_strengths = -np.linalg.solve(
                 get_jacobian(thin_airfoil_CLas, alpha_influences), residuals
             )
-        is_symbolic = np.is_casadi_type(AIC @ vortex_strengths + V_normal)
-        for step in range(12 if is_symbolic else 80):
+        is_symbolic = np.is_symbolic(AIC @ vortex_strengths + V_normal)
+        # Symbolic, or numbers with derivatives (see `aerosandbox.numpy._dual`)
+        has_derivatives = not isinstance(
+            AIC @ vortex_strengths + V_normal, _onp.ndarray
+        )
+        n_steps = 12 if is_symbolic else 80
+        if has_derivatives and self._initial_vortex_strengths is not None:
+            # A run with derivatives that starts from a solution starts from that at the values of its inputs, as for
+            # the stability derivatives. Then, only the steps for the derivatives below are needed.
+            n_steps = 0
+        for step in range(n_steps):
             residuals, CLas, alpha_influences = get_residuals(vortex_strengths)
-            largest_residual = 1 if is_symbolic else np.max(np.abs(residuals))
+            largest_residual = (
+                1 if is_symbolic else np.max(np.abs(_dual.values(residuals)))
+            )
             if largest_residual < 1e-10:
                 break
             if largest_residual > 1e-3:
@@ -738,14 +856,16 @@ class LiftingLine(_SpanwiseLoads, _StabilityDerivatives, ExplicitAnalysis):
             # a kink in the lift curve of an airfoil at a low Reynolds number. Half steps end this.
             vortex_strengths = vortex_strengths - (change if step < 50 else change / 2)
 
-        if isinstance(vortex_strengths, cas.MX):
+        if has_derivatives:
             # Don't differentiate through these steps, which would be slow, but take the derivatives from
             # the equations that they solve. For this, add Newton steps whose value is zero, but not
-            # their derivatives: one for right first derivatives, and another for the second ones.
+            # their derivatives, with the exact Jacobian: each step makes one more order of derivatives
+            # right. Numbers with derivatives need the first; variables three, for the Hessians of
+            # stability derivatives.
             vortex_strengths = _stop_derivatives(vortex_strengths)
             _, CLas, alpha_influences = get_residuals(vortex_strengths)
             jacobian = _stop_derivatives(get_jacobian(CLas, alpha_influences))
-            for _ in range(2):
+            for _ in range(3 if is_symbolic else 1):
                 residuals, _, _ = get_residuals(vortex_strengths)
                 vortex_strengths = vortex_strengths - np.linalg.solve(
                     jacobian, residuals - _stop_derivatives(residuals)
@@ -753,12 +873,12 @@ class LiftingLine(_SpanwiseLoads, _StabilityDerivatives, ExplicitAnalysis):
         self.vortex_strengths = vortex_strengths
 
         ##### Evaluate the aerodynamics with induced effects
-        self.alphas, _ = get_alphas(vortex_strengths)
-        section_aero = get_section_aerodynamics(self.alphas)
+        self.alphas_deg, _ = get_alphas(vortex_strengths)
+        section_aero = get_section_aerodynamics(self.alphas_deg)
         CDs = section_aero["CD"]
         CMs = section_aero["CM"]
 
-        if not np.is_casadi_type(vortex_strengths):
+        if not np.is_symbolic(vortex_strengths):
             CL_error = np.max(
                 np.abs(CL_per_vortex_strength * vortex_strengths - section_aero["CL"])
             )
@@ -1315,8 +1435,8 @@ if __name__ == "__main__":
         airplane=airplane,
         op_point=OperatingPoint(
             velocity=100,
-            alpha=5,
-            beta=0,
+            alpha_deg=5,
+            beta_deg=0,
         ),
         xyz_ref=[0.25, 0, 0],
         spanwise_resolution=5,
@@ -1333,8 +1453,8 @@ if __name__ == "__main__":
             airplane=airplane,
             op_point=OperatingPoint(
                 velocity=100,
-                alpha=5,
-                beta=0,
+                alpha_deg=5,
+                beta_deg=0,
             ),
             xyz_ref=[0.25, 0, 0],
             spanwise_resolution=resolution,

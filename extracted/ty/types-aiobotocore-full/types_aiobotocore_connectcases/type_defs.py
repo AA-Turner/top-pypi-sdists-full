@@ -23,9 +23,11 @@ from typing import Any, Union
 
 from .literals import (
     AuditEventTypeType,
+    AutoIncludeFieldsType,
     DomainStatusType,
     FieldNamespaceType,
     FieldTypeType,
+    MergeStatusType,
     OrderType,
     RelatedItemTypeType,
     RuleTypeType,
@@ -45,14 +47,25 @@ __all__ = (
     "AuditEventFieldValueUnionTypeDef",
     "AuditEventPerformedByTypeDef",
     "AuditEventTypeDef",
+    "AuditMergeMetadataTypeDef",
     "BasicLayoutOutputTypeDef",
     "BasicLayoutTypeDef",
+    "BatchCreateRelatedItemErrorEntryTypeDef",
+    "BatchCreateRelatedItemIdentifierTypeDef",
+    "BatchCreateRelatedItemRequestTypeDef",
+    "BatchCreateRelatedItemResponseTypeDef",
+    "BatchCreateRelatedItemSuccessEntryTypeDef",
     "BatchGetCaseRuleRequestTypeDef",
     "BatchGetCaseRuleResponseTypeDef",
     "BatchGetFieldRequestTypeDef",
     "BatchGetFieldResponseTypeDef",
     "BatchPutFieldOptionsRequestTypeDef",
     "BatchPutFieldOptionsResponseTypeDef",
+    "BatchUpdateCaseErrorEntryTypeDef",
+    "BatchUpdateCaseIdentifierTypeDef",
+    "BatchUpdateCaseRequestTypeDef",
+    "BatchUpdateCaseResponseTypeDef",
+    "BatchUpdateCaseSuccessEntryTypeDef",
     "BooleanConditionOutputTypeDef",
     "BooleanConditionTypeDef",
     "BooleanOperandsOutputTypeDef",
@@ -61,6 +74,8 @@ __all__ = (
     "CaseEventIncludedDataTypeDef",
     "CaseFilterPaginatorTypeDef",
     "CaseFilterTypeDef",
+    "CaseIdentifierTypeDef",
+    "CaseIdentifierUnionTypeDef",
     "CaseRuleDetailsOutputTypeDef",
     "CaseRuleDetailsTypeDef",
     "CaseRuleDetailsUnionTypeDef",
@@ -119,18 +134,21 @@ __all__ = (
     "FieldGroupOutputTypeDef",
     "FieldGroupTypeDef",
     "FieldIdentifierTypeDef",
+    "FieldIdentifierUnionTypeDef",
     "FieldItemTypeDef",
     "FieldOptionErrorTypeDef",
     "FieldOptionTypeDef",
     "FieldOptionsCaseRuleOutputTypeDef",
     "FieldOptionsCaseRuleTypeDef",
     "FieldSummaryTypeDef",
+    "FieldValueInputTypeDef",
     "FieldValueOutputTypeDef",
     "FieldValueTypeDef",
     "FieldValueUnionExtraTypeDef",
     "FieldValueUnionOutputTypeDef",
     "FieldValueUnionTypeDef",
     "FieldValueUnionUnionTypeDef",
+    "FieldsConfigurationTypeDef",
     "FileContentTypeDef",
     "FileFilterTypeDef",
     "GetCaseAuditEventsRequestTypeDef",
@@ -145,6 +163,8 @@ __all__ = (
     "GetFieldResponseTypeDef",
     "GetLayoutRequestTypeDef",
     "GetLayoutResponseTypeDef",
+    "GetMergeCasesStatusRequestTypeDef",
+    "GetMergeCasesStatusResponseTypeDef",
     "GetTemplateRequestTypeDef",
     "GetTemplateResponseTypeDef",
     "HiddenCaseRuleOutputTypeDef",
@@ -186,6 +206,7 @@ __all__ = (
     "RelatedItemTypeFilterPaginatorTypeDef",
     "RelatedItemTypeFilterTypeDef",
     "RelatedItemUpdateContentTypeDef",
+    "RelatedItemsConfigurationTypeDef",
     "RequiredCaseRuleOutputTypeDef",
     "RequiredCaseRuleTypeDef",
     "RequiredFieldTypeDef",
@@ -210,7 +231,10 @@ __all__ = (
     "SlaFilterTypeDef",
     "SlaInputConfigurationTypeDef",
     "SlaInputContentTypeDef",
+    "SlaUpdateConfigurationTypeDef",
+    "SlaUpdateContentTypeDef",
     "SortTypeDef",
+    "StartMergeCasesRequestTypeDef",
     "TagFilterTypeDef",
     "TagPropagationConfigurationOutputTypeDef",
     "TagPropagationConfigurationTypeDef",
@@ -245,6 +269,31 @@ class UserUnionTypeDef(TypedDict):
     customEntity: NotRequired[str]
 
 
+class AuditMergeMetadataTypeDef(TypedDict):
+    mergeEventId: str
+    primaryCaseId: str
+    secondaryCaseId: str
+
+
+class CaseIdentifierTypeDef(TypedDict):
+    caseId: NotRequired[str]
+    referenceNumber: NotRequired[str]
+    referenceId: NotRequired[str]
+
+
+class CaseIdentifierUnionTypeDef(TypedDict):
+    caseId: NotRequired[str]
+    referenceId: NotRequired[str]
+
+
+class ResponseMetadataTypeDef(TypedDict):
+    RequestId: str
+    HTTPStatusCode: int
+    HTTPHeaders: dict[str, str]
+    RetryAttempts: int
+    HostId: NotRequired[str]
+
+
 CaseRuleIdentifierTypeDef = TypedDict(
     "CaseRuleIdentifierTypeDef",
     {
@@ -259,16 +308,6 @@ CaseRuleErrorTypeDef = TypedDict(
         "message": NotRequired[str],
     },
 )
-
-
-class ResponseMetadataTypeDef(TypedDict):
-    RequestId: str
-    HTTPStatusCode: int
-    HTTPHeaders: dict[str, str]
-    RetryAttempts: int
-    HostId: NotRequired[str]
-
-
 FieldIdentifierTypeDef = TypedDict(
     "FieldIdentifierTypeDef",
     {
@@ -445,6 +484,13 @@ FieldItemTypeDef = TypedDict(
         "id": str,
     },
 )
+FieldIdentifierUnionTypeDef = TypedDict(
+    "FieldIdentifierUnionTypeDef",
+    {
+        "id": NotRequired[str],
+        "name": NotRequired[str],
+    },
+)
 
 
 class ParentChildFieldOptionsMappingOutputTypeDef(TypedDict):
@@ -499,6 +545,11 @@ class GetDomainRequestTypeDef(TypedDict):
 class GetLayoutRequestTypeDef(TypedDict):
     domainId: str
     layoutId: str
+
+
+class GetMergeCasesStatusRequestTypeDef(TypedDict):
+    domainId: str
+    caseId: str
 
 
 class GetTemplateRequestTypeDef(TypedDict):
@@ -577,6 +628,13 @@ class SlaFilterTypeDef(TypedDict):
     status: NotRequired[SlaStatusType]
 
 
+class RelatedItemsConfigurationTypeDef(TypedDict):
+    comment: NotRequired[bool]
+    connectCase: NotRequired[bool]
+    contact: NotRequired[bool]
+    custom: NotRequired[bool]
+
+
 class SearchAllRelatedItemsSortTypeDef(TypedDict):
     sortProperty: SearchAllRelatedItemsSortPropertyType
     sortOrder: OrderType
@@ -585,6 +643,10 @@ class SearchAllRelatedItemsSortTypeDef(TypedDict):
 class SortTypeDef(TypedDict):
     fieldId: str
     sortOrder: OrderType
+
+
+class SlaUpdateConfigurationTypeDef(TypedDict):
+    targetSlaMinutes: int
 
 
 class TagValueTypeDef(TypedDict):
@@ -618,9 +680,34 @@ class AuditEventPerformedByTypeDef(TypedDict):
     user: NotRequired[UserUnionTypeDef]
 
 
-class BatchGetCaseRuleRequestTypeDef(TypedDict):
-    domainId: str
-    caseRules: Sequence[CaseRuleIdentifierTypeDef]
+class BatchCreateRelatedItemErrorEntryTypeDef(TypedDict):
+    caseIdentifier: CaseIdentifierTypeDef
+    errorCode: str
+    errorMessage: str
+
+
+class BatchCreateRelatedItemSuccessEntryTypeDef(TypedDict):
+    caseIdentifier: CaseIdentifierTypeDef
+    relatedItemId: str
+    relatedItemArn: str
+
+
+class BatchUpdateCaseErrorEntryTypeDef(TypedDict):
+    caseIdentifier: CaseIdentifierTypeDef
+    errorCode: str
+    errorMessage: str
+
+
+class BatchUpdateCaseSuccessEntryTypeDef(TypedDict):
+    caseIdentifier: CaseIdentifierTypeDef
+
+
+class BatchCreateRelatedItemIdentifierTypeDef(TypedDict):
+    caseIdentifier: CaseIdentifierUnionTypeDef
+
+
+class BatchUpdateCaseIdentifierTypeDef(TypedDict):
+    caseIdentifier: CaseIdentifierUnionTypeDef
 
 
 class CreateCaseResponseTypeDef(TypedDict):
@@ -680,9 +767,21 @@ class GetDomainResponseTypeDef(TypedDict):
     ResponseMetadata: ResponseMetadataTypeDef
 
 
+class GetMergeCasesStatusResponseTypeDef(TypedDict):
+    status: MergeStatusType
+    primaryCaseId: str
+    secondaryCaseIds: list[str]
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
 class ListTagsForResourceResponseTypeDef(TypedDict):
     tags: dict[str, str]
     ResponseMetadata: ResponseMetadataTypeDef
+
+
+class BatchGetCaseRuleRequestTypeDef(TypedDict):
+    domainId: str
+    caseRules: Sequence[CaseRuleIdentifierTypeDef]
 
 
 class BatchGetFieldRequestTypeDef(TypedDict):
@@ -692,10 +791,17 @@ class BatchGetFieldRequestTypeDef(TypedDict):
 
 class CaseEventIncludedDataOutputTypeDef(TypedDict):
     fields: list[FieldIdentifierTypeDef]
+    autoIncludeFields: NotRequired[AutoIncludeFieldsType]
 
 
 class CaseEventIncludedDataTypeDef(TypedDict):
     fields: Sequence[FieldIdentifierTypeDef]
+    autoIncludeFields: NotRequired[AutoIncludeFieldsType]
+
+
+class FieldsConfigurationTypeDef(TypedDict):
+    fieldIds: Sequence[FieldIdentifierTypeDef]
+    sourceCaseId: str
 
 
 class GetCaseRequestTypeDef(TypedDict):
@@ -836,6 +942,10 @@ class ListCaseRulesRequestPaginateTypeDef(TypedDict):
     PaginationConfig: NotRequired[PaginatorConfigTypeDef]
 
 
+class SlaUpdateContentTypeDef(TypedDict):
+    slaUpdateConfiguration: NotRequired[SlaUpdateConfigurationTypeDef]
+
+
 class TagFilterTypeDef(TypedDict):
     equalTo: NotRequired[TagValueTypeDef]
 
@@ -852,8 +962,21 @@ AuditEventTypeDef = TypedDict(
         "fields": list[AuditEventFieldTypeDef],
         "relatedItemType": NotRequired[RelatedItemTypeType],
         "performedBy": NotRequired[AuditEventPerformedByTypeDef],
+        "mergeMetadata": NotRequired[AuditMergeMetadataTypeDef],
     },
 )
+
+
+class BatchCreateRelatedItemResponseTypeDef(TypedDict):
+    successfulItems: list[BatchCreateRelatedItemSuccessEntryTypeDef]
+    failedItems: list[BatchCreateRelatedItemErrorEntryTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class BatchUpdateCaseResponseTypeDef(TypedDict):
+    successfulCases: list[BatchUpdateCaseSuccessEntryTypeDef]
+    failedCases: list[BatchUpdateCaseErrorEntryTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
 
 
 class EventIncludedDataOutputTypeDef(TypedDict):
@@ -864,6 +987,15 @@ class EventIncludedDataOutputTypeDef(TypedDict):
 class EventIncludedDataTypeDef(TypedDict):
     caseData: NotRequired[CaseEventIncludedDataTypeDef]
     relatedItemData: NotRequired[RelatedItemEventIncludedDataTypeDef]
+
+
+class StartMergeCasesRequestTypeDef(TypedDict):
+    domainId: str
+    caseId: str
+    secondaryCaseIds: Sequence[str]
+    fieldsConfiguration: NotRequired[Sequence[FieldsConfigurationTypeDef]]
+    relatedItemsConfiguration: NotRequired[RelatedItemsConfigurationTypeDef]
+    performedBy: NotRequired[UserUnionTypeDef]
 
 
 class BooleanConditionOutputTypeDef(TypedDict):
@@ -956,6 +1088,11 @@ class SearchCasesResponseItemTypeDef(TypedDict):
 
 class SlaContentTypeDef(TypedDict):
     slaConfiguration: SlaConfigurationTypeDef
+
+
+class FieldValueInputTypeDef(TypedDict):
+    fieldIdentifier: FieldIdentifierUnionTypeDef
+    value: FieldValueUnionUnionTypeDef
 
 
 FieldValueTypeDef = TypedDict(
@@ -1076,6 +1213,17 @@ class RelatedItemContentTypeDef(TypedDict):
     sla: NotRequired[SlaContentTypeDef]
     connectCase: NotRequired[ConnectCaseContentTypeDef]
     custom: NotRequired[CustomContentTypeDef]
+
+
+class BatchUpdateCaseRequestTypeDef(TypedDict):
+    domainId: str
+    cases: Sequence[BatchUpdateCaseIdentifierTypeDef]
+    fields: Sequence[FieldValueInputTypeDef]
+    performedBy: NotRequired[UserUnionTypeDef]
+    title: NotRequired[str]
+    status: NotRequired[str]
+    customerId: NotRequired[str]
+    clientToken: NotRequired[str]
 
 
 FieldValueUnionExtraTypeDef = Union[FieldValueTypeDef, FieldValueOutputTypeDef]
@@ -1241,6 +1389,7 @@ class RelatedItemInputContentTypeDef(TypedDict):
 class RelatedItemUpdateContentTypeDef(TypedDict):
     comment: NotRequired[CommentUpdateContentTypeDef]
     custom: NotRequired[CustomUpdateContentTypeDef]
+    sla: NotRequired[SlaUpdateContentTypeDef]
 
 
 CaseFilterPaginatorTypeDef = TypedDict(
@@ -1318,6 +1467,16 @@ class GetLayoutResponseTypeDef(TypedDict):
 
 
 LayoutContentUnionTypeDef = Union[LayoutContentTypeDef, LayoutContentOutputTypeDef]
+
+
+class BatchCreateRelatedItemRequestTypeDef(TypedDict):
+    domainId: str
+    content: RelatedItemInputContentTypeDef
+    cases: Sequence[BatchCreateRelatedItemIdentifierTypeDef]
+    performedBy: NotRequired[UserUnionTypeDef]
+    clientToken: NotRequired[str]
+
+
 CreateRelatedItemRequestTypeDef = TypedDict(
     "CreateRelatedItemRequestTypeDef",
     {

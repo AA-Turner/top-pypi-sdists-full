@@ -36,6 +36,10 @@ pub(super) fn route_session_command(ctx: &Ctx<'_>, command: MuxCommand) -> Outco
         MuxCommand::ListSessions { workspace, format } => cmd_list_sessions(ctx, workspace, format),
         MuxCommand::HasSession { session } => cmd_has_session(ctx, session),
         MuxCommand::ShowOptions => cmd_show_options(ctx),
+        MuxCommand::DaemonEnvironment => Outcome::ok(
+            ctx,
+            &crate::mux::command::encode_environment(std::env::vars_os()),
+        ),
         MuxCommand::SetOption { key, value } => cmd_set_option(ctx, &key, &value),
         MuxCommand::NewWorkspace {
             name,
@@ -247,7 +251,8 @@ pub(super) fn cmd_set_option(ctx: &Ctx<'_>, key: &str, value: &str) -> Outcome {
 pub(super) fn cmd_kill_server(ctx: &Ctx<'_>) -> Outcome {
     // The same path SIGTERM takes: raise the flag and wake the loops, which
     // ends the accept loop and so runs the final state save and sends
-    // `%exit` to every client. The reply goes out before the loop exits.
+    // `%exit` to every client. The server returns only once this reply is
+    // written, or after a bound for a client that does not read.
     match ctx.shutdown {
         Some(signal) => {
             signal.request();

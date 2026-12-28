@@ -24,10 +24,14 @@ else:
 
 __all__ = (
     "DestinationCategoryType",
+    "FilterOperatorType",
+    "GetMonitorScopeSuggestionsPaginatorName",
     "GetQueryResultsMonitorTopContributorsPaginatorName",
+    "GetQueryResultsPerformanceMonitorPaginatorName",
     "GetQueryResultsWorkloadInsightsTopContributorsDataPaginatorName",
     "GetQueryResultsWorkloadInsightsTopContributorsPaginatorName",
     "ListMonitorsPaginatorName",
+    "ListPerformanceMonitorsPaginatorName",
     "ListScopesPaginatorName",
     "MetricUnitType",
     "MonitorLocalResourceTypeType",
@@ -35,9 +39,14 @@ __all__ = (
     "MonitorRemoteResourceTypeType",
     "MonitorStatusType",
     "NetworkFlowMonitorServiceName",
+    "OrgMembershipStatusType",
     "PaginatorName",
+    "PerformanceMonitorQueryTypeType",
+    "PerformanceMonitorTargetTypeType",
+    "PerformanceMonitorTypeType",
     "QueryStatusType",
     "ResourceServiceName",
+    "ScopeCoverageStatusType",
     "ScopeStatusType",
     "ServiceName",
     "TargetTypeType",
@@ -48,15 +57,22 @@ __all__ = (
 DestinationCategoryType = Literal[
     "AMAZON_DYNAMODB",
     "AMAZON_S3",
+    "AWS_SERVICE",
+    "INTERNET",
     "INTER_AZ",
     "INTER_REGION",
     "INTER_VPC",
     "INTRA_AZ",
+    "LOCAL_ZONE",
+    "TRANSIT_GATEWAY",
     "UNCLASSIFIED",
 ]
+FilterOperatorType = Literal["CONTAINS", "EQUALS", "IN", "NOT_EQUALS"]
+GetMonitorScopeSuggestionsPaginatorName = Literal["get_monitor_scope_suggestions"]
 GetQueryResultsMonitorTopContributorsPaginatorName = Literal[
     "get_query_results_monitor_top_contributors"
 ]
+GetQueryResultsPerformanceMonitorPaginatorName = Literal["get_query_results_performance_monitor"]
 GetQueryResultsWorkloadInsightsTopContributorsDataPaginatorName = Literal[
     "get_query_results_workload_insights_top_contributors_data"
 ]
@@ -64,6 +80,7 @@ GetQueryResultsWorkloadInsightsTopContributorsPaginatorName = Literal[
     "get_query_results_workload_insights_top_contributors"
 ]
 ListMonitorsPaginatorName = Literal["list_monitors"]
+ListPerformanceMonitorsPaginatorName = Literal["list_performance_monitors"]
 ListScopesPaginatorName = Literal["list_scopes"]
 MetricUnitType = Literal[
     "Bits",
@@ -102,28 +119,39 @@ MonitorRemoteResourceTypeType = Literal[
     "AWS::AWSService", "AWS::AvailabilityZone", "AWS::EC2::Subnet", "AWS::EC2::VPC", "AWS::Region"
 ]
 MonitorStatusType = Literal["ACTIVE", "DELETING", "ERROR", "INACTIVE", "PENDING"]
+OrgMembershipStatusType = Literal["IN_ORG", "NOT_IN_ORG", "UNKNOWN"]
+PerformanceMonitorQueryTypeType = Literal["TOP_PATHS"]
+PerformanceMonitorTargetTypeType = Literal["AWS::EC2::VPC"]
+PerformanceMonitorTypeType = Literal["VPC"]
 QueryStatusType = Literal["CANCELED", "FAILED", "QUEUED", "RUNNING", "SUCCEEDED"]
+ScopeCoverageStatusType = Literal["COMPLETE", "INCOMPLETE", "PENDING", "STALE"]
 ScopeStatusType = Literal["DEACTIVATED", "DEACTIVATING", "FAILED", "IN_PROGRESS", "SUCCEEDED"]
 TargetTypeType = Literal["ACCOUNT"]
 WorkloadInsightsMetricType = Literal["DATA_TRANSFERRED", "RETRANSMISSIONS", "TIMEOUTS"]
 NetworkFlowMonitorServiceName = Literal["networkflowmonitor"]
 ServiceName = Literal[
+    "abuse-signal",
     "accessanalyzer",
     "account",
     "account-access",
+    "account-access-runtime",
     "acm",
     "acm-pca",
+    "agent-discovery",
     "agent-registry",
     "agent-registry-control",
     "aiops",
     "amp",
     "amplify",
     "amplifybackend",
+    "amplifygen3",
     "amplifyuibuilder",
     "apigateway",
     "apigatewaymanagementapi",
     "apigatewayv2",
+    "apiportal",
     "appconfig",
+    "appconfigcloudextension",
     "appconfigdata",
     "appfabric",
     "appflow",
@@ -133,18 +161,21 @@ ServiceName = Literal[
     "application-signals",
     "applicationcostprofiler",
     "appmesh",
+    "appmonetization",
     "apprunner",
     "appstream",
     "appsync",
     "arc-region-switch",
     "arc-zonal-shift",
     "artifact",
+    "assurance",
     "athena",
     "auditmanager",
     "autoscaling",
     "autoscaling-plans",
     "b2bi",
     "backup",
+    "backup-external",
     "backup-gateway",
     "backupsearch",
     "batch",
@@ -177,6 +208,7 @@ ServiceName = Literal[
     "cloud9",
     "cloudcontrol",
     "clouddirectory",
+    "cloudextensions",
     "cloudformation",
     "cloudfront",
     "cloudfront-keyvaluestore",
@@ -215,9 +247,14 @@ ServiceName = Literal[
     "connectcases",
     "connecthealth",
     "connectparticipant",
+    "connectscheduling",
+    "context",
+    "continuum",
     "controlcatalog",
     "controltower",
     "cost-optimization-hub",
+    "credentialbroker",
+    "credentialbroker-control",
     "cur",
     "customer-profiles",
     "databrew",
@@ -255,6 +292,7 @@ ServiceName = Literal[
     "elasticache",
     "elasticbeanstalk",
     "elb",
+    "elb-proxy",
     "elbv2",
     "elementalinference",
     "emr",
@@ -398,17 +436,21 @@ ServiceName = Literal[
     "odb",
     "omics",
     "opensearch",
+    "opensearchmemory",
     "opensearchserverless",
     "organizations",
     "osis",
     "outposts",
     "partnercentral-account",
+    "partnercentral-analytics",
     "partnercentral-benefits",
     "partnercentral-channel",
+    "partnercentral-marketing",
     "partnercentral-revenue-measurement",
     "partnercentral-selling",
     "payment-cryptography",
     "payment-cryptography-data",
+    "payments",
     "pca-connector-ad",
     "pca-connector-scep",
     "pcs",
@@ -464,7 +506,9 @@ ServiceName = Literal[
     "sagemaker-a2i-runtime",
     "sagemaker-edge",
     "sagemaker-featurestore-runtime",
+    "sagemaker-gateway-runtime",
     "sagemaker-geospatial",
+    "sagemaker-inference-router-runtime",
     "sagemaker-metrics",
     "sagemaker-runtime",
     "sagemakerjobruntime",
@@ -504,6 +548,7 @@ ServiceName = Literal[
     "sso",
     "sso-admin",
     "sso-oidc",
+    "startups",
     "stepfunctions",
     "storagegateway",
     "sts",
@@ -546,9 +591,12 @@ ResourceServiceName = Literal[
     "cloudformation", "cloudwatch", "dynamodb", "ec2", "glacier", "iam", "s3", "sns", "sqs"
 ]
 PaginatorName = Literal[
+    "get_monitor_scope_suggestions",
     "get_query_results_monitor_top_contributors",
+    "get_query_results_performance_monitor",
     "get_query_results_workload_insights_top_contributors",
     "get_query_results_workload_insights_top_contributors_data",
     "list_monitors",
+    "list_performance_monitors",
     "list_scopes",
 ]

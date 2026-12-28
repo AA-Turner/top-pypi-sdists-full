@@ -27,6 +27,8 @@ class SessionV1HarnessEventPublisher(harness_workflow_events.WorkflowSessionEven
 
     publisher_type: ClassVar[str] = "nuage_session_v1_harness"
     withholds_empty_assistant_messages: ClassVar[bool] = True
+    # Whether user messages go out; false for a host that publishes each one itself.
+    publishes_user_messages: ClassVar[bool] = True
     workflow_task_type: ClassVar[str] = session_v1_wire.SESSION_V1_EVENT_TASK_TYPE
     _session_id: str
 
@@ -48,12 +50,47 @@ class SessionV1HarnessEventPublisher(harness_workflow_events.WorkflowSessionEven
         self._root_session_id = root_session_id if root_session_id is not None else session_id
         self._publish_unindexed_events = publish_unindexed_events
 
+    def _publication_order(
+        self, batch: harness_event_state.SessionEventBatch
+    ) -> list[tuple[int, harness_session.SessionEvent]]:
+        """The batch's events, each user message's entry after what came with it: its Turn's start
+        and status, then its context messages.
+
+        The reader indexes entries as they come, and the model reads each context message before
+        its user message, so the reader serves it there too.
+        """
+
+        ordered: list[tuple[int, harness_session.SessionEvent]] = []
+        held: tuple[int, harness_session.SessionEvent] | None = None
+        for event_index, event in enumerate(batch.events):
+            if held is not None and not _comes_with_user_message(event, held[1]):
+                ordered.append(held)
+                held = None
+            if isinstance(event, harness_session.HistoryEntryAddedEvent) and _is_user_message(
+                event.entry
+            ):
+                held = (event_index, event)
+            else:
+                ordered.append((event_index, event))
+        if held is not None:
+            ordered.append(held)
+        return ordered
+
+    def history_task_id(
+        self,
+        batch: harness_event_state.SessionEventBatch,
+        entry: harness_session.HistoryEntry,
+    ) -> str:
+        # A user message goes out under the id of the command that sent it: the control plane
+        # takes its added entry as the proof that the command was accepted.
+        command_id = batch.message_commands.get(entry.id)
+        return entry.id if command_id is None else command_id
+
     def project_history_entry(
         self,
         entry: harness_session.HistoryEntry,
     ) -> harness_workflow_events.WorkflowTaskProjection | None:
-        # The command acknowledgement already creates the accepted user's public history row.
-        if _is_command_user_message(entry):
+        if not self.publishes_user_messages and _is_user_message(entry):
             return None
         v1_entry = _to_v1_entry(entry)
         if v1_entry is None:
@@ -187,8 +224,28 @@ class SessionV1HarnessEventPublisher(harness_workflow_events.WorkflowSessionEven
         )
 
 
-def _is_command_user_message(entry: harness_session.HistoryEntry) -> bool:
+def _is_user_message(entry: harness_session.HistoryEntry) -> bool:
     return isinstance(entry, harness_session_models.MessageHistoryEntry) and entry.role == "user"
+
+
+def _comes_with_user_message(
+    event: harness_session.SessionEvent, user_message: harness_session.SessionEvent
+) -> bool:
+    """Whether `event` is part of what the user message's input brought: the Turn it starts, the
+    running status, or a context message of its Turn."""
+
+    if isinstance(event, harness_session.TurnStartedEvent | harness_session.SessionUpdatedEvent):
+        return True
+    return (
+        isinstance(event, harness_session.HistoryEntryAddedEvent)
+        and isinstance(user_message, harness_session.HistoryEntryAddedEvent)
+        and isinstance(
+            event.entry,
+            harness_session_models.InputContextMessageHistoryEntry
+            | harness_session_models.CapabilityContextMessageHistoryEntry,
+        )
+        and event.entry.turn_id == user_message.entry.turn_id
+    )
 
 
 def _to_v1_entry(
@@ -232,6 +289,7 @@ def _to_v1_entry(
             annotations=entry.annotations,
             role=entry.role,
             content=entry.content,
+            outcome=entry.outcome,
         )
     if isinstance(entry, harness_session_models.ReasoningHistoryEntry):
         return session_v1_wire.WorkflowReasoningHistoryEntry(
@@ -408,7 +466,7 @@ class EncryptedSessionV1HarnessEventPublisher(SessionV1HarnessEventPublisher):
         self,
         entry: harness_session.HistoryEntry,
     ) -> harness_workflow_events.WorkflowTaskProjection | None:
-        if _is_command_user_message(entry):
+        if not self.publishes_user_messages and _is_user_message(entry):
             return None
         v1_entry = _to_v1_entry(entry)
         if v1_entry is None:
@@ -462,7 +520,7 @@ class EncryptedSessionV1HarnessEventPublisher(SessionV1HarnessEventPublisher):
         ).model_dump(mode="json", exclude_none=True)
         # No initial state: each update carries its whole state, which the consumer reads as is.
         await self._emit_lifecycle(
-            task_id=entry.id,
+            task_id=opened.task_id,
             task_type=self.workflow_task_type,
             initial_state={},
             in_progress_states=[state],
@@ -472,9 +530,11 @@ class EncryptedSessionV1HarnessEventPublisher(SessionV1HarnessEventPublisher):
             include_started=False,
         )
 
-    async def _publish_completed_entry(self, entry: harness_session.HistoryEntry) -> None:
+    async def _publish_completed_entry(
+        self, entry: harness_session.HistoryEntry, *, task_id: str | None = None
+    ) -> None:
         self._unsent_patches.pop(entry.id, None)
-        await super()._publish_completed_entry(entry)
+        await super()._publish_completed_entry(entry, task_id=task_id)
 
     async def complete_started_entries(
         self, tasks: Sequence[harness_workflow_events.WorkflowStartedHistoryTask]

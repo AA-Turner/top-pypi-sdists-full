@@ -18,7 +18,7 @@ class Labels(Client):
     ``adProductFilter`` is optional here and also takes exactly one value.
     """
 
-    @sp_endpoint('/adsApi/v1/query/labels', method='POST')
+    @sp_endpoint('/adsApi/v1/query/labels', method='POST', headers=['Amazon-Ads-AccountId'])
     def query_labels(self, **kwargs) -> ApiResponse:
         r"""
         query_labels(body: dict) -> ApiResponse
@@ -53,6 +53,9 @@ class Labels(Client):
 
         Requires one of these permissions:
             campaign_edit, campaign_view
+
+        Headers
+            | **Amazon-Ads-ClientId** (string) : [required] The identifier of a client associated with a 'Login with Amazon' account.
         """
         schema_version = 'application/json'
         headers = {"Accept": schema_version, "Content-Type": schema_version}

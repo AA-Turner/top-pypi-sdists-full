@@ -64,7 +64,7 @@ fn reduce<'py, T: pyo3::PyClass, A: IntoPyObject<'py>>(
 /// `COCO.from_arrays` takes its columns: one Rust parameter per keyword
 /// would pass clippy's argument limit, and `text_signature` keeps the names
 /// visible to `help()` and `inspect.signature`. A `None` reads as not given.
-struct Keywords<'py> {
+pub(crate) struct Keywords<'py> {
     call: &'static str,
     given: Vec<(&'static str, Bound<'py, PyAny>)>,
 }
@@ -72,7 +72,7 @@ struct Keywords<'py> {
 impl<'py> Keywords<'py> {
     /// The keywords of `call`, each one of `names`. Any other is the
     /// `TypeError` Python raises for an unexpected keyword.
-    fn read(
+    pub(crate) fn read(
         call: &'static str,
         names: &[&'static str],
         kwargs: Option<&Bound<'py, PyDict>>,
@@ -92,7 +92,7 @@ impl<'py> Keywords<'py> {
         Ok(Keywords { call, given })
     }
 
-    fn get(&self, name: &str) -> Option<&Bound<'py, PyAny>> {
+    pub(crate) fn get(&self, name: &str) -> Option<&Bound<'py, PyAny>> {
         let found = self.given.iter().find(|(given, _)| *given == name);
         found.map(|(_, value)| value)
     }
@@ -1904,13 +1904,18 @@ impl PyDataset {
     }
 
     /// The images and annotations of every dataset, in order, as one new
-    /// ``Dataset``, by the rules of ``COCO.merge``.
+    /// ``Dataset``.
+    ///
+    /// Every image keeps its id, so a prediction still names its image.
+    /// Annotation ids are offset when two annotations share one.
     ///
     /// Every dataset must have the first one's classes, by name and
-    /// supercategory. Image and annotation ids are offset so that none
-    /// collides. The result has the first dataset's class list.
+    /// supercategory. One that numbers them differently is relabeled to the
+    /// first one's labels, so relabel its predictions too, with
+    /// ``Predictions.map_labels``.
     ///
-    /// Raises ``ValueError`` when the class lists differ.
+    /// Raises ``ValueError`` when the class lists differ, and when two
+    /// datasets have an image with the same id.
     #[staticmethod]
     fn concat(py: Python<'_>, datasets: Vec<Bound<'_, PyDataset>>) -> PyResult<Self> {
         let held: Vec<Arc<Dataset>> = datasets

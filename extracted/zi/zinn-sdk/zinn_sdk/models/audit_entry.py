@@ -36,6 +36,8 @@ class AuditEntry:
             see the API changelog.)
         ts (datetime.datetime): When the action was recorded.
         org_id (None | Unset | UUID): The organization the action was taken in; null if that org was since deleted.
+        actor_name (None | str | Unset): The name of who acted when it is a member, an API key or an AI connection of
+            this row's own organisation; null otherwise. Example: Sam Taylor.
         target_name (None | str | Unset): The target's human name when it is a site (its hostname) or a domain (its
             name) that belongs to this row's own organisation; null otherwise. A reader sees "Site example.com" instead of a
             short id (2026-11-28). Example: example.com.
@@ -48,6 +50,7 @@ class AuditEntry:
     metadata: AuditEntryMetadata
     ts: datetime.datetime
     org_id: None | Unset | UUID = UNSET
+    actor_name: None | str | Unset = UNSET
     target_name: None | str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -72,6 +75,12 @@ class AuditEntry:
         else:
             org_id = self.org_id
 
+        actor_name: None | str | Unset
+        if isinstance(self.actor_name, Unset):
+            actor_name = UNSET
+        else:
+            actor_name = self.actor_name
+
         target_name: None | str | Unset
         if isinstance(self.target_name, Unset):
             target_name = UNSET
@@ -92,6 +101,8 @@ class AuditEntry:
         )
         if org_id is not UNSET:
             field_dict["org_id"] = org_id
+        if actor_name is not UNSET:
+            field_dict["actor_name"] = actor_name
         if target_name is not UNSET:
             field_dict["target_name"] = target_name
 
@@ -131,6 +142,15 @@ class AuditEntry:
 
         org_id = _parse_org_id(d.pop("org_id", UNSET))
 
+        def _parse_actor_name(data: object) -> None | str | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(None | str | Unset, data)
+
+        actor_name = _parse_actor_name(d.pop("actor_name", UNSET))
+
         def _parse_target_name(data: object) -> None | str | Unset:
             if data is None:
                 return data
@@ -148,6 +168,7 @@ class AuditEntry:
             metadata=metadata,
             ts=ts,
             org_id=org_id,
+            actor_name=actor_name,
             target_name=target_name,
         )
 

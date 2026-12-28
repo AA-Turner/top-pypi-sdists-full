@@ -6,6 +6,8 @@ from typing import Any, Protocol
 
 
 class Host(Protocol):
+    def public_domain_favicon(self, domain: str) -> tuple[bytes, str] | None: ...
+
     def domain_favicon_files(self, domain: str) -> Iterator[tuple[bytes, str]]: ...
 
     def domain_favicons(
@@ -53,6 +55,17 @@ class Host(Protocol):
     ) -> dict[str, Any]: ...
 
     def group_domains(self, request: Any, hosts: list[str]) -> dict[str, str]: ...
+
+    def can_view_snapshots(self, request: Any) -> bool: ...
+
+    def collection_matches(
+        self,
+        request: Any,
+        *,
+        query: str,
+        ids: list[str],
+        domains: list[str],
+    ) -> list[str]: ...
 
     def outlink_records(
         self,

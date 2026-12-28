@@ -53,6 +53,7 @@ from .type_defs import (
     DeleteWhatsAppMessageMediaInputTypeDef,
     DeleteWhatsAppMessageMediaOutputTypeDef,
     DeleteWhatsAppMessageTemplateInputTypeDef,
+    DeleteWhatsAppUsernameInputTypeDef,
     DeprecateWhatsAppFlowInputTypeDef,
     DisassociateWhatsAppBusinessAccountInputTypeDef,
     GetLinkedWhatsAppBusinessAccountInputTypeDef,
@@ -83,6 +84,8 @@ from .type_defs import (
     ListWhatsAppMessageTemplatesOutputTypeDef,
     ListWhatsAppTemplateLibraryInputTypeDef,
     ListWhatsAppTemplateLibraryOutputTypeDef,
+    ListWhatsAppUsernameSuggestionsInputTypeDef,
+    ListWhatsAppUsernameSuggestionsOutputTypeDef,
     PostWhatsAppMessageMediaInputTypeDef,
     PostWhatsAppMessageMediaOutputTypeDef,
     PublishWhatsAppFlowInputTypeDef,
@@ -104,6 +107,8 @@ from .type_defs import (
     UpdateWhatsAppFlowAssetsOutputTypeDef,
     UpdateWhatsAppFlowInputTypeDef,
     UpdateWhatsAppMessageTemplateInputTypeDef,
+    UpdateWhatsAppUsernameInputTypeDef,
+    UpdateWhatsAppUsernameOutputTypeDef,
 )
 
 if sys.version_info >= (3, 12):
@@ -254,6 +259,16 @@ class EndUserMessagingSocialClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/socialmessaging/client/delete_whatsapp_message_template.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_socialmessaging/client/#delete_whatsapp_message_template)
+        """
+
+    async def delete_whatsapp_username(
+        self, **kwargs: Unpack[DeleteWhatsAppUsernameInputTypeDef]
+    ) -> dict[str, Any]:
+        """
+        Deletes the business username of a WhatsApp business phone number.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/socialmessaging/client/delete_whatsapp_username.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_socialmessaging/client/#delete_whatsapp_username)
         """
 
     async def deprecate_whatsapp_flow(
@@ -422,6 +437,17 @@ class EndUserMessagingSocialClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_socialmessaging/client/#list_whatsapp_template_library)
         """
 
+    async def list_whatsapp_username_suggestions(
+        self, **kwargs: Unpack[ListWhatsAppUsernameSuggestionsInputTypeDef]
+    ) -> ListWhatsAppUsernameSuggestionsOutputTypeDef:
+        """
+        Lists the usernames that Meta has reserved for the business portfolio of a
+        WhatsApp business phone number.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/socialmessaging/client/list_whatsapp_username_suggestions.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_socialmessaging/client/#list_whatsapp_username_suggestions)
+        """
+
     async def post_whatsapp_message_media(
         self, **kwargs: Unpack[PostWhatsAppMessageMediaInputTypeDef]
     ) -> PostWhatsAppMessageMediaOutputTypeDef:
@@ -556,6 +582,16 @@ class EndUserMessagingSocialClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/socialmessaging/client/update_whatsapp_message_template.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_socialmessaging/client/#update_whatsapp_message_template)
+        """
+
+    async def update_whatsapp_username(
+        self, **kwargs: Unpack[UpdateWhatsAppUsernameInputTypeDef]
+    ) -> UpdateWhatsAppUsernameOutputTypeDef:
+        """
+        Adopts or changes the business username of a WhatsApp business phone number.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/socialmessaging/client/update_whatsapp_username.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_socialmessaging/client/#update_whatsapp_username)
         """
 
     @overload  # type: ignore[override]

@@ -104,6 +104,41 @@ def try_mla_rope(q, k, positions, cos, sin, *, interleaved):
     out_q = torch.empty(q.shape, device=q.device, dtype=q.dtype)
     out_k = torch.empty(k.shape, device=k.device, dtype=k.dtype)
     if n:
+        if (
+            q.dtype == torch.bfloat16
+            and k.dtype == torch.bfloat16
+            and cos.dtype == torch.float32
+            and sin.dtype == torch.float32
+        ):
+            from tkv.libtkv import get_mla_glue, load_capi
+
+            capi, glue = load_capi(), get_mla_glue()
+            if capi is not None and glue is not None:
+                capi.mla_rope_bf16(
+                    glue,
+                    q,
+                    k,
+                    positions,
+                    cos,
+                    sin,
+                    out_q,
+                    out_k,
+                    n,
+                    heads,
+                    width,
+                    rotary,
+                    rows,
+                    q.stride(0),
+                    q.stride(1),
+                    k.stride(0),
+                    positions.stride(0),
+                    cos.stride(0),
+                    sin.stride(0),
+                    1 if interleaved else 0,
+                    1 if positions.dtype == torch.int64 else 0,
+                    torch.cuda.current_stream(q.device).cuda_stream,
+                )
+                return out_q, out_k
         with torch.cuda.device(q.device):
             _mla_rope[(n, heads + 1)](
                 q,

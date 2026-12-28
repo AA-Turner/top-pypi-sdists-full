@@ -41,8 +41,8 @@ pub(super) fn try_trash_reclaim_lock(
 ) -> std::io::Result<Option<kernal_api::platform::fs::OwnedFileLock>> {
     use std::io::{Error, ErrorKind};
 
-    super::path_safety::validate_owned_directory(root, root)?;
-    let path = root.join("trash-reclaim.lock");
+    let validated_root = super::path_safety::validate_owned_directory(root, root)?;
+    let path = validated_root.as_path().join("trash-reclaim.lock");
     let mut options = std::fs::OpenOptions::new();
     options.read(true).write(true);
     let file = match options.clone().create_new(true).open(&path) {
@@ -72,8 +72,15 @@ pub(super) fn try_trash_reclaim_lock(
 }
 
 pub fn sweep_trash(paths: &SoldrPaths) -> std::io::Result<SweepReport> {
+    sweep_trash_yielding(paths, &|| false)
+}
+
+pub fn sweep_trash_yielding(
+    paths: &SoldrPaths,
+    should_stop: &dyn Fn() -> bool,
+) -> std::io::Result<SweepReport> {
     let mut report = SweepReport::default();
-    if !paths.root.exists() {
+    if should_stop() || !paths.root.exists() {
         return Ok(report);
     }
     let Some(_lease) = try_trash_reclaim_lock(&paths.root, false)? else {
@@ -85,6 +92,9 @@ pub fn sweep_trash(paths: &SoldrPaths) -> std::io::Result<SweepReport> {
         Err(error) => return Err(error),
     };
     for entry in entries.flatten() {
+        if should_stop() {
+            return Ok(report);
+        }
         let name = entry.file_name();
         if name != DETACHED_TARGETS_DIR && !name.to_string_lossy().starts_with("trash-") {
             continue;
@@ -96,13 +106,17 @@ pub fn sweep_trash(paths: &SoldrPaths) -> std::io::Result<SweepReport> {
         if !metadata.is_dir() || crate::cache_lib::path_safety::is_link_or_reparse(&metadata) {
             continue;
         }
-        crate::cache_lib::path_safety::validate_owned_directory(&paths.root, &entry.path())?;
-        let bucket_entries = match std::fs::read_dir(entry.path()) {
+        let bucket =
+            crate::cache_lib::path_safety::validate_owned_directory(&paths.root, &entry.path())?;
+        let bucket_entries = match bucket.read_dir() {
             Ok(entries) => entries,
             Err(_) => continue,
         };
         let mut bucket_retained = 0usize;
         for child in bucket_entries.flatten() {
+            if should_stop() {
+                return Ok(report);
+            }
             let path = child.path();
             let result = match std::fs::symlink_metadata(&path) {
                 Ok(kind) if crate::cache_lib::path_safety::is_link_or_reparse(&kind) => {
@@ -132,7 +146,7 @@ pub fn sweep_trash(paths: &SoldrPaths) -> std::io::Result<SweepReport> {
         // Per-bucket, not global: one poisoned bucket must not keep every
         // other drained bucket on disk.
         if bucket_retained == 0 {
-            let _ = std::fs::remove_dir(entry.path());
+            let _ = bucket.remove_empty_dir();
         }
     }
     Ok(report)

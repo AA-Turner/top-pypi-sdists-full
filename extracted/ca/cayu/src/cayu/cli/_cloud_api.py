@@ -19,6 +19,7 @@ from urllib.parse import urlencode, urlsplit
 
 import httpx
 
+from cayu._signed_links import signed
 from cayu.cli._cloud_diagnostics import safe_text
 
 _SAFE_OBJECT_STORE_ERROR_CODES = frozenset(
@@ -33,7 +34,40 @@ _SAFE_OBJECT_STORE_ERROR_CODES = frozenset(
         "SignatureDoesNotMatch",
     }
 )
+# The same refusal can appear on the review or arrive while recording the decision.
+CHANGE_REVIEW_REFUSALS = {
+    "change_diff_binary": "The change contains binary data. Submit a text change or reject it.",
+    "change_diff_encoding": "Convert the file to UTF-8 before resubmitting or reject the change.",
+    "change_diff_python_encoding": (
+        "Save the Python file as UTF-8 and fix its coding line before resubmitting."
+    ),
+    "change_diff_rendered_file_limit": (
+        "The displayed file is too large. Split it into smaller changes or reject it."
+    ),
+    "change_diff_rendered_change_limit": (
+        "The displayed change is too large. Split the files across smaller changes or reject it."
+    ),
+    "change_diff_too_large": "The diff exceeds the review limit. Split the change or reject it.",
+    "control_approval_required": (
+        "The current review fingerprint is required. Run changes show again and review "
+        "the current rules before approving."
+    ),
+    "control_approval_stale": (
+        "The rules changed after approval. Reject this change and review a fresh candidate."
+    ),
+    "unverified_controls_consent_required": (
+        "Review the current change with changes show. If the rules are unverified, a person "
+        "must review the diff with changes approve --acknowledge-unverified or in the portal."
+    ),
+    "full_validation_pending": "Validation is still running. Wait for it and review the change again.",
+    "full_validation_refused": "Validation refused this change. Reject it and request a new one.",
+    "unverified_repository_change": (
+        "A repository-built Agent needs verifiable review rules. Reject this change and request "
+        "one with verifiable rules."
+    ),
+}
 _SAFE_API_ERROR_DETAILS = {
+    **{(409, code): message for code, message in CHANGE_REVIEW_REFUSALS.items()},
     (403, "unverified_release_consent_required"): (
         "An API key cannot accept the risk of bypassing mandatory review. Sign in with "
         "`cayu cloud login`, inspect the target and use --acknowledge-unverified if you agree."
@@ -472,6 +506,10 @@ _REPORTED_API_REFUSALS = frozenset(
         (422, "builtin_feature_level_required"),
         # `cayu cloud gateway usage month`: why Cloud has no monthly usage to send.
         (503, "billing_usage_unavailable"),
+        # `cayu cloud compound obstacles`: a mission Cloud has no record of, or an Organization's
+        # Compound from before it recorded obstacles.
+        (404, "compound_record_not_found"),
+        (409, "compound_obstacles_unsupported"),
         # `cayu cloud compound`: why Cloud refused to start, read or change a mission.
         (403, "compound_disabled"),
         (403, "unbounded_not_allowed"),
@@ -919,6 +957,14 @@ class CloudApiClient:
         default=None, repr=False, compare=False
     )
 
+    # A sign-in through the portal has no saved CloudLogin. Cloud checks the actual
+    # identity again before recording a person's decision.
+    portal_session: bool = False
+
+    @property
+    def signed_in_person(self) -> bool:
+        return self.login is not None or self.portal_session
+
     def __post_init__(self) -> None:
         _check_api_url(self.api_url)
         if (
@@ -1362,21 +1408,27 @@ class CloudApiClient:
                 "source_upload_invalid",
                 "Source upload URL must use HTTPS outside loopback.",
             )
+        response = None
         try:
             with httpx.Client(
                 follow_redirects=False,
                 timeout=max(self.timeout_seconds, 120.0),
             ) as client:
-                response = client.put(
+                request = client.build_request(
+                    "PUT",
                     upload_url,
                     content=content,
                     headers={"Content-Type": content_type},
                 )
+                response = client.send(signed(request))
         except httpx.RequestError:
+            pass
+        # Raised outside the handler: the error's context would hold the signed request.
+        if response is None:
             raise CloudApiError(
                 "source_upload_failed",
                 "Local source bundle upload failed.",
-            ) from None
+            )
         if not 200 <= response.status_code < 300:
             detail = _object_store_error(response.content)
             suffix = f": {detail.rstrip('.')}" if detail else ""

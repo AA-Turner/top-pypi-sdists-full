@@ -29,12 +29,27 @@ from botocore.client import ClientMeta
 from botocore.errorfactory import BaseClientExceptions
 from botocore.exceptions import ClientError as BotocoreClientError
 
-from .type_defs import GetBuyerDashboardInputTypeDef, GetBuyerDashboardOutputTypeDef
+from .paginator import ListDataSubscriptionsPaginator
+from .type_defs import (
+    CreateDataSubscriptionInputTypeDef,
+    CreateDataSubscriptionOutputTypeDef,
+    DeleteDataSubscriptionInputTypeDef,
+    GetBuyerDashboardInputTypeDef,
+    GetBuyerDashboardOutputTypeDef,
+    GetDataSubscriptionInputTypeDef,
+    GetDataSubscriptionOutputTypeDef,
+    ListDataSubscriptionsInputTypeDef,
+    ListDataSubscriptionsOutputTypeDef,
+    ListTagsForResourceInputTypeDef,
+    ListTagsForResourceOutputTypeDef,
+    TagResourceInputTypeDef,
+    UntagResourceInputTypeDef,
+)
 
 if sys.version_info >= (3, 12):
-    from typing import Self, Unpack
+    from typing import Literal, Self, Unpack
 else:
-    from typing_extensions import Self, Unpack
+    from typing_extensions import Literal, Self, Unpack
 
 __all__ = ("MarketplaceReportingServiceClient",)
 
@@ -42,7 +57,14 @@ class Exceptions(BaseClientExceptions):
     AccessDeniedException: type[BotocoreClientError]
     BadRequestException: type[BotocoreClientError]
     ClientError: type[BotocoreClientError]
+    ConflictException: type[BotocoreClientError]
+    IdempotentParameterMismatchException: type[BotocoreClientError]
     InternalServerException: type[BotocoreClientError]
+    KmsKeyAccessException: type[BotocoreClientError]
+    ResourceNotFoundException: type[BotocoreClientError]
+    S3AccessException: type[BotocoreClientError]
+    ServiceQuotaExceededException: type[BotocoreClientError]
+    ThrottlingException: type[BotocoreClientError]
     UnauthorizedException: type[BotocoreClientError]
 
 class MarketplaceReportingServiceClient(AioBaseClient):
@@ -80,6 +102,27 @@ class MarketplaceReportingServiceClient(AioBaseClient):
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_marketplace_reporting/client/#generate_presigned_url)
         """
 
+    async def create_data_subscription(
+        self, **kwargs: Unpack[CreateDataSubscriptionInputTypeDef]
+    ) -> CreateDataSubscriptionOutputTypeDef:
+        """
+        Creates a data subscription that delivers a seller dataset to an S3 bucket in
+        the caller's AWS account on a schedule.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/marketplace-reporting/client/create_data_subscription.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_marketplace_reporting/client/#create_data_subscription)
+        """
+
+    async def delete_data_subscription(
+        self, **kwargs: Unpack[DeleteDataSubscriptionInputTypeDef]
+    ) -> dict[str, Any]:
+        """
+        Deletes a data subscription owned by the calling account.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/marketplace-reporting/client/delete_data_subscription.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_marketplace_reporting/client/#delete_data_subscription)
+        """
+
     async def get_buyer_dashboard(
         self, **kwargs: Unpack[GetBuyerDashboardInputTypeDef]
     ) -> GetBuyerDashboardOutputTypeDef:
@@ -89,6 +132,64 @@ class MarketplaceReportingServiceClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/marketplace-reporting/client/get_buyer_dashboard.html)
         [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_marketplace_reporting/client/#get_buyer_dashboard)
+        """
+
+    async def get_data_subscription(
+        self, **kwargs: Unpack[GetDataSubscriptionInputTypeDef]
+    ) -> GetDataSubscriptionOutputTypeDef:
+        """
+        Returns the full details of a data subscription owned by the calling account,
+        including its delivery status and how far delivery has progressed.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/marketplace-reporting/client/get_data_subscription.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_marketplace_reporting/client/#get_data_subscription)
+        """
+
+    async def list_data_subscriptions(
+        self, **kwargs: Unpack[ListDataSubscriptionsInputTypeDef]
+    ) -> ListDataSubscriptionsOutputTypeDef:
+        """
+        Lists the data subscriptions owned by the calling account.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/marketplace-reporting/client/list_data_subscriptions.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_marketplace_reporting/client/#list_data_subscriptions)
+        """
+
+    async def list_tags_for_resource(
+        self, **kwargs: Unpack[ListTagsForResourceInputTypeDef]
+    ) -> ListTagsForResourceOutputTypeDef:
+        """
+        Lists the tags on a data subscription owned by the calling account.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/marketplace-reporting/client/list_tags_for_resource.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_marketplace_reporting/client/#list_tags_for_resource)
+        """
+
+    async def tag_resource(self, **kwargs: Unpack[TagResourceInputTypeDef]) -> dict[str, Any]:
+        """
+        Adds or overwrites tags on a data subscription owned by the calling account.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/marketplace-reporting/client/tag_resource.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_marketplace_reporting/client/#tag_resource)
+        """
+
+    async def untag_resource(self, **kwargs: Unpack[UntagResourceInputTypeDef]) -> dict[str, Any]:
+        """
+        Removes the named tag keys from a data subscription owned by the calling
+        account.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/marketplace-reporting/client/untag_resource.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_marketplace_reporting/client/#untag_resource)
+        """
+
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_data_subscriptions"]
+    ) -> ListDataSubscriptionsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/marketplace-reporting/client/get_paginator.html)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_marketplace_reporting/client/#get_paginator)
         """
 
     async def __aenter__(self) -> Self:

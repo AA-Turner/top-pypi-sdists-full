@@ -1,4 +1,4 @@
-#!/usr/bin/env -S abxpkg run --script --deps-from=../chrome/config.json:required_binaries,./config.json:required_binaries node
+#!/usr/bin/env -S abxpkg run --script --deps-from=../chrome/config.json:required_binaries node
 // /// script
 // ///
 /**
@@ -27,7 +27,7 @@ const installShutdownHandler = require("../base/daemon_lifecycle.js").captureShu
 
 const fs = require("fs");
 const path = require("path");
-const { loadConfig } = require("../base/utils.js");
+const { loadConfig, emitProcessReady } = require("../base/utils.js");
 
 const PLUGIN_DIR = path.basename(__dirname);
 const hookConfig = loadConfig();
@@ -415,6 +415,7 @@ async function main() {
         // Dialog may have been dismissed by page
       }
     });
+    emitProcessReady("modal observer attached");
     emitProgress(formatClosedCount(0));
 
     // Poll for CSS modals

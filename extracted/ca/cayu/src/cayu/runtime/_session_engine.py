@@ -67,6 +67,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, TypeVar
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
+from cayu._request_refusals import never_starts
 from cayu.context.structured_output_checks import StructuredOutputCheckError, StructuredOutputChecks
 from cayu.releases import release_event_fields
 from cayu.resource_access import ResourceAccessPolicy, ResourceSessionStream, restore_session_stream
@@ -106,6 +107,7 @@ from cayu.runtime._model_completion_contracts import (
 )
 from cayu.runtime._model_completion_recovery import ModelCompletionRecovery, _FutureModelStage
 from cayu.runtime._outcome_decision_settlement import completed_outcome
+from cayu.runtime._owed_copy_back import settled_stop_followed_closed_turn
 from cayu.runtime._peer_content_qualification import require_portable_peer_content
 from cayu.runtime._pending_tool_round_recovery import PendingToolRoundRecovery
 from cayu.runtime._policy_wire import decode as decode_policy_evidence
@@ -315,9 +317,6 @@ from cayu.messages import (
     Message,
     detach_message,
 )
-from cayu.observability.hooks import (
-    RuntimeHookPhase,
-)
 from cayu.providers._credential_boundary import (
     detach_credential_safe_provider_cancellation,
     provider_cancellation_admission_deadline,
@@ -338,10 +337,6 @@ from cayu.runtime import _tool_round_recovery as tool_round_recovery
 from cayu.runtime import _transcript as transcript_helpers
 from cayu.runtime._binding_cleanup import binding_finalize_explicit_cancellation
 from cayu.runtime._delegated_event_stream import _close_delegated_event_stream
-from cayu.runtime._diagnostics import (
-    exception_diagnostic,
-    task_update_error_payload,
-)
 from cayu.runtime._durable_subagents import (
     durable_subagent_authority_rejected,
     durable_subagent_request_sha256,
@@ -356,7 +351,6 @@ from cayu.runtime._elapsed_limit import (
 )
 from cayu.runtime._environment_lifecycle import (
     EnvironmentLifecycle,
-    exception_failure_payload,
     render_initial_system_prompt_with_contributions,
 )
 from cayu.runtime._event_writer import (
@@ -429,6 +423,7 @@ from cayu.runtime._session_control import (
     clear_current_task_cancellation,
 )
 from cayu.runtime._session_run.before_stop import BeforeStopPolicies
+from cayu.runtime._session_run.before_tool_round import ToolRoundPolicyRun
 from cayu.runtime._session_run.checkpoint_replacement import (
     _replace_checkpoint_preserving_runtime_state,
 )
@@ -454,6 +449,7 @@ from cayu.runtime._session_run.run_failures import (
     _recovery_owns_run_failure,
     _settle_setup_interruption,
 )
+from cayu.runtime._session_run.setup_failure import SetupFailurePublication, SetupTask
 from cayu.runtime._session_run.turn_helpers import (
     _knowledge_access_scope,
     _knowledge_store,
@@ -483,6 +479,7 @@ from cayu.runtime._tool_invocation.admission import ToolApprovalRequired
 from cayu.runtime._tool_round_executor import (
     SessionWakeScheduled,
     ToolRoundExecutor,
+    ToolRoundFinishCutoffRequest,
     UserInputRequired,
 )
 from cayu.runtime._work_attempt_session_mutation import (
@@ -574,6 +571,7 @@ from cayu.sessions.authority import SessionRunFenced
 from cayu.sessions.cleanup import RecoveryCleanupSupervisor
 from cayu.sessions.creation_claims import bind_runtime_session_create_claim
 from cayu.sessions.event_queries import EventOrder, EventQuery
+from cayu.sessions.forks import ForkRefusalReason, _fork_refused
 from cayu.sessions.messaging import (
     EnqueueSessionMessageRequest,
     EnqueueSessionMessageResult,
@@ -763,6 +761,18 @@ class SessionEngine(BeforeStopPolicies):
                 )
             ),
         )
+        self._setup_failures = SetupFailurePublication(
+            session_store=session_store,
+            session_outcomes=session_outcomes,
+            session_finalization=session_finalization,
+            interruption_cleanup=interruption_cleanup,
+            session_control=session_control,
+            terminal_event_publication=terminal_event_publication,
+            event_writer=event_writer,
+            run_limit_controller=run_limit_controller,
+            tool_round_executor=tool_round_executor,
+            secret_redactor=secret_redactor,
+        )
         if type(recovery_cleanup_supervisor) is not RecoveryCleanupSupervisor:
             raise TypeError("recovery_cleanup_supervisor must be a RecoveryCleanupSupervisor.")
         self._recovery_cleanup_supervisor = recovery_cleanup_supervisor
@@ -823,8 +833,10 @@ class SessionEngine(BeforeStopPolicies):
         expected = decision.expected_profile.egress_authority
         target = decision.candidate_profile.egress_authority
         if expected is None or target is None:
-            raise EgressAuthorityTransitionConflict(
-                "Egress profile adoption omitted its exact authority identities."
+            raise never_starts(
+                EgressAuthorityTransitionConflict(
+                    "Egress profile adoption omitted its exact authority identities."
+                )
             )
         transition_store = SessionCheckpointEgressAuthorityTransitionStore(
             self.session_store,
@@ -2078,6 +2090,13 @@ class SessionEngine(BeforeStopPolicies):
                     workspace_instructions=workspace_instructions,
                 )
                 if resolved_system_prompt != rendered_system_prompt:
+                    if factory_started_event is not None and workspace_instructions is not None:
+                        raise RuntimeError(
+                            "An environment made by a factory can't add workspace instructions: "
+                            "the session's prompt is fixed before the environment exists. Read "
+                            "them with read_workspace_instructions and put the content in the "
+                            "agent's system_prompt or the run's messages."
+                        )
                     raise RuntimeError(
                         "The durable system projection changed after the invocation profile "
                         "was frozen; session setup fails closed."
@@ -2231,90 +2250,19 @@ class SessionEngine(BeforeStopPolicies):
                     runtime_authority=self._session_finalization.interaction_publication_authority,
                 ):
                     raise
-                ledger.failure_owned_by_body = True
-                try:
-                    failure_interaction_observed_at = (
-                        await self._session_finalization.failure_interaction_observed_at(session)
-                    )
-                except Exception as preflight_failure:
-                    _raise_primary_with_secondary_failure(
-                        exc,
-                        preflight_failure,
-                        group_message=(
-                            "Run failure evidence and interaction terminalization preflight failure."
-                        ),
-                    )
-                failure_diagnostic = exception_diagnostic(
+                failure_events = await self._setup_failures.publish(
                     exc,
-                    redactor=self._secret_redactor,
-                )
-                if interaction_started:
-                    await self.session_store.materialize_deferred_interaction_input(session.id)
-                (
-                    task_failure_event,
-                    task_failure_error,
-                ) = await self._session_tasks.fail_task_for_run_setup_error(
-                    task_id=request.task_id,
-                    task_worker_id=request.task_worker_id,
-                    task_handoff_id=None,
                     session=session,
-                    registered_agent=registered_agent,
-                    registered_environment=registered_environment,
-                    diagnostic=failure_diagnostic,
-                )
-                # Settle setup failure before yielding: closing in this exception
-                # handler cannot reach the sibling GeneratorExit handler.
-                failure_events: list[Event] = []
-                if task_failure_event is not None:
-                    failure_events.append(task_failure_event)
-                (
-                    session,
-                    interaction_failed_event,
-                    _,
-                ) = await self._session_finalization.publish_sibling_interaction_transition(
-                    session=session,
-                    invocation_context=invocation_context,
-                    registered_agent=registered_agent,
-                    registered_environment=registered_environment,
-                    environment_name=_environment_name(registered_environment),
-                    to_status=SessionStatus.FAILED,
-                    observed_at=failure_interaction_observed_at,
-                    execution_profile=execution_profile,
-                )
-                if interaction_failed_event is not None:
-                    failure_events.append(interaction_failed_event)
-                failure_payload = exception_failure_payload(
-                    exc,
-                    diagnostic=failure_diagnostic,
-                    redactor=self._secret_redactor,
-                )
-                if task_failure_error is not None:
-                    failure_payload.update(
-                        task_update_error_payload(
-                            task_failure_error,
-                            redactor=self._secret_redactor,
-                        )
-                    )
-                async for event in self._terminal_event_publication.emit(
-                    event=Event(
-                        type=EventType.SESSION_FAILED,
-                        session_id=session.id,
-                        agent_name=registered_agent.spec.name,
-                        environment_name=_environment_name(registered_environment),
-                        payload=failure_payload,
+                    ledger=ledger,
+                    task=SetupTask(
+                        task_id=request.task_id,
+                        worker_id=request.task_worker_id,
+                        lease_expires_at=request.task_lease_expires_at,
+                        handoff_id=None,
+                        started=pre_run_task_started,
                     ),
-                    phase=RuntimeHookPhase.AFTER_SESSION_FAILED,
-                    session=session,
-                    registered_agent=registered_agent,
-                    registered_environment=registered_environment,
-                    execution_profile=execution_profile,
-                    invocation_context=invocation_context,
-                ):
-                    failure_events.append(event)
-                    async for queued_event in self._session_control.drain_out_of_band_events(
-                        session.id
-                    ):
-                        failure_events.append(queued_event)
+                    active_run=active_factory_run,
+                )
                 # Failure settlement is complete before these buffered events
                 # become visible. Closing at a terminal event must still retire
                 # the setup owner after the finally block releases its fence.
@@ -2410,6 +2358,10 @@ class SessionEngine(BeforeStopPolicies):
                 raise
             finally:
                 finalizer_failure = sys.exception()
+                if ledger.settlement_finishes_remainder(finalizer_failure):
+                    # A setup failure that committed keeps its environment, fence and
+                    # interaction until settlement has published the rest of it.
+                    release_before_run = False
                 if finalizer_failure is not None and (
                     isinstance(finalizer_failure, asyncio.CancelledError)
                     or workspace_observation_pending_cancellation_requests(finalizer_failure)
@@ -2498,6 +2450,16 @@ class SessionEngine(BeforeStopPolicies):
                         self.session_store,
                         setup_group_observation,
                         redactor=self._secret_redactor,
+                    )
+                elif (
+                    setup_returned
+                    and not pre_run_task_started
+                    and request.task_id is not None
+                    and active_factory_run is not None
+                    and active_factory_run.task_started
+                ):
+                    await self._setup_failures.acknowledge_return(
+                        request.task_id, invocation_context
                     )
 
             if messages is None:
@@ -3910,9 +3872,11 @@ class SessionEngine(BeforeStopPolicies):
                     "Tool discovery requires atomic session operation initialization."
                 )
             if tool_capability_ceiling_narrowed:
-                raise ValueError(
-                    "A tool-discovery session cannot change its durable capability ceiling; "
-                    "start a new session or fork with the narrower ceiling."
+                raise never_starts(
+                    ValueError(
+                        "A tool-discovery session cannot change its durable capability ceiling; "
+                        "start a new session or fork with the narrower ceiling."
+                    )
                 )
             await _require_tool_discovery_view(
                 self.session_store,
@@ -4064,6 +4028,8 @@ class SessionEngine(BeforeStopPolicies):
                 participant_context=participant_context,
             )
             if replayed_profile_decision is not None:
+                if queue_task_id is not None:
+                    raise never_starts(RuntimeError("Its adoption already ran."))
                 yield replayed_profile_decision
                 return
         if preparation.stale_deadline_fence is not None:
@@ -4261,7 +4227,7 @@ class SessionEngine(BeforeStopPolicies):
                 raise RuntimeError(
                     f"Session has an active durable operation: {active_operation_id}"
                 )
-            _prompt_transition._reject_prepared_prompt_transition_intent(updated_checkpoint)
+            _prompt_transition._give_up_prepared_prompt_transition_intents(updated_checkpoint)
             if (
                 pending_approval_reader.pending_approval_from_checkpoint(
                     updated_checkpoint,
@@ -4306,9 +4272,7 @@ class SessionEngine(BeforeStopPolicies):
                 checkpoint_pending_round = None
             if checkpoint_pending_round is not None:
                 if target_changed:
-                    raise RuntimeError(
-                        "A session model target cannot change while tool-round recovery is pending."
-                    )
+                    preparation.refuse_target_change("tool-round recovery")
                 raise RuntimeError(
                     "Completed session has an inconsistent pending tool round. "
                     "Inspect or recover the session state before resuming it."
@@ -4423,6 +4387,10 @@ class SessionEngine(BeforeStopPolicies):
         checkpoint = await reconcile_prompts(checkpoint, persist=False)
         validate_resumable_checkpoint(loaded_session, checkpoint)
         _session_checkpoint_admission._require_released_predecessor(loaded_session, checkpoint)
+        if required_foreground_continuation is None:
+            await _session_checkpoint_admission._refuse_message_behind_unknown_effect(
+                self.session_store, loaded_session, checkpoint, registered_agent
+            )
         # An in-flight provider dispatch has an ambiguous external outcome and
         # must reject resume without mutating the session. Check that boundary
         # before terminal-evidence reconciliation, which may perform a fenced
@@ -4462,9 +4430,7 @@ class SessionEngine(BeforeStopPolicies):
                 )
             )
         if target_changed and pending_model_completion:
-            raise RuntimeError(
-                "A session model target cannot change while model-completion recovery is pending."
-            )
+            preparation.refuse_target_change("model-completion recovery")
         (
             requires_completion_decision,
             admission_failure,
@@ -4532,19 +4498,15 @@ class SessionEngine(BeforeStopPolicies):
             or pending_model_completion
             or required_foreground_continuation is not None
         )
-        if continuing_recovery_boundary and tool_capability_ceiling_narrowed:
-            raise RuntimeError(
-                "A tool capability ceiling cannot be narrowed while model or tool recovery "
-                "is pending."
+        if continuing_recovery_boundary and request._start_event_id is not None:
+            # A continued interaction writes no start event, so nothing could show later
+            # that this resume was the one admitted.
+            raise _fork_refused(
+                ForkRefusalReason.RESUME_CONTINUES_PENDING_WORK,
+                "A resume with an idempotency key cannot continue pending model or tool work.",
             )
-        if continuing_recovery_boundary and request.profile_adoption is not None:
-            raise RuntimeError(
-                "An execution profile cannot be adopted while model or tool recovery is pending."
-            )
-        if continuing_recovery_boundary and request.tool_grants:
-            raise RuntimeError(
-                "Targeted tool grants cannot be issued while model or tool recovery is pending."
-            )
+        if continuing_recovery_boundary:
+            preparation.refuse_changes_during_recovery(tool_capability_ceiling_narrowed)
         prepared_targeted_tool_grants = self._session_preparation._prepare_targeted_tool_grants(
             request.tool_grants,
             registered_agent=registered_agent,
@@ -4931,10 +4893,7 @@ class SessionEngine(BeforeStopPolicies):
             loaded_session.id
         )
         if target_changed and (pending_round is not None or existing_deferred_input is not None):
-            raise RuntimeError(
-                "A session model target cannot change while tool-round recovery or deferred "
-                "interaction input is pending."
-            )
+            preparation.refuse_target_change("tool-round recovery or deferred interaction input")
         source_transcript_digest: str | None = None
         source_transcript_cursor: int | None = None
         provider_state_parts_dropped = 0
@@ -5050,7 +5009,7 @@ class SessionEngine(BeforeStopPolicies):
                 interaction_id=interaction_id,
                 targeted_tool_grants=prepared_targeted_tool_grants,
                 event_id=(
-                    None
+                    request._start_event_id
                     if continuation_handoff is None
                     else continuation_handoff.interaction_started_event_id
                 ),
@@ -5205,6 +5164,9 @@ class SessionEngine(BeforeStopPolicies):
             newer = _session_checkpoint_admission._newer_resume_profile(loaded_session, checkpoint)
             if newer is not None:
                 raise SessionRunFenced("A newer run claimed the session during resume.")
+            # Admission compares and patches what the store holds. An intent whose child
+            # appeared since the reconciliation above is completed only in this copy.
+            stored_checkpoint = checkpoint
             checkpoint = await reconcile_prompts(checkpoint, persist=False)
             predecessor = active_invocation_execution_profile_from_checkpoint(checkpoint)
             require_foreground_checkpoint(loaded_session, checkpoint)
@@ -5309,7 +5271,7 @@ class SessionEngine(BeforeStopPolicies):
                 expected_session_instance_id=loaded_session.instance_id,
                 expected_statuses=preparation.admission_statuses(),
                 expected_run_epoch=loaded_session.run_epoch,
-                expected_checkpoint_sha256=invocation_checkpoint_state_sha256(checkpoint),
+                expected_checkpoint_sha256=invocation_checkpoint_state_sha256(stored_checkpoint),
                 target_active_profile=target_active_profile,
                 configuration=invocation_configuration(
                     request,
@@ -5319,7 +5281,9 @@ class SessionEngine(BeforeStopPolicies):
                     retry_policy=self._effective_retry_policy(request.retry_policy),
                 ),
                 checkpoint_patch=InvocationCheckpointPatch(
-                    mutation=runtime_publication_checkpoint_mutation(checkpoint, claimed_checkpoint)
+                    mutation=runtime_publication_checkpoint_mutation(
+                        stored_checkpoint, claimed_checkpoint
+                    )
                 ),
                 tool_capability_ceiling=effective_tool_capability_ceiling,
                 interaction_started_event=interaction_started_event,
@@ -5410,6 +5374,8 @@ class SessionEngine(BeforeStopPolicies):
             return open_round is not None
 
         async def publish_recovery_input() -> None:
+            if await self._session_control.interrupt_requested(session.id):
+                await self._setup_failures.close_round_of_stop(session, invocation_context)
             if not await recovery_input_stays_private():
                 await self.session_store.materialize_deferred_interaction_input(session.id)
 
@@ -5673,91 +5639,61 @@ class SessionEngine(BeforeStopPolicies):
                     parent_session_id=session.id,
                 ):
                     raise
-                ledger.failure_owned_by_body = True
+                task_started = (
+                    task_id is not None
+                    and invocation_context.work_attempt is None
+                    and not start_task_on_enter
+                )
+                publishing_task = asyncio.current_task()
+                assert publishing_task is not None
+                active_setup_run = self._session_control.register_active_task(
+                    session.id,
+                    publishing_task,
+                    task_id=task_id,
+                    task_started=task_started,
+                    task_finished=False,
+                    run_identity=(
+                        invocation_context.binding.session_instance_id,
+                        invocation_context.binding.run_epoch,
+                    ),
+                )
+
+                def end_active_setup_run() -> None:
+                    self._session_control.unregister_active_task(session.id, publishing_task)
+
                 try:
-                    keep_recovery_interaction_open = False
-                    if continuing_recovery_boundary:
-                        materialization_is_safe = False
-                        try:
-                            keep_recovery_interaction_open = await recovery_input_stays_private()
-                            materialization_is_safe = not keep_recovery_interaction_open
-                        except Exception as inspection_error:
-                            keep_recovery_interaction_open = True
-                            exc.add_note(
-                                "Deferred resume input remained private because recovery-state "
-                                "inspection failed: "
-                                f"{type(inspection_error).__name__}: {inspection_error}"
-                            )
-                        if materialization_is_safe:
-                            try:
-                                await self.session_store.materialize_deferred_interaction_input(
-                                    session.id
-                                )
-                            except Exception as materialization_error:
-                                keep_recovery_interaction_open = True
-                                exc.add_note(
-                                    "Deferred resume input remained private because materialization "
-                                    "failed: "
-                                    f"{type(materialization_error).__name__}: "
-                                    f"{materialization_error}"
-                                )
-                    if keep_recovery_interaction_open:
-                        session = await self.session_store.update_status(
-                            session.id,
-                            SessionStatus.FAILED,
-                        )
-                        interaction_failed_event = None
-                    else:
-                        (
-                            session,
-                            interaction_failed_event,
-                            _,
-                        ) = await self._session_finalization.publish_sibling_interaction_transition(
-                            session=session,
-                            invocation_context=invocation_context,
-                            registered_agent=registered_agent,
-                            registered_environment=registered_environment,
-                            environment_name=_environment_name(registered_environment),
-                            to_status=SessionStatus.FAILED,
-                            execution_profile=invocation_profile,
-                        )
-                    if interaction_failed_event is not None:
-                        yield interaction_failed_event
-                    failure_event = await self._terminal_event_publication.bind_to_run_operation(
-                        Event(
-                            type=EventType.SESSION_FAILED,
-                            session_id=session.id,
-                            agent_name=registered_agent.spec.name,
-                            environment_name=_environment_name(registered_environment),
-                            payload=exception_failure_payload(
-                                exc,
-                                redactor=self._secret_redactor,
-                            ),
-                        ),
+                    failure_events = await self._setup_failures.publish(
+                        exc,
                         session=session,
+                        ledger=ledger,
+                        task=SetupTask(
+                            task_id=task_id,
+                            worker_id=request.task_worker_id,
+                            lease_expires_at=None,
+                            handoff_id=request.task_handoff_id,
+                            started=task_started,
+                        ),
+                        active_run=active_setup_run,
+                        input_stays_private=(
+                            recovery_input_stays_private if continuing_recovery_boundary else None
+                        ),
                     )
-                    persisted_failure = await self._event_writer.emit(failure_event)
-                    try:
-                        await self._terminal_event_publication.clear_run_operation(
-                            session_id=session.id,
-                            operation_id=run_operation_id,
-                            terminal_evidence_durable=True,
-                        )
-                    except Exception as cleanup_failure:
-                        logger.warning(
-                            "Terminal evidence is durable but session run operation cleanup "
-                            "remains pending: session_id=%s event_id=%s error_type=%s",
-                            session.id,
-                            persisted_failure.id,
-                            type(cleanup_failure).__name__,
-                        )
-                    yield persisted_failure
                 finally:
-                    await self._environment_lifecycle.release_run_fence_after_environment_cleanup(
-                        session_id=session.id,
-                        execution_profile=invocation_profile,
-                        invocation_context=invocation_context,
-                    )
+                    if ledger.settlement_finishes_remainder(sys.exception()):
+                        ledger.local_release.append(end_active_setup_run)
+                    else:
+                        try:
+                            await self._environment_lifecycle.release_run_fence_after_environment_cleanup(
+                                session_id=session.id,
+                                execution_profile=invocation_profile,
+                                invocation_context=invocation_context,
+                            )
+                        finally:
+                            end_active_setup_run()
+                if task_id is not None and active_setup_run.task_started and not task_started:
+                    await self._setup_failures.acknowledge_return(task_id, invocation_context)
+                for event in failure_events:
+                    yield event
                 return
             reconciled_pending_round = model_boundary.pending_tool_round or pending_round
             messages = (
@@ -5820,7 +5756,10 @@ class SessionEngine(BeforeStopPolicies):
                 messages_already_persisted=not continuing_recovery_boundary,
                 messages_deferred=continuing_recovery_boundary,
                 new_terminal_invocation=(
-                    loaded_session.status in {SessionStatus.COMPLETED, SessionStatus.FAILED}
+                    (
+                        loaded_session.status in {SessionStatus.COMPLETED, SessionStatus.FAILED}
+                        or settled_stop_followed_closed_turn(checkpoint)
+                    )
                     and not continuing_recovery_boundary
                 ),
                 deliver_queued_input_before_first_step=not continuing_recovery_boundary,
@@ -5912,6 +5851,8 @@ class SessionEngine(BeforeStopPolicies):
         stream = self._continue_admitted_run(request)
         stream = await self._resource_session_stream.restore(stream, request.session.id)
         stream = admitted_continuation_deadline_outcome(stream, self.session_store, request.session)
+        # Here, not in the callers: each hands these events to a consumer that may stop the run.
+        stream = self._session_control.stream_with_out_of_band_events(request.session.id, stream)
         async with _close_delegated_event_stream(stream) as owned_stream:
             async for item in owned_stream:
                 yield item
@@ -6237,7 +6178,7 @@ class SessionEngine(BeforeStopPolicies):
             if failure is None and observation is not None:
                 store = self.task_store
                 assert store is not None
-                # This acknowledgement owns its bounded observation and retry
+                # This acknowledgement owns its store call and retry
                 # handle. Do not put admission of that owner behind the general
                 # cleanup supervisor, which may itself have exhausted capacity.
                 await observe_owner_return(
@@ -6312,10 +6253,12 @@ class SessionEngine(BeforeStopPolicies):
         stream at ``INTERACTION_COMPLETED`` keeps the session ``COMPLETED``; it
         is not an unfinished interaction.
 
-        A run closed while a new pending tool round is open can be settled as
-        ``INTERRUPTED`` with ``INTERACTION_PAUSED`` (pending action
+        A run closed without a stop while a new pending tool round is open can
+        be settled as ``INTERRUPTED`` with ``INTERACTION_PAUSED`` (pending action
         ``tool_recovery``) rather than a terminal interaction event, so the
-        round stays recoverable. A failure after the interaction already has a
+        round stays recoverable. A stop closes the round instead, whoever opened
+        it and whether or not the stream is still read; only a call whose outside
+        effect is unknown keeps it open. A failure after the interaction already has a
         terminal event changes only the session status and leaves that
         interaction's outcome as it is.
 
@@ -6708,6 +6651,7 @@ class SessionEngine(BeforeStopPolicies):
         turn_usage_tracker = self._run_limit_controller.usage_tracker(outcome_state.session.id)
         baseline_events: list[Event] = []
         request_budget_notify_events: list[Event] = []
+        # Whether a plain cancellation also closes the open round. A stop always does.
         close_new_pending_round_on_interrupt = False
         initial_provider_dispatch_started = False
 
@@ -6802,6 +6746,16 @@ class SessionEngine(BeforeStopPolicies):
                 ) or outcome_state.task_finished
             return terminal_event
 
+        async def close_open_tool_round() -> list[Event]:
+            closing = self._interruption_cleanup.close_durable_pending_tool_round_after_interrupt(
+                session=outcome_state.session,
+                registered_agent=registered_agent,
+                registered_environment=registered_environment,
+                execution_profile=execution_profile,
+                invocation_context=invocation_context,
+            )
+            return [event async for event in closing]
+
         async def abandon_cancelled_run(
             cancellation: BaseException,
             *,
@@ -6813,21 +6767,16 @@ class SessionEngine(BeforeStopPolicies):
             deadline_expired = expired_execution_deadline() is not None
 
             async def close_cancelled_tool_round() -> None:
-                if not close_new_pending_round_on_interrupt:
-                    return
-                async for (
-                    _
-                ) in self._interruption_cleanup.close_durable_pending_tool_round_after_interrupt(
-                    session=outcome_state.session,
-                    registered_agent=registered_agent,
-                    registered_environment=registered_environment,
-                    execution_profile=execution_profile,
-                    invocation_context=invocation_context,
-                ):
-                    pass
+                nonlocal terminal_event
+                if not deadline_expired:
+                    terminal_event = await publish_approval_pause_of_cut_off_run()
+                if terminal_event is None and close_new_pending_round_on_interrupt:
+                    await close_open_tool_round()
 
             async def finalize_cancelled_session() -> None:
                 nonlocal terminal_event
+                if terminal_event is not None:
+                    return
                 await materialize_deferred_messages_after_failure()
                 terminal_event = await finalize_abandoned_run(
                     deadline_expired,
@@ -6851,19 +6800,16 @@ class SessionEngine(BeforeStopPolicies):
                 _mark_session_invocation_terminal_event(terminal_event)
             return failures
 
-        async def close_round_of_stopped_pause() -> list[Event]:
+        async def close_round_of_stopped_run() -> list[Event]:
+            """Close the open tool round of a run that a stop ends, as every stop must.
+
+            It does not matter whether this run opened the round or recovered it.
+            An approval the round was waiting for is retired with it. A round with
+            a call whose outside effect is unknown stays open.
+            """
             await materialize_deferred_messages_after_failure()
-            if not close_new_pending_round_on_interrupt:
-                return []
             await self._tool_round_executor.clear_interrupted_approval(outcome_state.session.id)
-            closing = self._interruption_cleanup.close_durable_pending_tool_round_after_interrupt(
-                session=outcome_state.session,
-                registered_agent=registered_agent,
-                registered_environment=registered_environment,
-                execution_profile=execution_profile,
-                invocation_context=invocation_context,
-            )
-            return [event async for event in closing]
+            return await close_open_tool_round()
 
         async def settle_stop_that_ended_pause(ended: BaseException, settled: list[Event]) -> None:
             """Publish a stop that ended a pause's write, as an ordinary await would.
@@ -6891,7 +6837,7 @@ class SessionEngine(BeforeStopPolicies):
                     stop_events.append(event)
 
             async def finish_stop() -> None:
-                await close_round_of_stopped_pause()
+                await close_round_of_stopped_run()
                 await publish_stop()
 
             stopped, promoted = await self._interruption_cleanup.stop_that_ended_pause(
@@ -6909,9 +6855,26 @@ class SessionEngine(BeforeStopPolicies):
                 )
                 raise ended
             clear_current_task_cancellation()
-            settled.extend(await close_round_of_stopped_pause())
+            settled.extend(await close_round_of_stopped_run())
             await publish_stop()
             settled.extend(stop_events)
+
+        def pause_for_approval(required: ToolApprovalRequired) -> AsyncGenerator[Event, None]:
+            nonlocal decided_outcome
+            decided_outcome = self._session_outcomes.pause_for_tool_approval(
+                outcome_context(),
+                exc=required,
+                materialize_deferred_messages_after_failure=materialize_deferred_messages_after_failure,
+            )
+            return decided_outcome
+
+        async def publish_approval_pause_of_cut_off_run() -> Event | None:
+            return await self._interruption_cleanup.publish_approval_pause_of_cut_off_run(
+                session=outcome_state.session,
+                pause=pause_for_approval,
+                settle_stop=settle_stop_that_ended_pause,
+                on_published=decided_outcome_published,
+            )
 
         async def publish_pause(pause: AsyncGenerator[Event, None]) -> AsyncGenerator[Event, None]:
             """Publish a pause, or the stop that cancelled its write or beat it to the store."""
@@ -7550,6 +7513,8 @@ class SessionEngine(BeforeStopPolicies):
                 finally:
                     del pending_snapshot
                 recovery_tail_message_count = len(messages) - pending_result_position
+                # A stop accepted before the round is recovered closes it instead.
+                await self._session_control.raise_if_interrupted(outcome_state.session.id)
             if (
                 has_run_limit_accounting_authority(limits, budget_limits)
                 and run_limit_accounting is None
@@ -7874,6 +7839,13 @@ class SessionEngine(BeforeStopPolicies):
                 task_worker_id=task_worker_id,
             )
             tool_round_runner.projection_cursor = model_projection_cursor
+            tool_round_policies = ToolRoundPolicyRun(
+                self.session_store,
+                self._event_writer,
+                self._secret_redactor,
+                invocation_context,
+                request_metadata,
+            )
 
             def model_completion_recovery_context(
                 billing_identity: BillingIdentity | None,
@@ -9134,6 +9106,59 @@ class SessionEngine(BeforeStopPolicies):
 
                 if tool_round_identity is None:
                     raise RuntimeError("Ordinary tool calls require a tool-round identity.")
+                if tool_round_policies.policies:
+                    async for event in tool_round_policies.before_tool_round(
+                        outcome_state.session,
+                        tool_calls,
+                        messages,
+                        end=len(messages) - (messages[-1] is assistant_message),
+                        step=step,
+                        max_steps=max_steps,
+                        identity=tool_round_identity,
+                        environment_name=environment_name,
+                    ):
+                        yield event
+                    policy_closure = tool_round_policies.closure
+                    if policy_closure is not None:
+                        # None of the round's calls ran: close them as a limit does.
+                        closing = self._session_finalization.close_tool_round_at_finish_cutoff(
+                            ToolRoundFinishCutoffRequest(
+                                decision=policy_closure,
+                                session=outcome_state.session,
+                                registered_agent=registered_agent,
+                                registered_environment=registered_environment,
+                                messages=messages,
+                                tool_calls=tool_calls,
+                                completed_tool_outcomes=[],
+                                tool_round_identity=tool_round_identity,
+                                execution_profile=execution_profile,
+                                projection_cursor=model_projection_cursor,
+                            )
+                        )
+                        async with contextlib.aclosing(closing) as closing_events:
+                            async for event in closing_events:
+                                yield event
+                        close_new_pending_round_on_interrupt = False
+                        if tool_round_policies.failure is not None:
+                            raise tool_round_policies.failure
+                        if policy_closure.answers:
+                            await self._session_finalization.stop_at_requested_tool_round_boundary(
+                                outcome_state.session
+                            )
+                            continue
+                        decided_outcome = self._session_outcomes.publish_stop_interruption(
+                            outcome_context(),
+                            BeforeStopDecision.interrupt(
+                                policy_closure.reason, metadata=policy_closure.metadata
+                            ),
+                        )
+                        try:
+                            async for event in decided_outcome:
+                                yield event
+                            decided_outcome_published()
+                        finally:
+                            await close_undecided_outcome(decided_outcome)
+                        return
                 # The round may yield interruption evidence after cancellation.
                 # Observe its close before session cleanup releases the run fence;
                 # otherwise async-generator finalization can orphan its failure.
@@ -9283,16 +9308,30 @@ class SessionEngine(BeforeStopPolicies):
                 async for event in completion_stream:
                     yield event
         except ToolApprovalRequired as exc:
-            decided_outcome = self._session_outcomes.pause_for_tool_approval(
-                outcome_context(),
-                exc=exc,
-                materialize_deferred_messages_after_failure=materialize_deferred_messages_after_failure,
-            )
-            # An approval pause has always been settled by its own publication,
-            # even when the run ends before its transition commits. Only a stop that
-            # lands first withdraws this.
+            approval_pause = pause_for_approval(exc)
+            # An approval pause is settled by its own publication, even when the run
+            # ends before its transition commits: settlement then publishes it again.
+            # Only a stop that lands first withdraws this.
             retain_decided_outcome()
-            async with contextlib.aclosing(publish_pause(decided_outcome)) as pause_events:
+            assert run_ledger is not None
+
+            async def finish_approval_pause() -> bool:
+                if await drain_event_stream(approval_pause):
+                    return True
+                live = await self.session_store.load(outcome_state.session.id)
+                if (
+                    expired_execution_deadline() is None
+                    or live is None
+                    or live.status is not SessionStatus.RUNNING
+                ):
+                    # Also when a stop came before the deadline, or the deadline's own
+                    # settlement has ended the session already.
+                    return await publish_approval_pause_of_cut_off_run() is not None
+                await materialize_deferred_messages_after_failure()
+                return await finalize_abandoned_run(True) is not None
+
+            run_ledger.decided(finish_approval_pause)
+            async with contextlib.aclosing(publish_pause(approval_pause)) as pause_events:
                 async for event in pause_events:
                     yield event
         except SessionWakeScheduled as exc:
@@ -9328,6 +9367,18 @@ class SessionEngine(BeforeStopPolicies):
                 if isinstance(unresolved, ToolEffectReconciliationCleanupFailure)
                 else unresolved
             )
+
+            async def prepare_unresolved_interruption() -> list[Event]:
+                if await self._session_control.interrupt_requested(outcome_state.session.id):
+                    # Recovery also refuses a call that never ran, for want of a record.
+                    # A stop closes that round, and keeps one whose effect is unknown.
+                    return await close_round_of_stopped_run()
+                return await (
+                    self._pending_tool_round_recovery.deliver_pending_tool_effect_uncertainty(
+                        outcome_state.session
+                    )
+                )
+
             (
                 events,
                 propagated,
@@ -9343,11 +9394,7 @@ class SessionEngine(BeforeStopPolicies):
                     if isinstance(unresolved, ForegroundSubagentRecoveryRequired)
                     else unresolved
                 ),
-                prepare_interruption=lambda: (
-                    self._pending_tool_round_recovery.deliver_pending_tool_effect_uncertainty(
-                        outcome_state.session
-                    )
-                ),
+                prepare_interruption=prepare_unresolved_interruption,
                 session=outcome_state.session,
                 registered_agent=registered_agent,
                 registered_environment=registered_environment,
@@ -9375,20 +9422,7 @@ class SessionEngine(BeforeStopPolicies):
                     await self._session_finalization.promote_rejected_completion_stop(
                         outcome_state.session
                     )
-                await materialize_deferred_messages_after_failure()
-                prepared_events: list[Event] = []
-                if close_new_pending_round_on_interrupt:
-                    async for event in (
-                        self._interruption_cleanup.close_durable_pending_tool_round_after_interrupt(
-                            session=outcome_state.session,
-                            registered_agent=registered_agent,
-                            registered_environment=registered_environment,
-                            execution_profile=execution_profile,
-                            invocation_context=invocation_context,
-                        )
-                    ):
-                        prepared_events.append(event)
-                return prepared_events
+                return await close_round_of_stopped_run()
 
             # A detached observer may redeliver its interrupt while terminal
             # publication is awaiting storage. Finish that owned publication
@@ -9543,17 +9577,7 @@ class SessionEngine(BeforeStopPolicies):
                 if interruption_requested:
                     clear_current_task_cancellation()
                     try:
-                        await materialize_deferred_messages_after_failure()
-                        interruption_events = []
-                        if close_new_pending_round_on_interrupt:
-                            async for event in self._interruption_cleanup.close_durable_pending_tool_round_after_interrupt(
-                                session=outcome_state.session,
-                                registered_agent=registered_agent,
-                                registered_environment=registered_environment,
-                                execution_profile=execution_profile,
-                                invocation_context=invocation_context,
-                            ):
-                                interruption_events.append(event)
+                        interruption_events = await close_round_of_stopped_run()
                         async for event in self._session_finalization.handle_session_interrupted(
                             session=outcome_state.session,
                             registered_agent=registered_agent,
@@ -9615,16 +9639,7 @@ class SessionEngine(BeforeStopPolicies):
                 interruption_events = []
 
                 async def finish_requested_interruption() -> None:
-                    await materialize_deferred_messages_after_failure()
-                    if close_new_pending_round_on_interrupt:
-                        async for event in self._interruption_cleanup.close_durable_pending_tool_round_after_interrupt(
-                            session=outcome_state.session,
-                            registered_agent=registered_agent,
-                            registered_environment=registered_environment,
-                            execution_profile=execution_profile,
-                            invocation_context=invocation_context,
-                        ):
-                            interruption_events.append(event)
+                    interruption_events.extend(await close_round_of_stopped_run())
                     async for event in self._session_finalization.handle_session_interrupted(
                         session=outcome_state.session,
                         registered_agent=registered_agent,
@@ -9695,17 +9710,18 @@ class SessionEngine(BeforeStopPolicies):
                 # Closing after an authoritative transition was exposed must
                 # not rewrite the completed/paused interaction decision.
                 raise
-            await materialize_deferred_messages_after_failure()
             if await self._session_control.interrupt_requested(outcome_state.session.id):
                 # A consumer may close while receiving interrupted tool outcomes.
                 # Preserve the accepted interruption identity, so its requester
                 # observes the same terminal receipt instead of timing out on an
                 # unrelated abandonment receipt. Cleanup cannot yield here.
+                # The stop closes the tool round as it does for a consumer that reads on.
                 (
                     _,
                     propagated_failure,
                 ) = await self._interruption_cleanup.handle_session_interrupted_preserving_failure(
                     authoritative_failure=abandonment,
+                    prepare_interruption=close_round_of_stopped_run,
                     session=outcome_state.session,
                     registered_agent=registered_agent,
                     registered_environment=registered_environment,
@@ -9719,9 +9735,12 @@ class SessionEngine(BeforeStopPolicies):
                 if propagated_failure is not abandonment:
                     raise propagated_failure from None
                 raise
+            await materialize_deferred_messages_after_failure()
 
             async def finalize_closed_session() -> None:
-                await finalize_abandoned_run(expired_execution_deadline() is not None)
+                deadline_expired = expired_execution_deadline() is not None
+                if deadline_expired or await publish_approval_pause_of_cut_off_run() is None:
+                    await finalize_abandoned_run(deadline_expired)
 
             try:
                 await self._recovery_ownership.run_cleanup_steps(
@@ -9814,20 +9833,10 @@ class SessionEngine(BeforeStopPolicies):
                 raise
 
             async def prepare_group_interruption() -> list[Event]:
+                if await self._session_control.interrupt_requested(outcome_state.session.id):
+                    return await close_round_of_stopped_run()
                 await materialize_deferred_messages_after_failure()
-                prepared_events: list[Event] = []
-                if close_new_pending_round_on_interrupt:
-                    async for event in (
-                        self._interruption_cleanup.close_durable_pending_tool_round_after_interrupt(
-                            session=outcome_state.session,
-                            registered_agent=registered_agent,
-                            registered_environment=registered_environment,
-                            execution_profile=execution_profile,
-                            invocation_context=invocation_context,
-                        )
-                    ):
-                        prepared_events.append(event)
-                return prepared_events
+                return await close_open_tool_round() if close_new_pending_round_on_interrupt else []
 
             (
                 _interruption_events,

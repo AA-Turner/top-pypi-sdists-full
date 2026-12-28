@@ -8,7 +8,7 @@ use crate::core::features::permissions::GrantKey;
 use crate::core::features::programmatic_tool_calling::ProgrammaticName;
 use crate::core::features::programmatic_tool_calling::execution::serialized_len;
 use crate::core::features::programmatic_tool_calling::model::{
-    PartialEvaluation, ToolFunction, ToolKind, ToolState,
+    OperationUnknown, PartialEvaluation, ToolFunction, ToolKind, ToolState, ToolStateItem,
 };
 use crate::core::features::programmatic_tool_calling::time_budget::{
     ProgramClock, is_shortened_sleep, shortened_sleep_result, sleep_seconds,
@@ -23,7 +23,8 @@ use crate::core::tools::external::{
 };
 use crate::core::tools::result::model_visible_content_block;
 use crate::core::wire::content::ContentBlock;
-use crate::core::wire::tool::{StructuredContent, ToolResult};
+use crate::core::wire::message::UnknownFields;
+use crate::core::wire::tool::{ProtocolError, StructuredContent, ToolResult};
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct PendingProgramOperation {
@@ -53,6 +54,8 @@ pub(crate) struct ProgramExecution {
     pending_operations: Vec<PendingProgramOperation>,
     round: u32,
     clock: ProgramClock,
+    /// Fields a newer build wrote on the program's checkpoint object.
+    pub(crate) unknown: UnknownFields,
 }
 
 #[derive(Debug)]
@@ -114,10 +117,27 @@ pub(crate) enum ProgramOperationRecord {
     },
 }
 
+/// A program operation record with the fields a newer build wrote on its
+/// checkpoint object. The fields sit beside the record.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct ProgramOperation {
+    pub(crate) record: ProgramOperationRecord,
+    pub(crate) unknown: OperationUnknown,
+}
+
+impl From<ProgramOperationRecord> for ProgramOperation {
+    fn from(record: ProgramOperationRecord) -> Self {
+        Self {
+            record,
+            unknown: OperationUnknown::default(),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct ProgramCapture {
     source: String,
-    operations: Vec<ProgramOperationRecord>,
+    operations: Vec<ProgramOperation>,
     round: u32,
     clock: ProgramClock,
 }
@@ -131,7 +151,7 @@ impl ProgramCapture {
         &self.source
     }
 
-    pub(crate) fn operations(&self) -> &[ProgramOperationRecord] {
+    pub(crate) fn operations(&self) -> &[ProgramOperation] {
         &self.operations
     }
 
@@ -185,15 +205,49 @@ pub(super) fn resolve_tool_state(
     let operation = partial_evaluation
         .tool_state
         .iter_mut()
-        .find(|operation| matches!(operation, ToolState::Pending { id, .. } if id == operation_id))
+        .find(|operation| {
+            matches!(&operation.state, ToolState::Pending { id, .. } if id == operation_id)
+        })
         .ok_or_else(|| {
             CoreError::invariant(format!("pending operation {operation_id:?} was not found"))
         })?;
-    let ToolState::Pending { kind, id, function } = operation.clone() else {
+    let ToolState::Pending { kind, id, function } = operation.state.clone() else {
         unreachable!();
     };
-    *operation = settled_tool_state(kind, id, function, result);
+    operation.state = settled_tool_state(kind, id, function, result);
+    operation.unknown.forget_stage();
     Ok(())
+}
+
+/// The rejection a program sees for a call that failed with `result`, as
+/// [`resolve_tool_state`] records it. `None` when `result` is a success.
+pub(super) fn settled_rejection(result: ToolResult) -> Option<Value> {
+    match result {
+        ToolResult::Failure {
+            structured_content,
+            error,
+            ..
+        } => Some(tool_rejection(error, structured_content)),
+        ToolResult::Success { .. } => None,
+    }
+}
+
+fn tool_rejection(error: ProtocolError, structured_content: StructuredContent) -> Value {
+    let mut rejection = serde_json::json!({
+        "name": error.code,
+        "message": error.message,
+        "details": error.details,
+    });
+    if let Some(value) = structured_content
+        .into_value()
+        .filter(|value| !value.is_null())
+    {
+        rejection
+            .as_object_mut()
+            .expect("tool rejection is an object")
+            .insert("structuredContent".to_string(), value);
+    }
+    rejection
 }
 
 fn settled_tool_state(
@@ -208,29 +262,13 @@ fn settled_tool_state(
             structured_content,
             meta: _,
             error,
-        } => {
-            let mut rejection = serde_json::json!({
-                "name": error.code,
-                "message": error.message,
-                "details": error.details,
-            });
-            if let Some(value) = structured_content
-                .into_value()
-                .filter(|value| !value.is_null())
-            {
-                rejection
-                    .as_object_mut()
-                    .expect("tool rejection is an object")
-                    .insert("structuredContent".to_string(), value);
-            }
-            ToolState::Rejected {
-                kind,
-                id,
-                function,
-                error: rejection,
-                content: retained_program_content(content),
-            }
-        }
+        } => ToolState::Rejected {
+            kind,
+            id,
+            function,
+            error: tool_rejection(error, structured_content),
+            content: retained_program_content(content),
+        },
         ToolResult::Success {
             content,
             structured_content,
@@ -261,9 +299,16 @@ impl ProgramExecution {
             pending_operations,
             round,
             clock,
+            unknown: UnknownFields::new(),
         };
         execution.sync_clock(now_unix_ms);
         execution
+    }
+
+    /// Keeps the fields a newer build wrote on the program's checkpoint object.
+    pub(crate) fn with_unknown(mut self, unknown: UnknownFields) -> Self {
+        self.unknown = unknown;
+        self
     }
 
     /// Pauses the budget clock while an operation waits for an approval or a
@@ -298,7 +343,7 @@ impl ProgramExecution {
             self.partial_evaluation
                 .tool_state
                 .iter()
-                .find_map(|operation| match operation {
+                .find_map(|operation| match &operation.state {
                     ToolState::Pending { id, function, .. } if *id == call.call_id => {
                         function.arguments.get("seconds").and_then(Value::as_f64)
                     }
@@ -327,7 +372,7 @@ impl ProgramExecution {
         &self.partial_evaluation
     }
 
-    pub(super) fn tool_state(&self) -> &[ToolState] {
+    pub(super) fn tool_state(&self) -> &[ToolStateItem] {
         &self.partial_evaluation.tool_state
     }
 
@@ -411,7 +456,7 @@ impl ProgramExecution {
         let mut incoming = serialized_len(result);
         let mut held = 0;
         for operation in &self.partial_evaluation.tool_state {
-            match operation {
+            match &operation.state {
                 ToolState::Pending { kind, id, function }
                     if *id == call.call_id && !awaiting_post_hook =>
                 {
@@ -448,7 +493,10 @@ impl ProgramExecution {
     ) -> Result<Action, CoreError> {
         let operation = self.awaiting_pre_hook_operation_mut(hook_action_id)?;
         operation.requested_sleep_seconds = sleep_seconds(effective_call);
-        Ok(operation.external.send(sent_call, now_unix_ms, turn_id))
+        let call_id = operation.external.call.call_id.clone();
+        let action = operation.external.send(sent_call, now_unix_ms, turn_id);
+        self.forget_stage(&call_id);
+        Ok(action)
     }
 
     pub(super) fn await_approval_after_pre_hook(
@@ -460,12 +508,25 @@ impl ProgramExecution {
         turn_id: &str,
     ) -> Result<Action, CoreError> {
         let operation = self.awaiting_pre_hook_operation_mut(hook_action_id)?;
-        Ok(operation.external.await_approval(
+        let call_id = operation.external.call.call_id.clone();
+        let action = operation.external.await_approval(
             effective_call,
             grant_key,
             ApprovalName::Programmatic(programmatic_name),
             turn_id,
-        ))
+        );
+        self.forget_stage(&call_id);
+        Ok(action)
+    }
+
+    /// The operation `call_id` moved to its next stage, which keeps none of the fields a newer
+    /// build wrote on the stage that ended.
+    fn forget_stage(&mut self, call_id: &str) {
+        for item in &mut self.partial_evaluation.tool_state {
+            if matches!(&item.state, ToolState::Pending { id, .. } if id == call_id) {
+                item.unknown.forget_stage();
+            }
+        }
     }
 
     fn awaiting_pre_hook_operation_mut(
@@ -505,7 +566,9 @@ impl ProgramExecution {
             Err(result) => return Some(Err(*result)),
         };
         operation.requested_sleep_seconds = sleep_seconds(&operation.external.call);
+        let call_id = operation.external.call.call_id.clone();
         let action = operation.external.send(sent_call, now_unix_ms, turn_id);
+        self.forget_stage(&call_id);
         self.sync_clock(now_unix_ms);
         Some(Ok(action))
     }
@@ -529,9 +592,13 @@ impl ProgramExecution {
             .iter_mut()
             .find(|operation| operation.external.awaits_tool(action_id))
             .ok_or_else(|| CoreError::invariant("program tool operation was not found"))?;
-        Ok(operation
-            .external
-            .await_post_hook(hook_binding_ids, result, duration_ms, turn_id))
+        let call_id = operation.external.call.call_id.clone();
+        let action =
+            operation
+                .external
+                .await_post_hook(hook_binding_ids, result, duration_ms, turn_id);
+        self.forget_stage(&call_id);
+        Ok(action)
     }
 
     /// Settles the operation whose current stage waits for `action_id`, and
@@ -589,7 +656,8 @@ impl ProgramExecution {
         let mut pending_operations = self.pending_operations.iter();
         let mut operation_ids = HashSet::new();
         let mut operations = Vec::with_capacity(self.partial_evaluation.tool_state.len());
-        for operation in &self.partial_evaluation.tool_state {
+        for item in &self.partial_evaluation.tool_state {
+            let operation = &item.state;
             let record = match operation {
                 ToolState::Pending { kind, id, function } => {
                     validate_unique_operation_id(&mut operation_ids, id)?;
@@ -669,7 +737,10 @@ impl ProgramExecution {
                     }
                 }
             };
-            operations.push(record);
+            operations.push(ProgramOperation {
+                record,
+                unknown: item.unknown.clone(),
+            });
         }
         if pending_operations.next().is_some() {
             return Err(
@@ -686,34 +757,34 @@ impl ProgramExecution {
 
     pub(crate) fn restore(
         source: String,
-        operations: Vec<ProgramOperationRecord>,
+        operations: Vec<ProgramOperation>,
         round: u32,
         clock: ProgramClock,
     ) -> Result<Self, String> {
         let mut operation_ids = HashSet::new();
-        let mut tool_state = Vec::with_capacity(operations.len());
+        let mut tool_state: Vec<ToolStateItem> = Vec::with_capacity(operations.len());
         let mut pending_operations = Vec::new();
-        for operation in operations {
-            match operation {
+        for ProgramOperation { record, unknown } in operations {
+            let state = match record {
                 ProgramOperationRecord::InternalResolved { id, value } => {
                     validate_unique_operation_id(&mut operation_ids, &id)?;
-                    tool_state.push(ToolState::Resolved {
+                    ToolState::Resolved {
                         kind: ToolKind::Internal,
                         id,
                         function: internal_step_function(),
                         result: value,
                         content: Vec::new(),
-                    });
+                    }
                 }
                 ProgramOperationRecord::InternalRejected { id, error } => {
                     validate_unique_operation_id(&mut operation_ids, &id)?;
-                    tool_state.push(ToolState::Rejected {
+                    ToolState::Rejected {
                         kind: ToolKind::Internal,
                         id,
                         function: internal_step_function(),
                         error,
                         content: Vec::new(),
-                    });
+                    }
                 }
                 ProgramOperationRecord::ExternalPending {
                     id,
@@ -723,12 +794,12 @@ impl ProgramExecution {
                     validate_unique_operation_id(&mut operation_ids, &id)?;
                     validate_external_function_record(&function)?;
                     validate_pending_program_operation(&id, &function, &pending)?;
-                    tool_state.push(ToolState::Pending {
+                    pending_operations.push(*pending);
+                    ToolState::Pending {
                         kind: ToolKind::External,
                         id,
                         function: function.into(),
-                    });
-                    pending_operations.push(*pending);
+                    }
                 }
                 ProgramOperationRecord::ExternalResolved {
                     id,
@@ -738,13 +809,13 @@ impl ProgramExecution {
                 } => {
                     validate_unique_operation_id(&mut operation_ids, &id)?;
                     validate_external_function_record(&function)?;
-                    tool_state.push(ToolState::Resolved {
+                    ToolState::Resolved {
                         kind: ToolKind::External,
                         id,
                         function: function.into(),
                         result: value,
                         content,
-                    });
+                    }
                 }
                 ProgramOperationRecord::ExternalRejected {
                     id,
@@ -754,15 +825,16 @@ impl ProgramExecution {
                 } => {
                     validate_unique_operation_id(&mut operation_ids, &id)?;
                     validate_external_function_record(&function)?;
-                    tool_state.push(ToolState::Rejected {
+                    ToolState::Rejected {
                         kind: ToolKind::External,
                         id,
                         function: function.into(),
                         error,
                         content,
-                    });
+                    }
                 }
-            }
+            };
+            tool_state.push(ToolStateItem { state, unknown });
         }
         if pending_operations.is_empty() {
             return Err(
@@ -788,6 +860,7 @@ impl ProgramExecution {
             pending_operations,
             round,
             clock,
+            unknown: UnknownFields::new(),
         })
     }
 }
@@ -980,8 +1053,8 @@ fn programmatic_tool_result_value(
         .collect();
     let text = content
         .iter()
-        .map(|block| match block {
-            ContentBlock::Text(content) => Some(content.text.as_str()),
+        .map(|block| match block.block() {
+            rmcp::model::ContentBlock::Text(content) => Some(content.text.as_str()),
             _ => None,
         })
         .collect::<Option<String>>()
@@ -995,7 +1068,7 @@ fn programmatic_tool_result_value(
 fn retained_program_content(content: Vec<ContentBlock>) -> Vec<ContentBlock> {
     content
         .into_iter()
-        .filter(|block| !matches!(block, ContentBlock::Text(_)))
+        .filter(|block| !matches!(block.block(), rmcp::model::ContentBlock::Text(_)))
         .collect()
 }
 
@@ -1084,11 +1157,14 @@ mod tests {
         let restore = |function, pending| {
             ProgramExecution::restore(
                 "async function main() {}".to_string(),
-                vec![ProgramOperationRecord::ExternalPending {
-                    id: operation_id.to_string(),
-                    function,
-                    pending: Box::new(pending),
-                }],
+                vec![
+                    ProgramOperationRecord::ExternalPending {
+                        id: operation_id.to_string(),
+                        function,
+                        pending: Box::new(pending),
+                    }
+                    .into(),
+                ],
                 0,
                 ProgramClock::default(),
             )
@@ -1119,10 +1195,13 @@ mod tests {
         assert!(
             ProgramExecution::restore(
                 "async function main() {}".to_string(),
-                vec![ProgramOperationRecord::InternalResolved {
-                    id: "step-1".to_string(),
-                    value: Value::Null,
-                }],
+                vec![
+                    ProgramOperationRecord::InternalResolved {
+                        id: "step-1".to_string(),
+                        value: Value::Null,
+                    }
+                    .into()
+                ],
                 0,
                 ProgramClock::default(),
             )
@@ -1132,11 +1211,14 @@ mod tests {
 
         let mut max_round = ProgramExecution::restore(
             "async function main() {}".to_string(),
-            vec![ProgramOperationRecord::ExternalPending {
-                id: operation_id.to_string(),
-                function: function.clone(),
-                pending: Box::new(PendingProgramOperation::pending(&call, call.clone(), 0)),
-            }],
+            vec![
+                ProgramOperationRecord::ExternalPending {
+                    id: operation_id.to_string(),
+                    function: function.clone(),
+                    pending: Box::new(PendingProgramOperation::pending(&call, call.clone(), 0)),
+                }
+                .into(),
+            ],
             u32::MAX,
             ProgramClock::default(),
         )
@@ -1172,17 +1254,20 @@ mod tests {
         let settle = |requested_sleep_seconds| {
             let mut execution = ProgramExecution::restore(
                 "async function main() {}".to_string(),
-                vec![ProgramOperationRecord::ExternalPending {
-                    id: operation_id.to_string(),
-                    function: ProgramFunctionRecord {
-                        name: "sleep".to_string(),
-                        arguments: json!({"seconds": 30}),
-                    },
-                    pending: Box::new(PendingProgramOperation {
-                        external: PendingExternalCall::pending(sent.clone(), None),
-                        requested_sleep_seconds,
-                    }),
-                }],
+                vec![
+                    ProgramOperationRecord::ExternalPending {
+                        id: operation_id.to_string(),
+                        function: ProgramFunctionRecord {
+                            name: "sleep".to_string(),
+                            arguments: json!({"seconds": 30}),
+                        },
+                        pending: Box::new(PendingProgramOperation {
+                            external: PendingExternalCall::pending(sent.clone(), None),
+                            requested_sleep_seconds,
+                        }),
+                    }
+                    .into(),
+                ],
                 0,
                 ProgramClock::started_at(0),
             )
@@ -1223,14 +1308,17 @@ mod tests {
         let restore = |pending| {
             ProgramExecution::restore(
                 "async function main() {}".to_string(),
-                vec![ProgramOperationRecord::ExternalPending {
-                    id: operation_id.to_string(),
-                    function: ProgramFunctionRecord {
-                        name: "read_file".to_string(),
-                        arguments: arguments.clone(),
-                    },
-                    pending: Box::new(pending),
-                }],
+                vec![
+                    ProgramOperationRecord::ExternalPending {
+                        id: operation_id.to_string(),
+                        function: ProgramFunctionRecord {
+                            name: "read_file".to_string(),
+                            arguments: arguments.clone(),
+                        },
+                        pending: Box::new(pending),
+                    }
+                    .into(),
+                ],
                 0,
                 ProgramClock::started_at(1_000),
             )

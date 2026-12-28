@@ -9,6 +9,8 @@ from typing import Literal
 
 from pydantic import TypeAdapter
 
+from ...app_server.session.procedures.session import ToolsRefreshResponse
+from ...app_server.session.transport import SessionBusyError
 from ...core import protocol as core_protocol
 from ...core._native import hook_tool_catalog
 from ..errors import (
@@ -123,7 +125,7 @@ installed."""
 
 @dataclass(frozen=True, slots=True)
 class CapabilityRelistResult:
-    """What listing sources again did (`SessionRuntime._relist_capability_sources`).
+    """What listing sources again did (`SessionRuntime.refresh_tools`).
 
     `outcome`: what the install of their listing did; "unchanged" also when every listing
     failed. `failures` says which listings failed, whatever the outcome.
@@ -146,6 +148,26 @@ class CapabilityListingFailures:
     source_ids: frozenset[str] = frozenset()
     connectors: bool = False
     connector_ids: frozenset[str] = frozenset()
+
+
+def tools_refresh_response(result: CapabilityRelistResult) -> ToolsRefreshResponse:
+    """The Session Protocol's `tools/refresh` answer for `result`, each id list sorted.
+
+    Raises `SessionBusyError` when other refreshes overtook the listing twice: nothing was
+    installed, and the same request can be sent again.
+    """
+
+    if result.outcome == "superseded":
+        raise SessionBusyError(
+            "Other changes of the Session's tools landed while the tools were listed; "
+            "nothing was installed"
+        )
+    return ToolsRefreshResponse(
+        outcome=result.outcome,
+        failed_mcps=sorted(result.failures.source_ids),
+        connector_catalog_failed=result.failures.connectors,
+        unavailable_connectors=sorted(result.failures.connector_ids),
+    )
 
 
 class CapabilitySourceNotFoundError(LookupError):
@@ -308,6 +330,7 @@ class CapabilityManager:
                     )
                 },
             },
+            allow_file_input_rewrite=configuration.sandbox_access in (None, "files", "full"),
         )
         route_tools = [*configuration.provided_tools, *prepared_mcp.tools]
 
@@ -401,6 +424,7 @@ class CapabilityManager:
                     running_annotations=dict(tool.running_annotations),
                     annotations=tool.annotations,
                     required_session_input_ids=list(tool.required_session_input_ids),
+                    file_input=tool.file_input,
                 )
                 for tool in route_tools
             },
@@ -617,6 +641,11 @@ class CapabilityManager:
                 if isinstance(snapshot, McpSourceSnapshot | FailedMcpSourceSnapshot)
             ],
             self._mcp_host,
+            file_inputs_by_binding_id={
+                route.binding.id: route.file_input
+                for route in materialization.routes.values()
+                if isinstance(route, ProvidedToolExecutionRoute) and route.file_input is not None
+            },
         )
         bindings = self._capability_binder.build_live_bindings(
             materialization,

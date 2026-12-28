@@ -1,8 +1,8 @@
 Metadata-Version: 2.4
 Name: taskuary
-Version: 0.5.1.11
+Version: 0.5.1.22
 Summary: Taskuary is a local-first AI work partner that groups email, chats and tickets into tasks. Delegate work to agents and review their drafts on your computer.
-License: MIT
+License-Expression: AGPL-3.0-only
 Project-URL: Homepage, https://taskuary.com/
 Project-URL: Documentation, https://taskuary.com/docs/
 Project-URL: Demo, https://taskuary.com/demo/
@@ -13,7 +13,6 @@ Project-URL: Changelog, https://github.com/ldbumble/taskuary/releases
 Keywords: ai,agents,automation,claude,coding-agent,email-triage,workflow-automation,local-first,task-management
 Classifier: Development Status :: 4 - Beta
 Classifier: Intended Audience :: Developers
-Classifier: License :: OSI Approved :: MIT License
 Classifier: Operating System :: OS Independent
 Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
@@ -23,6 +22,8 @@ Classifier: Topic :: Software Development :: Build Tools
 Requires-Python: >=3.10
 Description-Content-Type: text/markdown
 License-File: LICENSE
+License-File: LICENSE-MIT
+License-File: NOTICE
 Requires-Dist: fastapi<0.142,>=0.115
 Requires-Dist: starlette>=0.49.1
 Requires-Dist: uvicorn>=0.23
@@ -88,9 +89,9 @@ Dynamic: license-file
 # Taskuary
 
 [![CI](https://github.com/ldbumble/taskuary/actions/workflows/ci.yml/badge.svg)](https://github.com/ldbumble/taskuary/actions/workflows/ci.yml)
-[![PyPI](https://img.shields.io/pypi/v/taskuary.svg?cacheSeconds=300&release=0.5.1.11&asof=0.5.1.11)](https://pypi.org/project/taskuary/)
+[![PyPI](https://img.shields.io/pypi/v/taskuary.svg?cacheSeconds=300&release=0.5.1.22&asof=0.5.1.22)](https://pypi.org/project/taskuary/)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-3776ab.svg)](https://github.com/ldbumble/taskuary)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/ldbumble/taskuary/blob/master/LICENSE)
+[![License: AGPL-3.0-only](https://img.shields.io/badge/license-AGPL--3.0--only-blue.svg)](https://github.com/ldbumble/taskuary/blob/master/LICENSE)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/ldbumble/taskuary/badge)](https://scorecard.dev/viewer/?uri=github.com/ldbumble/taskuary)
 [![GitHub stars](https://img.shields.io/github/stars/ldbumble/taskuary?style=social)](https://github.com/ldbumble/taskuary)
 
@@ -199,9 +200,9 @@ taskuary
 3. Open **Connections** and add one inbox. Gmail with an app password is the quickest. Outlook and Teams need a [one-time Microsoft app registration](https://taskuary.com/docs/connections#how-microsoft-sign-in-works).
 4. Agents start by themselves on work from people you know. To start each one yourself, turn off auto-start in **Settings**. You can also set a daily limit on AI calls there. No limit is set at first.
 
-Replies stay drafts until you press **Send**. You can let other steps skip their press: save a permission, set a task to run without asking, or let a report or routine send to people you list. Run without asking can approve eligible task actions. Direct actions on connected repositories and scheduled deliveries use their own permissions.
+Replies stay drafts until you press **Send**. Payments, merges and releases wait for your press too. Your AI approves a task's other steps, and holds what could do serious harm. You can also save a permission, or let a report or routine send to people you list. Direct actions on connected repositories and scheduled deliveries use their own permissions.
 
-On a GitHub or GitLab repository you connect, a coding agent can push, comment, and open and merge pull requests without asking. Set that connection to **read** in **Settings → Agent permissions** to approve each one. You can revoke saved permissions there too.
+On a GitHub or GitLab repository you connect, a coding agent can push, comment and open pull requests without asking. Set that connection to **read** in **Settings → Agent permissions** to approve each one. You can revoke saved permissions there too.
 
 ## Get help or contribute
 
@@ -209,7 +210,7 @@ On a GitHub or GitLab repository you connect, a coding agent can push, comment, 
 
 [Development setup](https://github.com/ldbumble/taskuary/blob/master/CONTRIBUTING.md) · [Good first issues](https://github.com/ldbumble/taskuary/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22) · [Code of conduct](https://github.com/ldbumble/taskuary/blob/master/CODE_OF_CONDUCT.md)
 
-Current version **v0.5.1.11**. Check the [release notes](https://github.com/ldbumble/taskuary/releases) before upgrading. Breaking changes are possible until 1.0.
+Current version **v0.5.1.22**. Check the [release notes](https://github.com/ldbumble/taskuary/releases) before upgrading. Breaking changes are possible until 1.0.
 
 <details>
 <summary>Daily PyPI installs</summary>
@@ -217,3 +218,7 @@ Current version **v0.5.1.11**. Check the [release notes](https://github.com/ldbu
 ![Daily installs of taskuary from PyPI, mirror traffic excluded](https://raw.githubusercontent.com/ldbumble/taskuary/stats/downloads.svg)
 
 </details>
+
+## License
+
+Taskuary is distributed under the [GNU Affero General Public License, version 3 only](https://github.com/ldbumble/taskuary/blob/master/LICENSE). Earlier MIT-licensed code retains its [original terms](https://github.com/ldbumble/taskuary/blob/master/LICENSE-MIT). See [notices](https://github.com/ldbumble/taskuary/blob/master/NOTICE) and [source for each release](https://github.com/ldbumble/taskuary/releases).

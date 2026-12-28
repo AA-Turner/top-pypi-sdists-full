@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from hashlib import sha256
-from typing import Any, Literal, NoReturn, cast
+from typing import Any, Final, Literal, NoReturn, cast
 from uuid import uuid4
 
 from pydantic import (
@@ -40,6 +41,11 @@ from cayu.artifacts.base import (
     ArtifactStore,
     copy_artifact_read_result,
 )
+from cayu.environments._dependency_install import (
+    DEPENDENCY_INSTALL_ERROR_CODES,
+    DEPENDENCY_INSTALL_FAILED,
+)
+from cayu.environments.coding_toolchains import PACKAGE_REGISTRY_HOSTS
 from cayu.events import Event, EventType, copy_event
 from cayu.messages import Message
 from cayu.runtime._delegated_event_stream import _close_delegated_event_stream
@@ -54,7 +60,9 @@ from cayu.runtime.completion_verifiers import (
 from cayu.runtime.execution_identity import ExecutionProfileBehaviorIdentity
 from cayu.runtime.public_authority import PublicAuthorityAliasCodec
 from cayu.sessions._execution_profile_checkpoint import (
+    EXECUTION_PROFILE_METADATA_KEY,
     active_invocation_execution_profile_from_checkpoint,
+    execution_profile_from_session_metadata,
 )
 from cayu.sessions._invocation_lifecycle import (
     released_invocation_evidence,
@@ -122,6 +130,16 @@ _TERMINAL_EVENT_TYPES = frozenset(
     }
 )
 _MUTATION_TOOL_NAMES = frozenset({"apply_patch", "write_file", "edit_file", "delete_file"})
+_COMMAND_TOOL_NAMES = frozenset({"run_check", "run_command"})
+#: ``tool.call.blocked`` sources, other than ``denied_by="tool_policy"``, that
+#: answer a call the runtime never handed to its tool.
+_NEVER_RAN_BLOCKED_BY = frozenset(
+    {"before_tool_call_hook", "loop_policy", "policy_evaluation_ambiguous", "tool_exposure"}
+)
+#: Tools that run at most one command. A command policy's refusal comes before
+#: that command, so nothing ran. Another tool may have run a command before the
+#: refused one.
+_SINGLE_COMMAND_TOOL_NAMES = _COMMAND_TOOL_NAMES | {"exec_command"}
 _TRUSTED_DOCKER_WARNING = (
     "Docker execution is for application-classified trusted repositories; it is not "
     "hostile-code isolation."
@@ -131,12 +149,24 @@ _TRUSTED_BROKERED_SANDBOX_WARNING = (
     "repositories; the sandbox image and its no-network boundary are reported by the "
     "sandbox broker, not verified by this application."
 )
-_ExecutionKind = Literal["trusted_repository_docker", "trusted_repository_brokered_sandbox"]
+_TRUSTED_REGISTRY_SANDBOX_WARNING = (
+    "Registry-sandbox execution is admitted for application-classified trusted "
+    "repositories; the sandbox can reach the package registries named in "
+    "runtime.network_hosts for the whole session, and its image and network boundary are "
+    "reported by the sandbox broker, not verified by this application."
+)
+_ExecutionKind = Literal[
+    "trusted_repository_docker",
+    "trusted_repository_brokered_sandbox",
+    "trusted_repository_registry_sandbox",
+]
+_REGISTRY_SANDBOX: Final = "trusted_repository_registry_sandbox"
 # What each admitted execution kind must say in its results and contract. The
 # Docker entries are the ones every result carried before the brokered kind.
 _EXECUTION_KIND_WARNINGS: dict[str, str] = {
     "trusted_repository_docker": _TRUSTED_DOCKER_WARNING,
     "trusted_repository_brokered_sandbox": _TRUSTED_BROKERED_SANDBOX_WARNING,
+    _REGISTRY_SANDBOX: _TRUSTED_REGISTRY_SANDBOX_WARNING,
 }
 _EXECUTION_KIND_CONSTRAINTS: dict[str, tuple[str, str, str]] = {
     "trusted_repository_docker": (
@@ -152,12 +182,20 @@ _EXECUTION_KIND_CONSTRAINTS: dict[str, tuple[str, str, str]] = {
         "without credentials.",
         "coding.trusted_brokered_sandbox",
     ),
+    _REGISTRY_SANDBOX: (
+        "trusted_registry_sandbox_boundary",
+        "Execution remains in the admitted trusted-repository brokered sandbox, which "
+        "its broker reports as started from the admitted generic image and as able to "
+        "reach only the admitted package registries, without credentials.",
+        "coding.trusted_registry_sandbox",
+    ),
 }
 # A Docker binding always copies back; a brokered one may copy back only on
 # success, which a completed publication receipt is.
 _EXECUTION_KIND_SYNC_BACK: dict[str, frozenset[str]] = {
     "trusted_repository_docker": frozenset({"always"}),
     "trusted_repository_brokered_sandbox": frozenset({"always", "on_success"}),
+    _REGISTRY_SANDBOX: frozenset({"always", "on_success"}),
 }
 
 
@@ -226,6 +264,7 @@ class CodingProductState(StrEnum):
     CHECKS_FAILED = "checks_failed"
     SOURCE_CONFLICT = "source_conflict"
     TOOLCHAIN_REBUILD_REQUIRED = "toolchain_rebuild_required"
+    DEPENDENCY_INSTALL_FAILED = "dependency_install_failed"
     REVIEW_REQUIRED = "review_required"
     HUMAN_INPUT_REQUIRED = "human_input_required"
     READY_TO_PUBLISH = "ready_to_publish"
@@ -310,6 +349,23 @@ class CodingTaskAuthority(_FrozenCodingModel):
         return _validated_fingerprint(value, "instruction_sha256")
 
 
+class CodingDependencyLock(_FrozenCodingModel):
+    """One lock or manifest of the admitted source that a session installs from."""
+
+    path: str
+    sha256: str
+
+    @field_validator("path")
+    @classmethod
+    def validate_path(cls, value: str) -> str:
+        return _validated_identifier(value, "path", maximum=4096)
+
+    @field_validator("sha256")
+    @classmethod
+    def validate_sha256(cls, value: str) -> str:
+        return _validated_fingerprint(value, "sha256")
+
+
 class CodingRuntimeAuthority(_FrozenCodingModel):
     """Exact admitted execution, tool, policy, approval, and redaction identity.
 
@@ -320,14 +376,20 @@ class CodingRuntimeAuthority(_FrozenCodingModel):
     ``sandbox_trusted_build_context_sha256`` instead: the digest of the reviewed
     image build inputs that the sandbox broker must report for the image each
     sandbox starts from. That is the broker's statement, not this process's
-    observation, so a brokered run has no ``image_fingerprint``. A field that
+    observation, so a brokered run has no ``image_fingerprint``.
+    ``trusted_repository_registry_sandbox`` runs a clone of any repository on a
+    generic image: it binds the image's catalog name (``sandbox_image``), the
+    package registries the sandbox may reach (``network_hosts``) and the locks
+    of the admitted source (``dependency_locks``), and has neither image
+    digest. A field that
     does not apply is left out of the serialized authority, so a Docker
     authority keeps the form and fingerprint it always had.
     """
 
     execution_kind: _ExecutionKind = "trusted_repository_docker"
     environment_name: str = "coding"
-    network: Literal["none"] = "none"
+    network: Literal["none", "package_registries"] = "none"
+    network_hosts: tuple[str, ...] = Field(default=(), exclude_if=lambda value: not value)
     credential_visibility: Literal["non_possession"] = "non_possession"
     toolchain_profile_id: str
     toolchain_profile_revision: str
@@ -337,6 +399,10 @@ class CodingRuntimeAuthority(_FrozenCodingModel):
         default=None,
         pattern=r"^sha256:[0-9a-f]{64}$",
         exclude_if=lambda value: value is None,
+    )
+    sandbox_image: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    dependency_locks: tuple[CodingDependencyLock, ...] | None = Field(
+        default=None, max_length=64, exclude_if=lambda value: value is None
     )
     dependency_identity: str
     execution_profile_fingerprint: str
@@ -372,6 +438,42 @@ class CodingRuntimeAuthority(_FrozenCodingModel):
 
     @model_validator(mode="after")
     def validate_image_authority(self) -> CodingRuntimeAuthority:
+        if self.execution_kind == _REGISTRY_SANDBOX:
+            if (
+                self.network != "package_registries"
+                or not self.network_hosts
+                or not set(self.network_hosts).issubset(PACKAGE_REGISTRY_HOSTS)
+                or tuple(sorted(set(self.network_hosts))) != self.network_hosts
+            ):
+                raise ValueError(
+                    "Registry-sandbox coding-product authority requires "
+                    "network='package_registries' and the sorted registry hosts it may reach."
+                )
+            if self.sandbox_image is None or self.dependency_locks is None:
+                raise ValueError(
+                    "Registry-sandbox coding-product authority requires sandbox_image and "
+                    "dependency_locks."
+                )
+            _validated_identifier(self.sandbox_image, "sandbox_image")
+            if (
+                self.image_fingerprint is not None
+                or self.sandbox_trusted_build_context_sha256 is not None
+            ):
+                raise ValueError(
+                    "Registry-sandbox coding-product authority runs on a generic image and "
+                    "binds no image digest."
+                )
+            return self
+        if (
+            self.network != "none"
+            or self.network_hosts
+            or self.sandbox_image is not None
+            or self.dependency_locks is not None
+        ):
+            raise ValueError(
+                "Only registry-sandbox coding-product authority has a network, a generic "
+                "sandbox_image and dependency_locks."
+            )
         if self.execution_kind == "trusted_repository_docker":
             if self.image_fingerprint is None:
                 raise ValueError("Docker coding-product authority requires image_fingerprint.")
@@ -570,6 +672,11 @@ class CodingCheckEvidence(_FrozenCodingModel):
     cancelled: StrictBool = False
     workspace_mutation_settlement: str | None = None
     workspace_revision: str | None = None
+    #: What a registry sandbox had installed when the check ran: one digest of
+    #: every lock and manifest it was installed from.
+    dependency_inputs_sha256: str | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
     @field_validator(
         "check",
@@ -584,7 +691,9 @@ class CodingCheckEvidence(_FrozenCodingModel):
             return None
         return _validated_identifier(value, info.field_name, maximum=1024)
 
-    @field_validator("profile_fingerprint", "output_sha256", "workspace_revision")
+    @field_validator(
+        "profile_fingerprint", "output_sha256", "workspace_revision", "dependency_inputs_sha256"
+    )
     @classmethod
     def validate_optional_fingerprint(cls, value: str | None, info) -> str | None:
         if value is None:
@@ -700,6 +809,32 @@ class CodingMutationEvidence(_FrozenCodingModel):
     @property
     def settled(self) -> bool:
         return self.outcome in {"applied", "completed"} and not self.requires_fresh_read
+
+
+class CodingNoEffectCallEvidence(_FrozenCodingModel):
+    """One call that certainly left the workspace unchanged; it never decides the state."""
+
+    tool_name: str
+    event_id: str
+    #: ``refused_before_run``: the runtime never ran the tool, or its command.
+    #: ``refused_by_tool``: the tool recorded that it returned before any change.
+    #: ``workspace_unchanged``: a failed command settled, with the same complete
+    #: workspace manifest before and after it.
+    basis: Literal["refused_before_run", "refused_by_tool", "workspace_unchanged"]
+    reason: str | None = None
+    evidence_sha256: str
+
+    @field_validator("tool_name", "event_id", "reason")
+    @classmethod
+    def validate_optional_identity(cls, value: str | None, info) -> str | None:
+        if value is None:
+            return None
+        return _validated_identifier(value, info.field_name, maximum=1024)
+
+    @field_validator("evidence_sha256")
+    @classmethod
+    def validate_evidence_sha256(cls, value: str) -> str:
+        return _validated_fingerprint(value, "evidence_sha256")
 
 
 class CodingGitEntry(_FrozenCodingModel):
@@ -990,6 +1125,11 @@ class CodingProductCandidate(_FrozenCodingModel):
     checks: tuple[CodingCheckEvidence, ...] = ()
     commands: tuple[CodingCommandEvidence, ...] = ()
     mutations: tuple[CodingMutationEvidence, ...] = ()
+    #: Left out of the serialized result when empty, so a result recorded before
+    #: this field existed keeps its digest.
+    no_effect_calls: tuple[CodingNoEffectCallEvidence, ...] = Field(
+        default=(), exclude_if=lambda value: not value
+    )
     git_status: CodingGitStatusEvidence | None = None
     git_summary: CodingGitSummaryEvidence | None = None
     git: CodingGitEvidence | None = None
@@ -1125,6 +1265,11 @@ class CodingProductCandidate(_FrozenCodingModel):
                 raise ValueError(
                     "Patch-ready success requires every retained check to pass against the "
                     "final source revision."
+                )
+            if _lacks_dependency_evidence(self.runtime, self.checks):
+                raise ValueError(
+                    "Patch-ready success in a registry sandbox requires every check to record "
+                    "the dependencies it ran with."
                 )
             if any(not command.settled for command in self.commands):
                 raise ValueError("Patch-ready success cannot contain unsettled command evidence.")
@@ -2334,7 +2479,8 @@ def coding_product_completion_decision(
     ]
     trusted_boundary = (
         candidate.runtime.execution_kind == request.runtime.execution_kind
-        and candidate.runtime.network == "none"
+        and candidate.runtime.network == request.runtime.network
+        and candidate.runtime.network_hosts == request.runtime.network_hosts
         and candidate.runtime.credential_visibility == "non_possession"
     )
     delivery_boundary = not candidate.external_delivery_performed
@@ -2414,6 +2560,7 @@ def coding_product_completion_decision(
             CodingProductState.DENIED,
             CodingProductState.SOURCE_CONFLICT,
             CodingProductState.TOOLCHAIN_REBUILD_REQUIRED,
+            CodingProductState.DEPENDENCY_INSTALL_FAILED,
             CodingProductState.RECONSTRUCTION_REQUIRED,
         }
         else CompletionVerdict.REJECTED
@@ -2550,6 +2697,7 @@ def _check_evidence(event: Event, structured: dict[str, Any]) -> CodingCheckEvid
             structured.get("workspace_mutation_settlement")
         ),
         workspace_revision=_optional_text(structured.get("workspace_revision")),
+        dependency_inputs_sha256=_optional_text(structured.get("dependency_inputs_sha256")),
     )
 
 
@@ -2833,6 +2981,154 @@ def _mutation_evidence(event: Event, structured: dict[str, Any]) -> CodingMutati
     )
 
 
+def _single_reason_code(*values: object) -> str | None:
+    """The first of ``values`` that is a fixed code, never free text."""
+
+    return next(
+        (
+            value
+            for value in values
+            if type(value) is str and re.fullmatch(r"[a-z][a-z0-9_]{0,127}", value) is not None
+        ),
+        None,
+    )
+
+
+def _blocked_before_run(event: Event) -> bool:
+    """Whether a ``tool.call.blocked`` event proves that nothing of the call ran."""
+
+    if event.payload.get("requested_decision") == "deny":
+        return False
+    denied_by = event.payload.get("denied_by")
+    if denied_by == "command_policy":
+        return event.tool_name in _SINGLE_COMMAND_TOOL_NAMES
+    if denied_by is not None:
+        return denied_by == "tool_policy"
+    return event.payload.get("blocked_by") in _NEVER_RAN_BLOCKED_BY
+
+
+def _command_left_workspace_unchanged(structured: dict[str, Any]) -> bool:
+    """Whether a failed command settled between two identical, complete manifests."""
+
+    mutation = structured.get("workspace_mutation_evidence")
+    if type(mutation) is not dict:
+        return False
+    before = _optional_text(mutation.get("before_manifest_fingerprint"))
+    return (
+        structured.get("status") in {"failed", "nonzero", "timed_out"}
+        and structured.get("workspace_mutation_settlement") in {"complete", "runner_quiescent"}
+        and structured.get("cleanup_uncertain") is False
+        and not structured.get("reconstruction_required")
+        and mutation.get("complete") is True
+        and before is not None
+        and before == mutation.get("after_manifest_fingerprint")
+        and type(mutation.get("changed_path_count")) is int
+        and mutation["changed_path_count"] == 0
+    )
+
+
+def _calls_with_recorded_change(events: Sequence[Event]) -> frozenset[str]:
+    """Terminal events of calls after which the runtime saw another workspace revision.
+
+    Public events don't name the call a receipt belongs to. Calls that can change
+    the workspace run one at a time, so the receipts and the terminals of one tool
+    in one model step are in the same order, also when the terminals are published
+    together after the last call. If their numbers differ, a change counts for
+    every call of that tool in the step.
+    """
+
+    changed: set[str] = set()
+    receipts: dict[str | None, list[bool]] = {}
+    terminals: dict[str | None, list[Event]] = {}
+
+    def settle_step() -> None:
+        for tool_name, recorded in receipts.items():
+            calls = terminals.get(tool_name, [])
+            observed = [
+                event for event in calls if "workspace_mutation_capture_status" in event.payload
+            ]
+            if len(observed) == len(recorded):
+                changed.update(
+                    event.id for event, change in zip(observed, recorded, strict=True) if change
+                )
+            elif any(recorded):
+                changed.update(event.id for event in calls)
+        receipts.clear()
+        terminals.clear()
+
+    for event in events:
+        if event.type is EventType.MODEL_STARTED:
+            settle_step()
+        elif event.type is EventType.WORKSPACE_MUTATION_RECORDED:
+            receipts.setdefault(event.tool_name, []).append(
+                event.payload.get("status") == "changed"
+            )
+        elif event.type in {
+            EventType.TOOL_CALL_COMPLETED,
+            EventType.TOOL_CALL_FAILED,
+            EventType.TOOL_CALL_BLOCKED,
+        }:
+            terminals.setdefault(event.tool_name, []).append(event)
+    settle_step()
+    return frozenset(changed)
+
+
+def _no_effect_evidence(
+    event: Event, *, recorded_change: bool
+) -> CodingNoEffectCallEvidence | None:
+    """Evidence that a call changed nothing, or None when the record doesn't settle it.
+
+    It reads what the runtime and the tool recorded, never what the model said.
+    ``recorded_change`` is whether the runtime observed another workspace
+    revision after the call than before it, which overrides the tool's record.
+    """
+
+    if recorded_change:
+        return None
+    structured = _structured_result(event)
+    basis: Literal["refused_before_run", "refused_by_tool", "workspace_unchanged"]
+    if event.type is EventType.TOOL_CALL_BLOCKED:
+        if not _blocked_before_run(event):
+            return None
+        metadata = event.payload.get("metadata")
+        basis = "refused_before_run"
+        reason = _single_reason_code(
+            metadata.get("reason") if type(metadata) is dict else None,
+            event.payload.get("blocked_by"),
+            event.payload.get("denied_by"),
+        )
+    elif event.type is EventType.TOOL_CALL_FAILED and structured is not None:
+        reason = _single_reason_code(
+            structured.get("reason"), structured.get("category"), structured.get("error")
+        )
+        if (
+            event.tool_name in _MUTATION_TOOL_NAMES | _COMMAND_TOOL_NAMES
+            and structured.get("error") == "invalid_arguments"
+            and "status" not in structured
+        ) or (event.tool_name in _MUTATION_TOOL_NAMES and structured.get("mutated") is False):
+            basis = "refused_by_tool"
+        elif event.tool_name == "run_command" and _command_left_workspace_unchanged(structured):
+            basis = "workspace_unchanged"
+            reason = _single_reason_code(structured.get("error"), structured.get("status"))
+        else:
+            return None
+    else:
+        return None
+    result = event.payload.get("result")
+    return CodingNoEffectCallEvidence(
+        tool_name=event.tool_name or "unknown_tool",
+        event_id=event.id,
+        basis=basis,
+        reason=reason,
+        evidence_sha256="sha256:"
+        + sha256(
+            canonical_durable_json_bytes(
+                result if type(result) is dict else {}, "coding_product_no_effect_evidence"
+            )
+        ).hexdigest(),
+    )
+
+
 def _review_settlement(
     events: Sequence[Event],
     policy: CodingSettlementPolicy,
@@ -3091,6 +3387,41 @@ def _publication_evidence(
     )
 
 
+def _lacks_dependency_evidence(
+    runtime: CodingRuntimeAuthority, checks: Sequence[CodingCheckEvidence]
+) -> bool:
+    """Whether a registry-sandbox check doesn't say what it ran with."""
+
+    return runtime.execution_kind == _REGISTRY_SANDBOX and any(
+        check.dependency_inputs_sha256 is None for check in checks
+    )
+
+
+def _dependency_install_failed(events: Sequence[Event]) -> bool:
+    """Whether the run's last evidence about its dependencies is a failed install.
+
+    A session whose first install fails never starts, unless it waits for the
+    agent to resolve a file nothing can parse. A later failure stops
+    counting once a check ran with dependencies that were installed.
+    """
+
+    failed = False
+    for event in events:
+        refusal = event.payload.get("toolchain_error")
+        if type(refusal) is dict and refusal.get("code") in DEPENDENCY_INSTALL_ERROR_CODES:
+            failed = True
+        if event.tool_name not in _COMMAND_TOOL_NAMES:
+            continue
+        structured = _structured_result(event)
+        if structured is None:
+            continue
+        if structured.get("status") == DEPENDENCY_INSTALL_FAILED:
+            failed = True
+        elif _optional_text(structured.get("dependency_inputs_sha256")) is not None:
+            failed = False
+    return failed
+
+
 def _candidate_state(
     *,
     request: CodingProductRequest,
@@ -3098,6 +3429,8 @@ def _candidate_state(
     checks: Sequence[CodingCheckEvidence],
     commands: Sequence[CodingCommandEvidence],
     mutations: Sequence[CodingMutationEvidence],
+    no_effect_event_ids: frozenset[str],
+    original_call_rule: bool,
     git_status: CodingGitStatusEvidence | None,
     git_summary: CodingGitSummaryEvidence | None,
     git: CodingGitEvidence | None,
@@ -3113,13 +3446,32 @@ def _candidate_state(
     if terminal.type == EventType.SESSION_AWAITING_USER_INPUT:
         return CodingProductState.HUMAN_INPUT_REQUIRED
     if terminal.type == EventType.SESSION_INTERRUPTED:
+        # A question ends its session with two events: the question, then the
+        # interruption that names it.
+        if (
+            not original_call_rule
+            and terminal.payload.get("interruption_type") == "user_input_required"
+            and any(event.type == EventType.SESSION_AWAITING_USER_INPUT for event in events)
+        ):
+            return CodingProductState.HUMAN_INPUT_REQUIRED
         return CodingProductState.CANCELLED
-    if any(event.type == EventType.TOOL_CALL_APPROVAL_DENIED for event in events):
+    if any(
+        event.type == EventType.TOOL_CALL_APPROVAL_DENIED
+        or (
+            not original_call_rule
+            and event.type == EventType.TOOL_CALL_BLOCKED
+            and event.payload.get("requested_decision") == "deny"
+        )
+        for event in events
+    ):
         return CodingProductState.DENIED
-    if any(event.type == EventType.TOOL_CALL_BLOCKED for event in events):
+    if any(
+        event.type == EventType.TOOL_CALL_BLOCKED and event.id not in no_effect_event_ids
+        for event in events
+    ):
         return CodingProductState.BLOCKED
     if any(
-        event.tool_name in {"run_check", "run_command"}
+        event.tool_name in _COMMAND_TOOL_NAMES
         and (
             (structured := _structured_result(event)) is not None
             and (
@@ -3136,6 +3488,8 @@ def _candidate_state(
         for event in events
     ):
         return CodingProductState.TOOLCHAIN_REBUILD_REQUIRED
+    if request.runtime.execution_kind == _REGISTRY_SANDBOX and _dependency_install_failed(events):
+        return CodingProductState.DEPENDENCY_INSTALL_FAILED
     if publication.outcome == "conflicted":
         return CodingProductState.SOURCE_CONFLICT
     if publication.outcome == "partial":
@@ -3207,6 +3561,38 @@ async def compile_coding_product_candidate(
     public_authority_alias_codec: PublicAuthorityAliasCodec | None = None,
 ) -> CodingProductCandidate:
     """Compile bounded public runtime events into verifier-ready product evidence."""
+
+    return await _compile_candidate(
+        request,
+        events,
+        initial_observation=initial_observation,
+        final_observation=final_observation,
+        repository=repository,
+        lifecycle_receipt_ids=lifecycle_receipt_ids,
+        review_settlement=review_settlement,
+        public_authority_alias_codec=public_authority_alias_codec,
+    )
+
+
+async def _compile_candidate(
+    request: CodingProductRequest,
+    events: Sequence[Event],
+    *,
+    initial_observation: WorkspaceRevisionObservation,
+    final_observation: WorkspaceRevisionObservation,
+    repository: CodingProductArtifactRepository,
+    lifecycle_receipt_ids: tuple[str, ...] = (),
+    review_settlement: CodingReviewSettlement | None = None,
+    public_authority_alias_codec: PublicAuthorityAliasCodec | None = None,
+    original_call_rule: bool = False,
+) -> CodingProductCandidate:
+    """Compile a candidate.
+
+    ``original_call_rule`` compiles as releases before ``no_effect_calls`` did:
+    any blocked call or failed mutation decides the state, and a session that
+    stopped on a question is cancelled. Only the recovery of a result such a
+    release selected but didn't publish uses it.
+    """
 
     if type(request) is not CodingProductRequest:
         raise TypeError("request must be CodingProductRequest.")
@@ -3300,6 +3686,8 @@ async def compile_coding_product_candidate(
     check_map: dict[str, CodingCheckEvidence] = {}
     commands: list[CodingCommandEvidence] = []
     mutations: list[CodingMutationEvidence] = []
+    no_effect_calls: list[CodingNoEffectCallEvidence] = []
+    recorded_changes = _calls_with_recorded_change(copied_events)
     last_workspace_effect_index = -1
     for event_index, event in enumerate(copied_events):
         if event.type not in {
@@ -3308,11 +3696,16 @@ async def compile_coding_product_candidate(
             EventType.TOOL_CALL_BLOCKED,
         }:
             continue
-        if event.tool_name in _MUTATION_TOOL_NAMES | {"run_check", "run_command"}:
+        if event.tool_name in _MUTATION_TOOL_NAMES | _COMMAND_TOOL_NAMES:
             last_workspace_effect_index = event_index
+        if not original_call_rule:
+            no_effect = _no_effect_evidence(event, recorded_change=event.id in recorded_changes)
+            if no_effect is not None:
+                no_effect_calls.append(no_effect)
+                continue
         structured = _structured_result(event)
         if structured is None:
-            if event.tool_name in _MUTATION_TOOL_NAMES | {"run_check", "run_command"}:
+            if event.tool_name in _MUTATION_TOOL_NAMES | _COMMAND_TOOL_NAMES:
                 evidence_sequence_complete = False
             continue
         completed = event.type is EventType.TOOL_CALL_COMPLETED
@@ -3326,6 +3719,12 @@ async def compile_coding_product_candidate(
                 check_map[evidence.check] = evidence
             else:
                 evidence_sequence_complete = False
+        elif (
+            event.tool_name == "run_command"
+            and structured.get("status") == DEPENDENCY_INSTALL_FAILED
+        ):
+            # No command ran. _candidate_state accounts for the failed install.
+            continue
         elif event.tool_name == "run_command":
             evidence = _command_evidence(event, structured)
             if evidence is not None:
@@ -3428,6 +3827,8 @@ async def compile_coding_product_candidate(
         checks=checks,
         commands=commands,
         mutations=mutations,
+        no_effect_event_ids=frozenset(call.event_id for call in no_effect_calls),
+        original_call_rule=original_call_rule,
         git_status=git_status,
         git_summary=git_summary,
         git=git,
@@ -3440,6 +3841,7 @@ async def compile_coding_product_candidate(
     if state is CodingProductState.PATCH_READY_FOR_DELIVERY and (
         not evidence_sequence_complete
         or any(check.workspace_revision != final_revision for check in checks)
+        or _lacks_dependency_evidence(request.runtime, checks)
         or final_git_event_index <= last_workspace_effect_index
     ):
         state = CodingProductState.RECONSTRUCTION_REQUIRED
@@ -3447,6 +3849,7 @@ async def compile_coding_product_candidate(
         *(check.event_id for check in checks),
         *(command.event_id for command in commands),
         *(mutation.event_id for mutation in mutations),
+        *(call.event_id for call in no_effect_calls),
         publication.event_id,
         *(event.id for event in copied_events if event.type in _TERMINAL_EVENT_TYPES),
     }
@@ -3522,6 +3925,7 @@ async def compile_coding_product_candidate(
         checks=checks,
         commands=tuple(commands),
         mutations=tuple(mutations),
+        no_effect_calls=tuple(no_effect_calls),
         git_status=git_status,
         git_summary=git_summary,
         git=git,
@@ -3604,6 +4008,24 @@ class CodingProductRunner:
                     failure=failure,
                     reason_code="source_git_authority_mismatch",
                 )
+
+    async def _require_admitted_execution_profile(self, request: CodingProductRequest) -> None:
+        """Stop a session that started with another profile, before its first model call.
+
+        The agent's model slot can be bound to another model after admission. Such a run
+        could never be patch-ready.
+        """
+
+        session = await self.app.session_store.load(request.session_id)
+        if session is None or EXECUTION_PROFILE_METADATA_KEY not in session.metadata:
+            return
+        current = execution_profile_from_session_metadata(session.metadata)
+        admitted = request.runtime.execution_profile_fingerprint
+        if current.fingerprint != admitted.removeprefix("sha256:"):
+            raise CodingProductAdmissionError(
+                "The session's execution profile, which includes its model, changed after "
+                "admission. No model was called; start the run again with new IDs."
+            )
 
     async def _append_failure_state(
         self,
@@ -3771,6 +4193,7 @@ class CodingProductRunner:
                 CodingProductState.CHECKS_FAILED,
                 CodingProductState.SOURCE_CONFLICT,
                 CodingProductState.TOOLCHAIN_REBUILD_REQUIRED,
+                CodingProductState.DEPENDENCY_INSTALL_FAILED,
                 CodingProductState.REVIEW_REQUIRED,
                 CodingProductState.HUMAN_INPUT_REQUIRED,
                 CodingProductState.PATCH_READY_FOR_DELIVERY,
@@ -3905,6 +4328,7 @@ class CodingProductRunner:
                             await self.app.session_invocation_for_dispatch(request.session_id),
                             copied,
                         )
+                        await self._require_admitted_execution_profile(request)
         except asyncio.CancelledError as failure:
             await self._append_failure_state(
                 request,
@@ -4215,19 +4639,26 @@ class CodingProductRunner:
             observer="cayu-coding-product-source",
             limits=self.observation_limits,
         )
-        candidate = await compile_coding_product_candidate(
-            request,
-            events,
-            initial_observation=initial,
-            final_observation=final,
-            repository=self.repository,
-            lifecycle_receipt_ids=tuple(candidate_receipt_ids),
-            review_settlement=review_settlement,
-            public_authority_alias_codec=(self.app.session_store.public_authority_alias_codec),
+        selected_digest = (
+            None if pending_index is None else receipt_list[pending_index].evidence_sha256
         )
-        if pending_index is not None and (
-            receipt_list[pending_index].evidence_sha256 != "sha256:" + candidate.digest
-        ):
+        # A release before ``no_effect_calls`` may have selected the pending
+        # result: its rule then rebuilds exactly that result, never another.
+        for original_call_rule in (False, True):
+            candidate = await _compile_candidate(
+                request,
+                events,
+                initial_observation=initial,
+                final_observation=final,
+                repository=self.repository,
+                lifecycle_receipt_ids=tuple(candidate_receipt_ids),
+                review_settlement=review_settlement,
+                public_authority_alias_codec=(self.app.session_store.public_authority_alias_codec),
+                original_call_rule=original_call_rule,
+            )
+            if pending_index is None or selected_digest == "sha256:" + candidate.digest:
+                break
+        else:
             raise CodingProductReconstructionRequiredError(
                 "Reconstructed candidate conflicts with the selected publication."
             )
@@ -4480,6 +4911,7 @@ __all__ = [
     "CodingArtifactReference",
     "CodingCheckEvidence",
     "CodingCommandEvidence",
+    "CodingDependencyLock",
     "CodingGitBaselineAuthority",
     "CodingGitEntry",
     "CodingGitEvidence",
@@ -4488,6 +4920,7 @@ __all__ = [
     "CodingGitSummaryEvidence",
     "CodingLifecycleReceipt",
     "CodingMutationEvidence",
+    "CodingNoEffectCallEvidence",
     "CodingProductAdmissionError",
     "CodingProductArtifactRepository",
     "CodingProductCandidate",

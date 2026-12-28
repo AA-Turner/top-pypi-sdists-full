@@ -32,8 +32,6 @@ import asyncio
 import logging
 import sys
 
-from mcp.server.stdio import stdio_server
-
 log = logging.getLogger("agntspace.mcp")
 
 
@@ -50,6 +48,7 @@ def _build_read_stack():
     from agntspace.memory.graph import KnowledgeGraph
     from agntspace.projects.service import ProjectService
     from agntspace.security.contract import ContractEnforcer
+    from agntspace.security.gated_sources import GatedSourceCheck
     from agntspace.skills.loader import SkillLoader
     from agntspace.tasks.service import TaskService
     from agntspace.vault.paths import VaultPaths
@@ -70,6 +69,8 @@ def _build_read_stack():
     vault = VaultReader(vault_dir, paths=paths)
     writer = VaultWriter(vault_dir, paths=paths)
     contract = ContractEnforcer(vault_dir, paths=paths)
+    vault.bind_privacy(contract)
+    writer.bind_privacy(contract)
     skills = SkillLoader(paths.resolve("system/skills"))
     try:
         skills.load_all()
@@ -80,6 +81,7 @@ def _build_read_stack():
     knowledge_graph = KnowledgeGraph(
         vault, writer=writer, entity_registry=entity_registry, skill_loader=skills,
     )
+    knowledge_graph.set_gated_source_check(GatedSourceCheck(contract))
     try:
         knowledge_graph.build()
     except Exception:
@@ -105,6 +107,8 @@ def _build_read_stack():
 
 
 async def _run() -> None:
+    from mcp.server.stdio import stdio_server
+
     from agntspace.mcp.server import create_mcp_server
 
     tool_executor, vault, vault_dir = _build_read_stack()

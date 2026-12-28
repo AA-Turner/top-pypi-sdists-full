@@ -86,8 +86,12 @@ class LocalBackgroundProcessTransport(BackgroundProcessTransport):
             payload["state_root"] = self._state_root
         if operation == "process_start" and self._default_cwd is not None:
             payload["cwd"] = _resolve_start_cwd(self._default_cwd, payload.get("cwd", ""))
-        if operation != "process_dispose" and self._policy.idle_timeout_seconds is not None:
-            payload["idle_timeout_seconds"] = self._policy.idle_timeout_seconds
+        if operation != "process_dispose":
+            # The server is this process's child: it stops the processes when this process
+            # ends without disposing them, as a crash or a kill does.
+            payload["exit_with_parent"] = True
+            if self._policy.idle_timeout_seconds is not None:
+                payload["idle_timeout_seconds"] = self._policy.idle_timeout_seconds
         if (
             self._base_env is not None
             and operation == "process_start"

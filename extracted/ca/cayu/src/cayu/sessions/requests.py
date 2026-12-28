@@ -79,6 +79,7 @@ from cayu.sessions._run_identity import (
     RUN_LINEAGE_METADATA_KEY,
     TASK_METADATA_KEY,
 )
+from cayu.sessions._successor_seed import SuccessorSeed
 from cayu.sessions._tool_call_proposal_record import (
     TOOL_CALL_PROPOSAL_METADATA_KEY,
     held_tool_call_proposal,
@@ -340,6 +341,19 @@ def runtime_inbox_ask(request: ForkSessionRequest) -> dict[str, Any] | None:
 
     holder = request._runtime_inbox_ask
     return json.loads(holder.record) if type(holder) is _RuntimeInboxAsk else None
+
+
+def bind_successor_seed(request: ForkSessionRequest, seed: SuccessorSeed) -> None:
+    """Make the fork a rollover's successor, created together with its context."""
+
+    request._runtime_successor_seed = seed
+
+
+def runtime_successor_seed(request: ForkSessionRequest) -> SuccessorSeed | None:
+    """The seed ``bind_successor_seed`` put on ``request``; None for anything else."""
+
+    holder = request._runtime_successor_seed
+    return holder if type(holder) is SuccessorSeed else None
 
 
 def runtime_model_slot(request: RunRequest) -> dict[str, str] | None:
@@ -659,6 +673,13 @@ def session_input_contract_evidence(
     )
 
 
+# The start event of a resume admitted under an idempotency key; its id proves that the key
+# was used. Pruning the event leaves a session operation under the same id.
+KEYED_RESUME_EVENT_ID_PREFIX = "resume_"
+# A custom event that was emitted with an idempotency key.
+KEYED_EVENT_ID_PREFIX = "keyed_"
+
+
 class ResumeRequest(BaseModel):
     """Continue a conversation; omitted loop controls inherit verified prior settings.
 
@@ -736,6 +757,8 @@ class ResumeRequest(BaseModel):
     _renews_inherited_deadline: bool = PrivateAttr(default=False)
     # A runtime DeadlineOutcomeAdmission: request models name no implementation type.
     _observed_admission: Any = PrivateAttr(default=None)
+    # The id of the interaction.started event this resume's admission writes.
+    _start_event_id: str | None = PrivateAttr(default=None)
 
     @field_validator("failover", mode="before")
     @classmethod
@@ -964,6 +987,8 @@ class ForkSessionRequest(BaseModel):
     metadata: dict[str, Any] = Field(default_factory=dict)
     # Set by ``bind_inbox_ask``; never a field, so no caller can send it.
     _runtime_inbox_ask: object | None = PrivateAttr(default=None)
+    # Set by ``bind_successor_seed``; its digest is in the request's metadata.
+    _runtime_successor_seed: object | None = PrivateAttr(default=None)
 
     @field_validator("session_id")
     @classmethod
@@ -1443,6 +1468,7 @@ def copy_resume_request(request: ResumeRequest) -> ResumeRequest:
     copied._input_redactions_applied = request._input_redactions_applied
     copied._renews_inherited_deadline = request._renews_inherited_deadline
     copied._observed_admission = request._observed_admission
+    copied._start_event_id = request._start_event_id
     return copied
 
 
@@ -1514,6 +1540,7 @@ def copy_fork_session_request(request: ForkSessionRequest) -> ForkSessionRequest
         metadata=copy_durable_metadata(request.metadata),
     )
     copied._runtime_inbox_ask = request._runtime_inbox_ask
+    copied._runtime_successor_seed = request._runtime_successor_seed
     return copied
 
 

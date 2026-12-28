@@ -19,10 +19,6 @@
 // _tkv_aux_adapter.cpp) loads, and in process, where the same pipeline
 // launches this kernel's host stub as the device-only build's reference
 // (tests/kernels/test_aux_devmod_sass.py).
-#ifndef TQ_DEVICE_ONLY
-#include <torch/extension.h>
-#include <c10/cuda/CUDAStream.h>
-#endif
 #include <cuda_runtime.h>
 
 #include "_tkv_aux_meta.h"
@@ -242,30 +238,10 @@ template __global__ void tkv_pooled_cs_meta_kernel<TKV_POOLED_META_FIELDS(TKV_AU
 // Taking the kernel's address instantiates it, as the in-process launch does.
 [[maybe_unused]] static const void* const tkv_pooled_cs_kernel_table[] = {(const void*)fused_pooled_compress_store_kernel};
 #else
-#include "_tkv_aux_host.h"
-
-void fused_pooled_compress_store(
-    torch::Tensor pool_kv,
-    torch::Tensor pool_score,
-    torch::Tensor norm_weight,
-    torch::Tensor cos_table,
-    torch::Tensor sin_table,
-    torch::Tensor entry_pos,
-    torch::Tensor dst_row,
-    torch::Tensor dst_slot,
-    torch::Tensor valid,
-    torch::Tensor store,
-    double eps) {
-    static const tkv_aux::PooledVariant* v = [] {
-        auto* p = new tkv_aux::PooledVariant;
-        p->k[0] = (const void*)fused_pooled_compress_store_kernel;
-        p->stubs = true;
-        p->m = TkvPooledMeta{TKV_AUX_META_ABI, POOLED_WIDTH, POOLED_ROPE, POOLED_SPAN,
-                             POOLED_SLOT_BYTES, POOLED_THREADS};
-        p->file = "tkv_pooled_compress_store (in process)";
-        return p;
-    }();
-    tkv_aux::pooled_compress_store(*v, pool_kv, pool_score, norm_weight, cos_table, sin_table,
-                                   entry_pos, dst_row, dst_slot, valid, store, eps);
+void tkv_pooled_cs_inproc(TkvPooledMeta* m, const void** k)
+{
+    *m = TkvPooledMeta{TKV_AUX_META_ABI, POOLED_WIDTH, POOLED_ROPE, POOLED_SPAN,
+                       POOLED_SLOT_BYTES, POOLED_THREADS};
+    k[0] = (const void*)fused_pooled_compress_store_kernel;
 }
 #endif

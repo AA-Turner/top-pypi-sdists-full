@@ -8,9 +8,9 @@
 //!      by `(SDK version, SDK shape)` and sha256-verified before
 //!      extraction.
 
+use crate::fetch::host_contract::BUNDLE_STAMP;
 use kernal_api::archive::streaming;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::core::{SoldrError, SoldrPaths};
@@ -39,7 +39,6 @@ pub const MANAGED_APPLE_SDK_URL: &str =
 pub const MANAGED_APPLE_SDK_SHA256: &str =
     "6f9dec0ac082309c4a2ee25733c2c40324f5d059e89b1e073db53462d62d2ff4";
 
-const SDKROOT_ENV_VAR: &str = "SDKROOT";
 const LEGACY_APPLE_SDK_VERSION: &str = "11.3";
 const APPLE_SDK_EXTRACTION_FORMAT: &str = "apple-sdk-extract-v2";
 
@@ -110,12 +109,10 @@ fn auto_shape_for_target(target_triple: Option<&str>) -> AppleSdkShape {
     let Some(triple) = target_triple else {
         return AppleSdkShape::Universal2;
     };
-    if triple.starts_with("x86_64-apple-darwin") {
-        AppleSdkShape::ThinX86_64
-    } else if triple.starts_with("aarch64-apple-darwin") {
-        AppleSdkShape::ThinAArch64
-    } else {
-        AppleSdkShape::Universal2
+    match crate::core::TargetTriple::from_triple(triple) {
+        Ok(crate::core::TargetTriple::X86_64_APPLE_DARWIN) => AppleSdkShape::ThinX86_64,
+        Ok(crate::core::TargetTriple::AARCH64_APPLE_DARWIN) => AppleSdkShape::ThinAArch64,
+        _ => AppleSdkShape::Universal2,
     }
 }
 
@@ -269,24 +266,9 @@ fn sdk_from_env_var() -> Option<PathBuf> {
 /// the SDK path Apple's tooling expects. Use it when present so we do
 /// not redundantly fetch our own copy on developer macs.
 fn sdk_from_xcrun() -> Option<PathBuf> {
-    if crate::platform::host::facts::os() != crate::platform::host::facts::HostOs::MacOs {
-        return None;
-    }
-    let out = crate::platform::wait::output_for(
-        Command::new("xcrun").args(["--show-sdk-path"]),
-        crate::platform::wait::PROBE,
-    )
-    .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let path_str = String::from_utf8(out.stdout).ok()?;
-    let p = PathBuf::from(path_str.trim());
-    if p.is_dir() {
-        Some(p)
-    } else {
-        None
-    }
+    super::tools::xcrun::XcrunTool::new(super::tools::xcrun::XcrunOptions::default())
+        .show_sdk_path(super::tools::xcrun::AppleSdkPlatform::Default)
+        .ok()
 }
 
 fn lower_sdk_dir(
@@ -305,7 +287,7 @@ fn lower_sdk_dir_with_lower(
     lower: Option<&Path>,
 ) -> Option<PathBuf> {
     for lower_dir in super::toolchain_lower::bin_candidates_with_lower(paths, install_dir, lower) {
-        if cache_stamp_is_current(&lower_dir.join(".complete"), selection) {
+        if cache_stamp_is_current(&lower_dir.join(BUNDLE_STAMP), selection) {
             let expected = lower_dir.join(format!("MacOSX{}.sdk", selection.version));
             if let Ok(found) = find_extracted_sdk_dir(&lower_dir, &expected) {
                 if validate_extracted_sdk(&found).is_ok() {
@@ -325,7 +307,7 @@ async fn fetch_managed_sdk(
     paths.ensure_dirs()?;
     let selection = resolve_apple_sdk_selection(target_triple);
     let install_dir = install_dir_for_selection(paths, &selection);
-    let stamp = install_dir.join(".complete");
+    let stamp = install_dir.join(BUNDLE_STAMP);
     let expected_sdk_dir = sdk_dir_for_selection(paths, &selection);
 
     if cache_stamp_is_current(&stamp, &selection) {
@@ -407,7 +389,7 @@ async fn fetch_managed_sdk(
             .strip_prefix(&staging)
             .map_err(|_| SoldrError::Archive("Apple SDK path escaped staging directory".into()))?
             .to_path_buf();
-        std::fs::write(staging.join(".complete"), expected_cache_stamp(&selection))?;
+        std::fs::write(staging.join(BUNDLE_STAMP), expected_cache_stamp(&selection))?;
 
         // Promote only after extraction and validation have succeeded.  A
         // pre-existing install is moved aside rather than synchronously

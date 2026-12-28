@@ -83,11 +83,15 @@ __all__ = (
     "InstanceAccessProtocolType",
     "InstanceHealthReasonType",
     "InstanceHealthStateType",
+    "InstanceHealthStatusDetailNameType",
+    "InstanceHealthStatusDetailValueType",
+    "InstanceHealthStatusValueType",
     "InstanceMetadataStateType",
     "InstanceMetricNameType",
     "InstancePlatformType",
     "InstanceSnapshotStateType",
     "IpAddressTypeType",
+    "LightsailDistributionSubdomainStateEnumType",
     "LightsailServiceName",
     "LoadBalancerAttributeNameType",
     "LoadBalancerMetricNameType",
@@ -130,9 +134,13 @@ __all__ = (
     "SetupStatusType",
     "StatusType",
     "StatusTypeType",
+    "SubdomainAssociationActionType",
+    "SubdomainStateType",
     "TierNameType",
     "TreatMissingDataType",
     "ViewerMinimumTlsProtocolVersionEnumType",
+    "WafInspectionLevelEnumType",
+    "WafPayloadTypeEnumType",
 )
 
 
@@ -199,6 +207,8 @@ DistributionMetricNameType = Literal[
     "Http5xxErrorRate",
     "Requests",
     "TotalErrorRate",
+    "WafAllowedRequests",
+    "WafBlockedRequests",
 ]
 DnsRecordCreationStateCodeType = Literal["FAILED", "STARTED", "SUCCEEDED"]
 ExportSnapshotRecordSourceTypeType = Literal["DiskSnapshot", "InstanceSnapshot"]
@@ -260,6 +270,13 @@ InstanceHealthReasonType = Literal[
 InstanceHealthStateType = Literal[
     "draining", "healthy", "initial", "unavailable", "unhealthy", "unused"
 ]
+InstanceHealthStatusDetailNameType = Literal["reachability"]
+InstanceHealthStatusDetailValueType = Literal[
+    "failed", "initializing", "insufficient-data", "passed"
+]
+InstanceHealthStatusValueType = Literal[
+    "impaired", "initializing", "insufficient-data", "not-applicable", "ok"
+]
 InstanceMetadataStateType = Literal["applied", "pending"]
 InstanceMetricNameType = Literal[
     "BurstCapacityPercentage",
@@ -282,6 +299,7 @@ InstanceMetricNameType = Literal[
 InstancePlatformType = Literal["LINUX_UNIX", "WINDOWS"]
 InstanceSnapshotStateType = Literal["available", "error", "pending"]
 IpAddressTypeType = Literal["dualstack", "ipv4", "ipv6"]
+LightsailDistributionSubdomainStateEnumType = Literal["Attached", "Attaching", "Creating", "Error"]
 LoadBalancerAttributeNameType = Literal[
     "HealthCheckPath",
     "HttpsRedirectionEnabled",
@@ -436,6 +454,7 @@ OperationTypeType = Literal[
     "CreateRelationalDatabase",
     "CreateRelationalDatabaseFromSnapshot",
     "CreateRelationalDatabaseSnapshot",
+    "CreateSubdomain",
     "DeleteAlarm",
     "DeleteBucket",
     "DeleteBucketAccessKey",
@@ -455,6 +474,7 @@ OperationTypeType = Literal[
     "DeleteLoadBalancerTlsCertificate",
     "DeleteRelationalDatabase",
     "DeleteRelationalDatabaseSnapshot",
+    "DeleteSubdomain",
     "DetachCertificateFromDistribution",
     "DetachDisk",
     "DetachInstancesFromLoadBalancer",
@@ -493,6 +513,7 @@ OperationTypeType = Literal[
     "UpdateLoadBalancerAttribute",
     "UpdateRelationalDatabase",
     "UpdateRelationalDatabaseParameters",
+    "UpdateSubdomainAssociation",
 ]
 OriginIpAddressTypeEnumType = Literal["dualstack", "ipv4", "ipv6"]
 OriginProtocolPolicyEnumType = Literal["http-only", "https-only"]
@@ -561,6 +582,7 @@ ResourceTypeType = Literal[
     "RelationalDatabase",
     "RelationalDatabaseSnapshot",
     "StaticIp",
+    "Subdomain",
 ]
 SetupStatusType = Literal["failed", "inProgress", "succeeded"]
 StatusType = Literal[
@@ -576,29 +598,48 @@ StatusType = Literal[
     "stopping",
 ]
 StatusTypeType = Literal["Active", "Inactive"]
+SubdomainAssociationActionType = Literal["ASSOCIATE", "DISASSOCIATE", "TRANSFER"]
+SubdomainStateType = Literal[
+    "ATTACHED",
+    "ATTACHING",
+    "CREATE_FAILED",
+    "CREATING",
+    "DETACHING",
+    "IMPLICIT",
+    "TRANSFERRING",
+    "UNATTACHED",
+]
 TierNameType = Literal["Accelerate", "Essential", "Growth", "Premier"]
 TreatMissingDataType = Literal["breaching", "ignore", "missing", "notBreaching"]
 ViewerMinimumTlsProtocolVersionEnumType = Literal[
     "TLSv1.1_2016", "TLSv1.2_2018", "TLSv1.2_2019", "TLSv1.2_2021"
 ]
+WafInspectionLevelEnumType = Literal["COMMON", "TARGETED"]
+WafPayloadTypeEnumType = Literal["FORM_ENCODED", "JSON"]
 LightsailServiceName = Literal["lightsail"]
 ServiceName = Literal[
+    "abuse-signal",
     "accessanalyzer",
     "account",
     "account-access",
+    "account-access-runtime",
     "acm",
     "acm-pca",
+    "agent-discovery",
     "agent-registry",
     "agent-registry-control",
     "aiops",
     "amp",
     "amplify",
     "amplifybackend",
+    "amplifygen3",
     "amplifyuibuilder",
     "apigateway",
     "apigatewaymanagementapi",
     "apigatewayv2",
+    "apiportal",
     "appconfig",
+    "appconfigcloudextension",
     "appconfigdata",
     "appfabric",
     "appflow",
@@ -608,18 +649,21 @@ ServiceName = Literal[
     "application-signals",
     "applicationcostprofiler",
     "appmesh",
+    "appmonetization",
     "apprunner",
     "appstream",
     "appsync",
     "arc-region-switch",
     "arc-zonal-shift",
     "artifact",
+    "assurance",
     "athena",
     "auditmanager",
     "autoscaling",
     "autoscaling-plans",
     "b2bi",
     "backup",
+    "backup-external",
     "backup-gateway",
     "backupsearch",
     "batch",
@@ -652,6 +696,7 @@ ServiceName = Literal[
     "cloud9",
     "cloudcontrol",
     "clouddirectory",
+    "cloudextensions",
     "cloudformation",
     "cloudfront",
     "cloudfront-keyvaluestore",
@@ -690,9 +735,14 @@ ServiceName = Literal[
     "connectcases",
     "connecthealth",
     "connectparticipant",
+    "connectscheduling",
+    "context",
+    "continuum",
     "controlcatalog",
     "controltower",
     "cost-optimization-hub",
+    "credentialbroker",
+    "credentialbroker-control",
     "cur",
     "customer-profiles",
     "databrew",
@@ -730,6 +780,7 @@ ServiceName = Literal[
     "elasticache",
     "elasticbeanstalk",
     "elb",
+    "elb-proxy",
     "elbv2",
     "elementalinference",
     "emr",
@@ -873,17 +924,21 @@ ServiceName = Literal[
     "odb",
     "omics",
     "opensearch",
+    "opensearchmemory",
     "opensearchserverless",
     "organizations",
     "osis",
     "outposts",
     "partnercentral-account",
+    "partnercentral-analytics",
     "partnercentral-benefits",
     "partnercentral-channel",
+    "partnercentral-marketing",
     "partnercentral-revenue-measurement",
     "partnercentral-selling",
     "payment-cryptography",
     "payment-cryptography-data",
+    "payments",
     "pca-connector-ad",
     "pca-connector-scep",
     "pcs",
@@ -939,7 +994,9 @@ ServiceName = Literal[
     "sagemaker-a2i-runtime",
     "sagemaker-edge",
     "sagemaker-featurestore-runtime",
+    "sagemaker-gateway-runtime",
     "sagemaker-geospatial",
+    "sagemaker-inference-router-runtime",
     "sagemaker-metrics",
     "sagemaker-runtime",
     "sagemakerjobruntime",
@@ -979,6 +1036,7 @@ ServiceName = Literal[
     "sso",
     "sso-admin",
     "sso-oidc",
+    "startups",
     "stepfunctions",
     "storagegateway",
     "sts",

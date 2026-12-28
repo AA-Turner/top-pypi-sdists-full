@@ -10,34 +10,25 @@ async fn run_external_command(args: Vec<String>, flags: DispatchFlags) -> Result
     let (crate_name, version) = parse_tool_spec(&args[0]);
     let tool_args = &args[1..];
 
-    // Issue #683 (parent #682, phase 1): bare cargo-subcommand
-    // shorthand. When the typed verb (sans `@version`) is one
-    // soldr already prebuilds as a cargo subcommand
-    // (`KNOWN_TOOLS::lookup_by_cargo_subcommand`), route through
-    // the cargo front door — `soldr nextest run` becomes
-    // `soldr cargo nextest run`. This avoids the doomed
-    // crates.io fetch for a literally-named `nextest` crate.
-    // Version-pinned forms (`soldr nextest@0.9.x`) keep the
-    // existing External path; cargo-subcommand pins are
-    // managed in the soldr registry and the front door has no
-    // per-invocation knob.
+    // Bare cargo-subcommand shorthand: when the typed verb (without `@version`)
+    // is a prebuilt cargo subcommand (`KNOWN_TOOLS::lookup_by_cargo_subcommand`),
+    // route through the cargo front door (`soldr nextest run` -> `soldr cargo
+    // nextest run`) instead of fetching a nonexistent crates.io crate.
+    // Version-pinned forms (`soldr nextest@0.9.x`) keep the External fetch path;
+    // cargo-subcommand pins live in the soldr registry.
     if matches!(version, VersionSpec::Latest)
         && crate::fetch::lookup_by_cargo_subcommand(&crate_name).is_some()
     {
         return run_cargo_shorthand(&crate_name, tool_args, false, flags).await;
     }
 
-    // Issue #685 (parent #682, phase 2): bare cargo built-in
-    // shorthand. When the typed verb is one of cargo's own
-    // first-party verbs (`build`, `test`, `check`, `clippy`,
-    // `fmt`, ...), route through the cargo front door —
-    // `soldr build --release` becomes `soldr cargo build
-    // --release`. The collision verbs `clean` / `config` /
-    // `version` are captured by clap before reaching this
-    // arm; see `is_cargo_builtin_verb` for the explicit
-    // exclusion list. Version-pinned forms keep the existing
-    // External fetch path so `soldr build@1.0` parses
-    // exactly like `soldr <unknown-tool>@1.0` does today.
+    // Bare cargo built-in shorthand: route first-party cargo verbs
+    // (`check`, `clippy`, `fmt`, `run`, ...) through the cargo front door
+    // (for example, `soldr check --release` becomes `soldr cargo check
+    // --release`). Soldr-native verbs (`build`, `test`, `install`, `clean`,
+    // `config`, `version`) are captured by clap before reaching this arm;
+    // see `is_cargo_builtin_verb` for the explicit exclusion list.
+    // Version-pinned forms (`soldr check@1.0`) keep the External fetch path.
     if matches!(version, VersionSpec::Latest) && is_cargo_builtin_verb(&crate_name) {
         return run_cargo_shorthand(&crate_name, tool_args, true, flags).await;
     }
@@ -68,7 +59,7 @@ async fn run_external_command(args: Vec<String>, flags: DispatchFlags) -> Result
         eprintln!("soldr: did you mean: {suggestion}?");
     }
 
-    run_fetched_tool(&crate_name, &version, tool_args, flags.cache_enabled).await
+    run_fetched_tool(&crate_name, &version, tool_args, flags.cache_enabled()).await
 }
 
 /// `soldr <verb> ...` as `soldr cargo <verb> ...` (issues #683 / #685).
@@ -79,7 +70,7 @@ async fn run_cargo_shorthand(
     flags: DispatchFlags,
 ) -> Result<(), SoldrError> {
     if let Some(code) =
-        crate::remote_build::auto::try_cargo(verb, tool_args, flags.cache_enabled).await?
+        crate::remote_build::auto::try_cargo(verb, tool_args, flags.cache_enabled()).await?
     {
         guarded_exit(code);
     }
@@ -98,14 +89,7 @@ async fn run_cargo_shorthand(
         // rust-lld's `LIB` requirement.
         ensure_msvc_host_env_for_native(&cargo_args).await;
     }
-    guarded_exit(
-        cargo_front_door::run_cargo_front_door(
-            &cargo_args,
-            flags.cache_enabled,
-            flags.trust_inherited_soldr_env,
-        )
-        .await?,
-    );
+    guarded_exit(cargo_front_door::run_cargo_front_door(&cargo_args, flags).await?);
 }
 
 /// Fetch `crate_name` (or reuse the cached copy) and run it as a child,
@@ -218,13 +202,11 @@ struct Pep517Build {
 
 /// soldr#1264: `soldr maturin ...` is the engine behind the PEP
 /// 517 build backend (src/soldr/__init__.py). maturin spawns
-/// `cargo` itself, and on Windows the #493 `.cmd` PATH shims
-/// below are invisible to Rust-spawned children (CreateProcess
-/// resolves only `cargo.exe`, never `.cmd`), so on a
-/// PATH-poisoned machine (e.g. a chocolatey GNU cargo ahead of
-/// rustup's proxies) maturin silently builds the wrong toolchain
-/// and cmake-based *-sys deps explode in "MSYS Makefiles" flag
-/// mangling. Pin the child's toolchain + build tools before exec:
+/// `cargo` itself, so on a PATH-poisoned machine (e.g. a
+/// chocolatey GNU cargo ahead of rustup's proxies) maturin can
+/// silently build with the wrong toolchain and cmake-based *-sys
+/// deps explode in "MSYS Makefiles" flag mangling. Pin the
+/// child's toolchain + build tools before exec:
 ///   * `CARGO` -> soldr's resolved rustup cargo (honors
 ///     rust-toolchain.toml + MSVC-on-Windows); maturin reads it
 ///     before falling back to bare PATH lookup (caller-provided
@@ -440,7 +422,7 @@ async fn apply_maturin_wrapper_env(
             wrapper_plan.apply_to_command(command)?;
             return Ok(true);
         }
-        command.env_remove_key(crate::core::EnvKey::RustcWrapper);
+        crate::wrapper_identity::remove_owned_rustc_wrapper(command);
         return Ok(false);
     }
     if !cache_enabled {
@@ -452,16 +434,15 @@ async fn apply_maturin_wrapper_env(
         crate::core::EnvKey::RustcWrapper.get_os(),
         std::env::current_exe(),
     ) {
-        if let Some(pinned) = crate::wrapper_identity::pin_bare_soldr_wrapper(&inherited, &exe) {
-            command.env_key(crate::core::EnvKey::RustcWrapper, pinned);
-            managed = true;
-        } else if crate::wrapper_identity::inherited_identity().is_some() {
+        if crate::wrapper_identity::pin_caller_bare_soldr_wrapper(command, &inherited, &exe)
+            || crate::wrapper_identity::inherited_identity().is_some()
+        {
             managed = true;
         }
     }
     match crate::zccache::register_broker_daemon_service() {
         Ok((_daemon, service_name)) => {
-            command.env_key(crate::core::EnvKey::SoldrBrokerService, service_name);
+            crate::broker_route_version::apply_route_env(command, &service_name);
         }
         Err(err) => eprintln!(
             "soldr warning: could not register the broker daemon route for the \

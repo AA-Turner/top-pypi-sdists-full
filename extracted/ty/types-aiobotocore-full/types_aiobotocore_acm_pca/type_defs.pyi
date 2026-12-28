@@ -34,8 +34,11 @@ from .literals import (
     CrlTypeType,
     ExtendedKeyUsageTypeType,
     FailureReasonType,
+    IssueCertificateReturnValueType,
     KeyAlgorithmType,
     KeyStorageSecurityStandardType,
+    MultiRegionTypeType,
+    ReplicaFailureReasonType,
     ResourceOwnerType,
     RevocationReasonType,
     S3ObjectAclType,
@@ -56,13 +59,20 @@ __all__ = (
     "AccessDescriptionTypeDef",
     "AccessMethodTypeDef",
     "ApiPassthroughTypeDef",
+    "AssociationTypeDef",
+    "BatchCreateCertificateAuthorityReplicaRequestEntryTypeDef",
+    "BatchCreateCertificateAuthorityReplicaRequestTypeDef",
+    "BatchCreateCertificateAuthorityReplicaResponseTypeDef",
     "BlobTypeDef",
     "CertificateAuthorityConfigurationOutputTypeDef",
     "CertificateAuthorityConfigurationTypeDef",
     "CertificateAuthorityConfigurationUnionTypeDef",
     "CertificateAuthorityTypeDef",
+    "CreateCertificateAuthorityAssociationRequestTypeDef",
     "CreateCertificateAuthorityAuditReportRequestTypeDef",
     "CreateCertificateAuthorityAuditReportResponseTypeDef",
+    "CreateCertificateAuthorityReplicaRequestTypeDef",
+    "CreateCertificateAuthorityReplicaResponseTypeDef",
     "CreateCertificateAuthorityRequestTypeDef",
     "CreateCertificateAuthorityResponseTypeDef",
     "CreatePermissionRequestTypeDef",
@@ -72,6 +82,7 @@ __all__ = (
     "CsrExtensionsTypeDef",
     "CustomAttributeTypeDef",
     "CustomExtensionTypeDef",
+    "DeleteCertificateAuthorityAssociationRequestTypeDef",
     "DeleteCertificateAuthorityRequestTypeDef",
     "DeletePermissionRequestTypeDef",
     "DeletePolicyRequestTypeDef",
@@ -84,6 +95,7 @@ __all__ = (
     "EmptyResponseMetadataTypeDef",
     "ExtendedKeyUsageTypeDef",
     "ExtensionsTypeDef",
+    "FailedReplicaTypeDef",
     "GeneralNameOutputTypeDef",
     "GeneralNameTypeDef",
     "GeneralNameUnionTypeDef",
@@ -104,12 +116,19 @@ __all__ = (
     "ListCertificateAuthoritiesRequestPaginateTypeDef",
     "ListCertificateAuthoritiesRequestTypeDef",
     "ListCertificateAuthoritiesResponseTypeDef",
+    "ListCertificateAuthorityAssociationsRequestPaginateTypeDef",
+    "ListCertificateAuthorityAssociationsRequestTypeDef",
+    "ListCertificateAuthorityAssociationsResponseTypeDef",
+    "ListCertificateAuthorityReplicasRequestPaginateTypeDef",
+    "ListCertificateAuthorityReplicasRequestTypeDef",
+    "ListCertificateAuthorityReplicasResponseTypeDef",
     "ListPermissionsRequestPaginateTypeDef",
     "ListPermissionsRequestTypeDef",
     "ListPermissionsResponseTypeDef",
     "ListTagsRequestPaginateTypeDef",
     "ListTagsRequestTypeDef",
     "ListTagsResponseTypeDef",
+    "MultiRegionConfigurationTypeDef",
     "OcspConfigurationTypeDef",
     "OtherNameTypeDef",
     "PaginatorConfigTypeDef",
@@ -118,10 +137,12 @@ __all__ = (
     "PolicyQualifierInfoTypeDef",
     "PutPolicyRequestTypeDef",
     "QualifierTypeDef",
+    "ReplicaTypeDef",
     "ResponseMetadataTypeDef",
     "RestoreCertificateAuthorityRequestTypeDef",
     "RevocationConfigurationTypeDef",
     "RevokeCertificateRequestTypeDef",
+    "ServiceAffiliationTypeDef",
     "TagCertificateAuthorityRequestTypeDef",
     "TagTypeDef",
     "UntagCertificateAuthorityRequestTypeDef",
@@ -138,12 +159,25 @@ class AccessMethodTypeDef(TypedDict):
     CustomObjectIdentifier: NotRequired[str]
     AccessMethodType: NotRequired[AccessMethodTypeType]
 
-BlobTypeDef = Union[str, bytes, IO[Any], StreamingBody]
+class AssociationTypeDef(TypedDict):
+    CertificateAuthorityArn: NotRequired[str]
+    AssociatedResourceArn: NotRequired[str]
+    CreatedAt: NotRequired[datetime]
 
-class CreateCertificateAuthorityAuditReportRequestTypeDef(TypedDict):
-    CertificateAuthorityArn: str
-    S3BucketName: str
-    AuditReportResponseFormat: AuditReportResponseFormatType
+class TagTypeDef(TypedDict):
+    Key: str
+    Value: NotRequired[str]
+
+class FailedReplicaTypeDef(TypedDict):
+    Region: str
+    FailureReason: ReplicaFailureReasonType
+    Message: str
+
+class ReplicaTypeDef(TypedDict):
+    Arn: NotRequired[str]
+    Region: NotRequired[str]
+    Status: NotRequired[CertificateAuthorityStatusType]
+    FailureReason: NotRequired[FailureReasonType]
 
 class ResponseMetadataTypeDef(TypedDict):
     RequestId: str
@@ -152,9 +186,22 @@ class ResponseMetadataTypeDef(TypedDict):
     RetryAttempts: int
     HostId: NotRequired[str]
 
-class TagTypeDef(TypedDict):
-    Key: str
-    Value: NotRequired[str]
+BlobTypeDef = Union[str, bytes, IO[Any], StreamingBody]
+
+class MultiRegionConfigurationTypeDef(TypedDict):
+    MultiRegionType: NotRequired[MultiRegionTypeType]
+
+class ServiceAffiliationTypeDef(TypedDict):
+    ServiceAffiliationCode: str
+
+class CreateCertificateAuthorityAssociationRequestTypeDef(TypedDict):
+    CertificateAuthorityArn: str
+    AssociatedResourceArn: str
+
+class CreateCertificateAuthorityAuditReportRequestTypeDef(TypedDict):
+    CertificateAuthorityArn: str
+    S3BucketName: str
+    AuditReportResponseFormat: AuditReportResponseFormatType
 
 class CreatePermissionRequestTypeDef(TypedDict):
     CertificateAuthorityArn: str
@@ -180,6 +227,10 @@ class CustomExtensionTypeDef(TypedDict):
     ObjectIdentifier: str
     Value: str
     Critical: NotRequired[bool]
+
+class DeleteCertificateAuthorityAssociationRequestTypeDef(TypedDict):
+    CertificateAuthorityArn: str
+    AssociatedResourceArn: str
 
 class DeleteCertificateAuthorityRequestTypeDef(TypedDict):
     CertificateAuthorityArn: str
@@ -246,6 +297,16 @@ class ListCertificateAuthoritiesRequestTypeDef(TypedDict):
     MaxResults: NotRequired[int]
     NextToken: NotRequired[str]
     ResourceOwner: NotRequired[ResourceOwnerType]
+
+class ListCertificateAuthorityAssociationsRequestTypeDef(TypedDict):
+    CertificateAuthorityArn: str
+    MaxResults: NotRequired[int]
+    NextToken: NotRequired[str]
+
+class ListCertificateAuthorityReplicasRequestTypeDef(TypedDict):
+    CertificateAuthorityArn: str
+    MaxResults: NotRequired[int]
+    NextToken: NotRequired[str]
 
 class ListPermissionsRequestTypeDef(TypedDict):
     CertificateAuthorityArn: str
@@ -318,14 +379,37 @@ class ASN1SubjectTypeDef(TypedDict):
     GenerationQualifier: NotRequired[str]
     CustomAttributes: NotRequired[Sequence[CustomAttributeTypeDef]]
 
-class ImportCertificateAuthorityCertificateRequestTypeDef(TypedDict):
+class BatchCreateCertificateAuthorityReplicaRequestEntryTypeDef(TypedDict):
+    ReplicaRegion: str
+    IdempotencyToken: str
+    Tags: NotRequired[Sequence[TagTypeDef]]
+
+class CreateCertificateAuthorityReplicaRequestTypeDef(TypedDict):
     CertificateAuthorityArn: str
-    Certificate: BlobTypeDef
-    CertificateChain: NotRequired[BlobTypeDef]
+    ReplicaRegion: str
+    Tags: NotRequired[Sequence[TagTypeDef]]
+    IdempotencyToken: NotRequired[str]
+
+class TagCertificateAuthorityRequestTypeDef(TypedDict):
+    CertificateAuthorityArn: str
+    Tags: Sequence[TagTypeDef]
+
+class UntagCertificateAuthorityRequestTypeDef(TypedDict):
+    CertificateAuthorityArn: str
+    Tags: Sequence[TagTypeDef]
+
+class BatchCreateCertificateAuthorityReplicaResponseTypeDef(TypedDict):
+    Successful: list[ReplicaTypeDef]
+    Failed: list[FailedReplicaTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
 
 class CreateCertificateAuthorityAuditReportResponseTypeDef(TypedDict):
     AuditReportId: str
     S3Key: str
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class CreateCertificateAuthorityReplicaResponseTypeDef(TypedDict):
+    Replica: ReplicaTypeDef
     ResponseMetadata: ResponseMetadataTypeDef
 
 class CreateCertificateAuthorityResponseTypeDef(TypedDict):
@@ -362,20 +446,30 @@ class GetPolicyResponseTypeDef(TypedDict):
 
 class IssueCertificateResponseTypeDef(TypedDict):
     CertificateArn: str
+    Certificate: str
+    CertificateChain: str
     ResponseMetadata: ResponseMetadataTypeDef
+
+class ListCertificateAuthorityReplicasResponseTypeDef(TypedDict):
+    Replicas: list[ReplicaTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
 
 class ListTagsResponseTypeDef(TypedDict):
     Tags: list[TagTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
     NextToken: NotRequired[str]
 
-class TagCertificateAuthorityRequestTypeDef(TypedDict):
+class ImportCertificateAuthorityCertificateRequestTypeDef(TypedDict):
     CertificateAuthorityArn: str
-    Tags: Sequence[TagTypeDef]
+    Certificate: BlobTypeDef
+    CertificateChain: NotRequired[BlobTypeDef]
 
-class UntagCertificateAuthorityRequestTypeDef(TypedDict):
-    CertificateAuthorityArn: str
-    Tags: Sequence[TagTypeDef]
+class ListCertificateAuthorityAssociationsResponseTypeDef(TypedDict):
+    Associations: list[AssociationTypeDef]
+    ServiceAffiliation: ServiceAffiliationTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
 
 class CrlConfigurationTypeDef(TypedDict):
     Enabled: bool
@@ -407,6 +501,14 @@ class ListCertificateAuthoritiesRequestPaginateTypeDef(TypedDict):
     ResourceOwner: NotRequired[ResourceOwnerType]
     PaginationConfig: NotRequired[PaginatorConfigTypeDef]
 
+class ListCertificateAuthorityAssociationsRequestPaginateTypeDef(TypedDict):
+    CertificateAuthorityArn: str
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+class ListCertificateAuthorityReplicasRequestPaginateTypeDef(TypedDict):
+    CertificateAuthorityArn: str
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
 class ListPermissionsRequestPaginateTypeDef(TypedDict):
     CertificateAuthorityArn: str
     PaginationConfig: NotRequired[PaginatorConfigTypeDef]
@@ -435,6 +537,10 @@ class GeneralNameOutputTypeDef(TypedDict):
     RegisteredId: NotRequired[str]
 
 ASN1SubjectUnionTypeDef = Union[ASN1SubjectTypeDef, ASN1SubjectOutputTypeDef]
+
+class BatchCreateCertificateAuthorityReplicaRequestTypeDef(TypedDict):
+    CertificateAuthorityArn: str
+    Replicas: Sequence[BatchCreateCertificateAuthorityReplicaRequestEntryTypeDef]
 
 class RevocationConfigurationTypeDef(TypedDict):
     CrlConfiguration: NotRequired[CrlConfigurationTypeDef]
@@ -510,6 +616,8 @@ CertificateAuthorityTypeDef = TypedDict(
         "RestorableUntil": NotRequired[datetime],
         "KeyStorageSecurityStandard": NotRequired[KeyStorageSecurityStandardType],
         "UsageMode": NotRequired[CertificateAuthorityUsageModeType],
+        "ServiceAffiliation": NotRequired[ServiceAffiliationTypeDef],
+        "MultiRegionConfiguration": NotRequired[MultiRegionConfigurationTypeDef],
     },
 )
 
@@ -545,6 +653,7 @@ class IssueCertificateRequestTypeDef(TypedDict):
     TemplateArn: NotRequired[str]
     ValidityNotBefore: NotRequired[ValidityTypeDef]
     IdempotencyToken: NotRequired[str]
+    ReturnValues: NotRequired[IssueCertificateReturnValueType]
 
 class CreateCertificateAuthorityRequestTypeDef(TypedDict):
     CertificateAuthorityConfiguration: CertificateAuthorityConfigurationUnionTypeDef
@@ -554,3 +663,4 @@ class CreateCertificateAuthorityRequestTypeDef(TypedDict):
     KeyStorageSecurityStandard: NotRequired[KeyStorageSecurityStandardType]
     Tags: NotRequired[Sequence[TagTypeDef]]
     UsageMode: NotRequired[CertificateAuthorityUsageModeType]
+    ServiceAffiliation: NotRequired[ServiceAffiliationTypeDef]

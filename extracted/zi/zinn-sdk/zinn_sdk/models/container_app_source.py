@@ -2,6 +2,10 @@ from enum import StrEnum
 
 
 class ContainerAppSource(StrEnum):
+    BUILDER_BOLT = "builder_bolt"
+    BUILDER_LOVABLE = "builder_lovable"
+    BUILDER_REPLIT = "builder_replit"
+    BUILDER_V0 = "builder_v0"
     IMPORT_HEROKU = "import_heroku"
     IMPORT_NETLIFY = "import_netlify"
     IMPORT_RENDER = "import_render"

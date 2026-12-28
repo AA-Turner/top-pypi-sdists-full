@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import base64
 import hashlib
 import logging
@@ -7,6 +9,8 @@ import threading
 from io import BytesIO as StringIO
 from typing import Any, Callable
 
+import paramiko
+
 from ncclient.capabilities import Capabilities
 from ncclient.logging_ import SessionLoggerAdapter
 from ncclient.transport.errors import AuthenticationError, SSHError, SSHUnknownHostError
@@ -14,6 +18,8 @@ from ncclient.transport.parser import DefaultXMLParser
 from ncclient.transport.session import Session
 from ssh.channel import Channel
 from ssh.exceptions import AuthenticationDenied, ChannelOpenFailure, KeyImportError
+from ssh.exceptions import BaseSSHError as LibSSHBaseError
+from ssh.exceptions import EOF as LibSSHEOF
 from ssh.exceptions import SSHError as LibSSHError
 from ssh.key import import_privkey_file, import_privkey_base64
 from ssh.options import HOST, KNOWNHOSTS, USER
@@ -39,6 +45,13 @@ def default_unknown_host_cb(host: str, fingerprint: str) -> bool:
 
 
 class LibSSHSession(Session):
+    """NETCONF session over libssh (ssh-python).
+
+    A libssh session must only be used by one thread at a time. Once the
+    NETCONF session is established, the session thread (:meth:`run`) is the
+    sole user of the libssh session and channel: it reads, writes and, on
+    shutdown, closes them. Other threads only signal it via ``_closing``.
+    """
 
     _buffer: StringIO
     _channel: Channel | None
@@ -47,11 +60,8 @@ class LibSSHSession(Session):
     _device_handler: Any
     _host: str | None
     _message_list: list
-    _receiver_thread: threading.Thread | None
     _session: LSession | None
     _socket: socket.socket | None
-    _socket_r: socket.socket
-    _socket_w: socket.socket
     logger: SessionLoggerAdapter
     parser: DefaultXMLParser
 
@@ -69,29 +79,6 @@ class LibSSHSession(Session):
         self._closing = threading.Event()
         self.parser = DefaultXMLParser(self)
         self.logger = SessionLoggerAdapter(logger, {"session": self})
-        self._socket_r, self._socket_w = socket.socketpair()
-        self._receiver_thread = None
-
-    def _receiver_loop(self, socket_w: socket.socket, channel):
-        """
-        The receiver loop reads data from the SSH channel and writes it to the transport socket.
-
-        ### Parameters:
-        - socket_w: The writable end of the socket pair used for communication.
-        - channel: The SSH channel to read data from.
-        """
-        while True:
-            try:
-                data = channel.read()
-            except LibSSHError:
-                logger.error("Channel read error")
-                break
-            if data[0] == 0:
-                # EOF received
-                self._closing.set()
-                break
-            socket_w.send(data[1])
-        socket_w.close()
 
     def connect(
         self,
@@ -184,7 +171,10 @@ class LibSSHSession(Session):
         self._session.options_set(KNOWNHOSTS, os.path.expanduser("~/.ssh/known_hosts"))
         self._session.options_set_port(port)
         self._session.set_socket(sock)
-        self._session.connect()
+        try:
+            self._session.connect()
+        except LibSSHBaseError as e:
+            raise SSHError(f"Negotiation failed: {e}") from e
 
         if hostkey_verify:
             is_known_host = False
@@ -195,9 +185,22 @@ class LibSSHSession(Session):
                 if server_pubkey_base64 == hostkey_b64:
                     is_known_host = True
             else:
-                # check known hosts file
-                if self._session.is_server_known():
-                    is_known_host = True
+                # Check the known hosts file. ssh-python's is_server_known()
+                # reduces libssh's result to a bool that is also True when
+                # known_hosts holds a different key, or a key of a different
+                # type, for the host (#686). Match the presented key here
+                # instead, as the paramiko transport does.
+                host_keys = paramiko.HostKeys()
+                try:
+                    host_keys.load(os.path.expanduser("~/.ssh/known_hosts"))
+                except IOError:
+                    pass
+                server_key = base64.b64decode(server_pubkey_base64)
+                is_known_host = any(
+                    known_key.asbytes() == server_key
+                    for lookup in (host, f"[{host}]:{port}")
+                    for known_key in (host_keys.lookup(lookup) or {}).values()
+                )
 
             def openssh_fingerprint_md5(base64_key: str) -> str:
                 """
@@ -334,13 +337,6 @@ class LibSSHSession(Session):
                     f"Could not open NETCONF session on channel to {host}:{port}"
                 ) from e
 
-        self._receiver_thread = threading.Thread(
-            target=self._receiver_loop,
-            args=(self._socket_w, self._channel),
-            daemon=True,
-        )
-        self._receiver_thread.start()
-
         self._host = host
         self._socket = sock
         self._connected = True
@@ -358,12 +354,49 @@ class LibSSHSession(Session):
 
     def _transport_read(self):
         """
-        Read data from the transport layer.
+        Read data from the SSH channel without blocking. Called only from the
+        session thread.
 
         ### Returns:
-        - Data read from the transport layer.
+        - The data read; or None if nothing is available yet (e.g. only SSH
+          control traffic such as a window adjust arrived); or b"" at end of
+          session (closing requested, EOF, or a channel error).
         """
-        return self._socket_r.recv(BUF_SIZE)
+        if self._closing.is_set():
+            return b""
+        assert self._channel is not None
+        try:
+            size, data = self._channel.read_nonblocking(BUF_SIZE)
+        except LibSSHEOF:
+            # EOF received
+            self._closing.set()
+            return b""
+        except LibSSHError:
+            self.logger.error("Channel read error")
+            return b""
+        if size > 0:
+            return data
+        if self._channel.is_eof():
+            # EOF received
+            self._closing.set()
+            return b""
+        return None
+
+    def _transport_read_ready(self):
+        """
+        Whether a read should be attempted without waiting on the socket:
+        libssh may already hold channel data it read off the socket while
+        handling another operation (e.g. a large write), or the session is
+        closing and the main loop should be woken to exit.
+        """
+        if self._closing.is_set():
+            return True
+        assert self._channel is not None
+        try:
+            return self._channel.poll() != 0
+        except (LibSSHEOF, LibSSHError):
+            # Let _transport_read() report EOF or the error.
+            return True
 
     def _transport_write(self, data: bytes) -> int:
         """
@@ -381,28 +414,55 @@ class LibSSHSession(Session):
 
     def _transport_register(self, selector, event):
         """
-        Register the socket with the selector for the specified event.
+        Register the SSH connection's socket with the selector for the specified event.
 
         ### Parameters:
         - selector: The selector to register the socket with.
         - event: The event type to register for (e.g., read, write).
         """
-        selector.register(self._socket_r, event)
+        selector.register(self._socket, event)
+
+    def run(self):
+        """
+        Session thread main loop. The libssh channel and socket are closed
+        here, in the session thread, once the loop exits.
+        """
+        try:
+            super().run()
+        finally:
+            self._close_channel()
+
+    def _close_channel(self):
+        """
+        Close the libssh channel and the socket. Must only be called by the
+        session thread, or when the session thread is not running.
+        """
+        channel, self._channel = self._channel, None
+        if channel is not None:
+            try:
+                if not channel.is_closed():
+                    channel.close()
+            except (LibSSHEOF, LibSSHError):
+                self.logger.debug("Error closing channel", exc_info=True)
+        if self._socket is not None:
+            self._socket.close()
 
     def close(self):
         """
         Close the SSH session and clean up resources.
+
+        When called from another thread, this only signals the session thread
+        and waits for it to close the libssh channel itself, so the libssh
+        session is never used by two threads at once.
         """
-        assert self._channel is not None
-        assert self._socket is not None
         self._closing.set()
-        if not self._channel.is_closed():
-            self._channel.close()
-        # wait for the transport thread to close.
-        if self.is_alive() and (self is not threading.current_thread()):
-            self.join()
-        self._channel = None
-        self._socket.close()
+        if self is not threading.current_thread():
+            if self.is_alive():
+                # The session thread closes the channel on its way out.
+                self.join()
+            else:
+                # The session thread was never started or has already exited.
+                self._close_channel()
         self._connected = False
 
     @property

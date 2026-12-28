@@ -25,6 +25,9 @@ else:
 __all__ = (
     "ABTestExecutionStatusType",
     "ABTestStatusType",
+    "AgentInsightArchiveStatusType",
+    "AgentInsightCustomerMetadataStatusType",
+    "AmountModeType",
     "AutomationStreamStatusType",
     "BatchEvaluationStatusType",
     "BedrockAgentCoreServiceName",
@@ -32,18 +35,24 @@ __all__ = (
     "BrowserActionStatusType",
     "BrowserEnterprisePolicyTypeType",
     "BrowserSessionStatusType",
+    "BuyerApprovalStatusType",
     "CapacityProviderSessionStatusType",
+    "CaptureStatusType",
+    "CaptureStrategyType",
     "CloudWatchLogsFilterOperatorType",
     "CodeInterpreterSessionStatusType",
     "CommandExecutionStatusType",
     "ContentBlockTypeType",
     "CryptoWalletNetworkType",
     "CurrencyType",
+    "DatasetGenerationStatusType",
     "DescriptorTypeType",
     "EventFilterConditionType",
     "ExtractionJobStatusType",
     "ExtractionModeType",
     "FindingTargetTypeType",
+    "GenerationFilterOperatorType",
+    "GroundTruthFieldType",
     "HarnessBedrockApiFormatType",
     "HarnessConversationRoleType",
     "HarnessHookDecisionType",
@@ -56,10 +65,14 @@ __all__ = (
     "InsightTypeType",
     "InsightsFailureCategoryType",
     "InstrumentBalanceTokenType",
+    "JwkEllipticCurveType",
+    "JwkKeyTypeType",
     "LanguageRuntimeType",
     "ListABTestsPaginatorName",
     "ListActorsPaginatorName",
+    "ListAgentInsightsPaginatorName",
     "ListBatchEvaluationsPaginatorName",
+    "ListDatasetGenerationsPaginatorName",
     "ListEventsPaginatorName",
     "ListMemoryExtractionJobsPaginatorName",
     "ListMemoryRecordsPaginatorName",
@@ -74,9 +87,12 @@ __all__ = (
     "Oauth2FlowTypeType",
     "OperatorTypeType",
     "PaginatorName",
+    "PayPalEnvironmentTypeType",
     "PaymentHttpMethodTypeType",
     "PaymentInstrumentStatusType",
     "PaymentInstrumentTypeType",
+    "PaymentIntentCurrencyType",
+    "PaymentIntentStatusType",
     "PaymentSessionStatusType",
     "PaymentStatusType",
     "PaymentTypeType",
@@ -84,12 +100,15 @@ __all__ = (
     "RecommendationStatusType",
     "RecommendationTypeType",
     "RecordExpiryActionType",
+    "RedactionIdentifierType",
     "RegistryRecordStatusType",
     "ResourceContentTypeType",
     "ResourceServiceName",
+    "ResultAggregationType",
     "ResultDestinationType",
     "RetrieveMemoryRecordsPaginatorName",
     "RoleType",
+    "ScenarioTypeType",
     "ScreenshotFormatType",
     "ServiceName",
     "SessionStatusType",
@@ -110,6 +129,11 @@ ABTestStatusType = Literal[
     "UPDATE_FAILED",
     "UPDATING",
 ]
+AgentInsightArchiveStatusType = Literal["ACTIVE", "ARCHIVED"]
+AgentInsightCustomerMetadataStatusType = Literal[
+    "AVAILABLE", "CUSTOMER_KEY_UNAVAILABLE", "UNAVAILABLE"
+]
+AmountModeType = Literal["EXACT", "UPTO"]
 AutomationStreamStatusType = Literal["DISABLED", "ENABLED"]
 BatchEvaluationStatusType = Literal[
     "COMPLETED",
@@ -125,9 +149,18 @@ BlockchainChainIdType = Literal["BASE", "BASE_SEPOLIA", "ETHEREUM", "SOLANA", "S
 BrowserActionStatusType = Literal["FAILED", "SUCCESS"]
 BrowserEnterprisePolicyTypeType = Literal["MANAGED", "RECOMMENDED"]
 BrowserSessionStatusType = Literal["READY", "TERMINATED"]
+BuyerApprovalStatusType = Literal[
+    "BUYER_APPROVAL_CONFIRMED",
+    "BUYER_APPROVAL_EXPIRED",
+    "BUYER_APPROVAL_IN_PROGRESS",
+    "BUYER_APPROVAL_REJECTED",
+    "BUYER_APPROVAL_REQUIRED",
+]
 CapacityProviderSessionStatusType = Literal[
     "Active", "Deleted", "Deleting", "Deprovisioning", "Provisioning", "Stopped"
 ]
+CaptureStatusType = Literal["CAPTURED", "CAPTURE_PENDING", "FAILED"]
+CaptureStrategyType = Literal["FUTURE", "INSTANT", "SETUP"]
 CloudWatchLogsFilterOperatorType = Literal[
     "Contains",
     "Equals",
@@ -143,11 +176,25 @@ CommandExecutionStatusType = Literal["COMPLETED", "TIMED_OUT"]
 ContentBlockTypeType = Literal["image", "resource", "resource_link", "text"]
 CryptoWalletNetworkType = Literal["ETHEREUM", "SOLANA"]
 CurrencyType = Literal["USD"]
+DatasetGenerationStatusType = Literal[
+    "COMPLETED", "COMPLETED_WITH_ERRORS", "DELETING", "FAILED", "IN_PROGRESS"
+]
 DescriptorTypeType = Literal["A2A", "AGENT_SKILLS", "CUSTOM", "MCP"]
 EventFilterConditionType = Literal["HAS_EVENTS"]
 ExtractionJobStatusType = Literal["FAILED"]
 ExtractionModeType = Literal["SKIP"]
 FindingTargetTypeType = Literal["SPAN_ID", "SPAN_NAME", "TRACE_ID"]
+GenerationFilterOperatorType = Literal[
+    "Contains",
+    "Equals",
+    "GreaterThan",
+    "GreaterThanOrEqual",
+    "LessThan",
+    "LessThanOrEqual",
+    "NotContains",
+    "NotEquals",
+]
+GroundTruthFieldType = Literal["expected_response", "expected_trajectory"]
 HarnessBedrockApiFormatType = Literal["chat_completions", "converse_stream", "responses"]
 HarnessConversationRoleType = Literal["assistant", "user"]
 HarnessHookDecisionType = Literal["allow", "deny"]
@@ -219,10 +266,14 @@ InsightsFailureCategoryType = Literal[
     "task-instruction-category-problem-id",
 ]
 InstrumentBalanceTokenType = Literal["USDC"]
+JwkEllipticCurveType = Literal["P-256", "P-384", "P-521"]
+JwkKeyTypeType = Literal["EC"]
 LanguageRuntimeType = Literal["deno", "nodejs", "python"]
 ListABTestsPaginatorName = Literal["list_ab_tests"]
 ListActorsPaginatorName = Literal["list_actors"]
+ListAgentInsightsPaginatorName = Literal["list_agent_insights"]
 ListBatchEvaluationsPaginatorName = Literal["list_batch_evaluations"]
+ListDatasetGenerationsPaginatorName = Literal["list_dataset_generations"]
 ListEventsPaginatorName = Literal["list_events"]
 ListMemoryExtractionJobsPaginatorName = Literal["list_memory_extraction_jobs"]
 ListMemoryRecordsPaginatorName = Literal["list_memory_records"]
@@ -247,23 +298,143 @@ MouseButtonType = Literal["LEFT", "MIDDLE", "RIGHT"]
 OAuthGrantTypeType = Literal["AUTHORIZATION_CODE", "CLIENT_CREDENTIALS", "TOKEN_EXCHANGE"]
 Oauth2FlowTypeType = Literal["M2M", "ON_BEHALF_OF_TOKEN_EXCHANGE", "USER_FEDERATION"]
 OperatorTypeType = Literal["EQUALS_TO", "EXISTS", "NOT_EXISTS"]
+PayPalEnvironmentTypeType = Literal["LIVE", "SANDBOX"]
 PaymentHttpMethodTypeType = Literal["DELETE", "GET", "PATCH", "POST", "PUT"]
 PaymentInstrumentStatusType = Literal["ACTIVE", "BLOCKED", "DELETED", "FAILED", "INITIATED"]
 PaymentInstrumentTypeType = Literal["EMBEDDED_CRYPTO_WALLET"]
+PaymentIntentCurrencyType = Literal["EUR", "USD"]
+PaymentIntentStatusType = Literal[
+    "AUTHORIZED",
+    "CANCELLED",
+    "CAPTURED",
+    "CREATED",
+    "FAILED",
+    "INITIATED",
+    "PARTIALLY_CAPTURED",
+    "PAYMENT_DECLINED",
+    "REAUTH_REQUIRED",
+    "SAVED",
+    "SAVE_FAILED",
+    "SAVE_PENDING",
+]
 PaymentSessionStatusType = Literal["ACTIVE", "DELETED", "EXPIRED"]
 PaymentStatusType = Literal["PROOF_GENERATED"]
-PaymentTypeType = Literal["CRYPTO_X402", "MPP"]
+PaymentTypeType = Literal["AWS_BILLING_X402", "CRYPTO_X402", "MPP"]
 ProgrammingLanguageType = Literal["javascript", "python", "typescript"]
 RecommendationStatusType = Literal["COMPLETED", "DELETING", "FAILED", "IN_PROGRESS", "PENDING"]
 RecommendationTypeType = Literal["SYSTEM_PROMPT_RECOMMENDATION", "TOOL_DESCRIPTION_RECOMMENDATION"]
 RecordExpiryActionType = Literal["REMOVE"]
+RedactionIdentifierType = Literal[
+    "ADDRESS",
+    "AWS_SECRET_KEY",
+    "BANK_ACCOUNT_NUMBER_DE",
+    "BANK_ACCOUNT_NUMBER_ES",
+    "BANK_ACCOUNT_NUMBER_FR",
+    "BANK_ACCOUNT_NUMBER_GB",
+    "BANK_ACCOUNT_NUMBER_IT",
+    "BANK_ACCOUNT_NUMBER_US",
+    "CEP_CODE_BR",
+    "CNPJ_BR",
+    "CPF_CODE_BR",
+    "CREDIT_CARD_EXPIRATION",
+    "CREDIT_CARD_MAGNETIC_STRIPE",
+    "CREDIT_CARD_NUMBER",
+    "CREDIT_CARD_SECURITY_CODE",
+    "DATE_OF_BIRTH",
+    "DRIVERS_LICENSE_AT",
+    "DRIVERS_LICENSE_AU",
+    "DRIVERS_LICENSE_BE",
+    "DRIVERS_LICENSE_BG",
+    "DRIVERS_LICENSE_CA",
+    "DRIVERS_LICENSE_CY",
+    "DRIVERS_LICENSE_CZ",
+    "DRIVERS_LICENSE_DE",
+    "DRIVERS_LICENSE_DK",
+    "DRIVERS_LICENSE_EE",
+    "DRIVERS_LICENSE_ES",
+    "DRIVERS_LICENSE_FI",
+    "DRIVERS_LICENSE_FR",
+    "DRIVERS_LICENSE_GB",
+    "DRIVERS_LICENSE_GR",
+    "DRIVERS_LICENSE_HR",
+    "DRIVERS_LICENSE_HU",
+    "DRIVERS_LICENSE_IE",
+    "DRIVERS_LICENSE_IT",
+    "DRIVERS_LICENSE_LT",
+    "DRIVERS_LICENSE_LU",
+    "DRIVERS_LICENSE_LV",
+    "DRIVERS_LICENSE_MT",
+    "DRIVERS_LICENSE_NL",
+    "DRIVERS_LICENSE_PL",
+    "DRIVERS_LICENSE_PT",
+    "DRIVERS_LICENSE_RO",
+    "DRIVERS_LICENSE_SE",
+    "DRIVERS_LICENSE_SI",
+    "DRIVERS_LICENSE_SK",
+    "DRIVERS_LICENSE_US",
+    "DRUG_ENFORCEMENT_AGENCY_NUMBER_US",
+    "ELECTORAL_ROLL_NUMBER_GB",
+    "EMAIL_ADDRESS",
+    "HEALTHCARE_PROCEDURE_CODE_US",
+    "HEALTH_INSURANCE_CARD_NUMBER_EU",
+    "HEALTH_INSURANCE_CLAIM_NUMBER_US",
+    "HEALTH_INSURANCE_NUMBER_FR",
+    "INDIVIDUAL_TAX_IDENTIFICATION_NUMBER_US",
+    "INSEE_CODE_FR",
+    "IP_ADDRESS",
+    "LAT_LONG",
+    "MEDICARE_BENEFICIARY_NUMBER_US",
+    "NAME",
+    "NATIONAL_DRUG_CODE_US",
+    "NATIONAL_IDENTIFICATION_NUMBER_DE",
+    "NATIONAL_IDENTIFICATION_NUMBER_ES",
+    "NATIONAL_IDENTIFICATION_NUMBER_IT",
+    "NATIONAL_INSURANCE_NUMBER_GB",
+    "NATIONAL_PROVIDER_ID_US",
+    "NHS_NUMBER_GB",
+    "NIE_NUMBER_ES",
+    "NIF_NUMBER_ES",
+    "OPEN_SSH_PRIVATE_KEY",
+    "PASSPORT_NUMBER_CA",
+    "PASSPORT_NUMBER_DE",
+    "PASSPORT_NUMBER_ES",
+    "PASSPORT_NUMBER_FR",
+    "PASSPORT_NUMBER_GB",
+    "PASSPORT_NUMBER_IT",
+    "PASSPORT_NUMBER_US",
+    "PERMANENT_RESIDENCE_NUMBER_CA",
+    "PERSONAL_HEALTH_NUMBER_CA",
+    "PGP_PRIVATE_KEY",
+    "PHONE_NUMBER_BR",
+    "PHONE_NUMBER_DE",
+    "PHONE_NUMBER_ES",
+    "PHONE_NUMBER_FR",
+    "PHONE_NUMBER_GB",
+    "PHONE_NUMBER_IT",
+    "PHONE_NUMBER_US",
+    "PKCS_PRIVATE_KEY",
+    "POSTAL_CODE_CA",
+    "PUTTY_PRIVATE_KEY",
+    "RG_NUMBER_BR",
+    "SOCIAL_INSURANCE_NUMBER_CA",
+    "SSN_ES",
+    "SSN_US",
+    "TAX_ID_DE",
+    "TAX_ID_ES",
+    "TAX_ID_FR",
+    "TAX_ID_GB",
+    "VEHICLE_IDENTIFICATION_NUMBER",
+    "ZIP_CODE_US",
+]
 RegistryRecordStatusType = Literal[
     "APPROVED", "DEPRECATED", "DRAFT", "PENDING_APPROVAL", "REJECTED"
 ]
 ResourceContentTypeType = Literal["blob", "text"]
+ResultAggregationType = Literal["AllMatch", "AnyMatch", "Max", "Mean", "Min"]
 ResultDestinationType = Literal["DEDICATED_LOG_GROUP", "SOURCE_LOG_GROUP"]
 RetrieveMemoryRecordsPaginatorName = Literal["retrieve_memory_records"]
 RoleType = Literal["ASSISTANT", "OTHER", "TOOL", "USER"]
+ScenarioTypeType = Literal["DYNAMIC", "FIXED"]
 ScreenshotFormatType = Literal["PNG"]
 SessionStatusType = Literal["FAILED", "IN_PROGRESS"]
 TaskStatusType = Literal["canceled", "completed", "failed", "submitted", "working"]
@@ -287,22 +458,28 @@ ValidationExceptionReasonType = Literal[
 ]
 BedrockAgentCoreServiceName = Literal["bedrock-agentcore"]
 ServiceName = Literal[
+    "abuse-signal",
     "accessanalyzer",
     "account",
     "account-access",
+    "account-access-runtime",
     "acm",
     "acm-pca",
+    "agent-discovery",
     "agent-registry",
     "agent-registry-control",
     "aiops",
     "amp",
     "amplify",
     "amplifybackend",
+    "amplifygen3",
     "amplifyuibuilder",
     "apigateway",
     "apigatewaymanagementapi",
     "apigatewayv2",
+    "apiportal",
     "appconfig",
+    "appconfigcloudextension",
     "appconfigdata",
     "appfabric",
     "appflow",
@@ -312,18 +489,21 @@ ServiceName = Literal[
     "application-signals",
     "applicationcostprofiler",
     "appmesh",
+    "appmonetization",
     "apprunner",
     "appstream",
     "appsync",
     "arc-region-switch",
     "arc-zonal-shift",
     "artifact",
+    "assurance",
     "athena",
     "auditmanager",
     "autoscaling",
     "autoscaling-plans",
     "b2bi",
     "backup",
+    "backup-external",
     "backup-gateway",
     "backupsearch",
     "batch",
@@ -356,6 +536,7 @@ ServiceName = Literal[
     "cloud9",
     "cloudcontrol",
     "clouddirectory",
+    "cloudextensions",
     "cloudformation",
     "cloudfront",
     "cloudfront-keyvaluestore",
@@ -394,9 +575,14 @@ ServiceName = Literal[
     "connectcases",
     "connecthealth",
     "connectparticipant",
+    "connectscheduling",
+    "context",
+    "continuum",
     "controlcatalog",
     "controltower",
     "cost-optimization-hub",
+    "credentialbroker",
+    "credentialbroker-control",
     "cur",
     "customer-profiles",
     "databrew",
@@ -434,6 +620,7 @@ ServiceName = Literal[
     "elasticache",
     "elasticbeanstalk",
     "elb",
+    "elb-proxy",
     "elbv2",
     "elementalinference",
     "emr",
@@ -577,17 +764,21 @@ ServiceName = Literal[
     "odb",
     "omics",
     "opensearch",
+    "opensearchmemory",
     "opensearchserverless",
     "organizations",
     "osis",
     "outposts",
     "partnercentral-account",
+    "partnercentral-analytics",
     "partnercentral-benefits",
     "partnercentral-channel",
+    "partnercentral-marketing",
     "partnercentral-revenue-measurement",
     "partnercentral-selling",
     "payment-cryptography",
     "payment-cryptography-data",
+    "payments",
     "pca-connector-ad",
     "pca-connector-scep",
     "pcs",
@@ -643,7 +834,9 @@ ServiceName = Literal[
     "sagemaker-a2i-runtime",
     "sagemaker-edge",
     "sagemaker-featurestore-runtime",
+    "sagemaker-gateway-runtime",
     "sagemaker-geospatial",
+    "sagemaker-inference-router-runtime",
     "sagemaker-metrics",
     "sagemaker-runtime",
     "sagemakerjobruntime",
@@ -683,6 +876,7 @@ ServiceName = Literal[
     "sso",
     "sso-admin",
     "sso-oidc",
+    "startups",
     "stepfunctions",
     "storagegateway",
     "sts",
@@ -727,7 +921,9 @@ ResourceServiceName = Literal[
 PaginatorName = Literal[
     "list_ab_tests",
     "list_actors",
+    "list_agent_insights",
     "list_batch_evaluations",
+    "list_dataset_generations",
     "list_events",
     "list_memory_extraction_jobs",
     "list_memory_records",

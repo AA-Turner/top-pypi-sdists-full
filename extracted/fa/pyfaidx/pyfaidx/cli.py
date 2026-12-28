@@ -1,10 +1,11 @@
 #!/usr/bin/env python
 
 import argparse
+import gzip
+import os
 import sys
-import os.path
 import re
-from pyfaidx import Fasta, Sequence, wrap_sequence, FetchError, ucsc_split, bed_split, get_valid_filename
+from pyfaidx import Fasta, wrap_sequence, FetchError, ucsc_split, bed_split, get_valid_filename
 from collections import defaultdict
 from operator import itemgetter
 from heapq import nlargest
@@ -12,7 +13,8 @@ from itertools import repeat
 
 def detect_fasta_newline(filepath):
     """Detect the newline style used in a FASTA file by reading the first non-header line."""
-    with open(filepath, 'rb') as f:
+    opener = gzip.open if os.fsdecode(filepath).lower().endswith(('.gz', '.bgz')) else open
+    with opener(filepath, 'rb') as f:
         for line in f:
             if not line.startswith(b'>'):
                 if line.endswith(b'\r\n'):
@@ -23,27 +25,41 @@ def detect_fasta_newline(filepath):
                     return '\r'
     return '\n'  # fallback
 
+def warn_not_found(name):
+    sys.stderr.write("warning: {name} not found in file\n".format(name=name))
+
+
+def name_filter(args):
+    """Return the function that selects record names for --regex and --invert-match."""
+    search = re.compile(args.regex).search
+    if args.invert_match:
+        return lambda name: not search(name)
+    return search
+
+
 def write_sequence(args):
     _, ext = os.path.splitext(args.fasta)
     if ext:
         ext = ext[1:]  # remove the dot from extension
 
-    filt_function = re.compile(args.regex).search
-
-    if args.invert_match:
-        filt_function = lambda x: not re.compile(args.regex).search(x)
+    filt_function = name_filter(args)
 
     fasta = Fasta(args.fasta, default_seq=args.default_seq, key_function=eval(args.header_function), strict_bounds=not args.lazy, split_char=args.delimiter, filt_function=filt_function, read_long_names=args.long_names, rebuild=not args.no_rebuild, duplicate_action=args.duplicates_action)
 
-    regions_to_fetch, split_function = split_regions(args)
+    regions_to_fetch, split_function = split_regions(args, fasta)
     if not regions_to_fetch:
         regions_to_fetch = fasta.keys()
+        split_function = lambda name: (name, None, None)
 
     header = False
+    newline = None
     for region in regions_to_fetch:
         name, start, end = split_function(region)
         # allow the split_funtion to return None to signify input we should skip
         if name == None:
+            continue
+        if name not in fasta:
+            warn_not_found(name)
             continue
         fetch_start, fetch_end = start, end
         reverse_complement = False
@@ -64,6 +80,8 @@ def write_sequence(args):
         if args.split_files:  # open output file based on sequence name
             filename = '.'.join(str(e) for e in (name, start, end, ext) if e)
             filename = get_valid_filename(filename)
+            if os.path.exists(filename) and os.path.samefile(filename, args.fasta):
+                raise ValueError("Split output %r would overwrite the input FASTA." % filename)
             outfile = open(filename, 'w')
         elif args.out:
             outfile = args.out
@@ -77,8 +95,10 @@ def write_sequence(args):
                 outfile.write(transform_sequence(args, fasta, name, fetch_start, fetch_end,
                                                  reverse_complement))
             else:
+                if newline is None and not args.no_output:
+                    newline = detect_fasta_newline(args.fasta)
                 for line in fetch_sequence(args, fasta, name, fetch_start, fetch_end,
-                                           reverse_complement):
+                                           reverse_complement, newline=newline):
                     outfile.write(line)
         except FetchError as e:
             raise FetchError(str(e) + " Try setting --lazy.\n")
@@ -87,42 +107,47 @@ def write_sequence(args):
     fasta.__exit__()
 
 
-def fetch_sequence(args, fasta, name, start=None, end=None, reverse_complement=False):
-    try:
-        line_len = fasta.faidx.index[name].lenc
-        sequence = fasta[name][start:end]
-        if reverse_complement:
-            sequence = -sequence
-    except KeyError:
-        sys.stderr.write("warning: {name} not found in file\n".format(**locals()))
-        return
+def fetch_sequence(args, fasta, name, start=None, end=None, reverse_complement=False, newline=None):
+    line_len = fasta.faidx.index[name].lenc
+    sequence = fasta[name][start:end]
+    if reverse_complement:
+        sequence = -sequence
     if args.complement:
         sequence = sequence.complement
     if args.reverse:
         sequence = sequence.reverse
     if args.no_output:
         return
+    if newline is None:
+        newline = detect_fasta_newline(args.fasta)
+    if newline == os.linesep:
+        newline = '\n'  # the text mode output translates it to os.linesep
     if args.no_names:
         pass
     else:
         if args.long_names:
-            yield ''.join(['>', fasta[name].long_name, '\n'])
+            yield ''.join(['>', fasta[name].long_name, newline])
         elif start is not None and end is not None and not args.no_coords:
-            yield ''.join(['>', sequence.fancy_name, '\n'])
+            yield ''.join(['>', sequence.fancy_name, newline])
         else:
-            yield ''.join(['>', sequence.name, '\n'])
-    newline = detect_fasta_newline(args.fasta)
+            yield ''.join(['>', sequence.name, newline])
     for line in wrap_sequence(line_len, sequence.seq, newline=newline):
         yield line
 
 
 def mask_sequence(args):
-    with Fasta(args.fasta, mutable=True, split_char=args.delimiter, duplicate_action=args.duplicates_action) as fasta:
-        regions_to_fetch, split_function = split_regions(args)
+    with Fasta(args.fasta, mutable=True, key_function=eval(args.header_function),
+               read_long_names=args.long_names, split_char=args.delimiter,
+               filt_function=name_filter(args),
+               duplicate_action=args.duplicates_action) as fasta:
+        regions_to_fetch, split_function = split_regions(args, fasta)
 
         for region in regions_to_fetch:
             rname, start, end = split_function(region)
             if rname is None:
+                continue
+            if rname not in fasta:
+                warn_not_found(rname)
                 continue
             if args.mask_with_default_seq:
                 if start is not None and end is not None:
@@ -137,13 +162,20 @@ def mask_sequence(args):
                 fasta[rname][start:end] = str(fasta[rname][start:end]).lower()
 
 
-def split_regions(args):
+def split_regions(args, fasta):
+    def split_name_or_region(region):
+        name, start, end = ucsc_split(region)
+        # a record name wins unless the region is also an interval of a record
+        if region in fasta and (start is None or name not in fasta):
+            return (region, None, None)
+        return (name, start, end)
+
     if args.bed:
         regions_to_fetch = args.bed
         split_function = bed_split
     else:
         regions_to_fetch = args.regions
-        split_function = ucsc_split
+        split_function = split_name_or_region
     return (regions_to_fetch, split_function)
 
 
@@ -151,26 +183,12 @@ def transform_sequence(args, fasta, name, start=None, end=None, reverse_compleme
       # first handle case where the output does not require sequence retrieval   
     if args.no_output:
         return
-    elif args.transform == 'bed':
-        if start is None and end is None:
-            return '{name}\t{start}\t{end}\n'.format(name=name, start=0, end=len(fasta[name]))
-        else:
-            s_proxy = Sequence(name=name,
-                               seq=''.join(['N',] * len(fasta[name])),
-                               start=1,
-                               end=len(fasta[name]))
-            s_proxy = s_proxy[start:end]
-            return '{name}\t{start}\t{end}\n'.format(name=s_proxy.name, start=s_proxy.start - 1 , end=s_proxy.end)
-    elif args.transform == 'chromsizes':
-        if start is None and end is None:
-            return '{name}\t{length}\n'.format(name=name, length=len(fasta[name]))
-        else:
-            s_proxy = Sequence(name=name,
-                               seq=''.join(['N',] * len(fasta[name])),
-                               start=1,
-                               end=len(fasta[name]))
-            s_proxy = s_proxy[start:end]
-            return '{name}\t{length}\n'.format(name=s_proxy.name, length=len(s_proxy))
+    elif args.transform in ('bed', 'chromsizes'):
+        # Match sequence slicing without materializing a chromosome of Ns.
+        start, end, _ = slice(start, end).indices(len(fasta[name]))
+        if args.transform == 'bed':
+            return '{name}\t{start}\t{end}\n'.format(name=name, start=start, end=end)
+        return '{name}\t{length}\n'.format(name=name, length=max(0, end - start))
     s = fasta[name][start:end]
     if reverse_complement:
         s = -s

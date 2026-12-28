@@ -45,17 +45,31 @@ fn parse_cook_args_recognises_release_and_workspace_flags() {
     assert!(parsed.workspace);
     assert!(parsed.profile.is_none());
     assert!(parsed.target.is_none());
-    assert!(!parsed.keep_recipe);
-    assert!(!parsed.prepare_only);
-    assert!(!parsed.cook_only);
+    assert!(!parsed.recipe.keeps_recipe());
+    assert!(!parsed.mode.is_prepare_only());
+    assert!(!parsed.mode.is_cook_only());
 }
 
 #[test]
 fn parse_cook_args_parses_target_in_both_forms() {
     let space = parse_cook_args(&argv(&["--target", "x86_64-unknown-linux-musl"])).unwrap();
-    assert_eq!(space.target.as_deref(), Some("x86_64-unknown-linux-musl"));
+    assert_eq!(
+        space
+            .target
+            .as_ref()
+            .map(crate::core::TargetSpec::triple)
+            .as_deref(),
+        Some("x86_64-unknown-linux-musl")
+    );
     let equals = parse_cook_args(&argv(&["--target=aarch64-apple-darwin"])).unwrap();
-    assert_eq!(equals.target.as_deref(), Some("aarch64-apple-darwin"));
+    assert_eq!(
+        equals
+            .target
+            .as_ref()
+            .map(crate::core::TargetSpec::triple)
+            .as_deref(),
+        Some("aarch64-apple-darwin")
+    );
 }
 
 #[test]
@@ -139,7 +153,7 @@ fn parse_cook_args_rejects_cook_only_without_recipe_path() {
 #[test]
 fn parse_cook_args_keep_recipe_flag() {
     let parsed = parse_cook_args(&argv(&["--keep-recipe"])).unwrap();
-    assert!(parsed.keep_recipe);
+    assert!(parsed.recipe.keeps_recipe());
 }
 
 #[test]
@@ -169,12 +183,12 @@ fn parse_cook_args_no_trim_flag() {
 fn parse_cook_args_recipe_path_in_both_forms() {
     let space = parse_cook_args(&argv(&["--recipe-path", "/tmp/r.json"])).unwrap();
     assert_eq!(
-        space.recipe_path.as_deref(),
+        space.recipe.explicit_path(),
         Some(std::path::Path::new("/tmp/r.json"))
     );
     let equals = parse_cook_args(&argv(&["--recipe-path=./out/recipe.json"])).unwrap();
     assert_eq!(
-        equals.recipe_path.as_deref(),
+        equals.recipe.explicit_path(),
         Some(std::path::Path::new("./out/recipe.json"))
     );
 }
@@ -202,7 +216,7 @@ fn build_chef_cook_args_release_workspace_target() {
     let args = CookArgs {
         release: true,
         workspace: true,
-        target: Some("x86_64-unknown-linux-musl".into()),
+        target: Some(crate::core::TargetSpec::parse("x86_64-unknown-linux-musl").unwrap()),
         ..Default::default()
     };
     let argv = build_chef_cook_args(&ctx, &args);
@@ -358,7 +372,7 @@ fn build_cook_context_uses_explicit_recipe_path_relative_to_manifest_dir() {
     )
     .unwrap();
     let args = CookArgs {
-        recipe_path: Some(PathBuf::from("out/recipe.json")),
+        recipe: crate::cook_mode::RecipeDisposition::Explicit(PathBuf::from("out/recipe.json")),
         ..Default::default()
     };
     let (ctx, guard) = build_cook_context(root, &args).unwrap();
@@ -378,7 +392,7 @@ fn build_cook_context_keep_recipe_drops_recipe_in_manifest_dir() {
     )
     .unwrap();
     let args = CookArgs {
-        keep_recipe: true,
+        recipe: crate::cook_mode::RecipeDisposition::KeepAtManifestDir,
         ..Default::default()
     };
     let (ctx, guard) = build_cook_context(root, &args).unwrap();
@@ -460,6 +474,47 @@ fn sanitize_cargo_chef_recipe_removes_generated_plugin_lines_from_manifests() {
     assert!(!first.contains("plugin = false"));
     assert!(first.contains("proc-macro = false"));
     assert!(second.contains("plugin = \"user-data\""));
+}
+
+#[test]
+fn sanitize_cargo_chef_recipe_manifests_strips_target_edition_and_plugin_but_keeps_package_edition()
+{
+    let tmp = kernal_api::fs::TemporaryDirectory::new().unwrap();
+    let recipe_path = tmp.path().join("recipe.json");
+    let recipe = serde_json::json!({
+        "skeleton": {
+            "manifests": [
+                {
+                    "relative_path": "Cargo.toml",
+                    "contents": "[package]\nname = \"soldr_dylints\"\nversion = \"0.0.1\"\nedition = \"2021\"\n\n[lib]\nname = \"soldr_dylints\"\ncrate-type = [\"cdylib\"]\nedition = \"2021\"\nplugin = false\ndoctest = false\n\n[[bin]]\nname = \"helper\"\nedition = \"2021\"\nplugin = true\n"
+                }
+            ]
+        }
+    });
+    std::fs::write(&recipe_path, serde_json::to_vec(&recipe).unwrap()).unwrap();
+
+    let removed = sanitize_cargo_chef_recipe_manifests(&recipe_path).unwrap();
+    let updated: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&recipe_path).unwrap()).unwrap();
+    let contents = updated["skeleton"]["manifests"][0]["contents"]
+        .as_str()
+        .unwrap();
+
+    assert_eq!(removed, 4);
+    assert!(
+        contents.contains(
+            "[package]\nname = \"soldr_dylints\"\nversion = \"0.0.1\"\nedition = \"2021\""
+        ),
+        "package.edition must be preserved:\n{contents}"
+    );
+    assert!(!contents.contains("plugin = false"), "{contents}");
+    assert!(!contents.contains("plugin = true"), "{contents}");
+    assert_eq!(
+        contents.matches("edition = \"2021\"").count(),
+        1,
+        "only [package].edition may remain:\n{contents}"
+    );
+    assert!(contents.contains("doctest = false"), "{contents}");
 }
 
 #[test]
@@ -605,8 +660,8 @@ fn patch_only_recipe_still_requires_the_exact_supplemental_build() {
 // pwsh leg of `setup-soldr-action.yml`. That workflow now runs on Linux only,
 // and the test passed 30/30 under `--stress-count` in bosn, so it runs by
 // default again (soldr#3741).
-#[test]
-fn index_cooked_artifact_skips_archive_pack_when_daemon_unavailable() {
+#[kernal_api::rt::tokio::test(crate = "kernal_api::rt::tokio")]
+async fn index_cooked_artifact_skips_archive_pack_when_daemon_unavailable() {
     let tmp = kernal_api::fs::TemporaryDirectory::new().unwrap();
     let repo = tmp.path().join("repo");
     init_git_repo_with_tracked_lock(&repo);
@@ -621,7 +676,7 @@ fn index_cooked_artifact_skips_archive_pack_when_daemon_unavailable() {
         recipe_owned_tempdir: false,
     };
     let args = CookArgs {
-        target: Some("x86_64-unknown-linux-gnu".to_string()),
+        target: Some(crate::core::TargetSpec::parse("x86_64-unknown-linux-gnu").unwrap()),
         ..Default::default()
     };
     let mut packer_called = false;
@@ -630,6 +685,7 @@ fn index_cooked_artifact_skips_archive_pack_when_daemon_unavailable() {
         packer_called = true;
         panic!("packer must not run when CookLookup cannot reach the daemon")
     })
+    .await
     .unwrap();
 
     assert!(
@@ -827,7 +883,8 @@ fn cook_marker_round_trip_preserves_fields() {
         version: COOK_MARKER_VERSION,
         recipe_sha256: "deadbeef".repeat(8),
         selection_sha256: "cafebabe".repeat(8),
-        rustc_version: "rustc 1.94.1 (abc 2025-12-25)".to_string(),
+        rustc_version: crate::core::RustcVersionLine::parse("rustc 1.94.1 (abc 2025-12-25)")
+            .unwrap(),
         soldr_version: "0.7.99".to_string(),
     };
     write_cook_marker(&path, &marker).unwrap();
@@ -878,7 +935,7 @@ fn cook_marker_inequality_when_any_field_differs() {
         version: COOK_MARKER_VERSION,
         recipe_sha256: "a".into(),
         selection_sha256: "selection-a".into(),
-        rustc_version: "rustc 1".into(),
+        rustc_version: crate::core::RustcVersionLine::parse("rustc 1").unwrap(),
         soldr_version: "0.7.50".into(),
     };
     let mut b = CookMarker {
@@ -897,11 +954,49 @@ fn cook_marker_inequality_when_any_field_differs() {
         "different package/feature selection must NOT warm-skip"
     );
     b.selection_sha256 = a.selection_sha256.clone();
-    b.rustc_version = "rustc 2".into();
+    b.rustc_version = crate::core::RustcVersionLine::parse("rustc 2").unwrap();
     assert_ne!(a, b, "different rustc must NOT warm-skip");
     b.rustc_version = a.rustc_version.clone();
     b.soldr_version = "0.7.51".into();
     assert_ne!(a, b, "different soldr must NOT warm-skip");
+}
+
+/// RED -> GREEN (soldr#5135): two markers computed when `rustc -V` fails
+/// must NEVER match as a warm cook hit, and a legacy marker on disk carrying
+/// `"rustc_version": ""` is rejected on read.
+#[test]
+fn failed_rustc_version_probes_never_match_as_warm_cook_hit() {
+    let dir = kernal_api::fs::TemporaryDirectory::new().unwrap();
+    let recipe_path = dir.path().join("recipe.json");
+    std::fs::write(&recipe_path, b"{\"skeleton\":{}}").unwrap();
+    let ctx = CookContext {
+        manifest_dir: dir.path().to_path_buf(),
+        recipe_path,
+        recipe_owned_tempdir: false,
+    };
+    let args = CookArgs::default();
+    let first =
+        compute_cook_marker_with_rustc(&ctx, &args, Err(SoldrError::Other("rustc failed".into())));
+    let second =
+        compute_cook_marker_with_rustc(&ctx, &args, Err(SoldrError::Other("rustc failed".into())));
+    assert!(first.is_none());
+    assert!(second.is_none());
+    assert!(
+        !warm_cook_marker_matches(first.as_ref(), second.as_ref()),
+        "None == None must never warm-skip"
+    );
+
+    // A legacy marker on disk with an empty rustc_version is rejected.
+    let marker_path = dir.path().join(COOK_MARKER_FILE_NAME);
+    let legacy = serde_json::json!({
+        "version": COOK_MARKER_VERSION,
+        "recipe_sha256": "abc",
+        "selection_sha256": "def",
+        "rustc_version": "",
+        "soldr_version": "0.9.68",
+    });
+    std::fs::write(&marker_path, legacy.to_string()).unwrap();
+    assert!(read_cook_marker(&marker_path).is_none());
 }
 
 /// soldr#2788: a path dependency the skeleton never materializes must be
@@ -1140,18 +1235,31 @@ fn recipe_requests_keep_chef_enabled() {
 
 #[test]
 fn warm_cook_marker_disables_skip_when_rustc_version_probe_fails_or_is_empty() {
+    let tmp = kernal_api::fs::TemporaryDirectory::new().unwrap();
+    let recipe_path = tmp.path().join("recipe.json");
+    std::fs::write(&recipe_path, "{}").unwrap();
+    let ctx = CookContext {
+        manifest_dir: tmp.path().to_path_buf(),
+        recipe_path,
+        recipe_owned_tempdir: false,
+    };
+    let parsed = parse_cook_args(&argv(&[])).unwrap();
     assert!(
-        checked_cook_rustc_version(Err(SoldrError::Other("probe timed out".into()))).is_none(),
+        compute_cook_marker_with_rustc(
+            &ctx,
+            &parsed,
+            Err(SoldrError::Other("probe timed out".into())),
+        )
+        .is_none(),
         "failed rustc version probe must disable warm-cook skip instead of writing empty version"
     );
     assert!(
-        checked_cook_rustc_version(Ok("   ".into())).is_none(),
-        "blank rustc version must disable warm-cook skip"
+        crate::core::RustcVersionLine::parse("   ").is_err(),
+        "blank rustc version must be rejected before warm-cook marker creation"
     );
-    assert_eq!(
-        checked_cook_rustc_version(Ok("rustc 1.100.1 (abc)".into())).as_deref(),
-        Some("rustc 1.100.1 (abc)")
-    );
+    let ok_ver = crate::core::RustcVersionLine::parse("rustc 1.100.1 (abc)").unwrap();
+    let marker = compute_cook_marker_with_rustc(&ctx, &parsed, Ok(ok_ver)).unwrap();
+    assert_eq!(marker.rustc_version.as_str(), "rustc 1.100.1 (abc)");
 }
 
 /// forge-ci/soldr#5132: empty `--target=` must yield `None`, not `Some("")`.

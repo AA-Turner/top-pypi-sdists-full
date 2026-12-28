@@ -8,6 +8,7 @@ import dataclasses
 import hashlib
 import json
 import logging
+import threading
 import uuid
 from pathlib import Path
 
@@ -116,10 +117,54 @@ _LEGACY_HPW = 1
 # ``(kind, splits, tile_tokens, min_blocks_per_sm, hpw)``. Buckets are
 # log2-ish spaced covering production prefill range, see
 # ``_AUTOTUNE_SEQ_LEN_BUCKETS``.
-_AUTOTUNE_TABLES: dict[tuple, dict[tuple[int, int], tuple[str, int, int, int, int]]] = {}
+class _LockedDict(dict):
+    """Thread-safe dict subclass for free-threaded Python (cp314t / PYTHON_GIL=0)."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._lock = threading.RLock()
+
+    def __getitem__(self, key):
+        with self._lock:
+            return super().__getitem__(key)
+
+    def __setitem__(self, key, value):
+        with self._lock:
+            super().__setitem__(key, value)
+
+    def __delitem__(self, key):
+        with self._lock:
+            super().__delitem__(key)
+
+    def __contains__(self, key):
+        with self._lock:
+            return super().__contains__(key)
+
+    def get(self, key, default=None):
+        with self._lock:
+            return super().get(key, default)
+
+    def setdefault(self, key, default=None):
+        with self._lock:
+            return super().setdefault(key, default)
+
+    def pop(self, *args):
+        with self._lock:
+            return super().pop(*args)
+
+    def clear(self):
+        with self._lock:
+            super().clear()
+
+    def update(self, *args, **kwargs):
+        with self._lock:
+            super().update(*args, **kwargs)
+
+
+_AUTOTUNE_TABLES: dict[tuple, dict[tuple[int, int], tuple[str, int, int, int, int]]] = _LockedDict()
 # MTP split-K table type: maps fingerprint →
 # ``{(num_seqs, seq_len_bucket): best_splits}``.
-_MTP_AUTOTUNE_TABLES: dict[tuple, dict[tuple[int, int], int]] = {}
+_MTP_AUTOTUNE_TABLES: dict[tuple, dict[tuple[int, int], int]] = _LockedDict()
 
 
 def _default_cache_dir() -> Path:

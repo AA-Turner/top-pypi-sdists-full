@@ -14,6 +14,7 @@ from typing import Annotated, Any, ClassVar, Literal, Self
 import httpx
 from pydantic import Field, StringConstraints
 
+from ....session_values import PositiveFiniteSeconds
 from ...http_pool import HttpRequestClient, HttpTransportPool
 from ...logging import get_logger
 from ...model import RuntimeModel
@@ -69,7 +70,7 @@ class OllamaCompletionConfig(RuntimeModel, ModelFactSettings):
     type: Literal["ollama"] = "ollama"
     model: str
     base_url: Annotated[str, StringConstraints(strip_whitespace=True)] = _DEFAULT_OLLAMA_BASE_URL
-    timeout: Annotated[float, Field(gt=0)] = 120.0
+    timeout: PositiveFiniteSeconds = 120.0
     temperature: Annotated[float | None, Field(ge=0, le=2)] = None
     # A boolean or a standard setting (off, low, medium, high, xhigh, max).
     think: bool | str | None = None
@@ -224,7 +225,7 @@ class OllamaCompletionProvider(HttpStreamProvider):
         http_transport_pool: HttpTransportPool | None = None,
     ) -> None:
         self._base_url = base_url.rstrip("/")
-        self._timeout = timeout
+        self._timeout = utils.bounded_wait_from_timeout(timeout, name="timeout")
         self._temperature = temperature
         self._reasoning: ReasoningSetting | None = reasoning
         self._reasoning_support = reasoning_support

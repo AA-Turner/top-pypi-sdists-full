@@ -22,7 +22,9 @@ from datetime import datetime
 from typing import Any, Union
 
 from .literals import (
+    ArchitectureType,
     BuildStateType,
+    ChipsetType,
     HookStateType,
     ManagedMicrovmImageVersionStatusType,
     MicrovmImageStateType,
@@ -123,7 +125,7 @@ class CodeArtifactTypeDef(TypedDict):
 
 
 class CpuConfigurationTypeDef(TypedDict):
-    architecture: Literal["ARM_64"]
+    architecture: ArchitectureType
 
 
 class ResponseMetadataTypeDef(TypedDict):
@@ -213,14 +215,6 @@ class ListManagedMicrovmImageVersionsInputTypeDef(TypedDict):
     nextToken: NotRequired[str]
 
 
-class ManagedMicrovmImageVersionTypeDef(TypedDict):
-    imageArn: str
-    imageVersion: str
-    createdAt: datetime
-    status: NotRequired[ManagedMicrovmImageVersionStatusType]
-    updatedAt: NotRequired[datetime]
-
-
 class ListManagedMicrovmImagesInputTypeDef(TypedDict):
     maxResults: NotRequired[int]
     nextToken: NotRequired[str]
@@ -237,8 +231,8 @@ class ListMicrovmImageBuildsInputTypeDef(TypedDict):
     imageVersion: str
     maxResults: NotRequired[int]
     nextToken: NotRequired[str]
-    architecture: NotRequired[Literal["ARM_64"]]
-    chipset: NotRequired[Literal["GRAVITON"]]
+    architecture: NotRequired[ArchitectureType]
+    chipset: NotRequired[ChipsetType]
     chipsetGeneration: NotRequired[str]
 
 
@@ -247,8 +241,8 @@ class MicrovmImageBuildSummaryTypeDef(TypedDict):
     imageVersion: str
     buildId: str
     buildState: BuildStateType
-    architecture: Literal["ARM_64"]
-    chipset: Literal["GRAVITON"]
+    architecture: ArchitectureType
+    chipset: ChipsetType
     chipsetGeneration: str
     createdAt: datetime
     stateReason: NotRequired[str]
@@ -337,6 +331,15 @@ class LoggingTypeDef(TypedDict):
     cloudWatch: NotRequired[CloudWatchLoggingTypeDef]
 
 
+class ManagedMicrovmImageVersionTypeDef(TypedDict):
+    imageArn: str
+    imageVersion: str
+    createdAt: datetime
+    status: NotRequired[ManagedMicrovmImageVersionStatusType]
+    supportedCpuConfigurations: NotRequired[list[CpuConfigurationTypeDef]]
+    updatedAt: NotRequired[datetime]
+
+
 class CreateMicrovmAuthTokenResponseTypeDef(TypedDict):
     authToken: dict[str, str]
     ResponseMetadata: ResponseMetadataTypeDef
@@ -386,8 +389,8 @@ class GetMicrovmImageBuildOutputTypeDef(TypedDict):
     imageVersion: str
     buildId: str
     buildState: BuildStateType
-    architecture: Literal["ARM_64"]
-    chipset: Literal["GRAVITON"]
+    architecture: ArchitectureType
+    chipset: ChipsetType
     chipsetGeneration: str
     stateReason: str
     createdAt: datetime
@@ -407,6 +410,7 @@ class GetMicrovmResponseTypeDef(TypedDict):
     startedAt: datetime
     terminatedAt: datetime
     stateReason: str
+    kmsKeyIdentifier: str
     ingressNetworkConnectors: list[str]
     egressNetworkConnectors: list[str]
     ResponseMetadata: ResponseMetadataTypeDef
@@ -424,6 +428,7 @@ class RunMicrovmResponseTypeDef(TypedDict):
     startedAt: datetime
     terminatedAt: datetime
     stateReason: str
+    kmsKeyIdentifier: str
     ingressNetworkConnectors: list[str]
     egressNetworkConnectors: list[str]
     ResponseMetadata: ResponseMetadataTypeDef
@@ -447,8 +452,8 @@ class ListManagedMicrovmImagesInputPaginateTypeDef(TypedDict):
 class ListMicrovmImageBuildsInputPaginateTypeDef(TypedDict):
     imageIdentifier: str
     imageVersion: str
-    architecture: NotRequired[Literal["ARM_64"]]
-    chipset: NotRequired[Literal["GRAVITON"]]
+    architecture: NotRequired[ArchitectureType]
+    chipset: NotRequired[ChipsetType]
     chipsetGeneration: NotRequired[str]
     PaginationConfig: NotRequired[PaginatorConfigTypeDef]
 
@@ -467,12 +472,6 @@ class ListMicrovmsRequestPaginateTypeDef(TypedDict):
     imageIdentifier: NotRequired[str]
     imageVersion: NotRequired[str]
     PaginationConfig: NotRequired[PaginatorConfigTypeDef]
-
-
-class ListManagedMicrovmImageVersionsOutputTypeDef(TypedDict):
-    items: list[ManagedMicrovmImageVersionTypeDef]
-    ResponseMetadata: ResponseMetadataTypeDef
-    nextToken: NotRequired[str]
 
 
 class ListManagedMicrovmImagesOutputTypeDef(TypedDict):
@@ -510,6 +509,12 @@ PortSpecificationTypeDef = TypedDict(
 LoggingUnionTypeDef = Union[LoggingTypeDef, LoggingOutputTypeDef]
 
 
+class ListManagedMicrovmImageVersionsOutputTypeDef(TypedDict):
+    items: list[ManagedMicrovmImageVersionTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    nextToken: NotRequired[str]
+
+
 class CreateMicrovmImageResponseTypeDef(TypedDict):
     imageArn: str
     name: str
@@ -529,6 +534,7 @@ class CreateMicrovmImageResponseTypeDef(TypedDict):
     additionalOsCapabilities: list[Literal["ALL"]]
     hooks: HooksTypeDef
     environmentVariables: dict[str, str]
+    kmsKeyIdentifier: str
     tags: dict[str, str]
     updatedAt: datetime
     imageVersion: str
@@ -548,6 +554,7 @@ class GetMicrovmImageVersionOutputTypeDef(TypedDict):
     additionalOsCapabilities: list[Literal["ALL"]]
     hooks: HooksTypeDef
     environmentVariables: dict[str, str]
+    kmsKeyIdentifier: str
     imageArn: str
     imageVersion: str
     state: MicrovmImageVersionStateType
@@ -577,6 +584,7 @@ class MicrovmImageVersionSummaryTypeDef(TypedDict):
     additionalOsCapabilities: NotRequired[list[Literal["ALL"]]]
     hooks: NotRequired[HooksTypeDef]
     environmentVariables: NotRequired[dict[str, str]]
+    kmsKeyIdentifier: NotRequired[str]
     updatedAt: NotRequired[datetime]
     stateReason: NotRequired[str]
     tags: NotRequired[dict[str, str]]
@@ -601,6 +609,7 @@ class UpdateMicrovmImageResponseTypeDef(TypedDict):
     additionalOsCapabilities: list[Literal["ALL"]]
     hooks: HooksTypeDef
     environmentVariables: dict[str, str]
+    kmsKeyIdentifier: str
     updatedAt: datetime
     imageVersion: str
     ResponseMetadata: ResponseMetadataTypeDef
@@ -619,6 +628,7 @@ class UpdateMicrovmImageVersionResponseTypeDef(TypedDict):
     additionalOsCapabilities: list[Literal["ALL"]]
     hooks: HooksTypeDef
     environmentVariables: dict[str, str]
+    kmsKeyIdentifier: str
     imageArn: str
     imageVersion: str
     state: MicrovmImageVersionStateType
@@ -650,6 +660,7 @@ class CreateMicrovmImageRequestTypeDef(TypedDict):
     additionalOsCapabilities: NotRequired[Sequence[Literal["ALL"]]]
     hooks: NotRequired[HooksTypeDef]
     environmentVariables: NotRequired[Mapping[str, str]]
+    kmsKeyIdentifier: NotRequired[str]
     tags: NotRequired[Mapping[str, str]]
     clientToken: NotRequired[str]
 
@@ -662,6 +673,7 @@ class RunMicrovmRequestTypeDef(TypedDict):
     executionRoleArn: NotRequired[str]
     idlePolicy: NotRequired[IdlePolicyTypeDef]
     logging: NotRequired[LoggingUnionTypeDef]
+    kmsKeyIdentifier: NotRequired[str]
     runHookPayload: NotRequired[str]
     maximumDurationInSeconds: NotRequired[int]
     clientToken: NotRequired[str]
@@ -681,6 +693,7 @@ class UpdateMicrovmImageRequestTypeDef(TypedDict):
     additionalOsCapabilities: NotRequired[Sequence[Literal["ALL"]]]
     hooks: NotRequired[HooksTypeDef]
     environmentVariables: NotRequired[Mapping[str, str]]
+    kmsKeyIdentifier: NotRequired[str]
     clientToken: NotRequired[str]
 
 

@@ -394,6 +394,27 @@ def test_machine_reserve_buys_spot_only_when_asked(offer_service, args, asked_fo
     assert ("may take it back at any time" in result.output) == (reserved == "spot")
 
 
+def test_machine_reserve_says_the_most_a_spot_machine_can_cost(offer_service, monkeypatch):
+    market = PoolOffer(
+        id="a6000",
+        provider="mithril",
+        gpu="A6000",
+        hourly_cost_micros=150_000,
+        max_hourly_cost_micros=300_000,
+        spot=True,
+    )
+    monkeypatch.setattr(_OfferService, "spot", market)
+
+    result = CliRunner().invoke(
+        management, ["reserve", "--gpu", "A6000", "--yes", "--pricing", "spot"]
+    )
+
+    assert result.exit_code == 0, result.output
+    output = " ".join(result.output.split())
+    assert "Reserving 1x A6000 for ~$0.15/hr now, at most $0.30/hr." in output
+    assert output.count("Spot: its provider may take it back at any time.") == 1
+
+
 def test_machine_reserve_says_which_offers_there_are_none_of(offer_service, monkeypatch):
     from beta9.clients.gateway import ListPoolOffersResponse
 

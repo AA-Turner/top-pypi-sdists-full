@@ -135,6 +135,7 @@ struct TkvDecodeLoader {
         const int8_t* ring_q;   // (2, rows, H_kv, D): K rows, then V rows
         const float* ring_s;    // (2, rows, H_kv) per-row scales
         const int32_t* ring_tag;  // (rows + TQ_RING_MAP,): tags, then the map
+        int32_t* ring_mass;     // optional comb mass-emit tail in ring_tag (nullptr when off)
         int ring_w;
         int ring_entries;
     };

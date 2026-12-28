@@ -30,11 +30,20 @@ from .literals import (
     ContentQualityAnalysisStateType,
     DayType,
     DesiredStateType,
+    DestinationEndpointConnectionStateType,
+    DestinationEndpointNetworkingTypeType,
+    DestinationEndpointProtocolType,
+    DestinationEndpointRegistrationStateType,
+    DestinationEndpointTypeType,
     EncoderProfileType,
     EncodingNameType,
     EncodingProfileType,
+    EndpointEncryptionSecretTypeType,
+    EndpointEncryptionTypeType,
+    EndpointLifecycleType,
     EntitlementStatusType,
     FabricLatencyModeType,
+    FabricSwitchingModeType,
     FailoverInputSourcePriorityModeType,
     FailoverModeType,
     FlowSizeType,
@@ -56,6 +65,8 @@ from .literals import (
     ProtocolType,
     RangeType,
     ReservationStateType,
+    ResourceShareOwnershipType,
+    ResourceShareStateType,
     RouterInputProtocolType,
     RouterInputStateType,
     RouterInputTierType,
@@ -69,7 +80,14 @@ from .literals import (
     RouterOutputTierType,
     RouterOutputTypeType,
     RoutingScopeType,
+    RtmpPushNamingTypeType,
     ScanModeType,
+    SourceEndpointConnectionStateType,
+    SourceEndpointNetworkingTypeType,
+    SourceEndpointProtocolType,
+    SourceEndpointRegistrationStateType,
+    SourceEndpointTypeType,
+    SourceMediaStreamTypeType,
     SourceTypeType,
     StateType,
     StatusType,
@@ -109,6 +127,10 @@ __all__ = (
     "AddMediaStreamRequestTypeDef",
     "AddOutputRequestTypeDef",
     "AudioMonitoringSettingTypeDef",
+    "AutoPidMapConfigurationTypeDef",
+    "BatchGetDestinationEndpointErrorTypeDef",
+    "BatchGetDestinationEndpointRequestTypeDef",
+    "BatchGetDestinationEndpointResponseTypeDef",
     "BatchGetRouterInputErrorTypeDef",
     "BatchGetRouterInputRequestTypeDef",
     "BatchGetRouterInputResponseTypeDef",
@@ -118,6 +140,9 @@ __all__ = (
     "BatchGetRouterOutputErrorTypeDef",
     "BatchGetRouterOutputRequestTypeDef",
     "BatchGetRouterOutputResponseTypeDef",
+    "BatchGetSourceEndpointErrorTypeDef",
+    "BatchGetSourceEndpointRequestTypeDef",
+    "BatchGetSourceEndpointResponseTypeDef",
     "BlackFramesConfigurationTypeDef",
     "BlackFramesTypeDef",
     "BridgeFlowOutputTypeDef",
@@ -128,6 +153,9 @@ __all__ = (
     "BridgeSourceTypeDef",
     "BridgeTypeDef",
     "ColorInformationTypeDef",
+    "ConnectEndpointsRequestTypeDef",
+    "ConnectEndpointsResponseTypeDef",
+    "ConsumedResourceShareDetailsTypeDef",
     "ContentQualityAnalysisFeatureConfigurationTypeDef",
     "CreateBridgeRequestTypeDef",
     "CreateBridgeResponseTypeDef",
@@ -153,8 +181,12 @@ __all__ = (
     "DeleteRouterNetworkInterfaceResponseTypeDef",
     "DeleteRouterOutputRequestTypeDef",
     "DeleteRouterOutputResponseTypeDef",
+    "DeregisterDestinationEndpointRequestTypeDef",
+    "DeregisterDestinationEndpointResponseTypeDef",
     "DeregisterGatewayInstanceRequestTypeDef",
     "DeregisterGatewayInstanceResponseTypeDef",
+    "DeregisterSourceEndpointRequestTypeDef",
+    "DeregisterSourceEndpointResponseTypeDef",
     "DescribeBridgeRequestTypeDef",
     "DescribeBridgeResponseTypeDef",
     "DescribeFlowRequestTypeDef",
@@ -176,18 +208,38 @@ __all__ = (
     "DescribeReservationResponseTypeDef",
     "DestinationConfigurationRequestTypeDef",
     "DestinationConfigurationTypeDef",
+    "DestinationEndpointAssociatedResourceDetailsTypeDef",
+    "DestinationEndpointConfigurationOutputTypeDef",
+    "DestinationEndpointConfigurationTypeDef",
+    "DestinationEndpointConfigurationUnionTypeDef",
+    "DestinationEndpointConnectionDetailsTypeDef",
+    "DestinationEndpointFilterTypeDef",
+    "DestinationEndpointMessageTypeDef",
+    "DestinationEndpointRouterInputConfigurationOutputTypeDef",
+    "DestinationEndpointRouterInputConfigurationTypeDef",
+    "DestinationEndpointTypeDef",
+    "DisconnectEndpointsRequestTypeDef",
+    "DisconnectEndpointsResponseTypeDef",
     "EgressGatewayBridgeTypeDef",
     "EmptyResponseMetadataTypeDef",
     "EncodingConfigTypeDef",
     "EncodingParametersRequestTypeDef",
     "EncodingParametersTypeDef",
     "EncryptionTypeDef",
+    "EndpointEncryptionConfigurationOutputTypeDef",
+    "EndpointEncryptionConfigurationTypeDef",
+    "EndpointEncryptionSecretConfigurationTypeDef",
     "EntitlementTypeDef",
+    "FabricConfigurationOutputTypeDef",
     "FabricConfigurationTypeDef",
+    "FabricConfigurationUnionTypeDef",
+    "FabricSwitchingConfigurationOutputTypeDef",
+    "FabricSwitchingConfigurationTypeDef",
     "FailoverConfigTypeDef",
     "FailoverRouterInputConfigurationOutputTypeDef",
     "FailoverRouterInputConfigurationTypeDef",
     "FailoverRouterInputIndexedStreamDetailsTypeDef",
+    "FailoverRouterInputProtocolConfigurationOutputTypeDef",
     "FailoverRouterInputProtocolConfigurationTypeDef",
     "FailoverRouterInputStreamDetailsTypeDef",
     "FlowTransitEncryptionKeyConfigurationOutputTypeDef",
@@ -206,6 +258,12 @@ __all__ = (
     "GatewayInstanceTypeDef",
     "GatewayNetworkTypeDef",
     "GatewayTypeDef",
+    "GetDestinationEndpointRequestTypeDef",
+    "GetDestinationEndpointRequestWaitExtraExtraExtraTypeDef",
+    "GetDestinationEndpointRequestWaitExtraExtraTypeDef",
+    "GetDestinationEndpointRequestWaitExtraTypeDef",
+    "GetDestinationEndpointRequestWaitTypeDef",
+    "GetDestinationEndpointResponseTypeDef",
     "GetRouterInputRequestTypeDef",
     "GetRouterInputRequestWaitExtraExtraTypeDef",
     "GetRouterInputRequestWaitExtraTypeDef",
@@ -224,6 +282,14 @@ __all__ = (
     "GetRouterOutputRequestWaitExtraTypeDef",
     "GetRouterOutputRequestWaitTypeDef",
     "GetRouterOutputResponseTypeDef",
+    "GetSourceEndpointRequestTypeDef",
+    "GetSourceEndpointRequestWaitExtraExtraExtraExtraExtraTypeDef",
+    "GetSourceEndpointRequestWaitExtraExtraExtraExtraTypeDef",
+    "GetSourceEndpointRequestWaitExtraExtraExtraTypeDef",
+    "GetSourceEndpointRequestWaitExtraExtraTypeDef",
+    "GetSourceEndpointRequestWaitExtraTypeDef",
+    "GetSourceEndpointRequestWaitTypeDef",
+    "GetSourceEndpointResponseTypeDef",
     "GrantEntitlementRequestTypeDef",
     "GrantFlowEntitlementsRequestTypeDef",
     "GrantFlowEntitlementsResponseTypeDef",
@@ -232,9 +298,13 @@ __all__ = (
     "InputConfigurationTypeDef",
     "InterfaceRequestTypeDef",
     "InterfaceTypeDef",
+    "KeyFrameFabricSwitchingConfigurationTypeDef",
     "ListBridgesRequestPaginateTypeDef",
     "ListBridgesRequestTypeDef",
     "ListBridgesResponseTypeDef",
+    "ListDestinationEndpointsRequestPaginateTypeDef",
+    "ListDestinationEndpointsRequestTypeDef",
+    "ListDestinationEndpointsResponseTypeDef",
     "ListEntitlementsRequestPaginateTypeDef",
     "ListEntitlementsRequestTypeDef",
     "ListEntitlementsResponseTypeDef",
@@ -262,11 +332,15 @@ __all__ = (
     "ListRouterOutputsRequestPaginateTypeDef",
     "ListRouterOutputsRequestTypeDef",
     "ListRouterOutputsResponseTypeDef",
+    "ListSourceEndpointsRequestPaginateTypeDef",
+    "ListSourceEndpointsRequestTypeDef",
+    "ListSourceEndpointsResponseTypeDef",
     "ListTagsForGlobalResourceRequestTypeDef",
     "ListTagsForGlobalResourceResponseTypeDef",
     "ListTagsForResourceRequestTypeDef",
     "ListTagsForResourceResponseTypeDef",
     "ListedBridgeTypeDef",
+    "ListedDestinationEndpointTypeDef",
     "ListedEntitlementTypeDef",
     "ListedFlowTypeDef",
     "ListedGatewayInstanceTypeDef",
@@ -274,11 +348,13 @@ __all__ = (
     "ListedRouterInputTypeDef",
     "ListedRouterNetworkInterfaceTypeDef",
     "ListedRouterOutputTypeDef",
+    "ListedSourceEndpointTypeDef",
     "MaintenanceConfigurationOutputTypeDef",
     "MaintenanceConfigurationTypeDef",
     "MaintenanceConfigurationUnionTypeDef",
     "MaintenanceScheduleTypeDef",
     "MaintenanceTypeDef",
+    "ManualRtmpPushNamingConfigurationTypeDef",
     "MediaConnectFlowRouterInputConfigurationOutputTypeDef",
     "MediaConnectFlowRouterInputConfigurationTypeDef",
     "MediaConnectFlowRouterOutputConfigurationOutputTypeDef",
@@ -320,13 +396,31 @@ __all__ = (
     "NdiSourceSettingsTypeDef",
     "OfferingTypeDef",
     "OutputTypeDef",
+    "OwnedResourceShareDetailsTypeDef",
     "PaginatorConfigTypeDef",
+    "PidMapRuleTypeDef",
     "PreferredDayTimeMaintenanceConfigurationTypeDef",
+    "ProgramClockReferencePidConfigurationOutputTypeDef",
+    "ProgramClockReferencePidConfigurationTypeDef",
+    "ProgramMapTablePidConfigurationOutputTypeDef",
+    "ProgramMapTablePidConfigurationTypeDef",
+    "ProgramNumberConfigurationOutputTypeDef",
+    "ProgramNumberConfigurationTypeDef",
+    "PublicDestinationEndpointNetworkingConfigurationAllowRuleTypeDef",
+    "PublicDestinationEndpointNetworkingConfigurationOutputTypeDef",
+    "PublicDestinationEndpointNetworkingConfigurationTypeDef",
     "PublicRouterNetworkInterfaceConfigurationOutputTypeDef",
     "PublicRouterNetworkInterfaceConfigurationTypeDef",
     "PublicRouterNetworkInterfaceRuleTypeDef",
+    "PublicSourceEndpointNetworkingConfigurationAllowRuleTypeDef",
+    "PublicSourceEndpointNetworkingConfigurationOutputTypeDef",
+    "PublicSourceEndpointNetworkingConfigurationTypeDef",
     "PurchaseOfferingRequestTypeDef",
     "PurchaseOfferingResponseTypeDef",
+    "RegisterDestinationEndpointRequestTypeDef",
+    "RegisterDestinationEndpointResponseTypeDef",
+    "RegisterSourceEndpointRequestTypeDef",
+    "RegisterSourceEndpointResponseTypeDef",
     "RemoveBridgeOutputRequestTypeDef",
     "RemoveBridgeOutputResponseTypeDef",
     "RemoveBridgeSourceRequestTypeDef",
@@ -340,6 +434,7 @@ __all__ = (
     "RemoveFlowVpcInterfaceRequestTypeDef",
     "RemoveFlowVpcInterfaceResponseTypeDef",
     "ReservationTypeDef",
+    "ResourceShareDetailsTypeDef",
     "ResourceSpecificationTypeDef",
     "ResponseMetadataTypeDef",
     "RestartRouterInputRequestTypeDef",
@@ -350,13 +445,19 @@ __all__ = (
     "RevokeFlowEntitlementResponseTypeDef",
     "RistRouterInputConfigurationTypeDef",
     "RistRouterOutputConfigurationTypeDef",
+    "RistStandardDestinationEndpointConfigurationTypeDef",
+    "RistStandardSourceEndpointConfigurationTypeDef",
     "RouterContentQualityAnalysisConfigurationTypeDef",
     "RouterInputConfigurationOutputTypeDef",
     "RouterInputConfigurationTypeDef",
     "RouterInputConfigurationUnionTypeDef",
+    "RouterInputDestinationEndpointAssociatedResourceDetailsTypeDef",
+    "RouterInputDestinationEndpointConfigurationTypeDef",
+    "RouterInputDestinationEndpointConnectionDetailsTypeDef",
     "RouterInputFilterTypeDef",
     "RouterInputMessageTypeDef",
     "RouterInputMetadataTypeDef",
+    "RouterInputProtocolConfigurationOutputTypeDef",
     "RouterInputProtocolConfigurationTypeDef",
     "RouterInputSourceMetadataDetailsTypeDef",
     "RouterInputStreamDetailsTypeDef",
@@ -377,32 +478,84 @@ __all__ = (
     "RouterOutputConfigurationUnionTypeDef",
     "RouterOutputFilterTypeDef",
     "RouterOutputMessageTypeDef",
+    "RouterOutputProcessorsOutputTypeDef",
+    "RouterOutputProcessorsTypeDef",
+    "RouterOutputProcessorsUnionTypeDef",
     "RouterOutputProtocolConfigurationOutputTypeDef",
     "RouterOutputProtocolConfigurationTypeDef",
+    "RouterOutputSourceEndpointAssociatedResourceDetailsTypeDef",
+    "RouterOutputSourceEndpointConfigurationTypeDef",
+    "RouterOutputSourceEndpointConnectionDetailsTypeDef",
     "RouterOutputStreamDetailsTypeDef",
     "RouterOutputTypeDef",
+    "RtmpMediaInfoTypeDef",
+    "RtmpMediaStreamInfoTypeDef",
+    "RtmpPushNamingConfigurationOutputTypeDef",
+    "RtmpPushNamingConfigurationTypeDef",
+    "RtmpPushNamingConfigurationUnionTypeDef",
+    "RtmpPushOutputSettingsOutputTypeDef",
+    "RtmpPushOutputSettingsTypeDef",
+    "RtmpPushOutputSettingsUnionTypeDef",
+    "RtmpPushRouterInputConfigurationOutputTypeDef",
+    "RtmpPushRouterInputConfigurationTypeDef",
     "RtmpPushRouterOutputConfigurationOutputTypeDef",
     "RtmpPushRouterOutputConfigurationTypeDef",
+    "RtmpPushSourceSettingsTypeDef",
+    "RtmpPushStreamDetailsTypeDef",
+    "RtmpSourceMetadataInfoTypeDef",
     "RtpRouterInputConfigurationTypeDef",
     "RtpRouterOutputConfigurationTypeDef",
+    "RtpStandardDestinationEndpointConfigurationTypeDef",
+    "RtpStandardSourceEndpointConfigurationTypeDef",
     "SecretsManagerEncryptionKeyConfigurationTypeDef",
+    "SecretsManagerEndpointEncryptionConfigurationTypeDef",
     "SetGatewayBridgeSourceRequestTypeDef",
+    "SetRtmpPushSourceSettingsTypeDef",
     "SetSourceRequestTypeDef",
     "SilentAudioConfigurationTypeDef",
     "SilentAudioTypeDef",
+    "SingleProgramTransportStreamPidMapConfigurationOutputTypeDef",
+    "SingleProgramTransportStreamPidMapConfigurationTypeDef",
+    "SourceEndpointAssociatedResourceDetailsTypeDef",
+    "SourceEndpointConfigurationOutputTypeDef",
+    "SourceEndpointConfigurationTypeDef",
+    "SourceEndpointConfigurationUnionTypeDef",
+    "SourceEndpointConnectionDetailsTypeDef",
+    "SourceEndpointFilterTypeDef",
+    "SourceEndpointMessageTypeDef",
+    "SourceEndpointRouterOutputConfigurationOutputTypeDef",
+    "SourceEndpointRouterOutputConfigurationTypeDef",
+    "SourceEndpointTypeDef",
     "SourcePriorityTypeDef",
     "SourceTypeDef",
     "SrtCallerRouterInputConfigurationTypeDef",
     "SrtCallerRouterOutputConfigurationTypeDef",
+    "SrtCallerStandardDestinationEndpointConfigurationTypeDef",
+    "SrtCallerStandardSourceEndpointConfigurationTypeDef",
     "SrtDecryptionConfigurationTypeDef",
     "SrtEncryptionConfigurationTypeDef",
     "SrtListenerRouterInputConfigurationTypeDef",
     "SrtListenerRouterOutputConfigurationTypeDef",
+    "SrtListenerStandardDestinationEndpointConfigurationTypeDef",
+    "SrtListenerStandardSourceEndpointConfigurationTypeDef",
+    "StandardDestinationEndpointConfigurationOutputTypeDef",
+    "StandardDestinationEndpointConfigurationTypeDef",
+    "StandardDestinationEndpointConnectionDetailsTypeDef",
+    "StandardDestinationEndpointNetworkingConfigurationOutputTypeDef",
+    "StandardDestinationEndpointNetworkingConfigurationTypeDef",
+    "StandardDestinationEndpointProtocolConfigurationTypeDef",
+    "StandardRouterInputConfigurationOutputTypeDef",
     "StandardRouterInputConfigurationTypeDef",
     "StandardRouterInputStreamDetailsTypeDef",
     "StandardRouterOutputConfigurationOutputTypeDef",
     "StandardRouterOutputConfigurationTypeDef",
     "StandardRouterOutputStreamDetailsTypeDef",
+    "StandardSourceEndpointConfigurationOutputTypeDef",
+    "StandardSourceEndpointConfigurationTypeDef",
+    "StandardSourceEndpointConnectionDetailsTypeDef",
+    "StandardSourceEndpointNetworkingConfigurationOutputTypeDef",
+    "StandardSourceEndpointNetworkingConfigurationTypeDef",
+    "StandardSourceEndpointProtocolConfigurationTypeDef",
     "StartFlowRequestTypeDef",
     "StartFlowResponseTypeDef",
     "StartRouterInputRequestTypeDef",
@@ -422,9 +575,13 @@ __all__ = (
     "ThumbnailDetailsTypeDef",
     "TlsEncryptionConfigurationOutputTypeDef",
     "TlsEncryptionConfigurationTypeDef",
+    "TlsEncryptionConfigurationUnionTypeDef",
     "TlsEncryptionOutputTypeDef",
     "TlsEncryptionTypeDef",
+    "TlsEncryptionUnionTypeDef",
     "TransportMediaInfoTypeDef",
+    "TransportStreamIdConfigurationOutputTypeDef",
+    "TransportStreamIdConfigurationTypeDef",
     "TransportStreamProgramTypeDef",
     "TransportStreamTypeDef",
     "TransportTypeDef",
@@ -441,6 +598,8 @@ __all__ = (
     "UpdateBridgeSourceResponseTypeDef",
     "UpdateBridgeStateRequestTypeDef",
     "UpdateBridgeStateResponseTypeDef",
+    "UpdateDestinationEndpointRequestTypeDef",
+    "UpdateDestinationEndpointResponseTypeDef",
     "UpdateEgressGatewayBridgeRequestTypeDef",
     "UpdateEncryptionTypeDef",
     "UpdateFailoverConfigTypeDef",
@@ -465,12 +624,18 @@ __all__ = (
     "UpdateRouterNetworkInterfaceResponseTypeDef",
     "UpdateRouterOutputRequestTypeDef",
     "UpdateRouterOutputResponseTypeDef",
+    "UpdateSourceEndpointRequestTypeDef",
+    "UpdateSourceEndpointResponseTypeDef",
     "VideoMonitoringSettingTypeDef",
+    "VpcDestinationEndpointNetworkingConfigurationOutputTypeDef",
+    "VpcDestinationEndpointNetworkingConfigurationTypeDef",
     "VpcInterfaceAttachmentTypeDef",
     "VpcInterfaceRequestTypeDef",
     "VpcInterfaceTypeDef",
     "VpcRouterNetworkInterfaceConfigurationOutputTypeDef",
     "VpcRouterNetworkInterfaceConfigurationTypeDef",
+    "VpcSourceEndpointNetworkingConfigurationOutputTypeDef",
+    "VpcSourceEndpointNetworkingConfigurationTypeDef",
     "WaiterConfigTypeDef",
     "WindowMaintenanceScheduleTypeDef",
 )
@@ -542,6 +707,18 @@ class SilentAudioTypeDef(TypedDict):
     State: NotRequired[StateType]
     ThresholdSeconds: NotRequired[int]
 
+class AutoPidMapConfigurationTypeDef(TypedDict):
+    StartPid: int
+    PidsPerProgram: int
+
+class BatchGetDestinationEndpointErrorTypeDef(TypedDict):
+    Arn: str
+    Code: str
+    Message: str
+
+class BatchGetDestinationEndpointRequestTypeDef(TypedDict):
+    Arns: Sequence[str]
+
 class BatchGetRouterInputErrorTypeDef(TypedDict):
     Arn: str
     Code: str
@@ -564,6 +741,14 @@ class BatchGetRouterOutputErrorTypeDef(TypedDict):
     Message: str
 
 class BatchGetRouterOutputRequestTypeDef(TypedDict):
+    Arns: Sequence[str]
+
+class BatchGetSourceEndpointErrorTypeDef(TypedDict):
+    Arn: str
+    Code: str
+    Message: str
+
+class BatchGetSourceEndpointRequestTypeDef(TypedDict):
     Arns: Sequence[str]
 
 class BlackFramesConfigurationTypeDef(TypedDict):
@@ -610,6 +795,13 @@ class ColorInformationTypeDef(TypedDict):
     TransferCharacteristics: NotRequired[VideoTransferCharacteristicsType]
     MatrixCoefficients: NotRequired[VideoMatrixCoefficientsType]
 
+class ConnectEndpointsRequestTypeDef(TypedDict):
+    DestinationEndpointArn: str
+    SourceEndpointArn: str
+
+class ConsumedResourceShareDetailsTypeDef(TypedDict):
+    OwnerAccountId: str
+
 class FrozenFramesConfigurationTypeDef(TypedDict):
     State: ContentQualityAnalysisStateType
     ThresholdSeconds: int
@@ -625,9 +817,6 @@ class EncodingConfigTypeDef(TypedDict):
 class GatewayNetworkTypeDef(TypedDict):
     CidrBlock: str
     Name: str
-
-class FabricConfigurationTypeDef(TypedDict):
-    RecoveryLatencyMode: FabricLatencyModeType
 
 class DeleteBridgeRequestTypeDef(TypedDict):
     BridgeArn: str
@@ -647,9 +836,15 @@ class DeleteRouterNetworkInterfaceRequestTypeDef(TypedDict):
 class DeleteRouterOutputRequestTypeDef(TypedDict):
     Arn: str
 
+class DeregisterDestinationEndpointRequestTypeDef(TypedDict):
+    Arn: str
+
 class DeregisterGatewayInstanceRequestTypeDef(TypedDict):
     GatewayInstanceArn: str
     Force: NotRequired[bool]
+
+class DeregisterSourceEndpointRequestTypeDef(TypedDict):
+    Arn: str
 
 class DescribeBridgeRequestTypeDef(TypedDict):
     BridgeArn: str
@@ -688,6 +883,22 @@ class InterfaceRequestTypeDef(TypedDict):
 class InterfaceTypeDef(TypedDict):
     Name: str
 
+class RouterInputDestinationEndpointConfigurationTypeDef(TypedDict):
+    RouterInputArn: str
+
+class DestinationEndpointFilterTypeDef(TypedDict):
+    RegionNames: NotRequired[Sequence[str]]
+    DestinationTypes: NotRequired[Sequence[DestinationEndpointTypeType]]
+    NameContains: NotRequired[Sequence[str]]
+
+class DestinationEndpointMessageTypeDef(TypedDict):
+    Code: str
+    Message: str
+
+class DisconnectEndpointsRequestTypeDef(TypedDict):
+    DestinationEndpointArn: str
+    SourceEndpointArn: str
+
 class EncodingParametersRequestTypeDef(TypedDict):
     CompressionFactor: float
     EncoderProfile: EncoderProfileType
@@ -696,12 +907,18 @@ class EncodingParametersTypeDef(TypedDict):
     CompressionFactor: float
     EncoderProfile: EncoderProfileType
 
+class EndpointEncryptionSecretConfigurationTypeDef(TypedDict):
+    SecretArn: str
+
+class KeyFrameFabricSwitchingConfigurationTypeDef(TypedDict):
+    KeyFrameWaitMilliseconds: NotRequired[int]
+
 class SourcePriorityTypeDef(TypedDict):
     PrimarySource: NotRequired[str]
 
-class FailoverRouterInputIndexedStreamDetailsTypeDef(TypedDict):
-    SourceIndex: int
-    SourceIpAddress: NotRequired[str]
+class RtmpPushStreamDetailsTypeDef(TypedDict):
+    ApplicationName: str
+    StreamName: str
 
 class RistRouterInputConfigurationTypeDef(TypedDict):
     Port: int
@@ -747,6 +964,9 @@ class FrozenFramesTypeDef(TypedDict):
     State: NotRequired[StateType]
     ThresholdSeconds: NotRequired[int]
 
+class GetDestinationEndpointRequestTypeDef(TypedDict):
+    Arn: str
+
 class GetRouterInputRequestTypeDef(TypedDict):
     Arn: str
 
@@ -760,6 +980,9 @@ class GetRouterNetworkInterfaceRequestTypeDef(TypedDict):
     Arn: str
 
 class GetRouterOutputRequestTypeDef(TypedDict):
+    Arn: str
+
+class GetSourceEndpointRequestTypeDef(TypedDict):
     Arn: str
 
 class PaginatorConfigTypeDef(TypedDict):
@@ -778,6 +1001,30 @@ class ListedBridgeTypeDef(TypedDict):
     BridgeType: str
     Name: str
     PlacementArn: str
+
+ListedDestinationEndpointTypeDef = TypedDict(
+    "ListedDestinationEndpointTypeDef",
+    {
+        "Name": str,
+        "Arn": str,
+        "Id": str,
+        "DestinationType": DestinationEndpointTypeType,
+        "RegionName": str,
+        "CreatedAt": datetime,
+        "UpdatedAt": datetime,
+        "LifecycleManagement": EndpointLifecycleType,
+        "MessageCount": int,
+        "ResourceShareOwnership": ResourceShareOwnershipType,
+        "ResourceShareState": ResourceShareStateType,
+        "RegistrationState": DestinationEndpointRegistrationStateType,
+        "ConnectionState": DestinationEndpointConnectionStateType,
+        "AvailabilityZone": NotRequired[str],
+        "AvailabilityZoneId": NotRequired[str],
+        "DecryptionType": NotRequired[EndpointEncryptionTypeType],
+        "ConnectedSource": NotRequired[str],
+        "AssociatedResourceArn": NotRequired[str],
+    },
+)
 
 class ListEntitlementsRequestTypeDef(TypedDict):
     MaxResults: NotRequired[int]
@@ -856,6 +1103,35 @@ class RouterOutputFilterTypeDef(TypedDict):
     RoutedInputArns: NotRequired[Sequence[str]]
     NameContains: NotRequired[Sequence[str]]
 
+class SourceEndpointFilterTypeDef(TypedDict):
+    RegionNames: NotRequired[Sequence[str]]
+    SourceTypes: NotRequired[Sequence[SourceEndpointTypeType]]
+    NameContains: NotRequired[Sequence[str]]
+
+ListedSourceEndpointTypeDef = TypedDict(
+    "ListedSourceEndpointTypeDef",
+    {
+        "Name": str,
+        "Arn": str,
+        "Id": str,
+        "SourceType": SourceEndpointTypeType,
+        "RegionName": str,
+        "CreatedAt": datetime,
+        "UpdatedAt": datetime,
+        "LifecycleManagement": EndpointLifecycleType,
+        "MessageCount": int,
+        "ResourceShareOwnership": ResourceShareOwnershipType,
+        "ResourceShareState": ResourceShareStateType,
+        "RegistrationState": SourceEndpointRegistrationStateType,
+        "ConnectionState": SourceEndpointConnectionStateType,
+        "ConnectedDestinationCount": int,
+        "AvailabilityZone": NotRequired[str],
+        "AvailabilityZoneId": NotRequired[str],
+        "EncryptionType": NotRequired[EndpointEncryptionTypeType],
+        "AssociatedResourceArn": NotRequired[str],
+    },
+)
+
 class ListTagsForGlobalResourceRequestTypeDef(TypedDict):
     ResourceArn: str
 
@@ -870,6 +1146,10 @@ class WindowMaintenanceScheduleTypeDef(TypedDict):
     Start: datetime
     End: datetime
     ScheduledTime: datetime
+
+class ManualRtmpPushNamingConfigurationTypeDef(TypedDict):
+    ApplicationName: str
+    StreamName: str
 
 class MergeRouterInputIndexedStreamDetailsTypeDef(TypedDict):
     SourceIndex: int
@@ -891,7 +1171,63 @@ class ResourceSpecificationTypeDef(TypedDict):
     ResourceType: Literal["Mbps_Outbound_Bandwidth"]
     ReservedBitrate: NotRequired[int]
 
+class OwnedResourceShareDetailsTypeDef(TypedDict):
+    ShareState: ResourceShareStateType
+
+class PidMapRuleTypeDef(TypedDict):
+    MatchExpression: str
+    Action: str
+
+ProgramClockReferencePidConfigurationOutputTypeDef = TypedDict(
+    "ProgramClockReferencePidConfigurationOutputTypeDef",
+    {
+        "Passthrough": NotRequired[dict[str, Any]],
+        "Set": NotRequired[int],
+    },
+)
+ProgramClockReferencePidConfigurationTypeDef = TypedDict(
+    "ProgramClockReferencePidConfigurationTypeDef",
+    {
+        "Passthrough": NotRequired[Mapping[str, Any]],
+        "Set": NotRequired[int],
+    },
+)
+ProgramMapTablePidConfigurationOutputTypeDef = TypedDict(
+    "ProgramMapTablePidConfigurationOutputTypeDef",
+    {
+        "Passthrough": NotRequired[dict[str, Any]],
+        "Set": NotRequired[int],
+    },
+)
+ProgramMapTablePidConfigurationTypeDef = TypedDict(
+    "ProgramMapTablePidConfigurationTypeDef",
+    {
+        "Passthrough": NotRequired[Mapping[str, Any]],
+        "Set": NotRequired[int],
+    },
+)
+ProgramNumberConfigurationOutputTypeDef = TypedDict(
+    "ProgramNumberConfigurationOutputTypeDef",
+    {
+        "Passthrough": NotRequired[dict[str, Any]],
+        "Set": NotRequired[int],
+    },
+)
+ProgramNumberConfigurationTypeDef = TypedDict(
+    "ProgramNumberConfigurationTypeDef",
+    {
+        "Passthrough": NotRequired[Mapping[str, Any]],
+        "Set": NotRequired[int],
+    },
+)
+
+class PublicDestinationEndpointNetworkingConfigurationAllowRuleTypeDef(TypedDict):
+    Cidr: str
+
 class PublicRouterNetworkInterfaceRuleTypeDef(TypedDict):
+    Cidr: str
+
+class PublicSourceEndpointNetworkingConfigurationAllowRuleTypeDef(TypedDict):
     Cidr: str
 
 class PurchaseOfferingRequestTypeDef(TypedDict):
@@ -937,12 +1273,17 @@ class RistRouterOutputConfigurationTypeDef(TypedDict):
     DestinationAddress: str
     DestinationPort: int
 
+class RistStandardDestinationEndpointConfigurationTypeDef(TypedDict):
+    DestinationAddress: str
+    DestinationIngestPort: int
+
+class RistStandardSourceEndpointConfigurationTypeDef(TypedDict):
+    DestinationIngestPort: int
+    RecoveryLatencyMilliseconds: int
+
 class RouterInputMessageTypeDef(TypedDict):
     Code: str
     Message: str
-
-class StandardRouterInputStreamDetailsTypeDef(TypedDict):
-    SourceIpAddress: NotRequired[str]
 
 class VpcRouterNetworkInterfaceConfigurationOutputTypeDef(TypedDict):
     SecurityGroupIds: list[str]
@@ -961,8 +1302,60 @@ class RtpRouterOutputConfigurationTypeDef(TypedDict):
     DestinationPort: int
     ForwardErrorCorrection: NotRequired[ForwardErrorCorrectionStateType]
 
+class RouterOutputSourceEndpointConfigurationTypeDef(TypedDict):
+    RouterOutputArn: str
+
 class StandardRouterOutputStreamDetailsTypeDef(TypedDict):
     DestinationIpAddress: NotRequired[str]
+
+class RtmpPushSourceSettingsTypeDef(TypedDict):
+    ApplicationName: str
+    StreamName: str
+    NamingType: RtmpPushNamingTypeType
+
+class RtpStandardDestinationEndpointConfigurationTypeDef(TypedDict):
+    DestinationAddress: str
+    DestinationIngestPort: int
+    ForwardErrorCorrectionState: ForwardErrorCorrectionStateType
+
+class RtpStandardSourceEndpointConfigurationTypeDef(TypedDict):
+    DestinationIngestPort: int
+    ForwardErrorCorrectionState: ForwardErrorCorrectionStateType
+
+TransportStreamIdConfigurationOutputTypeDef = TypedDict(
+    "TransportStreamIdConfigurationOutputTypeDef",
+    {
+        "Passthrough": NotRequired[dict[str, Any]],
+        "Set": NotRequired[int],
+    },
+)
+TransportStreamIdConfigurationTypeDef = TypedDict(
+    "TransportStreamIdConfigurationTypeDef",
+    {
+        "Passthrough": NotRequired[Mapping[str, Any]],
+        "Set": NotRequired[int],
+    },
+)
+
+class SourceEndpointMessageTypeDef(TypedDict):
+    Code: str
+    Message: str
+
+class VpcDestinationEndpointNetworkingConfigurationOutputTypeDef(TypedDict):
+    SecurityGroupIds: list[str]
+    SubnetId: str
+
+class VpcDestinationEndpointNetworkingConfigurationTypeDef(TypedDict):
+    SecurityGroupIds: Sequence[str]
+    SubnetId: str
+
+class VpcSourceEndpointNetworkingConfigurationOutputTypeDef(TypedDict):
+    SecurityGroupIds: list[str]
+    SubnetId: str
+
+class VpcSourceEndpointNetworkingConfigurationTypeDef(TypedDict):
+    SecurityGroupIds: Sequence[str]
+    SubnetId: str
 
 class StartFlowRequestTypeDef(TypedDict):
     FlowArn: str
@@ -1113,6 +1506,13 @@ UpdateBridgeNetworkSourceRequestTypeDef = TypedDict(
     },
 )
 
+class ConnectEndpointsResponseTypeDef(TypedDict):
+    DestinationEndpointArn: str
+    DestinationEndpointName: str
+    SourceEndpointArn: str
+    SourceEndpointName: str
+    ResponseMetadata: ResponseMetadataTypeDef
+
 class DeleteBridgeResponseTypeDef(TypedDict):
     BridgeArn: str
     ResponseMetadata: ResponseMetadataTypeDef
@@ -1144,9 +1544,26 @@ class DeleteRouterOutputResponseTypeDef(TypedDict):
     State: RouterOutputStateType
     ResponseMetadata: ResponseMetadataTypeDef
 
+class DeregisterDestinationEndpointResponseTypeDef(TypedDict):
+    Arn: str
+    Name: str
+    ResponseMetadata: ResponseMetadataTypeDef
+
 class DeregisterGatewayInstanceResponseTypeDef(TypedDict):
     GatewayInstanceArn: str
     InstanceState: InstanceStateType
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class DeregisterSourceEndpointResponseTypeDef(TypedDict):
+    Arn: str
+    Name: str
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class DisconnectEndpointsResponseTypeDef(TypedDict):
+    DestinationEndpointArn: str
+    DestinationEndpointName: str
+    SourceEndpointArn: str
+    SourceEndpointName: str
     ResponseMetadata: ResponseMetadataTypeDef
 
 class EmptyResponseMetadataTypeDef(TypedDict):
@@ -1329,6 +1746,22 @@ class DescribeFlowRequestWaitTypeDef(TypedDict):
     FlowArn: str
     WaiterConfig: NotRequired[WaiterConfigTypeDef]
 
+class GetDestinationEndpointRequestWaitExtraExtraExtraTypeDef(TypedDict):
+    Arn: str
+    WaiterConfig: NotRequired[WaiterConfigTypeDef]
+
+class GetDestinationEndpointRequestWaitExtraExtraTypeDef(TypedDict):
+    Arn: str
+    WaiterConfig: NotRequired[WaiterConfigTypeDef]
+
+class GetDestinationEndpointRequestWaitExtraTypeDef(TypedDict):
+    Arn: str
+    WaiterConfig: NotRequired[WaiterConfigTypeDef]
+
+class GetDestinationEndpointRequestWaitTypeDef(TypedDict):
+    Arn: str
+    WaiterConfig: NotRequired[WaiterConfigTypeDef]
+
 class GetRouterInputRequestWaitExtraExtraTypeDef(TypedDict):
     Arn: str
     WaiterConfig: NotRequired[WaiterConfigTypeDef]
@@ -1361,6 +1794,30 @@ class GetRouterOutputRequestWaitTypeDef(TypedDict):
     Arn: str
     WaiterConfig: NotRequired[WaiterConfigTypeDef]
 
+class GetSourceEndpointRequestWaitExtraExtraExtraExtraExtraTypeDef(TypedDict):
+    Arn: str
+    WaiterConfig: NotRequired[WaiterConfigTypeDef]
+
+class GetSourceEndpointRequestWaitExtraExtraExtraExtraTypeDef(TypedDict):
+    Arn: str
+    WaiterConfig: NotRequired[WaiterConfigTypeDef]
+
+class GetSourceEndpointRequestWaitExtraExtraExtraTypeDef(TypedDict):
+    Arn: str
+    WaiterConfig: NotRequired[WaiterConfigTypeDef]
+
+class GetSourceEndpointRequestWaitExtraExtraTypeDef(TypedDict):
+    Arn: str
+    WaiterConfig: NotRequired[WaiterConfigTypeDef]
+
+class GetSourceEndpointRequestWaitExtraTypeDef(TypedDict):
+    Arn: str
+    WaiterConfig: NotRequired[WaiterConfigTypeDef]
+
+class GetSourceEndpointRequestWaitTypeDef(TypedDict):
+    Arn: str
+    WaiterConfig: NotRequired[WaiterConfigTypeDef]
+
 class DestinationConfigurationRequestTypeDef(TypedDict):
     DestinationIp: str
     DestinationPort: int
@@ -1381,6 +1838,47 @@ class InputConfigurationTypeDef(TypedDict):
     InputPort: int
     Interface: InterfaceTypeDef
 
+class ListDestinationEndpointsRequestTypeDef(TypedDict):
+    MaxResults: NotRequired[int]
+    NextToken: NotRequired[str]
+    Filters: NotRequired[Sequence[DestinationEndpointFilterTypeDef]]
+
+class SecretsManagerEndpointEncryptionConfigurationTypeDef(TypedDict):
+    EncryptionSecret: EndpointEncryptionSecretConfigurationTypeDef
+    EncryptionSecretType: NotRequired[EndpointEncryptionSecretTypeType]
+
+class SrtCallerStandardDestinationEndpointConfigurationTypeDef(TypedDict):
+    SourceListenerPort: int
+    MinimumLatencyMilliseconds: int
+    EncryptionPassphrase: NotRequired[EndpointEncryptionSecretConfigurationTypeDef]
+
+class SrtCallerStandardSourceEndpointConfigurationTypeDef(TypedDict):
+    DestinationIngestPort: int
+    MinimumLatencyMilliseconds: int
+    EncryptionPassphrase: NotRequired[EndpointEncryptionSecretConfigurationTypeDef]
+
+class SrtListenerStandardDestinationEndpointConfigurationTypeDef(TypedDict):
+    DestinationAddress: str
+    DestinationIngestPort: int
+    MinimumLatencyMilliseconds: int
+    StreamId: NotRequired[str]
+    EncryptionPassphrase: NotRequired[EndpointEncryptionSecretConfigurationTypeDef]
+
+class SrtListenerStandardSourceEndpointConfigurationTypeDef(TypedDict):
+    SourceListenerPort: int
+    SourceAddress: str
+    MinimumLatencyMilliseconds: int
+    StreamId: NotRequired[str]
+    EncryptionPassphrase: NotRequired[EndpointEncryptionSecretConfigurationTypeDef]
+
+class FabricSwitchingConfigurationOutputTypeDef(TypedDict):
+    Immediate: NotRequired[dict[str, Any]]
+    KeyFrame: NotRequired[KeyFrameFabricSwitchingConfigurationTypeDef]
+
+class FabricSwitchingConfigurationTypeDef(TypedDict):
+    Immediate: NotRequired[Mapping[str, Any]]
+    KeyFrame: NotRequired[KeyFrameFabricSwitchingConfigurationTypeDef]
+
 class FailoverConfigTypeDef(TypedDict):
     FailoverMode: NotRequired[FailoverModeType]
     RecoveryWindow: NotRequired[int]
@@ -1393,13 +1891,14 @@ class UpdateFailoverConfigTypeDef(TypedDict):
     SourcePriority: NotRequired[SourcePriorityTypeDef]
     State: NotRequired[StateType]
 
-class FailoverRouterInputStreamDetailsTypeDef(TypedDict):
-    SourceIndexZeroStreamDetails: FailoverRouterInputIndexedStreamDetailsTypeDef
-    SourceIndexOneStreamDetails: FailoverRouterInputIndexedStreamDetailsTypeDef
+class FailoverRouterInputIndexedStreamDetailsTypeDef(TypedDict):
+    SourceIndex: int
+    SourceIpAddress: NotRequired[str]
+    RtmpPush: NotRequired[RtmpPushStreamDetailsTypeDef]
 
-class MergeRouterInputProtocolConfigurationTypeDef(TypedDict):
-    Rtp: NotRequired[RtpRouterInputConfigurationTypeDef]
-    Rist: NotRequired[RistRouterInputConfigurationTypeDef]
+class StandardRouterInputStreamDetailsTypeDef(TypedDict):
+    SourceIpAddress: NotRequired[str]
+    RtmpPush: NotRequired[RtmpPushStreamDetailsTypeDef]
 
 class FlowTransitEncryptionKeyConfigurationOutputTypeDef(TypedDict):
     SecretsManager: NotRequired[SecretsManagerEncryptionKeyConfigurationTypeDef]
@@ -1459,6 +1958,19 @@ class NdiMediaStreamInfoTypeDef(TypedDict):
     Channels: NotRequired[int]
     SampleRate: NotRequired[int]
 
+class RtmpMediaStreamInfoTypeDef(TypedDict):
+    StreamId: int
+    StreamType: SourceMediaStreamTypeType
+    Codec: str
+    FrameRate: NotRequired[str]
+    FrameResolution: NotRequired[FrameResolutionTypeDef]
+    ScanMode: NotRequired[ScanModeType]
+    Color: NotRequired[ColorInformationTypeDef]
+    Channels: NotRequired[int]
+    SampleRate: NotRequired[int]
+    SampleSize: NotRequired[int]
+    Language: NotRequired[str]
+
 class TransportStreamTypeDef(TypedDict):
     Pid: int
     StreamType: str
@@ -1469,6 +1981,8 @@ class TransportStreamTypeDef(TypedDict):
     FrameResolution: NotRequired[FrameResolutionTypeDef]
     SampleRate: NotRequired[int]
     SampleSize: NotRequired[int]
+    ScanMode: NotRequired[ScanModeType]
+    Language: NotRequired[str]
 
 class VideoMonitoringSettingTypeDef(TypedDict):
     BlackFrames: NotRequired[BlackFramesTypeDef]
@@ -1476,6 +1990,10 @@ class VideoMonitoringSettingTypeDef(TypedDict):
 
 class ListBridgesRequestPaginateTypeDef(TypedDict):
     FilterArn: NotRequired[str]
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+class ListDestinationEndpointsRequestPaginateTypeDef(TypedDict):
+    Filters: NotRequired[Sequence[DestinationEndpointFilterTypeDef]]
     PaginationConfig: NotRequired[PaginatorConfigTypeDef]
 
 class ListEntitlementsRequestPaginateTypeDef(TypedDict):
@@ -1499,6 +2017,11 @@ class ListReservationsRequestPaginateTypeDef(TypedDict):
 
 class ListBridgesResponseTypeDef(TypedDict):
     Bridges: list[ListedBridgeTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
+
+class ListDestinationEndpointsResponseTypeDef(TypedDict):
+    DestinationEndpoints: list[ListedDestinationEndpointTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
     NextToken: NotRequired[str]
 
@@ -1549,6 +2072,20 @@ class ListRouterOutputsRequestTypeDef(TypedDict):
     NextToken: NotRequired[str]
     Filters: NotRequired[Sequence[RouterOutputFilterTypeDef]]
 
+class ListSourceEndpointsRequestPaginateTypeDef(TypedDict):
+    Filters: NotRequired[Sequence[SourceEndpointFilterTypeDef]]
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+class ListSourceEndpointsRequestTypeDef(TypedDict):
+    MaxResults: NotRequired[int]
+    NextToken: NotRequired[str]
+    Filters: NotRequired[Sequence[SourceEndpointFilterTypeDef]]
+
+class ListSourceEndpointsResponseTypeDef(TypedDict):
+    SourceEndpoints: list[ListedSourceEndpointTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
+
 class MaintenanceConfigurationOutputTypeDef(TypedDict):
     PreferredDayTime: NotRequired[PreferredDayTimeMaintenanceConfigurationTypeDef]
     Default: NotRequired[dict[str, Any]]
@@ -1559,6 +2096,14 @@ class MaintenanceConfigurationTypeDef(TypedDict):
 
 class MaintenanceScheduleTypeDef(TypedDict):
     Window: NotRequired[WindowMaintenanceScheduleTypeDef]
+
+class RtmpPushNamingConfigurationOutputTypeDef(TypedDict):
+    Manual: NotRequired[ManualRtmpPushNamingConfigurationTypeDef]
+    Automatic: NotRequired[dict[str, Any]]
+
+class RtmpPushNamingConfigurationTypeDef(TypedDict):
+    Manual: NotRequired[ManualRtmpPushNamingConfigurationTypeDef]
+    Automatic: NotRequired[Mapping[str, Any]]
 
 class MergeRouterInputStreamDetailsTypeDef(TypedDict):
     SourceIndexZeroStreamDetails: MergeRouterInputIndexedStreamDetailsTypeDef
@@ -1573,30 +2118,6 @@ class NdiConfigTypeDef(TypedDict):
     NdiState: NotRequired[NdiStateType]
     MachineName: NotRequired[str]
     NdiDiscoveryServers: NotRequired[Sequence[NdiDiscoveryServerConfigTypeDef]]
-
-TransportTypeDef = TypedDict(
-    "TransportTypeDef",
-    {
-        "Protocol": ProtocolType,
-        "CidrAllowList": NotRequired[list[str]],
-        "MaxBitrate": NotRequired[int],
-        "MaxLatency": NotRequired[int],
-        "MaxSyncBuffer": NotRequired[int],
-        "MinLatency": NotRequired[int],
-        "RemoteId": NotRequired[str],
-        "SenderControlPort": NotRequired[int],
-        "SenderIpAddress": NotRequired[str],
-        "SmoothingLatency": NotRequired[int],
-        "SourceListenerAddress": NotRequired[str],
-        "SourceListenerPort": NotRequired[int],
-        "StreamId": NotRequired[str],
-        "NdiSpeedHqQuality": NotRequired[int],
-        "NdiProgramName": NotRequired[str],
-        "NdiSourceSettings": NotRequired[NdiSourceSettingsTypeDef],
-        "NdiOutputTimecodeSource": NotRequired[NdiOutputTimecodeSourceType],
-        "NdiAudioReferenceLevel": NotRequired[int],
-    },
-)
 
 class OfferingTypeDef(TypedDict):
     CurrencyCode: str
@@ -1623,11 +2144,35 @@ class ReservationTypeDef(TypedDict):
     ResourceSpecification: ResourceSpecificationTypeDef
     Start: str
 
+class ResourceShareDetailsTypeDef(TypedDict):
+    Owned: NotRequired[OwnedResourceShareDetailsTypeDef]
+    Consumed: NotRequired[ConsumedResourceShareDetailsTypeDef]
+
+class PublicDestinationEndpointNetworkingConfigurationOutputTypeDef(TypedDict):
+    DestinationAllowRules: list[PublicDestinationEndpointNetworkingConfigurationAllowRuleTypeDef]
+
+class PublicDestinationEndpointNetworkingConfigurationTypeDef(TypedDict):
+    DestinationAllowRules: Sequence[
+        PublicDestinationEndpointNetworkingConfigurationAllowRuleTypeDef
+    ]
+
 class PublicRouterNetworkInterfaceConfigurationOutputTypeDef(TypedDict):
     AllowRules: list[PublicRouterNetworkInterfaceRuleTypeDef]
 
 class PublicRouterNetworkInterfaceConfigurationTypeDef(TypedDict):
     AllowRules: Sequence[PublicRouterNetworkInterfaceRuleTypeDef]
+
+class PublicSourceEndpointNetworkingConfigurationOutputTypeDef(TypedDict):
+    SourceAllowRules: list[PublicSourceEndpointNetworkingConfigurationAllowRuleTypeDef]
+
+class PublicSourceEndpointNetworkingConfigurationTypeDef(TypedDict):
+    SourceAllowRules: Sequence[PublicSourceEndpointNetworkingConfigurationAllowRuleTypeDef]
+
+class RouterInputDestinationEndpointAssociatedResourceDetailsTypeDef(TypedDict):
+    Name: str
+    MaximumBitrate: int
+    State: RouterInputStateType
+    Messages: list[RouterInputMessageTypeDef]
 
 class RouterInputThumbnailDetailsTypeDef(TypedDict):
     ThumbnailMessages: list[RouterInputMessageTypeDef]
@@ -1635,18 +2180,43 @@ class RouterInputThumbnailDetailsTypeDef(TypedDict):
     Timecode: NotRequired[str]
     Timestamp: NotRequired[datetime]
 
+class RouterOutputSourceEndpointAssociatedResourceDetailsTypeDef(TypedDict):
+    Name: str
+    MaximumBitrate: int
+    State: RouterOutputStateType
+    Messages: list[RouterOutputMessageTypeDef]
+
 class RouterOutputStreamDetailsTypeDef(TypedDict):
     Standard: NotRequired[StandardRouterOutputStreamDetailsTypeDef]
     MediaConnectFlow: NotRequired[dict[str, Any]]
     MediaLiveInput: NotRequired[dict[str, Any]]
+    SourceEndpoint: NotRequired[dict[str, Any]]
+
+class SingleProgramTransportStreamPidMapConfigurationOutputTypeDef(TypedDict):
+    Rules: list[PidMapRuleTypeDef]
+    DefaultAction: str
+    TransportStreamId: NotRequired[TransportStreamIdConfigurationOutputTypeDef]
+    ProgramNumber: NotRequired[ProgramNumberConfigurationOutputTypeDef]
+    ProgramMapTablePid: NotRequired[ProgramMapTablePidConfigurationOutputTypeDef]
+    ProgramClockReferencePid: NotRequired[ProgramClockReferencePidConfigurationOutputTypeDef]
+    Auto: NotRequired[AutoPidMapConfigurationTypeDef]
+
+class SingleProgramTransportStreamPidMapConfigurationTypeDef(TypedDict):
+    Rules: Sequence[PidMapRuleTypeDef]
+    DefaultAction: str
+    TransportStreamId: NotRequired[TransportStreamIdConfigurationTypeDef]
+    ProgramNumber: NotRequired[ProgramNumberConfigurationTypeDef]
+    ProgramMapTablePid: NotRequired[ProgramMapTablePidConfigurationTypeDef]
+    ProgramClockReferencePid: NotRequired[ProgramClockReferencePidConfigurationTypeDef]
+    Auto: NotRequired[AutoPidMapConfigurationTypeDef]
 
 class TlsEncryptionOutputTypeDef(TypedDict):
     EncryptionConfiguration: TlsEncryptionConfigurationOutputTypeDef
     EncryptionType: NotRequired[Literal["PUBLIC"]]
 
-class TlsEncryptionTypeDef(TypedDict):
-    EncryptionConfiguration: TlsEncryptionConfigurationTypeDef
-    EncryptionType: NotRequired[Literal["PUBLIC"]]
+TlsEncryptionConfigurationUnionTypeDef = Union[
+    TlsEncryptionConfigurationTypeDef, TlsEncryptionConfigurationOutputTypeDef
+]
 
 class UpdateBridgeOutputRequestTypeDef(TypedDict):
     BridgeArn: str
@@ -1744,21 +2314,45 @@ class MediaStreamSourceConfigurationTypeDef(TypedDict):
     MediaStreamName: str
     InputConfigurations: NotRequired[list[InputConfigurationTypeDef]]
 
+class EndpointEncryptionConfigurationOutputTypeDef(TypedDict):
+    SecretsManager: NotRequired[SecretsManagerEndpointEncryptionConfigurationTypeDef]
+    Automatic: NotRequired[dict[str, Any]]
+
+class EndpointEncryptionConfigurationTypeDef(TypedDict):
+    SecretsManager: NotRequired[SecretsManagerEndpointEncryptionConfigurationTypeDef]
+    Automatic: NotRequired[Mapping[str, Any]]
+
+class StandardDestinationEndpointProtocolConfigurationTypeDef(TypedDict):
+    Rist: NotRequired[RistStandardDestinationEndpointConfigurationTypeDef]
+    SrtListener: NotRequired[SrtListenerStandardDestinationEndpointConfigurationTypeDef]
+    SrtCaller: NotRequired[SrtCallerStandardDestinationEndpointConfigurationTypeDef]
+    Rtp: NotRequired[RtpStandardDestinationEndpointConfigurationTypeDef]
+
+class StandardSourceEndpointProtocolConfigurationTypeDef(TypedDict):
+    Rist: NotRequired[RistStandardSourceEndpointConfigurationTypeDef]
+    SrtListener: NotRequired[SrtListenerStandardSourceEndpointConfigurationTypeDef]
+    SrtCaller: NotRequired[SrtCallerStandardSourceEndpointConfigurationTypeDef]
+    Rtp: NotRequired[RtpStandardSourceEndpointConfigurationTypeDef]
+
+class FabricConfigurationOutputTypeDef(TypedDict):
+    RecoveryLatencyMode: FabricLatencyModeType
+    SwitchingMode: NotRequired[FabricSwitchingModeType]
+    SwitchingConfiguration: NotRequired[FabricSwitchingConfigurationOutputTypeDef]
+
+class FabricConfigurationTypeDef(TypedDict):
+    RecoveryLatencyMode: FabricLatencyModeType
+    SwitchingMode: NotRequired[FabricSwitchingModeType]
+    SwitchingConfiguration: NotRequired[FabricSwitchingConfigurationTypeDef]
+
 class UpdateBridgeRequestTypeDef(TypedDict):
     BridgeArn: str
     EgressGatewayBridge: NotRequired[UpdateEgressGatewayBridgeRequestTypeDef]
     IngressGatewayBridge: NotRequired[UpdateIngressGatewayBridgeRequestTypeDef]
     SourceFailoverConfig: NotRequired[UpdateFailoverConfigTypeDef]
 
-class MergeRouterInputConfigurationOutputTypeDef(TypedDict):
-    NetworkInterfaceArn: str
-    ProtocolConfigurations: list[MergeRouterInputProtocolConfigurationTypeDef]
-    MergeRecoveryWindowMilliseconds: int
-
-class MergeRouterInputConfigurationTypeDef(TypedDict):
-    NetworkInterfaceArn: str
-    ProtocolConfigurations: Sequence[MergeRouterInputProtocolConfigurationTypeDef]
-    MergeRecoveryWindowMilliseconds: int
+class FailoverRouterInputStreamDetailsTypeDef(TypedDict):
+    SourceIndexZeroStreamDetails: FailoverRouterInputIndexedStreamDetailsTypeDef
+    SourceIndexOneStreamDetails: FailoverRouterInputIndexedStreamDetailsTypeDef
 
 class FlowTransitEncryptionOutputTypeDef(TypedDict):
     EncryptionKeyConfiguration: FlowTransitEncryptionKeyConfigurationOutputTypeDef
@@ -1845,6 +2439,9 @@ class MediaStreamTypeDef(TypedDict):
 class NdiMediaInfoTypeDef(TypedDict):
     Streams: list[NdiMediaStreamInfoTypeDef]
 
+class RtmpMediaInfoTypeDef(TypedDict):
+    Streams: list[RtmpMediaStreamInfoTypeDef]
+
 class TransportStreamProgramTypeDef(TypedDict):
     PcrPid: int
     ProgramNumber: int
@@ -1927,12 +2524,19 @@ class StartRouterOutputResponseTypeDef(TypedDict):
     MaintenanceSchedule: MaintenanceScheduleTypeDef
     ResponseMetadata: ResponseMetadataTypeDef
 
-class RouterInputStreamDetailsTypeDef(TypedDict):
-    Standard: NotRequired[StandardRouterInputStreamDetailsTypeDef]
-    MediaLiveChannel: NotRequired[dict[str, Any]]
-    Failover: NotRequired[FailoverRouterInputStreamDetailsTypeDef]
-    MediaConnectFlow: NotRequired[dict[str, Any]]
-    Merge: NotRequired[MergeRouterInputStreamDetailsTypeDef]
+class RtmpPushRouterInputConfigurationOutputTypeDef(TypedDict):
+    Port: int
+    NamingConfiguration: RtmpPushNamingConfigurationOutputTypeDef
+    NamingType: NotRequired[RtmpPushNamingTypeType]
+
+RtmpPushNamingConfigurationUnionTypeDef = Union[
+    RtmpPushNamingConfigurationTypeDef, RtmpPushNamingConfigurationOutputTypeDef
+]
+
+class RtmpPushRouterInputConfigurationTypeDef(TypedDict):
+    Port: int
+    NamingConfiguration: RtmpPushNamingConfigurationTypeDef
+    NamingType: NotRequired[RtmpPushNamingTypeType]
 
 NdiConfigUnionTypeDef = Union[NdiConfigTypeDef, NdiConfigOutputTypeDef]
 
@@ -1958,6 +2562,14 @@ class PurchaseOfferingResponseTypeDef(TypedDict):
     Reservation: ReservationTypeDef
     ResponseMetadata: ResponseMetadataTypeDef
 
+class StandardDestinationEndpointNetworkingConfigurationOutputTypeDef(TypedDict):
+    Public: NotRequired[PublicDestinationEndpointNetworkingConfigurationOutputTypeDef]
+    Vpc: NotRequired[VpcDestinationEndpointNetworkingConfigurationOutputTypeDef]
+
+class StandardDestinationEndpointNetworkingConfigurationTypeDef(TypedDict):
+    Public: NotRequired[PublicDestinationEndpointNetworkingConfigurationTypeDef]
+    Vpc: NotRequired[VpcDestinationEndpointNetworkingConfigurationTypeDef]
+
 class RouterNetworkInterfaceConfigurationOutputTypeDef(TypedDict):
     Public: NotRequired[PublicRouterNetworkInterfaceConfigurationOutputTypeDef]
     Vpc: NotRequired[VpcRouterNetworkInterfaceConfigurationOutputTypeDef]
@@ -1966,11 +2578,42 @@ class RouterNetworkInterfaceConfigurationTypeDef(TypedDict):
     Public: NotRequired[PublicRouterNetworkInterfaceConfigurationTypeDef]
     Vpc: NotRequired[VpcRouterNetworkInterfaceConfigurationTypeDef]
 
+class StandardSourceEndpointNetworkingConfigurationOutputTypeDef(TypedDict):
+    Public: NotRequired[PublicSourceEndpointNetworkingConfigurationOutputTypeDef]
+    Vpc: NotRequired[VpcSourceEndpointNetworkingConfigurationOutputTypeDef]
+
+class StandardSourceEndpointNetworkingConfigurationTypeDef(TypedDict):
+    Public: NotRequired[PublicSourceEndpointNetworkingConfigurationTypeDef]
+    Vpc: NotRequired[VpcSourceEndpointNetworkingConfigurationTypeDef]
+
+class DestinationEndpointAssociatedResourceDetailsTypeDef(TypedDict):
+    Standard: NotRequired[dict[str, Any]]
+    RouterInput: NotRequired[RouterInputDestinationEndpointAssociatedResourceDetailsTypeDef]
+
 class GetRouterInputThumbnailResponseTypeDef(TypedDict):
     Arn: str
     Name: str
     ThumbnailDetails: RouterInputThumbnailDetailsTypeDef
     ResponseMetadata: ResponseMetadataTypeDef
+
+class SourceEndpointAssociatedResourceDetailsTypeDef(TypedDict):
+    Standard: NotRequired[dict[str, Any]]
+    RouterOutput: NotRequired[RouterOutputSourceEndpointAssociatedResourceDetailsTypeDef]
+
+class RouterOutputProcessorsOutputTypeDef(TypedDict):
+    SingleProgramTransportStreamPidMap: NotRequired[
+        SingleProgramTransportStreamPidMapConfigurationOutputTypeDef
+    ]
+
+class RouterOutputProcessorsTypeDef(TypedDict):
+    SingleProgramTransportStreamPidMap: NotRequired[
+        SingleProgramTransportStreamPidMapConfigurationTypeDef
+    ]
+
+class RtmpPushOutputSettingsOutputTypeDef(TypedDict):
+    ApplicationName: str
+    StreamName: str
+    TlsEncryption: NotRequired[TlsEncryptionOutputTypeDef]
 
 class RtmpPushRouterOutputConfigurationOutputTypeDef(TypedDict):
     DestinationAddress: str
@@ -1979,12 +2622,9 @@ class RtmpPushRouterOutputConfigurationOutputTypeDef(TypedDict):
     StreamName: str
     TlsEncryption: NotRequired[TlsEncryptionOutputTypeDef]
 
-class RtmpPushRouterOutputConfigurationTypeDef(TypedDict):
-    DestinationAddress: str
-    DestinationPort: int
-    ApplicationName: str
-    StreamName: str
-    TlsEncryption: NotRequired[TlsEncryptionTypeDef]
+class TlsEncryptionTypeDef(TypedDict):
+    EncryptionConfiguration: TlsEncryptionConfigurationUnionTypeDef
+    EncryptionType: NotRequired[Literal["PUBLIC"]]
 
 class AddBridgeSourcesRequestTypeDef(TypedDict):
     BridgeArn: str
@@ -2021,6 +2661,62 @@ class UpdateBridgeSourceResponseTypeDef(TypedDict):
     Source: BridgeSourceTypeDef
     ResponseMetadata: ResponseMetadataTypeDef
 
+class DestinationEndpointRouterInputConfigurationOutputTypeDef(TypedDict):
+    EndpointLifecycleManagement: EndpointLifecycleType
+    SourceTransitDecryption: EndpointEncryptionConfigurationOutputTypeDef
+    SourceTransitDecryptionType: NotRequired[EndpointEncryptionTypeType]
+
+class RouterInputDestinationEndpointConnectionDetailsTypeDef(TypedDict):
+    SourceEncryptionType: NotRequired[EndpointEncryptionTypeType]
+    SourceEncryptionConfiguration: NotRequired[EndpointEncryptionConfigurationOutputTypeDef]
+    SourceEndpointType: NotRequired[SourceEndpointTypeType]
+
+class RouterOutputSourceEndpointConnectionDetailsTypeDef(TypedDict):
+    DestinationDecryptionType: NotRequired[EndpointEncryptionTypeType]
+    DestinationDecryptionConfiguration: NotRequired[EndpointEncryptionConfigurationOutputTypeDef]
+    DestinationEndpointType: NotRequired[DestinationEndpointTypeType]
+
+class SourceEndpointRouterOutputConfigurationOutputTypeDef(TypedDict):
+    EndpointLifecycleManagement: EndpointLifecycleType
+    DestinationTransitEncryption: EndpointEncryptionConfigurationOutputTypeDef
+    DestinationTransitEncryptionType: NotRequired[EndpointEncryptionTypeType]
+
+class StandardDestinationEndpointConnectionDetailsTypeDef(TypedDict):
+    SourceIpAddress: NotRequired[str]
+    SourceListenerPort: NotRequired[int]
+    SourceEncryptionType: NotRequired[EndpointEncryptionTypeType]
+    SourceEncryptionConfiguration: NotRequired[EndpointEncryptionConfigurationOutputTypeDef]
+    SourceEndpointType: NotRequired[SourceEndpointTypeType]
+
+class StandardSourceEndpointConnectionDetailsTypeDef(TypedDict):
+    DestinationIpAddress: NotRequired[str]
+    DestinationIngestPort: NotRequired[int]
+    DestinationDecryptionType: NotRequired[EndpointEncryptionTypeType]
+    DestinationDecryptionConfiguration: NotRequired[EndpointEncryptionConfigurationOutputTypeDef]
+    DestinationEndpointType: NotRequired[DestinationEndpointTypeType]
+
+class DestinationEndpointRouterInputConfigurationTypeDef(TypedDict):
+    EndpointLifecycleManagement: EndpointLifecycleType
+    SourceTransitDecryption: EndpointEncryptionConfigurationTypeDef
+    SourceTransitDecryptionType: NotRequired[EndpointEncryptionTypeType]
+
+class SourceEndpointRouterOutputConfigurationTypeDef(TypedDict):
+    EndpointLifecycleManagement: EndpointLifecycleType
+    DestinationTransitEncryption: EndpointEncryptionConfigurationTypeDef
+    DestinationTransitEncryptionType: NotRequired[EndpointEncryptionTypeType]
+
+FabricConfigurationUnionTypeDef = Union[
+    FabricConfigurationTypeDef, FabricConfigurationOutputTypeDef
+]
+
+class RouterInputStreamDetailsTypeDef(TypedDict):
+    DestinationEndpoint: NotRequired[dict[str, Any]]
+    Standard: NotRequired[StandardRouterInputStreamDetailsTypeDef]
+    MediaLiveChannel: NotRequired[dict[str, Any]]
+    Failover: NotRequired[FailoverRouterInputStreamDetailsTypeDef]
+    MediaConnectFlow: NotRequired[dict[str, Any]]
+    Merge: NotRequired[MergeRouterInputStreamDetailsTypeDef]
+
 class MediaConnectFlowRouterInputConfigurationOutputTypeDef(TypedDict):
     SourceTransitDecryption: FlowTransitEncryptionOutputTypeDef
     FlowArn: NotRequired[str]
@@ -2030,6 +2726,364 @@ class MediaConnectFlowRouterOutputConfigurationOutputTypeDef(TypedDict):
     DestinationTransitEncryption: FlowTransitEncryptionOutputTypeDef
     FlowArn: NotRequired[str]
     FlowSourceArn: NotRequired[str]
+
+class FlowTransitEncryptionTypeDef(TypedDict):
+    EncryptionKeyConfiguration: FlowTransitEncryptionKeyConfigurationUnionTypeDef
+    EncryptionKeyType: NotRequired[FlowTransitEncryptionKeyTypeType]
+
+class MediaLiveChannelRouterInputConfigurationOutputTypeDef(TypedDict):
+    SourceTransitDecryption: MediaLiveTransitEncryptionOutputTypeDef
+    MediaLiveChannelArn: NotRequired[str]
+    MediaLivePipelineId: NotRequired[MediaLiveChannelPipelineIdType]
+    MediaLiveChannelOutputName: NotRequired[str]
+
+class MediaLiveInputRouterOutputConfigurationOutputTypeDef(TypedDict):
+    DestinationTransitEncryption: MediaLiveTransitEncryptionOutputTypeDef
+    MediaLiveInputArn: NotRequired[str]
+    MediaLivePipelineId: NotRequired[MediaLiveInputPipelineIdType]
+
+class MediaLiveChannelRouterInputConfigurationTypeDef(TypedDict):
+    SourceTransitDecryption: MediaLiveTransitEncryptionTypeDef
+    MediaLiveChannelArn: NotRequired[str]
+    MediaLivePipelineId: NotRequired[MediaLiveChannelPipelineIdType]
+    MediaLiveChannelOutputName: NotRequired[str]
+
+class MediaLiveInputRouterOutputConfigurationTypeDef(TypedDict):
+    DestinationTransitEncryption: MediaLiveTransitEncryptionTypeDef
+    MediaLiveInputArn: NotRequired[str]
+    MediaLivePipelineId: NotRequired[MediaLiveInputPipelineIdType]
+
+RouterInputTransitEncryptionUnionTypeDef = Union[
+    RouterInputTransitEncryptionTypeDef, RouterInputTransitEncryptionOutputTypeDef
+]
+
+class MergeRouterInputProtocolConfigurationTypeDef(TypedDict):
+    Rtp: NotRequired[RtpRouterInputConfigurationTypeDef]
+    Rist: NotRequired[RistRouterInputConfigurationTypeDef]
+    SrtListener: NotRequired[SrtListenerRouterInputConfigurationTypeDef]
+    SrtCaller: NotRequired[SrtCallerRouterInputConfigurationTypeDef]
+
+class AddFlowMediaStreamsRequestTypeDef(TypedDict):
+    FlowArn: str
+    MediaStreams: Sequence[AddMediaStreamRequestTypeDef]
+
+class AddFlowMediaStreamsResponseTypeDef(TypedDict):
+    FlowArn: str
+    MediaStreams: list[MediaStreamTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class UpdateFlowMediaStreamResponseTypeDef(TypedDict):
+    FlowArn: str
+    MediaStream: MediaStreamTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class NdiSourceMetadataInfoTypeDef(TypedDict):
+    DiscoveredSources: list[NdiSourceInfoTypeDef]
+    MediaInfo: NdiMediaInfoTypeDef
+    Messages: list[MessageDetailTypeDef]
+    ActiveSource: NotRequired[NdiSourceInfoTypeDef]
+
+class RtmpSourceMetadataInfoTypeDef(TypedDict):
+    MediaInfo: RtmpMediaInfoTypeDef
+    ApplicationName: NotRequired[str]
+    StreamName: NotRequired[str]
+
+class TransportMediaInfoTypeDef(TypedDict):
+    Programs: list[TransportStreamProgramTypeDef]
+    TsId: NotRequired[int]
+
+MonitoringConfigUnionTypeDef = Union[MonitoringConfigTypeDef, MonitoringConfigOutputTypeDef]
+
+class ListRouterInputsResponseTypeDef(TypedDict):
+    RouterInputs: list[ListedRouterInputTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
+
+class ListRouterOutputsResponseTypeDef(TypedDict):
+    RouterOutputs: list[ListedRouterOutputTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
+
+class FailoverRouterInputProtocolConfigurationOutputTypeDef(TypedDict):
+    Rist: NotRequired[RistRouterInputConfigurationTypeDef]
+    SrtListener: NotRequired[SrtListenerRouterInputConfigurationTypeDef]
+    RtmpPush: NotRequired[RtmpPushRouterInputConfigurationOutputTypeDef]
+    SrtCaller: NotRequired[SrtCallerRouterInputConfigurationTypeDef]
+    Rtp: NotRequired[RtpRouterInputConfigurationTypeDef]
+
+class RouterInputProtocolConfigurationOutputTypeDef(TypedDict):
+    Rist: NotRequired[RistRouterInputConfigurationTypeDef]
+    SrtListener: NotRequired[SrtListenerRouterInputConfigurationTypeDef]
+    RtmpPush: NotRequired[RtmpPushRouterInputConfigurationOutputTypeDef]
+    SrtCaller: NotRequired[SrtCallerRouterInputConfigurationTypeDef]
+    Rtp: NotRequired[RtpRouterInputConfigurationTypeDef]
+
+class SetRtmpPushSourceSettingsTypeDef(TypedDict):
+    NamingConfiguration: RtmpPushNamingConfigurationUnionTypeDef
+
+class FailoverRouterInputProtocolConfigurationTypeDef(TypedDict):
+    Rist: NotRequired[RistRouterInputConfigurationTypeDef]
+    SrtListener: NotRequired[SrtListenerRouterInputConfigurationTypeDef]
+    RtmpPush: NotRequired[RtmpPushRouterInputConfigurationTypeDef]
+    SrtCaller: NotRequired[SrtCallerRouterInputConfigurationTypeDef]
+    Rtp: NotRequired[RtpRouterInputConfigurationTypeDef]
+
+class RouterInputProtocolConfigurationTypeDef(TypedDict):
+    Rist: NotRequired[RistRouterInputConfigurationTypeDef]
+    SrtListener: NotRequired[SrtListenerRouterInputConfigurationTypeDef]
+    RtmpPush: NotRequired[RtmpPushRouterInputConfigurationTypeDef]
+    SrtCaller: NotRequired[SrtCallerRouterInputConfigurationTypeDef]
+    Rtp: NotRequired[RtpRouterInputConfigurationTypeDef]
+
+StandardDestinationEndpointConfigurationOutputTypeDef = TypedDict(
+    "StandardDestinationEndpointConfigurationOutputTypeDef",
+    {
+        "Name": str,
+        "DestinationNetworkingConfiguration": StandardDestinationEndpointNetworkingConfigurationOutputTypeDef,
+        "ProtocolConfiguration": StandardDestinationEndpointProtocolConfigurationTypeDef,
+        "DestinationNetworkingType": NotRequired[DestinationEndpointNetworkingTypeType],
+        "Protocol": NotRequired[DestinationEndpointProtocolType],
+    },
+)
+StandardDestinationEndpointConfigurationTypeDef = TypedDict(
+    "StandardDestinationEndpointConfigurationTypeDef",
+    {
+        "Name": str,
+        "DestinationNetworkingConfiguration": StandardDestinationEndpointNetworkingConfigurationTypeDef,
+        "ProtocolConfiguration": StandardDestinationEndpointProtocolConfigurationTypeDef,
+        "DestinationNetworkingType": NotRequired[DestinationEndpointNetworkingTypeType],
+        "Protocol": NotRequired[DestinationEndpointProtocolType],
+    },
+)
+RouterNetworkInterfaceTypeDef = TypedDict(
+    "RouterNetworkInterfaceTypeDef",
+    {
+        "Name": str,
+        "Arn": str,
+        "Id": str,
+        "State": RouterNetworkInterfaceStateType,
+        "NetworkInterfaceType": RouterNetworkInterfaceTypeType,
+        "Configuration": RouterNetworkInterfaceConfigurationOutputTypeDef,
+        "AssociatedOutputCount": int,
+        "AssociatedInputCount": int,
+        "RegionName": str,
+        "CreatedAt": datetime,
+        "UpdatedAt": datetime,
+        "Tags": dict[str, str],
+    },
+)
+RouterNetworkInterfaceConfigurationUnionTypeDef = Union[
+    RouterNetworkInterfaceConfigurationTypeDef, RouterNetworkInterfaceConfigurationOutputTypeDef
+]
+StandardSourceEndpointConfigurationOutputTypeDef = TypedDict(
+    "StandardSourceEndpointConfigurationOutputTypeDef",
+    {
+        "Name": str,
+        "SourceNetworkingConfiguration": StandardSourceEndpointNetworkingConfigurationOutputTypeDef,
+        "ProtocolConfiguration": StandardSourceEndpointProtocolConfigurationTypeDef,
+        "SourceNetworkingType": NotRequired[SourceEndpointNetworkingTypeType],
+        "Protocol": NotRequired[SourceEndpointProtocolType],
+    },
+)
+StandardSourceEndpointConfigurationTypeDef = TypedDict(
+    "StandardSourceEndpointConfigurationTypeDef",
+    {
+        "Name": str,
+        "SourceNetworkingConfiguration": StandardSourceEndpointNetworkingConfigurationTypeDef,
+        "ProtocolConfiguration": StandardSourceEndpointProtocolConfigurationTypeDef,
+        "SourceNetworkingType": NotRequired[SourceEndpointNetworkingTypeType],
+        "Protocol": NotRequired[SourceEndpointProtocolType],
+    },
+)
+RouterOutputProcessorsUnionTypeDef = Union[
+    RouterOutputProcessorsTypeDef, RouterOutputProcessorsOutputTypeDef
+]
+TransportTypeDef = TypedDict(
+    "TransportTypeDef",
+    {
+        "Protocol": ProtocolType,
+        "CidrAllowList": NotRequired[list[str]],
+        "MaxBitrate": NotRequired[int],
+        "MaxLatency": NotRequired[int],
+        "MaxSyncBuffer": NotRequired[int],
+        "MinLatency": NotRequired[int],
+        "RemoteId": NotRequired[str],
+        "SenderControlPort": NotRequired[int],
+        "SenderIpAddress": NotRequired[str],
+        "SmoothingLatency": NotRequired[int],
+        "SourceListenerAddress": NotRequired[str],
+        "SourceListenerPort": NotRequired[int],
+        "StreamId": NotRequired[str],
+        "NdiSpeedHqQuality": NotRequired[int],
+        "NdiProgramName": NotRequired[str],
+        "NdiSourceSettings": NotRequired[NdiSourceSettingsTypeDef],
+        "NdiOutputTimecodeSource": NotRequired[NdiOutputTimecodeSourceType],
+        "NdiAudioReferenceLevel": NotRequired[int],
+        "RtmpPushSourceSettings": NotRequired[RtmpPushSourceSettingsTypeDef],
+        "RtmpPushOutputSettings": NotRequired[RtmpPushOutputSettingsOutputTypeDef],
+    },
+)
+
+class RouterOutputProtocolConfigurationOutputTypeDef(TypedDict):
+    Rist: NotRequired[RistRouterOutputConfigurationTypeDef]
+    SrtListener: NotRequired[SrtListenerRouterOutputConfigurationTypeDef]
+    RtmpPush: NotRequired[RtmpPushRouterOutputConfigurationOutputTypeDef]
+    SrtCaller: NotRequired[SrtCallerRouterOutputConfigurationTypeDef]
+    Rtp: NotRequired[RtpRouterOutputConfigurationTypeDef]
+
+class RtmpPushRouterOutputConfigurationTypeDef(TypedDict):
+    DestinationAddress: str
+    DestinationPort: int
+    ApplicationName: str
+    StreamName: str
+    TlsEncryption: NotRequired[TlsEncryptionTypeDef]
+
+TlsEncryptionUnionTypeDef = Union[TlsEncryptionTypeDef, TlsEncryptionOutputTypeDef]
+
+class CreateBridgeResponseTypeDef(TypedDict):
+    Bridge: BridgeTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class DescribeBridgeResponseTypeDef(TypedDict):
+    Bridge: BridgeTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class UpdateBridgeResponseTypeDef(TypedDict):
+    Bridge: BridgeTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class DestinationEndpointConnectionDetailsTypeDef(TypedDict):
+    Standard: NotRequired[StandardDestinationEndpointConnectionDetailsTypeDef]
+    RouterInput: NotRequired[RouterInputDestinationEndpointConnectionDetailsTypeDef]
+
+class SourceEndpointConnectionDetailsTypeDef(TypedDict):
+    Standard: NotRequired[StandardSourceEndpointConnectionDetailsTypeDef]
+    RouterOutput: NotRequired[RouterOutputSourceEndpointConnectionDetailsTypeDef]
+
+FlowTransitEncryptionUnionTypeDef = Union[
+    FlowTransitEncryptionTypeDef, FlowTransitEncryptionOutputTypeDef
+]
+
+class MediaConnectFlowRouterInputConfigurationTypeDef(TypedDict):
+    SourceTransitDecryption: FlowTransitEncryptionTypeDef
+    FlowArn: NotRequired[str]
+    FlowOutputArn: NotRequired[str]
+
+class MediaConnectFlowRouterOutputConfigurationTypeDef(TypedDict):
+    DestinationTransitEncryption: FlowTransitEncryptionTypeDef
+    FlowArn: NotRequired[str]
+    FlowSourceArn: NotRequired[str]
+
+class MergeRouterInputConfigurationOutputTypeDef(TypedDict):
+    NetworkInterfaceArn: str
+    ProtocolConfigurations: list[MergeRouterInputProtocolConfigurationTypeDef]
+    MergeRecoveryWindowMilliseconds: int
+
+class MergeRouterInputConfigurationTypeDef(TypedDict):
+    NetworkInterfaceArn: str
+    ProtocolConfigurations: Sequence[MergeRouterInputProtocolConfigurationTypeDef]
+    MergeRecoveryWindowMilliseconds: int
+
+class DescribeFlowSourceMetadataResponseTypeDef(TypedDict):
+    FlowArn: str
+    Messages: list[MessageDetailTypeDef]
+    Timestamp: datetime
+    TransportMediaInfo: TransportMediaInfoTypeDef
+    NdiInfo: NdiSourceMetadataInfoTypeDef
+    RtmpInfo: RtmpSourceMetadataInfoTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class RouterInputMetadataTypeDef(TypedDict):
+    TransportStreamMediaInfo: NotRequired[TransportMediaInfoTypeDef]
+    RtmpInfo: NotRequired[RtmpSourceMetadataInfoTypeDef]
+
+class UpdateFlowRequestTypeDef(TypedDict):
+    FlowArn: str
+    SourceFailoverConfig: NotRequired[UpdateFailoverConfigTypeDef]
+    Maintenance: NotRequired[UpdateMaintenanceTypeDef]
+    SourceMonitoringConfig: NotRequired[MonitoringConfigUnionTypeDef]
+    NdiConfig: NotRequired[NdiConfigUnionTypeDef]
+    FlowSize: NotRequired[FlowSizeType]
+    EncodingConfig: NotRequired[EncodingConfigTypeDef]
+
+class FailoverRouterInputConfigurationOutputTypeDef(TypedDict):
+    NetworkInterfaceArn: str
+    ProtocolConfigurations: list[FailoverRouterInputProtocolConfigurationOutputTypeDef]
+    SourcePriorityMode: FailoverInputSourcePriorityModeType
+    PrimarySourceIndex: NotRequired[int]
+
+StandardRouterInputConfigurationOutputTypeDef = TypedDict(
+    "StandardRouterInputConfigurationOutputTypeDef",
+    {
+        "NetworkInterfaceArn": str,
+        "ProtocolConfiguration": RouterInputProtocolConfigurationOutputTypeDef,
+        "Protocol": NotRequired[RouterInputProtocolType],
+    },
+)
+
+class FailoverRouterInputConfigurationTypeDef(TypedDict):
+    NetworkInterfaceArn: str
+    ProtocolConfigurations: Sequence[FailoverRouterInputProtocolConfigurationTypeDef]
+    SourcePriorityMode: FailoverInputSourcePriorityModeType
+    PrimarySourceIndex: NotRequired[int]
+
+StandardRouterInputConfigurationTypeDef = TypedDict(
+    "StandardRouterInputConfigurationTypeDef",
+    {
+        "NetworkInterfaceArn": str,
+        "ProtocolConfiguration": RouterInputProtocolConfigurationTypeDef,
+        "Protocol": NotRequired[RouterInputProtocolType],
+    },
+)
+
+class DestinationEndpointConfigurationOutputTypeDef(TypedDict):
+    Standard: NotRequired[StandardDestinationEndpointConfigurationOutputTypeDef]
+    RouterInput: NotRequired[RouterInputDestinationEndpointConfigurationTypeDef]
+
+class DestinationEndpointConfigurationTypeDef(TypedDict):
+    Standard: NotRequired[StandardDestinationEndpointConfigurationTypeDef]
+    RouterInput: NotRequired[RouterInputDestinationEndpointConfigurationTypeDef]
+
+class BatchGetRouterNetworkInterfaceResponseTypeDef(TypedDict):
+    RouterNetworkInterfaces: list[RouterNetworkInterfaceTypeDef]
+    Errors: list[BatchGetRouterNetworkInterfaceErrorTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class CreateRouterNetworkInterfaceResponseTypeDef(TypedDict):
+    RouterNetworkInterface: RouterNetworkInterfaceTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class GetRouterNetworkInterfaceResponseTypeDef(TypedDict):
+    RouterNetworkInterface: RouterNetworkInterfaceTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class UpdateRouterNetworkInterfaceResponseTypeDef(TypedDict):
+    RouterNetworkInterface: RouterNetworkInterfaceTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+CreateRouterNetworkInterfaceRequestTypeDef = TypedDict(
+    "CreateRouterNetworkInterfaceRequestTypeDef",
+    {
+        "Name": str,
+        "Configuration": RouterNetworkInterfaceConfigurationUnionTypeDef,
+        "RegionName": NotRequired[str],
+        "Tags": NotRequired[Mapping[str, str]],
+        "ClientToken": NotRequired[str],
+    },
+)
+
+class UpdateRouterNetworkInterfaceRequestTypeDef(TypedDict):
+    Arn: str
+    Name: NotRequired[str]
+    Configuration: NotRequired[RouterNetworkInterfaceConfigurationUnionTypeDef]
+
+class SourceEndpointConfigurationOutputTypeDef(TypedDict):
+    Standard: NotRequired[StandardSourceEndpointConfigurationOutputTypeDef]
+    RouterOutput: NotRequired[RouterOutputSourceEndpointConfigurationTypeDef]
+
+class SourceEndpointConfigurationTypeDef(TypedDict):
+    Standard: NotRequired[StandardSourceEndpointConfigurationTypeDef]
+    RouterOutput: NotRequired[RouterOutputSourceEndpointConfigurationTypeDef]
 
 class OutputTypeDef(TypedDict):
     Name: str
@@ -2074,111 +3128,14 @@ class SourceTypeDef(TypedDict):
     RouterIntegrationTransitDecryption: NotRequired[FlowTransitEncryptionOutputTypeDef]
     ConnectedRouterOutputArn: NotRequired[str]
 
-class FlowTransitEncryptionTypeDef(TypedDict):
-    EncryptionKeyConfiguration: FlowTransitEncryptionKeyConfigurationUnionTypeDef
-    EncryptionKeyType: NotRequired[FlowTransitEncryptionKeyTypeType]
-
-class MediaLiveChannelRouterInputConfigurationOutputTypeDef(TypedDict):
-    SourceTransitDecryption: MediaLiveTransitEncryptionOutputTypeDef
-    MediaLiveChannelArn: NotRequired[str]
-    MediaLivePipelineId: NotRequired[MediaLiveChannelPipelineIdType]
-    MediaLiveChannelOutputName: NotRequired[str]
-
-class MediaLiveInputRouterOutputConfigurationOutputTypeDef(TypedDict):
-    DestinationTransitEncryption: MediaLiveTransitEncryptionOutputTypeDef
-    MediaLiveInputArn: NotRequired[str]
-    MediaLivePipelineId: NotRequired[MediaLiveInputPipelineIdType]
-
-class MediaLiveChannelRouterInputConfigurationTypeDef(TypedDict):
-    SourceTransitDecryption: MediaLiveTransitEncryptionTypeDef
-    MediaLiveChannelArn: NotRequired[str]
-    MediaLivePipelineId: NotRequired[MediaLiveChannelPipelineIdType]
-    MediaLiveChannelOutputName: NotRequired[str]
-
-class MediaLiveInputRouterOutputConfigurationTypeDef(TypedDict):
-    DestinationTransitEncryption: MediaLiveTransitEncryptionTypeDef
-    MediaLiveInputArn: NotRequired[str]
-    MediaLivePipelineId: NotRequired[MediaLiveInputPipelineIdType]
-
-RouterInputTransitEncryptionUnionTypeDef = Union[
-    RouterInputTransitEncryptionTypeDef, RouterInputTransitEncryptionOutputTypeDef
-]
-
-class FailoverRouterInputProtocolConfigurationTypeDef(TypedDict):
-    Rist: NotRequired[RistRouterInputConfigurationTypeDef]
-    SrtListener: NotRequired[SrtListenerRouterInputConfigurationTypeDef]
-    SrtCaller: NotRequired[SrtCallerRouterInputConfigurationTypeDef]
-    Rtp: NotRequired[RtpRouterInputConfigurationTypeDef]
-
-class RouterInputProtocolConfigurationTypeDef(TypedDict):
-    Rist: NotRequired[RistRouterInputConfigurationTypeDef]
-    SrtListener: NotRequired[SrtListenerRouterInputConfigurationTypeDef]
-    SrtCaller: NotRequired[SrtCallerRouterInputConfigurationTypeDef]
-    Rtp: NotRequired[RtpRouterInputConfigurationTypeDef]
-
-class AddFlowMediaStreamsRequestTypeDef(TypedDict):
-    FlowArn: str
-    MediaStreams: Sequence[AddMediaStreamRequestTypeDef]
-
-class AddFlowMediaStreamsResponseTypeDef(TypedDict):
-    FlowArn: str
-    MediaStreams: list[MediaStreamTypeDef]
-    ResponseMetadata: ResponseMetadataTypeDef
-
-class UpdateFlowMediaStreamResponseTypeDef(TypedDict):
-    FlowArn: str
-    MediaStream: MediaStreamTypeDef
-    ResponseMetadata: ResponseMetadataTypeDef
-
-class NdiSourceMetadataInfoTypeDef(TypedDict):
-    DiscoveredSources: list[NdiSourceInfoTypeDef]
-    MediaInfo: NdiMediaInfoTypeDef
-    Messages: list[MessageDetailTypeDef]
-    ActiveSource: NotRequired[NdiSourceInfoTypeDef]
-
-class TransportMediaInfoTypeDef(TypedDict):
-    Programs: list[TransportStreamProgramTypeDef]
-    TsId: NotRequired[int]
-
-MonitoringConfigUnionTypeDef = Union[MonitoringConfigTypeDef, MonitoringConfigOutputTypeDef]
-
-class ListRouterInputsResponseTypeDef(TypedDict):
-    RouterInputs: list[ListedRouterInputTypeDef]
-    ResponseMetadata: ResponseMetadataTypeDef
-    NextToken: NotRequired[str]
-
-class ListRouterOutputsResponseTypeDef(TypedDict):
-    RouterOutputs: list[ListedRouterOutputTypeDef]
-    ResponseMetadata: ResponseMetadataTypeDef
-    NextToken: NotRequired[str]
-
-RouterNetworkInterfaceTypeDef = TypedDict(
-    "RouterNetworkInterfaceTypeDef",
+StandardRouterOutputConfigurationOutputTypeDef = TypedDict(
+    "StandardRouterOutputConfigurationOutputTypeDef",
     {
-        "Name": str,
-        "Arn": str,
-        "Id": str,
-        "State": RouterNetworkInterfaceStateType,
-        "NetworkInterfaceType": RouterNetworkInterfaceTypeType,
-        "Configuration": RouterNetworkInterfaceConfigurationOutputTypeDef,
-        "AssociatedOutputCount": int,
-        "AssociatedInputCount": int,
-        "RegionName": str,
-        "CreatedAt": datetime,
-        "UpdatedAt": datetime,
-        "Tags": dict[str, str],
+        "NetworkInterfaceArn": str,
+        "ProtocolConfiguration": RouterOutputProtocolConfigurationOutputTypeDef,
+        "Protocol": NotRequired[RouterOutputProtocolType],
     },
 )
-RouterNetworkInterfaceConfigurationUnionTypeDef = Union[
-    RouterNetworkInterfaceConfigurationTypeDef, RouterNetworkInterfaceConfigurationOutputTypeDef
-]
-
-class RouterOutputProtocolConfigurationOutputTypeDef(TypedDict):
-    Rist: NotRequired[RistRouterOutputConfigurationTypeDef]
-    SrtListener: NotRequired[SrtListenerRouterOutputConfigurationTypeDef]
-    RtmpPush: NotRequired[RtmpPushRouterOutputConfigurationOutputTypeDef]
-    SrtCaller: NotRequired[SrtCallerRouterOutputConfigurationTypeDef]
-    Rtp: NotRequired[RtpRouterOutputConfigurationTypeDef]
 
 class RouterOutputProtocolConfigurationTypeDef(TypedDict):
     Rist: NotRequired[RistRouterOutputConfigurationTypeDef]
@@ -2187,17 +3144,157 @@ class RouterOutputProtocolConfigurationTypeDef(TypedDict):
     SrtCaller: NotRequired[SrtCallerRouterOutputConfigurationTypeDef]
     Rtp: NotRequired[RtpRouterOutputConfigurationTypeDef]
 
-class CreateBridgeResponseTypeDef(TypedDict):
-    Bridge: BridgeTypeDef
-    ResponseMetadata: ResponseMetadataTypeDef
+class RtmpPushOutputSettingsTypeDef(TypedDict):
+    ApplicationName: str
+    StreamName: str
+    TlsEncryption: NotRequired[TlsEncryptionUnionTypeDef]
 
-class DescribeBridgeResponseTypeDef(TypedDict):
-    Bridge: BridgeTypeDef
-    ResponseMetadata: ResponseMetadataTypeDef
+SetSourceRequestTypeDef = TypedDict(
+    "SetSourceRequestTypeDef",
+    {
+        "Decryption": NotRequired[EncryptionTypeDef],
+        "Description": NotRequired[str],
+        "EntitlementArn": NotRequired[str],
+        "IngestPort": NotRequired[int],
+        "MaxBitrate": NotRequired[int],
+        "MaxLatency": NotRequired[int],
+        "MaxSyncBuffer": NotRequired[int],
+        "MediaStreamSourceConfigurations": NotRequired[
+            Sequence[MediaStreamSourceConfigurationRequestTypeDef]
+        ],
+        "MinLatency": NotRequired[int],
+        "Name": NotRequired[str],
+        "Protocol": NotRequired[ProtocolType],
+        "SenderControlPort": NotRequired[int],
+        "SenderIpAddress": NotRequired[str],
+        "SourceListenerAddress": NotRequired[str],
+        "SourceListenerPort": NotRequired[int],
+        "StreamId": NotRequired[str],
+        "VpcInterfaceName": NotRequired[str],
+        "WhitelistCidr": NotRequired[str],
+        "GatewayBridgeSource": NotRequired[SetGatewayBridgeSourceRequestTypeDef],
+        "NdiSourceSettings": NotRequired[NdiSourceSettingsTypeDef],
+        "SourceTags": NotRequired[Mapping[str, str]],
+        "RouterIntegrationState": NotRequired[StateType],
+        "RouterIntegrationTransitDecryption": NotRequired[FlowTransitEncryptionUnionTypeDef],
+        "RtmpPushSettings": NotRequired[SetRtmpPushSourceSettingsTypeDef],
+    },
+)
+UpdateFlowSourceRequestTypeDef = TypedDict(
+    "UpdateFlowSourceRequestTypeDef",
+    {
+        "FlowArn": str,
+        "SourceArn": str,
+        "Decryption": NotRequired[UpdateEncryptionTypeDef],
+        "Description": NotRequired[str],
+        "EntitlementArn": NotRequired[str],
+        "IngestPort": NotRequired[int],
+        "MaxBitrate": NotRequired[int],
+        "MaxLatency": NotRequired[int],
+        "MaxSyncBuffer": NotRequired[int],
+        "MediaStreamSourceConfigurations": NotRequired[
+            Sequence[MediaStreamSourceConfigurationRequestTypeDef]
+        ],
+        "MinLatency": NotRequired[int],
+        "Protocol": NotRequired[ProtocolType],
+        "SenderControlPort": NotRequired[int],
+        "SenderIpAddress": NotRequired[str],
+        "SourceListenerAddress": NotRequired[str],
+        "SourceListenerPort": NotRequired[int],
+        "StreamId": NotRequired[str],
+        "VpcInterfaceName": NotRequired[str],
+        "WhitelistCidr": NotRequired[str],
+        "GatewayBridgeSource": NotRequired[UpdateGatewayBridgeSourceRequestTypeDef],
+        "NdiSourceSettings": NotRequired[NdiSourceSettingsTypeDef],
+        "RouterIntegrationState": NotRequired[StateType],
+        "RouterIntegrationTransitDecryption": NotRequired[FlowTransitEncryptionUnionTypeDef],
+        "RtmpPushSettings": NotRequired[SetRtmpPushSourceSettingsTypeDef],
+    },
+)
 
-class UpdateBridgeResponseTypeDef(TypedDict):
-    Bridge: BridgeTypeDef
-    ResponseMetadata: ResponseMetadataTypeDef
+class RouterInputSourceMetadataDetailsTypeDef(TypedDict):
+    SourceMetadataMessages: list[RouterInputMessageTypeDef]
+    Timestamp: datetime
+    RouterInputMetadata: NotRequired[RouterInputMetadataTypeDef]
+
+class RouterInputConfigurationOutputTypeDef(TypedDict):
+    DestinationEndpoint: NotRequired[DestinationEndpointRouterInputConfigurationOutputTypeDef]
+    Standard: NotRequired[StandardRouterInputConfigurationOutputTypeDef]
+    MediaLiveChannel: NotRequired[MediaLiveChannelRouterInputConfigurationOutputTypeDef]
+    Failover: NotRequired[FailoverRouterInputConfigurationOutputTypeDef]
+    MediaConnectFlow: NotRequired[MediaConnectFlowRouterInputConfigurationOutputTypeDef]
+    Merge: NotRequired[MergeRouterInputConfigurationOutputTypeDef]
+
+class RouterInputConfigurationTypeDef(TypedDict):
+    DestinationEndpoint: NotRequired[DestinationEndpointRouterInputConfigurationTypeDef]
+    Standard: NotRequired[StandardRouterInputConfigurationTypeDef]
+    MediaLiveChannel: NotRequired[MediaLiveChannelRouterInputConfigurationTypeDef]
+    Failover: NotRequired[FailoverRouterInputConfigurationTypeDef]
+    MediaConnectFlow: NotRequired[MediaConnectFlowRouterInputConfigurationTypeDef]
+    Merge: NotRequired[MergeRouterInputConfigurationTypeDef]
+
+DestinationEndpointTypeDef = TypedDict(
+    "DestinationEndpointTypeDef",
+    {
+        "Name": str,
+        "Arn": str,
+        "Id": str,
+        "Description": str,
+        "RegionName": str,
+        "CreatedAt": datetime,
+        "UpdatedAt": datetime,
+        "LifecycleManagement": EndpointLifecycleType,
+        "Messages": list[DestinationEndpointMessageTypeDef],
+        "DestinationType": DestinationEndpointTypeType,
+        "Configuration": DestinationEndpointConfigurationOutputTypeDef,
+        "ResourceShareOwnership": ResourceShareOwnershipType,
+        "ResourceShareDetails": ResourceShareDetailsTypeDef,
+        "RegistrationState": DestinationEndpointRegistrationStateType,
+        "ConnectionState": DestinationEndpointConnectionStateType,
+        "AssociatedResourceDetails": DestinationEndpointAssociatedResourceDetailsTypeDef,
+        "Tags": dict[str, str],
+        "AvailabilityZone": NotRequired[str],
+        "AvailabilityZoneId": NotRequired[str],
+        "ConnectionDetails": NotRequired[DestinationEndpointConnectionDetailsTypeDef],
+        "ConnectedSource": NotRequired[str],
+        "DecryptionType": NotRequired[EndpointEncryptionTypeType],
+        "DecryptionConfiguration": NotRequired[EndpointEncryptionConfigurationOutputTypeDef],
+    },
+)
+DestinationEndpointConfigurationUnionTypeDef = Union[
+    DestinationEndpointConfigurationTypeDef, DestinationEndpointConfigurationOutputTypeDef
+]
+SourceEndpointTypeDef = TypedDict(
+    "SourceEndpointTypeDef",
+    {
+        "Name": str,
+        "Arn": str,
+        "Id": str,
+        "Description": str,
+        "RegionName": str,
+        "CreatedAt": datetime,
+        "UpdatedAt": datetime,
+        "LifecycleManagement": EndpointLifecycleType,
+        "Messages": list[SourceEndpointMessageTypeDef],
+        "SourceType": SourceEndpointTypeType,
+        "Configuration": SourceEndpointConfigurationOutputTypeDef,
+        "ResourceShareOwnership": ResourceShareOwnershipType,
+        "ResourceShareDetails": ResourceShareDetailsTypeDef,
+        "RegistrationState": SourceEndpointRegistrationStateType,
+        "ConnectionState": SourceEndpointConnectionStateType,
+        "ConnectedDestinations": list[str],
+        "AssociatedResourceDetails": SourceEndpointAssociatedResourceDetailsTypeDef,
+        "Tags": dict[str, str],
+        "AvailabilityZone": NotRequired[str],
+        "AvailabilityZoneId": NotRequired[str],
+        "ConnectionDetails": NotRequired[SourceEndpointConnectionDetailsTypeDef],
+        "EncryptionType": NotRequired[EndpointEncryptionTypeType],
+        "EncryptionConfiguration": NotRequired[EndpointEncryptionConfigurationOutputTypeDef],
+    },
+)
+SourceEndpointConfigurationUnionTypeDef = Union[
+    SourceEndpointConfigurationTypeDef, SourceEndpointConfigurationOutputTypeDef
+]
 
 class AddFlowOutputsResponseTypeDef(TypedDict):
     FlowArn: str
@@ -2239,102 +3336,12 @@ class UpdateFlowSourceResponseTypeDef(TypedDict):
     Source: SourceTypeDef
     ResponseMetadata: ResponseMetadataTypeDef
 
-FlowTransitEncryptionUnionTypeDef = Union[
-    FlowTransitEncryptionTypeDef, FlowTransitEncryptionOutputTypeDef
-]
+class RouterOutputConfigurationOutputTypeDef(TypedDict):
+    Standard: NotRequired[StandardRouterOutputConfigurationOutputTypeDef]
+    MediaConnectFlow: NotRequired[MediaConnectFlowRouterOutputConfigurationOutputTypeDef]
+    MediaLiveInput: NotRequired[MediaLiveInputRouterOutputConfigurationOutputTypeDef]
+    SourceEndpoint: NotRequired[SourceEndpointRouterOutputConfigurationOutputTypeDef]
 
-class MediaConnectFlowRouterInputConfigurationTypeDef(TypedDict):
-    SourceTransitDecryption: FlowTransitEncryptionTypeDef
-    FlowArn: NotRequired[str]
-    FlowOutputArn: NotRequired[str]
-
-class MediaConnectFlowRouterOutputConfigurationTypeDef(TypedDict):
-    DestinationTransitEncryption: FlowTransitEncryptionTypeDef
-    FlowArn: NotRequired[str]
-    FlowSourceArn: NotRequired[str]
-
-class FailoverRouterInputConfigurationOutputTypeDef(TypedDict):
-    NetworkInterfaceArn: str
-    ProtocolConfigurations: list[FailoverRouterInputProtocolConfigurationTypeDef]
-    SourcePriorityMode: FailoverInputSourcePriorityModeType
-    PrimarySourceIndex: NotRequired[int]
-
-class FailoverRouterInputConfigurationTypeDef(TypedDict):
-    NetworkInterfaceArn: str
-    ProtocolConfigurations: Sequence[FailoverRouterInputProtocolConfigurationTypeDef]
-    SourcePriorityMode: FailoverInputSourcePriorityModeType
-    PrimarySourceIndex: NotRequired[int]
-
-StandardRouterInputConfigurationTypeDef = TypedDict(
-    "StandardRouterInputConfigurationTypeDef",
-    {
-        "NetworkInterfaceArn": str,
-        "ProtocolConfiguration": RouterInputProtocolConfigurationTypeDef,
-        "Protocol": NotRequired[RouterInputProtocolType],
-    },
-)
-
-class DescribeFlowSourceMetadataResponseTypeDef(TypedDict):
-    FlowArn: str
-    Messages: list[MessageDetailTypeDef]
-    Timestamp: datetime
-    TransportMediaInfo: TransportMediaInfoTypeDef
-    NdiInfo: NdiSourceMetadataInfoTypeDef
-    ResponseMetadata: ResponseMetadataTypeDef
-
-class RouterInputMetadataTypeDef(TypedDict):
-    TransportStreamMediaInfo: NotRequired[TransportMediaInfoTypeDef]
-
-class UpdateFlowRequestTypeDef(TypedDict):
-    FlowArn: str
-    SourceFailoverConfig: NotRequired[UpdateFailoverConfigTypeDef]
-    Maintenance: NotRequired[UpdateMaintenanceTypeDef]
-    SourceMonitoringConfig: NotRequired[MonitoringConfigUnionTypeDef]
-    NdiConfig: NotRequired[NdiConfigUnionTypeDef]
-    FlowSize: NotRequired[FlowSizeType]
-    EncodingConfig: NotRequired[EncodingConfigTypeDef]
-
-class BatchGetRouterNetworkInterfaceResponseTypeDef(TypedDict):
-    RouterNetworkInterfaces: list[RouterNetworkInterfaceTypeDef]
-    Errors: list[BatchGetRouterNetworkInterfaceErrorTypeDef]
-    ResponseMetadata: ResponseMetadataTypeDef
-
-class CreateRouterNetworkInterfaceResponseTypeDef(TypedDict):
-    RouterNetworkInterface: RouterNetworkInterfaceTypeDef
-    ResponseMetadata: ResponseMetadataTypeDef
-
-class GetRouterNetworkInterfaceResponseTypeDef(TypedDict):
-    RouterNetworkInterface: RouterNetworkInterfaceTypeDef
-    ResponseMetadata: ResponseMetadataTypeDef
-
-class UpdateRouterNetworkInterfaceResponseTypeDef(TypedDict):
-    RouterNetworkInterface: RouterNetworkInterfaceTypeDef
-    ResponseMetadata: ResponseMetadataTypeDef
-
-CreateRouterNetworkInterfaceRequestTypeDef = TypedDict(
-    "CreateRouterNetworkInterfaceRequestTypeDef",
-    {
-        "Name": str,
-        "Configuration": RouterNetworkInterfaceConfigurationUnionTypeDef,
-        "RegionName": NotRequired[str],
-        "Tags": NotRequired[Mapping[str, str]],
-        "ClientToken": NotRequired[str],
-    },
-)
-
-class UpdateRouterNetworkInterfaceRequestTypeDef(TypedDict):
-    Arn: str
-    Name: NotRequired[str]
-    Configuration: NotRequired[RouterNetworkInterfaceConfigurationUnionTypeDef]
-
-StandardRouterOutputConfigurationOutputTypeDef = TypedDict(
-    "StandardRouterOutputConfigurationOutputTypeDef",
-    {
-        "NetworkInterfaceArn": str,
-        "ProtocolConfiguration": RouterOutputProtocolConfigurationOutputTypeDef,
-        "Protocol": NotRequired[RouterOutputProtocolType],
-    },
-)
 StandardRouterOutputConfigurationTypeDef = TypedDict(
     "StandardRouterOutputConfigurationTypeDef",
     {
@@ -2343,6 +3350,121 @@ StandardRouterOutputConfigurationTypeDef = TypedDict(
         "Protocol": NotRequired[RouterOutputProtocolType],
     },
 )
+RtmpPushOutputSettingsUnionTypeDef = Union[
+    RtmpPushOutputSettingsTypeDef, RtmpPushOutputSettingsOutputTypeDef
+]
+
+class AddFlowSourcesRequestTypeDef(TypedDict):
+    FlowArn: str
+    Sources: Sequence[SetSourceRequestTypeDef]
+
+class GetRouterInputSourceMetadataResponseTypeDef(TypedDict):
+    Arn: str
+    Name: str
+    SourceMetadataDetails: RouterInputSourceMetadataDetailsTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+RouterInputTypeDef = TypedDict(
+    "RouterInputTypeDef",
+    {
+        "Name": str,
+        "Arn": str,
+        "Id": str,
+        "State": RouterInputStateType,
+        "InputType": RouterInputTypeType,
+        "Configuration": RouterInputConfigurationOutputTypeDef,
+        "RoutedOutputs": int,
+        "RegionName": str,
+        "AvailabilityZone": str,
+        "MaximumBitrate": int,
+        "Tier": RouterInputTierType,
+        "RoutingScope": RoutingScopeType,
+        "CreatedAt": datetime,
+        "UpdatedAt": datetime,
+        "Messages": list[RouterInputMessageTypeDef],
+        "TransitEncryption": RouterInputTransitEncryptionOutputTypeDef,
+        "Tags": dict[str, str],
+        "StreamDetails": RouterInputStreamDetailsTypeDef,
+        "MaintenanceType": MaintenanceTypeType,
+        "MaintenanceConfiguration": MaintenanceConfigurationOutputTypeDef,
+        "ContentQualityAnalysisType": Literal["CONTENT_LEVEL"],
+        "ContentQualityAnalysisConfiguration": RouterContentQualityAnalysisConfigurationTypeDef,
+        "MaximumRoutedOutputs": NotRequired[int],
+        "IpAddress": NotRequired[str],
+        "MaintenanceScheduleType": NotRequired[Literal["WINDOW"]],
+        "MaintenanceSchedule": NotRequired[MaintenanceScheduleTypeDef],
+        "AssociatedDestinationEndpointArns": NotRequired[list[str]],
+    },
+)
+RouterInputConfigurationUnionTypeDef = Union[
+    RouterInputConfigurationTypeDef, RouterInputConfigurationOutputTypeDef
+]
+
+class BatchGetDestinationEndpointResponseTypeDef(TypedDict):
+    DestinationEndpoints: list[DestinationEndpointTypeDef]
+    Errors: list[BatchGetDestinationEndpointErrorTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class GetDestinationEndpointResponseTypeDef(TypedDict):
+    DestinationEndpoint: DestinationEndpointTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class RegisterDestinationEndpointResponseTypeDef(TypedDict):
+    DestinationEndpoint: DestinationEndpointTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class UpdateDestinationEndpointResponseTypeDef(TypedDict):
+    DestinationEndpoint: DestinationEndpointTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+RegisterDestinationEndpointRequestTypeDef = TypedDict(
+    "RegisterDestinationEndpointRequestTypeDef",
+    {
+        "Configuration": DestinationEndpointConfigurationUnionTypeDef,
+        "Description": NotRequired[str],
+        "RegionName": NotRequired[str],
+        "Tags": NotRequired[Mapping[str, str]],
+        "ClientToken": NotRequired[str],
+    },
+)
+
+class UpdateDestinationEndpointRequestTypeDef(TypedDict):
+    Arn: str
+    Description: NotRequired[str]
+    Configuration: NotRequired[DestinationEndpointConfigurationUnionTypeDef]
+
+class BatchGetSourceEndpointResponseTypeDef(TypedDict):
+    SourceEndpoints: list[SourceEndpointTypeDef]
+    Errors: list[BatchGetSourceEndpointErrorTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class GetSourceEndpointResponseTypeDef(TypedDict):
+    SourceEndpoint: SourceEndpointTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class RegisterSourceEndpointResponseTypeDef(TypedDict):
+    SourceEndpoint: SourceEndpointTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class UpdateSourceEndpointResponseTypeDef(TypedDict):
+    SourceEndpoint: SourceEndpointTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+RegisterSourceEndpointRequestTypeDef = TypedDict(
+    "RegisterSourceEndpointRequestTypeDef",
+    {
+        "Configuration": SourceEndpointConfigurationUnionTypeDef,
+        "RegionName": NotRequired[str],
+        "Description": NotRequired[str],
+        "Tags": NotRequired[Mapping[str, str]],
+        "ClientToken": NotRequired[str],
+    },
+)
+
+class UpdateSourceEndpointRequestTypeDef(TypedDict):
+    Arn: str
+    Description: NotRequired[str]
+    Configuration: NotRequired[SourceEndpointConfigurationUnionTypeDef]
 
 class CreateFlowResponseTypeDef(TypedDict):
     Flow: FlowTypeDef
@@ -2356,6 +3478,44 @@ class DescribeFlowResponseTypeDef(TypedDict):
 class UpdateFlowResponseTypeDef(TypedDict):
     Flow: FlowTypeDef
     ResponseMetadata: ResponseMetadataTypeDef
+
+RouterOutputTypeDef = TypedDict(
+    "RouterOutputTypeDef",
+    {
+        "Name": str,
+        "Arn": str,
+        "Id": str,
+        "State": RouterOutputStateType,
+        "OutputType": RouterOutputTypeType,
+        "Configuration": RouterOutputConfigurationOutputTypeDef,
+        "RoutedState": RouterOutputRoutedStateType,
+        "RegionName": str,
+        "AvailabilityZone": str,
+        "MaximumBitrate": int,
+        "RoutingScope": RoutingScopeType,
+        "Tier": RouterOutputTierType,
+        "CreatedAt": datetime,
+        "UpdatedAt": datetime,
+        "Messages": list[RouterOutputMessageTypeDef],
+        "Tags": dict[str, str],
+        "StreamDetails": RouterOutputStreamDetailsTypeDef,
+        "MaintenanceType": MaintenanceTypeType,
+        "MaintenanceConfiguration": MaintenanceConfigurationOutputTypeDef,
+        "FabricConfiguration": FabricConfigurationOutputTypeDef,
+        "IpAddress": NotRequired[str],
+        "RoutedInputArn": NotRequired[str],
+        "MaintenanceScheduleType": NotRequired[Literal["WINDOW"]],
+        "MaintenanceSchedule": NotRequired[MaintenanceScheduleTypeDef],
+        "Processors": NotRequired[RouterOutputProcessorsOutputTypeDef],
+        "AssociatedSourceEndpointArns": NotRequired[list[str]],
+    },
+)
+
+class RouterOutputConfigurationTypeDef(TypedDict):
+    Standard: NotRequired[StandardRouterOutputConfigurationTypeDef]
+    MediaConnectFlow: NotRequired[MediaConnectFlowRouterOutputConfigurationTypeDef]
+    MediaLiveInput: NotRequired[MediaLiveInputRouterOutputConfigurationTypeDef]
+    SourceEndpoint: NotRequired[SourceEndpointRouterOutputConfigurationTypeDef]
 
 AddOutputRequestTypeDef = TypedDict(
     "AddOutputRequestTypeDef",
@@ -2385,36 +3545,7 @@ AddOutputRequestTypeDef = TypedDict(
         "RouterIntegrationTransitEncryption": NotRequired[FlowTransitEncryptionUnionTypeDef],
         "NdiOutputTimecodeSource": NotRequired[NdiOutputTimecodeSourceType],
         "NdiAudioReferenceLevel": NotRequired[int],
-    },
-)
-SetSourceRequestTypeDef = TypedDict(
-    "SetSourceRequestTypeDef",
-    {
-        "Decryption": NotRequired[EncryptionTypeDef],
-        "Description": NotRequired[str],
-        "EntitlementArn": NotRequired[str],
-        "IngestPort": NotRequired[int],
-        "MaxBitrate": NotRequired[int],
-        "MaxLatency": NotRequired[int],
-        "MaxSyncBuffer": NotRequired[int],
-        "MediaStreamSourceConfigurations": NotRequired[
-            Sequence[MediaStreamSourceConfigurationRequestTypeDef]
-        ],
-        "MinLatency": NotRequired[int],
-        "Name": NotRequired[str],
-        "Protocol": NotRequired[ProtocolType],
-        "SenderControlPort": NotRequired[int],
-        "SenderIpAddress": NotRequired[str],
-        "SourceListenerAddress": NotRequired[str],
-        "SourceListenerPort": NotRequired[int],
-        "StreamId": NotRequired[str],
-        "VpcInterfaceName": NotRequired[str],
-        "WhitelistCidr": NotRequired[str],
-        "GatewayBridgeSource": NotRequired[SetGatewayBridgeSourceRequestTypeDef],
-        "NdiSourceSettings": NotRequired[NdiSourceSettingsTypeDef],
-        "SourceTags": NotRequired[Mapping[str, str]],
-        "RouterIntegrationState": NotRequired[StateType],
-        "RouterIntegrationTransitDecryption": NotRequired[FlowTransitEncryptionUnionTypeDef],
+        "RtmpPushSettings": NotRequired[RtmpPushOutputSettingsUnionTypeDef],
     },
 )
 UpdateFlowOutputRequestTypeDef = TypedDict(
@@ -2446,166 +3577,9 @@ UpdateFlowOutputRequestTypeDef = TypedDict(
         "RouterIntegrationTransitEncryption": NotRequired[FlowTransitEncryptionUnionTypeDef],
         "NdiOutputTimecodeSource": NotRequired[NdiOutputTimecodeSourceType],
         "NdiAudioReferenceLevel": NotRequired[int],
+        "RtmpPushSettings": NotRequired[RtmpPushOutputSettingsUnionTypeDef],
     },
 )
-UpdateFlowSourceRequestTypeDef = TypedDict(
-    "UpdateFlowSourceRequestTypeDef",
-    {
-        "FlowArn": str,
-        "SourceArn": str,
-        "Decryption": NotRequired[UpdateEncryptionTypeDef],
-        "Description": NotRequired[str],
-        "EntitlementArn": NotRequired[str],
-        "IngestPort": NotRequired[int],
-        "MaxBitrate": NotRequired[int],
-        "MaxLatency": NotRequired[int],
-        "MaxSyncBuffer": NotRequired[int],
-        "MediaStreamSourceConfigurations": NotRequired[
-            Sequence[MediaStreamSourceConfigurationRequestTypeDef]
-        ],
-        "MinLatency": NotRequired[int],
-        "Protocol": NotRequired[ProtocolType],
-        "SenderControlPort": NotRequired[int],
-        "SenderIpAddress": NotRequired[str],
-        "SourceListenerAddress": NotRequired[str],
-        "SourceListenerPort": NotRequired[int],
-        "StreamId": NotRequired[str],
-        "VpcInterfaceName": NotRequired[str],
-        "WhitelistCidr": NotRequired[str],
-        "GatewayBridgeSource": NotRequired[UpdateGatewayBridgeSourceRequestTypeDef],
-        "NdiSourceSettings": NotRequired[NdiSourceSettingsTypeDef],
-        "RouterIntegrationState": NotRequired[StateType],
-        "RouterIntegrationTransitDecryption": NotRequired[FlowTransitEncryptionUnionTypeDef],
-    },
-)
-
-class RouterInputConfigurationOutputTypeDef(TypedDict):
-    Standard: NotRequired[StandardRouterInputConfigurationTypeDef]
-    MediaLiveChannel: NotRequired[MediaLiveChannelRouterInputConfigurationOutputTypeDef]
-    Failover: NotRequired[FailoverRouterInputConfigurationOutputTypeDef]
-    MediaConnectFlow: NotRequired[MediaConnectFlowRouterInputConfigurationOutputTypeDef]
-    Merge: NotRequired[MergeRouterInputConfigurationOutputTypeDef]
-
-class RouterInputConfigurationTypeDef(TypedDict):
-    Standard: NotRequired[StandardRouterInputConfigurationTypeDef]
-    MediaLiveChannel: NotRequired[MediaLiveChannelRouterInputConfigurationTypeDef]
-    Failover: NotRequired[FailoverRouterInputConfigurationTypeDef]
-    MediaConnectFlow: NotRequired[MediaConnectFlowRouterInputConfigurationTypeDef]
-    Merge: NotRequired[MergeRouterInputConfigurationTypeDef]
-
-class RouterInputSourceMetadataDetailsTypeDef(TypedDict):
-    SourceMetadataMessages: list[RouterInputMessageTypeDef]
-    Timestamp: datetime
-    RouterInputMetadata: NotRequired[RouterInputMetadataTypeDef]
-
-class RouterOutputConfigurationOutputTypeDef(TypedDict):
-    Standard: NotRequired[StandardRouterOutputConfigurationOutputTypeDef]
-    MediaConnectFlow: NotRequired[MediaConnectFlowRouterOutputConfigurationOutputTypeDef]
-    MediaLiveInput: NotRequired[MediaLiveInputRouterOutputConfigurationOutputTypeDef]
-
-class RouterOutputConfigurationTypeDef(TypedDict):
-    Standard: NotRequired[StandardRouterOutputConfigurationTypeDef]
-    MediaConnectFlow: NotRequired[MediaConnectFlowRouterOutputConfigurationTypeDef]
-    MediaLiveInput: NotRequired[MediaLiveInputRouterOutputConfigurationTypeDef]
-
-class AddFlowOutputsRequestTypeDef(TypedDict):
-    FlowArn: str
-    Outputs: Sequence[AddOutputRequestTypeDef]
-
-class AddFlowSourcesRequestTypeDef(TypedDict):
-    FlowArn: str
-    Sources: Sequence[SetSourceRequestTypeDef]
-
-class CreateFlowRequestTypeDef(TypedDict):
-    Name: str
-    AvailabilityZone: NotRequired[str]
-    Entitlements: NotRequired[Sequence[GrantEntitlementRequestTypeDef]]
-    MediaStreams: NotRequired[Sequence[AddMediaStreamRequestTypeDef]]
-    Outputs: NotRequired[Sequence[AddOutputRequestTypeDef]]
-    Source: NotRequired[SetSourceRequestTypeDef]
-    SourceFailoverConfig: NotRequired[FailoverConfigTypeDef]
-    Sources: NotRequired[Sequence[SetSourceRequestTypeDef]]
-    VpcInterfaces: NotRequired[Sequence[VpcInterfaceRequestTypeDef]]
-    Maintenance: NotRequired[AddMaintenanceTypeDef]
-    SourceMonitoringConfig: NotRequired[MonitoringConfigUnionTypeDef]
-    FlowSize: NotRequired[FlowSizeType]
-    NdiConfig: NotRequired[NdiConfigUnionTypeDef]
-    EncodingConfig: NotRequired[EncodingConfigTypeDef]
-    FlowTags: NotRequired[Mapping[str, str]]
-
-RouterInputTypeDef = TypedDict(
-    "RouterInputTypeDef",
-    {
-        "Name": str,
-        "Arn": str,
-        "Id": str,
-        "State": RouterInputStateType,
-        "InputType": RouterInputTypeType,
-        "Configuration": RouterInputConfigurationOutputTypeDef,
-        "RoutedOutputs": int,
-        "RegionName": str,
-        "AvailabilityZone": str,
-        "MaximumBitrate": int,
-        "Tier": RouterInputTierType,
-        "RoutingScope": RoutingScopeType,
-        "CreatedAt": datetime,
-        "UpdatedAt": datetime,
-        "Messages": list[RouterInputMessageTypeDef],
-        "TransitEncryption": RouterInputTransitEncryptionOutputTypeDef,
-        "Tags": dict[str, str],
-        "StreamDetails": RouterInputStreamDetailsTypeDef,
-        "MaintenanceType": MaintenanceTypeType,
-        "MaintenanceConfiguration": MaintenanceConfigurationOutputTypeDef,
-        "ContentQualityAnalysisType": Literal["CONTENT_LEVEL"],
-        "ContentQualityAnalysisConfiguration": RouterContentQualityAnalysisConfigurationTypeDef,
-        "MaximumRoutedOutputs": NotRequired[int],
-        "IpAddress": NotRequired[str],
-        "MaintenanceScheduleType": NotRequired[Literal["WINDOW"]],
-        "MaintenanceSchedule": NotRequired[MaintenanceScheduleTypeDef],
-    },
-)
-RouterInputConfigurationUnionTypeDef = Union[
-    RouterInputConfigurationTypeDef, RouterInputConfigurationOutputTypeDef
-]
-
-class GetRouterInputSourceMetadataResponseTypeDef(TypedDict):
-    Arn: str
-    Name: str
-    SourceMetadataDetails: RouterInputSourceMetadataDetailsTypeDef
-    ResponseMetadata: ResponseMetadataTypeDef
-
-RouterOutputTypeDef = TypedDict(
-    "RouterOutputTypeDef",
-    {
-        "Name": str,
-        "Arn": str,
-        "Id": str,
-        "State": RouterOutputStateType,
-        "OutputType": RouterOutputTypeType,
-        "Configuration": RouterOutputConfigurationOutputTypeDef,
-        "RoutedState": RouterOutputRoutedStateType,
-        "RegionName": str,
-        "AvailabilityZone": str,
-        "MaximumBitrate": int,
-        "RoutingScope": RoutingScopeType,
-        "Tier": RouterOutputTierType,
-        "CreatedAt": datetime,
-        "UpdatedAt": datetime,
-        "Messages": list[RouterOutputMessageTypeDef],
-        "Tags": dict[str, str],
-        "StreamDetails": RouterOutputStreamDetailsTypeDef,
-        "MaintenanceType": MaintenanceTypeType,
-        "MaintenanceConfiguration": MaintenanceConfigurationOutputTypeDef,
-        "FabricConfiguration": FabricConfigurationTypeDef,
-        "IpAddress": NotRequired[str],
-        "RoutedInputArn": NotRequired[str],
-        "MaintenanceScheduleType": NotRequired[Literal["WINDOW"]],
-        "MaintenanceSchedule": NotRequired[MaintenanceScheduleTypeDef],
-    },
-)
-RouterOutputConfigurationUnionTypeDef = Union[
-    RouterOutputConfigurationTypeDef, RouterOutputConfigurationOutputTypeDef
-]
 
 class BatchGetRouterInputResponseTypeDef(TypedDict):
     RouterInputs: list[RouterInputTypeDef]
@@ -2674,6 +3648,31 @@ class UpdateRouterOutputResponseTypeDef(TypedDict):
     RouterOutput: RouterOutputTypeDef
     ResponseMetadata: ResponseMetadataTypeDef
 
+RouterOutputConfigurationUnionTypeDef = Union[
+    RouterOutputConfigurationTypeDef, RouterOutputConfigurationOutputTypeDef
+]
+
+class AddFlowOutputsRequestTypeDef(TypedDict):
+    FlowArn: str
+    Outputs: Sequence[AddOutputRequestTypeDef]
+
+class CreateFlowRequestTypeDef(TypedDict):
+    Name: str
+    AvailabilityZone: NotRequired[str]
+    Entitlements: NotRequired[Sequence[GrantEntitlementRequestTypeDef]]
+    MediaStreams: NotRequired[Sequence[AddMediaStreamRequestTypeDef]]
+    Outputs: NotRequired[Sequence[AddOutputRequestTypeDef]]
+    Source: NotRequired[SetSourceRequestTypeDef]
+    SourceFailoverConfig: NotRequired[FailoverConfigTypeDef]
+    Sources: NotRequired[Sequence[SetSourceRequestTypeDef]]
+    VpcInterfaces: NotRequired[Sequence[VpcInterfaceRequestTypeDef]]
+    Maintenance: NotRequired[AddMaintenanceTypeDef]
+    SourceMonitoringConfig: NotRequired[MonitoringConfigUnionTypeDef]
+    FlowSize: NotRequired[FlowSizeType]
+    NdiConfig: NotRequired[NdiConfigUnionTypeDef]
+    EncodingConfig: NotRequired[EncodingConfigTypeDef]
+    FlowTags: NotRequired[Mapping[str, str]]
+
 CreateRouterOutputRequestTypeDef = TypedDict(
     "CreateRouterOutputRequestTypeDef",
     {
@@ -2686,8 +3685,9 @@ CreateRouterOutputRequestTypeDef = TypedDict(
         "AvailabilityZone": NotRequired[str],
         "MaintenanceConfiguration": NotRequired[MaintenanceConfigurationUnionTypeDef],
         "Tags": NotRequired[Mapping[str, str]],
-        "FabricConfiguration": NotRequired[FabricConfigurationTypeDef],
+        "FabricConfiguration": NotRequired[FabricConfigurationUnionTypeDef],
         "ClientToken": NotRequired[str],
+        "Processors": NotRequired[RouterOutputProcessorsUnionTypeDef],
     },
 )
 
@@ -2699,4 +3699,5 @@ class UpdateRouterOutputRequestTypeDef(TypedDict):
     RoutingScope: NotRequired[RoutingScopeType]
     Tier: NotRequired[RouterOutputTierType]
     MaintenanceConfiguration: NotRequired[MaintenanceConfigurationUnionTypeDef]
-    FabricConfiguration: NotRequired[FabricConfigurationTypeDef]
+    FabricConfiguration: NotRequired[FabricConfigurationUnionTypeDef]
+    Processors: NotRequired[RouterOutputProcessorsUnionTypeDef]

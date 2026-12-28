@@ -31,6 +31,7 @@ from ...runtime.capabilities.app_tool_calls import (
     AppToolCallRefusedError,
     tool_call_response,
 )
+from ...runtime.capabilities.manager import CapabilitySourceNotFoundError, tools_refresh_response
 from ...runtime.capabilities.models import PLUGIN_SERVER_IDLE_SECONDS
 from ...runtime.capabilities.plugin_mount import PluginCatalog, PluginMount
 from ...runtime.completion.budget import CompletionBudget
@@ -71,7 +72,6 @@ from ...runtime.session.commands import (
     SendMessageCommand,
     SessionCommand,
     SessionCommandAccepted,
-    SessionCommandBusy,
     SessionCommandRejected,
     SessionCommandResult,
     StartTurnCommand,
@@ -150,6 +150,7 @@ from .local_record import (
     LocalSessionRecord,
     LocalSessionRewindPendingError,
     LocalSessionRewindRejectedError,
+    LocalSessionToolCallRejectedError,
     LocalSessionTurnConflictError,
     build_callbacks_tree,
     check_page_request,
@@ -168,6 +169,7 @@ from .models.events import (
     HistoryRewoundEvent,
 )
 from .models.history import (
+    HistoryEntry,
     HistoryImportMessage,
     MessageHistoryEntry,
 )
@@ -203,6 +205,8 @@ from .procedures.session import (
     SessionStartResponse,
     ToolCallParams,
     ToolCallResponse,
+    ToolsRefreshParams,
+    ToolsRefreshResponse,
     TurnInterruptParams,
     TurnInterruptResponse,
     TurnStartParams,
@@ -238,6 +242,7 @@ LOCAL_SESSION_PROCEDURES: tuple[Procedure, ...] = (
     "app_server/session/config/read",
     "app_server/session/config/write",
     "app_server/session/tool/call",
+    "app_server/session/tools/refresh",
     "app_server/session/callback/result",
     "app_server/session/callbacks/tree",
     "app_server/session/events/read",
@@ -248,10 +253,6 @@ LOCAL_SESSION_PROCEDURES: tuple[Procedure, ...] = (
 _REWIND_SETTLE_SECONDS = 5.0
 # The branching procedures the local transport serves.
 LOCAL_BRANCHING_PROCEDURES: tuple[Procedure, ...] = ("app_server/branching/rewind",)
-# A busy Session is retried at a fixed interval: the busy window is one
-# `pre_agent_turn` Hook, and retries commit nothing.
-_SEND_MESSAGE_BUSY_BUDGET_SECONDS = 30.0
-_SEND_MESSAGE_BUSY_RETRY_SECONDS = 0.5
 _UNSUPPORTED_LOCAL_PROCEDURE_REASONS = {
     # A fork is a new root Session, which only a Session manager can create.
     "app_server/session/fork": "a single-Session transport cannot create the fork's Session",
@@ -353,6 +354,7 @@ class LocalSessionExecution(SessionEventPublisher, SessionTransport):
         plugin_catalog: PluginCatalog | None = None,
         command_environment: core_protocol.CommandEnvironment | None = None,
         large_output: core_protocol.LargeOutputPolicy | None = None,
+        bash: core_protocol.BashSettings | None = None,
         filesystem: FilesystemHandler | None = None,
         background_process_handler: BackgroundProcessToolHandler | None = None,
         sink: ObservabilitySink | None = None,
@@ -456,6 +458,7 @@ class LocalSessionExecution(SessionEventPublisher, SessionTransport):
             plugin_catalog=plugin_catalog,
             command_environment=command_environment,
             large_output=large_output,
+            bash=bash,
             filesystem=filesystem,
             background_process_handler=background_process_handler,
             sink=sink,
@@ -739,6 +742,8 @@ class LocalSessionExecution(SessionEventPublisher, SessionTransport):
                 result = await self._write_config(_require_params(params, ConfigWriteParams))
             case "app_server/session/tool/call":
                 result = await self._call_tool(_require_params(params, ToolCallParams))
+            case "app_server/session/tools/refresh":
+                result = await self._refresh_tools(_require_params(params, ToolsRefreshParams))
             case "app_server/session/callback/result":
                 result = await self._answer_callback(_require_params(params, CallbackResultParams))
             case "app_server/session/callbacks/tree":
@@ -864,7 +869,7 @@ class LocalSessionExecution(SessionEventPublisher, SessionTransport):
                 return SessionStartResponse(
                     state=read.state,
                     last_event_id=read.last_event_id,
-                    initial_turn=self._initial_turn_state(),
+                    initial_turn=await self._initial_turn_state(self._runtime),
                 )
             raise LocalSessionProcedureError("This local transport already owns a Session")
         initial_command: StartTurnCommand | None = None
@@ -880,6 +885,20 @@ class LocalSessionExecution(SessionEventPublisher, SessionTransport):
                 )
             except InitialTurnRefusedError as error:
                 raise LocalSessionMessageRejectedError(str(error)) from error
+        created_at = time.time_ns() // 1_000_000
+        seed = self._initial_seed
+        core_history: list[core_protocol.Message] = []
+        public_history: list[HistoryEntry] = []
+        if seed is not None:
+            public_history = list(seed.history)
+        else:
+            # Build the history before creating any part of the Session, so a refused one
+            # creates nothing, and its error names the entry as `build_imported_history` does.
+            try:
+                imported = build_imported_history(params.history, created_at=created_at)
+            except HistoryImportError as error:
+                raise LocalSessionProcedureError(str(error)) from error
+            core_history, public_history = imported.messages, imported.entries
         content = [
             block
             for entry in params.history
@@ -889,26 +908,25 @@ class LocalSessionExecution(SessionEventPublisher, SessionTransport):
         if initial_command is not None:
             content.extend(message_content(initial_command))
         return await self._admission.import_history(
-            content, lambda: self._create_session(params, initial_command)
+            content,
+            lambda: self._create_session(
+                params, initial_command, core_history, public_history, created_at
+            ),
         )
 
     async def _create_session(
-        self, params: SessionStartParams, initial_command: StartTurnCommand | None
+        self,
+        params: SessionStartParams,
+        initial_command: StartTurnCommand | None,
+        core_history: list[core_protocol.Message],
+        public_history: list[HistoryEntry],
+        created_at: int,
     ) -> SessionStartResponse:
         session_id = self._session_id_factory()
         self.record.session_id = session_id
         if not self.record.root_session_id:
             self.record.root_session_id = session_id
-        created_at = time.time_ns() // 1_000_000
         seed = self._initial_seed
-        if seed is not None:
-            core_history, public_history = [], list(seed.history)
-        else:
-            try:
-                imported = build_imported_history(params.history, created_at=created_at)
-            except HistoryImportError as error:
-                raise LocalSessionProcedureError(str(error)) from error
-            core_history, public_history = imported.messages, imported.entries
         preview = first_prompt_preview(public_history)
         self.record.state = SessionState(
             session=Session(
@@ -989,14 +1007,12 @@ class LocalSessionExecution(SessionEventPublisher, SessionTransport):
         self.record.start_params = params.model_copy(deep=True)
         if initial_command is not None:
             self.record.initial_turn_id = initial_command.turn_id
-            # As for `turn/start`: list the Turn while a `pre_agent_turn` Hook delays its event.
-            await self.record.list_accepted_turn(initial_command.turn_id)
         self._runtime = runtime
         self._start_driver(runtime)
         return SessionStartResponse(
             state=self.record.state.model_copy(deep=True),
             last_event_id=self.record._last_event_id,
-            initial_turn=self._initial_turn_state(),
+            initial_turn=await self._initial_turn_state(runtime),
         )
 
     def _completion_observation_context(self, turn_id: str | None) -> ObservationContext | None:
@@ -1082,17 +1098,19 @@ class LocalSessionExecution(SessionEventPublisher, SessionTransport):
         turn_id = accepted.turn_id
         if turn_id is None:
             raise LocalSessionProcedureError("Runtime accepted a Turn start without a Turn ID")
-        turn = await self.record.list_accepted_turn(turn_id)
-        return TurnStartResponse(turn=turn, last_event_id=self.record._last_event_id)
+        return TurnStartResponse(
+            turn=await self._published_turn(runtime, turn_id),
+            last_event_id=self.record._last_event_id,
+        )
 
     async def _send_message(self, params: MessageSendParams) -> MessageSendResponse:
         runtime = self._require_runtime(params.session_id)
         if params.message is None:
-            # Never busy, so it takes its own lock: a pre-agent Hook's context would otherwise wait
-            # behind a message that waits for that Hook.
+            # Context only takes its own lock, so it never queues behind a message that waits
+            # out a compaction.
             async with self.record.send_context_lock:
                 return await self._decide_message(runtime, params)
-        # Holding the lock while busy keeps concurrent messages in arrival order.
+        # Holding the lock keeps concurrent messages in arrival order.
         async with self.record.send_message_lock:
             return await self._decide_message(runtime, params)
 
@@ -1124,7 +1142,7 @@ class LocalSessionExecution(SessionEventPublisher, SessionTransport):
             output_type=_plain_output_type(params.output_type),
         )
         result = await self._admission.submit(
-            command, lambda: self._submit_message_when_not_busy(runtime, command)
+            command, lambda: self._submit_after_compaction(runtime, command)
         )
         accepted = _raise_if_rejected(
             result, invalid_command_error=LocalSessionMessageRejectedError
@@ -1163,7 +1181,8 @@ class LocalSessionExecution(SessionEventPublisher, SessionTransport):
         command = build_instructions_command(
             params.key, _instructions_content(params), idempotency_key=key
         )
-        # Never busy, so it shares the context lock rather than waiting behind a busy message.
+        # It shares the context lock, so it never queues behind a message that waits out
+        # a compaction.
         async with self.record.send_context_lock:
             self._ensure_open()
             result = await finish_local_cleanup(
@@ -1184,28 +1203,11 @@ class LocalSessionExecution(SessionEventPublisher, SessionTransport):
             # The Runtime replayed a context-only send under this key, which names no Turn, and a
             # message must name one. This checks the request's kind, not its content.
             raise LocalSessionMessageRejectedError("The idempotency key named a context-only send")
-        if not accepted.steered:
-            await self.record.list_accepted_turn(turn_id)
         # The Session driver started by `_start_driver` drives a started Turn; a
         # steer joins the active Turn.
         return MessageSendResponse(
             message_entry_id=message_entry_id, turn_id=turn_id, steered=accepted.steered
         )
-
-    async def _submit_message_when_not_busy(
-        self, runtime: SessionRuntime, command: SendMessageCommand
-    ) -> SessionCommandResult:
-        deadline = asyncio.get_running_loop().time() + _SEND_MESSAGE_BUSY_BUDGET_SECONDS
-
-        async def retry_busy() -> bool:
-            if asyncio.get_running_loop().time() >= deadline:
-                return False
-            await asyncio.sleep(_SEND_MESSAGE_BUSY_RETRY_SECONDS)
-            self._ensure_open()
-            return True
-
-        # A compaction can outlast the busy budget; the message starts its Turn after it.
-        return await self._submit_after_compaction(runtime, command, retry_busy=retry_busy)
 
     async def _submit_after_compaction(
         self,
@@ -1213,11 +1215,10 @@ class LocalSessionExecution(SessionEventPublisher, SessionTransport):
         command: StartTurnCommand | SendMessageCommand | InstructionsCommand,
         *,
         reject_running_start: bool = False,
-        retry_busy: Callable[[], Awaitable[bool]] | None = None,
     ) -> SessionCommandResult:
         try:
             return await runtime.submit_after_compaction(
-                command, reject_running_start=reject_running_start, retry_busy=retry_busy
+                command, reject_running_start=reject_running_start
             )
         except RuntimeError:
             # A close during the wait reads as this transport's closed error.
@@ -1631,7 +1632,7 @@ class LocalSessionExecution(SessionEventPublisher, SessionTransport):
                 call_id=params.call_id,
             )
         except AppToolCallRefusedError as error:
-            raise LocalSessionProcedureError(str(error)) from error
+            raise LocalSessionToolCallRejectedError(str(error), code=error.code) from error
         except AppToolCallNotRecordedError as error:
             # The Session closed while the tool ran, so the history cannot keep the result the
             # caller earned. Mapped here it reads as a procedure error; unmapped it leaves as is.
@@ -1641,6 +1642,20 @@ class LocalSessionExecution(SessionEventPublisher, SessionTransport):
                 f"The Session could not record the app's tool call: {error}"
             ) from error
         return tool_call_response(result)
+
+    async def _refresh_tools(self, params: ToolsRefreshParams) -> ToolsRefreshResponse:
+        runtime = self._require_runtime(params.session_id)
+        try:
+            result = await runtime.refresh_tools(
+                frozenset(params.mcps), connector_catalog=params.connector_catalog
+            )
+        except CapabilitySourceNotFoundError as error:
+            raise LocalSessionProcedureError(str(error)) from error
+        except RuntimeError:
+            # A close during the listing reads as this transport's closed error.
+            self._ensure_open()
+            raise
+        return tools_refresh_response(result)
 
     async def _write_config(self, params: ConfigWriteParams) -> ConfigWriteResponse:
         runtime = self._require_runtime(params.session_id)
@@ -1684,8 +1699,9 @@ class LocalSessionExecution(SessionEventPublisher, SessionTransport):
         from there. `before_save` runs once they committed, before this Session's read model
         names the new folder. The tools still run in the old folder until the caller runs the
         Session on the new binding. During a Turn, `moved_tools`, the new folder's built-in
-        tools and file system, take over at the Session's next model call, staged with the
-        commit, and `note`, which tells the model it moved, too, so that call reads it.
+        tools, file system and process gateway, take over at the Session's next model call,
+        staged with the commit, and `note`, which tells the model it moved, too, so that call
+        reads it.
         """
         runtime = self._require_runtime(self.record.session_id)
         relocation = self.check_relocation(config)
@@ -1739,12 +1755,12 @@ class LocalSessionExecution(SessionEventPublisher, SessionTransport):
         wrapped_moved_tools: MovedTools | None = None
         moved_outside_default_scope_tools: frozenset[str] | None = None
         if moved_tools is not None:
-            moved_builtins, moved_filesystem = moved_tools
+            moved_builtins, moved_filesystem, moved_process_gateway = moved_tools
             wrapped_builtins, moved_outside_default_scope_tools = (
                 self._wrap_outside_default_scope_tools(moved_builtins)
             )
             assert wrapped_builtins is not None
-            wrapped_moved_tools = (wrapped_builtins, moved_filesystem)
+            wrapped_moved_tools = (wrapped_builtins, moved_filesystem, moved_process_gateway)
         try:
             await self._require_host().refresh(
                 runtime,
@@ -2180,25 +2196,28 @@ class LocalSessionExecution(SessionEventPublisher, SessionTransport):
             )
         )
 
-    def _initial_turn_state(self) -> TurnState | None:
-        """
-        Return the first Turn, or a running one before the Runtime publishes it.
-
-        A `pre_agent_turn` hook delays the first Turn event until the driver runs, as
-        for `turn/start`.
-        """
+    async def _initial_turn_state(self, runtime: SessionRuntime) -> TurnState | None:
         turn_id = self.record.initial_turn_id
         if turn_id is None:
             return None
-        return self._find_turn_if_published(turn_id) or TurnState(id=turn_id, status="running")
+        return await self._published_turn(runtime, turn_id)
 
-    def _find_turn_if_published(self, turn_id: str) -> TurnState | None:
-        turns = self.record._require_state().turns
-        if turns is not None:
-            for turn in turns.items:
-                if turn.id == turn_id:
-                    return turn.model_copy(deep=True)
-        return None
+    async def _published_turn(self, runtime: SessionRuntime, turn_id: str) -> TurnState:
+        """Read a Turn the Runtime accepted: it publishes the Turn before acceptance returns.
+
+        When the record's save failed, the Runtime kept the Turn's events to publish with its
+        next commit: publish them first. A retried start can name a Turn a reopen left on disk,
+        so the read covers those too.
+        """
+        turn = await self.record.find_turn(turn_id)
+        if turn is None:
+            await runtime.retry_publications()
+            turn = await self.record.find_turn(turn_id)
+        if turn is not None:
+            return turn
+        raise LocalSessionProcedureError(
+            f"The local Session accepted Turn {turn_id!r} but could not publish it yet"
+        )
 
     async def _stop_background_process(
         self, params: BackgroundProcessStopParams
@@ -2253,8 +2272,6 @@ def _raise_if_rejected(
     *,
     invalid_command_error: type[LocalSessionProcedureError] = LocalSessionProcedureError,
 ) -> SessionCommandAccepted:
-    if isinstance(result, SessionCommandBusy):
-        raise SessionBusyError("The local Session cannot accept a message yet")
     if isinstance(result, SessionCommandRejected):
         rejection = result.rejection
         if isinstance(rejection, core_protocol.InvalidCommandRejection):

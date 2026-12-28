@@ -30,13 +30,17 @@ from .literals import (
     AutoTuneDesiredStateType,
     AutoTuneStateType,
     CapabilityStatusType,
+    ClonedBlueGreenScheduledActionTypeType,
     ConfigChangeStatusType,
     ConnectionModeType,
+    CutoverStatusType,
+    CutoverTargetType,
     DataSourceAttachmentStatusType,
     DataSourceStatusType,
     DeploymentStatusType,
     DeploymentStrategyType,
     DescribePackagesFilterNameType,
+    DiffStatusType,
     DomainHealthType,
     DomainPackageStatusType,
     DomainProcessingStatusTypeType,
@@ -48,6 +52,11 @@ from .literals import (
     EngineTypeType,
     InboundConnectionStatusCodeType,
     IndexStatusType,
+    IngestionInitialScanType,
+    IngestionIssueCodeType,
+    IngestionJobStatusType,
+    IngestionStateType,
+    IngestionStreamStatusType,
     InitiatedByType,
     InsightEntityTypeType,
     InsightFeedbackThumbsType,
@@ -77,8 +86,11 @@ from .literals import (
     PauseStateType,
     PrincipalTypeType,
     PropertyValueTypeType,
+    ReplicationRoleType,
+    ReplicationStatusType,
     RequirementLevelType,
     ReservedInstancePaymentOptionType,
+    RetentionActionType,
     RolesKeyIdCOptionType,
     RollbackOnDisableType,
     ScheduleAtType,
@@ -88,6 +100,7 @@ from .literals import (
     SkipUnavailableStatusType,
     SubjectKeyIdCOptionType,
     TLSSecurityPolicyType,
+    TrafficSplitStatusType,
     UpgradeStatusType,
     UpgradeStepType,
     ValidationFailureSeverityType,
@@ -114,6 +127,8 @@ __all__ = (
     "AddDataSourceResponseTypeDef",
     "AddDirectQueryDataSourceRequestTypeDef",
     "AddDirectQueryDataSourceResponseTypeDef",
+    "AddReplicationPeerRequestTypeDef",
+    "AddReplicationPeerResponseTypeDef",
     "AddTagsRequestTypeDef",
     "AdditionalLimitTypeDef",
     "AdvancedOptionsStatusTypeDef",
@@ -149,6 +164,8 @@ __all__ = (
     "AvailabilityZoneInfoTypeDef",
     "CancelDomainConfigChangeRequestTypeDef",
     "CancelDomainConfigChangeResponseTypeDef",
+    "CancelIngestionJobRequestTypeDef",
+    "CancelIngestionJobResponseTypeDef",
     "CancelServiceSoftwareUpdateRequestTypeDef",
     "CancelServiceSoftwareUpdateResponseTypeDef",
     "CancelledChangePropertyTypeDef",
@@ -156,9 +173,16 @@ __all__ = (
     "CapabilityBaseResponseConfigTypeDef",
     "CapabilityExtendedResponseConfigTypeDef",
     "CapabilityFailureTypeDef",
+    "CatalogConfigurationTypeDef",
+    "CatalogOptionsStatusTypeDef",
+    "CatalogOptionsTypeDef",
+    "CategoryDiffResultTypeDef",
     "ChangeProgressDetailsTypeDef",
     "ChangeProgressStageTypeDef",
     "ChangeProgressStatusDetailsTypeDef",
+    "ClonedBlueGreenOptionsTypeDef",
+    "ClonedBlueGreenScheduledActionTypeDef",
+    "ClonedBlueGreenUpgradeDetailsTypeDef",
     "CloudWatchDirectQueryDataSourceTypeDef",
     "ClusterConfigOutputTypeDef",
     "ClusterConfigStatusTypeDef",
@@ -167,6 +191,8 @@ __all__ = (
     "CognitoOptionsStatusTypeDef",
     "CognitoOptionsTypeDef",
     "ColdStorageOptionsTypeDef",
+    "CompareDomainConfigurationRequestTypeDef",
+    "CompareDomainConfigurationResponseTypeDef",
     "CompatibleVersionsMapTypeDef",
     "ConnectionPropertiesTypeDef",
     "CreateApplicationRequestTypeDef",
@@ -175,6 +201,10 @@ __all__ = (
     "CreateDomainResponseTypeDef",
     "CreateIndexRequestTypeDef",
     "CreateIndexResponseTypeDef",
+    "CreateIngestionJobRequestTypeDef",
+    "CreateIngestionJobResponseTypeDef",
+    "CreateIngestionStreamRequestTypeDef",
+    "CreateIngestionStreamResponseTypeDef",
     "CreateOutboundConnectionRequestTypeDef",
     "CreateOutboundConnectionResponseTypeDef",
     "CreatePackageRequestTypeDef",
@@ -182,6 +212,8 @@ __all__ = (
     "CreateVpcEndpointRequestTypeDef",
     "CreateVpcEndpointResponseTypeDef",
     "CrossClusterSearchConnectionPropertiesTypeDef",
+    "CutoverOptionsTypeDef",
+    "CutoverRequestOptionsTypeDef",
     "DataSourceAttachmentSummaryTypeDef",
     "DataSourceDetailsTypeDef",
     "DataSourceTypeDef",
@@ -196,6 +228,8 @@ __all__ = (
     "DeleteInboundConnectionResponseTypeDef",
     "DeleteIndexRequestTypeDef",
     "DeleteIndexResponseTypeDef",
+    "DeleteIngestionStreamRequestTypeDef",
+    "DeleteIngestionStreamResponseTypeDef",
     "DeleteOutboundConnectionRequestTypeDef",
     "DeleteOutboundConnectionResponseTypeDef",
     "DeletePackageRequestTypeDef",
@@ -204,6 +238,7 @@ __all__ = (
     "DeleteVpcEndpointResponseTypeDef",
     "DeploymentStrategyOptionsStatusTypeDef",
     "DeploymentStrategyOptionsTypeDef",
+    "DeploymentStrategyOverrideOptionsTypeDef",
     "DeregisterCapabilityRequestTypeDef",
     "DeregisterCapabilityResponseTypeDef",
     "DescribeDataSourceAttachmentRequestTypeDef",
@@ -218,6 +253,8 @@ __all__ = (
     "DescribeDomainHealthResponseTypeDef",
     "DescribeDomainNodesRequestTypeDef",
     "DescribeDomainNodesResponseTypeDef",
+    "DescribeDomainReplicationRequestTypeDef",
+    "DescribeDomainReplicationResponseTypeDef",
     "DescribeDomainRequestTypeDef",
     "DescribeDomainResponseTypeDef",
     "DescribeDomainsRequestTypeDef",
@@ -243,12 +280,15 @@ __all__ = (
     "DescribeVpcEndpointsResponseTypeDef",
     "DetachDataSourceRequestTypeDef",
     "DetachDataSourceResponseTypeDef",
+    "DiffItemsTypeDef",
     "DirectQueryDataSourceTypeDef",
     "DirectQueryDataSourceTypeTypeDef",
     "DissociatePackageRequestTypeDef",
     "DissociatePackageResponseTypeDef",
     "DissociatePackagesRequestTypeDef",
     "DissociatePackagesResponseTypeDef",
+    "DivergentFieldTypeDef",
+    "DivergentItemTypeDef",
     "DomainConfigTypeDef",
     "DomainEndpointOptionsStatusTypeDef",
     "DomainEndpointOptionsTypeDef",
@@ -270,6 +310,8 @@ __all__ = (
     "EnvironmentInfoTypeDef",
     "ErrorDetailsTypeDef",
     "ExportOptionsTypeDef",
+    "FailoverReplicationRequestTypeDef",
+    "FailoverReplicationResponseTypeDef",
     "FilterTypeDef",
     "GetApplicationRequestTypeDef",
     "GetApplicationResponseTypeDef",
@@ -286,6 +328,10 @@ __all__ = (
     "GetDomainMaintenanceStatusResponseTypeDef",
     "GetIndexRequestTypeDef",
     "GetIndexResponseTypeDef",
+    "GetIngestionJobRequestTypeDef",
+    "GetIngestionJobResponseTypeDef",
+    "GetIngestionStreamRequestTypeDef",
+    "GetIngestionStreamResponseTypeDef",
     "GetMigrationRequestTypeDef",
     "GetMigrationResponseTypeDef",
     "GetPackageVersionHistoryRequestTypeDef",
@@ -304,6 +350,21 @@ __all__ = (
     "IdentityCenterOptionsTypeDef",
     "InboundConnectionStatusTypeDef",
     "InboundConnectionTypeDef",
+    "IngestionIssueTypeDef",
+    "IngestionJobDetailTypeDef",
+    "IngestionJobS3SourceTypeDef",
+    "IngestionJobSourceTypeDef",
+    "IngestionJobSummaryTypeDef",
+    "IngestionS3StatisticsTypeDef",
+    "IngestionStatisticsTypeDef",
+    "IngestionStreamBucketConfigTypeDef",
+    "IngestionStreamDetailTypeDef",
+    "IngestionStreamS3SourceOutputTypeDef",
+    "IngestionStreamS3SourceTypeDef",
+    "IngestionStreamSourceOutputTypeDef",
+    "IngestionStreamSourceTypeDef",
+    "IngestionStreamSourceUnionTypeDef",
+    "IngestionStreamSummaryTypeDef",
     "InsightEntityTypeDef",
     "InsightFeedbackEntityTypeDef",
     "InsightFeedbackRequestTypeDef",
@@ -333,6 +394,12 @@ __all__ = (
     "ListDomainNamesResponseTypeDef",
     "ListDomainsForPackageRequestTypeDef",
     "ListDomainsForPackageResponseTypeDef",
+    "ListIngestionJobsRequestPaginateTypeDef",
+    "ListIngestionJobsRequestTypeDef",
+    "ListIngestionJobsResponseTypeDef",
+    "ListIngestionStreamsRequestPaginateTypeDef",
+    "ListIngestionStreamsRequestTypeDef",
+    "ListIngestionStreamsResponseTypeDef",
     "ListInsightsRequestTypeDef",
     "ListInsightsResponseTypeDef",
     "ListInstanceTypeDetailsRequestTypeDef",
@@ -394,15 +461,20 @@ __all__ = (
     "RegisterCapabilityResponseTypeDef",
     "RejectInboundConnectionRequestTypeDef",
     "RejectInboundConnectionResponseTypeDef",
+    "RemoveReplicationPeerRequestTypeDef",
+    "RemoveReplicationPeerResponseTypeDef",
     "RemoveTagsRequestTypeDef",
+    "ReplicationPeerTypeDef",
     "ReservedInstanceOfferingTypeDef",
     "ReservedInstanceTypeDef",
     "ResponseMetadataTypeDef",
+    "RetentionOptionsTypeDef",
     "RevokeVpcEndpointAccessRequestTypeDef",
     "RollbackServiceSoftwareOptionsTypeDef",
     "RollbackServiceSoftwareUpdateRequestTypeDef",
     "RollbackServiceSoftwareUpdateResponseTypeDef",
     "S3GlueDataCatalogTypeDef",
+    "S3TablesEncryptionConfigurationTypeDef",
     "S3VectorsEngineTypeDef",
     "SAMLIdpTypeDef",
     "SAMLOptionsInputTypeDef",
@@ -412,6 +484,7 @@ __all__ = (
     "ScheduledAutoTuneDetailsTypeDef",
     "SecurityLakeDirectQueryDataSourceTypeDef",
     "ServerlessVectorAccelerationTypeDef",
+    "ServiceManagedS3TablesCatalogTypeDef",
     "ServiceOptionsOutputTypeDef",
     "ServiceOptionsTypeDef",
     "ServiceOptionsUnionTypeDef",
@@ -428,10 +501,17 @@ __all__ = (
     "StartServiceSoftwareUpdateResponseTypeDef",
     "StorageTypeLimitTypeDef",
     "StorageTypeTypeDef",
+    "SwitchoverReplicationRequestTypeDef",
+    "SwitchoverReplicationResponseTypeDef",
     "TagTypeDef",
     "TimestampTypeDef",
+    "TrafficPercentsTypeDef",
+    "TrafficSplitOptionsTypeDef",
+    "TrafficSplitRequestOptionsTypeDef",
     "UpdateApplicationRequestTypeDef",
     "UpdateApplicationResponseTypeDef",
+    "UpdateCloneRequestTypeDef",
+    "UpdateCloneResponseTypeDef",
     "UpdateDataSourceRequestTypeDef",
     "UpdateDataSourceResponseTypeDef",
     "UpdateDirectQueryDataSourceRequestTypeDef",
@@ -504,6 +584,11 @@ class ResponseMetadataTypeDef(TypedDict):
 class TagTypeDef(TypedDict):
     Key: str
     Value: str
+
+class AddReplicationPeerRequestTypeDef(TypedDict):
+    DomainName: str
+    PeerDomainArn: str
+    DryRun: NotRequired[bool]
 
 class AdditionalLimitTypeDef(TypedDict):
     LimitName: NotRequired[str]
@@ -610,6 +695,10 @@ class CancelledChangePropertyTypeDef(TypedDict):
     CancelledValue: NotRequired[str]
     ActiveValue: NotRequired[str]
 
+class CancelIngestionJobRequestTypeDef(TypedDict):
+    DomainName: str
+    IngestionJobId: str
+
 class CancelServiceSoftwareUpdateRequestTypeDef(TypedDict):
     DomainName: str
 
@@ -655,6 +744,18 @@ class ValidationFailureTypeDef(TypedDict):
     Message: NotRequired[str]
     Severity: NotRequired[ValidationFailureSeverityType]
 
+class RetentionOptionsTypeDef(TypedDict):
+    RetentionInHours: NotRequired[int]
+    RetentionAction: NotRequired[RetentionActionType]
+
+class ClonedBlueGreenScheduledActionTypeDef(TypedDict):
+    Action: NotRequired[ClonedBlueGreenScheduledActionTypeType]
+    ScheduledTime: NotRequired[datetime]
+
+class TrafficPercentsTypeDef(TypedDict):
+    PrimaryReadTrafficPercent: int
+    CloneReadTrafficPercent: int
+
 class CloudWatchDirectQueryDataSourceTypeDef(TypedDict):
     RoleArn: str
 
@@ -669,6 +770,11 @@ class CognitoOptionsTypeDef(TypedDict):
     UserPoolId: NotRequired[str]
     IdentityPoolId: NotRequired[str]
     RoleArn: NotRequired[str]
+
+class CompareDomainConfigurationRequestTypeDef(TypedDict):
+    SourceDomainArn: str
+    TargetDomainArn: str
+    Categories: Sequence[str]
 
 class CompatibleVersionsMapTypeDef(TypedDict):
     SourceVersion: NotRequired[str]
@@ -767,6 +873,13 @@ class PackageSourceTypeDef(TypedDict):
 class PackageVendingOptionsTypeDef(TypedDict):
     VendingEnabled: bool
 
+class CutoverOptionsTypeDef(TypedDict):
+    Target: CutoverTargetType
+    Status: CutoverStatusType
+
+class CutoverRequestOptionsTypeDef(TypedDict):
+    Target: CutoverTargetType
+
 class DataSourceAttachmentSummaryTypeDef(TypedDict):
     attachmentId: NotRequired[str]
     dataSourceArn: NotRequired[str]
@@ -798,6 +911,10 @@ class DeleteInboundConnectionRequestTypeDef(TypedDict):
 class DeleteIndexRequestTypeDef(TypedDict):
     DomainName: str
     IndexName: str
+
+class DeleteIngestionStreamRequestTypeDef(TypedDict):
+    DomainName: str
+    IngestionStreamId: str
 
 class DeleteOutboundConnectionRequestTypeDef(TypedDict):
     ConnectionId: str
@@ -853,6 +970,15 @@ class DomainNodesStatusTypeDef(TypedDict):
     StorageType: NotRequired[str]
     StorageVolumeType: NotRequired[VolumeTypeType]
     StorageSize: NotRequired[str]
+
+class DescribeDomainReplicationRequestTypeDef(TypedDict):
+    DomainName: str
+
+class ReplicationPeerTypeDef(TypedDict):
+    PeerDomainArn: NotRequired[str]
+    PeerRole: NotRequired[ReplicationRoleType]
+    Status: NotRequired[ReplicationStatusType]
+    StatusMessage: NotRequired[str]
 
 class DescribeDomainRequestTypeDef(TypedDict):
     DomainName: str
@@ -939,6 +1065,12 @@ class DissociatePackagesRequestTypeDef(TypedDict):
     PackageList: Sequence[str]
     DomainName: str
 
+class DivergentFieldTypeDef(TypedDict):
+    Path: NotRequired[str]
+    SourceValue: NotRequired[str]
+    TargetValue: NotRequired[str]
+    Policy: NotRequired[Literal["redacted"]]
+
 class ModifyingPropertiesTypeDef(TypedDict):
     Name: NotRequired[str]
     ActiveValue: NotRequired[str]
@@ -986,6 +1118,12 @@ SavedObjectIdentifierTypeDef = TypedDict(
         "id": str,
     },
 )
+
+class FailoverReplicationRequestTypeDef(TypedDict):
+    DomainName: str
+    PeerDomainArn: str
+    AllowDataLoss: bool
+
 GetApplicationRequestTypeDef = TypedDict(
     "GetApplicationRequestTypeDef",
     {
@@ -1015,6 +1153,14 @@ class GetIndexRequestTypeDef(TypedDict):
     DomainName: str
     IndexName: str
 
+class GetIngestionJobRequestTypeDef(TypedDict):
+    DomainName: str
+    IngestionJobId: str
+
+class GetIngestionStreamRequestTypeDef(TypedDict):
+    DomainName: str
+    IngestionStreamId: str
+
 class GetMigrationRequestTypeDef(TypedDict):
     migrationId: str
 
@@ -1041,6 +1187,43 @@ class GetUpgradeStatusRequestTypeDef(TypedDict):
 class InboundConnectionStatusTypeDef(TypedDict):
     StatusCode: NotRequired[InboundConnectionStatusCodeType]
     Message: NotRequired[str]
+
+class IngestionIssueTypeDef(TypedDict):
+    Code: NotRequired[IngestionIssueCodeType]
+    Message: NotRequired[str]
+
+class IngestionJobS3SourceTypeDef(TypedDict):
+    Bucket: str
+    BucketOwnerAccountId: NotRequired[str]
+    KeyPrefix: NotRequired[str]
+
+class IngestionJobSummaryTypeDef(TypedDict):
+    IngestionJobId: NotRequired[str]
+    Arn: NotRequired[str]
+    IngestionJobName: NotRequired[str]
+    IndexName: NotRequired[str]
+    Status: NotRequired[IngestionJobStatusType]
+    CreatedAt: NotRequired[datetime]
+    UpdatedAt: NotRequired[datetime]
+
+class IngestionS3StatisticsTypeDef(TypedDict):
+    ObjectsDiscovered: NotRequired[int]
+    ObjectsIngested: NotRequired[int]
+    ObjectsFailed: NotRequired[int]
+
+class IngestionStreamBucketConfigTypeDef(TypedDict):
+    Bucket: str
+    BucketOwnerAccountId: NotRequired[str]
+    InitialScan: NotRequired[IngestionInitialScanType]
+
+class IngestionStreamSummaryTypeDef(TypedDict):
+    IngestionStreamId: NotRequired[str]
+    Arn: NotRequired[str]
+    IngestionStreamName: NotRequired[str]
+    IndexName: NotRequired[str]
+    Status: NotRequired[IngestionStreamStatusType]
+    CreatedAt: NotRequired[datetime]
+    UpdatedAt: NotRequired[datetime]
 
 InsightFeedbackEntityTypeDef = TypedDict(
     "InsightFeedbackEntityTypeDef",
@@ -1123,6 +1306,16 @@ class ListDomainNamesRequestTypeDef(TypedDict):
 
 class ListDomainsForPackageRequestTypeDef(TypedDict):
     PackageID: str
+    MaxResults: NotRequired[int]
+    NextToken: NotRequired[str]
+
+class ListIngestionJobsRequestTypeDef(TypedDict):
+    DomainName: str
+    MaxResults: NotRequired[int]
+    NextToken: NotRequired[str]
+
+class ListIngestionStreamsRequestTypeDef(TypedDict):
+    DomainName: str
     MaxResults: NotRequired[int]
     NextToken: NotRequired[str]
 
@@ -1228,6 +1421,10 @@ class RecurringChargeTypeDef(TypedDict):
 class RejectInboundConnectionRequestTypeDef(TypedDict):
     ConnectionId: str
 
+class RemoveReplicationPeerRequestTypeDef(TypedDict):
+    DomainName: str
+    PeerDomainArn: str
+
 class RemoveTagsRequestTypeDef(TypedDict):
     ARN: str
     TagKeys: Sequence[str]
@@ -1240,6 +1437,10 @@ class RollbackServiceSoftwareOptionsTypeDef(TypedDict):
 
 class RollbackServiceSoftwareUpdateRequestTypeDef(TypedDict):
     DomainName: str
+
+class S3TablesEncryptionConfigurationTypeDef(TypedDict):
+    Enabled: NotRequired[bool]
+    KmsKeyArn: NotRequired[str]
 
 class SAMLIdpTypeDef(TypedDict):
     MetadataContent: str
@@ -1262,6 +1463,14 @@ class StorageTypeLimitTypeDef(TypedDict):
     LimitName: NotRequired[str]
     LimitValues: NotRequired[list[str]]
 
+class SwitchoverReplicationRequestTypeDef(TypedDict):
+    DomainName: str
+    PeerDomainArn: str
+
+class TrafficSplitRequestOptionsTypeDef(TypedDict):
+    Strategy: Literal["ShiftReadTrafficPercent"]
+    CloneReadTrafficPercent: int
+
 class UpdateIndexRequestTypeDef(TypedDict):
     DomainName: str
     IndexName: str
@@ -1278,12 +1487,6 @@ class UpdateScheduledActionRequestTypeDef(TypedDict):
     ActionType: ActionTypeType
     ScheduleAt: ScheduleAtType
     DesiredStartTime: NotRequired[int]
-
-class UpgradeDomainRequestTypeDef(TypedDict):
-    DomainName: str
-    TargetVersion: str
-    PerformCheckOnly: NotRequired[bool]
-    AdvancedOptions: NotRequired[Mapping[str, str]]
 
 class UpgradeStepItemTypeDef(TypedDict):
     UpgradeStep: NotRequired[UpgradeStepType]
@@ -1340,6 +1543,11 @@ class AddDirectQueryDataSourceResponseTypeDef(TypedDict):
     DataSourceArn: str
     ResponseMetadata: ResponseMetadataTypeDef
 
+class AddReplicationPeerResponseTypeDef(TypedDict):
+    DomainArn: str
+    Status: ReplicationStatusType
+    ResponseMetadata: ResponseMetadataTypeDef
+
 AttachDataSourceResponseTypeDef = TypedDict(
     "AttachDataSourceResponseTypeDef",
     {
@@ -1352,6 +1560,13 @@ AttachDataSourceResponseTypeDef = TypedDict(
     },
 )
 
+class CancelIngestionJobResponseTypeDef(TypedDict):
+    IngestionJobId: str
+    DomainName: str
+    IngestionJobName: str
+    Status: IngestionJobStatusType
+    ResponseMetadata: ResponseMetadataTypeDef
+
 class CreateIndexResponseTypeDef(TypedDict):
     Status: IndexStatusType
     ResponseMetadata: ResponseMetadataTypeDef
@@ -1362,6 +1577,13 @@ class DeleteDataSourceResponseTypeDef(TypedDict):
 
 class DeleteIndexResponseTypeDef(TypedDict):
     Status: IndexStatusType
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class DeleteIngestionStreamResponseTypeDef(TypedDict):
+    IngestionStreamId: str
+    DomainName: str
+    IngestionStreamName: str
+    Status: IngestionStreamStatusType
     ResponseMetadata: ResponseMetadataTypeDef
 
 class DeregisterCapabilityResponseTypeDef(TypedDict):
@@ -1390,6 +1612,11 @@ DetachDataSourceResponseTypeDef = TypedDict(
 )
 
 class EmptyResponseMetadataTypeDef(TypedDict):
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class FailoverReplicationResponseTypeDef(TypedDict):
+    DomainArn: str
+    Status: ReplicationStatusType
     ResponseMetadata: ResponseMetadataTypeDef
 
 class GetDefaultApplicationSettingResponseTypeDef(TypedDict):
@@ -1433,6 +1660,11 @@ class PutDefaultApplicationSettingResponseTypeDef(TypedDict):
     applicationArn: str
     ResponseMetadata: ResponseMetadataTypeDef
 
+class RemoveReplicationPeerResponseTypeDef(TypedDict):
+    DomainArn: str
+    Status: ReplicationStatusType
+    ResponseMetadata: ResponseMetadataTypeDef
+
 class StartDomainMaintenanceResponseTypeDef(TypedDict):
     MaintenanceId: str
     ResponseMetadata: ResponseMetadataTypeDef
@@ -1440,6 +1672,11 @@ class StartDomainMaintenanceResponseTypeDef(TypedDict):
 class StartMigrationResponseTypeDef(TypedDict):
     migrationId: str
     status: str
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class SwitchoverReplicationResponseTypeDef(TypedDict):
+    DomainArn: str
+    Status: ReplicationStatusType
     ResponseMetadata: ResponseMetadataTypeDef
 
 class UpdateDataSourceResponseTypeDef(TypedDict):
@@ -1548,29 +1785,6 @@ class GetCapabilityResponseTypeDef(TypedDict):
     failures: list[CapabilityFailureTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
 
-class UpgradeDomainResponseTypeDef(TypedDict):
-    UpgradeId: str
-    DomainName: str
-    TargetVersion: str
-    PerformCheckOnly: bool
-    AdvancedOptions: dict[str, str]
-    ChangeProgressDetails: ChangeProgressDetailsTypeDef
-    ResponseMetadata: ResponseMetadataTypeDef
-
-class ChangeProgressStatusDetailsTypeDef(TypedDict):
-    ChangeId: NotRequired[str]
-    StartTime: NotRequired[datetime]
-    Status: NotRequired[OverallChangeStatusType]
-    PendingProperties: NotRequired[list[str]]
-    CompletedProperties: NotRequired[list[str]]
-    TotalNumberOfStages: NotRequired[int]
-    ChangeProgressStages: NotRequired[list[ChangeProgressStageTypeDef]]
-    LastUpdatedTime: NotRequired[datetime]
-    ConfigChangeStatus: NotRequired[ConfigChangeStatusType]
-    InitiatedBy: NotRequired[InitiatedByType]
-    ValidationFailures: NotRequired[list[ValidationFailureTypeDef]]
-    AcceptedWarnings: NotRequired[list[str]]
-
 class DryRunProgressStatusTypeDef(TypedDict):
     DryRunId: str
     DryRunStatus: str
@@ -1578,6 +1792,19 @@ class DryRunProgressStatusTypeDef(TypedDict):
     UpdateDate: str
     ValidationFailures: NotRequired[list[ValidationFailureTypeDef]]
     AcceptedWarnings: NotRequired[list[str]]
+
+class ClonedBlueGreenOptionsTypeDef(TypedDict):
+    RetentionOptions: NotRequired[RetentionOptionsTypeDef]
+
+class ClonedBlueGreenUpgradeDetailsTypeDef(TypedDict):
+    TrafficSplit: NotRequired[TrafficPercentsTypeDef]
+    ScheduledAction: NotRequired[ClonedBlueGreenScheduledActionTypeDef]
+    RetentionInHours: NotRequired[int]
+
+class TrafficSplitOptionsTypeDef(TypedDict):
+    Current: TrafficPercentsTypeDef
+    Target: TrafficPercentsTypeDef
+    Status: TrafficSplitStatusType
 
 class CognitoOptionsStatusTypeDef(TypedDict):
     Options: CognitoOptionsTypeDef
@@ -1741,6 +1968,12 @@ class DescribeDomainNodesResponseTypeDef(TypedDict):
     DomainNodesStatusList: list[DomainNodesStatusTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
 
+class DescribeDomainReplicationResponseTypeDef(TypedDict):
+    DomainArn: str
+    Role: ReplicationRoleType
+    Peers: list[ReplicationPeerTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+
 class DescribeInboundConnectionsRequestTypeDef(TypedDict):
     Filters: NotRequired[Sequence[FilterTypeDef]]
     MaxResults: NotRequired[int]
@@ -1769,6 +2002,10 @@ class DirectQueryDataSourceTypeTypeDef(TypedDict):
     CloudWatchLog: NotRequired[CloudWatchDirectQueryDataSourceTypeDef]
     SecurityLake: NotRequired[SecurityLakeDirectQueryDataSourceTypeDef]
     Prometheus: NotRequired[PrometheusDirectQueryDataSourceTypeDef]
+
+class DivergentItemTypeDef(TypedDict):
+    Name: NotRequired[str]
+    Fields: NotRequired[list[DivergentFieldTypeDef]]
 
 class ListDomainNamesResponseTypeDef(TypedDict):
     DomainNames: list[DomainInfoTypeDef]
@@ -1827,6 +2064,30 @@ class MigrationSummaryTypeDef(TypedDict):
     createdAt: NotRequired[datetime]
     updatedAt: NotRequired[datetime]
 
+class IngestionJobSourceTypeDef(TypedDict):
+    S3: IngestionJobS3SourceTypeDef
+
+class ListIngestionJobsResponseTypeDef(TypedDict):
+    IngestionJobSummaries: list[IngestionJobSummaryTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
+
+class IngestionStatisticsTypeDef(TypedDict):
+    S3: NotRequired[IngestionS3StatisticsTypeDef]
+
+class IngestionStreamS3SourceOutputTypeDef(TypedDict):
+    SqsArn: str
+    Buckets: NotRequired[list[IngestionStreamBucketConfigTypeDef]]
+
+class IngestionStreamS3SourceTypeDef(TypedDict):
+    SqsArn: str
+    Buckets: NotRequired[Sequence[IngestionStreamBucketConfigTypeDef]]
+
+class ListIngestionStreamsResponseTypeDef(TypedDict):
+    IngestionStreamSummaries: list[IngestionStreamSummaryTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
+
 class InsightFeedbackRequestTypeDef(TypedDict):
     Entity: InsightFeedbackEntityTypeDef
     InsightId: str
@@ -1858,6 +2119,14 @@ class PackageAssociationConfigurationTypeDef(TypedDict):
 
 class ListApplicationsRequestPaginateTypeDef(TypedDict):
     statuses: NotRequired[Sequence[ApplicationStatusType]]
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+class ListIngestionJobsRequestPaginateTypeDef(TypedDict):
+    DomainName: str
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+class ListIngestionStreamsRequestPaginateTypeDef(TypedDict):
+    DomainName: str
     PaginationConfig: NotRequired[PaginatorConfigTypeDef]
 
 class ListScheduledActionsResponseTypeDef(TypedDict):
@@ -1931,6 +2200,9 @@ class RollbackServiceSoftwareUpdateResponseTypeDef(TypedDict):
     RollbackServiceSoftwareOptions: RollbackServiceSoftwareOptionsTypeDef
     ResponseMetadata: ResponseMetadataTypeDef
 
+class ServiceManagedS3TablesCatalogTypeDef(TypedDict):
+    EncryptionConfiguration: NotRequired[S3TablesEncryptionConfigurationTypeDef]
+
 class SAMLOptionsInputTypeDef(TypedDict):
     Enabled: NotRequired[bool]
     Idp: NotRequired[SAMLIdpTypeDef]
@@ -1953,6 +2225,12 @@ class StorageTypeTypeDef(TypedDict):
     StorageTypeName: NotRequired[str]
     StorageSubTypeName: NotRequired[str]
     StorageTypeLimits: NotRequired[list[StorageTypeLimitTypeDef]]
+
+class UpdateCloneRequestTypeDef(TypedDict):
+    DomainName: str
+    TrafficSplitOptions: NotRequired[TrafficSplitRequestOptionsTypeDef]
+    CutoverOptions: NotRequired[CutoverRequestOptionsTypeDef]
+    RetentionOptions: NotRequired[RetentionOptionsTypeDef]
 
 class UpgradeHistoryTypeDef(TypedDict):
     UpgradeName: NotRequired[str]
@@ -2016,8 +2294,31 @@ class DescribeDomainHealthResponseTypeDef(TypedDict):
     EnvironmentInformation: list[EnvironmentInfoTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
 
-class DescribeDomainChangeProgressResponseTypeDef(TypedDict):
-    ChangeProgressStatus: ChangeProgressStatusDetailsTypeDef
+class DeploymentStrategyOverrideOptionsTypeDef(TypedDict):
+    DeploymentStrategy: Literal["ClonedBlueGreen"]
+    ClonedBlueGreenOptions: NotRequired[ClonedBlueGreenOptionsTypeDef]
+
+class ChangeProgressStatusDetailsTypeDef(TypedDict):
+    ChangeId: NotRequired[str]
+    StartTime: NotRequired[datetime]
+    Status: NotRequired[OverallChangeStatusType]
+    PendingProperties: NotRequired[list[str]]
+    CompletedProperties: NotRequired[list[str]]
+    TotalNumberOfStages: NotRequired[int]
+    ChangeProgressStages: NotRequired[list[ChangeProgressStageTypeDef]]
+    LastUpdatedTime: NotRequired[datetime]
+    ConfigChangeStatus: NotRequired[ConfigChangeStatusType]
+    InitiatedBy: NotRequired[InitiatedByType]
+    ClonedBlueGreenUpgradeDetails: NotRequired[ClonedBlueGreenUpgradeDetailsTypeDef]
+    ValidationFailures: NotRequired[list[ValidationFailureTypeDef]]
+    AcceptedWarnings: NotRequired[list[str]]
+
+class UpdateCloneResponseTypeDef(TypedDict):
+    DomainName: str
+    ChangeId: str
+    CutoverOptions: CutoverOptionsTypeDef
+    TrafficSplitOptions: TrafficSplitOptionsTypeDef
+    RetentionOptions: RetentionOptionsTypeDef
     ResponseMetadata: ResponseMetadataTypeDef
 
 class CreateOutboundConnectionRequestTypeDef(TypedDict):
@@ -2104,6 +2405,11 @@ class UpdateDirectQueryDataSourceRequestTypeDef(TypedDict):
     OpenSearchArns: NotRequired[Sequence[str]]
     DataSourceAccessPolicy: NotRequired[str]
 
+class DiffItemsTypeDef(TypedDict):
+    SourceOnly: NotRequired[list[str]]
+    TargetOnly: NotRequired[list[str]]
+    Diverged: NotRequired[list[DivergentItemTypeDef]]
+
 class CreateVpcEndpointResponseTypeDef(TypedDict):
     VpcEndpoint: VpcEndpointTypeDef
     ResponseMetadata: ResponseMetadataTypeDef
@@ -2127,6 +2433,37 @@ class ListMigrationsResponseTypeDef(TypedDict):
     migrations: list[MigrationSummaryTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
     nextToken: NotRequired[str]
+
+class CreateIngestionJobRequestTypeDef(TypedDict):
+    DomainName: str
+    IngestionJobName: str
+    IndexName: str
+    Source: IngestionJobSourceTypeDef
+    FailureIndexName: NotRequired[str]
+    TagList: NotRequired[Sequence[TagTypeDef]]
+
+class IngestionJobDetailTypeDef(TypedDict):
+    IngestionJobId: NotRequired[str]
+    Arn: NotRequired[str]
+    DomainArn: NotRequired[str]
+    DomainName: NotRequired[str]
+    IngestionJobName: NotRequired[str]
+    IndexName: NotRequired[str]
+    FailureIndexName: NotRequired[str]
+    Source: NotRequired[IngestionJobSourceTypeDef]
+    Status: NotRequired[IngestionJobStatusType]
+    CreatedAt: NotRequired[datetime]
+    UpdatedAt: NotRequired[datetime]
+    State: NotRequired[IngestionStateType]
+    Statistics: NotRequired[IngestionStatisticsTypeDef]
+    FailureReasons: NotRequired[list[IngestionIssueTypeDef]]
+    ActiveAlerts: NotRequired[list[IngestionIssueTypeDef]]
+
+class IngestionStreamSourceOutputTypeDef(TypedDict):
+    S3: IngestionStreamS3SourceOutputTypeDef
+
+class IngestionStreamSourceTypeDef(TypedDict):
+    S3: IngestionStreamS3SourceTypeDef
 
 class AssociatePackageRequestTypeDef(TypedDict):
     PackageID: str
@@ -2219,6 +2556,9 @@ class DescribeReservedInstancesResponseTypeDef(TypedDict):
     ResponseMetadata: ResponseMetadataTypeDef
     NextToken: NotRequired[str]
 
+class CatalogConfigurationTypeDef(TypedDict):
+    ServiceManagedS3Tables: NotRequired[ServiceManagedS3TablesCatalogTypeDef]
+
 class AdvancedSecurityOptionsInputTypeDef(TypedDict):
     Enabled: NotRequired[bool]
     InternalUserDatabaseEnabled: NotRequired[bool]
@@ -2292,6 +2632,27 @@ class AutoTuneOptionsInputTypeDef(TypedDict):
 
 AutoTuneOptionsUnionTypeDef = Union[AutoTuneOptionsTypeDef, AutoTuneOptionsExtraTypeDef]
 
+class UpgradeDomainRequestTypeDef(TypedDict):
+    DomainName: str
+    TargetVersion: str
+    PerformCheckOnly: NotRequired[bool]
+    AdvancedOptions: NotRequired[Mapping[str, str]]
+    DeploymentStrategyOptions: NotRequired[DeploymentStrategyOverrideOptionsTypeDef]
+
+class UpgradeDomainResponseTypeDef(TypedDict):
+    UpgradeId: str
+    DomainName: str
+    TargetVersion: str
+    PerformCheckOnly: bool
+    AdvancedOptions: dict[str, str]
+    DeploymentStrategyOptions: DeploymentStrategyOverrideOptionsTypeDef
+    ChangeProgressDetails: ChangeProgressDetailsTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class DescribeDomainChangeProgressResponseTypeDef(TypedDict):
+    ChangeProgressStatus: ChangeProgressStatusDetailsTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
 class DeleteOutboundConnectionResponseTypeDef(TypedDict):
     Connection: OutboundConnectionTypeDef
     ResponseMetadata: ResponseMetadataTypeDef
@@ -2310,10 +2671,49 @@ class ListDirectQueryDataSourcesResponseTypeDef(TypedDict):
     ResponseMetadata: ResponseMetadataTypeDef
     NextToken: NotRequired[str]
 
+class CategoryDiffResultTypeDef(TypedDict):
+    Status: NotRequired[DiffStatusType]
+    InSync: NotRequired[int]
+    SourceOnly: NotRequired[int]
+    TargetOnly: NotRequired[int]
+    Diverged: NotRequired[int]
+    Items: NotRequired[DiffItemsTypeDef]
+    Truncated: NotRequired[bool]
+
 class StartMigrationRequestTypeDef(TypedDict):
     applicationId: str
     migrationOptions: MigrationOptionsTypeDef
     clientToken: NotRequired[str]
+
+class CreateIngestionJobResponseTypeDef(TypedDict):
+    IngestionJobDetail: IngestionJobDetailTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class GetIngestionJobResponseTypeDef(TypedDict):
+    IngestionJobDetail: IngestionJobDetailTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class IngestionStreamDetailTypeDef(TypedDict):
+    IngestionStreamId: NotRequired[str]
+    Arn: NotRequired[str]
+    DomainArn: NotRequired[str]
+    DomainName: NotRequired[str]
+    IngestionStreamName: NotRequired[str]
+    IndexName: NotRequired[str]
+    FailureIndexName: NotRequired[str]
+    Source: NotRequired[IngestionStreamSourceOutputTypeDef]
+    RoleArn: NotRequired[str]
+    Status: NotRequired[IngestionStreamStatusType]
+    CreatedAt: NotRequired[datetime]
+    UpdatedAt: NotRequired[datetime]
+    State: NotRequired[IngestionStateType]
+    Statistics: NotRequired[IngestionStatisticsTypeDef]
+    FailureReasons: NotRequired[list[IngestionIssueTypeDef]]
+    ActiveAlerts: NotRequired[list[IngestionIssueTypeDef]]
+
+IngestionStreamSourceUnionTypeDef = Union[
+    IngestionStreamSourceTypeDef, IngestionStreamSourceOutputTypeDef
+]
 
 class AssociatePackageResponseTypeDef(TypedDict):
     DomainPackageDetails: DomainPackageDetailsTypeDef
@@ -2355,9 +2755,72 @@ class OffPeakWindowOptionsStatusTypeDef(TypedDict):
     Options: NotRequired[OffPeakWindowOptionsTypeDef]
     Status: NotRequired[OptionStatusTypeDef]
 
+class CatalogOptionsTypeDef(TypedDict):
+    Enabled: bool
+    Catalog: NotRequired[CatalogConfigurationTypeDef]
+
 class AdvancedSecurityOptionsStatusTypeDef(TypedDict):
     Options: AdvancedSecurityOptionsTypeDef
     Status: OptionStatusTypeDef
+
+class DescribeInstanceTypeLimitsResponseTypeDef(TypedDict):
+    LimitsByRole: dict[str, LimitsTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class CompareDomainConfigurationResponseTypeDef(TypedDict):
+    SourceDomainArn: str
+    TargetDomainArn: str
+    Categories: dict[str, CategoryDiffResultTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class CreateIngestionStreamResponseTypeDef(TypedDict):
+    IngestionStreamDetail: IngestionStreamDetailTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class GetIngestionStreamResponseTypeDef(TypedDict):
+    IngestionStreamDetail: IngestionStreamDetailTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class CreateIngestionStreamRequestTypeDef(TypedDict):
+    DomainName: str
+    IngestionStreamName: str
+    IndexName: str
+    Source: IngestionStreamSourceUnionTypeDef
+    RoleArn: str
+    FailureIndexName: NotRequired[str]
+    TagList: NotRequired[Sequence[TagTypeDef]]
+
+class CatalogOptionsStatusTypeDef(TypedDict):
+    Options: NotRequired[CatalogOptionsTypeDef]
+    Status: NotRequired[OptionStatusTypeDef]
+
+class CreateDomainRequestTypeDef(TypedDict):
+    DomainName: str
+    EngineVersion: NotRequired[str]
+    ClusterConfig: NotRequired[ClusterConfigUnionTypeDef]
+    EBSOptions: NotRequired[EBSOptionsTypeDef]
+    AccessPolicies: NotRequired[str]
+    IPAddressType: NotRequired[IPAddressTypeType]
+    SnapshotOptions: NotRequired[SnapshotOptionsTypeDef]
+    VPCOptions: NotRequired[VPCOptionsTypeDef]
+    CognitoOptions: NotRequired[CognitoOptionsTypeDef]
+    EncryptionAtRestOptions: NotRequired[EncryptionAtRestOptionsTypeDef]
+    NodeToNodeEncryptionOptions: NotRequired[NodeToNodeEncryptionOptionsTypeDef]
+    AdvancedOptions: NotRequired[Mapping[str, str]]
+    LogPublishingOptions: NotRequired[Mapping[LogTypeType, LogPublishingOptionTypeDef]]
+    CatalogOptions: NotRequired[CatalogOptionsTypeDef]
+    DomainEndpointOptions: NotRequired[DomainEndpointOptionsTypeDef]
+    AdvancedSecurityOptions: NotRequired[AdvancedSecurityOptionsInputTypeDef]
+    IdentityCenterOptions: NotRequired[IdentityCenterOptionsInputTypeDef]
+    TagList: NotRequired[Sequence[TagTypeDef]]
+    AutoTuneOptions: NotRequired[AutoTuneOptionsInputTypeDef]
+    OffPeakWindowOptions: NotRequired[OffPeakWindowOptionsTypeDef]
+    SoftwareUpdateOptions: NotRequired[SoftwareUpdateOptionsTypeDef]
+    AIMLOptions: NotRequired[AIMLOptionsInputTypeDef]
+    DeploymentStrategyOptions: NotRequired[DeploymentStrategyOptionsTypeDef]
+    AutomatedSnapshotPauseOptions: NotRequired[AutomatedSnapshotPauseRequestOptionsTypeDef]
+    UseCase: NotRequired[DomainUseCaseType]
+    EngineMode: NotRequired[EngineModeType]
 
 class DomainStatusTypeDef(TypedDict):
     DomainId: str
@@ -2383,6 +2846,7 @@ class DomainStatusTypeDef(TypedDict):
     NodeToNodeEncryptionOptions: NotRequired[NodeToNodeEncryptionOptionsTypeDef]
     AdvancedOptions: NotRequired[dict[str, str]]
     LogPublishingOptions: NotRequired[dict[LogTypeType, LogPublishingOptionTypeDef]]
+    CatalogOptions: NotRequired[CatalogOptionsTypeDef]
     ServiceSoftwareOptions: NotRequired[ServiceSoftwareOptionsTypeDef]
     DomainEndpointOptions: NotRequired[DomainEndpointOptionsTypeDef]
     AdvancedSecurityOptions: NotRequired[AdvancedSecurityOptionsTypeDef]
@@ -2399,37 +2863,6 @@ class DomainStatusTypeDef(TypedDict):
     UseCase: NotRequired[DomainUseCaseType]
     EngineMode: NotRequired[EngineModeType]
 
-class DescribeInstanceTypeLimitsResponseTypeDef(TypedDict):
-    LimitsByRole: dict[str, LimitsTypeDef]
-    ResponseMetadata: ResponseMetadataTypeDef
-
-class CreateDomainRequestTypeDef(TypedDict):
-    DomainName: str
-    EngineVersion: NotRequired[str]
-    ClusterConfig: NotRequired[ClusterConfigUnionTypeDef]
-    EBSOptions: NotRequired[EBSOptionsTypeDef]
-    AccessPolicies: NotRequired[str]
-    IPAddressType: NotRequired[IPAddressTypeType]
-    SnapshotOptions: NotRequired[SnapshotOptionsTypeDef]
-    VPCOptions: NotRequired[VPCOptionsTypeDef]
-    CognitoOptions: NotRequired[CognitoOptionsTypeDef]
-    EncryptionAtRestOptions: NotRequired[EncryptionAtRestOptionsTypeDef]
-    NodeToNodeEncryptionOptions: NotRequired[NodeToNodeEncryptionOptionsTypeDef]
-    AdvancedOptions: NotRequired[Mapping[str, str]]
-    LogPublishingOptions: NotRequired[Mapping[LogTypeType, LogPublishingOptionTypeDef]]
-    DomainEndpointOptions: NotRequired[DomainEndpointOptionsTypeDef]
-    AdvancedSecurityOptions: NotRequired[AdvancedSecurityOptionsInputTypeDef]
-    IdentityCenterOptions: NotRequired[IdentityCenterOptionsInputTypeDef]
-    TagList: NotRequired[Sequence[TagTypeDef]]
-    AutoTuneOptions: NotRequired[AutoTuneOptionsInputTypeDef]
-    OffPeakWindowOptions: NotRequired[OffPeakWindowOptionsTypeDef]
-    SoftwareUpdateOptions: NotRequired[SoftwareUpdateOptionsTypeDef]
-    AIMLOptions: NotRequired[AIMLOptionsInputTypeDef]
-    DeploymentStrategyOptions: NotRequired[DeploymentStrategyOptionsTypeDef]
-    AutomatedSnapshotPauseOptions: NotRequired[AutomatedSnapshotPauseRequestOptionsTypeDef]
-    UseCase: NotRequired[DomainUseCaseType]
-    EngineMode: NotRequired[EngineModeType]
-
 class UpdateDomainConfigRequestTypeDef(TypedDict):
     DomainName: str
     ClusterConfig: NotRequired[ClusterConfigUnionTypeDef]
@@ -2441,6 +2874,7 @@ class UpdateDomainConfigRequestTypeDef(TypedDict):
     AccessPolicies: NotRequired[str]
     IPAddressType: NotRequired[IPAddressTypeType]
     LogPublishingOptions: NotRequired[Mapping[LogTypeType, LogPublishingOptionTypeDef]]
+    CatalogOptions: NotRequired[CatalogOptionsTypeDef]
     EncryptionAtRestOptions: NotRequired[EncryptionAtRestOptionsTypeDef]
     DomainEndpointOptions: NotRequired[DomainEndpointOptionsTypeDef]
     NodeToNodeEncryptionOptions: NotRequired[NodeToNodeEncryptionOptionsTypeDef]
@@ -2471,6 +2905,7 @@ class DomainConfigTypeDef(TypedDict):
     NodeToNodeEncryptionOptions: NotRequired[NodeToNodeEncryptionOptionsStatusTypeDef]
     AdvancedOptions: NotRequired[AdvancedOptionsStatusTypeDef]
     LogPublishingOptions: NotRequired[LogPublishingOptionsStatusTypeDef]
+    CatalogOptions: NotRequired[CatalogOptionsStatusTypeDef]
     DomainEndpointOptions: NotRequired[DomainEndpointOptionsStatusTypeDef]
     AdvancedSecurityOptions: NotRequired[AdvancedSecurityOptionsStatusTypeDef]
     IdentityCenterOptions: NotRequired[IdentityCenterOptionsStatusTypeDef]

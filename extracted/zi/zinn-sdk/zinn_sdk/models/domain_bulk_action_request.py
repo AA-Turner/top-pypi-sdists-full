@@ -30,6 +30,10 @@ class DomainBulkActionRequest:
         domain_ids (list[UUID]): Each domain once. At most 500 for a preview, 25 for an apply.
         nameservers (list[str] | Unset): Required for `nameservers`.
         force (bool | Unset): For `nameservers`, the override for the empty-apex refusal (see `setNameservers`).
+        confirm_mail_loss (bool | Unset): Change the nameservers although mail records (MX, SPF, DMARC) of the domain
+            are missing or could not be read there (otherwise refused with a 409 `refusal.dns.nameserversLoseMail` or
+            `refusal.dns.nameserversMailUnchecked`). Send it only after the owner of the domain agreed. `force` never
+            implies it. Optional; false when omitted.
         contact (DomainContact | Unset): An ICANN registrant contact. Every field is required on write — a registrant
             change is one record, not a set of independently patchable fields.
         record (DnsRecordMatch | DnsRecordWrite | Unset): Required for `dns_record_add` and `dns_record_delete`. For an
@@ -47,6 +51,7 @@ class DomainBulkActionRequest:
     domain_ids: list[UUID]
     nameservers: list[str] | Unset = UNSET
     force: bool | Unset = UNSET
+    confirm_mail_loss: bool | Unset = UNSET
     contact: DomainContact | Unset = UNSET
     record: DnsRecordMatch | DnsRecordWrite | Unset = UNSET
     forwarder: MailForwarderCreate | Unset = UNSET
@@ -68,6 +73,8 @@ class DomainBulkActionRequest:
             nameservers = self.nameservers
 
         force = self.force
+
+        confirm_mail_loss = self.confirm_mail_loss
 
         contact: dict[str, Any] | Unset = UNSET
         if not isinstance(self.contact, Unset):
@@ -101,6 +108,8 @@ class DomainBulkActionRequest:
             field_dict["nameservers"] = nameservers
         if force is not UNSET:
             field_dict["force"] = force
+        if confirm_mail_loss is not UNSET:
+            field_dict["confirm_mail_loss"] = confirm_mail_loss
         if contact is not UNSET:
             field_dict["contact"] = contact
         if record is not UNSET:
@@ -133,6 +142,8 @@ class DomainBulkActionRequest:
         nameservers = cast(list[str], d.pop("nameservers", UNSET))
 
         force = d.pop("force", UNSET)
+
+        confirm_mail_loss = d.pop("confirm_mail_loss", UNSET)
 
         _contact = d.pop("contact", UNSET)
         contact: DomainContact | Unset
@@ -179,6 +190,7 @@ class DomainBulkActionRequest:
             domain_ids=domain_ids,
             nameservers=nameservers,
             force=force,
+            confirm_mail_loss=confirm_mail_loss,
             contact=contact,
             record=record,
             forwarder=forwarder,

@@ -1,18 +1,15 @@
-// Build scripts are allowed to panic on setup failure: cargo surfaces
-// the panic message and fails the build cleanly.
-#![allow(clippy::expect_used)]
-
-#[allow(dead_code)] // Shared registry, only build inputs are used here.
+#[expect(
+    dead_code,
+    reason = "shared bootstrap env registry; build scripts read only a subset of keys"
+)]
 #[path = "../soldr-platform/src/bootstrap_env.rs"]
 mod bootstrap_env;
 use bootstrap_env::EnvKey;
 
-/// soldr#1597 Phase 2: `auto-release.yml` sets `SOLDR_RELEASE_CI=1` only
-/// for the build step that produces published release artifacts. Turn
-/// that into a compile-time `SOLDR_OFFICIAL_BUILD` env constant so the
-/// official-vs-dev check (`build_provenance::is_official_build`) has
-/// zero runtime cost and can't be toggled post-build by setting an env
-/// var against an already-compiled dev binary.
+/// `auto-release.yml` sets `SOLDR_RELEASE_CI=1` only for the build step
+/// that produces published release artifacts. Bake that into a compile-time
+/// `SOLDR_OFFICIAL_BUILD` env constant so `build_provenance::is_official_build`
+/// has zero runtime cost and cannot be toggled post-build via env vars.
 fn main() {
     println!(
         "cargo:rerun-if-env-changed={}",

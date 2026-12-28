@@ -113,6 +113,7 @@ from ...completion.retry import (
     http_500_streak_failure,
 )
 from ...completion.retry_notices import ModelCallRetry, ModelCallRetryReporter
+from ...completion.route_catalogue import record_refused_image_limit, refused_image_limit
 from ...completion.state import (
     STORED_COMPLETION_HISTORY_RECORD_ADAPTER,
     CompletionCatalogueSnapshot,
@@ -162,11 +163,13 @@ from .completion_input_metrics import (
     record_oversized_completion_input,
 )
 from .content_encryption import (
+    MAX_WORKFLOW_PAYLOAD_BYTES,
     activity_payloads_sealed,
     open_compact_from_codec,
     scheduled_argument_bytes,
     seal_compact_for_codec,
     sealable_activity,
+    supports_encoded_payload_size_estimate,
 )
 from .session_events import (
     WorkflowCompletionEventTarget,
@@ -307,16 +310,20 @@ _HOST_ONLY_POLICY_FIELDS = (
 # Temporal fails a Workflow task whose command carries more than 2 MiB of payloads and
 # retries the task without end, so a model request above that would hang its Turn. The
 # Host refuses a request above this size instead; the margin leaves room for the headers
-# and the codec's overhead. Payload offloading carries larger payloads, so the Host refuses
-# a new request only without it.
+# and the codec's overhead. When `PayloadEncoder.estimate_encoded_payload_size` is
+# available, the Host sizes the post-compression / post-encryption / offloading payload
+# and still refuses oversized payloads that remain inline (for example below an offload
+# threshold or without offloading context); on older `mistralai` versions it falls back to
+# pre-compression sizing and skips when offloading is configured.
 #
 # A history records a refusal as a compaction request where the agent request would be.
 # Both are calls to the same activity, so Temporal would not notice a replay that decides
 # otherwise: it would read the summary as the agent's answer. Workflow code is pinned
 # (ADR 0017), so a history replays on the build that recorded it, which measures the same
-# request against the same limit. Turning payload offloading on for a running build is
-# not supported: it changes what a replay decides, so it ships with a new build.
-MAX_COMPLETION_INPUT_BYTES = 2_000_000
+# request against the same limit. Changing compression, encryption, offloading thresholds,
+# or `mistralai` estimator availability on a running build is not supported: any of those
+# changes what a replay decides, so they ship with a new build.
+MAX_COMPLETION_INPUT_BYTES = MAX_WORKFLOW_PAYLOAD_BYTES
 COMPLETION_INPUT_TOO_LARGE_REASON = "workflow_payload_too_large"
 
 
@@ -328,11 +335,10 @@ def oversized_completion_input(
     """Return the failure of a model request too large to schedule, or `None`.
 
     The failure is a `context_overflow`, so Core compacts the Session and sends a smaller
-    request, or fails the Turn when it cannot. The size is the payload the Workflow
-    would schedule the activity with, sealed in an encrypted Session, before the codec
-    compresses or offloads it. The workflow context interceptor
-    wraps that payload with the Workflow's context, and the codec unwraps it again, so
-    Temporal receives the same size plus the context in the payload's metadata.
+    request, or fails the Turn when it cannot. When ``PayloadEncoder`` exposes
+    ``estimate_encoded_payload_size``, the size reflects Workflows compression, encryption,
+    and offloading eligibility; otherwise falls back to pre-compression sizing and skips
+    when offloading is configured.
 
     Workflow code is pinned (ADR 0017): a history replays on the build that recorded
     it, so the replay measures the same request against the same limit and decides as
@@ -341,7 +347,10 @@ def oversized_completion_input(
 
     if not temporalio.workflow.in_workflow():
         return None
-    if workflows_config.worker.temporal_payload_offloading is not None:
+    if (
+        not supports_encoded_payload_size_estimate()
+        and workflows_config.worker.temporal_payload_offloading is not None
+    ):
         return None
     size = scheduled_argument_bytes(activity_request)
     if size <= MAX_COMPLETION_INPUT_BYTES:
@@ -1048,6 +1057,8 @@ async def _model_completion(
             # last heartbeat.
             _heartbeat(prior_stalls, shown_entries(), hands_over=hands_over(), http_500s=http_500s)
             raise _TemporaryCompletionError(retried_failure.message)
+        if (refused := refused_image_limit(request.purpose, outcome)) is not None:
+            record_refused_image_limit(activity_request.provider, refused)
         completed_result = WorkflowCompletionActivityResult(
             outcome=outcome,
             completion_events=delta_publisher.completion_events,

@@ -8,6 +8,8 @@ import math
 from collections.abc import Iterable, Iterator
 from typing import TypeVar
 
+import numpy as np
+
 from neuralfoil import _arrays, _spec
 from neuralfoil._arrays import Array, library
 
@@ -52,9 +54,52 @@ def _at_least_zero(x: Array) -> Array:
     return library(x).where(x < 0, 0.0, x)  # Unlike `clip`, keeps the full slope at 0 everywhere
 
 
-def _between_zero_and_one(x: Array) -> Array:
-    xp, x = library(x), _at_least_zero(x)
-    return xp.where(xp.abs(x) > 1, 1.0, x)  # `abs` for complex steps from 1
+# How far `limit()` blends at a limit, in the units of the network's inputs and outputs
+LIMIT_WIDTH = 0.01
+
+
+def _at_least(x: Array, lower: float, inside: bool) -> Array:
+    """
+    Return x above `lower` and `lower` far below it, joined continuously differentiably by a cubic
+    over `LIMIT_WIDTH`, with u = x - lower:
+
+    - outside the limit, `lower + u * (u + width)**2 / width**2` for -width < u < 0, which keeps
+      every valid x exactly, and every x beyond -width exactly at the limit (it dips below the
+      limit by at most 4/27 of the width between). This is for inputs, whose valid values must not
+      change, nor those far beyond, which AeroSandbox compares with its own copy of the network.
+    - inside the limit, `lower + u**2 * (2 / width - u / width**2)` for 0 < u < width, which stays
+      within the limit. This is for the transition outputs, which must stay within [0, 1].
+    """
+    xp, width = library(x), LIMIT_WIDTH
+    u = x - lower
+    if inside:
+        v = xp.clip(u, 0.0, width)  # Finite slopes, also where unused
+        return xp.where(u >= width, x, lower + v**2 * (2 / width - v / width**2))
+    v = xp.clip(u, -width, 0.0)
+    return xp.where(u >= 0, x, lower + v * (v + width) ** 2 / width**2)
+
+
+def limit(
+    x: Array, lower: float | None = None, upper: float | None = None, *, inside: bool = False
+) -> Array:
+    """Limit x from below and from above, continuously differentiably: see `_at_least()`."""
+    if _arrays.is_torch(x):  # The forward mode's derivatives can be in double precision
+        x = x.to(x.dtype, copy=True)  # See `_arrays.stack_features()`
+    if lower is not None:
+        x = _at_least(x, lower, inside)
+    if upper is not None:
+        x = -_at_least(-x, -upper, inside)
+    return x
+
+
+def limit_transitions(x: Array) -> Array:
+    """Limit the transition outputs to [0, 1]."""
+    return limit(x, 0.0, 1.0, inside=True)
+
+
+# Where n_crit is 0, in the units of the network's inputs, and the limits of forced transitions
+N_CRIT_LIMIT = -_spec.N_CRIT_CENTER / _spec.N_CRIT_SCALE
+XTR_LIMITS = 0.0, 1.0
 
 
 def encode_inputs(
@@ -71,6 +116,8 @@ def encode_inputs(
 
     Values beyond a physical limit count as the limit. For example, a forced transition behind the
     trailing edge is none. The networks have never seen such values, and can give absurd results.
+    Within `LIMIT_WIDTH` beyond the limit, in the units of the network's inputs, a smooth blend
+    keeps the slopes continuous.
 
     Columns are returned unstacked (each is a scalar or vector of case values),
     since vectorization/broadcasting policy is the caller's concern.
@@ -88,14 +135,16 @@ def encode_inputs(
                 kulfan_parameters["leading_edge_weight"],
             ),
             ("kulfan_parameters", "TE_thickness"): (
-                _at_least_zero(kulfan_parameters["TE_thickness"]) * _spec.TE_THICKNESS_SCALE,
+                limit(kulfan_parameters["TE_thickness"] * _spec.TE_THICKNESS_SCALE, lower=0.0),
             ),
             ("alpha",): (sind(2 * alpha), cosd(alpha), 1 - cosd(alpha) ** 2),
             ("Re",): ((library(Re).log(Re) - _spec.LN_RE_CENTER) / _spec.LN_RE_SCALE,),
             ("mach",): (mach,),
-            ("n_crit",): ((_at_least_zero(n_crit) - _spec.N_CRIT_CENTER) / _spec.N_CRIT_SCALE,),
-            ("xtr_upper",): (_between_zero_and_one(xtr_upper),),
-            ("xtr_lower",): (_between_zero_and_one(xtr_lower),),
+            ("n_crit",): (
+                limit((n_crit - _spec.N_CRIT_CENTER) / _spec.N_CRIT_SCALE, lower=N_CRIT_LIMIT),
+            ),
+            ("xtr_upper",): (limit(xtr_upper, *XTR_LIMITS),),
+            ("xtr_lower",): (limit(xtr_lower, *XTR_LIMITS),),
         },
     )
 
@@ -208,26 +257,95 @@ def evaluate_fused(
     return _arrays.concatenate_features(
         [
             _arrays.feature_slice(y_fused, 0, transition_start),
-            library(x).clip(
-                _arrays.feature_slice(y_fused, transition_start, transition_stop), 0, 1
-            ),
+            limit_transitions(_arrays.feature_slice(y_fused, transition_start, transition_stop)),
             _arrays.feature_slice(y_fused, transition_stop),
         ]
     )
 
 
-def decode_outputs(
-    y_fused: Array,
-    Re: Array | float,
-    mach: Array | float = 0.0,
-    include_boundary_layer: bool = True,
-    theta_denominator_floor: float = 0.0,
-) -> dict[str, Array]:
-    """
-    Transform a fused latent output array into the canonical physical output tree.
+def mach_factor(mach: Array | float) -> Array | float:
+    """The factor of the confidence beyond the Mach numbers of the training data."""
+    excess_mach = _at_least_zero(mach - _spec.MAX_MACH) / _spec.MACH_STANDARD_DEVIATION
+    return library(mach).exp(-(excess_mach**2))
 
-    ``Re`` is needed to reconstruct boundary-layer momentum thickness, and ``mach`` to lower the
-    confidence beyond the Mach numbers of the training data, which the networks do not do reliably.
+
+# Where the sides are checked for crossings, as a fraction of the chord: the stations of the boundary
+# layer, and 5 more toward the leading edge, x/c = 1/2048 to 1/128, since the first station is at
+# 1/64 and an optimizer can move a crossing in front of it. Near the nose, the local thickness is
+# about sqrt(x) times the difference of the first weights. On random samples (UIUC airfoils with
+# their first two weights moved, not a proof), the 32 stations alone missed crossings at the nose
+# of up to about 0.03 beyond the tolerance, and these miss none deeper than about 0.00005; more
+# toward the nose would catch no more. Every UIUC airfoil is at least 0.00095 thick at these. Stations after the last
+# one, 0.984, would catch nothing more: toward the trailing edge, crossings shrink as 1 - x.
+CROSSING_X_POINTS = np.concatenate([2.0 ** np.arange(-11, -6), _spec.BL_X_POINTS])
+
+
+def _thickness_matrix() -> np.ndarray:
+    """The matrix from the network's inputs to the local thickness at `CROSSING_X_POINTS`, as a
+    fraction of the chord. The leading-edge weight adds to both sides, so it cancels."""
+    x, n = CROSSING_X_POINTS, _spec.N_WEIGHTS_PER_SIDE - 1
+    matrix = np.zeros((_spec.N_INPUTS, len(x)))
+    for i in range(n + 1):
+        shape = np.sqrt(x) * (1 - x) * math.comb(n, i) * x**i * (1 - x) ** (n - i)
+        matrix[_spec.INPUT_SLICES["kulfan_parameters", "upper_weights"].start + i] = shape
+        matrix[_spec.INPUT_SLICES["kulfan_parameters", "lower_weights"].start + i] = -shape
+    matrix[_spec.INPUT_SLICES["kulfan_parameters", "TE_thickness"].start] = (
+        x / _spec.TE_THICKNESS_SCALE
+    )
+    return matrix
+
+
+THICKNESS_MATRIX = _thickness_matrix()
+# Fits of thin trailing edges can dip to -0.00076 (m9, the worst of the UIUC airfoils), so crossings
+# by less than this, as a fraction of the chord, don't count.
+CROSSING_TOLERANCE = 0.001
+# Crossings beyond that start smoothly over about this much, as a fraction of the chord: they count
+# as u^2 exp(-ONSET / u), for a crossing u beyond the tolerance, so that every derivative is 0 at u = 0
+CROSSING_ONSET = 0.001
+# The crossing far beyond that, at one point, as a fraction of the chord, that would halve the
+# confidence without the onset. With it, the confidence halves at a crossing of 0.0105 beyond the
+# tolerance, 1.15% of the chord in all; a crossing of 0.5% at one point leaves 0.89 of it. At 0.002,
+# optimizers that started from a crossing shape stalled against the factor (Feather's glider, 2026);
+# the price of 0.01 is that shallow crossings barely lower the confidence.
+CROSSING_SCALE = 0.01
+
+
+def crossing_factor(x: Array) -> Array:
+    """
+    The factor of the confidence for the network's inputs `x`, which is below 1 where the sides of
+    the airfoil cross: 1 / (1 + E / `CROSSING_SCALE`^2), with E the sum over `CROSSING_X_POINTS` of
+    u^2 exp(-`CROSSING_ONSET` / u), for the crossings u beyond `CROSSING_TOLERANCE` there. It is
+    exactly 1 for every other shape, and smooth (C-infinity) where crossings start to count. Its
+    tail is heavy, so that the confidence of a deep crossing keeps a slope back toward shapes that
+    don't cross: where E is well beyond `CROSSING_SCALE`^2, its logarithm falls by about
+    2 / sqrt(E).
+    """
+    xp = library(x)
+    tolerance = np.full(len(CROSSING_X_POINTS), CROSSING_TOLERANCE)
+    u = -_arrays.linear(  # The crossings beyond the tolerance
+        x, _arrays.as_like(THICKNESS_MATRIX.T, x), _arrays.as_like(tolerance, x)
+    )
+    is_crossing = u > CROSSING_ONSET / 600  # Below, the terms are under exp(-600), and 0 here
+    u = xp.where(is_crossing, u, 1.0)  # A safe value where unused, so that gradients aren't NaN
+    terms = xp.where(is_crossing, u**2 * xp.exp(-CROSSING_ONSET / u), 0.0)
+    excess = xp.sum(terms, axis=1 if _arrays.is_casadi(x) else -1)
+    return 1 / (1 + excess / CROSSING_SCALE**2)
+
+
+def theta_denominator(ue_over_vinf: Array, theta_denominator_floor: float) -> Array:
+    """The edge velocity in the momentum-thickness Reynolds number, kept away from zero."""
+    xp = library(ue_over_vinf)
+    if theta_denominator_floor:
+        return xp.sqrt(ue_over_vinf**2 + theta_denominator_floor**2)
+    return xp.abs(ue_over_vinf)
+
+
+def decode_fields(
+    y_fused: Array, include_boundary_layer: bool = True
+) -> dict[_spec.KeyPath, Array]:
+    """
+    Decode each output from its own latent field. The confidence is still without its Mach factor,
+    and the momentum thickness without its denominator, which `decode_outputs()` apply.
     """
     xp = library(y_fused)
     slices = _spec.OUTPUT_SLICES
@@ -239,33 +357,50 @@ def decode_outputs(
         field_slice = slices[key_path]
         return _arrays.feature_slice(y_fused, field_slice.start, field_slice.stop)
 
-    excess_mach = _at_least_zero(mach - _spec.MAX_MACH) / _spec.MACH_STANDARD_DEVIATION
     values: dict[_spec.KeyPath, Array] = {
-        ("analysis_confidence",): sigmoid(scalar(("analysis_confidence",)))
-        * library(mach).exp(-(excess_mach**2)),
+        ("analysis_confidence",): sigmoid(scalar(("analysis_confidence",))),
         ("CL",): scalar(("CL",)) / _spec.CL_SCALE,
         ("CD",): xp.exp((scalar(("CD",)) - _spec.LN_CD_SHIFT) * _spec.LN_CD_SCALE),
         ("CM",): scalar(("CM",)) / _spec.CM_SCALE,
         ("transition", "upper"): scalar(("transition", "upper")),
         ("transition", "lower"): scalar(("transition", "lower")),
     }
-    if not include_boundary_layer:
-        return _spec.tree_from_key_paths(values)
+    if include_boundary_layer:
+        for side in ("upper", "lower"):
+            theta_path = ("boundary_layer", side, "theta")
+            H_path = ("boundary_layer", side, "H")
+            ue_path = ("boundary_layer", side, "ue_over_vinf")
+            values[theta_path] = (10 ** vector(theta_path)) - _spec.RET_OFFSET
+            values[H_path] = _spec.H_REF * xp.exp(vector(H_path))
+            values[ue_path] = vector(ue_path)
+    return values
 
-    Re_column = _arrays.add_feature_axis(Re)
-    for side in ("upper", "lower"):
-        theta_path = ("boundary_layer", side, "theta")
-        H_path = ("boundary_layer", side, "H")
-        ue_path = ("boundary_layer", side, "ue_over_vinf")
-        ue_over_vinf = vector(ue_path)
-        if theta_denominator_floor:
-            theta_denominator = xp.sqrt(ue_over_vinf**2 + theta_denominator_floor**2)
-        else:
-            theta_denominator = xp.abs(ue_over_vinf)
-        values[theta_path] = ((10 ** vector(theta_path)) - _spec.RET_OFFSET) / (
-            theta_denominator * Re_column
-        )
-        values[H_path] = _spec.H_REF * xp.exp(vector(H_path))
-        values[ue_path] = ue_over_vinf
 
+def decode_outputs(
+    y_fused: Array,
+    Re: Array | float,
+    mach: Array | float = 0.0,
+    include_boundary_layer: bool = True,
+    theta_denominator_floor: float = 0.0,
+    x: Array | None = None,
+) -> dict[str, Array]:
+    """
+    Transform a fused latent output array into the canonical physical output tree.
+
+    ``Re`` is needed to reconstruct boundary-layer momentum thickness, and ``mach`` to lower the
+    confidence beyond the Mach numbers of the training data, which the networks do not do reliably.
+    The network's inputs ``x`` lower it for airfoils whose sides cross.
+    """
+    values = decode_fields(y_fused, include_boundary_layer)
+    values["analysis_confidence",] = values["analysis_confidence",] * mach_factor(mach)
+    if x is not None:
+        values["analysis_confidence",] = values["analysis_confidence",] * crossing_factor(x)
+    if include_boundary_layer:
+        Re_column = _arrays.add_feature_axis(Re)
+        for side in ("upper", "lower"):
+            theta_path = ("boundary_layer", side, "theta")
+            ue_over_vinf = values["boundary_layer", side, "ue_over_vinf"]
+            values[theta_path] = values[theta_path] / (
+                theta_denominator(ue_over_vinf, theta_denominator_floor) * Re_column
+            )
     return _spec.tree_from_key_paths(values)

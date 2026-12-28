@@ -23,7 +23,7 @@ from .response_lexer import TokenSource
 from .response_types import Address, BodyData, Envelope, SearchIds
 from .typing_imapclient import _Atom
 
-__all__ = ["parse_response", "parse_message_list"]
+__all__ = ["parse_message_list", "parse_response"]
 
 
 def parse_response(data: List[bytes]) -> Tuple[_Atom, ...]:
@@ -71,16 +71,22 @@ def parse_message_list(data: List[Union[bytes, str]]) -> SearchIds:
     extra = message_data[m.end(1) :]
     if extra:
         for item in parse_response([extra.encode("ascii")]):
-            if (
+            if isinstance(item, int):
+                ids.append(item)
+            elif (
                 isinstance(item, tuple)
                 and len(item) == 2
-                and cast(bytes, item[0]).lower() == b"modseq"
+                and isinstance(item[0], bytes)
+                and item[0].lower() == b"modseq"
+                and isinstance(item[1], int)
             ):
-                if TYPE_CHECKING:
-                    assert isinstance(item[1], int)
                 ids.modseq = item[1]
-            elif isinstance(item, int):
-                ids.append(item)
+            else:
+                # A SEARCH response contains only message ids and an
+                # optional MODSEQ section (RFC 4551). Anything else is
+                # malformed and must not be silently dropped, as that
+                # could hide ids the server actually returned.
+                raise ValueError("unexpected message list format")
     return ids
 
 
@@ -105,21 +111,27 @@ _ParseFetchResponseInnerDict = Dict[
 ]
 
 
-def parse_fetch_response(
-    text: List[bytes], normalise_times: bool = True, uid_is_key: bool = True
+def parse_fetch_response(  # pylint: disable=too-many-locals
+    text: List[bytes],
+    normalise_times: bool = True,
+    uid_is_key: bool = True,
+    skip_missing_uid: bool = False,
 ) -> "defaultdict[int, _ParseFetchResponseInnerDict]":
     """Pull apart IMAP FETCH responses as returned by imaplib.
 
     Returns a dictionary, keyed by message ID. Each value a dictionary
     keyed by FETCH field type (eg."RFC822").
+
+    If *skip_missing_uid* is true, responses without a UID are dropped.
+    Responses caused by a UID command must include the UID, so these
+    are unsolicited and would otherwise be keyed by sequence number.
     """
     if text == [None]:
         return defaultdict()
     response = gen_parsed_response(text)
 
-    parsed_response: "defaultdict[int, _ParseFetchResponseInnerDict]" = defaultdict(
-        dict
-    )
+    parsed_response: defaultdict[int, _ParseFetchResponseInnerDict] = defaultdict(dict)
+    seq_to_uid: Dict[int, int] = {}
     while True:
         try:
             msg_id = seq = _int_or_error(next(response), "invalid message ID")
@@ -141,15 +153,17 @@ def parse_fetch_response(
         # always return the sequence of the message, so it is available
         # even if we return keyed by UID.
         msg_data: _ParseFetchResponseInnerDict = {b"SEQ": seq}
+        uid = None
         for i in range(0, len(msg_response), 2):
             msg_attribute = msg_response[i]
-            if TYPE_CHECKING:
-                assert isinstance(msg_attribute, bytes)
+            if not isinstance(msg_attribute, bytes):
+                raise ProtocolError("bad FETCH attribute: %s" % repr(msg_attribute))
             word = msg_attribute.upper()
             value = msg_response[i + 1]
 
             if word == b"UID":
                 uid = _int_or_error(value, "invalid UID")
+                seq_to_uid[seq] = uid
                 if uid_is_key:
                     msg_id = uid
                 else:
@@ -159,12 +173,24 @@ def parse_fetch_response(
             elif word == b"ENVELOPE":
                 msg_data[word] = _convert_ENVELOPE(value, normalise_times)
             elif word in (b"BODY", b"BODYSTRUCTURE"):
-                if TYPE_CHECKING:
-                    assert isinstance(value, tuple)
-                msg_data[word] = BodyData.create(value)
+                if not isinstance(value, tuple) or not value:
+                    raise ProtocolError(
+                        "Invalid %s: %s" % (word.decode("ascii"), repr(value))
+                    )
+                try:
+                    msg_data[word] = BodyData.create(value)
+                except ValueError:
+                    raise ProtocolError(
+                        "Invalid %s: %s" % (word.decode("ascii"), repr(value))
+                    )
             else:
                 msg_data[word] = value
 
+        if skip_missing_uid and uid is None:
+            if uid_is_key and seq in seq_to_uid:
+                msg_id = seq_to_uid[seq]
+            else:
+                continue
         parsed_response[msg_id].update(msg_data)
 
     return parsed_response
@@ -180,12 +206,13 @@ def _int_or_error(value: _Atom, error_text: str) -> int:
 def _convert_INTERNALDATE(
     date_string: _Atom, normalise_times: bool = True
 ) -> Optional[datetime.datetime]:
-    if date_string is None:
+    if not isinstance(date_string, bytes):
+        # NIL, or a malformed non-string value. Either way there is no
+        # usable date, matching how unparseable date strings are
+        # handled below.
         return None
 
     try:
-        if TYPE_CHECKING:
-            assert isinstance(date_string, bytes)
         return parse_to_datetime(date_string, normalise=normalise_times)
     except ValueError:
         return None
@@ -194,8 +221,8 @@ def _convert_INTERNALDATE(
 def _convert_ENVELOPE(
     envelope_response: _Atom, normalise_times: bool = True
 ) -> Envelope:
-    if TYPE_CHECKING:
-        assert isinstance(envelope_response, tuple)
+    if not isinstance(envelope_response, tuple) or len(envelope_response) < 10:
+        raise ProtocolError("Invalid ENVELOPE: %r" % (envelope_response,))
     dt = None
     if envelope_response[0]:
         try:
@@ -222,12 +249,14 @@ def _convert_ENVELOPE(
     for addr_list in envelope_response[2:8]:
         addrs = []
         if addr_list:
-            if TYPE_CHECKING:
-                assert isinstance(addr_list, tuple)
+            if not isinstance(addr_list, tuple):
+                raise ProtocolError("Invalid ENVELOPE: %r" % (envelope_response,))
             for addr_tuple in addr_list:
-                if TYPE_CHECKING:
-                    assert isinstance(addr_tuple, tuple)
                 if addr_tuple:
+                    if not isinstance(addr_tuple, tuple) or len(addr_tuple) != 4:
+                        raise ProtocolError(
+                            "Invalid ENVELOPE: %r" % (envelope_response,)
+                        )
                     if TYPE_CHECKING:
                         addr_tuple = cast(Tuple[bytes, bytes, bytes, bytes], addr_tuple)
                     addrs.append(Address(*addr_tuple))
@@ -254,8 +283,9 @@ def atom(src: TokenSource, token: bytes) -> _Atom:
         return parse_tuple(src)
     if token == b"NIL":
         return None
-    if token[:1] == b"{":
-        literal_len = int(token[1:-1])
+    if token[:1] == b"{" or token[:2] == b"~{":
+        # "~{n}" is a literal8 (RFC 3516), used eg. for BINARY[] data.
+        literal_len = int(token[token.index(b"{") + 1 : -1])
         literal_text = src.current_literal
         if literal_text is None:
             raise ProtocolError("No literal corresponds to %r" % token)

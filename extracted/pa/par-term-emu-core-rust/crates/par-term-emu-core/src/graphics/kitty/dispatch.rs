@@ -9,6 +9,34 @@ fn one_based_cell(x: u32, y: u32) -> Option<(usize, usize)> {
     Some(((x as usize).checked_sub(1)?, (y as usize).checked_sub(1)?))
 }
 
+/// Whether the cells `g` shows include column `col` and row `row`, `None` for
+/// any. Rows that scrolled off the top are not shown.
+fn covers(g: &TerminalGraphic, col: Option<usize>, row: Option<usize>) -> bool {
+    let (cols, rows) = g.cell_span(1, 2);
+    let (left, top) = g.position;
+    let rows = rows.saturating_sub(g.scroll_offset_rows);
+    col.is_none_or(|col| col >= left && col - left < cols)
+        && row.is_none_or(|row| row >= top && row - top < rows)
+}
+
+/// Delete the Kitty placements of the screen in use that `matches` takes,
+/// noting their image ids in `affected`.
+fn delete_on_screen(
+    store: &mut GraphicsStore,
+    affected: &mut Vec<u32>,
+    matches: impl Fn(&TerminalGraphic) -> bool,
+) {
+    let screen = store.active_buffer();
+    store.placements.retain(|g| {
+        let deleted =
+            g.placement.buffer == screen && g.protocol == GraphicProtocol::Kitty && matches(g);
+        if deleted {
+            affected.extend(g.kitty_image_id);
+        }
+        !deleted
+    });
+}
+
 impl KittyParser {
     /// Handle `a=d` (delete): resolve the delete target against the
     /// graphics store and remove matching placements/images. Follows the
@@ -20,6 +48,8 @@ impl KittyParser {
     /// also deleted"). Deleting is idempotent: a target naming an id that
     /// does not exist is a no-op, not an error. `n`/`N` (newest image by
     /// number) is not implemented because the parser has no `I=` key.
+    /// Virtual placements have no place on the screen, so only the id forms
+    /// delete them, and one that stays holds its image's data.
     pub(super) fn apply_delete_command(
         &self,
         position: (usize, usize),
@@ -37,7 +67,6 @@ impl KittyParser {
                 ));
             }
             store.clear_buffer(store.active_buffer());
-            store.virtual_placements.clear();
             return Ok(KittyGraphicResult::None);
         };
         let free_data = self.delete_frees_data;
@@ -59,20 +88,10 @@ impl KittyParser {
                 affected.extend(store.shared_images.keys().copied());
                 affected.extend(store.animations.keys().copied());
                 store.clear_buffer(screen);
-                store.virtual_placements.clear();
             }
             KittyDeleteTarget::AtCursor => {
-                affected.extend(
-                    store
-                        .placements
-                        .iter()
-                        .filter(|g| g.position == position && g.protocol == GraphicProtocol::Kitty)
-                        .filter_map(|g| g.kitty_image_id),
-                );
-                store.placements.retain(|g| {
-                    g.placement.buffer != screen
-                        || g.position != position
-                        || g.protocol != GraphicProtocol::Kitty
+                delete_on_screen(store, &mut affected, |g| {
+                    covers(g, Some(position.0), Some(position.1))
                 });
             }
             KittyDeleteTarget::Frames => {
@@ -118,92 +137,26 @@ impl KittyParser {
                     .retain(|(iid, _), _| !in_range(*iid));
             }
             KittyDeleteTarget::ByCell(x, y) => {
-                let cell = one_based_cell(x, y);
-                affected.extend(
-                    store
-                        .placements
-                        .iter()
-                        .filter(|g| {
-                            Some(g.position) == cell && g.protocol == GraphicProtocol::Kitty
-                        })
-                        .filter_map(|g| g.kitty_image_id),
-                );
-                store.placements.retain(|g| {
-                    g.placement.buffer != screen
-                        || Some(g.position) != cell
-                        || g.protocol != GraphicProtocol::Kitty
-                });
+                if let Some((col, row)) = one_based_cell(x, y) {
+                    delete_on_screen(store, &mut affected, |g| covers(g, Some(col), Some(row)));
+                }
             }
             KittyDeleteTarget::ByCellZ(x, y, z) => {
-                let cell = one_based_cell(x, y);
-                affected.extend(
-                    store
-                        .placements
-                        .iter()
-                        .filter(|g| {
-                            Some(g.position) == cell
-                                && g.protocol == GraphicProtocol::Kitty
-                                && g.placement.z_index == z
-                        })
-                        .filter_map(|g| g.kitty_image_id),
-                );
-                store.placements.retain(|g| {
-                    g.placement.buffer != screen
-                        || Some(g.position) != cell
-                        || g.protocol != GraphicProtocol::Kitty
-                        || g.placement.z_index != z
-                });
+                if let Some((col, row)) = one_based_cell(x, y) {
+                    delete_on_screen(store, &mut affected, |g| {
+                        g.placement.z_index == z && covers(g, Some(col), Some(row))
+                    });
+                }
             }
             KittyDeleteTarget::ByColumn(col) => {
-                // `usize::MAX` is past every placement.
-                let target_col = (col as usize).checked_sub(1).unwrap_or(usize::MAX);
-                affected.extend(
-                    store
-                        .placements
-                        .iter()
-                        .filter(|g| g.protocol == GraphicProtocol::Kitty)
-                        .filter(|g| {
-                            let start_col = g.position.0;
-                            let cell_width =
-                                g.cell_dimensions.map(|(w, _)| w as usize).unwrap_or(1);
-                            let end_col = start_col + g.width.div_ceil(cell_width);
-                            !(target_col < start_col || target_col >= end_col)
-                        })
-                        .filter_map(|g| g.kitty_image_id),
-                );
-                store.placements.retain(|g| {
-                    g.placement.buffer != screen || g.protocol != GraphicProtocol::Kitty || {
-                        let start_col = g.position.0;
-                        let cell_width = g.cell_dimensions.map(|(w, _)| w as usize).unwrap_or(1);
-                        let end_col = start_col + g.width.div_ceil(cell_width);
-                        target_col < start_col || target_col >= end_col
-                    }
-                });
+                if let Some(col) = (col as usize).checked_sub(1) {
+                    delete_on_screen(store, &mut affected, |g| covers(g, Some(col), None));
+                }
             }
             KittyDeleteTarget::ByRow(row) => {
-                let target_row = (row as usize).checked_sub(1).unwrap_or(usize::MAX);
-                affected.extend(
-                    store
-                        .placements
-                        .iter()
-                        .filter(|g| g.protocol == GraphicProtocol::Kitty)
-                        .filter(|g| {
-                            let start_row = g.position.1;
-                            let cell_height =
-                                g.cell_dimensions.map(|(_, h)| h as usize).unwrap_or(2);
-                            let end_row = start_row + g.height.div_ceil(cell_height);
-                            !(target_row < start_row || target_row >= end_row)
-                        })
-                        .filter_map(|g| g.kitty_image_id),
-                );
-                store.placements.retain(|g| {
-                    g.placement.buffer != screen || g.protocol != GraphicProtocol::Kitty || {
-                        let start_row = g.position.1;
-                        let cell_height = g.cell_dimensions.map(|(_, h)| h as usize).unwrap_or(2);
-                        let end_row = start_row + g.height.div_ceil(cell_height);
-                        target_row < start_row || target_row >= end_row
-                    }
-                });
+                if let Some(row) = (row as usize).checked_sub(1) {
+                    delete_on_screen(store, &mut affected, |g| covers(g, None, Some(row)));
+                }
             }
             KittyDeleteTarget::ByZIndex(z) => {
                 affected.extend(
@@ -233,11 +186,46 @@ impl KittyParser {
                         .placements
                         .iter()
                         .any(|g| g.kitty_image_id == Some(*id))
+                        && !store.virtual_placements.keys().any(|(iid, _)| iid == id)
                 })
                 .collect();
             store.free_kitty_data(orphans);
         }
         Ok(KittyGraphicResult::None)
+    }
+
+    /// `a=q`: try to load and decode the image as a transmission would, and
+    /// store nothing. A file medium is refused before any file is touched
+    /// unless `allow_file_media` is "all": a client that is told yes (kitten
+    /// icat probes with `t=t`) goes on to send `t=f`, which is refused by
+    /// default. Nothing is deleted, and every failed read reports the same.
+    pub(crate) fn check_query(&self, store: &GraphicsStore) -> Result<(), GraphicsError> {
+        let from_file = matches!(self.medium, KittyMedium::File | KittyMedium::TempFile);
+        if from_file && self.allow_file_media != FileMediaMode::All {
+            return Err(GraphicsError::KittyError(
+                "Querying a file medium requires allow_file_media=\"all\"".to_string(),
+            ));
+        }
+        if self.medium == KittyMedium::SharedMem {
+            return Err(GraphicsError::KittyError(
+                "Shared memory transmission not supported".to_string(),
+            ));
+        }
+        let mut data = self.get_data()?;
+        if data.is_empty() {
+            return Err(GraphicsError::KittyError("No image data".to_string()));
+        }
+        let budget = store.shared_budget();
+        if from_file {
+            data = self
+                .load_file_data(&data)
+                .map_err(|_| GraphicsError::KittyError("Cannot read file".to_string()))?
+                .0;
+            if let Some(budget) = &budget {
+                budget.earn_pixels(data.len());
+            }
+        }
+        self.decode_pixels(&data, budget.as_deref()).map(drop)
     }
 
     /// Handle `a=p` (put): display a previously transmitted image, or
@@ -271,7 +259,7 @@ impl KittyParser {
             graphic.is_virtual = true;
             store.add_virtual_placement(graphic);
 
-            // Return virtual placement info for placeholder insertion
+            // Nothing is written to the grid: the program prints the cells
             return Ok(KittyGraphicResult::VirtualPlacement {
                 image_id,
                 placement_id,
@@ -282,7 +270,7 @@ impl KittyParser {
         }
 
         // Regular placement
-        if let Some((width, height, pixels)) = store.get_kitty_image(image_id) {
+        if let Some((width, height, pixels)) = store.shown_kitty_image(image_id) {
             let mut graphic = TerminalGraphic::with_shared_pixels(
                 next_graphic_id(),
                 GraphicProtocol::Kitty,
@@ -337,8 +325,11 @@ impl KittyParser {
 
         let compressed = self.is_compressed();
 
-        let (width, height, pixels) =
-            self.decode_payload(raw_data, "Shared memory transmission not supported")?;
+        let (width, height, pixels) = self.decode_payload(
+            raw_data,
+            "Shared memory transmission not supported",
+            store.shared_budget().as_deref(),
+        )?;
         let pixels = std::sync::Arc::new(pixels);
 
         // Store for reuse if image_id is specified
@@ -370,7 +361,7 @@ impl KittyParser {
                 graphic.was_compressed = compressed;
                 store.add_virtual_placement(graphic);
 
-                // Return virtual placement info for placeholder insertion
+                // Nothing is written to the grid: the program prints the cells
                 Ok(KittyGraphicResult::VirtualPlacement {
                     image_id,
                     placement_id,
@@ -426,8 +417,11 @@ impl KittyParser {
             .image_id
             .ok_or_else(|| GraphicsError::KittyError("Frame requires image ID".to_string()))?;
 
-        let (width, height, pixels) =
-            self.decode_payload(raw_data, "Shared memory not supported for frames")?;
+        let (width, height, pixels) = self.decode_payload(
+            raw_data,
+            "Shared memory not supported for frames",
+            store.shared_budget().as_deref(),
+        )?;
 
         store.edit_kitty_frame(
             image_id,
@@ -496,7 +490,7 @@ impl KittyParser {
         // gapless (a 0 ms gap), positive sets the gap in ms.
         if let (Some(number), Some(gap)) = (self.frame_number, self.frame_gap_ms) {
             if gap != 0 {
-                store.set_kitty_frame_gap(image_id, number, gap.max(0) as u32);
+                store.set_kitty_frame_gap(image_id, number, gap);
             }
         }
         if let Some(number) = self.current_frame.filter(|number| *number > 0) {

@@ -89,13 +89,18 @@ from bitfab.replay import (
     execute_replay_item_async,
     serialize_replay_item,
 )
+from bitfab.replay_failures import MissingRecordingError
 from bitfab.stable_ids import stable_ids, stable_uuid
 from bitfab.stream_finalization import StreamFinalizationError
 from bitfab.timestamp import RecordedClock, recorded_clock
 from bitfab.unrecorded_tools import (
+    NEXT_RECORDED,
     RECORDED_OR_LIVE,
     MockToolsOnReplay,
+    ToolFallback,
+    checked_mock_tools,
     fails_when_unrecorded,
+    fallback_for_tool,
     mocks_tool,
     no_recorded_result,
     placeholder_when_unrecorded,
@@ -835,8 +840,11 @@ class _SessionRecorder:
                 name, _encode_tool_output(value)
             ),
             instrumentation=INSTRUMENTATION,
-            placeholder_when_unrecorded=self._integration._placeholder_when_unrecorded(),
+            placeholder_when_unrecorded=self._integration._placeholder_when_unrecorded(
+                name
+            ),
             runs_when_unrecorded=self._integration._runs_when_unrecorded(),
+            tool_fallback=self._integration._tool_fallback(name),
             match_arguments=True,
         )
         async def execute(_arguments: dict[str, Any]) -> Any:
@@ -850,6 +858,9 @@ class _SessionRecorder:
 
         try:
             value = await execute(arguments)
+        except MissingRecordingError as error:
+            self.replay_errors.append(error)
+            raise
         except RedactedError as stand_in:
             tool_error = stand_in.original
         else:
@@ -1359,7 +1370,7 @@ class BitfabLiveKitIntegration:
         self._client = client
         self._redact = redact
         self._trace_function_key = trace_function_key
-        self._mock_tools_on_replay = mock_tools_on_replay
+        self._mock_tools_on_replay = checked_mock_tools(mock_tools_on_replay)
         self._call_trace_function_key = call_trace_function_key
         self._trace_each_turn = trace_each_turn
 
@@ -1441,7 +1452,7 @@ class BitfabLiveKitIntegration:
         call with no recording fails the replay item, unless
         ``mock_tools_on_replay`` is ``"recorded-or-placeholder"``, which answers
         it with a placeholder result, or ``"recorded-or-live"``, which runs the
-        live tool. The agent's ``on_enter`` does not run
+        live tool, or a mapping that picks an answer for that tool. The agent's ``on_enter`` does not run
         during a replay. A turn recorded inside a LiveKit job replays inside a
         stand-in job with the recorded job ID and dispatch metadata, so
         builders that read ``get_job_context().job.metadata`` get the same call
@@ -1670,7 +1681,8 @@ class BitfabLiveKitIntegration:
         Tool calls run live unless ``mock_tools_on_replay`` mocks them, which
         answers those of a recorded call from the recording. A mocked tool call
         with no recording fails the item unless ``mock_tools_on_replay`` is
-        ``"recorded-or-placeholder"`` or ``"recorded-or-live"``. Seeded
+        ``"recorded-or-placeholder"``, ``"recorded-or-live"``, or a mapping that
+        picks an answer for that tool. Seeded
         scenarios have no recording, so their tools run live. Needs the LiveKit CLI (``lk``) signed in to the
         agent's project. On Python below 3.12 the call trace does not hold the
         turns' tool calls, so there is nothing to answer them from. This API
@@ -2504,8 +2516,11 @@ class BitfabLiveKitIntegration:
     def _should_mock(self, tool_name: str) -> bool:
         return mocks_tool(self._mock_tools_on_replay, tool_name)
 
-    def _placeholder_when_unrecorded(self) -> Callable[[], str] | None:
-        return placeholder_when_unrecorded(self._mock_tools_on_replay)
+    def _tool_fallback(self, tool_name: str) -> ToolFallback | None:
+        return fallback_for_tool(self._mock_tools_on_replay, tool_name)
+
+    def _placeholder_when_unrecorded(self, tool_name: str) -> Callable[[], Any] | None:
+        return placeholder_when_unrecorded(self._mock_tools_on_replay, tool_name)
 
     def _runs_when_unrecorded(self) -> bool:
         return self._mock_tools_on_replay == RECORDED_OR_LIVE
@@ -2533,7 +2548,12 @@ class BitfabLiveKitIntegration:
         )
         if answers_from_recording(replay_context, should_mock):
             await MATCHER.load_recorded_arguments_async(replay_context, recordings)
-        call_index, mock_entry = MATCHER.peek(replay_context, recordings, arguments)
+        call_index, mock_entry = MATCHER.peek(
+            replay_context,
+            recordings,
+            arguments,
+            next_when_unmatched=self._tool_fallback(tool_name) == NEXT_RECORDED,
+        )
         node = SpanNodeMeta(
             trace_function_key=trace_function_key,
             span_name=tool_name,
@@ -2552,7 +2572,9 @@ class BitfabLiveKitIntegration:
             and expects_recorded_output
             and not mock_entry
             and fails_when_unrecorded(
-                self._mock_tools_on_replay, replay_context.get("mock_strategy")
+                self._mock_tools_on_replay,
+                tool_name,
+                replay_context.get("mock_strategy"),
             )
         ):
             raise RuntimeError(

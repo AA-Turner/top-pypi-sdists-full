@@ -37,17 +37,7 @@ _LATENT_MQA_BIT_WIDTH = 8
 
 _LATENT_MQA_CPP_HEADER = r"""
 #include <torch/extension.h>
-torch::Tensor tq_decode_unified_splitk_latent_mqa(
-    torch::Tensor q, torch::Tensor kv_cache,
-    torch::Tensor page_indices, torch::Tensor page_indptr,
-    torch::Tensor last_page_len, int num_kv_heads, int page_size,
-    int nope_off, int scale_off, int rope_off, int nope_dim, int group,
-    double scale,
-    int num_splits, c10::optional<torch::Tensor> out_opt,
-    int sliding_window,
-    c10::optional<torch::Tensor> lse_out_opt,
-    c10::optional<torch::Tensor> attn_sink_opt,
-    int reduce_groups);
+#include "_turbo_attn_decode_inproc_shim.h"
 """.strip()
 
 

@@ -8,8 +8,8 @@ __all__ = [
 
 import logging
 import sys
-import time
 from abc import abstractmethod
+from threading import Lock
 from typing import Any, Callable, Optional, Sequence, Set, Tuple, Union
 
 import jwt
@@ -28,6 +28,7 @@ from arango.request import Request
 from arango.resolver import HostResolver
 from arango.response import Response
 from arango.typings import Fields, Json
+from arango.utils import encode_path_param
 
 Connection = Union["BasicConnection", "JwtConnection", "JwtSuperuserConnection"]
 
@@ -48,7 +49,8 @@ class BaseConnection:
         response_compression: Optional[str] = None,
     ) -> None:
         self._hosts = hosts
-        self._url_prefixes = [f"{host}/_db/{db_name}" for host in hosts]
+        encoded_db_name = encode_path_param(db_name)
+        self._url_prefixes = [f"{host}/_db/{encoded_db_name}" for host in hosts]
         self._host_resolver = host_resolver
         self._sessions = sessions
         self._db_name = db_name
@@ -374,7 +376,7 @@ class JwtConnection(BaseConnection):
         self._username = username
         self._password = password
 
-        self.exp_leeway: int = 0
+        self._token_lock = Lock()
         self._auth_header: Optional[str] = None
         self._token: Optional[str] = None
         self._token_exp: int = sys.maxsize
@@ -397,8 +399,10 @@ class JwtConnection(BaseConnection):
         """
         host_index = self._host_resolver.get_host_index()
 
-        if self._auth_header is not None:
-            request.headers["Authorization"] = self._auth_header
+        with self._token_lock:
+            auth_header = self._auth_header
+        if auth_header is not None:
+            request.headers["Authorization"] = auth_header
 
         resp = self.process_request(host_index, request)
 
@@ -406,15 +410,16 @@ class JwtConnection(BaseConnection):
         if resp.error_code != 11 or resp.status_code != 401:
             return resp
 
-        now = int(time.time())
-        has_credentials = self._username is not None and self._password is not None
-        if not has_credentials and self._token_exp < now - self.exp_leeway:
+        # Application-supplied tokens cannot be renewed using credentials.
+        if self._username is None or self._password is None:
             return resp
 
         self.refresh_token()
 
-        if self._auth_header is not None:
-            request.headers["Authorization"] = self._auth_header
+        with self._token_lock:
+            auth_header = self._auth_header
+        if auth_header is not None:
+            request.headers["Authorization"] = auth_header
 
         return self.process_request(host_index, request)
 
@@ -469,9 +474,12 @@ class JwtConnection(BaseConnection):
         except ExpiredSignatureError:
             raise JWTExpiredError("JWT token is expired")
 
-        self._token = token
-        self._token_exp = jwt_payload["exp"]
-        self._auth_header = f"bearer {self._token}"
+        token_exp = jwt_payload["exp"]
+        auth_header = f"bearer {token}"
+        with self._token_lock:
+            self._token = token
+            self._token_exp = token_exp
+            self._auth_header = auth_header
 
 
 class JwtSuperuserConnection(BaseConnection):

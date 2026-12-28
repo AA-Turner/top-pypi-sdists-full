@@ -1098,20 +1098,25 @@ void optimize_column_generation(
                     = parameters.column_generation_intensified_subproblem_tree_search_maximal_spaces_queue_size;
             }
             // On the instances that the tree search maximal spaces doesn't
-            // support (e.g. with a limited number of stages), the column
-            // generation strips runs instead in the
-            // 'PricingType::Intensified' calls, with the tree search, which
-            // otherwise would only repeat the last 'PricingType::Primal'
-            // call.
+            // support (e.g. with a limited number of stages), the tree search
+            // runs instead in the 'PricingType::Intensified' calls, with a
+            // larger queue than in the 'PricingType::Primal' calls (see
+            // 'column_generation_intensified_subproblem_tree_search_queue_size'):
+            // with it, it finds many of the columns that they miss. The
+            // column generation strips also runs, when it supports the
+            // instance.
             if (pricing_type == PricingType::Intensified
                     && !intensified_infinite_copies
-                    && parameters.column_generation_intensified_subproblem_use_column_generation_strips
-                    && !tree_search_maximal_spaces_supported(kp_instance)
-                    && column_generation_strips_supported(kp_instance)) {
-                kp_parameters.use_column_generation_strips = true;
+                    && !tree_search_maximal_spaces_supported(kp_instance)) {
                 kp_parameters.use_tree_search = true;
-                kp_parameters.not_anytime_column_generation_strips_automatic_stop_factor
-                    = parameters.not_anytime_column_generation_strips_automatic_stop_factor;
+                kp_parameters.not_anytime_tree_search_queue_size
+                    = parameters.column_generation_intensified_subproblem_tree_search_queue_size;
+                if (parameters.column_generation_intensified_subproblem_use_column_generation_strips
+                        && column_generation_strips_supported(kp_instance)) {
+                    kp_parameters.use_column_generation_strips = true;
+                    kp_parameters.not_anytime_column_generation_strips_automatic_stop_factor
+                        = parameters.not_anytime_column_generation_strips_automatic_stop_factor;
+                }
             }
             // The tree search hypergraph also runs in the
             // 'PricingType::Intensified' calls, with more operations than in
@@ -1590,8 +1595,16 @@ packingsolver::rectangleguillotine::Output packingsolver::rectangleguillotine::o
             // The tree search finds good solutions quickly, but it slows
             // down the column generation, which finds better ones with
             // time. Only run it when the column generation doesn't run.
-            if (use_column_generation)
+            // Except with 2 or 3 stages: the pricing of the column
+            // generation doesn't run the tree search maximal spaces, which
+            // doesn't support them, and its rounding heuristics often don't
+            // find the solutions that the tree search finds quickly (e.g. on
+            // the instance berkey1987/Class_02.2bp_60_2 in 3NHO).
+            if (use_column_generation
+                    && instance.parameters().number_of_stages != 2
+                    && instance.parameters().number_of_stages != 3) {
                 use_tree_search = false;
+            }
             // With the bound 1, the other algorithms are not suited to find
             // a solution with a single bin: the sequential value correction
             // stops as soon as it finds a solution with 2 bins, and the

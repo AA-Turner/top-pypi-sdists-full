@@ -20,7 +20,7 @@ from contextvars import ContextVar, Token
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from http.cookies import CookieError, SimpleCookie
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import parse_qsl, urlparse
 from weakref import WeakKeyDictionary
 
@@ -29,7 +29,11 @@ import httpx
 
 from cayu._exception_state import exception_state_contains
 from cayu._validation import require_clean_nonblank, require_nonblank
-from cayu.providers._api_error_diagnostics import api_error_diagnostic_fields, transport_fields
+from cayu.providers._api_error_diagnostics import (
+    PRE_OUTPUT_REFUSAL_STATUS_CODES,
+    api_error_diagnostic_fields,
+    transport_fields,
+)
 from cayu.providers._config import positive_finite_seconds
 from cayu.providers._credential_boundary import (
     ProviderStreamCleanupError,
@@ -408,6 +412,11 @@ _TRUSTED_HTTPX_REQUEST_ERROR_TYPES: dict[type[httpx.RequestError], str] = {
     httpx.WriteError: "WriteError",
     httpx.WriteTimeout: "WriteTimeout",
 }
+# What ``RetryPolicy`` reads the kind from, since the failure's own text is not kept.
+_TRANSPORT_FAILURE_MESSAGES = {
+    "connection": "connection error",
+    "timeout": "request timed out",
+}
 _SAFE_INTERNAL_PROVIDER_ERROR_TYPES = frozenset(
     {
         *_TRUSTED_HTTPX_REQUEST_ERROR_TYPES.values(),
@@ -651,6 +660,7 @@ async def request_json(
             exc.response,
             message,
             streaming=False,
+            method=method,
             api_error=api_error,
             api_error_from_response=api_error_from_response,
         ) from exc
@@ -866,6 +876,7 @@ async def stream_sse_json_events(
                         httpx.Response(response.status_code, headers=response.headers),
                         message,
                         streaming=True,
+                        method=method,
                         api_error=api_error,
                         api_error_from_response=None,
                         request_redactor=request_credential_redactor(response),
@@ -874,6 +885,7 @@ async def stream_sse_json_events(
                     error_response,
                     message,
                     streaming=True,
+                    method=method,
                     api_error=api_error,
                     api_error_from_response=api_error_from_response,
                     request_redactor=request_credential_redactor(response),
@@ -936,6 +948,7 @@ async def stream_sse_json_events(
         )
         if isinstance(error, ModelProviderError):
             error._api_request_mode = "streaming"
+            error._transport_failure_kind = "timeout" if timeout else None
         raise error from exc
     except httpx.RequestError as exc:
         _record_transport_error(
@@ -977,7 +990,27 @@ def _request_api_error(
     )
     if isinstance(error, ModelProviderError):
         error._api_request_mode = "streaming" if streaming else "non_streaming"
+        error._transport_failure_kind = _transport_failure_kind(cause)
     return error
+
+
+def _transport_failure_kind(
+    error: httpx.RequestError,
+) -> Literal["connection", "timeout"] | None:
+    """Which switch of ``RetryPolicy`` decides about a request that got no answer.
+
+    A request that never left, because no connection was made or free in time, processed
+    nothing: that is a connection failure, as with Bedrock. Any other timeout may have been
+    processed, and billed.
+    """
+
+    if not _is_retryable_transport_error(error):
+        return None
+    if isinstance(error, httpx.TimeoutException) and not isinstance(
+        error, (httpx.ConnectTimeout, httpx.PoolTimeout)
+    ):
+        return "timeout"
+    return "connection"
 
 
 def _trusted_httpx_request_error_type(error: httpx.RequestError) -> str:
@@ -991,6 +1024,7 @@ def _response_api_error(
     message: str,
     *,
     streaming: bool,
+    method: str,
     api_error: Callable[..., Exception],
     api_error_from_response: _ApiErrorFromResponse | None,
     request_redactor: SecretRedactor | None = None,
@@ -1009,6 +1043,14 @@ def _response_api_error(
     if isinstance(error, ModelProviderError):
         error._api_request_mode = "streaming" if streaming else "non_streaming"
         error._api_transport_origin = "http"
+        if error._request_refused is None:
+            # Only the POST that asks for a response, since a refused read says nothing
+            # about it, and only what the shared rule for a streamed request proves.
+            error._request_refused = (
+                streaming
+                and method == "POST"
+                and response.status_code in PRE_OUTPUT_REFUSAL_STATUS_CODES
+            )
         _PROVIDER_ERROR_REQUEST_REDACTORS[error] = (
             request_credential_redactor(response) if request_redactor is None else request_redactor
         )
@@ -1420,7 +1462,7 @@ def credential_safe_error_event(
     safe_message = (
         require_nonblank(unresolved_message, "unresolved_message")
         if unresolved_message is not None
-        else f"{safe_provider_exception_type_name(exc)}: {provider_label} provider failed"
+        else _safe_failure_message(exc, provider_label)
     )
     if not credential_values:
         # Authentication may fail before a deferred credential resolver returns
@@ -1480,6 +1522,10 @@ def credential_safe_error_event(
     )
     if type(redacted) is not dict:  # pragma: no cover - SecretRedactor contract guard
         raise AssertionError("provider error payload redaction returned a non-object")
+    if isinstance(exc, ModelProviderError) and exc._transport_failure_kind is not None:
+        # Fixed words with nothing from the request in them. A short header value that
+        # happens to be part of one must not hide the kind from ``RetryPolicy``.
+        redacted["error"] = safe_message
     return ModelStreamEvent(type=event.type, payload=redacted)
 
 
@@ -1562,7 +1608,7 @@ def credential_safe_provider_exception(
             _public_provider_message(source, redactor)
             if source is not None and credentials_known
             else None
-        ) or f"{safe_provider_exception_type_name(exc)}: {provider_label} provider failed"
+        ) or _safe_failure_message(exc, provider_label)
 
     string_fields: dict[str, str | None] = {
         "error_type": None,
@@ -1607,7 +1653,7 @@ def credential_safe_provider_exception(
             retryable=False,
             retry_after_s=source.retry_after_s if source is not None else None,
         )
-    return ModelProviderError(
+    safe = ModelProviderError(
         message,
         **common,
         rejection_diagnostic=rejection_fields(
@@ -1630,6 +1676,16 @@ def credential_safe_provider_exception(
         retryable=source.retryable if source is not None else None,
         retry_after_s=source.retry_after_s if source is not None else None,
     )
+    if source is not None:
+        safe._request_refused = source._request_refused
+        safe._transport_failure_kind = source._transport_failure_kind
+    return safe
+
+
+def _safe_failure_message(exc: Exception, provider_label: str) -> str:
+    kind = exc._transport_failure_kind if isinstance(exc, ModelProviderError) else None
+    what = "provider failed" if kind is None else _TRANSPORT_FAILURE_MESSAGES[kind]
+    return f"{safe_provider_exception_type_name(exc)}: {provider_label} {what}"
 
 
 def _public_error_redactor(

@@ -15519,7 +15519,7 @@ class PnpmWorkspaceYaml(
         package_manager_strict: typing.Optional[builtins.bool] = None,
         package_manager_strict_version: typing.Optional[builtins.bool] = None,
         packages: typing.Optional[typing.Sequence[builtins.str]] = None,
-        patched_dependencies: typing.Optional[typing.Mapping[builtins.str, builtins.str]] = None,
+        patched_dependencies: typing.Any = None,
         patches_dir: typing.Optional[builtins.str] = None,
         peer_dependency_rules: typing.Optional[typing.Union["PnpmWorkspaceYamlSchemaPeerDependencyRules", typing.Dict[builtins.str, typing.Any]]] = None,
         peers_suffix_max_length: typing.Optional[jsii.Number] = None,
@@ -15727,7 +15727,7 @@ class PnpmWorkspaceYaml(
         :param package_manager_strict: (experimental) If this setting is disabled, pnpm will not fail if a different package manager is specified in the packageManager field of package.json. When enabled, only the package name is checked (since pnpm v9.2.0), so you can still run any version of pnpm regardless of the version specified in the packageManager field.
         :param package_manager_strict_version: (experimental) When enabled, pnpm will fail if its version doesn't exactly match the version specified in the packageManager field of package.json.
         :param packages: (experimental) Workspace package paths. Glob patterns are supported
-        :param patched_dependencies: (experimental) A list of dependencies that are patched.
+        :param patched_dependencies: (experimental) A map of dependencies to patch files, or an object that configures patch rules and unused-patch handling.
         :param patches_dir: (experimental) The generated patch file will be saved to this directory.
         :param peer_dependency_rules: (experimental) Rules for handling peer dependencies. Deprecated: pnpm 13 will not read this setting; pnpm v12.28.0 warns when it is set and names what to use instead.
         :param peers_suffix_max_length: (experimental) Max length of the peer IDs suffix added to dependency keys in the lockfile. If the suffix is longer, it is replaced with a hash.
@@ -16390,7 +16390,7 @@ class PnpmWorkspaceYamlSchema:
         package_manager_strict: typing.Optional[builtins.bool] = None,
         package_manager_strict_version: typing.Optional[builtins.bool] = None,
         packages: typing.Optional[typing.Sequence[builtins.str]] = None,
-        patched_dependencies: typing.Optional[typing.Mapping[builtins.str, builtins.str]] = None,
+        patched_dependencies: typing.Any = None,
         patches_dir: typing.Optional[builtins.str] = None,
         peer_dependency_rules: typing.Optional[typing.Union["PnpmWorkspaceYamlSchemaPeerDependencyRules", typing.Dict[builtins.str, typing.Any]]] = None,
         peers_suffix_max_length: typing.Optional[jsii.Number] = None,
@@ -16598,7 +16598,7 @@ class PnpmWorkspaceYamlSchema:
         :param package_manager_strict: (experimental) If this setting is disabled, pnpm will not fail if a different package manager is specified in the packageManager field of package.json. When enabled, only the package name is checked (since pnpm v9.2.0), so you can still run any version of pnpm regardless of the version specified in the packageManager field.
         :param package_manager_strict_version: (experimental) When enabled, pnpm will fail if its version doesn't exactly match the version specified in the packageManager field of package.json.
         :param packages: (experimental) Workspace package paths. Glob patterns are supported
-        :param patched_dependencies: (experimental) A list of dependencies that are patched.
+        :param patched_dependencies: (experimental) A map of dependencies to patch files, or an object that configures patch rules and unused-patch handling.
         :param patches_dir: (experimental) The generated patch file will be saved to this directory.
         :param peer_dependency_rules: (experimental) Rules for handling peer dependencies. Deprecated: pnpm 13 will not read this setting; pnpm v12.28.0 warns when it is set and names what to use instead.
         :param peers_suffix_max_length: (experimental) Max length of the peer IDs suffix added to dependency keys in the lockfile. If the suffix is longer, it is replaced with a hash.
@@ -18717,16 +18717,14 @@ class PnpmWorkspaceYamlSchema:
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
     @builtins.property
-    def patched_dependencies(
-        self,
-    ) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''(experimental) A list of dependencies that are patched.
+    def patched_dependencies(self) -> typing.Any:
+        '''(experimental) A map of dependencies to patch files, or an object that configures patch rules and unused-patch handling.
 
         :stability: experimental
         :schema: PnpmWorkspaceYamlSchema#patchedDependencies
         '''
         result = self._values.get("patched_dependencies")
-        return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
+        return typing.cast(typing.Any, result)
 
     @builtins.property
     def patches_dir(self) -> typing.Optional[builtins.str]:
@@ -30193,7 +30191,7 @@ class PnpmWorkspaceYamlOptions(PnpmWorkspaceYamlSchema):
         package_manager_strict: typing.Optional[builtins.bool] = None,
         package_manager_strict_version: typing.Optional[builtins.bool] = None,
         packages: typing.Optional[typing.Sequence[builtins.str]] = None,
-        patched_dependencies: typing.Optional[typing.Mapping[builtins.str, builtins.str]] = None,
+        patched_dependencies: typing.Any = None,
         patches_dir: typing.Optional[builtins.str] = None,
         peer_dependency_rules: typing.Optional[typing.Union["PnpmWorkspaceYamlSchemaPeerDependencyRules", typing.Dict[builtins.str, typing.Any]]] = None,
         peers_suffix_max_length: typing.Optional[jsii.Number] = None,
@@ -30401,7 +30399,7 @@ class PnpmWorkspaceYamlOptions(PnpmWorkspaceYamlSchema):
         :param package_manager_strict: (experimental) If this setting is disabled, pnpm will not fail if a different package manager is specified in the packageManager field of package.json. When enabled, only the package name is checked (since pnpm v9.2.0), so you can still run any version of pnpm regardless of the version specified in the packageManager field.
         :param package_manager_strict_version: (experimental) When enabled, pnpm will fail if its version doesn't exactly match the version specified in the packageManager field of package.json.
         :param packages: (experimental) Workspace package paths. Glob patterns are supported
-        :param patched_dependencies: (experimental) A list of dependencies that are patched.
+        :param patched_dependencies: (experimental) A map of dependencies to patch files, or an object that configures patch rules and unused-patch handling.
         :param patches_dir: (experimental) The generated patch file will be saved to this directory.
         :param peer_dependency_rules: (experimental) Rules for handling peer dependencies. Deprecated: pnpm 13 will not read this setting; pnpm v12.28.0 warns when it is set and names what to use instead.
         :param peers_suffix_max_length: (experimental) Max length of the peer IDs suffix added to dependency keys in the lockfile. If the suffix is longer, it is replaced with a hash.
@@ -32520,16 +32518,14 @@ class PnpmWorkspaceYamlOptions(PnpmWorkspaceYamlSchema):
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
     @builtins.property
-    def patched_dependencies(
-        self,
-    ) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''(experimental) A list of dependencies that are patched.
+    def patched_dependencies(self) -> typing.Any:
+        '''(experimental) A map of dependencies to patch files, or an object that configures patch rules and unused-patch handling.
 
         :stability: experimental
         :schema: PnpmWorkspaceYamlSchema#patchedDependencies
         '''
         result = self._values.get("patched_dependencies")
-        return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
+        return typing.cast(typing.Any, result)
 
     @builtins.property
     def patches_dir(self) -> typing.Optional[builtins.str]:
@@ -35134,7 +35130,7 @@ def _typecheckingstub__2098b1b8773738a237232b163e5af035f5b36bc50fe697693830c7eef
     package_manager_strict: typing.Optional[builtins.bool] = None,
     package_manager_strict_version: typing.Optional[builtins.bool] = None,
     packages: typing.Optional[typing.Sequence[builtins.str]] = None,
-    patched_dependencies: typing.Optional[typing.Mapping[builtins.str, builtins.str]] = None,
+    patched_dependencies: typing.Any = None,
     patches_dir: typing.Optional[builtins.str] = None,
     peer_dependency_rules: typing.Optional[typing.Union[PnpmWorkspaceYamlSchemaPeerDependencyRules, typing.Dict[builtins.str, typing.Any]]] = None,
     peers_suffix_max_length: typing.Optional[jsii.Number] = None,
@@ -35351,7 +35347,7 @@ def _typecheckingstub__8c0d18b78abd4d7d7b8c60a5b9e4c40e284c9830427750e4fc61011e0
     package_manager_strict: typing.Optional[builtins.bool] = None,
     package_manager_strict_version: typing.Optional[builtins.bool] = None,
     packages: typing.Optional[typing.Sequence[builtins.str]] = None,
-    patched_dependencies: typing.Optional[typing.Mapping[builtins.str, builtins.str]] = None,
+    patched_dependencies: typing.Any = None,
     patches_dir: typing.Optional[builtins.str] = None,
     peer_dependency_rules: typing.Optional[typing.Union[PnpmWorkspaceYamlSchemaPeerDependencyRules, typing.Dict[builtins.str, typing.Any]]] = None,
     peers_suffix_max_length: typing.Optional[jsii.Number] = None,
@@ -36494,7 +36490,7 @@ def _typecheckingstub__8b43c6e9a1feb513673408cec48906696415a56b44bbb2d9306ac7cbb
     package_manager_strict: typing.Optional[builtins.bool] = None,
     package_manager_strict_version: typing.Optional[builtins.bool] = None,
     packages: typing.Optional[typing.Sequence[builtins.str]] = None,
-    patched_dependencies: typing.Optional[typing.Mapping[builtins.str, builtins.str]] = None,
+    patched_dependencies: typing.Any = None,
     patches_dir: typing.Optional[builtins.str] = None,
     peer_dependency_rules: typing.Optional[typing.Union[PnpmWorkspaceYamlSchemaPeerDependencyRules, typing.Dict[builtins.str, typing.Any]]] = None,
     peers_suffix_max_length: typing.Optional[jsii.Number] = None,

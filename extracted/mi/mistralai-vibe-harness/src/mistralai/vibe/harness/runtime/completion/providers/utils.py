@@ -16,7 +16,7 @@ from http import HTTPStatus
 from typing import Any, Literal, NoReturn
 
 import httpx
-from pydantic import JsonValue
+from pydantic import JsonValue, ValidationError
 from tenacity import (
     AsyncRetrying,
     RetryCallState,
@@ -26,6 +26,7 @@ from tenacity import (
 )
 
 from ....core.protocol import ReasoningRedactedContent
+from ....session_values import POSITIVE_FINITE_SECONDS_ADAPTER, bounded_wait_seconds
 from ...content import embedded_file_label
 from ...errors import exception_chain
 from ...http import parse_retry_after
@@ -691,14 +692,25 @@ def completion_error_from_provider_error(
 
 
 def stream_read_timeout_seconds() -> float:
-    """Return the HTTP read timeout, above the limits of the active stream guard."""
+    """Return the HTTP read timeout, above the limits of the active stream guard, and at most
+    10^9 seconds (`bounded_wait_seconds`)."""
     guard = active_stream_guard.get()
-    return read_timeout_seconds() if guard is None else guard.read_timeout_seconds
+    return bounded_wait_seconds(
+        read_timeout_seconds() if guard is None else guard.read_timeout_seconds
+    )
 
 
 def stream_http_timeout(timeout: float) -> httpx.Timeout:
     """Return a stream request's HTTP timeouts: `timeout`, with the read above the guard."""
     return httpx.Timeout(timeout, read=stream_read_timeout_seconds())
+
+
+def bounded_wait_from_timeout(value: float, *, name: str) -> float:
+    """The wait a provider's timeout ``value`` asks for, bounded with `bounded_wait_seconds`."""
+    try:
+        return bounded_wait_seconds(POSITIVE_FINITE_SECONDS_ADAPTER.validate_python(value))
+    except ValidationError as error:
+        raise ValueError(f"{name} must be a finite number greater than 0") from error
 
 
 def read_timeout_stall() -> StreamStalledError:

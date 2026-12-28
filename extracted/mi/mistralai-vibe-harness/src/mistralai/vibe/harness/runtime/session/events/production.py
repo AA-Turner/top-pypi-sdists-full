@@ -54,6 +54,8 @@ from ....app_server.session import (
 
 # From its defining module: the package re-export is lazy and types as Any, which defeats
 # isinstance narrowing.
+from ....app_server.session.models import MessageHistoryEntry as SessionMessageHistoryEntry
+from ....app_server.session.models import Outcome
 from ....app_server.session.models import content as session_content
 from ....app_server.session.models.content import TextContentBlock
 from ....core import protocol as core_protocol
@@ -88,6 +90,7 @@ from ....core.protocol import (
     ToolSuccessResult,
     TurnCompletedObservation,
     TurnFailedObservation,
+    TurnInputSettledObservation,
     TurnInterruptedObservation,
     TurnStartedObservation,
     TurnSteeringReceivedObservation,
@@ -128,6 +131,7 @@ from .state import (
     CompletionEventState,
     CompletionMessageEntry,
     CompletionToolCallEntry,
+    HeldInputEntry,
     InTurnOpenCompactionEntry,
     OpenAssistantEntry,
     OpenToolCallEntry,
@@ -167,11 +171,14 @@ def project_transition(
     public_user_message: PublicInputMessage | None = None,
     settled_call_revisions: Mapping[str, int],
     live_completions: Mapping[str, CompletionEventState] | None = None,
+    previous_actions: Sequence[PendingAction],
     held_notification_ids: Set[str] = frozenset(),
     inspection: core_protocol.SessionInspection,
     core: HarnessSession,
 ) -> None:
     """Update producer state and append one ordered durable event batch.
+
+    `previous_actions` are the Actions pending before this transition.
 
     `held_notification_ids` are the notifications the Runtime held for this Turn's start:
     public history showed each one when it arrived (see `project_held_input`), so Core
@@ -204,13 +211,18 @@ def project_transition(
         opened = state.event_producer.open_entries.get(action_id)
         if isinstance(opened, OpenToolResultEntry) and isinstance(annotations, dict):
             opened.annotations = merge_tool_execution_annotations(opened.annotations, annotations)
+    events: list[SessionEvent] = _build_unpublished_hook_turn_started_events(
+        state, previous_actions, emitted_at
+    )
     if public_user_message is not None and public_user_message.turn_id is not None:
         state.event_producer.pending_public_user_messages[public_user_message.turn_id] = (
             public_user_message.model_copy(deep=True)
         )
-    events: list[SessionEvent] = [
+    # The Hooks' entries follow the start of a Turn an earlier release saved unpublished, whose
+    # Hook they ran in.
+    events.extend(
         build_hook_run_checkpoint_event(state, run, emitted_at=emitted_at) for run in hook_runs
-    ]
+    )
     model_calls: dict[str, ModelToolCallPart] = {}
     # The model-call Action that produced each call: a provider may reuse a call id
     # in a later model message of the same turn.
@@ -235,25 +247,20 @@ def project_transition(
                     observation,
                     emitted_at,
                     public_user_message=public_user_message,
+                    input_held=_input_held(state, observation.turn_id),
                 )
             )
+        elif isinstance(observation, TurnInputSettledObservation):
+            events.extend(_complete_held_input_entries(state, observation, emitted_at))
         elif isinstance(observation, NotificationReceivedObservation):
             if observation.notification.id in held_notification_ids:
                 continue
-            if _starts_turn_with(public_user_message, observation.notification):
-                # The Turn this notification starts records it first, when it starts, after any
-                # pre-agent Hook admitted the Turn.
+            if _starts_turn_with(state, public_user_message, observation.notification):
+                # The Turn this notification starts records it first, when it starts.
                 continue
             if isinstance(public_user_message, PublicAgentMessage):
-                events.append(
-                    HistoryEntryAddedEvent(
-                        entry=_build_input_history_entry(
-                            public_user_message,
-                            _allocate_history_index(state),
-                            emitted_at,
-                            fallback_id=str(public_user_message.message.message_id),
-                        )
-                    )
+                events.extend(
+                    _build_agent_notification_events(state, public_user_message, emitted_at)
                 )
             else:
                 events.append(_build_notification_event(state, observation, emitted_at))
@@ -383,14 +390,6 @@ def project_transition(
         elif isinstance(observation, TurnInterruptedObservation):
             if usage_position is not None:
                 ended_turn_usage = _turn_usage_change(state, inspection) or ended_turn_usage
-            if state.event_producer.active_turn is None:
-                events.extend(
-                    _build_interrupted_pre_agent_turn_started_events(
-                        state,
-                        observation,
-                        emitted_at,
-                    )
-                )
             events.extend(
                 _complete_abandoned_tool_result_entries(
                     state,
@@ -649,27 +648,67 @@ def committed_token_usage(
     )
 
 
-def _build_interrupted_pre_agent_turn_started_events(
+def _build_unpublished_hook_turn_started_events(
     state: RuntimeSessionState,
-    observation: TurnInterruptedObservation,
+    previous_actions: Sequence[PendingAction],
     emitted_at: int,
 ) -> list[SessionEvent]:
-    """Open a Turn that Core interrupted before its initial Hook accepted input."""
+    """Open a Turn whose pre-agent Hook was pending, unpublished, before this transition.
 
-    for abandonment in state.abandonment_outbox:
-        action = abandonment.pending.action
-        if isinstance(action, PreAgentTurnHookAction) and action.turn_id == observation.turn_id:
+    Core reports a Turn's start with its Hook's Action, so the Runtime publishes it then.
+    A state saved by a Harness release before ADR 0046 holds such a Turn unpublished, with
+    its start message, and Core will not report its start again: the Turn opens before
+    whatever this transition does to it. Its message is added complete, as that release
+    added it: a save from that release does not say the Hook holds it.
+    TODO(once sessions saved by Harness releases before ADR 0046 are no longer resumed): remove.
+    """
+
+    active_turn = state.event_producer.active_turn
+    for pending in previous_actions:
+        action = pending.action
+        if isinstance(action, PreAgentTurnHookAction) and (
+            active_turn is None or active_turn.turn_id != action.turn_id
+        ):
             return _build_turn_started_events(
                 state,
                 TurnStartedObservation(
-                    turn_id=observation.turn_id,
+                    turn_id=action.turn_id,
                     content=action.input.user_content,
                     input_kind=action.input.input_kind,
                 ),
                 emitted_at,
                 public_user_message=None,
+                input_held=False,
             )
-    raise RuntimeError(f"Core interrupted unknown pre-agent turn {observation.turn_id!r}")
+    return []
+
+
+def _build_agent_notification_events(
+    state: RuntimeSessionState,
+    message: PublicAgentMessage,
+    emitted_at: int,
+) -> list[HistoryEntryAddedEvent]:
+    """Record agent input that Core keeps as a notification, under no Turn.
+
+    A steer Core holds while the Turn's pre-agent Hook decides gave Core its capability
+    context, which the model reads whatever the Hook decides: history records that context
+    under the Turn.
+    """
+
+    steered_turn_id = message.turn_id
+    if steered_turn_id is not None:
+        state.event_producer.pending_public_user_messages.pop(steered_turn_id, None)
+    entry = HistoryEntryAddedEvent(
+        entry=_build_input_history_entry(
+            message.model_copy(update={"turn_id": None}),
+            _allocate_history_index(state),
+            emitted_at,
+            fallback_id=str(message.message.message_id),
+        )
+    )
+    if steered_turn_id is None:
+        return [entry]
+    return [entry, *_context_entries(state, steered_turn_id, message, emitted_at)]
 
 
 def _build_notification_event(
@@ -754,6 +793,16 @@ def append_event_batch(
 ) -> None:
     """Queue `events` for publication as the Session's next durable batch, in order."""
     producer = state.event_producer
+    message_commands: dict[str, str] = {}
+    for event in events:
+        if not isinstance(event, HistoryEntryAddedEvent | HistoryEntryCompletedEvent):
+            continue
+        command_id = producer.message_commands.get(event.entry.id)
+        if command_id is None:
+            continue
+        message_commands[event.entry.id] = command_id
+        if event.entry.generation_status == "complete":
+            del producer.message_commands[event.entry.id]
     state.event_outbox.append(
         SessionEventBatch(
             batch_id=(
@@ -761,6 +810,7 @@ def append_event_batch(
             ),
             emitted_at=emitted_at,
             events=events,
+            message_commands=message_commands,
         )
     )
     producer.next_batch_sequence += 1
@@ -1118,8 +1168,10 @@ def _build_turn_started_events(
     emitted_at: int,
     *,
     public_user_message: PublicInputMessage | None,
+    input_held: bool,
 ) -> list[SessionEvent]:
-    """Record the active Turn and its complete user history entry.
+    """Record the active Turn and its user history entry: open while `input_held`, as the
+    Turn's pre_agent_turn Hook holds the message, else complete.
 
     A Turn whose input is context has no user message: see `_build_context_turn_started_events`.
     """
@@ -1139,13 +1191,22 @@ def _build_turn_started_events(
         emitted_at,
         fallback_id=f"history:{observation.turn_id}:user",
     )
+    _note_message_command(state, user_message, entry)
     pending_ids = producer.pending_turn_history_entry_ids.pop(observation.turn_id, [])
     _record_first_prompt(state, entry)
+    held = _held(entry) if input_held else None
     producer.active_turn = ProducerTurnState(
         turn_id=observation.turn_id,
         started_at=emitted_at,
         history_entry_ids=[entry.id, *pending_ids],
+        held_input_entries=[
+            _held_record(held, user_message, turn_id=observation.turn_id, steer=False)
+        ]
+        if held is not None
+        else [],
     )
+    if held is not None:
+        entry = held
     events: list[SessionEvent] = [
         HistoryEntryAddedEvent(entry=entry),
         TurnStartedEvent(turn=_build_running_turn(state)),
@@ -1165,8 +1226,8 @@ def _build_context_turn_started_events(
 
     Its first entries say why it runs, before its start, so a reader that sees the Turn start
     already finds them: the child's message or result, the notice of a process's end, or the
-    context sent alone. Each was kept until this start, so a pre-agent Hook still sits between
-    receiving it and showing it. A Turn that held input alone starts has none.
+    context sent alone. Each was kept until this start, which comes before any pre-agent Hook.
+    A Turn that held input alone starts has none.
     """
 
     producer = state.event_producer
@@ -1227,16 +1288,24 @@ def _cause_entries(
 
 
 def _starts_turn_with(
-    public_message: PublicInputMessage | None, notification: core_protocol.HarnessNotification
+    state: RuntimeSessionState,
+    public_message: PublicInputMessage | None,
+    notification: core_protocol.HarnessNotification,
 ) -> bool:
-    """Whether `notification` is the input that starts the Turn `public_message` names."""
+    """Whether `notification` is the input that starts the Turn `public_message` names.
+
+    An agent's steer that Core holds as a notification while the Turn's pre-agent Hook decides
+    names a Turn already started: it starts none.
+    """
 
     if isinstance(public_message, PublicNotificationInput):
         return public_message.notification.id == notification.id
+    active_turn = state.event_producer.active_turn
     return (
         isinstance(public_message, PublicAgentMessage)
         and public_message.turn_id is not None
         and str(public_message.message.message_id) == notification.id
+        and (active_turn is None or active_turn.turn_id != public_message.turn_id)
     )
 
 
@@ -1262,13 +1331,120 @@ def _build_steering_received_events(
         emitted_at,
         fallback_id=f"history:{observation.turn_id}:steer:{index}",
     )
+    _note_message_command(state, user_message, entry)
     _record_first_prompt(state, entry)
     _append_turn_entry(state, observation.turn_id, entry.id)
+    active_turn = state.event_producer.active_turn
+    if (
+        active_turn is not None
+        and active_turn.turn_id == observation.turn_id
+        and _input_held(state, observation.turn_id)
+    ):
+        # Steering taken while the Hook holds the Turn's message shares its fate.
+        held = _held(entry)
+        if held is not None:
+            active_turn.held_input_entries.append(
+                _held_record(held, user_message, turn_id=observation.turn_id, steer=True)
+            )
+            entry = held
     events: list[SessionEvent] = [
         HistoryEntryAddedEvent(entry=entry),
         *_context_entries(state, observation.turn_id, user_message, emitted_at),
     ]
     return events
+
+
+def _input_held(state: RuntimeSessionState, turn_id: str) -> bool:
+    """Whether the Turn's pre_agent_turn Hook holds its input: Core requested the Hook, in the
+    transition that started the Turn, and keeps its Action until the Hook decides.
+
+    Core then says how the hold ends, once, with `turn_input_settled`: kept when the Hook passes
+    the input on, or discarded, with its cause, right before the Turn's end.
+    """
+
+    return any(
+        isinstance(pending.action, PreAgentTurnHookAction) and pending.action.turn_id == turn_id
+        for pending in state.pending_actions
+    )
+
+
+def _held(entry: HistoryEntry) -> SessionMessageHistoryEntry | None:
+    """`entry` open, as one the Hook holds, when it is a user's message.
+
+    An agent's message entry has no outcome to say it was discarded, so it stays complete.
+    """
+
+    if not isinstance(entry, SessionMessageHistoryEntry):
+        return None
+    return entry.model_copy(update={"generation_status": "generating"})
+
+
+def _held_record(
+    entry: SessionMessageHistoryEntry,
+    message: PublicUserMessage | PublicAgentMessage,
+    *,
+    turn_id: str,
+    steer: bool,
+) -> HeldInputEntry:
+    """What the held `entry` needs to complete beyond its text, which Core settles."""
+
+    return HeldInputEntry(
+        id=entry.id,
+        index=entry.index,
+        turn_id=turn_id,
+        created_at=entry.created_at,
+        steer=steer,
+        content=message.entry_content if isinstance(message, PublicUserMessage) else None,
+        annotations=entry.annotations,
+    )
+
+
+def _complete_held_input_entries(
+    state: RuntimeSessionState,
+    settled: TurnInputSettledObservation,
+    emitted_at: int,
+) -> list[HistoryEntryCompletedEvent]:
+    """Complete the user messages the Turn's Hook held, kept, or discarded with Core's cause.
+
+    Each completes with the content Core settles for it, unless its entry showed other
+    content: the Turn's message with the settle's `content`, and the held steers, in the order
+    Core took them, with its `steering`.
+    """
+
+    active_turn = state.event_producer.active_turn
+    if active_turn is None or active_turn.turn_id != settled.turn_id:
+        return []
+    held, active_turn.held_input_entries = active_turn.held_input_entries, []
+    outcome = (
+        None
+        if settled.outcome.type == "committed"
+        else Outcome(type="discarded", cause=settled.outcome.cause)
+    )
+    steer_content = dict(
+        zip((record.id for record in held if record.steer), settled.steering, strict=True)
+    )
+    completed: list[HistoryEntryCompletedEvent] = []
+    for record in held:
+        text = steer_content[record.id] if record.steer else settled.content
+        completed.append(
+            HistoryEntryCompletedEvent(
+                entry=SessionMessageHistoryEntry(
+                    id=record.id,
+                    index=record.index,
+                    turn_id=record.turn_id,
+                    generation_status="complete",
+                    created_at=record.created_at,
+                    updated_at=emitted_at,
+                    annotations=record.annotations,
+                    role="user",
+                    content=record.content
+                    if record.content is not None
+                    else to_session_content(text),
+                    outcome=outcome,
+                )
+            )
+        )
+    return completed
 
 
 def _context_entries(
@@ -1384,9 +1560,25 @@ def _build_input_history_entry(
         generation_status="complete",
         created_at=emitted_at,
         updated_at=emitted_at,
+        annotations=message.entry_annotations,
         role="user",
-        content=to_session_content(message.content),
+        content=(
+            message.entry_content
+            if message.entry_content is not None
+            else to_session_content(message.content)
+        ),
     )
+
+
+def _note_message_command(
+    state: RuntimeSessionState,
+    message: PublicUserMessage | PublicAgentMessage,
+    entry: HistoryEntry,
+) -> None:
+    """Keep the id of the command a user message came with, for each batch of its entry."""
+
+    if isinstance(message, PublicUserMessage) and message.command_id is not None:
+        state.event_producer.message_commands[entry.id] = message.command_id
 
 
 def _open_completion_entry(

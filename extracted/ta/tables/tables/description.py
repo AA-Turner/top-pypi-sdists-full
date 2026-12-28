@@ -5,7 +5,7 @@ from __future__ import annotations
 import copy
 import warnings
 from typing import Any, Literal
-from collections.abc import Callable, Generator, Sequence
+from collections.abc import Callable, Sequence, Generator
 
 import numpy as np
 import numpy.typing as npt
@@ -16,6 +16,38 @@ from .path import check_name_validity
 __docformat__ = "reStructuredText"
 """The format of documentation strings in this module."""
 
+__all__ = [
+    "BoolCol",
+    "Col",
+    "Complex32Col",
+    "Complex64Col",
+    "Complex128Col",
+    "ComplexCol",
+    "Description",
+    "EnumCol",
+    "Float32Col",
+    "Float64Col",
+    "FloatCol",
+    "Int8Col",
+    "Int16Col",
+    "Int32Col",
+    "Int64Col",
+    "IntCol",
+    "IsDescription",
+    "StringCol",
+    "Time32Col",
+    "Time64Col",
+    "TimeCol",
+    "UInt8Col",
+    "UInt16Col",
+    "UInt32Col",
+    "UInt64Col",
+    "UIntCol",
+    "descr_from_dtype",
+    "dtype_from_descr",
+    "same_position",
+]
+
 
 def same_position(
     oldmethod: Callable[[Col, Col], bool],
@@ -24,7 +56,7 @@ def same_position(
 
     def newmethod(self: Col, other: Col) -> bool:
         try:
-            other._v_pos
+            _ = other._v_pos
         except AttributeError:
             return False  # not a column definition
         return self._v_pos == other._v_pos and oldmethod(self, other)
@@ -34,7 +66,11 @@ def same_position(
     return newmethod
 
 
-class Col(atom.Atom, metaclass=type):
+class _ColClassesRegistry(dict):
+    pass
+
+
+class Col(atom.Atom):
     """Defines a non-nested column.
 
     Col instances are used as a means to declare the different properties of a
@@ -79,7 +115,7 @@ class Col(atom.Atom, metaclass=type):
     """
 
     # filled as column classes are created
-    _class_from_prefix: dict[str, type[Col]] = {}
+    _class_from_prefix: dict[str, type[Col]] = _ColClassesRegistry()
     """Maps column prefixes to column classes."""
 
     @classmethod
@@ -101,6 +137,10 @@ class Col(atom.Atom, metaclass=type):
 
         """
         prefix = atom.prefix()
+        if prefix == "DateTime64":
+            raise NotImplementedError(
+                "datetime64 columns are not supported yet, sorry"
+            )
         kwargs = atom._get_init_args()
         colclass = cls._class_from_prefix[prefix]
         return colclass(pos=pos, _offset=_offset, **kwargs)
@@ -184,11 +224,11 @@ class Col(atom.Atom, metaclass=type):
     @classmethod
     def _subclass_from_prefix(cls, prefix: str) -> type[Col]:
         """Get a column subclass for the given `prefix`."""
-        cname = "%sCol" % prefix
+        cname = f"{prefix}Col"
         class_from_prefix = cls._class_from_prefix
         if cname in class_from_prefix:
             return class_from_prefix[cname]
-        atombase = getattr(atom, "%sAtom" % prefix)
+        atombase = getattr(atom, f"{prefix}Atom")
 
         class NewCol(cls, atombase):
             """Defines a non-nested column of a particular type.
@@ -221,11 +261,6 @@ class Col(atom.Atom, metaclass=type):
             __eq__ = same_position(atombase.__eq__)
             _is_equal_to_atom = same_position(atombase._is_equal_to_atom)
 
-            # XXX: API incompatible change for PyTables 3 line
-            # Overriding __eq__ blocks inheritance of __hash__ in 3.x
-            # def __hash__(self):
-            #    return hash((self._v_pos, self.atombase))
-
             if prefix == "Enum":
                 _is_equal_to_enumatom = same_position(
                     atombase._is_equal_to_enumatom
@@ -253,15 +288,33 @@ class Col(atom.Atom, metaclass=type):
     def _get_init_args(self) -> dict[str, Any]:
         """Get a dictionary of instance constructor arguments."""
         kwargs = {arg: getattr(self, arg) for arg in ("shape", "dflt")}
+        if self.kind in ("complex", "string"):
+            kwargs["itemsize"] = self.itemsize
+        elif self.kind == "enum":
+            kwargs.update(enum=self.enum, base=self.base, dflt=self._defname)
         kwargs["pos"] = getattr(self, "_v_pos", None)
+        if getattr(self, "_v_col_attrs", None):
+            kwargs["attrs"] = dict(self._v_col_attrs)
         return kwargs
+
+    def __reduce__(self) -> tuple[Any, ...]:
+        # Column classes are created dynamically (see `_subclass_from_prefix`),
+        # so they can not be pickled by reference: rebuild the instance from
+        # its prefix instead.
+        return _empty_col, (self.prefix(),), self.__dict__
+
+
+def _empty_col(prefix: str) -> Col:
+    """Create an uninitialized column of the class registered for `prefix`."""
+    colclass = Col._class_from_prefix[prefix]
+    return colclass.__new__(colclass)
 
 
 def _generate_col_classes() -> Generator[type[Col]]:
     """Generate all column classes."""
     # Abstract classes are not in the class map.
     cprefixes = ["Int", "UInt", "Float", "Time"]
-    for kind, kdata in atom.atom_map.items():
+    for kdata in atom.atom_map.values():
         if hasattr(kdata, "kind"):  # atom class: non-fixed item size
             atomclass = kdata
             cprefixes.append(atomclass.prefix())
@@ -284,7 +337,7 @@ def _generate_col_classes() -> Generator[type[Col]]:
 
 # Create all column classes.
 # for _newclass in _generate_col_classes():
-#     exec('%s = _newclass' % _newclass.__name__)
+#     exec(f"{_newclass.__name__} = _newclass")
 # del _newclass
 
 StringCol = Col._subclass_from_prefix("String")
@@ -304,12 +357,15 @@ UInt64Col = Col._subclass_from_prefix("UInt64")
 FloatCol = Col._subclass_from_prefix("Float")
 if hasattr(atom, "Float16Atom"):
     Float16Col = Col._subclass_from_prefix("Float16")
+    __all__.append("Float16Col")
 Float32Col = Col._subclass_from_prefix("Float32")
 Float64Col = Col._subclass_from_prefix("Float64")
 if hasattr(atom, "Float96Atom"):
     Float96Col = Col._subclass_from_prefix("Float96")
+    __all__.append("Float96Col")
 if hasattr(atom, "Float128Atom"):
     Float128Col = Col._subclass_from_prefix("Float128")
+    __all__.append("Float128Col")
 
 ComplexCol = Col._subclass_from_prefix("Complex")
 Complex32Col = Col._subclass_from_prefix("Complex32")
@@ -317,8 +373,10 @@ Complex64Col = Col._subclass_from_prefix("Complex64")
 Complex128Col = Col._subclass_from_prefix("Complex128")
 if hasattr(atom, "Complex192Atom"):
     Complex192Col = Col._subclass_from_prefix("Complex192")
+    __all__.append("Complex192Col")
 if hasattr(atom, "Complex256Atom"):
     Complex256Col = Col._subclass_from_prefix("Complex256")
+    __all__.append("Complex256Col")
 
 TimeCol = Col._subclass_from_prefix("Time")
 Time32Col = Col._subclass_from_prefix("Time32")
@@ -328,11 +386,11 @@ Time64Col = Col._subclass_from_prefix("Time64")
 # Table description classes
 # =========================
 class Description:
-    """This class represents descriptions of the structure of tables.
+    """Class representing descriptions of the structure of tables.
 
     An instance of this class is automatically bound to Table (see
     :ref:`TableClassDescr`) objects when they are created.  It provides a
-    browseable representation of the structure of the table, made of non-nested
+    browsable representation of the structure of the table, made of non-nested
     (Col - see :ref:`ColClassDescr`) and nested (Description) columns.
 
     Column definitions under a description can be accessed as attributes of it
@@ -489,7 +547,7 @@ class Description:
         if not hasattr(newdict, "_v_nestedlvl"):
             newdict["_v_nestedlvl"] = nestedlvl + 1
 
-        cols_with_pos = []  # colum (position, name) pairs
+        cols_with_pos = []  # column (position, name) pairs
         cols_no_pos = []  # just column names
         cols_offsets = []  # the offsets of the columns
         valid_offsets = False  # by default there a no valid offsets
@@ -502,10 +560,10 @@ class Description:
                     # special methods &c: copy to newdict, warn about conflicts
                     warnings.warn(
                         f"Can't set attr {name!r} in description "
-                        f"class {self!r}"
+                        f"class {self!r}",
+                        stacklevel=2,
                     )
                 else:
-                    # print("Special variable!-->", name, classdict[name])
                     newdict[name] = descr
                 continue  # This variable is not needed anymore
 
@@ -553,10 +611,14 @@ class Description:
         cols_no_pos.sort()
         keys = [name for (pos, name) in cols_with_pos] + cols_no_pos
 
-        pos = 0
-        nested = False
+        # Per-column formats and on-disk offsets, kept in column order so a
+        # dtype with explicit offsets can be built below (also for nested
+        # columns, which the plain nested_dtype path would repack and strip of
+        # any gaps or trailing padding).
+        col_formats = []
+        col_offsets = []
         # Get properties for compound types
-        for k in keys:
+        for pos, k in enumerate(keys):
             if validate:
                 # Check for key name validity
                 check_name_validity(k)
@@ -573,7 +635,7 @@ class Description:
                 )
             obj._v_pos = pos  # Set the position of this object
             obj._v_parent = self  # The parent description
-            pos += 1
+
             newdict["_v_colobjects"][k] = obj
             newdict["_v_names"].append(k)
             obj.__dict__["_v_name"] = k
@@ -593,10 +655,12 @@ class Description:
                 nested_formats.append(obj.recarrtype)
                 baserecarrtype = dtype.base.str[1:]
                 nested_dtype.append((kk, baserecarrtype, dtype.shape))
+                col_formats.append((baserecarrtype, dtype.shape))
             else:  # A description
                 nested_formats.append(obj._v_nested_formats)
                 nested_dtype.append((kk, obj._v_dtype))
-                nested = True
+                col_formats.append(obj._v_dtype)
+            col_offsets.append(getattr(obj, "_v_offset", None))
 
         # Useful for debugging purposes
         # import traceback
@@ -615,17 +679,33 @@ class Description:
         # most of the unhandled situations.
         allow_padding = ptparams is None or ptparams["ALLOW_PADDING"]
         # allow_padding = ptparams is not None and ptparams['ALLOW_PADDING']
+        # An explicit ``_v_itemsize`` only reaches a description from the two
+        # readers that describe an existing HDF5 compound, and only when that
+        # type is larger than its packed members.  Those readers also hand the
+        # on-disk type itself to H5Dread/H5Aread as the memory type of the
+        # read, so its layout is not ours to drop here: a repacked record
+        # leaves the NumPy container shorter than the row HDF5 fills in, and
+        # the read writes past it.  ``ALLOW_PADDING`` keeps its documented
+        # effect on the descriptions built for new datasets.
+        on_disk_layout = "_v_itemsize" in newdict
+        have_col_offsets = len(keys) >= 1 and all(
+            o is not None for o in col_offsets
+        )
         if (
-            allow_padding
-            and len(cols_offsets) > 1
+            (allow_padding or on_disk_layout)
+            and len(cols_offsets) >= 1
             and len(keys) == len(cols_with_pos)
             and len(keys) == len(cols_offsets)
-            and not nested
-        ):  # TODO: support offsets with nested types
-            # We have to sort the offsets too, as they must follow the column
-            # order. As the offsets and the pos should be place in the same
-            # order, a single sort is enough here.
-            cols_offsets.sort()
+            and have_col_offsets
+        ):
+            # ``col_offsets`` already follows the column (and hence position)
+            # order, so it needs no extra sorting.  Using it keeps any gaps
+            # between members and the on-disk itemsize, even when a column is
+            # itself a nested compound; the plain nested_dtype path repacks
+            # the record and would leave the NumPy container smaller than
+            # H5Tget_size, letting H5Dread write past it (see #765).  A
+            # single-column compound with trailing padding needs the same
+            # treatment, so the offsets are honored from one column on.
             valid_offsets = True
         else:
             newdict["_v_offsets"] = []
@@ -648,11 +728,10 @@ class Description:
         # Compute the dtype with offsets or without
         # print("offsets ->", cols_offsets, nestedDType, nested, valid_offsets)
         if valid_offsets:
-            # TODO: support offsets within nested types
             dtype_fields = {
                 "names": newdict["_v_names"],
-                "formats": nested_formats,
-                "offsets": cols_offsets,
+                "formats": col_formats,
+                "offsets": col_offsets,
             }
             itemsize = newdict.get("_v_itemsize", None)
             if itemsize is not None:
@@ -669,7 +748,7 @@ class Description:
         names = self._v_names
         fmts = self._v_nested_formats
         self._v_nested_names = names[:]  # Important to do a copy!
-        self._v_nested_descr = list(zip(names, fmts))
+        self._v_nested_descr = list(zip(names, fmts, strict=True))
         for i, name in enumerate(names):
             new_object = self._v_colobjects[name]
             if isinstance(new_object, Description):
@@ -796,7 +875,8 @@ class Description:
             f'{"  " * self._v_nestedlvl}"{k}": {self._v_colobjects[k]!r}'
             for k in self._v_names
         ]
-        return "{\n  %s}" % (",\n  ".join(rep))
+        lines = ",\n  ".join(rep)
+        return f"{{\n  {lines}}}"
 
     def __str__(self) -> str:
         """Give a brief Description representation."""
@@ -818,11 +898,11 @@ class MetaIsDescription(type):
         for b in bases:
             if "columns" in b.__dict__:
                 newdict["columns"].update(b.__dict__["columns"])
-        for k in classdict:
+        for k, v in classdict.items():
             # if not (k.startswith('__') or k.startswith('_v_')):
             # We let pass _v_ variables to configure class behaviour
             if not (k.startswith("__")):
-                newdict["columns"][k] = classdict[k]
+                newdict["columns"][k] = v
 
         # Return a new class with the "columns" attribute filled
         return type.__new__(cls, classname, bases, newdict)
@@ -897,15 +977,16 @@ def descr_from_dtype(
         elif kind == "V" and dtype.shape in [(), (1,)]:
             if dtype.shape != ():
                 warnings.warn(
-                    "nested descriptions will be converted to scalar"
+                    "nested descriptions will be converted to scalar",
+                    stacklevel=2,
                 )
             col, _ = descr_from_dtype(dtype.base, ptparams=ptparams)
             col._v_pos = offset
             col._v_offset = offset
         else:
             raise NotImplementedError(
-                "structured arrays with columns with type description ``%s`` "
-                "are not supported yet, sorry" % dtype
+                "structured arrays with columns with type description "
+                f"``{dtype}`` are not supported yet, sorry"
             )
         fields[name] = col
 
@@ -940,108 +1021,3 @@ def dtype_from_descr(
         dtype_ = dtype_.newbyteorder(byteorder)
 
     return dtype_
-
-
-if __name__ == "__main__":
-    """Test code."""
-
-    class Info(IsDescription):  # noqa: D101
-        _v_pos = 2
-        Name = UInt32Col()
-        Value = Float64Col()
-
-    class Test(IsDescription):
-        """A description that has several columns."""
-
-        x = Col.from_type("int32", 2, 0, pos=0)
-        y = Col.from_kind("float", dflt=1, shape=(2, 3))
-        z = UInt8Col(dflt=1)
-        color = StringCol(2, dflt=" ")
-        # color = UInt32Col(2)
-        Info = Info()
-
-        class LInfo(IsDescription):  # noqa: D106
-            _v_pos = 1
-            name = UInt32Col()
-            value = Float64Col(pos=0)
-            y2 = Col.from_kind("float", dflt=1, shape=(2, 3), pos=1)
-            z2 = UInt8Col(dflt=1)
-
-            class LInfo2(IsDescription):  # noqa: D106
-                y3 = Col.from_kind("float", dflt=1, shape=(2, 3))
-                z3 = UInt8Col(dflt=1)
-                name = UInt32Col()
-                value = Float64Col()
-
-                class LInfo3(IsDescription):  # noqa: D106
-                    name = UInt32Col()
-                    value = Float64Col()
-                    y4 = Col.from_kind("float", dflt=1, shape=(2, 3))
-                    z4 = UInt8Col(dflt=1)
-
-    #     class Info(IsDescription):
-    #         _v_pos = 2
-    #         Name = StringCol(itemsize=2)
-    #         Value = ComplexCol(itemsize=16)
-
-    #     class Test(IsDescription):
-    #         """A description that has several columns"""
-    #         x = Col.from_type("int32", 2, 0, pos=0)
-    #         y = Col.from_kind('float', dflt=1, shape=(2,3))
-    #         z = UInt8Col(dflt=1)
-    #         color = StringCol(2, dflt=" ")
-    #         Info = Info()
-    #         class info(IsDescription):
-    #             _v_pos = 1
-    #             name = StringCol(itemsize=2)
-    #             value = ComplexCol(itemsize=16, pos=0)
-    #             y2 = Col.from_kind('float', dflt=1, shape=(2,3), pos=1)
-    #             z2 = UInt8Col(dflt=1)
-    #             class info2(IsDescription):
-    #                 y3 = Col.from_kind('float', dflt=1, shape=(2,3))
-    #                 z3 = UInt8Col(dflt=1)
-    #                 name = StringCol(itemsize=2)
-    #                 value = ComplexCol(itemsize=16)
-    #                 class info3(IsDescription):
-    #                     name = StringCol(itemsize=2)
-    #                     value = ComplexCol(itemsize=16)
-    #                     y4 = Col.from_kind('float', dflt=1, shape=(2,3))
-    #                     z4 = UInt8Col(dflt=1)
-
-    # example cases of class Test
-    klass = Test()
-    # klass = Info()
-    desc = Description(klass.columns)
-    print("Description representation (short) ==>", desc)
-    print("Description representation (long) ==>", repr(desc))
-    print("Column names ==>", desc._v_names)
-    print("Column x ==>", desc.x)
-    print("Column Info ==>", desc.Info)
-    print("Column Info.value ==>", desc.Info.Value)
-    print("Nested column names  ==>", desc._v_nested_names)
-    print("Defaults ==>", desc._v_dflts)
-    print("Nested Formats ==>", desc._v_nested_formats)
-    print("Nested Descriptions ==>", desc._v_nested_descr)
-    print("Nested Descriptions (info) ==>", desc.info._v_nested_descr)
-    print("Total size ==>", desc._v_dtype.itemsize)
-
-    # check _f_walk
-    for obj in desc._f_walk():
-        if isinstance(obj, Description):
-            print("******begin object*************", end=" ")
-            print("name -->", obj._v_name)
-            # print("name -->", object._v_dtype.name)
-            # print("object childs-->", object._v_names)
-            # print("object nested childs-->", object._v_nested_names)
-            print("totalsize-->", obj._v_dtype.itemsize)
-        else:
-            # pass
-            print("leaf -->", obj._v_name, obj.dtype)
-
-    class TestDescParent(IsDescription):  # noqa: D101
-        c = Int32Col()
-
-    class TestDesc(TestDescParent):  # noqa: D101
-        pass
-
-    assert "c" in TestDesc.columns

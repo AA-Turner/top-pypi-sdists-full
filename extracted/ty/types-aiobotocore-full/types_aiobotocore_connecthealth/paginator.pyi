@@ -12,6 +12,7 @@ Usage::
 
     from types_aiobotocore_connecthealth.client import ConnectHealthClient
     from types_aiobotocore_connecthealth.paginator import (
+        ListDatasetsPaginator,
         ListDomainsPaginator,
         ListSubscriptionsPaginator,
     )
@@ -20,6 +21,7 @@ Usage::
     with session.create_client("connecthealth") as client:
         client: ConnectHealthClient
 
+        list_datasets_paginator: ListDatasetsPaginator = client.get_paginator("list_datasets")
         list_domains_paginator: ListDomainsPaginator = client.get_paginator("list_domains")
         list_subscriptions_paginator: ListSubscriptionsPaginator = client.get_paginator("list_subscriptions")
     ```
@@ -33,6 +35,8 @@ from typing import TYPE_CHECKING
 from aiobotocore.paginate import AioPageIterator, AioPaginator
 
 from .type_defs import (
+    ListDatasetsInputPaginateTypeDef,
+    ListDatasetsOutputTypeDef,
     ListDomainsInputPaginateTypeDef,
     ListDomainsOutputTypeDef,
     ListSubscriptionsInputPaginateTypeDef,
@@ -44,7 +48,25 @@ if sys.version_info >= (3, 12):
 else:
     from typing_extensions import Unpack
 
-__all__ = ("ListDomainsPaginator", "ListSubscriptionsPaginator")
+__all__ = ("ListDatasetsPaginator", "ListDomainsPaginator", "ListSubscriptionsPaginator")
+
+if TYPE_CHECKING:
+    _ListDatasetsPaginatorBase = AioPaginator[ListDatasetsOutputTypeDef]
+else:
+    _ListDatasetsPaginatorBase = AioPaginator  # type: ignore[assignment]
+
+class ListDatasetsPaginator(_ListDatasetsPaginatorBase):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/connecthealth/paginator/ListDatasets.html#ConnectHealth.Paginator.ListDatasets)
+    [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_connecthealth/paginators/#listdatasetspaginator)
+    """
+    def paginate(  # type: ignore[override]
+        self, **kwargs: Unpack[ListDatasetsInputPaginateTypeDef]
+    ) -> AioPageIterator[ListDatasetsOutputTypeDef]:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/connecthealth/paginator/ListDatasets.html#ConnectHealth.Paginator.ListDatasets.paginate)
+        [Show types-aiobotocore-full documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_connecthealth/paginators/#listdatasetspaginator)
+        """
 
 if TYPE_CHECKING:
     _ListDomainsPaginatorBase = AioPaginator[ListDomainsOutputTypeDef]

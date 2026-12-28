@@ -309,7 +309,7 @@ class FacebookMarketplaceInput(TypedDict, total=False):
     dateListed: NotRequired[
         Literal["all", "last_24_hours", "last_7_days", "last_30_days"]
     ]
-    """Only return listings posted within this window (e.g. last_7_days)."""
+    """Only return listings posted within this window (e.g. last_7_days). With last_24_hours, older listings can be among the results when no source that keeps to it answers; hint then says so."""
     deliveryMethod: NotRequired[Literal["all", "local_pickup", "shipping"]]
     """Only return listings offering this delivery method (e.g. shipping)."""
     ignoreSources: NotRequired[list[str]]

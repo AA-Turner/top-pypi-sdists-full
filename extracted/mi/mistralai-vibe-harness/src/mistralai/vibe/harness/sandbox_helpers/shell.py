@@ -23,6 +23,12 @@ type WindowsCommandShell = Literal["git_bash", "powershell"]
 _LOGIN_SHELL_NAMES = frozenset({"bash", "zsh"})
 _FALLBACK_SHELLS = ("bash", "zsh", "sh")
 _WINDOWS_POWERSHELLS = ("pwsh.exe", "powershell.exe")
+# PowerShell 5.1 otherwise writes and reads the console's OEM code page,
+# while callers decode UTF-8; switch both directions before the command.
+_POWERSHELL_UTF8_PRELUDE = (
+    "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); "
+    "$OutputEncoding = [Console]::OutputEncoding; "
+)
 
 
 def resolve_command_shell(*, env: Mapping[str, str] | None = None) -> str:
@@ -89,8 +95,14 @@ def windows_shell_args(
     command: str,
     *,
     env: Mapping[str, str] | None = None,
+    interactive: bool = False,
 ) -> list[str]:
     """Return the arguments that run `command` in `shell` on Windows.
+
+    `interactive` omits `-NonInteractive` so a prompt can be answered through the
+    process's stdin pipe, as `process.write` does for background processes. The
+    foreground `bash` operation keeps the default: its stdin is closed, so a prompt
+    must fail fast instead of hanging to timeout.
 
     Raises `FileNotFoundError` when `shell` is not installed.
     """
@@ -100,6 +112,7 @@ def windows_shell_args(
             raise FileNotFoundError("no PowerShell executable found")
         wrapped_command = (
             ". {\n"
+            f"    {_POWERSHELL_UTF8_PRELUDE}\n"
             "    $LASTEXITCODE = $null\n"
             f"{command}\n"
             "    $mistralCommandSucceeded = $?\n"
@@ -108,7 +121,21 @@ def windows_shell_args(
             "    if (-not $mistralCommandSucceeded) { exit 1 }\n"
             "}"
         )
-        return [executable, "-NoLogo", "-NoProfile", "-Command", wrapped_command]
+        # PowerShell bypasses the execution policy so `.ps1` command shims such as
+        # `npm.ps1` run. A foreground command also runs non-interactive, so a prompt
+        # fails fast instead of waiting for input that never comes; an interactive
+        # spawn (a background process) can be answered through its stdin pipe.
+        prompt_flags = [] if interactive else ["-NonInteractive"]
+        return [
+            executable,
+            "-NoLogo",
+            "-NoProfile",
+            *prompt_flags,
+            "-ExecutionPolicy",
+            "Bypass",
+            "-Command",
+            wrapped_command,
+        ]
     executable = windows_bash_path() if env is None else windows_bash_path(env=env)
     if executable is None:
         raise FileNotFoundError("no Git Bash executable found")

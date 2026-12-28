@@ -15,7 +15,6 @@ import os
 import sys
 from pathlib import Path
 
-from shipmill import history
 from shipmill.domain.gate.gate_records import (
     Action,
     After,
@@ -35,13 +34,18 @@ from shipmill.domain.gate.gate_records import (
     LiveRecord,
     LiveRunning,
     NotTaken,
+    Phases,
     PrecheckRun,
     PruneRun,
+    Ready,
     Running,
     SandboxRefused,
+    SessionEnd,
     SweepMark,
+    Switch,
     TickRecord,
     Unpushed,
+    WaitFrom,
     Waits,
     WalkRun,
 )
@@ -51,13 +55,23 @@ from shipmill.domain.gate.watch_row import WatchRow as Finding
 from shipmill.domain.items.state import StateName
 from shipmill.forge.tick_read import AS_APP, WITHOUT_APP
 from shipmill.model import Holder, ItemRef, Step
-from shipmill.plugin import Switch
 from shipmill.refused import MIN_SOAK_DAYS, PLUGIN_UPDATE, Refusal
-from shipmill.store.gate_records import HANDED, TICK, load_handed, save_handed, save_tick
+from shipmill.store.gate_records import (
+    HANDED,
+    SESSIONS_JOURNAL,
+    TICK,
+    TICKS,
+    append,
+    load_handed,
+    load_sessions,
+    load_ticks,
+    save_handed,
+    save_tick,
+)
 from shipmill.store.launches import RECORD, save_launches
 from shipmill.store.session_log import SESSIONS
 from shipmill.version import Version
-from tests.old_tick import Decision, SessionStart, history_step, load_tick
+from tests.tick_parts import Decision, SessionStart, history_step, load_tick
 
 LOGIN = "login"  # the credential of a gate with no token file
 NOW = dt.datetime(2026, 12, 23, 9, 15, tzinfo=dt.UTC)
@@ -66,6 +80,9 @@ SECOND = "0b5f7c1e-2222-4222-8222-222222222222"
 THIRD = "0b5f7c1e-3333-4333-8333-333333333333"
 SHA = "5f3c" * 10
 ITEM = {"number": 12, "state": "NEW", "reason": "no walk this tick"}
+
+
+WAITED = ItemRef("octo/other", 5)  # what an idle hand waits on, which 0.385.0 left out of tick.json
 
 
 def minutes(count: float) -> dt.timedelta:
@@ -95,7 +112,7 @@ def whole_tick() -> TickRecord:
             handed=(
                 HandedPull(772, NOW + minutes(90), HandWhy.RETRY),
                 HandedPull(774, None, HandWhy.RUNNING),
-                HandedPull(778, None, HandWhy.IDLE, ItemRef("octo/other", 5)),
+                HandedPull(778, None, HandWhy.IDLE, WAITED),
             ),
         ),
         (MIN_SOAK_DAYS, PLUGIN_UPDATE, Refusal("[agents.sandbox]", "hosts", "087", "the host", "fix it", why="is bad")),
@@ -112,7 +129,7 @@ def whole_tick() -> TickRecord:
             3,
         ),
         SweepMark(False, Backoff(NOW + minutes(60), 2)),
-        history.Phases((("precheck", 0.5), ("change_check", 1.25), ("tier3", 10.0))),
+        Phases((("precheck", 0.5), ("change_check", 1.25), ("tier3", 10.0))),
         After(PruneRun(True, "git worktree list failed"), CatchUp("main", 2, How.PULL)),
         Switch(Version(0, 384, 0), Version(0, 385, 0)),
         NotTaken(NOW - minutes(20), (Waits(15, StateName("NEEDS_DECISION"), Holder.MAINTAINER, Step.DECIDE),)),
@@ -159,8 +176,8 @@ def journals(state: Path) -> None:
         rows=work,
         starts=(SessionStart(FIRST, NOW + minutes(0.2)), SessionStart(SECOND, NOW + minutes(0.3))),
         ready=(
-            history.Ready(FIRST, 12, NOW - minutes(5), history.WaitFrom.UPDATED),
-            history.Ready(SECOND, None, NOW - minutes(2), history.WaitFrom.SEEN),
+            Ready(FIRST, 12, NOW - minutes(5), WaitFrom.UPDATED),
+            Ready(SECOND, None, NOW - minutes(2), WaitFrom.SEEN),
         ),
     )
     launch = TickRecord(NOW, "LAUNCH", "work", None, None, reads_as=WITHOUT_APP, sweep=SweepMark(True))
@@ -174,7 +191,7 @@ def journals(state: Path) -> None:
     idle = Decision(Action.QUIET, "no change", ())
     said(history_step(state, quiet, NOW + minutes(61), idle, None, lambda pid: None, "octo/demo"))
     left = (Unpushed("tmp/wt-12", "feat/12-x", SHA, 2),)
-    end = history.SessionEnd(
+    end = SessionEnd(
         THIRD,
         "ISSUES NEW #14",
         NOW,
@@ -188,7 +205,7 @@ def journals(state: Path) -> None:
         (),
         left,
     )
-    history.append(state / history.SESSIONS_JOURNAL, end.record())
+    append(state / SESSIONS_JOURNAL, end.record())
     for path in (state / SESSIONS).iterdir():
         path.unlink()
     (state / SESSIONS).rmdir()
@@ -217,9 +234,18 @@ def read(state: Path) -> str:
     from the same one read wrong whichever module holds the type"""
     ticks = [load_tick(state / name) for name in (TICK, "tick-quiet.json", "tick-below-floor.json")]
     hands = [f"{key}: {hand!r}" for key, hand in load_handed(state / HANDED).hands.items()]
-    lines = [repr(line) for line in history.load_ticks(state / history.TICKS)]
-    ends = [repr(end) for end in history.load_sessions(state / history.SESSIONS_JOURNAL).values()]
+    lines = [repr(line) for line in load_ticks(state / TICKS)]
+    ends = [repr(end) for end in load_sessions(state / SESSIONS_JOURNAL).values()]
     return "\n".join([*map(repr, ticks), *hands, *lines, *ends]) + "\n"
+
+
+def rewritten(kept: str, waited: str | None = None) -> str:
+    """The text of a tick.json of 0.385.0 as this tree writes it: each handed pull request has `waits`
+    (S-138-11), null as that release kept none, save waited, what the idle one of `whole_tick` waits on"""
+    tick = json.loads(kept)
+    for entry in (tick["in_flight"] or {}).get("handed", ()):
+        entry["waits"] = waited if entry["why"] == HandWhy.IDLE else None
+    return json.dumps(tick, indent=2) + "\n"
 
 
 if __name__ == "__main__":

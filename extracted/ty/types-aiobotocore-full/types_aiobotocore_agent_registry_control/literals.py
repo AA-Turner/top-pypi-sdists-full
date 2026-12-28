@@ -26,18 +26,27 @@ __all__ = (
     "AgentCoreGatewayProtocolTypeType",
     "AgentCoreRuntimeServerProtocolType",
     "AgentRegistryControlServiceName",
+    "AgentSkillsRepositoryProviderType",
+    "AssociationApprovalStatusType",
+    "AssociationStatusType",
     "AutoApprovalRuleType",
     "AutoDetectionScopeType",
     "AutoDetectionStatusType",
+    "BotCategoryType",
     "ClaimMatchOperatorTypeType",
     "CustomMetadataSchemaComplianceStatusType",
     "EndpointIpAddressTypeType",
+    "IdentifierTypeType",
     "InboundTokenClaimValueTypeType",
+    "ListPublisherAssociationsPaginatorName",
+    "ListPublishersPaginatorName",
     "ListRegistriesPaginatorName",
     "ListRegistryRecordsPaginatorName",
     "PaginatorName",
     "ProvenanceRelationType",
+    "QuarantineStatusType",
     "RecordTypeType",
+    "RecordVisibilityConfigurationChangeType",
     "RegistryAuthorizerTypeType",
     "RegistryFilterNameType",
     "RegistryReadyWaiterName",
@@ -50,63 +59,107 @@ __all__ = (
     "ResourceServiceName",
     "ServiceName",
     "SourceTypeType",
+    "VerificationStatusType",
     "WaiterName",
 )
 
 
 AgentCoreGatewayProtocolTypeType = Literal["MCP"]
 AgentCoreRuntimeServerProtocolType = Literal["A2A", "AGUI", "HTTP", "MCP"]
+AgentSkillsRepositoryProviderType = Literal["GITHUB"]
+AssociationApprovalStatusType = Literal["APPROVED", "REJECTED"]
+AssociationStatusType = Literal["APPROVED", "PENDING_APPROVAL", "REJECTED", "SUSPENDED"]
 AutoApprovalRuleType = Literal["APPROVE_ALL"]
-AutoDetectionScopeType = Literal["ORGANIZATION"]
+AutoDetectionScopeType = Literal["ACCOUNT", "ORGANIZATION"]
 AutoDetectionStatusType = Literal["ACTIVE", "INACTIVE"]
+BotCategoryType = Literal[
+    "advertising",
+    "ai_assistant",
+    "ai_content_optimization",
+    "ai_search",
+    "ai_training",
+    "archiver",
+    "content_fetcher",
+    "email_client",
+    "http_library",
+    "link_checker",
+    "miscellaneous",
+    "monitoring",
+    "page_preview",
+    "scraping_framework",
+    "search_engine",
+    "security",
+    "seo",
+    "social_media",
+]
 ClaimMatchOperatorTypeType = Literal["CONTAINS", "CONTAINS_ANY", "EQUALS"]
 CustomMetadataSchemaComplianceStatusType = Literal["COMPLIANT", "NON_COMPLIANT"]
 EndpointIpAddressTypeType = Literal["IPV4", "IPV6"]
+IdentifierTypeType = Literal["DOMAIN"]
 InboundTokenClaimValueTypeType = Literal["STRING", "STRING_ARRAY"]
+ListPublisherAssociationsPaginatorName = Literal["list_publisher_associations"]
+ListPublishersPaginatorName = Literal["list_publishers"]
 ListRegistriesPaginatorName = Literal["list_registries"]
 ListRegistryRecordsPaginatorName = Literal["list_registry_records"]
 ProvenanceRelationType = Literal["DETECTED_FROM"]
-RecordTypeType = Literal["AGENT", "CUSTOM", "GATEWAY", "MCP", "SKILL"]
+QuarantineStatusType = Literal["QUARANTINED", "QUARANTINING", "UNQUARANTINING"]
+RecordTypeType = Literal["AGENT", "CUSTOM", "GATEWAY", "MCP", "SKILL", "WEB_BOT"]
+RecordVisibilityConfigurationChangeType = Literal["DELETE", "PUT"]
 RegistryAuthorizerTypeType = Literal["AWS_IAM", "CUSTOM_JWT"]
 RegistryFilterNameType = Literal["discoveryConfiguration.authorizerType", "status"]
 RegistryReadyWaiterName = Literal["registry_ready"]
 RegistryRecordApprovedWaiterName = Literal["registry_record_approved"]
 RegistryRecordCredentialProviderTypeType = Literal["IAM", "OAUTH"]
 RegistryRecordFilterNameType = Literal["name", "recordType", "status"]
-RegistryRecordOAuthGrantTypeType = Literal["CLIENT_CREDENTIALS"]
+RegistryRecordOAuthGrantTypeType = Literal["AUTHORIZATION_CODE", "CLIENT_CREDENTIALS"]
 RegistryRecordStatusType = Literal[
     "APPROVED",
     "CREATE_FAILED",
+    "CREATE_PENDING_AUTH",
     "CREATING",
     "DEPRECATED",
     "DRAFT",
     "PENDING_APPROVAL",
     "REJECTED",
     "UPDATE_FAILED",
+    "UPDATE_PENDING_AUTH",
     "UPDATING",
 ]
 RegistryStatusType = Literal[
     "CREATE_FAILED", "CREATING", "DELETE_FAILED", "DELETING", "READY", "UPDATE_FAILED", "UPDATING"
 ]
-SourceTypeType = Literal["AWS::BedrockAgentCore::Gateway", "AWS::BedrockAgentCore::Runtime"]
+SourceTypeType = Literal[
+    "AWS::BedrockAgentCore::Gateway",
+    "AWS::BedrockAgentCore::Runtime",
+    "AWS::DevOpsAgent::AgentSpace",
+    "AWS::EKS::Deployment",
+    "AWS::QuickSight::Agent",
+]
+VerificationStatusType = Literal["ACTION_REQUIRED", "ACTIVE", "DELETING", "FAILED", "SUSPENDED"]
 AgentRegistryControlServiceName = Literal["agent-registry-control"]
 ServiceName = Literal[
+    "abuse-signal",
     "accessanalyzer",
     "account",
     "account-access",
+    "account-access-runtime",
     "acm",
     "acm-pca",
+    "agent-discovery",
     "agent-registry",
     "agent-registry-control",
     "aiops",
     "amp",
     "amplify",
     "amplifybackend",
+    "amplifygen3",
     "amplifyuibuilder",
     "apigateway",
     "apigatewaymanagementapi",
     "apigatewayv2",
+    "apiportal",
     "appconfig",
+    "appconfigcloudextension",
     "appconfigdata",
     "appfabric",
     "appflow",
@@ -116,18 +169,21 @@ ServiceName = Literal[
     "application-signals",
     "applicationcostprofiler",
     "appmesh",
+    "appmonetization",
     "apprunner",
     "appstream",
     "appsync",
     "arc-region-switch",
     "arc-zonal-shift",
     "artifact",
+    "assurance",
     "athena",
     "auditmanager",
     "autoscaling",
     "autoscaling-plans",
     "b2bi",
     "backup",
+    "backup-external",
     "backup-gateway",
     "backupsearch",
     "batch",
@@ -160,6 +216,7 @@ ServiceName = Literal[
     "cloud9",
     "cloudcontrol",
     "clouddirectory",
+    "cloudextensions",
     "cloudformation",
     "cloudfront",
     "cloudfront-keyvaluestore",
@@ -198,9 +255,14 @@ ServiceName = Literal[
     "connectcases",
     "connecthealth",
     "connectparticipant",
+    "connectscheduling",
+    "context",
+    "continuum",
     "controlcatalog",
     "controltower",
     "cost-optimization-hub",
+    "credentialbroker",
+    "credentialbroker-control",
     "cur",
     "customer-profiles",
     "databrew",
@@ -238,6 +300,7 @@ ServiceName = Literal[
     "elasticache",
     "elasticbeanstalk",
     "elb",
+    "elb-proxy",
     "elbv2",
     "elementalinference",
     "emr",
@@ -381,17 +444,21 @@ ServiceName = Literal[
     "odb",
     "omics",
     "opensearch",
+    "opensearchmemory",
     "opensearchserverless",
     "organizations",
     "osis",
     "outposts",
     "partnercentral-account",
+    "partnercentral-analytics",
     "partnercentral-benefits",
     "partnercentral-channel",
+    "partnercentral-marketing",
     "partnercentral-revenue-measurement",
     "partnercentral-selling",
     "payment-cryptography",
     "payment-cryptography-data",
+    "payments",
     "pca-connector-ad",
     "pca-connector-scep",
     "pcs",
@@ -447,7 +514,9 @@ ServiceName = Literal[
     "sagemaker-a2i-runtime",
     "sagemaker-edge",
     "sagemaker-featurestore-runtime",
+    "sagemaker-gateway-runtime",
     "sagemaker-geospatial",
+    "sagemaker-inference-router-runtime",
     "sagemaker-metrics",
     "sagemaker-runtime",
     "sagemakerjobruntime",
@@ -487,6 +556,7 @@ ServiceName = Literal[
     "sso",
     "sso-admin",
     "sso-oidc",
+    "startups",
     "stepfunctions",
     "storagegateway",
     "sts",
@@ -528,5 +598,7 @@ ServiceName = Literal[
 ResourceServiceName = Literal[
     "cloudformation", "cloudwatch", "dynamodb", "ec2", "glacier", "iam", "s3", "sns", "sqs"
 ]
-PaginatorName = Literal["list_registries", "list_registry_records"]
+PaginatorName = Literal[
+    "list_publisher_associations", "list_publishers", "list_registries", "list_registry_records"
+]
 WaiterName = Literal["registry_ready", "registry_record_approved"]

@@ -32,6 +32,7 @@ from pydantic import JsonValue
 from ...app_server.session.models.events import HistoryRewoundEvent
 from ...app_server.session.models.history import HistoryEntry, HistoryImportEntry
 from ...app_server.session.models.state import BackgroundProcess
+from ...app_server.session.transport import TOOL_CALL_NEEDS_APPROVAL
 from ...core import protocol as core_protocol
 from ...core import provided_tool_hook_arguments_rejection, provided_tool_permission_decision
 from ...session_values import (
@@ -66,10 +67,12 @@ from ..agents.models import (
     ProvisioningChild,
     RunningChild,
 )
+from ..agents.policy import agent_depth
 from ..agents.results import AgentResultDelivery, ChildHoldDelivery
 from ..backoff import capped_backoff_seconds
 from ..capabilities.app_tool_calls import (
     DEFAULT_APP_TOOL_CALL_POLICY,
+    AppToolCallNeedsApprovalError,
     AppToolCallNotRecordedError,
     AppToolCallPolicy,
     AppToolCallRan,
@@ -136,7 +139,7 @@ from ..completion.config import CompletionConfig, completion_config_type
 from ..completion.models import ModelCompletionDelta
 from ..completion.profile import CompletionWarning
 from ..completion.retry_notices import ModelCallRetry
-from ..completion.route_catalogue import CompactionRoute
+from ..completion.route_catalogue import CompactionRoute, compaction_shares_image_route
 from ..completion.state import CompletionCatalogueSnapshot
 from ..configuration import agent_type_definitions
 from ..errors import (
@@ -159,6 +162,7 @@ from ..genai import (
     ToolOperationCompleted,
     ToolOperationFailed,
     ToolOperationFinished,
+    ToolOperationNotRun,
 )
 from ..http import shown_origin
 from ..logging import error_stack, get_logger, session_log_ids, workflow_code_runs
@@ -199,11 +203,9 @@ from .actions.executor import (
 )
 from .actions.interrupted import interrupted_on_restore
 from .active_turn import (
-    ActiveTurnCommandAdmission,
     ActiveTurnCommandCandidate,
     ActiveTurnCommandSource,
     ContextOnlyEntry,
-    determine_active_turn_command_admission,
     resolve_context_only_entry,
     resolve_send_message_command,
 )
@@ -221,7 +223,6 @@ from .commands import (
     SendMessageCommand,
     SessionCommand,
     SessionCommandAccepted,
-    SessionCommandBusy,
     SessionCommandHandler,
     SessionCommandRejected,
     SessionCommandResult,
@@ -251,7 +252,6 @@ from .events.state import (
     PublicNotificationInput,
     PublicUserMessage,
 )
-from .held_backlog import HeldBacklog
 from .hook_runs import HookRun
 from .imported_history import build_imported_history
 from .intake import (
@@ -334,6 +334,8 @@ if TYPE_CHECKING:
     from ..sandbox import SandboxCoordinator
 
 logger = get_logger(__name__)
+# A tools refresh that another refresh overtakes lists once more against the new catalog.
+_TOOLS_REFRESH_ATTEMPTS = 2
 
 # The longest a probe lists failed capability sources. On a Workflow Host each listing
 # is an activity that retries and can wait for the source's startup timeout; past this
@@ -508,6 +510,11 @@ class _DrivenTurn:
     admission_error: Exception | None = None
 
 
+class _RewindRunningError(Exception):
+    """A command reached Core while a rewind stops background processes. `_commit_after_rewind`
+    never lets one reach it: it waits for the rewind to end first."""
+
+
 class _WorkLock(asyncio.Lock):
     """A lock the Runtime counts as work while it is held: its release can be the last change
     before the Session is idle, so it wakes the waiters that check for idleness."""
@@ -596,11 +603,11 @@ class SessionRuntime(SessionCommandHandler):
         self._sandbox_coordinator: SandboxCoordinator | None = None
         self._turn_scope: Callable[[str], AbstractAsyncContextManager[None]] | None = None
         self._command_receivers: dict[str, set[asyncio.Future[SessionCommandResult]]] = {}
-        # When a buffered command arrived, so its latency includes any Hook boundary wait.
+        # When a buffered command arrived, so its latency includes its wait for admission,
+        # such as a compaction's.
         self._command_arrivals: dict[str, int] = {}
         self._pending_index: PendingCommandIndex | None = None
         self._pending_index_revision = 0
-        self._held_backlog = HeldBacklog()
         self._capability_installation = capability_installation
         self._capability_manager = capability_manager
         self._background_process_handler = background_process_handler
@@ -863,8 +870,9 @@ class SessionRuntime(SessionCommandHandler):
         something else. A restored Session ignores it.
 
         ``imported_history`` seeds a new Session from entries its caller gave: the model sees
-        them, and the Session publishes them as its first history entries, ``history:import:0``
-        to ``history:import:<n-1>``, in the commit that first saves it. A restored Session
+        them, and the Session publishes them as its first history entries, ``history:import:<i>``
+        plus an interrupted result for each call with no result (``build_imported_history``),
+        in the commit that first saves it. A restored Session
         already holds them, so it ignores them. Only a Session's first open passes them: they
         are refused with another starting history or a ``continuation``, whose earlier chain
         already published its entries (``ValueError``). Raises ``HistoryImportError`` for
@@ -972,6 +980,10 @@ class SessionRuntime(SessionCommandHandler):
                     restored_state.base_config, bash_timeout
                 )
                 restored_state.config = _with_bash_timeout(restored_state.config, bash_timeout)
+                # So are its bash settings, such as whether bash offers a description.
+                bash = config.settings.tools.bash
+                restored_state.base_config = _with_bash(restored_state.base_config, bash)
+                restored_state.config = _with_bash(restored_state.config, bash)
                 # The command environment is the Host's current shell profile; a restored
                 # Session adopts an enabled profile while preserving the enabled-vs-disabled
                 # boundary.
@@ -1008,6 +1020,13 @@ class SessionRuntime(SessionCommandHandler):
                     restored_state.config = _without_builtins_not_served(
                         restored_state.config, served=config
                     )
+                # It also adopts the large-output policy: whether, and above what size, it saves a
+                # large tool result to a file and shows the model an excerpt. Only a Session with
+                # file tools can read such a file back; one without keeps results inline.
+                restored_state.base_config = _with_large_output_of(
+                    restored_state.base_config, config
+                )
+                restored_state.config = _with_large_output_of(restored_state.config, config)
                 base_config = _with_runtime_limits(
                     _with_migrated_builtins(restored_state.base_config, config),
                     intake_limits,
@@ -1304,8 +1323,8 @@ class SessionRuntime(SessionCommandHandler):
         """The Turn an interrupt that names no Turn targets, or None when no Turn is left to end.
 
         That is the active Turn, else the next Turn to drive that has not ended: a Turn admitted
-        but not yet projected, such as one whose first `pre_agent_turn` Hook still runs. A Turn
-        that has ended stays to drive until its driver finishes it, and is never the target.
+        but not yet projected. A Turn that has ended stays to drive until its driver finishes it,
+        and is never the target.
         """
 
         state = self._transaction.committed_state
@@ -1543,7 +1562,9 @@ class SessionRuntime(SessionCommandHandler):
         no Turn: the model does not see the call. The tool guardrails and Hooks that match the
         tool run around it, as for a model's call, with no Turn. The result is what they leave,
         and the call's history entry carries it. Raises `AppToolCallRefusedError` for a tool that
-        is not a plugin's or that its `_meta.ui.visibility` hides from apps. Experimental.
+        is not a plugin's or that its `_meta.ui.visibility` hides from apps, or that the permission
+        policy denies; `AppToolCallNeedsApprovalError`, a kind of it, for a call the policy would
+        ask about. Experimental.
 
         A call, Hooks included, that has not ended within the Runtime's `AppToolCallPolicy` limit
         is cancelled and returns a `tool_timeout` failure, which its history entry carries too: it
@@ -1753,7 +1774,13 @@ class SessionRuntime(SessionCommandHandler):
                     result=core_protocol.ToolFailureResult(
                         content=[core_protocol.TextContentBlock(text=message)],
                         error=core_protocol.ProtocolError(
-                            code="app_tool_call_refused", message=message, retryable=False
+                            code=(
+                                "app_tool_call_needs_approval"
+                                if refusal.code == TOOL_CALL_NEEDS_APPROVAL
+                                else "app_tool_call_refused"
+                            ),
+                            message=message,
+                            retryable=False,
                         ),
                     ),
                     on_written=end_in_flight,
@@ -1854,7 +1881,11 @@ class SessionRuntime(SessionCommandHandler):
     ) -> None:
         """Apply the Session's permission policy to an app's call, as Core applies it to the
         model's: a call it denies is refused, and so is one it would ask about, since no one
-        answers an approval outside a Turn."""
+        answers an approval outside a Turn. That one is refused as needing approval, so the host
+        can tell the user to ask for the action in the thread, where the model's own call of the
+        tool can be approved. The policy is the only check that refuses a call as needing approval;
+        a ``pre_tool_call`` Hook that its caller answers can still hold the call, until the
+        ``AppToolCallPolicy`` limit ends it."""
 
         policy = self._transaction.committed_state.base_config.settings.tools.permissions
         if policy is None:
@@ -1869,7 +1900,7 @@ class SessionRuntime(SessionCommandHandler):
                 f"The Session's permission policy denies {group_name}.{tool_name}"
             )
         if decision == "ask":
-            raise AppToolCallRefusedError(
+            raise AppToolCallNeedsApprovalError(
                 f"The Session's permission policy asks before {group_name}.{tool_name}, "
                 "and an app's call cannot be approved"
             )
@@ -1891,10 +1922,7 @@ class SessionRuntime(SessionCommandHandler):
 
     @property
     def owes_turn_results(self) -> bool:
-        """Whether a Turn runs, or a finished Turn's result still awaits delivery to the parent.
-
-        A Turn that waits on its pre-agent Hook counts, though it is not public yet.
-        """
+        """Whether a Turn runs, or a finished Turn's result still awaits delivery to the parent."""
         state = self._transaction.committed_state
         return not self._closing and (
             self.inspection.active_turn_id is not None or bool(state.pending_result_turns)
@@ -2181,7 +2209,6 @@ class SessionRuntime(SessionCommandHandler):
                     raise
             # Kept until admission, even if every caller waiting for the answer leaves.
             self._command_arrivals[command_id] = started_at_unix_ms
-            before = self._transaction.committed_state
             try:
                 await self._transaction.buffer_session_command(entry)
             except asyncio.CancelledError:
@@ -2200,7 +2227,6 @@ class SessionRuntime(SessionCommandHandler):
                         turn_id=_command_turn_id(command),
                     )
                 raise
-            self._held_backlog.buffered(before, self._transaction.committed_state)
         finally:
             self._input_lock.release()
         self._condition_waiter.notify_changed()
@@ -2250,7 +2276,7 @@ class SessionRuntime(SessionCommandHandler):
         command_id: str,
         command: SessionCommand,
     ) -> SessionCommandResult:
-        """Return actual admission, waiting only for an ordinary legal Hook boundary."""
+        """Buffer the command, admit it, and return Core's answer to it."""
         retained = self.get_command_result(command_id)
         if retained is not None:
             self._sandbox_command_received(command, answered=True)
@@ -2275,6 +2301,7 @@ class SessionRuntime(SessionCommandHandler):
                     rejection=_build_intake_rejection(command, error),
                 )
             await self._admit_pending_commands()
+            # Commands wait only while a compaction runs; Core admits them in every Turn phase.
             await self._condition_waiter.wait_for_condition(
                 lambda: receiver.done() or self._closing or self._compaction.stuck
             )
@@ -2295,7 +2322,7 @@ class SessionRuntime(SessionCommandHandler):
         *,
         stops_session: bool = False,
     ) -> None:
-        """Accept one-way delivery; deferred Hook admission is completed by the driver.
+        """Buffer and admit the command without returning Core's answer.
 
         ``stops_session`` is as for `buffer_command`.
         """
@@ -2338,7 +2365,8 @@ class SessionRuntime(SessionCommandHandler):
 
         For a Host whose Session runs a single Turn: no input starts a second Turn, neither
         between Core's end of that Turn and the Host's stop nor after it. A Turn that ended
-        before the call closes the intake at once.
+        before the call closes the intake at once. Context sent alone by `message/send` only
+        steers that Turn while it runs, and is refused otherwise, before the Turn as after it.
         """
         self._intake_closes_at_turn_end = True
 
@@ -2374,12 +2402,13 @@ class SessionRuntime(SessionCommandHandler):
         return _may_start_turn(command, self._agents, wakes_idle=self._wake_idle_on_commands)
 
     async def _admit_each_pending_command(self, *, retry_failed_sources: bool) -> None:
-        state = self._transaction.committed_state
-        starting = self._held_backlog.first_starting_command(
-            state.pending_session_commands,
-            state,
-            intake_closed=self._message_intake_closed,
-            may_start_turn=self._may_start_turn,
+        starting = next(
+            (
+                entry.command
+                for entry in self._transaction.committed_state.pending_session_commands
+                if self._may_start_turn(entry.command)
+            ),
+            None,
         )
         if retry_failed_sources and starting is not None:
             await self._retry_failed_capability_sources(starting, start_new_actions=False)
@@ -2390,22 +2419,9 @@ class SessionRuntime(SessionCommandHandler):
                 return
             # Consecutive refusals are answered together, so a stop that refuses a full
             # intake commits twice rather than twice per command. A command whose answer is
-            # already committed is answered again from it, even while admission would hold it.
+            # already committed is answered again from it.
             refused: list[PendingSessionCommand] = []
-            # Inspecting Core costs a round trip; only an answered command can change the
-            # admission, so a backlog of held messages is not inspected once per message.
-            admission: ActiveTurnCommandAdmission | None = None
-            entries = list(self._transaction.committed_state.pending_session_commands)
-            # A backlog held behind a Hook is not walked again for each message buffered after it.
-            start = 0
-            state = self._transaction.committed_state
-            if self._held_backlog.holds(state, intake_closed=self._message_intake_closed):
-                admission = determine_active_turn_command_admission(self.inspection)
-                start = self._held_backlog.resume_at(
-                    state, admission, intake_closed=self._message_intake_closed
-                )
-            changed = False
-            for entry in entries[start:]:
+            for entry in list(self._transaction.committed_state.pending_session_commands):
                 if (
                     self._refuses_at_stop(entry)
                     or f"buffered:{entry.command_id}"
@@ -2413,37 +2429,10 @@ class SessionRuntime(SessionCommandHandler):
                 ):
                     refused.append(entry)
                     continue
-                if refused:
-                    changed = True
-                    await self._refuse_pending_commands_locked(refused)
-                    refused = []
-                    admission = None
-                if admission is None:
-                    admission = determine_active_turn_command_admission(self.inspection)
-                # A buffered message waits out a pending `pre_agent_turn` Hook
-                # instead of storing a busy result.
-                if isinstance(
-                    entry.command, SteerTurnCommand | AgentMessageCommand | SendMessageCommand
-                ) and not admission.accepts(entry.command):
-                    continue
-                changed = True
+                await self._refuse_pending_commands_locked(refused)
+                refused = []
                 await self._answer_pending_command_locked(entry)
-                admission = None
             await self._refuse_pending_commands_locked(refused)
-            if (
-                entries
-                and admission is not None
-                and not (changed or refused or self._message_intake_closed)
-            ):
-                self._held_backlog.hold(
-                    self._transaction.committed_state,
-                    entries,
-                    admission,
-                    resumed=start > 0,
-                    may_start_turn=self._may_start_turn,
-                )
-            else:
-                self._held_backlog.forget()
 
     async def _answer_pending_command_locked(self, entry: PendingSessionCommand) -> None:
         async with self._scoped(self._command_target_turn_id(entry.command)):
@@ -2885,7 +2874,6 @@ class SessionRuntime(SessionCommandHandler):
                 if command_source is not None and not interrupt_accepted:
                     command_task = asyncio.create_task(
                         command_source.wait_for_command(
-                            determine_active_turn_command_admission(self.inspection),
                             awaiting_source_ids={
                                 candidate.source_id for candidate in awaiting_acknowledgement
                             },
@@ -2999,23 +2987,18 @@ class SessionRuntime(SessionCommandHandler):
         # A steer or an interrupt starts no Turn, so whether it was answered does not matter.
         self._sandbox_command_received(candidate.command)
         started_at_unix_ms = self._determinism.time_unix_ms()
-        locked = False
-        try:
-            async with self._input_lock:
-                locked = True
-                return await self._submit_active_turn_candidate_locked(
-                    command_source,
-                    candidate,
-                    started_at_unix_ms=started_at_unix_ms,
-                )
-        except asyncio.CancelledError:
-            # Once locked, `_submit_locked` records the call, which is answered before the
-            # source is told.
-            if not locked:
-                self._emit_command_cancelled(
-                    candidate.command, started_at_unix_ms=started_at_unix_ms
-                )
-            raise
+        # Once locked, `_submit_locked` records the call, which is answered before the source
+        # is told.
+        return await self._commit_after_rewind(
+            lambda: self._submit_active_turn_candidate_locked(
+                command_source,
+                candidate,
+                started_at_unix_ms=started_at_unix_ms,
+            ),
+            cancelled_unlocked=lambda: self._emit_command_cancelled(
+                candidate.command, started_at_unix_ms=started_at_unix_ms
+            ),
+        )
 
     async def _submit_active_turn_candidate_locked(
         self,
@@ -3095,9 +3078,10 @@ class SessionRuntime(SessionCommandHandler):
 
         self._ensure_open()
         accepted: list[ActiveTurnCommandCandidate] = []
-        async with self._input_lock:
+
+        async def resolve() -> bool:
             if self.inspection.active_turn_id is not None:
-                return
+                return False
             await command_source.resolve_unmapped_events()
             for candidate in await command_source.command_snapshot():
                 # Whoever claimed this candidate first acknowledges it.
@@ -3114,6 +3098,10 @@ class SessionRuntime(SessionCommandHandler):
                     # Claimed under the lock so a concurrent resolver skips it.
                     self._settling_source_ids.add(candidate.source_id)
                     accepted.append(candidate)
+            return True
+
+        if not await self._commit_after_rewind(resolve):
+            return
         if accepted:
             await self._settle_and_acknowledge(command_source, accepted)
         await self.acknowledge_deferred_steers()
@@ -3183,22 +3171,25 @@ class SessionRuntime(SessionCommandHandler):
             answered=self._has_receipt(command, CommandReceiptRetention.SOURCE_ACKNOWLEDGED),
         )
         started_at_unix_ms = self._determinism.time_unix_ms()
-        locked = False
+
+        def cancelled() -> None:
+            self._emit_command_cancelled(command, started_at_unix_ms=started_at_unix_ms)
+
+        async def commit() -> SessionCommandResult:
+            # As in `_submit`: a caller's ids are not this Session's.
+            with self._log_ids(self._command_target_turn_id(command)):
+                return await self._submit_from_source_locked(
+                    command, acknowledge=acknowledge, started_at_unix_ms=started_at_unix_ms
+                )
+
         try:
             await self._retry_failed_capability_sources(command, start_new_actions=True)
-            async with self._input_lock:
-                locked = True
-                # As in `_submit`: a caller's ids are not this Session's.
-                with self._log_ids(self._command_target_turn_id(command)):
-                    return await self._submit_from_source_locked(
-                        command, acknowledge=acknowledge, started_at_unix_ms=started_at_unix_ms
-                    )
         except asyncio.CancelledError:
-            # Once locked, `_submit_locked` records the call, which is answered before the
-            # source is acknowledged.
-            if not locked:
-                self._emit_command_cancelled(command, started_at_unix_ms=started_at_unix_ms)
+            cancelled()
             raise
+        # Once locked, `_submit_locked` records the call, which is answered before the source is
+        # acknowledged.
+        return await self._commit_after_rewind(commit, cancelled_unlocked=cancelled)
 
     async def _submit_from_source_locked(
         self,
@@ -3252,29 +3243,66 @@ class SessionRuntime(SessionCommandHandler):
         )
         if started_at_unix_ms is None:
             started_at_unix_ms = self._determinism.time_unix_ms()
+
+        async def commit() -> SessionCommandResult:
+            # As for a buffered command: a caller's ids, such as a parent Session's Action, are
+            # not this Session's.
+            with self._log_ids(self._command_target_turn_id(command)):
+                return await self._submit_locked(
+                    command,
+                    start_new_actions=start_new_actions,
+                    receipt_retention=CommandReceiptRetention.RECENT,
+                    reject_running_start=reject_running_start,
+                    require_active_turn=require_active_turn,
+                    started_at_unix_ms=started_at_unix_ms,
+                    record_result=record_result,
+                )
+
         try:
             await self._retry_failed_capability_sources(
                 command, start_new_actions=start_new_actions
             )
-            async with self._input_lock:
-                # As for a buffered command: a caller's ids, such as a parent Session's Action,
-                # are not this Session's.
-                with self._log_ids(self._command_target_turn_id(command)):
-                    return await self._submit_locked(
-                        command,
-                        start_new_actions=start_new_actions,
-                        receipt_retention=CommandReceiptRetention.RECENT,
-                        reject_running_start=reject_running_start,
-                        require_active_turn=require_active_turn,
-                        started_at_unix_ms=started_at_unix_ms,
-                        record_result=record_result,
-                    )
+            return await self._commit_after_rewind(commit)
         except asyncio.CancelledError:
             # `_submit_locked` records its answer with no await after it, so a cancelled
             # call has recorded nothing yet.
             if record_result:
                 self._emit_command_cancelled(command, started_at_unix_ms=started_at_unix_ms)
             raise
+
+    async def _commit_after_rewind[ResultT](
+        self,
+        commit: Callable[[], Awaitable[ResultT]],
+        *,
+        cancelled_unlocked: Callable[[], None] | None = None,
+    ) -> ResultT:
+        """Run `commit` under the input lock once no rewind stops background processes.
+
+        Such a rewind takes no command until it ends, as a manual compaction starts no Turn: the
+        command waits for the rewind's end, outside the lock the rewind needs to end. A rewind
+        can start while the call waits for the lock, so the call checks again once it holds it,
+        before `commit` runs: a rewind starts only while the lock is free, so none starts during
+        `commit`, and `commit` runs whole, never partly before a rewind and partly after it.
+        `cancelled_unlocked` runs when the call is cancelled outside `commit`: while it waits for
+        the rewind or the lock.
+        """
+        while True:
+            locked = False
+            try:
+                if self._rewinding:
+                    await self._condition_waiter.wait_for_condition(
+                        lambda: not self._rewinding or self._closing
+                    )
+                    self._ensure_open()
+                async with self._input_lock:
+                    if self._rewinding:
+                        continue
+                    locked = True
+                    return await commit()
+            except asyncio.CancelledError:
+                if not locked and cancelled_unlocked is not None:
+                    cancelled_unlocked()
+                raise
 
     def _has_receipt(self, command: SessionCommand, retention: CommandReceiptRetention) -> bool:
         key = _get_command_receipt_key(command, retention=retention)
@@ -3335,6 +3363,9 @@ class SessionRuntime(SessionCommandHandler):
                 self._emit_command_cancelled(command, started_at_unix_ms=started_at_unix_ms)
             elif committed is not None:
                 self._emit_command_result(api, committed, started_at_unix_ms=started_at_unix_ms)
+            raise
+        except _RewindRunningError:
+            # Not an answer: the caller commits the command again once the rewind ends.
             raise
         except Exception:
             self._emit_command_finished(
@@ -3425,6 +3456,12 @@ class SessionRuntime(SessionCommandHandler):
         record_receipt: bool = True,
         apply_staged: bool = True,
     ) -> SessionCommandResult:
+        """Commit one command to Core; the caller holds the input lock.
+
+        Raises `_RewindRunningError`, having recorded nothing, while a rewind stops background
+        processes. That is not an answer, and callers must handle it: `_commit_after_rewind`
+        waits for the rewind's end before it commits.
+        """
         if record_receipt:
             receipt_key = receipt_key or _get_command_receipt_key(
                 command,
@@ -3437,8 +3474,8 @@ class SessionRuntime(SessionCommandHandler):
         if self._intake_closed and _is_refused_at_stop(command, self._agents):
             return _session_stopping_rejection(command)
         if self._rewinding:
-            # Not recorded: the command succeeds once the rewind ends.
-            return SessionCommandBusy(turn_id=_started_turn_id(command) or "")
+            # Not recorded: the caller commits it again once the rewind ends.
+            raise _RewindRunningError
 
         if apply_staged:
             await self._apply_staged_action_result(start_new_actions=start_new_actions)
@@ -3499,14 +3536,17 @@ class SessionRuntime(SessionCommandHandler):
             # Resolve after staged results so a Turn that Core already ended is
             # not steered; the input lock keeps the choice and commit atomic.
             if command.context_only:
+                if self._intake_closes_at_turn_end and self.inspection.active_turn_id is None:
+                    # A single-turn Session takes context alone by `message/send` only to steer
+                    # its running Turn: decided here, with the Turn's end, so it starts no
+                    # second Turn, and refused otherwise, as no Turn would read it.
+                    return _session_stopping_rejection(command)
                 context_entry = resolve_context_only_entry(
                     self.inspection, intake_closed=self._intake_closed
                 )
                 steered = context_entry == "steer"
             else:
                 resolved = resolve_send_message_command(command, self.inspection)
-                if isinstance(resolved, SessionCommandBusy):
-                    return resolved
                 steered = isinstance(resolved, SteerTurnCommand)
                 command = resolved
         elif isinstance(command, SteerTurnCommand) and command.context_only:
@@ -3722,13 +3762,11 @@ class SessionRuntime(SessionCommandHandler):
         command: StartTurnCommand | SendMessageCommand | InstructionsCommand,
         *,
         reject_running_start: bool = False,
-        retry_busy: Callable[[], Awaitable[bool]] | None = None,
     ) -> SessionCommandResult:
         """Submit a command that may start a Turn, first waiting out a manual compaction.
 
         A start refused because a compaction runs is not recorded, so the same command,
-        with the same identity, is submitted again once the compaction ends. A busy answer
-        is submitted again while `retry_busy`, awaited after it, returns true. The call is
+        with the same identity, is submitted again once the compaction ends. The call is
         counted once, by the answer it returns or as cancelled, timed from its first
         submission.
         """
@@ -3757,12 +3795,6 @@ class SessionRuntime(SessionCommandHandler):
                         )
                         raise
                     self._ensure_open()
-                    continue
-                if (
-                    isinstance(result, SessionCommandBusy)
-                    and retry_busy is not None
-                    and await retry_busy()
-                ):
                     continue
                 self._emit_command_result(api, result, started_at_unix_ms=started_at_unix_ms)
                 return result
@@ -4260,6 +4292,14 @@ class SessionRuntime(SessionCommandHandler):
                             # A replay that adopts where its run did not must not probe failed
                             # sources sooner than the run did.
                             keeps_failed_source_probe_backoff=reuse_listings == "unchanged",
+                            compaction_shares_image_route=(
+                                self._compaction_shares_image_route()
+                                if completion_config is None
+                                else compaction_shares_image_route(
+                                    completion_config,
+                                    compaction_route.config if compaction_route else None,
+                                )
+                            ),
                         )
                         self._capability_installation.install(candidate)
                         self._capability_manager = capability_manager
@@ -4372,6 +4412,13 @@ class SessionRuntime(SessionCommandHandler):
         model call before the context commits, and that call would miss it.
 
         Best effort: the commit before it stands when this fails, which is logged.
+
+        No rewind stops background processes meanwhile, so `_commit_command_locked` never raises
+        `_RewindRunningError` here: a refresh waits a rewind out before it takes the refresh lock
+        (`_acquire_refresh_lock`), a staged result needs a running Turn, and a rewind starts only
+        while neither the refresh lock, a Turn nor a staged result holds the Session. The
+        context is installed with the commit, under the same input lock, so it cannot wait for
+        the rewind here as `_commit_after_rewind` does.
         """
         command = SteerTurnCommand(
             # A Turn that does not run holds the context for the next one (`_hold_context_locked`).
@@ -4492,7 +4539,28 @@ class SessionRuntime(SessionCommandHandler):
                     await self._after_state_commit(start_new_actions=start_new_actions)
                     return True
                 before = self._transaction.committed_state
-                await self._transaction.stage_action_result(result, self._determinism.next())
+                determinism = self._determinism.next()
+                if result.refused_image_limit is not None:
+                    # Saved before the refused result is staged, so a failed save of the
+                    # result cannot lose the lower limit; this Turn fails, the next ones fit.
+                    try:
+                        await self._transaction.lower_image_limit(
+                            result.refused_image_limit,
+                            emitted_at=determinism.time_unix_ms,
+                            non_quiescent_action_ids=self._scheduler.non_quiescent_action_ids,
+                            compaction=self._compaction_shares_image_route(),
+                        )
+                    except ValueError as error:
+                        # Core refused the lower limit. The result is already taken from the
+                        # scheduler, so it is staged all the same: the Turn fails as refused
+                        # and the Session keeps its limit.
+                        logger.warning(
+                            "session_image_limit_not_lowered",
+                            session_id=self._session_id_for_logs(),
+                            image_limit=result.refused_image_limit,
+                            error_type=type(error).__name__,
+                        )
+                await self._transaction.stage_action_result(result, determinism)
                 if self._agents is not None:
                     log_child_operation(
                         result,
@@ -4536,12 +4604,28 @@ class SessionRuntime(SessionCommandHandler):
     async def retry_publications(self) -> None:
         """Publish retained outbox batches in order until the first failure."""
 
+        await self._publish_outbox(raise_failure=False)
+
+    async def publish_retained_events(self) -> None:
+        """Publish the batches the outbox retains, in order, and raise the first failure.
+
+        The failed batch stays retained for the next try. A host whose readers take a command's
+        message entry as the proof that the command was accepted calls it before it answers
+        the command, so that answer never comes before the entry.
+        """
+
+        await self._publish_outbox(raise_failure=True)
+
+    async def _publish_outbox(self, *, raise_failure: bool) -> None:
         async with self._publication_lock:
             while self._transaction.committed_state.event_outbox:
                 batch = self._transaction.committed_state.event_outbox[0]
                 try:
                     await self._event_publisher.publish(batch)
-                except Exception as error:  # noqa: BLE001 - the batch stays for the next commit.
+                except Exception as error:
+                    if raise_failure:
+                        raise
+                    # The batch stays for the next commit.
                     if batch.batch_id != self._logged_publication_failure:
                         self._logged_publication_failure = batch.batch_id
                         # The error type only: a publisher error may echo the batch content.
@@ -5297,38 +5381,50 @@ class SessionRuntime(SessionCommandHandler):
         except Exception as error:  # noqa: BLE001
             self._log_failed_source_retry_error(error, turn_id=turn_id)
 
-    async def _relist_capability_sources(
-        self, source_ids: AbstractSet[str], *, connectors: bool = False
+    async def refresh_tools(
+        self, source_ids: AbstractSet[str], *, connector_catalog: bool = False
     ) -> CapabilityRelistResult:
-        """List the MCP sources `source_ids` names again, and the connectors when `connectors`
-        is set, then install what they list now; return what happened to the catalog.
+        """List the MCP sources `source_ids` names again, and the connector catalog when
+        `connector_catalog` is set, then install what they list now; return what happened to
+        the catalog.
 
         Every other source keeps the catalog it has. A source whose listing fails keeps what
         the catalog holds for it, and the result's `failures` names it. Nothing is installed
-        when the sources list what the catalog holds, so the model's cached prompt stays, nor
-        when another refresh installed a catalog while they listed. During a Turn, the new
+        when the sources list what the catalog holds, so the model's cached prompt stays. When
+        another refresh installs a catalog while they list, they are listed once more against
+        it; the outcome is `superseded` only when that happens twice. During a Turn, the new
         catalog takes effect at the Turn's next step, as the refresh tool's does; an Action
         already dispatched keeps the revision it started on. Raises
         `CapabilitySourceNotFoundError` when the Session has no source with one of the ids, or
-        no connectors.
+        no connectors. The Session Protocol's `app_server/session/tools/refresh` calls it.
+        Experimental: a minor release can change it.
         """
 
-        self._ensure_open()
-        state = self._transaction.committed_state
-        active = state.capability_materializations.get(state.active_capability_revision)
-        if active is None:
-            raise RuntimeError("the Session has no capability catalog to list again")
-        relisted, failures = await self._capability_manager.list_sources_again(
-            active, source_ids, connectors=connectors
-        )
-        outcome = await self._install_listed_sources(active, relisted, start_new_actions=True)
-        if outcome == "superseded":
-            with suppress(Exception):
-                logger.info(
-                    "capability_relist_superseded",
-                    session_id=self._session_id_for_logs(),
-                    revision=active.revision,
-                )
+        attempts = 0
+        while True:
+            attempts += 1
+            self._ensure_open()
+            state = self._transaction.committed_state
+            active = state.capability_materializations.get(state.active_capability_revision)
+            if active is None:
+                raise RuntimeError("the Session has no capability catalog to list again")
+            relisted, failures = await self._capability_manager.list_sources_again(
+                active, source_ids, connectors=connector_catalog
+            )
+            outcome = await self._install_listed_sources(active, relisted, start_new_actions=True)
+            if outcome != "superseded" or attempts == _TOOLS_REFRESH_ATTEMPTS:
+                break
+        with suppress(Exception):
+            logger.info(
+                "tools_refreshed",
+                session_id=self._session_id_for_logs(),
+                outcome=outcome,
+                attempts=attempts,
+                listed_revision=active.revision,
+                failed_source_count=len(failures.source_ids),
+                connector_catalog_failed=failures.connectors,
+                unavailable_connector_count=len(failures.connector_ids),
+            )
         return CapabilityRelistResult(outcome=outcome, failures=failures)
 
     async def _install_recovered_sources(
@@ -5640,6 +5736,12 @@ class SessionRuntime(SessionCommandHandler):
                 if isinstance(observation, core_protocol.TurnFailedObservation):
                     report_unlisted_turn_failure(observation.error.code)
 
+    def _compaction_shares_image_route(self) -> bool:
+        """Whether the compaction model is the agent's model on the agent's route."""
+        if self._completion_config is None or self._compaction_route is None:
+            return False
+        return compaction_shares_image_route(self._completion_config, self._compaction_route.config)
+
     def _emit_compaction_outcomes(
         self,
         transitions: list[core_protocol.SessionTransition],
@@ -5806,6 +5908,8 @@ class SessionRuntime(SessionCommandHandler):
         state = self._transaction.committed_state
         session_id = state.session_id
         active_turn = state.event_producer.active_turn
+        for not_run in _not_run_tools(self._transaction.unrun_tool_calls, transitions):
+            sink.emit(not_run)
         for finished in _genai_core_tools_finished(state, transitions):
             sink.emit(finished)
         for transition in transitions:
@@ -6146,15 +6250,18 @@ class SessionRuntime(SessionCommandHandler):
                 or (entry == "start" and self._compacting)
                 or (
                     entry == "steer"
-                    and determine_active_turn_command_admission(self.inspection)
-                    == ActiveTurnCommandAdmission.INTERRUPT_ONLY
+                    and any(
+                        isinstance(action, core_protocol.PendingHookCallAction)
+                        and action.hook == "pre_agent_turn"
+                        for action in self.inspection.pending_actions
+                    )
                 )
             ):
-                # Core starts no Turn during a manual compaction, and the Turn whose first
-                # `pre_agent_turn` Hook runs has not started in public history, so a steer
-                # into it would come before what started it. The end stays unsubmitted until
-                # the next state commit, which the compaction's end or the Hook's answer
-                # makes, submits it again, as buffered input waits for either.
+                # Core starts no Turn during a manual compaction, and a process end waits for
+                # the answer of the first `pre_agent_turn` Hook of the Turn it would steer: it
+                # steers the Turn the Hook continues, or is admitted again once the Hook ends
+                # it. The end stays unsubmitted until the next state commit, which the
+                # compaction's end or the Hook's answer makes, submits it again.
                 self._deferred_notifications.add(notification.id)
                 if self._in_flight_notifications.get(notification.id) is asyncio.current_task():
                     del self._in_flight_notifications[notification.id]
@@ -6778,6 +6885,25 @@ def _with_bash_timeout(
     return config.model_copy(update={"settings": settings})
 
 
+def _with_bash(
+    config: core_protocol.HarnessConfig, bash: core_protocol.BashSettings
+) -> core_protocol.HarnessConfig:
+    tools = config.settings.tools.model_copy(update={"bash": bash})
+    settings = config.settings.model_copy(update={"tools": tools})
+    return config.model_copy(update={"settings": settings})
+
+
+def _with_large_output_of(
+    config: core_protocol.HarnessConfig, requested: core_protocol.HarnessConfig
+) -> core_protocol.HarnessConfig:
+    large_output: core_protocol.LargeOutputPolicy = requested.settings.tools.large_output
+    if config.settings.tools.file_system.mode != "enabled":
+        large_output = core_protocol.DisabledLargeOutputPolicy()
+    tools = config.settings.tools.model_copy(update={"large_output": large_output})
+    settings = config.settings.model_copy(update={"tools": tools})
+    return config.model_copy(update={"settings": settings})
+
+
 def _with_command_environment_of(
     config: core_protocol.HarnessConfig, requested: core_protocol.HarnessConfig
 ) -> core_protocol.HarnessConfig:
@@ -6825,6 +6951,9 @@ def _with_tree_policy_of(
             update={
                 "idle_message_starts": wanted_subagents.idle_message_starts,
                 "children_wake_idle_parent": wanted_subagents.children_wake_idle_parent,
+                "concurrent_child_turn_limit": wanted_subagents.concurrent_child_turn_limit,
+                "max_depth": wanted_subagents.max_depth,
+                "current_depth": wanted_subagents.current_depth,
             }
         )
     current_processes = config.settings.tools.background_processes
@@ -7010,6 +7139,9 @@ def _with_agent_tools(
                 # only when a child's input starts the idle parent
                 # (`builtins.wake_idle_on_commands`).
                 children_wake_idle_parent=wakes_idle,
+                concurrent_child_turn_limit=binding.policy.concurrent_child_turn_limit,
+                max_depth=binding.policy.max_depth,
+                current_depth=agent_depth(binding.topology.agent_path),
             )
         }
     )
@@ -7117,6 +7249,24 @@ def _genai_agent_terminal_observation(
         session_inputs=session_inputs,
         tool_discovery_offered=tool_discovery_offered(),
     )
+
+
+def _not_run_tools(
+    unrun_tool_calls: Mapping[str, ToolOperationNotRun],
+    transitions: list[core_protocol.SessionTransition],
+) -> list[ToolOperationNotRun]:
+    """The not-run events of the tool calls Core settled without running them in these
+    transitions, so a commit's calls are reported once, with its other events."""
+    return [
+        not_run
+        for transition in transitions
+        for observation in transition.observations
+        if isinstance(
+            observation,
+            core_protocol.ToolResultCommittedObservation | core_protocol.ActionAbandonedObservation,
+        )
+        and (not_run := unrun_tool_calls.get(observation.action_id)) is not None
+    ]
 
 
 def _genai_core_tools_finished(
@@ -7288,6 +7438,9 @@ def _build_public_user_message(
         turn_id=command.turn_id,
         entry_id=command.message_entry_id,
         content=command.content,
+        command_id=command.idempotency_key,
+        entry_content=command.message_entry_content,
+        entry_annotations=command.message_entry_annotations,
         context_messages=command.model_context_messages,
     )
 

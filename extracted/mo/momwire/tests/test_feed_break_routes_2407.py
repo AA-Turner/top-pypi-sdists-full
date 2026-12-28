@@ -16,20 +16,27 @@ route by route, each with the flag off unchanged:
 * the array-block route carries the break natively (each element's self
   block is keyed by its own solved segments and bases); its module operator
   cache now keys the break, so a flag-on solve is never served the flag-off
-  operator or another feed set's. A partly fed array has two element shapes,
-  so the lattice FFT steps aside to the per-pair blocks, as for any two
-  shapes;
+  operator or another feed set's. A partly fed array breaks its unfed
+  elements alike (`_congruent_elements`), so it keeps one element shape and
+  the lattice FFT; an element broken unalike (a port of its own beside the
+  site) is a shape of its own, and the FFT steps aside to the per-pair
+  blocks, as for any two shapes;
 * the H-matrix route carries it: it fills the same basis;
 * the rotational-symmetry sector route carries it where every break's image
   under the deck's symmetry is a break (a feed on the mast, a load repeated
   on every radial, either way round), since each reading fills the broken
-  basis as built and pairs each wire's bases with its image's in order. It
+  basis as built and pairs each wire's bases with its image's in order, the
+  exact ring kernel included where `exact_kernel` gives it to the dense
+  solve (the restricted rows take the correction). A
+  break whose images are not breaks (a lone loaded or fed radial under the
+  split, a lone loaded head wire under a mirror group) is broken alike on
+  every image, with no source there, on every solve (the images are read
+  off the geometry, `_congruent_elements.image_sites`), and carried. It
   steps aside to the dense solve, with a `RotationalSymmetryDeclined` note
-  and the keyword included, where that pairing would be wrong: a break
-  whose images are not breaks (a lone loaded radial under the split, a lone
-  loaded head wire under a mirror group), and a break the symmetric
-  idealisation moves off its knot or centre. A deck or a solver the keyword
-  refuses is still refused.
+  and the keyword included, where an image cannot take the break (a port
+  of its own beside the site: then no image is broken), and where a break
+  the symmetric idealisation moves off its knot or centre. A deck or a
+  solver the keyword refuses is still refused.
 
 Tolerances. The iterative routes answer to their own tolerance, not to
 rounding: GMRES stops at `solve_tol` (1e-6 here, the class default) and the
@@ -145,24 +152,56 @@ def test_the_array_block_route_carries_the_break(fed_every, n_elem, operator):
     assert s.solver_diag()["operator"] == operator
 
 
-def test_a_partly_fed_array_has_two_shapes_and_leaves_the_lattice():
+def test_a_partly_fed_array_breaks_every_element_alike_and_keeps_the_lattice():
+    """momwire#2407 PR 3: every third element fed, and every element broken
+    at its centre segment's centre alike, so the array keeps ONE shape and
+    the lattice FFT engages (read off the operator's own stats). Before, the
+    fed elements were a second shape and the FFT stepped aside."""
     s = ArrayBlockSolver(feed_break=True, **_array(3, 16))
-    dense = _y(BSplineSolver(feed_break=True, **_array(3, 16)))
+    dense = BSplineSolver(feed_break=True, **_array(3, 16))
+    assert _rel(_y(s), _y(dense)) <= ARRAY_BLOCK_VS_DENSE
+    diag = s.solver_diag()
+    assert diag["operator"] == "LatticeArrayBlock"
+    assert diag["lattice_fft"] is True and s._hmatrix.stats()["lattice_fft"]
+    assert diag["n_shapes"] == 1 and diag["reason"] is None
+    # all 16 elements broken: two more bases each than the flag-off basis
+    off = BSplineSolver(feed_break=False, **_array(3, 16))
+    n_on = dense._build_basis_polynomials(dense._build_geometry())[0].shape[0]
+    n_off = off._build_basis_polynomials(off._build_geometry())[0].shape[0]
+    assert n_on - n_off == 2 * 16
+    assert ArrayBlockSolver(
+        feed_break=True, require_lattice_fft=True, **_array(3, 16)
+    ).compute_y_matrix().shape == (6, 6)
+
+
+def _unalike():
+    """`_array(3, 16)` with a 0 V port (a load's spelling) on element 4 one
+    segment past its centre: the sibling break is not placed beside it, and
+    that port's own break (kept: it is no run) is placed on every other
+    element but the fed ones, beside whose feed it would sit."""
+    kw = _array(3, 16)
+    kw["feeds"] = kw["feeds"] + [(4, 5.0 + 10.0 / 21, 0j)]
+    return kw
+
+
+def test_an_element_broken_unalike_is_a_shape_of_its_own():
+    s = ArrayBlockSolver(feed_break=True, **_unalike())
+    dense = _y(BSplineSolver(feed_break=True, **_unalike()))
     assert _rel(_y(s), dense) <= ARRAY_BLOCK_VS_DENSE
     diag = s.solver_diag()
     assert diag["operator"] == "ArrayBlock"
-    assert diag["reason"] == "2 distinct element shapes; the FFT path needs 1"
+    assert diag["reason"] == "3 distinct element shapes; the FFT path needs 1"
 
 
 def test_require_lattice_fft_names_the_break_that_split_the_shapes():
-    """`require_lattice_fft=True` is an assertion, so a partly fed array is
-    still refused, and the sentence names `feed_break` as the cause."""
-    s = ArrayBlockSolver(feed_break=True, require_lattice_fft=True, **_array(3, 16))
+    """`require_lattice_fft=True` is an assertion, so an array broken unalike
+    is still refused, and the sentence names `feed_break` as the cause."""
+    s = ArrayBlockSolver(feed_break=True, require_lattice_fft=True, **_unalike())
     with pytest.raises(
-        array_block.LatticeFFTUnavailable, match="2 distinct element shapes"
+        array_block.LatticeFFTUnavailable, match="3 distinct element shapes"
     ) as exc:
         s.compute_y_matrix()
-    assert "feed_break halves each fed segment centre" in str(exc.value)
+    assert "the same site on every identical element" in str(exc.value)
 
 
 def test_the_array_block_route_off_is_unchanged_after_a_flag_on_solve():
@@ -186,11 +225,14 @@ def test_the_h_matrix_route_carries_the_break(feed_break):
 # -- the rotational-symmetry sector route -------------------------------------
 
 
-def _screen(n_rad=4, mast=10.0, nmast=11, fseg=2, loads=False, back=False, **kw):
+def _screen(
+    n_rad=4, mast=10.0, nmast=11, fseg=2, loads=False, back=False, a=1e-3, **kw
+):
     """A vertical over `n_rad` elevated radials in free space, fed at the
     centre of the vertical's segment `fseg`. `loads`: a 0 V port (a lumped
     load's spelling) at the centre of every radial's segment 2 from the hub.
-    `back`: every other radial drawn from its tip to the hub."""
+    `back`: every other radial drawn from its tip to the hub. `a`: the
+    radius of every wire."""
     wires = [np.array([(0.0, 0.0, 3.0), (0.0, 0.0, 3.0 + mast)])]
     for i in range(n_rad):
         p = 2 * math.pi * i / n_rad
@@ -208,7 +250,7 @@ def _screen(n_rad=4, mast=10.0, nmast=11, fseg=2, loads=False, back=False, **kw)
     return dict(
         wires=wires,
         n_per_edge_per_wire=[[nmast]] + [[7]] * n_rad,
-        wire_radius=1e-3,
+        wire_radius=a,
         wavelength=40.0,
         degree=2,
         feeds=feeds,
@@ -217,12 +259,25 @@ def _screen(n_rad=4, mast=10.0, nmast=11, fseg=2, loads=False, back=False, **kw)
     )
 
 
-def _lone(**kw):
-    """`_screen` at eight radials with a 0 V port on radial 0 alone. The
-    harmonic route refuses it (condition 4); the split serves it, the fed
-    radial inside R."""
+def _lone(seg=3, v=0j, every=False, own=None, **kw):
+    """`_screen` at eight radials with a port of `v` volts (0 V: a load) at
+    the centre of radial 0's segment `seg` alone. The harmonic route
+    refuses it (condition 4); the split serves it, the fed radial inside R.
+    `every`: a 0 V port at the corresponding site of every other radial
+    too, the dense spelling of each image broken (radial 0's port keeps
+    its index, 1). `own`: a 0 V port of radial 1's own at its segment
+    `own`'s centre."""
     d = _screen(n_rad=8, **kw)
-    d["feeds"] = d["feeds"] + [(1, 3.5 * 10.0 / 7, 0j)]
+    back = kw.get("back", False)
+
+    def at(i):
+        return ((6 - seg if back and i % 2 else seg) + 0.5) * 10.0 / 7
+
+    d["feeds"] = d["feeds"] + [(1, at(0), v)]
+    if every:
+        d["feeds"] += [(1 + i, at(i), 0j) for i in range(1, 8)]
+    if own is not None:
+        d["feeds"] += [(2, (own + 0.5) * 10.0 / 7, 0j)]
     return d
 
 
@@ -288,16 +343,27 @@ CARRIED = {
 }
 
 
+@pytest.mark.parametrize("ek", [False, "auto"])
 @pytest.mark.parametrize("kw", ["rotational_symmetry", "partial_rotational_symmetry"])
 @pytest.mark.parametrize("deck", list(CARRIED))
-def test_the_sector_route_carries_a_break_that_maps_onto_itself(deck, kw):
+def test_the_sector_route_carries_a_break_that_maps_onto_itself(deck, kw, ek):
     """Served flag off and flag on, each at the dense answer of its own
-    basis to rounding: the bar is the flag-off route's."""
+    basis to rounding: the bar is the flag-off route's. Under
+    exact_kernel="auto" too: every break here is between segments over
+    `EXACT_KERNEL_AUTO_BREAK_H_OVER_A` radii (the mast's halves at 455, a
+    radial's at 714), which the estimate does not ask, so "auto" is False
+    on the dense solve as on the route and nothing steps aside
+    (momwire#2407)."""
     for fb in (False, True):
-        s = _built(_screen(feed_break=fb, **CARRIED[deck]), **{kw: True})
+        s = _built(
+            _screen(feed_break=fb, exact_kernel=ek, **CARRIED[deck]), **{kw: True}
+        )
         assert s._rotational_map is not None
         assert s.rotational_symmetry_declined is None
-        dense = BSplineSolver(**_screen(feed_break=fb, **CARRIED[deck]))
+        dense = BSplineSolver(
+            **_screen(feed_break=fb, exact_kernel=ek, **CARRIED[deck])
+        )
+        assert dense.exact_kernel is False
         assert _rel(_y(s), _y(dense)) <= SECTOR_VS_DENSE
 
 
@@ -326,11 +392,103 @@ def test_the_sector_variable_carries_the_break(monkeypatch):
     )
 
 
-STEPS_ASIDE = {
+# -- a break whose images are not breaks: broken alike on every image ------
+
+# (deck, its keywords, the same deck with a 0 V port at every image's site,
+# the reading expected, the images' (wire, u))
+IMAGES = {
     # the split, R holding the loaded radial and its seven unloaded images
-    "a lone loaded radial": (_lone, {}, "not broken alike"),
+    "a lone loaded radial": (
+        _lone,
+        {},
+        {"every": True},
+        "split",
+        [(w, 7) for w in range(2, 9)],
+    ),
+    "a lone fed radial": (
+        _lone,
+        {"v": 1 + 0j},
+        {"every": True},
+        "split",
+        [(w, 7) for w in range(2, 9)],
+    ),
+    # every other radial drawn tip to hub reads the site as 2 n - u
+    "a lone loaded radial, half drawn backwards": (
+        _lone,
+        {"seg": 2, "back": True},
+        {"every": True},
+        "split",
+        [(w, 9 if w % 2 == 0 else 5) for w in range(2, 9)],
+    ),
     # C2v: the mirror x -> -x carries head wire 1 onto unloaded head wire 2
-    "a lone loaded head wire": (_tee, {"loaded": (1,)}, "not broken alike"),
+    "a lone loaded head wire": (
+        _tee,
+        {"loaded": (1,)},
+        {"loaded": (1, 2)},
+        "mirror",
+        [(2, 5)],
+    ),
+}
+
+
+def _reading(smap):
+    if smap.split is not None:
+        return "split"
+    return "harmonic" if smap.group is None else "mirror"
+
+
+@pytest.mark.parametrize("deck", list(IMAGES))
+def test_every_image_of_a_lone_break_is_broken_alike(deck):
+    """momwire#2407 (Steve, 12-23: "Shouldnt we make full reuse and
+    rotational symmetry work with feed_break"): a break whose images under
+    the deck's symmetry are not breaks is broken alike on every image, with
+    no source there, on every solve (`_congruent_elements.image_sites`), so
+    the route is taken and lands on the plain dense solve to its own bar.
+    The images are read off the geometry, not off the reading the route
+    takes, so the dense solve and every reading break the same sites. A
+    0 V port at every image site breaks the basis there too, so the deck
+    spelled that way is the same Y. Against the one site broken (main's
+    dense answer), the extra unknowns move Y by 7.1e-7 (a radial's segment
+    3), 1.8e-5 (its segment 2, nearer the hub) and 8.5e-7 (the head wire):
+    Steve's "only adds one unknown", under the 9e-3 of mesh error an
+    eight-radial screen carries at this mesh (scratch/2407-rotated-siblings)."""
+    make, kw, every_kw, reading, images = IMAGES[deck]
+    s = _built(make(feed_break=True, **kw), partial_rotational_symmetry=True)
+    assert s._rotational_map is not None
+    assert _reading(s._rotational_map) == reading
+    assert s.rotational_symmetry_declined is None
+    dense = BSplineSolver(**make(feed_break=True, **kw))
+    for solver in (s, dense):
+        assert sorted((w, u) for w, u, _s in solver._feed_break_siblings) == images
+    y = _y(s)
+    assert _rel(y, _y(dense)) <= SECTOR_VS_DENSE
+    n = y.shape[0]
+    every = _y(BSplineSolver(**make(feed_break=True, **{**kw, **every_kw})))
+    assert _rel(_y(dense), every[:n, :n]) <= SECTOR_VS_DENSE
+
+
+def test_the_images_are_flag_on_only():
+    """With the flag off nothing is broken, on the route or off it, and the
+    route is the flag-off route."""
+    served = _built(_lone(feed_break=False), partial_rotational_symmetry=True)
+    flag_off = BSplineSolver(**_lone(feed_break=False))
+    assert served._feed_break_siblings == () == flag_off._feed_break_siblings
+    assert _rel(_y(served), _y(flag_off)) <= SECTOR_VS_DENSE
+
+
+def test_an_image_that_cannot_take_its_break_leaves_every_image_unbroken():
+    """Radial 1's own port one segment from its image site: that image
+    cannot take the break (the sibling rule), so none is broken: the dense
+    solve breaks the two ports' sites alone."""
+    s = BSplineSolver(**_lone(feed_break=True, own=2))
+    assert s._feed_break_siblings == ()
+
+
+STEPS_ASIDE = {
+    # radial 1's own port at its segment 2's centre, one segment from the
+    # image site (segment 3's): breaking beside it is what the run rule
+    # declines, so the images cannot all be broken
+    "an image beside a port of its own": (_lone, {"own": 2}, "not broken alike"),
     # each radial's own centre, 1e-7 m from the idealised radial's
     "a break the idealisation moves": (_jittered, {}, "idealisation moves"),
 }
@@ -360,34 +518,59 @@ def test_the_sector_route_steps_aside_where_the_break_does_not_map(deck):
     assert np.array_equal(_y(s), _y(dense))
 
 
+@pytest.mark.parametrize("ek", ["auto", True])
 @pytest.mark.parametrize("kw", ["rotational_symmetry", "partial_rotational_symmetry"])
-def test_the_sector_route_steps_aside_where_the_break_engages_the_exact_kernel(kw):
-    """exact_kernel="auto" asks each break's segments (momwire#2418), so on
-    the reduced kernel a break engages the exact ring kernel on the dense
-    solve; the sector route's restricted rows never take it ("auto" is False
-    there), so carrying the break would answer ~1e-3 off the dense solve. It
-    steps aside: the dense answer bit for bit, with the note. Flag off,
-    nothing engages and the route is taken as before."""
-    dense = BSplineSolver(**_screen(exact_kernel="auto", feed_break=True))
+def test_the_sector_route_carries_a_break_that_engages_the_exact_kernel(kw, ek):
+    """exact_kernel="auto" asks each break's segments under 20 radii
+    (momwire#2418, momwire#2407), so on the reduced kernel such a break
+    engages the exact ring kernel on the dense solve. The route's
+    restricted rows take the kernel too (momwire#2407,
+    `_add_exact_kernel_correction`'s `restrict`), so it carries the break:
+    no step aside, the kernel on, and the dense answer to rounding. Flag
+    off, nothing engages "auto" on either. The wires here are 30 mm, so the
+    mast's halves are 15 radii long."""
+    fat = dict(exact_kernel=ek, a=0.03)
+    dense = BSplineSolver(**_screen(feed_break=True, **fat))
     assert dense.exact_kernel is True  # the break's halves engaged it
-    with pytest.warns(RotationalSymmetryDeclined, match="exact ring kernel") as rec:
-        s = BSplineSolver(**_screen(exact_kernel="auto", feed_break=True), **{kw: True})
-    assert f"{kw}=True: solved densely" in str(rec[0].message)
-    assert s._rotational_map is None and s.exact_kernel is True
-    assert np.array_equal(_y(s), _y(dense))
-    off = _built(_screen(exact_kernel="auto", feed_break=False), **{kw: True})
-    assert off._rotational_map is not None and off.exact_kernel is False
-    assert (
-        BSplineSolver(**_screen(exact_kernel="auto", feed_break=False)).exact_kernel
-        is False
-    )
+    s = _built(_screen(feed_break=True, **fat), **{kw: True})
+    assert s._rotational_map is not None
+    assert s.rotational_symmetry_declined is None
+    assert s.exact_kernel is True
+    assert _rel(_y(s), _y(dense)) <= SECTOR_VS_DENSE
+    if ek == "auto":
+        off = _built(_screen(feed_break=False, **fat), **{kw: True})
+        assert off._rotational_map is not None and off.exact_kernel is False
+        assert BSplineSolver(**_screen(feed_break=False, **fat)).exact_kernel is False
+
+
+@pytest.mark.parametrize("bend", [False, True])
+def test_a_lone_break_that_engages_the_exact_kernel_keeps_the_route(bend):
+    """The lone loaded radial on 30 mm wires: its images are broken, and
+    the breaks engage the exact kernel, which the route's restricted rows
+    take (momwire#2490), so the route serves it at the dense answer. With
+    `bend_exact_kernel` on too: its correction is reciprocal
+    (momwire#2503), so the block the split reads by transpose is the
+    filled one to rounding (`transpose_spread`)."""
+    fat = dict(exact_kernel="auto", a=0.03, bend_exact_kernel=bend)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RotationalSymmetryDeclined)
+        s = BSplineSolver(
+            **_lone(feed_break=True, **fat), partial_rotational_symmetry=True
+        )
+    assert s._rotational_map is not None and s.exact_kernel is True
+    assert len(s._feed_break_siblings) == 7
+    dense = BSplineSolver(**_lone(feed_break=True, **fat))
+    assert dense.exact_kernel is True
+    assert _rel(_y(s), _y(dense)) <= SECTOR_VS_DENSE
+    assert (s.bend_exact_kernel_pairs > 0) is bend
+    assert s.rotational_symmetry_stats["transpose_spread"] <= 1e-12
 
 
 def test_the_split_carries_a_lone_break_outside_r(monkeypatch):
-    """The lone loaded head wire that the mirror group cannot carry, read
-    by the split alone: the head is in T, which the rotation never moves, so
-    the break is carried there. (Offered every reading, the mirror group is
-    the cheaper and steps aside: the route is judged on the reading taken.)"""
+    """The lone loaded head wire read by the split alone: the head is in T,
+    which the rotation never moves, so its breaks (its own and its mirror
+    image's, `image_sites`) are carried there, as the mirror group carries
+    them when every reading is offered."""
     import momwire._rotational_symmetry as RS
 
     monkeypatch.setattr(RS, "READINGS", ("split",))

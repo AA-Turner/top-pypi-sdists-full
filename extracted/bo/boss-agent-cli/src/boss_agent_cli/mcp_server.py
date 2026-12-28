@@ -49,6 +49,7 @@ from boss_agent_cli.output import (
 	serialization_failure_envelope,
 	serialization_safety_markers,
 )
+from boss_agent_cli.schema.tool_policy import MCP_TOOL_OUTPUT_SCHEMA
 from boss_agent_cli.schema.tool_policy import (
 	READ_ONLY_TOOL_NAMES as _READ_ONLY_TOOL_NAMES,
 )
@@ -282,7 +283,12 @@ def _static_read_only(tool: Tool) -> bool:
 #: ``mcp.types.Tool`` 替身没有 ``model_copy``，模块导入不能依赖它。
 def _annotated_tools() -> list[Tool]:
 	return [
-		tool.model_copy(update={"annotations": ToolAnnotations(read_only_hint=_static_read_only(tool))})
+		tool.model_copy(
+			update={
+				"annotations": ToolAnnotations(read_only_hint=_static_read_only(tool)),
+				"output_schema": MCP_TOOL_OUTPUT_SCHEMA,
+			}
+		)
 		for tool in TOOLS
 	]
 
@@ -297,6 +303,17 @@ def _annotated_tools() -> list[Tool]:
 #: 否则超时 / 取消会误报 ``outcome_unknown`` 并让 Agent 去核对并不存在的平台写入
 #: （Issue #2414、#2454）。守卫测试保证 schema 默认 dry_run=true 的工具都登记在案。
 _DRY_RUN_DEFAULT_TOOL_NAMES = frozenset({"boss_agent_run", "boss_agent_train"})
+
+#: CLI 在认证、平台请求与本地预约之前检查 ``--yes``（更早的停止 / 参数 / 重复
+#: 记录守卫同样不会派发写入），且仅严格 ``yes=true`` 才会追加该参数
+#: （``mcp_args._build_args``）。未批准时即使子进程中断、超时或输出不可解析，
+#: 平台写入也不可能发生；静态注解仍保持写工具（``readOnlyHint=false``）。
+_CONFIRMATION_REQUIRED_WRITE_TOOLS = frozenset({
+	"boss_hr_greet",
+	"boss_hr_collect",
+	"boss_hr_location",
+	"boss_hr_accept_resume",
+})
 
 _WRITE_INTERRUPT_RECOVERY = "检查本地 checkpoint 与平台实际结果，再显式恢复；未确认的写操作不要直接重试"
 _READ_INTERRUPT_RECOVERY = "只读命令已中断，不产生平台写入；如仍需结果，可按原参数重新调用"
@@ -358,6 +375,10 @@ _LOCAL_RESUME_EDIT_INTERRUPT_RECOVERY = (
 _LOCAL_CONFIG_INTERRUPT_RECOVERY = (
 	"配置写入已中断；本地配置可能已部分更新。先运行 boss_config list 核对当前值，再决定是否重试；不产生平台写入"
 )
+_LOCAL_CLEAN_INTERRUPT_RECOVERY = (
+	"本地清理已中断；本地缓存、数据库或文件可能已部分清理，也可能尚未执行。"
+	"先运行 boss clean --dry-run 核对当前状态，再决定是否重试；不产生平台写入"
+)
 #: 候选池 / 预设 / watch / crawl 导入只写本地 SQLite，没有平台写入也没有
 #: checkpoint：按通用写文案把 Agent 引向「平台实际结果」等于让它核对不存在的
 #: 现场（Issue #3382，与 #2975 同族）。
@@ -370,13 +391,18 @@ _LOCAL_PRESET_INTERRUPT_RECOVERY = (
 _LOCAL_WATCH_INTERRUPT_RECOVERY = (
 	"watch 写入已中断；本机 watch 可能已写入。先运行 boss_watch_list 核对，再决定是否重试；不产生平台写入"
 )
+_LOCAL_WATCH_RUN_INTERRUPT_RECOVERY = (
+	"watch 运行已中断；平台侧只读，本机 watch 已见记录与详情缓存可能已部分更新。"
+	"先运行 boss_stats 核对本机 watch 命中，再核对同目录缓存，确认后再决定是否重试；不产生平台写入"
+)
 _LOCAL_CRAWL_IMPORT_INTERRUPT_RECOVERY = (
 	"候选池导入已中断；本机条目可能已部分写入。先运行 boss_shortlist_list 核对，再决定是否重试；不产生平台写入"
 )
 #: agent stop 只写本地 stop 闩锁，review approve/reject 只改本机复核队列与
 #: pending-actions；同样没有平台现场可核对（Issue #3386）。
 _LOCAL_AGENT_STOP_INTERRUPT_RECOVERY = (
-	"停止请求已写入本机闩锁；不产生平台写入。先运行 boss_agent_stats 核对停止状态，再决定是否重试"
+	"停止请求可能已写入本机停止闩锁，也可能尚未写入（本地状态未确认）；不产生平台写入。"
+	"先运行 boss_agent_stats 核对停止状态，再决定是否重试"
 )
 _LOCAL_AGENT_REVIEW_INTERRUPT_RECOVERY = (
 	"复核状态已中断；本机复核队列可能已更新。先运行 boss_agent_review 或 boss_agent_pending 核对，再决定是否重试；不产生平台写入"
@@ -392,12 +418,16 @@ _LOCAL_OUTPUT_INTERRUPT_RECOVERY = (
 def _write_interrupt_recovery(args: tuple[str, ...]) -> str:
 	if args and args[0] == "config":
 		return _LOCAL_CONFIG_INTERRUPT_RECOVERY
+	if args and args[0] == "clean":
+		return _LOCAL_CLEAN_INTERRUPT_RECOVERY
 	if args[:2] in {("shortlist", "add"), ("shortlist", "annotate"), ("shortlist", "remove")}:
 		return _LOCAL_SHORTLIST_INTERRUPT_RECOVERY
 	if args[:2] in {("preset", "add"), ("preset", "remove")}:
 		return _LOCAL_PRESET_INTERRUPT_RECOVERY
 	if args[:2] in {("watch", "add"), ("watch", "remove")}:
 		return _LOCAL_WATCH_INTERRUPT_RECOVERY
+	if args[:2] == ("watch", "run"):
+		return _LOCAL_WATCH_RUN_INTERRUPT_RECOVERY
 	if args[:2] == ("crawl", "shortlist"):
 		return _LOCAL_CRAWL_IMPORT_INTERRUPT_RECOVERY
 	if args[:2] == ("hr", "download-resume"):
@@ -504,6 +534,11 @@ def _tool_may_write(tool_name: str, arguments: dict[str, Any] | None = None) -> 
 		return False
 	if tool_name in _DRY_RUN_DEFAULT_TOOL_NAMES and "dry_run" not in arguments:
 		# schema 默认 dry_run=true：省略键与显式 true 的 argv 完全相同。
+		return False
+	if tool_name in _CONFIRMATION_REQUIRED_WRITE_TOOLS and arguments.get("yes") is not True:
+		# 未获批准的确认门调用会返回 CONFIRMATION_REQUIRED（或被更早的停止 / 参数 /
+		# 重复记录守卫拦下），不会登录、请求平台或写本地预约；只有严格 yes=true
+		# 才可能派发写操作。
 		return False
 	if tool_name == "boss_batch_greet":
 		# limit=0：CLI 在收集候选之前判断上限，只做一次搜索、不发出任何招呼
@@ -925,7 +960,7 @@ def _parse_cli_output(
 	)
 
 
-def _serialize_tool_result(payload: dict[str, Any]) -> tuple[str, bool]:
+def _serialize_tool_result(payload: dict[str, Any]) -> tuple[str, bool, Any]:
 	"""把工具结果序列化成可直接放进 ``TextContent`` 的文本。
 
 	平台字段或本地坏文件里可能出现 JSON 合法的孤立代理转义（``\\udcff`` /
@@ -953,10 +988,12 @@ def _serialize_tool_result(payload: dict[str, Any]) -> tuple[str, bool]:
 			markers = serialization_safety_markers(dict.get(error, "details"), code=dict.get(error, "code"))
 		# 快路径：正常结果与修复前逐字节一致。
 		text = json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False)
+		structured = json.loads(text)
 		final_ok = payload.get("ok") is True
 	except (TypeError, ValueError, RecursionError):
 		try:
 			text = json.dumps(json_safe_value(payload), ensure_ascii=False, indent=2, allow_nan=False)
+			structured = json.loads(text)
 			final_ok = payload.get("ok") is True
 		except (TypeError, ValueError, RecursionError):
 			command = payload.get("command") if isinstance(payload, dict) else None
@@ -964,13 +1001,40 @@ def _serialize_tool_result(payload: dict[str, Any]) -> tuple[str, bool]:
 			text = json.dumps(
 				fallback_payload, ensure_ascii=False, indent=2, allow_nan=False
 			)
+			structured = json.loads(text)
 			final_ok = False
-	return text.encode("utf-8", "backslashreplace").decode("utf-8"), final_ok
+	text = text.encode("utf-8", "backslashreplace").decode("utf-8")
+	return text, final_ok, _structured_safe_value(structured)
 
 
 def _dumps_tool_result(payload: dict[str, Any]) -> str:
 	"""保留工具结果序列化的字符串兼容接口。"""
 	return _serialize_tool_result(payload)[0]
+
+
+def _structured_safe_value(value: Any) -> Any:
+	"""Return a JSON-serializable copy safe for both Pydantic and strict JSON.
+
+	``_serialize_tool_result`` escapes lone surrogates to literal ``\\udcff``
+	sequences in the text channel.  Structured content must do the same before
+	it enters the SDK model; otherwise ``CallToolResult.model_dump_json`` can
+	fail while encoding UTF-8.
+	"""
+	if isinstance(value, str):
+		return "".join(
+			char.encode("utf-8", "backslashreplace").decode("utf-8")
+			if 0xD800 <= ord(char) <= 0xDFFF
+			else char
+			for char in value
+		)
+	if isinstance(value, dict):
+		return {
+			_structured_safe_value(key): _structured_safe_value(item)
+			for key, item in value.items()
+		}
+	if isinstance(value, (list, tuple)):
+		return [_structured_safe_value(item) for item in value]
+	return value
 
 
 def _invalid_launch_args(args: tuple[str, ...], reason: str) -> dict[str, Any]:
@@ -984,9 +1048,14 @@ def _invalid_launch_args(args: tuple[str, ...], reason: str) -> dict[str, Any]:
 	)
 
 
+def _is_windows_cli() -> bool:
+	"""Return True for Windows hosts, while staying patchable in tests."""
+	return os.name == "nt" or sys.platform == "win32"
+
+
 def _boss_child_env() -> dict[str, str] | None:
 	"""机器调用已生成最终 argv；Windows 子进程不应再做控制台参数展开。"""
-	return {**os.environ, MCP_LITERAL_ARGV_ENV: "1"} if os.name == "nt" else None
+	return {**os.environ, MCP_LITERAL_ARGV_ENV: "1"} if _is_windows_cli() else None
 
 
 def _run_boss(*args: str, may_write: bool = True) -> dict[str, Any]:
@@ -1011,26 +1080,298 @@ def _run_boss(*args: str, may_write: bool = True) -> dict[str, Any]:
 			"参数提示由 --help 给出，输入未进入 CLI"
 		)
 		return estimate_error
+	# Keep subprocess.run as the default synchronous path so embedders/mocks that
+	# patch it keep the same call contract. Real runs use Popen below because
+	# run(timeout=...) only kills the direct child and leaves descendants holding
+	# inherited stdout/stderr pipes alive.
+	run_impl = subprocess.run
+	if getattr(run_impl, "__module__", "") != "subprocess" or getattr(run_impl, "__name__", "") != "run":
+		try:
+			result = run_impl(
+				cmd,
+				capture_output=True,
+				text=True,
+				timeout=timeout,
+				stdin=subprocess.DEVNULL,
+				env=_boss_child_env(),
+			)
+		except subprocess.TimeoutExpired:
+			return _cli_failure(
+				args,
+				"WORKFLOW_TIMEOUT",
+				"底层 CLI 超时",
+				outcome_unknown=may_write,
+				recovery_action=_write_interrupt_recovery(args) if may_write else _read_interrupt_recovery(args),
+			)
+		except OSError as exc:
+			return _spawn_failure(args, exc)
+		return _parse_cli_output(args, result.stdout, result.stderr, returncode=result.returncode, may_write=may_write)
+
+	process: subprocess.Popen[bytes]
+	output: tuple[bytes, bytes] = (b"", b"")
+	timed_out = False
 	try:
-		result = subprocess.run(
-			cmd,
-			capture_output=True,
-			text=True,
-			timeout=timeout,
-			stdin=subprocess.DEVNULL,
-			env=_boss_child_env(),
-		)
-	except subprocess.TimeoutExpired:
+		if _is_windows_cli():
+			process = subprocess.Popen(
+				cmd,
+				stdin=subprocess.DEVNULL,
+				stdout=subprocess.PIPE,
+				stderr=subprocess.PIPE,
+				env=_boss_child_env(),
+				creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200),
+			)
+		else:
+			process = subprocess.Popen(
+				cmd,
+				stdin=subprocess.DEVNULL,
+				stdout=subprocess.PIPE,
+				stderr=subprocess.PIPE,
+				env=_boss_child_env(),
+				start_new_session=True,
+			)
+	except OSError as exc:
+		# 只有 Popen 本身失败才能断言「子进程从未启动」。
+		return _spawn_failure(args, exc)
+	try:
+		try:
+			output = process.communicate(timeout=timeout)
+		except subprocess.TimeoutExpired as exc:
+			timed_out = True
+			output = _stop_sync_cli_process(process, exc)
+	except OSError:
+		# 子进程已经启动；communicate 失败不能伪装成启动失败，更不能把写工具
+		# 标成「未产生任何平台操作」。先限时清理已启动的进程树，再按结果未知返回。
+		_cleanup_sync_cli_process(process)
 		return _cli_failure(
 			args,
-			"WORKFLOW_TIMEOUT",
-			"底层 CLI 超时",
+			"CLI_ERROR",
+			"底层 CLI 输出读取失败",
 			outcome_unknown=may_write,
-			recovery_action=_write_interrupt_recovery(args) if may_write else _read_interrupt_recovery(args),
+			recovery_action=_write_interrupt_recovery(args) if may_write else _READ_UNPARSEABLE_RECOVERY,
 		)
-	except OSError as exc:
-		return _spawn_failure(args, exc)
-	return _parse_cli_output(args, result.stdout, result.stderr, returncode=result.returncode, may_write=may_write)
+	if timed_out:
+		return _interrupted_failure(args, "WORKFLOW_TIMEOUT", output[0], may_write=may_write)
+	stdout, stderr = output
+	return _parse_cli_output(
+		args,
+		stdout.decode("utf-8", errors="replace"),
+		stderr.decode("utf-8", errors="replace"),
+		returncode=process.returncode,
+		may_write=may_write,
+	)
+
+
+def _terminate_sync_process_tree(process: subprocess.Popen[bytes]) -> None:
+	"""Best-effort cleanup for descendants that still hold the inherited pipes.
+
+	POSIX children are started in their own session, so the process-group leader
+	id is the child pid. Windows falls back to ``taskkill /T /F`` because orphaned
+	grandchildren cannot be enumerated reliably after the parent exits (same
+	known limitation documented by ``evals/run_eval.py`` and ``ai local pull``).
+	"""
+	if _is_windows_cli():
+		try:
+			subprocess.run(
+				["taskkill", "/PID", str(process.pid), "/T", "/F"],
+				stdin=subprocess.DEVNULL,
+				stdout=subprocess.DEVNULL,
+				stderr=subprocess.DEVNULL,
+				timeout=10,
+				check=False,
+			)
+		except (OSError, subprocess.SubprocessError):
+			pass
+		try:
+			process.kill()
+		except OSError:
+			pass
+		return
+	try:
+		os.killpg(process.pid, signal.SIGKILL)
+	except OSError:
+		pass
+
+
+def _signal_sync_cli(process: subprocess.Popen[bytes], sig: int) -> None:
+	try:
+		process.send_signal(sig)
+	except (OSError, ValueError):
+		pass
+
+
+def _stop_sync_cli_process(
+	process: subprocess.Popen[bytes],
+	timeout_exc: subprocess.TimeoutExpired,
+) -> tuple[bytes, bytes]:
+	"""Gracefully interrupt then kill the CLI tree within bounded grace periods."""
+	output = _partial_sync_output(process, timeout_exc)
+	if process.returncode is None:
+		_signal_sync_cli(process, _cli_interrupt_signal())
+	output, drained = _wait_sync_child_grace(process, output, _CHECKPOINT_GRACE_SECONDS)
+	if process.poll() is None or not drained:
+		try:
+			process.terminate()
+		except OSError:
+			pass
+	output, drained = _wait_sync_child_grace(process, output, _TERMINATE_GRACE_SECONDS)
+	if drained:
+		_close_sync_pipes_if_safe(process)
+		return output
+	_terminate_sync_process_tree(process)
+	output, _ = _wait_sync_child_grace(process, output, _TERMINATE_GRACE_SECONDS)
+	_close_sync_pipes_if_safe(process)
+	return output
+
+
+def _wait_sync_child_grace(
+	process: subprocess.Popen[bytes],
+	output: tuple[bytes, bytes],
+	grace: float,
+) -> tuple[tuple[bytes, bytes], bool]:
+	"""Drain the child's pipes during the grace window.
+
+	``Popen.wait()`` does not read stdout/stderr. After SIGINT the CLI writes its
+	checkpoint envelope to stdout, so waiting without communicate loses that
+	envelope (or deadlocks when the output fills the pipe). ``communicate`` keeps
+	prior partial output and appends anything written during the grace period.
+	The boolean is True only when ``communicate`` returned after the child exited,
+	so callers do not signal a reaped PID or a process group that may have been
+	reused by an unrelated process.
+	"""
+	try:
+		stdout, stderr = process.communicate(timeout=grace)
+	except subprocess.TimeoutExpired as exc:
+		return _merge_communicate_output(output, _partial_sync_output(process, exc)), False
+	except (OSError, ValueError):
+		# 读取管道失败的兜底：不要吞掉已经拿到的 partial output。
+		return output, False
+	return _merge_communicate_output(output, (stdout, stderr)), True
+
+
+def _close_sync_pipes_if_safe(process: subprocess.Popen[bytes]) -> None:
+	"""Close only pipes that have no live reader/owner left.
+
+	Never block on ``close()`` while a Windows reader thread may still be
+	draining a pipe held by a descendant: that would turn bounded timeout
+	cleanup back into an unbounded wait.
+	"""
+	for pipe in (process.stdin, process.stdout, process.stderr):
+		if pipe is None or getattr(pipe, "closed", False):
+			continue
+		if _is_windows_cli() and _pipe_has_live_thread(process, pipe):
+			continue
+		try:
+			pipe.close()
+		except (OSError, ValueError):
+			pass
+
+
+def _pipe_has_live_thread(process: subprocess.Popen[bytes], pipe: object) -> bool:
+	threads = []
+	if pipe is process.stdout:
+		threads.append(getattr(process, "stdout_thread", None))
+	elif pipe is process.stderr:
+		threads.append(getattr(process, "stderr_thread", None))
+	elif pipe is process.stdin:
+		threads.append(getattr(process, "_stdin_thread", None))
+	threads.append(getattr(pipe, "_reader_thread", None))
+	for thread in threads:
+		if thread is None:
+			continue
+		try:
+			alive = thread.is_alive()
+		except (AttributeError, RuntimeError):
+			continue
+		if alive is True:
+			return True
+	return False
+
+
+def _cleanup_sync_cli_process(
+	process: subprocess.Popen[bytes],
+	*,
+	interrupt_signal: int | None = None,
+) -> None:
+	if interrupt_signal is not None:
+		_signal_sync_cli(process, interrupt_signal)
+		if _drain_sync_child_bounded(process, _CHECKPOINT_GRACE_SECONDS):
+			_close_sync_pipes_if_safe(process)
+			return
+	if process.poll() is None:
+		try:
+			process.terminate()
+		except OSError:
+			pass
+	if _drain_sync_child_bounded(process, _TERMINATE_GRACE_SECONDS):
+		_close_sync_pipes_if_safe(process)
+		return
+	_terminate_sync_process_tree(process)
+	_drain_sync_child_bounded(process, _TERMINATE_GRACE_SECONDS)
+	_close_sync_pipes_if_safe(process)
+
+
+def _drain_sync_child_bounded(process: subprocess.Popen[bytes], grace: float) -> bool:
+	"""Return True only when ``communicate`` completed without a timeout."""
+	try:
+		process.communicate(timeout=grace)
+		return True
+	except subprocess.TimeoutExpired:
+		return False
+	except (OSError, ValueError):
+		return False
+
+
+def _partial_sync_output(
+	process: subprocess.Popen[bytes],
+	timeout_exc: subprocess.TimeoutExpired,
+) -> tuple[bytes, bytes]:
+	stdout = timeout_exc.stdout
+	if stdout is None:
+		stdout = timeout_exc.output
+	stdout = stdout or b""
+	stderr = timeout_exc.stderr or b""
+	if isinstance(stdout, str):
+		stdout = stdout.encode("utf-8", errors="replace")
+	if isinstance(stderr, str):
+		stderr = stderr.encode("utf-8", errors="replace")
+	return stdout, stderr
+
+
+def _merge_partial_output(
+	before: tuple[bytes, bytes],
+	after: tuple[bytes, bytes],
+) -> tuple[bytes, bytes]:
+	"""Append newly read stdout/stderr chunks to an earlier partial snapshot."""
+	return before[0] + after[0], before[1] + after[1]
+
+
+def _merge_communicate_output(
+	before: tuple[bytes, bytes],
+	after: tuple[bytes, bytes],
+) -> tuple[bytes, bytes]:
+	"""Merge repeated ``Popen.communicate`` results after a timeout.
+
+	CPython's ``Popen._communicate`` returns the cumulative buffer for both
+	``TimeoutExpired`` snapshots and later calls. Embedders and tests may also
+	provide a shorter snapshot that only contains bytes just read, so keep the
+	longer prefix when one side is already a prefix of the other.
+	"""
+	def _merge_single(previous: bytes, later: bytes) -> bytes:
+		if not later:
+			return previous
+		if not previous:
+			return later
+		if later.startswith(previous):
+			return later
+		if previous.startswith(later):
+			# communicate() may return a cumulative snapshot that does not include
+			# bytes already read out of the pipe; never drop the previous buffer.
+			return previous
+		if previous.endswith(later):
+			return previous
+		return previous + later
+
+	return _merge_single(before[0], after[0]), _merge_single(before[1], after[1])
 
 
 async def _stop_cli_process(
@@ -1100,8 +1441,9 @@ def _interrupted_failure(
 	try:
 		checkpoint_result = json.loads(stdout)
 	except (ValueError, RecursionError):
-		# ValueError 已覆盖 JSONDecodeError / UnicodeDecodeError 与超长整数。
-		checkpoint_result = None
+		# 子进程在 SIGINT 前可能已输出诊断/进度文本。只在明确以 JSON 对象
+		# 收尾时尝试最后一段合法信封，不能把任意行文本误当 checkpoint。
+		checkpoint_result = _trailing_json_object(stdout)
 	if isinstance(checkpoint_result, dict) and _is_cli_envelope(checkpoint_result, None):
 		child_error = checkpoint_result.get("error")
 		if isinstance(child_error, dict) and child_error.get("code") in RISK_ERROR_CONTRACTS:
@@ -1116,6 +1458,84 @@ def _interrupted_failure(
 		recovery_action=_write_interrupt_recovery(args) if may_write else _read_interrupt_recovery(args),
 		checkpoint_result=checkpoint_result if isinstance(checkpoint_result, dict) else None,
 	)
+
+
+def _trailing_json_object(raw: bytes) -> Any:
+	"""Extract the last complete JSON object from byte output, if any."""
+	if not raw:
+		return None
+	text = raw.decode("utf-8", errors="replace").rstrip()
+	if not text.endswith("}"):
+		return None
+	try:
+		parsed = json.loads(text)
+	except (ValueError, RecursionError):
+		parsed = None
+	if isinstance(parsed, dict):
+		return parsed
+
+	# Prefer the object whose closing brace ends the buffer. A single forward
+	# scan handles nested objects and rejects braces inside JSON strings without
+	# repeatedly parsing a growing suffix of hostile ``{`` noise.
+	stack: list[int] = []
+	in_string = False
+	escaped = False
+	for index, char in enumerate(text):
+		if in_string:
+			if escaped:
+				escaped = False
+			elif char == "\\":
+				escaped = True
+			elif char == '"':
+				in_string = False
+			continue
+		if char == '"':
+			in_string = True
+		elif char == "{":
+			stack.append(index)
+		elif char == "}" and stack:
+			start = stack.pop()
+			if index == len(text) - 1:
+				try:
+					parsed = json.loads(text[start:])
+				except (ValueError, RecursionError):
+					parsed = None
+				if isinstance(parsed, dict):
+					return parsed
+
+	# Malformed diagnostic quotes before the envelope can make the forward
+	# scan miss it. Keep a bounded suffix fallback for line-start objects.
+	line_candidates: list[int] = []
+	newline = text.rfind("\n{")
+	if newline != -1:
+		line_candidates.append(newline + 1)
+	if text.startswith("{"):
+		line_candidates.append(0)
+	candidates: list[int] = []
+	seen: set[int] = set()
+	for candidate in line_candidates:
+		if candidate not in seen:
+			seen.add(candidate)
+			candidates.append(candidate)
+	start = text.rfind("{")
+	for _ in range(64):
+		if start == -1:
+			break
+		if start not in seen:
+			seen.add(start)
+			candidates.append(start)
+		if start == 0:
+			break
+		start = text.rfind("{", 0, start)
+	for start in candidates:
+		try:
+			parsed = json.loads(text[start:])
+		except (ValueError, RecursionError):
+			continue
+		if isinstance(parsed, dict):
+			return parsed
+		return None
+	return None
 
 
 def _async_launch_args(args: tuple[str, ...]) -> tuple[str, ...]:
@@ -1217,13 +1637,11 @@ async def list_tools(ctx: Any, params: "PaginatedRequestParams | None" = None) -
 
 
 def _tool_argument_error(tool_name: str, message: str) -> CallToolResult:
+	text = envelope_error(tool_name, code="INVALID_PARAM", message=message, details={"tool": tool_name})
+	structured = _structured_safe_value(json.loads(text))
 	return CallToolResult(
-		content=[
-			TextContent(
-				type="text",
-				text=envelope_error(tool_name, code="INVALID_PARAM", message=message, details={"tool": tool_name}),
-			)
-		],
+		content=[TextContent(type="text", text=text)],
+		structured_content=structured,
 		is_error=True,
 	)
 
@@ -1619,9 +2037,10 @@ async def _call_tool(ctx: Any, params: CallToolRequestParams) -> CallToolResult:
 	with operation_scope(identity):
 		result = await _run_boss_async(*args, may_write=_tool_may_write(params.name, arguments))
 		# 最终序列化的 ok 同时决定 MCP 的 is_error，包含降级失败。
-		text, final_ok = _serialize_tool_result(result)
+		text, final_ok, structured = _serialize_tool_result(result)
 		return CallToolResult(
 			content=[TextContent(type="text", text=text)],
+			structured_content=structured,
 			is_error=not final_ok,
 		)
 

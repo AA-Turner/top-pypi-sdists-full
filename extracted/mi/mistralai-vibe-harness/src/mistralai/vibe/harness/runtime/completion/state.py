@@ -17,6 +17,7 @@ from .profile import (
     ReasoningLevel,
     ReasoningSupport,
 )
+from .profile.bounds import MAXIMUM_IMAGE_LIMIT
 
 
 def _unset(value: object) -> bool:
@@ -128,8 +129,8 @@ class CompletionCatalogueSnapshot(RuntimeModel):
     """What the provider's catalogue said about the Session's model.
 
     Saved in the Session state so a restored Session keeps the facts it opened with;
-    only its image limit is read again (`resolve_completion_catalogues`). All fields
-    `None` means the catalogue had no usable entry.
+    only its image limit is asked for again (`resolve_completion_catalogues`). All
+    catalogue fields `None` means the catalogue had no usable entry.
     """
 
     endpoint: str
@@ -143,8 +144,15 @@ class CompletionCatalogueSnapshot(RuntimeModel):
     # Written only when the catalogue said, so a snapshot without it reads as before.
     structured_output: bool | None = Field(default=None, exclude_if=_unset)
     name: str | None = Field(default=None, exclude_if=_unset)
-    # A restore replaces the saved value with the card's value now (`_agent_catalogue`).
+    # A restore replaces it with the card's value now, unless the card has no usable
+    # answer (`_agent_catalogue`).
     max_images: int | None = Field(default=None, exclude_if=_unset)
+    # The limit a refusal for too many images named (`SessionTransaction.lower_image_limit`).
+    # Not the catalogue's: it holds the Session's image limit, and that of a compaction
+    # model on the same route, over the card and a `max_images` setting, on every open.
+    refused_max_images: int | None = Field(
+        default=None, gt=0, le=MAXIMUM_IMAGE_LIMIT, exclude_if=_unset
+    )
 
     @classmethod
     def of(

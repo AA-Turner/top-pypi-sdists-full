@@ -700,6 +700,7 @@ def _run_mtp_autotune(
 
     # DEDICATED scratch, never the live ``kv_cache``: under capture that is
     # tiny and the page table walks past it at batch>=2.
+    from tkv.runtime._autotune_dispatch import mtp_verify_most_splits
     from tkv.runtime._autotune_warm import _alloc_scratch_kv_cache
 
     try:
@@ -802,6 +803,7 @@ def _run_mtp_autotune(
             best_t = float("inf")
             best_splits = 1
             per_split = []
+            most = mtp_verify_most_splits(b, h_kv, int(wrapper._num_sms))
             for splits in _MTP_AUTOTUNE_SPLITS:
                 try:
                     t = time_call(
@@ -835,7 +837,8 @@ def _run_mtp_autotune(
                     failures.append((b, bucket, splits, type(e).__name__, str(e)))
                     continue
                 per_split.append((splits, t))
-                if t < best_t:
+                # Counts above the most a launch takes are timed so that the log shows what the limit costs.
+                if splits <= most and t < best_t:
                     best_t = t
                     best_splits = splits
             if per_split:

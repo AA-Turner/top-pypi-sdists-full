@@ -1998,12 +1998,13 @@ def test_kcl_nullspace_moves_the_executables_solve_within_its_drift(
 # --- momwire#2407: feed_break (reach 9 since 2026-12-21, off by default) --------
 #
 # nec5-bs2 runs MOMWIRE_X_FEED_BREAK=1 as its launcher does (EXE_FEATURES),
-# line 2 naming `+feed_break` and no "uncertified" note at any level it
-# reaches. On the NEC-5 dialect the break never acts (the seam already cuts a
-# knot feed into a node gap), so the printout is the flag-off one but for
-# line 2. nec5-razor2p takes the variable and ignores it (EXE_IGNORED), as
-# Python's razor2p does: line 2 names nothing and the bytes are the off ones.
-# The decks are the invented ones of tests/data/feed_break_2407.
+# with no "uncertified" note at any level it reaches. On the NEC-5 dialect
+# the break never acts (the seam already cuts a knot feed into a node gap),
+# and line 2 names the feature only where it acts (momwire#2407, 12-23), so
+# the printout is the flag-off one byte for byte, line 2 included.
+# nec5-razor2p takes the variable and ignores it (EXE_IGNORED), as Python's
+# razor2p does: line 2 names nothing and the bytes are the off ones. The
+# decks are the invented ones of tests/data/feed_break_2407.
 
 _FEED_BREAK = "MOMWIRE_X_FEED_BREAK"
 _FEED_BREAK_DECKS = sorted((ROOT / "tests" / "data" / "feed_break_2407").glob("*.nec"))
@@ -2013,8 +2014,8 @@ _FEED_BREAK_DECKS = sorted((ROOT / "tests" / "data" / "feed_break_2407").glob("*
 @pytest.mark.parametrize("deck", _FEED_BREAK_DECKS, ids=lambda p: p.stem)
 def test_feed_break_answers_as_the_launcher(deck, tmp_path, monkeypatch):
     """Set on: the executable's printout is the launcher's under the fixture
-    gates' platform rule, and line 2 names it on bs2 (never uncertified)
-    and not on razor2p."""
+    gates' platform rule, and line 2 names it on neither bs2 (where it acts
+    nowhere on this dialect) nor razor2p, never uncertified."""
     monkeypatch.delenv(_FEED_BREAK, raising=False)
 
     def prepare(d):
@@ -2026,18 +2027,16 @@ def test_feed_break_answers_as_the_launcher(deck, tmp_path, monkeypatch):
     _same_by_platform(exe, ref, de, dl)
     line2 = (de / "fb.out").read_bytes().split(b"\n")[1]
     assert b"uncertified" not in line2, line2
-    if BASIS == "bs2":
-        assert line2.rstrip(b"\r").endswith(b" +feed_break"), line2
-    else:
-        assert b"feed_break" not in line2, line2
+    assert b"feed_break" not in line2, line2
 
 
 @pytest.mark.reach(9)
 @pytest.mark.parametrize("deck", _FEED_BREAK_DECKS, ids=lambda p: p.stem)
 def test_feed_break_moves_only_line_2_on_the_nec5_dialect(deck, tmp_path, monkeypatch):
-    """The executable on against off, every byte: only line 2 moves on bs2
-    (the NEC-5 seam's node gap is already the broken basis), and nothing at
-    all on razor2p, which ignores the variable."""
+    """The executable on against off, every byte: nothing moves, on bs2
+    (the NEC-5 seam's node gap is already the broken basis, so the break
+    acts nowhere and line 2 does not name it) or on razor2p, which ignores
+    the variable."""
     monkeypatch.delenv(_FEED_BREAK, raising=False)
     got = {}
     for state in ("0", "1"):
@@ -2053,8 +2052,89 @@ def test_feed_break_moves_only_line_2_on_the_nec5_dialect(deck, tmp_path, monkey
         assert (r.returncode, r.stdout) == (0, b""), r
         got[state] = out.read_bytes().split(b"\n")
     off, on = got["0"], got["1"]
-    if BASIS != "bs2":
-        assert on == off
-        return
-    assert on[1] != off[1]
-    assert on[:1] + on[2:] == off[:1] + off[2:]
+    assert on == off
+
+
+# --- momwire#2494 / #2497: bend_exact_kernel (reach 9 since 2026-12-26, on by
+# default since 2026-12-27) ----------------------------------------------------
+#
+# nec5-bs2 and nec5-razor2p both run it with MOMWIRE_X_BEND_EXACT_KERNEL
+# unset, as their launchers do (EXE_FEATURES; both families honour it, so
+# neither ignores it): the printout is the launcher's under the fixture
+# gates' platform rule (bytes on Linux, PRINTOUT_RTOL_WIN32 / _MACOS
+# elsewhere), line 2 names neither the feature nor "uncertified" at any
+# level it reaches, and "1" is the default's printout. The
+# decks are the invented ones of tests/data/bend_exact_kernel_exe_2494 (bs2's
+# executable decks) and tests/data/razor_bend_exact_kernel_exe_2494
+# (razor2p's), each run on both bases. On a buried deck both routes step
+# aside, as Python's do, so the default against "0" moves nothing; on every
+# other deck the answer moves, so the gate cannot pass with the route absent.
+
+_BEND = "MOMWIRE_X_BEND_EXACT_KERNEL"
+_BEND_DECKS = sorted(
+    p
+    for d in ("bend_exact_kernel_exe_2494", "razor_bend_exact_kernel_exe_2494")
+    for p in (ROOT / "tests" / "data" / d).glob("*.nec")
+)
+
+# the time lines, which a printout's on and off runs differ in
+_TIMED = re.compile(rb"^( {24}FILL=| RUN TIME =)")
+
+
+def _bend_id(p: Path) -> str:
+    return f"{p.parent.name.split('_')[0]}-{p.stem}"
+
+
+@pytest.mark.reach(9)
+@pytest.mark.parametrize("deck", _BEND_DECKS, ids=_bend_id)
+def test_bend_exact_kernel_answers_as_the_launcher(deck, tmp_path, monkeypatch):
+    """Unset (on by default): the executable's printout is the launcher's
+    under the fixture gates' platform rule, and line 2 names neither it nor
+    an "uncertified" note."""
+    monkeypatch.delenv(_BEND, raising=False)
+
+    def prepare(d):
+        shutil.copy(deck, d / deck.name)
+
+    env = {"MOMWIRE_BELOW_ANCHORS": "off"}
+    exe, ref, de, dl = _both(
+        [deck.name, "bend.out"], tmp_path, prepare=prepare, env=env
+    )
+    assert exe.returncode == 0, exe.stderr
+    _same_by_platform(exe, ref, de, dl)
+    line2 = (de / "bend.out").read_bytes().split(b"\n")[1].rstrip(b"\r")
+    assert b"uncertified" not in line2, line2
+    assert b"bend_exact_kernel" not in line2, line2
+
+
+@pytest.mark.reach(9)
+@pytest.mark.parametrize("deck", _BEND_DECKS, ids=_bend_id)
+def test_bend_exact_kernel_moves_the_answer_where_python_acts(
+    deck, tmp_path, monkeypatch
+):
+    """The executable unset (on by default) against "0", every byte: line 2
+    is the same; the rest moves on every deck but the buried ones, where both
+    routes step aside (Python's do too). "1" is the unset printout."""
+    monkeypatch.delenv(_BEND, raising=False)
+    got = {}
+    for state in ("0", "1", None):
+        out = tmp_path / f"{state}.out"
+        env = dict(os.environ, MOMWIRE_BELOW_ANCHORS="off")
+        if state is not None:
+            env[_BEND] = state
+        r = subprocess.run(
+            [EXE, str(deck), str(out)], env=env, capture_output=True, check=False
+        )
+        assert (r.returncode, r.stdout) == (0, b""), r
+        got[state] = out.read_bytes().split(b"\n")
+    off, on = got["0"], got[None]
+    assert on[1] == off[1]
+    assert [ln for ln in got["1"] if not _TIMED.match(ln)] == [
+        ln for ln in on if not _TIMED.match(ln)
+    ]
+    body_on = [ln for i, ln in enumerate(on) if i != 1 and not _TIMED.match(ln)]
+    body_off = [ln for i, ln in enumerate(off) if i != 1 and not _TIMED.match(ln)]
+    if deck.stem.startswith("buried"):
+        assert body_on == body_off
+    else:
+        assert body_on != body_off

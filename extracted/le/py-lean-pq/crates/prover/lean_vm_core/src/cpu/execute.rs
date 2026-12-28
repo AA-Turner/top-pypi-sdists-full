@@ -50,7 +50,7 @@ pub struct Execution {
     /// Cells an instruction read before anything wrote them, so the value it read was
     /// ZERO here and prover-chosen in a proof: memory is a committed array and the bus
     /// only forces accesses to one address to *agree*, never that the address was
-    /// written. `zkDSL.md` says don't; this is what says whether the
+    /// written. The guest language's guide (`LeanVM/Dsl/README.md`) says don't; this is what says whether the
     /// emitted code did. A non-empty list means a live value came from outside the
     /// constraint system, so an `assert` on it is vacuous and a published value is
     /// free: the source read a cell nothing stores, or the lowering dropped or
@@ -1324,7 +1324,7 @@ pub(super) fn walk<M: Machine>(
                 let a1 = at(fp, o1)?;
                 let (p, r1) = m.read(a1);
                 let p_addr = p.as_base().ok_or_else(|| fail(Fault::WildPointer { value: p }))?;
-                // The AIR reads the cell at the product `p·g^o2`, so `p` need be no address:
+                // The DEREF table reads the cell at the product `p·g^o2`, so `p` need be no address:
                 // the pointer's log when it has one in range (an allocation notes it), else
                 // the product's.
                 let a2 = match m.g_log(p_addr).map(|b| u64::from(b) + u64::from(o2)) {

@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import logging
 import os
+import threading
 from functools import cache
 
 import torch
@@ -42,6 +43,7 @@ _mla_mtp_module_cache: dict[tuple, object] = {}
 # Cached SM count per device — get_device_properties is not free in a
 # decode loop.
 _NUM_SMS_CACHE: dict[int, int] = {}
+_NUM_SMS_LOCK = threading.Lock()
 
 
 def _max_seq_len_bound(block_table: torch.Tensor, page_size: int) -> int:
@@ -51,10 +53,12 @@ def _max_seq_len_bound(block_table: torch.Tensor, page_size: int) -> int:
 
 def _num_sms_cached(device: torch.device) -> int:
     idx = device.index if device.index is not None else torch.cuda.current_device()
-    n = _NUM_SMS_CACHE.get(idx)
+    with _NUM_SMS_LOCK:
+        n = _NUM_SMS_CACHE.get(idx)
     if n is None:
         n = int(torch.cuda.get_device_properties(idx).multi_processor_count)
-        _NUM_SMS_CACHE[idx] = n
+        with _NUM_SMS_LOCK:
+            _NUM_SMS_CACHE[idx] = n
     return n
 
 
@@ -78,35 +82,13 @@ def install_decode_cells(cells) -> None:
 
 _MLA_CPP_HEADER = r"""
 #include <torch/extension.h>
-torch::Tensor tq_decode_unified_splitk_mla(
-    torch::Tensor q, torch::Tensor kv_cache,
-    torch::Tensor k_centroids,
-    torch::Tensor page_indices, torch::Tensor page_indptr,
-    torch::Tensor last_page_len, int num_kv_heads, int page_size,
-    int k_packed_off, int k_norm_off, int rope_off, int k_packed_dim,
-    double scale,
-    int num_splits, c10::optional<torch::Tensor> out_opt,
-    int sliding_window,
-    c10::optional<torch::Tensor> lse_out_opt,
-    c10::optional<torch::Tensor> attn_sink_opt,
-    int reduce_groups, int fill_rows);
+#include "_turbo_attn_decode_inproc_shim.h"
 """.strip()
 
 
 _MLA_MTP_CPP_HEADER = r"""
 #include <torch/extension.h>
-torch::Tensor tq_decode_splitk_mtp_mla(
-    torch::Tensor q, torch::Tensor kv_cache,
-    torch::Tensor k_centroids,
-    torch::Tensor page_indices, torch::Tensor page_indptr,
-    torch::Tensor last_page_len, int num_kv_heads, int page_size,
-    int k_packed_off, int k_norm_off, int rope_off, int k_packed_dim,
-    double scale,
-    int num_splits, c10::optional<torch::Tensor> out_opt,
-    int sliding_window,
-    c10::optional<torch::Tensor> lse_out_opt,
-    c10::optional<torch::Tensor> attn_sink_opt,
-    c10::optional<torch::Tensor> window_span_opt);
+#include "_turbo_attn_decode_inproc_shim.h"
 """.strip()
 
 

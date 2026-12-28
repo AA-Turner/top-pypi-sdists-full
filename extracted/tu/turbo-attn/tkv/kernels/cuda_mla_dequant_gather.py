@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import os
+import threading
 
 import torch
 
@@ -28,20 +29,28 @@ _GATHER_CU = os.path.join(os.path.dirname(__file__), "_cuda_mla_dequant_gather.c
 _KERNELS_DIR = os.path.dirname(_GATHER_CU)
 
 _cuda_module_cache: dict[tuple, object] = {}
+_cuda_module_lock = threading.RLock()
 
 _CPP_HEADER = r"""
 #include <torch/extension.h>
 #include <vector>
-
+#include "_tkv_aux_host.h"
+void tkv_mla_gather_inproc(TkvMlaGatherMeta* m, const void** k);
 std::vector<torch::Tensor> tq_gather_and_dequant_mla(
-    torch::Tensor src_cache,
-    torch::Tensor block_table,
-    torch::Tensor cu_seq_lens,
-    torch::Tensor token_to_seq,
-    c10::optional<torch::Tensor> seq_starts,
-    torch::Tensor k_centroids,
-    int64_t num_tokens,
-    int64_t block_size);
+    torch::Tensor src_cache, torch::Tensor block_table, torch::Tensor cu_seq_lens,
+    torch::Tensor token_to_seq, c10::optional<torch::Tensor> seq_starts,
+    torch::Tensor k_centroids, int64_t num_tokens, int64_t block_size) {
+    static const tkv_aux::MlaGatherVariant* v = [] {
+        auto* g = new tkv_aux::MlaGatherVariant;
+        tkv_mla_gather_inproc(&g->m, g->k);
+        g->stubs = true;
+        g->file = "tkv_mla_dequant_gather (in process)";
+        return g;
+    }();
+    return tkv_aux::gather_and_dequant_mla(*v, src_cache, block_table, cu_seq_lens,
+                                           token_to_seq, seq_starts, k_centroids, num_tokens,
+                                           block_size);
+}
 """.strip()
 
 
@@ -72,8 +81,9 @@ def gather_defines(*, nope_head_dim: int, rope_head_dim: int, k_bit_width: int) 
 def _in_process_module(nope_head_dim: int, rope_head_dim: int, k_bit_width: int):
     "Loads the in-process gather-dequant CUDA extension."
     key = (nope_head_dim, rope_head_dim, k_bit_width, "in_process")
-    if key in _cuda_module_cache:
-        return _cuda_module_cache[key]
+    with _cuda_module_lock:
+        if key in _cuda_module_cache:
+            return _cuda_module_cache[key]
 
     geometry = {
         "nope_head_dim": nope_head_dim,
@@ -101,7 +111,7 @@ def _in_process_module(nope_head_dim: int, rope_head_dim: int, k_bit_width: int)
     )
     install_bounded_jit_baton()
     with build_lock(_dir):
-        _cuda_module_cache[key] = load_extension(
+        mod = load_extension(
             name=cache_name,
             cpp_sources=[_CPP_HEADER],
             cuda_sources=[cuda_source],
@@ -111,10 +121,12 @@ def _in_process_module(nope_head_dim: int, rope_head_dim: int, k_bit_width: int)
             build_directory=_dir,
             verbose=False,
         )
+        with _cuda_module_lock:
+            _cuda_module_cache[key] = mod
         commit_build(
             cache_name, _dir, _roots, src_dirs=[_KERNELS_DIR], sources=_sources, cflags=extra_cflags
         )
-    return _cuda_module_cache[key]
+    return mod
 
 
 def _cflags(geometry: dict, standard: str) -> list[str]:
@@ -163,8 +175,9 @@ def _device_fatbin(nope_head_dim: int, rope_head_dim: int, k_bit_width: int) -> 
 def _get_module(nope_head_dim: int, rope_head_dim: int, k_bit_width: int):
     "Loads the MLA gather-dequant kernel for the auxiliary launch pipeline."
     key = (nope_head_dim, rope_head_dim, k_bit_width)
-    if key in _cuda_module_cache:
-        return _cuda_module_cache[key]
+    with _cuda_module_lock:
+        if key in _cuda_module_cache:
+            return _cuda_module_cache[key]
     path = _device_fatbin(nope_head_dim, rope_head_dim, k_bit_width)
     from tkv.kernels import _devmod
     from tkv.kernels._jit_recipe import record_call
@@ -182,8 +195,10 @@ def _get_module(nope_head_dim: int, rope_head_dim: int, k_bit_width: int):
 
         _devmod.aux_host()
         return types.SimpleNamespace()
-    _cuda_module_cache[key] = _devmod.aux_variant("mla_gather", path)
-    return _cuda_module_cache[key]
+    mod = _devmod.aux_variant("mla_gather", path)
+    with _cuda_module_lock:
+        _cuda_module_cache[key] = mod
+    return mod
 
 
 def tq_gather_and_dequant_mla(

@@ -28,7 +28,8 @@ class OrderCardPaymentResult:
             failure_class (PaymentDeclineClass | Unset): Why a payment did not go through, named for what the customer can
                 do about it (`engine.commerce.payment_help.NoticeClass`). `processing`: our side or the gateway's, not the
                 customer's card. `unknown`: not positively identified, so nothing is guessed. `card_postcode`: the billing
-                postcode did not match the one the card's bank holds.
+                postcode did not match the one the card's bank holds. `other_method`: this card will not go through; another
+                card or way to pay can.
             recurring_refused (bool | Unset): On `payment_failed` only. The declined payment asked to keep the card and the
                 bank refused it with a decline code that can mean it refused automatic renewal (`do_not_honor`,
                 `transaction_not_allowed`, `service_not_allowed`, `card_not_supported`, a revoked authorization); a plain

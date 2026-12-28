@@ -21,7 +21,8 @@ class PaymentFailure:
             decline_class (PaymentDeclineClass): Why a payment did not go through, named for what the customer can do about
                 it (`engine.commerce.payment_help.NoticeClass`). `processing`: our side or the gateway's, not the customer's
                 card. `unknown`: not positively identified, so nothing is guessed. `card_postcode`: the billing postcode did not
-                match the one the card's bank holds.
+                match the one the card's bank holds. `other_method`: this card will not go through; another card or way to pay
+                can.
             rail (str): The payment rail of the failed attempt (`stripe`, `paypal`, `nowpayments`, …).
             failed_at (datetime.datetime):
     """

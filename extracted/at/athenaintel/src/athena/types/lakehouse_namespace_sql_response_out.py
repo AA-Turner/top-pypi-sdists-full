@@ -22,6 +22,11 @@ class LakehouseNamespaceSqlResponseOut(UniversalBaseModel):
     The result's columns, in order
     """
 
+    executed_sql: typing.Optional[str] = pydantic.Field(default=None)
+    """
+    The StarRocks SQL that ran. Present only when the request's `dialect` had the statement translated
+    """
+
     row_count: int = pydantic.Field()
     """
     How many rows `rows` holds

@@ -8,9 +8,9 @@ Copyright 2026 Vlad Emelianov
 Usage::
 
     ```python
-    from types_aiobotocore_partnercentral_channel.literals import AssociationTypeType
+    from types_aiobotocore_partnercentral_channel.literals import AccountScopeType
 
-    data: AssociationTypeType = "DOWNSTREAM_SELLER"
+    data: AccountScopeType = "ENTIRE_ORGANIZATION"
     ```
 """
 
@@ -22,20 +22,27 @@ else:
     from typing_extensions import Literal
 
 __all__ = (
+    "AccountScopeType",
     "AssociationTypeType",
+    "ChannelContractStatusType",
+    "ChannelContractTypeType",
     "CoverageType",
     "HandshakeStatusType",
     "HandshakeTypeType",
+    "ListChannelContractsPaginatorName",
     "ListChannelHandshakesPaginatorName",
     "ListProgramManagementAccountsPaginatorName",
     "ListProgramManagementAccountsSortNameType",
     "ListRelationshipsPaginatorName",
     "ListRelationshipsSortNameType",
+    "ManagedServicesAttestationTypeSortNameType",
+    "ManagedServicesSupportedServiceType",
     "PaginatorName",
     "ParticipantTypeType",
     "PartnerCentralChannelAPIServiceName",
     "ProgramManagementAccountStatusType",
     "ProgramManagementAccountTypeSortNameType",
+    "ProgramManagementAccountTypeType",
     "ProgramType",
     "ProviderType",
     "RegionName",
@@ -49,21 +56,41 @@ __all__ = (
     "StartServicePeriodTypeSortNameType",
 )
 
-AssociationTypeType = Literal["DOWNSTREAM_SELLER", "END_CUSTOMER", "INTERNAL"]
+AccountScopeType = Literal["ENTIRE_ORGANIZATION", "SPECIFIC_MEMBER_ACCOUNTS"]
+AssociationTypeType = Literal[
+    "DOWNSTREAM_SELLER", "END_CUSTOMER", "INTERNAL", "MANAGED_SERVICES_END_CUSTOMER"
+]
+ChannelContractStatusType = Literal["ACCEPTED", "CANCELED", "EXPIRED", "INACTIVE", "PENDING"]
+ChannelContractTypeType = Literal["MANAGED_SERVICES_ATTESTATION"]
 CoverageType = Literal["ENTIRE_ORGANIZATION", "MANAGEMENT_ACCOUNT_ONLY"]
 HandshakeStatusType = Literal["ACCEPTED", "CANCELED", "EXPIRED", "PENDING", "REJECTED"]
 HandshakeTypeType = Literal[
     "PROGRAM_MANAGEMENT_ACCOUNT", "REVOKE_SERVICE_PERIOD", "START_SERVICE_PERIOD"
 ]
+ListChannelContractsPaginatorName = Literal["list_channel_contracts"]
 ListChannelHandshakesPaginatorName = Literal["list_channel_handshakes"]
 ListProgramManagementAccountsPaginatorName = Literal["list_program_management_accounts"]
 ListProgramManagementAccountsSortNameType = Literal["UpdatedAt"]
 ListRelationshipsPaginatorName = Literal["list_relationships"]
 ListRelationshipsSortNameType = Literal["UpdatedAt"]
+ManagedServicesAttestationTypeSortNameType = Literal["UpdatedAt"]
+ManagedServicesSupportedServiceType = Literal[
+    "ARTIFICIAL_INTELLIGENCE_AND_MACHINE_LEARNING_OPERATIONS",
+    "BACKUP_AND_DISASTER_RECOVERY",
+    "FINANCIAL_OPERATIONS",
+    "INFRASTRUCTURE_AS_CODE_AND_AUTOMATION",
+    "MONITORING",
+    "PATCHING",
+    "SECURITY",
+    "WELL_ARCHITECTED",
+]
 ParticipantTypeType = Literal["RECEIVER", "SENDER"]
 ProgramManagementAccountStatusType = Literal["ACTIVE", "INACTIVE", "PENDING"]
 ProgramManagementAccountTypeSortNameType = Literal["UpdatedAt"]
-ProgramType = Literal["DISTRIBUTION", "DISTRIBUTION_SELLER", "SOLUTION_PROVIDER"]
+ProgramManagementAccountTypeType = Literal["MANAGED_SERVICES", "RESALE_BILLING_TRANSFER"]
+ProgramType = Literal[
+    "DISTRIBUTION", "DISTRIBUTION_SELLER", "MANAGED_SERVICES_PROVIDER", "SOLUTION_PROVIDER"
+]
 ProviderType = Literal["DISTRIBUTION_SELLER", "DISTRIBUTOR"]
 ResaleAccountModelType = Literal["DISTRIBUTOR", "END_CUSTOMER", "SOLUTION_PROVIDER"]
 RevokeServicePeriodTypeSortNameType = Literal["UpdatedAt"]
@@ -73,22 +100,28 @@ SortOrderType = Literal["Ascending", "Descending"]
 StartServicePeriodTypeSortNameType = Literal["UpdatedAt"]
 PartnerCentralChannelAPIServiceName = Literal["partnercentral-channel"]
 ServiceName = Literal[
+    "abuse-signal",
     "accessanalyzer",
     "account",
     "account-access",
+    "account-access-runtime",
     "acm",
     "acm-pca",
+    "agent-discovery",
     "agent-registry",
     "agent-registry-control",
     "aiops",
     "amp",
     "amplify",
     "amplifybackend",
+    "amplifygen3",
     "amplifyuibuilder",
     "apigateway",
     "apigatewaymanagementapi",
     "apigatewayv2",
+    "apiportal",
     "appconfig",
+    "appconfigcloudextension",
     "appconfigdata",
     "appfabric",
     "appflow",
@@ -98,18 +131,21 @@ ServiceName = Literal[
     "application-signals",
     "applicationcostprofiler",
     "appmesh",
+    "appmonetization",
     "apprunner",
     "appstream",
     "appsync",
     "arc-region-switch",
     "arc-zonal-shift",
     "artifact",
+    "assurance",
     "athena",
     "auditmanager",
     "autoscaling",
     "autoscaling-plans",
     "b2bi",
     "backup",
+    "backup-external",
     "backup-gateway",
     "backupsearch",
     "batch",
@@ -142,6 +178,7 @@ ServiceName = Literal[
     "cloud9",
     "cloudcontrol",
     "clouddirectory",
+    "cloudextensions",
     "cloudformation",
     "cloudfront",
     "cloudfront-keyvaluestore",
@@ -180,9 +217,14 @@ ServiceName = Literal[
     "connectcases",
     "connecthealth",
     "connectparticipant",
+    "connectscheduling",
+    "context",
+    "continuum",
     "controlcatalog",
     "controltower",
     "cost-optimization-hub",
+    "credentialbroker",
+    "credentialbroker-control",
     "cur",
     "customer-profiles",
     "databrew",
@@ -220,6 +262,7 @@ ServiceName = Literal[
     "elasticache",
     "elasticbeanstalk",
     "elb",
+    "elb-proxy",
     "elbv2",
     "elementalinference",
     "emr",
@@ -363,17 +406,21 @@ ServiceName = Literal[
     "odb",
     "omics",
     "opensearch",
+    "opensearchmemory",
     "opensearchserverless",
     "organizations",
     "osis",
     "outposts",
     "partnercentral-account",
+    "partnercentral-analytics",
     "partnercentral-benefits",
     "partnercentral-channel",
+    "partnercentral-marketing",
     "partnercentral-revenue-measurement",
     "partnercentral-selling",
     "payment-cryptography",
     "payment-cryptography-data",
+    "payments",
     "pca-connector-ad",
     "pca-connector-scep",
     "pcs",
@@ -429,7 +476,9 @@ ServiceName = Literal[
     "sagemaker-a2i-runtime",
     "sagemaker-edge",
     "sagemaker-featurestore-runtime",
+    "sagemaker-gateway-runtime",
     "sagemaker-geospatial",
+    "sagemaker-inference-router-runtime",
     "sagemaker-metrics",
     "sagemaker-runtime",
     "sagemakerjobruntime",
@@ -469,6 +518,7 @@ ServiceName = Literal[
     "sso",
     "sso-admin",
     "sso-oidc",
+    "startups",
     "stepfunctions",
     "storagegateway",
     "sts",
@@ -511,6 +561,9 @@ ResourceServiceName = Literal[
     "cloudformation", "cloudwatch", "dynamodb", "ec2", "glacier", "iam", "s3", "sns", "sqs"
 ]
 PaginatorName = Literal[
-    "list_channel_handshakes", "list_program_management_accounts", "list_relationships"
+    "list_channel_contracts",
+    "list_channel_handshakes",
+    "list_program_management_accounts",
+    "list_relationships",
 ]
 RegionName = Literal["us-east-1"]

@@ -6,7 +6,6 @@ from .._lazy_exports import lazy_exports as _lazy_exports
 
 if TYPE_CHECKING:
     from .active_turn import (
-        ActiveTurnCommandAdmission,
         ActiveTurnCommandCandidate,
         ActiveTurnCommandSource,
         ActiveTurnSessionCommand,
@@ -19,7 +18,6 @@ if TYPE_CHECKING:
         SendMessageCommand,
         SessionCommand,
         SessionCommandAccepted,
-        SessionCommandBusy,
         SessionCommandHandler,
         SessionCommandRejected,
         SessionCommandResult,
@@ -36,7 +34,6 @@ if TYPE_CHECKING:
 
 _EXPORTS: dict[str, tuple[str, ...]] = {
     ".active_turn": (
-        "ActiveTurnCommandAdmission",
         "ActiveTurnCommandCandidate",
         "ActiveTurnCommandSource",
         "ActiveTurnSessionCommand",
@@ -49,7 +46,6 @@ _EXPORTS: dict[str, tuple[str, ...]] = {
         "SendMessageCommand",
         "SessionCommand",
         "SessionCommandAccepted",
-        "SessionCommandBusy",
         "SessionCommandHandler",
         "SessionCommandRejected",
         "SessionCommandResult",
@@ -68,7 +64,6 @@ _EXPORTS: dict[str, tuple[str, ...]] = {
 __all__ = [
     "AgentMessageAccepted",
     "AgentMessageCommand",
-    "ActiveTurnCommandAdmission",
     "ActiveTurnCommandCandidate",
     "ActiveTurnCommandSource",
     "ActiveTurnSessionCommand",
@@ -81,7 +76,6 @@ __all__ = [
     "SendMessageCommand",
     "SessionCommand",
     "SessionCommandAccepted",
-    "SessionCommandBusy",
     "SessionCommandHandler",
     "SessionCommandRejected",
     "SessionCommandResult",

@@ -9,6 +9,7 @@
 //! matter when linking (`-fuse-ld=lld`, library search paths) live in a clang
 //! `--config` file so a `-c` compile stays clean under `-Werror` (soldr#3776).
 
+use crate::fetch::host_contract::BUNDLE_STAMP;
 use std::path::{Path, PathBuf};
 
 use kernal_api::hash::Sha256Hasher;
@@ -113,9 +114,8 @@ pub(crate) struct ClangCross {
 }
 
 pub(crate) fn handles_target(target: &str) -> bool {
-    (target.ends_with("-apple-darwin")
-        && (target.starts_with("aarch64-") || target.starts_with("x86_64-")))
-        || matches!(target, "x86_64-pc-windows-msvc" | "aarch64-pc-windows-msvc")
+    crate::core::TargetTriple::from_triple(target)
+        .is_ok_and(|t| t.is_darwin() || t.is_windows_msvc())
 }
 
 /// The flags a target's driver shim carries.
@@ -140,7 +140,8 @@ pub(crate) struct ClSpec {
 
 pub(crate) async fn prepare(paths: &SoldrPaths, target: &str) -> Result<ClangCross, SoldrError> {
     let bin_dir = crate::fetch::ensure_llvm_toolchain(paths).await?;
-    let (sysroot, spec, ar) = if target.ends_with("-apple-darwin") {
+    let parsed = crate::core::TargetTriple::from_triple(target).ok();
+    let (sysroot, spec, ar) = if parsed.is_some_and(crate::core::TargetTriple::is_darwin) {
         let sdk = crate::fetch::apple_sdk::ensure_apple_sdk(paths, Some(target)).await?;
         let spec = apple_spec(target, &sdk);
         (sdk, spec, "llvm-ar")
@@ -148,7 +149,7 @@ pub(crate) async fn prepare(paths: &SoldrPaths, target: &str) -> Result<ClangCro
         let xwin = crate::fetch::xwin_cache::ensure_xwin_cache(paths, target).await?;
         let resource = crate::fetch::msvc_resources::ensure(paths, &bin_dir, target).await?;
         let spec = msvc_spec(target, &xwin, &resource)?;
-        (xwin, spec, "llvm-lib")
+        (xwin.into_path_buf(), spec, "llvm-lib")
     };
     let (cc, cxx) = write_drivers(paths, target, &bin_dir, &spec)?;
     let ar = bin_dir.join(crate::platform::executable::name::native(ar));
@@ -160,7 +161,8 @@ pub(crate) async fn prepare(paths: &SoldrPaths, target: &str) -> Result<ClangCro
         )));
     }
     let rc = bin_dir.join(crate::platform::executable::name::native("llvm-rc"));
-    let rc = (target.ends_with("-pc-windows-msvc") && rc.is_file()).then_some(rc);
+    let rc = (parsed.is_some_and(crate::core::TargetTriple::is_windows_msvc) && rc.is_file())
+        .then_some(rc);
     Ok(ClangCross {
         linker: cc.clone(),
         cc,
@@ -190,12 +192,13 @@ pub(crate) fn apple_spec(target: &str, sdk: &Path) -> DriverSpec {
 
 pub(crate) fn msvc_spec(
     target: &str,
-    xwin: &Path,
+    xwin: &crate::core::BundleLocation,
     resource: &Path,
 ) -> Result<DriverSpec, SoldrError> {
     // The include/lib directory lists are shared with the cargo path
     // (`blessed_build_xwin.rs`) and `soldr link`, so the three cannot drift.
-    let include_roots = crate::blessed_build::xwin_include_dirs(xwin);
+    let xwin_path = xwin.as_path();
+    let include_roots = crate::blessed_build::xwin_include_dirs(xwin_path);
     let mut common = vec![
         format!("--target={target}"),
         "-fms-compatibility".to_string(),
@@ -225,7 +228,7 @@ pub(crate) fn msvc_spec(
     let mut config_lines = vec!["-fuse-ld=lld".to_string()];
     let mut cl_config = vec!["/clang:-fuse-ld=lld".into()];
     let mut linker_args = Vec::new();
-    let lib_dirs = crate::blessed_build::xwin_lib_dirs(xwin, target);
+    let lib_dirs = crate::blessed_build::xwin_lib_dirs(xwin_path, target);
     if let Some(overlay) = crate::blessed_build::xwin_case_overlay(xwin, &lib_dirs) {
         let flag = format!("/vfsoverlay:{}", overlay.display());
         linker_args.push(flag.clone());
@@ -233,7 +236,9 @@ pub(crate) fn msvc_spec(
             config.extend(["$-Xlinker".into(), config_quote(&format!("${flag}"))]);
         }
     }
-    if target == "x86_64-pc-windows-msvc" {
+    if crate::core::TargetTriple::from_triple(target).ok()
+        == Some(crate::core::TargetTriple::X86_64_PC_WINDOWS_MSVC)
+    {
         config_lines.push("--rtlib=compiler-rt".into());
         cl_config.push("-rtlib=compiler-rt".into());
         // CMake's Windows-Clang GNU link rule uses -nostdlib, suppressing
@@ -324,7 +329,7 @@ fn write_drivers(
     let cxx = dir.join(format!("{target}-clang++{suffix}"));
     let parent = dir.parent().unwrap();
     let _lock = crate::fetch::syslib_common::acquire_install_lock(parent, &digest)?;
-    if dir.join(".complete").is_file() {
+    if dir.join(BUNDLE_STAMP).is_file() {
         return Ok((cc, cxx));
     }
     let staging = kernal_api::fs::TemporaryDirectory::in_directory(parent, ".staging-")?;
@@ -369,7 +374,7 @@ fn write_drivers(
     if let Some(cl) = &spec.cl {
         write_msvc_tools(bin_dir, staged, &cc, target, &cl.linker_args)?;
     }
-    std::fs::write(staged.join(".complete"), &digest)?;
+    std::fs::write(staged.join(BUNDLE_STAMP), &digest)?;
     crate::platform::fs::permissions::restore_mode(staged, Some(0o755))?;
     // soldr#4185: a directory without `.complete` (killed writer, partial
     // cache restore) is never in use: readers return early only on

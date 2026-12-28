@@ -17,7 +17,7 @@ use crate::core::{command_output_with_timeout, suppress_windows_console_window, 
 use kernal_api::fs::{ContextPathKind, ScopedDirectory, ScopedOpenOptions};
 use serde::Deserialize;
 use std::ffi::{OsStr, OsString};
-use std::fs::{File, OpenOptions};
+use std::fs::File;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -133,8 +133,8 @@ fn build_no_cache_metadata_probe(
     crate::core::env::copy_command_env(child_command, &mut probe);
     // Observational preflight metadata must never re-enter an inherited
     // compiler wrapper or porcelain mode during `--no-cache` recovery (soldr#5114).
+    crate::core::wrapper_identity::remove_owned_rustc_wrapper(&mut probe);
     probe
-        .env_remove_key(crate::core::EnvKey::RustcWrapper)
         .env_remove_key(crate::core::EnvKey::RustcWorkspaceWrapper)
         .env_remove_key(crate::core::EnvKey::SoldrPorcelain);
     probe

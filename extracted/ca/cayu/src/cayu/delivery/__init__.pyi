@@ -26,6 +26,7 @@ from cayu.delivery.git import RemoteGitPreparedIntent as RemoteGitPreparedIntent
 from cayu.delivery.git import RemoteGitRemoteConfig as RemoteGitRemoteConfig
 from cayu.delivery.git import RemoteGitRepositoryAuthority as RemoteGitRepositoryAuthority
 from cayu.delivery.git import RemoteGitSecurityAuthority as RemoteGitSecurityAuthority
+from cayu.delivery.git import RemoteGitSlotCredentials as RemoteGitSlotCredentials
 from cayu.delivery.git import RemoteGitSourceAuthority as RemoteGitSourceAuthority
 from cayu.delivery.git import RemoteGitStepEvidence as RemoteGitStepEvidence
 from cayu.delivery.git import approve_remote_git_delivery as approve_remote_git_delivery
@@ -72,6 +73,7 @@ from cayu.delivery.github import GitHubReviewBundle as GitHubReviewBundle
 from cayu.delivery.github import GitHubReviewPolicy as GitHubReviewPolicy
 from cayu.delivery.github import GitHubReviewState as GitHubReviewState
 from cayu.delivery.github import GitHubSecurityAuthority as GitHubSecurityAuthority
+from cayu.delivery.github import GitHubSlotCredentials as GitHubSlotCredentials
 from cayu.delivery.github import GitHubSourceAuthority as GitHubSourceAuthority
 from cayu.delivery.github import approve_github_delivery as approve_github_delivery
 from cayu.delivery.github import (

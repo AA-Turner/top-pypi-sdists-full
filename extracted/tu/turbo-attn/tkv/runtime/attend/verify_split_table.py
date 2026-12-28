@@ -368,42 +368,6 @@ def lookup_verify_splits(shape: VerifyShape, num_seqs: int) -> tuple[int, str] |
     return table[key], f"batch_key={key} clamped={clamp} cells={len(table)}"
 
 
-# ── Route crossover (evidence only) ────────────────────────────────────
-
-
-def route_crossover_context(
-    native_us: dict[int, float], cutedsl_us: dict[int, float]
-) -> int | None:
-    "Return the earliest context rung from which the native route is never slower, or None."
-    rungs = sorted(set(native_us) & set(cutedsl_us))
-    if not rungs:
-        return None
-    pick = None
-    for r in reversed(rungs):
-        if native_us[r] <= cutedsl_us[r]:
-            pick = r
-        else:
-            break
-    return pick
-
-
-_ROUTE_CROSSOVER_EMITTED: set[tuple] = set()
-
-
-def emit_route_crossover(shape: VerifyShape, num_seqs: int, from_ctx: int | None, detail: str):
-    "Log a batch's route crossover once."
-    key = (shape, int(num_seqs), from_ctx)
-    if key in _ROUTE_CROSSOVER_EMITTED:
-        return
-    _ROUTE_CROSSOVER_EMITTED.add(key)
-    logger.debug(
-        f"{VERIFY_PICK_MARKER} route-crossover B={num_seqs} "
-        f"codec=k{shape.k_bw}v{shape.v_bw}/vq{int(shape.vq_k)}{int(shape.vq_v)} "
-        f"native_from_ctx={'never' if from_ctx is None else from_ctx} "
-        f"H_kv={shape.num_kv_heads} gqa={shape.gqa_ratio} D={shape.head_dim} {detail}",
-    )
-
-
 def emit_verify_pick(shape: VerifyShape, num_seqs: int, source: str, splits: int, detail: str):
     "Log the served verify split and its source once per key."
     capturing = _stream_capturing()
@@ -490,19 +454,13 @@ def record_covers(
     return mine <= top < mine * _LADDER_FACTOR
 
 
-def load_cached_verify_table(fp: tuple, **cover) -> dict[int, int] | None:
-    """``{num_seqs: splits}`` for ``fp``, or ``None`` on miss or mismatch."""
-    hit = load_cached_verify_record(fp, **cover)
-    return None if hit is None else hit[0]
-
-
-def load_cached_verify_record(
+def load_cached_verify_table(
     fp: tuple,
     *,
     rungs: tuple[int, ...] | None = None,
     max_num_seqs: int | None = None,
-) -> tuple[dict[int, int], dict[int, int | None] | None] | None:
-    "Load a cached verify table and optional route crossover, or return None on a miss."
+) -> dict[int, int] | None:
+    "``{num_seqs: splits}`` for ``fp``, or ``None`` on a miss."
     canonical = verify_cache_path(fp)
     path = _autotune_cache._readable_table_path(canonical)
     if path is not None:
@@ -532,7 +490,7 @@ def _load_record_at(
     *,
     rungs: tuple[int, ...] | None,
     max_num_seqs: int | None,
-) -> tuple[dict[int, int], dict[int, int | None] | None] | None:
+) -> dict[int, int] | None:
     try:
         raw = json.loads(path.read_text())
         if int(raw.get("version", 0)) != _VERIFY_TABLE_VERSION:
@@ -549,12 +507,7 @@ def _load_record_at(
                 swept, {int(k) for k in table}, rungs=rungs, max_num_seqs=max_num_seqs
             ):
                 return None
-        xover = raw.get("route_crossover")
-        if isinstance(xover, dict):
-            xover = {int(k): (None if v is None else int(v)) for k, v in xover.items()}
-        else:
-            xover = None
-        return {int(k): int(v) for k, v in table.items()}, xover
+        return {int(k): int(v) for k, v in table.items()}
     except json.JSONDecodeError as e:
         logger.warning("TKV verify-splits cache corrupt (%s): %s — removing", path, e)
         if _autotune_cache._is_writable_table(path) or path.parent == _variant_dir(
@@ -572,7 +525,6 @@ def save_cached_verify_table(
     fp: tuple,
     table: dict[int, int],
     evidence: dict,
-    route_crossover: dict[int, int | None] | None = None,
     rungs: tuple[int, ...] | None = None,
 ) -> None:
     "Persist a verify table and its measurement metadata atomically when possible."
@@ -585,11 +537,6 @@ def save_cached_verify_table(
                 "tkv_version": _tkv_version(),
                 "rungs": None if rungs is None else [int(r) for r in rungs],
                 "table": {str(int(k)): int(v) for k, v in sorted(table.items())},
-                "route_crossover": (
-                    None
-                    if route_crossover is None
-                    else {str(int(k)): v for k, v in sorted(route_crossover.items())}
-                ),
                 "evidence": evidence,
             },
             indent=2,

@@ -1,55 +1,24 @@
-//! The soldr CLI facade — a single declaration for each module in the
-//! module tree (#1490 Phase 1).
+//! The soldr CLI facade crate.
 //!
-//! Before Phase 1 the bin tree (`main.rs`) and this lib tree each
-//! declared the same ~40K LOC of modules, so every build compiled
-//! them twice. The facade re-exports modules from the internal libraries;
-//! `src/main.rs` is a thin shim that calls [`run`], and the CLI entry
-//! logic itself lives in [`soldr_main`], glob-re-exported at the crate
-//! root so historical `crate::<item>` paths keep resolving.
-//!
-//! Integration tests under `tests/` keep their
-//! `use soldr_cli::core::*` / `soldr_cli::fetch::*` /
-//! `soldr_cli::cache_lib::*` imports unchanged.
-
-// Cross-target `--lib` checks intentionally leave host-only CLI paths unused.
-// The retired external-cache lifecycle (soldr#2900) is guarded by a source
-// lint under `tests/guards/`, so it cannot hide behind this allowance.
-#![allow(dead_code, unused_imports)]
+//! Re-exports modules from the internal workspace libraries (`soldr-core`,
+//! `soldr-fetch`, `soldr-cache`, `soldr-daemon`) at their crate-root paths
+//! (`soldr_cli::core`, `soldr_cli::fetch`, `soldr_cli::cache_lib`, etc.).
+//! `src/main.rs` is a thin shim calling [`run`], and [`soldr_main`] is
+//! glob-re-exported at the crate root so `crate::<item>` paths resolve
+//! across the tree.
 
 /// Global allocator for the whole `soldr` multicall binary (soldr#3038).
 ///
-/// soldr previously declared no `#[global_allocator]`, so every surface —
-/// including the long-lived `soldr-daemon` — ran on the Rust default
-/// (glibc's ptmalloc on Linux). A canonical daemon on production hardware
-/// reached 11.7 GiB of private anonymous memory, growing in step with
-/// compile volume and never giving any of it back; 116 anonymous mappings
-/// pinned at exactly 64 MiB (glibc's per-thread `HEAP_MAX_SIZE` across the
-/// daemon's 37 threads) were consistent with either live data or allocator
-/// arena retention, and there was no instrumentation to tell which.
+/// Uses `mimalloc` instead of the default system allocator so long-lived
+/// processes (`soldr-daemon`) return freed pages to the OS aggressively and
+/// expose exact allocator counters (`mimalloc_pprof::prof::stats()`, e.g.
+/// `heap.committed`/`heap.detailed`).
 ///
-/// mimalloc is far more aggressive about returning freed pages to the OS
-/// than a per-thread ptmalloc arena, and — unlike the previous default —
-/// exposes exact allocator counters (`mimalloc_pprof::prof::stats()`,
-/// notably `heap.committed`/`heap.detailed`) that let a future
-/// investigation tell "the daemon is holding live data" from "the allocator
-/// is holding freed pages" instead of guessing from `/proc/<pid>/maps`.
-///
-/// Declared exactly once, here in the facade crate that both `src/main.rs`
-/// (the `soldr` `[[bin]]`) and every multicall alias link — including
-/// `soldr-daemon`, reached via `argv[0]` dispatch in
-/// [`daemon_entry`] — so one declaration covers every surface. A binary may
-/// have at most one `#[global_allocator]`; a second declaration anywhere
-/// else in the dependency graph would be a compile error, which is the
-/// enforcement that keeps this the only one.
-///
-/// This wires in the allocator and its always-on exact counters
-/// unconditionally (see `Cargo.toml`'s `zccache` entry for why the
-/// `mimalloc-allocator` feature — which pulls `mimalloc-pprof` with its
-/// default `pprof`/`MI_PPROF=1` — stays on). It does **not** start the
-/// crate's *sampled* heap profiler: nothing here calls
-/// `mimalloc_pprof::prof::start`, so that stays opt-in at runtime, off by
-/// default.
+/// Declared once here so `src/main.rs` and every multicall alias — including
+/// `soldr-daemon` via `argv[0]` dispatch in [`daemon_entry`] — share it.
+/// Always-on exact counters are wired via `zccache`'s `mimalloc-allocator`
+/// feature; the *sampled* heap profiler (`mimalloc_pprof::prof::start`) stays
+/// off by default unless opted into at runtime.
 #[global_allocator]
 static GLOBAL_ALLOCATOR: ::zccache::mimalloc_pprof::MiMalloc = ::zccache::mimalloc_pprof::MiMalloc;
 
@@ -59,47 +28,28 @@ pub(crate) use soldr_platform as platform;
 
 /// Process-wide barrier for unit tests that mutate environment variables.
 ///
-/// Rust runs a crate's unit tests in one process, so module-local mutexes do
-/// not prevent two different modules from racing on values such as `SDKROOT`.
-///
-/// soldr#1663: this is now the *only* env barrier in the crate. Modules that
-/// used to declare their own `static ENV_LOCK: Mutex<()>` alias this instead
-/// (`use crate::TEST_PROCESS_ENV_LOCK as ENV_LOCK;`), because two mutexes
-/// guarding the same variable provide no mutual exclusion at all — which is
-/// exactly what happened with `SOLDR_USE_LEGACY_XWIN`, mutated from
-/// `blessed_build` under this lock and from `main_tests` under a private one.
-/// `env_lock_lint.rs` fails the build if a private barrier reappears.
-/// soldr#1994: the barrier itself now lives in `soldr-core` so upstream
-/// crates can share it. Re-exported here under the original name, so every
-/// existing `crate::TEST_PROCESS_ENV_LOCK` and
-/// `use crate::TEST_PROCESS_ENV_LOCK as ENV_LOCK;` is unchanged.
+/// Re-exported from `soldr-core` so upstream crates and all unit tests in
+/// this process share a single env mutex (enforced by `env_lock_lint.rs`).
+/// Modules alias this as `use crate::TEST_PROCESS_ENV_LOCK as ENV_LOCK;`.
 #[cfg(test)]
 pub(crate) use soldr_core::test_util::TEST_PROCESS_ENV_LOCK;
 
 #[cfg(test)]
 pub(crate) type EnvVarGuard = soldr_core::test_util::ScopedEnv;
 
-/// RAII guard that changes the process working directory for the duration of
-/// a test and restores it on drop.
+#[cfg(test)]
+#[path = "../../soldr-core/src/core/tools/git/fixture.rs"]
+pub mod git_fixture;
+#[cfg(test)]
+pub(crate) mod test_search_path;
+
+/// RAII guard that changes the process working directory for a test and
+/// restores it on drop (including unwind).
 ///
-/// The working directory is process-global state exactly like an environment
-/// variable, and unit tests share one process — but [`TEST_PROCESS_ENV_LOCK`]
-/// and `env_lock_lint.rs` only cover env vars, so cwd had neither a barrier
-/// nor a panic-safe guard.
-///
-/// That gap blocked the 0.8.26 release. `env_cmd::build_env_block` passes
-/// `std::env::current_dir()` as the workspace root, so
-/// `env_block_does_not_guess_pyo3_no_python` failed on macOS the moment a
-/// parallel test happened to be chdir'd into a manifest declaring a PyO3
-/// abi3 extension — the resolver read *that* workspace and emitted
-/// `PYO3_NO_PYTHON`.
-///
-/// Same contract as [`EnvVarGuard`]: hold [`TEST_PROCESS_ENV_LOCK`] for the
-/// guard's whole lifetime. This type makes restoration safe, not the mutation
-/// atomic. It deliberately does **not** take the lock itself — callers such as
-/// `prepare_cmd`'s `rustup_add_target_scopes_to_pinned_toolchain_channel`
-/// already hold it, and `crate::platform::sync::Mutex` is not reentrant, so acquiring it
-/// here would deadlock rather than protect anything.
+/// Like [`EnvVarGuard`], callers must hold [`TEST_PROCESS_ENV_LOCK`] for the
+/// guard's whole lifetime. It deliberately does **not** acquire that lock
+/// itself because callers already hold it and `crate::platform::sync::Mutex`
+/// is non-reentrant.
 #[cfg(test)]
 pub(crate) struct CwdGuard {
     previous: std::path::PathBuf,
@@ -171,9 +121,8 @@ pub mod agent_cmd;
 pub mod archive_cmd;
 pub mod binaries;
 pub mod blaze_cmd;
-/// soldr#1012 PR 5 — blessed cross-compile sysroot prep called from
-/// `Commands::Build` for canonical target triples. Coordinates the
-/// xwin-cache materialization + clang-shim install + env var setup.
+/// Blessed cross-compile sysroot preparation called from `Commands::Build`
+/// for canonical target triples (xwin-cache, Apple SDK, clang shim, env).
 pub mod blessed_build;
 pub mod bootstrap;
 pub(crate) mod broker_bringup;
@@ -208,6 +157,8 @@ pub mod broker_spawn;
 /// plumbing after the cache service moved in-process.
 pub(crate) mod build_cache_session;
 pub mod build_from_source_cmd;
+#[cfg(test)]
+pub(crate) mod cli_runtime;
 /// soldr#1790 — always-on hierarchical per-build XML log
 /// (`<soldr root>/logs/builds/<timestamp>-<cwd-slug>.xml`). See the
 /// module doc for the schema and the derived-link / cpu_ms caveats.
@@ -241,12 +192,13 @@ pub(crate) mod compile_stall_watch;
 /// `zccache-soldr` dispatch. Owns the hang-safe retry budget contract.
 pub mod config_cmd;
 pub mod cook;
+/// Blessed target prep for `soldr cook --target`, matching `soldr build`.
+pub(crate) mod cook_mode;
 /// soldr#3117 -- keeps the daemon route alive for the whole of `soldr cook`.
 pub(crate) mod cook_route_hold;
 /// soldr#3518 -- durable journal making the in-place cook skeleton crash-safe.
 pub(crate) mod cook_source_journal;
 pub mod cook_source_snapshot;
-/// Blessed target prep for `soldr cook --target`, matching `soldr build`.
 pub(crate) mod cook_target_prep;
 pub(crate) mod cook_watchdog;
 pub(crate) mod cook_watchdog_dump;
@@ -257,6 +209,7 @@ pub mod daemon_entry;
 /// soldr#2023 — `soldr daemon status` rendering, split out of
 /// `soldr_main.rs` so that file could stop growing.
 pub(crate) use soldr_cli_diagnostics::daemon_exit_attribution;
+pub(crate) mod broker_route_version;
 pub(crate) mod daemon_status_render;
 mod darwin_lld_config;
 pub mod docker_cross;
@@ -294,6 +247,7 @@ pub mod env_cmd;
 /// soldr#1059 — `soldr exec <cmd>` PATH-prepend wrapper.
 pub mod exec_cmd;
 pub(crate) mod foreign_generation_owner;
+pub mod front_door_policy;
 /// soldr#2024 — guarantee one line when soldr exits non-zero having
 /// neither reported anything nor run a child that could have.
 pub(crate) use soldr_cli_diagnostics::exit_guard;
@@ -329,6 +283,7 @@ mod lint_extra;
 pub mod lint_gate;
 pub(crate) mod lint_invocation;
 /// soldr#3958 - declared `soldr lint` extras and the porcelain runner.
+mod lint_memory;
 mod lint_python;
 mod lint_shell;
 pub(crate) mod lint_steps;
@@ -375,6 +330,7 @@ pub(crate) mod route_refusal_sentinel;
 /// fan-out, plus the explicit-file source snapshot/restore guard that
 /// protects against a killed rustfmt child leaving a file empty.
 pub(crate) mod rustfmt_admission;
+mod rustup_origin;
 pub mod save_load;
 pub mod session_transport;
 pub mod shim_dir;
@@ -383,19 +339,21 @@ pub mod shim_materialize;
 /// soldr#2571 — opt-in per-phase startup breadcrumbs for the front door,
 /// so a client that wedges before its first byte still names the phase.
 pub mod startup_trace;
-/// soldr#1838 Phase 3 -- every timeout soldr honours, resolved through
-/// the real production resolvers so the report cannot drift.
 pub(crate) mod system_toolchain_pin;
 /// soldr#997 — friendly target aliases + Rust-triple passthrough.
 /// See module doc for the `soldr build --target <alias>` UX contract.
 pub mod target_alias;
 pub mod target_lifecycle;
+mod test_capacity_runner;
+/// Every timeout soldr honours, resolved through the real production
+/// resolvers so `soldr doctor` cannot drift (soldr#1838).
 pub(crate) mod timeout_registry;
 pub mod toolchain;
 pub(crate) mod toolchain_assets_cmd;
 pub(crate) mod toolchain_dir_name;
 pub mod toolchain_doctor;
 pub mod toolchain_ensure;
+pub(crate) mod toolchain_floating;
 mod toolchain_funnel;
 mod toolchain_homes_cmd;
 pub mod toolchain_link;
@@ -405,10 +363,13 @@ pub(crate) mod toolchain_plugins;
 pub(crate) mod toolchain_prepare;
 mod toolchain_preseed;
 pub mod toolchain_readiness;
+pub(crate) mod toolchain_resolve_cmd;
 mod toolchain_run;
 pub(crate) mod toolchain_std_libs;
 pub(crate) mod toolchain_store;
+pub(crate) mod toolchain_sync_cmd;
 pub mod trampoline;
+mod ui_cmd;
 /// soldr#3894 — verdict ledger: skip a check whose exact inputs already passed.
 pub mod verdict;
 /// soldr#2024 — the `--as <version>` trampoline, split out of
@@ -430,9 +391,8 @@ pub mod wrapper_target;
 pub mod zccache;
 pub mod zccache_compat;
 
-// #1490 Phase 2 facade (mechanics rule M3): every module that was
-// ever a `mod` in soldr-cli stays reachable as `soldr_cli::<name>` /
-// `crate::<name>` via these re-exports of the extracted soldr-core
+// Facade re-exports so extracted internal crates remain reachable at their
+// historical `soldr_cli::<name>` / `crate::<name>` paths (#1490).
 pub use soldr_cache::cache_lib;
 pub use soldr_core::{
     build_log_meta, cargo_path_check, core, defender, defender_probe, fuzzy_match, self_relocate,
@@ -451,7 +411,7 @@ mod proxy_cmd;
 mod remote_build;
 mod tailnet_cmd;
 
-/// CLI entry logic — formerly the `main.rs` crate root (#1490 Phase 1).
+/// CLI entry logic called by the `src/main.rs` shim.
 mod soldr_main;
 
 /// Historical `crate::<item>` paths (consts, dispatch helpers) resolve

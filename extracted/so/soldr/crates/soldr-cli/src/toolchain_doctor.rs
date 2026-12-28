@@ -1,20 +1,19 @@
-//! `soldr toolchain doctor [--json]` — env-detection probes that ship
-//! the diagnostic intel `setup-soldr` used to compute in TypeScript.
-//! Phase 4 of #407 (Wave 3.3 of zackees/soldr#514).
+//! `soldr toolchain doctor [--json]` — env-detection probes for the active
+//! Rust toolchain and workspace.
 //!
-//! Ports the env-detection halves of three setup-soldr modules:
+//! Probes ported from setup-soldr:
 //!   * `detect-musl-cc.ts` — locate `musl-gcc` / `musl-clang` so
 //!     `*-unknown-linux-musl` cross-compiles don't silently link against
 //!     host glibc.
 //!   * `detect-shared-target-warning.ts` — flag a pre-populated cargo
-//!     `target/` directory that will collide with rust-plan restore.
+//!     `target/` directory.
 //!   * `diagnostics.ts` — env-detection helpers only (the GitHub
 //!     Actions dump stays in setup-soldr).
 //!
 //! Each probe is a pure function over its inputs; the wrapping
 //! [`run_toolchain_doctor`] orchestrates them and emits either a
 //! human-readable summary or the stable `schema_version: 1` JSON
-//! payload that setup-soldr#133 will consume.
+//! payload consumed by `setup-soldr`.
 
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -22,7 +21,7 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use crate::core::{command_output_with_timeout, suppress_windows_console_window, SoldrError};
+use crate::core::{command_output_with_timeout, SoldrError};
 
 const SCHEMA_VERSION: u32 = 1;
 
@@ -63,16 +62,16 @@ pub(crate) fn run_toolchain_doctor(json: bool) -> Result<i32, SoldrError> {
 
 #[derive(Serialize, Clone, Debug, PartialEq, Eq)]
 pub(crate) struct HostInfo {
-    pub os: String,
-    pub arch: String,
+    pub os: crate::platform::host::facts::HostOs,
+    pub arch: crate::platform::host::facts::HostArch,
     pub libc: String,
 }
 
 impl HostInfo {
     pub(crate) fn detect() -> HostInfo {
         HostInfo {
-            os: std::env::consts::OS.to_string(),
-            arch: std::env::consts::ARCH.to_string(),
+            os: crate::platform::host::facts::os(),
+            arch: crate::platform::host::facts::arch(),
             libc: detect_libc(),
         }
     }
@@ -159,7 +158,7 @@ pub(crate) fn probe_toolchain_install_at(toolchain_root: &Path) -> ProbeResult {
 /// since musl cross-compilers are only meaningful for
 /// `*-unknown-linux-musl` targets.
 pub(crate) fn probe_musl_cc(host: &HostInfo) -> ProbeResult {
-    if host.os != "linux" {
+    if host.os != crate::platform::host::facts::HostOs::Linux {
         return ProbeResult {
             name: PROBE_MUSL_CC.to_string(),
             ok: true,
@@ -198,9 +197,9 @@ pub(crate) fn probe_musl_cc(host: &HostInfo) -> ProbeResult {
 }
 
 /// Probe whether the current workspace already contains a pre-populated
-/// `target/` directory that would collide with `rust-plan restore`.
-/// Mirrors the `.fingerprint/`-based detector in `rust_plan.rs` (added
-/// in PR #508) and `detect-shared-target-warning.ts`.
+/// `target/` directory (via `.fingerprint/` detection, mirroring
+/// `detect-shared-target-warning.ts`).
+#[cfg(test)]
 pub(crate) fn probe_shared_target_warning(workspace: &Path) -> ProbeResult {
     probe_target_dir(workspace.join("target"))
 }
@@ -392,10 +391,9 @@ pub(crate) fn probe_rustlib_integrity() -> ProbeResult {
 /// the active toolchain root and treating it as one makes every installed
 /// target look corrupt.
 fn query_rustc_sysroot(rustc: &Path) -> Result<PathBuf, String> {
-    let mut command = std::process::Command::new(rustc);
-    command.args(["--print", "sysroot"]);
+    let mut command = crate::core::tools::rustc::Rustc::new(rustc)
+        .render_request(crate::core::tools::rustc::Request::PrintSysroot);
     crate::binaries::apply_resolved_toolchain_homes(&mut command, rustc);
-    suppress_windows_console_window(&mut command);
     let output =
         command_output_with_timeout(&mut command, "rustc --print sysroot").map_err(|err| {
             format!(
@@ -476,10 +474,10 @@ fn classify_rustlib_lib_dir(lib_dir: &Path) -> RustlibLibDirStatus {
 /// against — the two calls agree by construction because we let rustup
 /// decide the toolchain in both cases.
 fn rustup_installed_targets_active() -> Result<Vec<String>, SoldrError> {
-    let mut command = std::process::Command::new(crate::binaries::rustup_binary());
-    command.args(["target", "list", "--installed"]);
+    let rustup = crate::binaries::rustup_binary();
+    let mut command = crate::core::tools::rustup::Rustup::new(&rustup)
+        .render_request(crate::core::tools::rustup::Request::InstalledTargets { toolchain: None });
     crate::binaries::apply_implicit_toolchain_homes(&mut command);
-    suppress_windows_console_window(&mut command);
     let output = command_output_with_timeout(&mut command, "rustup target list --installed")?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
@@ -488,11 +486,9 @@ fn rustup_installed_targets_active() -> Result<Vec<String>, SoldrError> {
             output.status.code().unwrap_or(-1)
         )));
     }
-    Ok(String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .map(|line| line.trim().to_string())
-        .filter(|line| !line.is_empty())
-        .collect())
+    Ok(crate::core::tools::rustup::parse_installed_list(
+        &String::from_utf8_lossy(&output.stdout),
+    ))
 }
 
 fn find_on_path(cmd: &str) -> Option<PathBuf> {
@@ -627,9 +623,11 @@ mod tests {
 
     #[test]
     fn host_info_serializes_with_three_string_fields() {
+        use crate::platform::host::facts::{HostArch, HostOs};
+
         let host = HostInfo {
-            os: "linux".to_string(),
-            arch: "x86_64".to_string(),
+            os: HostOs::Linux,
+            arch: HostArch::X86_64,
             libc: "gnu".to_string(),
         };
         let json = serde_json::to_value(&host).expect("serialize");
@@ -641,16 +639,24 @@ mod tests {
     #[test]
     fn host_info_detect_populates_all_fields() {
         let host = HostInfo::detect();
-        assert!(!host.os.is_empty(), "os should not be empty: {host:?}");
-        assert!(!host.arch.is_empty(), "arch should not be empty: {host:?}");
+        assert!(
+            !host.os.as_str().is_empty(),
+            "os should not be empty: {host:?}"
+        );
+        assert!(
+            !host.arch.as_str().is_empty(),
+            "arch should not be empty: {host:?}"
+        );
         assert!(!host.libc.is_empty(), "libc should not be empty: {host:?}");
     }
 
     #[test]
     fn probe_musl_cc_is_skipped_on_non_linux() {
+        use crate::platform::host::facts::{HostArch, HostOs};
+
         let host = HostInfo {
-            os: "macos".to_string(),
-            arch: "aarch64".to_string(),
+            os: HostOs::MacOs,
+            arch: HostArch::Aarch64,
             libc: "darwin".to_string(),
         };
         let probe = probe_musl_cc(&host);
@@ -666,12 +672,14 @@ mod tests {
 
     #[test]
     fn probe_musl_cc_on_linux_returns_search_metadata() {
+        use crate::platform::host::facts::{HostArch, HostOs};
+
         // We can't guarantee musl is installed on the test host, so just
         // assert that the linux path returns either a found-tool record
         // (with `musl_cc` populated) or a not-found record (`found: false`).
         let host = HostInfo {
-            os: "linux".to_string(),
-            arch: "x86_64".to_string(),
+            os: HostOs::Linux,
+            arch: HostArch::X86_64,
             libc: "gnu".to_string(),
         };
         let probe = probe_musl_cc(&host);
@@ -802,11 +810,13 @@ mod tests {
 
     #[test]
     fn doctor_output_serializes_schema_version_one() {
+        use crate::platform::host::facts::{HostArch, HostOs};
+
         let output = DoctorOutput {
             schema_version: SCHEMA_VERSION,
             host: HostInfo {
-                os: "linux".to_string(),
-                arch: "x86_64".to_string(),
+                os: HostOs::Linux,
+                arch: HostArch::X86_64,
                 libc: "gnu".to_string(),
             },
             probes: vec![
